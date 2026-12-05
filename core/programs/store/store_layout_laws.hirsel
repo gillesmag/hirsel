@@ -21,37 +21,55 @@ fn fetch_threshold[V](tx: Tx, sh: Table[u64, V], k: u64) -> u64 {
 
 // The log observes admission even when the enclosing bound has no steps left
 // to finish returning. The transaction aborts so every probe starts fresh.
-fn overrun_probe(mut db: Db, t: Table[u64, u64], rows: u64, outer: u64, inner: u64) -> (bool,
-    bool) waits {
+fn overrun_probe(
+    mut db: Db,
+    t: Table[u64, u64],
+    rows: u64,
+    outer: u64,
+    inner: u64,
+) -> (bool, bool) waits {
     let entered: core.Log[u64] = log.new()
     let returned: core.Log[u64] = log.new()
     let line = main_branch(db)
     let keep: Option[fn(Error) -> bool] = None
-    let out = result.unwrap(run_on_with_reply(mut db, line, None, keep, scoped fn(mut tx: Tx) ->
-        Result[(), Error] {
-        for k in 1u64 .. rows {
-            put(mut tx, t, k, k)?
-        }
-        let _ = rollback_writes_on_overrun(mut tx, outer, scoped fn(mut w: Tx) -> Result[(),
-            Error] {
-            let stopped = rollback_writes_on_overrun(mut w, inner, scoped fn(mut i: Tx) -> Result[
-                (), Error] {
-                log.append(entered, 1)
-                // Unbounded: runs until the step bound stops it.
-                loop forever {}
-            })
-            if let Error(OutOfTime(steps: n)) = stopped {
-                if n == inner {
-                    log.append(returned, 1)
-                }
+    let out = result
+        .unwrap(run_on_with_reply(
+        mut db,
+        line,
+        None,
+        keep,
+        scoped fn(mut tx: Tx) -> Result[(), Error] {
+            for k in 1u64 .. rows {
+                put(mut tx, t, k, k)?
             }
-            Ok(())
-        })
-        Error(Missing("probe"))
-    }))
+            let _ = rollback_writes_on_overrun(
+                mut tx,
+                outer,
+                scoped fn(mut w: Tx) -> Result[(), Error] {
+                    let stopped = rollback_writes_on_overrun(
+                        mut w,
+                        inner,
+                        scoped fn(mut i: Tx) -> Result[(), Error] {
+                            log.append(entered, 1)
+                            // Unbounded: runs until the step bound stops it.
+                            loop forever {}
+                        },
+                    )
+                    if let Error(OutOfTime(steps: n)) = stopped {
+                        if n == inner {
+                            log.append(returned, 1)
+                        }
+                    }
+                    Ok(())
+                },
+            )
+            Error(Missing("probe"))
+        },
+    ))
     match take out {
-        Aborted(_) => (list.len(log.finish(take entered)) == 1, list.len(log.finish(
-            take returned)) == 1),
+        Aborted(
+            _,
+        ) => (list.len(log.finish(take entered)) == 1, list.len(log.finish(take returned)) == 1),
         _ => fail("overrun admission probe"),
     }
 }
@@ -92,8 +110,8 @@ pub fn law_rollback_on_overrun(c: Clock) -> bool waits {
     let sh = view t
     let inner = 4000u64
     let threshold = overrun_threshold(mut db, t, 2, inner)
-    if threshold != overrun_threshold(mut db, t, 65, inner) || overrun_probe(mut db, t, 2,
-        threshold - 1, inner) != (false, true) {
+    if threshold != overrun_threshold(mut db, t, 65, inner)
+        || overrun_probe(mut db, t, 2, threshold - 1, inner) != (false, true) {
         return false
     }
     let mut low = 0u64
@@ -108,44 +126,57 @@ pub fn law_rollback_on_overrun(c: Clock) -> bool waits {
         }
     }
     let spent = low + inner
-    if overrun_probe(mut db, t, 2, spent, inner) != (true, true) || overrun_probe(mut db, t, 2,
-        spent - 1, inner) != (true, false) {
+    if overrun_probe(mut db, t, 2, spent, inner) != (true, true)
+        || overrun_probe(mut db, t, 2, spent - 1, inner) != (true, false) {
         return false
     }
     let wrote: core.Log[u64] = log.new()
     let line = main_branch(db)
     let keep: Option[fn(Error) -> bool] = None
-    let out = result.unwrap(run_on_with_reply(mut db, line, None, keep, scoped fn(mut tx: Tx) ->
-        Result[bool, Error] {
-        put(mut tx, t, 1, 10)?
-        let read_cost = fetch_threshold(tx, sh, 2)
-        for _ in 0u64 .. 8 {
-            let over = rollback_writes_on_overrun(mut tx, inner, scoped fn(mut w: Tx) -> Result[(),
-                Error] {
-                put(mut w, t, 1, 11)?
-                put(mut w, t, 2, 20)?
-                log.append(wrote, 1)
-                // Unbounded: runs until the step bound stops it.
-                loop forever {}
-            })
-            match over {
-                Error(OutOfTime(steps: n)) => if n != inner {
-                    return Error(Missing("overrun bound"))
-                },
-                _ => return Error(Missing("overrun")),
+    let out = result
+        .unwrap(run_on_with_reply(
+        mut db,
+        line,
+        None,
+        keep,
+        scoped fn(mut tx: Tx) -> Result[bool, Error] {
+            put(mut tx, t, 1, 10)?
+            let read_cost = fetch_threshold(tx, sh, 2)
+            for _ in 0u64 .. 8 {
+                let over = rollback_writes_on_overrun(
+                    mut tx,
+                    inner,
+                    scoped fn(mut w: Tx) -> Result[(), Error] {
+                        put(mut w, t, 1, 11)?
+                        put(mut w, t, 2, 20)?
+                        log.append(wrote, 1)
+                        // Unbounded: runs until the step bound stops it.
+                        loop forever {}
+                    },
+                )
+                match over {
+                    Error(OutOfTime(steps: n)) => if n != inner {
+                        return Error(Missing("overrun bound"))
+                    },
+                    _ => return Error(Missing("overrun")),
+                }
             }
-        }
-        let same_reads = fetch_threshold(tx, sh, 2) == read_cost && fetch(tx, sh, 1)? == Some(10) &&
-            fetch(tx, sh, 2)? == None
-        put(mut tx, t, 3, 30)?
-        Ok(same_reads)
-    }))
+            let same_reads = fetch_threshold(tx, sh, 2) == read_cost
+                && fetch(tx, sh, 1)? == Some(10)
+                && fetch(tx, sh, 2)? == None
+            put(mut tx, t, 3, 30)?
+            Ok(same_reads)
+        },
+    ))
     let s = snapshot(db)
     match take out {
-        Committed(done) => done.value && list.len(log.finish(take wrote)) == 8 && result.unwrap(get(
-            result.unwrap(reader(db, 0u64)), s, sh, 1)) == Some(10) && result.unwrap(get(
-            result.unwrap(reader(db, 0u64)), s, sh, 2)) == None && result.unwrap(get(result.unwrap(
-            reader(db, 0u64)), s, sh, 3)) == Some(30),
+        Committed(
+            done,
+        ) => done.value
+            && list.len(log.finish(take wrote)) == 8
+            && result.unwrap(get(result.unwrap(reader(db, 0u64)), s, sh, 1)) == Some(10)
+            && result.unwrap(get(result.unwrap(reader(db, 0u64)), s, sh, 2)) == None
+            && result.unwrap(get(result.unwrap(reader(db, 0u64)), s, sh, 3)) == Some(30),
         _ => false,
     }
 }
@@ -186,12 +217,20 @@ fn layout_index(_k: u64, n: u64) -> Result[List[u64], Capacity] {
 }
 
 // rows with by_three, and large, declared in `mode`.
-fn layout_schema(mut db: Db, mode: Mode) -> Result[(Table[u64, u64], Table[u64, String], Index[u64,
-    u64, u64, ()]), Error] waits {
+fn layout_schema(
+    mut db: Db,
+    mode: Mode,
+) -> Result[(Table[u64, u64], Table[u64, String], Index[u64, u64, u64, ()]), Error] waits {
     let mut d = declare(db, mode)?
     let mut rows = declare_table(mut d, "rows", std.codec.key_u64(), std.codec.of_u64())?
-    let ix = index(mut d, mut rows, "by_three", Many, code.describe(layout_index),
-        std.codec.key_u64())?
+    let ix = index(
+        mut d,
+        mut rows,
+        "by_three",
+        Many,
+        code.describe(layout_index),
+        std.codec.key_u64(),
+    )?
     let t = finish(mut d, take rows)?
     let large = declare_table(mut d, "large", std.codec.key_u64(), std.codec.of_string())?
     let big = finish(mut d, take large)?
@@ -209,29 +248,52 @@ fn layout_answers(mut db: Db) -> LayoutAnswers waits {
         list.push(mut points, result.unwrap(get(result.unwrap(reader(db, 0u64)), at, sh, k)))
         k += 17
     }
-    let rows = collect_layout_rows(result.unwrap(scan(result.unwrap(reader(db, 0u64)), at, sh,
-        Unbounded, Unbounded)))
-    let large = collect_layout_rows(result.unwrap(scan(result.unwrap(reader(db, 0u64)), at, big,
-        Unbounded, Unbounded)))
-    let indexed = collect_layout_rows(result.unwrap(find(result.unwrap(reader(db, 0u64)), at, ix,
-        Included(1), Included(2))))
-    let empty = Snapshot(domain: 0, clock: None, lease: None, store: at.store, open: at.open,
-        branch: at.branch, head: 0, roots: pages.empty_roots(), watermark: 1,
-        bases: pages.no_tail_bases())
-    let Changes(rows: take delta, ..) = result.unwrap(changes(result.unwrap(reader(db, 0u64)),
-        empty, at))
+    let rows = collect_layout_rows(result
+        .unwrap(scan(result.unwrap(reader(db, 0u64)), at, sh, Unbounded, Unbounded)))
+    let large = collect_layout_rows(result
+        .unwrap(scan(result.unwrap(reader(db, 0u64)), at, big, Unbounded, Unbounded)))
+    let indexed = collect_layout_rows(result
+        .unwrap(find(result.unwrap(reader(db, 0u64)), at, ix, Included(1), Included(2))))
+    let empty = Snapshot(
+        domain: 0,
+        clock: None,
+        lease: None,
+        store: at.store,
+        open: at.open,
+        branch: at.branch,
+        head: 0,
+        roots: pages.empty_roots(),
+        watermark: 1,
+        bases: pages.no_tail_bases(),
+    )
+    let Changes(
+        rows: take delta,
+        ..,
+    ) = result.unwrap(changes(result.unwrap(reader(db, 0u64)), empty, at))
     let account = accounts(db)
     if !account.exact {
         fail("layout account")
     }
-    LayoutAnswers(version: version(at), points: take points, rows: take rows, large: take large,
-        indexed: take indexed, delta: take delta, account: account.logical)
+    LayoutAnswers(
+        version: version(at),
+        points: take points,
+        rows: take rows,
+        large: take large,
+        indexed: take indexed,
+        delta: take delta,
+        account: account.logical,
+    )
 }
 
 fn same_layout_answers(a: LayoutAnswers, b: LayoutAnswers) -> bool {
-    a.version == b.version && a.points == b.points && a.rows == b.rows && a.large == b.large &&
-        a.indexed == b.indexed && a.account == b.account && list.len(a.delta) == list.len(
-        b.delta) && same_rows(a.delta, b.delta, 0, list.len(a.delta))
+    a.version == b.version
+        && a.points == b.points
+        && a.rows == b.rows
+        && a.large == b.large
+        && a.indexed == b.indexed
+        && a.account == b.account
+        && list.len(a.delta) == list.len(b.delta)
+        && same_rows(a.delta, b.delta, 0, list.len(a.delta))
 }
 
 // Commits: 2,000 rows written in descending key order in one transaction,
@@ -245,7 +307,7 @@ fn layout_commits(mut db: Db, held: bool) -> bool waits {
     let large = result.unwrap(string.from_utf8(take raw))
     // Then single-row commits run past several leaf splits.
     let mut steps: List[u8] = list.with_capacity(409)
-    for operation in[0u8, 1u8, 2u8, 3u8, 3u8, 3u8, 4u8, 4u8, 5u8] {
+    for operation in [0u8, 1u8, 2u8, 3u8, 3u8, 3u8, 4u8, 4u8, 5u8] {
         list.push(mut steps, operation)
     }
     for _ in 0u64 .. 400 {
@@ -257,33 +319,38 @@ fn layout_commits(mut db: Db, held: bool) -> bool waits {
             let first = snapshot(db)
             let _ = result.unwrap(pin(mut db, "held", first))
         }
-        let wrote = result.unwrap(run(mut db, None, (copy_env(t), copy_env(big), copy_env(large),
-            copy_env(newer), copy_env(operation)), fn(mut tx, call_env) -> Result[(), Error] {
-            match call_env.4 {
-                0u8 => {
-                    let mut k = 2000u64
-                    while k > 0 limit k {
-                        put(mut tx, call_env.0, k, k)?
-                        k -= 1
-                    }
-                },
-                1u8 => {
-                    put(mut tx, call_env.1, 1, call_env.2)?
-                    put(mut tx, call_env.1, 2, "small")?
-                },
-                2u8 => {
-                    let mut k = 7u64
-                    while k <= 2000 limit 2001 {
-                        let _ = delete(mut tx, call_env.0, k)?
-                        k += 7
-                    }
-                },
-                3u8 => put(mut tx, call_env.0, call_env.3, call_env.3)?,
-                4u8 => put(mut tx, call_env.0, call_env.3 - 4000, call_env.3)?,
-                _ => put(mut tx, call_env.1, 2, "a longer small value")?,
-            }
-            Ok(())
-        }))
+        let wrote = result
+            .unwrap(run(
+            mut db,
+            None,
+            (copy_env(t), copy_env(big), copy_env(large), copy_env(newer), copy_env(operation)),
+            fn(mut tx, call_env) -> Result[(), Error] {
+                match call_env.4 {
+                    0u8 => {
+                        let mut k = 2000u64
+                        while k > 0 limit k {
+                            put(mut tx, call_env.0, k, k)?
+                            k -= 1
+                        }
+                    },
+                    1u8 => {
+                        put(mut tx, call_env.1, 1, call_env.2)?
+                        put(mut tx, call_env.1, 2, "small")?
+                    },
+                    2u8 => {
+                        let mut k = 7u64
+                        while k <= 2000 limit 2001 {
+                            let _ = delete(mut tx, call_env.0, k)?
+                            k += 7
+                        }
+                    },
+                    3u8 => put(mut tx, call_env.0, call_env.3, call_env.3)?,
+                    4u8 => put(mut tx, call_env.0, call_env.3 - 4000, call_env.3)?,
+                    _ => put(mut tx, call_env.1, 2, "a longer small value")?,
+                }
+                Ok(())
+            },
+        ))
         match take wrote {
             Committed(_) => (),
             Aborted(Undone(value: Limit(Transaction), ..)) => fail("layout transaction size"),
@@ -299,37 +366,61 @@ fn layout_commits(mut db: Db, held: bool) -> bool waits {
 // Every page a head reaches is in its canonical image and unmarked (AP3).
 fn heads_canonical(db: Db) -> bool {
     let roots = pages.holder_heads(db.holders)[0u64].roots
-    result.unwrap(page_layout.canonical(roots.collections.root)) && result.unwrap(
-        page_layout.canonical(roots.streams.root)) && result.unwrap(page_layout.canonical(
-        roots.catalog.root))
+    result.unwrap(page_layout.canonical(roots.collections.root))
+        && result.unwrap(page_layout.canonical(roots.streams.root))
+        && result.unwrap(page_layout.canonical(roots.catalog.root))
 }
 
 // AP2/AP3: unpacking a cut and replaying a journal preserve the logical
 // answers. The checkpoint must also seal the pages it publishes.
 pub fn disk_law_load_path_layout(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
     let dir = disk_test_directory(d)
-    let mut db = result.unwrap(open_funded(tasks, dir, c, r, result.unwrap(bind_settings(Directory,
-        2147483648u64, default_settings()))))
+    let mut db = result
+        .unwrap(open_funded(
+        tasks,
+        dir,
+        c,
+        r,
+        result.unwrap(bind_settings(Directory, 2147483648u64, default_settings())),
+    ))
     if !layout_commits(mut db, false) {
         return false
     }
     let live_bytes = layout_answers(mut db)
     result.unwrap(close(take db))
-    let mut replayed_db = result.unwrap(open_funded(tasks, dir, c, r, result.unwrap(bind_settings(
-        Directory, 2147483648u64, default_settings()))))
+    let mut replayed_db = result
+        .unwrap(open_funded(
+        tasks,
+        dir,
+        c,
+        r,
+        result.unwrap(bind_settings(Directory, 2147483648u64, default_settings())),
+    ))
     let replayed = layout_answers(mut replayed_db)
     let _ = result.unwrap(checkpoint(mut replayed_db))
     let cut = layout_answers(mut replayed_db)
     let mut sealed = heads_canonical(replayed_db)
     result.unwrap(close(take replayed_db))
-    let mut loaded_db = result.unwrap(open_funded(tasks, dir, c, r, result.unwrap(bind_settings(
-        Directory, 2147483648u64, default_settings()))))
+    let mut loaded_db = result
+        .unwrap(open_funded(
+        tasks,
+        dir,
+        c,
+        r,
+        result.unwrap(bind_settings(Directory, 2147483648u64, default_settings())),
+    ))
     let loaded = layout_answers(mut loaded_db)
     sealed = sealed && heads_canonical(loaded_db)
     result.unwrap(close(take loaded_db))
     let pinned_dir = disk_test_directory(d)
-    let mut held_db = result.unwrap(open_funded(tasks, pinned_dir, c, r, result.unwrap(
-        bind_settings(Directory, 2147483648u64, default_settings()))))
+    let mut held_db = result
+        .unwrap(open_funded(
+        tasks,
+        pinned_dir,
+        c,
+        r,
+        result.unwrap(bind_settings(Directory, 2147483648u64, default_settings())),
+    ))
     if !layout_commits(mut held_db, true) {
         return false
     }
@@ -360,15 +451,23 @@ fn disk_test_load_path_layout(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     }
 }
 
-fn seq_plain_profile[K: inert](mut db: Db, dir: Dir, t: Table[K, u64], key: K) -> Result[(u64,
-    Bytes), Error] waits {
+fn seq_plain_profile[K: inert](
+    mut db: Db,
+    dir: Dir,
+    t: Table[K, u64],
+    key: K,
+) -> Result[(u64, Bytes), Error] waits {
     let start = file_end(db)
     let resident = db.accounting.resident
     let job = (copy_env(t), copy_env(key))
-    let wrote = run(mut db, None, job, fn(mut tx: Tx, env: (Table[K, u64], K)) -> Result[(),
-        Error] {
-        put(mut tx, env.0, env.1, 42)
-    })?
+    let wrote = run(
+        mut db,
+        None,
+        job,
+        fn(mut tx: Tx, env: (Table[K, u64], K)) -> Result[(), Error] {
+            put(mut tx, env.0, env.1, 42)
+        },
+    )?
     durable(mut db, trim_law_receipt(take wrote)?)?
     journal_law_await_end(db)?
     let path = failure_result_from_rep(types.capacity(manifest.disk_path("j-", file_seq(db), "")))?
@@ -377,11 +476,22 @@ fn seq_plain_profile[K: inert](mut db: Db, dir: Dir, t: Table[K, u64], key: K) -
     Ok((db.accounting.resident - resident, take data))
 }
 
-fn seq_plain_cost(tasks: Tasks, root: Dir, c: Clock, r: Random, opt_in: bool) -> Result[((u64,
-    Bytes), (u64, Bytes)), Error] waits {
+fn seq_plain_cost(
+    tasks: Tasks,
+    root: Dir,
+    c: Clock,
+    r: Random,
+    opt_in: bool,
+) -> Result[((u64, Bytes), (u64, Bytes)), Error] waits {
     let dir = disk_test_directory(root)
-    let mut db = open_directory(tasks, dir, c, r, journal_crash_options(),
-        JOURNAL_LAW_NAMED_END_CADENCE)?
+    let mut db = open_directory(
+        tasks,
+        dir,
+        c,
+        r,
+        journal_crash_options(),
+        JOURNAL_LAW_NAMED_END_CADENCE,
+    )?
     let mut d = declare(db, Migrate)?
     let big = declare_table(mut d, "big", std.codec.key_u64(), std.codec.of_u64())?
     let _ = finish(mut d, take big)?
@@ -402,8 +512,11 @@ fn seq_plain_cost(tasks: Tasks, root: Dir, c: Clock, r: Random, opt_in: bool) ->
 fn seq_plain_control(tasks: Tasks, root: Dir, c: Clock, r: Random) -> Result[(), Error] waits {
     let before = seq_plain_cost(tasks, root, c, r, false)?
     let after = seq_plain_cost(tasks, root, c, r, true)?
-    if before != after || before.0 .0 != 94 || before.1 .0 != 86 || list.len(before.0 .1) != 35 ||
-        list.len(before.1 .1) != 31 {
+    if before != after
+        || before.0.0 != 94
+        || before.1.0 != 86
+        || list.len(before.0.1) != 35
+        || list.len(before.1.1) != 31 {
         fail("ordinary put charged or encoded an unexpected row")
     }
     Ok(())
@@ -411,35 +524,44 @@ fn seq_plain_control(tasks: Tasks, root: Dir, c: Clock, r: Random) -> Result[(),
 
 fn seq_rollback_cases(mut db: Db, fixture: SeqFixture) -> Result[(), Error] waits {
     let before = version(snapshot(db))
-    let outcome = run(mut db, None, copy_env(fixture.events), fn(mut tx: Tx, seq: SeqTable[u64]) ->
-        Result[(), u64] {
-        let discarded = rollback_writes_on_error(mut tx, scoped fn(mut draft: Tx) -> Result[(),
-            u64] {
-            let id = result.unwrap(put_next(mut draft, seq, 41))
-            Error(id)
-        })
-        if discarded != Error(0u64) || result.unwrap(seq_fetch(tx, seq, 0)) != None {
-            fail("typed rollback retained a provisional row or changed its candidate")
-        }
-        let reached: core.Log[u64] = log.new()
-        let stopped = rollback_writes_on_overrun(mut tx, 100000, scoped fn(mut draft: Tx) -> Result[
-            (), Error] {
-            if put_next(mut draft, seq, 42)? != 0 {
-                fail("overrun setup lost the rolled-back candidate")
+    let outcome = run(
+        mut db,
+        None,
+        copy_env(fixture.events),
+        fn(mut tx: Tx, seq: SeqTable[u64]) -> Result[(), u64] {
+            let discarded = rollback_writes_on_error(
+                mut tx,
+                scoped fn(mut draft: Tx) -> Result[(), u64] {
+                    let id = result.unwrap(put_next(mut draft, seq, 41))
+                    Error(id)
+                },
+            )
+            if discarded != Error(0u64) || result.unwrap(seq_fetch(tx, seq, 0)) != None {
+                fail("typed rollback retained a provisional row or changed its candidate")
             }
-            log.append(reached, 1)
-            // Unbounded: runs until the step bound stops it.
-            loop forever {}
-        })
-        if let Ok(_) = stopped {
-            fail("nested step overrun did not stop")
-        }
-        if list.len(log.finish(take reached)) != 1 {
-            fail("nested overrun stopped before the allocation")
-        }
-        let id = result.unwrap(put_next(mut tx, seq, 43))
-        Error(id)
-    })?
+            let reached: core.Log[u64] = log.new()
+            let stopped = rollback_writes_on_overrun(
+                mut tx,
+                100000,
+                scoped fn(mut draft: Tx) -> Result[(), Error] {
+                    if put_next(mut draft, seq, 42)? != 0 {
+                        fail("overrun setup lost the rolled-back candidate")
+                    }
+                    log.append(reached, 1)
+                    // Unbounded: runs until the step bound stops it.
+                    loop forever {}
+                },
+            )
+            if let Ok(_) = stopped {
+                fail("nested step overrun did not stop")
+            }
+            if list.len(log.finish(take reached)) != 1 {
+                fail("nested overrun stopped before the allocation")
+            }
+            let id = result.unwrap(put_next(mut tx, seq, 43))
+            Error(id)
+        },
+    )?
     if let Aborted(Undone(value: 0, ticket: None)) = outcome {} else {
         fail("outer rollback did not return the provisional candidate")
     }

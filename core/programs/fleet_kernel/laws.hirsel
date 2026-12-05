@@ -7,10 +7,17 @@ type MockRegister {
 
 fn mock_register_genesis() -> MockRegister {
     let h1 = move_kernel.id16_from_u64(1)
-    let orig = move_kernel.OriginFrame(epoch: 1, attempt: move_kernel.id16_zero(), class: Adopt,
-        permit_epoch: 0, permit_attempt: move_kernel.id16_zero())
-    let head = move_kernel.HeadView(pair: move_kernel.HeadPair(epoch: 1, holder: h1), origin: Some(
-        orig))
+    let orig = move_kernel.OriginFrame(
+        epoch: 1,
+        attempt: move_kernel.id16_zero(),
+        class: Adopt,
+        permit_epoch: 0,
+        permit_attempt: move_kernel.id16_zero(),
+    )
+    let head = move_kernel.HeadView(
+        pair: move_kernel.HeadPair(epoch: 1, holder: h1),
+        origin: Some(orig),
+    )
     let mut holders: Map[u64, move_kernel.Id16] = map.new()
     map.insert(mut holders, 1u64, h1)
     MockRegister(head: head, next_holder: 2, epoch_holders: take holders)
@@ -18,8 +25,10 @@ fn mock_register_genesis() -> MockRegister {
 
 // Simulates an objects@1 head CAS with ClaimAuth precondition checked before any write.
 // Always draws a fresh unique holder per physical open (FLT-2).
-fn mock_cas(mut reg: MockRegister, auth: move_kernel.ClaimAuth) -> Result[move_kernel.HeadView,
-    move_kernel.HeadPair] {
+fn mock_cas(
+    mut reg: MockRegister,
+    auth: move_kernel.ClaimAuth,
+) -> Result[move_kernel.HeadView, move_kernel.HeadPair] {
     let Some(expected) = auth.expect else {
         fail("fleet law: non-genesis automatic open must carry expect pair")
     }
@@ -30,8 +39,10 @@ fn mock_cas(mut reg: MockRegister, auth: move_kernel.ClaimAuth) -> Result[move_k
     reg.next_holder += 1
     let new_epoch = reg.head.pair.epoch + 1
     let next_orig = move_kernel.next_origin(reg.head.origin, new_epoch, auth.attempt, auth.class)
-    let next_head = move_kernel.HeadView(pair: move_kernel.HeadPair(epoch: new_epoch,
-        holder: fresh_holder), origin: Some(next_orig))
+    let next_head = move_kernel.HeadView(
+        pair: move_kernel.HeadPair(epoch: new_epoch, holder: fresh_holder),
+        origin: Some(next_orig),
+    )
     if map.contains(reg.epoch_holders, new_epoch) {
         fail("fleet law: duplicate holder installed at same epoch")
     }
@@ -70,8 +81,10 @@ fn origin_wire_49_bytes_and_o3_o4() -> Result[(), ()] {
     }
     let cont_att = move_kernel.Id16(lo: 99, hi: 1)
     let c_orig = move_kernel.next_origin(Some(p_orig), 3, cont_att, Continue)
-    if c_orig.epoch != 3 || c_orig.attempt != cont_att || c_orig.permit_epoch != 2 ||
-        c_orig.permit_attempt != permit_att {
+    if c_orig.epoch != 3
+        || c_orig.attempt != cont_att
+        || c_orig.permit_epoch != 2
+        || c_orig.permit_attempt != permit_att {
         fail("O3: Continue must copy permit_epoch and permit_attempt")
     }
     let raw_c = move_kernel.encode_origin_wire(c_orig)
@@ -101,9 +114,10 @@ fn move_kernel_closes_three_stale_races_and_lost_h() -> Result[(), ()] {
         fail("Rule F1 violated: recovery contender has different expect")
     }
     // FLT-2: only the immediate successor epoch can prove this permit won.
-    let later = move_kernel.HeadView(pair: move_kernel.HeadPair(epoch: 3,
-        holder: move_kernel.id16_from_u64(9)), origin: Some(move_kernel.next_origin(None, 3,
-        auth_b.attempt, Permit)))
+    let later = move_kernel.HeadView(
+        pair: move_kernel.HeadPair(epoch: 3, holder: move_kernel.id16_from_u64(9)),
+        origin: Some(move_kernel.next_origin(None, 3, auth_b.attempt, Permit)),
+    )
     if move_kernel.settle_permit(st.open_permits[0], later) != SettledDead(later.pair) {
         fail("a later permit epoch cannot settle the immediate successor as won")
     }
@@ -124,33 +138,42 @@ fn move_kernel_closes_three_stale_races_and_lost_h() -> Result[(), ()] {
     }
     let (st4, _) = move_kernel.step(take st, HeadRead(reg.head))
     st = take st4
-    if list.len(st.open_permits) != 0 || st.incumbent_node != 3 || st.known_head.pair !=
-        head_c.pair {
+    if list.len(st.open_permits) != 0
+        || st.incumbent_node != 3
+        || st.known_head.pair != head_c.pair {
         fail("read-only HeadRead failed to settle lost-H move to C")
     }
     // Race 2 (deposed local retry duel): deposed A(1) retries Continue naming epoch 1 -> Superseded.
-    let deposed_retry = move_kernel.ClaimAuth(expect: Some(move_kernel.HeadPair(epoch: 1,
-        holder: move_kernel.id16_from_u64(1))), attempt: move_kernel.id16_from_u64(77),
-        class: Continue)
+    let deposed_retry = move_kernel.ClaimAuth(
+        expect: Some(move_kernel.HeadPair(epoch: 1, holder: move_kernel.id16_from_u64(1))),
+        attempt: move_kernel.id16_from_u64(77),
+        class: Continue,
+    )
     if let Error(_) = mock_cas(mut reg, deposed_retry) {} else {
         fail("deposed local retry succeeded against newer epoch")
     }
     // Race 3 (janitor claiming back moved Place): A's in-flight janitor names epoch 1 Continue -> Superseded.
-    let janitor_claim = move_kernel.ClaimAuth(expect: Some(move_kernel.HeadPair(epoch: 1,
-        holder: move_kernel.id16_from_u64(1))), attempt: move_kernel.id16_from_u64(88),
-        class: Continue)
+    let janitor_claim = move_kernel.ClaimAuth(
+        expect: Some(move_kernel.HeadPair(epoch: 1, holder: move_kernel.id16_from_u64(1))),
+        attempt: move_kernel.id16_from_u64(88),
+        class: Continue,
+    )
     if let Error(_) = mock_cas(mut reg, janitor_claim) {} else {
         fail("in-flight janitor claimed back moved Place")
     }
     // C's own local Continue restart copies permit_attempt (O3) and preserves settlement lineage.
-    let c_restart = move_kernel.ClaimAuth(expect: Some(reg.head.pair),
-        attempt: move_kernel.id16_from_u64(99), class: Continue)
+    let c_restart = move_kernel.ClaimAuth(
+        expect: Some(reg.head.pair),
+        attempt: move_kernel.id16_from_u64(99),
+        class: Continue,
+    )
     let head_c2 = result.unwrap(mock_cas(mut reg, c_restart))
     let Some(orig_c2) = head_c2.origin else {
         fail("missing ORIGIN after C Continue")
     }
-    if orig_c2.permit_attempt != auth_c.attempt || orig_c2.permit_epoch != 2 ||
-        head_c2.pair.epoch != 3 {
+    if orig_c2.permit_attempt != auth_c.attempt
+        || orig_c2.permit_epoch != 2
+        || head_c2.pair.epoch != 3 {
         fail("O3 violated on C Continue restart")
     }
     Ok(())
@@ -162,8 +185,11 @@ fn move_kernel_closes_three_stale_races_and_lost_h() -> Result[(), ()] {
 fn barrier_freeze_codec_keys_and_k13_outcomes() -> Result[(), ()] {
     let reg = mock_register_genesis()
     let mut st = move_kernel.init_state(42, 1, 1, 1, reg.head)
-    let input = move_kernel.Settings(max_outbox: Some(2), max_history: Some(0),
-        barrier_window_ms: Some(31))
+    let input = move_kernel.Settings(
+        max_outbox: Some(2),
+        max_history: Some(0),
+        barrier_window_ms: Some(31),
+    )
     let policy = result.unwrap(move_kernel.resolve(input, 4096))
     let mut bad = input
     bad.max_outbox = Some(1)
@@ -182,7 +208,7 @@ fn barrier_freeze_codec_keys_and_k13_outcomes() -> Result[(), ()] {
     if let Ok(_) = move_kernel.resolve(input, 1) {
         fail("commands exceed row")
     }
-    for period in[0u64, 18446744073709551615u64] {
+    for period in [0u64, 18446744073709551615u64] {
         bad = input
         bad.barrier_window_ms = Some(period)
         if let Ok(_) = move_kernel.resolve(bad, 4096) {
@@ -204,8 +230,9 @@ fn barrier_freeze_codec_keys_and_k13_outcomes() -> Result[(), ()] {
     let auth = option.unwrap(find_issued_claim(emitted))
     let won = result.unwrap(mock_cas(mut sink, auth))
     let (settled, _) = move_kernel.step_with(policy, issued, HeadRead(won))
-    if list.len(settled.open_permits) != 0 || list.len(settled.settled_attempts) != 0 ||
-        settled.incumbent_node != 2 {
+    if list.len(settled.open_permits) != 0
+        || list.len(settled.settled_attempts) != 0
+        || settled.incumbent_node != 2 {
         fail("zero history retains the proven transfer only")
     }
     let (second, _) = move_kernel.step_with(policy, pending, ControllerTakeover(3, 1, reg.head))
@@ -289,8 +316,10 @@ fn advisory_k10_lattice_laws() -> Result[(), ()] {
     if !advisory.equal(advisory.merge(a, b), advisory.merge(b, a)) {
         fail("K10 merge not commutative")
     }
-    if !advisory.equal(advisory.merge(advisory.merge(a, b), c), advisory.merge(a, advisory.merge(b,
-        c))) {
+    if !advisory.equal(
+        advisory.merge(advisory.merge(a, b), c),
+        advisory.merge(a, advisory.merge(b, c)),
+    ) {
         fail("K10 merge not associative")
     }
     if advisory.merged_range_generation(4, 7) != 8 || advisory.merged_range_generation(7, 4) != 8 {
@@ -315,18 +344,26 @@ fn advisory_k10_lattice_laws() -> Result[(), ()] {
         advisory.set_heartbeat(mut full_b, key_b, 200u64 + i)
         advisory.set_heartbeat(mut full_c, key_c, 150u64 + i)
         // Same (generation, owner_node) on distinct range_ids tests deterministic tie-breaking too.
-        advisory.set_route(mut full_a, advisory.RouteEntry(range_id: key_a, generation: 5u64,
-            owner_node: 10u64))
-        advisory.set_route(mut full_b, advisory.RouteEntry(range_id: key_b, generation: 5u64,
-            owner_node: 10u64))
-        advisory.set_route(mut full_c, advisory.RouteEntry(range_id: key_c, generation: 4u64,
-            owner_node: 11u64))
+        advisory.set_route(
+            mut full_a,
+            advisory.RouteEntry(range_id: key_a, generation: 5u64, owner_node: 10u64),
+        )
+        advisory.set_route(
+            mut full_b,
+            advisory.RouteEntry(range_id: key_b, generation: 5u64, owner_node: 10u64),
+        )
+        advisory.set_route(
+            mut full_c,
+            advisory.RouteEntry(range_id: key_c, generation: 4u64, owner_node: 11u64),
+        )
     }
     if !advisory.equal(advisory.merge(full_a, full_b), advisory.merge(full_b, full_a)) {
         fail("K10 merge of two disjoint full rosters is not commutative")
     }
-    if !advisory.equal(advisory.merge(advisory.merge(full_a, full_b), full_c), advisory.merge(
-        full_a, advisory.merge(full_b, full_c))) {
+    if !advisory.equal(
+        advisory.merge(advisory.merge(full_a, full_b), full_c),
+        advisory.merge(full_a, advisory.merge(full_b, full_c)),
+    ) {
         fail("K10 merge of disjoint full rosters is not associative")
     }
     if !advisory.equal(advisory.merge(full_a, full_a), full_a) {
@@ -379,45 +416,112 @@ fn register_model_bfs_and_kernel_conforms() -> Result[(), ()] {
     let Some(auth1) = find_issued_claim(acts1) else {
         fail("missing ClaimAuth 1")
     }
-    list.push(mut trace, std.model.Seen(hint: LAuth, seen: register_model.RegObs(epoch: 1,
-        attempt: auth1.attempt.lo, permit_attempt: 0, class: register_model.CLASS_PERMIT)))
+    list.push(
+        mut trace,
+        std.model.Seen(
+            hint: LAuth,
+            seen: register_model.RegObs(
+                epoch: 1,
+                attempt: auth1.attempt.lo,
+                permit_attempt: 0,
+                class: register_model.CLASS_PERMIT,
+            ),
+        ),
+    )
     // Step B: Execute CAS on MockRegister -> installs epoch 2.
     let h2 = result.unwrap(mock_cas(mut reg, auth1))
-    list.push(mut trace, std.model.Seen(hint: LCasWon, seen: register_model.RegObs(
-        epoch: h2.pair.epoch, attempt: auth1.attempt.lo, permit_attempt: auth1.attempt.lo,
-        class: register_model.CLASS_PERMIT)))
+    list.push(
+        mut trace,
+        std.model.Seen(
+            hint: LCasWon,
+            seen: register_model.RegObs(
+                epoch: h2.pair.epoch,
+                attempt: auth1.attempt.lo,
+                permit_attempt: auth1.attempt.lo,
+                class: register_model.CLASS_PERMIT,
+            ),
+        ),
+    )
     // Step C: Read-only settlement via HeadRead -> settles Won.
     let (st2, _) = move_kernel.step(take st, HeadRead(h2))
     st = take st2
-    list.push(mut trace, std.model.Seen(hint: LSettleWon, seen: register_model.RegObs(
-        epoch: h2.pair.epoch, attempt: auth1.attempt.lo, permit_attempt: auth1.attempt.lo,
-        class: register_model.CLASS_PERMIT)))
+    list.push(
+        mut trace,
+        std.model.Seen(
+            hint: LSettleWon,
+            seen: register_model.RegObs(
+                epoch: h2.pair.epoch,
+                attempt: auth1.attempt.lo,
+                permit_attempt: auth1.attempt.lo,
+                class: register_model.CLASS_PERMIT,
+            ),
+        ),
+    )
     // Step D: Incumbent 2 performs a Continue restart (attempt 1001) -> epoch 3 preserving permit_attempt=1.
-    let cont_auth = move_kernel.ClaimAuth(expect: Some(h2.pair), attempt: move_kernel.id16_from_u64(
-        1001), class: Continue)
+    let cont_auth = move_kernel.ClaimAuth(
+        expect: Some(h2.pair),
+        attempt: move_kernel.id16_from_u64(1001),
+        class: Continue,
+    )
     let h3 = result.unwrap(mock_cas(mut reg, cont_auth))
     let (st3, _) = move_kernel.step(take st, LocalRestartObserved(2, 2, h3))
     st = take st3
-    list.push(mut trace, std.model.Seen(hint: LCasWon, seen: register_model.RegObs(
-        epoch: h3.pair.epoch, attempt: 1001, permit_attempt: auth1.attempt.lo,
-        class: register_model.CLASS_CONTINUE)))
+    list.push(
+        mut trace,
+        std.model.Seen(
+            hint: LCasWon,
+            seen: register_model.RegObs(
+                epoch: h3.pair.epoch,
+                attempt: 1001,
+                permit_attempt: auth1.attempt.lo,
+                class: register_model.CLASS_CONTINUE,
+            ),
+        ),
+    )
     // Step E: Authorize move 2 -> 3 at epoch 3 (attempt 2), execute CAS -> epoch 4, settle Won.
     let (st4, acts4) = move_kernel.step(take st, RequestMove(3, 1, 2, 1))
     st = take st4
     let Some(auth2) = find_issued_claim(acts4) else {
         fail("missing ClaimAuth 2")
     }
-    list.push(mut trace, std.model.Seen(hint: LAuth, seen: register_model.RegObs(epoch: 3,
-        attempt: auth2.attempt.lo, permit_attempt: auth1.attempt.lo,
-        class: register_model.CLASS_PERMIT)))
+    list.push(
+        mut trace,
+        std.model.Seen(
+            hint: LAuth,
+            seen: register_model.RegObs(
+                epoch: 3,
+                attempt: auth2.attempt.lo,
+                permit_attempt: auth1.attempt.lo,
+                class: register_model.CLASS_PERMIT,
+            ),
+        ),
+    )
     let h4 = result.unwrap(mock_cas(mut reg, auth2))
-    list.push(mut trace, std.model.Seen(hint: LCasWon, seen: register_model.RegObs(
-        epoch: h4.pair.epoch, attempt: auth2.attempt.lo, permit_attempt: auth2.attempt.lo,
-        class: register_model.CLASS_PERMIT)))
+    list.push(
+        mut trace,
+        std.model.Seen(
+            hint: LCasWon,
+            seen: register_model.RegObs(
+                epoch: h4.pair.epoch,
+                attempt: auth2.attempt.lo,
+                permit_attempt: auth2.attempt.lo,
+                class: register_model.CLASS_PERMIT,
+            ),
+        ),
+    )
     let _ = move_kernel.step(take st, HeadRead(h4))
-    list.push(mut trace, std.model.Seen(hint: LSettleWon, seen: register_model.RegObs(
-        epoch: h4.pair.epoch, attempt: auth2.attempt.lo, permit_attempt: auth2.attempt.lo,
-        class: register_model.CLASS_PERMIT)))
+    list.push(
+        mut trace,
+        std.model.Seen(
+            hint: LSettleWon,
+            seen: register_model.RegObs(
+                epoch: h4.pair.epoch,
+                attempt: auth2.attempt.lo,
+                permit_attempt: auth2.attempt.lo,
+                class: register_model.CLASS_PERMIT,
+            ),
+        ),
+    )
     result.unwrap(register_model.check_trace_conforms(4, 3, trace))
     Ok(())
 }
@@ -436,15 +540,27 @@ fn sim_acto_desired_state_edits_and_conformance() -> Result[(), ()] {
     let Some(auth1) = find_issued_claim(acts2) else {
         fail("Acto edit 1 did not authorize move")
     }
-    list.push(mut trace, std.model.Seen(hint: LAuth, seen: register_model.RegObs(epoch: 1,
-        attempt: auth1.attempt.lo, permit_attempt: 0, class: register_model.CLASS_PERMIT)))
+    list.push(
+        mut trace,
+        std.model.Seen(
+            hint: LAuth,
+            seen: register_model.RegObs(
+                epoch: 1,
+                attempt: auth1.attempt.lo,
+                permit_attempt: 0,
+                class: register_model.CLASS_PERMIT,
+            ),
+        ),
+    )
     // Acto mid-move desired edit: operator changes desired_node -> 3 (gen 2) while move 1->2 is STILL OPEN!
     // Must update desired_node/gen WITHOUT dropping open permit 1 or authorizing a conflicting expect.
     let (s3, _) = move_kernel.step(take st, DesiredEdit(3, 2))
     let (s4, acts4) = move_kernel.step(take s3, RequestMove(3, 1, 2, 1))
     st = take s4
-    if st.desired_node != 3 || st.desired_generation != 2 || list.len(st.open_permits) != 1 ||
-        find_issued_claim(acts4) != None {
+    if st.desired_node != 3
+        || st.desired_generation != 2
+        || list.len(st.open_permits) != 1
+        || find_issued_claim(acts4) != None {
         fail("Acto mid-move edit broke Rule F1 or dropped open permit")
     }
     // Stale out-of-order edit (gen 1) and duplicate edit (gen 2) must not regress desired state.
@@ -462,14 +578,32 @@ fn sim_acto_desired_state_edits_and_conformance() -> Result[(), ()] {
         fail("K11 Crash+Restart did not replay open permit 1")
     }
     let h2 = result.unwrap(mock_cas(mut reg, auth1))
-    list.push(mut trace, std.model.Seen(hint: LCasWon, seen: register_model.RegObs(
-        epoch: h2.pair.epoch, attempt: auth1.attempt.lo, permit_attempt: auth1.attempt.lo,
-        class: register_model.CLASS_PERMIT)))
+    list.push(
+        mut trace,
+        std.model.Seen(
+            hint: LCasWon,
+            seen: register_model.RegObs(
+                epoch: h2.pair.epoch,
+                attempt: auth1.attempt.lo,
+                permit_attempt: auth1.attempt.lo,
+                class: register_model.CLASS_PERMIT,
+            ),
+        ),
+    )
     let (s9, _) = move_kernel.step(take st, HeadRead(h2))
     st = take s9
-    list.push(mut trace, std.model.Seen(hint: LSettleWon, seen: register_model.RegObs(
-        epoch: h2.pair.epoch, attempt: auth1.attempt.lo, permit_attempt: auth1.attempt.lo,
-        class: register_model.CLASS_PERMIT)))
+    list.push(
+        mut trace,
+        std.model.Seen(
+            hint: LSettleWon,
+            seen: register_model.RegObs(
+                epoch: h2.pair.epoch,
+                attempt: auth1.attempt.lo,
+                permit_attempt: auth1.attempt.lo,
+                class: register_model.CLASS_PERMIT,
+            ),
+        ),
+    )
     // Now that permit 1 is settled, reconcile toward desired_node = 3 (gen 2) -> succeeds cleanly.
     let target_node = st.desired_node
     let target_gen = st.desired_generation
@@ -478,18 +612,45 @@ fn sim_acto_desired_state_edits_and_conformance() -> Result[(), ()] {
     let Some(auth2) = find_issued_claim(acts10) else {
         fail("Acto reconcile to desired node 3 failed after settlement")
     }
-    list.push(mut trace, std.model.Seen(hint: LAuth, seen: register_model.RegObs(epoch: 2,
-        attempt: auth2.attempt.lo, permit_attempt: auth1.attempt.lo,
-        class: register_model.CLASS_PERMIT)))
+    list.push(
+        mut trace,
+        std.model.Seen(
+            hint: LAuth,
+            seen: register_model.RegObs(
+                epoch: 2,
+                attempt: auth2.attempt.lo,
+                permit_attempt: auth1.attempt.lo,
+                class: register_model.CLASS_PERMIT,
+            ),
+        ),
+    )
     let h3 = result.unwrap(mock_cas(mut reg, auth2))
-    list.push(mut trace, std.model.Seen(hint: LCasWon, seen: register_model.RegObs(
-        epoch: h3.pair.epoch, attempt: auth2.attempt.lo, permit_attempt: auth2.attempt.lo,
-        class: register_model.CLASS_PERMIT)))
+    list.push(
+        mut trace,
+        std.model.Seen(
+            hint: LCasWon,
+            seen: register_model.RegObs(
+                epoch: h3.pair.epoch,
+                attempt: auth2.attempt.lo,
+                permit_attempt: auth2.attempt.lo,
+                class: register_model.CLASS_PERMIT,
+            ),
+        ),
+    )
     let (s11, _) = move_kernel.step(take st, HeadRead(h3))
     st = take s11
-    list.push(mut trace, std.model.Seen(hint: LSettleWon, seen: register_model.RegObs(
-        epoch: h3.pair.epoch, attempt: auth2.attempt.lo, permit_attempt: auth2.attempt.lo,
-        class: register_model.CLASS_PERMIT)))
+    list.push(
+        mut trace,
+        std.model.Seen(
+            hint: LSettleWon,
+            seen: register_model.RegObs(
+                epoch: h3.pair.epoch,
+                attempt: auth2.attempt.lo,
+                permit_attempt: auth2.attempt.lo,
+                class: register_model.CLASS_PERMIT,
+            ),
+        ),
+    )
     // Rollback edit (desired_node = 1, gen 3) converges back to node 1 cleanly.
     let (s12, _) = move_kernel.step(take st, DesiredEdit(1, 3))
     let (s13, acts13) = move_kernel.step(take s12, RequestMove(1, 1, 3, 1))
@@ -497,17 +658,44 @@ fn sim_acto_desired_state_edits_and_conformance() -> Result[(), ()] {
     let Some(auth3) = find_issued_claim(acts13) else {
         fail("Acto rollback edit failed to authorize")
     }
-    list.push(mut trace, std.model.Seen(hint: LAuth, seen: register_model.RegObs(epoch: 3,
-        attempt: auth3.attempt.lo, permit_attempt: auth2.attempt.lo,
-        class: register_model.CLASS_PERMIT)))
+    list.push(
+        mut trace,
+        std.model.Seen(
+            hint: LAuth,
+            seen: register_model.RegObs(
+                epoch: 3,
+                attempt: auth3.attempt.lo,
+                permit_attempt: auth2.attempt.lo,
+                class: register_model.CLASS_PERMIT,
+            ),
+        ),
+    )
     let h4 = result.unwrap(mock_cas(mut reg, auth3))
-    list.push(mut trace, std.model.Seen(hint: LCasWon, seen: register_model.RegObs(
-        epoch: h4.pair.epoch, attempt: auth3.attempt.lo, permit_attempt: auth3.attempt.lo,
-        class: register_model.CLASS_PERMIT)))
+    list.push(
+        mut trace,
+        std.model.Seen(
+            hint: LCasWon,
+            seen: register_model.RegObs(
+                epoch: h4.pair.epoch,
+                attempt: auth3.attempt.lo,
+                permit_attempt: auth3.attempt.lo,
+                class: register_model.CLASS_PERMIT,
+            ),
+        ),
+    )
     let (s14, _) = move_kernel.step(take st, HeadRead(h4))
-    list.push(mut trace, std.model.Seen(hint: LSettleWon, seen: register_model.RegObs(
-        epoch: h4.pair.epoch, attempt: auth3.attempt.lo, permit_attempt: auth3.attempt.lo,
-        class: register_model.CLASS_PERMIT)))
+    list.push(
+        mut trace,
+        std.model.Seen(
+            hint: LSettleWon,
+            seen: register_model.RegObs(
+                epoch: h4.pair.epoch,
+                attempt: auth3.attempt.lo,
+                permit_attempt: auth3.attempt.lo,
+                class: register_model.CLASS_PERMIT,
+            ),
+        ),
+    )
     if s14.incumbent_node != 1 || s14.desired_node != 1 || list.len(s14.open_permits) != 0 {
         fail("Acto rollback did not converge to node 1")
     }

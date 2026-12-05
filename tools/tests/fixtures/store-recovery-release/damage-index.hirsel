@@ -26,8 +26,16 @@ fn fixture_cover_key(key: u64) -> Bytes {
 
 fn fixture_put_cover(mut tx: Tx, id: u32, key: u64, width: u64) -> Result[(), Error] {
     let p = failure_result_from_rep(catalog.logical_key(id, fixture_cover_key(key)))?
-    failure_result_from_rep(put_indexed(mut tx, id, 0, std.codec.of_u64(), list.new(), take p,
-        width, false))
+    failure_result_from_rep(put_indexed(
+        mut tx,
+        id,
+        0,
+        std.codec.of_u64(),
+        list.new(),
+        take p,
+        width,
+        false,
+    ))
 }
 
 fn damage_cover(mut tx: Tx, id: u32) -> Result[(), Error] {

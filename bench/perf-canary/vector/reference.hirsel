@@ -9,9 +9,9 @@ pub fn scalar(metric: Metric, a: List[f32], b: List[f32]) -> f32 {
     if list.len(b) != n {
         fail("float score dimension mismatch")
     }
-    let mut ab: Inline[f32, 8] =[0.0; 8]
-    let mut aa: Inline[f32, 8] =[0.0; 8]
-    let mut bb: Inline[f32, 8] =[0.0; 8]
+    let mut ab: Inline[f32, 8] = [0.0; 8]
+    let mut aa: Inline[f32, 8] = [0.0; 8]
+    let mut bb: Inline[f32, 8] = [0.0; 8]
     let bulk = n - n % 8
     let l2 = match metric {
         L2 => true,

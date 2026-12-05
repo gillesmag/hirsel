@@ -16,8 +16,13 @@ type DeclaredScalarExtractor[J, K, V]: send {
     by: StaticFn[fn(K, V) -> Result[J, Capacity]]
 }
 
-fn encode_index_entry_key[J](id: u32, kind: IndexKind, key: std.codec.Key[J], j: J,
-    primary: Bytes) -> Result[Bytes, Error] {
+fn encode_index_entry_key[J](
+    id: u32,
+    kind: IndexKind,
+    key: std.codec.Key[J],
+    j: J,
+    primary: Bytes,
+) -> Result[Bytes, Error] {
     let mut row = failure_result_from_rep(catalog.prefix(id))?
     std.codec.encode_key(key, mut row, j)
     if let Many = kind {
@@ -29,8 +34,11 @@ fn encode_index_entry_key[J](id: u32, kind: IndexKind, key: std.codec.Key[J], j:
     Ok(take row)
 }
 
-fn extract_declared_one[J, K, V](extractor: DeclaredScalarExtractor[J, K, V], raw: Bytes,
-    primary: Bytes) -> Result[(Bytes, Bytes), Error] {
+fn extract_declared_one[J, K, V](
+    extractor: DeclaredScalarExtractor[J, K, V],
+    raw: Bytes,
+    primary: Bytes,
+) -> Result[(Bytes, Bytes), Error] {
     let t = view extractor.table
     let k = failure_result_from_rep(catalog.decoded(std.codec.decode_key(t.key, primary)))?
     let v = row_value(t.readers, t.id, raw)?
@@ -46,8 +54,11 @@ fn extract_declared_one[J, K, V](extractor: DeclaredScalarExtractor[J, K, V], ra
     Ok((take row, take payload))
 }
 
-fn extract_declared[J, K, V, P](extractor: DeclaredExtractor[J, K, V, P], raw: Bytes,
-    primary: Bytes) -> Result[indexes.IndexValue, Error] {
+fn extract_declared[J, K, V, P](
+    extractor: DeclaredExtractor[J, K, V, P],
+    raw: Bytes,
+    primary: Bytes,
+) -> Result[indexes.IndexValue, Error] {
     let t = view extractor.table
     let k = failure_result_from_rep(catalog.decoded(std.codec.decode_key(t.key, primary)))?
     let v = row_value(t.readers, t.id, raw)?
@@ -80,41 +91,96 @@ fn extract_declared[J, K, V, P](extractor: DeclaredExtractor[J, K, V, P], raw: B
     Ok(indexes.IndexValue(keys: take keys, payload: take payload, sums: list.new()))
 }
 
-fn declare_binding[J, K, V, P](t: Table[K, V], record: indexes.Catalog, kind: IndexKind,
-    by: StaticFn[fn(K, V) -> Result[List[J], Capacity]], key: std.codec.Key[J],
-    take project: Option[catalog.IndexProjection[K, V, P]], cover_row: bool) ->
-    indexes.IndexRegistration {
-    let extractor: DeclaredExtractor[J, K, V, P] = DeclaredExtractor(table: clone(t), kind: kind,
-        id: record.id, key: key, by: by, project: take project, cover_row: cover_row)
-    let extract: own[send] fn(Bytes, Bytes) -> Result[indexes.IndexValue, types.Failure] = fn(
-        raw: Bytes, primary: Bytes) -> Result[indexes.IndexValue, types.Failure] {
+fn declare_binding[J, K, V, P](
+    t: Table[K, V],
+    record: indexes.Catalog,
+    kind: IndexKind,
+    by: StaticFn[fn(K, V) -> Result[List[J], Capacity]],
+    key: std.codec.Key[J],
+    take project: Option[catalog.IndexProjection[K, V, P]],
+    cover_row: bool,
+) -> indexes.IndexRegistration {
+    let extractor: DeclaredExtractor[
+        J,
+        K,
+        V,
+        P,
+    ] = DeclaredExtractor(
+        table: clone(t),
+        kind: kind,
+        id: record.id,
+        key: key,
+        by: by,
+        project: take project,
+        cover_row: cover_row,
+    )
+    let extract: own[send] fn(
+        Bytes,
+        Bytes,
+    ) -> Result[
+        indexes.IndexValue,
+        types.Failure,
+    ] = fn(raw: Bytes, primary: Bytes) -> Result[indexes.IndexValue, types.Failure] {
         failure_result_to_rep(extract_declared(extractor, raw, primary))
     }
-    indexes.index_registration(t.id, t.readers.current, record, take extract,
-        indexes.entry_key_end(key))
+    indexes.index_registration(
+        t.id,
+        t.readers.current,
+        record,
+        take extract,
+        indexes.entry_key_end(key),
+    )
 }
 
-fn declare_scalar_binding[J, K, V](t: Table[K, V], record: indexes.Catalog, kind: IndexKind,
-    by: StaticFn[fn(K, V) -> Result[J, Capacity]], key: std.codec.Key[J]) ->
-    indexes.IndexRegistration {
-    let one_extractor: DeclaredScalarExtractor[J, K, V] = DeclaredScalarExtractor(table: clone(t),
-        kind: kind, id: record.id, key: key, by: by)
-    let fallback_extractor: DeclaredScalarExtractor[J, K, V] = DeclaredScalarExtractor(
-        table: clone(t), kind: kind, id: record.id, key: key, by: by)
-    let extract_one: own[send] fn(Bytes, Bytes) -> Result[(Bytes, Bytes), types.Failure] = fn(
-        raw: Bytes, primary: Bytes) -> Result[(Bytes, Bytes), types.Failure] {
+fn declare_scalar_binding[J, K, V](
+    t: Table[K, V],
+    record: indexes.Catalog,
+    kind: IndexKind,
+    by: StaticFn[fn(K, V) -> Result[J, Capacity]],
+    key: std.codec.Key[J],
+) -> indexes.IndexRegistration {
+    let one_extractor: DeclaredScalarExtractor[
+        J,
+        K,
+        V,
+    ] = DeclaredScalarExtractor(table: clone(t), kind: kind, id: record.id, key: key, by: by)
+    let fallback_extractor: DeclaredScalarExtractor[
+        J,
+        K,
+        V,
+    ] = DeclaredScalarExtractor(table: clone(t), kind: kind, id: record.id, key: key, by: by)
+    let extract_one: own[send] fn(
+        Bytes,
+        Bytes,
+    ) -> Result[
+        (Bytes, Bytes),
+        types.Failure,
+    ] = fn(raw: Bytes, primary: Bytes) -> Result[(Bytes, Bytes), types.Failure] {
         failure_result_to_rep(extract_declared_one(one_extractor, raw, primary))
     }
-    let extract: own[send] fn(Bytes, Bytes) -> Result[indexes.IndexValue, types.Failure] = fn(
-        raw: Bytes, primary: Bytes) -> Result[indexes.IndexValue, types.Failure] {
-        let (take row, take payload) = failure_result_to_rep(
-            extract_declared_one(fallback_extractor, raw, primary))?
+    let extract: own[send] fn(
+        Bytes,
+        Bytes,
+    ) -> Result[
+        indexes.IndexValue,
+        types.Failure,
+    ] = fn(raw: Bytes, primary: Bytes) -> Result[indexes.IndexValue, types.Failure] {
+        let (
+            take row,
+            take payload,
+        ) = failure_result_to_rep(extract_declared_one(fallback_extractor, raw, primary))?
         let mut keys: List[Bytes] = list.with_capacity(1)
         list.push(mut keys, take row)
         Ok(indexes.IndexValue(keys: take keys, payload: take payload, sums: list.new()))
     }
-    indexes.scalar_index_registration(t.id, t.readers.current, record, take extract,
-        take extract_one, indexes.entry_key_end(key))
+    indexes.scalar_index_registration(
+        t.id,
+        t.readers.current,
+        record,
+        take extract,
+        take extract_one,
+        indexes.entry_key_end(key),
+    )
 }
 
 /// An index's build state (STORE-SPEC §1.2). Backfilling's cursor is the
@@ -129,14 +195,22 @@ pub type IndexState: codec + shareable + send =
 // The state tag is an index record's last byte, so a read checks Public
 // without decoding the record.
 fn copied_state(state: IndexState) -> Result[IndexState, Error] {
-    Ok(match state {
-        Public => Public,
-        Backfilling(None) => Backfilling(None),
-        Backfilling(Some(cursor)) => Backfilling(
-            Some(failure_result_from_rep(types.copied(cursor))?)),
-        Failed(first, second) => Failed(failure_result_from_rep(types.copied(first))?,
-            failure_result_from_rep(types.copied(second))?),
-    })
+    Ok(
+        match state {
+            Public => Public,
+            Backfilling(None) => Backfilling(None),
+            Backfilling(
+                Some(cursor),
+            ) => Backfilling(Some(failure_result_from_rep(types.copied(cursor))?)),
+            Failed(
+                first,
+                second,
+            ) => Failed(
+                failure_result_from_rep(types.copied(first))?,
+                failure_result_from_rep(types.copied(second))?,
+            ),
+        },
+    )
 }
 
 fn decode_catalog(raw: Bytes) -> Result[indexes.Catalog, Error] {
@@ -170,10 +244,24 @@ fn take_le(raw: Bytes, mut at: u64, width: u64) -> Result[u64, Error] {
     failure_result_from_rep(indexes.take_le(raw, mut at, width))
 }
 
-fn edit_frame(ops: pages.DataOps, below: List[Arc[pages.Staged]], extra: u64, key: Bytes,
-    value_size: Option[u64], frame: Option[u64], transaction: u64) -> Result[Option[u64], Error] {
-    failure_result_from_rep(
-        indexes.edit_frame(ops, below, extra, key, value_size, frame, transaction))
+fn edit_frame(
+    ops: pages.DataOps,
+    below: List[Arc[pages.Staged]],
+    extra: u64,
+    key: Bytes,
+    value_size: Option[u64],
+    frame: Option[u64],
+    transaction: u64,
+) -> Result[Option[u64], Error] {
+    failure_result_from_rep(indexes.edit_frame(
+        ops,
+        below,
+        extra,
+        key,
+        value_size,
+        frame,
+        transaction,
+    ))
 }
 
 fn entry_kind(shape: indexes.IndexShape) -> Result[IndexKind, Error] {
@@ -195,15 +283,20 @@ fn index_shape(kind: IndexKind) -> indexes.IndexShape {
 }
 
 fn public_index_state(state: indexes.BuildState) -> Result[IndexState, Error] {
-    Ok(match failure_result_from_rep(indexes.copy_build_state(state))? {
-        Public => Public,
-        Backfilling(take cursor) => Backfilling(take cursor),
-        Failed(take first, take second) => Failed(take first, take second),
-    })
+    Ok(
+        match failure_result_from_rep(indexes.copy_build_state(state))? {
+            Public => Public,
+            Backfilling(take cursor) => Backfilling(take cursor),
+            Failed(take first, take second) => Failed(take first, take second),
+        },
+    )
 }
 
-fn extract_index(extractor: indexes.RegisteredIndex, raw: Bytes, primary: Bytes) -> Result[
-    indexes.IndexValue, Error] {
+fn extract_index(
+    extractor: indexes.RegisteredIndex,
+    raw: Bytes,
+    primary: Bytes,
+) -> Result[indexes.IndexValue, Error] {
     failure_result_from_rep(indexes.extract_row(extractor, raw, primary))
 }
 

@@ -25,13 +25,15 @@ fn existing_payer() -> bool {
 }
 
 fn first_payer() -> u64 {
-    let r = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 0 {
-            let mut m: Map[u64, u64] = map.new()
-            map.insert(mut m, 7, 11)
-            0
-        }
-    })
+    let r = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 0 {
+                let mut m: Map[u64, u64] = map.new()
+                map.insert(mut m, 7, 11)
+                0
+            }
+        },
+    )
     match caught(take r) {
         Some(c) => c.requested * 100 + c.available,
         None => 0

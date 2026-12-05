@@ -80,8 +80,8 @@ const BATCH_HEADER_BYTES: u64 = 36u64
 
 const COMPLETE_HEADER_BYTES: u64 = 16u64
 
-pub const WIRE_FRAME_FLOOR: u64 = SESSION_OUTPUT_C * (DEFAULT_REPLY_MAX + REFUSAL_ROW_BYTES) +
-    BATCH_HEADER_BYTES
+pub const WIRE_FRAME_FLOOR: u64 = SESSION_OUTPUT_C * (DEFAULT_REPLY_MAX + REFUSAL_ROW_BYTES)
+    + BATCH_HEADER_BYTES
 
 fn socket_frame_at_least(floor: u64) -> u64 noalloc {
     1u64 << int.widen(64u32 - int.leading_zeros(floor - 1u64))
@@ -93,11 +93,18 @@ pub fn wire_socket_frame_floor() -> u64 noalloc {
 
 const RESET_HEADER_BYTES: u64 = 32u64
 
-pub fn single_call(stream: StreamId, p: u64, wire_slot: u32, deadline_ms: u32, take arg: Bytes) ->
-    Frame {
+pub fn single_call(
+    stream: StreamId,
+    p: u64,
+    wire_slot: u32,
+    deadline_ms: u32,
+    take arg: Bytes,
+) -> Frame {
     let mut items: List[CallItem] = list.with_capacity(1u64)
-    list.push(mut items,
-        CallItem(stream, p, slot: wire_slot, deadline_ms, arg: take arg, trace: None))
+    list.push(
+        mut items,
+        CallItem(stream, p, slot: wire_slot, deadline_ms, arg: take arg, trace: None),
+    )
     Call(take items, list.new())
 }
 
@@ -126,27 +133,28 @@ const DONE_POSITION_BYTES: u64 = 3u64 * bytes[u64]
 const RETURNED_OUTCOME_PREFIX_BYTES: u64 = 2u64 * bytes[u32]
 
 fn wire_done_size(o: Outcome) -> u64 noalloc {
-    DONE_POSITION_BYTES + match o {
-        Returned(b) => RETURNED_OUTCOME_PREFIX_BYTES + list.len(b),
-        Failed(OutOfBytes(_)) => 24u64,
-        Failed(ReplyMax(_)) => 24u64,
-        Failed(OutOfTime(_)) => 16u64,
-        Failed(Raised(_)) => 12u64,
-        Failed(Gone) => 8u64,
-        Failed(Conflict(index)) => 12u64 + list.len(string.as_bytes(index)),
-        Refused(Budget(_)) => 24u64,
-        Refused(Malformed(_)) => 20u64,
-        Refused(NoEntry) => 8u64,
-        Refused(Overloaded) => 8u64,
-        Refused(Deadline) => 8u64,
-        Refused(NotAllowed) => 8u64,
-        Refused(RequestMismatch) => 8u64,
-        Refused(HistoryUnavailable) => 8u64,
-        Refused(StreamFuture(_)) => 16u64,
-        Refused(Behind(_)) => 8u64 + POSITION_BYTES,
-        Abandoned => 4u64,
-        InDoubt => 4u64,
-    }
+    DONE_POSITION_BYTES
+        + match o {
+            Returned(b) => RETURNED_OUTCOME_PREFIX_BYTES + list.len(b),
+            Failed(OutOfBytes(_)) => 24u64,
+            Failed(ReplyMax(_)) => 24u64,
+            Failed(OutOfTime(_)) => 16u64,
+            Failed(Raised(_)) => 12u64,
+            Failed(Gone) => 8u64,
+            Failed(Conflict(index)) => 12u64 + list.len(string.as_bytes(index)),
+            Refused(Budget(_)) => 24u64,
+            Refused(Malformed(_)) => 20u64,
+            Refused(NoEntry) => 8u64,
+            Refused(Overloaded) => 8u64,
+            Refused(Deadline) => 8u64,
+            Refused(NotAllowed) => 8u64,
+            Refused(RequestMismatch) => 8u64,
+            Refused(HistoryUnavailable) => 8u64,
+            Refused(StreamFuture(_)) => 16u64,
+            Refused(Behind(_)) => 8u64 + POSITION_BYTES,
+            Abandoned => 4u64,
+            InDoubt => 4u64,
+        }
 }
 
 fn trace_payload(trace: Option[std.telemetry.Context]) -> u64 noalloc {
@@ -218,30 +226,73 @@ fn wire_output_size(f: Frame) -> u64 noalloc {
             }
             size
         },
-        Subscribe(_, _, arg, resume, freshness, trace) => 28u64 + trace_payload(trace) + list.len(
-            arg) + wire_optional_bytes(resume) + match freshness {
-            None => 0u64,
-            Some(Primary) => 4u64,
-            Some(AtLeast(_)) => 4u64 + POSITION_BYTES,
-            Some(BoundedStale(_)) => 12u64,
-        },
+        Subscribe(
+            _,
+            _,
+            arg,
+            resume,
+            freshness,
+            trace,
+        ) => 28u64
+            + trace_payload(trace)
+            + list.len(arg)
+            + wire_optional_bytes(resume)
+            + match freshness {
+                None => 0u64,
+                Some(Primary) => 4u64,
+                Some(AtLeast(_)) => 4u64 + POSITION_BYTES,
+                Some(BoundedStale(_)) => 12u64,
+            },
         Unsubscribe(_) => 8u64,
-        Welcome(caller, _, _, _, _, digest, target, _, _, _, _, _) => WELCOME_HEADER_BYTES +
-            list.len(caller.subject) + list.len(digest) + string.byte_len(target),
+        Welcome(
+            caller,
+            _,
+            _,
+            _,
+            _,
+            digest,
+            target,
+            _,
+            _,
+            _,
+            _,
+            _,
+        ) => WELCOME_HEADER_BYTES
+            + list.len(caller.subject)
+            + list.len(digest)
+            + string.byte_len(target),
         Placed(Ready(_)) => 12u64,
         Placed(Resolve(_, args)) => 16u64 + list.len(args),
         Placed(Gone) => 8u64,
-        Batch(_, _, _, groups, done, local) => BATCH_HEADER_BYTES + wire_groups_size(groups) +
-            wire_done_bytes(done) + wire_local_done_bytes(local),
-        Reset(_, _, _, done, local) => RESET_HEADER_BYTES + wire_done_bytes(done) +
-            wire_local_done_bytes(local),
+        Batch(
+            _,
+            _,
+            _,
+            groups,
+            done,
+            local,
+        ) => BATCH_HEADER_BYTES
+            + wire_groups_size(groups)
+            + wire_done_bytes(done)
+            + wire_local_done_bytes(local),
+        Reset(
+            _,
+            _,
+            _,
+            done,
+            local,
+        ) => RESET_HEADER_BYTES + wire_done_bytes(done) + wire_local_done_bytes(local),
         Ended(_, o) => 8u64 + wire_done_size(o) - DONE_POSITION_BYTES,
         Set(_, state) => 12u64 + wire_optional_bytes(state),
-        Send(_, destination, message) => 16u64 + (if let Some(_) = destination {
-            4u64
-        } else {
-            0u64
-        }) + list.len(message),
+        Send(_, destination, message) => 16u64
+            + (
+                if let Some(_) = destination {
+                    4u64
+                } else {
+                    0u64
+                }
+            )
+            + list.len(message),
         Live(parts) => {
             let mut size = 8u64
             for p in parts {
@@ -257,11 +308,14 @@ fn wire_output_size(f: Frame) -> u64 noalloc {
         Ping(_) => 12u64,
         Pong(_) => 12u64,
         Latest(_) => 20u64,
-        LatestPosition(_, latest) => 24u64 + (if let Some((_, digest)) = latest {
-            12u64 + list.len(digest)
-        } else {
-            0u64
-        }),
+        LatestPosition(_, latest) => 24u64
+            + (
+                if let Some((_, digest)) = latest {
+                    12u64 + list.len(digest)
+                } else {
+                    0u64
+                }
+            ),
         RefusedOpen(why) => wire_done_size(Refused(why)) - DONE_POSITION_BYTES,
     }
 }
@@ -299,17 +353,24 @@ fn unpack_group(packed: OwedGroup) -> Group {
         let (take value, take rows) = result.unwrap(std.codec.decode(payload_codec, packed.payload))
         return Complete(packed.sub, take value, take rows)
     }
-    let payload_codec: std.codec.Codec[(Option[Bytes], List[Row], List[GroupEvent])] =
-        std.codec.of()
-    let (take value, take rows, take events) = result.unwrap(
-        std.codec.decode(payload_codec, packed.payload))
+    let payload_codec: std.codec.Codec[
+        (Option[Bytes], List[Row], List[GroupEvent]),
+    ] = std.codec.of()
+    let (
+        take value,
+        take rows,
+        take events,
+    ) = result.unwrap(std.codec.decode(payload_codec, packed.payload))
     Delta(packed.sub, take value, take rows, take events)
 }
 
 fn wire_group_size(group: Group) -> u64 noalloc {
     match group {
-        Complete(_, value, rows) => COMPLETE_HEADER_BYTES + slot_payload_size(list.len(value),
-            rows),
+        Complete(
+            _,
+            value,
+            rows,
+        ) => COMPLETE_HEADER_BYTES + slot_payload_size(list.len(value), rows),
         Delta(_, value, rows, events) => {
             let mut size = 20u64 + slot_payload_size(wire_optional_bytes(value), rows)
             for occurrence in events {
@@ -350,8 +411,8 @@ fn retained_groups_charge(groups: List[Group]) -> u64 noalloc {
                 if let Some(changed) = value {
                     room_needed += wire_round(list.capacity(changed))
                 }
-                room_needed += retained_rows_charge(rows) + wire_round(
-                    32u64 * list.capacity(events))
+                room_needed += retained_rows_charge(rows)
+                    + wire_round(32u64 * list.capacity(events))
                 for occurrence in events {
                     room_needed += wire_round(list.capacity(occurrence.payload))
                 }
@@ -399,8 +460,11 @@ fn put_batch_prefix(mut dst: Bytes, version: u64, by: Server, age_ms: u64) {
     std.codec.put_u64(mut dst, age_ms)
 }
 
-fn encode_published_frame(out: std.wsock.Outbound, frame: Frame, tapes: List[OwedGroup]) -> Result[
-    Bytes, std.wsock.Error] {
+fn encode_published_frame(
+    out: std.wsock.Outbound,
+    frame: Frame,
+    tapes: List[OwedGroup],
+) -> Result[Bytes, std.wsock.Error] {
     if list.len(tapes) == 0u64 {
         return wire_encode(out, frame)
     }
@@ -409,65 +473,104 @@ fn encode_published_frame(out: std.wsock.Outbound, frame: Frame, tapes: List[Owe
     }
     let size = wire_output_size(frame) + cached_groups_size(tapes)
     let mut b: Bytes = list.new()
-    std.wsock.encode_parts(out, mut b, size, scoped fn(mut bytes_out: Bytes) -> Result[(), u16] {
-        put_batch_prefix(mut bytes_out, version, by, age_ms)
-        std.codec.put_u32(mut bytes_out, int.truncate(list.len(tapes) + list.len(extra_groups)))
-        for group in tapes {
-            std.codec.put_u32(mut bytes_out, if group.complete {
-                0u32
-            } else {
-                1u32
-            })
-            std.codec.put_u32(mut bytes_out, group.sub)
-            list.append(mut bytes_out, group.payload)
-        }
-        if list.len(extra_groups) != 0u64 {
-            let group_codec: std.codec.Codec[Group] = std.codec.of()
-            for group in extra_groups {
-                std.codec.encode(group_codec, mut bytes_out, group) ?=> |_| 1011u16
+    std.wsock.encode_parts(
+        out,
+        mut b,
+        size,
+        scoped fn(mut bytes_out: Bytes) -> Result[(), u16] {
+            put_batch_prefix(mut bytes_out, version, by, age_ms)
+            std.codec.put_u32(mut bytes_out, int.truncate(list.len(tapes) + list.len(extra_groups)))
+            for group in tapes {
+                std.codec.put_u32(
+                    mut bytes_out,
+                    if group.complete {
+                        0u32
+                    } else {
+                        1u32
+                    },
+                )
+                std.codec.put_u32(mut bytes_out, group.sub)
+                list.append(mut bytes_out, group.payload)
             }
-        }
-        let outcomes: std.codec.Codec[List[Done]] = std.codec.of_list()
-        std.codec.encode(outcomes, mut bytes_out, done) ?=> |_| 1011u16
-        let locals: std.codec.Codec[List[LocalDone]] = std.codec.of_list()
-        std.codec.encode(locals, mut bytes_out, local) ?=> |_| 1011u16
-        Ok(())
-    })?
+            if list.len(extra_groups) != 0u64 {
+                let group_codec: std.codec.Codec[Group] = std.codec.of()
+                for group in extra_groups {
+                    std.codec.encode(group_codec, mut bytes_out, group) ?=> |_| 1011u16
+                }
+            }
+            let outcomes: std.codec.Codec[List[Done]] = std.codec.of_list()
+            std.codec.encode(outcomes, mut bytes_out, done) ?=> |_| 1011u16
+            let locals: std.codec.Codec[List[LocalDone]] = std.codec.of_list()
+            std.codec.encode(locals, mut bytes_out, local) ?=> |_| 1011u16
+            Ok(())
+        },
+    )?
     Ok(take b)
 }
 
-fn filter_output_groups(take output: WireOutput, stamps: List[(u32, u64)], present: bool) -> Option[
-    WireOutput] {
-    let WireOutput(frame: take frame, encoded: take packed_rows, tapes: take packed,
-        marks: take marks, generations: take generations, external: external, check: check) =
-        take output
+fn filter_output_groups(
+    take output: WireOutput,
+    stamps: List[(u32, u64)],
+    present: bool,
+) -> Option[WireOutput] {
+    let WireOutput(
+        frame: take frame,
+        encoded: take packed_rows,
+        tapes: take packed,
+        marks: take marks,
+        generations: take generations,
+        external: external,
+        check: check,
+    ) = take output
     let Batch(version, by, age_ms, take groups, take done, take local) = take frame else {
         return None
     }
     let mut held = take groups
-    filter_content(mut held, stamps, present, fn(group: Group) -> u32 {
-        group_sub(group)
-    })
+    filter_content(
+        mut held,
+        stamps,
+        present,
+        fn(group: Group) -> u32 {
+            group_sub(group)
+        },
+    )
     let mut tapes = take packed
-    filter_content(mut tapes, stamps, present, fn(group: OwedGroup) -> u32 {
-        group.sub
-    })
+    filter_content(
+        mut tapes,
+        stamps,
+        present,
+        fn(group: OwedGroup) -> u32 {
+            group.sub
+        },
+    )
     let content = list.len(held) != 0u64 || list.len(tapes) != 0u64
-    if !content && list.len(done) == 0u64 && list.len(packed_rows) == 0u64 && list.len(local) ==
-        0u64 {
+    if !content
+        && list.len(done) == 0u64
+        && list.len(packed_rows) == 0u64
+        && list.len(local) == 0u64 {
         return None
     }
-    Some(WireOutput(frame: Batch(version, by, age_ms, take held, take done, take local),
-        encoded: take packed_rows, tapes: take tapes, marks: take marks,
-        generations: take generations, external: external, check: if content {
-        check
-    } else {
-        None
-    }))
+    Some(WireOutput(
+        frame: Batch(version, by, age_ms, take held, take done, take local),
+        encoded: take packed_rows,
+        tapes: take tapes,
+        marks: take marks,
+        generations: take generations,
+        external: external,
+        check: if content {
+            check
+        } else {
+            None
+        },
+    ))
 }
 
-fn filter_content[T](mut items: List[T], stamps: List[(u32, u64)], present: bool, sub_of: fn(T) ->
-    u32) {
+fn filter_content[T](
+    mut items: List[T],
+    stamps: List[(u32, u64)],
+    present: bool,
+    sub_of: fn(T) -> u32,
+) {
     let mut kept = 0u64
     for index in 0u64 .. list.len(items) {
         let listed = match sub_generation(stamps, sub_of(items[index])) {
@@ -492,22 +595,31 @@ fn exceeds(name: String, value: u64, limit: u64) -> Option[StartError] {
     Some(Exceeds(Bound(name: clone(name), value: value, limit: limit)))
 }
 
-fn place_wire_window(c: WireConfig, max_sessions: u64, target_size: u64,
-    settings: operator.BoundPlace) -> Result[operator.Window, StartError] {
+fn place_wire_window(
+    c: WireConfig,
+    max_sessions: u64,
+    target_size: u64,
+    settings: operator.BoundPlace,
+) -> Result[operator.Window, StartError] {
     if max_sessions == 0u64 {
         return Error(Missing("max_sessions"))
     }
     if max_sessions > WIRE_OWNER_LIMIT {
-        return Error(
-            Exceeds(Bound(name: "max_sessions", value: max_sessions, limit: WIRE_OWNER_LIMIT)))
+        return Error(Exceeds(Bound(
+            name: "max_sessions",
+            value: max_sessions,
+            limit: WIRE_OWNER_LIMIT,
+        )))
     }
     if let Some(take problem) = wire_problem(c, target_size) {
         return Error(take problem)
     }
     let window = operator.call_window(settings)
     if let Some(shortage) = wire_credit_budget(c, c.n_pool, max_sessions, window) {
-        return Error(
-            Open(Operator(UnderfundedWindow(shortage, operator.call_window_origin(settings)))))
+        return Error(Open(Operator(UnderfundedWindow(
+            shortage,
+            operator.call_window_origin(settings),
+        ))))
     }
     Ok(window)
 }

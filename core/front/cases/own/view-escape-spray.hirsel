@@ -134,9 +134,11 @@ fn pair_break(c: u64) -> u64 {
 }
 
 fn holder_break(c: u64) -> u64 {
-    let h = Holder(b: loop {
-        break string.as_bytes(anchor())
-    })
+    let h = Holder(
+        b: loop {
+            break string.as_bytes(anchor())
+        },
+    )
     let s = spray(64 * c)
     score(h.b)
 }

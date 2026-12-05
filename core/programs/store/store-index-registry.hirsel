@@ -37,14 +37,20 @@ pub opaque type IndexRegistry: send {
 }
 
 pub fn empty_index_registry() -> IndexRegistry {
-    IndexRegistry(rows: IndexRows(entries: map.new()), next_ordinal: 0, verifying: false,
-        retention: map.new())
+    IndexRegistry(
+        rows: IndexRows(entries: map.new()),
+        next_ordinal: 0,
+        verifying: false,
+        retention: map.new(),
+    )
 }
 
-pub fn entry_key_end[J](key: std.codec.Key[J]) -> own[send] fn(Bytes) -> Result[u64,
-    types.Failure] {
-    let end: own[send] fn(Bytes) -> Result[u64, types.Failure] = fn(raw: Bytes) -> Result[u64,
-        types.Failure] {
+pub fn entry_key_end[J](
+    key: std.codec.Key[J],
+) -> own[send] fn(Bytes) -> Result[u64, types.Failure] {
+    let end: own[send] fn(
+        Bytes,
+    ) -> Result[u64, types.Failure] = fn(raw: Bytes) -> Result[u64, types.Failure] {
         let mut at = 4u64
         let _ = catalog.decoded(std.codec.take_key_with(raw, mut at, key))?
         Ok(at)
@@ -52,21 +58,49 @@ pub fn entry_key_end[J](key: std.codec.Key[J]) -> own[send] fn(Bytes) -> Result[
     take end
 }
 
-pub fn index_registration(table: u32, schema: u16, record: Catalog, take extract: own[send] fn(
-    Bytes, Bytes) -> Result[IndexValue, types.Failure], take key_end: own[send] fn(Bytes) -> Result[
-    u64, types.Failure]) -> IndexRegistration {
-    IndexRegistration(table: table, index: RegisteredIndex(id: record.id, schema: schema,
-        ordinal: 0, by: clone(record.by), key: clone(record.key), extract: take extract,
-        extract_one: None, key_end: take key_end))
+pub fn index_registration(
+    table: u32,
+    schema: u16,
+    record: Catalog,
+    take extract: own[send] fn(Bytes, Bytes) -> Result[IndexValue, types.Failure],
+    take key_end: own[send] fn(Bytes) -> Result[u64, types.Failure],
+) -> IndexRegistration {
+    IndexRegistration(
+        table: table,
+        index: RegisteredIndex(
+            id: record.id,
+            schema: schema,
+            ordinal: 0,
+            by: clone(record.by),
+            key: clone(record.key),
+            extract: take extract,
+            extract_one: None,
+            key_end: take key_end,
+        ),
+    )
 }
 
-pub fn scalar_index_registration(table: u32, schema: u16, record: Catalog,
+pub fn scalar_index_registration(
+    table: u32,
+    schema: u16,
+    record: Catalog,
     take extract: own[send] fn(Bytes, Bytes) -> Result[IndexValue, types.Failure],
     take extract_one: own[send] fn(Bytes, Bytes) -> Result[(Bytes, Bytes), types.Failure],
-    take key_end: own[send] fn(Bytes) -> Result[u64, types.Failure]) -> IndexRegistration {
-    IndexRegistration(table: table, index: RegisteredIndex(id: record.id, schema: schema,
-        ordinal: 0, by: clone(record.by), key: clone(record.key), extract: take extract,
-        extract_one: Some(take extract_one), key_end: take key_end))
+    take key_end: own[send] fn(Bytes) -> Result[u64, types.Failure],
+) -> IndexRegistration {
+    IndexRegistration(
+        table: table,
+        index: RegisteredIndex(
+            id: record.id,
+            schema: schema,
+            ordinal: 0,
+            by: clone(record.by),
+            key: clone(record.key),
+            extract: take extract,
+            extract_one: Some(take extract_one),
+            key_end: take key_end,
+        ),
+    )
 }
 
 fn register_index(mut registry: IndexRegistry, take schema_binding: IndexRegistration) {
@@ -87,10 +121,18 @@ pub fn unique_owner_end(raw: Bytes) -> Result[u64, types.Failure] {
     Ok(at + width)
 }
 
-pub fn find_index_name(catalog_tree: pages.PageTree, table_id: u32, index_id: u32) -> Result[String,
-    types.Failure] {
-    let mut cursor = pages.open_page_range(catalog_tree, Some(catalog.index_prefix(table_id)?),
-        true, false, Some(types.copied(catalog.index_prefix(table_id + 1)?)?))?
+pub fn find_index_name(
+    catalog_tree: pages.PageTree,
+    table_id: u32,
+    index_id: u32,
+) -> Result[String, types.Failure] {
+    let mut cursor = pages.open_page_range(
+        catalog_tree,
+        Some(catalog.index_prefix(table_id)?),
+        true,
+        false,
+        Some(types.copied(catalog.index_prefix(table_id + 1)?)?),
+    )?
     // Unbounded: walks a cursor until its rows run out.
     while let Some((key, raw)) = catalog.next_bytes(mut cursor)? forever {
         if format.read_le(raw, 1, 4) == int.widen(index_id) {
@@ -179,12 +221,14 @@ pub type EntryKind: send = ManyEntry | UniqueEntry
 pub type BuildState: shareable + send = Backfilling(Option[Bytes]) | Public | Failed(Bytes, Bytes)
 
 pub fn copy_build_state(state: BuildState) -> Result[BuildState, types.Failure] {
-    Ok(match state {
-        Public => Public,
-        Backfilling(None) => Backfilling(None),
-        Backfilling(Some(cursor)) => Backfilling(Some(types.copied(cursor)?)),
-        Failed(first, second) => Failed(types.copied(first)?, types.copied(second)?),
-    })
+    Ok(
+        match state {
+            Public => Public,
+            Backfilling(None) => Backfilling(None),
+            Backfilling(Some(cursor)) => Backfilling(Some(types.copied(cursor)?)),
+            Failed(first, second) => Failed(types.copied(first)?, types.copied(second)?),
+        },
+    )
 }
 
 // The shape's catalog byte, which also compares two shapes.
@@ -271,8 +315,10 @@ pub fn decode_catalog(raw: Bytes) -> Result[Catalog, types.Failure] {
         let number: u16 = int.truncate(take_le(raw, mut at, 2)?)
         let fingerprint = take_le(raw, mut at, 8)?
         let schema = take_blob(raw, mut at)?
-        list.push(mut schemas,
-            catalog.ValueSchema(number: number, fingerprint: fingerprint, schema: take schema))
+        list.push(
+            mut schemas,
+            catalog.ValueSchema(number: number, fingerprint: fingerprint, schema: take schema),
+        )
     }
     let next_number: u16 = int.truncate(take_le(raw, mut at, 2)?)
     let by = take_blob(raw, mut at)?
@@ -303,8 +349,17 @@ pub fn decode_catalog(raw: Bytes) -> Result[Catalog, types.Failure] {
     if at != list.len(raw) {
         return Error(pages.malformed(at))
     }
-    Ok(Catalog(record: take record, id: id, owner: owner, epoch: epoch, key: take key,
-        schemas: take schemas, next: next_number, by: take by, revision: take revision))
+    Ok(Catalog(
+        record: take record,
+        id: id,
+        owner: owner,
+        epoch: epoch,
+        key: take key,
+        schemas: take schemas,
+        next: next_number,
+        by: take by,
+        revision: take revision,
+    ))
 }
 
 fn decode_index_record(raw: Bytes, mut at: u64) -> Result[IndexRecord, types.Failure] {
@@ -360,8 +415,12 @@ fn decode_index_record(raw: Bytes, mut at: u64) -> Result[IndexRecord, types.Fai
         return Error(pages.malformed(at))
     }
     at += 1
-    Ok(IndexRecord(shape, payload_schemas: take payload_schemas, projection: take projection_record,
-        state: take state))
+    Ok(IndexRecord(
+        shape,
+        payload_schemas: take payload_schemas,
+        projection: take projection_record,
+        state: take state,
+    ))
 }
 
 pub fn encode_catalog(c: Catalog) -> Result[Bytes, types.Failure] {
@@ -460,19 +519,23 @@ pub fn stage_drift(mut into: Option[List[(u32, u32)]], take seen: List[(u32, u32
 // Table `id`'s index records in catalog order, or None when it has none.
 // The catalog is resident and flat, so its ranks count them without a
 // cursor; a table with none, the common case, opens none.
-pub fn index_rows_in(catalog_tree: pages.PageTree, id: u32) -> Result[Option[pages.PageRange],
-    types.Failure] {
+pub fn index_rows_in(
+    catalog_tree: pages.PageTree,
+    id: u32,
+) -> Result[Option[pages.PageRange], types.Failure] {
     let low = catalog.index_prefix(id)?
     let high = catalog.index_prefix(id + 1)?
-    if page_layout.rank(catalog_tree.root, high, false) == page_layout.rank(catalog_tree.root, low,
-        false) {
+    if page_layout.rank(catalog_tree.root, high, false)
+        == page_layout.rank(catalog_tree.root, low, false) {
         return Ok(None)
     }
     Ok(Some(pages.open_page_range(catalog_tree, Some(take low), true, false, Some(take high))?))
 }
 
-pub fn index_catalog_in(catalog_tree: pages.PageTree, id: u32) -> Result[List[Catalog],
-    types.Failure] {
+pub fn index_catalog_in(
+    catalog_tree: pages.PageTree,
+    id: u32,
+) -> Result[List[Catalog], types.Failure] {
     let mut out: List[Catalog] = list.new()
     let Some(rows) = index_rows_in(catalog_tree, id)? else {
         return Ok(take out)
@@ -500,8 +563,11 @@ pub const INDEX_IDENTITY_BYTES: u64 = 160
 // Why a declared index differs from its stored record (`hirsel dry-run`'s
 // rebuild report): the catalog changes and the parts of the composite identity.
 // Older identities lack comparable storage fingerprints.
-pub fn rebuild_cause(old: Catalog, proposed: Catalog, ends: List[u64]) -> Result[String,
-    types.Failure] {
+pub fn rebuild_cause(
+    old: Catalog,
+    proposed: Catalog,
+    ends: List[u64],
+) -> Result[String, types.Failure] {
     let old_index = catalog_index(old)?
     let proposed_index = catalog_index(proposed)?
     let mut out = string.new()
@@ -521,8 +587,8 @@ pub fn rebuild_cause(old: Catalog, proposed: Catalog, ends: List[u64]) -> Result
         catalog.note_cause(mut out, "projection")
     }
     if old.revision != proposed.revision {
-        if list.len(old.revision) != INDEX_IDENTITY_BYTES || list.len(proposed.revision) !=
-            INDEX_IDENTITY_BYTES {
+        if list.len(old.revision) != INDEX_IDENTITY_BYTES
+            || list.len(proposed.revision) != INDEX_IDENTITY_BYTES {
             catalog.note_cause(mut out, "revision layout")
         } else {
             let mut from = 0u64
@@ -538,21 +604,35 @@ pub fn rebuild_cause(old: Catalog, proposed: Catalog, ends: List[u64]) -> Result
     Ok(take out)
 }
 
-pub fn edit_frame(ops: pages.DataOps, below: List[Arc[pages.Staged]], extra: u64, key: Bytes,
-    value_size: Option[u64], frame: Option[u64], transaction: u64) -> Result[Option[u64],
-    types.Failure] {
+pub fn edit_frame(
+    ops: pages.DataOps,
+    below: List[Arc[pages.Staged]],
+    extra: u64,
+    key: Bytes,
+    value_size: Option[u64],
+    frame: Option[u64],
+    transaction: u64,
+) -> Result[Option[u64], types.Failure] {
     let Some(current) = frame else {
         return Ok(None)
     }
     let width = match value_size {
         Some(size) => 13 + size,
         None => 9u64,
-    } + list.len(key)
+    }
+        + list.len(key)
     price_data_edit(ops, below, extra, key, current, transaction, width)
 }
 
-pub fn price_data_edit(ops: pages.DataOps, below: List[Arc[pages.Staged]], extra: u64, key: Bytes,
-    current: u64, transaction: u64, width: u64) -> Result[Option[u64], types.Failure] {
+pub fn price_data_edit(
+    ops: pages.DataOps,
+    below: List[Arc[pages.Staged]],
+    extra: u64,
+    key: Bytes,
+    current: u64,
+    transaction: u64,
+    width: u64,
+) -> Result[Option[u64], types.Failure] {
     let after = int.saturating_add(current - pages.old_data_op_size(ops, below, false, key), width)
     if int.saturating_add(after, extra) - 16 > transaction {
         return Error(Limit(Transaction))
@@ -620,8 +700,12 @@ pub fn matching_binding_index(bindings: IndexBindings, record: Catalog) -> Optio
     None
 }
 
-pub fn binding_for_schema(bindings: IndexBindings, table_id: u32, schema: u16, record: Catalog) ->
-    Option[View[RegisteredIndex]] in bindings {
+pub fn binding_for_schema(
+    bindings: IndexBindings,
+    table_id: u32,
+    schema: u16,
+    record: Catalog,
+) -> Option[View[RegisteredIndex]] in bindings {
     let n = list.len(bindings.items)
     for i in 0u64 .. n {
         let binding = view bindings.items[n - 1 - i]
@@ -704,8 +788,12 @@ pub fn write_rows(registry: IndexRegistry) -> View[IndexRows] in registry {
     view registry.rows
 }
 
-pub fn registered_index(registry: IndexRows, table_id: u32, schema: u16, record: Catalog) -> Option[
-    View[RegisteredIndex]] in registry {
+pub fn registered_index(
+    registry: IndexRows,
+    table_id: u32,
+    schema: u16,
+    record: Catalog,
+) -> Option[View[RegisteredIndex]] in registry {
     if let Some(held) = map.get(registry.entries, (table_id, record.id, schema)) {
         if matches_record(held, record) {
             return Some(held)
@@ -719,19 +807,26 @@ pub fn bound_tables(owner: IndexOwner) -> View[List[u32]] in owner {
     view owner.tables
 }
 
-pub fn bound_extractor(owner: IndexOwner, record: Catalog) -> Option[View[
-    RegisteredIndex]] in owner {
+pub fn bound_extractor(
+    owner: IndexOwner,
+    record: Catalog,
+) -> Option[View[RegisteredIndex]] in owner {
     walk_extractor(owner, record, false)
 }
 
 // A verify declaration bound the current release to the captured catalog id and key schema.
 // Its read-only walk checks the stored entries even when the extractor identity changed.
-pub fn walk_extractor(owner: IndexOwner, record: Catalog, report: bool) -> Option[View[
-    RegisteredIndex]] in owner {
+pub fn walk_extractor(
+    owner: IndexOwner,
+    record: Catalog,
+    report: bool,
+) -> Option[View[RegisteredIndex]] in owner {
     let verifying = report && owner.registry.verifying
     for ((table_id, index_id, _), held) in owner.registry.rows.entries {
-        if table_id == record.owner && index_id == record.id && held.key == record.key &&
-            (held.by == record.by || verifying) {
+        if table_id == record.owner
+            && index_id == record.id
+            && held.key == record.key
+            && (held.by == record.by || verifying) {
             return Some(held)
         }
     }
@@ -742,8 +837,11 @@ pub fn ordinal(extractor: RegisteredIndex) -> u64 {
     extractor.ordinal
 }
 
-pub fn extract_row(extractor: RegisteredIndex, raw: Bytes, primary: Bytes) -> Result[IndexValue,
-    types.Failure] {
+pub fn extract_row(
+    extractor: RegisteredIndex,
+    raw: Bytes,
+    primary: Bytes,
+) -> Result[IndexValue, types.Failure] {
     (extractor.extract)(raw, primary)
 }
 
@@ -755,8 +853,11 @@ pub fn has_scalar_extract(extractor: RegisteredIndex) -> bool {
     }
 }
 
-pub fn extract_row_one(extractor: RegisteredIndex, raw: Bytes, primary: Bytes) -> Result[(Bytes,
-    Bytes), types.Failure] {
+pub fn extract_row_one(
+    extractor: RegisteredIndex,
+    raw: Bytes,
+    primary: Bytes,
+) -> Result[(Bytes, Bytes), types.Failure] {
     let Some(one) = view extractor.extract_one else {
         fail("store: expected scalar index extractor")
     }
@@ -813,16 +914,21 @@ fn drift_slot(owner: IndexOwner, table: u32, id: u32) -> Option[u64] {
     None
 }
 
-pub fn count_drift(mut owner: IndexOwner, tree: pages.PageTree, seen: List[(u32, u32)]) -> Result[
-    (), types.Failure] {
+pub fn count_drift(
+    mut owner: IndexOwner,
+    tree: pages.PageTree,
+    seen: List[(u32, u32)],
+) -> Result[(), types.Failure] {
     for (table, id) in seen {
         if let Some(at) = drift_slot(owner, table, id) {
             owner.drift[at].count = int.saturating_add(owner.drift[at].count, 1)
         } else {
             let name = find_index_name(tree, table, id)?
             types.capacity(list.try_reserve(mut owner.drift, 1))?
-            list.push(mut owner.drift,
-                DriftRep(table: table, id: id, index: take name, count: 1, demoted: 0))
+            list.push(
+                mut owner.drift,
+                DriftRep(table: table, id: id, index: take name, count: 1, demoted: 0),
+            )
         }
     }
     Ok(())

@@ -156,13 +156,22 @@ fn table_write_cell(d: Dir, id: StoreId, first: u64, cell: TableCell) waits {
         table_write(d, table_path(subject, ".end"), end)
     }
     if cell.successor == TABLE_GOOD_SUCCESSOR {
-        table_write(d, table_path(successor, ""), table_successor(id, successor, table_boundary(
-            cell), table_base(cell)))
-        table_write(d, table_path(successor, ".end"), journal_end_bytes(id, successor,
-            TABLE_BOUNDARY))
+        table_write(
+            d,
+            table_path(successor, ""),
+            table_successor(id, successor, table_boundary(cell), table_base(cell)),
+        )
+        table_write(
+            d,
+            table_path(successor, ".end"),
+            journal_end_bytes(id, successor, TABLE_BOUNDARY),
+        )
     } else if cell.successor == TABLE_TORN_SUCCESSOR {
-        table_write(d, table_path(successor, ""), table_prefix(table_header(id, successor,
-            table_boundary(cell)), 40))
+        table_write(
+            d,
+            table_path(successor, ""),
+            table_prefix(table_header(id, successor, table_boundary(cell)), 40),
+        )
     }
 }
 
@@ -211,15 +220,32 @@ fn table_push_seen(mut out: String, seen: TableSeen) {
 }
 
 // The comparison of one witness to the cell's single expected answer.
-fn table_matches(cell: TableCell, expect: TableExpect, seen: TableSeen, trace: TableTrace,
-    subject: String) -> bool {
+fn table_matches(
+    cell: TableCell,
+    expect: TableExpect,
+    seen: TableSeen,
+    trace: TableTrace,
+    subject: String,
+) -> bool {
     let answer_matches = match seen {
-        SeenAccept(v) => (expect.answer == TABLE_ACCEPT || expect.answer == TABLE_TORN_STOP ||
-            expect.answer == TABLE_ABSENT) && v == expect.version,
+        SeenAccept(
+            v,
+        ) => (
+            expect.answer == TABLE_ACCEPT
+                || expect.answer == TABLE_TORN_STOP
+                || expect.answer == TABLE_ABSENT
+        )
+            && v == expect.version,
         SeenRetained => expect.answer == TABLE_RETAIN_PREVIOUS,
         SeenDiverged(b) => expect.answer == TABLE_DIVERGED && b == 0,
-        SeenCorrupt(file, offset) => file == subject && ((expect.answer == TABLE_CORRUPT_HEADER &&
-            offset == 0) || (expect.answer == TABLE_CORRUPT_FRAME && offset >= 72)),
+        SeenCorrupt(
+            file,
+            offset,
+        ) => file == subject
+            && (
+                (expect.answer == TABLE_CORRUPT_HEADER && offset == 0)
+                    || (expect.answer == TABLE_CORRUPT_FRAME && offset >= 72)
+            ),
         SeenDeadline => expect.answer == TABLE_DEADLINE_HIT,
         SeenOther(_) => false,
     }
@@ -232,8 +258,13 @@ fn table_matches(cell: TableCell, expect: TableExpect, seen: TableSeen, trace: T
     trace.walks == expect.walks && trace.probes == expect.probes
 }
 
-fn table_mismatch(mut report: String, mut shown: u64, cell: TableCell, expect: TableExpect,
-    seen: TableSeen) {
+fn table_mismatch(
+    mut report: String,
+    mut shown: u64,
+    cell: TableCell,
+    expect: TableExpect,
+    seen: TableSeen,
+) {
     shown += 1
     if shown > 8 {
         return
@@ -242,14 +273,20 @@ fn table_mismatch(mut report: String, mut shown: u64, cell: TableCell, expect: T
     string.push(mut report, table_cell_text(cell))
     string.push(mut report, ": expected ")
     table_push_answer(mut report, expect.answer)
-    string.push(mut report,
-        " v\(expect.version) walks \(expect.walks) probes \(expect.probes), saw ")
+    string.push(
+        mut report, " v\(expect.version) walks \(expect.walks) probes \(expect.probes), saw ",
+    )
     table_push_seen(mut report, seen)
 }
 
 // Owner witness: the real `open` over the cell's image.
-fn table_owner_witness(d: Dir, c: Clock, r: Random, tasks: Tasks, cell: TableCell) -> (TableSeen,
-    String) waits {
+fn table_owner_witness(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    cell: TableCell,
+) -> (TableSeen, String) waits {
     let (dir, id, first) = table_store(d, c, r, tasks)
     table_write_cell(dir, id, first, cell)
     let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
@@ -296,9 +333,18 @@ fn table_hold(directory: Dir, path: String, mode: OpenMode) -> HostFile waits {
 }
 
 fn table_serve(take fixture: TablePort) waits {
-    let TablePort(directory, port: take port, first: take first, successor: take successor,
-        subject: take subject, landed: take landed, hold: take hold, hold_lock, release_on_probe,
-        reports: take reports) = take fixture
+    let TablePort(
+        directory,
+        port: take port,
+        first: take first,
+        successor: take successor,
+        subject: take subject,
+        landed: take landed,
+        hold: take hold,
+        hold_lock,
+        release_on_probe,
+        reports: take reports,
+    ) = take fixture
     let mut server = take port
     let mut pending = take landed
     let mut segment: Option[HostFile] = match hold {
@@ -351,42 +397,61 @@ fn table_serve(take fixture: TablePort) waits {
                     Error(e) => Failed(e),
                 }
             },
-            ReadAt(file: id, at: at, room: room) => follower_deadline_read(mut server, mut call,
-                mut files, id, room, Some(at)),
-            Read(file: id, room: room) => follower_deadline_read(mut server, mut call, mut files,
-                id, room, None),
+            ReadAt(
+                file: id,
+                at: at,
+                room: room,
+            ) => follower_deadline_read(mut server, mut call, mut files, id, room, Some(at)),
+            Read(
+                file: id,
+                room: room,
+            ) => follower_deadline_read(mut server, mut call, mut files, id, room, None),
             StatFile(file: id) => {
-                follower_deadline_reply(follower_deadline_file(mut files, id, host.stat_file), fn(
-                    take s) {
-                    Stat(take s)
-                })
+                follower_deadline_reply(
+                    follower_deadline_file(mut files, id, host.stat_file),
+                    fn(take s) {
+                        Stat(take s)
+                    },
+                )
             },
-            SyncDir(..) => follower_deadline_reply(host.sync_dir(directory), fn(take ignored) {
-                Done
-            }),
-            Sync(file: id) => {
-                follower_deadline_reply(follower_deadline_file(mut files, id, host.sync), fn(
-                    take ignored) {
+            SyncDir(..) => follower_deadline_reply(
+                host.sync_dir(directory),
+                fn(take ignored) {
                     Done
-                })
+                },
+            ),
+            Sync(file: id) => {
+                follower_deadline_reply(
+                    follower_deadline_file(mut files, id, host.sync),
+                    fn(take ignored) {
+                        Done
+                    },
+                )
             },
             TryLockShared(file: id) => {
-                follower_deadline_reply(follower_deadline_file(mut files, id, host.try_lock_shared),
+                follower_deadline_reply(
+                    follower_deadline_file(mut files, id, host.try_lock_shared),
                     fn(take held) {
-                    Locked(held)
-                })
+                        Locked(held)
+                    },
+                )
             },
             Unlock(file: id) => {
-                follower_deadline_reply(follower_deadline_file(mut files, id, host.unlock), fn(
-                    take ignored) {
-                    Done
-                })
+                follower_deadline_reply(
+                    follower_deadline_file(mut files, id, host.unlock),
+                    fn(take ignored) {
+                        Done
+                    },
+                )
             },
             Close(file: id) => {
                 let file = option.unwrap(replace(mut files[id], None))
-                follower_deadline_reply(host.close(take file), fn(take ignored) {
-                    Done
-                })
+                follower_deadline_reply(
+                    host.close(take file),
+                    fn(take ignored) {
+                        Done
+                    },
+                )
             },
             Released(id: id) => {
                 let _ = replace(mut files[id], None)
@@ -420,8 +485,9 @@ fn table_terminal(cell: TableCell, first: u64) -> String {
     let subject = table_subject_seq(cell, first)
     if cell.successor == TABLE_GOOD_SUCCESSOR {
         table_path(subject + 1, "")
-    } else if cell.header == TABLE_BAD && cell.successor == TABLE_NO_SUCCESSOR && cell.end !=
-        TABLE_END_GOOD {
+    } else if cell.header == TABLE_BAD
+        && cell.successor == TABLE_NO_SUCCESSOR
+        && cell.end != TABLE_END_GOOD {
         table_path(first, "")
     } else {
         table_path(subject, "")
@@ -429,16 +495,29 @@ fn table_terminal(cell: TableCell, first: u64) -> String {
 }
 
 // Follower witness: the worker's real capture functions over the cell's image.
-fn table_follower_witness(d: Dir, c: Clock, r: Random, tasks: Tasks, cell: TableCell) -> (TableSeen,
-    TableTrace, String) waits {
+fn table_follower_witness(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    cell: TableCell,
+) -> (TableSeen, TableTrace, String) waits {
     let (dir, id, first) = table_store(d, c, r, tasks)
     let subject = table_subject_seq(cell, first)
     let (time, take hand) = provide.clock(0, 1369353600000)
     let mut progress = object_writer.LogCaptureProgress(next_id: 1, last: None)
     let previous: Option[Arc[object_writer.FollowCapture]] = if cell.previous == TABLE_ADVANCING {
         table_write_published(dir, id, first, cell)
-        let published = match log_follow_capture(dir, time, DEFAULT_LOCK_POLL_NS, TABLE_NO_DEADLINE,
-            mut progress, Some(id), TABLE_CEILING, None) {
+        let published = match log_follow_capture(
+            dir,
+            time,
+            DEFAULT_LOCK_POLL_NS,
+            TABLE_NO_DEADLINE,
+            mut progress,
+            Some(id),
+            TABLE_CEILING,
+            None,
+        ) {
             Ok(Some(take captured)) => take captured,
             _ => fail("recovery table: the fixture's published capture failed"),
         }
@@ -460,20 +539,34 @@ fn table_follower_witness(d: Dir, c: Clock, r: Random, tasks: Tasks, cell: Table
     } else {
         None
     }
-    let held = cell.fence == TABLE_LOCK_HELD || cell.fence == TABLE_WAIT || cell.fence ==
-        TABLE_DEADLINE
+    let held = cell.fence == TABLE_LOCK_HELD
+        || cell.fence == TABLE_WAIT
+        || cell.fence == TABLE_DEADLINE
     // A served port's room is held until the run ends (core.md, Served
     // ports), so each cell's proxy takes only what one capture stages.
     let (proxy, take port) = provide.dir(bytes 16384)
     let (reports, read_reports): (Sender[TableTrace], Receiver[TableTrace]) = channel.new(1)
-    let observer = task.spawn(tasks, bytes 1048576, TablePort(directory: dir, port: take port,
-        first: table_path(first, ""), successor: table_path(subject + 1, ""), subject: table_path(
-        subject, ""), landed: take landed, hold: if held {
-        Some(table_terminal(cell, first))
-    } else {
-        None
-    }, hold_lock: cell.fence == TABLE_LOCK_HELD, release_on_probe: cell.fence == TABLE_WAIT,
-        reports: take reports), table_serve)
+    let observer = task.spawn(
+        tasks,
+        bytes 1048576,
+        TablePort(
+            directory: dir,
+            port: take port,
+            first: table_path(first, ""),
+            successor: table_path(subject + 1, ""),
+            subject: table_path(subject, ""),
+            landed: take landed,
+            hold: if held {
+                Some(table_terminal(cell, first))
+            } else {
+                None
+            },
+            hold_lock: cell.fence == TABLE_LOCK_HELD,
+            release_on_probe: cell.fence == TABLE_WAIT,
+            reports: take reports,
+        ),
+        table_serve,
+    )
     let driver = if cell.fence == TABLE_WAIT || cell.fence == TABLE_DEADLINE {
         Some(task.spawn(tasks, bytes 65536, take hand, table_drive))
     } else {
@@ -481,8 +574,11 @@ fn table_follower_witness(d: Dir, c: Clock, r: Random, tasks: Tasks, cell: Table
         None
     }
     let outcome: Result[Option[Arc[object_writer.FollowCapture]], Error] = {
-        let mut source: object_writer.FollowerSource = DirectorySource(proxy, time,
-            DEFAULT_LOCK_POLL_NS)
+        let mut source: object_writer.FollowerSource = DirectorySource(
+            proxy,
+            time,
+            DEFAULT_LOCK_POLL_NS,
+        )
         match take previous {
             Some(take published) => {
                 let deadline = if cell.fence == TABLE_DEADLINE {
@@ -574,8 +670,9 @@ fn table_shard(d: Dir, c: Clock, r: Random, tasks: Tasks, entry: u64) -> Result[
     // Every disposition this entry point can give has a witness.
     for disposition in 0u64 .. TABLE_DISPOSITIONS {
         let possible = if entry == TABLE_OWNER {
-            disposition <= TABLE_ABSENT || disposition == TABLE_CORRUPT_HEADER || disposition ==
-                TABLE_CORRUPT_FRAME
+            disposition <= TABLE_ABSENT
+                || disposition == TABLE_CORRUPT_HEADER
+                || disposition == TABLE_CORRUPT_FRAME
         } else {
             true
         }
@@ -651,8 +748,12 @@ fn recovery_table_accounts_for_every_cell() -> Result[(), Error] {
 /// file, or accepts a bad frame below a certified boundary.
 /// oracle: STORE-SPEC §3.4 step 5, through the table's spec-only verdict.
 @test
-fn recovery_table_owner_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn recovery_table_owner_reopen(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     table_shard(d, c, r, tasks, TABLE_OWNER)
 }
 
@@ -660,7 +761,11 @@ fn recovery_table_owner_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
 /// behind its predecessor, or a bad frame below END is accepted.
 /// oracle: STORE-SPEC §3.3b and the monotone rule, through the spec-only verdict.
 @test
-fn recovery_table_live_follower_capture(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn recovery_table_live_follower_capture(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     table_shard(d, c, r, tasks, TABLE_FOLLOWER)
 }

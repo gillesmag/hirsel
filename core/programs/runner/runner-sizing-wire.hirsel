@@ -28,9 +28,18 @@ pub type SizeWireOverrides: codec {
 }
 
 fn no_wire_overrides() -> SizeWireOverrides noalloc {
-    SizeWireOverrides(max_sessions: None, pending_max: None, n_pool: None, n_relay: None,
-        local_members: None, n_service: None, n_granted: None, max_subs: None, max_frame: None,
-        budget: None)
+    SizeWireOverrides(
+        max_sessions: None,
+        pending_max: None,
+        n_pool: None,
+        n_relay: None,
+        local_members: None,
+        n_service: None,
+        n_granted: None,
+        max_subs: None,
+        max_frame: None,
+        budget: None,
+    )
 }
 
 pub type SizeWireQuote {
@@ -40,12 +49,18 @@ pub type SizeWireQuote {
     pool_floor: u64,
 }
 
-fn size_wire_room_floor(cfg: WireConfig, sessions: u64, rooms: RoomPlan, rosters: List[
-    SizeRoster]) -> Result[u64, SizeError] {
+fn size_wire_room_floor(
+    cfg: WireConfig,
+    sessions: u64,
+    rooms: RoomPlan,
+    rosters: List[SizeRoster],
+) -> Result[u64, SizeError] {
     if option.is_none(rooms.hooks) {
         if list.len(rosters) != 0u64 {
-            return Error(InvalidField(path: "session.n_relay",
-                reason: "a roster workload requires a registered Room"))
+            return Error(InvalidField(
+                path: "session.n_relay",
+                reason: "a roster workload requires a registered Room",
+            ))
         }
         return Ok(0u64)
     }
@@ -55,8 +70,9 @@ fn size_wire_room_floor(cfg: WireConfig, sessions: u64, rooms: RoomPlan, rosters
         if roster.args > ROOM_ARGS_MAX || roster.peers == 0u32 {
             return Error(InvalidField(path, reason: "invalid Room argument or peer bound"))
         }
-        let Some(one) = room_roster_bytes(roster.args, int.widen(roster.peers),
-            int.widen(roster.spokes)) else {
+        let Some(
+            one,
+        ) = room_roster_bytes(roster.args, int.widen(roster.peers), int.widen(roster.spokes)) else {
             return Error(SizeOverflow(path, operation: "Room roster charge"))
         }
         let all = size_product(path, roster.count, one)?
@@ -70,22 +86,37 @@ fn size_wire_room_floor(cfg: WireConfig, sessions: u64, rooms: RoomPlan, rosters
 fn size_wire_error(take problem: StartError) -> SizeError {
     match take problem {
         Missing(take path) => InvalidField(path: take path, reason: "required Wire setting"),
-        Exceeds(Bound(name: take field, ..)) => InvalidField(path: take field,
-            reason: "Wire value exceeds its declared limit"),
-        Full(cap) => Underfunded(path: "session.n_pool", needed: cap.requested,
-            available: cap.available),
+        Exceeds(
+            Bound(name: take field, ..),
+        ) => InvalidField(path: take field, reason: "Wire value exceeds its declared limit"),
+        Full(
+            cap,
+        ) => Underfunded(path: "session.n_pool", needed: cap.requested, available: cap.available),
         take detail => InvalidField(path: "session.n_pool", reason: start_text(detail)),
     }
 }
 
-fn size_wire(base: WireConfig, folded: RoomPlan, window: operator.Window, request: Sizing,
-    ladder: u64, demand: SizeWireDemand, pins: SizeWireOverrides) -> Result[SizeWireQuote,
-    SizeError] {
-    let sessions = size_count("place.max_sessions", order.max(1u64, demand.sessions), ladder,
-        size_targets(request.profile).wire, pins.max_sessions)?
+fn size_wire(
+    base: WireConfig,
+    folded: RoomPlan,
+    window: operator.Window,
+    request: Sizing,
+    ladder: u64,
+    demand: SizeWireDemand,
+    pins: SizeWireOverrides,
+) -> Result[SizeWireQuote, SizeError] {
+    let sessions = size_count(
+        "place.max_sessions",
+        order.max(1u64, demand.sessions),
+        ladder,
+        size_targets(request.profile).wire,
+        pins.max_sessions,
+    )?
     if sessions > WIRE_OWNER_LIMIT {
-        return Error(
-            InvalidField(path: "place.max_sessions", reason: "exceeds the Wire owner limit"))
+        return Error(InvalidField(
+            path: "place.max_sessions",
+            reason: "exceeds the Wire owner limit",
+        ))
     }
     let mut cfg: WireConfig = clone(base)
     let pending_min = if demand.sockets {
@@ -93,33 +124,65 @@ fn size_wire(base: WireConfig, folded: RoomPlan, window: operator.Window, reques
     } else {
         demand.pending
     }
-    cfg.socket.pending_max = size_allowance("session.socket.pending_max", pending_min,
-        order.min(1024u64, sessions), pins.pending_max)?
-    cfg.local_members = size_allowance("session.local_members", demand.local_members,
-        demand.local_members, pins.local_members)?
+    cfg
+        .socket
+        .pending_max = size_allowance(
+        "session.socket.pending_max",
+        pending_min,
+        order.min(1024u64, sessions),
+        pins.pending_max,
+    )?
+    cfg
+        .local_members = size_allowance(
+        "session.local_members",
+        demand.local_members,
+        demand.local_members,
+        pins.local_members,
+    )?
     if cfg.local_members > WIRE_OWNER_LIMIT {
-        return Error(
-            InvalidField(path: "session.local_members", reason: "exceeds the Wire owner limit"))
+        return Error(InvalidField(
+            path: "session.local_members",
+            reason: "exceeds the Wire owner limit",
+        ))
     }
-    cfg.n_service = size_allowance("session.n_service", base.n_service, base.n_service,
-        pins.n_service)?
-    cfg.n_granted = size_allowance("session.n_granted", base.n_granted, base.n_granted,
-        pins.n_granted)?
+    cfg
+        .n_service = size_allowance(
+        "session.n_service",
+        base.n_service,
+        base.n_service,
+        pins.n_service,
+    )?
+    cfg
+        .n_granted = size_allowance(
+        "session.n_granted",
+        base.n_granted,
+        base.n_granted,
+        pins.n_granted,
+    )?
     cfg.max_subs = size_allowance("session.max_subs", 1u64, base.max_subs, pins.max_subs)?
-    cfg.socket.max_frame = size_allowance("session.socket.max_frame", 1u64, base.socket.max_frame,
-        pins.max_frame)?
+    cfg
+        .socket
+        .max_frame = size_allowance(
+        "session.socket.max_frame",
+        1u64,
+        base.socket.max_frame,
+        pins.max_frame,
+    )?
     cfg.budget = size_allowance("session.budget", 1u64, base.budget, pins.budget)?
     let _ = size_sum("target", WELCOME_HEADER_BYTES + 32u64 + SUBJECT_MAX, demand.target_bytes)?
-    let pool_floor = wire_pool_floor_for_target(cfg, sessions, window,
-        demand.target_bytes) ?=> size_wire_error
+    let pool_floor = wire_pool_floor_for_target(cfg, sessions, window, demand.target_bytes)
+        ?=> size_wire_error
     cfg.n_pool = size_allowance("session.n_pool", pool_floor, pool_floor, pins.n_pool)?
     if cfg.n_pool > WIRE_POOL_BYTES {
         return Error(InvalidField(path: "session.n_pool", reason: "exceeds the Wire pool limit"))
     }
     if let Some(shortage) = wire_credit_budget(cfg, cfg.n_pool, sessions, window) {
         let cap = window_budget_capacity(shortage)
-        return Error(
-            Underfunded(path: "session.n_pool", needed: cap.requested, available: cap.available))
+        return Error(Underfunded(
+            path: "session.n_pool",
+            needed: cap.requested,
+            available: cap.available,
+        ))
     }
     let relay_floor = size_wire_room_floor(cfg, sessions, folded, demand.rosters)?
     cfg.n_relay = size_allowance("session.n_relay", relay_floor, relay_floor, pins.n_relay)?
@@ -128,8 +191,11 @@ fn size_wire(base: WireConfig, folded: RoomPlan, window: operator.Window, reques
     Ok(SizeWireQuote(config: take cfg, sessions, relay_floor, pool_floor))
 }
 
-fn size_wire_pool_ceiling(quoted: SizeWireQuote, window: operator.Window, quota: u64) -> Result[u64,
-    SizeError] {
+fn size_wire_pool_ceiling(
+    quoted: SizeWireQuote,
+    window: operator.Window,
+    quota: u64,
+) -> Result[u64, SizeError] {
     let floor = quoted.config.n_pool
     let grow_by = order.min(quota, WIRE_POOL_BYTES - floor)
     let ceiling = size_sum("session.n_pool", floor, grow_by)?

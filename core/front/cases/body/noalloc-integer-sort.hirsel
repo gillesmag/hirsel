@@ -46,12 +46,17 @@ fn signed_and_unsigned(n: u64) -> bool {
         list.push(mut unsigned, rank * 257)
         list.push(mut signed, (signed_rank - 64) * 257)
     }
-    result.unwrap(bound bytes 0 {
-        sort_u64(mut unsigned)
-        sort_with(mut signed, fn(mut values: List[i64]) {
-            list.sort_ordered(mut values)
-        })
-    })
+    result.unwrap(
+        bound bytes 0 {
+            sort_u64(mut unsigned)
+            sort_with(
+                mut signed,
+                fn(mut values: List[i64]) {
+                    list.sort_ordered(mut values)
+                },
+            )
+        },
+    )
     for i in 0u64 .. n {
         let signed_rank: i64 = int.narrow(i)
         if unsigned[i] != i * 257 || signed[i] != (signed_rank - 64) * 257 {

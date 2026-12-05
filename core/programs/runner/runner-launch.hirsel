@@ -3,9 +3,12 @@
 // a store operation or dry run, a selected install). A host serves such a Place through
 // its Front, which enters the factory and never this, so any other launch is refused. It
 // opens no listener.
-pub fn store_place[G: send, H: shareable + inert + send, A: send](process: Process, errors: Stderr,
-    tasks: Tasks, configure: scoped fn() -> Result[PlaceSetup[G, H, A], MainError] waits) -> Result[
-    (), Exit] waits {
+pub fn store_place[G: send, H: shareable + inert + send, A: send](
+    process: Process,
+    errors: Stderr,
+    tasks: Tasks,
+    configure: scoped fn() -> Result[PlaceSetup[G, H, A], MainError] waits,
+) -> Result[(), Exit] waits {
     if prepare_projection() {
         let setup = match configure() {
             Ok(take setup) => take setup,
@@ -20,15 +23,20 @@ pub fn store_place[G: send, H: shareable + inert + send, A: send](process: Proce
         }
         return private_start_exit(run_class_install(local_place_run(store_config(take setup))))
     }
-    serve_main(process, errors, tasks, scoped fn(take _stop: Receiver[()]) -> Result[Ended,
-        MainError] waits {
-        run_store_place(local_place_run(store_config(configure()?)), Some(errors))
-    })
+    serve_main(
+        process,
+        errors,
+        tasks,
+        scoped fn(take _stop: Receiver[()]) -> Result[Ended, MainError] waits {
+            run_store_place(local_place_run(store_config(configure()?)), Some(errors))
+        },
+    )
 }
 
 /// Run a hosted Place's executable install, preview or prepare without a diagnostic grant.
-pub fn store_hosted[G: send, H: shareable + inert + send, A: send](take config: HostedConfig[G, H,
-    (), A]) -> Result[(), Exit] waits {
+pub fn store_hosted[G: send, H: shareable + inert + send, A: send](
+    take config: HostedConfig[G, H, (), A],
+) -> Result[(), Exit] waits {
     if prepare_projection() {
         return private_start_exit(run_packed_prepare(hosted_place_run(take config)))
     }
@@ -46,26 +54,43 @@ fn private_start_exit(take ended: Result[Ended, MainError]) -> Result[(), Exit] 
     }
 }
 
-fn run_class_install[G: send, H: shareable + inert + send, A: send](take configured: PlaceRun[G, H,
-    (), A]) -> Result[Ended, MainError] waits {
+fn run_class_install[G: send, H: shareable + inert + send, A: send](
+    take configured: PlaceRun[G, H, (), A],
+) -> Result[Ended, MainError] waits {
     let fields = class_install_fields(configured.clock) ?=> Start
     let n_place = fields.image.n_place
     let mut made = activate_place(configured.place, n_place)
     let shape = activation_shape(made)
     let head = head_owner(activation_owners(mut made))
-    let reservation = reserve_place_store(shape, operator.defaults(), configured, n_place, n_place,
-        true, scoped fn(_short: store.Shortage, _cap: Capacity) -> () {})
+    let reservation = reserve_place_store(
+        shape,
+        operator.defaults(),
+        configured,
+        n_place,
+        n_place,
+        true,
+        scoped fn(_short: store.Shortage, _cap: Capacity) -> () {},
+    )
     let installed = match take reservation {
-        Ok((take options, _, _, _, _)) => operate_install(take head, take configured, take options,
-            ClassInstall(fields.activation), n_place),
+        Ok(
+            (take options, _, _, _, _),
+        ) => operate_install(
+            take head,
+            take configured,
+            take options,
+            ClassInstall(fields.activation),
+            n_place,
+        ),
         Error(take problem) => Error(take problem),
     }
     release_activation(take made)
     Ok(finish_install(take installed) ?=> Start)
 }
 
-fn run_store_place[G: send, H: shareable + inert + send, A: send](take configured: PlaceRun[G, H,
-    (), A], report: Option[Stderr]) -> Result[Ended, MainError] waits {
+fn run_store_place[G: send, H: shareable + inert + send, A: send](
+    take configured: PlaceRun[G, H, (), A],
+    report: Option[Stderr],
+) -> Result[Ended, MainError] waits {
     let launch = launch_env()
     if !stores_only(launch, configured.selection) {
         return Error(Start(Missing("serving startup")))
@@ -73,8 +98,15 @@ fn run_store_place[G: send, H: shareable + inert + send, A: send](take configure
     let held = launch_n_place(configured.n_place)
     let mut made = activate_place(configured.place, held)
     let shape = activation_shape(made)
-    let ended = store_launch(launch, shape, head_owner(activation_owners(mut made)),
-        take configured, report, held, operator.defaults())
+    let ended = store_launch(
+        launch,
+        shape,
+        head_owner(activation_owners(mut made)),
+        take configured,
+        report,
+        held,
+        operator.defaults(),
+    )
     release_activation(take made)
     let funded: Result[Ended, StartError] = match take ended {
         Error(Open(Store(Full(OpeningShare(cap))))) => Error(hosting_shortage(cap)),
@@ -83,13 +115,27 @@ fn run_store_place[G: send, H: shareable + inert + send, A: send](take configure
     Ok((take funded) ?=> Start)
 }
 
-pub fn operate_report[G: send, H: shareable + inert + send, S: send, A: send](take p: PlaceConfig[G,
-    H, S, A], take stop: Receiver[()], status: Latest[Status], take watching: Option[Sender[
-    Receiver[Phase]]], errors: Stderr) -> Result[Ended, StartError] waits {
+pub fn operate_report[G: send, H: shareable + inert + send, S: send, A: send](
+    take p: PlaceConfig[G, H, S, A],
+    take stop: Receiver[()],
+    status: Latest[Status],
+    take watching: Option[Sender[Receiver[Phase]]],
+    errors: Stderr,
+) -> Result[Ended, StartError] waits {
     let mut made = activate(p)
     let held = launch_n_place(p.n_place)
-    let ended = operate_with_report(mut made, take p, InUnit(take stop), status, take watching,
-        None, Some(errors), None, held, operator.defaults())
+    let ended = operate_with_report(
+        mut made,
+        take p,
+        InUnit(take stop),
+        status,
+        take watching,
+        None,
+        Some(errors),
+        None,
+        held,
+        operator.defaults(),
+    )
     release_activation(take made)
     take ended
 }

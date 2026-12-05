@@ -3,7 +3,10 @@
 // a witness that dropped it would decode values its hook refuses.
 // expect: accept
 @validate(check_site)
-type Site { retries: u64 }
+type Site {
+    retries: u64
+}
+
 fn check_site(s: Site, mut c: std.data.Check[Site]) -> () {
     if s.retries > 8 {
         let at = std.data.path(s, "retries")

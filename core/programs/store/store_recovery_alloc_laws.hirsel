@@ -12,8 +12,12 @@ type RecoveryHistory: send {
     floor: u64
 }
 
-fn recovery_commit(mut db: Db, rows: Table[u64, Bytes], key: u64, edit: u8) -> Result[(),
-    Error] waits {
+fn recovery_commit(
+    mut db: Db,
+    rows: Table[u64, Bytes],
+    key: u64,
+    edit: u8,
+) -> Result[(), Error] waits {
     let main = main_branch(db)
     let mut edits: List[(u64, Option[u8])] = list.with_capacity(1)
     list.push(mut edits, (key, Some(edit)))
@@ -23,18 +27,33 @@ fn recovery_commit(mut db: Db, rows: Table[u64, Bytes], key: u64, edit: u8) -> R
     durable(mut db, ticket)
 }
 
-fn recovery_cut(tasks: Tasks, c: Clock, r: Random, observe: bool) -> Result[RecoveryCut,
-    Error] waits {
+fn recovery_cut(
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    observe: bool,
+) -> Result[RecoveryCut, Error] waits {
     let mut options = csim_publication_options()
     let (take tap, take observed) = if observe {
-        let (send, recv): (Sender[List[std.sim.fs.IoEvent]], Receiver[List[std.sim.fs.IoEvent]]) =
-            channel.new(1)
+        let (
+            send,
+            recv,
+        ): (Sender[List[std.sim.fs.IoEvent]], Receiver[List[std.sim.fs.IoEvent]]) = channel.new(1)
         (Some(IoOrder(take send)), Some(take recv))
     } else {
         (None, None)
     }
-    let (root, server) = sim_disk_mount_with(tasks, c, std.sim.fs.new(), std.sim.world.plan(3684),
-        CSIM_ROOM, take tap)
+    let (
+        root,
+        server,
+    ) = sim_disk_mount_with(
+        tasks,
+        c,
+        std.sim.fs.new(),
+        std.sim.world.plan(3684),
+        CSIM_ROOM,
+        take tap,
+    )
     let dir = csim_publication_set_up(root, "store")?
     let mut db = open_funded(tasks, dir, c, r, options)?
     let rows = csim_schema(mut db)?
@@ -75,9 +94,13 @@ fn recovery_cut(tasks: Tasks, c: Clock, r: Random, observe: bool) -> Result[Reco
     std.sim.fs.crash(mut image, mut cut)
     options.create = false
     options.lock_wait_ms = 0
-    Ok(RecoveryCut(image: take image, options: take options,
-        history: RecoveryHistory(rows: take rows, pinned_version, floor), trace: take trace,
-        packs: take packs))
+    Ok(RecoveryCut(
+        image: take image,
+        options: take options,
+        history: RecoveryHistory(rows: take rows, pinned_version, floor),
+        trace: take trace,
+        packs: take packs,
+    ))
 }
 
 fn recovery_history(db: Db, fixture: RecoveryHistory) -> Result[(), Error] waits {
@@ -89,9 +112,10 @@ fn recovery_history(db: Db, fixture: RecoveryHistory) -> Result[(), Error] waits
         return Error(Missing("recovery changed the acknowledged history floor"))
     }
     let rd = reader(db, 0)?
-    if get(rd, before, fixture.rows, 1)? != Some(csim_value(1, 11)) || get(rd, before, fixture.rows,
-        2)? != Some(csim_value(2, 12)) || get(rd, head, fixture.rows, 1)? != Some(csim_value(1,
-        21)) || get(rd, head, fixture.rows, 2)? != Some(csim_value(2, 22)) {
+    if get(rd, before, fixture.rows, 1)? != Some(csim_value(1, 11))
+        || get(rd, before, fixture.rows, 2)? != Some(csim_value(2, 12))
+        || get(rd, head, fixture.rows, 1)? != Some(csim_value(1, 21))
+        || get(rd, head, fixture.rows, 2)? != Some(csim_value(2, 22)) {
         return Error(Missing("recovery changed the two-key history"))
     }
     Ok(())
@@ -104,8 +128,12 @@ type CutOrder =
     | MissingExposure
     | Ordered(u64, u64)
 
-fn checkpoint_order(trace: List[std.sim.fs.IoEvent], packs: List[String], expose: u64, ack: u64) ->
-    CutOrder {
+fn checkpoint_order(
+    trace: List[std.sim.fs.IoEvent],
+    packs: List[String],
+    expose: u64,
+    ack: u64,
+) -> CutOrder {
     let Renamed(dir, target, manifest_node, exposed_names) = trace[expose] else {
         return MissingExposure
     }
@@ -121,8 +149,8 @@ fn checkpoint_order(trace: List[std.sim.fs.IoEvent], packs: List[String], expose
             DirectorySynced(node, names) if node == dir => {
                 if i < expose {
                     dir_sync = Some(i)
-                } else if map.get(names, target) == Some(view manifest_node) && first_final ==
-                    None {
+                } else if map.get(names, target) == Some(view manifest_node)
+                    && first_final == None {
                     first_final = Some(i)
                 }
             },
@@ -155,8 +183,11 @@ fn checkpoint_order(trace: List[std.sim.fs.IoEvent], packs: List[String], expose
 }
 
 @test
-fn test_directory_checkpoint_barrier_order(tasks: Tasks, c: Clock, r: Random) -> Result[(),
-    Error] waits {
+fn test_directory_checkpoint_barrier_order(
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+) -> Result[(), Error] waits {
     let fixture = recovery_cut(tasks, c, r, true)?
     let mut marks: List[u64] = list.new()
     for i in 0u64 .. list.len(fixture.trace) {
@@ -184,22 +215,32 @@ fn test_directory_checkpoint_barrier_order(tasks: Tasks, c: Clock, r: Random) ->
         return Error(Missing("checkpoint exposed MANIFEST or replied before a barrier"))
     }
     let mirror_expose = exposures[1u64].0
-    let Ordered(_, post_mirror) = checkpoint_order(fixture.trace, fixture.packs, mirror_expose,
-        replied) else {
+    let Ordered(
+        _,
+        post_mirror,
+    ) = checkpoint_order(fixture.trace, fixture.packs, mirror_expose, replied) else {
         return Error(Missing("checkpoint mirror manifest slot exposed before a barrier"))
     }
     let mut no_pack_barrier: List[std.sim.fs.IoEvent] = clone(fixture.trace)
     let _ = list.remove(mut no_pack_barrier, pre)
-    if let MissingPackBarrier = checkpoint_order(no_pack_barrier, fixture.packs, expose - 1,
-        replied - 1) {
+    if let MissingPackBarrier = checkpoint_order(
+        no_pack_barrier,
+        fixture.packs,
+        expose - 1,
+        replied - 1,
+    ) {
         ()
     } else {
         return Error(Missing("trace without the pack barrier was accepted"))
     }
     let mut no_final_barrier: List[std.sim.fs.IoEvent] = clone(fixture.trace)
     let _ = list.remove(mut no_final_barrier, post_mirror)
-    if let MissingManifestBarrier = checkpoint_order(no_final_barrier, fixture.packs, mirror_expose,
-        replied - 1) {
+    if let MissingManifestBarrier = checkpoint_order(
+        no_final_barrier,
+        fixture.packs,
+        mirror_expose,
+        replied - 1,
+    ) {
         Ok(())
     } else {
         Error(Missing("trace without the final MANIFEST barrier was accepted"))

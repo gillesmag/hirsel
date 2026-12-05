@@ -26,17 +26,25 @@ fn class_rig(c: Clock, rnd: Random, children: u32) -> Rig waits {
     for i in 0u64 .. 32u64 {
         list.push(mut secret, int.narrow(i))
     }
-    let line = ClassLine(template: fixed_line(image(), list.new()), children: children,
-        memory: None, retire: Keep, prefix: "places")
+    let line = ClassLine(
+        template: fixed_line(image(), list.new()),
+        children: children,
+        memory: None,
+        retire: Keep,
+        prefix: "places",
+    )
     // The PlaceKey vectors need a known secret, so the row is written with one in place of
     // the host's draw.
     let made = {
         let t = view r.h.t
-        store.run(mut r.h.db, None,
-            (store.copy_env(line), store.copy_env(secret), store.copy_env(t)), fn(mut tx, env) ->
-            Result[(), Refused] {
-            class_put(mut tx, env.2, repos(), env.0, env.1, Some(harness_class_image(image())))
-        })
+        store.run(
+            mut r.h.db,
+            None,
+            (store.copy_env(line), store.copy_env(secret), store.copy_env(t)),
+            fn(mut tx, env) -> Result[(), Refused] {
+                class_put(mut tx, env.2, repos(), env.0, env.1, Some(harness_class_image(image())))
+            },
+        )
     }
     let _ = must(decided(mut r.h, take made), "class_put")
     let _ = must(synced(mut r.h), "class sync")
@@ -117,37 +125,57 @@ fn start_child(mut r: Rig, place: String) -> launcher.Child waits {
 @test
 fn class_ensure_one_child_per_key(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = class_rig(c, rnd, 2u32)
-    expect(is_created(ensure_of(mut r, "r-1", "seed-a"), PLACE_R1),
-        "ensure: the first call did not create the child at the spec's PlaceKey")
+    expect(
+        is_created(ensure_of(mut r, "r-1", "seed-a"), PLACE_R1),
+        "ensure: the first call did not create the child at the spec's PlaceKey",
+    )
     expect(is_clean(r, PLACE_R1), "ensure: the child has no Clean wake row")
     let once = catalog_version(r)
-    expect(is_existing(ensure_of(mut r, "r-1", "seed-a"), PLACE_R1),
-        "ensure: the second call did not answer Exists with the same PlaceKey")
+    expect(
+        is_existing(ensure_of(mut r, "r-1", "seed-a"), PLACE_R1),
+        "ensure: the second call did not answer Exists with the same PlaceKey",
+    )
     expect(catalog_version(r) == once, "ensure: the second call committed")
     let swapped = ensure_of(mut r, "r-1", "seed-b")
-    expect(match swapped {
-        Error(PlaceConflict) => true,
-        _ => false
-    }, "ensure: another seed did not answer Conflict")
+    expect(
+        match swapped {
+            Error(PlaceConflict) => true,
+            _ => false
+        },
+        "ensure: another seed did not answer Conflict",
+    )
     expect(catalog_version(r) == once, "ensure: a Conflict committed")
     expect(listed(r, None, 10u32) == "r-1=\(PLACE_R1)", "list: not the one committed child")
-    expect(is_created(ensure_of(mut r, "r-2", "seed-a"), PLACE_R2),
-        "ensure: the second key was not created at the spec's PlaceKey")
+    expect(
+        is_created(ensure_of(mut r, "r-2", "seed-a"), PLACE_R2),
+        "ensure: the second key was not created at the spec's PlaceKey",
+    )
     let both = catalog_version(r)
-    expect(match ensure_of(mut r, "r-3", "seed-a") {
-        Error(PlaceFull(ClassBound(n))) => n == 2u32,
-        _ => false
-    }, "ensure: a full class did not answer Full(Class(2))")
-    expect(catalog_version(r) == both && !has_group(r, PLACE_R3),
-        "ensure: a refused call changed the catalog")
-    expect(listed(r, None, 10u32) == "r-2=\(PLACE_R2),r-1=\(PLACE_R1)",
-        "list: not both children in ascending PlaceKey order")
-    expect(listed(r, Some(string.from(PLACE_R2)), 10u32) == "r-1=\(PLACE_R1)",
-        "list: `after` did not start after the named child")
+    expect(
+        match ensure_of(mut r, "r-3", "seed-a") {
+            Error(PlaceFull(ClassBound(n))) => n == 2u32,
+            _ => false
+        },
+        "ensure: a full class did not answer Full(Class(2))",
+    )
+    expect(
+        catalog_version(r) == both && !has_group(r, PLACE_R3),
+        "ensure: a refused call changed the catalog",
+    )
+    expect(
+        listed(r, None, 10u32) == "r-2=\(PLACE_R2),r-1=\(PLACE_R1)",
+        "list: not both children in ascending PlaceKey order",
+    )
+    expect(
+        listed(r, Some(string.from(PLACE_R2)), 10u32) == "r-1=\(PLACE_R1)",
+        "list: `after` did not start after the named child",
+    )
     expect(listed(r, None, 1u32) == "r-2=\(PLACE_R2)", "list: `limit` was not kept")
     let mut again = restart(take r, 4u64)
-    expect(is_existing(ensure_of(mut again, "r-1", "seed-a"), PLACE_R1),
-        "ensure: a restarted host did not answer Exists")
+    expect(
+        is_existing(ensure_of(mut again, "r-1", "seed-a"), PLACE_R1),
+        "ensure: a restarted host did not answer Exists",
+    )
     Ok(())
 }
 
@@ -160,8 +188,15 @@ fn class_ensure_one_child_per_key(c: Clock, rnd: Random) -> Result[(), ()] waits
 @test
 fn class_gone_is_final(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = class_rig(c, rnd, 1u32)
-    let cap = must(set_quota(mut r.h, "ci",
-        Quota(groups: 2u64, live: 2u64, template_bytes: None, deploy_rate: None), r.now), "quota")
+    let cap = must(
+        set_quota(
+            mut r.h,
+            "ci",
+            Quota(groups: 2u64, live: 2u64, template_bytes: None, deploy_rate: None),
+            r.now,
+        ),
+        "quota",
+    )
     pump(mut r, take cap)
     expect(is_created(ensure_of(mut r, "r-1", "seed-a"), PLACE_R1), "remove: no first child")
     let Ok(take closing) = place_remove(mut r.h, repos(), string.as_bytes("r-1")) else {
@@ -180,8 +215,10 @@ fn class_gone_is_final(c: Clock, rnd: Random) -> Result[(), ()] waits {
     }
     expect(catalog_version(r) == removed, "remove: a remove with no child committed")
     // The class bound is 1 and the tenant's is the Hub and one child: both were released.
-    expect(is_created(ensure_of(mut r, "r-2", "seed-a"), PLACE_R2),
-        "remove: a cold child's charges were not released")
+    expect(
+        is_created(ensure_of(mut r, "r-2", "seed-a"), PLACE_R2),
+        "remove: a cold child's charges were not released",
+    )
     // A live child: `remove` marks it retiring and asks the launcher to drain it.
     let serving = start_child(mut r, PLACE_R2)
     let Ok(take draining) = place_remove(mut r.h, repos(), string.as_bytes("r-2")) else {
@@ -191,20 +228,28 @@ fn class_gone_is_final(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(has_group(r, PLACE_R2), "remove: a live child's row did not wait for its drain")
     expect(is_gone(ensure_of(mut r, "r-2", "seed-a")), "remove: a retiring key was not Gone")
     expect(listed(r, None, 10u32) == "", "list: names a retiring child")
-    expect(is_created(ensure_of(mut r, "r-3", "seed-a"), PLACE_R3),
-        "remove: a retiring child's charges were not released")
+    expect(
+        is_created(ensure_of(mut r, "r-3", "seed-a"), PLACE_R3),
+        "remove: a retiring child's charges were not released",
+    )
     let mut again = restart(take r, 4u64)
-    expect(is_gone(ensure_of(mut again, "r-1", "seed-a")) && !has_group(again, PLACE_R1),
-        "remove: a removed key came back after a restart")
-    expect(is_gone(ensure_of(mut again, "r-2", "seed-a")),
-        "remove: a retiring key came back after a restart")
+    expect(
+        is_gone(ensure_of(mut again, "r-1", "seed-a")) && !has_group(again, PLACE_R1),
+        "remove: a removed key came back after a restart",
+    )
+    expect(
+        is_gone(ensure_of(mut again, "r-2", "seed-a")),
+        "remove: a retiring key came back after a restart",
+    )
     expect(listed(again, None, 10u32) == "r-3=\(PLACE_R3)", "list: not the one live child")
     expect(has_group(again, PLACE_R2), "remove: a restart dropped a child that had not drained")
     finish(mut again, serving, Code(0i32), None)
     expect(!has_group(again, PLACE_R2), "remove: a drained child's rows remain")
     expect(is_gone(ensure_of(mut again, "r-2", "seed-a")), "remove: a drained key came back")
-    expect(is_dirty(again, PLACE_R2, 1u64) == false && listed(again, None, 10u32) ==
-        "r-3=\(PLACE_R3)", "remove: the drain changed the class's other child")
+    expect(
+        is_dirty(again, PLACE_R2, 1u64) == false && listed(again, None, 10u32) == "r-3=\(PLACE_R3)",
+        "remove: the drain changed the class's other child",
+    )
     Ok(())
 }
 
@@ -235,28 +280,51 @@ fn asked_route(r: Rig, from: u64, place: String, withdraw: bool) -> bool {
 fn class_route_follows_the_child_commits(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = class_rig(c, rnd, 3u32)
     let at = list.len(r.asked)
-    expect(is_created(ensure_of(mut r, "r-1", "seed-a"), PLACE_R1) && asked_route(r, at, PLACE_R1,
-        false), "L5: ensure did not bind the child with no listener in its own turn")
-    expect(found_waking(sought_as(mut r, PLACE_R1)) && gens(r, PLACE_R1) == one(1u64),
-        "L5: a request for a cold child did not wake it")
+    expect(
+        is_created(ensure_of(mut r, "r-1", "seed-a"), PLACE_R1)
+            && asked_route(r, at, PLACE_R1, false),
+        "L5: ensure did not bind the child with no listener in its own turn",
+    )
+    expect(
+        found_waking(sought_as(mut r, PLACE_R1)) && gens(r, PLACE_R1) == one(1u64),
+        "L5: a request for a cold child did not wake it",
+    )
     expect(is_created(ensure_of(mut r, "r-3", "seed-a"), PLACE_R3), "L5: no cold child")
     // The Hub's release changes the class template: the host writes the new line and image.
     let cut = {
         let t = view r.h.t
-        let line = ClassLine(template: fixed_line(bytes_of(32u64, 31u8), list.new()),
-            children: 3u32, memory: None, retire: Keep, prefix: "places")
-        store.run(mut r.h.db, None, (store.copy_env(line), store.copy_env(t)), fn(mut tx, env) ->
-            Result[(), Refused] {
-            class_put(mut tx, env.1, repos(), env.0, bytes_of(32u64, 0u8),
-                Some(harness_class_image(bytes_of(32u64, 32u8))))
-        })
+        let line = ClassLine(
+            template: fixed_line(bytes_of(32u64, 31u8), list.new()),
+            children: 3u32,
+            memory: None,
+            retire: Keep,
+            prefix: "places",
+        )
+        store.run(
+            mut r.h.db,
+            None,
+            (store.copy_env(line), store.copy_env(t)),
+            fn(mut tx, env) -> Result[(), Refused] {
+                class_put(
+                    mut tx,
+                    env.1,
+                    repos(),
+                    env.0,
+                    bytes_of(32u64, 0u8),
+                    Some(harness_class_image(bytes_of(32u64, 32u8))),
+                )
+            },
+        )
     }
     let _ = must(decided(mut r.h, take cut), "template cutover")
     let _ = must(synced(mut r.h), "template sync")
     let after_cut = list.len(r.asked)
-    expect(found_waking(sought_as(mut r, PLACE_R3)) && gens(r, PLACE_R3) == one(1u64) &&
-        !asked_route(r, after_cut, PLACE_R3, true),
-        "L5: a template cutover ended a cold child's route")
+    expect(
+        found_waking(sought_as(mut r, PLACE_R3))
+            && gens(r, PLACE_R3) == one(1u64)
+            && !asked_route(r, after_cut, PLACE_R3, true),
+        "L5: a template cutover ended a cold child's route",
+    )
     let waking = last(r, PLACE_R3)
     finish(mut r, waking, Code(0i32), None)
     let at_remove = list.len(r.asked)
@@ -266,15 +334,19 @@ fn class_route_follows_the_child_commits(c: Clock, rnd: Random) -> Result[(), ()
     pump(mut r, take closing)
     expect(
         asked_route(r, at_remove, PLACE_R3, true) && found_unregistered(sought_as(mut r, PLACE_R3)),
-        "L5: a removed cold child's route did not end as one never registered")
+        "L5: a removed cold child's route did not end as one never registered",
+    )
     let at_retire = list.len(r.asked)
     let Ok(take draining) = place_remove(mut r.h, repos(), string.as_bytes("r-1")) else {
         fail("L5: a live child was not marked retiring")
     }
     pump(mut r, take draining)
-    expect(asked_route(r, at_retire, PLACE_R1, true) && has_group(r, PLACE_R1) &&
-        found_unregistered(sought_as(mut r, PLACE_R1)),
-        "L5: a retiring child's route did not end at the commit that marks it retiring")
+    expect(
+        asked_route(r, at_retire, PLACE_R1, true)
+            && has_group(r, PLACE_R1)
+            && found_unregistered(sought_as(mut r, PLACE_R1)),
+        "L5: a retiring child's route did not end at the commit that marks it retiring",
+    )
     Ok(())
 }
 
@@ -389,40 +461,66 @@ fn class_scope_binds_every_keyed_ask(c: Clock, rnd: Random) -> Result[(), ()] wa
     let a = within("a/", "")
     let before = catalog_version(r)
     let quiet = list.len(r.asked)
-    expect(replied(place_served(mut r, ensure_request("b/1", "seed", a)), 4u8),
-        "scope: ensure of a key outside the frame's scope was not Denied")
-    expect(catalog_version(r) == before && list.len(r.asked) == quiet && !has_group(r, PLACE_B1),
-        "scope: a Denied ensure had a host effect")
+    expect(
+        replied(place_served(mut r, ensure_request("b/1", "seed", a)), 4u8),
+        "scope: ensure of a key outside the frame's scope was not Denied",
+    )
+    expect(
+        catalog_version(r) == before && list.len(r.asked) == quiet && !has_group(r, PLACE_B1),
+        "scope: a Denied ensure had a host effect",
+    )
     expect(
         ensured(place_served(mut r, ensure_request("b/1", "seed", within("", ""))), 1u8, PLACE_B1),
-        "scope: the class's own grant did not create the child")
+        "scope: the class's own grant did not create the child",
+    )
     let held = catalog_version(r)
     let still = list.len(r.asked)
-    expect(replied(place_served(mut r, remove_request("b/1", a)), 4u8),
-        "scope: remove of a key outside the frame's scope was not Denied")
-    expect(catalog_version(r) == held && list.len(r.asked) == still && has_group(r, PLACE_B1),
-        "scope: a Denied remove had a host effect")
+    expect(
+        replied(place_served(mut r, remove_request("b/1", a)), 4u8),
+        "scope: remove of a key outside the frame's scope was not Denied",
+    )
+    expect(
+        catalog_version(r) == held && list.len(r.asked) == still && has_group(r, PLACE_B1),
+        "scope: a Denied remove had a host effect",
+    )
     expect(
         ensured(place_served(mut r, ensure_request("b/1", "seed", within("", ""))), 0u8, PLACE_B1),
-        "scope: a Denied remove left the key Gone")
+        "scope: a Denied remove left the key Gone",
+    )
     // Both prefixes must match: `a/1` starts with `a/` and not with `a/x`.
     let ax = within("a/", "a/x")
-    expect(replied(place_served(mut r, ensure_request("a/1", "seed", ax)), 4u8) && catalog_version(
-        r) == held && !has_group(r, PLACE_A1),
-        "scope: ensure of a key outside one of two prefixes was not Denied without effect")
-    expect(ensured(place_served(mut r, ensure_request("a/1", "seed", a)), 1u8, PLACE_A1),
-        "scope: ensure of a key in scope did not create the child")
+    expect(
+        replied(place_served(mut r, ensure_request("a/1", "seed", ax)), 4u8)
+            && catalog_version(r) == held
+            && !has_group(r, PLACE_A1),
+        "scope: ensure of a key outside one of two prefixes was not Denied without effect",
+    )
+    expect(
+        ensured(place_served(mut r, ensure_request("a/1", "seed", a)), 1u8, PLACE_A1),
+        "scope: ensure of a key in scope did not create the child",
+    )
     let created_a1 = catalog_version(r)
     let asked_a1 = list.len(r.asked)
-    expect(replied(place_served(mut r, remove_request("a/1", ax)), 4u8) && catalog_version(r) ==
-        created_a1 && list.len(r.asked) == asked_a1 && has_group(r, PLACE_A1),
-        "scope: remove of a key outside one of two prefixes was not Denied without effect")
-    expect(listed_one(place_served(mut r, list_request(10u64, a)), "a/1", PLACE_A1),
-        "scope: list did not name exactly the child in scope")
-    expect(replied(place_served(mut r, remove_request("a/1", a)), 0u8),
-        "scope: remove of a key in scope was refused")
-    expect(replied(place_served(mut r, ensure_request("a/1", "seed", a)), 3u8) && !has_group(r,
-        PLACE_A1), "scope: a key removed in scope was not Gone")
+    expect(
+        replied(place_served(mut r, remove_request("a/1", ax)), 4u8)
+            && catalog_version(r) == created_a1
+            && list.len(r.asked) == asked_a1
+            && has_group(r, PLACE_A1),
+        "scope: remove of a key outside one of two prefixes was not Denied without effect",
+    )
+    expect(
+        listed_one(place_served(mut r, list_request(10u64, a)), "a/1", PLACE_A1),
+        "scope: list did not name exactly the child in scope",
+    )
+    expect(
+        replied(place_served(mut r, remove_request("a/1", a)), 0u8),
+        "scope: remove of a key in scope was refused",
+    )
+    expect(
+        replied(place_served(mut r, ensure_request("a/1", "seed", a)), 3u8)
+            && !has_group(r, PLACE_A1),
+        "scope: a key removed in scope was not Gone",
+    )
     Ok(())
 }
 
@@ -445,19 +543,30 @@ fn class_template_describes_once(c: Clock, rnd: Random) -> Result[(), ()] waits 
         fail("describe check: an assembled template started no describe child")
     }
     let pending = class_rows(r, "ended")
-    expect(list.len(pending) == 1u64 && option.is_none(pending[0u64].1.image),
-        "describe check: the class recorded its image before the describe answered")
+    expect(
+        list.len(pending) == 1u64 && option.is_none(pending[0u64].1.image),
+        "describe check: the class recorded its image before the describe answered",
+    )
     let before = admits(r)
     finish(mut r, ended_c, Code(2i32), None)
     let ended_refused = match status_of(mut r, ended_d) {
-        Some(FailedPhase(class, why, _)) => class_bytes(class) == class_bytes(InvalidClass) &&
-            string.starts_with(why, "the template of Places `repos` failed its describe check"),
+        Some(
+            FailedPhase(class, why, _),
+        ) => class_bytes(class) == class_bytes(InvalidClass)
+            && string.starts_with(why, "the template of Places `repos` failed its describe check"),
         _ => false,
     }
-    expect(ended_refused && admits(r) == before && list.all(class_rows(r, "ended"), fn(row: (String,
-        ClassRow)) -> bool {
-        option.is_none(row.1.image)
-    }), "describe check: a describe child that ended without an answer did not refuse the class")
+    expect(
+        ended_refused
+            && admits(r) == before
+            && list.all(
+                class_rows(r, "ended"),
+                fn(row: (String, ClassRow)) -> bool {
+                    option.is_none(row.1.image)
+                },
+            ),
+        "describe check: a describe child that ended without an answer did not refuse the class",
+    )
     let bad_t = bytes_of(32u64, 53u8)
     let bad_d = request_id(53u64)
     let bad_a = approve_hub(mut r, clone(bad_d), "garbled", clone(bad_t))
@@ -471,16 +580,25 @@ fn class_template_describes_once(c: Clock, rnd: Random) -> Result[(), ()] waits 
         Some(FailedPhase(class, _, _)) => class_bytes(class) == class_bytes(InvalidClass),
         _ => false,
     }
-    expect(bad_refused && list.all(class_rows(r, "garbled"), fn(row: (String, ClassRow)) -> bool {
-        option.is_none(row.1.image)
-    }), "describe check: an answer that is not a Describe did not refuse the class")
+    expect(
+        bad_refused
+            && list.all(
+                class_rows(r, "garbled"),
+                fn(row: (String, ClassRow)) -> bool {
+                    option.is_none(row.1.image)
+                },
+            ),
+        "describe check: an answer that is not a Describe did not refuse the class",
+    )
     let good_t = bytes_of(32u64, 55u8)
     let good_a = approve_hub(mut r, request_id(55u64), "good", clone(good_t))
     template_grants(mut r, good_a, clone(good_t), repos_bindings())
     let ahead = admits(r)
     template_built(mut r, good_a, bytes_of(32u64, 56u8))
-    expect(class_image_is(r, "good", bytes_of(32u64, 56u8), "") && admits(r) == ahead + 1u64,
-        "describe check: a template that described did not record its image and admit the Hub")
+    expect(
+        class_image_is(r, "good", bytes_of(32u64, 56u8), "") && admits(r) == ahead + 1u64,
+        "describe check: a template that described did not record its image and admit the Hub",
+    )
     unplug(mut r)
     Ok(())
 }
@@ -520,8 +638,10 @@ fn seed_part(mut out: Bytes, text: String) {
 @test
 fn class_child_reads_its_seed(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = class_rig(c, rnd, 2u32)
-    expect(is_created(ensure_of(mut r, "r-1", "seed-a"), PLACE_R1),
-        "seed: the child was not created")
+    expect(
+        is_created(ensure_of(mut r, "r-1", "seed-a"), PLACE_R1),
+        "seed: the child was not created",
+    )
     let _ = ensure_of(mut r, "r-1", "seed-b")
     let mut want: Bytes = list.new()
     list.push(mut want, 0u8)
@@ -529,19 +649,26 @@ fn class_child_reads_its_seed(c: Clock, rnd: Random) -> Result[(), ()] waits {
     seed_part(mut want, "r-1")
     seed_part(mut want, PLACE_R1)
     let first = start_child(mut r, PLACE_R1)
-    expect(seed_asked(mut r, first, 0u64) == Some(clone(want)),
-        "seed: the first start was not granted the first ensure's seed, key and PlaceKey")
+    expect(
+        seed_asked(mut r, first, 0u64) == Some(clone(want)),
+        "seed: the first start was not granted the first ensure's seed, key and PlaceKey",
+    )
     finish(mut r, first, Code(0i32), Some(None))
     op_wake(mut r, PLACE_R1)
     let again = last(r, PLACE_R1)
-    expect(!launcher.same_child(again, first) && seed_asked(mut r, again, 0u64) == Some(take want),
-        "seed: a later start was not granted the same seed")
+    expect(
+        !launcher.same_child(again, first) && seed_asked(mut r, again, 0u64) == Some(take want),
+        "seed: a later start was not granted the same seed",
+    )
     op_wake(mut r, "hub")
     let hub = last(r, "hub")
-    expect(match seed_asked(mut r, hub, 0u64) {
-        Some(reply) => list.len(reply) > 0u64 && reply[0u64] == 4u8,
-        None => false,
-    }, "seed: the Hub, which is no class child, was not denied a seed")
+    expect(
+        match seed_asked(mut r, hub, 0u64) {
+            Some(reply) => list.len(reply) > 0u64 && reply[0u64] == 4u8,
+            None => false,
+        },
+        "seed: the Hub, which is no class child, was not denied a seed",
+    )
     unplug(mut r)
     Ok(())
 }
@@ -556,12 +683,18 @@ fn harness_run_is_a_class_child(c: Clock, rnd: Random) -> Result[(), ()] waits {
     seed_part(mut want, "")
     seed_part(mut want, "")
     seed_part(mut want, PLACE_EMPTY)
-    expect(harness_seed(mut r.h, repos(), b"", b"") == want,
-        "harness seed: the run is not the empty key's child with an empty seed")
-    expect(harness_seed(mut r.h, repos(), b"", b"") == want,
-        "harness seed: a second start did not read the same seed")
-    expect(listed(r, None, 10u32) == "=\(PLACE_EMPTY)",
-        "harness seed: the class does not list exactly the run's child")
+    expect(
+        harness_seed(mut r.h, repos(), b"", b"") == want,
+        "harness seed: the run is not the empty key's child with an empty seed",
+    )
+    expect(
+        harness_seed(mut r.h, repos(), b"", b"") == want,
+        "harness seed: a second start did not read the same seed",
+    )
+    expect(
+        listed(r, None, 10u32) == "=\(PLACE_EMPTY)",
+        "harness seed: the class does not list exactly the run's child",
+    )
     unplug(mut r)
     Ok(())
 }
@@ -569,8 +702,10 @@ fn harness_run_is_a_class_child(c: Clock, rnd: Random) -> Result[(), ()] waits {
 // These tests read the startup grant itself. Only the first has a place_seed in its TestRun.
 @test
 fn harness_run_reads_chosen_seed(seed: places.Seed) -> Result[(), ()] {
-    expect(places.seed_bytes(seed) == b"\xff\x00directory\x80",
-        "harness dropped or changed the seed body")
+    expect(
+        places.seed_bytes(seed) == b"\xff\x00directory\x80",
+        "harness dropped or changed the seed body",
+    )
     expect(places.seed_key(seed) == b"r\x00-1", "harness dropped or changed the application key")
     Ok(())
 }
@@ -584,18 +719,29 @@ fn harness_run_reads_default_seed(seed: places.Seed) -> Result[(), ()] {
 
 fn harness_tree(name: String, take grants: List[String], source: String) -> places.Tree {
     let mut files: List[places.TreeFile] = list.new()
-    list.push(mut files, places.TreeFile(path: "hirsel.hcfg", content: clone(string.as_bytes(
-        "pkg_v1.Package(name: \"\(name)\", version: \"1.0.0\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [])"))))
-    list.push(mut files,
-        places.TreeFile(path: "main.hirsel", content: clone(string.as_bytes(source))))
+    list.push(
+        mut files,
+        places.TreeFile(
+            path: "hirsel.hcfg",
+            content: clone(string.as_bytes(
+                "pkg_v1.Package(name: \"\(name)\", version: \"1.0.0\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [])",
+            )),
+        ),
+    )
+    list.push(
+        mut files,
+        places.TreeFile(path: "main.hirsel", content: clone(string.as_bytes(source))),
+    )
     places.Tree(package: ".", grants: take grants, files: take files)
 }
 
 // Open classes declared in TestRun.open_places support publish, on, ensure, list and upgrade
 // through the `hirsel test` places harness, while undeclared classes keep fixed-class refusal.
 @test
-fn harness_open_class_publish_and_upgrade(open_apps: places.Places, closed_apps: places.Places) ->
-    Result[(), ()] waits {
+fn harness_open_class_publish_and_upgrade(
+    open_apps: places.Places,
+    closed_apps: places.Places,
+) -> Result[(), ()] waits {
     let mut allowed_grants: List[String] = list.new()
     list.push(mut allowed_grants, "Clock")
     let tree1 = harness_tree("local/app_v1", clone(allowed_grants), "pub fn main() -> () { () }")
@@ -626,8 +772,10 @@ fn harness_open_class_publish_and_upgrade(open_apps: places.Places, closed_apps:
     let Ok(pub1_again) = places.publish(open_apps, take tree1) else {
         fail("open class did not return cached publication")
     }
-    expect(pub1_again.template == pub1.template && pub1_again.describe == pub1.describe,
-        "republishing identical tree did not hit cache")
+    expect(
+        pub1_again.template == pub1.template && pub1_again.describe == pub1.describe,
+        "republishing identical tree did not hit cache",
+    )
     match places.ensure(open_apps, b"k1", b"s1") {
         Error(Denied) => (),
         _ => fail("open class ensure without places.on was not Denied"),
@@ -639,10 +787,17 @@ fn harness_open_class_publish_and_upgrade(open_apps: places.Places, closed_apps:
     let Ok(list_t1) = places.list(on1, None, 10u32) else {
         fail("open class list on template 1 failed")
     }
-    expect(list.len(list_t1) == 1u64 && list_t1[0u64].key == b"k1" && list_t1[0u64].reach.place ==
-        reach1.place, "open class list on template 1 missed child")
-    let tree2 = harness_tree("local/app_v2", take allowed_grants,
-        "pub fn main() -> () { let _ = 2u64 }")
+    expect(
+        list.len(list_t1) == 1u64
+            && list_t1[0u64].key == b"k1"
+            && list_t1[0u64].reach.place == reach1.place,
+        "open class list on template 1 missed child",
+    )
+    let tree2 = harness_tree(
+        "local/app_v2",
+        take allowed_grants,
+        "pub fn main() -> () { let _ = 2u64 }",
+    )
     let Ok(pub2) = places.publish(open_apps, take tree2) else {
         fail("open class did not publish tree2")
     }
@@ -652,8 +807,11 @@ fn harness_open_class_publish_and_upgrade(open_apps: places.Places, closed_apps:
         Error(Denied) => (),
         _ => fail("upgrade without places.on was not Denied"),
     }
-    match places.upgrade(places.on(closed_apps, clone(pub2.template)), b"fixed-1",
-        runner.fate.none()) {
+    match places.upgrade(
+        places.on(closed_apps, clone(pub2.template)),
+        b"fixed-1",
+        runner.fate.none(),
+    ) {
         Error(Denied) => (),
         _ => fail("upgrade on fixed class was not Denied"),
     }
@@ -675,8 +833,10 @@ fn harness_open_class_publish_and_upgrade(open_apps: places.Places, closed_apps:
     let Ok(after_t2) = places.list(on2, None, 10u32) else {
         fail("list on template 2 after upgrade failed")
     }
-    expect(list.len(after_t1) == 0u64 && list.len(after_t2) == 1u64 && after_t2[0u64].key == b"k1",
-        "list did not reflect upgraded template")
+    expect(
+        list.len(after_t1) == 0u64 && list.len(after_t2) == 1u64 && after_t2[0u64].key == b"k1",
+        "list did not reflect upgraded template",
+    )
     Ok(())
 }
 
@@ -699,8 +859,11 @@ fn delete_class_rig(c: Clock, rnd: Random) -> Rig waits {
     let Some(AwaitDecision(shown)) = status_of(mut r, d) else {
         fail("the operator was not asked to approve the class")
     }
-    expect(list.len(shown.grants.added) == 1u64 && string.ends_with(shown.grants.added[0u64],
-        "retire: Delete"), "the class approval did not show Delete")
+    expect(
+        list.len(shown.grants.added) == 1u64
+            && string.ends_with(shown.grants.added[0u64], "retire: Delete"),
+        "the class approval did not show Delete",
+    )
     let _ = decide_with(mut r, d, take shown, Approve(runner.fate.none()))
     let Some((a, Publication(template))) = last_admit(r) else {
         fail("the host refused the approved Delete class")
@@ -719,37 +882,51 @@ fn class_delete_retires_its_store(c: Clock, rnd: Random) -> Result[(), ()] waits
     let before = must(subject_of(r.h, old), "first child")
     let serving = start_child(mut r, old)
     let scope: List[String] = list.new()
-    expect(replied(place_served(mut r, remove_request("key", scope)), 0u8),
-        "the class could not remove its child")
+    expect(
+        replied(place_served(mut r, remove_request("key", scope)), 0u8),
+        "the class could not remove its child",
+    )
     expect(owed(r) == "" && deleting(r) == "", "the live child's Store was erased before drain")
     finish(mut r, serving, Code(0i32), None)
-    expect(owed(r) == old && deleting(r) == "\(old)=/disk/hub/\(old)",
-        "the drained child's Store was not handed to the Disk eraser")
+    expect(
+        owed(r) == old && deleting(r) == "\(old)=/disk/hub/\(old)",
+        "the drained child's Store was not handed to the Disk eraser",
+    )
     let mut again = restart(take r, 4u64)
     expect(deleting(again) == "\(old)=/disk/hub/\(old)", "restart lost the child's owed deletion")
     let mut done: List[launcher.Event] = list.new()
     list.push(mut done, StoreDeleted(string.from(old)))
     feed(mut again, take done)
-    expect(owed(again) == "" && replied(place_served(mut again, ensure_request("key", "new",
-        scope)), 3u8), "the erased child lost its permanent tombstone")
+    expect(
+        owed(again) == ""
+            && replied(place_served(mut again, ensure_request("key", "new", scope)), 3u8),
+        "the erased child lost its permanent tombstone",
+    )
     let closing = must(class_end(mut again.h, repos()), "end the old class")
     pump(mut again, take closing)
     let _ = must(
         class_approve(mut again.h, repos(), approved_line(delete_class_line(), "/disk/hub")),
-        "re-create the class")
+        "re-create the class",
+    )
     let Ok(PlaceCreated(fresh)) = ensure_of(mut again, "key", "new") else {
         fail("the re-created class could not ensure the key")
     }
     let Some(child) = must(group_row(again.h, fresh), "new child") else {
         fail("the new child has no group")
     }
-    expect(fresh != old && child.incarnation > before.generation && child.store ==
-        "/disk/hub/\(fresh)", "the re-created class reused the removed child's identity or Store")
+    expect(
+        fresh != old
+            && child.incarnation > before.generation
+            && child.store == "/disk/hub/\(fresh)",
+        "the re-created class reused the removed child's identity or Store",
+    )
     Ok(())
 }
 
-fn link_registration(mut r: Rig, cursor: Option[operator.RegistrationKey]) -> Option[
-    operator.RegistrationRow] waits {
+fn link_registration(
+    mut r: Rig,
+    cursor: Option[operator.RegistrationKey],
+) -> Option[operator.RegistrationRow] waits {
     let n = list.len(r.got)
     link_send(mut r, 41u64 + n, RegistrationAsk(clone(cursor)))
     expect(list.len(r.got) == n + 1u64, "registration did not answer once")
@@ -776,9 +953,12 @@ fn fleet_class_registration(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let Some(RegisteredGroup(incarnation, parent)) = take group_facts else {
         fail("the cold child was missing from registration")
     }
-    expect(name == PLACE_R1 && incarnation != 0u64 && parent == Some(
-        operator.RegisteredParent(hub: "hub", param: "repos")),
-        "the cold child's PlaceKey or class changed")
+    expect(
+        name == PLACE_R1
+            && incarnation != 0u64
+            && parent == Some(operator.RegisteredParent(hub: "hub", param: "repos")),
+        "the cold child's PlaceKey or class changed",
+    )
     let hub = option.unwrap(link_registration(mut r, Some(clone(first.at))))
     let class = option.unwrap(link_registration(mut r, Some(clone(hub.at))))
     let class_key: operator.RegistrationKey = clone(class.at)
@@ -789,16 +969,22 @@ fn fleet_class_registration(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let Some(RegisteredClass(Some(template), _, children)) = take class_facts else {
         fail("the fixed class lost its template")
     }
-    expect(owner == "hub" && param == "repos" && children == 4u32 && template == image(),
-        "the class metadata differs from its approval")
     expect(
-        list.len(r.starts) == 0u64 && option.is_none(must(group_place(r.h, PLACE_R1), "group seat")),
-        "exporting registration woke or seated the child")
+        owner == "hub" && param == "repos" && children == 4u32 && template == image(),
+        "the class metadata differs from its approval",
+    )
+    expect(
+        list.len(r.starts) == 0u64
+            && option.is_none(must(group_place(r.h, PLACE_R1), "group seat")),
+        "exporting registration woke or seated the child",
+    )
     let reqs = result.unwrap(place_remove(mut r.h, repos(), b"r-1"))
     pump(mut r, take reqs)
     let gone = option.unwrap(link_registration(mut r, None))
-    expect(gone.at == first.at && gone.facts == None && gone.version > first.version,
-        "retiring a child must withdraw its registration")
+    expect(
+        gone.at == first.at && gone.facts == None && gone.version > first.version,
+        "retiring a child must withdraw its registration",
+    )
     Ok(())
 }
 
@@ -806,20 +992,39 @@ fn fleet_class_registration(c: Clock, rnd: Random) -> Result[(), ()] waits {
 fn fleet_class_seat_attests_the_catalog_binding(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut config = settings(Some(4u64), Some(1000u64))
     config.fleet = Some(FleetSettings(listen: None, bucket_credential: Some("file")))
-    let db = result.unwrap(
-        store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
-    let mut r = rig_on(take db, rnd, launcher.fake(), clone(config),
-        Now(wall_ms: T0, mono_ns: SECOND_NS))
+    let db = result
+        .unwrap(store.memory(
+        c,
+        rnd,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+    ))
+    let mut r = rig_on(
+        take db,
+        rnd,
+        launcher.fake(),
+        clone(config),
+        Now(wall_ms: T0, mono_ns: SECOND_NS),
+    )
     add(mut r, "hub", "ci")
-    let mut line = ClassLine(template: fixed_line(image(), list.new()), children: 4u32,
-        memory: None, retire: Keep, prefix: "places")
+    let mut line = ClassLine(
+        template: fixed_line(image(), list.new()),
+        children: 4u32,
+        memory: None,
+        retire: Keep,
+        prefix: "places",
+    )
     must(class_approve(mut r.h, repos(), line), "approve class")
     must(enroll(mut r.h, 7u64, join_seed()), "enroll Bucket host")
     let Ok(PlaceCreated(take child)) = ensure_of(mut r, "owned", "seed") else {
         fail("could not create the class child")
     }
-    let order = Assignment(group: clone(child), place: 41u64, node: 7u64, incarnation: 1u64,
-        generation: 1u64)
+    let order = Assignment(
+        group: clone(child),
+        place: 41u64,
+        node: 7u64,
+        incarnation: 1u64,
+        generation: 1u64,
+    )
     let signature = fleet_signed_by_key(rnd, assignment_message(order))
     link_send(mut r, 30u64, AssignAsk(clone(child), 41u64, 7u64, 1u64, 1u64, clone(signature)))
     let first = child_registration(mut r, child)
@@ -827,14 +1032,26 @@ fn fleet_class_seat_attests_the_catalog_binding(c: Clock, rnd: Random) -> Result
         fail("the seat left the catalog without a class binding")
     }
     let serving_child = last(r, child)
-    let known = operator.ClassSeatBinding(place: 41u64, catalog: 7u64, incarnation: 1u64,
-        generation: 1u64, hub: "hub", param: "repos", child: clone(child),
-        group_incarnation: serving_child.group.incarnation, revision: 1u64, delete: false)
+    let known = operator.ClassSeatBinding(
+        place: 41u64,
+        catalog: 7u64,
+        incarnation: 1u64,
+        generation: 1u64,
+        hub: "hub",
+        param: "repos",
+        child: clone(child),
+        group_incarnation: serving_child.group.incarnation,
+        revision: 1u64,
+        delete: false,
+    )
     let public = must(catalog_public_key(r.h), "catalog key")
-    expect(signed.binding == known && signed.assignment_signature == signature &&
-        signed.retirement == None && ed25519.verify(public, operator.class_seat_message(known),
-        signed.signature),
-        "the class seat did not bind the exact issued assignment and approved disposition")
+    expect(
+        signed.binding == known
+            && signed.assignment_signature == signature
+            && signed.retirement == None
+            && ed25519.verify(public, operator.class_seat_message(known), signed.signature),
+        "the class seat did not bind the exact issued assignment and approved disposition",
+    )
     line.retire = Delete
     must(class_approve(mut r.h, repos(), line), "change disposition")
     let requests = result.unwrap(place_remove(mut r.h, repos(), b"owned"))
@@ -847,18 +1064,32 @@ fn fleet_class_seat_attests_the_catalog_binding(c: Clock, rnd: Random) -> Result
     let Some(retirement) = view withdrawn_seat.retirement else {
         fail("group retirement lost its owed Fleet removal request")
     }
-    expect(withdrawn.facts == None && withdrawn_seat.binding.place == 41u64 &&
-        withdrawn_seat.binding.child == child && withdrawn_seat.binding.revision == 2u64 &&
-        withdrawn_seat.binding.delete && ed25519.verify(public,
-        operator.class_seat_message(withdrawn_seat.binding), withdrawn_seat.signature) &&
-        ed25519.verify(public, operator.class_removal_message(withdrawn_seat.binding), retirement),
-        "withdrawal lost the latest approval or stopped authenticating the binding")
+    expect(
+        withdrawn.facts == None
+            && withdrawn_seat.binding.place == 41u64
+            && withdrawn_seat.binding.child == child
+            && withdrawn_seat.binding.revision == 2u64
+            && withdrawn_seat.binding.delete
+            && ed25519.verify(
+                public,
+                operator.class_seat_message(withdrawn_seat.binding),
+                withdrawn_seat.signature,
+            )
+            && ed25519.verify(
+                public,
+                operator.class_removal_message(withdrawn_seat.binding),
+                retirement,
+            ),
+        "withdrawal lost the latest approval or stopped authenticating the binding",
+    )
     line.retire = Keep
     must(class_approve(mut r.h, repos(), line), "change policy after retirement")
     let mut again = restart_with(take r, take config)
     let resumed = child_registration(mut again, child)
-    expect(resumed.facts == None && resumed.class_seat == withdrawn.class_seat,
-        "restart or a later policy change replaced the approved retirement request")
+    expect(
+        resumed.facts == None && resumed.class_seat == withdrawn.class_seat,
+        "restart or a later policy change replaced the approved retirement request",
+    )
     Ok(())
 }
 
@@ -887,12 +1118,19 @@ fn fleet_class_delete_keeps_its_tombstone(c: Clock, rnd: Random) -> Result[(), (
     let Ok(PlaceCreated(child)) = ensure_of(mut r, "key", "seed") else {
         fail("could not create the class child")
     }
-    let seating = Assignment(group: clone(child), place: 41u64, node: 7u64, incarnation: 1u64,
-        generation: 1u64)
+    let seating = Assignment(
+        group: clone(child),
+        place: 41u64,
+        node: 7u64,
+        incarnation: 1u64,
+        generation: 1u64,
+    )
     let signature = fleet_signed_by_key(rnd, assignment_message(seating))
     link_send(mut r, 31u64, AssignAsk(clone(child), 41u64, 7u64, 1u64, 1u64, signature))
-    expect(must(group_place(r.h, child), "read assignment") == Some(41u64),
-        "Fleet did not assign the child")
+    expect(
+        must(group_place(r.h, child), "read assignment") == Some(41u64),
+        "Fleet did not assign the child",
+    )
     let serving = last(r, child)
     let subject = must(subject_of(r.h, child), "child subject")
     send(mut r, 32u64, RetireAsk(request_id(62u64), take subject, KeepDisposal))
@@ -900,42 +1138,79 @@ fn fleet_class_delete_keeps_its_tombstone(c: Clock, rnd: Random) -> Result[(), (
     let Error(Denied(_)) = remove(mut r.h, child, Keep) else {
         fail("the group retirement transaction bypassed the approved class policy")
     }
-    let removing = Assignment(group: clone(child), place: 41u64, node: 7u64, incarnation: 1u64,
-        generation: 2u64)
-    let claim = EraseClaim(designation: 1u64, step: FinishErase, store: None, auth: store.ClaimAuth(
-        expect: None, expect_progress: None, attempt: b"0123456789abcdef", class: Permit))
+    let removing = Assignment(
+        group: clone(child),
+        place: 41u64,
+        node: 7u64,
+        incarnation: 1u64,
+        generation: 2u64,
+    )
+    let claim = EraseClaim(
+        designation: 1u64,
+        step: FinishErase,
+        store: None,
+        auth: store.ClaimAuth(
+            expect: None,
+            expect_progress: None,
+            attempt: b"0123456789abcdef",
+            class: Permit,
+        ),
+    )
     let codec: std.codec.Codec[EraseClaim] = std.codec.of()
     let mut raw: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, mut raw, claim))
     let erase_sig = fleet_signed_by_key(rnd, remove_message(removing, raw))
-    link_send(mut r, 34u64,
-        RemoveAsk(clone(child), 41u64, 7u64, 1u64, 2u64, take raw, take erase_sig))
+    link_send(
+        mut r,
+        34u64,
+        RemoveAsk(clone(child), 41u64, 7u64, 1u64, 2u64, take raw, take erase_sig),
+    )
     expect(errored(r, 34u64, DeniedClass), "a signed erase order bypassed the class retirement")
-    expect(is_existing(ensure_of(mut r, "key", "seed"), child) && owed(r) == "",
-        "refused retirement changed the child")
-    expect(replied(place_served(mut r, remove_request("key", within("another", ""))), 4u8),
-        "an out-of-scope removal was accepted")
+    expect(
+        is_existing(ensure_of(mut r, "key", "seed"), child) && owed(r) == "",
+        "refused retirement changed the child",
+    )
+    expect(
+        replied(place_served(mut r, remove_request("key", within("another", ""))), 4u8),
+        "an out-of-scope removal was accepted",
+    )
     let scope: List[String] = list.new()
-    expect(replied(place_served(mut r, remove_request("key", scope)), 0u8),
-        "the class could not remove its Fleet child")
-    expect(owed(r) == "" && replied(place_served(mut r, ensure_request("key", "seed", scope)), 3u8),
-        "the name remained usable during drain, or deletion started too soon")
+    expect(
+        replied(place_served(mut r, remove_request("key", scope)), 0u8),
+        "the class could not remove its Fleet child",
+    )
+    expect(
+        owed(r) == "" && replied(place_served(mut r, ensure_request("key", "seed", scope)), 3u8),
+        "the name remained usable during drain, or deletion started too soon",
+    )
     finish(mut r, serving, Code(0i32), None)
-    expect(deleting(r) == "\(child)=/disk/hub/\(child)",
-        "class retirement did not owe just the child's local directory")
+    expect(
+        deleting(r) == "\(child)=/disk/hub/\(child)",
+        "class retirement did not owe just the child's local directory",
+    )
     let mut again = restart(take r, 4u64)
     let mut done: List[launcher.Event] = list.new()
     list.push(mut done, StoreDeleted(clone(child)))
     feed(mut again, take done)
-    let replay = Assignment(group: clone(child), place: 41u64, node: 7u64, incarnation: 2u64,
-        generation: 2u64)
+    let replay = Assignment(
+        group: clone(child),
+        place: 41u64,
+        node: 7u64,
+        incarnation: 2u64,
+        generation: 2u64,
+    )
     let replay_sig = fleet_signed_by_key(rnd, assignment_message(replay))
     link_send(mut again, 33u64, AssignAsk(clone(child), 41u64, 7u64, 2u64, 2u64, replay_sig))
-    expect(errored(again, 33u64, UnknownGroupClass) && owed(again) == "" && replied(
-        place_served(mut again, ensure_request("key", "seed", scope)), 3u8),
-        "the deletion or a later assignment revived the retired child")
-    expect(replied(place_served(mut again, remove_request("key", scope)), 0u8),
-        "a repeated class removal was refused")
+    expect(
+        errored(again, 33u64, UnknownGroupClass)
+            && owed(again) == ""
+            && replied(place_served(mut again, ensure_request("key", "seed", scope)), 3u8),
+        "the deletion or a later assignment revived the retired child",
+    )
+    expect(
+        replied(place_served(mut again, remove_request("key", scope)), 0u8),
+        "a repeated class removal was refused",
+    )
     let Ok(PlaceCreated(next)) = ensure_of(mut again, "new-key", "seed") else {
         fail("the removed child kept its class slot")
     }
@@ -943,8 +1218,10 @@ fn fleet_class_delete_keeps_its_tombstone(c: Clock, rnd: Random) -> Result[(), (
     Ok(())
 }
 
-fn last_need_on(r: Rig, conn: u64) -> Option[(Bytes, launcher.Attempt, List[launcher.Wanted],
-    bool)] {
+fn last_need_on(
+    r: Rig,
+    conn: u64,
+) -> Option[(Bytes, launcher.Attempt, List[launcher.Wanted], bool)] {
     let mut found: Option[(Bytes, launcher.Attempt, List[launcher.Wanted], bool)] = None
     for x in got_on(r, conn) {
         if let NeedAnswer(req, a, keys, is_last) = x {
@@ -959,8 +1236,10 @@ fn last_need_on(r: Rig, conn: u64) -> Option[(Bytes, launcher.Attempt, List[laun
 // from both stores (or when no operator is attached), the request fails explicitly naming
 // the class parameter and recipe digest.
 @test
-fn fixed_class_template_streams_from_operator_or_refuses_clearly(c: Clock, rnd: Random) -> Result[
-    (), ()] waits {
+fn fixed_class_template_streams_from_operator_or_refuses_clearly(
+    c: Clock,
+    rnd: Random,
+) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
     let template = bytes_of(32u64, 0x7au8)
     let template_hex = hex_of(template)
@@ -974,8 +1253,10 @@ fn fixed_class_template_streams_from_operator_or_refuses_clearly(c: Clock, rnd: 
     let Some((req1, got_a1, keys1, true)) = last_need_on(r, conn1) else {
         fail("host did not request the missing fixed-class template recipe from the operator")
     }
-    expect(req1 == d1 && same_attempt(got_a1, a1) && list.len(keys1) == 1u64,
-        "RecipeKey need did not match the template admission attempt")
+    expect(
+        req1 == d1 && same_attempt(got_a1, a1) && list.len(keys1) == 1u64,
+        "RecipeKey need did not match the template admission attempt",
+    )
     let RecipeKey(want_hash) = keys1[0u64] else {
         fail("host did not ask for RecipeKey")
     }
@@ -987,8 +1268,10 @@ fn fixed_class_template_streams_from_operator_or_refuses_clearly(c: Clock, rnd: 
     let Some((a1_stream, Attested(got_hash, got_bytes))) = last_admit(r) else {
         fail("host did not reopen the template admission as Attested after receiving recipe bytes")
     }
-    expect(same_attempt(a1_stream, a1) && got_hash == template && got_bytes == b"tmpl-recipe",
-        "Attested template admission did not carry the streamed recipe bytes")
+    expect(
+        same_attempt(a1_stream, a1) && got_hash == template && got_bytes == b"tmpl-recipe",
+        "Attested template admission did not carry the streamed recipe bytes",
+    )
     // Launcher requests the template's body object; host forwards to operator and relays Data/End.
     let body_key = bytes_of(32u64, 0x55u8)
     let mut need_body: List[launcher.Event] = list.new()
@@ -1011,13 +1294,17 @@ fn fixed_class_template_streams_from_operator_or_refuses_clearly(c: Clock, rnd: 
     expect(asked_assemble(r, a1), "admitted streamed template did not assemble")
     let template_key = bytes_of(32u64, 0x88u8)
     template_built(mut r, a1, template_key)
-    expect(class_image_is(r, "hub", template_key, ""),
-        "streamed fixed-class template did not record its assembled class image")
+    expect(
+        class_image_is(r, "hub", template_key, ""),
+        "streamed fixed-class template did not record its assembled class image",
+    )
     let Some((hub_a, Attested(hub_root, hub_recipe))) = last_admit(r) else {
         fail("Hub admission did not open after the streamed template assembled")
     }
-    expect(!same_attempt(hub_a, a1) && hub_root == image_two() && hub_recipe == b"recipe",
-        "Hub admission opened with the wrong attempt or recipe")
+    expect(
+        !same_attempt(hub_a, a1) && hub_root == image_two() && hub_recipe == b"recipe",
+        "Hub admission opened with the wrong attempt or recipe",
+    )
     // Case 2: operator does not have the template recipe either (sends empty EndAsk).
     let d2 = request_id(92u64)
     let a2 = approve_hub(mut r, d2, "hub-missing", template)
@@ -1029,9 +1316,11 @@ fn fixed_class_template_streams_from_operator_or_refuses_clearly(c: Clock, rnd: 
     let Some(FailedPhase(InvalidClass, why2, _)) = phase_on(r, conn2) else {
         fail("empty template recipe stream did not fail the request as Invalid")
     }
-    expect(why2 ==
-        "missing fixed-class template for Places `repos`: recipe \(template_hex) is not in the host or operator code store",
-        "missing template refusal did not name the class parameter and recipe digest")
+    expect(
+        why2
+            == "missing fixed-class template for Places `repos`: recipe \(template_hex) is not in the host or operator code store",
+        "missing template refusal did not name the class parameter and recipe digest",
+    )
     // Case 3: no operator attached when host lacks the template recipe.
     let d3 = request_id(93u64)
     let a3 = approve_hub(mut r, d3, "hub-detached", template)
@@ -1043,9 +1332,11 @@ fn fixed_class_template_streams_from_operator_or_refuses_clearly(c: Clock, rnd: 
     let Some(FailedPhase(InvalidClass, why3, _)) = status_of(mut r, d3) else {
         fail("detached template miss did not fail the request as Invalid")
     }
-    expect(why3 ==
-        "missing fixed-class template for Places `repos`: recipe \(template_hex) is not in the host code store",
-        "detached template refusal did not name the class parameter and recipe digest")
+    expect(
+        why3
+            == "missing fixed-class template for Places `repos`: recipe \(template_hex) is not in the host code store",
+        "detached template refusal did not name the class parameter and recipe digest",
+    )
     Ok(())
 }
 
@@ -1070,8 +1361,10 @@ fn plain_class_line(param: String, take template: Bytes) -> operator.ClassLine {
 // Each fixed-class template assembly phase and the Hub's own root admission phase get a fresh
 // `host.operator.admission_ms` budget, while every individual phase remains bounded by it.
 @test
-fn class_template_admission_deadline_resets_per_phase(c: Clock, rnd: Random) -> Result[(),
-    ()] waits {
+fn class_template_admission_deadline_resets_per_phase(
+    c: Clock,
+    rnd: Random,
+) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
     let t1 = bytes_of(32u64, 31u8)
     let t2 = bytes_of(32u64, 32u8)
@@ -1087,8 +1380,10 @@ fn class_template_admission_deadline_resets_per_phase(c: Clock, rnd: Random) -> 
     let Some((a1, Publication(h1), d1)) = last_admit_deadline(r) else {
         fail("deadline: approving multi-class Hub did not admit first template")
     }
-    expect(h1 == t1 && d1 == T0 + DEFAULT_ADMISSION_MS,
-        "deadline: first template did not receive T0 + admission_ms")
+    expect(
+        h1 == t1 && d1 == T0 + DEFAULT_ADMISSION_MS,
+        "deadline: first template did not receive T0 + admission_ms",
+    )
     template_grants(mut r, a1, clone(t1), repos_bindings())
     // Template 1 takes 400s to assemble and describe.
     let after_t1 = T0 + 400000u64
@@ -1097,28 +1392,36 @@ fn class_template_admission_deadline_resets_per_phase(c: Clock, rnd: Random) -> 
     let Some((a2, Publication(h2), d2)) = last_admit_deadline(r) else {
         fail("deadline: second template did not open after first template assembled")
     }
-    expect(h2 == t2 && !same_attempt(a2, a1) && d2 == after_t1 + DEFAULT_ADMISSION_MS,
-        "deadline: second template did not receive a fresh admission_ms deadline")
+    expect(
+        h2 == t2 && !same_attempt(a2, a1) && d2 == after_t1 + DEFAULT_ADMISSION_MS,
+        "deadline: second template did not receive a fresh admission_ms deadline",
+    )
     let row_t2 = must(request_row(r.h, clone(d)), "row_t2")
     let Some(r2) = row_t2 else {
         fail("deadline: request row vanished after first template")
     }
-    expect(r2.deadline_ms == after_t1 + DEFAULT_ADMISSION_MS,
-        "deadline: persisted request deadline did not reset for second template")
+    expect(
+        r2.deadline_ms == after_t1 + DEFAULT_ADMISSION_MS,
+        "deadline: persisted request deadline did not reset for second template",
+    )
     // Template 2 is absent from host code store and streamed from operator; its timer arms on d2.
     r.now = Now(wall_ms: after_t1 + 1000u64, mono_ns: r.now.mono_ns)
     let mut missing_ev: List[launcher.Event] = list.new()
     list.push(mut missing_ev, AdmissionFailed(a2, Invalid("missing template recipe")))
     feed(mut r, take missing_ev)
-    expect(timers(r.h).wall_ms == Some(d2),
-        "deadline: wall timer did not arm on streamed template deadline")
+    expect(
+        timers(r.h).wall_ms == Some(d2),
+        "deadline: wall timer did not arm on streamed template deadline",
+    )
     send(mut r, owner, DataAsk(clone(d), a2, b"template-recipe-bytes"))
     send(mut r, owner, EndAsk(clone(d), a2))
     let Some((a2_streamed, Attested(h2_streamed, _), d2_streamed)) = last_admit_deadline(r) else {
         fail("deadline: streamed template recipe did not re-admit")
     }
-    expect(same_attempt(a2_streamed, a2) && h2_streamed == t2 && d2_streamed == d2,
-        "deadline: streamed template admission lost its phase deadline")
+    expect(
+        same_attempt(a2_streamed, a2) && h2_streamed == t2 && d2_streamed == d2,
+        "deadline: streamed template admission lost its phase deadline",
+    )
     template_grants(mut r, a2, clone(t2), repos_bindings())
     // Template 2 finishes at T0 + 800s (200s past the original T0 + 600s deadline).
     let after_t2 = T0 + 800000u64
@@ -1127,15 +1430,18 @@ fn class_template_admission_deadline_resets_per_phase(c: Clock, rnd: Random) -> 
     let Some((a_root, Attested(_, _), d_root)) = last_admit_deadline(r) else {
         fail("deadline: Hub root admission did not open after second template assembled")
     }
-    expect(!same_attempt(a_root, a2) && d_root == after_t2 + DEFAULT_ADMISSION_MS && d_root >
-        after_t2,
-        "deadline: Hub root did not receive a fresh admission_ms deadline after templates")
+    expect(
+        !same_attempt(a_root, a2) && d_root == after_t2 + DEFAULT_ADMISSION_MS && d_root > after_t2,
+        "deadline: Hub root did not receive a fresh admission_ms deadline after templates",
+    )
     let row_root = must(request_row(r.h, clone(d)), "row_root")
     let Some(r_root) = row_root else {
         fail("deadline: request row vanished after second template")
     }
-    expect(r_root.deadline_ms == after_t2 + DEFAULT_ADMISSION_MS,
-        "deadline: persisted request deadline did not reset for Hub root")
+    expect(
+        r_root.deadline_ms == after_t2 + DEFAULT_ADMISSION_MS,
+        "deadline: persisted request deadline did not reset for Hub root",
+    )
     // Negative control: an individual template phase that exceeds its own admission_ms still fails.
     let mut stalled = rig(c, rnd, 4u64)
     let mut stalled_lines: List[operator.ClassLine] = list.new()
@@ -1157,16 +1463,20 @@ fn class_template_admission_deadline_resets_per_phase(c: Clock, rnd: Random) -> 
     let Some((sa2, Publication(_), sd2)) = last_admit_deadline(stalled) else {
         fail("deadline: stalled-hub second template did not admit")
     }
-    expect(sd2 == t1_done + DEFAULT_ADMISSION_MS,
-        "deadline: stalled-hub second template deadline mismatch")
+    expect(
+        sd2 == t1_done + DEFAULT_ADMISSION_MS,
+        "deadline: stalled-hub second template deadline mismatch",
+    )
     stalled.now = Now(wall_ms: t1_done + 1000u64, mono_ns: stalled.now.mono_ns)
     let mut stalled_missing: List[launcher.Event] = list.new()
     list.push(mut stalled_missing, AdmissionFailed(sa2, Invalid("missing template recipe")))
     feed(mut stalled, take stalled_missing)
     at_wall(mut stalled, sd2)
     let expired = match status_of(mut stalled, clone(sd)) {
-        Some(FailedPhase(class, why, _)) => class_bytes(class) == class_bytes(InvalidClass) &&
-            string.contains(why, "passed the admission deadline"),
+        Some(
+            FailedPhase(class, why, _),
+        ) => class_bytes(class) == class_bytes(InvalidClass)
+            && string.contains(why, "passed the admission deadline"),
         _ => false,
     }
     expect(expired, "deadline: a template phase exceeding admission_ms did not expire")
@@ -1176,8 +1486,11 @@ fn class_template_admission_deadline_resets_per_phase(c: Clock, rnd: Random) -> 
 }
 
 @test
-fn admission_alarm_expires_stalled_stages(c: Clock, rnd: Random, tasks: Tasks) -> Result[(),
-    ()] waits {
+fn admission_alarm_expires_stalled_stages(
+    c: Clock,
+    rnd: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
     for stage in ["upload", "confirm", "assemble", "describe", "source", "assets"] {
         let (vc, hand) = provide.clock(SECOND_NS, T0)
         let mut ticks = take hand
@@ -1197,8 +1510,17 @@ fn admission_alarm_expires_stalled_stages(c: Clock, rnd: Random, tasks: Tasks) -
                 d = clone(r.req)
                 let _ = decide_on(mut r, d, launcher.no_grants(), Approve(runner.fate.none()))
                 let attempt = r.a
-                feed(mut r, [Admitted(attempt, image_two(),
-                    summary_of(1u64, 1u64, launcher.no_grants()), "foreign: lib")])
+                feed(
+                    mut r,
+                    [
+                        Admitted(
+                            attempt,
+                            image_two(),
+                            summary_of(1u64, 1u64, launcher.no_grants()),
+                            "foreign: lib",
+                        ),
+                    ],
+                )
             },
             "assemble" => {
                 admit_new(mut r, summary_of(1u64, 1u64, launcher.no_grants()), "")
@@ -1207,8 +1529,11 @@ fn admission_alarm_expires_stalled_stages(c: Clock, rnd: Random, tasks: Tasks) -
             "describe" => {
                 name = "describe-hub"
                 let template = bytes_of(32u64, 31u8)
-                let _ = propose(mut r, d,
-                    hub_with_class(name, [plain_class_line("alpha", clone(template))]))
+                let _ = propose(
+                    mut r,
+                    d,
+                    hub_with_class(name, [plain_class_line("alpha", clone(template))]),
+                )
                 let Some(AwaitDecision(shown)) = status_of(mut r, d) else {
                     fail("describe registration did not hold")
                 }
@@ -1223,31 +1548,54 @@ fn admission_alarm_expires_stalled_stages(c: Clock, rnd: Random, tasks: Tasks) -
                 expect(option.is_some(describe_child), "the template did not start Describe")
             },
             "source" => {
-                let _ = begin_with(mut r, d,
-                    manifest_input(list.new(), [file("main.hirsel", b"unreceived")]))
+                let _ = begin_with(
+                    mut r,
+                    d,
+                    manifest_input(list.new(), [file("main.hirsel", b"unreceived")]),
+                )
             },
             "assets" => {
                 let mut spec = fixture_policy(r, name)
-                spec.assets = Some(operator.AssetManifest(roots: ["web"], files: [
-                    operator.AssetFile(path: "web/app.js", digest: digest_of(b"asset"),
-                    len: 5u64)]))
+                spec
+                    .assets = Some(operator.AssetManifest(
+                    roots: ["web"],
+                    files: [
+                        operator.AssetFile(
+                            path: "web/app.js",
+                            digest: digest_of(b"asset"),
+                            len: 5u64,
+                        ),
+                    ],
+                ))
                 let target = must(subject_of(r.h, name), "observe asset group")
-                send(mut r, 410u64, BeginAsk(clone(d), take target,
-                    AttestedBegin(image_two(), b"recipe"), list.new(), list.new(), take spec,
-                    false))
+                send(
+                    mut r,
+                    410u64,
+                    BeginAsk(
+                        clone(d),
+                        take target,
+                        AttestedBegin(image_two(), b"recipe"),
+                        list.new(),
+                        list.new(),
+                        take spec,
+                        false,
+                    ),
+                )
             },
             _ => fail("unknown admission fixture"),
         }
         let phase = deploy_admission(r.h, name)
-        expect(match (stage, phase) {
-            ("upload", Some(Uploading(..))) => true,
-            ("confirm", Some(Confirming(_))) => true,
-            ("assemble", Some(Assembling)) => true,
-            ("describe", Some(Describing(_))) => true,
-            ("source", Some(Receiving)) => true,
-            ("assets", Some(StagingAssets)) => true,
-            _ => false,
-        }, "did not reach \(stage)")
+        expect(
+            match (stage, phase) {
+                ("upload", Some(Uploading(..))) => true,
+                ("confirm", Some(Confirming(_))) => true,
+                ("assemble", Some(Assembling)) => true,
+                ("describe", Some(Describing(_))) => true,
+                ("source", Some(Receiving)) => true,
+                ("assets", Some(StagingAssets)) => true,
+                _ => false,
+            }, "did not reach \(stage)",
+        )
         let mut driven = driver(tasks, vc, take to)
         settle(mut driven, r.h)
         r.d = Some(take driven)
@@ -1269,20 +1617,31 @@ fn admission_alarm_expires_stalled_stages(c: Clock, rnd: Random, tasks: Tasks) -
         let Some(FailedPhase(class, why, _)) = status_of(mut r, d) else {
             fail("\(stage) did not record terminal failure")
         }
-        expect(class_bytes(class) == class_bytes(InvalidClass) && string.contains(why,
-            "admission deadline"), "\(stage) expired incorrectly")
-        expect(option.is_none(deploy_admission(r.h, name)) && waits_on(r).wall_ms == None,
-            "\(stage) kept an admission or alarm after expiry")
+        expect(
+            class_bytes(class) == class_bytes(InvalidClass)
+                && string.contains(why, "admission deadline"), "\(stage) expired incorrectly",
+        )
+        expect(
+            option.is_none(deploy_admission(r.h, name))
+                && waits_on(r).wall_ms == None, "\(stage) kept an admission or alarm after expiry",
+        )
         if let Some(child) = describe_child {
             let Describe(a) = child.role else {
                 fail("expected a Describe child")
             }
-            expect(released(r, a) && list.any(r.asked, scoped fn(q: launcher.Request) -> bool {
-                match q {
-                    Kill(killed) => launcher.same_child(killed, child),
-                    _ => false,
-                }
-            }), "expiry did not kill Describe and release its reservation")
+            expect(
+                released(r, a)
+                    && list.any(
+                        r.asked,
+                        scoped fn(q: launcher.Request) -> bool {
+                            match q {
+                                Kill(killed) => launcher.same_child(killed, child),
+                                _ => false,
+                            }
+                        },
+                    ),
+                "expiry did not kill Describe and release its reservation",
+            )
         }
         unplug(mut r)
     }
@@ -1301,23 +1660,47 @@ fn deploy_assets_stage_before_release_admission(c: Clock, rnd: Random) -> Result
     let mut r = rig(c, rnd, 4u64)
     add(mut r, "web", "t")
     let blob_hash = digest_of(b"hello-svelte-kit")
-    let manifest = operator.AssetManifest(roots: ["web"], files: [operator.AssetFile(
-        path: "web/.svelte-kit/app.js", digest: clone(blob_hash), len: 16u64)])
+    let manifest = operator.AssetManifest(
+        roots: ["web"],
+        files: [
+            operator.AssetFile(
+                path: "web/.svelte-kit/app.js",
+                digest: clone(blob_hash),
+                len: 16u64,
+            ),
+        ],
+    )
     let target = must(subject_of(r.h, "web"), "observe web")
     let mut spec = fixture_policy(r, "web")
     spec.assets = Some(clone(manifest))
     let d = request_id(901u64)
-    send(mut r, 401u64, BeginAsk(clone(d), take target, AttestedBegin(image_two(), b"recipe"),
-        list.new(), list.new(), take spec, false))
+    send(
+        mut r,
+        401u64,
+        BeginAsk(
+            clone(d),
+            take target,
+            AttestedBegin(image_two(), b"recipe"),
+            list.new(),
+            list.new(),
+            take spec,
+            false,
+        ),
+    )
     // Must emit StageAssets first and NOT Admit yet.
     expect(admits(r) == 0u64, "B10: Admit opened before StageAssets completed")
     let mut stage_attempt: Option[launcher.Attempt] = None
     for req in r.asked {
         if let StageAssets(g, a, workdir, roots, files, _) = req {
             if g.name == "web" {
-                expect(workdir == "web" && list.len(roots) == 1u64 && roots[0u64] == "web" &&
-                    list.len(files) == 1u64 && files[0u64].path == "web/.svelte-kit/app.js",
-                    "B10: StageAssets payload mismatch")
+                expect(
+                    workdir == "web"
+                        && list.len(roots) == 1u64
+                        && roots[0u64] == "web"
+                        && list.len(files) == 1u64
+                        && files[0u64].path == "web/.svelte-kit/app.js",
+                    "B10: StageAssets payload mismatch",
+                )
                 stage_attempt = Some(a)
             }
         }
@@ -1365,28 +1748,56 @@ fn deploy_assets_stage_before_release_admission(c: Clock, rnd: Random) -> Result
     let Some((a2, Attested(root, _), deadline2)) = last_admit_deadline(r) else {
         fail("B10: release Admit did not open after AssetsStaged")
     }
-    expect(!same_attempt(a1, a2) && root == image_two() && deadline2 == after_assets +
-        DEFAULT_ADMISSION_MS, "B10: release Admit did not receive fresh attempt and reset deadline")
+    expect(
+        !same_attempt(a1, a2)
+            && root == image_two()
+            && deadline2 == after_assets + DEFAULT_ADMISSION_MS,
+        "B10: release Admit did not receive fresh attempt and reset deadline",
+    )
     // Verify release_desired_digest changes when assets change (busting AlreadyAt) while same_bindings passes.
     let g_row = option.unwrap(must(group_row(r.h, "web"), "web row"))
     let mut spec_a = fixture_policy(r, "web")
     spec_a.assets = Some(clone(manifest))
     let mut spec_b = fixture_policy(r, "web")
-    spec_b.assets = Some(operator.AssetManifest(roots: ["web"], files: [operator.AssetFile(
-        path: "web/.svelte-kit/app.js", digest: digest_of(b"v2-bytes"), len: 8u64)]))
-    expect(same_bindings("web", g_row, spec_a) && same_bindings("web", g_row, spec_b),
-        "B10: changing assets must not violate same_bindings")
-    expect(release_desired_digest("web", spec_a, list.new(), list.new()) != release_desired_digest(
-        "web", spec_b, list.new(), list.new()),
-        "B10: changing assets did not change release_desired_digest")
+    spec_b
+        .assets = Some(operator.AssetManifest(
+        roots: ["web"],
+        files: [
+            operator.AssetFile(
+                path: "web/.svelte-kit/app.js",
+                digest: digest_of(b"v2-bytes"),
+                len: 8u64,
+            ),
+        ],
+    ))
+    expect(
+        same_bindings("web", g_row, spec_a) && same_bindings("web", g_row, spec_b),
+        "B10: changing assets must not violate same_bindings",
+    )
+    expect(
+        release_desired_digest("web", spec_a, list.new(), list.new())
+            != release_desired_digest("web", spec_b, list.new(), list.new()),
+        "B10: changing assets did not change release_desired_digest",
+    )
     // Negative control: path traversal in asset manifest is rejected immediately before StageAssets.
     let mut bad_r = rig(c, rnd, 4u64)
     add(mut bad_r, "bad", "t")
     let bad_target = must(subject_of(bad_r.h, "bad"), "observe bad")
     let mut bad_spec = fixture_policy(bad_r, "bad")
     bad_spec.assets = Some(operator.AssetManifest(roots: ["../escape"], files: list.new()))
-    send(mut bad_r, 402u64, BeginAsk(request_id(902u64), take bad_target,
-        AttestedBegin(image_two(), b"recipe"), list.new(), list.new(), take bad_spec, false))
+    send(
+        mut bad_r,
+        402u64,
+        BeginAsk(
+            request_id(902u64),
+            take bad_target,
+            AttestedBegin(image_two(), b"recipe"),
+            list.new(),
+            list.new(),
+            take bad_spec,
+            false,
+        ),
+    )
     let mut saw_stage_bad = false
     for req in bad_r.asked {
         if let StageAssets(..) = req {
@@ -1404,12 +1815,30 @@ fn deploy_assets_stage_before_release_admission(c: Clock, rnd: Random) -> Result
 }
 
 fn reopen_rollout_catalog(take r: Rig, directory: Dir, clock: Clock, tasks: Tasks) -> Rig waits {
-    let Rig(h: take h, f: take f, now: now, starts: _, sent: _, asked: _, d: _, a: a, req: take req,
-        conn: _, conns: conns, got: _) = take r
+    let Rig(
+        h: take h,
+        f: take f,
+        now: now,
+        starts: _,
+        sent: _,
+        asked: _,
+        d: _,
+        a: a,
+        req: take req,
+        conn: _,
+        conns: conns,
+        got: _,
+    ) = take r
     let rnd = h.random
     result.unwrap(store.close(close(take h)))
-    let db = result.unwrap(store.open(tasks, directory, clock, rnd,
-        store.writer_opening(Directory, 1074790400u64, store.default_settings())))
+    let db = result
+        .unwrap(store.open(
+        tasks,
+        directory,
+        clock,
+        rnd,
+        store.writer_opening(Directory, 1074790400u64, store.default_settings()),
+    ))
     let mut again = rig_on(take db, rnd, f, settings(Some(8u64), Some(1000u64)), now)
     again.a = a
     again.req = take req

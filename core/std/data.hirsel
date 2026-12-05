@@ -135,8 +135,13 @@ pub fn path_at[T](value: T, selector: String, ordinal: u64) -> Place[T] in value
 /// Reject the document with one issue at `primary`, optionally related to a
 /// second place. `code` and `message` are schema text.
 /// Fails: the issue past the document's diagnostic limit ends validation.
-pub fn issue[T](mut c: Check[T], code: String, message: String, primary: Place[T], related: Option[
-    Place[T]]) {
+pub fn issue[T](
+    mut c: Check[T],
+    code: String,
+    message: String,
+    primary: Place[T],
+    related: Option[Place[T]],
+) {
     if c.room == 0 {
         c.truncated = true
         fail("data.issue: diagnostic limit")
@@ -146,8 +151,15 @@ pub fn issue[T](mut c: Check[T], code: String, message: String, primary: Place[T
         Some(place) => Some(copy_mark(place.mark)),
         None => None,
     }
-    list.push(mut c.findings, Finding(code: string.from(code), message: string.from(message),
-        primary: copy_mark(primary.mark), related: second))
+    list.push(
+        mut c.findings,
+        Finding(
+            code: string.from(code),
+            message: string.from(message),
+            primary: copy_mark(primary.mark),
+            related: second,
+        ),
+    )
 }
 
 fn copy_mark(m: Mark) -> Mark {

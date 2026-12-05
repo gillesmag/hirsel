@@ -27,11 +27,29 @@ pub type StreamBuilder {
     pin: String
 }
 
-pub fn new_stream_builder(id: u32, kind: u8, inline: u64, dirty_bytes: u64, first_stamp: u64,
-    stamp_high: u64, take holder: String) -> StreamBuilder {
-    StreamBuilder(id: id, kind: kind, inline: inline, dirty_bytes: dirty_bytes, hot_bytes: 0,
-        leaf_rows: list.new(), leaf_sum: 0, leaf_prefix: 0, levels: list.new(),
-        next_stamp: first_stamp, stamp_high: stamp_high, pin: take holder)
+pub fn new_stream_builder(
+    id: u32,
+    kind: u8,
+    inline: u64,
+    dirty_bytes: u64,
+    first_stamp: u64,
+    stamp_high: u64,
+    take holder: String,
+) -> StreamBuilder {
+    StreamBuilder(
+        id: id,
+        kind: kind,
+        inline: inline,
+        dirty_bytes: dirty_bytes,
+        hot_bytes: 0,
+        leaf_rows: list.new(),
+        leaf_sum: 0,
+        leaf_prefix: 0,
+        levels: list.new(),
+        next_stamp: first_stamp,
+        stamp_high: stamp_high,
+        pin: take holder,
+    )
 }
 
 pub fn stream_leaf_row_width(key_len: u64, value_len: u64, inline: u64) -> u64 {
@@ -48,8 +66,15 @@ pub fn stream_compressed(sum: u64, n: u64, p: u64) -> u64 {
 }
 
 fn clone_stream_node(node: StreamNode) -> StreamNode {
-    StreamNode(slot: clone(node.slot), stamp: node.stamp, level: node.level, first: clone(
-        node.first), last: clone(node.last), rows: node.rows, charge: node.charge)
+    StreamNode(
+        slot: clone(node.slot),
+        stamp: node.stamp,
+        level: node.level,
+        first: clone(node.first),
+        last: clone(node.last),
+        rows: node.rows,
+        charge: node.charge,
+    )
 }
 
 fn stream_draw_stamp(mut cursor: u64, high: u64) -> Result[u64, types.Failure] {
@@ -61,8 +86,12 @@ fn stream_draw_stamp(mut cursor: u64, high: u64) -> Result[u64, types.Failure] {
     Ok(drawn)
 }
 
-pub fn stream_encode_leaf(take leaf_rows: List[page_layout.Row], inline: u64, mut cursor: u64,
-    high: u64) -> Result[(StreamNode, u64), types.Failure] {
+pub fn stream_encode_leaf(
+    take leaf_rows: List[page_layout.Row],
+    inline: u64,
+    mut cursor: u64,
+    high: u64,
+) -> Result[(StreamNode, u64), types.Failure] {
     let n = list.len(leaf_rows)
     let mut page_entries: List[page_layout.Entry] = list.with_capacity(n)
     let mut blobs: List[page_layout.BlobSlot] = list.new()
@@ -85,30 +114,55 @@ pub fn stream_encode_leaf(take leaf_rows: List[page_layout.Row], inline: u64, mu
         charge = int.saturating_add(charge, row_charge)
         let width = list.len(value)
         if width <= inline {
-            list.push(mut page_entries, page_layout.Entry(key: take key, cell: InlineValue(
-                take value)))
+            list.push(
+                mut page_entries,
+                page_layout.Entry(key: take key, cell: InlineValue(take value)),
+            )
         } else {
             let ordinal: u16 = int.truncate(list.len(blobs))
             let blob_stamp = stream_draw_stamp(mut cursor, high)?
             let checksum = std.check.xxh3(value, 0, width)
-            let reference = page_layout.BlobRef(stamp: blob_stamp, len: width, checksum: checksum,
-                pack: 0, offset: 0, body: ordinal)
+            let reference = page_layout.BlobRef(
+                stamp: blob_stamp,
+                len: width,
+                checksum: checksum,
+                pack: 0,
+                offset: 0,
+                body: ordinal,
+            )
             hot = int.saturating_add(hot, 8 + width)
             list.push(mut blobs, HotBlob(arc.new(take value)))
-            list.push(mut page_entries, page_layout.Entry(key: take key, cell: BlobValue(
-                reference)))
+            list.push(
+                mut page_entries,
+                page_layout.Entry(key: take key, cell: BlobValue(reference)),
+            )
         }
     }
     let id = stream_draw_stamp(mut cursor, high)?
     let image = pages.page_result(page_layout.encode(page_entries, 0u8, id, Collection))?
     hot = int.saturating_add(hot, page_layout.sealed_size(image))
     let page = pages.page_result(page_layout.attach(take image, list.new(), take blobs))?
-    Ok((StreamNode(slot: HotPage(take page), stamp: id, level: 0u8, first: take first,
-        last: take last_key, rows: rows, charge: charge), hot))
+    Ok((
+        StreamNode(
+            slot: HotPage(take page),
+            stamp: id,
+            level: 0u8,
+            first: take first,
+            last: take last_key,
+            rows: rows,
+            charge: charge,
+        ),
+        hot,
+    ))
 }
 
-fn stream_encode_branch(nodes: List[StreamNode], lo: u64, hi: u64, mut cursor: u64, high: u64) ->
-    Result[(StreamNode, u64), types.Failure] {
+fn stream_encode_branch(
+    nodes: List[StreamNode],
+    lo: u64,
+    hi: u64,
+    mut cursor: u64,
+    high: u64,
+) -> Result[(StreamNode, u64), types.Failure] {
     let n = hi - lo
     let mut page_entries: List[page_layout.Entry] = list.with_capacity(n)
     let mut kids: List[page_layout.Slot] = list.with_capacity(n)
@@ -127,8 +181,13 @@ fn stream_encode_branch(nodes: List[StreamNode], lo: u64, hi: u64, mut cursor: u
             ColdPage(place) => place,
             HotPage(_) => page_layout.unlocated(node.stamp),
         }
-        list.push(mut page_entries, page_layout.Entry(key: take sep, cell: Child(page_layout.Branch(
-            child: ptr, rows: node.rows, charge: node.charge))))
+        list.push(
+            mut page_entries,
+            page_layout.Entry(
+                key: take sep,
+                cell: Child(page_layout.Branch(child: ptr, rows: node.rows, charge: node.charge)),
+            ),
+        )
         list.push(mut kids, clone(node.slot))
     }
     let id = stream_draw_stamp(mut cursor, high)?
@@ -137,8 +196,18 @@ fn stream_encode_branch(nodes: List[StreamNode], lo: u64, hi: u64, mut cursor: u
     let page = pages.page_result(page_layout.attach(take image, take kids, list.new()))?
     let first = types.copied(nodes[lo].first)?
     let last_key = types.copied(nodes[hi - 1u64].last)?
-    Ok((StreamNode(slot: HotPage(take page), stamp: id, level: lvl, first: take first,
-        last: take last_key, rows: rows, charge: charge), hot))
+    Ok((
+        StreamNode(
+            slot: HotPage(take page),
+            stamp: id,
+            level: lvl,
+            first: take first,
+            last: take last_key,
+            rows: rows,
+            charge: charge,
+        ),
+        hot,
+    ))
 }
 
 fn stream_branch_fits(nodes: List[StreamNode], lo: u64, hi: u64) -> Result[bool, types.Failure] {
@@ -163,8 +232,11 @@ fn stream_branch_fits(nodes: List[StreamNode], lo: u64, hi: u64) -> Result[bool,
     Ok(stream_compressed(sum, hi - lo, common) <= 4096)
 }
 
-pub fn stream_push_node(mut builder: StreamBuilder, lvl_idx: u64, take node: StreamNode) -> Result[
-    (), types.Failure] {
+pub fn stream_push_node(
+    mut builder: StreamBuilder,
+    lvl_idx: u64,
+    take node: StreamNode,
+) -> Result[(), types.Failure] {
     // Unbounded: adds levels until the tree reaches the level.
     while list.len(builder.levels) <= lvl_idx forever {
         list.push(mut builder.levels, list.new())
@@ -175,8 +247,16 @@ pub fn stream_push_node(mut builder: StreamBuilder, lvl_idx: u64, take node: Str
     let node_count = list.len(builder.levels[lvl_idx])
     if node_count >= 4 && !stream_branch_fits(builder.levels[lvl_idx], 0, node_count)? {
         let split = node_count - 2
-        let (take parent, hot) = stream_encode_branch(builder.levels[lvl_idx], 0, split,
-            mut builder.next_stamp, builder.stamp_high)?
+        let (
+            take parent,
+            hot,
+        ) = stream_encode_branch(
+            builder.levels[lvl_idx],
+            0,
+            split,
+            mut builder.next_stamp,
+            builder.stamp_high,
+        )?
         builder.hot_bytes = int.saturating_add(builder.hot_bytes, hot)
         let mut tail: List[StreamNode] = list.with_capacity(2)
         for i in split .. node_count {
@@ -191,8 +271,10 @@ pub fn stream_push_node(mut builder: StreamBuilder, lvl_idx: u64, take node: Str
 // Collapses a copy of `tree_levels` into one uniform-height AP3 root for a flush
 // cut (temporary wrapper stamps drawn from `temp_stamp`, never touching the
 // reserved stamp block).
-pub fn stream_temporary_root_multi(tree_levels: List[List[StreamNode]], mut temp_stamp: u64) ->
-    Result[Option[StreamNode], types.Failure] {
+pub fn stream_temporary_root_multi(
+    tree_levels: List[List[StreamNode]],
+    mut temp_stamp: u64,
+) -> Result[Option[StreamNode], types.Failure] {
     let max_stamp = 18446744073709551614u64
     let mut carry: List[StreamNode] = list.new()
     for idx in 0u64 .. list.len(tree_levels) {
@@ -230,8 +312,11 @@ pub fn stream_temporary_root_multi(tree_levels: List[List[StreamNode]], mut temp
     }
 }
 
-fn stream_wrap_level(nodes: List[StreamNode], mut cursor: u64, high: u64) -> Result[(List[
-    StreamNode], u64), types.Failure] {
+fn stream_wrap_level(
+    nodes: List[StreamNode],
+    mut cursor: u64,
+    high: u64,
+) -> Result[(List[StreamNode], u64), types.Failure] {
     let n = list.len(nodes)
     let mut out: List[StreamNode] = list.new()
     let mut hot = 0u64
@@ -256,12 +341,20 @@ fn stream_wrap_level(nodes: List[StreamNode], mut cursor: u64, high: u64) -> Res
     Ok((take out, hot))
 }
 
-pub fn stream_finish_range(mut builder: StreamBuilder) -> Result[Option[StreamNode],
-    types.Failure] {
+pub fn stream_finish_range(
+    mut builder: StreamBuilder,
+) -> Result[Option[StreamNode], types.Failure] {
     if list.len(builder.leaf_rows) != 0 {
         let ready_rows = replace(mut builder.leaf_rows, list.new())
-        let (take leaf_node, hot) = stream_encode_leaf(take ready_rows, builder.inline,
-            mut builder.next_stamp, builder.stamp_high)?
+        let (
+            take leaf_node,
+            hot,
+        ) = stream_encode_leaf(
+            take ready_rows,
+            builder.inline,
+            mut builder.next_stamp,
+            builder.stamp_high,
+        )?
         builder.hot_bytes = int.saturating_add(builder.hot_bytes, hot)
         stream_push_node(mut builder, 0u64, take leaf_node)?
     }
@@ -287,14 +380,18 @@ pub fn stream_finish_range(mut builder: StreamBuilder) -> Result[Option[StreamNo
         if !has_higher && list.len(group) == 1 {
             return Ok(Some(clone_stream_node(group[0u64])))
         }
-        let (take wrapped, added) = stream_wrap_level(group, mut builder.next_stamp,
-            builder.stamp_high)?
+        let (
+            take wrapped,
+            added,
+        ) = stream_wrap_level(group, mut builder.next_stamp, builder.stamp_high)?
         builder.hot_bytes = int.saturating_add(builder.hot_bytes, added)
         carry = take wrapped
     }
     while list.len(carry) > 1 limit list.len(carry) {
-        let (take wrapped, added) = stream_wrap_level(carry, mut builder.next_stamp,
-            builder.stamp_high)?
+        let (
+            take wrapped,
+            added,
+        ) = stream_wrap_level(carry, mut builder.next_stamp, builder.stamp_high)?
         builder.hot_bytes = int.saturating_add(builder.hot_bytes, added)
         carry = take wrapped
     }

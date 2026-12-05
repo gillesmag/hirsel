@@ -44,21 +44,39 @@ fn has_batch_segment(k: String) -> bool {
     false
 }
 
-fn list_bucket_keys(n: Net, tasks: Tasks, c: Clock, r: Random, endpoint: String, key: Secret) ->
-    List[String] waits {
-    let spot = s3.Bucket(endpoint: string.from(endpoint), aws_region: "us-east-1",
-        bucket: "local-s1", prefix: "", style: Path)
+fn list_bucket_keys(
+    n: Net,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    endpoint: String,
+    key: Secret,
+) -> List[String] waits {
+    let spot = s3.Bucket(
+        endpoint: string.from(endpoint),
+        aws_region: "us-east-1",
+        bucket: "local-s1",
+        prefix: "",
+        style: Path,
+    )
     let creds = std.cred.from_secret("AKIALOCALS1", secret.share(key), "")
     let lanes = s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)
     let due = std.clock.deadline_after_ms(host.mono_ns(c), 15000u64)
-    let mut client = result.unwrap(s3.start(n, tasks, take spot, take creds, None, System, c, r,
-        lanes, due))
+    let mut client = result
+        .unwrap(s3.start(n, tasks, take spot, take creds, None, System, c, r, lanes, due))
     let mut out: List[String] = list.new()
     let mut after = string.new()
     loop {
         let mut entries: List[s3.Entry] = list.with_capacity(64u64)
-        let page = result.unwrap(s3.list(mut client, mut entries, "", after, 64,
-            std.clock.deadline_after_ms(host.mono_ns(c), 15000u64)))
+        let page = result
+            .unwrap(s3.list(
+            mut client,
+            mut entries,
+            "",
+            after,
+            64,
+            std.clock.deadline_after_ms(host.mono_ns(c), 15000u64),
+        ))
         for e in entries {
             let mut name = string.new()
             s3.push_key(mut name, e.key)
@@ -74,28 +92,58 @@ fn list_bucket_keys(n: Net, tasks: Tasks, c: Clock, r: Random, endpoint: String,
     out
 }
 
-fn run_local_bucket_law(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
-    streamed: bool, trace_sink: Telemetry) -> Result[(), String] waits {
+fn run_local_bucket_law(
+    parent: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    streamed: bool,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
     let (take listener, at) = result.unwrap(host.listen(net, std.net.localhost(0u16), 64u16))
     let secret_raw = string.into_bytes(string.from("local-s1-bucket-secret-key-000000"))
     let key = result.unwrap(secret.seal(take secret_raw, "kdf"))
-    let service = s3.sim.Loopback(bucket: "local-s1", access_key: "AKIALOCALS1",
-        aws_region: "us-east-1", root: secret.share(key), exists_status: 412u16,
-        max_body: 16777216u64)
-    let s3_task = task.spawn(tasks, bytes 16777216u64, LocalS3Loopback(listener: take listener,
-        service: take service, clock: clock), serve_local_s3)
+    let service = s3.sim.Loopback(
+        bucket: "local-s1",
+        access_key: "AKIALOCALS1",
+        aws_region: "us-east-1",
+        root: secret.share(key),
+        exists_status: 412u16,
+        max_body: 16777216u64,
+    )
+    let s3_task = task.spawn(
+        tasks,
+        bytes 16777216u64,
+        LocalS3Loopback(listener: take listener, service: take service, clock: clock),
+        serve_local_s3,
+    )
     let endpoint = loopback_endpoint(at.port)
     let lanes = s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)
-    let spot = s3.Bucket(endpoint: string.from(endpoint), aws_region: "us-east-1",
-        bucket: "local-s1", prefix: "", style: Path)
+    let spot = s3.Bucket(
+        endpoint: string.from(endpoint),
+        aws_region: "us-east-1",
+        bucket: "local-s1",
+        prefix: "",
+        style: Path,
+    )
     let creds = std.cred.from_secret("AKIALOCALS1", secret.share(key), "")
     let journal: Option[store.StreamPlan] = if streamed {
-        let limits = store.StreamSettings(max_slots: Some(8u32), max_pins: Some(16u32),
-            hold_ms: Some(60000u64), idle_poll_ms: Some(1000u64), index_every: Some(512u64),
-            pin_ttl_s: Some(86400u64), slot_bytes: Some(65536u64))
-        Some(store.StreamPlan(sid: store.HostStreamId(hi: 7u64, lo: 11u64), prefix: string.from(
-            "streams"), batching: store.Batching(max_wait_ms: Some(0u64), max_batch_bytes: Some(
-            16781392u64)), stream: take limits))
+        let limits = store.StreamSettings(
+            max_slots: Some(8u32),
+            max_pins: Some(16u32),
+            hold_ms: Some(60000u64),
+            idle_poll_ms: Some(1000u64),
+            index_every: Some(512u64),
+            pin_ttl_s: Some(86400u64),
+            slot_bytes: Some(65536u64),
+        )
+        Some(store.StreamPlan(
+            sid: store.HostStreamId(hi: 7u64, lo: 11u64),
+            prefix: string.from("streams"),
+            batching: store.Batching(max_wait_ms: Some(0u64), max_batch_bytes: Some(16781392u64)),
+            stream: take limits,
+        ))
     } else {
         None
     }
@@ -104,10 +152,16 @@ fn run_local_bucket_law(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
         let check_bucket = local.local_bucket(spot, take check_creds, lanes, "bucket", 15000u64)
         let mut partial: store.StreamPlan = clone(plan)
         partial.stream.pin_ttl_s = None
-        let settings = local.Settings(shards: None, backing: Some(BucketBacking(take check_bucket)),
-            place_bytes: Some(33554432u64), front_bytes: Some(law_front_bytes(2u64, 2u64)),
-            units: Some(1u64), sessions: Some(2u64), journal: Some(Streamed(take partial)),
-            host: platform.settings(Some(2u64), None))
+        let settings = local.Settings(
+            shards: None,
+            backing: Some(BucketBacking(take check_bucket)),
+            place_bytes: Some(33554432u64),
+            front_bytes: Some(law_front_bytes(2u64, 2u64)),
+            units: Some(1u64),
+            sessions: Some(2u64),
+            journal: Some(Streamed(take partial)),
+            host: platform.settings(Some(2u64), None),
+        )
         match local.host_bytes(bucket_law_options(lanes), take settings) {
             Error(Failed(key_name)) if key_name == "host.stream.pin_ttl_s" => (),
             _ => fail("host sizing must name the omitted stream pin lifetime"),
@@ -116,13 +170,28 @@ fn run_local_bucket_law(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
     let lb = local.local_bucket(spot, take creds, lanes, "bucket", 15000u64)
     let mut dir_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut dir_name))
-    let settings = local.Settings(shards: None, backing: Some(BucketBacking(take lb)),
-        place_bytes: Some(33554432u64), front_bytes: Some(law_front_bytes(2u64, 2u64)), units: Some(
-        1u64), sessions: Some(2u64), journal: Some(stream_binding(take journal)),
-        host: platform.settings(Some(2u64), Some(60000u64)))
-    let cfg = local.Config(root: dir, options: bucket_law_options(lanes), factory: local.factory(
-        keeping_place), seed: (), tasks: tasks, clock: clock, random: random, net: net,
-        telemetry: trace_sink, watch: None)
+    let settings = local.Settings(
+        shards: None,
+        backing: Some(BucketBacking(take lb)),
+        place_bytes: Some(33554432u64),
+        front_bytes: Some(law_front_bytes(2u64, 2u64)),
+        units: Some(1u64),
+        sessions: Some(2u64),
+        journal: Some(stream_binding(take journal)),
+        host: platform.settings(Some(2u64), Some(60000u64)),
+    )
+    let cfg = local.Config(
+        root: dir,
+        options: bucket_law_options(lanes),
+        factory: local.factory(keeping_place),
+        seed: (),
+        tasks: tasks,
+        clock: clock,
+        random: random,
+        net: net,
+        telemetry: trace_sink,
+        watch: None,
+    )
     let made = match local.local(local.doorway(), take settings, take cfg) {
         Ok(take h) => take h,
         Error(Full) => {
@@ -217,7 +286,8 @@ fn run_local_bucket_law(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
     }
     if !unloaded || !kept_write || !has_head {
         return Error(
-            "S1: Bucket place did not persist and reopen its committed write in the bucket")
+            "S1: Bucket place did not persist and reopen its committed write in the bucket",
+        )
     }
     if streamed {
         if !has_reg || !has_batch {
@@ -234,8 +304,14 @@ fn run_local_bucket_law(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
 // bucket across unload/reopen, and writes no stream objects. Catches hard-coded
 // `Disk` backing or accidental stream attachment on standalone hosts.
 @test
-fn test_local_bucket_standalone(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
-    trace_sink: Telemetry) -> Result[(), String] waits {
+fn test_local_bucket_standalone(
+    parent: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
     run_local_bucket_law(parent, clock, random, tasks, net, false, trace_sink)
 }
 
@@ -245,27 +321,40 @@ fn test_local_bucket_standalone(parent: Dir, clock: Clock, random: Random, tasks
 // unload/reopen, and writes stream register and batch objects under the stream
 // root. Catches `Config.journal` being ignored or falling back to Disk/standalone.
 @test
-fn test_local_bucket_streamed(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
-    trace_sink: Telemetry) -> Result[(), String] waits {
+fn test_local_bucket_streamed(
+    parent: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
     run_local_bucket_law(parent, clock, random, tasks, net, true, trace_sink)
 }
 
 // A keeping place whose stop grace is too short for an open connection to drain, so an
 // unload with a client connected ends it `Forced`: its store is dropped, never closed.
-fn cut_place(take supplied: local.Supplied) -> Result[runner.PlaceConfig[(), Hd, (), ()],
-    Capacity] {
+fn cut_place(
+    take supplied: local.Supplied,
+) -> Result[runner.PlaceConfig[(), Hd, (), ()], Capacity] {
     let mut config = keeping_place(take supplied)?
     config.stop = runner.Stop(lag_ms: 0u64, grace_ms: 50u64)
     Ok(take config)
 }
 
-fn run_janitor_law(door: local.Door, clock: Clock, random: Random, tasks: Tasks, net: Net) ->
-    Result[(), String] waits {
+fn run_janitor_law(
+    door: local.Door,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+) -> Result[(), String] waits {
     let unseeded: local.Seed = fn(mut _db: store.Db) -> Result[(), String] {
         Ok(())
     }
-    let Ok(id) = local.create(door, string.into_bytes(string.from("janitor-a")),
-        take unseeded) else {
+    let Ok(
+        id,
+    ) = local.create(door, string.into_bytes(string.from("janitor-a")), take unseeded) else {
         return Error("J1: create on the streamed host failed")
     }
     let wanted = kept_keys()
@@ -316,36 +405,83 @@ fn run_janitor_law(door: local.Door, clock: Clock, random: Random, tasks: Tasks,
 // records the pair its place opened, or starts a place under a claim that is not its row's:
 // each leaves the place refused `Full` for good.
 @test
-fn test_local_bucket_janitor_frees_cut_place(parent: Dir, clock: Clock, random: Random,
-    tasks: Tasks, net: Net, trace_sink: Telemetry) -> Result[(), String] waits {
+fn test_local_bucket_janitor_frees_cut_place(
+    parent: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
     let (take listener, at) = result.unwrap(host.listen(net, std.net.localhost(0u16), 64u16))
-    let key = result.unwrap(secret.seal(string.into_bytes(string.from(
-        "local-s1-bucket-secret-key-000000")), "kdf"))
-    let service = s3.sim.Loopback(bucket: "local-s1", access_key: "AKIALOCALS1",
-        aws_region: "us-east-1", root: secret.share(key), exists_status: 412u16,
-        max_body: 16777216u64)
-    let s3_task = task.spawn(tasks, bytes 16777216u64, LocalS3Loopback(listener: take listener,
-        service: take service, clock: clock), serve_local_s3)
+    let key = result
+        .unwrap(secret.seal(
+        string.into_bytes(string.from("local-s1-bucket-secret-key-000000")),
+        "kdf",
+    ))
+    let service = s3.sim.Loopback(
+        bucket: "local-s1",
+        access_key: "AKIALOCALS1",
+        aws_region: "us-east-1",
+        root: secret.share(key),
+        exists_status: 412u16,
+        max_body: 16777216u64,
+    )
+    let s3_task = task.spawn(
+        tasks,
+        bytes 16777216u64,
+        LocalS3Loopback(listener: take listener, service: take service, clock: clock),
+        serve_local_s3,
+    )
     let lanes = s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)
-    let spot = s3.Bucket(endpoint: loopback_endpoint(at.port), aws_region: "us-east-1",
-        bucket: "local-s1", prefix: "", style: Path)
+    let spot = s3.Bucket(
+        endpoint: loopback_endpoint(at.port),
+        aws_region: "us-east-1",
+        bucket: "local-s1",
+        prefix: "",
+        style: Path,
+    )
     let creds = std.cred.from_secret("AKIALOCALS1", secret.share(key), "")
-    let limits = store.StreamSettings(max_slots: Some(8u32), max_pins: Some(2u32), hold_ms: Some(
-        60000u64), idle_poll_ms: Some(100u64), index_every: Some(512u64), pin_ttl_s: Some(86400u64),
-        slot_bytes: Some(65536u64))
-    let plan = store.StreamPlan(sid: store.HostStreamId(hi: 7u64, lo: 13u64), prefix: string.from(
-        "streams"), batching: store.Batching(max_wait_ms: Some(0u64), max_batch_bytes: Some(
-        16781392u64)), stream: take limits)
+    let limits = store.StreamSettings(
+        max_slots: Some(8u32),
+        max_pins: Some(2u32),
+        hold_ms: Some(60000u64),
+        idle_poll_ms: Some(100u64),
+        index_every: Some(512u64),
+        pin_ttl_s: Some(86400u64),
+        slot_bytes: Some(65536u64),
+    )
+    let plan = store.StreamPlan(
+        sid: store.HostStreamId(hi: 7u64, lo: 13u64),
+        prefix: string.from("streams"),
+        batching: store.Batching(max_wait_ms: Some(0u64), max_batch_bytes: Some(16781392u64)),
+        stream: take limits,
+    )
     let lb = local.local_bucket(spot, take creds, lanes, "bucket", 15000u64)
     let mut dir_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut dir_name))
-    let settings = local.Settings(shards: None, backing: Some(BucketBacking(take lb)),
-        place_bytes: Some(33554432u64), front_bytes: Some(law_front_bytes(2u64, 2u64)), units: Some(
-        1u64), sessions: Some(2u64), journal: Some(Streamed(take plan)), host: platform.settings(
-        Some(2u64), Some(60000u64)))
-    let cfg = local.Config(root: dir, options: bucket_law_options(lanes), factory: local.factory(
-        cut_place), seed: (), tasks: tasks, clock: clock, random: random, net: net,
-        telemetry: trace_sink, watch: None)
+    let settings = local.Settings(
+        shards: None,
+        backing: Some(BucketBacking(take lb)),
+        place_bytes: Some(33554432u64),
+        front_bytes: Some(law_front_bytes(2u64, 2u64)),
+        units: Some(1u64),
+        sessions: Some(2u64),
+        journal: Some(Streamed(take plan)),
+        host: platform.settings(Some(2u64), Some(60000u64)),
+    )
+    let cfg = local.Config(
+        root: dir,
+        options: bucket_law_options(lanes),
+        factory: local.factory(cut_place),
+        seed: (),
+        tasks: tasks,
+        clock: clock,
+        random: random,
+        net: net,
+        telemetry: trace_sink,
+        watch: None,
+    )
     let outcome = match local.local(local.doorway(), take settings, take cfg) {
         Ok(take made) => {
             let ran = run_janitor_law(local.door(made), clock, random, tasks, net)
@@ -364,20 +500,48 @@ fn test_local_bucket_janitor_frees_cut_place(parent: Dir, clock: Clock, random: 
 
 // A `platform.local` host over the catalog in `dir` whose sessions live in the loopback
 // bucket, signing with `key`.
-fn bucket_host(dir: Dir, endpoint: String, key: Secret, clock: Clock, random: Random, tasks: Tasks,
-    net: Net, trace_sink: Telemetry) -> Result[local.Local, local.Refused] waits {
+fn bucket_host(
+    dir: Dir,
+    endpoint: String,
+    key: Secret,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[local.Local, local.Refused] waits {
     let lanes = s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)
-    let spot = s3.Bucket(endpoint: string.from(endpoint), aws_region: "us-east-1",
-        bucket: "local-s1", prefix: "", style: Path)
+    let spot = s3.Bucket(
+        endpoint: string.from(endpoint),
+        aws_region: "us-east-1",
+        bucket: "local-s1",
+        prefix: "",
+        style: Path,
+    )
     let creds = std.cred.from_secret("AKIALOCALS1", secret.share(key), "")
     let lb = local.local_bucket(spot, take creds, lanes, "bucket", 15000u64)
-    let settings = local.Settings(shards: None, backing: Some(BucketBacking(take lb)),
-        place_bytes: Some(33554432u64), front_bytes: Some(law_front_bytes(2u64, 2u64)), units: Some(
-        1u64), sessions: Some(2u64), journal: Some(stream_binding(None)), host: platform.settings(
-        Some(4u64), Some(60000u64)))
-    let cfg = local.Config(root: dir, options: bucket_law_options(lanes), factory: local.factory(
-        keeping_place), seed: (), tasks: tasks, clock: clock, random: random, net: net,
-        telemetry: trace_sink, watch: None)
+    let settings = local.Settings(
+        shards: None,
+        backing: Some(BucketBacking(take lb)),
+        place_bytes: Some(33554432u64),
+        front_bytes: Some(law_front_bytes(2u64, 2u64)),
+        units: Some(1u64),
+        sessions: Some(2u64),
+        journal: Some(stream_binding(None)),
+        host: platform.settings(Some(4u64), Some(60000u64)),
+    )
+    let cfg = local.Config(
+        root: dir,
+        options: bucket_law_options(lanes),
+        factory: local.factory(keeping_place),
+        seed: (),
+        tasks: tasks,
+        clock: clock,
+        random: random,
+        net: net,
+        telemetry: trace_sink,
+        watch: None,
+    )
     local.local(local.doorway(), take settings, take cfg)
 }
 
@@ -395,8 +559,16 @@ fn keys_under(keys: List[String], id: u64) -> List[String] {
 
 const DELETE_LAW_SESSIONS: u64 = 3
 
-fn run_bucket_delete_law(dir: Dir, endpoint: String, key: Secret, clock: Clock, random: Random,
-    tasks: Tasks, net: Net, trace_sink: Telemetry) -> Result[(), String] waits {
+fn run_bucket_delete_law(
+    dir: Dir,
+    endpoint: String,
+    key: Secret,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
     // Three sessions with their stores in the bucket.
     let take first = match bucket_host(dir, endpoint, key, clock, random, tasks, net, trace_sink) {
         Ok(take l) => take l,
@@ -423,10 +595,14 @@ fn run_bucket_delete_law(dir: Dir, endpoint: String, key: Secret, clock: Clock, 
     let before = list_bucket_keys(net, tasks, clock, random, endpoint, secret.share(key))
     // A host the bucket refuses commits each removal and deletes nothing: the state of a
     // host lost after the removal's commit and before its first erase.
-    let wrong = result.unwrap(secret.seal(string.into_bytes(string.from(
-        "local-s1-bucket-secret-key-111111")), "kdf"))
-    let Ok(take cut) = bucket_host(dir, endpoint, wrong, clock, random, tasks, net,
-        trace_sink) else {
+    let wrong = result
+        .unwrap(secret.seal(
+        string.into_bytes(string.from("local-s1-bucket-secret-key-111111")),
+        "kdf",
+    ))
+    let Ok(
+        take cut,
+    ) = bucket_host(dir, endpoint, wrong, clock, random, tasks, net, trace_sink) else {
         return Error("L4: the cut host did not start")
     }
     for id in ids {
@@ -438,12 +614,27 @@ fn run_bucket_delete_law(dir: Dir, endpoint: String, key: Secret, clock: Clock, 
     let _ = local.stop(take cut)
     // Session i then loses its first i objects, as a host lost after i erases leaves it; the
     // last loses every object, as a host lost before it reported the deletion done.
-    let spot = s3.Bucket(endpoint: string.from(endpoint), aws_region: "us-east-1",
-        bucket: "local-s1", prefix: "", style: Path)
+    let spot = s3.Bucket(
+        endpoint: string.from(endpoint),
+        aws_region: "us-east-1",
+        bucket: "local-s1",
+        prefix: "",
+        style: Path,
+    )
     let creds = std.cred.from_secret("AKIALOCALS1", secret.share(key), "")
-    let mut client = result.unwrap(s3.start(net, tasks, take spot, take creds, None, System, clock,
-        random, s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
-        std.clock.deadline_after_ms(host.mono_ns(clock), 15000u64)))
+    let mut client = result
+        .unwrap(s3.start(
+        net,
+        tasks,
+        take spot,
+        take creds,
+        None,
+        System,
+        clock,
+        random,
+        s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
+        std.clock.deadline_after_ms(host.mono_ns(clock), 15000u64),
+    ))
     let mut partly = false
     for i in 0u64 .. list.len(ids) {
         let held = keys_under(before, ids[i])
@@ -460,8 +651,12 @@ fn run_bucket_delete_law(dir: Dir, endpoint: String, key: Secret, clock: Clock, 
             partly = true
         }
         for j in 0u64 .. cut_at {
-            result.unwrap(s3.erase(mut client, held[j], std.clock.deadline_after_ms(host.mono_ns(
-                clock), 15000u64)))
+            result
+                .unwrap(s3.erase(
+                mut client,
+                held[j],
+                std.clock.deadline_after_ms(host.mono_ns(clock), 15000u64),
+            ))
         }
     }
     let _ = take client
@@ -469,8 +664,9 @@ fn run_bucket_delete_law(dir: Dir, endpoint: String, key: Secret, clock: Clock, 
         return Error("L4: no session was cut in the middle of its deletion")
     }
     // The next host finishes every deletion at its start.
-    let Ok(take resumed) = bucket_host(dir, endpoint, key, clock, random, tasks, net,
-        trace_sink) else {
+    let Ok(
+        take resumed,
+    ) = bucket_host(dir, endpoint, key, clock, random, tasks, net, trace_sink) else {
         return Error("L4: the resuming host did not start")
     }
     let _ = local.stop(take resumed)
@@ -488,20 +684,46 @@ fn run_bucket_delete_law(dir: Dir, endpoint: String, key: Secret, clock: Clock, 
 // erase, after some of them, after all of them) leaves the deletion owed, and the next host
 // ends with nothing under the session's prefix.
 @test
-fn test_local_bucket_delete_resumes(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
-    net: Net, trace_sink: Telemetry) -> Result[(), String] waits {
+fn test_local_bucket_delete_resumes(
+    parent: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
     let (take listener, at) = result.unwrap(host.listen(net, std.net.localhost(0u16), 64u16))
-    let key = result.unwrap(secret.seal(string.into_bytes(string.from(
-        "local-s1-bucket-secret-key-000000")), "kdf"))
-    let service = s3.sim.Loopback(bucket: "local-s1", access_key: "AKIALOCALS1",
-        aws_region: "us-east-1", root: secret.share(key), exists_status: 412u16,
-        max_body: 16777216u64)
-    let s3_task = task.spawn(tasks, bytes 16777216u64, LocalS3Loopback(listener: take listener,
-        service: take service, clock: clock), serve_local_s3)
+    let key = result
+        .unwrap(secret.seal(
+        string.into_bytes(string.from("local-s1-bucket-secret-key-000000")),
+        "kdf",
+    ))
+    let service = s3.sim.Loopback(
+        bucket: "local-s1",
+        access_key: "AKIALOCALS1",
+        aws_region: "us-east-1",
+        root: secret.share(key),
+        exists_status: 412u16,
+        max_body: 16777216u64,
+    )
+    let s3_task = task.spawn(
+        tasks,
+        bytes 16777216u64,
+        LocalS3Loopback(listener: take listener, service: take service, clock: clock),
+        serve_local_s3,
+    )
     let mut dir_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut dir_name))
-    let outcome = run_bucket_delete_law(dir, loopback_endpoint(at.port), key, clock, random, tasks,
-        net, trace_sink)
+    let outcome = run_bucket_delete_law(
+        dir,
+        loopback_endpoint(at.port),
+        key,
+        clock,
+        random,
+        tasks,
+        net,
+        trace_sink,
+    )
     let _ = task.cancel_join(take s3_task)
     let _ = std.dir.remove_all(parent, dir_name)
     outcome
@@ -541,30 +763,72 @@ fn ends(reqs: List[launcher.Request], i: u64) -> bool {
 // refuses the rest), a missing end, a wrong key layout, a length that is not u64
 // little-endian, and a missing object answered with anything but a refusal.
 @test
-fn test_bucket_fetch_need(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) ->
-    Result[(), String] waits {
+fn test_bucket_fetch_need(
+    parent: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+) -> Result[(), String] waits {
     let _ = parent
     let (take listener, at) = result.unwrap(host.listen(net, std.net.localhost(0u16), 64u16))
     let secret_raw = string.into_bytes(string.from("local-s1-bucket-secret-key-000000"))
     let key = result.unwrap(secret.seal(take secret_raw, "kdf"))
-    let service = s3.sim.Loopback(bucket: "local-s1", access_key: "AKIALOCALS1",
-        aws_region: "us-east-1", root: secret.share(key), exists_status: 412u16,
-        max_body: 16777216u64)
-    let s3_task = task.spawn(tasks, bytes 16777216u64, LocalS3Loopback(listener: take listener,
-        service: take service, clock: clock), serve_local_s3)
-    let spot = s3.Bucket(endpoint: loopback_endpoint(at.port), aws_region: "us-east-1",
-        bucket: "local-s1", prefix: "code/", style: Path)
+    let service = s3.sim.Loopback(
+        bucket: "local-s1",
+        access_key: "AKIALOCALS1",
+        aws_region: "us-east-1",
+        root: secret.share(key),
+        exists_status: 412u16,
+        max_body: 16777216u64,
+    )
+    let s3_task = task.spawn(
+        tasks,
+        bytes 16777216u64,
+        LocalS3Loopback(listener: take listener, service: take service, clock: clock),
+        serve_local_s3,
+    )
+    let spot = s3.Bucket(
+        endpoint: loopback_endpoint(at.port),
+        aws_region: "us-east-1",
+        bucket: "local-s1",
+        prefix: "code/",
+        style: Path,
+    )
     let creds = std.cred.from_secret("AKIALOCALS1", secret.share(key), "")
     let lanes = s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)
     let due = std.clock.deadline_after_ms(host.mono_ns(clock), 15000u64)
-    let mut c = result.unwrap(s3.start(net, tasks, take spot, take creds, None, System, clock,
-        random, lanes, due))
-    let (put1, _) = s3.store(mut c,
+    let mut c = result
+        .unwrap(s3.start(
+        net,
+        tasks,
+        take spot,
+        take creds,
+        None,
+        System,
+        clock,
+        random,
+        lanes,
+        due,
+    ))
+    let (
+        put1,
+        _,
+    ) = s3.store(
+        mut c,
         "objects/body/1111111111111111111111111111111111111111111111111111111111111111",
-        string.into_bytes(string.from("body-one")), due)
-    let (put2, _) = s3.store(mut c,
+        string.into_bytes(string.from("body-one")),
+        due,
+    )
+    let (
+        put2,
+        _,
+    ) = s3.store(
+        mut c,
         "objects/group/2222222222222222222222222222222222222222222222222222222222222222",
-        string.into_bytes(string.from("g")), due)
+        string.into_bytes(string.from("g")),
+        due,
+    )
     let seeded = match (put1, put2) {
         (Ok(_), Ok(_)) => true,
         _ => false,
@@ -591,18 +855,25 @@ fn test_bucket_fetch_need(parent: Dir, clock: Clock, random: Random, tasks: Task
     let Ok(one) = first else {
         return Error("fetch: a stored body was not fetched")
     }
-    if list.len(one) != 1u64 || data_of(one, 0u64) != Some(
-        b"\x02\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x08\x00\x00\x00\x00\x00\x00\x00\x62\x6f\x64\x79\x2d\x6f\x6e\x65") {
+    if list.len(one) != 1u64
+        || data_of(one, 0u64)
+            != Some(
+                b"\x02\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x08\x00\x00\x00\x00\x00\x00\x00\x62\x6f\x64\x79\x2d\x6f\x6e\x65",
+            ) {
         return Error("fetch: the first Need part is not exactly the body's frame, with no end")
     }
     let Ok(two) = last else {
         return Error("fetch: a stored group was not fetched")
     }
-    if list.len(two) != 2u64 || data_of(two, 0u64) != Some(
-        b"\x01\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x01\x00\x00\x00\x00\x00\x00\x00\x67\x00") ||
-        !ends(two, 1u64) {
+    if list.len(two) != 2u64
+        || data_of(two, 0u64)
+            != Some(
+                b"\x01\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x22\x01\x00\x00\x00\x00\x00\x00\x00\x67\x00",
+            )
+        || !ends(two, 1u64) {
         return Error(
-            "fetch: the last Need part is not the group's frame, the zero tag and AdmitEnd")
+            "fetch: the last Need part is not the group's frame, the zero tag and AdmitEnd",
+        )
     }
     let gone = match missing {
         Error(Bucket(_, NotFound)) => true,

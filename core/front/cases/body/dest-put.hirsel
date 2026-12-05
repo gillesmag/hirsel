@@ -21,14 +21,18 @@ fn eval(e: Expr) -> i64 {
 }
 
 fn tree(r: Region, n: u64) -> Result[Expr in r, BuildError] {
-    let b = build_in(r, bytes n, fn(mut d: Dest[Expr]) -> Result[Child[Expr], BuildError] {
-        let a = dest.put(mut d, Num(2))?
-        let b = dest.put(mut d, Num(5))?
-        match dest.put(mut d, Add(a, b)) {
-            Ok(c) => Ok(c),
-            Error(_) => dest.put(mut d, Zero),
-        }
-    })?
+    let b = build_in(
+        r,
+        bytes n,
+        fn(mut d: Dest[Expr]) -> Result[Child[Expr], BuildError] {
+            let a = dest.put(mut d, Num(2))?
+            let b = dest.put(mut d, Num(5))?
+            match dest.put(mut d, Add(a, b)) {
+                Ok(c) => Ok(c),
+                Error(_) => dest.put(mut d, Zero),
+            }
+        },
+    )?
     Ok(finish(take b))
 }
 
@@ -42,14 +46,16 @@ fn go(n: u64) -> i64 {
 }
 
 fn refused() -> u64 {
-    let got = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 8 {
-            region r {
-                let _ = tree(r, 64)
+    let got = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 8 {
+                region r {
+                    let _ = tree(r, 64)
+                }
+                0u64
             }
-            0u64
-        }
-    })
+        },
+    )
     match caught(take got) {
         Some(c) => c.requested,
         None => 1
@@ -58,11 +64,15 @@ fn refused() -> u64 {
 
 fn first(r: Region) -> Child[Expr] {
     let mut kept: Option[Child[Expr]] = None
-    let _ = build_in(r, bytes 16, fn(mut d: Dest[Expr]) -> Result[Child[Expr], BuildError] {
-        let c = dest.put(mut d, Num(1))?
-        kept = Some(c)
-        Ok(c)
-    })
+    let _ = build_in(
+        r,
+        bytes 16,
+        fn(mut d: Dest[Expr]) -> Result[Child[Expr], BuildError] {
+            let c = dest.put(mut d, Num(1))?
+            kept = Some(c)
+            Ok(c)
+        },
+    )
     match kept {
         Some(c) => c,
         None => fail("no child")
@@ -72,9 +82,13 @@ fn first(r: Region) -> Child[Expr] {
 fn stray_root() -> u64 {
     region r {
         let c = first(r)
-        let _ = build_in(r, bytes 16, fn(mut d: Dest[Expr]) -> Result[Child[Expr], BuildError] {
-            Ok(c)
-        })
+        let _ = build_in(
+            r,
+            bytes 16,
+            fn(mut d: Dest[Expr]) -> Result[Child[Expr], BuildError] {
+                Ok(c)
+            },
+        )
         0
     }
 }
@@ -82,9 +96,13 @@ fn stray_root() -> u64 {
 fn stray_link() -> u64 {
     region r {
         let c = first(r)
-        let _ = build_in(r, bytes 16, fn(mut d: Dest[Expr]) -> Result[Child[Expr], BuildError] {
-            dest.put(mut d, Add(c, c))
-        })
+        let _ = build_in(
+            r,
+            bytes 16,
+            fn(mut d: Dest[Expr]) -> Result[Child[Expr], BuildError] {
+                dest.put(mut d, Add(c, c))
+            },
+        )
         0
     }
 }
@@ -110,11 +128,15 @@ fn walk(c: Chain) -> u64 {
 }
 
 fn top(r: Region) -> Result[Top in r, BuildError] {
-    let b = build_in(r, bytes 64, fn(mut d: Dest[Top]) -> Result[Child[Top], BuildError] {
-        let e: Result[Child[Chain], BuildError] = dest.put(mut d, Stop(7))
-        let h: Result[Child[Chain], BuildError] = dest.put(mut d, Hop(e?))
-        dest.put(mut d, Top(a: h?, b: 9))
-    })?
+    let b = build_in(
+        r,
+        bytes 64,
+        fn(mut d: Dest[Top]) -> Result[Child[Top], BuildError] {
+            let e: Result[Child[Chain], BuildError] = dest.put(mut d, Stop(7))
+            let h: Result[Child[Chain], BuildError] = dest.put(mut d, Hop(e?))
+            dest.put(mut d, Top(a: h?, b: 9))
+        },
+    )?
     Ok(finish(take b))
 }
 

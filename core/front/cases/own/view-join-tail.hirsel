@@ -139,28 +139,33 @@ fn field(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    ({
-        let j = k
-        if j == 1 {
-            view a
-        } else {
-            me(mk(4))
+    (
+        {
+            let j = k
+            if j == 1 {
+                view a
+            } else {
+                me(mk(4))
+            }
         }
-    }).id
+    )
+        .id
 }
 
 fn holder(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    let h = Holder(m: {
-        let j = k
-        if j == 1 {
-            view a
-        } else {
-            me(mk(4))
-        }
-    })
+    let h = Holder(
+        m: {
+            let j = k
+            if j == 1 {
+                view a
+            } else {
+                me(mk(4))
+            }
+        },
+    )
     id_of(h.m)
 }
 
@@ -168,21 +173,24 @@ fn two(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    both({
-        let j = k
-        if j == 1 {
-            view a
-        } else {
-            me(mk(4))
-        }
-    }, {
-        let j = k
-        if j == 1 {
-            me(mk(3))
-        } else {
-            view b
-        }
-    })
+    both(
+        {
+            let j = k
+            if j == 1 {
+                view a
+            } else {
+                me(mk(4))
+            }
+        },
+        {
+            let j = k
+            if j == 1 {
+                me(mk(3))
+            } else {
+                view b
+            }
+        },
+    )
 }
 
 fn option(c: u64) -> u64 {

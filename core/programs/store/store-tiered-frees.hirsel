@@ -26,8 +26,13 @@ pub fn deferred_free_entry(seq: u64, row: DeferredFree) -> page_layout.Entry {
     page_layout.Entry(key: take key, cell: InlineValue(deferred_free_value(row)))
 }
 
-pub fn decode_deferred_free(file: String, at: u64, key: Bytes, value: Bytes,
-    manifest: PageManifest) -> Result[(u64, DeferredFree), types.Failure] {
+pub fn decode_deferred_free(
+    file: String,
+    at: u64,
+    key: Bytes,
+    value: Bytes,
+    manifest: PageManifest,
+) -> Result[(u64, DeferredFree), types.Failure] {
     if list.len(key) != 8 || list.len(value) < 5 {
         return Error(format.disk_fault(file, at, Malformed))
     }
@@ -38,13 +43,13 @@ pub fn decode_deferred_free(file: String, at: u64, key: Bytes, value: Bytes,
     }
     let target: format.TieredTarget = match value[0u64] {
         0 if list.len(value) == 41 => {
-            let ptr = page_layout.decode_ptr(list.slice(value, 5, 41)) ?=> |_| format.disk_fault(
-                file, at, Malformed)
+            let ptr = page_layout.decode_ptr(list.slice(value, 5, 41))
+                ?=> |_| format.disk_fault(file, at, Malformed)
             TieredPage(ptr)
         },
         1 if list.len(value) == 47 => {
-            let reference = page_layout.decode_ref(list.slice(value, 5,
-                47)) ?=> |_| format.disk_fault(file, at, Malformed)
+            let reference = page_layout.decode_ref(list.slice(value, 5, 47))
+                ?=> |_| format.disk_fault(file, at, Malformed)
             TieredBlob(reference)
         },
         _ => return Error(format.disk_fault(file, at, Malformed)),
@@ -52,8 +57,10 @@ pub fn decode_deferred_free(file: String, at: u64, key: Bytes, value: Bytes,
     Ok((seq, DeferredFree(branch_id: branch_id, target: take target)))
 }
 
-pub fn validate_deferred_target(inventory: RecoveryInventory, target: format.TieredTarget) ->
-    Result[(), types.Failure] {
+pub fn validate_deferred_target(
+    inventory: RecoveryInventory,
+    target: format.TieredTarget,
+) -> Result[(), types.Failure] {
     let frame = format.tiered_frame_id(target)
     let path = paged_pack_path(frame.pack)?
     let (class, least, limit): (u8, u64, u64) = match target {
@@ -63,9 +70,14 @@ pub fn validate_deferred_target(inventory: RecoveryInventory, target: format.Tie
     let Some(pack) = map.get(inventory.packs, frame.pack) else {
         return Error(format.disk_fault(path, frame.offset, Malformed))
     }
-    if pack.class != class || frame.stamp == 0 || frame.stamp >= inventory.next_stamp || frame.len <
-        least || frame.len > limit || frame.offset < 72 || frame.offset >= pack.index || 16 +
-        frame.len > pack.index - frame.offset {
+    if pack.class != class
+        || frame.stamp == 0
+        || frame.stamp >= inventory.next_stamp
+        || frame.len < least
+        || frame.len > limit
+        || frame.offset < 72
+        || frame.offset >= pack.index
+        || 16 + frame.len > pack.index - frame.offset {
         return Error(format.disk_fault(path, frame.offset, Malformed))
     }
     Ok(())
@@ -103,8 +115,15 @@ pub type CutQueue: send {
 }
 
 pub fn no_cut_queue() -> CutQueue {
-    CutQueue(added: list.new(), rewritten: list.new(), drained: list.new(), kills: list.new(),
-        folded: list.new(), moved: list.new(), retiring: list.new())
+    CutQueue(
+        added: list.new(),
+        rewritten: list.new(),
+        drained: list.new(),
+        kills: list.new(),
+        folded: list.new(),
+        moved: list.new(),
+        retiring: list.new(),
+    )
 }
 
 pub fn queued_free(value: Bytes) -> DeferredFree {
@@ -118,24 +137,28 @@ pub fn queued_free(value: Bytes) -> DeferredFree {
 
 // Installed rewrites and drains are each in sequence order. Drains of new
 // rows cancel their insert, including children appended during this drain.
-pub fn edit_deferred_list(mut root: Arc[page_layout.Page], first: u64, queue: CutQueue,
-    issued: core.Cell[u64]) -> Result[u64, types.Failure] {
+pub fn edit_deferred_list(
+    mut root: Arc[page_layout.Page],
+    first: u64,
+    queue: CutQueue,
+    issued: core.Cell[u64],
+) -> Result[u64, types.Failure] {
     let Some(end) = int.checked_add(first, list.len(queue.added)) else {
         return Error(Limit(Ids))
     }
     let mut edits = ManifestEdits(data: list.new(), offsets: list.new())
     let mut drained = 0u64
     for (seq, row) in queue.rewritten {
-        while drained < list.len(queue.drained) && queue.drained[drained].0 < seq limit list.len(
-            queue.drained) {
+        while drained < list.len(queue.drained)
+            && queue.drained[drained].0 < seq limit list.len(queue.drained) {
             let (at, prior) = queue.drained[drained]
             add_manifest_edit(mut edits, at, None, Some(prior))
             drained += 1
         }
         add_manifest_edit(mut edits, seq, Some(deferred_free_value(row)), None)
     }
-    while drained < list.len(queue.drained) && queue.drained[drained].0 < first limit list.len(
-        queue.drained) {
+    while drained < list.len(queue.drained)
+        && queue.drained[drained].0 < first limit list.len(queue.drained) {
         let (at, prior) = queue.drained[drained]
         add_manifest_edit(mut edits, at, None, Some(prior))
         drained += 1
@@ -144,8 +167,12 @@ pub fn edit_deferred_list(mut root: Arc[page_layout.Page], first: u64, queue: Cu
         if drained < list.len(queue.drained) && queue.drained[drained].0 == seq {
             drained += 1
         } else {
-            add_manifest_edit(mut edits, seq, Some(deferred_free_value(queue.added[seq - first])),
-                Some(0))
+            add_manifest_edit(
+                mut edits,
+                seq,
+                Some(deferred_free_value(queue.added[seq - first])),
+                Some(0),
+            )
         }
     }
     apply_manifest_edits(mut root, take edits, issued)?

@@ -71,12 +71,18 @@ pub fn admission(variant: String, site: String, requested: u64) -> Result[(), Er
         if s == site {
             let mut label = string.from("Capacity@")
             string.push(mut label, site)
-            return Error(Error(exit: Exit(status: 3), label: take label, capacity: Some(Capacity(
-                requested: if requested > 18446744073709551608 {
-                18446744073709551615
-            } else {
-                ((requested + 7) / 8) * 8
-            }, available: 0))))
+            return Error(Error(
+                exit: Exit(status: 3),
+                label: take label,
+                capacity: Some(Capacity(
+                    requested: if requested > 18446744073709551608 {
+                        18446744073709551615
+                    } else {
+                        ((requested + 7) / 8) * 8
+                    },
+                    available: 0,
+                )),
+            ))
         }
     }
     Ok(())
@@ -95,8 +101,8 @@ pub fn marker(tx: Sender[String], label: String) -> Result[Marker, Error] {
     string.push(mut acquired, label)
     let mut released = string.from("release=")
     string.push(mut released, label)
-    let owner = Marker(release: take released, events: channel.sender(tx)) ?=> |(c,
-        _)| ambient_capacity(c)
+    let owner = Marker(release: take released, events: channel.sender(tx))
+        ?=> |(c, _)| ambient_capacity(c)
     match channel.try_send(tx, take acquired) {
         Ok(()) => {},
         Error(_) => fail("trace capacity")
@@ -104,8 +110,11 @@ pub fn marker(tx: Sender[String], label: String) -> Result[Marker, Error] {
     Ok(take owner)
 }
 
-pub fn finish(out: Stdout, take rx: Receiver[String], take outcome: Result[(), Error]) -> Result[(),
-    Error] waits {
+pub fn finish(
+    out: Stdout,
+    take rx: Receiver[String],
+    take outcome: Result[(), Error],
+) -> Result[(), Error] waits {
     while let Ok(take event) = channel.receive(rx) {
         put(out, event)?
         put(out, "\n")?

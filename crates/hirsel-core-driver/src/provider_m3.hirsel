@@ -9,8 +9,10 @@ fn read_sequence(d: Dir) -> bool waits {
     if list.len(b) != 1 || b[0] != b'P' {
         return false
     }
-    if result.unwrap(host.read(mut f, mut b)) != 2 || list.len(b) != 3 || b[1] != b'a' || b[2] !=
-        b'b' {
+    if result.unwrap(host.read(mut f, mut b)) != 2
+        || list.len(b) != 3
+        || b[1] != b'a'
+        || b[2] != b'b' {
         return false
     }
     match host.read(mut f, mut b) {
@@ -87,8 +89,13 @@ fn append_sequence(d: Dir, n: u64) -> bool waits {
     if result.unwrap(host.read(mut reader, mut got)) != 7 {
         return false
     }
-    got[0] == b'o' && got[1] == b'l' && got[2] == b'd' && got[3] == b'x' && got[4] == b'y' &&
-        got[5] == b'z' && got[6] == b'!'
+    got[0] == b'o'
+        && got[1] == b'l'
+        && got[2] == b'd'
+        && got[3] == b'x'
+        && got[4] == b'y'
+        && got[5] == b'z'
+        && got[6] == b'!'
 }
 
 fn sync_sequence(d: Dir) -> bool waits {
@@ -215,8 +222,12 @@ fn cancelled_at_provider(d: Dir, tasks: Tasks, before: bool, writing: bool) -> b
     }
     let f = result.unwrap(host.open(d, "f", mode))
     let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(1)
-    let mut h = task.spawn(tasks, bytes 1024, IssueInput(f: take f, tx: take tx, write: writing),
-        issued)
+    let mut h = task.spawn(
+        tasks,
+        bytes 1024,
+        IssueInput(f: take f, tx: take tx, write: writing),
+        issued,
+    )
     if before {
         task.cancel(mut h)
     }
@@ -261,8 +272,17 @@ fn cancel_blocked(tasks: Tasks, sending: bool) -> bool waits {
         result.unwrap(channel.try_send(data_tx, 11))
     }
     let parent_tx = channel.sender(data_tx)
-    let mut h = task.spawn(tasks, bytes 0, WaitInput(ready: take ready_tx, data_tx: take data_tx,
-        data_rx: take data_rx, sending: sending), blocked)
+    let mut h = task.spawn(
+        tasks,
+        bytes 0,
+        WaitInput(
+            ready: take ready_tx,
+            data_tx: take data_tx,
+            data_rx: take data_rx,
+            sending: sending,
+        ),
+        blocked,
+    )
     if result.unwrap(channel.receive(ready_rx)) != 1 {
         return false
     }
@@ -286,8 +306,12 @@ pub fn main(d: Dir, tasks: Tasks, a: Args, r: Random) -> Result[(), Exit] {
         random_sequence(r)
     } else if mode == "crash-read" {
         crash_read(d)
-    } else if mode == "crash0" || mode == "crash1" || mode == "crash2" || mode == "crash3" ||
-        mode == "crash4" || mode == "crash5" {
+    } else if mode == "crash0"
+        || mode == "crash1"
+        || mode == "crash2"
+        || mode == "crash3"
+        || mode == "crash4"
+        || mode == "crash5" {
         crash_write(d)
     } else if mode == "errors" {
         errors(d)

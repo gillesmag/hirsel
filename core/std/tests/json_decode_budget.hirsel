@@ -4,14 +4,18 @@ fn quoted[T](format: json.Format[T], value: T) -> bool {
     let _ = result.unwrap(json.encode_wire(mut wire, format, value))
     let mut scratch: Bytes = list.new()
     result.unwrap(json.push_typed(mut text, format, value, mut scratch))
-    let Ok(Ok(grant)) = (bound bytes 0 {
-        json.typed_decode_budget(format, wire)
-    }) else {
+    let Ok(Ok(grant)) = (
+        bound bytes 0 {
+            json.typed_decode_budget(format, wire)
+        }
+    ) else {
         return false
     }
-    let Ok(Ok(decoded)) = (bound bytes grant {
-        json.from_string_in_scope(format, text)
-    }) else {
+    let Ok(Ok(decoded)) = (
+        bound bytes grant {
+            json.from_string_in_scope(format, text)
+        }
+    ) else {
         return false
     }
     let mut again: Bytes = list.new()
@@ -73,14 +77,17 @@ fn quoted_record_and_atoms() -> bool {
     let v = QuoteRow(name: string.from("quoted\n\""), items: take choices, fallback: None)
     let strict: json.Format[QuoteRow] = result.unwrap(json.typed())
     let interop: json.Format[QuoteRow] = result.unwrap(json.interop())
-    let atoms: json.Format[((), bool, char, u8, u16, u32, u64, i8, i16, i32, i64, f32, f64)] =
-        result.unwrap(json.typed())
-    let limited = isolate(fn() -> Result[bool, Capacity] {
-        bound bytes 0 {
-            let _ = json.from_string_in_scope(interop, "{\"name\":\"n\",\"items\":[]}")
-            false
-        }
-    })
+    let atoms: json.Format[
+        ((), bool, char, u8, u16, u32, u64, i8, i16, i32, i64, f32, f64),
+    ] = result.unwrap(json.typed())
+    let limited = isolate(
+        fn() -> Result[bool, Capacity] {
+            bound bytes 0 {
+                let _ = json.from_string_in_scope(interop, "{\"name\":\"n\",\"items\":[]}")
+                false
+            }
+        },
+    )
     let small = match limited {
         Ok(Error(causes)) => {
             let mut refused = false
@@ -94,9 +101,27 @@ fn quoted_record_and_atoms() -> bool {
         },
         _ => false,
     }
-    small && quoted(strict, v) && quoted(interop, v) && quoted(atoms, ((), true, '\n', 255, 65535,
-        4294967295, 18446744073709551615, -128, -32768, -2147483648, -9223372036854775808, -0.5f32,
-        1.25f64))
+    small
+        && quoted(strict, v)
+        && quoted(interop, v)
+        && quoted(
+            atoms,
+            (
+                (),
+                true,
+                '\n',
+                255,
+                65535,
+                4294967295,
+                18446744073709551615,
+                -128,
+                -32768,
+                -2147483648,
+                -9223372036854775808,
+                -0.5f32,
+                1.25f64,
+            ),
+        )
 }
 
 type QuoteTree: codec = Leaf | Branch(List[QuoteTree])
@@ -161,9 +186,11 @@ fn quoted_deep_map_marks_and_wide_slots() -> bool {
     let mut text = string.new()
     let mut scratch: Bytes = list.new()
     result.unwrap(json.push_typed(mut text, format, v, mut scratch))
-    let Ok(Ok(decoded)) = (bound bytes grant {
-        json.from_string_in_scope(format, text)
-    }) else {
+    let Ok(Ok(decoded)) = (
+        bound bytes grant {
+            json.from_string_in_scope(format, text)
+        }
+    ) else {
         return false
     }
     let (_, value) = decoded.layers[0]
@@ -201,9 +228,11 @@ fn quoted_at_limit[T: codec](value: T) -> bool {
     let mut scratch: Bytes = list.new()
     result.unwrap(json.push_typed(mut text, format, value, mut scratch))
     let b = result.unwrap(json.typed_decode_budget(format, wire))
-    let Ok(Ok(decoded)) = (bound bytes b {
-        json.from_string_in_scope(format, text)
-    }) else {
+    let Ok(Ok(decoded)) = (
+        bound bytes b {
+            json.from_string_in_scope(format, text)
+        }
+    ) else {
         return false
     }
     list.clear(mut scratch)

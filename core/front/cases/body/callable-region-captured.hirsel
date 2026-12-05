@@ -8,10 +8,14 @@ type Doc {
 }
 
 fn make(r: Region, n: u64) -> Doc in r {
-    let b = result.unwrap(build_stream_in(r, bytes 64, fn(take w: Writer[Doc, in r]) -> Result[
-        Child[Doc], BuildError] {
-        emit(take w, Doc(value: n))
-    }))
+    let b = result
+        .unwrap(build_stream_in(
+        r,
+        bytes 64,
+        fn(take w: Writer[Doc, in r]) -> Result[Child[Doc], BuildError] {
+            emit(take w, Doc(value: n))
+        },
+    ))
     finish(take b)
 }
 

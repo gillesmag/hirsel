@@ -2,19 +2,34 @@
 /// catalog is offline. The root is JSON-escaped and the full two-word stream ID survives.
 @test
 fn removal_reports_outstanding_streams() -> Result[(), ()] {
-    let entry = platform.operator.StreamEntry(place: 7, node: 5, incarnation: 2, root: "a\"b",
-        stream_hi: 9, stream_lo: 254)
+    let entry = platform.operator.StreamEntry(
+        place: 7,
+        node: 5,
+        incarnation: 2,
+        root: "a\"b",
+        stream_hi: 9,
+        stream_lo: 254,
+    )
     let json = removal_reply(7, 3, Erasing, 0, [clone(entry)], true)
-    for field in ["\"state\":\"Removing\"", "\"generation\":3", "\"outstanding_streams\":[{",
-        "\"node\":5", "\"incarnation\":2", "\"root\":\"a\\\"b\"", "\"stream_hi\":9",
-        "\"stream_lo\":254"] {
+    for field in [
+        "\"state\":\"Removing\"",
+        "\"generation\":3",
+        "\"outstanding_streams\":[{",
+        "\"node\":5",
+        "\"incarnation\":2",
+        "\"root\":\"a\\\"b\"",
+        "\"stream_hi\":9",
+        "\"stream_lo\":254",
+    ] {
         if !std.string.contains(json, field) {
             fail(take json)
         }
     }
     let plain = removal_reply(7, 3, Erasing, 0, [take entry], false)
-    if !std.string.contains(plain,
-        "Removing: outstanding stream at node 5 incarnation 2 root a\"b stream 9/254") {
+    if !std.string.contains(
+        plain,
+        "Removing: outstanding stream at node 5 incarnation 2 root a\"b stream 9/254",
+    ) {
         fail(take plain)
     }
     Ok(())

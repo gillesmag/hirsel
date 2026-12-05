@@ -9,10 +9,11 @@ fn net_answer(mut s: Served[NetOp], take c: Call[NetOp], r: NetReply) -> bool {
 }
 
 fn loopback(a: Addr, port: u16) -> bool {
-    a.port == port && match a.ip {
-        V4(127, 0, 0, 1) => true,
-        _ => false
-    }
+    a.port == port
+        && match a.ip {
+            V4(127, 0, 0, 1) => true,
+            _ => false
+        }
 }
 
 fn net_exchange(take n: Net) -> u64 waits {
@@ -21,8 +22,8 @@ fn net_exchange(take n: Net) -> u64 waits {
     let (rh, wh) = net.split(take socket)
     let mut r = take rh
     let mut w = take wh
-    let sent = result.unwrap(host.send_pair(mut w, string.as_bytes("he"), string.as_bytes("llo"),
-        Never))
+    let sent = result
+        .unwrap(host.send_pair(mut w, string.as_bytes("he"), string.as_bytes("llo"), Never))
     result.unwrap(host.recv_ready(mut r, Never))
     let _ = take r
     let _ = take w
@@ -46,11 +47,12 @@ fn net_released(mut s: Served[NetOp], id: u64, part: u64) -> bool waits {
     match provide.next(mut s) {
         Some(take call) => {
             let op = match provide.net_op(call) {
-                Released(id: h, part: p) => h == id && match p {
-                    Whole => part == 0u64,
-                    Read => part == 1u64,
-                    Write => part == 2u64,
-                },
+                Released(id: h, part: p) => h == id
+                    && match p {
+                        Whole => part == 0u64,
+                        Read => part == 1u64,
+                        Write => part == 2u64,
+                    },
                 _ => false
             }
             op && net_answer(mut s, take call, Done)

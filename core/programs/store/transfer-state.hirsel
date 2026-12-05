@@ -66,8 +66,11 @@ pub fn record_step(mut state: TransferState, take step: LeaseStep) {
     list.push(mut state.steps, take step)
 }
 
-pub fn move_lease(mut state: TransferState, take advanced: Arc[manifest.ExportLease], steps: List[
-    ExportStep]) {
+pub fn move_lease(
+    mut state: TransferState,
+    take advanced: Arc[manifest.ExportLease],
+    steps: List[ExportStep],
+) {
     state.lease = Some(take advanced)
     if let Kept(mut kept) = state.import_slot {
         rebase_kept_delta(mut kept, steps)

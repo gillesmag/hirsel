@@ -15,8 +15,12 @@ fn retirement_never_reuses() -> bool {
     clear(mut p)
     let after = insert(mut p, 33)
     let forged_max: Id[u64] = Id(pool: p.me, index: 0, generation: NONE)
-    removed && no_reuse && after.index == 1 && !contains(p, h) && !contains(p, forged_max) && len(
-        p) == 1
+    removed
+        && no_reuse
+        && after.index == 1
+        && !contains(p, h)
+        && !contains(p, forged_max)
+        && len(p) == 1
 }
 
 // clear has its own generation-advancement path: reaching max must retire there too.

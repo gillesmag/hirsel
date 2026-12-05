@@ -16,46 +16,83 @@ pub type DeskPolicy: shareable + send {
 }
 
 fn desk_rows_max() -> Setting {
-    Setting(key: "place.desk.rows_max", anchor: "place-desk-rows-max", value_type: "u64",
-        unit: "rows", default_value: 1024, min: 1, max: 65536,
+    Setting(
+        key: "place.desk.rows_max",
+        anchor: "place-desk-rows-max",
+        value_type: "u64",
+        unit: "rows",
+        default_value: 1024,
+        min: 1,
+        max: 65536,
         effect: "Limits the rows of one desk frame from the host's operator: a page ends earlier and names its next key, and a Get of more keys is refused Limits.",
-        refusal: "Refuses zero and values above the range.")
+        refusal: "Refuses zero and values above the range.",
+    )
 }
 
 fn desk_read_bytes_max() -> Setting {
-    Setting(key: "place.desk.read_bytes_max", anchor: "place-desk-read-bytes-max",
-        value_type: "u64", unit: "key and value bytes", default_value: 1048576, min: 1,
+    Setting(
+        key: "place.desk.read_bytes_max",
+        anchor: "place-desk-read-bytes-max",
+        value_type: "u64",
+        unit: "key and value bytes",
+        default_value: 1048576,
+        min: 1,
         max: 4194304,
         effect: "Limits the key and value bytes of one desk frame. A page ends earlier and names its next key. A Get beyond it, and a page whose one row is larger, is refused Limits.",
-        refusal: "Refuses zero and values above the range.")
+        refusal: "Refuses zero and values above the range.",
+    )
 }
 
 fn desk_lease_ms() -> Setting {
-    Setting(key: "place.desk.lease_ms", anchor: "place-desk-lease-ms", value_type: "u64",
-        unit: "milliseconds", default_value: 60000, min: 1, max: 3600000,
+    Setting(
+        key: "place.desk.lease_ms",
+        anchor: "place-desk-lease-ms",
+        value_type: "u64",
+        unit: "milliseconds",
+        default_value: 60000,
+        min: 1,
+        max: 3600000,
         effect: "Sets the lease of a desk pin. Each frame that names the pin starts it again, never past place.desk.pin_ms, and a frame after it ends is refused SnapshotExpired.",
-        refusal: "Refuses zero and values above the range.")
+        refusal: "Refuses zero and values above the range.",
+    )
 }
 
 fn desk_pins_max() -> Setting {
-    Setting(key: "place.desk.pins_max", anchor: "place-desk-pins-max", value_type: "u64",
-        unit: "pins", default_value: 8, min: 0, max: 64,
+    Setting(
+        key: "place.desk.pins_max",
+        anchor: "place-desk-pins-max",
+        value_type: "u64",
+        unit: "pins",
+        default_value: 8,
+        min: 0,
+        max: 64,
         effect: "Limits the desk pins the Place holds at once. One more is refused Busy. Zero refuses every pin, so the Place serves no desk read.",
-        refusal: "Refuses values above the range.")
+        refusal: "Refuses values above the range.",
+    )
 }
 
 fn desk_pin_ms() -> Setting {
-    Setting(key: "place.desk.pin_ms", anchor: "place-desk-pin-ms", value_type: "u64",
-        unit: "milliseconds", default_value: 600000, min: 1, max: 86400000,
+    Setting(
+        key: "place.desk.pin_ms",
+        anchor: "place-desk-pin-ms",
+        value_type: "u64",
+        unit: "milliseconds",
+        default_value: 600000,
+        min: 1,
+        max: 86400000,
         effect: "Sets the longest a desk pin lives from the frame that took it, however often it is named. A frame after that is refused SnapshotExpired.",
-        refusal: "Refuses zero and values above the range.")
+        refusal: "Refuses zero and values above the range.",
+    )
 }
 
 pub fn desk_defaults() -> DeskPolicy {
-    DeskPolicy(rows_max: desk_rows_max().default_value,
+    DeskPolicy(
+        rows_max: desk_rows_max().default_value,
         read_bytes_max: desk_read_bytes_max().default_value,
         lease_ns: desk_lease_ms().default_value * NS_PER_MS,
-        pins_max: desk_pins_max().default_value, pin_ns: desk_pin_ms().default_value * NS_PER_MS)
+        pins_max: desk_pins_max().default_value,
+        pin_ns: desk_pin_ms().default_value * NS_PER_MS,
+    )
 }
 
 pub fn desk_policy(settings: BoundPlace) -> DeskPolicy {
@@ -65,19 +102,36 @@ pub fn desk_policy(settings: BoundPlace) -> DeskPolicy {
 fn desk_fields(input: Option[Desk]) -> Desk {
     match input {
         Some(s) => clone(s),
-        None => Desk(rows_max: None, read_bytes_max: None, lease_ms: None, pins_max: None,
-            pin_ms: None),
+        None => Desk(
+            rows_max: None,
+            read_bytes_max: None,
+            lease_ms: None,
+            pins_max: None,
+            pin_ms: None,
+        ),
     }
 }
 
-fn resolve_desk(instance: Option[Desk], template: Option[Desk], document: String, place: String) ->
-    Result[DeskPolicy, Refusal] {
+fn resolve_desk(
+    instance: Option[Desk],
+    template: Option[Desk],
+    document: String,
+    place: String,
+) -> Result[DeskPolicy, Refusal] {
     let own = desk_fields(instance)
     let inherited = desk_fields(template)
-    Ok(DeskPolicy(rows_max: quantum(own.rows_max, inherited.rows_max, desk_rows_max(), document,
-        place)?, read_bytes_max: quantum(own.read_bytes_max, inherited.read_bytes_max,
-        desk_read_bytes_max(), document, place)?, lease_ns: quantum(own.lease_ms,
-        inherited.lease_ms, desk_lease_ms(), document, place)? * NS_PER_MS, pins_max: quantum(
-        own.pins_max, inherited.pins_max, desk_pins_max(), document, place)?, pin_ns: quantum(
-        own.pin_ms, inherited.pin_ms, desk_pin_ms(), document, place)? * NS_PER_MS))
+    Ok(DeskPolicy(
+        rows_max: quantum(own.rows_max, inherited.rows_max, desk_rows_max(), document, place)?,
+        read_bytes_max: quantum(
+            own.read_bytes_max,
+            inherited.read_bytes_max,
+            desk_read_bytes_max(),
+            document,
+            place,
+        )?,
+        lease_ns: quantum(own.lease_ms, inherited.lease_ms, desk_lease_ms(), document, place)?
+            * NS_PER_MS,
+        pins_max: quantum(own.pins_max, inherited.pins_max, desk_pins_max(), document, place)?,
+        pin_ns: quantum(own.pin_ms, inherited.pin_ms, desk_pin_ms(), document, place)? * NS_PER_MS,
+    ))
 }

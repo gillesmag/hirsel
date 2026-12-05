@@ -30,15 +30,21 @@ fn concat(take a: String, take b: String) -> String {
 }
 
 fn add(mut h: tally.Handle[u64], x: u64) {
-    tally.update(mut h, fn(mut n: u64) {
-        n += x
-    })
+    tally.update(
+        mut h,
+        fn(mut n: u64) {
+            n += x
+        },
+    )
 }
 
 fn put(mut h: tally.Handle[String], piece: String) {
-    tally.update(mut h, fn(mut s: String) {
-        string.push(mut s, piece)
-    })
+    tally.update(
+        mut h,
+        fn(mut s: String) {
+            string.push(mut s, piece)
+        },
+    )
 }
 
 fn issue[T: send](mut t: tally.Tally[T]) -> tally.Handle[T] {
@@ -61,9 +67,12 @@ fn float_part(take h0: tally.Handle[f64]) {
     } else {
         1.0
     }
-    tally.update(mut h, fn(mut s: f64) {
-        s += x
-    })
+    tally.update(
+        mut h,
+        fn(mut s: f64) {
+            s += x
+        },
+    )
 }
 
 // schedule: seeds 32
@@ -131,9 +140,13 @@ fn failing_part(take h0: tally.Handle[u64]) {
 // schedule: seeds 16
 // expect: run failed_task_delivers(tasks) = true
 fn failed_task_delivers(tasks: Tasks) -> bool waits {
-    let mut t: tally.Tally[u64] = tally.new(2, fn() -> u64 {
-        100
-    }, sum_u64)
+    let mut t: tally.Tally[u64] = tally.new(
+        2,
+        fn() -> u64 {
+            100
+        },
+        sum_u64,
+    )
     let a = task.spawn(tasks, bytes 65536, issue(mut t), failing_part)
     let b = task.spawn(tasks, bytes 65536, issue(mut t), failing_part)
     let failed = match task.join(take a) {
@@ -183,10 +196,12 @@ fn cancelled_task_delivers(tasks: Tasks) -> bool waits {
     }
     result.unwrap(task.join(take other))
     let open = channel.try_send(gate_tx, ())
-    cancelled && tally.finish(take t) == 8 && match open {
-        Error(Closed(_)) => true,
-        _ => false,
-    }
+    cancelled
+        && tally.finish(take t) == 8
+        && match open {
+            Error(Closed(_)) => true,
+            _ => false,
+        }
 }
 
 fn late_part(take h0: tally.Handle[u64]) {
@@ -215,9 +230,12 @@ fn leaked_handle_delays_finish(tasks: Tasks) -> bool waits {
 fn counting_part(take h0: tally.Handle[u64]) {
     let mut h = take h0
     for _ in 0u64 .. 500000 {
-        tally.update(mut h, fn(mut n: u64) {
-            n += 1
-        })
+        tally.update(
+            mut h,
+            fn(mut n: u64) {
+                n += 1
+            },
+        )
     }
 }
 
@@ -247,9 +265,13 @@ fn issued(r: Result[tally.Handle[u64], tally.HandleError]) -> u64 {
 // and, every partial starting at 1, finish folds 1 + (1 + 10) + (1 + 20).
 // expect: run capacity_refuses_extra_handle() = 1
 fn capacity_refuses_extra_handle() -> u64 waits {
-    let mut t: tally.Tally[u64] = tally.new(2, fn() -> u64 {
-        1
-    }, sum_u64)
+    let mut t: tally.Tally[u64] = tally.new(
+        2,
+        fn() -> u64 {
+            1
+        },
+        sum_u64,
+    )
     let mut h0 = issue(mut t)
     let mut h1 = issue(mut t)
     let third = issued(tally.handle(mut t))
@@ -270,20 +292,26 @@ fn capacity_refuses_extra_handle() -> u64 waits {
 // A zero-capacity tally issues nothing and finishes with start().
 // expect: run zero_capacity() = 1042
 fn zero_capacity() -> u64 waits {
-    let mut t: tally.Tally[u64] = tally.new(0, fn() -> u64 {
-        42
-    }, sum_u64)
+    let mut t: tally.Tally[u64] = tally.new(
+        0,
+        fn() -> u64 {
+            42
+        },
+        sum_u64,
+    )
     issued(tally.handle(mut t)) * 1000 + tally.finish(take t)
 }
 
 // expect: run refused_new() = true
 fn refused_new() -> bool {
-    let r = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 0 {
-            let _ = tally.new(4, zero_u64, sum_u64)
-            0
-        }
-    })
+    let r = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 0 {
+                let _ = tally.new(4, zero_u64, sum_u64)
+                0
+            }
+        },
+    )
     match caught(take r) {
         Some(_) => true,
         None => false,

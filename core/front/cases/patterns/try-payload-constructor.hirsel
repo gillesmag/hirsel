@@ -2,11 +2,13 @@
 // expect: accept
 // expect: run f() = 7
 fn some() -> Option[u8] {
-    let n: u8 = (if true {
-        Some(7)
-    } else {
-        None
-    })?
+    let n: u8 = (
+        if true {
+            Some(7)
+        } else {
+            None
+        }
+    )?
     Some(n)
 }
 

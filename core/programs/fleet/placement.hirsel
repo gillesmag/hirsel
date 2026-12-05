@@ -3,15 +3,19 @@ pub type PlacementReceipt: codec + send {
     verdict: Result[(u64, u64), MoveError]
 }
 
-fn placement_declare(mut d: store.Declare) -> Result[store.Table[Bytes, PlacementReceipt],
-    store.Error] {
+fn placement_declare(
+    mut d: store.Declare,
+) -> Result[store.Table[Bytes, PlacementReceipt], store.Error] {
     let co: std.codec.Codec[PlacementReceipt] = std.codec.of()
     let decl = store.declare_table(mut d, "fleet.placement_requests", std.codec.key_bytes(), co)?
     store.finish(mut d, take decl)
 }
 
-fn placement_capacity(c: Control, hub: host_links.HostLinks, m: fleet_kernel.roster.Member) ->
-    Result[(u64, u64), MoveError] {
+fn placement_capacity(
+    c: Control,
+    hub: host_links.HostLinks,
+    m: fleet_kernel.roster.Member,
+) -> Result[(u64, u64), MoveError] {
     if m.status != Serving {
         return Error(TargetNotServing)
     }
@@ -46,8 +50,12 @@ fn placement_incarnation(c: Control, m: fleet_kernel.roster.Member) -> u64 {
 }
 
 // Prefer the least occupied eligible host, then spare slots, then the lower node ID.
-fn placement_target(c: Control, hub: host_links.HostLinks, command: platform.operator.Placement,
-    leaving: Option[u64]) -> Result[(u64, u64), MoveError] {
+fn placement_target(
+    c: Control,
+    hub: host_links.HostLinks,
+    command: platform.operator.Placement,
+    leaving: Option[u64],
+) -> Result[(u64, u64), MoveError] {
     if let Some(nodes) = command.allowed {
         if list.len(nodes) == 1 && leaving != Some(nodes[0]) {
             let Some(m) = host_links.member(hub, nodes[0]) else {
@@ -71,8 +79,11 @@ fn placement_target(c: Control, hub: host_links.HostLinks, command: platform.ope
             continue
         }
         if let Some(previous) = best {
-            if previous.0 < used || (previous.0 == used && (previous.1 > free || (previous.1 ==
-                free && previous.2 <= m.node))) {
+            if previous.0 < used
+                || (
+                    previous.0 == used
+                        && (previous.1 > free || (previous.1 == free && previous.2 <= m.node))
+                ) {
                 continue
             }
         }
@@ -90,8 +101,13 @@ type PlacementEdit {
     target: (u64, u64)
 }
 
-fn plan_placement(mut c: Control, d: Deliveries, mut db: store.Db, hub: host_links.HostLinks,
-    command: platform.operator.Placement) -> Result[PlacementEdit, MoveError] waits {
+fn plan_placement(
+    mut c: Control,
+    d: Deliveries,
+    mut db: store.Db,
+    hub: host_links.HostLinks,
+    command: platform.operator.Placement,
+) -> Result[PlacementEdit, MoveError] waits {
     if command.place == 0 {
         return Error(UnknownPlace)
     }
@@ -99,8 +115,9 @@ fn plan_placement(mut c: Control, d: Deliveries, mut db: store.Db, hub: host_lin
         return Error(GroupName)
     }
     let reader = store.reader(db, 0u64) ?=> |_| Storage
-    if let Some(_) = store.get(reader, store.snapshot(db), c.tables.removals,
-        command.place) ?=> |_| Storage {
+    if let Some(
+        _,
+    ) = store.get(reader, store.snapshot(db), c.tables.removals, command.place) ?=> |_| Storage {
         return Error(Busy)
     }
     if command.move_existing {
@@ -121,32 +138,42 @@ fn plan_placement(mut c: Control, d: Deliveries, mut db: store.Db, hub: host_lin
         return Error(Busy)
     }
     let target = placement_target(c, hub, command, None)?
-    let (take row, take sent) = assignment_rows(mut c, d, command.place, command.group, target.0,
-        target.1)?
+    let (
+        take row,
+        take sent,
+    ) = assignment_rows(mut c, d, command.place, command.group, target.0, target.1)?
     Ok(PlacementEdit(row: take row, delivery: Some(take sent), target))
 }
 
-pub fn place_command(mut c: Control, mut d: Deliveries, mut db: store.Db, hub: host_links.HostLinks,
-    command: platform.operator.Placement) -> Result[(u64, u64), MoveError] waits {
+pub fn place_command(
+    mut c: Control,
+    mut d: Deliveries,
+    mut db: store.Db,
+    hub: host_links.HostLinks,
+    command: platform.operator.Placement,
+) -> Result[(u64, u64), MoveError] waits {
     if list.len(command.request) != 16 {
         return Error(InvalidRequest)
     }
     let reader = store.reader(db, 1048576) ?=> |_| Storage
-    let found = store.get(reader, store.snapshot(db), d.tables.placements,
-        command.request) ?=> |_| Storage
+    let found = store.get(reader, store.snapshot(db), d.tables.placements, command.request)
+        ?=> |_| Storage
     if let Some(take earlier) = take found {
         if earlier.command != command {
             return Error(PlacementConflict)
         }
         return clone(earlier.verdict)
     }
-    if c.bucket != None && store.get(reader, store.snapshot(db), d.tables.catalog_keys,
-        c.me) ?=> |_| Storage != None {
+    if c.bucket != None
+        && store.get(reader, store.snapshot(db), d.tables.catalog_keys, c.me) ?=> |_| Storage
+            != None {
         let _ = founder_enroll(mut c, d, mut db, hub)
     }
     let prepared = plan_placement(mut c, d, mut db, hub, command)
-    let (take edit, verdict): (Option[PlacementEdit], Result[(u64, u64), MoveError]) =
-        match take prepared {
+    let (
+        take edit,
+        verdict,
+    ): (Option[PlacementEdit], Result[(u64, u64), MoveError]) = match take prepared {
         Ok(take plan) => {
             let target = plan.target
             (Some(take plan), Ok(target))
@@ -156,17 +183,22 @@ pub fn place_command(mut c: Control, mut d: Deliveries, mut db: store.Db, hub: h
     }
     let receipt = PlacementReceipt(command: clone(command), verdict: clone(verdict))
     let tables = (store.copy_env(c.tables.places), store.copy_env(d.tables))
-    let ran = store.run(mut db, None, (take tables, store.copy_env(edit), take receipt), fn(mut tx,
-        e) -> Result[(), store.Error] {
-        let place = e.2.command.place
-        if let Some(plan) = e.1 {
-            store.put(mut tx, e.0.0, place, clone(plan.row))?
-            if let Some(order) = plan.delivery {
-                put_delivery(mut tx, e.0.1, order)?
+    let ran = store.run(
+        mut db,
+        None,
+        (take tables, store.copy_env(edit), take receipt),
+        fn(mut tx, e) -> Result[(), store.Error] {
+            let place = e.2.command.place
+            if let Some(plan) = e.1 {
+                store.put(mut tx, e.0.0, place, clone(plan.row))?
+                if let Some(order) = plan.delivery {
+                    put_delivery(mut tx, e.0.1, order)?
+                }
             }
-        }
-        store.put(mut tx, e.0.1.placements, e.2.command.request, clone(e.2))
-    }) ?=> |_| Storage
+            store.put(mut tx, e.0.1.placements, e.2.command.request, clone(e.2))
+        },
+    )
+        ?=> |_| Storage
     let Committed(take done) = take ran else {
         return Error(Storage)
     }

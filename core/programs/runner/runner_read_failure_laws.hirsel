@@ -13,15 +13,24 @@ fn failed_read(problem: FailedRead) -> store.Error {
 }
 
 fn failing_reads(problem: FailedRead, phase: ReadPhase) -> PublisherReads {
-    let pages = fn(reader: store.Reader, a: Option[store.Snapshot], b: store.Snapshot, lo: Bytes,
-        hi: Bytes, limits: store.Limits) -> Result[store.ChangePage, store.Error] waits {
+    let pages = fn(
+        reader: store.Reader,
+        a: Option[store.Snapshot],
+        b: store.Snapshot,
+        lo: Bytes,
+        hi: Bytes,
+        limits: store.Limits,
+    ) -> Result[store.ChangePage, store.Error] waits {
         if phase == ChangesPage && list.len(lo) != 0u64 {
             return Error(failed_read(problem))
         }
         store.changes_page(reader, a, b, lo, hi, limits)
     }
-    let span = fn(reader: store.Reader, mut rows: store.SpanRows, first: bool) -> Result[Option[
-        store.Change], store.Error] waits {
+    let span = fn(
+        reader: store.Reader,
+        mut rows: store.SpanRows,
+        first: bool,
+    ) -> Result[Option[store.Change], store.Error] waits {
         if phase != ChangesPage && !first {
             return Error(failed_read(problem))
         }
@@ -36,29 +45,51 @@ type FailedReadOwner {
     to: WirePort
 }
 
-fn failed_read_owner(mut joined: List[Joiner], mut rounds: RoundRegister, who: u64) ->
-    FailedReadOwner {
+fn failed_read_owner(
+    mut joined: List[Joiner],
+    mut rounds: RoundRegister,
+    who: u64,
+) -> FailedReadOwner {
     let (to, from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(8u64)
     let root = latest.new(arc.new(std.http.ReleaseFence(prior: 0u64, latest: 0u64)))
     let identity = latest.new(arc.new(OwnerNumber(number: who)))
     let fences = result.unwrap(fence_reserve(mut rounds, latest.handle(root), 1u64))
-    list.push(mut joined, Joiner(grants: None, who: who,
-        slots: result.unwrap(reserve_publication_slots()), to: wire_port(channel.sender(to)),
-        pending: None, identity: Some(take identity), fence: Some(take fences), due: false,
-        progressed: false, taken: None, handed: 0u64, http_credit: None,
-        signals: join_signals(None, None, None)))
+    list.push(
+        mut joined,
+        Joiner(
+            grants: None,
+            who: who,
+            slots: result.unwrap(reserve_publication_slots()),
+            to: wire_port(channel.sender(to)),
+            pending: None,
+            identity: Some(take identity),
+            fence: Some(take fences),
+            due: false,
+            progressed: false,
+            taken: None,
+            handed: 0u64,
+            http_credit: None,
+            signals: join_signals(None, None, None),
+        ),
+    )
     FailedReadOwner(from: take from, fence: take root, to: wire_port(take to))
 }
 
 fn failed_read_sub() -> SubscriptionInput {
-    SubscriptionInput(required: None, grants: None, room: None,
-        key: arc.new(query_key(code.describe(q1))), arg: no_arg(),
-        caller: arc.new(law_caller(1u64)))
+    SubscriptionInput(
+        required: None,
+        grants: None,
+        room: None,
+        key: arc.new(query_key(code.describe(q1))),
+        arg: no_arg(),
+        caller: arc.new(law_caller(1u64)),
+    )
 }
 
 fn failed_read_reset(owner: FailedReadOwner, at: u64) -> bool {
-    let Ok(WireEvent(e: FromRunner(Notice(e: Updated(received))))) = channel.try_receive(
-        owner.from) else {
+    let Ok(
+        WireEvent(e: FromRunner(Notice(e: Updated(received)))),
+    ) = channel.try_receive(owner.from) else {
         return false
     }
     let Some(content) = view received.content else {
@@ -79,15 +110,22 @@ fn failed_read_reset(owner: FailedReadOwner, at: u64) -> bool {
     let Refused(Overloaded) = unpack_outcome(clone(overload_outcome)) else {
         return false
     }
-    received.version == at && owe_is_reset(content) && list.len(
-        owe_completes(owe_content_view(content))) == 0u64 && list.len(
-        owe_content_view(content).rows) == 0u64 && list.len(owe_content_view(content).ended) ==
-        0u64 && first == 17u64 && second == 18u64
+    received.version == at
+        && owe_is_reset(content)
+        && list.len(owe_completes(owe_content_view(content))) == 0u64
+        && list.len(owe_content_view(content).rows) == 0u64
+        && list.len(owe_content_view(content).ended) == 0u64
+        && first == 17u64
+        && second == 18u64
 }
 
 fn read_failure_case(c: Clock, r: Random, problem: FailedRead, phase: ReadPhase) -> bool waits {
-    let mut db = result.unwrap(
-        store.memory(c, r, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
+    let mut db = result
+        .unwrap(store.memory(
+        c,
+        r,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+    ))
     let h = result.unwrap(install_subs_data(mut db))
     let t = view h.t
     let empty = store.snapshot(db)
@@ -97,8 +135,8 @@ fn read_failure_case(c: Clock, r: Random, problem: FailedRead, phase: ReadPhase)
     law_set(mut db, mut model, t, 2u64, 22u64)
     let base = store.snapshot(db)
     let mut keys: List[Bytes] = list.new()
-    for ch in result.unwrap(store.changes(result.unwrap(store.reader(db, 0u64)), empty,
-        base)).rows {
+    for ch in result.unwrap(store.changes(result.unwrap(store.reader(db, 0u64)), empty, base))
+        .rows {
         list.push(mut keys, clone(ch.tree_key))
     }
     let a = store.version(base)
@@ -106,9 +144,15 @@ fn read_failure_case(c: Clock, r: Random, problem: FailedRead, phase: ReadPhase)
     let reader = result.unwrap(store.reader(db, 0u64))
     let mut bound_registry = take reg
     result.unwrap(bind_query_slots(mut bound_registry, h))
-    let mut b = Board(r: take bound_registry, h: arc.new(store.copy_env(h)),
-        read_handle: take reader, reads: publisher_reads(), base: RowsAt(take base), newest: None,
-        subs: subscriptions())
+    let mut b = Board(
+        r: take bound_registry,
+        h: arc.new(store.copy_env(h)),
+        read_handle: take reader,
+        reads: publisher_reads(),
+        base: RowsAt(take base),
+        newest: None,
+        subs: subscriptions(),
+    )
     let Mailbox(rounds: take reserved, ..) = result.unwrap(mailbox(8u64, RowsOnly))
     let mut rounds = take reserved
     let mut joined: List[Joiner] = list.new()
@@ -117,9 +161,10 @@ fn read_failure_case(c: Clock, r: Random, problem: FailedRead, phase: ReadPhase)
     let register = latest.handle(rounds.round)
     fence_round(mut joined, Fenced(sessions: map.new()), a, mut rounds)
     let first = at_base_generation(mut b, 1u64, 1u32, 1u64, failed_read_sub())
-    if list.len(owe_completes(owe_content_view(first))) != 1u64 || owe_completes(
-        owe_content_view(first))[0u64] != 1u32 || list.len(owe_content_view(first).rows) != 2u64 ||
-        !release_load(register, owner.fence, a) {
+    if list.len(owe_completes(owe_content_view(first))) != 1u64
+        || owe_completes(owe_content_view(first))[0u64] != 1u32
+        || list.len(owe_content_view(first).rows) != 2u64
+        || !release_load(register, owner.fence, a) {
         return false
     }
     let mut cl = Client(caches: list.new(), last: list.new())
@@ -129,10 +174,23 @@ fn read_failure_case(c: Clock, r: Random, problem: FailedRead, phase: ReadPhase)
         return false
     }
     let mut answers = no_owed()
-    owe_to(mut answers, 1u64, owner.to,
-        DeliveryRow(stream: no_arg(), p: 17u64, outcome: Immediate(Abandoned), credit: None))
-    owe_to(mut answers, 1u64, owner.to, DeliveryRow(stream: no_arg(), p: 18u64,
-        outcome: Immediate(Refused(Overloaded)), credit: None))
+    owe_to(
+        mut answers,
+        1u64,
+        owner.to,
+        DeliveryRow(stream: no_arg(), p: 17u64, outcome: Immediate(Abandoned), credit: None),
+    )
+    owe_to(
+        mut answers,
+        1u64,
+        owner.to,
+        DeliveryRow(
+            stream: no_arg(),
+            p: 18u64,
+            outcome: Immediate(Refused(Overloaded)),
+            credit: None,
+        ),
+    )
     let mut waiting: List[Replies] = list.new()
     keep_answers(mut waiting, take answers)
     b.reads = failing_reads(problem, phase)
@@ -153,19 +211,26 @@ fn read_failure_case(c: Clock, r: Random, problem: FailedRead, phase: ReadPhase)
         b.newest = Some(take committed)
         let mut fenced = Fenced(sessions: map.new())
         owes = round(mut b, mut fenced)
-        fence_before_round(mut joined, take fenced, version, mut rounds, scoped fn() {
-            if latest.read(register).at != a || latest.read(owner.fence).latest != version ||
-                latest.read(other.fence).latest != 0u64 {
-                fail("L56: affected fences must publish before R")
-            }
-        })
+        fence_before_round(
+            mut joined,
+            take fenced,
+            version,
+            mut rounds,
+            scoped fn() {
+                if latest.read(register).at != a
+                    || latest.read(owner.fence).latest != version
+                    || latest.read(other.fence).latest != 0u64 {
+                    fail("L56: affected fences must publish before R")
+                }
+            },
+        )
         if latest.read(register).at != version || release_load(register, owner.fence, a) {
             return false
         }
         version
     }
-    if !release_load(register, other.fence, a) || !ended_entry(b.subs,
-        SubId(who: 1u64, sub: 1u32, serial: 1u64)) {
+    if !release_load(register, other.fence, a)
+        || !ended_entry(b.subs, SubId(who: 1u64, sub: 1u32, serial: 1u64)) {
         return false
     }
     settle(mut b.subs, mut joined, mut waiting, owe_rows(take owes), at)
@@ -190,9 +255,10 @@ fn read_failure_case(c: Clock, r: Random, problem: FailedRead, phase: ReadPhase)
     } else {
         0u64
     }
-    if restarted.version != at || list.len(owe_completes(owe_content_view(restarted))) != 1u64 ||
-        owe_completes(owe_content_view(restarted))[0u64] != 1u32 || list.len(
-        owe_content_view(restarted).rows) != expected {
+    if restarted.version != at
+        || list.len(owe_completes(owe_content_view(restarted))) != 1u64
+        || owe_completes(owe_content_view(restarted))[0u64] != 1u32
+        || list.len(owe_content_view(restarted).rows) != expected {
         return false
     }
     apply(mut cl, take restarted) && image_matches(cl, keys, model, watched)

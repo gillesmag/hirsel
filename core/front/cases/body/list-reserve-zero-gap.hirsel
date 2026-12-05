@@ -43,8 +43,9 @@ fn exact() -> bool {
         let b: List[()] = make(18446744073709551615u64)
         let mut c: List[()] = new()
         result.unwrap(reserve(mut c, 18446744073709551615u64))
-        list.capacity(a) == 18446744073709551615u64 && list.capacity(b) ==
-            18446744073709551615u64 && list.capacity(c) == 18446744073709551615u64
+        list.capacity(a) == 18446744073709551615u64
+            && list.capacity(b) == 18446744073709551615u64
+            && list.capacity(c) == 18446744073709551615u64
     }
     match outcome {
         Ok(b) => b,
@@ -58,8 +59,12 @@ fn reserve_overflow() -> bool {
         push(mut xs, ())
         match reserve(mut xs, 18446744073709551615u64) {
             Ok(()) => false,
-            Error(e) => e.requested == 18446744073709551615u64 && e.available == 0 && list.len(
-                xs) == 1 && list.capacity(xs) == 18446744073709551615u64,
+            Error(
+                e,
+            ) => e.requested == 18446744073709551615u64
+                && e.available == 0
+                && list.len(xs) == 1
+                && list.capacity(xs) == 18446744073709551615u64,
         }
     }
     match outcome {

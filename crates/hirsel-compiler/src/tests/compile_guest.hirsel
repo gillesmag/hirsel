@@ -5,19 +5,34 @@ fn one_source(take path: String, take text: String) -> List[compiler.Source] {
 }
 
 fn guest(take text: String) -> compiler.Guest {
-    compiler.Guest(sources: one_source("bot.hirsel", take text), module: "bot",
-        export: "tick", source_limit: 1024)
+    compiler.Guest(
+        sources: one_source("bot.hirsel", take text),
+        module: "bot",
+        export: "tick",
+        source_limit: 1024,
+    )
 }
 
 // `tick(n)` counts to n and returns n + 1: n loop cycles, each at least one step (MEM-30).
 fn spin() -> compiler.Guest {
-    guest("pub fn tick(n: u64) -> u64 {\n    let mut i: u64 = 0\n    while i < n {\n        i += 1\n    }\n    i + 1\n}")
+    guest(
+        "pub fn tick(n: u64) -> u64 {\n    let mut i: u64 = 0\n    while i < n {\n        i += 1\n    }\n    i + 1\n}",
+    )
 }
 
-fn at(s: compiler.Span, file: String, line: u64, column: u64, end_line: u64, end_column: u64) ->
-    bool {
-    s.file == file && s.line == line && s.column == column && s.end_line == end_line &&
-        s.end_column == end_column
+fn at(
+    s: compiler.Span,
+    file: String,
+    line: u64,
+    column: u64,
+    end_line: u64,
+    end_column: u64,
+) -> bool {
+    s.file == file
+        && s.line == line
+        && s.column == column
+        && s.end_line == end_line
+        && s.end_column == end_column
 }
 
 pub fn main(c: Compiler) -> Result[(), Exit] waits {
@@ -38,29 +53,75 @@ pub fn main(c: Compiler) -> Result[(), Exit] waits {
         fail("repeat refused")
     }
     // PACK-2 identity of the monomorphic definition with no dictionaries.
-    let expected: Inline[u8, 32] =[219, 109, 65, 211, 97, 86, 138, 84, 195, 112, 182, 33, 229, 96,
-        25, 103, 210, 149, 148, 21, 41, 136, 249, 42, 160, 97, 164, 235, 27, 166, 224, 112]
+    let expected: Inline[
+        u8,
+        32,
+    ] = [
+        219,
+        109,
+        65,
+        211,
+        97,
+        86,
+        138,
+        84,
+        195,
+        112,
+        182,
+        33,
+        229,
+        96,
+        25,
+        103,
+        210,
+        149,
+        148,
+        21,
+        41,
+        136,
+        249,
+        42,
+        160,
+        97,
+        164,
+        235,
+        27,
+        166,
+        224,
+        112,
+    ]
     for i in 0u64 .. 32 {
-        if first.entry[i] != expected[i] || first.key[i] != second.key[i] || first.digest[i] !=
-            second.digest[i] || first.entry[i] != second.entry[i] {
+        if first.entry[i] != expected[i]
+            || first.key[i] != second.key[i]
+            || first.digest[i] != second.digest[i]
+            || first.entry[i] != second.entry[i] {
             fail("export reference identity")
         }
     }
     // A new path adds the module its path names.
-    let added = compiler.Guest(sources: one_source("more.hirsel", "pub fn tick() -> u64 { 9 }"),
-        module: "more", export: "tick", source_limit: 1024)
+    let added = compiler.Guest(
+        sources: one_source("more.hirsel", "pub fn tick() -> u64 { 9 }"),
+        module: "more",
+        export: "tick",
+        source_limit: 1024,
+    )
     let Ok(_) = compiler.compile_module(k, added, abi) else {
         fail("new source member refused")
     }
     let mut doubled = one_source("bot.hirsel", "pub fn tick() -> u64 { 7 }")
     list.push(mut doubled, compiler.Source(path: "bot.hirsel", text: "pub fn tick() -> u64 { 8 }"))
-    let twice = compiler.Guest(sources: take doubled, module: "bot", export: "tick",
-        source_limit: 1024)
+    let twice = compiler.Guest(
+        sources: take doubled,
+        module: "bot",
+        export: "tick",
+        source_limit: 1024,
+    )
     let Error(Diagnostics(repeated)) = compiler.compile_module(k, twice, abi) else {
         fail("repeated source path accepted")
     }
-    if list.len(repeated.rows) != 1 || repeated.rows[0u64].rule != "PACK-3" ||
-        repeated.rows[0u64].at.file != "bot.hirsel" {
+    if list.len(repeated.rows) != 1
+        || repeated.rows[0u64].rule != "PACK-3"
+        || repeated.rows[0u64].at.file != "bot.hirsel" {
         fail("repeated source path diagnostic")
     }
     // LANG-11 at the expression of the wrong type: `true` is columns 5..9 of line 2.
@@ -69,40 +130,54 @@ pub fn main(c: Compiler) -> Result[(), Exit] waits {
         fail("type error accepted or unlocated")
     }
     let d = report.rows[0u64]
-    if list.len(report.rows) != 1 || report.dropped != 0 || d.rule != "LANG-11" ||
-        !at(d.at, "bot.hirsel", 2, 5, 2, 9) || d.declared != Some("bool") || d.required !=
-        Some("u64") || string.byte_len(d.message) == 0 {
+    if list.len(report.rows) != 1
+        || report.dropped != 0
+        || d.rule != "LANG-11"
+        || !at(d.at, "bot.hirsel", 2, 5, 2, 9)
+        || d.declared != Some("bool")
+        || d.required != Some("u64")
+        || string.byte_len(d.message) == 0 {
         fail("type diagnostic rule, span or compared types")
     }
     let Error(Diagnostics(again)) = compiler.compile_module(k, bad, abi) else {
         fail("type error changed on repeat")
     }
-    if list.len(again.rows) != 1 || d.message != again.rows[0u64].message ||
-        !at(again.rows[0u64].at, "bot.hirsel", 2, 5, 2, 9) {
+    if list.len(again.rows) != 1
+        || d.message != again.rows[0u64].message
+        || !at(again.rows[0u64].at, "bot.hirsel", 2, 5, 2, 9) {
         fail("diagnostic changed on repeat")
     }
     // PACK-14: an absent export sits at the start of the first source; a wrong one
     // carries both closed signatures (identity.rs spelling: no space around `->`).
-    let Error(Diagnostics(missing)) = compiler.compile_module(k, guest(
-        "pub fn other() -> u64 { 7 }"), abi) else {
+    let Error(
+        Diagnostics(missing),
+    ) = compiler.compile_module(k, guest("pub fn other() -> u64 { 7 }"), abi) else {
         fail("missing tick accepted")
     }
-    let Error(Diagnostics(wrong)) = compiler.compile_module(k, guest(
-        "pub fn tick() -> bool { true }"), abi) else {
+    let Error(
+        Diagnostics(wrong),
+    ) = compiler.compile_module(k, guest("pub fn tick() -> bool { true }"), abi) else {
         fail("wrong tick signature accepted")
     }
     let m = missing.rows[0u64]
     let w = wrong.rows[0u64]
-    if m.rule != "PACK-14" || !at(m.at, "bot.hirsel", 1, 1, 1, 1) || m.declared != None ||
-        m.required != Some("fn()->u64") || w.rule != "PACK-14" || w.at.file != "bot.hirsel" ||
-        w.at.line != 1 || w.declared != Some("fn()->bool") || w.required != Some("fn()->u64") {
+    if m.rule != "PACK-14"
+        || !at(m.at, "bot.hirsel", 1, 1, 1, 1)
+        || m.declared != None
+        || m.required != Some("fn()->u64")
+        || w.rule != "PACK-14"
+        || w.at.file != "bot.hirsel"
+        || w.at.line != 1
+        || w.declared != Some("fn()->bool")
+        || w.required != Some("fn()->u64") {
         fail("export mismatch lost its site or signatures")
     }
     // Ten LANG-11 rows, one per line 2..11, each `true` at columns 18..22, under the
     // 1000-byte report cap the harness sets: a row is at least 114 bytes, so a
     // nonempty prefix fits and the rest is counted.
     let mut many = string.from(
-        "pub fn tick() -> u64 { a0() + a1() + a2() + a3() + a4() + a5() + a6() + a7() + a8() + a9() }")
+        "pub fn tick() -> u64 { a0() + a1() + a2() + a3() + a4() + a5() + a6() + a7() + a8() + a9() }",
+    )
     for i in 0u64 .. 10 {
         string.push(mut many, "\nfn a")
         string.push_u64(mut many, i)
@@ -116,8 +191,8 @@ pub fn main(c: Compiler) -> Result[(), Exit] waits {
         fail("report cap kept no prefix or lost the dropped count")
     }
     for i in 0u64 .. kept {
-        if capped.rows[i].rule != "LANG-11" || !at(capped.rows[i].at, "bot.hirsel", i + 2, 18, i + 2,
-            22) {
+        if capped.rows[i].rule != "LANG-11"
+            || !at(capped.rows[i].at, "bot.hirsel", i + 2, 18, i + 2, 22) {
             fail("capped report is not the leading rows")
         }
     }
@@ -144,12 +219,14 @@ pub fn main(c: Compiler) -> Result[(), Exit] waits {
         Error(_) => fail("evaluate stopped or refused"),
     }
     // A limit over the designation's setting is refused before any worker.
-    let Error(Refused(Limit(Input))) = std.guest.evaluate(k, spin(), counted, 41u64, steps + 1,
-        room) else {
+    let Error(
+        Refused(Limit(Input)),
+    ) = std.guest.evaluate(k, spin(), counted, 41u64, steps + 1, room) else {
         fail("step limit over evaluate_steps")
     }
-    let Error(Refused(Limit(Input))) = std.guest.evaluate(k, spin(), counted, 41u64, steps, room +
-        1) else {
+    let Error(
+        Refused(Limit(Input)),
+    ) = std.guest.evaluate(k, spin(), counted, 41u64, steps, room + 1) else {
         fail("byte limit over evaluate_bytes")
     }
     // The canonical stops carry the caller's limits. The decoder's entry alone takes a
@@ -165,22 +242,33 @@ pub fn main(c: Compiler) -> Result[(), Exit] waits {
     }
     // The guest's steps are the caller's: a bound that holds the request and a guest that
     // returns at once cannot hold five million more loop cycles.
-    let Ok(Ok(1u64)) = (bound steps 4000000 {
-        std.guest.evaluate(k, spin(), counted, 0u64, steps, room)
-    }) else {
+    let Ok(Ok(1u64)) = (
+        bound steps 4000000 {
+            std.guest.evaluate(k, spin(), counted, 0u64, steps, room)
+        }
+    ) else {
         fail("a cheap evaluation overran the caller's bound")
     }
-    let Error(over) = (bound steps 4000000 {
-        std.guest.evaluate(k, spin(), counted, 5000000u64, steps, room)
-    }) else {
+    let Error(over) = (
+        bound steps 4000000 {
+            std.guest.evaluate(k, spin(), counted, 5000000u64, steps, room)
+        }
+    ) else {
         fail("the guest's steps were not charged to the caller")
     }
     if over.steps != 4000000 {
         fail("the caller's bound stop lost its limit")
     }
-    let Error(Failed(causes)) = std.guest.evaluate(k, guest(
-        "pub fn tick(n: u64) -> u64 { fail(\"é guest \\(n)\") }"), counted, 41u64, steps,
-        room) else {
+    let Error(
+        Failed(causes),
+    ) = std.guest.evaluate(
+        k,
+        guest("pub fn tick(n: u64) -> u64 { fail(\"é guest \\(n)\") }"),
+        counted,
+        41u64,
+        steps,
+        room,
+    ) else {
         fail("a failed guest did not return Failed")
     }
     if list.len(causes) != 1 || causes[0u64] != "é guest 41" {
@@ -188,15 +276,25 @@ pub fn main(c: Compiler) -> Result[(), Exit] waits {
     }
     // A guest that reaches a host operation is refused at its export, naming the
     // function and the adapter that calls it; nothing of it runs.
-    let Error(Diagnostics(effect)) = std.guest.evaluate(k, guest(
-        "pub fn tick(n: u64) -> u64 {\n    let _ = unique.new()\n    n\n}"), counted, 41u64, steps,
-        room) else {
+    let Error(
+        Diagnostics(effect),
+    ) = std.guest.evaluate(
+        k,
+        guest("pub fn tick(n: u64) -> u64 {\n    let _ = unique.new()\n    n\n}"),
+        counted,
+        41u64,
+        steps,
+        room,
+    ) else {
         fail("a guest with an effect was evaluated")
     }
     let e = effect.rows[0u64]
-    if list.len(effect.rows) != 1 || e.rule != "PACK-3" || e.at.file != "bot.hirsel" || e.at.line !=
-        1 || !std.string.contains(e.message, "tick") || !std.string.contains(e.message,
-        "hirsel_evaluate") {
+    if list.len(effect.rows) != 1
+        || e.rule != "PACK-3"
+        || e.at.file != "bot.hirsel"
+        || e.at.line != 1
+        || !std.string.contains(e.message, "tick")
+        || !std.string.contains(e.message, "hirsel_evaluate") {
         fail(clone(e.message))
     }
     Ok(())

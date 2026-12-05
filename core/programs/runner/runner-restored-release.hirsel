@@ -13,8 +13,11 @@ pub fn restored_release(db: store.Db) -> Result[store.RestoreRelease, store.Erro
     let record = release_record(db, version)? ?=> |_| Missing("restored release")
     let binding = identity_digest(desc) ?=> |_| Changed("restored Describe")
     let release = described_release(desc) ?=> |_| Changed("restored release")
-    if binding != record.binding || record.digest != desc.digest || record.n_place !=
-        desc.n_place || record.release != release || version > store.version(store.snapshot(db)) {
+    if binding != record.binding
+        || record.digest != desc.digest
+        || record.n_place != desc.n_place
+        || record.release != release
+        || version > store.version(store.snapshot(db)) {
         return Error(NotCurrent(version))
     }
     let mut hash: Inline[u8, 32] = [0; 32]
@@ -24,13 +27,18 @@ pub fn restored_release(db: store.Db) -> Result[store.RestoreRelease, store.Erro
     Ok(store.RestoreRelease(activation: version, binding: hash))
 }
 
-pub fn verified_restored_child(db: store.Db, take recovered: store.Restored) -> Result[
-    store.Restored, store.Error] waits {
+pub fn verified_restored_child(
+    db: store.Db,
+    take recovered: store.Restored,
+) -> Result[store.Restored, store.Error] waits {
     let mut receipt = take recovered
     store.verify_restore_origin(db, receipt)?
     let release = restored_release(db)?
-    if receipt.point.activation != 0 && (release.activation != receipt.point.activation ||
-        release.binding != receipt.point.binding) {
+    if receipt.point.activation != 0
+        && (
+            release.activation != receipt.point.activation
+                || release.binding != receipt.point.binding
+        ) {
         return Error(NotCurrent(receipt.point.activation))
     }
     receipt.point.activation = release.activation
@@ -44,8 +52,10 @@ pub fn described_release(description: Describe) -> Result[Bytes, std.codec.Encod
 
 // The host uses the saved Describe to select a retained executable for this
 // child. Read the provenance and the Describe under the same Directory lock.
-pub fn restored_description(db: store.Db, take claimed: store.Restored) -> Result[Option[Bytes],
-    store.Error] waits {
+pub fn restored_description(
+    db: store.Db,
+    take claimed: store.Restored,
+) -> Result[Option[Bytes], store.Error] waits {
     let expected = claimed.point.activation
     let binding = claimed.point.binding
     let actual = verified_restored_child(db, take claimed)?

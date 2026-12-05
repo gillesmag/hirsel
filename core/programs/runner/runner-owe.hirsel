@@ -69,8 +69,14 @@ type Owe: send {
 }
 
 fn empty_owe_content() -> OweContent {
-    OweContent(generations: list.new(), rows: list.new(), groups: list.new(), ended: list.new(),
-        group_bytes: 0u64, frame_limit: 18446744073709551615u64)
+    OweContent(
+        generations: list.new(),
+        rows: list.new(),
+        groups: list.new(),
+        ended: list.new(),
+        group_bytes: 0u64,
+        frame_limit: 18446744073709551615u64,
+    )
 }
 
 // The subs whose group in this content replaces their image from empty.
@@ -232,23 +238,33 @@ fn merge_owe(mut into: Owe, take from: Owe) {
     let prior = replace(mut into.body, Reset(reset_reasons(false, false)))
     into.body = match take prior {
         Reset(reset) => match take incoming {
-            Reset(add) => Reset(OweReset(reasons: reset.reasons | add.reasons,
-                over: first_over(reset.over, add.over), reader_age_ms: match add.reader_age_ms {
-                Some(age) => Some(age),
-                None => reset.reader_age_ms,
-            })),
+            Reset(
+                add,
+            ) => Reset(OweReset(
+                reasons: reset.reasons | add.reasons,
+                over: first_over(reset.over, add.over),
+                reader_age_ms: match add.reader_age_ms {
+                    Some(age) => Some(age),
+                    None => reset.reader_age_ms,
+                },
+            )),
             _ => Reset(take reset),
         },
         Content(content0) => match take incoming {
             Reset(take reset) => Reset(take reset),
             Content(take add0) => {
                 let mut content = content0
-                let OweContent(generations: take add_generations, rows: take add_rows,
-                    groups: take add_groups, ended: take add_ended, group_bytes: add_group_bytes,
-                    frame_limit: add_frame_limit) = take add0
+                let OweContent(
+                    generations: take add_generations,
+                    rows: take add_rows,
+                    groups: take add_groups,
+                    ended: take add_ended,
+                    group_bytes: add_group_bytes,
+                    frame_limit: add_frame_limit,
+                ) = take add0
                 let has_content = list.len(add_rows) != 0u64 || list.len(add_groups) != 0u64
-                let already_has_content = list.len(content.rows) != 0u64 || list.len(
-                    content.groups) != 0u64
+                let already_has_content = list.len(content.rows) != 0u64
+                    || list.len(content.groups) != 0u64
                 if has_content && (!already_has_content || v < into.version) {
                     into.version = v
                 }
@@ -301,8 +317,11 @@ fn rejoined_over(o: Owe, j: Joiner) -> Option[ReadOver] {
 
 // A bounced Reset keeps the joiner's waiting reasons and the first read-set refusal.
 fn bounced_reset(reset: OweReset, j: Joiner, failed: bool) -> OweReset {
-    let mut again = reset_with(reset_gap(reset) || gap_waiting(j), failed,
-        first_over(reset.over, joiner_over(j)))
+    let mut again = reset_with(
+        reset_gap(reset) || gap_waiting(j),
+        failed,
+        first_over(reset.over, joiner_over(j)),
+    )
     again.reader_age_ms = reset.reader_age_ms
     again
 }
@@ -384,18 +403,23 @@ type JoinChannels {
     progress: Option[JoinProgress]
 }
 
-fn join_signals(take mark: Option[Receiver[()]], take closed: Option[Receiver[()]],
-    take progress: Option[JoinProgress]) -> JoinSignals {
+fn join_signals(
+    take mark: Option[Receiver[()]],
+    take closed: Option[Receiver[()]],
+    take progress: Option[JoinProgress],
+) -> JoinSignals {
     if option.is_none(mark) && option.is_none(closed) {
         match take progress {
             None => return ObserveEveryPass,
             Some(DrainFlag(take root, take quiet)) => return JoinedDrain(take root, take quiet),
-            Some(take other) => return JoinedChannels(
-                box.new(JoinChannels(mark: None, closed: None, progress: Some(take other)))),
+            Some(
+                take other,
+            ) => return JoinedChannels(box
+                .new(JoinChannels(mark: None, closed: None, progress: Some(take other)))),
         }
     }
-    JoinedChannels(
-        box.new(JoinChannels(mark: take mark, closed: take closed, progress: take progress)))
+    JoinedChannels(box
+        .new(JoinChannels(mark: take mark, closed: take closed, progress: take progress)))
 }
 
 fn consume_drain(pulse: Latest[bool], quiet: Arc[bool]) -> bool noalloc {
@@ -436,8 +460,21 @@ fn update(at: u64, take content: Option[Owe], take outcomes: List[DeliveryRow]) 
     update_delivery(at, take content, take outcomes, false, None)
 }
 
-fn update_delivery(at: u64, take content: Option[Owe], take outcomes: List[DeliveryRow],
-    exact: bool, reader_age: Option[u64]) -> Notice {
-    Notice(e: Updated(Update(version: at, content: take content, outcomes: take outcomes, exact,
-        reader_age, slot: None)))
+fn update_delivery(
+    at: u64,
+    take content: Option[Owe],
+    take outcomes: List[DeliveryRow],
+    exact: bool,
+    reader_age: Option[u64],
+) -> Notice {
+    Notice(
+        e: Updated(Update(
+            version: at,
+            content: take content,
+            outcomes: take outcomes,
+            exact,
+            reader_age,
+            slot: None,
+        )),
+    )
 }

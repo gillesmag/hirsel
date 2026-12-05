@@ -31,12 +31,25 @@ pub opaque type Policy: cross {
 }
 
 pub fn settings(max_places: Option[u64], idle_ms: Option[u64]) -> Settings {
-    Settings(max_places: max_places, idle_ms: idle_ms, operator: None, evolve: None, restart: None,
-        gc: None, places: None, edge_keks: None, fleet: None)
+    Settings(
+        max_places: max_places,
+        idle_ms: idle_ms,
+        operator: None,
+        evolve: None,
+        restart: None,
+        gc: None,
+        places: None,
+        edge_keks: None,
+        fleet: None,
+    )
 }
 
-fn policy_number(field: Option[u64], default_value: u64, maximum: u64, take name: String) -> Result[
-    u64, String] {
+fn policy_number(
+    field: Option[u64],
+    default_value: u64,
+    maximum: u64,
+    take name: String,
+) -> Result[u64, String] {
     let n = match field {
         Some(n) => n,
         None => default_value,
@@ -53,14 +66,30 @@ pub fn resolve(input: Settings) -> Result[Policy, String] {
     let idle_ms = policy_number(input.idle_ms, DEFAULT_IDLE_MS, all / 1000000, "host.idle_ms")?
     let operator = match input.operator {
         Some(v) => v,
-        None => OperatorSettings(admission_ms: None, cutover_pause_ms: None, source_bytes: None,
-            manifest_bytes: None, diagnostics_bytes: None, reply_bytes: None, workload_page: None,
-            event_retention: None, event_page: None),
+        None => OperatorSettings(
+            admission_ms: None,
+            cutover_pause_ms: None,
+            source_bytes: None,
+            manifest_bytes: None,
+            diagnostics_bytes: None,
+            reply_bytes: None,
+            workload_page: None,
+            event_retention: None,
+            event_page: None,
+        ),
     }
-    let admission_ms = policy_number(operator.admission_ms, DEFAULT_ADMISSION_MS, all / 1000000,
-        "host.operator.admission_ms")?
-    let cutover_pause_ms = policy_number(operator.cutover_pause_ms, DEFAULT_CUTOVER_PAUSE_MS, all /
-        1000000, "host.operator.cutover_pause_ms")?
+    let admission_ms = policy_number(
+        operator.admission_ms,
+        DEFAULT_ADMISSION_MS,
+        all / 1000000,
+        "host.operator.admission_ms",
+    )?
+    let cutover_pause_ms = policy_number(
+        operator.cutover_pause_ms,
+        DEFAULT_CUTOVER_PAUSE_MS,
+        all / 1000000,
+        "host.operator.cutover_pause_ms",
+    )?
     let evolve = match input.evolve {
         Some(value) => value,
         None => EvolveSettings(pause_rows: None, rounds: None),
@@ -70,86 +99,183 @@ pub fn resolve(input: Settings) -> Result[Policy, String] {
         None => DEFAULT_EVOLVE_PAUSE_ROWS,
     }
     let evolve_rounds = policy_number(evolve.rounds, DEFAULT_EVOLVE_ROUNDS, all, "evolve.rounds")?
-    let source_bytes = policy_number(operator.source_bytes, DEFAULT_SOURCE_BYTES,
-        launcher.MAX_FRAME, "host.operator.source_bytes")?
-    let manifest_bytes = policy_number(operator.manifest_bytes, DEFAULT_MANIFEST_BYTES,
-        launcher.MAX_FRAME, "host.operator.manifest_bytes")?
-    let _ = policy_number(operator.diagnostics_bytes, DEFAULT_DIAGNOSTICS_BYTES,
-        launcher.MAX_FRAME - 28, "host.operator.diagnostics_bytes")?
-    let reply_bytes = policy_number(operator.reply_bytes, DEFAULT_REPLY_BYTES, 4294967295u64,
-        "host.operator.reply_bytes")?
-    let workload_page = policy_number(operator.workload_page, DEFAULT_WORKLOAD_PAGE, 4294967295u64,
-        "host.operator.workload_page")?
-    let event_retention = policy_number(operator.event_retention, DEFAULT_EVENT_RETENTION,
-        4294967295u64, "host.operator.event_retention")?
-    let event_page = policy_number(operator.event_page, DEFAULT_EVENT_PAGE, 4294967295u64,
-        "host.operator.event_page")?
+    let source_bytes = policy_number(
+        operator.source_bytes,
+        DEFAULT_SOURCE_BYTES,
+        launcher.MAX_FRAME,
+        "host.operator.source_bytes",
+    )?
+    let manifest_bytes = policy_number(
+        operator.manifest_bytes,
+        DEFAULT_MANIFEST_BYTES,
+        launcher.MAX_FRAME,
+        "host.operator.manifest_bytes",
+    )?
+    let _ = policy_number(
+        operator.diagnostics_bytes,
+        DEFAULT_DIAGNOSTICS_BYTES,
+        launcher.MAX_FRAME - 28,
+        "host.operator.diagnostics_bytes",
+    )?
+    let reply_bytes = policy_number(
+        operator.reply_bytes,
+        DEFAULT_REPLY_BYTES,
+        4294967295u64,
+        "host.operator.reply_bytes",
+    )?
+    let workload_page = policy_number(
+        operator.workload_page,
+        DEFAULT_WORKLOAD_PAGE,
+        4294967295u64,
+        "host.operator.workload_page",
+    )?
+    let event_retention = policy_number(
+        operator.event_retention,
+        DEFAULT_EVENT_RETENTION,
+        4294967295u64,
+        "host.operator.event_retention",
+    )?
+    let event_page = policy_number(
+        operator.event_page,
+        DEFAULT_EVENT_PAGE,
+        4294967295u64,
+        "host.operator.event_page",
+    )?
     let retry = match input.restart {
         Some(v) => v,
         None => RestartSettings(backoff_first: None, max: None, healthy_reset: None),
     }
-    let backoff_first = policy_number(retry.backoff_first, DEFAULT_BACKOFF_FIRST, all / 1000000000,
-        "host.restart.backoff_first")?
+    let backoff_first = policy_number(
+        retry.backoff_first,
+        DEFAULT_BACKOFF_FIRST,
+        all / 1000000000,
+        "host.restart.backoff_first",
+    )?
     let max = policy_number(retry.max, DEFAULT_MAX, all / 1000000000, "host.restart.max")?
-    let healthy_reset = policy_number(retry.healthy_reset, DEFAULT_HEALTHY_RESET, all / 1000000000,
-        "host.restart.healthy_reset")?
+    let healthy_reset = policy_number(
+        retry.healthy_reset,
+        DEFAULT_HEALTHY_RESET,
+        all / 1000000000,
+        "host.restart.healthy_reset",
+    )?
     let gc = match input.gc {
         Some(v) => v,
         None => GcSettings(interval: None, publication_grace: None),
     }
-    let interval = policy_number(gc.interval, DEFAULT_INTERVAL, all / 1000000000,
-        "host.gc.interval")?
-    let publication_grace_s = policy_number(gc.publication_grace, DEFAULT_PUBLICATION_GRACE, all /
-        1000000000, "host.gc.publication_grace")?
+    let interval = policy_number(
+        gc.interval,
+        DEFAULT_INTERVAL,
+        all / 1000000000,
+        "host.gc.interval",
+    )?
+    let publication_grace_s = policy_number(
+        gc.publication_grace,
+        DEFAULT_PUBLICATION_GRACE,
+        all / 1000000000,
+        "host.gc.publication_grace",
+    )?
     let places = match input.places {
         Some(v) => v,
         None => PlacesSettings(key_bytes: None, seed_bytes: None, image_bytes: None, publish: None),
     }
-    let place_key_bytes = policy_number(places.key_bytes, DEFAULT_PLACE_KEY_BYTES, 4294967295u64,
-        "host.places.key_bytes")?
-    let place_seed_bytes = policy_number(places.seed_bytes, DEFAULT_PLACE_SEED_BYTES, 4294967295u64,
-        "host.places.seed_bytes")?
+    let place_key_bytes = policy_number(
+        places.key_bytes,
+        DEFAULT_PLACE_KEY_BYTES,
+        4294967295u64,
+        "host.places.key_bytes",
+    )?
+    let place_seed_bytes = policy_number(
+        places.seed_bytes,
+        DEFAULT_PLACE_SEED_BYTES,
+        4294967295u64,
+        "host.places.seed_bytes",
+    )?
     let publish = match places.publish {
         Some(v) => v,
-        None => PlacesPublishSettings(cpu_seconds: None, memory_bytes: None, wall_ms: None,
-            slots: None),
+        None => PlacesPublishSettings(
+            cpu_seconds: None,
+            memory_bytes: None,
+            wall_ms: None,
+            slots: None,
+        ),
     }
-    let place_publish_cpu_seconds = policy_number(publish.cpu_seconds,
-        DEFAULT_PLACE_PUBLISH_CPU_SECONDS, all / 1000000000, "host.places.publish.cpu_seconds")?
-    let place_publish_memory_bytes = policy_number(publish.memory_bytes,
-        DEFAULT_PLACE_PUBLISH_MEMORY_BYTES, 9223372036854775807u64,
-        "host.places.publish.memory_bytes")?
-    let place_publish_wall_ms = policy_number(publish.wall_ms, DEFAULT_PLACE_PUBLISH_WALL_MS, all /
-        1000000, "host.places.publish.wall_ms")?
-    let place_publish_slots = policy_number(publish.slots, DEFAULT_PLACE_PUBLISH_SLOTS,
-        LAUNCHER_ADMISSION_SLOTS - 1u64, "host.places.publish.slots")?
-    let place_image_bytes = policy_number(places.image_bytes, DEFAULT_PLACE_IMAGE_BYTES,
-        9223372036854775807u64, "host.places.image_bytes")?
+    let place_publish_cpu_seconds = policy_number(
+        publish.cpu_seconds,
+        DEFAULT_PLACE_PUBLISH_CPU_SECONDS,
+        all / 1000000000,
+        "host.places.publish.cpu_seconds",
+    )?
+    let place_publish_memory_bytes = policy_number(
+        publish.memory_bytes,
+        DEFAULT_PLACE_PUBLISH_MEMORY_BYTES,
+        9223372036854775807u64,
+        "host.places.publish.memory_bytes",
+    )?
+    let place_publish_wall_ms = policy_number(
+        publish.wall_ms,
+        DEFAULT_PLACE_PUBLISH_WALL_MS,
+        all / 1000000,
+        "host.places.publish.wall_ms",
+    )?
+    let place_publish_slots = policy_number(
+        publish.slots,
+        DEFAULT_PLACE_PUBLISH_SLOTS,
+        LAUNCHER_ADMISSION_SLOTS - 1u64,
+        "host.places.publish.slots",
+    )?
+    let place_image_bytes = policy_number(
+        places.image_bytes,
+        DEFAULT_PLACE_IMAGE_BYTES,
+        9223372036854775807u64,
+        "host.places.image_bytes",
+    )?
     if backoff_first > max {
         return Error("host.restart.backoff_first exceeds host.restart.max")
     }
     if source_bytes + manifest_bytes > launcher.MAX_FRAME {
         return Error(
-            "host.operator.source_bytes plus host.operator.manifest_bytes exceeds launcher frame")
+            "host.operator.source_bytes plus host.operator.manifest_bytes exceeds launcher frame",
+        )
     }
-    Ok(Policy(max_places: max_places, idle_ms: idle_ms, admission_ms: admission_ms,
-        cutover_pause_ms: cutover_pause_ms, evolve_pause_rows: evolve_pause_rows,
-        evolve_rounds: evolve_rounds, backoff_first_ns: backoff_first * 1000000000,
-        backoff_max_ns: max * 1000000000, healthy_reset_ns: healthy_reset * 1000000000,
-        source_bytes: source_bytes, manifest_bytes: manifest_bytes, reply_bytes: reply_bytes,
-        operator_bounds: None, workload_page, event_retention, event_page, interval_ns: interval *
-        1000000000, publication_grace_s, place_key_bytes, place_seed_bytes,
-        place_publish_cpu_seconds, place_publish_memory_bytes, place_publish_wall_ms,
-        place_publish_slots, place_image_bytes, certs: match input.edge_keks {
-        Some(n) => n != 0,
-        None => false,
-    }, fleet_listen: match input.fleet {
-        Some(f) => clone(f.listen),
-        None => None,
-    }, bucket_credential: match input.fleet {
-        Some(f) => clone(f.bucket_credential),
-        None => None,
-    }))
+    Ok(Policy(
+        max_places: max_places,
+        idle_ms: idle_ms,
+        admission_ms: admission_ms,
+        cutover_pause_ms: cutover_pause_ms,
+        evolve_pause_rows: evolve_pause_rows,
+        evolve_rounds: evolve_rounds,
+        backoff_first_ns: backoff_first * 1000000000,
+        backoff_max_ns: max * 1000000000,
+        healthy_reset_ns: healthy_reset * 1000000000,
+        source_bytes: source_bytes,
+        manifest_bytes: manifest_bytes,
+        reply_bytes: reply_bytes,
+        operator_bounds: None,
+        workload_page,
+        event_retention,
+        event_page,
+        interval_ns: interval * 1000000000,
+        publication_grace_s,
+        place_key_bytes,
+        place_seed_bytes,
+        place_publish_cpu_seconds,
+        place_publish_memory_bytes,
+        place_publish_wall_ms,
+        place_publish_slots,
+        place_image_bytes,
+        certs: match input.edge_keks {
+            Some(n) => n != 0,
+            None => false,
+        },
+        fleet_listen: match input.fleet {
+            Some(f) => clone(f.listen),
+            None => None,
+        },
+        bucket_credential: match input.fleet {
+            Some(f) => clone(f.bucket_credential),
+            None => None,
+        },
+    ))
 }
 
 pub fn max_places_of(policy: Policy) -> u64 noalloc {

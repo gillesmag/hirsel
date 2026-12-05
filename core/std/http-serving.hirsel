@@ -1,70 +1,153 @@
 /// Serves an ingress with an immutable router and shared handler state.
-pub fn serve[S: shareable + send](take ingress: Ingress, c: Clock, tasks: Tasks, err: Stderr,
-    take cfg: Config, take routes: router.Router[S], take state: S) -> Result[(),
-    ServeError] waits {
+pub fn serve[S: shareable + send](
+    take ingress: Ingress,
+    c: Clock,
+    tasks: Tasks,
+    err: Stderr,
+    take cfg: Config,
+    take routes: router.Router[S],
+    take state: S,
+) -> Result[(), ServeError] waits {
     serve_shared(take ingress, c, tasks, err, take cfg, take routes, take state, None)
 }
 
 /// The first deadline on stop closes admission and bounds the active exchanges.
-pub fn serve_with_stop[S: shareable + send](take ingress: Ingress, c: Clock, tasks: Tasks,
-    err: Stderr, take cfg: Config, take routes: router.Router[S], take state: S,
-    take stop: Receiver[u64]) -> Result[(), ServeError] waits {
+pub fn serve_with_stop[S: shareable + send](
+    take ingress: Ingress,
+    c: Clock,
+    tasks: Tasks,
+    err: Stderr,
+    take cfg: Config,
+    take routes: router.Router[S],
+    take state: S,
+    take stop: Receiver[u64],
+) -> Result[(), ServeError] waits {
     serve_shared(take ingress, c, tasks, err, take cfg, take routes, take state, Some(take stop))
 }
 
-fn serve_shared[S: shareable + send](take ingress: Ingress, c: Clock, tasks: Tasks, err: Stderr,
-    take cfg: Config, take routes: router.Router[S], take state: S, take incoming: Option[Receiver[
-    u64]]) -> Result[(), ServeError] waits {
+fn serve_shared[S: shareable + send](
+    take ingress: Ingress,
+    c: Clock,
+    tasks: Tasks,
+    err: Stderr,
+    take cfg: Config,
+    take routes: router.Router[S],
+    take state: S,
+    take incoming: Option[Receiver[u64]],
+) -> Result[(), ServeError] waits {
     let shared = arc.new(take state)
     let make: scoped[view] fn() -> Result[Arc[S], Capacity] = fn() -> Result[Arc[S], Capacity] {
         Ok(arc.share(shared))
     }
     let run: fn(take ConnectionStart[S, ()], take Arc[S]) waits = shared_connection
-    serve_without_managed(take ingress, c, tasks, err, take cfg, take routes, make, run,
-        take incoming)
+    serve_without_managed(
+        take ingress,
+        c,
+        tasks,
+        err,
+        take cfg,
+        take routes,
+        make,
+        run,
+        take incoming,
+    )
 }
 
 /// Serves an immutable router with one owned state value per admitted connection.
 /// The factory's byte allowance is held by the supervisor until the state drops.
-pub fn serve_with_factory[S: send](take listeners: List[Listener], c: Clock, tasks: Tasks,
-    err: Stderr, take cfg: Config, take routes: router.Router[S], state_bytes: u64,
-    make_state: scoped[view] fn() -> S, take incoming: Option[Receiver[u64]]) -> Result[(),
-    ServeError] waits {
+pub fn serve_with_factory[S: send](
+    take listeners: List[Listener],
+    c: Clock,
+    tasks: Tasks,
+    err: Stderr,
+    take cfg: Config,
+    take routes: router.Router[S],
+    state_bytes: u64,
+    make_state: scoped[view] fn() -> S,
+    take incoming: Option[Receiver[u64]],
+) -> Result[(), ServeError] waits {
     let make: scoped[view] fn() -> Result[Box[S], Capacity] = fn() -> Result[Box[S], Capacity] {
-        let state = (bound bytes state_bytes {
-            make_state()
-        })?
+        let state = (
+            bound bytes state_bytes {
+                make_state()
+            }
+        )?
         bound bytes ((bytes[S] + 7) / 8 * 8) {
             box.new(take state)
         }
     }
     let run: fn(take ConnectionStart[S, ()], take Box[S]) waits = owned_connection
-    serve_without_managed(Listeners(take listeners, None), c, tasks, err, take cfg, take routes,
-        make, run, take incoming)
+    serve_without_managed(
+        Listeners(take listeners, None),
+        c,
+        tasks,
+        err,
+        take cfg,
+        take routes,
+        make,
+        run,
+        take incoming,
+    )
 }
 
 fn unused_managed[Q: send](take job: stream.Work, take _context: Q) {
     fail("unregistered stream driver")
 }
 
-fn serve_without_managed[S: send, E: send](take ingress: Ingress, c: Clock, tasks: Tasks,
-    err: Stderr, take cfg: Config, take routes: router.Router[S], make: scoped[view] fn() -> Result[
-    E, Capacity], run: fn(take ConnectionStart[S, ()], take E) waits, take incoming: Option[
-    Receiver[u64]]) -> Result[(), ServeError] waits {
-    let make_unused: scoped[view] fn(Option[()], Option[Arc[()]]) -> Result[Option[()], Capacity] =
-        fn(_retirement: Option[()], _plan: Option[Arc[()]]) -> Result[Option[()], Capacity] {
+fn serve_without_managed[S: send, E: send](
+    take ingress: Ingress,
+    c: Clock,
+    tasks: Tasks,
+    err: Stderr,
+    take cfg: Config,
+    take routes: router.Router[S],
+    make: scoped[view] fn() -> Result[E, Capacity],
+    run: fn(take ConnectionStart[S, ()], take E) waits,
+    take incoming: Option[Receiver[u64]],
+) -> Result[(), ServeError] waits {
+    let make_unused: scoped[view] fn(
+        Option[()],
+        Option[Arc[()]],
+    ) -> Result[
+        Option[()],
+        Capacity,
+    ] = fn(_retirement: Option[()], _plan: Option[Arc[()]]) -> Result[Option[()], Capacity] {
         Ok(None)
     }
     let no_retirement: scoped[view] fn() = fn() {}
-    let hooks: StreamHooks[(), (), ()] = StreamHooks(snapshot: no_snapshot, make: make_unused,
-        drive: unused_managed, retired: no_retirement)
-    let factory: scoped[view] fn() -> Result[ConnectionPlan[E, ()], Capacity] = fn() -> Result[
-        ConnectionPlan[E, ()], Capacity] {
+    let hooks: StreamHooks[
+        (),
+        (),
+        (),
+    ] = StreamHooks(
+        snapshot: no_snapshot,
+        make: make_unused,
+        drive: unused_managed,
+        retired: no_retirement,
+    )
+    let factory: scoped[view] fn() -> Result[
+        ConnectionPlan[E, ()],
+        Capacity,
+    ] = fn() -> Result[ConnectionPlan[E, ()], Capacity] {
         let state = make()?
         Ok(ConnectionPlan(state: take state, retire: None))
     }
-    serve_internal(take ingress, c, tasks, err, take cfg, Fixed(arc.new(take routes)), factory, run,
-        hooks, no_plan_session, None, no_connection_retirement, ignore_retirement, take incoming)
+    serve_internal(
+        take ingress,
+        c,
+        tasks,
+        err,
+        take cfg,
+        Fixed(arc.new(take routes)),
+        factory,
+        run,
+        hooks,
+        no_plan_session,
+        None,
+        no_connection_retirement,
+        ignore_retirement,
+        take incoming,
+    )
 }
 
 /// The supervisor retains retirement authority until the connection task ends.
@@ -73,58 +156,152 @@ pub type ConnectionPlan[S: send, R: send]: send {
     retire: Option[R]
 }
 
-pub fn serve_with_connection_plan[S: send, R: send, U: send](take listeners: List[Listener],
-    c: Clock, tasks: Tasks, err: Stderr, take cfg: Config, take routes: router.Router[S],
-    state_bytes: u64, plan: scoped[view] fn() -> ConnectionPlan[S, R], request_done: fn(S,
-    RequestEnd) waits, needs_retirement: fn(R) -> bool, retire: fn(take R) waits,
+pub fn serve_with_connection_plan[S: send, R: send, U: send](
+    take listeners: List[Listener],
+    c: Clock,
+    tasks: Tasks,
+    err: Stderr,
+    take cfg: Config,
+    take routes: router.Router[S],
+    state_bytes: u64,
+    plan: scoped[view] fn() -> ConnectionPlan[S, R],
+    request_done: fn(S, RequestEnd) waits,
+    needs_retirement: fn(R) -> bool,
+    retire: fn(take R) waits,
     make_session: scoped[view] fn(u64, Option[R]) -> Option[upgrade.Session[U]],
-    take incoming: Option[Receiver[u64]]) -> Result[(), ServeError] waits {
-    serve_connection_ingress(Listeners(take listeners, None), c, tasks, err, take cfg, take routes,
-        state_bytes, plan, request_done, needs_retirement, retire, make_session, take incoming)
+    take incoming: Option[Receiver[u64]],
+) -> Result[(), ServeError] waits {
+    serve_connection_ingress(
+        Listeners(take listeners, None),
+        c,
+        tasks,
+        err,
+        take cfg,
+        take routes,
+        state_bytes,
+        plan,
+        request_done,
+        needs_retirement,
+        retire,
+        make_session,
+        take incoming,
+    )
 }
 
-pub fn serve_connection_ingress[S: send, R: send, U: send](take ingress: Ingress, c: Clock,
-    tasks: Tasks, err: Stderr, take cfg: Config, take routes: router.Router[S], state_bytes: u64,
-    plan: scoped[view] fn() -> ConnectionPlan[S, R], request_done: fn(S, RequestEnd) waits,
-    needs_retirement: fn(R) -> bool, retire: fn(take R) waits, make_session: scoped[view] fn(u64,
-    Option[R]) -> Option[upgrade.Session[U]], take incoming: Option[Receiver[u64]]) -> Result[(),
-    ServeError] waits {
-    let lifecycle = ConnectionLifecycle(state_bytes, stream_bytes: 0, request_done,
-        needs_retirement, retire)
-    let promotion: PromotionConfig[S, (), R, U] = PromotionConfig(lifecycle, make_state: fn() ->
-        ConnectionPlan[S, R] {
-        plan()
-    }, make_stream: no_stream, drive: unused_managed, retired: None, make_session: Some(fn(key: u64,
-        context: Option[R]) -> Option[upgrade.Session[U]] {
-        make_session(key, context)
-    }))
-    serve_ingress(take ingress, c, tasks, err, take cfg, FixedRoutes(take routes), promotion,
-        take incoming)
+pub fn serve_connection_ingress[S: send, R: send, U: send](
+    take ingress: Ingress,
+    c: Clock,
+    tasks: Tasks,
+    err: Stderr,
+    take cfg: Config,
+    take routes: router.Router[S],
+    state_bytes: u64,
+    plan: scoped[view] fn() -> ConnectionPlan[S, R],
+    request_done: fn(S, RequestEnd) waits,
+    needs_retirement: fn(R) -> bool,
+    retire: fn(take R) waits,
+    make_session: scoped[view] fn(u64, Option[R]) -> Option[upgrade.Session[U]],
+    take incoming: Option[Receiver[u64]],
+) -> Result[(), ServeError] waits {
+    let lifecycle = ConnectionLifecycle(
+        state_bytes,
+        stream_bytes: 0,
+        request_done,
+        needs_retirement,
+        retire,
+    )
+    let promotion: PromotionConfig[
+        S,
+        (),
+        R,
+        U,
+    ] = PromotionConfig(
+        lifecycle,
+        make_state: fn() -> ConnectionPlan[S, R] {
+            plan()
+        },
+        make_stream: no_stream,
+        drive: unused_managed,
+        retired: None,
+        make_session: Some(
+            fn(key: u64, context: Option[R]) -> Option[upgrade.Session[U]] {
+                make_session(key, context)
+            },
+        ),
+    )
+    serve_ingress(
+        take ingress,
+        c,
+        tasks,
+        err,
+        take cfg,
+        FixedRoutes(take routes),
+        promotion,
+        take incoming,
+    )
 }
 
 /// Uses the same HTTP connection loop and starts application subscription
 /// owners only after the supervisor has reserved a stream slot.
-pub fn serve_with_stream_factory[S: send, Q: send, R: send](take listeners: List[Listener],
-    c: Clock, tasks: Tasks, err: Stderr, take cfg: Config, take routes: router.Router[S],
-    state_bytes: u64, make_state: scoped[view] fn() -> ConnectionPlan[S, R], request_done: fn(S,
-    RequestEnd) waits, needs_retirement: fn(R) -> bool, retire: fn(take R) waits, stream_bytes: u64,
-    make_stream: scoped[view] fn() -> Q, drive: fn(take stream.Work, take Q) waits,
-    retired: scoped[view] fn(), take incoming: Option[Receiver[u64]]) -> Result[(),
-    ServeError] waits {
-    let contextual: scoped[view] fn(Option[R]) -> Option[Q] = fn(_retirement: Option[R]) -> Option[
-        Q] {
+pub fn serve_with_stream_factory[S: send, Q: send, R: send](
+    take listeners: List[Listener],
+    c: Clock,
+    tasks: Tasks,
+    err: Stderr,
+    take cfg: Config,
+    take routes: router.Router[S],
+    state_bytes: u64,
+    make_state: scoped[view] fn() -> ConnectionPlan[S, R],
+    request_done: fn(S, RequestEnd) waits,
+    needs_retirement: fn(R) -> bool,
+    retire: fn(take R) waits,
+    stream_bytes: u64,
+    make_stream: scoped[view] fn() -> Q,
+    drive: fn(take stream.Work, take Q) waits,
+    retired: scoped[view] fn(),
+    take incoming: Option[Receiver[u64]],
+) -> Result[(), ServeError] waits {
+    let contextual: scoped[view] fn(
+        Option[R],
+    ) -> Option[Q] = fn(_retirement: Option[R]) -> Option[Q] {
         Some(make_stream())
     }
-    let lifecycle = ConnectionLifecycle(state_bytes, stream_bytes, request_done, needs_retirement,
-        retire)
-    let promotion: PromotionConfig[S, Q, R, ()] = PromotionConfig(lifecycle, make_state: fn() ->
-        ConnectionPlan[S, R] {
-        make_state()
-    }, make_stream: contextual, drive, retired: Some(scoped fn() {
-        retired()
-    }), make_session: None)
-    serve_with_promotion_context(take listeners, c, tasks, err, take cfg, take routes, promotion,
-        take incoming)
+    let lifecycle = ConnectionLifecycle(
+        state_bytes,
+        stream_bytes,
+        request_done,
+        needs_retirement,
+        retire,
+    )
+    let promotion: PromotionConfig[
+        S,
+        Q,
+        R,
+        (),
+    ] = PromotionConfig(
+        lifecycle,
+        make_state: fn() -> ConnectionPlan[S, R] {
+            make_state()
+        },
+        make_stream: contextual,
+        drive,
+        retired: Some(
+            scoped fn() {
+                retired()
+            },
+        ),
+        make_session: None,
+    )
+    serve_with_promotion_context(
+        take listeners,
+        c,
+        tasks,
+        err,
+        take cfg,
+        take routes,
+        promotion,
+        take incoming,
+    )
 }
 
 /// The factories and lifecycle hooks for a connection that can promote its socket.
@@ -152,44 +329,84 @@ fn no_stream[R: send](_retirement: Option[R]) -> Option[()] noalloc {
 }
 
 pub fn promotion_defaults[S: send, R: send](state_bytes: u64) -> ConnectionLifecycle[S, R] noalloc {
-    ConnectionLifecycle(state_bytes, stream_bytes: 0, request_done: request_complete,
-        needs_retirement: no_connection_retirement, retire: ignore_retirement)
+    ConnectionLifecycle(
+        state_bytes,
+        stream_bytes: 0,
+        request_done: request_complete,
+        needs_retirement: no_connection_retirement,
+        retire: ignore_retirement,
+    )
 }
 
 /// Supplies stream and upgrade contexts from the originating connection's supervisor state.
-pub fn serve_with_promotion_context[S: send, Q: send, R: send, U: send](take listeners: List[
-    Listener], c: Clock, tasks: Tasks, err: Stderr, take cfg: Config, take routes: router.Router[S],
-    promotion: PromotionConfig[S, Q, R, U], take incoming: Option[Receiver[u64]]) -> Result[(),
-    ServeError] waits {
-    serve_ingress(Listeners(take listeners, None), c, tasks, err, take cfg,
-        FixedRoutes(take routes), promotion, take incoming)
+pub fn serve_with_promotion_context[S: send, Q: send, R: send, U: send](
+    take listeners: List[Listener],
+    c: Clock,
+    tasks: Tasks,
+    err: Stderr,
+    take cfg: Config,
+    take routes: router.Router[S],
+    promotion: PromotionConfig[S, Q, R, U],
+    take incoming: Option[Receiver[u64]],
+) -> Result[(), ServeError] waits {
+    serve_ingress(
+        Listeners(take listeners, None),
+        c,
+        tasks,
+        err,
+        take cfg,
+        FixedRoutes(take routes),
+        promotion,
+        take incoming,
+    )
 }
 
 /// Where an owned-state server's heads find their router.
 /// `StateRoutes` names the router each connection's state carries, so every head on that
 /// connection dispatches through the router its state was made with. The start router is
 /// what an `Exchanges` ingress publishes before any state exists.
-pub type RouteSource[S: send]: send =
+pub type RouteSource[
+    S: send,
+]: send =
     FixedRoutes(router.Router[S])
     | StateRoutes(Arc[router.Router[S]], fn(S) -> Arc[router.Router[S]] noalloc)
 
-pub fn serve_ingress[S: send, Q: send, R: send, U: send](take ingress: Ingress, c: Clock,
-    tasks: Tasks, err: Stderr, take cfg: Config, take routes: RouteSource[S],
-    promotion: PromotionConfig[S, Q, R, U], take incoming: Option[Receiver[u64]]) -> Result[(),
-    ServeError] waits {
-    let make: scoped[view] fn() -> Result[ConnectionPlan[Box[S], R], Capacity] = fn() -> Result[
-        ConnectionPlan[Box[S], R], Capacity] {
-        let ConnectionPlan(state: take state, retire: take retire) =
-            (bound bytes promotion.lifecycle.state_bytes {
-            (promotion.make_state)()
-        })?
-        let owned = (bound bytes ((bytes[S] + 7) / 8 * 8) {
-            box.new(take state)
-        })?
+pub fn serve_ingress[S: send, Q: send, R: send, U: send](
+    take ingress: Ingress,
+    c: Clock,
+    tasks: Tasks,
+    err: Stderr,
+    take cfg: Config,
+    take routes: RouteSource[S],
+    promotion: PromotionConfig[S, Q, R, U],
+    take incoming: Option[Receiver[u64]],
+) -> Result[(), ServeError] waits {
+    let make: scoped[view] fn() -> Result[
+        ConnectionPlan[Box[S], R],
+        Capacity,
+    ] = fn() -> Result[ConnectionPlan[Box[S], R], Capacity] {
+        let ConnectionPlan(
+            state: take state,
+            retire: take retire,
+        ) = (
+            bound bytes promotion.lifecycle.state_bytes {
+                (promotion.make_state)()
+            }
+        )?
+        let owned = (
+            bound bytes ((bytes[S] + 7) / 8 * 8) {
+                box.new(take state)
+            }
+        )?
         Ok(ConnectionPlan(state: take owned, retire: take retire))
     }
-    let subscription: scoped[view] fn(Option[R], Option[Arc[()]]) -> Result[Option[Q], Capacity] =
-        fn(retirement: Option[R], _plan: Option[Arc[()]]) -> Result[Option[Q], Capacity] {
+    let subscription: scoped[view] fn(
+        Option[R],
+        Option[Arc[()]],
+    ) -> Result[
+        Option[Q],
+        Capacity,
+    ] = fn(retirement: Option[R], _plan: Option[Arc[()]]) -> Result[Option[Q], Capacity] {
         bound bytes promotion.lifecycle.stream_bytes {
             (promotion.make_stream)(retirement)
         }
@@ -199,33 +416,63 @@ pub fn serve_ingress[S: send, Q: send, R: send, U: send](take ingress: Ingress, 
             on_retired()
         }
     }
-    let session: scoped[view] fn(u64, Option[R], Option[Arc[()]]) -> Option[upgrade.Session[U]] =
-        fn(key: u64, context: Option[R], _plan: Option[Arc[()]]) -> Option[upgrade.Session[U]] {
+    let session: scoped[view] fn(
+        u64,
+        Option[R],
+        Option[Arc[()]],
+    ) -> Option[
+        upgrade.Session[U],
+    ] = fn(key: u64, context: Option[R], _plan: Option[Arc[()]]) -> Option[upgrade.Session[U]] {
         if let Some(callback) = view promotion.make_session {
             callback(key, context)
         } else {
             None
         }
     }
-    let hooks: StreamHooks[Q, R, ()] = StreamHooks(snapshot: no_snapshot, make: subscription,
-        drive: promotion.drive, retired: cleanup)
+    let hooks: StreamHooks[
+        Q,
+        R,
+        (),
+    ] = StreamHooks(
+        snapshot: no_snapshot,
+        make: subscription,
+        drive: promotion.drive,
+        retired: cleanup,
+    )
     let run: fn(take ConnectionStart[S, ()], take Box[S]) waits = owned_connection
     let routing: HeadRouting[S, ()] = match take routes {
         FixedRoutes(take fixed) => Fixed(arc.new(take fixed)),
         StateRoutes(take start, select) => Owned(take start, select),
     }
-    serve_internal(take ingress, c, tasks, err, take cfg, take routing, make, run, hooks, session,
+    serve_internal(
+        take ingress,
+        c,
+        tasks,
+        err,
+        take cfg,
+        take routing,
+        make,
+        run,
+        hooks,
+        session,
         Some(promotion.lifecycle.request_done),
-        promotion.lifecycle.needs_retirement, promotion.lifecycle.retire, take incoming)
+        promotion.lifecycle.needs_retirement,
+        promotion.lifecycle.retire,
+        take incoming,
+    )
 }
 
-type HeadRouting[S: send, P: shareable + send]: send =
+type HeadRouting[
+    S: send,
+    P: shareable + send,
+]: send =
     Fixed(Arc[router.Router[S]])
     | Owned(Arc[router.Router[S]], fn(S) -> Arc[router.Router[S]] noalloc)
     | Published(Latest[P], fn(P) -> Arc[router.Router[S]] noalloc, Option[BodyPolicy[P, S]])
 
-fn share_routing[S: send, P: shareable + send](routing: HeadRouting[S, P]) -> HeadRouting[S,
-    P] noalloc {
+fn share_routing[S: send, P: shareable + send](
+    routing: HeadRouting[S, P],
+) -> HeadRouting[S, P] noalloc {
     match routing {
         Fixed(routes) => Fixed(arc.share(routes)),
         Owned(start, select) => Owned(arc.share(start), select),
@@ -234,8 +481,9 @@ fn share_routing[S: send, P: shareable + send](routing: HeadRouting[S, P]) -> He
 }
 
 /// The router a server publishes before any connection state exists.
-fn start_routes[S: send, P: shareable + send](routing: HeadRouting[S, P]) -> Arc[router.Router[
-    S]] noalloc {
+fn start_routes[S: send, P: shareable + send](
+    routing: HeadRouting[S, P],
+) -> Arc[router.Router[S]] noalloc {
     match routing {
         Fixed(routes) => arc.share(routes),
         Owned(start, _) => arc.share(start),
@@ -243,8 +491,9 @@ fn start_routes[S: send, P: shareable + send](routing: HeadRouting[S, P]) -> Arc
     }
 }
 
-fn bind_routes[S: send, P: shareable + send](routing: HeadRouting[S, P]) -> (Arc[router.Router[S]],
-    Option[Arc[P]], Option[BodyPolicy[P, S]]) noalloc {
+fn bind_routes[S: send, P: shareable + send](
+    routing: HeadRouting[S, P],
+) -> (Arc[router.Router[S]], Option[Arc[P]], Option[BodyPolicy[P, S]]) noalloc {
     match routing {
         Fixed(routes) => (arc.share(routes), None, None),
         // owned_connection binds the state's router before the first head.
@@ -262,8 +511,10 @@ type HeadState[P: shareable + send, E: send]: send {
     promotion: Sender[Arc[P]]
 }
 
-fn planned_connection[S: shareable + send, P: shareable + send](take opening: ConnectionStart[S, P],
-    take binding: HeadState[P, Arc[S]]) waits {
+fn planned_connection[S: shareable + send, P: shareable + send](
+    take opening: ConnectionStart[S, P],
+    take binding: HeadState[P, Arc[S]],
+) waits {
     let run: fn(take Invocation[S], Arc[S]) -> Result[Answer, HandlerError] waits = invoke_shared
     let notify: fn(fn(S, RequestEnd) waits, Arc[S], RequestEnd) waits = notify_shared
     plain_connection(take opening, None, Some(take binding), run, notify, finish_shared)
@@ -273,8 +524,11 @@ fn no_snapshot[R: send](_context: Option[R]) -> Option[Arc[()]] noalloc {
     None
 }
 
-fn no_plan_session(_key: u64, _context: Option[()], _plan: Option[Arc[()]]) -> Option[
-    upgrade.Session[()]] noalloc {
+fn no_plan_session(
+    _key: u64,
+    _context: Option[()],
+    _plan: Option[Arc[()]],
+) -> Option[upgrade.Session[()]] noalloc {
     None
 }
 
@@ -316,22 +570,45 @@ pub scoped type PlanServing[P: shareable + send, S: shareable + send, Q: send, U
 /// Bind the published plan once per parsed head, before the listener attributes its source.
 /// The HTTP child transfers that reference to the supervisor before offering its socket.
 pub fn serve_planned[P: shareable + send, S: shareable + send, Q: send, U: send](
-    take ingress: Ingress, c: Clock, tasks: Tasks, err: Stderr, take cfg: Config,
-    take plans: Latest[P], serving: PlanServing[P, S, Q, U], take incoming: Option[Receiver[
-    u64]]) -> Result[(), ServeError] waits {
-    let make: scoped[view] fn() -> Result[ConnectionPlan[HeadState[P, Arc[S]], Receiver[Arc[P]]],
-        Capacity] = fn() -> Result[ConnectionPlan[HeadState[P, Arc[S]], Receiver[Arc[P]]],
-        Capacity] {
-        let (tx, rx): (Sender[Arc[P]], Receiver[Arc[P]]) = (bound bytes option.unwrap(
-            charge.channel(bytes[Arc[P]], 1)) {
-            channel.new(1)
-        })?
-        Ok(ConnectionPlan(state: HeadState(state: serving.state, promotion: take tx),
-            retire: Some(take rx)))
+    take ingress: Ingress,
+    c: Clock,
+    tasks: Tasks,
+    err: Stderr,
+    take cfg: Config,
+    take plans: Latest[P],
+    serving: PlanServing[P, S, Q, U],
+    take incoming: Option[Receiver[u64]],
+) -> Result[(), ServeError] waits {
+    let make: scoped[view] fn() -> Result[
+        ConnectionPlan[HeadState[P, Arc[S]], Receiver[Arc[P]]],
+        Capacity,
+    ] = fn() -> Result[ConnectionPlan[HeadState[P, Arc[S]], Receiver[Arc[P]]], Capacity] {
+        let (
+            tx,
+            rx,
+        ): (
+            Sender[Arc[P]],
+            Receiver[Arc[P]],
+        ) = (
+            bound bytes option.unwrap(charge.channel(bytes[Arc[P]], 1)) {
+                channel.new(1)
+            }
+        )?
+        Ok(ConnectionPlan(
+            state: HeadState(state: serving.state, promotion: take tx),
+            retire: Some(take rx),
+        ))
     }
-    let subscription: scoped[view] fn(Option[Receiver[Arc[P]]], Option[Arc[P]]) -> Result[Option[Q],
-        Capacity] = fn(_context: Option[Receiver[Arc[P]]], plan: Option[Arc[P]]) -> Result[Option[
-        Q], Capacity] {
+    let subscription: scoped[view] fn(
+        Option[Receiver[Arc[P]]],
+        Option[Arc[P]],
+    ) -> Result[
+        Option[Q],
+        Capacity,
+    ] = fn(
+        _context: Option[Receiver[Arc[P]]],
+        plan: Option[Arc[P]],
+    ) -> Result[Option[Q], Capacity] {
         let Some(bound_plan) = plan else {
             return Ok(None)
         }
@@ -339,9 +616,17 @@ pub fn serve_planned[P: shareable + send, S: shareable + send, Q: send, U: send]
             (serving.make_stream)(bound_plan)
         }
     }
-    let session: scoped[view] fn(u64, Option[Receiver[Arc[P]]], Option[Arc[P]]) -> Option[
-        upgrade.Session[U]] = fn(key: u64, _context: Option[Receiver[Arc[P]]], plan: Option[Arc[
-        P]]) -> Option[upgrade.Session[U]] {
+    let session: scoped[view] fn(
+        u64,
+        Option[Receiver[Arc[P]]],
+        Option[Arc[P]],
+    ) -> Option[
+        upgrade.Session[U],
+    ] = fn(
+        key: u64,
+        _context: Option[Receiver[Arc[P]]],
+        plan: Option[Arc[P]],
+    ) -> Option[upgrade.Session[U]] {
         if let Some(callback) = view serving.make_session {
             if let Some(bound_plan) = plan {
                 return callback(key, bound_plan)
@@ -354,10 +639,31 @@ pub fn serve_planned[P: shareable + send, S: shareable + send, Q: send, U: send]
             on_retired()
         }
     }
-    let hooks: StreamHooks[Q, Receiver[Arc[P]], P] = StreamHooks(snapshot: promotion_snapshot,
-        make: subscription, drive: serving.drive, retired: cleanup)
+    let hooks: StreamHooks[
+        Q,
+        Receiver[Arc[P]],
+        P,
+    ] = StreamHooks(
+        snapshot: promotion_snapshot,
+        make: subscription,
+        drive: serving.drive,
+        retired: cleanup,
+    )
     let run: fn(take ConnectionStart[S, P], take HeadState[P, Arc[S]]) waits = planned_connection
-    serve_internal(take ingress, c, tasks, err, take cfg,
-        Published(take plans, serving.routes, serving.body_policy), make, run, hooks, session, None,
-        no_connection_retirement, ignore_retirement, take incoming)
+    serve_internal(
+        take ingress,
+        c,
+        tasks,
+        err,
+        take cfg,
+        Published(take plans, serving.routes, serving.body_policy),
+        make,
+        run,
+        hooks,
+        session,
+        None,
+        no_connection_retirement,
+        ignore_retirement,
+        take incoming,
+    )
 }

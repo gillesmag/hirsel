@@ -21,7 +21,12 @@ fn layout(structure: View[String], n: u64) -> (u64, u64) {
     fail("unknown structure")
 }
 
-fn run(structure: View[String], case: View[String], n: u64, mut g: support.Gate) -> support.Outcome waits {
+fn run(
+    structure: View[String],
+    case: View[String],
+    n: u64,
+    mut g: support.Gate,
+) -> support.Outcome waits {
     if structure == "hashmap" {
         if case == "get_hit" {
             return hash_map.get_case(n, true, mut g)

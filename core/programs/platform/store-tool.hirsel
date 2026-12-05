@@ -74,13 +74,21 @@ fn held_writer(err: Stderr) -> Result[(), Exit] waits {
     Error(Exit(status: 75u8))
 }
 
-fn backup(from: Dir, to: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, err: Stderr) ->
-    Result[(), Exit] waits {
+fn backup(
+    from: Dir,
+    to: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    out: Stdout,
+    err: Stderr,
+) -> Result[(), Exit] waits {
     let (take selected, take budget) = match store.prepare_backup(from, to, c) {
         Ok(take prepared) => take prepared,
         Error(Store(Held)) => return held_writer(err),
-        Error(Store(Full(Allocation(cause)))) => return capture_part_shortage(err, "backup", cause,
-            "bootstrap"),
+        Error(
+            Store(Full(Allocation(cause))),
+        ) => return capture_part_shortage(err, "backup", cause, "bootstrap"),
         Error(Store(Corrupt(found))) => return backup_fault(err, found),
         Error(e) => return refused(err, deploy_refusal(e)),
     }
@@ -89,16 +97,19 @@ fn backup(from: Dir, to: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, er
     match store.backup_offline(take selected, clone(attempt)) {
         Ok(Some((take stamp, repeats))) => {
             let mut text = string.from("hirsel store backup needs ")
-            string.push(mut text,
-                "\(budget.total) bytes\nhirsel store backup repeats need \(repeats) bytes\n")
+            string.push(
+                mut text, "\(budget.total) bytes\nhirsel store backup repeats need \(repeats) bytes\n",
+            )
             let _ = stderr.write(err, text)
             finished(out, "backup", stamp)
         },
         Ok(None) => backup_writer(from, to, c, r, tasks, take attempt, out, err),
-        Error(BackupCheck(CheckBudget(cause))) => capture_shortage(err, "backup", cause,
-            budget.parts),
-        Error(BackupCheck(CheckRepeats(cause))) => capture_part_shortage(err, "backup", cause,
-            "repeats"),
+        Error(
+            BackupCheck(CheckBudget(cause)),
+        ) => capture_shortage(err, "backup", cause, budget.parts),
+        Error(
+            BackupCheck(CheckRepeats(cause)),
+        ) => capture_part_shortage(err, "backup", cause, "repeats"),
         Error(BackupCheck(CheckStore(Corrupt(found)))) => backup_fault(err, found),
         Error(BackupCheck(CheckStore(Io(Other(24))))) => refused(err, "Io(Other(24)): EMFILE"),
         Error(BackupCheck(CheckStore(e))) => refused(err, store_refusal(e)),
@@ -106,8 +117,16 @@ fn backup(from: Dir, to: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, er
     }
 }
 
-fn backup_writer(from: Dir, to: Dir, c: Clock, r: Random, tasks: Tasks, take attempt: Bytes,
-    out: Stdout, err: Stderr) -> Result[(), Exit] waits {
+fn backup_writer(
+    from: Dir,
+    to: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    take attempt: Bytes,
+    out: Stdout,
+    err: Stderr,
+) -> Result[(), Exit] waits {
     let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     match store.backup_with_writer(tasks, from, to, c, r, take options, take attempt) {
         Ok(take stamp) => finished(out, "backup", stamp),
@@ -123,8 +142,12 @@ fn say(out: Stdout, line: String) -> Result[(), Exit] waits {
     }
 }
 
-fn capture_shortage(err: Stderr, verb: String, c: Capacity, parts: List[store.Part]) -> Result[(),
-    Exit] waits {
+fn capture_shortage(
+    err: Stderr,
+    verb: String,
+    c: Capacity,
+    parts: List[store.Part],
+) -> Result[(), Exit] waits {
     let mut text = string.from("hirsel store: refused: ")
     string.push(mut text, store.full_refusal(Allocation(c)))
     string.push(mut text, ": ")
@@ -137,16 +160,22 @@ fn capture_shortage(err: Stderr, verb: String, c: Capacity, parts: List[store.Pa
         let _ = stderr.write(err, detail)
     }
     if verb == "verify" {
-        let _ = stderr.write(err,
-            "hirsel store: the release that serves this store can verify it: hirsel store verify DIR --release EXE\n")
+        let _ = stderr.write(
+            err,
+            "hirsel store: the release that serves this store can verify it: hirsel store verify DIR --release EXE\n",
+        )
     } else if verb == "backup" {
-        let _ = stderr.write(err,
-            "hirsel store: try the serving place with hirsel store backup --state S --group G TARGET\n")
+        let _ = stderr.write(
+            err,
+            "hirsel store: try the serving place with hirsel store backup --state S --group G TARGET\n",
+        )
     } else {
         let mut remedy = string.from("hirsel store: the need is ")
         string.push_u64(mut remedy, c.requested)
-        string.push(mut remedy,
-            " bytes; rebuild the tool with a larger build.store_tool.root_bytes\n")
+        string.push(
+            mut remedy,
+            " bytes; rebuild the tool with a larger build.store_tool.root_bytes\n",
+        )
         let _ = stderr.write(err, remedy)
     }
     Error(Exit(status: 1u8))
@@ -160,19 +189,22 @@ fn backup_fault(err: Stderr, fault: store.Fault) -> Result[(), Exit] waits {
 fn format_fault(prefix: String, fault: store.Fault) -> String {
     let mut text = string.from(prefix)
     string.push(mut text, "\(fault.file) at \(fault.offset) ")
-    string.push(mut text, match fault.why {
-        Checksum => "Checksum",
-        Truncated => "Truncated",
-        Flags => "Flags",
-        Kind(_) => "Kind",
-        Header => "Header",
-        Gap(_) => "Gap",
-        Order => "Order",
-        Dangling(_) => "Dangling",
-        Absent => "Absent",
-        Malformed => "Malformed",
-        Regressed => "Regressed",
-    })
+    string.push(
+        mut text,
+        match fault.why {
+            Checksum => "Checksum",
+            Truncated => "Truncated",
+            Flags => "Flags",
+            Kind(_) => "Kind",
+            Header => "Header",
+            Gap(_) => "Gap",
+            Order => "Order",
+            Dangling(_) => "Dangling",
+            Absent => "Absent",
+            Malformed => "Malformed",
+            Regressed => "Regressed",
+        },
+    )
     string.push(mut text, "\n")
     take text
 }
@@ -184,8 +216,12 @@ fn verify_fault(out: Stdout, fault: store.Fault) -> Result[(), store.Error] wait
     }
 }
 
-fn capture_part_shortage(err: Stderr, verb: String, cause: Capacity, name: String) -> Result[(),
-    Exit] waits {
+fn capture_part_shortage(
+    err: Stderr,
+    verb: String,
+    cause: Capacity,
+    name: String,
+) -> Result[(), Exit] waits {
     let mut parts: List[store.Part] = list.with_capacity(1)
     list.push(mut parts, store.Part(name: clone(name), amount: cause.requested))
     capture_shortage(err, verb, cause, parts)
@@ -193,10 +229,13 @@ fn capture_part_shortage(err: Stderr, verb: String, cause: Capacity, name: Strin
 
 fn verify_done(out: Stdout, totals: store.CheckTotals) -> Result[(), Exit] waits {
     let mut text = string.from("verify: scrubbed ")
-    string.push(mut text,
-        "\(totals.scrubbed) bytes, walked \(totals.pages) pages, checked \(totals.journal)")
-    string.push(mut text,
-        " journal bytes (frames only; priors, trim dropped and uncertain fork keyed surcharge not checked, verify --release checks them), ")
+    string.push(
+        mut text, "\(totals.scrubbed) bytes, walked \(totals.pages) pages, checked \(totals.journal)",
+    )
+    string.push(
+        mut text,
+        " journal bytes (frames only; priors, trim dropped and uncertain fork keyed surcharge not checked, verify --release checks them), ",
+    )
     string.push(mut text, "\(totals.faults) faults\n")
     say(out, text)?
     if totals.faults != 0 {
@@ -209,39 +248,53 @@ fn verify_image(d: Dir, c: Clock, out: Stdout, err: Stderr) -> Result[(), Exit] 
     let prepared = match store.prepare(d, c, Check) {
         Ok(take found) => take found,
         Error(Held) => return held_writer(err),
-        Error(Full(Allocation(cause))) => return capture_part_shortage(err, "verify", cause,
-            "bootstrap"),
+        Error(
+            Full(Allocation(cause)),
+        ) => return capture_part_shortage(err, "verify", cause, "bootstrap"),
         Error(Corrupt(take found)) => {
             verify_fault(out, found) ?=> |_| Exit(status: 1u8)
-            return verify_done(out,
-                store.CheckTotals(scrubbed: 0, pages: 0, journal: 0, faults: 1, repeats: 0))
+            return verify_done(
+                out,
+                store.CheckTotals(scrubbed: 0, pages: 0, journal: 0, faults: 1, repeats: 0),
+            )
         },
         Error(Io(Other(24))) => return refused(err, "Io(Other(24)): EMFILE, 0 open packs"),
         Error(e) => return refused(err, store_refusal(e)),
     }
     let budget = store.capture_need(prepared)
-    let totals = match store.check_capture(take prepared, scoped fn(found: store.Fault) -> Result[
-        (), store.Error] waits {
-        verify_fault(out, found)
-    }) {
+    let totals = match store.check_capture(
+        take prepared,
+        scoped fn(found: store.Fault) -> Result[(), store.Error] waits {
+            verify_fault(out, found)
+        },
+    ) {
         Ok(take found) => take found,
         Error(CheckBudget(cause)) => return capture_shortage(err, "verify", cause, budget.parts),
         Error(CheckRepeats(cause)) => return capture_part_shortage(err, "verify", cause, "repeats"),
-        Error(CheckStore(Io(Other(24)))) => return refused(err,
-            "Io(Other(24)): EMFILE, 0 open packs"),
+        Error(
+            CheckStore(Io(Other(24))),
+        ) => return refused(err, "Io(Other(24)): EMFILE, 0 open packs"),
         Error(CheckStore(e)) => return refused(err, store_refusal(e)),
     }
     let mut text = string.from("hirsel store verify needs ")
-    string.push(mut text,
-        "\(budget.total) bytes\nhirsel store verify repeats need \(totals.repeats) bytes\n")
+    string.push(
+        mut text, "\(budget.total) bytes\nhirsel store verify repeats need \(totals.repeats) bytes\n",
+    )
     let _ = stderr.write(err, text)
     verify_done(out, totals)
 }
 
 // `hirsel store repair DIR --from SRC` (STORE-SPEC §15.6): a repairing open of the stopped store
 // `from` with the stamped backup `to` as its one source, then `close`.
-fn repair(from: Dir, to: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, err: Stderr) ->
-    Result[(), Exit] waits {
+fn repair(
+    from: Dir,
+    to: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    out: Stdout,
+    err: Stderr,
+) -> Result[(), Exit] waits {
     match store.repair_open(tasks, from, to, c, r) {
         Ok(status) => say(out, "repair \(status.repaired) packs\n"),
         Error(Held) => held_writer(err),
@@ -253,8 +306,16 @@ fn repair(from: Dir, to: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, er
     }
 }
 
-pub fn main(from: Dir, to: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, err: Stderr,
-    argv: Args) -> Result[(), Exit] waits {
+pub fn main(
+    from: Dir,
+    to: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    out: Stdout,
+    err: Stderr,
+    argv: Args,
+) -> Result[(), Exit] waits {
     let Some(verb) = args.get(argv, 0u64) else {
         return Error(Exit(status: 2u8))
     }
@@ -288,6 +349,8 @@ pub fn erase_seat(clock: Clock, random: Random, tasks: Tasks) -> Result[(), Exit
     }
     let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
     let order = std.codec.decode(codec, raw) ?=> |_| Exit(status: 64)
-    Ok(runner.erase_seat(tasks, clock, random, order.store, order.auth, order.step ==
-        FinishErase) ?=> |_| Exit(status: 74))
+    Ok(
+        runner.erase_seat(tasks, clock, random, order.store, order.auth, order.step == FinishErase)
+            ?=> |_| Exit(status: 74),
+    )
 }

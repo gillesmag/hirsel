@@ -3,9 +3,15 @@ pub fn new() -> Flow
 
 pub fn sink[T: plain + codec](mut f: Flow) -> Result[(Sink[T], Into[T]), Wire]
 
-pub fn stage[X: plain + codec, A: plain + codec, B: plain + codec](mut f: Flow, to: Into[B],
-    cap: u32, bytes m: u64, steps k: u64, x: X, body: StaticFn[fn(take X, u64, A) -> (X, Option[
-    B])]) -> Result[Into[A], Wire]
+pub fn stage[X: plain + codec, A: plain + codec, B: plain + codec](
+    mut f: Flow,
+    to: Into[B],
+    cap: u32,
+    bytes m: u64,
+    steps k: u64,
+    x: X,
+    body: StaticFn[fn(take X, u64, A) -> (X, Option[B])],
+) -> Result[Into[A], Wire]
 
 pub fn port[T: plain + codec](mut f: Flow, to: Into[T], cap: u32) -> Result[Port[T], Wire]
 

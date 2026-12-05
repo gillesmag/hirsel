@@ -64,6 +64,9 @@ fn exact_key_encoding() -> bool {
     let Ok(Ok(())) = exact else {
         return false
     }
-    raw == b"\xff\x00\xbe\xff\xff" && same_encoding(desc, x) && same_encoding(pair, (-1i32, "λ")) &&
-        same_encoding(hand, 42u8) && same_encoding(codec.key_u64(), 0x0102030405060708u64)
+    raw == b"\xff\x00\xbe\xff\xff"
+        && same_encoding(desc, x)
+        && same_encoding(pair, (-1i32, "λ"))
+        && same_encoding(hand, 42u8)
+        && same_encoding(codec.key_u64(), 0x0102030405060708u64)
 }

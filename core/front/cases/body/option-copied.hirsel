@@ -10,9 +10,11 @@ fn copied(i: u64) -> u64 {
     let out = {
         let mut xs: List[Pair] = list.with_capacity(1)
         list.push(mut xs, Pair(left: 12, right: 30))
-        result.unwrap(bound bytes 0 {
-            option.copied(list.get(xs, i))
-        })
+        result.unwrap(
+            bound bytes 0 {
+                option.copied(list.get(xs, i))
+            },
+        )
     }
     match out {
         Some(Pair(left, right)) => left + right,

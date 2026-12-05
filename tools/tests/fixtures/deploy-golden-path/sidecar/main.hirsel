@@ -2,8 +2,12 @@ fn schema(mut d: store.Declare) -> Result[store.Cell[u64], store.Error] {
     store.declare_cell(mut d, "hits", std.codec.of_u64())
 }
 
-fn bump(mut tx: store.Tx, cell: store.Cell[u64], _caller: runner.Caller, take delta: u64) -> Result[
-    u64, Never] {
+fn bump(
+    mut tx: store.Tx,
+    cell: store.Cell[u64],
+    _caller: runner.Caller,
+    take delta: u64,
+) -> Result[u64, Never] {
     let before = match result.unwrap(store.cell_fetch(tx, cell)) {
         Some(n) => n,
         None => 0u64,
@@ -13,8 +17,11 @@ fn bump(mut tx: store.Tx, cell: store.Cell[u64], _caller: runner.Caller, take de
     Ok(next)
 }
 
-fn total(tx: store.Tx, cell: store.Cell[u64], take _arg: ()) -> Result[runner.Answer[u64],
-    Capacity] {
+fn total(
+    tx: store.Tx,
+    cell: store.Cell[u64],
+    take _arg: (),
+) -> Result[runner.Answer[u64], Capacity] {
     let value = match result.unwrap(store.cell_fetch(tx, cell)) {
         Some(n) => n,
         None => 0u64,
@@ -22,8 +29,11 @@ fn total(tx: store.Tx, cell: store.Cell[u64], take _arg: ()) -> Result[runner.An
     Ok(runner.Answer(value, covers: runner.covers()))
 }
 
-fn version(_tx: store.Tx, _cell: store.Cell[u64], take _arg: ()) -> Result[runner.Answer[String],
-    Capacity] {
+fn version(
+    _tx: store.Tx,
+    _cell: store.Cell[u64],
+    take _arg: (),
+) -> Result[runner.Answer[String], Capacity] {
     Ok(runner.Answer(value: "sidecar-v1", covers: runner.covers()))
 }
 
@@ -53,27 +63,64 @@ fn session_config() -> runner.WireConfig {
     take session
 }
 
-fn place_setup(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args) -> Result[
-    runner.HostedConfig[(), store.Cell[u64], (), ()], Exit] {
-    Ok(runner.HostedConfig(directory: dir, sizes: store.default_settings(),
-        selection: runner.launch_selection(args)?, place: code.describe(place),
-        n_place: 1048576u64, schema: code.describe(schema), session: session_config(),
-        max_sessions: 4u64, proxies: list.new(), publisher_bytes: Some(8388608u64), tasks, clock,
-        random, stop: runner.Stop(lag_ms: 0u64, grace_ms: 2000u64), wire: None, grants: None,
-        triggers: None, idle: None, http: None, members: None))
+fn place_setup(
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+) -> Result[runner.HostedConfig[(), store.Cell[u64], (), ()], Exit] {
+    Ok(runner.HostedConfig(
+        directory: dir,
+        sizes: store.default_settings(),
+        selection: runner.launch_selection(args)?,
+        place: code.describe(place),
+        n_place: 1048576u64,
+        schema: code.describe(schema),
+        session: session_config(),
+        max_sessions: 4u64,
+        proxies: list.new(),
+        publisher_bytes: Some(8388608u64),
+        tasks,
+        clock,
+        random,
+        stop: runner.Stop(lag_ms: 0u64, grace_ms: 2000u64),
+        wire: None,
+        grants: None,
+        triggers: None,
+        idle: None,
+        http: None,
+        members: None,
+    ))
 }
 
-pub fn main(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args) -> Result[(),
-    Exit] waits {
-    let Some(_) = runner.launch_factory(clock, code.describe(place), code.describe(schema),
-        code.describe(serve))? else {
+pub fn main(
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+) -> Result[(), Exit] waits {
+    let Some(
+        _,
+    ) = runner.launch_factory(
+        clock,
+        code.describe(place),
+        code.describe(schema),
+        code.describe(serve),
+    )? else {
         return Ok(())
     }
     runner.store_hosted(place_setup(dir, clock, random, tasks, args)?)
 }
 
-fn serve(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args) -> Result[(),
-    Exit] waits {
+fn serve(
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+) -> Result[(), Exit] waits {
     if !has_flag(args, "--tag") {
         return Error(Exit(status: 2u8))
     }

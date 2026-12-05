@@ -1,14 +1,22 @@
 // test-vectors
 // The vector generator supplies the published CAVP and Wycheproof records.
-fn match_vector(alg: AeadAlg, policy: String, mode: u8, key: Bytes, nonce: Bytes, aad: Bytes,
-    plain: Bytes, sealed: Bytes) -> bool {
+fn match_vector(
+    alg: AeadAlg,
+    policy: String,
+    mode: u8,
+    key: Bytes,
+    nonce: Bytes,
+    aad: Bytes,
+    plain: Bytes,
+    sealed: Bytes,
+) -> bool {
     let mut raw: Bytes = list.with_capacity(list.len(key))
     list.append(mut raw, key)
     let handle = result.unwrap(secret.seal(take raw, policy))
     if mode == 0 || mode == 2 {
         let mut out: Bytes = list.with_capacity(list.len(plain) + 16)
-        let n = result.unwrap(secret.aead_seal(handle, alg, Public(clone(nonce)), aad, plain,
-            mut out))
+        let n = result
+            .unwrap(secret.aead_seal(handle, alg, Public(clone(nonce)), aad, plain, mut out))
         if out != sealed || n != list.len(sealed) {
             return false
         }
@@ -53,9 +61,16 @@ fn check_vectors(data: Bytes) -> u64 {
         let aad_end = field_end(data, pos + 6, nonce_end)
         let plain_end = field_end(data, pos + 8, aad_end)
         let end = field_end(data, pos + 10, plain_end)
-        if !match_vector(alg, policy, mode, list.slice(data, start, key_end), list.slice(data,
-            key_end, nonce_end), list.slice(data, nonce_end, aad_end), list.slice(data, aad_end,
-            plain_end), list.slice(data, plain_end, end)) {
+        if !match_vector(
+            alg,
+            policy,
+            mode,
+            list.slice(data, start, key_end),
+            list.slice(data, key_end, nonce_end),
+            list.slice(data, nonce_end, aad_end),
+            list.slice(data, aad_end, plain_end),
+            list.slice(data, plain_end, end),
+        ) {
             return row
         }
         pos = end

@@ -11,13 +11,45 @@ fn w3c_example() -> Context {
 // reverse each word here.
 // expect: run context_is_w3c_bytes() = true
 fn context_is_w3c_bytes() -> bool {
-    let want: Inline[u8, 25] =[0x0a, 0xf7, 0x65, 0x19, 0x16, 0xcd, 0x43, 0xdd, 0x84, 0x48, 0xeb,
-        0x21, 0x1c, 0x80, 0x31, 0x9c, 0xb7, 0xad, 0x6b, 0x71, 0x69, 0x20, 0x33, 0x31, 0x01]
+    let want: Inline[
+        u8,
+        25,
+    ] = [
+        0x0a,
+        0xf7,
+        0x65,
+        0x19,
+        0x16,
+        0xcd,
+        0x43,
+        0xdd,
+        0x84,
+        0x48,
+        0xeb,
+        0x21,
+        0x1c,
+        0x80,
+        0x31,
+        0x9c,
+        0xb7,
+        0xad,
+        0x6b,
+        0x71,
+        0x69,
+        0x20,
+        0x33,
+        0x31,
+        0x01,
+    ]
     let x = w3c_example()
     let back = from_w3c(want) == Ok(x)
     let (hi, lo) = trace_id(x)
-    w3c(x) == want && back && hi == 0x0af7651916cd43dd && lo == 0x8448eb211c80319c && span_id(
-        x).id == 0xb7ad6b7169203331 && flags(x) == 1
+    w3c(x) == want
+        && back
+        && hi == 0x0af7651916cd43dd
+        && lo == 0x8448eb211c80319c
+        && span_id(x).id == 0xb7ad6b7169203331
+        && flags(x) == 1
 }
 
 // W3C and OTLP: an all-zero trace id or span id is invalid. Only the whole 128-bit trace
@@ -26,7 +58,7 @@ fn context_is_w3c_bytes() -> bool {
 fn zero_ids_refused() -> bool {
     let zero_trace = context(0, 0, 5, 0) == Error(ZeroTrace)
     let zero_span = context(1, 0, 0, 0) == Error(ZeroSpan)
-    let zeros: Inline[u8, 25] =[0; 25]
+    let zeros: Inline[u8, 25] = [0; 25]
     let all_zero = from_w3c(zeros) == Error(ZeroTrace)
     let high_zero = match context(0, 7, 5, 0) {
         Ok(x) => span_id(x).id == 5,
@@ -50,8 +82,11 @@ fn counters_take_consecutive_blocks() -> bool {
     let ids = first.id == 0 && again.id == 0 && levels.name.id == 1 && plain.name.id == 2
     let placed = levels.first.index == 0 && plain.first.index == 4 && cells(r) == 4 + 1
     let absent: Option[u64] = None
-    let ordinals = telemetry.dim((Debug : Level)) == 0 && telemetry.dim((Error : Level)) == 3 &&
-        telemetry.dim(absent) == 0 && telemetry.dim(Some(9u64)) == 1 && telemetry.dim(77u64) == 0
+    let ordinals = telemetry.dim((Debug : Level)) == 0
+        && telemetry.dim((Error : Level)) == 3
+        && telemetry.dim(absent) == 0
+        && telemetry.dim(Some(9u64)) == 1
+        && telemetry.dim(77u64) == 0
     let listed = list.len(blocks(r)) == 2 && blocks(r)[0].cells == 4 && blocks(r)[1].cells == 1
     ids && placed && ordinals && listed && failed(first).id == 0x80000000
 }
@@ -76,12 +111,18 @@ fn event_record_layout() -> bool {
     list.push(mut fields, Label(telemetry.Name(id: 7)))
     let word = "hé"
     list.push(mut fields, Text(disclose(view word)))
-    let mut out: Inline[u8, 240] =[0; 240]
+    let mut out: Inline[u8, 240] = [0; 240]
     let used = pack(mut out, Warn, Some(w3c_example()), view fields)
-    let head = bytes_at(out, 0,
-        b"\x02\x04\x00\x0a\xf7\x65\x19\x16\xcd\x43\xdd\x84\x48\xeb\x21\x1c\x80\x31\x9c\xb7\xad\x6b\x71\x69\x20\x33\x31\x01")
-    let body = bytes_at(out, 28,
-        b"\x00\x01\x01\xfe\xff\xff\xff\xff\xff\xff\xff\x04\x07\x00\x00\x00\x05\x03\x68\xc3\xa9")
+    let head = bytes_at(
+        out,
+        0,
+        b"\x02\x04\x00\x0a\xf7\x65\x19\x16\xcd\x43\xdd\x84\x48\xeb\x21\x1c\x80\x31\x9c\xb7\xad\x6b\x71\x69\x20\x33\x31\x01",
+    )
+    let body = bytes_at(
+        out,
+        28,
+        b"\x00\x01\x01\xfe\xff\xff\xff\xff\xff\xff\xff\x04\x07\x00\x00\x00\x05\x03\x68\xc3\xa9",
+    )
     used == 49 && head && body && out[49] == 0
 }
 
@@ -100,7 +141,7 @@ fn long_text_is_cut_at_a_character() -> bool {
     let mut fields: List[Field] = list.new()
     list.push(mut fields, Text(disclose(view text)))
     list.push(mut fields, Uint(5))
-    let mut out: Inline[u8, 240] =[0; 240]
+    let mut out: Inline[u8, 240] = [0; 240]
     let used = pack(mut out, Error, None, view fields)
     let head = out[0] == 3 && out[1] == 1 && out[2] == 1 && out[3] == 0 && out[27] == 0
     used == 239 && head && out[28] == 6 && out[29] == 209 && out[238] == b'a' && out[239] == 0

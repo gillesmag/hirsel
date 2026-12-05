@@ -3,13 +3,14 @@ fn l63_tiered_table_base(ptr: page_layout.PagePtr) -> Result[pages.PageTree, Err
     page_layout.put_ptr(mut raw, 33, ptr)
     list.set_word_le(mut raw, 69, 2u64)
     list.set_word_le(mut raw, 77, 172u64)
-    let image = failure_result_from_rep(pages.page_result(page_layout.decode(take raw,
-        CollectionMap)))?
+    let image = failure_result_from_rep(pages
+        .page_result(page_layout.decode(take raw, CollectionMap)))?
     let mut slots: List[page_layout.Slot] = list.with_capacity(1)
     list.push(mut slots, ColdPage(ptr))
     let mut tree = pages.new_page_tree(CollectionMap, 1024)
-    tree.root = failure_result_from_rep(pages.page_result(page_layout.attach(take image, take slots,
-        list.new())))?
+    tree
+        .root = failure_result_from_rep(pages
+        .page_result(page_layout.attach(take image, take slots, list.new())))?
     Ok(take tree)
 }
 
@@ -18,61 +19,125 @@ fn test_l63_tiered_plan_writes_deciding_priors() -> Result[(), Error] {
     let leaf = l63_edit_leaf(1, 2, (6u64, 6u64), 40)?
     let ptr = page_layout.PagePtr(pack: 8, offset: 72, len: 59, checksum: 111, stamp: 40)
     let base = l63_tiered_table_base(ptr)?
-    let source = arc.new(format.TieredFrame(identity: format.tiered_frame_id(TieredPage(ptr)),
-        payload: TieredImage(arc.share(leaf))))
+    let source = arc
+        .new(format.TieredFrame(
+        identity: format.tiered_frame_id(TieredPage(ptr)),
+        payload: TieredImage(arc.share(leaf)),
+    ))
     let mut visible: Map[pager.TieredCacheKey, Arc[format.TieredFrame]] = map.new()
     map.insert(mut visible, (8u64, 72u64), take source)
     let mut operations = pages.new_data_rows()
-    pages.push_data_row(mut operations, format.DataOp(key: failure_result_from_rep(pager.log_key(9,
-        3))?, value: Some(PageValue(string.into_bytes(string.from("insert")))), trim: None,
-        prior: None))
-    pages.push_data_row(mut operations, format.DataOp(key: failure_result_from_rep(pager.log_key(9,
-        2))?, value: Some(PageValue(string.into_bytes(string.from("update")))), trim: None,
-        prior: None))
+    pages.push_data_row(
+        mut operations,
+        format.DataOp(
+            key: failure_result_from_rep(pager.log_key(9, 3))?,
+            value: Some(PageValue(string.into_bytes(string.from("insert")))),
+            trim: None,
+            prior: None,
+        ),
+    )
+    pages.push_data_row(
+        mut operations,
+        format.DataOp(
+            key: failure_result_from_rep(pager.log_key(9, 2))?,
+            value: Some(PageValue(string.into_bytes(string.from("update")))),
+            trim: None,
+            prior: None,
+        ),
+    )
     let missed = pager.tiered_attempt(75, 0)
     let order = failure_result_from_rep(types.capacity(pages.data_order(operations)))?
-    let Error(Missed) = failure_result_from_rep(pager.plan_tiered_edits(base, missed, map.new(),
-        operations, order, 101)) else {
+    let Error(
+        Missed,
+    ) = failure_result_from_rep(pager.plan_tiered_edits(
+        base,
+        missed,
+        map.new(),
+        operations,
+        order,
+        101,
+    )) else {
         fail("L63: a Cold plan must latch before the encoder runs")
     }
     let stopped = pager.tiered_finish(take missed)
-    let (Some(AttemptMiss(TieredPage(want))), SeekKey(sought)) = (view stopped.stopped,
-        view stopped.seek) else {
+    let (
+        Some(AttemptMiss(TieredPage(want))),
+        SeekKey(sought),
+    ) = (view stopped.stopped, view stopped.seek) else {
         fail("L63: the driver needs the plan's demand and seek key")
     }
     if want != ptr || sought != types.key_word(2) {
         fail("L63: the first miss must seek the first op in wire order")
     }
     let attempt = pager.tiered_attempt(75, 0)
-    let Some(take plan) = failure_result_from_rep(pager.plan_tiered_edits(base, attempt, visible,
-        operations, order, 101))? else {
+    let Some(
+        take plan,
+    ) = failure_result_from_rep(pager.plan_tiered_edits(
+        base,
+        attempt,
+        visible,
+        operations,
+        order,
+        101,
+    ))? else {
         fail("L63: Tiered ops must have a plan before encoding")
     }
     // K=12 and V=6 charge 86 in either mode. The overwrite adds
     // nothing in exact mode and adds one final staged value when retained.
-    if failure_result_from_rep(txn.settled_tiered_bytes(172, false, base, plan.tree,
-        operations))? != 258 || failure_result_from_rep(txn.settled_tiered_bytes(172, true, base,
-        plan.tree, operations))? != 344 {
+    if failure_result_from_rep(txn.settled_tiered_bytes(172, false, base, plan.tree, operations))?
+        != 258
+        || failure_result_from_rep(txn.settled_tiered_bytes(
+            172,
+            true,
+            base,
+            plan.tree,
+            operations,
+        ))?
+            != 344 {
         fail("L63: exact and conservative Tiered totals follow the final ops")
     }
     let owner = StoreId(hi: 3, lo: 4)
-    let call = CallInfo(id: CallId(store: owner, branch: 0, version: 1), at: 1, seed: 0,
-        trace: None)
-    let wire = failure_result_from_rep(types.capacity(encode_staged(call, Some(view base), None,
-        Some(view plan.deltas), mut operations, order, pages.NO_FRAME_TAIL, pages.new_data_rows(),
-        None, 1, 72, FRAME_LIMIT)))?
+    let call = CallInfo(
+        id: CallId(store: owner, branch: 0, version: 1),
+        at: 1,
+        seed: 0,
+        trace: None,
+    )
+    let wire = failure_result_from_rep(types
+        .capacity(encode_staged(
+        call,
+        Some(view base),
+        None,
+        Some(view plan.deltas),
+        mut operations,
+        order,
+        pages.NO_FRAME_TAIL,
+        pages.new_data_rows(),
+        None,
+        1,
+        72,
+        FRAME_LIMIT,
+    )))?
     // The section starts at byte 37 and has a five-byte head. Each put
     // takes 31 bytes, and its prior comes 17 bytes after its tag.
-    if list.len(wire) != 104 || format.word_be(wire, 51) != 2 || format.read_le(wire, 59, 4) != 7 ||
-        format.word_be(wire, 82) != 3 || format.read_le(wire, 90, 4) != 0 {
+    if list.len(wire) != 104
+        || format.word_be(wire, 51) != 2
+        || format.read_le(wire, 59, 4) != 7
+        || format.word_be(wire, 82) != 3
+        || format.read_le(wire, 90, 4) != 0 {
         fail("L63: the encoder must use the deciding root's priors in key order")
     }
-    let Some((HotPage(ready), descriptor)) = page_layout.collection_slot(plan.tree.root,
-        failure_result_from_rep(catalog.prefix(9))?) else {
+    let Some(
+        (HotPage(ready), descriptor),
+    ) = page_layout.collection_slot(
+        plan.tree.root,
+        failure_result_from_rep(catalog.prefix(9))?,
+    ) else {
         fail("L63: the plan must prepare the changed collection")
     }
-    if format.read_le(descriptor, 36, 8) != 3 || format.read_le(descriptor, 44, 8) != 258 ||
-        tiered_attempt_state(attempt).touched_bytes != 75 {
+    if format.read_le(descriptor, 36, 8) != 3
+        || format.read_le(descriptor, 44, 8) != 258
+        || tiered_attempt_state(attempt).touched_bytes != 75 {
         fail("L63: planning changed the wrong row, charge, or pin usage")
     }
     let Some(revised) = page_layout.lookup(ready, types.key_word(2)) else {
@@ -81,8 +146,9 @@ fn test_l63_tiered_plan_writes_deciding_priors() -> Result[(), Error] {
     if list.compare_bytes(revised, string.as_bytes("update")) != Equal {
         fail("L63: the staged overwrite does not match the wire edit")
     }
-    let Some((ColdPage(unchanged), _)) = page_layout.collection_slot(base.root,
-        failure_result_from_rep(catalog.prefix(9))?) else {
+    let Some(
+        (ColdPage(unchanged), _),
+    ) = page_layout.collection_slot(base.root, failure_result_from_rep(catalog.prefix(9))?) else {
         fail("L63: planning changed its deciding base")
     }
     if unchanged != ptr {
@@ -99,16 +165,25 @@ fn plan_steps_value(key: u64) -> Bytes {
 
 // Overwrites `edits` rows `stride` keys apart and says whether the commit fit
 // its step budget.
-fn plan_steps_commit(mut db: Db, rows: Table[u64, Bytes], stride: u64, edits: u64, steps: u64) ->
-    Result[bool, Error] waits {
+fn plan_steps_commit(
+    mut db: Db,
+    rows: Table[u64, Bytes],
+    stride: u64,
+    edits: u64,
+    steps: u64,
+) -> Result[bool, Error] waits {
     let handle: Table[u64, Bytes] = clone(rows)
-    match run(mut db, Some(steps), copy_env((handle, stride, edits)), fn(mut tx: Tx, env: (Table[
-        u64, Bytes], u64, u64)) -> Result[(), Error] {
-        for i in 0u64 .. env.2 {
-            put(mut tx, env.0, i * env.1, plan_steps_value(i + 1))?
-        }
-        Ok(())
-    })? {
+    match run(
+        mut db,
+        Some(steps),
+        copy_env((handle, stride, edits)),
+        fn(mut tx: Tx, env: (Table[u64, Bytes], u64, u64)) -> Result[(), Error] {
+            for i in 0u64 .. env.2 {
+                put(mut tx, env.0, i * env.1, plan_steps_value(i + 1))?
+            }
+            Ok(())
+        },
+    )? {
         Committed(_) => Ok(true),
         Stopped(_) => Ok(false),
         _ => fail("plan steps: an overwrite of Cold rows commits or runs out of steps"),
@@ -120,22 +195,37 @@ fn plan_steps_commit(mut db: Db, rows: Table[u64, Bytes], stride: u64, edits: u6
 // fit thirty-two times a budget the small commit fits. A plan that walks every
 // earlier edit's pages for each row needs hundreds of times that budget.
 @test
-fn test_tiered_plan_steps_grow_with_rows(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_tiered_plan_steps_grow_with_rows(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let row_count = 20000u64
-    let mut db = open_funded(tasks, d, c, r, l70_source_plan(l70_open_options(floor)?, row_count *
-        400))?
+    let mut db = open_funded(
+        tasks,
+        d,
+        c,
+        r,
+        l70_source_plan(l70_open_options(floor)?, row_count * 400),
+    )?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let fixture: Table[u64, Bytes] = clone(rows)
-    let Committed(_) = run(mut db, None, copy_env((fixture, row_count)), fn(mut tx: Tx, env: (Table[
-        u64, Bytes], u64)) -> Result[(), Error] {
-        for key in 0u64 .. env.1 {
-            put(mut tx, env.0, key, plan_steps_value(key))?
-        }
-        Ok(())
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        None,
+        copy_env((fixture, row_count)),
+        fn(mut tx: Tx, env: (Table[u64, Bytes], u64)) -> Result[(), Error] {
+            for key in 0u64 .. env.1 {
+                put(mut tx, env.0, key, plan_steps_value(key))?
+            }
+            Ok(())
+        },
+    )? else {
         fail("plan steps: fixture puts did not commit")
     }
     set_residency(mut db, rows.id, Tiered)?

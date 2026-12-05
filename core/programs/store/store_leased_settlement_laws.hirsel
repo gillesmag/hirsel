@@ -11,17 +11,28 @@ fn leased_schema(mut db: Db, mode: Mode) -> Result[Table[u64, u64], Error] waits
 
 // Rows {1: 10, 2: 20, 3: 30}, made Tiered, and the store reopened so the
 // table is Cold.
-fn leased_open(directory: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan) -> Result[(Db,
-    Table[u64, u64]), Error] waits {
+fn leased_open(
+    directory: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    options: OpenPlan,
+) -> Result[(Db, Table[u64, u64]), Error] waits {
     let mut db = open_funded(tasks, directory, c, r, l70_source_plan(options, 1024))?
     let rows = leased_schema(mut db, Migrate)?
-    let Committed(_) = run(mut db, None, copy_env(rows), fn(mut tx: Tx, t: Table[u64, u64]) ->
-        Result[(), Error] {
-        for k in 1u64 .. 4u64 {
-            put(mut tx, t, k, k * 10u64)?
-        }
-        Ok(())
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        None,
+        copy_env(rows),
+        fn(mut tx: Tx, t: Table[u64, u64]) -> Result[(), Error] {
+            for k in 1u64 .. 4u64 {
+                put(mut tx, t, k, k * 10u64)?
+            }
+            Ok(())
+        },
+    )? else {
         fail("L110: the leased rows commit")
     }
     set_residency(mut db, rows.id, Tiered)?
@@ -46,8 +57,13 @@ fn leased_stage(source: Preparation) -> Result[StagedMigration, Error] waits {
     let declared = declare_table(mut d, "leased", std.codec.key_u64(), std.codec.of_u64())?
     let _ = finish(mut d, take declared)?
     let mut staged = finish_export_declaration(source, take d, install_fixture_bytes(32, 4))?
-    let rows = catalog_handle(source.db.store, staged.plan.schema.roots.catalog, "leased",
-        std.codec.key_u64(), std.codec.of_u64())?
+    let rows = catalog_handle(
+        source.db.store,
+        staged.plan.schema.roots.catalog,
+        "leased",
+        std.codec.key_u64(),
+        std.codec.of_u64(),
+    )?
     stage_rewrite(mut staged, rows, 1, 11u64)?
     stage_rewrite(mut staged, rows, 3, 33u64)?
     Ok(take staged)
@@ -55,8 +71,11 @@ fn leased_stage(source: Preparation) -> Result[StagedMigration, Error] waits {
 
 // `seen` must be exactly `expected`: each key as its 8 big-endian bytes and
 // each value decoded through the table's codec.
-fn leased_rows_are(t: Table[u64, u64], seen: List[(Bytes, Bytes)], expected: List[(u64, u64)]) ->
-    Result[bool, Error] {
+fn leased_rows_are(
+    t: Table[u64, u64],
+    seen: List[(Bytes, Bytes)],
+    expected: List[(u64, u64)],
+) -> Result[bool, Error] {
     if list.len(seen) != list.len(expected) {
         return Ok(false)
     }
@@ -73,8 +92,12 @@ fn leased_rows_are(t: Table[u64, u64], seen: List[(Bytes, Bytes)], expected: Lis
 /// bug: import_settlement walks a leased Tiered table with a resident cursor, so OLD cannot settle once its pending table is Tiered; or it reads main's demoted and edited head instead of the leased base.
 /// oracle: the leased base {1: 10, 2: 20, 3: 30} written before the export, against main's later {1: 10, 2: 21}, and the release's literal rewrites {1: 11, 3: 33}.
 @test
-fn test_l110_leased_old_rows(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    DeployError] waits {
+fn test_l110_leased_old_rows(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
     let options = deploy_result(l70_open_options(300000000))?
     let (opened, rows) = deploy_result(leased_open(disk_test_directory(d), c, r, tasks, options))?
     let mut db = take opened
@@ -83,18 +106,29 @@ fn test_l110_leased_old_rows(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     let (scratch, _) = crash_install_prepared(mut db, d, c, tasks, attempt)?
     // Main demotes the leased table, then overwrites 2 and removes 3.
     deploy_result(set_residency(mut db, rows.id, Memory))?
-    let Committed(_) = deploy_result(run(mut db, None, copy_env(rows), fn(mut tx: Tx, t: Table[u64,
-        u64]) -> Result[(), Error] {
-        put(mut tx, t, 2, 21u64)?
-        let _ = delete(mut tx, t, 3)?
-        Ok(())
-    }))? else {
+    let Committed(
+        _,
+    ) = deploy_result(run(
+        mut db,
+        None,
+        copy_env(rows),
+        fn(mut tx: Tx, t: Table[u64, u64]) -> Result[(), Error] {
+            put(mut tx, t, 2, 21u64)?
+            let _ = delete(mut tx, t, 3)?
+            Ok(())
+        },
+    ))? else {
         fail("L110: main's writes commit")
     }
     let mut source = open_export_funded(scratch, c, attempt, options)?
     let staged = deploy_result(leased_stage(source))?
-    write_prepared(mut source, staged, scratch, rewrite_law_target(), install_fixture_bytes(32,
-        24))?
+    write_prepared(
+        mut source,
+        staged,
+        scratch,
+        rewrite_law_target(),
+        install_fixture_bytes(32, 24),
+    )?
     let validated = validate_prepared(scratch)?
     let settled = import_settlement(db, validated, "leased")?
     let mut base: List[(u64, u64)] = list.new()

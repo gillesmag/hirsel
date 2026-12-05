@@ -18,11 +18,14 @@ fn jaro(a: String, b: String) -> Result[f64, helper.Error] {
     if n == 0 || m == 0 {
         return Ok(0.0)
     }
-    let half = (if n > m {
-        n
-    } else {
-        m
-    }) / 2
+    let half = (
+        if n > m {
+            n
+        } else {
+            m
+        }
+    )
+        / 2
     let distance = if half > 0 {
         half - 1
     } else {
@@ -119,15 +122,21 @@ fn ngram(a: String, b: String) -> Result[f64, helper.Error] {
     let total = map.len(first) + map.len(second)
     let numerator: f64 = float.from_int(intersection)
     let denominator: f64 = float.from_int(total)
-    Ok(if total > 0 {
-        numerator / denominator
-    } else {
-        0.0
-    })
+    Ok(
+        if total > 0 {
+            numerator / denominator
+        } else {
+            0.0
+        },
+    )
 }
 
-pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: u64) -> Result[u32,
-    helper.Error] {
+pub fn dispatch(
+    config: helper.Settings,
+    name: String,
+    warmup: u64,
+    iterations: u64,
+) -> Result[u32, helper.Error] {
     if name != "Distance::Jaro" && name != "Distance::NGram" {
         return Error(UnknownTask)
     }
@@ -161,8 +170,12 @@ pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: 
 }
 
 pub fn main(out: Stdout, d: Dir, argv: Args) -> Result[(), Exit] waits {
-    harness.main(out, d, argv, fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32,
-        helper.Error] {
-        dispatch(c, n, w, i)
-    })
+    harness.main(
+        out,
+        d,
+        argv,
+        fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32, helper.Error] {
+            dispatch(c, n, w, i)
+        },
+    )
 }

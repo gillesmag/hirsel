@@ -33,7 +33,7 @@ fn say(out: Stdout, text: String) waits {
 fn pins(text: String) -> List[quic.handshake.Pin] {
     let mut digest: Bytes = list.new()
     assert(std.hex.decode(mut digest, string.as_bytes(text)))
-    let mut d: Inline[u8, 32] =[0; 32]
+    let mut d: Inline[u8, 32] = [0; 32]
     for i in 0u64 .. 32 {
         d[i] = digest[i]
     }
@@ -47,20 +47,35 @@ fn config(r: Random) -> quic.EndpointConfig {
     host.random(r, mut reset)
     let mut token: Bytes = list.with_capacity(32)
     host.random(r, mut token)
-    quic.EndpointConfig(member: 0, members: 1, cid: quic.cid_defaults(), max_mtu: MTU,
-        retry: quic.retry_defaults(Never), ack: quic.ack_defaults(), path: quic.path_defaults(),
-        reset_key: result.unwrap(secret.seal(take reset, "mac")), token_key: result.unwrap(
-        secret.seal(take token, "kdf")), limits: quic.EndpointLimits(connections: 1, unvalidated: 1,
-        datagram_bytes: 0))
+    quic.EndpointConfig(
+        member: 0,
+        members: 1,
+        cid: quic.cid_defaults(),
+        max_mtu: MTU,
+        retry: quic.retry_defaults(Never),
+        ack: quic.ack_defaults(),
+        path: quic.path_defaults(),
+        reset_key: result.unwrap(secret.seal(take reset, "mac")),
+        token_key: result.unwrap(secret.seal(take token, "kdf")),
+        limits: quic.EndpointLimits(connections: 1, unvalidated: 1, datagram_bytes: 0),
+    )
 }
 
 fn transport() -> quic.TransportConfig {
     let mut alpn: List[String] = list.with_capacity(1)
     list.push(mut alpn, ALPN)
-    quic.TransportConfig(max_idle_ms: 30000, initial_max_data: 65536,
-        initial_max_stream_data: 65536, max_streams_bidi: 0, max_streams_uni: 0,
-        max_datagram_frame: 0, send_bytes: SEND_BYTES, flow: quic.flow_defaults(), alpn: take alpn,
-        client_pins: None)
+    quic.TransportConfig(
+        max_idle_ms: 30000,
+        initial_max_data: 65536,
+        initial_max_stream_data: 65536,
+        max_streams_bidi: 0,
+        max_streams_uni: 0,
+        max_datagram_frame: 0,
+        send_bytes: SEND_BYTES,
+        flow: quic.flow_defaults(),
+        alpn: take alpn,
+        client_pins: None,
+    )
 }
 
 pub fn main(a: Args, n: Net, clock: Clock, r: Random, out: Stdout) -> Result[(), Exit] waits {
@@ -71,13 +86,24 @@ pub fn main(a: Args, n: Net, clock: Clock, r: Random, out: Stdout) -> Result[(),
         fail("BYTES must be a positive multiple of CHUNK")
     }
     let mut e = result.unwrap(quic.endpoint(r, config(r), list.new()))
-    let mut socket = match host.udp_bind(n, std.net.localhost(0), UdpOptions(slots: 64,
-        slot_bytes: 2048, recv_bytes: 0, send_bytes: 0)) {
+    let mut socket = match host.udp_bind(
+        n,
+        std.net.localhost(0),
+        UdpOptions(slots: 64, slot_bytes: 2048, recv_bytes: 0, send_bytes: 0),
+    ) {
         Ok((take socket, _)) => take socket,
         Error(_) => fail("UDP bind failed"),
     }
-    let c = result.unwrap(quic.connect(mut e, host.mono_ns(clock), std.net.localhost(port),
-        "localhost", pins(pin), None, transport()))
+    let c = result
+        .unwrap(quic.connect(
+        mut e,
+        host.mono_ns(clock),
+        std.net.localhost(port),
+        "localhost",
+        pins(pin),
+        None,
+        transport(),
+    ))
     let mut data: Bytes = list.with_capacity(CHUNK)
     for i in 0u64 .. CHUNK {
         list.push(mut data, int.narrow((i * 31 + 7) & 0xff))
@@ -91,8 +117,8 @@ pub fn main(a: Args, n: Net, clock: Clock, r: Random, out: Stdout) -> Result[(),
     let mut written = 0u64
     let mut acked = false
     while !acked {
-        result.unwrap(quic.drive(mut e, clock, mut socket, host.mono_ns(clock) + SECOND,
-            mut events))
+        result
+            .unwrap(quic.drive(mut e, clock, mut socket, host.mono_ns(clock) + SECOND, mut events))
         for event in events {
             match event {
                 Connected(..) => {
@@ -110,8 +136,14 @@ pub fn main(a: Args, n: Net, clock: Clock, r: Random, out: Stdout) -> Result[(),
         if let Some(s) = stream {
             while written < total {
                 let last = written + CHUNK == total
-                if !result.unwrap(quic.write_shared(mut e, c, s, quic.payload_whole(shared.share(
-                    chunk)), last)) {
+                if !result
+                    .unwrap(quic.write_shared(
+                    mut e,
+                    c,
+                    s,
+                    quic.payload_whole(shared.share(chunk)),
+                    last,
+                )) {
                     break
                 }
                 written += CHUNK
@@ -124,7 +156,7 @@ pub fn main(a: Args, n: Net, clock: Clock, r: Random, out: Stdout) -> Result[(),
     string.push(mut copied, "\n")
     result.unwrap(stdout.write(out, copied))
     quic.close(mut e, c, 0, b"")
-    result.unwrap(quic.drive(mut e, clock, mut socket, host.mono_ns(clock) + SECOND / 10,
-        mut events))
+    result
+        .unwrap(quic.drive(mut e, clock, mut socket, host.mono_ns(clock) + SECOND / 10, mut events))
     Ok(())
 }

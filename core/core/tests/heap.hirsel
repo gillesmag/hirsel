@@ -117,26 +117,30 @@ fn pop_admits_nothing() -> bool {
 // Growth from capacity 4 to 8 Strings asks 8 * 24 = 192 bytes; refused, it raises.
 // expect: run growth_refusal_raises() = 192
 fn growth_refusal_raises() -> u64 {
-    refused_request(isolate(fn() -> Result[(), Capacity] {
-        let mut h: Heap[String] = heap.new()
-        heap.push(mut h, string.from("d"))
-        heap.push(mut h, string.from("b"))
-        heap.push(mut h, string.from("c"))
-        heap.push(mut h, string.from("a"))
-        let x = string.from("e")
-        bound bytes 0 {
-            heap.push(mut h, take x)
-        }
-    }))
+    refused_request(isolate(
+        fn() -> Result[(), Capacity] {
+            let mut h: Heap[String] = heap.new()
+            heap.push(mut h, string.from("d"))
+            heap.push(mut h, string.from("b"))
+            heap.push(mut h, string.from("c"))
+            heap.push(mut h, string.from("a"))
+            let x = string.from("e")
+            bound bytes 0 {
+                heap.push(mut h, take x)
+            }
+        },
+    ))
 }
 
 // expect: run carrier_bytes() = 24
 fn carrier_bytes() -> u64 {
-    refused_request(isolate(fn() -> Result[List[Heap[u64]], Capacity] {
-        bound bytes 0 {
-            list.with_capacity(1)
-        }
-    }))
+    refused_request(isolate(
+        fn() -> Result[List[Heap[u64]], Capacity] {
+            bound bytes 0 {
+                list.with_capacity(1)
+            }
+        },
+    ))
 }
 
 // expect: run rc_share_unwrap() = 123
@@ -149,8 +153,9 @@ fn rc_share_unwrap() -> u64 {
     let other = rc.share(shared)
     let _ = take other
     let mut recovered = result.unwrap(rc.try_unwrap(take shared))
-    option.unwrap(heap.pop(mut recovered)) * 100 + option.unwrap(heap.pop(mut recovered)) * 10 +
-        option.unwrap(heap.pop(mut recovered))
+    option.unwrap(heap.pop(mut recovered)) * 100
+        + option.unwrap(heap.pop(mut recovered)) * 10
+        + option.unwrap(heap.pop(mut recovered))
 }
 
 // A24-byte tuple exercises every carried word and lexicographic ordered glue,

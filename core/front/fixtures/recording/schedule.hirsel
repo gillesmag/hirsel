@@ -10,7 +10,9 @@ fn sleeper(take work: Work) -> u64 waits {
     work.n
 }
 
-fn number(x: u64) -> u64 { x }
+fn number(x: u64) -> u64 {
+    x
+}
 
 pub fn main(clock: Clock, tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
     if host.mono_ns(clock) != 1000u64 {
@@ -28,11 +30,17 @@ pub fn main(clock: Clock, tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
         let old = latest.read(root)
         {
             let shared = arc.share(old)
-            if number(shared) != 3u64 { return Error(Exit(status: 5)) }
+            if number(shared) != 3u64 {
+                return Error(Exit(status: 5))
+            }
         }
         latest.publish(root, arc.new(4u64))
-        if result.unwrap(arc.try_unwrap(take old)) != 3u64 { return Error(Exit(status: 6)) }
-        if number(latest.read(root)) != 4u64 { return Error(Exit(status: 7)) }
+        if result.unwrap(arc.try_unwrap(take old)) != 3u64 {
+            return Error(Exit(status: 6))
+        }
+        if number(latest.read(root)) != 4u64 {
+            return Error(Exit(status: 7))
+        }
     }
     let mut order = string.new()
     string.push_u64(mut order, first)

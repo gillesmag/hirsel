@@ -1,5 +1,9 @@
-fn wire_call_ready[G: send, H: shareable + inert + send](mut s: WireSession[G], r: Registry[G, H],
-    mut work: WireWork, take pending: WirePending) -> Result[(), u16] {
+fn wire_call_ready[G: send, H: shareable + inert + send](
+    mut s: WireSession[G],
+    r: Registry[G, H],
+    mut work: WireWork,
+    take pending: WirePending,
+) -> Result[(), u16] {
     let plan = wire_plan_call(mut s, r, take pending)?
     wire_apply_plan(mut s, mut work, take plan)
 }
@@ -21,10 +25,18 @@ fn w3c_tx(mut tx: store.Tx, h: (), author: Caller, take count: u32) -> Result[By
     }
 }
 
-fn w3c_key[A, R](f: View[Bytes], ca: std.codec.Codec[A], cr: std.codec.Codec[R], recovery: Option[
-    Recovery]) -> Bytes {
-    entry_key(f, result.unwrap(std.codec.schema_fingerprint(ca)),
-        result.unwrap(std.codec.schema_fingerprint(cr)), recovery)
+fn w3c_key[A, R](
+    f: View[Bytes],
+    ca: std.codec.Codec[A],
+    cr: std.codec.Codec[R],
+    recovery: Option[Recovery],
+) -> Bytes {
+    entry_key(
+        f,
+        result.unwrap(std.codec.schema_fingerprint(ca)),
+        result.unwrap(std.codec.schema_fingerprint(cr)),
+        recovery,
+    )
 }
 
 fn transport_receive[G: send](mut s: WireSession[G], mut w: WireWork) -> Option[Frame] {
@@ -38,13 +50,26 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     result.unwrap(compute(mut reg, code.describe(w3c_bytes), 65536u64, DEFAULT_STEPS))
     result.unwrap(transact_recovered(mut reg, code.describe(w3c_tx), 65536u64, DEFAULT_STEPS))
     let carried: std.codec.Codec[Result[Bytes, u32]] = std.codec.of()
-    let transaction_key = w3c_key(code.identity(code.describe(w3c_tx)), std.codec.of_u32(), carried,
-        Some(Recovered))
+    let transaction_key = w3c_key(
+        code.identity(code.describe(w3c_tx)),
+        std.codec.of_u32(),
+        carried,
+        Some(Recovered),
+    )
     let codec: std.codec.Codec[Bytes] = std.codec.of()
     let key = w3c_key(code.identity(code.describe(w3c_bytes)), std.codec.of_u32(), codec, None)
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(5u64)
-    let service: Service[WireSession[()]] = wire_service_seed(random, no_wire(), head, clock, tasks,
-        wire_defaults(1048576u64, std.http_origin.native_origin()), string.new())
+    let service: Service[
+        WireSession[()],
+    ] = wire_service_seed(
+        random,
+        no_wire(),
+        head,
+        clock,
+        tasks,
+        wire_defaults(1048576u64, std.http_origin.native_origin()),
+        string.new(),
+    )
     let Service(context: take initial, ..) = take service
     let mut s = take initial
     let mut work = wire_work()
@@ -58,9 +83,20 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
         let mut arg: Bytes = list.new()
         std.codec.put_u32(mut arg, 8156u32)
         let at = host.mono_ns(clock)
-        result.unwrap(wire_call_ready(mut s, reg, mut work, WirePending(
-            stream: store.StreamId(t: 0u64, n: int.widen(stream)), p: 0u64, wire_slot: 0u32,
-            deadline: 10000u32, arg: take arg, at: at)))
+        result
+            .unwrap(wire_call_ready(
+            mut s,
+            reg,
+            mut work,
+            WirePending(
+                stream: store.StreamId(t: 0u64, n: int.widen(stream)),
+                p: 0u64,
+                wire_slot: 0u32,
+                deadline: 10000u32,
+                arg: take arg,
+                at: at,
+            ),
+        ))
     }
     if wire_units(s) != 5u64 {
         return false
@@ -88,9 +124,20 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
         let mut arg: Bytes = list.new()
         std.codec.put_u32(mut arg, 8152u32)
         let at = host.mono_ns(clock)
-        result.unwrap(wire_call_ready(mut s, reg, mut work, WirePending(
-            stream: store.StreamId(t: 0u64, n: int.widen(stream)), p: 0u64, wire_slot: 1u32,
-            deadline: 10000u32, arg: take arg, at: at)))
+        result
+            .unwrap(wire_call_ready(
+            mut s,
+            reg,
+            mut work,
+            WirePending(
+                stream: store.StreamId(t: 0u64, n: int.widen(stream)),
+                p: 0u64,
+                wire_slot: 1u32,
+                deadline: 10000u32,
+                arg: take arg,
+                at: at,
+            ),
+        ))
         let RunRequests(take posted) = result.unwrap(channel.try_receive(requests)) else {
             return false
         }
@@ -99,11 +146,29 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
         let body = result.unwrap(w3c_bytes(8152u32))
         let value: Result[Bytes, u32] = Ok(take body)
         result.unwrap(std.codec.encode(carried, mut reply_bytes, value))
-        list.push(mut answers, DeliveryRow(stream: take named, p: p,
-            outcome: Immediate(Returned(take reply_bytes)), credit: None))
+        list.push(
+            mut answers,
+            DeliveryRow(
+                stream: take named,
+                p: p,
+                outcome: Immediate(Returned(take reply_bytes)),
+                credit: None,
+            ),
+        )
     }
-    result.unwrap(wire_update(mut s, mut work, Update(version: 7u64, content: None,
-        outcomes: take answers, exact: false, reader_age: None, slot: None)))
+    result
+        .unwrap(wire_update(
+        mut s,
+        mut work,
+        Update(
+            version: 7u64,
+            content: None,
+            outcomes: take answers,
+            exact: false,
+            reader_age: None,
+            slot: None,
+        ),
+    ))
     if wire_units(s) != 5u64 || list.len(work.state.writes.output) != 1u64 {
         return false
     }
@@ -111,22 +176,51 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     let item = CreditAmount(calls: 1u64, byte_count: CALL_ITEM_HEADER_BYTES)
     let limit = CreditAmount(calls: 5u64, byte_count: 5u64 * item.byte_count)
     let mut book = place_credit(limit, 5u64, WIRE_SESSION_CEILING, WIRE_SESSION_CEILING)
-    let epoch = credit_join(mut book, b"unread", WindowWant(calls: 5u32,
-        byte_count: limit.byte_count, head_bytes: int.narrow(item.byte_count)),
-        one_reply_bound(DEFAULT_REPLY_MAX))
+    let epoch = credit_join(
+        mut book,
+        b"unread",
+        WindowWant(
+            calls: 5u32,
+            byte_count: limit.byte_count,
+            head_bytes: int.narrow(item.byte_count),
+        ),
+        one_reply_bound(DEFAULT_REPLY_MAX),
+    )
     let _ = credit_raises(mut book)
     let (release, returned): (Sender[CreditRelease], Receiver[CreditRelease]) = channel.new(10u64)
     for stream in 5u32 .. 10u32 {
         if !credit_arrived(mut book, epoch, item) {
             return false
         }
-        work.state.requests.active_credit = Some(
-            credit_parts(release, epoch, int.widen(stream), item.byte_count, DEFAULT_REPLY_MAX))
-        result.unwrap(wire_refused(mut s, mut work, store.StreamId(t: 0u64, n: int.widen(stream)),
-            0u64, Budget(Room(requested: 9u64, available: 8u64))))
+        work
+            .state
+            .requests
+            .active_credit = Some(credit_parts(
+            release,
+            epoch,
+            int.widen(stream),
+            item.byte_count,
+            DEFAULT_REPLY_MAX,
+        ))
+        result
+            .unwrap(wire_refused(
+            mut s,
+            mut work,
+            store.StreamId(t: 0u64, n: int.widen(stream)),
+            0u64,
+            Budget(Room(requested: 9u64, available: 8u64)),
+        ))
     }
-    if let Error(1008u16) = wire_preflight(0x100000001u64, 8u64, 8u64, false,
-        credit_available(book, epoch), s.origin.frame_max) {} else {
+    if let Error(
+        1008u16,
+    ) = wire_preflight(
+        0x100000001u64,
+        8u64,
+        8u64,
+        false,
+        credit_available(book, epoch),
+        s.origin.frame_max,
+    ) {} else {
         return false
     }
     let mut retained = 0u64
@@ -145,15 +239,24 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     if wire_units(s) != 5u64 || s.calls.refusals != 5u64 {
         return false
     }
-    if let Error(1008u16) = wire_preflight(0x100000001u64, 8u64, 8u64, false,
-        credit_available(book, epoch), s.origin.frame_max) {} else {
+    if let Error(
+        1008u16,
+    ) = wire_preflight(
+        0x100000001u64,
+        8u64,
+        8u64,
+        false,
+        credit_available(book, epoch),
+        s.origin.frame_max,
+    ) {} else {
         return false
     }
     // The unused head halves returned at refusal. The row halves survive Reset until Sent.
     for seq in 5u64 .. 10u64 {
         if let Ok(CallReleased(part)) = channel.try_receive(returned) {
-            if part.sequence != seq || part.epoch != epoch || (int.widen(part.byte_count) : u64) !=
-                item.byte_count {
+            if part.sequence != seq
+                || part.epoch != epoch
+                || (int.widen(part.byte_count) : u64) != item.byte_count {
                 return false
             }
         } else {
@@ -177,16 +280,21 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
                     }
                     if count < 5u32 {
                         if let Returned(b) = d.outcome {
-                            if list.len(b) != 8160u64 || b[0u64] != 0u8 || b[4u64] != 216u8 ||
-                                b[5u64] != 31u8 || b[8u64] != 3u8 || b[8159u64] != 3u8 {
+                            if list.len(b) != 8160u64
+                                || b[0u64] != 0u8
+                                || b[4u64] != 216u8
+                                || b[5u64] != 31u8
+                                || b[8u64] != 3u8
+                                || b[8159u64] != 3u8 {
                                 ok = false
                             }
                         } else {
                             ok = false
                         }
                     } else {
-                        if let Refused(Budget(Room(requested: 9u64,
-                            available: 8u64))) = d.outcome {} else {
+                        if let Refused(
+                            Budget(Room(requested: 9u64, available: 8u64)),
+                        ) = d.outcome {} else {
                             ok = false
                         }
                     }
@@ -201,14 +309,32 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
         Error(Empty) => true,
         _ => false
     }
-    let freed = wire_units(s) == 0u64 && s.calls.refusals == 0u64 && list.len(
-        work.state.writes.output) == 0u64
+    let freed = wire_units(s) == 0u64
+        && s.calls.refusals == 0u64
+        && list.len(work.state.writes.output) == 0u64
     let legacy = result.unwrap(w3c_bytes(8173u32))
     let mut unfit: List[DeliveryRow] = list.new()
-    list.push(mut unfit, DeliveryRow(stream: list.new(), p: 0u64,
-        outcome: Immediate(Returned(take legacy)), credit: None))
-    let refused_legacy = match wire_update(mut s, mut work, Update(version: 9u64, content: None,
-        outcomes: take unfit, exact: false, reader_age: None, slot: None)) {
+    list.push(
+        mut unfit,
+        DeliveryRow(
+            stream: list.new(),
+            p: 0u64,
+            outcome: Immediate(Returned(take legacy)),
+            credit: None,
+        ),
+    )
+    let refused_legacy = match wire_update(
+        mut s,
+        mut work,
+        Update(
+            version: 9u64,
+            content: None,
+            outcomes: take unfit,
+            exact: false,
+            reader_age: None,
+            slot: None,
+        ),
+    ) {
         Error(1009u16) => true,
         _ => false
     }
@@ -216,9 +342,11 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     let mut released_rows: Map[u64, ()] = map.new()
     for _ in 5u64 .. 10u64 {
         if let Ok(CallReleased(part)) = channel.try_receive(returned) {
-            if part.epoch != epoch || (int.widen(part.byte_count) : u64) != item.byte_count ||
-                part.sequence < 5u64 || part.sequence >= 10u64 || map.contains(released_rows,
-                part.sequence) {
+            if part.epoch != epoch
+                || (int.widen(part.byte_count) : u64) != item.byte_count
+                || part.sequence < 5u64
+                || part.sequence >= 10u64
+                || map.contains(released_rows, part.sequence) {
                 return false
             }
             map.insert(mut released_rows, part.sequence, ())
@@ -231,8 +359,13 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     if !credit_arrived(mut book, epoch, item) {
         return false
     }
-    let readmitted = match wire_refused(mut s, mut work, store.StreamId(t: 0u64, n: 10u64), 0u64,
-        Overloaded) {
+    let readmitted = match wire_refused(
+        mut s,
+        mut work,
+        store.StreamId(t: 0u64, n: 10u64),
+        0u64,
+        Overloaded,
+    ) {
         Ok(()) => s.calls.refusals == 1u64,
         Error(_) => false,
     }
@@ -244,19 +377,36 @@ pub fn law_hello_and_slots(tasks: Tasks, clock: Clock, random: Random) -> bool {
     result.unwrap(compute(mut reg, code.describe(w3c_bytes), 65536u64, DEFAULT_STEPS))
     result.unwrap(transact_recovered(mut reg, code.describe(w3c_tx), 65536u64, DEFAULT_STEPS))
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
-    let service: Service[WireSession[()]] = wire_service_seed(random, no_wire(), head, clock, tasks,
-        wire_defaults(1048576u64, std.http_origin.native_origin()), string.new())
+    let service: Service[
+        WireSession[()],
+    ] = wire_service_seed(
+        random,
+        no_wire(),
+        head,
+        clock,
+        tasks,
+        wire_defaults(1048576u64, std.http_origin.native_origin()),
+        string.new(),
+    )
     let Service(context: take initial, ..) = take service
     let mut s = take initial
     let mut work = wire_work()
     let caller = option.unwrap(anonymous_caller(random))
     let entry_codec: std.codec.Codec[Result[Bytes, u32]] = std.codec.of()
-    let entry = w3c_key(code.identity(code.describe(w3c_tx)), std.codec.of_u32(), entry_codec,
-        Some(Recovered))
+    let entry = w3c_key(
+        code.identity(code.describe(w3c_tx)),
+        std.codec.of_u32(),
+        entry_codec,
+        Some(Recovered),
+    )
     let mut unknown: Bytes = list.new()
     list.append(mut unknown, string.as_bytes("missing"))
-    let missing = wire_key(
-        Want(identity: take unknown, args_fp: 0u64, result_fp: 0u64, recovery: None))
+    let missing = wire_key(Want(
+        identity: take unknown,
+        args_fp: 0u64,
+        result_fp: 0u64,
+        recovery: None,
+    ))
     let mut entries: List[(Arc[Bytes], Known)] = list.new()
     list.push(mut entries, wire_known_entry(reg, clone(entry)))
     list.push(mut entries, wire_known_entry(reg, take missing))
@@ -266,12 +416,24 @@ pub fn law_hello_and_slots(tasks: Tasks, clock: Clock, random: Random) -> bool {
         return false
     }
     work.state.retained.window = Some(new_credit_update())
-    work.state.opening.stream_time = Some(box.new(StreamTime(now_ms: host.wall_ms(clock),
-        retention_ms: store.STREAM_RETENTION_MS, stream_max: 4096u64, caller_max: 256u64,
-        position: store.Position(store: store.StoreId(hi: 0u64, lo: 0u64), branch: 0u32,
-        version: 0u64))))
-    if let Ok(Some(Welcome(_, _, _, _, 1048576u64, _, _, _, _, _, _, _))) = wire_step(mut s,
-        mut work, WPoll(true)) {} else {
+    work
+        .state
+        .opening
+        .stream_time = Some(box
+        .new(StreamTime(
+        now_ms: host.wall_ms(clock),
+        retention_ms: store.STREAM_RETENTION_MS,
+        stream_max: 4096u64,
+        caller_max: 256u64,
+        position: store.Position(
+            store: store.StoreId(hi: 0u64, lo: 0u64),
+            branch: 0u32,
+            version: 0u64,
+        ),
+    )))
+    if let Ok(
+        Some(Welcome(_, _, _, _, 1048576u64, _, _, _, _, _, _, _)),
+    ) = wire_step(mut s, mut work, WPoll(true)) {} else {
         return false
     }
     if wire_can_read(s) {
@@ -293,20 +455,39 @@ pub fn law_hello_and_slots(tasks: Tasks, clock: Clock, random: Random) -> bool {
     if !wire_can_read(s) {
         return false
     }
-    if let Error(1008u16) = wire_step(mut s, mut work, WClient(
-        Hello(list.new(), WindowWant(calls: 0u32, byte_count: 0u64, head_bytes: 0u32), None),
-        0u64)) {} else {
+    if let Error(
+        1008u16,
+    ) = wire_step(
+        mut s,
+        mut work,
+        WClient(
+            Hello(list.new(), WindowWant(calls: 0u32, byte_count: 0u64, head_bytes: 0u32), None),
+            0u64,
+        ),
+    ) {} else {
         return false
     }
     let at = host.mono_ns(clock)
-    result.unwrap(wire_call_ready(mut s, reg, mut work, WirePending(
-        stream: store.StreamId(t: 0u64, n: 1u64), p: 2u64, wire_slot: 0xffffffffu32,
-        deadline: 10u32, arg: list.new(), at: at)))
+    result
+        .unwrap(wire_call_ready(
+        mut s,
+        reg,
+        mut work,
+        WirePending(
+            stream: store.StreamId(t: 0u64, n: 1u64),
+            p: 2u64,
+            wire_slot: 0xffffffffu32,
+            deadline: 10u32,
+            arg: list.new(),
+            at: at,
+        ),
+    ))
     let refused = match transport_receive(mut s, mut work) {
-        Some(Batch(0u64, _, _, _, ds, _)) => list.len(ds) == 1u64 && match ds[0u64].outcome {
-            Refused(NoEntry) => true,
-            _ => false
-        },
+        Some(Batch(0u64, _, _, _, ds, _)) => list.len(ds) == 1u64
+            && match ds[0u64].outcome {
+                Refused(NoEntry) => true,
+                _ => false
+            },
         _ => false
     }
     let empty = match channel.try_receive(requests) {
@@ -322,22 +503,42 @@ pub fn law_hello_and_slots(tasks: Tasks, clock: Clock, random: Random) -> bool {
         _ => return false
     }
     let digest = store.request_digest(entry, old)
-    map.insert(mut s.calls.held, slot_key(named, 2u64), WireHeld(
-        stream: store.StreamId(t: 0u64, n: 1u64), p: 2u64, digest: digest, forwarded: true,
-        queued: 0u64, owed: list.new()))
-    let mismatched = wire_check_live(s,
-        single_call(store.StreamId(t: 0u64, n: 1u64), 2u64, 0u32, 10u32, take changed)) == Some(
-        1008u16)
-    let joined = wire_check_live(s,
-        single_call(store.StreamId(t: 0u64, n: 1u64), 2u64, 2u32, 20u32, take old)) == None
+    map.insert(
+        mut s.calls.held,
+        slot_key(named, 2u64),
+        WireHeld(
+            stream: store.StreamId(t: 0u64, n: 1u64),
+            p: 2u64,
+            digest: digest,
+            forwarded: true,
+            queued: 0u64,
+            owed: list.new(),
+        ),
+    )
+    let mismatched = wire_check_live(
+        s,
+        single_call(store.StreamId(t: 0u64, n: 1u64), 2u64, 0u32, 10u32, take changed),
+    )
+        == Some(1008u16)
+    let joined = wire_check_live(
+        s,
+        single_call(store.StreamId(t: 0u64, n: 1u64), 2u64, 2u32, 20u32, take old),
+    )
+        == None
     refused && empty && mismatched && joined
 }
 
 @test
-fn test_wire_admission(tasks: Tasks, clock: Clock, random: Random, trace_sink: Telemetry) -> Result[
-    (), ()] waits {
-    if law_join_cleanup() && law_unread_client(tasks, clock, random) && law_hello_and_slots(tasks,
-        clock, random) && law_full_head_waits(tasks, clock, random, trace_sink) {
+fn test_wire_admission(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
+    if law_join_cleanup()
+        && law_unread_client(tasks, clock, random)
+        && law_hello_and_slots(tasks, clock, random)
+        && law_full_head_waits(tasks, clock, random, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -349,21 +550,40 @@ pub fn law_join_cleanup() -> bool {
     let (pub_to, from): (PublisherPost, PublisherInbox) = publisher_channel(1u64, RowsOnly)
     result.unwrap(try_input(pub_to, Drained))
     let closed = latest.new(arc.new(LocalJoin))
-    let lease = result.unwrap(WireJoinLease(register: latest.handle(closed),
-        retired: arc.new(RetiredJoin), publisher: share_post(pub_to)))
+    let lease = result
+        .unwrap(WireJoinLease(
+        register: latest.handle(closed),
+        retired: arc.new(RetiredJoin),
+        publisher: share_post(pub_to),
+    ))
     let mut joined: List[Joiner] = list.new()
-    list.push(mut joined, Joiner(grants: None, who: 7u64,
-        slots: result.unwrap(reserve_publication_slots()), to: wire_port(take to), pending: None,
-        identity: None, fence: None, due: false, progressed: false, taken: Some(take closed),
-        handed: 0u64, http_credit: None, signals: join_signals(None, None, None)))
+    list.push(
+        mut joined,
+        Joiner(
+            grants: None,
+            who: 7u64,
+            slots: result.unwrap(reserve_publication_slots()),
+            to: wire_port(take to),
+            pending: None,
+            identity: None,
+            fence: None,
+            due: false,
+            progressed: false,
+            taken: Some(take closed),
+            handed: 0u64,
+            http_credit: None,
+            signals: join_signals(None, None, None),
+        ),
+    )
     let _ = take lease
     let mut subs = subscriptions()
     let mut waiting: List[Replies] = list.new()
     settle(mut subs, mut joined, mut waiting, list.new(), 0u64)
-    list.len(joined) == 0u64 && match channel.try_receive(plain_messages(from)) {
-        Ok(Command(Drained)) => true,
-        _ => false
-    }
+    list.len(joined) == 0u64
+        && match channel.try_receive(plain_messages(from)) {
+            Ok(Command(Drained)) => true,
+            _ => false
+        }
 }
 
 type W3cHandles: shareable + send {
@@ -377,8 +597,12 @@ fn w3c_put(mut tx: store.Tx, h: W3cHandles, author: Caller, take value: u32) -> 
     Ok(store.info(mut tx).id.version)
 }
 
-fn w3c_large(mut tx: store.Tx, h: W3cHandles, author: Caller, take count: u32) -> Result[Bytes,
-    u32] {
+fn w3c_large(
+    mut tx: store.Tx,
+    h: W3cHandles,
+    author: Caller,
+    take count: u32,
+) -> Result[Bytes, u32] {
     if let Error(_) = store.put(mut tx, h.data, 0u64, 99u32) {
         return Error(1u32)
     }
@@ -390,10 +614,14 @@ fn w3c_large(mut tx: store.Tx, h: W3cHandles, author: Caller, take count: u32) -
 
 fn w3c_registry() -> Registry[(), W3cHandles] {
     let mut r: Registry[(), W3cHandles] = registry()
-    result.unwrap(with_reply_max(mut r, 296u64, scoped fn(mut reg: Registry[(), W3cHandles]) ->
-        Result[(), RegisterError] {
-        transact_recovered(mut reg, code.describe(w3c_put), 65536u64, DEFAULT_STEPS)
-    }))
+    result
+        .unwrap(with_reply_max(
+        mut r,
+        296u64,
+        scoped fn(mut reg: Registry[(), W3cHandles]) -> Result[(), RegisterError] {
+            transact_recovered(mut reg, code.describe(w3c_put), 65536u64, DEFAULT_STEPS)
+        },
+    ))
     result.unwrap(transact_recovered(mut r, code.describe(w3c_large), 65536u64, DEFAULT_STEPS))
     result.unwrap(compute(mut r, code.describe(w3c_bytes), 65536u64, DEFAULT_STEPS))
     result.unwrap(retain_gone(mut r, w3c_retired()))
@@ -423,35 +651,73 @@ type W3cRig {
 // The schema is version 1. Dropping a stream reservation consumes no version (STORE-SPEC S7).
 // Each terminal put or conclude commits once. Duplicates, refusals and computes commit nothing.
 fn w3c_rig(tasks: Tasks, clock: Clock, random: Random, trace_sink: Telemetry) -> W3cRig waits {
-    w3c_rig_on(result.unwrap(store.memory(clock, random,
-        store.writer_opening(Memory, 1074790400u64, store.default_settings()))), tasks, clock,
-        random, trace_sink)
+    w3c_rig_on(
+        result
+            .unwrap(store.memory(
+            clock,
+            random,
+            store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+        )),
+        tasks,
+        clock,
+        random,
+        trace_sink,
+    )
 }
 
-fn w3c_rig_on(take backing: store.Db, tasks: Tasks, clock: Clock, random: Random,
-    trace_sink: Telemetry) -> W3cRig waits {
+fn w3c_rig_on(
+    take backing: store.Db,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    trace_sink: Telemetry,
+) -> W3cRig waits {
     let mut db = take backing
-    let data = result.unwrap(store.bind_declaration(mut db, Migrate, fn(mut d) -> Result[
-        store.Table[u64, u32], store.Error] {
-        let declared = store.declare_table(mut d, "data", std.codec.key_u64(), std.codec.of_u32())?
-        store.finish(mut d, take declared)
-    }))
+    let data = result
+        .unwrap(store.bind_declaration(
+        mut db,
+        Migrate,
+        fn(mut d) -> Result[store.Table[u64, u32], store.Error] {
+            let declared = store.declare_table(
+                mut d,
+                "data",
+                std.codec.key_u64(),
+                std.codec.of_u32(),
+            )?
+            store.finish(mut d, take declared)
+        },
+    ))
     w3c_rig_with_data(take db, take data, tasks, clock, random, trace_sink)
 }
 
-fn w3c_rig_with_data(take backing: store.Db, take data: store.Table[u64, u32], tasks: Tasks,
-    clock: Clock, random: Random, trace_sink: Telemetry) -> W3cRig waits {
+fn w3c_rig_with_data(
+    take backing: store.Db,
+    take data: store.Table[u64, u32],
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    trace_sink: Telemetry,
+) -> W3cRig waits {
     let mut db = take backing
     let caller = option.unwrap(anonymous_caller(random))
     let t = store.keyed_time(db)
     let stream = store.StreamKey(caller: clone(caller), id: store.StreamId(t: t, n: 77u64))
-    let _ = result.unwrap(
-        store.admit(mut db, stream, 0u64, store.request_digest(w3c_retired(), list.new())))
+    let _ = result
+        .unwrap(store.admit(mut db, stream, 0u64, store.request_digest(w3c_retired(), list.new())))
     let (to_head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(5u64)
     let (to_pub, releases): (PublisherPost, PublisherInbox) = publisher_channel(5u64, RowsOnly)
     let (to_owner, inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(5u64)
-    let service: Service[WireSession[()]] = wire_service_seed(random, no_wire(), to_head, clock,
-        tasks, wire_defaults(1048576u64, std.http_origin.native_origin()), string.new())
+    let service: Service[
+        WireSession[()],
+    ] = wire_service_seed(
+        random,
+        no_wire(),
+        to_head,
+        clock,
+        tasks,
+        wire_defaults(1048576u64, std.http_origin.native_origin()),
+        string.new(),
+    )
     let Service(context: take initial, ..) = take service
     let mut owner = take initial
     wire_law_open(mut owner, take caller)
@@ -460,22 +726,66 @@ fn w3c_rig_with_data(take backing: store.Db, take data: store.Table[u64, u32], t
     let large_codec: std.codec.Codec[Result[Bytes, u32]] = std.codec.of()
     let big_codec: std.codec.Codec[Bytes] = std.codec.of()
     let entries = w3c_registry()
-    wire_know(mut owner, entries, w3c_key(code.identity(code.describe(w3c_put)), std.codec.of_u32(),
-        put_codec, Some(Recovered)))
-    wire_know(mut owner, entries, w3c_key(code.identity(code.describe(w3c_large)),
-        std.codec.of_u32(), large_codec, Some(Recovered)))
-    wire_know(mut owner, entries,
-        w3c_key(code.identity(code.describe(w3c_bytes)), std.codec.of_u32(), big_codec, None))
+    wire_know(
+        mut owner,
+        entries,
+        w3c_key(
+            code.identity(code.describe(w3c_put)),
+            std.codec.of_u32(),
+            put_codec,
+            Some(Recovered),
+        ),
+    )
+    wire_know(
+        mut owner,
+        entries,
+        w3c_key(
+            code.identity(code.describe(w3c_large)),
+            std.codec.of_u32(),
+            large_codec,
+            Some(Recovered),
+        ),
+    )
+    wire_know(
+        mut owner,
+        entries,
+        w3c_key(code.identity(code.describe(w3c_bytes)), std.codec.of_u32(), big_codec, None),
+    )
     wire_know(mut owner, entries, w3c_retired())
-    let head = Head(publisher_funded: store.reader_pins_active(db), db: take db,
-        publish_images: true, anonymous: anonymous_streams(), r: take entries,
-        h: arc.new(W3cHandles(data: data)), out: take to_pub, busy: map.new(), waiting: list.new(),
-        group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64,
-        ports: head_ports(), cut: false, trigger_drive: None, parked: list.new(), recovery: None,
-        session: None, desk: no_desk(), upkeep: upkeep(operator.upkeep_defaults()),
-        tel: head_telemetry(trace_sink, random, 1000000))
-    W3cRig(head: take head, owner: take owner, work: wire_work(), requests: take requests,
-        releases: take releases, inbox: take inbox, t: t)
+    let head = Head(
+        publisher_funded: store.reader_pins_active(db),
+        db: take db,
+        publish_images: true,
+        anonymous: anonymous_streams(),
+        r: take entries,
+        h: arc.new(W3cHandles(data: data)),
+        out: take to_pub,
+        busy: map.new(),
+        waiting: list.new(),
+        group: list.new(),
+        last: None,
+        held: list.new(),
+        wakes: false,
+        minted: 0u64,
+        ports: head_ports(),
+        cut: false,
+        trigger_drive: None,
+        parked: list.new(),
+        recovery: None,
+        session: None,
+        desk: no_desk(),
+        upkeep: upkeep(operator.upkeep_defaults()),
+        tel: head_telemetry(trace_sink, random, 1000000),
+    )
+    W3cRig(
+        head: take head,
+        owner: take owner,
+        work: wire_work(),
+        requests: take requests,
+        releases: take releases,
+        inbox: take inbox,
+        t: t,
+    )
 }
 
 fn w3c_arg(n: u32) -> Bytes {
@@ -487,8 +797,20 @@ fn w3c_arg(n: u32) -> Bytes {
 fn w3c_send(mut rig: W3cRig, stream: u32, p: u64, wire_slot: u32, take arg: Bytes) -> Frame waits {
     let at = host.mono_ns(rig.owner.origin.clock)
     let named = w3c_stream(rig, stream)
-    result.unwrap(wire_call_ready(mut rig.owner, rig.head.r, mut rig.work, WirePending(
-        stream: named, p: p, wire_slot: wire_slot, deadline: 10000u32, arg: take arg, at: at)))
+    result
+        .unwrap(wire_call_ready(
+        mut rig.owner,
+        rig.head.r,
+        mut rig.work,
+        WirePending(
+            stream: named,
+            p: p,
+            wire_slot: wire_slot,
+            deadline: 10000u32,
+            arg: take arg,
+            at: at,
+        ),
+    ))
     if let Some(take out) = transport_receive(mut rig.owner, mut rig.work) {
         return take out
     }
@@ -499,8 +821,12 @@ fn w3c_send(mut rig: W3cRig, stream: u32, p: u64, wire_slot: u32, take arg: Byte
 }
 
 // A law hands the head one batch whole, in order.
-fn head_batch[G: send, H: shareable + inert + send](mut hd: Head[G, H], take batch: Requests,
-    closed: bool, hold: bool) -> Result[(), store.Error] waits {
+fn head_batch[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    take batch: Requests,
+    closed: bool,
+    hold: bool,
+) -> Result[(), store.Error] waits {
     let Requests(to: take to, items: take items) = take batch
     for take item in items {
         head_arrival(mut hd, take item, to, closed, hold)?
@@ -522,8 +848,11 @@ fn only_request(take batch: Requests) -> Request {
 
 // A law names its session's port to the head as the session's first batch would.
 fn law_port[G: send, H: shareable + inert + send](mut hd: Head[G, H], owner: u64, to: WirePort) {
-    map.insert(mut hd.ports.known, owner,
-        Port(to: copy_port(to), live: latest.new(arc.new(HeadLife(active: true)))))
+    map.insert(
+        mut hd.ports.known,
+        owner,
+        Port(to: copy_port(to), live: latest.new(arc.new(HeadLife(active: true)))),
+    )
 }
 
 fn keep_row(mut waiting: List[Replies], owner: u64, to: WirePort, take row: DeliveryRow) {
@@ -562,8 +891,13 @@ fn w3c_stream(rig: W3cRig, n: u32) -> store.StreamId {
     store.StreamId(t: rig.t, n: int.widen(n))
 }
 
-fn w3c_answer(frame: Frame, version: u64, stream: store.StreamId, p: u64, expected: Outcome) ->
-    bool {
+fn w3c_answer(
+    frame: Frame,
+    version: u64,
+    stream: store.StreamId,
+    p: u64,
+    expected: Outcome,
+) -> bool {
     match frame {
         Batch(v, _, _, rows, done, _) => {
             if v != version || list.len(rows) != 0u64 || list.len(done) != 1u64 {
@@ -589,8 +923,15 @@ fn w3c_ok(version: u64) -> Outcome {
 }
 
 fn w3c_close(take rig: W3cRig) -> () waits {
-    let W3cRig(head: take hd, owner: _, work: _, requests: _, releases: _, inbox: _, t: _) =
-        take rig
+    let W3cRig(
+        head: take hd,
+        owner: _,
+        work: _,
+        requests: _,
+        releases: _,
+        inbox: _,
+        t: _,
+    ) = take rig
     let Head(db: take db, ..) = take hd
     result.unwrap(store.close(take db))
 }
@@ -598,8 +939,12 @@ fn w3c_close(take rig: W3cRig) -> () waits {
 // RUNNER-SPEC v2.23 (§3 queue table): a full head inbox does not refuse. Other sessions fill
 // the shared head; this owner's sends are still admitted, each keeping its deadline task, and
 // reach the head in send order once it has room.
-pub fn law_full_head_waits(tasks: Tasks, clock: Clock, random: Random, trace_sink: Telemetry) ->
-    bool waits {
+pub fn law_full_head_waits(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    trace_sink: Telemetry,
+) -> bool waits {
     let mut rig = w3c_rig(tasks, clock, random, trace_sink)
     let filling = result.unwrap(head_lease(copy_wire_head(rig.owner.head)))
     let deadline = int.saturating_add(host.mono_ns(clock), 10000000000u64)
@@ -607,23 +952,41 @@ pub fn law_full_head_waits(tasks: Tasks, clock: Clock, random: Random, trace_sin
         let key = w3c_retired()
         let arg: Bytes = list.new()
         let digest = store.request_digest(key, arg)
-        let request = Request(flight: flight_dispatched(None),
-            caller: store.Caller(issuer: 1, subject: list.new()), stream: list.new(),
-            stream_id: store.StreamId(t: 0u64, n: 0u64), p: p, key: take key, arg: take arg,
-            digest: digest, deadline: deadline, claim: None, origin: Wire(None),
-            live: latest.handle(filling.live), identity: latest.handle(filling.identity),
-            seed: result.unwrap(owner_seed(filling)))
+        let request = Request(
+            flight: flight_dispatched(None),
+            caller: store.Caller(issuer: 1, subject: list.new()),
+            stream: list.new(),
+            stream_id: store.StreamId(t: 0u64, n: 0u64),
+            p: p,
+            key: take key,
+            arg: take arg,
+            digest: digest,
+            deadline: deadline,
+            claim: None,
+            origin: Wire(None),
+            live: latest.handle(filling.live),
+            identity: latest.handle(filling.identity),
+            seed: result.unwrap(owner_seed(filling)),
+        )
         let mut items: List[HeadIn] = list.new()
         list.push(mut items, Requested(take request))
-        if let Posted = try_head(rig.owner.head,
-            Requests(to: Some(wire_me(rig.owner)), items: take items)) {} else {
+        if let Posted = try_head(
+            rig.owner.head,
+            Requests(to: Some(wire_me(rig.owner)), items: take items),
+        ) {} else {
             return false
         }
     }
     for stream in 0u32 .. 5u32 {
         let at = host.mono_ns(clock)
-        let pending = WirePending(stream: store.StreamId(t: 0u64, n: int.widen(stream)), p: 0u64,
-            wire_slot: 0u32, deadline: 10000u32, arg: w3c_arg(7u32), at: at)
+        let pending = WirePending(
+            stream: store.StreamId(t: 0u64, n: int.widen(stream)),
+            p: 0u64,
+            wire_slot: 0u32,
+            deadline: 10000u32,
+            arg: w3c_arg(7u32),
+            at: at,
+        )
         result.unwrap(wire_call_ready(mut rig.owner, rig.head.r, mut rig.work, take pending))
         if let Some(_) = transport_receive(mut rig.owner, mut rig.work) {
             return false
@@ -663,8 +1026,12 @@ pub fn law_full_head_waits(tasks: Tasks, clock: Clock, random: Random, trace_sin
     true
 }
 
-pub fn law_gone_slot_v5(tasks: Tasks, clock: Clock, random: Random, trace_sink: Telemetry) ->
-    bool waits {
+pub fn law_gone_slot_v5(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    trace_sink: Telemetry,
+) -> bool waits {
     let mut rig = w3c_rig(tasks, clock, random, trace_sink)
     let mut ok = true
     for (p, v) in [(0u64, 2u64), (0u64, 2u64), (1u64, 3u64), (1u64, 3u64)] {
@@ -676,22 +1043,37 @@ pub fn law_gone_slot_v5(tasks: Tasks, clock: Clock, random: Random, trace_sink: 
     ok
 }
 
-pub fn law_request_mismatch_wire(tasks: Tasks, clock: Clock, random: Random,
-    trace_sink: Telemetry) -> bool waits {
+pub fn law_request_mismatch_wire(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    trace_sink: Telemetry,
+) -> bool waits {
     let mut rig = w3c_rig(tasks, clock, random, trace_sink)
     let first = w3c_send(mut rig, 0u32, 0u64, 0u32, w3c_arg(7u32))
     let mut ok = w3c_answer(first, 2u64, w3c_stream(rig, 0u32), 0u64, w3c_ok(2u64))
     let changed = w3c_send(mut rig, 0u32, 0u64, 0u32, w3c_arg(8u32))
     ok = w3c_answer(changed, 2u64, w3c_stream(rig, 0u32), 0u64, Refused(RequestMismatch)) && ok
-    ok = store.version(store.snapshot(rig.head.db)) == 2u64 && result.unwrap(store.get(
-        result.unwrap(store.reader(rig.head.db, 0u64)), store.snapshot(rig.head.db),
-        rig.head.h.data, 0u64)) == Some(7u32) && ok
+    ok = store.version(store.snapshot(rig.head.db)) == 2u64
+        && result
+            .unwrap(store.get(
+            result.unwrap(store.reader(rig.head.db, 0u64)),
+            store.snapshot(rig.head.db),
+            rig.head.h.data,
+            0u64,
+        ))
+            == Some(7u32)
+        && ok
     w3c_close(take rig)
     ok
 }
 
-pub fn law_history_below_latest(tasks: Tasks, clock: Clock, random: Random,
-    trace_sink: Telemetry) -> bool waits {
+pub fn law_history_below_latest(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    trace_sink: Telemetry,
+) -> bool waits {
     let mut rig = w3c_rig(tasks, clock, random, trace_sink)
     let mut ok = true
     for (p, v) in [(0u64, 2u64), (1u64, 3u64)] {
@@ -700,15 +1082,26 @@ pub fn law_history_below_latest(tasks: Tasks, clock: Clock, random: Random,
     }
     let old = w3c_send(mut rig, 0u32, 0u64, 0u32, w3c_arg(9u32))
     ok = w3c_answer(old, 3u64, w3c_stream(rig, 0u32), 0u64, Refused(HistoryUnavailable)) && ok
-    ok = store.version(store.snapshot(rig.head.db)) == 3u64 && result.unwrap(store.get(
-        result.unwrap(store.reader(rig.head.db, 0u64)), store.snapshot(rig.head.db),
-        rig.head.h.data, 0u64)) == Some(7u32) && ok
+    ok = store.version(store.snapshot(rig.head.db)) == 3u64
+        && result
+            .unwrap(store.get(
+            result.unwrap(store.reader(rig.head.db, 0u64)),
+            store.snapshot(rig.head.db),
+            rig.head.h.data,
+            0u64,
+        ))
+            == Some(7u32)
+        && ok
     w3c_close(take rig)
     ok
 }
 
-pub fn law_reply_over_done_max(tasks: Tasks, clock: Clock, random: Random, trace_sink: Telemetry) ->
-    bool waits {
+pub fn law_reply_over_done_max(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    trace_sink: Telemetry,
+) -> bool waits {
     let mut rig = w3c_rig(tasks, clock, random, trace_sink)
     // The default reply_max 8,192 leaves 8,160 result bytes; 8,161 need 8,193.
     let over = Failed(ReplyMax(ReplyOver(reply_max: 8192u64, size: 8193u64)))
@@ -716,16 +1109,28 @@ pub fn law_reply_over_done_max(tasks: Tasks, clock: Clock, random: Random, trace
     let mut ok = w3c_answer(large, 2u64, w3c_stream(rig, 1u32), 0u64, over)
     let big = w3c_send(mut rig, 2u32, 0u64, 2u32, w3c_arg(8157u32))
     ok = w3c_answer(big, 2u64, w3c_stream(rig, 2u32), 0u64, over) && ok
-    ok = store.version(store.snapshot(rig.head.db)) == 2u64 && result.unwrap(store.get(
-        result.unwrap(store.reader(rig.head.db, 0u64)), store.snapshot(rig.head.db),
-        rig.head.h.data, 0u64)) == None && ok
+    ok = store.version(store.snapshot(rig.head.db)) == 2u64
+        && result
+            .unwrap(store.get(
+            result.unwrap(store.reader(rig.head.db, 0u64)),
+            store.snapshot(rig.head.db),
+            rig.head.h.data,
+            0u64,
+        ))
+            == None
+        && ok
     w3c_close(take rig)
     ok
 }
 
 @test
-fn reply_at_done_max_survives_claim_reopen(d: Dir, tasks: Tasks, clock: Clock, random: Random,
-    trace_sink: Telemetry) -> Result[(), u64] waits {
+fn reply_at_done_max_survives_claim_reopen(
+    d: Dir,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    trace_sink: Telemetry,
+) -> Result[(), u64] waits {
     let mut label = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut label))
     let mut sizes = store.default_settings()
@@ -756,19 +1161,25 @@ fn reply_at_done_max_survives_claim_reopen(d: Dir, tasks: Tasks, clock: Clock, r
     std.codec.encode(outcomes, mut reply, done[0u64].outcome) ?=> |_| 3u64
     w3c_close(take rig)
     let mut db = store.open(tasks, dir, clock, random, options) ?=> |_| 1u64
-    let claim = store.ClaimKey(op: b"pay", caller: store.Caller(issuer: 2u8, subject: b"alice"),
-        key: b"max-reply")
+    let claim = store.ClaimKey(
+        op: b"pay",
+        caller: store.Caller(issuer: 2u8, subject: b"alice"),
+        key: b"max-reply",
+    )
     let digest = store.request_digest(b"charge", args)
-    let Accepted(take completion) = store.admit_claim(mut db, claim, digest, args,
-        Some(recovery_law_policy())) ?=> |_| 4u64 else {
+    let Accepted(
+        take completion,
+    ) = store.admit_claim(mut db, claim, digest, args, Some(recovery_law_policy()))
+        ?=> |_| 4u64 else {
         return Error(4u64)
     }
     let _ = store.conclude_claim(mut db, take completion, reply) ?=> |_| 5u64
     store.close(take db) ?=> |_| 8u64
     options.settings.create = Some(false)
     let mut reopened = store.open(tasks, dir, clock, random, options) ?=> |_| 6u64
-    let Duplicate(saved) = store.admit_claim(mut reopened, claim, digest, args,
-        None) ?=> |_| 7u64 else {
+    let Duplicate(
+        saved,
+    ) = store.admit_claim(mut reopened, claim, digest, args, None) ?=> |_| 7u64 else {
         return Error(7u64)
     }
     store.close(take reopened) ?=> |_| 8u64
@@ -777,8 +1188,11 @@ fn reply_at_done_max_survives_claim_reopen(d: Dir, tasks: Tasks, clock: Clock, r
     list.push(mut rows, Done(stream, p: 0u64, outcome: take outcome))
     let socket = std.wsock.defaults(std.http_origin.native_origin())
     let outbound = std.wsock.outbound(Server, socket, None) ?=> |_| 10u64
-    let encoded_frame = wire_encode(outbound,
-        Batch(version, Holder, 0u64, list.new(), take rows, list.new())) ?=> |_| 11u64
+    let encoded_frame = wire_encode(
+        outbound,
+        Batch(version, Holder, 0u64, list.new(), take rows, list.new()),
+    )
+        ?=> |_| 11u64
     let mut decoder = std.websocket.decoder(Client, socket.max_frame)
     let mut cursor = 0u64
     let Message(payload) = std.websocket.next(mut decoder, encoded_frame, mut cursor) else {
@@ -793,19 +1207,27 @@ fn reply_at_done_max_survives_claim_reopen(d: Dir, tasks: Tasks, clock: Clock, r
 }
 
 @test
-fn test_durable_wire_admission(tasks: Tasks, clock: Clock, random: Random, trace_sink: Telemetry) ->
-    Result[(), ()] waits {
-    if law_gone_slot_v5(tasks, clock, random, trace_sink) && law_request_mismatch_wire(tasks, clock,
-        random, trace_sink) && law_history_below_latest(tasks, clock, random, trace_sink) &&
-        law_reply_over_done_max(tasks, clock, random, trace_sink) {
+fn test_durable_wire_admission(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
+    if law_gone_slot_v5(tasks, clock, random, trace_sink)
+        && law_request_mismatch_wire(tasks, clock, random, trace_sink)
+        && law_history_below_latest(tasks, clock, random, trace_sink)
+        && law_reply_over_done_max(tasks, clock, random, trace_sink) {
         Ok(())
     } else {
         Error(())
     }
 }
 
-fn wire_deliver_content(mut owner: WireSession[()], mut work: WireWork, inbox: Receiver[
-    WireEvent]) -> () waits {
+fn wire_deliver_content(
+    mut owner: WireSession[()],
+    mut work: WireWork,
+    inbox: Receiver[WireEvent],
+) -> () waits {
     let WireEvent(e: take received_event) = result.unwrap(channel.receive(inbox))
     match take received_event {
         FromRunner(take incoming) => {
@@ -817,9 +1239,13 @@ fn wire_deliver_content(mut owner: WireSession[()], mut work: WireWork, inbox: R
 
 fn wire_initial_count(frame: Option[Frame], sub: u32, count: u64) -> bool {
     match frame {
-        Some(Batch(_, _, _, groups, done, _)) => list.len(groups) == 1u64 && list.len(
-            complete_subs(groups)) == 1u64 && group_sub(groups[0u64]) == sub && list.len(
-            law_group_rows(groups[0u64])) == count && list.len(done) == 0u64,
+        Some(
+            Batch(_, _, _, groups, done, _),
+        ) => list.len(groups) == 1u64
+            && list.len(complete_subs(groups)) == 1u64
+            && group_sub(groups[0u64]) == sub
+            && list.len(law_group_rows(groups[0u64])) == count
+            && list.len(done) == 0u64,
         _ => false,
     }
 }
@@ -827,22 +1253,39 @@ fn wire_initial_count(frame: Option[Frame], sub: u32, count: u64) -> bool {
 // G3 permits replacing a live id. Both the publisher's deliveries and the
 // frames waiting for the writer can outlive the query that produced them.
 pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> bool waits {
-    let mut db = result.unwrap(
-        store.memory(c, r, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
+    let mut db = result
+        .unwrap(store.memory(
+        c,
+        r,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+    ))
     let h = result.unwrap(install_subs_data(mut db))
     let t: store.Table[u64, u64] = clone(h.t)
     set(mut db, t, 0u64, 1u64)
     set(mut db, t, 1u64, 0u64)
     set(mut db, t, 2u64, 0u64)
     let base = store.snapshot(db)
-    let Mailbox(to: take to, from: take from, rounds: take rounds) = result.unwrap(
-        mailbox(8u64, RowsOnly))
-    let (ready_to, ready_from): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
-        channel.new(1u64)
-    let pub_job = Publish(registration: result.unwrap(placed(code.describe(subs_place),
-        1048576u64)), staging: 1048576u64, h: arc.new(take h),
-        read_handle: result.unwrap(store.reader(db, 0u64)), base: RowsAt(take base),
-        from: take from, rounds: take rounds, ready: take ready_to, generations: None, waker: None)
+    let Mailbox(
+        to: take to,
+        from: take from,
+        rounds: take rounds,
+    ) = result.unwrap(mailbox(8u64, RowsOnly))
+    let (
+        ready_to,
+        ready_from,
+    ): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) = channel.new(1u64)
+    let pub_job = Publish(
+        registration: result.unwrap(placed(code.describe(subs_place), 1048576u64)),
+        staging: 1048576u64,
+        h: arc.new(take h),
+        read_handle: result.unwrap(store.reader(db, 0u64)),
+        base: RowsAt(take base),
+        from: take from,
+        rounds: take rounds,
+        ready: take ready_to,
+        generations: None,
+        waker: None,
+    )
     let publishing = task.spawn(tasks, bytes 8388608u64, take pub_job, publish)
     if let Ok(None) = channel.receive(ready_from) {} else {
         return false
@@ -850,8 +1293,9 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     let reg = result.unwrap(placed(code.describe(subs_place), 1048576u64))
     let config = wire_defaults(1048576u64, std.http_origin.native_origin())
-    let service: Service[WireSession[()]] = wire_service_seed(r, no_wire(), head, c, tasks, config,
-        string.new())
+    let service: Service[
+        WireSession[()],
+    ] = wire_service_seed(r, no_wire(), head, c, tasks, config, string.new())
     let Service(context: take initial, ..) = take service
     let mut owner = take initial
     wire_law_open(mut owner, law_caller(1u64))
@@ -859,31 +1303,74 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
     let (events, inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(5u64)
     let (told, who): (Sender[Admit], Receiver[Admit]) = channel.new(1u64)
     let (closing, closed): (Sender[()], Receiver[()]) = channel.new(1u64)
-    result.unwrap(send_input(to, Joined(Join(to: wire_port(take events), told: take told,
-        mark: None, closed: Some(take closed), identity: None, fence: None, progress: None,
-        taken: None, first: None, http_credit: None))))
+    result
+        .unwrap(send_input(
+        to,
+        Joined(Join(
+            to: wire_port(take events),
+            told: take told,
+            mark: None,
+            closed: Some(take closed),
+            identity: None,
+            fence: None,
+            progress: None,
+            taken: None,
+            first: None,
+            http_credit: None,
+        )),
+    ))
     owner.seat.joined = Some(result.unwrap(channel.receive(who)).who)
     owner.publisher = Some(share_post(to))
     if let Ok(WireEvent(e: JoinReady)) = channel.receive(inbox) {} else {
         return false
     }
-    wire_subscribed(mut owner, mut work, 10u32, SubscriptionInput(required: None, grants: None,
-        room: None, key: arc.new(query_key(code.describe(q1))), arg: no_arg(),
-        caller: arc.new(law_caller(1u64))))
+    wire_subscribed(
+        mut owner,
+        mut work,
+        10u32,
+        SubscriptionInput(
+            required: None,
+            grants: None,
+            room: None,
+            key: arc.new(query_key(code.describe(q1))),
+            arg: no_arg(),
+            caller: arc.new(law_caller(1u64)),
+        ),
+    )
     wire_deliver_content(mut owner, mut work, inbox)
     let _ = transport_receive(mut owner, mut work)
     let sub = 8u32
-    wire_subscribed(mut owner, mut work, sub, SubscriptionInput(required: None, grants: None,
-        room: None, key: arc.new(query_key(code.describe(q1))), arg: no_arg(),
-        caller: arc.new(law_caller(1u64))))
+    wire_subscribed(
+        mut owner,
+        mut work,
+        sub,
+        SubscriptionInput(
+            required: None,
+            grants: None,
+            room: None,
+            key: arc.new(query_key(code.describe(q1))),
+            arg: no_arg(),
+            caller: arc.new(law_caller(1u64)),
+        ),
+    )
     wire_deliver_content(mut owner, mut work, inbox)
     // RUNNER-SPEC §3 "Subscription instances" requires strictly increasing
     // hirsel.11 sub ids: the replacement removes the old id and uses a fresh one.
     let _ = wire_step(mut owner, mut work, WClient(Unsubscribe(sub), 0u64))
     wire_flush_send(mut owner, mut work)
-    wire_subscribed(mut owner, mut work, 9u32, SubscriptionInput(required: None, grants: None,
-        room: None, key: arc.new(query_key(code.describe(qf))), arg: no_arg(),
-        caller: arc.new(law_caller(1u64))))
+    wire_subscribed(
+        mut owner,
+        mut work,
+        9u32,
+        SubscriptionInput(
+            required: None,
+            grants: None,
+            room: None,
+            key: arc.new(query_key(code.describe(qf))),
+            arg: no_arg(),
+            caller: arc.new(law_caller(1u64)),
+        ),
+    )
     let old_initial_discarded = match transport_receive(mut owner, mut work) {
         None => true,
         _ => false
@@ -894,14 +1381,27 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
     set(mut db, t, 2u64, 2u64)
     let snapshot = store.snapshot(db)
     let version = store.version(snapshot)
-    result.unwrap(send_input(to,
-        Released(Release(version: Some(version), snapshot: Some(take snapshot), owed: no_owed()))))
+    result
+        .unwrap(send_input(
+        to,
+        Released(Release(version: Some(version), snapshot: Some(take snapshot), owed: no_owed())),
+    ))
     let stale = result.unwrap(channel.receive(inbox))
     let _ = wire_step(mut owner, mut work, WClient(Unsubscribe(9u32), 0u64))
     wire_flush_send(mut owner, mut work)
-    wire_subscribed(mut owner, mut work, 11u32, SubscriptionInput(required: None, grants: None,
-        room: None, key: arc.new(query_key(code.describe(q1))), arg: no_arg(),
-        caller: arc.new(law_caller(1u64))))
+    wire_subscribed(
+        mut owner,
+        mut work,
+        11u32,
+        SubscriptionInput(
+            required: None,
+            grants: None,
+            room: None,
+            key: arc.new(query_key(code.describe(q1))),
+            arg: no_arg(),
+            caller: arc.new(law_caller(1u64)),
+        ),
+    )
     if let WireEvent(e: FromRunner(take old_end)) = take stale {
         result.unwrap(wire_step(mut owner, mut work, WRunner(take old_end)))
     } else {
@@ -910,21 +1410,45 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
     wire_deliver_content(mut owner, mut work, inbox)
     let after_end = transport_receive(mut owner, mut work)
     let other_sub_kept = match take after_end {
-        Some(Batch(_, _, _, groups, _, _)) => list.len(groups) == 1u64 && list.len(
-            complete_subs(groups)) == 0u64 && group_sub(groups[0u64]) == 10u32 && list.len(
-            law_group_rows(groups[0u64])) == 1u64,
+        Some(
+            Batch(_, _, _, groups, _, _),
+        ) => list.len(groups) == 1u64
+            && list.len(complete_subs(groups)) == 0u64
+            && group_sub(groups[0u64]) == 10u32
+            && list.len(law_group_rows(groups[0u64])) == 1u64,
         _ => false,
     }
     let renewed = transport_receive(mut owner, mut work)
     let stale_end_discarded = other_sub_kept && wire_initial_count(renewed, 11u32, 2u64)
     // The old complete can still be in the owner inbox when a replacement arrives.
-    wire_subscribed(mut owner, mut work, 12u32, SubscriptionInput(required: None, grants: None,
-        room: None, key: arc.new(query_key(code.describe(q1))), arg: no_arg(),
-        caller: arc.new(law_caller(1u64))))
+    wire_subscribed(
+        mut owner,
+        mut work,
+        12u32,
+        SubscriptionInput(
+            required: None,
+            grants: None,
+            room: None,
+            key: arc.new(query_key(code.describe(q1))),
+            arg: no_arg(),
+            caller: arc.new(law_caller(1u64)),
+        ),
+    )
     let _ = wire_step(mut owner, mut work, WClient(Unsubscribe(12u32), 0u64))
     wire_flush_send(mut owner, mut work)
-    wire_subscribed(mut owner, mut work, 13u32, SubscriptionInput(required: None, grants: None,
-        room: None, key: arc.new(list.new()), arg: no_arg(), caller: arc.new(law_caller(1u64))))
+    wire_subscribed(
+        mut owner,
+        mut work,
+        13u32,
+        SubscriptionInput(
+            required: None,
+            grants: None,
+            room: None,
+            key: arc.new(list.new()),
+            arg: no_arg(),
+            caller: arc.new(law_caller(1u64)),
+        ),
+    )
     wire_deliver_content(mut owner, mut work, inbox)
     wire_deliver_content(mut owner, mut work, inbox)
     let stale_complete_discarded = match transport_receive(mut owner, mut work) {
@@ -936,13 +1460,18 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
     let _ = take closing
     let _ = take requests
     result.unwrap(store.close(take db))
-    old_initial_discarded && replacement_published && stale_end_discarded &&
-        stale_complete_discarded
+    old_initial_discarded
+        && replacement_published
+        && stale_end_discarded
+        && stale_complete_discarded
 }
 
 @test
-fn test_wire_replacement_generation(tasks: Tasks, clock: Clock, random: Random) -> Result[(),
-    ()] waits {
+fn test_wire_replacement_generation(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+) -> Result[(), ()] waits {
     if law_wire_replacement_generation(tasks, clock, random) {
         Ok(())
     } else {
@@ -952,21 +1481,42 @@ fn test_wire_replacement_generation(tasks: Tasks, clock: Clock, random: Random) 
 
 // L33. The store has published new roots, then the frame handoff fails.
 // The head leaves without any Release for the outstanding caller.
-pub fn law_after_publication(d: Dir, tasks: Tasks, clock: Clock, random: Random,
-    trace_sink: Telemetry) -> bool waits {
+pub fn law_after_publication(
+    d: Dir,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    trace_sink: Telemetry,
+) -> bool waits {
     let mut label = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut label))
-    let disk = result.unwrap(store.open(tasks, dir, clock, random,
-        store.writer_opening(Directory, 2147483648u64, store.default_settings())))
+    let disk = result
+        .unwrap(store.open(
+        tasks,
+        dir,
+        clock,
+        random,
+        store.writer_opening(Directory, 2147483648u64, store.default_settings()),
+    ))
     let mut rig = w3c_rig_on(take disk, tasks, clock, random, trace_sink)
     let caller = store.Caller(issuer: 1u8, subject: list.new())
     let stream = store.StreamId(t: host.wall_ms(clock), n: 51u64)
     let codec: std.codec.Codec[Result[u64, u32]] = std.codec.of()
-    let chosen = w3c_key(code.identity(code.describe(w3c_put)), std.codec.of_u32(), codec,
-        Some(Recovered))
+    let chosen = w3c_key(
+        code.identity(code.describe(w3c_put)),
+        std.codec.of_u32(),
+        codec,
+        Some(Recovered),
+    )
     let (to, from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1)
-    let req = head_request(take caller, stream, 0u64, take chosen, w3c_arg(7u32),
-        wire_port(take to))
+    let req = head_request(
+        take caller,
+        stream,
+        0u64,
+        take chosen,
+        w3c_arg(7u32),
+        wire_port(take to),
+    )
     let request = only_request(take req)
     let saved = store.StreamKey(caller: clone(request.caller), id: request.stream_id)
     let admission = result.unwrap(store.admit(mut rig.head.db, saved, request.p, request.digest))
@@ -989,9 +1539,15 @@ pub fn law_after_publication(d: Dir, tasks: Tasks, clock: Clock, random: Random,
         _ => false
     }
     let after = store.snapshot(rig.head.db)
-    let published = store.version(after) == before + 1u64 && result.unwrap(
-        store.get(result.unwrap(store.reader(rig.head.db, 0u64)), after, rig.head.h.data, 0u64)) ==
-        Some(7u32)
+    let published = store.version(after) == before + 1u64
+        && result
+            .unwrap(store.get(
+            result.unwrap(store.reader(rig.head.db, 0u64)),
+            after,
+            rig.head.h.data,
+            0u64,
+        ))
+            == Some(7u32)
     if poisoned {
         store.allow_unverified_teardown(mut rig.head.db)
     }
@@ -1002,8 +1558,13 @@ pub fn law_after_publication(d: Dir, tasks: Tasks, clock: Clock, random: Random,
 }
 
 @test
-fn test_after_publication(d: Dir, tasks: Tasks, clock: Clock, random: Random,
-    trace_sink: Telemetry) -> Result[(), ()] waits {
+fn test_after_publication(
+    d: Dir,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     if law_after_publication(d, tasks, clock, random, trace_sink) {
         Ok(())
     } else {
@@ -1017,8 +1578,17 @@ fn test_after_publication(d: Dir, tasks: Tasks, clock: Clock, random: Random,
 pub fn law_dropped_keeps_outcomes(tasks: Tasks, c: Clock, r: Random) -> bool {
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     let reg = result.unwrap(placed(code.describe(subs_place), 1048576u64))
-    let service: Service[WireSession[()]] = wire_service_seed(r, no_wire(), head, c, tasks,
-        wire_defaults(1048576u64, std.http_origin.native_origin()), string.new())
+    let service: Service[
+        WireSession[()],
+    ] = wire_service_seed(
+        r,
+        no_wire(),
+        head,
+        c,
+        tasks,
+        wire_defaults(1048576u64, std.http_origin.native_origin()),
+        string.new(),
+    )
     let Service(context: take initial, ..) = take service
     let mut owner = take initial
     let mut work = wire_work()
@@ -1027,11 +1597,17 @@ pub fn law_dropped_keeps_outcomes(tasks: Tasks, c: Clock, r: Random) -> bool {
         let mut whole: List[Group] = list.new()
         list.push(mut whole, Complete(1u32, list.new(), list.new()))
         let mut done: List[Done] = list.new()
-        list.push(mut done,
-            Done(stream: store.StreamId(t: 0u64, n: 3u64), p: p, outcome: Refused(NoEntry)))
-        wire_queue_checked(mut work.state.writes.output,
-            Batch(4u64, Holder, 0u64, take whole, take done, list.new()), list.new(), list.new(),
-            Some(4u64))
+        list.push(
+            mut done,
+            Done(stream: store.StreamId(t: 0u64, n: 3u64), p: p, outcome: Refused(NoEntry)),
+        )
+        wire_queue_checked(
+            mut work.state.writes.output,
+            Batch(4u64, Holder, 0u64, take whole, take done, list.new()),
+            list.new(),
+            list.new(),
+            Some(4u64),
+        )
         let taken = match result.unwrap(wire_take_output(owner, mut work)) {
             Some(Batch(_, _, _, _, _, _)) => true,
             _ => false,
@@ -1041,13 +1617,20 @@ pub fn law_dropped_keeps_outcomes(tasks: Tasks, c: Clock, r: Random) -> bool {
             Error(_) => false,
         }
         let reset = match result.unwrap(wire_take_output(owner, mut work)) {
-            Some(Reset(_, _, _, ds, _)) => list.len(ds) == 1u64 && ds[0].stream == store.StreamId(
-                t: 0u64, n: 3u64) && ds[0].p == p,
+            Some(
+                Reset(_, _, _, ds, _),
+            ) => list.len(ds) == 1u64
+                && ds[0].stream == store.StreamId(t: 0u64, n: 3u64)
+                && ds[0].p == p,
             _ => false,
         }
         wire_sent(mut owner, mut work)
-        ok = ok && taken && dropped && reset && !owner.seat.reset_seen && list.len(
-            work.state.writes.output) == 0u64
+        ok = ok
+            && taken
+            && dropped
+            && reset
+            && !owner.seat.reset_seen
+            && list.len(work.state.writes.output) == 0u64
     }
     let _ = take requests
     ok
@@ -1069,8 +1652,9 @@ fn keep_answers(mut waiting: List[Replies], take answers: Owed) {
 
 // Forward the first call to the real head and withhold its publisher reply so the
 // session still owes an outcome when the fixture sends the conflicting call.
-pub fn hold_session_mismatch_reply(take seed: (Sender[HeadInput], Receiver[HeadInput], Sender[
-    ()])) waits {
+pub fn hold_session_mismatch_reply(
+    take seed: (Sender[HeadInput], Receiver[HeadInput], Sender[()]),
+) waits {
     let (take head, take from, take ready) = take seed
     let mut batch = loop {
         match result.unwrap(channel.receive(from)) {
@@ -1090,8 +1674,9 @@ pub fn hold_session_mismatch_reply(take seed: (Sender[HeadInput], Receiver[HeadI
     }
     batch.to = Some(wire_port(take answer))
     result.unwrap(channel.send(head, RunRequests(take batch)))
-    let WireEvent(e: FromRunner(Notice(e: Updated(reply)))) = result.unwrap(
-        channel.receive(received)) else {
+    let WireEvent(
+        e: FromRunner(Notice(e: Updated(reply))),
+    ) = result.unwrap(channel.receive(received)) else {
         fail("session_mismatch: the publisher did not answer the first call")
     }
     if reply.version != 2u64 || list.len(reply.outcomes) != 1u64 {
@@ -1104,8 +1689,12 @@ pub fn hold_session_mismatch_reply(take seed: (Sender[HeadInput], Receiver[HeadI
     }
 }
 
-fn storm_connect(mut tx: store.Tx, h: HttpLawHandles, who: Caller, id: SessionId) -> Result[(),
-    ConnectRefusal] {
+fn storm_connect(
+    mut tx: store.Tx,
+    h: HttpLawHandles,
+    who: Caller,
+    id: SessionId,
+) -> Result[(), ConnectRefusal] {
     let valid = result.unwrap(ingress_fixture.named_caller(http_law_credential()))
     if who != valid.caller {
         return Error(Denied)
@@ -1114,8 +1703,13 @@ fn storm_connect(mut tx: store.Tx, h: HttpLawHandles, who: Caller, id: SessionId
     Ok(())
 }
 
-fn storm_disconnect(mut tx: store.Tx, h: HttpLawHandles, _who: Caller, id: SessionId,
-    _why: CloseCause) -> Result[(), store.Error] {
+fn storm_disconnect(
+    mut tx: store.Tx,
+    h: HttpLawHandles,
+    _who: Caller,
+    id: SessionId,
+    _why: CloseCause,
+) -> Result[(), store.Error] {
     if store.fetch(tx, h.counter, id.version + 100u64)? != Some(1u64) {
         return Error(Changed("duplicate or unadmitted cleanup"))
     }
@@ -1142,20 +1736,48 @@ fn storm_wire(take job: (StormFront, FrontSource, Sender[ServeInput], Receiver[S
     let reg = result.unwrap(placed(code.describe(storm_place), HTTP_LAW_PLACE_BYTES))
     let binds = ingress_fixture.bind_task(front.tasks)
     let config = storm_wire_config()
-    let (take place, take _front_owner) = result.unwrap(
-        start_wire_front(take intake, 3u64, config, front.tasks, front.clock))
-    let make: scoped[view] fn(bool) -> Service[WireSession[()]] = fn(_ingress: bool) -> Service[
-        WireSession[()]] {
-        wire_service_seed(front.random, http_law_bind(binds), front.head, front.clock, front.tasks,
-            config, string.new())
+    let (
+        take place,
+        take _front_owner,
+    ) = result.unwrap(start_wire_front(take intake, 3u64, config, front.tasks, front.clock))
+    let make: scoped[view] fn(
+        bool,
+    ) -> Service[WireSession[()]] = fn(_ingress: bool) -> Service[WireSession[()]] {
+        wire_service_seed(
+            front.random,
+            http_law_bind(binds),
+            front.head,
+            front.clock,
+            front.tasks,
+            config,
+            string.new(),
+        )
     }
-    let transport = ServeTransport(listener: take place, config: clone(config),
-        window: operator.call_window(operator.defaults()), tasks: front.tasks, clock: front.clock,
-        limit: 3u64, room_owner_bytes: 0u64, bind_owner_bytes: 65536u64, proxies: list.new(),
-        publisher: share_post(front.publisher), inbox: take inbox, to: take to, only: None)
+    let transport = ServeTransport(
+        listener: take place,
+        config: clone(config),
+        window: operator.call_window(operator.defaults()),
+        tasks: front.tasks,
+        clock: front.clock,
+        limit: 3u64,
+        room_owner_bytes: 0u64,
+        bind_owner_bytes: 65536u64,
+        proxies: list.new(),
+        publisher: share_post(front.publisher),
+        inbox: take inbox,
+        to: take to,
+        only: None,
+    )
     let state = new_session_owners(front.head, front.limits, front.tasks)
-    result.unwrap(serve_sockets(take transport, None, make,
-        wire_allocator(take reg, HTTP_LAW_PLACE_BYTES), Some(take state), None))
+    result
+        .unwrap(serve_sockets(
+        take transport,
+        None,
+        make,
+        wire_allocator(take reg, HTTP_LAW_PLACE_BYTES),
+        Some(take state),
+        None,
+    ))
     stop_grants(Some(take binds))
 }
 
@@ -1168,26 +1790,65 @@ fn storm_wire_config() -> WireConfig {
 fn storm_http(take job: (StormFront, Listener, Receiver[u64])) waits {
     let (take front, take listener, take stop) = take job
     let reg = result.unwrap(placed(code.describe(storm_place), HTTP_LAW_PLACE_BYTES))
-    let (endpoint, take relaying) = result.unwrap(start_relay(reg, front.head, front.publisher,
-        front.clock, front.tasks, RelayConfig(http_max: 2u64, sends_max: 2u64, positions_max: 1u64,
-        arg_max: HTTP_LAW_ARG_MAX)))
+    let (
+        endpoint,
+        take relaying,
+    ) = result
+        .unwrap(start_relay(
+        reg,
+        front.head,
+        front.publisher,
+        front.clock,
+        front.tasks,
+        RelayConfig(
+            http_max: 2u64,
+            sends_max: 2u64,
+            positions_max: 1u64,
+            arg_max: HTTP_LAW_ARG_MAX,
+        ),
+    ))
     let binds = ingress_fixture.bind_task(front.tasks)
     let builder: std.router.Builder[HttpConnection[(), HttpLawHandles, ()]] = std.router.builder()
     let (take routes, plans) = result.unwrap(http_router(reg, None, take builder))
     let (to, take owner) = start_http_sessions(front.tasks, front.head, front.limits, 3u64)
-    let make: scoped[view] fn() -> HttpConnection[(), HttpLawHandles, ()] = fn() -> HttpConnection[
-        (), HttpLawHandles, ()] {
+    let make: scoped[view] fn() -> HttpConnection[
+        (),
+        HttpLawHandles,
+        (),
+    ] = fn() -> HttpConnection[(), HttpLawHandles, ()] {
         let registered = result.unwrap(placed(code.describe(storm_place), HTTP_LAW_PLACE_BYTES))
-        let mut state = http_connection(take registered, arc.share(plans), (), http_law_bind(binds),
-            relay_endpoint(endpoint), front.random, front.clock, front.tasks, 65536u64)
-        state.sessions = Some(
-            box.new(HttpSessions(to: channel.sender(to), phase: latest.new(arc.new(Vacant)))))
+        let mut state = http_connection(
+            take registered,
+            arc.share(plans),
+            (),
+            http_law_bind(binds),
+            relay_endpoint(endpoint),
+            front.random,
+            front.clock,
+            front.tasks,
+            65536u64,
+        )
+        state
+            .sessions = Some(box
+            .new(HttpSessions(to: channel.sender(to), phase: latest.new(arc.new(Vacant)))))
         take state
     }
-    let (take http_front, take _front_owner) = http_law_front(take listener, front.tasks,
-        front.clock, http_law_config())
-    result.unwrap(http_serve_connections(take http_front, front.clock, front.tasks, http_law_log(),
-        http_law_config(), take routes, 2097152u64, make, Some(take stop)))
+    let (
+        take http_front,
+        take _front_owner,
+    ) = http_law_front(take listener, front.tasks, front.clock, http_law_config())
+    result
+        .unwrap(http_serve_connections(
+        take http_front,
+        front.clock,
+        front.tasks,
+        http_law_log(),
+        http_law_config(),
+        take routes,
+        2097152u64,
+        make,
+        Some(take stop),
+    ))
     result.unwrap(channel.send(to, ServeRetire))
     result.unwrap(task.join(take owner))
     stop_grants(Some(take binds))
@@ -1195,8 +1856,17 @@ fn storm_http(take job: (StormFront, Listener, Receiver[u64])) waits {
 }
 
 fn storm_post(n: Net, c: Clock, addr: Addr, credential: Bytes, birth: u64) -> HttpLawReply waits {
-    http_law_post(n, c, addr, "/generated", credential, http_law_stream(birth, 7u32), 0u64,
-        b"{\"request\":\"Unit\"}", 1000u32)
+    http_law_post(
+        n,
+        c,
+        addr,
+        "/generated",
+        credential,
+        http_law_stream(birth, 7u32),
+        0u64,
+        b"{\"request\":\"Unit\"}",
+        1000u32,
+    )
 }
 
 fn storm_drive(take job: (Sender[HeadInput], PublisherPost, Tasks, Net, Clock, Random)) waits {
@@ -1205,31 +1875,68 @@ fn storm_drive(take job: (Sender[HeadInput], PublisherPost, Tasks, Net, Clock, R
     let mut refill_hand = take ticks
     let (limits, take limiter) = start_admission_owner(tasks, arrival_time, 3u64)
     let front = scoped fn() -> StormFront {
-        StormFront(head: channel.sender(head), publisher: share_post(pub_to),
-            limits: channel.sender(limits), tasks, clock: time, random)
+        StormFront(
+            head: channel.sender(head),
+            publisher: share_post(pub_to),
+            limits: channel.sender(limits),
+            tasks,
+            clock: time,
+            random,
+        )
     }
     let address = std.net.localhost(0u16)
     let (take ws, ws_addr) = result.unwrap(host.listen(net, address, 8u16))
     let (take http, http_addr) = result.unwrap(host.listen(net, address, 8u16))
-    let (dialing, dialed): (core.Client[std.wsock.Dialer], Inbox[std.wsock.Dialer]) = result.unwrap(
-        conn.new(1u64, bytes 0u64))
+    let (
+        dialing,
+        dialed,
+    ): (
+        core.Client[std.wsock.Dialer],
+        Inbox[std.wsock.Dialer],
+    ) = result.unwrap(conn.new(1u64, bytes 0u64))
     let (ws_to, ws_in): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(64u64)
     let (dial_to, dial_in): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(64u64)
     let (http_stop, stop): (Sender[u64], Receiver[u64]) = channel.new(1u64)
-    let ws_task = task.spawn(tasks, bytes 67108864u64, (front(), BoundListener(take ws),
-        channel.sender(ws_to), take ws_in), storm_wire)
-    let dial_task = task.spawn(tasks, bytes 67108864u64, (front(), LocalOpens(3u64,
-        local_socket(storm_wire_config().socket), take dialing), channel.sender(dial_to),
-        take dial_in), storm_wire)
+    let ws_task = task.spawn(
+        tasks,
+        bytes 67108864u64,
+        (front(), BoundListener(take ws), channel.sender(ws_to), take ws_in),
+        storm_wire,
+    )
+    let dial_task = task.spawn(
+        tasks,
+        bytes 67108864u64,
+        (
+            front(),
+            LocalOpens(3u64, local_socket(storm_wire_config().socket), take dialing),
+            channel.sender(dial_to),
+            take dial_in,
+        ),
+        storm_wire,
+    )
     let dialer = result.unwrap(conn.receive(dialed))
-    let http_task = task.spawn(tasks, bytes 33554432u64, (front(), take http, take stop),
-        storm_http)
+    let http_task = task.spawn(
+        tasks,
+        bytes 33554432u64,
+        (front(), take http, take stop),
+        storm_http,
+    )
     let config = storm_wire_config()
-    let keys = http_law_keys(
-        result.unwrap(placed(code.describe(storm_place), HTTP_LAW_PLACE_BYTES)))
+    let keys = http_law_keys(result
+        .unwrap(placed(code.describe(storm_place), HTTP_LAW_PLACE_BYTES)))
     let workers = client.worker_cost(SocketWorkers)
-    let client = result.unwrap(wire_client.connect(tasks, workers, net, ws_addr, time, random, keys,
-        Some(fixture.token(http_law_credential())), config.socket))
+    let client = result
+        .unwrap(wire_client.connect(
+        tasks,
+        workers,
+        net,
+        ws_addr,
+        time,
+        random,
+        keys,
+        Some(fixture.token(http_law_credential())),
+        config.socket,
+    ))
     let stalled = result.unwrap(std.wsock.local_client(dialer, config.socket, time, random, None))
     let birth = host.wall_ms(time)
     let policy = storm_post(net, time, http_addr, b"denied-token-123", birth)
@@ -1244,16 +1951,35 @@ fn storm_drive(take job: (Sender[HeadInput], PublisherPost, Tasks, Net, Clock, R
     if storm_post(net, time, http_addr, http_law_credential(), birth).status != 503u16 {
         fail("HTTP bypassed the shared burst")
     }
-    if let Error(Http(503u16)) = std.wsock.local_client(dialer, config.socket, time, random,
-        None) {} else {
+    if let Error(
+        Http(503u16),
+    ) = std.wsock.local_client(dialer, config.socket, time, random, None) {} else {
         fail("dial bypassed the shared burst")
     }
-    if let Error(Transport(Http(503u16))) = wire_client.connect(tasks, workers, net, ws_addr, time,
-        random, keys, Some(fixture.token(http_law_credential())), config.socket) {} else {
+    if let Error(
+        Transport(Http(503u16)),
+    ) = wire_client.connect(
+        tasks,
+        workers,
+        net,
+        ws_addr,
+        time,
+        random,
+        keys,
+        Some(fixture.token(http_law_credential())),
+        config.socket,
+    ) {} else {
         fail("socket bypassed the shared burst")
     }
-    if http_law_count(http_law_wire(client, http_law_stream(birth, 9u32), 0u64, 0u32, 1000u32,
-        b"\x00\x00\x00\x00")) != 1u64 {
+    if http_law_count(http_law_wire(
+        client,
+        http_law_stream(birth, 9u32),
+        0u64,
+        0u32,
+        1000u32,
+        b"\x00\x00\x00\x00",
+    ))
+        != 1u64 {
         fail("storm starved an admitted call")
     }
     let _ = wire_client.close(take client)
@@ -1275,8 +2001,10 @@ fn storm_drive(take job: (Sender[HeadInput], PublisherPost, Tasks, Net, Clock, R
     clock.advance_to(mut refill_hand, 1015625000u64)
     let mut incomplete: List[std.wsock.Connected] = list.new()
     for _ in 0u64 .. 3u64 {
-        list.push(mut incomplete,
-            result.unwrap(std.wsock.local_client(dialer, config.socket, time, random, None)))
+        list.push(
+            mut incomplete,
+            result.unwrap(std.wsock.local_client(dialer, config.socket, time, random, None)),
+        )
     }
     if storm_post(net, time, http_addr, b"bad", birth).status != 503u16 {
         fail("unfinished handshakes did not occupy the three Place slots")
@@ -1295,17 +2023,35 @@ fn storm_drive(take job: (Sender[HeadInput], PublisherPost, Tasks, Net, Clock, R
 }
 
 @test
-fn lifecycle_mixed_transport_storm(time: Clock, random: Random, tasks: Tasks, net: Net,
-    trace_sink: Telemetry) -> Result[(), String] waits {
+fn lifecycle_mixed_transport_storm(
+    time: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
     let info = store.writer_opening(Memory, 33554432u64, store.default_settings())
     let db = result.unwrap(store.memory(time, random, info))
     let (head, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(32u64)
     let mail = result.unwrap(mailbox(16u64, RowsOnly))
-    let work = task.spawn(tasks, bytes 201326592u64, (take head, post(mail), tasks, net, time,
-        random), storm_drive)
-    result.unwrap(place_head(take db, code.describe(storm_place), HTTP_LAW_PLACE_BYTES,
-        code.describe(http_law_schema), take inbox, take mail, tasks, 1048576u64,
-        head_telemetry(trace_sink, random, 1000000)))
+    let work = task.spawn(
+        tasks,
+        bytes 201326592u64,
+        (take head, post(mail), tasks, net, time, random),
+        storm_drive,
+    )
+    result
+        .unwrap(place_head(
+        take db,
+        code.describe(storm_place),
+        HTTP_LAW_PLACE_BYTES,
+        code.describe(http_law_schema),
+        take inbox,
+        take mail,
+        tasks,
+        1048576u64,
+        head_telemetry(trace_sink, random, 1000000),
+    ))
     match task.join(take work) {
         Ok(()) => Ok(()),
         Error(Failed(causes)) => Error(http_law_cause(causes)),
@@ -1313,8 +2059,13 @@ fn lifecycle_mixed_transport_storm(time: Clock, random: Random, tasks: Tasks, ne
     }
 }
 
-fn stream_close_record(mut tx: store.Tx, h: SseLawTables, _caller: Caller, id: SessionId,
-    cause: CloseCause) -> Result[(), store.Error] {
+fn stream_close_record(
+    mut tx: store.Tx,
+    h: SseLawTables,
+    _caller: Caller,
+    id: SessionId,
+    cause: CloseCause,
+) -> Result[(), store.Error] {
     if let PeerLost = cause {
         if id.version != 3u64 || store.fetch(tx, h.unit_rows, 1u32)? != None {
             return Error(Changed("duplicate stream cleanup or wrong session"))
@@ -1339,10 +2090,21 @@ fn stream_close_place(mut r: Registry[(), SseLawTables]) -> Result[(), RegisterE
 /// bug: A managed stream's writer can close its response inside a declared chunk, so the observer never sees the admitted snapshots or the cleanup that follows them.
 /// oracle: HTTP B-9 requires whole groups in each delivered batch, and RUNNER-SPEC §3 "Session hooks" requires durable cleanup after a peer disconnect; RUNNER-SPEC §3 cuts an app exchange still open at `http.drain_ms`, so the Place ends inside its grace.
 @test
-fn lifecycle_stream_cancellation(c: Clock, r: Random, tasks: Tasks, n: Net,
-    trace_sink: Telemetry) -> Result[(), String] waits {
-    let mut cfg = app_http_law_config(c, r, tasks, n, app_http_law_app(app_http_law_http()),
-        trace_sink)
+fn lifecycle_stream_cancellation(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
+    let mut cfg = app_http_law_config(
+        c,
+        r,
+        tasks,
+        n,
+        app_http_law_app(app_http_law_http()),
+        trace_sink,
+    )
     cfg.place = code.describe(stream_close_place)
     let served = result.unwrap(fixture.start(take cfg, 5000u64))
     let addr = app_http_law_addr(served)

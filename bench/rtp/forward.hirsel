@@ -21,8 +21,10 @@ fn packet() -> Bytes {
     // The Chrome vector's 32-byte header (str0m 2ada76a, hb1), then payload
     // and a 12-byte pad to 1,200 bytes.
     let mut pkt: Bytes = list.with_capacity(SIZE)
-    list.append(mut pkt,
-        b"\xb0\x6f\xb7\x98\x00\x00\x27\x10\x2e\x57\x15\xf9\xbe\xde\x00\x04\x10\xaa\x22\xfe\x20\x6a\x31\x00\x00\x42xYj\x00\x00\x00")
+    list.append(
+        mut pkt,
+        b"\xb0\x6f\xb7\x98\x00\x00\x27\x10\x2e\x57\x15\xf9\xbe\xde\x00\x04\x10\xaa\x22\xfe\x20\x6a\x31\x00\x00\x42xYj\x00\x00\x00",
+    )
     list.fill(mut pkt, SIZE - 32 - 12, 7u8)
     list.fill(mut pkt, 11, 0u8)
     list.push(mut pkt, 12u8)
@@ -40,9 +42,18 @@ type State {
 }
 
 // One packet through the cost path. Answers the length of the header written.
-fn forward(mut r: rtp.rewrite.Rewrite, mut s: State, mut w: rtp.ext.ExtWriter, from: rtp.ext.ExtMap,
-    to: rtp.ext.ExtMap, pkt: Bytes, at_ns: u64, u: rtp.rewrite.Unit, mut tseq: Bytes,
-    mut out: Bytes) -> u64 {
+fn forward(
+    mut r: rtp.rewrite.Rewrite,
+    mut s: State,
+    mut w: rtp.ext.ExtWriter,
+    from: rtp.ext.ExtMap,
+    to: rtp.ext.ExtMap,
+    pkt: Bytes,
+    at_ns: u64,
+    u: rtp.rewrite.Unit,
+    mut tseq: Bytes,
+    mut out: Bytes,
+) -> u64 {
     let h = result.unwrap(rtp.header.parse(pkt))
     let found = result.unwrap(rtp.ext.scan(from, pkt, h))
     let Some(_mid) = rtp.ext.found(found, Mid) else {
@@ -63,8 +74,10 @@ fn forward(mut r: rtp.rewrite.Rewrite, mut s: State, mut w: rtp.ext.ExtWriter, f
     }
     let ts = rtp.seq.estimate32(s.last_ts, h.ts)
     s.last_ts = ts
-    let Forward(out_index, out_ts) = rtp.rewrite.on_packet(mut r, h.ssrc, index, ts, at_ns, false,
-        u) else {
+    let Forward(
+        out_index,
+        out_ts,
+    ) = rtp.rewrite.on_packet(mut r, h.ssrc, index, ts, at_ns, false, u) else {
         fail("packet not forwarded")
     }
     rtp.ext.reset(mut w)
@@ -73,8 +86,18 @@ fn forward(mut r: rtp.rewrite.Rewrite, mut s: State, mut w: rtp.ext.ExtWriter, f
     s.transport = int.wrapping_add(s.transport, 1u16)
     result.unwrap(rtp.ext.put(mut w, to, TransportSeq, tseq, 0, 2))
     list.clear(mut out)
-    result.unwrap(rtp.header.write(mut out, rtp.header.Fields(marker: h.marker, pt: h.pt,
-        seq: int.truncate(out_index), ts: out_ts, ssrc: SUBSCRIBER), view w))
+    result
+        .unwrap(rtp.header.write(
+        mut out,
+        rtp.header.Fields(
+            marker: h.marker,
+            pt: h.pt,
+            seq: int.truncate(out_index),
+            ts: out_ts,
+            ssrc: SUBSCRIBER,
+        ),
+        view w,
+    ))
     list.len(out)
 }
 
@@ -115,9 +138,9 @@ pub fn main(out: Stdout) -> Result[(), Exit] waits {
     // Packet 0, checked against the header worked by hand: outgoing index
     // 1000, timestamp 5000, the subscriber's SSRC, then a one-byte block of
     // two words: audio level (ID 1, voice, 42) and transport sequence 0.
-    if forward(mut r, mut s, mut w, from, to, pkt, 0, unit(true), mut tseq, mut header_out) != 24 ||
-        header_out !=
-        b"\x90\x6f\x03\xe8\x00\x00\x13\x88\x11\x22\x33\x44\xbe\xde\x00\x02\x10\xaa\x31\x00\x00\x00\x00\x00" {
+    if forward(mut r, mut s, mut w, from, to, pkt, 0, unit(true), mut tseq, mut header_out) != 24
+        || header_out
+            != b"\x90\x6f\x03\xe8\x00\x00\x13\x88\x11\x22\x33\x44\xbe\xde\x00\x02\x10\xaa\x31\x00\x00\x00\x00\x00" {
         fail("packet 0 header")
     }
     let next = unit(false)
@@ -132,8 +155,8 @@ pub fn main(out: Stdout) -> Result[(), Exit] waits {
         let wire_ts: u32 = int.truncate(10000 + step * i)
         list.set_word_be(mut pkt, 2, wire_seq)
         list.set_word_be(mut pkt, 4, wire_ts)
-        if forward(mut r, mut s, mut w, from, to, pkt, i * STEP_NS, next, mut tseq,
-            mut header_out) != 24 {
+        if forward(mut r, mut s, mut w, from, to, pkt, i * STEP_NS, next, mut tseq, mut header_out)
+            != 24 {
             fail("header length")
         }
         sum = fold(sum, header_out)

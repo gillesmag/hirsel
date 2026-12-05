@@ -18,8 +18,11 @@ fn upkeep_law_finish(take job: (ClockHand, Sender[HeadInput])) waits {
     let _ = channel.send(stop_to, HeadFinish)
 }
 
-fn upkeep_law_count(db: store.Db, s: store.Snapshot, ix: store.Index[u64, u64, u64, ()]) -> Result[
-    Option[u64], store.Error] waits {
+fn upkeep_law_count(
+    db: store.Db,
+    s: store.Snapshot,
+    ix: store.Index[u64, u64, u64, ()],
+) -> Result[Option[u64], store.Error] waits {
     let r = store.reader(db, 0u64)?
     let mut rows = match store.find(r, s, ix, Included(3u64), Included(3u64)) {
         Ok(take rows) => take rows,
@@ -34,24 +37,46 @@ fn upkeep_law_count(db: store.Db, s: store.Snapshot, ix: store.Index[u64, u64, u
 }
 
 @test
-fn test_head_builds_demoted_index(random: Random, tasks: Tasks, trace_sink: Telemetry) -> Result[(),
-    store.Error] waits {
+fn test_head_builds_demoted_index(
+    random: Random,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), store.Error] waits {
     let (time, take clock_handle) = provide.clock(0, 100)
-    let mut db = result.unwrap(store.memory(time, random,
-        store.writer_opening(Memory, 1073741824u64, store.default_settings())))
+    let mut db = result
+        .unwrap(store.memory(
+        time,
+        random,
+        store.writer_opening(Memory, 1073741824u64, store.default_settings()),
+    ))
     let mut declarations = store.declare(db, Migrate)?
-    let mut rows_def = store.declare_table(mut declarations, "rows", std.codec.key_u64(),
-        std.codec.of_u64())?
-    let ix = store.index(mut declarations, mut rows_def, "by_v", Many,
-        code.describe(upkeep_law_keys), std.codec.key_u64())?
+    let mut rows_def = store.declare_table(
+        mut declarations,
+        "rows",
+        std.codec.key_u64(),
+        std.codec.of_u64(),
+    )?
+    let ix = store.index(
+        mut declarations,
+        mut rows_def,
+        "by_v",
+        Many,
+        code.describe(upkeep_law_keys),
+        std.codec.key_u64(),
+    )?
     let t = store.finish(mut declarations, take rows_def)?
     let _ = store.seal(mut db, take declarations)?
-    let filled = store.run(mut db, None, t, fn(mut tx, rows) -> Result[(), store.Error] {
-        for k in 0u64 .. 3000u64 {
-            store.put(mut tx, rows, k, k % 7u64)?
-        }
-        Ok(())
-    })?
+    let filled = store.run(
+        mut db,
+        None,
+        t,
+        fn(mut tx, rows) -> Result[(), store.Error] {
+            for k in 0u64 .. 3000u64 {
+                store.put(mut tx, rows, k, k % 7u64)?
+            }
+            Ok(())
+        },
+    )?
     if let Committed(_) = filled {} else {
         fail("fixture rows did not commit")
     }
@@ -62,15 +87,37 @@ fn test_head_builds_demoted_index(random: Random, tasks: Tasks, trace_sink: Tele
     let (to_head, from_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(2u64)
     let Mailbox(to: take out, from: take published, ..) = result.unwrap(mailbox(8u64, RowsOnly))
     let entries: Registry[(), ()] = registry()
-    let mut hd = Head(publisher_funded: store.reader_pins_active(db), db: take db,
-        publish_images: true, anonymous: anonymous_streams(), r: take entries, h: arc.new(()),
-        out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
-        held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, session: None, desk: no_desk(),
+    let mut hd = Head(
+        publisher_funded: store.reader_pins_active(db),
+        db: take db,
+        publish_images: true,
+        anonymous: anonymous_streams(),
+        r: take entries,
+        h: arc.new(()),
+        out: take out,
+        busy: map.new(),
+        waiting: list.new(),
+        group: list.new(),
+        last: None,
+        held: list.new(),
+        wakes: false,
+        minted: 0u64,
+        ports: head_ports(),
+        cut: false,
+        trigger_drive: None,
+        parked: list.new(),
+        recovery: None,
+        session: None,
+        desk: no_desk(),
         upkeep: upkeep(operator.upkeep_defaults()),
-        tel: head_telemetry(trace_sink, random, 1000000))
-    let driving = task.spawn(tasks, bytes 65536u64, (take clock_handle, take to_head),
-        upkeep_law_finish)
+        tel: head_telemetry(trace_sink, random, 1000000),
+    )
+    let driving = task.spawn(
+        tasks,
+        bytes 65536u64,
+        (take clock_handle, take to_head),
+        upkeep_law_finish,
+    )
     let mut no_triggers: Option[triggers.Tables] = None
     let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
     let _ = serve_head(mut hd, take from_head, None, mut no_triggers, mut failed_cleanup)?
@@ -97,38 +144,74 @@ fn test_head_builds_demoted_index(random: Random, tasks: Tasks, trace_sink: Tele
 // retention on its own, and releases the sweep. Oracle: 10 entries under
 // Keep(3) leave seqs [10 - 3, 10) = [7, 10).
 @test
-fn test_head_sweeps_log_retention(random: Random, tasks: Tasks, trace_sink: Telemetry) -> Result[(),
-    store.Error] waits {
+fn test_head_sweeps_log_retention(
+    random: Random,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), store.Error] waits {
     let (time, take clock_handle) = provide.clock(0, 100)
-    let mut db = result.unwrap(store.memory(time, random,
-        store.writer_opening(Memory, 1073741824u64, store.default_settings())))
+    let mut db = result
+        .unwrap(store.memory(
+        time,
+        random,
+        store.writer_opening(Memory, 1073741824u64, store.default_settings()),
+    ))
     let mut declarations = store.declare(db, Migrate)?
     let events = store.declare_log(mut declarations, "events", std.codec.of_u64(), Keep(3u64))?
     let _ = store.seal(mut db, take declarations)?
-    let filled = store.run(mut db, None, events, fn(mut tx, l) -> Result[(), store.Error] {
-        for k in 0u64 .. 10u64 {
-            let _ = store.append(mut tx, l, k)?
-        }
-        Ok(())
-    })?
+    let filled = store.run(
+        mut db,
+        None,
+        events,
+        fn(mut tx, l) -> Result[(), store.Error] {
+            for k in 0u64 .. 10u64 {
+                let _ = store.append(mut tx, l, k)?
+            }
+            Ok(())
+        },
+    )?
     if let Committed(_) = filled {} else {
         fail("fixture entries did not commit")
     }
     let (to_head, from_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(2u64)
     let Mailbox(to: take out, from: take published, ..) = result.unwrap(mailbox(8u64, RowsOnly))
     let entries: Registry[(), ()] = registry()
-    let policy = result.unwrap(window_settings(
+    let policy = result
+        .unwrap(window_settings(
         b"operator.Settings(place_template: Some(Place(upkeep: Some(Upkeep(jobs: Some([Retention]), rows: Some(2))))))",
-        0))
-    let mut hd = Head(publisher_funded: store.reader_pins_active(db), db: take db,
-        publish_images: true, anonymous: anonymous_streams(), r: take entries, h: arc.new(()),
-        out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
-        held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, session: None, desk: no_desk(),
+        0,
+    ))
+    let mut hd = Head(
+        publisher_funded: store.reader_pins_active(db),
+        db: take db,
+        publish_images: true,
+        anonymous: anonymous_streams(),
+        r: take entries,
+        h: arc.new(()),
+        out: take out,
+        busy: map.new(),
+        waiting: list.new(),
+        group: list.new(),
+        last: None,
+        held: list.new(),
+        wakes: false,
+        minted: 0u64,
+        ports: head_ports(),
+        cut: false,
+        trigger_drive: None,
+        parked: list.new(),
+        recovery: None,
+        session: None,
+        desk: no_desk(),
         upkeep: upkeep(operator.upkeep_policy(policy)),
-        tel: head_telemetry(trace_sink, random, 1000000))
-    let driving = task.spawn(tasks, bytes 65536u64, (take clock_handle, take to_head),
-        upkeep_law_finish)
+        tel: head_telemetry(trace_sink, random, 1000000),
+    )
+    let driving = task.spawn(
+        tasks,
+        bytes 65536u64,
+        (take clock_handle, take to_head),
+        upkeep_law_finish,
+    )
     let mut no_triggers: Option[triggers.Tables] = None
     let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
     let _ = serve_head(mut hd, take from_head, None, mut no_triggers, mut failed_cleanup)?
@@ -144,7 +227,8 @@ fn test_head_sweeps_log_retention(random: Random, tasks: Tasks, trace_sink: Tele
             let bounds = store.log_bounds(r, at, events)?
             if bounds.first != expected_floor || bounds.next != 10 {
                 fail(
-                    "the retention release must trim exactly the configured two rows or the remaining excess")
+                    "the retention release must trim exactly the configured two rows or the remaining excess",
+                )
             }
             released = Some(bounds)
         }
@@ -163,8 +247,12 @@ fn test_head_sweeps_log_retention(random: Random, tasks: Tasks, trace_sink: Tele
 }
 
 @test
-fn test_upkeep_rest_at_max_store_time(d: Dir, random: Random, tasks: Tasks,
-    trace_sink: Telemetry) -> Result[(), store.Error] waits {
+fn test_upkeep_rest_at_max_store_time(
+    d: Dir,
+    random: Random,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), store.Error] waits {
     let max = 18446744073709551615u64
     let (time, take clock_hand) = provide.clock(37470, max - 7u64)
     let mut wall = take clock_hand
@@ -173,13 +261,22 @@ fn test_upkeep_rest_at_max_store_time(d: Dir, random: Random, tasks: Tasks,
     let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     let mut db = store.open(tasks, dir, time, random, options)?
     let mut schema = store.declare(db, Migrate)?
-    let declaration = store.declare_table(mut schema, "rows", std.codec.key_u64(),
-        std.codec.of_u64())?
+    let declaration = store.declare_table(
+        mut schema,
+        "rows",
+        std.codec.key_u64(),
+        std.codec.of_u64(),
+    )?
     let rows = store.finish(mut schema, take declaration)?
     let _ = store.seal(mut db, take schema)?
-    let Committed(_) = store.run(mut db, None, rows, fn(mut tx, handle) -> Result[(), store.Error] {
-        store.put(mut tx, handle, 0u64, 7u64)
-    })? else {
+    let Committed(_) = store.run(
+        mut db,
+        None,
+        rows,
+        fn(mut tx, handle) -> Result[(), store.Error] {
+            store.put(mut tx, handle, 0u64, 7u64)
+        },
+    )? else {
         fail("scrub fixture row did not commit")
     }
     let _ = store.checkpoint(mut db)?
@@ -203,18 +300,31 @@ fn test_upkeep_rest_at_max_store_time(d: Dir, random: Random, tasks: Tasks,
     let entries: Registry[(), ()] = registry()
     let mut store_limits = recovery_settings_limits()
     store_limits.collection = 64
-    for (template, key) in [(
-        b"operator.Settings(store_template: Some(Settings(scrub: Some(ScrubSettings(target_ms: Some(1))))))",
-        "store.scrub.target_ms"), (
-        b"operator.Settings(store_template: Some(Settings(scrub: Some(ScrubSettings(min_rate_bps: Some(1))))))",
-        "store.scrub.min_rate_bps"), (
-        b"operator.Settings(store_template: Some(Settings(scrub: Some(ScrubSettings(max_rate_bps: Some(1))))))",
-        "store.scrub.max_rate_bps"), (
-        b"operator.Settings(store_template: Some(Settings(scrub: Some(ScrubSettings(slice_bytes: Some(1))))))",
-        "store.scrub.slice_bytes")] {
+    for (
+        template,
+        key,
+    ) in [
+        (
+            b"operator.Settings(store_template: Some(Settings(scrub: Some(ScrubSettings(target_ms: Some(1))))))",
+            "store.scrub.target_ms",
+        ),
+        (
+            b"operator.Settings(store_template: Some(Settings(scrub: Some(ScrubSettings(min_rate_bps: Some(1))))))",
+            "store.scrub.min_rate_bps",
+        ),
+        (
+            b"operator.Settings(store_template: Some(Settings(scrub: Some(ScrubSettings(max_rate_bps: Some(1))))))",
+            "store.scrub.max_rate_bps",
+        ),
+        (
+            b"operator.Settings(store_template: Some(Settings(scrub: Some(ScrubSettings(slice_bytes: Some(1))))))",
+            "store.scrub.slice_bytes",
+        ),
+    ] {
         match operator.read_store(template, store_limits, "orders", Directory) {
-            Error(StoreSetting(binding, detail: InstanceRequired(key: field,
-                source: Template))) if binding == "orders" && field == key => (),
+            Error(
+                StoreSetting(binding, detail: InstanceRequired(key: field, source: Template)),
+            ) if binding == "orders" && field == key => (),
             Error(StoreData(report)) => {
                 let mut text = string.new()
                 std.data.push_report(mut text, report)
@@ -223,25 +333,40 @@ fn test_upkeep_rest_at_max_store_time(d: Dir, random: Random, tasks: Tasks,
             _ => fail("a host template supplied an owner-required pacing setting"),
         }
     }
-    for field in ["rows", "sweep_bytes", "projector_bytes", "scrub_bytes", "rest_ms",
-        "project_commits"] {
+    for field in [
+        "rows",
+        "sweep_bytes",
+        "projector_bytes",
+        "scrub_bytes",
+        "rest_ms",
+        "project_commits",
+    ] {
         let mut key = string.from("place.upkeep.")
         string.push(mut key, field)
         for value in ["0", "-1"] {
             let mut doc = string.from(
-                "operator.Settings(place_template: Some(Place(upkeep: Some(Upkeep(")
+                "operator.Settings(place_template: Some(Place(upkeep: Some(Upkeep(",
+            )
             string.push(mut doc, field)
             string.push(mut doc, ": Some(")
             string.push(mut doc, value)
             string.push(mut doc, "))))))")
             match window_settings(string.as_bytes(doc), 0) {
                 Error(Range(ranges, ..)) if value == "0" => match sole_range(take ranges) {
-                    Some(operator.OutOfRange(key: refused, source: HostTemplate, value: 0, min: 1,
-                        ..)) if refused == key => (),
+                    Some(
+                        operator.OutOfRange(
+                            key: refused,
+                            source: HostTemplate,
+                            value: 0,
+                            min: 1,
+                            ..,
+                        ),
+                    ) if refused == key => (),
                     _ => fail(clone(doc)),
                 },
-                Error(Data(detail: std.data.Report(outcome: Invalid, ..), ..)) if value == "-1" =>
-                    (),
+                Error(
+                    Data(detail: std.data.Report(outcome: Invalid, ..), ..),
+                ) if value == "-1" => (),
                 _ => fail(clone(doc)),
             }
         }
@@ -249,7 +374,8 @@ fn test_upkeep_rest_at_max_store_time(d: Dir, random: Random, tasks: Tasks,
     for removed in [
         b"operator.Settings(place_template: Some(Place(upkeep: Some(Upkeep(idle_pack_scrub: Some(false))))))",
         b"operator.Settings(place_template: Some(Place(upkeep: Some(Upkeep(idle_pack_scrub: Some(false), jobs: Some([]))))))",
-        b"operator.Settings(place_template: Some(Place(upkeep: Some(Upkeep(jobs: Some([Unknown]))))))"] {
+        b"operator.Settings(place_template: Some(Place(upkeep: Some(Upkeep(jobs: Some([Unknown]))))))",
+    ] {
         match window_settings(removed, 0) {
             Error(Data(detail: std.data.Report(outcome: Invalid, ..), ..)) => (),
             _ => fail("removed scrub switch or unknown job was accepted"),
@@ -257,32 +383,62 @@ fn test_upkeep_rest_at_max_store_time(d: Dir, random: Random, tasks: Tasks,
     }
     match window_settings(
         b"operator.Settings(place_template: Some(Place(upkeep: Some(Upkeep(jobs: Some([Verify, Verify]))))))",
-        0) {
-        Error(DuplicateJob(key, job: Verify, source: HostTemplate, ..)) if key ==
-            "place.upkeep.jobs" => (),
+        0,
+    ) {
+        Error(
+            DuplicateJob(key, job: Verify, source: HostTemplate, ..),
+        ) if key == "place.upkeep.jobs" => (),
         _ => fail("duplicate Verify jobs were accepted"),
     }
     let input =
         b"operator.Settings(place_template: Some(Place(upkeep: Some(Upkeep(jobs: Some([Scrub]))))), places: Some([(\"checkout\", Place(upkeep: Some(Upkeep(jobs: Some([Verify])))))]))"
     let mut declared_places: List[String] = list.new()
     list.push(mut declared_places, string.from("checkout"))
-    let settings = result.unwrap(operator.read(input, recovery_settings_limits(), "serving.hcfg",
-        "checkout", declared_places, 0))
-    let mut hd = Head(publisher_funded: store.reader_pins_active(db), db: take db,
-        publish_images: true, anonymous: anonymous_streams(), r: take entries, h: arc.new(()),
-        out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
-        held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, session: None, desk: no_desk(),
+    let settings = result
+        .unwrap(operator.read(
+        input,
+        recovery_settings_limits(),
+        "serving.hcfg",
+        "checkout",
+        declared_places,
+        0,
+    ))
+    let mut hd = Head(
+        publisher_funded: store.reader_pins_active(db),
+        db: take db,
+        publish_images: true,
+        anonymous: anonymous_streams(),
+        r: take entries,
+        h: arc.new(()),
+        out: take out,
+        busy: map.new(),
+        waiting: list.new(),
+        group: list.new(),
+        last: None,
+        held: list.new(),
+        wakes: false,
+        minted: 0u64,
+        ports: head_ports(),
+        cut: false,
+        trigger_drive: None,
+        parked: list.new(),
+        recovery: None,
+        session: None,
+        desk: no_desk(),
         upkeep: upkeep(operator.upkeep_policy(settings)),
-        tel: head_telemetry(trace_sink, random, 1000000))
+        tel: head_telemetry(trace_sink, random, 1000000),
+    )
     clock.advance_to(mut wall, 37471)
     let _ = host.mono_ns(time)
     let before = store.main_commit_version(hd.db)
     let worked = advance_maintenance(mut hd)?
     clock.advance_to(mut wall, 37472)
     let _ = host.mono_ns(time)
-    if worked || hd.upkeep.tours != 0 || hd.upkeep.walks != 1 || store.main_commit_version(hd.db) !=
-        before || store.scrub_history(hd.db)? != None {
+    if worked
+        || hd.upkeep.tours != 0
+        || hd.upkeep.walks != 1
+        || store.main_commit_version(hd.db) != before
+        || store.scrub_history(hd.db)? != None {
         fail("disabled idle scrub started a round")
     }
     if let Some(_) = hd.upkeep.tour {
@@ -290,8 +446,10 @@ fn test_upkeep_rest_at_max_store_time(d: Dir, random: Random, tasks: Tasks,
     }
     let mut manual = store.begin_scrub(mut hd.db)?
     let checked = store.scrub_step(mut manual, 1048576)?
-    if checked.next != None || list.len(checked.faults) != 1 || checked.faults[0].file != pack ||
-        checked.faults[0].offset != 72 {
+    if checked.next != None
+        || list.len(checked.faults) != 1
+        || checked.faults[0].file != pack
+        || checked.faults[0].offset != 72 {
         fail("manual inspection missed the damaged pack while idle scrub was disabled")
     }
     match checked.faults[0].why {
@@ -300,21 +458,26 @@ fn test_upkeep_rest_at_max_store_time(d: Dir, random: Random, tasks: Tasks,
     }
     drop(take manual)
     hd.upkeep = upkeep(operator.upkeep_defaults())
-    if !advance_maintenance(mut hd)? || hd.upkeep.tours != 1 || hd.upkeep.walks != 0 ||
-        hd.upkeep.scrub_faults != 1 {
+    if !advance_maintenance(mut hd)?
+        || hd.upkeep.tours != 1
+        || hd.upkeep.walks != 0
+        || hd.upkeep.scrub_faults != 1 {
         fail("the default order must scrub before Verify")
     }
     let status = store.repair_status(mut hd.db)
     if status.damaged != 0 || status.repaired != 1 {
         fail("the faulting idle tour must repair the damaged pack from the resident copy")
     }
-    let reversed = result.unwrap(window_settings(
+    let reversed = result
+        .unwrap(window_settings(
         b"operator.Settings(place_template: Some(Place(upkeep: Some(Upkeep(jobs: Some([Verify, Scrub]), rest_ms: Some(7), scrub_bytes: Some(1))))))",
-        0))
+        0,
+    ))
     hd.upkeep = upkeep(operator.upkeep_policy(reversed))
     for count in 1u64 .. 3u64 {
-        if !advance_maintenance(mut hd)? || hd.upkeep.walks != count || hd.upkeep.tours != count -
-            1 {
+        if !advance_maintenance(mut hd)?
+            || hd.upkeep.walks != count
+            || hd.upkeep.tours != count - 1 {
             fail("Verify must finish before the first one-byte scrub step")
         }
         if let None = hd.upkeep.tour {
@@ -347,20 +510,46 @@ fn test_upkeep_rest_at_max_store_time(d: Dir, random: Random, tasks: Tasks,
 
 // Serves `db` from a head until every task waits with no timer due; returns
 // the Db and the head's last released snapshot.
-fn upkeep_law_serve(take db: store.Db, take clock_handle: ClockHand, tasks: Tasks,
-    trace_sink: Telemetry) -> Result[(store.Db, Option[store.Snapshot]), store.Error] waits {
+fn upkeep_law_serve(
+    take db: store.Db,
+    take clock_handle: ClockHand,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(store.Db, Option[store.Snapshot]), store.Error] waits {
     let (to_head, from_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(2u64)
     let Mailbox(to: take out, from: take published, ..) = result.unwrap(mailbox(8u64, RowsOnly))
     let entries: Registry[(), ()] = registry()
-    let mut hd = Head(publisher_funded: store.reader_pins_active(db), db: take db,
-        publish_images: true, anonymous: anonymous_streams(), r: take entries, h: arc.new(()),
-        out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
-        held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, session: None, desk: no_desk(),
+    let mut hd = Head(
+        publisher_funded: store.reader_pins_active(db),
+        db: take db,
+        publish_images: true,
+        anonymous: anonymous_streams(),
+        r: take entries,
+        h: arc.new(()),
+        out: take out,
+        busy: map.new(),
+        waiting: list.new(),
+        group: list.new(),
+        last: None,
+        held: list.new(),
+        wakes: false,
+        minted: 0u64,
+        ports: head_ports(),
+        cut: false,
+        trigger_drive: None,
+        parked: list.new(),
+        recovery: None,
+        session: None,
+        desk: no_desk(),
         upkeep: upkeep(operator.upkeep_defaults()),
-        tel: HeadTelemetry(t: Some(trace_sink), ids: trace_ids(1, 1, 1000000)))
-    let driving = task.spawn(tasks, bytes 65536u64, (take clock_handle, take to_head),
-        upkeep_law_finish)
+        tel: HeadTelemetry(t: Some(trace_sink), ids: trace_ids(1, 1, 1000000)),
+    )
+    let driving = task.spawn(
+        tasks,
+        bytes 65536u64,
+        (take clock_handle, take to_head),
+        upkeep_law_finish,
+    )
     let mut no_triggers: Option[triggers.Tables] = None
     let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
     let _ = serve_head(mut hd, take from_head, None, mut no_triggers, mut failed_cleanup)?
@@ -378,18 +567,29 @@ fn upkeep_law_serve(take db: store.Db, take clock_handle: ClockHand, tasks: Task
 // The projector's fold: a generation's row per changed key, Some(value) for a
 // put and None for a delete. This law publishes one generation and never
 // merges or retires, so `merge` and `drop` refuse, which halts the projector.
-fn upkeep_law_apply(mut tx: store.Tx, images: store.Table[(u32, u64), Option[u64]], d: store.Delta[
-    u64, u64]) -> Result[(), store.Error] {
+fn upkeep_law_apply(
+    mut tx: store.Tx,
+    images: store.Table[(u32, u64), Option[u64]],
+    d: store.Delta[u64, u64],
+) -> Result[(), store.Error] {
     store.put(mut tx, images, (d.generation, d.key), d.value)
 }
 
-fn upkeep_law_merge(mut _tx: store.Tx, _images: store.Table[(u32, u64), Option[u64]],
-    _m: store.Merge, _l: store.Limits) -> Result[Option[Bytes], store.Error] {
+fn upkeep_law_merge(
+    mut _tx: store.Tx,
+    _images: store.Table[(u32, u64), Option[u64]],
+    _m: store.Merge,
+    _l: store.Limits,
+) -> Result[Option[Bytes], store.Error] {
     Error(MigrationFault)
 }
 
-fn upkeep_law_drop(mut _tx: store.Tx, _images: store.Table[(u32, u64), Option[u64]], _g: u32,
-    _l: store.Limits) -> Result[bool, store.Error] {
+fn upkeep_law_drop(
+    mut _tx: store.Tx,
+    _images: store.Table[(u32, u64), Option[u64]],
+    _g: u32,
+    _l: store.Limits,
+) -> Result[bool, store.Error] {
     Error(MigrationFault)
 }
 
@@ -404,32 +604,63 @@ fn upkeep_law_live(tx: store.Tx, env: (store.ProjectionDecl, store.Binding)) -> 
 // source, and releases it. Oracle: rows k in 0..300 hold k % 7, so the one
 // generation holds (g, k) -> Some(k % 7) for each k and nothing else.
 @test
-fn test_head_steps_projector(random: Random, tasks: Tasks, trace_sink: Telemetry) -> Result[(),
-    store.Error] waits {
+fn test_head_steps_projector(
+    random: Random,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), store.Error] waits {
     let (time, take clock_handle) = provide.clock(0, 100)
-    let mut db = result.unwrap(store.memory(time, random,
-        store.writer_opening(Memory, 1073741824u64, store.default_settings())))
+    let mut db = result
+        .unwrap(store.memory(
+        time,
+        random,
+        store.writer_opening(Memory, 1073741824u64, store.default_settings()),
+    ))
     let mut declarations = store.declare(db, Migrate)?
     let decl = store.projection(mut declarations, "by_seven")?
-    let rows_def = store.declare_table(mut declarations, "rows", std.codec.key_u64(),
-        std.codec.of_u64())?
+    let rows_def = store.declare_table(
+        mut declarations,
+        "rows",
+        std.codec.key_u64(),
+        std.codec.of_u64(),
+    )?
     let t = store.finish(mut declarations, take rows_def)?
     let image_key: std.codec.Key[(u32, u64)] = std.codec.key_of()
     let image_value: std.codec.Codec[Option[u64]] = std.codec.of()
     let images_def = store.declare_table(mut declarations, "images", image_key, image_value)?
     let images = store.finish(mut declarations, take images_def)?
-    let folds: store.Fold[store.Table[(u32, u64), Option[u64]], u64, u64, store.Error] = store.Fold(
-        env: clone(images), apply: code.describe(upkeep_law_apply),
-        merge: code.describe(upkeep_law_merge), drop: code.describe(upkeep_law_drop))
-    store.projector(mut declarations, decl, t, Local, folds, store.Cadence(tail: 1u64, ratio: 0u64),
-        16777216u64)?
+    let folds: store.Fold[
+        store.Table[(u32, u64), Option[u64]],
+        u64,
+        u64,
+        store.Error,
+    ] = store.Fold(
+        env: clone(images),
+        apply: code.describe(upkeep_law_apply),
+        merge: code.describe(upkeep_law_merge),
+        drop: code.describe(upkeep_law_drop),
+    )
+    store.projector(
+        mut declarations,
+        decl,
+        t,
+        Local,
+        folds,
+        store.Cadence(tail: 1u64, ratio: 0u64),
+        16777216u64,
+    )?
     let _ = store.seal(mut db, take declarations)?
-    let filled = store.run(mut db, None, t, fn(mut tx, rows) -> Result[(), store.Error] {
-        for k in 0u64 .. 300u64 {
-            store.put(mut tx, rows, k, k % 7u64)?
-        }
-        Ok(())
-    })?
+    let filled = store.run(
+        mut db,
+        None,
+        t,
+        fn(mut tx, rows) -> Result[(), store.Error] {
+            for k in 0u64 .. 300u64 {
+                store.put(mut tx, rows, k, k % 7u64)?
+            }
+            Ok(())
+        },
+    )?
     if let Committed(_) = filled {} else {
         fail("fixture rows did not commit")
     }
@@ -441,8 +672,9 @@ fn test_head_steps_projector(random: Random, tasks: Tasks, trace_sink: Telemetry
     }
     let r = store.reader(stepped, 0u64)?
     let wanted: store.ProjectionDecl = clone(decl)
-    let Seen(store.Seen(value: take shown, ..)) = store.look(r, at, None, (take wanted, source),
-        upkeep_law_live)? else {
+    let Seen(
+        store.Seen(value: take shown, ..),
+    ) = store.look(r, at, None, (take wanted, source), upkeep_law_live)? else {
         fail("look refused")
     }
     let Some(take image) = take shown else {
@@ -469,31 +701,50 @@ fn test_head_steps_projector(random: Random, tasks: Tasks, trace_sink: Telemetry
     store.close(take stepped)
 }
 
-fn upkeep_law_write(mut tx: store.Tx, rows: store.Table[u64, u64], _author: Caller,
-    take key: u64) -> Result[(), u64] {
+fn upkeep_law_write(
+    mut tx: store.Tx,
+    rows: store.Table[u64, u64],
+    _author: Caller,
+    take key: u64,
+) -> Result[(), u64] {
     result.unwrap(store.put(mut tx, rows, key, key + 1))
     Ok(())
 }
 
 @test
-fn head_interleaves_projector_under_load(random: Random, trace_sink: Telemetry) -> Result[(),
-    store.Error] waits {
+fn head_interleaves_projector_under_load(
+    random: Random,
+    trace_sink: Telemetry,
+) -> Result[(), store.Error] waits {
     projector_under_load(random, operator.upkeep_defaults(), 32, true, trace_sink)?
-    let settings = result.unwrap(window_settings(
+    let settings = result
+        .unwrap(window_settings(
         b"operator.Settings(place_template: Some(Place(upkeep: Some(Upkeep(project_commits: Some(8))))))",
-        0))
+        0,
+    ))
     projector_under_load(random, operator.upkeep_policy(settings), 8, true, trace_sink)?
-    let disabled = result.unwrap(window_settings(
+    let disabled = result
+        .unwrap(window_settings(
         b"operator.Settings(place_template: Some(Place(upkeep: Some(Upkeep(jobs: Some([]), project_commits: Some(8))))))",
-        0))
+        0,
+    ))
     projector_under_load(random, operator.upkeep_policy(disabled), 8, false, trace_sink)
 }
 
-fn projector_under_load(random: Random, take policy: operator.UpkeepPolicy, commits: u64,
-    enabled: bool, trace_sink: Telemetry) -> Result[(), store.Error] waits {
+fn projector_under_load(
+    random: Random,
+    take policy: operator.UpkeepPolicy,
+    commits: u64,
+    enabled: bool,
+    trace_sink: Telemetry,
+) -> Result[(), store.Error] waits {
     let (time, take _clock_handle) = provide.clock(0, 100)
-    let mut db = result.unwrap(store.memory(time, random,
-        store.writer_opening(Memory, 1073741824u64, store.default_settings())))
+    let mut db = result
+        .unwrap(store.memory(
+        time,
+        random,
+        store.writer_opening(Memory, 1073741824u64, store.default_settings()),
+    ))
     let mut d = store.declare(db, Migrate)?
     let decl = store.projection(mut d, "under_load")?
     let rows_def = store.declare_table(mut d, "rows", std.codec.key_u64(), std.codec.of_u64())?
@@ -502,9 +753,17 @@ fn projector_under_load(random: Random, take policy: operator.UpkeepPolicy, comm
     let image_value: std.codec.Codec[Option[u64]] = std.codec.of()
     let images_def = store.declare_table(mut d, "images", image_key, image_value)?
     let images = store.finish(mut d, take images_def)?
-    let folds: store.Fold[store.Table[(u32, u64), Option[u64]], u64, u64, store.Error] = store.Fold(
-        env: take images, apply: code.describe(upkeep_law_apply),
-        merge: code.describe(upkeep_law_merge), drop: code.describe(upkeep_law_drop))
+    let folds: store.Fold[
+        store.Table[(u32, u64), Option[u64]],
+        u64,
+        u64,
+        store.Error,
+    ] = store.Fold(
+        env: take images,
+        apply: code.describe(upkeep_law_apply),
+        merge: code.describe(upkeep_law_merge),
+        drop: code.describe(upkeep_law_drop),
+    )
     store.projector(mut d, decl, rows, Local, folds, store.Cadence(tail: 1, ratio: 0), 16777216)?
     let _ = store.seal(mut db, take d)?
     let source = store.binding(rows, store.main_branch(db))
@@ -514,8 +773,10 @@ fn projector_under_load(random: Random, take policy: operator.UpkeepPolicy, comm
     let mut entries: Registry[(), store.Table[u64, u64]] = registry()
     result.unwrap(transact_recovered(mut entries, definition, 131072, 65536))
     let second_turn = 2 * commits
-    let (to_head, from_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(second_turn +
-        2)
+    let (
+        to_head,
+        from_head,
+    ): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(second_turn + 2)
     let (reply_to, _replies): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1)
     // Each request commits its admission edits with the write. The queued stop
     // leaves no idle turn, and a write is waiting after each configured interval.
@@ -523,19 +784,43 @@ fn projector_under_load(random: Random, take policy: operator.UpkeepPolicy, comm
         let author = store.Caller(issuer: 1u8, subject: list.new())
         let mut arg: Bytes = list.new()
         std.codec.put_u64(mut arg, key)
-        let req = head_request(take author, store.StreamId(t: 100, n: key + 1), 0, clone(entry),
-            take arg, wire_port(channel.sender(reply_to)))
+        let req = head_request(
+            take author,
+            store.StreamId(t: 100, n: key + 1),
+            0,
+            clone(entry),
+            take arg,
+            wire_port(channel.sender(reply_to)),
+        )
         result.unwrap(channel.send(to_head, RunRequests(take req)))
     }
     result.unwrap(channel.send(to_head, HeadFinish))
     let (out, published): (PublisherPost, PublisherInbox) = publisher_channel(128, RowsOnly)
-    let mut head = Head(publisher_funded: store.reader_pins_active(db), db: take db,
-        publish_images: true, anonymous: anonymous_streams(), r: take entries,
-        h: arc.new(store.copy_env(rows)), out: take out, busy: map.new(), waiting: list.new(),
-        group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64,
-        ports: head_ports(), cut: false, trigger_drive: None, parked: list.new(), recovery: None,
-        session: None, desk: no_desk(), upkeep: upkeep(take policy),
-        tel: head_telemetry(trace_sink, random, 1000000))
+    let mut head = Head(
+        publisher_funded: store.reader_pins_active(db),
+        db: take db,
+        publish_images: true,
+        anonymous: anonymous_streams(),
+        r: take entries,
+        h: arc.new(store.copy_env(rows)),
+        out: take out,
+        busy: map.new(),
+        waiting: list.new(),
+        group: list.new(),
+        last: None,
+        held: list.new(),
+        wakes: false,
+        minted: 0u64,
+        ports: head_ports(),
+        cut: false,
+        trigger_drive: None,
+        parked: list.new(),
+        recovery: None,
+        session: None,
+        desk: no_desk(),
+        upkeep: upkeep(take policy),
+        tel: head_telemetry(trace_sink, random, 1000000),
+    )
     let mut no_triggers: Option[triggers.Tables] = None
     let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
     let _ = serve_head(mut head, take from_head, None, mut no_triggers, mut failed_cleanup)?
@@ -545,29 +830,32 @@ fn projector_under_load(random: Random, take policy: operator.UpkeepPolicy, comm
     let mut published_image = false
     while let Ok(Command(take message)) = channel.try_receive(plain_messages(published)) {
         if let Released(Release(snapshot: Some(take at), ..)) = take message {
-            let Seen(store.Seen(value: take read, ..)) = store.look(r, at, None,
-                store.copy_env(decl), store.projection_row)? else {
+            let Seen(
+                store.Seen(value: take read, ..),
+            ) = store.look(r, at, None, store.copy_env(decl), store.projection_row)? else {
                 fail("projector release could not be read")
             }
             let row = (take read)?
             if row.binding == Some(source) && !rebound {
-                if store.get(r, at, rows, commits - 1)? != Some(commits) || store.get(r, at, rows,
-                    commits)? != None {
+                if store.get(r, at, rows, commits - 1)? != Some(commits)
+                    || store.get(r, at, rows, commits)? != None {
                     fail("projector did not bind at the configured commit threshold")
                 }
                 rebound = true
             }
             if !published_image && row.image != None {
-                if list.len(row.generations) != 1 || row.generations[0].rows != second_turn ||
-                    store.get(r, at, rows, second_turn)? != None {
+                if list.len(row.generations) != 1
+                    || row.generations[0].rows != second_turn
+                    || store.get(r, at, rows, second_turn)? != None {
                     fail("projector did not publish the covered writes before the next call")
                 }
                 published_image = true
             }
         }
     }
-    if rebound != enabled || published_image != enabled || store.get(r, store.snapshot(kept), rows,
-        second_turn)? != Some(second_turn + 1) {
+    if rebound != enabled
+        || published_image != enabled
+        || store.get(r, store.snapshot(kept), rows, second_turn)? != Some(second_turn + 1) {
         fail("projection or last write differed from the active job policy")
     }
     store.close(take kept)
@@ -588,8 +876,13 @@ type UpkeepProxyFile {
     cursor: u64
 }
 
-fn upkeep_proxy_read_bytes(mut server: Served[DirOp], mut req: Call[DirOp], data: Bytes, at: u64,
-    limit: u64) -> u64 {
+fn upkeep_proxy_read_bytes(
+    mut server: Served[DirOp],
+    mut req: Call[DirOp],
+    data: Bytes,
+    at: u64,
+    limit: u64,
+) -> u64 {
     let available = int.saturating_sub(list.len(data), at)
     let n = order.min(limit, available)
     if n == 0 {
@@ -599,8 +892,13 @@ fn upkeep_proxy_read_bytes(mut server: Served[DirOp], mut req: Call[DirOp], data
     }
 }
 
-fn upkeep_proxy_read_file(mut server: Served[DirOp], mut req: Call[DirOp], mut file: HostFile,
-    offset: Option[u64], limit: u64) -> DirReply waits {
+fn upkeep_proxy_read_file(
+    mut server: Served[DirOp],
+    mut req: Call[DirOp],
+    mut file: HostFile,
+    offset: Option[u64],
+    limit: u64,
+) -> DirReply waits {
     let mut buf: Bytes = list.with_capacity(order.min(limit, 1048576u64))
     let got = match offset {
         Some(at) => host.read_at(mut file, at, mut buf),
@@ -656,8 +954,16 @@ fn upkeep_proxy_serve(take args: UpkeepProxyArgs) -> u64 waits {
                             Ok(take opened) => {
                                 let id = next_id
                                 next_id += 1u64
-                                map.insert(mut files, id, UpkeepProxyFile(file: take opened,
-                                    name: take name, direct: true, cursor: 0u64))
+                                map.insert(
+                                    mut files,
+                                    id,
+                                    UpkeepProxyFile(
+                                        file: take opened,
+                                        name: take name,
+                                        direct: true,
+                                        cursor: 0u64,
+                                    ),
+                                )
                                 File(id)
                             },
                             Error(e) => Failed(e),
@@ -668,8 +974,16 @@ fn upkeep_proxy_serve(take args: UpkeepProxyArgs) -> u64 waits {
                         Ok(take opened) => {
                             let id = next_id
                             next_id += 1u64
-                            map.insert(mut files, id, UpkeepProxyFile(file: take opened,
-                                name: take name, direct: false, cursor: 0u64))
+                            map.insert(
+                                mut files,
+                                id,
+                                UpkeepProxyFile(
+                                    file: take opened,
+                                    name: take name,
+                                    direct: false,
+                                    cursor: 0u64,
+                                ),
+                            )
                             File(id)
                         },
                         Error(e) => Failed(e),
@@ -744,8 +1058,13 @@ fn upkeep_proxy_serve(take args: UpkeepProxyArgs) -> u64 waits {
             Read(file: id, room: limit) => {
                 let mut entry = option.unwrap(map.remove(mut files, id))
                 let out: DirReply = if !entry.direct && entry.name == masked_pack {
-                    let n = upkeep_proxy_read_bytes(mut server, mut req, page_cache, entry.cursor,
-                        limit)
+                    let n = upkeep_proxy_read_bytes(
+                        mut server,
+                        mut req,
+                        page_cache,
+                        entry.cursor,
+                        limit,
+                    )
                     entry.cursor += n
                     Count(n)
                 } else {
@@ -832,8 +1151,10 @@ fn upkeep_proxy_serve(take args: UpkeepProxyArgs) -> u64 waits {
                 out
             },
             Close(file: id) => {
-                let UpkeepProxyFile(file: take opened, ..) = option.unwrap(
-                    map.remove(mut files, id))
+                let UpkeepProxyFile(
+                    file: take opened,
+                    ..,
+                ) = option.unwrap(map.remove(mut files, id))
                 match host.close(take opened) {
                     Ok(()) => Done,
                     Error(e) => Failed(e),
@@ -869,26 +1190,39 @@ fn upkeep_proxy_serve(take args: UpkeepProxyArgs) -> u64 waits {
 // sim.fs, repairs it, and falls back to BufferedFallback when uncached reads
 // are unavailable.
 @test
-fn test_upkeep_scrub_catches_device_rot(random: Random, tasks: Tasks, trace_sink: Telemetry) ->
-    Result[(), store.Error] waits {
+fn test_upkeep_scrub_catches_device_rot(
+    random: Random,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), store.Error] waits {
     let (time, take clock_hand) = provide.clock(1000u64, 1000u64)
     let mut wall = take clock_hand
-    let (sim_dir, sim_server) = fate_crash_mount(tasks, time, std.sim.fs.new(),
-        std.sim.world.plan(0u64))
+    let (
+        sim_dir,
+        sim_server,
+    ) = fate_crash_mount(tasks, time, std.sim.fs.new(), std.sim.world.plan(0u64))
     let (ctrl_tx, ctrl_rx): (Sender[UpkeepProxyCmd], Receiver[UpkeepProxyCmd]) = channel.new(4u64)
     let (proxy_dir, proxy_port) = provide.dir(bytes 1048576u64)
-    let proxy_task = task.spawn(tasks, bytes 1048576u64,
+    let proxy_task = task.spawn(
+        tasks,
+        bytes 1048576u64,
         UpkeepProxyArgs(base: sim_dir, port: take proxy_port, ctrl: take ctrl_rx),
-        upkeep_proxy_serve)
+        upkeep_proxy_serve,
+    )
     let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     let mut db = store.open(tasks, proxy_dir, time, random, options)?
     let mut schema = store.declare(db, Migrate)?
     let decl = store.declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let rows = store.finish(mut schema, take decl)?
     let _ = store.seal(mut db, take schema)?
-    let Committed(_) = store.run(mut db, None, rows, fn(mut tx, handle) -> Result[(), store.Error] {
-        store.put(mut tx, handle, 0u64, 42u64)
-    })? else {
+    let Committed(_) = store.run(
+        mut db,
+        None,
+        rows,
+        fn(mut tx, handle) -> Result[(), store.Error] {
+            store.put(mut tx, handle, 0u64, 42u64)
+        },
+    )? else {
         fail("device scrub fixture row did not commit")
     }
     let _ = store.checkpoint(mut db)?
@@ -914,13 +1248,31 @@ fn test_upkeep_scrub_catches_device_rot(random: Random, tasks: Tasks, trace_sink
     }
     let (out, _from): (PublisherPost, PublisherInbox) = publisher_channel(4u64, RowsOnly)
     let entries: Registry[(), ()] = registry()
-    let mut hd = Head(publisher_funded: store.reader_pins_active(db), db: take db,
-        publish_images: true, anonymous: anonymous_streams(), r: take entries, h: arc.new(()),
-        out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
-        held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, session: None, desk: no_desk(),
+    let mut hd = Head(
+        publisher_funded: store.reader_pins_active(db),
+        db: take db,
+        publish_images: true,
+        anonymous: anonymous_streams(),
+        r: take entries,
+        h: arc.new(()),
+        out: take out,
+        busy: map.new(),
+        waiting: list.new(),
+        group: list.new(),
+        last: None,
+        held: list.new(),
+        wakes: false,
+        minted: 0u64,
+        ports: head_ports(),
+        cut: false,
+        trigger_drive: None,
+        parked: list.new(),
+        recovery: None,
+        session: None,
+        desk: no_desk(),
         upkeep: upkeep(operator.upkeep_defaults()),
-        tel: head_telemetry(trace_sink, random, 1000000))
+        tel: head_telemetry(trace_sink, random, 1000000),
+    )
     clock.advance_to(mut wall, 1001u64)
     let _ = host.mono_ns(time)
     if !advance_maintenance(mut hd)? {
@@ -955,17 +1307,36 @@ fn test_upkeep_scrub_catches_device_rot(random: Random, tasks: Tasks, trace_sink
     result.unwrap(channel.send(ctrl_tx, SetMask(string.new(), list.new(), false)))
     let (out2, _from2): (PublisherPost, PublisherInbox) = publisher_channel(4u64, RowsOnly)
     let entries2: Registry[(), ()] = registry()
-    let mut hd2 = Head(publisher_funded: store.reader_pins_active(reopened), db: take reopened,
-        publish_images: true, anonymous: anonymous_streams(), r: take entries2, h: arc.new(()),
-        out: take out2, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
-        held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, session: None, desk: no_desk(),
+    let mut hd2 = Head(
+        publisher_funded: store.reader_pins_active(reopened),
+        db: take reopened,
+        publish_images: true,
+        anonymous: anonymous_streams(),
+        r: take entries2,
+        h: arc.new(()),
+        out: take out2,
+        busy: map.new(),
+        waiting: list.new(),
+        group: list.new(),
+        last: None,
+        held: list.new(),
+        wakes: false,
+        minted: 0u64,
+        ports: head_ports(),
+        cut: false,
+        trigger_drive: None,
+        parked: list.new(),
+        recovery: None,
+        session: None,
+        desk: no_desk(),
         upkeep: upkeep(operator.upkeep_defaults()),
-        tel: head_telemetry(trace_sink, random, 1000000))
+        tel: head_telemetry(trace_sink, random, 1000000),
+    )
     clock.advance_to(mut wall, 2000u64)
     let _ = host.mono_ns(time)
-    if !advance_maintenance(mut hd2)? || hd2.upkeep.tours != 1u64 || hd2.upkeep.scrub_faults !=
-        0u64 {
+    if !advance_maintenance(mut hd2)?
+        || hd2.upkeep.tours != 1u64
+        || hd2.upkeep.scrub_faults != 0u64 {
         fail("fallback upkeep scrub did not finish clean after repair")
     }
     let Some(fb_hist) = store.scrub_history(hd2.db)? else {

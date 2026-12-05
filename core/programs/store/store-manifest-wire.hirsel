@@ -64,37 +64,80 @@ pub type PageManifest: shareable + send {
 
 pub fn page_manifest_empty(limits: types.LimitsRep, streams_max: u64) -> PageManifest {
     let zero = page_layout.unlocated(0)
-    let roots = pages.LocatedRoots(collections: zero, streams: zero, catalog: zero,
-        keyed: list.new())
+    let roots = pages.LocatedRoots(
+        collections: zero,
+        streams: zero,
+        catalog: zero,
+        keyed: list.new(),
+    )
     let mut branches: List[LocatedBranch] = list.with_capacity(1)
-    list.push(mut branches, LocatedBranch(id: 0, name: "main", parent: 0, forked_at: 0, version: 0,
-        at: 0, roots: roots))
-    PageManifest(generation: 1, fence: 0, inline: 1024, limits: limits, streams_max, next_stamp: 1,
-        next_branch: 1, next_table: 1, next_pack: 1, first_live: 1, prev_first: 1,
-        account_memory: 0, account_tiered: 0, lineage: zero, deferred_frees: zero, deferred_next: 0,
-        binding_id: 0, main_transition: false, origin: None, sweep: SweepCursor(position: 0,
-        epoch: 0, digest: 0), pack_root: zero, branches: take branches, pins: list.new())
+    list.push(
+        mut branches,
+        LocatedBranch(
+            id: 0,
+            name: "main",
+            parent: 0,
+            forked_at: 0,
+            version: 0,
+            at: 0,
+            roots: roots,
+        ),
+    )
+    PageManifest(
+        generation: 1,
+        fence: 0,
+        inline: 1024,
+        limits: limits,
+        streams_max,
+        next_stamp: 1,
+        next_branch: 1,
+        next_table: 1,
+        next_pack: 1,
+        first_live: 1,
+        prev_first: 1,
+        account_memory: 0,
+        account_tiered: 0,
+        lineage: zero,
+        deferred_frees: zero,
+        deferred_next: 0,
+        binding_id: 0,
+        main_transition: false,
+        origin: None,
+        sweep: SweepCursor(position: 0, epoch: 0, digest: 0),
+        pack_root: zero,
+        branches: take branches,
+        pins: list.new(),
+    )
 }
 
 pub fn page_manifest_size(m: PageManifest) -> u64 {
     let mut size = MANIFEST_FIXED_BYTES
     for item in m.branches {
-        size = int.saturating_add(size, pages.branch_record_bytes(item.name) +
-            keyed_root_record_bytes(item.roots.keyed))
+        size = int.saturating_add(
+            size,
+            pages.branch_record_bytes(item.name) + keyed_root_record_bytes(item.roots.keyed),
+        )
     }
     for held in m.pins {
-        size = int.saturating_add(size, pages.pin_record_bytes(held.name) + keyed_root_record_bytes(
-            held.roots.keyed))
+        size = int.saturating_add(
+            size,
+            pages.pin_record_bytes(held.name) + keyed_root_record_bytes(held.roots.keyed),
+        )
     }
     size
 }
 
 pub fn page_manifest_file_size(payload: u64, fence: u32) -> u64 {
-    72 + 16 + payload + (if fence == 0 {
-        0u64
-    } else {
-        20u64
-    })
+    72
+        + 16
+        + payload
+        + (
+            if fence == 0 {
+                0u64
+            } else {
+                20u64
+            }
+        )
 }
 
 pub fn put_page_ptr(mut out: Bytes, ptr: page_layout.PagePtr) {
@@ -136,9 +179,17 @@ pub fn append_page_manifest_fields(mut raw: Bytes, m: PageManifest) -> Result[()
     Ok(())
 }
 
-pub fn append_page_manifest_branch(mut raw: Bytes, id: u32, name: String, parent: u32,
-    forked_at: u64, head: u64, at: u64, roots: pages.LocatedRoots, main_transition: bool) -> Result[
-    (), types.Failure] {
+pub fn append_page_manifest_branch(
+    mut raw: Bytes,
+    id: u32,
+    name: String,
+    parent: u32,
+    forked_at: u64,
+    head: u64,
+    at: u64,
+    roots: pages.LocatedRoots,
+    main_transition: bool,
+) -> Result[(), types.Failure] {
     types.capacity(format.le(mut raw, int.widen(id), 4))?
     types.capacity(format.disk_put_name(mut raw, name))?
     types.capacity(format.le(mut raw, int.widen(parent), 4))?
@@ -146,15 +197,26 @@ pub fn append_page_manifest_branch(mut raw: Bytes, id: u32, name: String, parent
     types.capacity(format.le(mut raw, head, 8))?
     types.capacity(format.le(mut raw, at, 8))?
     put_located_roots(mut raw, roots)
-    types.capacity(format.le(mut raw, if main_transition {
-        2u64
-    } else {
-        0u64
-    }, 1))
+    types.capacity(format.le(
+        mut raw,
+        if main_transition {
+            2u64
+        } else {
+            0u64
+        },
+        1,
+    ))
 }
 
-pub fn append_page_manifest_pin(mut raw: Bytes, owner: pages.PinOwner, name: String, branch_id: u32,
-    held_at: u64, roots: pages.LocatedRoots, watermark: u64) -> Result[(), types.Failure] {
+pub fn append_page_manifest_pin(
+    mut raw: Bytes,
+    owner: pages.PinOwner,
+    name: String,
+    branch_id: u32,
+    held_at: u64,
+    roots: pages.LocatedRoots,
+    watermark: u64,
+) -> Result[(), types.Failure] {
     types.capacity(format.le(mut raw, pin_owner_tag(owner), 1))?
     types.capacity(format.le(mut raw, string.byte_len(name), 1))?
     list.append(mut raw, string.as_bytes(name))
@@ -164,8 +226,11 @@ pub fn append_page_manifest_pin(mut raw: Bytes, owner: pages.PinOwner, name: Str
     types.capacity(format.le(mut raw, watermark, 8))
 }
 
-fn append_keyed_roots(mut raw: Bytes, holder: u64, roots: pages.LocatedRoots) -> Result[(),
-    types.Failure] {
+fn append_keyed_roots(
+    mut raw: Bytes,
+    holder: u64,
+    roots: pages.LocatedRoots,
+) -> Result[(), types.Failure] {
     if list.len(roots.keyed) != 0 {
         types.capacity(format.le(mut raw, holder, 4))?
         for ptr in roots.keyed {
@@ -179,13 +244,29 @@ fn append_page_manifest(mut raw: Bytes, m: PageManifest) -> Result[(), types.Fai
     append_page_manifest_fields(mut raw, m)?
     types.capacity(format.le(mut raw, list.len(m.branches), 4))?
     for item in m.branches {
-        append_page_manifest_branch(mut raw, item.id, item.name, item.parent, item.forked_at,
-            item.version, item.at, item.roots, item.id == 0 && m.main_transition)?
+        append_page_manifest_branch(
+            mut raw,
+            item.id,
+            item.name,
+            item.parent,
+            item.forked_at,
+            item.version,
+            item.at,
+            item.roots,
+            item.id == 0 && m.main_transition,
+        )?
     }
     types.capacity(format.le(mut raw, list.len(m.pins), 4))?
     for held in m.pins {
-        append_page_manifest_pin(mut raw, held.owner, held.name, held.branch, held.version,
-            held.roots, held.watermark)?
+        append_page_manifest_pin(
+            mut raw,
+            held.owner,
+            held.name,
+            held.branch,
+            held.version,
+            held.roots,
+            held.watermark,
+        )?
     }
     types.capacity(format.le(mut raw, m.streams_max, 8))?
     for slot in 0u64 .. list.len(m.branches) {
@@ -197,28 +278,43 @@ fn append_page_manifest(mut raw: Bytes, m: PageManifest) -> Result[(), types.Fai
     Ok(())
 }
 
-fn read_page_ptr(file: String, raw: Bytes, mut at: u64) -> Result[page_layout.PagePtr,
-    types.Failure] {
+fn read_page_ptr(
+    file: String,
+    raw: Bytes,
+    mut at: u64,
+) -> Result[page_layout.PagePtr, types.Failure] {
     if at > list.len(raw) || list.len(raw) - at < 36 {
         return Error(format.disk_fault(file, at, Truncated))
     }
-    let ptr = page_layout.decode_ptr(list.slice(raw, at, at + 36)) ?=> |_| format.disk_fault(file,
-        at, Malformed)
+    let ptr = page_layout.decode_ptr(list.slice(raw, at, at + 36))
+        ?=> |_| format.disk_fault(file, at, Malformed)
     at += 36
     Ok(ptr)
 }
 
-fn read_located_roots(file: String, raw: Bytes, mut at: u64) -> Result[pages.LocatedRoots,
-    types.Failure] {
+fn read_located_roots(
+    file: String,
+    raw: Bytes,
+    mut at: u64,
+) -> Result[pages.LocatedRoots, types.Failure] {
     let collections = read_page_ptr(file, raw, mut at)?
     let streams = read_page_ptr(file, raw, mut at)?
     let catalog = read_page_ptr(file, raw, mut at)?
-    Ok(pages.LocatedRoots(collections: collections, streams: streams, catalog: catalog,
-        keyed: list.new()))
+    Ok(pages.LocatedRoots(
+        collections: collections,
+        streams: streams,
+        catalog: catalog,
+        keyed: list.new(),
+    ))
 }
 
-fn read_keyed_roots(file: String, raw: Bytes, mut at: u64, mut branches: List[LocatedBranch],
-    mut pins: List[LocatedPin]) -> Result[(), types.Failure] {
+fn read_keyed_roots(
+    file: String,
+    raw: Bytes,
+    mut at: u64,
+    mut branches: List[LocatedBranch],
+    mut pins: List[LocatedPin],
+) -> Result[(), types.Failure] {
     let branch_count = list.len(branches)
     let holders = branch_count + list.len(pins)
     let mut next_holder = 0u64
@@ -247,8 +343,11 @@ fn read_keyed_roots(file: String, raw: Bytes, mut at: u64, mut branches: List[Lo
     Ok(())
 }
 
-pub fn decode_page_manifest(file: String, raw: Bytes, number: u64) -> Result[PageManifest,
-    types.Failure] {
+pub fn decode_page_manifest(
+    file: String,
+    raw: Bytes,
+    number: u64,
+) -> Result[PageManifest, types.Failure] {
     if list.len(raw) > MANIFEST_LIMIT {
         return Error(format.disk_fault(file, 0, Malformed))
     }
@@ -284,8 +383,12 @@ pub fn decode_page_manifest(file: String, raw: Bytes, number: u64) -> Result[Pag
     let epoch = format.disk_number(file, raw, mut at, 8)?
     let digest = format.disk_number(file, raw, mut at, 8)?
     let sweep = SweepCursor(position: sweep_position, epoch: epoch, digest: digest)
-    if next_stamp == 0 || next_table == 0 || next_pack == 0 || first_live == 0 || prev_first == 0 ||
-        prev_first > first_live {
+    if next_stamp == 0
+        || next_table == 0
+        || next_pack == 0
+        || first_live == 0
+        || prev_first == 0
+        || prev_first > first_live {
         return Error(format.disk_fault(file, at, Malformed))
     }
     let pack_root = read_page_ptr(file, raw, mut at)?
@@ -317,8 +420,18 @@ pub fn decode_page_manifest(file: String, raw: Bytes, number: u64) -> Result[Pag
             },
             _ => return Error(format.disk_fault(file, at - 1, Malformed)),
         }
-        list.push(mut branches, LocatedBranch(id: id, name: take name, parent: parent,
-            forked_at: forked_at, version: head, at: wall, roots: roots))
+        list.push(
+            mut branches,
+            LocatedBranch(
+                id: id,
+                name: take name,
+                parent: parent,
+                forked_at: forked_at,
+                version: head,
+                at: wall,
+                roots: roots,
+            ),
+        )
     }
     let pin_count = format.disk_count(file, raw, mut at, 130)?
     let mut pins: List[LocatedPin] = list.with_capacity(pin_count)
@@ -338,42 +451,76 @@ pub fn decode_page_manifest(file: String, raw: Bytes, number: u64) -> Result[Pag
         let head = format.disk_number(file, raw, mut at, 8)?
         let roots = read_located_roots(file, raw, mut at)?
         let watermark = format.disk_number(file, raw, mut at, 8)?
-        list.push(mut pins, LocatedPin(owner: owner, name: take name, branch: branch_id,
-            version: head, roots: roots, watermark: watermark))
+        list.push(
+            mut pins,
+            LocatedPin(
+                owner: owner,
+                name: take name,
+                branch: branch_id,
+                version: head,
+                roots: roots,
+                watermark: watermark,
+            ),
+        )
     }
     let streams_max = format.disk_number(file, raw, mut at, 8)?
     read_keyed_roots(file, raw, mut at, mut branches, mut pins)?
-    Ok(PageManifest(generation: generation, fence: 0, inline: inline, limits: limits, streams_max,
-        next_stamp: next_stamp, next_branch: next_branch, next_table: next_table,
-        next_pack: next_pack, first_live: first_live, prev_first: prev_first,
-        account_memory: account_memory, account_tiered: account_tiered, lineage: lineage,
-        deferred_frees: deferred_frees, deferred_next: deferred_next, binding_id: binding_id,
-        main_transition, origin: None, sweep: sweep, pack_root: pack_root, branches: take branches,
-        pins: take pins))
+    Ok(PageManifest(
+        generation: generation,
+        fence: 0,
+        inline: inline,
+        limits: limits,
+        streams_max,
+        next_stamp: next_stamp,
+        next_branch: next_branch,
+        next_table: next_table,
+        next_pack: next_pack,
+        first_live: first_live,
+        prev_first: prev_first,
+        account_memory: account_memory,
+        account_tiered: account_tiered,
+        lineage: lineage,
+        deferred_frees: deferred_frees,
+        deferred_next: deferred_next,
+        binding_id: binding_id,
+        main_transition,
+        origin: None,
+        sweep: sweep,
+        pack_root: pack_root,
+        branches: take branches,
+        pins: take pins,
+    ))
 }
 
 pub fn manifest_account(m: PageManifest) -> u64 {
     m.account_memory + m.account_tiered
 }
 
-pub fn cut_manifest_size[in installed, in proposed](input: CutInput[in installed, in proposed]) ->
-    u64 {
+pub fn cut_manifest_size[in installed, in proposed](
+    input: CutInput[in installed, in proposed],
+) -> u64 {
     let records = match input.change {
         CutAddHead(head, _) => input.record_bytes + branch_root_bytes(head.name, head.roots),
-        CutRemoveHead(slot) => input.record_bytes - branch_root_bytes(input.heads[slot].name,
-            input.heads[slot].roots),
+        CutRemoveHead(
+            slot,
+        ) => input.record_bytes -
+            branch_root_bytes(input.heads[slot].name, input.heads[slot].roots),
         CutReplaceMain(roots, _, _, _, gone, drop_pin) => {
             let removed = match gone {
                 Some(slot) => branch_root_bytes(input.heads[slot].name, input.heads[slot].roots),
                 None => 0u64,
             }
             let unpinned = match drop_pin {
-                Some(pin_slot) => pin_root_bytes(input.pins[pin_slot].name,
-                    input.pins[pin_slot].roots),
+                Some(
+                    pin_slot,
+                ) => pin_root_bytes(input.pins[pin_slot].name, input.pins[pin_slot].roots),
                 None => 0u64,
             }
-            input.record_bytes - removed - unpinned - keyed_root_record_bytes(
-                input.heads[0u64].roots.keyed) + keyed_root_record_bytes(roots.keyed)
+            input.record_bytes -
+                removed -
+                unpinned -
+                keyed_root_record_bytes(input.heads[0u64].roots.keyed)
+                + keyed_root_record_bytes(roots.keyed)
         },
         CutAddPin(held, _) => input.record_bytes + pin_root_bytes(held.name, held.roots),
         CutRemovePins(slots) => {
@@ -383,10 +530,15 @@ pub fn cut_manifest_size[in installed, in proposed](input: CutInput[in installed
             }
             left
         },
-        CutReplacePin(slot, held, _) => input.record_bytes - pin_root_bytes(input.pins[slot].name,
-            input.pins[slot].roots) + pin_root_bytes(held.name, held.roots),
+        CutReplacePin(
+            slot,
+            held,
+            _,
+        ) => input.record_bytes -
+            pin_root_bytes(input.pins[slot].name, input.pins[slot].roots)
+            + pin_root_bytes(held.name, held.roots),
         _ => input.record_bytes,
     }
-    page_manifest_file_size(MANIFEST_FIXED_BYTES + records, input.fence) + restore_origin_bytes(
-        input.origin)
+    page_manifest_file_size(MANIFEST_FIXED_BYTES + records, input.fence)
+        + restore_origin_bytes(input.origin)
 }

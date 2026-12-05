@@ -16,8 +16,13 @@ pub type DueRow {
 }
 
 // The due rows of the first expiry indexes in catalog order, up to the limits.
-pub fn due_rows(roots: pages.Roots, owner: indexes.IndexOwner, now: u64, rows: u64,
-    byte_limit: u64) -> Result[List[DueRow], types.Failure] {
+pub fn due_rows(
+    roots: pages.Roots,
+    owner: indexes.IndexOwner,
+    now: u64,
+    rows: u64,
+    byte_limit: u64,
+) -> Result[List[DueRow], types.Failure] {
     let mut out: List[DueRow] = list.new()
     let mut taken = 0u64
     // Only a table this release binds an index on can have a bound expiry
@@ -41,31 +46,45 @@ pub fn due_rows(roots: pages.Roots, owner: indexes.IndexOwner, now: u64, rows: u
             std.codec.encode_key(std.codec.key_u64(), mut k, now + 1)
             take k
         }
-        let mut due = read.byte_cursor(roots.collections, Included(catalog.prefix(record.id)?),
-            high)?
+        let mut due = read.byte_cursor(
+            roots.collections,
+            Included(catalog.prefix(record.id)?),
+            high,
+        )?
         // Unbounded: walks a cursor until its rows run out.
         while let Some((take entry_key, _)) = catalog.next_bytes(mut due)? forever {
             let primary = types.copied(list.slice(entry_key, 12, list.len(entry_key)))?
-            let size = match pages.get_page_row(roots.collections, catalog.logical_key(record.owner,
-                primary)?) {
+            let size = match pages.get_page_row(
+                roots.collections,
+                catalog.logical_key(record.owner, primary)?,
+            ) {
                 Some(row) => list.len(row),
                 None => 0u64,
             }
-            if list.len(out) != 0 && (list.len(out) == rows || int.saturating_add(taken, size) >
-                byte_limit) {
+            if list.len(out) != 0
+                && (list.len(out) == rows || int.saturating_add(taken, size) > byte_limit) {
                 return Ok(take out)
             }
             taken = int.saturating_add(taken, size)
-            list.push(mut out, DueRow(table: record.owner, schema: indexes.value_schema(extractor),
-                primary: take primary))
+            list.push(
+                mut out,
+                DueRow(
+                    table: record.owner,
+                    schema: indexes.value_schema(extractor),
+                    primary: take primary,
+                ),
+            )
         }
     }
     Ok(take out)
 }
 
 // A row's one entry `id ‖ at u64 BE ‖ primary`, or none.
-pub fn expiry_entries(id: u32, at: Option[u64], primary: Bytes) -> Result[indexes.IndexValue,
-    types.Failure] {
+pub fn expiry_entries(
+    id: u32,
+    at: Option[u64],
+    primary: Bytes,
+) -> Result[indexes.IndexValue, types.Failure] {
     let mut keys: List[Bytes] = list.new()
     if let Some(time) = at {
         let mut row = catalog.prefix(id)?

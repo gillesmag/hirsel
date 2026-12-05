@@ -1,11 +1,27 @@
 // Use the existing retention plan and recorder on an empty native Directory.
-pub fn chaos_retention(root: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout) -> Result[(),
-    Exit] waits {
+pub fn chaos_retention(
+    root: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    out: Stdout,
+) -> Result[(), Exit] waits {
     let plan = rt_plan()
-    let mut st = CsimState(history: list.new(), held: list.new(), tiered: 0, write_faults: false,
-        scripted: false, damage_seen: false, tiered_names: map.new(), damage: string.new(),
-        faulted: false, stats: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], at: 0,
-        note: string.new(), trace: Some(rt_new()))
+    let mut st = CsimState(
+        history: list.new(),
+        held: list.new(),
+        tiered: 0,
+        write_faults: false,
+        scripted: false,
+        damage_seen: false,
+        tiered_names: map.new(),
+        damage: string.new(),
+        faulted: false,
+        stats: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        at: 0,
+        note: string.new(),
+        trace: Some(rt_new()),
+    )
     list.push(mut st.history, csim_empty())
     result.unwrap(host.mkdir(root, "s"))
     let d = result.unwrap(host.open_dir(root, "s"))
@@ -17,8 +33,8 @@ pub fn chaos_retention(root: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout
             db = result.unwrap(open(tasks, d, c, r, clone(plan.options)))
             result.unwrap(rt_reopen(db, root, mut st))
         } else {
-            let action = result.unwrap(csim_step(mut db, tasks, c, r, root, plan.options, rows,
-                mut st, step))
+            let action = result
+                .unwrap(csim_step(mut db, tasks, c, r, root, plan.options, rows, mut st, step))
             if !csim_go(action) {
                 fail("native retention step failed")
             }

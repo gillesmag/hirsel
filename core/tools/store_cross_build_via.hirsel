@@ -30,13 +30,22 @@ fn project(key: u64, row: Row) -> Result[u64, Capacity] {
     Ok(key + row.decoded)
 }
 
-fn schema(mut d: store.Declare) -> Result[(store.Table[u64, Row], store.Index[u64, u64, Row, u64]),
-    store.Error] {
+fn schema(
+    mut d: store.Declare,
+) -> Result[(store.Table[u64, Row], store.Index[u64, u64, Row, u64]), store.Error] {
     let key = std.codec.key_u64()
     let value: std.codec.Codec[Row] = std.codec.of()
     let mut rows = store.declare_table(mut d, "rows", key, value)?
-    let index = store.covering(mut d, mut rows, "cover", Many, code.describe(by), key,
-        code.describe(project), std.codec.of_u64())?
+    let index = store.covering(
+        mut d,
+        mut rows,
+        "cover",
+        Many,
+        code.describe(by),
+        key,
+        code.describe(project),
+        std.codec.of_u64(),
+    )?
     let table = store.finish(mut d, take rows)?
     Ok((table, index))
 }
@@ -49,11 +58,20 @@ fn write_rows(mut db: store.Db, table: store.Table[u64, Row], argv: Args) waits 
         }
         let k: u64 = result.unwrap(int.parse(key))
         let v: u64 = result.unwrap(int.parse(value))
-        let outcome = result.unwrap(store.run(mut db, None, (store.copy_env(table), k, v), fn(
-            mut tx, data) -> Result[(), store.Error] {
-            store.put(mut tx, data.0, data.1, Row(wire: Wire(value: data.2), decoded: decode_value(
-                data.2)))
-        }))
+        let outcome = result
+            .unwrap(store.run(
+            mut db,
+            None,
+            (store.copy_env(table), k, v),
+            fn(mut tx, data) -> Result[(), store.Error] {
+                store.put(
+                    mut tx,
+                    data.0,
+                    data.1,
+                    Row(wire: Wire(value: data.2), decoded: decode_value(data.2)),
+                )
+            },
+        ))
         let Committed(committed) = outcome else {
             fail("L103(c): write refused")
         }
@@ -64,15 +82,21 @@ fn write_rows(mut db: store.Db, table: store.Table[u64, Row], argv: Args) waits 
 
 fn report_entries(db: store.Db, index: store.Index[u64, u64, Row, u64], out: Stdout) waits {
     let handle = result.unwrap(store.reader(db, 0))
-    let observed = result.unwrap(store.look(handle, store.snapshot(db), None, store.copy_env(index),
+    let observed = result
+        .unwrap(store.look(
+        handle,
+        store.snapshot(db),
+        None,
+        store.copy_env(index),
         fn(tx, cover) -> Result[List[(u64, u64, u64)], store.Error] {
-        let mut cursor = store.entries(tx, cover, Unbounded, Unbounded)?
-        let mut rows: List[(u64, u64, u64)] = list.new()
-        while let Some(entry) = store.next_entry(mut cursor)? {
-            list.push(mut rows, entry)
-        }
-        Ok(take rows)
-    }))
+            let mut cursor = store.entries(tx, cover, Unbounded, Unbounded)?
+            let mut rows: List[(u64, u64, u64)] = list.new()
+            while let Some(entry) = store.next_entry(mut cursor)? {
+                list.push(mut rows, entry)
+            }
+            Ok(take rows)
+        },
+    ))
     let Seen(store.Seen(value: Ok(take entries), ..)) = take observed else {
         fail("L103(c): cannot read covering entries")
     }
@@ -88,8 +112,14 @@ fn report_entries(db: store.Db, index: store.Index[u64, u64, Row, u64], out: Std
     }
 }
 
-pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout) -> Result[(),
-    Exit] waits {
+pub fn main(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    argv: Args,
+    out: Stdout,
+) -> Result[(), Exit] waits {
     let phase = option.unwrap(args.get(argv, 0))
     let value: std.codec.Codec[Row] = std.codec.of()
     let mut schema: Bytes = list.new()

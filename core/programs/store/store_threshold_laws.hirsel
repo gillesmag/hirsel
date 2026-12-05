@@ -1,23 +1,34 @@
 // Refuse the real task reservation with a known payer balance. The plan,
 // submitted group and writer allocations are those of a normal Directory.
-fn threshold_short_spawn(tasks: Tasks, grant: u64, take job: BgCutJob) -> Result[Task[Result[(),
-    types.Failure]], Capacity] {
-    let spawned = result.unwrap(bound bytes 0 {
-        bg_cut_spawn(tasks, grant, take job)
-    })
+fn threshold_short_spawn(
+    tasks: Tasks,
+    grant: u64,
+    take job: BgCutJob,
+) -> Result[Task[Result[(), types.Failure]], Capacity] {
+    let spawned = result.unwrap(
+        bound bytes 0 {
+            bg_cut_spawn(tasks, grant, take job)
+        },
+    )
     match take spawned {
-        Error(c) if c.available == 0 && Some(c.requested) == charge.task(bytes[Result[(),
-            types.Failure]], grant) => Error(c),
+        Error(
+            c,
+        ) if c.available == 0
+            && Some(c.requested)
+                == charge.task(bytes[Result[(), types.Failure]], grant) => Error(c),
         _ => fail("expected the task reservation to exceed the worker grant"),
     }
 }
 
 fn threshold_arm(mut db: Db) {
     let before = queue_accounting(disk_state(db)).since_cut
-    edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-        state.options.checkpoint_bytes = before
-        state.bg_cut_ops = Some(BgCutOps(spawn: threshold_short_spawn, join: bg_cut_join))
-    })
+    edit_disk(
+        mut db.disk,
+        scoped fn(mut state: DiskState) {
+            state.options.checkpoint_bytes = before
+            state.bg_cut_ops = Some(BgCutOps(spawn: threshold_short_spawn, join: bg_cut_join))
+        },
+    )
 }
 
 // Return a value derived from the previous row, and compare the entire
@@ -25,29 +36,43 @@ fn threshold_arm(mut db: Db) {
 fn threshold_write(mut db: Db, rows: Table[u64, u64]) -> Result[Ticket, Error] waits {
     let frame = db.frame_seq + 1
     let expected = next_call_info(db).id
-    let result = run(mut db, None, rows, fn(mut tx, tbl) -> Result[u64, Error] {
-        let n = option.unwrap(fetch(tx, tbl, 1)?) + 1
-        put(mut tx, tbl, 1, n)?
-        Ok(n)
-    })?
+    let result = run(
+        mut db,
+        None,
+        rows,
+        fn(mut tx, tbl) -> Result[u64, Error] {
+            let n = option.unwrap(fetch(tx, tbl, 1)?) + 1
+            put(mut tx, tbl, 1, n)?
+            Ok(n)
+        },
+    )?
     let Committed(Done(value: 12, ticket, info: Some(ci), ..)) = result else {
         return Error(Missing("threshold lost the crossing transaction"))
     }
     let Journal(seq, branch_id, head) = ticket.mark else {
         return Error(Missing("threshold changed the journal ticket"))
     }
-    if seq != frame || db.frame_seq != frame || branch_id != expected.branch || head !=
-        expected.version || ci.id.version != head || ci.id.branch != branch_id || version(
-        snapshot(db)) != head || ticket.open != open_number(db) || !types.same(ticket.store.hi,
-        ticket.store.lo, db.store.hi, db.store.lo) {
+    if seq != frame
+        || db.frame_seq != frame
+        || branch_id != expected.branch
+        || head != expected.version
+        || ci.id.version != head
+        || ci.id.branch != branch_id
+        || version(snapshot(db)) != head
+        || ticket.open != open_number(db)
+        || !types.same(ticket.store.hi, ticket.store.lo, db.store.hi, db.store.lo) {
         return Error(Missing("threshold duplicated or substituted the crossing frame"))
     }
     Ok(ticket)
 }
 
 @test
-fn test_directory_threshold_writer(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_directory_threshold_writer(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let child = disk_test_directory(d)
     let mut options = csim_publication_options()
     let mut db = open_funded(tasks, child, c, r, options)?
@@ -61,13 +86,18 @@ fn test_directory_threshold_writer(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     threshold_arm(mut db)
     let crossing = threshold_write(mut db, rows)?
     durable(mut db, crossing)?
-    if db.accounting.checkpointed != g + 1 || file_seq(db) != seg + 1 || pages.holder_next_node(
-        db.holders) <= stamp || queue_accounting(disk_state(db)).uncovered != 0 {
+    if db.accounting.checkpointed != g + 1
+        || file_seq(db) != seg + 1
+        || pages.holder_next_node(db.holders) <= stamp
+        || queue_accounting(disk_state(db)).uncovered != 0 {
         return Error(Missing("refused background spawn did not install exactly one writer cut"))
     }
-    edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-        state.options.checkpoint_bytes = options.checkpoint_bytes
-    })
+    edit_disk(
+        mut db.disk,
+        scoped fn(mut state: DiskState) {
+            state.options.checkpoint_bytes = options.checkpoint_bytes
+        },
+    )
     let end = file_end(db)
     let suffix = journal_put_ticket(mut db, rows, 2)?
     durable(mut db, suffix)?
@@ -81,9 +111,11 @@ fn test_directory_threshold_writer(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     let again = open_funded(tasks, child, c, r, options)?
     let rd = reader(again, READER_PIN_MIN)?
     let snap = snapshot(again)
-    if again.accounting.checkpointed != g + 1 || version(snap) != head || queue_accounting(
-        disk_state(again)).uncovered != bytes_out || get(rd, snap, rows, 1)? != Some(12) || get(rd,
-        snap, rows, 2)? != Some(12) {
+    if again.accounting.checkpointed != g + 1
+        || version(snap) != head
+        || queue_accounting(disk_state(again)).uncovered != bytes_out
+        || get(rd, snap, rows, 1)? != Some(12)
+        || get(rd, snap, rows, 2)? != Some(12) {
         return Error(Missing("reopen lost the cut or the acknowledged successor"))
     }
     close(take again)
@@ -102,8 +134,14 @@ type ThresholdImage {
 
 // The no-fault control writes the same frame below threshold so the oracle
 // knows its encoded width even if power is lost before its END is synced.
-fn threshold_frame_width(tasks: Tasks, c: Clock, r: Random, base: std.sim.fs.Fs, rows: Table[u64,
-    u64], options: OpenPlan) -> Result[u64, Error] waits {
+fn threshold_frame_width(
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    base: std.sim.fs.Fs,
+    rows: Table[u64, u64],
+    options: OpenPlan,
+) -> Result[u64, Error] waits {
     let (d, server) = sim_disk_mount(tasks, c, clone(base), std.sim.world.plan(2), CSIM_ROOM)
     let dir = host.open_dir(d, "s") ?=> Io
     let mut db = open_funded(tasks, dir, c, r, options)?
@@ -118,16 +156,39 @@ fn threshold_frame_width(tasks: Tasks, c: Clock, r: Random, base: std.sim.fs.Fs,
     Ok(width)
 }
 
-fn threshold_stop(tasks: Tasks, c: Clock, r: Random, base: std.sim.fs.Fs, rows: Table[u64, u64],
-    options: OpenPlan, k: u64, width: u64) -> Result[ThresholdImage, Error] waits {
-    let (tap, _taps): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) =
-        channel.new(CSIM_TAP)
-    let (gates, gated): (Sender[std.sim.fs.ServeGate], Receiver[std.sim.fs.ServeGate]) =
-        channel.new(1)
-    let counter = latest.new(
-        arc.new(std.sim.fs.GateCounts(all: 0, writes: 0, barriers: 0, sync_dirs: 0)))
-    let (d, server) = sim_disk_mount_tapped_gated(tasks, c, clone(base), std.sim.world.plan(2),
-        CSIM_ROOM, take tap, take gated, latest.handle(counter))
+fn threshold_stop(
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    base: std.sim.fs.Fs,
+    rows: Table[u64, u64],
+    options: OpenPlan,
+    k: u64,
+    width: u64,
+) -> Result[ThresholdImage, Error] waits {
+    let (
+        tap,
+        _taps,
+    ): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(CSIM_TAP)
+    let (
+        gates,
+        gated,
+    ): (Sender[std.sim.fs.ServeGate], Receiver[std.sim.fs.ServeGate]) = channel.new(1)
+    let counter = latest
+        .new(arc.new(std.sim.fs.GateCounts(all: 0, writes: 0, barriers: 0, sync_dirs: 0)))
+    let (
+        d,
+        server,
+    ) = sim_disk_mount_tapped_gated(
+        tasks,
+        c,
+        clone(base),
+        std.sim.world.plan(2),
+        CSIM_ROOM,
+        take tap,
+        take gated,
+        latest.handle(counter),
+    )
     let dir = host.open_dir(d, "s") ?=> Io
     let mut db = open_funded(tasks, dir, c, r, options)?
     let previous = journal_put_ticket(mut db, rows, 1)?
@@ -166,12 +227,27 @@ fn threshold_stop(tasks: Tasks, c: Clock, r: Random, base: std.sim.fs.Fs, rows: 
         }
     }
     drop(take db)
-    Ok(ThresholdImage(image: sim_disk_unmount(take d, take server), gen, floor, seg, prefix,
-        crossed: prefix + width, stopped, installed))
+    Ok(ThresholdImage(
+        image: sim_disk_unmount(take d, take server),
+        gen,
+        floor,
+        seg,
+        prefix,
+        crossed: prefix + width,
+        stopped,
+        installed,
+    ))
 }
 
-fn threshold_recover(tasks: Tasks, c: Clock, r: Random, sample: ThresholdImage, rows: Table[u64,
-    u64], options: OpenPlan, keep: bool) -> Result[u64, Error] waits {
+fn threshold_recover(
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    sample: ThresholdImage,
+    rows: Table[u64, u64],
+    options: OpenPlan,
+    keep: bool,
+) -> Result[u64, Error] waits {
     let mut crashed: std.sim.fs.Fs = clone(sample.image)
     let mut power = ss_cut(keep)
     std.sim.fs.crash(mut crashed, mut power)
@@ -186,17 +262,23 @@ fn threshold_recover(tasks: Tasks, c: Clock, r: Random, sample: ThresholdImage, 
     let complete = if old {
         let path = failure_result_from_rep(manifest.journal_path(sample.seg, ""))?
         let raw = failure_result_from_rep(manifest.disk_read_file(dir, path, SS_FILE_LIMIT))?
-        let h = failure_result_from_rep(
-            manifest.disk_read_header(path, raw, 2, Some(sample.seg), Some(key)))?
+        let h = failure_result_from_rep(manifest.disk_read_header(
+            path,
+            raw,
+            2,
+            Some(sample.seg),
+            Some(key),
+        ))?
         let first = failure_result_from_rep(manifest.disk_read_frame(path, h.context, raw, 72))?
-        if first.kind != 0x0011 || first.end != 72 + sample.prefix || format.read_le(raw,
-            first.payload + 4, 8) != sample.floor {
+        if first.kind != 0x0011
+            || first.end != 72 + sample.prefix
+            || format.read_le(raw, first.payload + 4, 8) != sample.floor {
             return Error(Missing("predecessor lost the acknowledged frame or offset"))
         }
         match manifest.disk_read_frame(path, h.context, raw, first.end) {
             Ok(second) if second.kind == 0x0011 => {
-                if second.end != 72 + sample.crossed || format.read_le(raw, second.payload + 4,
-                    8) != sample.floor + 1 {
+                if second.end != 72 + sample.crossed
+                    || format.read_le(raw, second.payload + 4, 8) != sample.floor + 1 {
                     return Error(Missing("crossing frame has the wrong range"))
                 }
                 true
@@ -204,13 +286,14 @@ fn threshold_recover(tasks: Tasks, c: Clock, r: Random, sample: ThresholdImage, 
             _ => false,
         }
     } else {
-        let Some(h) = failure_result_from_rep(manifest.journal_header(dir, key, m.first_live,
-            None))? else {
+        let Some(
+            h,
+        ) = failure_result_from_rep(manifest.journal_header(dir, key, m.first_live, None))? else {
             return Error(Missing("published cut lost the successor HEADER"))
         }
-        if h.prev_end != 72 + sample.crossed || failure_result_from_rep(
-            journal.disk_end(dir, key, m.first_live))? != Some(72) || m.branches[0].version !=
-            sample.floor + 1 {
+        if h.prev_end != 72 + sample.crossed
+            || failure_result_from_rep(journal.disk_end(dir, key, m.first_live))? != Some(72)
+            || m.branches[0].version != sample.floor + 1 {
             return Error(Missing("published cut named the wrong successor offsets or head"))
         }
         true
@@ -229,8 +312,10 @@ fn threshold_recover(tasks: Tasks, c: Clock, r: Random, sample: ThresholdImage, 
     } else {
         sample.prefix
     }
-    if (sample.installed && old) || version(snap) != expected_head || db.accounting.checkpointed !=
-        m.generation || queue_accounting(disk_state(db)).uncovered != expected_charge {
+    if (sample.installed && old)
+        || version(snap) != expected_head
+        || db.accounting.checkpointed != m.generation
+        || queue_accounting(disk_state(db)).uncovered != expected_charge {
         return Error(Missing("replay did not recover the selected generation and its exact suffix"))
     }
     let rd = reader(db, READER_PIN_MIN)?
@@ -251,11 +336,13 @@ fn threshold_recover(tasks: Tasks, c: Clock, r: Random, sample: ThresholdImage, 
     let _ = validate_directory_graph(dir, id, take m, false)?
     close(take db)?
     let _ = sim_disk_unmount(take d, take server)
-    Ok(if old {
-        1u64
-    } else {
-        2u64
-    })
+    Ok(
+        if old {
+            1u64
+        } else {
+            2u64
+        },
+    )
 }
 
 @test
@@ -263,18 +350,18 @@ fn test_threshold_writer_publication(tasks: Tasks, c: Clock) -> Result[(), Strin
     let r = provide.random(30283)
     let options = csim_publication_options()
     let (base, rows) = ss_base(tasks, c, r, options, 1)?
-    let width = threshold_frame_width(tasks, c, r, base, rows, options) ?=> |e| ss_text(
-        "frame width", e)
+    let width = threshold_frame_width(tasks, c, r, base, rows, options)
+        ?=> |e| ss_text("frame width", e)
     let mut outcomes = 0u64
     let mut split = false
     let mut retired = false
     for k in 0u64 .. 256 {
-        let trial = threshold_stop(tasks, c, r, base, rows, options, k, width) ?=> |e| ss_text(
-            ss_at("threshold cut", k), e)
+        let trial = threshold_stop(tasks, c, r, base, rows, options, k, width)
+            ?=> |e| ss_text(ss_at("threshold cut", k), e)
         let mut images = 0u64
         for keep in [false, true] {
-            images |= threshold_recover(tasks, c, r, trial, rows, options, keep) ?=> |e| ss_text(
-                ss_at("threshold recovery", k), e)
+            images |= threshold_recover(tasks, c, r, trial, rows, options, keep)
+                ?=> |e| ss_text(ss_at("threshold recovery", k), e)
         }
         outcomes |= images
         split = split || images == 3

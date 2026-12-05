@@ -63,8 +63,13 @@ pub fn peer_fresh(state: Freshness, local: LocalHost, node: u64, now: u64) -> bo
     now < fresh_until(state, node) && now < fresh_until(state, local.node)
 }
 
-pub fn may_rpc(members: roster.Roster, state: Freshness, local: LocalHost, node: u64, now: u64) ->
-    bool {
+pub fn may_rpc(
+    members: roster.Roster,
+    state: Freshness,
+    local: LocalHost,
+    node: u64,
+    now: u64,
+) -> bool {
     if local.node == local.controller {
         return true
     }
@@ -77,8 +82,13 @@ pub fn may_rpc(members: roster.Roster, state: Freshness, local: LocalHost, node:
     now < fresh_until(state, local.node) && peer_fresh(state, local, node, now)
 }
 
-pub fn health(members: roster.Roster, state: Freshness, local: LocalHost, node: u64, now: u64) ->
-    Health {
+pub fn health(
+    members: roster.Roster,
+    state: Freshness,
+    local: LocalHost,
+    node: u64,
+    now: u64,
+) -> Health {
     let Some(m) = roster.lookup(members, node) else {
         return UnknownHealth
     }
@@ -112,8 +122,8 @@ pub fn observe(mut state: Freshness, node: u64, sample: Observation, authority: 
     }
     let mut s = seen(state, node)
     if let Some(old) = s.observation {
-        if old.controller_incarnation > authority || (old.controller_incarnation == authority &&
-            old.stamp >= sample.stamp) {
+        if old.controller_incarnation > authority
+            || (old.controller_incarnation == authority && old.stamp >= sample.stamp) {
             return
         }
     }
@@ -122,8 +132,16 @@ pub fn observe(mut state: Freshness, node: u64, sample: Observation, authority: 
     map.insert(mut state.nodes, node, s)
 }
 
-pub fn observation(members: roster.Roster, state: Freshness, local: LocalHost, node: u64,
-    now: u64) -> Observation {
-    Observation(controller_incarnation: local.incarnation, stamp: now, state: health(members, state,
-        local, node, now))
+pub fn observation(
+    members: roster.Roster,
+    state: Freshness,
+    local: LocalHost,
+    node: u64,
+    now: u64,
+) -> Observation {
+    Observation(
+        controller_incarnation: local.incarnation,
+        stamp: now,
+        state: health(members, state, local, node, now),
+    )
 }

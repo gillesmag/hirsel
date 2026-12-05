@@ -6,8 +6,10 @@ fn value_group_query(tx: store.Tx, h: Qh, take _args: u32) -> Result[Answer[u64]
     } else {
         "right"
     }
-    let Answer(covers: take selected, ..) = table_answer(take name, h.t, Included(1u64), Included(
-        1u64))?
+    let Answer(
+        covers: take selected,
+        ..,
+    ) = table_answer(take name, h.t, Included(1u64), Included(1u64))?
     Ok(Answer(value: number % 2u64, covers: take selected))
 }
 
@@ -27,13 +29,24 @@ type GroupLawPayload {
 
 fn law_group_payload(group: OwedGroup) -> GroupLawPayload {
     match unpack_group(group) {
-        Complete(_, take value, take rows) => GroupLawPayload(value: take value, rows: take rows,
-            events: list.new()),
-        Delta(_, take changed, take rows, take events) => GroupLawPayload(
+        Complete(
+            _,
+            take value,
+            take rows,
+        ) => GroupLawPayload(value: take value, rows: take rows, events: list.new()),
+        Delta(
+            _,
+            take changed,
+            take rows,
+            take events,
+        ) => GroupLawPayload(
             value: match take changed {
-            Some(take value) => take value,
-            None => list.new()
-        }, rows: take rows, events: take events),
+                Some(take value) => take value,
+                None => list.new()
+            },
+            rows: take rows,
+            events: take events,
+        ),
     }
 }
 
@@ -142,8 +155,12 @@ fn view_images_match(images: List[ViewImage], key1: Bytes, model: List[Option[u6
 
 @test
 fn test_value_elided(clock: Clock, random: Random) -> Result[(), String] waits {
-    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory, 67108864u64,
-        store.default_settings())))
+    let mut db = result
+        .unwrap(store.memory(
+        clock,
+        random,
+        store.writer_opening(Memory, 67108864u64, store.default_settings()),
+    ))
     let h = result.unwrap(install_subs_data(mut db))
     let empty = store.snapshot(db)
     let mut model: List[Option[u64]] = list.new()
@@ -152,8 +169,8 @@ fn test_value_elided(clock: Clock, random: Random) -> Result[(), String] waits {
     law_set(mut db, mut model, h.t, 2u64, 0u64)
     let filled = store.snapshot(db)
     let mut keys: List[Bytes] = list.new()
-    for ch in result.unwrap(store.changes(result.unwrap(store.reader(db, 0u64)), empty,
-        filled)).rows {
+    for ch in result.unwrap(store.changes(result.unwrap(store.reader(db, 0u64)), empty, filled))
+        .rows {
         list.push(mut keys, clone(ch.tree_key))
     }
     let key1: Bytes = clone(keys[1u64])
@@ -162,26 +179,42 @@ fn test_value_elided(clock: Clock, random: Random) -> Result[(), String] waits {
     result.unwrap(bind_query_slots(mut registered, h))
     let key = {
         let entry = view registered.t.exported[0u64]
-        entry_key(entry.described.identity, entry.args_fp, entry.result_fp,
-            entry.described.recovery)
+        entry_key(
+            entry.described.identity,
+            entry.args_fp,
+            entry.result_fp,
+            entry.described.recovery,
+        )
     }
-    let mut b = Board(r: take registered, h: arc.new(clone(h)), read_handle: result.unwrap(
-        store.reader(db, 0u64)), reads: publisher_reads(), base: RowsAt(store.snapshot(db)),
-        newest: None, subs: subscriptions())
+    let mut b = Board(
+        r: take registered,
+        h: arc.new(clone(h)),
+        read_handle: result.unwrap(store.reader(db, 0u64)),
+        reads: publisher_reads(),
+        base: RowsAt(store.snapshot(db)),
+        newest: None,
+        subs: subscriptions(),
+    )
     let first = at_base(mut b, 1u64, 10u32, clone(key), no_arg())
     let joined = at_base(mut b, 2u64, 20u32, take key, no_arg())
     let Some(initial) = group_payload(first) else {
         return Error("first complete must carry a full group")
     }
-    if list.len(owe_completes(owe_content_view(first))) != 1u64 || list.len(owe_completes(
-        owe_content_view(joined))) != 1u64 || list.compare_bytes(owe_content_view(
-        first).groups[0u64].payload, owe_content_view(joined).groups[0u64].payload) != Equal ||
-        !group_number(initial.value, 1u64) || list.len(initial.rows) != 1u64 ||
-        initial.rows[0u64].slot != 0u16 {
+    if list.len(owe_completes(owe_content_view(first))) != 1u64
+        || list.len(owe_completes(owe_content_view(joined))) != 1u64
+        || list.compare_bytes(
+            owe_content_view(first).groups[0u64].payload,
+            owe_content_view(joined).groups[0u64].payload,
+        )
+            != Equal
+        || !group_number(initial.value, 1u64)
+        || list.len(initial.rows) != 1u64
+        || initial.rows[0u64].slot != 0u16 {
         return Error("subscribers did not get the same initial image")
     }
-    if !apply_view(mut images, first) || !apply_view(mut images, joined) || !view_images_match(
-        images, key1, model) {
+    if !apply_view(mut images, first)
+        || !apply_view(mut images, joined)
+        || !view_images_match(images, key1, model) {
         return Error("a client's initial image differs from the query over the table")
     }
     law_set(mut db, mut model, h.t, 0u64, 3u64)
@@ -215,11 +248,17 @@ fn test_value_elided(clock: Clock, random: Random) -> Result[(), String] waits {
     let Some(atomic) = group_payload(moved[0u64]) else {
         return Error("slot move split the group")
     }
-    if list.compare_bytes(owe_content_view(moved[0u64]).groups[0u64].payload, owe_content_view(
-        moved[1u64]).groups[0u64].payload) != Equal || !group_number(atomic.value, 0u64) ||
-        list.len(atomic.rows) != 2u64 || atomic.rows[0u64].slot != 0u16 ||
-        atomic.rows[0u64].value != None || atomic.rows[1u64].slot != 1u16 ||
-        atomic.rows[0u64].key != atomic.rows[1u64].key {
+    if list.compare_bytes(
+        owe_content_view(moved[0u64]).groups[0u64].payload,
+        owe_content_view(moved[1u64]).groups[0u64].payload,
+    )
+        != Equal
+        || !group_number(atomic.value, 0u64)
+        || list.len(atomic.rows) != 2u64
+        || atomic.rows[0u64].slot != 0u16
+        || atomic.rows[0u64].value != None
+        || atomic.rows[1u64].slot != 1u16
+        || atomic.rows[0u64].key != atomic.rows[1u64].key {
         return Error("new value, removal and insertion must share one group")
     }
     let Some(value_bytes) = atomic.rows[1u64].value else {
@@ -273,8 +312,10 @@ fn test_value_elided(clock: Clock, random: Random) -> Result[(), String] waits {
     let Some(repaired) = group_payload(full) else {
         return Error("repair needs a full group")
     }
-    if list.len(owe_completes(owe_content_view(full))) != 1u64 || !group_number(repaired.value,
-        1u64) || list.len(repaired.rows) != 1u64 || repaired.rows[0u64].slot != 1u16 {
+    if list.len(owe_completes(owe_content_view(full))) != 1u64
+        || !group_number(repaired.value, 1u64)
+        || list.len(repaired.rows) != 1u64
+        || repaired.rows[0u64].slot != 1u16 {
         return Error("repair elided or misplaced content")
     }
     if !apply_view(mut images, full) || !view_images_match(images, key1, model) {

@@ -8,31 +8,48 @@
 // expect: run variants() = 412652
 // expect: run pointers() = 412652
 fn flags(l: bool, e: bool, g: bool, le: bool, ge: bool, ne: bool) -> u64 {
-    (if l {
-        1u64
-    } else {
-        0
-    }) + (if e {
-        2u64
-    } else {
-        0
-    }) + (if g {
-        4u64
-    } else {
-        0
-    }) + (if le {
-        8u64
-    } else {
-        0
-    }) + (if ge {
-        16u64
-    } else {
-        0
-    }) + (if ne {
-        32u64
-    } else {
-        0
-    })
+    (
+        if l {
+            1u64
+        } else {
+            0
+        }
+    )
+        + (
+            if e {
+                2u64
+            } else {
+                0
+            }
+        )
+        + (
+            if g {
+                4u64
+            } else {
+                0
+            }
+        )
+        + (
+            if le {
+                8u64
+            } else {
+                0
+            }
+        )
+        + (
+            if ge {
+                16u64
+            } else {
+                0
+            }
+        )
+        + (
+            if ne {
+                32u64
+            } else {
+                0
+            }
+        )
 }
 
 fn ints(x: i16, extra: bool) -> List[i16] {
@@ -49,8 +66,8 @@ fn array_flags(a: Inline[i16, 2], b: Inline[i16, 2]) -> u64 {
 }
 
 fn arrays() -> u64 {
-    let a =[-2i16, 9i16];
-    let b =[-1i16, 0i16];
+    let a = [-2i16, 9i16];
+    let b = [-1i16, 0i16];
     array_flags(a, b) * 10000 + array_flags(a, a) * 100 + array_flags(b, a)
 }
 
@@ -124,8 +141,12 @@ fn pointers() -> u64 {
 }
 
 pub fn main() -> Result[(), Exit] {
-    if arrays() == 412652u64 && lists() == 412652u64 && records() == 412652u64 && tuples() ==
-        412652u64 && variants() == 412652u64 && pointers() == 412652u64 {
+    if arrays() == 412652u64
+        && lists() == 412652u64
+        && records() == 412652u64
+        && tuples() == 412652u64
+        && variants() == 412652u64
+        && pointers() == 412652u64 {
         Ok(())
     } else {
         Error(Exit(status: 1))

@@ -22,8 +22,11 @@ pub fn pack_cache_directory(cache: Option[pager.ObjectsCache]) -> Option[pager.O
         },
         Error(_) => return None,
     }
-    Some(pager.ObjectsCache(dir: directory, capacity_bytes: location.capacity_bytes,
-        warmup_budget_bytes: location.warmup_budget_bytes))
+    Some(pager.ObjectsCache(
+        dir: directory,
+        capacity_bytes: location.capacity_bytes,
+        warmup_budget_bytes: location.warmup_budget_bytes,
+    ))
 }
 
 pub fn pack_cache_lock(d: Dir) -> Option[std.file.Lock] waits {
@@ -36,8 +39,13 @@ pub fn pack_cache_lock(d: Dir) -> Option[std.file.Lock] waits {
     }
 }
 
-pub fn pack_cache_read(cache: pager.ObjectsCache, path: String, width: u64, expected: Option[u64],
-    mut raw: Bytes) -> bool waits {
+pub fn pack_cache_read(
+    cache: pager.ObjectsCache,
+    path: String,
+    width: u64,
+    expected: Option[u64],
+    mut raw: Bytes,
+) -> bool waits {
     let Ok(take opened) = host.open(cache.dir, path, Read) else {
         return false
     }
@@ -75,8 +83,11 @@ pub fn pack_cache_read(cache: pager.ObjectsCache, path: String, width: u64, expe
     false
 }
 
-pub fn pack_cache_open(cache: pager.ObjectsCache, path: String, width: u64) -> Option[
-    HostFile] waits {
+pub fn pack_cache_open(
+    cache: pager.ObjectsCache,
+    path: String,
+    width: u64,
+) -> Option[HostFile] waits {
     if width > cache.capacity_bytes {
         return None
     }

@@ -36,18 +36,25 @@ pub fn check_add_branch(mut state: CheckJournal, id: u32, head: u64, name: Strin
     let first: u32 = int.truncate(list.len(state.names))
     let width: u8 = int.truncate(string.byte_len(name))
     list.append(mut state.names, string.as_bytes(name))
-    list.push(mut state.branches, CheckBranch(head: head, id: id, name_start: first,
-        name_width: width, keyed: keyed))
+    list.push(
+        mut state.branches,
+        CheckBranch(head: head, id: id, name_start: first, name_width: width, keyed: keyed),
+    )
 }
 
-pub fn check_journal_fork(mut state: CheckJournal, path: String, at: u64, raw: Bytes) -> Result[(),
-    types.Failure] {
+pub fn check_journal_fork(
+    mut state: CheckJournal,
+    path: String,
+    at: u64,
+    raw: Bytes,
+) -> Result[(), types.Failure] {
     let forked = format.journal_decode_fork(path, raw)?
     let Some(parent) = check_branch_slot(state.branches, forked.parent) else {
         return Error(format.disk_fault(path, at, Malformed))
     }
-    if forked.id < state.next_branch || forked.id == 4294967295 || forked.forked_at !=
-        state.branches[parent].head {
+    if forked.id < state.next_branch
+        || forked.id == 4294967295
+        || forked.forked_at != state.branches[parent].head {
         return Error(format.disk_fault(path, at, Malformed))
     }
     let name_bytes = string.as_bytes(forked.name)
@@ -59,11 +66,14 @@ pub fn check_journal_fork(mut state: CheckJournal, path: String, at: u64, raw: B
         }
     }
     let keyed = state.branches[parent].keyed
-    let charge = pages.branch_record_bytes(forked.name) + (if keyed {
-        manifest.KEYED_ROOT_RECORD_BYTES
-    } else {
-        0u64
-    })
+    let charge = pages.branch_record_bytes(forked.name)
+        + (
+            if keyed {
+                manifest.KEYED_ROOT_RECORD_BYTES
+            } else {
+                0u64
+            }
+        )
     if charge > state.limits.meta - state.record_bytes {
         return Error(format.disk_fault(path, at, Malformed))
     }
@@ -74,8 +84,12 @@ pub fn check_journal_fork(mut state: CheckJournal, path: String, at: u64, raw: B
     Ok(())
 }
 
-pub fn check_journal_blob(path: String, raw: Bytes, mut at: u64, limit: u64) -> Result[(u64, u64),
-    types.Failure] {
+pub fn check_journal_blob(
+    path: String,
+    raw: Bytes,
+    mut at: u64,
+    limit: u64,
+) -> Result[(u64, u64), types.Failure] {
     let size = format.capture_blob_width(path, raw, mut at, limit)?
     let start = at
     at += size

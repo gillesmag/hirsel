@@ -32,22 +32,31 @@ fn digits(xs: List[u64]) -> u64 {
 // expect: run stable_equal_keys() = true
 fn stable_equal_keys() -> bool {
     let mut xs = five(21, 11, 22, 12, 23)
-    list.sort_stable(mut xs, fn(a: u64, b: u64) -> Order {
-        compare(a / 10, b / 10)
-    })
+    list.sort_stable(
+        mut xs,
+        fn(a: u64, b: u64) -> Order {
+            compare(a / 10, b / 10)
+        },
+    )
     xs[0] == 11 && xs[1] == 12 && xs[2] == 21 && xs[3] == 22 && xs[4] == 23
 }
 
 // expect: run stable_empty_singleton() = 7
 fn stable_empty_singleton() -> u64 {
     let mut xs: List[u64] = list.new()
-    list.sort_stable(mut xs, fn(a: u64, b: u64) -> Order {
-        compare(a / 10, b / 10)
-    })
+    list.sort_stable(
+        mut xs,
+        fn(a: u64, b: u64) -> Order {
+            compare(a / 10, b / 10)
+        },
+    )
     list.push(mut xs, 7)
-    list.sort_stable(mut xs, fn(a: u64, b: u64) -> Order {
-        compare(a / 10, b / 10)
-    })
+    list.sort_stable(
+        mut xs,
+        fn(a: u64, b: u64) -> Order {
+            compare(a / 10, b / 10)
+        },
+    )
     digits(xs)
 }
 
@@ -58,9 +67,12 @@ fn stable_owned_strings() -> bool {
     list.push(mut xs, string.from("bb"))
     list.push(mut xs, string.from("a"))
     list.push(mut xs, string.from("cc"))
-    list.sort_stable(mut xs, fn(a: String, b: String) -> Order {
-        compare(list.len(string.as_bytes(a)), list.len(string.as_bytes(b)))
-    })
+    list.sort_stable(
+        mut xs,
+        fn(a: String, b: String) -> Order {
+            compare(list.len(string.as_bytes(a)), list.len(string.as_bytes(b)))
+        },
+    )
     xs[0] == "a" && xs[1] == "bb" && xs[2] == "cc"
 }
 
@@ -76,9 +88,12 @@ fn model_all_small_sizes() -> bool {
             expected_mask |= 1u64 << i
         }
         let cap = list.capacity(xs)
-        list.sort_stable(mut xs, fn(a: u64, b: u64) -> Order {
-            compare(a / 100, b / 100)
-        })
+        list.sort_stable(
+            mut xs,
+            fn(a: u64, b: u64) -> Order {
+                compare(a / 100, b / 100)
+            },
+        )
         if list.len(xs) != n || list.capacity(xs) != cap {
             return false
         }
@@ -93,8 +108,11 @@ fn model_all_small_sizes() -> bool {
                 return false
             }
             mask |= bit
-            if i > 0 && (xs[i - 1] / 100 > xs[i] / 100 || (xs[i - 1] / 100 == xs[i] / 100 && xs[i -
-                1] % 100 > id)) {
+            if i > 0
+                && (
+                    xs[i - 1] / 100 > xs[i] / 100
+                        || (xs[i - 1] / 100 == xs[i] / 100 && xs[i - 1] % 100 > id)
+                ) {
                 return false
             }
         }
@@ -109,9 +127,12 @@ fn model_all_small_sizes() -> bool {
 // expect: run bad_comparator_permutation() = true
 fn bad_comparator_permutation() -> bool {
     let mut xs = five(3, 1, 4, 0, 2)
-    list.sort_stable(mut xs, fn(a: u64, b: u64) -> Order {
-        Less
-    })
+    list.sort_stable(
+        mut xs,
+        fn(a: u64, b: u64) -> Order {
+            Less
+        },
+    )
     let mut mask: u64 = 0
     for x in xs {
         if x >= 5 {
@@ -127,9 +148,12 @@ fn bad_comparator_permutation() -> bool {
 // expect: run ordinary_list_after_sort() = 597
 fn ordinary_list_after_sort() -> u64 {
     let mut xs = five(5, 4, 3, 2, 1)
-    list.sort_stable(mut xs, fn(a: u64, b: u64) -> Order {
-        compare(a, b)
-    })
+    list.sort_stable(
+        mut xs,
+        fn(a: u64, b: u64) -> Order {
+            compare(a, b)
+        },
+    )
     let a = option.unwrap(list.pop(mut xs))
     list.push(mut xs, 9)
     let b = option.unwrap(list.pop(mut xs))
@@ -148,10 +172,13 @@ fn zero_size_sort() -> bool {
     }
     let cap = list.capacity(xs)
     let mut compared = false
-    list.sort_stable(mut xs, fn(a: (), b: ()) -> Order {
-        compared = true;
-        Equal
-    })
+    list.sort_stable(
+        mut xs,
+        fn(a: (), b: ()) -> Order {
+            compared = true;
+            Equal
+        },
+    )
     list.len(xs) == 5 && list.capacity(xs) == cap && compared
 }
 
@@ -171,14 +198,18 @@ fn reference(mut xs: List[u64], stride: u64) {
 // the other cases force recursion through a shared high byte and hit both extrema.
 // expect: run ordered_integer_parity() = true
 fn ordered_integer_parity() -> bool {
-    ordered_width(0u8, 0, 0xff) && ordered_width(0i8, 0, 0x7f) && ordered_width(0u16, 8, 0xffff) &&
-        ordered_width(0i16, 8, 0x7fff) && ordered_width(0u32, 24, 0xffffffff) && ordered_width(0i32,
-        24, 0x7fffffff) && ordered_width(0u64, 56, 0xffffffffffffffff) && ordered_width(0i64, 56,
-        0x7fffffffffffffff)
+    ordered_width(0u8, 0, 0xff)
+        && ordered_width(0i8, 0, 0x7f)
+        && ordered_width(0u16, 8, 0xffff)
+        && ordered_width(0i16, 8, 0x7fff)
+        && ordered_width(0u32, 24, 0xffffffff)
+        && ordered_width(0i32, 24, 0x7fffffff)
+        && ordered_width(0u64, 56, 0xffffffffffffffff)
+        && ordered_width(0i64, 56, 0x7fffffffffffffff)
 }
 
 fn ordered_width[T: integer](_width: T, top: u64, max: u64) -> bool {
-    let sizes: Inline[u64, 5] =[0, 1, 64, 65, 259]
+    let sizes: Inline[u64, 5] = [0, 1, 64, 65, 259]
     for n in sizes {
         for shape in 0u64 .. 3 {
             let mut xs: List[T] = list.with_capacity(n)
@@ -200,9 +231,12 @@ fn ordered_width[T: integer](_width: T, top: u64, max: u64) -> bool {
                 list.push(mut expected, x)
             }
             order_through_bound(mut xs)
-            list.sort_stable(mut expected, fn(a: T, b: T) -> Order {
-                order.compare(a, b)
-            })
+            list.sort_stable(
+                mut expected,
+                fn(a: T, b: T) -> Order {
+                    order.compare(a, b)
+                },
+            )
             if xs != expected {
                 return false
             }
@@ -219,7 +253,7 @@ fn order_through_bound[T: ordered](mut xs: List[T]) {
 // loses or reorders entries in repeated ascending/descending runs.
 // expect: run stable_generated_runs() = true
 fn stable_generated_runs() -> bool {
-    let sizes: Inline[u64, 7] =[0, 1, 5, 15, 16, 31, 65]
+    let sizes: Inline[u64, 7] = [0, 1, 5, 15, 16, 31, 65]
     for n in sizes {
         for shape in 0u64 .. 4u64 {
             let mut xs: List[u64] = list.new()
@@ -241,9 +275,12 @@ fn stable_generated_runs() -> bool {
             if n > 1 {
                 reference(mut expected, 128)
             }
-            list.sort_stable(mut xs, fn(a: u64, b: u64) -> Order {
-                compare(a / 128, b / 128)
-            })
+            list.sort_stable(
+                mut xs,
+                fn(a: u64, b: u64) -> Order {
+                    compare(a / 128, b / 128)
+                },
+            )
             if xs != expected {
                 return false
             }
@@ -274,9 +311,12 @@ fn stable_large_inputs() -> bool {
             list.push(mut expected, entry)
         }
         reference(mut expected, 512)
-        list.sort_stable(mut xs, fn(a: u64, b: u64) -> Order {
-            compare(a / 512, b / 512)
-        })
+        list.sort_stable(
+            mut xs,
+            fn(a: u64, b: u64) -> Order {
+                compare(a / 512, b / 512)
+            },
+        )
         if xs != expected || list.capacity(xs) != n {
             return false
         }

@@ -42,10 +42,16 @@ fn skip_outcome(s: codec.Schema, b: Bytes) -> u64 {
 
 fn walk_outcome(s: codec.Schema, b: Bytes) -> u64 {
     let mut pos = 0u64
-    match codec_walk.walk(s, codec.schema_root(s), 0, b, mut pos, scoped fn(
-        _step: codec_walk.Step) -> Result[(), ()] {
-        Ok(())
-    }) {
+    match codec_walk.walk(
+        s,
+        codec.schema_root(s),
+        0,
+        b,
+        mut pos,
+        scoped fn(_step: codec_walk.Step) -> Result[(), ()] {
+            Ok(())
+        },
+    ) {
         Ok(()) => if pos == list.len(b) {
             0
         } else {
@@ -69,8 +75,10 @@ fn walked_binary_code(s: codec.Schema, b: Bytes) -> u64 {
 
 fn check_walk_parity[T](c: codec.Codec[T], b: Bytes, expected: u64) -> bool {
     let s = result.unwrap(codec.describe(c))
-    decode_outcome(c, b) == expected && skip_outcome(s, b) == expected && walk_outcome(s, b) ==
-        expected && walked_binary_code(s, b) == expected
+    decode_outcome(c, b) == expected
+        && skip_outcome(s, b) == expected
+        && walk_outcome(s, b) == expected
+        && walked_binary_code(s, b) == expected
 }
 
 // S10-F3: codec_walk enforces canonical SEM-2 NaNs (matching codec.decode), skips Strings
@@ -87,20 +95,24 @@ fn walk_atom_nan_string_and_map_keys() -> bool {
     let map_su: codec.Codec[Map[String, u64]] = codec.of()
     let map_us: codec.Codec[Map[u64, String]] = codec.of()
     // Canonical NaN, -0.0, and +Inf are accepted.
-    let valid_floats = check_walk_parity(cf32, unhex("0000c07f"), 0) && check_walk_parity(cf32,
-        unhex("00000080"), 0) && check_walk_parity(cf32, unhex("0000807f"), 0) && check_walk_parity(
-        cf64, unhex("000000000000f87f"), 0) && check_walk_parity(cf64, unhex("0000000000000080"),
-        0) && check_walk_parity(cf64, unhex("000000000000f07f"), 0)
+    let valid_floats = check_walk_parity(cf32, unhex("0000c07f"), 0)
+        && check_walk_parity(cf32, unhex("00000080"), 0)
+        && check_walk_parity(cf32, unhex("0000807f"), 0)
+        && check_walk_parity(cf64, unhex("000000000000f87f"), 0)
+        && check_walk_parity(cf64, unhex("0000000000000080"), 0)
+        && check_walk_parity(cf64, unhex("000000000000f07f"), 0)
     // Non-canonical f32 NaNs: signaling, negative quiet, payload quiet, at offsets 0 and 1.
-    let bad_f32 = check_walk_parity(cf32, unhex("0100807f"), 2000) && check_walk_parity(cf32,
-        unhex("0000c0ff"), 2000) && check_walk_parity(cf32, unhex("0100c07f"), 2000) &&
-        check_walk_parity(pair32, unhex("2a 0100807f"), 2001) && check_walk_parity(pair32,
-        unhex("2a 0000c0ff"), 2001)
+    let bad_f32 = check_walk_parity(cf32, unhex("0100807f"), 2000)
+        && check_walk_parity(cf32, unhex("0000c0ff"), 2000)
+        && check_walk_parity(cf32, unhex("0100c07f"), 2000)
+        && check_walk_parity(pair32, unhex("2a 0100807f"), 2001)
+        && check_walk_parity(pair32, unhex("2a 0000c0ff"), 2001)
     // Non-canonical f64 NaNs: signaling, negative quiet, payload quiet, at offsets 0 and 1.
-    let bad_f64 = check_walk_parity(cf64, unhex("010000000000f07f"), 2000) && check_walk_parity(
-        cf64, unhex("000000000000f8ff"), 2000) && check_walk_parity(cf64, unhex("010000000000f87f"),
-        2000) && check_walk_parity(pair64, unhex("2a 010000000000f07f"), 2001) && check_walk_parity(
-        pair64, unhex("2a 000000000000f8ff"), 2001)
+    let bad_f64 = check_walk_parity(cf64, unhex("010000000000f07f"), 2000)
+        && check_walk_parity(cf64, unhex("000000000000f8ff"), 2000)
+        && check_walk_parity(cf64, unhex("010000000000f87f"), 2000)
+        && check_walk_parity(pair64, unhex("2a 010000000000f07f"), 2001)
+        && check_walk_parity(pair64, unhex("2a 000000000000f8ff"), 2001)
     // Large String skipped under bound bytes 0, plus zero-alloc UTF-8 and truncation refusals.
     let s_str = result.unwrap(codec.describe(cstr))
     let s_pair_str = result.unwrap(codec.describe(pair_str))
@@ -111,29 +123,36 @@ fn walk_atom_nan_string_and_map_keys() -> bool {
     let bad_utf8 = unhex("03000000 61 ff 62")
     let trunc_str = unhex("10000000 616263")
     let trunc_pair = unhex("07 10000000 616263")
-    let zero_alloc_str = match (bound bytes 0 {
-        skip_outcome(s_str, str_wire) == 0 && walk_outcome(s_str, str_wire) == 0 && skip_outcome(
-            s_str, bad_utf8) == 3005 && skip_outcome(s_str, trunc_str) == 1000 && skip_outcome(
-            s_pair_str, trunc_pair) == 1001
-    }) {
-        Ok(true) => decode_outcome(cstr, bad_utf8) == 3005 && decode_outcome(cstr, trunc_str) ==
-            1000 && decode_outcome(pair_str, trunc_pair) == 1001,
+    let zero_alloc_str = match (
+        bound bytes 0 {
+            skip_outcome(s_str, str_wire) == 0
+                && walk_outcome(s_str, str_wire) == 0
+                && skip_outcome(s_str, bad_utf8) == 3005
+                && skip_outcome(s_str, trunc_str) == 1000
+                && skip_outcome(s_pair_str, trunc_pair) == 1001
+        }
+    ) {
+        Ok(
+            true,
+        ) => decode_outcome(cstr, bad_utf8) == 3005
+            && decode_outcome(cstr, trunc_str) == 1000
+            && decode_outcome(pair_str, trunc_pair) == 1001,
         _ => false,
     }
     // Duplicate Map keys refused with Duplicate(key_offset) across decode, walk, skip, write_walked.
     let dup_su = unhex("02000000 01000000 6b 0100000000000000 01000000 6b 0200000000000000")
     let dup_us = unhex("02000000 0700000000000000 01000000 61 0700000000000000 01000000 62")
-    let dup_maps = check_walk_parity(map_su, dup_su, 4017) && check_walk_parity(map_us, dup_us,
-        4017)
+    let dup_maps = check_walk_parity(map_su, dup_su, 4017)
+        && check_walk_parity(map_us, dup_us, 4017)
     // Valid 2-entry Map matches write_typed byte-for-byte.
     let ok_su = unhex("02000000 01000000 61 0100000000000000 01000000 62 0200000000000000")
     let s_map_su = result.unwrap(codec.describe(map_su))
     let mut walked_map: Bytes = list.new()
-    let valid_map = check_walk_parity(map_su, ok_su, 0) && match json.write_walked(s_map_su, ok_su,
-        mut walked_map) {
-        Ok(()) => walked_map == b"[[\"a\",\"1\"],[\"b\",\"2\"]]",
-        _ => false,
-    }
+    let valid_map = check_walk_parity(map_su, ok_su, 0)
+        && match json.write_walked(s_map_su, ok_su, mut walked_map) {
+            Ok(()) => walked_map == b"[[\"a\",\"1\"],[\"b\",\"2\"]]",
+            _ => false,
+        }
     valid_floats && bad_f32 && bad_f64 && zero_alloc_str && dup_maps && valid_map
 }
 
@@ -151,15 +170,23 @@ type ForkNode: codec = Pair(List[ForkNode], u64) | Step(List[ForkNode]) | Done
 
 type MapStep: codec = Node(Map[u64, MapStep])
 
-fn check_walked_vs_typed[T](c: codec.Codec[T], f: json.Format[T], value: T, expect_ok: bool) ->
-    bool {
+fn check_walked_vs_typed[T](
+    c: codec.Codec[T],
+    f: json.Format[T],
+    value: T,
+    expect_ok: bool,
+) -> bool {
     let s = result.unwrap(codec.describe(c))
     let mut wire: Bytes = list.new()
     result.unwrap(codec.encode(c, mut wire, value))
     let mut typed_out: Bytes = list.new()
-    let typed_res = json.write_typed(f, wire, scoped fn(b: u8) {
-        list.push(mut typed_out, b)
-    })
+    let typed_res = json.write_typed(
+        f,
+        wire,
+        scoped fn(b: u8) {
+            list.push(mut typed_out, b)
+        },
+    )
     let mut walked_out: Bytes = list.new()
     let walked_res = json.write_walked(s, wire, mut walked_out)
     if expect_ok {
@@ -255,12 +282,24 @@ fn write_walked_depth_parity() -> bool {
     //    20 Pairs (60) + 2 Steps (4) + Done (0) = 64 containers -> Ok.
     //    21 Pairs (63) + 1 Step (2) + Done (0) = 65 containers -> DepthLimit.
     //    21 Pairs (63) + Pair([], 0) (+2 at depth 63 = 65) -> DepthLimit.
-    let fork_64 = check_walked_vs_typed(c_fork, f_fork,
-        build_fork_pairs(20, build_fork_steps(2, Done)), true)
-    let fork_65 = check_walked_vs_typed(c_fork, f_fork,
-        build_fork_pairs(21, build_fork_steps(1, Done)), false)
-    let fork_63_plus_2 = check_walked_vs_typed(c_fork, f_fork,
-        build_fork_pairs(21, Pair(list.new(), 0)), false)
+    let fork_64 = check_walked_vs_typed(
+        c_fork,
+        f_fork,
+        build_fork_pairs(20, build_fork_steps(2, Done)),
+        true,
+    )
+    let fork_65 = check_walked_vs_typed(
+        c_fork,
+        f_fork,
+        build_fork_pairs(21, build_fork_steps(1, Done)),
+        false,
+    )
+    let fork_63_plus_2 = check_walked_vs_typed(
+        c_fork,
+        f_fork,
+        build_fork_pairs(21, Pair(list.new(), 0)),
+        false,
+    )
     // 4. Map (WalkMap = +1 outer, +1 per entry):
     //    Each Node is {"Node":[...]} with its one entry's [...]: 20 outer + base = 20*3 + 2 = 62.
     //    Wrapped in 2 Lists -> 64 containers (Ok); wrapped in 3 Lists -> 65 (DepthLimit);
@@ -275,8 +314,16 @@ fn write_walked_depth_parity() -> bool {
     list.push(mut wrap3, take wrap2)
     let map_65_list = check_walked_vs_typed(c_map3, f_map3, take wrap3, false)
     let map_65_self = check_walked_vs_typed(c_map, f_map, build_map_step(21), false)
-    opt_64 && opt_67 && unit_64 && unit_65 && fork_64 && fork_65 && fork_63_plus_2 && map_64 &&
-        map_65_list && map_65_self
+    opt_64
+        && opt_67
+        && unit_64
+        && unit_65
+        && fork_64
+        && fork_65
+        && fork_63_plus_2
+        && map_64
+        && map_65_list
+        && map_65_self
 }
 
 // expect: run walk_map_keys_without_allocation() = true
@@ -284,18 +331,25 @@ fn walk_map_keys_without_allocation() -> bool {
     let c: codec.Codec[Map[String, Map[u8, ()]]] = codec.of()
     let s = result.unwrap(codec.describe(c))
     let valid = unhex(
-        "03000000 01000000 61 01000000 07 02000000 6162 00000000 01000000 62 01000000 08")
+        "03000000 01000000 61 01000000 07 02000000 6162 00000000 01000000 62 01000000 08",
+    )
     let duplicate = unhex(
-        "03000000 01000000 61 01000000 07 02000000 6162 00000000 01000000 61 01000000 08")
+        "03000000 01000000 61 01000000 07 02000000 6162 00000000 01000000 61 01000000 08",
+    )
     let truncated = unhex("03000000 01000000 61 01000000 07 02000000 6162 00000000 01000000 61")
     let unit: codec.Codec[Map[(), ()]] = codec.of()
     let u = result.unwrap(codec.describe(unit))
     let zero_width = unhex("ffffffff")
-    match (bound bytes 0 {
-        skip_outcome(s, valid) == 0 && walk_outcome(s, valid) == 0 && skip_outcome(s, duplicate) ==
-            4024 && walk_outcome(s, truncated) == 4024 && skip_outcome(u, zero_width) == 4004 &&
-            walk_outcome(u, zero_width) == 4004
-    }) {
+    match (
+        bound bytes 0 {
+            skip_outcome(s, valid) == 0
+                && walk_outcome(s, valid) == 0
+                && skip_outcome(s, duplicate) == 4024
+                && walk_outcome(s, truncated) == 4024
+                && skip_outcome(u, zero_width) == 4004
+                && walk_outcome(u, zero_width) == 4004
+        }
+    ) {
         Ok(x) => x,
         Error(_) => false,
     }

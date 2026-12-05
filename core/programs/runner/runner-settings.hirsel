@@ -83,8 +83,14 @@ pub type Refusal =
     Data(document: String, place: String, detail: std.data.Report)
     | UnknownPlace(document: String, place: String)
     | Range(document: String, place: String, ranges: List[OutOfRange])
-    | Deadline(document: String, place: String, source: Source, key: String, period_ns: u64,
-        now_ns: u64)
+    | Deadline(
+        document: String,
+        place: String,
+        source: Source,
+        key: String,
+        period_ns: u64,
+        now_ns: u64,
+    )
     | DuplicateJob(document: String, place: String, source: Source, key: String, job: UpkeepJob)
 
 pub opaque type BoundPlace: shareable + send {
@@ -117,107 +123,196 @@ type Setting {
 const NS_PER_MS: u64 = 1000000u64
 
 fn window_calls() -> Setting {
-    Setting(key: "place.call_window.calls", anchor: "place-call-window-calls", value_type: "u64",
-        unit: "calls", default_value: 4096u64, min: 1u64, max: 4294967295u64,
+    Setting(
+        key: "place.call_window.calls",
+        anchor: "place-call-window-calls",
+        value_type: "u64",
+        unit: "calls",
+        default_value: 4096u64,
+        min: 1u64,
+        max: 4294967295u64,
         effect: "Caps outstanding calls across the Place's session rows. The session task backs each grant and sends its cumulative call and byte totals to the Front. A forwarded call stays charged until its head work and output settle.",
-        refusal: "Refuses a value outside the range of usable call counts in hirsel.11 Credit and Welcome frames, or a window the Place pool cannot fund for one call.")
+        refusal: "Refuses a value outside the range of usable call counts in hirsel.11 Credit and Welcome frames, or a window the Place pool cannot fund for one call.",
+    )
 }
 
 fn window_bytes() -> Setting {
-    Setting(key: "place.call_window.item_bytes", anchor: "place-call-window-item-bytes",
-        value_type: "u64", unit: "bytes", default_value: 786432u64,
+    Setting(
+        key: "place.call_window.item_bytes",
+        anchor: "place-call-window-item-bytes",
+        value_type: "u64",
+        unit: "bytes",
+        default_value: 786432u64,
         min: runner.CALL_FRAME_HEADER_BYTES + runner.LOCAL_ITEM_HEADER_BYTES,
         max: 18446744073709551615u64 / runner.WIRE_OWNER_LIMIT,
         effect: "Caps outstanding encoded item bytes across the Place. The Front deducts accepted items and forfeits in arrival order. A repeated bound restores no bytes.",
-        refusal: "Refuses a value below the smallest Call frame or above the range that keeps the sum of peer demands representable in the hirsel.11 byte share width. The pool must fund one call with the smaller of this limit and the maximum frame payload after fixed charges.")
+        refusal: "Refuses a value below the smallest Call frame or above the range that keeps the sum of peer demands representable in the hirsel.11 byte share width. The pool must fund one call with the smaller of this limit and the maximum frame payload after fixed charges.",
+    )
 }
 
 fn reclaim_delay() -> Setting {
-    Setting(key: "place.call_window.reclaim_delay_ms", anchor: "place-call-window-reclaim-delay-ms",
-        value_type: "u64", unit: "milliseconds", default_value: 30000u64, min: 1u64,
+    Setting(
+        key: "place.call_window.reclaim_delay_ms",
+        anchor: "place-call-window-reclaim-delay-ms",
+        value_type: "u64",
+        unit: "milliseconds",
+        default_value: 30000u64,
+        min: 1u64,
         max: 18446744073709551615u64 / NS_PER_MS,
         effect: "Sets the time a peer has to forfeit excess unused credit. The session task records the first deadline in its session heap. Later advertisements leave a running deadline in place.",
-        refusal: "Refuses zero, an unrepresentable duration or a first deadline outside the activation clock's range.")
+        refusal: "Refuses zero, an unrepresentable duration or a first deadline outside the activation clock's range.",
+    )
 }
 
 fn recover_ms() -> Setting {
-    Setting(key: "place.keyed.recover_ms", anchor: "place-keyed-recover-ms", value_type: "u64",
-        unit: "milliseconds", default_value: 1000u64, min: 1u64, max: 18446744073709551615u64 /
-        NS_PER_MS,
+    Setting(
+        key: "place.keyed.recover_ms",
+        anchor: "place-keyed-recover-ms",
+        value_type: "u64",
+        unit: "milliseconds",
+        default_value: 1000u64,
+        min: 1u64,
+        max: 18446744073709551615u64 / NS_PER_MS,
         effect: "Sets the interval of the keyed recovery timer. Stored claims and replies keep their existing format and contents.",
-        refusal: "Refuses a period outside the range or a first deadline that the activation clock cannot represent.")
+        refusal: "Refuses a period outside the range or a first deadline that the activation clock cannot represent.",
+    )
 }
 
 fn recover_max() -> Setting {
-    Setting(key: "place.keyed.recover_max", anchor: "place-keyed-recover-max", value_type: "u8",
-        unit: "refusals per claim per open", default_value: 3u64, min: 1u64, max: 255u64,
+    Setting(
+        key: "place.keyed.recover_max",
+        anchor: "place-keyed-recover-max",
+        value_type: "u8",
+        unit: "refusals per claim per open",
+        default_value: 3u64,
+        min: 1u64,
+        max: 255u64,
         effect: "Commits the reserved terminal reply on this refusal. Changing the count leaves each claim's terminal reservation intact.",
-        refusal: "Refuses zero and values outside the input type.")
+        refusal: "Refuses zero and values outside the input type.",
+    )
 }
 
 fn relay_principal_max() -> Setting {
-    Setting(key: "place.http.relay_principal_max", anchor: "place-http-relay-principal-max",
-        value_type: "u64", unit: "held positions per Caller", default_value: 5u64, min: 1u64,
+    Setting(
+        key: "place.http.relay_principal_max",
+        anchor: "place-http-relay-principal-max",
+        value_type: "u64",
+        unit: "held positions per Caller",
+        default_value: 5u64,
+        min: 1u64,
         max: 18446744073709551615u64,
         effect: "Limits new relay positions from one Caller. The relay's total position ceiling still applies. Joined attempts on the same position use send slots.",
-        refusal: "Refuses zero.")
+        refusal: "Refuses zero.",
+    )
 }
 
 fn refusal_retry_s() -> Setting {
-    Setting(key: "place.http.refusal_retry_s", anchor: "place-http-refusal-retry-s",
-        value_type: "u64", unit: "seconds", default_value: 1u64, min: 0u64,
+    Setting(
+        key: "place.http.refusal_retry_s",
+        anchor: "place-http-refusal-retry-s",
+        value_type: "u64",
+        unit: "seconds",
+        default_value: 1u64,
+        min: 0u64,
         max: 18446744073709551615u64,
         effect: "Sets Retry-After on Runner HTTP capacity refusals, abandoned calls and read resets.",
-        refusal: "Refuses values outside the input type.")
+        refusal: "Refuses values outside the input type.",
+    )
 }
 
 fn binding_retry_s() -> Setting {
-    Setting(key: "place.http.binding_retry_s", anchor: "place-http-binding-retry-s",
-        value_type: "u64", unit: "seconds", default_value: 5u64, min: 0u64,
+    Setting(
+        key: "place.http.binding_retry_s",
+        anchor: "place-http-binding-retry-s",
+        value_type: "u64",
+        unit: "seconds",
+        default_value: 5u64,
+        min: 0u64,
         max: 18446744073709551615u64,
         effect: "Sets Retry-After when the Runner HTTP binding or claim mint is unavailable.",
-        refusal: "Refuses values outside the input type.")
+        refusal: "Refuses values outside the input type.",
+    )
 }
 
 fn subscription_retry_ms() -> Setting {
-    Setting(key: "place.http.subscription_retry_ms", anchor: "place-http-subscription-retry-ms",
-        value_type: "u64", unit: "milliseconds", default_value: 1000u64, min: 0u64,
+    Setting(
+        key: "place.http.subscription_retry_ms",
+        anchor: "place-http-subscription-retry-ms",
+        value_type: "u64",
+        unit: "milliseconds",
+        default_value: 1000u64,
+        min: 0u64,
         max: 18446744073709551615u64,
         effect: "Sets the leading retry field in each completing initial SSE batch.",
-        refusal: "Refuses values outside the input type.")
+        refusal: "Refuses values outside the input type.",
+    )
 }
 
 fn http_fields(input: Option[Http]) -> Http {
     if let Some(settings) = input {
         return clone(settings)
     }
-    Http(relay_principal_max: None, refusal_retry_s: None, binding_retry_s: None,
-        subscription_retry_ms: None)
+    Http(
+        relay_principal_max: None,
+        refusal_retry_s: None,
+        binding_retry_s: None,
+        subscription_retry_ms: None,
+    )
 }
 
-fn resolve_http(instance: Http, template: Http, document: String, place: String) -> Result[
-    HttpPolicy, Refusal] {
+fn resolve_http(
+    instance: Http,
+    template: Http,
+    document: String,
+    place: String,
+) -> Result[HttpPolicy, Refusal] {
     let cap = relay_principal_max()
-    let (positions, source) = selected(instance.relay_principal_max, template.relay_principal_max,
-        cap.default_value)
+    let (
+        positions,
+        source,
+    ) = selected(instance.relay_principal_max, template.relay_principal_max, cap.default_value)
     if positions < cap.min {
         return Error(range(cap, positions, source, document, place))
     }
-    let (refusal, _) = selected(instance.refusal_retry_s, template.refusal_retry_s,
-        refusal_retry_s().default_value)
-    let (binding, _) = selected(instance.binding_retry_s, template.binding_retry_s,
-        binding_retry_s().default_value)
-    let (subscription, _) = selected(instance.subscription_retry_ms, template.subscription_retry_ms,
-        subscription_retry_ms().default_value)
-    Ok(HttpPolicy(relay_principal_max: positions, refusal_retry_s: refusal,
-        binding_retry_s: binding, subscription_retry_ms: subscription))
+    let (
+        refusal,
+        _,
+    ) = selected(
+        instance.refusal_retry_s,
+        template.refusal_retry_s,
+        refusal_retry_s().default_value,
+    )
+    let (
+        binding,
+        _,
+    ) = selected(
+        instance.binding_retry_s,
+        template.binding_retry_s,
+        binding_retry_s().default_value,
+    )
+    let (
+        subscription,
+        _,
+    ) = selected(
+        instance.subscription_retry_ms,
+        template.subscription_retry_ms,
+        subscription_retry_ms().default_value,
+    )
+    Ok(HttpPolicy(
+        relay_principal_max: positions,
+        refusal_retry_s: refusal,
+        binding_retry_s: binding,
+        subscription_retry_ms: subscription,
+    ))
 }
 
 pub fn http_defaults() -> HttpPolicy {
-    HttpPolicy(relay_principal_max: relay_principal_max().default_value,
+    HttpPolicy(
+        relay_principal_max: relay_principal_max().default_value,
         refusal_retry_s: refusal_retry_s().default_value,
         binding_retry_s: binding_retry_s().default_value,
-        subscription_retry_ms: subscription_retry_ms().default_value)
+        subscription_retry_ms: subscription_retry_ms().default_value,
+    )
 }
 
 pub fn http_policy(settings: BoundPlace) -> HttpPolicy {
@@ -225,20 +320,38 @@ pub fn http_policy(settings: BoundPlace) -> HttpPolicy {
 }
 
 pub fn defaults() -> BoundPlace {
-    BoundPlace(template_funds: runner.publisher_allowance(None),
-        instance_funds: runner.publisher_allowance(None), room: None, upkeep: upkeep_defaults(),
-        http: http_defaults(), recovery_ns: recover_ms().default_value * NS_PER_MS,
-        max_refusals: int.narrow(recover_max().default_value), first_tick: None, window: Window(
-        calls: window_calls().default_value, byte_count: window_bytes().default_value,
-        reclaim_ns: reclaim_delay().default_value * NS_PER_MS), window_origin: None,
-        sample_ppm: sample_ppm_setting().default_value, desk: desk_defaults())
+    BoundPlace(
+        template_funds: runner.publisher_allowance(None),
+        instance_funds: runner.publisher_allowance(None),
+        room: None,
+        upkeep: upkeep_defaults(),
+        http: http_defaults(),
+        recovery_ns: recover_ms().default_value * NS_PER_MS,
+        max_refusals: int.narrow(recover_max().default_value),
+        first_tick: None,
+        window: Window(
+            calls: window_calls().default_value,
+            byte_count: window_bytes().default_value,
+            reclaim_ns: reclaim_delay().default_value * NS_PER_MS,
+        ),
+        window_origin: None,
+        sample_ppm: sample_ppm_setting().default_value,
+        desk: desk_defaults(),
+    )
 }
 
 fn sample_ppm_setting() -> Setting {
-    Setting(key: "place.telemetry.sample_ppm", anchor: "place-telemetry-sample-ppm",
-        value_type: "u64", unit: "parts per million", default_value: 1000000, min: 0, max: 1000000,
+    Setting(
+        key: "place.telemetry.sample_ppm",
+        anchor: "place-telemetry-sample-ppm",
+        value_type: "u64",
+        unit: "parts per million",
+        default_value: 1000000,
+        min: 0,
+        max: 1000000,
         effect: "Sets the share of new trace roots the Runner marks sampled. A root is sampled when the low 56 bits of its trace id fall below this share of 2^56. A continued trace keeps its inbound flag, and records with a failed status are exported whatever the flag.",
-        refusal: "Refuses values above 1000000.")
+        refusal: "Refuses values above 1000000.",
+    )
 }
 
 /// The root sampling rate bound at activation, in parts per million.
@@ -269,11 +382,17 @@ pub fn max_refusals(settings: BoundPlace) -> u8 {
     settings.max_refusals
 }
 
-pub fn read(input: Bytes, limits: std.data.Limits, document: String, place: String,
-    declared_places: List[String], now_ns: u64) -> Result[BoundPlace, Refusal] {
+pub fn read(
+    input: Bytes,
+    limits: std.data.Limits,
+    document: String,
+    place: String,
+    declared_places: List[String],
+    now_ns: u64,
+) -> Result[BoundPlace, Refusal] {
     let witness: std.data.Witness[Settings] = std.data.witness("operator")
-    let settings = std.data.decode(witness, input, limits) ?=> |take detail| Data(
-        document: clone(document), place: clone(place), detail: take detail)
+    let settings = std.data.decode(witness, input, limits)
+        ?=> |take detail| Data(document: clone(document), place: clone(place), detail: take detail)
     resolve(settings, document, place, declared_places, now_ns)
 }
 
@@ -283,8 +402,12 @@ pub type StoreRefusal =
 
 /// Validate the settings selected for this binding and Store kind. The opener
 /// still binds the share, the recorded genesis settings and its authority.
-pub fn read_store(input: Bytes, limits: std.data.Limits, binding: String, kind: store.Kind) ->
-    Result[store.Settings, StoreRefusal] {
+pub fn read_store(
+    input: Bytes,
+    limits: std.data.Limits,
+    binding: String,
+    kind: store.Kind,
+) -> Result[store.Settings, StoreRefusal] {
     let witness: std.data.Witness[Settings] = std.data.witness("operator")
     let document = std.data.decode(witness, input, limits) ?=> StoreData
     let empty = store.default_settings()
@@ -299,8 +422,8 @@ pub fn read_store(input: Bytes, limits: std.data.Limits, binding: String, kind: 
         },
         None => empty,
     }
-    let selected_store = store.overlay_settings(kind, instance,
-        template) ?=> |take detail| StoreSetting(binding: clone(binding), detail: take detail)
+    let selected_store = store.overlay_settings(kind, instance, template)
+        ?=> |take detail| StoreSetting(binding: clone(binding), detail: take detail)
     Ok(take selected_store)
 }
 
@@ -316,31 +439,59 @@ fn selected[T: plain](instance: Option[T], template: Option[T], default_value: T
 
 fn one_range(source: Source, key: String, value: u64, min: u64, max: u64) -> List[OutOfRange] {
     let mut ranges: List[OutOfRange] = list.new()
-    list.push(mut ranges,
-        OutOfRange(source: source, key: clone(key), value: value, min: min, max: max))
+    list.push(
+        mut ranges,
+        OutOfRange(source: source, key: clone(key), value: value, min: min, max: max),
+    )
     take ranges
 }
 
 fn range(setting: Setting, value: u64, source: Source, document: String, place: String) -> Refusal {
-    Range(document: clone(document), place: clone(place),
-        ranges: one_range(source, setting.key, value, setting.min, setting.max))
+    Range(
+        document: clone(document),
+        place: clone(place),
+        ranges: one_range(source, setting.key, value, setting.min, setting.max),
+    )
 }
 
 // `value` when it lies outside `setting`'s declared range.
 fn outside(setting: Setting, value: u64, source: Source) -> Option[OutOfRange] {
     if value < setting.min || value > setting.max {
-        return Some(OutOfRange(source: source, key: clone(setting.key), value: value,
-            min: setting.min, max: setting.max))
+        return Some(OutOfRange(
+            source: source,
+            key: clone(setting.key),
+            value: value,
+            min: setting.min,
+            max: setting.max,
+        ))
     }
     None
 }
 
-pub fn resolve(settings: Settings, document: String, place: String, declared_places: List[String],
-    now_ns: u64) -> Result[BoundPlace, Refusal] {
-    let empty = Place(publisher_bytes: None, server_bytes: None, state_bytes: None,
-        request_bytes: None, subscription_read_bytes: None, frame_bytes: None, stream_queue: None,
-        room_msg_blocks: None, room_ring_bytes: None, upkeep: None, http: None, keyed: None,
-        call_window: None, telemetry: None, desk: None)
+pub fn resolve(
+    settings: Settings,
+    document: String,
+    place: String,
+    declared_places: List[String],
+    now_ns: u64,
+) -> Result[BoundPlace, Refusal] {
+    let empty = Place(
+        publisher_bytes: None,
+        server_bytes: None,
+        state_bytes: None,
+        request_bytes: None,
+        subscription_read_bytes: None,
+        frame_bytes: None,
+        stream_queue: None,
+        room_msg_blocks: None,
+        room_ring_bytes: None,
+        upkeep: None,
+        http: None,
+        keyed: None,
+        call_window: None,
+        telemetry: None,
+        desk: None,
+    )
     let template: Place = match settings.place_template {
         Some(template) => clone(template),
         None => clone(empty),
@@ -370,10 +521,18 @@ pub fn resolve(settings: Settings, document: String, place: String, declared_pla
     }
     let period_spec = recover_ms()
     let count_spec = recover_max()
-    let (period, period_source) = selected(instance_keyed.recover_ms, template_keyed.recover_ms,
-        period_spec.default_value)
-    let (count, count_source) = selected(instance_keyed.recover_max, template_keyed.recover_max,
-        int.narrow(count_spec.default_value))
+    let (
+        period,
+        period_source,
+    ) = selected(instance_keyed.recover_ms, template_keyed.recover_ms, period_spec.default_value)
+    let (
+        count,
+        count_source,
+    ) = selected(
+        instance_keyed.recover_max,
+        template_keyed.recover_max,
+        int.narrow(count_spec.default_value),
+    )
     let mut ranges: List[OutOfRange] = list.new()
     if let Some(out) = outside(period_spec, period, period_source) {
         list.push(mut ranges, take out)
@@ -387,23 +546,54 @@ pub fn resolve(settings: Settings, document: String, place: String, declared_pla
     }
     let period_ns = period * NS_PER_MS
     let Some(first_tick) = int.checked_add(now_ns, period_ns) else {
-        return Error(Deadline(document: clone(document), place: clone(place), source: period_source,
-            key: clone(period_spec.key), period_ns: period_ns, now_ns: now_ns))
+        return Error(Deadline(
+            document: clone(document),
+            place: clone(place),
+            source: period_source,
+            key: clone(period_spec.key),
+            period_ns: period_ns,
+            now_ns: now_ns,
+        ))
     }
-    let http = resolve_http(http_fields(instance.http), http_fields(template.http), document,
-        place)?
-    let (window, take origin) = resolve_window(instance.call_window, template.call_window, document,
-        place, now_ns)?
+    let http = resolve_http(
+        http_fields(instance.http),
+        http_fields(template.http),
+        document,
+        place,
+    )?
+    let (
+        window,
+        take origin,
+    ) = resolve_window(instance.call_window, template.call_window, document, place, now_ns)?
     let upkeep = resolve_upkeep(instance.upkeep, template.upkeep, document, place)?
-    let ppm = quantum(telemetry_ppm(instance.telemetry), telemetry_ppm(template.telemetry),
-        sample_ppm_setting(), document, place)?
-    let room = resolve_room((instance.room_msg_blocks, instance.room_ring_bytes), (
-        template.room_msg_blocks, template.room_ring_bytes), document, place)?
+    let ppm = quantum(
+        telemetry_ppm(instance.telemetry),
+        telemetry_ppm(template.telemetry),
+        sample_ppm_setting(),
+        document,
+        place,
+    )?
+    let room = resolve_room(
+        (instance.room_msg_blocks, instance.room_ring_bytes),
+        (template.room_msg_blocks, template.room_ring_bytes),
+        document,
+        place,
+    )?
     let desk = resolve_desk(instance.desk, template.desk, document, place)?
-    Ok(BoundPlace(template_funds: funds_of(template), instance_funds: funds_of(instance), room,
-        upkeep: take upkeep, http, recovery_ns: period_ns, max_refusals: count,
-        first_tick: Some(first_tick), window, window_origin: Some(take origin), sample_ppm: ppm,
-        desk))
+    Ok(BoundPlace(
+        template_funds: funds_of(template),
+        instance_funds: funds_of(instance),
+        room,
+        upkeep: take upkeep,
+        http,
+        recovery_ns: period_ns,
+        max_refusals: count,
+        first_tick: Some(first_tick),
+        window,
+        window_origin: Some(take origin),
+        sample_ppm: ppm,
+        desk,
+    ))
 }
 
 fn room_setting(instance: Option[u64], template: Option[u64]) -> (Option[u64], Source) {
@@ -416,9 +606,12 @@ fn room_setting(instance: Option[u64], template: Option[u64]) -> (Option[u64], S
 
 // The room keys bind together: one policy, sourced from the Place instance when it
 // sets either key, and named by the first key set for duplicate and inapplicable refusals.
-fn resolve_room(instance: (Option[u64], Option[u64]), template: (Option[u64], Option[u64]),
-    document: String, place: String) -> Result[Option[(runner.RoomPolicy, Source, String)],
-    Refusal] {
+fn resolve_room(
+    instance: (Option[u64], Option[u64]),
+    template: (Option[u64], Option[u64]),
+    document: String,
+    place: String,
+) -> Result[Option[(runner.RoomPolicy, Source, String)], Refusal] {
     let (blocks, block_source) = room_setting(instance.0, template.0)
     let (ring, ring_source) = room_setting(instance.1, template.1)
     let source = match (block_source, ring_source) {
@@ -432,27 +625,54 @@ fn resolve_room(instance: (Option[u64], Option[u64]), template: (Option[u64], Op
     } else {
         "place.room_ring_bytes"
     }
-    let policy = runner.room_policy(
-        runner.RoomRelaySettings(room_msg_blocks: blocks, room_ring_bytes: ring)) ?=> |take key| if key ==
-        "place.room_ring_bytes" {
-        Range(document: clone(document), place: clone(place), ranges: one_range(ring_source, key,
-            option.unwrap(ring), runner.ROOM_RING_MIN, runner.ROOM_RING_MAX))
-    } else {
-        Range(document: clone(document), place: clone(place), ranges: one_range(block_source, key,
-            option.unwrap(blocks), 1u64, runner.room_block_ceiling()))
-    }
+    let policy = runner
+        .room_policy(runner.RoomRelaySettings(room_msg_blocks: blocks, room_ring_bytes: ring))
+        ?=> |take key| if key == "place.room_ring_bytes" {
+            Range(
+                document: clone(document),
+                place: clone(place),
+                ranges: one_range(
+                    ring_source,
+                    key,
+                    option.unwrap(ring),
+                    runner.ROOM_RING_MIN,
+                    runner.ROOM_RING_MAX,
+                ),
+            )
+        } else {
+            Range(
+                document: clone(document),
+                place: clone(place),
+                ranges: one_range(
+                    block_source,
+                    key,
+                    option.unwrap(blocks),
+                    1u64,
+                    runner.room_block_ceiling(),
+                ),
+            )
+        }
     Ok(Some((policy, source, string.from(named))))
 }
 
 fn funds_of(place: Place) -> runner.HttpAllowances {
-    runner.HttpAllowances(publisher_bytes: place.publisher_bytes, server_bytes: place.server_bytes,
-        state_bytes: place.state_bytes, request_bytes: place.request_bytes,
-        subscription_read_bytes: place.subscription_read_bytes, frame_bytes: place.frame_bytes,
-        stream_queue: place.stream_queue)
+    runner.HttpAllowances(
+        publisher_bytes: place.publisher_bytes,
+        server_bytes: place.server_bytes,
+        state_bytes: place.state_bytes,
+        request_bytes: place.request_bytes,
+        subscription_read_bytes: place.subscription_read_bytes,
+        frame_bytes: place.frame_bytes,
+        stream_queue: place.stream_queue,
+    )
 }
 
-fn at_open(direct: Option[u64], instance: Option[u64], template: Option[u64], key: String) ->
-    Result[Option[u64], String] {
+fn at_open(
+    direct: Option[u64],
+    instance: Option[u64],
+    template: Option[u64],
+    key: String,
+) -> Result[Option[u64], String] {
     if let Some(n) = direct {
         if let Some(_) = instance {
             return Error(string.from(key))
@@ -465,31 +685,62 @@ fn at_open(direct: Option[u64], instance: Option[u64], template: Option[u64], ke
     }
 }
 
-pub fn place_allowances(settings: BoundPlace, supplied: runner.HttpAllowances) -> Result[
-    runner.HttpAllowances, String] {
+pub fn place_allowances(
+    settings: BoundPlace,
+    supplied: runner.HttpAllowances,
+) -> Result[runner.HttpAllowances, String] {
     let own = view settings.instance_funds
     let base = view settings.template_funds
     Ok(runner.HttpAllowances(
-        publisher_bytes: at_open(supplied.publisher_bytes, own.publisher_bytes,
-            base.publisher_bytes, "place.publisher_bytes")?,
-        server_bytes: at_open(supplied.server_bytes, own.server_bytes, base.server_bytes,
-            "place.server_bytes")?,
-        state_bytes: at_open(supplied.state_bytes, own.state_bytes, base.state_bytes,
-            "place.state_bytes")?,
-        request_bytes: at_open(supplied.request_bytes, own.request_bytes, base.request_bytes,
-            "place.request_bytes")?,
-        subscription_read_bytes: at_open(supplied.subscription_read_bytes,
-            own.subscription_read_bytes, base.subscription_read_bytes,
-            "place.subscription_read_bytes")?,
-        frame_bytes: at_open(supplied.frame_bytes, own.frame_bytes, base.frame_bytes,
-            "place.frame_bytes")?,
-        stream_queue: at_open(supplied.stream_queue, own.stream_queue, base.stream_queue,
-            "place.stream_queue")?,
+        publisher_bytes: at_open(
+            supplied.publisher_bytes,
+            own.publisher_bytes,
+            base.publisher_bytes,
+            "place.publisher_bytes",
+        )?,
+        server_bytes: at_open(
+            supplied.server_bytes,
+            own.server_bytes,
+            base.server_bytes,
+            "place.server_bytes",
+        )?,
+        state_bytes: at_open(
+            supplied.state_bytes,
+            own.state_bytes,
+            base.state_bytes,
+            "place.state_bytes",
+        )?,
+        request_bytes: at_open(
+            supplied.request_bytes,
+            own.request_bytes,
+            base.request_bytes,
+            "place.request_bytes",
+        )?,
+        subscription_read_bytes: at_open(
+            supplied.subscription_read_bytes,
+            own.subscription_read_bytes,
+            base.subscription_read_bytes,
+            "place.subscription_read_bytes",
+        )?,
+        frame_bytes: at_open(
+            supplied.frame_bytes,
+            own.frame_bytes,
+            base.frame_bytes,
+            "place.frame_bytes",
+        )?,
+        stream_queue: at_open(
+            supplied.stream_queue,
+            own.stream_queue,
+            base.stream_queue,
+            "place.stream_queue",
+        )?,
     ))
 }
 
-pub fn room_at_open(settings: BoundPlace, supplied: runner.RoomPolicy) -> Result[runner.RoomPolicy,
-    runner.StartError] {
+pub fn room_at_open(
+    settings: BoundPlace,
+    supplied: runner.RoomPolicy,
+) -> Result[runner.RoomPolicy, runner.StartError] {
     if let Some((policy, source, key)) = settings.room {
         if runner.room_assigned(supplied) {
             if let PlaceInstance = source {
@@ -502,8 +753,13 @@ pub fn room_at_open(settings: BoundPlace, supplied: runner.RoomPolicy) -> Result
     Ok(supplied)
 }
 
-fn resolve_window(instance: Option[CallWindow], template: Option[CallWindow], document: String,
-    place: String, now_ns: u64) -> Result[(Window, WindowOrigin), Refusal] {
+fn resolve_window(
+    instance: Option[CallWindow],
+    template: Option[CallWindow],
+    document: String,
+    place: String,
+    now_ns: u64,
+) -> Result[(Window, WindowOrigin), Refusal] {
     let empty = CallWindow(calls: None, item_bytes: None, reclaim_delay_ms: None)
     let own = match instance {
         Some(own) => own,
@@ -517,10 +773,14 @@ fn resolve_window(instance: Option[CallWindow], template: Option[CallWindow], do
     let byte_spec = window_bytes()
     let delay_spec = reclaim_delay()
     let (calls, calls_source) = selected(own.calls, inherited.calls, call_spec.default_value)
-    let (byte_count, bytes_source) = selected(own.item_bytes, inherited.item_bytes,
-        byte_spec.default_value)
-    let (delay, delay_source) = selected(own.reclaim_delay_ms, inherited.reclaim_delay_ms,
-        delay_spec.default_value)
+    let (
+        byte_count,
+        bytes_source,
+    ) = selected(own.item_bytes, inherited.item_bytes, byte_spec.default_value)
+    let (
+        delay,
+        delay_source,
+    ) = selected(own.reclaim_delay_ms, inherited.reclaim_delay_ms, delay_spec.default_value)
     let mut ranges: List[OutOfRange] = list.new()
     if let Some(out) = outside(call_spec, calls, calls_source) {
         list.push(mut ranges, take out)
@@ -537,31 +797,68 @@ fn resolve_window(instance: Option[CallWindow], template: Option[CallWindow], do
     // The delay passed its range, so its conversion to nanoseconds fits.
     let reclaim_ns = delay * NS_PER_MS
     let Some(_) = int.checked_add(now_ns, reclaim_ns) else {
-        return Error(Deadline(document: clone(document), place: clone(place), source: delay_source,
-            key: clone(delay_spec.key), period_ns: reclaim_ns, now_ns: now_ns))
+        return Error(Deadline(
+            document: clone(document),
+            place: clone(place),
+            source: delay_source,
+            key: clone(delay_spec.key),
+            period_ns: reclaim_ns,
+            now_ns: now_ns,
+        ))
     }
-    Ok((Window(calls: calls, byte_count: byte_count, reclaim_ns: reclaim_ns), WindowOrigin(
-        document: clone(document), place: clone(place), calls: calls_source,
-        item_bytes: bytes_source)))
+    Ok((
+        Window(calls: calls, byte_count: byte_count, reclaim_ns: reclaim_ns),
+        WindowOrigin(
+            document: clone(document),
+            place: clone(place),
+            calls: calls_source,
+            item_bytes: bytes_source,
+        ),
+    ))
 }
 
 pub fn reference() -> String {
     let mut output = string.from("# Operator settings\n\n")
     string.push(mut output, "<!-- Generated by core/tools/settings_reference.py. -->\n\n")
-    string.push(mut output,
-        "Resolve a Place's `.hcfg` document with `runner.operator.read` before opening it. Supply the active Place name and all Place names the program declares. `UnknownPlace` identifies any undeclared Place named in the document. Settings for declared inactive Places are ignored. Pass the result to `runner.operate_settled`.\n")
-    string.push(mut output,
-        "\nFor a prepared row build, the host reads the `evolve` record in its settings. [`evolve.pause_rows`](launch-settings.md#evolve-pause-rows) limits the dirty rows a paused round may evaluate. [`evolve.rounds`](launch-settings.md#evolve-rounds) bounds the number of catch-up rounds before the deploy reports `Hot`.\n")
-    for setting in [recover_ms(), recover_max(), window_calls(), window_bytes(), reclaim_delay(),
-        relay_principal_max(), refusal_retry_s(), binding_retry_s(), subscription_retry_ms(),
-        upkeep_rows(), upkeep_sweep_bytes(), upkeep_projector_bytes(), upkeep_scrub_bytes(),
-        upkeep_rest_ms(), upkeep_project_commits(), sample_ppm_setting(), desk_rows_max(),
-        desk_read_bytes_max(), desk_lease_ms(), desk_pins_max(), desk_pin_ms()] {
+    string.push(
+        mut output,
+        "Resolve a Place's `.hcfg` document with `runner.operator.read` before opening it. Supply the active Place name and all Place names the program declares. `UnknownPlace` identifies any undeclared Place named in the document. Settings for declared inactive Places are ignored. Pass the result to `runner.operate_settled`.\n",
+    )
+    string.push(
+        mut output,
+        "\nFor a prepared row build, the host reads the `evolve` record in its settings. [`evolve.pause_rows`](launch-settings.md#evolve-pause-rows) limits the dirty rows a paused round may evaluate. [`evolve.rounds`](launch-settings.md#evolve-rounds) bounds the number of catch-up rounds before the deploy reports `Hot`.\n",
+    )
+    for setting in [
+        recover_ms(),
+        recover_max(),
+        window_calls(),
+        window_bytes(),
+        reclaim_delay(),
+        relay_principal_max(),
+        refusal_retry_s(),
+        binding_retry_s(),
+        subscription_retry_ms(),
+        upkeep_rows(),
+        upkeep_sweep_bytes(),
+        upkeep_projector_bytes(),
+        upkeep_scrub_bytes(),
+        upkeep_rest_ms(),
+        upkeep_project_commits(),
+        sample_ppm_setting(),
+        desk_rows_max(),
+        desk_read_bytes_max(),
+        desk_lease_ms(),
+        desk_pins_max(),
+        desk_pin_ms(),
+    ] {
         string.push(mut output, "\n<a id=\"\(setting.anchor)\"></a>\n\n## `\(setting.key)`\n\n")
-        string.push(mut output,
-            "Runner binds this setting at Place activation. The Place owner can override the default. The value is a `")
-        string.push(mut output,
-            "\(setting.value_type)` in \(setting.unit). The default is \(setting.default_value) and the range is \(setting.min) through \(setting.max)")
+        string.push(
+            mut output,
+            "Runner binds this setting at Place activation. The Place owner can override the default. The value is a `",
+        )
+        string.push(
+            mut output, "\(setting.value_type)` in \(setting.unit). The default is \(setting.default_value) and the range is \(setting.min) through \(setting.max)",
+        )
         string.push(mut output, ".\n\n\(setting.effect) \(setting.refusal)\n")
     }
     upkeep_jobs_reference(mut output)

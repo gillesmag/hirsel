@@ -41,8 +41,14 @@ pub fn bounded(b: Option[Budget], call: u64) -> Option[u64] noalloc {
 
 const REFUSAL_REDS: u64 = 8
 
-fn refusal_red[E](mut reds: String, b: Budget, what: String, end: Option[E], want: E,
-    show_fn: own fn(E, mut String)) {
+fn refusal_red[E](
+    mut reds: String,
+    b: Budget,
+    what: String,
+    end: Option[E],
+    want: E,
+    show_fn: own fn(E, mut String),
+) {
     if string.byte_len(reds) != 0 {
         string.push(mut reds, "\n")
     }
@@ -82,8 +88,11 @@ fn cause_name(kind: CauseKind) -> String {
 /// every budget at which that call first meets a refusal, up to the one at which it meets
 /// none. Every run must end in the never-refused run's class or with a `Capacity` failure
 /// (MEM-21), and raise no other failure. The result counts the runs, or lists the first reds.
-pub fn sweep[C, E: key](subject: C, run: fn(C, u64, Option[Budget]) -> Refusal[E],
-    take show_fn: own fn(E, mut String)) -> Result[Swept, String] {
+pub fn sweep[C, E: key](
+    subject: C,
+    run: fn(C, u64, Option[Budget]) -> Refusal[E],
+    take show_fn: own fn(E, mut String),
+) -> Result[Swept, String] {
     let Refusal(end: take want, calls: calls, next: first) = run(subject, 0, None)
     if let Some(_) = first {
         fail("refuse: the never-refused run met a refusal")
@@ -97,9 +106,11 @@ pub fn sweep[C, E: key](subject: C, run: fn(C, u64, Option[Budget]) -> Refusal[E
         while count < REFUSAL_REDS {
             runs += 1
             let b = Budget(call: call, limit: limit)
-            let outcome = isolate(fn() -> Refusal[E] {
-                run(subject, runs, Some(b))
-            })
+            let outcome = isolate(
+                fn() -> Refusal[E] {
+                    run(subject, runs, Some(b))
+                },
+            )
             let next = match take outcome {
                 Ok(Ok(Refusal(end: take end, next: n, ..))) => {
                     if end != want {
@@ -116,8 +127,14 @@ pub fn sweep[C, E: key](subject: C, run: fn(C, u64, Option[Budget]) -> Refusal[E
                             failed += 1
                         } else {
                             let none: Option[E] = None
-                            refusal_red(mut reds, b, cause_name(cause.kind), take none, want,
-                                show_fn)
+                            refusal_red(
+                                mut reds,
+                                b,
+                                cause_name(cause.kind),
+                                take none,
+                                want,
+                                show_fn,
+                            )
                             count += 1
                         }
                         break

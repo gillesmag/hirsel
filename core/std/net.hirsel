@@ -1,6 +1,10 @@
 /// Add a read half with an initial byte allowance. Zero starts it paused.
-pub fn shared_add_credit(mut s: SharedReceive, take r: ReadHalf, key: u64, credit: u64) -> Result[
-    (), NetError] {
+pub fn shared_add_credit(
+    mut s: SharedReceive,
+    take r: ReadHalf,
+    key: u64,
+    credit: u64,
+) -> Result[(), NetError] {
     host.shared_add_credit(mut s, take r, key, credit)
 }
 
@@ -11,8 +15,11 @@ pub fn shared_credit(mut s: SharedReceive, key: u64, credit: u64) -> Result[(), 
 
 /// Accepts the expected TCP peer, closing unrelated connections. Each accept
 /// uses the same absolute deadline.
-pub fn accept_from(mut listener: Listener, expected: Addr, until: Until) -> Result[Socket,
-    NetError] waits {
+pub fn accept_from(
+    mut listener: Listener,
+    expected: Addr,
+    until: Until,
+) -> Result[Socket, NetError] waits {
     loop {
         let (take socket, peer) = host.accept(mut listener, until)?
         if peer == expected && net.peer_addr(socket)? == expected {
@@ -32,8 +39,12 @@ pub fn accept_from(mut listener: Listener, expected: Addr, until: Until) -> Resu
 /// before `count` bytes. `Ok(false)` and `Error` leave `out` at its entry
 /// length. Alloc: reserves `count` bytes in `out`. Waits until filled, EOF,
 /// or `until`. Ex: `net.read_exact(mut r, mut out, 4, until)?`.
-pub fn read_exact(mut r: ReadHalf, mut out: Bytes, count: u64, until: Until) -> Result[bool,
-    NetError] waits {
+pub fn read_exact(
+    mut r: ReadHalf,
+    mut out: Bytes,
+    count: u64,
+    until: Until,
+) -> Result[bool, NetError] waits {
     let start = list.len(out)
     list.reserve(mut out, count)
     let mut remaining = count
@@ -64,8 +75,12 @@ fn release_write(take w: WriteHalf) noalloc {}
 /// release the read owner. O(received bytes), fixed 8192-byte scratch. Reset,
 /// cancellation and deadline are reported; allocation refusal still releases
 /// both halves. No new provider operation. Ex: `net.finish(take w, take r, c, end)?`.
-pub fn finish(take w: WriteHalf, take r: ReadHalf, c: Clock, deadline_ns: u64) -> Result[(),
-    FinishError] waits {
+pub fn finish(
+    take w: WriteHalf,
+    take r: ReadHalf,
+    c: Clock,
+    deadline_ns: u64,
+) -> Result[(), FinishError] waits {
     release_write(take w)
     let mut scratch: Bytes = list.with_capacity(8192)
     let mut input = take r
@@ -87,8 +102,12 @@ pub type LookupError: send = Network(NetError) | NoAddress
 /// Appends name's distinct addresses to out, up to its spare capacity after reserving room
 /// for 16, using a Resolve rule on n. An error leaves out at its entry length.
 /// Alloc: reserves room for 16 more addresses. Waits until lookup or until.
-pub fn lookup(n: Net, mut out: List[Ip], name: String, until: Until) -> Result[(),
-    LookupError] waits {
+pub fn lookup(
+    n: Net,
+    mut out: List[Ip],
+    name: String,
+    until: Until,
+) -> Result[(), LookupError] waits {
     let start = list.len(out)
     list.reserve(mut out, 16)
     match host.resolve(n, name, mut out, until) {
@@ -126,20 +145,32 @@ pub fn unspecified_v6(port: u16) -> Addr noalloc {
 }
 
 fn pack_v4(a: u8, b: u8, c: u8, d: u8) -> u32 noalloc {
-    (int.widen(a) : u32) << 24 | (int.widen(b) : u32) << 16 | (int.widen(c) : u32) << 8 | int.widen(
-        d)
+    (int.widen(a) : u32) << 24
+        | (int.widen(b) : u32) << 16
+        | (int.widen(c) : u32) << 8
+        | int.widen(d)
 }
 
 fn pack_v6(a: u16, b: u16, c: u16, d: u16) -> u64 noalloc {
-    (int.widen(a) : u64) << 48 | (int.widen(b) : u64) << 32 | (int.widen(c) : u64) << 16 |
-        int.widen(d)
+    (int.widen(a) : u64) << 48
+        | (int.widen(b) : u64) << 32
+        | (int.widen(c) : u64) << 16
+        | int.widen(d)
 }
 
 /// Returns the IPv4 address represented by an IPv4-mapped IPv6 address.
 pub fn unmap_v4(ip: Ip) -> Ip noalloc {
     match ip {
-        V6(0, 0, 0, 0, 0, 0xffff, hi, lo) => V4(int.truncate(hi >> 8), int.truncate(hi),
-            int.truncate(lo >> 8), int.truncate(lo)),
+        V6(
+            0,
+            0,
+            0,
+            0,
+            0,
+            0xffff,
+            hi,
+            lo,
+        ) => V4(int.truncate(hi >> 8), int.truncate(hi), int.truncate(lo >> 8), int.truncate(lo)),
         _ => ip,
     }
 }
@@ -162,14 +193,25 @@ pub fn v6_bits(ip: Ip) -> Option[(u64, u64)] noalloc {
 }
 
 pub fn from_v4_bits(bits: u32) -> Ip noalloc {
-    V4(int.truncate(bits >> 24), int.truncate(bits >> 16), int.truncate(bits >> 8),
-        int.truncate(bits))
+    V4(
+        int.truncate(bits >> 24),
+        int.truncate(bits >> 16),
+        int.truncate(bits >> 8),
+        int.truncate(bits),
+    )
 }
 
 pub fn from_v6_bits(high: u64, low: u64) -> Ip noalloc {
-    V6(int.truncate(high >> 48), int.truncate(high >> 32), int.truncate(high >> 16),
-        int.truncate(high), int.truncate(low >> 48), int.truncate(low >> 32), int.truncate(low >>
-        16), int.truncate(low))
+    V6(
+        int.truncate(high >> 48),
+        int.truncate(high >> 32),
+        int.truncate(high >> 16),
+        int.truncate(high),
+        int.truncate(low >> 48),
+        int.truncate(low >> 32),
+        int.truncate(low >> 16),
+        int.truncate(low),
+    )
 }
 
 /// Invalid(i) identifies the byte where a numeric literal is refused,
@@ -394,8 +436,10 @@ pub fn prefix(ip: Ip, bits: u8) -> Option[Prefix] noalloc {
                 return None
             }
             let high_bits = order.min(bits, 64)
-            from_v6_bits(pack_v6(a, b, c, d) & mask64(high_bits),
-                pack_v6(e, f, g, h) & mask64(bits - high_bits))
+            from_v6_bits(
+                pack_v6(a, b, c, d) & mask64(high_bits),
+                pack_v6(e, f, g, h) & mask64(bits - high_bits),
+            )
         },
     }
     Some(Prefix(address, bits))
@@ -528,8 +572,11 @@ fn spell_ip(mut out: Inline[u8, 64], mut at: u64, ip: Ip, mixed: bool) noalloc {
                     out[at] = lead[i]
                     at += 1
                 }
-                spell_ipv4(mut out, mut at,
-                    [int.truncate(g >> 8), int.truncate(g), int.truncate(h >> 8), int.truncate(h)])
+                spell_ipv4(
+                    mut out,
+                    mut at,
+                    [int.truncate(g >> 8), int.truncate(g), int.truncate(h >> 8), int.truncate(h)],
+                )
             } else {
                 spell_ipv6(mut out, mut at, [a, b, c, d, e, f, g, h])
             }
@@ -574,16 +621,22 @@ pub fn push_error(mut out: String, e: NetError, dir: NetDirection, addr: Addr) {
         string.push(mut out, " ")
         string.push_u64(mut out, int.widen(code))
     }
-    string.push(mut out, match dir {
-        Listen => ": Listen ",
-        Connect => ": Connect ",
-        UdpBind => ": UdpBind ",
-        UdpSend => ": UdpSend ",
-    })
-    string.push(mut out, match addr.ip {
-        V4(_, _, _, _) => "IPv4 ",
-        V6(_, _, _, _, _, _, _, _) => "IPv6 "
-    })
+    string.push(
+        mut out,
+        match dir {
+            Listen => ": Listen ",
+            Connect => ": Connect ",
+            UdpBind => ": UdpBind ",
+            UdpSend => ": UdpSend ",
+        },
+    )
+    string.push(
+        mut out,
+        match addr.ip {
+            V4(_, _, _, _) => "IPv4 ",
+            V6(_, _, _, _, _, _, _, _) => "IPv6 "
+        },
+    )
     push_ip(mut out, addr.ip)
     string.push(mut out, " port ")
     string.push_u64(mut out, int.widen(addr.port))

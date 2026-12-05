@@ -65,8 +65,11 @@ pub fn cause_changed() -> Result[u64, m2b.journal.Diverged] {
     let mut older: Bytes = list.new()
     list.push(mut older, 2u8)
     list.push(mut older, 1u8)
-    let _ = list.set(mut j.entries, 0, m2b.journal.Entry(code: code0, arg: list.new(),
-        outcome: take older))
+    let _ = list.set(
+        mut j.entries,
+        0,
+        m2b.journal.Entry(code: code0, arg: list.new(), outcome: take older),
+    )
     m2b.journal.rewind(mut j)
     let _ = m2b.journal.call_isolated(mut j, code.describe(divide), empty)?
     Ok(1)

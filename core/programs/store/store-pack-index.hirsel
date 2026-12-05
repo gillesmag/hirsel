@@ -19,14 +19,29 @@ type PackIndex {
 }
 
 pub fn page_index_row(ptr: page_layout.PagePtr, collection: u32, take key: Bytes) -> PackIndexRow {
-    PackIndexRow(offset: ptr.offset, len: ptr.len, kind: 0x21, collection: collection,
-        stamp: ptr.stamp, key: take key)
+    PackIndexRow(
+        offset: ptr.offset,
+        len: ptr.len,
+        kind: 0x21,
+        collection: collection,
+        stamp: ptr.stamp,
+        key: take key,
+    )
 }
 
-pub fn blob_index_row(reference: page_layout.BlobRef, collection: u32, take key: Bytes) ->
-    PackIndexRow {
-    PackIndexRow(offset: reference.offset, len: int.truncate(8 + reference.len), kind: 0x22,
-        collection: collection, stamp: reference.stamp, key: take key)
+pub fn blob_index_row(
+    reference: page_layout.BlobRef,
+    collection: u32,
+    take key: Bytes,
+) -> PackIndexRow {
+    PackIndexRow(
+        offset: reference.offset,
+        len: int.truncate(8 + reference.len),
+        kind: 0x22,
+        collection: collection,
+        stamp: reference.stamp,
+        key: take key,
+    )
 }
 
 fn pack_index_row_room(row: PackIndexRow) -> u64 {
@@ -49,8 +64,11 @@ fn pack_index_frame_end(rows: List[PackIndexRow], begin: u64) -> (u64, u64) {
     (end, room)
 }
 
-pub fn append_pack_index(mut out: Bytes, context: format.DiskContext, rows: List[PackIndexRow]) ->
-    Result[u64, types.Failure] {
+pub fn append_pack_index(
+    mut out: Bytes,
+    context: format.DiskContext,
+    rows: List[PackIndexRow],
+) -> Result[u64, types.Failure] {
     let first = list.len(out)
     let mut prev = 0u64
     let mut begin = 0u64
@@ -67,11 +85,20 @@ pub fn append_pack_index(mut out: Bytes, context: format.DiskContext, rows: List
     Ok(first)
 }
 
-pub fn append_pack_index_frame(mut out: Bytes, context: format.DiskContext, prev: u64, rows: List[
-    PackIndexRow], begin: u64, end: u64, room: u64) -> Result[(), types.Failure] {
-    let mut frame = disk_allocation(scoped fn() -> Result[Bytes, types.Failure] {
-        Ok(list.with_capacity(16 + room + format.BINDING_BYTES))
-    })?
+pub fn append_pack_index_frame(
+    mut out: Bytes,
+    context: format.DiskContext,
+    prev: u64,
+    rows: List[PackIndexRow],
+    begin: u64,
+    end: u64,
+    room: u64,
+) -> Result[(), types.Failure] {
+    let mut frame = disk_allocation(
+        scoped fn() -> Result[Bytes, types.Failure] {
+            Ok(list.with_capacity(16 + room + format.BINDING_BYTES))
+        },
+    )?
     types.capacity(format.le(mut frame, int.widen(PACK_INDEX_KIND), 2))?
     types.capacity(format.le(mut frame, 1, 2))?
     types.capacity(format.le(mut frame, 0, 4))?
@@ -110,24 +137,35 @@ pub type PackIndexCursor: send {
     prior_key: Bytes
 }
 
-pub fn start_pack_index(file: String, offset: u64, raw: Bytes, last_data: u64) -> Result[(u64,
-    PackIndexCursor), types.Failure] {
+pub fn start_pack_index(
+    file: String,
+    offset: u64,
+    raw: Bytes,
+    last_data: u64,
+) -> Result[(u64, PackIndexCursor), types.Failure] {
     if list.len(raw) > format.PACK_INDEX_LIMIT {
         return Error(format.disk_fault(file, offset, Malformed))
     }
     let mut at = 0u64
     let row_count = format.disk_number(file, raw, mut at, 4)?
     let prev = format.disk_number(file, raw, mut at, 8)?
-    if row_count == 0 || row_count > (list.len(raw) - at) / PACK_INDEX_ROW || (prev != 0 && (prev <
-        72 || prev >= offset || offset - prev < 28)) {
+    if row_count == 0
+        || row_count > (list.len(raw) - at) / PACK_INDEX_ROW
+        || (prev != 0 && (prev < 72 || prev >= offset || offset - prev < 28)) {
         return Error(format.disk_fault(file, offset, Malformed))
     }
-    Ok((prev, PackIndexCursor(at: at, remaining: row_count, last_data: last_data,
-        prior_key: list.new())))
+    Ok((
+        prev,
+        PackIndexCursor(at: at, remaining: row_count, last_data: last_data, prior_key: list.new()),
+    ))
 }
 
-pub fn next_pack_index(file: String, offset: u64, raw: Bytes, mut cursor: PackIndexCursor) ->
-    Result[Option[PackIndexRow], types.Failure] {
+pub fn next_pack_index(
+    file: String,
+    offset: u64,
+    raw: Bytes,
+    mut cursor: PackIndexCursor,
+) -> Result[Option[PackIndexRow], types.Failure] {
     if cursor.remaining == 0 {
         return Ok(None)
     }
@@ -139,10 +177,16 @@ pub fn next_pack_index(file: String, offset: u64, raw: Bytes, mut cursor: PackIn
     let stamp = format.disk_number(file, raw, mut cursor.at, 8)?
     let shared = format.disk_number(file, raw, mut cursor.at, 2)?
     let suffix = format.disk_number(file, raw, mut cursor.at, 2)?
-    if place < 72 || place >= offset || offset - place < len + 16 || stamp == 0 || (kind != 0x21 &&
-        kind != 0x22) || (kind == 0x21 && len > PAGE_LIMIT) || (kind == 0x22 && (len < 8 || len >
-        BLOB_LIMIT)) || shared > list.len(cursor.prior_key) || shared + suffix > 4096 || suffix >
-        list.len(raw) - cursor.at {
+    if place < 72
+        || place >= offset
+        || offset - place < len + 16
+        || stamp == 0
+        || (kind != 0x21 && kind != 0x22)
+        || (kind == 0x21 && len > PAGE_LIMIT)
+        || (kind == 0x22 && (len < 8 || len > BLOB_LIMIT))
+        || shared > list.len(cursor.prior_key)
+        || shared + suffix > 4096
+        || suffix > list.len(raw) - cursor.at {
         return Error(format.disk_fault(file, offset + 16 + row_at, Malformed))
     }
     if place <= cursor.last_data {
@@ -159,12 +203,22 @@ pub fn next_pack_index(file: String, offset: u64, raw: Bytes, mut cursor: PackIn
         return Error(format.disk_fault(file, offset + 16 + cursor.at, Malformed))
     }
     cursor.prior_key = types.copied(key)?
-    Ok(Some(PackIndexRow(offset: place, len: int.truncate(len), kind: int.truncate(kind),
-        collection: int.truncate(collection), stamp: stamp, key: take key)))
+    Ok(Some(PackIndexRow(
+        offset: place,
+        len: int.truncate(len),
+        kind: int.truncate(kind),
+        collection: int.truncate(collection),
+        stamp: stamp,
+        key: take key,
+    )))
 }
 
-pub fn decode_pack_index(file: String, offset: u64, raw: Bytes, mut final_item: u64) -> Result[
-    PackIndex, types.Failure] {
+pub fn decode_pack_index(
+    file: String,
+    offset: u64,
+    raw: Bytes,
+    mut final_item: u64,
+) -> Result[PackIndex, types.Failure] {
     let (prev, take initial) = start_pack_index(file, offset, raw, final_item)?
     let mut cursor = take initial
     let mut rows: List[PackIndexRow] = list.new()

@@ -181,8 +181,15 @@ fn boxed_unit() -> bool {
 }
 
 pub fn main() -> Result[(), Exit] {
-    if resource32() && resource_align32() && boxed_unit() && resource_unit() && resource_large() &&
-        record32() && variant32() && boxed32() && boxed_large() {
+    if resource32()
+        && resource_align32()
+        && boxed_unit()
+        && resource_unit()
+        && resource_large()
+        && record32()
+        && variant32()
+        && boxed32()
+        && boxed_large() {
         Ok(())
     } else {
         Error(Exit(status: 1))

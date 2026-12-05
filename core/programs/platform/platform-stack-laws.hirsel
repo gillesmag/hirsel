@@ -1,12 +1,27 @@
-fn stack_law_root(r: Rig, name: String, id: u64, dependencies: List[operator.StackDependency]) ->
-    operator.StackRoot waits {
+fn stack_law_root(
+    r: Rig,
+    name: String,
+    id: u64,
+    dependencies: List[operator.StackDependency],
+) -> operator.StackRoot waits {
     let target = must(subject_of(r.h, name), "read stack subject")
-    let frame = operator.ask_bytes(BeginAsk(request_id(id), take target,
-        AttestedBegin(image_two(), b"recipe"), list.new(), list.new(), fixture_policy(r, name),
-        false))
+    let frame = operator
+        .ask_bytes(BeginAsk(
+        request_id(id),
+        take target,
+        AttestedBegin(image_two(), b"recipe"),
+        list.new(),
+        list.new(),
+        fixture_policy(r, name),
+        false,
+    ))
     let digest = digest_of(frame)
-    operator.StackRoot(begin: take frame, intent_digest: take digest,
-        dependencies: clone(dependencies), job: false)
+    operator.StackRoot(
+        begin: take frame,
+        intent_digest: take digest,
+        dependencies: clone(dependencies),
+        job: false,
+    )
 }
 
 fn stack_law_edge(name: String, condition: operator.StackCondition) -> operator.StackDependency {
@@ -31,39 +46,84 @@ fn stack_validation_precedes_dispatch(c: Clock, rnd: Random) -> Result[(), ()] w
     let mut changed = fixture_policy(r, "api")
     changed.memory = Some(17u64)
     let target = must(subject_of(r.h, "api"), "observe group")
-    let intent = operator.ask_bytes(BeginAsk(request_id(509u64), take target,
-        AttestedBegin(image_two(), b"recipe"), list.new(), list.new(), take changed, false))
-    let changed_root = operator.StackRoot(begin: clone(intent), intent_digest: digest_of(intent),
-        dependencies: list.new(), job: false)
-    send(mut r, 97u64, StackSaveAsk(
-        operator.StackPlan(name: "app", previous: None, parallel: 1u64, roots: [
-        take changed_root])))
+    let intent = operator
+        .ask_bytes(BeginAsk(
+        request_id(509u64),
+        take target,
+        AttestedBegin(image_two(), b"recipe"),
+        list.new(),
+        list.new(),
+        take changed,
+        false,
+    ))
+    let changed_root = operator.StackRoot(
+        begin: clone(intent),
+        intent_digest: digest_of(intent),
+        dependencies: list.new(),
+        job: false,
+    )
+    send(
+        mut r,
+        97u64,
+        StackSaveAsk(operator.StackPlan(
+            name: "app",
+            previous: None,
+            parallel: 1u64,
+            roots: [take changed_root],
+        )),
+    )
     expect(errored(r, 97u64, ConflictClass), "stack accepted an unapplied group binding")
     send(mut r, 98u64, option.unwrap(operator.decode_ask(intent)))
-    expect(errored(r, 98u64, ConflictClass) && admits(r) == 0u64,
-        "Begin admitted a changed binding")
+    expect(
+        errored(r, 98u64, ConflictClass) && admits(r) == 0u64,
+        "Begin admitted a changed binding",
+    )
     send(mut r, 99u64, StatusAsk(request_id(509u64)))
     expect(errored(r, 99u64, UnknownRequestClass), "binding refusal reserved a request")
     let db = stack_law_root(r, "db", 501u64, [stack_law_edge("api", StackStarted)])
     let api = stack_law_root(r, "api", 502u64, [stack_law_edge("worker", StackHealthy)])
     let worker = stack_law_root(r, "worker", 503u64, [stack_law_edge("db", StackStarted)])
-    send(mut r, 100u64, StackSaveAsk(operator.StackPlan(name: "app", previous: None, parallel: 2u64,
-        roots: [take db, clone(api), clone(worker)])))
+    send(
+        mut r,
+        100u64,
+        StackSaveAsk(operator.StackPlan(
+            name: "app",
+            previous: None,
+            parallel: 2u64,
+            roots: [take db, clone(api), clone(worker)],
+        )),
+    )
     expect(errored(r, 100u64, InvalidClass) && admits(r) == 0u64, "a cycle reached admission")
     for id in 501u64 .. 504u64 {
         send(mut r, id, StatusAsk(request_id(id)))
         expect(errored(r, id, UnknownRequestClass), "a cycle reserved a child request")
     }
     let acyclic_db = stack_law_root(r, "db", 501u64, list.new())
-    send(mut r, 101u64, StackSaveAsk(operator.StackPlan(name: "app", previous: None, parallel: 2u64,
-        roots: [take acyclic_db, clone(api), take worker])))
+    send(
+        mut r,
+        101u64,
+        StackSaveAsk(operator.StackPlan(
+            name: "app",
+            previous: None,
+            parallel: 2u64,
+            roots: [take acyclic_db, clone(api), take worker],
+        )),
+    )
     let digest = stack_law_saved(r, 101u64)
     expect(list.len(digest) == 32u64 && admits(r) == 0u64, "saving a plan dispatched work")
     send(mut r, 102u64, option.unwrap(operator.decode_ask(api.begin)))
     expect(errored(r, 102u64, BusyClass) && admits(r) == 0u64, "a blocked root began admission")
     let replacement = stack_law_root(r, "db", 504u64, list.new())
-    send(mut r, 103u64, StackSaveAsk(operator.StackPlan(name: "app", previous: Some(clone(digest)),
-        parallel: 1u64, roots: [take replacement])))
+    send(
+        mut r,
+        103u64,
+        StackSaveAsk(operator.StackPlan(
+            name: "app",
+            previous: Some(clone(digest)),
+            parallel: 1u64,
+            roots: [take replacement],
+        )),
+    )
     let revised = stack_law_saved(r, 103u64)
     expect(revised != digest, "a replacement did not change the desired revision")
     send(mut r, 104u64, option.unwrap(operator.decode_ask(api.begin)))
@@ -74,37 +134,89 @@ fn stack_validation_precedes_dispatch(c: Clock, rnd: Random) -> Result[(), ()] w
     Ok(())
 }
 
-fn stack_law_create(r: Rig, name: String, id: u64, listen: String, take front: operator.Front) ->
-    operator.StackRoot waits {
+fn stack_law_create(
+    r: Rig,
+    name: String,
+    id: u64,
+    listen: String,
+    take front: operator.Front,
+) -> operator.StackRoot waits {
     let target = must(subject_of(r.h, name), "read stack subject")
     let mut spec = registration(name, name)
     spec.listen = string.from(listen)
     spec.fronts = [take front]
-    let frame = operator.ask_bytes(RegisterAsk(request_id(id), take spec,
-        AttestedInput(image_two(), b"recipe"), list.new(), list.new(), take target, false))
+    let frame = operator
+        .ask_bytes(RegisterAsk(
+        request_id(id),
+        take spec,
+        AttestedInput(image_two(), b"recipe"),
+        list.new(),
+        list.new(),
+        take target,
+        false,
+    ))
     let digest = digest_of(frame)
-    operator.StackRoot(begin: take frame, intent_digest: take digest, dependencies: list.new(),
-        job: false)
+    operator.StackRoot(
+        begin: take frame,
+        intent_digest: take digest,
+        dependencies: list.new(),
+        job: false,
+    )
 }
 
 fn stack_law_routes(mut r: Rig) waits {
     let fallback: operator.Forward = Http(runner.edge_default_routes())
-    let web = stack_law_create(r, "web", 511u64, "127.0.0.1:6700",
-        front_with("test.example", fallback))
-    let other = stack_law_create(r, "other", 512u64, "127.0.0.1:6701",
-        front_with("Test.Example", fallback))
-    send(mut r, 110u64, StackSaveAsk(operator.StackPlan(name: "routes", previous: None,
-        parallel: 2u64, roots: [clone(web), take other])))
+    let web = stack_law_create(
+        r,
+        "web",
+        511u64,
+        "127.0.0.1:6700",
+        front_with("test.example", fallback),
+    )
+    let other = stack_law_create(
+        r,
+        "other",
+        512u64,
+        "127.0.0.1:6701",
+        front_with("Test.Example", fallback),
+    )
+    send(
+        mut r,
+        110u64,
+        StackSaveAsk(operator.StackPlan(
+            name: "routes",
+            previous: None,
+            parallel: 2u64,
+            roots: [clone(web), take other],
+        )),
+    )
     expect(errored(r, 110u64, ConflictClass), "case-folded duplicate hostname was accepted")
-    let same_listener = stack_law_create(r, "other", 512u64, "127.0.0.1:6700",
-        front_with("other.example", fallback))
-    send(mut r, 111u64, StackSaveAsk(operator.StackPlan(name: "routes", previous: None,
-        parallel: 2u64, roots: [take web, take same_listener])))
+    let same_listener = stack_law_create(
+        r,
+        "other",
+        512u64,
+        "127.0.0.1:6700",
+        front_with("other.example", fallback),
+    )
+    send(
+        mut r,
+        111u64,
+        StackSaveAsk(operator.StackPlan(
+            name: "routes",
+            previous: None,
+            parallel: 2u64,
+            roots: [take web, take same_listener],
+        )),
+    )
     expect(errored(r, 111u64, ConflictClass), "duplicate listener was accepted")
     send(mut r, 112u64, StatusAsk(request_id(511u64)))
     send(mut r, 113u64, StatusAsk(request_id(512u64)))
-    expect(errored(r, 112u64, UnknownRequestClass) && errored(r, 113u64, UnknownRequestClass) &&
-        admits(r) == 0u64, "invalid routes left a registration or dispatched admission")
+    expect(
+        errored(r, 112u64, UnknownRequestClass)
+            && errored(r, 113u64, UnknownRequestClass)
+            && admits(r) == 0u64,
+        "invalid routes left a registration or dispatched admission",
+    )
 }
 
 @test
@@ -123,20 +235,47 @@ fn stack_save_accepts_prefix_split_front(c: Clock, rnd: Random) -> Result[(), ()
     let stream = group_with_front("audio", "127.0.0.1:6702", front_with("audio.example", Stream))
     let reqs3 = must(add_group(mut r.h, stream), "stream registration")
     pump(mut r, take reqs3)
-    let fresh = stack_law_create(r, "fresh", 521u64, "127.0.0.1:6703",
-        front_with("other.example", fallback))
-    send(mut r, 120u64, StackSaveAsk(
-        operator.StackPlan(name: "fresh", previous: None, parallel: 1u64, roots: [take fresh])))
+    let fresh = stack_law_create(
+        r,
+        "fresh",
+        521u64,
+        "127.0.0.1:6703",
+        front_with("other.example", fallback),
+    )
+    send(
+        mut r,
+        120u64,
+        StackSaveAsk(operator.StackPlan(
+            name: "fresh",
+            previous: None,
+            parallel: 1u64,
+            roots: [take fresh],
+        )),
+    )
     let saved = stack_law_saved(r, 120u64)
     expect(list.len(saved) == 32u64, "prefix-split catalog blocked an unrelated stack")
-    let collisions: List[operator.Front] = [front_with("TEST.example", fallback), front_with(
-        "TEST.example", prefix), front_with("TEST.example", Stream), front_with("AUDIO.example",
-        fallback), front_with("AUDIO.example", Stream)]
+    let collisions: List[
+        operator.Front,
+    ] = [
+        front_with("TEST.example", fallback),
+        front_with("TEST.example", prefix),
+        front_with("TEST.example", Stream),
+        front_with("AUDIO.example", fallback),
+        front_with("AUDIO.example", Stream),
+    ]
     for i in 0u64 .. list.len(collisions) {
         let id = 530u64 + i
         let conflict = stack_law_create(r, "conflict", id, "127.0.0.1:6704", clone(collisions[i]))
-        send(mut r, 130u64 + i, StackSaveAsk(operator.StackPlan(name: "collision", previous: None,
-            parallel: 1u64, roots: [take conflict])))
+        send(
+            mut r,
+            130u64 + i,
+            StackSaveAsk(operator.StackPlan(
+                name: "collision",
+                previous: None,
+                parallel: 1u64,
+                roots: [take conflict],
+            )),
+        )
         expect(errored(r, 130u64 + i, ConflictClass), "colliding route was accepted")
         send(mut r, 140u64 + i, StatusAsk(request_id(id)))
         expect(errored(r, 140u64 + i, UnknownRequestClass), "collision reserved a child request")
@@ -172,8 +311,9 @@ fn stack_law_send(mut r: Rig, root: operator.StackRoot) -> u64 waits {
 }
 
 fn stack_law_admit(mut r: Rig, a: launcher.Attempt, added: String) waits {
-    let ev: List[launcher.Event] = [Admitted(a, image_two(),
-        summary_of(1u64, 1u64, grants_of(added, "")), "")]
+    let ev: List[
+        launcher.Event,
+    ] = [Admitted(a, image_two(), summary_of(1u64, 1u64, grants_of(added, "")), "")]
     feed(mut r, take ev)
 }
 
@@ -181,28 +321,52 @@ fn stack_law_prepare(mut r: Rig, name: String, a: launcher.Attempt) -> launcher.
     stack_law_prepare_after(mut r, name, a, image_two(), 1u64)
 }
 
-fn stack_law_prepare_after(mut r: Rig, name: String, a: launcher.Attempt, key: Bytes,
-    version: u64) -> launcher.Child waits {
+fn stack_law_prepare_after(
+    mut r: Rig,
+    name: String,
+    a: launcher.Attempt,
+    key: Bytes,
+    version: u64,
+) -> launcher.Child waits {
     let old = last(r, name)
     let e: List[launcher.Event] = [Assembled(a, clone(key), clone(key), 5u64, 6u64)]
     feed(mut r, take e)
     helper_answers(mut r, helper_child(old, DescribeMode(a)), describe_answer())
     old_says(mut r, old, PlaceSnapshot(list.new()))
-    helper_answers(mut r, helper_child(old, PreviewMode(a, list.new())),
-        preview_answer(key, release_two()))
+    helper_answers(
+        mut r,
+        helper_child(old, PreviewMode(a, list.new())),
+        preview_answer(key, release_two()),
+    )
     let exported = "export-\(version)"
     old_says(mut r, old, PlaceExported(version, clone(exported)))
-    helper_answers(mut r, helper_child(old, PrepareMode(a, take exported, list.new())),
-        plan_bytes(operator.no_triggers()))
-    old_says(mut r, old, PlaceImported(clone(key), runner.ImportedMigration(
-        digest: digest_of(list.new()), changes: list.new(), plan_digest: clone(key))))
+    helper_answers(
+        mut r,
+        helper_child(old, PrepareMode(a, take exported, list.new())),
+        plan_bytes(operator.no_triggers()),
+    )
+    old_says(
+        mut r,
+        old,
+        PlaceImported(
+            clone(key),
+            runner.ImportedMigration(
+                digest: digest_of(list.new()),
+                changes: list.new(),
+                plan_digest: clone(key),
+            ),
+        ),
+    )
     old
 }
 
 fn stack_law_approval(receipt: operator.StackReceipt) -> operator.StackApproval {
     let held_digest: Option[Bytes] = clone(receipt.held_digest)
-    operator.StackApproval(request: clone(receipt.request), digest: option.unwrap(take held_digest),
-        fates: runner.fate.none())
+    operator.StackApproval(
+        request: clone(receipt.request),
+        digest: option.unwrap(take held_digest),
+        fates: runner.fate.none(),
+    )
 }
 
 fn stack_law_selection(value: Option[operator.StackSelection]) -> operator.StackSelection {
@@ -224,35 +388,53 @@ fn stack_law_reconcile(c: Clock, rnd: Random) waits {
     job.job = true
     let started = stack_law_root(r, "started", 523u64, [stack_law_edge("db", StackStarted)])
     let healthy_root = stack_law_root(r, "healthy", 524u64, [stack_law_edge("db", StackHealthy)])
-    let completed = stack_law_root(r, "completed", 525u64,
-        [stack_law_edge("job", StackCompletedJob)])
-    send(mut r, 120u64, StackSaveAsk(operator.StackPlan(name: "release", previous: None,
-        parallel: 2u64,
-        roots: [clone(db), clone(job), clone(started), clone(healthy_root), clone(completed)])))
+    let completed = stack_law_root(
+        r,
+        "completed",
+        525u64,
+        [stack_law_edge("job", StackCompletedJob)],
+    )
+    send(
+        mut r,
+        120u64,
+        StackSaveAsk(operator.StackPlan(
+            name: "release",
+            previous: None,
+            parallel: 2u64,
+            roots: [clone(db), clone(job), clone(started), clone(healthy_root), clone(completed)],
+        )),
+    )
     let digest = stack_law_saved(r, 120u64)
     let d = stack_law_send(mut r, db)
     let first = r.a
     let j = stack_law_send(mut r, job)
     let second = r.a
-    expect(admits(r) == 2u64 && !same_attempt(first, second),
-        "independent roots did not admit concurrently")
-    let dependents: List[operator.StackRoot] = [clone(started), clone(healthy_root), clone(
-        completed)]
+    expect(
+        admits(r) == 2u64 && !same_attempt(first, second),
+        "independent roots did not admit concurrently",
+    )
+    let dependents: List[
+        operator.StackRoot,
+    ] = [clone(started), clone(healthy_root), clone(completed)]
     for root in dependents {
         let conn = stack_law_send(mut r, root)
         expect(errored(r, conn, BusyClass), "a dependency ran before its candidate")
     }
     stack_law_admit(mut r, first, "")
     stack_law_admit(mut r, second, "Clock")
-    expect(!awaits(phase_on(r, d), "", "") && awaits(phase_on(r, j), "Clock", ""),
-        "a root lost its individual grant policy")
+    expect(
+        !awaits(phase_on(r, d), "", "") && awaits(phase_on(r, j), "Clock", ""),
+        "a root lost its individual grant policy",
+    )
     let old_db = stack_law_prepare(mut r, "db", first)
     answer(mut r, old_db, CutInstalled(2u64, true))
     let receipts = stack_law_receipts(mut r, digest)
     let approval = stack_law_approval(receipts[1u64])
     let early_health = stack_law_send(mut r, healthy_root)
-    expect(errored(r, early_health, BusyClass),
-        "launched candidate satisfied healthy before opening")
+    expect(
+        errored(r, early_health, BusyClass),
+        "launched candidate satisfied healthy before opening",
+    )
     let early_start = stack_law_send(mut r, started)
     expect(option.is_some(phase_on(r, early_start)), "launched candidate did not satisfy started")
     let failed = r.a
@@ -276,14 +458,18 @@ fn stack_law_reconcile(c: Clock, rnd: Random) waits {
     hang_up(mut r, replay)
     send(mut r, 122u64, StackDecideAsk(clone(digest), [clone(approval), clone(healthy_approval)]))
     let batch_state = stack_law_receipts(mut r, digest)
-    expect(batch_state[1u64].approved_digest == Some(clone(approval.digest)) &&
-        batch_state[3u64].approved_digest == Some(clone(healthy_approval.digest)),
-        "batch approval did not durably save both exact decisions")
+    expect(
+        batch_state[1u64].approved_digest == Some(clone(approval.digest))
+            && batch_state[3u64].approved_digest == Some(clone(healthy_approval.digest)),
+        "batch approval did not durably save both exact decisions",
+    )
     hang_up(mut r, j)
     let job_conn = stack_law_send(mut r, job)
     let approved = r.a
-    expect(!same_attempt(second, approved) && option.is_some(phase_on(r, job_conn)),
-        "saved exact approval did not resume admission")
+    expect(
+        !same_attempt(second, approved) && option.is_some(phase_on(r, job_conn)),
+        "saved exact approval did not resume admission",
+    )
     stack_law_admit(mut r, approved, "Clock")
     let old_job = stack_law_prepare(mut r, "job", approved)
     answer(mut r, old_job, CutInstalled(2u64, true))
@@ -291,8 +477,16 @@ fn stack_law_reconcile(c: Clock, rnd: Random) waits {
     expect(errored(r, blocked, BusyClass), "installed job was treated as successful")
     let installed = stack_law_receipts(mut r, digest)
     let job_candidate = stack_law_selection(installed[1u64].candidate)
-    send(mut r, 123u64, StackJobResultAsk(clone(digest), clone(approval.request),
-        take job_candidate, operator.StackJobResult(receipt: image(), succeeded: true)))
+    send(
+        mut r,
+        123u64,
+        StackJobResultAsk(
+            clone(digest),
+            clone(approval.request),
+            take job_candidate,
+            operator.StackJobResult(receipt: image(), succeeded: true),
+        ),
+    )
     let may_start = stack_law_send(mut r, completed)
     expect(option.is_some(phase_on(r, may_start)), "completed job did not unblock its dependent")
     let lost_attempt = r.a
@@ -303,10 +497,17 @@ fn stack_law_reconcile(c: Clock, rnd: Random) waits {
     let candidate = stack_law_selection(resumed[0u64].candidate)
     let selected = stack_law_selection(resumed[0u64].selected)
     let stayed = stack_law_selection(resumed[2u64].selected)
-    expect(previous.activation == 1u64 && previous.generation == Some(1u64) && previous.assembly ==
-        image() && candidate.activation == 2u64 && candidate.generation == Some(2u64) &&
-        candidate.assembly == image_two() && selected.activation == 2u64 && selected.assembly ==
-        image_two(), "installed root lost its predecessor, candidate or selected release")
+    expect(
+        previous.activation == 1u64
+            && previous.generation == Some(1u64)
+            && previous.assembly == image()
+            && candidate.activation == 2u64
+            && candidate.generation == Some(2u64)
+            && candidate.assembly == image_two()
+            && selected.activation == 2u64
+            && selected.assembly == image_two(),
+        "installed root lost its predecessor, candidate or selected release",
+    )
     let rejected = stack_law_selection(resumed[2u64].candidate)
     let Some(cut_failure) = view resumed[2u64].phase else {
         fail("failed cut lost its receipt")
@@ -315,34 +516,64 @@ fn stack_law_reconcile(c: Clock, rnd: Random) waits {
     let FailedPhase(_, why, _) = cut_failure else {
         fail("failed cut lost its terminal phase")
     }
-    expect(resumed[2u64].request == request_id(523u64) && why == "test cutover refusal" &&
-        stayed.activation == 1u64 && stayed.assembly == image() && rejected.activation == 2u64 &&
-        rejected.generation == Some(2u64) && rejected.assembly == image_two(),
-        "failed root lost its exact request, failure, predecessor or rejected candidate")
+    expect(
+        resumed[2u64].request == request_id(523u64)
+            && why == "test cutover refusal"
+            && stayed.activation == 1u64
+            && stayed.assembly == image()
+            && rejected.activation == 2u64
+            && rejected.generation == Some(2u64)
+            && rejected.assembly == image_two(),
+        "failed root lost its exact request, failure, predecessor or rejected candidate",
+    )
     expect(option.is_some(resumed[1u64].job), "committed job result was lost on restart")
     let before = admits(recovered)
     let first_again = stack_law_send(mut recovered, db)
     let failure_again = stack_law_send(mut recovered, started)
-    expect(is_installed(phase_on(recovered, first_again)) && phase_bytes(
-        option.unwrap(phase_on(recovered, failure_again))) == refusal && admits(recovered) ==
-        before, "an idempotent retry replayed a completed operation")
+    expect(
+        is_installed(phase_on(recovered, first_again))
+            && phase_bytes(option.unwrap(phase_on(recovered, failure_again))) == refusal
+            && admits(recovered) == before,
+        "an idempotent retry replayed a completed operation",
+    )
     let attached = stack_law_send(mut recovered, completed)
-    expect(!same_attempt(lost_attempt, recovered.a) && option.is_some(phase_on(recovered,
-        attached)) && admits(recovered) == before + 1u64,
-        "an interrupted child did not resume under its recorded request ID")
+    expect(
+        !same_attempt(lost_attempt, recovered.a)
+            && option.is_some(phase_on(recovered, attached))
+            && admits(recovered) == before + 1u64,
+        "an interrupted child did not resume under its recorded request ID",
+    )
     unplug(mut recovered)
 }
 
-fn stack_law_root_with(r: Rig, name: String, id: u64, recipe: Bytes, desired: Bytes,
-    dependencies: List[operator.StackDependency]) -> operator.StackRoot waits {
+fn stack_law_root_with(
+    r: Rig,
+    name: String,
+    id: u64,
+    recipe: Bytes,
+    desired: Bytes,
+    dependencies: List[operator.StackDependency],
+) -> operator.StackRoot waits {
     let target = must(subject_of(r.h, name), "read stack subject")
     let mut spec = fixture_policy(r, name)
     spec.desired = clone(desired)
-    let frame = operator.ask_bytes(BeginAsk(request_id(id), take target,
-        AttestedBegin(clone(recipe), b"recipe"), list.new(), list.new(), take spec, false))
+    let frame = operator
+        .ask_bytes(BeginAsk(
+        request_id(id),
+        take target,
+        AttestedBegin(clone(recipe), b"recipe"),
+        list.new(),
+        list.new(),
+        take spec,
+        false,
+    ))
     let digest = digest_of(frame)
-    operator.StackRoot(begin: take frame, intent_digest: take digest,
-        dependencies: clone(dependencies), job: false)
+    operator.StackRoot(
+        begin: take frame,
+        intent_digest: take digest,
+        dependencies: clone(dependencies),
+        job: false,
+    )
 }
 
 // B8 mixed & identical multi-member stack law:
@@ -356,10 +587,24 @@ fn stack_already_at_mixed_and_identical(c: Clock, rnd: Random) -> Result[(), ()]
     add(mut r, "api", "t")
     let desired_v1 = b"[\"hirsel.deploy.desired.v1\",{\"api\":{\"v\":1},\"hub\":{\"v\":1}}]"
     let hub_v1 = stack_law_root_with(r, "hub", 601u64, image_two(), desired_v1, list.new())
-    let api_v1 = stack_law_root_with(r, "api", 602u64, image_two(), desired_v1,
-        [stack_law_edge("hub", StackHealthy)])
-    send(mut r, 200u64, StackSaveAsk(operator.StackPlan(name: "app", previous: None, parallel: 2u64,
-        roots: [clone(hub_v1), clone(api_v1)])))
+    let api_v1 = stack_law_root_with(
+        r,
+        "api",
+        602u64,
+        image_two(),
+        desired_v1,
+        [stack_law_edge("hub", StackHealthy)],
+    )
+    send(
+        mut r,
+        200u64,
+        StackSaveAsk(operator.StackPlan(
+            name: "app",
+            previous: None,
+            parallel: 2u64,
+            roots: [clone(hub_v1), clone(api_v1)],
+        )),
+    )
     let rev1 = stack_law_saved(r, 200u64)
     // Install hub v1 and bring it Ready.
     let _ = stack_law_send(mut r, hub_v1)
@@ -378,10 +623,24 @@ fn stack_already_at_mixed_and_identical(c: Clock, rnd: Random) -> Result[(), ()]
     let admits_after_v1 = admits(r)
     // 1. Repeated identical StackSave (previous: None) returns AlreadyAt immediately.
     let hub_same = stack_law_root_with(r, "hub", 611u64, image_two(), desired_v1, list.new())
-    let api_same = stack_law_root_with(r, "api", 612u64, image_two(), desired_v1,
-        [stack_law_edge("hub", StackHealthy)])
-    send(mut r, 201u64, StackSaveAsk(operator.StackPlan(name: "app", previous: None, parallel: 2u64,
-        roots: [take hub_same, take api_same])))
+    let api_same = stack_law_root_with(
+        r,
+        "api",
+        612u64,
+        image_two(),
+        desired_v1,
+        [stack_law_edge("hub", StackHealthy)],
+    )
+    send(
+        mut r,
+        201u64,
+        StackSaveAsk(operator.StackPlan(
+            name: "app",
+            previous: None,
+            parallel: 2u64,
+            roots: [take hub_same, take api_same],
+        )),
+    )
     let Some((_, desired_before)) = already_at_on(r, 201u64) else {
         fail("B8 stack: repeated identical StackSave did not return AlreadyAt")
     }
@@ -389,61 +648,111 @@ fn stack_already_at_mixed_and_identical(c: Clock, rnd: Random) -> Result[(), ()]
     // 2. Mixed replacement (hub unchanged, api changed -> image_three + {"v":2}).
     let desired_v2 = b"[\"hirsel.deploy.desired.v1\",{\"api\":{\"v\":2},\"hub\":{\"v\":1}}]"
     let hub_v2 = stack_law_root_with(r, "hub", 621u64, image_two(), desired_v2, list.new())
-    let api_v2 = stack_law_root_with(r, "api", 622u64, image_three(), desired_v2,
-        [stack_law_edge("hub", StackHealthy)])
-    send(mut r, 202u64, StackSaveAsk(operator.StackPlan(name: "app", previous: Some(clone(rev1)),
-        parallel: 2u64, roots: [clone(hub_v2), clone(api_v2)])))
+    let api_v2 = stack_law_root_with(
+        r,
+        "api",
+        622u64,
+        image_three(),
+        desired_v2,
+        [stack_law_edge("hub", StackHealthy)],
+    )
+    send(
+        mut r,
+        202u64,
+        StackSaveAsk(operator.StackPlan(
+            name: "app",
+            previous: Some(clone(rev1)),
+            parallel: 2u64,
+            roots: [clone(hub_v2), clone(api_v2)],
+        )),
+    )
     let rev2 = stack_law_saved(r, 202u64)
     let receipts = stack_law_receipts(mut r, rev2)
-    expect(list.len(receipts[1u64].blocked) == 0u64,
-        "B8 stack: api was blocked on unchanged healthy hub")
+    expect(
+        list.len(receipts[1u64].blocked) == 0u64,
+        "B8 stack: api was blocked on unchanged healthy hub",
+    )
     // Unchanged hub returns AlreadyAt without opening an admission.
     let hub_conn = stack_law_send(mut r, hub_v2)
     let Some((hub_recipe, _)) = already_at_on(r, hub_conn) else {
         fail("B8 stack: unchanged hub did not return AlreadyAt")
     }
-    expect(hub_recipe == image_two() && admits(r) == admits_after_v1,
-        "B8 stack: unchanged hub admitted or returned wrong recipe")
+    expect(
+        hub_recipe == image_two() && admits(r) == admits_after_v1,
+        "B8 stack: unchanged hub admitted or returned wrong recipe",
+    )
     // Changed api admits normally.
     let api_conn = stack_law_send(mut r, api_v2)
-    expect(option.is_none(already_at_on(r, api_conn)) && admits(r) == admits_after_v1 + 1u64,
-        "B8 stack: changed api did not open admission")
+    expect(
+        option.is_none(already_at_on(r, api_conn)) && admits(r) == admits_after_v1 + 1u64,
+        "B8 stack: changed api did not open admission",
+    )
     let attempt = r.a
-    feed(mut r,
-        [Admitted(attempt, image_three(), summary_of(1u64, 1u64, launcher.no_grants()), "")])
+    feed(
+        mut r,
+        [Admitted(attempt, image_three(), summary_of(1u64, 1u64, launcher.no_grants()), "")],
+    )
     let old_api_v2 = stack_law_prepare_after(mut r, "api", attempt, image_three(), 2u64)
     answer(mut r, old_api_v2, CutInstalled(3u64, true))
     expect(is_installed(phase_on(r, api_conn)), "B8 stack: changed api did not install")
     answer_opened(mut r, "api", 3u64)
     // Each root can carry its own desired bytes. Only api's desired row changed.
     let hub_again = stack_law_root_with(r, "hub", 631u64, image_two(), desired_v1, list.new())
-    let api_again = stack_law_root_with(r, "api", 632u64, image_three(), desired_v2, [
-        stack_law_edge("hub", StackHealthy)])
-    send(mut r, 203u64, StackSaveAsk(operator.StackPlan(name: "app", previous: None, parallel: 2u64,
-        roots: [take hub_again, take api_again])))
+    let api_again = stack_law_root_with(
+        r,
+        "api",
+        632u64,
+        image_three(),
+        desired_v2,
+        [stack_law_edge("hub", StackHealthy)],
+    )
+    send(
+        mut r,
+        203u64,
+        StackSaveAsk(operator.StackPlan(
+            name: "app",
+            previous: None,
+            parallel: 2u64,
+            roots: [take hub_again, take api_again],
+        )),
+    )
     let Some((_, desired_after)) = already_at_on(r, 203u64) else {
         fail("B8 stack: exact repeat of the new desired state was not AlreadyAt")
     }
-    expect(list.len(desired_after) == 32u64 && desired_after != desired_before,
-        "B8 stack: changing a non-first root did not change the whole-stack desired digest")
+    expect(
+        list.len(desired_after) == 32u64 && desired_after != desired_before,
+        "B8 stack: changing a non-first root did not change the whole-stack desired digest",
+    )
     unplug(mut r)
     Ok(())
 }
 
 @test
-fn stack_already_at_preserves_structure_and_runs_unchanged_jobs(c: Clock, rnd: Random) -> Result[(),
-    ()] waits {
+fn stack_already_at_preserves_structure_and_runs_unchanged_jobs(
+    c: Clock,
+    rnd: Random,
+) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 8u64)
     let names: List[String] = ["a", "b", "c"]
     let mut roots: List[operator.StackRoot] = list.new()
     for i in 0u64 .. list.len(names) {
         let name = view names[i]
         add(mut r, name, "t")
-        list.push(mut roots,
-            stack_law_root_with(r, name, 640u64 + i, image_two(), b"v1", list.new()))
+        list.push(
+            mut roots,
+            stack_law_root_with(r, name, 640u64 + i, image_two(), b"v1", list.new()),
+        )
     }
-    send(mut r, 210u64, StackSaveAsk(
-        operator.StackPlan(name: "structure", previous: None, parallel: 2u64, roots: clone(roots))))
+    send(
+        mut r,
+        210u64,
+        StackSaveAsk(operator.StackPlan(
+            name: "structure",
+            previous: None,
+            parallel: 2u64,
+            roots: clone(roots),
+        )),
+    )
     let original = stack_law_saved(r, 210u64)
     for i in 0u64 .. list.len(names) {
         let _ = stack_law_send(mut r, roots[i])
@@ -456,29 +765,74 @@ fn stack_already_at_preserves_structure_and_runs_unchanged_jobs(c: Clock, rnd: R
     let a = stack_law_root_with(r, "a", 650u64, image_two(), b"v1", list.new())
     let b = stack_law_root_with(r, "b", 651u64, image_two(), b"v1", list.new())
     let c_root = stack_law_root_with(r, "c", 652u64, image_two(), b"v1", list.new())
-    send(mut r, 211u64, StackSaveAsk(operator.StackPlan(name: "structure", previous: None,
-        parallel: 2u64, roots: [clone(b), clone(a), take c_root])))
+    send(
+        mut r,
+        211u64,
+        StackSaveAsk(operator.StackPlan(
+            name: "structure",
+            previous: None,
+            parallel: 2u64,
+            roots: [clone(b), clone(a), take c_root],
+        )),
+    )
     expect(errored(r, 211u64, ConflictClass), "a reorder without the current head was acknowledged")
-    send(mut r, 212u64, StackSaveAsk(operator.StackPlan(name: "structure", previous: None,
-        parallel: 2u64, roots: [clone(a), clone(b)])))
+    send(
+        mut r,
+        212u64,
+        StackSaveAsk(operator.StackPlan(
+            name: "structure",
+            previous: None,
+            parallel: 2u64,
+            roots: [clone(a), clone(b)],
+        )),
+    )
     expect(errored(r, 212u64, ConflictClass), "a shrink without the current head was acknowledged")
-    send(mut r, 213u64, StackSaveAsk(operator.StackPlan(name: "structure",
-        previous: Some(clone(original)), parallel: 2u64, roots: [clone(b), clone(a)])))
+    send(
+        mut r,
+        213u64,
+        StackSaveAsk(operator.StackPlan(
+            name: "structure",
+            previous: Some(clone(original)),
+            parallel: 2u64,
+            roots: [clone(b), clone(a)],
+        )),
+    )
     let edited = stack_law_saved(r, 213u64)
     let rows = stack_law_receipts(mut r, edited)
-    expect(edited != original && list.len(rows) == 2u64 && rows[0u64].name == "b" &&
-        rows[1u64].name == "a", "the new head did not record the edited root order")
+    expect(
+        edited != original
+            && list.len(rows) == 2u64
+            && rows[0u64].name == "b"
+            && rows[1u64].name == "a",
+        "the new head did not record the edited root order",
+    )
     let mut job = stack_law_root_with(r, "b", 660u64, image_two(), b"v1", list.new())
     job.job = true
-    let dependent = stack_law_root_with(r, "a", 661u64, image_two(), b"v1",
-        [stack_law_edge("b", StackCompletedJob)])
-    send(mut r, 214u64, StackSaveAsk(operator.StackPlan(name: "structure",
-        previous: Some(clone(edited)), parallel: 2u64, roots: [clone(job), clone(dependent)])))
+    let dependent = stack_law_root_with(
+        r,
+        "a",
+        661u64,
+        image_two(),
+        b"v1",
+        [stack_law_edge("b", StackCompletedJob)],
+    )
+    send(
+        mut r,
+        214u64,
+        StackSaveAsk(operator.StackPlan(
+            name: "structure",
+            previous: Some(clone(edited)),
+            parallel: 2u64,
+            roots: [clone(job), clone(dependent)],
+        )),
+    )
     let with_job = stack_law_saved(r, 214u64)
     let before_job = admits(r)
     let conn = stack_law_send(mut r, job)
-    expect(option.is_none(already_at_on(r, conn)) && admits(r) == before_job + 1u64,
-        "an unchanged job did not open a new admission")
+    expect(
+        option.is_none(already_at_on(r, conn)) && admits(r) == before_job + 1u64,
+        "an unchanged job did not open a new admission",
+    )
     let attempt = r.a
     stack_law_admit(mut r, attempt, "")
     let old = stack_law_prepare_after(mut r, "b", attempt, image_two(), 2u64)
@@ -486,13 +840,25 @@ fn stack_already_at_preserves_structure_and_runs_unchanged_jobs(c: Clock, rnd: R
     expect(is_installed(phase_on(r, conn)), "the unchanged job did not install")
     let installed = stack_law_receipts(mut r, with_job)
     let selected = stack_law_selection(installed[0u64].candidate)
-    expect(list.len(installed[1u64].blocked) == 1u64,
-        "the dependent was unblocked before the job receipt")
-    send(mut r, 215u64, StackJobResultAsk(clone(with_job), request_id(660u64), take selected,
-        operator.StackJobResult(receipt: image(), succeeded: true)))
+    expect(
+        list.len(installed[1u64].blocked) == 1u64,
+        "the dependent was unblocked before the job receipt",
+    )
+    send(
+        mut r,
+        215u64,
+        StackJobResultAsk(
+            clone(with_job),
+            request_id(660u64),
+            take selected,
+            operator.StackJobResult(receipt: image(), succeeded: true),
+        ),
+    )
     let finished = stack_law_receipts(mut r, with_job)
-    expect(option.is_some(finished[0u64].job) && list.len(finished[1u64].blocked) == 0u64,
-        "the unchanged job's completion did not unblock its dependent")
+    expect(
+        option.is_some(finished[0u64].job) && list.len(finished[1u64].blocked) == 0u64,
+        "the unchanged job's completion did not unblock its dependent",
+    )
     unplug(mut r)
     Ok(())
 }
@@ -522,8 +888,10 @@ fn stack_law_rollback_plan(mut r: Rig, digest: Bytes) -> operator.StackRollbackP
 // 4. Executing the resolved rollback plan through StackSave + Begin restores the prior
 //    activation on the host.
 @test
-fn stack_rollback_resolves_current_and_historical_revisions(c: Clock, rnd: Random) -> Result[(),
-    ()] waits {
+fn stack_rollback_resolves_current_and_historical_revisions(
+    c: Clock,
+    rnd: Random,
+) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 8u64)
     add(mut r, "db", "t")
     add(mut r, "api", "t")
@@ -538,10 +906,24 @@ fn stack_rollback_resolves_current_and_historical_revisions(c: Clock, rnd: Rando
     let db_v1 = stack_law_root_with(r, "db", 701u64, image_two(), desired_v1, list.new())
     let mut job_v1 = stack_law_root_with(r, "job", 702u64, image_two(), desired_v1, list.new())
     job_v1.job = true
-    let api_v1 = stack_law_root_with(r, "api", 703u64, image_two(), desired_v1,
-        [stack_law_edge("db", StackHealthy)])
-    send(mut r, 302u64, StackSaveAsk(operator.StackPlan(name: "app", previous: None, parallel: 3u64,
-        roots: [clone(db_v1), clone(job_v1), clone(api_v1)])))
+    let api_v1 = stack_law_root_with(
+        r,
+        "api",
+        703u64,
+        image_two(),
+        desired_v1,
+        [stack_law_edge("db", StackHealthy)],
+    )
+    send(
+        mut r,
+        302u64,
+        StackSaveAsk(operator.StackPlan(
+            name: "app",
+            previous: None,
+            parallel: 3u64,
+            roots: [clone(db_v1), clone(job_v1), clone(api_v1)],
+        )),
+    )
     let rev1 = stack_law_saved(r, 302u64)
     // Install db v1 -> activation 2.
     let _ = stack_law_send(mut r, db_v1)
@@ -564,27 +946,50 @@ fn stack_rollback_resolves_current_and_historical_revisions(c: Clock, rnd: Rando
     hang_up(mut r, api_conn)
     // Roll back current head rev1: reverse order [api, job, db].
     let head_rb = stack_law_rollback_plan(mut r, rev1)
-    expect(head_rb.stack == "app" && head_rb.is_current && head_rb.current_head == rev1 && list.len(
-        head_rb.roots) == 3u64, "head rollback plan metadata mismatch")
-    expect(head_rb.roots[0u64].name == "api" && head_rb.roots[1u64].name == "job" &&
-        head_rb.roots[2u64].name == "db", "head rollback did not reverse root order")
+    expect(
+        head_rb.stack == "app"
+            && head_rb.is_current
+            && head_rb.current_head == rev1
+            && list.len(head_rb.roots) == 3u64,
+        "head rollback plan metadata mismatch",
+    )
+    expect(
+        head_rb.roots[0u64].name == "api"
+            && head_rb.roots[1u64].name == "job"
+            && head_rb.roots[2u64].name == "db",
+        "head rollback did not reverse root order",
+    )
     expect(head_rb.roots[1u64].job, "job root was not marked as job")
     match head_rb.roots[1u64].action {
         RollbackUnchanged(_) => (),
         _ => fail("release job was not RollbackUnchanged"),
     }
-    let RollbackRelease(api_sub, api_reg, api_act, api_root, api_rec) =
-        view head_rb.roots[0u64].action else {
+    let RollbackRelease(
+        api_sub,
+        api_reg,
+        api_act,
+        api_root,
+        api_rec,
+    ) = view head_rb.roots[0u64].action else {
         fail("api head rollback was not RollbackRelease")
     }
-    expect(api_act == 1u64 && api_root == image() && api_sub.name == "api" && api_reg.name == "api",
-        "api head rollback did not target activation 1")
-    let RollbackRelease(db_sub, db_reg, db_act, db_root, db_rec) =
-        view head_rb.roots[2u64].action else {
+    expect(
+        api_act == 1u64 && api_root == image() && api_sub.name == "api" && api_reg.name == "api",
+        "api head rollback did not target activation 1",
+    )
+    let RollbackRelease(
+        db_sub,
+        db_reg,
+        db_act,
+        db_root,
+        db_rec,
+    ) = view head_rb.roots[2u64].action else {
         fail("db head rollback was not RollbackRelease")
     }
-    expect(db_act == 1u64 && db_root == image() && db_sub.name == "db" && db_reg.name == "db",
-        "db head rollback did not target activation 1")
+    expect(
+        db_act == 1u64 && db_root == image() && db_sub.name == "db" && db_reg.name == "db",
+        "db head rollback did not target activation 1",
+    )
     // Revision 2: update api to activation 3 (image_three) + create genesis root "extra".
     let desired_v2 = b"[\"hirsel.deploy.desired.v1\",{\"v\":2}]"
     let api_v2 = stack_law_root_with(r, "api", 711u64, image_three(), desired_v2, list.new())
@@ -592,32 +997,70 @@ fn stack_rollback_resolves_current_and_historical_revisions(c: Clock, rnd: Rando
     let mut extra_spec = registration("extra", "t")
     extra_spec.listen = string.from("127.0.0.1:6789")
     extra_spec.desired = clone(desired_v2)
-    let extra_frame = operator.ask_bytes(RegisterAsk(request_id(712u64), take extra_spec,
-        AttestedInput(image_three(), b"recipe"), list.new(), list.new(), take extra_target, false))
-    let extra_v2 = operator.StackRoot(begin: clone(extra_frame),
-        intent_digest: digest_of(extra_frame), dependencies: list.new(), job: false)
-    send(mut r, 304u64, StackSaveAsk(operator.StackPlan(name: "app", previous: Some(clone(rev1)),
-        parallel: 2u64, roots: [clone(api_v2), clone(extra_v2)])))
+    let extra_frame = operator
+        .ask_bytes(RegisterAsk(
+        request_id(712u64),
+        take extra_spec,
+        AttestedInput(image_three(), b"recipe"),
+        list.new(),
+        list.new(),
+        take extra_target,
+        false,
+    ))
+    let extra_v2 = operator.StackRoot(
+        begin: clone(extra_frame),
+        intent_digest: digest_of(extra_frame),
+        dependencies: list.new(),
+        job: false,
+    )
+    send(
+        mut r,
+        304u64,
+        StackSaveAsk(operator.StackPlan(
+            name: "app",
+            previous: Some(clone(rev1)),
+            parallel: 2u64,
+            roots: [clone(api_v2), clone(extra_v2)],
+        )),
+    )
     let rev2 = stack_law_saved(r, 304u64)
     // Install api v2 -> activation 3.
     let api2_conn = stack_law_send(mut r, api_v2)
     let api_a2 = r.a
-    let ev_api2: List[launcher.Event] = [Admitted(api_a2, image_three(),
-        summary_of(1u64, 1u64, launcher.no_grants()), "")]
+    let ev_api2: List[
+        launcher.Event,
+    ] = [Admitted(api_a2, image_three(), summary_of(1u64, 1u64, launcher.no_grants()), "")]
     feed(mut r, take ev_api2)
     let old_api2 = last(r, "api")
-    let asm_api2: List[launcher.Event] = [Assembled(api_a2, image_three(), image_three(), 5u64,
-        6u64)]
+    let asm_api2: List[
+        launcher.Event,
+    ] = [Assembled(api_a2, image_three(), image_three(), 5u64, 6u64)]
     feed(mut r, take asm_api2)
     helper_answers(mut r, helper_child(old_api2, DescribeMode(api_a2)), describe_answer())
     old_says(mut r, old_api2, PlaceSnapshot(list.new()))
-    helper_answers(mut r, helper_child(old_api2, PreviewMode(api_a2, list.new())),
-        preview_answer(image_three(), release_two()))
+    helper_answers(
+        mut r,
+        helper_child(old_api2, PreviewMode(api_a2, list.new())),
+        preview_answer(image_three(), release_two()),
+    )
     old_says(mut r, old_api2, PlaceExported(2u64, "export-2"))
-    helper_answers(mut r, helper_child(old_api2, PrepareMode(api_a2, "export-2", list.new())),
-        plan_bytes(operator.no_triggers()))
-    old_says(mut r, old_api2, PlaceImported(image_three(), runner.ImportedMigration(
-        digest: digest_of(list.new()), changes: list.new(), plan_digest: image_three())))
+    helper_answers(
+        mut r,
+        helper_child(old_api2, PrepareMode(api_a2, "export-2", list.new())),
+        plan_bytes(operator.no_triggers()),
+    )
+    old_says(
+        mut r,
+        old_api2,
+        PlaceImported(
+            image_three(),
+            runner.ImportedMigration(
+                digest: digest_of(list.new()),
+                changes: list.new(),
+                plan_digest: image_three(),
+            ),
+        ),
+    )
     answer(mut r, old_api2, CutInstalled(3u64, true))
     expect(is_installed(phase_on(r, api2_conn)), "api_v2 did not install")
     answer_opened(mut r, "api", 3u64)
@@ -627,24 +1070,35 @@ fn stack_rollback_resolves_current_and_historical_revisions(c: Clock, rnd: Rando
     // Roll back current head rev2: extra is genesis -> RollbackRetire; api reverts to act 2 with image_two recipe!
     let rev2_rb = stack_law_rollback_plan(mut r, rev2)
     expect(rev2_rb.is_current && list.len(rev2_rb.roots) == 2u64, "rev2 rollback count mismatch")
-    expect(rev2_rb.roots[0u64].name == "extra" && rev2_rb.roots[1u64].name == "api",
-        "rev2 rollback order mismatch")
+    expect(
+        rev2_rb.roots[0u64].name == "extra" && rev2_rb.roots[1u64].name == "api",
+        "rev2 rollback order mismatch",
+    )
     match rev2_rb.roots[0u64].action {
         RollbackRetire(sub) => expect(sub.name == "extra", "extra retire subject mismatch"),
         _ => fail("genesis root extra was not RollbackRetire"),
     }
-    let RollbackRelease(api2_sub, api2_reg, api2_act, api2_root, api2_rec) =
-        view rev2_rb.roots[1u64].action else {
+    let RollbackRelease(
+        api2_sub,
+        api2_reg,
+        api2_act,
+        api2_root,
+        api2_rec,
+    ) = view rev2_rb.roots[1u64].action else {
         fail("api rev2 rollback was not RollbackRelease")
     }
-    expect(api2_act == 2u64 && api2_root == image_two() && api2_rec == image_two(),
-        "api rev2 rollback did not preserve activation 2 and predecessor recipe")
+    expect(
+        api2_act == 2u64 && api2_root == image_two() && api2_rec == image_two(),
+        "api rev2 rollback did not preserve activation 2 and predecessor recipe",
+    )
     // Roll back to historical rev1 (is_current == false):
     // db is already at activation 2 -> RollbackUnchanged;
     // api targets rev1's candidate (activation 2, image_two) -> RollbackRelease!
     let hist_rb = stack_law_rollback_plan(mut r, rev1)
-    expect(!hist_rb.is_current && hist_rb.current_head == rev2 && list.len(hist_rb.roots) == 3u64,
-        "historical rev1 rollback metadata mismatch")
+    expect(
+        !hist_rb.is_current && hist_rb.current_head == rev2 && list.len(hist_rb.roots) == 3u64,
+        "historical rev1 rollback metadata mismatch",
+    )
     match hist_rb.roots[2u64].action {
         RollbackUnchanged(_) => (),
         _ => fail("db already at rev1 activation 2 was not RollbackUnchanged"),
@@ -652,15 +1106,37 @@ fn stack_rollback_resolves_current_and_historical_revisions(c: Clock, rnd: Rando
     let RollbackRelease(h_sub, h_reg, h_act, h_root, h_rec) = view hist_rb.roots[0u64].action else {
         fail("api historical rev1 rollback was not RollbackRelease")
     }
-    expect(h_act == 2u64 && h_root == image_two() && h_rec == image_two(),
-        "api historical rollback did not target rev1 candidate activation 2 + recipe")
+    expect(
+        h_act == 2u64 && h_root == image_two() && h_rec == image_two(),
+        "api historical rollback did not target rev1 candidate activation 2 + recipe",
+    )
     // Execute the rollback of api via StackSave + Begin(PublicationBegin(h_rec))!
-    let rb_frame = operator.ask_bytes(BeginAsk(request_id(720u64), clone(h_sub),
-        PublicationBegin(clone(h_rec)), list.new(), list.new(), clone(h_reg), false))
-    let rb_root = operator.StackRoot(begin: clone(rb_frame), intent_digest: digest_of(rb_frame),
-        dependencies: list.new(), job: false)
-    send(mut r, 305u64, StackSaveAsk(operator.StackPlan(name: "app", previous: Some(clone(rev2)),
-        parallel: 1u64, roots: [clone(rb_root)])))
+    let rb_frame = operator
+        .ask_bytes(BeginAsk(
+        request_id(720u64),
+        clone(h_sub),
+        PublicationBegin(clone(h_rec)),
+        list.new(),
+        list.new(),
+        clone(h_reg),
+        false,
+    ))
+    let rb_root = operator.StackRoot(
+        begin: clone(rb_frame),
+        intent_digest: digest_of(rb_frame),
+        dependencies: list.new(),
+        job: false,
+    )
+    send(
+        mut r,
+        305u64,
+        StackSaveAsk(operator.StackPlan(
+            name: "app",
+            previous: Some(clone(rev2)),
+            parallel: 1u64,
+            roots: [clone(rb_root)],
+        )),
+    )
     let rev3 = stack_law_saved(r, 305u64)
     expect(rev3 != rev2, "rollback stack revision did not advance head")
     let rb_conn = stack_law_send(mut r, rb_root)
@@ -671,16 +1147,34 @@ fn stack_rollback_resolves_current_and_historical_revisions(c: Clock, rnd: Rando
     feed(mut r, take asm_rb)
     helper_answers(mut r, helper_child(old_api3, DescribeMode(rb_a)), describe_answer())
     old_says(mut r, old_api3, PlaceSnapshot(list.new()))
-    helper_answers(mut r, helper_child(old_api3, PreviewMode(rb_a, list.new())),
-        preview_answer(image_two(), release_two()))
+    helper_answers(
+        mut r,
+        helper_child(old_api3, PreviewMode(rb_a, list.new())),
+        preview_answer(image_two(), release_two()),
+    )
     old_says(mut r, old_api3, PlaceExported(3u64, "export-3"))
-    helper_answers(mut r, helper_child(old_api3, PrepareMode(rb_a, "export-3", list.new())),
-        plan_bytes(operator.no_triggers()))
-    old_says(mut r, old_api3, PlaceImported(image_two(), runner.ImportedMigration(
-        digest: digest_of(list.new()), changes: list.new(), plan_digest: image_two())))
+    helper_answers(
+        mut r,
+        helper_child(old_api3, PrepareMode(rb_a, "export-3", list.new())),
+        plan_bytes(operator.no_triggers()),
+    )
+    old_says(
+        mut r,
+        old_api3,
+        PlaceImported(
+            image_two(),
+            runner.ImportedMigration(
+                digest: digest_of(list.new()),
+                changes: list.new(),
+                plan_digest: image_two(),
+            ),
+        ),
+    )
     answer(mut r, old_api3, CutInstalled(4u64, true))
-    expect(is_installed(phase_on(r, rb_conn)),
-        "rollback execution did not install restored release")
+    expect(
+        is_installed(phase_on(r, rb_conn)),
+        "rollback execution did not install restored release",
+    )
     unplug(mut r)
     Ok(())
 }

@@ -76,14 +76,21 @@ fn record_state[S: codec](mut p: Playback[S], peer: u32, state: S, arrival_us: u
     let media_us: i64 = int.narrow(wide * 1000000u64 / p.rate)
     let mut track = match map.remove(mut p.tracks, peer) {
         Some(take old) if tick >= old.states[0].tick => take old,
-        _ => Track(states: list.new(), estimator: playout.new(p.rate, HISTORY, 0, MAX_DELAY_US),
-            origin_us: 0, cursor: None),
+        _ => Track(
+            states: list.new(),
+            estimator: playout.new(p.rate, HISTORY, 0, MAX_DELAY_US),
+            origin_us: 0,
+            cursor: None,
+        ),
     }
     let point: Timed[S] = Timed(tick: tick, media_us: media_us, state: clone(state))
     let mut newest = false
-    if let Some(i) = list.position(track.states, scoped fn(s: Timed[S]) -> bool {
-        s.tick >= tick
-    }) {
+    if let Some(i) = list.position(
+        track.states,
+        scoped fn(s: Timed[S]) -> bool {
+            s.tick >= tick
+        },
+    ) {
         if track.states[i].tick == tick {
             track.states[i] = take point
         } else {
@@ -104,8 +111,14 @@ fn record_state[S: codec](mut p: Playback[S], peer: u32, state: S, arrival_us: u
     map.insert(mut p.tracks, peer, take track)
 }
 
-fn update_playback[S: codec](mut p: Playback[S], r: Roster[S], part: runner.Part, change: Change,
-    states: List[(u32, Option[S])], arrival_us: u64) {
+fn update_playback[S: codec](
+    mut p: Playback[S],
+    r: Roster[S],
+    part: runner.Part,
+    change: Change,
+    states: List[(u32, Option[S])],
+    arrival_us: u64,
+) {
     if change.renewed {
         p.tracks = map.new()
     }
@@ -146,8 +159,13 @@ fn sample_track[S: codec](mut track: Track[S], now_us: u64) -> Sample[S] {
     let latest = track.states[last].media_us
     if at > latest {
         let past: u64 = int.narrow(at - latest)
-        return Sample(before: clone(track.states[last].state), after: clone(
-            track.states[last].state), fraction: 0.0, past_us: past, stale: past > MAX_DELAY_US)
+        return Sample(
+            before: clone(track.states[last].state),
+            after: clone(track.states[last].state),
+            fraction: 0.0,
+            past_us: past,
+            stale: past > MAX_DELAY_US,
+        )
     }
     let mut previous = 0u64
     for i in 0u64 .. list.len(track.states) {
@@ -159,26 +177,46 @@ fn sample_track[S: codec](mut track: Track[S], now_us: u64) -> Sample[S] {
         if at < hi {
             let elapsed: f64 = float.from_int(at - lo)
             let span: f64 = float.from_int(hi - lo)
-            return Sample(before: clone(track.states[previous].state), after: clone(
-                track.states[i].state), fraction: elapsed / span, past_us: 0, stale: false)
+            return Sample(
+                before: clone(track.states[previous].state),
+                after: clone(track.states[i].state),
+                fraction: elapsed / span,
+                past_us: 0,
+                stale: false,
+            )
         }
         previous = i
     }
-    Sample(before: clone(track.states[previous].state), after: clone(track.states[previous].state),
-        fraction: 0.0, past_us: 0, stale: false)
+    Sample(
+        before: clone(track.states[previous].state),
+        after: clone(track.states[previous].state),
+        fraction: 0.0,
+        past_us: 0,
+        stale: false,
+    )
 }
 
-fn sample_peer[S: codec](mut active: Option[Playback[S]], peer: u32, now_us: u64) -> Option[Sample[
-    S]] {
+fn sample_peer[S: codec](
+    mut active: Option[Playback[S]],
+    peer: u32,
+    now_us: u64,
+) -> Option[Sample[S]] {
     if let Some(mut p) = active {
-        return map.update(mut p.tracks, peer, scoped fn(mut track: Track[S]) -> Sample[S] {
-            sample_track(mut track, now_us)
-        })
+        return map.update(
+            mut p.tracks,
+            peer,
+            scoped fn(mut track: Track[S]) -> Sample[S] {
+                sample_track(mut track, now_us)
+            },
+        )
     }
     None
 }
 
-pub fn sample[S: codec, M](mut room: Membership[S, M], peer: u32, now_us: u64) -> Option[Sample[
-    S]] {
+pub fn sample[S: codec, M](
+    mut room: Membership[S, M],
+    peer: u32,
+    now_us: u64,
+) -> Option[Sample[S]] {
     sample_peer(mut room.playback, peer, now_us)
 }

@@ -12,11 +12,13 @@ fn last_byte(b: Bytes) -> u64 {
 }
 
 fn call_view(c: u64) -> u64 {
-    last_byte(if c == 1 {
-        string.as_bytes(made("abc"))
-    } else {
-        string.as_bytes(made("abcde"))
-    })
+    last_byte(
+        if c == 1 {
+            string.as_bytes(made("abc"))
+        } else {
+            string.as_bytes(made("abcde"))
+        },
+    )
 }
 
 fn bind_view(c: u64) -> u64 {

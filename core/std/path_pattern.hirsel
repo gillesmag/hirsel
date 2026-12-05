@@ -20,8 +20,11 @@ fn scalar(s: String, at: u64) -> (u32, u64) noalloc {
     (char.to_u32(c), after)
 }
 
-fn class_at(p: String, mut ranges: List[Range], open: u64) -> Result[(Token, u64),
-    path.PatternError] {
+fn class_at(
+    p: String,
+    mut ranges: List[Range],
+    open: u64,
+) -> Result[(Token, u64), path.PatternError] {
     let b = string.as_bytes(p)
     let n = list.len(b)
     let mut at = open + 1
@@ -94,8 +97,10 @@ pub fn compile(p: String) -> Result[Pattern, path.PatternError] {
     loop {
         let begin = at
         let start = list.len(m.tokens)
-        let recursive = at + 1 < n && b[at] == b'*' && b[at + 1] == b'*' && (at + 2 == n ||
-            separator(b, at + 2) > 0)
+        let recursive = at + 1 < n
+            && b[at] == b'*'
+            && b[at + 1] == b'*'
+            && (at + 2 == n || separator(b, at + 2) > 0)
         if recursive {
             at += 2
             literal_base = false
@@ -172,8 +177,13 @@ fn class_has(ranges: List[Range], lo: u64, hi: u64, c: u32) -> bool noalloc {
     false
 }
 
-fn component_accepts(m: Pattern, mut live: List[bool], lo: u64, hi: u64, part: String) ->
-    bool noalloc {
+fn component_accepts(
+    m: Pattern,
+    mut live: List[bool],
+    lo: u64,
+    hi: u64,
+    part: String,
+) -> bool noalloc {
     list.fill_slice(mut live, lo, hi - lo + 1, false)
     live[lo] = true
     for i in lo .. hi {
@@ -193,8 +203,11 @@ fn component_accepts(m: Pattern, mut live: List[bool], lo: u64, hi: u64, part: S
                 Star => live[i + 1] || live[i],
                 Any => live[i],
                 Literal(x) => live[i] && x == value,
-                Class(start, end, negated) => live[i] && class_has(m.ranges, start, end, value) !=
+                Class(
+                    start,
+                    end,
                     negated,
+                ) => live[i] && class_has(m.ranges, start, end, value) != negated,
             }
         }
         live[lo] = false
@@ -243,8 +256,9 @@ pub fn test(m: Pattern, p: String) -> (bool, bool) {
                     stays = live[i]
                 }
                 Tokens(lo, hi) => {
-                    live[i + 1] = stays || (live[i] && component_accepts(m, mut scalars, lo, hi,
-                        part))
+                    live[
+                        i + 1
+                    ] = stays || (live[i] && component_accepts(m, mut scalars, lo, hi, part))
                     stays = false
                 }
             }

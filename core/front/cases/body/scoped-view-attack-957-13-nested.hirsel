@@ -1,7 +1,9 @@
 fn inner(mut xs: List[u64]) -> Result[Result[u64, Causes], Capacity] {
-    isolate(fn() -> u64 {
-        list.len(xs)
-    })
+    isolate(
+        fn() -> u64 {
+            list.len(xs)
+        },
+    )
 }
 
 fn outer(mut xs: List[u64]) -> Result[Result[u64, Causes], Capacity] {

@@ -7,9 +7,9 @@ type Cell {
 }
 
 fn fixed(seed: u64) -> u64 {
-    let mut values: Inline[u64, 64] =[0u64; 64]
-    let mut indices: Inline[u64, 64] =[0u64; 64]
-    let mut stencil: Inline[u64, 64] =[0u64; 64]
+    let mut values: Inline[u64, 64] = [0u64; 64]
+    let mut indices: Inline[u64, 64] = [0u64; 64]
+    let mut stencil: Inline[u64, 64] = [0u64; 64]
     for i in 0u64 .. 64u64 {
         values[i] = (i * 37 + seed) % 1000;
         indices[i] = (i * 17 + 3) % 64
@@ -62,8 +62,12 @@ fn aos(n: u64, seed: u64) -> Result[u64, helper.Error] {
     Ok(total)
 }
 
-pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: u64) -> Result[u32,
-    helper.Error] {
+pub fn dispatch(
+    config: helper.Settings,
+    name: String,
+    warmup: u64,
+    iterations: u64,
+) -> Result[u32, helper.Error] {
     let ni = helper.config_i64(config, "n")?
     let si = helper.config_i64(config, "seed")?
     if ni < 2 || si < 0 {
@@ -91,10 +95,14 @@ pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: 
 }
 
 pub fn main(out: Stdout, d: Dir, argv: Args) -> Result[(), Exit] waits {
-    harness.main(out, d, argv, fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32,
-        helper.Error] {
-        dispatch(c, n, w, i)
-    })
+    harness.main(
+        out,
+        d,
+        argv,
+        fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32, helper.Error] {
+            dispatch(c, n, w, i)
+        },
+    )
 }
 
 fn capacity_prefix() -> u64 {
@@ -127,6 +135,9 @@ pub fn helper_laws() -> bool {
         Ok(_) => 0
     }
     let overflow: Option[u64] = int.checked_add(18446744073709551615u64, 1u64)
-    capacity_prefix() == 20332 && charge == 8 && overflow == None && fixed(42) == result.unwrap(soa(
-        64, 42)) && fixed(42) == result.unwrap(aos(64, 42))
+    capacity_prefix() == 20332
+        && charge == 8
+        && overflow == None
+        && fixed(42) == result.unwrap(soa(64, 42))
+        && fixed(42) == result.unwrap(aos(64, 42))
 }

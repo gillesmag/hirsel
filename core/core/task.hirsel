@@ -4,15 +4,27 @@
 // child's own limit is n. The spawner cannot spend those bytes until the child ends and
 // the unused part is refunded. It is a budget reservation, not memory: no pages are
 // allocated for n, so a large n costs the spawner's limit, not resident memory.
-pub fn spawn[X: send, R: send](tasks: Tasks, bytes n: u64, take x: X, f: fn(take X) -> R waits) ->
-    Task[R]
+pub fn spawn[X: send, R: send](
+    tasks: Tasks,
+    bytes n: u64,
+    take x: X,
+    f: fn(take X) -> R waits,
+) -> Task[R]
 
 // Like spawn, handing a refusal back as a value with x instead of raising it (MEM-21).
-pub fn try_spawn[X: send, R: send](tasks: Tasks, bytes n: u64, take x: X, f: fn(take X) ->
-    R waits) -> Result[Task[R], (Capacity, X)]
+pub fn try_spawn[X: send, R: send](
+    tasks: Tasks,
+    bytes n: u64,
+    take x: X,
+    f: fn(take X) -> R waits,
+) -> Result[Task[R], (Capacity, X)]
 
-pub fn spawn_unit[X: cross, R: cross](tasks: Tasks, bytes n: u64, take x: X, f: fn(take X) ->
-    R waits) -> Result[Task[R], (Capacity, X)]
+pub fn spawn_unit[X: cross, R: cross](
+    tasks: Tasks,
+    bytes n: u64,
+    take x: X,
+    f: fn(take X) -> R waits,
+) -> Result[Task[R], (Capacity, X)]
 
 pub fn join[R: send](take h: Task[R]) -> Result[R, JoinError] waits noalloc
 

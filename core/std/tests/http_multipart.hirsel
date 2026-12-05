@@ -13,14 +13,18 @@ fn multipart_preserves_body_across_every_split() -> bool {
         let mut seen: u64 = 0
         let accept = scoped fn(metadata: http.MultipartPart, body: Bytes) {
             if seen == 0 {
-                good = good && metadata.name == b"n" && list.len(metadata.headers) == 1 && body ==
-                    b"X\r\n--a:bX"
+                good = good
+                    && metadata.name == b"n"
+                    && list.len(metadata.headers) == 1
+                    && body == b"X\r\n--a:bX"
                 if let Some(_) = metadata.filename {
                     good = false
                 }
             } else if seen == 1 {
-                good = good && metadata.name == b"f" && list.len(metadata.headers) == 2 && body ==
-                    b"\x00\xff"
+                good = good
+                    && metadata.name == b"f"
+                    && list.len(metadata.headers) == 2
+                    && body == b"\x00\xff"
                 if let Some(filename) = metadata.filename {
                     good = good && filename == b"a; b"
                 } else {
@@ -29,9 +33,12 @@ fn multipart_preserves_body_across_every_split() -> bool {
             }
             seen += 1
         }
-        if http.multipart_feed(mut form, list.slice(raw, 0, split), accept) != Ok(()) ||
-            http.multipart_feed(mut form, list.slice(raw, split, list.len(raw)), accept) != Ok(
-            ()) || http.multipart_finish(take form, accept) != Ok(()) || !good || seen != 2 {
+        if http.multipart_feed(mut form, list.slice(raw, 0, split), accept) != Ok(())
+            || http.multipart_feed(mut form, list.slice(raw, split, list.len(raw)), accept)
+                != Ok(())
+            || http.multipart_finish(take form, accept) != Ok(())
+            || !good
+            || seen != 2 {
             return false
         }
     }

@@ -19,8 +19,10 @@ fn parked_stream[G: send, H: shareable + inert + send](hd: Head[G, H], stream: B
 
 // STORE-SPEC §13.3a: poll the store's parked calls and resume each ready one in the order
 // returned. A parked request past its deadline is cancelled and answered Refused(Deadline).
-fn rerun_parked[G: send, H: shareable + inert + send](mut hd: Head[G, H], drain: Option[
-    HeadDrain]) -> Result[bool, store.Error] waits {
+fn rerun_parked[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    drain: Option[HeadDrain],
+) -> Result[bool, store.Error] waits {
     if list.len(hd.parked) == 0u64 {
         return Ok(false)
     }
@@ -29,8 +31,12 @@ fn rerun_parked[G: send, H: shareable + inert + send](mut hd: Head[G, H], drain:
         let mut i = 0u64
         while i < list.len(hd.parked) {
             if now >= hd.parked[i].req.deadline {
-                let ParkedCall(req: take q, served: take parked_call, span: take span,
-                    facts: facts) = list.remove(mut hd.parked, i)
+                let ParkedCall(
+                    req: take q,
+                    served: take parked_call,
+                    span: take span,
+                    facts: facts,
+                ) = list.remove(mut hd.parked, i)
                 let _ = store.cancel_parked(mut hd.db, take parked_call)
                 refuse_admitted(mut hd, take q, Deadline)?
                 end_call(hd.tel.t, take span, facts, Refused, 3, 0)
@@ -51,18 +57,27 @@ fn rerun_parked[G: send, H: shareable + inert + send](mut hd: Head[G, H], drain:
         let Some(i) = place else {
             continue
         }
-        let ParkedCall(req: take q, served: take parked_call, span: take span, facts: facts) =
-            list.remove(mut hd.parked, i)
+        let ParkedCall(
+            req: take q,
+            served: take parked_call,
+            span: take span,
+            facts: facts,
+        ) = list.remove(mut hd.parked, i)
         note_park(span, CALL_UNPARK, facts)
         let run: HeadRun[store.Parked] = match registered_entry(hd.r, q.key) {
             Some(Checked(Transact(_, _, _, go))) => {
                 let handles = arc.share(hd.h)
                 let sent_by = reply_session(hd.r, q.origin)
-                Ran(store.resume_draft_scoped(mut hd.db, take parked_call, scoped fn(
-                    mut draft: store.BodyDraft, writes: store.WriteIndexes) -> Result[Bytes,
-                    Bytes] {
-                    (go.resume)(mut draft, writes, handles, q.caller, sent_by, q.arg)
-                }))
+                Ran(store.resume_draft_scoped(
+                    mut hd.db,
+                    take parked_call,
+                    scoped fn(
+                        mut draft: store.BodyDraft,
+                        writes: store.WriteIndexes,
+                    ) -> Result[Bytes, Bytes] {
+                        (go.resume)(mut draft, writes, handles, q.caller, sent_by, q.arg)
+                    },
+                ))
             },
             Some(WriterOwned(Emitting(..))) => Emits(take parked_call),
             _ => fail("runner: a parked call's entry is registered"),
@@ -77,8 +92,11 @@ fn rerun_parked[G: send, H: shareable + inert + send](mut hd: Head[G, H], drain:
     Ok(resumed)
 }
 
-fn execute[G: send, H: shareable + inert + send](mut hd: Head[G, H], take incoming: Request,
-    take complete: store.Completion) -> Result[(), store.Error] waits {
+fn execute[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    take incoming: Request,
+    take complete: store.Completion,
+) -> Result[(), store.Error] waits {
     // An emitting entry runs out of line, so an ordinary call's frame never holds the
     // snapshot and event result.
     let mut q = take incoming
@@ -92,17 +110,28 @@ fn execute[G: send, H: shareable + inert + send](mut hd: Head[G, H], take incomi
             let at = trace_root(mut hd.tel.ids)
             span = open_span(hd.tel.t, at, WIRE_CALL)
             let reply_max = hd.r.t.rows[option.unwrap(ordinal)].reply_max
-            let plan = store.Plan(n_e: n, s_e: s, reply_max: reply_max - DONE_POSITION_BYTES,
+            let plan = store.Plan(
+                n_e: n,
+                s_e: s,
+                reply_max: reply_max - DONE_POSITION_BYTES,
                 trace: match hd.tel.t {
-                Some(sink) => Some(std.telemetry.scope(sink, Some(at))),
-                None => None,
-            })
+                    Some(sink) => Some(std.telemetry.scope(sink, Some(at))),
+                    None => None,
+                },
+            )
             let handles = arc.share(hd.h)
             let sent_by = reply_session(hd.r, q.origin)
-            Ran(store.serve_draft_scoped(mut hd.db, take complete, plan, scoped fn(
-                mut draft: store.BodyDraft, writes: store.WriteIndexes) -> Result[Bytes, Bytes] {
-                (go.serve)(mut draft, writes, handles, q.caller, sent_by, q.arg)
-            }))
+            Ran(store.serve_draft_scoped(
+                mut hd.db,
+                take complete,
+                plan,
+                scoped fn(
+                    mut draft: store.BodyDraft,
+                    writes: store.WriteIndexes,
+                ) -> Result[Bytes, Bytes] {
+                    (go.serve)(mut draft, writes, handles, q.caller, sent_by, q.arg)
+                },
+            ))
         },
         Some(WriterOwned(Emitting(..))) => Emits(take complete),
         _ => Unlisted(store.untried(take complete)),
@@ -120,9 +149,13 @@ type HeadRun[P] = Ran(Result[store.Served, store.ServeError]) | Emits(P) | Unlis
 
 // Settles a served call and closes its `wire.call` span with how it ended. A parked call
 // keeps its span open; a store error drops it, which closes it Abandoned.
-fn settle_served[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request,
-    take ran: Result[store.Served, store.ServeError], take span: Option[CallSpan],
-    facts: CallFacts) -> Result[(), store.Error] waits {
+fn settle_served[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    take q: Request,
+    take ran: Result[store.Served, store.ServeError],
+    take span: Option[CallSpan],
+    facts: CallFacts,
+) -> Result[(), store.Error] waits {
     match take ran {
         Ok(Committed(take receipt)) => {
             answered(mut hd, take q, take receipt)?
@@ -143,8 +176,10 @@ fn settle_served[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
         },
         Ok(Parked(take parked_call)) => {
             note_park(span, CALL_PARK, facts)
-            list.push(mut hd.parked,
-                ParkedCall(req: take q, served: take parked_call, span: take span, facts))
+            list.push(
+                mut hd.parked,
+                ParkedCall(req: take q, served: take parked_call, span: take span, facts),
+            )
         },
         Error(Before(Full(_), _)) => {
             refuse_admitted(mut hd, take q, Overloaded)?
@@ -156,8 +191,11 @@ fn settle_served[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
     Ok(())
 }
 
-fn answered[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request,
-    take receipt: store.Receipt) -> Result[(), store.Error] {
+fn answered[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    take q: Request,
+    take receipt: store.Receipt,
+) -> Result[(), store.Error] {
     let version = store.main_commit_version(hd.db)
     let store.Receipt(ticket: ticket, reply: take raw) = take receipt
     worker(mut hd, take q, EncodedOutcome(take raw), ticket, version)
@@ -177,28 +215,50 @@ fn held_stream(busy: Map[Bytes, Worker], waiting: List[Waiting], pending: store.
     false
 }
 
-fn admit_head_stream(mut db: store.Db, busy: Map[Bytes, Worker], waiting: List[Waiting],
-    name: store.StreamKey, p: u64, digest: store.RequestDigest, entry: Bytes, reply_max: u64) ->
-    Result[store.Admission, store.Error] waits {
-    store.admit_while(mut db, name, p, digest, entry, reply_max, fn(candidate: store.StreamKey) ->
-        bool {
-        held_stream(busy, waiting, candidate)
-    })
+fn admit_head_stream(
+    mut db: store.Db,
+    busy: Map[Bytes, Worker],
+    waiting: List[Waiting],
+    name: store.StreamKey,
+    p: u64,
+    digest: store.RequestDigest,
+    entry: Bytes,
+    reply_max: u64,
+) -> Result[store.Admission, store.Error] waits {
+    store.admit_while(
+        mut db,
+        name,
+        p,
+        digest,
+        entry,
+        reply_max,
+        fn(candidate: store.StreamKey) -> bool {
+            held_stream(busy, waiting, candidate)
+        },
+    )
 }
 
-fn sweep_head_streams(mut db: store.Db, busy: Map[Bytes, Worker], waiting: List[Waiting]) -> Result[
-    (), store.Error] waits {
-    store.sweep_streams(mut db, fn(candidate: store.StreamKey) -> bool {
-        held_stream(busy, waiting, candidate)
-    })
+fn sweep_head_streams(
+    mut db: store.Db,
+    busy: Map[Bytes, Worker],
+    waiting: List[Waiting],
+) -> Result[(), store.Error] waits {
+    store.sweep_streams(
+        mut db,
+        fn(candidate: store.StreamKey) -> bool {
+            held_stream(busy, waiting, candidate)
+        },
+    )
 }
 
 // H2 on the store's admit (STORE-SPEC v2.24). Below latest the store cannot say whether p
 // ran these bytes (AH2), and at latest another digest is not this request (AH1): both are
 // answered commitless (V3), Refused(HistoryUnavailable) or Refused(RequestMismatch), and
 // neither marks the stream.
-fn begin[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request) -> Result[(),
-    store.Error] waits {
+fn begin[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    take q: Request,
+) -> Result[(), store.Error] waits {
     if option.is_some(q.claim) {
         return begin_keyed_request(mut hd, take q)
     }
@@ -208,9 +268,18 @@ fn begin[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Reque
         REFUSAL_ROW_BYTES
     } else {
         entry_reply_max(hd.r, q.key)
-    } - DONE_POSITION_BYTES
-    let a = match admit_head_stream(mut hd.db, hd.busy, hd.waiting, name, q.p, q.digest, q.key,
-        maximum) {
+    } -
+        DONE_POSITION_BYTES
+    let a = match admit_head_stream(
+        mut hd.db,
+        hd.busy,
+        hd.waiting,
+        name,
+        q.p,
+        q.digest,
+        q.key,
+        maximum,
+    ) {
         Ok(take x) => take x,
         Error(Full(_)) => return commitless(mut hd, take q, Refused(Overloaded)),
         Error(e) => return Error(e),
@@ -229,30 +298,51 @@ fn begin[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Reque
     }
 }
 
-fn refuse_admitted[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request,
-    take reason: Refusal) -> Result[(), store.Error] waits {
+fn refuse_admitted[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    take q: Request,
+    take reason: Refusal,
+) -> Result[(), store.Error] waits {
     let name = store.StreamKey(caller: clone(q.caller), id: q.stream_id)
     store.release_stream_admit(mut hd.db, name, q.p)?
     commitless(mut hd, take q, Refused(take reason))
 }
 
-fn worker[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request,
-    take o: DeliveryOutcome, t: store.Ticket, version: u64) -> Result[(), store.Error] {
+fn worker[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    take q: Request,
+    take o: DeliveryOutcome,
+    t: store.Ticket,
+    version: u64,
+) -> Result[(), store.Error] {
     flight_complete(mut hd.ports.recorder, q.flight, q.deadline, true, false)
     let owner = latest.read(q.identity).number
     let Request(stream: take stream, p: p, digest: d, origin: take from, ..) = take q
     let first = CallWaiter(owner: owner, origin: take from)
     let named: Bytes = clone(stream)
-    map.insert(mut hd.busy, take named, Worker(p: p, digest: d, version: version, outcome: take o,
-        first: take first, waiters: list.new()))
+    map.insert(
+        mut hd.busy,
+        take named,
+        Worker(
+            p: p,
+            digest: d,
+            version: version,
+            outcome: take o,
+            first: take first,
+            waiters: list.new(),
+        ),
+    )
     list.push(mut hd.group, StreamReply(take stream))
     hd.last = Some(t)
     Ok(())
 }
 
 // Only the head assigns an owner number, at a lease's first request.
-fn owner_number[G: send, H: shareable + inert + send](mut hd: Head[G, H], identity: Latest[
-    OwnerNumber], mut seed: Option[Arc[OwnerNumber]]) -> u64 {
+fn owner_number[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    identity: Latest[OwnerNumber],
+    mut seed: Option[Arc[OwnerNumber]],
+) -> u64 {
     let known = latest.read(identity).number
     if known != 0u64 {
         return known
@@ -260,23 +350,39 @@ fn owner_number[G: send, H: shareable + inert + send](mut hd: Head[G, H], identi
     hd.minted += 1u64
     let number = hd.minted
     let mut id = option.unwrap(replace(mut seed, None))
-    let _ = arc.with_unique(mut id, scoped fn(mut value: OwnerNumber) {
-        value.number = number
-    })
+    let _ = arc.with_unique(
+        mut id,
+        scoped fn(mut value: OwnerNumber) {
+            value.number = number
+        },
+    )
     latest.publish(identity, take id)
     number
 }
 
-fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: LocalRequest,
-    to: Option[WirePort], closed: bool) -> Result[(), store.Error] waits {
+fn execute_local[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    take q: LocalRequest,
+    to: Option[WirePort],
+    closed: bool,
+) -> Result[(), store.Error] waits {
     if !latest.read(q.lease).active {
         return Ok(())
     }
     let mut request = take q
     let owner = owner_number(mut hd, request.identity, mut request.seed)
     note_port(mut hd.ports, owner, to, request.lease)
-    let LocalRequest(dispatch_ns, id: id, clock: clock, deadline: deadline, origin: take origin,
-        caller: take caller, key: take key, arg: take arg, ..) = take request
+    let LocalRequest(
+        dispatch_ns,
+        id: id,
+        clock: clock,
+        deadline: deadline,
+        origin: take origin,
+        caller: take caller,
+        key: take key,
+        arg: take arg,
+        ..,
+    ) = take request
     let mut stage = flight_dispatched(Some(dispatch_ns))
     let sent_by = reply_session(hd.r, origin)
     if !closed && host.mono_ns(clock) < deadline {
@@ -295,10 +401,16 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
                     return Error(Missing("unrecovered transaction"))
                 }
                 let handles = arc.share(hd.h)
-                store.run_draft_scoped(mut hd.db, Some(s), scoped fn(mut draft: store.BodyDraft,
-                    writes: store.WriteIndexes) -> Result[Outcome, Outcome] {
-                    run(mut draft, writes, handles, caller, sent_by, arg)
-                })?
+                store.run_draft_scoped(
+                    mut hd.db,
+                    Some(s),
+                    scoped fn(
+                        mut draft: store.BodyDraft,
+                        writes: store.WriteIndexes,
+                    ) -> Result[Outcome, Outcome] {
+                        run(mut draft, writes, handles, caller, sent_by, arg)
+                    },
+                )?
             },
             WriterOwned(Participating(_, s, run)) => {
                 let Some(session) = view hd.session else {
@@ -307,10 +419,16 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
                 // H6: one read per logical call. Store retries inside `run` reuse it.
                 let stamp = std.clock.boot_ns(store.claim_clock(hd.db))
                 let handles = arc.share(hd.h)
-                store.run_draft_scoped(mut hd.db, Some(s), scoped fn(mut draft: store.BodyDraft,
-                    writes: store.WriteIndexes) -> Result[Outcome, Outcome] {
-                    (run.go)(mut draft, writes, handles, caller, sent_by, stamp, session, arg)
-                })?
+                store.run_draft_scoped(
+                    mut hd.db,
+                    Some(s),
+                    scoped fn(
+                        mut draft: store.BodyDraft,
+                        writes: store.WriteIndexes,
+                    ) -> Result[Outcome, Outcome] {
+                        (run.go)(mut draft, writes, handles, caller, sent_by, stamp, session, arg)
+                    },
+                )?
             },
             WriterOwned(Emitting(_, _, go)) => {
                 let before = store.snapshot(hd.db)
@@ -319,11 +437,27 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
                         return Error(Missing("takeover session"))
                     }
                     let stamp = std.clock.boot_ns(store.claim_clock(hd.db))
-                    (go.local)(mut hd.db, writer_directory(go), hd.h, caller, sent_by, stamp,
-                        session, take arg)?
+                    (go.local)(
+                        mut hd.db,
+                        writer_directory(go),
+                        hd.h,
+                        caller,
+                        sent_by,
+                        stamp,
+                        session,
+                        take arg,
+                    )?
                 } else {
-                    (go.local)(mut hd.db, writer_directory(go), hd.h, caller, sent_by, 0u64, b"",
-                        take arg)?
+                    (go.local)(
+                        mut hd.db,
+                        writer_directory(go),
+                        hd.h,
+                        caller,
+                        sent_by,
+                        0u64,
+                        b"",
+                        take arg,
+                    )?
                 }
                 unpack_event_local(take ran, take before, mut emitted)
             },
@@ -332,10 +466,12 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
         match take ran {
             // A skipped commit returns the last write's ticket and produces no sync notice.
             // If that write is durable, order the answer behind any outstanding publication.
-            Committed(store.Done(value: take value, ticket: ticket, info: None,
-                ..)) if store.ticket_acknowledged(hd.db, ticket)? => (take value, None),
-            Committed(store.Done(value: take value, ticket: ticket, ..)) => (take value, Some(
-                ticket)),
+            Committed(
+                store.Done(value: take value, ticket: ticket, info: None, ..),
+            ) if store.ticket_acknowledged(hd.db, ticket)? => (take value, None),
+            Committed(
+                store.Done(value: take value, ticket: ticket, ..),
+            ) => (take value, Some(ticket)),
             Aborted(store.Undone(value: take value, ticket: ticket)) => (take value, ticket),
             Failed(Raised(causes)) => (Failed(Raised(raised(causes))), None),
             Failed(Conflict(take name)) => (Failed(Conflict(take name)), None),
@@ -346,8 +482,13 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
     } else {
         (Failed(Gone), None)
     }
-    flight_complete(mut hd.ports.recorder, stage, deadline, option.is_some(stage.worker),
-        flight_deadline(outcome))
+    flight_complete(
+        mut hd.ports.recorder,
+        stage,
+        deadline,
+        option.is_some(stage.worker),
+        flight_deadline(outcome),
+    )
     let tail = match take emitted {
         Some((take before, take surviving)) => {
             seal_before_events(mut hd, take before)
@@ -359,14 +500,21 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
         hd.last = Some(written)
     }
     let answer = match take origin {
-        Wire(take credit) => CallAnswer(owner,
-            LocalDelivery(id, Immediate(take outcome), take credit)),
+        Wire(
+            take credit,
+        ) => CallAnswer(owner, LocalDelivery(id, Immediate(take outcome), take credit)),
         Hooked(take item) => {
             let (take credit, _) = box.unbox(take item)
             CallAnswer(owner, LocalDelivery(id, Immediate(take outcome), take credit))
         },
-        Relayed(take recipient) => RelayAnswer(RelayDone(recipient: take recipient,
-            outcome: Immediate(take outcome), replayed: false, expires: None)),
+        Relayed(
+            take recipient,
+        ) => RelayAnswer(RelayDone(
+            recipient: take recipient,
+            outcome: Immediate(take outcome),
+            replayed: false,
+            expires: None,
+        )),
     }
     if let Some(_) = hd.last {
         list.push(mut hd.group, LocalReply(take answer))
@@ -386,8 +534,10 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
     Ok(())
 }
 
-fn publish_release[G: send, H: shareable + inert + send](mut hd: Head[G, H],
-    take release: Release) waits {
+fn publish_release[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    take release: Release,
+) waits {
     let version = release.version
     if let Some(at) = version {
         front_watermark_released(hd, at)
@@ -403,8 +553,10 @@ fn send_front_watermark(front: Sender[Bytes], generation: u64, version: u64) wai
     let _ = queue_front_output(front, Watermark(generation, version))
 }
 
-fn front_watermark_released[G: send, H: shareable + inert + send](hd: Head[G, H],
-    version: u64) waits {
+fn front_watermark_released[G: send, H: shareable + inert + send](
+    hd: Head[G, H],
+    version: u64,
+) waits {
     if let Some((front, generation, _)) = view hd.ports.front {
         send_front_watermark(front, generation, version)
     }
@@ -428,26 +580,48 @@ fn unreleased[G: send, H: shareable + inert + send](hd: Head[G, H]) -> bool {
 // V3: a commitless answer decided while a commit is unreleased is a row of the open
 // group, or a snapshot-less Release behind the held ones. With nothing unreleased it
 // goes at once.
-fn commitless[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request,
-    take o: Outcome) -> Result[(), store.Error] waits {
+fn commitless[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    take q: Request,
+    take o: Outcome,
+) -> Result[(), store.Error] waits {
     publish_commitless(mut hd, take q, take o, false)
 }
 
-fn publish_commitless[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request,
-    take o: Outcome, replayed: bool) -> Result[(), store.Error] waits {
+fn publish_commitless[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    take q: Request,
+    take o: Outcome,
+    replayed: bool,
+) -> Result[(), store.Error] waits {
     publish_reply_with_expiry(mut hd, take q, take o, replayed, None)
 }
 
-fn publish_reply_with_expiry[G: send, H: shareable + inert + send](mut hd: Head[G, H],
-    take q: Request, take o: Outcome, replayed: bool, expires: Option[u64]) -> Result[(),
-    store.Error] waits {
+fn publish_reply_with_expiry[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    take q: Request,
+    take o: Outcome,
+    replayed: bool,
+    expires: Option[u64],
+) -> Result[(), store.Error] waits {
     let deadline = flight_deadline(o)
-    flight_complete(mut hd.ports.recorder, q.flight, q.deadline,
-        !deadline && option.is_some(q.flight.worker), deadline)
+    flight_complete(
+        mut hd.ports.recorder,
+        q.flight,
+        q.deadline,
+        !deadline && option.is_some(q.flight.worker),
+        deadline,
+    )
     let owner = latest.read(q.identity).number
     let Request(stream: take stream, p: p, origin: take from, ..) = take q
-    let answer = call_answer_with_expiry(CallWaiter(owner: owner, origin: take from), stream, p,
-        Immediate(take o), replayed, expires)
+    let answer = call_answer_with_expiry(
+        CallWaiter(owner: owner, origin: take from),
+        stream,
+        p,
+        Immediate(take o),
+        replayed,
+        expires,
+    )
     if hd.r.event_width != 0u64 && option.is_some(hd.last) && held_events(hd.held) != 0u64 {
         close_group(mut hd)?
     }
@@ -468,8 +642,9 @@ fn publish_reply_with_expiry[G: send, H: shareable + inert + send](mut hd: Head[
 
 // The head owns the pager grant. Send it through the same FIFO before a
 // first Tiered image, including when the optional staging slot is full.
-fn fund_publisher[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[(),
-    store.Error] waits {
+fn fund_publisher[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+) -> Result[(), store.Error] waits {
     if hd.publish_images && !hd.publisher_funded && store.reader_pins_active(hd.db) {
         let reading = store.reader(hd.db, store.READER_PIN_MIN)?
         let transfer = box.new(take reading)
@@ -481,8 +656,9 @@ fn fund_publisher[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> R
 
 // H3: the open group closes behind the held ones with the version and snapshot it
 // committed; later commits never reach its Release.
-fn close_group[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[(),
-    store.Error] waits {
+fn close_group[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+) -> Result[(), store.Error] waits {
     if let Some(_) = hd.last {
         fund_publisher(mut hd)?
     }
@@ -512,8 +688,13 @@ fn joins_worker(busy: Map[Bytes, Worker], incoming: HeadIn) -> bool {
     w.p == q.p && w.digest == q.digest
 }
 
-fn head_arrival[G: send, H: shareable + inert + send](mut hd: Head[G, H], take message: HeadIn,
-    to: Option[WirePort], closed: bool, hold: bool) -> Result[(), store.Error] waits {
+fn head_arrival[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    take message: HeadIn,
+    to: Option[WirePort],
+    closed: bool,
+    hold: bool,
+) -> Result[(), store.Error] waits {
     if hd.r.event_width != 0u64 && held_events(hd.held) != 0u64 && !joins_worker(hd.busy, message) {
         let next = int.saturating_add(window_charge(hd), hd.r.event_bytes)
         if next > hd.r.event_width * hd.r.event_bytes || !window_fits(next) {
@@ -537,8 +718,10 @@ fn head_arrival[G: send, H: shareable + inert + send](mut hd: Head[G, H], take m
                 }
                 note_port(mut hd.ports, owner, to, req.live)
                 if hold && !closed {
-                    list.push(mut hd.waiting,
-                        Waiting(req: take req, parked: false, held_by_pause: true))
+                    list.push(
+                        mut hd.waiting,
+                        Waiting(req: take req, parked: false, held_by_pause: true),
+                    )
                 } else {
                     route_admission(mut hd, take req, closed)?
                 }
@@ -571,10 +754,16 @@ fn gate[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[(), 
 }
 
 // Cancels a parked call as its head closes admission: refused Overloaded, its span closed so.
-fn refuse_parked[G: send, H: shareable + inert + send](mut hd: Head[G, H],
-    take entry: ParkedCall) -> Result[(), store.Error] waits {
-    let ParkedCall(req: take req, served: take parked_call, span: take span, facts: facts) =
-        take entry
+fn refuse_parked[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    take entry: ParkedCall,
+) -> Result[(), store.Error] waits {
+    let ParkedCall(
+        req: take req,
+        served: take parked_call,
+        span: take span,
+        facts: facts,
+    ) = take entry
     let _ = store.cancel_parked(mut hd.db, take parked_call)
     commitless(mut hd, take req, Refused(Overloaded))?
     end_call(hd.tel.t, take span, facts, Refused, 2, 0)

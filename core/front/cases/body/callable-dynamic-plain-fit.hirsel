@@ -56,8 +56,14 @@ fn checked() -> u64 {
     let r: Result[u64, Capacity] = bound bytes 0 {
         let f = return_own(code)
         let s = return_scoped(code)
-        owning(code) + scoped_fit(code) + viewed(code) + viewed_own(code) + send_fit(code) + f(1) +
-            s(1) + code(1)
+        owning(code)
+            + scoped_fit(code)
+            + viewed(code)
+            + viewed_own(code)
+            + send_fit(code)
+            + f(1)
+            + s(1)
+            + code(1)
     }
     result.unwrap(r)
 }

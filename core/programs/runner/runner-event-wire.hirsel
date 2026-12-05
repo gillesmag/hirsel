@@ -15,8 +15,10 @@ fn has_event_entries[G: send, H: shareable + inert + send](reg: Registry[G, H]) 
 }
 
 fn enable_event_wire[G: send](mut service: Service[WireSession[G]]) {
-    service.context.seat.subscription_room = EventQuota(
-        box.new(EventSessionBudget(room: None, held: 0u64)))
+    service
+        .context
+        .seat
+        .subscription_room = EventQuota(box.new(EventSessionBudget(room: None, held: 0u64)))
     service.step = wire_event_step
 }
 
@@ -32,13 +34,22 @@ fn charge_held_frame(mut accounting: Box[EventSessionBudget], size: u64) noalloc
     accounting.held = size
 }
 
-fn wire_event_step[G: send](mut s: WireSession[G], mut work: WireWork, take input: ServiceInput) ->
-    Result[Option[Frame], u16] {
+fn wire_event_step[G: send](
+    mut s: WireSession[G],
+    mut work: WireWork,
+    take input: ServiceInput,
+) -> Result[Option[Frame], u16] {
     if let WPoll(true) = input {
         if has_retired_event(work.state.writes.output, s.seat.subs) {
             let version = s.seat.last
-            wire_reset_rows(mut s, mut work.state.writes.output, version, list.new(), list.new(),
-                list.new())?
+            wire_reset_rows(
+                mut s,
+                mut work.state.writes.output,
+                version,
+                list.new(),
+                list.new(),
+                list.new(),
+            )?
         }
     }
     let released = match input {
@@ -59,8 +70,9 @@ fn wire_event_step[G: send](mut s: WireSession[G], mut work: WireWork, take inpu
     s.budget = budget
     stepped?
     if let Some(frame) = view selected {
-        let size = wire_output_size(frame) + cached_groups_size(work.state.writes.packing) +
-            encoded_done_bytes(work.state.writes.encoded)
+        let size = wire_output_size(frame)
+            + cached_groups_size(work.state.writes.packing)
+            + encoded_done_bytes(work.state.writes.encoded)
         // Server encode_parts reserves payload + 14 before it writes either header.
         let held = option.unwrap(charge.seq(bytes[u8], size + 14u64))
         if let EventQuota(mut accounting) = s.seat.subscription_room {
@@ -96,8 +108,10 @@ fn event_write_instances(mut marks: List[WireMark]) -> Option[List[(u32, u64)]] 
         _ => false
     }
     if stamped {
-        let WireMark(kind: EventInstances(take stamps), ..) = list.remove(mut marks, left -
-            1u64) else {
+        let WireMark(
+            kind: EventInstances(take stamps),
+            ..,
+        ) = list.remove(mut marks, left - 1u64) else {
             fail("runner: missing event instances")
         }
         return Some(take stamps)
@@ -105,9 +119,12 @@ fn event_write_instances(mut marks: List[WireMark]) -> Option[List[(u32, u64)]] 
     None
 }
 
-fn allocate_event_wire[G: send, H: shareable + inert + send](take installed: Registry[G, H],
-    place_room: u64, generation: u64, take launch: Option[Arc[WireLaunch]]) -> own[send] fn(
-    mut WireSession[G], take ServiceAllocation) -> Result[ServicePlan, u16] {
+fn allocate_event_wire[G: send, H: shareable + inert + send](
+    take installed: Registry[G, H],
+    place_room: u64,
+    generation: u64,
+    take launch: Option[Arc[WireLaunch]],
+) -> own[send] fn(mut WireSession[G], take ServiceAllocation) -> Result[ServicePlan, u16] {
     fn(mut s: WireSession[G], take request: ServiceAllocation) -> Result[ServicePlan, u16] {
         wire_bind_generation(mut s, request, place_room, generation, launch)?
         let budget = s.budget
@@ -123,8 +140,12 @@ fn allocate_event_wire[G: send, H: shareable + inert + send](take installed: Reg
 // Both Batch and Reset start with the same FIN/binary octet, and the Front holds
 // only that public octet. Once the transport accepted it, the owner chooses which
 // frame to finish.
-fn finish_event_prefix[C: send](mut st: WireRow[C], shared: WireShared[C], take held: Box[
-    EventFrame], take report: Option[Sender[u64]]) -> Result[(), std.wsock.Error] waits {
+fn finish_event_prefix[C: send](
+    mut st: WireRow[C],
+    shared: WireShared[C],
+    take held: Box[EventFrame],
+    take report: Option[Sender[u64]],
+) -> Result[(), std.wsock.Error] waits {
     let dep = held.check.version
     let (take original, take input) = event_prefix_input(box.unbox(take held))
     // A failed step leaves the original frame: its first octet is already written.

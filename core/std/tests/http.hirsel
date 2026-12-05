@@ -22,8 +22,8 @@ fn dispatched_events(raw: Bytes) -> u64 {
                     count += 1
                 }
                 data = false
-            } else if end - start >= 5 && list.slice(raw, start, start + 5) == string.as_bytes(
-                "data:") {
+            } else if end - start >= 5
+                && list.slice(raw, start, start + 5) == string.as_bytes("data:") {
                 data = true
             }
             start = end + 1
@@ -39,8 +39,8 @@ fn http_sse_atomic_event() -> bool {
     let mut out = sse.buffer(80)
     let expected = string.as_bytes("event: message\nid: 42\ndata: a\ndata: b\ndata: c\ndata: \n\n")
     let data = string.as_bytes("a\r\nb\rc\n")
-    if sse.event(mut out, Some("message"), Some("42"), data) != Ok(()) || sse.as_bytes(out) !=
-        expected {
+    if sse.event(mut out, Some("message"), Some("42"), data) != Ok(())
+        || sse.as_bytes(out) != expected {
         return false
     }
     for cut in 0u64 .. list.len(expected) {
@@ -52,42 +52,56 @@ fn http_sse_atomic_event() -> bool {
         return false
     }
     let bad_utf8 = b"\xff"
-    if sse.event(mut out, Some("bad\nname"), None, data) != Error(Field) || sse.event(mut out, None,
-        Some("bad\u{0}id"), data) != Error(Field) || sse.event(mut out, None, None, bad_utf8) !=
-        Error(Utf8) || sse.event(mut out,
-        Some("a long name that will not fit in the remaining room"), None, data) != Error(
-        TooLarge) || sse.as_bytes(out) != expected {
+    if sse.event(mut out, Some("bad\nname"), None, data) != Error(Field)
+        || sse.event(mut out, None, Some("bad\u{0}id"), data) != Error(Field)
+        || sse.event(mut out, None, None, bad_utf8) != Error(Utf8)
+        || sse.event(
+            mut out,
+            Some("a long name that will not fit in the remaining room"),
+            None,
+            data,
+        )
+            != Error(TooLarge)
+        || sse.as_bytes(out) != expected {
         return false
     }
     let mut control = sse.buffer(32)
-    sse.comment(mut control, "") == Ok(()) && sse.retry(mut control, 12000) == Ok(()) &&
-        sse.as_bytes(control) == string.as_bytes(":\n\nretry: 12000\n\n")
+    sse.comment(mut control, "") == Ok(())
+        && sse.retry(mut control, 12000) == Ok(())
+        && sse.as_bytes(control) == string.as_bytes(":\n\nretry: 12000\n\n")
 }
 
 // RFC 9112 section 6.3(7): requests without either field have no body.
 // expect: run no_body() = true
 fn no_body() -> bool {
-    frame_case(b"GET / HTTP/1.1\r\nHost: a\r\n\r\nNEXT", 0, Ok(Empty)) && frame_case(
-        b"POST / HTTP/1.0\r\n\r\n", 0, Ok(Empty))
+    frame_case(b"GET / HTTP/1.1\r\nHost: a\r\n\r\nNEXT", 0, Ok(Empty))
+        && frame_case(b"POST / HTTP/1.0\r\n\r\n", 0, Ok(Empty))
 }
 
 // RFC 9112 section 6.3(6), HTTP-4(2): one decimal length, OWS trimmed by Head.
 // expect: run content_length() = true
 fn content_length() -> bool {
-    frame_case(b"POST / HTTP/1.1\r\ncOnTeNt-LeNgTh:\t3 \t\r\n\r\nabcNEXT", 3, Ok(ContentLength(
-        3))) && frame_case(b"POST / HTTP/1.0\r\nContent-Length: 0\r\n\r\n", 0, Ok(ContentLength(
-        0))) && frame_case(b"POST / HTTP/1.1\r\nContent-Length: 9999999999999999999\r\n\r\n",
-        18446744073709551615, Ok(ContentLength(9999999999999999999)))
+    frame_case(b"POST / HTTP/1.1\r\ncOnTeNt-LeNgTh:\t3 \t\r\n\r\nabcNEXT", 3, Ok(ContentLength(3)))
+        && frame_case(b"POST / HTTP/1.0\r\nContent-Length: 0\r\n\r\n", 0, Ok(ContentLength(0)))
+        && frame_case(
+            b"POST / HTTP/1.1\r\nContent-Length: 9999999999999999999\r\n\r\n",
+            18446744073709551615,
+            Ok(ContentLength(9999999999999999999)),
+        )
 }
 
 // RFC 9112 section 6.2's 1*DIGIT; HTTP-4(2) fixes a 19-digit lexical bound.
 // expect: run invalid_lengths() = true
 fn invalid_lengths() -> bool {
-    frame_case(b"POST / HTTP/1.1\r\nContent-Length:\r\n\r\n", 99, refused(400)) && frame_case(
-        b"POST / HTTP/1.1\r\nContent-Length: +3\r\n\r\n", 99, refused(400)) && frame_case(
-        b"POST / HTTP/1.1\r\nContent-Length: -1\r\n\r\n", 99, refused(400)) && frame_case(
-        b"POST / HTTP/1.1\r\nContent-Length: 3x\r\n\r\n", 99, refused(400)) && frame_case(
-        b"POST / HTTP/1.1\r\nContent-Length: 00000000000000000000\r\n\r\n", 99, refused(400))
+    frame_case(b"POST / HTTP/1.1\r\nContent-Length:\r\n\r\n", 99, refused(400))
+        && frame_case(b"POST / HTTP/1.1\r\nContent-Length: +3\r\n\r\n", 99, refused(400))
+        && frame_case(b"POST / HTTP/1.1\r\nContent-Length: -1\r\n\r\n", 99, refused(400))
+        && frame_case(b"POST / HTTP/1.1\r\nContent-Length: 3x\r\n\r\n", 99, refused(400))
+        && frame_case(
+            b"POST / HTTP/1.1\r\nContent-Length: 00000000000000000000\r\n\r\n",
+            99,
+            refused(400),
+        )
 }
 
 // HTTP-4(2): valid numeric size above the route bound is 413 and close.
@@ -100,20 +114,33 @@ fn large_length() -> bool {
 // when the length is invalid. Mutant: te_wins_over_cl.
 // expect: run te_and_cl() = true
 fn te_and_cl() -> bool {
-    frame_case(b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nContent-Length: 3\r\n\r\n", 99,
-        refused(400)) && frame_case(
-        b"POST / HTTP/1.1\r\nContent-Length: bad\r\nTransfer-Encoding: gzip\r\n\r\n", 99,
-        refused(400))
+    frame_case(
+        b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nContent-Length: 3\r\n\r\n",
+        99,
+        refused(400),
+    )
+        && frame_case(
+            b"POST / HTTP/1.1\r\nContent-Length: bad\r\nTransfer-Encoding: gzip\r\n\r\n",
+            99,
+            refused(400),
+        )
 }
 
 // HTTP-4(2) takes section 6.3(5)'s refusal option even for equal values.
 // Mutant: accept_equal_dup_cl.
 // expect: run duplicate_lengths() = true
 fn duplicate_lengths() -> bool {
-    frame_case(b"POST / HTTP/1.1\r\nContent-Length: 3\r\ncontent-length: 3\r\n\r\n", 99,
-        refused(400)) && frame_case(
-        b"POST / HTTP/1.1\r\nContent-Length: 3\r\nContent-Length: 4\r\n\r\n", 99, refused(400)) &&
-        frame_case(b"POST / HTTP/1.1\r\nContent-Length: 3, 3\r\n\r\n", 99, refused(400))
+    frame_case(
+        b"POST / HTTP/1.1\r\nContent-Length: 3\r\ncontent-length: 3\r\n\r\n",
+        99,
+        refused(400),
+    )
+        && frame_case(
+            b"POST / HTTP/1.1\r\nContent-Length: 3\r\nContent-Length: 4\r\n\r\n",
+            99,
+            refused(400),
+        )
+        && frame_case(b"POST / HTTP/1.1\r\nContent-Length: 3, 3\r\n\r\n", 99, refused(400))
 }
 
 // HTTP-4(3) permits exactly one chunked coding, case-insensitive.
@@ -125,8 +152,8 @@ fn chunked_framing() -> bool {
 // RFC 9112 section 6.1 prohibits TE in HTTP/1.0; HTTP-4(3) answers 400.
 // expect: run te_in_10() = true
 fn te_in_10() -> bool {
-    frame_case(b"POST / HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n", 99, refused(400)) &&
-        frame_case(b"POST / HTTP/1.0\r\nTransfer-Encoding: gzip\r\n\r\n", 99, refused(400))
+    frame_case(b"POST / HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n", 99, refused(400))
+        && frame_case(b"POST / HTTP/1.0\r\nTransfer-Encoding: gzip\r\n\r\n", 99, refused(400))
 }
 
 // RFC 9112 sections 6.1 and 6.3. Unknown codings give 501 unless an
@@ -137,15 +164,21 @@ fn unsupported_codings() -> bool {
         // Unknown alone or before final chunked.
         ("POST / HTTP/1.1\r\nTransfer-Encoding: gzip\r\n\r\n", 501u16),
         ("POST / HTTP/1.1\r\nTransfer-Encoding: gzip, chunked\r\n\r\n", 501u16),
-        ("POST / HTTP/1.1\r\nTransfer-Encoding: gzip\r\nTransfer-Encoding: chunked\r\n\r\n",
-            501u16),
-        ("POST / HTTP/1.1\r\nTransfer-Encoding: coding; x=\"chunked, gzip\", chunked\r\n\r\n",
-            501u16),
+        (
+            "POST / HTTP/1.1\r\nTransfer-Encoding: gzip\r\nTransfer-Encoding: chunked\r\n\r\n",
+            501u16,
+        ),
+        (
+            "POST / HTTP/1.1\r\nTransfer-Encoding: coding; x=\"chunked, gzip\", chunked\r\n\r\n",
+            501u16,
+        ),
         // A recognized chunked coding must be final and cannot be repeated.
         ("POST / HTTP/1.1\r\nTransfer-Encoding: ChUnKeD , gzip\r\n\r\n", 400u16),
         ("POST / HTTP/1.1\r\nTransfer-Encoding: gzip, chunked, gzip\r\n\r\n", 400u16),
-        ("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n",
-            400u16),
+        (
+            "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n",
+            400u16,
+        ),
         ("POST / HTTP/1.1\r\nTransfer-Encoding: chunked, chunked\r\n\r\n", 400u16),
         // A malformed field never yields an unknown-coding result.
         ("POST / HTTP/1.1\r\nTransfer-Encoding:\r\n\r\n", 400u16),
@@ -168,8 +201,10 @@ fn upstream_framing_fields() -> bool {
         // Content-Length followed by Transfer-Encoding.
         ("PUT /url HTTP/1.1\r\nContent-Length: 1\r\nTransfer-Encoding: identity\r\n\r\n", 400u16),
         // Transfer-Encoding followed by Content-Length.
-        ("POST /post_identity_body_world?q=search#hey HTTP/1.1\r\nAccept: */*\r\nTransfer-Encoding: identity\r\nContent-Length: 5\r\n\r\nWorld",
-            400u16),
+        (
+            "POST /post_identity_body_world?q=search#hey HTTP/1.1\r\nAccept: */*\r\nTransfer-Encoding: identity\r\nContent-Length: 5\r\n\r\nWorld",
+            400u16,
+        ),
         // Duplicate Content-Length, conflicting decimal lengths.
         ("PUT /url HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n", 400u16),
         // The same duplicate-field refusal applies to equal lengths (HTTP-4 rule 2).
@@ -177,14 +212,20 @@ fn upstream_framing_fields() -> bool {
         // Unknown transfer coding.
         ("PUT /url HTTP/1.1\r\nTransfer-Encoding: pigeons\r\n\r\n", 501u16),
         // Non-final chunked in one field.
-        ("POST /post_identity_body_world?q=search#hey HTTP/1.1\r\nAccept: */*\r\nTransfer-Encoding: chunked, deflate\r\n\r\nWorld",
-            400u16),
+        (
+            "POST /post_identity_body_world?q=search#hey HTTP/1.1\r\nAccept: */*\r\nTransfer-Encoding: chunked, deflate\r\n\r\nWorld",
+            400u16,
+        ),
         // Non-final chunked across two fields.
-        ("POST /post_identity_body_world?q=search#hey HTTP/1.1\r\nAccept: */*\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: deflate\r\n\r\nWorld",
-            400u16),
+        (
+            "POST /post_identity_body_world?q=search#hey HTTP/1.1\r\nAccept: */*\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: deflate\r\n\r\nWorld",
+            400u16,
+        ),
         // A token containing chunked twice is not the chunked coding.
-        ("POST /post_identity_body_world?q=search#hey HTTP/1.1\r\nAccept: */*\r\nTransfer-Encoding: chunkedchunked\r\n\r\n5\r\nWorld\r\n0\r\n\r\n",
-            501u16),
+        (
+            "POST /post_identity_body_world?q=search#hey HTTP/1.1\r\nAccept: */*\r\nTransfer-Encoding: chunkedchunked\r\n\r\n5\r\nWorld\r\n0\r\n\r\n",
+            501u16,
+        ),
     ] {
         if !frame_case(string.as_bytes(raw), 99, refused(status)) {
             return false
@@ -206,11 +247,15 @@ fn upstream_framing_head_lines() -> bool {
         ("GET / HTTP/1.1\nHost: foo.bar\n\n", Some(Empty)),
         ("PUT /url HTTP/1.1\nContent-Length: 1\n\n", Some(ContentLength(1))),
         // llhttp Invalid OBS fold after chunked value.
-        ("PUT /url HTTP/1.1\r\nTransfer-Encoding: chunked\r\n  abc\r\n\r\n5\r\nWorld\r\n0\r\n\r\n",
-            None),
+        (
+            "PUT /url HTTP/1.1\r\nTransfer-Encoding: chunked\r\n  abc\r\n\r\n5\r\nWorld\r\n0\r\n\r\n",
+            None,
+        ),
         // httparse test_request_header_with_missing_colon_with_folding.
-        ("GET / HTTP/1.1\r\nAccess-Control-Allow-Credentials   \r\n hello\r\nBread: baguette\r\n\r\n",
-            None),
+        (
+            "GET / HTTP/1.1\r\nAccess-Control-Allow-Credentials   \r\n hello\r\nBread: baguette\r\n\r\n",
+            None,
+        ),
         // RFC 9112 section 5.2. A tab starts an obsolete continuation.
         ("PUT /url HTTP/1.1\r\nContent-Length: 1\r\n\t1\r\n\r\n", None),
     ]
@@ -223,8 +268,8 @@ fn upstream_framing_head_lines() -> bool {
             None => {
                 let mut h = http1.head()
                 let mut cursor = http1.cursor()
-                if http1.request(bytes_in, mut h) != Bad || http1.resume(bytes_in, mut h,
-                    mut cursor) != Bad {
+                if http1.request(bytes_in, mut h) != Bad
+                    || http1.resume(bytes_in, mut h, mut cursor) != Bad {
                     return false
                 }
             },
@@ -234,8 +279,13 @@ fn upstream_framing_head_lines() -> bool {
 }
 
 fn same_head(a: http1.Head, b: http1.Head) -> bool {
-    if a.method != b.method || a.target != b.target || a.version != b.version || a.status !=
-        b.status || a.reason != b.reason || a.count != b.count || a.end != b.end {
+    if a.method != b.method
+        || a.target != b.target
+        || a.version != b.version
+        || a.status != b.status
+        || a.reason != b.reason
+        || a.count != b.count
+        || a.end != b.end {
         return false
     }
     for i in 0u64 .. 64u64 {
@@ -246,16 +296,24 @@ fn same_head(a: http1.Head, b: http1.Head) -> bool {
     true
 }
 
-fn feed(mut d: http.Decoder, b: Bytes, mut out: Bytes, mut consumed: u64) -> Result[bool,
-    http.BodyError] {
+fn feed(
+    mut d: http.Decoder,
+    b: Bytes,
+    mut out: Bytes,
+    mut consumed: u64,
+) -> Result[bool, http.BodyError] {
     let mut at: u64 = 0
     loop {
         let step = http.decode(mut d, list.slice(b, at, list.len(b)))
         at += d.used
         consumed += d.used
         match step {
-            Data(span) => list.append(mut out, list.slice(b, at - d.used + span.start, at - d.used +
-                span.end)),
+            Data(
+                span,
+            ) => list.append(
+                mut out,
+                list.slice(b, at - d.used + span.start, at - d.used + span.end),
+            ),
             More => return Ok(false),
             Done => return Ok(true),
             Failed(e) => return Error(e)
@@ -263,14 +321,40 @@ fn feed(mut d: http.Decoder, b: Bytes, mut out: Bytes, mut consumed: u64) -> Res
     }
 }
 
-fn body_split(head: Bytes, wire: Bytes, limit: u64, expected_status: u16, expected_body: Bytes,
-    expected_used: u64, split: u64, eof_only: bool) -> bool {
-    body_split_within(head, wire, limit, http1.HEAD_MAX, expected_status, expected_body,
-        expected_used, split, eof_only)
+fn body_split(
+    head: Bytes,
+    wire: Bytes,
+    limit: u64,
+    expected_status: u16,
+    expected_body: Bytes,
+    expected_used: u64,
+    split: u64,
+    eof_only: bool,
+) -> bool {
+    body_split_within(
+        head,
+        wire,
+        limit,
+        http1.HEAD_MAX,
+        expected_status,
+        expected_body,
+        expected_used,
+        split,
+        eof_only,
+    )
 }
 
-fn body_split_within(head: Bytes, wire: Bytes, limit: u64, head_max: u64, expected_status: u16,
-    expected_body: Bytes, expected_used: u64, split: u64, eof_only: bool) -> bool {
+fn body_split_within(
+    head: Bytes,
+    wire: Bytes,
+    limit: u64,
+    head_max: u64,
+    expected_status: u16,
+    expected_body: Bytes,
+    expected_used: u64,
+    split: u64,
+    eof_only: bool,
+) -> bool {
     let mut h = http1.head()
     if http1.request(head, mut h) != Complete {
         return false
@@ -291,16 +375,24 @@ fn body_split_within(head: Bytes, wire: Bytes, limit: u64, head_max: u64, expect
         return false
     }
     if expected_status == 0 {
-        return last == Ok(true) && ended == Ok(()) && used == expected_used && d.decoded ==
-            list.len(expected_body)
+        return last == Ok(true)
+            && ended == Ok(())
+            && used == expected_used
+            && d.decoded == list.len(expected_body)
     }
     // A caught handler error cannot restore reuse; even an empty next call
     // and EOF must return the same refusal after the connection is latched.
     ended == Error(e) && http.decode(mut d, b"") == Failed(e)
 }
 
-fn chunk_case(wire: Bytes, limit: u64, status: u16, body: Bytes, used: u64, eof_only: bool) ->
-    bool {
+fn chunk_case(
+    wire: Bytes,
+    limit: u64,
+    status: u16,
+    body: Bytes,
+    used: u64,
+    eof_only: bool,
+) -> bool {
     let head = b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n"
     for split in 0u64 .. list.len(wire) + 1 {
         if !body_split(head, wire, limit, status, body, used, split, eof_only) {
@@ -320,18 +412,30 @@ fn chunk_case(wire: Bytes, limit: u64, status: u16, body: Bytes, used: u64, eof_
 fn upstream_chunk_lines() -> bool {
     for (wire, status, body, used) in [
         // llhttp Chunk extensions.
-        ("5;ilovew3;somuchlove=aretheseparametersfor;another=withvalue\r\nhello\r\n6;blahblah;blah\r\n world\r\n0\r\n\r\n",
-            0u16, "hello world", 99u64),
+        (
+            "5;ilovew3;somuchlove=aretheseparametersfor;another=withvalue\r\nhello\r\n6;blahblah;blah\r\n world\r\n0\r\n\r\n",
+            0u16,
+            "hello world",
+            99u64,
+        ),
         // llhttp Chunk extensions quoting.
-        ("5;ilovew3=\"I \\\"love\\\"; \\\\extensions\\\\\";somuchlove=\"aretheseparametersfor\";blah;foo=bar\r\nhello\r\n6;blahblah;blah\r\n world\r\n0\r\n\r\n",
-            0u16, "hello world", 125u64),
+        (
+            "5;ilovew3=\"I \\\"love\\\"; \\\\extensions\\\\\";somuchlove=\"aretheseparametersfor\";blah;foo=bar\r\nhello\r\n6;blahblah;blah\r\n world\r\n0\r\n\r\n",
+            0u16,
+            "hello world",
+            125u64,
+        ),
         // llhttp No semicolon before chunk extensions.
         ("2 erfrferferf\r\naa\r\n0 rrrr\r\n\r\n", 400u16, "", 0u64),
         // llhttp No extension after semicolon.
         ("2;\r\naa\r\n0\r\n\r\n", 400u16, "", 0u64),
         // llhttp Unbalanced chunk extensions quoting.
-        ("5;ilovew3=\"abc\";somuchlove=\"def; ghi\r\nhello\r\n6;blahblah;blah\r\n world\r\n0\r\n\r\n",
-            400u16, "", 0u64),
+        (
+            "5;ilovew3=\"abc\";somuchlove=\"def; ghi\r\nhello\r\n6;blahblah;blah\r\n world\r\n0\r\n\r\n",
+            400u16,
+            "",
+            0u64,
+        ),
         // httparse test_chunk_size, invalid hex digit.
         ("567xf8a\r\n", 400u16, "", 0u64),
         // httparse test_chunk_size, values beyond u64.
@@ -342,8 +446,14 @@ fn upstream_chunk_lines() -> bool {
         ("3735AB1;foo bar*\r\n", 400u16, "", 0u64),
         ("3735ab1 ; baz \r\n", 400u16, "", 0u64),
     ] {
-        if !chunk_case(string.as_bytes(wire), 18446744073709551615, status, string.as_bytes(body),
-            used, false) {
+        if !chunk_case(
+            string.as_bytes(wire),
+            18446744073709551615,
+            status,
+            string.as_bytes(body),
+            used,
+            false,
+        ) {
             return false
         }
     }
@@ -360,8 +470,14 @@ fn chunked_body() -> bool {
 // BWS before separators, flag extensions, and zero-chunk extensions.
 // expect: run chunk_extensions() = true
 fn chunk_extensions() -> bool {
-    chunk_case(b"1 ; flag ; x = token; q=\"a\\\"b\\\\c\"\r\na\r\n0;end=\"\"\r\n\r\n", 1, 0, b"a",
-        50, false)
+    chunk_case(
+        b"1 ; flag ; x = token; q=\"a\\\"b\\\\c\"\r\na\r\n0;end=\"\"\r\n\r\n",
+        1,
+        0,
+        b"a",
+        50,
+        false,
+    )
 }
 
 // RFC 9112 section 7.1.2 / HTTP-4(6): discard trailers, even framing names.
@@ -376,9 +492,10 @@ fn trailers_discarded() -> bool {
 // HTTP-4(5) requires CRLF for chunk lines and data even with an LF-only head.
 // expect: run chunk_line_endings() = true
 fn chunk_line_endings() -> bool {
-    chunk_case(b"0\n\n", 9, 400, b"", 0, false) && chunk_case(b"0\rX", 9, 400, b"", 0, false) &&
-        chunk_case(b"1\r\na\n0\r\n\r\n", 9, 400, b"a", 0, false) && chunk_case(b"1\r\na\rX", 9, 400,
-        b"a", 0, false)
+    chunk_case(b"0\n\n", 9, 400, b"", 0, false)
+        && chunk_case(b"0\rX", 9, 400, b"", 0, false)
+        && chunk_case(b"1\r\na\n0\r\n\r\n", 9, 400, b"a", 0, false)
+        && chunk_case(b"1\r\na\rX", 9, 400, b"a", 0, false)
 }
 
 // HTTP-4(5), RFC 9112 section 7.1: empty, non-hex, signed or >16 digits
@@ -386,11 +503,13 @@ fn chunk_line_endings() -> bool {
 // Mutant: chunk_size_wraps.
 // expect: run chunk_sizes() = true
 fn chunk_sizes() -> bool {
-    chunk_case(b"\r\n", 9, 400, b"", 0, false) && chunk_case(b"g\r\n", 9, 400, b"", 0, false) &&
-        chunk_case(b"+1\r\n", 9, 400, b"", 0, false) && chunk_case(b"10000000000000000\r\n\r\n", 9,
-        400, b"", 0, false) && chunk_case(b"00000000000000000\r\n\r\n", 9, 400, b"", 0, false) &&
-        chunk_case(b"fFfFfFfFfFfFfFfF\r\n", 9, 413, b"", 0, false) && chunk_case(
-        b"0000000000000000\r\n\r\n", 0, 0, b"", 20, false)
+    chunk_case(b"\r\n", 9, 400, b"", 0, false)
+        && chunk_case(b"g\r\n", 9, 400, b"", 0, false)
+        && chunk_case(b"+1\r\n", 9, 400, b"", 0, false)
+        && chunk_case(b"10000000000000000\r\n\r\n", 9, 400, b"", 0, false)
+        && chunk_case(b"00000000000000000\r\n\r\n", 9, 400, b"", 0, false)
+        && chunk_case(b"fFfFfFfFfFfFfFfF\r\n", 9, 413, b"", 0, false)
+        && chunk_case(b"0000000000000000\r\n\r\n", 0, 0, b"", 20, false)
 }
 
 // The aggregate of chunks, not just each chunk, is bounded. A handler
@@ -404,27 +523,33 @@ fn chunk_total_limit() -> bool {
 // Bare trailing BWS, malformed quotes and control bytes are not extensions.
 // expect: run bad_extensions() = true
 fn bad_extensions() -> bool {
-    chunk_case(b"0;\r\n\r\n", 9, 400, b"", 0, false) && chunk_case(b"0;x=\r\n\r\n", 9, 400, b"", 0,
-        false) && chunk_case(b"0;x=\"unterminated\r\n\r\n", 9, 400, b"", 0, false) && chunk_case(
-        b"0;x=\"x\"y\r\n\r\n", 9, 400, b"", 0, false) && chunk_case(b"0;x=\"\x01\"\r\n\r\n", 9, 400,
-        b"", 0, false) && chunk_case(b"0 \r\n\r\n", 9, 400, b"", 0, false)
+    chunk_case(b"0;\r\n\r\n", 9, 400, b"", 0, false)
+        && chunk_case(b"0;x=\r\n\r\n", 9, 400, b"", 0, false)
+        && chunk_case(b"0;x=\"unterminated\r\n\r\n", 9, 400, b"", 0, false)
+        && chunk_case(b"0;x=\"x\"y\r\n\r\n", 9, 400, b"", 0, false)
+        && chunk_case(b"0;x=\"\x01\"\r\n\r\n", 9, 400, b"", 0, false)
+        && chunk_case(b"0 \r\n\r\n", 9, 400, b"", 0, false)
 }
 
 // HTTP-4(6) reuses strict head-field syntax and requires trailer CRLF.
 // expect: run bad_trailers() = true
 fn bad_trailers() -> bool {
-    chunk_case(b"0\r\n X: y\r\n\r\n", 9, 400, b"", 0, false) && chunk_case(b"0\r\nX : y\r\n\r\n", 9,
-        400, b"", 0, false) && chunk_case(b"0\r\nX: \x7f\r\n\r\n", 9, 400, b"", 0, false) &&
-        chunk_case(b"0\r\nX: y\n\n", 9, 400, b"", 0, false) && chunk_case(b"0\r\n\n", 9, 400, b"",
-        0, false) && chunk_case(b"0\r\n\rX", 9, 400, b"", 0, false)
+    chunk_case(b"0\r\n X: y\r\n\r\n", 9, 400, b"", 0, false)
+        && chunk_case(b"0\r\nX : y\r\n\r\n", 9, 400, b"", 0, false)
+        && chunk_case(b"0\r\nX: \x7f\r\n\r\n", 9, 400, b"", 0, false)
+        && chunk_case(b"0\r\nX: y\n\n", 9, 400, b"", 0, false)
+        && chunk_case(b"0\r\n\n", 9, 400, b"", 0, false)
+        && chunk_case(b"0\r\n\rX", 9, 400, b"", 0, false)
 }
 
 // EOF in any unfinished size, extension, data, CRLF or trailer is truncation.
 // expect: run chunk_truncation() = true
 fn chunk_truncation() -> bool {
-    chunk_case(b"", 9, 400, b"", 0, true) && chunk_case(b"1\r\n", 9, 400, b"", 0, true) &&
-        chunk_case(b"1\r\na", 9, 400, b"a", 0, true) && chunk_case(b"0\r\nX: y\r", 9, 400, b"", 0,
-        true) && chunk_case(b"0;x=\"", 9, 400, b"", 0, true)
+    chunk_case(b"", 9, 400, b"", 0, true)
+        && chunk_case(b"1\r\n", 9, 400, b"", 0, true)
+        && chunk_case(b"1\r\na", 9, 400, b"a", 0, true)
+        && chunk_case(b"0\r\nX: y\r", 9, 400, b"", 0, true)
+        && chunk_case(b"0;x=\"", 9, 400, b"", 0, true)
 }
 
 // Section 6.3(6,7): fixed and empty bodies leave the next request untouched;
@@ -438,8 +563,8 @@ fn fixed_and_empty_bodies() -> bool {
             return false
         }
     }
-    body_split(head, b"ab", 3, 400, b"ab", 0, 1, true) && body_split(b"GET / HTTP/1.1\r\n\r\n",
-        b"NEXT", 0, 0, b"", 0, 2, false)
+    body_split(head, b"ab", 3, 400, b"ab", 0, 1, true)
+        && body_split(b"GET / HTTP/1.1\r\n\r\n", b"NEXT", 0, 0, b"", 0, 2, false)
 }
 
 // HTTP-4(5): the line's 1024-byte limit includes CRLF. Probe the exact
@@ -515,16 +640,18 @@ fn full_width_size() -> bool {
         return false
     }
     let mut d = http.decoder(Chunked, h, 18446744073709551615, http1.HEAD_MAX)
-    http.decode(mut d, b"FFFFFFFFFFFFFFFF\r\n") == More && d.remaining == 18446744073709551615 &&
-        chunk_case(b"1\r\na\r\nFFFFFFFFFFFFFFFF\r\n", 18446744073709551615, 413, b"a", 0, false)
+    http.decode(mut d, b"FFFFFFFFFFFFFFFF\r\n") == More
+        && d.remaining == 18446744073709551615
+        && chunk_case(b"1\r\na\r\nFFFFFFFFFFFFFFFF\r\n", 18446744073709551615, 413, b"a", 0, false)
 }
 
 // Strict chunk/trailer CRLF is independent of the head's accepted LF spelling.
 // expect: run lf_head_strict_body() = true
 fn lf_head_strict_body() -> bool {
     let raw = b"POST / HTTP/1.1\nTransfer-Encoding: chunked\n\n"
-    body_split(raw, b"0\r\n\r\nNEXT", 0, 0, b"", 5, 3, false) && body_split(raw, b"0\n\n", 0, 400,
-        b"", 0, 1, false) && body_split(raw, b"0\r", 0, 400, b"", 0, 1, true)
+    body_split(raw, b"0\r\n\r\nNEXT", 0, 0, b"", 5, 3, false)
+        && body_split(raw, b"0\n\n", 0, 400, b"", 0, 1, false)
+        && body_split(raw, b"0\r", 0, 400, b"", 0, 1, true)
 }
 
 // At a full metadata cap an incomplete line cannot become valid. Refuse now,
@@ -557,16 +684,24 @@ fn incomplete_metadata_at_limits() -> bool {
 // expect: run http_server_defaults_contract() = true
 fn http_server_defaults_contract() -> bool {
     let mut cfg = http.defaults()
-    let base_ok = cfg.sockets_max == 512 && cfg.http_max == 512 && cfg.conns_max == 512 &&
-        cfg.ip_sockets_max == 512 && cfg.head_max == 32768 && cfg.out_cap == 8192 &&
-        cfg.fields_max == 64 && cfg.handler_bytes == 262144 && cfg.refuse_max == 16 &&
-        cfg.inbox_cap == 64 && cfg.upgrades_max == 0 && cfg.streams_max == 0 && cfg.heartbeat_ms ==
-        15000
+    let base_ok = cfg.sockets_max == 512
+        && cfg.http_max == 512
+        && cfg.conns_max == 512
+        && cfg.ip_sockets_max == 512
+        && cfg.head_max == 32768
+        && cfg.out_cap == 8192
+        && cfg.fields_max == 64
+        && cfg.handler_bytes == 262144
+        && cfg.refuse_max == 16
+        && cfg.inbox_cap == 64
+        && cfg.upgrades_max == 0
+        && cfg.streams_max == 0
+        && cfg.heartbeat_ms == 15000
     cfg.streams_max = 64
     let with_streams = http.supervisor_bytes(cfg, 0, 0, 1, 0, 0, 0, 0, None, Some(32768)) != None
     cfg.heartbeat_ms = 0
-    let zero_heartbeat_refused = http.supervisor_bytes(cfg, 0, 0, 1, 0, 0, 0, 0, None, Some(
-        32768)) == None
+    let zero_heartbeat_refused = http.supervisor_bytes(cfg, 0, 0, 1, 0, 0, 0, 0, None, Some(32768))
+        == None
     base_ok && with_streams && zero_heartbeat_refused
 }
 
@@ -579,8 +714,12 @@ fn route_tag_at(routing: router.Router[()], verb: Bytes, raw_path: Bytes) -> Opt
     }
 }
 
-fn router_noop(req: http.Request, scratch: Region, mut out: http.Responder, state: ()) -> Result[
-    http.Outcome, http.HandlerError] {
+fn router_noop(
+    req: http.Request,
+    scratch: Region,
+    mut out: http.Responder,
+    state: (),
+) -> Result[http.Outcome, http.HandlerError] {
     http.empty_reply(204, false)
 }
 
@@ -605,16 +744,22 @@ fn http_router_literal_precedence() -> bool {
     let (_, escaped) = table[3]
     let (_, separate) = table[4]
     let (_, root) = table[5]
-    if method != "GET" || capture != "/item/{id}" || head_method != "HEAD" || escaped !=
-        "/other/a%2Fb" || separate != "/other/a/b" || root != "/" {
+    if method != "GET"
+        || capture != "/item/{id}"
+        || head_method != "HEAD"
+        || escaped != "/other/a%2Fb"
+        || separate != "/other/a/b"
+        || root != "/" {
         return false
     }
-    route_tag_at(routing, b"GET", b"/item/static") == Some(2u64) && route_tag_at(routing, b"GET",
-        b"/item/%73tatic") == Some(2u64) && route_tag_at(routing, b"GET", b"/item/other") == Some(
-        1u64) && route_tag_at(routing, b"HEAD", b"/item/static") == Some(3u64) && route_tag_at(
-        routing, b"HEAD", b"/other/a%2fb") == Some(4u64) && route_tag_at(routing, b"GET",
-        b"/other/a/b") == Some(5u64) && route_tag_at(routing, b"GET", b"") == Some(6u64) &&
-        route_tag_at(routing, b"GET", b"/missing") == None
+    route_tag_at(routing, b"GET", b"/item/static") == Some(2u64)
+        && route_tag_at(routing, b"GET", b"/item/%73tatic") == Some(2u64)
+        && route_tag_at(routing, b"GET", b"/item/other") == Some(1u64)
+        && route_tag_at(routing, b"HEAD", b"/item/static") == Some(3u64)
+        && route_tag_at(routing, b"HEAD", b"/other/a%2fb") == Some(4u64)
+        && route_tag_at(routing, b"GET", b"/other/a/b") == Some(5u64)
+        && route_tag_at(routing, b"GET", b"") == Some(6u64)
+        && route_tag_at(routing, b"GET", b"/missing") == None
 }
 
 // The child retains one output byte per chunk. Decoder state and the spans
@@ -628,8 +773,12 @@ fn chunk_stream(wire: Bytes, expected: Bytes, width: u64) -> bool {
     while at < list.len(wire) {
         let stop = order.min(at + width, list.len(wire))
         match feed(mut d, list.slice(wire, at, stop), mut out, mut used) {
-            Ok(true) => return used == list.len(wire) - 4 && d.decoded == n && out == expected &&
-                http.body_eof(mut d) == Ok(()),
+            Ok(
+                true,
+            ) => return used == list.len(wire) - 4
+                && d.decoded == n
+                && out == expected
+                && http.body_eof(mut d) == Ok(()),
             Ok(false) => {},
             Error(_) => return false,
         }
@@ -645,17 +794,19 @@ fn chunk_budget(wire: Bytes, expected: Bytes, width: u64, room: u64, fits: bool)
     // and token checks. Each fragment and each emitted span also enters feed
     // or decode and slices the input. Setup and EOF have fixed cost.
     let steps = 32 + 10 * size + 12 * (fragments + list.len(expected))
-    let attempt = isolate(fn() -> Result[bool, Capacity] {
-        bound bytes room {
-            let run = bound steps steps {
-                chunk_stream(wire, expected, width)
+    let attempt = isolate(
+        fn() -> Result[bool, Capacity] {
+            bound bytes room {
+                let run = bound steps steps {
+                    chunk_stream(wire, expected, width)
+                }
+                match run {
+                    Ok(ok) => ok,
+                    _ => false
+                }
             }
-            match run {
-                Ok(ok) => ok,
-                _ => false
-            }
-        }
-    })
+        },
+    )
     match attempt {
         Ok(Ok(Ok(true))) => fits,
         Ok(Error(causes)) => {

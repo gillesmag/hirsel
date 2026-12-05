@@ -1,10 +1,15 @@
-fn read_tiered_index_frame(mut input: pager.TieredPagerInput, owner: types.StoreKey,
-    request: pager.TieredIndexRequest) -> Result[Arc[Bytes], types.Failure] waits {
+fn read_tiered_index_frame(
+    mut input: pager.TieredPagerInput,
+    owner: types.StoreKey,
+    request: pager.TieredIndexRequest,
+) -> Result[Arc[Bytes], types.Failure] waits {
     let path = manifest.paged_pack_path(request.pack)?
     let pack = request.listed.inventory
     let at = request.offset
-    if (pack.class != 3 && pack.class != 4) || at < pack.index || at >= pack.payload_bytes ||
-        pack.payload_bytes - at < 16 {
+    if (pack.class != 3 && pack.class != 4)
+        || at < pack.index
+        || at >= pack.payload_bytes
+        || pack.payload_bytes - at < 16 {
         return Error(format.disk_fault(path, at, Malformed))
     }
     let width = order.min(format.PACK_INDEX_LIMIT + 16, pack.payload_bytes - at)
@@ -15,8 +20,14 @@ fn read_tiered_index_frame(mut input: pager.TieredPagerInput, owner: types.Store
         if let Some(_) = request.listed.object {
             return Error(format.disk_fault(path, at, Malformed))
         }
-        let wire = pager.preview_pack_range(source, request.pack, row, at, at + width,
-            request.deadline)?
+        let wire = pager.preview_pack_range(
+            source,
+            request.pack,
+            row,
+            at,
+            at + width,
+            request.deadline,
+        )?
         let end = pager.checked_tiered_index(path, row.parent, request.pack, at, width, wire)?
         (take wire, end)
     } else {
@@ -45,23 +56,35 @@ fn read_tiered_index_frame(mut input: pager.TieredPagerInput, owner: types.Store
                 } else {
                     request.deadline
                 }
-                let read = pager.TieredBucketGet(pack_ref: item, window: pager.TieredRange(lo: at,
-                    hi: at + width), deadline)
-                read_checked_bucket_window(client, mut cache, read, scoped fn(wire: Bytes) ->
-                    Result[u64, types.Failure] {
-                    pager.checked_tiered_index(path, owner, request.pack, at, width, wire)
-                })?
+                let read = pager.TieredBucketGet(
+                    pack_ref: item,
+                    window: pager.TieredRange(lo: at, hi: at + width),
+                    deadline,
+                )
+                read_checked_bucket_window(
+                    client,
+                    mut cache,
+                    read,
+                    scoped fn(wire: Bytes) -> Result[u64, types.Failure] {
+                        pager.checked_tiered_index(path, owner, request.pack, at, width, wire)
+                    },
+                )?
             },
         }
     }
     let mut wire = take raw
     list.truncate(mut wire, end)
-    let mut pin_bytes_owner = manifest.disk_allocation(fn() -> Result[Arc[Bytes], types.Failure] {
-        Ok(arc.new(list.new()))
-    })?
-    let installed = arc.with_unique(mut pin_bytes_owner, scoped fn(mut payload: Bytes) {
-        payload = replace(mut wire, list.new())
-    })
+    let mut pin_bytes_owner = manifest.disk_allocation(
+        fn() -> Result[Arc[Bytes], types.Failure] {
+            Ok(arc.new(list.new()))
+        },
+    )?
+    let installed = arc.with_unique(
+        mut pin_bytes_owner,
+        scoped fn(mut payload: Bytes) {
+            payload = replace(mut wire, list.new())
+        },
+    )
     let _ = option.unwrap(installed)
     Ok(take pin_bytes_owner)
 }

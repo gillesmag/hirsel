@@ -1,13 +1,21 @@
-fn seat_v2_marker(_tx: store.Tx, _rows: SeatRows, take key: u64) -> Result[runner.Answer[Bytes],
-    Capacity] {
+fn seat_v2_marker(
+    _tx: store.Tx,
+    _rows: SeatRows,
+    take key: u64,
+) -> Result[runner.Answer[Bytes], Capacity] {
     assert(key == 2)
     Ok(runner.Answer(value: b"release two", covers: runner.covers()))
 }
 
 fn seat_place_two(mut registry: runner.Registry[(), SeatRows]) -> Result[(), runner.RegisterError] {
     seat_place(mut registry)?
-    runner.query(mut registry, code.describe(seat_v2_marker), runner.slots(), 65536,
-        runner.DEFAULT_STEPS)
+    runner.query(
+        mut registry,
+        code.describe(seat_v2_marker),
+        runner.slots(),
+        65536,
+        runner.DEFAULT_STEPS,
+    )
 }
 
 fn seat_artifact(assembly: Bytes) -> runner.ReleaseImage {
@@ -17,14 +25,25 @@ fn seat_artifact(assembly: Bytes) -> runner.ReleaseImage {
         assert(assembly == seat_hash(8u8))
         seat_hash(20u8)
     }
-    runner.ReleaseImage(revision: clone(assembly), digest: take digest,
-        target: "x86_64-unknown-linux-gnu")
+    runner.ReleaseImage(
+        revision: clone(assembly),
+        digest: take digest,
+        target: "x86_64-unknown-linux-gnu",
+    )
 }
 
-fn seat_op(mut h: SeatHost, conn: u64, take ask: platform.operator.Ask, time: Clock) -> List[
-    platform.launcher.Request] waits {
-    platform.step(mut h.catalog, mut h.driver,
-        Asked(conn, Uid(1001u32), platform.operator.ask_bytes(ask)), seat_now(time))
+fn seat_op(
+    mut h: SeatHost,
+    conn: u64,
+    take ask: platform.operator.Ask,
+    time: Clock,
+) -> List[platform.launcher.Request] waits {
+    platform.step(
+        mut h.catalog,
+        mut h.driver,
+        Asked(conn, Uid(1001u32), platform.operator.ask_bytes(ask)),
+        seat_now(time),
+    )
 }
 
 fn seat_precondition(mut h: SeatHost, time: Clock) -> platform.operator.Precondition waits {
@@ -61,11 +80,19 @@ fn helper_payload(env: SeatWorld, launch: platform.launcher.Launch) -> Bytes wai
             sizes.group_bytes = Some(65536)
             sizes.group_commits = Some(1)
             let options = store.writer_opening(Directory, SEAT_TASK_BYTES, take sizes)
-            let config = runner.PrepareConfig(scratch: export, options: take options,
-                attempt: take id, image_digest: clone(image.digest), clock: env.time,
-                tasks: env.tasks, n_place: SEAT_BYTES, place: fixture,
-                schema: code.describe(seat_schema), triggers: runner.triggers.empty_entries(),
-                fates: option.unwrap(runner.fate.decode(fates)))
+            let config = runner.PrepareConfig(
+                scratch: export,
+                options: take options,
+                attempt: take id,
+                image_digest: clone(image.digest),
+                clock: env.time,
+                tasks: env.tasks,
+                n_place: SEAT_BYTES,
+                place: fixture,
+                schema: code.describe(seat_schema),
+                triggers: runner.triggers.empty_entries(),
+                fates: option.unwrap(runner.fate.decode(fates)),
+            )
             result.unwrap(runner.prepare_served_image(config, take image, None))
             let mut report: Bytes = list.new()
             result.unwrap(std.file.read(export, mut report, "TRIGGERS"))
@@ -73,8 +100,16 @@ fn helper_payload(env: SeatWorld, launch: platform.launcher.Launch) -> Bytes wai
         },
         _ => fail("unknown loader mode while preparing release two"),
     }
-    result.unwrap(result.unwrap(runner.describe_served_image(take image, take preview, SEAT_BYTES,
-        fixture, env.time, code.describe(seat_schema))))
+    result
+        .unwrap(result
+        .unwrap(runner.describe_served_image(
+        take image,
+        take preview,
+        SEAT_BYTES,
+        fixture,
+        env.time,
+        code.describe(seat_schema),
+    )))
 }
 
 type SeatDeploy {
@@ -86,8 +121,11 @@ type SeatDeploy {
     cutover: runner.HostCommand
 }
 
-fn prepare_seat_deploy(mut h: SeatHost, mut serving: RunningSeat, env: SeatWorld) ->
-    SeatDeploy waits {
+fn prepare_seat_deploy(
+    mut h: SeatHost,
+    mut serving: RunningSeat,
+    env: SeatWorld,
+) -> SeatDeploy waits {
     let observed = seat_precondition(mut h, env.time)
     let old: platform.launcher.Child = clone(serving.child)
     let Serving(active) = old.role else {
@@ -96,13 +134,37 @@ fn prepare_seat_deploy(mut h: SeatHost, mut serving: RunningSeat, env: SeatWorld
     assert(observed.assembly == seat_hash(7u8) && observed.predecessor == Some(serving.version))
     let mut id: Bytes = list.with_capacity(16)
     list.fill(mut id, 16, 42u8)
-    let registration = platform.operator.Registration(name: "moving", tenant: "t",
-        workdir: "moving", trusted: true, listen: "127.0.0.1:0", store: "", memory: None,
-        args: list.new(), record: None, fronts: list.new(), packages: list.new(),
-        classes: list.new(), desired: b"move pending v2", assets: None, pitr_days: None)
-    let mut pending = seat_op(mut h, 101, BeginAsk(clone(id), take observed,
-        AttestedBegin(seat_hash(8u8), b"v2 admitted recipe"), list.new(), list.new(),
-        take registration, false), env.time)
+    let registration = platform.operator.Registration(
+        name: "moving",
+        tenant: "t",
+        workdir: "moving",
+        trusted: true,
+        listen: "127.0.0.1:0",
+        store: "",
+        memory: None,
+        args: list.new(),
+        record: None,
+        fronts: list.new(),
+        packages: list.new(),
+        classes: list.new(),
+        desired: b"move pending v2",
+        assets: None,
+        pitr_days: None,
+    )
+    let mut pending = seat_op(
+        mut h,
+        101,
+        BeginAsk(
+            clone(id),
+            take observed,
+            AttestedBegin(seat_hash(8u8), b"v2 admitted recipe"),
+            list.new(),
+            list.new(),
+            take registration,
+            false,
+        ),
+        env.time,
+    )
     let mut attempt: Option[platform.launcher.Attempt] = None
     let mut candidate: Option[platform.launcher.Child] = None
     let mut start: Option[platform.launcher.Request] = None
@@ -119,10 +181,16 @@ fn prepare_seat_deploy(mut h: SeatHost, mut serving: RunningSeat, env: SeatWorld
             Admit(g, a, _, _, _) => {
                 assert(platform.launcher.same_group(g, old.group) && attempt == None)
                 attempt = Some(a)
-                let summary = platform.launcher.Summary(root_limit: SEAT_TASK_BYTES,
-                    old_root_limit: SEAT_TASK_BYTES, grants: platform.launcher.no_grants(),
-                    bindings: list.new(), target: "x86_64-unknown-linux-gnu", n_place: SEAT_BYTES,
-                    gate: None, sizing: None)
+                let summary = platform.launcher.Summary(
+                    root_limit: SEAT_TASK_BYTES,
+                    old_root_limit: SEAT_TASK_BYTES,
+                    grants: platform.launcher.no_grants(),
+                    bindings: list.new(),
+                    target: "x86_64-unknown-linux-gnu",
+                    n_place: SEAT_BYTES,
+                    gate: None,
+                    sizing: None,
+                )
                 list.push(mut events, Admitted(a, seat_hash(8u8), take summary, ""))
             },
             Assemble(a) => {
@@ -133,11 +201,16 @@ fn prepare_seat_deploy(mut h: SeatHost, mut serving: RunningSeat, env: SeatWorld
                 list.push(mut events, Assembled(a, clone(assembly), take image_hash, 0, 0))
             },
             Start(launch) => {
-                let child = platform.launcher.Child(group: clone(launch.group),
-                    role: platform.launcher.role_of(launch.mode))
+                let child = platform.launcher.Child(
+                    group: clone(launch.group),
+                    role: platform.launcher.role_of(launch.mode),
+                )
                 if let ServingMode(gen, _) = launch.mode {
-                    assert(gen > active && launch.assembly == seat_hash(8u8) && option.is_none(
-                        candidate))
+                    assert(
+                        gen > active
+                            && launch.assembly == seat_hash(8u8)
+                            && option.is_none(candidate),
+                    )
                     candidate = Some(take child)
                     start = Some(clone(order))
                 } else {
@@ -158,16 +231,18 @@ fn prepare_seat_deploy(mut h: SeatHost, mut serving: RunningSeat, env: SeatWorld
                 } else {
                     send_seat_command(mut serving.output, command)
                     loop {
-                        let raw = option.unwrap(
-                            platform.launcher.read_frame(mut serving.input, Never))
+                        let raw = option
+                            .unwrap(platform.launcher.read_frame(mut serving.input, Never))
                         let codec: std.codec.Codec[runner.HostReply] = std.codec.of()
                         let response = result.unwrap(std.codec.decode(codec, raw))
                         let done = match response {
                             PlaceWriteAck(_) => false,
                             _ => true
                         }
-                        list.push(mut events,
-                            platform.launcher.place_reply(mut h.launcher, old, take response))
+                        list.push(
+                            mut events,
+                            platform.launcher.place_reply(mut h.launcher, old, take response),
+                        )
                         if done {
                             break
                         }
@@ -208,16 +283,33 @@ fn prepare_seat_deploy(mut h: SeatHost, mut serving: RunningSeat, env: SeatWorld
     let Dirty(incumbent) = row.wake else {
         fail("candidate cleared A's dirty obligation")
     }
-    assert(witnessed && incumbent == active && row.gen == gen && platform.launcher.routes_to(
-        h.launcher, old) && !platform.launcher.routes_to(h.launcher, reserved))
-    SeatDeploy(id: take id, attempt: option.unwrap(attempt), active, candidate: take reserved,
-        start: option.unwrap(take start), cutover: option.unwrap(take forward))
+    assert(
+        witnessed
+            && incumbent == active
+            && row.gen == gen
+            && platform.launcher.routes_to(h.launcher, old)
+            && !platform.launcher.routes_to(h.launcher, reserved),
+    )
+    SeatDeploy(
+        id: take id,
+        attempt: option.unwrap(attempt),
+        active,
+        candidate: take reserved,
+        start: option.unwrap(take start),
+        cutover: option.unwrap(take forward),
+    )
 }
 
-fn release_seat_cutover(mut h: SeatHost, deploy: SeatDeploy, old: platform.launcher.Child,
-    time: Clock) waits {
-    let events = platform.launcher.handle(mut h.launcher,
-        Command(clone(old), clone(deploy.cutover)))
+fn release_seat_cutover(
+    mut h: SeatHost,
+    deploy: SeatDeploy,
+    old: platform.launcher.Child,
+    time: Clock,
+) waits {
+    let events = platform.launcher.handle(
+        mut h.launcher,
+        Command(clone(old), clone(deploy.cutover)),
+    )
     assert(list.len(events) == 1)
     let Placed(child, PlaceRefused(reason)) = events[0] else {
         fail("the retired writer's endpoint accepted the held cutover")

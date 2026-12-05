@@ -23,9 +23,14 @@ fn expiry_branch_edge(mut window: WindowQueries, next_id: u32) -> Result[(), Err
 }
 
 fn expiry_same_point(x: RestorePoint, y: RestorePoint) -> bool {
-    x.token == y.token && x.branch == y.branch && x.version == y.version && x.at == y.at &&
-        x.main_version == y.main_version && x.main_at == y.main_at && x.activation ==
-        y.activation && x.binding == y.binding
+    x.token == y.token
+        && x.branch == y.branch
+        && x.version == y.version
+        && x.at == y.at
+        && x.main_version == y.main_version
+        && x.main_at == y.main_at
+        && x.activation == y.activation
+        && x.binding == y.binding
 }
 
 fn expiry_same_resolution(a: RestoreResolution, b: RestoreResolution) -> bool {
@@ -43,18 +48,34 @@ fn expiry_same_resolution(a: RestoreResolution, b: RestoreResolution) -> bool {
 // Pin the full index and try physical bases newest first. Identical tokens
 // prove that a restore uses the same native bytes even across equal-time ties.
 // A proposed floor can also change proof of absence after branch removal.
-fn expiry_window_floor(mut src: s3.Client, head: format.ArchiveHeadRep, rows: List[
-    format.ArchiveBaseRowRep], cutoff: u64, upper_ordinal: u64, op_ms: u64) -> Result[
-    format.ArchiveBaseRowRep, Error] waits {
+fn expiry_window_floor(
+    mut src: s3.Client,
+    head: format.ArchiveHeadRep,
+    rows: List[format.ArchiveBaseRowRep],
+    cutoff: u64,
+    upper_ordinal: u64,
+    op_ms: u64,
+) -> Result[format.ArchiveBaseRowRep, Error] waits {
     if list.len(rows) == 0 {
         return Error(Missing("retained base"))
     }
-    let mut queries = Some(
-        WindowQueries(cutoff, earliest_transition: upper_ordinal, points: map.new()))
+    let mut queries = Some(WindowQueries(
+        cutoff,
+        earliest_transition: upper_ordinal,
+        points: map.new(),
+    ))
     let mut held: Map[String, ()] = map.new()
     let mut verified: Option[List[VerifiedArchiveInterval]] = None
-    let _ = scan_archive_window(mut src, head, Latest, op_ms, false, mut held, mut queries,
-        mut verified)?
+    let _ = scan_archive_window(
+        mut src,
+        head,
+        Latest,
+        op_ms,
+        false,
+        mut held,
+        mut queries,
+        mut verified,
+    )?
     let WindowQueries(points: take points, earliest_transition, ..) = option.unwrap(take queries)
     let mut oracle: List[((u32, u64), RestoreResolution)] = list.new()
     failure_result_from_rep(types.capacity(list.try_reserve(mut oracle, map.len(points))))?

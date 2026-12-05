@@ -1,10 +1,16 @@
 @test
-fn fleet_genesis_redeploy_retains_every_recipient(network: Net, clock: Clock, random: Random,
-    tasks: Tasks) -> Result[(), ()] waits {
+fn fleet_genesis_redeploy_retains_every_recipient(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
     let mut cl = move_cluster(network, clock, random, tasks)
     cl.answer1 = Some(Refusal("unknown group"))
-    let Deployed(1u64, 6u64) = operator_ask(mut cl,
-        PlaceCommand(placement(3, 2, Some(1), "b", false))) else {
+    let Deployed(
+        1u64,
+        6u64,
+    ) = operator_ask(mut cl, PlaceCommand(placement(3, 2, Some(1), "b", false))) else {
         fail("could not deploy to A")
     }
     let started = host.mono_ns(clock)
@@ -12,33 +18,44 @@ fn fleet_genesis_redeploy_retains_every_recipient(network: Net, clock: Clock, ra
         move_step(mut cl, clock, random)
         check_time(clock, started, "A did not refuse its signed assignment")
     }
-    let Deployed(2u64, 7u64) = operator_ask(mut cl,
-        PlaceCommand(placement(4, 2, Some(2), "b", false))) else {
+    let Deployed(
+        2u64,
+        7u64,
+    ) = operator_ask(mut cl, PlaceCommand(placement(4, 2, Some(2), "b", false))) else {
         fail("could not redeploy to B")
     }
     let reader = result.unwrap(store.reader(cl.db, 0u64))
     let snap = store.snapshot(cl.db)
     let a = live.GenesisRecipient(place: 2, node: 1, incarnation: 6)
     let b = live.GenesisRecipient(place: 2, node: 2, incarnation: 7)
-    if result.unwrap(store.get(reader, snap, cl.deliveries.tables.genesis, a)) != Some(1u64) ||
-        result.unwrap(store.get(reader, snap, cl.deliveries.tables.genesis, b)) != Some(2u64) {
+    if result.unwrap(store.get(reader, snap, cl.deliveries.tables.genesis, a)) != Some(1u64)
+        || result.unwrap(store.get(reader, snap, cl.deliveries.tables.genesis, b)) != Some(2u64) {
         fail("the removal ledger lost a signed genesis recipient across redeploy")
     }
     move_done(take cl)
 }
 
 @test
-fn fleet_genesis_history_begins_at_catalog_creation(clock: Clock, random: Random) -> Result[(),
-    store.Error] waits {
+fn fleet_genesis_history_begins_at_catalog_creation(
+    clock: Clock,
+    random: Random,
+) -> Result[(), store.Error] waits {
     for old in [true, false] {
-        let mut db = store.memory(clock, random,
-            store.writer_opening(Memory, 16777216u64, store.default_settings()))?
+        let mut db = store.memory(
+            clock,
+            random,
+            store.writer_opening(Memory, 16777216u64, store.default_settings()),
+        )?
         if old {
             // The previous controller's declaration, before the recipient ledger existed.
             let mut initial = store.declare(db, Migrate)?
             let co: std.codec.Codec[live.Delivery] = std.codec.of()
-            let orders = store.declare_table(mut initial, "fleet.deliveries", std.codec.key_u64(),
-                take co)?
+            let orders = store.declare_table(
+                mut initial,
+                "fleet.deliveries",
+                std.codec.key_u64(),
+                take co,
+            )?
             let _ = store.finish(mut initial, take orders)?
             let _ = store.seal(mut db, take initial)?
         }
@@ -50,10 +67,11 @@ fn fleet_genesis_history_begins_at_catalog_creation(clock: Clock, random: Random
             if !store.has_table(snap, "fleet.genesis")? {
                 fail("the controller did not declare its recipient ledger")
             }
-            if store.has_table(snap, "fleet.genesis_from_creation")? == old || store.has_table(snap,
-                "fleet.streams_from_creation")? == old {
+            if store.has_table(snap, "fleet.genesis_from_creation")? == old
+                || store.has_table(snap, "fleet.streams_from_creation")? == old {
                 fail(
-                    "the controller lost the distinction between historical and fresh genesis ledgers")
+                    "the controller lost the distinction between historical and fresh genesis ledgers",
+                )
             }
         }
     }
@@ -61,11 +79,17 @@ fn fleet_genesis_history_begins_at_catalog_creation(clock: Clock, random: Random
 }
 
 @test
-fn fleet_removal_closes_placement(network: Net, clock: Clock, random: Random, tasks: Tasks) ->
-    Result[(), ()] waits {
+fn fleet_removal_closes_placement(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
     let mut cl = move_cluster(network, clock, random, tasks)
-    let Deployed(_, _) = operator_ask(mut cl, PlaceCommand(placement(1, 21, Some(1), "a",
-        false))) else {
+    let Deployed(
+        _,
+        _,
+    ) = operator_ask(mut cl, PlaceCommand(placement(1, 21, Some(1), "a", false))) else {
         fail("fixture did not issue the signed assignment")
     }
     let RemovalRecorded(2u64, Fencing, 1u64) = operator_ask(mut cl, RemovePlace(21u64)) else {
@@ -74,13 +98,16 @@ fn fleet_removal_closes_placement(network: Net, clock: Clock, random: Random, ta
     let RemovalRecorded(1u64, Removed, 0u64) = operator_ask(mut cl, RemovePlace(22u64)) else {
         fail("removal waited for a nonexistent assignment")
     }
-    let Deployed(1u64, 6u64) = operator_ask(mut cl,
-        PlaceCommand(placement(1, 21, Some(1), "a", false))) else {
+    let Deployed(
+        1u64,
+        6u64,
+    ) = operator_ask(mut cl, PlaceCommand(placement(1, 21, Some(1), "a", false))) else {
         fail("removal changed the committed placement receipt")
     }
     for (id, p) in [(3u8, 21u64), (4u8, 22u64)] {
-        let DeployRefused(Busy) = operator_ask(mut cl,
-            PlaceCommand(placement(id, p, Some(2), "b", false))) else {
+        let DeployRefused(
+            Busy,
+        ) = operator_ask(mut cl, PlaceCommand(placement(id, p, Some(2), "b", false))) else {
             fail("removal allowed another signed assignment")
         }
     }
@@ -88,19 +115,28 @@ fn fleet_removal_closes_placement(network: Net, clock: Clock, random: Random, ta
 }
 
 @test
-fn fleet_removal_requires_complete_genesis_history(clock: Clock, random: Random) -> Result[(),
-    store.Error] waits {
+fn fleet_removal_requires_complete_genesis_history(
+    clock: Clock,
+    random: Random,
+) -> Result[(), store.Error] waits {
     // An older catalog either predates the recipient ledger, or was sealed with its marker
     // before the stream inventory existed.
     for (old, recipients) in [(true, false), (true, true), (false, false)] {
-        let mut db = store.memory(clock, random,
-            store.writer_opening(Memory, 16777216u64, store.default_settings()))?
+        let mut db = store.memory(
+            clock,
+            random,
+            store.writer_opening(Memory, 16777216u64, store.default_settings()),
+        )?
         if old {
             let mut first = store.declare(db, Migrate)?
             let _ = live.control_declare(mut first)?
             if recipients {
-                let marker = store.declare_table(mut first, "fleet.genesis_from_creation",
-                    std.codec.key_u8(), std.codec.of_u8())?
+                let marker = store.declare_table(
+                    mut first,
+                    "fleet.genesis_from_creation",
+                    std.codec.key_u8(),
+                    std.codec.of_u8(),
+                )?
                 let _ = store.finish(mut first, take marker)?
             }
             let _ = store.seal(mut db, take first)?
@@ -111,11 +147,15 @@ fn fleet_removal_requires_complete_genesis_history(clock: Clock, random: Random)
         let _ = store.seal(mut db, take decl)?
         let a = live.GenesisRecipient(place: 21, node: 1, incarnation: 2)
         let b = live.GenesisRecipient(place: 21, node: 3, incarnation: 5)
-        let ran = store.run(mut db, None, (store.copy_env(delivery.genesis), a, b), fn(mut tx, e) ->
-            Result[(), store.Error] {
-            store.put(mut tx, e.0, e.1, 7u64)?
-            store.put(mut tx, e.0, e.2, 4u64)
-        })?
+        let ran = store.run(
+            mut db,
+            None,
+            (store.copy_env(delivery.genesis), a, b),
+            fn(mut tx, e) -> Result[(), store.Error] {
+                store.put(mut tx, e.0, e.1, 7u64)?
+                store.put(mut tx, e.0, e.2, 4u64)
+            },
+        )?
         let Committed(done) = ran else {
             fail("fixture failed to record the two recipients")
         }
@@ -147,8 +187,13 @@ fn law_attestation(random: Random, mut public: Bytes) -> Secret {
     result.unwrap(secret.sign_key_from_seed(Ed25519, seed, "sign(ed25519)", mut public))
 }
 
-fn receipt_to_controller(mut cl: MoveCluster, random: Random, recipient: live.GenesisRecipient,
-    key: Secret, domain: String) waits {
+fn receipt_to_controller(
+    mut cl: MoveCluster,
+    random: Random,
+    recipient: live.GenesisRecipient,
+    key: Secret,
+    domain: String,
+) waits {
     let mut message = string.into_bytes(string.from(domain))
     list.push(mut message, 0u8)
     let who = recipient
@@ -162,17 +207,30 @@ fn receipt_to_controller(mut cl: MoveCluster, random: Random, recipient: live.Ge
     let _ = result.unwrap(secret.sign(key, Ed25519, random, message, mut sig))
     list.put_word_le(mut wire, 64u32)
     list.append(mut wire, sig)
-    result.unwrap(live.delivery_message(mut cl.deliveries, mut cl.control, mut cl.db, who.node,
-        who.incarnation, wire))
+    result
+        .unwrap(live.delivery_message(
+        mut cl.deliveries,
+        mut cl.control,
+        mut cl.db,
+        who.node,
+        who.incarnation,
+        wire,
+    ))
 }
 
 @test
-fn fleet_removal_waits_for_every_catalog_fence(network: Net, clock: Clock, random: Random,
-    tasks: Tasks) -> Result[(), ()] waits {
+fn fleet_removal_waits_for_every_catalog_fence(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
     let mut cl = move_cluster(network, clock, random, tasks)
     cl.answer1 = Some(Refusal("unknown group"))
-    let Deployed(1u64, 6u64) = operator_ask(mut cl,
-        PlaceCommand(placement(3, 2, Some(1), "b", false))) else {
+    let Deployed(
+        1u64,
+        6u64,
+    ) = operator_ask(mut cl, PlaceCommand(placement(3, 2, Some(1), "b", false))) else {
         fail("first deployment")
     }
     let start = host.mono_ns(clock)
@@ -180,8 +238,10 @@ fn fleet_removal_waits_for_every_catalog_fence(network: Net, clock: Clock, rando
         move_step(mut cl, clock, random)
         check_time(clock, start, "A did not refuse")
     }
-    let Deployed(2u64, 7u64) = operator_ask(mut cl,
-        PlaceCommand(placement(4, 2, Some(2), "b", false))) else {
+    let Deployed(
+        2u64,
+        7u64,
+    ) = operator_ask(mut cl, PlaceCommand(placement(4, 2, Some(2), "b", false))) else {
         fail("second deployment")
     }
     let mut pub_a: Bytes = list.with_capacity(32)
@@ -191,11 +251,16 @@ fn fleet_removal_waits_for_every_catalog_fence(network: Net, clock: Clock, rando
     let key_b = law_attestation(random, mut pub_b)
     let relay = law_attestation(random, mut relay_public)
     let keys = store.copy_env(cl.deliveries.tables.catalog_keys)
-    let recorded = result.unwrap(store.run(mut cl.db, None, (take keys, take pub_a, take pub_b), fn(
-        mut tx, e) -> Result[(), store.Error] {
-        store.put(mut tx, e.0, 1u64, clone(e.1))?
-        store.put(mut tx, e.0, 2u64, clone(e.2))
-    }))
+    let recorded = result
+        .unwrap(store.run(
+        mut cl.db,
+        None,
+        (take keys, take pub_a, take pub_b),
+        fn(mut tx, e) -> Result[(), store.Error] {
+            store.put(mut tx, e.0, 1u64, clone(e.1))?
+            store.put(mut tx, e.0, 2u64, clone(e.2))
+        },
+    ))
     let Committed(done) = recorded else {
         fail("catalog enrollment fixture")
     }
@@ -224,11 +289,17 @@ fn fleet_removal_waits_for_every_catalog_fence(network: Net, clock: Clock, rando
 }
 
 @test
-fn fleet_removal_requires_roster_and_bucket_revocation(network: Net, clock: Clock, random: Random,
-    tasks: Tasks) -> Result[(), ()] waits {
+fn fleet_removal_requires_roster_and_bucket_revocation(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
     let mut cl = move_cluster(network, clock, random, tasks)
-    let Deployed(1u64, 6u64) = operator_ask(mut cl,
-        PlaceCommand(placement(1, 21, Some(1), "a", false))) else {
+    let Deployed(
+        1u64,
+        6u64,
+    ) = operator_ask(mut cl, PlaceCommand(placement(1, 21, Some(1), "a", false))) else {
         fail("fixture failed to deploy")
     }
     let RemovalRecorded(2u64, Fencing, 1u64) = operator_ask(mut cl, RemovePlace(21)) else {
@@ -243,14 +314,16 @@ fn fleet_removal_requires_roster_and_bucket_revocation(network: Net, clock: Cloc
     let RemovalRecorded(2u64, Fencing, 1u64) = operator_ask(mut cl, RemovePlace(21)) else {
         fail("an eviction without a subsequent credential revocation opened the erase barrier")
     }
-    let BucketRevocationRecorded(1u64, revision) = operator_ask(mut cl, ConfirmBucketRevoked(
-        1)) else {
+    let BucketRevocationRecorded(
+        1u64,
+        revision,
+    ) = operator_ask(mut cl, ConfirmBucketRevoked(1)) else {
         fail("revocation not recorded")
     }
     let reader = result.unwrap(store.reader(cl.db, 0u64))
-    if result.unwrap(
-        store.get(reader, store.snapshot(cl.db), cl.control.tables.revoked_buckets, 1u64)) != Some(
-        revision) {
+    if result
+        .unwrap(store.get(reader, store.snapshot(cl.db), cl.control.tables.revoked_buckets, 1u64))
+        != Some(revision) {
         fail("revocation revision missing")
     }
     let start = host.mono_ns(clock)
@@ -260,8 +333,11 @@ fn fleet_removal_requires_roster_and_bucket_revocation(network: Net, clock: Cloc
         if let RemovalRecorded(2u64, ReadyToErase, 0u64) = state {
             break
         }
-        check_time(clock, start,
-            "verified credential revocation did not release the revoked recipient")
+        check_time(
+            clock,
+            start,
+            "verified credential revocation did not release the revoked recipient",
+        )
     }
     move_done(take cl)
 }
@@ -278,13 +354,21 @@ fn relay_deleted(mut cl: MoveCluster, clock: Clock, random: Random, wire: Bytes)
                 }
             }
         }
-        check_time(clock, started,
-            "controller never received the removal receipt over the pinned link")
+        check_time(
+            clock,
+            started,
+            "controller never received the removal receipt over the pinned link",
+        )
     }
 }
 
-fn law_deleted_message(who: live.GenesisRecipient, gen: u64, message: Bytes, key: Secret,
-    random: Random) -> Bytes {
+fn law_deleted_message(
+    who: live.GenesisRecipient,
+    gen: u64,
+    message: Bytes,
+    key: Secret,
+    random: Random,
+) -> Bytes {
     let mut wire: Bytes = list.new()
     list.put_word_le(mut wire, 10u32)
     for word in [who.place, who.node, who.incarnation, gen] {
@@ -298,13 +382,21 @@ fn law_deleted_message(who: live.GenesisRecipient, gen: u64, message: Bytes, key
 }
 
 fn law_erase_job(place: u64, raw: Bytes) -> live.EraseDelivery {
-    live.EraseDelivery(order: live.Order(group: "b", place, node: 1, incarnation: 6, generation: 2),
-        claim: clone(raw), signature: list.new(), receipt: None)
+    live.EraseDelivery(
+        order: live.Order(group: "b", place, node: 1, incarnation: 6, generation: 2),
+        claim: clone(raw),
+        signature: list.new(),
+        receipt: None,
+    )
 }
 
 @test
-fn unbound_removal_requires_catalog_and_absent_head(network: Net, clock: Clock, random: Random,
-    tasks: Tasks) -> Result[(), ()] waits {
+fn unbound_removal_requires_catalog_and_absent_head(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
     let mut cl = move_cluster(network, clock, random, tasks)
     let _ = seed_place(mut cl, clock, random, 1, 2)
     let who = live.GenesisRecipient(place: 2, node: 1, incarnation: 6)
@@ -313,25 +405,50 @@ fn unbound_removal_requires_catalog_and_absent_head(network: Net, clock: Clock, 
     let catalog = law_attestation(random, mut public)
     let relay = law_attestation(random, mut relay_public)
     let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
-    let mut claim = platform.EraseClaim(designation: 2, step: FinishErase, store: None,
-        auth: store.ClaimAuth(expect: None, expect_progress: None, attempt: b"0123456789abcdef",
-        class: Permit))
+    let mut claim = platform.EraseClaim(
+        designation: 2,
+        step: FinishErase,
+        store: None,
+        auth: store.ClaimAuth(
+            expect: None,
+            expect_progress: None,
+            attempt: b"0123456789abcdef",
+            class: Permit,
+        ),
+    )
     let mut raw: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, mut raw, claim))
     claim.designation = 1u64
     let mut earlier: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, mut earlier, claim))
-    let tables = (store.copy_env(cl.deliveries.tables.catalog_keys), store.copy_env(
-        cl.control.tables.removals), store.copy_env(cl.control.tables.erase_orders))
-    let fixture = result.unwrap(store.run(mut cl.db, None, (take tables, take public, who,
-        store.copy_env(raw)), fn(mut tx, e) -> Result[(), store.Error] {
-        store.put(mut tx, e.0.2, 1u64, law_erase_job(1, e.3))?
-        store.put(mut tx, e.0.2, e.2.place, law_erase_job(e.2.place, e.3))?
-        store.put(mut tx, e.0.0, e.2.node, clone(e.1))?
-        store.put(mut tx, e.0.1, 1u64, live.Removal(generation: 2, phase: Erasing, outstanding: 0))?
-        store.put(mut tx, e.0.1, e.2.place,
-            live.Removal(generation: 2, phase: Erasing, outstanding: 0))
-    }))
+    let tables = (
+        store.copy_env(cl.deliveries.tables.catalog_keys),
+        store.copy_env(cl.control.tables.removals),
+        store.copy_env(cl.control.tables.erase_orders),
+    )
+    let fixture = result
+        .unwrap(store.run(
+        mut cl.db,
+        None,
+        (take tables, take public, who, store.copy_env(raw)),
+        fn(mut tx, e) -> Result[(), store.Error] {
+            store.put(mut tx, e.0.2, 1u64, law_erase_job(1, e.3))?
+            store.put(mut tx, e.0.2, e.2.place, law_erase_job(e.2.place, e.3))?
+            store.put(mut tx, e.0.0, e.2.node, clone(e.1))?
+            store.put(
+                mut tx,
+                e.0.1,
+                1u64,
+                live.Removal(generation: 2, phase: Erasing, outstanding: 0),
+            )?
+            store.put(
+                mut tx,
+                e.0.1,
+                e.2.place,
+                live.Removal(generation: 2, phase: Erasing, outstanding: 0),
+            )
+        },
+    ))
     let Committed(done) = fixture else {
         fail("removal fixture")
     }
@@ -342,16 +459,28 @@ fn unbound_removal_requires_catalog_and_absent_head(network: Net, clock: Clock, 
     let occupied_place = live.GenesisRecipient(place: 1, node: 1, incarnation: 6)
     let mut occupied: platform.Assignment = clone(a)
     occupied.place = 1u64
-    relay_deleted(mut cl, clock, random, law_deleted_message(occupied_place, 2,
-        platform.remove_receipt_message(occupied, raw), catalog, random))
+    relay_deleted(
+        mut cl,
+        clock,
+        random,
+        law_deleted_message(
+            occupied_place,
+            2,
+            platform.remove_receipt_message(occupied, raw),
+            catalog,
+            random,
+        ),
+    )
     let RemovalRecorded(2u64, Erasing, 0u64) = operator_ask(mut cl, RemovePlace(1)) else {
         fail("a genuine receipt settled while the controller observed a head")
     }
-    for wire in [law_deleted_message(who, 2, signed, relay, random), law_deleted_message(who, 1,
-        signed, catalog, random), law_deleted_message(who, 2,
-        platform.fence_receipt_message(2, 1, 6, 2), catalog, random), law_deleted_message(who, 2,
-        platform.remove_receipt_message(a, earlier), catalog, random), law_deleted_message(who, 2,
-        platform.remove_message(a, raw), catalog, random)] {
+    for wire in [
+        law_deleted_message(who, 2, signed, relay, random),
+        law_deleted_message(who, 1, signed, catalog, random),
+        law_deleted_message(who, 2, platform.fence_receipt_message(2, 1, 6, 2), catalog, random),
+        law_deleted_message(who, 2, platform.remove_receipt_message(a, earlier), catalog, random),
+        law_deleted_message(who, 2, platform.remove_message(a, raw), catalog, random),
+    ] {
         relay_deleted(mut cl, clock, random, wire)
         let RemovalRecorded(2u64, Erasing, 0u64) = operator_ask(mut cl, RemovePlace(2)) else {
             fail("unattested StoreDeleted settled an unbound removal")
@@ -365,9 +494,18 @@ fn unbound_removal_requires_catalog_and_absent_head(network: Net, clock: Clock, 
         fail("valid removal receipt settled without a Bucket read")
     }
     let _ = result.unwrap(store.checkpoint(mut cl.db))
-    cl.control = result.unwrap(live.control_open(cl.db, 0, clone(cl.control.tables),
-        fleet_kernel.move_kernel.Settings(max_outbox: None, max_history: None,
-        barrier_window_ms: None)))
+    cl
+        .control = result
+        .unwrap(live.control_open(
+        cl.db,
+        0,
+        clone(cl.control.tables),
+        fleet_kernel.move_kernel.Settings(
+            max_outbox: None,
+            max_history: None,
+            barrier_window_ms: None,
+        ),
+    ))
     result.unwrap(live.control_attach(mut cl.control, 2, take client))
     let started = host.mono_ns(clock)
     loop {
@@ -381,57 +519,109 @@ fn unbound_removal_requires_catalog_and_absent_head(network: Net, clock: Clock, 
 }
 
 @test
-fn unbound_erase_order_waits_for_fence(network: Net, clock: Clock, random: Random, tasks: Tasks) ->
-    Result[(), ()] waits {
+fn unbound_erase_order_waits_for_fence(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
     let mut cl = move_cluster(network, clock, random, tasks)
     let who = live.GenesisRecipient(place: 2, node: 1, incarnation: 6)
     let mut public: Bytes = list.with_capacity(32)
     let key = law_attestation(random, mut public)
-    let recorded = result.unwrap(store.run(mut cl.db, None,
-        (store.copy_env(cl.deliveries.tables.catalog_keys), take public), fn(mut tx, e) -> Result[
-        (), store.Error] {
-        store.put(mut tx, e.0, 1u64, clone(e.1))
-    }))
+    let recorded = result
+        .unwrap(store.run(
+        mut cl.db,
+        None,
+        (store.copy_env(cl.deliveries.tables.catalog_keys), take public),
+        fn(mut tx, e) -> Result[(), store.Error] {
+            store.put(mut tx, e.0, 1u64, clone(e.1))
+        },
+    ))
     let Committed(done) = recorded else {
         fail("catalog enrollment fixture")
     }
     result.unwrap(store.durable(mut cl.db, done.ticket))
-    relay_registration(mut cl, clock, random, platform.operator.RegistrationRow(
-        at: GroupRegistration("b"), version: 1, facts: Some(RegisteredGroup(1, None)),
-        class_seat: None))
-    let Deployed(1u64, 6u64) = operator_ask(mut cl,
-        PlaceCommand(placement(1, 2, Some(1), "b", false))) else {
+    relay_registration(
+        mut cl,
+        clock,
+        random,
+        platform.operator.RegistrationRow(
+            at: GroupRegistration("b"),
+            version: 1,
+            facts: Some(RegisteredGroup(1, None)),
+            class_seat: None,
+        ),
+    )
+    let Deployed(
+        1u64,
+        6u64,
+    ) = operator_ask(mut cl, PlaceCommand(placement(1, 2, Some(1), "b", false))) else {
         fail("could not deploy the Place")
     }
     let RemovalRecorded(2u64, Fencing, 1u64) = operator_ask(mut cl, RemovePlace(2)) else {
         fail("erase order skipped an outstanding genesis recipient")
     }
-    let mut fence = law_deleted_message(who, 2, platform.fence_receipt_message(2, 1, 6, 2), key,
-        random)
+    let mut fence = law_deleted_message(
+        who,
+        2,
+        platform.fence_receipt_message(2, 1, 6, 2),
+        key,
+        random,
+    )
     fence[0] = 9u8
     relay_deleted(mut cl, clock, random, fence)
     let first = next_erase_order(mut cl, clock, random)
     let Some(EraseOrder(order, raw, signature)) = live.decode(first) else {
         fail("missing eraser permit")
     }
-    let assignment = platform.Assignment(group: clone(order.group), place: order.place,
-        node: order.node, incarnation: order.incarnation, generation: order.generation)
-    if order.group != "b" || order.place != 2 || order.node != 1 || order.incarnation != 6 ||
-        order.generation != 2 || !ed25519.verify(live.fleet_key(cl.deliveries),
-        platform.remove_message(assignment, raw), signature) || ed25519.verify(
-        live.fleet_key(cl.deliveries), platform.move_message(assignment, raw), signature) {
+    let assignment = platform.Assignment(
+        group: clone(order.group),
+        place: order.place,
+        node: order.node,
+        incarnation: order.incarnation,
+        generation: order.generation,
+    )
+    if order.group != "b"
+        || order.place != 2
+        || order.node != 1
+        || order.incarnation != 6
+        || order.generation != 2
+        || !ed25519.verify(
+            live.fleet_key(cl.deliveries),
+            platform.remove_message(assignment, raw),
+            signature,
+        )
+        || ed25519.verify(
+            live.fleet_key(cl.deliveries),
+            platform.move_message(assignment, raw),
+            signature,
+        ) {
         fail("eraser received an invalid removal signature or assignment")
     }
     let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
     let claim = result.unwrap(std.codec.decode(codec, raw))
-    if claim.designation != 1 || claim.step != FinishErase || claim.store != None ||
-        claim.auth.expect != None || claim.auth.expect_progress != None || claim.auth.class !=
-        Permit || list.len(claim.auth.attempt) != 16 {
+    if claim.designation != 1
+        || claim.step != FinishErase
+        || claim.store != None
+        || claim.auth.expect != None
+        || claim.auth.expect_progress != None
+        || claim.auth.class != Permit
+        || list.len(claim.auth.attempt) != 16 {
         fail("absent genesis received an invalid erase claim")
     }
-    cl.control = result.unwrap(live.control_open(cl.db, 0, clone(cl.control.tables),
-        fleet_kernel.move_kernel.Settings(max_outbox: None, max_history: None,
-        barrier_window_ms: None)))
+    cl
+        .control = result
+        .unwrap(live.control_open(
+        cl.db,
+        0,
+        clone(cl.control.tables),
+        fleet_kernel.move_kernel.Settings(
+            max_outbox: None,
+            max_history: None,
+            barrier_window_ms: None,
+        ),
+    ))
     let RemovalRecorded(2u64, Erasing, 0u64) = operator_ask(mut cl, RemovePlace(2)) else {
         fail("received an erase order before its holder and generation were durable")
     }
@@ -457,8 +647,12 @@ fn next_erase_order(mut cl: MoveCluster, clock: Clock, random: Random) -> Bytes 
 }
 
 @test
-fn bound_removal_rechecks_detached_head(network: Net, clock: Clock, random: Random, tasks: Tasks) ->
-    Result[(), ()] waits {
+fn bound_removal_rechecks_detached_head(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
     bound_removal_case(network, clock, random, tasks, true)?
     bound_removal_case(network, clock, random, tasks, false)
 }
@@ -466,8 +660,14 @@ fn bound_removal_rechecks_detached_head(network: Net, clock: Clock, random: Rand
 // A Place bound by node 2's genesis writer, removed after that node is evicted and its
 // Bucket rights are revoked. Returns the removal generation, the first signed order as
 // node 1 received it, and its Detach claim.
-fn bound_removal_detach(mut cl: MoveCluster, network: Net, clock: Clock, random: Random,
-    take public: Bytes, earlier_move: bool) -> (u64, Bytes, live.Order, platform.EraseClaim) waits {
+fn bound_removal_detach(
+    mut cl: MoveCluster,
+    network: Net,
+    clock: Clock,
+    random: Random,
+    take public: Bytes,
+    earlier_move: bool,
+) -> (u64, Bytes, live.Order, platform.EraseClaim) waits {
     bound_genesis(mut cl, clock, random, take public)
     if earlier_move {
         let _ = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 2, 1))
@@ -478,26 +678,45 @@ fn bound_removal_detach(mut cl: MoveCluster, network: Net, clock: Clock, random:
 // Place 2 deployed to node 2 at incarnation 7 and generation 1, its head bound by that
 // node's genesis writer. Both catalogs attest under `public`.
 fn bound_genesis(mut cl: MoveCluster, clock: Clock, random: Random, take public: Bytes) waits {
-    let written = result.unwrap(store.run(mut cl.db, None,
-        (store.copy_env(cl.deliveries.tables.catalog_keys), take public), fn(mut tx, e) -> Result[
-        (), store.Error] {
-        store.put(mut tx, e.0, 1u64, clone(e.1))?
-        store.put(mut tx, e.0, 2u64, clone(e.1))
-    }))
+    let written = result
+        .unwrap(store.run(
+        mut cl.db,
+        None,
+        (store.copy_env(cl.deliveries.tables.catalog_keys), take public),
+        fn(mut tx, e) -> Result[(), store.Error] {
+            store.put(mut tx, e.0, 1u64, clone(e.1))?
+            store.put(mut tx, e.0, 2u64, clone(e.1))
+        },
+    ))
     let Committed(saved) = written else {
         fail("catalog enrollment fixture")
     }
     result.unwrap(store.durable(mut cl.db, saved.ticket))
-    relay_registration(mut cl, clock, random, platform.operator.RegistrationRow(
-        at: GroupRegistration("b"), version: 1, facts: Some(RegisteredGroup(1, None)),
-        class_seat: None))
-    let Deployed(2u64, 7u64) = operator_ask(mut cl,
-        PlaceCommand(placement(1, 2, Some(2), "b", false))) else {
+    relay_registration(
+        mut cl,
+        clock,
+        random,
+        platform.operator.RegistrationRow(
+            at: GroupRegistration("b"),
+            version: 1,
+            facts: Some(RegisteredGroup(1, None)),
+            class_seat: None,
+        ),
+    )
+    let Deployed(
+        2u64,
+        7u64,
+    ) = operator_ask(mut cl, PlaceCommand(placement(1, 2, Some(2), "b", false))) else {
         fail("failed to assign genesis")
     }
-    let cfg = lease_directory.DirectoryConfig(partition_id: 2, drift_ppm: 200,
-        default_lease_ns: 50000000, max_lease_cap_ns: 60000000000, first_renew_ns: 50000000,
-        wait_unit: Nanoseconds)
+    let cfg = lease_directory.DirectoryConfig(
+        partition_id: 2,
+        drift_ppm: 200,
+        default_lease_ns: 50000000,
+        max_lease_cap_ns: 60000000000,
+        first_renew_ns: 50000000,
+        wait_unit: Nanoseconds,
+    )
     let _ = result.unwrap(live.worker_genesis(mut cl.w2, clock, random, 2, cfg, 0u64, 999u64))
     let start = host.mono_ns(clock)
     while live.route(cl.control, 2) != Some((2u64, 1u64)) {
@@ -506,8 +725,11 @@ fn bound_genesis(mut cl: MoveCluster, clock: Clock, random: Random, take public:
     }
 }
 
-fn bound_removal_order(mut cl: MoveCluster, clock: Clock, random: Random) -> (u64, Bytes,
-    live.Order, platform.EraseClaim) waits {
+fn bound_removal_order(
+    mut cl: MoveCluster,
+    clock: Clock,
+    random: Random,
+) -> (u64, Bytes, live.Order, platform.EraseClaim) waits {
     let RemovalRecorded(generation, Fencing, 1u64) = operator_ask(mut cl, RemovePlace(2)) else {
         fail("missing genesis fence")
     }
@@ -521,27 +743,38 @@ fn bound_removal_order(mut cl: MoveCluster, clock: Clock, random: Random) -> (u6
     }
     let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
     let detach = result.unwrap(std.codec.decode(codec, raw))
-    if detach.step != Detach || order.node != 1 || detach.store == None || detach.auth.expect ==
-        None {
+    if detach.step != Detach
+        || order.node != 1
+        || detach.store == None
+        || detach.auth.expect == None {
         fail("bound removal must depose the writer first")
     }
     (generation, first, order, take detach)
 }
 
-fn bound_removal_case(network: Net, clock: Clock, random: Random, tasks: Tasks,
-    earlier_move: bool) -> Result[(), ()] waits {
+fn bound_removal_case(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    earlier_move: bool,
+) -> Result[(), ()] waits {
     let mut cl = move_cluster(network, clock, random, tasks)
     let who = live.GenesisRecipient(place: 2, node: 1, incarnation: 6)
     let mut public: Bytes = list.with_capacity(32)
     let key = law_attestation(random, mut public)
-    let (generation, first, order, detach) = bound_removal_detach(mut cl, network, clock, random,
-        take public, earlier_move)
+    let (
+        generation,
+        first,
+        order,
+        detach,
+    ) = bound_removal_detach(mut cl, network, clock, random, take public, earlier_move)
     let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
     if next_erase_order(mut cl, clock, random) != first {
         fail("final erase preceded the removal head")
     }
-    let mut client = result.unwrap(
-        live.place_client(place_bucket(network, cl.port, cl.key, 2), tasks, clock, random))
+    let mut client = result
+        .unwrap(live.place_client(place_bucket(network, cl.port, cl.key, 2), tasks, clock, random))
     result.unwrap(store.prepare_erase(mut client, random, detach.store, detach.auth, 15000))
     if earlier_move {
         if next_erase_order(mut cl, clock, random) != first {
@@ -561,8 +794,11 @@ fn bound_removal_case(network: Net, clock: Clock, random: Random, tasks: Tasks,
                 fail("lost final erase order")
             }
             let final_job = result.unwrap(std.codec.decode(codec, payload))
-            if eraser != order || final_job.step != FinishErase || final_job.auth != detach.auth ||
-                final_job.store != detach.store || final_job.designation != detach.designation + 1 {
+            if eraser != order
+                || final_job.step != FinishErase
+                || final_job.auth != detach.auth
+                || final_job.store != detach.store
+                || final_job.designation != detach.designation + 1 {
                 fail("final erase changed the holder or its claim")
             }
             break clone(payload)
@@ -570,10 +806,25 @@ fn bound_removal_case(network: Net, clock: Clock, random: Random, tasks: Tasks,
         check_time(clock, claimed, "final erase was never authorized after detachment and eviction")
     }
     result.unwrap(store.finish_erase(mut client, detach.store, detach.auth, 15000))
-    let a = platform.Assignment(group: clone(order.group), place: order.place, node: order.node,
-        incarnation: order.incarnation, generation: order.generation)
-    relay_deleted(mut cl, clock, random, law_deleted_message(who, generation,
-        platform.remove_receipt_message(a, final_raw), key, random))
+    let a = platform.Assignment(
+        group: clone(order.group),
+        place: order.place,
+        node: order.node,
+        incarnation: order.incarnation,
+        generation: order.generation,
+    )
+    relay_deleted(
+        mut cl,
+        clock,
+        random,
+        law_deleted_message(
+            who,
+            generation,
+            platform.remove_receipt_message(a, final_raw),
+            key,
+            random,
+        ),
+    )
     let RemovalRecorded(_, Removed, 0u64) = operator_ask(mut cl, RemovePlace(2)) else {
         fail("bound removal did not settle")
     }
@@ -583,40 +834,68 @@ fn bound_removal_case(network: Net, clock: Clock, random: Random, tasks: Tasks,
 /// bug: the controller or the eraser takes a head for the eraser's detached removal head because its epoch and ORIGIN match the removal permit, although a stream writer opened it under that permit and still holds it attached; the final erase then deletes a Store with a live stream attachment.
 /// oracle: FLT-10 "The eraser" step 2 and STORE-SPEC 12.11.8. A head that carries ATTACH is not the detached removal head: the controller issues no FinishErase order, the eraser's final step deletes nothing, and the Store's head stays readable.
 @test
-fn fleet_finish_erase_requires_stream_proofs(network: Net, clock: Clock, random: Random,
-    tasks: Tasks) -> Result[(), ()] waits {
+fn fleet_finish_erase_requires_stream_proofs(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
     let mut cl = move_cluster(network, clock, random, tasks)
     let mut public: Bytes = list.with_capacity(32)
     let _ = law_attestation(random, mut public)
-    let (_, first, _, detach) = bound_removal_detach(mut cl, network, clock, random, take public,
-        false)
+    let (
+        _,
+        first,
+        _,
+        detach,
+    ) = bound_removal_detach(mut cl, network, clock, random, take public, false)
     let fleet = fleet_bucket(network, cl.port, cl.key)
-    let limits = store.StreamSettings(max_slots: Some(2u32), max_pins: Some(4u32),
-        hold_ms: Some(60000u64), idle_poll_ms: Some(1000u64), index_every: Some(512u64),
-        pin_ttl_s: Some(86400u64), slot_bytes: Some(65536u64))
-    let plan = store.StreamPlan(sid: store.HostStreamId(hi: 9u64, lo: 254u64),
+    let limits = store.StreamSettings(
+        max_slots: Some(2u32),
+        max_pins: Some(4u32),
+        hold_ms: Some(60000u64),
+        idle_poll_ms: Some(1000u64),
+        index_every: Some(512u64),
+        pin_ttl_s: Some(86400u64),
+        slot_bytes: Some(65536u64),
+    )
+    let plan = store.StreamPlan(
+        sid: store.HostStreamId(hi: 9u64, lo: 254u64),
         prefix: string.from("streams"),
         batching: store.Batching(max_wait_ms: Some(0u64), max_batch_bytes: Some(16781392u64)),
-        stream: take limits)
+        stream: take limits,
+    )
     let service_client = result.unwrap(live.place_client(fleet, tasks, clock, random))
     let budget = result.unwrap(store.stream_service_bytes(plan, fleet.op_ms))
-    let Ok(take started) = store.journal_service(tasks,
-        store.object_authority(take service_client, "bucket", fleet.op_ms), plan, budget, clock,
-        random) else {
+    let Ok(
+        take started,
+    ) = store.journal_service(
+        tasks,
+        store.object_authority(take service_client, "bucket", fleet.op_ms),
+        plan,
+        budget,
+        clock,
+        random,
+    ) else {
         fail("stream service fixture")
     }
     let mut service = take started
     let slot = result.unwrap(store.journal_slot(mut service))
     let at = live.place_at(fleet, 2)
     let writer_client = result.unwrap(live.place_client(at, tasks, clock, random))
-    let authority = result.unwrap(
-        store.streamed(store.object_authority(take writer_client, "bucket", at.op_ms), take slot))
+    let authority = result
+        .unwrap(store.streamed(
+        store.object_authority(take writer_client, "bucket", at.op_ms),
+        take slot,
+    ))
     let mut opening = store.writer_opening(Bucket(at.lanes), at.share, at.sizes)
     opening.settings.create = Some(false)
     opening.expect = detach.store
     opening.claim_auth = Some(clone(detach.auth))
-    let opened: Result[store.Db, store.Error] = match store.open_authority(tasks, take authority,
-        clock, random, opening) {
+    let opened: Result[
+        store.Db,
+        store.Error,
+    ] = match store.open_authority(tasks, take authority, clock, random, opening) {
         Ok(take db) => Ok(take db),
         Error(store.Refusal(error: take problem, ..)) => Error(take problem),
     }
@@ -643,13 +922,28 @@ fn fleet_finish_erase_requires_stream_proofs(network: Net, clock: Clock, random:
 // it (fleet.md FLT-10 "Who could hold a pin"): the request domain, a zero byte, then Place,
 // node, catalog incarnation, assignment generation and the two HostStreamId words as u64
 // little-endian, then the stream root.
-fn law_stream_request(random: Random, key: Secret, place: u64, node: u64, incarnation: u64,
-    generation: u64, lo: u64) -> platform.operator.StreamGrant {
+fn law_stream_request(
+    random: Random,
+    key: Secret,
+    place: u64,
+    node: u64,
+    incarnation: u64,
+    generation: u64,
+    lo: u64,
+) -> platform.operator.StreamGrant {
     law_stream_at(random, key, place, node, incarnation, generation, lo, "streams/")
 }
 
-fn law_stream_at(random: Random, key: Secret, place: u64, node: u64, incarnation: u64,
-    generation: u64, lo: u64, root: String) -> platform.operator.StreamGrant {
+fn law_stream_at(
+    random: Random,
+    key: Secret,
+    place: u64,
+    node: u64,
+    incarnation: u64,
+    generation: u64,
+    lo: u64,
+    root: String,
+) -> platform.operator.StreamGrant {
     let mut message = string.into_bytes(string.from("hirsel fleet stream request v1"))
     list.push(mut message, 0u8)
     for word in [place, node, incarnation, generation, 9u64, lo] {
@@ -658,22 +952,47 @@ fn law_stream_at(random: Random, key: Secret, place: u64, node: u64, incarnation
     list.append(mut message, string.as_bytes(root))
     let mut sig: Bytes = list.with_capacity(64)
     let _ = result.unwrap(secret.sign(key, Ed25519, random, message, mut sig))
-    platform.operator.StreamGrant(entry: platform.operator.StreamEntry(place, node, incarnation,
-        root: string.from(root), stream_hi: 9, stream_lo: lo), generation, signature: take sig)
+    platform.operator.StreamGrant(
+        entry: platform.operator.StreamEntry(
+            place,
+            node,
+            incarnation,
+            root: string.from(root),
+            stream_hi: 9,
+            stream_lo: lo,
+        ),
+        generation,
+        signature: take sig,
+    )
 }
 
-fn law_grant(mut cl: MoveCluster, request: platform.operator.StreamGrant) -> Option[
-    platform.operator.StreamGrant] waits {
-    result.unwrap(live.grant_stream(mut cl.db, cl.control.tables, cl.deliveries.tables,
-        cl.deliveries.signer, request.entry.node, clone(request)))
+fn law_grant(
+    mut cl: MoveCluster,
+    request: platform.operator.StreamGrant,
+) -> Option[platform.operator.StreamGrant] waits {
+    result
+        .unwrap(live.grant_stream(
+        mut cl.db,
+        cl.control.tables,
+        cl.deliveries.tables,
+        cl.deliveries.signer,
+        request.entry.node,
+        clone(request),
+    ))
 }
 
 // The inventory entries the controller holds for Place 2.
 fn law_inventory(cl: MoveCluster) -> u64 waits {
     let reader = result.unwrap(store.reader(cl.db, 0u64))
     let from: store.Bound[platform.operator.StreamEntry] = Unbounded
-    let mut rows = result.unwrap(store.scan(reader, store.snapshot(cl.db),
-        cl.deliveries.tables.streams, take from, Unbounded))
+    let mut rows = result
+        .unwrap(store.scan(
+        reader,
+        store.snapshot(cl.db),
+        cl.deliveries.tables.streams,
+        take from,
+        Unbounded,
+    ))
     let mut count = 0u64
     while let Some((entry, _)) = result.unwrap(store.next(reader, mut rows)) {
         if entry.place == 2u64 {
@@ -686,8 +1005,12 @@ fn law_inventory(cl: MoveCluster) -> u64 waits {
 /// bug: the controller signs a stream grant without first recording the entry, signs one for a host it never assigned or after the Place entered Removing, or drops entries when a move is requested or a stream ID changes; a stream that could hold a pin is then missing from the frozen inventory and final erase runs with its Held row and pin live.
 /// oracle: fleet.md FLT-10 "Who could hold a pin" and "The eraser". A grant is signed by the Fleet key in the grant domain only for an assigned node incarnation and only after its entry is durable. Every entry survives a later move and a changed stream ID. After Removing every grant is refused, a matching retry included, and adds no entry. A Place whose inventory holds an unproven entry gets Detach again and keeps its head.
 @test
-fn fleet_stream_grant_precedes_use(network: Net, clock: Clock, random: Random, tasks: Tasks) ->
-    Result[(), ()] waits {
+fn fleet_stream_grant_precedes_use(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
     let mut cl = move_cluster(network, clock, random, tasks)
     let mut public: Bytes = list.with_capacity(32)
     let key = law_attestation(random, mut public)
@@ -709,8 +1032,10 @@ fn fleet_stream_grant_precedes_use(network: Net, clock: Clock, random: Random, t
         list.put_word_le(mut signed, word)
     }
     list.append(mut signed, string.as_bytes("streams/"))
-    if grant.entry != genesis.entry || grant.generation != 1u64 || !ed25519.verify(
-        live.fleet_key(cl.deliveries), signed, grant.signature) || law_inventory(cl) != 1u64 {
+    if grant.entry != genesis.entry
+        || grant.generation != 1u64
+        || !ed25519.verify(live.fleet_key(cl.deliveries), signed, grant.signature)
+        || law_inventory(cl) != 1u64 {
         fail("the grant is not the Fleet's signature over a recorded entry")
     }
     let another_root = law_stream_at(random, key, 2, 2, 7, 1, 254, "other-streams/")
@@ -735,19 +1060,22 @@ fn fleet_stream_grant_precedes_use(network: Net, clock: Clock, random: Random, t
         fail("checkpoint and reopening the declaration lost an inventory entry")
     }
     let moved_root = law_stream_at(random, key, 2, 1, 6, 2, 254, "other-streams/")
-    if law_grant(mut cl, moved_root) != None || law_grant(mut cl, genesis) == None || law_inventory(
-        cl) != 3u64 {
+    if law_grant(mut cl, moved_root) != None
+        || law_grant(mut cl, genesis) == None
+        || law_inventory(cl) != 3u64 {
         fail("the Place lost its stream root fence after checkpoint or movement")
     }
     let (detach_generation, first, _, detach) = bound_removal_order(mut cl, clock, random)
     let mut cursor: Option[platform.operator.StreamEntry] = None
     let granted_destination = option.unwrap(take destination)
     let granted_changed = option.unwrap(take changed)
-    let expected_streams: List[platform.operator.StreamEntry] = [clone(granted_destination.entry),
-        clone(genesis.entry), clone(granted_changed.entry)]
+    let expected_streams: List[
+        platform.operator.StreamEntry,
+    ] = [clone(granted_destination.entry), clone(genesis.entry), clone(granted_changed.entry)]
     for expected in expected_streams {
-        let PendingStream(Some(take entry)) = operator_ask(mut cl,
-            RemovalStream(2, detach_generation, take cursor)) else {
+        let PendingStream(
+            Some(take entry),
+        ) = operator_ask(mut cl, RemovalStream(2, detach_generation, take cursor)) else {
             fail("the removal report lost an outstanding stream")
         }
         if entry != expected {
@@ -755,8 +1083,9 @@ fn fleet_stream_grant_precedes_use(network: Net, clock: Clock, random: Random, t
         }
         cursor = Some(take entry)
     }
-    let PendingStream(None) = operator_ask(mut cl, RemovalStream(2, detach_generation,
-        take cursor)) else {
+    let PendingStream(
+        None,
+    ) = operator_ask(mut cl, RemovalStream(2, detach_generation, take cursor)) else {
         fail("the removal report repeated an outstanding stream")
     }
     let late = law_grant(mut cl, law_stream_request(random, key, 2, 2, 7, 1, 256))
@@ -764,8 +1093,8 @@ fn fleet_stream_grant_precedes_use(network: Net, clock: Clock, random: Random, t
     if late != None || retry != None || law_inventory(cl) != 3u64 {
         fail("the controller granted a stream after the Place entered Removing")
     }
-    let mut client = result.unwrap(
-        live.place_client(place_bucket(network, cl.port, cl.key, 2), tasks, clock, random))
+    let mut client = result
+        .unwrap(live.place_client(place_bucket(network, cl.port, cl.key, 2), tasks, clock, random))
     result.unwrap(store.prepare_erase(mut client, random, detach.store, detach.auth, 15000))
     for _ in 0u64 .. 3 {
         if next_erase_order(mut cl, clock, random) != first {
@@ -782,22 +1111,32 @@ fn fleet_stream_grant_precedes_use(network: Net, clock: Clock, random: Random, t
 /// A retry is idempotent and only the catalog enrolled for the frozen entry can attest.
 /// Even verified non-use cannot stand in for the permanent unfounded-genesis witness.
 @test
-fn fleet_records_only_covered_stream_nonuse(network: Net, clock: Clock, random: Random,
-    tasks: Tasks) -> Result[(), ()] waits {
+fn fleet_records_only_covered_stream_nonuse(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
     let mut cl = move_cluster(network, clock, random, tasks)
     let mut public: Bytes = list.with_capacity(32)
     let key = law_attestation(random, mut public)
-    let committed = result.unwrap(store.run(mut cl.db, None,
-        (store.copy_env(cl.deliveries.tables.catalog_keys), store.copy_env(public)), fn(mut tx,
-        e) -> Result[(), store.Error] {
-        store.put(mut tx, e.0, 1u64, clone(e.1))
-    }))
+    let committed = result
+        .unwrap(store.run(
+        mut cl.db,
+        None,
+        (store.copy_env(cl.deliveries.tables.catalog_keys), store.copy_env(public)),
+        fn(mut tx, e) -> Result[(), store.Error] {
+            store.put(mut tx, e.0, 1u64, clone(e.1))
+        },
+    ))
     let Committed(done) = committed else {
         fail("missing catalog key")
     }
     let _ = result.unwrap(store.durable(mut cl.db, done.ticket))
-    let Deployed(1u64, _) = operator_ask(mut cl,
-        PlaceCommand(placement(1, 21, Some(1), "a", false))) else {
+    let Deployed(
+        1u64,
+        _,
+    ) = operator_ask(mut cl, PlaceCommand(placement(1, 21, Some(1), "a", false))) else {
         fail("missing unbound genesis assignment")
     }
     let mut root = string.new()
@@ -814,8 +1153,9 @@ fn fleet_records_only_covered_stream_nonuse(network: Net, clock: Clock, random: 
         let mut received: Option[platform.operator.StreamGrant] = None
         for event in cl.b.incoming {
             if let Message(node: 0u64, incarnation: inc, data: wire, ..) = event {
-                if let Some(StreamGranted(take item)) = live.stream_frame(mut frames, 0, inc,
-                    wire) {
+                if let Some(
+                    StreamGranted(take item),
+                ) = live.stream_frame(mut frames, 0, inc, wire) {
                     received = Some(take item)
                 }
             }
@@ -828,18 +1168,27 @@ fn fleet_records_only_covered_stream_nonuse(network: Net, clock: Clock, random: 
     let RemovalRecorded(generation, Fencing, _) = operator_ask(mut cl, RemovePlace(21)) else {
         fail("removal did not freeze the grant")
     }
-    let coverage = platform.operator.StreamCoverage(fleet: live.fleet_key(cl.deliveries),
-        entry: clone(grant.entry), through: grant.generation, removal: generation)
+    let coverage = platform.operator.StreamCoverage(
+        fleet: live.fleet_key(cl.deliveries),
+        entry: clone(grant.entry),
+        through: grant.generation,
+        removal: generation,
+    )
     let requested = host.mono_ns(clock)
     loop {
         move_step(mut cl, clock, random)
         let mut heard = false
         for event in cl.b.incoming {
             if let Message(node: 0u64, incarnation: inc, data: wire, ..) = event {
-                if let Some(StreamNonUseOrder(item, signature)) = live.stream_frame(mut frames, 0,
-                    inc, wire) {
-                    heard = item == coverage && ed25519.verify(live.fleet_key(cl.deliveries),
-                        platform.operator.stream_nonuse_message(coverage, false), signature)
+                if let Some(
+                    StreamNonUseOrder(item, signature),
+                ) = live.stream_frame(mut frames, 0, inc, wire) {
+                    heard = item == coverage
+                        && ed25519.verify(
+                            live.fleet_key(cl.deliveries),
+                            platform.operator.stream_nonuse_message(coverage, false),
+                            signature,
+                        )
                 }
             }
         }
@@ -866,13 +1215,26 @@ fn fleet_records_only_covered_stream_nonuse(network: Net, clock: Clock, random: 
             wrong.through += 1
         }
         let mut signed: Bytes = list.with_capacity(64)
-        let _ = result.unwrap(secret.sign(key, Ed25519, random,
-            platform.operator.stream_nonuse_message(wrong, true), mut signed))
+        let _ = result
+            .unwrap(secret.sign(
+            key,
+            Ed25519,
+            random,
+            platform.operator.stream_nonuse_message(wrong, true),
+            mut signed,
+        ))
         relay_stream_proof(mut cl, clock, random, wrong, signed)
     }
     let before = result.unwrap(store.reader(cl.db, 0u64))
-    if let Some(_) = result.unwrap(store.get(before, store.snapshot(cl.db),
-        cl.deliveries.tables.nonuse, clone(coverage.entry))) {
+    if let Some(
+        _,
+    ) = result
+        .unwrap(store.get(
+        before,
+        store.snapshot(cl.db),
+        cl.deliveries.tables.nonuse,
+        clone(coverage.entry),
+    )) {
         fail("a forged, stale or wrong-stream receipt was counted")
     }
     for _ in 0u64 .. 2 {
@@ -880,15 +1242,23 @@ fn fleet_records_only_covered_stream_nonuse(network: Net, clock: Clock, random: 
     }
     let _ = result.unwrap(store.checkpoint(mut cl.db))
     let reader = result.unwrap(store.reader(cl.db, 0u64))
-    let Some(evidence) = result.unwrap(store.get(reader, store.snapshot(cl.db),
-        cl.deliveries.tables.nonuse, clone(coverage.entry))) else {
+    let Some(
+        evidence,
+    ) = result
+        .unwrap(store.get(
+        reader,
+        store.snapshot(cl.db),
+        cl.deliveries.tables.nonuse,
+        clone(coverage.entry),
+    )) else {
         fail("checkpoint lost the signed receipt")
     }
     if evidence.coverage != coverage || evidence.signer != public || evidence.signature != sig {
         fail("wrong catalog or covered grants in the durable receipt")
     }
-    let PendingStream(Some(entry)) = operator_ask(mut cl, RemovalStream(21, generation,
-        None)) else {
+    let PendingStream(
+        Some(entry),
+    ) = operator_ask(mut cl, RemovalStream(21, generation, None)) else {
         fail("non-use alone cleared an unclassified removal")
     }
     if entry != coverage.entry {
@@ -897,8 +1267,13 @@ fn fleet_records_only_covered_stream_nonuse(network: Net, clock: Clock, random: 
     move_done(take cl)
 }
 
-fn relay_stream_proof(mut cl: MoveCluster, clock: Clock, random: Random,
-    coverage: platform.operator.StreamCoverage, sig: Bytes) waits {
+fn relay_stream_proof(
+    mut cl: MoveCluster,
+    clock: Clock,
+    random: Random,
+    coverage: platform.operator.StreamCoverage,
+    sig: Bytes,
+) waits {
     let start = host.mono_ns(clock)
     let mut frames = live.stream_frames()
     loop {
@@ -906,8 +1281,9 @@ fn relay_stream_proof(mut cl: MoveCluster, clock: Clock, random: Random,
         move_step(mut cl, clock, random)
         for event in cl.root.incoming {
             if let Message(node: 1u64, incarnation: 6u64, data: received, ..) = event {
-                if let Some(StreamUnused(item, proof)) = live.stream_frame(mut frames, 1, 6,
-                    received) {
+                if let Some(
+                    StreamUnused(item, proof),
+                ) = live.stream_frame(mut frames, 1, 6, received) {
                     if item == coverage && proof == sig {
                         return
                     }
@@ -922,32 +1298,64 @@ fn class_seat_registration(mut cl: MoveCluster, clock: Clock, random: Random) wa
     let mut public: Bytes = list.with_capacity(32)
     let catalog = law_attestation(random, mut public)
     let tables = store.copy_env(cl.deliveries.tables.catalog_keys)
-    let Committed(saved) = result.unwrap(store.run(mut cl.db, None, (take tables, take public), fn(
-        mut tx, e) -> Result[(), store.Error] {
-        store.put(mut tx, e.0, 1u64, clone(e.1))
-    })) else {
+    let Committed(
+        saved,
+    ) = result
+        .unwrap(store.run(
+        mut cl.db,
+        None,
+        (take tables, take public),
+        fn(mut tx, e) -> Result[(), store.Error] {
+            store.put(mut tx, e.0, 1u64, clone(e.1))
+        },
+    )) else {
         fail("could not enroll the class catalog key")
     }
     let _ = result.unwrap(store.durable(mut cl.db, saved.ticket))
-    let Deployed(1u64, 6u64) = operator_ask(mut cl,
-        PlaceCommand(placement(1, 21, Some(1), "class-child", false))) else {
+    let Deployed(
+        1u64,
+        6u64,
+    ) = operator_ask(mut cl, PlaceCommand(placement(1, 21, Some(1), "class-child", false))) else {
         fail("could not issue the class child assignment")
     }
     let dispatched = option.unwrap(live.delivery(cl.deliveries, 21))
-    let binding = platform.operator.ClassSeatBinding(place: 21, catalog: 1, incarnation: 6,
-        generation: 1, hub: "hub", param: "repos", child: "class-child", group_incarnation: 9,
-        revision: 3, delete: true)
+    let binding = platform.operator.ClassSeatBinding(
+        place: 21,
+        catalog: 1,
+        incarnation: 6,
+        generation: 1,
+        hub: "hub",
+        param: "repos",
+        child: "class-child",
+        group_incarnation: 9,
+        revision: 3,
+        delete: true,
+    )
     let mut sig: Bytes = list.with_capacity(64)
-    let _ = result.unwrap(secret.sign(catalog, Ed25519, random,
-        platform.operator.class_seat_message(binding), mut sig))
-    let mut proof = platform.operator.SignedClassSeat(binding: clone(binding),
-        assignment_signature: clone(dispatched.signature), signature: take sig, retirement: None)
-    let mut row = platform.operator.RegistrationRow(at: GroupRegistration("class-child"),
-        version: 1, facts: None, class_seat: Some(clone(proof)))
+    let _ = result
+        .unwrap(secret.sign(
+        catalog,
+        Ed25519,
+        random,
+        platform.operator.class_seat_message(binding),
+        mut sig,
+    ))
+    let mut proof = platform.operator.SignedClassSeat(
+        binding: clone(binding),
+        assignment_signature: clone(dispatched.signature),
+        signature: take sig,
+        retirement: None,
+    )
+    let mut row = platform.operator.RegistrationRow(
+        at: GroupRegistration("class-child"),
+        version: 1,
+        facts: None,
+        class_seat: Some(clone(proof)),
+    )
     relay_registration(mut cl, clock, random, row)
     let reader = result.unwrap(store.reader(cl.db, 0u64))
-    let held = result.unwrap(
-        store.get(reader, store.snapshot(cl.db), cl.control.tables.class_seats, 21u64))
+    let held = result
+        .unwrap(store.get(reader, store.snapshot(cl.db), cl.control.tables.class_seats, 21u64))
     if let Some(recorded) = view held {
         if recorded.binding != binding {
             fail("the state did not index the catalog's exact class binding")
@@ -960,8 +1368,8 @@ fn class_seat_registration(mut cl: MoveCluster, clock: Clock, random: Random) wa
     row.version = 2u64
     row.class_seat = Some(clone(proof))
     relay_registration(mut cl, clock, random, row)
-    if result.unwrap(store.get(reader, store.snapshot(cl.db), cl.control.tables.class_seats,
-        21u64)) != held {
+    if result.unwrap(store.get(reader, store.snapshot(cl.db), cl.control.tables.class_seats, 21u64))
+        != held {
         fail("changing the disposition outside the signed class seat replaced the binding")
     }
     proof.binding = clone(binding)
@@ -969,38 +1377,65 @@ fn class_seat_registration(mut cl: MoveCluster, clock: Clock, random: Random) wa
     row.version = 3u64
     row.class_seat = Some(clone(proof))
     relay_registration(mut cl, clock, random, row)
-    if result.unwrap(
-        store.get(reader, store.snapshot(cl.db), cl.control.tables.class_removal_requests,
-        21u64)) != None {
+    if result
+        .unwrap(store.get(
+        reader,
+        store.snapshot(cl.db),
+        cl.control.tables.class_removal_requests,
+        21u64,
+    ))
+        != None {
         fail("the seat's binding signature authorized a removal request")
     }
     let mut request: Bytes = list.with_capacity(64)
-    let _ = result.unwrap(secret.sign(catalog, Ed25519, random,
-        platform.operator.class_removal_message(binding), mut request))
+    let _ = result
+        .unwrap(secret.sign(
+        catalog,
+        Ed25519,
+        random,
+        platform.operator.class_removal_message(binding),
+        mut request,
+    ))
     proof.retirement = Some(take request)
     row.version = 4u64
     row.class_seat = Some(clone(proof))
     relay_registration(mut cl, clock, random, row)
-    if result.unwrap(
-        store.get(reader, store.snapshot(cl.db), cl.control.tables.class_removal_requests,
-        21u64)) != Some(clone(proof)) {
+    if result
+        .unwrap(store.get(
+        reader,
+        store.snapshot(cl.db),
+        cl.control.tables.class_removal_requests,
+        21u64,
+    ))
+        != Some(clone(proof)) {
         fail("a signed class removal request was not durable after its inventory reply")
     }
     let accepted: platform.operator.SignedClassSeat = clone(proof)
     proof.binding.revision = 4u64
     proof.binding.delete = false
     let mut later: Bytes = list.with_capacity(64)
-    let _ = result.unwrap(secret.sign(catalog, Ed25519, random,
-        platform.operator.class_seat_message(proof.binding), mut later))
+    let _ = result
+        .unwrap(secret.sign(
+        catalog,
+        Ed25519,
+        random,
+        platform.operator.class_seat_message(proof.binding),
+        mut later,
+    ))
     proof.signature = take later
     proof.retirement = None
     row.version = 5u64
     row.class_seat = Some(take proof)
     relay_registration(mut cl, clock, random, row)
     let _ = result.unwrap(store.checkpoint(mut cl.db))
-    if result.unwrap(
-        store.get(reader, store.snapshot(cl.db), cl.control.tables.class_removal_requests,
-        21u64)) != Some(accepted) {
+    if result
+        .unwrap(store.get(
+        reader,
+        store.snapshot(cl.db),
+        cl.control.tables.class_removal_requests,
+        21u64,
+    ))
+        != Some(accepted) {
         fail("a later catalog approval replaced the accepted retirement request")
     }
 }

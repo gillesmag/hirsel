@@ -7,21 +7,30 @@ type Hits: shareable + send {
 fn update_copies_only_shared() -> bool {
     let mut a = arc.new(Hits(n: 41))
     let g = arc.share(a)
-    let value = arc.update(mut a, scoped fn(mut p: Hits) -> u64 {
-        p.n += 1;
-        p.n
-    })
+    let value = arc.update(
+        mut a,
+        scoped fn(mut p: Hits) -> u64 {
+            p.n += 1;
+            p.n
+        },
+    )
     let unique = bound bytes 16 {
         let mut b = arc.new(Hits(n: 41))
-        arc.update(mut b, scoped fn(mut p: Hits) {
-            p.n += 1
-        })
+        arc.update(
+            mut b,
+            scoped fn(mut p: Hits) {
+                p.n += 1
+            },
+        )
         b.n == 42
     }
-    value == 42 && a.n == 42 && g.n == 41 && match unique {
-        Ok(v) => v,
-        _ => false
-    }
+    value == 42
+        && a.n == 42
+        && g.n == 41
+        && match unique {
+            Ok(v) => v,
+            _ => false
+        }
 }
 
 // A shared update refused once a 16-byte bound is spent raises Capacity; the other
@@ -30,16 +39,21 @@ fn update_copies_only_shared() -> bool {
 fn update_capacity_keeps_holder() -> bool {
     let a = arc.new(Hits(n: 41))
     let g = arc.share(a)
-    let r = isolate(fn() -> Result[u64, Capacity] {
-        let mut local = arc.share(a)
-        bound bytes 16 {
-            let spent = arc.new(Hits(n: 0))
-            arc.update(mut local, scoped fn(mut p: Hits) -> u64 {
-                p.n = 99;
-                p.n
-            })
-        }
-    })
+    let r = isolate(
+        fn() -> Result[u64, Capacity] {
+            let mut local = arc.share(a)
+            bound bytes 16 {
+                let spent = arc.new(Hits(n: 0))
+                arc.update(
+                    mut local,
+                    scoped fn(mut p: Hits) -> u64 {
+                        p.n = 99;
+                        p.n
+                    },
+                )
+            }
+        },
+    )
     let refused = match caught(take r) {
         Some(_) => true,
         None => false,

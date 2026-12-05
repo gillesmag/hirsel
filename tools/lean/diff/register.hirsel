@@ -1,5 +1,9 @@
-fn lean_diff_claim_observation(candidate: Bytes, saved: Inline[u8, 48], origin: Inline[u8, 65],
-    edit: u64) -> bool {
+fn lean_diff_claim_observation(
+    candidate: Bytes,
+    saved: Inline[u8, 48],
+    origin: Inline[u8, 65],
+    edit: u64,
+) -> bool {
     let mut observed: Bytes = list.new()
     let size = if edit == 121u64 {
         119u64
@@ -7,18 +11,21 @@ fn lean_diff_claim_observation(candidate: Bytes, saved: Inline[u8, 48], origin: 
         120u64
     }
     for i in 0u64 .. size {
-        let from_admitted = (8u64 <= i && i < 16u64) || (48u64 <= i && i < 56u64) || (80u64 <= i &&
-            i < 112u64)
+        let from_admitted = (8u64 <= i && i < 16u64)
+            || (48u64 <= i && i < 56u64)
+            || (80u64 <= i && i < 112u64)
         let word = if from_admitted {
             i + 1u64
         } else {
             i
         }
-        let byte: u8 = int.truncate(if edit == i {
-            word + 2u64
-        } else {
-            word
-        })
+        let byte: u8 = int.truncate(
+            if edit == i {
+                word + 2u64
+            } else {
+                word
+            },
+        )
         list.push(mut observed, byte)
     }
     let saved_origin = if edit >= 122u64 {

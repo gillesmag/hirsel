@@ -1,5 +1,8 @@
-pub fn load_tick(c: Compiler, pool: Loader, reference: compiler.ExportRef[fn(u64) -> u64]) -> Result[
-    Code[fn(u64) -> u64], code.LoadError] waits {
+pub fn load_tick(
+    c: Compiler,
+    pool: Loader,
+    reference: compiler.ExportRef[fn(u64) -> u64],
+) -> Result[Code[fn(u64) -> u64], code.LoadError] waits {
     compiler.admit_module(c, pool, reference)?
     code.load(pool, reference.key, reference.entry)
 }

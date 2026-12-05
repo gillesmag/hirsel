@@ -45,8 +45,9 @@ fn clone_partial_shrinks() -> bool {
         let _ = pop_front(mut d)
     }
     let mut copied: Deque[u64] = clone(d)
-    copied.head == 0 && list.capacity(copied.ring.raw) == 1 && option.unwrap(pop_front(
-        mut copied)) == 7
+    copied.head == 0
+        && list.capacity(copied.ring.raw) == 1
+        && option.unwrap(pop_front(mut copied)) == 7
 }
 
 // expect: run clone_full_is_independent() = true
@@ -60,8 +61,10 @@ fn clone_full_is_independent() -> bool {
     }
     let mut text = option.unwrap(pop_front(mut copied))
     string.push_char(mut text, '!')
-    text == "b!" && option.unwrap(pop_front(mut d)) == "b" && option.unwrap(pop_back(mut d)) ==
-        "a" && option.unwrap(pop_back(mut copied)) == "a"
+    text == "b!"
+        && option.unwrap(pop_front(mut d)) == "b"
+        && option.unwrap(pop_back(mut d)) == "a"
+        && option.unwrap(pop_back(mut copied)) == "a"
 }
 
 // Refuse before every element copy. 96 bytes pays cap4 of String; each copy
@@ -79,12 +82,14 @@ fn clone_refusal_refunds_prefix() -> bool {
     let _ = pop_back(mut d)
     for prefix in 0u64 .. 3 {
         let budget = 96 + prefix * 8
-        let refused = match refusal(isolate(fn() -> Result[u64, Capacity] {
-            bound bytes budget {
-                let copied: Deque[String] = clone(d)
-                len(copied)
-            }
-        })) {
+        let refused = match refusal(isolate(
+            fn() -> Result[u64, Capacity] {
+                bound bytes budget {
+                    let copied: Deque[String] = clone(d)
+                    len(copied)
+                }
+            },
+        )) {
             Some(c) => c.requested == 8 && c.available == 0,
             None => false,
         }
@@ -92,12 +97,14 @@ fn clone_refusal_refunds_prefix() -> bool {
             return false
         }
     }
-    let refused = match refusal(isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 0 {
-            let copied: Deque[String] = clone(d)
-            len(copied)
-        }
-    })) {
+    let refused = match refusal(isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 0 {
+                let copied: Deque[String] = clone(d)
+                len(copied)
+            }
+        },
+    )) {
         Some(c) => c.requested == 96 && c.available == 0,
         None => false,
     }

@@ -71,10 +71,14 @@ fn connection_capacity_limits() -> bool {
         let too_many = refused_connection(4194304, 0)
         let room = refused_connection(1, 1099511627775)
         let too_much = refused_connection(1, 1099511627776)
-        let slot_limits = slots.requested == 33554488 && slots.available == 72 &&
-            too_many.requested == 33554496 && too_many.available == 0
-        let room_limits = room.requested == 1099511627847 && room.available == 72 &&
-            too_much.requested == 1099511627848 && too_much.available == 0
+        let slot_limits = slots.requested == 33554488
+            && slots.available == 72
+            && too_many.requested == 33554496
+            && too_many.available == 0
+        let room_limits = room.requested == 1099511627847
+            && room.available == 72
+            && too_much.requested == 1099511627848
+            && too_much.available == 0
         let probe: Result[(Client[u64], Inbox[u64]), Capacity] = conn.new(1, bytes 0)
         match probe {
             Ok(_) => slot_limits && room_limits,
@@ -279,8 +283,9 @@ fn helper_refusals(tasks: Tasks) -> bool {
     // A literal's bytes are not the bound's, so all 311 are available.
     let first = bound bytes 311 {
         match task.spawn_unit(tasks, bytes 16, "abcdefghijklmnopq", length) {
-            Error((c, take x)) => c.requested == 312 && c.available == 311 && x ==
-                "abcdefghijklmnopq",
+            Error(
+                (c, take x),
+            ) => c.requested == 312 && c.available == 311 && x == "abcdefghijklmnopq",
             Ok(_) => false,
         }
     }
@@ -421,8 +426,10 @@ fn release_from_peer(take job: ReleaseJob) waits {
 // receive can take its notice, which precedes the helper's done message.
 // expect: run peer_refunds_at_owner_take(tasks) = true
 fn peer_refunds_at_owner_take(tasks: Tasks) -> bool waits {
-    let (ready, ready_in): (Client[Client[()]], Inbox[Client[()]]) = result.unwrap(conn.new(1,
-        bytes 0))
+    let (
+        ready,
+        ready_in,
+    ): (Client[Client[()]], Inbox[Client[()]]) = result.unwrap(conn.new(1, bytes 0))
     let (done, done_in): (Client[()], Inbox[()]) = result.unwrap(conn.new(1, bytes 0))
     let checked = bound bytes 4456 {
         let (last, inbox): (Client[u64], Inbox[u64]) = result.unwrap(conn.new(1, bytes 0))
@@ -462,8 +469,10 @@ type HoldJob: cross {
 // helper made and cleaned, holds it until told, then drops it and answers.
 fn hold_then_release(take job: HoldJob) waits {
     let HoldJob(ready: ready, done: done) = take job
-    let (hand, hand_in): (Client[Client[u64]], Inbox[Client[u64]]) = result.unwrap(conn.new(1,
-        bytes 0))
+    let (
+        hand,
+        hand_in,
+    ): (Client[Client[u64]], Inbox[Client[u64]]) = result.unwrap(conn.new(1, bytes 0))
     let (go, go_in): (Client[()], Inbox[()]) = result.unwrap(conn.new(1, bytes 0))
     result.unwrap(conn.send(ready, Hand(hand: take hand, go: take go)))
     let last = result.unwrap(conn.receive(hand_in))
@@ -494,8 +503,13 @@ fn leave_survivor(take hand: Client[Client[u64]]) -> u64 waits {
 fn survivor_outlives_helper(tasks: Tasks) -> bool waits {
     let (ready, ready_in): (Client[Hand], Inbox[Hand]) = result.unwrap(conn.new(1, bytes 0))
     let (done, done_in): (Client[()], Inbox[()]) = result.unwrap(conn.new(1, bytes 0))
-    let peer = result.unwrap(task.spawn_unit(tasks, bytes 4096, HoldJob(ready: take ready,
-        done: take done), hold_then_release))
+    let peer = result
+        .unwrap(task.spawn_unit(
+        tasks,
+        bytes 4096,
+        HoldJob(ready: take ready, done: take done),
+        hold_then_release,
+    ))
     let Hand(hand: hand, go: go) = result.unwrap(conn.receive(ready_in))
     let checked = bound bytes 4392 {
         let helper = result.unwrap(task.spawn_unit(tasks, bytes 4096, take hand, leave_survivor))
@@ -650,8 +664,10 @@ fn keeper(take hello: Client[Client[Bytes]]) -> u64 waits {
 // connection's room is reused by the next send and after the connection is gone.
 // expect: run received_bytes_outlive_their_connection(tasks) = true
 fn received_bytes_outlive_their_connection(tasks: Tasks) -> bool waits {
-    let (hello, hello_in): (Client[Client[Bytes]], Inbox[Client[Bytes]]) = result.unwrap(conn.new(1,
-        bytes 0))
+    let (
+        hello,
+        hello_in,
+    ): (Client[Client[Bytes]], Inbox[Client[Bytes]]) = result.unwrap(conn.new(1, bytes 0))
     let t = result.unwrap(task.spawn_unit(tasks, bytes 4096, take hello, keeper))
     let c = result.unwrap(conn.receive(hello_in))
     result.unwrap(conn.send(c, filled(1)))
@@ -712,14 +728,23 @@ fn sink(take hello: Client[Client[Bytes]]) -> u64 waits {
 // unit is charged 64 at its take, and the relay's send returns its 64.
 // expect: run received_bytes_cross_to_a_third_unit(tasks) = true
 fn received_bytes_cross_to_a_third_unit(tasks: Tasks) -> bool waits {
-    let (sink_hello, sink_in): (Client[Client[Bytes]], Inbox[Client[Bytes]]) = result.unwrap(
-        conn.new(1, bytes 0))
+    let (
+        sink_hello,
+        sink_in,
+    ): (Client[Client[Bytes]], Inbox[Client[Bytes]]) = result.unwrap(conn.new(1, bytes 0))
     let s = result.unwrap(task.spawn_unit(tasks, bytes 4096, take sink_hello, sink))
     let next = result.unwrap(conn.receive(sink_in))
-    let (relay_hello, relay_in): (Client[Client[Bytes]], Inbox[Client[Bytes]]) = result.unwrap(
-        conn.new(1, bytes 0))
-    let r = result.unwrap(task.spawn_unit(tasks, bytes 4096, Relay(hello: take relay_hello,
-        next: take next), relay))
+    let (
+        relay_hello,
+        relay_in,
+    ): (Client[Client[Bytes]], Inbox[Client[Bytes]]) = result.unwrap(conn.new(1, bytes 0))
+    let r = result
+        .unwrap(task.spawn_unit(
+        tasks,
+        bytes 4096,
+        Relay(hello: take relay_hello, next: take next),
+        relay,
+    ))
     let c = result.unwrap(conn.receive(relay_in))
     result.unwrap(conn.send(c, filled(7)))
     {

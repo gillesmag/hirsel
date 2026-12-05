@@ -81,8 +81,10 @@ fn nist_examples() -> bool {
         b"\xcb\x00\x75\x3f\x45\xa3\x5e\x8b\xb5\xa0\x3d\x69\x9a\xc6\x50\x07\x27\x2c\x32\xab\x0e\xde\xd1\x63\x1a\x8b\x60\x5a\x43\xff\x5b\xed\x80\x86\x07\x2b\xa1\xe7\xcc\x23\x58\xba\xec\xa1\x34\xc8\x25\xa7"
     let long384 =
         b"\x09\x33\x0c\x33\xf7\x11\x47\xe8\x3d\x19\x2f\xc7\x82\xcd\x1b\x47\x53\x11\x1b\x17\x3b\x3b\x05\xd2\x2f\xa0\x80\x86\xe3\xb0\xf7\x12\xfc\xc7\xc7\x1a\x55\x7e\x2d\xb9\x66\xc3\xe9\xfa\x91\x74\x60\x39"
-    matches512(sha512.hash(short), short512, 0) && matches512(sha512.hash(long), long512, 0) &&
-        matches384(sha384.hash(short), short384, 0) && matches384(sha384.hash(long), long384, 0)
+    matches512(sha512.hash(short), short512, 0)
+        && matches512(sha512.hash(long), long512, 0)
+        && matches384(sha384.hash(short), short384, 0)
+        && matches384(sha384.hash(long), long384, 0)
 }
 
 fn sample(n: u64) -> Bytes {
@@ -99,8 +101,8 @@ fn differential(lo: u64, hi: u64) -> bool {
     for n in lo .. hi {
         let at = n * 112
         let input = list.slice(message, 0, n)
-        if !matches512(sha512.hash(input), table, at) || !matches384(sha384.hash(input), table, at +
-            64) {
+        if !matches512(sha512.hash(input), table, at)
+            || !matches384(sha384.hash(input), table, at + 64) {
             return false
         }
         for cut in 0u64 .. (n + 1) {
@@ -110,8 +112,8 @@ fn differential(lo: u64, hi: u64) -> bool {
             let mut t = sha384.start()
             sha384.add(mut t, input, 0, cut)
             sha384.add(mut t, input, cut, n)
-            if !matches512(sha512.finish(s), table, at) || !matches384(sha384.finish(t), table, at +
-                64) {
+            if !matches512(sha512.finish(s), table, at)
+                || !matches384(sha384.finish(t), table, at + 64) {
                 return false
             }
         }
@@ -169,16 +171,16 @@ fn finish_preserves_state() -> bool {
         sha512.add_byte(mut s, input[i])
         sha384.add_byte(mut t, input[i])
     }
-    if !matches512(sha512.finish(s), table, 100 * 112) || !matches384(sha384.finish(t), table, 100 *
-        112 + 64) {
+    if !matches512(sha512.finish(s), table, 100 * 112)
+        || !matches384(sha384.finish(t), table, 100 * 112 + 64) {
         return false
     }
     for i in 100u64 .. 300u64 {
         sha512.add_byte(mut s, input[i])
         sha384.add_byte(mut t, input[i])
     }
-    matches512(sha512.finish(s), table, 300 * 112) && matches384(sha384.finish(t), table, 300 *
-        112 + 64)
+    matches512(sha512.finish(s), table, 300 * 112)
+        && matches384(sha384.finish(t), table, 300 * 112 + 64)
 }
 
 fn try_add(take st: sha512.Sha512, input: Bytes, cap: u64) -> bool {

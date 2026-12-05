@@ -180,11 +180,17 @@ fn read_spki(data: Bytes) -> Result[PublicKey, ()] {
         list.append(mut key, list.slice(data, bits.start + 1, bits.end))
         return Ok(Ed25519(take key))
     }
-    let size = if list.compare_bytes(identifiers,
-        b"\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x08\x2a\x86\x48\xce\x3d\x03\x01\x07") == Equal {
+    let size = if list.compare_bytes(
+        identifiers,
+        b"\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x08\x2a\x86\x48\xce\x3d\x03\x01\x07",
+    )
+        == Equal {
         65u64
-    } else if list.compare_bytes(identifiers,
-        b"\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x05\x2b\x81\x04\x00\x22") == Equal {
+    } else if list.compare_bytes(
+        identifiers,
+        b"\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x05\x2b\x81\x04\x00\x22",
+    )
+        == Equal {
         97u64
     } else {
         return Error(())

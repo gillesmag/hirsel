@@ -44,7 +44,7 @@ fn level_rank(level: telemetry.Level) -> u8 noalloc {
 }
 
 fn push_digits(mut out: Bytes, n: u64, radix: u32, width: u64) {
-    let mut digits: Inline[u8, 64] =[b'0'; 64]
+    let mut digits: Inline[u8, 64] = [b'0'; 64]
     let unpadded = int.radix_digits(n, radix, mut digits)
     let first = order.min(unpadded, 64 - width)
     list.reserve(mut out, 64 - first)
@@ -52,8 +52,8 @@ fn push_digits(mut out: Bytes, n: u64, radix: u32, width: u64) {
 }
 
 fn push_log_time(mut out: Bytes, unix_ns: u64) {
-    let stamp = option.unwrap(time.from_unix(int.narrow(unix_ns / 1000000000), int.narrow(unix_ns %
-        1000000000)))
+    let stamp = option
+        .unwrap(time.from_unix(int.narrow(unix_ns / 1000000000), int.narrow(unix_ns % 1000000000)))
     let civil = option.unwrap(time.civil(stamp, 0))
     let date = time.date_of(civil)
     push_digits(mut out, int.widen(time.year(date)), 10, 4)
@@ -73,12 +73,15 @@ fn push_log_time(mut out: Bytes, unix_ns: u64) {
 }
 
 fn push_level(mut out: Bytes, level: telemetry.Level) {
-    list.append(mut out, match level {
-        Debug => b"DEBUG",
-        Info => b"INFO",
-        Warn => b"WARN",
-        Error => b"ERROR",
-    })
+    list.append(
+        mut out,
+        match level {
+            Debug => b"DEBUG",
+            Info => b"INFO",
+            Warn => b"WARN",
+            Error => b"ERROR",
+        },
+    )
 }
 
 fn push_log_int(mut out: Bytes, n: i64) {
@@ -94,19 +97,27 @@ fn push_log_int(mut out: Bytes, n: i64) {
 fn push_log_value(mut out: Bytes, value: Value) {
     match value {
         Str(s) => json.append_quoted(mut out, s),
-        Bool(b) => list.append(mut out, if b {
-            b"true"
-        } else {
-            b"false"
-        }),
+        Bool(b) => list.append(
+            mut out,
+            if b {
+                b"true"
+            } else {
+                b"false"
+            },
+        ),
         Int(n) => push_log_int(mut out, n),
         Double(x) => {
             if float.is_finite(x) {
-                float.write_json_f64(mut out, x, fn(mut b: Bytes, s: String) {
-                    list.append(mut b, string.as_bytes(s))
-                }, fn(mut b: Bytes, n: u64) {
-                    push_digits(mut b, n, 10, 1)
-                })
+                float.write_json_f64(
+                    mut out,
+                    x,
+                    fn(mut b: Bytes, s: String) {
+                        list.append(mut b, string.as_bytes(s))
+                    },
+                    fn(mut b: Bytes, n: u64) {
+                        push_digits(mut b, n, 10, 1)
+                    },
+                )
             } else if float.gt(x, 0.0) {
                 list.append(mut out, b"\"Infinity\"")
             } else if float.lt(x, 0.0) {
@@ -124,9 +135,12 @@ fn push_log_value(mut out: Bytes, value: Value) {
 }
 
 fn push_log_fields(mut out: Bytes, mut fields: List[Attribute]) {
-    list.sort_stable(mut fields, fn(a: Attribute, b: Attribute) -> Order {
-        order.compare(a.key, b.key)
-    })
+    list.sort_stable(
+        mut fields,
+        fn(a: Attribute, b: Attribute) -> Order {
+            order.compare(a.key, b.key)
+        },
+    )
     list.append(mut out, b",\"attributes\":{")
     let n = list.len(fields)
     let mut first = true
@@ -149,8 +163,14 @@ fn push_log_fields(mut out: Bytes, mut fields: List[Attribute]) {
 /// Appends one JSON log line, including its final newline. Takes fields to sort them
 /// by key, keeping the last value for each key. Pure.
 /// Fails: Capacity. Alloc: GROWTH of out and the stable sort's temporary storage.
-pub fn encode_line(mut out: Bytes, unix_ns: u64, level: telemetry.Level, ctx: Option[
-    telemetry.Context], msg: String, take fields: List[Attribute]) {
+pub fn encode_line(
+    mut out: Bytes,
+    unix_ns: u64,
+    level: telemetry.Level,
+    ctx: Option[telemetry.Context],
+    msg: String,
+    take fields: List[Attribute],
+) {
     list.append(mut out, b"{\"time\":\"")
     push_log_time(mut out, unix_ns)
     list.append(mut out, b"\",\"level\":\"")
@@ -176,8 +196,15 @@ pub fn encode_line(mut out: Bytes, unix_ns: u64, level: telemetry.Level, ctx: Op
 /// Writes one encoded line to err. Below the minimum, neither c nor err is used.
 /// Fails: Capacity or Overflow as in encode_line and logger, or err's WriteError.
 /// Alloc: GROWTH of the reusable line buffer and the stable sort's temporary storage.
-pub fn log(mut l: Logger, c: Clock, err: Stderr, level: telemetry.Level, ctx: Option[
-    telemetry.Context], msg: String, take fields: List[Attribute]) -> Result[(), WriteError] waits {
+pub fn log(
+    mut l: Logger,
+    c: Clock,
+    err: Stderr,
+    level: telemetry.Level,
+    ctx: Option[telemetry.Context],
+    msg: String,
+    take fields: List[Attribute],
+) -> Result[(), WriteError] waits {
     if !enabled(l, level) {
         return Ok(())
     }

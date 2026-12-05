@@ -37,7 +37,10 @@ const CLAIM_FUZZ_SLOTS: u64 = 4
 const CLAIM_FUZZ_START: u64 = 1000
 
 fn claim_fuzz_name(outcome: u64) -> String {
-    let names: Inline[String, 5] =["Accepted", "Ownerless", "Duplicate", "Mismatch", "MissingClaim"]
+    let names: Inline[
+        String,
+        5,
+    ] = ["Accepted", "Ownerless", "Duplicate", "Mismatch", "MissingClaim"]
     string.from(names[outcome])
 }
 
@@ -64,8 +67,11 @@ fn claim_fuzz_request(secondary: u64) -> ClaimFuzzRequest {
     let subject = claim_fuzz_bytes(mut draw, 8)
     let width = 1 + std.rand.below(mut draw, 24)
     let args = claim_fuzz_bytes(mut draw, width)
-    let key = ClaimKey(op: take op, caller: Caller(issuer, subject: take subject),
-        key: string.into_bytes(clone(name)))
+    let key = ClaimKey(
+        op: take op,
+        caller: Caller(issuer, subject: take subject),
+        key: string.into_bytes(clone(name)),
+    )
     ClaimFuzzRequest(name: take name, key: take key, args: take args)
 }
 
@@ -79,8 +85,12 @@ fn claim_fuzz_changed(mut draw: std.rand.Pcg, args: Bytes) -> Bytes {
 
 // AL2 from the oracle alone. A live row is compared before the policy is
 // read, and no row here is ever past its retention.
-fn claim_fuzz_expect(rows: Map[String, ClaimFuzzRow], name: String, args: Bytes, offer: bool) ->
-    u64 {
+fn claim_fuzz_expect(
+    rows: Map[String, ClaimFuzzRow],
+    name: String,
+    args: Bytes,
+    offer: bool,
+) -> u64 {
     let Some(row) = map.get(rows, name) else {
         return if offer {
             CF_ACCEPTED
@@ -114,16 +124,27 @@ fn claim_fuzz_reply(rows: Map[String, ClaimFuzzRow], name: String) -> Bytes {
 
 // One admission with its digest computed from the arguments sent. Returns
 // the verified outcome.
-fn claim_fuzz_admit(mut db: Db, mut fz: ClaimFuzz, slot: u64, request: ClaimFuzzRequest,
-    args: Bytes, offer: bool) -> Result[u64, Error] waits {
+fn claim_fuzz_admit(
+    mut db: Db,
+    mut fz: ClaimFuzz,
+    slot: u64,
+    request: ClaimFuzzRequest,
+    args: Bytes,
+    offer: bool,
+) -> Result[u64, Error] waits {
     let supplied: Option[KeyedPolicy] = if offer {
         Some(claim_law_policy())
     } else {
         None
     }
     let expected = claim_fuzz_expect(fz.rows, request.name, args, offer)
-    let got = admit_claim(mut db, request.key, request_digest(request.key.op, args), args,
-        take supplied)?
+    let got = admit_claim(
+        mut db,
+        request.key,
+        request_digest(request.key.op, args),
+        args,
+        take supplied,
+    )?
     match take got {
         Accepted(take completion) if expected == CF_ACCEPTED => {
             map.insert(mut fz.rows, clone(request.name), FuzzPending(clone(args)))
@@ -145,13 +166,18 @@ fn claim_fuzz_admit(mut db: Db, mut fz: ClaimFuzz, slot: u64, request: ClaimFuzz
             string.push(mut text, " for ")
             string.push(mut text, request.name)
             string.push(mut text, " and the store returned ")
-            string.push(mut text, claim_fuzz_name(match other {
-                Accepted(_) => CF_ACCEPTED,
-                Ownerless(_) => CF_OWNERLESS,
-                Duplicate(_) => CF_DUPLICATE,
-                Mismatch => CF_MISMATCH,
-                MissingClaim => CF_MISSING,
-            }))
+            string.push(
+                mut text,
+                claim_fuzz_name(
+                    match other {
+                        Accepted(_) => CF_ACCEPTED,
+                        Ownerless(_) => CF_OWNERLESS,
+                        Duplicate(_) => CF_DUPLICATE,
+                        Mismatch => CF_MISMATCH,
+                        MissingClaim => CF_MISSING,
+                    },
+                ),
+            )
             fail(take text)
         },
     }
@@ -160,8 +186,15 @@ fn claim_fuzz_admit(mut db: Db, mut fz: ClaimFuzz, slot: u64, request: ClaimFuzz
 }
 
 // The admission, which the schedule built to have one outcome.
-fn claim_fuzz_must(mut db: Db, mut fz: ClaimFuzz, slot: u64, request: ClaimFuzzRequest, args: Bytes,
-    offer: bool, outcome: u64) -> Result[(), Error] waits {
+fn claim_fuzz_must(
+    mut db: Db,
+    mut fz: ClaimFuzz,
+    slot: u64,
+    request: ClaimFuzzRequest,
+    args: Bytes,
+    offer: bool,
+    outcome: u64,
+) -> Result[(), Error] waits {
     if claim_fuzz_admit(mut db, mut fz, slot, request, args, offer)? != outcome {
         let mut text = string.from("keyed fuzzer: the schedule no longer reaches ")
         string.push(mut text, claim_fuzz_name(outcome))
@@ -171,8 +204,13 @@ fn claim_fuzz_must(mut db: Db, mut fz: ClaimFuzz, slot: u64, request: ClaimFuzzR
 }
 
 // Replies with fresh bytes when this open holds the slot's completion.
-fn claim_fuzz_conclude(mut db: Db, mut fz: ClaimFuzz, slot: u64, request: ClaimFuzzRequest,
-    mut replies: std.rand.Pcg) -> Result[bool, Error] waits {
+fn claim_fuzz_conclude(
+    mut db: Db,
+    mut fz: ClaimFuzz,
+    slot: u64,
+    request: ClaimFuzzRequest,
+    mut replies: std.rand.Pcg,
+) -> Result[bool, Error] waits {
     let Some(take completion) = replace(mut fz.held[slot], None) else {
         return Ok(false)
     }
@@ -208,7 +246,7 @@ fn claim_fuzz_run(tasks: Tasks, seed: u64) -> Result[(), Error] waits {
     let mut alter = std.rand.new(seed, 0xd8b4c729d725e196)
     let mut replies = std.rand.new(seed, 0x67d058efb12c0d83)
     // Four identities stay below the policy's quota of five.
-    let mut seeds: Inline[u64, 4] =[0, 0, 0, 0]
+    let mut seeds: Inline[u64, 4] = [0, 0, 0, 0]
     for slot in 0u64 .. CLAIM_FUZZ_SLOTS {
         seeds[slot] = CLAIM_FUZZ_SLOTS * std.rand.below(mut order, 65536) + slot
     }
@@ -218,15 +256,21 @@ fn claim_fuzz_run(tasks: Tasks, seed: u64) -> Result[(), Error] waits {
     let (c, started) = provide.clock(0, CLAIM_FUZZ_START)
     let mut hand = take started
     let r = provide.random(seed)
-    let (root, server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(seed),
-        CSIM_ROOM)
+    let (
+        root,
+        server,
+    ) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(seed), CSIM_ROOM)
     result.unwrap(host.mkdir(root, "s"))
     result.unwrap(host.sync_dir(root))
     let mut options = claim_crash_opening(true)
     let mut db = open(tasks, result.unwrap(host.open_dir(root, "s")), c, r, clone(options))?
     options.settings.create = Some(false)
-    let mut fz = ClaimFuzz(rows: map.new(), held: list.new(), reached: [0, 0, 0, 0, 0],
-        wall: CLAIM_FUZZ_START)
+    let mut fz = ClaimFuzz(
+        rows: map.new(),
+        held: list.new(),
+        reached: [0, 0, 0, 0, 0],
+        wall: CLAIM_FUZZ_START,
+    )
     for _ in 0u64 .. CLAIM_FUZZ_SLOTS {
         list.push(mut fz.held, None)
     }
@@ -270,8 +314,15 @@ fn claim_fuzz_run(tasks: Tasks, seed: u64) -> Result[(), Error] waits {
             claim_fuzz_must(mut db, mut fz, late, request, request.args, true, CF_ACCEPTED)?
         }
         let again = claim_fuzz_request(seeds[late])
-        claim_fuzz_must(mut db, mut fz, late, again, again.args, std.rand.below(mut order, 2) == 0,
-            CF_OWNERLESS)?
+        claim_fuzz_must(
+            mut db,
+            mut fz,
+            late,
+            again,
+            again.args,
+            std.rand.below(mut order, 2) == 0,
+            CF_OWNERLESS,
+        )?
         let changed = claim_fuzz_changed(mut alter, again.args)
         claim_fuzz_must(mut db, mut fz, late, again, changed, true, CF_MISMATCH)?
     }
@@ -282,8 +333,15 @@ fn claim_fuzz_run(tasks: Tasks, seed: u64) -> Result[(), Error] waits {
         let _ = claim_fuzz_admit(mut db, mut fz, early, request, request.args, true)?
         let _ = claim_fuzz_conclude(mut db, mut fz, early, request, mut replies)?
         let again = claim_fuzz_request(seeds[early])
-        claim_fuzz_must(mut db, mut fz, early, again, again.args, std.rand.below(mut order, 2) == 0,
-            CF_DUPLICATE)?
+        claim_fuzz_must(
+            mut db,
+            mut fz,
+            early,
+            again,
+            again.args,
+            std.rand.below(mut order, 2) == 0,
+            CF_DUPLICATE,
+        )?
         let changed = claim_fuzz_changed(mut alter, again.args)
         claim_fuzz_must(mut db, mut fz, early, again, changed, false, CF_MISMATCH)?
     }

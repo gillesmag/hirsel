@@ -11,8 +11,13 @@ fn number(argv: Args, index: u64) -> u64 {
     result.unwrap(int.parse(value))
 }
 
-fn request(mut client: std.http_client.Connection, tx: Bytes, mut rx: Bytes, put: bool,
-    verify: bool) waits {
+fn request(
+    mut client: std.http_client.Connection,
+    tx: Bytes,
+    mut rx: Bytes,
+    put: bool,
+    verify: bool,
+) waits {
     if put {
         for _ in 0 .. BODY / CHUNK {
             result.unwrap(std.http_client.write(mut client, tx))
@@ -53,8 +58,13 @@ fn request(mut client: std.http_client.Connection, tx: Bytes, mut rx: Bytes, put
     }
 }
 
-pub fn main(net: Net, clock: Clock, input: Stdin, out: Stdout, argv: Args) -> Result[(),
-    Exit] waits {
+pub fn main(
+    net: Net,
+    clock: Clock,
+    input: Stdin,
+    out: Stdout,
+    argv: Args,
+) -> Result[(), Exit] waits {
     let Some(method) = args.get(argv, 0) else {
         return Error(Exit(status: 2))
     }
@@ -65,25 +75,43 @@ pub fn main(net: Net, clock: Clock, input: Stdin, out: Stdout, argv: Args) -> Re
     let verify = mode == "verify"
     let address = std.net.localhost(int.truncate(number(argv, 1)))
     let count = number(argv, 2)
-    let head = std.http_client.Request(method: if put {
-        "PUT"
-    } else {
-        "GET"
-    }, target: "/object", headers: list.new(), body: Fixed(if put {
-        BODY
-    } else {
-        0
-    }))
+    let head = std.http_client.Request(
+        method: if put {
+            "PUT"
+        } else {
+            "GET"
+        },
+        target: "/object",
+        headers: list.new(),
+        body: Fixed(
+            if put {
+                BODY
+            } else {
+                0
+            },
+        ),
+    )
     let mut tx: Bytes = list.with_capacity(CHUNK)
     for _ in 0 .. CHUNK {
         list.push(mut tx, 165u8)
     }
     let mut rx: Bytes = list.with_capacity(CHUNK)
     let mut client = match args.get(argv, 4) {
-        Some(pem) => result.unwrap(std.http_client.https(net, address, "localhost", "localhost",
-            Roots(string.into_bytes(string.from(pem))), clock, head, DEADLINE)),
-        None => result.unwrap(std.http_client.dial(net, address, "localhost", clock, head,
-            DEADLINE)),
+        Some(
+            pem,
+        ) => result
+            .unwrap(std.http_client.https(
+            net,
+            address,
+            "localhost",
+            "localhost",
+            Roots(string.into_bytes(string.from(pem))),
+            clock,
+            head,
+            DEADLINE,
+        )),
+        None => result
+            .unwrap(std.http_client.dial(net, address, "localhost", clock, head, DEADLINE)),
     }
     request(mut client, tx, mut rx, put, verify)
     let mut gate: Bytes = list.with_capacity(1)

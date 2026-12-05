@@ -5,42 +5,86 @@ fn snapshot_fields(input: Option[SnapshotSettings]) -> SnapshotSettings {
     }
 }
 
-fn overlay_snapshot(mut sources: Map[String, SettingSource], instance: Option[SnapshotSettings],
-    template: Option[SnapshotSettings]) -> Option[SnapshotSettings] {
+fn overlay_snapshot(
+    mut sources: Map[String, SettingSource],
+    instance: Option[SnapshotSettings],
+    template: Option[SnapshotSettings],
+) -> Option[SnapshotSettings] {
     if let (None, None) = (instance, template) {
         return None
     }
     let own = snapshot_fields(instance)
     let base = snapshot_fields(template)
-    Some(SnapshotSettings(lease_ms: overlay_field(mut sources, "store.snapshot.lease_ms",
-        own.lease_ms, base.lease_ms), lease_generations: overlay_field(mut sources,
-        "store.snapshot.lease_generations", own.lease_generations, base.lease_generations)))
+    Some(SnapshotSettings(
+        lease_ms: overlay_field(
+            mut sources,
+            "store.snapshot.lease_ms",
+            own.lease_ms,
+            base.lease_ms,
+        ),
+        lease_generations: overlay_field(
+            mut sources,
+            "store.snapshot.lease_generations",
+            own.lease_generations,
+            base.lease_generations,
+        ),
+    ))
 }
 
 fn archive_fields(input: Option[ArchiveSettings]) -> ArchiveSettings {
     match input {
         Some(s) => s,
-        None => ArchiveSettings(probe_deadline_ns: None, binding: None, op_ms: None, tick_ms: None,
-            hold_bytes: None, task_bytes: None),
+        None => ArchiveSettings(
+            probe_deadline_ns: None,
+            binding: None,
+            op_ms: None,
+            tick_ms: None,
+            hold_bytes: None,
+            task_bytes: None,
+        ),
     }
 }
 
-fn overlay_archive(mut sources: Map[String, SettingSource], instance: Option[ArchiveSettings],
-    template: Option[ArchiveSettings]) -> Result[Option[ArchiveSettings], SettingRefusal] {
+fn overlay_archive(
+    mut sources: Map[String, SettingSource],
+    instance: Option[ArchiveSettings],
+    template: Option[ArchiveSettings],
+) -> Result[Option[ArchiveSettings], SettingRefusal] {
     if let (None, None) = (instance, template) {
         return Ok(None)
     }
     let base = archive_fields(template)
     let own = archive_fields(instance)
-    let archive_binding = owner_field(mut sources, "store.archive.binding", own.binding,
-        base.binding)?
+    let archive_binding = owner_field(
+        mut sources,
+        "store.archive.binding",
+        own.binding,
+        base.binding,
+    )?
     let op_ms = owner_field(mut sources, "store.archive.op_ms", own.op_ms, base.op_ms)?
-    Ok(Some(ArchiveSettings(probe_deadline_ns: overlay_field(mut sources,
-        "store.archive.probe_deadline_ns", own.probe_deadline_ns, base.probe_deadline_ns),
-        binding: archive_binding, op_ms: op_ms, tick_ms: overlay_field(mut sources,
-        "store.archive.tick_ms", own.tick_ms, base.tick_ms), hold_bytes: overlay_field(mut sources,
-        "store.archive.hold_bytes", own.hold_bytes, base.hold_bytes), task_bytes: overlay_field(
-        mut sources, "store.archive.task_bytes", own.task_bytes, base.task_bytes))))
+    Ok(Some(ArchiveSettings(
+        probe_deadline_ns: overlay_field(
+            mut sources,
+            "store.archive.probe_deadline_ns",
+            own.probe_deadline_ns,
+            base.probe_deadline_ns,
+        ),
+        binding: archive_binding,
+        op_ms: op_ms,
+        tick_ms: overlay_field(mut sources, "store.archive.tick_ms", own.tick_ms, base.tick_ms),
+        hold_bytes: overlay_field(
+            mut sources,
+            "store.archive.hold_bytes",
+            own.hold_bytes,
+            base.hold_bytes,
+        ),
+        task_bytes: overlay_field(
+            mut sources,
+            "store.archive.task_bytes",
+            own.task_bytes,
+            base.task_bytes,
+        ),
+    )))
 }
 
 type ArchivePolicy: send {
@@ -73,12 +117,20 @@ fn archive_policy(settings: ArchiveSettings) -> Result[ArchivePolicy, String] {
     if probe_deadline_ns == 0 {
         return Error("store.archive.probe_deadline_ns")
     }
-    Ok(ArchivePolicy(probe_deadline_ns, binding_id, op_ms, tick_ms, hold_bytes: settings.hold_bytes,
-        task_bytes))
+    Ok(ArchivePolicy(
+        probe_deadline_ns,
+        binding_id,
+        op_ms,
+        tick_ms,
+        hold_bytes: settings.hold_bytes,
+        task_bytes,
+    ))
 }
 
-fn granted_archive(settings: Option[ArchiveSettings], granted: Option[u64]) -> Result[Option[
-    ArchivePolicy], Error] {
+fn granted_archive(
+    settings: Option[ArchiveSettings],
+    granted: Option[u64],
+) -> Result[Option[ArchivePolicy], Error] {
     if let Some(s) = settings {
         let policy = archive_policy(s) ?=> Missing
         if granted != Some(policy.binding_id) {

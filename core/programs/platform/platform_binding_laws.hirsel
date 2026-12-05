@@ -17,11 +17,18 @@ fn class_template_secret_binding_admitted(c: Clock, rnd: Random) -> Result[(), (
         Some(FailedPhase(_, text, _)) => text,
         _ => string.new(),
     }
-    expect(why == "" && asked_assemble(r, a),
-        "G-33: the template's verified Secret binding was refused against its class line: \(why)")
+    expect(
+        why == ""
+            && asked_assemble(
+                r,
+                a,
+            ), "G-33: the template's verified Secret binding was refused against its class line: \(why)",
+    )
     template_built(mut r, a, bytes_of(32u64, 27u8))
-    expect(class_image_is(r, "sealed", bytes_of(32u64, 27u8), "Secret"),
-        "G-33: a template binding a sealed Secret did not record a dedicated image")
+    expect(
+        class_image_is(r, "sealed", bytes_of(32u64, 27u8), "Secret"),
+        "G-33: a template binding a sealed Secret did not record a dedicated image",
+    )
     unplug(mut r)
     Ok(())
 }
@@ -35,24 +42,52 @@ fn class_template_binding_identity(c: Clock, rnd: Random) -> Result[(), ()] wait
     let mut r = rig(c, rnd, 4u64)
     let mut param = sealed_pin()
     param.param = "token"
-    expect(sealed_refused(mut r, 60u8, "param", take param,
-        "the template of Places `repos` uses an unapproved grant: Secret:token=sealed:churn_pin mac"),
-        "G-33: a Secret bound to another parameter was admitted")
+    expect(
+        sealed_refused(
+            mut r,
+            60u8,
+            "param",
+            take param,
+            "the template of Places `repos` uses an unapproved grant: Secret:token=sealed:churn_pin mac",
+        ),
+        "G-33: a Secret bound to another parameter was admitted",
+    )
     let mut slot = sealed_pin()
     slot.slot = 2u32
-    expect(sealed_refused(mut r, 61u8, "slot", take slot,
-        "the template of Places `repos` uses an unapproved grant: Secret:pin=sealed:churn_pin mac"),
-        "G-33: a Secret bound at another slot was admitted")
+    expect(
+        sealed_refused(
+            mut r,
+            61u8,
+            "slot",
+            take slot,
+            "the template of Places `repos` uses an unapproved grant: Secret:pin=sealed:churn_pin mac",
+        ),
+        "G-33: a Secret bound at another slot was admitted",
+    )
     let mut source = sealed_pin()
     source.values[0u64] = "sealed:other_pin"
-    expect(sealed_refused(mut r, 62u8, "source", take source,
-        "the template of Places `repos` uses an unapproved grant: Secret:pin=sealed:other_pin mac"),
-        "G-33: a Secret read from another source was admitted")
+    expect(
+        sealed_refused(
+            mut r,
+            62u8,
+            "source",
+            take source,
+            "the template of Places `repos` uses an unapproved grant: Secret:pin=sealed:other_pin mac",
+        ),
+        "G-33: a Secret read from another source was admitted",
+    )
     let mut policy = sealed_pin()
     policy.policy = Some(bytes_of(32u64, 9u8))
-    expect(sealed_refused(mut r, 63u8, "policy", take policy,
-        "the template of Places `repos` uses an unapproved grant: Secret:pin=sealed:churn_pin mac"),
-        "G-33: a Secret under another policy was admitted")
+    expect(
+        sealed_refused(
+            mut r,
+            63u8,
+            "policy",
+            take policy,
+            "the template of Places `repos` uses an unapproved grant: Secret:pin=sealed:churn_pin mac",
+        ),
+        "G-33: a Secret under another policy was admitted",
+    )
     unplug(mut r)
     Ok(())
 }
@@ -69,12 +104,16 @@ fn class_template_secret_memory_ceiling(c: Clock, rnd: Random) -> Result[(), ()]
     summary.bindings = sealed_bindings(sealed_pin())
     feed(mut r, [Admitted(a, clone(recipe), take summary, "")])
     let denied = match status_of(mut r, d) {
-        Some(FailedPhase(class, why, _)) => class_bytes(class) == class_bytes(InvalidClass) &&
-            why == "the template of Places `repos` exceeds its memory allowance",
+        Some(
+            FailedPhase(class, why, _),
+        ) => class_bytes(class) == class_bytes(InvalidClass)
+            && why == "the template of Places `repos` exceeds its memory allowance",
         _ => false,
     }
-    expect(denied && !asked_assemble(r, a) && list.len(class_rows(r, "memory")) == 0u64,
-        "a matching Secret binding admitted a template one byte over its memory allowance")
+    expect(
+        denied && !asked_assemble(r, a) && list.len(class_rows(r, "memory")) == 0u64,
+        "a matching Secret binding admitted a template one byte over its memory allowance",
+    )
     unplug(mut r)
     Ok(())
 }
@@ -92,31 +131,42 @@ fn open_template_kind_ceiling(c: Clock, rnd: Random) -> Result[(), ()] waits {
     list.push(mut held, bound_kind(Clock, 0u32, "clock"))
     list.push(mut held, bound(Dir, 1u32, "store", ["."], None))
     finish_open_publish_with(mut r, 86u8, 20u64, launcher.no_grants(), take held, list.new())
-    expect(are_publish_bytes(open_place_answer(r, hub, 1u64), 86u8),
-        "G-33: a template binding Clock and its own Store was not held")
+    expect(
+        are_publish_bytes(open_place_answer(r, hub, 1u64), 86u8),
+        "G-33: a template binding Clock and its own Store was not held",
+    )
     let before = catalog_version(r)
     open_place_ask(mut r, hub, 2u64, open_publish_request("net"))
     let mut net: List[launcher.Binding] = list.new()
     list.push(mut net, bound_kind(Clock, 0u32, "clock"))
     list.push(mut net, bound(Net, 1u32, "net", ["Connect 0.0.0.0/0 443"], None))
     let a = open_publish_admitted(mut r, 87u8, launcher.no_grants(), take net, list.new())
-    expect(open_place_answer(r, hub, 2u64) == Some(
-        place_denied("the template exceeds the class line")) && !asked_assemble(r, a) &&
-        catalog_version(r) == before, "G-33: an open class held a template binding Net")
+    expect(
+        open_place_answer(r, hub, 2u64) == Some(place_denied("the template exceeds the class line"))
+            && !asked_assemble(r, a)
+            && catalog_version(r) == before,
+        "G-33: an open class held a template binding Net",
+    )
     Ok(())
 }
 
 // Approves a `repos` Hub named `name` whose line binds `sealed_pin()`, answers its template
 // with `secret` beside Clock, and gives whether that was refused with `why` before assembly.
-fn sealed_refused(mut r: Rig, n: u8, name: String, take secret: launcher.Binding, why: String) ->
-    bool waits {
+fn sealed_refused(
+    mut r: Rig,
+    n: u8,
+    name: String,
+    take secret: launcher.Binding,
+    why: String,
+) -> bool waits {
     let t = bytes_of(32u64, n)
     let d = request_id(int.widen(n))
     let a = approve_class_hub(mut r, clone(d), name, clone(t), sealed_line(t))
     template_grants(mut r, a, clone(t), sealed_bindings(take secret))
     let denied = match status_of(mut r, d) {
-        Some(FailedPhase(class, text, _)) => class_bytes(class) == class_bytes(InvalidClass) &&
-            text == why,
+        Some(
+            FailedPhase(class, text, _),
+        ) => class_bytes(class) == class_bytes(InvalidClass) && text == why,
         _ => false,
     }
     denied && !asked_assemble(r, a) && list.len(class_rows(r, name)) == 0u64
@@ -143,10 +193,20 @@ fn sealed_line(template: Bytes) -> operator.ClassLine {
 }
 
 // One verified binding as the recipe projector gives it.
-fn bound(kind: launcher.GrantKind, slot: u32, take param: String, take values: List[String],
-    take policy: Option[Bytes]) -> launcher.Binding {
-    launcher.Binding(kind: kind, slot: slot, param: take param, values: take values,
-        policy: take policy)
+fn bound(
+    kind: launcher.GrantKind,
+    slot: u32,
+    take param: String,
+    take values: List[String],
+    take policy: Option[Bytes],
+) -> launcher.Binding {
+    launcher.Binding(
+        kind: kind,
+        slot: slot,
+        param: take param,
+        values: take values,
+        policy: take policy,
+    )
 }
 
 // A capability binding, whose one value is its kind's name.

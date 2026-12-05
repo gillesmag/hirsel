@@ -34,8 +34,11 @@ fn relay[T](mut r: ReadHalf, mut buf: Bytes, size: u64, take tag: T) -> T waits 
     take tag
 }
 
-fn through(mut r: ReadHalf, mut buf: Bytes, read: scoped fn(mut ReadHalf, mut Bytes) ->
-    u64 waits) -> u64 waits {
+fn through(
+    mut r: ReadHalf,
+    mut buf: Bytes,
+    read: scoped fn(mut ReadHalf, mut Bytes) -> u64 waits,
+) -> u64 waits {
     read(mut r, mut buf)
 }
 
@@ -70,11 +73,14 @@ fn serve(take job: ServeJob) -> u64 waits {
         if i % 2 == 0 {
             list.append(mut log, ready_tag(i))
         } else {
-            let got = through(mut r, mut buf, scoped fn(mut rr: ReadHalf, mut b: Bytes) ->
-                u64 waits {
-                list.clear(mut b)
-                result.unwrap(host.recv_bounded(mut rr, mut b, 1, Never))
-            })
+            let got = through(
+                mut r,
+                mut buf,
+                scoped fn(mut rr: ReadHalf, mut b: Bytes) -> u64 waits {
+                    list.clear(mut b)
+                    result.unwrap(host.recv_bounded(mut rr, mut b, 1, Never))
+                },
+            )
             assert(got == 1)
             list.push(mut log, 99)
             list.append(mut log, buf)
@@ -101,7 +107,7 @@ fn waits_through_wrappers_and_closures(n: Net, clock: Clock, tasks: Tasks) -> bo
     let mut r = take read
     let mut w = take write
     let mut ack: Bytes = list.with_capacity(1)
-    let sends =["a", "aa", "xb", "bb", "c", "cc", "yd", "dd"]
+    let sends = ["a", "aa", "xb", "bb", "c", "cc", "yd", "dd"]
     for i in 0u64 .. 4 {
         send_all(mut w, string.as_bytes(sends[2 * i]))
         send_all(mut w, string.as_bytes(sends[2 * i + 1]))
@@ -182,10 +188,17 @@ type Work: send {
 fn work(take job: Work) -> u64 waits {
     let Work(tasks: tasks, clock: clock) = take job
     let (reply, replies): (Client[Bytes], Inbox[Bytes]) = result.unwrap(conn.new(2, bytes 64))
-    let (request, requests): (Client[Client[Bytes]], Inbox[Client[Bytes]]) = result.unwrap(conn.new(
-        1, bytes 0))
-    let helper = result.unwrap(task.spawn_unit(tasks, bytes 8192, Echo(request: take request,
-        reply: take reply), echo))
+    let (
+        request,
+        requests,
+    ): (Client[Client[Bytes]], Inbox[Client[Bytes]]) = result.unwrap(conn.new(1, bytes 0))
+    let helper = result
+        .unwrap(task.spawn_unit(
+        tasks,
+        bytes 8192,
+        Echo(request: take request, reply: take reply),
+        echo,
+    ))
     let to = result.unwrap(conn.receive(requests))
     let kid = task.spawn(tasks, bytes 65536, clock, nap)
     let mut buf: Bytes = list.with_capacity(8)

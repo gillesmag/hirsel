@@ -123,8 +123,10 @@ pub fn case_variant_mut_plain() -> u64 {
 }
 
 // expect: run case_variant_mut_plain() = 6
-fn apply_mut_scoped[R](mut x: Tx[u64], callback: scoped fn(mut Tx[u64]) -> Result[R, ()]) -> Result[
-    R, ()] {
+fn apply_mut_scoped[R](
+    mut x: Tx[u64],
+    callback: scoped fn(mut Tx[u64]) -> Result[R, ()],
+) -> Result[R, ()] {
     callback(mut x)
 }
 
@@ -187,8 +189,10 @@ pub fn case_variant_mut_scoped() -> u64 {
 }
 
 // expect: run case_variant_mut_scoped() = 6
-fn apply_mut_view[R](mut x: Tx[u64], callback: scoped[view] fn(mut Tx[u64]) -> Result[R, ()]) ->
-    Result[R, ()] {
+fn apply_mut_view[R](
+    mut x: Tx[u64],
+    callback: scoped[view] fn(mut Tx[u64]) -> Result[R, ()],
+) -> Result[R, ()] {
     callback(mut x)
 }
 
@@ -263,8 +267,10 @@ fn generic_take[T: plain](take x: Tx[T]) -> Result[T, ()] {
     Ok(x.n)
 }
 
-fn apply_take_plain[R](take x: Tx[u64], callback: fn(take Tx[u64]) -> Result[R, ()]) -> Result[R,
-    ()] {
+fn apply_take_plain[R](
+    take x: Tx[u64],
+    callback: fn(take Tx[u64]) -> Result[R, ()],
+) -> Result[R, ()] {
     callback(take x)
 }
 
@@ -327,8 +333,10 @@ pub fn case_variant_take_plain() -> u64 {
 }
 
 // expect: run case_variant_take_plain() = 5
-fn apply_take_scoped[R](take x: Tx[u64], callback: scoped fn(take Tx[u64]) -> Result[R, ()]) ->
-    Result[R, ()] {
+fn apply_take_scoped[R](
+    take x: Tx[u64],
+    callback: scoped fn(take Tx[u64]) -> Result[R, ()],
+) -> Result[R, ()] {
     callback(take x)
 }
 
@@ -391,8 +399,10 @@ pub fn case_variant_take_scoped() -> u64 {
 }
 
 // expect: run case_variant_take_scoped() = 5
-fn apply_take_view[R](take x: Tx[u64], callback: scoped[view] fn(take Tx[u64]) -> Result[R, ()]) ->
-    Result[R, ()] {
+fn apply_take_view[R](
+    take x: Tx[u64],
+    callback: scoped[view] fn(take Tx[u64]) -> Result[R, ()],
+) -> Result[R, ()] {
     callback(take x)
 }
 
@@ -530,8 +540,10 @@ pub fn case_variant_read_plain() -> u64 {
 }
 
 // expect: run case_variant_read_plain() = 5
-fn apply_read_scoped[R](x: Tx[u64], callback: scoped fn(Tx[u64]) -> Result[R, ()]) -> Result[R,
-    ()] {
+fn apply_read_scoped[R](
+    x: Tx[u64],
+    callback: scoped fn(Tx[u64]) -> Result[R, ()],
+) -> Result[R, ()] {
     callback(x)
 }
 
@@ -594,8 +606,10 @@ pub fn case_variant_read_scoped() -> u64 {
 }
 
 // expect: run case_variant_read_scoped() = 5
-fn apply_read_view[R](x: Tx[u64], callback: scoped[view] fn(Tx[u64]) -> Result[R, ()]) -> Result[R,
-    ()] {
+fn apply_read_view[R](
+    x: Tx[u64],
+    callback: scoped[view] fn(Tx[u64]) -> Result[R, ()],
+) -> Result[R, ()] {
     callback(x)
 }
 

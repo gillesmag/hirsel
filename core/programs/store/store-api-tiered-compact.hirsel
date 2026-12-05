@@ -3,49 +3,84 @@
 // progress: the installed cursors stand, nothing retires, and every root
 // is the one the cut staged before the probes ran, and no queue row is
 // rewritten.
-fn compact_cut(db: Db, pager_link: Option[View[Sender[pager.TieredPagerMessage]]], mut roots: List[
-    pages.Roots], queued: List[manifest.DeferredFree], resident: Map[u64, ()],
-    mut next_stamp: u64) -> Result[pager.TieredCompactStep, Error] waits {
+fn compact_cut(
+    db: Db,
+    pager_link: Option[View[Sender[pager.TieredPagerMessage]]],
+    mut roots: List[pages.Roots],
+    queued: List[manifest.DeferredFree],
+    resident: Map[u64, ()],
+    mut next_stamp: u64,
+) -> Result[pager.TieredCompactStep, Error] waits {
     let installed = disk_state(db).packs
-    let running: Map[u64, pager.TieredProbeCursor] = disk_allocation(scoped fn() -> Result[Map[u64,
-        pager.TieredProbeCursor], Error] {
-        Ok(clone(pager.disk_compaction(disk_state(db).tiered).probes))
-    })?
+    let running: Map[
+        u64,
+        pager.TieredProbeCursor,
+    ] = disk_allocation(
+        scoped fn() -> Result[Map[u64, pager.TieredProbeCursor], Error] {
+            Ok(clone(pager.disk_compaction(disk_state(db).tiered).probes))
+        },
+    )?
     let budget = disk_state(db).options.probe_budget
-    let kept_probes: Map[u64, pager.TieredProbeCursor] = disk_allocation(scoped fn() -> Result[Map[
-        u64, pager.TieredProbeCursor], Error] {
-        Ok(clone(running))
-    })?
+    let kept_probes: Map[
+        u64,
+        pager.TieredProbeCursor,
+    ] = disk_allocation(
+        scoped fn() -> Result[Map[u64, pager.TieredProbeCursor], Error] {
+            Ok(clone(running))
+        },
+    )?
     // A count outlives its pack's damage only until the next cut.
-    let kept_unrepaired = disk_allocation(scoped fn() -> Result[Map[u64, u64], Error] {
-        let mut kept: Map[u64, u64] = map.new()
-        let damaged = manifest.pack_damaged(disk_state(db).packs)
-        for (seq, passes) in pager.disk_compaction(disk_state(db).tiered).unrepaired {
-            if map.contains(damaged, seq) {
-                failure_result_from_rep(types.capacity(map.try_reserve(mut kept, 1)))?
-                map.insert(mut kept, seq, passes)
+    let kept_unrepaired = disk_allocation(
+        scoped fn() -> Result[Map[u64, u64], Error] {
+            let mut kept: Map[u64, u64] = map.new()
+            let damaged = manifest.pack_damaged(disk_state(db).packs)
+            for (seq, passes) in pager.disk_compaction(disk_state(db).tiered).unrepaired {
+                if map.contains(damaged, seq) {
+                    failure_result_from_rep(types.capacity(map.try_reserve(mut kept, 1)))?
+                    map.insert(mut kept, seq, passes)
+                }
             }
-        }
-        Ok(take kept)
-    })?
-    let unchanged = pager.TieredCompactStep(probes: take kept_probes, retiring: list.new(),
-        moved: list.new(), queue: map.new(), unrepaired: take kept_unrepaired, spent_bytes: 0,
-        spent_ops: 0, spent_ms: 0)
+            Ok(take kept)
+        },
+    )?
+    let unchanged = pager.TieredCompactStep(
+        probes: take kept_probes,
+        retiring: list.new(),
+        moved: list.new(),
+        queue: map.new(),
+        unrepaired: take kept_unrepaired,
+        spent_bytes: 0,
+        spent_ops: 0,
+        spent_ms: 0,
+    )
     if budget == 0 {
         return Ok(take unchanged)
     }
     if pager.cut_tiered_idle(roots, manifest.pack_lists(installed).deferred, queued) {
-        let idle = disk_allocation(scoped fn() -> Result[(Map[u64, pager.TieredProbeCursor], List[
-            u64]), Error] {
-            failure_result_from_rep(pager.compact_resident_probes(manifest.pack_locations(
-                installed), running, resident, disk_state(db).options.compact_permille, budget))
-        })
+        let idle = disk_allocation(
+            scoped fn() -> Result[(Map[u64, pager.TieredProbeCursor], List[u64]), Error] {
+                failure_result_from_rep(pager.compact_resident_probes(
+                    manifest.pack_locations(installed),
+                    running,
+                    resident,
+                    disk_state(db).options.compact_permille,
+                    budget,
+                ))
+            },
+        )
         return match take idle {
             Ok((take probes, take retiring)) => {
                 let pager.TieredCompactStep(unrepaired: take kept, ..) = take unchanged
-                Ok(pager.TieredCompactStep(probes: take probes, retiring: take retiring,
-                    moved: list.new(), queue: map.new(), unrepaired: take kept, spent_bytes: 0,
-                    spent_ops: 0, spent_ms: 0))
+                Ok(pager.TieredCompactStep(
+                    probes: take probes,
+                    retiring: take retiring,
+                    moved: list.new(),
+                    queue: map.new(),
+                    unrepaired: take kept,
+                    spent_bytes: 0,
+                    spent_ops: 0,
+                    spent_ms: 0,
+                ))
             },
             Error(Full(Allocation(_))) => Ok(take unchanged),
             Error(take problem) => Error(take problem),
@@ -54,12 +89,17 @@ fn compact_cut(db: Db, pager_link: Option[View[Sender[pager.TieredPagerMessage]]
     let permille = disk_state(db).options.compact_permille
     // Selection, the probe inventory and the saved roots change nothing, so
     // a refusal among them skips the step like a refusal in the probes.
-    let selecting = disk_allocation(scoped fn() -> Result[Map[u64, pager.TieredProbeCursor],
-        Error] {
-        failure_result_from_rep(pager.select_compaction(manifest.pack_locations(installed), running,
-            permille, manifest.pack_damaged(installed), manifest.pack_repair_account(
-            installed).bytes_left))
-    })
+    let selecting = disk_allocation(
+        scoped fn() -> Result[Map[u64, pager.TieredProbeCursor], Error] {
+            failure_result_from_rep(pager.select_compaction(
+                manifest.pack_locations(installed),
+                running,
+                permille,
+                manifest.pack_damaged(installed),
+                manifest.pack_repair_account(installed).bytes_left,
+            ))
+        },
+    )
     let selected = match take selecting {
         Ok(take chosen) => take chosen,
         Error(Full(Allocation(_))) => return Ok(take unchanged),
@@ -72,31 +112,48 @@ fn compact_cut(db: Db, pager_link: Option[View[Sender[pager.TieredPagerMessage]]
         return Error(Io(Closed))
     }
     let checkpointed = db.accounting.checkpointed
-    let inventory_read = disk_allocation(scoped fn() -> Result[Arc[pages.TieredReadInventory],
-        Error] {
-        failure_result_from_rep(history.recovered_tiered_inventory(manifest.pack_locations(
-            installed), cut_locator(db), checkpointed, next_stamp))
-    })
+    let inventory_read = disk_allocation(
+        scoped fn() -> Result[Arc[pages.TieredReadInventory], Error] {
+            failure_result_from_rep(history.recovered_tiered_inventory(
+                manifest.pack_locations(installed),
+                cut_locator(db),
+                checkpointed,
+                next_stamp,
+            ))
+        },
+    )
     let paging = match take inventory_read {
         Ok(take ready) => take ready,
         Error(Full(Allocation(_))) => return Ok(take unchanged),
         Error(take problem) => return Error(take problem),
     }
-    let source = pager.TieredPageSource(pager: Some(channel.sender(requests)), direct: None,
-        packs: std.omap.snapshot(paging.packs), next_stamp: next_stamp, deadline: 0)
+    let source = pager.TieredPageSource(
+        pager: Some(channel.sender(requests)),
+        direct: None,
+        packs: std.omap.snapshot(paging.packs),
+        next_stamp: next_stamp,
+        deadline: 0,
+    )
     // A refusal restores these, so no root keeps a move whose old ancestors
     // were never charged dead.
-    let shared = disk_allocation(scoped fn() -> Result[List[pages.Roots], Error] {
-        let mut shares: List[pages.Roots] = list.new()
-        failure_result_from_rep(types.capacity(list.try_reserve(mut shares, list.len(roots))))?
-        for held in roots {
-            list.push(mut shares, pages.PageRoots(collections: pages.share_page_tree(
-                held.collections), streams: pages.share_page_tree(held.streams),
-                catalog: pages.share_page_tree(held.catalog), keyed: pages.share_keyed_pages(
-                held.keyed)))
-        }
-        Ok(take shares)
-    })
+    let shared = disk_allocation(
+        scoped fn() -> Result[List[pages.Roots], Error] {
+            let mut shares: List[pages.Roots] = list.new()
+            failure_result_from_rep(types.capacity(list.try_reserve(mut shares, list.len(roots))))?
+            for held in roots {
+                list.push(
+                    mut shares,
+                    pages.PageRoots(
+                        collections: pages.share_page_tree(held.collections),
+                        streams: pages.share_page_tree(held.streams),
+                        catalog: pages.share_page_tree(held.catalog),
+                        keyed: pages.share_keyed_pages(held.keyed),
+                    ),
+                )
+            }
+            Ok(take shares)
+        },
+    )
     let saved = match take shared {
         Ok(take ready) => take ready,
         Error(Full(Allocation(_))) => return Ok(take unchanged),
@@ -108,25 +165,46 @@ fn compact_cut(db: Db, pager_link: Option[View[Sender[pager.TieredPagerMessage]]
         Error(Full(Allocation(_))) => return Ok(take unchanged),
         Error(take problem) => return Error(take problem),
     }
-    let mut work = pager.TieredCompactWork(roots: replace(mut roots, list.new()),
-        next_stamp: next_stamp, moved: list.new(), moved_stamps: map.new(), queue: map.new(),
-        reads: take reads)
+    let mut work = pager.TieredCompactWork(
+        roots: replace(mut roots, list.new()),
+        next_stamp: next_stamp,
+        moved: list.new(),
+        moved_stamps: map.new(),
+        queue: map.new(),
+        reads: take reads,
+    )
     let mut probes = take selected
     let mut retiring: List[u64] = list.new()
-    let mut unrepaired = disk_allocation(scoped fn() -> Result[Map[u64, u64], Error] {
-        Ok(clone(unchanged.unrepaired))
-    })?
-    let ran = failure_result_from_rep(pager.compact_probes(source, queued, manifest.pack_lists(
-        installed).deferred, manifest.pack_lists(installed).deferred_next, mut work, mut probes,
-        mut retiring, mut unrepaired, budget))
+    let mut unrepaired = disk_allocation(
+        scoped fn() -> Result[Map[u64, u64], Error] {
+            Ok(clone(unchanged.unrepaired))
+        },
+    )?
+    let ran = failure_result_from_rep(pager.compact_probes(
+        source,
+        queued,
+        manifest.pack_lists(installed).deferred,
+        manifest.pack_lists(installed).deferred_next,
+        mut work,
+        mut probes,
+        mut retiring,
+        mut unrepaired,
+        budget,
+    ))
     next_stamp = work.next_stamp
     match ran {
         Ok(()) => {
             roots = replace(mut work.roots, list.new())
-            Ok(pager.TieredCompactStep(probes: take probes, retiring: take retiring, moved: replace(
-                mut work.moved, list.new()), queue: replace(mut work.queue, map.new()),
-                unrepaired: take unrepaired, spent_bytes: work.reads.spent_bytes,
-                spent_ops: work.reads.spent_ops, spent_ms: work.reads.spent_ms))
+            Ok(pager.TieredCompactStep(
+                probes: take probes,
+                retiring: take retiring,
+                moved: replace(mut work.moved, list.new()),
+                queue: replace(mut work.queue, map.new()),
+                unrepaired: take unrepaired,
+                spent_bytes: work.reads.spent_bytes,
+                spent_ops: work.reads.spent_ops,
+                spent_ms: work.reads.spent_ms,
+            ))
         },
         Error(Full(Allocation(_))) => {
             roots = take saved
@@ -140,8 +218,10 @@ fn compact_cut(db: Db, pager_link: Option[View[Sender[pager.TieredPagerMessage]]
 // open plan's sources in order. An image counts only when its EXPORT stamp
 // names this store (check 1); the archive is fetched here, before the cut,
 // for the cohort's damaged packs. A cut with no damaged member reads none.
-fn repair_reads(db: Db, cohort: Map[u64, pager.TieredProbeCursor]) -> Result[
-    pager.TieredRepairReads, Error] waits {
+fn repair_reads(
+    db: Db,
+    cohort: Map[u64, pager.TieredProbeCursor],
+) -> Result[pager.TieredRepairReads, Error] waits {
     let installed = disk_state(db).packs
     let mut wanted: List[u64] = list.new()
     for (seq, _) in cohort {
@@ -154,9 +234,11 @@ fn repair_reads(db: Db, cohort: Map[u64, pager.TieredProbeCursor]) -> Result[
         return Ok(pager.no_repair_reads())
     }
     let owner = store_key_to_rep(db.store)
-    let damaged = disk_allocation(scoped fn() -> Result[Map[u64, ()], Error] {
-        Ok(clone(manifest.pack_damaged(installed)))
-    })?
+    let damaged = disk_allocation(
+        scoped fn() -> Result[Map[u64, ()], Error] {
+            Ok(clone(manifest.pack_damaged(installed)))
+        },
+    )?
     let account = manifest.pack_repair_account(installed)
     let mut spend = RepairSpend(ops_left: account.ops_left, ms_left: account.ms_left, ops: 0, ms: 0)
     let mut starved: Map[u64, ()] = map.new()
@@ -183,8 +265,15 @@ fn repair_reads(db: Db, cohort: Map[u64, pager.TieredProbeCursor]) -> Result[
         failure_result_from_rep(types.capacity(list.try_reserve(mut copies, 1)))?
         list.push(mut copies, take held)
     }
-    Ok(pager.repair_reads(take damaged, take copies, take starved, owner, spend.ops_left, spend.ops,
-        spend.ms))
+    Ok(pager.repair_reads(
+        take damaged,
+        take copies,
+        take starved,
+        owner,
+        spend.ops_left,
+        spend.ops,
+        spend.ms,
+    ))
 }
 
 // The round's account as the archive fetches spend it: one op per GET, and
@@ -198,8 +287,13 @@ type RepairSpend {
 
 type ArchiveGot = Unpaid | Unread | Got(Bytes)
 
-fn repair_archive_get(control: Sender[history.ArchiveLaneMsg], key: String, max_bytes: u64,
-    op_ms: u64, mut spend: RepairSpend) -> Result[ArchiveGot, Error] waits {
+fn repair_archive_get(
+    control: Sender[history.ArchiveLaneMsg],
+    key: String,
+    max_bytes: u64,
+    op_ms: u64,
+    mut spend: RepairSpend,
+) -> Result[ArchiveGot, Error] waits {
     if spend.ops_left == 0 || spend.ms_left == 0 {
         return Ok(Unpaid)
     }
@@ -208,10 +302,24 @@ fn repair_archive_get(control: Sender[history.ArchiveLaneMsg], key: String, max_
     spend.ms_left -= ms
     spend.ops += 1
     spend.ms += ms
-    let (reply_tx, reply_rx): (Sender[Result[Bytes, types.Failure]], Receiver[Result[Bytes,
-        types.Failure]]) = channel.new(1)
-    if let Error(_) = channel.send(control, ArchiveSinkGet(history.ArchiveSinkGetReq(key: clone(
-        key), max_bytes, ms, reply: take reply_tx))) {
+    let (
+        reply_tx,
+        reply_rx,
+    ): (
+        Sender[Result[Bytes, types.Failure]],
+        Receiver[Result[Bytes, types.Failure]],
+    ) = channel.new(1)
+    if let Error(
+        _,
+    ) = channel.send(
+        control,
+        ArchiveSinkGet(history.ArchiveSinkGetReq(
+            key: clone(key),
+            max_bytes,
+            ms,
+            reply: take reply_tx,
+        )),
+    ) {
         return Ok(Unread)
     }
     match channel.receive(reply_rx) {
@@ -229,8 +337,13 @@ fn repair_archive_get(control: Sender[history.ArchiveLaneMsg], key: String, max_
 // index's length and digest. A pack below the floor, in a Gap or not yet
 // published is not listed and supplies nothing. A pack the account could not
 // pay for is `starved`: its frames wait for the next round.
-fn repair_archive_packs(db: Db, owner: types.StoreKey, wanted: List[u64], mut spend: RepairSpend,
-    mut starved: Map[u64, ()]) -> Result[Map[u64, Bytes], Error] waits {
+fn repair_archive_packs(
+    db: Db,
+    owner: types.StoreKey,
+    wanted: List[u64],
+    mut spend: RepairSpend,
+    mut starved: Map[u64, ()],
+) -> Result[Map[u64, Bytes], Error] waits {
     let mut found: Map[u64, Bytes] = map.new()
     let Ok(control) = archive_control_sender(db) else {
         return Ok(take found)
@@ -243,8 +356,13 @@ fn repair_archive_packs(db: Db, owner: types.StoreKey, wanted: List[u64], mut sp
         return Ok(take found)
     }
     let head_key = format.archive_head_key(owner)
-    let raw_head = match repair_archive_get(control, head_key, format.ARCHIVE_HEAD_LIMIT, op_ms,
-        mut spend)? {
+    let raw_head = match repair_archive_get(
+        control,
+        head_key,
+        format.ARCHIVE_HEAD_LIMIT,
+        op_ms,
+        mut spend,
+    )? {
         Got(take raw) => take raw,
         Unpaid => {
             repair_starve(mut starved, wanted, found)?
@@ -265,12 +383,17 @@ fn repair_archive_packs(db: Db, owner: types.StoreKey, wanted: List[u64], mut sp
     let mut refs: Map[u64, format.ArchivePackRefRep] = map.new()
     let mut cursor: Option[format.ArchiveIndexRefRep] = clone(head.index_tail)
     while let Some(at) = cursor forever {
-        if map.len(refs) == list.len(wanted) || at.ordinal == 0 || at.ordinal < first_ordinal ||
-            at.len > format.ARCHIVE_INDEX_LIMIT {
+        if map.len(refs) == list.len(wanted)
+            || at.ordinal == 0
+            || at.ordinal < first_ordinal
+            || at.len > format.ARCHIVE_INDEX_LIMIT {
             break
         }
-        let key = format.archive_key(owner, head.incarnation, format.archive_index_rel(at.ordinal,
-            at.digest))
+        let key = format.archive_key(
+            owner,
+            head.incarnation,
+            format.archive_index_rel(at.ordinal, at.digest),
+        )
         let raw = match repair_archive_get(control, key, at.len, op_ms, mut spend)? {
             Got(take raw) => take raw,
             Unpaid => {
@@ -284,8 +407,9 @@ fn repair_archive_packs(db: Db, owner: types.StoreKey, wanted: List[u64], mut sp
         }
         for row in page.bases {
             for listed in row.packs {
-                if listed.epoch == 0 && list.contains(wanted, listed.seq) && !map.contains(refs,
-                    listed.seq) {
+                if listed.epoch == 0
+                    && list.contains(wanted, listed.seq)
+                    && !map.contains(refs, listed.seq) {
                     failure_result_from_rep(types.capacity(map.try_reserve(mut refs, 1)))?
                     map.insert(mut refs, listed.seq, clone(listed))
                 }
@@ -297,12 +421,15 @@ fn repair_archive_packs(db: Db, owner: types.StoreKey, wanted: List[u64], mut sp
         let Some(listed) = map.get(refs, seq) else {
             continue
         }
-        let key = format.archive_key(owner, head.incarnation, format.archive_log_pack_rel(seq,
-            listed.digest))
+        let key = format.archive_key(
+            owner,
+            head.incarnation,
+            format.archive_log_pack_rel(seq, listed.digest),
+        )
         match repair_archive_get(control, key, listed.len, op_ms, mut spend)? {
             Got(take raw) => {
-                if list.len(raw) == listed.len && std.check.xxh3(raw, 0, listed.len) ==
-                    listed.digest {
+                if list.len(raw) == listed.len
+                    && std.check.xxh3(raw, 0, listed.len) == listed.digest {
                     failure_result_from_rep(types.capacity(map.try_reserve(mut found, 1)))?
                     map.insert(mut found, seq, take raw)
                 }
@@ -317,8 +444,11 @@ fn repair_archive_packs(db: Db, owner: types.StoreKey, wanted: List[u64], mut sp
     Ok(take found)
 }
 
-fn repair_starve(mut starved: Map[u64, ()], wanted: List[u64], found: Map[u64, Bytes]) -> Result[(),
-    Error] {
+fn repair_starve(
+    mut starved: Map[u64, ()],
+    wanted: List[u64],
+    found: Map[u64, Bytes],
+) -> Result[(), Error] {
     for seq in wanted {
         if !map.contains(found, seq) {
             failure_result_from_rep(types.capacity(map.try_reserve(mut starved, 1)))?

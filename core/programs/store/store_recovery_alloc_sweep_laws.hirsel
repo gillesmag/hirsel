@@ -18,17 +18,24 @@ fn recovery_open(take job: RecoveryAttempt) -> Result[(u64, bool), Error] waits 
     // A spawned task's first cause cell is charged to its spawner. Fund
     // the replacement from this task before measuring, so future isolate
     // catches exchange two cells charged to the same allowance.
-    let Ok(Error(_)) = isolate(scoped fn() -> () {
-        fail("fund the recovery fixture cause cell")
-    }) else {
+    let Ok(Error(_)) = isolate(
+        scoped fn() -> () {
+            fail("fund the recovery fixture cause cell")
+        },
+    ) else {
         fail("the recovery fixture did not fund its cause cell")
     }
     let authority = log_authority(job.dir)
     let hooks = job.hooks
     let handles = recovery_admission.handles(hooks)
     let room = recovery_admission.begin(hooks, job.ordinal, job.persistent)
-    let attempted = open_authority_funded(job.tasks, take authority, job.clock, job.rng,
-        job.options)
+    let attempted = open_authority_funded(
+        job.tasks,
+        take authority,
+        job.clock,
+        job.rng,
+        job.options,
+    )
     let hits = recovery_admission.end(hooks)
     let (take opened, refused) = match take attempted {
         Ok(take db) => (take db, false),
@@ -44,8 +51,13 @@ fn recovery_open(take job: RecoveryAttempt) -> Result[(u64, bool), Error] waits 
             if recovery_admission.handles(hooks) != handles {
                 return Error(Missing("refused recovery stranded a file handle"))
             }
-            let retry = open_authority_funded(job.tasks, take returned, job.clock, job.rng,
-                job.options)
+            let retry = open_authority_funded(
+                job.tasks,
+                take returned,
+                job.clock,
+                job.rng,
+                job.options,
+            )
             (retry ?=> |Refusal(error: take problem, ..)| take problem, true)
         },
         Error(Refusal(error: take problem, ..)) => return Error(take problem),
@@ -55,14 +67,36 @@ fn recovery_open(take job: RecoveryAttempt) -> Result[(u64, bool), Error] waits 
     Ok((hits, refused))
 }
 
-fn recovery_attempt(tasks: Tasks, clock: Clock, rng: Random, fixture: RecoveryCut, hooks: Foreign[
-    RecoveryAdmissions], ordinal: u64, persistent: u64) -> Result[(u64, bool), String] waits {
-    let (root, server) = sim_disk_mount(tasks, clock, clone(fixture.image), std.sim.world.plan(
-        3686), CSIM_ROOM)
+fn recovery_attempt(
+    tasks: Tasks,
+    clock: Clock,
+    rng: Random,
+    fixture: RecoveryCut,
+    hooks: Foreign[RecoveryAdmissions],
+    ordinal: u64,
+    persistent: u64,
+) -> Result[(u64, bool), String] waits {
+    let (
+        root,
+        server,
+    ) = sim_disk_mount(tasks, clock, clone(fixture.image), std.sim.world.plan(3686), CSIM_ROOM)
     let dir = host.open_dir(root, "store") ?=> |_| "mount recovery fixture"
-    let worker = task.spawn(tasks, bytes 402653184, RecoveryAttempt(tasks, clock, rng, dir,
-        options: clone(fixture.options), history: clone(fixture.history), hooks, ordinal,
-        persistent), recovery_open)
+    let worker = task.spawn(
+        tasks,
+        bytes 402653184,
+        RecoveryAttempt(
+            tasks,
+            clock,
+            rng,
+            dir,
+            options: clone(fixture.options),
+            history: clone(fixture.history),
+            hooks,
+            ordinal,
+            persistent,
+        ),
+        recovery_open,
+    )
     let joined = task.join(take worker)
     let _ = sim_disk_unmount(take root, take server)
     match take joined {
@@ -72,8 +106,9 @@ fn recovery_attempt(tasks: Tasks, clock: Clock, rng: Random, fixture: RecoveryCu
             for cause in causes {
                 match cause.kind {
                     Capacity(room) => {
-                        string.push(mut reason,
-                            " capacity \(room.requested)/\(room.available) at site \(core.site_word(cause.site))")
+                        string.push(
+                            mut reason, " capacity \(room.requested)/\(room.available) at site \(core.site_word(cause.site))",
+                        )
                     },
                     Fail(message) => string.push(mut reason, message),
                     _ => (),
@@ -99,8 +134,13 @@ fn recovery_failure(mode: u64, ordinal: u64, problem: Error) -> String {
     take reason
 }
 
-fn recovery_allocation_sweep(tasks: Tasks, clock: Clock, rng: Random, out: Stdout, hooks: Foreign[
-    RecoveryAdmissions]) -> Result[(), String] waits {
+fn recovery_allocation_sweep(
+    tasks: Tasks,
+    clock: Clock,
+    rng: Random,
+    out: Stdout,
+    hooks: Foreign[RecoveryAdmissions],
+) -> Result[(), String] waits {
     let fixture = recovery_cut(tasks, clock, rng, false) ?=> |e| recovery_failure(0, 0, e)
     for persistent in 0u64 .. 2 {
         let mut ordinal = 1u64
@@ -108,8 +148,10 @@ fn recovery_allocation_sweep(tasks: Tasks, clock: Clock, rng: Random, out: Stdou
         let mut refusals = 0u64
         // Unbounded: ends at a break when the law has walked every row or step.
         loop forever {
-            let (hits, refused) = recovery_attempt(tasks, clock, rng, fixture, hooks, ordinal,
-                persistent)?
+            let (
+                hits,
+                refused,
+            ) = recovery_attempt(tasks, clock, rng, fixture, hooks, ordinal, persistent)?
             if hits == 0 {
                 if total == 0 {
                     return Error("the recovery sweep finished without an injected admission")
@@ -122,13 +164,16 @@ fn recovery_allocation_sweep(tasks: Tasks, clock: Clock, rng: Random, out: Stdou
             }
             ordinal += 1
         }
-        let mut summary = string.from(if persistent == 0 {
-            "single"
-        } else {
-            "persistent"
-        })
-        string.push(mut summary,
-            " unhit ordinal \(ordinal), hits \(total), refused opens \(refusals)\n")
+        let mut summary = string.from(
+            if persistent == 0 {
+                "single"
+            } else {
+                "persistent"
+            },
+        )
+        string.push(
+            mut summary, " unhit ordinal \(ordinal), hits \(total), refused opens \(refusals)\n",
+        )
         stdout.write(out, summary) ?=> |_| "write recovery sweep counts"
     }
     Ok(())

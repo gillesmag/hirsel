@@ -54,11 +54,15 @@ fn both(x: Mark, y: Mark) -> u64 {
 fn and_temp(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
-    if c != 9 && id_of(if c == 1 {
-        me(mk(3))
-    } else {
-        view a
-    }) == 3 {
+    if c != 9
+        && id_of(
+            if c == 1 {
+                me(mk(3))
+            } else {
+                view a
+            },
+        )
+            == 3 {
         1
     } else {
         0
@@ -68,11 +72,15 @@ fn and_temp(c: u64) -> u64 {
 fn or_temp(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
-    if c == 9 || id_of(if c == 1 {
-        me(mk(3))
-    } else {
-        view b
-    }) == 3 {
+    if c == 9
+        || id_of(
+            if c == 1 {
+                me(mk(3))
+            } else {
+                view b
+            },
+        )
+            == 3 {
         1
     } else {
         0
@@ -80,11 +88,15 @@ fn or_temp(c: u64) -> u64 {
 }
 
 fn and_bytes(c: u64) -> u64 {
-    if c != 9 && last_byte(if c == 1 {
-        string.as_bytes(made("abc"))
-    } else {
-        string.as_bytes(made("abcde"))
-    }) == 99 {
+    if c != 9
+        && last_byte(
+            if c == 1 {
+                string.as_bytes(made("abc"))
+            } else {
+                string.as_bytes(made("abcde"))
+            },
+        )
+            == 99 {
         1
     } else {
         0
@@ -92,10 +104,14 @@ fn and_bytes(c: u64) -> u64 {
 }
 
 fn or_bytes(c: u64) -> u64 {
-    if c == 9 || last_byte(match c {
-        1 => string.as_bytes(made("abc")),
-        _ => string.as_bytes(made("abcde"))
-    }) == 99 {
+    if c == 9
+        || last_byte(
+            match c {
+                1 => string.as_bytes(made("abc")),
+                _ => string.as_bytes(made("abcde"))
+            },
+        )
+            == 99 {
         1
     } else {
         0
@@ -105,11 +121,16 @@ fn or_bytes(c: u64) -> u64 {
 fn and_two(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
-    if c != 9 && both(if c == 1 {
-        me(mk(3))
-    } else {
-        view a
-    }, view b) == 32 {
+    if c != 9
+        && both(
+            if c == 1 {
+                me(mk(3))
+            } else {
+                view a
+            },
+            view b,
+        )
+            == 32 {
         1
     } else {
         0

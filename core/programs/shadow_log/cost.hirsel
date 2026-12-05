@@ -1,8 +1,12 @@
 // Measure the whole append transaction on identical parent histories.
 fn fits(children: u64, budget: u64) -> bool waits {
     let (c, _) = provide.clock(0, 100)
-    let mut db = result.unwrap(store.memory(c, provide.random(4), store.writer_opening(Memory,
-        268435456, store.default_settings())))
+    let mut db = result
+        .unwrap(store.memory(
+        c,
+        provide.random(4),
+        store.writer_opening(Memory, 268435456, store.default_settings()),
+    ))
     let h = result.unwrap(store.bind_declaration(mut db, Migrate, schema))
     result.unwrap(admit(mut db, h, children))
     let owned = take db
@@ -35,7 +39,7 @@ fn idle_children_append_steps(out: Stdout) -> Result[(), u64] waits {
     let mut text = string.from("parent append steps: ")
     string.push(mut text, "\(low)\n")
     result.unwrap(stdout.write(out, text))
-    for count in[10u64, 100u64] {
+    for count in [10u64, 100u64] {
         if fits(count, low - 1) || !fits(count, low) {
             return Error(low)
         }

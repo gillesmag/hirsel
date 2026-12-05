@@ -36,8 +36,13 @@ pub type ReplayStep {
 
 const STEPS_ROLE: u8 = 10
 
-fn step_collections_covered(before: pages.PageTree, after: pages.PageTree, ids: List[u32],
-    superseded: List[u32], row_owners: List[u32]) -> bool {
+fn step_collections_covered(
+    before: pages.PageTree,
+    after: pages.PageTree,
+    ids: List[u32],
+    superseded: List[u32],
+    row_owners: List[u32],
+) -> bool {
     if pages.tree_stamp(before) == pages.tree_stamp(after) {
         return true
     }
@@ -105,8 +110,16 @@ fn replay_ops(take ops: List[StepOp]) -> List[format.JournalOp] {
     let mut out: List[format.JournalOp] = list.with_capacity(list.len(ops))
     for take op in take ops {
         let StepOp(key: take key, value: take value, prior: prior) = take op
-        list.push(mut out, format.JournalOp(key: take key, value: take value, direct: None,
-            prior: prior, trim: None))
+        list.push(
+            mut out,
+            format.JournalOp(
+                key: take key,
+                value: take value,
+                direct: None,
+                prior: prior,
+                trim: None,
+            ),
+        )
     }
     take out
 }
@@ -116,8 +129,8 @@ fn replay_ops(take ops: List[StepOp]) -> List[format.JournalOp] {
 fn state_move(before: Bytes, after: Bytes) -> Result[Option[u32], types.Failure] {
     let mut was = indexes.decode_catalog(before)?
     let mut now = indexes.decode_catalog(after)?
-    if indexes.catalog_kind(was.record) != IndexCollection || indexes.catalog_kind(now.record) !=
-        IndexCollection {
+    if indexes.catalog_kind(was.record) != IndexCollection
+        || indexes.catalog_kind(now.record) != IndexCollection {
         return Ok(None)
     }
     let id = now.id
@@ -139,17 +152,22 @@ pub fn discard_replayed_collection(mut tree: pages.PageTree, id: u32) -> Result[
         let Some(removed) = std.omap.get(previous.collections, id) else {
             return Ok(())
         }
-        manifest.disk_allocation(scoped fn() -> Result[Option[Arc[pages.ReplayBranch]],
-            types.Failure] {
-            let mut ids = previous.ids
-            let collections = std.omap.remove(mut ids, previous.collections, id)
-            if let None = std.omap.root(collections) {
-                return Ok(None)
-            }
-            Ok(Some(arc.new(pages.ReplayBranch(collections: take collections,
-                fork_time: clone(previous.fork_time), ids: ids, charged: previous.charged -
-                removed.charged))))
-        })?
+        manifest.disk_allocation(
+            scoped fn() -> Result[Option[Arc[pages.ReplayBranch]], types.Failure] {
+                let mut ids = previous.ids
+                let collections = std.omap.remove(mut ids, previous.collections, id)
+                if let None = std.omap.root(collections) {
+                    return Ok(None)
+                }
+                Ok(Some(arc
+                    .new(pages.ReplayBranch(
+                    collections: take collections,
+                    fork_time: clone(previous.fork_time),
+                    ids: ids,
+                    charged: previous.charged - removed.charged,
+                ))))
+            },
+        )?
     }
     tree.replay = take replacement
     Ok(())
@@ -161,19 +179,27 @@ pub fn discard_replayed_collection(mut tree: pages.PageTree, id: u32) -> Result[
 // accounting, queues its old Cold root in `deferred_frees`, replaces it with an
 // empty collection of the same residency, and records the id in `superseded` so
 // catch-up diff skips it.
-pub fn apply_steps(file: String, mut replay: pager.JournalReplay, steps: List[ReplayStep],
-    mut stepped: u64, through: u64) -> Result[(), types.Failure] {
+pub fn apply_steps(
+    file: String,
+    mut replay: pager.JournalReplay,
+    steps: List[ReplayStep],
+    mut stepped: u64,
+    through: u64,
+) -> Result[(), types.Failure] {
     while stepped < list.len(steps) && steps[stepped].version <= through limit list.len(steps) {
         let step = view steps[stepped]
-        if replay.state.tips[0u64].id != 0u32 || int.checked_add(replay.state.tips[0u64].head, 1) !=
-            Some(step.version) {
+        if replay.state.tips[0u64].id != 0u32
+            || int.checked_add(replay.state.tips[0u64].head, 1) != Some(step.version) {
             return Error(format.disk_fault(file, 0, Gap(step.version)))
         }
         for id in step.superseded {
             let id_key = catalog.prefix(id)?
-            let had: Option[(page_layout.Slot, pages.CollectionDescriptor)] =
-                match page_layout.collection_slot(replay.state.tips[0u64].roots.collections.root,
-                id_key) {
+            let had: Option[
+                (page_layout.Slot, pages.CollectionDescriptor),
+            ] = match page_layout.collection_slot(
+                replay.state.tips[0u64].roots.collections.root,
+                id_key,
+            ) {
                 Some((root, desc)) => Some((clone(root), pages.collection_descriptor(desc))),
                 None => None,
             }
@@ -181,36 +207,65 @@ pub fn apply_steps(file: String, mut replay: pager.JournalReplay, steps: List[Re
             if let Some((take old_root, fields)) = take had {
                 if fields.residency == ResidentTiered {
                     if replay.tiered.exact {
-                        replay.tiered.total = int.saturating_sub(replay.tiered.total,
-                            fields.row_bytes)
+                        replay
+                            .tiered
+                            .total = int.saturating_sub(replay.tiered.total, fields.row_bytes)
                     }
                     let mut effects: List[pager.TieredFoldEffect] = list.new()
                     pager.fold_record_lost(old_root, map.new(), map.new(), true, mut effects)?
                     for take effect in take effects {
                         if let FoldDropped(take target) = take effect {
                             types.capacity(list.try_reserve(mut replay.deferred_frees, 1))?
-                            list.push(mut replay.deferred_frees,
-                                manifest.DeferredFree(branch_id: 0u32, target: take target))
+                            list.push(
+                                mut replay.deferred_frees,
+                                manifest.DeferredFree(branch_id: 0u32, target: take target),
+                            )
                         }
                     }
                     let _ = catalog.remove_store_collection(
-                        mut replay.state.tips[0u64].roots.collections, id, mut replay.next_node)?
-                    define_empty_tiered_collection(mut replay.state.tips[0u64].roots.collections,
-                        id, pages.descriptor_kind_byte(fields.kind), mut replay.next_node)?
+                        mut replay.state.tips[0u64].roots.collections,
+                        id,
+                        mut replay.next_node,
+                    )?
+                    define_empty_tiered_collection(
+                        mut replay.state.tips[0u64].roots.collections,
+                        id,
+                        pages.descriptor_kind_byte(fields.kind),
+                        mut replay.next_node,
+                    )?
                 } else {
                     let _ = catalog.remove_store_collection(
-                        mut replay.state.tips[0u64].roots.collections, id, mut replay.next_node)?
-                    catalog.define_store_collection(mut replay.state.tips[0u64].roots.collections,
-                        id, pages.descriptor_kind_byte(fields.kind), mut replay.next_node)?
+                        mut replay.state.tips[0u64].roots.collections,
+                        id,
+                        mut replay.next_node,
+                    )?
+                    catalog.define_store_collection(
+                        mut replay.state.tips[0u64].roots.collections,
+                        id,
+                        pages.descriptor_kind_byte(fields.kind),
+                        mut replay.next_node,
+                    )?
                 }
             }
             types.capacity(list.try_reserve(mut replay.superseded, 1))?
             list.push(mut replay.superseded, id)
         }
-        txn.journal_apply_ops(file, mut replay.next_node, mut replay.state.tips[0u64].roots.catalog,
-            step.catalog, mut replay.tiered, false)?
-        txn.journal_apply_ops(file, mut replay.next_node,
-            mut replay.state.tips[0u64].roots.collections, step.rows, mut replay.tiered, false)?
+        txn.journal_apply_ops(
+            file,
+            mut replay.next_node,
+            mut replay.state.tips[0u64].roots.catalog,
+            step.catalog,
+            mut replay.tiered,
+            false,
+        )?
+        txn.journal_apply_ops(
+            file,
+            mut replay.next_node,
+            mut replay.state.tips[0u64].roots.collections,
+            step.rows,
+            mut replay.tiered,
+            false,
+        )?
         replay.state.tips[0u64].head = step.version
         stepped += 1
     }
@@ -218,13 +273,24 @@ pub fn apply_steps(file: String, mut replay: pager.JournalReplay, steps: List[Re
 }
 
 // Writes STEPS: the meta frame, then one frame per step.
-pub fn write_steps(to: Dir, frame_batch: u64, id: types.StoreKey, head: u64, terminal: u64,
-    end: u64, steps: List[ExportStep]) -> Result[(), types.Failure] waits {
+pub fn write_steps(
+    to: Dir,
+    frame_batch: u64,
+    id: types.StoreKey,
+    head: u64,
+    terminal: u64,
+    end: u64,
+    steps: List[ExportStep],
+) -> Result[(), types.Failure] waits {
     let ctx = format.DiskContext(store: id, role: STEPS_ROLE, seq: head)
     let mut file = open_frames(to, "STEPS", ctx, frame_batch)?
     let meta_codec: std.codec.Codec[StepsMeta] = std.codec.of()
-    write_prepared_frame(mut file, 0x0088, meta_codec,
-        StepsMeta(head: head, terminal: terminal, end: end, steps: list.len(steps)))?
+    write_prepared_frame(
+        mut file,
+        0x0088,
+        meta_codec,
+        StepsMeta(head: head, terminal: terminal, end: end, steps: list.len(steps)),
+    )?
     let step_codec: std.codec.Codec[ExportStep] = std.codec.of()
     for step in steps {
         write_prepared_frame(mut file, 0x0089, step_codec, step)?
@@ -233,17 +299,28 @@ pub fn write_steps(to: Dir, frame_batch: u64, id: types.StoreKey, head: u64, ter
 }
 
 // Reads the round's STEPS, which OLD wrote for `stamp` before EXPORT.
-pub fn read_steps(d: Dir, id: types.StoreKey, head_number: u64, terminal: u64, end: u64) -> Result[
-    List[ReplayStep], DeployFailure] waits {
+pub fn read_steps(
+    d: Dir,
+    id: types.StoreKey,
+    head_number: u64,
+    terminal: u64,
+    end: u64,
+) -> Result[List[ReplayStep], DeployFailure] waits {
     let mut file = scratch_result(manifest.disk_io(host.open(d, "STEPS", Read)))?
     let header = scratch_result(prepared_read(mut file, 72u64))?
     let head = deploy_result(manifest.disk_read_header("STEPS", header, STEPS_ROLE, None, None))?
-    if head.context.store.hi != id.hi || head.context.store.lo != id.lo || head.context.seq !=
-        head_number {
+    if head.context.store.hi != id.hi
+        || head.context.store.lo != id.lo
+        || head.context.seq != head_number {
         return Error(ExportMismatch)
     }
-    let mut input = PreparedInput(file: take file, ctx: head.context, offset: 72u64,
-        digest: std.sha256.start(), peek: None)
+    let mut input = PreparedInput(
+        file: take file,
+        ctx: head.context,
+        offset: 72u64,
+        digest: std.sha256.start(),
+        peek: None,
+    )
     let meta_codec: std.codec.Codec[StepsMeta] = std.codec.of()
     let meta = prepared_frame(mut input, 0x0088, meta_codec)?
     if meta.head != head_number || meta.terminal != terminal || meta.end != end {
@@ -252,20 +329,38 @@ pub fn read_steps(d: Dir, id: types.StoreKey, head_number: u64, terminal: u64, e
     let step_codec: std.codec.Codec[ExportStep] = std.codec.of()
     let mut steps: List[ReplayStep] = list.with_capacity(order.min(meta.steps, 65536u64))
     for _ in 0u64 .. meta.steps {
-        let ExportStep(version: at, catalog: take catalog, superseded: take superseded,
-            rows: take rows) = prepared_frame(mut input, 0x0089, step_codec)?
-        list.push(mut steps, ReplayStep(version: at, catalog: replay_ops(take catalog),
-            superseded: take superseded, rows: replay_ops(take rows)))
+        let ExportStep(
+            version: at,
+            catalog: take catalog,
+            superseded: take superseded,
+            rows: take rows,
+        ) = prepared_frame(mut input, 0x0089, step_codec)?
+        list.push(
+            mut steps,
+            ReplayStep(
+                version: at,
+                catalog: replay_ops(take catalog),
+                superseded: take superseded,
+                rows: replay_ops(take rows),
+            ),
+        )
     }
     let PreparedInput(file: take done, ..) = take input
     scratch_result(manifest.disk_io(host.close(take done)))?
     Ok(take steps)
 }
 
-pub fn export_step(before: pages.Roots, after: pages.Roots, version: u64, drifted: bool,
-    replaced: List[u32], logged: List[StepOp]) -> LeaseStep {
-    if drifted || pages.tree_stamp(before.streams) != pages.tree_stamp(after.streams) || list.len(
-        before.keyed) != list.len(after.keyed) {
+pub fn export_step(
+    before: pages.Roots,
+    after: pages.Roots,
+    version: u64,
+    drifted: bool,
+    replaced: List[u32],
+    logged: List[StepOp],
+) -> LeaseStep {
+    if drifted
+        || pages.tree_stamp(before.streams) != pages.tree_stamp(after.streams)
+        || list.len(before.keyed) != list.len(after.keyed) {
         return StepDrift
     }
     for slot in 0u64 .. list.len(before.keyed) {
@@ -289,8 +384,14 @@ pub fn export_step(before: pages.Roots, after: pages.Roots, version: u64, drifte
             _ => return StepDrift,
         }
         list.push(mut ids, moved_id)
-        list.push(mut catalog_rows, StepOp(key: take key, value: Some(take raw),
-            prior: format.stored_prior(Some(view prior_raw))))
+        list.push(
+            mut catalog_rows,
+            StepOp(
+                key: take key,
+                value: Some(take raw),
+                prior: format.stored_prior(Some(view prior_raw)),
+            ),
+        )
     }
     // F4: every superseded collection id must be one of the moved index ids
     // AND must be empty in the published main root (non-empty bulk rebuild or
@@ -343,10 +444,19 @@ pub fn export_step(before: pages.Roots, after: pages.Roots, version: u64, drifte
     }
     // Check CollectionMap descriptors: any collection whose descriptor changed
     // must be in `ids`, and if not superseded must have recorded step_rows.
-    if !step_collections_covered(before.collections, after.collections, ids, superseded,
-        row_owners) {
+    if !step_collections_covered(
+        before.collections,
+        after.collections,
+        ids,
+        superseded,
+        row_owners,
+    ) {
         return StepDrift
     }
-    StepReady(ExportStep(version: version, catalog: take catalog_rows, superseded: take superseded,
-        rows: take rows))
+    StepReady(ExportStep(
+        version: version,
+        catalog: take catalog_rows,
+        superseded: take superseded,
+        rows: take rows,
+    ))
 }

@@ -4,9 +4,14 @@
 
 /// Run one call of the guest's export `fn(I) -> O` on `input` under `step_limit`
 /// steps and `byte_limit` bytes. The steps it took are charged to the caller.
-pub fn evaluate[I: codec, O: codec](k: compiler.Closure, guest: compiler.Guest,
-    abi: compiler.ExportAbi[fn(I) -> O], input: I, step_limit: u64, byte_limit: u64) ->
-    Result[O, compiler.EvaluateError] waits {
+pub fn evaluate[I: codec, O: codec](
+    k: compiler.Closure,
+    guest: compiler.Guest,
+    abi: compiler.ExportAbi[fn(I) -> O],
+    input: I,
+    step_limit: u64,
+    byte_limit: u64,
+) -> Result[O, compiler.EvaluateError] waits {
     let mut encoded: Bytes = list.new()
     let input_codec: codec.Codec[I] = codec.of()
     let Ok(()) = codec.encode(input_codec, mut encoded, input) else {

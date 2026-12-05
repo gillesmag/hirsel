@@ -21,8 +21,10 @@ pub opaque type LocalMembers[G: send, H: shareable + inert + send]: send {
     grant: fn(Registry[G, H], RoomLink, PublisherPost, WireConfig, Caller, Sender[RoomHandle]),
 }
 
-pub fn local_members[G: send, H: shareable + inert + send](take caller: Caller, take to: Sender[
-    RoomHandle]) -> LocalMembers[G, H] {
+pub fn local_members[G: send, H: shareable + inert + send](
+    take caller: Caller,
+    take to: Sender[RoomHandle],
+) -> LocalMembers[G, H] {
     LocalMembers(caller: take caller, to: take to, grant: grant_room_handles)
 }
 
@@ -35,8 +37,14 @@ pub opaque type RoomHandle: send {
     rooms: Arc[List[LocalRoom]],
 }
 
-fn grant_room_handles[G: send, H: shareable + inert + send](r: Registry[G, H], link: RoomLink,
-    pub_to: PublisherPost, c: WireConfig, caller: Caller, to: Sender[RoomHandle]) {
+fn grant_room_handles[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    link: RoomLink,
+    pub_to: PublisherPost,
+    c: WireConfig,
+    caller: Caller,
+    to: Sender[RoomHandle],
+) {
     let mut found: List[LocalRoom] = list.new()
     for row in r.t.rows {
         let entry: Option[View[Box[RoomEntry]]] = match registered_adapter(r, row.key) {
@@ -48,22 +56,42 @@ fn grant_room_handles[G: send, H: shareable + inert + send](r: Registry[G, H], l
             _ => None,
         }
         if let Some(rule) = entry {
-            list.push(mut found, LocalRoom(key: clone(row.key), index: rule.index,
-                bounds: rule.bounds, arg_limit: rule.arg_limit,
-                state_schema: clone(rule.state_schema), message_schema: clone(rule.message_schema),
-                argument: argument_check(r, row.key)))
+            list.push(
+                mut found,
+                LocalRoom(
+                    key: clone(row.key),
+                    index: rule.index,
+                    bounds: rule.bounds,
+                    arg_limit: rule.arg_limit,
+                    state_schema: clone(rule.state_schema),
+                    message_schema: clone(rule.message_schema),
+                    argument: argument_check(r, row.key),
+                ),
+            )
         }
     }
     let rooms = arc.new(take found)
     for _ in 0u64 .. c.local_members {
-        let _ = channel.try_send(to, RoomHandle(link: copy_room_link(link),
-            publisher: share_post(pub_to), config: clone(c), caller: clone(caller),
-            rooms: arc.share(rooms)))
+        let _ = channel.try_send(
+            to,
+            RoomHandle(
+                link: copy_room_link(link),
+                publisher: share_post(pub_to),
+                config: clone(c),
+                caller: clone(caller),
+                rooms: arc.share(rooms),
+            ),
+        )
     }
 }
 
-fn grant_local_members[G: send, H: shareable + inert + send](members: Option[LocalMembers[G, H]],
-    r: Registry[G, H], link: RoomLink, pub_to: PublisherPost, c: WireConfig) {
+fn grant_local_members[G: send, H: shareable + inert + send](
+    members: Option[LocalMembers[G, H]],
+    r: Registry[G, H],
+    link: RoomLink,
+    pub_to: PublisherPost,
+    c: WireConfig,
+) {
     if let Some(given) = members {
         (given.grant)(r, link, pub_to, c, given.caller, given.to)
     }
@@ -108,8 +136,10 @@ fn local_room(handle: RoomHandle, key: Bytes) -> Option[u64] {
     None
 }
 
-fn local_codecs[S: codec, M: codec](state: std.codec.Codec[S], message: std.codec.Codec[M]) ->
-    RoomCodecs {
+fn local_codecs[S: codec, M: codec](
+    state: std.codec.Codec[S],
+    message: std.codec.Codec[M],
+) -> RoomCodecs {
     let check_s = fn(raw: Bytes) -> RoomCodecCheck {
         decode_room_value(state, raw)
     }
@@ -139,23 +169,49 @@ type LocalEntered: send {
 
 /// Joins the room `key` names with argument bytes `arg`, as the handle's Caller. A refusal
 /// returns the handle.
-pub fn local_join[S: codec, M: codec](take handle: RoomHandle, random: Random, key: Bytes,
-    take arg: Bytes, take note: Option[LocalNote], state: std.codec.Codec[S],
-    message: std.codec.Codec[M]) -> Result[LocalMember, (RoomHandle, LocalRefusal)] waits {
+pub fn local_join[S: codec, M: codec](
+    take handle: RoomHandle,
+    random: Random,
+    key: Bytes,
+    take arg: Bytes,
+    take note: Option[LocalNote],
+    state: std.codec.Codec[S],
+    message: std.codec.Codec[M],
+) -> Result[LocalMember, (RoomHandle, LocalRefusal)] waits {
     match local_enter(handle, random, key, take arg, take note, state, message) {
         Ok(take entered) => {
-            let LocalEntered(owner: take owner, lease: take lease, who, inbox: take inbox,
-                progress: take progress, quota: take quota) = take entered
-            Ok(LocalMember(handle: take handle, owner: take owner, lease: take lease, who,
-                inbox: take inbox, progress: take progress, quota: take quota, ended: false))
+            let LocalEntered(
+                owner: take owner,
+                lease: take lease,
+                who,
+                inbox: take inbox,
+                progress: take progress,
+                quota: take quota,
+            ) = take entered
+            Ok(LocalMember(
+                handle: take handle,
+                owner: take owner,
+                lease: take lease,
+                who,
+                inbox: take inbox,
+                progress: take progress,
+                quota: take quota,
+                ended: false,
+            ))
         },
         Error(take why) => Error((take handle, take why)),
     }
 }
 
-fn local_enter[S: codec, M: codec](handle: RoomHandle, random: Random, key: Bytes, take arg: Bytes,
-    take note: Option[LocalNote], state: std.codec.Codec[S], message: std.codec.Codec[M]) -> Result[
-    LocalEntered, LocalRefusal] waits {
+fn local_enter[S: codec, M: codec](
+    handle: RoomHandle,
+    random: Random,
+    key: Bytes,
+    take arg: Bytes,
+    take note: Option[LocalNote],
+    state: std.codec.Codec[S],
+    message: std.codec.Codec[M],
+) -> Result[LocalEntered, LocalRefusal] waits {
     let Some(at) = local_room(handle, key) else {
         return Error(NoRoom)
     }
@@ -181,33 +237,57 @@ fn local_enter[S: codec, M: codec](handle: RoomHandle, random: Random, key: Byte
         None => OwnInbox(take to),
     }
     let hooks = (handle.link.hooks)()
-    let mut owner = (hooks.open)(copy_room_link(handle.link), local_session(random),
-        copy_port(port)) ?=> |c| Short(c)
-    let request = RoomRequest(key: RoomKey(entry: entry.index, arg: clone(arg)),
-        codec: local_codecs(state, message), bounds: entry.bounds)
+    let mut owner = (hooks.open)(
+        copy_room_link(handle.link),
+        local_session(random),
+        copy_port(port),
+    )
+        ?=> |c| Short(c)
+    let request = RoomRequest(
+        key: RoomKey(entry: entry.index, arg: clone(arg)),
+        codec: local_codecs(state, message),
+        bounds: entry.bounds,
+    )
     let caller: Caller = clone(handle.caller)
     (hooks.join)(mut owner, LOCAL_SUB, 1u64, take request, take caller) ?=> |why| Argument(why)
-    let limit = int.saturating_sub(WIRE_SESSION_CEILING, wire_fixed_pool_bytes(handle.config) +
-        handle.config.n_granted)
-    let mut quota = subscription_room(limit, handle.config.max_subs, handle.config.budget,
-        wire_subscription_frame_limit(handle.config.socket.max_frame,
-        DEFAULT_REPLY_MAX)) ?=> |c| Short(c)
+    let limit = int.saturating_sub(
+        WIRE_SESSION_CEILING,
+        wire_fixed_pool_bytes(handle.config) + handle.config.n_granted,
+    )
+    let mut quota = subscription_room(
+        limit,
+        handle.config.max_subs,
+        handle.config.budget,
+        wire_subscription_frame_limit(handle.config.socket.max_frame, DEFAULT_REPLY_MAX),
+    )
+        ?=> |c| Short(c)
     let subscriber: Caller = clone(handle.caller)
-    let mut input = subscription_hold(mut quota, take subscriber, clone(key),
-        take arg) ?=> |c| Short(c)
+    let mut input = subscription_hold(mut quota, take subscriber, clone(key), take arg)
+        ?=> |c| Short(c)
     input.grants = Some(RoomGrants(root: latest.handle(owner.grants), hooks: owner.link.hooks))
     let (told, hear): (Sender[Admit], Receiver[Admit]) = channel.new(1u64)
     let closed = latest.new(arc.new(LocalJoin))
     let (token, progress): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let lease = match WireJoinLease(register: latest.handle(closed), retired: arc.new(RetiredJoin),
-        publisher: share_post(handle.publisher)) {
+    let lease = match WireJoinLease(
+        register: latest.handle(closed),
+        retired: arc.new(RetiredJoin),
+        publisher: share_post(handle.publisher),
+    ) {
         Ok(take held) => take held,
         Error(_) => return Error(Stopped),
     }
-    let join = Join(to: take port, told: take told, mark: None, closed: None, identity: None,
-        fence: None, progress: Some(DrainInbox(take progress)), taken: Some(take closed),
+    let join = Join(
+        to: take port,
+        told: take told,
+        mark: None,
+        closed: None,
+        identity: None,
+        fence: None,
+        progress: Some(DrainInbox(take progress)),
+        taken: Some(take closed),
         first: Some(JoinSubscribe(sub: LOCAL_SUB, generation: 1u64, input: take input)),
-        http_credit: None)
+        http_credit: None,
+    )
     if let Error(_) = send_input(handle.publisher, Joined(take join)) {
         return Error(Stopped)
     }
@@ -218,8 +298,14 @@ fn local_enter[S: codec, M: codec](handle: RoomHandle, random: Random, key: Byte
     if who == 0u64 {
         return Error(Stopped)
     }
-    Ok(LocalEntered(owner: take owner, lease: take lease, who, inbox: take inbox,
-        progress: take token, quota: take quota))
+    Ok(LocalEntered(
+        owner: take owner,
+        lease: take lease,
+        who,
+        inbox: take inbox,
+        progress: take token,
+        quota: take quota,
+    ))
 }
 
 fn local_event(mut m: LocalMember, take message: WireEvent) {

@@ -45,11 +45,17 @@ pub fn change_in_range(key: Bytes, low: Option[Bytes], high: Option[Bytes]) -> b
     true
 }
 
-pub fn admit_change[C, T](mut out: ChangeOutput[C, T], key: Bytes, width: u64) -> Result[bool,
-    types.Failure] {
+pub fn admit_change[C, T](
+    mut out: ChangeOutput[C, T],
+    key: Bytes,
+    width: u64,
+) -> Result[bool, types.Failure] {
     if let Some((rows, _)) = out.limits {
-        let filled = out.carried + list.len(out.rows) + list.len(out.trimmed) + list.len(
-            out.bounds) + list.len(out.incarnations)
+        let filled = out.carried
+            + list.len(out.rows)
+            + list.len(out.trimmed)
+            + list.len(out.bounds)
+            + list.len(out.incarnations)
         if filled == rows || (filled != 0 && width > out.remaining) {
             out.next = Some(types.copied(key)?)
             return Ok(false)
@@ -59,8 +65,13 @@ pub fn admit_change[C, T](mut out: ChangeOutput[C, T], key: Bytes, width: u64) -
     Ok(true)
 }
 
-pub fn page_change_rows[C, T](mut out: ChangeOutput[C, T], id: u32, mut left: page_walk.Walk,
-    mut right: page_walk.Walk, high: Option[Bytes]) -> Result[bool, types.Failure] {
+pub fn page_change_rows[C, T](
+    mut out: ChangeOutput[C, T],
+    id: u32,
+    mut left: page_walk.Walk,
+    mut right: page_walk.Walk,
+    high: Option[Bytes],
+) -> Result[bool, types.Failure] {
     let mut key: Bytes = list.new()
     // Unbounded: runs until an exit inside the body.
     loop forever {
@@ -88,8 +99,14 @@ pub fn page_change_rows[C, T](mut out: ChangeOutput[C, T], id: u32, mut left: pa
     Ok(true)
 }
 
-fn page_change_cell[C, T](mut out: ChangeOutput[C, T], key: Bytes, left: page_walk.Walk,
-    right: page_walk.Walk, comparison: Order, low: Option[Bytes]) -> Result[bool, types.Failure] {
+fn page_change_cell[C, T](
+    mut out: ChangeOutput[C, T],
+    key: Bytes,
+    left: page_walk.Walk,
+    right: page_walk.Walk,
+    comparison: Order,
+    low: Option[Bytes],
+) -> Result[bool, types.Failure] {
     if let Some(lower) = low {
         if key < lower {
             return Ok(true)
@@ -119,8 +136,13 @@ fn page_change_cell[C, T](mut out: ChangeOutput[C, T], key: Bytes, left: page_wa
     Ok(true)
 }
 
-fn page_change_trim[C, T](mut out: ChangeOutput[C, T], take first: Bytes, take end: Bytes,
-    low: Option[Bytes], high: Option[Bytes]) -> Result[bool, types.Failure] {
+fn page_change_trim[C, T](
+    mut out: ChangeOutput[C, T],
+    take first: Bytes,
+    take end: Bytes,
+    low: Option[Bytes],
+    high: Option[Bytes],
+) -> Result[bool, types.Failure] {
     let lo = match low {
         Some(edge) if first < edge => types.copied(edge)?,
         _ => take first
@@ -139,9 +161,15 @@ fn page_change_trim[C, T](mut out: ChangeOutput[C, T], take first: Bytes, take e
     Ok(true)
 }
 
-fn page_change_log[C, T](mut out: ChangeOutput[C, T], key: Bytes, left: page_walk.Walk,
-    right: page_walk.Walk, comparison: Order, low: Option[Bytes], high: Option[Bytes]) -> Result[
-    bool, types.Failure] {
+fn page_change_log[C, T](
+    mut out: ChangeOutput[C, T],
+    key: Bytes,
+    left: page_walk.Walk,
+    right: page_walk.Walk,
+    comparison: Order,
+    low: Option[Bytes],
+    high: Option[Bytes],
+) -> Result[bool, types.Failure] {
     let before: Option[View[Bytes]] = if comparison == Greater {
         None
     } else {
@@ -185,8 +213,13 @@ fn page_change_log[C, T](mut out: ChangeOutput[C, T], key: Bytes, left: page_wal
             None => old.next
         }
         if old.first < end {
-            if !page_change_trim(mut out, pager.log_key(id, old.first)?, pager.log_key(id, end)?,
-                low, high)? {
+            if !page_change_trim(
+                mut out,
+                pager.log_key(id, old.first)?,
+                pager.log_key(id, end)?,
+                low,
+                high,
+            )? {
                 return Ok(false)
             }
             let suffix = types.key_word(end)
@@ -207,18 +240,36 @@ fn page_change_log[C, T](mut out: ChangeOutput[C, T], key: Bytes, left: page_wal
     collection_row_changes(mut out, id, left, right, comparison, start, stop)
 }
 
-fn collection_row_changes[C, T](mut out: ChangeOutput[C, T], id: u32, left: page_walk.Walk,
-    right: page_walk.Walk, comparison: Order, start: Option[Bytes], stop: Option[Bytes]) -> Result[
-    bool, types.Failure] {
+fn collection_row_changes[C, T](
+    mut out: ChangeOutput[C, T],
+    id: u32,
+    left: page_walk.Walk,
+    right: page_walk.Walk,
+    comparison: Order,
+    start: Option[Bytes],
+    stop: Option[Bytes],
+) -> Result[bool, types.Failure] {
     // A Tiered side's Cold pages need the pager, which waits, so the walk
     // stops here and `tiered_changes` diffs these rows outside it.
     let before = comparison != Greater
     let after = comparison != Less
-    if (before && pages.unwrap_collection_descriptor(page_walk.value(left)).residency !=
-        ResidentMemory) || (after && pages.unwrap_collection_descriptor(page_walk.value(
-        right)).residency != ResidentMemory) {
-        out.deferred = Some(pager.TieredRowDiff(id, start: clone(start), stop: clone(stop), before,
-            after))
+    if (
+        before
+            && pages.unwrap_collection_descriptor(page_walk.value(left)).residency != ResidentMemory
+    )
+        || (
+            after
+                && pages.unwrap_collection_descriptor(page_walk.value(right)).residency
+                    != ResidentMemory
+        ) {
+        out
+            .deferred = Some(pager.TieredRowDiff(
+            id,
+            start: clone(start),
+            stop: clone(stop),
+            before,
+            after,
+        ))
         return Ok(false)
     }
     let mut from = if comparison == Greater {
@@ -243,9 +294,14 @@ pub type Incarnation: shareable + send {
     collections: List[u32]
 }
 
-pub fn walk_page_changes[C, T](mut out: ChangeOutput[C, T], before: Option[View[pages.PageTree]],
-    after: pages.PageTree, low: Option[Bytes], high: Option[Bytes], resets: Map[u32, Option[
-    Incarnation]]) -> Result[(), types.Failure] {
+pub fn walk_page_changes[C, T](
+    mut out: ChangeOutput[C, T],
+    before: Option[View[pages.PageTree]],
+    after: pages.PageTree,
+    low: Option[Bytes],
+    high: Option[Bytes],
+    resets: Map[u32, Option[Incarnation]],
+) -> Result[(), types.Failure] {
     let low_id: Option[Bytes] = match low {
         None => None,
         Some(key) => Some(clone(list.slice(key, 0, order.min(4, list.len(key))))),
@@ -292,8 +348,15 @@ pub fn walk_page_changes[C, T](mut out: ChangeOutput[C, T], before: Option[View[
             CellCollection => page_change_cell(mut out, key, left, right, comparison, low)?,
             LogCollection => page_change_log(mut out, key, left, right, comparison, low, high)?,
             _ => if comparison != Equal || pages.compare_row_versions(left, right) != Equal {
-                collection_row_changes(mut out, list.word_be(key, 0), left, right, comparison,
-                    diff_bound(low, key), diff_bound(high, key))?
+                collection_row_changes(
+                    mut out,
+                    list.word_be(key, 0),
+                    left,
+                    right,
+                    comparison,
+                    diff_bound(low, key),
+                    diff_bound(high, key),
+                )?
             } else {
                 true
             },
@@ -322,20 +385,36 @@ pub type ChangeOutput[C, T] {
     trim: fn(take Bytes, take Bytes) -> T
 }
 
-pub fn change_output[C, T](limits: Option[(u64, u64)], row: fn(take Bytes, take Option[Arc[
-    Bytes]]) -> C, trim: fn(take Bytes, take Bytes) -> T) -> ChangeOutput[C, T] {
+pub fn change_output[C, T](
+    limits: Option[(u64, u64)],
+    row: fn(take Bytes, take Option[Arc[Bytes]]) -> C,
+    trim: fn(take Bytes, take Bytes) -> T,
+) -> ChangeOutput[C, T] {
     let remaining = match limits {
         Some((_, limit)) => limit,
         None => 0u64
     }
-    ChangeOutput(rows: list.new(), trimmed: list.new(), bounds: list.new(),
-        incarnations: list.new(), remaining: remaining, limits: limits, next: None, carried: 0,
-        deferred: None, row: row, trim: trim)
+    ChangeOutput(
+        rows: list.new(),
+        trimmed: list.new(),
+        bounds: list.new(),
+        incarnations: list.new(),
+        remaining: remaining,
+        limits: limits,
+        next: None,
+        carried: 0,
+        deferred: None,
+        row: row,
+        trim: trim,
+    )
 }
 
-pub fn compare_page_collections[C, T](before: pages.PageTree, after: pages.PageTree, row: fn(
-    take Bytes, take Option[Arc[Bytes]]) -> C, trim: fn(take Bytes, take Bytes) -> T) -> Result[
-    ChangeOutput[C, T], types.Failure] {
+pub fn compare_page_collections[C, T](
+    before: pages.PageTree,
+    after: pages.PageTree,
+    row: fn(take Bytes, take Option[Arc[Bytes]]) -> C,
+    trim: fn(take Bytes, take Bytes) -> T,
+) -> Result[ChangeOutput[C, T], types.Failure] {
     if pages.tree_stamp(before) == pages.tree_stamp(after) {
         return Ok(change_output(None, row, trim))
     }
@@ -349,18 +428,27 @@ pub fn compare_page_collections[C, T](before: pages.PageTree, after: pages.PageT
 // inline, and collects every Tiered collection (including replay-overlaid
 // Tiered collections whose base descriptor did not move) into `deferred`
 // without stopping at the first Tiered collection.
-pub fn catch_up_compare_collections[C, T](before: pages.PageTree, after: pages.PageTree,
-    skip_ids: List[u32], row: fn(take Bytes, take Option[Arc[Bytes]]) -> C, trim: fn(take Bytes,
-    take Bytes) -> T) -> Result[(ChangeOutput[C, T], List[pager.TieredRowDiff]), types.Failure] {
-    let has_replay = (if let Some(_) = view before.replay {
-        true
-    } else {
-        false
-    }) || (if let Some(_) = view after.replay {
-        true
-    } else {
-        false
-    })
+pub fn catch_up_compare_collections[C, T](
+    before: pages.PageTree,
+    after: pages.PageTree,
+    skip_ids: List[u32],
+    row: fn(take Bytes, take Option[Arc[Bytes]]) -> C,
+    trim: fn(take Bytes, take Bytes) -> T,
+) -> Result[(ChangeOutput[C, T], List[pager.TieredRowDiff]), types.Failure] {
+    let has_replay = (
+        if let Some(_) = view before.replay {
+            true
+        } else {
+            false
+        }
+    )
+        || (
+            if let Some(_) = view after.replay {
+                true
+            } else {
+                false
+            }
+        )
     if pages.tree_stamp(before) == pages.tree_stamp(after) && !has_replay {
         return Ok((change_output(None, row, trim), list.new()))
     }
@@ -409,8 +497,13 @@ pub fn catch_up_compare_collections[C, T](before: pages.PageTree, after: pages.P
     Ok((take out, take deferred))
 }
 
-fn defer_replay_overlays(tree: pages.PageTree, before: pages.PageTree, after: pages.PageTree,
-    skip_ids: List[u32], mut deferred: List[pager.TieredRowDiff]) -> Result[(), types.Failure] {
+fn defer_replay_overlays(
+    tree: pages.PageTree,
+    before: pages.PageTree,
+    after: pages.PageTree,
+    skip_ids: List[u32],
+    mut deferred: List[pager.TieredRowDiff],
+) -> Result[(), types.Failure] {
     let Some(overlays) = view tree.replay else {
         return Ok(())
     }
@@ -439,8 +532,16 @@ fn defer_replay_overlays(tree: pages.PageTree, before: pages.PageTree, after: pa
             None => false,
         }
         if has_before || has_after {
-            list.push(mut deferred, pager.TieredRowDiff(id: id, start: None, stop: None,
-                before: has_before, after: has_after))
+            list.push(
+                mut deferred,
+                pager.TieredRowDiff(
+                    id: id,
+                    start: None,
+                    stop: None,
+                    before: has_before,
+                    after: has_after,
+                ),
+            )
         }
     }
     Ok(())

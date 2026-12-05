@@ -135,8 +135,10 @@ fn partition_name(p: u64) -> String {
 fn partition(take job: Partition) -> u64 waits {
     let Partition(d: d, p: p, clock: clock, timed: timed, hello: hello) = take job
     let mut file = result.unwrap(host.open(d, partition_name(p), Write))
-    let (c, input): (Client[Commit], Inbox[Commit]) = result.unwrap(conn.new(COMMIT_CAP,
-        bytes COMMIT_CAP * 64))
+    let (
+        c,
+        input,
+    ): (Client[Commit], Inbox[Commit]) = result.unwrap(conn.new(COMMIT_CAP, bytes COMMIT_CAP * 64))
     result.unwrap(conn.send(hello, take c))
     let _ = take hello
     let mut groups = 0u64
@@ -325,8 +327,11 @@ fn session(take job: Session) -> u64 waits {
                 let Some(take t) = list.pop(mut tools) else {
                     fail("no tool")
                 }
-                let c = Call(tool: take t, size: size_of(req[24 + i]), seed: int.wrapping_add(seed,
-                    i))
+                let c = Call(
+                    tool: take t,
+                    size: size_of(req[24 + i]),
+                    seed: int.wrapping_add(seed, i),
+                )
                 list.push(mut jobs, task.spawn(tasks, bytes 4096, take c, call_task))
             }
             while let Some(take h) = list.pop(mut jobs) {
@@ -419,13 +424,21 @@ fn front(take job: Front) -> u64 waits {
         more: more,
     ) = take job
     // An inbox does not cross: the root sends the partitions' clients here.
-    let (c, wiring): (Client[Client[Commit]], Inbox[Client[Commit]]) = result.unwrap(conn.new(
-        partitions, bytes 0))
-    let (sockets, incoming): (Client[Socket], Inbox[Socket]) = result.unwrap(conn.new(if mine == 0 {
-        1
-    } else {
-        mine
-    }, bytes 0))
+    let (
+        c,
+        wiring,
+    ): (
+        Client[Client[Commit]],
+        Inbox[Client[Commit]],
+    ) = result.unwrap(conn.new(partitions, bytes 0))
+    let (sockets, incoming): (Client[Socket], Inbox[Socket]) = result.unwrap(conn.new(
+        if mine == 0 {
+            1
+        } else {
+            mine
+        },
+        bytes 0,
+    ))
     result.unwrap(conn.send(hello, FrontWiring(commits: take c, sockets: take sockets)))
     let _ = take hello
     let mut commits: List[Client[Commit]] = list.new()
@@ -445,8 +458,8 @@ fn front(take job: Front) -> u64 waits {
         let s = result.unwrap(conn.receive(incoming))
         let (rh, wh) = net.split(take s)
         let mut r = take rh
-        if !read_hello(mut r, mut hello_buf, At(clock, host.mono_ns(clock) + HELLO_NS)) ||
-            list.word_le(hello_buf, 0) >= sessions {
+        if !read_hello(mut r, mut hello_buf, At(clock, host.mono_ns(clock) + HELLO_NS))
+            || list.word_le(hello_buf, 0) >= sessions {
             result.unwrap(conn.send(more, me))
             continue
         }
@@ -502,9 +515,18 @@ type OwnedSession: cross {
 }
 
 fn owned_session(take job: OwnedSession) -> u64 waits {
-    let OwnedSession(tasks: tasks, nw: nw, clock: clock, socket: take socket, sessions: sessions,
-        registration: registration, svc: svc, tool_port: tool_port, par: par,
-        ready_ack: ready_ack) = take job
+    let OwnedSession(
+        tasks: tasks,
+        nw: nw,
+        clock: clock,
+        socket: take socket,
+        sessions: sessions,
+        registration: registration,
+        svc: svc,
+        tool_port: tool_port,
+        par: par,
+        ready_ack: ready_ack,
+    ) = take job
     let (take rh, take w) = net.split(take socket)
     let mut r = take rh
     let mut hello: Bytes = list.with_capacity(8)
@@ -513,25 +535,50 @@ fn owned_session(take job: OwnedSession) -> u64 waits {
     } else {
         FILLED
     }
-    let (assign, wiring): (Client[Client[Commit]], Inbox[Client[Commit]]) = result.unwrap(conn.new(
-        1, bytes 0))
+    let (
+        assign,
+        wiring,
+    ): (Client[Client[Commit]], Inbox[Client[Commit]]) = result.unwrap(conn.new(1, bytes 0))
     result.unwrap(conn.send(registration, Registration(sid: sid, assign: take assign)))
     if sid >= sessions {
         return 0
     }
     let _ = take registration
     let commit = result.unwrap(conn.receive(wiring))
-    session(Session(tasks: tasks, nw: nw, clock: clock, r: take r, w: take w, sid: sid,
-        commit: take commit, svc: svc, tool_port: tool_port, par: par, ready_ack: ready_ack))
+    session(Session(
+        tasks: tasks,
+        nw: nw,
+        clock: clock,
+        r: take r,
+        w: take w,
+        sid: sid,
+        commit: take commit,
+        svc: svc,
+        tool_port: tool_port,
+        par: par,
+        ready_ack: ready_ack,
+    ))
 }
 
-fn serve_clients(tasks: Tasks, nw: Net, clock: Clock, port: u64, sessions: u64, tool_port: u64,
-    par: bool, ready_ack: bool, commits: List[Client[Commit]], svc: Client[SvcReq]) -> u64 waits {
+fn serve_clients(
+    tasks: Tasks,
+    nw: Net,
+    clock: Clock,
+    port: u64,
+    sessions: u64,
+    tool_port: u64,
+    par: bool,
+    ready_ack: bool,
+    commits: List[Client[Commit]],
+    svc: Client[SvcReq],
+) -> u64 waits {
     let (take l, _) = result.unwrap(host.listen(nw, local_addr(port), 4096))
     let mut listener = take l
     let mut jobs: List[Task[u64]] = list.new()
-    let (registration, clients): (Client[Registration], Inbox[Registration]) = result.unwrap(
-        conn.new(1, bytes 0))
+    let (
+        registration,
+        clients,
+    ): (Client[Registration], Inbox[Registration]) = result.unwrap(conn.new(1, bytes 0))
     let mut accepted = 0u64
     let per = if par {
         PAR_SESSION_BYTES
@@ -540,9 +587,18 @@ fn serve_clients(tasks: Tasks, nw: Net, clock: Clock, port: u64, sessions: u64, 
     }
     while accepted < sessions {
         let (take socket, _) = result.unwrap(host.accept(mut listener, Never))
-        let one = OwnedSession(tasks: tasks, nw: nw, clock: clock, socket: take socket,
-            sessions: sessions, registration: conn.client(registration), svc: conn.client(svc),
-            tool_port: tool_port, par: par, ready_ack: ready_ack)
+        let one = OwnedSession(
+            tasks: tasks,
+            nw: nw,
+            clock: clock,
+            socket: take socket,
+            sessions: sessions,
+            registration: conn.client(registration),
+            svc: conn.client(svc),
+            tool_port: tool_port,
+            par: par,
+            ready_ack: ready_ack,
+        )
         let h = result.unwrap(task.spawn_unit(tasks, bytes per, take one, owned_session))
         let reg = result.unwrap(conn.receive(clients))
         if reg.sid < sessions {
@@ -566,8 +622,14 @@ fn join_all(take pending: List[Task[u64]]) -> u64 waits {
     sum
 }
 
-pub fn main(tasks: Tasks, nw: Net, clock: Clock, err: Stderr, d: Dir, argv: Args) -> Result[(),
-    Exit] waits {
+pub fn main(
+    tasks: Tasks,
+    nw: Net,
+    clock: Clock,
+    err: Stderr,
+    d: Dir,
+    argv: Args,
+) -> Result[(), Exit] waits {
     let port = arg(argv, 0)
     let sessions = arg(argv, 1)
     if sessions == 0 {
@@ -583,26 +645,37 @@ pub fn main(tasks: Tasks, nw: Net, clock: Clock, err: Stderr, d: Dir, argv: Args
         false
     }
     // Partitions and the service first: each session unit needs their clients.
-    let (ph, ph_in): (Client[Client[Commit]], Inbox[Client[Commit]]) = result.unwrap(conn.new(
-        partitions, bytes 0))
+    let (
+        ph,
+        ph_in,
+    ): (
+        Client[Client[Commit]],
+        Inbox[Client[Commit]],
+    ) = result.unwrap(conn.new(partitions, bytes 0))
     let mut parts: List[Task[u64]] = list.new()
     let mut commits: List[Client[Commit]] = list.new()
     for p in 0 .. partitions {
         let job = Partition(d: d, p: p, clock: clock, timed: k == 0, hello: conn.client(ph))
-        list.push(mut parts, result.unwrap(task.spawn_unit(tasks, bytes COMMIT_BYTES, take job,
-            partition)))
+        list.push(
+            mut parts,
+            result.unwrap(task.spawn_unit(tasks, bytes COMMIT_BYTES, take job, partition)),
+        )
         list.push(mut commits, result.unwrap(conn.receive(ph_in)))
     }
-    let (sh, sh_in): (Client[Client[SvcReq]], Inbox[Client[SvcReq]]) = result.unwrap(conn.new(1,
-        bytes 0))
-    let svc_task = result.unwrap(task.spawn_unit(tasks, bytes UNIT_BYTES, Service(hello: take sh),
-        service))
+    let (
+        sh,
+        sh_in,
+    ): (Client[Client[SvcReq]], Inbox[Client[SvcReq]]) = result.unwrap(conn.new(1, bytes 0))
+    let svc_task = result
+        .unwrap(task.spawn_unit(tasks, bytes UNIT_BYTES, Service(hello: take sh), service))
     let svc = result.unwrap(conn.receive(sh_in))
     let turns = if k == 0 {
         serve_clients(tasks, nw, clock, port, sessions, tool_port, par, ready_ack, commits, svc)
     } else {
-        let (fh, fh_in): (Client[FrontWiring], Inbox[FrontWiring]) = result.unwrap(conn.new(1,
-            bytes 0))
+        let (
+            fh,
+            fh_in,
+        ): (Client[FrontWiring], Inbox[FrontWiring]) = result.unwrap(conn.new(1, bytes 0))
         let per = if par {
             PAR_SESSION_BYTES
         } else {
@@ -628,8 +701,11 @@ pub fn main(tasks: Tasks, nw: Net, clock: Clock, err: Stderr, d: Dir, argv: Args
                 hello: conn.client(fh),
                 more: conn.client(more),
             )
-            list.push(mut fronts, result.unwrap(task.spawn_unit(tasks, bytes UNIT_BYTES + mine *
-                per, take job, front)))
+            list.push(
+                mut fronts,
+                result
+                    .unwrap(task.spawn_unit(tasks, bytes UNIT_BYTES + mine * per, take job, front)),
+            )
             let FrontWiring(commits: wiring, sockets: sockets) = result.unwrap(conn.receive(fh_in))
             list.push(mut clients, take sockets)
             for p in 0 .. partitions {

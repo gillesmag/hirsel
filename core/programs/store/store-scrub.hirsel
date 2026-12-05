@@ -20,15 +20,22 @@ pub type ScrubSegmentInput {
     unknown_room: u64
 }
 
-pub fn scrub_segment_input(take input: format.JournalInput, take path: String,
-    context: format.DiskContext, end: u64) -> ScrubSegmentInput {
+pub fn scrub_segment_input(
+    take input: format.JournalInput,
+    take path: String,
+    context: format.DiskContext,
+    end: u64,
+) -> ScrubSegmentInput {
     ScrubSegmentInput(input: take input, path: take path, context, end, unknown_room: 0u64)
 }
 
 // Checks one journal frame in a live segment up to `reading.end`. None means
 // the segment reached `reading.end` cleanly.
-pub fn scrub_segment_frame(mut reading: ScrubSegmentInput, at: u64, mut spent: u64) -> Result[
-    Option[u64], types.Failure] waits {
+pub fn scrub_segment_frame(
+    mut reading: ScrubSegmentInput,
+    at: u64,
+    mut spent: u64,
+) -> Result[Option[u64], types.Failure] waits {
     if at >= reading.end {
         return Ok(None)
     }
@@ -41,8 +48,16 @@ pub fn scrub_segment_frame(mut reading: ScrubSegmentInput, at: u64, mut spent: u
     if frame.size > reading.end - at - 16u64 {
         return Error(format.disk_fault(reading.path, at, Truncated))
     }
-    let _ = disk_stream_payload_counted(mut reading.input, reading.path, reading.context, at, head,
-        frame, 0u64, mut spent)?
+    let _ = disk_stream_payload_counted(
+        mut reading.input,
+        reading.path,
+        reading.context,
+        at,
+        head,
+        frame,
+        0u64,
+        mut spent,
+    )?
     if frame.kind != 0x0011u16 && frame.kind != 0x0013u16 {
         reading.unknown_room = int.saturating_add(reading.unknown_room, 16u64 + frame.size)
         if reading.unknown_room > UNKNOWN_ROOM {
@@ -52,8 +67,10 @@ pub fn scrub_segment_frame(mut reading: ScrubSegmentInput, at: u64, mut spent: u
     Ok(Some(at + 16u64 + frame.size))
 }
 
-pub fn combine_scrub_segment_lease(export_span: Option[(u64, u64)], scrubs: List[Arc[
-    ScrubLease]]) -> Option[(u64, u64)] {
+pub fn combine_scrub_segment_lease(
+    export_span: Option[(u64, u64)],
+    scrubs: List[Arc[ScrubLease]],
+) -> Option[(u64, u64)] {
     let mut combined = export_span
     for held in scrubs {
         if let Some((from, through)) = held.segments {
@@ -66,8 +83,10 @@ pub fn combine_scrub_segment_lease(export_span: Option[(u64, u64)], scrubs: List
     combined
 }
 
-pub fn scrub_segment_first(export_first: Option[u64], scrubs: List[Arc[ScrubLease]]) -> Option[
-    u64] {
+pub fn scrub_segment_first(
+    export_first: Option[u64],
+    scrubs: List[Arc[ScrubLease]],
+) -> Option[u64] {
     let mut first = export_first
     for held in scrubs {
         if let Some((from, _)) = held.segments {
@@ -112,19 +131,38 @@ type ScrubNamed {
     last_row: u64
 }
 
-pub fn scrub_input(take input: format.JournalInput, take path: String, context: format.DiskContext,
-    take checked_pack: PackScan, take expected: List[page_layout.PagePtr]) -> Result[ScrubInput,
-    types.Failure] {
-    let scratch = disk_allocation(scoped fn() -> Result[Bytes, types.Failure] {
-        let mut zeroed: Bytes = list.with_capacity(32)
-        for _ in 0u64 .. 32 {
-            list.push(mut zeroed, 0u8)
-        }
-        Ok(take zeroed)
-    })?
-    Ok(ScrubInput(input: take input, path: take path, context: context,
-        checked_pack: take checked_pack, expected: take expected, slot: 0, named: ScrubNamed(
-        scratch: take scratch, frames: 0, rows: 0, row_count: 0, prev_index: 0, last_row: 0)))
+pub fn scrub_input(
+    take input: format.JournalInput,
+    take path: String,
+    context: format.DiskContext,
+    take checked_pack: PackScan,
+    take expected: List[page_layout.PagePtr],
+) -> Result[ScrubInput, types.Failure] {
+    let scratch = disk_allocation(
+        scoped fn() -> Result[Bytes, types.Failure] {
+            let mut zeroed: Bytes = list.with_capacity(32)
+            for _ in 0u64 .. 32 {
+                list.push(mut zeroed, 0u8)
+            }
+            Ok(take zeroed)
+        },
+    )?
+    Ok(ScrubInput(
+        input: take input,
+        path: take path,
+        context: context,
+        checked_pack: take checked_pack,
+        expected: take expected,
+        slot: 0,
+        named: ScrubNamed(
+            scratch: take scratch,
+            frames: 0,
+            rows: 0,
+            row_count: 0,
+            prev_index: 0,
+            last_row: 0,
+        ),
+    ))
 }
 
 fn scrub_chain(mut scratch: Bytes, digest: u64, offset: u64, len: u64, stamp: u64) -> u64 {
@@ -137,17 +175,35 @@ fn scrub_chain(mut scratch: Bytes, digest: u64, offset: u64, len: u64, stamp: u6
 
 // One PACK_INDEX frame of a class-3 or class-4 pack: its envelope, its place
 // in the chain of index frames, and its rows folded for the pack's end.
-fn scrub_index_frame(mut reading: ScrubInput, at: u64, mut spent: u64) -> Result[u64,
-    types.Failure] waits {
+fn scrub_index_frame(
+    mut reading: ScrubInput,
+    at: u64,
+    mut spent: u64,
+) -> Result[u64, types.Failure] waits {
     let head = scrub_prefix(mut reading.input, reading.path, at, 16, mut spent)?
     let frame = disk_read_frame_head(reading.path, head, at)?
     if frame.size > format.PACK_INDEX_LIMIT {
         return Error(format.disk_fault(reading.path, at, Malformed))
     }
-    let payload = disk_stream_payload_counted(mut reading.input, reading.path, reading.context, at,
-        head, frame, frame.size, mut spent)?
-    let _ = scan_pack_frame(mut reading.checked_pack, reading.path, at, frame.kind, frame.flags,
-        frame.size, payload)?
+    let payload = disk_stream_payload_counted(
+        mut reading.input,
+        reading.path,
+        reading.context,
+        at,
+        head,
+        frame,
+        frame.size,
+        mut spent,
+    )?
+    let _ = scan_pack_frame(
+        mut reading.checked_pack,
+        reading.path,
+        at,
+        frame.kind,
+        frame.flags,
+        frame.size,
+        payload,
+    )?
     let row_kind = if reading.checked_pack.class == 3 {
         0x21u8
     } else {
@@ -163,8 +219,15 @@ fn scrub_index_frame(mut reading: ScrubInput, at: u64, mut spent: u64) -> Result
         if row.kind != row_kind {
             return Error(format.disk_fault(reading.path, at, Malformed))
         }
-        reading.named.rows = scrub_chain(mut reading.named.scratch, reading.named.rows, row.offset,
-            int.widen(row.len), row.stamp)
+        reading
+            .named
+            .rows = scrub_chain(
+            mut reading.named.scratch,
+            reading.named.rows,
+            row.offset,
+            int.widen(row.len),
+            row.stamp,
+        )
         reading.named.row_count += 1
         reading.named.last_row = row.offset
     }
@@ -172,25 +235,38 @@ fn scrub_index_frame(mut reading: ScrubInput, at: u64, mut spent: u64) -> Result
     Ok(at + 16 + frame.size)
 }
 
-pub fn scrub_pack_pointers(known: PageLocations, seq: u64) -> Result[List[page_layout.PagePtr],
-    types.Failure] {
+pub fn scrub_pack_pointers(
+    known: PageLocations,
+    seq: u64,
+) -> Result[List[page_layout.PagePtr], types.Failure] {
     let mut expected: List[page_layout.PagePtr] = list.new()
-    let mut members = std.omap.range(known.members.values, Included((seq, 0u64)), Included((seq,
-        18446744073709551615u64)))
+    let mut members = std.omap.range(
+        known.members.values,
+        Included((seq, 0u64)),
+        Included((seq, 18446744073709551615u64)),
+    )
     // Unbounded: walks a cursor until its rows run out.
     while let Some(((_, stamp), _)) = std.omap.next(mut members) forever {
         let location = option.unwrap(disk_index_get(known.frames, stamp))
         types.capacity(list.try_reserve(mut expected, 1))?
         list.push(mut expected, location.place)
     }
-    list.sort(mut expected, fn(a: page_layout.PagePtr, b: page_layout.PagePtr) -> Order {
-        order.compare(a.offset, b.offset)
-    })
+    list.sort(
+        mut expected,
+        fn(a: page_layout.PagePtr, b: page_layout.PagePtr) -> Order {
+            order.compare(a.offset, b.offset)
+        },
+    )
     Ok(take expected)
 }
 
-pub fn scrub_prefix(mut input: format.JournalInput, path: String, offset: u64, width: u64,
-    mut spent: u64) -> Result[Bytes, types.Failure] waits {
+pub fn scrub_prefix(
+    mut input: format.JournalInput,
+    path: String,
+    offset: u64,
+    width: u64,
+    mut spent: u64,
+) -> Result[Bytes, types.Failure] waits {
     let available = order.min(width, format.journal_input_size(input) - offset)
     let raw = journal_read_prefix(mut input, path, offset, available, mut spent)?
     if available < width {
@@ -201,38 +277,57 @@ pub fn scrub_prefix(mut input: format.JournalInput, path: String, offset: u64, w
 
 // None is the pack's end, after its frame count and payload bytes match the
 // record the generation listed.
-pub fn scrub_frame(mut reading: ScrubInput, frames: u64, payload_bytes: u64, at: u64,
-    mut spent: u64) -> Result[Option[u64], types.Failure] waits {
+pub fn scrub_frame(
+    mut reading: ScrubInput,
+    frames: u64,
+    payload_bytes: u64,
+    at: u64,
+    mut spent: u64,
+) -> Result[Option[u64], types.Failure] waits {
     let has_pointer = reading.slot < list.len(reading.expected)
     if at >= format.journal_input_size(reading.input) {
         if has_pointer {
-            return Error(
-                format.disk_fault(reading.path, reading.expected[reading.slot].offset, Checksum))
+            return Error(format.disk_fault(
+                reading.path,
+                reading.expected[reading.slot].offset,
+                Checksum,
+            ))
         }
         if !pack_scan_finished(reading.checked_pack, frames, payload_bytes, at) {
             return Error(format.disk_fault(reading.path, at, Malformed))
         }
-        if reading.checked_pack.class >= 3 && (reading.named.row_count != frames ||
-            reading.named.rows != reading.named.frames) {
+        if reading.checked_pack.class >= 3
+            && (reading.named.row_count != frames || reading.named.rows != reading.named.frames) {
             return Error(format.disk_fault(reading.path, reading.checked_pack.index, Checksum))
         }
         return Ok(None)
     }
     if reading.checked_pack.class >= 3 && at >= reading.checked_pack.index {
         if has_pointer {
-            return Error(
-                format.disk_fault(reading.path, reading.expected[reading.slot].offset, Checksum))
+            return Error(format.disk_fault(
+                reading.path,
+                reading.expected[reading.slot].offset,
+                Checksum,
+            ))
         }
         return Ok(Some(scrub_index_frame(mut reading, at, mut spent)?))
     }
     let check_pointer = has_pointer && reading.expected[reading.slot].offset == at
-    let frame = read_pack_frame(mut reading.input, reading.path, reading.context,
-        mut reading.checked_pack, at, check_pointer, mut spent)?
+    let frame = read_pack_frame(
+        mut reading.input,
+        reading.path,
+        reading.context,
+        mut reading.checked_pack,
+        at,
+        check_pointer,
+        mut spent,
+    )?
     if check_pointer {
         let pointer = reading.expected[reading.slot]
         let width: u64 = int.widen(pointer.len)
-        if frame.stamp != Some(pointer.stamp) || width != frame.size || pointer.checksum !=
-            frame.checksum {
+        if frame.stamp != Some(pointer.stamp)
+            || width != frame.size
+            || pointer.checksum != frame.checksum {
             return Error(format.disk_fault(reading.path, at, Checksum))
         }
         reading.slot += 1
@@ -240,13 +335,23 @@ pub fn scrub_frame(mut reading: ScrubInput, frames: u64, payload_bytes: u64, at:
     let end = at + 16 + frame.size
     if reading.checked_pack.class >= 3 {
         if let Some(stamp) = frame.stamp {
-            reading.named.frames = scrub_chain(mut reading.named.scratch, reading.named.frames, at,
-                frame.size, stamp)
+            reading
+                .named
+                .frames = scrub_chain(
+                mut reading.named.scratch,
+                reading.named.frames,
+                at,
+                frame.size,
+                stamp,
+            )
         }
     }
     if reading.slot < list.len(reading.expected) && reading.expected[reading.slot].offset < end {
-        return Error(
-            format.disk_fault(reading.path, reading.expected[reading.slot].offset, Checksum))
+        return Error(format.disk_fault(
+            reading.path,
+            reading.expected[reading.slot].offset,
+            Checksum,
+        ))
     }
     Ok(Some(end))
 }
@@ -257,9 +362,15 @@ type ScannedPackFrame {
     checksum: u64
 }
 
-pub fn read_pack_frame(mut input: format.JournalInput, path: String, context: format.DiskContext,
-    mut checked_pack: PackScan, at: u64, check_pointer: bool, mut spent: u64) -> Result[
-    ScannedPackFrame, types.Failure] waits {
+pub fn read_pack_frame(
+    mut input: format.JournalInput,
+    path: String,
+    context: format.DiskContext,
+    mut checked_pack: PackScan,
+    at: u64,
+    check_pointer: bool,
+    mut spent: u64,
+) -> Result[ScannedPackFrame, types.Failure] waits {
     let head = scrub_prefix(mut input, path, at, 16, mut spent)?
     let frame = disk_read_frame_head(path, head, at)?
     let keep = if frame.kind == checked_pack.kind {
@@ -268,18 +379,47 @@ pub fn read_pack_frame(mut input: format.JournalInput, path: String, context: fo
         0
     }
     let (take stamp_bytes, checksum) = if check_pointer && frame.kind == checked_pack.kind {
-        let mut captured = disk_allocation(scoped fn() -> Result[Bytes, types.Failure] {
-            Ok(list.with_capacity(keep))
-        })?
-        let plain = scrub_payload(mut input, path, context, at, head, frame, 8 -
-            checked_pack.stamp_at, mut captured, mut spent)?
+        let mut captured = disk_allocation(
+            scoped fn() -> Result[Bytes, types.Failure] {
+                Ok(list.with_capacity(keep))
+            },
+        )?
+        let plain = scrub_payload(
+            mut input,
+            path,
+            context,
+            at,
+            head,
+            frame,
+            8 - checked_pack.stamp_at,
+            mut captured,
+            mut spent,
+        )?
         (take captured, plain)
     } else {
-        (disk_stream_payload_counted(mut input, path, context, at, head, frame, keep, mut spent)?,
-            0u64)
+        (
+            disk_stream_payload_counted(
+                mut input,
+                path,
+                context,
+                at,
+                head,
+                frame,
+                keep,
+                mut spent,
+            )?,
+            0u64,
+        )
     }
-    let stamp = scan_pack_frame(mut checked_pack, path, at, frame.kind, frame.flags, frame.size,
-        stamp_bytes)?
+    let stamp = scan_pack_frame(
+        mut checked_pack,
+        path,
+        at,
+        frame.kind,
+        frame.flags,
+        frame.size,
+        stamp_bytes,
+    )?
     Ok(ScannedPackFrame(stamp, size: frame.size, checksum))
 }
 
@@ -287,16 +427,26 @@ pub fn read_pack_frame(mut input: format.JournalInput, path: String, context: fo
 // that a located pointer carries, over the payload from skip on (a PAGE's
 // whole payload, a BLOB's body after its stamp). keep bytes of the payload
 // go to captured.
-fn scrub_payload(mut input: format.JournalInput, path: String, context: format.DiskContext,
-    offset: u64, head: Bytes, frame: format.DiskFrameHead, skip: u64, mut captured: Bytes,
-    mut spent: u64) -> Result[u64, types.Failure] waits {
+fn scrub_payload(
+    mut input: format.JournalInput,
+    path: String,
+    context: format.DiskContext,
+    offset: u64,
+    head: Bytes,
+    frame: format.DiskFrameHead,
+    skip: u64,
+    mut captured: Bytes,
+    mut spent: u64,
+) -> Result[u64, types.Failure] waits {
     if frame.size > format.journal_input_size(input) - offset - 16 {
         return Error(format.disk_fault(path, offset, Truncated))
     }
     let keep = list.capacity(captured)
-    let mut check = disk_allocation(scoped fn() -> Result[std.check.Xxh3, types.Failure] {
-        types.capacity(format.disk_check_start(context, offset, head))
-    })?
+    let mut check = disk_allocation(
+        scoped fn() -> Result[std.check.Xxh3, types.Failure] {
+            types.capacity(format.disk_check_start(context, offset, head))
+        },
+    )?
     let mut plain = std.check.start()
     let begin = offset + 16
     let end = begin + frame.size
@@ -316,8 +466,10 @@ fn scrub_payload(mut input: format.JournalInput, path: String, context: format.D
         }
         if list.len(captured) < keep {
             let capture = order.min(part, keep - list.len(captured))
-            list.append(mut captured, list.slice(format.journal_input_chunk(input), start, start +
-                capture))
+            list.append(
+                mut captured,
+                list.slice(format.journal_input_chunk(input), start, start + capture),
+            )
         }
         at += part
         spent = int.saturating_add(spent, part)

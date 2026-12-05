@@ -97,8 +97,10 @@ fn cname_chain_limit_refuses_the_matching_alias_case() -> Result[(), String] {
     let (take start, _) = plan_next(plan(result.unwrap(name("x")), A, config), Start)
     // x IN CNAME y, then y IN A 192.0.2.1.
     let mut response: Bytes = list.new()
-    assert(hex.decode(mut response,
-        b"00008000000100020000000001780000010001c00c000500010000003c0003017900017900000100010000003c0004c0000201"))
+    assert(hex.decode(
+        mut response,
+        b"00008000000100020000000001780000010001c00c000500010000003c0003017900017900000100010000003c0004c0000201",
+    ))
     match plan_next(take start, Reply(take response)) {
         (_, Fail(CnameLimit)) => Ok(()),
         _ => Error("accepted a CNAME with a zero alias budget"),

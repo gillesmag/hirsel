@@ -5,9 +5,20 @@ fn front_with(name: String, forward: operator.Forward) -> operator.Front {
 }
 
 fn group_with_front(name: String, listen: String, take front: operator.Front) -> NewGroup {
-    NewGroup(name: string.from(name), tenant: "t", workdir: string.from(name), author: Trusted,
-        listen: string.from(listen), fronts: [take front], store: string.new(), memory: None,
-        assembly: image(), activation: 1u64, args: list.new(), record: None)
+    NewGroup(
+        name: string.from(name),
+        tenant: "t",
+        workdir: string.from(name),
+        author: Trusted,
+        listen: string.from(listen),
+        fronts: [take front],
+        store: string.new(),
+        memory: None,
+        assembly: image(),
+        activation: 1u64,
+        args: list.new(),
+        record: None,
+    )
 }
 
 fn refuse_front_registrations(mut r: Rig, name: String) waits {
@@ -26,10 +37,14 @@ fn refuse_front_registrations(mut r: Rig, name: String) waits {
             fail("H1: the operator did not report the SNI conflict after creation approval")
         }
         expect(why == reason, "H1: the operator named the wrong SNI conflict")
-        expect(is_failed(status_of(mut r, d), ConflictClass),
-            "H1: the conflicting registration did not stay refused")
-        expect(option.is_none(must(group_row(r.h, "other"), "H1: read the catalog")),
-            "H1: the conflicting registration claimed a catalog row")
+        expect(
+            is_failed(status_of(mut r, d), ConflictClass),
+            "H1: the conflicting registration did not stay refused",
+        )
+        expect(
+            option.is_none(must(group_row(r.h, "other"), "H1: read the catalog")),
+            "H1: the conflicting registration claimed a catalog row",
+        )
     }
 }
 
@@ -52,22 +67,33 @@ fn front_catalog_routes_sni(c: Clock, rnd: Random) -> Result[(), ()] waits {
     refuse_front_registrations(mut r, "audio.example")
     r.req = take d
     let mut genesis_events: List[launcher.Event] = list.new()
-    list.push(mut genesis_events,
-        Admitted(r.a, image_two(), summary_of(1u64, 0u64, launcher.no_grants()), ""))
+    list.push(
+        mut genesis_events,
+        Admitted(r.a, image_two(), summary_of(1u64, 0u64, launcher.no_grants()), ""),
+    )
     feed(mut r, take genesis_events)
     assembled_new(mut r)
-    let web = group_with_front("web", "127.0.0.1:8080",
-        front_with("web.example", Http(runner.edge_default_routes())))
+    let web = group_with_front(
+        "web",
+        "127.0.0.1:8080",
+        front_with("web.example", Http(runner.edge_default_routes())),
+    )
     let web_requests = must(add_group(mut r.h, web), "H1: valid HTTP group refused")
     pump(mut r, take web_requests)
     refuse_front_registrations(mut r, "web.example")
     add(mut r, "local", "t")
     let mut reopened = restart(take r, 4u64)
     let routes = must(routing_table(reopened.h), "H1: catalog routing table unavailable")
-    expect(list.len(routes) == 3u64,
-        "H1: missing catalog route or refused group escaped into the table")
-    expect(routes[0u64].group == "audio" && routes[1u64].group == "local" && routes[2u64].group ==
-        "web", "H1: wrong catalog groups in the routing table")
+    expect(
+        list.len(routes) == 3u64,
+        "H1: missing catalog route or refused group escaped into the table",
+    )
+    expect(
+        routes[0u64].group == "audio"
+            && routes[1u64].group == "local"
+            && routes[2u64].group == "web",
+        "H1: wrong catalog groups in the routing table",
+    )
     let turn = group_with_front("turn", "127.0.0.1:5349", front_with("Turn.Example", Turn(3600u32)))
     let turn_requests = must(add_group(mut reopened.h, turn), "H1: valid TURN group refused")
     pump(mut reopened, take turn_requests)
@@ -78,14 +104,21 @@ fn front_catalog_routes_sni(c: Clock, rnd: Random) -> Result[(), ()] waits {
 @test
 fn media_fronts_share_a_catalog_owner(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
-    let mut media = group_with_front("media", "127.0.0.1:5349",
-        front_with("media.example.org", Http(runner.edge_default_routes())))
+    let mut media = group_with_front(
+        "media",
+        "127.0.0.1:5349",
+        front_with("media.example.org", Http(runner.edge_default_routes())),
+    )
     list.push(mut media.fronts, front_with("turn.example.org", Turn(14400u32)))
     let reqs = must(add_group(mut r.h, media), "media registration refused")
     pump(mut r, take reqs)
     let routes = must(routing_table(r.h), "unreadable media registration")
-    expect(list.len(routes) == 1u64 && routes[0].group == "media" && list.len(routes[0].fronts) ==
-        2u64, "media has more than one live owner")
+    expect(
+        list.len(routes) == 1u64
+            && routes[0].group == "media"
+            && list.len(routes[0].fronts) == 2u64,
+        "media has more than one live owner",
+    )
     let table = option.unwrap(runner.decode_edge_routes(option.unwrap(edge_routes_bytes(r.h))))
     expect(list.len(table) == 2u64, "the owner did not publish both fronts")
     let EdgeHttp(key, _) = table[0].forward else {
@@ -95,10 +128,17 @@ fn media_fronts_share_a_catalog_owner(c: Clock, rnd: Random) -> Result[(), ()] w
     let EdgeStream(addr, duration) = table[1].forward else {
         fail("missing TURN binding")
     }
-    expect(addr == std.net.localhost(5349u16) && duration == 14400000000000u64 &&
-        table[1].names[0] == "turn.example.org", "wrong TURN listener or lifetime")
-    let external = group_with_front("outside", "192.0.2.1:5349",
-        front_with("other.example.org", Turn(14400u32)))
+    expect(
+        addr == std.net.localhost(5349u16)
+            && duration == 14400000000000u64
+            && table[1].names[0] == "turn.example.org",
+        "wrong TURN listener or lifetime",
+    )
+    let external = group_with_front(
+        "outside",
+        "192.0.2.1:5349",
+        front_with("other.example.org", Turn(14400u32)),
+    )
     let Error(FrontConfig(InvalidListener(_))) = add_group(mut r.h, external) else {
         fail("TURN accepted a non-loopback PROXY handoff")
     }
@@ -118,24 +158,35 @@ fn front_catalog_accepts_distinct_paths(c: Clock, rnd: Random) -> Result[(), ()]
     upload_policy.body_max = Some(65536u64)
     let mut paths: List[runner.EdgePolicy] = list.new()
     list.push(mut paths, take upload_policy)
-    let submit = group_with_front("submit", "127.0.0.1:8082",
-        front_with("WEB.example", Http(clone(paths))))
+    let submit = group_with_front(
+        "submit",
+        "127.0.0.1:8082",
+        front_with("WEB.example", Http(clone(paths))),
+    )
     let reqs2 = must(add_group(mut r.h, submit), "distinct path registration")
     pump(mut r, take reqs2)
     let active_table = edge_routes_bytes(r.h)
-    let dup = group_with_front("duplicate", "127.0.0.1:8083",
-        front_with("web.example", Http(clone(paths))))
+    let dup = group_with_front(
+        "duplicate",
+        "127.0.0.1:8083",
+        front_with("web.example", Http(clone(paths))),
+    )
     let Error(FrontConfig(NameTaken(_))) = add_group(mut r.h, dup) else {
         fail("repeated path admitted")
     }
     paths[0u64].body_timeout_ms = Some(0u64)
-    let bad = group_with_front("invalid", "127.0.0.1:8084",
-        front_with("other.example", Http(take paths)))
+    let bad = group_with_front(
+        "invalid",
+        "127.0.0.1:8084",
+        front_with("other.example", Http(take paths)),
+    )
     let Error(FrontConfig(InvalidPolicy)) = add_group(mut r.h, bad) else {
         fail("invalid timeout admitted")
     }
-    expect(option.is_some(active_table) && active_table == edge_routes_bytes(r.h),
-        "rejected edit changed the published table")
+    expect(
+        option.is_some(active_table) && active_table == edge_routes_bytes(r.h),
+        "rejected edit changed the published table",
+    )
     Ok(())
 }
 
@@ -148,13 +199,19 @@ fn wildcard_front_names(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let _ = register_as(mut r, request_id(1u64), take wild)
     expect(bind_then_admit(r, "wild"), "wildcard HTTP registration did not bind")
     refuse_front_registrations(mut r, "*.w.test")
-    let exact = group_with_front("exact", "127.0.0.1:8082",
-        front_with("x.w.test", Http(runner.edge_default_routes())))
+    let exact = group_with_front(
+        "exact",
+        "127.0.0.1:8082",
+        front_with("x.w.test", Http(runner.edge_default_routes())),
+    )
     let reqs = must(add_group(mut r.h, exact), "exact name covered by a wildcard was refused")
     pump(mut r, take reqs)
     for name in ["*", "*.", "*.*.test", "x.*.test", "*.-w.test", "*.127.0.0.1", "*.w.test."] {
-        let bad = group_with_front("bad", "127.0.0.1:8083",
-            front_with(name, Http(runner.edge_default_routes())))
+        let bad = group_with_front(
+            "bad",
+            "127.0.0.1:8083",
+            front_with(name, Http(runner.edge_default_routes())),
+        )
         let Error(FrontConfig(InvalidName(reported))) = add_group(mut r.h, bad) else {
             fail("malformed wildcard registered")
         }
@@ -189,34 +246,49 @@ fn front_edge_routes_relay(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(list.len(decoded_initial) == 0u64, "A8a: initial edge routes table was not empty")
     // Unkeyed Http group name (contains a space, outside Place key alphabet) is refused
     // InvalidName; a Stream group with the same name is accepted.
-    let bad_http = group_with_front("bad name", "127.0.0.1:8081",
-        front_with("bad.example", Http(runner.edge_default_routes())))
+    let bad_http = group_with_front(
+        "bad name",
+        "127.0.0.1:8081",
+        front_with("bad.example", Http(runner.edge_default_routes())),
+    )
     let Error(FrontConfig(InvalidName(named))) = add_group(mut r.h, bad_http) else {
         fail("A8a: Http front on a non-Place-key group name was not refused InvalidName")
     }
     expect(named == "bad name", "A8a: InvalidName did not report the group name")
     let mark0 = list.len(r.asked)
-    let ok_stream = group_with_front("bad name", "127.0.0.1:8081",
-        front_with("stream.example", Stream))
-    let stream_reqs = must(add_group(mut r.h, ok_stream),
-        "A8a: Stream front on a non-Place-key group name was refused")
+    let ok_stream = group_with_front(
+        "bad name",
+        "127.0.0.1:8081",
+        front_with("stream.example", Stream),
+    )
+    let stream_reqs = must(
+        add_group(mut r.h, ok_stream),
+        "A8a: Stream front on a non-Place-key group name was refused",
+    )
     pump(mut r, take stream_reqs)
     let after_stream = edge_routes_in(r.asked, mark0)
     expect(list.len(after_stream) == 1u64, "A8a: adding a Stream front did not send EdgeRoutes")
     let Some(r1) = runner.decode_edge_routes(after_stream[0u64]) else {
         fail("A8a: Stream table did not decode")
     }
-    expect(list.len(r1) == 1u64 && r1[0u64].names[0u64] == "stream.example",
-        "A8a: Stream route missing from EdgeRoutes")
+    expect(
+        list.len(r1) == 1u64 && r1[0u64].names[0u64] == "stream.example",
+        "A8a: Stream route missing from EdgeRoutes",
+    )
     // Adding a `fronts: list.new()` group commits without sending a redundant EdgeRoutes.
     let mark1 = list.len(r.asked)
     add(mut r, "plain", "t")
-    expect(list.len(edge_routes_in(r.asked, mark1)) == 0u64,
-        "A8a: adding a front:None group sent a spurious EdgeRoutes")
+    expect(
+        list.len(edge_routes_in(r.asked, mark1)) == 0u64,
+        "A8a: adding a front:None group sent a spurious EdgeRoutes",
+    )
     // Adding an Http group and a Turn group each send updated EdgeRoutes with exact targets.
     let mark2 = list.len(r.asked)
-    let web = group_with_front("web", "127.0.0.1:8082",
-        front_with("web.example", Http(runner.edge_default_routes())))
+    let web = group_with_front(
+        "web",
+        "127.0.0.1:8082",
+        front_with("web.example", Http(runner.edge_default_routes())),
+    )
     let reqs1 = must(add_group(mut r.h, web), "A8a: valid Http group refused")
     pump(mut r, take reqs1)
     let turn = group_with_front("turn", "127.0.0.1:5349", front_with("turn.example", Turn(3600u32)))
@@ -250,8 +322,11 @@ fn front_edge_routes_relay(c: Clock, rnd: Random) -> Result[(), ()] waits {
         string.push(mut s, ".aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example")
         list.push(mut huge_names, operator.FrontName(name: take s, challenge: None))
     }
-    let huge = group_with_front("huge", "127.0.0.1:8089",
-        operator.Front(names: take huge_names, forward: Http(runner.edge_default_routes())))
+    let huge = group_with_front(
+        "huge",
+        "127.0.0.1:8089",
+        operator.Front(names: take huge_names, forward: Http(runner.edge_default_routes())),
+    )
     let Error(FrontConfig(TableFull)) = add_group(mut r.h, huge) else {
         fail("A8a: oversized front table was not refused TableFull")
     }
@@ -299,22 +374,40 @@ fn edge_law_client(take job: EdgeLawClient) -> bool waits {
 // A renewal of edge.test: a fresh key wrapped under KEK generation 1, and a PEM leaf the
 // CA issued for edge.test. r is virtual, so the sealed KEK may wrap the key (TLS-8); the
 // CA's key is drawn from it too, since a key signs only with a Random of its own kind.
-fn edge_law_row(kek: Secret, issuer: std.x509_build.Issuer, r: Random, serial: u64) ->
-    std.https.Row {
+fn edge_law_row(
+    kek: Secret,
+    issuer: std.x509_build.Issuer,
+    r: Random,
+    serial: u64,
+) -> std.https.Row {
     let mut public: Bytes = list.with_capacity(65)
     let key = result.unwrap(secret.sign_key(P256, r, "tls_serve sign(p256)", mut public))
     let mut sans: List[std.x509_build.San] = list.new()
     list.push(mut sans, Dns(string.from("edge.test")))
     let mut leaf: Bytes = list.new()
-    result.unwrap(std.x509_build.leaf_p256(mut leaf, issuer, r, public, serial,
-        string.from("edge.test"), sans, option.unwrap(std.time.from_unix_ms(0)),
-        option.unwrap(std.time.from_unix_ms(4102444800000))))
+    result
+        .unwrap(std.x509_build.leaf_p256(
+        mut leaf,
+        issuer,
+        r,
+        public,
+        serial,
+        string.from("edge.test"),
+        sans,
+        option.unwrap(std.time.from_unix_ms(0)),
+        option.unwrap(std.time.from_unix_ms(4102444800000)),
+    ))
     let mut chain: Bytes = list.new()
     result.unwrap(std.pem.write(mut chain, Certificate, leaf, 65536))
     let mut blob: Bytes = list.with_capacity(256)
     let _ = result.unwrap(secret.wrap(kek, key, mut blob))
-    std.https.Row(name: string.from("edge.test"), chain: take chain, key_wrap: take blob,
-        kek_gen: 1, not_after_ns: 4102444800000000000u64)
+    std.https.Row(
+        name: string.from("edge.test"),
+        chain: take chain,
+        key_wrap: take blob,
+        kek_gen: 1,
+        not_after_ns: 4102444800000000000u64,
+    )
 }
 
 // A-L2 (TLS-9, TLS-10, launch.md "The Front terminates public TLS"): a renewal never
@@ -329,12 +422,21 @@ fn edge_handshake_never_gaps(n: Net, r: Random, tasks: Tasks) -> Result[(), u64]
     let v = provide.random(9049)
     let mut ca_public: Bytes = list.with_capacity(65)
     let ca_key = result.unwrap(secret.sign_key(P256, v, "sign(p256)", mut ca_public))
-    let issuer = std.x509_build.Issuer(key: take ca_key, public: take ca_public,
-        common_name: string.from("edge law CA"))
+    let issuer = std.x509_build.Issuer(
+        key: take ca_key,
+        public: take ca_public,
+        common_name: string.from("edge law CA"),
+    )
     let mut ca: Bytes = list.new()
-    result.unwrap(std.x509_build.ca_p256(mut ca, issuer, v, 1,
+    result
+        .unwrap(std.x509_build.ca_p256(
+        mut ca,
+        issuer,
+        v,
+        1,
         option.unwrap(std.time.from_unix_ms(0)),
-        option.unwrap(std.time.from_unix_ms(4102444800000))))
+        option.unwrap(std.time.from_unix_ms(4102444800000)),
+    ))
     let mut roots: Bytes = list.new()
     result.unwrap(std.pem.write(mut roots, Certificate, ca, 65536))
     let mut keks: List[std.https.Kek] = list.new()
@@ -362,8 +464,9 @@ fn edge_handshake_never_gaps(n: Net, r: Random, tasks: Tasks) -> Result[(), u64]
         let Ok(hello) = tls.hello(take socket, Never) else {
             return Error(4)
         }
-        if let Error(_) = std.https.install(edge, edge_law_row(kek, issuer, v, round + 3), v,
-            1000) {
+        if let Error(
+            _,
+        ) = std.https.install(edge, edge_law_row(kek, issuer, v, round + 3), v, 1000) {
             return Error(5)
         }
         let served = match std.https.accept(take hello, edge, none, Never) {
@@ -390,21 +493,35 @@ fn edge_rows_reach_set(n: Net, r: Random, tasks: Tasks, c: Clock) -> Result[(), 
     let kek = result.unwrap(secret.seal(take raw, "wrap"))
     let mut public: Bytes = list.with_capacity(65u64)
     let ca_key = result.unwrap(secret.sign_key(P256, v, "sign(p256)", mut public))
-    let issuer = std.x509_build.Issuer(key: take ca_key, public: take public,
-        common_name: "edge law CA")
+    let issuer = std.x509_build.Issuer(
+        key: take ca_key,
+        public: take public,
+        common_name: "edge law CA",
+    )
     let mut ca: Bytes = list.new()
-    result.unwrap(std.x509_build.ca_p256(mut ca, issuer, v, 1u64,
+    result
+        .unwrap(std.x509_build.ca_p256(
+        mut ca,
+        issuer,
+        v,
+        1u64,
         option.unwrap(std.time.from_unix_ms(0u64)),
-        option.unwrap(std.time.from_unix_ms(4102444800000u64))))
+        option.unwrap(std.time.from_unix_ms(4102444800000u64)),
+    ))
     let mut renewal_public: Bytes = list.with_capacity(65u64)
     let renewal_key = result.unwrap(secret.sign_key(P256, v, "sign(p256)", mut renewal_public))
-    let renewal_issuer = std.x509_build.Issuer(key: take renewal_key, public: take renewal_public,
-        common_name: "edge law renewal CA")
+    let renewal_issuer = std.x509_build.Issuer(
+        key: take renewal_key,
+        public: take renewal_public,
+        common_name: "edge law renewal CA",
+    )
     let mut roots: Bytes = list.new()
     result.unwrap(std.pem.write(mut roots, Certificate, ca, 65536u64))
     let mut rights: List[runner.SecretRight] = list.new()
-    list.push(mut rights,
-        runner.SecretRight(set: runner.EDGE_KEK_RIGHTS, number: 1u64, secret: secret.share(kek)))
+    list.push(
+        mut rights,
+        runner.SecretRight(set: runner.EDGE_KEK_RIGHTS, number: 1u64, secret: secret.share(kek)),
+    )
     let edge = runner.front_edge(runner.edge_certificates_from_rights(rights))
     let (take directory, take routing) = result.unwrap(runner.front_directory(tasks, None))
     let mut proven = runner.edge_proven()
@@ -419,28 +536,59 @@ fn edge_rows_reach_set(n: Net, r: Random, tasks: Tasks, c: Clock) -> Result[(), 
             } else {
                 edge_law_row(kek, renewal_issuer, v, 3u64)
             }
-            let std.https.Row(name: take name, chain: take chain, key_wrap: take key_wrap, ..) =
-                take candidate
-            list.push(mut rows, runner.EdgeCertificate(name: take name, chain: take chain,
-                key_wrap: take key_wrap, kek_gen: if phase == 0u64 {
-                1u32
-            } else {
-                2u32
-            }, not_after_ms: 4102444800000u64))
-            list.push(mut tickets, runner.EdgeTicket(key_wrap: b"wrapped-ticket", kek_gen: 1u32,
-                issued_at: 1767225600000u64 + phase * 43200000u64))
+            let std.https.Row(
+                name: take name,
+                chain: take chain,
+                key_wrap: take key_wrap,
+                ..,
+            ) = take candidate
+            list.push(
+                mut rows,
+                runner.EdgeCertificate(
+                    name: take name,
+                    chain: take chain,
+                    key_wrap: take key_wrap,
+                    kek_gen: if phase == 0u64 {
+                        1u32
+                    } else {
+                        2u32
+                    },
+                    not_after_ms: 4102444800000u64,
+                ),
+            )
+            list.push(
+                mut tickets,
+                runner.EdgeTicket(
+                    key_wrap: b"wrapped-ticket",
+                    kek_gen: 1u32,
+                    issued_at: 1767225600000u64 + phase * 43200000u64,
+                ),
+            )
         }
-        let snapshot = runner.EdgeSnapshot(certificates: take rows, challenges: list.new(),
-            tickets: take tickets)
+        let snapshot = runner.EdgeSnapshot(
+            certificates: take rows,
+            challenges: list.new(),
+            tickets: take tickets,
+        )
         runner.apply_edge_rows(edge, directory, mut proven, take snapshot, time, v)
         let live_tickets = runner.edge_tickets(edge)
-        expect(list.len(live_tickets) == (if phase == 2u64 {
-            0u64
-        } else {
-            1u64
-        }), "CERT-5: edge ticket rows did not follow the snapshot")
-        let client = task.spawn(tasks, bytes 262144u64,
-            EdgeLawClient(n, address, name: "edge.test", roots: clone(roots)), edge_law_client)
+        expect(
+            list.len(live_tickets)
+                == (
+                    if phase == 2u64 {
+                        0u64
+                    } else {
+                        1u64
+                    }
+                ),
+            "CERT-5: edge ticket rows did not follow the snapshot",
+        )
+        let client = task.spawn(
+            tasks,
+            bytes 262144u64,
+            EdgeLawClient(n, address, name: "edge.test", roots: clone(roots)),
+            edge_law_client,
+        )
         let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 5000u64))
         let (take socket, _) = result.unwrap(host.accept(mut listening, until))
         let hello = result.unwrap(tls.hello(take socket, until))
@@ -450,8 +598,10 @@ fn edge_rows_reach_set(n: Net, r: Random, tasks: Tasks, c: Clock) -> Result[(), 
             Error(Tls(Name)) => false,
             Error(_) => fail("CERT-5: unexpected TLS refusal"),
         }
-        expect(result.unwrap(task.join(take client)) == (phase != 2u64) && served == (phase !=
-            2u64), "CERT-5: the presented identity did not follow the rows")
+        expect(
+            result.unwrap(task.join(take client)) == (phase != 2u64) && served == (phase != 2u64),
+            "CERT-5: the presented identity did not follow the rows",
+        )
     }
     let _ = task.cancel_join(take routing)
     Ok(())
@@ -507,8 +657,12 @@ fn edge_front_has(haystack: Bytes, needle: Bytes) -> bool {
 fn edge_front_responder(take job: (Receiver[runner.EdgeArrival], Clock)) waits {
     let (take arrivals, clock) = take job
     while let Ok(take arrival) = channel.receive(arrivals) {
-        let runner.EdgeArrival(reader: take r, writer: take w, lease: take _lease, ..) =
-            take arrival
+        let runner.EdgeArrival(
+            reader: take r,
+            writer: take w,
+            lease: take _lease,
+            ..,
+        ) = take arrival
         let mut reader = take r
         let mut writer = take w
         let mut buf: Bytes = list.with_capacity(1024u64)
@@ -517,8 +671,12 @@ fn edge_front_responder(take job: (Receiver[runner.EdgeArrival], Clock)) waits {
         let mut got_head = false
         loop {
             let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64))
-            match host.recv_bounded(mut reader, mut buf, list.capacity(buf) - list.len(buf),
-                until) {
+            match host.recv_bounded(
+                mut reader,
+                mut buf,
+                list.capacity(buf) - list.len(buf),
+                until,
+            ) {
                 Ok(n) if n > 0u64 => (),
                 _ => break,
             }
@@ -640,28 +798,45 @@ fn tls_hello_extensions(raw: Bytes, expected_type: u8) -> Result[(bool, bool), S
     Ok((has_psk, has_early_data))
 }
 
-fn edge_wire_exchange(n: Net, target: Addr, name: String, roots: Bytes, tasks: Tasks, c: Clock) ->
-    Result[EdgeWireProbe, String] waits {
-    let (take proxy_listener, proxy_addr) = result.unwrap(
-        host.listen(n, std.net.localhost(0u16), 4u16))
-    let relay = task.spawn(tasks, bytes 262144u64, (take proxy_listener, n, target, tasks, c), fn(
-        take job: (Listener, Net, Addr, Tasks, Clock)) -> Result[(Bytes, Bytes), String] waits {
-        let (take lis0, net_cap, upstream_addr, t, clock) = take job
-        let mut lis = take lis0
-        let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 10000u64))
-        let Ok((take client_sock, _)) = host.accept(mut lis, until) else {
-            return Error("wire relay accept failed")
-        }
-        let Ok(take server_sock) = host.connect(net_cap, upstream_addr, until) else {
-            return Error("wire relay upstream connect failed")
-        }
-        let (take cr, take cw) = net.split(take client_sock)
-        let (take sr, take sw) = net.split(take server_sock)
-        let c2s = task.spawn(t, bytes 65536u64, (take cr, take sw, clock), edge_front_pipe_capture)
-        let s2c_head = edge_front_pipe_capture((take sr, take cw, clock))
-        let c2s_head = result.unwrap(task.join(take c2s))
-        Ok((take c2s_head, take s2c_head))
-    })
+fn edge_wire_exchange(
+    n: Net,
+    target: Addr,
+    name: String,
+    roots: Bytes,
+    tasks: Tasks,
+    c: Clock,
+) -> Result[EdgeWireProbe, String] waits {
+    let (
+        take proxy_listener,
+        proxy_addr,
+    ) = result.unwrap(host.listen(n, std.net.localhost(0u16), 4u16))
+    let relay = task.spawn(
+        tasks,
+        bytes 262144u64,
+        (take proxy_listener, n, target, tasks, c),
+        fn(take job: (Listener, Net, Addr, Tasks, Clock)) -> Result[(Bytes, Bytes), String] waits {
+            let (take lis0, net_cap, upstream_addr, t, clock) = take job
+            let mut lis = take lis0
+            let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 10000u64))
+            let Ok((take client_sock, _)) = host.accept(mut lis, until) else {
+                return Error("wire relay accept failed")
+            }
+            let Ok(take server_sock) = host.connect(net_cap, upstream_addr, until) else {
+                return Error("wire relay upstream connect failed")
+            }
+            let (take cr, take cw) = net.split(take client_sock)
+            let (take sr, take sw) = net.split(take server_sock)
+            let c2s = task.spawn(
+                t,
+                bytes 65536u64,
+                (take cr, take sw, clock),
+                edge_front_pipe_capture,
+            )
+            let s2c_head = edge_front_pipe_capture((take sr, take cw, clock))
+            let c2s_head = result.unwrap(task.join(take c2s))
+            Ok((take c2s_head, take s2c_head))
+        },
+    )
     let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 10000u64))
     let Ok(take sock) = host.connect(n, proxy_addr, until) else {
         let _ = task.cancel_join(take relay)
@@ -669,15 +844,19 @@ fn edge_wire_exchange(n: Net, target: Addr, name: String, roots: Bytes, tasks: T
     }
     let mut alpn: List[String] = list.with_capacity(1u64)
     list.push(mut alpn, string.from("http/1.1"))
-    let Ok((take tls_r, take tls_w, _)) = tls.connect(n, take sock, string.from(name),
-        Roots(clone(roots)), alpn, until) else {
+    let Ok(
+        (take tls_r, take tls_w, _),
+    ) = tls.connect(n, take sock, string.from(name), Roots(clone(roots)), alpn, until) else {
         let _ = task.cancel_join(take relay)
         return Error("client TLS 1.3 handshake failed")
     }
     let mut reader = take tls_r
     let mut writer = take tls_w
-    if !edge_front_send_all(mut writer,
-        b"GET /ping HTTP/1.1\r\nHost: edge.test\r\nConnection: close\r\n\r\n", until) {
+    if !edge_front_send_all(
+        mut writer,
+        b"GET /ping HTTP/1.1\r\nHost: edge.test\r\nConnection: close\r\n\r\n",
+        until,
+    ) {
         let _ = task.cancel_join(take relay)
         return Error("client HTTP request write failed")
     }
@@ -691,8 +870,12 @@ fn edge_wire_exchange(n: Net, target: Addr, name: String, roots: Bytes, tasks: T
     let (take c2s_head, take s2c_head) = result.unwrap(task.join(take relay))?
     let (client_offered_psk, client_offered_early_data) = tls_hello_extensions(c2s_head, 1u8)?
     let (server_resumed, server_offered_early_data) = tls_hello_extensions(s2c_head, 2u8)?
-    Ok(EdgeWireProbe(client_offered_psk, client_offered_early_data, server_resumed,
-        server_offered_early_data))
+    Ok(EdgeWireProbe(
+        client_offered_psk,
+        client_offered_early_data,
+        server_resumed,
+        server_offered_early_data,
+    ))
 }
 
 type EdgeFrontNode {
@@ -706,42 +889,115 @@ type EdgeFrontNode {
     addr: Addr,
 }
 
-fn start_edge_front_node(n: Net, r: Random, tasks: Tasks, c: Clock, kek: Secret) ->
-    EdgeFrontNode waits {
+fn start_edge_front_node(
+    n: Net,
+    r: Random,
+    tasks: Tasks,
+    c: Clock,
+    kek: Secret,
+) -> EdgeFrontNode waits {
     let mut rights: List[runner.SecretRight] = list.new()
-    list.push(mut rights,
-        runner.SecretRight(set: runner.EDGE_KEK_RIGHTS, number: 1u64, secret: secret.share(kek)))
+    list.push(
+        mut rights,
+        runner.SecretRight(set: runner.EDGE_KEK_RIGHTS, number: 1u64, secret: secret.share(kek)),
+    )
     let edge = runner.front_edge(runner.edge_certificates_from_rights(rights))
     let mut routes: List[runner.EdgeFeedRow] = list.new()
-    list.push(mut routes, runner.EdgeFeedRow(group: "web", incarnation: 1u64, names: [
-        runner.EdgeFeedName(name: "edge.test", challenge: TlsAlpn01)],
-        forward: EdgeFeedHttp("web", runner.edge_default_routes())))
+    list.push(
+        mut routes,
+        runner.EdgeFeedRow(
+            group: "web",
+            incarnation: 1u64,
+            names: [runner.EdgeFeedName(name: "edge.test", challenge: TlsAlpn01)],
+            forward: EdgeFeedHttp("web", runner.edge_default_routes()),
+        ),
+    )
     assert(runner.publish_edge_routes(edge, routes))
     let (take directory, take dir_task) = result.unwrap(runner.front_directory(tasks, None))
-    let (handoff, arrivals): (Sender[runner.EdgeArrival], Receiver[runner.EdgeArrival]) =
-        channel.new(8u64)
+    let (
+        handoff,
+        arrivals,
+    ): (Sender[runner.EdgeArrival], Receiver[runner.EdgeArrival]) = channel.new(8u64)
     let responder = task.spawn(tasks, bytes 262144u64, (take arrivals, c), edge_front_responder)
     let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 16u16))
     let limits = runner.EdgeLimits(connections_max: 8u64, handshakes_max: 4u64)
     let budget = option.unwrap(runner.edge_https_task_bytes(limits))
     let (stop_tx, stop_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
-    let server = task.spawn(tasks, bytes budget, (take listener, runner.share_edge(edge),
-        runner.share_directory(directory), take handoff, limits, take stop_rx, n, r, c, tasks), fn(
-        take job: (Listener, runner.Edge, runner.FrontDirectory, Sender[runner.EdgeArrival],
-        runner.EdgeLimits, Receiver[u64], Net, Random, Clock, Tasks)) waits {
-        let (take lis, take e, take dir, take out, lim, take stop_in, net_cap, rnd, clock, t) =
-            take job
-        runner.serve_edge_https(take lis, e, dir, out, lim, Some(take stop_in), net_cap, rnd, clock,
-            t)
-    })
-    EdgeFrontNode(edge: take edge, proven: runner.edge_proven(), directory: take directory,
-        dir_task: take dir_task, responder: take responder, server: take server, stop: take stop_tx,
-        addr)
+    let server = task.spawn(
+        tasks,
+        bytes budget,
+        (
+            take listener,
+            runner.share_edge(edge),
+            runner.share_directory(directory),
+            take handoff,
+            limits,
+            take stop_rx,
+            n,
+            r,
+            c,
+            tasks,
+        ),
+        fn(
+            take job: (
+                Listener,
+                runner.Edge,
+                runner.FrontDirectory,
+                Sender[runner.EdgeArrival],
+                runner.EdgeLimits,
+                Receiver[u64],
+                Net,
+                Random,
+                Clock,
+                Tasks,
+            ),
+        ) waits {
+            let (
+                take lis,
+                take e,
+                take dir,
+                take out,
+                lim,
+                take stop_in,
+                net_cap,
+                rnd,
+                clock,
+                t,
+            ) = take job
+            runner.serve_edge_https(
+                take lis,
+                e,
+                dir,
+                out,
+                lim,
+                Some(take stop_in),
+                net_cap,
+                rnd,
+                clock,
+                t,
+            )
+        },
+    )
+    EdgeFrontNode(
+        edge: take edge,
+        proven: runner.edge_proven(),
+        directory: take directory,
+        dir_task: take dir_task,
+        responder: take responder,
+        server: take server,
+        stop: take stop_tx,
+        addr,
+    )
 }
 
 fn stop_edge_front_node(take node: EdgeFrontNode, c: Clock) waits {
-    let EdgeFrontNode(dir_task: take dir_task, responder: take responder, server: take server,
-        stop: take stop_tx, ..) = take node
+    let EdgeFrontNode(
+        dir_task: take dir_task,
+        responder: take responder,
+        server: take server,
+        stop: take stop_tx,
+        ..,
+    ) = take node
     let _ = channel.try_send(stop_tx, host.mono_ns(c) + 100000000u64)
     let _ = task.join(take server)
     let _ = task.cancel_join(take responder)
@@ -752,24 +1008,47 @@ fn edge_ticket_law_ca() -> (std.x509_build.Issuer, Bytes, Random) {
     let v = provide.random(9049u64)
     let mut ca_public: Bytes = list.with_capacity(65u64)
     let ca_key = result.unwrap(secret.sign_key(P256, v, "sign(p256)", mut ca_public))
-    let issuer = std.x509_build.Issuer(key: take ca_key, public: take ca_public,
-        common_name: string.from("edge law CA"))
+    let issuer = std.x509_build.Issuer(
+        key: take ca_key,
+        public: take ca_public,
+        common_name: string.from("edge law CA"),
+    )
     let mut ca: Bytes = list.new()
-    result.unwrap(std.x509_build.ca_p256(mut ca, issuer, v, 1u64,
+    result
+        .unwrap(std.x509_build.ca_p256(
+        mut ca,
+        issuer,
+        v,
+        1u64,
         option.unwrap(std.time.from_unix_ms(0u64)),
-        option.unwrap(std.time.from_unix_ms(4102444800000u64))))
+        option.unwrap(std.time.from_unix_ms(4102444800000u64)),
+    ))
     let mut roots: Bytes = list.new()
     result.unwrap(std.pem.write(mut roots, Certificate, ca, 65536u64))
     (take issuer, take roots, v)
 }
 
-fn edge_ticket_law_cert(kek: Secret, issuer: std.x509_build.Issuer, v: Random, serial: u64) ->
-    runner.EdgeCertificate {
+fn edge_ticket_law_cert(
+    kek: Secret,
+    issuer: std.x509_build.Issuer,
+    v: Random,
+    serial: u64,
+) -> runner.EdgeCertificate {
     let row = edge_law_row(kek, issuer, v, serial)
-    let std.https.Row(name: take name, chain: take chain, key_wrap: take key_wrap, kek_gen, ..) =
-        take row
-    runner.EdgeCertificate(name: take name, chain: take chain, key_wrap: take key_wrap, kek_gen,
-        not_after_ms: 4102444800000u64)
+    let std.https.Row(
+        name: take name,
+        chain: take chain,
+        key_wrap: take key_wrap,
+        kek_gen,
+        ..,
+    ) = take row
+    runner.EdgeCertificate(
+        name: take name,
+        chain: take chain,
+        key_wrap: take key_wrap,
+        kek_gen,
+        not_after_ms: 4102444800000u64,
+    )
 }
 
 fn edge_mint_wrapped_ticket(kek: Secret, r: Random, issued_at: u64) -> runner.EdgeTicket {
@@ -780,12 +1059,20 @@ fn edge_mint_wrapped_ticket(kek: Secret, r: Random, issued_at: u64) -> runner.Ed
     runner.EdgeTicket(key_wrap: take wrap_out, kek_gen: 1u32, issued_at)
 }
 
-fn apply_front_snapshot(mut node: EdgeFrontNode, cert: runner.EdgeCertificate, tickets: List[
-    runner.EdgeTicket], c: Clock, v: Random) waits {
+fn apply_front_snapshot(
+    mut node: EdgeFrontNode,
+    cert: runner.EdgeCertificate,
+    tickets: List[runner.EdgeTicket],
+    c: Clock,
+    v: Random,
+) waits {
     let mut rows: List[runner.EdgeCertificate] = list.with_capacity(1u64)
     list.push(mut rows, clone(cert))
-    let snapshot = runner.EdgeSnapshot(certificates: take rows, challenges: list.new(),
-        tickets: clone(tickets))
+    let snapshot = runner.EdgeSnapshot(
+        certificates: take rows,
+        challenges: list.new(),
+        tickets: clone(tickets),
+    )
     runner.apply_edge_rows(node.edge, node.directory, mut node.proven, take snapshot, c, v)
 }
 
@@ -793,8 +1080,13 @@ fn apply_front_snapshot(mut node: EdgeFrontNode, cert: runner.EdgeCertificate, t
 // EdgeSnapshot / edge_tickets, clean fallback when no fleet tickets are provisioned, early data
 // disabled, and opacity preserved (a guest-sealed KEK cannot wrap or unwrap tls_ticket keys).
 @test
-fn edge_cross_front_tls_resumption(n: Net, r: Random, tasks: Tasks, c: Clock, kek: Secret) ->
-    Result[(), String] waits {
+fn edge_cross_front_tls_resumption(
+    n: Net,
+    r: Random,
+    tasks: Tasks,
+    c: Clock,
+    kek: Secret,
+) -> Result[(), String] waits {
     let (take issuer, roots, v) = edge_ticket_law_ca()
     let cert = edge_ticket_law_cert(kek, issuer, v, 2u64)
     // Opacity check: a guest-sealed KEK is denied wrapping/unwrapping fleet tls_ticket keys.
@@ -813,15 +1105,19 @@ fn edge_cross_front_tls_resumption(n: Net, r: Random, tasks: Tasks, c: Clock, ke
     apply_front_snapshot(mut front_a, cert, no_tickets, c, v)
     apply_front_snapshot(mut front_b, cert, no_tickets, c, v)
     let p1 = edge_wire_exchange(n, front_a.addr, "edge.test", roots, tasks, c)?
-    if p1.client_offered_psk || p1.server_resumed || p1.client_offered_early_data ||
-        p1.server_offered_early_data {
+    if p1.client_offered_psk
+        || p1.server_resumed
+        || p1.client_offered_early_data
+        || p1.server_offered_early_data {
         stop_edge_front_node(take front_a, c)
         stop_edge_front_node(take front_b, c)
         return Error("unprovisioned Front A unexpectedly resumed or enabled early data")
     }
     let p2 = edge_wire_exchange(n, front_b.addr, "edge.test", roots, tasks, c)?
-    if p2.client_offered_psk || p2.server_resumed || p2.client_offered_early_data ||
-        p2.server_offered_early_data {
+    if p2.client_offered_psk
+        || p2.server_resumed
+        || p2.client_offered_early_data
+        || p2.server_offered_early_data {
         stop_edge_front_node(take front_a, c)
         stop_edge_front_node(take front_b, c)
         return Error("unprovisioned Front B unexpectedly saw a ticket or resumed")
@@ -838,16 +1134,18 @@ fn edge_cross_front_tls_resumption(n: Net, r: Random, tasks: Tasks, c: Clock, ke
     list.push(mut fleet_tickets, take t1)
     apply_front_snapshot(mut front_a, cert, fleet_tickets, c, v)
     apply_front_snapshot(mut front_b, cert, fleet_tickets, c, v)
-    if list.len(runner.edge_tickets(front_a.edge)) != 1u64 || list.len(
-        runner.edge_tickets(front_b.edge)) != 1u64 {
+    if list.len(runner.edge_tickets(front_a.edge)) != 1u64
+        || list.len(runner.edge_tickets(front_b.edge)) != 1u64 {
         stop_edge_front_node(take front_a, c)
         stop_edge_front_node(take front_b, c)
         return Error("EdgeSnapshot did not publish fleet ticket keys to both Fronts")
     }
     // Full handshake on Front A issues TLS 1.3 stateless resumption tickets.
     let p3 = edge_wire_exchange(n, front_a.addr, "edge.test", roots, tasks, c)?
-    if p3.client_offered_psk || p3.server_resumed || p3.client_offered_early_data ||
-        p3.server_offered_early_data {
+    if p3.client_offered_psk
+        || p3.server_resumed
+        || p3.client_offered_early_data
+        || p3.server_offered_early_data {
         stop_edge_front_node(take front_a, c)
         stop_edge_front_node(take front_b, c)
         return Error("initial ticket-issuing handshake on Front A was not a clean full handshake")
@@ -873,8 +1171,13 @@ fn edge_cross_front_tls_resumption(n: Net, r: Random, tasks: Tasks, c: Clock, ke
 // Front B issues new tickets under key2 (which still resume once key1 is evicted);
 // and an evicted or expired (>= 24h) key falls back cleanly to a full TLS 1.3 handshake.
 @test
-fn edge_ticket_key_rotation_and_expiry(n: Net, r: Random, tasks: Tasks, c: Clock, kek: Secret) ->
-    Result[(), String] waits {
+fn edge_ticket_key_rotation_and_expiry(
+    n: Net,
+    r: Random,
+    tasks: Tasks,
+    c: Clock,
+    kek: Secret,
+) -> Result[(), String] waits {
     let (take issuer, roots, v) = edge_ticket_law_ca()
     let cert = edge_ticket_law_cert(kek, issuer, v, 3u64)
     let now_ms = host.wall_ms(c)
@@ -897,15 +1200,19 @@ fn edge_ticket_key_rotation_and_expiry(n: Net, r: Random, tasks: Tasks, c: Clock
     // Step 2: Rotate Front B to newest-first [key2 (active), key1 (retiring)] plus an
     // unreadable unknown-KEK row that must be skipped without breaking handshakes.
     let mut snap_rot: List[runner.EdgeTicket] = list.with_capacity(3u64)
-    list.push(mut snap_rot,
-        runner.EdgeTicket(key_wrap: b"missing-kek-blob", kek_gen: 99u32, issued_at: now_ms))
+    list.push(
+        mut snap_rot,
+        runner.EdgeTicket(key_wrap: b"missing-kek-blob", kek_gen: 99u32, issued_at: now_ms),
+    )
     list.push(mut snap_rot, clone(key2))
     list.push(mut snap_rot, clone(key1))
     apply_front_snapshot(mut front_b, cert, snap_rot, c, v)
     // Old ticket issued by key1 resumes while key1 is retiring, and Front B issues key2 tickets.
     let p2 = edge_wire_exchange(n, front_b.addr, "edge.test", roots, tasks, c)?
-    if !p2.client_offered_psk || !p2.server_resumed || p2.client_offered_early_data ||
-        p2.server_offered_early_data {
+    if !p2.client_offered_psk
+        || !p2.server_resumed
+        || p2.client_offered_early_data
+        || p2.server_offered_early_data {
         stop_edge_front_node(take front_a, c)
         stop_edge_front_node(take front_b, c)
         return Error("ticket issued by key1 failed to resume while key1 was retiring")
@@ -935,8 +1242,11 @@ fn edge_ticket_key_rotation_and_expiry(n: Net, r: Random, tasks: Tasks, c: Clock
     }
     // Step 5: Expire key3 (issued_at 25h ago >= 24h expiry). Client offers a key3 ticket;
     // Front B must reject the expired key and fall back cleanly to a full TLS 1.3 handshake.
-    let expired_key3 = runner.EdgeTicket(key_wrap: clone(key3.key_wrap), kek_gen: key3.kek_gen,
-        issued_at: now_ms - 25u64 * 3600000u64)
+    let expired_key3 = runner.EdgeTicket(
+        key_wrap: clone(key3.key_wrap),
+        kek_gen: key3.kek_gen,
+        issued_at: now_ms - 25u64 * 3600000u64,
+    )
     let mut snap_expired: List[runner.EdgeTicket] = list.with_capacity(1u64)
     list.push(mut snap_expired, take expired_key3)
     apply_front_snapshot(mut front_b, cert, snap_expired, c, v)
@@ -953,16 +1263,21 @@ fn edge_ticket_key_rotation_and_expiry(n: Net, r: Random, tasks: Tasks, c: Clock
 fn front_refusals_name_policy_and_ip_challenge(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
     let empty_http: operator.Forward = Http(list.new())
-    let bad_policy = group_with_front("empty-http", "127.0.0.1:8085",
-        front_with("empty.example", clone(empty_http)))
+    let bad_policy = group_with_front(
+        "empty-http",
+        "127.0.0.1:8085",
+        front_with("empty.example", clone(empty_http)),
+    )
     let Error(e1) = add_group(mut r.h, bad_policy) else {
         fail("empty HTTP route list was admitted")
     }
     let FrontConfig(InvalidPolicy) = view e1 else {
         fail("empty HTTP route list did not return InvalidPolicy")
     }
-    expect(refused_text(e1) == "an HTTP front requires at least one valid route policy",
-        "InvalidPolicy refusal text must name the empty or invalid route policy")
+    expect(
+        refused_text(e1) == "an HTTP front requires at least one valid route policy",
+        "InvalidPolicy refusal text must name the empty or invalid route policy",
+    )
     let mut reg = registration("empty-op", "/empty-op")
     reg.listen = "127.0.0.1:8086"
     reg.fronts = [front_with("empty-op.example", take empty_http)]
@@ -971,12 +1286,17 @@ fn front_refusals_name_policy_and_ip_challenge(c: Clock, rnd: Random) -> Result[
     let Some(FailedPhase(InvalidClass, why, _)) = phase_on(r, conn) else {
         fail("operator registration with empty HTTP route list was not refused")
     }
-    expect(why == "an HTTP front requires at least one valid route policy",
-        "operator refusal did not preserve the InvalidPolicy explanation")
+    expect(
+        why == "an HTTP front requires at least one valid route policy",
+        "operator refusal did not preserve the InvalidPolicy explanation",
+    )
     let mut ip_names: List[operator.FrontName] = list.new()
     list.push(mut ip_names, operator.FrontName(name: "127.0.0.1", challenge: Some(Dns01)))
-    let ip_dns = group_with_front("ip-dns", "127.0.0.1:8087",
-        operator.Front(names: take ip_names, forward: Http(runner.edge_default_routes())))
+    let ip_dns = group_with_front(
+        "ip-dns",
+        "127.0.0.1:8087",
+        operator.Front(names: take ip_names, forward: Http(runner.edge_default_routes())),
+    )
     let Error(e2) = add_group(mut r.h, ip_dns) else {
         fail("DNS-01 challenge on IP address was admitted")
     }
@@ -984,7 +1304,9 @@ fn front_refusals_name_policy_and_ip_challenge(c: Clock, rnd: Random) -> Result[
         fail("DNS-01 challenge on IP address did not return ChallengeForIp")
     }
     expect(ip == "127.0.0.1", "ChallengeForIp did not name the IP address")
-    expect(refused_text(e2) == "DNS-01 challenge is not valid for IP address: 127.0.0.1",
-        "ChallengeForIp refusal text must name the IP address")
+    expect(
+        refused_text(e2) == "DNS-01 challenge is not valid for IP address: 127.0.0.1",
+        "ChallengeForIp refusal text must name the IP address",
+    )
     Ok(())
 }

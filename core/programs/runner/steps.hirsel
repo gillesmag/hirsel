@@ -58,8 +58,10 @@ fn rows_name() -> String {
     "store.steps.rows"
 }
 
-pub fn declare_tables(mut d: store.Declare, take pending: triggers.Tables) -> Result[Tables,
-    store.Error] {
+pub fn declare_tables(
+    mut d: store.Declare,
+    take pending: triggers.Tables,
+) -> Result[Tables, store.Error] {
     let caps = store.declare_table(mut d, caps_name(), std.codec.key_bytes(), std.codec.of_u64())?
     let cap_table = store.finish(mut d, take caps)?
     let row: std.codec.Codec[SubRow] = std.codec.of()
@@ -82,8 +84,14 @@ fn decode[A: codec](raw: Bytes) -> Result[A, store.Error] {
     }
 }
 
-fn fingerprint[A, R, E](kind: u8, identity: Bytes, ca: std.codec.Codec[A], cr: std.codec.Codec[R],
-    ce: std.codec.Codec[E], raw: Bytes) -> Result[Fingerprint, std.codec.EncodeError] {
+fn fingerprint[A, R, E](
+    kind: u8,
+    identity: Bytes,
+    ca: std.codec.Codec[A],
+    cr: std.codec.Codec[R],
+    ce: std.codec.Codec[E],
+    raw: Bytes,
+) -> Result[Fingerprint, std.codec.EncodeError] {
     let mut contract: Bytes = list.with_capacity(32u64 + list.len(identity))
     std.codec.put_u64(mut contract, list.len(identity))
     list.append(mut contract, identity)
@@ -118,8 +126,12 @@ fn trigger_write(take changed: Result[(), triggers.Error]) -> Result[(), store.E
     }
 }
 
-fn capped(mut tx: store.Tx, t: Tables, a: triggers.Attempt, index: u64) -> Result[bool,
-    store.Error] {
+fn capped(
+    mut tx: store.Tx,
+    t: Tables,
+    a: triggers.Attempt,
+    index: u64,
+) -> Result[bool, store.Error] {
     let key = run_key(a)?
     let limit = store.fetch(tx, t.caps, key)? ?=> |_| Missing("step cap")
     if index < limit {
@@ -129,14 +141,24 @@ fn capped(mut tx: store.Tx, t: Tables, a: triggers.Attempt, index: u64) -> Resul
     Ok(true)
 }
 
-fn hold(mut tx: store.Tx, t: Tables, a: triggers.Attempt, index: u64, expected: Fingerprint,
-    actual: Fingerprint) -> Result[Reply, store.Error] {
+fn hold(
+    mut tx: store.Tx,
+    t: Tables,
+    a: triggers.Attempt,
+    index: u64,
+    expected: Fingerprint,
+    actual: Fingerprint,
+) -> Result[Reply, store.Error] {
     trigger_write(triggers.hold(mut tx, t.triggers, a, index, expected.contract, actual.contract))?
     Ok(Held)
 }
 
-fn start_outside(mut tx: store.Tx, t: Tables, a: triggers.Attempt, take b: Begin) -> Result[Reply,
-    store.Error] {
+fn start_outside(
+    mut tx: store.Tx,
+    t: Tables,
+    a: triggers.Attempt,
+    take b: Begin,
+) -> Result[Reply, store.Error] {
     if capped(mut tx, t, a, b.index)? {
         return Ok(Capped)
     }
@@ -156,8 +178,9 @@ fn start_outside(mut tx: store.Tx, t: Tables, a: triggers.Attempt, take b: Begin
             match b.mode {
                 First => return Ok(Doubt),
                 Lookup => return Ok(Ready),
-                Resend(horizon_ms) => if previous >= triggers.number(a) || now < first || now -
-                    first >= horizon_ms {
+                Resend(
+                    horizon_ms,
+                ) => if previous >= triggers.number(a) || now < first || now - first >= horizon_ms {
                     return Ok(Doubt)
                 },
             }
@@ -173,8 +196,12 @@ fn start_outside(mut tx: store.Tx, t: Tables, a: triggers.Attempt, take b: Begin
     Ok(Ready)
 }
 
-fn finish_outside(mut tx: store.Tx, t: Tables, a: triggers.Attempt, take f: Finish) -> Result[Reply,
-    store.Error] {
+fn finish_outside(
+    mut tx: store.Tx,
+    t: Tables,
+    a: triggers.Attempt,
+    take f: Finish,
+) -> Result[Reply, store.Error] {
     let key = row_key(a, f.step.index)?
     let Some(Started(attempt, _, take saved)) = store.fetch(tx, t.rows, key)? else {
         return Error(Missing("started step"))
@@ -194,8 +221,12 @@ fn finish_outside(mut tx: store.Tx, t: Tables, a: triggers.Attempt, take f: Fini
     Ok(Replay(take copied))
 }
 
-fn control(mut tx: store.Tx, t: Tables, a: triggers.Attempt, take command: Command) -> Result[Reply,
-    store.Error] {
+fn control(
+    mut tx: store.Tx,
+    t: Tables,
+    a: triggers.Attempt,
+    take command: Command,
+) -> Result[Reply, store.Error] {
     match take command {
         Enter(take b) => start_outside(mut tx, t, a, take b),
         Finalize(take f) => finish_outside(mut tx, t, a, take f),
@@ -210,13 +241,28 @@ fn control(mut tx: store.Tx, t: Tables, a: triggers.Attempt, take command: Comma
     }
 }
 
-pub fn register[G: send, H: shareable + inert + send](mut r: runner.Registry[G, H], select: fn(H) ->
-    Tables, encoded: u64, steps: u64) -> Result[(), runner.RegisterError] {
-    runner.register_attempt(mut r, code.describe(control), select, fn(mut tx: store.Tx, h: H,
-        a: triggers.Attempt, take command: Command, pick: fn(H) -> Tables) -> Result[Reply,
-        store.Error] {
-        control(mut tx, pick(h), a, take command)
-    }, encoded, steps)
+pub fn register[G: send, H: shareable + inert + send](
+    mut r: runner.Registry[G, H],
+    select: fn(H) -> Tables,
+    encoded: u64,
+    steps: u64,
+) -> Result[(), runner.RegisterError] {
+    runner.register_attempt(
+        mut r,
+        code.describe(control),
+        select,
+        fn(
+            mut tx: store.Tx,
+            h: H,
+            a: triggers.Attempt,
+            take command: Command,
+            pick: fn(H) -> Tables,
+        ) -> Result[Reply, store.Error] {
+            control(mut tx, pick(h), a, take command)
+        },
+        encoded,
+        steps,
+    )
 }
 
 fn must[A, E](take value: Result[A, E]) -> A {
@@ -226,8 +272,11 @@ fn must[A, E](take value: Result[A, E]) -> A {
     }
 }
 
-fn dispatch[F, A: codec, E: codec](route: runner.TriggerContext, f: StaticFn[F], arg: A) -> Result[
-    Reply, StepError[E]] waits {
+fn dispatch[F, A: codec, E: codec](
+    route: runner.TriggerContext,
+    f: StaticFn[F],
+    arg: A,
+) -> Result[Reply, StepError[E]] waits {
     let ca: std.codec.Codec[A] = std.codec.of()
     let cr: std.codec.Codec[Reply] = std.codec.of()
     let key = must(runner.attempt_key(f, ca, cr))
@@ -251,8 +300,15 @@ fn dispatch[F, A: codec, E: codec](route: runner.TriggerContext, f: StaticFn[F],
     }
 }
 
-pub fn schedule[A](mut tx: store.Tx, t: Tables, entries: triggers.Entries, target: triggers.Entry[
-    A], arg: A, cap: u64, due: triggers.Due) -> Result[triggers.Id, triggers.Error] {
+pub fn schedule[A](
+    mut tx: store.Tx,
+    t: Tables,
+    entries: triggers.Entries,
+    target: triggers.Entry[A],
+    arg: A,
+    cap: u64,
+    due: triggers.Due,
+) -> Result[triggers.Id, triggers.Error] {
     let id = triggers.write(mut tx, t.triggers, entries, target, arg, due)?
     let raw = encode(id) ?=> Store
     match store.put(mut tx, t.caps, raw, cap) {
@@ -261,19 +317,26 @@ pub fn schedule[A](mut tx: store.Tx, t: Tables, entries: triggers.Entries, targe
     }
 }
 
-pub fn run[G: send, A: codec, R: codec, E: codec](route: runner.TriggerContext, take grants: Map[
-    u64, G], take a: A, body: fn(mut Ctx[G], take A) -> Result[R, StepError[E]] waits) -> Result[R,
-    StepError[E]] waits {
+pub fn run[G: send, A: codec, R: codec, E: codec](
+    route: runner.TriggerContext,
+    take grants: Map[u64, G],
+    take a: A,
+    body: fn(mut Ctx[G], take A) -> Result[R, StepError[E]] waits,
+) -> Result[R, StepError[E]] waits {
     let mut ctx = Ctx(route: view route, grants: take grants, index: 0u64, in_doubt: false)
     let result = body(mut ctx, take a)
     finish_run(mut ctx, take result)
 }
 
-fn finish_run[G: send, R: codec, E: codec](mut ctx: Ctx[G], take result: Result[R, StepError[E]]) ->
-    Result[R, StepError[E]] waits {
+fn finish_run[G: send, R: codec, E: codec](
+    mut ctx: Ctx[G],
+    take result: Result[R, StepError[E]],
+) -> Result[R, StepError[E]] waits {
     if ctx.in_doubt {
-        let parked: Result[Reply, StepError[E]] = dispatch(ctx.route, code.describe(control),
-            Park(ctx.index))
+        let parked: Result[
+            Reply,
+            StepError[E],
+        ] = dispatch(ctx.route, code.describe(control), Park(ctx.index))
         let _ = (take parked)?
         return Error(InDoubt(next_id(ctx)))
     }
@@ -288,8 +351,10 @@ pub fn outside_key(id: StepId) -> Result[Bytes, store.Error] {
     encode(id)
 }
 
-fn reply_value[G: send, R: codec, E: codec](mut ctx: Ctx[G], take reply: Reply) -> Result[R,
-    StepError[E]] {
+fn reply_value[G: send, R: codec, E: codec](
+    mut ctx: Ctx[G],
+    take reply: Reply,
+) -> Result[R, StepError[E]] {
     match take reply {
         Replay(take raw) => {
             ctx.in_doubt = false
@@ -312,40 +377,62 @@ fn reply_value[G: send, R: codec, E: codec](mut ctx: Ctx[G], take reply: Reply) 
     }
 }
 
-fn outside_request_identity[A: codec, R, E](index: u64, a: A, identity: Bytes, mode: Mode,
-    cr: std.codec.Codec[R], ce: std.codec.Codec[E]) -> Begin {
+fn outside_request_identity[A: codec, R, E](
+    index: u64,
+    a: A,
+    identity: Bytes,
+    mode: Mode,
+    cr: std.codec.Codec[R],
+    ce: std.codec.Codec[E],
+) -> Begin {
     let ca: std.codec.Codec[A] = std.codec.of()
     let encoded = must(fingerprint(OUTSIDE, identity, ca, cr, ce, must(encode(a))))
     Begin(index: index, fingerprint: take encoded, mode: mode)
 }
 
-fn outside_request[G, A: codec, R: codec, E: codec](index: u64, a: A, f: StaticFn[fn(G, take A) ->
-    Result[R, E] waits], mode: Mode) -> Begin {
+fn outside_request[G, A: codec, R: codec, E: codec](
+    index: u64,
+    a: A,
+    f: StaticFn[fn(G, take A) -> Result[R, E] waits],
+    mode: Mode,
+) -> Begin {
     let cr: std.codec.Codec[R] = std.codec.of()
     let ce: std.codec.Codec[E] = std.codec.of()
     outside_request_identity(index, a, code.identity(f), mode, cr, ce)
 }
 
-fn keyed_request[G, A: codec, R: codec, E: codec](index: u64, a: A, f: StaticFn[fn(G, Bytes,
-    take A) -> Result[R, E] waits], mode: Mode) -> Begin {
+fn keyed_request[G, A: codec, R: codec, E: codec](
+    index: u64,
+    a: A,
+    f: StaticFn[fn(G, Bytes, take A) -> Result[R, E] waits],
+    mode: Mode,
+) -> Begin {
     let cr: std.codec.Codec[R] = std.codec.of()
     let ce: std.codec.Codec[E] = std.codec.of()
     outside_request_identity(index, a, code.identity(f), mode, cr, ce)
 }
 
-fn outside[G: send, A: codec, R: codec, E: codec](mut ctx: Ctx[G], take a: A, take before: Begin,
-    horizon: Option[u64], invoke: scoped fn(Ctx[G], StepId, take A) -> Option[Result[R,
-    E]] waits) -> Result[R, StepError[E]] waits {
+fn outside[G: send, A: codec, R: codec, E: codec](
+    mut ctx: Ctx[G],
+    take a: A,
+    take before: Begin,
+    horizon: Option[u64],
+    invoke: scoped fn(Ctx[G], StepId, take A) -> Option[Result[R, E]] waits,
+) -> Result[R, StepError[E]] waits {
     let mut request = take before
     let copied: Begin = clone(request)
-    let attempted: Result[Reply, StepError[E]] = dispatch(ctx.route, code.describe(control),
-        Enter(take copied))
+    let attempted: Result[
+        Reply,
+        StepError[E],
+    ] = dispatch(ctx.route, code.describe(control), Enter(take copied))
     let mut reply = (take attempted)?
     if let Doubt = reply {
         if let Some(ms) = horizon {
             request.mode = Resend(ms)
-            let retry: Result[Reply, StepError[E]] = dispatch(ctx.route, code.describe(control),
-                Enter(clone(request)))
+            let retry: Result[
+                Reply,
+                StepError[E],
+            ] = dispatch(ctx.route, code.describe(control), Enter(clone(request)))
             reply = (take retry)?
         }
     }
@@ -359,8 +446,10 @@ fn outside[G: send, A: codec, R: codec, E: codec](mut ctx: Ctx[G], take a: A, ta
         return Error(InDoubt(next_id(ctx)))
     }
     let finished = Finish(step: take request, raw: must(encode(confirmed)))
-    let result: Result[Reply, StepError[E]] = dispatch(ctx.route, code.describe(control),
-        Finalize(take finished))
+    let result: Result[
+        Reply,
+        StepError[E],
+    ] = dispatch(ctx.route, code.describe(control), Finalize(take finished))
     reply_value(mut ctx, (take result)?)
 }
 
@@ -371,36 +460,60 @@ fn grant_at[G: send](ctx: Ctx[G]) -> View[G] in ctx {
     grant
 }
 
-fn unkeyed_outside[G: send, A: codec, R: codec, E: codec](mut ctx: Ctx[G], take a: A,
-    take request: Begin, f: StaticFn[fn(G, take A) -> Result[R, E] waits]) -> Result[R, StepError[
-    E]] waits {
+fn unkeyed_outside[G: send, A: codec, R: codec, E: codec](
+    mut ctx: Ctx[G],
+    take a: A,
+    take request: Begin,
+    f: StaticFn[fn(G, take A) -> Result[R, E] waits],
+) -> Result[R, StepError[E]] waits {
     let invoke = code.callable(f)
-    outside(mut ctx, take a, take request, None, scoped fn(active: Ctx[G], _id: StepId,
-        take arg: A) -> Option[Result[R, E]] waits {
-        Some(invoke(grant_at(active), take arg))
-    })
+    outside(
+        mut ctx,
+        take a,
+        take request,
+        None,
+        scoped fn(active: Ctx[G], _id: StepId, take arg: A) -> Option[Result[R, E]] waits {
+            Some(invoke(grant_at(active), take arg))
+        },
+    )
 }
 
-fn keyed_outside[G: send, A: codec, R: codec, E: codec](mut ctx: Ctx[G], take a: A,
-    take request: Begin, f: StaticFn[fn(G, Bytes, take A) -> Result[R, E] waits]) -> Result[R,
-    StepError[E]] waits {
+fn keyed_outside[G: send, A: codec, R: codec, E: codec](
+    mut ctx: Ctx[G],
+    take a: A,
+    take request: Begin,
+    f: StaticFn[fn(G, Bytes, take A) -> Result[R, E] waits],
+) -> Result[R, StepError[E]] waits {
     let invoke = code.callable(f)
-    outside(mut ctx, take a, take request, None, scoped fn(active: Ctx[G], id: StepId,
-        take arg: A) -> Option[Result[R, E]] waits {
-        Some(invoke(grant_at(active), must(outside_key(id)), take arg))
-    })
+    outside(
+        mut ctx,
+        take a,
+        take request,
+        None,
+        scoped fn(active: Ctx[G], id: StepId, take arg: A) -> Option[Result[R, E]] waits {
+            Some(invoke(grant_at(active), must(outside_key(id)), take arg))
+        },
+    )
 }
 
-pub fn step[G: send, A: codec, R: codec, E: codec](mut ctx: Ctx[G], take a: A, f: StaticFn[fn(G,
-    take A) -> Result[R, E] waits]) -> Result[R, StepError[E]] waits {
+pub fn step[G: send, A: codec, R: codec, E: codec](
+    mut ctx: Ctx[G],
+    take a: A,
+    f: StaticFn[fn(G, take A) -> Result[R, E] waits],
+) -> Result[R, StepError[E]] waits {
     let request = outside_request(ctx.index, a, f, First)
     unkeyed_outside(mut ctx, take a, take request, f)
 }
 
 /// Repeats an ambiguous send only within the provider's idempotency horizon,
 /// measured in milliseconds from the first durable start.
-pub fn resend[G: send, A: codec, R: codec, E: codec](mut ctx: Ctx[G], id: StepId, horizon_ms: u64,
-    take a: A, f: StaticFn[fn(G, take A) -> Result[R, E] waits]) -> Result[R, StepError[E]] waits {
+pub fn resend[G: send, A: codec, R: codec, E: codec](
+    mut ctx: Ctx[G],
+    id: StepId,
+    horizon_ms: u64,
+    take a: A,
+    f: StaticFn[fn(G, take A) -> Result[R, E] waits],
+) -> Result[R, StepError[E]] waits {
     if id != next_id(ctx) {
         return Error(StaleAttempt)
     }
@@ -408,9 +521,13 @@ pub fn resend[G: send, A: codec, R: codec, E: codec](mut ctx: Ctx[G], id: StepId
     unkeyed_outside(mut ctx, take a, take request, f)
 }
 
-pub fn resolve[G: send, A: codec, R: codec, E: codec](mut ctx: Ctx[G], id: StepId, take a: A,
-    f: StaticFn[fn(G, take A) -> Result[R, E] waits], lookup: StaticFn[fn(G, take A) -> Result[R,
-    E] waits]) -> Result[R, StepError[E]] waits {
+pub fn resolve[G: send, A: codec, R: codec, E: codec](
+    mut ctx: Ctx[G],
+    id: StepId,
+    take a: A,
+    f: StaticFn[fn(G, take A) -> Result[R, E] waits],
+    lookup: StaticFn[fn(G, take A) -> Result[R, E] waits],
+) -> Result[R, StepError[E]] waits {
     if id != next_id(ctx) {
         return Error(StaleAttempt)
     }
@@ -419,34 +536,50 @@ pub fn resolve[G: send, A: codec, R: codec, E: codec](mut ctx: Ctx[G], id: StepI
 }
 
 /// Passes the encoded step id to a fresh outside call. Replay returns the stored result.
-pub fn keyed[G: send, A: codec, R: codec, E: codec](mut ctx: Ctx[G], take a: A, f: StaticFn[fn(G,
-    Bytes, take A) -> Result[R, E] waits]) -> Result[R, StepError[E]] waits {
+pub fn keyed[G: send, A: codec, R: codec, E: codec](
+    mut ctx: Ctx[G],
+    take a: A,
+    f: StaticFn[fn(G, Bytes, take A) -> Result[R, E] waits],
+) -> Result[R, StepError[E]] waits {
     let request = keyed_request(ctx.index, a, f, First)
     keyed_outside(mut ctx, take a, take request, f)
 }
 
 /// A transport returns None if it cannot establish the outcome. This parks
 /// the durable start. A later attempt may resend within horizon_ms.
-pub fn deliver[G: send, A: codec, R: codec, E: codec](route: runner.TriggerContext, grant: G,
-    take a: A, send: StaticFn[fn(G, Bytes, take A) -> Option[Result[R, E]] waits],
-    horizon_ms: Option[u64]) -> Result[R, StepError[E]] waits {
+pub fn deliver[G: send, A: codec, R: codec, E: codec](
+    route: runner.TriggerContext,
+    grant: G,
+    take a: A,
+    send: StaticFn[fn(G, Bytes, take A) -> Option[Result[R, E]] waits],
+    horizon_ms: Option[u64],
+) -> Result[R, StepError[E]] waits {
     let mut ctx: Ctx[()] = Ctx(route: view route, grants: map.new(), index: 0, in_doubt: false)
     let cr: std.codec.Codec[R] = std.codec.of()
     let ce: std.codec.Codec[E] = std.codec.of()
     let request = outside_request_identity(ctx.index, a, code.identity(send), First, cr, ce)
     let invoke = code.callable(send)
-    let returned = outside(mut ctx, take a, take request, horizon_ms, scoped fn(_active: Ctx[()],
-        id: StepId, take arg: A) -> Option[Result[R, E]] waits {
-        invoke(grant, must(outside_key(id)), take arg)
-    })
+    let returned = outside(
+        mut ctx,
+        take a,
+        take request,
+        horizon_ms,
+        scoped fn(_active: Ctx[()], id: StepId, take arg: A) -> Option[Result[R, E]] waits {
+            invoke(grant, must(outside_key(id)), take arg)
+        },
+    )
     finish_run(mut ctx, take returned)
 }
 
 /// Repeats an ambiguous send only within the provider's idempotency horizon,
 /// measured in milliseconds from the first durable start.
-pub fn resend_keyed[G: send, A: codec, R: codec, E: codec](mut ctx: Ctx[G], id: StepId,
-    horizon_ms: u64, take a: A, f: StaticFn[fn(G, Bytes, take A) -> Result[R, E] waits]) -> Result[
-    R, StepError[E]] waits {
+pub fn resend_keyed[G: send, A: codec, R: codec, E: codec](
+    mut ctx: Ctx[G],
+    id: StepId,
+    horizon_ms: u64,
+    take a: A,
+    f: StaticFn[fn(G, Bytes, take A) -> Result[R, E] waits],
+) -> Result[R, StepError[E]] waits {
     if id != next_id(ctx) {
         return Error(StaleAttempt)
     }
@@ -454,9 +587,13 @@ pub fn resend_keyed[G: send, A: codec, R: codec, E: codec](mut ctx: Ctx[G], id: 
     keyed_outside(mut ctx, take a, take request, f)
 }
 
-pub fn resolve_keyed[G: send, A: codec, R: codec, E: codec](mut ctx: Ctx[G], id: StepId, take a: A,
-    f: StaticFn[fn(G, Bytes, take A) -> Result[R, E] waits], lookup: StaticFn[fn(G, Bytes,
-    take A) -> Result[R, E] waits]) -> Result[R, StepError[E]] waits {
+pub fn resolve_keyed[G: send, A: codec, R: codec, E: codec](
+    mut ctx: Ctx[G],
+    id: StepId,
+    take a: A,
+    f: StaticFn[fn(G, Bytes, take A) -> Result[R, E] waits],
+    lookup: StaticFn[fn(G, Bytes, take A) -> Result[R, E] waits],
+) -> Result[R, StepError[E]] waits {
     if id != next_id(ctx) {
         return Error(StaleAttempt)
     }
@@ -464,9 +601,14 @@ pub fn resolve_keyed[G: send, A: codec, R: codec, E: codec](mut ctx: Ctx[G], id:
     keyed_outside(mut ctx, take a, take request, lookup)
 }
 
-fn transaction_body[App: inert + send, A: codec, R: codec, E: codec](mut tx: store.Tx, t: Tables,
-    app: App, a: triggers.Attempt, take request: TxRequest, f: StaticFn[fn(mut store.Tx, App, A) ->
-    Result[R, E]]) -> Result[Reply, store.Error] {
+fn transaction_body[App: inert + send, A: codec, R: codec, E: codec](
+    mut tx: store.Tx,
+    t: Tables,
+    app: App,
+    a: triggers.Attempt,
+    take request: TxRequest,
+    f: StaticFn[fn(mut store.Tx, App, A) -> Result[R, E]],
+) -> Result[Reply, store.Error] {
     let index = request.index
     if capped(mut tx, t, a, index)? {
         return Ok(Capped)
@@ -474,8 +616,8 @@ fn transaction_body[App: inert + send, A: codec, R: codec, E: codec](mut tx: sto
     let ca: std.codec.Codec[A] = std.codec.of()
     let cr: std.codec.Codec[R] = std.codec.of()
     let ce: std.codec.Codec[E] = std.codec.of()
-    let encoded = fingerprint(TRANSACTION, code.identity(f), ca, cr, ce, request.arg) ?=> |_| Limit(
-        Value)
+    let encoded = fingerprint(TRANSACTION, code.identity(f), ca, cr, ce, request.arg)
+        ?=> |_| Limit(Value)
     let row = row_key(a, index)?
     match store.fetch(tx, t.rows, row)? {
         Some(Finished(take saved, take raw)) => {
@@ -489,42 +631,86 @@ fn transaction_body[App: inert + send, A: codec, R: codec, E: codec](mut tx: sto
     }
     let arg: A = decode(request.arg)?
     let body = code.callable(f)
-    let result = store.rollback_writes_on_error(mut tx, scoped fn(mut draft: store.Tx) -> Result[R,
-        E] {
-        body(mut draft, app, arg)
-    })
+    let result = store.rollback_writes_on_error(
+        mut tx,
+        scoped fn(mut draft: store.Tx) -> Result[R, E] {
+            body(mut draft, app, arg)
+        },
+    )
     let raw = encode(result)?
     let data: Bytes = clone(raw)
     store.put(mut tx, t.rows, row, Finished(take encoded, take raw))?
     Ok(Replay(take data))
 }
 
-pub fn register_transaction[G: send, H: shareable + inert + send, App: inert + send, A: codec,
-    R: codec, E: codec](mut r: runner.Registry[G, H], f: StaticFn[fn(mut store.Tx, App, A) ->
-    Result[R, E]], select: fn(H) -> Tables, select_app: fn(H) -> App, encoded: u64, steps: u64) ->
-    Result[(), runner.RegisterError] {
+pub fn register_transaction[
+    G: send,
+    H: shareable + inert + send,
+    App: inert + send,
+    A: codec,
+    R: codec,
+    E: codec,
+](
+    mut r: runner.Registry[G, H],
+    f: StaticFn[fn(mut store.Tx, App, A) -> Result[R, E]],
+    select: fn(H) -> Tables,
+    select_app: fn(H) -> App,
+    encoded: u64,
+    steps: u64,
+) -> Result[(), runner.RegisterError] {
     let env = (f, select, select_app)
-    runner.register_attempt(mut r, f, env, fn(mut tx: store.Tx, h: H, a: triggers.Attempt,
-        take request: TxRequest, callbacks: (StaticFn[fn(mut store.Tx, App, A) -> Result[R, E]], fn(
-        H) -> Tables, fn(H) -> App)) -> Result[Reply, store.Error] {
-        transaction_body(mut tx, (callbacks.1)(h), (callbacks.2)(h), a, take request, callbacks.0)
-    }, encoded, steps)
+    runner.register_attempt(
+        mut r,
+        f,
+        env,
+        fn(
+            mut tx: store.Tx,
+            h: H,
+            a: triggers.Attempt,
+            take request: TxRequest,
+            callbacks: (
+                StaticFn[fn(mut store.Tx, App, A) -> Result[R, E]],
+                fn(H) -> Tables,
+                fn(H) -> App,
+            ),
+        ) -> Result[Reply, store.Error] {
+            transaction_body(
+                mut tx,
+                (callbacks.1)(h),
+                (callbacks.2)(h),
+                a,
+                take request,
+                callbacks.0,
+            )
+        },
+        encoded,
+        steps,
+    )
 }
 
-pub fn transaction[G: send, App: inert + send, A: codec, R: codec, E: codec](mut ctx: Ctx[G],
-    take a: A, f: StaticFn[fn(mut store.Tx, App, A) -> Result[R, E]]) -> Result[R, StepError[
-    E]] waits {
+pub fn transaction[G: send, App: inert + send, A: codec, R: codec, E: codec](
+    mut ctx: Ctx[G],
+    take a: A,
+    f: StaticFn[fn(mut store.Tx, App, A) -> Result[R, E]],
+) -> Result[R, StepError[E]] waits {
     let request = TxRequest(index: ctx.index, arg: must(encode(a)))
     let result: Result[Reply, StepError[E]] = dispatch(ctx.route, f, request)
     reply_value(mut ctx, (take result)?)
 }
 
-pub fn recorded[R: codec, E: codec](db: store.Db, t: Tables, id: StepId) -> Result[Option[Result[R,
-    E]], store.Error] waits {
+pub fn recorded[R: codec, E: codec](
+    db: store.Db,
+    t: Tables,
+    id: StepId,
+) -> Result[Option[Result[R, E]], store.Error] waits {
     let snapshot = store.snapshot(db)
     let index = encode(id)?
-    match store.get(result.unwrap(store.reader(db, store.READER_PIN_MIN)), snapshot, t.rows,
-        index)? {
+    match store.get(
+        result.unwrap(store.reader(db, store.READER_PIN_MIN)),
+        snapshot,
+        t.rows,
+        index,
+    )? {
         Some(Finished(_, take raw)) => {
             let result: Result[R, E] = decode(raw)?
             Ok(Some(take result))

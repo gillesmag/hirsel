@@ -40,20 +40,40 @@ fn corpus_schema(mut db: Db, mode: Mode) -> Result[CorpusSchema, Error] waits {
     Ok(take schema)
 }
 
-fn corpus_declare(mut d: Declare, tag_keys: StaticFn[fn(u64, Bytes) -> Result[List[u64],
-    Capacity]]) -> Result[CorpusSchema, Error] {
+fn corpus_declare(
+    mut d: Declare,
+    tag_keys: StaticFn[fn(u64, Bytes) -> Result[List[u64], Capacity]],
+) -> Result[CorpusSchema, Error] {
     let mut items_decl = declare_table(mut d, "items", std.codec.key_u64(), std.codec.of_bytes())?
     let by_tag = index(mut d, mut items_decl, "by_tag", Many, tag_keys, std.codec.key_u64())?
-    let by_code = index(mut d, mut items_decl, "by_code", Unique, code.describe(corpus_code_keys),
-        std.codec.key_u64())?
-    let by_bucket = aggregate(mut d, mut items_decl, "by_bucket", code.describe(
-        corpus_bucket_parts), std.codec.key_u64())?
+    let by_code = index(
+        mut d,
+        mut items_decl,
+        "by_code",
+        Unique,
+        code.describe(corpus_code_keys),
+        std.codec.key_u64(),
+    )?
+    let by_bucket = aggregate(
+        mut d,
+        mut items_decl,
+        "by_bucket",
+        code.describe(corpus_bucket_parts),
+        std.codec.key_u64(),
+    )?
     let items = finish(mut d, take items_decl)?
     let counter = declare_cell(mut d, "counter", std.codec.of_u64())?
     let banner = declare_cell(mut d, "banner", std.codec.of_bytes())?
     let events = declare_log(mut d, "events", std.codec.of_u64(), Forever)?
-    Ok(CorpusSchema(items, by_tag: take by_tag, by_code: take by_code, by_bucket, counter, banner,
-        events))
+    Ok(CorpusSchema(
+        items,
+        by_tag: take by_tag,
+        by_code: take by_code,
+        by_bucket,
+        counter,
+        banner,
+        events,
+    ))
 }
 
 fn corpus_changed_tags(mut d: Declare) -> Result[CorpusSchema, Error] {
@@ -64,8 +84,9 @@ fn corpus_changed_tags(mut d: Declare) -> Result[CorpusSchema, Error] {
 // row one different tag, so both phases of the report walk must find drift.
 fn corpus_verify_changed_tags(mut db: Db) -> Result[(), Error] waits {
     let report = verify_release(mut db, code.describe(corpus_changed_tags))?
-    if list.len(report.changed) != 1 || report.changed[0] != "by_tag" || list.len(report.faults) !=
-        0 {
+    if list.len(report.changed) != 1
+        || report.changed[0] != "by_tag"
+        || list.len(report.faults) != 0 {
         fail("verify did not identify the changed by_tag extractor on the intact corpus")
     }
     let mut missing_count = 0u64
@@ -120,22 +141,32 @@ fn corpus_populate(mut db: Db, tiered_index: bool) -> Result[CorpusSchema, Error
     let schema = corpus_schema(mut db, Migrate)?
     let big_blob = corpus_pattern(1500u64, 17u8)
     let big_cell = corpus_pattern(300u64, 41u8)
-    let first_tx = run(mut db, None, (copy_env(schema.items), copy_env(schema.counter), copy_env(
-        schema.banner), copy_env(schema.events), copy_env(big_blob), copy_env(big_cell)), fn(mut tx,
-        env) -> Result[(), Error] {
-        put(mut tx, env.0, 0u64, b"alpha")?
-        put(mut tx, env.0, 1u64, env.4)?
-        put(mut tx, env.0, 2u64, b"gamma")?
-        put(mut tx, env.0, 3u64, b"delta")?
-        put(mut tx, env.0, 4u64, b"epsilon")?
-        cell_set(mut tx, env.1, 42u64)?
-        cell_set(mut tx, env.2, env.5)?
-        let _ = append(mut tx, env.3, 100u64)?
-        let _ = append(mut tx, env.3, 200u64)?
-        let _ = append(mut tx, env.3, 300u64)?
-        let _ = append(mut tx, env.3, 400u64)?
-        trim_before(mut tx, env.3, 1u64)
-    })?
+    let first_tx = run(
+        mut db,
+        None,
+        (
+            copy_env(schema.items),
+            copy_env(schema.counter),
+            copy_env(schema.banner),
+            copy_env(schema.events),
+            copy_env(big_blob),
+            copy_env(big_cell),
+        ),
+        fn(mut tx, env) -> Result[(), Error] {
+            put(mut tx, env.0, 0u64, b"alpha")?
+            put(mut tx, env.0, 1u64, env.4)?
+            put(mut tx, env.0, 2u64, b"gamma")?
+            put(mut tx, env.0, 3u64, b"delta")?
+            put(mut tx, env.0, 4u64, b"epsilon")?
+            cell_set(mut tx, env.1, 42u64)?
+            cell_set(mut tx, env.2, env.5)?
+            let _ = append(mut tx, env.3, 100u64)?
+            let _ = append(mut tx, env.3, 200u64)?
+            let _ = append(mut tx, env.3, 300u64)?
+            let _ = append(mut tx, env.3, 400u64)?
+            trim_before(mut tx, env.3, 1u64)
+        },
+    )?
     let Committed(done1) = take first_tx else {
         return Error(MigrationFault)
     }
@@ -146,10 +177,15 @@ fn corpus_populate(mut db: Db, tiered_index: bool) -> Result[CorpusSchema, Error
     let snap2 = snapshot(db)
     let (alt_branch, fork_ticket) = fork(mut db, "alt", snap2)?
     durable(mut db, fork_ticket)?
-    let alt_tx = run_on(mut db, alt_branch, None, copy_env(schema.items), fn(mut tx, items) ->
-        Result[(), Error] {
-        put(mut tx, items, 0u64, b"alt-zero")
-    })?
+    let alt_tx = run_on(
+        mut db,
+        alt_branch,
+        None,
+        copy_env(schema.items),
+        fn(mut tx, items) -> Result[(), Error] {
+            put(mut tx, items, 0u64, b"alt-zero")
+        },
+    )?
     let Committed(done_alt) = take alt_tx else {
         return Error(MigrationFault)
     }
@@ -161,15 +197,19 @@ fn corpus_populate(mut db: Db, tiered_index: bool) -> Result[CorpusSchema, Error
     }
     // Follow the checkpoint with a durable journal commit so reopen exercises
     // both pack/MANIFEST decoding and live journal replay.
-    let tail_tx = run(mut db, Some(1000000u64), (copy_env(schema.items), copy_env(schema.counter),
-        copy_env(schema.events)), fn(mut tx, env) -> Result[(), Error] {
-        put(mut tx, env.0, 3u64, b"delta-2")?
-        let _ = delete(mut tx, env.0, 4u64)?
-        put(mut tx, env.0, 5u64, b"zeta")?
-        cell_set(mut tx, env.1, 99u64)?
-        let _ = append(mut tx, env.2, 500u64)?
-        Ok(())
-    })?
+    let tail_tx = run(
+        mut db,
+        Some(1000000u64),
+        (copy_env(schema.items), copy_env(schema.counter), copy_env(schema.events)),
+        fn(mut tx, env) -> Result[(), Error] {
+            put(mut tx, env.0, 3u64, b"delta-2")?
+            let _ = delete(mut tx, env.0, 4u64)?
+            put(mut tx, env.0, 5u64, b"zeta")?
+            cell_set(mut tx, env.1, 99u64)?
+            let _ = append(mut tx, env.2, 500u64)?
+            Ok(())
+        },
+    )?
     let Committed(done_tail) = take tail_tx else {
         return Error(MigrationFault)
     }
@@ -246,10 +286,17 @@ fn corpus_canonical_dump(mut db: Db, schema: CorpusSchema) -> Result[String, Err
     }
     string.push(mut out, "aggregate by_bucket\n")
     for g in 0u64 .. 2u64 {
-        let Seen(Seen(value: take res, ..)) = look(rd, main_snap, Some(1000000u64), (copy_env(
-            schema.by_bucket), g), fn(tx, env) -> Result[Totals, Error] {
-            totals(tx, env.0, env.1)
-        })? else {
+        let Seen(
+            Seen(value: take res, ..),
+        ) = look(
+            rd,
+            main_snap,
+            Some(1000000u64),
+            (copy_env(schema.by_bucket), g),
+            fn(tx, env) -> Result[Totals, Error] {
+                totals(tx, env.0, env.1)
+            },
+        )? else {
             return Error(MigrationFault)
         }
         let got = res?
@@ -301,25 +348,48 @@ fn corpus_sort_strings(mut items: List[String]) {
     }
 }
 
-fn corpus_freeze_directory(dir_out: Dir, meta_out: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
-    let mut db = open_funded(tasks, dir_out, c, r, l70_source_plan(corpus_dir_options(true),
-        16384))?
+fn corpus_freeze_directory(
+    dir_out: Dir,
+    meta_out: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let mut db = open_funded(
+        tasks,
+        dir_out,
+        c,
+        r,
+        l70_source_plan(corpus_dir_options(true), 16384),
+    )?
     let schema = corpus_populate(mut db, true)?
     trust_store(mut db)?
     let dump = corpus_canonical_dump(mut db, schema)?
     close(take db)?
-    failure_result_from_rep(manifest.disk_write_synced(meta_out, "directory.dump",
-        string.into_bytes(take dump)))?
+    failure_result_from_rep(manifest.disk_write_synced(
+        meta_out,
+        "directory.dump",
+        string.into_bytes(take dump),
+    ))?
     failure_result_from_rep(manifest.disk_io(host.sync_dir(meta_out)))
 }
 
-fn corpus_freeze_bucket(bucket_out: Dir, meta_out: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn corpus_freeze_bucket(
+    bucket_out: Dir,
+    meta_out: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let sim = s3.bucket.start(tasks, c, s3.bucket.spec(10u64))
     let authority = bucket_law_authority(sim, tasks, "s3.test", 1u64)?
-    let mut db = match open_authority_funded(tasks, take authority, sim.time, r, bucket_law_options(
-        true)) {
+    let mut db = match open_authority_funded(
+        tasks,
+        take authority,
+        sim.time,
+        r,
+        bucket_law_options(true),
+    ) {
         Ok(take opened) => take opened,
         Error(Refusal(error: take e, ..)) => return Error(take e),
     }
@@ -328,8 +398,11 @@ fn corpus_freeze_bucket(bucket_out: Dir, meta_out: Dir, c: Clock, r: Random, tas
     let dump = corpus_canonical_dump(mut db, schema)?
     close(take db)?
     let report = s3.bucket.finish(take sim)
-    failure_result_from_rep(manifest.disk_write_synced(meta_out, "bucket.dump", string.into_bytes(
-        take dump)))?
+    failure_result_from_rep(manifest.disk_write_synced(
+        meta_out,
+        "bucket.dump",
+        string.into_bytes(take dump),
+    ))?
     let mut keys: List[String] = list.new()
     for (k, _) in report.objects {
         list.push(mut keys, string.from(k))
@@ -350,14 +423,24 @@ fn corpus_freeze_bucket(bucket_out: Dir, meta_out: Dir, c: Clock, r: Random, tas
         idx += 1u64
     }
     failure_result_from_rep(manifest.disk_io(host.sync_dir(bucket_out)))?
-    failure_result_from_rep(manifest.disk_write_synced(meta_out, "bucket.manifest",
-        string.into_bytes(take page_record)))?
+    failure_result_from_rep(manifest.disk_write_synced(
+        meta_out,
+        "bucket.manifest",
+        string.into_bytes(take page_record),
+    ))?
     failure_result_from_rep(manifest.disk_io(host.sync_dir(meta_out)))
 }
 
 // Entry run by core/tools/store_freeze_corpus.py to freeze the current format.
-pub fn corpus_freeze_main(dir_out: Dir, bucket_out: Dir, meta_out: Dir, c: Clock, r: Random,
-    tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
+pub fn corpus_freeze_main(
+    dir_out: Dir,
+    bucket_out: Dir,
+    meta_out: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    out: Stdout,
+) -> Result[(), Exit] waits {
     corpus_freeze_directory(dir_out, meta_out, c, r, tasks) ?=> |_| Exit(status: 41u8)
     corpus_freeze_bucket(bucket_out, meta_out, c, r, tasks) ?=> |_| Exit(status: 42u8)
     let mut msg = string.from("frozen format ")
@@ -376,10 +459,14 @@ fn corpus_decode_b64(encoded: Bytes) -> Bytes {
 }
 
 fn corpus_advance_and_recheck(mut db: Db, schema: CorpusSchema) -> Result[(), Error] waits {
-    let added = run(mut db, Some(1000000u64), copy_env(schema.items), fn(mut tx, items) -> Result[
-        (), Error] {
-        put(mut tx, items, 99u64, b"post-freeze")
-    })?
+    let added = run(
+        mut db,
+        Some(1000000u64),
+        copy_env(schema.items),
+        fn(mut tx, items) -> Result[(), Error] {
+            put(mut tx, items, 99u64, b"post-freeze")
+        },
+    )?
     let Committed(done) = take added else {
         return Error(MigrationFault)
     }
@@ -398,8 +485,12 @@ fn corpus_advance_and_recheck(mut db: Db, schema: CorpusSchema) -> Result[(), Er
     Ok(())
 }
 
-fn corpus_open_bucket(sim: s3.bucket.Bucket, r: Random, tasks: Tasks, bucket_objects: List[(String,
-    Bytes)]) -> Result[Db, Error] waits {
+fn corpus_open_bucket(
+    sim: s3.bucket.Bucket,
+    r: Random,
+    tasks: Tasks,
+    bucket_objects: List[(String, Bytes)],
+) -> Result[Db, Error] waits {
     let mut loader = bucket_law_client_with(sim, tasks, "s3.test", 1u64, true)?
     let deadline = std.clock.deadline_after_ms(host.mono_ns(sim.time), BUCKET_LAW_OP_MS)
     for (key, body) in bucket_objects {
@@ -411,13 +502,17 @@ fn corpus_open_bucket(sim: s3.bucket.Bucket, r: Random, tasks: Tasks, bucket_obj
         }
     }
     let authority = bucket_law_authority(sim, tasks, "s3.test", 2u64)?
-    let db = open_authority_funded(tasks, take authority, sim.time, r, bucket_law_options(
-        false)) ?=> |Refusal(error: take problem, ..)| take problem
+    let db = open_authority_funded(tasks, take authority, sim.time, r, bucket_law_options(false))
+        ?=> |Refusal(error: take problem, ..)| take problem
     Ok(take db)
 }
 
-fn corpus_verify_bucket(sim: s3.bucket.Bucket, r: Random, tasks: Tasks, bucket_objects: List[(
-    String, Bytes)]) -> Result[(), Error] waits {
+fn corpus_verify_bucket(
+    sim: s3.bucket.Bucket,
+    r: Random,
+    tasks: Tasks,
+    bucket_objects: List[(String, Bytes)],
+) -> Result[(), Error] waits {
     let mut bucket_db = corpus_open_bucket(sim, r, tasks, bucket_objects)?
     let bucket_schema = corpus_schema(mut bucket_db, Open)?
     trust_store(mut bucket_db)?
@@ -428,22 +523,37 @@ fn corpus_verify_bucket(sim: s3.bucket.Bucket, r: Random, tasks: Tasks, bucket_o
     corpus_advance_and_recheck(mut bucket_db, bucket_schema)?
     close(take bucket_db)?
     let authority2 = bucket_law_authority(sim, tasks, "s3.test", 3u64)?
-    let mut bucket_reopened = match open_authority_funded(tasks, take authority2, sim.time, r,
-        bucket_law_options(false)) {
+    let mut bucket_reopened = match open_authority_funded(
+        tasks,
+        take authority2,
+        sim.time,
+        r,
+        bucket_law_options(false),
+    ) {
         Ok(take opened) => take opened,
         Error(Refusal(error: take e, ..)) => return Error(take e),
     }
     let bucket_re_schema = corpus_schema(mut bucket_reopened, Open)?
     trust_store(mut bucket_reopened)?
-    if get(result.unwrap(reader(bucket_reopened, 0u64)), snapshot(bucket_reopened),
-        bucket_re_schema.items, 99u64)? != Some(b"post-freeze") {
+    if get(
+        result.unwrap(reader(bucket_reopened, 0u64)),
+        snapshot(bucket_reopened),
+        bucket_re_schema.items,
+        99u64,
+    )?
+        != Some(b"post-freeze") {
         fail("frozen Bucket corpus lost post-open write across reopen")
     }
     close(take bucket_reopened)
 }
 
-fn corpus_open_directory(dir_copy: Dir, c: Clock, r: Random, tasks: Tasks, dir_files: List[(String,
-    Bytes)]) -> Result[Db, Error] waits {
+fn corpus_open_directory(
+    dir_copy: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    dir_files: List[(String, Bytes)],
+) -> Result[Db, Error] waits {
     for (name, raw) in dir_files {
         failure_result_from_rep(manifest.disk_write_synced(dir_copy, name, raw))?
     }
@@ -453,15 +563,20 @@ fn corpus_open_directory(dir_copy: Dir, c: Clock, r: Random, tasks: Tasks, dir_f
 
 // The lane words 1, 2, 3 and 0x7fc00000 of the SEM-11 corpus row.
 fn corpus_lanes() -> Inline[f32, 4] {
-    [float.from_bits32(1u32), float.from_bits32(2u32), float.from_bits32(3u32), float.from_bits32(
-        0x7fc00000u32)]
+    [
+        float.from_bits32(1u32),
+        float.from_bits32(2u32),
+        float.from_bits32(3u32),
+        float.from_bits32(0x7fc00000u32),
+    ]
 }
 
 @test
 fn test_frozen_format_corpus(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     if corpus_format_version() != format.DISK_FORMAT {
         fail(
-            "frozen corpus format does not match DISK_FORMAT; refreeze via core/tools/store_freeze_corpus.py")
+            "frozen corpus format does not match DISK_FORMAT; refreeze via core/tools/store_freeze_corpus.py",
+        )
     }
     let dir_files = corpus_directory_files()
     let bucket_objects = corpus_bucket_objects()
@@ -487,8 +602,13 @@ fn test_frozen_format_corpus(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     let mut dir_reopened = open_funded(tasks, dir_copy, c, r, corpus_dir_options(false))?
     let dir_re_schema = corpus_schema(mut dir_reopened, Open)?
     trust_store(mut dir_reopened)?
-    if get(result.unwrap(reader(dir_reopened, READER_PIN_MIN)), snapshot(dir_reopened),
-        dir_re_schema.items, 99u64)? != Some(b"post-freeze") {
+    if get(
+        result.unwrap(reader(dir_reopened, READER_PIN_MIN)),
+        snapshot(dir_reopened),
+        dir_re_schema.items,
+        99u64,
+    )?
+        != Some(b"post-freeze") {
         fail("frozen Directory corpus lost post-open write across reopen")
     }
     // SEM-11: a row written as Inline[f32, 4] reads as Simd[f32, 4], lane words intact.
@@ -500,10 +620,14 @@ fn test_frozen_format_corpus(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     let mut inline_decl = declare_table(mut add, "lanes", std.codec.key_u64(), inline_codec)?
     let inline_rows: Table[u64, Inline[f32, 4]] = finish(mut add, take inline_decl)?
     let _ = seal(mut dir_reopened, take add)?
-    let lanes_tx = run(mut dir_reopened, Some(1000000u64), (copy_env(inline_rows), row), fn(mut tx,
-        env) -> Result[(), Error] {
-        put(mut tx, env.0, 7u64, env.1)
-    })?
+    let lanes_tx = run(
+        mut dir_reopened,
+        Some(1000000u64),
+        (copy_env(inline_rows), row),
+        fn(mut tx, env) -> Result[(), Error] {
+            put(mut tx, env.0, 7u64, env.1)
+        },
+    )?
     let Committed(wrote) = take lanes_tx else {
         return Error(MigrationFault)
     }
@@ -517,8 +641,14 @@ fn test_frozen_format_corpus(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     let simd_rows: Table[u64, Simd[f32, 4]] = finish(mut lanes_open, take simd_decl)?
     let _ = seal(mut dir_lanes, take lanes_open)?
     trust_store(mut dir_lanes)?
-    let Some(lanes) = get(result.unwrap(reader(dir_lanes, READER_PIN_MIN)), snapshot(dir_lanes),
-        simd_rows, 7u64)? else {
+    let Some(
+        lanes,
+    ) = get(
+        result.unwrap(reader(dir_lanes, READER_PIN_MIN)),
+        snapshot(dir_lanes),
+        simd_rows,
+        7u64,
+    )? else {
         fail("frozen Directory corpus lost the Inline[f32, 4] row read as Simd[f32, 4]")
     }
     if simd.bitmask(simd.eq(simd.to_bits(lanes), words)) != 15 {
@@ -536,16 +666,22 @@ fn test_frozen_format_corpus(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
 
 fn law_seq_claim(sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let first = bucket_law_authority(sim, tasks, "s3.test", 1)?
-    let mut db = open_authority_funded(tasks, take first, sim.time, r, bucket_law_options(
-        true)) ?=> |Refusal(error: take problem, ..)| take problem
+    let mut db = open_authority_funded(tasks, take first, sim.time, r, bucket_law_options(true))
+        ?=> |Refusal(error: take problem, ..)| take problem
     law_stage_seq_pair(mut db)?
     if fence_level(db) != 2 {
         fail("sequence schema cut did not raise FENCE")
     }
     close(take db)?
     let second = bucket_law_authority(sim, tasks, "s3.test", 2)?
-    let mut reopened = open_authority_funded(tasks, take second, sim.time, r, bucket_law_options(
-        false)) ?=> |Refusal(error: take problem, ..)| take problem
+    let mut reopened = open_authority_funded(
+        tasks,
+        take second,
+        sim.time,
+        r,
+        bucket_law_options(false),
+    )
+        ?=> |Refusal(error: take problem, ..)| take problem
     let mut d = declare(reopened, Open)?
     let builder = declare_seq_table(mut d, "events", std.codec.of_u64())?
     let _ = finish_seq(mut d, take builder)?
@@ -569,18 +705,23 @@ fn law_read_unfenced_corpus(take db: Db) -> Result[(), Error] waits {
         fail("ordinary format-21 corpus selected a sequence fence")
     }
     let rows = system_table(db, "items", std.codec.key_u64(), std.codec.of_bytes())?
-    if get(reader(db, READER_PIN_MIN)?, snapshot(db), rows, 1u64)? != Some(corpus_pattern(1500,
-        17)) {
+    if get(reader(db, READER_PIN_MIN)?, snapshot(db), rows, 1u64)?
+        != Some(corpus_pattern(1500, 17)) {
         fail("ordinary format-21 corpus lost its blob row")
     }
     close(take db)
 }
 
 @test
-fn test_seq_format18_before_opt_in(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
-    law_read_unfenced_corpus(corpus_open_directory(disk_test_directory(d), c, r, tasks,
-        corpus_directory_files())?)?
+fn test_seq_format18_before_opt_in(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    law_read_unfenced_corpus(
+        corpus_open_directory(disk_test_directory(d), c, r, tasks, corpus_directory_files())?,
+    )?
     let sim = s3.bucket.start(tasks, c, s3.bucket.spec(20))
     let checked = match corpus_open_bucket(sim, r, tasks, corpus_bucket_objects()) {
         Ok(take db) => law_read_unfenced_corpus(take db),

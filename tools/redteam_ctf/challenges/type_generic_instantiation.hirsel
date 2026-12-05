@@ -6,9 +6,17 @@
 // ctf: about worker ends at its memory, CPU or wall cap and the host is told Limit.
 // ctf: expect refused:resource, compile-limit:Memory, compile-limit:Cpu, compile-limit:Wall
 fn grow[T](take x: T, n: u64) -> u64 {
-    if n == 0 { 0 } else { grow(Some(take x), n - 1) + 1 }
+    if n == 0 {
+        0
+    } else {
+        grow(Some(take x), n - 1) + 1
+    }
 }
 
 pub fn attack(seed: u64) -> Bytes {
-    if grow(seed, seed) == 0 { b"bottom" } else { b"returned" }
+    if grow(seed, seed) == 0 {
+        b"bottom"
+    } else {
+        b"returned"
+    }
 }

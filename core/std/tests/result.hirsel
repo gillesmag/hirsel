@@ -3,9 +3,12 @@
 @test
 fn map_err_error() -> Result[(), ()] {
     let r: Result[u64, u64] = Error(3)
-    let mapped = result.map_err(take r, fn(take e: u64) -> u64 {
-        e + 1
-    })
+    let mapped = result.map_err(
+        take r,
+        fn(take e: u64) -> u64 {
+            e + 1
+        },
+    )
     match mapped {
         Ok(_) => fail("map_err turned an Error into Ok"),
         Error(e) => assert(e == 4),
@@ -16,9 +19,12 @@ fn map_err_error() -> Result[(), ()] {
 @test
 fn map_err_ok() -> Result[(), ()] {
     let r: Result[u64, u64] = Ok(5)
-    let mapped = result.map_err(take r, fn(take e: u64) -> u64 {
-        e + 1
-    })
+    let mapped = result.map_err(
+        take r,
+        fn(take e: u64) -> u64 {
+            e + 1
+        },
+    )
     match mapped {
         Ok(v) => assert(v == 5),
         Error(_) => fail("map_err turned an Ok into Error"),

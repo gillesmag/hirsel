@@ -5,8 +5,10 @@ pub opaque type Feed[H, K, R, P]: shareable + send {
     payload: std.codec.Codec[P],
 }
 
-pub fn feed[H, K, R, P](admit: StaticFn[fn(store.Tx, H, Caller, take K) -> Result[Access[R],
-    Capacity]], payload: std.codec.Codec[P]) -> Feed[H, K, R, P] {
+pub fn feed[H, K, R, P](
+    admit: StaticFn[fn(store.Tx, H, Caller, take K) -> Result[Access[R], Capacity]],
+    payload: std.codec.Codec[P],
+) -> Feed[H, K, R, P] {
     Feed(admit: admit, payload: payload)
 }
 
@@ -89,38 +91,61 @@ pub opaque type EventDraftKey {}
 pub type EventTx = store.OutputTx[EventDraftKey, EventDraft]
 
 fn new_event_draft(declared: EventDirectory, limits: EventLimits) -> EventDraft {
-    EventDraft(declared: arc.share(declared), limits: limits, count: 0u32, used: 0u64, last: None,
-        failure: None)
+    EventDraft(
+        declared: arc.share(declared),
+        limits: limits,
+        count: 0u32,
+        used: 0u64,
+        last: None,
+        failure: None,
+    )
 }
 
 fn branch_events(draft: EventDraft) -> EventDraft {
-    EventDraft(declared: arc.share(draft.declared), limits: draft.limits, count: draft.count,
-        used: draft.used, last: clone(draft.last), failure: draft.failure)
+    EventDraft(
+        declared: arc.share(draft.declared),
+        limits: draft.limits,
+        count: draft.count,
+        used: draft.used,
+        last: clone(draft.last),
+        failure: draft.failure,
+    )
 }
 
 pub fn with_rows[R](mut tx: EventTx, body: scoped[view] fn(mut store.Tx) -> R) -> R {
     store.output_rows(mut tx, body)
 }
 
-fn install_event_result[R, E](mut tx: EventTx, take returned: Result[(R, EventDraft), E]) -> Result[
-    R, E] {
+fn install_event_result[R, E](
+    mut tx: EventTx,
+    take returned: Result[(R, EventDraft), E],
+) -> Result[R, E] {
     let (take value, take child) = (take returned)?
-    store.apply_output(mut tx, EventDraftKey(), take child, fn(mut parent: EventDraft,
-        take accepted: EventDraft) {
-        parent = take accepted
-    })
+    store.apply_output(
+        mut tx,
+        EventDraftKey(),
+        take child,
+        fn(mut parent: EventDraft, take accepted: EventDraft) {
+            parent = take accepted
+        },
+    )
     Ok(take value)
 }
 
-pub fn rollback_events_on_error[R, E](mut tx: EventTx, body: scoped[view] fn(mut EventTx) -> Result[
-    R, E]) -> Result[R, E] {
+pub fn rollback_events_on_error[R, E](
+    mut tx: EventTx,
+    body: scoped[view] fn(mut EventTx) -> Result[R, E],
+) -> Result[R, E] {
     let child = branch_events(store.output_value(tx, EventDraftKey()))
     let returned = store.child_output(mut tx, EventDraftKey(), take child, body)
     install_event_result(mut tx, take returned)
 }
 
-pub fn rollback_events_on_overrun[R, E](mut tx: EventTx, steps: u64, body: scoped[view] fn(
-    mut EventTx) -> Result[R, E]) -> Result[Result[R, E], OutOfTime] {
+pub fn rollback_events_on_overrun[R, E](
+    mut tx: EventTx,
+    steps: u64,
+    body: scoped[view] fn(mut EventTx) -> Result[R, E],
+) -> Result[Result[R, E], OutOfTime] {
     let child = branch_events(store.output_value(tx, EventDraftKey()))
     let returned = store.timed_child_output(mut tx, EventDraftKey(), take child, steps, body)?
     Ok(install_event_result(mut tx, take returned))
@@ -134,8 +159,13 @@ fn event_bytes_charge(n: u64) -> u64 {
     }
 }
 
-fn append_emission[K: codec, P](mut draft: EventDraft, number: u32, topic: K, payload: P,
-    payload_codec: std.codec.Codec[P]) -> Result[(), EmitError] {
+fn append_emission[K: codec, P](
+    mut draft: EventDraft,
+    number: u32,
+    topic: K,
+    payload: P,
+    payload_codec: std.codec.Codec[P],
+) -> Result[(), EmitError] {
     if draft.count == draft.limits.count {
         return Error(Budget(Capacity(requested: 1u64, available: 0u64)))
     }
@@ -149,8 +179,9 @@ fn append_emission[K: codec, P](mut draft: EventDraft, number: u32, topic: K, pa
     if body_len > available_bytes {
         return Error(Budget(Capacity(requested: body_len, available: available_bytes)))
     }
-    let required = option.unwrap(charge.shared(bytes[Emission])) + event_bytes_charge(key_len) +
-        event_bytes_charge(body_len)
+    let required = option.unwrap(charge.shared(bytes[Emission]))
+        + event_bytes_charge(key_len)
+        + event_bytes_charge(body_len)
     if required > available_bytes {
         return Error(Budget(Capacity(requested: required, available: available_bytes)))
     }
@@ -159,60 +190,87 @@ fn append_emission[K: codec, P](mut draft: EventDraft, number: u32, topic: K, pa
     std.codec.encode_bounded(key_codec, mut key_bytes, topic, key_len) ?=> |_| Encoding
     std.codec.encode_bounded(payload_codec, mut body_bytes, payload, body_len) ?=> |_| Encoding
     let prev = replace(mut draft.last, None)
-    draft.last = Some(arc.new(Emission(prior: take prev, feed_id: number, topic: take key_bytes,
-        payload: take body_bytes)))
+    draft
+        .last = Some(arc
+        .new(Emission(
+        prior: take prev,
+        feed_id: number,
+        topic: take key_bytes,
+        payload: take body_bytes,
+    )))
     draft.count += 1u32
     draft.used += required
     Ok(())
 }
 
-pub fn emit[H, K: codec, R, P](mut tx: EventTx, definition: Feed[H, K, R, P], topic: K,
-    payload: P) -> Result[(), EmitError] {
-    store.apply_output(mut tx, EventDraftKey(), (), scoped fn(mut draft: EventDraft,
-        take _unit: ()) -> Result[(), EmitError] {
-        if let Some(why) = draft.failure {
-            return Error(why)
-        }
-        let resolve = scoped fn() -> Result[u32, EmitError] {
-            let Some(declared_feed) = map.get(draft.declared, code.identity(
-                definition.admit)) else {
-                return Error(Undeclared)
+pub fn emit[H, K: codec, R, P](
+    mut tx: EventTx,
+    definition: Feed[H, K, R, P],
+    topic: K,
+    payload: P,
+) -> Result[(), EmitError] {
+    store.apply_output(
+        mut tx,
+        EventDraftKey(),
+        (),
+        scoped fn(mut draft: EventDraft, take _unit: ()) -> Result[(), EmitError] {
+            if let Some(why) = draft.failure {
+                return Error(why)
             }
-            let mut carried: Bytes = list.new()
-            std.codec.schema(definition.payload, mut carried) ?=> |_| Encoding
-            if declared_feed.schema != carried {
-                return Error(Undeclared)
+            let resolve = scoped fn() -> Result[u32, EmitError] {
+                let Some(
+                    declared_feed,
+                ) = map.get(draft.declared, code.identity(definition.admit)) else {
+                    return Error(Undeclared)
+                }
+                let mut carried: Bytes = list.new()
+                std.codec.schema(definition.payload, mut carried) ?=> |_| Encoding
+                if declared_feed.schema != carried {
+                    return Error(Undeclared)
+                }
+                Ok(declared_feed.number)
             }
-            Ok(declared_feed.number)
-        }
-        let emitted = match resolve() {
-            Ok(number) => append_emission(mut draft, number, topic, payload, definition.payload),
-            Error(why) => Error(why),
-        }
-        if let Error(why) = emitted {
-            draft.failure = Some(why)
-        }
-        emitted
-    })
+            let emitted = match resolve() {
+                Ok(
+                    number,
+                ) => append_emission(mut draft, number, topic, payload, definition.payload),
+                Error(why) => Error(why),
+            }
+            if let Error(why) = emitted {
+                draft.failure = Some(why)
+            }
+            emitted
+        },
+    )
 }
 
 // The boundary observes call info only after successful body completion. A
 // discarded child can therefore leave an otherwise-empty run at its base.
-fn event_attempt[R, E](mut raw: store.Tx, declared: EventDirectory, limits: EventLimits,
-    body: scoped[view] fn(mut EventTx) -> Result[R, E]) -> Result[(R, Option[Arc[Emission]]),
-    EventAbort[E]] {
+fn event_attempt[R, E](
+    mut raw: store.Tx,
+    declared: EventDirectory,
+    limits: EventLimits,
+    body: scoped[view] fn(mut EventTx) -> Result[R, E],
+) -> Result[(R, Option[Arc[Emission]]), EventAbort[E]] {
     let initial = new_event_draft(declared, limits)
-    let (take value, take final_draft) = store.attempt_output(mut raw, EventDraftKey(),
-        take initial, scoped fn(mut tx: EventTx) -> Result[R, EventAbort[E]] {
-        let returned = body(mut tx)
-        if let Some(why) = store.output_value(tx, EventDraftKey()).failure {
-            return Error(EmissionFault(why))
-        }
-        match take returned {
-            Ok(take success) => Ok(take success),
-            Error(take problem) => Error(Domain(take problem)),
-        }
-    })?
+    let (
+        take value,
+        take final_draft,
+    ) = store.attempt_output(
+        mut raw,
+        EventDraftKey(),
+        take initial,
+        scoped fn(mut tx: EventTx) -> Result[R, EventAbort[E]] {
+            let returned = body(mut tx)
+            if let Some(why) = store.output_value(tx, EventDraftKey()).failure {
+                return Error(EmissionFault(why))
+            }
+            match take returned {
+                Ok(take success) => Ok(take success),
+                Error(take problem) => Error(Domain(take problem)),
+            }
+        },
+    )?
     if final_draft.count != 0u32 {
         let _ = store.info(mut raw)
     }
@@ -226,24 +284,42 @@ pub type EventFixtureError = InvalidEventLimits(EventLimitRange) | EventStore(st
 
 /// Runs an emitting transaction against a test-owned Store. The registry supplies
 /// the feed declarations. A commit returns its emissions in call order.
-pub fn run_event_tx_fixture[G: send, H: shareable + inert + send, X: inert, R, E](mut db: store.Db,
-    registered: Registry[G, H], limits: EventLimits, steps: Option[u64], take env: X, write: fn(
-    mut EventTx, X) -> Result[R, E]) -> Result[store.Outcome[(R, List[EmittedEvent]), EventAbort[
-    E]], EventFixtureError] waits {
+pub fn run_event_tx_fixture[G: send, H: shareable + inert + send, X: inert, R, E](
+    mut db: store.Db,
+    registered: Registry[G, H],
+    limits: EventLimits,
+    steps: Option[u64],
+    take env: X,
+    write: fn(mut EventTx, X) -> Result[R, E],
+) -> Result[store.Outcome[(R, List[EmittedEvent]), EventAbort[E]], EventFixtureError] waits {
     if let Some(problem) = event_limits_range(limits, EVENT_BYTES_MAX) {
         return Error(InvalidEventLimits(problem))
     }
     let input = (event_directory(registered), limits, take env, write)
-    Ok(store.run(mut db, steps, input, fn(mut raw, args) -> Result[(R, List[EmittedEvent]),
-        EventAbort[E]] {
-        let (take value, take tail) = event_attempt(mut raw, args.0, args.1, scoped fn(
-            mut tx: EventTx) -> Result[R, E] {
-            (args.3)(mut tx, args.2)
-        })?
-        let events = match take tail {
-            Some(take last) => event_sequence(take last),
-            None => list.new(),
-        }
-        Ok((take value, take events))
-    }) ?=> EventStore)
+    Ok(
+        store.run(
+            mut db,
+            steps,
+            input,
+            fn(mut raw, args) -> Result[(R, List[EmittedEvent]), EventAbort[E]] {
+                let (
+                    take value,
+                    take tail,
+                ) = event_attempt(
+                    mut raw,
+                    args.0,
+                    args.1,
+                    scoped fn(mut tx: EventTx) -> Result[R, E] {
+                        (args.3)(mut tx, args.2)
+                    },
+                )?
+                let events = match take tail {
+                    Some(take last) => event_sequence(take last),
+                    None => list.new(),
+                }
+                Ok((take value, take events))
+            },
+        )
+            ?=> EventStore,
+    )
 }

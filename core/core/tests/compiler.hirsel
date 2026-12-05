@@ -2,12 +2,16 @@
 fn fixture() -> compiler.CheckLibrary {
     let leaf = compiler.LibraryEntry(
         root: "f8f70be1f6bb6ba61f96db715480cdf01f81a468274ce5a1607173ab358bde1d",
-        content: b"\x05\x00\x04\x04\x17github.com/example/leaf\x01\x00\x00\x00\x09charge-v1\x00\x01\x0bleaf.hirsel\x01\x04leaf\x1apub fn one() -> u64 { 1 }\x0a\x00")
+        content: b"\x05\x00\x04\x04\x17github.com/example/leaf\x01\x00\x00\x00\x09charge-v1\x00\x01\x0bleaf.hirsel\x01\x04leaf\x1apub fn one() -> u64 { 1 }\x0a\x00",
+    )
     let mut deps: List[compiler.LibraryEntry] = list.new()
     list.push(mut deps, take leaf)
-    compiler.CheckLibrary(root: "b23bccf3c6c2751d33cbd9ec4b69ff5c4625473cd2612821023541b08263e38b",
+    compiler.CheckLibrary(
+        root: "b23bccf3c6c2751d33cbd9ec4b69ff5c4625473cd2612821023541b08263e38b",
         content: b"\x05\x00\x04\x04\x1agithub.com/example/checked\x01\x00\x00\x00\x09charge-v1\x01\x03dep\x17github.com/example/leaf\x01\x01\xf8\xf7\x0b\xe1\xf6\xbbk\xa6\x1f\x96\xdbqT\x80\xcd\xf0\x1f\x81\xa4h'L\xe5\xa1`qs\xab5\x8b\xde\x1d\x01\x0echecked.hirsel\x01\x07checked\xeb\x01/// Carries designations and resolves a hostname.\x0apub fn inspect(c: Compiler, n: Net, f: fn(u64) -> u64) -> u64 waits {\x0a    let mut ips: List[Ip] = list.new()\x0a    let _ = host.resolve(n, \"example.test\", mut ips, Never)\x0a    dep.one()\x0a}\x0a\x00",
-        closure: take deps, history: list.new())
+        closure: take deps,
+        history: list.new(),
+    )
 }
 
 // expect: run source_member(compiler) = true
@@ -53,16 +57,18 @@ fn admission(c: Compiler) -> bool waits {
         Error(Unavailable(why)) => fail(take why),
         Error(_) => fail("valid fixture refused")
     }
-    if checked.facts_bytes !=
-        b"{\"authority\":{\"carried\":{\"checked/inspect\":{\"returns\":[],\"takes\":[\"Net\",\"Compiler\",\"function\"]}},\"reached\":{\"checked/inspect\":{\"contained\":[],\"kinds\":[\"Net\"],\"operations\":[\"host.resolve\"],\"provided\":[],\"unresolved\":null}},\"verdict\":[\"Net\"]},\"bindings\":[[\"dep\",\"github.com/example/leaf@1\",\"exact\",\"f8f70be1f6bb6ba61f96db715480cdf01f81a468274ce5a1607173ab358bde1d\"]],\"header\":{\"charge\":\"charge-v1\",\"identity\":\"github.com/example/checked@1\",\"min_hirsel\":\"0.4.4\",\"version\":\"1.0.0\"},\"interface\":{\"modules\":[{\"extends_core\":false,\"items\":[{\"definition\":\"github.com/example/checked@1/checked/inspect\",\"doc\":\"Carries designations and resolves a hostname.\",\"kind\":\"function\",\"name\":\"inspect\",\"signature\":\"pub fn inspect(c: Compiler, n: Net, f: fn(u64) -> u64) -> u64 waits\"}],\"path\":[\"checked\"]}],\"package\":{\"name\":\"github.com/example/checked\",\"version\":\"1\"},\"version\":1},\"root\":\"b23bccf3c6c2751d33cbd9ec4b69ff5c4625473cd2612821023541b08263e38b\"}" ||
-        checked.facts_digest !=
-        "613a4d25b77d4cbf32261f91db0665499eb1fbb3829b96e53482e75c8382f495" || string.byte_len(
-        checked.compiler_id) != 64 {
+    if checked.facts_bytes
+        != b"{\"authority\":{\"carried\":{\"checked/inspect\":{\"returns\":[],\"takes\":[\"Net\",\"Compiler\",\"function\"]}},\"reached\":{\"checked/inspect\":{\"contained\":[],\"kinds\":[\"Net\"],\"operations\":[\"host.resolve\"],\"provided\":[],\"unresolved\":null}},\"verdict\":[\"Net\"]},\"bindings\":[[\"dep\",\"github.com/example/leaf@1\",\"exact\",\"f8f70be1f6bb6ba61f96db715480cdf01f81a468274ce5a1607173ab358bde1d\"]],\"header\":{\"charge\":\"charge-v1\",\"identity\":\"github.com/example/checked@1\",\"min_hirsel\":\"0.4.4\",\"version\":\"1.0.0\"},\"interface\":{\"modules\":[{\"extends_core\":false,\"items\":[{\"definition\":\"github.com/example/checked@1/checked/inspect\",\"doc\":\"Carries designations and resolves a hostname.\",\"kind\":\"function\",\"name\":\"inspect\",\"signature\":\"pub fn inspect(c: Compiler, n: Net, f: fn(u64) -> u64) -> u64 waits\"}],\"path\":[\"checked\"]}],\"package\":{\"name\":\"github.com/example/checked\",\"version\":\"1\"},\"version\":1},\"root\":\"b23bccf3c6c2751d33cbd9ec4b69ff5c4625473cd2612821023541b08263e38b\"}"
+        || checked.facts_digest
+            != "613a4d25b77d4cbf32261f91db0665499eb1fbb3829b96e53482e75c8382f495"
+        || string.byte_len(checked.compiler_id) != 64 {
         fail("canonical facts or compiler identity")
     }
-    if checked.root != "b23bccf3c6c2751d33cbd9ec4b69ff5c4625473cd2612821023541b08263e38b" ||
-        checked.header.identity != "github.com/example/checked@1" || checked.header.version !=
-        "1.0.0" || checked.header.min_hirsel != "0.4.4" || checked.header.charge != "charge-v1" {
+    if checked.root != "b23bccf3c6c2751d33cbd9ec4b69ff5c4625473cd2612821023541b08263e38b"
+        || checked.header.identity != "github.com/example/checked@1"
+        || checked.header.version != "1.0.0"
+        || checked.header.min_hirsel != "0.4.4"
+        || checked.header.charge != "charge-v1" {
         fail("header")
     }
     if list.len(checked.bindings) != 1 {
@@ -72,24 +78,30 @@ fn admission(c: Compiler) -> bool waits {
     let Exact(alias: alias, id: id, tested_root: tested) = take binding else {
         fail("binding tag")
     }
-    if alias != "dep" || id != "github.com/example/leaf@1" || tested !=
-        "f8f70be1f6bb6ba61f96db715480cdf01f81a468274ce5a1607173ab358bde1d" {
+    if alias != "dep"
+        || id != "github.com/example/leaf@1"
+        || tested != "f8f70be1f6bb6ba61f96db715480cdf01f81a468274ce5a1607173ab358bde1d" {
         fail("binding values")
     }
     let api: compiler.InterfaceV1 = clone(checked.interface)
-    if api.version != 1 || api.package.name != "github.com/example/checked" ||
-        api.package.version != "1" || list.len(api.modules) != 1 {
+    if api.version != 1
+        || api.package.name != "github.com/example/checked"
+        || api.package.version != "1"
+        || list.len(api.modules) != 1 {
         fail("interface version and package")
     }
     let m: compiler.InterfaceModule = clone(api.modules[0u64])
-    if list.len(m.path) != 1 || m.path[0u64] != "checked" || m.extends_core || list.len(m.items) !=
-        1 {
+    if list.len(m.path) != 1
+        || m.path[0u64] != "checked"
+        || m.extends_core
+        || list.len(m.items) != 1 {
         fail("interface module")
     }
     let item: compiler.InterfaceItem = clone(m.items[0u64])
-    if item.name != "inspect" || item.kind != "function" || item.definition !=
-        "github.com/example/checked@1/checked/inspect" || item.signature !=
-        "pub fn inspect(c: Compiler, n: Net, f: fn(u64) -> u64) -> u64 waits" {
+    if item.name != "inspect"
+        || item.kind != "function"
+        || item.definition != "github.com/example/checked@1/checked/inspect"
+        || item.signature != "pub fn inspect(c: Compiler, n: Net, f: fn(u64) -> u64) -> u64 waits" {
         fail("interface item")
     }
     let doc_field: Option[String] = clone(item.doc)
@@ -113,8 +125,11 @@ fn admission(c: Compiler) -> bool waits {
     let Some(carried) = map.get(card.carried, "checked/inspect") else {
         fail("export carried")
     }
-    if list.len(carried.takes) != 3 || carried.takes[0u64] != "Net" || carried.takes[1u64] !=
-        "Compiler" || carried.takes[2u64] != "function" || list.len(carried.returns) != 0 {
+    if list.len(carried.takes) != 3
+        || carried.takes[0u64] != "Net"
+        || carried.takes[1u64] != "Compiler"
+        || carried.takes[2u64] != "function"
+        || list.len(carried.returns) != 0 {
         fail("carried authority")
     }
     let Some(reached) = map.get(card.reached, "checked/inspect") else {
@@ -124,9 +139,11 @@ fn admission(c: Compiler) -> bool waits {
     let None = take reason else {
         fail("unresolved export")
     }
-    if list.len(reached.kinds) != 1 || reached.kinds[0u64] != "Net" || list.len(
-        reached.operations) != 1 || reached.operations[0u64] != "host.resolve" || list.len(
-        reached.provided) + list.len(reached.contained) != 0 {
+    if list.len(reached.kinds) != 1
+        || reached.kinds[0u64] != "Net"
+        || list.len(reached.operations) != 1
+        || reached.operations[0u64] != "host.resolve"
+        || list.len(reached.provided) + list.len(reached.contained) != 0 {
         fail("reached authority")
     }
     let mut invalid = fixture()
@@ -151,9 +168,14 @@ fn staged_manifest_refused(c: Compiler) -> bool waits {
     let Ok((take producer, take receiver)) = compiler.library_input(c) else {
         fail("native compiler input pair refused")
     }
-    let manifest = compiler.LibraryManifest(head: compiler.LibraryExtent(
-        root: "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz", length: 1),
-        closure: list.new(), history: list.new())
+    let manifest = compiler.LibraryManifest(
+        head: compiler.LibraryExtent(
+            root: "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+            length: 1,
+        ),
+        closure: list.new(),
+        history: list.new(),
+    )
     let answer = compiler.check_library_input(c, manifest, take receiver)
     let _ = take producer
     if let Error(Rejected(_)) = answer {

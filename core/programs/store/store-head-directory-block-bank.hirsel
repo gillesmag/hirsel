@@ -19,12 +19,18 @@ fn row_group[I: plain + shareable + send](zero: I) -> RowGroup[I] noalloc {
     RowGroup(buckets: [zero; 256], links: [zero; 256], hashes: [zero; 256])
 }
 
-fn block_price[I: plain + shareable + send](bank: BlockBank[I], capacity: u64) -> Option[
-    u64] noalloc {
+fn block_price[I: plain + shareable + send](
+    bank: BlockBank[I],
+    capacity: u64,
+) -> Option[u64] noalloc {
     let row_bytes = charge.counted(bytes[RowGroup[I]])?
     let row_groups = capacity / SLOT_GROUP
-    let rows = directory_blocks.storage(row_groups, directory_blocks.height_for(row_groups),
-        directory_blocks.node_width(bank.rows), row_bytes)?
+    let rows = directory_blocks.storage(
+        row_groups,
+        directory_blocks.height_for(row_groups),
+        directory_blocks.node_width(bank.rows),
+        row_bytes,
+    )?
     int.checked_add(charge.counted(bytes[BlockBank[I]])?, rows)
 }
 
@@ -44,8 +50,9 @@ fn sized_blocks[I: plain + shareable + send](capacity: u64, encode: fn(u64) -> I
 
 fn seal_blocks[I: plain + shareable + send](take draft: BlockBank[I]) -> Arc[BlockBank[I]] {
     let mut bank = take draft
-    bank.introduced = option.unwrap(block_price(bank, directory_blocks.count(bank.rows) *
-        SLOT_GROUP))
+    bank
+        .introduced = option
+        .unwrap(block_price(bank, directory_blocks.count(bank.rows) * SLOT_GROUP))
     arc.new(take bank)
 }
 
@@ -53,44 +60,67 @@ fn block_bucket[I: plain + shareable + send](bank: BlockBank[I], hash: u64) -> u
     bucket_number(hash, bank.mask, directory_blocks.count(bank.rows) * SLOT_GROUP)
 }
 
-fn first_row[I: plain + shareable + send](bank: BlockBank[I], bucket: u64, decode: fn(I) ->
-    u64 noalloc) -> u64 noalloc {
+fn first_row[I: plain + shareable + send](
+    bank: BlockBank[I],
+    bucket: u64,
+    decode: fn(I) -> u64 noalloc,
+) -> u64 noalloc {
     decode(directory_blocks.get(bank.rows, bucket / SLOT_GROUP).buckets[bucket % SLOT_GROUP])
 }
 
-fn block_next[I: plain + shareable + send](bank: BlockBank[I], row: u64, decode: fn(I) ->
-    u64 noalloc) -> u64 noalloc {
+fn block_next[I: plain + shareable + send](
+    bank: BlockBank[I],
+    row: u64,
+    decode: fn(I) -> u64 noalloc,
+) -> u64 noalloc {
     let at = row - 1
     decode(directory_blocks.get(bank.rows, at / SLOT_GROUP).links[at % SLOT_GROUP])
 }
 
-fn row_hash[I: plain + shareable + send](bank: BlockBank[I], row: u64, decode: fn(I) ->
-    u64 noalloc) -> u64 noalloc {
+fn row_hash[I: plain + shareable + send](
+    bank: BlockBank[I],
+    row: u64,
+    decode: fn(I) -> u64 noalloc,
+) -> u64 noalloc {
     let at = row - 1
     decode(directory_blocks.get(bank.rows, at / SLOT_GROUP).hashes[at % SLOT_GROUP])
 }
 
 // A bucket's rows have no order among themselves: a new row goes first.
-fn block_insert[I: plain + shareable + send](mut bank: BlockBank[I], hash: u64, encode: fn(u64) ->
-    I) {
+fn block_insert[I: plain + shareable + send](
+    mut bank: BlockBank[I],
+    hash: u64,
+    encode: fn(u64) -> I,
+) {
     let bucket = block_bucket(bank, hash)
     let at = bank.row_count
     let row = encode(at + 1)
-    let next = directory_blocks.edit(mut bank.rows, bucket / SLOT_GROUP, scoped fn(
-        mut group: RowGroup[I]) -> I {
-        let old = group.buckets[bucket % SLOT_GROUP]
-        group.buckets[bucket % SLOT_GROUP] = row
-        old
-    })
-    directory_blocks.edit(mut bank.rows, at / SLOT_GROUP, scoped fn(mut group: RowGroup[I]) {
-        group.links[at % SLOT_GROUP] = next
-        group.hashes[at % SLOT_GROUP] = encode(hash)
-    })
+    let next = directory_blocks.edit(
+        mut bank.rows,
+        bucket / SLOT_GROUP,
+        scoped fn(mut group: RowGroup[I]) -> I {
+            let old = group.buckets[bucket % SLOT_GROUP]
+            group.buckets[bucket % SLOT_GROUP] = row
+            old
+        },
+    )
+    directory_blocks.edit(
+        mut bank.rows,
+        at / SLOT_GROUP,
+        scoped fn(mut group: RowGroup[I]) {
+            group.links[at % SLOT_GROUP] = next
+            group.hashes[at % SLOT_GROUP] = encode(hash)
+        },
+    )
     bank.row_count = at + 1
 }
 
-fn block_holds[I: plain + shareable + send](bank: BlockBank[I], hash: u64, encode: fn(u64) ->
-    I noalloc, decode: fn(I) -> u64 noalloc) -> bool noalloc {
+fn block_holds[I: plain + shareable + send](
+    bank: BlockBank[I],
+    hash: u64,
+    encode: fn(u64) -> I noalloc,
+    decode: fn(I) -> u64 noalloc,
+) -> bool noalloc {
     let mark = decode(encode(hash))
     let mut row = first_row(bank, block_bucket(bank, hash), decode)
     // Unbounded: follows a row chain to its end.
@@ -110,8 +140,8 @@ fn release_blocks[I: plain + shareable + send](take counted: Arc[BlockBank[I]]) 
         return 0
     }
     let BlockBank(rows: take rows, ..) = take owned
-    option.unwrap(charge.counted(bytes[BlockBank[I]])) + directory_blocks.release(take rows,
-        option.unwrap(charge.counted(bytes[RowGroup[I]])))
+    option.unwrap(charge.counted(bytes[BlockBank[I]]))
+        + directory_blocks.release(take rows, option.unwrap(charge.counted(bytes[RowGroup[I]])))
 }
 
 pub fn release(take bank: Bank) -> u64 {
@@ -140,14 +170,20 @@ pub fn candidate(replacement: Replacement) -> View[Bank] in replacement noalloc 
     }
 }
 
-fn release_patched[I: plain + shareable + send](take old: Arc[BlockBank[I]], new: BlockBank[I]) ->
-    u64 {
+fn release_patched[I: plain + shareable + send](
+    take old: Arc[BlockBank[I]],
+    new: BlockBank[I],
+) -> u64 {
     let Ok(take owned) = arc.try_unwrap(take old) else {
         return 0
     }
     let BlockBank(rows: take rows, ..) = take owned
-    option.unwrap(charge.counted(bytes[BlockBank[I]])) + directory_blocks.release_replaced(
-        take rows, new.rows, option.unwrap(charge.counted(bytes[RowGroup[I]])))
+    option.unwrap(charge.counted(bytes[BlockBank[I]]))
+        + directory_blocks.release_replaced(
+            take rows,
+            new.rows,
+            option.unwrap(charge.counted(bytes[RowGroup[I]])),
+        )
 }
 
 pub fn replace_bank(mut current: Bank, take replacement: Replacement) -> u64 {

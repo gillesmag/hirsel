@@ -5,8 +5,11 @@ fn numbered(prefix: String, i: u64) -> Result[String, helper.Error] {
     Ok(take key)
 }
 
-fn bind(mut vars: Map[String, String], take key: String, value: String) -> Result[(),
-    helper.Error] {
+fn bind(
+    mut vars: Map[String, String],
+    take key: String,
+    value: String,
+) -> Result[(), helper.Error] {
     let owned = string.from(value)
     Ok(map.insert(mut vars, take key, take owned))
 }
@@ -41,8 +44,12 @@ fn render_parse(source: String, vars: Map[String, String]) -> Result[String, hel
     Ok(take out)
 }
 
-pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: u64) -> Result[u32,
-    helper.Error] {
+pub fn dispatch(
+    config: helper.Settings,
+    name: String,
+    warmup: u64,
+    iterations: u64,
+) -> Result[u32, helper.Error] {
     if name != "Template::Parse" {
         return Error(UnknownTask)
     }
@@ -50,16 +57,23 @@ pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: 
     if count < 0 {
         return Error(Config)
     }
-    let first: Inline[String, 8] =["John", "Jane", "Bob", "Alice", "Charlie", "Diana", "Sarah",
-        "Mike"]
-    let last: Inline[String, 8] =["Smith", "Johnson", "Brown", "Taylor", "Wilson", "Davis",
-        "Miller", "Jones"]
-    let cities: Inline[String, 6] =["New York", "Los Angeles", "Chicago", "Houston", "Phoenix",
-        "San Francisco"]
+    let first: Inline[
+        String,
+        8,
+    ] = ["John", "Jane", "Bob", "Alice", "Charlie", "Diana", "Sarah", "Mike"]
+    let last: Inline[
+        String,
+        8,
+    ] = ["Smith", "Johnson", "Brown", "Taylor", "Wilson", "Davis", "Miller", "Jones"]
+    let cities: Inline[
+        String,
+        6,
+    ] = ["New York", "Los Angeles", "Chicago", "Houston", "Phoenix", "San Francisco"]
     let mut vars: Map[String, String] = map.new()
     bind(mut vars, string.from("TITLE"), "Template title")?
     let mut source = string.from(
-        "<html><body><h1>{{TITLE}}</h1><p>Lorem {ipsum} dolor {sit} amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore {et} dolore magna aliqua. </p><table>")
+        "<html><body><h1>{{TITLE}}</h1><p>Lorem {ipsum} dolor {sit} amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore {et} dolore magna aliqua. </p><table>",
+    )
     for row in 0 .. count {
         let i: u64 = int.narrow(row)
         if i % 3 == 0 {
@@ -93,8 +107,12 @@ pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: 
 }
 
 pub fn main(out: Stdout, d: Dir, argv: Args) -> Result[(), Exit] waits {
-    harness.main(out, d, argv, fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32,
-        helper.Error] {
-        dispatch(c, n, w, i)
-    })
+    harness.main(
+        out,
+        d,
+        argv,
+        fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32, helper.Error] {
+            dispatch(c, n, w, i)
+        },
+    )
 }

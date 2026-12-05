@@ -25,10 +25,17 @@ fn admission_catching(mut tx: Tx, env: (ProjectionDecl, Table[u64, Bytes])) -> R
 
 fn admission_row(db: Db, t: Table[u64, Bytes], k: u64) -> Result[Option[Bytes], Error] waits {
     let r = reader(db, VALUE_LIMIT + 1048576)?
-    let Seen(Seen(value: take found, ..)) = look(r, snapshot(db), Some(PROJECTOR_LAW_STEPS), (
-        copy_env(t), k), fn(tx, env) -> Result[Option[Bytes], Error] {
-        fetch(tx, env.0, env.1)
-    })? else {
+    let Seen(
+        Seen(value: take found, ..),
+    ) = look(
+        r,
+        snapshot(db),
+        Some(PROJECTOR_LAW_STEPS),
+        (copy_env(t), k),
+        fn(tx, env) -> Result[Option[Bytes], Error] {
+            fetch(tx, env.0, env.1)
+        },
+    )? else {
         fail("admission: the row reads")
     }
     take found
@@ -57,8 +64,11 @@ fn admission_capture(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Er
         Some(grant) => grant.pin_bytes,
         None => fail("admission: the reader has a pool"),
     }
-    let attempt = pager.call_attempt(captured_tiered(s.roots.collections, s.bases, s.branch),
-        partition, 8)
+    let attempt = pager.call_attempt(
+        captured_tiered(s.roots.collections, s.bases, s.branch),
+        partition,
+        8,
+    )
     let no_frames: Map[pager.TieredCacheKey, Arc[format.TieredFrame]] = map.new()
     let _ = look_attempt(s, Some(PROJECTOR_LAW_STEPS), 0u64, admission_quick, attempt, no_frames)
     let Some(state) = pager.call_attempt_finish(take attempt) else {
@@ -84,17 +94,26 @@ fn admission_capture(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Er
         fail("admission: the call commits once")
     }
     let mut log: List[Read] = list.new()
-    let row_key = failure_result_from_rep(catalog.encode_key(fixture.decl.rows.key,
-        fixture.decl.name))?
-    list.push(mut log, Point(failure_result_from_rep(catalog.logical_key(fixture.decl.rows.id,
-        row_key))?))
-    list.push(mut log, Span(failure_result_from_rep(catalog.prefix(fixture.source.id))?,
-        failure_result_from_rep(catalog.prefix(fixture.source.id + 1))?))
+    let row_key = failure_result_from_rep(catalog.encode_key(
+        fixture.decl.rows.key,
+        fixture.decl.name,
+    ))?
+    list.push(
+        mut log,
+        Point(failure_result_from_rep(catalog.logical_key(fixture.decl.rows.id, row_key))?),
+    )
+    list.push(
+        mut log,
+        Span(
+            failure_result_from_rep(catalog.prefix(fixture.source.id))?,
+            failure_result_from_rep(catalog.prefix(fixture.source.id + 1))?,
+        ),
+    )
     if !mixed_same_reads(reads, log) {
         fail("admission: the read log is the deciding attempt's")
     }
-    if admission_row(db, fixture.source, 99)? != Some(mixed_value(1, 1)) || admission_row(db,
-        fixture.source, 98)? != None {
+    if admission_row(db, fixture.source, 99)? != Some(mixed_value(1, 1))
+        || admission_row(db, fixture.source, 98)? != None {
         fail("admission: only the deciding attempt's write commits")
     }
     drop(take rd)
@@ -104,8 +123,13 @@ fn admission_capture(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Er
 // No projector image: the Memory primary carries no tail base, while an
 // application pin and a pin on another branch both hold Tiered roots.
 fn admission_memory(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let mut db = open_funded(tasks, disk_test_directory(d), c, r, l70_source_plan(l70_open_options(
-        300000000)?, 4096))?
+    let mut db = open_funded(
+        tasks,
+        disk_test_directory(d),
+        c,
+        r,
+        l70_source_plan(l70_open_options(300000000)?, 4096),
+    )?
     let fixture = mixed_fixture(mut db, Migrate)?
     mixed_write(mut db, fixture.source, 10, Some(mixed_value(65, 1)))?
     set_residency(mut db, fixture.source.id, Tiered)?
@@ -122,16 +146,17 @@ fn admission_memory(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Err
     let Some(on_other) = pinned(db, "other_pin") else {
         fail("admission: the other branch's pin is held")
     }
-    if !pages.tiered_collections(app.roots.collections.root) || !pages.tiered_collections(
-        on_other.roots.collections.root) {
+    if !pages.tiered_collections(app.roots.collections.root)
+        || !pages.tiered_collections(on_other.roots.collections.root) {
         fail("admission: both pins hold Tiered roots")
     }
     let s = snapshot(db)
     if captured_tiered(s.roots.collections, s.bases, s.branch) {
         fail("admission: a Memory primary with no Tiered tail base takes no attempt record")
     }
-    let Seen(Seen(value: Ok(7u64), ..)) = look(reader(db, VALUE_LIMIT + 1048576)?, s, None, 0u64,
-        admission_quick)? else {
+    let Seen(
+        Seen(value: Ok(7u64), ..),
+    ) = look(reader(db, VALUE_LIMIT + 1048576)?, s, None, 0u64, admission_quick)? else {
         fail("admission: an unbounded look on a Memory capture runs")
     }
     let Committed(_) = run(mut db, None, 0u64, admission_quick_write)? else {
@@ -147,8 +172,12 @@ fn admission_memory(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Err
 /// bug: admission from the primary alone, admission decided at the first miss, a caught miss admitted, or a store-wide "a pager exists" predicate.
 /// oracle: §13.3's rule over the captured set: Missing("steps") on a Memory head carrying a Tiered image, one commit with the deciding attempt's reply 1, row 99 and the tail's row Point and source Span, and None accepted when the only Tiered roots are an application pin and another branch's pin.
 @test
-fn test_l106_admission_captured_set(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l106_admission_captured_set(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     admission_capture(d, c, r, tasks)?
     admission_memory(d, c, r, tasks)
 }

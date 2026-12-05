@@ -6,8 +6,11 @@ pub type SettleOutcome = SettleApplied | SettleFenced(u64, Option[u64]) | Settle
 
 // Finds the sealed cutoff for (sid, inc) in `attach` (§12.11.4 "The second
 // authority: a sealed cutoff"). None is A3's missing evidence.
-pub fn stream_find_sealed_cutoff(attach: Option[format.Attach], sid: types.HostStreamIdRep,
-    inc: u64) -> Option[u64] {
+pub fn stream_find_sealed_cutoff(
+    attach: Option[format.Attach],
+    sid: types.HostStreamIdRep,
+    inc: u64,
+) -> Option[u64] {
     let Some(a) = view attach else {
         return None
     }
@@ -21,14 +24,23 @@ pub fn stream_find_sealed_cutoff(attach: Option[format.Attach], sid: types.HostS
 
 // Builds `Attach` for a settle step: `live.from` moved to `(from_seq, from_frame)`
 // and `settles` raised by 1 (M1, M4).
-pub fn stream_settle_attach(base: format.Attach, sid: types.HostStreamIdRep, inc: u64,
-    from_seq: u64, from_frame: u32) -> Result[format.Attach, types.Failure] {
-    let sealed = manifest.disk_allocation(scoped fn() -> Result[List[format.SealedTail],
-        types.Failure] {
-        Ok(clone(base.sealed))
-    })?
-    Ok(format.Attach(settles: base.settles + 1,
-        live: Some(format.StreamRef(sid: sid, inc, from_seq, from_frame)), sealed: take sealed))
+pub fn stream_settle_attach(
+    base: format.Attach,
+    sid: types.HostStreamIdRep,
+    inc: u64,
+    from_seq: u64,
+    from_frame: u32,
+) -> Result[format.Attach, types.Failure] {
+    let sealed = manifest.disk_allocation(
+        scoped fn() -> Result[List[format.SealedTail], types.Failure] {
+            Ok(clone(base.sealed))
+        },
+    )?
+    Ok(format.Attach(
+        settles: base.settles + 1,
+        live: Some(format.StreamRef(sid: sid, inc, from_seq, from_frame)),
+        sealed: take sealed,
+    ))
 }
 
 // A worker's settlement state. Slot metadata is copied, and the batch
@@ -47,23 +59,53 @@ pub opaque type SettleView {
     cursor_frame: u32
 }
 
-pub fn settle_view(take client: s3.Client, take register: history.HistoryRegister,
-    take authority: Bytes, take buffers: history.HistoryBuffers, op_ms: u64, mut stream: Option[
-    SlotLink]) -> SettleView {
+pub fn settle_view(
+    take client: s3.Client,
+    take register: history.HistoryRegister,
+    take authority: Bytes,
+    take buffers: history.HistoryBuffers,
+    op_ms: u64,
+    mut stream: Option[SlotLink],
+) -> SettleView {
     let (slot, take root, last_acked, take known_batches) = match stream {
-        Some(mut link) => (Some((link.sid, link.inc)), replace(mut link.root, string.new()),
-            link.last_batch_seq, replace(mut link.commit_batches, list.new())),
+        Some(
+            mut link,
+        ) => (
+            Some((link.sid, link.inc)),
+            replace(mut link.root, string.new()),
+            link.last_batch_seq,
+            replace(mut link.commit_batches, list.new()),
+        ),
         None => (None, string.new(), 0u64, list.new()),
     }
-    SettleView(client: take client, register: take register, authority: take authority,
-        buffers: take buffers, op_ms, slot, root: take root, last_acked,
-        known_batches: take known_batches, cursor_seq: 0, cursor_frame: 0)
+    SettleView(
+        client: take client,
+        register: take register,
+        authority: take authority,
+        buffers: take buffers,
+        op_ms,
+        slot,
+        root: take root,
+        last_acked,
+        known_batches: take known_batches,
+        cursor_seq: 0,
+        cursor_frame: 0,
+    )
 }
 
-pub fn return_settle_view(take settled: SettleView, mut stream: Option[SlotLink]) -> (s3.Client,
-    history.HistoryRegister, Bytes, history.HistoryBuffers) {
-    let SettleView(client: take client, register: take register, authority: take authority,
-        buffers: take buffers, root: take root, known_batches: take batches, ..) = take settled
+pub fn return_settle_view(
+    take settled: SettleView,
+    mut stream: Option[SlotLink],
+) -> (s3.Client, history.HistoryRegister, Bytes, history.HistoryBuffers) {
+    let SettleView(
+        client: take client,
+        register: take register,
+        authority: take authority,
+        buffers: take buffers,
+        root: take root,
+        known_batches: take batches,
+        ..,
+    ) = take settled
     if let Some(mut link) = stream {
         link.root = take root
         link.commit_batches = take batches
@@ -71,19 +113,31 @@ pub fn return_settle_view(take settled: SettleView, mut stream: Option[SlotLink]
     (take client, take register, take authority, take buffers)
 }
 
-pub fn stream_settle_sealed(mut lane: SettleView, group_bytes: u64, group_commits: u64) -> Result[
-    SettleOutcome, types.Failure] waits {
+pub fn stream_settle_sealed(
+    mut lane: SettleView,
+    group_bytes: u64,
+    group_commits: u64,
+) -> Result[SettleOutcome, types.Failure] waits {
     if let None = lane.slot {
         return Ok(SettleApplied)
     }
-    stream_settle_sealed_core(mut lane.client, mut lane.register, lane.authority, mut lane.buffers,
-        lane.root, lane.op_ms, group_bytes, group_commits)
+    stream_settle_sealed_core(
+        mut lane.client,
+        mut lane.register,
+        lane.authority,
+        mut lane.buffers,
+        lane.root,
+        lane.op_ms,
+        group_bytes,
+        group_commits,
+    )
 }
 
 // Polls X's head during a stall (§12.11.4): returns `Some((moved_epoch, cutoff))`
 // when a claimant's H raised the epoch above ours.
-pub fn stream_poll_head(mut lane: SettleView) -> Result[Option[(u64, Option[u64])],
-    types.Failure] waits {
+pub fn stream_poll_head(
+    mut lane: SettleView,
+) -> Result[Option[(u64, Option[u64])], types.Failure] waits {
     let (sid, inc) = match lane.slot {
         Some((sid, inc)) => (sid, inc),
         None => return Ok(None),
@@ -99,31 +153,53 @@ pub fn stream_poll_head(mut lane: SettleView) -> Result[Option[(u64, Option[u64]
 
 // Publishes one settle head write, with or without a new GROUP entry in
 // `lane.buffers.packet` (`has_entry`). Updates `lane.register` only on Applied.
-fn stream_settle_publish(mut lane: SettleView, sid: types.HostStreamIdRep, inc: u64,
-    has_entry: bool, take next_attach: Option[format.Attach], drop_attach: bool, deadline: u64) ->
-    Result[SettleOutcome, types.Failure] waits {
+fn stream_settle_publish(
+    mut lane: SettleView,
+    sid: types.HostStreamIdRep,
+    inc: u64,
+    has_entry: bool,
+    take next_attach: Option[format.Attach],
+    drop_attach: bool,
+    deadline: u64,
+) -> Result[SettleOutcome, types.Failure] waits {
     let mut candidate = history.register_head(lane.register)
     if has_entry {
         let next_pos = history.history_next_id(candidate.entry.seq)?
-        candidate.entry = history.history_new_ref(next_pos, candidate.pair.epoch,
-            lane.buffers.packet)
+        candidate
+            .entry = history.history_new_ref(next_pos, candidate.pair.epoch, lane.buffers.packet)
         pager.history_fill_key(mut lane.buffers.key, "e-", candidate.entry)
         list.clear(mut lane.buffers.compare)
         types.capacity(list.try_reserve(mut lane.buffers.compare, list.len(lane.buffers.packet)))?
-        history.history_create(mut lane.client, lane.buffers.key, mut lane.buffers.packet,
-            mut lane.buffers.compare, deadline)?
+        history.history_create(
+            mut lane.client,
+            lane.buffers.key,
+            mut lane.buffers.packet,
+            mut lane.buffers.compare,
+            deadline,
+        )?
     }
-    let written = history.publish_register_head(mut lane.client, mut lane.register, candidate,
-        lane.authority, take next_attach, mut lane.buffers, deadline)?
+    let written = history.publish_register_head(
+        mut lane.client,
+        mut lane.register,
+        candidate,
+        lane.authority,
+        take next_attach,
+        mut lane.buffers,
+        deadline,
+    )?
     match take written {
         HistoryApplied(_) => Ok(SettleApplied),
         HistoryConflict(_) => {
             history.history_require_serving_head(lane.buffers.witness, lane.client)?
-            let (take moved, take moved_attach) = history.history_decode_head_attach(
-                lane.buffers.witness)?
+            let (
+                take moved,
+                take moved_attach,
+            ) = history.history_decode_head_attach(lane.buffers.witness)?
             if moved.head.pair.epoch > history.register_head(lane.register).pair.epoch {
-                return Ok(SettleFenced(moved.head.pair.epoch,
-                    stream_find_sealed_cutoff(moved_attach, sid, inc)))
+                return Ok(SettleFenced(
+                    moved.head.pair.epoch,
+                    stream_find_sealed_cutoff(moved_attach, sid, inc),
+                ))
             }
             Ok(SettleNotApplied)
         },
@@ -146,8 +222,14 @@ fn stream_settle_publish(mut lane: SettleView, sid: types.HostStreamIdRep, inc: 
 // (`drop_attach == false`), the final head write keeps ATTACH with
 // `live.from = (max(next_seq, live.from_seq), 0)`. On a close settle
 // (`drop_attach == true`), the final head write drops ATTACH.
-pub fn stream_settle(mut lane: SettleView, through_seq: u64, next_seq: u64, drop_attach: bool,
-    group_bytes: u64, group_commits: u64) -> Result[SettleOutcome, types.Failure] waits {
+pub fn stream_settle(
+    mut lane: SettleView,
+    through_seq: u64,
+    next_seq: u64,
+    drop_attach: bool,
+    group_bytes: u64,
+    group_commits: u64,
+) -> Result[SettleOutcome, types.Failure] waits {
     if let None = lane.slot {
         return Ok(SettleApplied)
     }
@@ -194,43 +276,74 @@ pub fn stream_settle(mut lane: SettleView, through_seq: u64, next_seq: u64, drop
         let mut name = string.with_capacity(48)
         format.stream_batch_key(mut name, inc, seq)
         let key = stream_key(dir, name)
-        let fetched = stream_at_root(mut lane.client, scoped fn(mut c: s3.Client) -> Result[Option[
-            format.BatchRow], types.Failure] waits {
-            if let None = stream_tail_range(mut c, key, 0, format.STREAM_INDEX_PROBE,
-                mut buffers.index, due)? {
-                return Ok(None)
-            }
-            let mut batch_index = match manifest.stream_batch_head(key, buffers.index, sid, inc,
-                seq)? {
-                Rows(take found) => take found,
-                Term(_, _) => return Error(Latched(Superseded)),
-            }
-            if list.len(buffers.index) < batch_index.byte_len {
-                if let None = stream_tail_range(mut c, key, 0, batch_index.byte_len,
-                    mut buffers.index, due)? {
-                    return Error(format.disk_fault(key, 0, Absent))
+        let fetched = stream_at_root(
+            mut lane.client,
+            scoped fn(mut c: s3.Client) -> Result[Option[format.BatchRow], types.Failure] waits {
+                if let None = stream_tail_range(
+                    mut c,
+                    key,
+                    0,
+                    format.STREAM_INDEX_PROBE,
+                    mut buffers.index,
+                    due,
+                )? {
+                    return Ok(None)
                 }
-                batch_index = match manifest.stream_batch_head(key, buffers.index, sid, inc, seq)? {
+                let mut batch_index = match manifest.stream_batch_head(
+                    key,
+                    buffers.index,
+                    sid,
+                    inc,
+                    seq,
+                )? {
                     Rows(take found) => take found,
-                    Term(_, _) => return Error(format.disk_fault(key, 72, Malformed)),
+                    Term(_, _) => return Error(Latched(Superseded)),
                 }
-            }
-            for row in batch_index.rows {
-                if types.same(row.store.hi, row.store.lo, store.hi, store.lo) && row.epoch ==
-                    epoch {
-                    if row.len == 0 {
-                        return Error(format.disk_fault(key, row.offset, Malformed))
+                if list.len(buffers.index) < batch_index.byte_len {
+                    if let None = stream_tail_range(
+                        mut c,
+                        key,
+                        0,
+                        batch_index.byte_len,
+                        mut buffers.index,
+                        due,
+                    )? {
+                        return Error(format.disk_fault(key, 0, Absent))
                     }
-                    if let None = stream_tail_range(mut c, key, row.offset, row.offset + row.len,
-                        mut buffers.slice, due)? {
-                        return Error(format.disk_fault(key, row.offset, Absent))
+                    batch_index = match manifest.stream_batch_head(
+                        key,
+                        buffers.index,
+                        sid,
+                        inc,
+                        seq,
+                    )? {
+                        Rows(take found) => take found,
+                        Term(_, _) => return Error(format.disk_fault(key, 72, Malformed)),
                     }
-                    format.stream_slice_check(key, row, buffers.slice)?
-                    return Ok(Some(row))
                 }
-            }
-            Ok(None)
-        })?
+                for row in batch_index.rows {
+                    if types.same(row.store.hi, row.store.lo, store.hi, store.lo)
+                        && row.epoch == epoch {
+                        if row.len == 0 {
+                            return Error(format.disk_fault(key, row.offset, Malformed))
+                        }
+                        if let None = stream_tail_range(
+                            mut c,
+                            key,
+                            row.offset,
+                            row.offset + row.len,
+                            mut buffers.slice,
+                            due,
+                        )? {
+                            return Error(format.disk_fault(key, row.offset, Absent))
+                        }
+                        format.stream_slice_check(key, row, buffers.slice)?
+                        return Ok(Some(row))
+                    }
+                }
+                Ok(None)
+            },
+        )?
         if let Some(row) = fetched {
             let skip: u64 = if seq == live_tail.from_seq {
                 int.widen(live_tail.from_frame)
@@ -244,21 +357,35 @@ pub fn stream_settle(mut lane: SettleView, through_seq: u64, next_seq: u64, drop
                 let frame = manifest.disk_frame_bytes(key, batch_ctx, buffers.slice, at)?
                 if fidx >= skip {
                     if frame.kind == 0x0040 {
-                        if frame.end - frame.payload != 24 || format.read_le(buffers.slice,
-                            frame.payload, 8) != epoch {
+                        if frame.end - frame.payload != 24
+                            || format.read_le(buffers.slice, frame.payload, 8) != epoch {
                             return Error(format.disk_fault(key, row.offset + at, Malformed))
                         }
                     } else if frame.kind == 0x0011 || frame.kind == 0x0013 {
                         let width = frame.end - at
                         if entry_frames > 0 && entry_bytes + width > group_bytes {
                             let step_attach = match history.register_attach(lane.register) {
-                                Some(cur_attach) => stream_settle_attach(cur_attach, sid, inc,
-                                    lane.cursor_seq, lane.cursor_frame)?,
+                                Some(
+                                    cur_attach,
+                                ) => stream_settle_attach(
+                                    cur_attach,
+                                    sid,
+                                    inc,
+                                    lane.cursor_seq,
+                                    lane.cursor_frame,
+                                )?,
                                 None => return Ok(SettleNotApplied),
                             }
                             let pub_due = s3.deadline_after_ms(lane.client, lane.op_ms)
-                            match stream_settle_publish(mut lane, sid, inc, true,
-                                Some(take step_attach), drop_attach, pub_due)? {
+                            match stream_settle_publish(
+                                mut lane,
+                                sid,
+                                inc,
+                                true,
+                                Some(take step_attach),
+                                drop_attach,
+                                pub_due,
+                            )? {
                                 SettleApplied => (),
                                 other => return Ok(other),
                             }
@@ -266,17 +393,24 @@ pub fn stream_settle(mut lane: SettleView, through_seq: u64, next_seq: u64, drop
                             entry_bytes = 0
                         }
                         if entry_frames == 0 {
-                            let group_ctx = history_group_context(
-                                history.register_head(lane.register))?
-                            history.history_packet_header(mut lane.buffers.packet, group_ctx,
+                            let group_ctx = history_group_context(history.register_head(
+                                lane.register,
+                            ))?
+                            history.history_packet_header(
+                                mut lane.buffers.packet,
+                                group_ctx,
                                 history.register_head(lane.register).pair.epoch,
                                 history.register_head(lane.register).authority_kind,
-                                history.register_head(lane.register).entry)?
+                                history.register_head(lane.register).entry,
+                            )?
                         }
                         let group_ctx = history_group_context(history.register_head(lane.register))?
                         let frame_bytes = list.slice(buffers.slice, at, frame.end)
-                        types.capacity(list.try_reserve(mut lane.buffers.packet,
-                            list.len(frame_bytes) + format.BINDING_BYTES))?
+                        types
+                            .capacity(list.try_reserve(
+                            mut lane.buffers.packet,
+                            list.len(frame_bytes) + format.BINDING_BYTES,
+                        ))?
                         history_group_append(mut lane.buffers.packet, group_ctx, frame_bytes)?
                         entry_frames += 1
                         entry_bytes += width
@@ -288,8 +422,11 @@ pub fn stream_settle(mut lane: SettleView, through_seq: u64, next_seq: u64, drop
                             lane.cursor_frame = 0
                         }
                     } else {
-                        return Error(
-                            format.disk_fault(key, row.offset + at, Kind(int.widen(frame.kind))))
+                        return Error(format.disk_fault(
+                            key,
+                            row.offset + at,
+                            Kind(int.widen(frame.kind)),
+                        ))
                     }
                 }
                 fidx += 1
@@ -310,6 +447,13 @@ pub fn stream_settle(mut lane: SettleView, through_seq: u64, next_seq: u64, drop
         }
     }
     let pub_due = s3.deadline_after_ms(lane.client, lane.op_ms)
-    stream_settle_publish(mut lane, sid, inc, entry_frames > 0, take final_attach, drop_attach,
-        pub_due)
+    stream_settle_publish(
+        mut lane,
+        sid,
+        inc,
+        entry_frames > 0,
+        take final_attach,
+        drop_attach,
+        pub_due,
+    )
 }

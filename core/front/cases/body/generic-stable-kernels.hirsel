@@ -195,9 +195,11 @@ fn list_charge() -> u64 {
         let mut ps: List[P16] = list.new()
         let mut qs: List[P24] = list.new()
         let mut zs: List[Option[P16]] = list.new()
-        let concrete = match (bound bytes 0 {
-            list.try_reserve(mut xs, 5)
-        }) {
+        let concrete = match (
+            bound bytes 0 {
+                list.try_reserve(mut xs, 5)
+            }
+        ) {
             Ok(Error(e)) => e.requested,
             _ => 0
         }
@@ -240,18 +242,22 @@ fn deque_charge() -> u64 {
     region r {
         match make_span3(r, 1, 2, 3) {
             Ok(s) => {
-                let x = refused_request(isolate(fn() -> Result[(), Capacity] {
-                    bound bytes 0 {
-                        let mut d: Deque[Span3 in r] = deque.new()
-                        deque.push_back(mut d, s)
-                    }
-                }))
-                let y = refused_request(isolate(fn() -> Result[(), Capacity] {
-                    bound bytes 0 {
-                        let mut e: Deque[P16] = deque.new()
-                        deque.push_back(mut e, P16(x: 1, y: 2))
-                    }
-                }))
+                let x = refused_request(isolate(
+                    fn() -> Result[(), Capacity] {
+                        bound bytes 0 {
+                            let mut d: Deque[Span3 in r] = deque.new()
+                            deque.push_back(mut d, s)
+                        }
+                    },
+                ))
+                let y = refused_request(isolate(
+                    fn() -> Result[(), Capacity] {
+                        bound bytes 0 {
+                            let mut e: Deque[P16] = deque.new()
+                            deque.push_back(mut e, P16(x: 1, y: 2))
+                        }
+                    },
+                ))
                 if x == 16 && y == 16 {
                     1
                 } else {
@@ -264,9 +270,13 @@ fn deque_charge() -> u64 {
 }
 
 fn make_span3(r: Region, a: u64, b: u64, c: u64) -> Result[Span3 in r, Capacity] {
-    match build_in(r, bytes 24, fn(mut d: Dest[Span3]) -> Result[Child[Span3], BuildError] {
-        dest.put(mut d, Span3(a: a, b: b, c: c))
-    }) {
+    match build_in(
+        r,
+        bytes 24,
+        fn(mut d: Dest[Span3]) -> Result[Child[Span3], BuildError] {
+            dest.put(mut d, Span3(a: a, b: b, c: c))
+        },
+    ) {
         Ok(take built) => Ok(finish(take built)),
         Error(Overflow) => fail("fixed document size"),
     }

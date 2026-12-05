@@ -28,7 +28,8 @@ fn seat_head_witness(out: Option[Stdout], report: s3.sim.Report) waits {
                 string.from("*")
             }
             let mut row = string.from(
-                "head \(write.request) \(endpoint.port) \(match_tag) \(write.etag) ")
+                "head \(write.request) \(endpoint.port) \(match_tag) \(write.etag) ",
+            )
             std.hex.encode(mut row, write.data)
             seat_witness(out, row)
         }

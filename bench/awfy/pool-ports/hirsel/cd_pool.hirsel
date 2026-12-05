@@ -120,8 +120,9 @@ fn squared(a: V3) -> f64 {
 }
 
 fn unit_interval(lo: f64, hi: f64) -> bool {
-    (at_most(lo, 1.0) && at_most(1.0, hi)) || (at_most(lo, 0.0) && at_most(0.0, hi)) || (at_most(
-        0.0, lo) && at_most(hi, 1.0))
+    (at_most(lo, 1.0) && at_most(1.0, hi))
+        || (at_most(lo, 0.0) && at_most(0.0, hi))
+        || (at_most(0.0, lo) && at_most(hi, 1.0))
 }
 
 fn intersection(m: Motion, other: Motion) -> Option[V3] {
@@ -149,10 +150,16 @@ fn intersection(m: Motion, other: Motion) -> Option[V3] {
         } else {
             lo
         }
-        let position = scale(add(add(m.from, scale(delta1, t)), add(other.from, scale(delta2, t))),
-            0.5)
-        if at_most(MIN, position.x) && at_most(position.x, MAX_XY) && at_most(MIN, position.y) &&
-            at_most(position.y, MAX_XY) && at_most(MIN, position.z) && at_most(position.z, MAX_Z) {
+        let position = scale(
+            add(add(m.from, scale(delta1, t)), add(other.from, scale(delta2, t))),
+            0.5,
+        )
+        if at_most(MIN, position.x)
+            && at_most(position.x, MAX_XY)
+            && at_most(MIN, position.y)
+            && at_most(position.y, MAX_XY)
+            && at_most(MIN, position.z)
+            && at_most(position.z, MAX_Z) {
             return Some(position)
         }
     }
@@ -179,11 +186,29 @@ fn in_voxel(voxel: V2, m: Motion) -> bool {
     let margin = RADIUS / 2.0
     let (lx, hx) = crossing(voxel.x, m.from.x, dx)
     let (ly, hy) = crossing(voxel.y, m.from.y, dy)
-    ((zero(dx) && at_most(voxel.x, m.from.x + margin) && at_most(m.from.x - margin, voxel.x +
-        VOXEL)) || unit_interval(lx, hx)) && ((zero(dy) && at_most(voxel.y, m.from.y + margin) &&
-        at_most(m.from.y - margin, voxel.y + VOXEL)) || unit_interval(ly, hy)) && (zero(dx) || zero(
-        dy) || (at_most(ly, hx) && at_most(hx, hy)) || (at_most(ly, lx) && at_most(lx, hy)) ||
-        (at_most(lx, ly) && at_most(hy, hx)))
+    (
+        (
+            zero(dx)
+                && at_most(voxel.x, m.from.x + margin)
+                && at_most(m.from.x - margin, voxel.x + VOXEL)
+        )
+            || unit_interval(lx, hx)
+    )
+        && (
+            (
+                zero(dy)
+                    && at_most(voxel.y, m.from.y + margin)
+                    && at_most(m.from.y - margin, voxel.y + VOXEL)
+            )
+                || unit_interval(ly, hy)
+        )
+        && (
+            zero(dx)
+                || zero(dy)
+                || (at_most(ly, hx) && at_most(hx, hy))
+                || (at_most(ly, lx) && at_most(lx, hy))
+                || (at_most(lx, ly) && at_most(hy, hx))
+        )
 }
 
 fn voxel_hash(p: V3) -> V2 {
@@ -191,15 +216,24 @@ fn voxel_hash(p: V3) -> V2 {
     let iy: Result[i32, FloatError] = float.to_int(float.trunc(p.y / VOXEL))
     let x: f64 = float.from_int(result.unwrap(ix))
     let y: f64 = float.from_int(result.unwrap(iy))
-    V2(x: x * VOXEL - (if less(p.x, 0.0) {
-        VOXEL
-    } else {
-        0.0
-    }), y: y * VOXEL - (if less(p.y, 0.0) {
-        VOXEL
-    } else {
-        0.0
-    }))
+    V2(
+        x: x * VOXEL -
+            (
+                if less(p.x, 0.0) {
+                    VOXEL
+                } else {
+                    0.0
+                }
+            ),
+        y: y * VOXEL -
+            (
+                if less(p.y, 0.0) {
+                    VOXEL
+                } else {
+                    0.0
+                }
+            ),
+    )
 }
 
 fn put_motion(mut map: BucketMap, voxel: V2, m: Motion) -> Result[(), Capacity] {
@@ -227,8 +261,12 @@ fn put_motion(mut map: BucketMap, voxel: V2, m: Motion) -> Result[(), Capacity] 
     Ok(())
 }
 
-fn recurse(mut map: BucketMap, mut seen: red_black.Tree[V2, bool], voxel: V2, m: Motion) -> Result[
-    (), Capacity] {
+fn recurse(
+    mut map: BucketMap,
+    mut seen: red_black.Tree[V2, bool],
+    voxel: V2,
+    m: Motion,
+) -> Result[(), Capacity] {
     if !in_voxel(voxel, m) || red_black.put(mut seen, voxel, true, compare_voxels)? == Some(true) {
         return Ok(())
     }
@@ -265,8 +303,10 @@ fn reduce(motions: List[Motion]) -> Result[(BucketMap, List[u64]), Capacity] {
     Ok((take map, take reduced))
 }
 
-fn handle_frame(mut state: red_black.Tree[u64, V3], frame: List[Aircraft]) -> Result[u64,
-    Capacity] {
+fn handle_frame(
+    mut state: red_black.Tree[u64, V3],
+    frame: List[Aircraft],
+) -> Result[u64, Capacity] {
     let fresh: Result[red_black.Tree[u64, bool], Capacity] = red_black.new()
     let mut seen = fresh?
     let mut motions: List[Motion] = list.new()
@@ -302,8 +342,10 @@ fn handle_frame(mut state: red_black.Tree[u64, V3], frame: List[Aircraft]) -> Re
             while j != NONE {
                 let second = map.entries[j].motion
                 if let Some(point) = intersection(first, second) {
-                    list.push(mut collisions, Collision(first: first.callsign,
-                        second: second.callsign, position: point))
+                    list.push(
+                        mut collisions,
+                        Collision(first: first.callsign, second: second.callsign, position: point),
+                    )
                 }
                 j = map.entries[j].next
             }
@@ -319,10 +361,14 @@ fn simulate(size: u64, time: f64) -> Result[List[Aircraft], Capacity] {
     while i < size {
         let (sine, cosine) = float.sin_cos(time)
         let lane: f64 = float.from_int(i * 3)
-        list.push(mut frame, Aircraft(callsign: i, position: V3(x: time, y: cosine * 2.0 + lane,
-            z: 10.0)))
-        list.push(mut frame, Aircraft(callsign: i + 1, position: V3(x: time, y: sine * 2.0 + lane,
-            z: 10.0)))
+        list.push(
+            mut frame,
+            Aircraft(callsign: i, position: V3(x: time, y: cosine * 2.0 + lane, z: 10.0)),
+        )
+        list.push(
+            mut frame,
+            Aircraft(callsign: i + 1, position: V3(x: time, y: sine * 2.0 + lane, z: 10.0)),
+        )
         i += 2
     }
     Ok(take frame)

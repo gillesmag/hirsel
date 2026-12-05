@@ -1,1 +1,3 @@
-pub fn negated[I: integer](x: I) -> I { -x }
+pub fn negated[I: integer](x: I) -> I {
+    -x
+}

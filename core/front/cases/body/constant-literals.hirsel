@@ -30,8 +30,10 @@ fn character() -> u32 {
 }
 
 pub fn main() -> Result[(), Exit] {
-    if float_bits() == 4594572339843380019u64 && negative_integer() == -7i64 && boolean() &&
-        character() == 120u32 {
+    if float_bits() == 4594572339843380019u64
+        && negative_integer() == -7i64
+        && boolean()
+        && character() == 120u32 {
         Ok(())
     } else {
         Error(Exit(status: 1))

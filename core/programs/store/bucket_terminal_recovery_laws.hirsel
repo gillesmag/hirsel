@@ -5,27 +5,57 @@ fn terminal_law_exact() -> TerminalRecovery {
 
 fn terminal_law_order(mut place: s3.Client) -> Result[TerminalRemoval, Error] waits {
     let before = head_view(mut place, None, ELECT_OP_MS)?
-    Ok(TerminalRemoval(place: s3.bucket_config(place), authority_kind: 1, id: Some(before.store),
-        permit: ClaimAuth(expect: Some(clone(before.claim)), expect_progress: None,
-        attempt: claim_law_attempt(0x71), class: Permit), pinned: None))
+    Ok(TerminalRemoval(
+        place: s3.bucket_config(place),
+        authority_kind: 1,
+        id: Some(before.store),
+        permit: ClaimAuth(
+            expect: Some(clone(before.claim)),
+            expect_progress: None,
+            attempt: claim_law_attempt(0x71),
+            class: Permit,
+        ),
+        pinned: None,
+    ))
 }
 
-fn terminal_law_install(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, prefix: String,
-    recovery: TerminalRecovery, scope: Option[String]) -> Result[StreamClearRequest, Error] waits {
+fn terminal_law_install(
+    sim: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    prefix: String,
+    recovery: TerminalRecovery,
+    scope: Option[String],
+) -> Result[StreamClearRequest, Error] waits {
     terminal_law_install_at(sim.endpoint, sim.time, tasks, r, prefix, recovery, scope)
 }
 
-fn terminal_law_install_at(endpoint: s3.sim.Endpoint, clock: Clock, tasks: Tasks, r: Random,
-    prefix: String, recovery: TerminalRecovery, scope: Option[String]) -> Result[StreamClearRequest,
-    Error] waits {
+fn terminal_law_install_at(
+    endpoint: s3.sim.Endpoint,
+    clock: Clock,
+    tasks: Tasks,
+    r: Random,
+    prefix: String,
+    recovery: TerminalRecovery,
+    scope: Option[String],
+) -> Result[StreamClearRequest, Error] waits {
     let mut place = df_client_host(endpoint, clock, tasks, "s3.test", 81, prefix, 1)?
     let stream = match scope {
         Some(root) => Some(df_client_host(endpoint, clock, tasks, "s3.test", 82, root, 1)?),
         None => None,
     }
     let mut job = terminal_law_order(mut place)?
-    let TerminalInstalled(take winner) = prepare_place_tombstone_recover(take place, take stream, r,
-        job, recovery, ["bucket"], ELECT_OP_MS)? else {
+    let TerminalInstalled(
+        take winner,
+    ) = prepare_place_tombstone_recover(
+        take place,
+        take stream,
+        r,
+        job,
+        recovery,
+        ["bucket"],
+        ELECT_OP_MS,
+    )? else {
         fail("bound installer observed an unfounded Place")
     }
     job.pinned = Some(clone(winner))
@@ -33,10 +63,21 @@ fn terminal_law_install_at(endpoint: s3.sim.Endpoint, clock: Clock, tasks: Tasks
     if read_place_tombstone(mut observer, job, ELECT_OP_MS)? != winner {
         fail("the independently read terminal head differed from the install result")
     }
-    Ok(StreamClearRequest(generation: 7, root: "streams/", sid: stream_law_sid(),
-        prefix: string.from(prefix), store: option.unwrap(job.id), detached: clone(winner),
-        origin: Origin(epoch: winner.epoch, attempt: clone(job.permit.attempt), class: Permit,
-        permit_epoch: winner.epoch, permit_attempt: clone(job.permit.attempt))))
+    Ok(StreamClearRequest(
+        generation: 7,
+        root: "streams/",
+        sid: stream_law_sid(),
+        prefix: string.from(prefix),
+        store: option.unwrap(job.id),
+        detached: clone(winner),
+        origin: Origin(
+            epoch: winner.epoch,
+            attempt: clone(job.permit.attempt),
+            class: Permit,
+            permit_epoch: winner.epoch,
+            permit_attempt: clone(job.permit.attempt),
+        ),
+    ))
 }
 
 @test
@@ -51,8 +92,12 @@ fn terminal_clear_shared_batch(c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     Ok(())
 }
 
-fn terminal_law_check_pin(sim: s3.bucket.Bucket, tasks: Tasks, mut service: JournalService,
-    genuine: StreamClearRequest) -> Result[(), Error] waits {
+fn terminal_law_check_pin(
+    sim: s3.bucket.Bucket,
+    tasks: Tasks,
+    mut service: JournalService,
+    genuine: StreamClearRequest,
+) -> Result[(), Error] waits {
     stream_service_marker(sim, tasks, "pin-start")?
     let mut stale: StreamClearRequest = clone(genuine)
     stale.detached.holder[15] = stale.detached.holder[15] ^ 1u8
@@ -87,16 +132,17 @@ fn terminal_sealed_only(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] 
     let _ = close_follower_service(take followers_service)
     let report = s3.bucket.finish(take sim)
     outcome?
-    if claim_law_count_puts(report, "sealed-no-root", Some("sealed-start"), None) != 0 ||
-        claim_law_count_puts(report, "sealed-start", Some("sealed-end"), None) != 1 ||
-        claim_law_count_puts(report, "sealed-start", Some("sealed-end"), Some("p1/head")) != 1 {
+    if claim_law_count_puts(report, "sealed-no-root", Some("sealed-start"), None) != 0
+        || claim_law_count_puts(report, "sealed-start", Some("sealed-end"), None) != 1
+        || claim_law_count_puts(report, "sealed-start", Some("sealed-end"), Some("p1/head")) != 1 {
         fail("sealed recovery wrote outside its one terminal head publication")
     }
     let n = list.len(report.head_writes)
     let before = report.head_writes[n - 2]
     let after = report.head_writes[n - 1]
-    if before.key != "p1/head" || after.key != before.key || after.if_match != Some(
-        string.from(before.etag)) {
+    if before.key != "p1/head"
+        || after.key != before.key
+        || after.if_match != Some(string.from(before.etag)) {
         fail("the terminal write did not condition on the last sealed head")
     }
     let (_, take shape) = failure_result_from_rep(history.history_decode_head_attach(before.data))?
@@ -116,8 +162,10 @@ fn terminal_sealed_only(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] 
                 if request.key == "sealed-end" {
                     active = false
                 }
-                if active && request.key == key && request.method == "GET" && request.status ==
-                    206 {
+                if active
+                    && request.key == key
+                    && request.method == "GET"
+                    && request.status == 206 {
                     seen = true
                 }
             }
@@ -139,30 +187,43 @@ fn terminal_predecessor_refusal(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     let sid = stream_law_sid()
     stream_service_marker(sim, tasks, "refuse-start")?
     let mut restriction = terminal_law_exact()
-    if let Error(Foreign) = terminal_law_install(sim, tasks, r, "p1/", restriction, Some(
-        "other/")) {} else {
+    if let Error(
+        Foreign,
+    ) = terminal_law_install(sim, tasks, r, "p1/", restriction, Some("other/")) {} else {
         fail("the same SID in a different enrolled client root authorized removal")
     }
     restriction.predecessor = Exact("other/", sid.hi, sid.lo)
-    if let Error(Conflict("stream_predecessor")) = terminal_law_install(sim, tasks, r, "p1/",
-        restriction, Some("streams/")) {} else {
+    if let Error(
+        Conflict("stream_predecessor"),
+    ) = terminal_law_install(sim, tasks, r, "p1/", restriction, Some("streams/")) {} else {
         fail("restarting under a sibling root retained authority for the same SID")
     }
     let mut foreign_place = stream_service_client(sim, tasks, 242, "p1/", "us-east-1")?
     let job = terminal_law_order(mut foreign_place)?
     let wrong_region = stream_service_client(sim, tasks, 243, "streams/", "eu-west-1")?
-    if let Error(Foreign) = prepare_place_tombstone_recover(take foreign_place,
-        Some(take wrong_region), r, job, terminal_law_exact(), ["bucket"], ELECT_OP_MS) {} else {
+    if let Error(
+        Foreign,
+    ) = prepare_place_tombstone_recover(
+        take foreign_place,
+        Some(take wrong_region),
+        r,
+        job,
+        terminal_law_exact(),
+        ["bucket"],
+        ELECT_OP_MS,
+    ) {} else {
         fail("a stream client for another Bucket enrollment authorized recovery")
     }
     restriction.predecessor = Exact("streams/", sid.hi, sid.lo + 1)
-    if let Error(Conflict("stream_predecessor")) = terminal_law_install(sim, tasks, r, "p1/",
-        restriction, Some("streams/")) {} else {
+    if let Error(
+        Conflict("stream_predecessor"),
+    ) = terminal_law_install(sim, tasks, r, "p1/", restriction, Some("streams/")) {} else {
         fail("a sibling SID authorized a hold")
     }
     restriction.predecessor = NoLivePredecessor
-    if let Error(Conflict("stream_predecessor")) = terminal_law_install(sim, tasks, r, "p1/",
-        restriction, Some("streams/")) {} else {
+    if let Error(
+        Conflict("stream_predecessor"),
+    ) = terminal_law_install(sim, tasks, r, "p1/", restriction, Some("streams/")) {} else {
         fail("NoLive authorized a live predecessor")
     }
     if let Error(Foreign) = terminal_law_install(sim, tasks, r, "p1/", restriction, None) {} else {
@@ -187,8 +248,15 @@ type TerminalLawJob: send {
 }
 
 fn terminal_law_run(take job: TerminalLawJob) -> Result[StreamClearRequest, Error] waits {
-    terminal_law_install_at(job.endpoint, job.clock, job.tasks, job.random, "p1/",
-        terminal_law_exact(), Some("streams/"))
+    terminal_law_install_at(
+        job.endpoint,
+        job.clock,
+        job.tasks,
+        job.random,
+        "p1/",
+        terminal_law_exact(),
+        Some("streams/"),
+    )
 }
 
 @test
@@ -204,8 +272,17 @@ fn terminal_retry_switch(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error]
             (string.from("p1/head"), 5u64)
         }
         let mut spec = s3.bucket.spec(30232)
-        list.push(mut spec.holds, s3.sim.Hold(method: "PUT", key: clone(key), from: ordinal,
-            count: 1, until: Requested("GET", "resume-claim", 1), then: Apply))
+        list.push(
+            mut spec.holds,
+            s3.sim.Hold(
+                method: "PUT",
+                key: clone(key),
+                from: ordinal,
+                count: 1,
+                until: Requested("GET", "resume-claim", 1),
+                then: Apply,
+            ),
+        )
         let sim = s3.bucket.start(tasks, c, take spec)
         let mut service = stream_unhold_service(sim, tasks, r, 4)?
         stream_unhold_make_place(sim, tasks, r)?
@@ -216,12 +293,19 @@ fn terminal_retry_switch(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error]
         result.unwrap(s3.sim.requested(sim.endpoint, "PUT", key, ordinal))
         stream_claim_advance_same_pair(sim, tasks, Some(stream_janitor_sid_b()))?
         if merge_hold {
-            stream_unhold_raw_hold(sim, tasks, 185, StoreId(hi: 771, lo: 10), 1,
-                StoreId(hi: 304, lo: 9))?
+            stream_unhold_raw_hold(
+                sim,
+                tasks,
+                185,
+                StoreId(hi: 771, lo: 10),
+                1,
+                StoreId(hi: 304, lo: 9),
+            )?
         }
         stream_service_marker(sim, tasks, "resume-claim")?
-        if let Error(Conflict("stream_predecessor")) = result.unwrap(task.join(
-            take installer)) {} else {
+        if let Error(
+            Conflict("stream_predecessor"),
+        ) = result.unwrap(task.join(take installer)) {} else {
             fail("the terminal installer followed a changed same-pair selector")
         }
         stream_service_marker(sim, tasks, "done-claim")?
@@ -233,9 +317,9 @@ fn terminal_retry_switch(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error]
         } else {
             1u64
         }
-        if claim_law_count_puts(report, "resume-claim", Some("done-claim"), None) != expected ||
-            claim_law_count_puts(report, "resume-claim", Some("done-claim"), Some(reg)) !=
-            expected {
+        if claim_law_count_puts(report, "resume-claim", Some("done-claim"), None) != expected
+            || claim_law_count_puts(report, "resume-claim", Some("done-claim"), Some(reg))
+                != expected {
             fail("the terminal retry wrote outside cleanup on its original register")
         }
     }
@@ -244,8 +328,12 @@ fn terminal_retry_switch(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error]
 
 // Suspend the scan at the first missing batch before the installer can add
 // a Hold or create a historical TERM. The same-pair witness then changes SID.
-fn terminal_switched_before_write(c: Clock, r: Random, tasks: Tasks, historical: bool) -> Result[(),
-    Error] waits {
+fn terminal_switched_before_write(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    historical: bool,
+) -> Result[(), Error] waits {
     let absent = stream_service_key("b-00000000000000000001-00000000000000000003")
     let mut spec = s3.bucket.spec(30232)
     let ordinal = if historical {
@@ -254,11 +342,29 @@ fn terminal_switched_before_write(c: Clock, r: Random, tasks: Tasks, historical:
         1u64
     }
     if historical {
-        list.push(mut spec.holds, s3.sim.Hold(method: "PUT", key: clone(absent), from: 1, count: 1,
-            until: At(0), then: DenyAccess))
+        list.push(
+            mut spec.holds,
+            s3.sim.Hold(
+                method: "PUT",
+                key: clone(absent),
+                from: 1,
+                count: 1,
+                until: At(0),
+                then: DenyAccess,
+            ),
+        )
     }
-    list.push(mut spec.holds, s3.sim.Hold(method: "GET", key: clone(absent), from: ordinal,
-        count: 1, until: Requested("GET", "switch-done", 1), then: Apply))
+    list.push(
+        mut spec.holds,
+        s3.sim.Hold(
+            method: "GET",
+            key: clone(absent),
+            from: ordinal,
+            count: 1,
+            until: Requested("GET", "switch-done", 1),
+            then: Apply,
+        ),
+    )
     let sim = s3.bucket.start(tasks, c, take spec)
     let mut service = stream_elect_service(sim, tasks, r, 81, 4)?
     stream_unhold_make_place(sim, tasks, r)?
@@ -276,8 +382,9 @@ fn terminal_switched_before_write(c: Clock, r: Random, tasks: Tasks, historical:
     result.unwrap(s3.sim.requested(sim.endpoint, "GET", absent, ordinal))
     stream_claim_advance_same_pair(sim, tasks, Some(stream_janitor_sid_b()))?
     stream_service_marker(sim, tasks, "switch-done")?
-    if let Error(Conflict("stream_predecessor")) = result.unwrap(task.join(
-        take installer)) {} else {
+    if let Error(
+        Conflict("stream_predecessor"),
+    ) = result.unwrap(task.join(take installer)) {} else {
         fail("a fresh witness for another SID authorized predecessor mutation")
     }
     let report = s3.bucket.finish(take sim)
@@ -292,12 +399,39 @@ fn terminal_late_batch(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] w
     let b3 = stream_service_key("b-00000000000000000001-00000000000000000003")
     let b4 = stream_service_key("b-00000000000000000001-00000000000000000004")
     let mut spec = s3.bucket.spec(30232)
-    list.push(mut spec.holds, s3.sim.Hold(method: "PUT", key: clone(b3), from: 1, count: 1,
-        until: Requested("PUT", clone(b3), 3), then: Apply))
-    list.push(mut spec.holds, s3.sim.Hold(method: "PUT", key: clone(b3), from: 2, count: 1,
-        until: At(0), then: DenyAccess))
-    list.push(mut spec.holds, s3.sim.Hold(method: "PUT", key: clone(b3), from: 3, count: 1,
-        until: Applied("PUT", clone(b3), 1), then: Apply))
+    list.push(
+        mut spec.holds,
+        s3.sim.Hold(
+            method: "PUT",
+            key: clone(b3),
+            from: 1,
+            count: 1,
+            until: Requested("PUT", clone(b3), 3),
+            then: Apply,
+        ),
+    )
+    list.push(
+        mut spec.holds,
+        s3.sim.Hold(
+            method: "PUT",
+            key: clone(b3),
+            from: 2,
+            count: 1,
+            until: At(0),
+            then: DenyAccess,
+        ),
+    )
+    list.push(
+        mut spec.holds,
+        s3.sim.Hold(
+            method: "PUT",
+            key: clone(b3),
+            from: 3,
+            count: 1,
+            until: Applied("PUT", clone(b3), 1),
+            then: Apply,
+        ),
+    )
     let sim = s3.bucket.start(tasks, c, take spec)
     let mut service = stream_elect_service(sim, tasks, r, 81, 4)?
     stream_unhold_make_place(sim, tasks, r)?
@@ -320,9 +454,14 @@ fn terminal_late_batch(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] w
     if let Term(1, 4) = stream_elect_batch_body(report, b4, 1, 4)? {} else {
         fail("the historical recovery did not fence the next key")
     }
-    if claim_law_count_puts(report, "terminal-start", Some("terminal-end"), Some("p1/head")) != 1 ||
-        claim_law_count_puts(report, "terminal-start", Some("terminal-end"),
-        Some(stream_service_key("reg"))) != 0 {
+    if claim_law_count_puts(report, "terminal-start", Some("terminal-end"), Some("p1/head")) != 1
+        || claim_law_count_puts(
+            report,
+            "terminal-start",
+            Some("terminal-end"),
+            Some(stream_service_key("reg")),
+        )
+            != 0 {
         fail("historical recovery claimed a register or published a serving head")
     }
     Ok(())

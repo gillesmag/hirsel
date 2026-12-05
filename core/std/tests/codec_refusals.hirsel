@@ -9,8 +9,12 @@ fn describe(mut s: codec.Schema, _c: codec.Codec[String]) -> Result[(), codec.En
 
 // expect: run value_determined() = true
 fn value_determined() -> bool {
-    let c = codec.make(code.describe(write), code.describe(codec.take_string),
-        code.describe(describe), 4)
+    let c = codec.make(
+        code.describe(write),
+        code.describe(codec.take_string),
+        code.describe(describe),
+        4,
+    )
     let mut a: Bytes = list.with_capacity(16)
     let mut b: Bytes = list.with_capacity(32)
     let left = bound bytes 0 {
@@ -91,56 +95,72 @@ fn zero_width_list_and_map() -> bool {
     let list_empty_schema = result.unwrap(codec.describe(list_empty))
     let list_never_schema = result.unwrap(codec.describe(list_never))
     // Bounded decode on Map[(), ()] and Map[EmptyUnit, EmptyUnit]: no 4.29B pre-reserve.
-    let map_bomb_ok = match isolate(fn() -> Result[Result[u64, OutOfTime], Capacity] {
-        bound bytes 4096 {
-            bound steps 10000 {
-                outcome(map_unit, bomb)
+    let map_bomb_ok = match isolate(
+        fn() -> Result[Result[u64, OutOfTime], Capacity] {
+            bound bytes 4096 {
+                bound steps 10000 {
+                    outcome(map_unit, bomb)
+                }
             }
-        }
-    }) {
+        },
+    ) {
         Ok(Ok(Ok(Ok(4004)))) => true,
         _ => false,
     }
-    let map_empty_bomb_ok = match isolate(fn() -> Result[Result[u64, OutOfTime], Capacity] {
-        bound bytes 4096 {
-            bound steps 10000 {
-                outcome(map_empty, bomb)
+    let map_empty_bomb_ok = match isolate(
+        fn() -> Result[Result[u64, OutOfTime], Capacity] {
+            bound bytes 4096 {
+                bound steps 10000 {
+                    outcome(map_empty, bomb)
+                }
             }
-        }
-    }) {
+        },
+    ) {
         Ok(Ok(Ok(Ok(4004)))) => true,
         _ => false,
     }
-    let map_never_ok = match isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 0 {
-            outcome(map_never, bomb)
-        }
-    }) {
+    let map_never_ok = match isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 0 {
+                outcome(map_never, bomb)
+            }
+        },
+    ) {
         Ok(Ok(Ok(2004))) => true,
         _ => false,
     }
-    let map_valid_ok = match (codec.decode(map_unit, zero_count), codec.decode(map_unit, one_count),
-        outcome(map_unit, two_count)) {
+    let map_valid_ok = match (
+        codec.decode(map_unit, zero_count),
+        codec.decode(map_unit, one_count),
+        outcome(map_unit, two_count),
+    ) {
         (Ok(m0), Ok(m1), 4004) => map.len(m0) == 0 && map.len(m1) == 1,
         _ => false,
     }
-    let map_walk_ok = match (bound bytes 4096 {
-        bound steps 10000 {
-            skip_with_schema(map_unit_schema, bomb)
+    let map_walk_ok = match (
+        bound bytes 4096 {
+            bound steps 10000 {
+                skip_with_schema(map_unit_schema, bomb)
+            }
         }
-    }) {
+    ) {
         Ok(Ok(4004)) => true,
         _ => false,
     }
     // List of zero-byte elements: refused in decode, encode, encoded_len, transcode, and walk.
-    let list_decode_ok = match (bound bytes 0 {
-        bound steps 10000 {
-            outcome(list_unit, bomb) == 2000 && outcome(list_unit, zero_count) == 2000 && outcome(
-                list_empty, bomb) == 2000 && outcome(list_inline0, bomb) == 2000 && outcome(
-                list_pair, pair_bomb) == 2008 && outcome(list_never, zero_count) == 0 && outcome(
-                list_never, bomb) == 2004
+    let list_decode_ok = match (
+        bound bytes 0 {
+            bound steps 10000 {
+                outcome(list_unit, bomb) == 2000
+                    && outcome(list_unit, zero_count) == 2000
+                    && outcome(list_empty, bomb) == 2000
+                    && outcome(list_inline0, bomb) == 2000
+                    && outcome(list_pair, pair_bomb) == 2008
+                    && outcome(list_never, zero_count) == 0
+                    && outcome(list_never, bomb) == 2004
+            }
         }
-    }) {
+    ) {
         Ok(Ok(true)) => true,
         _ => false,
     }
@@ -148,35 +168,53 @@ fn zero_width_list_and_map() -> bool {
     let mut one_unit: List[()] = list.new()
     list.push(mut one_unit, ())
     let mut out: Bytes = list.new()
-    let list_encode_ok = match (codec.encode(list_unit, mut out, empty_units), codec.encode(
-        list_unit, mut out, one_unit), codec.encoded_len(list_unit, one_unit)) {
-        (Error(CountOverflow(0)), Error(CountOverflow(1)), Error(CountOverflow(1))) => list.len(
-            out) == 0,
+    let list_encode_ok = match (
+        codec.encode(list_unit, mut out, empty_units),
+        codec.encode(list_unit, mut out, one_unit),
+        codec.encoded_len(list_unit, one_unit),
+    ) {
+        (
+            Error(CountOverflow(0)),
+            Error(CountOverflow(1)),
+            Error(CountOverflow(1)),
+        ) => list.len(out) == 0,
         _ => false,
     }
-    let list_walk_ok = match (bound bytes 0 {
-        bound steps 10000 {
-            skip_with_schema(list_unit_schema, bomb) == 2000 && skip_with_schema(list_empty_schema,
-                bomb) == 2000 && skip_with_schema(list_never_schema, zero_count) == 0 &&
-                skip_with_schema(list_never_schema, bomb) == 2004
+    let list_walk_ok = match (
+        bound bytes 0 {
+            bound steps 10000 {
+                skip_with_schema(list_unit_schema, bomb) == 2000
+                    && skip_with_schema(list_empty_schema, bomb) == 2000
+                    && skip_with_schema(list_never_schema, zero_count) == 0
+                    && skip_with_schema(list_never_schema, bomb) == 2004
+            }
         }
-    }) {
+    ) {
         Ok(Ok(true)) => true,
         _ => false,
     }
     // Force a non-same transcode plan over List[()] by adding an unused empty record definition.
     let writer_with_extra = unhex("03 01000000 01000000 58 00000000 00 00000000 0e 00")
     let reader_unit = result.unwrap(codec.resolve(list_unit, writer_with_extra))
-    let transcode_ok = match (bound bytes 4096 {
-        bound steps 10000 {
-            decode_outcome(codec.read(reader_unit, bomb))
+    let transcode_ok = match (
+        bound bytes 4096 {
+            bound steps 10000 {
+                decode_outcome(codec.read(reader_unit, bomb))
+            }
         }
-    }) {
+    ) {
         Ok(Ok(2000)) => true,
         _ => false,
     }
-    map_bomb_ok && map_empty_bomb_ok && map_never_ok && map_valid_ok && map_walk_ok &&
-        list_decode_ok && list_encode_ok && list_walk_ok && transcode_ok
+    map_bomb_ok
+        && map_empty_bomb_ok
+        && map_never_ok
+        && map_valid_ok
+        && map_walk_ok
+        && list_decode_ok
+        && list_encode_ok
+        && list_walk_ok
+        && transcode_ok
 }
 
 type OptionalTree: codec {
@@ -189,8 +227,14 @@ type OptionalTree: codec {
 fn derived_optional_tree() -> bool {
     let c: codec.Codec[OptionalTree] = codec.of()
     let wire = unhex("01 03000000 00000000 01000000 02 01000000 00000000 01000000 03 00000000")
-    let tree = OptionalTree(label: 1, kids: [None, Some(OptionalTree(label: 2, kids: [None])), Some(
-        OptionalTree(label: 3, kids: []))])
+    let tree = OptionalTree(
+        label: 1,
+        kids: [
+            None,
+            Some(OptionalTree(label: 2, kids: [None])),
+            Some(OptionalTree(label: 3, kids: [])),
+        ],
+    )
     let mut encoded: Bytes = list.new()
     let decoded = match codec.decode(c, wire) {
         Ok(x) => {
@@ -214,8 +258,10 @@ fn derived_optional_tree() -> bool {
         Error(_) => false
     }
     result.unwrap(codec.encode(c, mut encoded, tree))
-    decoded && encoded == wire && outcome(c, unhex("01 01000000 02000000")) == 2005 && outcome(c,
-        unhex("01 01000000 01000000")) == 1009
+    decoded
+        && encoded == wire
+        && outcome(c, unhex("01 01000000 02000000")) == 2005
+        && outcome(c, unhex("01 01000000 01000000")) == 1009
 }
 
 type KeywordWire: codec {
@@ -237,6 +283,10 @@ fn codec_keyword_field_names() -> bool {
     let mut output: Bytes = list.new()
     let schema = result.unwrap(codec.describe(c))
     result.unwrap(json.write_walked(schema, wire, mut output))
-    kind == Some("tag") && n == 7 && actual.type == Some("tag") && actual.bytes == 7 && binary ==
-        wire && output == b"{\"type\":\"tag\",\"bytes\":7}"
+    kind == Some("tag")
+        && n == 7
+        && actual.type == Some("tag")
+        && actual.bytes == 7
+        && binary == wire
+        && output == b"{\"type\":\"tag\",\"bytes\":7}"
 }

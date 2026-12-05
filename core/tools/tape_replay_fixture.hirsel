@@ -7,19 +7,28 @@ fn witness_reply(mut _tx: store.Tx, value: u64) -> Result[Bytes, Bytes] {
 }
 
 pub fn witness_fixture(c: Clock, r: Random, out: Stdout) -> Result[(), Exit] waits {
-    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 536870912u64,
-        store.default_settings())))
+    let mut db = result
+        .unwrap(store.memory(
+        c,
+        r,
+        store.writer_opening(Memory, 536870912u64, store.default_settings()),
+    ))
     let mut args: Bytes = list.new()
     std.codec.put_u64(mut args, 41u64)
-    let stream = store.StreamKey(caller: store.Caller(issuer: 1u8, subject: list.new()),
-        id: store.StreamId(t: store.keyed_time(db), n: 1u64))
-    let Admitted(take complete) = result.unwrap(store.admit(mut db, stream, 0u64,
-        store.request_digest(b"witness", args))) else {
+    let stream = store.StreamKey(
+        caller: store.Caller(issuer: 1u8, subject: list.new()),
+        id: store.StreamId(t: store.keyed_time(db), n: 1u64),
+    )
+    let Admitted(
+        take complete,
+    ) = result
+        .unwrap(store.admit(mut db, stream, 0u64, store.request_digest(b"witness", args))) else {
         fail("witness fixture admission")
     }
     let plan = store.Plan(n_e: 131072u64, s_e: 65536u64, reply_max: 64u64, trace: None)
-    let Committed(take receipt) = result.unwrap(store.serve(mut db, take complete, plan, 41u64,
-        witness_reply)) else {
+    let Committed(
+        take receipt,
+    ) = result.unwrap(store.serve(mut db, take complete, plan, 41u64, witness_reply)) else {
         fail("witness fixture reply")
     }
     result.unwrap(stdout.write_bytes(out, receipt.reply))

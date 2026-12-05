@@ -291,8 +291,8 @@ fn round_fixed(mut d: Decimal, precision: u64) noalloc {
     }
     let at: u64 = int.narrow(cut)
     let digit = d.digits[at]
-    let up = digit > 5 || (digit == 5 && (at + 1 < d.count || (at > 0 && d.digits[at - 1] & 1 !=
-        0)))
+    let up = digit > 5
+        || (digit == 5 && (at + 1 < d.count || (at > 0 && d.digits[at - 1] & 1 != 0)))
     d.count = at
     if up {
         while d.count != 0 && d.digits[d.count - 1] == 9 {
@@ -314,12 +314,16 @@ fn round_fixed(mut d: Decimal, precision: u64) noalloc {
 
 fn nonfinite(bits: u64) -> Field noalloc {
     let nan = bits & 0xfffffffffffff != 0
-    Field(digits: coefficient(0, 0), fraction: 0, negative: !nan && bits >> 63 != 0,
+    Field(
+        digits: coefficient(0, 0),
+        fraction: 0,
+        negative: !nan && bits >> 63 != 0,
         special: if nan {
-        1
-    } else {
-        2
-    })
+            1
+        } else {
+            2
+        },
+    )
 }
 
 fn fixed(bits: u64, precision: u64) -> Field noalloc {
@@ -356,11 +360,16 @@ pkg fn prepare[F: float](raw: u64, use_fixed: bool, precision: u64) -> Field noa
     } else {
         core_ryu.shortest64(bits)
     }
-    Field(digits: coefficient(c, p), fraction: if p < 0 {
-        int.narrow(-p)
-    } else {
-        0
-    }, negative: bits >> 63 != 0, special: 0)
+    Field(
+        digits: coefficient(c, p),
+        fraction: if p < 0 {
+            int.narrow(-p)
+        } else {
+            0
+        },
+        negative: bits >> 63 != 0,
+        special: 0,
+    )
 }
 
 fn whole_digits(d: Decimal) -> u64 noalloc {
@@ -428,11 +437,13 @@ fn reserved_zero(at: u64, count: u64, consume: scoped fn(u64)) -> u8 {
     let chunk = string.byte_len(ZEROS)
     if at % chunk == 0 {
         let left = count - at
-        consume(if left < chunk {
-            left
-        } else {
-            chunk
-        })
+        consume(
+            if left < chunk {
+                left
+            } else {
+                chunk
+            },
+        )
     }
     b'0'
 }
@@ -501,11 +512,14 @@ pkg fn emit(mut out: String, field: Field) {
         string.push(mut out, "-")
     }
     if field.special != 0 {
-        return string.push(mut out, if field.special == 1 {
-            "NaN"
-        } else {
-            "inf"
-        })
+        return string.push(
+            mut out,
+            if field.special == 1 {
+                "NaN"
+            } else {
+                "inf"
+            },
+        )
     }
     let r = runs(field)
     let count = field.digits.count
@@ -520,9 +534,13 @@ pkg fn emit(mut out: String, field: Field) {
 }
 
 pub fn push_zeros(mut out: String, n: u64) {
-    write_zeros(mut out, n, scoped fn(mut s: String, text: String) {
-        string.push(mut s, text)
-    })
+    write_zeros(
+        mut out,
+        n,
+        scoped fn(mut s: String, text: String) {
+            string.push(mut s, text)
+        },
+    )
 }
 
 pub fn write_zeros[T](mut s: T, n: u64, text: scoped fn(mut T, String)) {

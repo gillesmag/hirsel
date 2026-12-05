@@ -23,8 +23,10 @@ pub fn sized_as(root_limit: u64, profile: SizeProfile) -> Sizing noalloc {
 
 const SIZE_ROOT_MARGIN: u64 = 4096u64
 
-const SIZE_LADDER: Inline[u64, 13] = [1u64, 2u64, 4u64, 8u64, 16u64, 32u64, 64u64, 128u64, 256u64,
-    512u64, 1024u64, 2048u64, 4096u64]
+const SIZE_LADDER: Inline[
+    u64,
+    13,
+] = [1u64, 2u64, 4u64, 8u64, 16u64, 32u64, 64u64, 128u64, 256u64, 512u64, 1024u64, 2048u64, 4096u64]
 
 type SizeTargets {
     wire: u64,
@@ -40,19 +42,49 @@ type SizeTargets {
 
 fn size_targets(profile: SizeProfile) -> SizeTargets noalloc {
     match profile {
-        WebApp => SizeTargets(wire: 32u64, http: 32u64, upgrades: 8u64, streams: 8u64, reads: 4u64,
-            edge_tcp: 1024u64, edge_handshakes: 64u64, h3: 64u64, h3_unvalidated: 16u64),
-        RealtimeRoom => SizeTargets(wire: 512u64, http: 16u64, upgrades: 32u64, streams: 16u64,
-            reads: 4u64, edge_tcp: 1024u64, edge_handshakes: 64u64, h3: 64u64,
-            h3_unvalidated: 16u64),
-        MediaEdge => SizeTargets(wire: 512u64, http: 16u64, upgrades: 8u64, streams: 8u64,
-            reads: 4u64, edge_tcp: 4096u64, edge_handshakes: 128u64, h3: 256u64,
-            h3_unvalidated: 32u64),
+        WebApp => SizeTargets(
+            wire: 32u64,
+            http: 32u64,
+            upgrades: 8u64,
+            streams: 8u64,
+            reads: 4u64,
+            edge_tcp: 1024u64,
+            edge_handshakes: 64u64,
+            h3: 64u64,
+            h3_unvalidated: 16u64,
+        ),
+        RealtimeRoom => SizeTargets(
+            wire: 512u64,
+            http: 16u64,
+            upgrades: 32u64,
+            streams: 16u64,
+            reads: 4u64,
+            edge_tcp: 1024u64,
+            edge_handshakes: 64u64,
+            h3: 64u64,
+            h3_unvalidated: 16u64,
+        ),
+        MediaEdge => SizeTargets(
+            wire: 512u64,
+            http: 16u64,
+            upgrades: 8u64,
+            streams: 8u64,
+            reads: 4u64,
+            edge_tcp: 4096u64,
+            edge_handshakes: 128u64,
+            h3: 256u64,
+            h3_unvalidated: 32u64,
+        ),
     }
 }
 
-fn size_count(path: String, minimum: u64, ladder: u64, target: u64, pin: Option[u64]) -> Result[u64,
-    SizeError] {
+fn size_count(
+    path: String,
+    minimum: u64,
+    ladder: u64,
+    target: u64,
+    pin: Option[u64],
+) -> Result[u64, SizeError] {
     if let Some(selected) = pin {
         if selected < minimum {
             return Error(Underfunded(path: string.from(path), needed: minimum, available: selected))
@@ -72,11 +104,17 @@ fn size_sum(path: String, a: u64, b: u64) -> Result[u64, SizeError] {
     Ok(total)
 }
 
-fn size_allowance(path: String, minimum: u64, preferred: u64, pin: Option[u64]) -> Result[u64,
-    SizeError] {
+fn size_allowance(
+    path: String,
+    minimum: u64,
+    preferred: u64,
+    pin: Option[u64],
+) -> Result[u64, SizeError] {
     match pin {
-        Some(n) if n < minimum => Error(
-            Underfunded(path: string.from(path), needed: minimum, available: n)),
+        Some(
+            n,
+        ) if n
+            < minimum => Error(Underfunded(path: string.from(path), needed: minimum, available: n)),
         Some(n) => Ok(n),
         None => Ok(order.max(minimum, preferred)),
     }
@@ -143,8 +181,10 @@ fn size_balance(debits: List[SizeDebit]) -> Result[SizeBalance, SizeError] {
         charges[index] = SizeCharge(grant, parent_bytes)
         if let Some(parent) = debit.parent {
             if parent >= index {
-                return Error(InvalidField(path: string.from(debit.path),
-                    reason: "parent must precede its child"))
+                return Error(InvalidField(
+                    path: string.from(debit.path),
+                    reason: "parent must precede its child",
+                ))
             }
             held[parent] = size_sum(debits[parent].path, held[parent], parent_bytes)?
         } else {
@@ -166,8 +206,10 @@ type SizeSelection[T] {
     spare: u64,
 }
 
-fn select_size[T](request: Sizing, quote: scoped[view] fn(u64) -> Result[SizeCandidate[T],
-    SizeError]) -> Result[SizeSelection[T], SizeError] {
+fn select_size[T](
+    request: Sizing,
+    quote: scoped[view] fn(u64) -> Result[SizeCandidate[T], SizeError],
+) -> Result[SizeSelection[T], SizeError] {
     let allowed = int.checked_sub(request.root_limit, SIZE_ROOT_MARGIN)
     let mut best: Option[SizeSelection[T]] = None
     let mut minimum: Option[u64] = None
@@ -175,14 +217,20 @@ fn select_size[T](request: Sizing, quote: scoped[view] fn(u64) -> Result[SizeCan
     for ladder in SIZE_LADDER {
         match quote(ladder) {
             Ok(SizeCandidate(value: take value, total)) => {
-                minimum = Some(match minimum {
-                    Some(prior) => order.min(prior, total),
-                    None => total,
-                })
+                minimum = Some(
+                    match minimum {
+                        Some(prior) => order.min(prior, total),
+                        None => total,
+                    },
+                )
                 if let Some(limit) = allowed {
                     if total <= limit {
-                        best = Some(SizeSelection(value: take value, ladder, floor: total,
-                            spare: limit - total))
+                        best = Some(SizeSelection(
+                            value: take value,
+                            ladder,
+                            floor: total,
+                            spare: limit - total,
+                        ))
                     }
                 }
             },
@@ -212,8 +260,12 @@ fn size_quota(spare: u64, weight: u64, weights: u64) -> Result[u64, SizeError] {
     size_sum("root_limit", whole, fractional)
 }
 
-fn size_surplus(profile: SizeProfile, spare: u64, wire_present: bool, store_present: bool) ->
-    Result[(u64, u64), SizeError] {
+fn size_surplus(
+    profile: SizeProfile,
+    spare: u64,
+    wire_present: bool,
+    store_present: bool,
+) -> Result[(u64, u64), SizeError] {
     let wire_weight = if wire_present {
         1u64
     } else {
@@ -254,8 +306,14 @@ fn size_growth_fits(root: u64, before: u64, after: u64, quota: u64) -> bool noal
 
 // An owner's quote may grow in steps, and enlarging an auto child may also
 // enlarge an auto parent. Keep the old row if the repriced tree refuses.
-fn try_size_growth(mut debits: List[SizeDebit], owner: u64, own_bytes: u64, root: u64, before: u64,
-    quota: u64) -> Result[Option[SizeBalance], SizeError] {
+fn try_size_growth(
+    mut debits: List[SizeDebit],
+    owner: u64,
+    own_bytes: u64,
+    root: u64,
+    before: u64,
+    quota: u64,
+) -> Result[Option[SizeBalance], SizeError] {
     if owner >= list.len(debits) {
         return Error(InvalidField(path: "root_limit", reason: "growth owner is outside the tree"))
     }
@@ -298,26 +356,37 @@ type SizeSurplusResult {
 
 // Pools follow the canonical declaration order of the tree. The proposal
 // callback prices a larger logical grant using the owning subsystem.
-fn distribute_size_surplus(mut debits: List[SizeDebit], pools: List[SizePool], request: Sizing,
-    propose: scoped[view] fn(SizePool, u64) -> Result[SizePoolGrowth, SizeError]) -> Result[
-    SizeSurplusResult, SizeError] {
+fn distribute_size_surplus(
+    mut debits: List[SizeDebit],
+    pools: List[SizePool],
+    request: Sizing,
+    propose: scoped[view] fn(SizePool, u64) -> Result[SizePoolGrowth, SizeError],
+) -> Result[SizeSurplusResult, SizeError] {
     let mut balance = size_balance(debits)?
     let minimum = size_sum("root_limit", balance.total, SIZE_ROOT_MARGIN)?
     let Some(spare) = int.checked_sub(request.root_limit, minimum) else {
-        return Error(
-            Underfunded(path: "root_limit", needed: minimum, available: request.root_limit))
+        return Error(Underfunded(
+            path: "root_limit",
+            needed: minimum,
+            available: request.root_limit,
+        ))
     }
     let mut wire_count = 0u64
     let mut store_count = 0u64
     let mut previous: Option[u64] = None
     for pool in pools {
-        if pool.owner >= list.len(debits) || (if let Some(last) = previous {
-            pool.owner <= last
-        } else {
-            false
-        }) {
-            return Error(InvalidField(path: "root_limit",
-                reason: "pool owners must be unique and in declaration order"))
+        if pool.owner >= list.len(debits)
+            || (
+                if let Some(last) = previous {
+                    pool.owner <= last
+                } else {
+                    false
+                }
+            ) {
+            return Error(InvalidField(
+                path: "root_limit",
+                reason: "pool owners must be unique and in declaration order",
+            ))
         }
         previous = Some(pool.owner)
         if !pool.pinned {
@@ -328,8 +397,10 @@ fn distribute_size_surplus(mut debits: List[SizeDebit], pools: List[SizePool], r
             }
         }
     }
-    let (wire_quota, store_quota) = size_surplus(request.profile, spare, wire_count != 0u64,
-        store_count != 0u64)?
+    let (
+        wire_quota,
+        store_quota,
+    ) = size_surplus(request.profile, spare, wire_count != 0u64, store_count != 0u64)?
     let mut wire_index = 0u64
     let mut store_index = 0u64
     let mut applied: List[SizePoolResult] = list.with_capacity(list.len(pools))
@@ -351,8 +422,16 @@ fn distribute_size_surplus(mut debits: List[SizeDebit], pools: List[SizePool], r
             if let Ok(proposal) = propose(pool, quota) {
                 let before = balance.total
                 if proposal.grant > grant {
-                    if let Some(take enlarged) = try_size_growth(mut debits, pool.owner,
-                        proposal.own_bytes, request.root_limit, before, quota)? {
+                    if let Some(
+                        take enlarged,
+                    ) = try_size_growth(
+                        mut debits,
+                        pool.owner,
+                        proposal.own_bytes,
+                        request.root_limit,
+                        before,
+                        quota,
+                    )? {
                         if enlarged.total > before {
                             unused_quota = quota - (enlarged.total - before)
                         }
@@ -386,36 +465,56 @@ pub type SizeRootProof: codec + send {
     pools: List[SizePoolResult],
 }
 
-fn fit_size_root(request: Sizing, quote: scoped[view] fn(u64) -> Result[SizeDraft, SizeError],
-    propose: scoped[view] fn(u64, SizePool, u64) -> Result[SizePoolGrowth, SizeError]) -> Result[
-    SizeRootProof, SizeError] {
-    let active = select_size(request, scoped fn(ladder: u64) -> Result[SizeCandidate[SizeDraft],
-        SizeError] {
-        let draft = quote(ladder)?
-        let price = size_balance(draft.debits)?
-        Ok(SizeCandidate(value: take draft, total: price.total))
-    })?
+fn fit_size_root(
+    request: Sizing,
+    quote: scoped[view] fn(u64) -> Result[SizeDraft, SizeError],
+    propose: scoped[view] fn(u64, SizePool, u64) -> Result[SizePoolGrowth, SizeError],
+) -> Result[SizeRootProof, SizeError] {
+    let active = select_size(
+        request,
+        scoped fn(ladder: u64) -> Result[SizeCandidate[SizeDraft], SizeError] {
+            let draft = quote(ladder)?
+            let price = size_balance(draft.debits)?
+            Ok(SizeCandidate(value: take draft, total: price.total))
+        },
+    )?
     let SizeSelection(value: take chosen, ladder, floor, ..) = take active
     let SizeDraft(debits: take rows, pools: take pools) = take chosen
     let mut debits = take rows
-    let SizeSurplusResult(balance: take enlarged, pools: take funded, free) =
-        distribute_size_surplus(mut debits, pools, request, scoped fn(pool: SizePool, quota: u64) ->
-        Result[SizePoolGrowth, SizeError] {
-        propose(ladder, pool, quota)
-    })?
+    let SizeSurplusResult(
+        balance: take enlarged,
+        pools: take funded,
+        free,
+    ) = distribute_size_surplus(
+        mut debits,
+        pools,
+        request,
+        scoped fn(pool: SizePool, quota: u64) -> Result[SizePoolGrowth, SizeError] {
+            propose(ladder, pool, quota)
+        },
+    )?
     let SizeBalance(owners: take charges, total) = take enlarged
-    Ok(SizeRootProof(root_limit: request.root_limit, profile: request.profile, ladder, floor, total,
-        margin: SIZE_ROOT_MARGIN, free, debits: take debits, charges: take charges,
-        pools: take funded))
+    Ok(SizeRootProof(
+        root_limit: request.root_limit,
+        profile: request.profile,
+        ladder,
+        floor,
+        total,
+        margin: SIZE_ROOT_MARGIN,
+        free,
+        debits: take debits,
+        charges: take charges,
+        pools: take funded,
+    ))
 }
 
 fn size_root_digest(shape: Bytes, proof: SizeRootProof) -> Result[Bytes, SizeError] {
     let codec: std.codec.Codec[SizeRootProof] = std.codec.of()
     let mut proof_bytes: Bytes = list.new()
-    std.codec.encode(std.codec.of_bytes(), mut proof_bytes, shape) ?=> |_| SizeOverflow(
-        path: "root_limit", operation: "sizing shape encoding")
-    std.codec.encode(codec, mut proof_bytes, proof) ?=> |_| SizeOverflow(path: "root_limit",
-        operation: "sizing proof encoding")
+    std.codec.encode(std.codec.of_bytes(), mut proof_bytes, shape)
+        ?=> |_| SizeOverflow(path: "root_limit", operation: "sizing shape encoding")
+    std.codec.encode(codec, mut proof_bytes, proof)
+        ?=> |_| SizeOverflow(path: "root_limit", operation: "sizing proof encoding")
     let mut hash = std.sha256.start()
     let domain = string.as_bytes("hirsel.runner.sizing.v1")
     std.sha256.add(mut hash, domain, 0u64, list.len(domain))

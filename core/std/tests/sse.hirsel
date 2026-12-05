@@ -5,7 +5,7 @@
 // below use the encoder's canonical LF separators and one space after a colon.
 // expect: run wpt_eventsource_data() = true
 fn wpt_eventsource_data() -> bool {
-    let rows: Inline[(String, Option[String], String), 6] =[
+    let rows: Inline[(String, Option[String], String), 6] = [
         // format-field-data.any.js. Even an empty data field dispatches an event.
         ("", None, "data: \n\n"),
         ("\n", None, "data: \ndata: \n\n"),
@@ -19,8 +19,8 @@ fn wpt_eventsource_data() -> bool {
     ]
     for (data, id, wire) in rows {
         let mut out = sse.buffer(64)
-        if sse.event(mut out, None, id, string.as_bytes(data)) != Ok(()) || sse.as_bytes(out) !=
-            string.as_bytes(wire) {
+        if sse.event(mut out, None, id, string.as_bytes(data)) != Ok(())
+            || sse.as_bytes(out) != string.as_bytes(wire) {
             return false
         }
     }
@@ -30,24 +30,29 @@ fn wpt_eventsource_data() -> bool {
 fn sse_split(wire: Bytes, split: u64, expected: String, last: String, retry: Option[u64]) -> bool {
     let mut d = sse.decoder(128)
     let mut seen: Bytes = list.with_capacity(256)
-    for (start, stop) in[(0u64, split), (split, list.len(wire))] {
-        let progress = result.unwrap(sse.feed(mut d, list.slice(wire, start, stop), fn(name: Bytes,
-            data: Bytes, id: Bytes) -> sse.FeedControl[()] {
-            list.append(mut seen, name)
-            list.append(mut seen, string.as_bytes("|"))
-            list.append(mut seen, data)
-            list.append(mut seen, string.as_bytes("|"))
-            list.append(mut seen, id)
-            list.append(mut seen, string.as_bytes(";"))
-            Continue
-        }))
+    for (start, stop) in [(0u64, split), (split, list.len(wire))] {
+        let progress = result
+            .unwrap(sse.feed(
+            mut d,
+            list.slice(wire, start, stop),
+            fn(name: Bytes, data: Bytes, id: Bytes) -> sse.FeedControl[()] {
+                list.append(mut seen, name)
+                list.append(mut seen, string.as_bytes("|"))
+                list.append(mut seen, data)
+                list.append(mut seen, string.as_bytes("|"))
+                list.append(mut seen, id)
+                list.append(mut seen, string.as_bytes(";"))
+                Continue
+            },
+        ))
         if progress != Consumed(stop - start) {
             return false
         }
     }
     sse.finish(mut d)
-    seen == string.as_bytes(expected) && sse.last_event_id(d) == string.as_bytes(last) &&
-        sse.retry_ms(d) == retry
+    seen == string.as_bytes(expected)
+        && sse.last_event_id(d) == string.as_bytes(last)
+        && sse.retry_ms(d) == retry
 }
 
 // WHATWG HTML, "Interpreting an event stream", all four examples. Complete
@@ -55,14 +60,25 @@ fn sse_split(wire: Bytes, split: u64, expected: String, last: String, retry: Opt
 // block, including its uncommitted ID. The final row covers the field rules.
 // expect: run eventsource_fragments() = true
 fn eventsource_fragments() -> bool {
-    let rows: Inline[(String, String, String, Option[u64]), 5] =[
+    let rows: Inline[
+        (String, String, String, Option[u64]),
+        5,
+    ] = [
         ("data: YHOO\ndata: +2\ndata: 10\n\n", "message|YHOO\n+2\n10|;", "", None),
-        (": test stream\r\n\r\ndata: first event\r\nid: 1\r\rdata:second event\nid\n\ndata:  third event\n\n",
-            "message|first event|1;message|second event|;message| third event|;", "", None),
+        (
+            ": test stream\r\n\r\ndata: first event\r\nid: 1\r\rdata:second event\nid\n\ndata:  third event\n\n",
+            "message|first event|1;message|second event|;message| third event|;",
+            "",
+            None,
+        ),
         ("data\n\ndata\ndata\n\ndata:", "message||;message|\n|;", "", None),
         ("data:test\n\ndata: test\n\n", "message|test|;message|test|;", "", None),
-        ("\u{feff}id: é\r\nretry: 0025\r\n\r\nevent: update\ndata: café\nid: no\0pe\nretry: +30\nretry: 99ms\n\nid: ignored\ndata: unfinished\n",
-            "update|café|é;", "é", Some(25)),
+        (
+            "\u{feff}id: é\r\nretry: 0025\r\n\r\nevent: update\ndata: café\nid: no\0pe\nretry: +30\nretry: 99ms\n\nid: ignored\ndata: unfinished\n",
+            "update|café|é;",
+            "é",
+            Some(25),
+        ),
     ]
     for (source, expected, last, retry) in rows {
         let raw = string.as_bytes(source)
@@ -83,28 +99,35 @@ fn eventsource_retry_overflow() -> bool {
     let mut d = sse.decoder(128)
     let mut seen: Bytes = list.with_capacity(32)
     let first_wire = string.as_bytes("retry: 1234567890123456789012345678\ndata: after\n\n")
-    let first = match sse.feed(mut d, first_wire, fn(name: Bytes, data: Bytes, id: Bytes) ->
-        sse.FeedControl[()] {
-        list.append(mut seen, name)
-        list.append(mut seen, string.as_bytes("|"))
-        list.append(mut seen, data)
-        list.append(mut seen, string.as_bytes("|"))
-        list.append(mut seen, id)
-        list.append(mut seen, string.as_bytes(";"))
-        Continue
-    }) {
+    let first = match sse.feed(
+        mut d,
+        first_wire,
+        fn(name: Bytes, data: Bytes, id: Bytes) -> sse.FeedControl[()] {
+            list.append(mut seen, name)
+            list.append(mut seen, string.as_bytes("|"))
+            list.append(mut seen, data)
+            list.append(mut seen, string.as_bytes("|"))
+            list.append(mut seen, id)
+            list.append(mut seen, string.as_bytes(";"))
+            Continue
+        },
+    ) {
         Ok(take progress) => take progress,
         Error(_) => return false,
     }
-    if first != Consumed(list.len(first_wire)) || seen != string.as_bytes("message|after|;") ||
-        sse.retry_ms(d) != None {
+    if first != Consumed(list.len(first_wire))
+        || seen != string.as_bytes("message|after|;")
+        || sse.retry_ms(d) != None {
         return false
     }
     let second_wire = string.as_bytes("retry: 1500\n")
-    let second = match sse.feed(mut d, second_wire, fn(_name: Bytes, _data: Bytes, _id: Bytes) ->
-        sse.FeedControl[()] {
-        Continue
-    }) {
+    let second = match sse.feed(
+        mut d,
+        second_wire,
+        fn(_name: Bytes, _data: Bytes, _id: Bytes) -> sse.FeedControl[()] {
+            Continue
+        },
+    ) {
         Ok(take progress) => take progress,
         Error(_) => return false,
     }
@@ -117,29 +140,41 @@ fn eventsource_feed_control() -> bool {
     // The first event is 9 bytes and the second is 11, including both CRLFs.
     let mut d = sse.decoder(64)
     let mut seen: Bytes = list.with_capacity(3)
-    let progress = result.unwrap(sse.feed(mut d, wire, fn(_name: Bytes, data: Bytes, _id: Bytes) ->
-        sse.FeedControl[()] {
-        list.append(mut seen, data)
-        if data == string.as_bytes("B") {
-            Stop
-        } else {
-            Continue
-        }
-    }))
+    let progress = result
+        .unwrap(sse.feed(
+        mut d,
+        wire,
+        fn(_name: Bytes, data: Bytes, _id: Bytes) -> sse.FeedControl[()] {
+            list.append(mut seen, data)
+            if data == string.as_bytes("B") {
+                Stop
+            } else {
+                Continue
+            }
+        },
+    ))
     let Stopped(at) = progress else {
         return false
     }
-    if at != 20 || seen != string.as_bytes("AB") || sse.retry_ms(d) != None || sse.last_event_id(
-        d) != string.as_bytes("") {
+    if at != 20
+        || seen != string.as_bytes("AB")
+        || sse.retry_ms(d) != None
+        || sse.last_event_id(d) != string.as_bytes("") {
         return false
     }
-    let resumed = result.unwrap(sse.feed(mut d, list.slice(wire, at, list.len(wire)), fn(
-        _name: Bytes, data: Bytes, _id: Bytes) -> sse.FeedControl[()] {
-        list.append(mut seen, data)
-        Continue
-    }))
-    if resumed != Consumed(list.len(wire) - 20) || seen != string.as_bytes("ABC") || sse.retry_ms(
-        d) != Some(50) || sse.last_event_id(d) != string.as_bytes("third") {
+    let resumed = result
+        .unwrap(sse.feed(
+        mut d,
+        list.slice(wire, at, list.len(wire)),
+        fn(_name: Bytes, data: Bytes, _id: Bytes) -> sse.FeedControl[()] {
+            list.append(mut seen, data)
+            Continue
+        },
+    ))
+    if resumed != Consumed(list.len(wire) - 20)
+        || seen != string.as_bytes("ABC")
+        || sse.retry_ms(d) != Some(50)
+        || sse.last_event_id(d) != string.as_bytes("third") {
         return false
     }
     eventsource_feed_fail(wire)
@@ -148,19 +183,25 @@ fn eventsource_feed_control() -> bool {
 fn eventsource_feed_fail(wire: Bytes) -> bool {
     let mut d = sse.decoder(64)
     let mut seen: Bytes = list.with_capacity(3)
-    let outcome = sse.feed(mut d, wire, fn(_name: Bytes, data: Bytes, _id: Bytes) ->
-        sse.FeedControl[Bytes] {
-        list.append(mut seen, data)
-        if data == string.as_bytes("B") {
-            let mut error: Bytes = list.with_capacity(8)
-            list.append(mut error, string.as_bytes("rejected"))
-            return Fail(take error)
-        }
-        Continue
-    })
+    let outcome = sse.feed(
+        mut d,
+        wire,
+        fn(_name: Bytes, data: Bytes, _id: Bytes) -> sse.FeedControl[Bytes] {
+            list.append(mut seen, data)
+            if data == string.as_bytes("B") {
+                let mut error: Bytes = list.with_capacity(8)
+                list.append(mut error, string.as_bytes("rejected"))
+                return Fail(take error)
+            }
+            Continue
+        },
+    )
     let Error(Callback(take error, at)) = take outcome else {
         return false
     }
-    at == 20 && error == string.as_bytes("rejected") && seen == string.as_bytes("AB") &&
-        sse.retry_ms(d) == None && sse.last_event_id(d) == string.as_bytes("")
+    at == 20
+        && error == string.as_bytes("rejected")
+        && seen == string.as_bytes("AB")
+        && sse.retry_ms(d) == None
+        && sse.last_event_id(d) == string.as_bytes("")
 }

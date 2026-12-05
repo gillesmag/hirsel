@@ -21,17 +21,33 @@ pub type FollowerRequest: send =
 
 pub type FollowerSource = DirectorySource(Dir, Clock, u64) | ObjectSource(history.ObjectPackRead)
 
-pub fn follow_capture(id: types.StoreKey, take state: pages.State, resident: u64,
-    take remote: Option[host_stream.ObjectFollowHead], log_id: u64, watermark: u64) -> Result[Arc[
-    FollowCapture], types.Failure] {
-    let shared = types.capacity(bound bytes option.unwrap(charge.counted(bytes[pages.State])) {
-        arc.new(take state)
-    })?
+pub fn follow_capture(
+    id: types.StoreKey,
+    take state: pages.State,
+    resident: u64,
+    take remote: Option[host_stream.ObjectFollowHead],
+    log_id: u64,
+    watermark: u64,
+) -> Result[Arc[FollowCapture], types.Failure] {
+    let shared = types.capacity(
+        bound bytes option.unwrap(charge.counted(bytes[pages.State])) {
+            arc.new(take state)
+        },
+    )?
     let mut held = take remote
-    types.capacity(bound bytes (option.unwrap(charge.counted(bytes[FollowCapture])) + 64) {
-        arc.new(FollowCapture(store: id, state: arc.share(shared), resident, remote: replace(
-            mut held, None), log_id, watermark))
-    })
+    types.capacity(
+        bound bytes (option.unwrap(charge.counted(bytes[FollowCapture])) + 64) {
+            arc
+                .new(FollowCapture(
+                store: id,
+                state: arc.share(shared),
+                resident,
+                remote: replace(mut held, None),
+                log_id,
+                watermark,
+            ))
+        },
+    )
 }
 
 pub type LogCaptureKey {
@@ -53,8 +69,11 @@ pub type LogCaptureProgress {
 }
 
 pub fn same_capture_key(a: LogCaptureKey, b: LogCaptureKey) -> bool {
-    a.manifest == b.manifest && a.first == b.first && a.count == b.count && a.end_image ==
-        b.end_image && a.torn_tail == b.torn_tail
+    a.manifest == b.manifest
+        && a.first == b.first
+        && a.count == b.count
+        && a.end_image == b.end_image
+        && a.torn_tail == b.torn_tail
 }
 
 pub fn behind_branch(candidate: pages.State, published: pages.State) -> Option[u32] {

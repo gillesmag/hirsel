@@ -1,20 +1,30 @@
 // --- RFC 8878 Zstandard streaming and one-shot encoder ---
-const ENC_WLOG: Inline[u64, 19] = [17, 17, 18, 18, 19, 19, 19, 19, 20, 20, 20, 20, 20, 20, 20, 21,
-    21, 21, 21]
+const ENC_WLOG: Inline[
+    u64,
+    19,
+] = [17, 17, 18, 18, 19, 19, 19, 19, 20, 20, 20, 20, 20, 20, 20, 21, 21, 21, 21]
 
-const ENC_HLOG: Inline[u64, 19] = [14, 15, 16, 16, 16, 17, 17, 17, 17, 17, 18, 18, 18, 18, 18, 18,
-    18, 18, 18]
+const ENC_HLOG: Inline[
+    u64,
+    19,
+] = [14, 15, 16, 16, 16, 17, 17, 17, 17, 17, 18, 18, 18, 18, 18, 18, 18, 18, 18]
 
-const ENC_CLOG: Inline[u64, 19] = [0, 15, 16, 16, 17, 17, 17, 18, 18, 18, 18, 18, 19, 19, 19, 19,
-    19, 20, 20]
+const ENC_CLOG: Inline[
+    u64,
+    19,
+] = [0, 15, 16, 16, 17, 17, 17, 18, 18, 18, 18, 18, 19, 19, 19, 19, 19, 20, 20]
 
-const ENC_DEPTH: Inline[u64, 19] = [1, 2, 6, 10, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512,
-    768, 1024, 1536, 2048]
+const ENC_DEPTH: Inline[
+    u64,
+    19,
+] = [1, 2, 6, 10, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048]
 
 const ENC_SLEN: Inline[u64, 19] = [5, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
 
-const ENC_TLEN: Inline[u64, 19] = [16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512, 512, 768, 1024,
-    1024, 1536, 2048, 2048, 4096]
+const ENC_TLEN: Inline[
+    u64,
+    19,
+] = [16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512, 512, 768, 1024, 1024, 1536, 2048, 2048, 4096]
 
 const ENC_LAZY: Inline[u64, 19] = [0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4]
 
@@ -109,8 +119,16 @@ pkg type State: send {
 }
 
 fn empty_fse_ctable() -> FseCTable noalloc {
-    FseCTable(log: 0, valid: false, rle_sym: 0, prob: [0; 64], cumul: [0; 64], max_bits: [0; 64],
-        threshold: [0; 64], state_table: [0; 512])
+    FseCTable(
+        log: 0,
+        valid: false,
+        rle_sym: 0,
+        prob: [0; 64],
+        cumul: [0; 64],
+        max_bits: [0; 64],
+        threshold: [0; 64],
+        state_table: [0; 512],
+    )
 }
 
 fn empty_huff_enc() -> HuffEnc noalloc {
@@ -297,8 +315,12 @@ fn fse_encode_small(ct: FseCTable, mut state: u64, sym: u64, mut b: SmallBits) n
 
 // Normalize counts[0..alphabet] into count-plus-one zstd.Weights (0 = -1, 1 = 0, p+1 = p).
 // Caller ensures at least 2 distinct symbols are present and (1 << accuracy) >= distinct.
-fn fse_normalize(counts: Inline[u64, 256], alphabet: u64, total_count: u64, accuracy: u64) ->
-    zstd.Weights noalloc {
+fn fse_normalize(
+    counts: Inline[u64, 256],
+    alphabet: u64,
+    total_count: u64,
+    accuracy: u64,
+) -> zstd.Weights noalloc {
     let table_size = 1u64 << accuracy
     let scale = 62 - accuracy
     let step = (1u64 << 62) / total_count
@@ -429,8 +451,12 @@ fn fse_write_header(norm: zstd.Weights, accuracy: u64, mut b: SmallBits) noalloc
 
 // Exact expected bitstream cost in bits (including header_bytes and initial state) for ct,
 // or 0xffffffffffffffff if ct cannot represent all present symbols.
-fn fse_cost_bits(ct: FseCTable, counts: Inline[u64, 256], alphabet: u64, header_bytes: u64) ->
-    u64 noalloc {
+fn fse_cost_bits(
+    ct: FseCTable,
+    counts: Inline[u64, 256],
+    alphabet: u64,
+    header_bytes: u64,
+) -> u64 noalloc {
     if !ct.valid {
         return 0xffffffffffffffff
     }
@@ -483,9 +509,16 @@ fn fse_choose_log(total: u64, distinct: u64, max_log: u64) -> u64 noalloc {
 
 // Select optimal mode (0=predef, 1=RLE, 2=compressed, 3=repeat) for one sequence stream.
 // Returns (mode, header_len, rle_sym).
-fn select_fse_mode(counts: Inline[u64, 256], alphabet: u64, total: u64, max_log: u64,
-    predef: FseCTable, prev: FseCTable, mut cand: FseCTable, mut hdr: Inline[u8, 128]) -> (u64, u64,
-    u64) noalloc {
+fn select_fse_mode(
+    counts: Inline[u64, 256],
+    alphabet: u64,
+    total: u64,
+    max_log: u64,
+    predef: FseCTable,
+    prev: FseCTable,
+    mut cand: FseCTable,
+    mut hdr: Inline[u8, 128],
+) -> (u64, u64, u64) noalloc {
     let mut distinct: u64 = 0
     let mut only_sym: u64 = 0
     for s in 0u64 .. alphabet {
@@ -1086,8 +1119,13 @@ fn shared(data: Bytes, a: u64, b: u64, limit: u64) -> u64 noalloc {
     n
 }
 
-fn hash_insert_4(mut e: State, idx: u64, rel_pos: u64, h_shift: u32, chain_mask: u64) ->
-    u64 noalloc {
+fn hash_insert_4(
+    mut e: State,
+    idx: u64,
+    rel_pos: u64,
+    h_shift: u32,
+    chain_mask: u64,
+) -> u64 noalloc {
     let w4: u32 = list.word_le(e.buf, idx)
     let h: u64 = int.widen(int.wrapping_mul(w4, 2654435761u32) >> h_shift)
     let prev: u64 = int.widen(e.heads[h])
@@ -1126,9 +1164,18 @@ fn rep_match_len(buf: Bytes, a: u64, b: u64, avail: u64, cur_w4: u32) -> u64 noa
 
 // Find best match at buffer index `at` (stream offset `rel_pos` from `e.pos_epoch`),
 // returning (match_len, dist, is_rep). `first_cand` is the previous head+1 from hash_insert_4.
-fn find_best_match(e: State, at: u64, end: u64, rel_pos: u64, min_rel: u64, first_cand: u64,
-    reps: Inline[u64, 3], lit_len: u64, chain_limit: u64, chain_mask: u64) -> (u64, u64,
-    bool) noalloc {
+fn find_best_match(
+    e: State,
+    at: u64,
+    end: u64,
+    rel_pos: u64,
+    min_rel: u64,
+    first_cand: u64,
+    reps: Inline[u64, 3],
+    lit_len: u64,
+    chain_limit: u64,
+    chain_mask: u64,
+) -> (u64, u64, bool) noalloc {
     let avail = end - at
     if avail < 4 {
         return (0u64, 0u64, false)
@@ -1220,8 +1267,8 @@ fn find_best_match(e: State, at: u64, end: u64, rel_pos: u64, min_rel: u64, firs
                 let m = 4 + shared(e.buf, c_idx + 4, at + 4, avail - 4)
                 if m > 4 || dist < 131072 {
                     let sc = match_score(m, dist, false)
-                    if sc > best_score || (sc == best_score && best_len > 0 && !best_rep && dist <
-                        best_dist) {
+                    if sc > best_score
+                        || (sc == best_score && best_len > 0 && !best_rep && dist < best_dist) {
                         best_len = m
                         best_dist = dist
                         best_rep = false
@@ -1257,8 +1304,12 @@ fn fast_match_len(buf: Bytes, prev: u64, at: u64, avail: u64, prefix: u64) -> u6
 }
 
 // Fast single-slot hash match finder for level 1 (clog == 0, lazy == 0, slen == 5).
-fn scan_block_fast(mut e: State, block_start: u64, end: u64, initial_reps: Inline[u64, 3]) ->
-    Inline[u64, 3] {
+fn scan_block_fast(
+    mut e: State,
+    block_start: u64,
+    end: u64,
+    initial_reps: Inline[u64, 3],
+) -> Inline[u64, 3] {
     list.clear(mut e.block_lits)
     list.clear(mut e.seqs)
     let mut reps = initial_reps
@@ -1333,8 +1384,12 @@ fn scan_block_fast(mut e: State, block_start: u64, end: u64, initial_reps: Inlin
 
 // Run LZ77 match finding on e.buf[block_start .. end], populating e.block_lits and e.seqs.
 // Returns the updated repeat offsets (only committed if the compressed block is kept).
-fn scan_block(mut e: State, block_start: u64, end: u64, initial_reps: Inline[u64, 3]) -> Inline[u64,
-    3] {
+fn scan_block(
+    mut e: State,
+    block_start: u64,
+    end: u64,
+    initial_reps: Inline[u64, 3],
+) -> Inline[u64, 3] {
     if e.clog == 0 {
         return scan_block_fast(mut e, block_start, end, initial_reps)
     }
@@ -1357,8 +1412,11 @@ fn scan_block(mut e: State, block_start: u64, end: u64, initial_reps: Inline[u64
         let first = hash_insert_4(mut e, at, rel, h_shift, chain_mask)
         let mut inserted_to = at
         let lit_len = at - anchor
-        let (m_len0, m_dist0, m_rep0) = find_best_match(e, at, end, rel, min_rel, first, reps,
-            lit_len, chain_limit, chain_mask)
+        let (
+            m_len0,
+            m_dist0,
+            m_rep0,
+        ) = find_best_match(e, at, end, rel, min_rel, first, reps, lit_len, chain_limit, chain_mask)
         let mut m_len = m_len0
         let mut m_dist = m_dist0
         let mut m_rep = m_rep0
@@ -1372,8 +1430,22 @@ fn scan_block(mut e: State, block_start: u64, end: u64, initial_reps: Inline[u64
             let rel_next = min_rel + at + 1
             let first_next = hash_insert_4(mut e, at + 1, rel_next, h_shift, chain_mask)
             inserted_to = at + 1
-            let (mn_len, mn_dist, mn_rep) = find_best_match(e, at + 1, end, rel_next, min_rel,
-                first_next, reps, at - anchor + 1, chain_limit, chain_mask)
+            let (
+                mn_len,
+                mn_dist,
+                mn_rep,
+            ) = find_best_match(
+                e,
+                at + 1,
+                end,
+                rel_next,
+                min_rel,
+                first_next,
+                reps,
+                at - anchor + 1,
+                chain_limit,
+                chain_mask,
+            )
             let sc_cur = match_score(m_len, m_dist, m_rep)
             let sc_next = match_score(mn_len, mn_dist, mn_rep)
             if mn_len > 0 && sc_next > sc_cur + 6 {
@@ -1433,8 +1505,13 @@ fn write_seq_count(mut out: Bytes, count: u64) {
     }
 }
 
-fn write_seq_table_header(mut out: Bytes, mode: u64, hdr: Inline[u8, 128], hdr_len: u64,
-    rle_sym: u64) {
+fn write_seq_table_header(
+    mut out: Bytes,
+    mode: u64,
+    hdr: Inline[u8, 128],
+    hdr_len: u64,
+    rle_sym: u64,
+) {
     if mode == 1 {
         let _ = list.push(mut out, int.narrow(rle_sym))
     } else if mode == 2 {
@@ -1444,8 +1521,12 @@ fn write_seq_table_header(mut out: Bytes, mode: u64, hdr: Inline[u8, 128], hdr_l
     }
 }
 
-fn pick_ctable(mode: u64, predef: FseCTable, prev: FseCTable, cand: FseCTable) ->
-    FseCTable noalloc {
+fn pick_ctable(
+    mode: u64,
+    predef: FseCTable,
+    prev: FseCTable,
+    cand: FseCTable,
+) -> FseCTable noalloc {
     if mode == 0 {
         predef
     } else if mode == 3 {
@@ -1455,8 +1536,12 @@ fn pick_ctable(mode: u64, predef: FseCTable, prev: FseCTable, cand: FseCTable) -
     }
 }
 
-fn select_fse_for(counts: Inline[u64, 256], total: u64, which: u64, mut t: EncTables) -> (u64, u64,
-    u64) noalloc {
+fn select_fse_for(
+    counts: Inline[u64, 256],
+    total: u64,
+    which: u64,
+    mut t: EncTables,
+) -> (u64, u64, u64) noalloc {
     if which == 0 {
         select_fse_mode(counts, 36, total, 9, t.predef_ll, t.prev_ll, mut t.cand_ll, mut t.hdr_ll)
     } else if which == 1 {
@@ -1472,8 +1557,10 @@ fn build_compressed_block(mut e: State, block_start: u64, end: u64) -> Option[u6
     let raw_len = end - block_start
     let init_reps = e.tables[0].repeats
     let next_reps = scan_block(mut e, block_start, end, init_reps)
-    let (lit_start, used_new_huff) = encode_literals_section(e.block_lits, mut e.tables[0],
-        mut e.block_tmp)
+    let (
+        lit_start,
+        used_new_huff,
+    ) = encode_literals_section(e.block_lits, mut e.tables[0], mut e.block_tmp)
     let seq_count = list.len(e.seqs)
     if seq_count == 0 {
         let _ = list.push(mut e.block_tmp, 0u8)
@@ -1512,12 +1599,24 @@ fn build_compressed_block(mut e: State, block_start: u64, end: u64) -> Option[u6
     write_seq_table_header(mut e.block_tmp, ll_mode, e.tables[0].hdr_ll, ll_hlen, ll_rle)
     write_seq_table_header(mut e.block_tmp, of_mode, e.tables[0].hdr_of, of_hlen, of_rle)
     write_seq_table_header(mut e.block_tmp, ml_mode, e.tables[0].hdr_ml, ml_hlen, ml_rle)
-    let ct_ll = pick_ctable(ll_mode, e.tables[0].predef_ll, e.tables[0].prev_ll,
-        e.tables[0].cand_ll)
-    let ct_of = pick_ctable(of_mode, e.tables[0].predef_of, e.tables[0].prev_of,
-        e.tables[0].cand_of)
-    let ct_ml = pick_ctable(ml_mode, e.tables[0].predef_ml, e.tables[0].prev_ml,
-        e.tables[0].cand_ml)
+    let ct_ll = pick_ctable(
+        ll_mode,
+        e.tables[0].predef_ll,
+        e.tables[0].prev_ll,
+        e.tables[0].cand_ll,
+    )
+    let ct_of = pick_ctable(
+        of_mode,
+        e.tables[0].predef_of,
+        e.tables[0].prev_of,
+        e.tables[0].cand_of,
+    )
+    let ct_ml = pick_ctable(
+        ml_mode,
+        e.tables[0].predef_ml,
+        e.tables[0].prev_ml,
+        e.tables[0].cand_ml,
+    )
     // Encode sequences bitstream in reverse order (RFC 8878 §3.1.1.3.2.2).
     let mut bw = StreamBits(word: 0, bits: 0)
     let last_p = e.seqs[seq_count - 1]
@@ -1651,8 +1750,10 @@ fn flush_block(mut e: State, last: bool) {
             Some(lit_start) => {
                 let comp_len = list.len(e.block_tmp) - lit_start
                 zstd.block_header(mut e.pending, comp_len, 2, last)
-                let _ = list.append(mut e.pending,
-                    list.slice(e.block_tmp, lit_start, list.len(e.block_tmp)))
+                let _ = list.append(
+                    mut e.pending,
+                    list.slice(e.block_tmp, lit_start, list.len(e.block_tmp)),
+                )
             },
             None() => {
                 zstd.block_header(mut e.pending, len, 0, last)
@@ -1769,19 +1870,59 @@ pkg fn new_encoder(level: u8, known_size: Option[u64]) -> State {
     build_fse_ctable(zstd.predef_weights(1), 5, mut predef_of)
     build_fse_ctable(zstd.predef_weights(2), 6, mut predef_ml)
     let mut tables: List[EncTables] = list.with_capacity(1)
-    let _ = list.push(mut tables, EncTables(repeats: [1, 4, 8], prev_huff: empty_huff_enc(),
-        cand_huff: empty_huff_enc(), prev_ll: empty_fse_ctable(), prev_of: empty_fse_ctable(),
-        prev_ml: empty_fse_ctable(), predef_ll: predef_ll, predef_of: predef_of,
-        predef_ml: predef_ml, cand_ll: empty_fse_ctable(), cand_of: empty_fse_ctable(),
-        cand_ml: empty_fse_ctable(), weight_fse: empty_fse_ctable(), counts: [0; 256],
-        sorted: [0; 256], work: [0; 256], hdr_ll: [0; 128], hdr_of: [0; 128], hdr_ml: [0; 128],
-        huff_hdr: [0; 136]))
-    State(level: level, wlog: wlog, hlog: hlog, clog: clog, depth: depth, slen: slen, tlen: tlen,
-        lazy: lazy, window_size: window_size, buf_cap: buf_cap, header_written: false,
-        final_written: false, known_size: known_size, buf: take buf, buf_base: 0, block_start: 0,
-        pos_epoch: 0, heads: take heads, chains: take chains, pending: take pending, scanned: 0,
-        block_lits: take block_lits, block_tmp: take block_tmp, seqs: take seqs,
-        hash: zstd.xxh_start(), tables: take tables)
+    let _ = list.push(
+        mut tables,
+        EncTables(
+            repeats: [1, 4, 8],
+            prev_huff: empty_huff_enc(),
+            cand_huff: empty_huff_enc(),
+            prev_ll: empty_fse_ctable(),
+            prev_of: empty_fse_ctable(),
+            prev_ml: empty_fse_ctable(),
+            predef_ll: predef_ll,
+            predef_of: predef_of,
+            predef_ml: predef_ml,
+            cand_ll: empty_fse_ctable(),
+            cand_of: empty_fse_ctable(),
+            cand_ml: empty_fse_ctable(),
+            weight_fse: empty_fse_ctable(),
+            counts: [0; 256],
+            sorted: [0; 256],
+            work: [0; 256],
+            hdr_ll: [0; 128],
+            hdr_of: [0; 128],
+            hdr_ml: [0; 128],
+            huff_hdr: [0; 136],
+        ),
+    )
+    State(
+        level: level,
+        wlog: wlog,
+        hlog: hlog,
+        clog: clog,
+        depth: depth,
+        slen: slen,
+        tlen: tlen,
+        lazy: lazy,
+        window_size: window_size,
+        buf_cap: buf_cap,
+        header_written: false,
+        final_written: false,
+        known_size: known_size,
+        buf: take buf,
+        buf_base: 0,
+        block_start: 0,
+        pos_epoch: 0,
+        heads: take heads,
+        chains: take chains,
+        pending: take pending,
+        scanned: 0,
+        block_lits: take block_lits,
+        block_tmp: take block_tmp,
+        seqs: take seqs,
+        hash: zstd.xxh_start(),
+        tables: take tables,
+    )
 }
 
 /// Consume bytes into the encoder and append as much pending output as fits
@@ -1792,11 +1933,15 @@ pkg fn encode_step(mut e: State, mut out: Bytes, input: Bytes, lo: u64, hi: u64)
     let end = list.len(source)
     let mut at: u64 = 0
     if e.final_written {
-        return flate.Step(consumed: 0, produced: 0, stop: if list.len(e.pending) == 0 {
-            Done()
-        } else {
-            NeedOutput()
-        })
+        return flate.Step(
+            consumed: 0,
+            produced: 0,
+            stop: if list.len(e.pending) == 0 {
+                Done()
+            } else {
+                NeedOutput()
+            },
+        )
     }
     let mut drained = drain_encoder(mut e, mut out)
     while drained && at < end {
@@ -1832,11 +1977,15 @@ pkg fn finish_step(mut e: State, mut out: Bytes) -> flate.Step {
         e.final_written = true
         done = drain_encoder(mut e, mut out)
     }
-    flate.Step(consumed: 0, produced: list.len(out) - start, stop: if done {
-        Done()
-    } else {
-        NeedOutput()
-    })
+    flate.Step(
+        consumed: 0,
+        produced: list.len(out) - start,
+        stop: if done {
+            Done()
+        } else {
+            NeedOutput()
+        },
+    )
 }
 
 /// Encode an RFC 8878 frame with content size and an XXH64 checksum at level 1 through 19,

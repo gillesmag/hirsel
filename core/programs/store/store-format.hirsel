@@ -17,9 +17,10 @@ pub fn fleet_time_message(sample: FleetTimeBound) -> Bytes {
 }
 
 pub fn verified_fleet_time_ms(proof: FleetTimeProof, pinned_fleet: Bytes) -> Option[u64] {
-    if list.len(pinned_fleet) != 32 || proof.sample.fleet != pinned_fleet || list.len(
-        proof.signature) != 64 || !ed25519.verify(pinned_fleet, fleet_time_message(proof.sample),
-        proof.signature) {
+    if list.len(pinned_fleet) != 32
+        || proof.sample.fleet != pinned_fleet
+        || list.len(proof.signature) != 64
+        || !ed25519.verify(pinned_fleet, fleet_time_message(proof.sample), proof.signature) {
         return None
     }
     Some(proof.sample.lower_ms)
@@ -68,11 +69,14 @@ pub fn data_op_size(operation: DataOp, stream: bool) -> u64 noalloc {
     if let Some(_) = operation.trim {
         return 21
     }
-    let size = (if stream {
-        5u64
-    } else {
-        9u64
-    }) + list.len(operation.key)
+    let size = (
+        if stream {
+            5u64
+        } else {
+            9u64
+        }
+    )
+        + list.len(operation.key)
     match operation.value {
         None => size,
         Some(PendingChunk(_)) => size + DIRECT_BLOB_BYTES,
@@ -105,8 +109,12 @@ pub fn blob(mut out: Bytes, b: Bytes) -> Result[(), Capacity] {
     Ok(list.append(mut out, b))
 }
 
-pub fn encode_data_op(mut payload: Bytes, key: Bytes, value: Option[StagedValue], prior: Option[
-    u32]) -> Result[(), Capacity] {
+pub fn encode_data_op(
+    mut payload: Bytes,
+    key: Bytes,
+    value: Option[StagedValue],
+    prior: Option[u32],
+) -> Result[(), Capacity] {
     if let Some(SealedChunk(chunk)) = value {
         return encode_direct_op(mut payload, key, option.unwrap(prior), chunk.place)
     }
@@ -194,8 +202,11 @@ fn write_binding(mut out: Bytes, ctx: DiskContext, offset: u64) noalloc {
     list.set_word_le(mut out, at + 25, offset)
 }
 
-pub fn disk_check_start(ctx: DiskContext, offset: u64, head: Bytes) -> Result[std.check.Xxh3,
-    Capacity] {
+pub fn disk_check_start(
+    ctx: DiskContext,
+    offset: u64,
+    head: Bytes,
+) -> Result[std.check.Xxh3, Capacity] {
     let mut schema_binding: Bytes = list.new()
     list.try_reserve(mut schema_binding, BINDING_BYTES)?
     put_binding(mut schema_binding, ctx, offset)?
@@ -222,8 +233,12 @@ pub fn frame_length(frame: DraftFrame) -> u64 noalloc {
     }
 }
 
-pub fn seal_frame_at(mut out: Bytes, start: u64, ctx: DiskContext, offset: u64) -> Result[(),
-    Capacity] noalloc {
+pub fn seal_frame_at(
+    mut out: Bytes,
+    start: u64,
+    ctx: DiskContext,
+    offset: u64,
+) -> Result[(), Capacity] noalloc {
     let end = list.len(out)
     write_binding(mut out, ctx, offset)
     let mut state = std.check.start()
@@ -238,8 +253,14 @@ pub fn seal_frame_at(mut out: Bytes, start: u64, ctx: DiskContext, offset: u64) 
 }
 
 // Seals frame bytes in out[start..end] using pre-allocated 33-byte schema_binding.
-pub fn seal_frame_with_binding(mut out: Bytes, start: u64, end: u64, ctx: DiskContext, offset: u64,
-    mut schema_binding: Bytes) noalloc {
+pub fn seal_frame_with_binding(
+    mut out: Bytes,
+    start: u64,
+    end: u64,
+    ctx: DiskContext,
+    offset: u64,
+    mut schema_binding: Bytes,
+) noalloc {
     list.set_word_le(mut schema_binding, 0, ctx.store.hi)
     list.set_word_le(mut schema_binding, 8, ctx.store.lo)
     schema_binding[16] = ctx.role
@@ -252,15 +273,24 @@ pub fn seal_frame_with_binding(mut out: Bytes, start: u64, end: u64, ctx: DiskCo
     list.set_word_le(mut out, start + 8, std.check.finish(state))
 }
 
-pub fn disk_check(ctx: DiskContext, offset: u64, head: Bytes, payload: Bytes) -> Result[u64,
-    Capacity] {
+pub fn disk_check(
+    ctx: DiskContext,
+    offset: u64,
+    head: Bytes,
+    payload: Bytes,
+) -> Result[u64, Capacity] {
     let mut state = disk_check_start(ctx, offset, head)?
     std.check.add(mut state, payload, 0, list.len(payload))
     Ok(std.check.finish(state))
 }
 
-pub fn disk_seal(ctx: DiskContext, offset: u64, kind: u16, flags: u16, payload: Bytes) -> Result[
-    Bytes, Capacity] {
+pub fn disk_seal(
+    ctx: DiskContext,
+    offset: u64,
+    kind: u16,
+    flags: u16,
+    payload: Bytes,
+) -> Result[Bytes, Capacity] {
     let mut out: Bytes = list.with_capacity(16 + list.len(payload) + BINDING_BYTES)
     le(mut out, int.widen(kind), 2)?
     le(mut out, int.widen(flags), 2)?
@@ -278,8 +308,11 @@ pub type DiskFrameHead {
     checksum: u64
 }
 
-pub fn disk_header_bytes(ctx: DiskContext, prev_end: u64, authority: u8) -> Result[Bytes,
-    Capacity] {
+pub fn disk_header_bytes(
+    ctx: DiskContext,
+    prev_end: u64,
+    authority: u8,
+) -> Result[Bytes, Capacity] {
     let mut payload: Bytes = list.with_capacity(56)
     list.append(mut payload, string.as_bytes("HIRSTORE"))
     le(mut payload, DISK_FORMAT, 4)?
@@ -294,8 +327,12 @@ pub fn disk_header_bytes(ctx: DiskContext, prev_end: u64, authority: u8) -> Resu
     disk_seal(ctx, 0, 0x0001, 1, payload)
 }
 
-pub fn disk_number(file: String, raw: Bytes, mut at: u64, width: u64) -> Result[u64,
-    types.Failure] {
+pub fn disk_number(
+    file: String,
+    raw: Bytes,
+    mut at: u64,
+    width: u64,
+) -> Result[u64, types.Failure] {
     if at > list.len(raw) || width > list.len(raw) - at {
         return Error(disk_fault(file, at, Truncated))
     }
@@ -317,8 +354,12 @@ pub fn disk_name(file: String, raw: Bytes, mut at: u64) -> Result[String, types.
     disk_name_bytes(file, raw, mut at, size)
 }
 
-pub fn disk_name_bytes(file: String, raw: Bytes, mut at: u64, size: u64) -> Result[String,
-    types.Failure] {
+pub fn disk_name_bytes(
+    file: String,
+    raw: Bytes,
+    mut at: u64,
+    size: u64,
+) -> Result[String, types.Failure] {
     if size > 255 || size > list.len(raw) - at {
         return Error(disk_fault(file, at, Malformed))
     }
@@ -336,8 +377,12 @@ pub fn disk_put_name(mut out: Bytes, name: String) -> Result[(), Capacity] {
     Ok(list.append(mut out, string.as_bytes(name)))
 }
 
-pub fn disk_blob(file: String, raw: Bytes, mut at: u64, limit: u64) -> Result[Bytes,
-    types.Failure] {
+pub fn disk_blob(
+    file: String,
+    raw: Bytes,
+    mut at: u64,
+    limit: u64,
+) -> Result[Bytes, types.Failure] {
     let size = disk_number(file, raw, mut at, 4)?
     if size > limit || size > list.len(raw) - at {
         return Error(disk_fault(file, at, Malformed))
@@ -386,13 +431,22 @@ pub fn journal_event_kind(kind: u16) -> bool noalloc {
     kind == 0x0011 || kind == 0x0013
 }
 
-pub fn journal_ops(file: String, raw: Bytes, stream: bool, mut at: u64) -> Result[List[JournalOp],
-    types.Failure] {
-    let operation_count = disk_count(file, raw, mut at, if stream {
-        5u64
-    } else {
-        9u64
-    })?
+pub fn journal_ops(
+    file: String,
+    raw: Bytes,
+    stream: bool,
+    mut at: u64,
+) -> Result[List[JournalOp], types.Failure] {
+    let operation_count = disk_count(
+        file,
+        raw,
+        mut at,
+        if stream {
+            5u64
+        } else {
+            9u64
+        },
+    )?
     let mut ops: List[JournalOp] = list.new()
     let mut identities: Option[DirectIdentities] = None
     let value_limit = if stream {
@@ -411,8 +465,16 @@ pub fn journal_ops(file: String, raw: Bytes, stream: bool, mut at: u64) -> Resul
             let floor = word_be(raw, at + 4)
             let dropped = word_be(raw, at + 12)
             at += 20
-            list.push(mut ops, JournalOp(key: take key, value: None, direct: None, prior: 0,
-                trim: Some(JournalTrim(floor: floor, dropped: dropped))))
+            list.push(
+                mut ops,
+                JournalOp(
+                    key: take key,
+                    value: None,
+                    direct: None,
+                    prior: 0,
+                    trim: Some(JournalTrim(floor: floor, dropped: dropped)),
+                ),
+            )
             continue
         }
         if kind < 1 || kind > 4 || (stream && kind > 2) {
@@ -430,8 +492,16 @@ pub fn journal_ops(file: String, raw: Bytes, stream: bool, mut at: u64) -> Resul
         if kind == 4 {
             let place = decode_direct_blob(file, raw, mut at, key, value_limit)?
             record_direct_identity(file, op_at, mut identities, place)?
-            list.push(mut ops, JournalOp(key: take key, value: None, direct: Some(arc.new(place)),
-                prior: int.truncate(prior), trim: None))
+            list.push(
+                mut ops,
+                JournalOp(
+                    key: take key,
+                    value: None,
+                    direct: Some(arc.new(place)),
+                    prior: int.truncate(prior),
+                    trim: None,
+                ),
+            )
             continue
         }
         let value: Option[Bytes] = if kind == 2 {
@@ -443,8 +513,16 @@ pub fn journal_ops(file: String, raw: Bytes, stream: bool, mut at: u64) -> Resul
             }
             Some(take stored)
         }
-        list.push(mut ops, JournalOp(key: take key, value: take value, direct: None,
-            prior: int.truncate(prior), trim: None))
+        list.push(
+            mut ops,
+            JournalOp(
+                key: take key,
+                value: take value,
+                direct: None,
+                prior: int.truncate(prior),
+                trim: None,
+            ),
+        )
     }
     Ok(take ops)
 }
@@ -467,8 +545,11 @@ pub type JournalFrame {
 }
 
 // A frame or value past the recorded limits was never admitted (§11.1 AP4a).
-pub fn replay_within_limits(file: String, limits: types.LimitsRep, commit: JournalCommit) -> Result[
-    (), types.Failure] {
+pub fn replay_within_limits(
+    file: String,
+    limits: types.LimitsRep,
+    commit: JournalCommit,
+) -> Result[(), types.Failure] {
     if commit.payload > types.transaction_limit(limits) {
         return Error(disk_fault(file, 0, Malformed))
     }
@@ -538,16 +619,23 @@ pub fn journal_decode_fork(file: String, raw: Bytes) -> Result[JournalFork, type
     if at != list.len(raw) || watermark == 0 {
         return Error(disk_fault(file, at, Malformed))
     }
-    Ok(JournalFork(id: id, parent: parent, forked_at: forked_at, name: take name,
-        watermark: watermark))
+    Ok(JournalFork(
+        id: id,
+        parent: parent,
+        forked_at: forked_at,
+        name: take name,
+        watermark: watermark,
+    ))
 }
 
 pub type TieredDataDelta = TieredPrior(u32) | TieredDropped(u64)
 
 pub fn disk_fault(file: String, at: u64, why: types.WhyRep) -> types.Failure {
-    match (bound bytes round8(string.byte_len(file)) {
-        string.from(file)
-    }) {
+    match (
+        bound bytes round8(string.byte_len(file)) {
+            string.from(file)
+        }
+    ) {
         Ok(take name) => Corrupt(types.FaultRep(file: take name, offset: at, why: why)),
         Error(problem) => Full(Allocation(problem)),
     }
@@ -555,8 +643,11 @@ pub fn disk_fault(file: String, at: u64, why: types.WhyRep) -> types.Failure {
 
 pub const CLAIM_BYTES: u64 = 24
 
-pub fn page_edge_order(path: String, parent: page_layout.PagePtr, child: page_layout.PagePtr) ->
-    Result[(), types.Failure] {
+pub fn page_edge_order(
+    path: String,
+    parent: page_layout.PagePtr,
+    child: page_layout.PagePtr,
+) -> Result[(), types.Failure] {
     if child.pack > parent.pack || (child.pack == parent.pack && child.offset >= parent.offset) {
         return Error(disk_fault(path, parent.offset, Order))
     }
@@ -576,8 +667,12 @@ pub fn history_number(mut key: String, n: u64) {
 }
 
 // Reserve room for the binding immediately after the frame.
-pub fn history_seal(mut raw_bytes: Bytes, context: DiskContext, at: u64, kind: u16) -> Result[(),
-    Capacity] {
+pub fn history_seal(
+    mut raw_bytes: Bytes,
+    context: DiskContext,
+    at: u64,
+    kind: u16,
+) -> Result[(), Capacity] {
     let end = list.len(raw_bytes)
     let size = end - at - 16
     list.set_word_le(mut raw_bytes, at, kind)
@@ -588,8 +683,12 @@ pub fn history_seal(mut raw_bytes: Bytes, context: DiskContext, at: u64, kind: u
     seal_frame_at(mut raw_bytes, at, context, at)
 }
 
-pub fn history_append_header(mut raw_bytes: Bytes, context: DiskContext, epoch: u64, kind: u8) ->
-    Result[(), Capacity] {
+pub fn history_append_header(
+    mut raw_bytes: Bytes,
+    context: DiskContext,
+    epoch: u64,
+    kind: u8,
+) -> Result[(), Capacity] {
     list.fill(mut raw_bytes, 16, 0u8)
     list.append(mut raw_bytes, string.as_bytes("HIRSTORE"))
     let format: u32 = int.narrow(DISK_FORMAT)
@@ -637,8 +736,13 @@ pub type XIndex: send {
 }
 
 // Encodes `x-<k>` (`ROLE_XINDEX`, frame `0x0104`) and returns its `RegIndex`.
-pub fn stream_xindex_encode(mut raw: Bytes, sid: types.HostStreamIdRep, inc: u64,
-    authority_kind: u8, idx: XIndex) -> Result[RegIndex, types.Failure] {
+pub fn stream_xindex_encode(
+    mut raw: Bytes,
+    sid: types.HostStreamIdRep,
+    inc: u64,
+    authority_kind: u8,
+    idx: XIndex,
+) -> Result[RegIndex, types.Failure] {
     let mut payload_len = 32u64 + 4 + 4
     for e in idx.entries {
         payload_len += 28 + 16 * list.len(e.batches)
@@ -647,8 +751,10 @@ pub fn stream_xindex_encode(mut raw: Bytes, sid: types.HostStreamIdRep, inc: u64
         payload_len += 36 + string.byte_len(p.prefix)
     }
     if payload_len > STREAM_XINDEX_LIMIT {
-        return Error(
-            Full(Allocation(Capacity(requested: payload_len, available: STREAM_XINDEX_LIMIT))))
+        return Error(Full(Allocation(Capacity(
+            requested: payload_len,
+            available: STREAM_XINDEX_LIMIT,
+        ))))
     }
     let needed = 72 + 16 + payload_len + BINDING_BYTES
     types.capacity(list.try_reserve(mut raw, needed))?
@@ -690,9 +796,12 @@ pub fn stream_xindex_encode(mut raw: Bytes, sid: types.HostStreamIdRep, inc: u64
     Ok(RegIndex(k: idx.k, len, digest, covers_inc: idx.covers_inc, covers_seq: idx.covers_seq))
 }
 
-pub fn open_journal_input(take file: HostFile, flush: bool, deadline: Option[(Clock, u64)],
-    make_chunk: scoped fn() -> Result[Bytes, types.Failure]) -> Result[JournalInput,
-    types.Failure] waits {
+pub fn open_journal_input(
+    take file: HostFile,
+    flush: bool,
+    deadline: Option[(Clock, u64)],
+    make_chunk: scoped fn() -> Result[Bytes, types.Failure],
+) -> Result[JournalInput, types.Failure] waits {
     let mut opened = take file
     if flush {
         host.sync(mut opened) ?=> Io
@@ -702,18 +811,39 @@ pub fn open_journal_input(take file: HostFile, flush: bool, deadline: Option[(Cl
     if list.len(chunk) != 0u64 {
         list.clear(mut chunk)
     }
-    Ok(JournalInput(source: LocalInput(take opened), size: file_stat.size, base: 0, aligned: false,
-        chunk: take chunk, copy_to: None, deadline))
+    Ok(JournalInput(
+        source: LocalInput(take opened),
+        size: file_stat.size,
+        base: 0,
+        aligned: false,
+        chunk: take chunk,
+        copy_to: None,
+        deadline,
+    ))
 }
 
-pub fn object_scrub_input(take reader: s3.Opener, op_ms: u64, size: u64, digest: u64,
-    take chunk: Bytes) -> JournalInput {
-    JournalInput(source: ObjectInput(take reader, op_ms, digest, std.check.start(), 0), size,
-        base: 0, aligned: false, chunk: take chunk, copy_to: None, deadline: None)
+pub fn object_scrub_input(
+    take reader: s3.Opener,
+    op_ms: u64,
+    size: u64,
+    digest: u64,
+    take chunk: Bytes,
+) -> JournalInput {
+    JournalInput(
+        source: ObjectInput(take reader, op_ms, digest, std.check.start(), 0),
+        size,
+        base: 0,
+        aligned: false,
+        chunk: take chunk,
+        copy_to: None,
+        deadline: None,
+    )
 }
 
-pub fn open_device_input(take file: HostFile, make_chunk: scoped fn() -> Result[Bytes,
-    types.Failure]) -> Result[JournalInput, types.Failure] waits {
+pub fn open_device_input(
+    take file: HostFile,
+    make_chunk: scoped fn() -> Result[Bytes, types.Failure],
+) -> Result[JournalInput, types.Failure] waits {
     let mut input = open_journal_input(take file, false, None, make_chunk)?
     input.aligned = true
     Ok(take input)
@@ -731,8 +861,10 @@ pub fn journal_input_copy_to(mut input: JournalInput, take output: HostFile) noa
     input.copy_to = Some(take output)
 }
 
-pub fn with_journal_file[T](mut input: JournalInput, read: scoped[view] fn(mut HostFile) ->
-    T waits) -> T waits {
+pub fn with_journal_file[T](
+    mut input: JournalInput,
+    read: scoped[view] fn(mut HostFile) -> T waits,
+) -> T waits {
     match input.source {
         LocalInput(mut file) => read(mut file),
         ObjectInput(_, _, _, _, _) => fail("local journal file required"),
@@ -769,8 +901,11 @@ pub fn check_journal_deadline(deadline: Option[(Clock, u64)]) -> Result[(), type
     Ok(())
 }
 
-pub fn refill_journal_chunk(mut input: JournalInput, path: String, offset: u64) -> Result[u64,
-    types.Failure] waits {
+pub fn refill_journal_chunk(
+    mut input: JournalInput,
+    path: String,
+    offset: u64,
+) -> Result[u64, types.Failure] waits {
     if offset >= input.base && offset - input.base < list.len(input.chunk) {
         return Ok(offset - input.base)
     }
@@ -791,9 +926,13 @@ pub fn refill_journal_chunk(mut input: JournalInput, path: String, offset: u64) 
                 return Error(disk_fault(path, base, Order))
             }
             let hi = base + order.min(list.capacity(input.chunk), size - base)
-            let req = s3.GetRange(key: string.from(path), lo: base, hi,
+            let req = s3.GetRange(
+                key: string.from(path),
+                lo: base,
+                hi,
                 buffer: replace(mut input.chunk, list.new()),
-                deadline: s3.opener_deadline_ms(reader, op_ms))
+                deadline: s3.opener_deadline_ms(reader, op_ms),
+            )
             let (take got, take raw) = s3.read_range(reader, take req)
             input.chunk = take raw
             let meta = (take got) ?=> Remote
@@ -825,8 +964,10 @@ pub fn refill_journal_chunk(mut input: JournalInput, path: String, offset: u64) 
     Ok(offset - base)
 }
 
-pub fn refresh_journal_size(mut input: JournalInput, boundary: Option[u64]) -> Result[(),
-    types.Failure] waits {
+pub fn refresh_journal_size(
+    mut input: JournalInput,
+    boundary: Option[u64],
+) -> Result[(), types.Failure] waits {
     if let Some(d) = boundary {
         if d > input.size {
             if let LocalInput(mut file) = input.source {

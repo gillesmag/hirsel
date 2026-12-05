@@ -10,8 +10,12 @@
 // the member's `joined` with the handle's Caller and its state. The view answers `Denied`
 // for argument 7. A state over the 64-byte bound is a 1002. The credit is
 // `place.room_msg_blocks` sends.
-fn local_law_admit(tx: store.Tx, unused: (), author: Caller, take argument: u32) -> Result[Answer[
-    Grant], Capacity] {
+fn local_law_admit(
+    tx: store.Tx,
+    unused: (),
+    author: Caller,
+    take argument: u32,
+) -> Result[Answer[Grant], Capacity] {
     let grant: Grant = if argument == 7u32 {
         Denied
     } else {
@@ -22,29 +26,62 @@ fn local_law_admit(tx: store.Tx, unused: (), author: Caller, take argument: u32)
 
 fn local_law_entries(mut reg: Registry[(), ()]) -> Result[(), RegisterError] {
     let state: std.codec.Codec[List[Bytes]] = std.codec.of()
-    room(mut reg, code.describe(local_law_admit), slots(), state, std.codec.of_bytes(),
-        RoomBounds(peers: 4u32, spokes: 0u32, state: 64u32, message: 64u32), 4096u64, 1024u64,
-        DEFAULT_STEPS)
+    room(
+        mut reg,
+        code.describe(local_law_admit),
+        slots(),
+        state,
+        std.codec.of_bytes(),
+        RoomBounds(peers: 4u32, spokes: 0u32, state: 64u32, message: 64u32),
+        4096u64,
+        1024u64,
+        DEFAULT_STEPS,
+    )
 }
 
 fn local_law_caller() -> Caller {
     store.Caller(issuer: 9u8, subject: b"place")
 }
 
-fn local_law_place(c: Clock, random: Random, tasks: Tasks, net: Net, take to: Sender[RoomHandle],
-    trace_sink: Telemetry, place: StaticFn[fn(mut Registry[(), ()]) -> Result[(),
-    RegisterError]]) -> PlaceConfig[(), (), (), ()] {
+fn local_law_place(
+    c: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    take to: Sender[RoomHandle],
+    trace_sink: Telemetry,
+    place: StaticFn[fn(mut Registry[(), ()]) -> Result[(), RegisterError]],
+) -> PlaceConfig[(), (), (), ()] {
     let mut config = wire_defaults(262144u64, std.http_origin.native_origin())
     config.n_pool = 33554432u64
     config.n_relay = 4194304u64
     config.local_members = 1u64
-    PlaceConfig(startup: None, backing: memory_backing(), sizes: store.default_settings(),
-        selection: Current(0u64), place, n_place: 1048576u64, schema: code.describe(empty_schema),
-        session: config, max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(4194304u64),
-        listen: Network(std.net.localhost(0u16)), net, tasks, clock: c, random,
-        telemetry: trace_sink, stop: Stop(lag_ms: 1u64, grace_ms: 1000u64), wire: None,
-        grants: None, triggers: None, idle: None, http: None,
-        members: Some(local_members(local_law_caller(), take to)))
+    PlaceConfig(
+        startup: None,
+        backing: memory_backing(),
+        sizes: store.default_settings(),
+        selection: Current(0u64),
+        place,
+        n_place: 1048576u64,
+        schema: code.describe(empty_schema),
+        session: config,
+        max_sessions: 1u64,
+        proxies: list.new(),
+        publisher_bytes: Some(4194304u64),
+        listen: Network(std.net.localhost(0u16)),
+        net,
+        tasks,
+        clock: c,
+        random,
+        telemetry: trace_sink,
+        stop: Stop(lag_ms: 1u64, grace_ms: 1000u64),
+        wire: None,
+        grants: None,
+        triggers: None,
+        idle: None,
+        http: None,
+        members: Some(local_members(local_law_caller(), take to)),
+    )
 }
 
 fn local_law_arg(n: u32) -> Bytes {
@@ -54,11 +91,28 @@ fn local_law_arg(n: u32) -> Bytes {
 }
 
 // Whether a further session is refused at transport admission.
-fn local_law_full(tasks: Tasks, net: Net, c: Clock, random: Random, address: Addr, keys: List[
-    Bytes]) -> bool waits {
+fn local_law_full(
+    tasks: Tasks,
+    net: Net,
+    c: Clock,
+    random: Random,
+    address: Addr,
+    keys: List[Bytes],
+) -> bool waits {
     let session = wire_defaults(262144u64, std.http_origin.native_origin())
-    match wire_client.connect_for(tasks, client.worker_cost(SocketWorkers), net, address, c, random,
-        clone(keys), None, session.socket, 5000u64, 3000u64) {
+    match wire_client.connect_for(
+        tasks,
+        client.worker_cost(SocketWorkers),
+        net,
+        address,
+        c,
+        random,
+        clone(keys),
+        None,
+        session.socket,
+        5000u64,
+        3000u64,
+    ) {
         Ok(take admitted_session) => {
             let _ = wire_client.close(take admitted_session)
             false
@@ -69,8 +123,11 @@ fn local_law_full(tasks: Tasks, net: Net, c: Clock, random: Random, address: Add
 }
 
 // Whether the client was told peer 2 joined as `who` and set `state`.
-fn local_law_told(into: List[room_client.RoomIn[List[Bytes], Bytes]], who: Caller, state: List[
-    Bytes]) -> bool {
+fn local_law_told(
+    into: List[room_client.RoomIn[List[Bytes], Bytes]],
+    who: Caller,
+    state: List[Bytes],
+) -> bool {
     let mut joined = false
     let mut stated = false
     for entry in into {
@@ -105,31 +162,65 @@ fn local_law_admitted(mut m: LocalMember) -> Option[u32] waits {
 }
 
 @test
-fn local_member_publishes_without_session(c: Clock, random: Random, tasks: Tasks, net: Net,
-    trace_sink: Telemetry) -> Result[(), u64] waits {
+fn local_member_publishes_without_session(
+    c: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), u64] waits {
     let (to, handles): (Sender[RoomHandle], Receiver[RoomHandle]) = channel.new(1u64)
-    let running = fixture.start(local_law_place(c, random, tasks, net, take to, trace_sink,
-        code.describe(local_law_entries)), 5000u64) ?=> |_| 1u64
+    let running = fixture.start(
+        local_law_place(
+            c,
+            random,
+            tasks,
+            net,
+            take to,
+            trace_sink,
+            code.describe(local_law_entries),
+        ),
+        5000u64,
+    )
+        ?=> |_| 1u64
     let handle = channel.receive(handles) ?=> |_| 2u64
     let keys = result.unwrap(fixture.entry_keys(code.describe(local_law_entries)))
     let address = option.unwrap(fixture.status(running).addr)
     let session = wire_defaults(262144u64, std.http_origin.native_origin())
     // The remote client takes the Place's one session.
-    let mut remote: room_client.Membership[List[Bytes], Bytes] = room_client.join(room_client.Dial(
-        tasks, budget: client.worker_cost(SocketWorkers), net, address, clock: c, random,
-        keys: clone(keys), credential: Anonymous, socket: clone(session.socket), entry: 0u32,
-        arg: local_law_arg(1u32), within_ms: 5000u64, idle_ms: 3000u64)) ?=> |_| 3u64
+    let mut remote: room_client.Membership[
+        List[Bytes],
+        Bytes,
+    ] = room_client
+        .join(room_client.Dial(
+        tasks,
+        budget: client.worker_cost(SocketWorkers),
+        net,
+        address,
+        clock: c,
+        random,
+        keys: clone(keys),
+        credential: Anonymous,
+        socket: clone(session.socket),
+        entry: 0u32,
+        arg: local_law_arg(1u32),
+        within_ms: 5000u64,
+        idle_ms: 3000u64,
+    ))
+        ?=> |_| 3u64
     let mut heard: List[room_client.RoomIn[List[Bytes], Bytes]] = list.new()
-    if !client_until(mut remote, mut heard, one_peer(1u32), 2u64) || room_client.member(
-        remote).you != Some(1u32) {
+    if !client_until(mut remote, mut heard, one_peer(1u32), 2u64)
+        || room_client.member(remote).you != Some(1u32) {
         return Error(4u64)
     }
     if !local_law_full(tasks, net, c, random, address, keys) {
         return Error(5u64)
     }
     // The member joins the same room with no session, and is peer 2.
-    let mut local: room_local.Membership[List[Bytes], Bytes] = room_local.join(take handle, random,
-        clone(keys[0]), local_law_arg(1u32), None) ?=> |_| 6u64
+    let mut local: room_local.Membership[
+        List[Bytes],
+        Bytes,
+    ] = room_local.join(take handle, random, clone(keys[0]), local_law_arg(1u32), None) ?=> |_| 6u64
     let mut told: List[room_client.RoomIn[List[Bytes], Bytes]] = list.new()
     let mut both = one_peer(1u32)
     list.push(mut both, 2u32)
@@ -149,8 +240,8 @@ fn local_member_publishes_without_session(c: Clock, random: Random, tasks: Tasks
     room_local.set(mut local, Some(clone(state))) ?=> |_| 9u64
     room_local.send(mut local, ToPeer(1u32, b"hello")) ?=> |_| 10u64
     for _ in 0u64 .. 12u64 {
-        if local_law_told(heard, local_law_caller(), state) && saw(heard,
-            Message(2u32, true, b"hello")) {
+        if local_law_told(heard, local_law_caller(), state)
+            && saw(heard, Message(2u32, true, b"hello")) {
             break
         }
         match room_client.next(mut remote, mut heard) {
@@ -158,8 +249,9 @@ fn local_member_publishes_without_session(c: Clock, random: Random, tasks: Tasks
             _ => return Error(11u64),
         }
     }
-    if !local_law_told(heard, local_law_caller(), state) || !saw(heard,
-        Message(2u32, true, b"hello")) || saw_lost(heard) {
+    if !local_law_told(heard, local_law_caller(), state)
+        || !saw(heard, Message(2u32, true, b"hello"))
+        || saw_lost(heard) {
         return Error(12u64)
     }
     // The member took no session: the client still holds the only one.
@@ -169,8 +261,17 @@ fn local_member_publishes_without_session(c: Clock, random: Random, tasks: Tasks
     // The owner's bounds and the send credit, on the bytes a session would send.
     let bytes_state: std.codec.Codec[List[Bytes]] = std.codec.of()
     let again = room_local.leave(take local)
-    let Ok(take raw_member) = local_join(take again, random, keys[0], local_law_arg(1u32), None,
-        bytes_state, std.codec.of_bytes()) else {
+    let Ok(
+        take raw_member,
+    ) = local_join(
+        take again,
+        random,
+        keys[0],
+        local_law_arg(1u32),
+        None,
+        bytes_state,
+        std.codec.of_bytes(),
+    ) else {
         return Error(14u64)
     }
     let mut member = take raw_member
@@ -195,8 +296,17 @@ fn local_member_publishes_without_session(c: Clock, random: Random, tasks: Tasks
     }
     // A view that answers Denied admits the member to nothing.
     let third = local_leave(take member)
-    let Ok(take refused_member) = local_join(take third, random, keys[0], local_law_arg(7u32), None,
-        bytes_state, std.codec.of_bytes()) else {
+    let Ok(
+        take refused_member,
+    ) = local_join(
+        take third,
+        random,
+        keys[0],
+        local_law_arg(7u32),
+        None,
+        bytes_state,
+        std.codec.of_bytes(),
+    ) else {
         return Error(19u64)
     }
     let mut denied = take refused_member
@@ -233,16 +343,25 @@ type ViaProof {
 
 type ViaAdmit = StaticFn[fn(store.Tx, (), ViaProof, take u32) -> Result[Answer[Grant], Capacity]]
 
-fn via_bind(tx: store.Tx, h: (), caller: Caller, take argument: u32, admit: ViaAdmit) -> Result[
-    Answer[Grant], Capacity] {
+fn via_bind(
+    tx: store.Tx,
+    h: (),
+    caller: Caller,
+    take argument: u32,
+    admit: ViaAdmit,
+) -> Result[Answer[Grant], Capacity] {
     if caller.issuer != 1u8 {
         return Ok(Answer(value: Denied, covers: covers()))
     }
     code.callable(admit)(tx, h, ViaProof(issuer: caller.issuer), take argument)
 }
 
-fn via_admit(tx: store.Tx, unused: (), proof: ViaProof, take argument: u32) -> Result[Answer[Grant],
-    Capacity] {
+fn via_admit(
+    tx: store.Tx,
+    unused: (),
+    proof: ViaProof,
+    take argument: u32,
+) -> Result[Answer[Grant], Capacity] {
     let grant: Grant = if proof.issuer == 1u8 {
         Join
     } else {
@@ -254,34 +373,76 @@ fn via_admit(tx: store.Tx, unused: (), proof: ViaProof, take argument: u32) -> R
 fn via_law_entries(mut reg: Registry[(), ()]) -> Result[(), RegisterError] {
     let state: std.codec.Codec[List[Bytes]] = std.codec.of()
     let admit: ViaAdmit = code.describe(via_admit)
-    room_via(mut reg, admit, admit, via_bind, slots(), state, std.codec.of_bytes(),
-        RoomBounds(peers: 4u32, spokes: 0u32, state: 64u32, message: 64u32), 4096u64, 1024u64,
-        DEFAULT_STEPS)
+    room_via(
+        mut reg,
+        admit,
+        admit,
+        via_bind,
+        slots(),
+        state,
+        std.codec.of_bytes(),
+        RoomBounds(peers: 4u32, spokes: 0u32, state: 64u32, message: 64u32),
+        4096u64,
+        1024u64,
+        DEFAULT_STEPS,
+    )
 }
 
 @test
-fn room_via_admits_the_bound_principal(c: Clock, random: Random, tasks: Tasks, net: Net,
-    trace_sink: Telemetry) -> Result[(), u64] waits {
+fn room_via_admits_the_bound_principal(
+    c: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), u64] waits {
     let (to, handles): (Sender[RoomHandle], Receiver[RoomHandle]) = channel.new(1u64)
     let running = fixture.start(
         local_law_place(c, random, tasks, net, take to, trace_sink, code.describe(via_law_entries)),
-        5000u64) ?=> |_| 1u64
+        5000u64,
+    )
+        ?=> |_| 1u64
     let handle = channel.receive(handles) ?=> |_| 2u64
     let keys = result.unwrap(fixture.entry_keys(code.describe(via_law_entries)))
     let address = option.unwrap(fixture.status(running).addr)
     let session = wire_defaults(262144u64, std.http_origin.native_origin())
-    let mut remote: room_client.Membership[List[Bytes], Bytes] = room_client.join(room_client.Dial(
-        tasks, budget: client.worker_cost(SocketWorkers), net, address, clock: c, random,
-        keys: clone(keys), credential: Anonymous, socket: clone(session.socket), entry: 0u32,
-        arg: local_law_arg(1u32), within_ms: 5000u64, idle_ms: 3000u64)) ?=> |_| 3u64
+    let mut remote: room_client.Membership[
+        List[Bytes],
+        Bytes,
+    ] = room_client
+        .join(room_client.Dial(
+        tasks,
+        budget: client.worker_cost(SocketWorkers),
+        net,
+        address,
+        clock: c,
+        random,
+        keys: clone(keys),
+        credential: Anonymous,
+        socket: clone(session.socket),
+        entry: 0u32,
+        arg: local_law_arg(1u32),
+        within_ms: 5000u64,
+        idle_ms: 3000u64,
+    ))
+        ?=> |_| 3u64
     let mut heard: List[room_client.RoomIn[List[Bytes], Bytes]] = list.new()
-    if !client_until(mut remote, mut heard, one_peer(1u32), 2u64) || room_client.member(
-        remote).you != Some(1u32) {
+    if !client_until(mut remote, mut heard, one_peer(1u32), 2u64)
+        || room_client.member(remote).you != Some(1u32) {
         return Error(4u64)
     }
     let state: std.codec.Codec[List[Bytes]] = std.codec.of()
-    let Ok(take refused_member) = local_join(take handle, random, keys[0], local_law_arg(1u32),
-        None, state, std.codec.of_bytes()) else {
+    let Ok(
+        take refused_member,
+    ) = local_join(
+        take handle,
+        random,
+        keys[0],
+        local_law_arg(1u32),
+        None,
+        state,
+        std.codec.of_bytes(),
+    ) else {
         return Error(5u64)
     }
     let mut refused = take refused_member

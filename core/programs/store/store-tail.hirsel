@@ -35,8 +35,15 @@ pub fn tail_bases(pins: List[Pin]) -> TailBases {
     let mut out: List[TailBase] = list.new()
     for held in pins {
         if held.owner == ProjectorPin {
-            list.push(mut out, TailBase(name: clone(held.name), branch: held.branch,
-                version: held.version, roots: share_roots(held.roots)))
+            list.push(
+                mut out,
+                TailBase(
+                    name: clone(held.name),
+                    branch: held.branch,
+                    version: held.version,
+                    roots: share_roots(held.roots),
+                ),
+            )
         }
     }
     if list.len(out) == 0 {
@@ -45,8 +52,13 @@ pub fn tail_bases(pins: List[Pin]) -> TailBases {
     Some(arc.new(take out))
 }
 
-pub fn tail_base(bases: List[TailBase], name: String, image_slot: u8, position: u64,
-    on_branch: u32) -> Option[u64] {
+pub fn tail_base(
+    bases: List[TailBase],
+    name: String,
+    image_slot: u8,
+    position: u64,
+    on_branch: u32,
+) -> Option[u64] {
     let wanted = projector_pin_name(name, image_slot)
     for k in 0u64 .. list.len(bases) {
         let held = view bases[k]

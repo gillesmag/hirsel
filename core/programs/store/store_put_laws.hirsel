@@ -10,12 +10,19 @@ fn commit_ran[R, A](mut db: Db, i: u64, take ran: Ran[R, A]) -> Result[Outcome[R
 }
 
 // Runs and commits without the I4 settle: the S1 laws' direct entry.
-fn execute[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], body: scoped[view] fn(mut Tx) ->
-    Result[R, A]) -> Result[Outcome[R, A], Error] {
+fn execute[R, A](
+    mut db: Db,
+    i: u64,
+    wall: u64,
+    steps: Option[u64],
+    body: scoped[view] fn(mut Tx) -> Result[R, A],
+) -> Result[Outcome[R, A], Error] {
     let keep_reply: Option[fn(A) -> bool] = None
     let attempt = pager.call_attempt(
         pages.tiered_collections(pages.holder_heads(db.holders)[i].roots.collections.root),
-        pager.pin_partition(db.pager), 0)
+        pager.pin_partition(db.pager),
+        0,
+    )
     let no_pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]] = map.new()
     match stage(mut db, i, wall, steps, keep_reply, attempt, no_pins, body) {
         Over(take o) => Ok(take o),
@@ -27,8 +34,14 @@ fn execute[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], body: scoped
 }
 
 fn fetch_raw(tx: Tx, id: u32, key: Bytes) -> Result[Option[Bytes], Error] {
-    match (txn.fetch_logical(tx.inner, failure_result_from_rep(catalog.logical_key(id, key))?,
-        point_event) ?=> failure_from_rep) {
+    match (
+        txn.fetch_logical(
+            tx.inner,
+            failure_result_from_rep(catalog.logical_key(id, key))?,
+            point_event,
+        )
+            ?=> failure_from_rep
+    ) {
         Some(v) => Ok(Some(failure_result_from_rep(types.copied(v))?)),
         None => Ok(None)
     }
@@ -36,10 +49,16 @@ fn fetch_raw(tx: Tx, id: u32, key: Bytes) -> Result[Option[Bytes], Error] {
 
 fn put_bytes(mut tx: Tx, id: u32, key: Bytes, val: Bytes) -> Result[(), Error] {
     let p = failure_result_from_rep(catalog.logical_key(id, key))?
-    let frame = failure_result_from_rep(
-        txn.put_frame(tx.inner, p, val, txn.tx_frame_bytes(tx.inner)))?
-    let exists = match page_layout.collection_child(txn.tx_roots(tx.inner).collections.root,
-        list.slice(p, 0, 4)) {
+    let frame = failure_result_from_rep(txn.put_frame(
+        tx.inner,
+        p,
+        val,
+        txn.tx_frame_bytes(tx.inner),
+    ))?
+    let exists = match page_layout.collection_child(
+        txn.tx_roots(tx.inner).collections.root,
+        list.slice(p, 0, 4),
+    ) {
         Some(_) => true,
         None => false,
     }
@@ -48,15 +67,23 @@ fn put_bytes(mut tx: Tx, id: u32, key: Bytes, val: Bytes) -> Result[(), Error] {
         let mut draw = failure_result_from_rep(txn.reserve_ids(mut tx.inner, height))?
         failure_result_from_rep(txn.define_test_collection(mut tx.inner, id, mut draw))?
     }
-    failure_result_from_rep(
-        txn.apply_put(mut tx.inner, take p, failure_result_from_rep(types.copied(val))?, false))?
+    failure_result_from_rep(txn.apply_put(
+        mut tx.inner,
+        take p,
+        failure_result_from_rep(types.copied(val))?,
+        false,
+    ))?
     txn.set_tx_frame_bytes(mut tx.inner, frame)
     Ok(())
 }
 
 fn put_logical_key(mut tx: Tx, take p: Bytes, take val: Bytes) -> Result[(), Error] {
-    let frame = failure_result_from_rep(
-        txn.put_frame(tx.inner, p, val, txn.tx_frame_bytes(tx.inner)))?
+    let frame = failure_result_from_rep(txn.put_frame(
+        tx.inner,
+        p,
+        val,
+        txn.tx_frame_bytes(tx.inner),
+    ))?
     failure_result_from_rep(txn.apply_put(mut tx.inner, take p, take val, false))?
     txn.set_tx_frame_bytes(mut tx.inner, frame)
     Ok(())
@@ -67,9 +94,15 @@ fn delete_bytes(mut tx: Tx, id: u32, key: Bytes) -> Result[bool, Error] {
     let Some(refund) = failure_result_from_rep(txn.delete_refund(tx.inner, p))? else {
         return Ok(false)
     }
-    let frame = edit_frame(txn.tx_ops(tx.inner), txn.tx_below(tx.inner),
-        txn.tx_extra_bytes(tx.inner), p, None, txn.tx_frame_bytes(tx.inner),
-        types.transaction_limit(txn.tx_limits(tx.inner)))?
+    let frame = edit_frame(
+        txn.tx_ops(tx.inner),
+        txn.tx_below(tx.inner),
+        txn.tx_extra_bytes(tx.inner),
+        p,
+        None,
+        txn.tx_frame_bytes(tx.inner),
+        types.transaction_limit(txn.tx_limits(tx.inner)),
+    )?
     failure_result_from_rep(txn.apply_delete(mut tx.inner, take p, refund))?
     txn.set_tx_frame_bytes(mut tx.inner, frame)
     Ok(true)
@@ -93,18 +126,28 @@ fn decode_word(b: Bytes) -> u64 {
 
 fn raw_test_db(c: Clock, cap: u64) -> Db {
     let mut db = test_db(c, cap)
-    result.unwrap(pages.edit_head_collection_with_stamp(mut db.holders, 0, scoped fn(
-        mut tree: pages.PageTree, mut stamp: u64) -> Result[(), Error] {
-        failure_result_from_rep(catalog.define_store_collection(mut tree, 1, 1, mut stamp))
-    }))
+    result
+        .unwrap(pages.edit_head_collection_with_stamp(
+        mut db.holders,
+        0,
+        scoped fn(mut tree: pages.PageTree, mut stamp: u64) -> Result[(), Error] {
+            failure_result_from_rep(catalog.define_store_collection(mut tree, 1, 1, mut stamp))
+        },
+    ))
     db.accounting.resident = 126
     take db
 }
 
 fn put_one(mut db: Db, k: u64, v: u64) -> bool {
-    let outcome = execute(mut db, 0, 20, None, fn(mut tx: Tx) -> Result[(), Error] {
-        put_bytes(mut tx, 1, types.key_word(k), types.key_word(v))
-    })
+    let outcome = execute(
+        mut db,
+        0,
+        20,
+        None,
+        fn(mut tx: Tx) -> Result[(), Error] {
+            put_bytes(mut tx, 1, types.key_word(k), types.key_word(v))
+        },
+    )
     match take outcome {
         Ok(Committed(_)) => true,
         _ => false
@@ -125,31 +168,41 @@ fn value_at(s: Snapshot, k: u64) -> u64 {
 // then aborts, 4 puts then faults. Command i runs at wall i and puts wall + 1.
 pub fn law_model(seed: u64) -> Result[(), ()] {
     let command = std.prop.pair(std.prop.u64_in(0, 4), std.prop.u64_in(0, 23))
-    let commands = std.prop.make(fn(mut src: std.prop.Source) -> List[(u64, u64)] {
-        let mut tape: List[(u64, u64)] = list.new()
-        for i in 0u64 ..= 128 {
-            let drawn = std.prop.span(mut src, 1, fn(mut choice: std.prop.Source) -> Option[(u64,
-                u64)] {
-                // 99% continuation puts about half the tapes at depth 64.
-                // Record a stop at the cap too, so deleting a span still replays.
-                let more = std.prop.weighted(mut choice, if i < 128 {
-                    99
-                } else {
-                    0
-                }, 100)
-                if more && i < 128 {
-                    Some(std.prop.draw(mut choice, command))
-                } else {
-                    None
+    let commands = std.prop.make(
+        fn(mut src: std.prop.Source) -> List[(u64, u64)] {
+            let mut tape: List[(u64, u64)] = list.new()
+            for i in 0u64 ..= 128 {
+                let drawn = std.prop.span(
+                    mut src,
+                    1,
+                    fn(mut choice: std.prop.Source) -> Option[(u64, u64)] {
+                        // 99% continuation puts about half the tapes at depth 64.
+                        // Record a stop at the cap too, so deleting a span still replays.
+                        let more = std.prop.weighted(
+                            mut choice,
+                            if i < 128 {
+                                99
+                            } else {
+                                0
+                            },
+                            100,
+                        )
+                        if more && i < 128 {
+                            Some(std.prop.draw(mut choice, command))
+                        } else {
+                            None
+                        }
+                    },
+                )
+                let Some(operation) = drawn else {
+                    break
                 }
-            })
-            let Some(operation) = drawn else {
-                break
+                list.push(mut tape, operation)
             }
-            list.push(mut tape, operation)
-        }
-        take tape
-    }, model_show_tape)
+            take tape
+        },
+        model_show_tape,
+    )
     let mut config = std.prop.config()
     config.seed = seed
     std.prop.check(config, take commands, model_run)
@@ -180,11 +233,15 @@ fn model_run(tape: List[(u64, u64)]) -> Result[(), String] {
             return Error(model_miss("outcome", wall, kind, k))
         }
         if kind < 3 {
-            let _ = list.set(mut model, k, if kind == 0 {
-                0u64
-            } else {
-                wall + 1
-            })
+            let _ = list.set(
+                mut model,
+                k,
+                if kind == 0 {
+                    0u64
+                } else {
+                    wall + 1
+                },
+            )
         }
         let held = snapshot(db)
         for at in 0u64 .. 24 {
@@ -199,8 +256,9 @@ fn model_run(tape: List[(u64, u64)]) -> Result[(), String] {
 
 fn model_miss(what: String, wall: u64, kind: u64, k: u64) -> String {
     let mut out = string.from("L1: ")
-    string.push(mut out,
-        "\(what) differ from the model after command \(wall) (kind \(kind), slot \(k))")
+    string.push(
+        mut out, "\(what) differ from the model after command \(wall) (kind \(kind), slot \(k))",
+    )
     out
 }
 
@@ -215,14 +273,21 @@ pub fn law_snapshots(c: Clock) -> bool {
     }
     let held = snapshot(db)
     let before = version(held)
-    let rows_result = execute(mut db, 0, 30, None, fn(mut tx: Tx) -> Result[pages.PageRange,
-        Error] {
-        let rows = byte_cursor(txn.tx_roots(tx.inner).collections,
-            Included(failure_result_from_rep(catalog.prefix(1))?),
-            failure_result_from_rep(catalog.prefix(2))?)?
-        put_bytes(mut tx, 1, types.key_word(0), types.key_word(9999))?
-        Ok(take rows)
-    })
+    let rows_result = execute(
+        mut db,
+        0,
+        30,
+        None,
+        fn(mut tx: Tx) -> Result[pages.PageRange, Error] {
+            let rows = byte_cursor(
+                txn.tx_roots(tx.inner).collections,
+                Included(failure_result_from_rep(catalog.prefix(1))?),
+                failure_result_from_rep(catalog.prefix(2))?,
+            )?
+            put_bytes(mut tx, 1, types.key_word(0), types.key_word(9999))?
+            Ok(take rows)
+        },
+    )
     let mut rows = match take rows_result {
         Ok(Committed(take done)) => {
             let Done(value: take cursor, ticket: _, info: _, reads: _) = take done;
@@ -246,8 +311,8 @@ pub fn law_snapshots(c: Clock) -> bool {
             None => return false
         }
     }
-    version(held) == before && result.unwrap(failure_result_from_rep(catalog.next_bytes(
-        mut rows))) == None
+    version(held) == before
+        && result.unwrap(failure_result_from_rep(catalog.next_bytes(mut rows))) == None
 }
 
 // L15: reads see their own writes. The two point reads precede the adjacent
@@ -266,36 +331,45 @@ pub fn law_reads_ranges(c: Clock) -> bool waits {
             return false
         }
     }
-    let outcome = execute(mut db, 0, 1, None, fn(mut tx: Tx) -> Result[u64, Error] {
-        let _ = fetch(tx, sh, 1)?
-        put(mut tx, t, 2, 42)?
-        if fetch(tx, sh, 2)? != Some(42u64) {
-            return Error(Foreign)
-        }
-        let mut rows = range(tx, sh, Excluded(1), Included(3))?
-        let mut sum: u64 = 0
-        // Unbounded: walks a cursor until its rows run out.
-        while let Some((_, val)) = next_in(tx, mut rows)? forever {
-            sum += val
-        }
-        Ok(sum)
-    })
+    let outcome = execute(
+        mut db,
+        0,
+        1,
+        None,
+        fn(mut tx: Tx) -> Result[u64, Error] {
+            let _ = fetch(tx, sh, 1)?
+            put(mut tx, t, 2, 42)?
+            if fetch(tx, sh, 2)? != Some(42u64) {
+                return Error(Foreign)
+            }
+            let mut rows = range(tx, sh, Excluded(1), Included(3))?
+            let mut sum: u64 = 0
+            // Unbounded: walks a cursor until its rows run out.
+            while let Some((_, val)) = next_in(tx, mut rows)? forever {
+                sum += val
+            }
+            Ok(sum)
+        },
+    )
     match take outcome {
         Ok(Committed(done)) => {
             if done.value != 46 || list.len(done.reads) != 4 {
                 return false
             }
-            let one = result.unwrap(
-                failure_result_from_rep(catalog.logical_key(t.id, types.key_word(1))))
-            let two = result.unwrap(
-                failure_result_from_rep(catalog.logical_key(t.id, types.key_word(2))))
+            let one = result
+                .unwrap(failure_result_from_rep(catalog.logical_key(t.id, types.key_word(1))))
+            let two = result
+                .unwrap(failure_result_from_rep(catalog.logical_key(t.id, types.key_word(2))))
             let lo = result.unwrap(lower_bytes(t.id, Excluded(types.key_word(1)), false))
             let middle = result.unwrap(lower_bytes(t.id, Excluded(types.key_word(2)), false))
             let hi = result.unwrap(lower_bytes(t.id, Included(types.key_word(3)), true))
-            same_read(done.reads[0], Point(take one)) && same_read(done.reads[1], Point(
-                take two)) && same_read(done.reads[2],
-                Span(take lo, result.unwrap(failure_result_from_rep(types.copied(middle))))) &&
-                same_read(done.reads[3], Span(take middle, take hi))
+            same_read(done.reads[0], Point(take one))
+                && same_read(done.reads[1], Point(take two))
+                && same_read(
+                    done.reads[2],
+                    Span(take lo, result.unwrap(failure_result_from_rep(types.copied(middle)))),
+                )
+                && same_read(done.reads[3], Span(take middle, take hi))
         },
         _ => false
     }
@@ -318,9 +392,15 @@ pub fn law_call_info(c: Clock) -> bool {
     }
     let mut db = test_db(c, 1073741824)
     for wall in 0u64 .. 4 {
-        let outcome = execute(mut db, 0, 30 - wall, None, fn(mut tx: Tx) -> Result[u64, ()] {
-            Ok(info(mut tx).at)
-        })
+        let outcome = execute(
+            mut db,
+            0,
+            30 - wall,
+            None,
+            fn(mut tx: Tx) -> Result[u64, ()] {
+                Ok(info(mut tx).at)
+            },
+        )
         match take outcome {
             Ok(Committed(done)) => match done.info {
                 Some(ci) => if done.value != 30 || ci.at != 30 {
@@ -344,9 +424,15 @@ pub fn law_resident(c: Clock) -> bool {
     if !put_one(mut db, 1, 10) || db.accounting.resident != 212 {
         return false
     }
-    let refused_write = execute(mut db, 0, 1, None, fn(mut tx: Tx) -> Result[(), Error] {
-        put_bytes(mut tx, 1, types.key_word(2), types.key_word(20))
-    })
+    let refused_write = execute(
+        mut db,
+        0,
+        1,
+        None,
+        fn(mut tx: Tx) -> Result[(), Error] {
+            put_bytes(mut tx, 1, types.key_word(2), types.key_word(20))
+        },
+    )
     match take refused_write {
         Ok(Refused(Resident(cap))) => if cap.requested != 298 || cap.available != 212 {
             return false
@@ -356,9 +442,15 @@ pub fn law_resident(c: Clock) -> bool {
     if value_at(snapshot(db), 2) != 0 || pages.holder_heads(db.holders)[0].head != 1 {
         return false
     }
-    let removed = execute(mut db, 0, 2, None, fn(mut tx: Tx) -> Result[bool, Error] {
-        delete_bytes(mut tx, 1, types.key_word(1))
-    })
+    let removed = execute(
+        mut db,
+        0,
+        2,
+        None,
+        fn(mut tx: Tx) -> Result[bool, Error] {
+            delete_bytes(mut tx, 1, types.key_word(1))
+        },
+    )
     match take removed {
         Ok(Committed(done)) => if !done.value {
             return false
@@ -371,13 +463,21 @@ pub fn law_resident(c: Clock) -> bool {
 // L20's byte-core handle boundary; typed handles await S0's reader ruling.
 pub fn law_foreign(c: Clock) -> bool waits {
     let mut db = test_db(c, 1073741824)
-    let stores: Inline[StoreId, 3] = [StoreId(hi: 9, lo: 2), StoreId(hi: 1, lo: 9), StoreId(hi: 9,
-        lo: 9)]
+    let stores: Inline[
+        StoreId,
+        3,
+    ] = [StoreId(hi: 9, lo: 2), StoreId(hi: 1, lo: 9), StoreId(hi: 9, lo: 9)]
     for i in 0u64 .. 3 {
         let foreign = Branch(store: stores[i], id: 0)
-        let outcome = run_on(mut db, foreign, None, (), fn(mut tx, unused_env) -> Result[(), ()] {
-            fail("foreign body must not run")
-        })
+        let outcome = run_on(
+            mut db,
+            foreign,
+            None,
+            (),
+            fn(mut tx, unused_env) -> Result[(), ()] {
+                fail("foreign body must not run")
+            },
+        )
         match take outcome {
             Error(Foreign) => if pages.holder_heads(db.holders)[0].head != 0 {
                 return false
@@ -389,25 +489,31 @@ pub fn law_foreign(c: Clock) -> bool waits {
 }
 
 fn model_step(mut db: Db, wall: u64, kind: u64, k: u64) -> bool {
-    let outcome = execute(mut db, 0, wall, None, fn(mut tx: Tx) -> Result[u64, Error] {
-        let v = info(mut tx).at + 1
-        if kind == 0 {
-            let _ = delete_bytes(mut tx, 1, types.key_word(k))?
-        } else {
-            put_bytes(mut tx, 1, types.key_word(k), types.key_word(v))?
-            let raw = option.unwrap(fetch_raw(tx, 1, types.key_word(k))?)
-            if decode_word(raw) != v {
-                return Error(Missing("law"))
+    let outcome = execute(
+        mut db,
+        0,
+        wall,
+        None,
+        fn(mut tx: Tx) -> Result[u64, Error] {
+            let v = info(mut tx).at + 1
+            if kind == 0 {
+                let _ = delete_bytes(mut tx, 1, types.key_word(k))?
+            } else {
+                put_bytes(mut tx, 1, types.key_word(k), types.key_word(v))?
+                let raw = option.unwrap(fetch_raw(tx, 1, types.key_word(k))?)
+                if decode_word(raw) != v {
+                    return Error(Missing("law"))
+                }
             }
-        }
-        if kind == 3 {
-            return Error(Foreign)
-        }
-        if kind == 4 {
-            fail("L1 injected fault")
-        }
-        Ok(1)
-    })
+            if kind == 3 {
+                return Error(Foreign)
+            }
+            if kind == 4 {
+                fail("L1 injected fault")
+            }
+            Ok(1)
+        },
+    )
     match take outcome {
         Ok(Committed(_)) => kind < 3,
         Ok(Aborted(Undone(value: Foreign, ticket: None))) => kind == 3,
@@ -470,8 +576,12 @@ fn test_foreign(c: Clock) -> Result[(), ()] waits {
     }
 }
 
-fn encode_commit(ci: CallInfo, mut ops: pages.DataRows, seq: u64, offset: u64) -> Result[Bytes,
-    Capacity] {
+fn encode_commit(
+    ci: CallInfo,
+    mut ops: pages.DataRows,
+    seq: u64,
+    offset: u64,
+) -> Result[Bytes, Capacity] {
     let streams: pages.DataRows = pages.new_data_rows()
     encode_sections(ci, mut ops, streams, seq, offset)
 }
@@ -482,8 +592,15 @@ fn journal_test_order_workspace() -> Result[(), ()] {
     let mut ops = pages.new_data_rows()
     list.reserve(mut ops.rest, n - 2)
     for slot_order in 0u64 .. n {
-        pages.push_data_row(mut ops, format.DataOp(key: types.key_word(n - slot_order), value: None,
-            trim: None, prior: None))
+        pages.push_data_row(
+            mut ops,
+            format.DataOp(
+                key: types.key_word(n - slot_order),
+                value: None,
+                trim: None,
+                prior: None,
+            ),
+        )
     }
     // Independently observe the allocator's grant for the index list. The
     // encoder's ordering pass can fit into that grant without owning any key.
@@ -509,11 +626,28 @@ fn journal_test_order_workspace() -> Result[(), ()] {
     Ok(())
 }
 
-fn encode_sections(ci: CallInfo, mut ops: pages.DataRows, streams: pages.DataRows, seq: u64,
-    offset: u64) -> Result[Bytes, Capacity] {
+fn encode_sections(
+    ci: CallInfo,
+    mut ops: pages.DataRows,
+    streams: pages.DataRows,
+    seq: u64,
+    offset: u64,
+) -> Result[Bytes, Capacity] {
     let order = pages.data_order(ops)?
-    encode_staged(ci, None, None, None, mut ops, order, pages.NO_FRAME_TAIL, streams, None, seq,
-        offset, FRAME_LIMIT)
+    encode_staged(
+        ci,
+        None,
+        None,
+        None,
+        mut ops,
+        order,
+        pages.NO_FRAME_TAIL,
+        streams,
+        None,
+        seq,
+        offset,
+        FRAME_LIMIT,
+    )
 }
 
 // Hand-derived COMMIT bytes: delete key 1, then put key 2 = 33. Check from
@@ -524,26 +658,135 @@ pub fn law_frames(c: Clock) -> bool {
         return false
     }
     let mut db = raw_test_db(c, 1073741824)
-    let outcome = execute(mut db, 0, 30, None, fn(mut tx: Tx) -> Result[Bytes, Error] {
-        put_bytes(mut tx, 1, types.key_word(2), types.key_word(22))?
-        put_bytes(mut tx, 1, types.key_word(1), types.key_word(11))?
-        put_bytes(mut tx, 1, types.key_word(2), types.key_word(33))?
-        let _ = delete_bytes(mut tx, 1, types.key_word(1))?
-        if pages.data_row_count(txn.tx_ops(tx.inner).rows) != 2 {
-            return Error(Foreign)
-        }
-        let ci = info(mut tx)
-        failure_result_from_rep(types.capacity(txn.test_encode_rows(mut tx.inner, scoped fn(
-            mut rows: pages.DataRows, _streams: pages.DataRows) -> Result[Bytes, Capacity] {
-            encode_commit(ci, mut rows, 1, 72)
-        })))
-    })
+    let outcome = execute(
+        mut db,
+        0,
+        30,
+        None,
+        fn(mut tx: Tx) -> Result[Bytes, Error] {
+            put_bytes(mut tx, 1, types.key_word(2), types.key_word(22))?
+            put_bytes(mut tx, 1, types.key_word(1), types.key_word(11))?
+            put_bytes(mut tx, 1, types.key_word(2), types.key_word(33))?
+            let _ = delete_bytes(mut tx, 1, types.key_word(1))?
+            if pages.data_row_count(txn.tx_ops(tx.inner).rows) != 2 {
+                return Error(Foreign)
+            }
+            let ci = info(mut tx)
+            failure_result_from_rep(types
+                .capacity(txn.test_encode_rows(
+                mut tx.inner,
+                scoped fn(
+                    mut rows: pages.DataRows,
+                    _streams: pages.DataRows,
+                ) -> Result[Bytes, Capacity] {
+                    encode_commit(ci, mut rows, 1, 72)
+                },
+            )))
+        },
+    )
     match take outcome {
         Ok(Committed(done)) => {
-            let expected: Inline[u8, 96] = [17, 0, 1, 0, 80, 0, 0, 0, 135, 213, 200, 80, 237, 65,
-                92, 89, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 30, 0, 0, 0, 0, 0, 0, 0, 1, 0, 2, 0, 0,
-                0, 2, 12, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 12, 0, 0, 0,
-                0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 33]
+            let expected: Inline[
+                u8,
+                96,
+            ] = [
+                17,
+                0,
+                1,
+                0,
+                80,
+                0,
+                0,
+                0,
+                135,
+                213,
+                200,
+                80,
+                237,
+                65,
+                92,
+                89,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                30,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                2,
+                0,
+                0,
+                0,
+                2,
+                12,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                12,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                2,
+                0,
+                0,
+                0,
+                0,
+                8,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                33,
+            ]
             if list.len(done.value) != 96 {
                 return false
             }
@@ -577,22 +820,27 @@ pub fn law_reader_task(c: Clock, tasks: Tasks) -> bool waits {
         }
     }
     let held = snapshot(db)
-    let read_source = task.spawn(tasks, bytes 1048576, take held, fn(take s: Snapshot) -> bool {
-        let mut rows = result.unwrap(scan_raw(s, 1, Unbounded, Unbounded))
-        for k in 0u64 .. 24 {
-            if value_at(s, k) != k + 1 {
-                return false
-            }
-            match result.unwrap(failure_result_from_rep(catalog.next_bytes(mut rows))) {
-                Some((_, v)) => if decode_word(v) != k + 1 {
+    let read_source = task.spawn(
+        tasks,
+        bytes 1048576,
+        take held,
+        fn(take s: Snapshot) -> bool {
+            let mut rows = result.unwrap(scan_raw(s, 1, Unbounded, Unbounded))
+            for k in 0u64 .. 24 {
+                if value_at(s, k) != k + 1 {
                     return false
-                },
-                None => return false
+                }
+                match result.unwrap(failure_result_from_rep(catalog.next_bytes(mut rows))) {
+                    Some((_, v)) => if decode_word(v) != k + 1 {
+                        return false
+                    },
+                    None => return false
+                }
             }
-        }
-        version(s) == 24 && result.unwrap(failure_result_from_rep(catalog.next_bytes(mut rows))) ==
-            None
-    })
+            version(s) == 24
+                && result.unwrap(failure_result_from_rep(catalog.next_bytes(mut rows))) == None
+        },
+    )
     for k in 0u64 .. 1000 {
         if !put_one(mut db, k % 24, 10000 + k) {
             return false
@@ -613,10 +861,16 @@ fn test_reader_task(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
 // The public constructor must draw identity once from Random's spare-capacity API.
 @test
 fn test_memory_identity(c: Clock, r: Random) -> Result[(), ()] {
-    let a = memory_funded(c, r,
-        result.unwrap(bind_settings(Memory, 1074790400u64, default_settings())))
-    let b = memory_funded(c, r,
-        result.unwrap(bind_settings(Memory, 1074790400u64, default_settings())))
+    let a = memory_funded(
+        c,
+        r,
+        result.unwrap(bind_settings(Memory, 1074790400u64, default_settings())),
+    )
+    let b = memory_funded(
+        c,
+        r,
+        result.unwrap(bind_settings(Memory, 1074790400u64, default_settings())),
+    )
     let first_id = identity(a)
     if first_id == identity(a) && first_id != identity(b) && version(snapshot(a)) == 0 {
         Ok(())
@@ -646,9 +900,15 @@ pub fn law_follow(c: Clock) -> bool waits {
         return false
     }
     let second = result.unwrap(follow(mut db, Branch(store: StoreId(hi: 1, lo: 2), id: 0)))
-    let removed = execute(mut db, 0, 2, None, fn(mut tx: Tx) -> Result[bool, Error] {
-        delete_bytes(mut tx, 1, types.key_word(1))
-    })
+    let removed = execute(
+        mut db,
+        0,
+        2,
+        None,
+        fn(mut tx: Tx) -> Result[bool, Error] {
+            delete_bytes(mut tx, 1, types.key_word(1))
+        },
+    )
     match take removed {
         Ok(Committed(_)) => {},
         _ => return false
@@ -718,10 +978,16 @@ fn follow_schedules(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
 // Wrong implementation caught: returning the writer counter to its old value.
 pub fn law_node_ids(c: Clock) -> bool {
     let mut db = raw_test_db(c, 1073741824)
-    let failed = execute(mut db, 0, 1, None, fn(mut tx: Tx) -> Result[(), Error] {
-        put_bytes(mut tx, 1, types.key_word(1), types.key_word(10))?
-        fail("node id fault")
-    })
+    let failed = execute(
+        mut db,
+        0,
+        1,
+        None,
+        fn(mut tx: Tx) -> Result[(), Error] {
+            put_bytes(mut tx, 1, types.key_word(1), types.key_word(10))?
+            fail("node id fault")
+        },
+    )
     match take failed {
         Ok(Failed(_)) => {},
         _ => return false
@@ -730,14 +996,22 @@ pub fn law_node_ids(c: Clock) -> bool {
     if after_fault == 0 || pages.holder_heads(db.holders)[0].head != 0 {
         return false
     }
-    let capacity_result = result.unwrap(bound bytes 512 {
-        execute(mut db, 0, 2, None, fn(mut tx: Tx) -> Result[(), Error] {
-            for k in 0u64 .. 100 {
-                put_bytes(mut tx, 1, types.key_word(k), types.key_word(k))?
-            }
-            Ok(())
-        })
-    })
+    let capacity_result = result.unwrap(
+        bound bytes 512 {
+            execute(
+                mut db,
+                0,
+                2,
+                None,
+                fn(mut tx: Tx) -> Result[(), Error] {
+                    for k in 0u64 .. 100 {
+                        put_bytes(mut tx, 1, types.key_word(k), types.key_word(k))?
+                    }
+                    Ok(())
+                },
+            )
+        },
+    )
     match take capacity_result {
         Ok(Refused(_)) => {},
         _ => return false
@@ -767,9 +1041,12 @@ fn catalog_entry(db: Db, k: Bytes) -> Result[indexes.Catalog, Error] {
 }
 
 fn catalog_put(mut db: Db, roots: pages.Roots, k: Bytes, v: Bytes) -> Result[pages.Roots, Error] {
-    pages.edit_next_node(mut db.holders, scoped fn(mut stamp: u64) -> Result[pages.Roots, Error] {
-        failure_result_from_rep(catalog.catalog_insert(mut stamp, roots, k, v))
-    })
+    pages.edit_next_node(
+        mut db.holders,
+        scoped fn(mut stamp: u64) -> Result[pages.Roots, Error] {
+            failure_result_from_rep(catalog.catalog_insert(mut stamp, roots, k, v))
+        },
+    )
 }
 
 fn index_catalog(db: Db, id: u32) -> Result[List[indexes.Catalog], Error] {
@@ -804,8 +1081,9 @@ fn layered_reads(tx: Tx, sh: Table[u64, String], big: String) -> Result[bool, Er
     }
     let one = fetch(tx, sh, 1)? == Some(string.from("one"))
     let gone = fetch(tx, sh, 2)? == None
-    let kept = fetch(tx, sh, 3)? == Some(clone(big)) && fetch(tx, sh, 4)? == Some(clone(big)) &&
-        fetch(tx, sh, 64)? == Some(clone(big))
+    let kept = fetch(tx, sh, 3)? == Some(clone(big))
+        && fetch(tx, sh, 4)? == Some(clone(big))
+        && fetch(tx, sh, 64)? == Some(clone(big))
     let added = fetch(tx, sh, 101)? == Some(string.from("hundred one"))
     Ok(seen == 65 && one && gone && kept && added)
 }
@@ -818,61 +1096,84 @@ pub fn law_callback_shares_staged(c: Clock) -> bool waits {
     list.fill(mut raw, 1000, 97u8)
     let big = result.unwrap(string.from_utf8(take raw))
     let sh = view t
-    let out = run(mut db, None, (copy_env(t), copy_env(big), copy_env(sh)), fn(mut tx, call_env) ->
-        Result[bool, Error] {
-        for k in 1u64 .. 65 {
-            put(mut tx, call_env.0, k, call_env.1)?
-        }
-        let shared = bound bytes 32768 {
-            rollback_writes_on_overrun(mut tx, 100000, scoped fn(mut w: Tx) -> Result[(), Error] {
-                put(mut w, call_env.0, 1, "one")
-            })
-        }
-        let fits = match shared {
-            Ok(Ok(Ok(()))) => true,
-            _ => false,
-        }
-        let nested = rollback_writes_on_overrun(mut tx, 100000, scoped fn(mut w: Tx) -> Result[(),
-            Error] {
-            put(mut w, call_env.0, 100, "hundred")?
-            let inner = rollback_writes_on_overrun(mut w, 50000, scoped fn(mut v: Tx) -> Result[(),
-                Error] {
-                let _ = delete(mut v, call_env.0, 2)?
-                put(mut v, call_env.0, 101, "hundred one")
-            })
-            match inner {
-                Ok(Ok(())) => {},
-                _ => return Error(Missing("inner")),
+    let out = run(
+        mut db,
+        None,
+        (copy_env(t), copy_env(big), copy_env(sh)),
+        fn(mut tx, call_env) -> Result[bool, Error] {
+            for k in 1u64 .. 65 {
+                put(mut tx, call_env.0, k, call_env.1)?
             }
-            if layered_reads(w, call_env.2, call_env.1)? {
-                Ok(())
-            } else {
-                Error(Missing("reads"))
+            let shared = bound bytes 32768 {
+                rollback_writes_on_overrun(
+                    mut tx,
+                    100000,
+                    scoped fn(mut w: Tx) -> Result[(), Error] {
+                        put(mut w, call_env.0, 1, "one")
+                    },
+                )
             }
-        })
-        let typed = rollback_writes_on_overrun(mut tx, 100000, scoped fn(mut w: Tx) -> Result[(),
-            Error] {
-            put(mut w, call_env.0, 3, "three")?
-            Error(Missing("typed"))
-        })
-        let over = rollback_writes_on_overrun(mut tx, 1000, scoped fn(mut w: Tx) -> Result[(),
-            Error] {
-            put(mut w, call_env.0, 4, "four")?
-            // Unbounded: runs until the step bound stops it.
-            loop forever {}
-        })
-        let kept = rollback_writes_on_error(mut tx, scoped fn(mut w: Tx) -> Result[(), Error] {
-            if !layered_reads(w, call_env.2, call_env.1)? {
-                return Error(Missing("reads after overrun"))
+            let fits = match shared {
+                Ok(Ok(Ok(()))) => true,
+                _ => false,
             }
-            put(mut w, call_env.0, 5, "five")
-        })
-        let shapes = match (nested, typed, over, kept) {
-            (Ok(Ok(())), Ok(Error(_)), Error(_), Ok(())) => true,
-            _ => false,
-        }
-        Ok(fits && shapes)
-    })
+            let nested = rollback_writes_on_overrun(
+                mut tx,
+                100000,
+                scoped fn(mut w: Tx) -> Result[(), Error] {
+                    put(mut w, call_env.0, 100, "hundred")?
+                    let inner = rollback_writes_on_overrun(
+                        mut w,
+                        50000,
+                        scoped fn(mut v: Tx) -> Result[(), Error] {
+                            let _ = delete(mut v, call_env.0, 2)?
+                            put(mut v, call_env.0, 101, "hundred one")
+                        },
+                    )
+                    match inner {
+                        Ok(Ok(())) => {},
+                        _ => return Error(Missing("inner")),
+                    }
+                    if layered_reads(w, call_env.2, call_env.1)? {
+                        Ok(())
+                    } else {
+                        Error(Missing("reads"))
+                    }
+                },
+            )
+            let typed = rollback_writes_on_overrun(
+                mut tx,
+                100000,
+                scoped fn(mut w: Tx) -> Result[(), Error] {
+                    put(mut w, call_env.0, 3, "three")?
+                    Error(Missing("typed"))
+                },
+            )
+            let over = rollback_writes_on_overrun(
+                mut tx,
+                1000,
+                scoped fn(mut w: Tx) -> Result[(), Error] {
+                    put(mut w, call_env.0, 4, "four")?
+                    // Unbounded: runs until the step bound stops it.
+                    loop forever {}
+                },
+            )
+            let kept = rollback_writes_on_error(
+                mut tx,
+                scoped fn(mut w: Tx) -> Result[(), Error] {
+                    if !layered_reads(w, call_env.2, call_env.1)? {
+                        return Error(Missing("reads after overrun"))
+                    }
+                    put(mut w, call_env.0, 5, "five")
+                },
+            )
+            let shapes = match (nested, typed, over, kept) {
+                (Ok(Ok(())), Ok(Error(_)), Error(_), Ok(())) => true,
+                _ => false,
+            }
+            Ok(fits && shapes)
+        },
+    )
     let shaped = match take out {
         Ok(Committed(done)) => done.value,
         _ => false,
@@ -893,9 +1194,11 @@ pub fn law_callback_shares_staged(c: Clock) -> bool waits {
             good = false
         }
     }
-    good && result.unwrap(get(result.unwrap(reader(db, 0u64)), s, sh, 100)) == Some(
-        string.from("hundred")) && result.unwrap(get(result.unwrap(reader(db, 0u64)), s, sh,
-        101)) == Some(string.from("hundred one"))
+    good
+        && result.unwrap(get(result.unwrap(reader(db, 0u64)), s, sh, 100))
+            == Some(string.from("hundred"))
+        && result.unwrap(get(result.unwrap(reader(db, 0u64)), s, sh, 101))
+            == Some(string.from("hundred one"))
 }
 
 @test
@@ -908,22 +1211,30 @@ fn test_callback_shares_staged(c: Clock) -> Result[(), ()] waits {
 }
 
 fn retention_returned(mut db: Db, t: Table[u64, u64], steps: u64) -> bool waits {
-    let ran = result.unwrap(run(mut db, None, (copy_env(steps), copy_env(t)), fn(mut tx,
-        call_env) -> Result[(), Error] {
-        let bounded = rollback_writes_on_overrun(mut tx, call_env.0, scoped fn(mut w: Tx) -> Result[
-            (), Error] {
-            let _ = delete(mut w, call_env.1, 2)?
-            put(mut w, call_env.1, 3, 30)?
-            put(mut w, call_env.1, 5, 50)
-        })
-        let status = match bounded {
-            Ok(Ok(())) => "returned",
-            Error(_) => "overran",
-            _ => fail("retention body refused"),
-        }
-        // Abort so every bound starts from the same rows.
-        Error(Missing(status))
-    }))
+    let ran = result
+        .unwrap(run(
+        mut db,
+        None,
+        (copy_env(steps), copy_env(t)),
+        fn(mut tx, call_env) -> Result[(), Error] {
+            let bounded = rollback_writes_on_overrun(
+                mut tx,
+                call_env.0,
+                scoped fn(mut w: Tx) -> Result[(), Error] {
+                    let _ = delete(mut w, call_env.1, 2)?
+                    put(mut w, call_env.1, 3, 30)?
+                    put(mut w, call_env.1, 5, 50)
+                },
+            )
+            let status = match bounded {
+                Ok(Ok(())) => "returned",
+                Error(_) => "overran",
+                _ => fail("retention body refused"),
+            }
+            // Abort so every bound starts from the same rows.
+            Error(Missing(status))
+        },
+    ))
     match take ran {
         Aborted(Undone(value: Missing(why), ..)) => why == "returned",
         _ => fail("retention run"),
@@ -934,12 +1245,17 @@ fn retention_threshold(c: Clock, retained: bool) -> u64 waits {
     let mut db = test_db(c, 1073741824)
     result.unwrap(law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))
     let t = result.unwrap(table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))
-    let seeded = result.unwrap(run(mut db, None, t, fn(mut tx, call_env) -> Result[(), Error] {
-        for k in 1u64 .. 65 {
-            put(mut tx, call_env, k, k)?
-        }
-        Ok(())
-    }))
+    let seeded = result.unwrap(run(
+        mut db,
+        None,
+        t,
+        fn(mut tx, call_env) -> Result[(), Error] {
+            for k in 1u64 .. 65 {
+                put(mut tx, call_env, k, k)?
+            }
+            Ok(())
+        },
+    ))
     match take seeded {
         Committed(_) => (),
         _ => fail("retention seed"),

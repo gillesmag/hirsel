@@ -4,9 +4,17 @@
 // resolve requests through the same index.
 /// Decoding limits of one front_v1 snapshot.
 pub fn limits() -> std.data.Limits noalloc {
-    std.data.Limits(input_bytes: CONFIG_BYTES_MAX, depth: 32, nodes: 65536, collection: 4096,
-        decoded_bytes: 4194304, comparison_bytes: 16777216, diagnostics: 64,
-        validation_steps: 67108864, validation_bytes: 4194304)
+    std.data.Limits(
+        input_bytes: CONFIG_BYTES_MAX,
+        depth: 32,
+        nodes: 65536,
+        collection: 4096,
+        decoded_bytes: 4194304,
+        comparison_bytes: 16777216,
+        diagnostics: 64,
+        validation_steps: 67108864,
+        validation_bytes: 4194304,
+    )
 }
 
 pub const CONFIG_BYTES_MAX: u64 = 1048576
@@ -154,9 +162,16 @@ fn build(cfg: front_v1.Config, take digest: String) -> Plan {
     attach_refinements(cfg, mut routes)
     let tables = build_tables(cfg, names, routes)
     let intakes = build_intakes(cfg, names)
-    Plan(digest: take digest, host: string.from(cfg.host), intakes: take intakes,
-        tables: take tables, routes: take routes, strip: strip_set(cfg), cache: clone(cfg.cache),
-        admission: clone(cfg.admission))
+    Plan(
+        digest: take digest,
+        host: string.from(cfg.host),
+        intakes: take intakes,
+        tables: take tables,
+        routes: take routes,
+        strip: strip_set(cfg),
+        cache: clone(cfg.cache),
+        admission: clone(cfg.admission),
+    )
 }
 
 fn attach_refinements(cfg: front_v1.Config, mut routes: List[Route]) {
@@ -165,8 +180,11 @@ fn attach_refinements(cfg: front_v1.Config, mut routes: List[Route]) {
         if let Some((parent, _)) = r.refines {
             let p = route_index(cfg, parent)
             list.push(mut routes[p].refinements, i)
-            routes[p].registration_body_max = order.max(routes[p].registration_body_max,
-                routes[i].request_body_max)
+            routes[p]
+                .registration_body_max = order.max(
+                routes[p].registration_body_max,
+                routes[i].request_body_max,
+            )
         }
         i += 1
     }
@@ -182,8 +200,10 @@ fn build_tables(cfg: front_v1.Config, names: List[String], routes: List[Route]) 
         }
         // The hook admitted every pattern, so indexing cannot fail.
         let index = result.unwrap(std.router.published_index(published))
-        list.push(mut tables,
-            Table(name: string.from(names[t]), rows: take rows, index: take index))
+        list.push(
+            mut tables,
+            Table(name: string.from(names[t]), rows: take rows, index: take index),
+        )
     }
     take tables
 }
@@ -203,8 +223,14 @@ fn build_intake(names: List[String], id: String, intake: front_v1.Intake) -> Int
         ExactHost(h) => Some(string.from(h)),
         AnyAuthority => None,
     }
-    Intake(id: string.from(id), listener: clone(intake.listener), source: clone(intake.source),
-        host: take host, table: position(names, intake.table), limits: clone(intake.limits))
+    Intake(
+        id: string.from(id),
+        listener: clone(intake.listener),
+        source: clone(intake.source),
+        host: take host,
+        table: position(names, intake.table),
+        limits: clone(intake.limits),
+    )
 }
 
 fn build_route(cfg: front_v1.Config, names: List[String], id: String, r: front_v1.Route) -> Route {
@@ -221,16 +247,30 @@ fn build_route(cfg: front_v1.Config, names: List[String], id: String, r: front_v
         Some((_, f)) => Some(clone(f)),
         None => None,
     }
-    Route(id: string.from(id), table: position(names, r.table), methods: take methods,
-        query: take query, query_name: take query_name, action: take action,
-        admission: clone(r.admission), request_body_max: cap, registration_body_max: cap,
-        response_body_max: r.response_body_max, deadline_ms: match r.deadline_ms {
-        Some(ms) => ms,
-        None => d.deadline_ms,
-    }, strip_cookie: r.cookie == Some(Strip), cache: match r.cache {
-        Some(c) => clone(c),
-        None => clone(d.cache),
-    }, gzip: take gzip, refinements: list.new(), refinement: take refinement)
+    Route(
+        id: string.from(id),
+        table: position(names, r.table),
+        methods: take methods,
+        query: take query,
+        query_name: take query_name,
+        action: take action,
+        admission: clone(r.admission),
+        request_body_max: cap,
+        registration_body_max: cap,
+        response_body_max: r.response_body_max,
+        deadline_ms: match r.deadline_ms {
+            Some(ms) => ms,
+            None => d.deadline_ms,
+        },
+        strip_cookie: r.cookie == Some(Strip),
+        cache: match r.cache {
+            Some(c) => clone(c),
+            None => clone(d.cache),
+        },
+        gzip: take gzip,
+        refinements: list.new(),
+        refinement: take refinement,
+    )
 }
 
 fn resolve_query(cfg: front_v1.Config, route: front_v1.Route) -> (Query, Option[String]) {
@@ -247,8 +287,14 @@ fn resolve_action(cfg: front_v1.Config, action: front_v1.Action) -> Action {
     match action {
         Proxy(upstream: up, failure) => {
             let u = option.unwrap(map.get(cfg.upstreams, up))
-            Proxy(endpoint: Endpoint(id: string.from(up), port: u.port,
-                authority: string.from(u.authority)), failure: clone(failure))
+            Proxy(
+                endpoint: Endpoint(
+                    id: string.from(up),
+                    port: u.port,
+                    authority: string.from(u.authority),
+                ),
+                failure: clone(failure),
+            )
         },
         Refuse(s) => Refuse(s),
         Assets(name) => {
@@ -257,8 +303,13 @@ fn resolve_action(cfg: front_v1.Config, action: front_v1.Action) -> Action {
         },
         File(name) => {
             let f = option.unwrap(map.get(cfg.files, name))
-            File(name: string.from(name), dir: string.from(f.dir), path: string.from(f.path),
-                cap: f.cap, media: string.from(f.media))
+            File(
+                name: string.from(name),
+                dir: string.from(f.dir),
+                path: string.from(f.path),
+                cap: f.cap,
+                media: string.from(f.media),
+            )
         },
         Sitemap(paths) => Sitemap(sitemap(cfg.host, paths)),
     }
@@ -282,8 +333,10 @@ fn table_rows(cfg: front_v1.Config, routes: List[Route], t: u64) -> List[Row] {
             for p in r.paths {
                 let pattern = front_v1.path_text(p)
                 for method in ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] {
-                    list.push(mut rows,
-                        Row(method: string.from(method), pattern: string.from(pattern), route: i))
+                    list.push(
+                        mut rows,
+                        Row(method: string.from(method), pattern: string.from(pattern), route: i),
+                    )
                 }
             }
         }
@@ -317,7 +370,8 @@ fn add_unique(mut out: List[String], name: String) {
 
 fn sitemap(host: String, paths: List[String]) -> Bytes {
     let mut xml = string.from(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">")
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">",
+    )
     for path in paths {
         string.push(mut xml, "<url><loc>https://")
         string.push(mut xml, host)
@@ -362,8 +416,13 @@ pub type Selection: send =
 /// Select the route for a request head on an intake. Order: authority (421),
 /// canonical target (400), route (404/405 from the rows), refinement, query
 /// (400), route method (405).
-pub fn select(plan: Plan, intake: u64, method: Bytes, target: Bytes, authority: Option[View[
-    Bytes]]) -> Selection {
+pub fn select(
+    plan: Plan,
+    intake: u64,
+    method: Bytes,
+    target: Bytes,
+    authority: Option[View[Bytes]],
+) -> Selection {
     let i = view plan.intakes[intake]
     if let Some(host) = i.host {
         let ok = match authority {
@@ -508,8 +567,13 @@ fn query_allowed(rule: Query, query: Option[View[Bytes]]) -> bool {
 /// Attribute the client address for a parsed head (std.http.SourcePolicy).
 /// A TCP peer is its own source. A restricted connector must supply exactly
 /// one canonical IP in its field; anything else is 400.
-pub fn attribute(plan: Plan, intake: u64, raw: Bytes, head: std.http1.Head,
-    peer: std.http.TransportPeer) -> Result[Ip, u16] {
+pub fn attribute(
+    plan: Plan,
+    intake: u64,
+    raw: Bytes,
+    head: std.http1.Head,
+    peer: std.http.TransportPeer,
+) -> Result[Ip, u16] {
     let field: View[String] = match (view plan.intakes[intake].source, peer) {
         (TransportPeer, IpPeer(ip)) => return Ok(std.net.unmap_v4(ip)),
         (RestrictedConnector(field, ..), UnixPeer) => field,
@@ -522,8 +586,10 @@ pub fn connector_ip(field: String, raw: Bytes, head: std.http1.Head) -> Result[I
     let mut source: Option[Ip] = None
     for k in 0u64 .. head.count {
         let f = head.fields[k]
-        if std.http1.equal_ascii(list.slice(raw, f.name.start, f.name.end), string.as_bytes(
-            field)) {
+        if std.http1.equal_ascii(
+            list.slice(raw, f.name.start, f.name.end),
+            string.as_bytes(field),
+        ) {
             if source != None {
                 return Error(400)
             }

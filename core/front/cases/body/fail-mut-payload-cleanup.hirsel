@@ -20,9 +20,11 @@ fn body() -> u64 {
 }
 
 fn caught() -> u64 {
-    match isolate(fn() -> u64 {
-        body()
-    }) {
+    match isolate(
+        fn() -> u64 {
+            body()
+        },
+    ) {
         Ok(Ok(n)) => n,
         Ok(Error(_)) => 7,
         Error(_) => 9

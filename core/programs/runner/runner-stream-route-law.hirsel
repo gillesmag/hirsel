@@ -11,9 +11,12 @@ fn stream_law_next(mut remaining: u64) -> Result[Option[Bytes], ()] {
     Ok(Some(take block))
 }
 
-fn stream_law_handler(req: std.http.Request, _scratch: Region, mut body: std.http.Responder,
-    _state: HttpConnection[(), SseLawTables, ()]) -> Result[std.http.Outcome,
-    std.http.HandlerError] waits {
+fn stream_law_handler(
+    req: std.http.Request,
+    _scratch: Region,
+    mut body: std.http.Responder,
+    _state: HttpConnection[(), SseLawTables, ()],
+) -> Result[std.http.Outcome, std.http.HandlerError] waits {
     let mut block: Bytes = list.with_capacity(256u64)
     let mut length = 0u64
     loop {
@@ -34,31 +37,60 @@ fn stream_law_handler(req: std.http.Request, _scratch: Region, mut body: std.htt
     let producer = fn(take seed: std.stream.Seed, _clock: Clock) waits {
         std.stream.produce_owned(take seed, length, stream_law_next)
     }
-    let bounds = std.stream.Bounds(event_max: 256u64, producer_bytes: 8192u64,
-        producer_steps: 16384u64)
+    let bounds = std.stream.Bounds(
+        event_max: 256u64,
+        producer_bytes: 8192u64,
+        producer_steps: 16384u64,
+    )
     let stream = http_stream_response(req, 200u16, bounds, None, take producer)?
     Ok(Stream(take stream))
 }
 
 @test
-fn http_stream_route_round_trip(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
-    Result[(), ()] waits {
+fn http_stream_route_round_trip(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     let mut cfg = app_http_law_http()
     cfg.body_max = 512u64
     cfg.handler_bytes = 16384u64
     let mut app = app_http_law_app(cfg)
     app.request_bytes = Some(cfg.handler_bytes)
-    result.unwrap(std.router.add(mut app.raw, "POST", "/transfer", http_stream_route(
-        stream_law_handler, Some(STREAM_LAW_TOTAL), 65536u64)))
-    result.unwrap(std.router.add(mut app.raw, "POST", "/small", http_stream_route(
-        stream_law_handler, Some(32u64), 65536u64)))
-    let served = result.unwrap(fixture.start(app_http_law_config(c, r, tasks, n, take app,
-        trace_sink), 5000u64))
+    result
+        .unwrap(std.router.add(
+        mut app.raw,
+        "POST",
+        "/transfer",
+        http_stream_route(stream_law_handler, Some(STREAM_LAW_TOTAL), 65536u64),
+    ))
+    result
+        .unwrap(std.router.add(
+        mut app.raw,
+        "POST",
+        "/small",
+        http_stream_route(stream_law_handler, Some(32u64), 65536u64),
+    ))
+    let served = result
+        .unwrap(fixture.start(app_http_law_config(c, r, tasks, n, take app, trace_sink), 5000u64))
     let addr = app_http_law_addr(served)
-    let req = std.http_client.Request(method: "POST", target: "/transfer", headers: list.new(),
-        body: Chunked)
-    let mut client = result.unwrap(std.http_client.dial(n, addr, "a", c, req,
-        std.clock.deadline_after_ms(host.mono_ns(c), 4000u64)))
+    let req = std.http_client.Request(
+        method: "POST",
+        target: "/transfer",
+        headers: list.new(),
+        body: Chunked,
+    )
+    let mut client = result
+        .unwrap(std.http_client.dial(
+        n,
+        addr,
+        "a",
+        c,
+        req,
+        std.clock.deadline_after_ms(host.mono_ns(c), 4000u64),
+    ))
     let mut block: Bytes = list.with_capacity(256u64)
     for i in 0u64 .. STREAM_LAW_TOTAL / 256u64 {
         list.clear(mut block)
@@ -76,8 +108,8 @@ fn http_stream_route_round_trip(c: Clock, r: Random, tasks: Tasks, n: Net, trace
             break
         }
         for byte in block {
-            if received >= STREAM_LAW_TOTAL || byte != int.narrow(((STREAM_LAW_TOTAL - received +
-                255u64) / 256u64) % 251u64) {
+            if received >= STREAM_LAW_TOTAL
+                || byte != int.narrow(((STREAM_LAW_TOTAL - received + 255u64) / 256u64) % 251u64) {
                 fail("stream route returned an incorrect byte")
             }
             received += 1u64
@@ -87,23 +119,39 @@ fn http_stream_route_round_trip(c: Clock, r: Random, tasks: Tasks, n: Net, trace
         fail("stream route truncated the response")
     }
     std.http_client.close(take client)
-    let over = http_law_exchange(n, c, addr,
-        b"POST /transfer HTTP/1.1\r\nHost: a\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n8001\r\n")
+    let over = http_law_exchange(
+        n,
+        c,
+        addr,
+        b"POST /transfer HTTP/1.1\r\nHost: a\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n8001\r\n",
+    )
     if over.status != 413u16 {
         fail("stream route read beyond its last permitted chunk")
     }
-    let sibling = http_law_exchange(n, c, addr,
-        b"GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\nContent-Length: 513\r\n\r\n")
+    let sibling = http_law_exchange(
+        n,
+        c,
+        addr,
+        b"GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\nContent-Length: 513\r\n\r\n",
+    )
     if sibling.status != 413u16 {
         fail("raw sibling inherited the stream override")
     }
-    let unmatched = http_law_exchange(n, c, addr,
-        b"POST /absent HTTP/1.1\r\nHost: a\r\nConnection: close\r\nContent-Length: 513\r\n\r\n")
+    let unmatched = http_law_exchange(
+        n,
+        c,
+        addr,
+        b"POST /absent HTTP/1.1\r\nHost: a\r\nConnection: close\r\nContent-Length: 513\r\n\r\n",
+    )
     if unmatched.status != 413u16 {
         fail("unmatched path inherited the stream override")
     }
-    let tight = http_law_exchange(n, c, addr,
-        b"POST /small HTTP/1.1\r\nHost: a\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n21\r\n")
+    let tight = http_law_exchange(
+        n,
+        c,
+        addr,
+        b"POST /small HTTP/1.1\r\nHost: a\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n21\r\n",
+    )
     if tight.status != 413u16 {
         fail("tight stream route accepted a 33-byte chunk at its 32-byte limit")
     }

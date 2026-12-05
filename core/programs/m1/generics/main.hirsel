@@ -1,5 +1,9 @@
-fn run(out: Stdout, input: String, variant: String, take tx: Sender[String]) -> Result[(),
-    m1.support.Error] waits {
+fn run(
+    out: Stdout,
+    input: String,
+    variant: String,
+    take tx: Sender[String],
+) -> Result[(), m1.support.Error] waits {
     let xs_owner = m1.support.marker(tx, "list")?
     let mut xs: List[String] = list.new()
     let mut at: u64 = 0
@@ -9,17 +13,20 @@ fn run(out: Stdout, input: String, variant: String, take tx: Sender[String]) -> 
     }
     let mapped_owner = m1.support.marker(tx, "mapped")?
     let mut position: u64 = 0
-    let ys = m1.support.mapped(xs, fn(s: String) -> Result[String, m1.support.Error] {
-        position += 1
-        let site = m1.support.name("callback", position, ".string")
-        m1.support.admission(variant, site, string.byte_len(s) + 1)?
-        if s == "!error" {
-            return Error(m1.support.error(m1.support.name("Callback@", position, "")))
-        }
-        let mut t = string.from(s)
-        string.push(mut t, "!")
-        Ok(take t)
-    })?
+    let ys = m1.support.mapped(
+        xs,
+        fn(s: String) -> Result[String, m1.support.Error] {
+            position += 1
+            let site = m1.support.name("callback", position, ".string")
+            m1.support.admission(variant, site, string.byte_len(s) + 1)?
+            if s == "!error" {
+                return Error(m1.support.error(m1.support.name("Callback@", position, "")))
+            }
+            let mut t = string.from(s)
+            string.push(mut t, "!")
+            Ok(take t)
+        },
+    )?
     let map_owner = m1.support.marker(tx, "map")?
     let mut counts: Map[String, u64] = map.new()
     let mut i: u64 = 0
@@ -33,16 +40,26 @@ fn run(out: Stdout, input: String, variant: String, take tx: Sender[String]) -> 
         if n == 0 {
             map.insert(mut counts, string.from(w), 1)
         } else {
-            let _ = map.update(mut counts, w, fn(mut v: u64) {
-                v += 1
-            })
+            let _ = map.update(
+                mut counts,
+                w,
+                fn(mut v: u64) {
+                    v += 1
+                },
+            )
         }
     }
     let mut rendered = string.new()
     string.push(mut rendered, "long=")
-    string.push_u64(mut rendered, m1.support.count_if(ys, fn(s: String) -> bool {
-        string.byte_len(s) >= 6
-    }))
+    string.push_u64(
+        mut rendered,
+        m1.support.count_if(
+            ys,
+            fn(s: String) -> bool {
+                string.byte_len(s) >= 6
+            },
+        ),
+    )
     string.push(mut rendered, " bytes=")
     string.push_u64(mut rendered, total)
     string.push(mut rendered, "\n")

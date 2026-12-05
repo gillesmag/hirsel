@@ -39,8 +39,15 @@ pub type Violation {
 }
 
 pub fn new(seed: u64) -> History noalloc {
-    History(seed, values: map.new(), commits: map.new(), writes: map.new(), reads: map.new(),
-        acknowledged: 0, visible: 0)
+    History(
+        seed,
+        values: map.new(),
+        commits: map.new(),
+        writes: map.new(),
+        reads: map.new(),
+        acknowledged: 0,
+        visible: 0,
+    )
 }
 
 /// Index the law's projection of the committed state by its version.
@@ -48,8 +55,12 @@ pub fn model(mut history: History, version: u64, take value: Bytes) {
     map.insert(mut history.values, version, take value)
 }
 
-fn violation(history: History, anomaly: Anomaly, expected: u64, observed: u64) -> Result[(),
-    Violation] noalloc {
+fn violation(
+    history: History,
+    anomaly: Anomaly,
+    expected: u64,
+    observed: u64,
+) -> Result[(), Violation] noalloc {
     Error(Violation(seed: history.seed, anomaly, expected, observed))
 }
 
@@ -70,8 +81,12 @@ fn known(versions: Map[u64, u64], session: u64) -> u64 noalloc {
 
 /// Record a committed operation from the commit witness. Key the whole
 /// idempotency identity, including stream and position for stream calls.
-pub fn committed(mut history: History, take key: Bytes, version: u64, take value: Bytes) -> Result[
-    (), Violation] {
+pub fn committed(
+    mut history: History,
+    take key: Bytes,
+    version: u64,
+    take value: Bytes,
+) -> Result[(), Violation] {
     if let Some((old, _)) = map.get(history.commits, key) {
         return violation(history, RetryDuplicate, old, version)
     }
@@ -81,8 +96,13 @@ pub fn committed(mut history: History, take key: Bytes, version: u64, take value
 
 /// Observe a committed reply or a retry of one. Pass None when a retry for
 /// a committed key returns a missing result.
-pub fn reply(mut history: History, session: u64, key: Bytes, at: u64, value: Option[Bytes]) ->
-    Result[(), Violation] {
+pub fn reply(
+    mut history: History,
+    session: u64,
+    key: Bytes,
+    at: u64,
+    value: Option[Bytes],
+) -> Result[(), Violation] {
     let Some((version, wanted)) = map.get(history.commits, key) else {
         return violation(history, RetryResult, 0, at)
     }
@@ -107,15 +127,19 @@ pub fn request(history: History, session: u64, mode: Mode) -> Request noalloc {
 
 /// Check a delivered read or subscription round. Typed refusals provide no
 /// observation and leave the client's floor in place for the next request.
-pub fn read(mut history: History, started: Request, at: u64, value: Bytes) -> Result[(),
-    Violation] {
+pub fn read(
+    mut history: History,
+    started: Request,
+    at: u64,
+    value: Bytes,
+) -> Result[(), Violation] {
     let previous = known(history.reads, started.session)
     if at < previous {
         return violation(history, NonMonotone, previous, at)
     }
     match started.mode {
-        Fresh if at < started.written => return violation(history, ReadYourWrites, started.written,
-            at),
+        Fresh if at
+            < started.written => return violation(history, ReadYourWrites, started.written, at),
         Fresh if at < started.fresh => return violation(history, Freshness, started.fresh, at),
         AtLeast(floor) if at < floor => return violation(history, Freshness, floor, at),
         Follower(floor) if at < floor => return violation(history, StaleFollower, floor, at),
@@ -150,17 +174,20 @@ pub fn check(verdict: Result[(), Violation]) {
     let mut message = string.from("sim.history violation seed=")
     string.push_u64(mut message, bad.seed)
     string.push(mut message, " class=")
-    string.push(mut message, match bad.anomaly {
-        NonMonotone => "non-monotone",
-        ReadYourWrites => "read-your-writes",
-        Freshness => "freshness",
-        OutputGate => "output-gate",
-        StaleFollower => "stale-follower",
-        RetryDuplicate => "retry-duplicate",
-        RetryLost => "retry-lost",
-        RetryResult => "retry-result",
-        ModelMismatch => "model-mismatch",
-    })
+    string.push(
+        mut message,
+        match bad.anomaly {
+            NonMonotone => "non-monotone",
+            ReadYourWrites => "read-your-writes",
+            Freshness => "freshness",
+            OutputGate => "output-gate",
+            StaleFollower => "stale-follower",
+            RetryDuplicate => "retry-duplicate",
+            RetryLost => "retry-lost",
+            RetryResult => "retry-result",
+            ModelMismatch => "model-mismatch",
+        },
+    )
     string.push(mut message, " expected=")
     string.push_u64(mut message, bad.expected)
     string.push(mut message, " observed=")

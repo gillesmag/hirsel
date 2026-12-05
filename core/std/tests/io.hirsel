@@ -292,12 +292,14 @@ fn invalid_utf8_then_next(d: Dir) -> bool waits {
 // Out allocation raises Capacity before the host sees a write.
 // expect: run out_capacity_returns_before_issue(out) = true
 fn out_capacity_returns_before_issue(o: Stdout) -> bool {
-    let res = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 0 {
-            let _ = io.out(o, 3)
-            0
-        }
-    })
+    let res = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 0 {
+                let _ = io.out(o, 3)
+                0
+            }
+        },
+    )
     match caught(take res) {
         Some(c) => c.requested == 8 && c.available == 0,
         None => false,
@@ -420,13 +422,18 @@ fn buffered_raw_lines(d: Dir) -> bool waits {
     let mut reader = io.buffered_input(File(take f), 3)
     let mut output: Bytes = list.new()
     list.push(mut output, b'!')
-    if !result.unwrap(io.read_until_lf(mut reader, mut output)) || list.len(output) != 5 ||
-        output[0] != b'!' || output[1] != 255u8 || output[2] != b'a' || output[3] != b'b' ||
-        output[4] != b'\n' {
+    if !result.unwrap(io.read_until_lf(mut reader, mut output))
+        || list.len(output) != 5
+        || output[0] != b'!'
+        || output[1] != 255u8
+        || output[2] != b'a'
+        || output[3] != b'b'
+        || output[4] != b'\n' {
         return false
     }
-    if !result.unwrap(io.read_until_lf(mut reader, mut output)) || list.len(output) != 6 ||
-        output[5] != b'z' {
+    if !result.unwrap(io.read_until_lf(mut reader, mut output))
+        || list.len(output) != 6
+        || output[5] != b'z' {
         return false
     }
     !result.unwrap(io.read_until_lf(mut reader, mut output)) && list.len(output) == 6
@@ -536,9 +543,11 @@ fn formatted_boundaries(o: Stdout) -> bool waits {
     result.unwrap(io.flush(mut direct))
     result.unwrap(io.write(mut direct, "|"))
     let mut exact = io.out(o, 6)
-    result.unwrap(bound bytes 0 {
-        result.unwrap(format.write(mut exact, "é:\(n:03d)"))
-    })
+    result.unwrap(
+        bound bytes 0 {
+            result.unwrap(format.write(mut exact, "é:\(n:03d)"))
+        },
+    )
     if list.compare_bytes(io.pending(exact), string.as_bytes("é:007")) != Equal {
         return false
     }

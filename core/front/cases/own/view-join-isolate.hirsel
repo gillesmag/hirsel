@@ -50,10 +50,12 @@ fn boom(m: Mark) -> u64 {
 fn h(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
-    boom(match c {
-        1 => view a,
-        _ => me(mk(4))
-    })
+    boom(
+        match c {
+            1 => view a,
+            _ => me(mk(4))
+        },
+    )
 }
 
 fn h_let(c: u64) -> u64 {
@@ -69,9 +71,11 @@ fn h_let(c: u64) -> u64 {
 }
 
 fn isolated(c: u64) -> u64 {
-    let r = isolate(fn() -> u64 {
-        h(c)
-    })
+    let r = isolate(
+        fn() -> u64 {
+            h(c)
+        },
+    )
     match r {
         Ok(Ok(x)) => x,
         Ok(Error(_)) => 77,
@@ -80,9 +84,11 @@ fn isolated(c: u64) -> u64 {
 }
 
 fn isolated_let(c: u64) -> u64 {
-    let r = isolate(fn() -> u64 {
-        h_let(c)
-    })
+    let r = isolate(
+        fn() -> u64 {
+            h_let(c)
+        },
+    )
     match r {
         Ok(Ok(x)) => x,
         Ok(Error(_)) => 77,

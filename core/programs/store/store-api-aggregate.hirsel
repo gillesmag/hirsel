@@ -44,46 +44,95 @@ type AggregateExtractor[G, K, V]: send {
 /// Declares an aggregate over `t`: `by` gives each row its groups and
 /// values. Under Migrate a new or changed aggregate is built from the
 /// table's rows; reads of it refuse with NotReady until it is Public.
-pub fn aggregate[G, K, V](mut d: Declare, mut t: TableDecl[K, V], name: String, by: StaticFn[fn(K,
-    V) -> Result[List[(G, u64)], Capacity]], take key: std.codec.Key[G]) -> Result[Aggregate[G],
-    Error] {
-    let groups = declare_groups(mut d, t, name, by, key, CountSum, scoped fn(
-        record: indexes.Catalog) -> indexes.IndexRegistration {
-        aggregate_binding(t.handle, record, by, key)
-    })?
+pub fn aggregate[G, K, V](
+    mut d: Declare,
+    mut t: TableDecl[K, V],
+    name: String,
+    by: StaticFn[fn(K, V) -> Result[List[(G, u64)], Capacity]],
+    take key: std.codec.Key[G],
+) -> Result[Aggregate[G], Error] {
+    let groups = declare_groups(
+        mut d,
+        t,
+        name,
+        by,
+        key,
+        CountSum,
+        scoped fn(record: indexes.Catalog) -> indexes.IndexRegistration {
+            aggregate_binding(t.handle, record, by, key)
+        },
+    )?
     Ok(Aggregate(groups: take groups, key: key))
 }
 
-fn declare_groups[K, V, F, D](mut d: Declare, t: TableDecl[K, V], name: String, by: StaticFn[F],
-    description: std.codec.Key[D], encoding: indexes.GroupFormat, bind: scoped fn(
-    indexes.Catalog) -> indexes.IndexRegistration) -> Result[GroupIndex, Error] {
+fn declare_groups[K, V, F, D](
+    mut d: Declare,
+    t: TableDecl[K, V],
+    name: String,
+    by: StaticFn[F],
+    description: std.codec.Key[D],
+    encoding: indexes.GroupFormat,
+    bind: scoped fn(indexes.Catalog) -> indexes.IndexRegistration,
+) -> Result[GroupIndex, Error] {
     active_table(d, t)?
     d.failed = true
     failure_result_from_rep(catalog.declaration_name(name))?
     let lookup_key = failure_result_from_rep(catalog.catalog_index_key(t.handle.id, name))?
-    let (take revision, ends) = index_revision(d.versioned, by, t.handle, description,
-        std.codec.of_unit())?
+    let (
+        take revision,
+        ends,
+    ) = index_revision(d.versioned, by, t.handle, description, std.codec.of_unit())?
     let mut key_schema: Bytes = list.new()
     std.codec.key_schema(description, mut key_schema) ?=> |_| Schema(0)
-    let mut proposed = indexes.Catalog(record: CatalogIndex(indexes.IndexRecord(
-        shape: Groups(encoding), payload_schemas: list.new(), projection: None,
-        state: Backfilling(None))), id: d.plan.schema.next_table, owner: t.handle.id, epoch: 1,
-        key: take key_schema, schemas: list.new(), next: 0,
-        by: failure_result_from_rep(types.copied(code.identity(by)))?, revision: take revision)
+    let mut proposed = indexes.Catalog(
+        record: CatalogIndex(indexes.IndexRecord(
+            shape: Groups(encoding),
+            payload_schemas: list.new(),
+            projection: None,
+            state: Backfilling(None),
+        )),
+        id: d.plan.schema.next_table,
+        owner: t.handle.id,
+        epoch: 1,
+        key: take key_schema,
+        schemas: list.new(),
+        next: 0,
+        by: failure_result_from_rep(types.copied(code.identity(by)))?,
+        revision: take revision,
+    )
     let existing = existing_index_record(d, lookup_key, name)?
-    let rebuilt_for = settle_index_record(mut d, lookup_key, name, take existing, mut proposed,
-        ends)?
+    let rebuilt_for = settle_index_record(
+        mut d,
+        lookup_key,
+        name,
+        take existing,
+        mut proposed,
+        ends,
+    )?
     let schema_binding = bind(proposed)
-    build_declared_record(mut d, t.handle.store, t.handle.id, t.handle.catalog_key, lookup_key,
-        name, proposed, indexes.binding_extractor(schema_binding), take rebuilt_for)?
+    build_declared_record(
+        mut d,
+        t.handle.store,
+        t.handle.id,
+        t.handle.catalog_key,
+        lookup_key,
+        name,
+        proposed,
+        indexes.binding_extractor(schema_binding),
+        take rebuilt_for,
+    )?
     let public = match pages.get_page_row(d.plan.schema.roots.catalog, lookup_key) {
         Some(raw) => catalog.record_public(raw),
         None => false,
     }
-    let handle = GroupIndex(encoding: encoding, store: t.handle.store, id: proposed.id,
+    let handle = GroupIndex(
+        encoding: encoding,
+        store: t.handle.store,
+        id: proposed.id,
         catalog_key: failure_result_from_rep(catalog.catalog_key_handle(take lookup_key))?,
         catalog_page: failure_result_from_rep(catalog.catalog_page(d.plan.schema.roots.catalog))?,
-        public: public)
+        public: public,
+    )
     if let Follower = d.mode {} else {
         indexes.add_binding(mut d.plan.bindings, take schema_binding)
     }
@@ -94,9 +143,20 @@ fn declare_groups[K, V, F, D](mut d: Declare, t: TableDecl[K, V], name: String, 
 
 /// The totals of group `g`; a group no row is in has count and sum 0.
 pub fn totals[G](tx: Tx, a: Aggregate[G], g: G) -> Result[Totals, Error] {
-    let (members, sum) = failure_result_from_rep(txn.read_totals(tx.inner,
-        types.StoreKey(hi: a.groups.store.hi, lo: a.groups.store.lo), a.groups.catalog_key,
-        a.groups.catalog_page, a.groups.id, a.groups.public, a.key, g, point_event))?
+    let (
+        members,
+        sum,
+    ) = failure_result_from_rep(txn.read_totals(
+        tx.inner,
+        types.StoreKey(hi: a.groups.store.hi, lo: a.groups.store.lo),
+        a.groups.catalog_key,
+        a.groups.catalog_page,
+        a.groups.id,
+        a.groups.public,
+        a.key,
+        g,
+        point_event,
+    ))?
     Ok(Totals(count: members, sum: sum))
 }
 
@@ -106,8 +166,8 @@ fn stored_totals(encoding: indexes.GroupFormat, raw: Bytes) -> Result[Totals, Er
 }
 
 fn group_of[G](key: std.codec.Key[G], row: Bytes) -> Result[G, Error] {
-    failure_result_from_rep(
-        catalog.decoded(std.codec.decode_key(key, list.slice(row, 4, list.len(row)))))
+    failure_result_from_rep(catalog
+        .decoded(std.codec.decode_key(key, list.slice(row, 4, list.len(row)))))
 }
 
 pub opaque scoped type GroupEntries[G] {
@@ -122,19 +182,39 @@ pub opaque scoped type GroupEntries[G] {
 }
 
 /// The groups from `lo` to `hi` that hold a row, in group key order, with their totals.
-pub fn group_range[G](tx: Tx, a: Aggregate[G], lo: Bound[G], hi: Bound[G]) -> Result[GroupEntries[
-    G], Error] in tx {
-    failure_result_from_rep(txn.check_index_read(tx.inner,
-        types.StoreKey(hi: a.groups.store.hi, lo: a.groups.store.lo), a.groups.catalog_key,
-        a.groups.catalog_page, a.groups.id, a.groups.public))?
+pub fn group_range[G](
+    tx: Tx,
+    a: Aggregate[G],
+    lo: Bound[G],
+    hi: Bound[G],
+) -> Result[GroupEntries[G], Error] in tx {
+    failure_result_from_rep(txn.check_index_read(
+        tx.inner,
+        types.StoreKey(hi: a.groups.store.hi, lo: a.groups.store.lo),
+        a.groups.catalog_key,
+        a.groups.catalog_page,
+        a.groups.id,
+        a.groups.public,
+    ))?
     let low = index_bound(a.groups.id, a.key, lo, false)?
     let high = index_bound(a.groups.id, a.key, hi, true)?
     let tree = failure_result_from_rep(txn.transaction_collection_pages(tx.inner))?
-    let input = read.TieredReadInput(attempt: txn.tx_attempt(tx.inner), pins: txn.tx_pins(tx.inner),
-        below: txn.tx_below(tx.inner), ops: txn.tx_ops(tx.inner))
-    Ok(GroupEntries(cursor: read.entry_cursor(take tree), read: take input,
-        reads: txn.tx_reads(tx.inner), low: take low, high: take high, id: a.groups.id,
-        encoding: a.groups.encoding, key: a.key))
+    let input = read.TieredReadInput(
+        attempt: txn.tx_attempt(tx.inner),
+        pins: txn.tx_pins(tx.inner),
+        below: txn.tx_below(tx.inner),
+        ops: txn.tx_ops(tx.inner),
+    )
+    Ok(GroupEntries(
+        cursor: read.entry_cursor(take tree),
+        read: take input,
+        reads: txn.tx_reads(tx.inner),
+        low: take low,
+        high: take high,
+        id: a.groups.id,
+        encoding: a.groups.encoding,
+        key: a.key,
+    ))
 }
 
 /// The next group of a `group_range` read. It records the span up to and including that group,
@@ -143,17 +223,31 @@ pub fn next_group[G](mut r: GroupEntries[G]) -> Result[Option[(G, Totals)], Erro
     step_group(mut r.cursor, r.read, r.reads, mut r.low, r.high, r.id, r.encoding, r.key)
 }
 
-fn step_group[G](mut cursor: read.EntryCursor, input: read.TieredReadInput, reads: Option[View[
-    core.Log[Read]]], mut low: Bytes, high: Bytes, id: u32, encoding: indexes.GroupFormat,
-    key: std.codec.Key[G]) -> Result[Option[(G, Totals)], Error] {
-    let row = failure_result_from_rep(read.step_entry(mut cursor, input, scoped fn(
-        take start: Bytes, take end: Bytes) {
-        if let Some(logged) = reads {
-            log.append(logged, Span(take start, take end))
-        }
-    }, mut low, high, id, scoped fn(row_key: Bytes, raw: Bytes) -> Result[(G, Totals), Error] {
-        Ok((group_of(key, row_key)?, stored_totals(encoding, raw)?))
-    }))?
+fn step_group[G](
+    mut cursor: read.EntryCursor,
+    input: read.TieredReadInput,
+    reads: Option[View[core.Log[Read]]],
+    mut low: Bytes,
+    high: Bytes,
+    id: u32,
+    encoding: indexes.GroupFormat,
+    key: std.codec.Key[G],
+) -> Result[Option[(G, Totals)], Error] {
+    let row = failure_result_from_rep(read.step_entry(
+        mut cursor,
+        input,
+        scoped fn(take start: Bytes, take end: Bytes) {
+            if let Some(logged) = reads {
+                log.append(logged, Span(take start, take end))
+            }
+        },
+        mut low,
+        high,
+        id,
+        scoped fn(row_key: Bytes, raw: Bytes) -> Result[(G, Totals), Error] {
+            Ok((group_of(key, row_key)?, stored_totals(encoding, raw)?))
+        },
+    ))?
     match take row {
         Some(take result) => Ok(Some((take result)?)),
         None => Ok(None),
@@ -165,8 +259,13 @@ pub fn groups_ready[G](s: Snapshot, a: Aggregate[G]) -> Result[(), Error] {
     if !types.same(s.store.hi, s.store.lo, a.groups.store.hi, a.groups.store.lo) {
         return Error(Foreign)
     }
-    failure_result_from_rep(catalog.index_readable(s.roots, a.groups.catalog_key,
-        a.groups.catalog_page, a.groups.id, a.groups.public))
+    failure_result_from_rep(catalog.index_readable(
+        s.roots,
+        a.groups.catalog_key,
+        a.groups.catalog_page,
+        a.groups.id,
+        a.groups.public,
+    ))
 }
 
 /// The totals of group `g` at `s`; a group no row is in has count and sum 0.
@@ -176,12 +275,17 @@ pub fn totals_at[G](r: Reader, s: Snapshot, a: Aggregate[G], g: G) -> Result[Tot
     let mut key = failure_result_from_rep(catalog.prefix(a.groups.id))?
     std.codec.encode_key(a.key, mut key, g)
     let encoding = a.groups.encoding
-    snapshot_point(r, s, key, scoped fn(stored: Option[View[Bytes]]) -> Result[Totals, Error] {
-        match stored {
-            Some(raw) => stored_totals(encoding, raw),
-            None => Ok(Totals(count: 0u64, sum: 0u64)),
-        }
-    })
+    snapshot_point(
+        r,
+        s,
+        key,
+        scoped fn(stored: Option[View[Bytes]]) -> Result[Totals, Error] {
+            match stored {
+                Some(raw) => stored_totals(encoding, raw),
+                None => Ok(Totals(count: 0u64, sum: 0u64)),
+            }
+        },
+    )
 }
 
 pub opaque type GroupRows[G]: send {
@@ -191,17 +295,27 @@ pub opaque type GroupRows[G]: send {
 }
 
 /// The groups from `lo` to `hi` that hold a row at `s`, in group key order.
-pub fn group_scan[G](r: Reader, s: Snapshot, a: Aggregate[G], lo: Bound[G], hi: Bound[G]) -> Result[
-    GroupRows[G], Error] waits {
+pub fn group_scan[G](
+    r: Reader,
+    s: Snapshot,
+    a: Aggregate[G],
+    lo: Bound[G],
+    hi: Bound[G],
+) -> Result[GroupRows[G], Error] waits {
     groups_ready(s, a)?
     let low = index_bound(a.groups.id, a.key, lo, false)?
     let high = index_bound(a.groups.id, a.key, hi, true)?
-    Ok(GroupRows(rows: open_span_changes(r, s, low, high)?, encoding: a.groups.encoding,
-        key: a.key))
+    Ok(GroupRows(
+        rows: open_span_changes(r, s, low, high)?,
+        encoding: a.groups.encoding,
+        key: a.key,
+    ))
 }
 
-pub fn next_group_at[G](r: Reader, mut rows: GroupRows[G]) -> Result[Option[(G, Totals)],
-    Error] waits {
+pub fn next_group_at[G](
+    r: Reader,
+    mut rows: GroupRows[G],
+) -> Result[Option[(G, Totals)], Error] waits {
     let Some(take found) = next_span_change(r, mut rows.rows)? else {
         return Ok(None)
     }
@@ -228,15 +342,17 @@ pub fn group_schemas[G](a: Aggregate[G]) -> Result[RowSchemas, Error] {
 
 /// The data-tree span of the groups from `lo` to `hi`.
 pub fn group_span[G](a: Aggregate[G], lo: Bound[G], hi: Bound[G]) -> Result[Read, Error] {
-    Ok(Span(index_bound(a.groups.id, a.key, lo, false)?, index_bound(a.groups.id, a.key, hi,
-        true)?))
+    Ok(Span(
+        index_bound(a.groups.id, a.key, lo, false)?,
+        index_bound(a.groups.id, a.key, hi, true)?,
+    ))
 }
 
 /// The value a publisher sends for a Change of a group row: its `Totals` in the built-in
 /// codec. A key of another collection is `Missing("aggregate")`.
 pub fn published_group[G](a: Aggregate[G], c: Change) -> Result[Option[Bytes], Error] {
-    if list.len(c.tree_key) < 4 || list.slice(c.tree_key, 0, 4) != failure_result_from_rep(
-        catalog.prefix(a.groups.id))? {
+    if list.len(c.tree_key) < 4
+        || list.slice(c.tree_key, 0, 4) != failure_result_from_rep(catalog.prefix(a.groups.id))? {
         return Error(Missing("aggregate"))
     }
     let Some(raw) = view c.value else {
@@ -244,8 +360,8 @@ pub fn published_group[G](a: Aggregate[G], c: Change) -> Result[Option[Bytes], E
     }
     let totals_codec: std.codec.Codec[Totals] = std.codec.of()
     let mut out: Bytes = list.with_capacity(16)
-    std.codec.encode(totals_codec, mut out, stored_totals(a.groups.encoding, raw)?) ?=> |_| Limit(
-        Value)
+    std.codec.encode(totals_codec, mut out, stored_totals(a.groups.encoding, raw)?)
+        ?=> |_| Limit(Value)
     Ok(Some(take out))
 }
 
@@ -268,22 +384,42 @@ pub fn rebuild_aggregate[G](mut db: Db, a: Aggregate[G]) -> Result[(), Error] wa
     Ok(())
 }
 
-fn aggregate_binding[G, K, V](t: Table[K, V], record: indexes.Catalog, by: StaticFn[fn(K, V) ->
-    Result[List[(G, u64)], Capacity]], key: std.codec.Key[G]) -> indexes.IndexRegistration {
-    let extractor: AggregateExtractor[G, K, V] = AggregateExtractor(table: clone(t), id: record.id,
-        key: key, by: by)
-    let extract: own[send] fn(Bytes, Bytes) -> Result[indexes.IndexValue, types.Failure] = fn(
-        raw: Bytes, primary: Bytes) -> Result[indexes.IndexValue, types.Failure] {
+fn aggregate_binding[G, K, V](
+    t: Table[K, V],
+    record: indexes.Catalog,
+    by: StaticFn[fn(K, V) -> Result[List[(G, u64)], Capacity]],
+    key: std.codec.Key[G],
+) -> indexes.IndexRegistration {
+    let extractor: AggregateExtractor[
+        G,
+        K,
+        V,
+    ] = AggregateExtractor(table: clone(t), id: record.id, key: key, by: by)
+    let extract: own[send] fn(
+        Bytes,
+        Bytes,
+    ) -> Result[
+        indexes.IndexValue,
+        types.Failure,
+    ] = fn(raw: Bytes, primary: Bytes) -> Result[indexes.IndexValue, types.Failure] {
         failure_result_to_rep(extract_aggregate(extractor, raw, primary))
     }
-    indexes.index_registration(t.id, t.readers.current, record, take extract,
-        indexes.entry_key_end(key))
+    indexes.index_registration(
+        t.id,
+        t.readers.current,
+        record,
+        take extract,
+        indexes.entry_key_end(key),
+    )
 }
 
 // A row's groups as sorted, distinct keys, with each group's summed value
 // at the same position in `sums`.
-fn extract_aggregate[G, K, V](extractor: AggregateExtractor[G, K, V], raw: Bytes, primary: Bytes) ->
-    Result[indexes.IndexValue, Error] {
+fn extract_aggregate[G, K, V](
+    extractor: AggregateExtractor[G, K, V],
+    raw: Bytes,
+    primary: Bytes,
+) -> Result[indexes.IndexValue, Error] {
     let t = view extractor.table
     let k = failure_result_from_rep(catalog.decoded(std.codec.decode_key(t.key, primary)))?
     let v = row_value(t.readers, t.id, raw)?

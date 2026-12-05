@@ -20,23 +20,25 @@ pub fn classify(p: ReleasePolicy) -> protocol.RetryClass noalloc {
     }
 }
 
-pub type Outcome[H: key + shareable, R: key + shareable]: codec + send =
+pub type Outcome[
+    H: key + shareable,
+    R: key + shareable,
+]: codec + send =
     Created(protocol.Checkout[H, R])
     | Duplicate(protocol.Checkout[H, R])
     | RefusedCapacity
     | RefusedLimit
     | Undecided
 
-pub type Reply[H: key + shareable, R: key + shareable]: codec + send =
-    Answer(protocol.Consumption[H, R])
-    | Unanswered
-    | Gone(bool)
+pub type Reply[
+    H: key + shareable,
+    R: key + shareable,
+]: codec + send = Answer(protocol.Consumption[H, R]) | Unanswered | Gone(bool)
 
-type Phase[H: key + shareable, R: key + shareable]: codec =
-    New
-    | Placing
-    | Waiting(protocol.Credit[H, R], bool)
-    | Finished
+type Phase[
+    H: key + shareable,
+    R: key + shareable,
+]: codec = New | Placing | Waiting(protocol.Credit[H, R], bool) | Finished
 
 pub type State[H: key + shareable, R: key + shareable, C: key + shareable]: codec {
     attempt: protocol.Attempt,
@@ -53,7 +55,11 @@ pub type State[H: key + shareable, R: key + shareable, C: key + shareable]: code
 
 pub type Miss: codec + key + send = NoCredit | NoRight
 
-pub type Event[H: key + shareable, R: key + shareable, C: key + shareable]: codec + send =
+pub type Event[
+    H: key + shareable,
+    R: key + shareable,
+    C: key + shareable,
+]: codec + send =
     Begin
     | Placed(u64, protocol.Credit[H, R])
     | PlacementMiss(u64, Miss, Option[C])
@@ -66,7 +72,11 @@ pub type Event[H: key + shareable, R: key + shareable, C: key + shareable]: code
     | Crash
     | BoundExhausted
 
-pub type Action[H: key + shareable, R: key + shareable, C: key + shareable]: codec + send =
+pub type Action[
+    H: key + shareable,
+    R: key + shareable,
+    C: key + shareable,
+]: codec + send =
     Find(C, u64, u64, u64, bool)
     | Send(u64, protocol.Credit[H, R], protocol.Attempt, protocol.RetryClass)
     | Recover(u64, protocol.Credit[H, R], protocol.Attempt)
@@ -75,8 +85,9 @@ pub type Action[H: key + shareable, R: key + shareable, C: key + shareable]: cod
 
 pub type Key[H: key + shareable]: codec + send = Invocation | Target(H)
 
-pub fn keys[H: key + shareable, R: key + shareable, C: key + shareable](ev: Event[H, R, C]) -> List[
-    Key[H]] {
+pub fn keys[H: key + shareable, R: key + shareable, C: key + shareable](
+    ev: Event[H, R, C],
+) -> List[Key[H]] {
     let mut out: List[Key[H]] = list.new()
     list.push(mut out, Invocation)
     match ev {
@@ -92,20 +103,39 @@ pub fn keys[H: key + shareable, R: key + shareable, C: key + shareable](ev: Even
 }
 
 /// The shell routes inbound spill to an invocation with spilled = true.
-pub fn init[H: key + shareable, R: key + shareable, C: key + shareable](take cell: C, class_id: u64,
-    attempt: protocol.Attempt, policy: ReleasePolicy, spilled: bool) -> State[H, R, C] {
-    State(attempt: attempt, retry: classify(policy), class_id: class_id, cell: take cell,
-        spilled: spilled, exchanges: 0, probe: 0, uncertain: false, limit_seen: false, phase: New)
+pub fn init[H: key + shareable, R: key + shareable, C: key + shareable](
+    take cell: C,
+    class_id: u64,
+    attempt: protocol.Attempt,
+    policy: ReleasePolicy,
+    spilled: bool,
+) -> State[H, R, C] {
+    State(
+        attempt: attempt,
+        retry: classify(policy),
+        class_id: class_id,
+        cell: take cell,
+        spilled: spilled,
+        exchanges: 0,
+        probe: 0,
+        uncertain: false,
+        limit_seen: false,
+        phase: New,
+    )
 }
 
-fn finish[H: key + shareable, R: key + shareable, C: key + shareable](mut s: State[H, R, C],
-    take outcome: Outcome[H, R], mut out: List[Action[H, R, C]]) {
+fn finish[H: key + shareable, R: key + shareable, C: key + shareable](
+    mut s: State[H, R, C],
+    take outcome: Outcome[H, R],
+    mut out: List[Action[H, R, C]],
+) {
     s.phase = Finished
     list.push(mut out, Finish(take outcome))
 }
 
-fn refusal[H: key + shareable, R: key + shareable, C: key + shareable](s: State[H, R, C]) ->
-    Outcome[H, R] noalloc {
+fn refusal[H: key + shareable, R: key + shareable, C: key + shareable](
+    s: State[H, R, C],
+) -> Outcome[H, R] noalloc {
     if s.uncertain {
         Undecided
     } else if s.limit_seen {
@@ -115,8 +145,10 @@ fn refusal[H: key + shareable, R: key + shareable, C: key + shareable](s: State[
     }
 }
 
-fn place[H: key + shareable, R: key + shareable, C: key + shareable](mut s: State[H, R, C],
-    mut out: List[Action[H, R, C]]) {
+fn place[H: key + shareable, R: key + shareable, C: key + shareable](
+    mut s: State[H, R, C],
+    mut out: List[Action[H, R, C]],
+) {
     if s.probe == 5 {
         let outcome = refusal(s)
         finish(mut s, take outcome, mut out)
@@ -127,8 +159,11 @@ fn place[H: key + shareable, R: key + shareable, C: key + shareable](mut s: Stat
     list.push(mut out, Find(clone(s.cell), s.probe, s.class_id, s.attempt.principal, s.spilled))
 }
 
-fn retry_after_refusal[H: key + shareable, R: key + shareable, C: key + shareable](mut s: State[H,
-    R, C], limit: bool, mut out: List[Action[H, R, C]]) {
+fn retry_after_refusal[H: key + shareable, R: key + shareable, C: key + shareable](
+    mut s: State[H, R, C],
+    limit: bool,
+    mut out: List[Action[H, R, C]],
+) {
     s.limit_seen = limit
     if s.exchanges < 3 {
         place(mut s, mut out)
@@ -138,15 +173,20 @@ fn retry_after_refusal[H: key + shareable, R: key + shareable, C: key + shareabl
     }
 }
 
-fn send[H: key + shareable, R: key + shareable, C: key + shareable](mut s: State[H, R, C],
-    take credit: protocol.Credit[H, R], mut out: List[Action[H, R, C]]) {
+fn send[H: key + shareable, R: key + shareable, C: key + shareable](
+    mut s: State[H, R, C],
+    take credit: protocol.Credit[H, R],
+    mut out: List[Action[H, R, C]],
+) {
     s.exchanges += 1
     list.push(mut out, Send(s.exchanges, clone(credit), s.attempt, s.retry))
     s.phase = Waiting(take credit, false)
 }
 
-fn unanswered[H: key + shareable, R: key + shareable, C: key + shareable](mut s: State[H, R, C],
-    mut out: List[Action[H, R, C]]) {
+fn unanswered[H: key + shareable, R: key + shareable, C: key + shareable](
+    mut s: State[H, R, C],
+    mut out: List[Action[H, R, C]],
+) {
     s.uncertain = true
     if s.exchanges == 3 {
         finish(mut s, Undecided, mut out)
@@ -162,8 +202,11 @@ fn unanswered[H: key + shareable, R: key + shareable, C: key + shareable](mut s:
     }
 }
 
-fn reply[H: key + shareable, R: key + shareable, C: key + shareable](mut s: State[H, R, C],
-    take answer: Reply[H, R], mut out: List[Action[H, R, C]]) {
+fn reply[H: key + shareable, R: key + shareable, C: key + shareable](
+    mut s: State[H, R, C],
+    take answer: Reply[H, R],
+    mut out: List[Action[H, R, C]],
+) {
     let Some(pinned) = waiting(s) else {
         return
     }
@@ -181,8 +224,10 @@ fn reply[H: key + shareable, R: key + shareable, C: key + shareable](mut s: Stat
         },
         Answer(Replayed(take checkout)) => {
             let same = match s.phase {
-                Waiting(target, _) => checkout.credit.host == target.host && checkout.credit.run ==
-                    target.run,
+                Waiting(
+                    target,
+                    _,
+                ) => checkout.credit.host == target.host && checkout.credit.run == target.run,
                 _ => false,
             }
             if same && checkout.principal == s.attempt.principal {
@@ -224,16 +269,22 @@ fn reply[H: key + shareable, R: key + shareable, C: key + shareable](mut s: Stat
     }
 }
 
-fn waiting[H: key + shareable, R: key + shareable, C: key + shareable](s: State[H, R, C]) -> Option[
-    bool] noalloc {
+fn waiting[H: key + shareable, R: key + shareable, C: key + shareable](
+    s: State[H, R, C],
+) -> Option[bool] noalloc {
     match s.phase {
         Waiting(_, pinned) => Some(pinned),
         _ => None,
     }
 }
 
-fn placement_finished[H: key + shareable, R: key + shareable, C: key + shareable](mut s: State[H, R,
-    C], probe: u64, cause: Miss, take remote: Option[C], mut out: List[Action[H, R, C]]) {
+fn placement_finished[H: key + shareable, R: key + shareable, C: key + shareable](
+    mut s: State[H, R, C],
+    probe: u64,
+    cause: Miss,
+    take remote: Option[C],
+    mut out: List[Action[H, R, C]],
+) {
     if let Placing = s.phase {
         if probe == s.probe {
             s.limit_seen = cause == NoRight
@@ -251,8 +302,10 @@ fn placement_finished[H: key + shareable, R: key + shareable, C: key + shareable
     }
 }
 
-pub fn step[H: key + shareable, R: key + shareable, C: key + shareable](take state: State[H, R, C],
-    take ev: Event[H, R, C]) -> (State[H, R, C], List[Action[H, R, C]]) {
+pub fn step[H: key + shareable, R: key + shareable, C: key + shareable](
+    take state: State[H, R, C],
+    take ev: Event[H, R, C],
+) -> (State[H, R, C], List[Action[H, R, C]]) {
     let mut s = take state
     let mut out: List[Action[H, R, C]] = list.new()
     if let Finished = s.phase {
@@ -271,10 +324,15 @@ pub fn step[H: key + shareable, R: key + shareable, C: key + shareable](take sta
                 }
             }
         },
-        PlacementMiss(probe, cause, take remote) => placement_finished(mut s, probe, cause,
-            take remote, mut out),
-        PlacementTimeout(probe, take remote) => placement_finished(mut s, probe, NoCredit,
-            take remote, mut out),
+        PlacementMiss(
+            probe,
+            cause,
+            take remote,
+        ) => placement_finished(mut s, probe, cause, take remote, mut out),
+        PlacementTimeout(
+            probe,
+            take remote,
+        ) => placement_finished(mut s, probe, NoCredit, take remote, mut out),
         WorkerReply(exchange, take answer) => {
             if exchange == s.exchanges {
                 reply(mut s, take answer, mut out)
@@ -355,8 +413,11 @@ pub fn session_step(take state: Session, event: SessionEvent) -> (Session, List[
                 Some(seq) => seq < attempt.seq,
                 None => true,
             }
-            if current.open && fresh && attempt.caller == current.caller && attempt.principal ==
-                current.principal && attempt.session == current.id {
+            if current.open
+                && fresh
+                && attempt.caller == current.caller
+                && attempt.principal == current.principal
+                && attempt.session == current.id {
                 current.last_seq = Some(attempt.seq)
                 list.push(mut out, Accepted(attempt))
             } else {

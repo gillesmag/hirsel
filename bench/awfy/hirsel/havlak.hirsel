@@ -17,8 +17,10 @@ type Graph {
 
 fn create_node(mut graph: Graph, name: u64) -> Result[(), Capacity] {
     while list.len(graph.blocks) <= name {
-        list.push(mut graph.blocks, Block(incoming: list.new(), outgoing: list.new(),
-            present: false))
+        list.push(
+            mut graph.blocks,
+            Block(incoming: list.new(), outgoing: list.new(), present: false),
+        )
     }
     graph.blocks[name].present = true
     Ok(())
@@ -107,15 +109,25 @@ fn contains(items: List[u64], target: u64) -> bool {
     false
 }
 
-fn new_loop(mut loops: List[SimpleLoop], block: Option[u64], reducible: bool) -> Result[u64,
-    Capacity] {
+fn new_loop(
+    mut loops: List[SimpleLoop],
+    block: Option[u64],
+    reducible: bool,
+) -> Result[u64, Capacity] {
     let mut blocks: List[u64] = list.new()
     if let Some(node) = block {
         list.push(mut blocks, node)
     }
     let index = list.len(loops)
-    let value = SimpleLoop(blocks: take blocks, children: list.new(), parent: None, root: block ==
-        None, reducible: reducible, depth: 0, nesting: 0)
+    let value = SimpleLoop(
+        blocks: take blocks,
+        children: list.new(),
+        parent: None,
+        root: block == None,
+        reducible: reducible,
+        depth: 0,
+        nesting: 0,
+    )
     list.push(mut loops, take value)
     Ok(index)
 }
@@ -168,8 +180,15 @@ type Finder {
 }
 
 fn new_finder(size: u64) -> Result[Finder, Capacity] {
-    let mut f = Finder(incoming: list.new(), back: list.new(), number: numbers.new()?,
-        header: list.new(), kind: list.new(), last: list.new(), nodes: list.new())
+    let mut f = Finder(
+        incoming: list.new(),
+        back: list.new(),
+        number: numbers.new()?,
+        header: list.new(),
+        kind: list.new(),
+        last: list.new(),
+        nodes: list.new(),
+    )
     for _ in 0 .. size {
         let incoming: List[u64] = list.new()
         let back: List[u64] = list.new()
@@ -187,8 +206,9 @@ fn new_finder(size: u64) -> Result[Finder, Capacity] {
 // Upstream's recursive doDFS: number `block` with `current`, then each unvisited
 // successor with the next ordinal; returns the last ordinal in its subtree.
 fn dfs(graph: Graph, mut f: Finder, block: u64, current: u64) -> Result[u64, Capacity] {
-    f.nodes[current] = UnionNode(parent: current, block: Some(block), loop_id: None,
-        ordinal: current)
+    f.nodes[
+        current
+    ] = UnionNode(parent: current, block: Some(block), loop_id: None, ordinal: current)
     numbers.put(mut f.number, block, current)?
     let mut last = current
     let targets = graph.blocks[block].outgoing
@@ -246,8 +266,12 @@ fn identify_edges(graph: Graph, mut f: Finder, size: u64) -> Result[(), Capacity
     Ok(())
 }
 
-fn process_header(mut f: Finder, mut loops: List[SimpleLoop], w: u64, block: u64) -> Result[bool,
-    Capacity] {
+fn process_header(
+    mut f: Finder,
+    mut loops: List[SimpleLoop],
+    w: u64,
+    block: u64,
+) -> Result[bool, Capacity] {
     let mut pool: List[u64] = list.new()
     for j in 0 .. list.len(f.back[w]) {
         let v = f.back[w][j]

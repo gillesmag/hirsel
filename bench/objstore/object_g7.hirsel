@@ -49,8 +49,15 @@ fn read_set(mut c: s3.Client, time: Clock, until: u64, out: Stdout) -> Result[()
     Ok(())
 }
 
-pub fn main(net: Net, time: Clock, tasks: Tasks, random: Random, root: Secret, a: Args,
-    out: Stdout) -> Result[(), Exit] waits {
+pub fn main(
+    net: Net,
+    time: Clock,
+    tasks: Tasks,
+    random: Random,
+    root: Secret,
+    a: Args,
+    out: Stdout,
+) -> Result[(), Exit] waits {
     let Some(operation) = args.get(a, 0) else {
         return Error(Exit(status: 2))
     }
@@ -73,12 +80,27 @@ pub fn main(net: Net, time: Clock, tasks: Tasks, random: Random, root: Secret, a
         return Error(Exit(status: 2))
     }
     let lanes: u64 = result.unwrap(int.parse(lanes_text))
-    let bucket = s3.Bucket(endpoint: string.from(endpoint), aws_region: string.from(region_name),
-        bucket: string.from(bucket_name), prefix: string.from(prefix), style: Path)
+    let bucket = s3.Bucket(
+        endpoint: string.from(endpoint),
+        aws_region: string.from(region_name),
+        bucket: string.from(bucket_name),
+        prefix: string.from(prefix),
+        style: Path,
+    )
     let credentials_set = cred.from_secret(string.from(access_id), secret.share(root), string.new())
     let end = clock.deadline_after_ms(host.mono_ns(time), 180000)
-    let mut client = match s3.start(net, tasks, take bucket, take credentials_set, None, System,
-        time, random, s3.LaneConfig(requested_lanes: lanes, lane_bytes: 1048576), end) {
+    let mut client = match s3.start(
+        net,
+        tasks,
+        take bucket,
+        take credentials_set,
+        None,
+        System,
+        time,
+        random,
+        s3.LaneConfig(requested_lanes: lanes, lane_bytes: 1048576),
+        end,
+    ) {
         Ok(take c) => take c,
         Error(_) => return Error(Exit(status: 3)),
     }

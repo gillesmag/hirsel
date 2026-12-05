@@ -51,14 +51,26 @@ type FollowerCommand: send {
     reply: Sender[Result[FollowerResponse, Error]]
 }
 
-fn request_follower(commands: Sender[FollowerCommand], mut offered: Option[FollowerPager],
-    take request: object_writer.FollowerRequest) -> Result[FollowerResponse, Error] waits {
-    let (take command, take answer) = failure_result_from_rep(types.capacity(
+fn request_follower(
+    commands: Sender[FollowerCommand],
+    mut offered: Option[FollowerPager],
+    take request: object_writer.FollowerRequest,
+) -> Result[FollowerResponse, Error] waits {
+    let (
+        take command,
+        take answer,
+    ) = failure_result_from_rep(types.capacity(
         bound bytes follower_request_bytes() {
-        let (outlet, inbox): (Sender[Result[FollowerResponse, Error]], Receiver[Result[
-            FollowerResponse, Error]]) = channel.new(1)
-        (FollowerCommand(request: box.new(take request), reply: take outlet), take inbox)
-    }))?
+            let (
+                outlet,
+                inbox,
+            ): (
+                Sender[Result[FollowerResponse, Error]],
+                Receiver[Result[FollowerResponse, Error]],
+            ) = channel.new(1)
+            (FollowerCommand(request: box.new(take request), reply: take outlet), take inbox)
+        },
+    ))?
     if let Error(_) = channel.send(commands, take command) {
         return Error(Retired)
     }
@@ -78,23 +90,38 @@ fn request_follower(commands: Sender[FollowerCommand], mut offered: Option[Follo
     }
 }
 
-fn log_follow_capture(d: Dir, c: Clock, poll_ns: u64, deadline: u64,
-    mut progress: object_writer.LogCaptureProgress, expected: Option[StoreId], ceiling: u64,
-    previous: Option[Arc[object_writer.FollowCapture]]) -> Result[Option[Arc[
-    object_writer.FollowCapture]], Error] waits {
+fn log_follow_capture(
+    d: Dir,
+    c: Clock,
+    poll_ns: u64,
+    deadline: u64,
+    mut progress: object_writer.LogCaptureProgress,
+    expected: Option[StoreId],
+    ceiling: u64,
+    previous: Option[Arc[object_writer.FollowCapture]],
+) -> Result[Option[Arc[object_writer.FollowCapture]], Error] waits {
     let mut restarted = false
     // Unbounded: restarts capture until the deadline passes.
     loop forever {
         if host.mono_ns(c) >= deadline {
             return Error(Remote(Retriable(Deadline)))
         }
-        let (take raw, store, take page_record) = failure_result_from_rep(
-            capture.read_only_manifest(d))?
+        let (
+            take raw,
+            store,
+            take page_record,
+        ) = failure_result_from_rep(capture.read_only_manifest(d))?
         let id = store_key_from_rep(store)
-        failure_result_from_rep(manifest.check_expected_store(optional_store_key_to_rep(expected),
-            store_key_to_rep(id)))?
-        let candidate = failure_result_from_rep(journal.capture_walk(d, store_key_to_rep(id),
-            page_record.first_live, restarted))?
+        failure_result_from_rep(manifest.check_expected_store(
+            optional_store_key_to_rep(expected),
+            store_key_to_rep(id),
+        ))?
+        let candidate = failure_result_from_rep(journal.capture_walk(
+            d,
+            store_key_to_rep(id),
+            page_record.first_live,
+            restarted,
+        ))?
         let Some(take selected) = take candidate else {
             restarted = true
             continue
@@ -104,15 +131,19 @@ fn log_follow_capture(d: Dir, c: Clock, poll_ns: u64, deadline: u64,
         let replay_deadline = Some((c, deadline))
         failure_result_from_rep(format.check_journal_deadline(replay_deadline))?
         let image = replace(mut walk.end_image, None)
-        let key = object_writer.LogCaptureKey(manifest: std.sha256.hash(raw),
-            first: page_record.first_live, count: list.len(walk.segments), end_image: take image,
-            torn_tail: walk.torn_tail)
+        let key = object_writer.LogCaptureKey(
+            manifest: std.sha256.hash(raw),
+            first: page_record.first_live,
+            count: list.len(walk.segments),
+            end_image: take image,
+            torn_tail: walk.torn_tail,
+        )
         let old_charge = if let Some(old) = previous {
             if let Some(attempt) = progress.last {
                 // A cancelled or timed-out caller may still name the capture
                 // before the last attempt. Only reuse against its actual base.
-                if attempt.capture_id == old.log_id && object_writer.same_capture_key(attempt.key,
-                    key) {
+                if attempt.capture_id == old.log_id
+                    && object_writer.same_capture_key(attempt.key, key) {
                     let _ = validate_store_manifest(d, id, take page_record)?
                     failure_result_from_rep(object_writer.check_read_only_manifest(d, raw))?
                     return Ok(None)
@@ -127,8 +158,10 @@ fn log_follow_capture(d: Dir, c: Clock, poll_ns: u64, deadline: u64,
             restarted = false
             continue
         }
-        let initial = read_only_checkpoint(validate_store_manifest(d, id, take page_record)?, Some((
-            store, key.manifest)))?
+        let initial = read_only_checkpoint(
+            validate_store_manifest(d, id, take page_record)?,
+            Some((store, key.manifest)),
+        )?
         let torn_tail = walk.torn_tail
         let captured = capture_scan(d, id, replay_deadline, take walk, take initial, None)
         if let Error(_) = view captured {
@@ -139,8 +172,10 @@ fn log_follow_capture(d: Dir, c: Clock, poll_ns: u64, deadline: u64,
         }
         let replay = (take captured)?
         let resident = failure_result_from_rep(journal.journal_account(replay))?
-        failure_result_from_rep(catalog.over_ceiling(int.saturating_add(old_charge, resident),
-            ceiling))?
+        failure_result_from_rep(catalog.over_ceiling(
+            int.saturating_add(old_charge, resident),
+            ceiling,
+        ))?
         failure_result_from_rep(object_writer.check_read_only_manifest(d, raw))?
         failure_result_from_rep(format.check_journal_deadline(replay_deadline))?
         if let Some(old) = previous {
@@ -149,8 +184,11 @@ fn log_follow_capture(d: Dir, c: Clock, poll_ns: u64, deadline: u64,
                 if torn_tail {
                     return Error(Diverged(regressed_id))
                 }
-                progress.last = Some(object_writer.LogCaptureAttempt(key: take key,
-                    capture_id: old.log_id))
+                progress
+                    .last = Some(object_writer.LogCaptureAttempt(
+                    key: take key,
+                    capture_id: old.log_id,
+                ))
                 return Ok(None)
             }
         }
@@ -159,9 +197,14 @@ fn log_follow_capture(d: Dir, c: Clock, poll_ns: u64, deadline: u64,
             return Error(Limit(Ids))
         }
         let pager.JournalReplay(state: take state, next_node: last_stamp, ..) = take replay
-        let capture = failure_result_from_rep(object_writer.follow_capture(store_key_to_rep(id),
-            take state, resident, None, serial, failure_result_from_rep(catalog.stamp_after(
-            last_stamp))?))?
+        let capture = failure_result_from_rep(object_writer.follow_capture(
+            store_key_to_rep(id),
+            take state,
+            resident,
+            None,
+            serial,
+            failure_result_from_rep(catalog.stamp_after(last_stamp))?,
+        ))?
         failure_result_from_rep(format.check_journal_deadline(replay_deadline))?
         progress.next_id = next_serial
         progress.last = Some(object_writer.LogCaptureAttempt(key: take key, capture_id: serial))
@@ -169,12 +212,27 @@ fn log_follow_capture(d: Dir, c: Clock, poll_ns: u64, deadline: u64,
     }
 }
 
-fn initial_follow_capture(mut source: object_writer.FollowerSource,
-    mut progress: object_writer.LogCaptureProgress, expect: Option[StoreId], ceiling: u64) ->
-    Result[Option[Arc[object_writer.FollowCapture]], Error] waits {
+fn initial_follow_capture(
+    mut source: object_writer.FollowerSource,
+    mut progress: object_writer.LogCaptureProgress,
+    expect: Option[StoreId],
+    ceiling: u64,
+) -> Result[Option[Arc[object_writer.FollowCapture]], Error] waits {
     match source {
-        DirectorySource(directory, c, poll_ns) => log_follow_capture(directory, c, poll_ns,
-            18446744073709551615u64, mut progress, expect, ceiling, None),
+        DirectorySource(
+            directory,
+            c,
+            poll_ns,
+        ) => log_follow_capture(
+            directory,
+            c,
+            poll_ns,
+            18446744073709551615u64,
+            mut progress,
+            expect,
+            ceiling,
+            None,
+        ),
         ObjectSource(mut remote) => {
             failure_result_from_rep(object_writer.history_check_follower_path(remote.client))?;
             let initial = object_follow_capture(mut remote, None, expect, ceiling, false)
@@ -184,23 +242,45 @@ fn initial_follow_capture(mut source: object_writer.FollowerSource,
     }
 }
 
-fn advancing_follow_capture(mut source: object_writer.FollowerSource,
-    mut progress: object_writer.LogCaptureProgress, take previous: Arc[object_writer.FollowCapture],
-    ceiling: u64, deadline: u64, require_fresh: bool) -> Result[Option[Arc[
-    object_writer.FollowCapture]], Error] waits {
+fn advancing_follow_capture(
+    mut source: object_writer.FollowerSource,
+    mut progress: object_writer.LogCaptureProgress,
+    take previous: Arc[object_writer.FollowCapture],
+    ceiling: u64,
+    deadline: u64,
+    require_fresh: bool,
+) -> Result[Option[Arc[object_writer.FollowCapture]], Error] waits {
     let expected = Some(store_key_from_rep(previous.store))
     match source {
-        DirectorySource(directory, c, poll_ns) => log_follow_capture(directory, c, poll_ns,
-            deadline, mut progress, expected, ceiling, Some(take previous)),
+        DirectorySource(
+            directory,
+            c,
+            poll_ns,
+        ) => log_follow_capture(
+            directory,
+            c,
+            poll_ns,
+            deadline,
+            mut progress,
+            expected,
+            ceiling,
+            Some(take previous),
+        ),
         ObjectSource(mut remote) => {
             remote.deadline = deadline
-            let applied_state = object_follow_capture(mut remote, Some(arc.share(previous)),
-                expected, ceiling, require_fresh)
+            let applied_state = object_follow_capture(
+                mut remote,
+                Some(arc.share(previous)),
+                expected,
+                ceiling,
+                require_fresh,
+            )
             remote.locator = history.empty_history_locator()
             let selected = applied_state?
             if let Some(candidate) = selected {
-                if let Some(regressed_id) = object_writer.behind_branch(candidate.state,
-                    previous.state) {
+                if let Some(
+                    regressed_id,
+                ) = object_writer.behind_branch(candidate.state, previous.state) {
                     return Error(Diverged(regressed_id))
                 }
             }
@@ -209,27 +289,45 @@ fn advancing_follow_capture(mut source: object_writer.FollowerSource,
     }
 }
 
-fn floor_follow_capture(mut source: object_writer.FollowerSource,
-    previous: object_writer.FollowCapture, ceiling: u64, at_most: u64, deadline: u64,
-    opened: u64) -> Result[Option[Snapshot], Error] waits {
+fn floor_follow_capture(
+    mut source: object_writer.FollowerSource,
+    previous: object_writer.FollowCapture,
+    ceiling: u64,
+    at_most: u64,
+    deadline: u64,
+    opened: u64,
+) -> Result[Option[Snapshot], Error] waits {
     let room = ceiling - previous.resident
     let result = match source {
-        DirectorySource(directory, _, _) => log_floor(directory, store_key_from_rep(previous.store),
-            room, at_most),
+        DirectorySource(
+            directory,
+            _,
+            _,
+        ) => log_floor(directory, store_key_from_rep(previous.store), room, at_most),
         ObjectSource(mut remote) => {
             remote.deadline = deadline
-            let historical = failure_result_from_rep(object_writer.object_follow_floor(mut remote,
-                Some(previous.store), room, at_most))
+            let historical = failure_result_from_rep(object_writer.object_follow_floor(
+                mut remote,
+                Some(previous.store),
+                room,
+                at_most,
+            ))
             remote.locator = history.empty_history_locator()
             take historical
         },
     }
-    let Some(capture) = (match take result {
-        Ok(take selected) => take selected,
-        Error(Full(Resident(c))) => return Error(Full(Resident(Capacity(
-            requested: int.saturating_add(previous.resident, c.requested), available: ceiling)))),
-        Error(take problem) => return Error(take problem),
-    }) else {
+    let Some(capture) = (
+        match take result {
+            Ok(take selected) => take selected,
+            Error(
+                Full(Resident(c)),
+            ) => return Error(Full(Resident(Capacity(
+                requested: int.saturating_add(previous.resident, c.requested),
+                available: ceiling,
+            )))),
+            Error(take problem) => return Error(take problem),
+        }
+    ) else {
         return Ok(None)
     }
     let tip = view capture.state.tips[0u64]
@@ -240,18 +338,64 @@ fn floor_follow_capture(mut source: object_writer.FollowerSource,
     Ok(Some(take historical))
 }
 
-fn follower_step(mut source: object_writer.FollowerSource,
-    mut progress: object_writer.LogCaptureProgress, ceiling: u64,
-    take request: object_writer.FollowerRequest) -> Result[FollowerResponse, Error] waits {
+fn follower_step(
+    mut source: object_writer.FollowerSource,
+    mut progress: object_writer.LogCaptureProgress,
+    ceiling: u64,
+    take request: object_writer.FollowerRequest,
+) -> Result[FollowerResponse, Error] waits {
     match take request {
-        Apply(take previous, deadline) => Ok(Captured(advancing_follow_capture(mut source,
-            mut progress, take previous, ceiling, deadline, false)?)),
-        Floor(previous, at_most, deadline, opened) => Ok(Historical(floor_follow_capture(mut source,
-            previous, ceiling, at_most, deadline, opened)?)),
-        Fresh(take previous, deadline, opened) => Ok(Observed(follower_prepare_fresh(mut source,
-            mut progress, take previous, ceiling, deadline, opened)?)),
-        Await(take previous, wanted, opened, probe) => Ok(Observed(follower_observe(mut source,
-            mut progress, take previous, ceiling, position_from_rep(wanted), opened, probe)?)),
+        Apply(
+            take previous,
+            deadline,
+        ) => Ok(Captured(
+            advancing_follow_capture(
+                mut source,
+                mut progress,
+                take previous,
+                ceiling,
+                deadline,
+                false,
+            )?,
+        )),
+        Floor(
+            previous,
+            at_most,
+            deadline,
+            opened,
+        ) => Ok(Historical(
+            floor_follow_capture(mut source, previous, ceiling, at_most, deadline, opened)?,
+        )),
+        Fresh(
+            take previous,
+            deadline,
+            opened,
+        ) => Ok(Observed(
+            follower_prepare_fresh(
+                mut source,
+                mut progress,
+                take previous,
+                ceiling,
+                deadline,
+                opened,
+            )?,
+        )),
+        Await(
+            take previous,
+            wanted,
+            opened,
+            probe,
+        ) => Ok(Observed(
+            follower_observe(
+                mut source,
+                mut progress,
+                take previous,
+                ceiling,
+                position_from_rep(wanted),
+                opened,
+                probe,
+            )?,
+        )),
         Witness(store, due) => {
             let ObjectSource(remote) = view source else {
                 return Error(Unsupported(1u64))
@@ -259,16 +403,25 @@ fn follower_step(mut source: object_writer.FollowerSource,
             let Some(observed) = view remote.observed else {
                 return Error(Retired)
             }
-            let retained = failure_result_from_rep(history.read_retained_checkpoints(s3.opener(
-                remote.client), store, observed, due))?
+            let retained = failure_result_from_rep(history.read_retained_checkpoints(
+                s3.opener(remote.client),
+                store,
+                observed,
+                due,
+            ))?
             Ok(Witnessed(take retained))
         },
         Bind(..) => Error(Held),
     }
 }
 
-fn follower_apply(commands: Receiver[FollowerCommand], ceiling: u64, poll_ns: u64, tasks: Tasks,
-    funding: pager.TieredPagerFunding) waits {
+fn follower_apply(
+    commands: Receiver[FollowerCommand],
+    ceiling: u64,
+    poll_ns: u64,
+    tasks: Tasks,
+    funding: pager.TieredPagerFunding,
+) waits {
     let Ok(take first) = channel.receive(commands) else {
         return
     }
@@ -302,17 +455,37 @@ fn follower_apply(commands: Receiver[FollowerCommand], ceiling: u64, poll_ns: u6
         Ok(take capture) => Ok(Captured(take capture)),
         Error(take problem) => Error(take problem),
     }
-    let admitted = follower_reply(source, tasks, funding, opened, op_ms, mut local, reply_to,
-        take first_capture)
+    let admitted = follower_reply(
+        source,
+        tasks,
+        funding,
+        opened,
+        op_ms,
+        mut local,
+        reply_to,
+        take first_capture,
+    )
     let _ = take reply_to
     if admitted {
         // Unbounded: serves until its channel closes.
         while let Ok(take next_command) = channel.receive(commands) forever {
             let FollowerCommand(request: take requested, reply: take outlet) = take next_command
-            let candidate = follower_step(mut source, mut progress, ceiling, box.unbox(
-                take requested))
-            let _ = follower_reply(source, tasks, funding, opened, op_ms, mut local, outlet,
-                take candidate)
+            let candidate = follower_step(
+                mut source,
+                mut progress,
+                ceiling,
+                box.unbox(take requested),
+            )
+            let _ = follower_reply(
+                source,
+                tasks,
+                funding,
+                opened,
+                op_ms,
+                mut local,
+                outlet,
+                take candidate,
+            )
         }
     } else {
         // A failed opener drops the slot before the service reaps its worker.
@@ -324,39 +497,80 @@ fn follower_apply(commands: Receiver[FollowerCommand], ceiling: u64, poll_ns: u6
     }
 }
 
-pub fn follower(mut source: Followers, take slot: FollowerSlot, take authority: Authority, c: Clock,
-    expect: Option[StoreId]) -> Result[Follower, Error] waits {
+pub fn follower(
+    mut source: Followers,
+    take slot: FollowerSlot,
+    take authority: Authority,
+    c: Clock,
+    expect: Option[StoreId],
+) -> Result[Follower, Error] waits {
     let minted = failure_result_from_rep(history.history_next_id(source.issued))?
     let opened = history.HISTORY_OPEN_LIMIT | minted
     let mut witnessed: Option[Dir] = None
-    let (take transport, take workers, on_log, op_ms, due): (object_writer.FollowerTransport,
-        Option[s3.Workers], bool, u64, u64) = match (slot.plan.kind, take authority) {
+    let (
+        take transport,
+        take workers,
+        on_log,
+        op_ms,
+        due,
+    ): (
+        object_writer.FollowerTransport,
+        Option[s3.Workers],
+        bool,
+        u64,
+        u64,
+    ) = match (slot.plan.kind, take authority) {
         (Directory, LogAuthority(directory, _)) => {
             witnessed = Some(directory)
             (DirectoryFollow(directory, c), None, true, 0u64, 0u64)
         },
-        (Bucket(lanes), ObjectAuthority(take config)) => object_follow_transport(take config, lanes,
-            1)?,
-        (Bucket(lanes), SimAuthority(take config)) => object_follow_transport(take config, lanes,
-            2)?,
+        (
+            Bucket(lanes),
+            ObjectAuthority(take config),
+        ) => object_follow_transport(take config, lanes, 1)?,
+        (
+            Bucket(lanes),
+            SimAuthority(take config),
+        ) => object_follow_transport(take config, lanes, 2)?,
         _ => return Error(Missing("follower_kind")),
     }
     let mut requests: Option[FollowerPager] = None
-    let recovered = request_follower(slot.commands, mut requests, Bind(take transport,
-        optional_store_key_to_rep(expect), due, opened))?
+    let recovered = request_follower(
+        slot.commands,
+        mut requests,
+        Bind(take transport, optional_store_key_to_rep(expect), due, opened),
+    )?
     let Captured(Some(take captured)) = take recovered else {
         return Error(NotFound)
     }
     task.check_cancel()
     source.issued = minted
-    Ok(Follower(open: opened, pager: take requests, slot: take slot, workers: take workers, on_log,
-        op_ms, clock: c, capture: take captured, stopped: None, directory: take witnessed))
+    Ok(Follower(
+        open: opened,
+        pager: take requests,
+        slot: take slot,
+        workers: take workers,
+        on_log,
+        op_ms,
+        clock: c,
+        capture: take captured,
+        stopped: None,
+        directory: take witnessed,
+    ))
 }
 
-fn object_follow_transport(take config: ObjectAuthorityConfig, lanes: s3.LaneConfig, kind: u8) ->
-    Result[(object_writer.FollowerTransport, Option[s3.Workers], bool, u64, u64), Error] {
-    let ObjectAuthorityConfig(client: take client, op_ms, stream_root: take stream_root, cache,
-        ..) = take config
+fn object_follow_transport(
+    take config: ObjectAuthorityConfig,
+    lanes: s3.LaneConfig,
+    kind: u8,
+) -> Result[(object_writer.FollowerTransport, Option[s3.Workers], bool, u64, u64), Error] {
+    let ObjectAuthorityConfig(
+        client: take client,
+        op_ms,
+        stream_root: take stream_root,
+        cache,
+        ..,
+    ) = take config
     if kind == 2 && !s3.simulated(client) {
         return Error(Endpoint(NotSimulator))
     }
@@ -365,8 +579,13 @@ fn object_follow_transport(take config: ObjectAuthorityConfig, lanes: s3.LaneCon
     }
     let deadline = s3.deadline_after_ms(client, op_ms)
     let (take requests, take workers) = s3.split(take client)
-    Ok((ObjectFollow(take requests, kind, take stream_root, cache, op_ms), take workers, false,
-        op_ms, deadline))
+    Ok((
+        ObjectFollow(take requests, kind, take stream_root, cache, op_ms),
+        take workers,
+        false,
+        op_ms,
+        deadline,
+    ))
 }
 
 pub fn follower_branch(f: Follower, name: String) -> Option[Branch] {
@@ -378,8 +597,10 @@ pub fn follower_branch(f: Follower, name: String) -> Option[Branch] {
     None
 }
 
-fn capture_tip(captured: object_writer.FollowCapture, b: Branch) -> Result[View[pages.Tip],
-    Error] in captured {
+fn capture_tip(
+    captured: object_writer.FollowCapture,
+    b: Branch,
+) -> Result[View[pages.Tip], Error] in captured {
     if !types.same(captured.store.hi, captured.store.lo, b.store.hi, b.store.lo) {
         return Error(Foreign)
     }
@@ -400,15 +621,27 @@ fn follower_tip(f: Follower, b: Branch) -> Result[View[pages.Tip], Error] in f {
     capture_tip(f.capture, b)
 }
 
-fn follower_snapshot(captured: object_writer.FollowCapture, tip: pages.Tip, opened: u64) ->
-    Snapshot {
+fn follower_snapshot(
+    captured: object_writer.FollowCapture,
+    tip: pages.Tip,
+    opened: u64,
+) -> Snapshot {
     let domain = match captured.remote {
         Some(_) => captured.log_id,
         None => 0u64
     }
-    Snapshot(domain, clock: Some(tip.at), lease: None, store: store_key_from_rep(captured.store),
-        open: opened, branch: tip.id, head: tip.head, roots: pages.share_roots(tip.roots),
-        watermark: captured.watermark, bases: pages.tail_bases(captured.state.pins))
+    Snapshot(
+        domain,
+        clock: Some(tip.at),
+        lease: None,
+        store: store_key_from_rep(captured.store),
+        open: opened,
+        branch: tip.id,
+        head: tip.head,
+        roots: pages.share_roots(tip.roots),
+        watermark: captured.watermark,
+        bases: pages.tail_bases(captured.state.pins),
+    )
 }
 
 pub fn snapshot_follower(f: Follower, b: Branch) -> Result[Snapshot, Error] {
@@ -453,26 +686,41 @@ pub fn catch_up(mut f: Follower, deadline_ns: u64) -> Result[Position, Error] wa
             f.stopped = Some(Resident(c))
             return Error(Full(Resident(c)))
         },
-        Error(Remote(Retriable(Deadline))) if host.mono_ns(f.clock) >= deadline_ns => return Error(
-            Behind(previous)),
+        Error(
+            Remote(Retriable(Deadline)),
+        ) if host.mono_ns(f.clock) >= deadline_ns => return Error(Behind(previous)),
         Error(take problem) => return Error(take problem),
     }
     if host.mono_ns(f.clock) >= deadline_ns {
         return Error(Behind(previous))
     }
-    let advanced = Position(store: previous.store, branch: previous.branch,
-        version: newer.state.tips[0].head)
+    let advanced = Position(
+        store: previous.store,
+        branch: previous.branch,
+        version: newer.state.tips[0].head,
+    )
     task.check_cancel()
     f.pager = take offered
     f.capture = take newer
     Ok(advanced)
 }
 
-fn follower_prepare_fresh(mut source: object_writer.FollowerSource,
-    mut progress: object_writer.LogCaptureProgress, take previous: Arc[object_writer.FollowCapture],
-    ceiling: u64, deadline: u64, opened: u64) -> Result[FollowerObservation, Error] waits {
-    let update = advancing_follow_capture(mut source, mut progress, arc.share(previous), ceiling,
-        deadline, true)?
+fn follower_prepare_fresh(
+    mut source: object_writer.FollowerSource,
+    mut progress: object_writer.LogCaptureProgress,
+    take previous: Arc[object_writer.FollowCapture],
+    ceiling: u64,
+    deadline: u64,
+    opened: u64,
+) -> Result[FollowerObservation, Error] waits {
+    let update = advancing_follow_capture(
+        mut source,
+        mut progress,
+        arc.share(previous),
+        ceiling,
+        deadline,
+        true,
+    )?
     if let Some(take advanced) = take update {
         let ready = follower_snapshot(advanced, advanced.state.tips[0], opened)
         return Ok(FollowerReached(Some(take advanced), take ready, None))
@@ -494,8 +742,11 @@ pub fn fresh(mut f: Follower, deadline_ns: u64) -> Result[Snapshot, Error] waits
         order.min(deadline_ns, clock.deadline_after_ms(host.mono_ns(f.clock), f.op_ms))
     }
     let mut offered: Option[FollowerPager] = None
-    let result = request_follower(f.slot.commands, mut offered, Fresh(arc.share(f.capture), due,
-        f.open))
+    let result = request_follower(
+        f.slot.commands,
+        mut offered,
+        Fresh(arc.share(f.capture), due, f.open),
+    )
     match take result {
         Ok(Observed(FollowerReached(take advanced, take ready, _))) => {
             if host.mono_ns(f.clock) >= deadline_ns {
@@ -513,16 +764,22 @@ pub fn fresh(mut f: Follower, deadline_ns: u64) -> Result[Snapshot, Error] waits
             f.stopped = Some(Resident(c))
             Error(Full(Resident(c)))
         },
-        Error(Remote(Retriable(Deadline))) if host.mono_ns(f.clock) >= deadline_ns => Error(Behind(
-            previous)),
+        Error(
+            Remote(Retriable(Deadline)),
+        ) if host.mono_ns(f.clock) >= deadline_ns => Error(Behind(previous)),
         Error(take problem) => Error(take problem),
     }
 }
 
-fn follower_observe(mut source: object_writer.FollowerSource,
-    mut progress: object_writer.LogCaptureProgress, take previous: Arc[object_writer.FollowCapture],
-    ceiling: u64, wanted: Position, opened: u64, probe: Option[u64]) -> Result[FollowerObservation,
-    Error] waits {
+fn follower_observe(
+    mut source: object_writer.FollowerSource,
+    mut progress: object_writer.LogCaptureProgress,
+    take previous: Arc[object_writer.FollowCapture],
+    ceiling: u64,
+    wanted: Position,
+    opened: u64,
+    probe: Option[u64],
+) -> Result[FollowerObservation, Error] waits {
     let b = Branch(store: wanted.store, id: wanted.branch)
     let published: Option[Position] = match capture_tip(previous, b) {
         Ok(tip) if tip.head >= wanted.version => {
@@ -535,8 +792,14 @@ fn follower_observe(mut source: object_writer.FollowerSource,
     let Some(due) = probe else {
         return Ok(FollowerWaiting(published))
     }
-    let next_capture = match advancing_follow_capture(mut source, mut progress, take previous,
-        ceiling, due, false) {
+    let next_capture = match advancing_follow_capture(
+        mut source,
+        mut progress,
+        take previous,
+        ceiling,
+        due,
+        false,
+    ) {
         Ok(Some(take advanced)) => take advanced,
         Ok(None) => return Ok(FollowerWaiting(published)),
         Error(Reclaimed(_)) => return Ok(FollowerWaiting(published)),
@@ -581,8 +844,11 @@ pub fn at_least(mut f: Follower, p: Position, deadline_ns: u64) -> Result[Snapsh
             Some(order.min(deadline_ns, clock.deadline_after_ms(now, f.op_ms)))
         }
         let mut offered: Option[FollowerPager] = None
-        let response = request_follower(f.slot.commands, mut offered, Await(arc.share(f.capture),
-            position_to_rep(p), f.open, due))
+        let response = request_follower(
+            f.slot.commands,
+            mut offered,
+            Await(arc.share(f.capture), position_to_rep(p), f.open, due),
+        )
         let observed = match take response {
             Ok(Observed(take status)) => take status,
             Ok(_) => fail("follower wait returned the wrong response"),
@@ -617,47 +883,80 @@ pub fn at_least(mut f: Follower, p: Position, deadline_ns: u64) -> Result[Snapsh
     }
 }
 
-fn read_only_checkpoint(take validated: manifest.ValidatedPageManifest, directory: Option[(
-    types.StoreKey, Inline[u8, 32])]) -> Result[pager.JournalReplay, Error] {
-    let manifest.ValidatedPageManifest(manifest: take selected, inventory: take inventory,
-        graph: take resolved, ..) = take validated
+fn read_only_checkpoint(
+    take validated: manifest.ValidatedPageManifest,
+    directory: Option[(types.StoreKey, Inline[u8, 32])],
+) -> Result[pager.JournalReplay, Error] {
+    let manifest.ValidatedPageManifest(
+        manifest: take selected,
+        inventory: take inventory,
+        graph: take resolved,
+        ..,
+    ) = take validated
     let mut graph = take resolved
-    let empty_collection = disk_allocation(fn() -> Result[Arc[page_layout.Page], Error] {
-        Ok(page_layout.empty(0, 0, Collection))
-    })?
-    let page_nodes = failure_result_from_rep(manifest.attach_page_graph(mut graph,
-        empty_collection))?
-    let state = disk_allocation(scoped fn() -> Result[pages.State, Error] {
-        let mut holders = manifest.attach_manifest_holders(selected, page_nodes, empty_collection)
-        if let Some(_) = directory {
-            let mut paging: Option[Arc[pages.TieredReadInventory]] = None
-            for slot in 0u64 .. list.len(holders) {
-                if pages.tiered_collections(holders[slot].collections.root) {
-                    if let None = paging {
-                        paging = Some(failure_result_from_rep(manifest.manifest_tiered_inventory(
-                            directory, inventory, selected.generation, selected.next_stamp))?)
+    let empty_collection = disk_allocation(
+        fn() -> Result[Arc[page_layout.Page], Error] {
+            Ok(page_layout.empty(0, 0, Collection))
+        },
+    )?
+    let page_nodes = failure_result_from_rep(manifest.attach_page_graph(
+        mut graph,
+        empty_collection,
+    ))?
+    let state = disk_allocation(
+        scoped fn() -> Result[pages.State, Error] {
+            let mut holders = manifest.attach_manifest_holders(
+                selected,
+                page_nodes,
+                empty_collection,
+            )
+            if let Some(_) = directory {
+                let mut paging: Option[Arc[pages.TieredReadInventory]] = None
+                for slot in 0u64 .. list.len(holders) {
+                    if pages.tiered_collections(holders[slot].collections.root) {
+                        if let None = paging {
+                            paging = Some(
+                                failure_result_from_rep(manifest.manifest_tiered_inventory(
+                                    directory,
+                                    inventory,
+                                    selected.generation,
+                                    selected.next_stamp,
+                                ))?,
+                            )
+                        }
+                        holders[slot].collections.paging = clone(paging)
                     }
-                    holders[slot].collections.paging = clone(paging)
                 }
             }
-        }
-        failure_result_from_rep(types.capacity(manifest.manifest_state(selected, holders)))
-    })?
+            failure_result_from_rep(types.capacity(manifest.manifest_state(selected, holders)))
+        },
+    )?
     failure_result_from_rep(pager.journal_replay_manifest(take state, selected))
 }
 
-fn log_floor(directory: Dir, store_id: StoreId, ceiling: u64, at_most: u64) -> Result[Option[Arc[
-    object_writer.FollowCapture]], Error] waits {
-    let (take raw, store, take page_record) = failure_result_from_rep(capture.read_only_manifest(
-        directory))?
+fn log_floor(
+    directory: Dir,
+    store_id: StoreId,
+    ceiling: u64,
+    at_most: u64,
+) -> Result[Option[Arc[object_writer.FollowCapture]], Error] waits {
+    let (
+        take raw,
+        store,
+        take page_record,
+    ) = failure_result_from_rep(capture.read_only_manifest(directory))?
     let id = store_key_from_rep(store)
-    failure_result_from_rep(manifest.check_expected_store(optional_store_key_to_rep(Some(store_id)),
-        store_key_to_rep(id)))?
+    failure_result_from_rep(manifest.check_expected_store(
+        optional_store_key_to_rep(Some(store_id)),
+        store_key_to_rep(id),
+    ))?
     if page_record.branches[0u64].version > at_most {
         return Ok(None)
     }
-    let recovered = read_only_checkpoint(validate_store_manifest(directory, id, take page_record)?,
-        Some((store, std.sha256.hash(raw))))?
+    let recovered = read_only_checkpoint(
+        validate_store_manifest(directory, id, take page_record)?,
+        Some((store, std.sha256.hash(raw))),
+    )?
     let resident = failure_result_from_rep(journal.journal_account(recovered))?
     failure_result_from_rep(catalog.over_ceiling(resident, ceiling))?
     // O1 (§3.3b) before the floor is taken: a generation seen for the first
@@ -665,14 +964,27 @@ fn log_floor(directory: Dir, store_id: StoreId, ceiling: u64, at_most: u64) -> R
     failure_result_from_rep(manifest.disk_io(host.sync_dir(directory)))?
     failure_result_from_rep(object_writer.check_read_only_manifest(directory, raw))?
     let pager.JournalReplay(state: take state, next_node, ..) = take recovered
-    Ok(Some(failure_result_from_rep(object_writer.follow_capture(store_key_to_rep(id), take state,
-        resident, None, 0, failure_result_from_rep(catalog.stamp_after(next_node))?))?))
+    Ok(Some(
+        failure_result_from_rep(object_writer.follow_capture(
+            store_key_to_rep(id),
+            take state,
+            resident,
+            None,
+            0,
+            failure_result_from_rep(catalog.stamp_after(next_node))?,
+        ))?,
+    ))
 }
 
 pub fn follower_floor(mut f: Follower, at_most: u64) -> Result[Option[Snapshot], Error] waits {
     let due = clock.deadline_after_ms(host.mono_ns(f.clock), f.op_ms)
-    let Historical(take found) = request_follower(f.slot.commands, mut f.pager, Floor(arc.share(
-        f.capture), at_most, due, f.open))? else {
+    let Historical(
+        take found,
+    ) = request_follower(
+        f.slot.commands,
+        mut f.pager,
+        Floor(arc.share(f.capture), at_most, due, f.open),
+    )? else {
         fail("follower floor returned an apply capture")
     }
     Ok(take found)

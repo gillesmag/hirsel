@@ -19,10 +19,11 @@ fn directory_admission_serve(take fixture: AdmissionPort) -> u64 waits {
                     WindowsBacked(true)
                 }
             },
-            Open(mode: Read, ..) | Stat(..) => Failed(NotFound),
+                Open(mode: Read, ..) | Stat(..) => Failed(NotFound),
             Released(..) => continue,
             _ => fail(
-                "a refused Store directory received a mutation or a probe of the wrong handle"),
+                "a refused Store directory received a mutation or a probe of the wrong handle",
+            ),
         }
         result.unwrap(provide.reply(mut served, take call, provide.dir_reply(reply)))
     }
@@ -51,30 +52,44 @@ fn assert_directory_scratch[T](take answer: Result[T, DeployError], error: bool)
 }
 
 @test
-fn store_directory_admission_refuses_before_mutation(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn store_directory_admission_refuses_before_mutation(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let native = disk_test_directory(d)
     let backup = disk_test_directory(d)
     let options = writer_opening(Directory, 2147483648u64, default_settings())
     let mut writer = open(tasks, native, c, r, options)?
     let attempt = restore_attempt(r)
-    let _ = result.unwrap(
-        export_copy(result.unwrap(begin_backup(mut writer, backup, b"mount-check-law!"))))
+    let _ = result
+        .unwrap(export_copy(result.unwrap(begin_backup(mut writer, backup, b"mount-check-law!"))))
     close(take writer)?
     for error in [false, true] {
         let (root, port) = provide.dir(bytes 4096)
-        let server = task.spawn(tasks, bytes 65536, AdmissionPort(port: take port, error),
-            directory_admission_serve)
+        let server = task.spawn(
+            tasks,
+            bytes 65536,
+            AdmissionPort(port: take port, error),
+            directory_admission_serve,
+        )
         let alias = result.unwrap(host.open_dir(root, "alias"))
         assert_directory_refusal(open(tasks, alias, c, r, options), error)
         let mut existing: Opening = clone(options)
-        existing.evolution = Some(EvolutionOpen(describe_magic: 0, describe_layout: 0, plan: Some((
-            list.new(), list.new()))))
+        existing
+            .evolution = Some(EvolutionOpen(
+            describe_magic: 0,
+            describe_layout: 0,
+            plan: Some((list.new(), list.new())),
+        ))
         assert_directory_refusal(open(tasks, alias, c, r, existing), error)
         assert_directory_refusal(repair_open(tasks, alias, backup, c, r), error)
         assert_directory_refusal(cleanup_directory(alias, c, default_settings(), None), error)
-        assert_directory_scratch(restore(tasks, backup, alias, c, r, options, Latest, attempt),
-            error)
+        assert_directory_scratch(
+            restore(tasks, backup, alias, c, r, options, Latest, attempt),
+            error,
+        )
         assert_directory_scratch(prepare_backup(native, alias, c), error)
         match prepare_backup(alias, native, c) {
             Error(Store(take cause)) => {
@@ -99,8 +114,12 @@ fn store_directory_admission_refuses_before_mutation(d: Dir, c: Clock, r: Random
 }
 
 @test
-fn store_directory_admission_native(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn store_directory_admission_native(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let target = disk_test_directory(d)
     let options = writer_opening(Directory, 2147483648u64, default_settings())
     let writer = open(tasks, target, c, r, options)?

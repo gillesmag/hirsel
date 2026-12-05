@@ -39,8 +39,9 @@ pub type Work: codec + key + send {
 
 fn known(routes: List[Route], terms: reservation.Terms) -> bool {
     for route in routes {
-        if route.participant == terms.participant && route.resource_key == terms.resource_key &&
-            route.unit == terms.unit {
+        if route.participant == terms.participant
+            && route.resource_key == terms.resource_key
+            && route.unit == terms.unit {
             return true
         }
     }
@@ -53,8 +54,13 @@ type Balance {
     credit: u64
 }
 
-pub fn admit(previous: Option[Order], plan: Plan, routes: List[Route], max_legs: u32,
-    now_ms: u64) -> Result[Order, Error] {
+pub fn admit(
+    previous: Option[Order],
+    plan: Plan,
+    routes: List[Route],
+    max_legs: u32,
+    now_ms: u64,
+) -> Result[Order, Error] {
     if let Some(saved) = previous {
         if saved.plan != plan {
             return Error(Conflict)
@@ -69,9 +75,11 @@ pub fn admit(previous: Option[Order], plan: Plan, routes: List[Route], max_legs:
     let mut progress: List[Leg] = list.new()
     for i in 0u64 .. count {
         let leg = plan.legs[i]
-        if !reservation.valid(leg) || leg.id.coordinator != plan.coordinator || leg.id.order_id !=
-            plan.order_id || (int.widen(leg.id.leg) : u64) != i || leg.expires_at !=
-            plan.expires_at {
+        if !reservation.valid(leg)
+            || leg.id.coordinator != plan.coordinator
+            || leg.id.order_id != plan.order_id
+            || (int.widen(leg.id.leg) : u64) != i
+            || leg.expires_at != plan.expires_at {
             return Error(InvalidPlan)
         }
         if !known(routes, leg) {
@@ -112,8 +120,8 @@ pub fn admit(previous: Option[Order], plan: Plan, routes: List[Route], max_legs:
 
 fn all_debits_posted(order: Order) -> bool {
     for i in 0u64 .. list.len(order.plan.legs) {
-        if order.plan.legs[i].side == (Debit : reservation.Side) &&
-            order.progress[i].terminal_receipt == None {
+        if order.plan.legs[i].side == (Debit : reservation.Side)
+            && order.progress[i].terminal_receipt == None {
             return false
         }
     }
@@ -131,8 +139,8 @@ pub fn eligible(order: Order) -> List[Work] {
             } else {
                 None
             },
-            CommitDecided => if order.progress[i].terminal_receipt == None && (leg.side ==
-                (Debit : reservation.Side) || credits) {
+            CommitDecided => if order.progress[i].terminal_receipt == None
+                && (leg.side == (Debit : reservation.Side) || credits) {
                 Some(Commit)
             } else {
                 None
@@ -184,16 +192,18 @@ fn fold(mut order: Order, receipt: reservation.Receipt) -> Result[(), Error] {
             order.progress[i].reserve_receipt = Some(clone(receipt))
         },
         Commit => {
-            if order.decision != (CommitDecided : reservation.Decision) || receipt.outcome !=
-                (Posted : reservation.Outcome) || (receipt.terms.side ==
-                (Credit : reservation.Side) && !all_debits_posted(order)) {
+            if order.decision != (CommitDecided : reservation.Decision)
+                || receipt.outcome != (Posted : reservation.Outcome)
+                || (
+                    receipt.terms.side == (Credit : reservation.Side) && !all_debits_posted(order)
+                ) {
                 return Error(InvalidProof)
             }
             order.progress[i].terminal_receipt = Some(clone(receipt))
         },
         Void(reason) => {
-            if order.decision != (AbortDecided(reason) : reservation.Decision) || receipt.outcome !=
-                (Released(reason) : reservation.Outcome) {
+            if order.decision != (AbortDecided(reason) : reservation.Decision)
+                || receipt.outcome != (Released(reason) : reservation.Outcome) {
                 return Error(InvalidProof)
             }
             order.progress[i].terminal_receipt = Some(clone(receipt))

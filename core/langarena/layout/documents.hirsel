@@ -53,50 +53,70 @@ fn ordinary(n: u64) -> Result[u64, Capacity] {
 fn encoded_size(n: u64) -> u64 {
     let mut size: u64 = 8
     for i in 0 .. n {
-        size += 4u64 + if i % 3 == 0 {
-            2
-        } else if i % 3 == 1 {
-            5 + i % 24
-        } else {
-            29
-        }
+        size += 4u64
+            + if i % 3 == 0 {
+                2
+            } else if i % 3 == 1 {
+                5 + i % 24
+            } else {
+                29
+            }
     }
     size
 }
 
 fn write_batch[in r](n: u64, take w: Writer[Batch, in r]) -> Result[Child[Batch], BuildError] {
-    emit(take w, Batch(items: emit(fn(take xs: Writer[IndexedSpan[Item], in r]) -> Result[Child[
-        IndexedSpan[Item]], BuildError] {
-        for i in 0 .. n {
-            writer.append(mut xs, fn(take item: Writer[Item, in r]) -> Result[Child[Item],
-                BuildError] {
-                if i % 3 == 0 {
-                    emit(take item, Flag(i % 2 == 0))
-                } else if i % 3 == 1 {
-                    emit(take item, Name(label("abcdefghijklmnopqrstuvw", i)))
-                } else {
-                    // Three fixed-stride values; the same source schedule as ordinary.
-                    emit(take item, Scores(emit(fn(take values: Writer[FixedSpan[u64], in r]) ->
-                        Result[Child[FixedSpan[u64]], BuildError] {
-                        // The plain list is the core FixedSpan emit source, explicit scratch.
-                        let mut source: List[u64] = list.with_capacity(3)
-                        let _ = list.push(mut source, i)
-                        let _ = list.push(mut source, i + 1)
-                        let _ = list.push(mut source, i + 2)
-                        emit(take values, source)
-                    })))
-                }
-            })?
-        }
-        writer.close(take xs)
-    })))
+    emit(
+        take w,
+        Batch(
+            items: emit(
+                fn(
+                    take xs: Writer[IndexedSpan[Item], in r],
+                ) -> Result[Child[IndexedSpan[Item]], BuildError] {
+                    for i in 0 .. n {
+                        writer.append(
+                            mut xs,
+                            fn(take item: Writer[Item, in r]) -> Result[Child[Item], BuildError] {
+                                if i % 3 == 0 {
+                                    emit(take item, Flag(i % 2 == 0))
+                                } else if i % 3 == 1 {
+                                    emit(take item, Name(label("abcdefghijklmnopqrstuvw", i)))
+                                } else {
+                                    // Three fixed-stride values; the same source schedule as ordinary.
+                                    emit(
+                                        take item,
+                                        Scores(emit(
+                                            fn(
+                                                take values: Writer[FixedSpan[u64], in r],
+                                            ) -> Result[Child[FixedSpan[u64]], BuildError] {
+                                                // The plain list is the core FixedSpan emit source, explicit scratch.
+                                                let mut source: List[u64] = list.with_capacity(3)
+                                                let _ = list.push(mut source, i)
+                                                let _ = list.push(mut source, i + 1)
+                                                let _ = list.push(mut source, i + 2)
+                                                emit(take values, source)
+                                            },
+                                        )),
+                                    )
+                                }
+                            },
+                        )?
+                    }
+                    writer.close(take xs)
+                },
+            ),
+        ),
+    )
 }
 
 fn build_batch(r: Region, n: u64, reserve: u64) -> Result[Builder[Batch, in r], BuildError] {
-    build_stream_in(r, bytes reserve, fn(take w: Writer[Batch, in r]) -> Result[Child[Batch],
-        BuildError] {
-        write_batch(n, take w)
-    })
+    build_stream_in(
+        r,
+        bytes reserve,
+        fn(take w: Writer[Batch, in r]) -> Result[Child[Batch], BuildError] {
+            write_batch(n, take w)
+        },
+    )
 }
 
 fn scan(doc: Batch) -> u64 {
@@ -179,78 +199,94 @@ pub fn small_law() -> bool {
 // expect: run ordinary_refusal() = true
 pub fn ordinary_refusal() -> bool {
     // Six32-byte carriers +two rounded texts of8 +two24-byte score lists =256.
-    let exact = match (bound bytes 256 {
-        ordinary(6)
-    }) {
+    let exact = match (
+        bound bytes 256 {
+            ordinary(6)
+        }
+    ) {
         Ok(Ok(33)) => true,
         _ => false
     }
-    let short = result.unwrap(bound bytes 255 {
-        let denied = match ordinary(6) {
-            Error(c) => c.requested == 24 && c.available == 23,
-            _ => false
-        }
-        let xs: List[u64] = list.with_capacity(31)
-        denied && list.len(xs) == 0
-    })
+    let short = result.unwrap(
+        bound bytes 255 {
+            let denied = match ordinary(6) {
+                Error(c) => c.requested == 24 && c.available == 23,
+                _ => false
+            }
+            let xs: List[u64] = list.with_capacity(31)
+            denied && list.len(xs) == 0
+        },
+    )
     exact && short
 }
 
 // expect: run sized_refusal_prefix() = true used 32
 pub fn sized_refusal_prefix() -> bool {
     // The109-byte blob is rounded112; FixedSpan construction needs24 scratch.
-    let exact = match (bound bytes 136 {
-        compact_sized(6)
-    }) {
+    let exact = match (
+        bound bytes 136 {
+            compact_sized(6)
+        }
+    ) {
         Ok(Ok(33)) => true,
         _ => false
     }
-    let prefix = result.unwrap(bound bytes 167 {
-        let failed = isolate(fn() -> Result[bool, Capacity] {
-            bound bytes 135 {
-                region r {
-                    let _ = build_batch(r, 6, encoded_size(6))
-                    false
-                }
+    let prefix = result.unwrap(
+        bound bytes 167 {
+            let failed = isolate(
+                fn() -> Result[bool, Capacity] {
+                    bound bytes 135 {
+                        region r {
+                            let _ = build_batch(r, 6, encoded_size(6))
+                            false
+                        }
+                    }
+                },
+            )
+            let denied = match caught(take failed) {
+                Some(c) => c.requested == 24 && c.available == 23,
+                None => false
             }
-        })
-        let denied = match caught(take failed) {
-            Some(c) => c.requested == 24 && c.available == 23,
-            None => false
-        }
-        // Unwinding the failed region refunds its admitted blob reservation; the caught cause keeps 32.
-        let xs: List[u64] = list.with_capacity(16)
-        denied && list.len(xs) == 0
-    })
+            // Unwinding the failed region refunds its admitted blob reservation; the caught cause keeps 32.
+            let xs: List[u64] = list.with_capacity(16)
+            denied && list.len(xs) == 0
+        },
+    )
     exact && prefix
 }
 
 // expect: run streaming_refusal_prefix() = true used 32
 pub fn streaming_refusal_prefix() -> bool {
     // Maximum392 +scratch24. No staging/replayed producer is introduced.
-    let exact = match (bound bytes 416 {
-        compact_streaming(6)
-    }) {
+    let exact = match (
+        bound bytes 416 {
+            compact_streaming(6)
+        }
+    ) {
         Ok(Ok(33)) => true,
         _ => false
     }
-    let prefix = result.unwrap(bound bytes 447 {
-        let failed = isolate(fn() -> Result[bool, Capacity] {
-            bound bytes 415 {
-                region r {
-                    let _ = build_batch(r, 6, 392)
-                    false
-                }
+    let prefix = result.unwrap(
+        bound bytes 447 {
+            let failed = isolate(
+                fn() -> Result[bool, Capacity] {
+                    bound bytes 415 {
+                        region r {
+                            let _ = build_batch(r, 6, 392)
+                            false
+                        }
+                    }
+                },
+            )
+            let denied = match caught(take failed) {
+                Some(c) => c.requested == 24 && c.available == 23,
+                None => false
             }
-        })
-        let denied = match caught(take failed) {
-            Some(c) => c.requested == 24 && c.available == 23,
-            None => false
-        }
-        // Unwinding the failed region refunds its admitted blob reservation; the caught cause keeps 32.
-        let xs: List[u64] = list.with_capacity(51)
-        denied && list.len(xs) == 0
-    })
+            // Unwinding the failed region refunds its admitted blob reservation; the caught cause keeps 32.
+            let xs: List[u64] = list.with_capacity(51)
+            denied && list.len(xs) == 0
+        },
+    )
     exact && prefix
 }
 
@@ -269,51 +305,74 @@ pub fn malformed_document_input() -> bool {
 
 // expect: run small_law() = true
 pub fn document_capacity_main(out: Stdout) -> Result[(), Exit] waits {
-    show(out, (if ordinary_refusal() {
-        1u64
-    } else {
-        0
-    }) + (if sized_refusal_prefix() {
-        2u64
-    } else {
-        0
-    }) + (if streaming_refusal_prefix() {
-        4u64
-    } else {
-        0
-    }))
+    show(
+        out,
+        (
+            if ordinary_refusal() {
+                1u64
+            } else {
+                0
+            }
+        )
+            + (
+                if sized_refusal_prefix() {
+                    2u64
+                } else {
+                    0
+                }
+            )
+            + (
+                if streaming_refusal_prefix() {
+                    4u64
+                } else {
+                    0
+                }
+            ),
+    )
 }
 
 pub fn document_malformed_main(out: Stdout) -> Result[(), Exit] waits {
-    show(out, if malformed_document_input() {
-        3
-    } else {
-        0
-    })
+    show(
+        out,
+        if malformed_document_input() {
+            3
+        } else {
+            0
+        },
+    )
 }
 
 pub fn ordinary_capacity_main(out: Stdout) -> Result[(), Exit] waits {
-    show(out, if ordinary_refusal() {
-        1
-    } else {
-        0
-    })
+    show(
+        out,
+        if ordinary_refusal() {
+            1
+        } else {
+            0
+        },
+    )
 }
 
 pub fn sized_capacity_main(out: Stdout) -> Result[(), Exit] waits {
-    show(out, if sized_refusal_prefix() {
-        1
-    } else {
-        0
-    })
+    show(
+        out,
+        if sized_refusal_prefix() {
+            1
+        } else {
+            0
+        },
+    )
 }
 
 pub fn streaming_capacity_main(out: Stdout) -> Result[(), Exit] waits {
-    show(out, if streaming_refusal_prefix() {
-        1
-    } else {
-        0
-    })
+    show(
+        out,
+        if streaming_refusal_prefix() {
+            1
+        } else {
+            0
+        },
+    )
 }
 
 // Six ordinary carriers charge192; text and score admissions are8,24,8,24.
@@ -343,9 +402,11 @@ pub fn ordinary_admission_prefixes() -> bool {
         } else {
             232
         }
-        let denied = match (bound bytes cap {
-            ordinary(6)
-        }) {
+        let denied = match (
+            bound bytes cap {
+                ordinary(6)
+            }
+        ) {
             Ok(Error(c)) => c.requested == requested && c.available == cap - base,
             _ => false,
         }
@@ -353,14 +414,18 @@ pub fn ordinary_admission_prefixes() -> bool {
             return false
         }
     }
-    let sized = match (bound bytes 111 {
-        compact_sized(6)
-    }) {
+    let sized = match (
+        bound bytes 111 {
+            compact_sized(6)
+        }
+    ) {
         _ => false,
     }
-    let streaming = match (bound bytes 391 {
-        compact_streaming(6)
-    }) {
+    let streaming = match (
+        bound bytes 391 {
+            compact_streaming(6)
+        }
+    ) {
         _ => false,
     }
     sized && streaming

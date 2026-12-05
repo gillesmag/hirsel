@@ -48,8 +48,10 @@ fn check_p384(records: Bytes, der: bool) -> u64 {
 fn sv12_fixed_forms() -> bool {
     let (key, msg, sig) = fixed_tc1()
     let (compressed, bare, short_sig) = fixed_tc1_short_forms()
-    p384.verify(key, msg, sig) && !p384.verify(compressed, msg, sig) && !p384.verify(bare, msg,
-        sig) && !p384.verify(key, msg, short_sig)
+    p384.verify(key, msg, sig)
+        && !p384.verify(compressed, msg, sig)
+        && !p384.verify(bare, msg, sig)
+        && !p384.verify(key, msg, short_sig)
 }
 
 // SV17. Weight 8192 and one bulk step for the 6-byte message of P1363 tcId 1.

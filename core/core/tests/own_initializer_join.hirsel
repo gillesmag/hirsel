@@ -12,11 +12,14 @@ resource type Mark {
     out: Stdout,
     host: bool
 } drop(m) {
-    let _ = stdout.write(m.out, if m.host {
-        "H"
-    } else {
-        "I"
-    })
+    let _ = stdout.write(
+        m.out,
+        if m.host {
+            "H"
+        } else {
+            "I"
+        },
+    )
 }
 
 type Row {
@@ -56,10 +59,17 @@ fn match_field_in_loop(out: Stdout) -> u64 {
     let last = 1u64
     let mut rows: List[Row] = list.with_capacity(1u64)
     for r in 0u64 .. 2u64 {
-        list.push(mut rows, Row(id: mark(out, false), host: match pick(r) {
-            Some(n) => Some(mark(out, n)),
-            None => None,
-        }, slot: settle(r, last)))
+        list.push(
+            mut rows,
+            Row(
+                id: mark(out, false),
+                host: match pick(r) {
+                    Some(n) => Some(mark(out, n)),
+                    None => None,
+                },
+                slot: settle(r, last),
+            ),
+        )
     }
     list.len(rows)
 }
@@ -69,10 +79,17 @@ fn match_field_in_loop(out: Stdout) -> u64 {
 fn match_field_once(out: Stdout) -> u64 {
     let (r, last) = (0u64, 0u64)
     let mut rows: List[Row] = list.with_capacity(1u64)
-    list.push(mut rows, Row(id: mark(out, false), host: match pick(r) {
-        Some(n) => Some(mark(out, n)),
-        None => None,
-    }, slot: settle(r, last)))
+    list.push(
+        mut rows,
+        Row(
+            id: mark(out, false),
+            host: match pick(r) {
+                Some(n) => Some(mark(out, n)),
+                None => None,
+            },
+            slot: settle(r, last),
+        ),
+    )
     list.len(rows)
 }
 
@@ -82,10 +99,17 @@ fn match_tuple_in_loop(out: Stdout) -> u64 {
     let last = 1u64
     let mut rows: List[(Mark, Option[Mark], u64)] = list.with_capacity(1u64)
     for r in 0u64 .. 2u64 {
-        list.push(mut rows, (mark(out, false), match pick(r) {
-            Some(n) => Some(mark(out, n)),
-            None => None,
-        }, settle(r, last)))
+        list.push(
+            mut rows,
+            (
+                mark(out, false),
+                match pick(r) {
+                    Some(n) => Some(mark(out, n)),
+                    None => None,
+                },
+                settle(r, last),
+            ),
+        )
     }
     list.len(rows)
 }
@@ -95,10 +119,17 @@ fn match_tuple_in_loop(out: Stdout) -> u64 {
 fn match_tuple_once(out: Stdout) -> u64 {
     let (r, last) = (0u64, 0u64)
     let mut rows: List[(Mark, Option[Mark], u64)] = list.with_capacity(1u64)
-    list.push(mut rows, (mark(out, false), match pick(r) {
-        Some(n) => Some(mark(out, n)),
-        None => None,
-    }, settle(r, last)))
+    list.push(
+        mut rows,
+        (
+            mark(out, false),
+            match pick(r) {
+                Some(n) => Some(mark(out, n)),
+                None => None,
+            },
+            settle(r, last),
+        ),
+    )
     list.len(rows)
 }
 
@@ -108,10 +139,17 @@ fn match_argument_in_loop(out: Stdout) -> u64 {
     let last = 1u64
     let mut rows: List[Row] = list.with_capacity(1u64)
     for r in 0u64 .. 2u64 {
-        list.push(mut rows, row(mark(out, false), match pick(r) {
-            Some(n) => Some(mark(out, n)),
-            None => None,
-        }, settle(r, last)))
+        list.push(
+            mut rows,
+            row(
+                mark(out, false),
+                match pick(r) {
+                    Some(n) => Some(mark(out, n)),
+                    None => None,
+                },
+                settle(r, last),
+            ),
+        )
     }
     list.len(rows)
 }
@@ -121,10 +159,17 @@ fn match_argument_in_loop(out: Stdout) -> u64 {
 fn match_argument_once(out: Stdout) -> u64 {
     let (r, last) = (0u64, 0u64)
     let mut rows: List[Row] = list.with_capacity(1u64)
-    list.push(mut rows, row(mark(out, false), match pick(r) {
-        Some(n) => Some(mark(out, n)),
-        None => None,
-    }, settle(r, last)))
+    list.push(
+        mut rows,
+        row(
+            mark(out, false),
+            match pick(r) {
+                Some(n) => Some(mark(out, n)),
+                None => None,
+            },
+            settle(r, last),
+        ),
+    )
     list.len(rows)
 }
 
@@ -134,11 +179,18 @@ fn if_field_in_loop(out: Stdout) -> u64 {
     let last = 1u64
     let mut rows: List[Row] = list.with_capacity(1u64)
     for r in 0u64 .. 2u64 {
-        list.push(mut rows, Row(id: mark(out, false), host: if r < 9 {
-            Some(mark(out, true))
-        } else {
-            None
-        }, slot: settle(r, last)))
+        list.push(
+            mut rows,
+            Row(
+                id: mark(out, false),
+                host: if r < 9 {
+                    Some(mark(out, true))
+                } else {
+                    None
+                },
+                slot: settle(r, last),
+            ),
+        )
     }
     list.len(rows)
 }
@@ -148,11 +200,18 @@ fn if_field_in_loop(out: Stdout) -> u64 {
 fn if_field_once(out: Stdout) -> u64 {
     let (r, last) = (0u64, 0u64)
     let mut rows: List[Row] = list.with_capacity(1u64)
-    list.push(mut rows, Row(id: mark(out, false), host: if r < 9 {
-        Some(mark(out, true))
-    } else {
-        None
-    }, slot: settle(r, last)))
+    list.push(
+        mut rows,
+        Row(
+            id: mark(out, false),
+            host: if r < 9 {
+                Some(mark(out, true))
+            } else {
+                None
+            },
+            slot: settle(r, last),
+        ),
+    )
     list.len(rows)
 }
 
@@ -162,11 +221,18 @@ fn if_tuple_in_loop(out: Stdout) -> u64 {
     let last = 1u64
     let mut rows: List[(Mark, Option[Mark], u64)] = list.with_capacity(1u64)
     for r in 0u64 .. 2u64 {
-        list.push(mut rows, (mark(out, false), if r < 9 {
-            Some(mark(out, true))
-        } else {
-            None
-        }, settle(r, last)))
+        list.push(
+            mut rows,
+            (
+                mark(out, false),
+                if r < 9 {
+                    Some(mark(out, true))
+                } else {
+                    None
+                },
+                settle(r, last),
+            ),
+        )
     }
     list.len(rows)
 }
@@ -176,11 +242,18 @@ fn if_tuple_in_loop(out: Stdout) -> u64 {
 fn if_tuple_once(out: Stdout) -> u64 {
     let (r, last) = (0u64, 0u64)
     let mut rows: List[(Mark, Option[Mark], u64)] = list.with_capacity(1u64)
-    list.push(mut rows, (mark(out, false), if r < 9 {
-        Some(mark(out, true))
-    } else {
-        None
-    }, settle(r, last)))
+    list.push(
+        mut rows,
+        (
+            mark(out, false),
+            if r < 9 {
+                Some(mark(out, true))
+            } else {
+                None
+            },
+            settle(r, last),
+        ),
+    )
     list.len(rows)
 }
 
@@ -190,11 +263,18 @@ fn if_argument_in_loop(out: Stdout) -> u64 {
     let last = 1u64
     let mut rows: List[Row] = list.with_capacity(1u64)
     for r in 0u64 .. 2u64 {
-        list.push(mut rows, row(mark(out, false), if r < 9 {
-            Some(mark(out, true))
-        } else {
-            None
-        }, settle(r, last)))
+        list.push(
+            mut rows,
+            row(
+                mark(out, false),
+                if r < 9 {
+                    Some(mark(out, true))
+                } else {
+                    None
+                },
+                settle(r, last),
+            ),
+        )
     }
     list.len(rows)
 }
@@ -204,11 +284,18 @@ fn if_argument_in_loop(out: Stdout) -> u64 {
 fn if_argument_once(out: Stdout) -> u64 {
     let (r, last) = (0u64, 0u64)
     let mut rows: List[Row] = list.with_capacity(1u64)
-    list.push(mut rows, row(mark(out, false), if r < 9 {
-        Some(mark(out, true))
-    } else {
-        None
-    }, settle(r, last)))
+    list.push(
+        mut rows,
+        row(
+            mark(out, false),
+            if r < 9 {
+                Some(mark(out, true))
+            } else {
+                None
+            },
+            settle(r, last),
+        ),
+    )
     list.len(rows)
 }
 
@@ -218,10 +305,17 @@ fn block_field_in_loop(out: Stdout) -> u64 {
     let last = 1u64
     let mut rows: List[Row] = list.with_capacity(1u64)
     for r in 0u64 .. 2u64 {
-        list.push(mut rows, Row(id: mark(out, false), host: {
-            let h = mark(out, true)
-            Some(take h)
-        }, slot: settle(r, last)))
+        list.push(
+            mut rows,
+            Row(
+                id: mark(out, false),
+                host: {
+                    let h = mark(out, true)
+                    Some(take h)
+                },
+                slot: settle(r, last),
+            ),
+        )
     }
     list.len(rows)
 }
@@ -231,10 +325,17 @@ fn block_field_in_loop(out: Stdout) -> u64 {
 fn block_field_once(out: Stdout) -> u64 {
     let (r, last) = (0u64, 0u64)
     let mut rows: List[Row] = list.with_capacity(1u64)
-    list.push(mut rows, Row(id: mark(out, false), host: {
-        let h = mark(out, true)
-        Some(take h)
-    }, slot: settle(r, last)))
+    list.push(
+        mut rows,
+        Row(
+            id: mark(out, false),
+            host: {
+                let h = mark(out, true)
+                Some(take h)
+            },
+            slot: settle(r, last),
+        ),
+    )
     list.len(rows)
 }
 
@@ -244,10 +345,17 @@ fn block_tuple_in_loop(out: Stdout) -> u64 {
     let last = 1u64
     let mut rows: List[(Mark, Option[Mark], u64)] = list.with_capacity(1u64)
     for r in 0u64 .. 2u64 {
-        list.push(mut rows, (mark(out, false), {
-            let h = mark(out, true)
-            Some(take h)
-        }, settle(r, last)))
+        list.push(
+            mut rows,
+            (
+                mark(out, false),
+                {
+                    let h = mark(out, true)
+                    Some(take h)
+                },
+                settle(r, last),
+            ),
+        )
     }
     list.len(rows)
 }
@@ -257,10 +365,17 @@ fn block_tuple_in_loop(out: Stdout) -> u64 {
 fn block_tuple_once(out: Stdout) -> u64 {
     let (r, last) = (0u64, 0u64)
     let mut rows: List[(Mark, Option[Mark], u64)] = list.with_capacity(1u64)
-    list.push(mut rows, (mark(out, false), {
-        let h = mark(out, true)
-        Some(take h)
-    }, settle(r, last)))
+    list.push(
+        mut rows,
+        (
+            mark(out, false),
+            {
+                let h = mark(out, true)
+                Some(take h)
+            },
+            settle(r, last),
+        ),
+    )
     list.len(rows)
 }
 
@@ -270,10 +385,17 @@ fn block_argument_in_loop(out: Stdout) -> u64 {
     let last = 1u64
     let mut rows: List[Row] = list.with_capacity(1u64)
     for r in 0u64 .. 2u64 {
-        list.push(mut rows, row(mark(out, false), {
-            let h = mark(out, true)
-            Some(take h)
-        }, settle(r, last)))
+        list.push(
+            mut rows,
+            row(
+                mark(out, false),
+                {
+                    let h = mark(out, true)
+                    Some(take h)
+                },
+                settle(r, last),
+            ),
+        )
     }
     list.len(rows)
 }
@@ -283,9 +405,16 @@ fn block_argument_in_loop(out: Stdout) -> u64 {
 fn block_argument_once(out: Stdout) -> u64 {
     let (r, last) = (0u64, 0u64)
     let mut rows: List[Row] = list.with_capacity(1u64)
-    list.push(mut rows, row(mark(out, false), {
-        let h = mark(out, true)
-        Some(take h)
-    }, settle(r, last)))
+    list.push(
+        mut rows,
+        row(
+            mark(out, false),
+            {
+                let h = mark(out, true)
+                Some(take h)
+            },
+            settle(r, last),
+        ),
+    )
     list.len(rows)
 }

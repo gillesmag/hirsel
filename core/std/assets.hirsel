@@ -106,9 +106,13 @@ pub type BuildError = AssetRead(dir.WalkError) | AssetSymlink(String) | UrlColli
 fn entity_tag(digest: Inline[u8, 32]) -> String {
     let mut tag: Bytes = list.with_capacity(66)
     list.push(mut tag, b'"')
-    hex.append_from(mut tag, 32, scoped fn(i: u64) -> u8 {
-        digest[i]
-    })
+    hex.append_from(
+        mut tag,
+        32,
+        scoped fn(i: u64) -> u8 {
+            digest[i]
+        },
+    )
     list.push(mut tag, b'"')
     result.unwrap(string.from_utf8(take tag))
 }
@@ -131,8 +135,11 @@ fn fingerprint(name: String, tag: String) -> String {
 
 /// Hashes one version of a file. The file is read again until its size and
 /// modification time are the same before and after the bytes that were hashed.
-fn disk_representation(root: Dir, name: String, coding: Coding) -> Result[Representation,
-    IoError] waits {
+fn disk_representation(
+    root: Dir,
+    name: String,
+    coding: Coding,
+) -> Result[Representation, IoError] waits {
     loop {
         let mut source = file.open(root, name, Read)?
         let before = file.stat(mut source)?
@@ -151,9 +158,12 @@ fn disk_representation(root: Dir, name: String, coding: Coding) -> Result[Repres
         let after = file.stat(mut source)?
         file.close(take source)?
         if size == before.size && size == after.size && before.modified_ns == after.modified_ns {
-            return Ok(Representation(coding,
-                source: Disk(root, string.from(name), after.modified_ns), size,
-                etag: entity_tag(sha256.finish(digest))))
+            return Ok(Representation(
+                coding,
+                source: Disk(root, string.from(name), after.modified_ns),
+                size,
+                etag: entity_tag(sha256.finish(digest)),
+            ))
         }
     }
 }
@@ -206,20 +216,24 @@ pub fn from_dir(directory: Dir, take mount: List[String]) -> Result[Manifest, Bu
             File => {},
             _ => continue,
         }
-        let sidecar_file = gzip_sidecar(root, name) ?=> |e| AssetRead(
-            dir.WalkError(path: string.from(name), error: Io(e)))
+        let sidecar_file = gzip_sidecar(root, name)
+            ?=> |e| AssetRead(dir.WalkError(path: string.from(name), error: Io(e)))
         if sidecar_file {
             continue
         }
-        let identity = disk_representation(root, name, Identity) ?=> |e| AssetRead(
-            dir.WalkError(path: string.from(name), error: Io(e)))
+        let identity = disk_representation(root, name, Identity)
+            ?=> |e| AssetRead(dir.WalkError(path: string.from(name), error: Io(e)))
         let alias = fingerprint(name, identity.etag)
         if !set.insert(mut urls, string.from(name)) {
             return Error(UrlCollision(take name))
         }
         if alias != path.name(name) {
-            let mut url = string.from(
-                string.slice(name, 0, string.byte_len(name) - string.byte_len(path.name(name))))
+            let mut url = string
+                .from(string.slice(
+                name,
+                0,
+                string.byte_len(name) - string.byte_len(path.name(name)),
+            ))
             string.push(mut url, alias)
             if set.contains(urls, url) {
                 return Error(UrlCollision(take url))
@@ -239,20 +253,28 @@ pub fn from_dir(directory: Dir, take mount: List[String]) -> Result[Manifest, Bu
             string.push(mut sidecar, ".gz")
             match dir.stat(root, sidecar) {
                 Ok(Stat(kind: File, ..)) => {
-                    let encoded = disk_representation(root, sidecar, Gzip) ?=> |e| AssetRead(
-                        dir.WalkError(path: string.from(sidecar), error: Io(e)))
+                    let encoded = disk_representation(root, sidecar, Gzip)
+                        ?=> |e| AssetRead(dir.WalkError(path: string.from(sidecar), error: Io(e)))
                     list.push(mut formats, take encoded)
                 },
                 Error(NotFound) => {},
                 Ok(Stat(kind: Symlink, ..)) => return Error(AssetSymlink(take sidecar)),
                 Ok(_) => {},
-                Error(e) => return Error(AssetRead(dir.WalkError(path: take sidecar, error: Io(
-                    e)))),
+                Error(
+                    e,
+                ) => return Error(AssetRead(dir.WalkError(path: take sidecar, error: Io(e)))),
             }
         }
         list.push(mut formats, take identity)
-        list.push(mut entries, Entry(path: take parts, fingerprint: take alias,
-            media_type: take media_type, formats: take formats))
+        list.push(
+            mut entries,
+            Entry(
+                path: take parts,
+                fingerprint: take alias,
+                media_type: take media_type,
+                formats: take formats,
+            ),
+        )
     }
     Ok(Manifest(mount: take mount, entries: take entries))
 }
@@ -301,11 +323,17 @@ fn assigned(q: Option[u16], fallback: u16) -> u16 noalloc {
 fn quality(q: http1.EncodingWeights, coding: Coding) -> (u16, u8) noalloc {
     let any = assigned(q.wildcard, 0)
     match coding {
-        Identity => (assigned(q.identity, if q.wildcard == Some(0u16) {
-            0
-        } else {
-            1000
-        }), 0u8),
+        Identity => (
+            assigned(
+                q.identity,
+                if q.wildcard == Some(0u16) {
+                    0
+                } else {
+                    1000
+                },
+            ),
+            0u8,
+        ),
         Gzip => (assigned(q.gzip, any), 1u8),
         Brotli => (assigned(q.brotli, any), 2u8),
     }
@@ -390,8 +418,9 @@ fn field(mut reply: http.Response, name: String, value: String) -> Result[(), ht
 }
 
 fn range_request(req: http.Request, selected: Representation) -> Option[http_range.Want] noalloc {
-    if http.method(req) != string.as_bytes("GET") || http.field_at(req, string.as_bytes("range"),
-        1) != None || http.field_at(req, string.as_bytes("if-range"), 1) != None {
+    if http.method(req) != string.as_bytes("GET")
+        || http.field_at(req, string.as_bytes("range"), 1) != None
+        || http.field_at(req, string.as_bytes("if-range"), 1) != None {
         return None
     }
     if let Some(condition) = http.field(req, string.as_bytes("if-range")) {
@@ -409,12 +438,28 @@ fn range_request(req: http.Request, selected: Representation) -> Option[http_ran
     }
 }
 
-fn payload(selected: Representation, status: u16, first: u64, end: u64) -> Result[http.Response,
-    http.HandlerError] {
+fn payload(
+    selected: Representation,
+    status: u16,
+    first: u64,
+    end: u64,
+) -> Result[http.Response, http.HandlerError] {
     match selected.source {
-        Disk(root, name, modified_ns) => http.response_file(status, http_writer.FileSpan(root,
-            path: string.from(name), size: selected.size, modified_ns, offset: first, length: end -
-            first)),
+        Disk(
+            root,
+            name,
+            modified_ns,
+        ) => http.response_file(
+            status,
+            http_writer.FileSpan(
+                root,
+                path: string.from(name),
+                size: selected.size,
+                modified_ns,
+                offset: first,
+                length: end - first,
+            ),
+        ),
         Embedded(stored) => {
             let body = option.unwrap(stream.slice(shared.share(stored), first, end - first))
             http.response_slice(status, take body, false)
@@ -422,8 +467,11 @@ fn payload(selected: Representation, status: u16, first: u64, end: u64) -> Resul
     }
 }
 
-fn file_reply(req: http.Request, item: Entry, immutable: bool) -> Result[http.Response,
-    http.HandlerError] waits {
+fn file_reply(
+    req: http.Request,
+    item: Entry,
+    immutable: bool,
+) -> Result[http.Response, http.HandlerError] waits {
     let Some(indexed) = choose(item, qualities(req)) else {
         let mut unavailable = http.response(406, list.new(), false)?
         field(mut unavailable, "Vary", "Accept-Encoding")?
@@ -439,8 +487,12 @@ fn file_reply(req: http.Request, item: Entry, immutable: bool) -> Result[http.Re
     }
 }
 
-fn version_reply(req: http.Request, item: Entry, selected: Representation, immutable: bool) ->
-    Result[http.Response, http.HandlerError] {
+fn version_reply(
+    req: http.Request,
+    item: Entry,
+    selected: Representation,
+    immutable: bool,
+) -> Result[http.Response, http.HandlerError] {
     let mut reply = if unchanged(req, selected.etag) {
         http.response(304, list.new(), false)?
     } else if let Some(want) = range_request(req, selected) {
@@ -453,8 +505,11 @@ fn version_reply(req: http.Request, item: Entry, selected: Representation, immut
             return Ok(take unsatisfied)
         }
         let mut partial = payload(selected, 206, first, end)?
-        http.header(mut partial, b"Content-Range", http_range.content_range(size, Some((first,
-            end))))?
+        http.header(
+            mut partial,
+            b"Content-Range",
+            http_range.content_range(size, Some((first, end))),
+        )?
         take partial
     } else {
         payload(selected, 200, 0, selected.size)?
@@ -463,11 +518,15 @@ fn version_reply(req: http.Request, item: Entry, selected: Representation, immut
     field(mut reply, "ETag", selected.etag)?
     field(mut reply, "Content-Type", item.media_type)?
     field(mut reply, "Vary", "Accept-Encoding")?
-    field(mut reply, "Cache-Control", if immutable {
-        "public, max-age=31536000, immutable"
-    } else {
-        "no-cache"
-    })?
+    field(
+        mut reply,
+        "Cache-Control",
+        if immutable {
+            "public, max-age=31536000, immutable"
+        } else {
+            "no-cache"
+        },
+    )?
     match selected.coding {
         Identity => {},
         Gzip => field(mut reply, "Content-Encoding", "gzip")?,
@@ -511,8 +570,10 @@ fn spa_fallback(files: Manifest, relative: List[String]) -> Option[View[Entry]] 
 /// Multi-range requests receive the full 200. If-Range must match the selected strong ETag.
 /// A file that changed since it was hashed is served as its new version under its
 /// original name, and its fingerprinted name receives 404.
-pub fn respond(req: http.Request, files: Manifest) -> Result[http.Response,
-    http.HandlerError] waits {
+pub fn respond(
+    req: http.Request,
+    files: Manifest,
+) -> Result[http.Response, http.HandlerError] waits {
     let path = http.segments(req)
     let prefix_len = list.len(files.mount)
     let end = list.len(path)

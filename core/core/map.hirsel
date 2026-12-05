@@ -269,8 +269,14 @@ fn commit_crowded[K: key, V](mut m: Map[K, V], k: K) noalloc {
     commit(mut m, b, p)
 }
 
-fn put_absent[K: key, V](mut m: Map[K, V], take k: K, take v: V, b: u64, p: u64, crowded: bool) ->
-    u64 {
+fn put_absent[K: key, V](
+    mut m: Map[K, V],
+    take k: K,
+    take v: V,
+    b: u64,
+    p: u64,
+    crowded: bool,
+) -> u64 {
     let (bucket, word) = if slots(m) == capacity(m) {
         reserve(mut m, 1)
         let word = placement(m, k)
@@ -421,8 +427,12 @@ clone[K: key, V](x: Map[K, V]) {
     take copied
 }
 
-pub fn update_or_insert[K: key, V, R](mut m: Map[K, V], take k: K, take initial: V, f: scoped fn(
-    mut V) -> R) -> R {
+pub fn update_or_insert[K: key, V, R](
+    mut m: Map[K, V],
+    take k: K,
+    take initial: V,
+    f: scoped fn(mut V) -> R,
+) -> R {
     let (p, r) = probe_insert(m, k)
     let entry = match r {
         Found(i, _) => {

@@ -15,13 +15,23 @@ pub opaque type StagedMigration {
     queued_rewrites: List[transfer.QueuedRewrite]
 }
 
-fn staged_migration(db: Db, take plan: SchemaPlan, declared: bool, take registered: List[
-    DeclaredProjector]) -> StagedMigration {
-    StagedMigration(inner: catalog.declaration_state(declaration_base(db)), plan: take plan,
-        declared, current: false, projectors: take registered,
+fn staged_migration(
+    db: Db,
+    take plan: SchemaPlan,
+    declared: bool,
+    take registered: List[DeclaredProjector],
+) -> StagedMigration {
+    StagedMigration(
+        inner: catalog.declaration_state(declaration_base(db)),
+        plan: take plan,
+        declared,
+        current: false,
+        projectors: take registered,
         first_table: catalog.next_table_id(db.schema),
         base_rows: pages.share_page_tree(pages.holder_heads(db.holders)[0].roots.collections),
-        rewrites: map.new(), queued_rewrites: list.new())
+        rewrites: map.new(),
+        queued_rewrites: list.new(),
+    )
 }
 
 /// Stage release metadata and held rows on the current writer without redeclaring its handles.
@@ -48,8 +58,15 @@ pub fn check_current_rewrites(db: Db, staged: StagedMigration) -> Result[(), Err
             return Error(Missing("row"))
         }
         let schema: u16 = int.truncate(format.read_le(raw, 0, 2))
-        failure_result_from_rep(transfer.check_registered_rewrite(staged.plan.schema.roots.catalog,
-            registry, id, schema, key, old, raw))?
+        failure_result_from_rep(transfer.check_registered_rewrite(
+            staged.plan.schema.roots.catalog,
+            registry,
+            id,
+            schema,
+            key,
+            old,
+            raw,
+        ))?
     }
     Ok(())
 }
@@ -57,14 +74,34 @@ pub fn check_current_rewrites(db: Db, staged: StagedMigration) -> Result[(), Err
 /// The staged catalog and rows of a standalone install, read with `reader(db, _)`:
 /// the install's counterpart of `staged_snapshot` on the export side.
 pub fn staged_install_snapshot(db: Db, staged: StagedMigration) -> Snapshot {
-    snapshot_from(db, 0u64, pages.holder_heads(db.holders)[0].head, staged.plan.schema.roots,
-        int.saturating_add(staged.plan.schema.next_node, 1), None)
+    snapshot_from(
+        db,
+        0u64,
+        pages.holder_heads(db.holders)[0].head,
+        staged.plan.schema.roots,
+        int.saturating_add(staged.plan.schema.next_node, 1),
+        None,
+    )
 }
 
-pub fn stage_rewrite[K, V](mut staged: StagedMigration, t: Table[K, V], k: K, v: V) -> Result[(),
-    Error] {
-    let (schema_number, staged_range, is_tiered) = stage_rewrite_prepare(staged, t.store, t.id,
-        t.catalog_key, t.readers.current, t.readers.schemas)?
+pub fn stage_rewrite[K, V](
+    mut staged: StagedMigration,
+    t: Table[K, V],
+    k: K,
+    v: V,
+) -> Result[(), Error] {
+    let (
+        schema_number,
+        staged_range,
+        is_tiered,
+    ) = stage_rewrite_prepare(
+        staged,
+        t.store,
+        t.id,
+        t.catalog_key,
+        t.readers.current,
+        t.readers.schemas,
+    )?
     let key = failure_result_from_rep(catalog.encode_key(t.key, k))?
     let logical = failure_result_from_rep(catalog.logical_key(t.id, key))?
     let mut raw: Bytes = list.new()
@@ -74,14 +111,29 @@ pub fn stage_rewrite[K, V](mut staged: StagedMigration, t: Table[K, V], k: K, v:
         return Error(Limit(Value))
     }
     let _ = row_value(t.readers, t.id, raw)?
-    stage_rewrite_commit(mut staged, t.id, t.catalog_key, schema_number, take key, take logical,
-        take raw, staged_range, is_tiered)
+    stage_rewrite_commit(
+        mut staged,
+        t.id,
+        t.catalog_key,
+        schema_number,
+        take key,
+        take logical,
+        take raw,
+        staged_range,
+        is_tiered,
+    )
 }
 
-fn stage_system_table[K, V](mut plan: SchemaPlan, name: String, key: std.codec.Key[K],
-    value: std.codec.Codec[V]) -> Result[Table[K, V], Error] {
-    let exists = match pages.get_page_row(plan.schema.roots.catalog,
-        failure_result_from_rep(catalog.table_key(name))?) {
+fn stage_system_table[K, V](
+    mut plan: SchemaPlan,
+    name: String,
+    key: std.codec.Key[K],
+    value: std.codec.Codec[V],
+) -> Result[Table[K, V], Error] {
+    let exists = match pages.get_page_row(
+        plan.schema.roots.catalog,
+        failure_result_from_rep(catalog.table_key(name))?,
+    ) {
         Some(_) => true,
         None => false
     }
@@ -92,20 +144,36 @@ fn stage_system_table[K, V](mut plan: SchemaPlan, name: String, key: std.codec.K
 }
 
 fn stage_system_put[K, V](mut plan: SchemaPlan, t: Table[K, V], k: K, v: V) -> Result[(), Error] {
-    let p = failure_result_from_rep(
-        catalog.logical_key(t.id, failure_result_from_rep(catalog.encode_key(t.key, k))?))?
+    let p = failure_result_from_rep(catalog.logical_key(
+        t.id,
+        failure_result_from_rep(catalog.encode_key(t.key, k))?,
+    ))?
     let mut raw: Bytes = list.new()
     failure_result_from_rep(types.capacity(format.le(mut raw, int.widen(t.readers.current), 2)))?
     std.codec.encode(t.readers.codec, mut raw, v) ?=> |_| Limit(Value)
     stage_system_put_bytes(mut plan, take p, take raw)
 }
 
-pub fn stage_activation[V](mut staged: StagedMigration, release_at: u64, previous: Option[Bytes],
-    current: Bytes, codec: std.codec.Codec[V], release: V) -> Result[(), Error] {
-    let activation = stage_system_table(mut staged.plan, "hirsel.runner.activation",
-        std.codec.key_u8(), std.codec.of_bytes())?
-    let releases = stage_system_table(mut staged.plan, "hirsel.runner.releases",
-        std.codec.key_u64(), codec)?
+pub fn stage_activation[V](
+    mut staged: StagedMigration,
+    release_at: u64,
+    previous: Option[Bytes],
+    current: Bytes,
+    codec: std.codec.Codec[V],
+    release: V,
+) -> Result[(), Error] {
+    let activation = stage_system_table(
+        mut staged.plan,
+        "hirsel.runner.activation",
+        std.codec.key_u8(),
+        std.codec.of_bytes(),
+    )?
+    let releases = stage_system_table(
+        mut staged.plan,
+        "hirsel.runner.releases",
+        std.codec.key_u64(),
+        codec,
+    )?
     if let Some(old) = previous {
         stage_system_put(mut staged.plan, activation, 1u8, old)?
     }
@@ -120,8 +188,12 @@ pub fn install_activation(mut db: Db, take staged: StagedMigration) -> Result[()
     install_activation_layout(mut db, take staged, None)
 }
 
-pub fn install_bound_activation(mut db: Db, take staged: StagedMigration, activation: u64,
-    schema_binding: Bytes) -> Result[(), Error] waits {
+pub fn install_bound_activation(
+    mut db: Db,
+    take staged: StagedMigration,
+    activation: u64,
+    schema_binding: Bytes,
+) -> Result[(), Error] waits {
     let update = if object_writer_open(db) {
         if list.len(schema_binding) != 32 {
             return Error(Missing("binding"))
@@ -143,8 +215,11 @@ pub fn install_bound_activation(mut db: Db, take staged: StagedMigration, activa
     install_activation_layout(mut db, take staged, update)
 }
 
-fn install_activation_layout(mut db: Db, take staged: StagedMigration, activation: Option[
-    history.HistoryActivation]) -> Result[(), Error] waits {
+fn install_activation_layout(
+    mut db: Db,
+    take staged: StagedMigration,
+    activation: Option[history.HistoryActivation],
+) -> Result[(), Error] waits {
     if !catalog.same_declaration_base(staged.inner, declaration_base(db)) {
         return Error(Foreign)
     }
@@ -155,18 +230,30 @@ fn install_activation_layout(mut db: Db, take staged: StagedMigration, activatio
             None => PagerDirect(log_directory(db)?, store_key_to_rep(db.store)),
         }
         let mut no_cut: Option[transfer.ChildCutContext] = None
-        let _ = resolve_queued_rewrites(take backend, pager.pin_partition(db.pager), open_number(
-            db), db.store, mut working_staged, mut no_cut,
-            indexes.write_rows(indexes.index_registry(db.indexes)))?
+        let _ = resolve_queued_rewrites(
+            take backend,
+            pager.pin_partition(db.pager),
+            open_number(db),
+            db.store,
+            mut working_staged,
+            mut no_cut,
+            indexes.write_rows(indexes.index_registry(db.indexes)),
+        )?
     }
-    let StagedMigration(plan: take staged_plan, declared: declared, projectors: take registered,
-        ..) = take working_staged
+    let StagedMigration(
+        plan: take staged_plan,
+        declared: declared,
+        projectors: take registered,
+        ..,
+    ) = take working_staged
     let mut plan = take staged_plan
     // A declaration's publish registers its bindings into an empty registry
     // after any hot Tiered index build has read its extractor (§13.10a).
     let registration = if declared {
-        Some(
-            (indexes.take_registry(mut db.indexes), replace(mut plan.schema.retention, list.new())))
+        Some((
+            indexes.take_registry(mut db.indexes),
+            replace(mut plan.schema.retention, list.new()),
+        ))
     } else {
         None
     }
@@ -199,36 +286,69 @@ fn publish_schema_plan(mut db: Db, take prepared: SchemaPlan) -> Result[Ticket, 
 // `drop_pin` is the import pin an install removes in the same cut (§3.5a).
 // A plan with hot Tiered builds runs them first, and the cut drops the build
 // pin instead (§13.10a); an install's plan never queues one.
-fn publish_schema_plan_binding(mut db: Db, take staged: SchemaPlan, activation: Option[
-    history.HistoryActivation], drop_pin: Option[u64], minimum_fence: u32) -> Result[Ticket,
-    Error] waits {
+fn publish_schema_plan_binding(
+    mut db: Db,
+    take staged: SchemaPlan,
+    activation: Option[history.HistoryActivation],
+    drop_pin: Option[u64],
+    minimum_fence: u32,
+) -> Result[Ticket, Error] waits {
     let mut prepared = take staged
     let mut dropped = drop_pin
     if list.len(prepared.pending_indexes) != 0 {
         dropped = run_hot_builds(mut db, mut prepared)?
     }
-    let SchemaPlan(minimum_at: minimum_at, schema: catalog.SchemaPlan(roots: take roots,
-        next_node: ids, next_table: tables, live: live_bytes, superseded: take superseded, ..),
-        bindings: take bindings, chunk_freed: take chunk_freed, step_rows: take step_rows,
-        step_drift: step_drift, ..) = take prepared
-    failure_result_from_rep(catalog.over_ceiling(live_bytes,
-        txn.available_resident(db.accounting, db.call_streams.keyed_credit)))?
+    let SchemaPlan(
+        minimum_at: minimum_at,
+        schema: catalog.SchemaPlan(
+            roots: take roots,
+            next_node: ids,
+            next_table: tables,
+            live: live_bytes,
+            superseded: take superseded,
+            ..,
+        ),
+        bindings: take bindings,
+        chunk_freed: take chunk_freed,
+        step_rows: take step_rows,
+        step_drift: step_drift,
+        ..,
+    ) = take prepared
+    failure_result_from_rep(catalog.over_ceiling(
+        live_bytes,
+        txn.available_resident(db.accounting, db.call_streams.keyed_credit),
+    ))?
     // Schema commits are main's (section 1.2). Installed only after the cut.
-    let replacement = ProposedMain(residency: Stay, roots: take roots,
+    let replacement = ProposedMain(
+        residency: Stay,
+        roots: take roots,
         head: pages.holder_heads(db.holders)[0u64].head + 1,
-        at: order.max(minimum_at, pages.holder_heads(db.holders)[0u64].at), tables: tables,
-        activation, drop_pin: dropped, superseded: take superseded, chunk_freed: take chunk_freed,
-        step_rows: take step_rows, step_drift: step_drift)
+        at: order.max(minimum_at, pages.holder_heads(db.holders)[0u64].at),
+        tables: tables,
+        activation,
+        drop_pin: dropped,
+        superseded: take superseded,
+        chunk_freed: take chunk_freed,
+        step_rows: take step_rows,
+        step_drift: step_drift,
+    )
     let low = failure_result_from_rep(catalog.named_key(SequencePrefix, ""))?
     let high = failure_result_from_rep(catalog.prefix_after(low))?
-    let required_fence = if page_layout.rank(replacement.roots.catalog.root, low, false) !=
-        page_layout.rank(replacement.roots.catalog.root, high, false) {
+    let required_fence = if page_layout.rank(replacement.roots.catalog.root, low, false)
+        != page_layout.rank(replacement.roots.catalog.root, high, false) {
         order.max(minimum_fence, 2u32)
     } else {
         minimum_fence
     }
-    let publication = failure_result_from_rep(types.capacity(
-        prepare_publication(db, 0, replacement.head, replacement.at, replacement.roots, ids)))?
+    let publication = failure_result_from_rep(types
+        .capacity(prepare_publication(
+        db,
+        0,
+        replacement.head,
+        replacement.at,
+        replacement.roots,
+        ids,
+    )))?
     // Stamps stay consumed on refusal. Table ids publish with the roots.
     pages.set_next_node(mut db.holders, ids)
     indexes.install_bindings(mut db.indexes, take bindings)
@@ -245,8 +365,10 @@ fn publish_schema_plan_binding(mut db: Db, take staged: SchemaPlan, activation: 
     Ok(commit_ticket)
 }
 
-fn rewrite_table(tree: pages.PageTree, row: transfer.ActivationRewrite) -> Result[bool,
-    DeployError] {
+fn rewrite_table(
+    tree: pages.PageTree,
+    row: transfer.ActivationRewrite,
+) -> Result[bool, DeployError] {
     let Some(raw) = pages.get_page_row(tree, row.catalog_key) else {
         return Ok(false)
     }
@@ -263,23 +385,30 @@ fn validate_rewrite_base(db: Db, imported: ValidatedImport) -> Result[(), Deploy
     }
     let tree = view lease.collections
     for row in imported.rewrites {
-        if row.id == 0 || row.id >= imported.meta.base.next_table || !rewrite_table(
-            pages.holder_heads(db.holders)[0].roots.catalog, row)? {
+        if row.id == 0
+            || row.id >= imported.meta.base.next_table
+            || !rewrite_table(pages.holder_heads(db.holders)[0].roots.catalog, row)? {
             return Error(ImportMalformed)
         }
-        if let Ok(_) = list.binary_search_by(imported.ranges, scoped fn(
-            checked_range: transfer.ValidatedRange) -> Order {
-            order.compare(checked_range.id, row.id)
-        }) {
+        if let Ok(
+            _,
+        ) = list.binary_search_by(
+            imported.ranges,
+            scoped fn(checked_range: transfer.ValidatedRange) -> Order {
+                order.compare(checked_range.id, row.id)
+            },
+        ) {
             return Error(ImportMalformed)
         }
-        if pages.collection_kind(tree,
-            deploy_result(failure_result_from_rep(catalog.prefix(row.id)))?) != Some(
-            TableCollection) {
+        if pages.collection_kind(
+            tree,
+            deploy_result(failure_result_from_rep(catalog.prefix(row.id)))?,
+        )
+            != Some(TableCollection) {
             return Error(ImportMalformed)
         }
-        let logical = failure_result_from_rep(catalog.logical_key(row.id,
-            row.key)) ?=> |_| ImportMalformed
+        let logical = failure_result_from_rep(catalog.logical_key(row.id, row.key))
+            ?=> |_| ImportMalformed
         let Some(_) = pages.get_page_row(tree, logical) else {
             return Error(ImportMalformed)
         }
@@ -310,8 +439,11 @@ pub type ImportSettlement: send {
 // (§13.10a, L110): a Memory table from its resident pages, a Tiered one
 // through the pager from the lease's own inventory, one row per attempt on
 // OLD's writer partition.
-fn leased_table_rows(db: Db, tree: pages.PageTree, id: u32) -> Result[List[(Bytes, Bytes)],
-    DeployError] waits {
+fn leased_table_rows(
+    db: Db,
+    tree: pages.PageTree,
+    id: u32,
+) -> Result[List[(Bytes, Bytes)], DeployError] waits {
     let low = deploy_result(failure_result_from_rep(catalog.prefix(id)))?
     let high = deploy_result(failure_result_from_rep(catalog.prefix(id + 1)))?
     let mut base: List[(Bytes, Bytes)] = list.new()
@@ -321,21 +453,32 @@ fn leased_table_rows(db: Db, tree: pages.PageTree, id: u32) -> Result[List[(Byte
     if pages.collection_descriptor(desc).residency == ResidentMemory {
         let mut rows = deploy_result(byte_cursor(tree, Included(low), high))?
         // Unbounded: walks a cursor until its rows run out.
-        while let Some((take logical, raw)) = deploy_result(
-            failure_result_from_rep(catalog.next_bytes(mut rows)))? forever {
-            list.push(mut base, (clone(list.slice(logical, 4, list.len(logical))), deploy_result(
-                failure_result_from_rep(types.copied(raw)))?))
+        while let Some(
+            (take logical, raw),
+        ) = deploy_result(failure_result_from_rep(catalog.next_bytes(mut rows)))? forever {
+            list.push(
+                mut base,
+                (
+                    clone(list.slice(logical, 4, list.len(logical))),
+                    deploy_result(failure_result_from_rep(types.copied(raw)))?,
+                ),
+            )
         }
         return Ok(take base)
     }
     let Some(inventory) = view tree.paging else {
         return Error(ImportMalformed)
     }
-    let grant = deploy_result(disk_allocation(scoped fn() -> Result[Arc[pager.TieredReaderGrant],
-        Error] {
-        Ok(arc.new(pager.TieredReaderGrant(store: store_key_to_rep(db.store),
-            opened: open_number(db), pin_bytes: pager.pin_partition(db.pager))))
-    }))?
+    let grant = deploy_result(disk_allocation(
+        scoped fn() -> Result[Arc[pager.TieredReaderGrant], Error] {
+            Ok(arc
+                .new(pager.TieredReaderGrant(
+                store: store_key_to_rep(db.store),
+                opened: open_number(db),
+                pin_bytes: pager.pin_partition(db.pager),
+            )))
+        },
+    ))?
     let root = txn.tiered_pin_root(open_number(db), 0u32, tree)
     let mut from = low
     // Unbounded: reads a span row by row until it is exhausted.
@@ -345,24 +488,42 @@ fn leased_table_rows(db: Db, tree: pages.PageTree, id: u32) -> Result[List[(Byte
             None => PagerDirect(deploy_result(log_directory(db))?, store_key_to_rep(db.store)),
         }
         let empty_hint: Bytes = list.new()
-        let step = deploy_result(retry_tiered_read_with(take backend,
-            std.omap.snapshot(inventory.packs), inventory.next_stamp, 0, grant, root, empty_hint,
-            None, TieredForward, scoped fn(attempt: core.Cell[pager.TieredTouchSet], visible: Map[
-            pager.TieredCacheKey, Arc[format.TieredFrame]]) -> Result[Option[(Bytes, Arc[Bytes])],
-            Error] {
-            failure_result_from_rep(pager.tiered_span_row(attempt, visible, tree, from, high))
-        }))?
+        let step = deploy_result(retry_tiered_read_with(
+            take backend,
+            std.omap.snapshot(inventory.packs),
+            inventory.next_stamp,
+            0,
+            grant,
+            root,
+            empty_hint,
+            None,
+            TieredForward,
+            scoped fn(
+                attempt: core.Cell[pager.TieredTouchSet],
+                visible: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+            ) -> Result[Option[(Bytes, Arc[Bytes])], Error] {
+                failure_result_from_rep(pager.tiered_span_row(attempt, visible, tree, from, high))
+            },
+        ))?
         let Some((take logical, take raw)) = take step else {
             return Ok(take base)
         }
         from = deploy_result(failure_result_from_rep(pager.scan_page_after(logical)))?
-        list.push(mut base, (clone(list.slice(logical, 4, list.len(logical))), deploy_result(
-            failure_result_from_rep(types.copied(raw)))?))
+        list.push(
+            mut base,
+            (
+                clone(list.slice(logical, 4, list.len(logical))),
+                deploy_result(failure_result_from_rep(types.copied(raw)))?,
+            ),
+        )
     }
 }
 
-pub fn import_settlement(db: Db, imported: ValidatedImport, name: String) -> Result[
-    ImportSettlement, DeployError] waits {
+pub fn import_settlement(
+    db: Db,
+    imported: ValidatedImport,
+    name: String,
+) -> Result[ImportSettlement, DeployError] waits {
     let key = deploy_result(failure_result_from_rep(catalog.table_key(name)))?
     let (take base, take rewrites) = settlement_base(db, key, imported.rewrites)?
     let mut shipped: Option[List[(Bytes, Bytes)]] = None
@@ -388,8 +549,11 @@ pub fn import_settlement(db: Db, imported: ValidatedImport, name: String) -> Res
     Ok(ImportSettlement(base: take base, rewrites: take rewrites, shipped: take shipped))
 }
 
-fn settlement_base(db: Db, key: Bytes, edits: List[transfer.ActivationRewrite]) -> Result[(List[(
-    Bytes, Bytes)], List[(Bytes, Bytes)]), DeployError] waits {
+fn settlement_base(
+    db: Db,
+    key: Bytes,
+    edits: List[transfer.ActivationRewrite],
+) -> Result[(List[(Bytes, Bytes)], List[(Bytes, Bytes)]), DeployError] waits {
     let Some(lease) = transfer.active_lease(disk_state(db).transfer) else {
         return Error(ExportMismatch)
     }
@@ -443,8 +607,9 @@ pub fn kept_settlement(db: Db, name: String) -> Result[ImportSettlement, DeployE
 /// The migration fact of `imported` (launch.md "The settler"): the SHA-256 of its 0x0082
 /// payloads in order, then each 0x0083 (id, kind) as 4 bytes little endian and 1 byte, and
 /// the catalog key of each change.
-pub fn import_migration(imported: ValidatedImport) -> Result[(Bytes, List[Bytes], Bytes),
-    DeployError] {
+pub fn import_migration(
+    imported: ValidatedImport,
+) -> Result[(Bytes, List[Bytes], Bytes), DeployError] {
     let codec: std.codec.Codec[transfer.CatalogChange] = std.codec.of()
     let mut hashed = std.sha256.start()
     let mut keys: List[Bytes] = list.new()
@@ -474,8 +639,11 @@ const SESSION_OBLIGATION_TABLE: String = "hirsel.runner.sessions"
 
 const SESSION_CONTRACT_TABLE: String = "hirsel.runner.session_contract"
 
-pub fn session_obligations[K, V](db: Db, key: std.codec.Key[K], value: std.codec.Codec[V]) ->
-    Result[Table[K, V], Error] {
+pub fn session_obligations[K, V](
+    db: Db,
+    key: std.codec.Key[K],
+    value: std.codec.Codec[V],
+) -> Result[Table[K, V], Error] {
     system_table(db, SESSION_OBLIGATION_TABLE, key, value)
 }
 
@@ -501,21 +669,31 @@ pub fn has_session_contract(db: Db) -> Result[bool, Error] {
 
 // Only the Store writer or the owner of a staged activation can install the
 // obligation table. Place schema callbacks receive neither capability.
-pub fn stage_session_obligations[K, V](mut staged: StagedMigration, key: std.codec.Key[K],
-    value: std.codec.Codec[V]) -> Result[(), Error] {
+pub fn stage_session_obligations[K, V](
+    mut staged: StagedMigration,
+    key: std.codec.Key[K],
+    value: std.codec.Codec[V],
+) -> Result[(), Error] {
     let _ = stage_system_table(mut staged.plan, SESSION_OBLIGATION_TABLE, key, value)?
     Ok(())
 }
 
 /// Replaces the active lifecycle hook declarations in the staged catalog.
-pub fn stage_session_contract[V](mut staged: StagedMigration, codec: std.codec.Codec[List[V]],
-    contracts: List[V]) -> Result[(), Error] {
+pub fn stage_session_contract[V](
+    mut staged: StagedMigration,
+    codec: std.codec.Codec[List[V]],
+    contracts: List[V],
+) -> Result[(), Error] {
     let exists = session_contract_exists(staged.plan.schema.roots.catalog)
     if list.len(contracts) == 0u64 && !exists {
         return Ok(())
     }
-    let manifest = stage_system_table(mut staged.plan, SESSION_CONTRACT_TABLE, std.codec.key_u8(),
-        codec)?
+    let manifest = stage_system_table(
+        mut staged.plan,
+        SESSION_CONTRACT_TABLE,
+        std.codec.key_u8(),
+        codec,
+    )?
     if exists {
         // PREPARED carries the replacement of an existing row as a rewrite.
         stage_rewrite(mut staged, manifest, 0u8, contracts)
@@ -525,8 +703,12 @@ pub fn stage_session_contract[V](mut staged: StagedMigration, codec: std.codec.C
 }
 
 /// Reads the active contract only when there is an outstanding session obligation.
-pub fn owed_session_contract[K, V, C](db: Db, key: std.codec.Key[K], value: std.codec.Codec[V],
-    codec: std.codec.Codec[C]) -> Result[Option[C], Error] {
+pub fn owed_session_contract[K, V, C](
+    db: Db,
+    key: std.codec.Key[K],
+    value: std.codec.Codec[V],
+    codec: std.codec.Codec[C],
+) -> Result[Option[C], Error] {
     let obligations = match session_obligations(db, key, value) {
         Ok(take selected) => take selected,
         Error(Missing(_)) => return Ok(None),
@@ -545,7 +727,11 @@ pub fn owed_session_contract[K, V, C](db: Db, key: std.codec.Key[K], value: std.
     Ok(Some(row_value(manifest.readers, manifest.id, raw)?))
 }
 
-pub fn exported_owed_session_contract[K, V, C](source: Preparation, key: std.codec.Key[K],
-    value: std.codec.Codec[V], codec: std.codec.Codec[C]) -> Result[Option[C], Error] {
+pub fn exported_owed_session_contract[K, V, C](
+    source: Preparation,
+    key: std.codec.Key[K],
+    value: std.codec.Codec[V],
+    codec: std.codec.Codec[C],
+) -> Result[Option[C], Error] {
     owed_session_contract(source.db, key, value, codec)
 }

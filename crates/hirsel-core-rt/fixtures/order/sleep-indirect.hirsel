@@ -21,10 +21,13 @@ fn a(take x: In) waits {
 
 fn cc(take x: In) waits {
     let v = take x
-    via(fn(k: Clock) waits {
-        let now = host.mono_ns(k);
-        host.sleep_until(k, now + 40_000_000u64)
-    }, v.clock)
+    via(
+        fn(k: Clock) waits {
+            let now = host.mono_ns(k);
+            host.sleep_until(k, now + 40_000_000u64)
+        },
+        v.clock,
+    )
     result.unwrap(stdout.write(v.out, "c"))
 }
 

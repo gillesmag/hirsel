@@ -52,8 +52,12 @@ fn seed(mut tx: store.Tx, h: Handles, _author: runner.Caller, take s: Seed) -> R
     Ok(s.count)
 }
 
-fn transfer(mut tx: store.Tx, h: Handles, _author: runner.Caller, take t: Transfer) -> Result[(),
-    TransferError] {
+fn transfer(
+    mut tx: store.Tx,
+    h: Handles,
+    _author: runner.Caller,
+    take t: Transfer,
+) -> Result[(), TransferError] {
     let Some(from) = result.unwrap(store.fetch(tx, h.accounts, t.from_id)) else {
         return Error(NoAccount(t.from_id))
     }
@@ -71,13 +75,21 @@ fn transfer(mut tx: store.Tx, h: Handles, _author: runner.Caller, take t: Transf
     Ok(())
 }
 
-fn get_account(mut tx: store.Tx, h: Handles, _author: runner.Caller, take id: u32) -> Result[Option[
-    u64], Never] {
+fn get_account(
+    mut tx: store.Tx,
+    h: Handles,
+    _author: runner.Caller,
+    take id: u32,
+) -> Result[Option[u64], Never] {
     Ok(result.unwrap(store.fetch(tx, h.accounts, id)))
 }
 
-fn verify(mut tx: store.Tx, h: Handles, _author: runner.Caller, take initial: u64) -> Result[Totals,
-    Never] {
+fn verify(
+    mut tx: store.Tx,
+    h: Handles,
+    _author: runner.Caller,
+    take initial: u64,
+) -> Result[Totals, Never] {
     let mut count = 0u64
     let mut sum = 0u64
     let mut min = 18446744073709551615u64
@@ -104,8 +116,12 @@ const LARGE: u64 = 268435456u64
 
 fn place(mut registry: Registry) -> Result[(), runner.RegisterError] {
     runner.transact_recovered(mut registry, code.describe(transfer), SMALL, runner.DEFAULT_STEPS)?
-    runner.transact_recovered(mut registry, code.describe(get_account), SMALL,
-        runner.DEFAULT_STEPS)?
+    runner.transact_recovered(
+        mut registry,
+        code.describe(get_account),
+        SMALL,
+        runner.DEFAULT_STEPS,
+    )?
     runner.transact_recovered(mut registry, code.describe(seed), LARGE, runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut registry, code.describe(verify), LARGE, runner.DEFAULT_STEPS)
 }
@@ -148,8 +164,10 @@ fn settings(a: Args) -> Result[Settings, Exit] {
 
 const STOP_GRACE_MS: u64 = 5000u64
 
-fn transfer_caller(_grant: (), supplied: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
-    runner.BindRefusal] {
+fn transfer_caller(
+    _grant: (),
+    supplied: Bytes,
+) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
     if list.len(supplied) != 23u64 || list.slice(supplied, 0u64, 7u64) != b"Bearer " {
         return Error(Rejected)
     }
@@ -162,65 +180,136 @@ fn transfer_caller(_grant: (), supplied: Bytes) -> Result[runner.BindAnswer[runn
     for i in 0u64 .. 16u64 {
         list.push(mut subject, digest[i])
     }
-    Ok(Named(runner.BoundCaller(caller: store.Caller(issuer: 2u8, subject: take subject),
-        expires_at_ms: None)))
+    Ok(Named(runner.BoundCaller(
+        caller: store.Caller(issuer: 2u8, subject: take subject),
+        expires_at_ms: None,
+    )))
 }
 
 fn transfer_bind_mint(_seed: (), _handles: Handles, _input: ()) -> Result[(), Capacity] {
     Ok(())
 }
 
-fn config(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks,
-    take selection: runner.Selection, trace_sink: Telemetry) -> runner.PlaceSetup[(), Handles, ()] {
-    runner.PlaceSetup(startup: None, backing: runner.disk_backing(directory),
-        sizes: store.default_settings(), selection: take selection, place: code.describe(place),
-        n_place: N_PLACE, schema: code.describe(schema),
+fn config(
+    n: Net,
+    directory: Dir,
+    c: Clock,
+    random: Random,
+    tasks: Tasks,
+    take selection: runner.Selection,
+    trace_sink: Telemetry,
+) -> runner.PlaceSetup[(), Handles, ()] {
+    runner.PlaceSetup(
+        startup: None,
+        backing: runner.disk_backing(directory),
+        sizes: store.default_settings(),
+        selection: take selection,
+        place: code.describe(place),
+        n_place: N_PLACE,
+        schema: code.describe(schema),
         session: runner.wire_defaults(65536u64, std.http_origin.native_origin()),
-        max_sessions: runner.WIRE_OWNER_LIMIT, proxies: list.new(),
-        publisher_bytes: Some(67108864u64), listen: Network(std.net.localhost(0u16)), net: n,
-        tasks: tasks, clock: c, random: random, telemetry: trace_sink,
-        stop: runner.Stop(lag_ms: 0u64, grace_ms: STOP_GRACE_MS), triggers: None, idle: None,
-        http: None, members: None)
+        max_sessions: runner.WIRE_OWNER_LIMIT,
+        proxies: list.new(),
+        publisher_bytes: Some(67108864u64),
+        listen: Network(std.net.localhost(0u16)),
+        net: n,
+        tasks: tasks,
+        clock: c,
+        random: random,
+        telemetry: trace_sink,
+        stop: runner.Stop(lag_ms: 0u64, grace_ms: STOP_GRACE_MS),
+        triggers: None,
+        idle: None,
+        http: None,
+        members: None,
+    )
 }
 
 // The binding and its mint, which only serving reads.
-fn serving(take setup: runner.PlaceSetup[(), Handles, ()]) -> runner.PlaceConfig[(), Handles, (),
-    ()] {
-    let bind = runner.Mint(seed: (), mint: transfer_bind_mint, mint_bytes: 4096u64,
-        mint_steps: runner.DEFAULT_STEPS)
-    runner.place_config(take setup,
+fn serving(
+    take setup: runner.PlaceSetup[(), Handles, ()],
+) -> runner.PlaceConfig[(), Handles, (), ()] {
+    let bind = runner.Mint(
+        seed: (),
+        mint: transfer_bind_mint,
+        mint_bytes: 4096u64,
+        mint_steps: runner.DEFAULT_STEPS,
+    )
+    runner.place_config(
+        take setup,
         Some(runner.wire(code.describe(transfer_caller), 4096u64, 65536u64)),
-        Some(runner.Grants(attempt: None, call: None, claim: None, bind: Some(bind))))
+        Some(runner.Grants(attempt: None, call: None, claim: None, bind: Some(bind))),
+    )
 }
 
-pub fn main(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: Args,
-    process: Process, errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
-    runner.launch_server(a, c, code.describe(place), code.describe(schema), scoped fn() -> Result[
-        (), Exit] waits {
-        let configure = scoped fn() -> Result[runner.PlaceSetup[(), Handles, ()],
-            runner.MainError] {
-            Ok(config(n, directory, c, random, tasks, runner.launch_selection(a) ?=> Usage,
-                trace_sink))
-        }
-        let serve = scoped fn(take configured: runner.PlaceSetup[(), Handles, ()],
-            take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
-            let mut p = take configured
-            if let Some(take candidate) = runner.launch_prepare_args(a) ?=> Usage {
-                let runner.PrepareArgs(attempt: take attempt, digest: take digest,
-                    fates: take fates) = take candidate
-                return Ok(runner.prepare_place(take p, take attempt, take digest, take fates,
-                    errors) ?=> Start)
+pub fn main(
+    n: Net,
+    directory: Dir,
+    c: Clock,
+    random: Random,
+    tasks: Tasks,
+    a: Args,
+    process: Process,
+    errors: Stderr,
+    trace_sink: Telemetry,
+) -> Result[(), Exit] waits {
+    runner.launch_server(
+        a,
+        c,
+        code.describe(place),
+        code.describe(schema),
+        scoped fn() -> Result[(), Exit] waits {
+            let configure = scoped fn() -> Result[
+                runner.PlaceSetup[(), Handles, ()],
+                runner.MainError,
+            ] {
+                Ok(config(
+                    n,
+                    directory,
+                    c,
+                    random,
+                    tasks,
+                    runner.launch_selection(a) ?=> Usage,
+                    trace_sink,
+                ))
             }
-            let Settings(listen: listen) = settings(a) ?=> Usage
-            p.listen = Network(listen)
-            let ended = runner.operate_report(serving(take p), take stop,
-                result.unwrap(runner.status_root()), None, errors) ?=> Start
-            Ok(ended)
-        }
-        runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
-            runner.Ended, runner.MainError] waits {
-            let configured = configure()?
-            serve(take configured, take stop)
-        })
-    })
+            let serve = scoped fn(
+                take configured: runner.PlaceSetup[(), Handles, ()],
+                take stop: Receiver[()],
+            ) -> Result[runner.Ended, runner.MainError] waits {
+                let mut p = take configured
+                if let Some(take candidate) = runner.launch_prepare_args(a) ?=> Usage {
+                    let runner.PrepareArgs(
+                        attempt: take attempt,
+                        digest: take digest,
+                        fates: take fates,
+                    ) = take candidate
+                    return Ok(
+                        runner.prepare_place(take p, take attempt, take digest, take fates, errors)
+                            ?=> Start,
+                    )
+                }
+                let Settings(listen: listen) = settings(a) ?=> Usage
+                p.listen = Network(listen)
+                let ended = runner.operate_report(
+                    serving(take p),
+                    take stop,
+                    result.unwrap(runner.status_root()),
+                    None,
+                    errors,
+                )
+                    ?=> Start
+                Ok(ended)
+            }
+            runner.serve_main(
+                process,
+                errors,
+                tasks,
+                scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+                    let configured = configure()?
+                    serve(take configured, take stop)
+                },
+            )
+        },
+    )
 }

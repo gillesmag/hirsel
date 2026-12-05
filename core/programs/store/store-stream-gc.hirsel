@@ -10,8 +10,10 @@ fn empty_head_ranges() -> HeadRanges {
 }
 
 // Extracts the `(inc, lo_seq, hi_seq)` intervals of `attach` on stream `sid`.
-fn stream_attach_head_ranges(attach: Option[format.Attach], sid: types.HostStreamIdRep) ->
-    HeadRanges {
+fn stream_attach_head_ranges(
+    attach: Option[format.Attach],
+    sid: types.HostStreamIdRep,
+) -> HeadRanges {
     let mut out = empty_head_ranges()
     let Some(a) = view attach else {
         return out
@@ -84,19 +86,34 @@ pub fn stream_gc_new(reg: format.StreamRegister) -> StreamGcState {
     } else {
         (reg.low_inc, order.max(reg.low_seq, 1))
     }
-    StreamGcState(entries: list.new(), pins: list.new(), heads: map.new(), fences: list.new(),
-        deleted_inc: d_inc, deleted_seq: d_seq, next_delete_index: 1, batches_since_checkpoint: 0)
+    StreamGcState(
+        entries: list.new(),
+        pins: list.new(),
+        heads: map.new(),
+        fences: list.new(),
+        deleted_inc: d_inc,
+        deleted_seq: d_seq,
+        next_delete_index: 1,
+        batches_since_checkpoint: 0,
+    )
 }
 
 // Fetches and validates `x-<k>`. A corrupt or missing XINDEX returns `Ok(None)`
 // so callers fall back to INDEX frames from `low` (§12.11.10 quarantine).
-pub fn stream_xindex_fetch(mut client: s3.Client, dir: String, sid: types.HostStreamIdRep,
-    meta: format.RegIndex, deadline: u64) -> Result[Option[format.XIndex], types.Failure] waits {
-    let key = manifest.disk_allocation(scoped fn() -> Result[String, types.Failure] {
-        let mut name = string.with_capacity(32)
-        stream_xindex_key(mut name, meta.k)
-        Ok(stream_key(dir, name))
-    })?
+pub fn stream_xindex_fetch(
+    mut client: s3.Client,
+    dir: String,
+    sid: types.HostStreamIdRep,
+    meta: format.RegIndex,
+    deadline: u64,
+) -> Result[Option[format.XIndex], types.Failure] waits {
+    let key = manifest.disk_allocation(
+        scoped fn() -> Result[String, types.Failure] {
+            let mut name = string.with_capacity(32)
+            stream_xindex_key(mut name, meta.k)
+            Ok(stream_key(dir, name))
+        },
+    )?
     let mut buf: Bytes = list.new()
     types.capacity(list.try_reserve(mut buf, meta.len))?
     let (take outcome, take back) = s3.fetch(mut client, key, take buf, deadline)
@@ -113,8 +130,12 @@ pub fn stream_xindex_fetch(mut client: s3.Client, dir: String, sid: types.HostSt
     }
 }
 
-fn stream_gc_batch_released(heads: Map[types.StoreKey, HeadSummary], store: types.StoreKey,
-    inc: u64, seq: u64) -> bool {
+fn stream_gc_batch_released(
+    heads: Map[types.StoreKey, HeadSummary],
+    store: types.StoreKey,
+    inc: u64,
+    seq: u64,
+) -> bool {
     let Some(summary) = map.get(heads, store) else {
         return false
     }
@@ -124,11 +145,16 @@ fn stream_gc_batch_released(heads: Map[types.StoreKey, HeadSummary], store: type
     !stream_head_ranges_contain(summary.ranges, inc, seq)
 }
 
-fn stream_gc_add_entry(mut gc: StreamGcState, store: types.StoreKey, epoch: u64, inc: u64,
-    seq: u64) -> Result[(), types.Failure] {
+fn stream_gc_add_entry(
+    mut gc: StreamGcState,
+    store: types.StoreKey,
+    epoch: u64,
+    inc: u64,
+    seq: u64,
+) -> Result[(), types.Failure] {
     for i in 0u64 .. list.len(gc.entries) {
-        if types.same(gc.entries[i].store.hi, gc.entries[i].store.lo, store.hi, store.lo) &&
-            gc.entries[i].epoch == epoch {
+        if types.same(gc.entries[i].store.hi, gc.entries[i].store.lo, store.hi, store.lo)
+            && gc.entries[i].epoch == epoch {
             let n = list.len(gc.entries[i].batches)
             if n > 0 {
                 let (li, ls) = gc.entries[i].batches[n - 1]
@@ -149,8 +175,14 @@ fn stream_gc_add_entry(mut gc: StreamGcState, store: types.StoreKey, epoch: u64,
     Ok(())
 }
 
-fn stream_gc_ensure_pin(mut gc: StreamGcState, prefixes: Map[types.StoreKey, String],
-    store: types.StoreKey, inc: u64, seq: u64, now: u64) -> Result[(), types.Failure] {
+fn stream_gc_ensure_pin(
+    mut gc: StreamGcState,
+    prefixes: Map[types.StoreKey, String],
+    store: types.StoreKey,
+    inc: u64,
+    seq: u64,
+    now: u64,
+) -> Result[(), types.Failure] {
     for i in 0u64 .. list.len(gc.pins) {
         if types.same(gc.pins[i].store.hi, gc.pins[i].store.lo, store.hi, store.lo) {
             if format.stream_pair_below(inc, seq, gc.pins[i].pin_inc, gc.pins[i].pin_seq) {
@@ -170,13 +202,27 @@ fn stream_gc_ensure_pin(mut gc: StreamGcState, prefixes: Map[types.StoreKey, Str
         None => string.new(),
     }
     types.capacity(list.try_reserve(mut gc.pins, 1))?
-    list.push(mut gc.pins, format.StreamPin(store: store, pin_inc: inc, pin_seq: seq,
-        prefix: take pfx, first_pinned_ns: now))
+    list.push(
+        mut gc.pins,
+        format.StreamPin(
+            store: store,
+            pin_inc: inc,
+            pin_seq: seq,
+            prefix: take pfx,
+            first_pinned_ns: now,
+        ),
+    )
     Ok(())
 }
 
-fn stream_gc_record_batch(mut gc: StreamGcState, prefixes: Map[types.StoreKey, String], inc: u64,
-    seq: u64, slices: List[format.BatchSlice], now: u64) -> Result[(), types.Failure] {
+fn stream_gc_record_batch(
+    mut gc: StreamGcState,
+    prefixes: Map[types.StoreKey, String],
+    inc: u64,
+    seq: u64,
+    slices: List[format.BatchSlice],
+    now: u64,
+) -> Result[(), types.Failure] {
     for sl in slices {
         stream_gc_add_entry(mut gc, sl.store, sl.epoch, inc, seq)?
         stream_gc_ensure_pin(mut gc, prefixes, sl.store, inc, seq, now)?
@@ -186,8 +232,13 @@ fn stream_gc_record_batch(mut gc: StreamGcState, prefixes: Map[types.StoreKey, S
 
 // A pin only advances or disappears here. New batch INDEX rows acquire pins in
 // stream_gc_record_batch or rebuild. Covered frame locations cannot acquire one.
-fn stream_gc_refresh_pins(mut gc: StreamGcState, prefixes: Map[types.StoreKey, String],
-    low_inc: u64, low_seq: u64, now: u64) -> Result[(), types.Failure] {
+fn stream_gc_refresh_pins(
+    mut gc: StreamGcState,
+    prefixes: Map[types.StoreKey, String],
+    low_inc: u64,
+    low_seq: u64,
+    now: u64,
+) -> Result[(), types.Failure] {
     let mut i = 0u64
     while i < list.len(gc.pins) limit list.len(gc.pins) {
         let store = gc.pins[i].store
@@ -197,9 +248,9 @@ fn stream_gc_refresh_pins(mut gc: StreamGcState, prefixes: Map[types.StoreKey, S
                 continue
             }
             for (bi, bs) in e.batches {
-                if format.stream_pair_below(bi, bs, low_inc, low_seq) || format.stream_pair_below(
-                    bi, bs, gc.pins[i].pin_inc, gc.pins[i].pin_seq) || stream_gc_batch_released(
-                    gc.heads, store, bi, bs) {
+                if format.stream_pair_below(bi, bs, low_inc, low_seq)
+                    || format.stream_pair_below(bi, bs, gc.pins[i].pin_inc, gc.pins[i].pin_seq)
+                    || stream_gc_batch_released(gc.heads, store, bi, bs) {
                     continue
                 }
                 if let Some((inc, seq)) = earliest {
@@ -226,9 +277,17 @@ fn stream_gc_refresh_pins(mut gc: StreamGcState, prefixes: Map[types.StoreKey, S
     Ok(())
 }
 
-fn stream_gc_record_head(mut gc: StreamGcState, prefixes: Map[types.StoreKey, String], low_inc: u64,
-    low_seq: u64, store: types.StoreKey, obs_inc: u64, obs_seq: u64, ranges: HeadRanges,
-    now: u64) -> Result[(), types.Failure] {
+fn stream_gc_record_head(
+    mut gc: StreamGcState,
+    prefixes: Map[types.StoreKey, String],
+    low_inc: u64,
+    low_seq: u64,
+    store: types.StoreKey,
+    obs_inc: u64,
+    obs_seq: u64,
+    ranges: HeadRanges,
+    now: u64,
+) -> Result[(), types.Failure] {
     if let Some(prev) = map.get(gc.heads, store) {
         if format.stream_pair_below(obs_inc, obs_seq, prev.obs_inc, prev.obs_seq) {
             return Ok(())
@@ -242,14 +301,22 @@ fn stream_gc_record_head(mut gc: StreamGcState, prefixes: Map[types.StoreKey, St
 // Rebuilds pins and batch entries over `[low, (old_inc, term))` after election
 // (§12.11.7 step 5, §12.11.8): loads `x-<k>` when valid, then scans INDEX of
 // later batches up to the terminal fence.
-fn stream_gc_rebuild(mut gc: StreamGcState, mut prefixes: Map[types.StoreKey, String],
-    mut client: s3.Client, lane: StreamLane, old_inc: u64, term: u64, now: u64, deadline: u64) ->
-    Result[(), types.Failure] waits {
+fn stream_gc_rebuild(
+    mut gc: StreamGcState,
+    mut prefixes: Map[types.StoreKey, String],
+    mut client: s3.Client,
+    lane: StreamLane,
+    old_inc: u64,
+    term: u64,
+    now: u64,
+    deadline: u64,
+) -> Result[(), types.Failure] waits {
     let mut scan_inc = order.max(lane.reg.low_inc, 1)
     let mut scan_seq = order.max(lane.reg.low_seq, 1)
     if let Some(meta) = lane.reg.index {
-        let Some(take loaded) = stream_xindex_fetch(mut client, lane.dir, lane.sid, meta,
-            deadline)? else {
+        let Some(
+            take loaded,
+        ) = stream_xindex_fetch(mut client, lane.dir, lane.sid, meta, deadline)? else {
             return Error(format.disk_fault(stream_key(lane.dir, "reg"), 0, Checksum))
         }
         let format.XIndex(entries: take loaded_entries, pins: take loaded_pins, ..) = take loaded
@@ -258,15 +325,28 @@ fn stream_gc_rebuild(mut gc: StreamGcState, mut prefixes: Map[types.StoreKey, St
             list.push(mut gc.entries, take e)
         }
         for take p in take loaded_pins {
-            let format.StreamPin(store: p_store, pin_inc, pin_seq, prefix: take p_prefix, ..) =
-                take p
+            let format.StreamPin(
+                store: p_store,
+                pin_inc,
+                pin_seq,
+                prefix: take p_prefix,
+                ..,
+            ) = take p
             if string.byte_len(p_prefix) != 0 {
                 let _ = map.try_reserve(mut prefixes, 1)
                 map.insert(mut prefixes, p_store, string.from(p_prefix))
             }
             types.capacity(list.try_reserve(mut gc.pins, 1))?
-            list.push(mut gc.pins, format.StreamPin(store: p_store, pin_inc, pin_seq,
-                prefix: take p_prefix, first_pinned_ns: now))
+            list.push(
+                mut gc.pins,
+                format.StreamPin(
+                    store: p_store,
+                    pin_inc,
+                    pin_seq,
+                    prefix: take p_prefix,
+                    first_pinned_ns: now,
+                ),
+            )
         }
     }
     let mut buffers = stream_tail_buffers()?
@@ -297,17 +377,37 @@ fn stream_gc_rebuild(mut gc: StreamGcState, mut prefixes: Map[types.StoreKey, St
         }
         format.stream_batch_key(mut name, scan_inc, scan_seq)
         let key = stream_key(lane.dir, name)
-        let Some(()) = stream_tail_range(mut client, key, 0, format.STREAM_INDEX_PROBE,
-            mut buffers.index, deadline)? else {
+        let Some(
+            (),
+        ) = stream_tail_range(
+            mut client,
+            key,
+            0,
+            format.STREAM_INDEX_PROBE,
+            mut buffers.index,
+            deadline,
+        )? else {
             if scan_inc == old_inc {
                 return Error(format.disk_fault(key, 0, Absent))
             }
             // An earlier election can lose its holder after the register CAS and
             // before TERM. Fence here, then read any batch that won the create.
-            types.capacity(list.try_reserve(mut buffers.slice, 72 + 16 + format.STREAM_TERM_BYTES +
-                format.BINDING_BYTES))?
-            let fenced = stream_fence_incarnation(mut client, lane.dir, lane.sid, scan_inc,
-                lane.authority_kind, scan_seq, mut buffers.slice, mut buffers.index, deadline)?
+            types
+                .capacity(list.try_reserve(
+                mut buffers.slice,
+                72 + 16 + format.STREAM_TERM_BYTES + format.BINDING_BYTES,
+            ))?
+            let fenced = stream_fence_incarnation(
+                mut client,
+                lane.dir,
+                lane.sid,
+                scan_inc,
+                lane.authority_kind,
+                scan_seq,
+                mut buffers.slice,
+                mut buffers.index,
+                deadline,
+            )?
             if fenced == scan_seq {
                 types.capacity(list.try_reserve(mut gc.fences, 1))?
                 list.push(mut gc.fences, (scan_inc, fenced))
@@ -329,12 +429,27 @@ fn stream_gc_rebuild(mut gc: StreamGcState, mut prefixes: Map[types.StoreKey, St
             Rows(take first_index) => {
                 let mut batch_index = take first_index
                 if list.len(buffers.index) < batch_index.byte_len {
-                    let Some(()) = stream_tail_range(mut client, key, 0, batch_index.byte_len,
-                        mut buffers.index, deadline)? else {
+                    let Some(
+                        (),
+                    ) = stream_tail_range(
+                        mut client,
+                        key,
+                        0,
+                        batch_index.byte_len,
+                        mut buffers.index,
+                        deadline,
+                    )? else {
                         return Error(format.disk_fault(key, 0, Absent))
                     }
-                    let Rows(take full) = manifest.stream_batch_head(key, buffers.index, lane.sid,
-                        scan_inc, scan_seq)? else {
+                    let Rows(
+                        take full,
+                    ) = manifest.stream_batch_head(
+                        key,
+                        buffers.index,
+                        lane.sid,
+                        scan_inc,
+                        scan_seq,
+                    )? else {
                         return Error(format.disk_fault(key, 72, Malformed))
                     }
                     batch_index = take full
@@ -353,8 +468,12 @@ fn stream_gc_rebuild(mut gc: StreamGcState, mut prefixes: Map[types.StoreKey, St
 }
 
 // Computes the highest `(inc, seq)` the release rule allows `low` to reach.
-fn stream_gc_compute_low(gc: StreamGcState, reg: format.StreamRegister, cur_inc: u64,
-    next_seq: u64) -> (u64, u64) {
+fn stream_gc_compute_low(
+    gc: StreamGcState,
+    reg: format.StreamRegister,
+    cur_inc: u64,
+    next_seq: u64,
+) -> (u64, u64) {
     let mut min_inc = cur_inc
     let mut min_seq = next_seq
     for pin in gc.pins {
@@ -398,22 +517,45 @@ fn stream_gc_checkpoint(mut s: StreamService, deadline: u64) -> Result[(), types
     }
 }
 
-fn stream_checkpoint_publish(mut s: StreamService, cleared: Option[types.StoreKey],
-    deadline: u64) -> Result[(), types.Failure] waits {
+fn stream_checkpoint_publish(
+    mut s: StreamService,
+    cleared: Option[types.StoreKey],
+    deadline: u64,
+) -> Result[(), types.Failure] waits {
     let now = host.mono_ns(s.clock)
     let (low_inc, low_seq) = stream_gc_compute_low(s.gc, s.lane.reg, s.lane.inc, s.lane.seq)
-    stream_publish_index(mut s.lane, mut s.gc, s.prefixes, mut s.client, low_inc, low_seq,
-        s.lane.inc, s.lane.seq - 1, cleared, now, deadline)?
+    stream_publish_index(
+        mut s.lane,
+        mut s.gc,
+        s.prefixes,
+        mut s.client,
+        low_inc,
+        low_seq,
+        s.lane.inc,
+        s.lane.seq - 1,
+        cleared,
+        now,
+        deadline,
+    )?
     s.last_reg_ns = host.mono_ns(s.clock)
     s.gc.batches_since_checkpoint = 0
     let _ = stream_collecting_delete_below(mut s.gc, s.lane, mut s.client, deadline)
     Ok(())
 }
 
-fn stream_publish_index(mut lane: StreamLane, mut gc: StreamGcState, prefixes: Map[types.StoreKey,
-    String], mut client: s3.Client, new_low_inc: u64, new_low_seq: u64, covers_inc: u64,
-    covers_seq: u64, cleared: Option[types.StoreKey], now: u64, deadline: u64) -> Result[(),
-    types.Failure] waits {
+fn stream_publish_index(
+    mut lane: StreamLane,
+    mut gc: StreamGcState,
+    prefixes: Map[types.StoreKey, String],
+    mut client: s3.Client,
+    new_low_inc: u64,
+    new_low_seq: u64,
+    covers_inc: u64,
+    covers_seq: u64,
+    cleared: Option[types.StoreKey],
+    now: u64,
+    deadline: u64,
+) -> Result[(), types.Failure] waits {
     stream_latched(lane)?
     let old_k = match lane.reg.index {
         Some(x) => x.k,
@@ -431,16 +573,26 @@ fn stream_publish_index(mut lane: StreamLane, mut gc: StreamGcState, prefixes: M
         }
         if list.len(bs) != 0 {
             types.capacity(list.try_reserve(mut snap_entries, 1))?
-            list.push(mut snap_entries,
-                format.XIndexEntry(store: e.store, epoch: e.epoch, batches: take bs))
+            list.push(
+                mut snap_entries,
+                format.XIndexEntry(store: e.store, epoch: e.epoch, batches: take bs),
+            )
         }
     }
-    let snap_pins = manifest.disk_allocation(scoped fn() -> Result[List[format.StreamPin],
-        types.Failure] {
-        Ok(clone(gc.pins))
-    })?
-    let mut snapshot = format.XIndex(k: old_k, low_inc: new_low_inc, low_seq: new_low_seq,
-        covers_inc, covers_seq, entries: take snap_entries, pins: take snap_pins)
+    let snap_pins = manifest.disk_allocation(
+        scoped fn() -> Result[List[format.StreamPin], types.Failure] {
+            Ok(clone(gc.pins))
+        },
+    )?
+    let mut snapshot = format.XIndex(
+        k: old_k,
+        low_inc: new_low_inc,
+        low_seq: new_low_seq,
+        covers_inc,
+        covers_seq,
+        entries: take snap_entries,
+        pins: take snap_pins,
+    )
     let mut name = string.with_capacity(32)
     let mut raw: Bytes = list.new()
     // A previous holder may have created an immutable XINDEX and crashed before its register CAS.
@@ -449,12 +601,19 @@ fn stream_publish_index(mut lane: StreamLane, mut gc: StreamGcState, prefixes: M
             return Error(Remote(Retriable(Deadline)))
         }
         snapshot.k = history.history_next_id(snapshot.k)?
-        let index = format.stream_xindex_encode(mut raw, lane.sid, lane.inc, lane.authority_kind,
-            snapshot)?
+        let index = format.stream_xindex_encode(
+            mut raw,
+            lane.sid,
+            lane.inc,
+            lane.authority_kind,
+            snapshot,
+        )?
         stream_xindex_key(mut name, snapshot.k)
         let key = stream_key(lane.dir, name)
-        let (take outcome, take back) = s3.store_if_retry(mut client, key, Absent, take raw,
-            deadline)
+        let (
+            take outcome,
+            take back,
+        ) = s3.store_if_retry(mut client, key, Absent, take raw, deadline)
         raw = take back
         match take outcome {
             Ok(Applied(_)) => (),
@@ -470,8 +629,12 @@ fn stream_publish_index(mut lane: StreamLane, mut gc: StreamGcState, prefixes: M
             },
             Error(take why) => return Error(Remote(take why)),
         }
-        let Written = stream_reg_write(mut lane, mut client,
-            Checkpoint(new_low_inc, new_low_seq, index, cleared), deadline)? else {
+        let Written = stream_reg_write(
+            mut lane,
+            mut client,
+            Checkpoint(new_low_inc, new_low_seq, index, cleared),
+            deadline,
+        )? else {
             return Error(stream_latch(mut lane, Superseded))
         }
         let format.XIndex(entries: take kept, ..) = take snapshot
@@ -493,8 +656,13 @@ fn stream_gc_poll_pins(mut s: StreamService, deadline: u64) -> Result[(), types.
         let mut served = false
         for sl in s.slots {
             if let Some(place) = sl.place {
-                if !place.fenced && types.same(place.store.hi, place.store.lo, held_pin.store.hi,
-                    held_pin.store.lo) {
+                if !place.fenced
+                    && types.same(
+                        place.store.hi,
+                        place.store.lo,
+                        held_pin.store.hi,
+                        held_pin.store.lo,
+                    ) {
                     served = true
                     break
                 }
@@ -523,17 +691,20 @@ fn stream_gc_poll_pins(mut s: StreamService, deadline: u64) -> Result[(), types.
         }
         let key = stream_key(place_prefix, "head")
         let mut scratch = replace(mut s.lane.compare, list.new())
-        let fetched = stream_at_root(mut s.client, scoped fn(mut c: s3.Client) -> Result[(),
-            types.Failure] waits {
-            let _ = history.history_fetch(mut c, key, mut scratch, deadline)?
-            Ok(())
-        })
+        let fetched = stream_at_root(
+            mut s.client,
+            scoped fn(mut c: s3.Client) -> Result[(), types.Failure] waits {
+                let _ = history.history_fetch(mut c, key, mut scratch, deadline)?
+                Ok(())
+            },
+        )
         s.lane.compare = take scratch
         if let Error(_) = fetched {
             continue
         }
-        let Ok((take capture, take attach)) = history.history_decode_head_attach(
-            s.lane.compare) else {
+        let Ok(
+            (take capture, take attach),
+        ) = history.history_decode_head_attach(s.lane.compare) else {
             continue
         }
         // Only the pin's own Store may record ranges or authorize an ask.
@@ -541,8 +712,17 @@ fn stream_gc_poll_pins(mut s: StreamService, deadline: u64) -> Result[(), types.
             continue
         }
         let ranges = stream_attach_head_ranges(attach, s.lane.sid)
-        stream_gc_record_head(mut s.gc, s.prefixes, s.lane.reg.low_inc, s.lane.reg.low_seq, store,
-            obs_inc, obs_seq, ranges, now)?
+        stream_gc_record_head(
+            mut s.gc,
+            s.prefixes,
+            s.lane.reg.low_inc,
+            s.lane.reg.low_seq,
+            store,
+            obs_inc,
+            obs_seq,
+            ranges,
+            now,
+        )?
         // Forced settle of a straggler pin (§12.11.8 M9): when X's head still
         // names our own stream as `live` and its pin reached `pin_ttl_s` or
         // active pins reached `max_pins - 1`, ask our janitor to close X on the
@@ -561,16 +741,17 @@ fn stream_gc_poll_pins(mut s: StreamService, deadline: u64) -> Result[(), types.
             let mut straggler = at_cap
             if !straggler {
                 for hp in s.gc.pins {
-                    if types.same(hp.store.hi, hp.store.lo, store.hi, store.lo) && now >=
-                        int.saturating_add(hp.first_pinned_ns, ttl_ns) {
+                    if types.same(hp.store.hi, hp.store.lo, store.hi, store.lo)
+                        && now >= int.saturating_add(hp.first_pinned_ns, ttl_ns) {
                         straggler = true
                         break
                     }
                 }
             }
             if straggler {
-                if let Some(take ask) = janitor_observation(StragglerPin, capture, place_prefix,
-                    attach) {
+                if let Some(
+                    take ask,
+                ) = janitor_observation(StragglerPin, capture, place_prefix, attach) {
                     stream_push_janitor_ask(mut s, take ask)
                 }
             }

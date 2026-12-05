@@ -1,28 +1,48 @@
 // Drive Runner's listener and Wire owner against the reader publisher while the test
 // controls holder cuts. This clock sample is the holder's state at session open.
-fn omission_law_serve(take job: (Listener, Tasks, Clock, Random, PublisherPost, WireConfig,
-    StreamTime)) -> () waits {
+fn omission_law_serve(
+    take job: (Listener, Tasks, Clock, Random, PublisherPost, WireConfig, StreamTime),
+) -> () waits {
     let (take listener, tasks, time, random, take pub_to, take config, sample) = take job
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(2u64)
-    let _sampling = task.spawn(tasks, bytes 8192u64, (take requests, sample), fn(
-        take source) waits {
-        let (take inbox, sampled) = take source
-        while let Ok(take input) = channel.receive(inbox) {
-            if let ReadStreamTime(to, None) = input {
-                let _ = channel.try_send(to, clone(sampled))
+    let _sampling = task.spawn(
+        tasks,
+        bytes 8192u64,
+        (take requests, sample),
+        fn(take source) waits {
+            let (take inbox, sampled) = take source
+            while let Ok(take input) = channel.receive(inbox) {
+                if let ReadStreamTime(to, None) = input {
+                    let _ = channel.try_send(to, clone(sampled))
+                }
             }
-        }
-    })
+        },
+    )
     let make: scoped[view] fn() -> Service[WireSession[()]] = fn() -> Service[WireSession[()]] {
         wire_service_seed(random, no_wire(), head, time, tasks, config, string.new())
     }
     let allocate = result.unwrap(wire_place_allocator(code.describe(reader_law_place), 1048576u64))
-    result.unwrap(serve_wire_sessions(take listener, ProvidedSockets, tasks, time, pub_to, config,
-        1u64, 0u64, make, take allocate))
+    result
+        .unwrap(serve_wire_sessions(
+        take listener,
+        ProvidedSockets,
+        tasks,
+        time,
+        pub_to,
+        config,
+        1u64,
+        0u64,
+        make,
+        take allocate,
+    ))
 }
 
-fn omission_law_subscribe(mut writer: std.wsock.Writer, mut out: std.wsock.Outbound, time: Clock,
-    sub: u32) waits {
+fn omission_law_subscribe(
+    mut writer: std.wsock.Writer,
+    mut out: std.wsock.Outbound,
+    time: Clock,
+    sub: u32,
+) waits {
     let mut payload: Bytes = list.new()
     let frame: Frame = Subscribe(sub, 0u32, no_arg(), None, None, None)
     result.unwrap(std.codec.encode(std.codec.of(), mut payload, frame))
@@ -30,11 +50,18 @@ fn omission_law_subscribe(mut writer: std.wsock.Writer, mut out: std.wsock.Outbo
 }
 
 @test
-fn test_reader_omission_fences_cached_content(real: Clock, rnd: Random, tasks: Tasks) -> Result[(),
-    ()] waits {
+fn test_reader_omission_fences_cached_content(
+    real: Clock,
+    rnd: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
     let mut spec = s3.bucket.spec(30174u64)
-    spec.cut = Some(s3.sim.Cut(after: 0xffffffffffffffffu64, apply: false,
-        spare: Addr(ip: V4(127, 0, 0, 2), port: 8080u16)))
+    spec
+        .cut = Some(s3.sim.Cut(
+        after: 0xffffffffffffffffu64,
+        apply: false,
+        spare: Addr(ip: V4(127, 0, 0, 2), port: 8080u16),
+    ))
     let bucket = s3.bucket.start(tasks, real, take spec)
     let time = bucket.time
     let client = result.unwrap(fate_bucket_client(bucket.endpoint, time, tasks, rnd, "spare.test"))
@@ -43,41 +70,81 @@ fn test_reader_omission_fences_cached_content(real: Clock, rnd: Random, tasks: T
     options.settings.retained_checkpoints = Some(1u8)
     let mut db = result.unwrap(store.open_authority(tasks, take authority, time, rnd, options))
     let table = result.unwrap(install_subs_data(mut db))
-    let Ok(Committed(store.Done(ticket, ..))) = store.run(mut db, None, store.copy_env(table.t), fn(
-        mut tx, data) -> Result[(), store.Error] {
-        store.put(mut tx, data, 1u64, 41u64)
-    }) else {
+    let Ok(
+        Committed(store.Done(ticket, ..)),
+    ) = store.run(
+        mut db,
+        None,
+        store.copy_env(table.t),
+        fn(mut tx, data) -> Result[(), store.Error] {
+            store.put(mut tx, data, 1u64, 41u64)
+        },
+    ) else {
         fail("omission: fixture row did not commit")
     }
     let position = result.unwrap(store.position(mut db, ticket))
     let first = result.unwrap(store.checkpoint(mut db))
     result.unwrap(store.durable(mut db, first))
     let (stream_max, caller_max) = store.stream_caps(db)
-    let sample = StreamTime(now_ms: store.keyed_time(db),
-        retention_ms: store.stream_retention_ms(db), stream_max, caller_max, position)
+    let sample = StreamTime(
+        now_ms: store.keyed_time(db),
+        retention_ms: store.stream_retention_ms(db),
+        stream_max,
+        caller_max,
+        position,
+    )
     let reader = reader_law_start(bucket, rnd, tasks, 3600000u64)
     let (net, take port) = provide.net(bytes 65536u64)
-    let _network = task.spawn(tasks, bytes 1048576u64, (take port, time, tasks, net),
-        reclaim_law_net)
-    let (take listener, address) = result.unwrap(
-        host.listen(net, Addr(ip: RECLAIM_LAW_SERVER, port: 0u16), 1u16))
+    let _network = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        (take port, time, tasks, net),
+        reclaim_law_net,
+    )
+    let (
+        take listener,
+        address,
+    ) = result.unwrap(host.listen(net, Addr(ip: RECLAIM_LAW_SERVER, port: 0u16), 1u16))
     let mut config = wire_defaults(1048576u64, std.http_origin.native_origin())
     config.n_pool = 4194304u64
-    let funding = result.unwrap(
-        serve_wire_bytes(config, bytes[Service[WireSession[()]]], 1u64, 0u64))
-    let serving = task.spawn(tasks, bytes funding + 1048576u64, (take listener, tasks, time, rnd,
-        share_post(reader.outlet), clone(config), take sample), omission_law_serve)
+    let funding = result
+        .unwrap(serve_wire_bytes(config, bytes[Service[WireSession[()]]], 1u64, 0u64))
+    let serving = task.spawn(
+        tasks,
+        bytes funding + 1048576u64,
+        (take listener, tasks, time, rnd, share_post(reader.outlet), clone(config), take sample),
+        omission_law_serve,
+    )
     let mut keys: List[Bytes] = list.with_capacity(1u64)
     list.push(mut keys, query_key(code.describe(reader_law_range)))
-    let (take received, take sending, take encoder, _, _, _, _) = result.unwrap(
-        wire_client.open(net, address, b"localhost", time, rnd, keys, None, config.socket, 5000u64))
+    let (
+        take received,
+        take sending,
+        take encoder,
+        _,
+        _,
+        _,
+        _,
+    ) = result
+        .unwrap(wire_client.open(
+        net,
+        address,
+        b"localhost",
+        time,
+        rnd,
+        keys,
+        None,
+        config.socket,
+        5000u64,
+    ))
     let mut input = take received
     let mut writer = take sending
     let mut out = take encoder
     omission_law_subscribe(mut writer, mut out, time, 1u32)
     let due = clock.deadline_after_ms(host.mono_ns(time), 5000u64)
-    let Ok(Batch(at, _, _, groups, _, _)) = wire_client.receive(mut input, mut writer, mut out,
-        time, At(time, due)) else {
+    let Ok(
+        Batch(at, _, _, groups, _, _),
+    ) = wire_client.receive(mut input, mut writer, mut out, time, At(time, due)) else {
         fail("omission: initial subscriber received no image")
     }
     if at != position.version || list.len(groups) != 1u64 {
@@ -86,8 +153,9 @@ fn test_reader_omission_fences_cached_content(real: Clock, rnd: Random, tasks: T
     let Complete(1u32, _, rows) = view groups[0u64] else {
         fail("omission: initial image was not complete")
     }
-    if list.len(rows) != 1u64 || rows[0u64].slot != 0u16 || rows[0u64].value != Some(
-        b"\x29\x00\x00\x00\x00\x00\x00\x00") {
+    if list.len(rows) != 1u64
+        || rows[0u64].slot != 0u16
+        || rows[0u64].value != Some(b"\x29\x00\x00\x00\x00\x00\x00\x00") {
         fail("omission: initial image did not contain the committed fixture row")
     }
     // The reader has no connected hold carrier or hint here. Hold its old base in
@@ -98,15 +166,17 @@ fn test_reader_omission_fences_cached_content(real: Clock, rnd: Random, tasks: T
     }
     omission_law_subscribe(mut writer, mut out, time, 2u32)
     let reset_due = clock.deadline_after_ms(host.mono_ns(time), 5000u64)
-    let Ok(Reset(reset, Reader, _, done, local)) = wire_client.receive(mut input, mut writer,
-        mut out, time, At(time, reset_due)) else {
+    let Ok(
+        Reset(reset, Reader, _, done, local),
+    ) = wire_client.receive(mut input, mut writer, mut out, time, At(time, reset_due)) else {
         fail("omission: a warm read escaped the capture witness")
     }
     if reset != position.version || list.len(done) != 0u64 || list.len(local) != 0u64 {
         fail("omission: terminal Reset changed the bookmark or invented an Outcome")
     }
-    let Error(Protocol(1000u16)) = wire_client.receive(mut input, mut writer, mut out, time,
-        At(time, reset_due)) else {
+    let Error(
+        Protocol(1000u16),
+    ) = wire_client.receive(mut input, mut writer, mut out, time, At(time, reset_due)) else {
         fail("omission: terminal Reset was not followed by a normal close")
     }
     drop(take input)

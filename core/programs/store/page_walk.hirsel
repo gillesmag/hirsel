@@ -123,8 +123,16 @@ fn diff_leaf_slot(walk: Walk) -> bool noalloc {
 fn skip_equal_leaf_rows(mut left: Walk, mut right: Walk) -> Option[Order] {
     let a = list.len(left.path) - 1
     let b = list.len(right.path) - 1
-    let (i, j, comparison) = page_layout.diff_leaves(left.path[a].page, left.path[a].slot,
-        right.path[b].page, right.path[b].slot)
+    let (
+        i,
+        j,
+        comparison,
+    ) = page_layout.diff_leaves(
+        left.path[a].page,
+        left.path[a].slot,
+        right.path[b].page,
+        right.path[b].slot,
+    )
     left.path[a].slot = i
     right.path[b].slot = j
     if comparison == None {
@@ -142,8 +150,12 @@ fn skip_equal_leaf_rows(mut left: Walk, mut right: Walk) -> Option[Order] {
 /// Collection-map rows are returned in key order for the caller to compare.
 /// Advance the left walk for Less, the right for Greater, or both for Equal.
 /// The position's key is appended to `out`; at the end `out` is unchanged.
-pub fn diff_position(mut left: Walk, mut right: Walk, mut out: Bytes, high: Option[Bytes]) ->
-    Option[Order] {
+pub fn diff_position(
+    mut left: Walk,
+    mut right: Walk,
+    mut out: Bytes,
+    high: Option[Bytes],
+) -> Option[Order] {
     let entry_len = list.len(out)
     // Unbounded: runs until an exit inside the body.
     loop forever {
@@ -269,8 +281,9 @@ pub fn blob_stamp(walk: Walk) -> u64 noalloc {
     if top.whole {
         return 0
     }
-    if let Some(BlobEdge(edge)) = page_layout.owning_edge(page_layout.image_of(top.page),
-        top.slot) {
+    if let Some(
+        BlobEdge(edge),
+    ) = page_layout.owning_edge(page_layout.image_of(top.page), top.slot) {
         edge.stamp
     } else {
         0
@@ -284,8 +297,9 @@ pub fn owned_value(walk: Walk) -> Option[Arc[Bytes]] {
     if top.whole {
         return None
     }
-    if let Some(BlobEdge(edge)) = page_layout.owning_edge(page_layout.image_of(top.page),
-        top.slot) {
+    if let Some(
+        BlobEdge(edge),
+    ) = page_layout.owning_edge(page_layout.image_of(top.page), top.slot) {
         return page_layout.body(top.page, edge.body)
     }
     let Some(held) = page_layout.value_at(top.page, top.slot) else {

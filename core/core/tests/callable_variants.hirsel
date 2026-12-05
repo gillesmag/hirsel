@@ -28,13 +28,16 @@ fn known_comparators() -> u64 {
     forwarded(mut xs, compare_named)
     let ascending = xs[0] * 100 + xs[1] * 10 + xs[2]
     let descending = true
-    forwarded(mut xs, fn(a: u64, b: u64) -> Order {
-        if descending {
-            compare_named(b, a)
-        } else {
-            compare_named(a, b)
-        }
-    })
+    forwarded(
+        mut xs,
+        fn(a: u64, b: u64) -> Order {
+            if descending {
+                compare_named(b, a)
+            } else {
+                compare_named(a, b)
+            }
+        },
+    )
     ascending * 1000 + xs[0] * 100 + xs[1] * 10 + xs[2]
 }
 
@@ -42,14 +45,17 @@ fn known_comparators() -> u64 {
 fn failing_comparator() -> u64 {
     let mut xs = sample()
     let mut calls: u64 = 0
-    forwarded(mut xs, fn(a: u64, b: u64) -> Order {
-        calls += 1
-        if calls == 2 {
-            let none: Option[u64] = None;
-            let _ = option.unwrap(none)
-        }
-        compare_named(a, b)
-    })
+    forwarded(
+        mut xs,
+        fn(a: u64, b: u64) -> Order {
+            calls += 1
+            if calls == 2 {
+                let none: Option[u64] = None;
+                let _ = option.unwrap(none)
+            }
+            compare_named(a, b)
+        },
+    )
     calls
 }
 
@@ -77,11 +83,15 @@ fn swap_pair(mut p: Pair) {
 fn with_pair(build: scoped fn(Pair) -> u64) -> u64 {
     let a: u64 = 1
     let b: u64 = 2
-    build(Pair(first: scoped fn(x: u64) -> u64 {
-        x + a
-    }, second: scoped fn(x: u64) -> u64 {
-        x * b
-    }, flag: true))
+    build(Pair(
+        first: scoped fn(x: u64) -> u64 {
+            x + a
+        },
+        second: scoped fn(x: u64) -> u64 {
+            x * b
+        },
+        flag: true,
+    ))
 }
 
 // known 20*2=40, lent 20+1=21, reassigned 30+1=31, through a callback 7*2=14,
@@ -90,34 +100,58 @@ fn with_pair(build: scoped fn(Pair) -> u64) -> u64 {
 fn record_carried_code() -> u64 {
     let a: u64 = 1
     let b: u64 = 2
-    let known = forward_pair(Pair(first: scoped fn(x: u64) -> u64 {
-        x + a
-    }, second: scoped fn(x: u64) -> u64 {
-        x * b
-    }, flag: true), 20)
-    let mut lent = Pair(first: scoped fn(x: u64) -> u64 {
-        x + a
-    }, second: scoped fn(x: u64) -> u64 {
-        x * b
-    }, flag: true)
+    let known = forward_pair(
+        Pair(
+            first: scoped fn(x: u64) -> u64 {
+                x + a
+            },
+            second: scoped fn(x: u64) -> u64 {
+                x * b
+            },
+            flag: true,
+        ),
+        20,
+    )
+    let mut lent = Pair(
+        first: scoped fn(x: u64) -> u64 {
+            x + a
+        },
+        second: scoped fn(x: u64) -> u64 {
+            x * b
+        },
+        flag: true,
+    )
     swap_pair(mut lent)
     let swapped = forward_pair(lent, 20)
-    let mut moved = Pair(first: scoped fn(x: u64) -> u64 {
-        x + a
-    }, second: scoped fn(x: u64) -> u64 {
-        x * b
-    }, flag: true)
+    let mut moved = Pair(
+        first: scoped fn(x: u64) -> u64 {
+            x + a
+        },
+        second: scoped fn(x: u64) -> u64 {
+            x * b
+        },
+        flag: true,
+    )
     moved.second = fn(x: u64) -> u64 {
         x + 1
     }
     let reassigned = forward_pair(moved, 30)
-    let through = with_pair(scoped fn(p: Pair) -> u64 {
-        forward_pair(p, 7)
-    })
-    let other = forward_pair(Pair(first: scoped fn(x: u64) -> u64 {
-        x + a
-    }, second: scoped fn(x: u64) -> u64 {
-        x + 100
-    }, flag: false), 5)
+    let through = with_pair(
+        scoped fn(p: Pair) -> u64 {
+            forward_pair(p, 7)
+        },
+    )
+    let other = forward_pair(
+        Pair(
+            first: scoped fn(x: u64) -> u64 {
+                x + a
+            },
+            second: scoped fn(x: u64) -> u64 {
+                x + 100
+            },
+            flag: false,
+        ),
+        5,
+    )
     (((known * 100 + swapped) * 100 + reassigned) * 100 + through) * 1000 + other
 }

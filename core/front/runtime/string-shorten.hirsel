@@ -8,8 +8,10 @@ pub fn main() -> Result[(), Exit] {
         let mut owned = string.from(literal())
         let capacity = list.capacity(string.as_bytes(owned))
         string.truncate(mut owned, 2)
-        if owned != "é" || string.byte_len(owned) != 2u64 || list.capacity(string.as_bytes(
-            owned)) != capacity || capacity != 4u64 {
+        if owned != "é"
+            || string.byte_len(owned) != 2u64
+            || list.capacity(string.as_bytes(owned)) != capacity
+            || capacity != 4u64 {
             return Error(Exit(status: 1))
         }
         string.push(mut owned, "xy")
@@ -29,8 +31,9 @@ pub fn main() -> Result[(), Exit] {
             return Error(Exit(status: 4))
         }
         let full = literal()
-        if full != "éab" || string.byte_len(full) != 4u64 || list.capacity(string.as_bytes(full)) !=
-            0u64 {
+        if full != "éab"
+            || string.byte_len(full) != 4u64
+            || list.capacity(string.as_bytes(full)) != 0u64 {
             return Error(Exit(status: 5))
         }
         string.truncate(mut s, 0)

@@ -161,9 +161,16 @@ fn addr(family: u64, hi: u64, lo: u64, port: u64) -> Addr noalloc {
     let ip: Ip = if family == 0 {
         V4(int.truncate(lo >> 24), int.truncate(lo >> 16), int.truncate(lo >> 8), int.truncate(lo))
     } else {
-        V6(int.truncate(hi >> 48), int.truncate(hi >> 32), int.truncate(hi >> 16), int.truncate(hi),
-            int.truncate(lo >> 48), int.truncate(lo >> 32), int.truncate(lo >> 16),
-            int.truncate(lo))
+        V6(
+            int.truncate(hi >> 48),
+            int.truncate(hi >> 32),
+            int.truncate(hi >> 16),
+            int.truncate(hi),
+            int.truncate(lo >> 48),
+            int.truncate(lo >> 32),
+            int.truncate(lo >> 16),
+            int.truncate(lo),
+        )
     }
     Addr(ip: ip, port: int.truncate(port))
 }
@@ -227,17 +234,28 @@ pub fn net_op(c: Call[NetOp]) -> NetOp noalloc {
     } else if t == 20 {
         PeerAddr(socket: a)
     } else if t == 21 {
-        UdpOpen(v6: a == 1, slots: int.truncate(b), slot_bytes: int.truncate(d),
-            recv_bytes: int.truncate(e), send_bytes: int.truncate(word(c, 5)))
+        UdpOpen(
+            v6: a == 1,
+            slots: int.truncate(b),
+            slot_bytes: int.truncate(d),
+            recv_bytes: int.truncate(e),
+            send_bytes: int.truncate(word(c, 5)),
+        )
     } else if t == 22 {
         let steer: Steer = if word(c, 10) == 0 {
             Hash
         } else {
             Quic
         }
-        UdpBind(addr: addr(a, b, d, e), slots: int.truncate(word(c, 5)),
-            slot_bytes: int.truncate(word(c, 6)), recv_bytes: int.truncate(word(c, 7)),
-            send_bytes: int.truncate(word(c, 8)), members: int.truncate(word(c, 9)), steer: steer)
+        UdpBind(
+            addr: addr(a, b, d, e),
+            slots: int.truncate(word(c, 5)),
+            slot_bytes: int.truncate(word(c, 6)),
+            recv_bytes: int.truncate(word(c, 7)),
+            send_bytes: int.truncate(word(c, 8)),
+            members: int.truncate(word(c, 9)),
+            steer: steer,
+        )
     } else if t == 23 {
         UdpRecv(socket: a, room: b, entries: d)
     } else if t == 24 {
@@ -366,21 +384,40 @@ pub fn dir_reply(r: DirReply) -> Reply[DirOp] noalloc {
             }
             words(4, w, 0, 0)
         },
-        Stat(s) => Reply(tag: 5, w0: kind_word(s.kind), w1: s.size, w2: int.truncate(s.modified_ns),
-            w3: s.inode, w4: 0, w5: 0),
+        Stat(
+            s,
+        ) => Reply(
+            tag: 5,
+            w0: kind_word(s.kind),
+            w1: s.size,
+            w2: int.truncate(s.modified_ns),
+            w3: s.inode,
+            w4: 0,
+            w5: 0,
+        ),
         File(id) => words(6, id, 0, 0),
         Dir(id) => words(7, id, 0, 0),
         Entries(id) => words(8, id, 0, 0),
-        ZeroExtensionSupported(supported) => words(9, if supported {
-            1
-        } else {
-            0
-        }, 0, 0),
-        WindowsBacked(backed) => words(10, if backed {
-            1
-        } else {
-            0
-        }, 0, 0),
+        ZeroExtensionSupported(supported) => words(
+            9,
+            if supported {
+                1
+            } else {
+                0
+            },
+            0,
+            0,
+        ),
+        WindowsBacked(backed) => words(
+            10,
+            if backed {
+                1
+            } else {
+                0
+            },
+            0,
+            0,
+        ),
     }
 }
 
@@ -440,14 +477,27 @@ fn net_words(e: NetError) -> (u64, u64) noalloc {
 }
 
 fn ip_half(a: u16, b: u16, c: u16, d: u16) -> u64 noalloc {
-    (int.widen(a) : u64) << 48 | (int.widen(b) : u64) << 32 | (int.widen(c) : u64) << 16 |
-        int.widen(d)
+    (int.widen(a) : u64) << 48
+        | (int.widen(b) : u64) << 32
+        | (int.widen(c) : u64) << 16
+        | int.widen(d)
 }
 
 fn ip_words(endpoint: Addr) -> (u64, u64, u64) noalloc {
     match endpoint.ip {
-        V4(a, b, c, d) => (0, 0, (int.widen(a) : u64) << 24 | (int.widen(b) : u64) << 16 |
-            (int.widen(c) : u64) << 8 | int.widen(d)),
+        V4(
+            a,
+            b,
+            c,
+            d,
+        ) => (
+            0,
+            0,
+            (int.widen(a) : u64) << 24
+                | (int.widen(b) : u64) << 16
+                | (int.widen(c) : u64) << 8
+                | int.widen(d),
+        ),
         V6(a, b, c, d, e, f, g, h) => (1, ip_half(a, b, c, d), ip_half(e, f, g, h)),
     }
 }
@@ -472,8 +522,15 @@ pub fn net_reply(r: NetReply) -> Reply[NetOp] noalloc {
         Address(a) => addr_reply(16, 0, a),
         UdpSockets(first: first, count: count, addr: a) => {
             let (family, hi, lo) = ip_words(a)
-            Reply(tag: 17, w0: first, w1: family, w2: hi, w3: lo, w4: int.widen(a.port),
-                w5: int.widen(count))
+            Reply(
+                tag: 17,
+                w0: first,
+                w1: family,
+                w2: hi,
+                w3: lo,
+                w4: int.widen(a.port),
+                w5: int.widen(count),
+            )
         },
         UdpPackets(count) => words(18, count, 0, 0),
         Accepted(protocol: protocol) => match protocol {
@@ -491,11 +548,16 @@ pub fn net_reply(r: NetReply) -> Reply[NetOp] noalloc {
         UnixSocket(id) => words(12, id, 0, 0),
         UnixListening(id) => words(13, id, 0, 0),
         Datagram(id) => words(14, id, 0, 0),
-        Packet(len: len, truncated: truncated) => words(15, len, if truncated {
-            1
-        } else {
-            0
-        }, 0),
+        Packet(len: len, truncated: truncated) => words(
+            15,
+            len,
+            if truncated {
+                1
+            } else {
+                0
+            },
+            0,
+        ),
     }
 }
 
@@ -516,8 +578,12 @@ pub fn exec_reply(r: ExecReply) -> Reply[ExecOp] noalloc {
             words(16, tag, code, 0)
         },
         Count(n) => words(3, n, 0, 0),
-        Started(proc: id, stdin: input, stdout: output, stderr: errors) => Reply(tag: 17, w0: id,
-            w1: input, w2: output, w3: errors, w4: 0, w5: 0),
+        Started(
+            proc: id,
+            stdin: input,
+            stdout: output,
+            stderr: errors,
+        ) => Reply(tag: 17, w0: id, w1: input, w2: output, w3: errors, w4: 0, w5: 0),
         Ended(t) => {
             let status: u64 = match t {
                 Exited(code) => int.widen(code),
@@ -532,8 +598,17 @@ pub fn exec_reply(r: ExecReply) -> Reply[ExecOp] noalloc {
 }
 
 // Settles the call with the reply's words; 1 when it was settled first.
-fn commit[Op](mut s: Served[Op], take c: Call[Op], tag: u64, w0: u64, w1: u64, w2: u64, w3: u64,
-    w4: u64, w5: u64) -> u64
+fn commit[Op](
+    mut s: Served[Op],
+    take c: Call[Op],
+    tag: u64,
+    w0: u64,
+    w1: u64,
+    w2: u64,
+    w3: u64,
+    w4: u64,
+    w5: u64,
+) -> u64
 
 pub fn reply[Op](mut s: Served[Op], take c: Call[Op], take r: Reply[Op]) -> Result[(), Withdrawn] {
     if commit(mut s, take c, r.tag, r.w0, r.w1, r.w2, r.w3, r.w4, r.w5) == 0 {

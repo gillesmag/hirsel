@@ -2,8 +2,12 @@ fn schema(mut d: store.Declare) -> Result[store.Cell[u64], store.Error] {
     store.declare_cell(mut d, "value", std.codec.of_u64())
 }
 
-fn swap(mut tx: store.Tx, cell: store.Cell[u64], caller: runner.Caller, take value: u64) -> Result[u64,
-    Never] {
+fn swap(
+    mut tx: store.Tx,
+    cell: store.Cell[u64],
+    caller: runner.Caller,
+    take value: u64,
+) -> Result[u64, Never] {
     let before = result.unwrap(store.cell_fetch(tx, cell))
     result.unwrap(store.cell_set(mut tx, cell, value))
     match before {
@@ -16,41 +20,113 @@ fn place(mut reg: runner.Registry[(), store.Cell[u64]]) -> Result[(), runner.Reg
     runner.transact_recovered(mut reg, code.describe(swap), 65536u64, runner.DEFAULT_STEPS)
 }
 
-pub fn main(n: Net, cache: Dir, c: Clock, r: Random, tasks: Tasks, a: Args, process: Process,
-    errors: Stderr, telemetry: Telemetry) -> Result[(), Exit] waits {
-    let Some(_) = runner.launch_factory(c, code.describe(place), code.describe(schema),
-        code.describe(serve))? else {
+pub fn main(
+    n: Net,
+    cache: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    a: Args,
+    process: Process,
+    errors: Stderr,
+    telemetry: Telemetry,
+) -> Result[(), Exit] waits {
+    let Some(
+        _,
+    ) = runner.launch_factory(
+        c,
+        code.describe(place),
+        code.describe(schema),
+        code.describe(serve),
+    )? else {
         return Ok(())
     }
-    runner.store_place(process, errors, tasks, scoped fn() -> Result[runner.PlaceSetup[(),
-        store.Cell[u64], ()], runner.MainError] {
-        configuration(n, cache, c, r, tasks, a, telemetry)
-    })
+    runner.store_place(
+        process,
+        errors,
+        tasks,
+        scoped fn() -> Result[runner.PlaceSetup[(), store.Cell[u64], ()], runner.MainError] {
+            configuration(n, cache, c, r, tasks, a, telemetry)
+        },
+    )
 }
 
-fn serve(n: Net, cache: Dir, c: Clock, r: Random, tasks: Tasks, a: Args, process: Process,
-    errors: Stderr, telemetry: Telemetry) -> Result[(), Exit] waits {
-    runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
-        runner.Ended, runner.MainError] waits {
-        let config = configuration(n, cache, c, r, tasks, a, telemetry)?
-        let served: runner.PlaceConfig[(), store.Cell[u64], (), ()] = runner.place_config(
-            take config, None, None)
-        Ok(runner.serve_installed(a, take served, take stop, result.unwrap(runner.status_root()),
-            errors) ?=> Start)
-    })
+fn serve(
+    n: Net,
+    cache: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    a: Args,
+    process: Process,
+    errors: Stderr,
+    telemetry: Telemetry,
+) -> Result[(), Exit] waits {
+    runner.serve_main(
+        process,
+        errors,
+        tasks,
+        scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+            let config = configuration(n, cache, c, r, tasks, a, telemetry)?
+            let served: runner.PlaceConfig[
+                (),
+                store.Cell[u64],
+                (),
+                (),
+            ] = runner.place_config(take config, None, None)
+            Ok(
+                runner.serve_installed(
+                    a,
+                    take served,
+                    take stop,
+                    result.unwrap(runner.status_root()),
+                    errors,
+                )
+                    ?=> Start,
+            )
+        },
+    )
 }
 
-fn configuration(n: Net, cache: Dir, c: Clock, r: Random, tasks: Tasks, a: Args,
-    telemetry: Telemetry) -> Result[runner.PlaceSetup[(), store.Cell[u64], ()], runner.MainError] {
+fn configuration(
+    n: Net,
+    cache: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    a: Args,
+    telemetry: Telemetry,
+) -> Result[runner.PlaceSetup[(), store.Cell[u64], ()], runner.MainError] {
     let selection = runner.launch_selection(a) ?=> Usage
-    let backing = runner.seat(runner.SeatTuning(lanes: s3.LaneConfig(requested_lanes: 1,
-        lane_bytes: 1048576), level: "primary-copy", op_ms: 3750, cache: Some((cache, 8388608u64,
-        0u64))))
-    Ok(runner.PlaceSetup(startup: None, backing: take backing, sizes: store.default_settings(),
-        selection: take selection, place: code.describe(place), n_place: 1048576,
-        schema: code.describe(schema), session: runner.wire_defaults(65536,
-        std.http_origin.native_origin()), max_sessions: 4, proxies: list.new(),
-        publisher_bytes: Some(67108864), listen: Network(std.net.localhost(0u16)), net: n, tasks,
-        clock: c, random: r, telemetry, stop: runner.Stop(lag_ms: 0, grace_ms: 5000),
-        triggers: None, idle: None, http: None, members: None))
+    let backing = runner
+        .seat(runner.SeatTuning(
+        lanes: s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576),
+        level: "primary-copy",
+        op_ms: 3750,
+        cache: Some((cache, 8388608u64, 0u64)),
+    ))
+    Ok(runner.PlaceSetup(
+        startup: None,
+        backing: take backing,
+        sizes: store.default_settings(),
+        selection: take selection,
+        place: code.describe(place),
+        n_place: 1048576,
+        schema: code.describe(schema),
+        session: runner.wire_defaults(65536, std.http_origin.native_origin()),
+        max_sessions: 4,
+        proxies: list.new(),
+        publisher_bytes: Some(67108864),
+        listen: Network(std.net.localhost(0u16)),
+        net: n,
+        tasks,
+        clock: c,
+        random: r,
+        telemetry,
+        stop: runner.Stop(lag_ms: 0, grace_ms: 5000),
+        triggers: None,
+        idle: None,
+        http: None,
+        members: None,
+    ))
 }

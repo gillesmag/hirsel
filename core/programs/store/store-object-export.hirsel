@@ -1,5 +1,13 @@
-fn prepare_object_export_lane(mut db: Db) -> Result[(object_writer.ObjectJournalSession, Sender[
-    object_writer.ObjectJournalStart], Option[host_stream.DeferredSlotReport]), DeployError] waits {
+fn prepare_object_export_lane(
+    mut db: Db,
+) -> Result[
+    (
+        object_writer.ObjectJournalSession,
+        Sender[object_writer.ObjectJournalStart],
+        Option[host_stream.DeferredSlotReport],
+    ),
+    DeployError,
+] waits {
     let receipt = Ticket(store: db.store, open: open_number(db), mark: Journal(db.frame_seq, 0, 0))
     deploy_result(durable(mut db, receipt))?
     // §12.11.11 M5: export/backup/advance on an attached Place cuts when `sealed`
@@ -23,8 +31,17 @@ fn prepare_object_export_lane(mut db: Db) -> Result[(object_writer.ObjectJournal
             Some(link) => host_stream.slot_last_batch(link),
             None => 0u64,
         }
-        let (take settled, take outcome) = object_writer.settle_object_stream(take lane, last_seq,
-            last_seq + 1, false, group_bytes, group_commits)
+        let (
+            take settled,
+            take outcome,
+        ) = object_writer.settle_object_stream(
+            take lane,
+            last_seq,
+            last_seq + 1,
+            false,
+            group_bytes,
+            group_commits,
+        )
         lane = take settled
         match take outcome {
             Ok(SettleApplied) => {
@@ -37,17 +54,27 @@ fn prepare_object_export_lane(mut db: Db) -> Result[(object_writer.ObjectJournal
                 }
                 object_writer.object_journal_stream_trim_batches(mut lane, fseq)
                 if let Some(link) = object_writer.paused_stream(lane) {
-                    report = Some(host_stream.defer_slot_head(link,
-                        object_writer.paused_head(lane).store, object_writer.paused_attach(lane),
-                        last_seq))
+                    report = Some(host_stream.defer_slot_head(
+                        link,
+                        object_writer.paused_head(lane).store,
+                        object_writer.paused_attach(lane),
+                        last_seq,
+                    ))
                 }
                 None
             },
             Ok(SettleFenced(moved_epoch, cutoff)) => {
                 if let Some(link) = object_writer.paused_stream(lane) {
-                    report = Some(host_stream.defer_slot_report(link, ReportFenced(
-                        host_stream.slot_number(link), object_writer.paused_head(lane).store,
-                        object_writer.paused_head(lane).pair.epoch, moved_epoch, cutoff)))
+                    report = Some(host_stream.defer_slot_report(
+                        link,
+                        ReportFenced(
+                            host_stream.slot_number(link),
+                            object_writer.paused_head(lane).store,
+                            object_writer.paused_head(lane).pair.epoch,
+                            moved_epoch,
+                            cutoff,
+                        ),
+                    ))
                 }
                 Some(Fenced(object_writer.paused_head(lane).pair.epoch))
             },
@@ -58,8 +85,10 @@ fn prepare_object_export_lane(mut db: Db) -> Result[(object_writer.ObjectJournal
         None
     }
     if let Some(take problem) = take settle_err {
-        deploy_result(
-            failure_result_from_rep(object_writer.return_object_journal(take lane, resume)))?
+        deploy_result(failure_result_from_rep(object_writer.return_object_journal(
+            take lane,
+            resume,
+        )))?
         if let Some(take completion) = take report {
             host_stream.deliver_slot_report(take completion)
         }
@@ -68,13 +97,19 @@ fn prepare_object_export_lane(mut db: Db) -> Result[(object_writer.ObjectJournal
     Ok((take lane, take resume, take report))
 }
 
-fn begin_object_export_copy(mut db: Db, take into: transfer.ExportInto, take attempt: Bytes,
-    activation: Option[u64]) -> Result[ExportCopy, DeployError] waits {
+fn begin_object_export_copy(
+    mut db: Db,
+    take into: transfer.ExportInto,
+    take attempt: Bytes,
+    activation: Option[u64],
+) -> Result[ExportCopy, DeployError] waits {
     let (take paused, take resume, take report) = prepare_object_export_lane(mut db)?
     let mut lane = take paused
     let (lifetime, stop): (Sender[()], Receiver[()]) = channel.new(1)
-    let captured: Result[ExportCopy, DeployError] = match object_export_capture(db, mut lane,
-        take into, take attempt, activation, take stop) {
+    let captured: Result[
+        ExportCopy,
+        DeployError,
+    ] = match object_export_capture(db, mut lane, take into, take attempt, activation, take stop) {
         Error(Store(HistoryMissing(take key, _))) => {
             let due = object_writer.paused_deadline(lane)
             match failure_result_from_rep(object_writer.object_journal_fresh_probe(mut lane, due)) {
@@ -90,20 +125,28 @@ fn begin_object_export_copy(mut db: Db, take into: transfer.ExportInto, take att
     }
     let job = captured?
     let held = arc.share(job.lease)
-    write_disk(mut db.disk, (take lifetime, take held), scoped fn(mut state: DiskState,
-        take grant: (Sender[()], Arc[manifest.ExportLease])) {
-        let (take sending, take lease) = take grant
-        transfer.start_lease(mut state.transfer, take lease)
-        if let ObjectBackend(mut writer) = state.backend {
-            object_writer.set_export_lifetime(mut writer, Some(take sending))
-        }
-    })
+    write_disk(
+        mut db.disk,
+        (take lifetime, take held),
+        scoped fn(mut state: DiskState, take grant: (Sender[()], Arc[manifest.ExportLease])) {
+            let (take sending, take lease) = take grant
+            transfer.start_lease(mut state.transfer, take lease)
+            if let ObjectBackend(mut writer) = state.backend {
+                object_writer.set_export_lifetime(mut writer, Some(take sending))
+            }
+        },
+    )
     Ok(take job)
 }
 
-fn object_export_capture(db: Db, mut lane: object_writer.ObjectJournalSession,
-    take into: transfer.ExportInto, take attempt: Bytes, wanted: Option[u64], take stop: Receiver[
-    ()]) -> Result[ExportCopy, DeployError] waits {
+fn object_export_capture(
+    db: Db,
+    mut lane: object_writer.ObjectJournalSession,
+    take into: transfer.ExportInto,
+    take attempt: Bytes,
+    wanted: Option[u64],
+    take stop: Receiver[()],
+) -> Result[ExportCopy, DeployError] waits {
     let head = object_writer.paused_head(lane)
     // A backup (no activation) takes the activation the head has.
     let activation = match wanted {
@@ -115,52 +158,86 @@ fn object_export_capture(db: Db, mut lane: object_writer.ObjectJournalSession,
     }
     let due = object_writer.paused_deadline(lane)
     deploy_result(failure_result_from_rep(object_writer.object_journal_fresh_probe(mut lane, due)))?
-    let (take mark, _) = deploy_result(
-        failure_result_from_rep(object_writer.read_checkpoint(mut lane, head, due)))?
-    let suffix = deploy_result(
-        failure_result_from_rep(object_writer.read_export_suffix(mut lane, head, due)))?
-    let (take packs, take history_entries, take names) = deploy_result(disk_allocation(
-        scoped fn() -> Result[(List[pages.HistoryRef], List[pages.HistoryRef], Map[String, ()]),
-        Error] {
-        let locator = object_writer.object_locator(object_state(db))
-        let mut packs: List[pages.HistoryRef] = list.with_capacity(
-            map.len(history.locator_rows(locator)))
-        let mut history_entries: List[pages.HistoryRef] = list.with_capacity(list.len(suffix))
-        let mut names: Map[String, ()] = map.new()
-        failure_result_from_rep(object_writer.live_reclaim_name(mut names, "m-", mark.manifest))?
-        failure_result_from_rep(object_writer.live_reclaim_name(mut names, "e-", head.checkpoint))?
-        for chunk in history.locator_chunks(locator) {
-            failure_result_from_rep(object_writer.live_reclaim_name(mut names, "l-", chunk))?
-        }
-        for (_, item) in history.locator_rows(locator) {
-            list.push(mut packs, item)
-            failure_result_from_rep(object_writer.live_reclaim_name(mut names, "p-", item))?
-        }
-        let mut direct_rows = std.omap.range(manifest.direct_packs(disk_state(
-            db).packs).rows.values, Unbounded, Unbounded)
-        // Unbounded: walks a cursor until its rows run out.
-        while let Some((_, row)) = std.omap.next(mut direct_rows) forever {
-            let Some(reference) = row.pack.object else {
-                return Error(Lost)
+    let (
+        take mark,
+        _,
+    ) = deploy_result(failure_result_from_rep(object_writer.read_checkpoint(mut lane, head, due)))?
+    let suffix = deploy_result(failure_result_from_rep(object_writer.read_export_suffix(
+        mut lane,
+        head,
+        due,
+    )))?
+    let (
+        take packs,
+        take history_entries,
+        take names,
+    ) = deploy_result(disk_allocation(
+        scoped fn() -> Result[
+            (List[pages.HistoryRef], List[pages.HistoryRef], Map[String, ()]),
+            Error,
+        ] {
+            let locator = object_writer.object_locator(object_state(db))
+            let mut packs: List[
+                pages.HistoryRef,
+            ] = list.with_capacity(map.len(history.locator_rows(locator)))
+            let mut history_entries: List[pages.HistoryRef] = list.with_capacity(list.len(suffix))
+            let mut names: Map[String, ()] = map.new()
+            failure_result_from_rep(object_writer.live_reclaim_name(
+                mut names,
+                "m-",
+                mark.manifest,
+            ))?
+            failure_result_from_rep(object_writer.live_reclaim_name(
+                mut names,
+                "e-",
+                head.checkpoint,
+            ))?
+            for chunk in history.locator_chunks(locator) {
+                failure_result_from_rep(object_writer.live_reclaim_name(mut names, "l-", chunk))?
             }
-            failure_result_from_rep(object_writer.live_reclaim_name(mut names, "p-", reference))?
-        }
-        for suffix_index in 0u64 .. list.len(suffix) {
-            let item = history.history_length(suffix[suffix_index], head.checkpoint.seq + 1 +
-                suffix_index)
-            list.push(mut history_entries, item)
-            failure_result_from_rep(object_writer.live_reclaim_name(mut names, "e-", item))?
-        }
-        Ok((take packs, take history_entries, take names))
-    }))?
+            for (_, item) in history.locator_rows(locator) {
+                list.push(mut packs, item)
+                failure_result_from_rep(object_writer.live_reclaim_name(mut names, "p-", item))?
+            }
+            let mut direct_rows = std.omap.range(
+                manifest.direct_packs(disk_state(db).packs).rows.values,
+                Unbounded,
+                Unbounded,
+            )
+            // Unbounded: walks a cursor until its rows run out.
+            while let Some((_, row)) = std.omap.next(mut direct_rows) forever {
+                let Some(reference) = row.pack.object else {
+                    return Error(Lost)
+                }
+                failure_result_from_rep(object_writer.live_reclaim_name(
+                    mut names,
+                    "p-",
+                    reference,
+                ))?
+            }
+            for suffix_index in 0u64 .. list.len(suffix) {
+                let item = history.history_length(
+                    suffix[suffix_index],
+                    head.checkpoint.seq + 1 + suffix_index,
+                )
+                list.push(mut history_entries, item)
+                failure_result_from_rep(object_writer.live_reclaim_name(mut names, "e-", item))?
+            }
+            Ok((take packs, take history_entries, take names))
+        },
+    ))?
     let mut journal_end = 72u64
     for item in history_entries {
         let key = history.history_key("e-", item)
         if item.len < 128 {
             return Error(Store(failure_from_rep(format.disk_fault(key, 112, Truncated))))
         }
-        let frame = deploy_result(
-            failure_result_from_rep(object_writer.read_export_frame(mut lane, key, item, due)))?
+        let frame = deploy_result(failure_result_from_rep(object_writer.read_export_frame(
+            mut lane,
+            key,
+            item,
+            due,
+        )))?
         if frame.kind != 0x0040 {
             let Some(total) = int.checked_add(journal_end, item.len - 112) else {
                 return Error(Store(Limit(Value)))
@@ -168,35 +245,65 @@ fn object_export_capture(db: Db, mut lane: object_writer.ObjectJournalSession,
             journal_end = total
         }
     }
-    let source = transfer.ObjectExportCopy(journal: channel.sender(object_sender(disk_state(db))),
-        health: object_writer.health_handle(object_state(db)), manifest: mark.manifest,
-        packs: take packs, entries: take history_entries,
-        direct_suffix: std.omap.len(manifest.direct_packs(disk_state(db).packs).rows.values) != 0)
+    let source = transfer.ObjectExportCopy(
+        journal: channel.sender(object_sender(disk_state(db))),
+        health: object_writer.health_handle(object_state(db)),
+        manifest: mark.manifest,
+        packs: take packs,
+        entries: take history_entries,
+        direct_suffix: std.omap.len(manifest.direct_packs(disk_state(db).packs).rows.values) != 0,
+    )
     let retained = deploy_result(failure_result_from_rep(types.copied(attempt)))?
-    let stamp = ExportStamp(attempt: take attempt, store_hi: db.store.hi, store_lo: db.store.lo,
-        opened: open_number(db), branch: 0, head: pages.holder_heads(db.holders)[0].head,
-        next_table: catalog.next_table_id(db.schema), activation,
-        binding: export_binding_bytes(head.binding), terminal: head.checkpoint.seq,
-        end: journal_end)
-    let lease = arc.new(manifest.ExportLease(attempt: take retained, packs: list.new(),
+    let stamp = ExportStamp(
+        attempt: take attempt,
+        store_hi: db.store.hi,
+        store_lo: db.store.lo,
+        opened: open_number(db),
+        branch: 0,
+        head: pages.holder_heads(db.holders)[0].head,
+        next_table: catalog.next_table_id(db.schema),
+        activation,
+        binding: export_binding_bytes(head.binding),
+        terminal: head.checkpoint.seq,
+        end: journal_end,
+    )
+    let lease = arc
+        .new(manifest.ExportLease(
+        attempt: take retained,
+        packs: list.new(),
         collections: pages.share_page_tree(pages.holder_heads(db.holders)[0].roots.collections),
-        first: stamp.terminal, terminal: stamp.terminal, end: stamp.end, head: stamp.head,
-        next_table: stamp.next_table, activation))
+        first: stamp.terminal,
+        terminal: stamp.terminal,
+        end: stamp.end,
+        head: stamp.head,
+        next_table: stamp.next_table,
+        activation,
+    ))
     object_writer.hold_export(mut lane, take names, head.entry, take stop)
-    Ok(ExportCopy(source: ExportObject(take source), into: take into, stamp: take stamp,
-        lease: take lease))
+    Ok(ExportCopy(
+        source: ExportObject(take source),
+        into: take into,
+        stamp: take stamp,
+        lease: take lease,
+    ))
 }
 
 type ObjectTailCapture =
     ObjectTailRenew
     | ObjectTailReady(List[pages.HistoryRef], ExportStamp, Bytes)
 
-fn advance_object_export(mut db: Db, scratch: Dir, attempt: Bytes, lease: Arc[
-    manifest.ExportLease]) -> Result[ExportRound, DeployError] waits {
+fn advance_object_export(
+    mut db: Db,
+    scratch: Dir,
+    attempt: Bytes,
+    lease: Arc[manifest.ExportLease],
+) -> Result[ExportRound, DeployError] waits {
     let (take paused, take resume, take report) = prepare_object_export_lane(mut db)?
     let mut lane = take paused
-    let captured: Result[ObjectTailCapture, DeployError] = match object_export_tail_capture(db,
-        mut lane, attempt, lease) {
+    let captured: Result[
+        ObjectTailCapture,
+        DeployError,
+    ] = match object_export_tail_capture(db, mut lane, attempt, lease) {
         Error(Store(HistoryMissing(take key, _))) => {
             let due = object_writer.paused_deadline(lane)
             match failure_result_from_rep(object_writer.object_journal_fresh_probe(mut lane, due)) {
@@ -214,16 +321,21 @@ fn advance_object_export(mut db: Db, scratch: Dir, attempt: Bytes, lease: Arc[
         ObjectTailRenew => {
             scratch_result(require_writable_directory(scratch, "Store export scratch"))?
             release_export(mut db, attempt)
-            let renewed = begin_copy(mut db, Scratch(scratch),
+            let renewed = begin_copy(
+                mut db,
+                Scratch(scratch),
                 deploy_result(failure_result_from_rep(types.copied(attempt)))?,
-                Some(lease.activation))?
+                Some(lease.activation),
+            )?
             Ok(Full(take renewed))
         },
         ObjectTailReady(take tail_entries, take stamp, take lease_attempt) => {
-            let leased_steps = edit_disk(mut db.disk, scoped fn(mut state: DiskState) -> List[
-                transfer.LeaseStep] {
-                transfer.take_steps(mut state.transfer)
-            })
+            let leased_steps = edit_disk(
+                mut db.disk,
+                scoped fn(mut state: DiskState) -> List[transfer.LeaseStep] {
+                    transfer.take_steps(mut state.transfer)
+                },
+            )
             let mut steps: List[transfer.ExportStep] = list.with_capacity(list.len(leased_steps))
             for take step in take leased_steps {
                 match take step {
@@ -231,30 +343,53 @@ fn advance_object_export(mut db: Db, scratch: Dir, attempt: Bytes, lease: Arc[
                     StepReady(take ready) => list.push(mut steps, take ready),
                 }
             }
-            let kept = manifest.ExportLease(attempt: take lease_attempt, packs: list.new(),
+            let kept = manifest.ExportLease(
+                attempt: take lease_attempt,
+                packs: list.new(),
                 collections: pages.share_page_tree(
-                pages.holder_heads(db.holders)[0].roots.collections), first: lease.first,
-                terminal: stamp.terminal, end: stamp.end, head: stamp.head,
-                next_table: stamp.next_table, activation: stamp.activation)
-            write_disk(mut db.disk, arc.new(take kept), scoped fn(mut state: DiskState,
-                take advanced: Arc[manifest.ExportLease]) {
-                transfer.move_lease(mut state.transfer, take advanced, steps)
-            })
+                    pages.holder_heads(db.holders)[0].roots.collections,
+                ),
+                first: lease.first,
+                terminal: stamp.terminal,
+                end: stamp.end,
+                head: stamp.head,
+                next_table: stamp.next_table,
+                activation: stamp.activation,
+            )
+            write_disk(
+                mut db.disk,
+                arc.new(take kept),
+                scoped fn(mut state: DiskState, take advanced: Arc[manifest.ExportLease]) {
+                    transfer.move_lease(mut state.transfer, take advanced, steps)
+                },
+            )
             let source = transfer.ObjectExportTail(
                 journal: channel.sender(object_sender(disk_state(db))),
-                health: object_writer.health_handle(object_state(db)), entries: take tail_entries)
-            Ok(Tail(ExportTail(frame_batch: disk_state(db).options.frame_batch,
-                source: TailObject(take source), stamp: take stamp, terminal: lease.terminal,
-                end: lease.end, steps: take steps)))
+                health: object_writer.health_handle(object_state(db)),
+                entries: take tail_entries,
+            )
+            Ok(Tail(ExportTail(
+                frame_batch: disk_state(db).options.frame_batch,
+                source: TailObject(take source),
+                stamp: take stamp,
+                terminal: lease.terminal,
+                end: lease.end,
+                steps: take steps,
+            )))
         },
     }
 }
 
-fn object_export_tail_capture(db: Db, mut lane: object_writer.ObjectJournalSession, attempt: Bytes,
-    lease: Arc[manifest.ExportLease]) -> Result[ObjectTailCapture, DeployError] waits {
+fn object_export_tail_capture(
+    db: Db,
+    mut lane: object_writer.ObjectJournalSession,
+    attempt: Bytes,
+    lease: Arc[manifest.ExportLease],
+) -> Result[ObjectTailCapture, DeployError] waits {
     let head = object_writer.paused_head(lane)
-    if catalog.next_table_id(db.schema) != lease.next_table || head.activation !=
-        lease.activation || transfer.has_drift_step(disk_state(db).transfer) {
+    if catalog.next_table_id(db.schema) != lease.next_table
+        || head.activation != lease.activation
+        || transfer.has_drift_step(disk_state(db).transfer) {
         return Error(Drift)
     }
     let Some(from_entry) = object_writer.export_tail_cursor(lane) else {
@@ -262,12 +397,17 @@ fn object_export_tail_capture(db: Db, mut lane: object_writer.ObjectJournalSessi
     }
     let due = object_writer.paused_deadline(lane)
     deploy_result(failure_result_from_rep(object_writer.object_journal_fresh_probe(mut lane, due)))?
-    let suffix = deploy_result(failure_result_from_rep(
-        object_writer.read_export_tail_suffix(mut lane, head, from_entry, due)))?
-    let mut tail_entries = deploy_result(disk_allocation(scoped fn() -> Result[List[
-        pages.HistoryRef], Error] {
-        Ok(list.with_capacity(list.len(suffix)))
-    }))?
+    let suffix = deploy_result(failure_result_from_rep(object_writer.read_export_tail_suffix(
+        mut lane,
+        head,
+        from_entry,
+        due,
+    )))?
+    let mut tail_entries = deploy_result(disk_allocation(
+        scoped fn() -> Result[List[pages.HistoryRef], Error] {
+            Ok(list.with_capacity(list.len(suffix)))
+        },
+    ))?
     let mut journaled = 0u64
     for suffix_index in 0u64 .. list.len(suffix) {
         let item = history.history_length(suffix[suffix_index], from_entry.seq + 1 + suffix_index)
@@ -275,8 +415,12 @@ fn object_export_tail_capture(db: Db, mut lane: object_writer.ObjectJournalSessi
         if item.len < 128 {
             return Error(Store(failure_from_rep(format.disk_fault(key, 112, Truncated))))
         }
-        let frame = deploy_result(
-            failure_result_from_rep(object_writer.read_export_frame(mut lane, key, item, due)))?
+        let frame = deploy_result(failure_result_from_rep(object_writer.read_export_frame(
+            mut lane,
+            key,
+            item,
+            due,
+        )))?
         if frame.kind == 0x0040 || frame.kind == 0x0090 {
             continue
         }
@@ -298,11 +442,19 @@ fn object_export_tail_capture(db: Db, mut lane: object_writer.ObjectJournalSessi
     }
     let stamp_attempt = deploy_result(failure_result_from_rep(types.copied(attempt)))?
     let lease_attempt = deploy_result(failure_result_from_rep(types.copied(attempt)))?
-    let stamp = ExportStamp(attempt: take stamp_attempt, store_hi: db.store.hi,
-        store_lo: db.store.lo, opened: open_number(db), branch: 0,
-        head: pages.holder_heads(db.holders)[0].head, next_table: catalog.next_table_id(db.schema),
-        activation: lease.activation, binding: export_binding_bytes(head.binding),
-        terminal: lease.terminal, end: new_end)
+    let stamp = ExportStamp(
+        attempt: take stamp_attempt,
+        store_hi: db.store.hi,
+        store_lo: db.store.lo,
+        opened: open_number(db),
+        branch: 0,
+        head: pages.holder_heads(db.holders)[0].head,
+        next_table: catalog.next_table_id(db.schema),
+        activation: lease.activation,
+        binding: export_binding_bytes(head.binding),
+        terminal: lease.terminal,
+        end: new_end,
+    )
     object_writer.advance_export_cursor(mut lane, head.entry)
     Ok(ObjectTailReady(take tail_entries, take stamp, take lease_attempt))
 }

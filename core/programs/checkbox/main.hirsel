@@ -53,13 +53,24 @@ type Toggled: codec {
     checked: bool
 }
 
-fn toggle(mut tx: runner.EventTx, h: Handles, _author: runner.Caller, take i: rules.rules.Bit) ->
-    Result[bool, Never] {
-    let checked = runner.with_rows(mut tx, scoped fn(mut rows: store.Tx) -> bool {
-        toggle_bit(mut rows, h, i)
-    })
-    let _ = runner.emit(mut tx, board_feed(), (),
-        Toggled(index: rules.rules.bit_wire(i), checked: checked))
+fn toggle(
+    mut tx: runner.EventTx,
+    h: Handles,
+    _author: runner.Caller,
+    take i: rules.rules.Bit,
+) -> Result[bool, Never] {
+    let checked = runner.with_rows(
+        mut tx,
+        scoped fn(mut rows: store.Tx) -> bool {
+            toggle_bit(mut rows, h, i)
+        },
+    )
+    let _ = runner.emit(
+        mut tx,
+        board_feed(),
+        (),
+        Toggled(index: rules.rules.bit_wire(i), checked: checked),
+    )
     Ok(checked)
 }
 
@@ -71,8 +82,12 @@ fn query_slots() -> Result[runner.Slots[Handles], runner.RegisterError] {
     runner.table_slot("chunks", code.describe(query_table))
 }
 
-fn board(_tx: store.Tx, h: Handles, _caller: runner.Caller, take _topic: ()) -> Result[
-    runner.Access[()], Capacity] {
+fn board(
+    _tx: store.Tx,
+    h: Handles,
+    _caller: runner.Caller,
+    take _topic: (),
+) -> Result[runner.Access[()], Capacity] {
     Ok(Allow(runner.table_answer("chunks", h.chunks, Unbounded, Unbounded)?))
 }
 
@@ -80,15 +95,21 @@ fn board_feed() -> runner.Feed[Handles, (), (), Toggled] {
     runner.feed(code.describe(board), std.codec.of())
 }
 
-fn parse_decimal(take input: String) -> Result[Result[u64, numbers.numbers.DecimalIssue],
-    Capacity] {
+fn parse_decimal(
+    take input: String,
+) -> Result[Result[u64, numbers.numbers.DecimalIssue], Capacity] {
     Ok(numbers.numbers.parse_decimal(input))
 }
 
 fn place(mut registry: Registry) -> Result[(), runner.RegisterError] {
     runner.site_assets(mut registry, asset)
-    runner.transact_emitting_recovered(mut registry, code.describe(toggle),
-        runner.EventLimits(count: 1u32, byte_count: 4096u64), 65536u64, runner.DEFAULT_STEPS)?
+    runner.transact_emitting_recovered(
+        mut registry,
+        code.describe(toggle),
+        runner.EventLimits(count: 1u32, byte_count: 4096u64),
+        65536u64,
+        runner.DEFAULT_STEPS,
+    )?
     runner.event(mut registry, board_feed(), query_slots()?, 1048576u64, runner.DEFAULT_STEPS)?
     runner.compute(mut registry, code.describe(parse_decimal), 8192u64, 20000u64)
 }
@@ -99,8 +120,10 @@ pub fn replay() -> runner.ReplayEntry[(), Handles] {
 
 fn asset(path: Bytes) -> Option[std.wsock.Asset] {
     if path == b"/" {
-        return Some(std.wsock.Asset(name: string.from("index.html"),
-            content_type: string.from("text/html; charset=utf-8")))
+        return Some(std.wsock.Asset(
+            name: string.from("index.html"),
+            content_type: string.from("text/html; charset=utf-8"),
+        ))
     }
     None
 }
@@ -166,8 +189,10 @@ const STOP_GRACE_MS: u64 = 5000u64
 // runner.operate owns the place from store open to store close; a SIGINT or SIGTERM sends
 // on `stop` (runner.serve_main), which drains and closes the store.
 // This domain and issuer keep existing Checkbox caller-scoped replies reachable.
-fn checkbox_caller(_seed: (), supplied: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
-    runner.BindRefusal] {
+fn checkbox_caller(
+    _seed: (),
+    supplied: Bytes,
+) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
     if list.len(supplied) != 16u64 {
         return Error(Rejected)
     }
@@ -180,12 +205,16 @@ fn checkbox_caller(_seed: (), supplied: Bytes) -> Result[runner.BindAnswer[runne
     for i in 0u64 .. 16u64 {
         list.push(mut subject, digest[i])
     }
-    Ok(Named(runner.BoundCaller(caller: store.Caller(issuer: 2u8, subject: take subject),
-        expires_at_ms: None)))
+    Ok(Named(runner.BoundCaller(
+        caller: store.Caller(issuer: 2u8, subject: take subject),
+        expires_at_ms: None,
+    )))
 }
 
-fn checkbox_wire_caller(seed: (), supplied: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
-    runner.BindRefusal] {
+fn checkbox_wire_caller(
+    seed: (),
+    supplied: Bytes,
+) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
     let length = list.len(supplied)
     if (length != 23u64 && length != 39u64) || list.slice(supplied, 0u64, 7u64) != b"Bearer " {
         return Error(Rejected)
@@ -206,64 +235,138 @@ fn checkbox_bind_mint(_seed: (), _handles: Handles, _input: ()) -> Result[(), Ca
 }
 
 // What an install and serving share. The serving arguments come in `serving`.
-fn config(n: Net, directory: Dir, web: Dir, c: Clock, random: Random, tasks: Tasks,
-    take selection: runner.Selection, trace_sink: Telemetry) -> runner.PlaceSetup[(), Handles, ()] {
+fn config(
+    n: Net,
+    directory: Dir,
+    web: Dir,
+    c: Clock,
+    random: Random,
+    tasks: Tasks,
+    take selection: runner.Selection,
+    trace_sink: Telemetry,
+) -> runner.PlaceSetup[(), Handles, ()] {
     let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
-    session.site = Some(
-        runner.SiteMount(dir: web, path: "dist", sdk: true, lookup: RegisteredLookup))
-    runner.PlaceSetup(startup: None, backing: runner.disk_backing(directory),
-        sizes: store.default_settings(), selection: take selection, place: code.describe(place),
-        n_place: N_PLACE, schema: code.describe(schema), session: session,
-        max_sessions: runner.WIRE_OWNER_LIMIT, proxies: list.new(),
-        publisher_bytes: Some(67108864u64), listen: Network(std.net.localhost(0u16)), net: n,
-        tasks: tasks, clock: c, random: random, telemetry: trace_sink,
-        stop: runner.Stop(lag_ms: 0u64, grace_ms: STOP_GRACE_MS), triggers: None, idle: None,
-        http: None, members: None)
+    session
+        .site = Some(runner.SiteMount(dir: web, path: "dist", sdk: true, lookup: RegisteredLookup))
+    runner.PlaceSetup(
+        startup: None,
+        backing: runner.disk_backing(directory),
+        sizes: store.default_settings(),
+        selection: take selection,
+        place: code.describe(place),
+        n_place: N_PLACE,
+        schema: code.describe(schema),
+        session: session,
+        max_sessions: runner.WIRE_OWNER_LIMIT,
+        proxies: list.new(),
+        publisher_bytes: Some(67108864u64),
+        listen: Network(std.net.localhost(0u16)),
+        net: n,
+        tasks: tasks,
+        clock: c,
+        random: random,
+        telemetry: trace_sink,
+        stop: runner.Stop(lag_ms: 0u64, grace_ms: STOP_GRACE_MS),
+        triggers: None,
+        idle: None,
+        http: None,
+        members: None,
+    )
 }
 
-fn serving(take setup: runner.PlaceSetup[(), Handles, ()], a: Args) -> Result[runner.PlaceConfig[(),
-    Handles, (), ()], Exit] {
+fn serving(
+    take setup: runner.PlaceSetup[(), Handles, ()],
+    a: Args,
+) -> Result[runner.PlaceConfig[(), Handles, (), ()], Exit] {
     let mut p = take setup
     let Settings(listen: listen, proxies: take proxies, origin: take origin) = settings(a)?
     p.listen = Network(listen)
     p.proxies = take proxies
     p.session.socket = std.wsock.defaults(take origin)
-    let bind = runner.Mint(seed: (), mint: checkbox_bind_mint, mint_bytes: 4096u64,
-        mint_steps: runner.DEFAULT_STEPS)
-    Ok(runner.place_config(take p,
+    let bind = runner.Mint(
+        seed: (),
+        mint: checkbox_bind_mint,
+        mint_bytes: 4096u64,
+        mint_steps: runner.DEFAULT_STEPS,
+    )
+    Ok(runner.place_config(
+        take p,
         Some(runner.wire(code.describe(checkbox_wire_caller), 4096u64, 65536u64)),
-        Some(runner.Grants(attempt: None, call: None, claim: None, bind: Some(bind)))))
+        Some(runner.Grants(attempt: None, call: None, claim: None, bind: Some(bind))),
+    ))
 }
 
-pub fn main(n: Net, directory: Dir, web: Dir, c: Clock, random: Random, tasks: Tasks, a: Args,
-    process: Process, errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
-    runner.launch_server(a, c, code.describe(place), code.describe(schema), scoped fn() -> Result[
-        (), Exit] waits {
-        let configure = scoped fn() -> Result[runner.PlaceSetup[(), Handles, ()],
-            runner.MainError] {
-            Ok(config(n, directory, web, c, random, tasks, runner.launch_selection(a) ?=> Usage,
-                trace_sink))
-        }
-        let serve = scoped fn(take configured: runner.PlaceSetup[(), Handles, ()],
-            take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
-            let mut p = take configured
-            if let Some(take candidate) = runner.launch_prepare_args(a) ?=> Usage {
-                let runner.PrepareArgs(attempt: take attempt, digest: take digest,
-                    fates: take fates) = take candidate
-                return Ok(runner.prepare_place(take p, take attempt, take digest, take fates,
-                    errors) ?=> Start)
+pub fn main(
+    n: Net,
+    directory: Dir,
+    web: Dir,
+    c: Clock,
+    random: Random,
+    tasks: Tasks,
+    a: Args,
+    process: Process,
+    errors: Stderr,
+    trace_sink: Telemetry,
+) -> Result[(), Exit] waits {
+    runner.launch_server(
+        a,
+        c,
+        code.describe(place),
+        code.describe(schema),
+        scoped fn() -> Result[(), Exit] waits {
+            let configure = scoped fn() -> Result[
+                runner.PlaceSetup[(), Handles, ()],
+                runner.MainError,
+            ] {
+                Ok(config(
+                    n,
+                    directory,
+                    web,
+                    c,
+                    random,
+                    tasks,
+                    runner.launch_selection(a) ?=> Usage,
+                    trace_sink,
+                ))
             }
-            let served = serving(take p, a) ?=> Usage
-            let ended = runner.operate_report(take served, take stop,
-                result.unwrap(runner.status_root()), None, errors) ?=> Start
-            Ok(ended)
-        }
-        runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
-            runner.Ended, runner.MainError] waits {
-            let configured = configure()?
-            serve(take configured, take stop)
-        })
-    })
+            let serve = scoped fn(
+                take configured: runner.PlaceSetup[(), Handles, ()],
+                take stop: Receiver[()],
+            ) -> Result[runner.Ended, runner.MainError] waits {
+                let mut p = take configured
+                if let Some(take candidate) = runner.launch_prepare_args(a) ?=> Usage {
+                    let runner.PrepareArgs(
+                        attempt: take attempt,
+                        digest: take digest,
+                        fates: take fates,
+                    ) = take candidate
+                    return Ok(
+                        runner.prepare_place(take p, take attempt, take digest, take fates, errors)
+                            ?=> Start,
+                    )
+                }
+                let served = serving(take p, a) ?=> Usage
+                let ended = runner.operate_report(
+                    take served,
+                    take stop,
+                    result.unwrap(runner.status_root()),
+                    None,
+                    errors,
+                )
+                    ?=> Start
+                Ok(ended)
+            }
+            runner.serve_main(
+                process,
+                errors,
+                tasks,
+                scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+                    let configured = configure()?
+                    serve(take configured, take stop)
+                },
+            )
+        },
+    )
 }
 
 type BenchmarkBoard: cross {
@@ -280,22 +383,57 @@ type BenchmarkBoard: cross {
 }
 
 fn serve_board(take app: BenchmarkBoard) -> Result[(), Exit] waits {
-    main(app.net, app.directory, app.web, app.clock, app.random, app.tasks, app.args, app.process,
-        app.errors, app.telemetry)
+    main(
+        app.net,
+        app.directory,
+        app.web,
+        app.clock,
+        app.random,
+        app.tasks,
+        app.args,
+        app.process,
+        app.errors,
+        app.telemetry,
+    )
 }
 
 // The store runner's publisher, owner and reader use unit-local channels.
 // The benchmark moves the whole application into an owned unit.
-pub fn shipping_benchmark(n: Net, directory: Dir, web: Dir, c: Clock, random: Random, tasks: Tasks,
-    a: Args, process: Process, errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
-    runner.launch_server(a, c, code.describe(place), code.describe(schema), scoped fn() -> Result[
-        (), Exit] waits {
-        let app = BenchmarkBoard(net: n, directory: directory, web: web, clock: c, random: random,
-            tasks: tasks, args: a, process: process, errors: errors, telemetry: trace_sink)
-        let h = result.unwrap(
-            task.spawn_unit(tasks, bytes 3221225472 - 1048576, take app, serve_board))
-        result.unwrap(task.join(take h))
-    })
+pub fn shipping_benchmark(
+    n: Net,
+    directory: Dir,
+    web: Dir,
+    c: Clock,
+    random: Random,
+    tasks: Tasks,
+    a: Args,
+    process: Process,
+    errors: Stderr,
+    trace_sink: Telemetry,
+) -> Result[(), Exit] waits {
+    runner.launch_server(
+        a,
+        c,
+        code.describe(place),
+        code.describe(schema),
+        scoped fn() -> Result[(), Exit] waits {
+            let app = BenchmarkBoard(
+                net: n,
+                directory: directory,
+                web: web,
+                clock: c,
+                random: random,
+                tasks: tasks,
+                args: a,
+                process: process,
+                errors: errors,
+                telemetry: trace_sink,
+            )
+            let h = result
+                .unwrap(task.spawn_unit(tasks, bytes 3221225472 - 1048576, take app, serve_board))
+            result.unwrap(task.join(take h))
+        },
+    )
 }
 
 fn at_bit(raw: u32, expected_chunk: u32, expected_byte: u64, expected_mask: u8) -> bool {
@@ -321,7 +459,10 @@ fn at_bit(raw: u32, expected_chunk: u32, expected_byte: u64, expected_mask: u8) 
 }
 
 pub fn bit_law() -> bool {
-    at_bit(0u32, 0u32, 0u64, 1u8) && at_bit(7u32, 0u32, 0u64, 128u8) && at_bit(8u32, 0u32, 1u64,
-        1u8) && at_bit(511u32, 0u32, 63u64, 128u8) && at_bit(512u32, 1u32, 0u64, 1u8) && at_bit(
-        999999u32, 1953u32, 7u64, 128u8)
+    at_bit(0u32, 0u32, 0u64, 1u8)
+        && at_bit(7u32, 0u32, 0u64, 128u8)
+        && at_bit(8u32, 0u32, 1u64, 1u8)
+        && at_bit(511u32, 0u32, 63u64, 128u8)
+        && at_bit(512u32, 1u32, 0u64, 1u8)
+        && at_bit(999999u32, 1953u32, 7u64, 128u8)
 }

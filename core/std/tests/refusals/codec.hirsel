@@ -64,8 +64,11 @@ fn key_schema(mut s: codec.Schema) -> Result[(), codec.EncodeError] {
 }
 
 pub fn register_key() -> codec.Key[u8] {
-    codec.key_make(code.describe(old_key), code.describe(codec.take_key_u8), code.describe(
-        key_schema))
+    codec.key_make(
+        code.describe(old_key),
+        code.describe(codec.take_key_u8),
+        code.describe(key_schema),
+    )
 }
 
 @codec_value

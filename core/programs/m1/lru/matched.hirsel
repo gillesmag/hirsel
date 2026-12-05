@@ -113,8 +113,14 @@ fn put(mut c: Cache, name: String, value: String) -> Result[bool, m1.support.Err
     Ok(evicted)
 }
 
-fn operations(mut c: Cache, input: String, variant: String, mut hits: u64, mut checksum: u64,
-    mut evictions: u64) -> Result[(), m1.support.Error] {
+fn operations(
+    mut c: Cache,
+    input: String,
+    variant: String,
+    mut hits: u64,
+    mut checksum: u64,
+    mut evictions: u64,
+) -> Result[(), m1.support.Error] {
     let mut at: u64 = 0
     let mut puts: u64 = 0
     while at < string.byte_len(input) {
@@ -158,11 +164,20 @@ fn operations(mut c: Cache, input: String, variant: String, mut hits: u64, mut c
     Ok(())
 }
 
-fn run(out: Stdout, input: String, variant: String, take tx: Sender[String]) -> Result[(),
-    m1.support.Error] waits {
+fn run(
+    out: Stdout,
+    input: String,
+    variant: String,
+    take tx: Sender[String],
+) -> Result[(), m1.support.Error] waits {
     let owner = m1.support.marker(tx, "cache")?
-    let mut c = Cache(slots: list.with_capacity(64), index: map.new(), head: NONE, tail: NONE,
-        first: None)
+    let mut c = Cache(
+        slots: list.with_capacity(64),
+        index: map.new(),
+        head: NONE,
+        tail: NONE,
+        first: None,
+    )
     let mut hits: u64 = 0
     let mut checksum: u64 = 0
     let mut evictions: u64 = 0

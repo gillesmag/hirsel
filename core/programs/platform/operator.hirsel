@@ -533,8 +533,14 @@ pub type StreamGrant: codec + key + send {
 
 fn stream_message(domain: String, entry: StreamEntry, generation: u64) -> Bytes {
     let mut message = string.into_bytes(string.from(domain))
-    for word in [entry.place, entry.node, entry.incarnation, generation, entry.stream_hi,
-        entry.stream_lo] {
+    for word in [
+        entry.place,
+        entry.node,
+        entry.incarnation,
+        generation,
+        entry.stream_hi,
+        entry.stream_lo,
+    ] {
         list.put_word_le(mut message, word)
     }
     list.append(mut message, string.as_bytes(entry.root))
@@ -703,8 +709,12 @@ pub fn archive_sink(bucket: BucketCoordinates, binding: u64) -> store.ArchiveSin
     string.push(mut prefix, "archive/")
     string.push_u64(mut prefix, binding)
     string.push(mut prefix, "/")
-    store.ArchiveSink(endpoint: clone(bucket.endpoint), aws_region: clone(bucket.aws_region),
-        bucket: clone(bucket.name), prefix: take prefix)
+    store.ArchiveSink(
+        endpoint: clone(bucket.endpoint),
+        aws_region: clone(bucket.aws_region),
+        bucket: clone(bucket.name),
+        prefix: take prefix,
+    )
 }
 
 pub fn archive_authority_message(authority: ArchiveAuthority) -> Bytes {
@@ -941,8 +951,13 @@ pub fn no_triggers() -> runner.TriggerReport {
 }
 
 pub fn no_preview() -> Preview {
-    Preview(grants: launcher.no_grants(), entries: list.new(), triggers: no_triggers(),
-        migration: None, sizing: None)
+    Preview(
+        grants: launcher.no_grants(),
+        entries: list.new(),
+        triggers: no_triggers(),
+        migration: None,
+        sizing: None,
+    )
 }
 
 // A deploy's timing and preview: fetch and assembly nanoseconds, the write pause, and the
@@ -1149,8 +1164,13 @@ pub fn terminal(p: Phase) -> bool {
 }
 
 pub fn no_report() -> Report {
-    Report(fetch_ns: None, assemble_ns: None, pause: NotStarted, preview: no_preview(),
-        archive: None)
+    Report(
+        fetch_ns: None,
+        assemble_ns: None,
+        pause: NotStarted,
+        preview: no_preview(),
+        archive: None,
+    )
 }
 
 pub fn decode_ask(body: Bytes) -> Option[Ask] {
@@ -1231,8 +1251,14 @@ pub fn send_frame(mut output: WriteHalf, body: Bytes, until: Until) -> bool wait
 
 // Open one operator exchange and read its first answer. Source Begin carries its whole
 // input, so a complete admission keeps running after this connection closes.
-pub fn exchange(network: Net, root: String, path: String, ask: Ask, reply_bytes: u64,
-    until: Until) -> Option[Answer] waits {
+pub fn exchange(
+    network: Net,
+    root: String,
+    path: String,
+    ask: Ask,
+    reply_bytes: u64,
+    until: Until,
+) -> Option[Answer] waits {
     let Ok(take socket) = host.connect_unix(network, root, path, until) else {
         return None
     }
@@ -1252,8 +1278,11 @@ pub fn exchange(network: Net, root: String, path: String, ask: Ask, reply_bytes:
         }
         match take decoded {
             PartAnswer(n, offset, take chunk) => {
-                if n > reply_bytes || offset != list.len(whole) || offset > n || list.len(chunk) ==
-                    0 || list.len(chunk) > n - offset {
+                if n > reply_bytes
+                    || offset != list.len(whole)
+                    || offset > n
+                    || list.len(chunk) == 0
+                    || list.len(chunk) > n - offset {
                     return None
                 }
                 if let Some(expected) = total {

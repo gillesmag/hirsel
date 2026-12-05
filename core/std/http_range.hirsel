@@ -14,8 +14,10 @@ pub fn range_span(want: Want, size: u64) -> Option[(u64, u64)] noalloc {
     match want {
         Whole => Some((0, size)),
         From(first) if first < size => Some((first, size)),
-        Span(first, last) if first <= last && first < size => Some((first, order.min(last, size -
-            1) + 1)),
+        Span(
+            first,
+            last,
+        ) if first <= last && first < size => Some((first, order.min(last, size - 1) + 1)),
         Last(n) if n != 0 && size != 0 => Some((size - order.min(n, size), size)),
         _ => None,
     }
@@ -111,13 +113,21 @@ pub fn attachment(filename: Option[Bytes]) -> Bytes {
     let mut value = http.copy_bytes(b"attachment; filename=\"")
     for i in first .. first + order.min(128u64, end - first) {
         let b = name[i]
-        let safe = b >= b'a' && b <= b'z' || b >= b'A' && b <= b'Z' || int.is_ascii_digit(b) || b ==
-            b'.' || b == b'-' || b == b'_' || b == b' '
-        list.push(mut value, if safe {
-            b
-        } else {
-            b'_'
-        })
+        let safe = b >= b'a' && b <= b'z'
+            || b >= b'A' && b <= b'Z'
+            || int.is_ascii_digit(b)
+            || b == b'.'
+            || b == b'-'
+            || b == b'_'
+            || b == b' '
+        list.push(
+            mut value,
+            if safe {
+                b
+            } else {
+                b'_'
+            },
+        )
     }
     list.push(mut value, b'"')
     take value
@@ -209,8 +219,12 @@ fn match_tags(value: Bytes, tag: Bytes, strong: bool) -> Option[bool] noalloc {
     }
 }
 
-fn tag_conditions(req: http.Request, name: Bytes, tag: Bytes, strong: bool) -> Option[
-    bool] noalloc {
+fn tag_conditions(
+    req: http.Request,
+    name: Bytes,
+    tag: Bytes,
+    strong: bool,
+) -> Option[bool] noalloc {
     let mut found = false
     let mut matched = false
     let mut i = 0u64
@@ -238,8 +252,8 @@ fn merge_spans(take raw: List[(u64, u64)]) -> List[(u64, u64)] {
     for i in 1u64 .. n {
         let key = spans[i]
         let mut j = i
-        while j > 0 && (spans[j - 1].0 > key.0 || (spans[j - 1].0 == key.0 && spans[j - 1].1 >
-            key.1)) {
+        while j > 0
+            && (spans[j - 1].0 > key.0 || (spans[j - 1].0 == key.0 && spans[j - 1].1 > key.1)) {
             spans[j] = spans[j - 1]
             j -= 1
         }
@@ -260,10 +274,16 @@ fn merge_spans(take raw: List[(u64, u64)]) -> List[(u64, u64)] {
     take merged
 }
 
-fn source_ranges(req: http.Request, size: u64, tag: Bytes, max_ranges: u64) -> Option[List[(u64,
-    u64)]] {
-    if max_ranges == 0 || http.method(req) != b"GET" || http.field_at(req, b"range", 1) != None ||
-        http.field_at(req, b"if-range", 1) != None {
+fn source_ranges(
+    req: http.Request,
+    size: u64,
+    tag: Bytes,
+    max_ranges: u64,
+) -> Option[List[(u64, u64)]] {
+    if max_ranges == 0
+        || http.method(req) != b"GET"
+        || http.field_at(req, b"range", 1) != None
+        || http.field_at(req, b"if-range", 1) != None {
         return None
     }
     if let Some(value) = http.field(req, b"if-range") {
@@ -350,8 +370,10 @@ fn range_length(size: u64, spans: List[(u64, u64)], boundary: Bytes) -> Option[u
     for i in 0u64 .. list.len(spans) {
         let (first, end) = spans[i]
         length = int.checked_add(length, end - first)?
-        length = int.checked_add(length, list.len(part_header(boundary, size, (first, end), i ==
-            0)))?
+        length = int.checked_add(
+            length,
+            list.len(part_header(boundary, size, (first, end), i == 0)),
+        )?
     }
     Some(length)
 }
@@ -368,14 +390,20 @@ fn source_next(mut body: SourceBody) -> Result[Option[stream.Piece], ()] waits {
     let span = body.plan.spans[body.index]
     if multipart && body.prefix {
         body.prefix = false
-        return Ok(Some(Made(part_header(body.plan.boundary, body.plan.size, span, body.index ==
-            0))))
+        return Ok(Some(Made(part_header(
+            body.plan.boundary,
+            body.plan.size,
+            span,
+            body.index == 0,
+        ))))
     }
     let want = order.min(body.plan.item_max, span.1 - body.offset)
-    let (reply, incoming): (Sender[Result[stream.Slice, ()]], Receiver[Result[stream.Slice, ()]]) =
-        channel.new(1)
-    channel.send(body.pull, stream.Read(offset: body.offset, length: want,
-        reply: take reply)) ?=> |_| ()
+    let (
+        reply,
+        incoming,
+    ): (Sender[Result[stream.Slice, ()]], Receiver[Result[stream.Slice, ()]]) = channel.new(1)
+    channel.send(body.pull, stream.Read(offset: body.offset, length: want, reply: take reply))
+        ?=> |_| ()
     let data = (channel.receive(incoming) ?=> |_| ())?
     let n = stream.slice_len(data)
     if n == 0 || n > want {
@@ -406,8 +434,13 @@ fn no_body(mut _out: Bytes, _write: scoped fn(Bytes) -> bool waits) -> bool noal
     true
 }
 
-fn source_reply(status: u16, length: u64, fields: List[(Bytes, Bytes)], expires_at_ms: Option[u64],
-    take guard: Option[stream_watch.Guard]) -> Result[http.Outcome, http.HandlerError] {
+fn source_reply(
+    status: u16,
+    length: u64,
+    fields: List[(Bytes, Bytes)],
+    expires_at_ms: Option[u64],
+    take guard: Option[stream_watch.Guard],
+) -> Result[http.Outcome, http.HandlerError] {
     let mut reply = http.response_measured(status, length, no_body)?
     for (name, value) in fields {
         http.header(mut reply, http.copy_bytes(name), http.copy_bytes(value))?
@@ -427,9 +460,15 @@ fn source_reply(status: u16, length: u64, fields: List[(Bytes, Bytes)], expires_
 /// within the cap with no satisfiable bytes returns `416`. HEAD exposes the
 /// full representation's metadata without reading it. The stream writer applies
 /// the expiration and optional revocation guard.
-pub fn serve_source(req: http.Request, take source: Source, room: stream.Bounds, random: Random,
-    expires_at_ms: Option[u64], take guard: Option[stream_watch.Guard], max_ranges: Option[u64]) ->
-    Result[http.Outcome, http.HandlerError] {
+pub fn serve_source(
+    req: http.Request,
+    take source: Source,
+    room: stream.Bounds,
+    random: Random,
+    expires_at_ms: Option[u64],
+    take guard: Option[stream_watch.Guard],
+    max_ranges: Option[u64],
+) -> Result[http.Outcome, http.HandlerError] {
     let Source(size, etag: take etag, filename: take filename, pull: take pull) = take source
     if tag_end(etag, 0) != Some(list.len(etag)) {
         return Error(HeaderInvalid)
@@ -505,8 +544,12 @@ pub fn serve_source(req: http.Request, take source: Source, room: stream.Bounds,
         return source_reply(status, length, fields, expires_at_ms, take guard)
     }
     let offset = spans[0].0
-    let plan = SourcePlan(spans: take spans, size, boundary: take boundary,
-        item_max: room.event_max)
+    let plan = SourcePlan(
+        spans: take spans,
+        size,
+        boundary: take boundary,
+        item_max: room.event_max,
+    )
     let driver = fn(take seed: stream.Seed, take reader: Sender[stream.Read]) waits {
         let body = SourceBody(plan: clone(plan), pull: take reader, index: 0, offset, prefix: true)
         stream.produce_pieces(take seed, take body, source_next)

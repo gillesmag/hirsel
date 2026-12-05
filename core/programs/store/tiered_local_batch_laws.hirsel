@@ -74,8 +74,11 @@ fn local_batch_serve(take fixture: LocalBatchFixture) -> LocalBatchCounts waits 
     counts
 }
 
-fn local_batch_pack(owner: types.StoreKey, seq: u64, first: u64) -> Result[(Bytes, pages.PagePack,
-    List[format.TieredTarget]), Error] {
+fn local_batch_pack(
+    owner: types.StoreKey,
+    seq: u64,
+    first: u64,
+) -> Result[(Bytes, pages.PagePack, List[format.TieredTarget]), Error] {
     let mut draft = failure_result_from_rep(pager.begin_tiered_pack(owner, seq, 4, 8192))?
     let mut refs: List[format.TieredTarget] = list.with_capacity(8)
     for row in 0u64 .. 8 {
@@ -83,41 +86,89 @@ fn local_batch_pack(owner: types.StoreKey, seq: u64, first: u64) -> Result[(Byte
         let mut payload: Bytes = list.with_capacity(33)
         list.fill(mut payload, 33, int.truncate(stamp))
         let frame = manifest.PackFrame(stamp, size: 41, body: BlobBody(arc.new(take payload)))
-        let Some(ptr) = failure_result_from_rep(pager.add_tiered_pack_frame(mut draft, frame, 9,
-            failure_result_from_rep(pager.log_key(9, stamp))?, fn(expected: u64) ->
-            page_layout.PagePtr {
-            fail("local batch: a BLOB has no child page")
-        }))? else {
+        let Some(
+            ptr,
+        ) = failure_result_from_rep(pager.add_tiered_pack_frame(
+            mut draft,
+            frame,
+            9,
+            failure_result_from_rep(pager.log_key(9, stamp))?,
+            fn(expected: u64) -> page_layout.PagePtr {
+                fail("local batch: a BLOB has no child page")
+            },
+        ))? else {
             fail("local batch: fixture frame fits")
         }
-        list.push(mut refs, TieredBlob(page_layout.BlobRef(stamp, len: 33, checksum: ptr.checksum,
-            pack: seq, offset: ptr.offset, body: 0)))
+        list.push(
+            mut refs,
+            TieredBlob(page_layout.BlobRef(
+                stamp,
+                len: 33,
+                checksum: ptr.checksum,
+                pack: seq,
+                offset: ptr.offset,
+                body: 0,
+            )),
+        )
     }
     let (take raw, inventory) = failure_result_from_rep(pager.finish_tiered_pack(take draft))?
     Ok((take raw, inventory, take refs))
 }
 
-fn local_batch_demand(first_pack: pages.PagePack, second_pack: pages.PagePack, first: List[
-    format.TieredTarget], second: List[format.TieredTarget]) -> pager.TieredPointDemand {
+fn local_batch_demand(
+    first_pack: pages.PagePack,
+    second_pack: pages.PagePack,
+    first: List[format.TieredTarget],
+    second: List[format.TieredTarget],
+) -> pager.TieredPointDemand {
     let mut ids = 0u64
     let blank: std.omap.OMap[u64, pages.TieredPagerPack] = std.omap.new()
-    let (take one, _) = std.omap.insert(mut ids, blank, 8u64, pages.TieredPagerPack(
-        inventory: first_pack, object: None))
-    let (take packs, _) = std.omap.insert(mut ids, one, 9u64, pages.TieredPagerPack(
-        inventory: second_pack, object: None))
+    let (
+        take one,
+        _,
+    ) = std.omap.insert(
+        mut ids,
+        blank,
+        8u64,
+        pages.TieredPagerPack(inventory: first_pack, object: None),
+    )
+    let (
+        take packs,
+        _,
+    ) = std.omap.insert(
+        mut ids,
+        one,
+        9u64,
+        pages.TieredPagerPack(inventory: second_pack, object: None),
+    )
     let mut siblings: List[format.TieredTarget] = list.with_capacity(15)
     list.push(mut siblings, clone(second[0u64]))
     for row in 1u64 .. 8 {
         list.push(mut siblings, clone(first[row]))
         list.push(mut siblings, clone(second[row]))
     }
-    pager.TieredPointDemand(target: clone(first[0u64]), key: list.new(), values: ValuesNone,
-        room: 0, direction: TieredPoint, paths: list.new(), siblings: take siblings, ahead: NoAhead,
-        packs: take packs, next_stamp: 56, deadline: 0, grant: None)
+    pager.TieredPointDemand(
+        target: clone(first[0u64]),
+        key: list.new(),
+        values: ValuesNone,
+        room: 0,
+        direction: TieredPoint,
+        paths: list.new(),
+        siblings: take siblings,
+        ahead: NoAhead,
+        packs: take packs,
+        next_stamp: 56,
+        deadline: 0,
+        grant: None,
+    )
 }
 
-fn local_batch_deliver(dir: Dir, mut cache: pager.TieredCache, owner: types.StoreKey,
-    demand: pager.TieredPointDemand) -> Result[pager.TieredPointDelivery, Error] waits {
+fn local_batch_deliver(
+    dir: Dir,
+    mut cache: pager.TieredCache,
+    owner: types.StoreKey,
+    demand: pager.TieredPointDemand,
+) -> Result[pager.TieredPointDelivery, Error] waits {
     let mut input: pager.TieredPagerInput = PagerLocal(dir, None)
     failure_result_from_rep(object_writer.tiered_pager_point(mut input, mut cache, owner, demand))
 }
@@ -151,8 +202,12 @@ fn test_local_tiered_pager_batch_opens(tasks: Tasks, out: Stdout) -> Result[(), 
     let (take right, second_pack, take second) = local_batch_pack(owner, 9, 41)?
     let mut demand = local_batch_demand(first_pack, second_pack, first, second)
     let (dir, take port) = provide.dir(bytes 65536)
-    let observer = task.spawn(tasks, bytes 1048576, LocalBatchFixture(port: take port,
-        first: take left, second: Some(take right)), local_batch_serve)
+    let observer = task.spawn(
+        tasks,
+        bytes 1048576,
+        LocalBatchFixture(port: take port, first: take left, second: Some(take right)),
+        local_batch_serve,
+    )
     let mut cache = pager.new_tiered_cache(1048576)
     let cold = local_batch_deliver(dir, mut cache, owner, demand)?
     local_batch_check_frames(cold, 16)
@@ -167,8 +222,14 @@ fn test_local_tiered_pager_batch_opens(tasks: Tasks, out: Stdout) -> Result[(), 
     let TieredBlob(reference) = view first[0u64] else {
         fail("local batch: the first frame is a BLOB")
     }
-    let bad = page_layout.BlobRef(stamp: 55, len: reference.len, checksum: reference.checksum,
-        pack: reference.pack, offset: reference.offset, body: 0)
+    let bad = page_layout.BlobRef(
+        stamp: 55,
+        len: reference.len,
+        checksum: reference.checksum,
+        pack: reference.pack,
+        offset: reference.offset,
+        body: 0,
+    )
     list.push(mut demand.siblings, TieredBlob(bad))
     let invalid = local_batch_deliver(dir, mut cache, owner, demand)?
     if let Some((edge, Corrupt(problem))) = invalid.failure {
@@ -182,8 +243,10 @@ fn test_local_tiered_pager_batch_opens(tasks: Tasks, out: Stdout) -> Result[(), 
         fail("local batch: the conflicting duplicate was accepted")
     }
     list.truncate(mut demand.siblings, 0)
-    list.push(mut demand.paths, pager.TieredPath(target: TieredBlob(bad), key: list.new(),
-        values: ValuesNone))
+    list.push(
+        mut demand.paths,
+        pager.TieredPath(target: TieredBlob(bad), key: list.new(), values: ValuesNone),
+    )
     let distinct = local_batch_deliver(dir, mut cache, owner, demand)?
     if let None = distinct.failure {
         fail("local batch: distinct paths sharing an offset must check both edges")
@@ -215,8 +278,12 @@ fn test_local_tiered_pager_batch_failures(tasks: Tasks) -> Result[(), Error] wai
             Some(clone(damaged))
         }
         let (dir, take port) = provide.dir(bytes 65536)
-        let observer = task.spawn(tasks, bytes 1048576, LocalBatchFixture(port: take port,
-            first: clone(left), second: take raw), local_batch_serve)
+        let observer = task.spawn(
+            tasks,
+            bytes 1048576,
+            LocalBatchFixture(port: take port, first: clone(left), second: take raw),
+            local_batch_serve,
+        )
         let mut cache = pager.new_tiered_cache(1048576)
         let mut demand = local_batch_demand(first_pack, second_pack, first, second)
         let failed = local_batch_deliver(dir, mut cache, owner, demand)?
@@ -224,8 +291,9 @@ fn test_local_tiered_pager_batch_failures(tasks: Tasks) -> Result[(), Error] wai
         let Some((edge, Corrupt(problem))) = view failed.failure else {
             fail("local batch: expected a corrupt or missing pack")
         }
-        if format.tiered_frame_id(edge) != broken || problem.file != "p-9" || problem.offset !=
-            broken.offset {
+        if format.tiered_frame_id(edge) != broken
+            || problem.file != "p-9"
+            || problem.offset != broken.offset {
             fail("local batch: the first error must name the second request")
         }
         match problem.why {
@@ -242,8 +310,8 @@ fn test_local_tiered_pager_batch_failures(tasks: Tasks) -> Result[(), Error] wai
         }
         demand.siblings = list.new()
         let found = local_batch_deliver(dir, mut cache, owner, demand)?
-        if list.len(found.frames) != 1 || found.frames[0u64].identity != format.tiered_frame_id(
-            demand.target) {
+        if list.len(found.frames) != 1
+            || found.frames[0u64].identity != format.tiered_frame_id(demand.target) {
             fail("local batch: a later valid read was lost")
         }
         drop(take dir)
@@ -260,17 +328,28 @@ fn test_local_tiered_pager_batch_failures(tasks: Tasks) -> Result[(), Error] wai
     Ok(())
 }
 
-fn la14_mixed_pager_batch(dir: Dir, owner: types.StoreKey, preview: pager.PreviewRead, seq: u64,
-    listed: pages.PagePack, raw: Bytes) -> Result[(), Error] waits {
+fn la14_mixed_pager_batch(
+    dir: Dir,
+    owner: types.StoreKey,
+    preview: pager.PreviewRead,
+    seq: u64,
+    listed: pages.PagePack,
+    raw: Bytes,
+) -> Result[(), Error] waits {
     let width = format.read_le(raw, 76, 4)
     if format.read_le(raw, 72, 2) != 0x0022 || width < 8 || 88 + width > listed.index {
         fail("Preview pager: the archived pack must start with a BLOB")
     }
     let stamp = format.read_le(raw, 88, 8)
     let parent_payload = list.slice(raw, 96, 88 + width)
-    let foreign: format.TieredTarget = TieredBlob(page_layout.BlobRef(stamp: stamp, len: list.len(
-        parent_payload), checksum: std.check.xxh3(parent_payload, 0, list.len(parent_payload)),
-        pack: seq, offset: 72, body: 0))
+    let foreign: format.TieredTarget = TieredBlob(page_layout.BlobRef(
+        stamp: stamp,
+        len: list.len(parent_payload),
+        checksum: std.check.xxh3(parent_payload, 0, list.len(parent_payload)),
+        pack: seq,
+        offset: 72,
+        body: 0,
+    ))
     let (take left, first_pack, take first) = local_batch_pack(owner, seq + 1, stamp + 1)?
     let (take right, second_pack, take second) = local_batch_pack(owner, seq + 2, stamp + 2)?
     let first_path = failure_result_from_rep(manifest.paged_pack_path(seq + 1))?
@@ -281,26 +360,56 @@ fn la14_mixed_pager_batch(dir: Dir, owner: types.StoreKey, preview: pager.Previe
     // exact held reference even when it appears between local reads.
     let mut ids = 0u64
     let blank: std.omap.OMap[u64, pages.TieredPagerPack] = std.omap.new()
-    let (take foreign_only, _) = std.omap.insert(mut ids, blank, seq, pages.TieredPagerPack(
-        inventory: listed, object: None))
-    let (take one, _) = std.omap.insert(mut ids, foreign_only, seq + 1, pages.TieredPagerPack(
-        inventory: first_pack, object: None))
-    let (take packs, _) = std.omap.insert(mut ids, one, seq + 2, pages.TieredPagerPack(
-        inventory: second_pack, object: None))
+    let (
+        take foreign_only,
+        _,
+    ) = std.omap.insert(mut ids, blank, seq, pages.TieredPagerPack(inventory: listed, object: None))
+    let (
+        take one,
+        _,
+    ) = std.omap.insert(
+        mut ids,
+        foreign_only,
+        seq + 1,
+        pages.TieredPagerPack(inventory: first_pack, object: None),
+    )
+    let (
+        take packs,
+        _,
+    ) = std.omap.insert(
+        mut ids,
+        one,
+        seq + 2,
+        pages.TieredPagerPack(inventory: second_pack, object: None),
+    )
     let mut siblings: List[format.TieredTarget] = list.with_capacity(5)
     list.push(mut siblings, clone(foreign))
     list.push(mut siblings, clone(second[0u64]))
     list.push(mut siblings, clone(first[1u64]))
     list.push(mut siblings, take foreign)
     list.push(mut siblings, clone(second[1u64]))
-    let demand = pager.TieredPointDemand(target: clone(first[0u64]), key: list.new(),
-        values: ValuesNone, room: 0, direction: TieredPoint, paths: list.new(),
-        siblings: take siblings, ahead: NoAhead, packs: take packs, next_stamp: stamp + 17,
-        deadline: 0, grant: None)
+    let demand = pager.TieredPointDemand(
+        target: clone(first[0u64]),
+        key: list.new(),
+        values: ValuesNone,
+        room: 0,
+        direction: TieredPoint,
+        paths: list.new(),
+        siblings: take siblings,
+        ahead: NoAhead,
+        packs: take packs,
+        next_stamp: stamp + 17,
+        deadline: 0,
+        grant: None,
+    )
     let mut input: pager.TieredPagerInput = PagerLocal(dir, Some(pager.share_preview(preview)))
     let mut cache = pager.new_tiered_cache(1048576)
-    let delivered = failure_result_from_rep(object_writer.tiered_pager_point(mut input, mut cache,
-        owner, demand))?
+    let delivered = failure_result_from_rep(object_writer.tiered_pager_point(
+        mut input,
+        mut cache,
+        owner,
+        demand,
+    ))?
     if let Some(problem) = delivered.failure {
         return Error(failure_from_rep(clone(problem.1)))
     }

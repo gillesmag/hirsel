@@ -11,8 +11,12 @@ type ShardPolicy: cross {
     front_room: u64,
 }
 
-fn shard_policy(input: Option[ShardSettings], share: u64, front_room: u64, sessions: u64) -> Result[
-    ShardPolicy, Refused] {
+fn shard_policy(
+    input: Option[ShardSettings],
+    share: u64,
+    front_room: u64,
+    sessions: u64,
+) -> Result[ShardPolicy, Refused] {
     let settings = match input {
         Some(s) => s,
         None => ShardSettings(place_task_bytes: None),
@@ -26,8 +30,8 @@ fn shard_policy(input: Option[ShardSettings], share: u64, front_room: u64, sessi
     }
     // Each shard funds at least one Front of a Place at `host.sessions` whose sockets carry
     // the frame the default reply bounds fit.
-    let least = runner.front_grant_bytes(sessions, 0u64,
-        runner.wire_socket_frame_floor()) ?=> |_| Failed("host.front_bytes")
+    let least = runner.front_grant_bytes(sessions, 0u64, runner.wire_socket_frame_floor())
+        ?=> |_| Failed("host.front_bytes")
     if front_room < least {
         return Error(Failed("host.front_bytes"))
     }
@@ -77,12 +81,23 @@ type ShardLaunch[T: cross]: cross {
     ready: Client[Client[ShardCommand]],
 }
 
-type Make[T: cross, G: send, H: shareable + inert + send, S: send, A: shareable + send]: cross =
+type Make[
+    T: cross,
+    G: send,
+    H: shareable + inert + send,
+    S: send,
+    A: shareable + send,
+]: cross =
     Plain(fn(take Supplied) -> Result[runner.PlaceConfig[G, H, S, A], Capacity])
     | Seeded(fn(take Supplied, T) -> Result[runner.PlaceConfig[G, H, S, A], Capacity])
 
-type ShardSeed[T: cross, G: send, H: shareable + inert + send, S: send,
-    A: shareable + send]: cross {
+type ShardSeed[
+    T: cross,
+    G: send,
+    H: shareable + inert + send,
+    S: send,
+    A: shareable + send,
+]: cross {
     launch: ShardLaunch[T],
     make: Make[T, G, H, S, A],
 }
@@ -147,10 +162,21 @@ fn pin_result(take answer: runner.LivePinAnswer) -> Shared[runner.LivePinResult]
 }
 
 fn run_pin_project(take job: PinProjectJob) -> () waits {
-    let PinProjectJob(req: req, reader: take reader, snap: take snap, read: take r,
-        events: take events, fallback: take fallback, done: take done) = take job
-    let mut guard = match PinReplyGuard(req: req, events: Some(take events), fallback: Some(
-        take fallback), done: take done) {
+    let PinProjectJob(
+        req: req,
+        reader: take reader,
+        snap: take snap,
+        read: take r,
+        events: take events,
+        fallback: take fallback,
+        done: take done,
+    ) = take job
+    let mut guard = match PinReplyGuard(
+        req: req,
+        events: Some(take events),
+        fallback: Some(take fallback),
+        done: take done,
+    ) {
         Ok(take g) => take g,
         Error((_, _)) => return,
     }
@@ -177,23 +203,33 @@ type ForwardPlaces: send {
 }
 
 // The unseeded maker has nothing to copy across the unit boundary.
-pub fn factory[G: send, H: shareable + inert + send, S: send, A: shareable + send](make: fn(
-    take Supplied) -> Result[runner.PlaceConfig[G, H, S, A], Capacity]) -> Factory[()] {
-    shard_factory(Plain(make), fn(_empty: ()) -> () {
-        ()
-    })
+pub fn factory[G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    make: fn(take Supplied) -> Result[runner.PlaceConfig[G, H, S, A], Capacity],
+) -> Factory[()] {
+    shard_factory(
+        Plain(make),
+        fn(_empty: ()) -> () {
+            ()
+        },
+    )
 }
 
 pub fn seeded_factory[T: cross, G: send, H: shareable + inert + send, S: send, A: shareable + send](
-    make: fn(take Supplied, T) -> Result[runner.PlaceConfig[G, H, S, A], Capacity], copy_seed: fn(
-    T) -> T) -> Factory[T] {
+    make: fn(take Supplied, T) -> Result[runner.PlaceConfig[G, H, S, A], Capacity],
+    copy_seed: fn(T) -> T,
+) -> Factory[T] {
     shard_factory(Seeded(make), copy_seed)
 }
 
 fn shard_factory[T: cross, G: send, H: shareable + inert + send, S: send, A: shareable + send](
-    make: Make[T, G, H, S, A], copy_seed: fn(T) -> T) -> Factory[T] {
-    let launch = fn(take entry: ShardLaunch[T], tasks: Tasks, allowance: u64) -> Result[Task[()],
-        Refused] {
+    make: Make[T, G, H, S, A],
+    copy_seed: fn(T) -> T,
+) -> Factory[T] {
+    let launch = fn(
+        take entry: ShardLaunch[T],
+        tasks: Tasks,
+        allowance: u64,
+    ) -> Result[Task[()], Refused] {
         let seed: ShardSeed[T, G, H, S, A] = ShardSeed(launch: take entry, make: clone(make))
         let run: fn(take ShardSeed[T, G, H, S, A]) -> () waits = run_shard
         Ok(task.spawn_unit(tasks, bytes allowance, take seed, run) ?=> |_| Full)
@@ -205,8 +241,12 @@ fn shard_factory[T: cross, G: send, H: shareable + inert + send, S: send, A: sha
 // registrations, plus room for the task headers and handles of its live places.
 fn shard_overhead(max_places: u64, shard: ShardPolicy) -> Result[u64, Refused] {
     let header = option.unwrap(charge.task(bytes[()], 0u64))
-    let per_child = header + 192u64 + bytes[RunningPlace] + bytes[ShardCommand] + 64u64 +
-        bytes[std.wsock.Dialer]
+    let per_child = header
+        + 192u64
+        + bytes[RunningPlace]
+        + bytes[ShardCommand]
+        + 64u64
+        + bytes[std.wsock.Dialer]
     let Some(children) = int.checked_mul(max_places, per_child) else {
         return Error(Full)
     }
@@ -216,28 +256,58 @@ fn shard_overhead(max_places: u64, shard: ShardPolicy) -> Result[u64, Refused] {
     Ok(total)
 }
 
-fn start_shards[T: cross](maker: Factory[T], seed: T, units: u64, place_bytes: u64, max_places: u64,
-    shard: ShardPolicy, tasks: Tasks, clock: Clock, random: Random, net: Net, telemetry: Telemetry,
-    me: Sender[In]) -> Result[(List[Shard], Task[()]), Refused] waits {
+fn start_shards[T: cross](
+    maker: Factory[T],
+    seed: T,
+    units: u64,
+    place_bytes: u64,
+    max_places: u64,
+    shard: ShardPolicy,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    net: Net,
+    telemetry: Telemetry,
+    me: Sender[In],
+) -> Result[(List[Shard], Task[()]), Refused] waits {
     let share = place_bytes / units
     let helper_header = option.unwrap(charge.task(bytes[()], 0u64))
     let allowance = share + shard.front_room + shard_overhead(max_places, shard)? - helper_header
-    let (events, event_in): (Client[runner.PlaceEvent], Inbox[runner.PlaceEvent]) = conn.new(256u64,
-        bytes 0u64) ?=> |_| Full
+    let (
+        events,
+        event_in,
+    ): (
+        Client[runner.PlaceEvent],
+        Inbox[runner.PlaceEvent],
+    ) = conn.new(256u64, bytes 0u64) ?=> |_| Full
     let mut shards: List[Shard] = list.new()
     for _ in 0u64 .. units {
-        let (ready, commands): (Client[Client[ShardCommand]], Inbox[Client[ShardCommand]]) =
-            conn.new(1u64, bytes 0u64) ?=> |_| Full
-        let launch = ShardLaunch(seed: (maker.copy_seed)(seed), max_places: max_places, shard,
-            tasks: tasks, clock: clock, random: random, net: net, telemetry: telemetry,
-            events: conn.client(events), ready: take ready)
+        let (
+            ready,
+            commands,
+        ): (
+            Client[Client[ShardCommand]],
+            Inbox[Client[ShardCommand]],
+        ) = conn.new(1u64, bytes 0u64) ?=> |_| Full
+        let launch = ShardLaunch(
+            seed: (maker.copy_seed)(seed),
+            max_places: max_places,
+            shard,
+            tasks: tasks,
+            clock: clock,
+            random: random,
+            net: net,
+            telemetry: telemetry,
+            events: conn.client(events),
+            ready: take ready,
+        )
         let running = (maker.launch)(take launch, tasks, allowance)?
         let to = conn.receive(commands) ?=> |_| Full
         list.push(mut shards, Shard(to: take to, running: take running, room: share))
     }
     let forward = ForwardPlaces(from: take event_in, to: channel.sender(me))
-    let forwarding = task.try_spawn(tasks, bytes 65536u64, take forward,
-        forward_places) ?=> |_| Full
+    let forwarding = task.try_spawn(tasks, bytes 65536u64, take forward, forward_places)
+        ?=> |_| Full
     Ok((take shards, take forwarding))
 }
 
@@ -260,16 +330,28 @@ fn most_room(shards: List[Shard]) -> u64 {
 }
 
 fn run_shard[T: cross, G: send, H: shareable + inert + send, S: send, A: shareable + send](
-    take seed: ShardSeed[T, G, H, S, A]) -> () waits {
+    take seed: ShardSeed[T, G, H, S, A],
+) -> () waits {
     let ShardSeed(launch: take entry, make: take make) = take seed
-    let ShardLaunch(seed: take services, max_places: max_places, shard, tasks: tasks, clock: clock,
-        random: random, net: net, telemetry: telemetry, events: take events, ready: take ready) =
-        take entry
+    let ShardLaunch(
+        seed: take services,
+        max_places: max_places,
+        shard,
+        tasks: tasks,
+        clock: clock,
+        random: random,
+        net: net,
+        telemetry: telemetry,
+        events: take events,
+        ready: take ready,
+    ) = take entry
     // At most one completion per live place, one undecided Start, and queued live pin
     // operations can wait here. A Start carries its session name and, for Bucket hosts, its
     // bucket config and optional JournalSlot strings.
-    let made: Result[(Client[ShardCommand], Inbox[ShardCommand]), Capacity] = conn.new(max_places +
-        65u64, bytes 4096u64)
+    let made: Result[
+        (Client[ShardCommand], Inbox[ShardCommand]),
+        Capacity,
+    ] = conn.new(max_places + 65u64, bytes 4096u64)
     let Ok((take to, take commands)) = take made else {
         return
     }
@@ -284,8 +366,14 @@ fn run_shard[T: cross, G: send, H: shareable + inert + send, S: send, A: shareab
         match take cmd {
             Start(take launch) => {
                 let job = launch.job
-                let supplied = Supplied(name: string.from(launch.name), tasks: tasks, clock: clock,
-                    random: random, net: net, telemetry: telemetry)
+                let supplied = Supplied(
+                    name: string.from(launch.name),
+                    tasks: tasks,
+                    clock: clock,
+                    random: random,
+                    net: net,
+                    telemetry: telemetry,
+                )
                 let config = match make {
                     Plain(f) => f(take supplied),
                     Seeded(f) => f(take supplied, services),
@@ -293,19 +381,41 @@ fn run_shard[T: cross, G: send, H: shareable + inert + send, S: send, A: shareab
                 let (start_to, start_from): (Sender[()], Receiver[()]) = channel.new(1u64)
                 let admission: runner.PlaceEvent = match take config {
                     Ok(take settings) => {
-                        let notice = PlaceNotice(events: conn.client(events), finished: conn.client(
-                            to), admitted: take start_from, job: job)
-                        match start_made(take launch, take settings, take notice, tasks, net, shard,
-                            front_left) {
+                        let notice = PlaceNotice(
+                            events: conn.client(events),
+                            finished: conn.client(to),
+                            admitted: take start_from,
+                            job: job,
+                        )
+                        match start_made(
+                            take launch,
+                            take settings,
+                            take notice,
+                            tasks,
+                            net,
+                            shard,
+                            front_left,
+                        ) {
                             Ok((take stop_to, charge, front, take place, take writer_from)) => {
                                 front_left -= front
-                                list.push(mut running, RunningPlace(job: job, front: front,
-                                    place: take place, writer_from: Some(take writer_from),
-                                    writer: None))
+                                list.push(
+                                    mut running,
+                                    RunningPlace(
+                                        job: job,
+                                        front: front,
+                                        place: take place,
+                                        writer_from: Some(take writer_from),
+                                        writer: None,
+                                    ),
+                                )
                                 StartDecided(job, Some((take stop_to, charge)))
                             },
-                            Error(Failed(take detail)) => StartDeclined(job, shared.new(
-                                runner.StartDetail(message: take detail))),
+                            Error(
+                                Failed(take detail),
+                            ) => StartDeclined(
+                                job,
+                                shared.new(runner.StartDetail(message: take detail)),
+                            ),
                             Error(_) => StartDecided(job, None),
                         }
                     },
@@ -319,8 +429,11 @@ fn run_shard[T: cross, G: send, H: shareable + inert + send, S: send, A: shareab
             Finished(job, take ended) => {
                 for i in 0u64 .. list.len(running) {
                     if running[i].job == job {
-                        let RunningPlace(front: front, place: take place, ..) = list.remove(
-                            mut running, i)
+                        let RunningPlace(
+                            front: front,
+                            place: take place,
+                            ..,
+                        ) = list.remove(mut running, i)
                         front_left += front
                         let _ = task.join(take place)
                         break
@@ -338,16 +451,20 @@ fn run_shard[T: cross, G: send, H: shareable + inert + send, S: send, A: shareab
                 }
                 match view shared_op {
                     ShardSetPin(name) => {
-                        let ans: runner.LivePinAnswer = match runner.live_set_pin(live, string.from(
-                            name)) {
+                        let ans: runner.LivePinAnswer = match runner.live_set_pin(
+                            live,
+                            string.from(name),
+                        ) {
                             Ok(proof) => PinSet(proof),
                             Error(take why) => PinFailed(take why),
                         }
                         let _ = conn.send(events, PinAnswered(req, pin_result(take ans)))
                     },
                     ShardUnpin(name) => {
-                        let ans: runner.LivePinAnswer = match runner.live_unpin(live, string.from(
-                            name)) {
+                        let ans: runner.LivePinAnswer = match runner.live_unpin(
+                            live,
+                            string.from(name),
+                        ) {
                             Ok(()) => PinRemoved,
                             Error(take why) => PinFailed(take why),
                         }
@@ -358,22 +475,37 @@ fn run_shard[T: cross, G: send, H: shareable + inert + send, S: send, A: shareab
                             Ok((take reader, take snap)) => {
                                 let copied = PinRead(arg: clone(r.arg), read: r.read)
                                 let fallback = pin_result(PinFailed(PinCapacity))
-                                let job_arg = PinProjectJob(req: req, reader: take reader,
-                                    snap: take snap, read: take copied, events: conn.client(events),
-                                    fallback: take fallback, done: conn.client(to))
-                                match task.try_spawn(tasks, bytes budget, take job_arg,
-                                    run_pin_project) {
-                                    Ok(take spawned) => list.push(mut pin_tasks, (req,
-                                        take spawned)),
+                                let job_arg = PinProjectJob(
+                                    req: req,
+                                    reader: take reader,
+                                    snap: take snap,
+                                    read: take copied,
+                                    events: conn.client(events),
+                                    fallback: take fallback,
+                                    done: conn.client(to),
+                                )
+                                match task.try_spawn(
+                                    tasks,
+                                    bytes budget,
+                                    take job_arg,
+                                    run_pin_project,
+                                ) {
+                                    Ok(
+                                        take spawned,
+                                    ) => list.push(mut pin_tasks, (req, take spawned)),
                                     Error(_) => {
-                                        let _ = conn.send(events, PinAnswered(req, pin_result(
-                                            PinFailed(PinCapacity))))
+                                        let _ = conn.send(
+                                            events,
+                                            PinAnswered(req, pin_result(PinFailed(PinCapacity))),
+                                        )
                                     },
                                 }
                             },
                             Error(take why) => {
-                                let _ = conn.send(events, PinAnswered(req, pin_result(PinFailed(
-                                    take why))))
+                                let _ = conn.send(
+                                    events,
+                                    PinAnswered(req, pin_result(PinFailed(take why))),
+                                )
                             },
                         }
                     },
@@ -428,18 +560,33 @@ fn shard_writer(mut running: List[RunningPlace], job: u64) -> Option[runner.Live
 // start's charge counts them and the place task's grant does not. The place task's grant
 // also carries the Front's, which the shard's front room funds, not the start's charge.
 fn start_made[G: send, H: shareable + inert + send, S: send, A: shareable + send](
-    take launch: Launch, take made: runner.PlaceConfig[G, H, S, A], take notice: PlaceNotice,
-    tasks: Tasks, net: Net, shard: ShardPolicy, front_left: u64) -> Result[(Client[()], u64, u64,
-    Task[()], Receiver[runner.LiveWriter]), Refused] {
-    let Launch(backing: take launch_backing, claim: take envelope, sizing: sizing, version: version,
-        idle: idle, sessions: sessions, available: available, ..) = take launch
+    take launch: Launch,
+    take made: runner.PlaceConfig[G, H, S, A],
+    take notice: PlaceNotice,
+    tasks: Tasks,
+    net: Net,
+    shard: ShardPolicy,
+    front_left: u64,
+) -> Result[(Client[()], u64, u64, Task[()], Receiver[runner.LiveWriter]), Refused] {
+    let Launch(
+        backing: take launch_backing,
+        claim: take envelope,
+        sizing: sizing,
+        version: version,
+        idle: idle,
+        sessions: sessions,
+        available: available,
+        ..,
+    ) = take launch
     let claim = launch_claim(envelope)?
     let mut config = take made
     config.backing = match take launch_backing {
         LaunchDisk(dir) => runner.disk_backing(dir),
         LaunchBucket(take b) => runner.bucket_backing(runner_bucket(take b, net, take claim)),
-        LaunchStreamedBucket(take b, take slot) => runner.streamed_bucket_backing(runner_bucket(
-            take b, net, take claim), take slot),
+        LaunchStreamedBucket(
+            take b,
+            take slot,
+        ) => runner.streamed_bucket_backing(runner_bucket(take b, net, take claim), take slot),
     }
     config.sizes = sizing.sizes
     config.selection = Current(version)
@@ -460,8 +607,10 @@ fn start_made[G: send, H: shareable + inert + send, S: send, A: shareable + send
         },
     }
     let need = int.saturating_add(overhead, int.saturating_add(sizing.need, runner.PLACE_KEEP))
-    let charge = int.saturating_add(int.saturating_add(need, shard.place_task_bytes),
-        runner.activation_place_bytes(activation))
+    let charge = int.saturating_add(
+        int.saturating_add(need, shard.place_task_bytes),
+        runner.activation_place_bytes(activation),
+    )
     if charge > available {
         runner.release_activation(take activation)
         return Error(Full)
@@ -474,13 +623,26 @@ fn start_made[G: send, H: shareable + inert + send, S: send, A: shareable + send
             return Error(Full)
         },
     }
-    let (writer_to, writer_from): (Sender[runner.LiveWriter], Receiver[runner.LiveWriter]) =
-        channel.new(1u64)
+    let (
+        writer_to,
+        writer_from,
+    ): (Sender[runner.LiveWriter], Receiver[runner.LiveWriter]) = channel.new(1u64)
     let operating = int.saturating_add(need, front)
-    let job = PlaceTask(made: take activation, config: take config, dialing: take dialing,
-        writer: take writer_to, stop: take halt, notice: take notice, need: operating)
-    match task.try_spawn(tasks, bytes int.saturating_add(operating, shard.place_task_bytes),
-        take job, run_place) {
+    let job = PlaceTask(
+        made: take activation,
+        config: take config,
+        dialing: take dialing,
+        writer: take writer_to,
+        stop: take halt,
+        notice: take notice,
+        need: operating,
+    )
+    match task.try_spawn(
+        tasks,
+        bytes int.saturating_add(operating, shard.place_task_bytes),
+        take job,
+        run_place,
+    ) {
         Ok(take running) => Ok((take stopping, charge, front, take running, take writer_from)),
         Error((_, take unstarted)) => {
             let PlaceTask(made: take unused, ..) = take unstarted
@@ -491,19 +653,39 @@ fn start_made[G: send, H: shareable + inert + send, S: send, A: shareable + send
 }
 
 fn run_place[G: send, H: shareable + inert + send, S: send, A: shareable + send](
-    take job: PlaceTask[G, H, S, A]) -> () waits {
-    let PlaceTask(made: take made, config: take config, dialing: take dialing, writer: take writer,
-        stop: take halt, notice: take notice, need: need) = take job
-    let PlaceNotice(events: take events, finished: take finished, admitted: take admitted,
-        job: id) = take notice
+    take job: PlaceTask[G, H, S, A],
+) -> () waits {
+    let PlaceTask(
+        made: take made,
+        config: take config,
+        dialing: take dialing,
+        writer: take writer,
+        stop: take halt,
+        notice: take notice,
+        need: need,
+    ) = take job
+    let PlaceNotice(
+        events: take events,
+        finished: take finished,
+        admitted: take admitted,
+        job: id,
+    ) = take notice
     if let Error(_) = channel.receive(admitted) {
         runner.release_activation(take made)
         return
     }
-    let observe = runner.StatusObserver(job: id, to: conn.client(events), dialing: take dialing,
-        writer: Some(take writer))
-    let req = Operated(made: take made, config: take config, stop: take halt,
-        observer: take observe)
+    let observe = runner.StatusObserver(
+        job: id,
+        to: conn.client(events),
+        dialing: take dialing,
+        writer: Some(take writer),
+    )
+    let req = Operated(
+        made: take made,
+        config: take config,
+        stop: take halt,
+        observer: take observe,
+    )
     let running = task.spawn(req.config.tasks, bytes need, take req, run_operate)
     let ended = match task.join(take running) {
         Ok(take result) => take result,
@@ -513,12 +695,18 @@ fn run_place[G: send, H: shareable + inert + send, S: send, A: shareable + send]
 }
 
 fn run_operate[G: send, H: shareable + inert + send, S: send, A: shareable + send](
-    take request: Operated[G, H, S, A]) -> Shared[runner.EndImage] waits {
-    let Operated(made: take made, config: take config, stop: take halt, observer: take observer) =
-        take request
+    take request: Operated[G, H, S, A],
+) -> Shared[runner.EndImage] waits {
+    let Operated(
+        made: take made,
+        config: take config,
+        stop: take halt,
+        observer: take observer,
+    ) = take request
     let ended = match runner.status_root() {
-        Ok(take root) => runner.operate_sharded(take made, take config, take halt, root,
-            take observer),
+        Ok(
+            take root,
+        ) => runner.operate_sharded(take made, take config, take halt, root, take observer),
         Error(capacity) => {
             runner.release_activation(take made)
             Error(runner.hosting_shortage(capacity))

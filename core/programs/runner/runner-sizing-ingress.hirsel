@@ -28,29 +28,49 @@ pub type EffectiveIngressSizes {
 
 /// Parent bytes for a bounded set of simultaneous attached and draining groups.
 pub fn ingress_group_pool(sockets_max: u64, groups: u64) -> Result[u64, SizeError] {
-    let funding = wire_front_funding(sockets_max, INGRESS_MAX_FRAME,
-        false) ?=> |take shortage| InvalidField(path: "ingress.groups.sockets_max",
-        reason: "\(shortage.requested) sockets exceed the supported group range up to \(shortage.available)")
+    let funding = wire_front_funding(sockets_max, INGRESS_MAX_FRAME, false)
+        ?=> |take shortage| InvalidField(
+            path: "ingress.groups.sockets_max",
+            reason: "\(shortage.requested) sockets exceed the supported group range up to \(shortage.available)",
+        )
     let Some(one) = ingress_group_charge(funding.group_bytes) else {
         return Error(SizeOverflow(path: "ingress.groups", operation: "group parent charge"))
     }
     size_product("ingress.groups", groups, one)
 }
 
-fn quote_size_ingress(request: Sizing, ladder: u64, demand: SizeIngressDemand,
-    pins: SizeIngressOverrides) -> Result[EffectiveIngressSizes, SizeError] {
+fn quote_size_ingress(
+    request: Sizing,
+    ladder: u64,
+    demand: SizeIngressDemand,
+    pins: SizeIngressOverrides,
+) -> Result[EffectiveIngressSizes, SizeError] {
     if !demand.tls && (demand.rows_feed || option.is_some(demand.h3)) {
-        return Error(InvalidField(path: "ingress.tls",
-            reason: "certificate rows and H3 require the TLS listener"))
+        return Error(InvalidField(
+            path: "ingress.tls",
+            reason: "certificate rows and H3 require the TLS listener",
+        ))
     }
     let targets = size_targets(request.profile)
-    let connections = size_count("ingress.connections_max", order.max(1u64, demand.connections),
-        ladder, targets.edge_tcp, pins.connections_max)?
-    let handshakes = size_count("ingress.handshakes_max", order.max(1u64, demand.handshakes),
-        ladder, order.min(targets.edge_handshakes, connections), pins.handshakes_max)?
+    let connections = size_count(
+        "ingress.connections_max",
+        order.max(1u64, demand.connections),
+        ladder,
+        targets.edge_tcp,
+        pins.connections_max,
+    )?
+    let handshakes = size_count(
+        "ingress.handshakes_max",
+        order.max(1u64, demand.handshakes),
+        ladder,
+        order.min(targets.edge_handshakes, connections),
+        pins.handshakes_max,
+    )?
     if connections < handshakes || connections > EDGE_CONNECTIONS_MAX {
-        return Error(InvalidField(path: "ingress.connections_max",
-            reason: "must fund handshakes and fit the edge connection limit"))
+        return Error(InvalidField(
+            path: "ingress.connections_max",
+            reason: "must fund handshakes and fit the edge connection limit",
+        ))
     }
     let limits = EdgeLimits(connections_max: connections, handshakes_max: handshakes)
     let Some(http_bytes) = edge_http_task_bytes(limits) else {
@@ -73,16 +93,36 @@ fn quote_size_ingress(request: Sizing, ladder: u64, demand: SizeIngressDemand,
 }
 
 fn add_ingress_task(mut rows: List[SizeDebit], parent: u64, path: String, grant: u64) {
-    list.push(mut rows, SizeDebit(path: string.from(path), parent: Some(parent), multiplicity: 1u64,
-        own_bytes: grant, grant: None, task_result_bytes: Some(bytes[()])))
+    list.push(
+        mut rows,
+        SizeDebit(
+            path: string.from(path),
+            parent: Some(parent),
+            multiplicity: 1u64,
+            own_bytes: grant,
+            grant: None,
+            task_result_bytes: Some(bytes[()]),
+        ),
+    )
 }
 
-fn add_size_ingress(mut rows: List[SizeDebit], sized_ingress: EffectiveIngressSizes) -> Result[(),
-    SizeError] {
+fn add_size_ingress(
+    mut rows: List[SizeDebit],
+    sized_ingress: EffectiveIngressSizes,
+) -> Result[(), SizeError] {
     let owner = list.len(rows)
     let demand = sized_ingress.demand
-    list.push(mut rows, SizeDebit(path: "ingress", parent: None, multiplicity: 1u64,
-        own_bytes: demand.local_bytes, grant: None, task_result_bytes: None))
+    list.push(
+        mut rows,
+        SizeDebit(
+            path: "ingress",
+            parent: None,
+            multiplicity: 1u64,
+            own_bytes: demand.local_bytes,
+            grant: None,
+            task_result_bytes: None,
+        ),
+    )
     add_ingress_task(mut rows, owner, "ingress.orders", 1048576u64)
     add_ingress_task(mut rows, owner, "ingress.directory", 262144u64)
     add_ingress_task(mut rows, owner, "ingress.seeks", 65536u64)
@@ -95,8 +135,8 @@ fn add_size_ingress(mut rows: List[SizeDebit], sized_ingress: EffectiveIngressSi
         add_ingress_task(mut rows, owner, "ingress.names.relay", 65536u64)
         add_ingress_task(mut rows, owner, "ingress.names.projector", 8388608u64)
     }
-    let h2 = wire_front_funding(sized_ingress.limits.connections_max, INGRESS_MAX_FRAME,
-        true) ?=> |_| SizeOverflow(path: "ingress.h2", operation: "Front group quote")
+    let h2 = wire_front_funding(sized_ingress.limits.connections_max, INGRESS_MAX_FRAME, true)
+        ?=> |_| SizeOverflow(path: "ingress.h2", operation: "Front group quote")
     add_size_owner_row(mut rows, owner, "ingress.h2", h2.group_bytes)
     add_size_owner_row(mut rows, owner, "ingress.groups", demand.group_bytes)
     add_ingress_task(mut rows, owner, "ingress.http", sized_ingress.http_bytes)

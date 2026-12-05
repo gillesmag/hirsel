@@ -31,8 +31,10 @@ type ReadAccess {
     check: fn(types.StoreKey, u64, types.StoreKey, u64) -> Result[(), types.Failure] waits
 }
 
-pub fn open_reader(input: ReaderInput, requests_in: Option[Sender[pager.TieredPagerMessage]]) ->
-    Result[ReaderState, types.Failure] waits {
+pub fn open_reader(
+    input: ReaderInput,
+    requests_in: Option[Sender[pager.TieredPagerMessage]],
+) -> Result[ReaderState, types.Failure] waits {
     let pool: Option[ReaderPool] = match requests_in {
         Some(requests) => {
             let grant = pager.pager_reader_grant(requests, input.pin_bytes)?
@@ -44,28 +46,50 @@ pub fn open_reader(input: ReaderInput, requests_in: Option[Sender[pager.TieredPa
 }
 
 fn make_reader(store: types.StoreKey, opened: u64, take pool: Option[ReaderPool]) -> ReaderState {
-    ReaderState(access: ReadAccess(store: store, opened: opened, check: hot_read_access),
-        pool: take pool, direct: None, holder: None, observed: None, directory: None)
+    ReaderState(
+        access: ReadAccess(store: store, opened: opened, check: hot_read_access),
+        pool: take pool,
+        direct: None,
+        holder: None,
+        observed: None,
+        directory: None,
+    )
 }
 
 // `tiered` is whether the capture holds a Tiered collection: only then is a
 // pin request below the minimum refused, as on a Tiered open (§13.4).
-pub fn open_direct_reader(input: ReaderInput, d: Dir, preview: Option[View[pager.PreviewRead]],
-    tiered: bool) -> Result[ReaderState, types.Failure] {
+pub fn open_direct_reader(
+    input: ReaderInput,
+    d: Dir,
+    preview: Option[View[pager.PreviewRead]],
+    tiered: bool,
+) -> Result[ReaderState, types.Failure] {
     if tiered {
         pager.check_reader_pin_bytes(input.pin_bytes)?
     }
-    let grant = manifest.disk_allocation(scoped fn() -> Result[Arc[pager.TieredReaderGrant],
-        types.Failure] {
-        Ok(arc.new(pager.TieredReaderGrant(store: input.store, opened: input.opened,
-            pin_bytes: input.pin_bytes)))
-    })?
+    let grant = manifest.disk_allocation(
+        scoped fn() -> Result[Arc[pager.TieredReaderGrant], types.Failure] {
+            Ok(arc
+                .new(pager.TieredReaderGrant(
+                store: input.store,
+                opened: input.opened,
+                pin_bytes: input.pin_bytes,
+            )))
+        },
+    )?
     let mut r = make_reader(input.store, input.opened, None)
-    r.direct = Some(DirectRead(pages: pager.DirectPages(dir: d, store: input.store,
-        preview: match preview {
-        Some(held) => Some(pager.share_preview(held)),
-        None => None,
-    }), grant: take grant))
+    r
+        .direct = Some(DirectRead(
+        pages: pager.DirectPages(
+            dir: d,
+            store: input.store,
+            preview: match preview {
+                Some(held) => Some(pager.share_preview(held)),
+                None => None,
+            },
+        ),
+        grant: take grant,
+    ))
     r.directory = Some(d)
     Ok(take r)
 }
@@ -78,46 +102,79 @@ pub fn witness_directory(mut r: ReaderState, d: Dir) {
     r.directory = Some(d)
 }
 
-fn hot_read_access(id: types.StoreKey, opened: u64, captured: types.StoreKey, capture_open: u64) ->
-    Result[(), types.Failure] {
+fn hot_read_access(
+    id: types.StoreKey,
+    opened: u64,
+    captured: types.StoreKey,
+    capture_open: u64,
+) -> Result[(), types.Failure] {
     if id != captured || opened != capture_open {
         return Error(Foreign)
     }
     Ok(())
 }
 
-pub fn read_access(r: ReaderState, store: types.StoreKey, opened: u64) -> Result[(),
-    types.Failure] waits {
+pub fn read_access(
+    r: ReaderState,
+    store: types.StoreKey,
+    opened: u64,
+) -> Result[(), types.Failure] waits {
     (r.access.check)(r.access.store, r.access.opened, store, opened)
 }
 
-pub fn snapshot_pager(r: ReaderState, lease: Option[Arc[pages.CaptureLease]],
-    inventory: pages.TieredReadInventory, opened: u64, branch: u32, root_stamp: u64) -> Result[(
-    pager.TieredPageSource, Option[ColdWitness], Arc[pager.TieredReaderGrant], pager.TieredPinRoot),
-    types.Failure] {
+pub fn snapshot_pager(
+    r: ReaderState,
+    lease: Option[Arc[pages.CaptureLease]],
+    inventory: pages.TieredReadInventory,
+    opened: u64,
+    branch: u32,
+    root_stamp: u64,
+) -> Result[
+    (
+        pager.TieredPageSource,
+        Option[ColdWitness],
+        Arc[pager.TieredReaderGrant],
+        pager.TieredPinRoot,
+    ),
+    types.Failure,
+] {
     let direct = match view r.direct {
         Some(own) => Some(pager.share_direct_pages(own.pages)),
         None => None,
     }
-    let (take requests, take grant): (Option[Sender[pager.TieredPagerMessage]], Arc[
-        pager.TieredReaderGrant]) = match r.pool {
+    let (
+        take requests,
+        take grant,
+    ): (Option[Sender[pager.TieredPagerMessage]], Arc[pager.TieredReaderGrant]) = match r.pool {
         Some(pool) => (Some(channel.sender(pool.requests)), arc.share(pool.grant)),
         None => if let Some(own) = view r.direct {
             (None, arc.share(own.grant))
         } else {
             // A follower with an empty Tiered root can read its journal overlay
             // before it needs a pager. Only a demand requires a request sender.
-            let empty = manifest.disk_allocation(scoped fn() -> Result[Arc[pager.TieredReaderGrant],
-                types.Failure] {
-                Ok(arc.new(pager.TieredReaderGrant(store: r.access.store, opened, pin_bytes: 0)))
-            })?
+            let empty = manifest.disk_allocation(
+                scoped fn() -> Result[Arc[pager.TieredReaderGrant], types.Failure] {
+                    Ok(arc
+                        .new(pager.TieredReaderGrant(store: r.access.store, opened, pin_bytes: 0)))
+                },
+            )?
             (None, take empty)
         },
     }
-    let source = pager.TieredPageSource(pager: take requests, direct: take direct,
-        packs: std.omap.snapshot(inventory.packs), next_stamp: inventory.next_stamp, deadline: 0)
-    let root = pager.TieredPinRoot(domain: opened, branch, generation: inventory.generation,
-        root_stamp, tails: list.new())
+    let source = pager.TieredPageSource(
+        pager: take requests,
+        direct: take direct,
+        packs: std.omap.snapshot(inventory.packs),
+        next_stamp: inventory.next_stamp,
+        deadline: 0,
+    )
+    let root = pager.TieredPinRoot(
+        domain: opened,
+        branch,
+        generation: inventory.generation,
+        root_stamp,
+        tails: list.new(),
+    )
     Ok((take source, reader_witness(r, inventory, lease), take grant, root))
 }
 
@@ -125,11 +182,13 @@ pub scoped type ByteLimit = NoLimit | IncludeKey(View[Bytes]) | ExcludeKey(View[
 
 pub fn lower_bytes(id: u32, limit: ByteLimit, high: bool) -> Result[Bytes, types.Failure] {
     match limit {
-        NoLimit => catalog.prefix(if high {
-            id + 1
-        } else {
-            id
-        }),
+        NoLimit => catalog.prefix(
+            if high {
+                id + 1
+            } else {
+                id
+            },
+        ),
         IncludeKey(k) => {
             let mut p = catalog.logical_key(id, k)?
             if high {
@@ -147,8 +206,11 @@ pub fn lower_bytes(id: u32, limit: ByteLimit, high: bool) -> Result[Bytes, types
     }
 }
 
-pub fn byte_cursor(data: pages.PageTree, take low: std.omap.Bound[Bytes], high: Bytes) -> Result[
-    pages.PageRange, types.Failure] {
+pub fn byte_cursor(
+    data: pages.PageTree,
+    take low: std.omap.Bound[Bytes],
+    high: Bytes,
+) -> Result[pages.PageRange, types.Failure] {
     let empty: Bytes = list.new()
     let (take start, inclusive) = match take low {
         Unbounded => (take empty, true),
@@ -158,36 +220,45 @@ pub fn byte_cursor(data: pages.PageTree, take low: std.omap.Bound[Bytes], high: 
     pages.open_page_range(data, Some(take start), inclusive, false, Some(types.copied(high)?))
 }
 
-pub fn reverse_byte_cursor(data: pages.PageTree, low: Bytes, high: Bytes) -> Result[pages.PageRange,
-    types.Failure] {
+pub fn reverse_byte_cursor(
+    data: pages.PageTree,
+    low: Bytes,
+    high: Bytes,
+) -> Result[pages.PageRange, types.Failure] {
     pages.open_page_range(data, Some(types.copied(high)?), false, true, Some(types.copied(low)?))
 }
 
-pub fn memory_span_step(mut cursor: Option[pages.PageRange], tree: pages.PageTree, low: Bytes,
-    high: Bytes, previous: Option[Bytes]) -> Result[Option[(Bytes, Arc[Bytes], Bytes)],
-    types.Failure] {
+pub fn memory_span_step(
+    mut cursor: Option[pages.PageRange],
+    tree: pages.PageTree,
+    low: Bytes,
+    high: Bytes,
+    previous: Option[Bytes],
+) -> Result[Option[(Bytes, Arc[Bytes], Bytes)], types.Failure] {
     // The allocation scope can only view its captures. The cell transfers the
     // cursor through the scope. A refusal discards it, so the next call resumes
     // after the last key actually returned.
-    let exchange = manifest.disk_allocation(scoped fn() -> Result[core.Cell[Option[
-        pages.PageRange]], types.Failure] {
-        Ok(cell.new(None))
-    })?
+    let exchange = manifest.disk_allocation(
+        scoped fn() -> Result[core.Cell[Option[pages.PageRange]], types.Failure] {
+            Ok(cell.new(None))
+        },
+    )?
     cell.set(exchange, replace(mut cursor, None))
-    let selected = manifest.disk_allocation(scoped fn() -> Result[Option[(Bytes, Arc[Bytes],
-        Bytes)], types.Failure] {
-        let mut walk = match cell.replace(exchange, None) {
-            Some(take active) => take active,
-            None => resume_data(tree, low, high, previous, false)?,
-        }
-        let found = catalog.next_bytes(mut walk)?
-        let Some((take key, take value)) = take found else {
-            return Ok(None)
-        }
-        let resume = types.copied(key)?
-        cell.set(exchange, Some(take walk))
-        Ok(Some((take key, take value, take resume)))
-    })
+    let selected = manifest.disk_allocation(
+        scoped fn() -> Result[Option[(Bytes, Arc[Bytes], Bytes)], types.Failure] {
+            let mut walk = match cell.replace(exchange, None) {
+                Some(take active) => take active,
+                None => resume_data(tree, low, high, previous, false)?,
+            }
+            let found = catalog.next_bytes(mut walk)?
+            let Some((take key, take value)) = take found else {
+                return Ok(None)
+            }
+            let resume = types.copied(key)?
+            cell.set(exchange, Some(take walk))
+            Ok(Some((take key, take value, take resume)))
+        },
+    )
     match take selected {
         Ok(take row) => {
             cursor = cell.into_inner(take exchange)
@@ -197,8 +268,13 @@ pub fn memory_span_step(mut cursor: Option[pages.PageRange], tree: pages.PageTre
     }
 }
 
-pub fn resume_data(data: pages.PageTree, low: Bytes, high: Bytes, final_item: Option[Bytes],
-    reverse: bool) -> Result[pages.PageRange, types.Failure] {
+pub fn resume_data(
+    data: pages.PageTree,
+    low: Bytes,
+    high: Bytes,
+    final_item: Option[Bytes],
+    reverse: bool,
+) -> Result[pages.PageRange, types.Failure] {
     if reverse {
         return match final_item {
             Some(previous) => reverse_byte_cursor(data, low, previous),
@@ -219,8 +295,12 @@ pub fn collection_is_tiered(data: pages.PageTree, key: Bytes) -> bool {
     }
 }
 
-pub fn open_index_cursor(tree: pages.PageTree, id: u32, low: Bytes, high: Bytes) -> Result[(Option[
-    pages.CollectionCursor], bool), types.Failure] {
+pub fn open_index_cursor(
+    tree: pages.PageTree,
+    id: u32,
+    low: Bytes,
+    high: Bytes,
+) -> Result[(Option[pages.CollectionCursor], bool), types.Failure] {
     if low >= high {
         return Ok((None, false))
     }
@@ -248,8 +328,12 @@ pub fn open_index_cursor(tree: pages.PageTree, id: u32, low: Bytes, high: Bytes)
 
 // RUNNER-SPEC §4 (R2): a Cover names data-tree key ranges (I1) without reading them. `key_span`
 // gives the Span a fully consumed range over the same bounds covers.
-pub fn prefix_limits[K, Q](id: u32, full: std.codec.Key[K], leading: std.codec.Key[Q], q: Q) ->
-    Result[(Bytes, Bytes), types.Failure] {
+pub fn prefix_limits[K, Q](
+    id: u32,
+    full: std.codec.Key[K],
+    leading: std.codec.Key[Q],
+    q: Q,
+) -> Result[(Bytes, Bytes), types.Failure] {
     let matches = std.key_prefix.matches(full, leading) ?=> |_| Schema(0)
     if !matches {
         return Error(Schema(0))
@@ -267,8 +351,13 @@ pub type RowDecoder[K, R: shareable + send]: send {
     skip: Option[own[send] fn(Bytes, mut u64) -> Result[(), std.codec.DecodeError]]
 }
 
-pub fn decode_value[V](codec: std.codec.Codec[V], current: u16, older: List[Option[std.codec.Reader[
-    V]]], id: u32, raw: Bytes) -> Result[V, types.Failure] {
+pub fn decode_value[V](
+    codec: std.codec.Codec[V],
+    current: u16,
+    older: List[Option[std.codec.Reader[V]]],
+    id: u32,
+    raw: Bytes,
+) -> Result[V, types.Failure] {
     if list.len(raw) < 2 {
         return Error(Decode(Truncated(0)))
     }
@@ -286,8 +375,12 @@ pub fn decode_value[V](codec: std.codec.Codec[V], current: u16, older: List[Opti
     }
 }
 
-pub fn row_key_span(unique: bool, skip: Option[own[send] fn(Bytes, mut u64) -> Result[(),
-    std.codec.DecodeError]], row_key: Bytes, raw: Bytes) -> Result[(u64, u64), types.Failure] {
+pub fn row_key_span(
+    unique: bool,
+    skip: Option[own[send] fn(Bytes, mut u64) -> Result[(), std.codec.DecodeError]],
+    row_key: Bytes,
+    raw: Bytes,
+) -> Result[(u64, u64), types.Failure] {
     let mut at: u64 = 4
     if let Some(advance) = skip {
         match (advance)(row_key, mut at) {
@@ -302,9 +395,13 @@ pub fn row_key_span(unique: bool, skip: Option[own[send] fn(Bytes, mut u64) -> R
     }
 }
 
-pub fn row_primary_key(table: u32, unique: bool, skip: Option[own[send] fn(Bytes, mut u64) ->
-    Result[(), std.codec.DecodeError]], row_key: Bytes, raw: Bytes) -> Result[Option[Bytes],
-    types.Failure] {
+pub fn row_primary_key(
+    table: u32,
+    unique: bool,
+    skip: Option[own[send] fn(Bytes, mut u64) -> Result[(), std.codec.DecodeError]],
+    row_key: Bytes,
+    raw: Bytes,
+) -> Result[Option[Bytes], types.Failure] {
     if let None = skip {
         return Ok(None)
     }
@@ -317,8 +414,11 @@ pub fn row_primary_key(table: u32, unique: bool, skip: Option[own[send] fn(Bytes
     Ok(Some(catalog.logical_key(table, key)?))
 }
 
-pub fn decode_row_key[K, R: shareable + send](r: RowDecoder[K, R], row_key: Bytes, raw: Bytes) ->
-    Result[(K, Option[Bytes]), types.Failure] {
+pub fn decode_row_key[K, R: shareable + send](
+    r: RowDecoder[K, R],
+    row_key: Bytes,
+    raw: Bytes,
+) -> Result[(K, Option[Bytes]), types.Failure] {
     let (start, end) = row_key_span(r.unique, r.skip, row_key, raw)?
     let key = if r.unique {
         list.slice(raw, start, end)
@@ -334,10 +434,15 @@ pub fn decode_row_key[K, R: shareable + send](r: RowDecoder[K, R], row_key: Byte
     Ok((take k, take primary))
 }
 
-pub fn advance_rows[K, V, R: shareable + send](r: RowDecoder[K, R], data: pages.PageTree,
-    row_key: Bytes, raw: Bytes, remaining: Option[u64], decode: fn(R, u32, Bytes) -> Result[V,
-    types.Failure], seen: scoped[view] fn(Bytes) -> Result[(), types.Failure]) -> Result[Option[((K,
-    V), u64)], types.Failure] {
+pub fn advance_rows[K, V, R: shareable + send](
+    r: RowDecoder[K, R],
+    data: pages.PageTree,
+    row_key: Bytes,
+    raw: Bytes,
+    remaining: Option[u64],
+    decode: fn(R, u32, Bytes) -> Result[V, types.Failure],
+    seen: scoped[view] fn(Bytes) -> Result[(), types.Failure],
+) -> Result[Option[((K, V), u64)], types.Failure] {
     let (take k, take owner) = decode_row_key(r, row_key, raw)?
     if let Some(primary) = view owner {
         match pages.get_page_row(data, primary) {
@@ -349,10 +454,15 @@ pub fn advance_rows[K, V, R: shareable + send](r: RowDecoder[K, R], data: pages.
     }
 }
 
-pub fn finish_row[K, V, R: shareable + send](r: RowDecoder[K, R], take key: K, row_key: Bytes,
-    raw: Bytes, remaining: Option[u64], decode: fn(R, u32, Bytes) -> Result[V, types.Failure],
-    seen: scoped[view] fn(Bytes) -> Result[(), types.Failure]) -> Result[Option[((K, V), u64)],
-    types.Failure] {
+pub fn finish_row[K, V, R: shareable + send](
+    r: RowDecoder[K, R],
+    take key: K,
+    row_key: Bytes,
+    raw: Bytes,
+    remaining: Option[u64],
+    decode: fn(R, u32, Bytes) -> Result[V, types.Failure],
+    seen: scoped[view] fn(Bytes) -> Result[(), types.Failure],
+) -> Result[Option[((K, V), u64)], types.Failure] {
     let size = list.len(row_key) + list.len(raw)
     if let Some(left) = remaining {
         if size > left {
@@ -364,63 +474,101 @@ pub fn finish_row[K, V, R: shareable + send](r: RowDecoder[K, R], take key: K, r
     Ok(Some(((take key, take value), size)))
 }
 
-pub fn next_memory_snapshot[K, V, R: shareable + send](mut walk: page_layout.Cursor, leading: Bytes,
-    decoder: RowDecoder[K, R], data: pages.PageTree, decode: fn(R, u32, Bytes) -> Result[V,
-    types.Failure]) -> Option[Result[(K, V), types.Failure]] {
-    page_layout.cursor_read(mut walk, scoped fn(suffix: Bytes, raw: Bytes) -> Result[(K, V),
-        types.Failure] {
-        if let None = decoder.skip {
-            return decode_table_row(decoder, suffix, raw, decode)
-        }
-        let key = pages.collection_row_key(leading, suffix)
-        let (take row_key, take owner) = decode_row_key(decoder, key, raw)?
-        let value = if let Some(primary) = view owner {
-            let Some(stored) = pages.get_page_row(data, primary) else {
-                return Error(Stale(decoder.table))
+pub fn next_memory_snapshot[K, V, R: shareable + send](
+    mut walk: page_layout.Cursor,
+    leading: Bytes,
+    decoder: RowDecoder[K, R],
+    data: pages.PageTree,
+    decode: fn(R, u32, Bytes) -> Result[V, types.Failure],
+) -> Option[Result[(K, V), types.Failure]] {
+    page_layout.cursor_read(
+        mut walk,
+        scoped fn(suffix: Bytes, raw: Bytes) -> Result[(K, V), types.Failure] {
+            if let None = decoder.skip {
+                return decode_table_row(decoder, suffix, raw, decode)
             }
-            decode(decoder.readers, decoder.table, stored)?
-        } else {
-            decode(decoder.readers, decoder.table, raw)?
-        }
-        Ok((take row_key, take value))
-    })
+            let key = pages.collection_row_key(leading, suffix)
+            let (take row_key, take owner) = decode_row_key(decoder, key, raw)?
+            let value = if let Some(primary) = view owner {
+                let Some(stored) = pages.get_page_row(data, primary) else {
+                    return Error(Stale(decoder.table))
+                }
+                decode(decoder.readers, decoder.table, stored)?
+            } else {
+                decode(decoder.readers, decoder.table, raw)?
+            }
+            Ok((take row_key, take value))
+        },
+    )
 }
 
-pub fn decode_table_row[K, V, R: shareable + send](decoder: RowDecoder[K, R], suffix: Bytes,
-    raw: Bytes, decode: fn(R, u32, Bytes) -> Result[V, types.Failure]) -> Result[(K, V),
-    types.Failure] {
+pub fn decode_table_row[K, V, R: shareable + send](
+    decoder: RowDecoder[K, R],
+    suffix: Bytes,
+    raw: Bytes,
+    decode: fn(R, u32, Bytes) -> Result[V, types.Failure],
+) -> Result[(K, V), types.Failure] {
     let key = catalog.decoded(std.codec.decode_key(decoder.key, suffix))?
     Ok((take key, decode(decoder.readers, decoder.table, raw)?))
 }
 
-fn snapshot_point_tiered(r: ReaderState, lease: Option[Arc[pages.CaptureLease]],
-    tree: pages.PageTree, opened: u64, branch: u32, logical: Bytes) -> Result[Option[(
-    pager.TieredPageSource, Option[ColdWitness], Arc[pager.TieredReaderGrant],
-    pager.TieredPinRoot)], types.Failure] {
+fn snapshot_point_tiered(
+    r: ReaderState,
+    lease: Option[Arc[pages.CaptureLease]],
+    tree: pages.PageTree,
+    opened: u64,
+    branch: u32,
+    logical: Bytes,
+) -> Result[
+    Option[
+        (
+            pager.TieredPageSource,
+            Option[ColdWitness],
+            Arc[pager.TieredReaderGrant],
+            pager.TieredPinRoot,
+        ),
+    ],
+    types.Failure,
+] {
     if let Some(inventory) = view tree.paging {
-        if let Some((_, descriptor)) = page_layout.collection_slot(tree.root,
-            list.slice(logical, 0, 4)) {
+        if let Some(
+            (_, descriptor),
+        ) = page_layout.collection_slot(tree.root, list.slice(logical, 0, 4)) {
             if pages.collection_descriptor(descriptor).residency == ResidentTiered {
                 return Ok(Some(
-                    snapshot_pager(r, lease, inventory, opened, branch, pages.tree_stamp(tree))?))
+                    snapshot_pager(r, lease, inventory, opened, branch, pages.tree_stamp(tree))?,
+                ))
             }
         }
     }
     Ok(None)
 }
 
-pub fn snapshot_point[R](r: ReaderState, lease: Option[Arc[pages.CaptureLease]],
-    tree: pages.PageTree, opened: u64, branch: u32, logical: Bytes, decode_row: scoped[view] fn(
-    Option[View[Bytes]]) -> Result[R, types.Failure]) -> Result[R, types.Failure] waits {
-    if let Some((take source, take witness, take grant, root)) = snapshot_point_tiered(r, lease,
-        tree, opened, branch, logical)? {
+pub fn snapshot_point[R](
+    r: ReaderState,
+    lease: Option[Arc[pages.CaptureLease]],
+    tree: pages.PageTree,
+    opened: u64,
+    branch: u32,
+    logical: Bytes,
+    decode_row: scoped[view] fn(Option[View[Bytes]]) -> Result[R, types.Failure],
+) -> Result[R, types.Failure] waits {
+    if let Some(
+        (take source, take witness, take grant, root),
+    ) = snapshot_point_tiered(r, lease, tree, opened, branch, logical)? {
         return read_tiered_point(source, witness, grant, root, tree, logical, decode_row)
     }
     decode_row(pages.get_page_row(tree, logical))
 }
 
-pub fn open_snapshot_rows(data: pages.PageTree, source: u32, table: u32, low: Bytes, high: Bytes,
-    reverse: bool) -> Result[(Option[pages.CollectionCursor], bool), types.Failure] {
+pub fn open_snapshot_rows(
+    data: pages.PageTree,
+    source: u32,
+    table: u32,
+    low: Bytes,
+    high: Bytes,
+    reverse: bool,
+) -> Result[(Option[pages.CollectionCursor], bool), types.Failure] {
     let tiered = if let Some(_) = data.paging {
         let source_tiered = collection_is_tiered(data, catalog.prefix(source)?)
         source_tiered || (source != table && collection_is_tiered(data, catalog.prefix(table)?))
@@ -468,19 +616,33 @@ pub fn reader_requests(r: ReaderState) -> Option[View[Sender[pager.TieredPagerMe
     }
 }
 
-pub fn decode_snapshot_next[K, V, R: shareable + send](r: ReaderState, lease: Option[Arc[
-    pages.CaptureLease]], tree: pages.PageTree, opened: u64, branch: u32, decoder: RowDecoder[K, R],
-    key: Bytes, raw: Bytes, decode: fn(R, u32, Bytes) -> Result[V, types.Failure]) -> Result[(K, V),
-    types.Failure] waits {
+pub fn decode_snapshot_next[K, V, R: shareable + send](
+    r: ReaderState,
+    lease: Option[Arc[pages.CaptureLease]],
+    tree: pages.PageTree,
+    opened: u64,
+    branch: u32,
+    decoder: RowDecoder[K, R],
+    key: Bytes,
+    raw: Bytes,
+    decode: fn(R, u32, Bytes) -> Result[V, types.Failure],
+) -> Result[(K, V), types.Failure] waits {
     let (take row_key, take owner) = decode_row_key(decoder, key, raw)?
     let value = if let Some(primary) = view owner {
-        snapshot_point(r, lease, tree, opened, branch, primary, scoped fn(stored: Option[View[
-            Bytes]]) -> Result[V, types.Failure] {
-            let Some(row) = stored else {
-                return Error(Stale(decoder.table))
-            }
-            decode(decoder.readers, decoder.table, row)
-        })?
+        snapshot_point(
+            r,
+            lease,
+            tree,
+            opened,
+            branch,
+            primary,
+            scoped fn(stored: Option[View[Bytes]]) -> Result[V, types.Failure] {
+                let Some(row) = stored else {
+                    return Error(Stale(decoder.table))
+                }
+                decode(decoder.readers, decoder.table, row)
+            },
+        )?
     } else {
         decode(decoder.readers, decoder.table, raw)?
     }
@@ -501,16 +663,28 @@ pub opaque type ReadOnlyState: shareable + send {
     at: u64
 }
 
-pub fn read_only_state(store: types.StoreKey, replay: pager.JournalReplay, pin: Option[String],
-    directory: Dir, preview: Option[manifest.RestoreOrigin]) -> Result[ReadOnlyState,
-    types.Failure] {
+pub fn read_only_state(
+    store: types.StoreKey,
+    replay: pager.JournalReplay,
+    pin: Option[String],
+    directory: Dir,
+    preview: Option[manifest.RestoreOrigin],
+) -> Result[ReadOnlyState, types.Failure] {
     let bases = manifest.capture_tail_bases(replay.state.pins)?
     if let Some(name) = pin {
         for held in replay.state.pins {
             if held.owner == ApplicationPin && pages.same_name(held.name, name) {
-                return Ok(ReadOnlyState(store: store, branch: held.branch, head: held.version,
-                    roots: pages.share_roots(held.roots), watermark: held.watermark,
-                    bases: take bases, directory, preview, at: 0))
+                return Ok(ReadOnlyState(
+                    store: store,
+                    branch: held.branch,
+                    head: held.version,
+                    roots: pages.share_roots(held.roots),
+                    watermark: held.watermark,
+                    bases: take bases,
+                    directory,
+                    preview,
+                    at: 0,
+                ))
             }
         }
         return Error(Missing(catalog.named(name)?))
@@ -518,14 +692,27 @@ pub fn read_only_state(store: types.StoreKey, replay: pager.JournalReplay, pin: 
     let main = view replay.state.tips[0u64]
     let roots = pages.share_roots(main.roots)
     let watermark = catalog.stamp_after(replay.next_node)?
-    Ok(ReadOnlyState(store: store, branch: 0, head: main.head, roots: take roots,
-        watermark: watermark, bases: take bases, directory, preview, at: main.at))
+    Ok(ReadOnlyState(
+        store: store,
+        branch: 0,
+        head: main.head,
+        roots: take roots,
+        watermark: watermark,
+        bases: take bases,
+        directory,
+        preview,
+        at: main.at,
+    ))
 }
 
 // A capture at one branch's tip, by branch id: what a timeline mount answers at.
-pub fn read_only_branch_state(store: types.StoreKey, replay: pager.JournalReplay, branch: u32,
-    directory: Dir, preview: Option[manifest.RestoreOrigin]) -> Result[ReadOnlyState,
-    types.Failure] {
+pub fn read_only_branch_state(
+    store: types.StoreKey,
+    replay: pager.JournalReplay,
+    branch: u32,
+    directory: Dir,
+    preview: Option[manifest.RestoreOrigin],
+) -> Result[ReadOnlyState, types.Failure] {
     let bases = manifest.capture_tail_bases(replay.state.pins)?
     let watermark = catalog.stamp_after(replay.next_node)?
     let mut found: Option[(pages.Roots, u64, u64)] = None
@@ -537,8 +724,17 @@ pub fn read_only_branch_state(store: types.StoreKey, replay: pager.JournalReplay
     let Some((take roots, head, at)) = take found else {
         return Error(Lost)
     }
-    Ok(ReadOnlyState(store: store, branch: branch, head: head, roots: take roots,
-        watermark: watermark, bases: take bases, directory, preview, at))
+    Ok(ReadOnlyState(
+        store: store,
+        branch: branch,
+        head: head,
+        roots: take roots,
+        watermark: watermark,
+        bases: take bases,
+        directory,
+        preview,
+        at,
+    ))
 }
 
 pub fn read_only_at(source: ReadOnlyState) -> u64 {

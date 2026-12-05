@@ -24,10 +24,21 @@ pub fn ignores_default() -> u64 {
 }
 
 pub fn all_literals() -> u64 {
-    let row = Defaults(low: -1i8, high: 2u8, wide: 3i64, decimal: 2.5, letter: 'y',
-        text: "explicit", byte: b'b')
-    if row.low == -1i8 && row.high == 2u8 && row.wide == 3i64 && float.to_bits64(row.decimal) ==
-        0x4004000000000000u64 && row.letter == 'y' && row.byte == b'b' {
+    let row = Defaults(
+        low: -1i8,
+        high: 2u8,
+        wide: 3i64,
+        decimal: 2.5,
+        letter: 'y',
+        text: "explicit",
+        byte: b'b',
+    )
+    if row.low == -1i8
+        && row.high == 2u8
+        && row.wide == 3i64
+        && float.to_bits64(row.decimal) == 0x4004000000000000u64
+        && row.letter == 'y'
+        && row.byte == b'b' {
         string.byte_len(row.text)
     } else {
         99

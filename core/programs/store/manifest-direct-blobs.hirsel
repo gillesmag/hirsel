@@ -1,11 +1,15 @@
 // A COMMIT's data section, when present, comes first. Collect introductions
 // before applying any edits so a later overwrite cannot drop a dependency.
-pub fn commit_direct_blobs(path: String, raw: Bytes, mut refs: List[Arc[format.DirectBlob]]) ->
-    Result[(), types.Failure] {
+pub fn commit_direct_blobs(
+    path: String,
+    raw: Bytes,
+    mut refs: List[Arc[format.DirectBlob]],
+) -> Result[(), types.Failure] {
     let mut cursor = format.capture_data_ops(path, raw)?
     // Unbounded: walks a cursor until its rows run out.
-    while let Some(op) = format.capture_next_op(path, raw, types.FORMAT_VALUE_MAX,
-        mut cursor)? forever {
+    while let Some(
+        op,
+    ) = format.capture_next_op(path, raw, types.FORMAT_VALUE_MAX, mut cursor)? forever {
         if let CaptureDirect(_, _, _, place) = op {
             types.capacity(list.try_reserve(mut refs, 1))?
             list.push(mut refs, arc.new(place))
@@ -14,15 +18,20 @@ pub fn commit_direct_blobs(path: String, raw: Bytes, mut refs: List[Arc[format.D
     Ok(())
 }
 
-pub fn direct_pack_frame(path: String, ctx: format.DiskContext, d: format.DirectBlob, raw: Bytes) ->
-    Result[format.DiskFrame, types.Failure] {
+pub fn direct_pack_frame(
+    path: String,
+    ctx: format.DiskContext,
+    d: format.DirectBlob,
+    raw: Bytes,
+) -> Result[format.DiskFrame, types.Failure] {
     if list.len(raw) != d.pack_len || std.check.xxh3(raw, 0, list.len(raw)) != d.digest {
         return Error(format.disk_fault(path, 0, Checksum))
     }
     let frame = history_frame(path, ctx, raw, d.offset, 0x0022)?
-    if frame.end - frame.payload < 8 || frame.end - frame.payload - 8 != d.len || format.read_le(
-        raw, frame.payload, 8) != d.stamp || std.check.xxh3(raw, frame.payload + 8, frame.end) !=
-        d.checksum {
+    if frame.end - frame.payload < 8
+        || frame.end - frame.payload - 8 != d.len
+        || format.read_le(raw, frame.payload, 8) != d.stamp
+        || std.check.xxh3(raw, frame.payload + 8, frame.end) != d.checksum {
         return Error(format.disk_fault(path, d.offset, Checksum))
     }
     let mut pos = 72u64
@@ -45,8 +54,10 @@ pub fn direct_pack_frame(path: String, ctx: format.DiskContext, d: format.Direct
             while let Some(row) = next_pack_index(path, pos, body, mut cursor)? forever {
                 last = row.offset
                 let width: u64 = int.widen(row.len)
-                if row.offset != indexed_end || row.kind != 0x22 || width != format.read_le(raw,
-                    row.offset + 4, 4) || row.stamp != format.read_le(raw, row.offset + 16, 8) {
+                if row.offset != indexed_end
+                    || row.kind != 0x22
+                    || width != format.read_le(raw, row.offset + 4, 4)
+                    || row.stamp != format.read_le(raw, row.offset + 16, 8) {
                     return Error(format.disk_fault(path, pos, Malformed))
                 }
                 indexed_end = row.offset + 16 + width
@@ -67,8 +78,12 @@ pub fn direct_pack_frame(path: String, ctx: format.DiskContext, d: format.Direct
     Ok(frame)
 }
 
-pub fn directory_direct_frame(path: String, id: types.StoreKey, d: format.DirectBlob, raw: Bytes) ->
-    Result[format.DiskFrame, types.Failure] {
+pub fn directory_direct_frame(
+    path: String,
+    id: types.StoreKey,
+    d: format.DirectBlob,
+    raw: Bytes,
+) -> Result[format.DiskFrame, types.Failure] {
     if d.epoch != 0 {
         return Error(format.disk_fault(path, 0, Header))
     }
@@ -78,8 +93,12 @@ pub fn directory_direct_frame(path: String, id: types.StoreKey, d: format.Direct
 
 // Each retained segment here has a successor. Its HEADER is the durable
 // boundary even if the preceding file has bytes beyond that boundary.
-pub fn retained_segment_packs(dir: Dir, id: types.StoreKey, first: u64, end: u64) -> Result[List[(
-    u64, Arc[format.DirectBlob])], types.Failure] waits {
+pub fn retained_segment_packs(
+    dir: Dir,
+    id: types.StoreKey,
+    first: u64,
+    end: u64,
+) -> Result[List[(u64, Arc[format.DirectBlob])], types.Failure] waits {
     let mut retained: List[(u64, Arc[format.DirectBlob])] = list.new()
     for seq in first .. end {
         let next = journal_path(seq + 1, "")?
@@ -89,12 +108,21 @@ pub fn retained_segment_packs(dir: Dir, id: types.StoreKey, first: u64, end: u64
         let limit = disk_read_header(next, raw, 2, Some(seq + 1), Some(id))?.prev_end
         let path = journal_path(seq, "")?
         let file = disk_io(host.open(dir, path, Read))?
-        let mut input = format.open_journal_input(take file, false, None, fn() -> Result[Bytes,
-            types.Failure] {
-            disk_read_buffer(format.REPLAY_CHUNK_BYTES)
-        })?
-        let header = disk_read_header(path, journal_prefix(mut input, path, 0, 72)?, 2, Some(seq),
-            Some(id))?
+        let mut input = format.open_journal_input(
+            take file,
+            false,
+            None,
+            fn() -> Result[Bytes, types.Failure] {
+                disk_read_buffer(format.REPLAY_CHUNK_BYTES)
+            },
+        )?
+        let header = disk_read_header(
+            path,
+            journal_prefix(mut input, path, 0, 72)?,
+            2,
+            Some(seq),
+            Some(id),
+        )?
         if limit < 72 || limit > format.journal_input_size(input) {
             return Error(format.disk_fault(path, limit, Truncated))
         }
@@ -126,8 +154,14 @@ pub fn retained_segment_packs(dir: Dir, id: types.StoreKey, first: u64, end: u64
 // Validate the indexed envelopes on one open descriptor. The final digest
 // pass copies the bytes it hashes, keeping only an input window and an index
 // frame in the checker's scratch. Only resident replay requests a body.
-pub fn read_directory_direct(dir: Dir, id: types.StoreKey, d: format.DirectBlob, target: Option[
-    Dir], resident: bool, deadline: Option[(Clock, u64)]) -> Result[Bytes, types.Failure] waits {
+pub fn read_directory_direct(
+    dir: Dir,
+    id: types.StoreKey,
+    d: format.DirectBlob,
+    target: Option[Dir],
+    resident: bool,
+    deadline: Option[(Clock, u64)],
+) -> Result[Bytes, types.Failure] waits {
     let path = paged_pack_path(d.pack)?
     format.check_journal_deadline(deadline)?
     let source_file = match host.open(dir, path, Read) {
@@ -135,24 +169,46 @@ pub fn read_directory_direct(dir: Dir, id: types.StoreKey, d: format.DirectBlob,
         Error(NotFound) => return Error(format.disk_fault(path, 0, Absent)),
         Error(cause) => return Error(Io(cause)),
     }
-    let mut input = format.open_journal_input(take source_file, false, deadline, fn() -> Result[
-        Bytes, types.Failure] {
-        disk_read_buffer(format.REPLAY_CHUNK_BYTES)
-    })?
+    let mut input = format.open_journal_input(
+        take source_file,
+        false,
+        deadline,
+        fn() -> Result[Bytes, types.Failure] {
+            disk_read_buffer(format.REPLAY_CHUNK_BYTES)
+        },
+    )?
     if format.journal_input_size(input) != d.pack_len {
         return Error(format.disk_fault(path, 0, Checksum))
     }
     if d.epoch != 0 {
         return Error(format.disk_fault(path, 0, Header))
     }
-    let header = disk_read_header(path, journal_prefix(mut input, path, 0, 72)?, 3, Some(d.pack),
-        Some(id))?
+    let header = disk_read_header(
+        path,
+        journal_prefix(mut input, path, 0, 72)?,
+        3,
+        Some(d.pack),
+        Some(id),
+    )?
     let mut expected: List[page_layout.PagePtr] = list.with_capacity(1)
-    list.push(mut expected, page_layout.PagePtr(pack: d.pack, offset: d.offset, len: int.truncate(
-        d.len + 8), checksum: d.checksum, stamp: d.stamp))
+    list.push(
+        mut expected,
+        page_layout.PagePtr(
+            pack: d.pack,
+            offset: d.offset,
+            len: int.truncate(d.len + 8),
+            checksum: d.checksum,
+            stamp: d.stamp,
+        ),
+    )
     let scan = pack_scan_indexed(4, 18446744073709551615u64, d.pack_len)
-    let mut reading = scrub_input(take input, string.from(path), header.context, take scan,
-        take expected)?
+    let mut reading = scrub_input(
+        take input,
+        string.from(path),
+        header.context,
+        take scan,
+        take expected,
+    )?
     let mut at = 72u64
     let mut spent = 0u64
     // Unbounded: scrubs a pack frame by frame to its end.

@@ -16,18 +16,26 @@ fn own(x: String) -> String {
 }
 
 fn make_lit(r: Region, n: u64) -> Result[J in r, BuildError] {
-    match build_stream_in(r, bytes n, fn(take w: Writer[J, in r]) -> Result[Child[J], BuildError] {
-        emit(take w, Str("abc"))
-    }) {
+    match build_stream_in(
+        r,
+        bytes n,
+        fn(take w: Writer[J, in r]) -> Result[Child[J], BuildError] {
+            emit(take w, Str("abc"))
+        },
+    ) {
         Ok(take b) => Ok(finish(take b)),
         Error(e) => Error(e),
     }
 }
 
 fn make_owned(r: Region, n: u64) -> Result[J in r, BuildError] {
-    match build_stream_in(r, bytes n, fn(take w: Writer[J, in r]) -> Result[Child[J], BuildError] {
-        emit(take w, Str(own("abc")))
-    }) {
+    match build_stream_in(
+        r,
+        bytes n,
+        fn(take w: Writer[J, in r]) -> Result[Child[J], BuildError] {
+            emit(take w, Str(own("abc")))
+        },
+    ) {
         Ok(take built) => Ok(finish(take built)),
         Error(e) => Error(e),
     }

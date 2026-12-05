@@ -47,8 +47,12 @@ fn multiply(a: List[List[f64]], b: List[List[f64]]) -> Result[List[List[f64]], h
     Ok(take c)
 }
 
-pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: u64) -> Result[u32,
-    helper.Error] {
+pub fn dispatch(
+    config: helper.Settings,
+    name: String,
+    warmup: u64,
+    iterations: u64,
+) -> Result[u32, helper.Error] {
     if name != "Matmul::Single" {
         return Error(UnknownTask)
     }
@@ -103,8 +107,12 @@ fn worker(take job: Job) -> Result[Block, helper.Error] {
     Ok(Block(start: job.start, rows: take rows))
 }
 
-fn parallel(tasks: Tasks, a: Arc[Matrix], b: List[List[f64]], threads: u64) -> Result[f64,
-    helper.Error] waits {
+fn parallel(
+    tasks: Tasks,
+    a: Arc[Matrix],
+    b: List[List[f64]],
+    threads: u64,
+) -> Result[f64, helper.Error] waits {
     let n = list.len(a.rows)
     let mut transposed = zeros(n)?
     for i in 0 .. n {
@@ -115,8 +123,12 @@ fn parallel(tasks: Tasks, a: Arc[Matrix], b: List[List[f64]], threads: u64) -> R
     let columns = arc.new(Matrix(rows: take transposed))
     let mut jobs: List[Task[Result[Block, helper.Error]]] = list.with_capacity(threads)
     for i in 0 .. threads {
-        let job = Job(a: arc.share(a), transposed: arc.share(columns), start: i * n / threads,
-            end: (i + 1) * n / threads)
+        let job = Job(
+            a: arc.share(a),
+            transposed: arc.share(columns),
+            start: i * n / threads,
+            end: (i + 1) * n / threads,
+        )
         let handle = task.spawn(tasks, bytes 2097152, take job, worker)
         list.push(mut jobs, take handle)
     }
@@ -138,8 +150,13 @@ fn parallel(tasks: Tasks, a: Arc[Matrix], b: List[List[f64]], threads: u64) -> R
     Error(Config)
 }
 
-pub fn dispatch_wait(tasks: Tasks, config: helper.Settings, name: String, warmup: u64,
-    iterations: u64) -> Result[u32, helper.Error] waits {
+pub fn dispatch_wait(
+    tasks: Tasks,
+    config: helper.Settings,
+    name: String,
+    warmup: u64,
+    iterations: u64,
+) -> Result[u32, helper.Error] waits {
     if name == "Matmul::Single" {
         return dispatch(config, name, warmup, iterations)
     }
@@ -161,8 +178,12 @@ pub fn dispatch_wait(tasks: Tasks, config: helper.Settings, name: String, warmup
     Ok(checksum)
 }
 
-pub fn parallel_work(tasks: Tasks, n: u64, threads: u64, rounds: u64) -> Result[(u32, u64),
-    helper.Error] waits {
+pub fn parallel_work(
+    tasks: Tasks,
+    n: u64,
+    threads: u64,
+    rounds: u64,
+) -> Result[(u32, u64), helper.Error] waits {
     let a = arc.new(Matrix(rows: matrix(n)?))
     let b = matrix(n)?
     let mut total: u32 = 0
@@ -175,8 +196,12 @@ pub fn parallel_work(tasks: Tasks, n: u64, threads: u64, rounds: u64) -> Result[
 }
 
 pub fn main(tasks: Tasks, out: Stdout, d: Dir, argv: Args) -> Result[(), Exit] waits {
-    harness.main_wait(out, d, argv, fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32,
-        helper.Error] waits {
-        dispatch_wait(tasks, c, n, w, i)
-    })
+    harness.main_wait(
+        out,
+        d,
+        argv,
+        fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32, helper.Error] waits {
+            dispatch_wait(tasks, c, n, w, i)
+        },
+    )
 }

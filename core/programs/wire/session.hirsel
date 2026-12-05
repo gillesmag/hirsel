@@ -4,8 +4,11 @@ fn ready(context: ()) -> bool {
     true
 }
 
-fn step(mut context: (), mut work: runner.WireWork, take input: runner.ServiceInput) -> Result[
-    Option[runner.Frame], u16] {
+fn step(
+    mut context: (),
+    mut work: runner.WireWork,
+    take input: runner.ServiceInput,
+) -> Result[Option[runner.Frame], u16] {
     match take input {
         WClient(Send(sub, None, take arg), _) => {
             let stream = store.StreamId(t: 0u64, n: int.widen(sub))
@@ -36,15 +39,26 @@ fn finish(mut context: ()) -> Option[runner.PubIn] {
 }
 
 fn service() -> runner.Service[()] {
-    runner.Service(context: (), step: step, ready: ready, finish: finish, check: inspect,
-        retirement: None, flush_subscriptions: fn(mut context: (), mut work: runner.WireWork) ->
-        List[runner.PubIn] {
-        list.new()
-    })
+    runner.Service(
+        context: (),
+        step: step,
+        ready: ready,
+        finish: finish,
+        check: inspect,
+        retirement: None,
+        flush_subscriptions: fn(mut context: (), mut work: runner.WireWork) -> List[runner.PubIn] {
+            list.new()
+        },
+    )
 }
 
-fn run(n: Net, tasks: Tasks, clock: Clock, out: Stdout, take config: runner.WireConfig) -> Result[
-    (), Exit] waits {
+fn run(
+    n: Net,
+    tasks: Tasks,
+    clock: Clock,
+    out: Stdout,
+    take config: runner.WireConfig,
+) -> Result[(), Exit] waits {
     let mut c = take config
     c.n_pool = 16777216u64
     let listener = match host.listen(n, std.net.localhost(0u16), 128u16) {
@@ -58,11 +72,23 @@ fn run(n: Net, tasks: Tasks, clock: Clock, out: Stdout, take config: runner.Wire
     }
     let mail = result.unwrap(runner.mailbox(64u64, RowsOnly))
     let to_publisher = runner.post(mail)
-    let result = runner.serve_wire(take listener, tasks, clock, to_publisher, c, 16u64, list.new(),
-        0u64, service, fn(mut context: (), take plan: runner.ServiceAllocation) -> Result[
-        runner.ServicePlan, u16] {
-        Error(1013u16)
-    })
+    let result = runner.serve_wire(
+        take listener,
+        tasks,
+        clock,
+        to_publisher,
+        c,
+        16u64,
+        list.new(),
+        0u64,
+        service,
+        fn(
+            mut context: (),
+            take plan: runner.ServiceAllocation,
+        ) -> Result[runner.ServicePlan, u16] {
+            Error(1013u16)
+        },
+    )
     match result {
         Ok(()) => Ok(()),
         Error(_) => Error(Exit(status: 1u8))

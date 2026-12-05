@@ -1,32 +1,57 @@
 // `appended` appends of 48 bytes in a Tiered Log whose tree the cut emits Cold.
-fn l87_cold_log(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64, appended: u64, width: u64) ->
-    Result[Log[Bytes], Error] waits {
+fn l87_cold_log(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    floor: u64,
+    appended: u64,
+    width: u64,
+) -> Result[Log[Bytes], Error] waits {
     l87_cold_log_padded(d, c, r, tasks, floor, appended, width, false)
 }
 
 // With `padded`, the schema also declares the Memory table "padding": a store
 // holding a Tiered collection refuses any later Migrate (§13.10).
-fn l87_cold_log_padded(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64, appended: u64,
-    width: u64, padded: bool) -> Result[Log[Bytes], Error] waits {
+fn l87_cold_log_padded(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    floor: u64,
+    appended: u64,
+    width: u64,
+    padded: bool,
+) -> Result[Log[Bytes], Error] waits {
     let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let mut declaring = declare(db, Migrate)?
     let events = declare_log(mut declaring, "events", std.codec.of_bytes(), Forever)?
     if padded {
-        let padding = declare_table(mut declaring, "padding", std.codec.key_u64(),
-            std.codec.of_bytes())?
+        let padding = declare_table(
+            mut declaring,
+            "padding",
+            std.codec.key_u64(),
+            std.codec.of_bytes(),
+        )?
         let _ = finish(mut declaring, take padding)?
     }
     let _ = seal(mut db, take declaring)?
     let fixture: Log[Bytes] = clone(events)
-    let Committed(_) = run(mut db, None, copy_env((fixture, appended, width)), fn(mut tx: Tx, env: (
-        Log[Bytes], u64, u64)) -> Result[(), Error] {
-        for seq in 0u64 .. env.1 {
-            let mut body: Bytes = list.with_capacity(env.2)
-            list.fill(mut body, env.2, int.truncate(seq))
-            let _ = append(mut tx, env.0, body)?
-        }
-        Ok(())
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        None,
+        copy_env((fixture, appended, width)),
+        fn(mut tx: Tx, env: (Log[Bytes], u64, u64)) -> Result[(), Error] {
+            for seq in 0u64 .. env.1 {
+                let mut body: Bytes = list.with_capacity(env.2)
+                list.fill(mut body, env.2, int.truncate(seq))
+                let _ = append(mut tx, env.0, body)?
+            }
+            Ok(())
+        },
+    )? else {
         fail("L87: fixture appends did not commit")
     }
     let id = failure_result_from_rep(catalog.prefix(events.binding.id))?
@@ -36,18 +61,38 @@ fn l87_cold_log_padded(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64, ap
             fail("L87: the fixture has no Log")
         }
         let limits = pager.descriptor_bounds(before)
-        (arc.share(here), failure_result_from_rep(pages.log_record(here, limits.first, limits.next,
-            ResidentTiered))?)
+        (
+            arc.share(here),
+            failure_result_from_rep(pages.log_record(
+                here,
+                limits.first,
+                limits.next,
+                ResidentTiered,
+            ))?,
+        )
     }
     if page_layout.level(page_layout.image_of(root)) == 0 {
         fail("L87: the fixture Log must span more than one leaf")
     }
     let mut draw = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?
     let first = draw
-    failure_result_from_rep(pages.page_result(page_layout.insert(mut tree.root, id, descriptor,
-        Some(arc.share(root)), tree.inline, first, mut draw)))?
-    failure_result_from_rep(pages.page_result(page_layout.install_tiered_root(mut tree.root, id,
-        HotPage(take root), mut draw)))?
+    failure_result_from_rep(pages
+        .page_result(page_layout.insert(
+        mut tree.root,
+        id,
+        descriptor,
+        Some(arc.share(root)),
+        tree.inline,
+        first,
+        mut draw,
+    )))?
+    failure_result_from_rep(pages
+        .page_result(page_layout.install_tiered_root(
+        mut tree.root,
+        id,
+        HotPage(take root),
+        mut draw,
+    )))?
     pages.set_head_collection(mut db.holders, 0u64, take tree)
     pages.set_next_node(mut db.holders, draw - 1)
     let _ = checkpoint(mut db)?
@@ -57,18 +102,30 @@ fn l87_cold_log_padded(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64, ap
 
 // The Cold root's first child, read from its class-3 pack: the leaf a floor
 // past that child's last row detaches, and the floor that does it.
-fn l87_first_leaf(d: Dir, db: Db, collection: u32) -> Result[(page_layout.PagePtr, u64),
-    Error] waits {
+fn l87_first_leaf(
+    d: Dir,
+    db: Db,
+    collection: u32,
+) -> Result[(page_layout.PagePtr, u64), Error] waits {
     let id = failure_result_from_rep(catalog.prefix(collection))?
-    let Some((ColdPage(root), _)) = page_layout.collection_slot(pages.holder_heads(
-        db.holders)[0u64].roots.collections.root, id) else {
+    let Some(
+        (ColdPage(root), _),
+    ) = page_layout.collection_slot(
+        pages.holder_heads(db.holders)[0u64].roots.collections.root,
+        id,
+    ) else {
         fail("L87: the cut must leave the Log root Cold")
     }
     let path = failure_result_from_rep(manifest.paged_pack_path(root.pack))?
     let wire = failure_result_from_rep(manifest.disk_read_file(d, path, 1048576))?
-    let frame = failure_result_from_rep(manifest.read_tiered_frame(path, store_key_to_rep(db.store),
-        TieredPage(root), wire, 0, failure_result_from_rep(catalog.stamp_after(
-        pages.holder_next_node(db.holders)))?))?
+    let frame = failure_result_from_rep(manifest.read_tiered_frame(
+        path,
+        store_key_to_rep(db.store),
+        TieredPage(root),
+        wire,
+        0,
+        failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?,
+    ))?
     let page = manifest.fold_page(frame)
     let Some(ColdPage(leaf)) = page_layout.child_slot(page, 0) else {
         fail("L87: the root's first child is a Cold leaf")
@@ -90,11 +147,15 @@ fn l87_queue(db: Db) -> Result[List[(u64, manifest.DeferredFree)], Error] {
         let seq: u64 = list.word_be(row.key, 0)
         let owner: u32 = list.word_le(row.value, 1)
         let target: format.TieredTarget = if row.value[0u64] == 0 {
-            TieredPage(page_layout.decode_ptr(list.slice(row.value, 5, 41)) ?=> |_| Missing(
-                "L87 queued Page row"))
+            TieredPage(
+                page_layout.decode_ptr(list.slice(row.value, 5, 41))
+                    ?=> |_| Missing("L87 queued Page row"),
+            )
         } else {
-            TieredBlob(page_layout.decode_ref(list.slice(row.value, 5, 47)) ?=> |_| Missing(
-                "L87 queued Blob row"))
+            TieredBlob(
+                page_layout.decode_ref(list.slice(row.value, 5, 47))
+                    ?=> |_| Missing("L87 queued Blob row"),
+            )
         }
         list.push(mut rows, (seq, manifest.DeferredFree(branch_id: owner, target: take target)))
     }
@@ -132,8 +193,9 @@ fn drain_directory(d: Dir, mut db: Db) -> Result[List[u64], Error] waits {
         let current = drain_pack_sizes(d)?
         let page_ptrs = disk_state(db).packs
         let (queued, _) = page_layout.totals(manifest.pack_lists(page_ptrs).deferred)
-        if current == previous && queued == 0 && map.len(pager.disk_compaction(disk_state(
-            db).tiered).probes) == 0 {
+        if current == previous
+            && queued == 0
+            && map.len(pager.disk_compaction(disk_state(db).tiered).probes) == 0 {
             return Ok(take current)
         }
         previous = take current
@@ -142,8 +204,12 @@ fn drain_directory(d: Dir, mut db: Db) -> Result[List[u64], Error] waits {
 }
 
 @test
-fn test_directory_drain_to_baseline(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_directory_drain_to_baseline(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let count_rows = 120u64
     let directory = disk_test_directory(d)
@@ -153,16 +219,24 @@ fn test_directory_drain_to_baseline(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     let before = snapshot(loaded)
     let (held, _) = fork(mut loaded, "retained", before)?
     let _ = checkpoint(mut loaded)?
-    let (lineage_rows, _) = page_layout.totals(manifest.pack_lists(disk_state(
-        loaded).packs).lineage)
+    let (
+        lineage_rows,
+        _,
+    ) = page_layout.totals(manifest.pack_lists(disk_state(loaded).packs).lineage)
     if lineage_rows == 0 {
         fail("drain fixture did not publish lineage")
     }
     let fixture: Log[Bytes] = clone(events)
-    let Committed(_) = run(mut loaded, Some(100000), copy_env((fixture, count_rows)), fn(mut tx: Tx,
-        input: (Log[Bytes], u64)) -> Result[(), Error] {
-        trim_before(mut tx, input.0, input.1)
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut loaded,
+        Some(100000),
+        copy_env((fixture, count_rows)),
+        fn(mut tx: Tx, input: (Log[Bytes], u64)) -> Result[(), Error] {
+            trim_before(mut tx, input.0, input.1)
+        },
+    )? else {
         fail("drain fixture did not trim its rows")
     }
     let _ = delete_branch(mut loaded, held)?
@@ -188,8 +262,8 @@ fn test_directory_drain_to_baseline(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     close(take fresh_db)?
     let (_, used) = read_page_manifest_file(directory)?
     let (_, baseline_manifest) = read_page_manifest_file(twin)?
-    if used.lineage != baseline_manifest.lineage || used.deferred_frees !=
-        baseline_manifest.deferred_frees {
+    if used.lineage != baseline_manifest.lineage
+        || used.deferred_frees != baseline_manifest.deferred_frees {
         fail("drain left lineage or deferred-free pages beyond the fresh twin")
     }
     if observed != baseline {
@@ -211,20 +285,42 @@ fn test_directory_drain_to_baseline(d: Dir, c: Clock, r: Random, tasks: Tasks) -
 // One Bucket Place under `prefix`: Tiered rows are read Cold and cut, then
 // every row is deleted and the Place cuts until reclaim has run. Returns the
 // pack keys the hint named after the read, none when hints are off.
-fn drain_bucket_place(d: Dir, model: s3.bucket.Bucket, r: Random, tasks: Tasks, prefix: String,
-    budget: u64) -> Result[List[String], Error] waits {
+fn drain_bucket_place(
+    d: Dir,
+    model: s3.bucket.Bucket,
+    r: Random,
+    tasks: Tasks,
+    prefix: String,
+    budget: u64,
+) -> Result[List[String], Error] waits {
     let row_count = 400u64
     let mut db = k7_open_at(model, tasks, r, disk_test_directory(d), budget, true, prefix)?
-    let (rows, aux) = law_pair(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes(), "aux",
-        std.codec.key_u64(), std.codec.of_bytes())?
+    let (
+        rows,
+        aux,
+    ) = law_pair(
+        mut db,
+        "rows",
+        std.codec.key_u64(),
+        std.codec.of_bytes(),
+        "aux",
+        std.codec.key_u64(),
+        std.codec.of_bytes(),
+    )?
     let fixture: Table[u64, Bytes] = clone(rows)
-    let Committed(_) = run(mut db, None, copy_env((fixture, row_count)), fn(mut tx: Tx, env: (Table[
-        u64, Bytes], u64)) -> Result[(), Error] {
-        for key in 0u64 .. env.1 {
-            put(mut tx, env.0, key, residency_value(key))?
-        }
-        Ok(())
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        None,
+        copy_env((fixture, row_count)),
+        fn(mut tx: Tx, env: (Table[u64, Bytes], u64)) -> Result[(), Error] {
+            for key in 0u64 .. env.1 {
+                put(mut tx, env.0, key, residency_value(key))?
+            }
+            Ok(())
+        },
+    )? else {
         fail("bucket drain: fixture puts did not commit")
     }
     set_residency(mut db, rows.id, Tiered)?
@@ -237,10 +333,24 @@ fn drain_bucket_place(d: Dir, model: s3.bucket.Bucket, r: Random, tasks: Tasks, 
     close(take reading)?
     let mut hinted: List[String] = list.new()
     if budget != 0 {
-        let mut probe = df_client_host(model.endpoint, model.time, tasks, "spare.test", 7002,
-            prefix, 1)?
-        let (_, take body) = s3.fetch(mut probe, "warm", list.with_capacity(pager.WARM_HINT_BYTES),
-            s3.deadline_after_ms(probe, DF_OP_MS))
+        let mut probe = df_client_host(
+            model.endpoint,
+            model.time,
+            tasks,
+            "spare.test",
+            7002,
+            prefix,
+            1,
+        )?
+        let (
+            _,
+            take body,
+        ) = s3.fetch(
+            mut probe,
+            "warm",
+            list.with_capacity(pager.WARM_HINT_BYTES),
+            s3.deadline_after_ms(probe, DF_OP_MS),
+        )
         let Some(named) = pager.tiered_warm_decode(body) else {
             fail("bucket drain: the holder stored no warm hint")
         }
@@ -251,13 +361,19 @@ fn drain_bucket_place(d: Dir, model: s3.bucket.Bucket, r: Random, tasks: Tasks, 
     let mut draining = k7_open_at(model, tasks, r, disk_test_directory(d), budget, false, prefix)?
     let _ = warmed(draining)
     let doomed: Table[u64, Bytes] = clone(rows)
-    let Committed(_) = run(mut draining, Some(100000000u64), copy_env((doomed, row_count)), fn(
-        mut tx: Tx, env: (Table[u64, Bytes], u64)) -> Result[(), Error] {
-        for key in 0u64 .. env.1 {
-            let _ = delete(mut tx, env.0, key)?
-        }
-        Ok(())
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut draining,
+        Some(100000000u64),
+        copy_env((doomed, row_count)),
+        fn(mut tx: Tx, env: (Table[u64, Bytes], u64)) -> Result[(), Error] {
+            for key in 0u64 .. env.1 {
+                let _ = delete(mut tx, env.0, key)?
+            }
+            Ok(())
+        },
+    )? else {
         fail("bucket drain: the deletes did not commit")
     }
     for _ in 0u64 .. 8 {
@@ -284,8 +400,12 @@ fn drain_bucket_packs(report: s3.sim.Report, prefix: String) -> List[u64] {
 // hinted Place keeps the packs its twin keeps, none of the packs its hint
 // named, and its hint.
 @test
-fn test_bucket_drain_with_warm_hint(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_bucket_drain_with_warm_hint(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let model = df_complete_expired_sim(tasks, c, 7121)
     let with_hint = drain_bucket_place(d, model, r, tasks, "dw/", 8388608)
     let without = drain_bucket_place(d, model, r, tasks, "dn/", 0)
@@ -314,16 +434,26 @@ fn test_bucket_drain_with_warm_hint(d: Dir, c: Clock, r: Random, tasks: Tasks) -
 // reading it and queues exactly that location for main. A second, idle cut
 // carries the queue unchanged, and a reopen reads it back from the MANIFEST.
 @test
-fn test_l87_fold_cut_queues_detached_leaf(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l87_fold_cut_queues_detached_leaf(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let events = l87_cold_log(d, c, r, tasks, floor, 120, 48)?
     let mut cold = open_funded(tasks, d, c, r, l87_options(floor, 0)?)?
     let (leaf, trim) = l87_first_leaf(d, cold, events.binding.id)?
-    let Committed(_) = run(mut cold, Some(100000), copy_env((events, trim)), fn(mut tx: Tx, env: (
-        Log[Bytes], u64)) -> Result[(), Error] {
-        trim_before(mut tx, env.0, env.1)
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut cold,
+        Some(100000),
+        copy_env((events, trim)),
+        fn(mut tx: Tx, env: (Log[Bytes], u64)) -> Result[(), Error] {
+            trim_before(mut tx, env.0, env.1)
+        },
+    )? else {
         fail("L87: the served trim of a Cold Tiered Log commits")
     }
     close(take cold)?
@@ -353,18 +483,28 @@ fn test_l87_fold_cut_queues_detached_leaf(d: Dir, c: Clock, r: Random, tasks: Ta
 // detaches the same leaf, leaves exactly that row, before and after reopen,
 // and the pin reads only the rows at or above the floor.
 @test
-fn test_l87_pin_materialization_adds_no_queue_row(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn test_l87_pin_materialization_adds_no_queue_row(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let appended = 120u64
     let events = l87_cold_log(d, c, r, tasks, floor, appended, 48)?
     let mut cold = open_funded(tasks, d, c, r, l87_options(floor, 0)?)?
     let (leaf, trim) = l87_first_leaf(d, cold, events.binding.id)?
     let trimmed: Log[Bytes] = clone(events)
-    let Committed(_) = run(mut cold, Some(100000), copy_env((trimmed, trim)), fn(mut tx: Tx, env: (
-        Log[Bytes], u64)) -> Result[(), Error] {
-        trim_before(mut tx, env.0, env.1)
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut cold,
+        Some(100000),
+        copy_env((trimmed, trim)),
+        fn(mut tx: Tx, env: (Log[Bytes], u64)) -> Result[(), Error] {
+            trim_before(mut tx, env.0, env.1)
+        },
+    )? else {
         fail("L87: the served trim of a Cold Tiered Log commits")
     }
     close(take cold)?
@@ -417,8 +557,12 @@ fn test_l87_pin_materialization_adds_no_queue_row(d: Dir, c: Clock, r: Random, t
 // each lost frame lands in exactly one of the replaced and dropped lists,
 // and the leaves no read reached are queued in order (2207 #1).
 @test
-fn test_l87_live_trims_queue_detached_subtrees(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
-    (), Error] waits {
+fn test_l87_live_trims_queue_detached_subtrees(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let appended = 400u64
     let events = l87_cold_log(d, c, r, tasks, floor, appended, 48)?
@@ -426,16 +570,24 @@ fn test_l87_live_trims_queue_detached_subtrees(d: Dir, c: Clock, r: Random, task
     let collection = events.binding.id
     let (leaf, trim) = l87_first_leaf(d, db, collection)?
     let first_events: Log[Bytes] = clone(events)
-    let Committed(_) = run(mut db, Some(100000), copy_env((first_events, trim)), fn(mut tx: Tx,
-        env: (Log[Bytes], u64)) -> Result[(), Error] {
-        trim_before(mut tx, env.0, env.1)
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        Some(100000),
+        copy_env((first_events, trim)),
+        fn(mut tx: Tx, env: (Log[Bytes], u64)) -> Result[(), Error] {
+            trim_before(mut tx, env.0, env.1)
+        },
+    )? else {
         fail("L87: the served trim of a Cold Tiered Log commits")
     }
     let _ = checkpoint(mut db)?
     let id = failure_result_from_rep(catalog.prefix(collection))?
-    let root = match page_layout.collection_slot(pages.holder_heads(
-        db.holders)[0u64].roots.collections.root, id) {
+    let root = match page_layout.collection_slot(
+        pages.holder_heads(db.holders)[0u64].roots.collections.root,
+        id,
+    ) {
         Some((ColdPage(located), _)) => located,
         _ => fail("L87: the cut leaves the trimmed Log root Cold"),
     }
@@ -444,9 +596,14 @@ fn test_l87_live_trims_queue_detached_subtrees(d: Dir, c: Clock, r: Random, task
     {
         let path = failure_result_from_rep(manifest.paged_pack_path(root.pack))?
         let wire = failure_result_from_rep(manifest.disk_read_file(d, path, 1048576))?
-        let frame = failure_result_from_rep(manifest.read_tiered_frame(path, store_key_to_rep(
-            db.store), TieredPage(root), wire, 0, failure_result_from_rep(catalog.stamp_after(
-            pages.holder_next_node(db.holders)))?))?
+        let frame = failure_result_from_rep(manifest.read_tiered_frame(
+            path,
+            store_key_to_rep(db.store),
+            TieredPage(root),
+            wire,
+            0,
+            failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?,
+        ))?
         let page = manifest.fold_page(frame)
         let image = page_layout.image_of(page)
         if page_layout.level(image) != 1 || page_layout.count(image) < 3 {
@@ -461,10 +618,16 @@ fn test_l87_live_trims_queue_detached_subtrees(d: Dir, c: Clock, r: Random, task
     }
     close(take db)?
     db = open_funded(tasks, d, c, r, l87_options(floor, 0)?)?
-    let Committed(_) = run(mut db, Some(100000), copy_env((events, appended)), fn(mut tx: Tx, env: (
-        Log[Bytes], u64)) -> Result[(), Error] {
-        trim_before(mut tx, env.0, env.1)
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        Some(100000),
+        copy_env((events, appended)),
+        fn(mut tx: Tx, env: (Log[Bytes], u64)) -> Result[(), Error] {
+            trim_before(mut tx, env.0, env.1)
+        },
+    )? else {
         fail("L87: the whole-Log trim commits")
     }
     let mut dropped: List[page_layout.PagePtr] = list.new()
@@ -519,8 +682,8 @@ fn test_l87_live_trims_queue_detached_subtrees(d: Dir, c: Clock, r: Random, task
     let reopened = open_funded(tasks, d, c, r, l87_options(floor, 0)?)?
     let queued = l87_queue(reopened)?
     let expected = 1 + list.len(dropped)
-    if list.len(queued) != expected || manifest.pack_lists(disk_state(
-        reopened).packs).deferred_next != expected {
+    if list.len(queued) != expected
+        || manifest.pack_lists(disk_state(reopened).packs).deferred_next != expected {
         fail("L87: the queue holds the first leaf and every dropped page")
     }
     for at in 0u64 .. expected {
@@ -548,8 +711,12 @@ fn test_l87_live_trims_queue_detached_subtrees(d: Dir, c: Clock, r: Random, task
 // pack's `live` is its laid-out payload less each lost frame that no queue row
 // still names. After the last drain the queue reopens empty.
 @test
-fn test_l87_cuts_drain_queued_pages(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l87_cuts_drain_queued_pages(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let appended = 400u64
     let events = l87_cold_log(d, c, r, tasks, floor, appended, 1100)?
@@ -570,9 +737,14 @@ fn test_l87_cuts_drain_queued_pages(d: Dir, c: Clock, r: Random, tasks: Tasks) -
         walk += 1
         let path = failure_result_from_rep(manifest.paged_pack_path(ptr.pack))?
         let wire = failure_result_from_rep(manifest.disk_read_file(d, path, 4194304))?
-        let frame = failure_result_from_rep(manifest.read_tiered_frame(path, store_key_to_rep(
-            db.store), TieredPage(ptr), wire, 0, failure_result_from_rep(catalog.stamp_after(
-            pages.holder_next_node(db.holders)))?))?
+        let frame = failure_result_from_rep(manifest.read_tiered_frame(
+            path,
+            store_key_to_rep(db.store),
+            TieredPage(ptr),
+            wire,
+            0,
+            failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?,
+        ))?
         let page = manifest.fold_page(frame)
         let image = page_layout.image_of(page)
         for slot in 0u64 .. page_layout.count(image) {
@@ -593,7 +765,7 @@ fn test_l87_cuts_drain_queued_pages(d: Dir, c: Clock, r: Random, tasks: Tasks) -
         }
         page_total += int.widen(ptr.len)
     }
-    let blob_pack = blobs[0u64].1 .pack
+    let blob_pack = blobs[0u64].1.pack
     let mut blob_total = 0u64
     for (_, body) in blobs {
         if body.pack != blob_pack {
@@ -604,10 +776,16 @@ fn test_l87_cuts_drain_queued_pages(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     let page_laid = l69_pack_live(db, root.pack)
     let blob_laid = l69_pack_live(db, blob_pack)
     let trimmed: Log[Bytes] = clone(events)
-    let Committed(_) = run(mut db, Some(100000), copy_env((take trimmed, appended)), fn(mut tx: Tx,
-        env: (Log[Bytes], u64)) -> Result[(), Error] {
-        trim_before(mut tx, env.0, env.1)
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        Some(100000),
+        copy_env((take trimmed, appended)),
+        fn(mut tx: Tx, env: (Log[Bytes], u64)) -> Result[(), Error] {
+            trim_before(mut tx, env.0, env.1)
+        },
+    )? else {
         fail("L87: the whole-Log trim commits")
     }
     let dropped_rows = list.len(pager.dirty_cut(disk_state(db).tiered).dropped)
@@ -688,8 +866,8 @@ fn test_l87_cuts_drain_queued_pages(d: Dir, c: Clock, r: Random, tasks: Tasks) -
         if page_rows != int.saturating_sub(dropped_pages, allowed) {
             fail("L87: each cut drains its configured page budget")
         }
-        if l69_pack_live(db, root.pack) != page_laid - (page_total - page_kept) || l69_pack_live(db,
-            blob_pack) != blob_laid - (blob_total - blob_kept) {
+        if l69_pack_live(db, root.pack) != page_laid - (page_total - page_kept)
+            || l69_pack_live(db, blob_pack) != blob_laid - (blob_total - blob_kept) {
             fail("L87: a frame leaves live once, when it is filed or drained")
         }
         if list.len(queued) == 0 {
@@ -704,8 +882,9 @@ fn test_l87_cuts_drain_queued_pages(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     if manifest.pack_lists(disk_state(reopened).packs).deferred_next <= dropped_rows {
         fail("L87: a drained leaf queues its blobs")
     }
-    if list.len(l87_queue(reopened)?) != 0 || l69_pack_live(reopened, root.pack) != page_laid -
-        page_total || l69_pack_live(reopened, blob_pack) != blob_laid - blob_total {
+    if list.len(l87_queue(reopened)?) != 0
+        || l69_pack_live(reopened, root.pack) != page_laid - page_total
+        || l69_pack_live(reopened, blob_pack) != blob_laid - blob_total {
         fail("L87: the drained queue and both packs' live reopen")
     }
     close(take reopened)
@@ -733,8 +912,17 @@ fn test_l70_dirty_admission() -> Result[(), ()] {
     // 2 × 24 + 3 × 48 = 192.
     let mut blobs: List[format.TieredTarget] = list.new()
     list.push(mut blobs, TieredBlob(two))
-    list.push(mut blobs, TieredBlob(page_layout.BlobRef(stamp: 4, len: 900, checksum: 104, pack: 11,
-        offset: 1120, body: 0)))
+    list.push(
+        mut blobs,
+        TieredBlob(page_layout.BlobRef(
+            stamp: 4,
+            len: 900,
+            checksum: 104,
+            pack: 11,
+            offset: 1120,
+            body: 0,
+        )),
+    )
     let second = pager.TieredFreed(replaced: list.new(), dropped: take blobs)
     if let Error(_) = failure_result_from_rep(pager.reserve_tiered_commit(mut dirty, second, 200)) {
         return Error(())
@@ -744,8 +932,9 @@ fn test_l70_dirty_admission() -> Result[(), ()] {
     let mut more: List[manifest.ReplacedFrame] = list.new()
     list.push(mut more, manifest.replaced_page(three))
     let third = pager.TieredFreed(replaced: take more, dropped: list.new())
-    let Error(Full(Resident(refused))) = failure_result_from_rep(pager.reserve_tiered_commit(
-        mut dirty, third, 200)) else {
+    let Error(
+        Full(Resident(refused)),
+    ) = failure_result_from_rep(pager.reserve_tiered_commit(mut dirty, third, 200)) else {
         return Error(())
     }
     if refused.requested != 216 || refused.available != 200 {
@@ -755,29 +944,37 @@ fn test_l70_dirty_admission() -> Result[(), ()] {
         return Error(())
     }
     let published = view dirty.replaced[0u64]
-    if published.branch != 7 || list.len(published.frames) != 2 || published.frames[0u64] !=
-        manifest.ReplacedFrame(pack: 12, len: 72, stamp: 2) || published.frames[1u64] !=
-        manifest.ReplacedFrame(pack: 11, len: 1033, stamp: 1) {
+    if published.branch != 7
+        || list.len(published.frames) != 2
+        || published.frames[0u64] != manifest.ReplacedFrame(pack: 12, len: 72, stamp: 2)
+        || published.frames[1u64] != manifest.ReplacedFrame(pack: 11, len: 1033, stamp: 1) {
         return Error(())
     }
-    if dirty.dropped[0u64].branch_id != 7 || dirty.dropped[1u64].branch_id != 8 ||
-        dirty.dropped[2u64].branch_id != 8 {
+    if dirty.dropped[0u64].branch_id != 7
+        || dirty.dropped[1u64].branch_id != 8
+        || dirty.dropped[2u64].branch_id != 8 {
         return Error(())
     }
     Ok(())
 }
 
 fn l87_snapshot_root(s: Snapshot, collection: u32) -> Result[page_layout.PagePtr, Error] {
-    match page_layout.collection_slot(s.roots.collections.root, failure_result_from_rep(
-        catalog.prefix(collection))?) {
+    match page_layout.collection_slot(
+        s.roots.collections.root,
+        failure_result_from_rep(catalog.prefix(collection))?,
+    ) {
         Some((ColdPage(located), _)) => Ok(located),
         _ => fail("L87 (e2): a cut leaves every published root Cold"),
     }
 }
 
 // The class-3 frames a root reaches outside pack `old`, and their payload.
-fn l87_fresh_frames(d: Dir, db: Db, root: page_layout.PagePtr, old: u64) -> Result[(u64, u64),
-    Error] waits {
+fn l87_fresh_frames(
+    d: Dir,
+    db: Db,
+    root: page_layout.PagePtr,
+    old: u64,
+) -> Result[(u64, u64), Error] waits {
     let walk = compact_walk_from(d, db, root)?
     let mut fresh_pack = 0u64
     let mut payload_total = 0u64
@@ -800,24 +997,39 @@ fn l87_fresh_frames(d: Dir, db: Db, root: page_layout.PagePtr, old: u64) -> Resu
 fn l87_edit_on(mut db: Db, rows: Table[u64, Bytes], id: u32, edit: u8) -> Result[(), Error] waits {
     let fixture: Table[u64, Bytes] = clone(rows)
     let target = Branch(store: db.store, id)
-    let Committed(_) = run_on(mut db, target, Some(100000000), copy_env((fixture, edit)), fn(
-        mut tx: Tx, env: (Table[u64, Bytes], u8)) -> Result[(), Error] {
-        put(mut tx, env.0, 0, compact_value_of(0, env.1, 48))
-    })? else {
+    let Committed(
+        _,
+    ) = run_on(
+        mut db,
+        target,
+        Some(100000000),
+        copy_env((fixture, edit)),
+        fn(mut tx: Tx, env: (Table[u64, Bytes], u8)) -> Result[(), Error] {
+            put(mut tx, env.0, 0, compact_value_of(0, env.1, 48))
+        },
+    )? else {
         fail("L87 (e2): the edit of row 0 commits")
     }
     Ok(())
 }
 
-fn l87_reads_row(db: Db, s: Snapshot, rows: Table[u64, Bytes], edit: u8) -> Result[(),
-    Error] waits {
+fn l87_reads_row(
+    db: Db,
+    s: Snapshot,
+    rows: Table[u64, Bytes],
+    edit: u8,
+) -> Result[(), Error] waits {
     let read_handle = reader(db, VALUE_LIMIT + 1048576)?
     for key in 0u64 .. 160 {
-        let wanted = compact_value_of(key, if key == 0 {
-            edit
-        } else {
-            0u8
-        }, 48)
+        let wanted = compact_value_of(
+            key,
+            if key == 0 {
+                edit
+            } else {
+                0u8
+            },
+            48,
+        )
         if get(read_handle, s, rows, key)? != Some(wanted) {
             fail("L87 (e2): each holder reads its own row 0 and the shared rows")
         }
@@ -841,8 +1053,12 @@ fn l87_reads_row(db: Db, s: Snapshot, rows: Table[u64, Bytes], edit: u8) -> Resu
 // v2.105). Seeded bug `pin_keeps_capture_watermark`: the pin's pages sit at
 // or above `gamma`'s origin, so they count as its own and `live[q1]` drops.
 @test
-fn test_l87_each_promoted_holder_materializes_once(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn test_l87_each_promoted_holder_materializes_once(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let rows = compact_cold_table_of(d, c, r, tasks, floor, 160, 48)?
     let mut cold = open_funded(tasks, d, c, r, l69_options(floor)?)?
@@ -857,28 +1073,36 @@ fn test_l87_each_promoted_holder_materializes_once(d: Dir, c: Clock, r: Random, 
     let Some(held) = pinned(db, "history") else {
         fail("L87 (e2): the pin is published")
     }
-    let (pin_pack, pin_bytes) = l87_fresh_frames(d, db, l87_snapshot_root(held, rows.id)?,
-        original)?
+    let (
+        pin_pack,
+        pin_bytes,
+    ) = l87_fresh_frames(d, db, l87_snapshot_root(held, rows.id)?, original)?
     drop(take held)
     if l69_pack_live(db, pin_pack) != pin_bytes || l69_pack_live(db, original) != old_live {
         fail(
-            "L87 (e2): the pin's materialization is its own pack's live, and files nothing in pack 7")
+            "L87 (e2): the pin's materialization is its own pack's live, and files nothing in pack 7",
+        )
     }
     let (beta, _) = fork(mut db, "beta", s)?
     drop(take s)
     let forked = snapshot_of(db, beta)?
-    let (beta_pack, beta_bytes) = l87_fresh_frames(d, db, l87_snapshot_root(forked, rows.id)?,
-        original)?
+    let (
+        beta_pack,
+        beta_bytes,
+    ) = l87_fresh_frames(d, db, l87_snapshot_root(forked, rows.id)?, original)?
     drop(take forked)
-    if beta_pack == pin_pack || l69_pack_live(db, beta_pack) != beta_bytes || l69_pack_live(db,
-        pin_pack) != pin_bytes || l69_pack_live(db, original) != old_live {
+    if beta_pack == pin_pack
+        || l69_pack_live(db, beta_pack) != beta_bytes
+        || l69_pack_live(db, pin_pack) != pin_bytes
+        || l69_pack_live(db, original) != old_live {
         fail("L87 (e2): the fork materializes again into its own pack")
     }
     l87_edit_on(mut db, rows, beta.id, 2)?
     let _ = checkpoint(mut db)?
     for round in 0u64 .. 2 {
-        if l69_pack_live(db, beta_pack) != 0 || l69_pack_live(db, pin_pack) != pin_bytes ||
-            l69_pack_live(db, original) != old_live {
+        if l69_pack_live(db, beta_pack) != 0
+            || l69_pack_live(db, pin_pack) != pin_bytes
+            || l69_pack_live(db, original) != old_live {
             fail("L87 (e2): the fork's kill lowers only its own pack's live")
         }
         let Some(history) = pinned(db, "history") else {

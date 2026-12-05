@@ -26,7 +26,7 @@ type Choice = Empty | Pair(u8, u64)
 
 const ORIGIN: Point = Point(x: 2, y: 40)
 
-const PAIRS: Inline[(u8, u64), 3] =[(1, 7), (2, 11), (3, 13)]
+const PAIRS: Inline[(u8, u64), 3] = [(1, 7), (2, 11), (3, 13)]
 
 const CHOICE: Choice = Pair(3, 7)
 
@@ -34,15 +34,15 @@ const MAYBE: Option[u64] = Some(9)
 
 const NOTHING: Option[u64] = None
 
-const REPEATED: Inline[Point, 2] =[ORIGIN; 2]
+const REPEATED: Inline[Point, 2] = [ORIGIN; 2]
 
 const TUPLE: (u8, u64) = (ORIGIN.x, ORIGIN.y)
 
-const ZERO: Inline[u8, 0] =[]
+const ZERO: Inline[u8, 0] = []
 
-const LOOKUP: Inline[u16, 8] =[0, 3, 6, 9, 12, 15, 18, 21]
+const LOOKUP: Inline[u16, 8] = [0, 3, 6, 9, 12, 15, 18, 21]
 
-const FLOATS: Inline[f64, 2] =[1.0, 3.0]
+const FLOATS: Inline[f64, 2] = [1.0, 3.0]
 
 const PROJECTED: u64 = REPEATED[1].y + 2
 
@@ -99,9 +99,15 @@ fn short() -> bool {
 }
 
 pub fn main() -> Result[(), Exit] {
-    if fields() == 42u64 && choice() == 307u64 && optional() == 9u64 && copies() == 110u64 &&
-        repeated() == 40u64 && lookup(7) == 21u16 && projected() == 42u64 && float_bits() ==
-        4613937818241073152u64 && !short() {
+    if fields() == 42u64
+        && choice() == 307u64
+        && optional() == 9u64
+        && copies() == 110u64
+        && repeated() == 40u64
+        && lookup(7) == 21u16
+        && projected() == 42u64
+        && float_bits() == 4613937818241073152u64
+        && !short() {
         Ok(())
     } else {
         Error(Exit(status: 1))

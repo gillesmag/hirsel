@@ -49,10 +49,13 @@ fn sibling() -> u64 {
 
 fn callback() -> u64 {
     let mut p = Pair(a: [1; 4], b: 2)
-    read_after_call(p, scoped fn() -> u64 {
-        p.a[0] = 7
-        0
-    })
+    read_after_call(
+        p,
+        scoped fn() -> u64 {
+            p.a[0] = 7
+            0
+        },
+    )
 }
 
 fn field() -> u64 {

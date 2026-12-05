@@ -50,9 +50,22 @@ pub type PackCacheIndex: send {
 }
 
 pub fn pack_cache_index(cache: ObjectsCache) -> PackCacheIndex {
-    PackCacheIndex(cache, files: map.new(), spans: map.new(), small: tiered_fifo(),
-        main: tiered_fifo(), ghosts: tiered_fifo(), ghost_numbers: map.new(), pinned: list.new(),
-        serial: 1, used: 0, small_bytes: 0, generation: 0, synced: false, walks: 0)
+    PackCacheIndex(
+        cache,
+        files: map.new(),
+        spans: map.new(),
+        small: tiered_fifo(),
+        main: tiered_fifo(),
+        ghosts: tiered_fifo(),
+        ghost_numbers: map.new(),
+        pinned: list.new(),
+        serial: 1,
+        used: 0,
+        small_bytes: 0,
+        generation: 0,
+        synced: false,
+        walks: 0,
+    )
 }
 
 // Directory listings this index has made.
@@ -75,20 +88,25 @@ pub fn pack_cache_key(item: pages.HistoryRef, lo: u64, hi: u64) -> PackCacheKey 
 // `p-<seq>-<epoch>-<digest>` for a whole object, with `-<lo>-<hi>` for a span.
 pub fn pack_cache_name(key: PackCacheKey) -> Result[String, types.Failure] {
     let (seq, epoch, digest, lo, hi) = key
-    types.capacity(bound bytes 104 {
-        let mut path = string.with_capacity(104)
-        history_fill_key(mut path, "p-", pages.HistoryRef(seq, epoch, len: 0, digest))
-        if hi != PACK_CACHE_WHOLE {
-            string.push(mut path, "-\(lo)-\(hi)")
-        }
-        take path
-    })
+    types.capacity(
+        bound bytes 104 {
+            let mut path = string.with_capacity(104)
+            history_fill_key(mut path, "p-", pages.HistoryRef(seq, epoch, len: 0, digest))
+            if hi != PACK_CACHE_WHOLE {
+                string.push(mut path, "-\(lo)-\(hi)")
+            }
+            take path
+        },
+    )
 }
 
 fn pack_cache_parse(raw: Bytes, from: u64, end: u64) -> Option[PackCacheKey] {
     let width = end - from
-    if width < 60 || raw[from] != b'p' || raw[from + 1] != b'-' || raw[from + 22] != b'-' ||
-        raw[from + 43] != b'-' {
+    if width < 60
+        || raw[from] != b'p'
+        || raw[from + 1] != b'-'
+        || raw[from + 22] != b'-'
+        || raw[from + 43] != b'-' {
         return None
     }
     let Ok(seq) = int.parse_decimal_span(raw, from + 2, from + 22, PACK_CACHE_WHOLE) else {
@@ -135,8 +153,12 @@ fn pack_cache_parse(raw: Bytes, from: u64, end: u64) -> Option[PackCacheKey] {
 
 // The cached file that holds [lo, hi) of the object: the whole object first,
 // then the exact span, then any cached span [s, e) with s <= lo and hi <= e.
-pub fn pack_cache_covering(index: PackCacheIndex, item: pages.HistoryRef, lo: u64, hi: u64) ->
-    Option[PackCacheKey] {
+pub fn pack_cache_covering(
+    index: PackCacheIndex,
+    item: pages.HistoryRef,
+    lo: u64,
+    hi: u64,
+) -> Option[PackCacheKey] {
     let Some(held) = map.get(index.spans, (item.seq, item.epoch, item.digest)) else {
         return None
     }
@@ -168,11 +190,15 @@ pub fn pack_cache_bytes(index: PackCacheIndex, key: PackCacheKey) -> Option[u64]
 
 // A served read counts toward the file's S3-FIFO frequency, capped at 3.
 pub fn pack_cache_touch(mut index: PackCacheIndex, key: PackCacheKey) {
-    let _ = map.update(mut index.files, key, scoped fn(mut entry: PackCacheFile) {
-        if entry.frequency < 3 {
-            entry.frequency += 1
-        }
-    })
+    let _ = map.update(
+        mut index.files,
+        key,
+        scoped fn(mut entry: PackCacheFile) {
+            if entry.frequency < 3 {
+                entry.frequency += 1
+            }
+        },
+    )
 }
 
 // The pager pins every file its current batch reads or writes, so making room
@@ -202,18 +228,21 @@ pub fn pack_cache_forget(mut index: PackCacheIndex, key: PackCacheKey) {
     }
     let (seq, epoch, digest, lo, hi) = key
     let object = (seq, epoch, digest)
-    let emptied = map.update(mut index.spans, object, scoped fn(mut held: List[(u64, u64)]) ->
-        bool {
-        let mut at = 0u64
-        while at < list.len(held) limit list.len(held) {
-            if held[at] == (lo, hi) {
-                let _ = list.swap_remove(mut held, at)
-                break
+    let emptied = map.update(
+        mut index.spans,
+        object,
+        scoped fn(mut held: List[(u64, u64)]) -> bool {
+            let mut at = 0u64
+            while at < list.len(held) limit list.len(held) {
+                if held[at] == (lo, hi) {
+                    let _ = list.swap_remove(mut held, at)
+                    break
+                }
+                at += 1
             }
-            at += 1
-        }
-        list.len(held) == 0
-    })
+            list.len(held) == 0
+        },
+    )
     if emptied == Some(true) {
         let _ = map.remove(mut index.spans, object)
     }
@@ -245,16 +274,22 @@ fn pack_cache_ghost(mut index: PackCacheIndex, key: PackCacheKey) {
 
 // Records a published file of `size`. S3-FIFO admits a ghost key to main and
 // any other key to small. A key already indexed keeps its place.
-fn pack_cache_record(mut index: PackCacheIndex, key: PackCacheKey, size: u64) -> Result[(),
-    types.Failure] {
+fn pack_cache_record(
+    mut index: PackCacheIndex,
+    key: PackCacheKey,
+    size: u64,
+) -> Result[(), types.Failure] {
     let walk = index.walks
-    let previous = map.update(mut index.files, key, scoped fn(mut entry: PackCacheFile) -> (u64,
-        bool) {
-        let earlier = entry.size
-        entry.size = size
-        entry.walk = walk
-        (earlier, entry.small)
-    })
+    let previous = map.update(
+        mut index.files,
+        key,
+        scoped fn(mut entry: PackCacheFile) -> (u64, bool) {
+            let earlier = entry.size
+            entry.size = size
+            entry.walk = walk
+            (earlier, entry.small)
+        },
+    )
     if let Some((earlier, small)) = previous {
         index.used = index.used - earlier + size
         if small {
@@ -268,13 +303,17 @@ fn pack_cache_record(mut index: PackCacheIndex, key: PackCacheKey, size: u64) ->
         return Error(Full(Allocation(Capacity(requested: 1, available: 0))))
     }
     // Each table grows inside the index's byte bound.
-    let files = types.capacity(bound bytes PACK_CACHE_INDEX_BYTES {
-        map.try_reserve(mut index.files, 1)
-    })?
+    let files = types.capacity(
+        bound bytes PACK_CACHE_INDEX_BYTES {
+            map.try_reserve(mut index.files, 1)
+        },
+    )?
     types.capacity(files)?
-    let spans = types.capacity(bound bytes PACK_CACHE_INDEX_BYTES {
-        map.try_reserve(mut index.spans, 1)
-    })?
+    let spans = types.capacity(
+        bound bytes PACK_CACHE_INDEX_BYTES {
+            map.try_reserve(mut index.spans, 1)
+        },
+    )?
     types.capacity(spans)?
     let ghost = map.contains(index.ghost_numbers, key)
     if ghost {
@@ -285,12 +324,15 @@ fn pack_cache_record(mut index: PackCacheIndex, key: PackCacheKey, size: u64) ->
     if !map.contains(index.spans, object) {
         map.insert(mut index.spans, object, list.new())
     }
-    let added = map.update(mut index.spans, object, scoped fn(mut held: List[(u64, u64)]) -> Result[
-        (), Capacity] {
-        list.try_reserve(mut held, 1)?
-        list.push(mut held, (lo, hi))
-        Ok(())
-    })
+    let added = map.update(
+        mut index.spans,
+        object,
+        scoped fn(mut held: List[(u64, u64)]) -> Result[(), Capacity] {
+            list.try_reserve(mut held, 1)?
+            list.push(mut held, (lo, hi))
+            Ok(())
+        },
+    )
     if let Some(Error(problem)) = added {
         return Error(Full(Allocation(problem)))
     }
@@ -356,12 +398,16 @@ pub fn pack_cache_evict(mut index: PackCacheIndex) -> Result[bool, types.Failure
             if promote {
                 index.small_bytes -= size
             }
-            let _ = map.update(mut index.files, key, scoped fn(mut file: PackCacheFile) {
-                file.small = false
-                if !promote && !pinned {
-                    file.frequency -= 1
-                }
-            })
+            let _ = map.update(
+                mut index.files,
+                key,
+                scoped fn(mut file: PackCacheFile) {
+                    file.small = false
+                    if !promote && !pinned {
+                        file.frequency -= 1
+                    }
+                },
+            )
             list.push(mut index.main.queue, (key, serial))
             continue
         }
@@ -382,8 +428,11 @@ pub fn pack_cache_evict(mut index: PackCacheIndex) -> Result[bool, types.Failure
 
 // Evicts until `width` more bytes fit beside the files and `reserved` staged
 // bytes. False when the pinned files leave no room.
-pub fn pack_cache_make_room(mut index: PackCacheIndex, width: u64, reserved: u64) -> Result[bool,
-    types.Failure] waits {
+pub fn pack_cache_make_room(
+    mut index: PackCacheIndex,
+    width: u64,
+    reserved: u64,
+) -> Result[bool, types.Failure] waits {
     let Some(limit) = int.checked_sub(index.cache.capacity_bytes, reserved) else {
         return Ok(false)
     }
@@ -433,8 +482,9 @@ fn pack_cache_walk(mut index: PackCacheIndex) -> Result[(), types.Failure] waits
             let File = status.kind else {
                 continue
             }
-            if !map.contains(index.files, key) && map.len(index.files) >= PACK_CACHE_FILES &&
-                !pack_cache_evict(mut index)? {
+            if !map.contains(index.files, key)
+                && map.len(index.files) >= PACK_CACHE_FILES
+                && !pack_cache_evict(mut index)? {
                 manifest.disk_io(host.remove(d, name))?
                 continue
             }
@@ -512,7 +562,10 @@ pub fn pack_cache_bump(mut index: PackCacheIndex) -> Result[(), types.Failure] w
 }
 
 // Under the mutation lock: records a file this owner just published.
-pub fn pack_cache_published(mut index: PackCacheIndex, key: PackCacheKey, size: u64) -> Result[(),
-    types.Failure] {
+pub fn pack_cache_published(
+    mut index: PackCacheIndex,
+    key: PackCacheKey,
+    size: u64,
+) -> Result[(), types.Failure] {
     pack_cache_record(mut index, key, size)
 }

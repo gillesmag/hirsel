@@ -17,8 +17,17 @@ fn word(mut raw: Bytes, x: u64) {
 
 // A span record as the sink drains it: header, end stamp, start stamp, span id, the W3C context,
 // the parent id, the kind, extra bytes, then zeros to a whole word.
-fn span(mut raw: Bytes, name: u64, start: u64, end: u64, id: u8, flags: u8, parent: u8, kind: u8,
-    extra: Bytes) {
+fn span(
+    mut raw: Bytes,
+    name: u64,
+    start: u64,
+    end: u64,
+    id: u8,
+    flags: u8,
+    parent: u8,
+    kind: u8,
+    extra: Bytes,
+) {
     let len = 16 + 34 + list.len(extra)
     word(mut raw, 2 | (len << 16) | (name << 32))
     word(mut raw, end)
@@ -32,11 +41,14 @@ fn span(mut raw: Bytes, name: u64, start: u64, end: u64, id: u8, flags: u8, pare
     }
     list.push(mut raw, flags)
     for i in 0u8 .. 8 {
-        list.push(mut raw, if parent == 0 {
-            0
-        } else {
-            parent + i
-        })
+        list.push(
+            mut raw,
+            if parent == 0 {
+                0
+            } else {
+                parent + i
+            },
+        )
     }
     list.push(mut raw, kind)
     for b in extra {
@@ -90,8 +102,12 @@ fn l9_one_histogram() -> Result[(), ()] {
     cells[9] = 1
     let mut w = otlp.writer(4096)
     let frame = otlp.begin(mut w, service())
-    otlp.histogram(mut w, "name.4", otlp.Point(start_ns: 1699999990000000000, time_ns: WALL,
-        process: otlp.UNIT, sink: 0), cells)
+    otlp.histogram(
+        mut w,
+        "name.4",
+        otlp.Point(start_ns: 1699999990000000000, time_ns: WALL, process: otlp.UNIT, sink: 0),
+        cells,
+    )
     otlp.finish(mut w, frame)
     let expected =
         b"\x0a\x80\x01\x0a\x17\x0a\x15\x0a\x0c\x73\x65\x72\x76\x69\x63\x65\x2e\x6e\x61\x6d\x65\x12\x05\x0a\x03\x73\x76\x63\x12\x65\x0a\x08\x0a\x06\x68\x69\x72\x73\x65\x6c\x12\x59\x0a\x06\x6e\x61\x6d\x65\x2e\x34\x1a\x02\x6e\x73\x52\x4b\x0a\x47\x0a\x0a\x0a\x04\x73\x69\x6e\x6b\x12\x02\x18\x00\x11\x00\x1c\x1e\xe2\xfb\x9c\x97\x17\x19\x00\x00\x2a\x36\xfe\x9c\x97\x17\x21\x05\x00\x00\x00\x00\x00\x00\x00\x29\x00\x00\x00\x00\x00\xc0\x5a\x40\x39\x01\x00\x00\x00\x00\x00\x00\x00\x42\x0c\x08\x01\x12\x08\x01\x00\x02\x00\x00\x00\x00\x01\x10\x02"
@@ -233,7 +249,7 @@ fn l10_one_batch() -> Result[(), ()] {
 fn two_sinks() -> exporter.Own {
     let mut o = exporter.own()
     // Two live regions with one sink each and a closed region between them.
-    for (transfer, at) in[(7u64, 0u64), (0u64, 1u64), (9u64, 2u64)] {
+    for (transfer, at) in [(7u64, 0u64), (0u64, 1u64), (9u64, 2u64)] {
         list.push(mut o.transfers, transfer)
         list.push(mut o.base, at)
         list.push(mut o.width, 1u64)
@@ -255,7 +271,7 @@ fn l10_telemetry_busy_sinks_take_turns() -> Result[(), ()] {
         chunk[0] = int.narrow(slot)
         4096
     }
-    for slot in[0u8, 2u8, 0u8, 2u8] {
+    for slot in [0u8, 2u8, 0u8, 2u8] {
         exporter.fill(mut b, mut o, drain)
         assert(list.len(b.raw) == 4096 && b.raw[0] == slot)
     }

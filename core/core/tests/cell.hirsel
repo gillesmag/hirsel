@@ -86,18 +86,22 @@ fn reread_after_helper_write() -> u64 {
 // taken, and the list stays the caller's.
 // expect: run node_charge_exact_and_one_below() = true
 fn node_charge_exact_and_one_below() -> bool {
-    let fits = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 24 {
-            let c: Cell[List[u64]] = cell.new(list.new())
-            list.len(cell.into_inner(take c))
-        }
-    })
-    let below = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 23 {
-            let c: Cell[List[u64]] = cell.new(list.new())
-            list.len(cell.into_inner(take c))
-        }
-    })
+    let fits = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 24 {
+                let c: Cell[List[u64]] = cell.new(list.new())
+                list.len(cell.into_inner(take c))
+            }
+        },
+    )
+    let below = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 23 {
+                let c: Cell[List[u64]] = cell.new(list.new())
+                list.len(cell.into_inner(take c))
+            }
+        },
+    )
     let admitted = match take fits {
         Ok(Ok(Ok(0))) => true,
         _ => false,
@@ -112,25 +116,31 @@ fn node_charge_exact_and_one_below() -> bool {
 // MEM-24: a bool payload's node is 8 bytes and a unit payload's is 0.
 // expect: run small_nodes() = true
 fn small_nodes() -> bool {
-    let flag = isolate(fn() -> Result[bool, Capacity] {
-        bound bytes 8 {
-            let c = cell.new(true)
-            cell.set(c, false)
-            cell.into_inner(take c)
-        }
-    })
-    let unit = isolate(fn() -> Result[(), Capacity] {
-        bound bytes 0 {
-            let c = cell.new(())
-            cell.set(c, ())
-            cell.into_inner(take c)
-        }
-    })
-    let short = isolate(fn() -> Result[bool, Capacity] {
-        bound bytes 7 {
-            cell.into_inner(cell.new(true))
-        }
-    })
+    let flag = isolate(
+        fn() -> Result[bool, Capacity] {
+            bound bytes 8 {
+                let c = cell.new(true)
+                cell.set(c, false)
+                cell.into_inner(take c)
+            }
+        },
+    )
+    let unit = isolate(
+        fn() -> Result[(), Capacity] {
+            bound bytes 0 {
+                let c = cell.new(())
+                cell.set(c, ())
+                cell.into_inner(take c)
+            }
+        },
+    )
+    let short = isolate(
+        fn() -> Result[bool, Capacity] {
+            bound bytes 7 {
+                cell.into_inner(cell.new(true))
+            }
+        },
+    )
     let f = match take flag {
         Ok(Ok(Ok(false))) => true,
         _ => false,
@@ -213,19 +223,23 @@ fn filled_then_dropped() -> bool {
 // turn only if the first is fully refunded; a second 24-byte node fits after into_inner.
 // expect: run node_refunded() = true
 fn node_refunded() -> bool {
-    let dropped = isolate(fn() -> Result[bool, Capacity] {
-        bound bytes 56 {
-            filled_then_dropped() && filled_then_dropped()
-        }
-    })
-    let extracted = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 24 {
-            let a: Cell[List[u64]] = cell.new(list.new())
-            let first = list.len(cell.into_inner(take a))
-            let b: Cell[List[u64]] = cell.new(list.new())
-            first + list.len(cell.into_inner(take b))
-        }
-    })
+    let dropped = isolate(
+        fn() -> Result[bool, Capacity] {
+            bound bytes 56 {
+                filled_then_dropped() && filled_then_dropped()
+            }
+        },
+    )
+    let extracted = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 24 {
+                let a: Cell[List[u64]] = cell.new(list.new())
+                let first = list.len(cell.into_inner(take a))
+                let b: Cell[List[u64]] = cell.new(list.new())
+                first + list.len(cell.into_inner(take b))
+            }
+        },
+    )
     let d = match take dropped {
         Ok(Ok(Ok(true))) => true,
         _ => false,

@@ -31,8 +31,13 @@ pub fn resize(pool: Pool, capacity: u64) -> Result[Pool, reservation.Error] {
 }
 
 /// Completed requires the owner's evidence that the confirmed work has ended.
-pub fn transition(pool: Pool, previous: Option[Row], terms: reservation.Terms, command: Command,
-    now_ms: u64) -> Result[Change, reservation.Error] {
+pub fn transition(
+    pool: Pool,
+    previous: Option[Row],
+    terms: reservation.Terms,
+    command: Command,
+    now_ms: u64,
+) -> Result[Change, reservation.Error] {
     if terms.side != (Debit : reservation.Side) {
         return Error(InvalidTerms)
     }
@@ -55,14 +60,25 @@ pub fn transition(pool: Pool, previous: Option[Row], terms: reservation.Terms, c
                 return Error(InvalidAccount)
             }
             let receipt = ReleaseReceipt(terms: clone(terms))
-            let next = Pool(free: pool.free + terms.amount, held: pool.held, active: pool.active -
-                terms.amount, capacity: pool.capacity)
-            Ok(Apply(next, Row(participant: clone(prior.participant), released: Some(clone(
-                receipt))), Completion(receipt)))
+            let next = Pool(
+                free: pool.free + terms.amount,
+                held: pool.held,
+                active: pool.active - terms.amount,
+                capacity: pool.capacity,
+            )
+            Ok(Apply(
+                next,
+                Row(participant: clone(prior.participant), released: Some(clone(receipt))),
+                Completion(receipt),
+            ))
         },
         Phase(phase) => {
-            let account = reservation.Account(available: pool.free, pending_debits: pool.held,
-                pending_credits: 0, limit: pool.capacity)
+            let account = reservation.Account(
+                available: pool.free,
+                pending_debits: pool.held,
+                pending_credits: 0,
+                limit: pool.capacity,
+            )
             let prior: Option[reservation.Row] = match previous {
                 Some(row) => Some(clone(row.participant)),
                 None => None
@@ -71,9 +87,16 @@ pub fn transition(pool: Pool, previous: Option[Row], terms: reservation.Terms, c
                 Replay(receipt) => Ok(Replay(Participant(clone(receipt)))),
                 Apply(next, row, receipt) => {
                     let active = pool.capacity - next.available - next.pending_debits
-                    Ok(Apply(Pool(free: next.available, held: next.pending_debits, active: active,
-                        capacity: pool.capacity), Row(participant: clone(row), released: None),
-                        Participant(clone(receipt))))
+                    Ok(Apply(
+                        Pool(
+                            free: next.available,
+                            held: next.pending_debits,
+                            active: active,
+                            capacity: pool.capacity,
+                        ),
+                        Row(participant: clone(row), released: None),
+                        Participant(clone(receipt)),
+                    ))
                 },
             }
         },

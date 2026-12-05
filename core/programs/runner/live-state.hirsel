@@ -5,13 +5,17 @@ pub fn budget_zero() -> Budget noalloc {
 }
 
 pub fn budget_add(a: Budget, b: Budget) -> Budget noalloc {
-    Budget(byte_count: int.saturating_add(a.byte_count, b.byte_count),
-        work: int.saturating_add(a.work, b.work))
+    Budget(
+        byte_count: int.saturating_add(a.byte_count, b.byte_count),
+        work: int.saturating_add(a.work, b.work),
+    )
 }
 
 pub fn budget_sub(a: Budget, b: Budget) -> Budget noalloc {
-    Budget(byte_count: int.saturating_sub(a.byte_count, b.byte_count),
-        work: int.saturating_sub(a.work, b.work))
+    Budget(
+        byte_count: int.saturating_sub(a.byte_count, b.byte_count),
+        work: int.saturating_sub(a.work, b.work),
+    )
 }
 
 pub fn budget_fits(required: Budget, available: Budget) -> bool noalloc {
@@ -20,16 +24,30 @@ pub fn budget_fits(required: Budget, available: Budget) -> bool noalloc {
 
 pub fn default_limits(source: credential.Credential) -> Limits {
     let workers = live_worker_cost(ACTOR_DEFAULT_BYTES, source)
-    Limits(workers, actor_bytes: ACTOR_DEFAULT_BYTES, command_slots: 64u64,
-        command_bytes: 1048576u64, page_slots: 64u64,
+    Limits(
+        workers,
+        actor_bytes: ACTOR_DEFAULT_BYTES,
+        command_slots: 64u64,
+        command_bytes: 1048576u64,
+        page_slots: 64u64,
         hard: Budget(byte_count: 2097152u64, work: 4096u64),
-        reserve: Budget(byte_count: 65536u64, work: 64u64), queue_intents_max: 1024u64,
-        queue_bytes_max: 8388608u64, queue_age_ms: 86400000u64, default_call_deadline_ms: 30000u32)
+        reserve: Budget(byte_count: 65536u64, work: 64u64),
+        queue_intents_max: 1024u64,
+        queue_bytes_max: 8388608u64,
+        queue_age_ms: 86400000u64,
+        default_call_deadline_ms: 30000u32,
+    )
 }
 
 pub fn default_access(take route: AccessRoute, take source: credential.Credential) -> Access {
-    Access(route: take route, socket: std.wsock.defaults(std.http_origin.native_origin()),
-        within_ms: 5000u64, credential: take source, storage: SessionMemory, auto_connect: true)
+    Access(
+        route: take route,
+        socket: std.wsock.defaults(std.http_origin.native_origin()),
+        within_ms: 5000u64,
+        credential: take source,
+        storage: SessionMemory,
+        auto_connect: true,
+    )
 }
 
 // Total upfront worker cost for a `live.Session`:
@@ -46,8 +64,10 @@ pub fn live_worker_cost(actor_bytes: u64, source: credential.Credential) -> clie
     client.WorkerBudget(tasks: 1u64 + children.tasks, byte_count: total_bytes)
 }
 
-pub fn admit_live_workers(limits: Limits, source: credential.Credential) -> Result[u64,
-    client.WorkerShortage] {
+pub fn admit_live_workers(
+    limits: Limits,
+    source: credential.Credential,
+) -> Result[u64, client.WorkerShortage] {
     let children = client.client_cost(source)
     let needed = live_worker_cost(limits.actor_bytes, source)
     client.admit_workers(needed, limits.workers)?
@@ -79,8 +99,9 @@ pub fn validate_limits(limits: Limits) -> Result[(), String] {
     if limits.hard.byte_count <= limits.reserve.byte_count {
         return Error(string.from("hard.byte_count must exceed reserve.byte_count"))
     }
-    if limits.queue_intents_max == 0u64 || limits.queue_bytes_max == 0u64 || limits.queue_age_ms ==
-        0u64 {
+    if limits.queue_intents_max == 0u64
+        || limits.queue_bytes_max == 0u64
+        || limits.queue_age_ms == 0u64 {
         return Error(string.from("queue limits must be > 0"))
     }
     Ok(())
@@ -109,8 +130,11 @@ pub fn frame_cost(frame: runner.Frame, encoded_len: u64) -> Budget noalloc {
         },
         Live(parts) => {
             for p in parts {
-                work += 1u64 + list.len(p.joined) + list.len(p.states) + list.len(p.msgs) +
-                    list.len(p.left)
+                work += 1u64
+                    + list.len(p.joined)
+                    + list.len(p.states)
+                    + list.len(p.msgs)
+                    + list.len(p.left)
             }
         },
         _ => (),
@@ -180,79 +204,137 @@ pub fn complete_operation(mut t: AttemptTracker, op: u64, attempt: u64) -> bool 
 }
 
 // Entry helper builders for bindings and tests.
-pub fn query_entry_meta[A: codec, R: codec](entry: client.ViewEntry[A, R], take row_checks: List[
-    runner.RowCheck]) -> EntryMeta {
+pub fn query_entry_meta[A: codec, R: codec](
+    entry: client.ViewEntry[A, R],
+    take row_checks: List[runner.RowCheck],
+) -> EntryMeta {
     let reply_codec: std.codec.Codec[R] = std.codec.of()
-    EntryMeta(key: client.view_entry_key(entry), kind: Query, recovery: None,
-        row_checks: take row_checks, validate_reply: fn(raw: Bytes) -> Result[(),
-        std.codec.DecodeError] {
-        std.codec.validate(reply_codec, raw)
-    }, validate_payload: None, is_returned_error: None)
+    EntryMeta(
+        key: client.view_entry_key(entry),
+        kind: Query,
+        recovery: None,
+        row_checks: take row_checks,
+        validate_reply: fn(raw: Bytes) -> Result[(), std.codec.DecodeError] {
+            std.codec.validate(reply_codec, raw)
+        },
+        validate_payload: None,
+        is_returned_error: None,
+    )
 }
 
-pub fn room_entry_meta[A: codec, R: codec](entry: client.ViewEntry[A, R], take row_checks: List[
-    runner.RowCheck]) -> EntryMeta {
+pub fn room_entry_meta[A: codec, R: codec](
+    entry: client.ViewEntry[A, R],
+    take row_checks: List[runner.RowCheck],
+) -> EntryMeta {
     let reply_codec: std.codec.Codec[R] = std.codec.of()
-    EntryMeta(key: client.view_entry_key(entry), kind: Room, recovery: None,
-        row_checks: take row_checks, validate_reply: fn(raw: Bytes) -> Result[(),
-        std.codec.DecodeError] {
-        std.codec.validate(reply_codec, raw)
-    }, validate_payload: None, is_returned_error: None)
+    EntryMeta(
+        key: client.view_entry_key(entry),
+        kind: Room,
+        recovery: None,
+        row_checks: take row_checks,
+        validate_reply: fn(raw: Bytes) -> Result[(), std.codec.DecodeError] {
+            std.codec.validate(reply_codec, raw)
+        },
+        validate_payload: None,
+        is_returned_error: None,
+    )
 }
 
-pub fn event_entry_meta[K: codec, R: codec, P: codec](entry: client.EventEntry[K, R, P],
-    take row_checks: List[runner.RowCheck]) -> EntryMeta {
+pub fn event_entry_meta[K: codec, R: codec, P: codec](
+    entry: client.EventEntry[K, R, P],
+    take row_checks: List[runner.RowCheck],
+) -> EntryMeta {
     let reply_codec: std.codec.Codec[R] = std.codec.of()
     let payload_codec: std.codec.Codec[P] = std.codec.of()
-    EntryMeta(key: client.event_entry_key(entry), kind: Event, recovery: None,
-        row_checks: take row_checks, validate_reply: fn(raw: Bytes) -> Result[(),
-        std.codec.DecodeError] {
-        std.codec.validate(reply_codec, raw)
-    }, validate_payload: Some(fn(raw: Bytes) -> Result[(), std.codec.DecodeError] {
-        std.codec.validate(payload_codec, raw)
-    }), is_returned_error: None)
+    EntryMeta(
+        key: client.event_entry_key(entry),
+        kind: Event,
+        recovery: None,
+        row_checks: take row_checks,
+        validate_reply: fn(raw: Bytes) -> Result[(), std.codec.DecodeError] {
+            std.codec.validate(reply_codec, raw)
+        },
+        validate_payload: Some(
+            fn(raw: Bytes) -> Result[(), std.codec.DecodeError] {
+                std.codec.validate(payload_codec, raw)
+            },
+        ),
+        is_returned_error: None,
+    )
 }
 
-pub fn transact_entry_meta[A: codec, R: codec, E: codec](entry: client.Callee[A, Result[R, E]],
-    recovery: runner.Recovery) -> EntryMeta {
+pub fn transact_entry_meta[A: codec, R: codec, E: codec](
+    entry: client.Callee[A, Result[R, E]],
+    recovery: runner.Recovery,
+) -> EntryMeta {
     let reply_codec: std.codec.Codec[Result[R, E]] = std.codec.of()
     let check_err_codec: std.codec.Codec[Result[R, E]] = std.codec.of()
-    EntryMeta(key: client.entry_key(entry), kind: Transact, recovery: Some(recovery),
-        row_checks: list.new(), validate_reply: fn(raw: Bytes) -> Result[(),
-        std.codec.DecodeError] {
-        std.codec.validate(reply_codec, raw)
-    }, validate_payload: None, is_returned_error: Some(fn(raw: Bytes) -> bool {
-        match std.codec.decode(check_err_codec, raw) {
-            Ok(Error(_)) => true,
-            _ => false,
-        }
-    }))
+    EntryMeta(
+        key: client.entry_key(entry),
+        kind: Transact,
+        recovery: Some(recovery),
+        row_checks: list.new(),
+        validate_reply: fn(raw: Bytes) -> Result[(), std.codec.DecodeError] {
+            std.codec.validate(reply_codec, raw)
+        },
+        validate_payload: None,
+        is_returned_error: Some(
+            fn(raw: Bytes) -> bool {
+                match std.codec.decode(check_err_codec, raw) {
+                    Ok(Error(_)) => true,
+                    _ => false,
+                }
+            },
+        ),
+    )
 }
 
-pub fn transact_raw_entry_meta[A: codec, R: codec](entry: client.Callee[A, R],
-    recovery: runner.Recovery) -> EntryMeta {
+pub fn transact_raw_entry_meta[A: codec, R: codec](
+    entry: client.Callee[A, R],
+    recovery: runner.Recovery,
+) -> EntryMeta {
     let reply_codec: std.codec.Codec[R] = std.codec.of()
-    EntryMeta(key: client.entry_key(entry), kind: Transact, recovery: Some(recovery),
-        row_checks: list.new(), validate_reply: fn(raw: Bytes) -> Result[(),
-        std.codec.DecodeError] {
-        std.codec.validate(reply_codec, raw)
-    }, validate_payload: None, is_returned_error: None)
+    EntryMeta(
+        key: client.entry_key(entry),
+        kind: Transact,
+        recovery: Some(recovery),
+        row_checks: list.new(),
+        validate_reply: fn(raw: Bytes) -> Result[(), std.codec.DecodeError] {
+            std.codec.validate(reply_codec, raw)
+        },
+        validate_payload: None,
+        is_returned_error: None,
+    )
 }
 
 pub fn compute_entry_meta[A: codec, R: codec](entry: client.Callee[A, R]) -> EntryMeta {
     let reply_codec: std.codec.Codec[R] = std.codec.of()
-    EntryMeta(key: client.entry_key(entry), kind: Compute, recovery: None, row_checks: list.new(),
+    EntryMeta(
+        key: client.entry_key(entry),
+        kind: Compute,
+        recovery: None,
+        row_checks: list.new(),
         validate_reply: fn(raw: Bytes) -> Result[(), std.codec.DecodeError] {
-        std.codec.validate(reply_codec, raw)
-    }, validate_payload: None, is_returned_error: None)
+            std.codec.validate(reply_codec, raw)
+        },
+        validate_payload: None,
+        is_returned_error: None,
+    )
 }
 
 pub fn granted_entry_meta[A: codec, R: codec](entry: client.Callee[A, R]) -> EntryMeta {
     let reply_codec: std.codec.Codec[R] = std.codec.of()
-    EntryMeta(key: client.entry_key(entry), kind: Granted, recovery: None, row_checks: list.new(),
+    EntryMeta(
+        key: client.entry_key(entry),
+        kind: Granted,
+        recovery: None,
+        row_checks: list.new(),
         validate_reply: fn(raw: Bytes) -> Result[(), std.codec.DecodeError] {
-        std.codec.validate(reply_codec, raw)
-    }, validate_payload: None, is_returned_error: None)
+            std.codec.validate(reply_codec, raw)
+        },
+        validate_payload: None,
+        is_returned_error: None,
+    )
 }
 
 pub fn entry_meta_keys(entries: List[EntryMeta]) -> List[Bytes] {
@@ -272,8 +354,14 @@ pub fn held_id[P: send](p: Held[P]) -> u64 noalloc {
     p.page_id
 }
 
-pub fn make_binding[B: shareable + send, P: send](take entries: List[EntryMeta], take initial: B,
-    take project: own[send] fn(B, take Unit, List[PendingIntent]) -> Result[(B, P),
-    std.codec.DecodeError]) -> Binding[B, P] {
+pub fn make_binding[B: shareable + send, P: send](
+    take entries: List[EntryMeta],
+    take initial: B,
+    take project: own[send] fn(
+        B,
+        take Unit,
+        List[PendingIntent],
+    ) -> Result[(B, P), std.codec.DecodeError],
+) -> Binding[B, P] {
     Binding(entries: take entries, initial: take initial, project: take project)
 }

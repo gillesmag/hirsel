@@ -16,24 +16,40 @@ fn throughput_number(argv: Args, index: u64) -> u64 {
     result.unwrap(int.parse(value))
 }
 
-fn throughput_desk(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSession, relay_to: Sender[
-    RoomRelayIn], relay_in: Receiver[RoomRelayIn], to_owner: Sender[WireEvent], grant: Grant,
-    sized: (RoomPolicy, u32)) -> RoomOwner {
+fn throughput_desk(
+    mut relay: RoomRelay,
+    rounds: Latest[RoundAt],
+    id: RoomSession,
+    relay_to: Sender[RoomRelayIn],
+    relay_in: Receiver[RoomRelayIn],
+    to_owner: Sender[WireEvent],
+    grant: Grant,
+    sized: (RoomPolicy, u32),
+) -> RoomOwner {
     let (policy, message) = sized
-    let link = RoomLink(policy, relay: channel.sender(relay_to), round_read: latest.handle(rounds),
-        max_message: int.widen(message), live_limit: int.widen(LIVE_MAX), hooks: room_hooks)
+    let link = RoomLink(
+        policy,
+        relay: channel.sender(relay_to),
+        round_read: latest.handle(rounds),
+        max_message: int.widen(message),
+        live_limit: int.widen(LIVE_MAX),
+        hooks: room_hooks,
+    )
     let mut owner = result.unwrap(room_owner(take link, id, to_owner))
     let check = fn(raw: Bytes) -> RoomCodecCheck {
         ValidRoomValue
     }
-    let req = RoomRequest(key: RoomKey(entry: 0u32, arg: list.new()), codec: RoomCodecs(
-        state: check, message: check), bounds: RoomBounds(peers: 2u32, spokes: 0u32,
-        state: STATE_MAX, message))
+    let req = RoomRequest(
+        key: RoomKey(entry: 0u32, arg: list.new()),
+        codec: RoomCodecs(state: check, message: check),
+        bounds: RoomBounds(peers: 2u32, spokes: 0u32, state: STATE_MAX, message),
+    )
     let caller = store.Caller(issuer: 2u8, subject: b"member")
     result.unwrap(room_owner_join(mut owner, 0u32, 1u64, take req, take caller))
     let mut grants = empty_room_grants()
-    grants.latest[0u64] = Some(RoomGrant(sub: 0u32, instance: 1u64, grant, member_epoch: 0u32,
-        publish_epoch: 0u32))
+    grants.latest[
+        0u64
+    ] = Some(RoomGrant(sub: 0u32, instance: 1u64, grant, member_epoch: 0u32, publish_epoch: 0u32))
     latest.publish(owner.grants, arc.new(take grants))
     while let Ok(take received_event) = channel.try_receive(relay_in) {
         room_relay_round(mut relay, rounds, take received_event)
@@ -77,20 +93,41 @@ pub fn room_throughput_main(argv: Args, input: Stdin, out: Stdout) -> Result[(),
     }
     let check = mode == "check"
     let ring = throughput_number(argv, 4u64)
-    let policy = result.unwrap(room_policy(RoomRelaySettings(room_msg_blocks: Some(64u64),
-        room_ring_bytes: Some(ring))))
+    let policy = result
+        .unwrap(room_policy(RoomRelaySettings(
+        room_msg_blocks: Some(64u64),
+        room_ring_bytes: Some(ring),
+    )))
     let sessions = watchers + 1u64
     let mut relay = room_relay_state(provide.random(0u64), 1048576u64, sessions)
     let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
-    let (relay_to, relay_in): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(sessions *
-        policy.relay_tokens)
+    let (
+        relay_to,
+        relay_in,
+    ): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(sessions * policy.relay_tokens)
     let (to_owner, _bells): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(sessions)
-    let mut sender = throughput_desk(mut relay, rounds, RoomSession(low: 0u64, high: 0u64),
-        relay_to, relay_in, to_owner, Join, (policy, message))
+    let mut sender = throughput_desk(
+        mut relay,
+        rounds,
+        RoomSession(low: 0u64, high: 0u64),
+        relay_to,
+        relay_in,
+        to_owner,
+        Join,
+        (policy, message),
+    )
     let mut owners: List[RoomOwner] = list.with_capacity(watchers)
     for i in 0u64 .. watchers {
-        let owner = throughput_desk(mut relay, rounds, RoomSession(low: i + 1u64, high: 0u64),
-            relay_to, relay_in, to_owner, Watch, (policy, message))
+        let owner = throughput_desk(
+            mut relay,
+            rounds,
+            RoomSession(low: i + 1u64, high: 0u64),
+            relay_to,
+            relay_in,
+            to_owner,
+            Watch,
+            (policy, message),
+        )
         list.push(mut owners, take owner)
     }
     let _ = throughput_take(mut sender, false)

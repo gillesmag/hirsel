@@ -21,22 +21,31 @@ pub type InstallRefusal: codec + send =
 
 fn open_deposed(problem: StartError) -> Option[(store.Claim, Option[store.Origin])] {
     match problem {
-        Open(Store(Superseded(actual, origin, _))) => Some((clone(actual), match origin {
-            Some(o) => Some(clone(o)),
-            None => None,
-        })),
+        Open(Store(Superseded(actual, origin, _))) => Some((
+            clone(actual),
+            match origin {
+                Some(o) => Some(clone(o)),
+                None => None,
+            },
+        )),
         _ => None,
     }
 }
 
-fn depose(mut serving: Option[Task[()]], hosting: Option[HostControl], actual: store.Claim,
-    origin: Option[store.Origin]) waits {
+fn depose(
+    mut serving: Option[Task[()]],
+    hosting: Option[HostControl],
+    actual: store.Claim,
+    origin: Option[store.Origin],
+) waits {
     if let Some(take handle) = replace(mut serving, None) {
         let _ = task.cancel_join(take handle)
     }
     if let Some(host) = hosting {
-        let _ = channel.send(host.answer,
-            PlaceDeposed(actual.epoch, clone(actual.holder), clone(origin)))
+        let _ = channel.send(
+            host.answer,
+            PlaceDeposed(actual.epoch, clone(actual.holder), clone(origin)),
+        )
         if let Ok(()) = channel.receive(host.sent) {}
     }
 }
@@ -60,8 +69,11 @@ type HostDelivery = HostFrame(HostCommand) | FrontRight(Socket)
 
 type HostControlRead = StaticFn[fn(mut ReadHalf, u64, bool) -> Option[HostDelivery] waits]
 
-fn read_control(mut input: ReadHalf, maximum: u64, _replace_front: bool) -> Option[
-    HostDelivery] waits {
+fn read_control(
+    mut input: ReadHalf,
+    maximum: u64,
+    _replace_front: bool,
+) -> Option[HostDelivery] waits {
     let Some(body) = read_frame(mut input, maximum, Never) else {
         return None
     }
@@ -71,8 +83,11 @@ fn read_control(mut input: ReadHalf, maximum: u64, _replace_front: bool) -> Opti
     }
 }
 
-fn read_reattach_control(mut input: ReadHalf, maximum: u64, replace_front: bool) -> Option[
-    HostDelivery] waits {
+fn read_reattach_control(
+    mut input: ReadHalf,
+    maximum: u64,
+    replace_front: bool,
+) -> Option[HostDelivery] waits {
     let Some(body) = read_frame(mut input, maximum, Never) else {
         return None
     }
@@ -117,8 +132,12 @@ fn send_len_bytes(mut output: WriteHalf, data: Bytes) -> bool waits {
     let mut offset = 0u64
     let total = 4u64 + list.len(data)
     while offset < total {
-        match host.send_pair(mut output, list.slice(count, std.order.min(offset, 4u64), 4u64),
-            list.slice(data, int.saturating_sub(offset, 4u64), list.len(data)), Never) {
+        match host.send_pair(
+            mut output,
+            list.slice(count, std.order.min(offset, 4u64), 4u64),
+            list.slice(data, int.saturating_sub(offset, 4u64), list.len(data)),
+            Never,
+        ) {
             Ok(n) if n > 0u64 => {
                 offset += n
             },
@@ -148,9 +167,19 @@ fn send_control(mut output: WriteHalf, host_result: HostReply) -> bool waits {
     }
     let width: u32 = int.narrow(total)
     match host_result {
-        PlaceOpened(PlaceReady(version: version, store_hi: store_hi, store_lo: store_lo,
-            release: release, ready_ns: ready_ns, ingress_sockets: ingress_sockets, read: read,
-            describe: desc, archive: receipt)) => {
+        PlaceOpened(
+            PlaceReady(
+                version: version,
+                store_hi: store_hi,
+                store_lo: store_lo,
+                release: release,
+                ready_ns: ready_ns,
+                ingress_sockets: ingress_sockets,
+                read: read,
+                describe: desc,
+                archive: receipt,
+            ),
+        ) => {
             let mut prefix: Bytes = list.with_capacity(32u64)
             std.codec.put_u32(mut prefix, width)
             std.codec.put_u32(mut prefix, 0u32)
@@ -168,8 +197,10 @@ fn send_control(mut output: WriteHalf, host_result: HostReply) -> bool waits {
             if let Error(_) = std.codec.encode(proof, mut trailer, receipt) {
                 return false
             }
-            send_bytes_all(mut output, at) && send_len_bytes(mut output, read) && send_len_bytes(
-                mut output, desc) && send_bytes_all(mut output, trailer)
+            send_bytes_all(mut output, at)
+                && send_len_bytes(mut output, read)
+                && send_len_bytes(mut output, desc)
+                && send_bytes_all(mut output, trailer)
         },
         PlaceCurrent(version, read) => {
             let mut prefix: Bytes = list.with_capacity(16u64)
@@ -184,13 +215,16 @@ fn send_control(mut output: WriteHalf, host_result: HostReply) -> bool waits {
             std.codec.put_u32(mut prefix, 2u32)
             send_bytes_all(mut output, prefix) && send_len_bytes(mut output, string.as_bytes(why))
         },
-        PlaceImported(hash, ImportedMigration(digest: digest, changes: changes,
-            plan_digest: plan_digest)) => {
+        PlaceImported(
+            hash,
+            ImportedMigration(digest: digest, changes: changes, plan_digest: plan_digest),
+        ) => {
             let mut prefix: Bytes = list.with_capacity(8u64)
             std.codec.put_u32(mut prefix, width)
             std.codec.put_u32(mut prefix, 4u32)
-            if !send_bytes_all(mut output, prefix) || !send_len_bytes(mut output, hash) ||
-                !send_len_bytes(mut output, digest) {
+            if !send_bytes_all(mut output, prefix)
+                || !send_len_bytes(mut output, hash)
+                || !send_len_bytes(mut output, digest) {
                 return false
             }
             let mut count: Bytes = list.with_capacity(4u64)
@@ -251,8 +285,9 @@ fn host_refusal(why: store.DeployError) -> String {
             push_describe_refusal(mut refusal, found, supported)
             take refusal
         },
-        Store(ValidationFailed(text)) | Store(WindowsBacked(text)) | Scratch(WindowsBacked(text)) =>
-            string.from(text),
+            Store(ValidationFailed(text))
+            | Store(WindowsBacked(text))
+            | Scratch(WindowsBacked(text)) => string.from(text),
         Store(_) => "Store",
         Scratch(_) => "Scratch",
         ExportMismatch => "ExportMismatch",
@@ -321,8 +356,13 @@ pub type RowApplication: send {
     done: Sender[Result[(), store.DeployError]]
 }
 
-fn apply_row_round(mut db: store.Db, attempt: Bytes, take checked: store.ValidatedRound,
-    image: Bytes, approved: Settlement) -> Result[(), store.DeployError] waits {
+fn apply_row_round(
+    mut db: store.Db,
+    attempt: Bytes,
+    take checked: store.ValidatedRound,
+    image: Bytes,
+    approved: Settlement,
+) -> Result[(), store.DeployError] waits {
     let _ = store.apply_round(mut db, take checked)?
     let settlement = match store.kept_settlement(db, "store.triggers.pending") {
         Ok(take rows) => verify_settlement(db, rows, image, approved),
@@ -334,8 +374,10 @@ fn apply_row_round(mut db: store.Db, attempt: Bytes, take checked: store.Validat
     take settlement
 }
 
-fn copy_row_advance(mut exported: store.Exported, take advanced: store.ExportRound) -> Result[
-    HostReply, store.DeployError] waits {
+fn copy_row_advance(
+    mut exported: store.Exported,
+    take advanced: store.ExportRound,
+) -> Result[HostReply, store.DeployError] waits {
     match take advanced {
         Tail(take tail) => {
             let at = store.tail_head(tail)
@@ -349,17 +391,25 @@ fn copy_row_advance(mut exported: store.Exported, take advanced: store.ExportRou
     }
 }
 
-fn host_rows(head: Sender[HeadInput], scratch: Dir, mut exported: Option[store.Exported],
-    approval: Option[(Bytes, Settlement)], body: Bytes) -> Result[HostReply,
-    store.DeployError] waits {
+fn host_rows(
+    head: Sender[HeadInput],
+    scratch: Dir,
+    mut exported: Option[store.Exported],
+    approval: Option[(Bytes, Settlement)],
+    body: Bytes,
+) -> Result[HostReply, store.DeployError] waits {
     if let Some(mut found) = exported {
         match decode_row_command(body) {
             Some(AdvanceRows(ms)) => {
                 let attempt: Bytes = clone(found.stamp.attempt)
-                let response = host_head(head, scoped fn(take done: Sender[Result[store.ExportRound,
-                    store.DeployError]]) -> Result[HeadInput, Capacity] {
-                    Ok(AdvanceRowExport(scratch, clone(attempt), ms, take done))
-                })
+                let response = host_head(
+                    head,
+                    scoped fn(
+                        take done: Sender[Result[store.ExportRound, store.DeployError]],
+                    ) -> Result[HeadInput, Capacity] {
+                        Ok(AdvanceRowExport(scratch, clone(attempt), ms, take done))
+                    },
+                )
                 let Some(take advanced) = take response else {
                     return Error(AttemptBusy)
                 }
@@ -370,12 +420,21 @@ fn host_rows(head: Sender[HeadInput], scratch: Dir, mut exported: Option[store.E
                     return Error(ExportMismatch)
                 }
                 let mut pending = Some(store.validate_round(found.dir)?)
-                let response = host_head(head, scoped fn(take done: Sender[Result[(),
-                    store.DeployError]]) -> Result[HeadInput, Capacity] {
-                    Ok(ApplyRowRound(box.new(RowApplication(attempt: clone(found.stamp.attempt),
-                        checked: option.unwrap(replace(mut pending, None)), image: clone(image),
-                        settlement: clone(approved), done: take done))))
-                })
+                let response = host_head(
+                    head,
+                    scoped fn(
+                        take done: Sender[Result[(), store.DeployError]],
+                    ) -> Result[HeadInput, Capacity] {
+                        Ok(ApplyRowRound(box
+                            .new(RowApplication(
+                            attempt: clone(found.stamp.attempt),
+                            checked: option.unwrap(replace(mut pending, None)),
+                            image: clone(image),
+                            settlement: clone(approved),
+                            done: take done,
+                        ))))
+                    },
+                )
                 let Some(take applied) = take response else {
                     return Error(AttemptBusy)
                 }
@@ -384,10 +443,12 @@ fn host_rows(head: Sender[HeadInput], scratch: Dir, mut exported: Option[store.E
             },
             Some(ResetRows) => {
                 let attempt: Bytes = clone(found.stamp.attempt)
-                let stopped = host_head(head, scoped fn(take done: Sender[()]) -> Result[HeadInput,
-                    Capacity] {
-                    Ok(AbortCutover(clone(attempt), None, take done))
-                })
+                let stopped = host_head(
+                    head,
+                    scoped fn(take done: Sender[()]) -> Result[HeadInput, Capacity] {
+                        Ok(AbortCutover(clone(attempt), None, take done))
+                    },
+                )
                 if option.is_none(stopped) {
                     return Error(AttemptBusy)
                 }
@@ -395,10 +456,12 @@ fn host_rows(head: Sender[HeadInput], scratch: Dir, mut exported: Option[store.E
             },
             Some(ResumeRows) => {
                 let attempt: Bytes = clone(found.stamp.attempt)
-                let resumed = host_head(head, scoped fn(take done: Sender[bool]) -> Result[
-                    HeadInput, Capacity] {
-                    Ok(ResumeRowWrites(clone(attempt), take done))
-                })
+                let resumed = host_head(
+                    head,
+                    scoped fn(take done: Sender[bool]) -> Result[HeadInput, Capacity] {
+                        Ok(ResumeRowWrites(clone(attempt), take done))
+                    },
+                )
                 if resumed != Some(true) {
                     return Error(Expired)
                 }
@@ -429,9 +492,17 @@ fn row_outcome(take result: Result[HostReply, store.DeployError]) -> HostReply {
 }
 
 fn host_reader(take reader: HostReader) -> () waits {
-    let HostReader(input: take socket, read_control: read, to_head: take head, life: take life,
-        answer: take answer, scratch: scratch, clock: clock, maximum: maximum,
-        lifecycle_stop: lifecycle_stop) = take reader
+    let HostReader(
+        input: take socket,
+        read_control: read,
+        to_head: take head,
+        life: take life,
+        answer: take answer,
+        scratch: scratch,
+        clock: clock,
+        maximum: maximum,
+        lifecycle_stop: lifecycle_stop,
+    ) = take reader
     let read_next = code.callable(read)
     let mut input = take socket
     let mut exported: Option[store.Exported] = None
@@ -486,8 +557,10 @@ fn host_reader(take reader: HostReader) -> () waits {
         }
         if !accepted {
             let reply: HostReply = match request {
-                HostCutover(a, ..) => PlaceCutover(clone(a),
-                    CutRefused("Store acceptance required")),
+                HostCutover(
+                    a,
+                    ..,
+                ) => PlaceCutover(clone(a), CutRefused("Store acceptance required")),
                 _ => PlaceRefused("Store acceptance required"),
             }
             let _ = channel.send(answer, take reply)
@@ -534,11 +607,34 @@ fn host_reader(take reader: HostReader) -> () waits {
                 desk_set_timeline(head, budget)
                 continue
             },
-            HostDeskAt(ask, asker, pin, target, frame) => host_desk_at(head, ask, asker, pin,
-                target, frame),
-            HostStage(revision, digest, target, store_hi, store_lo, activation, predecessor,
-                pause_ms) => match host_stage_command(life, revision, digest, target, store_hi,
-                store_lo, activation, predecessor, pause_ms, mut publishing) {
+            HostDeskAt(
+                ask,
+                asker,
+                pin,
+                target,
+                frame,
+            ) => host_desk_at(head, ask, asker, pin, target, frame),
+            HostStage(
+                revision,
+                digest,
+                target,
+                store_hi,
+                store_lo,
+                activation,
+                predecessor,
+                pause_ms,
+            ) => match host_stage_command(
+                life,
+                revision,
+                digest,
+                target,
+                store_hi,
+                store_lo,
+                activation,
+                predecessor,
+                pause_ms,
+                mut publishing,
+            ) {
                 Some(take staged) => take staged,
                 None => return,
             },
@@ -563,10 +659,12 @@ fn host_reader(take reader: HostReader) -> () waits {
                 if releasing {
                     let _ = replace(mut exported, None)
                 }
-                let aborted = host_head(head, scoped fn(take done: Sender[()]) -> Result[HeadInput,
-                    Capacity] {
-                    Ok(AbortCutover(clone(attempt), clone(retry_of), take done))
-                })
+                let aborted = host_head(
+                    head,
+                    scoped fn(take done: Sender[()]) -> Result[HeadInput, Capacity] {
+                        Ok(AbortCutover(clone(attempt), clone(retry_of), take done))
+                    },
+                )
                 if let None = aborted {
                     return
                 }
@@ -582,10 +680,17 @@ fn host_reader(take reader: HostReader) -> () waits {
     }
 }
 
-fn host_archive_policy(life: Sender[LifeEvent], take proof: store.ArchivePolicyDecisionProof) ->
-    Result[store.ArchivePolicyReceipt, String] waits {
-    let (answer, replies): (Sender[Result[store.ArchivePolicyReceipt, String]], Receiver[Result[
-        store.ArchivePolicyReceipt, String]]) = channel.new(1u64)
+fn host_archive_policy(
+    life: Sender[LifeEvent],
+    take proof: store.ArchivePolicyDecisionProof,
+) -> Result[store.ArchivePolicyReceipt, String] waits {
+    let (
+        answer,
+        replies,
+    ): (
+        Sender[Result[store.ArchivePolicyReceipt, String]],
+        Receiver[Result[store.ArchivePolicyReceipt, String]],
+    ) = channel.new(1u64)
     let asked = ArchivePolicyRequest(proof: take proof, answer: take answer)
     if let Ok(()) = channel.send(life, ArchivePolicyRequested(box.new(take asked))) {
         if let Ok(take response) = channel.receive(replies) {
@@ -633,31 +738,63 @@ fn host_writer(take writer: HostWriter) -> bool waits {
     false
 }
 
-fn start_host_control(take startup: Option[LifecycleStartup], tasks: Tasks, clock: Clock,
-    n_place: u64, reader_bytes: u64, to_head: Sender[HeadInput], life: Sender[LifeEvent],
-    lifecycle_stop: bool) -> Result[Option[HostControl], StartError] {
-    let Some(LifecycleStartup(stream: take control, scratch, read_control: read)) =
-        take startup else {
+fn start_host_control(
+    take startup: Option[LifecycleStartup],
+    tasks: Tasks,
+    clock: Clock,
+    n_place: u64,
+    reader_bytes: u64,
+    to_head: Sender[HeadInput],
+    life: Sender[LifeEvent],
+    lifecycle_stop: bool,
+) -> Result[Option[HostControl], StartError] {
+    let Some(
+        LifecycleStartup(stream: take control, scratch, read_control: read),
+    ) = take startup else {
         return Ok(None)
     }
     let (take input, take output) = net.split(take control)
     let (answer, responses): (Sender[HostReply], Receiver[HostReply]) = channel.new(2u64)
     let (notice, sent): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let writer = task.spawn(tasks, bytes HOST_WRITER_BYTES,
-        HostWriter(output: take output, responses: take responses, sent: take notice), host_writer)
-    let reader = task.spawn(tasks, bytes reader_bytes, HostReader(input: take input,
-        read_control: read, to_head: channel.sender(to_head), life: channel.sender(life),
-        answer: channel.sender(answer), scratch: scratch, clock: clock, maximum: n_place,
-        lifecycle_stop: lifecycle_stop), host_reader)
+    let writer = task.spawn(
+        tasks,
+        bytes HOST_WRITER_BYTES,
+        HostWriter(output: take output, responses: take responses, sent: take notice),
+        host_writer,
+    )
+    let reader = task.spawn(
+        tasks,
+        bytes reader_bytes,
+        HostReader(
+            input: take input,
+            read_control: read,
+            to_head: channel.sender(to_head),
+            life: channel.sender(life),
+            answer: channel.sender(answer),
+            scratch: scratch,
+            clock: clock,
+            maximum: n_place,
+            lifecycle_stop: lifecycle_stop,
+        ),
+        host_reader,
+    )
     let (ack, take first_write): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     let request = (take first_write, channel.sender(answer))
     let acknowledging = task.spawn(tasks, bytes HOST_ACK_BYTES, take request, forward_first_write)
-    Ok(Some(HostControl(answer: take answer, sent: take sent, reading: take reader,
-        writing: take writer, ack: take ack, acknowledging: take acknowledging)))
+    Ok(Some(HostControl(
+        answer: take answer,
+        sent: take sent,
+        reading: take reader,
+        writing: take writer,
+        ack: take ack,
+        acknowledging: take acknowledging,
+    )))
 }
 
-fn host_head[T: send](head: Sender[HeadInput], request: scoped fn(take Sender[T]) -> Result[
-    HeadInput, Capacity]) -> Option[T] waits {
+fn host_head[T: send](
+    head: Sender[HeadInput],
+    request: scoped fn(take Sender[T]) -> Result[HeadInput, Capacity],
+) -> Option[T] waits {
     let (host_result, response): (Sender[T], Receiver[T]) = channel.new(1u64)
     let message = match request(take host_result) {
         Ok(take command) => take command,
@@ -672,33 +809,53 @@ fn host_head[T: send](head: Sender[HeadInput], request: scoped fn(take Sender[T]
     }
 }
 
-fn host_export(head: Sender[HeadInput], scratch: Dir, attempt: Bytes, retry: bool) -> Result[
-    store.Exported, store.DeployError] waits {
-    let response = host_head(head, scoped fn(take answer: Sender[Result[store.ExportCopy,
-        store.DeployError]]) -> Result[HeadInput, Capacity] {
-        let payload = ExportCommand(scratch: scratch, attempt: clone(attempt), retry: retry,
-            answer: take answer)
-        let command = box.new(take payload)
-        Ok(ExportCommand(take command))
-    })
+fn host_export(
+    head: Sender[HeadInput],
+    scratch: Dir,
+    attempt: Bytes,
+    retry: bool,
+) -> Result[store.Exported, store.DeployError] waits {
+    let response = host_head(
+        head,
+        scoped fn(
+            take answer: Sender[Result[store.ExportCopy, store.DeployError]],
+        ) -> Result[HeadInput, Capacity] {
+            let payload = ExportCommand(
+                scratch: scratch,
+                attempt: clone(attempt),
+                retry: retry,
+                answer: take answer,
+            )
+            let command = box.new(take payload)
+            Ok(ExportCommand(take command))
+        },
+    )
     let Some(take started) = take response else {
         return Error(AttemptBusy)
     }
     store.export_copy(started?)
 }
 
-fn host_cutover(head: Sender[HeadInput], attempt: Bytes, digest: Bytes, deadline: u64) ->
-    HostReply waits {
+fn host_cutover(
+    head: Sender[HeadInput],
+    attempt: Bytes,
+    digest: Bytes,
+    deadline: u64,
+) -> HostReply waits {
     let Some(take cut) = host_cut_request(attempt, digest, deadline) else {
         return PlaceCutover(clone(attempt), CutRefused("ExportMismatch"))
     }
     let mut work = Some(take cut)
-    let response = host_head(head, scoped fn(take host_result: Sender[Result[(u64, bool),
-        store.DeployError]]) -> Result[HeadInput, Capacity] {
-        let request = option.unwrap(replace(mut work, None))
-        let command = box.new(CutoverWork(request: take request, result_to: take host_result))
-        Ok(StartCutover(take command))
-    })
+    let response = host_head(
+        head,
+        scoped fn(
+            take host_result: Sender[Result[(u64, bool), store.DeployError]],
+        ) -> Result[HeadInput, Capacity] {
+            let request = option.unwrap(replace(mut work, None))
+            let command = box.new(CutoverWork(request: take request, result_to: take host_result))
+            Ok(StartCutover(take command))
+        },
+    )
     cutover_reply(attempt, take response)
 }
 
@@ -728,8 +885,10 @@ pub fn catalog_cutover(outcome: CutoverAnswer) -> HostReply {
     }
 }
 
-fn cutover_reply(attempt: Bytes, take response: Option[Result[(u64, bool), store.DeployError]]) ->
-    HostReply {
+fn cutover_reply(
+    attempt: Bytes,
+    take response: Option[Result[(u64, bool), store.DeployError]],
+) -> HostReply {
     let outcome: CutoverAnswer = match take response {
         Some(Ok((version, waiting))) => CutInstalled(version, waiting),
         Some(Error(Drift)) => CutDrift,
@@ -818,15 +977,33 @@ fn decode_row_command(body: Bytes) -> Option[RowCommand] {
     }
 }
 
-fn host_stage_command(life: Sender[LifeEvent], revision: Bytes, digest: Bytes, target: String,
-    store_hi: u64, store_lo: u64, activation: u64, predecessor: Bytes, pause_ms: u64,
-    mut publishing: Option[Sender[Sender[()]]]) -> Option[HostReply] waits {
+fn host_stage_command(
+    life: Sender[LifeEvent],
+    revision: Bytes,
+    digest: Bytes,
+    target: String,
+    store_hi: u64,
+    store_lo: u64,
+    activation: u64,
+    predecessor: Bytes,
+    pause_ms: u64,
+    mut publishing: Option[Sender[Sender[()]]],
+) -> Option[HostReply] waits {
     let (publish_to, published): (Sender[Sender[()]], Receiver[Sender[()]]) = channel.new(1u64)
     let (reply_to, replied): (Sender[HostReply], Receiver[HostReply]) = channel.new(1u64)
-    let asked = StageRequest(image: ReleaseImage(revision: clone(revision), digest: clone(digest),
-        target: string.from(target)), store: (store_hi, store_lo), activation: activation,
-        predecessor: clone(predecessor), pause_ms: pause_ms, published: take published,
-        answer: take reply_to)
+    let asked = StageRequest(
+        image: ReleaseImage(
+            revision: clone(revision),
+            digest: clone(digest),
+            target: string.from(target),
+        ),
+        store: (store_hi, store_lo),
+        activation: activation,
+        predecessor: clone(predecessor),
+        pause_ms: pause_ms,
+        published: take published,
+        answer: take reply_to,
+    )
     if let Error(_) = channel.send(life, StageRequested(box.new(take asked))) {
         return None
     }
@@ -854,12 +1031,24 @@ pub type PlaceReady: codec + send {
     archive: Option[store.ArchiveActivationReceipt]
 }
 
-fn host_place_opened(current: Status, ready_ns: u64, ingress_sockets: u64,
-    take opening_describe: Bytes, take archive: Option[store.ArchiveActivationReceipt]) ->
-    HostReply {
-    PlaceOpened(PlaceReady(version: current.activation, store_hi: current.store_id.0,
-        store_lo: current.store_id.1, release: clone(current.release), ready_ns, ingress_sockets,
-        read: clone(current.read), describe: take opening_describe, archive: take archive))
+fn host_place_opened(
+    current: Status,
+    ready_ns: u64,
+    ingress_sockets: u64,
+    take opening_describe: Bytes,
+    take archive: Option[store.ArchiveActivationReceipt],
+) -> HostReply {
+    PlaceOpened(PlaceReady(
+        version: current.activation,
+        store_hi: current.store_id.0,
+        store_lo: current.store_id.1,
+        release: clone(current.release),
+        ready_ns,
+        ingress_sockets,
+        read: clone(current.read),
+        describe: take opening_describe,
+        archive: take archive,
+    ))
 }
 
 pub type HostReply: codec + send =

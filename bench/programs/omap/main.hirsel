@@ -60,8 +60,15 @@ fn unwrap_edits(mut edits: List[Arc[EditNode]]) -> u64 {
     observed
 }
 
-fn work(mut ids: u64, mut m: std.omap.OMap[u64, u64], mut held: List[std.omap.OMap[u64, u64]],
-    mut edits: List[Arc[EditNode]], keys: List[u64], values: List[u64], mode: String) -> u64 {
+fn work(
+    mut ids: u64,
+    mut m: std.omap.OMap[u64, u64],
+    mut held: List[std.omap.OMap[u64, u64]],
+    mut edits: List[Arc[EditNode]],
+    keys: List[u64],
+    values: List[u64],
+    mode: String,
+) -> u64 {
     if mode == "unique" {
         m = unique_inserts(mut ids)
         return std.omap.len(m)
@@ -70,8 +77,10 @@ fn work(mut ids: u64, mut m: std.omap.OMap[u64, u64], mut held: List[std.omap.OM
         let mut replaced_sum: u64 = 0
         for i in 0u64 .. 100000 {
             let previous = replace(mut m, std.omap.new())
-            let (take changed, take replaced) = std.omap.insert_owned(mut ids, take previous, i, i +
-                2)
+            let (
+                take changed,
+                take replaced,
+            ) = std.omap.insert_owned(mut ids, take previous, i, i + 2)
             let old = option.unwrap(take replaced)
             replaced_sum += std.omap.replaced_value(old)
             m = take changed
@@ -130,8 +139,10 @@ fn work(mut ids: u64, mut m: std.omap.OMap[u64, u64], mut held: List[std.omap.OM
 pub fn main(argv: Args, out: Stdout, dir: Dir, clock: Clock) -> Result[(), Exit] waits {
     let mode = option.unwrap(args.get(argv, 0))
     let mut ids: u64 = 0
-    let mut m: std.omap.OMap[u64, u64] = if mode == "insert" || mode == "unique" || mode ==
-        "bulk" || mode == "unwrap" {
+    let mut m: std.omap.OMap[
+        u64,
+        u64,
+    ] = if mode == "insert" || mode == "unique" || mode == "bulk" || mode == "unwrap" {
         std.omap.new()
     } else {
         populated(mut ids)
@@ -183,8 +194,9 @@ pub fn main(argv: Args, out: Stdout, dir: Dir, clock: Clock) -> Result[(), Exit]
         return Error(Exit(status: 7))
     }
     // Keep both roots and snapshots alive until perf and RSS have been read.
-    if (mode == "unwrap" && list.len(edits) != 1) || (mode != "unwrap" && std.omap.len(m) !=
-        100000) || (mode == "snapshots" && list.len(held) != 1000) {
+    if (mode == "unwrap" && list.len(edits) != 1)
+        || (mode != "unwrap" && std.omap.len(m) != 100000)
+        || (mode == "snapshots" && list.len(held) != 1000) {
         return Error(Exit(status: 6))
     }
     // Validate every final row after counters and peak RSS have been read.

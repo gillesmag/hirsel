@@ -1,5 +1,9 @@
-fn event_law_admit(tx: store.Tx, _handles: (), caller: Caller, take topic: u8) -> Result[Access[()],
-    Capacity] {
+fn event_law_admit(
+    tx: store.Tx,
+    _handles: (),
+    caller: Caller,
+    take topic: u8,
+) -> Result[Access[()], Capacity] {
     if caller.subject != b"allowed" || topic != 7u8 {
         return Ok(Deny)
     }
@@ -18,16 +22,22 @@ fn draft_law_directory[H, K, R, P](definition: Feed[H, K, R, P]) -> EventDirecto
     let mut entries: Map[Bytes, EventDeclaration] = map.new()
     let mut schema: Bytes = list.new()
     result.unwrap(std.codec.schema(definition.payload, mut schema))
-    map.insert(mut entries, clone(code.identity(definition.admit)),
-        EventDeclaration(number: 0u32, schema: take schema))
+    map.insert(
+        mut entries,
+        clone(code.identity(definition.admit)),
+        EventDeclaration(number: 0u32, schema: take schema),
+    )
     arc.new(take entries)
 }
 
 fn event_law_write(mut tx: EventTx, table: Option[store.Table[u64, u64]], letter: u8) {
     if let Some(handle) = table {
-        with_rows(mut tx, scoped fn(mut rows: store.Tx) {
-            result.unwrap(store.put(mut rows, handle, int.widen(letter), int.widen(letter)))
-        })
+        with_rows(
+            mut tx,
+            scoped fn(mut rows: store.Tx) {
+                result.unwrap(store.put(mut rows, handle, int.widen(letter), int.widen(letter)))
+            },
+        )
     }
     result.unwrap(emit(mut tx, event_law_feed(), 7u8, letter))
 }
@@ -38,41 +48,61 @@ fn event_law_body(mut tx: EventTx) -> Result[(), ()] {
 
 fn event_law_sequence(mut tx: EventTx, table: Option[store.Table[u64, u64]]) -> Result[(), ()] {
     event_law_write(mut tx, table, 65u8)
-    let rolled = rollback_events_on_error(mut tx, scoped fn(mut inner: EventTx) -> Result[(), ()] {
-        event_law_write(mut inner, table, 66u8)
-        Error(())
-    })
+    let rolled = rollback_events_on_error(
+        mut tx,
+        scoped fn(mut inner: EventTx) -> Result[(), ()] {
+            event_law_write(mut inner, table, 66u8)
+            Error(())
+        },
+    )
     if let Ok(()) = rolled {
         return Error(())
     }
-    let stopped = rollback_events_on_overrun(mut tx, 10000u64, scoped fn(mut inner: EventTx) ->
-        Result[(), ()] {
-        event_law_write(mut inner, table, 67u8)
-        loop {}
-    })
+    let stopped = rollback_events_on_overrun(
+        mut tx,
+        10000u64,
+        scoped fn(mut inner: EventTx) -> Result[(), ()] {
+            event_law_write(mut inner, table, 67u8)
+            loop {}
+        },
+    )
     if let Ok(_) = stopped {
         return Error(())
     }
-    rollback_events_on_error(mut tx, scoped fn(mut inner: EventTx) -> Result[(), ()] {
-        event_law_write(mut inner, table, 68u8)
-        Ok(())
-    })?
+    rollback_events_on_error(
+        mut tx,
+        scoped fn(mut inner: EventTx) -> Result[(), ()] {
+            event_law_write(mut inner, table, 68u8)
+            Ok(())
+        },
+    )?
     event_law_write(mut tx, table, 69u8)
     Ok(())
 }
 
 @test
 fn event_attempt_rollback(clock: Clock, random: Random) -> Result[(), String] waits {
-    let mut db = result.unwrap(store.memory(clock, random,
-        store.writer_opening(Memory, 67108864u64, store.default_settings())))
+    let mut db = result
+        .unwrap(store.memory(
+        clock,
+        random,
+        store.writer_opening(Memory, 67108864u64, store.default_settings()),
+    ))
     let before = store.main_commit_version(db)
     let mut registered: Registry[(), ()] = registry()
     result.unwrap(event(mut registered, event_law_feed(), slots(), 65536u64, 1000000u64))
     let limits = EventLimits(count: 3u32, byte_count: 65536u64)
-    let run = result.unwrap(run_event_tx_fixture(mut db, registered, limits, Some(1000000u64), (),
+    let run = result
+        .unwrap(run_event_tx_fixture(
+        mut db,
+        registered,
+        limits,
+        Some(1000000u64),
+        (),
         fn(mut tx, _unit) -> Result[(), ()] {
-        event_law_body(mut tx)
-    }))
+            event_law_body(mut tx)
+        },
+    ))
     let Committed(store.Done(value: (_, take events), ticket: ticket, ..)) = take run else {
         return Error("event-only transaction did not commit")
     }
@@ -83,8 +113,10 @@ fn event_attempt_rollback(clock: Clock, random: Random) -> Result[(), String] wa
     let expected = b"ADE"
     for i in 0u64 .. list.len(events) {
         let entry = view events[i]
-        if entry.feed_id != 0u32 || entry.topic != b"\x07" || list.len(entry.payload) != 1u64 ||
-            entry.payload[0u64] != expected[i] {
+        if entry.feed_id != 0u32
+            || entry.topic != b"\x07"
+            || list.len(entry.payload) != 1u64
+            || entry.payload[0u64] != expected[i] {
             return Error("committed attempt output differs from A,D,E")
         }
     }
@@ -94,28 +126,48 @@ fn event_attempt_rollback(clock: Clock, random: Random) -> Result[(), String] wa
 
 @test
 fn event_recovered_transfer(clock: Clock, random: Random) -> Result[(), String] waits {
-    let mut db = result.unwrap(store.memory(clock, random,
-        store.writer_opening(Memory, 67108864u64, store.default_settings())))
-    let stream = store.StreamKey(caller: store.Caller(issuer: 2u8, subject: b"event-law"),
-        id: store.StreamId(t: store.keyed_time(db), n: 0u64))
+    let mut db = result
+        .unwrap(store.memory(
+        clock,
+        random,
+        store.writer_opening(Memory, 67108864u64, store.default_settings()),
+    ))
+    let stream = store.StreamKey(
+        caller: store.Caller(issuer: 2u8, subject: b"event-law"),
+        id: store.StreamId(t: store.keyed_time(db), n: 0u64),
+    )
     let digest = store.request_digest(b"event-law", b"input")
     let plan = store.Plan(n_e: 131072u64, s_e: 1000000u64, reply_max: 16u64, trace: None)
     for pos in 0u64 .. 3u64 {
         let Admitted(take token) = result.unwrap(store.admit(mut db, stream, pos, digest)) else {
             return Error("fresh position refused")
         }
-        let decided = result.unwrap(store.serve_with_output(mut db, take token, plan, pos, fn(
-            mut tx, position) -> Result[(Bytes, Option[Arc[Emission]]), Bytes] {
-            let (_, take tail) = event_attempt(mut tx, event_law_directory(),
-                EventLimits(count: 3u32, byte_count: 65536u64), event_law_body) ?=> |_| b"draft"
-            if position == 1u64 {
-                return Error(b"domain")
-            }
-            if position == 2u64 {
-                return Ok((b"reply exceeds bound", take tail))
-            }
-            Ok((b"reply", take tail))
-        }))
+        let decided = result
+            .unwrap(store.serve_with_output(
+            mut db,
+            take token,
+            plan,
+            pos,
+            fn(mut tx, position) -> Result[(Bytes, Option[Arc[Emission]]), Bytes] {
+                let (
+                    _,
+                    take tail,
+                ) = event_attempt(
+                    mut tx,
+                    event_law_directory(),
+                    EventLimits(count: 3u32, byte_count: 65536u64),
+                    event_law_body,
+                )
+                    ?=> |_| b"draft"
+                if position == 1u64 {
+                    return Error(b"domain")
+                }
+                if position == 2u64 {
+                    return Ok((b"reply exceeds bound", take tail))
+                }
+                Ok((b"reply", take tail))
+            },
+        ))
         match take decided {
             CommittedOutput(take receipt, Some(take tail)) if pos == 0u64 => {
                 if receipt.reply != b"reply" || tail.payload != b"E" {
@@ -129,10 +181,12 @@ fn event_recovered_transfer(clock: Clock, random: Random) -> Result[(), String] 
                 }
                 result.unwrap(store.durable(mut db, receipt.ticket))
             },
-            WithoutOutput(Failed(take pending, ReplyMax(over))) if pos == 2u64 && over.requested ==
-                19u64 && over.available == 16u64 => {
-                let Committed(receipt) = result.unwrap(
-                    store.conclude(mut db, take pending, b"fault", Resident)) else {
+            WithoutOutput(
+                Failed(take pending, ReplyMax(over)),
+            ) if pos == 2u64 && over.requested == 19u64 && over.available == 16u64 => {
+                let Committed(
+                    receipt,
+                ) = result.unwrap(store.conclude(mut db, take pending, b"fault", Resident)) else {
                     return Error("fault conclusion")
                 }
                 result.unwrap(store.durable(mut db, receipt.ticket))
@@ -159,26 +213,39 @@ fn event_recovered_transfer(clock: Clock, random: Random) -> Result[(), String] 
 
 @test
 fn event_nested_rows(clock: Clock, random: Random) -> Result[(), String] waits {
-    let mut db = result.unwrap(store.memory(clock, random,
-        store.writer_opening(Memory, 67108864u64, store.default_settings())))
+    let mut db = result
+        .unwrap(store.memory(
+        clock,
+        random,
+        store.writer_opening(Memory, 67108864u64, store.default_settings()),
+    ))
     let tables = result.unwrap(install_subs_data(mut db))
     let declared = event_law_directory()
     let row_env: (store.Table[u64, u64], EventDirectory) = (clone(tables.t), arc.share(declared))
-    let decided = result.unwrap(store.run(mut db, Some(1000000u64), row_env, fn(mut tx, env) ->
-        Result[((), Option[Arc[Emission]]), EventAbort[()]] {
-        event_attempt(mut tx, env.1, EventLimits(count: 3u32, byte_count: 65536u64), scoped fn(
-            mut draft: EventTx) -> Result[(), ()] {
-            event_law_sequence(mut draft, Some(clone(env.0)))
-        })
-    }))
+    let decided = result
+        .unwrap(store.run(
+        mut db,
+        Some(1000000u64),
+        row_env,
+        fn(mut tx, env) -> Result[((), Option[Arc[Emission]]), EventAbort[()]] {
+            event_attempt(
+                mut tx,
+                env.1,
+                EventLimits(count: 3u32, byte_count: 65536u64),
+                scoped fn(mut draft: EventTx) -> Result[(), ()] {
+                    event_law_sequence(mut draft, Some(clone(env.0)))
+                },
+            )
+        },
+    ))
     let Committed(store.Done(ticket: ticket, ..)) = decided else {
         return Error("row and event commit")
     }
     result.unwrap(store.durable(mut db, ticket))
     let read_handle = result.unwrap(store.reader(db, 0u64))
     for letter in b"ABCDE" {
-        let row = result.unwrap(
-            store.get(read_handle, store.snapshot(db), tables.t, int.widen(letter)))
+        let row = result
+            .unwrap(store.get(read_handle, store.snapshot(db), tables.t, int.widen(letter)))
         if letter == 66u8 || letter == 67u8 {
             if option.is_some(row) {
                 return Error("discarded child left a row")
@@ -191,8 +258,12 @@ fn event_nested_rows(clock: Clock, random: Random) -> Result[(), String] waits {
     Ok(())
 }
 
-fn capacity_feed_admit(_tx: store.Tx, _h: (), _principal: Caller, take _key: Bytes) -> Result[
-    Access[()], Capacity] {
+fn capacity_feed_admit(
+    _tx: store.Tx,
+    _h: (),
+    _principal: Caller,
+    take _key: Bytes,
+) -> Result[Access[()], Capacity] {
     Ok(Allow(Answer(value: (), covers: covers())))
 }
 
@@ -210,8 +281,12 @@ fn cap_topic(n: u64) -> Bytes {
 
 @test
 fn event_capacity_limits(clock: Clock, random: Random) -> Result[(), String] waits {
-    let mut db = result.unwrap(store.memory(clock, random,
-        store.writer_opening(Memory, 67108864u64, store.default_settings())))
+    let mut db = result
+        .unwrap(store.memory(
+        clock,
+        random,
+        store.writer_opening(Memory, 67108864u64, store.default_settings()),
+    ))
     let handles = result.unwrap(install_subs_data(mut db))
     let declarations = draft_law_directory(capacity_feed())
     let exact = option.unwrap(charge.shared(bytes[Emission])) + event_bytes_charge(1024u64)
@@ -230,58 +305,80 @@ fn event_capacity_limits(clock: Clock, random: Random) -> Result[(), String] wai
         } else {
             10000000u64
         }
-        let env: (u64, EventLimits, EventDirectory, store.Table[u64, u64]) = (arm, limit, arc.share(
-            declarations), clone(handles.t))
-        let ran = result.unwrap(store.run(mut db, Some(steps), env, fn(mut tx, input) -> Result[((),
-            EventTail), EventAbort[()]] {
-            event_attempt(mut tx, input.2, input.1, scoped fn(mut draft: EventTx) -> Result[(),
-                ()] {
-                if input.0 == 5u64 {
-                    let ignored = rollback_events_on_error(mut draft, scoped fn(
-                        mut child: EventTx) -> Result[(), ()] {
-                        let _ = emit(mut child, capacity_feed(), cap_topic(1021u64), ())
-                        Error(())
-                    })
-                    if let Ok(_) = ignored {
-                        return Error(())
-                    }
-                    return Ok(())
-                }
-                with_rows(mut draft, scoped fn(mut rows: store.Tx) {
-                    result.unwrap(store.put(mut rows, input.3, input.0 + 32u64, 91u64))
-                })
-                if input.0 == 0u64 || input.0 == 3u64 {
-                    for _ in 0u64 .. (if input.0 == 0u64 {
-                        64u64
-                    } else {
-                        65u64
-                    }) {
-                        let _ = emit(mut draft, capacity_feed(), b"", ())
-                    }
-                } else {
-                    let key_len = if input.0 == 4u64 {
-                        1021u64
-                    } else {
-                        1020u64
-                    }
-                    let _ = emit(mut draft, capacity_feed(), cap_topic(key_len), ())
-                }
-                if input.0 == 8u64 {
-                    let _ = emit(mut draft, event_law_feed(), 7u8, 65u8)
-                    return Error(())
-                }
-                if input.0 == 6u64 {
-                    return Error(())
-                }
-                if input.0 == 7u64 {
-                    loop {}
-                }
-                Ok(())
-            })
-        }))
+        let env: (
+            u64,
+            EventLimits,
+            EventDirectory,
+            store.Table[u64, u64],
+        ) = (arm, limit, arc.share(declarations), clone(handles.t))
+        let ran = result
+            .unwrap(store.run(
+            mut db,
+            Some(steps),
+            env,
+            fn(mut tx, input) -> Result[((), EventTail), EventAbort[()]] {
+                event_attempt(
+                    mut tx,
+                    input.2,
+                    input.1,
+                    scoped fn(mut draft: EventTx) -> Result[(), ()] {
+                        if input.0 == 5u64 {
+                            let ignored = rollback_events_on_error(
+                                mut draft,
+                                scoped fn(mut child: EventTx) -> Result[(), ()] {
+                                    let _ = emit(mut child, capacity_feed(), cap_topic(1021u64), ())
+                                    Error(())
+                                },
+                            )
+                            if let Ok(_) = ignored {
+                                return Error(())
+                            }
+                            return Ok(())
+                        }
+                        with_rows(
+                            mut draft,
+                            scoped fn(mut rows: store.Tx) {
+                                result.unwrap(store.put(mut rows, input.3, input.0 + 32u64, 91u64))
+                            },
+                        )
+                        if input.0 == 0u64 || input.0 == 3u64 {
+                            for _ in 0u64
+                                .. (
+                                    if input.0 == 0u64 {
+                                        64u64
+                                    } else {
+                                        65u64
+                                    }
+                                ) {
+                                let _ = emit(mut draft, capacity_feed(), b"", ())
+                            }
+                        } else {
+                            let key_len = if input.0 == 4u64 {
+                                1021u64
+                            } else {
+                                1020u64
+                            }
+                            let _ = emit(mut draft, capacity_feed(), cap_topic(key_len), ())
+                        }
+                        if input.0 == 8u64 {
+                            let _ = emit(mut draft, event_law_feed(), 7u8, 65u8)
+                            return Error(())
+                        }
+                        if input.0 == 6u64 {
+                            return Error(())
+                        }
+                        if input.0 == 7u64 {
+                            loop {}
+                        }
+                        Ok(())
+                    },
+                )
+            },
+        ))
         if arm == 0u64 || arm == 1u64 {
-            let Committed(store.Done(value: (_, Some(take last)), ticket: ticket, ..)) =
-                take ran else {
+            let Committed(
+                store.Done(value: (_, Some(take last)), ticket: ticket, ..),
+            ) = take ran else {
                 return Error("exact count, bytes or topic refused")
             }
             let mut count = 0u32
@@ -293,11 +390,14 @@ fn event_capacity_limits(clock: Clock, random: Random) -> Result[(), String] wai
                 count += 1u32
                 next = clone(node.prior)
             }
-            if count != (if arm == 0u64 {
-                64u32
-            } else {
-                1u32
-            }) {
+            if count
+                != (
+                    if arm == 0u64 {
+                        64u32
+                    } else {
+                        1u32
+                    }
+                ) {
                 return Error("wrong event count")
             }
             result.unwrap(store.durable(mut db, ticket))
@@ -309,14 +409,16 @@ fn event_capacity_limits(clock: Clock, random: Random) -> Result[(), String] wai
                 Stopped(_) if arm == 7u64 => (),
                 Aborted(store.Undone(value: EmissionFault(Undeclared), ..)) if arm == 8u64 => (),
                 _ => return Error(
-                    "ignored error, child latch, outer error or steps produced wrong outcome"),
+                    "ignored error, child latch, outer error or steps produced wrong outcome",
+                ),
             }
             if store.main_commit_version(db) != before {
                 return Error("failed draft advanced head")
             }
             let read_handle = result.unwrap(store.reader(db, 0u64))
-            if option.is_some(
-                result.unwrap(store.get(read_handle, store.snapshot(db), handles.t, arm + 32u64))) {
+            if option
+                .is_some(result
+                .unwrap(store.get(read_handle, store.snapshot(db), handles.t, arm + 32u64))) {
                 return Error("aborted or stopped root retained application row")
             }
         }

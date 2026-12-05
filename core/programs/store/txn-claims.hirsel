@@ -1,5 +1,9 @@
-fn keyed_drafted_charge(roots: pages.Roots, edits: List[format.KeyedEdit], tree: u8, key: Bytes) ->
-    u64 {
+fn keyed_drafted_charge(
+    roots: pages.Roots,
+    edits: List[format.KeyedEdit],
+    tree: u8,
+    key: Bytes,
+) -> u64 {
     let mut edit_index = list.len(edits)
     while edit_index != 0 limit edit_index {
         edit_index -= 1
@@ -17,14 +21,20 @@ fn keyed_drafted_charge(roots: pages.Roots, edits: List[format.KeyedEdit], tree:
     }
 }
 
-fn keyed_draft_live(base: pages.Roots, edits: List[format.KeyedEdit], retained: bool,
-    current: u64) -> u64 {
+fn keyed_draft_live(
+    base: pages.Roots,
+    edits: List[format.KeyedEdit],
+    retained: bool,
+    current: u64,
+) -> u64 {
     let mut total = current
     for slot in 0u64 .. list.len(edits) {
         let edit = view edits[slot]
         if !retained {
-            total = int.saturating_sub(total, keyed_drafted_charge(base, list.slice(edits, 0, slot),
-                edit.tree, edit.key))
+            total = int.saturating_sub(
+                total,
+                keyed_drafted_charge(base, list.slice(edits, 0, slot), edit.tree, edit.key),
+            )
         }
         if let Some(raw) = edit.value {
             total = int.saturating_add(total, entry(edit.key, raw))
@@ -50,8 +60,12 @@ fn claim_deletion_planned(edits: List[format.KeyedEdit], key: Bytes) -> bool {
     false
 }
 
-fn claim_count_after(roots: pages.Roots, edits: List[format.KeyedEdit], tree: u8, key: Bytes) ->
-    u64 {
+fn claim_count_after(
+    roots: pages.Roots,
+    edits: List[format.KeyedEdit],
+    tree: u8,
+    key: Bytes,
+) -> u64 {
     let mut edit_index = list.len(edits)
     while edit_index != 0 limit edit_index {
         edit_index -= 1
@@ -75,17 +89,26 @@ pub type ClaimAddress {
     full: Bytes
 }
 
-pub fn add_keyed_credit(total: format.KeyedCredit, own_credit: format.KeyedCredit) ->
-    format.KeyedCredit {
-    format.KeyedCredit(resident: int.saturating_add(total.resident, own_credit.resident),
-        padding: int.saturating_add(total.padding, own_credit.padding), journal: int.saturating_add(
-        total.journal, own_credit.journal))
+pub fn add_keyed_credit(
+    total: format.KeyedCredit,
+    own_credit: format.KeyedCredit,
+) -> format.KeyedCredit {
+    format.KeyedCredit(
+        resident: int.saturating_add(total.resident, own_credit.resident),
+        padding: int.saturating_add(total.padding, own_credit.padding),
+        journal: int.saturating_add(total.journal, own_credit.journal),
+    )
 }
 
-pub fn remove_keyed_credit(total: format.KeyedCredit, own_credit: format.KeyedCredit) ->
-    format.KeyedCredit {
-    format.KeyedCredit(resident: total.resident - own_credit.resident, padding: total.padding -
-        own_credit.padding, journal: total.journal - own_credit.journal)
+pub fn remove_keyed_credit(
+    total: format.KeyedCredit,
+    own_credit: format.KeyedCredit,
+) -> format.KeyedCredit {
+    format.KeyedCredit(
+        resident: total.resident - own_credit.resident,
+        padding: total.padding - own_credit.padding,
+        journal: total.journal - own_credit.journal,
+    )
 }
 
 pub const KEYED_OPS: u8 = 0
@@ -150,8 +173,12 @@ pub fn claim_principal_end(raw: Bytes, op_end: u64) -> Result[u64, types.Failure
     Ok(principal_end)
 }
 
-fn append_claim_edit(mut edits: List[format.KeyedEdit], tree: u8, key: Bytes, take value: Option[
-    Bytes]) -> Result[(), types.Failure] {
+fn append_claim_edit(
+    mut edits: List[format.KeyedEdit],
+    tree: u8,
+    key: Bytes,
+    take value: Option[Bytes],
+) -> Result[(), types.Failure] {
     list.push(mut edits, format.KeyedEdit(tree: tree, key: types.copied(key)?, value: take value))
     Ok(())
 }
@@ -163,8 +190,12 @@ fn claim_index_key(prefix_bytes: Bytes, expiry: u64, key: Bytes) -> Result[Bytes
     Ok(take raw)
 }
 
-fn set_claim_count(mut edits: List[format.KeyedEdit], tree: u8, key: Bytes, cardinality: u64) ->
-    Result[(), types.Failure] {
+fn set_claim_count(
+    mut edits: List[format.KeyedEdit],
+    tree: u8,
+    key: Bytes,
+    cardinality: u64,
+) -> Result[(), types.Failure] {
     let value: Option[Bytes] = if cardinality == 0 {
         None
     } else {
@@ -175,8 +206,12 @@ fn set_claim_count(mut edits: List[format.KeyedEdit], tree: u8, key: Bytes, card
     append_claim_edit(mut edits, tree, key, take value)
 }
 
-fn forget_claim(roots: pages.Roots, mut edits: List[format.KeyedEdit], key: Bytes, expiry: u64) ->
-    Result[(), types.Failure] {
+fn forget_claim(
+    roots: pages.Roots,
+    mut edits: List[format.KeyedEdit],
+    key: Bytes,
+    expiry: u64,
+) -> Result[(), types.Failure] {
     let op_end = claim_op_end(key)?
     let principal_end = claim_principal_end(key, op_end)?
     let op = list.slice(key, 0, op_end)
@@ -190,14 +225,23 @@ fn forget_claim(roots: pages.Roots, mut edits: List[format.KeyedEdit], key: Byte
     set_claim_count(mut edits, CLAIM_PCOUNT, principal, pcount - 1)
 }
 
-fn reclaim_claim_scope(roots: pages.Roots, mut edits: List[format.KeyedEdit], tree: u8,
-    prefix_bytes: Bytes, at: u64) -> Result[(), types.Failure] {
+fn reclaim_claim_scope(
+    roots: pages.Roots,
+    mut edits: List[format.KeyedEdit],
+    tree: u8,
+    prefix_bytes: Bytes,
+    at: u64,
+) -> Result[(), types.Failure] {
     if list.len(roots.keyed) == 0 {
         return Ok(())
     }
     let slot: u64 = int.widen(tree)
-    let mut cursor = page_layout.cursor_open(roots.keyed[slot].root, Some(types.copied(
-        prefix_bytes)?), true, false)
+    let mut cursor = page_layout.cursor_open(
+        roots.keyed[slot].root,
+        Some(types.copied(prefix_bytes)?),
+        true,
+        false,
+    )
     let mut reclaimed = 0u64
     let width = list.len(prefix_bytes)
     let leading: Bytes = list.new()
@@ -252,11 +296,12 @@ pub fn claim_parse(raw: Bytes) -> Result[ClaimRow, types.Failure] {
         return Error(pages.malformed(0))
     }
     let expiry: u64 = list.word_le(raw, 33)
-    if (raw[0u64] == 3 && expiry != 0) || (raw[0u64] == 4 && expiry == 0) || (raw[0u64] != 3 &&
-        raw[0u64] != 4) {
+    if (raw[0u64] == 3 && expiry != 0)
+        || (raw[0u64] == 4 && expiry == 0)
+        || (raw[0u64] != 3 && raw[0u64] != 4) {
         return Error(pages.malformed(0))
     }
-    let mut digest_bytes: Inline[u8, 32] =[0u8; 32]
+    let mut digest_bytes: Inline[u8, 32] = [0u8; 32]
     for i in 0u64 .. 32u64 {
         digest_bytes[i] = raw[1 + i]
     }
@@ -264,19 +309,26 @@ pub fn claim_parse(raw: Bytes) -> Result[ClaimRow, types.Failure] {
     if raw[0u64] == 4 && width - CLAIM_HEADER > reply_max {
         return Error(pages.malformed(0))
     }
-    Ok(ClaimRow(reply_max: reply_max, digest: take digest_bytes, expiry: expiry,
-        replied: raw[0u64] == 4))
+    Ok(ClaimRow(
+        reply_max: reply_max,
+        digest: take digest_bytes,
+        expiry: expiry,
+        replied: raw[0u64] == 4,
+    ))
 }
 
 fn claim_value(digest: Inline[u8, 32], expiry: u64, reply_max: u64, payload: Bytes) -> Bytes {
     let replied = expiry != 0
     let header = CLAIM_HEADER
     let mut raw: Bytes = list.with_capacity(header + list.len(payload))
-    list.push(mut raw, if replied {
-        4u8
-    } else {
-        3u8
-    })
+    list.push(
+        mut raw,
+        if replied {
+            4u8
+        } else {
+            3u8
+        },
+    )
     for byte in digest {
         list.push(mut raw, byte)
     }
@@ -287,11 +339,19 @@ fn claim_value(digest: Inline[u8, 32], expiry: u64, reply_max: u64, payload: Byt
 }
 
 // Frame and commit headers, keyed section head and four terminal edits.
-pub const TERMINAL_FRAME_FIXED: u64 = 37 + 5 + (10 + 387 + CLAIM_HEADER) + (10 + 460) + (10 + 526) +
-    (6 + 387)
+pub const TERMINAL_FRAME_FIXED: u64 = 37
+    + 5
+    + (10 + 387 + CLAIM_HEADER)
+    + (10 + 460)
+    + (10 + 526)
+    + (6 + 387)
 
-pub fn claim_terminal_credit(ceiling: u64, arg_max: u64, reply_max: u64, admitted_width: u64) ->
-    format.KeyedCredit {
+pub fn claim_terminal_credit(
+    ceiling: u64,
+    arg_max: u64,
+    reply_max: u64,
+    admitted_width: u64,
+) -> format.KeyedCredit {
     let frame = TERMINAL_FRAME_FIXED + reply_max
     let maximum_row = order.max(CLAIM_HEADER + arg_max, CLAIM_HEADER + reply_max)
     let padding = format.round8(maximum_row) - format.round8(admitted_width)
@@ -299,9 +359,16 @@ pub fn claim_terminal_credit(ceiling: u64, arg_max: u64, reply_max: u64, admitte
     format.KeyedCredit(resident: 526 + 590 + frame + retained, padding: padding, journal: frame)
 }
 
-pub fn stage_claim_reply[Event: inert + shareable + send](mut tx: TxState[Event], key: Bytes,
-    digest: Inline[u8, 32], at: u64, retention_ms: u64, reply_max: u64, reply_bytes: Bytes,
-    credit: format.KeyedCredit) -> Result[(), types.Failure] {
+pub fn stage_claim_reply[Event: inert + shareable + send](
+    mut tx: TxState[Event],
+    key: Bytes,
+    digest: Inline[u8, 32],
+    at: u64,
+    retention_ms: u64,
+    reply_max: u64,
+    reply_bytes: Bytes,
+    credit: format.KeyedCredit,
+) -> Result[(), types.Failure] {
     if list.len(reply_bytes) > reply_max {
         return Error(Limit(Value))
     }
@@ -309,21 +376,44 @@ pub fn stage_claim_reply[Event: inert + shareable + send](mut tx: TxState[Event]
     let principal_end = claim_principal_end(key, op_end)?
     let expiry = claim_expiry(at, retention_ms)
     let mut edits: List[format.KeyedEdit] = list.with_capacity(4)
-    list.push(mut edits, format.KeyedEdit(tree: format.CLAIMS, key: types.copied(key)?, value: Some(
-        claim_value(digest, expiry, reply_max, reply_bytes))))
-    append_claim_edit(mut edits, CLAIM_EXP, claim_index_key(list.slice(key, 0, op_end), expiry,
-        key)?, Some(list.new()))?
-    append_claim_edit(mut edits, CLAIM_PEXP, claim_index_key(list.slice(key, 0, principal_end),
-        expiry, key)?, Some(list.new()))?
+    list.push(
+        mut edits,
+        format.KeyedEdit(
+            tree: format.CLAIMS,
+            key: types.copied(key)?,
+            value: Some(claim_value(digest, expiry, reply_max, reply_bytes)),
+        ),
+    )
+    append_claim_edit(
+        mut edits,
+        CLAIM_EXP,
+        claim_index_key(list.slice(key, 0, op_end), expiry, key)?,
+        Some(list.new()),
+    )?
+    append_claim_edit(
+        mut edits,
+        CLAIM_PEXP,
+        claim_index_key(list.slice(key, 0, principal_end), expiry, key)?,
+        Some(list.new()),
+    )?
     append_claim_edit(mut edits, CLAIM_OPEN, key, None)?
     set_tx_keyed(mut tx, Some(format.KeyedDraft(edits: take edits, after: credit)))
     Ok(())
 }
 
-pub fn stage_claim_admit[Event: inert + shareable + send](mut tx: TxState[Event],
-    address: ClaimAddress, d: Inline[u8, 32], args: Bytes, at: u64, op_max: u64, principal_max: u64,
-    reply_max: u64, update_policy: bool, encode_policy: scoped[view] fn() -> Result[Bytes,
-    types.Failure], credit: format.KeyedCredit) -> Result[(), types.Failure] {
+pub fn stage_claim_admit[Event: inert + shareable + send](
+    mut tx: TxState[Event],
+    address: ClaimAddress,
+    d: Inline[u8, 32],
+    args: Bytes,
+    at: u64,
+    op_max: u64,
+    principal_max: u64,
+    reply_max: u64,
+    update_policy: bool,
+    encode_policy: scoped[view] fn() -> Result[Bytes, types.Failure],
+    credit: format.KeyedCredit,
+) -> Result[(), types.Failure] {
     let mut edits: List[format.KeyedEdit] = list.new()
     if let Some(raw) = pages.keyed_lookup(tx_roots(tx).keyed, format.CLAIMS, address.full) {
         let row = claim_parse(raw)?
@@ -338,8 +428,10 @@ pub fn stage_claim_admit[Event: inert + shareable + send](mut tx: TxState[Event]
     let op_count = claim_count_after(tx_roots(tx), edits, CLAIM_COUNT, address.op)
     let principal_count = claim_count_after(tx_roots(tx), edits, CLAIM_PCOUNT, address.principal)
     if principal_count >= principal_max {
-        return Error(Full(Resident(Capacity(requested: principal_count + 1,
-            available: principal_max))))
+        return Error(Full(Resident(Capacity(
+            requested: principal_count + 1,
+            available: principal_max,
+        ))))
     }
     if op_count >= op_max {
         return Error(Full(Resident(Capacity(requested: op_count + 1, available: op_max))))
@@ -347,8 +439,12 @@ pub fn stage_claim_admit[Event: inert + shareable + send](mut tx: TxState[Event]
     if update_policy {
         append_claim_edit(mut edits, KEYED_OPS, address.op, Some(encode_policy()?))?
     }
-    append_claim_edit(mut edits, format.CLAIMS, address.full, Some(claim_value(d, 0, reply_max,
-        args)))?
+    append_claim_edit(
+        mut edits,
+        format.CLAIMS,
+        address.full,
+        Some(claim_value(d, 0, reply_max, args)),
+    )?
     append_claim_edit(mut edits, CLAIM_OPEN, address.full, Some(list.new()))?
     set_claim_count(mut edits, CLAIM_COUNT, address.op, op_count + 1)?
     set_claim_count(mut edits, CLAIM_PCOUNT, address.principal, principal_count + 1)?
@@ -356,21 +452,34 @@ pub fn stage_claim_admit[Event: inert + shareable + send](mut tx: TxState[Event]
     Ok(())
 }
 
-pub fn claim_op_latest(roots: pages.Roots, encoded_op: Bytes, at: u64) -> Result[Option[Option[
-    u64]], types.Failure] {
+pub fn claim_op_latest(
+    roots: pages.Roots,
+    encoded_op: Bytes,
+    at: u64,
+) -> Result[Option[Option[u64]], types.Failure] {
     let open_slot: u64 = int.widen(CLAIM_OPEN)
     let exp_slot: u64 = int.widen(CLAIM_EXP)
     let high = claim_op_high(encoded_op)?
     let start = types.copied(encoded_op)?
-    let mut admissions = page_layout.cursor_open_bounded(roots.keyed[open_slot].root, Some(
-        take start), true, false, Some(types.copied(high)?))
+    let mut admissions = page_layout.cursor_open_bounded(
+        roots.keyed[open_slot].root,
+        Some(take start),
+        true,
+        false,
+        Some(types.copied(high)?),
+    )
     let no_prefix: Bytes = list.new()
     let mut indexed: Bytes = list.new()
     if let Some(_) = page_layout.cursor_next_key(mut admissions, mut indexed, no_prefix) {
         return Ok(Some(None))
     }
-    let mut expiry_index = page_layout.cursor_open_bounded(roots.keyed[exp_slot].root, Some(
-        take high), false, true, Some(types.copied(encoded_op)?))
+    let mut expiry_index = page_layout.cursor_open_bounded(
+        roots.keyed[exp_slot].root,
+        Some(take high),
+        false,
+        true,
+        Some(types.copied(encoded_op)?),
+    )
     let Some(_) = page_layout.cursor_next_key(mut expiry_index, mut indexed, no_prefix) else {
         return Ok(None)
     }
@@ -378,11 +487,13 @@ pub fn claim_op_latest(roots: pages.Roots, encoded_op: Bytes, at: u64) -> Result
     if claim_expired(expiry, at) {
         return Ok(None)
     }
-    Ok(Some(if expiry == CLAIM_NEVER {
-        None
-    } else {
-        Some(expiry)
-    }))
+    Ok(Some(
+        if expiry == CLAIM_NEVER {
+            None
+        } else {
+            Some(expiry)
+        },
+    ))
 }
 
 pub opaque type ClaimSweepState {
@@ -399,9 +510,12 @@ pub type SweepWork {
     deleted_rows: u64
 }
 
-pub fn plan_claim_sweep(roots: pages.Roots, cursor: ClaimSweepState, at: u64,
-    bound_op: scoped[view] fn(Bytes) -> bool) -> Result[(ClaimSweepState, SweepWork, List[
-    format.KeyedEdit]), types.Failure] {
+pub fn plan_claim_sweep(
+    roots: pages.Roots,
+    cursor: ClaimSweepState,
+    at: u64,
+    bound_op: scoped[view] fn(Bytes) -> bool,
+) -> Result[(ClaimSweepState, SweepWork, List[format.KeyedEdit]), types.Failure] {
     let mut edits: List[format.KeyedEdit] = list.new()
     if list.len(roots.keyed) == 0 {
         return Ok((claim_sweep_start(), SweepWork(examined: 0, deleted_rows: 0), take edits))
@@ -426,12 +540,20 @@ pub fn plan_claim_sweep(roots: pages.Roots, cursor: ClaimSweepState, at: u64,
         return Ok((claim_sweep_start(), SweepWork(examined: 0, deleted_rows: 0), take edits))
     }
     if bound_op(list.slice(encoded, 1, list.len(encoded))) {
-        return Ok((ClaimSweepState(after: Some(take encoded), revisit: None), SweepWork(examined: 1,
-            deleted_rows: 0), take edits))
+        return Ok((
+            ClaimSweepState(after: Some(take encoded), revisit: None),
+            SweepWork(examined: 1, deleted_rows: 0),
+            take edits,
+        ))
     }
     let exp_slot: u64 = int.widen(CLAIM_EXP)
-    let mut expiry_index = page_layout.cursor_open_bounded(roots.keyed[exp_slot].root, Some(
-        types.copied(encoded)?), true, false, Some(claim_op_high(encoded)?))
+    let mut expiry_index = page_layout.cursor_open_bounded(
+        roots.keyed[exp_slot].root,
+        Some(types.copied(encoded)?),
+        true,
+        false,
+        Some(claim_op_high(encoded)?),
+    )
     let mut examined = 1u64
     let mut deleted_rows = 0u64
     let op_width = list.len(encoded)
@@ -446,8 +568,12 @@ pub fn plan_claim_sweep(roots: pages.Roots, cursor: ClaimSweepState, at: u64,
         if !claim_expired(expiry, at) {
             break
         }
-        forget_claim(roots, mut edits, list.slice(indexed, op_width + 8, list.len(indexed)),
-            expiry)?
+        forget_claim(
+            roots,
+            mut edits,
+            list.slice(indexed, op_width + 8, list.len(indexed)),
+            expiry,
+        )?
         deleted_rows += 1
     }
     let work = SweepWork(examined: examined, deleted_rows: deleted_rows)

@@ -33,8 +33,9 @@ fn check_stale_request(report: s3.sim.Report, matched: u64) {
         } else if request.key == "place/17/after-stale-write" {
             assert(phase == 2 && rejected && request.method == "GET" && request.status == 404)
             phase = 3
-        } else if phase > 0 && request.key == CLAIM_HEAD && claim_peer(report, request.request) ==
-            std.net.localhost(8081) {
+        } else if phase > 0
+            && request.key == CLAIM_HEAD
+            && claim_peer(report, request.request) == std.net.localhost(8081) {
             if phase <= 2 && !rejected && request.method == "GET" {
                 fail("A polled the new head before its direct write")
             }
@@ -56,8 +57,16 @@ type SeatWait {
 }
 
 fn wait_old_seat(take live_child: RunningSeat) -> SeatWait waits {
-    let RunningSeat(child: take child, job: take job, stop: take stop, ingress: take ingress,
-        input: take input, output: take output, control: take control, ..) = take live_child
+    let RunningSeat(
+        child: take child,
+        job: take job,
+        stop: take stop,
+        ingress: take ingress,
+        input: take input,
+        output: take output,
+        control: take control,
+        ..,
+    ) = take live_child
     let _ = channel.try_send(stop, ())
     let process = result.unwrap(task.join(take job))
     let outcome: Result[runner.Ended, runner.MainError] = match take process {
@@ -84,8 +93,11 @@ fn wait_old_seat(take live_child: RunningSeat) -> SeatWait waits {
     SeatWait(child: take child, status: take status, report)
 }
 
-fn deliver_old_exit(mut h: SeatHost, take wait: SeatWait, time: Clock) -> List[
-    platform.launcher.Request] waits {
+fn deliver_old_exit(
+    mut h: SeatHost,
+    take wait: SeatWait,
+    time: Clock,
+) -> List[platform.launcher.Request] waits {
     let SeatWait(child: take child, status: take status, report) = take wait
     let events = platform.launcher.end(mut h.launcher, child, status, report)
     let mut ended = false

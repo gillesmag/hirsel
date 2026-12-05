@@ -37,13 +37,15 @@ fn make(frozen: bool) -> FrozenBytes {
 }
 
 fn literal_refusal(frozen: bool) -> u64 {
-    let outer = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 15 {
-            let b = make(frozen)
-            let one = b"x"
-            list.len(bytebuf.as_bytes(b)) + list.len(one)
-        }
-    })
+    let outer = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 15 {
+                let b = make(frozen)
+                let one = b"x"
+                list.len(bytebuf.as_bytes(b)) + list.len(one)
+            }
+        },
+    )
     match caught(take outer) {
         Some(c) => c.requested * 100 + c.available,
         None => 0,
@@ -51,24 +53,28 @@ fn literal_refusal(frozen: bool) -> u64 {
 }
 
 fn escape(frozen: bool) -> FrozenBytes {
-    result.unwrap(bound bytes 16 {
-        make(frozen)
-    })
+    result.unwrap(
+        bound bytes 16 {
+            make(frozen)
+        },
+    )
 }
 
 fn refusal_after_handover(frozen: bool) -> u64 {
-    let outer = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 16 {
-            let escaped = escape(frozen)
-            let b = bytebuf.as_bytes(escaped)
-            if list.capacity(b) == 9 && b[8] == b'i' {
-                let x = b"x"
-                5000 + list.len(x)
-            } else {
-                6000
+    let outer = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 16 {
+                let escaped = escape(frozen)
+                let b = bytebuf.as_bytes(escaped)
+                if list.capacity(b) == 9 && b[8] == b'i' {
+                    let x = b"x"
+                    5000 + list.len(x)
+                } else {
+                    6000
+                }
             }
-        }
-    })
+        },
+    )
     match caught(take outer) {
         Some(c) => c.requested * 100 + c.available,
         None => 7000,
@@ -151,22 +157,25 @@ fn inline_capacity() -> u64 {
     let r = bound bytes 8 {
         let mut out: Bytes = list.with_capacity(3)
         list.push(mut out, b'a')
-        let src: Inline[u8, 3] =[b'x', b'y', b'z']
+        let src: Inline[u8, 3] = [b'x', b'y', b'z']
         if bytebuf.append_inline(mut out, src, 0, 3) || out != string.as_bytes("a") {
             8001u64
-        } else if bytebuf.append_inline(mut out, src, 2, 4) || bytebuf.append_inline(mut out, src,
-            2, 1) || out != string.as_bytes("a") {
+        } else if bytebuf.append_inline(mut out, src, 2, 4)
+            || bytebuf.append_inline(mut out, src, 2, 1)
+            || out != string.as_bytes("a") {
             8002u64
         } else if bytebuf.append_inline(mut out, src, 1, 3) {
-            list.len(out) * 100 + if out[0] == b'a' {
-                10
-            } else {
-                0
-            } + if out[1] == b'y' && out[2] == b'z' {
-                1
-            } else {
-                0
-            }
+            list.len(out) * 100
+                + if out[0] == b'a' {
+                    10
+                } else {
+                    0
+                }
+                + if out[1] == b'y' && out[2] == b'z' {
+                    1
+                } else {
+                    0
+                }
         } else {
             8003u64
         }

@@ -8,8 +8,11 @@ type ArchiveOpenMode =
 fn disk_live_pack_seqs(packs: manifest.PackDiskState) -> Result[List[u64], Error] {
     let carried = manifest.pack_carried(packs)
     let mut out: List[u64] = list.new()
-    let mut cursor = std.omap.range(manifest.pack_locations(packs).packs.values, Unbounded,
-        Unbounded)
+    let mut cursor = std.omap.range(
+        manifest.pack_locations(packs).packs.values,
+        Unbounded,
+        Unbounded,
+    )
     // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, _)) = std.omap.next(mut cursor) forever {
         if !list.contains(carried, seq) {
@@ -33,21 +36,29 @@ fn layout_live_packs(layout: manifest.PagedCutLayout) -> Result[Map[u64, ()], Er
     Ok(take live_packs)
 }
 
-fn combine_segment_lease(export_span: Option[(u64, u64)], archive_seg_first: Option[u64]) -> Option[
-    (u64, u64)] {
+fn combine_segment_lease(
+    export_span: Option[(u64, u64)],
+    archive_seg_first: Option[u64],
+) -> Option[(u64, u64)] {
     match archive_seg_first {
         Some(from_seg) => match export_span {
-            Some((export_from, _)) => Some((order.min(export_from, from_seg),
-                18446744073709551615u64)),
+            Some(
+                (export_from, _),
+            ) => Some((order.min(export_from, from_seg), 18446744073709551615u64)),
             None => Some((from_seg, 18446744073709551615u64)),
         },
         None => export_span,
     }
 }
 
-fn plan_dir_cut_archive(d: Dir, db: Db, layout: manifest.PagedCutLayout,
-    compaction: pager.TieredCompaction, seq: u64, ordinary_prev_first: u64) -> Result[
-    manifest.DirArchiveCutPlan, Error] waits {
+fn plan_dir_cut_archive(
+    d: Dir,
+    db: Db,
+    layout: manifest.PagedCutLayout,
+    compaction: pager.TieredCompaction,
+    seq: u64,
+    ordinary_prev_first: u64,
+) -> Result[manifest.DirArchiveCutPlan, Error] waits {
     let state = disk_state(db)
     let old_packs = disk_live_pack_seqs(state.packs)?
     let mut next_packs = layout_live_packs(layout)?
@@ -61,55 +72,97 @@ fn plan_dir_cut_archive(d: Dir, db: Db, layout: manifest.PagedCutLayout,
             }
         }
         for scrub in manifest.pack_scrubs(state.packs) {
-            failure_result_from_rep(
-                types.capacity(map.try_reserve(mut next_packs, list.len(scrub.packs))))?
+            failure_result_from_rep(types
+                .capacity(map.try_reserve(mut next_packs, list.len(scrub.packs))))?
             for pack_seq in scrub.packs {
                 map.insert(mut next_packs, pack_seq, ())
             }
         }
         if let Some(held) = transfer.active_lease(state.transfer) {
-            failure_result_from_rep(
-                types.capacity(map.try_reserve(mut next_packs, list.len(held.packs))))?
+            failure_result_from_rep(types
+                .capacity(map.try_reserve(mut next_packs, list.len(held.packs))))?
             for pack_seq in held.packs {
                 map.insert(mut next_packs, pack_seq, ())
             }
         }
     }
-    let export_first: Option[u64] = manifest.scrub_segment_first(match transfer.active_lease(
-        state.transfer) {
-        Some(held) => Some(held.first),
-        None => None,
-    }, manifest.pack_scrubs(state.packs))
-    failure_result_from_rep(manifest.plan_directory_archive_cut(d, store_key_to_rep(db.store),
-        state.archive_hold, state.pending_binding, db.accounting.checkpointed,
-        journal.first_live(state.retention), seq, ordinary_prev_first, export_first, old_packs,
-        next_packs))
+    let export_first: Option[
+        u64,
+    ] = manifest.scrub_segment_first(
+        match transfer.active_lease(state.transfer) {
+            Some(held) => Some(held.first),
+            None => None,
+        },
+        manifest.pack_scrubs(state.packs),
+    )
+    failure_result_from_rep(manifest.plan_directory_archive_cut(
+        d,
+        store_key_to_rep(db.store),
+        state.archive_hold,
+        state.pending_binding,
+        db.accounting.checkpointed,
+        journal.first_live(state.retention),
+        seq,
+        ordinary_prev_first,
+        export_first,
+        old_packs,
+        next_packs,
+    ))
 }
 
-fn retire_dir_cut_with_holds(db: Db, delta: HolderDelta, layout: manifest.PagedCutLayout,
-    holders: List[manifest.HeldPage], compaction: pager.TieredCompaction,
-    archive_plan: manifest.DirArchiveCutPlan, ordinary_prev_first: u64, seq: u64) -> Result[(
-    manifest.PackDiskState, pager.TieredCompaction, journal.DiskRemovals), Error] {
-    let span = combine_segment_lease(cut_input(db, delta).lease_span,
-        archive_plan.archive_seg_first)
+fn retire_dir_cut_with_holds(
+    db: Db,
+    delta: HolderDelta,
+    layout: manifest.PagedCutLayout,
+    holders: List[manifest.HeldPage],
+    compaction: pager.TieredCompaction,
+    archive_plan: manifest.DirArchiveCutPlan,
+    ordinary_prev_first: u64,
+    seq: u64,
+) -> Result[(manifest.PackDiskState, pager.TieredCompaction, journal.DiskRemovals), Error] {
+    let span = combine_segment_lease(
+        cut_input(db, delta).lease_span,
+        archive_plan.archive_seg_first,
+    )
     let old_hold_prev = disk_state(db).archive_hold.prev_first
-    let first_check = order.min(ordinary_prev_first,
-        order.min(old_hold_prev, archive_plan.new_prev_first))
-    disk_allocation(scoped fn() -> Result[(manifest.PackDiskState, pager.TieredCompaction,
-        journal.DiskRemovals), Error] {
-        failure_result_from_rep(journal.cut_retirement_with_holds(layout, holders,
-            transfer.active_lease(disk_state(db).transfer),
-            manifest.pack_scrubs(disk_state(db).packs), compaction, span,
-            Some(view archive_plan.protected_packs),
-            Some(manifest.direct_packs(disk_state(db).packs)), first_check, seq))
-    })
+    let first_check = order.min(
+        ordinary_prev_first,
+        order.min(old_hold_prev, archive_plan.new_prev_first),
+    )
+    disk_allocation(
+        scoped fn() -> Result[
+            (manifest.PackDiskState, pager.TieredCompaction, journal.DiskRemovals),
+            Error,
+        ] {
+            failure_result_from_rep(journal.cut_retirement_with_holds(
+                layout,
+                holders,
+                transfer.active_lease(disk_state(db).transfer),
+                manifest.pack_scrubs(disk_state(db).packs),
+                compaction,
+                span,
+                Some(view archive_plan.protected_packs),
+                Some(manifest.direct_packs(disk_state(db).packs)),
+                first_check,
+                seq,
+            ))
+        },
+    )
 }
 
-fn install_dir_archive_plan(mut state: DiskState, take plan: manifest.DirArchiveCutPlan) -> List[
-    u64] {
-    let manifest.DirArchiveCutPlan(new_binding, new_prev_first, kept_receipts: take kept_receipts,
-        unlink_after_sync: take unlink_after, released_unarchived, effective_hold_bytes, ..) =
-        take plan
+fn install_dir_archive_plan(
+    mut state: DiskState,
+    take plan: manifest.DirArchiveCutPlan,
+) -> List[u64] {
+    let manifest.DirArchiveCutPlan(
+        new_binding,
+        new_prev_first,
+        kept_receipts: take kept_receipts,
+        unlink_after_sync: take unlink_after,
+        released_unarchived,
+        effective_hold_bytes,
+        ..,
+    ) = take plan
     state.pending_binding = None
     state.archive_hold.binding_id = new_binding
     state.archive_hold.hold_bytes = effective_hold_bytes
@@ -126,19 +179,32 @@ fn install_dir_archive_plan(mut state: DiskState, take plan: manifest.DirArchive
     take unlink_after
 }
 
-fn disk_start_with_mode(d: Dir, c: Clock, r: Random, options: OpenPlan, mode: ArchiveOpenMode) ->
-    Result[journal.DiskStartup, Error] waits {
+fn disk_start_with_mode(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    options: OpenPlan,
+    mode: ArchiveOpenMode,
+) -> Result[journal.DiskStartup, Error] waits {
     disk_start_selected(d, c, r, options, mode, select_page_manifest_file(d), None)
 }
 
-fn disk_start_selected(d: Dir, c: Clock, r: Random, options: OpenPlan, mode: ArchiveOpenMode,
+fn disk_start_selected(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    options: OpenPlan,
+    mode: ArchiveOpenMode,
     take selected: Result[(StoreId, manifest.PageManifest, Option[manifest.ManifestMirror]), Error],
-    evolution: Option[EvolutionOpen]) -> Result[journal.DiskStartup, Error] waits {
+    evolution: Option[EvolutionOpen],
+) -> Result[journal.DiskStartup, Error] waits {
     let mut repaired: Map[u64, ()] = map.new()
     let mut loaded_pair = match take selected {
         Ok((id, take page_record, take mirror)) => {
             failure_result_from_rep(manifest.check_expected_store(
-                optional_store_key_to_rep(options.expect), store_key_to_rep(id)))?
+                optional_store_key_to_rep(options.expect),
+                store_key_to_rep(id),
+            ))?
             check_recorded_open_limits(options, page_record.limits, page_record.streams_max)?
             // §15.7: a Timeline child is a reader's scratch. No writer opens it.
             if let Some(origin) = view page_record.origin {
@@ -153,9 +219,21 @@ fn disk_start_selected(d: Dir, c: Clock, r: Random, options: OpenPlan, mode: Arc
                 ServingPreview(source) => Some(view source),
                 _ => None,
             }
-            let (take validated, take prefix, take holds) = select_page_manifest_repairing(d, id,
-                take page_record, c, options.lock_poll_ns, preview,
-                repair_images(options, store_key_to_rep(id)), mut repaired, options.diagnostics)?
+            let (
+                take validated,
+                take prefix,
+                take holds,
+            ) = select_page_manifest_repairing(
+                d,
+                id,
+                take page_record,
+                c,
+                options.lock_poll_ns,
+                preview,
+                repair_images(options, store_key_to_rep(id)),
+                mut repaired,
+                options.diagnostics,
+            )?
             let bound_id = validated.manifest.binding_id
             if bound_id != 0 {
                 match mode {
@@ -170,12 +248,17 @@ fn disk_start_selected(d: Dir, c: Clock, r: Random, options: OpenPlan, mode: Arc
                     ServingDetach => (),
                 }
             }
-            let loaded = failure_result_from_rep(
-                history.disk_loaded(store_key_to_rep(id), take validated))?
+            let loaded = failure_result_from_rep(history.disk_loaded(
+                store_key_to_rep(id),
+                take validated,
+            ))?
             // §13.8: a catalog with a Tiered collection opens only on a funded
             // plan, refused before the journal is read or a task is started.
-            if !tiered_open_funded(options) && (pages.holders_tiered(loaded.all) ||
-                page_layout.count(page_layout.image_of(loaded.lists.deferred)) != 0) {
+            if !tiered_open_funded(options)
+                && (
+                    pages.holders_tiered(loaded.all)
+                        || page_layout.count(page_layout.image_of(loaded.lists.deferred)) != 0
+                ) {
                 return Error(Missing("cache_bytes"))
             }
             (take loaded, take prefix, take holds, take mirror)
@@ -197,99 +280,201 @@ fn disk_start_selected(d: Dir, c: Clock, r: Random, options: OpenPlan, mode: Arc
             check_open_journal_floor(options, limits.frame)?
             let id = failure_result_from_rep(types.capacity(types.disk_identity(r)))?
             let page_record = manifest.page_manifest_empty(limits, genesis_stream_limit(options))
-            let genesis = failure_result_from_rep(
-                types.capacity(pages.main_state(pages.empty_roots(), 0, 0)))?
+            let genesis = failure_result_from_rep(types
+                .capacity(pages.main_state(pages.empty_roots(), 0, 0)))?
             let page_disk = manifest.genesis_pack_disk()
             note_open_event(options.diagnostics, WakePhase(WAKE_STORE_MANIFEST_DECODED))
             note_open_event(options.diagnostics, WakePhase(WAKE_STORE_JOURNAL_REPLAY_DONE))
-            note_open_event(options.diagnostics, OpenStats(StoreOpenRecord(segments_replayed: 0u64,
-                frames_replayed: 0u64, sweep_entries: 0u64)))
-            return Ok(journal.DiskStartup(streams_max: page_record.streams_max,
-                credit: format.no_keyed_credit(), pager_plan: None, store: id, fence: 0,
-                state: take genesis, live: 0, tiered: 0, resident_pages: 0, uncovered: 0,
-                next_node: 0, next_table: 1, generation: 1, cut_first: 1, archive_prev_first: 1,
-                binding_id: 0, held_receipts: list.new(), seq: 1, prev_end: 0,
-                genesis_manifest: Some(take page_record), pages: take page_disk, limits))
+            note_open_event(
+                options.diagnostics,
+                OpenStats(StoreOpenRecord(
+                    segments_replayed: 0u64,
+                    frames_replayed: 0u64,
+                    sweep_entries: 0u64,
+                )),
+            )
+            return Ok(journal.DiskStartup(
+                streams_max: page_record.streams_max,
+                credit: format.no_keyed_credit(),
+                pager_plan: None,
+                store: id,
+                fence: 0,
+                state: take genesis,
+                live: 0,
+                tiered: 0,
+                resident_pages: 0,
+                uncovered: 0,
+                next_node: 0,
+                next_table: 1,
+                generation: 1,
+                cut_first: 1,
+                archive_prev_first: 1,
+                binding_id: 0,
+                held_receipts: list.new(),
+                seq: 1,
+                prev_end: 0,
+                genesis_manifest: Some(take page_record),
+                pages: take page_disk,
+                limits,
+            ))
         },
         Error(take problem) => return Error(take problem),
     }
     let (take loaded_init, take prefix, take holds, take mirror) = take loaded_pair
     let mut loaded = take loaded_init
-    let manifested = disk_allocation(scoped fn() -> Result[pages.State, Error] {
-        failure_result_from_rep(
-            types.capacity(manifest.manifest_state(loaded.manifest, loaded.all)))
-    })?
+    let manifested = disk_allocation(
+        scoped fn() -> Result[pages.State, Error] {
+            failure_result_from_rep(types
+                .capacity(manifest.manifest_state(loaded.manifest, loaded.all)))
+        },
+    )?
     list.clear(mut loaded.all)
-    let owners = disk_allocation(scoped fn() -> Result[Map[manifest.IncomingEdge, u64], Error] {
-        Ok(manifest.located_owners(loaded.manifest))
-    })?
-    let initial = failure_result_from_rep(
-        pager.journal_replay_manifest(take manifested, loaded.manifest))?
+    let owners = disk_allocation(
+        scoped fn() -> Result[Map[manifest.IncomingEdge, u64], Error] {
+            Ok(manifest.located_owners(loaded.manifest))
+        },
+    )?
+    let initial = failure_result_from_rep(pager.journal_replay_manifest(
+        take manifested,
+        loaded.manifest,
+    ))?
     let preview = match mode {
         ServingPreview(s) => Some(view s),
         _ => None
     }
-    let recovered = recover_directory_prefix(d, store_key_from_rep(loaded.store), take prefix,
-        take initial, preview)?
-    let journal.JournalRecovered(replay: take replay, seq: last_seq, end: last_end,
-        uncovered: uncovered, introduced: take introduced, segments_replayed, frames_replayed) =
-        take recovered
+    let recovered = recover_directory_prefix(
+        d,
+        store_key_from_rep(loaded.store),
+        take prefix,
+        take initial,
+        preview,
+    )?
+    let journal.JournalRecovered(
+        replay: take replay,
+        seq: last_seq,
+        end: last_end,
+        uncovered: uncovered,
+        introduced: take introduced,
+        segments_replayed,
+        frames_replayed,
+    ) = take recovered
     check_evolution_open(evolution, store_key_from_rep(loaded.store), replay.state)?
     let live_bytes = failure_result_from_rep(journal.journal_account(replay))?
-    let pager.JournalReplay(state: take state, next_node: next_node, tiered: tiered,
-        forked: take forked, ..) = take replay
-    failure_result_from_rep(
-        txn.check_stream_quota(state.tips[0u64].roots.streams, options.streams_max))?
-    let (resident_pages, pager_plan) = disk_allocation(scoped fn() -> Result[(u64, Option[
-        pager.TieredPagerFunding]), Error] {
-        let roots = failure_result_from_rep(types.capacity(pages.state_roots(state)))?
-        let plan = if pages.holders_tiered(roots) || page_layout.count(
-            page_layout.image_of(loaded.lists.deferred)) != 0 {
-            Some(writer_pager_funding(options))
-        } else {
-            None
-        }
-        Ok((int.saturating_add(manifest.resident_images(roots, Some(view loaded.lists)),
-            manifest.location_storage_charge(loaded.locations)), plan))
-    })?
-    let credit = recovered_keyed_credit(state.tips[0u64].roots, live_bytes,
-        txn.memory_row_allowance(options.resident_limit,
-        writer_pager_reserve(pager_plan, options.dirty_bytes)), uncovered, options)?
+    let pager.JournalReplay(
+        state: take state,
+        next_node: next_node,
+        tiered: tiered,
+        forked: take forked,
+        ..,
+    ) = take replay
+    failure_result_from_rep(txn.check_stream_quota(
+        state.tips[0u64].roots.streams,
+        options.streams_max,
+    ))?
+    let (
+        resident_pages,
+        pager_plan,
+    ) = disk_allocation(
+        scoped fn() -> Result[(u64, Option[pager.TieredPagerFunding]), Error] {
+            let roots = failure_result_from_rep(types.capacity(pages.state_roots(state)))?
+            let plan = if pages.holders_tiered(roots)
+                || page_layout.count(page_layout.image_of(loaded.lists.deferred)) != 0 {
+                Some(writer_pager_funding(options))
+            } else {
+                None
+            }
+            Ok((
+                int.saturating_add(
+                    manifest.resident_images(roots, Some(view loaded.lists)),
+                    manifest.location_storage_charge(loaded.locations),
+                ),
+                plan,
+            ))
+        },
+    )?
+    let credit = recovered_keyed_credit(
+        state.tips[0u64].roots,
+        live_bytes,
+        txn.memory_row_allowance(
+            options.resident_limit,
+            writer_pager_reserve(pager_plan, options.dirty_bytes),
+        ),
+        uncovered,
+        options,
+    )?
     let Some(seq) = int.checked_add(last_seq, 1) else {
         return Error(Limit(Ids))
     }
-    let manifest.DiskLoaded(store: id, manifest: take page_record, lists: take lists,
-        locations: take locations, ..) = take loaded
-    let mut page_disk = manifest.recovered_pack_disk(page_record, take locations, take lists,
-        take owners, take forked)
-    failure_result_from_rep(manifest.seed_direct_rows(mut page_disk, introduced, scoped fn(
-        p: format.DirectBlob) -> Result[Option[pages.ForeignPack], types.Failure] {
-        match preview {
-            Some(s) => pager.preview_introduction(s, p),
-            None => Ok(None)
-        }
-    }))?
+    let manifest.DiskLoaded(
+        store: id,
+        manifest: take page_record,
+        lists: take lists,
+        locations: take locations,
+        ..,
+    ) = take loaded
+    let mut page_disk = manifest.recovered_pack_disk(
+        page_record,
+        take locations,
+        take lists,
+        take owners,
+        take forked,
+    )
+    failure_result_from_rep(manifest.seed_direct_rows(
+        mut page_disk,
+        introduced,
+        scoped fn(p: format.DirectBlob) -> Result[Option[pages.ForeignPack], types.Failure] {
+            match preview {
+                Some(s) => pager.preview_introduction(s, p),
+                None => Ok(None)
+            }
+        },
+    ))?
     failure_result_from_rep(manifest.carry_historical_packs(mut page_disk, holds.protected_packs))?
     for (damaged, _) in repaired {
         failure_result_from_rep(manifest.mark_pack_damaged(mut page_disk, damaged))?
     }
-    let (take kept_receipts, sweep_entries) = failure_result_from_rep(
-        manifest.cleanup_page_manifest_with_holds_counted(d, page_record, take holds, take mirror))?
+    let (
+        take kept_receipts,
+        sweep_entries,
+    ) = failure_result_from_rep(manifest.cleanup_page_manifest_with_holds_counted(
+        d,
+        page_record,
+        take holds,
+        take mirror,
+    ))?
     // Fence the removal of an orphan END before making its successor HEADER.
     let orphan_end = failure_result_from_rep(manifest.journal_path(seq, ".end"))?
     let _ = failure_result_from_rep(manifest.disk_remove_optional(d, orphan_end))?
     failure_result_from_rep(manifest.disk_io(host.sync_dir(d)))?
     note_open_event(options.diagnostics, WakePhase(WAKE_STORE_JOURNAL_REPLAY_DONE))
-    note_open_event(options.diagnostics,
-        OpenStats(StoreOpenRecord(segments_replayed, frames_replayed, sweep_entries)))
-    Ok(journal.DiskStartup(streams_max: page_record.streams_max, credit, pager_plan, store: id,
-        fence: page_record.fence, state: take state, live: live_bytes, tiered: tiered.total,
-        resident_pages: resident_pages, uncovered: uncovered, next_node: next_node,
-        next_table: page_record.next_table, generation: page_record.generation,
-        cut_first: page_record.first_live, archive_prev_first: page_record.prev_first,
-        binding_id: page_record.binding_id, held_receipts: take kept_receipts, seq: seq,
-        prev_end: last_end, genesis_manifest: None, pages: take page_disk,
-        limits: page_record.limits))
+    note_open_event(
+        options.diagnostics,
+        OpenStats(StoreOpenRecord(segments_replayed, frames_replayed, sweep_entries)),
+    )
+    Ok(journal.DiskStartup(
+        streams_max: page_record.streams_max,
+        credit,
+        pager_plan,
+        store: id,
+        fence: page_record.fence,
+        state: take state,
+        live: live_bytes,
+        tiered: tiered.total,
+        resident_pages: resident_pages,
+        uncovered: uncovered,
+        next_node: next_node,
+        next_table: page_record.next_table,
+        generation: page_record.generation,
+        cut_first: page_record.first_live,
+        archive_prev_first: page_record.prev_first,
+        binding_id: page_record.binding_id,
+        held_receipts: take kept_receipts,
+        seq: seq,
+        prev_end: last_end,
+        genesis_manifest: None,
+        pages: take page_disk,
+        limits: page_record.limits,
+    ))
 }
 
 /// Checks the opened grant before a Store operation writes to it.
@@ -297,8 +482,13 @@ pub fn require_writable_directory(d: Dir, target: String) -> Result[(), Error] w
     failure_result_from_rep(manifest.require_writable_directory(d, target))
 }
 
-fn selected_directory_lock(d: Dir, clock: Clock, wait_ms: u64, poll_ns: u64,
-    require_existing: bool) -> Result[HostFile, Error] waits {
+fn selected_directory_lock(
+    d: Dir,
+    clock: Clock,
+    wait_ms: u64,
+    poll_ns: u64,
+    require_existing: bool,
+) -> Result[HostFile, Error] waits {
     if failure_result_from_rep(manifest.manifest_exists(d))? {
         failure_result_from_rep(manifest.check_page_manifest_headers(d))?
     } else if require_existing {
@@ -325,8 +515,13 @@ pub fn open(tasks: Tasks, d: Dir, c: Clock, r: Random, input: Opening) -> Result
 /// Directory store at `d` with the stamped backup `image` as its one repair source, then
 /// `close`. Returns the repair status the open left: `repaired` counts the packs it loaded
 /// from `image`. A damaged pack `image` cannot supply refuses the open with `Corrupt`.
-pub fn repair_open(tasks: Tasks, d: Dir, image: Dir, c: Clock, r: Random) -> Result[RepairStatus,
-    Error] waits {
+pub fn repair_open(
+    tasks: Tasks,
+    d: Dir,
+    image: Dir,
+    c: Clock,
+    r: Random,
+) -> Result[RepairStatus, Error] waits {
     let mut input = writer_opening(Directory, 2147483648u64, default_settings())
     input.settings.create = Some(false)
     let mut sources: List[RepairSource] = list.new()
@@ -337,8 +532,15 @@ pub fn repair_open(tasks: Tasks, d: Dir, image: Dir, c: Clock, r: Random) -> Res
     Ok(status)
 }
 
-fn open_directory_settings(tasks: Tasks, d: Dir, c: Clock, r: Random, input: Opening,
-    mode: ArchiveOpenMode, take sources: List[RepairSource]) -> Result[Db, Error] waits {
+fn open_directory_settings(
+    tasks: Tasks,
+    d: Dir,
+    c: Clock,
+    r: Random,
+    input: Opening,
+    mode: ArchiveOpenMode,
+    take sources: List[RepairSource],
+) -> Result[Db, Error] waits {
     if let Directory = input.kind {} else {
         return Error(Unsupported(1))
     }
@@ -358,71 +560,118 @@ fn open_directory_settings(tasks: Tasks, d: Dir, c: Clock, r: Random, input: Ope
         false
     }
     require_writable_directory(d, "Store directory")?
-    let lock = selected_directory_lock(d, c, history.size_or(supplied.lock_wait_ms, 0),
-        lock_poll(supplied.journal), check_plan)?
+    let lock = selected_directory_lock(
+        d,
+        c,
+        history.size_or(supplied.lock_wait_ms, 0),
+        lock_poll(supplied.journal),
+        check_plan,
+    )?
     let selected = select_page_manifest_file(d)
     let limits = selected_directory_limits(supplied, expected, selected)?
     let mut options = bind_selected_writer(input, limits)?
     options.repair_sources = take sources
     let startup = disk_start_selected(d, c, r, options, mode, take selected, input.evolution)?
     let session = journal.DiskSession(lock: take lock, startup: take startup)
-    open_archive_session(tasks, d, c, r, options,
+    open_archive_session(
+        tasks,
+        d,
+        c,
+        r,
+        options,
         journal.directory_cadence(options.bulk_bytes, options.small_groups, options.group_commits),
-        mode, take session)
+        mode,
+        take session,
+    )
 }
 
-fn selected_directory_limits(supplied: Settings, expected: Option[StoreId], selected: Result[(
-    StoreId, manifest.PageManifest, Option[manifest.ManifestMirror]), Error]) -> Result[
-    types.LimitsRep, Error] {
-    Ok(match selected {
-        Ok((id, record, _)) => {
-            failure_result_from_rep(manifest.check_expected_store(
-                optional_store_key_to_rep(expected), store_key_to_rep(id)))?
-            check_genesis_choice(supplied.limits, supplied.streams_max, record.limits,
-                record.streams_max)?
-            record.limits
+fn selected_directory_limits(
+    supplied: Settings,
+    expected: Option[StoreId],
+    selected: Result[(StoreId, manifest.PageManifest, Option[manifest.ManifestMirror]), Error],
+) -> Result[types.LimitsRep, Error] {
+    Ok(
+        match selected {
+            Ok((id, record, _)) => {
+                failure_result_from_rep(manifest.check_expected_store(
+                    optional_store_key_to_rep(expected),
+                    store_key_to_rep(id),
+                ))?
+                check_genesis_choice(
+                    supplied.limits,
+                    supplied.streams_max,
+                    record.limits,
+                    record.streams_max,
+                )?
+                record.limits
+            },
+            Error(Io(NotFound)) => {
+                if supplied.create == Some(false) || expected != None {
+                    return Error(NotFound)
+                }
+                types.named_limits(optional_limits_to_rep(supplied.limits))
+            },
+            Error(problem) => return Error(clone(problem)),
         },
-        Error(Io(NotFound)) => {
-            if supplied.create == Some(false) || expected != None {
-                return Error(NotFound)
-            }
-            types.named_limits(optional_limits_to_rep(supplied.limits))
-        },
-        Error(problem) => return Error(clone(problem)),
-    })
+    )
 }
 
-fn disk_session_with_mode(d: Dir, clock: Clock, r: Random, options: OpenPlan,
-    mode: ArchiveOpenMode) -> Result[journal.DiskSession, Error] waits {
+fn disk_session_with_mode(
+    d: Dir,
+    clock: Clock,
+    r: Random,
+    options: OpenPlan,
+    mode: ArchiveOpenMode,
+) -> Result[journal.DiskSession, Error] waits {
     require_writable_directory(d, "Store directory")?
     let lock = selected_directory_lock(d, clock, options.lock_wait_ms, options.lock_poll_ns, false)?
     let startup = disk_start_with_mode(d, clock, r, options, mode)?
     Ok(journal.DiskSession(lock: take lock, startup: take startup))
 }
 
-fn open_directory_with_mode(tasks: Tasks, d: Dir, c: Clock, r: Random, options: OpenPlan,
-    cadence_spec: journal.JournalCadence, mode: ArchiveOpenMode) -> Result[Db, Error] waits {
+fn open_directory_with_mode(
+    tasks: Tasks,
+    d: Dir,
+    c: Clock,
+    r: Random,
+    options: OpenPlan,
+    cadence_spec: journal.JournalCadence,
+    mode: ArchiveOpenMode,
+) -> Result[Db, Error] waits {
     if let Bucket(_) = options.authority {
         return Error(Unsupported(1))
     }
-    failure_result_from_rep(object_writer.open_checks(options.group_commits, options.group_bytes,
-        optional_limits_to_rep(options.limits)))?
+    failure_result_from_rep(object_writer.open_checks(
+        options.group_commits,
+        options.group_bytes,
+        optional_limits_to_rep(options.limits),
+    ))?
     let session = disk_session_with_mode(d, c, r, options, mode)?
     open_archive_session(tasks, d, c, r, options, cadence_spec, mode, take session)
 }
 
-fn open_archive_session(tasks: Tasks, d: Dir, c: Clock, r: Random, options: OpenPlan,
-    cadence_spec: journal.JournalCadence, mode: ArchiveOpenMode,
-    take session: journal.DiskSession) -> Result[Db, Error] waits {
+fn open_archive_session(
+    tasks: Tasks,
+    d: Dir,
+    c: Clock,
+    r: Random,
+    options: OpenPlan,
+    cadence_spec: journal.JournalCadence,
+    mode: ArchiveOpenMode,
+    take session: journal.DiskSession,
+) -> Result[Db, Error] waits {
     let preview: Option[pager.PreviewRead] = match mode {
         ServingPreview(source) => Some(pager.share_preview(source)),
         _ => None,
     }
     let mut db = open_started(tasks, d, c, r, options, cadence_spec, take session, take preview)?
     if let ServingBound(_, hold_bytes) = mode {
-        edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-            state.archive_hold.hold_bytes = history.size_or(hold_bytes, 0)
-        })
+        edit_disk(
+            mut db.disk,
+            scoped fn(mut state: DiskState) {
+                state.archive_hold.hold_bytes = history.size_or(hold_bytes, 0)
+            },
+        )
     }
     Ok(take db)
 }
@@ -432,21 +681,39 @@ fn open_archive_session(tasks: Tasks, d: Dir, c: Clock, r: Random, options: Open
 /// receipts, mirrors the selected MANIFEST onto a differing slot, then removes
 /// stale/future receipts, dead packs and obsolete segments, and stops cleanly
 /// without releasing archive holds or opening a writer.
-pub fn cleanup_directory(d: Dir, c: Clock, supplied: Settings, expected: Option[StoreId]) -> Result[
-    (), Error] waits {
+pub fn cleanup_directory(
+    d: Dir,
+    c: Clock,
+    supplied: Settings,
+    expected: Option[StoreId],
+) -> Result[(), Error] waits {
     if let Some(key) = invalid_store_setting(Directory, supplied) {
         return Error(Missing(take key))
     }
     require_writable_directory(d, "Store cleanup target")?
-    let lock = selected_directory_lock(d, c, history.size_or(supplied.lock_wait_ms, 0),
-        lock_poll(supplied.journal), false)?
+    let lock = selected_directory_lock(
+        d,
+        c,
+        history.size_or(supplied.lock_wait_ms, 0),
+        lock_poll(supplied.journal),
+        false,
+    )?
     let (id, take page_record, take mirror) = select_page_manifest_file(d)?
-    failure_result_from_rep(
-        manifest.check_expected_store(optional_store_key_to_rep(expected), store_key_to_rep(id)))?
-    check_genesis_choice(supplied.limits, supplied.streams_max, page_record.limits,
-        page_record.streams_max)?
-    let (take validated, take prefix, take holds) = select_page_manifest_holds(d, id,
-        take page_record, c, lock_poll(supplied.journal), None)?
+    failure_result_from_rep(manifest.check_expected_store(
+        optional_store_key_to_rep(expected),
+        store_key_to_rep(id),
+    ))?
+    check_genesis_choice(
+        supplied.limits,
+        supplied.streams_max,
+        page_record.limits,
+        page_record.streams_max,
+    )?
+    let (
+        take validated,
+        take prefix,
+        take holds,
+    ) = select_page_manifest_holds(d, id, take page_record, c, lock_poll(supplied.journal), None)?
     clean_selected_directory(d, id, validated, prefix, take holds, take mirror)?
     drop(take lock)
     Ok(())
@@ -455,8 +722,13 @@ pub fn cleanup_directory(d: Dir, c: Clock, supplied: Settings, expected: Option[
 /// Explicit `--detach` open for a bound Directory store (STORE-SPEC §15.7):
 /// runs unified cleanup, cuts to `binding_id = 0` releasing all archive holds,
 /// and returns the serving unbound `Db`.
-pub fn detach_directory_archive(tasks: Tasks, d: Dir, c: Clock, r: Random, input: Opening) ->
-    Result[Db, Error] waits {
+pub fn detach_directory_archive(
+    tasks: Tasks,
+    d: Dir,
+    c: Clock,
+    r: Random,
+    input: Opening,
+) -> Result[Db, Error] waits {
     let mut db = open_directory_settings(tasks, d, c, r, input, ServingDetach, list.new())?
     if archive_binding_id(db) != 0 {
         let _ = detach_archive(mut db)?
@@ -464,25 +736,49 @@ pub fn detach_directory_archive(tasks: Tasks, d: Dir, c: Clock, r: Random, input
     Ok(take db)
 }
 
-fn detach_directory_archive_funded(tasks: Tasks, d: Dir, c: Clock, r: Random, options: OpenPlan) ->
-    Result[Db, Error] waits {
-    let mut db = open_directory_with_mode(tasks, d, c, r, options,
+fn detach_directory_archive_funded(
+    tasks: Tasks,
+    d: Dir,
+    c: Clock,
+    r: Random,
+    options: OpenPlan,
+) -> Result[Db, Error] waits {
+    let mut db = open_directory_with_mode(
+        tasks,
+        d,
+        c,
+        r,
+        options,
         journal.directory_cadence(options.bulk_bytes, options.small_groups, options.group_commits),
-        ServingDetach)?
+        ServingDetach,
+    )?
     if archive_binding_id(db) != 0 {
         let _ = detach_archive(mut db)?
     }
     Ok(take db)
 }
 
-fn open_directory_bound_funded(tasks: Tasks, d: Dir, c: Clock, r: Random, options: OpenPlan,
-    binding_id: u64, hold_bytes: Option[u64]) -> Result[Db, Error] waits {
+fn open_directory_bound_funded(
+    tasks: Tasks,
+    d: Dir,
+    c: Clock,
+    r: Random,
+    options: OpenPlan,
+    binding_id: u64,
+    hold_bytes: Option[u64],
+) -> Result[Db, Error] waits {
     if binding_id == 0 {
         return Error(Missing("binding_id"))
     }
-    open_directory_with_mode(tasks, d, c, r, options,
+    open_directory_with_mode(
+        tasks,
+        d,
+        c,
+        r,
+        options,
         journal.directory_cadence(options.bulk_bytes, options.small_groups, options.group_commits),
-        ServingBound(binding_id, hold_bytes))
+        ServingBound(binding_id, hold_bytes),
+    )
 }
 
 /// Returns the installed `binding_id` (`0` = unbound).
@@ -494,8 +790,11 @@ pub fn archive_binding_id(db: Db) -> u64 {
 }
 
 /// Installs a nonzero `binding_id` and optional `hold_bytes` via an explicit cut.
-fn bind_archive_hold(mut db: Db, binding_id: u64, hold_bytes: Option[u64]) -> Result[Ticket,
-    Error] waits {
+fn bind_archive_hold(
+    mut db: Db,
+    binding_id: u64,
+    hold_bytes: Option[u64],
+) -> Result[Ticket, Error] waits {
     healthy(db)?
     if !is_disk(db) {
         return Error(Unsupported(1))
@@ -503,19 +802,25 @@ fn bind_archive_hold(mut db: Db, binding_id: u64, hold_bytes: Option[u64]) -> Re
     if binding_id == 0 {
         return Error(Missing("binding_id"))
     }
-    failure_result_from_rep(
-        manifest.independent_source(manifest.pack_restore_origin(disk_state(db).packs)))?
+    failure_result_from_rep(manifest
+        .independent_source(manifest.pack_restore_origin(disk_state(db).packs)))?
     let previous_limit = disk_state(db).archive_hold.hold_bytes
-    edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-        state.pending_binding = Some(binding_id)
-        state.archive_hold.hold_bytes = history.size_or(hold_bytes, 0)
-    })
+    edit_disk(
+        mut db.disk,
+        scoped fn(mut state: DiskState) {
+            state.pending_binding = Some(binding_id)
+            state.archive_hold.hold_bytes = history.size_or(hold_bytes, 0)
+        },
+    )
     let result = cut_install(mut db, NoHolderChange)
     if let Error(_) = result {
-        edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-            state.pending_binding = None
-            state.archive_hold.hold_bytes = previous_limit
-        })
+        edit_disk(
+            mut db.disk,
+            scoped fn(mut state: DiskState) {
+                state.pending_binding = None
+                state.archive_hold.hold_bytes = previous_limit
+            },
+        )
     }
     take result
 }
@@ -530,14 +835,20 @@ pub fn detach_archive(mut db: Db) -> Result[Ticket, Error] waits {
         return Error(Missing("archive"))
     }
     stop_archiver(mut db)
-    edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-        state.pending_binding = Some(0u64)
-    })
+    edit_disk(
+        mut db.disk,
+        scoped fn(mut state: DiskState) {
+            state.pending_binding = Some(0u64)
+        },
+    )
     let result = cut_install(mut db, NoHolderChange)
     if let Error(_) = result {
-        edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-            state.pending_binding = None
-        })
+        edit_disk(
+            mut db.disk,
+            scoped fn(mut state: DiskState) {
+                state.pending_binding = None
+            },
+        )
     }
     take result
 }
@@ -550,9 +861,12 @@ fn reconcile_directory_archive(mut db: Db) -> Result[(), Error] waits {
             return Ok(())
         }
         let ack = latest.read(lane.status)
-        if ack.binding_id != state.archive_hold.binding_id || ack.acked_gen == 0 ||
-            (ack.acked_gen <= state.archive_hold.acked_gen && ack.acked_seg <=
-            state.archive_hold.acked_seg) {
+        if ack.binding_id != state.archive_hold.binding_id
+            || ack.acked_gen == 0
+            || (
+                ack.acked_gen <= state.archive_hold.acked_gen
+                    && ack.acked_seg <= state.archive_hold.acked_seg
+            ) {
             return Ok(())
         }
         (ack.acked_gen, ack.acked_digest, ack.acked_seg)
@@ -561,68 +875,117 @@ fn reconcile_directory_archive(mut db: Db) -> Result[(), Error] waits {
 }
 
 // Updates the Directory hold tracker when archive-head commits up to `gen` / `seg`.
-fn note_directory_archive_ack(mut db: Db, acked_gen: u64, acked_digest: u64, acked_seg: u64) ->
-    Result[(), Error] waits {
+fn note_directory_archive_ack(
+    mut db: Db,
+    acked_gen: u64,
+    acked_digest: u64,
+    acked_seg: u64,
+) -> Result[(), Error] waits {
     if !is_disk(db) || object_writer_open(db) {
         return Ok(())
     }
     let d = log_directory(db)?
     let cur_gen = db.accounting.checkpointed
     let mut unlink_gens: List[u64] = list.new()
-    edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-        if acked_gen > state.archive_hold.acked_gen {
-            state.archive_hold.acked_gen = acked_gen
-            state.archive_hold.acked_digest = acked_digest
-        }
-        if acked_seg > state.archive_hold.acked_seg {
-            state.archive_hold.acked_seg = acked_seg
-        }
-        if acked_gen >= cur_gen && cur_gen > 0 {
-            state.archive_hold.released_gap = false
-        }
-        let mut kept: List[manifest.HeldReceipt] = list.new()
-        for r in state.archive_hold.receipts {
-            if r.generation <= state.archive_hold.acked_gen {
-                list.push(mut unlink_gens, r.generation)
-            } else {
-                list.push(mut kept, clone(r))
+    edit_disk(
+        mut db.disk,
+        scoped fn(mut state: DiskState) {
+            if acked_gen > state.archive_hold.acked_gen {
+                state.archive_hold.acked_gen = acked_gen
+                state.archive_hold.acked_digest = acked_digest
             }
-        }
-        state.archive_hold.receipts = take kept
-    })
+            if acked_seg > state.archive_hold.acked_seg {
+                state.archive_hold.acked_seg = acked_seg
+            }
+            if acked_gen >= cur_gen && cur_gen > 0 {
+                state.archive_hold.released_gap = false
+            }
+            let mut kept: List[manifest.HeldReceipt] = list.new()
+            for r in state.archive_hold.receipts {
+                if r.generation <= state.archive_hold.acked_gen {
+                    list.push(mut unlink_gens, r.generation)
+                } else {
+                    list.push(mut kept, clone(r))
+                }
+            }
+            state.archive_hold.receipts = take kept
+        },
+    )
     failure_result_from_rep(manifest.remove_archive_receipts(d, unlink_gens))
 }
 
-fn disk_session(d: Dir, clock: Clock, r: Random, options: OpenPlan) -> Result[journal.DiskSession,
-    Error] waits {
+fn disk_session(
+    d: Dir,
+    clock: Clock,
+    r: Random,
+    options: OpenPlan,
+) -> Result[journal.DiskSession, Error] waits {
     disk_session_with_mode(d, clock, r, options, ServingDefault)
 }
 
-fn open_started(tasks: Tasks, d: Dir, c: Clock, r: Random, options: OpenPlan,
-    cadence_spec: journal.JournalCadence, take session: journal.DiskSession, take preview: Option[
-    pager.PreviewRead]) -> Result[Db, Error] waits {
+fn open_started(
+    tasks: Tasks,
+    d: Dir,
+    c: Clock,
+    r: Random,
+    options: OpenPlan,
+    cadence_spec: journal.JournalCadence,
+    take session: journal.DiskSession,
+    take preview: Option[pager.PreviewRead],
+) -> Result[Db, Error] waits {
     let journal.DiskSession(lock: take lock, startup: take startup) = take session
-    let journal.DiskStartup(streams_max, credit: credit, pager_plan, store: store, fence: fence,
-        state: take recovered, live: live_bytes, tiered: tiered, resident_pages: resident_pages,
-        uncovered: uncovered, next_node: next_node, next_table: next_table, generation: generation,
-        cut_first: cut_first, archive_prev_first: archive_prev_first, binding_id: binding_id,
-        held_receipts: take held_receipts, seq: seq, prev_end: prev_end,
-        genesis_manifest: take genesis_manifest, pages: take page_disk, limits: limits) =
-        take startup
+    let journal.DiskStartup(
+        streams_max,
+        credit: credit,
+        pager_plan,
+        store: store,
+        fence: fence,
+        state: take recovered,
+        live: live_bytes,
+        tiered: tiered,
+        resident_pages: resident_pages,
+        uncovered: uncovered,
+        next_node: next_node,
+        next_table: next_table,
+        generation: generation,
+        cut_first: cut_first,
+        archive_prev_first: archive_prev_first,
+        binding_id: binding_id,
+        held_receipts: take held_receipts,
+        seq: seq,
+        prev_end: prev_end,
+        genesis_manifest: take genesis_manifest,
+        pages: take page_disk,
+        limits: limits,
+    ) = take startup
     let id = store_key_from_rep(store)
-    let mut db = disk_allocation(scoped fn() -> Result[Db, Error] {
-        Ok(empty_db(c, id, options))
-    })?
-    let held_options = disk_allocation(scoped fn() -> Result[OpenPlan, Error] {
-        Ok(clone(options))
-    })?
+    let mut db = disk_allocation(
+        scoped fn() -> Result[Db, Error] {
+            Ok(empty_db(c, id, options))
+        },
+    )?
+    let held_options = disk_allocation(
+        scoped fn() -> Result[OpenPlan, Error] {
+            Ok(clone(options))
+        },
+    )?
     let mut state = take recovered
     let mut reader_state = pager.disk_pager_state(None)
     if std.omap.len(manifest.direct_packs(page_disk).rows.values) != 0 {
         let base = failure_result_from_rep(history.recovered_tiered_inventory(
-            manifest.pack_locations(page_disk), None, generation, next_node))?
-        seed_direct_snapshots(page_disk, Some(take base), generation, next_node, mut state,
-            mut reader_state)?
+            manifest.pack_locations(page_disk),
+            None,
+            generation,
+            next_node,
+        ))?
+        seed_direct_snapshots(
+            page_disk,
+            Some(take base),
+            generation,
+            next_node,
+            mut state,
+            mut reader_state,
+        )?
     }
     open_heads(mut db, take state)?
     db.accounting.resident = live_bytes
@@ -632,8 +995,13 @@ fn open_started(tasks: Tasks, d: Dir, c: Clock, r: Random, options: OpenPlan,
     // reserves C + K + P (§1.1); a queued Cold frame needs it to drain (§13.6).
     let pager_task: Option[Task[()]] = if let Some(funding) = pager_plan {
         let authority = directory_pager(d, preview)
-        let link = failure_result_from_rep(object_writer.start_tiered_pager_link(tasks,
-            store_key_to_rep(id), seq, take authority, funding))?
+        let link = failure_result_from_rep(object_writer.start_tiered_pager_link(
+            tasks,
+            store_key_to_rep(id),
+            seq,
+            take authority,
+            funding,
+        ))?
         Some(attach_tiered_pager(mut db, take link))
     } else {
         None
@@ -649,13 +1017,27 @@ fn open_started(tasks: Tasks, d: Dir, c: Clock, r: Random, options: OpenPlan,
     db.accounting.tiered = tiered
     db.accounting.page_resident = resident_pages
     db.accounting.checkpointed = generation
-    let start = journal.DirJournalStart(lock: take lock, seq: seq, prev_end: prev_end,
-        uncovered: uncovered)
-    let directory = failure_result_from_rep(journal.start_directory(tasks, d, c, store,
-        options.group_bytes, cadence_spec, false, options.lock_poll_ns, take start))?
+    let start = journal.DirJournalStart(
+        lock: take lock,
+        seq: seq,
+        prev_end: prev_end,
+        uncovered: uncovered,
+    )
+    let directory = failure_result_from_rep(journal.start_directory(
+        tasks,
+        d,
+        c,
+        store,
+        options.group_bytes,
+        cadence_spec,
+        false,
+        options.lock_poll_ns,
+        take start,
+    ))?
     if let Some(take page_record) = take genesis_manifest {
-        if let Error(take problem) = failure_result_from_rep(
-            manifest.disk_publish_manifest(d, store, page_record)) {
+        if let Error(
+            take problem,
+        ) = failure_result_from_rep(manifest.disk_publish_manifest(d, store, page_record)) {
             let _ = journal.close_directory(take directory, None)
             return Error(take problem)
         }
@@ -668,21 +1050,40 @@ fn open_started(tasks: Tasks, d: Dir, c: Clock, r: Random, options: OpenPlan,
         },
     }
     if zero_extension {
-        if let Error(take problem) = failure_result_from_rep(
-            journal.set_zero_extension(directory, true)) {
+        if let Error(
+            take problem,
+        ) = failure_result_from_rep(journal.set_zero_extension(directory, true)) {
             let _ = journal.close_directory(take directory, None)
             return Error(take problem)
         }
     }
-    let archive_hold = manifest.recovered_archive_hold(binding_id, None, archive_prev_first,
-        take held_receipts)
-    db.disk = Some(DiskState(leases: None, scrub_reader: None, preview: take preview, random: r,
-        open: seq, options: take held_options, transfer: transfer.new_state(),
-        retention: journal.record_retention(cut_first), packs: take page_disk,
-        archive_hold: take archive_hold, pending_binding: None,
-        reader_holds: ReaderHolds(retained: list.new(), requested: list.new()), archiver: None,
-        bg_cut: None, bg_cut_ops: Some(bg_cut_ops()), backend: DirBackend(take directory), tasks,
-        tiered: take reader_state))
+    let archive_hold = manifest.recovered_archive_hold(
+        binding_id,
+        None,
+        archive_prev_first,
+        take held_receipts,
+    )
+    db
+        .disk = Some(DiskState(
+        leases: None,
+        scrub_reader: None,
+        preview: take preview,
+        random: r,
+        open: seq,
+        options: take held_options,
+        transfer: transfer.new_state(),
+        retention: journal.record_retention(cut_first),
+        packs: take page_disk,
+        archive_hold: take archive_hold,
+        pending_binding: None,
+        reader_holds: ReaderHolds(retained: list.new(), requested: list.new()),
+        archiver: None,
+        bg_cut: None,
+        bg_cut_ops: Some(bg_cut_ops()),
+        backend: DirBackend(take directory),
+        tasks,
+        tiered: take reader_state,
+    ))
     repair_on_open(mut db)?
     Ok(take db)
 }
@@ -711,15 +1112,26 @@ fn repair_on_open(mut db: Db) -> Result[(), Error] waits {
         return Ok(())
     }
     let before = manifest.pack_repair_account(disk_state(db).packs)
-    edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-        manifest.set_repair_account(mut state.packs, manifest.RepairAccount(
-            bytes_left: 18446744073709551615u64, ops_left: before.ops_left,
-            ms_left: before.ms_left))
-    })
+    edit_disk(
+        mut db.disk,
+        scoped fn(mut state: DiskState) {
+            manifest.set_repair_account(
+                mut state.packs,
+                manifest.RepairAccount(
+                    bytes_left: 18446744073709551615u64,
+                    ops_left: before.ops_left,
+                    ms_left: before.ms_left,
+                ),
+            )
+        },
+    )
     let cut = checkpoint(mut db)
-    edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-        manifest.set_repair_account(mut state.packs, before)
-    })
+    edit_disk(
+        mut db.disk,
+        scoped fn(mut state: DiskState) {
+            manifest.set_repair_account(mut state.packs, before)
+        },
+    )
     let _ = cut?
     Ok(())
 }

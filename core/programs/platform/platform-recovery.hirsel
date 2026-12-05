@@ -27,8 +27,11 @@ fn activation_schema(mut s: std.codec.Schema) -> Result[(), std.codec.EncodeErro
 }
 
 fn activation_key() -> std.codec.Key[(u64, u64)] {
-    std.codec.key_make(code.describe(put_activation), code.describe(take_activation),
-        code.describe(activation_schema))
+    std.codec.key_make(
+        code.describe(put_activation),
+        code.describe(take_activation),
+        code.describe(activation_schema),
+    )
 }
 
 fn launched(mut h: Host, c: launcher.Child) {
@@ -83,110 +86,155 @@ fn start_current(found: u64, selected: launcher.Selection) -> String {
 }
 
 // Record the first accepted PlaceOpened before any decision that depends on the store.
-fn record_store(mut h: Host, name: String, incarnation: u64, ready: runner.PlaceReady,
-    authoritative: bool, gen: u64, claim: Option[(u64, Bytes)], accepting_restore: bool) -> Result[
-    (), Refused] waits {
+fn record_store(
+    mut h: Host,
+    name: String,
+    incarnation: u64,
+    ready: runner.PlaceReady,
+    authoritative: bool,
+    gen: u64,
+    claim: Option[(u64, Bytes)],
+    accepting_restore: bool,
+) -> Result[(), Refused] waits {
     let fresh = fresh_claim_attempt(h)
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(authoritative), store.copy_env(incarnation),
-            store.copy_env(name), store.copy_env(ready), store.copy_env(t), store.copy_env(gen),
-            store.copy_env(claim), store.copy_env(accepting_restore), store.copy_env(fresh)), fn(
-            mut tx, call_env) -> Result[(), Refused] {
-            let found = st(store.fetch(tx, call_env.4.groups, call_env.2))? ?=> |_| Unknown
-            if found.incarnation != call_env.1 {
-                return Error(Unknown)
-            }
-            if call_env.7 {
-                let Some(saved) = st(store.fetch(tx, call_env.4.restored_groups,
-                    found.incarnation))? else {
+        store.run(
+            mut h.db,
+            None,
+            (
+                store.copy_env(authoritative),
+                store.copy_env(incarnation),
+                store.copy_env(name),
+                store.copy_env(ready),
+                store.copy_env(t),
+                store.copy_env(gen),
+                store.copy_env(claim),
+                store.copy_env(accepting_restore),
+                store.copy_env(fresh),
+            ),
+            fn(mut tx, call_env) -> Result[(), Refused] {
+                let found = st(store.fetch(tx, call_env.4.groups, call_env.2))? ?=> |_| Unknown
+                if found.incarnation != call_env.1 {
                     return Error(Unknown)
                 }
-                let mut intent = saved
-                if let Some(d) = st(store.fetch(tx, call_env.4.active, call_env.2))? {
-                    if let Some(row) = st(store.fetch(tx, call_env.4.requests, d))? {
-                        if let Done(AwaitStorePhase(report)) = row.status {
-                            if row.group.incarnation != found.incarnation {
-                                return Error(Unknown)
+                if call_env.7 {
+                    let Some(
+                        saved,
+                    ) = st(store.fetch(tx, call_env.4.restored_groups, found.incarnation))? else {
+                        return Error(Unknown)
+                    }
+                    let mut intent = saved
+                    if let Some(d) = st(store.fetch(tx, call_env.4.active, call_env.2))? {
+                        if let Some(row) = st(store.fetch(tx, call_env.4.requests, d))? {
+                            if let Done(AwaitStorePhase(report)) = row.status {
+                                if row.group.incarnation != found.incarnation {
+                                    return Error(Unknown)
+                                }
+                                finish_request(
+                                    mut tx,
+                                    call_env.4,
+                                    call_env.2,
+                                    d,
+                                    InstalledPhase(
+                                        call_env.3.version,
+                                        clone(found.assembly),
+                                        clone(report),
+                                    ),
+                                )?
                             }
-                            finish_request(mut tx, call_env.4, call_env.2, d, InstalledPhase(
-                                call_env.3.version, clone(found.assembly), clone(report)))?
+                        }
+                    }
+                    intent.accepted = true
+                    intent.activation = call_env.3.version
+                    st(store.put(mut tx, call_env.4.restored_groups, found.incarnation, intent))?
+                }
+                if call_env.0 {
+                    if let Some(
+                        intent,
+                    ) = st(store.fetch(tx, call_env.4.archive_intents, found.incarnation))? {
+                        let request = view intent.request
+                        let cut = st(store.fetch(tx, call_env.4.archive_decisions, request))?
+                            ?=> |_| Missing("durable archive cut")
+                        let Some(receipt) = view cut.receipt else {
+                            return Error(Missing("first archive policy receipt"))
+                        }
+                        let pending = st(store.fetch(tx, call_env.4.requests, request))?
+                            ?=> |_| Unknown
+                        if let Done(AwaitStorePhase(report)) = pending.status {
+                            let mut final_report: operator.Report = clone(report)
+                            final_report.archive = Some(clone(receipt))
+                            finish_request(
+                                mut tx,
+                                call_env.4,
+                                call_env.2,
+                                request,
+                                InstalledPhase(
+                                    call_env.3.version,
+                                    clone(found.assembly),
+                                    take final_report,
+                                ),
+                            )?
                         }
                     }
                 }
-                intent.accepted = true
-                intent.activation = call_env.3.version
-                st(store.put(mut tx, call_env.4.restored_groups, found.incarnation, intent))?
-            }
-            if call_env.0 {
-                if let Some(intent) = st(
-                    store.fetch(tx, call_env.4.archive_intents, found.incarnation))? {
-                    let request = view intent.request
-                    let cut = st(store.fetch(tx, call_env.4.archive_decisions,
-                        request))? ?=> |_| Missing("durable archive cut")
-                    let Some(receipt) = view cut.receipt else {
-                        return Error(Missing("first archive policy receipt"))
+                let mut g = found
+                g.store_id = Some((call_env.3.store_hi, call_env.3.store_lo))
+                if let Some(pair) = call_env.6 {
+                    let newest = match g.store_claim {
+                        Some((stored_gen, _)) => stored_gen <= call_env.5,
+                        None => true
                     }
-                    let pending = st(store.fetch(tx, call_env.4.requests, request))? ?=> |_| Unknown
-                    if let Done(AwaitStorePhase(report)) = pending.status {
-                        let mut final_report: operator.Report = clone(report)
-                        final_report.archive = Some(clone(receipt))
-                        finish_request(mut tx, call_env.4, call_env.2, request, InstalledPhase(
-                            call_env.3.version, clone(found.assembly), take final_report))?
+                    if newest {
+                        // A new pair takes a fresh attempt for the group's Continue over it
+                        // (RUNNER-SPEC §14.6 "The group's claim").
+                        let changed = match g.store_claim {
+                            Some((_, prior)) => prior != pair,
+                            None => true,
+                        }
+                        g.store_claim = Some((call_env.5, clone(pair)))
+                        if changed {
+                            g.claim_attempt = clone(call_env.8)
+                        }
                     }
-                }
-            }
-            let mut g = found
-            g.store_id = Some((call_env.3.store_hi, call_env.3.store_lo))
-            if let Some(pair) = call_env.6 {
-                let newest = match g.store_claim {
-                    Some((stored_gen, _)) => stored_gen <= call_env.5,
-                    None => true
-                }
-                if newest {
-                    // A new pair takes a fresh attempt for the group's Continue over it
-                    // (RUNNER-SPEC §14.6 "The group's claim").
-                    let changed = match g.store_claim {
-                        Some((_, prior)) => prior != pair,
-                        None => true,
-                    }
-                    g.store_claim = Some((call_env.5, clone(pair)))
-                    if changed {
-                        g.claim_attempt = clone(call_env.8)
+                    // The Store is past the pair the move's permit expects, so the permit can
+                    // never apply again: a later start must not present it.
+                    if let Some(expected) = permit_epoch(g.moved) {
+                        if pair.0 > expected {
+                            g.moved = list.new()
+                        }
                     }
                 }
-                // The Store is past the pair the move's permit expects, so the permit can
-                // never apply again: a later start must not present it.
-                if let Some(expected) = permit_epoch(g.moved) {
-                    if pair.0 > expected {
-                        g.moved = list.new()
+                if call_env.0 && g.activation == 0u64 {
+                    g.activation = call_env.3.version
+                }
+                if call_env.0 && g.activation == call_env.3.version {
+                    g.open_binding = match runner.decode_description(call_env.3.describe) {
+                        Ok(description) => binding_of(description),
+                        Error(_) => None,
+                    }
+                    stack_genesis_receipt(mut tx, call_env.4, g, call_env.5)?
+                    g.recovery = None
+                    if g.activation != 0u64 && list.len(g.assembly) != 0u64 {
+                        index_release(mut tx, call_env.4, g, g.activation, g.assembly)?
                     }
                 }
-            }
-            if call_env.0 && g.activation == 0u64 {
-                g.activation = call_env.3.version
-            }
-            if call_env.0 && g.activation == call_env.3.version {
-                g.open_binding = match runner.decode_description(call_env.3.describe) {
-                    Ok(description) => binding_of(description),
-                    Error(_) => None,
-                }
-                stack_genesis_receipt(mut tx, call_env.4, g, call_env.5)?
-                g.recovery = None
-                if g.activation != 0u64 && list.len(g.assembly) != 0u64 {
-                    index_release(mut tx, call_env.4, g, g.activation, g.assembly)?
-                }
-            }
-            st(store.put(mut tx, call_env.4.groups, call_env.2, g))
-        })
+                st(store.put(mut tx, call_env.4.groups, call_env.2, g))
+            },
+        )
     }
     decided(mut h, take made)
 }
 
 fn binding_of(description: runner.Describe) -> Option[Binding] {
     match runner.identity_digest(description) {
-        Ok(take identity) => Some(Binding(identity: take identity, n_place: description.n_place,
-            bucket_cutover: description.bucket_cutover)),
+        Ok(
+            take identity,
+        ) => Some(Binding(
+            identity: take identity,
+            n_place: description.n_place,
+            bucket_cutover: description.bucket_cutover,
+        )),
         Error(_) => None,
     }
 }
@@ -236,8 +284,15 @@ fn park_deposed(mut h: Host, name: String, epoch: u64, holder: Bytes) {
 
 // A start's PlaceDeposed (RUNNER-SPEC §14.6): the group adopts the head when it is the
 // group's own lost claim (true); any other deposing head parks the assignment.
-fn place_deposed(mut h: Host, name: String, incarnation: u64, gen: u64, epoch: u64, holder: Bytes,
-    origin: Option[store.Origin]) -> bool waits {
+fn place_deposed(
+    mut h: Host,
+    name: String,
+    incarnation: u64,
+    gen: u64,
+    epoch: u64,
+    holder: Bytes,
+    origin: Option[store.Origin],
+) -> bool waits {
     if adopt_own_claim(mut h, name, incarnation, gen, epoch, holder, origin) {
         return true
     }
@@ -299,10 +354,19 @@ fn opens_cutover(h: Host, name: String, ready: runner.PlaceReady) -> bool waits 
     let Some(read) = read_place(ready.read) else {
         return false
     }
-    match store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db), h.t.deploys,
-        name) {
-        Ok(Some(d)) => list.len(d.digest) == 32u64 && read.prepared == d.digest && read.store_hi ==
-            ready.store_hi && read.store_lo == ready.store_lo && matches_binding(d.binding, read),
+    match store.get(
+        result.unwrap(store.reader(h.db, 0u64)),
+        store.snapshot(h.db),
+        h.t.deploys,
+        name,
+    ) {
+        Ok(
+            Some(d),
+        ) => list.len(d.digest) == 32u64
+            && read.prepared == d.digest
+            && read.store_hi == ready.store_hi
+            && read.store_lo == ready.store_lo
+            && matches_binding(d.binding, read),
         _ => false,
     }
 }
@@ -335,15 +399,27 @@ fn drop_retained(mut g: GroupRow, assembly: Bytes) {
     }
 }
 
-fn index_release(mut tx: store.Tx, t: Tables, g: GroupRow, activation: u64, assembly: Bytes) ->
-    Result[(), Refused] {
+fn index_release(
+    mut tx: store.Tx,
+    t: Tables,
+    g: GroupRow,
+    activation: u64,
+    assembly: Bytes,
+) -> Result[(), Refused] {
     st(store.put(mut tx, t.activations, (g.incarnation, activation), assembly))
 }
 
 // Apply the Roots rule to the two records from this attempt. Any unrelated
 // retained release keeps its existing root, including NEW if it predated this attempt.
-fn select_release(mut tx: store.Tx, t: Tables, mut g: GroupRow, d: DeployRow, activation: u64,
-    new: bool, installed: bool) -> Result[(), Refused] {
+fn select_release(
+    mut tx: store.Tx,
+    t: Tables,
+    mut g: GroupRow,
+    d: DeployRow,
+    activation: u64,
+    new: bool,
+    installed: bool,
+) -> Result[(), Refused] {
     g.assembly = if new {
         clone(d.assembly)
     } else {
@@ -384,10 +460,15 @@ fn matches_binding(candidate: Option[Binding], read: runner.PlaceRead) -> bool {
     }
 }
 
-fn pick_release(g: GroupRow, d: DeployRow, read: runner.PlaceRead, installed: bool,
-    adopting: bool) -> Option[bool] {
-    let old = (!adopting || roots_release(g, d.old_assembly)) && matches_binding(d.old_binding,
-        read)
+fn pick_release(
+    g: GroupRow,
+    d: DeployRow,
+    read: runner.PlaceRead,
+    installed: bool,
+    adopting: bool,
+) -> Option[bool] {
+    let old = (!adopting || roots_release(g, d.old_assembly))
+        && matches_binding(d.old_binding, read)
     let new = (!adopting || roots_release(g, d.assembly)) && matches_binding(d.binding, read)
     if old && new {
         Some(installed)
@@ -407,8 +488,15 @@ fn recovery_attempt(mark: Recovery) -> launcher.Attempt {
     }
 }
 
-fn report_recovery(mut h: Host, name: String, gen: u64, version: u64, selected: launcher.Selection,
-    raw: Bytes, opened: bool) waits {
+fn report_recovery(
+    mut h: Host,
+    name: String,
+    gen: u64,
+    version: u64,
+    selected: launcher.Selection,
+    raw: Bytes,
+    opened: bool,
+) waits {
     if opened {
         let mut v = vol_read(h, name)
         v.failing = false
@@ -419,126 +507,165 @@ fn report_recovery(mut h: Host, name: String, gen: u64, version: u64, selected: 
     }
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(gen), store.copy_env(name), store.copy_env(
-            opened), store.copy_env(selected), store.copy_env(version), store.copy_env(read),
-            store.copy_env(t)), fn(mut tx, call_env) -> Result[bool, Refused] {
-            let Some(w) = st(store.fetch(tx, call_env.6.wake, call_env.1))? else {
-                return Ok(false)
-            }
-            let Dirty(active) = w.wake else {
-                return Ok(false)
-            }
-            if call_env.0 != active {
-                return Ok(false)
-            }
-            let Some(found) = st(store.fetch(tx, call_env.6.groups, call_env.1))? else {
-                return Ok(false)
-            }
-            let Some(deploy) = st(store.fetch(tx, call_env.6.deploys, call_env.1))? else {
-                return Ok(false)
-            }
-            let mut g = found
-            let mut d = deploy
-            if let Some(_) = g.retiring {
-                return Ok(false)
-            }
-            if g.store_id != Some((call_env.5.store_hi, call_env.5.store_lo)) {
-                return Ok(false)
-            }
-            let mark = Unmatched(d.attempt, call_env.4, clone(call_env.5.binding),
-                call_env.5.n_place)
-            match d.outcome {
-                Undecided(probe) => {
-                    if !absence_is_final(call_env.2, call_env.5, d.old_claim) {
-                        if let ProbeNew = probe {
-                            d.outcome = Undecided(ProbeOld)
-                            put_deploy(mut tx, call_env.6, call_env.1, d, StoreClass)?
-                            return Ok(true)
-                        }
-                        return Ok(false)
-                    }
-                    let installed = call_env.5.prepared == d.digest && list.len(d.digest) == 32u64
-                    if installed {
-                        index_release(mut tx, call_env.6, g, d.activation, d.assembly)?
-                    }
-                    let picked = if option.is_some(d.cold_due) {
-                        Some(installed)
-                    } else if call_env.2 {
-                        Some(call_env.3.assembly == d.assembly)
-                    } else {
-                        pick_release(g, d, call_env.5, installed, false)
-                    }
-                    if let Some(new) = picked {
-                        select_release(mut tx, call_env.6, mut g, d, call_env.4, new, installed)?
-                        select_upgrade(mut tx, call_env.6, call_env.1, mut g, d.request, new)?
-                        g.recovery = None
-                    } else {
-                        retain_release(mut g, d.assembly)
-                        g.recovery = Some(take mark)
-                    }
-                    st(store.put(mut tx, call_env.6.groups, call_env.1, g))?
-                    if installed {
-                        d.outcome = Installed
-                        put_deploy(mut tx, call_env.6, call_env.1, d, StoreClass)?
-                    } else {
-                        if let Some(due) = d.cold_due {
-                            let _ = mark_clean(mut tx, call_env.6, call_env.1, active, due)?
-                        }
-                        d.outcome = Failed("not installed after recovery")
-                        put_deploy(mut tx, call_env.6, call_env.1, d, NotInstalledClass)?
-                    }
-                    Ok(!call_env.2 && option.is_some(picked))
-                },
-                _ => {
-                    if call_env.2 {
-                        return Ok(false)
-                    }
-                    let installed = match d.outcome {
-                        Installed => true,
-                        Failed(_) => false,
-                        _ => return Ok(false),
-                    }
-                    let recovery: Option[Recovery] = clone(g.recovery)
-                    let Some(prior) = take recovery else {
-                        return Ok(false)
-                    }
-                    if !same_attempt(recovery_attempt(prior), d.attempt) {
-                        return Ok(false)
-                    }
-                    if let Some(new) = pick_release(g, d, call_env.5, installed, true) {
-                        let assembly = if new {
-                            view d.assembly
-                        } else {
-                            view d.old_assembly
-                        }
-                        if g.activation == call_env.4 && g.assembly == assembly {
-                            // A replay before the end's acknowledgement still finishes the
-                            // adoption that this start already committed.
-                            return Ok(match prior {
-                                Adopted(_, _, _) => call_env.3.activation != call_env.4 ||
-                                    call_env.3.assembly != assembly,
-                                Unmatched(_, _, _, _) => false,
-                            })
-                        }
-                        select_release(mut tx, call_env.6, mut g, d, call_env.4, new, installed)?
-                        select_upgrade(mut tx, call_env.6, call_env.1, mut g, d.request, new)?
-                        g.recovery = Some(Adopted(d.attempt, call_env.4, clone(g.assembly)))
-                        st(store.put(mut tx, call_env.6.groups, call_env.1, g))?
-                        Ok(true)
-                    } else {
-                        if let Unmatched(_, at, identity, n_place) = prior {
-                            if at == call_env.4 && identity == call_env.5.binding && n_place ==
-                                call_env.5.n_place {
-                                return Ok(false)
+        store.run(
+            mut h.db,
+            None,
+            (
+                store.copy_env(gen),
+                store.copy_env(name),
+                store.copy_env(opened),
+                store.copy_env(selected),
+                store.copy_env(version),
+                store.copy_env(read),
+                store.copy_env(t),
+            ),
+            fn(mut tx, call_env) -> Result[bool, Refused] {
+                let Some(w) = st(store.fetch(tx, call_env.6.wake, call_env.1))? else {
+                    return Ok(false)
+                }
+                let Dirty(active) = w.wake else {
+                    return Ok(false)
+                }
+                if call_env.0 != active {
+                    return Ok(false)
+                }
+                let Some(found) = st(store.fetch(tx, call_env.6.groups, call_env.1))? else {
+                    return Ok(false)
+                }
+                let Some(deploy) = st(store.fetch(tx, call_env.6.deploys, call_env.1))? else {
+                    return Ok(false)
+                }
+                let mut g = found
+                let mut d = deploy
+                if let Some(_) = g.retiring {
+                    return Ok(false)
+                }
+                if g.store_id != Some((call_env.5.store_hi, call_env.5.store_lo)) {
+                    return Ok(false)
+                }
+                let mark = Unmatched(
+                    d.attempt,
+                    call_env.4,
+                    clone(call_env.5.binding),
+                    call_env.5.n_place,
+                )
+                match d.outcome {
+                    Undecided(probe) => {
+                        if !absence_is_final(call_env.2, call_env.5, d.old_claim) {
+                            if let ProbeNew = probe {
+                                d.outcome = Undecided(ProbeOld)
+                                put_deploy(mut tx, call_env.6, call_env.1, d, StoreClass)?
+                                return Ok(true)
                             }
+                            return Ok(false)
                         }
-                        g.recovery = Some(take mark)
+                        let installed = call_env.5.prepared == d.digest
+                            && list.len(d.digest) == 32u64
+                        if installed {
+                            index_release(mut tx, call_env.6, g, d.activation, d.assembly)?
+                        }
+                        let picked = if option.is_some(d.cold_due) {
+                            Some(installed)
+                        } else if call_env.2 {
+                            Some(call_env.3.assembly == d.assembly)
+                        } else {
+                            pick_release(g, d, call_env.5, installed, false)
+                        }
+                        if let Some(new) = picked {
+                            select_release(
+                                mut tx,
+                                call_env.6,
+                                mut g,
+                                d,
+                                call_env.4,
+                                new,
+                                installed,
+                            )?
+                            select_upgrade(mut tx, call_env.6, call_env.1, mut g, d.request, new)?
+                            g.recovery = None
+                        } else {
+                            retain_release(mut g, d.assembly)
+                            g.recovery = Some(take mark)
+                        }
                         st(store.put(mut tx, call_env.6.groups, call_env.1, g))?
-                        Ok(false)
-                    }
-                },
-            }
-        })
+                        if installed {
+                            d.outcome = Installed
+                            put_deploy(mut tx, call_env.6, call_env.1, d, StoreClass)?
+                        } else {
+                            if let Some(due) = d.cold_due {
+                                let _ = mark_clean(mut tx, call_env.6, call_env.1, active, due)?
+                            }
+                            d.outcome = Failed("not installed after recovery")
+                            put_deploy(mut tx, call_env.6, call_env.1, d, NotInstalledClass)?
+                        }
+                        Ok(!call_env.2 && option.is_some(picked))
+                    },
+                    _ => {
+                        if call_env.2 {
+                            return Ok(false)
+                        }
+                        let installed = match d.outcome {
+                            Installed => true,
+                            Failed(_) => false,
+                            _ => return Ok(false),
+                        }
+                        let recovery: Option[Recovery] = clone(g.recovery)
+                        let Some(prior) = take recovery else {
+                            return Ok(false)
+                        }
+                        if !same_attempt(recovery_attempt(prior), d.attempt) {
+                            return Ok(false)
+                        }
+                        if let Some(new) = pick_release(g, d, call_env.5, installed, true) {
+                            let assembly = if new {
+                                view d.assembly
+                            } else {
+                                view d.old_assembly
+                            }
+                            if g.activation == call_env.4 && g.assembly == assembly {
+                                // A replay before the end's acknowledgement still finishes the
+                                // adoption that this start already committed.
+                                return Ok(
+                                    match prior {
+                                        Adopted(
+                                            _,
+                                            _,
+                                            _,
+                                        ) => call_env.3.activation != call_env.4
+                                            || call_env.3.assembly != assembly,
+                                        Unmatched(_, _, _, _) => false,
+                                    },
+                                )
+                            }
+                            select_release(
+                                mut tx,
+                                call_env.6,
+                                mut g,
+                                d,
+                                call_env.4,
+                                new,
+                                installed,
+                            )?
+                            select_upgrade(mut tx, call_env.6, call_env.1, mut g, d.request, new)?
+                            g.recovery = Some(Adopted(d.attempt, call_env.4, clone(g.assembly)))
+                            st(store.put(mut tx, call_env.6.groups, call_env.1, g))?
+                            Ok(true)
+                        } else {
+                            if let Unmatched(_, at, identity, n_place) = prior {
+                                if at == call_env.4
+                                    && identity == call_env.5.binding
+                                    && n_place == call_env.5.n_place {
+                                    return Ok(false)
+                                }
+                            }
+                            g.recovery = Some(take mark)
+                            st(store.put(mut tx, call_env.6.groups, call_env.1, g))?
+                            Ok(false)
+                        }
+                    },
+                }
+            },
+        )
     }
     match decided(mut h, take made) {
         Ok(true) => {
@@ -572,8 +699,14 @@ fn failing_last(h: Host, name: String, outcome: String) -> String waits {
     let Some(Unmatched(attempt, version, identity, n_place)) = take recovery else {
         return string.from(outcome)
     }
-    let Ok(Some(d)) = store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db),
-        h.t.deploys, name) else {
+    let Ok(
+        Some(d),
+    ) = store.get(
+        result.unwrap(store.reader(h.db, 0u64)),
+        store.snapshot(h.db),
+        h.t.deploys,
+        name,
+    ) else {
         return string.from(outcome)
     }
     if !same_attempt(d.attempt, attempt) {
@@ -604,24 +737,39 @@ fn failing_last(h: Host, name: String, outcome: String) -> String waits {
     take message
 }
 
-fn check_restored_launch(h: Host, g: GroupRow, ready: runner.PlaceReady, current_gen: bool) ->
-    Result[bool, Refused] waits {
-    let Some(intent) = st(store.get(st(store.reader(h.db, 0u64))?, store.snapshot(h.db),
-        h.t.restored_groups, g.incarnation))? else {
+fn check_restored_launch(
+    h: Host,
+    g: GroupRow,
+    ready: runner.PlaceReady,
+    current_gen: bool,
+) -> Result[bool, Refused] waits {
+    let Some(
+        intent,
+    ) = st(store.get(
+        st(store.reader(h.db, 0u64))?,
+        store.snapshot(h.db),
+        h.t.restored_groups,
+        g.incarnation,
+    ))? else {
         return Ok(false)
     }
-    if intent.accepted && (!current_gen || g.activation != intent.activation || g.assembly !=
-        intent.assembly) {
+    if intent.accepted
+        && (!current_gen || g.activation != intent.activation || g.assembly != intent.assembly) {
         return Ok(false)
     }
     let Some(read) = read_place(ready.read) else {
         return Error(Denied("missing restored release evidence"))
     }
-    if !current_gen || g.assembly != intent.assembly || ready.version == 0 || (intent.activation !=
-        0 && ready.version != intent.activation) || (g.activation != 0 && g.activation !=
-        ready.version) || ready.release != intent.release || read.binding !=
-        intent.binding.identity || read.n_place != Some(intent.binding.n_place) || read.store_hi !=
-        ready.store_hi || read.store_lo != ready.store_lo {
+    if !current_gen
+        || g.assembly != intent.assembly
+        || ready.version == 0
+        || (intent.activation != 0 && ready.version != intent.activation)
+        || (g.activation != 0 && g.activation != ready.version)
+        || ready.release != intent.release
+        || read.binding != intent.binding.identity
+        || read.n_place != Some(intent.binding.n_place)
+        || read.store_hi != ready.store_hi
+        || read.store_lo != ready.store_lo {
         return Error(Denied("restored release mismatch"))
     }
     if !intent.accepted {
@@ -629,8 +777,10 @@ fn check_restored_launch(h: Host, g: GroupRow, ready: runner.PlaceReady, current
             let Some(claim) = view read.claim else {
                 return Error(Denied("restored Bucket open has no claim"))
             }
-            if epoch == 18446744073709551615u64 || claim.epoch != epoch + 1u64 || claim.attempt !=
-                g.claim_attempt || list.len(claim.holder) != 16u64 {
+            if epoch == 18446744073709551615u64
+                || claim.epoch != epoch + 1u64
+                || claim.attempt != g.claim_attempt
+                || list.len(claim.holder) != 16u64 {
                 return Error(Denied("restored Bucket claim mismatch"))
             }
         }
@@ -638,10 +788,20 @@ fn check_restored_launch(h: Host, g: GroupRow, ready: runner.PlaceReady, current
     Ok(!intent.accepted)
 }
 
-fn verified_recovery_open(h: Host, g: GroupRow, name: String, ready: runner.PlaceReady) ->
-    bool waits {
-    let Ok(found) = store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db),
-        h.t.deploys, name) else {
+fn verified_recovery_open(
+    h: Host,
+    g: GroupRow,
+    name: String,
+    ready: runner.PlaceReady,
+) -> bool waits {
+    let Ok(
+        found,
+    ) = store.get(
+        result.unwrap(store.reader(h.db, 0u64)),
+        store.snapshot(h.db),
+        h.t.deploys,
+        name,
+    ) else {
         return false
     }
     let Some(deploy) = found else {
@@ -660,16 +820,26 @@ fn verified_recovery_open(h: Host, g: GroupRow, name: String, ready: runner.Plac
     let Some(read) = read_place(ready.read) else {
         return false
     }
-    if g.store_id != Some((read.store_hi, read.store_lo)) || read.store_hi != ready.store_hi ||
-        read.store_lo != ready.store_lo || ready.version != run.selected.activation {
+    if g.store_id != Some((read.store_hi, read.store_lo))
+        || read.store_hi != ready.store_hi
+        || read.store_lo != ready.store_lo
+        || ready.version != run.selected.activation {
         return false
     }
-    (run.selected.assembly == deploy.assembly && matches_binding(deploy.binding, read)) ||
-        (run.selected.assembly == deploy.old_assembly && matches_binding(deploy.old_binding, read))
+    (run.selected.assembly == deploy.assembly && matches_binding(deploy.binding, read))
+        || (
+            run.selected.assembly == deploy.old_assembly
+                && matches_binding(deploy.old_binding, read)
+        )
 }
 
-fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut out: List[
-    launcher.Request]) waits {
+fn placed(
+    mut h: Host,
+    c: launcher.Child,
+    reply: runner.HostReply,
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
     let Some(g) = current(h, c) else {
         return
     }
@@ -677,8 +847,9 @@ fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut
         if let Some(take p) = prep_of(h, c.group.name) {
             if is_helper(p, c) {
                 match reply {
-                    PlaceRows(body) => handle_row_reply(mut h, c.group.name, take p, body, true,
-                        mut out),
+                    PlaceRows(
+                        body,
+                    ) => handle_row_reply(mut h, c.group.name, take p, body, true, mut out),
                     PlaceRefused(why) => prep_fail(mut h, c.group.name, take p, why, true, mut out),
                     _ => (),
                 }
@@ -730,15 +901,22 @@ fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut
                 _ => return
             }
             let valid = match reply {
-                PlaceOpened(ready) => ready.version == g.activation && g.store_id == Some((
-                    ready.store_hi, ready.store_lo)),
+                PlaceOpened(
+                    ready,
+                ) => ready.version == g.activation
+                    && g.store_id == Some((ready.store_hi, ready.store_lo)),
                 PlaceStoreMismatch(..) => false,
                 PlaceCurrent(..) => false,
                 _ => true,
             }
             if !valid {
-                capture_fail(mut h, name, ConflictClass,
-                    "the capture opened another Store or activation", mut out)
+                capture_fail(
+                    mut h,
+                    name,
+                    ConflictClass,
+                    "the capture opened another Store or activation",
+                    mut out,
+                )
                 list.push(mut out, Kill(clone(c)))
                 return
             }
@@ -748,8 +926,11 @@ fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut
         let is_current = run_gen(h, name) == Some(gen)
         let candidate = cut_of(h, name)
         let is_candidate = match candidate {
-            Some(cut) => cut.candidate == gen && cut.activation == ready.version && cut.release ==
-                ready.release,
+            Some(
+                cut,
+            ) => cut.candidate == gen
+                && cut.activation == ready.version
+                && cut.release == ready.release,
             None => false,
         }
         if !due_template_held(h, name) {
@@ -769,8 +950,14 @@ fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut
         if let Some(expected) = g.store_id {
             if expected != actual {
                 if is_current {
-                    unsuccessful(mut h, name, runner.store_mismatch(expected, actual), false, now,
-                        mut out)
+                    unsuccessful(
+                        mut h,
+                        name,
+                        runner.store_mismatch(expected, actual),
+                        false,
+                        now,
+                        mut out,
+                    )
                 }
                 list.push(mut out, Kill(clone(c)))
                 return
@@ -800,10 +987,22 @@ fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut
             },
         }
         let claim = opened_claim(ready)
-        if accepting_restore || option.is_none(g.store_id) || (is_current && (g.activation ==
-            0u64 || option.is_some(g.recovery))) || has_new_claim(g, gen, claim) {
-            if let Error(_) = record_store(mut h, name, g.incarnation, ready, is_current, gen,
-                claim, accepting_restore) {
+        if accepting_restore
+            || option.is_none(g.store_id)
+            || (is_current && (g.activation == 0u64 || option.is_some(g.recovery)))
+            || has_new_claim(g, gen, claim) {
+            if let Error(
+                _,
+            ) = record_store(
+                mut h,
+                name,
+                g.incarnation,
+                ready,
+                is_current,
+                gen,
+                claim,
+                accepting_restore,
+            ) {
                 list.push(mut out, Kill(clone(c)))
                 return
             }
@@ -844,25 +1043,54 @@ fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut
                     // fails and never counts as opened; the group adopts its own lost
                     // claim, or the assignment parks.
                     PlaceDeposed(epoch, holder, origin) => {
-                        let _ = place_deposed(mut h, name, g.incarnation, gen, epoch, holder,
-                            origin)
-                        abort_cut(mut h, name, g, take cut, deposed_text(epoch, holder), now,
-                            mut out)
+                        let _ = place_deposed(
+                            mut h,
+                            name,
+                            g.incarnation,
+                            gen,
+                            epoch,
+                            holder,
+                            origin,
+                        )
+                        abort_cut(
+                            mut h,
+                            name,
+                            g,
+                            take cut,
+                            deposed_text(epoch, holder),
+                            now,
+                            mut out,
+                        )
                     },
                     _ => (),
                 }
             } else if gen == cut.old {
                 match reply {
                     // The launcher can refuse to forward a cutover to a missing endpoint.
-                    PlaceRefused(why) if !cut.held => abort_cut(mut h, name, g, take cut, why, now,
-                        mut out),
+                    PlaceRefused(
+                        why,
+                    ) if !cut.held => abort_cut(mut h, name, g, take cut, why, now, mut out),
                     // OLD lost the store, held or not: OLD's end then parks, unless the
                     // head is the group's own lost claim.
                     PlaceDeposed(epoch, holder, origin) => {
-                        let _ = place_deposed(mut h, name, g.incarnation, gen, epoch, holder,
-                            origin)
-                        abort_cut(mut h, name, g, take cut, deposed_text(epoch, holder), now,
-                            mut out)
+                        let _ = place_deposed(
+                            mut h,
+                            name,
+                            g.incarnation,
+                            gen,
+                            epoch,
+                            holder,
+                            origin,
+                        )
+                        abort_cut(
+                            mut h,
+                            name,
+                            g,
+                            take cut,
+                            deposed_text(epoch, holder),
+                            now,
+                            mut out,
+                        )
                     },
                     _ => (),
                 }
@@ -876,22 +1104,51 @@ fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut
                 }
                 match reply {
                     PlaceOpened(ready) => {
-                        report_recovery(mut h, name, gen, ready.version, run.selected, ready.read,
-                            true)
-                        let selected = launcher.Selection(activation: ready.version,
-                            assembly: clone(run.selected.assembly))
-                        set_run(mut h, name,
-                            Some(Run(gen: gen, phase: Ready(now.mono_ns), selected: take selected)))
+                        report_recovery(
+                            mut h,
+                            name,
+                            gen,
+                            ready.version,
+                            run.selected,
+                            ready.read,
+                            true,
+                        )
+                        let selected = launcher.Selection(
+                            activation: ready.version,
+                            assembly: clone(run.selected.assembly),
+                        )
+                        set_run(
+                            mut h,
+                            name,
+                            Some(Run(gen: gen, phase: Ready(now.mono_ns), selected: take selected)),
+                        )
                         if let Ready(_) = run.phase {
                             ()
                         } else {
                             capture_ready(mut h, name, gen, now, mut out)
-                            record_event(mut h, c.group.incarnation, Some(gen), Some(ready.version),
-                                None, ReadyLifecycle)
+                            record_event(
+                                mut h,
+                                c.group.incarnation,
+                                Some(gen),
+                                Some(ready.version),
+                                None,
+                                ReadyLifecycle,
+                            )
                         }
                     },
-                    PlaceStoreMismatch(ehi, elo, ahi, alo) => unsuccessful(mut h, name,
-                        runner.store_mismatch((ehi, elo), (ahi, alo)), false, now, mut out),
+                    PlaceStoreMismatch(
+                        ehi,
+                        elo,
+                        ahi,
+                        alo,
+                    ) => unsuccessful(
+                        mut h,
+                        name,
+                        runner.store_mismatch((ehi, elo), (ahi, alo)),
+                        false,
+                        now,
+                        mut out,
+                    ),
                     PlaceCurrent(version, read) => {
                         if adopt_genesis(mut h, name, g.incarnation, version) {
                             let mut v = vol_read(h, name)
@@ -930,8 +1187,14 @@ fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut
 // Restart and reconnect (§14.5): adopt the authoritative children and pending-deploy
 // candidates the inventory names, stop the rest, probe each Dirty row left without a child,
 // and wake each readable listener and each passed due time.
-fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[launcher.Group],
-    held: List[launcher.CutoverKey], now: Now, mut out: List[launcher.Request]) waits {
+fn reconcile(
+    mut h: Host,
+    children: List[launcher.ChildState],
+    readable: List[launcher.Group],
+    held: List[launcher.CutoverKey],
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
     if !h.binds_sent {
         hold_certs(mut h)
         binds(h, mut out)
@@ -1003,13 +1266,26 @@ fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[la
             state.control = Some(gen)
             vol_put(mut h, name, take state)
             if let Pending = d.outcome {
-                let kept = list.any(held, fn(k: launcher.CutoverKey) -> bool {
-                    launcher.same_child(k.old, c) && same_attempt(k.attempt, d.attempt)
-                })
-                let cut = Cut(control: true, attempt: d.attempt, incarnation: group.incarnation,
-                    old: d.old, candidate: d.candidate, activation: d.activation, old_end: None,
-                    old_ended: false, opened: false, candidate_end: None, held: kept,
-                    release: clone(d.release))
+                let kept = list.any(
+                    held,
+                    fn(k: launcher.CutoverKey) -> bool {
+                        launcher.same_child(k.old, c) && same_attempt(k.attempt, d.attempt)
+                    },
+                )
+                let cut = Cut(
+                    control: true,
+                    attempt: d.attempt,
+                    incarnation: group.incarnation,
+                    old: d.old,
+                    candidate: d.candidate,
+                    activation: d.activation,
+                    old_end: None,
+                    old_ended: false,
+                    opened: false,
+                    candidate_end: None,
+                    held: kept,
+                    release: clone(d.release),
+                )
                 set_cut(mut h, name, Some(take cut))
             }
             if let Undecided(_) = d.outcome {
@@ -1038,8 +1314,18 @@ fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[la
                 } else {
                     // Hold the Dirty slot until this child really exits. Inventory contains at
                     // most one live member of this pair because the successor waits for Ended.
-                    set_run(mut h, name, Some(Run(gen, phase: Started, selected: launcher.Selection(
-                        activation: group.activation, assembly: clone(group.assembly)))))
+                    set_run(
+                        mut h,
+                        name,
+                        Some(Run(
+                            gen,
+                            phase: Started,
+                            selected: launcher.Selection(
+                                activation: group.activation,
+                                assembly: clone(group.assembly),
+                            ),
+                        )),
+                    )
                     list.push(mut out, SuspendServing(clone(c)))
                     list.push(mut out, Stop(clone(c)))
                 }
@@ -1050,8 +1336,14 @@ fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[la
             Dirty(a) => a == gen,
             Clean(_) => false
         }
-        let pending: Option[DeployRow] = match store.get(result.unwrap(store.reader(h.db, 0u64)),
-            store.snapshot(h.db), h.t.deploys, name) {
+        let pending: Option[
+            DeployRow,
+        ] = match store.get(
+            result.unwrap(store.reader(h.db, 0u64)),
+            store.snapshot(h.db),
+            h.t.deploys,
+            name,
+        ) {
             Ok(Some(d)) => Some(d),
             _ => None
         }
@@ -1096,19 +1388,34 @@ fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[la
             let Some(d) = pending else {
                 continue
             }
-            let old_child = deploy_owner(name, c.group.incarnation, d.old,
-                option.is_some(d.cold_due))
+            let old_child = deploy_owner(
+                name,
+                c.group.incarnation,
+                d.old,
+                option.is_some(d.cold_due),
+            )
             let mut kept = false
             for k in held {
-                if launcher.same_child(k.old, old_child) && k.attempt.hi == d.attempt.hi &&
-                    k.attempt.lo == d.attempt.lo {
+                if launcher.same_child(k.old, old_child)
+                    && k.attempt.hi == d.attempt.hi
+                    && k.attempt.lo == d.attempt.lo {
                     kept = true
                 }
             }
-            let cut = Cut(control: option.is_some(d.cold_due), attempt: d.attempt,
-                incarnation: c.group.incarnation, old: d.old, candidate: gen,
-                activation: d.activation, old_end: None, old_ended: false, opened: false,
-                candidate_end: None, held: kept, release: clone(d.release))
+            let cut = Cut(
+                control: option.is_some(d.cold_due),
+                attempt: d.attempt,
+                incarnation: c.group.incarnation,
+                old: d.old,
+                candidate: gen,
+                activation: d.activation,
+                old_end: None,
+                old_ended: false,
+                opened: false,
+                candidate_end: None,
+                held: kept,
+                release: clone(d.release),
+            )
             set_cut(mut h, name, Some(cut))
         } else {
             stop_or_ack(c, s.phase, mut out);
@@ -1154,8 +1461,11 @@ fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[la
             continue
         }
         let v = vol_read(h, name)
-        let idle = option.is_none(v.control) && option.is_none(v.run) && option.is_none(v.cut) &&
-            option.is_none(v.retry_at) && option.is_none(v.deposed)
+        let idle = option.is_none(v.control)
+            && option.is_none(v.run)
+            && option.is_none(v.cut)
+            && option.is_none(v.retry_at)
+            && option.is_none(v.deposed)
         if idle {
             let _ = launch_dirty(mut h, name, true, mut out)
         }
@@ -1185,14 +1495,18 @@ fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[la
 // OLD running and no candidate, the candidate's Start goes out again first. With neither,
 // nothing proves the install: the row is Undecided and the group is probed. A cutover the
 // launcher holds for no Pending row is acknowledged.
-fn resume_cuts(mut h: Host, held: List[launcher.CutoverKey], mut out: List[
-    launcher.Request]) waits {
+fn resume_cuts(
+    mut h: Host,
+    held: List[launcher.CutoverKey],
+    mut out: List[launcher.Request],
+) waits {
     let read_handle = result.unwrap(store.reader(h.db, 0u64))
     let mut rows: List[(String, DeployRow)] = list.new()
     let mut preps: List[(String, DeployRow)] = list.new()
     {
-        let Ok(take scanned) = store.scan(read_handle, store.snapshot(h.db), h.t.deploys, Unbounded,
-            Unbounded) else {
+        let Ok(
+            take scanned,
+        ) = store.scan(read_handle, store.snapshot(h.db), h.t.deploys, Unbounded, Unbounded) else {
             return
         }
         let mut found = take scanned
@@ -1211,19 +1525,41 @@ fn resume_cuts(mut h: Host, held: List[launcher.CutoverKey], mut out: List[
         let Ok(Some(g)) = group_row(h, name) else {
             continue
         }
-        let p = Prep(control: option.is_some(d.cold_due), attempt: d.attempt, retry_of: d.retry_of,
-            incarnation: g.incarnation, old: d.old, assembly: clone(d.assembly),
-            image: clone(d.image), target: string.new(), n_place: 0u64, root_limit: 0u64,
-            reviewed_sizing: None, stage: Aborting("interrupted before the cutover", InvalidClass),
-            describe: list.new(), release: list.new(), helper: None, aborting: run_gen(h, name) ==
-            Some(d.old) || vol_read(h, name).control == Some(d.old), discarded: None,
-            old_exported: list.new(), preview: clone(d.preview), scanned: false,
-            required_entries: list.new(), old_binding: clone(d.old_binding),
-            held: runner.fate.none(), holding: false, rows: clone(d.row_history))
+        let p = Prep(
+            control: option.is_some(d.cold_due),
+            attempt: d.attempt,
+            retry_of: d.retry_of,
+            incarnation: g.incarnation,
+            old: d.old,
+            assembly: clone(d.assembly),
+            image: clone(d.image),
+            target: string.new(),
+            n_place: 0u64,
+            root_limit: 0u64,
+            reviewed_sizing: None,
+            stage: Aborting("interrupted before the cutover", InvalidClass),
+            describe: list.new(),
+            release: list.new(),
+            helper: None,
+            aborting: run_gen(h, name) == Some(d.old) || vol_read(h, name).control == Some(d.old),
+            discarded: None,
+            old_exported: list.new(),
+            preview: clone(d.preview),
+            scanned: false,
+            required_entries: list.new(),
+            old_binding: clone(d.old_binding),
+            held: runner.fate.none(),
+            holding: false,
+            rows: clone(d.row_history),
+        )
         if p.aborting {
-            list.push(mut out, Command(
-                deploy_owner(name, g.incarnation, d.old, option.is_some(d.cold_due)),
-                abort_command(d.attempt, d.retry_of)))
+            list.push(
+                mut out,
+                Command(
+                    deploy_owner(name, g.incarnation, d.old, option.is_some(d.cold_due)),
+                    abort_command(d.attempt, d.retry_of),
+                ),
+            )
         }
         prep_finish(mut h, name, take p)
     }
@@ -1233,9 +1569,19 @@ fn resume_cuts(mut h: Host, held: List[launcher.CutoverKey], mut out: List[
             continue
         }
         if let Some(_) = cut_of(h, name) {
-            list.push(mut out, cutover_command(name, g.incarnation, d.old,
-                option.is_some(d.cold_due), d.attempt, d.digest, d.cutover_pause_ms,
-                option.is_some(d.retry_of) || option.is_some(d.row_history)))
+            list.push(
+                mut out,
+                cutover_command(
+                    name,
+                    g.incarnation,
+                    d.old,
+                    option.is_some(d.cold_due),
+                    d.attempt,
+                    d.digest,
+                    d.cutover_pause_ms,
+                    option.is_some(d.retry_of) || option.is_some(d.row_history),
+                ),
+            )
         } else if run_gen(h, name) == Some(d.old) || vol_read(h, name).control == Some(d.old) {
             let Ok(cfg) = host_config(h) else {
                 continue
@@ -1243,42 +1589,83 @@ fn resume_cuts(mut h: Host, held: List[launcher.CutoverKey], mut out: List[
             let Ok(take seat) = serving_seat(h, name, g.incarnation) else {
                 continue
             }
-            let cut = Cut(control: option.is_some(d.cold_due), attempt: d.attempt,
-                incarnation: g.incarnation, old: d.old, candidate: d.candidate,
-                activation: d.activation, old_end: None, old_ended: false, opened: false,
-                candidate_end: None, held: false, release: clone(d.release))
+            let cut = Cut(
+                control: option.is_some(d.cold_due),
+                attempt: d.attempt,
+                incarnation: g.incarnation,
+                old: d.old,
+                candidate: d.candidate,
+                activation: d.activation,
+                old_end: None,
+                old_ended: false,
+                opened: false,
+                candidate_end: None,
+                held: false,
+                release: clone(d.release),
+            )
             set_cut(mut h, name, Some(cut))
             if option.is_none(d.cold_due) {
-                list.push(mut out, serving_launch(name, g, d.candidate, d.activation, d.assembly,
-                    cfg.idle_ms, Some(d.old), Some(d.activation), take seat))
+                list.push(
+                    mut out,
+                    serving_launch(
+                        name,
+                        g,
+                        d.candidate,
+                        d.activation,
+                        d.assembly,
+                        cfg.idle_ms,
+                        Some(d.old),
+                        Some(d.activation),
+                        take seat,
+                    ),
+                )
             }
-            list.push(mut out, cutover_command(name, g.incarnation, d.old,
-                option.is_some(d.cold_due), d.attempt, d.digest, d.cutover_pause_ms,
-                option.is_some(d.retry_of) || option.is_some(d.row_history)))
+            list.push(
+                mut out,
+                cutover_command(
+                    name,
+                    g.incarnation,
+                    d.old,
+                    option.is_some(d.cold_due),
+                    d.attempt,
+                    d.digest,
+                    d.cutover_pause_ms,
+                    option.is_some(d.retry_of) || option.is_some(d.row_history),
+                ),
+            )
         } else {
             let made = {
                 let t = view h.t
-                store.run(mut h.db, None, (store.copy_env(name), store.copy_env(t)), fn(mut tx,
-                    call_env) -> Result[(), Refused] {
-                    let found_d = st(store.fetch(tx, call_env.1.deploys,
-                        call_env.0))? ?=> |_| Missing("deploy")
-                    let mut row = found_d
-                    row.outcome = Undecided(ProbeNew)
-                    put_deploy(mut tx, call_env.1, call_env.0, row, StoreClass)
-                })
+                store.run(
+                    mut h.db,
+                    None,
+                    (store.copy_env(name), store.copy_env(t)),
+                    fn(mut tx, call_env) -> Result[(), Refused] {
+                        let found_d = st(store.fetch(tx, call_env.1.deploys, call_env.0))?
+                            ?=> |_| Missing("deploy")
+                        let mut row = found_d
+                        row.outcome = Undecided(ProbeNew)
+                        put_deploy(mut tx, call_env.1, call_env.0, row, StoreClass)
+                    },
+                )
             }
             let _ = decided(mut h, take made)
             continue
         }
-        list.push(mut resumed, launcher.CutoverKey(
-            old: deploy_owner(name, g.incarnation, d.old, option.is_some(d.cold_due)),
-            attempt: d.attempt))
+        list.push(
+            mut resumed,
+            launcher.CutoverKey(
+                old: deploy_owner(name, g.incarnation, d.old, option.is_some(d.cold_due)),
+                attempt: d.attempt,
+            ),
+        )
     }
     for k in held {
         let mut live = false
         for r in resumed {
-            if launcher.same_child(r.old, k.old) && r.attempt.hi == k.attempt.hi && r.attempt.lo ==
-                k.attempt.lo {
+            if launcher.same_child(r.old, k.old)
+                && r.attempt.hi == k.attempt.hi
+                && r.attempt.lo == k.attempt.lo {
                 live = true
             }
         }

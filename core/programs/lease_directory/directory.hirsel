@@ -127,8 +127,11 @@ fn check_drift_bound(drift_ppm: u64) -> Result[(), DirError] noalloc {
 }
 
 /// D3. Compute the exact ceiling before converting to the configured duration unit.
-pub fn lease_wait_ns(lease_ns: u64, drift_ppm: u64, unit: WaitUnit) -> Result[u64,
-    DirError] noalloc {
+pub fn lease_wait_ns(
+    lease_ns: u64,
+    drift_ppm: u64,
+    unit: WaitUnit,
+) -> Result[u64, DirError] noalloc {
     check_drift_bound(drift_ppm)?
     let den = PPM - drift_ppm
     let two_d = 2 * drift_ppm
@@ -144,14 +147,21 @@ pub fn lease_wait_ns(lease_ns: u64, drift_ppm: u64, unit: WaitUnit) -> Result[u6
     deadline_ns(wait, NS_PER_MS - wait % NS_PER_MS)
 }
 
-pub fn exclusion_end_ns(boot_ns: u64, lease_ns: u64, drift_ppm: u64, unit: WaitUnit) -> Result[u64,
-    DirError] noalloc {
+pub fn exclusion_end_ns(
+    boot_ns: u64,
+    lease_ns: u64,
+    drift_ppm: u64,
+    unit: WaitUnit,
+) -> Result[u64, DirError] noalloc {
     deadline_ns(boot_ns, lease_wait_ns(lease_ns, drift_ppm, unit)?)
 }
 
 /// CAS-5. Whole milliseconds the child can safely use inside its parent's remaining lease.
-pub fn transitive_remaining_ms(home_remaining_ms: u64, drift_ppm: u64, guard_ms: u64) -> Result[u64,
-    DirError] noalloc {
+pub fn transitive_remaining_ms(
+    home_remaining_ms: u64,
+    drift_ppm: u64,
+    guard_ms: u64,
+) -> Result[u64, DirError] noalloc {
     check_drift_bound(drift_ppm)?
     let num = PPM - drift_ppm
     let den = PPM + drift_ppm
@@ -202,8 +212,15 @@ fn check_declared_drift(reported_ppm: u64, bound_ppm: u64) -> Result[(), DirErro
 }
 
 /// D5. Compare observed deltas exactly. Holder observations confer no directory authority.
-fn validate_drift(cfg: DirectoryConfig, row: LeaseRow, same_open: bool, dir_boot_ns: u64,
-    holder_boot_ns: u64, reported_ppm: u64, max_rtt_ns: u64) -> Result[(), DirError] noalloc {
+fn validate_drift(
+    cfg: DirectoryConfig,
+    row: LeaseRow,
+    same_open: bool,
+    dir_boot_ns: u64,
+    holder_boot_ns: u64,
+    reported_ppm: u64,
+    max_rtt_ns: u64,
+) -> Result[(), DirError] noalloc {
     check_declared_drift(reported_ppm, cfg.drift_ppm)?
     if holder_boot_ns < row.last_holder_boot_ns {
         return Error(DriftExceeded(PPM, cfg.drift_ppm))
@@ -236,11 +253,16 @@ fn encode_key[K](key_codec: std.codec.Key[K], key: K) -> Bytes {
     take out
 }
 
-pub fn new_partition[K](cfg: DirectoryConfig, key_codec: std.codec.Key[K], min_key: K,
-    max_key: K) -> Result[PartitionMeta, DirError] {
+pub fn new_partition[K](
+    cfg: DirectoryConfig,
+    key_codec: std.codec.Key[K],
+    min_key: K,
+    max_key: K,
+) -> Result[PartitionMeta, DirError] {
     check_drift_bound(cfg.drift_ppm)?
-    if cfg.default_lease_ns == 0 || cfg.max_lease_cap_ns < cfg.default_lease_ns ||
-        cfg.first_renew_ns == 0 {
+    if cfg.default_lease_ns == 0
+        || cfg.max_lease_cap_ns < cfg.default_lease_ns
+        || cfg.first_renew_ns == 0 {
         return Error(InvalidConfig)
     }
     let lo = encode_key(key_codec, min_key)
@@ -248,34 +270,54 @@ pub fn new_partition[K](cfg: DirectoryConfig, key_codec: std.codec.Key[K], min_k
     if list.compare_bytes(lo, hi) == Greater {
         return Error(InvalidConfig)
     }
-    Ok(PartitionMeta(config: cfg, min_key_bytes: take lo, max_key_bytes: take hi, max_lease_ns: 0,
-        dir_epoch: 0))
+    Ok(PartitionMeta(
+        config: cfg,
+        min_key_bytes: take lo,
+        max_key_bytes: take hi,
+        max_lease_ns: 0,
+        dir_epoch: 0,
+    ))
 }
 
-pub fn check_key_in_partition[K](meta: PartitionMeta, key_codec: std.codec.Key[K], key: K) ->
-    Result[(), DirError] {
+pub fn check_key_in_partition[K](
+    meta: PartitionMeta,
+    key_codec: std.codec.Key[K],
+    key: K,
+) -> Result[(), DirError] {
     let encoded = encode_key(key_codec, key)
-    if list.compare_bytes(encoded, meta.min_key_bytes) == Less || list.compare_bytes(encoded,
-        meta.max_key_bytes) == Greater {
+    if list.compare_bytes(encoded, meta.min_key_bytes) == Less
+        || list.compare_bytes(encoded, meta.max_key_bytes) == Greater {
         return Error(OutOfPartition)
     }
     Ok(())
 }
 
-pub fn eval_takeover(mut meta: PartitionMeta, boot_ns: u64) -> Result[DirSession,
-    DirError] noalloc {
+pub fn eval_takeover(
+    mut meta: PartitionMeta,
+    boot_ns: u64,
+) -> Result[DirSession, DirError] noalloc {
     let Some(next_epoch) = int.checked_add(meta.dir_epoch, 1u64) else {
         return Error(Overflow)
     }
-    let until = exclusion_end_ns(boot_ns, meta.max_lease_ns, meta.config.drift_ppm,
-        meta.config.wait_unit)?
+    let until = exclusion_end_ns(
+        boot_ns,
+        meta.max_lease_ns,
+        meta.config.drift_ppm,
+        meta.config.wait_unit,
+    )?
     meta.dir_epoch = next_epoch
-    Ok(DirSession(dir_epoch: next_epoch, takeover_boot_ns: boot_ns,
-        quarantine_until_boot_ns: until))
+    Ok(DirSession(
+        dir_epoch: next_epoch,
+        takeover_boot_ns: boot_ns,
+        quarantine_until_boot_ns: until,
+    ))
 }
 
-fn check_session(meta: PartitionMeta, session: DirSession, boot_ns: u64) -> Result[(),
-    DirError] noalloc {
+fn check_session(
+    meta: PartitionMeta,
+    session: DirSession,
+    boot_ns: u64,
+) -> Result[(), DirError] noalloc {
     if session.dir_epoch != meta.dir_epoch {
         return Error(Stale(meta.dir_epoch))
     }
@@ -285,8 +327,13 @@ fn check_session(meta: PartitionMeta, session: DirSession, boot_ns: u64) -> Resu
     Ok(())
 }
 
-pub fn eval_claim[K](meta: PartitionMeta, session: DirSession, existing: Option[View[LeaseRow]],
-    boot_ns: u64, mut req: ClaimReq[K]) -> Result[(LeaseRow, LeaseGrant), DirError] noalloc {
+pub fn eval_claim[K](
+    meta: PartitionMeta,
+    session: DirSession,
+    existing: Option[View[LeaseRow]],
+    boot_ns: u64,
+    mut req: ClaimReq[K],
+) -> Result[(LeaseRow, LeaseGrant), DirError] noalloc {
     check_session(meta, session, boot_ns)?
     if boot_ns < session.quarantine_until_boot_ns {
         return Error(Quarantined(session.quarantine_until_boot_ns - boot_ns))
@@ -317,12 +364,29 @@ pub fn eval_claim[K](meta: PartitionMeta, session: DirSession, existing: Option[
     }
     let until = deadline_ns(boot_ns, meta.config.first_renew_ns)?
     let payload = replace(mut req.payload, list.new())
-    Ok((LeaseRow(holder: req.holder, term: term, state: AwaitingRenew, lease_ns: 0,
-        dir_epoch: session.dir_epoch, last_dir_boot_ns: boot_ns, lease_end_boot_ns: until,
-        exclusion_end_boot_ns: until, last_holder_boot_ns: req.holder_boot_ns, seq: 0,
-        payload: take payload), LeaseGrant(term: term, lease_ns: 0,
-        wait_ns: meta.config.first_renew_ns, dir_boot_ns: boot_ns, dir_epoch: session.dir_epoch,
-        seq: 0)))
+    Ok((
+        LeaseRow(
+            holder: req.holder,
+            term: term,
+            state: AwaitingRenew,
+            lease_ns: 0,
+            dir_epoch: session.dir_epoch,
+            last_dir_boot_ns: boot_ns,
+            lease_end_boot_ns: until,
+            exclusion_end_boot_ns: until,
+            last_holder_boot_ns: req.holder_boot_ns,
+            seq: 0,
+            payload: take payload,
+        ),
+        LeaseGrant(
+            term: term,
+            lease_ns: 0,
+            wait_ns: meta.config.first_renew_ns,
+            dir_boot_ns: boot_ns,
+            dir_epoch: session.dir_epoch,
+            seq: 0,
+        ),
+    ))
 }
 
 fn check_owner(row: LeaseRow, holder: HolderId, term: u64) -> Result[(), DirError] noalloc {
@@ -342,8 +406,13 @@ fn check_current_end(row: LeaseRow, boot_ns: u64) -> Result[(), DirError] noallo
     Ok(())
 }
 
-pub fn eval_renew[K](mut meta: PartitionMeta, session: DirSession, take existing: Option[LeaseRow],
-    boot_ns: u64, req: RenewReq[K]) -> Result[(LeaseRow, LeaseGrant), DirError] noalloc {
+pub fn eval_renew[K](
+    mut meta: PartitionMeta,
+    session: DirSession,
+    take existing: Option[LeaseRow],
+    boot_ns: u64,
+    req: RenewReq[K],
+) -> Result[(LeaseRow, LeaseGrant), DirError] noalloc {
     check_session(meta, session, boot_ns)?
     let Some(take row) = take existing else {
         return Error(Unknown)
@@ -362,8 +431,15 @@ pub fn eval_renew[K](mut meta: PartitionMeta, session: DirSession, take existing
     } else if next_row.state != Active || boot_ns >= session.quarantine_until_boot_ns {
         return Error(Expired)
     }
-    validate_drift(meta.config, next_row, same_open, boot_ns, req.holder_boot_ns,
-        req.reported_drift_ppm, req.max_rtt_ns)?
+    validate_drift(
+        meta.config,
+        next_row,
+        same_open,
+        boot_ns,
+        req.holder_boot_ns,
+        req.reported_drift_ppm,
+        req.max_rtt_ns,
+    )?
     let lease_ns = if req.lease_ns == 0 {
         meta.config.default_lease_ns
     } else {
@@ -391,12 +467,27 @@ pub fn eval_renew[K](mut meta: PartitionMeta, session: DirSession, take existing
     if lease_ns > meta.max_lease_ns {
         meta.max_lease_ns = lease_ns
     }
-    Ok((take next_row, LeaseGrant(term: req.term, lease_ns: lease_ns, wait_ns: wait_ns,
-        dir_boot_ns: boot_ns, dir_epoch: session.dir_epoch, seq: req.seq)))
+    Ok((
+        take next_row,
+        LeaseGrant(
+            term: req.term,
+            lease_ns: lease_ns,
+            wait_ns: wait_ns,
+            dir_boot_ns: boot_ns,
+            dir_epoch: session.dir_epoch,
+            seq: req.seq,
+        ),
+    ))
 }
 
-fn check_current(meta: PartitionMeta, session: DirSession, row: LeaseRow, boot_ns: u64,
-    holder: HolderId, term: u64) -> Result[(), DirError] noalloc {
+fn check_current(
+    meta: PartitionMeta,
+    session: DirSession,
+    row: LeaseRow,
+    boot_ns: u64,
+    holder: HolderId,
+    term: u64,
+) -> Result[(), DirError] noalloc {
     check_session(meta, session, boot_ns)?
     check_owner(row, holder, term)?
     if row.dir_epoch != session.dir_epoch || row.state == Retired {
@@ -406,8 +497,14 @@ fn check_current(meta: PartitionMeta, session: DirSession, row: LeaseRow, boot_n
 }
 
 /// Check authority and expiry before mutating application state in the same transaction.
-pub fn check_mutation(meta: PartitionMeta, session: DirSession, row: LeaseRow, boot_ns: u64,
-    holder: HolderId, term: u64) -> Result[(), DirError] noalloc {
+pub fn check_mutation(
+    meta: PartitionMeta,
+    session: DirSession,
+    row: LeaseRow,
+    boot_ns: u64,
+    holder: HolderId,
+    term: u64,
+) -> Result[(), DirError] noalloc {
     check_current(meta, session, row, boot_ns, holder, term)?
     if row.state != Active {
         return Error(Expired)
@@ -415,8 +512,13 @@ pub fn check_mutation(meta: PartitionMeta, session: DirSession, row: LeaseRow, b
     Ok(())
 }
 
-pub fn eval_release[K](meta: PartitionMeta, session: DirSession, take existing: Option[LeaseRow],
-    boot_ns: u64, req: ReleaseReq[K]) -> Result[LeaseRow, DirError] noalloc {
+pub fn eval_release[K](
+    meta: PartitionMeta,
+    session: DirSession,
+    take existing: Option[LeaseRow],
+    boot_ns: u64,
+    req: ReleaseReq[K],
+) -> Result[LeaseRow, DirError] noalloc {
     let Some(take row) = take existing else {
         return Error(Unknown)
     }
@@ -427,13 +529,19 @@ pub fn eval_release[K](meta: PartitionMeta, session: DirSession, take existing: 
     Ok(take next_row)
 }
 
-pub fn holder_accept_grant(holder: HolderId, send_boot_ns: u64, grant: LeaseGrant) -> Result[
-    HolderLease, DirError] noalloc {
+pub fn holder_accept_grant(
+    holder: HolderId,
+    send_boot_ns: u64,
+    grant: LeaseGrant,
+) -> Result[HolderLease, DirError] noalloc {
     if grant.lease_ns == 0 {
         return Error(Expired)
     }
-    Ok(HolderLease(holder: holder, term: grant.term, expires_boot_ns: deadline_ns(send_boot_ns,
-        grant.lease_ns)?))
+    Ok(HolderLease(
+        holder: holder,
+        term: grant.term,
+        expires_boot_ns: deadline_ns(send_boot_ns, grant.lease_ns)?,
+    ))
 }
 
 pub fn holder_holds_lease(lease: HolderLease, boot_ns: u64) -> bool noalloc {

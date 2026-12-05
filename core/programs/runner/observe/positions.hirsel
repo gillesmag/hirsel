@@ -17,12 +17,22 @@ pub type State {
 }
 
 pub fn state() -> State {
-    State(latest: map.new(), store_latest: map.new(), requests: map.new(), bindings: map.new(),
-        runs: map.new(), retired: map.new(), accepted: list.new(), mismatches: list.new(),
-        h: observe.count("H", Safety, false, false, false), identity: observe.count("I", Safety,
-        false, true, true), mismatch: observe.count("M", Safety, false, true, true),
-        history: observe.count("HU", Safety, false, false, false), ah2: observe.count("AH2", Safety,
-        false, false, false), index: 0u64)
+    State(
+        latest: map.new(),
+        store_latest: map.new(),
+        requests: map.new(),
+        bindings: map.new(),
+        runs: map.new(),
+        retired: map.new(),
+        accepted: list.new(),
+        mismatches: list.new(),
+        h: observe.count("H", Safety, false, false, false),
+        identity: observe.count("I", Safety, false, true, true),
+        mismatch: observe.count("M", Safety, false, true, true),
+        history: observe.count("HU", Safety, false, false, false),
+        ah2: observe.count("AH2", Safety, false, false, false),
+        index: 0u64,
+    )
 }
 
 pub fn step(mut s: State, e: observe.Obs) {
@@ -54,11 +64,15 @@ pub fn step(mut s: State, e: observe.Obs) {
                 Some(p) => p,
                 None => 0u64
             }
-            map.insert(mut s.store_latest, observe.own(r.stream), if r.p > previous {
-                r.p
-            } else {
-                previous
-            })
+            map.insert(
+                mut s.store_latest,
+                observe.own(r.stream),
+                if r.p > previous {
+                    r.p
+                } else {
+                    previous
+                },
+            )
             let k = observe.key(0u64, r.stream, r.p)
             if !map.contains(s.bindings, k) {
                 map.insert(mut s.bindings, take k, observe.own(r.digest))
@@ -72,9 +86,19 @@ pub fn step(mut s: State, e: observe.Obs) {
                 ObsRefused(ObsRequestMismatch) => {
                     s.mismatch.hits += 1u64
                     match map.get(s.requests, k) {
-                        Some(d) => list.push(mut s.mismatches, observe.Identity(slot: observe.own(
-                            slot), key: observe.own(k), digest: observe.own(d), version: a.version,
-                            from: s.index, to: s.index)),
+                        Some(
+                            d,
+                        ) => list.push(
+                            mut s.mismatches,
+                            observe.Identity(
+                                slot: observe.own(slot),
+                                key: observe.own(k),
+                                digest: observe.own(d),
+                                version: a.version,
+                                from: s.index,
+                                to: s.index,
+                            ),
+                        ),
                         None => observe.failed(mut s.mismatch, observe.own(k), s.index, s.index),
                     }
                 },
@@ -112,19 +136,37 @@ pub fn finish(s: State, h: observe.Header) -> List[observe.Verdict] {
 fn accept(mut s: State, a: observe.Reply) {
     s.identity.hits += 1u64
     match map.get(s.requests, observe.key(a.conn, a.stream, a.p)) {
-        Some(d) => list.push(mut s.accepted, observe.Identity(slot: observe.key(0u64, a.stream,
-            a.p), key: observe.key(a.conn, a.stream, a.p), digest: observe.own(d),
-            version: a.version, from: s.index, to: s.index)),
-        None => observe.failed(mut s.identity, observe.key(a.conn, a.stream, a.p), s.index,
-            s.index),
+        Some(
+            d,
+        ) => list.push(
+            mut s.accepted,
+            observe.Identity(
+                slot: observe.key(0u64, a.stream, a.p),
+                key: observe.key(a.conn, a.stream, a.p),
+                digest: observe.own(d),
+                version: a.version,
+                from: s.index,
+                to: s.index,
+            ),
+        ),
+        None => observe.failed(
+            mut s.identity,
+            observe.key(a.conn, a.stream, a.p),
+            s.index,
+            s.index,
+        ),
     }
     let previous: u64 = match map.get(s.latest, a.stream) {
         Some(p) => p,
         None => 0u64
     }
-    map.insert(mut s.latest, observe.own(a.stream), if a.p > previous {
-        a.p
-    } else {
-        previous
-    })
+    map.insert(
+        mut s.latest,
+        observe.own(a.stream),
+        if a.p > previous {
+            a.p
+        } else {
+            previous
+        },
+    )
 }

@@ -43,7 +43,7 @@ fn values() -> u64 {
 fn nested() -> u64 {
     region r {
         let mut b: SpanBuilder[Inline[Choice, 2], in r] = span.builder(r)
-        span.push(mut b,[Small(2u8), Large(3u64)])
+        span.push(mut b, [Small(2u8), Large(3u64)])
         let xs = span.finish(take b)
         let mut s: u64 = 0
         for row in xs {

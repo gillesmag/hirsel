@@ -4,16 +4,20 @@ fn tiered_attempt_state(attempt: core.Cell[pager.TieredTouchSet]) -> pager.Tiere
     cell.with(attempt, (), tiered_attempt_state_entry)
 }
 
-fn tiered_attempt_state_entry(mut a: pager.TieredTouchSet, take nothing: ()) ->
-    pager.TieredTouchSet {
+fn tiered_attempt_state_entry(
+    mut a: pager.TieredTouchSet,
+    take nothing: (),
+) -> pager.TieredTouchSet {
     pager.tiered_settle(mut a)
     clone(a)
 }
 
 // Runs one resolve of BLOB stamp 1 under a step bound, with the attempt
 // outside the bound, and reads it back the way the driver does.
-fn l62_bounded_resolve(visible: Map[pager.TieredCacheKey, Arc[format.TieredFrame]], steps: u64) -> (
-    pager.TieredTouchSet, bool) {
+fn l62_bounded_resolve(
+    visible: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+    steps: u64,
+) -> (pager.TieredTouchSet, bool) {
     let target = l70_cache_target(1)
     let attempt = pager.tiered_attempt(2097, 0)
     let ran = bound steps steps {
@@ -44,9 +48,10 @@ fn l62_stop_sweep() -> Result[(), Error] {
         let (warm, warm_done) = l62_bounded_resolve(warm_pins, steps)
         let warm_touched = warm.touched_bytes == 1049
         let cold_touched = cold.touched_bytes == 1049
-        if (!warm_touched && warm.touched_bytes != 0) || (!cold_touched && cold.touched_bytes !=
-            0) || map.contains(warm.stamps, 1) != warm_touched || map.contains(cold.stamps, 1) !=
-            cold_touched {
+        if (!warm_touched && warm.touched_bytes != 0)
+            || (!cold_touched && cold.touched_bytes != 0)
+            || map.contains(warm.stamps, 1) != warm_touched
+            || map.contains(cold.stamps, 1) != cold_touched {
             fail("L62: a step stop tore a first touch")
         }
         if let Some(_) = warm.stopped {
@@ -88,18 +93,29 @@ fn l62_stop_sweep() -> Result[(), Error] {
 // without the store.
 const FETCH_MANY_ROWS: u64 = 4096
 
-fn fetch_many_fixture(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64) -> Result[(),
-    Error] waits {
+fn fetch_many_fixture(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    floor: u64,
+) -> Result[(), Error] waits {
     let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
-    let Committed(_) = run(mut db, None, copy_env(rows), fn(mut tx: Tx, t: Table[u64, u64]) ->
-        Result[(), Error] {
-        for key in 0u64 .. FETCH_MANY_ROWS {
-            put(mut tx, t, key, key * 3)?
-        }
-        Ok(())
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        None,
+        copy_env(rows),
+        fn(mut tx: Tx, t: Table[u64, u64]) -> Result[(), Error] {
+            for key in 0u64 .. FETCH_MANY_ROWS {
+                put(mut tx, t, key, key * 3)?
+            }
+            Ok(())
+        },
+    )? else {
         fail("fetch_many: the fixture puts commit")
     }
     cold_table(take db, rows.id)
@@ -122,13 +138,19 @@ fn blob_fixture(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64) -> Result
     let _ = law_table(mut db, "blobs", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "blobs", std.codec.key_u64(), std.codec.of_bytes())?
     for first in 0u64 .. BLOB_ROWS / 64 {
-        let Committed(_) = run(mut db, None, (copy_env(rows), first), fn(mut tx: Tx, env: (Table[
-            u64, Bytes], u64)) -> Result[(), Error] {
-            for key in env.1 * 64 .. env.1 * 64 + 64 {
-                put(mut tx, env.0, key, blob_row_value(key))?
-            }
-            Ok(())
-        })? else {
+        let Committed(
+            _,
+        ) = run(
+            mut db,
+            None,
+            (copy_env(rows), first),
+            fn(mut tx: Tx, env: (Table[u64, Bytes], u64)) -> Result[(), Error] {
+                for key in env.1 * 64 .. env.1 * 64 + 64 {
+                    put(mut tx, env.0, key, blob_row_value(key))?
+                }
+                Ok(())
+            },
+        )? else {
             fail("blob fixture: the puts commit")
         }
     }
@@ -144,15 +166,34 @@ fn cold_table(take opened: Db, table_id: u32) -> Result[(), Error] waits {
         let Some((here, before)) = page_layout.collection_entry(tree.root, id) else {
             fail("cold table: the fixture has its table")
         }
-        (arc.share(here), failure_result_from_rep(pages.rooted_collection_record(here,
-            before[52u64], ResidentTiered))?)
+        (
+            arc.share(here),
+            failure_result_from_rep(pages.rooted_collection_record(
+                here,
+                before[52u64],
+                ResidentTiered,
+            ))?,
+        )
     }
     let mut draw = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?
     let first = draw
-    failure_result_from_rep(pages.page_result(page_layout.insert(mut tree.root, id, descriptor,
-        Some(arc.share(root)), tree.inline, first, mut draw)))?
-    failure_result_from_rep(pages.page_result(page_layout.install_tiered_root(mut tree.root, id,
-        HotPage(take root), mut draw)))?
+    failure_result_from_rep(pages
+        .page_result(page_layout.insert(
+        mut tree.root,
+        id,
+        descriptor,
+        Some(arc.share(root)),
+        tree.inline,
+        first,
+        mut draw,
+    )))?
+    failure_result_from_rep(pages
+        .page_result(page_layout.install_tiered_root(
+        mut tree.root,
+        id,
+        HotPage(take root),
+        mut draw,
+    )))?
     pages.set_head_collection(mut db.holders, 0u64, take tree)
     pages.set_next_node(mut db.holders, draw - 1)
     let _ = checkpoint(mut db)?
@@ -173,11 +214,14 @@ fn fetch_many_keys() -> List[u64] {
 fn fetch_many_expected(keys: List[u64]) -> List[Option[u64]] {
     let mut rows: List[Option[u64]] = list.new()
     for key in keys {
-        list.push(mut rows, if key < FETCH_MANY_ROWS {
-            Some(key * 3)
-        } else {
-            None
-        })
+        list.push(
+            mut rows,
+            if key < FETCH_MANY_ROWS {
+                Some(key * 3)
+            } else {
+                None
+            },
+        )
     }
     rows
 }
@@ -198,17 +242,27 @@ fn fetch_many_body(tx: Tx, env: (Table[u64, u64], bool)) -> Result[List[Option[u
 // frames its deciding attempt touched and what it returned. With `prefetch`
 // the attempts and demands are look's own; without it every attempt has
 // window 0 and every demand reads no value, which is the oracle's read.
-fn cold_look[E: inert, R](r: Reader, s: Snapshot, env: E, body: fn(Tx, E) -> R, prefetch: bool) ->
-    Result[(u64, u64, R), Error] waits {
+fn cold_look[E: inert, R](
+    r: Reader,
+    s: Snapshot,
+    env: E,
+    body: fn(Tx, E) -> R,
+    prefetch: bool,
+) -> Result[(u64, u64, R), Error] waits {
     let Some(grant) = read.reader_grant(r.inner) else {
         fail("cold look: the reader has a pool")
     }
     let partition = grant.pin_bytes
-    let root = pager.TieredPinRoot(domain: s.open, branch: s.branch,
+    let root = pager.TieredPinRoot(
+        domain: s.open,
+        branch: s.branch,
         generation: match s.roots.collections.paging {
-        Some(inventory) => inventory.generation,
-        None => 0,
-    }, root_stamp: pages.tree_stamp(s.roots.collections), tails: list.new())
+            Some(inventory) => inventory.generation,
+            None => 0,
+        },
+        root_stamp: pages.tree_stamp(s.roots.collections),
+        tails: list.new(),
+    )
     let mut pins = pager.empty_tiered_pins(root, partition)
     let mut pending: Option[(format.TieredTarget, types.Failure)] = None
     let mut attempts = 0u64
@@ -216,8 +270,11 @@ fn cold_look[E: inert, R](r: Reader, s: Snapshot, env: E, body: fn(Tx, E) -> R, 
     loop forever {
         attempts += 1
         let attempt = if prefetch {
-            pager.call_attempt(pages.tiered_collections(s.roots.collections.root), partition,
-                pager.tiered_window(pins))
+            pager.call_attempt(
+                pages.tiered_collections(s.roots.collections.root),
+                partition,
+                pager.tiered_window(pins),
+            )
         } else {
             Some(pager.tiered_attempt(partition, 0))
         }
@@ -238,10 +295,20 @@ fn cold_look[E: inert, R](r: Reader, s: Snapshot, env: E, body: fn(Tx, E) -> R, 
                     fail("cold look: a miss seeks its key")
                 }
                 let pager_link = read.reader_requests(r.inner)
-                let source = failure_result_from_rep(pager.tx_page_source(pager_link,
-                    s.roots.collections))?
-                failure_result_from_rep(object_writer.serve_tiered_miss(source, root, state, sought,
-                    TieredPoint, Some(arc.share(grant)), mut pins, mut pending))?
+                let source = failure_result_from_rep(pager.tx_page_source(
+                    pager_link,
+                    s.roots.collections,
+                ))?
+                failure_result_from_rep(object_writer.serve_tiered_miss(
+                    source,
+                    root,
+                    state,
+                    sought,
+                    TieredPoint,
+                    Some(arc.share(grant)),
+                    mut pins,
+                    mut pending,
+                ))?
             },
             _ => fail("cold look: only misses stop the body"),
         }
@@ -251,21 +318,34 @@ fn cold_look[E: inert, R](r: Reader, s: Snapshot, env: E, body: fn(Tx, E) -> R, 
 const FETCH_MANY_STEPS: u64 = 100000000
 
 // One `run` of the body, and what it added to `Accounts.rerun_steps`.
-fn fetch_many_run(mut db: Db, rows: Table[u64, u64], batched: bool) -> Result[(u64, List[Option[
-    u64]]), Error] waits {
+fn fetch_many_run(
+    mut db: Db,
+    rows: Table[u64, u64],
+    batched: bool,
+) -> Result[(u64, List[Option[u64]]), Error] waits {
     let before = accounts(db).rerun_steps
-    let Committed(done) = run(mut db, Some(FETCH_MANY_STEPS), (copy_env(rows), batched), fn(
-        mut tx: Tx, env: (Table[u64, u64], bool)) -> Result[List[Option[u64]], Error] {
-        fetch_many_body(tx, env)
-    })? else {
+    let Committed(
+        done,
+    ) = run(
+        mut db,
+        Some(FETCH_MANY_STEPS),
+        (copy_env(rows), batched),
+        fn(mut tx: Tx, env: (Table[u64, u64], bool)) -> Result[List[Option[u64]], Error] {
+            fetch_many_body(tx, env)
+        },
+    )? else {
         fail("fetch_many: the read commits")
     }
     Ok((accounts(db).rerun_steps - before, clone(done.value)))
 }
 
 @test
-fn test_fetch_many_cold_keys_rerun_once(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_fetch_many_cold_keys_rerun_once(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     fetch_many_fixture(d, c, r, tasks, floor)?
     let expected = fetch_many_expected(fetch_many_keys())
@@ -283,20 +363,26 @@ fn test_fetch_many_cold_keys_rerun_once(d: Dir, c: Clock, r: Random, tasks: Task
         fail("fetch_many: the Cold rows of one body cost one rerun")
     }
     // Staged edits in the same body: fetch_many still answers as fetch does.
-    let Committed(done) = run(mut db, Some(100000000), copy_env(rows), fn(mut tx: Tx, t: Table[u64,
-        u64]) -> Result[bool, Error] {
-        put(mut tx, t, 7u64, 1u64)?
-        let _ = delete(mut tx, t, FETCH_MANY_ROWS / 16 + 7)?
-        put(mut tx, t, FETCH_MANY_ROWS + 5, 5u64)?
-        let staged_many = fetch_many_body(tx, (copy_env(t), true))?
-        let staged_each = fetch_many_body(tx, (copy_env(t), false))?
-        let mut edited = fetch_many_expected(fetch_many_keys())
-        edited[0u64] = Some(1)
-        edited[1u64] = None
-        edited[16u64] = Some(5)
-        edited[17u64] = Some(1)
-        Ok(staged_many == staged_each && staged_each == edited)
-    })? else {
+    let Committed(
+        done,
+    ) = run(
+        mut db,
+        Some(100000000),
+        copy_env(rows),
+        fn(mut tx: Tx, t: Table[u64, u64]) -> Result[bool, Error] {
+            put(mut tx, t, 7u64, 1u64)?
+            let _ = delete(mut tx, t, FETCH_MANY_ROWS / 16 + 7)?
+            put(mut tx, t, FETCH_MANY_ROWS + 5, 5u64)?
+            let staged_many = fetch_many_body(tx, (copy_env(t), true))?
+            let staged_each = fetch_many_body(tx, (copy_env(t), false))?
+            let mut edited = fetch_many_expected(fetch_many_keys())
+            edited[0u64] = Some(1)
+            edited[1u64] = None
+            edited[16u64] = Some(5)
+            edited[17u64] = Some(1)
+            Ok(staged_many == staged_each && staged_each == edited)
+        },
+    )? else {
         fail("fetch_many: the staged call commits")
     }
     if !done.value {
@@ -320,18 +406,28 @@ fn scan_rows_body(tx: Tx, t: Table[u64, u64]) -> Result[(u64, u64, u64), Error] 
 /// bug: a scan in a Tx body (look, run, serve) reads no siblings, or reads none on a root or interior miss, and pays reruns its window covers.
 /// oracle: hand-derived sums (values 3k over k < 4,096); the attempt bound is the §13.3 derivation for a root over n − 1 leaves (delivery 1 brings the root, the first leaf and 8 leaves beyond it, delivery k brings one leaf and 8 × 2^(k−1) beyond it), with the shape checked by the window-0 scan.
 @test
-fn test_tx_scan_sibling_window(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_tx_scan_sibling_window(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     fetch_many_fixture(d, c, r, tasks, floor)?
     let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let read_handle = reader(db, VALUE_LIMIT + 1048576)?
     let s = snapshot(db)
-    let (plain, pages, take oracle) = cold_look(read_handle, s, copy_env(rows), scan_rows_body,
-        false)?
-    let (windowed, _, take scanned) = cold_look(read_handle, s, copy_env(rows), scan_rows_body,
-        true)?
+    let (
+        plain,
+        pages,
+        take oracle,
+    ) = cold_look(read_handle, s, copy_env(rows), scan_rows_body, false)?
+    let (
+        windowed,
+        _,
+        take scanned,
+    ) = cold_look(read_handle, s, copy_env(rows), scan_rows_body, true)?
     drop(take s)
     drop(take read_handle)
     close(take db)?
@@ -388,8 +484,12 @@ fn blob_body(tx: Tx, env: (Table[u64, Bytes], bool)) -> Result[List[Option[Bytes
 /// bug: a BLOB-valued row's leaf is demanded without its BLOB, so fetch_many over BLOB rows reruns twice.
 /// oracle: hand-derived values (BLOB_BYTES copies of key % 251, None past the table) and per-key fetch without value prefetch.
 @test
-fn test_fetch_many_blob_values_rerun_once(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_fetch_many_blob_values_rerun_once(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     blob_fixture(d, c, r, tasks, floor)?
     let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
@@ -397,18 +497,24 @@ fn test_fetch_many_blob_values_rerun_once(d: Dir, c: Clock, r: Random, tasks: Ta
     let read_handle = reader(db, VALUE_LIMIT + 1048576)?
     let s = snapshot(db)
     let (_, _, take oracle) = cold_look(read_handle, s, (copy_env(rows), false), blob_body, false)?
-    let (batched, _, take together) = cold_look(read_handle, s, (copy_env(rows), true), blob_body,
-        true)?
+    let (
+        batched,
+        _,
+        take together,
+    ) = cold_look(read_handle, s, (copy_env(rows), true), blob_body, true)?
     drop(take s)
     drop(take read_handle)
     close(take db)?
     let mut expected: List[Option[Bytes]] = list.new()
     for key in blob_keys() {
-        list.push(mut expected, if key < BLOB_ROWS {
-            Some(blob_row_value(key))
-        } else {
-            None
-        })
+        list.push(
+            mut expected,
+            if key < BLOB_ROWS {
+                Some(blob_row_value(key))
+            } else {
+                None
+            },
+        )
     }
     if oracle? != expected || together? != expected {
         fail("fetch_many blobs: the rows are the BLOB values")
@@ -424,7 +530,7 @@ fn test_fetch_many_blob_values_rerun_once(d: Dir, c: Clock, r: Random, tasks: Ta
 fn bucket_rows_body(tx: Tx, env: (TxReadHandles, bool)) -> Result[List[(u64, u64)], Error] {
     let mut found: List[(u64, u64)] = list.new()
     if env.1 {
-        let mut rows = lookup(tx, env.0 .ix, Included(3u64), Included(3u64))?
+        let mut rows = lookup(tx, env.0.ix, Included(3u64), Included(3u64))?
         // Unbounded: walks a cursor until its rows run out.
         while let Some(row) = next_indexed(mut rows)? forever {
             list.push(mut found, row)
@@ -433,8 +539,8 @@ fn bucket_rows_body(tx: Tx, env: (TxReadHandles, bool)) -> Result[List[(u64, u64
     }
     for key in 0u64 .. TX_READ_ROWS {
         if key % 4 == 3 {
-            let Some(value) = fetch(tx, env.0 .rows, key)? else {
-                return Error(Stale(env.0 .rows.id))
+            let Some(value) = fetch(tx, env.0.rows, key)? else {
+                return Error(Stale(env.0.rows.id))
             }
             list.push(mut found, (key, value))
         }
@@ -445,8 +551,12 @@ fn bucket_rows_body(tx: Tx, env: (TxReadHandles, bool)) -> Result[List[(u64, u64
 /// bug: an index walk over a Tiered table demands each Cold primary as it meets it, so k Cold primary leaves cost k reruns and reach held mode at attempt 3.
 /// oracle: hand-derived rows (key ≡ 3 mod 4, value = key); §13.3 "Batched index primaries": the walk's first miss demands every primary of its Hot index leaf and window, so the body runs twice; the same keys read one `fetch` at a time take more than three attempts, so k ≥ 3 Cold leaves.
 @test
-fn test_index_walk_cold_primaries_rerun_once(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
-    (), Error] waits {
+fn test_index_walk_cold_primaries_rerun_once(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let dir = disk_test_directory(d)
     tx_read_fixture(dir, c, r, tasks, floor, true, false)?
@@ -454,10 +564,16 @@ fn test_index_walk_cold_primaries_rerun_once(d: Dir, c: Clock, r: Random, tasks:
     let handles = tx_read_handles(mut db, Open)?
     let read_handle = reader(db, VALUE_LIMIT + 1048576)?
     let s = snapshot(db)
-    let (single, _, take one_by_one) = cold_look(read_handle, s, (copy_env(handles), false),
-        bucket_rows_body, true)?
-    let (walked, _, take indexed) = cold_look(read_handle, s, (copy_env(handles), true),
-        bucket_rows_body, true)?
+    let (
+        single,
+        _,
+        take one_by_one,
+    ) = cold_look(read_handle, s, (copy_env(handles), false), bucket_rows_body, true)?
+    let (
+        walked,
+        _,
+        take indexed,
+    ) = cold_look(read_handle, s, (copy_env(handles), true), bucket_rows_body, true)?
     drop(take s)
     drop(take read_handle)
     close(take db)?
@@ -481,8 +597,9 @@ fn test_index_walk_cold_primaries_rerun_once(d: Dir, c: Clock, r: Random, tasks:
 
 // Forwards a Reader's requests to the store's pager and counts its point
 // demands: one per rerun of the Reader's own attempt loop.
-fn index_page_count_proxy(take link: (Receiver[pager.TieredPagerMessage], Sender[
-    pager.TieredPagerMessage])) -> u64 waits {
+fn index_page_count_proxy(
+    take link: (Receiver[pager.TieredPagerMessage], Sender[pager.TieredPagerMessage]),
+) -> u64 waits {
     let (take inbox, take outlet) = take link
     let mut points = 0u64
     // Unbounded: serves until its inbox closes.
@@ -502,8 +619,12 @@ fn index_page_count_proxy(take link: (Receiver[pager.TieredPagerMessage], Sender
 /// bug: a snapshot index page over a Tiered table demands each Cold primary as it meets it, so its k Cold primary leaves cost k reruns of the Reader's attempt loop.
 /// oracle: hand-derived rows (key ≡ 3 mod 4, value = key); §13.3 "Batched index primaries": the page's first primary miss demands every primary of its Hot index leaf and window, so the Reader's loop sends one point demand. The fixture's bucket spans k ≥ 3 Cold leaves (`test_index_walk_cold_primaries_rerun_once`).
 @test
-fn test_snapshot_index_page_cold_primaries_rerun_once(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn test_snapshot_index_page_cold_primaries_rerun_once(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let dir = disk_test_directory(d)
     tx_read_fixture(dir, c, r, tasks, floor, true, false)?
@@ -515,15 +636,31 @@ fn test_snapshot_index_page_cold_primaries_rerun_once(d: Dir, c: Clock, r: Rando
         }
         channel.sender(real)
     }
-    let (proxy, inbox): (Sender[pager.TieredPagerMessage], Receiver[pager.TieredPagerMessage]) =
-        channel.new(1)
-    let counter = task.spawn(tasks, bytes 1048576, (take inbox, take outlet),
-        index_page_count_proxy)
+    let (
+        proxy,
+        inbox,
+    ): (Sender[pager.TieredPagerMessage], Receiver[pager.TieredPagerMessage]) = channel.new(1)
+    let counter = task.spawn(
+        tasks,
+        bytes 1048576,
+        (take inbox, take outlet),
+        index_page_count_proxy,
+    )
     let page = {
-        let read_handle = open_reader(db.store, open_number(db), Some(take proxy), VALUE_LIMIT +
-            1048576)?
-        find_page(read_handle, snapshot(db), handles.ix, Included(3u64), Included(3u64), Limits(
-            rows: TX_READ_ROWS, byte_limit: 1073741824))?
+        let read_handle = open_reader(
+            db.store,
+            open_number(db),
+            Some(take proxy),
+            VALUE_LIMIT + 1048576,
+        )?
+        find_page(
+            read_handle,
+            snapshot(db),
+            handles.ix,
+            Included(3u64),
+            Included(3u64),
+            Limits(rows: TX_READ_ROWS, byte_limit: 1073741824),
+        )?
     }
     let Ok(points) = task.join(take counter) else {
         fail("index page batch: the counting link ends")
@@ -550,8 +687,10 @@ fn seq_group(_key: u64, value: u64) -> Result[List[(u64, u64)], Capacity] {
     Ok(take groups)
 }
 
-fn seq_tiered_schema(mut db: Db, mode: Mode) -> Result[(SeqTable[u64], Aggregate[u64], SeqTable[
-    u64]), Error] waits {
+fn seq_tiered_schema(
+    mut db: Db,
+    mode: Mode,
+) -> Result[(SeqTable[u64], Aggregate[u64], SeqTable[u64]), Error] waits {
     let mut d = declare(db, mode)?
     let mut t = declare_seq_table(mut d, "events", std.codec.of_u64())?
     let sums = aggregate(mut d, mut t, "sums", code.describe(seq_group), std.codec.key_u64())?
@@ -574,36 +713,52 @@ fn seq_tiered_case(tasks: Tasks, dir: Dir, c: Clock, r: Random) -> Result[(), Er
     close(take db)?
     let mut reopened = open_funded(tasks, dir, c, r, options)?
     let (tiered, sums, other) = seq_tiered_schema(mut reopened, Open)?
-    if residency_mode(reopened, id)? != (TableCollection, ResidentTiered) || residency_mode(
-        reopened, tiered.counter.id)? != (CellCollection, ResidentMemory) {
+    if residency_mode(reopened, id)? != (TableCollection, ResidentTiered)
+        || residency_mode(reopened, tiered.counter.id)? != (CellCollection, ResidentMemory) {
         fail("sequence pair has the wrong residency after reopen")
     }
     {
         let heads = pages.holder_heads(reopened.holders)
-        let attempt = pager.call_attempt(pages.tiered_collections(heads[0].roots.collections.root),
-            pager.pin_partition(reopened.pager), 0)
+        let attempt = pager.call_attempt(
+            pages.tiered_collections(heads[0].roots.collections.root),
+            pager.pin_partition(reopened.pager),
+            0,
+        )
         let no_pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]] = map.new()
         let issued = cell.new(0u64)
         let keep: Option[fn(Error) -> bool] = None
-        let _ = draft_body(reopened, indexes.index_registry(reopened.indexes), heads[0],
-            next_call_info(reopened), keep, None, issued, attempt, no_pins, scoped fn(mut tx: Tx) ->
-            Result[(), Error] {
-            if let Error(Missed) = put_next(mut tx, tiered, 11) {} else {
-                fail("Tiered sequence candidate did not reach the Cold miss")
-            }
-            if let Error(Missed) = put_next(mut tx, other, 99) {} else {
-                fail("caught Cold miss let an unrelated sequence stage a write")
-            }
-            Ok(())
-        })
+        let _ = draft_body(
+            reopened,
+            indexes.index_registry(reopened.indexes),
+            heads[0],
+            next_call_info(reopened),
+            keep,
+            None,
+            issued,
+            attempt,
+            no_pins,
+            scoped fn(mut tx: Tx) -> Result[(), Error] {
+                if let Error(Missed) = put_next(mut tx, tiered, 11) {} else {
+                    fail("Tiered sequence candidate did not reach the Cold miss")
+                }
+                if let Error(Missed) = put_next(mut tx, other, 99) {} else {
+                    fail("caught Cold miss let an unrelated sequence stage a write")
+                }
+                Ok(())
+            },
+        )
     }
     let rebound_main = main_branch(reopened)
     let next_ticket = seq_model_one(mut reopened, rebound_main, tiered, mut model, 11)?
     durable(mut reopened, next_ticket)?
-    let outcome = run(mut reopened, Some(CSIM_TX_STEPS), copy_env(sums), fn(mut tx: Tx,
-        ix: Aggregate[u64]) -> Result[Totals, Error] {
-        totals(tx, ix, 0)
-    })?
+    let outcome = run(
+        mut reopened,
+        Some(CSIM_TX_STEPS),
+        copy_env(sums),
+        fn(mut tx: Tx, ix: Aggregate[u64]) -> Result[Totals, Error] {
+            totals(tx, ix, 0)
+        },
+    )?
     if let Committed(done) = outcome {
         if done.value != Totals(count: 2, sum: 21) {
             fail("aggregate counted something outside the two Tiered application rows")

@@ -454,13 +454,16 @@ pub fn mixed_small(n: u64, mut g: support.Gate) -> support.Outcome waits {
         let pc = x % 100
         list.push(mut a, size32((x >> 8) % v))
         list.push(mut b, size32((x >> 36) % v))
-        list.push(mut op, if pc < 40 {
-            0u8
-        } else if pc < 90 {
-            1u8
-        } else {
-            2u8
-        })
+        list.push(
+            mut op,
+            if pc < 40 {
+                0u8
+            } else if pc < 90 {
+                1u8
+            } else {
+                2u8
+            },
+        )
     }
     let mut acc = 0u64
     let mut h = support.FOLD_INIT

@@ -15,10 +15,12 @@ type Qh: shareable + send {
 
 fn query_key(f: StaticFn[fn(store.Tx, Qh, take u32) -> Result[Answer[()], Capacity]]) -> Bytes {
     let ca: std.codec.Codec[u32] = std.codec.of()
-    let result_schema = result.unwrap(query_result_schema(std.codec.of_unit(), result.unwrap(
-        law_query_slots())))
-    let (take k, _) = result.unwrap(described_result(code.identity(f), None, Query, None, ca,
-        take result_schema))
+    let result_schema = result
+        .unwrap(query_result_schema(std.codec.of_unit(), result.unwrap(law_query_slots())))
+    let (
+        take k,
+        _,
+    ) = result.unwrap(described_result(code.identity(f), None, Query, None, ca, take result_schema))
     k
 }
 
@@ -44,8 +46,12 @@ fn step_held[G: send, H: shareable + inert + send](mut b: Board[G, H]) -> List[O
 }
 
 pub fn law_subs_main(c: Clock, r: Random) -> bool waits {
-    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
-        store.default_settings())))
+    let mut db = result
+        .unwrap(store.memory(
+        c,
+        r,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+    ))
     let h = result.unwrap(install_subs_data(mut db))
     let t: store.Table[u64, u64] = clone(h.t)
     let empty = store.snapshot(db)
@@ -56,8 +62,8 @@ pub fn law_subs_main(c: Clock, r: Random) -> bool waits {
     law_set(mut db, mut model, t, 2u64, 0u64)
     let base = store.snapshot(db)
     let mut keys: List[Bytes] = list.new()
-    for ch in result.unwrap(store.changes(result.unwrap(store.reader(db, 0u64)), empty,
-        base)).rows {
+    for ch in result.unwrap(store.changes(result.unwrap(store.reader(db, 0u64)), empty, base))
+        .rows {
         list.push(mut keys, clone(ch.tree_key))
     }
     let reg = match placed(code.describe(subs_place), 1048576u64) {
@@ -66,9 +72,15 @@ pub fn law_subs_main(c: Clock, r: Random) -> bool waits {
     }
     let mut bound_registry = take reg
     result.unwrap(bind_query_slots(mut bound_registry, h))
-    let mut b = Board(r: take bound_registry, h: arc.new(take h), read_handle: result.unwrap(
-        store.reader(db, 0u64)), reads: publisher_reads(), base: RowsAt(take base), newest: None,
-        subs: subscriptions())
+    let mut b = Board(
+        r: take bound_registry,
+        h: arc.new(take h),
+        read_handle: result.unwrap(store.reader(db, 0u64)),
+        reads: publisher_reads(),
+        base: RowsAt(take base),
+        newest: None,
+        subs: subscriptions(),
+    )
     let mut cl = Client(caches: list.new(), last: list.new())
     let k1 = query_key(code.describe(q1))
     let kf = query_key(code.describe(qf))
@@ -77,23 +89,26 @@ pub fn law_subs_main(c: Clock, r: Random) -> bool waits {
     law_set(mut db, mut model, t, 1u64, 1u64)
     b.newest = Some(store.snapshot(db))
     let first = at_base(mut b, 0u64, 1u32, clone(k1), no_arg())
-    if first.version != 4u64 || list.len(owe_completes(owe_content_view(first))) != 1u64 || !apply(
-        mut cl, take first) || !holds(cl, keys, 0u64, 1u32, Some(0u8), Some(0u8)) {
+    if first.version != 4u64
+        || list.len(owe_completes(owe_content_view(first))) != 1u64
+        || !apply(mut cl, take first)
+        || !holds(cl, keys, 0u64, 1u32, Some(0u8), Some(0u8)) {
         return false
     }
     list.push(mut watched, Watched(who: 0u64, sub: 1u32, q: Q1))
-    if !apply_all(mut cl, step_held(mut b)) || !holds(cl, keys, 0u64, 1u32, Some(1u8), Some(0u8)) ||
-        !image_matches(cl, keys, model, watched) {
+    if !apply_all(mut cl, step_held(mut b))
+        || !holds(cl, keys, 0u64, 1u32, Some(1u8), Some(0u8))
+        || !image_matches(cl, keys, model, watched) {
         return false
     }
     // shared_cache: session 1 subscribes Q1 with the same sub id; session 0 subscribes Qf.
     // Then row1 = 5 is a cover change for both Q1s and a re-run for Qf.
-    if !apply(mut cl, at_base(mut b, 1u64, 1u32, clone(k1), no_arg())) || !holds(cl, keys, 1u64,
-        1u32, Some(1u8), Some(0u8)) {
+    if !apply(mut cl, at_base(mut b, 1u64, 1u32, clone(k1), no_arg()))
+        || !holds(cl, keys, 1u64, 1u32, Some(1u8), Some(0u8)) {
         return false
     }
-    if !apply(mut cl, at_base(mut b, 0u64, 2u32, clone(kf), no_arg())) || !holds(cl, keys, 0u64,
-        2u32, None, Some(0u8)) {
+    if !apply(mut cl, at_base(mut b, 0u64, 2u32, clone(kf), no_arg()))
+        || !holds(cl, keys, 0u64, 2u32, None, Some(0u8)) {
         return false
     }
     list.push(mut watched, Watched(who: 1u64, sub: 1u32, q: Q1))
@@ -102,23 +117,28 @@ pub fn law_subs_main(c: Clock, r: Random) -> bool waits {
         return false
     }
     law_set(mut db, mut model, t, 2u64, 5u64)
-    if !apply_all(mut cl, step(mut b, db)) || !holds(cl, keys, 0u64, 1u32, Some(1u8), Some(5u8)) ||
-        !holds(cl, keys, 1u64, 1u32, Some(1u8), Some(5u8)) || !holds(cl, keys, 0u64, 2u32, None,
-        Some(5u8)) || !image_matches(cl, keys, model, watched) {
+    if !apply_all(mut cl, step(mut b, db))
+        || !holds(cl, keys, 0u64, 1u32, Some(1u8), Some(5u8))
+        || !holds(cl, keys, 1u64, 1u32, Some(1u8), Some(5u8))
+        || !holds(cl, keys, 0u64, 2u32, None, Some(5u8))
+        || !image_matches(cl, keys, model, watched) {
         return false
     }
     // rerun_without_retract: revoke re-runs both Q1s, whose Covers become empty, so both lose
     // row0 and row1. A Subscribe of Q1 now completes with an empty result (L17).
     law_set(mut db, mut model, t, 0u64, 0u64)
-    if !apply_all(mut cl, step(mut b, db)) || !holds(cl, keys, 0u64, 1u32, None, None) || !holds(cl,
-        keys, 1u64, 1u32, None, None) || !holds(cl, keys, 0u64, 2u32, None, Some(5u8)) ||
-        !image_matches(cl, keys, model, watched) {
+    if !apply_all(mut cl, step(mut b, db))
+        || !holds(cl, keys, 0u64, 1u32, None, None)
+        || !holds(cl, keys, 1u64, 1u32, None, None)
+        || !holds(cl, keys, 0u64, 2u32, None, Some(5u8))
+        || !image_matches(cl, keys, model, watched) {
         return false
     }
     let empty_result = at_base(mut b, 1u64, 3u32, clone(k1), no_arg())
-    if list.len(owe_completes(owe_content_view(empty_result))) != 1u64 || owe_completes(
-        owe_content_view(empty_result))[0] != 3u32 || list.len(owe_content_view(
-        empty_result).rows) != 0u64 || !apply(mut cl, take empty_result) {
+    if list.len(owe_completes(owe_content_view(empty_result))) != 1u64
+        || owe_completes(owe_content_view(empty_result))[0] != 3u32
+        || list.len(owe_content_view(empty_result).rows) != 0u64
+        || !apply(mut cl, take empty_result) {
         return false
     }
     list.push(mut watched, Watched(who: 1u64, sub: 3u32, q: Q1))
@@ -128,9 +148,10 @@ pub fn law_subs_main(c: Clock, r: Random) -> bool waits {
     // K7: grant, then the call's row1 = 2. Qf's re-run faults and ends Qf alone, with
     // Failed(Raised(5)) (Fail); session 0's Q1 follows row1 by its Cover.
     law_set(mut db, mut model, t, 0u64, 1u64)
-    if !apply_all(mut cl, step(mut b, db)) || !holds(cl, keys, 0u64, 1u32, Some(1u8), Some(5u8)) ||
-        !holds(cl, keys, 1u64, 3u32, Some(1u8), Some(5u8)) || !image_matches(cl, keys, model,
-        watched) {
+    if !apply_all(mut cl, step(mut b, db))
+        || !holds(cl, keys, 0u64, 1u32, Some(1u8), Some(5u8))
+        || !holds(cl, keys, 1u64, 3u32, Some(1u8), Some(5u8))
+        || !image_matches(cl, keys, model, watched) {
         return false
     }
     law_set(mut db, mut model, t, 2u64, 2u64)
@@ -138,16 +159,21 @@ pub fn law_subs_main(c: Clock, r: Random) -> bool waits {
     let mut faulted = false
     for o in owes {
         for e in owe_content_view(o).ended {
-            faulted = o.session == 0u64 && e.sub == 2u32 && match e.outcome {
-                Failed(Raised(n)) => n == 5u32,
-                _ => false,
-            }
+            faulted = o.session == 0u64
+                && e.sub == 2u32
+                && match e.outcome {
+                    Failed(Raised(n)) => n == 5u32,
+                    _ => false,
+                }
         }
     }
     unwatch(mut watched, 0u64, 2u32)
-    if !faulted || !apply_all(mut cl, take owes) || cached(cl, 0u64, 2u32) != None || !holds(cl,
-        keys, 0u64, 1u32, Some(1u8), Some(2u8)) || !holds(cl, keys, 1u64, 1u32, Some(1u8), Some(
-        2u8)) || !image_matches(cl, keys, model, watched) {
+    if !faulted
+        || !apply_all(mut cl, take owes)
+        || cached(cl, 0u64, 2u32) != None
+        || !holds(cl, keys, 0u64, 1u32, Some(1u8), Some(2u8))
+        || !holds(cl, keys, 1u64, 1u32, Some(1u8), Some(2u8))
+        || !image_matches(cl, keys, model, watched) {
         return false
     }
     // Moving the selector invalidates the Point and moves the read Span from [4,5) to
@@ -155,13 +181,15 @@ pub fn law_subs_main(c: Clock, r: Random) -> bool waits {
     // must rerun the query and move its Cover from row0 to row1.
     let moving = at_base(mut b, 2u64, 1u32, query_key(code.describe(q_moving)), no_arg())
     list.push(mut watched, Watched(who: 2u64, sub: 1u32, q: QMoving))
-    if !apply(mut cl, take moving) || !holds(cl, keys, 2u64, 1u32, Some(1u8), None) ||
-        !image_matches(cl, keys, model, watched) {
+    if !apply(mut cl, take moving)
+        || !holds(cl, keys, 2u64, 1u32, Some(1u8), None)
+        || !image_matches(cl, keys, model, watched) {
         return false
     }
     law_set(mut db, mut model, t, 0u64, 0u64)
-    if !apply_all(mut cl, step(mut b, db)) || !holds(cl, keys, 2u64, 1u32, Some(1u8), None) ||
-        !image_matches(cl, keys, model, watched) {
+    if !apply_all(mut cl, step(mut b, db))
+        || !holds(cl, keys, 2u64, 1u32, Some(1u8), None)
+        || !image_matches(cl, keys, model, watched) {
         return false
     }
     law_set(mut db, mut model, t, 4u64, 20u64)
@@ -169,8 +197,9 @@ pub fn law_subs_main(c: Clock, r: Random) -> bool waits {
         return false
     }
     law_set(mut db, mut model, t, 3u64, 21u64)
-    apply_all(mut cl, step(mut b, db)) && holds(cl, keys, 2u64, 1u32, None, Some(2u8)) &&
-        image_matches(cl, keys, model, watched)
+    apply_all(mut cl, step(mut b, db))
+        && holds(cl, keys, 2u64, 1u32, None, Some(2u8))
+        && image_matches(cl, keys, model, watched)
 }
 
 fn range_limit(n: u32) -> Bytes {
@@ -182,8 +211,12 @@ fn range_limit(n: u32) -> Bytes {
 // A tail insert misses a prefix subscription but hits a cursor that received
 // None. An insert before the prefix's first row also changes its Cover.
 pub fn law_range_reruns(c: Clock, r: Random) -> bool waits {
-    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
-        store.default_settings())))
+    let mut db = result
+        .unwrap(store.memory(
+        c,
+        r,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+    ))
     let h = result.unwrap(install_subs_data(mut db))
     let t: store.Table[u64, u64] = clone(h.t)
     set(mut db, t, 3, 30)
@@ -191,15 +224,22 @@ pub fn law_range_reruns(c: Clock, r: Random) -> bool waits {
     let reg = result.unwrap(placed(code.describe(subs_place), 1048576))
     let mut bound_registry = take reg
     result.unwrap(bind_query_slots(mut bound_registry, h))
-    let mut b = Board(r: take bound_registry, h: arc.new(take h), read_handle: result.unwrap(
-        store.reader(db, 0u64)), reads: publisher_reads(), base: RowsAt(store.snapshot(db)),
-        newest: None, subs: subscriptions())
+    let mut b = Board(
+        r: take bound_registry,
+        h: arc.new(take h),
+        read_handle: result.unwrap(store.reader(db, 0u64)),
+        reads: publisher_reads(),
+        base: RowsAt(store.snapshot(db)),
+        newest: None,
+        subs: subscriptions(),
+    )
     let _ = at_base(mut b, 1, 1, query_key(code.describe(q_range_prefix)), range_limit(1))
     let _ = at_base(mut b, 2, 1, query_key(code.describe(q_range_prefix)), range_limit(8))
     set(mut db, t, 8, 80)
     let hits = result.unwrap(affected_routes(b, store.snapshot(db))).hits
-    if list.len(hits) != 1 || hits[0].0 != option.unwrap(sub_at(b.subs, 2u64, 1u32)).routes ||
-        !hits[0].1 {
+    if list.len(hits) != 1
+        || hits[0].0 != option.unwrap(sub_at(b.subs, 2u64, 1u32)).routes
+        || !hits[0].1 {
         return false
     }
     let updated = step(mut b, db)
@@ -216,23 +256,31 @@ pub fn law_range_reruns(c: Clock, r: Random) -> bool waits {
     let projected = owe_rows(round(mut b, mut fenced))
     // Both read sets hit. The prefix moves its cover from key 3 to key 2.
     // The exhausted cursor still covers key 8, so its unit result and rows send no group.
-    if map.len(fenced.sessions) != 2 || !map.contains(fenced.sessions, 1u64) || !map.contains(
-        fenced.sessions, 2u64) {
+    if map.len(fenced.sessions) != 2
+        || !map.contains(fenced.sessions, 1u64)
+        || !map.contains(fenced.sessions, 2u64) {
         return false
     }
-    if list.len(projected) != 1 || projected[0].session != 1 || list.len(owe_content_view(
-        projected[0]).rows) != 2 || list.len(owe_content_view(projected[0]).groups) != 1 ||
-        owe_is_reset(projected[0]) || list.len(owe_content_view(projected[0]).ended) != 0 {
+    if list.len(projected) != 1
+        || projected[0].session != 1
+        || list.len(owe_content_view(projected[0]).rows) != 2
+        || list.len(owe_content_view(projected[0]).groups) != 1
+        || owe_is_reset(projected[0])
+        || list.len(owe_content_view(projected[0]).ended) != 0 {
         return false
     }
     let projected_content = owe_content_view(projected[0])
     let rows = view projected_content.rows
     let inserted = view rows[0]
     let removed = view rows[1]
-    inserted.sub == 1 && removed.sub == 1 && inserted.value == Some(clone(
-        b"\x14\x00\x00\x00\x00\x00\x00\x00")) && removed.value == None && list.slice(inserted.key,
-        4u64, list.len(inserted.key)) == b"\x00\x00\x00\x00\x00\x00\x00\x02" && list.slice(
-        removed.key, 4u64, list.len(removed.key)) == b"\x00\x00\x00\x00\x00\x00\x00\x03"
+    inserted.sub == 1
+        && removed.sub == 1
+        && inserted.value == Some(clone(b"\x14\x00\x00\x00\x00\x00\x00\x00"))
+        && removed.value == None
+        && list.slice(inserted.key, 4u64, list.len(inserted.key))
+            == b"\x00\x00\x00\x00\x00\x00\x00\x02"
+        && list.slice(removed.key, 4u64, list.len(removed.key))
+            == b"\x00\x00\x00\x00\x00\x00\x00\x03"
 }
 
 @test
@@ -254,9 +302,20 @@ fn funded_place(mut r: Registry[(), Qh]) -> Result[(), RegisterError] {
 }
 
 fn open_funded(db: store.Db, h: Qh, tasks: Tasks, n_publisher: u64) -> Result[(), OpenError] waits {
-    let (take out, take publishing) = start_publisher(db, true, result.unwrap(placed(code.describe(
-        funded_place), 1048576u64)), arc.new(clone(h)), result.unwrap(mailbox(8u64, RowsOnly)),
-        tasks, n_publisher, None, None)?
+    let (
+        take out,
+        take publishing,
+    ) = start_publisher(
+        db,
+        true,
+        result.unwrap(placed(code.describe(funded_place), 1048576u64)),
+        arc.new(clone(h)),
+        result.unwrap(mailbox(8u64, RowsOnly)),
+        tasks,
+        n_publisher,
+        None,
+        None,
+    )?
     let _ = send_input(out, Halt)
     result.unwrap(task.join(take publishing))
     Ok(())
@@ -264,15 +323,22 @@ fn open_funded(db: store.Db, h: Qh, tasks: Tasks, n_publisher: u64) -> Result[()
 
 @test
 fn view_allowance_funded_at_open(c: Clock, r: Random, tasks: Tasks) -> Result[(), String] waits {
-    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
-        store.default_settings())))
+    let mut db = result
+        .unwrap(store.memory(
+        c,
+        r,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+    ))
     let h = result.unwrap(install_subs_data(mut db))
     if let Error(_) = open_funded(db, h, tasks, 4194304u64) {
         return Error("a view at the staging bound was refused")
     }
     let refused = match open_funded(db, h, tasks, 4194303u64) {
-        Error(Place(Unfunded(u))) => if u.requested != 2097152u64 || u.available != 2097151u64 ||
-            u.entry != code.identity(code.describe(q1)) {
+        Error(
+            Place(Unfunded(u)),
+        ) => if u.requested != 2097152u64
+            || u.available != 2097151u64
+            || u.entry != code.identity(code.describe(q1)) {
             Error("the refusal named the wrong view or sizes")
         } else {
             Ok(())
@@ -290,23 +356,41 @@ fn incarnation_value(mut _lookup: store.Lookup, _env: (), take value: u64) -> Re
 @test
 fn test_incarnation_resets_shared_views(c: Clock, r: Random) -> Result[(), store.Error] waits {
     for mode in 0u64 .. 2 {
-        let mut db = store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
-            store.default_settings()))?
+        let mut db = store.memory(
+            c,
+            r,
+            store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+        )?
         let h = install_subs_data(mut db)?
         set(mut db, h.t, 0, 1)
         let mut reg = result.unwrap(placed(code.describe(subs_place), 1048576))
         result.unwrap(bind_query_slots(mut reg, h))
-        let mut b = Board(r: take reg, h: arc.new(take h), read_handle: store.reader(db, 0)?,
-            reads: publisher_reads(), base: RowsAt(store.snapshot(db)), newest: None,
-            subs: subscriptions())
+        let mut b = Board(
+            r: take reg,
+            h: arc.new(take h),
+            read_handle: store.reader(db, 0)?,
+            reads: publisher_reads(),
+            base: RowsAt(store.snapshot(db)),
+            newest: None,
+            subs: subscriptions(),
+        )
         for who in 0u64 .. 2 {
             let _ = at_base(mut b, who, 1, query_key(code.describe(q1)), no_arg())
         }
         let mut decl = store.declare(db, Migrate)?
-        store.evolve(mut decl, "data", store.read_list(0, list.new()), (), code.describe(
-            incarnation_value))?
-        let table = store.declare_table(mut decl, "data", std.codec.key_u64(),
-            std.codec.of_string())?
+        store.evolve(
+            mut decl,
+            "data",
+            store.read_list(0, list.new()),
+            (),
+            code.describe(incarnation_value),
+        )?
+        let table = store.declare_table(
+            mut decl,
+            "data",
+            std.codec.key_u64(),
+            std.codec.of_string(),
+        )?
         let _ = store.finish(mut decl, take table)?
         let ticket = store.seal(mut db, take decl)?
         store.durable(mut db, ticket)?

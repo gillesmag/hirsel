@@ -18,16 +18,25 @@ pub fn permits_connect(n: Net, a: Addr) -> bool noalloc
 /// The class of an address under NET-18's table, which the `Public` reach reads.
 pub fn class(ip: Ip) -> AddressClass noalloc {
     match ip {
-        V4(a, b, c, d) => class_v4(
-            (int.widen(a) : u32) << 24 | (int.widen(b) : u32) << 16 | (int.widen(c) : u32) << 8 |
-                (int.widen(d) : u32),
+        V4(
+            a,
+            b,
+            c,
+            d,
+        ) => class_v4(
+            (int.widen(a) : u32) << 24
+                | (int.widen(b) : u32) << 16
+                | (int.widen(c) : u32) << 8
+                | (int.widen(d) : u32),
         ),
         V6(a, b, c, d, e, f, g, h) => {
-            let high: u64 = (int.widen(a) : u64) << 48 | (int.widen(b) : u64) << 32 | (int.widen(
-                c) : u64) << 16 | (int.widen(d) : u64)
+            let high: u64 = (int.widen(a) : u64) << 48
+                | (int.widen(b) : u64) << 32
+                | (int.widen(c) : u64) << 16
+                | (int.widen(d) : u64)
             let low: u32 = (int.widen(g) : u32) << 16 | (int.widen(h) : u32)
-            if (high == 0 && e == 0 && f == 0xffff) || (high == 0x0064ff9b00000000 && e == 0 && f ==
-                0) {
+            if (high == 0 && e == 0 && f == 0xffff)
+                || (high == 0x0064ff9b00000000 && e == 0 && f == 0) {
                 return class_v4(low)
             }
             if a == 0x2002 {
@@ -76,7 +85,10 @@ pub fn class(ip: Ip) -> AddressClass noalloc {
 }
 
 // A more specific row precedes its containing prefix.
-const V4_CLASSES: Inline[(u32, u32, AddressClass), 17] = [
+const V4_CLASSES: Inline[
+    (u32, u32, AddressClass),
+    17,
+] = [
     (0x00000000, 0xffffffff, Unspecified),
     (0x00000000, 0xff000000, ThisNetwork),
     (0x0a000000, 0xff000000, Private),

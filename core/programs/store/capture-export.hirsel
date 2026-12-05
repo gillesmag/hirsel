@@ -1,5 +1,10 @@
-pub fn copy_export_prefix(mut input: HostFile, to: Dir, name: String, end: Option[u64],
-    chunk_bytes: u64) -> Result[(), types.Failure] waits {
+pub fn copy_export_prefix(
+    mut input: HostFile,
+    to: Dir,
+    name: String,
+    end: Option[u64],
+    chunk_bytes: u64,
+) -> Result[(), types.Failure] waits {
     let mut output = manifest.disk_io(host.open(to, name, Write))?
     let mut offset = 0u64
     let mut chunk: Bytes = list.with_capacity(chunk_bytes)

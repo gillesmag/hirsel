@@ -153,18 +153,26 @@ fn library_input_credit(mut writer: LibraryWriter) -> Result[(), NetError] waits
 }
 
 /// Wait for manifest admission and a worker seat before reading the stage.
-pub fn start_library_input(take producer: LibraryProducer) -> Result[LibraryWriter,
-    NetError] waits {
+pub fn start_library_input(
+    take producer: LibraryProducer,
+) -> Result[LibraryWriter, NetError] waits {
     let LibraryProducer(socket: take socket) = take producer
     let (take input, take output) = net.split(take socket)
-    let mut writer = LibraryWriter(input: take input, output: take output,
-        header: list.with_capacity(4), credit: list.with_capacity(1))
+    let mut writer = LibraryWriter(
+        input: take input,
+        output: take output,
+        header: list.with_capacity(4),
+        credit: list.with_capacity(1),
+    )
     library_input_credit(mut writer)?
     Ok(take writer)
 }
 
-fn send_library_frame(mut writer: LibraryWriter, code: u32, chunk: Bytes) -> Result[(),
-    NetError] waits {
+fn send_library_frame(
+    mut writer: LibraryWriter,
+    code: u32,
+    chunk: Bytes,
+) -> Result[(), NetError] waits {
     list.clear(mut writer.header)
     list.put_word_le(mut writer.header, code)
     let mut sent = 0u64
@@ -172,8 +180,12 @@ fn send_library_frame(mut writer: LibraryWriter, code: u32, chunk: Bytes) -> Res
         let n = if sent < 4 {
             host.send_pair(mut writer.output, list.slice(writer.header, sent, 4), chunk, Never)?
         } else {
-            host.send_pair(mut writer.output, b"", list.slice(chunk, sent - 4, list.len(chunk)),
-                Never)?
+            host.send_pair(
+                mut writer.output,
+                b"",
+                list.slice(chunk, sent - 4, list.len(chunk)),
+                Never,
+            )?
         }
         if n == 0 {
             return Error(Reset)
@@ -217,13 +229,22 @@ pub type SourceReadError =
     | Unavailable(String)
     | Internal(String)
 
-fn read_archive(c: Compiler, content: Bytes, request: Bytes, limit: u64, mut reply: Bytes) ->
-    u64 waits
+fn read_archive(
+    c: Compiler,
+    content: Bytes,
+    request: Bytes,
+    limit: u64,
+    mut reply: Bytes,
+) -> u64 waits
 
 /// Read one UTF-8 member by its canonical relative path in a library's C bytes.
 /// The caller verifies the release root before reading. The limit is in bytes.
-pub fn read_source(c: Compiler, content: Bytes, path: String, limit: u64) -> Result[String,
-    SourceReadError] waits {
+pub fn read_source(
+    c: Compiler,
+    content: Bytes,
+    path: String,
+    limit: u64,
+) -> Result[String, SourceReadError] waits {
     if string.byte_len(path) > 1024 {
         return Error(InvalidPath)
     }
@@ -234,8 +255,12 @@ pub fn read_source(c: Compiler, content: Bytes, path: String, limit: u64) -> Res
     Ok(string.from_utf8(take reply) ?=> |_| Internal("source worker reply is not UTF-8"))
 }
 
-fn archive(c: Compiler, content: Bytes, request: Bytes, limit: u64) -> Result[Bytes,
-    SourceReadError] waits {
+fn archive(
+    c: Compiler,
+    content: Bytes,
+    request: Bytes,
+    limit: u64,
+) -> Result[Bytes, SourceReadError] waits {
     let mut reply: Bytes = list.new()
     let tag = read_archive(c, content, request, limit, mut reply)
     if tag == 0 {
@@ -330,16 +355,30 @@ pub type MemberWindow {
 }
 
 fn member(b: Bytes, mut at: u64) -> Member {
-    Member(ordinal: count(b, mut at), path: read_text(b, mut at), modules: strings(b, mut at),
-        byte_count: count(b, mut at), lines: count(b, mut at))
+    Member(
+        ordinal: count(b, mut at),
+        path: read_text(b, mut at),
+        modules: strings(b, mut at),
+        byte_count: count(b, mut at),
+        lines: count(b, mut at),
+    )
 }
 
-pub fn index_release(c: Compiler, content: Bytes, bounds: IndexBounds) -> Result[List[
-    IndexedMember], SourceReadError] waits {
+pub fn index_release(
+    c: Compiler,
+    content: Bytes,
+    bounds: IndexBounds,
+) -> Result[List[IndexedMember], SourceReadError] waits {
     let mut request: Bytes = list.new()
     list.push(mut request, 1)
-    for n in [bounds.files, bounds.byte_count, bounds.file_bytes, bounds.lines, bounds.line_bytes,
-        bounds.exports] {
+    for n in [
+        bounds.files,
+        bounds.byte_count,
+        bounds.file_bytes,
+        bounds.lines,
+        bounds.line_bytes,
+        bounds.exports,
+    ] {
         list.put_word_le(mut request, n)
     }
     let data = archive(c, content, request, bounds.output_bytes)?
@@ -359,11 +398,19 @@ pub fn index_release(c: Compiler, content: Bytes, bounds: IndexBounds) -> Result
                 1u8 => "constant",
                 _ => "type",
             }
-            list.push(mut declarations, Declaration(kind: string.from(kind),
-                name: read_text(data, mut at), offset: count(data, mut at)))
+            list.push(
+                mut declarations,
+                Declaration(
+                    kind: string.from(kind),
+                    name: read_text(data, mut at),
+                    offset: count(data, mut at),
+                ),
+            )
         }
-        list.push(mut items,
-            IndexedMember(file: take file, source: take source, declarations: take declarations))
+        list.push(
+            mut items,
+            IndexedMember(file: take file, source: take source, declarations: take declarations),
+        )
     }
     Ok(take items)
 }
@@ -379,8 +426,12 @@ fn sidebar(b: Bytes, mut at: u64) -> FileList {
     FileList(total: total, files: take files)
 }
 
-pub fn list_source(c: Compiler, content: Bytes, first: u64, limit: u64) -> Result[FileList,
-    SourceReadError] waits {
+pub fn list_source(
+    c: Compiler,
+    content: Bytes,
+    first: u64,
+    limit: u64,
+) -> Result[FileList, SourceReadError] waits {
     let mut request: Bytes = list.new()
     list.push(mut request, 2)
     list.put_word_le(mut request, first)
@@ -398,8 +449,14 @@ fn neighbor(b: Bytes, mut at: u64) -> Option[u64] noalloc {
     }
 }
 
-pub fn read_window(c: Compiler, content: Bytes, path: String, first_line: u64, sidebar_from: u64,
-    limit: u64) -> Result[MemberWindow, SourceReadError] waits {
+pub fn read_window(
+    c: Compiler,
+    content: Bytes,
+    path: String,
+    first_line: u64,
+    sidebar_from: u64,
+    limit: u64,
+) -> Result[MemberWindow, SourceReadError] waits {
     if string.byte_len(path) > 1024 || first_line == 0 {
         return Error(InvalidPath)
     }
@@ -410,9 +467,13 @@ pub fn read_window(c: Compiler, content: Bytes, path: String, first_line: u64, s
     list.append(mut request, string.as_bytes(path))
     let data = archive(c, content, request, limit)?
     let mut at = 0u64
-    Ok(MemberWindow(sidebar: sidebar(data, mut at), file: member(data, mut at),
-        previous: neighbor(data, mut at), next: neighbor(data, mut at),
-        source: read_text(data, mut at)))
+    Ok(MemberWindow(
+        sidebar: sidebar(data, mut at),
+        file: member(data, mut at),
+        previous: neighbor(data, mut at),
+        next: neighbor(data, mut at),
+        source: read_text(data, mut at),
+    ))
 }
 
 fn put_bytes(mut out: Bytes, b: Bytes) {
@@ -447,13 +508,21 @@ pub fn limits(c: Compiler) -> Result[Limits, String] waits {
     if tag != 0 {
         return Error("cannot read the designated compiler limits")
     }
-    Ok(Limits(raw_bytes: list.word_le(record, 0), total_bytes: list.word_le(record, 8),
-        packages: list.word_le(record, 16), history_bytes: list.word_le(record, 24),
-        cpu_seconds: list.word_le(record, 32), memory_bytes: list.word_le(record, 40),
-        wall_ms: list.word_le(record, 48), output_bytes: list.word_le(record, 56),
-        diagnostics_bytes: list.word_le(record, 64), workers: list.word_le(record, 72),
-        queue: list.word_le(record, 80), evaluate_steps: list.word_le(record, 88),
-        evaluate_bytes: list.word_le(record, 96)))
+    Ok(Limits(
+        raw_bytes: list.word_le(record, 0),
+        total_bytes: list.word_le(record, 8),
+        packages: list.word_le(record, 16),
+        history_bytes: list.word_le(record, 24),
+        cpu_seconds: list.word_le(record, 32),
+        memory_bytes: list.word_le(record, 40),
+        wall_ms: list.word_le(record, 48),
+        output_bytes: list.word_le(record, 56),
+        diagnostics_bytes: list.word_le(record, 64),
+        workers: list.word_le(record, 72),
+        queue: list.word_le(record, 80),
+        evaluate_steps: list.word_le(record, 88),
+        evaluate_bytes: list.word_le(record, 96),
+    ))
 }
 
 fn history_size(history: List[HistoryRow], limit: u64) -> Result[u64, Refusal] {
@@ -463,8 +532,10 @@ fn history_size(history: List[HistoryRow], limit: u64) -> Result[u64, Refusal] {
     }
     for row in history {
         work_steps(0, 1)
-        let row_size = 44 + string.byte_len(row.origin) + string.byte_len(row.identity) +
-            string.byte_len(row.version)
+        let row_size = 44
+            + string.byte_len(row.origin)
+            + string.byte_len(row.identity)
+            + string.byte_len(row.version)
         if row_size > limit - metadata {
             return Error(Limit(Input))
         }
@@ -489,12 +560,16 @@ fn put_history(mut out: Bytes, history: List[HistoryRow]) -> Result[(), Refusal]
 }
 
 /// Check an ordered staged closure under the designated compiler's existing limits.
-pub fn check_library_input(c: Compiler, manifest: LibraryManifest, take input: LibraryInput) ->
-    Result[CheckedLibrary, Refusal] waits {
+pub fn check_library_input(
+    c: Compiler,
+    manifest: LibraryManifest,
+    take input: LibraryInput,
+) -> Result[CheckedLibrary, Refusal] waits {
     let caps = limits(c) ?=> |s| Unavailable(take s)
     let mut total = manifest.head.length
-    if total > caps.raw_bytes || total > caps.total_bytes || list.len(manifest.closure) >=
-        caps.packages {
+    if total > caps.raw_bytes
+        || total > caps.total_bytes
+        || list.len(manifest.closure) >= caps.packages {
         return Error(Limit(Input))
     }
     for entry in manifest.closure {
@@ -508,8 +583,11 @@ pub fn check_library_input(c: Compiler, manifest: LibraryManifest, take input: L
     if string.byte_len(manifest.head.root) != 64 {
         return Error(Rejected("invalid head digest"))
     }
-    let capacity = 16 + 80 * (1 + list.len(manifest.closure)) + metadata - 4 + 52 * list.len(
-        manifest.history)
+    let capacity = 16
+        + 80 * (1 + list.len(manifest.closure))
+        + metadata -
+        4
+        + 52 * list.len(manifest.history)
     let mut data: Bytes = list.with_capacity(capacity)
     put_text(mut data, manifest.head.root)
     list.put_word_le(mut data, manifest.head.length)
@@ -549,8 +627,12 @@ pub fn check_library(c: Compiler, request: CheckLibrary) -> Result[CheckedLibrar
     }
     // The grant uses u64 lengths and 64-byte digest text. HCL2 uses u32
     // history lengths and binary digests, accounted for in metadata above.
-    let capacity = total + 16 + 80 * (1 + list.len(request.closure)) + metadata - 4 + 52 * list.len(
-        request.history)
+    let capacity = total
+        + 16
+        + 80 * (1 + list.len(request.closure))
+        + metadata -
+        4
+        + 52 * list.len(request.history)
     let mut input: Bytes = list.with_capacity(capacity)
     put_text(mut input, request.root)
     put_bytes(mut input, request.content)
@@ -666,8 +748,12 @@ fn read_binding(b: Bytes, mut at: u64) -> Binding {
     if tag == 1 {
         Exact(alias: take local, id: take id, tested_root: take root)
     } else {
-        Floor(alias: take local, id: take id, tested_root: take root,
-            bound_version: read_text(b, mut at))
+        Floor(
+            alias: take local,
+            id: take id,
+            tested_root: take root,
+            bound_version: read_text(b, mut at),
+        )
     }
 }
 
@@ -685,12 +771,21 @@ fn read_interface(b: Bytes, mut at: u64) -> InterfaceV1 {
         let mut items: List[InterfaceItem] = list.with_capacity(size)
         for _ in 0u64 .. size {
             work_steps(0, 1)
-            list.push(mut items, InterfaceItem(definition: read_text(b, mut at),
-                name: read_text(b, mut at), kind: read_text(b, mut at),
-                signature: read_text(b, mut at), doc: optional_text(b, mut at)))
+            list.push(
+                mut items,
+                InterfaceItem(
+                    definition: read_text(b, mut at),
+                    name: read_text(b, mut at),
+                    kind: read_text(b, mut at),
+                    signature: read_text(b, mut at),
+                    doc: optional_text(b, mut at),
+                ),
+            )
         }
-        list.push(mut modules,
-            InterfaceModule(path: take path, extends_core: extends, items: take items))
+        list.push(
+            mut modules,
+            InterfaceModule(path: take path, extends_core: extends, items: take items),
+        )
     }
     InterfaceV1(version: version, package: take pkg, modules: take modules)
 }
@@ -701,17 +796,28 @@ fn read_card(b: Bytes, mut at: u64) -> Card {
     for _ in 0u64 .. nc {
         work_steps(0, 1)
         let key = read_text(b, mut at)
-        map.insert(mut carried, take key,
-            Carried(takes: strings(b, mut at), returns: strings(b, mut at)))
+        map.insert(
+            mut carried,
+            take key,
+            Carried(takes: strings(b, mut at), returns: strings(b, mut at)),
+        )
     }
     let mut reached: Map[String, Reached] = map.new()
     let nr = count(b, mut at)
     for _ in 0u64 .. nr {
         work_steps(0, 1)
         let key = read_text(b, mut at)
-        map.insert(mut reached, take key, Reached(kinds: strings(b, mut at),
-            operations: strings(b, mut at), provided: strings(b, mut at),
-            contained: strings(b, mut at), unresolved: optional_text(b, mut at)))
+        map.insert(
+            mut reached,
+            take key,
+            Reached(
+                kinds: strings(b, mut at),
+                operations: strings(b, mut at),
+                provided: strings(b, mut at),
+                contained: strings(b, mut at),
+                unresolved: optional_text(b, mut at),
+            ),
+        )
     }
     let tag = byte(b, mut at)
     let verdict: Verdict = if tag == 0 {
@@ -728,8 +834,12 @@ fn read_card(b: Bytes, mut at: u64) -> Card {
 
 fn read_library(b: Bytes, mut at: u64) -> CheckedLibrary {
     let root = read_text(b, mut at)
-    let head = Header(identity: read_text(b, mut at), version: read_text(b, mut at),
-        min_hirsel: read_text(b, mut at), charge: read_text(b, mut at))
+    let head = Header(
+        identity: read_text(b, mut at),
+        version: read_text(b, mut at),
+        min_hirsel: read_text(b, mut at),
+        charge: read_text(b, mut at),
+    )
     let n = count(b, mut at)
     let mut bindings: List[Binding] = list.with_capacity(n)
     for _ in 0u64 .. n {
@@ -737,9 +847,16 @@ fn read_library(b: Bytes, mut at: u64) -> CheckedLibrary {
         list.push(mut bindings, read_binding(b, mut at))
     }
     let api = read_interface(b, mut at)
-    CheckedLibrary(root: take root, header: take head, bindings: take bindings, interface: take api,
-        authority: read_card(b, mut at), facts_digest: read_text(b, mut at),
-        facts_bytes: read_bytes(b, mut at), compiler_id: read_text(b, mut at))
+    CheckedLibrary(
+        root: take root,
+        header: take head,
+        bindings: take bindings,
+        interface: take api,
+        authority: read_card(b, mut at),
+        facts_digest: read_text(b, mut at),
+        facts_bytes: read_bytes(b, mut at),
+        compiler_id: read_text(b, mut at),
+    )
 }
 
 // MEM-30's work charge for a loop in this module: `code` names a row of the
@@ -852,8 +969,11 @@ fn compile(c: Compiler, request: Bytes, mut reply: Bytes) -> u64 waits
 fn admit(c: Compiler, pool: Loader, key: Inline[u8, 32], digest: Inline[u8, 32]) -> u64 waits
 
 /// Admit the issuing designation's module bytes to the granted pool for code.load.
-pub fn admit_module[F](c: Compiler, pool: Loader, reference: ExportRef[F]) -> Result[(),
-    code.LoadError] waits {
+pub fn admit_module[F](
+    c: Compiler,
+    pool: Loader,
+    reference: ExportRef[F],
+) -> Result[(), code.LoadError] waits {
     let status = admit(c, pool, reference.key, reference.digest)
     if status == 0 {
         Ok(())
@@ -882,8 +1002,13 @@ fn word(b: Bytes, mut at: u64) -> u64 noalloc {
 }
 
 fn read_span(b: Bytes, mut at: u64) -> Span {
-    Span(file: read_text(b, mut at), line: word(b, mut at), column: word(b, mut at),
-        end_line: word(b, mut at), end_column: word(b, mut at))
+    Span(
+        file: read_text(b, mut at),
+        line: word(b, mut at),
+        column: word(b, mut at),
+        end_line: word(b, mut at),
+        end_column: word(b, mut at),
+    )
 }
 
 fn read_fix(b: Bytes, mut at: u64) -> Fix {
@@ -925,9 +1050,18 @@ fn read_report(b: Bytes) -> Report {
             work_steps(0, 1)
             list.push(mut fixes, read_fix(b, mut at))
         }
-        list.push(mut rows, Diagnostic(rule: take rule, at: take site, message: take message,
-            declared: take declared, required: take required, related: take related,
-            fixes: take fixes))
+        list.push(
+            mut rows,
+            Diagnostic(
+                rule: take rule,
+                at: take site,
+                message: take message,
+                declared: take declared,
+                required: take required,
+                related: take related,
+                fixes: take fixes,
+            ),
+        )
     }
     Report(rows: take rows, dropped: dropped)
 }
@@ -951,8 +1085,12 @@ fn guest_request[F](k: Closure, guest: Guest, abi: ExportAbi[F]) -> Result[Bytes
         return Error(Limit(Input))
     }
     let mut total: u64 = 32 + list.len(k.archive)
-    for n in [string.byte_len(abi.spelling), string.byte_len(guest.module), string.byte_len(
-        guest.export), 0u64] {
+    for n in [
+        string.byte_len(abi.spelling),
+        string.byte_len(guest.module),
+        string.byte_len(guest.export),
+        0u64,
+    ] {
         work_steps(0, 1)
         if n + 8 > cap - total {
             return Error(Limit(Input))
@@ -989,15 +1127,21 @@ fn guest_request[F](k: Closure, guest: Guest, abi: ExportAbi[F]) -> Result[Bytes
 
 /// Compile the guest's export to native code the designation stores, for
 /// admit_module and code.load.
-pub fn compile_module[F](k: Closure, guest: Guest, abi: ExportAbi[F]) -> Result[ExportRef[F],
-    CompileError] waits {
+pub fn compile_module[F](
+    k: Closure,
+    guest: Guest,
+    abi: ExportAbi[F],
+) -> Result[ExportRef[F], CompileError] waits {
     let input = guest_request(k, guest, abi) ?=> |r| Refused(take r)
     let mut reply: Bytes = list.new()
     let tag = compile(k.compiler, input, mut reply)
     let mut at: u64 = 0
     if tag == 0 {
-        return Ok(ExportRef(key: read_digest(reply, mut at), digest: read_digest(reply, mut at),
-            entry: read_digest(reply, mut at)))
+        return Ok(ExportRef(
+            key: read_digest(reply, mut at),
+            digest: read_digest(reply, mut at),
+            entry: read_digest(reply, mut at),
+        ))
     }
     if tag == 11 {
         return Error(Diagnostics(read_report(reply)))
@@ -1021,11 +1165,19 @@ pub type EvaluateError =
 /// Run one call of the guest's export on the validation-hook executor. `input` is the
 /// canonical encoding of its argument and the reply that of its result; `std.guest.evaluate`
 /// is the typed form. The steps it took are charged to the caller's step bound.
-pub fn evaluate[F](k: Closure, guest: Guest, abi: ExportAbi[F], input: Bytes, step_limit: u64,
-    byte_limit: u64) -> Result[Bytes, EvaluateError] waits {
+pub fn evaluate[F](
+    k: Closure,
+    guest: Guest,
+    abi: ExportAbi[F],
+    input: Bytes,
+    step_limit: u64,
+    byte_limit: u64,
+) -> Result[Bytes, EvaluateError] waits {
     let configured = limits(k.compiler) ?=> |s| Refused(Unavailable(take s))
-    if step_limit == 0 || byte_limit == 0 || step_limit > configured.evaluate_steps || byte_limit >
-        configured.evaluate_bytes {
+    if step_limit == 0
+        || byte_limit == 0
+        || step_limit > configured.evaluate_steps
+        || byte_limit > configured.evaluate_bytes {
         return Error(Refused(Limit(Input)))
     }
     let request = guest_request(k, guest, abi) ?=> |r| Refused(take r)

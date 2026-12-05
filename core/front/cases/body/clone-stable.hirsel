@@ -152,21 +152,25 @@ fn own_box() -> u64 {
 }
 
 fn ask_refs[in r](xs: List[S in r]) -> u64 {
-    refused_request(isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 0 {
-            let c: List[S in r] = clone(xs)
-            0
-        }
-    }))
+    refused_request(isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 0 {
+                let c: List[S in r] = clone(xs)
+                0
+            }
+        },
+    ))
 }
 
 fn ask_owns(xs: List[O]) -> u64 {
-    refused_request(isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 0 {
-            let c: List[O] = clone(xs)
-            0
-        }
-    }))
+    refused_request(isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 0 {
+                let c: List[O] = clone(xs)
+                0
+            }
+        },
+    ))
 }
 
 // Each clone's first block, asked under a zero bound.
@@ -182,18 +186,22 @@ fn asked() -> u64 {
         let _ = list.push(mut os, O(a: 1, b: 20, c: 3))
         let b: Box[O] = box.new(O(a: 1, b: 20, c: 3))
         let q: Box[S in r] = box.new(s)
-        let x = refused_request(isolate(fn() -> Result[u64, Capacity] {
-            bound bytes 0 {
-                let c: Box[O] = clone(b)
-                0
-            }
-        }))
-        let y = refused_request(isolate(fn() -> Result[u64, Capacity] {
-            bound bytes 0 {
-                let c: Box[S in r] = clone(q)
-                0
-            }
-        }))
+        let x = refused_request(isolate(
+            fn() -> Result[u64, Capacity] {
+                bound bytes 0 {
+                    let c: Box[O] = clone(b)
+                    0
+                }
+            },
+        ))
+        let y = refused_request(isolate(
+            fn() -> Result[u64, Capacity] {
+                bound bytes 0 {
+                    let c: Box[S in r] = clone(q)
+                    0
+                }
+            },
+        ))
         if ask_refs(xs) == 32 && ask_owns(os) == 32 && x == 16 && y == 16 {
             1
         } else {
@@ -230,19 +238,25 @@ fn deque_asked() -> u64 {
         let mut d: Deque[S in r] = deque.new()
         let _ = deque.push_back(mut d, s)
         let full = take d
-        refused_request(isolate(fn() -> Result[u64, Capacity] {
-            bound bytes 0 {
-                let c: Deque[S in r] = clone(full)
-                0
-            }
-        }))
+        refused_request(isolate(
+            fn() -> Result[u64, Capacity] {
+                bound bytes 0 {
+                    let c: Deque[S in r] = clone(full)
+                    0
+                }
+            },
+        ))
     }
 }
 
 fn make_s(r: Region, a: u8, b: u64, c: u8) -> Result[S in r, Capacity] {
-    match build_in(r, bytes 10, fn(mut d: Dest[S]) -> Result[Child[S], BuildError] {
-        dest.put(mut d, S(a: a, b: b, c: c))
-    }) {
+    match build_in(
+        r,
+        bytes 10,
+        fn(mut d: Dest[S]) -> Result[Child[S], BuildError] {
+            dest.put(mut d, S(a: a, b: b, c: c))
+        },
+    ) {
         Ok(take built) => Ok(finish(take built)),
         Error(Overflow) => fail("fixed document size"),
     }

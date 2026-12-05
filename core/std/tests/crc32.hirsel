@@ -8,8 +8,9 @@ fn ieee_vectors() -> bool {
     let iend = string.as_bytes("IEND")
     let ramp =
         b"\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f"
-    if crc32.hash(check) != 0xcbf43926u32 || crc32.hash(iend) != 0xae426082u32 || crc32.hash(
-        ramp) != 0x91267e8au32 {
+    if crc32.hash(check) != 0xcbf43926u32
+        || crc32.hash(iend) != 0xae426082u32
+        || crc32.hash(ramp) != 0x91267e8au32 {
         return false
     }
     for split in 0u64 .. 33 {
@@ -33,9 +34,12 @@ fn castagnoli_vectors() -> bool {
         b"\x1f\x1e\x1d\x1c\x1b\x1a\x19\x18\x17\x16\x15\x14\x13\x12\x11\x10\x0f\x0e\x0d\x0c\x0b\x0a\x09\x08\x07\x06\x05\x04\x03\x02\x01\x00"
     let pdu =
         b"\x01\xc0\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x14\x00\x00\x00\x00\x00\x04\x00\x00\x00\x00\x14\x00\x00\x00\x18\x28\x00\x00\x00\x00\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00"
-    crc32c.update(0, b"123456789") == 0xe3069283u32 && crc32c.update(0, zero) == 0x8a9136aau32 &&
-        crc32c.update(0, ones) == 0x62a8ab43u32 && crc32c.update(0, up) == 0x46dd794eu32 &&
-        crc32c.update(0, down) == 0x113fdb5cu32 && crc32c.update(0, pdu) == 0xd9963a56u32
+    crc32c.update(0, b"123456789") == 0xe3069283u32
+        && crc32c.update(0, zero) == 0x8a9136aau32
+        && crc32c.update(0, ones) == 0x62a8ab43u32
+        && crc32c.update(0, up) == 0x46dd794eu32
+        && crc32c.update(0, down) == 0x113fdb5cu32
+        && crc32c.update(0, pdu) == 0xd9963a56u32
 }
 
 fn castagnoli_steps(input: Bytes) -> bool {
@@ -84,7 +88,10 @@ fn castagnoli_contract() -> bool {
     }
     // MSB-first long division with polynomial 0x11EDC6F41 and bit reflection
     // gives these residues for unaligned ranges and a nonzero starting CRC.
-    let cases: Inline[(u64, u32), 26] =[
+    let cases: Inline[
+        (u64, u32),
+        26,
+    ] = [
         (0, 0x7d25f6a8),
         (1, 0x176cdac0),
         (7, 0xd10b091b),
@@ -134,8 +141,9 @@ fn nvme_vectors() -> bool {
         b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
     let ramp =
         b"\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f"
-    crc64nvme.update(0, b"123456789") == 0xae8b14860a799888u64 && crc64nvme.update(0, zero) ==
-        0xcf3473434d4ecf3bu64 && crc64nvme.update(0, ramp) == 0xb9d9d4a8492cbd7fu64
+    crc64nvme.update(0, b"123456789") == 0xae8b14860a799888u64
+        && crc64nvme.update(0, zero) == 0xcf3473434d4ecf3bu64
+        && crc64nvme.update(0, ramp) == 0xb9d9d4a8492cbd7fu64
 }
 
 fn crc_reference(input: Bytes, poly: u64, mask: u64) -> u64 {
@@ -183,15 +191,15 @@ fn crc_combine_law(input: Bytes, len: u64) -> bool {
         if checksum != nvme || crc64nvme.update(prefix, second) != nvme {
             return false
         }
-        if crc32c.combine(crc32c.update(0, first), crc32c.update(0, second), len - split) !=
-            castagnoli {
+        if crc32c.combine(crc32c.update(0, first), crc32c.update(0, second), len - split)
+            != castagnoli {
             return false
         }
     }
     // Zero-byte shift operators exponentiated independently by Gaussian basis
     // give the right CRC and concatenated CRC for a suffix of u64::MAX zero bytes.
-    crc64nvme.combine(0x1246adba3a993feeu64, 0, 0xffffffffffffffffu64) == 0x1246adba3a993feeu64 &&
-        crc32c.combine(0x3a993feeu32, 0x6064a37au32, 0xffffffffffffffffu64) == 0x69af58b9u32
+    crc64nvme.combine(0x1246adba3a993feeu64, 0, 0xffffffffffffffffu64) == 0x1246adba3a993feeu64
+        && crc32c.combine(0x3a993feeu32, 0x6064a37au32, 0xffffffffffffffffu64) == 0x69af58b9u32
 }
 
 fn nvme_steps(input: Bytes) -> bool {
@@ -241,8 +249,8 @@ fn nvme_and_combine_contract() -> bool {
     // Exercise unaligned updates on both sides of the folding boundaries.
     for len in 0u64 .. 145 {
         let slice = list.slice(buffer, 1, len + 1)
-        if crc64nvme.update(0, slice) != crc_reference(slice, 0x9a6c9329ac4bc9b5u64,
-            0xffffffffffffffffu64) {
+        if crc64nvme.update(0, slice)
+            != crc_reference(slice, 0x9a6c9329ac4bc9b5u64, 0xffffffffffffffffu64) {
             return false
         }
     }

@@ -3,14 +3,30 @@
 // L60 wire vectors use §2.1, the current-format (15) §2.3 HEADER, §12.2 and libxxhash.
 @test
 fn bucket_test_m2_head_vectors() -> Result[(), Error] {
-    let config = history.object_history_config(s3.Bucket(endpoint: "https://s3.amazonaws.com",
-        aws_region: "us-east-1", bucket: "bucket", prefix: "", style: Path), "bucket")
+    let config = history.object_history_config(
+        s3.Bucket(
+            endpoint: "https://s3.amazonaws.com",
+            aws_region: "us-east-1",
+            bucket: "bucket",
+            prefix: "",
+            style: Path,
+        ),
+        "bucket",
+    )
     let payload = failure_result_from_rep(history.history_config_bytes(config))?
     let test_id = StoreId(hi: 9, lo: 10)
     let base = pages.HistoryRef(seq: 1, epoch: 1, len: 189, digest: 0x2701)
-    let first = history.HistoryHead(authority_kind: 1, store: store_key_to_rep(test_id),
-        pair: history.HistoryPair(epoch: 1, holder: types.StoreKey(hi: 11, lo: 12)), activation: 0,
-        entry: base, checkpoint: base, floor: 1, binding: [0; 32], origin: None)
+    let first = history.HistoryHead(
+        authority_kind: 1,
+        store: store_key_to_rep(test_id),
+        pair: history.HistoryPair(epoch: 1, holder: types.StoreKey(hi: 11, lo: 12)),
+        activation: 0,
+        entry: base,
+        checkpoint: base,
+        floor: 1,
+        binding: [0; 32],
+        origin: None,
+    )
     let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
     failure_result_from_rep(history.history_encode_head(mut raw, first, payload))?
     let mut attempt2: Bytes = list.with_capacity(16)
@@ -33,16 +49,25 @@ fn bucket_test_m2_head_vectors() -> Result[(), Error] {
     if !history.history_pair_matches(dec1.head.pair, first.pair) || genesis_has_origin {
         fail("genesis current-format head did not round-trip with no ORIGIN")
     }
-    let second = history_claim_head(first, StoreId(hi: 13, lo: 14), ClaimAuth(
-        expect: Some(claim_from_pair(first.pair)?), expect_progress: None, attempt: clone(attempt2),
-        class: Permit))?
+    let second = history_claim_head(
+        first,
+        StoreId(hi: 13, lo: 14),
+        ClaimAuth(
+            expect: Some(claim_from_pair(first.pair)?),
+            expect_progress: None,
+            attempt: clone(attempt2),
+            class: Permit,
+        ),
+    )?
     failure_result_from_rep(history.history_encode_head(mut raw, second, payload))?
     let dec2 = failure_result_from_rep(history.history_decode_head(raw))?
     let Some(o2) = dec2.head.origin else {
         fail("epoch 2 Permit head missing ORIGIN")
     }
-    if o2.epoch != 2 || o2.class != 0 || o2.permit_epoch != 2 || !history.history_origin_same_bytes(
-        o2.attempt, o2.permit_attempt) {
+    if o2.epoch != 2
+        || o2.class != 0
+        || o2.permit_epoch != 2
+        || !history.history_origin_same_bytes(o2.attempt, o2.permit_attempt) {
         fail("epoch 2 Permit ORIGIN fields wrong")
     }
     let mut group = second
@@ -52,40 +77,61 @@ fn bucket_test_m2_head_vectors() -> Result[(), Error] {
     let Some(og) = dec_g.head.origin else {
         fail("advanced head lost ORIGIN")
     }
-    if og.epoch != 2 || og.class != 0 || og.permit_epoch != 2 || !history.history_origin_same_bytes(
-        og.attempt, o2.attempt) || !history.history_origin_same_bytes(og.permit_attempt,
-        o2.permit_attempt) {
+    if og.epoch != 2
+        || og.class != 0
+        || og.permit_epoch != 2
+        || !history.history_origin_same_bytes(og.attempt, o2.attempt)
+        || !history.history_origin_same_bytes(og.permit_attempt, o2.permit_attempt) {
         fail("advance modified ORIGIN")
     }
-    let third = history_claim_head(group, StoreId(hi: 15, lo: 16), ClaimAuth(
-        expect: Some(claim_from_pair(group.pair)?), expect_progress: None, attempt: clone(attempt3),
-        class: Continue))?
+    let third = history_claim_head(
+        group,
+        StoreId(hi: 15, lo: 16),
+        ClaimAuth(
+            expect: Some(claim_from_pair(group.pair)?),
+            expect_progress: None,
+            attempt: clone(attempt3),
+            class: Continue,
+        ),
+    )?
     failure_result_from_rep(history.history_encode_head(mut raw, third, payload))?
     let dec3 = failure_result_from_rep(history.history_decode_head(raw))?
     let Some(o3) = dec3.head.origin else {
         fail("epoch 3 Continue head missing ORIGIN")
     }
-    if o3.epoch != 3 || o3.class != 1 || o3.permit_epoch != 2 || !history.history_origin_same_bytes(
-        o3.permit_attempt, o2.attempt) {
+    if o3.epoch != 3
+        || o3.class != 1
+        || o3.permit_epoch != 2
+        || !history.history_origin_same_bytes(o3.permit_attempt, o2.attempt) {
         fail("epoch 3 Continue ORIGIN did not preserve permit_epoch/permit_attempt")
     }
-    let fourth = history_claim_head(third, StoreId(hi: 17, lo: 18),
-        ClaimAuth(expect: None, expect_progress: None, attempt: clone(attempt4), class: Adopt))?
+    let fourth = history_claim_head(
+        third,
+        StoreId(hi: 17, lo: 18),
+        ClaimAuth(expect: None, expect_progress: None, attempt: clone(attempt4), class: Adopt),
+    )?
     failure_result_from_rep(history.history_encode_head(mut raw, fourth, payload))?
     let recovered = failure_result_from_rep(history.history_decode_head(raw))?
     let Some(o4) = recovered.head.origin else {
         fail("epoch 4 Adopt head missing ORIGIN")
     }
-    if !history.history_pair_matches(recovered.head.pair, fourth.pair) || history.history_key("e-",
-        recovered.head.entry) != "e-00000000000000000003-00000000000000000002-0000000000002702" ||
-        o4.epoch != 4 || o4.class != 2 || o4.permit_epoch != 2 ||
-        !history.history_origin_same_bytes(o4.permit_attempt, o2.attempt) {
+    if !history.history_pair_matches(recovered.head.pair, fourth.pair)
+        || history.history_key("e-", recovered.head.entry)
+            != "e-00000000000000000003-00000000000000000002-0000000000002702"
+        || o4.epoch != 4
+        || o4.class != 2
+        || o4.permit_epoch != 2
+        || !history.history_origin_same_bytes(o4.permit_attempt, o2.attempt) {
         fail("a claim changed the inherited entry's name or ORIGIN")
     }
     // Format 12 head reports its format and this release's.
     let mut format12: Bytes = list.new()
-    assert(std.base64.decode(mut format12, string.as_bytes(
-        "AQABADgAAAAFgl+6ta57yEhJUlNUT1JFDAAAAAcBAAAJAAAAAAAAAAoAAAAAAAAAAQAAAAAAAAABAAAAAAAAAAAAAAAAAAAAoAABAIgAAABrpm/F53MsogEAAAAAAAAACwAAAAAAAAAMAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAABAAAAAAAAAL0AAAAAAAAAAScAAAAAAAABAAAAAAAAAAEAAAAAAAAAvQAAAAAAAAABJwAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADQAAEAOgAAAGIV85gSXfLaARgAaHR0cHM6Ly9zMy5hbWF6b25hd3MuY29tCQB1cy1lYXN0LTEGAGJ1Y2tldAAAAQYAYnVja2V0Ag==")))
+    assert(std.base64.decode(
+        mut format12,
+        string.as_bytes(
+            "AQABADgAAAAFgl+6ta57yEhJUlNUT1JFDAAAAAcBAAAJAAAAAAAAAAoAAAAAAAAAAQAAAAAAAAABAAAAAAAAAAAAAAAAAAAAoAABAIgAAABrpm/F53MsogEAAAAAAAAACwAAAAAAAAAMAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAABAAAAAAAAAL0AAAAAAAAAAScAAAAAAAABAAAAAAAAAAEAAAAAAAAAvQAAAAAAAAABJwAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADQAAEAOgAAAGIV85gSXfLaARgAaHR0cHM6Ly9zMy5hbWF6b25hd3MuY29tCQB1cy1lYXN0LTEGAGJ1Y2tldAAAAQYAYnVja2V0Ag==",
+        ),
+    ))
     match failure_result_from_rep(history.history_decode_head(format12)) {
         Error(NewStore(FormatWord(12, 21))) => (),
         _ => fail("Format 12 head did not report the platform boundary"),
@@ -137,61 +183,91 @@ fn bucket_tombstone_reseals_authority(c: Clock, tasks: Tasks) -> Result[(), Erro
 fn bucket_tombstone_wire(sim: s3.bucket.Bucket, tasks: Tasks) -> Result[(), Error] waits {
     let mut client = stream_service_client(sim, tasks, 60, "pA/", "us-east-1")?
     let payload = failure_result_from_rep(history.history_config_bytes(
-        history.object_history_config(s3.bucket_config(client), "primary-copy")))?
+        history.object_history_config(s3.bucket_config(client), "primary-copy"),
+    ))?
     let store = types.StoreKey(hi: 9, lo: 10)
     let entry = pages.HistoryRef(seq: 13, epoch: 1, len: 189, digest: 0x2701)
-    let prior = history.HistoryHead(authority_kind: 1, store,
-        pair: history.HistoryPair(epoch: 1, holder: types.StoreKey(hi: 11, lo: 12)), activation: 0,
-        entry, checkpoint: entry, floor: 13, binding: [0; 32], origin: None)
+    let prior = history.HistoryHead(
+        authority_kind: 1,
+        store,
+        pair: history.HistoryPair(epoch: 1, holder: types.StoreKey(hi: 11, lo: 12)),
+        activation: 0,
+        entry,
+        checkpoint: entry,
+        floor: 13,
+        binding: [0; 32],
+        origin: None,
+    )
     let mut serving: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
     failure_result_from_rep(history.history_encode_head(mut serving, prior, payload))?
     let old_authority = list.slice(serving, 240, list.len(serving))
     let holder = types.StoreKey(hi: 0x0123456789ABCDEF, lo: 0xFEDCBA9876543210)
-    let mut terminal = history.PlaceTombstone(store, authority_kind: 1,
-        pair: history.HistoryPair(epoch: 2, holder), attempt: [0x73; 16])
+    let mut terminal = history.PlaceTombstone(
+        store,
+        authority_kind: 1,
+        pair: history.HistoryPair(epoch: 2, holder),
+        attempt: [0x73; 16],
+    )
     let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
-    failure_result_from_rep(
-        history.history_encode_place_tombstone(mut raw, terminal, old_authority))?
-    if format.read_le(raw, 56, 8) != 0 || format.read_le(raw, 72, 2) != 0x00A1 || format.read_le(
-        raw, 76, 4) != 16 || format.read_le(raw, 88, 8) != holder.hi || format.read_le(raw, 96,
-        8) != holder.lo || list.slice(raw, 120, 120 + list.len(old_authority)) != old_authority {
+    failure_result_from_rep(history.history_encode_place_tombstone(
+        mut raw,
+        terminal,
+        old_authority,
+    ))?
+    if format.read_le(raw, 56, 8) != 0
+        || format.read_le(raw, 72, 2) != 0x00A1
+        || format.read_le(raw, 76, 4) != 16
+        || format.read_le(raw, 88, 8) != holder.hi
+        || format.read_le(raw, 96, 8) != holder.lo
+        || list.slice(raw, 120, 120 + list.len(old_authority)) != old_authority {
         fail("terminal wire record lost the holder or changed the AUTHORITY payload")
     }
-    let Some(decoded) = failure_result_from_rep(history.history_decode_place_tombstone(raw,
-        client))? else {
+    let Some(
+        decoded,
+    ) = failure_result_from_rep(history.history_decode_place_tombstone(raw, client))? else {
         fail("a resealed terminal head was not recognized")
     }
-    if decoded.store != store || decoded.pair.epoch != 2 || decoded.pair.holder != holder ||
-        decoded.attempt[0] != 0x73 || decoded.attempt[15] != 0x73 {
+    if decoded.store != store
+        || decoded.pair.epoch != 2
+        || decoded.pair.holder != holder
+        || decoded.attempt[0] != 0x73
+        || decoded.attempt[15] != 0x73 {
         fail("terminal evidence changed the bound removal identity")
     }
     let prefix = s3.set_prefix(mut client, string.from("pB/"))
-    if let Error(Foreign) = failure_result_from_rep(
-        history.history_decode_place_tombstone(raw, client)) {} else {
+    if let Error(
+        Foreign,
+    ) = failure_result_from_rep(history.history_decode_place_tombstone(raw, client)) {} else {
         fail("a sibling prefix supplied terminal evidence")
     }
     let _ = s3.set_prefix(mut client, take prefix)
     for i in 0u64 .. 8 {
         raw[112 + i] = serving[232 + i]
     }
-    if let Error(Corrupt(Fault(offset: 104, why: Checksum, ..))) = failure_result_from_rep(
-        history.history_decode_place_tombstone(raw, client)) {} else {
+    if let Error(
+        Corrupt(Fault(offset: 104, why: Checksum, ..)),
+    ) = failure_result_from_rep(history.history_decode_place_tombstone(raw, client)) {} else {
         fail("the terminal AUTHORITY accepted a seal copied from a serving head")
     }
     terminal.store = types.StoreKey(hi: 0, lo: 0)
     terminal.pair = history.HistoryPair(epoch: 1, holder)
-    failure_result_from_rep(
-        history.history_encode_place_tombstone(mut raw, terminal, old_authority))?
-    let Some(unbound) = failure_result_from_rep(history.history_decode_place_tombstone(raw,
-        client))? else {
+    failure_result_from_rep(history.history_encode_place_tombstone(
+        mut raw,
+        terminal,
+        old_authority,
+    ))?
+    let Some(
+        unbound,
+    ) = failure_result_from_rep(history.history_decode_place_tombstone(raw, client))? else {
         fail("an epoch-one removal had no terminal ORIGIN")
     }
     if unbound.store.hi != 0 || unbound.store.lo != 0 || unbound.pair.epoch != 1 {
         fail("an unbound removal named a founded Store")
     }
     list.push(mut raw, 0)
-    if let Error(Corrupt(_)) = failure_result_from_rep(
-        history.history_decode_place_tombstone(raw, client)) {
+    if let Error(
+        Corrupt(_),
+    ) = failure_result_from_rep(history.history_decode_place_tombstone(raw, client)) {
         return Ok(())
     }
     fail("trailing bytes supplied terminal evidence")

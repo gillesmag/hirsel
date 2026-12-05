@@ -48,9 +48,12 @@ fn apply[T: plain](body: fn(T) -> T, x: T) -> T {
 }
 
 fn closure_first() -> u64 {
-    let result = apply(fn(x) {
-        x + 1
-    }, 7u64)
+    let result = apply(
+        fn(x) {
+            x + 1
+        },
+        7u64,
+    )
     result
 }
 

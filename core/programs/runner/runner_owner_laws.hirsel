@@ -7,8 +7,17 @@ pub fn law_owner_takes_queued() -> bool {
     deque.push_back(mut mail, wire_event(Dropped))
     deque.push_back(mut mail, queued_update(4u64))
     let mut updates: List[Update] = list.new()
-    list.push(mut updates, Update(version: 1u64, content: None, outcomes: list.new(), exact: false,
-        reader_age: None, slot: None))
+    list.push(
+        mut updates,
+        Update(
+            version: 1u64,
+            content: None,
+            outcomes: list.new(),
+            exact: false,
+            reader_age: None,
+            slot: None,
+        ),
+    )
     let mut held: Option[Box[WireEvent]] = None
     let mut run = 3u64
     let wakes = wire_take_queued(mut mail, mut run, 5u64, mut updates, mut held)
@@ -29,8 +38,17 @@ pub fn law_owner_takes_queued() -> bool {
         deque.push_back(mut mail, queued_update(v))
     }
     let mut full: List[Update] = list.new()
-    list.push(mut full, Update(version: 1u64, content: None, outcomes: list.new(), exact: false,
-        reader_age: None, slot: None))
+    list.push(
+        mut full,
+        Update(
+            version: 1u64,
+            content: None,
+            outcomes: list.new(),
+            exact: false,
+            reader_age: None,
+            slot: None,
+        ),
+    )
     let mut kept: Option[Box[WireEvent]] = None
     let mut at = 0u64
     let _ = wire_take_queued(mut mail, mut at, 5u64, mut full, mut kept)
@@ -38,10 +56,15 @@ pub fn law_owner_takes_queued() -> bool {
         Some(WireEvent(e: FromRunner(Notice(e: Updated(take u))))) => u.version == 6u64,
         _ => false
     }
-    let capped = at == 4u64 && rest && (match kept {
-        None => true,
-        _ => false
-    }) && queued_versions(full, 5u64)
+    let capped = at == 4u64
+        && rest
+        && (
+            match kept {
+                None => true,
+                _ => false
+            }
+        )
+        && queued_versions(full, 5u64)
     mixed && capped
 }
 
@@ -61,11 +84,26 @@ fn no_wire() -> Option[BindGrant[()]] {
     None
 }
 
-fn wire_service_seed[G: send](random: Random, take session_wire: Option[BindGrant[G]], head: Sender[
-    HeadInput], clock: Clock, tasks: Tasks, config: WireConfig, take target: String) -> Service[
-    WireSession[G]] {
-    wire_service_with_head(random, take session_wire, None, LifecycleHead(channel.sender(head)),
-        clock, tasks, config, take target, arc.new(list.new()))
+fn wire_service_seed[G: send](
+    random: Random,
+    take session_wire: Option[BindGrant[G]],
+    head: Sender[HeadInput],
+    clock: Clock,
+    tasks: Tasks,
+    config: WireConfig,
+    take target: String,
+) -> Service[WireSession[G]] {
+    wire_service_with_head(
+        random,
+        take session_wire,
+        None,
+        LifecycleHead(channel.sender(head)),
+        clock,
+        tasks,
+        config,
+        take target,
+        arc.new(list.new()),
+    )
 }
 
 pub fn fixture_unsubscribe(owner: FixtureOwner, sub: u32) -> () waits {
@@ -86,15 +124,19 @@ pub fn fixture_try_receive(owner: FixtureOwner) -> Result[Down, ReceiveError] wa
 }
 
 @test
-fn leaving_sub_does_not_block_successor(clock: Clock, random: Random, tasks: Tasks) -> Result[(),
-    u64] waits {
+fn leaving_sub_does_not_block_successor(
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), u64] waits {
     let (head_to, _head_from): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     let (pub_to, pub_from): (PublisherPost, PublisherInbox) = publisher_channel(1u64, RowsOnly)
     result.unwrap(try_input(pub_to, Drained))
     let mut config = wire_defaults(1048576u64, std.http_origin.native_origin())
     config.max_subs = 1u64
-    let service: Service[WireSession[()]] = wire_service_seed(random, no_wire(), head_to, clock,
-        tasks, config, string.new())
+    let service: Service[
+        WireSession[()],
+    ] = wire_service_seed(random, no_wire(), head_to, clock, tasks, config, string.new())
     let Service(context: take initial, ..) = take service
     let mut ctx = take initial
     wire_law_open(mut ctx, law_caller(1u64))
@@ -114,14 +156,14 @@ fn leaving_sub_does_not_block_successor(clock: Clock, random: Random, tasks: Tas
     if let Open(entries: mut entries, ..) = ctx.seat.handshake {
         list.push(mut entries, (arc.new(http_law_key(reg.t.exported[1u64])), Registered))
     }
-    let next = result.unwrap(
-        wire_plan_subscribe(mut ctx, reg, 8u32, 0u32, b"\x00\x00\x00\x00", None, None))
+    let next = result
+        .unwrap(wire_plan_subscribe(mut ctx, reg, 8u32, 0u32, b"\x00\x00\x00\x00", None, None))
     if let PlannedSubscribe(..) = next {} else {
         return Error(2u64)
     }
     result.unwrap(wire_apply_plan(mut ctx, mut work, take next))
-    let excess = result.unwrap(
-        wire_plan_subscribe(mut ctx, reg, 9u32, 0u32, b"\x00\x00\x00\x00", None, None))
+    let excess = result
+        .unwrap(wire_plan_subscribe(mut ctx, reg, 9u32, 0u32, b"\x00\x00\x00\x00", None, None))
     if let SubscriptionRefusal(9u32, Refused(NotAllowed)) = excess {} else {
         return Error(3u64)
     }
@@ -137,8 +179,9 @@ fn leaving_sub_does_not_block_successor(clock: Clock, random: Random, tasks: Tas
     let _ = result.unwrap(wire_step(mut ctx, mut work, WSent))
     wire_flush_send(mut ctx, mut work)
     let (take remaining, exact) = result.unwrap(task.join(take receiver))
-    if !exact || list.len(ctx.seat.deferred_subs) != 0u64 || !list.contains(ctx.seat.pub_subs,
-        8u32) {
+    if !exact
+        || list.len(ctx.seat.deferred_subs) != 0u64
+        || !list.contains(ctx.seat.pub_subs, 8u32) {
         return Error(6u64)
     }
     if let Error(1002u16) = wire_plan_subscribe(mut ctx, reg, 8u32, 0u32, b"", None, None) {} else {
@@ -147,8 +190,9 @@ fn leaving_sub_does_not_block_successor(clock: Clock, random: Random, tasks: Tas
     if let Error(1002u16) = wire_step(mut ctx, mut work, WClient(Set(8u32, None), 0u64)) {} else {
         return Error(9u64)
     }
-    if let Error(1002u16) = wire_step(mut ctx, mut work, WClient(Send(10u32, None, b""),
-        0u64)) {} else {
+    if let Error(
+        1002u16,
+    ) = wire_step(mut ctx, mut work, WClient(Send(10u32, None, b""), 0u64)) {} else {
         return Error(10u64)
     }
     let _ = result.unwrap(wire_step(mut ctx, mut work, WClient(Set(7u32, None), 0u64)))
@@ -192,16 +236,30 @@ fn owner_receive_idle_unsubscribe(take from: PublisherInbox) -> bool waits {
 }
 
 @test
-fn terminal_update_releases_lease_and_allows_ninth_room(clock: Clock, random: Random, tasks: Tasks,
-    trace_sink: Telemetry) -> Result[(), u64] waits {
-    let db = result.unwrap(store.memory(clock, random,
-        store.writer_opening(Memory, 16777216u64, store.default_settings())))
+fn terminal_update_releases_lease_and_allows_ninth_room(
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), u64] waits {
+    let db = result
+        .unwrap(store.memory(
+        clock,
+        random,
+        store.writer_opening(Memory, 16777216u64, store.default_settings()),
+    ))
     let reg = result.unwrap(placed(code.describe(terminal_law_entries), 1048576u64))
     let mut board_reg = result.unwrap(placed(code.describe(terminal_law_entries), 1048576u64))
     result.unwrap(bind_query_slots(mut board_reg, ()))
-    let mut b = Board(r: take board_reg, h: arc.new(()),
-        read_handle: result.unwrap(store.reader(db, 0u64)), reads: publisher_reads(),
-        base: RowsAt(store.snapshot(db)), newest: None, subs: subscriptions())
+    let mut b = Board(
+        r: take board_reg,
+        h: arc.new(()),
+        read_handle: result.unwrap(store.reader(db, 0u64)),
+        reads: publisher_reads(),
+        base: RowsAt(store.snapshot(db)),
+        newest: None,
+        subs: subscriptions(),
+    )
     let mut relay = room_relay_state(random, 1048576u64, 16u64)
     let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
     let (relay_to, relay_in): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(64u64)
@@ -210,8 +268,10 @@ fn terminal_update_releases_lease_and_allows_ninth_room(clock: Clock, random: Ra
     let (pub_to, pub_from): (PublisherPost, PublisherInbox) = publisher_channel(32u64, RowsOnly)
     let mut config = wire_defaults(1048576u64, std.http_origin.native_origin())
     config.max_subs = 16u64
-    let Service(context: take initial, ..) = wire_service_seed(random, no_wire(), head_to, clock,
-        tasks, clone(config), string.new())
+    let Service(
+        context: take initial,
+        ..,
+    ) = wire_service_seed(random, no_wire(), head_to, clock, tasks, clone(config), string.new())
     let mut ctx = take initial
     wire_law_open(mut ctx, law_caller(1u64))
     if let Open(entries: mut entries, ..) = ctx.seat.handshake {
@@ -221,15 +281,36 @@ fn terminal_update_releases_lease_and_allows_ninth_room(clock: Clock, random: Ra
     ctx.me = Some(wire_port(channel.sender(owner_to)))
     ctx.publisher = Some(take pub_to)
     ctx.seat.joined = Some(1u64)
-    ctx.room_link = Some(RoomLink(policy: config.room_policy, relay: take relay_to,
-        round_read: latest.handle(rounds), max_message: int.widen(MESSAGE_MAX),
-        live_limit: int.widen(LIVE_MAX), hooks: room_hooks, t: Some(trace_sink)))
+    ctx
+        .room_link = Some(RoomLink(
+        policy: config.room_policy,
+        relay: take relay_to,
+        round_read: latest.handle(rounds),
+        max_message: int.widen(MESSAGE_MAX),
+        live_limit: int.widen(LIVE_MAX),
+        hooks: room_hooks,
+        t: Some(trace_sink),
+    ))
     let mut work = wire_work()
     let mut joined: List[Joiner] = list.new()
-    list.push(mut joined, Joiner(grants: None, who: 1u64,
-        slots: result.unwrap(reserve_publication_slots()), to: wire_port(channel.sender(owner_to)),
-        pending: None, identity: None, fence: None, due: false, progressed: false, taken: None,
-        handed: 0u64, http_credit: None, signals: join_signals(None, None, None)))
+    list.push(
+        mut joined,
+        Joiner(
+            grants: None,
+            who: 1u64,
+            slots: result.unwrap(reserve_publication_slots()),
+            to: wire_port(channel.sender(owner_to)),
+            pending: None,
+            identity: None,
+            fence: None,
+            due: false,
+            progressed: false,
+            taken: None,
+            handed: 0u64,
+            http_credit: None,
+            signals: join_signals(None, None, None),
+        ),
+    )
     let mut owes = owes_new()
     for sub in 0u32 .. 9u32 {
         let wire_slot = if sub < 8u32 {
@@ -238,8 +319,9 @@ fn terminal_update_releases_lease_and_allows_ninth_room(clock: Clock, random: Ra
             1u32
         }
         terminal_law_sub(mut ctx, mut work, reg, mut relay, rounds, relay_in, sub, wire_slot)
-        let Ok(Command(WireSubscribed(1u64, got, gen, take input))) = channel.try_receive(
-            plain_messages(pub_from)) else {
+        let Ok(
+            Command(WireSubscribed(1u64, got, gen, take input)),
+        ) = channel.try_receive(plain_messages(pub_from)) else {
             return Error(1u64)
         }
         publish_wire_subscription(mut b, mut joined, mut owes, 1u64, got, gen, take input)
@@ -251,16 +333,53 @@ fn terminal_update_releases_lease_and_allows_ninth_room(clock: Clock, random: Ra
     end_entry(mut b.subs, 1u64, 0u32)
     end_entry(mut b.subs, 1u64, 8u32)
     let mut ended: List[TerminalUpdate] = list.new()
-    list.push(mut ended, TerminalUpdate(sub: 0u32, generation: 1u64, version: 2u64,
-        outcome: Failed(Gone), over: None))
-    list.push(mut ended, TerminalUpdate(sub: 8u32, generation: 9u64, version: 2u64,
-        outcome: Failed(Gone), over: None))
-    let owed = Owe(session: 1u64, version: 2u64, body: Content(OweContent(generations: list.new(),
-        rows: list.new(), groups: list.new(), ended: take ended, group_bytes: 0u64,
-        frame_limit: 18446744073709551615u64)))
-    let _ = result.unwrap(wire_step(mut ctx, mut work, WRunner(Notice(e: Updated(Update(
-        version: 2u64, content: Some(take owed), outcomes: list.new(), exact: false,
-        reader_age: None, slot: None))))))
+    list.push(
+        mut ended,
+        TerminalUpdate(
+            sub: 0u32,
+            generation: 1u64,
+            version: 2u64,
+            outcome: Failed(Gone),
+            over: None,
+        ),
+    )
+    list.push(
+        mut ended,
+        TerminalUpdate(
+            sub: 8u32,
+            generation: 9u64,
+            version: 2u64,
+            outcome: Failed(Gone),
+            over: None,
+        ),
+    )
+    let owed = Owe(
+        session: 1u64,
+        version: 2u64,
+        body: Content(OweContent(
+            generations: list.new(),
+            rows: list.new(),
+            groups: list.new(),
+            ended: take ended,
+            group_bytes: 0u64,
+            frame_limit: 18446744073709551615u64,
+        )),
+    )
+    let _ = result
+        .unwrap(wire_step(
+        mut ctx,
+        mut work,
+        WRunner(Notice(
+            e: Updated(Update(
+                version: 2u64,
+                content: Some(take owed),
+                outcomes: list.new(),
+                exact: false,
+                reader_age: None,
+                slot: None,
+            )),
+        )),
+    ))
     // The owner flushes at the end of every step (wire_step_flush), as for a client Unsubscribe.
     wire_flush_send(mut ctx, mut work)
     while let Ok(take ev) = channel.try_receive(relay_in) {
@@ -295,24 +414,40 @@ fn terminal_update_releases_lease_and_allows_ninth_room(clock: Clock, random: Ra
     let Some(ninth) = selected_room_grant(grants.current, 3u64, 9u32) else {
         return Error(9u64)
     }
-    if unsubscribed != 2u64 || !subscribed || list.len(group.rows) != 8u64 || option.is_some(
-        seat_position(group, 0u32)) || option.is_some(seat_position(group, 8u32)) || option.is_none(
-        seat_position(group, 9u32)) || ninth.grant != Join || terminal_law_quota_used(
-        mut ctx.seat.subscription_room) != 8u64 {
+    if unsubscribed != 2u64
+        || !subscribed
+        || list.len(group.rows) != 8u64
+        || option.is_some(seat_position(group, 0u32))
+        || option.is_some(seat_position(group, 8u32))
+        || option.is_none(seat_position(group, 9u32))
+        || ninth.grant != Join
+        || terminal_law_quota_used(mut ctx.seat.subscription_room) != 8u64 {
         return Error(10u64)
     }
     Ok(())
 }
 
-fn room_law_admit(tx: store.Tx, unused: (), author: Caller, take argument: ()) -> Result[Answer[
-    Grant], Capacity] {
+fn room_law_admit(
+    tx: store.Tx,
+    unused: (),
+    author: Caller,
+    take argument: (),
+) -> Result[Answer[Grant], Capacity] {
     Ok(Answer(value: Join, covers: covers()))
 }
 
 fn room_law_entries(mut reg: Registry[(), ()]) -> Result[(), RegisterError] {
-    room(mut reg, code.describe(room_law_admit), slots(), std.codec.of_u32(), std.codec.of_u32(),
-        RoomBounds(peers: 2u32, spokes: 0u32, state: 4u32, message: 4u32), 4096u64, 1024u64,
-        DEFAULT_STEPS)?
+    room(
+        mut reg,
+        code.describe(room_law_admit),
+        slots(),
+        std.codec.of_u32(),
+        std.codec.of_u32(),
+        RoomBounds(peers: 2u32, spokes: 0u32, state: 4u32, message: 4u32),
+        4096u64,
+        1024u64,
+        DEFAULT_STEPS,
+    )?
     compute(mut reg, code.describe(room_law_barrier), 4096u64, DEFAULT_STEPS)
 }
 
@@ -322,13 +457,27 @@ fn room_law_barrier(take v: u32) -> Result[u32, Capacity] {
 
 fn room_law_large_entries(mut reg: Registry[(), ()]) -> Result[(), RegisterError] {
     let state: std.codec.Codec[List[Bytes]] = std.codec.of()
-    room(mut reg, code.describe(room_law_admit), slots(), state, std.codec.of_bytes(),
-        RoomBounds(peers: 9u32, spokes: 0u32, state: STATE_MAX, message: MESSAGE_MAX), 4096u64,
-        1024u64, DEFAULT_STEPS)
+    room(
+        mut reg,
+        code.describe(room_law_admit),
+        slots(),
+        state,
+        std.codec.of_bytes(),
+        RoomBounds(peers: 9u32, spokes: 0u32, state: STATE_MAX, message: MESSAGE_MAX),
+        4096u64,
+        1024u64,
+        DEFAULT_STEPS,
+    )
 }
 
-fn room_law_settings(c: Clock, random: Random, tasks: Tasks, net: Net, large_room: bool,
-    trace_sink: Telemetry) -> PlaceConfig[(), (), (), ()] {
+fn room_law_settings(
+    c: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    large_room: bool,
+    trace_sink: Telemetry,
+) -> PlaceConfig[(), (), (), ()] {
     let entries = if large_room {
         code.describe(room_law_large_entries)
     } else {
@@ -337,17 +486,42 @@ fn room_law_settings(c: Clock, random: Random, tasks: Tasks, net: Net, large_roo
     let mut config = wire_defaults(262144u64, std.http_origin.native_origin())
     config.n_pool = 33554432u64
     config.n_relay = 4194304u64
-    PlaceConfig(startup: None, backing: memory_backing(), sizes: store.default_settings(),
-        selection: Current(0u64), place: entries, n_place: 1048576u64,
-        schema: code.describe(empty_schema), session: config, max_sessions: 4u64,
-        proxies: list.new(), publisher_bytes: Some(4194304u64),
-        listen: Network(std.net.localhost(0u16)), net, tasks, clock: c, random,
-        telemetry: trace_sink, stop: Stop(lag_ms: 1u64, grace_ms: 1000u64), wire: None,
-        grants: None, triggers: None, idle: None, http: None, members: None)
+    PlaceConfig(
+        startup: None,
+        backing: memory_backing(),
+        sizes: store.default_settings(),
+        selection: Current(0u64),
+        place: entries,
+        n_place: 1048576u64,
+        schema: code.describe(empty_schema),
+        session: config,
+        max_sessions: 4u64,
+        proxies: list.new(),
+        publisher_bytes: Some(4194304u64),
+        listen: Network(std.net.localhost(0u16)),
+        net,
+        tasks,
+        clock: c,
+        random,
+        telemetry: trace_sink,
+        stop: Stop(lag_ms: 1u64, grace_ms: 1000u64),
+        wire: None,
+        grants: None,
+        triggers: None,
+        idle: None,
+        http: None,
+        members: None,
+    )
 }
 
-fn room_law_socket(tasks: Tasks, net: Net, c: Clock, random: Random, running: fixture.Fixture,
-    large_room: bool) -> wire_client.Conn waits {
+fn room_law_socket(
+    tasks: Tasks,
+    net: Net,
+    c: Clock,
+    random: Random,
+    running: fixture.Fixture,
+    large_room: bool,
+) -> wire_client.Conn waits {
     let entries = if large_room {
         code.describe(room_law_large_entries)
     } else {
@@ -356,8 +530,20 @@ fn room_law_socket(tasks: Tasks, net: Net, c: Clock, random: Random, running: fi
     let keys = result.unwrap(fixture.entry_keys(entries))
     let address = option.unwrap(fixture.status(running).addr)
     let session = wire_defaults(262144u64, std.http_origin.native_origin())
-    let peer = result.unwrap(wire_client.connect_for(tasks, client.worker_cost(SocketWorkers), net,
-        address, c, random, keys, None, session.socket, 5000u64, 3000u64))
+    let peer = result
+        .unwrap(wire_client.connect_for(
+        tasks,
+        client.worker_cost(SocketWorkers),
+        net,
+        address,
+        c,
+        random,
+        keys,
+        None,
+        session.socket,
+        5000u64,
+        3000u64,
+    ))
     wire_client.send_frame(peer, Subscribe(0u32, 0u32, list.new(), None, None, None))
     take peer
 }
@@ -399,8 +585,13 @@ fn room_law_full(connection: wire_client.Conn) -> bool waits {
 }
 
 // The final broadcast from the same sender is the FIFO boundary for the preceding sends.
-fn room_law_count(connection: wire_client.Conn, sender: u32, payload: Bytes, marker: Bytes,
-    direct: bool) -> Option[u64] waits {
+fn room_law_count(
+    connection: wire_client.Conn,
+    sender: u32,
+    payload: Bytes,
+    marker: Bytes,
+    direct: bool,
+) -> Option[u64] waits {
     let mut count = 0u64
     for _ in 0u64 .. 12u64 {
         match wire_client.next(connection) {
@@ -450,8 +641,13 @@ fn room_law_reached_barrier(connection: wire_client.Conn, c: Clock) -> bool wait
 }
 
 @test
-fn first_admission_installs_adm(c: Clock, random: Random, tasks: Tasks, net: Net,
-    trace_sink: Telemetry) -> Result[(), u64] waits {
+fn first_admission_installs_adm(
+    c: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), u64] waits {
     let mut roomless = room_law_settings(c, random, tasks, net, false, trace_sink)
     roomless.place = code.describe(empty_place)
     let with_relay = operate_bytes(roomless) ?=> |_| 10u64
@@ -460,11 +656,15 @@ fn first_admission_installs_adm(c: Clock, random: Random, tasks: Tasks, net: Net
     if with_relay != without_relay {
         return Error(10u64)
     }
-    room_law_watch(trace_sink) ?=> |why| {
-        20u64 + why
-    }
-    let running = fixture.start(room_law_settings(c, random, tasks, net, false, trace_sink),
-        5000u64) ?=> |_| 1u64
+    room_law_watch(trace_sink)
+        ?=> |why| {
+            20u64 + why
+        }
+    let running = fixture.start(
+        room_law_settings(c, random, tasks, net, false, trace_sink),
+        5000u64,
+    )
+        ?=> |_| 1u64
     let sender = room_law_socket(tasks, net, c, random, running, false)
     let Some(author) = room_law_you(sender) else {
         return Error(2u64)
@@ -508,10 +708,18 @@ fn first_admission_installs_adm(c: Clock, random: Random, tasks: Tasks, net: Net
 }
 
 @test
-fn waiter_set_not_installed_after_promotion(c: Clock, random: Random, tasks: Tasks, net: Net,
-    trace_sink: Telemetry) -> Result[(), u64] waits {
-    let running = fixture.start(room_law_settings(c, random, tasks, net, false, trace_sink),
-        5000u64) ?=> |_| 1u64
+fn waiter_set_not_installed_after_promotion(
+    c: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), u64] waits {
+    let running = fixture.start(
+        room_law_settings(c, random, tasks, net, false, trace_sink),
+        5000u64,
+    )
+        ?=> |_| 1u64
     let leaving = room_law_socket(tasks, net, c, random, running, false)
     let observer = room_law_socket(tasks, net, c, random, running, false)
     if option.is_none(room_law_you(leaving)) || option.is_none(room_law_you(observer)) {
@@ -580,10 +788,15 @@ fn room_law_bytes(len: u64, byte: u8) -> Bytes {
 }
 
 @test
-fn direct_destination_survives_full_block(c: Clock, random: Random, tasks: Tasks, net: Net,
-    trace_sink: Telemetry) -> Result[(), u64] waits {
-    let running = fixture.start(room_law_settings(c, random, tasks, net, true, trace_sink),
-        5000u64) ?=> |_| 1u64
+fn direct_destination_survives_full_block(
+    c: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), u64] waits {
+    let running = fixture.start(room_law_settings(c, random, tasks, net, true, trace_sink), 5000u64)
+        ?=> |_| 1u64
     let sender = room_law_socket(tasks, net, c, random, running, true)
     let first = room_law_socket(tasks, net, c, random, running, true)
     let second = room_law_socket(tasks, net, c, random, running, true)
@@ -609,8 +822,11 @@ fn direct_destination_survives_full_block(c: Clock, random: Random, tasks: Tasks
     result.unwrap(wire_client.room_send(sender, 0u32, Some(0u32), clone(msg)))
     result.unwrap(wire_client.room_send(sender, 0u32, Some(9u32), clone(msg)))
     result.unwrap(wire_client.room_send(sender, 0u32, None, clone(marker)))
-    let recipients = (room_law_count(first, author, msg, marker, true), room_law_count(second,
-        author, msg, marker, true), room_law_count(other, author, msg, marker, true))
+    let recipients = (
+        room_law_count(first, author, msg, marker, true),
+        room_law_count(second, author, msg, marker, true),
+        room_law_count(other, author, msg, marker, true),
+    )
     let _ = wire_client.close(take sender)
     let _ = wire_client.close(take first)
     let _ = wire_client.close(take second)
@@ -622,8 +838,12 @@ fn direct_destination_survives_full_block(c: Clock, random: Random, tasks: Tasks
     Ok(())
 }
 
-fn room_law_disconnect(mut relay: RoomRelay, rounds: Latest[RoundAt], inbox: Receiver[RoomRelayIn],
-    mut owner: RoomOwner) {
+fn room_law_disconnect(
+    mut relay: RoomRelay,
+    rounds: Latest[RoundAt],
+    inbox: Receiver[RoomRelayIn],
+    mut owner: RoomOwner,
+) {
     room_owner_time_to_leave(mut owner)
     while let Ok(take received_event) = channel.try_receive(inbox) {
         room_relay_event(mut relay, rounds, take received_event)
@@ -639,40 +859,78 @@ fn room_law_reconnect_identity(trace_sink: Telemetry) -> Result[(), u64] {
     let (owner, _events): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(8u64)
     let watcher_id = RoomSession(low: 1u64, high: 0u64)
     let member_id = RoomSession(low: 2u64, high: 0u64)
-    let mut watcher = room_law_seed_desk(mut relay, rounds, watcher_id, to, inbox,
-        wire_port(channel.sender(owner)), (2u32, 65536u64, Join), trace_sink)
-    let mut member = room_law_seed_desk(mut relay, rounds, member_id, to, inbox,
-        wire_port(channel.sender(owner)), (2u32, 65536u64, Join), trace_sink)
+    let mut watcher = room_law_seed_desk(
+        mut relay,
+        rounds,
+        watcher_id,
+        to,
+        inbox,
+        wire_port(channel.sender(owner)),
+        (2u32, 65536u64, Join),
+        trace_sink,
+    )
+    let mut member = room_law_seed_desk(
+        mut relay,
+        rounds,
+        member_id,
+        to,
+        inbox,
+        wire_port(channel.sender(owner)),
+        (2u32, 65536u64, Join),
+        trace_sink,
+    )
     // Hand-written wire head: tape's first 16 bytes, 1 + 2 admissions in little endian, true.
     let head =
         b"\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x03\x00\x00\x00\x00\x00\x00\x00\x01"
     let Some(before) = room_law_part(mut relay, rounds, mut watcher, Some(take head)) else {
         return Error(1u64)
     }
-    if before.kind != Complete(Some(1u32)) || list.len(before.joined) != 2u64 || before.revision !=
-        3u64 || !before.snapshot {
+    if before.kind != Complete(Some(1u32))
+        || list.len(before.joined) != 2u64
+        || before.revision != 3u64
+        || !before.snapshot {
         return Error(2u64)
     }
     room_law_disconnect(mut relay, rounds, inbox, mut watcher)
     // Stop between removal and waiter selection to observe the retained, empty roster.
     room_drop_desk(mut relay, member_id)
     room_owner_drain(mut member)
-    if relay.rooms[0u64].count != 0u64 || relay.rooms[0u64].next_peer != 3u64 ||
-        relay.rooms[0u64].revision != 5u64 {
+    if relay.rooms[0u64].count != 0u64
+        || relay.rooms[0u64].next_peer != 3u64
+        || relay.rooms[0u64].revision != 5u64 {
         return Error(3u64)
     }
     let replacement_id = RoomSession(low: 3u64, high: 0u64)
     let reconnected_id = RoomSession(low: 4u64, high: 0u64)
-    let _replacement = room_law_seed_desk(mut relay, rounds, replacement_id, to, inbox,
-        wire_port(channel.sender(owner)), (2u32, 65536u64, Join), trace_sink)
-    let mut reconnected = room_law_seed_desk(mut relay, rounds, reconnected_id, to, inbox,
-        wire_port(channel.sender(owner)), (2u32, 65536u64, Join), trace_sink)
+    let _replacement = room_law_seed_desk(
+        mut relay,
+        rounds,
+        replacement_id,
+        to,
+        inbox,
+        wire_port(channel.sender(owner)),
+        (2u32, 65536u64, Join),
+        trace_sink,
+    )
+    let mut reconnected = room_law_seed_desk(
+        mut relay,
+        rounds,
+        reconnected_id,
+        to,
+        inbox,
+        wire_port(channel.sender(owner)),
+        (2u32, 65536u64, Join),
+        trace_sink,
+    )
     let Some(after) = room_law_part(mut relay, rounds, mut reconnected, None) else {
         return Error(4u64)
     }
-    if after.incarnation != (0x4847464544434241u64, 0x504f4e4d4c4b4a49u64) || after.incarnation ==
-        before.incarnation || after.kind != Complete(Some(2u32)) || after.revision != 3u64 ||
-        !after.snapshot || list.len(after.joined) != 2u64 {
+    if after.incarnation != (0x4847464544434241u64, 0x504f4e4d4c4b4a49u64)
+        || after.incarnation == before.incarnation
+        || after.kind != Complete(Some(2u32))
+        || after.revision != 3u64
+        || !after.snapshot
+        || list.len(after.joined) != 2u64 {
         return Error(5u64)
     }
     let (first, _) = after.joined[0u64]
@@ -689,25 +947,46 @@ fn room_law_churn_identity(trace_sink: Telemetry) -> Result[(), u64] {
     let (owner, _events): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(8u64)
     let watcher_id = RoomSession(low: 1u64, high: 0u64)
     let member_id = RoomSession(low: 2u64, high: 0u64)
-    let mut watcher = room_law_seed_desk(mut relay, rounds, watcher_id, to, inbox,
-        wire_port(channel.sender(owner)), (256u32, 192u64, Watch), trace_sink)
+    let mut watcher = room_law_seed_desk(
+        mut relay,
+        rounds,
+        watcher_id,
+        to,
+        inbox,
+        wire_port(channel.sender(owner)),
+        (256u32, 192u64, Watch),
+        trace_sink,
+    )
     let Some(initial) = room_law_part(mut relay, rounds, mut watcher, None) else {
         return Error(10u64)
     }
     let incarnation = (0x4847464544434241u64, 0x504f4e4d4c4b4a49u64)
-    if initial.incarnation != incarnation || initial.revision != 1u64 || initial.kind != Complete(
-        None) || !initial.snapshot {
+    if initial.incarnation != incarnation
+        || initial.revision != 1u64
+        || initial.kind != Complete(None)
+        || !initial.snapshot {
         return Error(11u64)
     }
     for i in 0u64 .. 300u64 {
-        let mut member = room_law_seed_desk(mut relay, rounds, member_id, to, inbox,
-            wire_port(channel.sender(owner)), (256u32, 65536u64, Join), trace_sink)
+        let mut member = room_law_seed_desk(
+            mut relay,
+            rounds,
+            member_id,
+            to,
+            inbox,
+            wire_port(channel.sender(owner)),
+            (256u32, 65536u64, Join),
+            trace_sink,
+        )
         let Some(joined) = room_law_part(mut relay, rounds, mut watcher, None) else {
             return Error(12u64)
         }
         let expected: u32 = int.narrow(1u64 + i)
-        if joined.incarnation != incarnation || joined.revision != 2u64 + 2u64 * i ||
-            !joined.snapshot || list.len(joined.joined) != 1u64 || list.len(joined.left) != 0u64 {
+        if joined.incarnation != incarnation
+            || joined.revision != 2u64 + 2u64 * i
+            || !joined.snapshot
+            || list.len(joined.joined) != 1u64
+            || list.len(joined.left) != 0u64 {
             return Error(13u64)
         }
         let (peer, _) = joined.joined[0u64]
@@ -718,9 +997,12 @@ fn room_law_churn_identity(trace_sink: Telemetry) -> Result[(), u64] {
         let Some(left) = room_law_part(mut relay, rounds, mut watcher, None) else {
             return Error(15u64)
         }
-        if left.incarnation != incarnation || left.revision != 3u64 + 2u64 * i || !left.snapshot ||
-            list.len(left.left) != 1u64 || left.left[0u64] != expected || list.len(left.joined) !=
-            0u64 {
+        if left.incarnation != incarnation
+            || left.revision != 3u64 + 2u64 * i
+            || !left.snapshot
+            || list.len(left.left) != 1u64
+            || left.left[0u64] != expected
+            || list.len(left.joined) != 0u64 {
             return Error(16u64)
         }
         room_law_disconnect(mut relay, rounds, inbox, mut member)
@@ -728,8 +1010,16 @@ fn room_law_churn_identity(trace_sink: Telemetry) -> Result[(), u64] {
     let mut members: List[RoomOwner] = list.with_capacity(6u64)
     for i in 2u64 .. 8u64 {
         let id = RoomSession(low: i, high: 0u64)
-        let member = room_law_seed_desk(mut relay, rounds, id, to, inbox,
-            wire_port(channel.sender(owner)), (256u32, 65536u64, Join), trace_sink)
+        let member = room_law_seed_desk(
+            mut relay,
+            rounds,
+            id,
+            to,
+            inbox,
+            wire_port(channel.sender(owner)),
+            (256u32, 65536u64, Join),
+            trace_sink,
+        )
         list.push(mut members, take member)
     }
     // 192 - 8 (Live) - 58 (Delta) = 126 bytes. A join and absent state take 23 bytes.
@@ -740,9 +1030,14 @@ fn room_law_churn_identity(trace_sink: Telemetry) -> Result[(), u64] {
     let Some(last) = room_law_part(mut relay, rounds, mut watcher, None) else {
         return Error(18u64)
     }
-    if first.incarnation != incarnation || last.incarnation != incarnation || first.revision !=
-        607u64 || last.revision != 607u64 || first.snapshot || !last.snapshot || list.len(
-        first.joined) != 5u64 || list.len(last.joined) != 1u64 {
+    if first.incarnation != incarnation
+        || last.incarnation != incarnation
+        || first.revision != 607u64
+        || last.revision != 607u64
+        || first.snapshot
+        || !last.snapshot
+        || list.len(first.joined) != 5u64
+        || list.len(last.joined) != 1u64 {
         return Error(19u64)
     }
     if let Some(_) = room_law_part(mut relay, rounds, mut watcher, None) {
@@ -760,15 +1055,38 @@ fn room_roster_identity(trace_sink: Telemetry) -> Result[(), u64] {
 fn room_law_watch(trace_sink: Telemetry) -> Result[(), u64] {
     let mut relay = room_relay_state(provide.random(0u64), 1048576u64, 2u64)
     let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
-    let (relay_to, relay_in): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(2u64 *
-        wire_defaults(0u64, std.http_origin.native_origin()).room_policy.relay_tokens)
+    let (
+        relay_to,
+        relay_in,
+    ): (
+        Sender[RoomRelayIn],
+        Receiver[RoomRelayIn],
+    ) = channel.new(
+        2u64 * wire_defaults(0u64, std.http_origin.native_origin()).room_policy.relay_tokens,
+    )
     let (to_owner, _inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(2u64)
     let watched = RoomSession(low: 1u64, high: 0u64)
     let watching = RoomSession(low: 2u64, high: 0u64)
-    let mut watcher = room_law_seed_desk(mut relay, rounds, watching, relay_to, relay_in,
-        wire_port(channel.sender(to_owner)), (2u32, 65536u64, Watch), trace_sink)
-    let mut member = room_law_seed_desk(mut relay, rounds, watched, relay_to, relay_in,
-        wire_port(channel.sender(to_owner)), (2u32, 65536u64, Join), trace_sink)
+    let mut watcher = room_law_seed_desk(
+        mut relay,
+        rounds,
+        watching,
+        relay_to,
+        relay_in,
+        wire_port(channel.sender(to_owner)),
+        (2u32, 65536u64, Watch),
+        trace_sink,
+    )
+    let mut member = room_law_seed_desk(
+        mut relay,
+        rounds,
+        watched,
+        relay_to,
+        relay_in,
+        wire_port(channel.sender(to_owner)),
+        (2u32, 65536u64, Join),
+        trace_sink,
+    )
     let Some(joined) = room_law_part(mut relay, rounds, mut member, None) else {
         return Error(1u64)
     }
@@ -783,8 +1101,11 @@ fn room_law_watch(trace_sink: Telemetry) -> Result[(), u64] {
     if let Ok(_) = channel.try_receive(relay_in) {
         return Error(5u64)
     }
-    if peer != 1u32 || list.len(joined.joined) != 1u64 || snapshot.kind != Complete(None) ||
-        list.len(snapshot.joined) != 1u64 || snapshot.joined[0u64].0 != 1u32 {
+    if peer != 1u32
+        || list.len(joined.joined) != 1u64
+        || snapshot.kind != Complete(None)
+        || list.len(snapshot.joined) != 1u64
+        || snapshot.joined[0u64].0 != 1u32 {
         return Error(6u64)
     }
     room_owner_send(mut member, Some(0u32), None, payload) ?=> |_| 7u64
@@ -809,13 +1130,28 @@ fn message_delivered_under_full_state_churn(trace_sink: Telemetry) -> Result[(),
     let (relay_to, relay_in): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(256u64)
     let (to_owner, inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(9u64)
     let id = RoomSession(low: 0u64, high: 0u64)
-    let mut receiver = room_law_seed_desk(mut relay, rounds, id, relay_to, relay_in,
-        wire_port(channel.sender(to_owner)), (9u32, 65536u64, Join), trace_sink)
+    let mut receiver = room_law_seed_desk(
+        mut relay,
+        rounds,
+        id,
+        relay_to,
+        relay_in,
+        wire_port(channel.sender(to_owner)),
+        (9u32, 65536u64, Join),
+        trace_sink,
+    )
     let mut senders: List[RoomOwner] = list.with_capacity(8u64)
     for i in 1u64 .. 9u64 {
-        let sender = room_law_seed_desk(mut relay, rounds, RoomSession(low: i, high: 0u64),
-            relay_to, relay_in, wire_port(channel.sender(to_owner)), (9u32, 65536u64, Join),
-            trace_sink)
+        let sender = room_law_seed_desk(
+            mut relay,
+            rounds,
+            RoomSession(low: i, high: 0u64),
+            relay_to,
+            relay_in,
+            wire_port(channel.sender(to_owner)),
+            (9u32, 65536u64, Join),
+            trace_sink,
+        )
         list.push(mut senders, take sender)
     }
     room_desk_flush(mut relay, rounds, id)
@@ -828,29 +1164,51 @@ fn message_delivered_under_full_state_churn(trace_sink: Telemetry) -> Result[(),
     let Live(parts) = initial else {
         return Error(3u64)
     }
-    if list.len(parts) != 1u64 || list.len(parts[0u64].joined) != 9u64 || parts[0u64].kind !=
-        Complete(Some(1u32)) {
+    if list.len(parts) != 1u64
+        || list.len(parts[0u64].joined) != 9u64
+        || parts[0u64].kind != Complete(Some(1u32)) {
         return Error(4u64)
     }
     // The other prefunded buffer is withheld as if a previous write was blocked.
-    let held = map.update(mut relay.desks, id, scoped fn(mut desk: Box[RoomDesk]) -> Option[Box[
-        RoomLiveBuffer]] {
-        list.pop(mut desk.free)
-    })
+    let held = map.update(
+        mut relay.desks,
+        id,
+        scoped fn(mut desk: Box[RoomDesk]) -> Option[Box[RoomLiveBuffer]] {
+            list.pop(mut desk.free)
+        },
+    )
     let Some(Some(take blocked)) = take held else {
         return Error(5u64)
     }
     let state = room_law_bytes(8188u64, 0x31u8)
     for i in 0u64 .. 8u64 {
         let who = senders[i].id
-        let carrier = box.new(RoomCarrier(room_slot: 0u8, instance: 1u64, admission: i + 2u64,
-            publish_epoch: 0u32, state: clone(state), state_pending: true, state_present: true,
-            lost: 0u32, lost_under: 0u64, leave: false))
+        let carrier = box
+            .new(RoomCarrier(
+            room_slot: 0u8,
+            instance: 1u64,
+            admission: i + 2u64,
+            publish_epoch: 0u32,
+            state: clone(state),
+            state_pending: true,
+            state_present: true,
+            lost: 0u32,
+            lost_under: 0u64,
+            leave: false,
+        ))
         room_relay_event(mut relay, rounds, RoomPost(who, take carrier))
     }
     let payload = room_law_bytes(32764u64, 0x32u8)
-    let msg = box.new(RoomMsgBlock(instance: 1u64, admission: 2u64, member_epoch: 0u32,
-        publish_epoch: 0u32, to: 0u32, len: 32768u32, data: clone(payload)))
+    let msg = box
+        .new(RoomMsgBlock(
+        instance: 1u64,
+        admission: 2u64,
+        member_epoch: 0u32,
+        publish_epoch: 0u32,
+        to: 0u32,
+        len: 32768u32,
+        data: clone(payload),
+    ))
     room_relay_event(mut relay, rounds, RoomMessage(senders[0u64].id, take msg))
     room_desk_flush(mut relay, rounds, id)
     if let Ok(_) = channel.try_receive(receiver.inbox) {
@@ -880,8 +1238,12 @@ fn message_delivered_under_full_state_churn(trace_sink: Telemetry) -> Result[(),
     Ok(())
 }
 
-fn room_law_flush_once(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSession,
-    mut receiver: RoomOwner) -> Option[(u64, u64)] {
+fn room_law_flush_once(
+    mut relay: RoomRelay,
+    rounds: Latest[RoundAt],
+    id: RoomSession,
+    mut receiver: RoomOwner,
+) -> Option[(u64, u64)] {
     room_desk_flush(mut relay, rounds, id)
     room_owner_drain(mut receiver)
     let filled = room_owner_live(mut receiver)?
@@ -910,13 +1272,28 @@ fn roster_diffs_served_under_sustained_messages(trace_sink: Telemetry) -> Result
     let (relay_to, relay_in): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(256u64)
     let (to_owner, _inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(9u64)
     let id = RoomSession(low: 0u64, high: 0u64)
-    let mut receiver = room_law_seed_desk(mut relay, rounds, id, relay_to, relay_in,
-        wire_port(channel.sender(to_owner)), (9u32, 65536u64, Join), trace_sink)
+    let mut receiver = room_law_seed_desk(
+        mut relay,
+        rounds,
+        id,
+        relay_to,
+        relay_in,
+        wire_port(channel.sender(to_owner)),
+        (9u32, 65536u64, Join),
+        trace_sink,
+    )
     let mut senders: List[RoomOwner] = list.with_capacity(8u64)
     for i in 1u64 .. 9u64 {
-        let sender = room_law_seed_desk(mut relay, rounds, RoomSession(low: i, high: 0u64),
-            relay_to, relay_in, wire_port(channel.sender(to_owner)), (9u32, 65536u64, Join),
-            trace_sink)
+        let sender = room_law_seed_desk(
+            mut relay,
+            rounds,
+            RoomSession(low: i, high: 0u64),
+            relay_to,
+            relay_in,
+            wire_port(channel.sender(to_owner)),
+            (9u32, 65536u64, Join),
+            trace_sink,
+        )
         list.push(mut senders, take sender)
     }
     if option.is_none(room_law_flush_once(mut relay, rounds, id, mut receiver)) {
@@ -924,9 +1301,19 @@ fn roster_diffs_served_under_sustained_messages(trace_sink: Telemetry) -> Result
     }
     let state = room_law_bytes(8188u64, 0x31u8)
     for i in 0u64 .. 8u64 {
-        let carrier = box.new(RoomCarrier(room_slot: 0u8, instance: 1u64, admission: i + 2u64,
-            publish_epoch: 0u32, state: clone(state), state_pending: true, state_present: true,
-            lost: 0u32, lost_under: 0u64, leave: false))
+        let carrier = box
+            .new(RoomCarrier(
+            room_slot: 0u8,
+            instance: 1u64,
+            admission: i + 2u64,
+            publish_epoch: 0u32,
+            state: clone(state),
+            state_pending: true,
+            state_present: true,
+            lost: 0u32,
+            lost_under: 0u64,
+            leave: false,
+        ))
         room_relay_event(mut relay, rounds, RoomPost(senders[i].id, take carrier))
     }
     let payload = room_law_bytes(32764u64, 0x32u8)
@@ -935,8 +1322,16 @@ fn roster_diffs_served_under_sustained_messages(trace_sink: Telemetry) -> Result
     let mut pending = 0u64
     for flush in 0u64 .. 3u64 {
         if pending == 0u64 {
-            let msg = box.new(RoomMsgBlock(instance: 1u64, admission: 2u64, member_epoch: 0u32,
-                publish_epoch: 0u32, to: 0u32, len: 32768u32, data: clone(payload)))
+            let msg = box
+                .new(RoomMsgBlock(
+                instance: 1u64,
+                admission: 2u64,
+                member_epoch: 0u32,
+                publish_epoch: 0u32,
+                to: 0u32,
+                len: 32768u32,
+                data: clone(payload),
+            ))
             room_relay_event(mut relay, rounds, RoomMessage(senders[0u64].id, take msg))
             pending = 1u64
         }
@@ -957,10 +1352,15 @@ fn roster_diffs_served_under_sustained_messages(trace_sink: Telemetry) -> Result
 }
 
 @test
-fn room_decode_capacity_reports_loss(c: Clock, random: Random, tasks: Tasks, net: Net,
-    trace_sink: Telemetry) -> Result[(), u64] waits {
-    let running = fixture.start(room_law_settings(c, random, tasks, net, true, trace_sink),
-        5000u64) ?=> |_| 1u64
+fn room_decode_capacity_reports_loss(
+    c: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), u64] waits {
+    let running = fixture.start(room_law_settings(c, random, tasks, net, true, trace_sink), 5000u64)
+        ?=> |_| 1u64
     let sender = room_law_socket(tasks, net, c, random, running, true)
     if option.is_none(room_law_you(sender)) {
         return Error(2u64)
@@ -1009,50 +1409,85 @@ fn room_session_charge_covers_maximum_session(trace_sink: Telemetry) -> Result[(
         return Error(6u64)
     }
     for invalid in [0u64, 18446744073709551615u64] {
-        let Error(field) = room_policy(
-            RoomRelaySettings(room_msg_blocks: Some(invalid), room_ring_bytes: None)) else {
+        let Error(
+            field,
+        ) = room_policy(RoomRelaySettings(
+            room_msg_blocks: Some(invalid),
+            room_ring_bytes: None,
+        )) else {
             return Error(4u64)
         }
         if field != "place.room_msg_blocks" {
             return Error(4u64)
         }
     }
-    let policy = result.unwrap(
-        room_policy(RoomRelaySettings(room_msg_blocks: Some(5), room_ring_bytes: None)))
-    let reserve = room_session_charge(membership_bytes, int.widen(MESSAGE_MAX),
-        int.widen(MESSAGE_MAX), int.widen(LIVE_MAX), policy)
-    let (relay_to, relay_in): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(
-        policy.relay_tokens)
+    let policy = result
+        .unwrap(room_policy(RoomRelaySettings(room_msg_blocks: Some(5), room_ring_bytes: None)))
+    let reserve = room_session_charge(
+        membership_bytes,
+        int.widen(MESSAGE_MAX),
+        int.widen(MESSAGE_MAX),
+        int.widen(LIVE_MAX),
+        policy,
+    )
+    let (
+        relay_to,
+        relay_in,
+    ): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(policy.relay_tokens)
     let (to_owner, _events): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
     let message_max: u64 = int.widen(MESSAGE_MAX)
     let input = room_law_bytes(message_max - 4u64, 0x43u8)
     let held = bound bytes (reserve + 32u64) {
-        isolate(scoped fn() -> (RoomOwner, RoomCodecCheck) {
-            let link = RoomLink(policy, relay: channel.sender(relay_to),
-                round_read: latest.handle(rounds), max_message: message_max,
-                live_limit: int.widen(LIVE_MAX), hooks: room_hooks, t: Some(trace_sink))
-            let mut owner = result.unwrap(room_owner(take link, RoomSession(low: 0u64, high: 0u64),
-                wire_port(channel.sender(to_owner))))
-            for sub in 0u32 .. 8u32 {
-                let mut arg: Bytes = list.with_capacity(ROOM_ARGS_MAX)
-                list.fill(mut arg, ROOM_ARGS_MAX, 0x41u8)
-                let mut subject: Bytes = list.with_capacity(SUBJECT_MAX)
-                list.fill(mut subject, SUBJECT_MAX, 0x42u8)
-                let state_format: std.codec.Codec[Bytes] = std.codec.of()
-                let message_format: std.codec.Codec[Bytes] = std.codec.of()
-                let req = RoomRequest(key: RoomKey(entry: 0u32, arg: take arg), codec: RoomCodecs(
-                    state: fn(raw: Bytes) -> RoomCodecCheck {
-                    decode_room_value(state_format, raw)
-                }, message: fn(raw: Bytes) -> RoomCodecCheck {
-                    decode_room_value(message_format, raw)
-                }), bounds)
-                result.unwrap(room_owner_join(mut owner, sub, 1u64, take req,
-                    store.Caller(issuer: 2u8, subject: take subject)))
-            }
-            let format: std.codec.Codec[Bytes] = std.codec.of()
-            (take owner, decode_room_value(format, input))
-        })
+        isolate(
+            scoped fn() -> (RoomOwner, RoomCodecCheck) {
+                let link = RoomLink(
+                    policy,
+                    relay: channel.sender(relay_to),
+                    round_read: latest.handle(rounds),
+                    max_message: message_max,
+                    live_limit: int.widen(LIVE_MAX),
+                    hooks: room_hooks,
+                    t: Some(trace_sink),
+                )
+                let mut owner = result
+                    .unwrap(room_owner(
+                    take link,
+                    RoomSession(low: 0u64, high: 0u64),
+                    wire_port(channel.sender(to_owner)),
+                ))
+                for sub in 0u32 .. 8u32 {
+                    let mut arg: Bytes = list.with_capacity(ROOM_ARGS_MAX)
+                    list.fill(mut arg, ROOM_ARGS_MAX, 0x41u8)
+                    let mut subject: Bytes = list.with_capacity(SUBJECT_MAX)
+                    list.fill(mut subject, SUBJECT_MAX, 0x42u8)
+                    let state_format: std.codec.Codec[Bytes] = std.codec.of()
+                    let message_format: std.codec.Codec[Bytes] = std.codec.of()
+                    let req = RoomRequest(
+                        key: RoomKey(entry: 0u32, arg: take arg),
+                        codec: RoomCodecs(
+                            state: fn(raw: Bytes) -> RoomCodecCheck {
+                                decode_room_value(state_format, raw)
+                            },
+                            message: fn(raw: Bytes) -> RoomCodecCheck {
+                                decode_room_value(message_format, raw)
+                            },
+                        ),
+                        bounds,
+                    )
+                    result
+                        .unwrap(room_owner_join(
+                        mut owner,
+                        sub,
+                        1u64,
+                        take req,
+                        store.Caller(issuer: 2u8, subject: take subject),
+                    ))
+                }
+                let format: std.codec.Codec[Bytes] = std.codec.of()
+                (take owner, decode_room_value(format, input))
+            },
+        )
     }
     let Ok(Ok(Ok((take owner, largest)))) = take held else {
         return Error(1u64)
@@ -1098,24 +1533,49 @@ fn send_law_front_frame(mut input: WriteHalf, take msg: FrontIn) waits {
 }
 
 @test
-fn front_sessions_keep_credit_and_writes_with_their_exchange(tasks: Tasks) -> Result[(),
-    u64] waits {
+fn front_sessions_keep_credit_and_writes_with_their_exchange(
+    tasks: Tasks,
+) -> Result[(), u64] waits {
     let (network, take port) = provide.net(bytes 131072u64)
     let (output, events): (Sender[Bytes], Receiver[Bytes]) = channel.new(8u64)
-    let service = task.spawn(tasks, bytes 1048576u64, FrontService(wire: None, wire_routes: None,
-        port: take port, output: take output, maximum: 1024u64, frame: 1052u64, slots: 2u64),
-        serve_front)
+    let service = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        FrontService(
+            wire: None,
+            wire_routes: None,
+            port: take port,
+            output: take output,
+            maximum: 1024u64,
+            frame: 1052u64,
+            slots: 2u64,
+        ),
+        serve_front,
+    )
     let mut control_input = result.unwrap(front_service_input(network))
     let peer = std.net.localhost(8000u16)
     let mut callers: List[Task[Result[Bytes, NetError]]] = list.with_capacity(2u64)
     for id in 1u64 .. 3u64 {
-        send_law_front_frame(mut control_input, Open(session: id, peer: host_front_peer(peer),
-            method: b"GET", uri: b"/", route_key: None, accepted_ns: 0u64, trace: None,
-            caller: None, credential: list.new()))
+        send_law_front_frame(
+            mut control_input,
+            Open(
+                session: id,
+                peer: host_front_peer(peer),
+                method: b"GET",
+                uri: b"/",
+                route_key: None,
+                accepted_ns: 0u64,
+                trace: None,
+                caller: None,
+                credential: list.new(),
+            ),
+        )
         let stream = result.unwrap(front_virtual_socket(network))
         list.push(mut callers, task.spawn(tasks, bytes 65536u64, take stream, echo_front_exchange))
-        let Credit(charged, allowance) = option.unwrap(
-            decode_front_output(result.unwrap(channel.receive(events)))) else {
+        let Credit(
+            charged,
+            allowance,
+        ) = option.unwrap(decode_front_output(result.unwrap(channel.receive(events)))) else {
             return Error(1u64)
         }
         if charged != id || allowance != 8u64 {
@@ -1134,8 +1594,12 @@ fn front_sessions_keep_credit_and_writes_with_their_exchange(tasks: Tasks) -> Re
                     return Error(4u64)
                 }
                 let (id, count) = rows[0u64]
-                if count != 2u64 || (id == 1u64 && payload != b"aa") || (id == 2u64 && payload !=
-                    b"bb") || id < 1u64 || id > 2u64 || (seen_writes & (1u64 << id)) != 0u64 {
+                if count != 2u64
+                    || (id == 1u64 && payload != b"aa")
+                    || (id == 2u64 && payload != b"bb")
+                    || id < 1u64
+                    || id > 2u64
+                    || (seen_writes & (1u64 << id)) != 0u64 {
                     return Error(5u64)
                 }
                 seen_writes = seen_writes | (1u64 << id)
@@ -1179,24 +1643,48 @@ fn probe_then_read_front_twice(take stream: Socket) -> Result[Bytes, NetError] w
 fn front_read_after_a_probe_grants_the_rest_of_its_room(tasks: Tasks) -> Result[(), u64] waits {
     let (network, take port) = provide.net(bytes 131072u64)
     let (output, events): (Sender[Bytes], Receiver[Bytes]) = channel.new(8u64)
-    let service = task.spawn(tasks, bytes 1048576u64, FrontService(wire: None, wire_routes: None,
-        port: take port, output: take output, maximum: 1024u64, frame: 1052u64, slots: 1u64),
-        serve_front)
+    let service = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        FrontService(
+            wire: None,
+            wire_routes: None,
+            port: take port,
+            output: take output,
+            maximum: 1024u64,
+            frame: 1052u64,
+            slots: 1u64,
+        ),
+        serve_front,
+    )
     let mut control_input = result.unwrap(front_service_input(network))
-    send_law_front_frame(mut control_input, Open(session: 1u64,
-        peer: host_front_peer(std.net.localhost(8000u16)), method: b"GET", uri: b"/",
-        route_key: None, accepted_ns: 0u64, trace: None, caller: None, credential: list.new()))
+    send_law_front_frame(
+        mut control_input,
+        Open(
+            session: 1u64,
+            peer: host_front_peer(std.net.localhost(8000u16)),
+            method: b"GET",
+            uri: b"/",
+            route_key: None,
+            accepted_ns: 0u64,
+            trace: None,
+            caller: None,
+            credential: list.new(),
+        ),
+    )
     let stream = result.unwrap(front_virtual_socket(network))
     let reader = task.spawn(tasks, bytes 65536u64, take stream, probe_then_read_front_twice)
-    let Some(Credit(1u64, 1u64)) = decode_front_output(result.unwrap(channel.receive(
-        events))) else {
+    let Some(
+        Credit(1u64, 1u64),
+    ) = decode_front_output(result.unwrap(channel.receive(events))) else {
         return Error(1u64)
     }
     let mut first: List[(u64, u64)] = list.with_capacity(1u64)
     list.push(mut first, (1u64, 1u64))
     send_law_front_frame(mut control_input, Chunk(take first, b"a"))
-    let Some(Credit(1u64, 7u64)) = decode_front_output(result.unwrap(channel.receive(
-        events))) else {
+    let Some(
+        Credit(1u64, 7u64),
+    ) = decode_front_output(result.unwrap(channel.receive(events))) else {
         return Error(2u64)
     }
     let mut second: List[(u64, u64)] = list.with_capacity(1u64)
@@ -1225,9 +1713,22 @@ type GroupLawJob: send {
 
 fn serve_group_law(take job: GroupLawJob) -> Result[(), NetError] waits {
     let GroupLawJob(listener: take listener, stream: take link, tasks, clock) = take job
-    run_front_group(NetworkListener(take listener), Connected(take link), tasks, clock,
-        std.http.defaults(), GroupLimits(generation: 1u64, frame: 4096u64, reader_bytes: 262144u64,
-        writer_bytes: 131072u64, scratch: 4096u64), None, None)
+    run_front_group(
+        NetworkListener(take listener),
+        Connected(take link),
+        tasks,
+        clock,
+        std.http.defaults(),
+        GroupLimits(
+            generation: 1u64,
+            frame: 4096u64,
+            reader_bytes: 262144u64,
+            writer_bytes: 131072u64,
+            scratch: 4096u64,
+        ),
+        None,
+        None,
+    )
 }
 
 fn group_law_output(mut w: WriteHalf, take value: FrontOut) waits {
@@ -1238,22 +1739,33 @@ fn group_law_output(mut w: WriteHalf, take value: FrontOut) waits {
 }
 
 @test
-fn front_group_routes_pipelined_http_and_upgrade(n: Net, c: Clock, tasks: Tasks) -> Result[(),
-    u64] waits {
+fn front_group_routes_pipelined_http_and_upgrade(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), u64] waits {
     let loopback = std.net.localhost(0u16)
     let (take group_listener, address) = result.unwrap(host.listen(n, loopback, 4u16))
     let (take transport, link_addr) = result.unwrap(host.listen(n, loopback, 1u16))
     let mut transport_listener = take transport
     let place = result.unwrap(host.connect(n, link_addr, Never))
     let (take stream, _) = result.unwrap(host.accept(mut transport_listener, Never))
-    let service = task.spawn(tasks, bytes 4194304u64,
+    let service = task.spawn(
+        tasks,
+        bytes 4194304u64,
         GroupLawJob(listener: take group_listener, stream: take stream, tasks, clock: c),
-        serve_group_law)
+        serve_group_law,
+    )
     let (take source, take sink) = net.split(take place)
     let mut input = take source
     let mut output = take sink
-    let declarations = [("GET", "/hirsel"), ("GET", "/hirsel/status"), ("POST", "/mcp"), ("GET",
-        "/mcp"), ("DELETE", "/mcp")]
+    let declarations = [
+        ("GET", "/hirsel"),
+        ("GET", "/hirsel/status"),
+        ("POST", "/mcp"),
+        ("GET", "/mcp"),
+        ("DELETE", "/mcp"),
+    ]
     let mut table: List[(String, String)] = list.new()
     for (method, pattern) in declarations {
         list.push(mut table, (string.from(method), string.from(pattern)))
@@ -1265,22 +1777,38 @@ fn front_group_routes_pipelined_http_and_upgrade(n: Net, c: Clock, tasks: Tasks)
     let mut upstream = take client_input
     let requests = [
         b"POST /mcp HTTP/1.1\r\nHost: test\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nbody\r\n0\r\n\r\n",
-        b"GET /mcp HTTP/1.1\r\nHost: test\r\n\r\n", b"DELETE /mcp HTTP/1.1\r\nHost: test\r\n\r\n",
+        b"GET /mcp HTTP/1.1\r\nHost: test\r\n\r\n",
+        b"DELETE /mcp HTTP/1.1\r\nHost: test\r\n\r\n",
         b"GET /hirsel/status HTTP/1.1\r\nHost: test\r\n\r\n",
-        b"GET /hirsel HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"]
+        b"GET /hirsel HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
+    ]
     let keys = [2u64, 3u64, 4u64, 1u64, 0u64]
     let mut pipeline: Bytes = list.new()
     for raw in requests {
         list.append(mut pipeline, raw)
     }
-    result.unwrap(std.http_writer.write_until(mut downstream, pipeline, b"early", c,
-        18446744073709551615u64, None))
+    result
+        .unwrap(std.http_writer.write_until(
+        mut downstream,
+        pipeline,
+        b"early",
+        c,
+        18446744073709551615u64,
+        None,
+    ))
     for i in 0u64 .. 5u64 {
         let opened = front_input(mut input, 4096u64)
         let (id, peer, take method, take uri, key) = match take opened {
-            Some(Open(session, peer: remote, method: take verb, uri: take target_bytes,
-                route_key: Some(ordinal), ..)) => (session, remote, take verb, take target_bytes,
-                ordinal),
+            Some(
+                Open(
+                    session,
+                    peer: remote,
+                    method: take verb,
+                    uri: take target_bytes,
+                    route_key: Some(ordinal),
+                    ..,
+                ),
+            ) => (session, remote, take verb, take target_bytes, ordinal),
             Some(Open(..)) => return Error(100u64 + i),
             Some(Closed(..)) => return Error(110u64 + i),
             Some(_) => return Error(120u64 + i),
@@ -1291,8 +1819,11 @@ fn front_group_routes_pipelined_http_and_upgrade(n: Net, c: Clock, tasks: Tasks)
                 _ => return Error(150u64 + i),
             },
         }
-        if id != i + 1u64 || key != keys[i] || option.is_none(front_address(peer)) || method !=
-            string.as_bytes(declarations[key].0) || uri != string.as_bytes(declarations[key].1) {
+        if id != i + 1u64
+            || key != keys[i]
+            || option.is_none(front_address(peer))
+            || method != string.as_bytes(declarations[key].0)
+            || uri != string.as_bytes(declarations[key].1) {
             return Error(2u64)
         }
         let expected = view requests[i]
@@ -1356,30 +1887,66 @@ fn local_front_dial_streams_after_place_admission(c: Clock, tasks: Tasks) -> Res
     let cfg = std.wsock.defaults(std.http_origin.native_origin())
     let (take dialer, take dials) = result.unwrap(std.wsock.dials(2u64))
     let (take host_link, take place_link) = local_front_link()
-    let group = task.spawn(tasks, bytes 4194304u64, (take dials, take host_link, tasks, c), fn(
-        take job) waits {
-        let (take arrivals, take link, workers, clock) = take job
-        let _ = run_front_group(
-            LocalDials(take arrivals, std.wsock.defaults(std.http_origin.native_origin())),
-            take link, workers, clock, std.http.defaults(), GroupLimits(generation: 1u64,
-            frame: 4096u64, reader_bytes: 262144u64, writer_bytes: 131072u64, scratch: 4096u64),
-            None, None)
-    })
-    let (take places, take handles) = result.unwrap(start_front_sessions(take place_link, tasks,
-        1u64, 2u64, FrontFunding(frame_limit: 4096u64, row_bytes: 4068u64, group_bytes: 0u64,
-        reader_bytes: 262144u64, writer_bytes: 131072u64, service_bytes: 262144u64)))
+    let group = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        (take dials, take host_link, tasks, c),
+        fn(take job) waits {
+            let (take arrivals, take link, workers, clock) = take job
+            let _ = run_front_group(
+                LocalDials(take arrivals, std.wsock.defaults(std.http_origin.native_origin())),
+                take link,
+                workers,
+                clock,
+                std.http.defaults(),
+                GroupLimits(
+                    generation: 1u64,
+                    frame: 4096u64,
+                    reader_bytes: 262144u64,
+                    writer_bytes: 131072u64,
+                    scratch: 4096u64,
+                ),
+                None,
+                None,
+            )
+        },
+    )
+    let (
+        take places,
+        take handles,
+    ) = result
+        .unwrap(start_front_sessions(
+        take place_link,
+        tasks,
+        1u64,
+        2u64,
+        FrontFunding(
+            frame_limit: 4096u64,
+            row_bytes: 4068u64,
+            group_bytes: 0u64,
+            reader_bytes: 262144u64,
+            writer_bytes: 131072u64,
+            service_bytes: 262144u64,
+        ),
+    ))
     let mut routes: List[(String, String)] = list.new()
     list.push(mut routes, ("GET", "/hirsel/status"))
     list.push(mut routes, ("GET", "/hirsel"))
     result.unwrap(channel.send(places.routes, take routes))
     let (back, echoed) = result.unwrap(std.wsock.local_conn(cfg))
-    let made: Result[(core.Client[std.wsock.Accepted], Inbox[std.wsock.Accepted]), Capacity] =
-        conn.new(1u64, bytes 0u64)
+    let made: Result[
+        (core.Client[std.wsock.Accepted], Inbox[std.wsock.Accepted]),
+        Capacity,
+    ] = conn.new(1u64, bytes 0u64)
     let (answer, feedback) = result.unwrap(take made)
-    result.unwrap(conn.send(dialer.to,
-        std.wsock.Dial(back: take back, accept: take answer, credential: list.new())))
-    let Ok(LocalOpen(FrontLocalExchange(stream: take stream, target: take target, ..))) =
-        channel.receive(places.incoming) else {
+    result
+        .unwrap(conn.send(
+        dialer.to,
+        std.wsock.Dial(back: take back, accept: take answer, credential: list.new()),
+    ))
+    let Ok(
+        LocalOpen(FrontLocalExchange(stream: take stream, target: take target, ..)),
+    ) = channel.receive(places.incoming) else {
         return Error(7u64)
     }
     if let Ok(_) = conn.try_receive(feedback) {
@@ -1405,8 +1972,8 @@ fn local_front_dial_streams_after_place_admission(c: Clock, tasks: Tasks) -> Res
     if bytes_in != b"abcdef" {
         return Error(5u64)
     }
-    if result.unwrap(host.send_pair(mut output, b"reply", b"", Never)) != 5u64 || result.unwrap(
-        conn.receive(echoed)) != b"reply" {
+    if result.unwrap(host.send_pair(mut output, b"reply", b"", Never)) != 5u64
+        || result.unwrap(conn.receive(echoed)) != b"reply" {
         return Error(6u64)
     }
     let _ = take input
@@ -1417,18 +1984,38 @@ fn local_front_dial_streams_after_place_admission(c: Clock, tasks: Tasks) -> Res
 }
 
 @test
-fn front_idle_fence_preserves_partial_head(n: Net, c: Clock, tasks: Tasks) -> Result[(),
-    u64] waits {
+fn front_idle_fence_preserves_partial_head(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), u64] waits {
     let loopback = std.net.localhost(0u16)
     let (take listener, address) = result.unwrap(host.listen(n, loopback, 4u16))
     let (take host_link, take place_link) = local_front_link()
-    let group = task.spawn(tasks, bytes 4194304u64, (take listener, take host_link, tasks, c), fn(
-        take job) waits {
-        let (take owner, take link, workers, clock) = take job
-        let _ = run_front_group(NetworkListener(take owner), take link, workers, clock,
-            std.http.defaults(), GroupLimits(generation: 7u64, frame: 4096u64,
-            reader_bytes: 262144u64, writer_bytes: 131072u64, scratch: 4096u64), None, None)
-    })
+    let group = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        (take listener, take host_link, tasks, c),
+        fn(take job) waits {
+            let (take owner, take link, workers, clock) = take job
+            let _ = run_front_group(
+                NetworkListener(take owner),
+                take link,
+                workers,
+                clock,
+                std.http.defaults(),
+                GroupLimits(
+                    generation: 7u64,
+                    frame: 4096u64,
+                    reader_bytes: 262144u64,
+                    writer_bytes: 131072u64,
+                    scratch: 4096u64,
+                ),
+                None,
+                None,
+            )
+        },
+    )
     let (take source, take sink) = split_front_link(take place_link)
     let mut input = take source
     let mut output = take sink
@@ -1454,8 +2041,13 @@ fn front_idle_fence_preserves_partial_head(n: Net, c: Clock, tasks: Tasks) -> Re
     let witness = result.unwrap(host.connect(n, address, Never))
     let (_, take stream_b) = net.split(take witness)
     let mut witness_writer = take stream_b
-    result.unwrap(
-        host.send_pair(mut witness_writer, b"GET /probe HTTP/1.1\r\nHost: b\r\n\r\n", b"", Never))
+    result
+        .unwrap(host.send_pair(
+        mut witness_writer,
+        b"GET /probe HTTP/1.1\r\nHost: b\r\n\r\n",
+        b"",
+        Never,
+    ))
     let Some(Open(session: witness_id, ..)) = receive(mut input) else {
         return Error(2u64)
     }
@@ -1465,8 +2057,9 @@ fn front_idle_fence_preserves_partial_head(n: Net, c: Clock, tasks: Tasks) -> Re
     let Some(AcceptParked(7u64, 1u64, 1u64)) = receive(mut input) else {
         return Error(4u64)
     }
-    if !send(mut output, Close(witness_id, 0u16)) || !send(mut output, ResumeAccept(7u64)) || !send(
-        mut output, ParkAccept(7u64)) {
+    if !send(mut output, Close(witness_id, 0u16))
+        || !send(mut output, ResumeAccept(7u64))
+        || !send(mut output, ParkAccept(7u64)) {
         return Error(5u64)
     }
     let Some(AcceptParked(7u64, 1u64, 0u64)) = receive(mut input) else {
@@ -1476,8 +2069,9 @@ fn front_idle_fence_preserves_partial_head(n: Net, c: Clock, tasks: Tasks) -> Re
         return Error(7u64)
     }
     result.unwrap(host.send_pair(mut partial_writer, b" a\r\n\r\n", b"", Never))
-    let Some(Open(session: partial_id, uri: target, route_key: Some(0u64), ..)) = receive(
-        mut input) else {
+    let Some(
+        Open(session: partial_id, uri: target, route_key: Some(0u64), ..),
+    ) = receive(mut input) else {
         return Error(8u64)
     }
     if target != b"/probe" || !send(mut output, ParkAccept(7u64)) {
@@ -1496,12 +2090,15 @@ fn front_idle_fence_preserves_partial_head(n: Net, c: Clock, tasks: Tasks) -> Re
         return Error(14u64)
     }
     let mut actual: Bytes = list.with_capacity(list.len(response))
-    if delivered != partial_id || size != list.len(response) || !read_exact(mut reply_reader,
-        mut actual, size, Never) || actual != response {
+    if delivered != partial_id
+        || size != list.len(response)
+        || !read_exact(mut reply_reader, mut actual, size, Never)
+        || actual != response {
         return Error(15u64)
     }
-    if !send(mut output, Close(partial_id, 0u16)) || !send(mut output, ResumeAccept(7u64)) || !send(
-        mut output, ParkAccept(7u64)) {
+    if !send(mut output, Close(partial_id, 0u16))
+        || !send(mut output, ResumeAccept(7u64))
+        || !send(mut output, ParkAccept(7u64)) {
         return Error(11u64)
     }
     let Some(AcceptParked(7u64, 0u64, 0u64)) = receive(mut input) else {
@@ -1539,8 +2136,13 @@ fn framed_law_receive(mut law: FramedLaw) -> FrontIn waits {
 
 // The client's Hello. The Front refuses a Call that arrives before it, so grant laws open with one.
 fn framed_law_hello(mut law: FramedLaw, session: u64, mut writer: WriteHalf) waits {
-    result.unwrap(
-        host.send_pair(mut writer, framed_law_frame(130u8, b"\x00\x00\x00\x00"), b"", Never))
+    result
+        .unwrap(host.send_pair(
+        mut writer,
+        framed_law_frame(130u8, b"\x00\x00\x00\x00"),
+        b"",
+        Never,
+    ))
     framed_law_send(mut law, Credit(session, 1u64))
     let Messages(_, _) = framed_law_receive(mut law) else {
         fail("no Hello")
@@ -1577,8 +2179,11 @@ fn framed_law_call(count: u8) -> Bytes {
 // Law 1: a message the protocol refuses ends its own session. The other
 // session's message from the same arrivals is delivered whole, and its later one too.
 @test
-fn front_malformed_message_drops_only_its_session(n: Net, c: Clock, tasks: Tasks) -> Result[(),
-    u64] waits {
+fn front_malformed_message_drops_only_its_session(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), u64] waits {
     let mut law = framed_law(n, c, tasks)
     let (good, take good_source, take good_sink) = framed_law_client(mut law, n)
     let (broken, take bad_source, take bad_sink) = framed_law_client(mut law, n)
@@ -1587,8 +2192,13 @@ fn front_malformed_message_drops_only_its_session(n: Net, c: Clock, tasks: Tasks
     let mut bad_reader = take bad_source
     let first = b"\x02\x00\x00\x00good"
     result.unwrap(host.send_pair(mut good_writer, framed_law_frame(130u8, first), b"", Never))
-    result.unwrap(host.send_pair(mut bad_writer, framed_law_frame(130u8, b"\x07\x00\x00\x00evil"),
-        b"", Never))
+    result
+        .unwrap(host.send_pair(
+        mut bad_writer,
+        framed_law_frame(130u8, b"\x07\x00\x00\x00evil"),
+        b"",
+        Never,
+    ))
     let Closed(ended, Violation(1007u16)) = framed_law_receive(mut law) else {
         return Error(1u64)
     }
@@ -1638,8 +2248,11 @@ fn front_malformed_message_drops_only_its_session(n: Net, c: Clock, tasks: Tasks
 // claims more calls than the grant is refused with 1008 on its first fragment, before the rest is
 // sent. A grant repeated after a Call spent it buys no second Call.
 @test
-fn front_preflight_holds_calls_to_the_issued_grant(n: Net, c: Clock, tasks: Tasks) -> Result[(),
-    u64] waits {
+fn front_preflight_holds_calls_to_the_issued_grant(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), u64] waits {
     let mut law = framed_law(n, c, tasks)
     let (greedy, take greedy_source, take greedy_sink) = framed_law_client(mut law, n)
     let mut greedy_reader = take greedy_source
@@ -1690,8 +2303,9 @@ fn front_preflight_holds_calls_to_the_issued_grant(n: Net, c: Clock, tasks: Task
         return Error(8u64)
     }
     let mut refusal: Bytes = list.with_capacity(4u64)
-    if over != spender || !read_exact(mut spender_reader, mut refusal, 4u64, Never) || refusal !=
-        b"\x88\x02\x03\xf0" {
+    if over != spender
+        || !read_exact(mut spender_reader, mut refusal, 4u64, Never)
+        || refusal != b"\x88\x02\x03\xf0" {
         return Error(9u64)
     }
     // A Window gives up the one granted call. The grant is unchanged, and the
@@ -1709,11 +2323,14 @@ fn front_preflight_holds_calls_to_the_issued_grant(n: Net, c: Clock, tasks: Task
     let mut window: Bytes = list.with_capacity(44u64)
     list.push(mut window, 12u8)
     for at in 1u64 .. 44u64 {
-        list.push(mut window, if at == 28u64 {
-            1u8
-        } else {
-            0u8
-        })
+        list.push(
+            mut window,
+            if at == 28u64 {
+                1u8
+            } else {
+                0u8
+            },
+        )
     }
     result.unwrap(host.send_pair(mut quitter_writer, framed_law_frame(130u8, window), b"", Never))
     let Messages(_, take forwarded) = framed_law_receive(mut law) else {
@@ -1757,9 +2374,24 @@ fn every_front_admission_source_blocks_idle(tasks: Tasks) -> Result[(), u64] wai
     }
     let (take host_link, take place_link) = local_front_link()
     let (_, take sink) = split_front_link(take host_link)
-    let (take front, take handles) = result.unwrap(start_front_sessions(take place_link, tasks,
-        7u64, 2u64, FrontFunding(frame_limit: 4096u64, row_bytes: 4068u64, group_bytes: 0u64,
-        reader_bytes: 262144u64, writer_bytes: 131072u64, service_bytes: 262144u64)))
+    let (
+        take front,
+        take handles,
+    ) = result
+        .unwrap(start_front_sessions(
+        take place_link,
+        tasks,
+        7u64,
+        2u64,
+        FrontFunding(
+            frame_limit: 4096u64,
+            row_bytes: 4068u64,
+            group_bytes: 0u64,
+            reader_bytes: 262144u64,
+            writer_bytes: 131072u64,
+            service_bytes: 262144u64,
+        ),
+    ))
     let mut output = take sink
     let codec: std.codec.Codec[FrontIn] = std.codec.of()
     let mut payload: Bytes = list.new()
@@ -1781,25 +2413,75 @@ type SwapLawFront {
     group: Task[Result[(), NetError]],
 }
 
-fn swap_law_front(take listener: Listener, workers: Tasks, time: Clock, generation: u64,
-    take routing: Option[FrontRouting]) -> SwapLawFront {
-    swap_law_front_config(take listener, workers, time, generation, take routing,
-        std.http.defaults())
+fn swap_law_front(
+    take listener: Listener,
+    workers: Tasks,
+    time: Clock,
+    generation: u64,
+    take routing: Option[FrontRouting],
+) -> SwapLawFront {
+    swap_law_front_config(
+        take listener,
+        workers,
+        time,
+        generation,
+        take routing,
+        std.http.defaults(),
+    )
 }
 
-fn swap_law_front_config(take listener: Listener, workers: Tasks, time: Clock, generation: u64,
-    take routing: Option[FrontRouting], take cfg: std.http.Config) -> SwapLawFront {
+fn swap_law_front_config(
+    take listener: Listener,
+    workers: Tasks,
+    time: Clock,
+    generation: u64,
+    take routing: Option[FrontRouting],
+    take cfg: std.http.Config,
+) -> SwapLawFront {
     let (take host_side, take place_side) = local_front_link()
     let (take control, take commands) = front_group_control(8u64)
-    let group = task.spawn(workers, bytes 4194304u64, (take listener, take host_side, take commands,
-        workers, time, generation, take routing, take cfg), fn(take seed) -> Result[(),
-        NetError] waits {
-        let (take owner, take link, take command_queue, tasks, clock, g, take routes, take config) =
-            take seed
-        run_front_group(NetworkListener(take owner), take link, tasks, clock, take config,
-            GroupLimits(generation: g, frame: 4096u64, reader_bytes: 262144u64,
-            writer_bytes: 131072u64, scratch: 4096u64), Some(take command_queue), take routes)
-    })
+    let group = task.spawn(
+        workers,
+        bytes 4194304u64,
+        (
+            take listener,
+            take host_side,
+            take commands,
+            workers,
+            time,
+            generation,
+            take routing,
+            take cfg,
+        ),
+        fn(take seed) -> Result[(), NetError] waits {
+            let (
+                take owner,
+                take link,
+                take command_queue,
+                tasks,
+                clock,
+                g,
+                take routes,
+                take config,
+            ) = take seed
+            run_front_group(
+                NetworkListener(take owner),
+                take link,
+                tasks,
+                clock,
+                take config,
+                GroupLimits(
+                    generation: g,
+                    frame: 4096u64,
+                    reader_bytes: 262144u64,
+                    writer_bytes: 131072u64,
+                    scratch: 4096u64,
+                ),
+                Some(take command_queue),
+                take routes,
+            )
+        },
+    )
     let (take input, take output) = split_front_link(take place_side)
     SwapLawFront(control: take control, input: take input, output: take output, group: take group)
 }
@@ -1828,8 +2510,13 @@ fn swap_law_request(n: Net, addr: Addr, target: Bytes) -> ReadHalf waits {
     take input
 }
 
-fn swap_law_reply(mut input: FrontInput, mut output: FrontOutput, id: u64, response: Bytes,
-    take socket: ReadHalf) waits {
+fn swap_law_reply(
+    mut input: FrontInput,
+    mut output: FrontOutput,
+    id: u64,
+    response: Bytes,
+    take socket: ReadHalf,
+) waits {
     let mut spans: List[(u64, u64)] = list.new()
     list.push(mut spans, (id, list.len(response)))
     swap_law_send(mut output, Frames(take spans, clone(response)))
@@ -1838,26 +2525,39 @@ fn swap_law_reply(mut input: FrontInput, mut output: FrontOutput, id: u64, respo
     }
     let mut client = take socket
     let mut received: Bytes = list.with_capacity(count)
-    if written_id != id || count != list.len(response) || !read_exact(mut client, mut received,
-        count, Never) || received != response {
+    if written_id != id
+        || count != list.len(response)
+        || !read_exact(mut client, mut received, count, Never)
+        || received != response {
         fail("response reached the wrong generation or client")
     }
 }
 
 @test
-fn front_withdrawal_keeps_sessions_and_transfers_backlog(n: Net, c: Clock, tasks: Tasks) -> Result[
-    (), u64] waits {
+fn front_withdrawal_keeps_sessions_and_transfers_backlog(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), u64] waits {
     let (take listener, address) = result.unwrap(host.listen(n, std.net.localhost(0u16), 4u16))
-    let SwapLawFront(control: take old_control, input: take old_source, output: take old_sink,
-        group: take old) = swap_law_front(take listener, tasks, c, 1u64, None)
+    let SwapLawFront(
+        control: take old_control,
+        input: take old_source,
+        output: take old_sink,
+        group: take old,
+    ) = swap_law_front(take listener, tasks, c, 1u64, None)
     let mut old_input = take old_source
     let mut old_output = take old_sink
     let mut table: List[(String, String)] = list.new()
     list.push(mut table, ("GET", "/{name}"))
     swap_law_send(mut old_output, Routes(clone(table)))
     let held = swap_law_request(n, address, b"/held")
-    let Open(session: id, uri: target, route_key: Some(0u64), ..) = swap_law_receive(
-        mut old_input) else {
+    let Open(
+        session: id,
+        uri: target,
+        route_key: Some(0u64),
+        ..,
+    ) = swap_law_receive(mut old_input) else {
         return Error(1u64)
     }
     if target != b"/held" {
@@ -1867,21 +2567,37 @@ fn front_withdrawal_keeps_sessions_and_transfers_backlog(n: Net, c: Clock, tasks
     let first = swap_law_request(n, address, b"/first")
     let second = swap_law_request(n, address, b"/second")
     // Withdraw the intermediate generation even though its Place never published routes.
-    let SwapLawFront(control: take middle, group: take unpublished, input: take _middle_in,
-        output: take _middle_out) = swap_law_front(take released, tasks, c, 2u64, None)
+    let SwapLawFront(
+        control: take middle,
+        group: take unpublished,
+        input: take _middle_in,
+        output: take _middle_out,
+    ) = swap_law_front(take released, tasks, c, 2u64, None)
     let next = result.unwrap(withdraw_front_listener(take middle))
     result.unwrap(result.unwrap(task.join(take unpublished)))
-    let SwapLawFront(control: take last_control, group: take last, input: take new_source,
-        output: take new_sink) = swap_law_front(take next, tasks, c, 3u64, None)
+    let SwapLawFront(
+        control: take last_control,
+        group: take last,
+        input: take new_source,
+        output: take new_sink,
+    ) = swap_law_front(take next, tasks, c, 3u64, None)
     let mut new_input = take new_source
     let mut new_output = take new_sink
     swap_law_send(mut new_output, Routes(take table))
-    let Open(session: a, uri: path_a, route_key: Some(0u64), ..) = swap_law_receive(
-        mut new_input) else {
+    let Open(
+        session: a,
+        uri: path_a,
+        route_key: Some(0u64),
+        ..,
+    ) = swap_law_receive(mut new_input) else {
         return Error(3u64)
     }
-    let Open(session: b, uri: path_b, route_key: Some(0u64), ..) = swap_law_receive(
-        mut new_input) else {
+    let Open(
+        session: b,
+        uri: path_b,
+        route_key: Some(0u64),
+        ..,
+    ) = swap_law_receive(mut new_input) else {
         return Error(4u64)
     }
     let (first_id, second_id) = if path_a == b"/first" && path_b == b"/second" {
@@ -1895,14 +2611,29 @@ fn front_withdrawal_keeps_sessions_and_transfers_backlog(n: Net, c: Clock, tasks
         return Error(6u64)
     }
     let _released = result.unwrap(withdraw_front_listener(take last_control))
-    swap_law_reply(mut old_input, mut old_output, id,
-        b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nold", take held)
+    swap_law_reply(
+        mut old_input,
+        mut old_output,
+        id,
+        b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nold",
+        take held,
+    )
     swap_law_send(mut old_output, Reusable(id))
     result.unwrap(result.unwrap(task.join(take old)))
-    swap_law_reply(mut new_input, mut new_output, first_id,
-        b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nA", take first)
-    swap_law_reply(mut new_input, mut new_output, second_id,
-        b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nB", take second)
+    swap_law_reply(
+        mut new_input,
+        mut new_output,
+        first_id,
+        b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nA",
+        take first,
+    )
+    swap_law_reply(
+        mut new_input,
+        mut new_output,
+        second_id,
+        b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nB",
+        take second,
+    )
     swap_law_send(mut new_output, Close(first_id, 0u16))
     swap_law_send(mut new_output, Close(second_id, 0u16))
     result.unwrap(result.unwrap(task.join(take last)))

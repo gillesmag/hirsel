@@ -648,8 +648,14 @@ pub opaque type Fake {
 }
 
 pub fn fake() -> Fake {
-    Fake(supervisor: supervision.initial(), next_spawn: 1u64, image_places: map.new(),
-        envelopes: map.new(), listeners: list.new(), forwards: 0u64)
+    Fake(
+        supervisor: supervision.initial(),
+        next_spawn: 1u64,
+        image_places: map.new(),
+        envelopes: map.new(),
+        listeners: list.new(),
+        forwards: 0u64,
+    )
 }
 
 fn cutover(mut f: Fake, take old: Child, take command: runner.HostCommand, mut out: List[Event]) {
@@ -659,8 +665,10 @@ fn cutover(mut f: Fake, take old: Child, take command: runner.HostCommand, mut o
     match supervision.cutover(mut f.supervisor, Route(clone(old), clone(command))) {
         Forward => {
             if !child_live(f, old) {
-                push_event(mut out,
-                    Placed(take old, PlaceRefused("the child has no live endpoint")))
+                push_event(
+                    mut out,
+                    Placed(take old, PlaceRefused("the child has no live endpoint")),
+                )
                 return
             }
             f.forwards += 1u64
@@ -673,10 +681,15 @@ fn cutover(mut f: Fake, take old: Child, take command: runner.HostCommand, mut o
     }
 }
 
-pub fn cutover_reply(mut f: Fake, old: Child, token: Bytes, take outcome: runner.CutoverAnswer) ->
-    List[Event] {
-    let Report(take events) = supervision.cutover(mut f.supervisor,
-        Answer(clone(old), clone(token), take outcome)) else {
+pub fn cutover_reply(
+    mut f: Fake,
+    old: Child,
+    token: Bytes,
+    take outcome: runner.CutoverAnswer,
+) -> List[Event] {
+    let Report(
+        take events,
+    ) = supervision.cutover(mut f.supervisor, Answer(clone(old), clone(token), take outcome)) else {
         fail("unexpected cutover reply")
     }
     take events
@@ -763,8 +776,14 @@ pub fn installed_image(mut f: Fake, take assembly: Bytes, n_place: u64) {
 }
 
 fn send_open(mut f: Fake, take action: supervision.OpenInput) -> List[supervision.Effect] {
-    let (take next, take effects) = supervision.turn(
-        replace(mut f.supervisor, supervision.initial()), Open(0u64, take action), 0u64)
+    let (
+        take next,
+        take effects,
+    ) = supervision.turn(
+        replace(mut f.supervisor, supervision.initial()),
+        Open(0u64, take action),
+        0u64,
+    )
     f.supervisor = take next
     take effects
 }
@@ -784,11 +803,22 @@ fn prepare_open(mut f: Fake, child: Child, launch: Launch) {
                 None => None,
                 Some(plan) => Some(clone(plan.binding)),
             }
-            supervision.Opening(version: version, store_id: serve.store_id, n_place: n_place,
-                archive: take archive)
+            supervision.Opening(
+                version: version,
+                store_id: serve.store_id,
+                n_place: n_place,
+                archive: take archive,
+            )
         },
-        StoreControlMode(_, control) => supervision.Opening(version: Some(control.activation),
-            store_id: Some(control.store_id), n_place: control.n_place, archive: None),
+        StoreControlMode(
+            _,
+            control,
+        ) => supervision.Opening(
+            version: Some(control.activation),
+            store_id: Some(control.store_id),
+            n_place: control.n_place,
+            archive: None,
+        ),
         _ => return,
     }
     let _ = send_open(mut f, Expect(clone(child), take expected))
@@ -821,8 +851,14 @@ pub fn place_reply(mut f: Fake, child: Child, take reply: runner.HostReply) -> E
 fn spawn_effects(mut f: Fake, c: Child) -> List[supervision.Effect] {
     let op = f.next_spawn
     f.next_spawn += 1u64
-    let (take scheduled, take requested_effects) = supervision.turn(
-        replace(mut f.supervisor, supervision.initial()), Schedule(op, clone(c), NonePending), 0u64)
+    let (
+        take scheduled,
+        take requested_effects,
+    ) = supervision.turn(
+        replace(mut f.supervisor, supervision.initial()),
+        Schedule(op, clone(c), NonePending),
+        0u64,
+    )
     let signal = match requested_effects[0u64] {
         SpawnChild(_, _, requested) => requested,
         _ => fail("unexpected synchronous spawn effect"),
@@ -860,8 +896,10 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
         },
         Bind(take g, take address) => {
             if let None = find_listener(f, g) {
-                list.push(mut f.listeners,
-                    Listener(group: clone(g), readable: false, reported: false, retiring: false))
+                list.push(
+                    mut f.listeners,
+                    Listener(group: clone(g), readable: false, reported: false, retiring: false),
+                )
             }
             push_event(mut out, Bound(take g, take address))
         },
@@ -901,10 +939,20 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
                 Some(take why) => push_event(mut out, Refused(take child, take why)),
                 None => {
                     let selected = match launch.mode {
-                        ServingMode(_, serve) => Some(Selection(activation: serve.activation,
-                            assembly: clone(launch.assembly))),
-                        StoreControlMode(_, control) => Some(Selection(
-                            activation: control.activation, assembly: clone(launch.assembly))),
+                        ServingMode(
+                            _,
+                            serve,
+                        ) => Some(Selection(
+                            activation: serve.activation,
+                            assembly: clone(launch.assembly),
+                        )),
+                        StoreControlMode(
+                            _,
+                            control,
+                        ) => Some(Selection(
+                            activation: control.activation,
+                            assembly: clone(launch.assembly),
+                        )),
                         _ => None,
                     }
                     prepare_open(mut f, child, launch)
@@ -916,10 +964,13 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
                     }
                     supervision.record(mut f.supervisor, Reserved(clone(child), take selected))
                     let effects = spawn_effects(mut f, child)
-                    if list.len(effects) == 1u64 && (match effects[0] {
-                        Promote(_) => true,
-                        _ => false,
-                    }) {
+                    if list.len(effects) == 1u64
+                        && (
+                            match effects[0] {
+                                Promote(_) => true,
+                                _ => false,
+                            }
+                        ) {
                         supervision.record(mut f.supervisor, StartedChild(clone(child)))
                         map.insert(mut f.envelopes, clone(child), take envelope)
                         push_event(mut out, Launched(take child, Started))
@@ -1017,8 +1068,10 @@ pub fn routes_to(f: Fake, c: Child) -> bool noalloc {
     let Some(row) = supervision.inspect(f.supervisor, c) else {
         return false
     }
-    !f.listeners[l].retiring && supervision.selected_front(f.supervisor, c.group) == Some(gen) &&
-        live(row.phase) && row.store_accepted
+    !f.listeners[l].retiring
+        && supervision.selected_front(f.supervisor, c.group) == Some(gen)
+        && live(row.phase)
+        && row.store_accepted
 }
 
 // The fake can keep a startup reply while the host has no session.

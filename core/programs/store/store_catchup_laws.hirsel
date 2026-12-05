@@ -46,9 +46,12 @@ fn lcu_unique_expected(id: u32, model: List[Option[u64]]) -> Result[List[(Bytes,
             list.push(mut pairs, (v, k))
         }
     }
-    list.sort(mut pairs, fn(a: (u64, u64), b: (u64, u64)) -> Order {
-        order.compare(a.0, b.0)
-    })
+    list.sort(
+        mut pairs,
+        fn(a: (u64, u64), b: (u64, u64)) -> Order {
+            order.compare(a.0, b.0)
+        },
+    )
     let mut out: List[(Bytes, u64)] = list.new()
     for (v, k) in pairs {
         let mut logical = failure_result_from_rep(catalog.prefix(id))?
@@ -60,13 +63,16 @@ fn lcu_unique_expected(id: u32, model: List[Option[u64]]) -> Result[List[(Bytes,
 
 fn lcu_unique_entries(db: Db, id: u32) -> Result[List[(Bytes, u64)], Error] {
     let s = snapshot(db)
-    let mut cursor = byte_cursor(s.roots.collections,
+    let mut cursor = byte_cursor(
+        s.roots.collections,
         Included(failure_result_from_rep(catalog.prefix(id))?),
-        failure_result_from_rep(catalog.prefix(id + 1))?)?
+        failure_result_from_rep(catalog.prefix(id + 1))?,
+    )?
     let mut out: List[(Bytes, u64)] = list.new()
     // Unbounded: walks a cursor until its rows run out.
-    while let Some((take key, value)) = failure_result_from_rep(catalog.next_bytes(
-        mut cursor))? forever {
+    while let Some(
+        (take key, value),
+    ) = failure_result_from_rep(catalog.next_bytes(mut cursor))? forever {
         let owner: u64 = list.word_be(value, 4)
         list.push(mut out, (take key, owner))
     }
@@ -74,9 +80,11 @@ fn lcu_unique_entries(db: Db, id: u32) -> Result[List[(Bytes, u64)], Error] {
 }
 
 fn lcu_public(db: Db, id: u32) -> Result[bool, Error] {
-    let mut records = byte_cursor(pages.holder_heads(db.holders)[0].roots.catalog,
+    let mut records = byte_cursor(
+        pages.holder_heads(db.holders)[0].roots.catalog,
         Included(failure_result_from_rep(catalog.index_prefix(0))?),
-        failure_result_from_rep(catalog.index_prefix(4294967295u32))?)?
+        failure_result_from_rep(catalog.index_prefix(4294967295u32))?,
+    )?
     // Unbounded: walks a cursor until its rows run out.
     while let Some((_, raw)) = failure_result_from_rep(catalog.next_bytes(mut records))? forever {
         let record = decode_catalog(raw)?
@@ -88,8 +96,11 @@ fn lcu_public(db: Db, id: u32) -> Result[bool, Error] {
 }
 
 // The release the child prepares: rows with by_v (and by_id), and other.
-fn lcu_stage(source: Preparation, tasks: Tasks, unique: bool) -> Result[(StagedMigration, u32, u32),
-    Error] waits {
+fn lcu_stage(
+    source: Preparation,
+    tasks: Tasks,
+    unique: bool,
+) -> Result[(StagedMigration, u32, u32), Error] waits {
     let mut d = declare_export(source)?
     let (by_v, by_id) = lcu_schema(mut d, unique)?
     let staged = finish_export_declaration(source, take d, install_fixture_bytes(32, 4))?
@@ -114,8 +125,10 @@ fn lcu_schema(mut d: Declare, unique: bool) -> Result[(u32, u32), Error] {
 
 // The untouched release: rows is only redeclared, while by_v stays an
 // unchanged index of the small `other` table. No range of by_v is shipped.
-fn lcu_stage_untouched(source: Preparation, tasks: Tasks) -> Result[(StagedMigration, u32),
-    Error] waits {
+fn lcu_stage_untouched(
+    source: Preparation,
+    tasks: Tasks,
+) -> Result[(StagedMigration, u32), Error] waits {
     let key = std.codec.key_u64()
     let mut d = declare_export(source)?
     let rows = declare_table(mut d, "rows", key, std.codec.of_u64())?
@@ -127,8 +140,12 @@ fn lcu_stage_untouched(source: Preparation, tasks: Tasks) -> Result[(StagedMigra
     Ok((take staged, by_v.id))
 }
 
-fn lcu_stage_case(source: Preparation, tasks: Tasks, unique: bool, untouched: bool) -> Result[(
-    StagedMigration, u32, u32), Error] waits {
+fn lcu_stage_case(
+    source: Preparation,
+    tasks: Tasks,
+    unique: bool,
+    untouched: bool,
+) -> Result[(StagedMigration, u32, u32), Error] waits {
     if untouched {
         let (take staged, by_v) = lcu_stage_untouched(source, tasks)?
         return Ok((take staged, by_v, 0u32))
@@ -146,16 +163,25 @@ fn lcu_untouched_model() -> List[Option[u64]] {
     take model
 }
 
-fn lcu_swap(mut db: Db, t: Table[u64, u64], a: u64, b: u64, mut model: List[Option[u64]]) -> Result[
-    (), Error] waits {
+fn lcu_swap(
+    mut db: Db,
+    t: Table[u64, u64],
+    a: u64,
+    b: u64,
+    mut model: List[Option[u64]],
+) -> Result[(), Error] waits {
     let (Some(va), Some(vb)) = (model[a], model[b]) else {
         return Ok(())
     }
-    let ran = run(mut db, None, (copy_env(t), a, b, va, vb), fn(mut tx: Tx, input: (Table[u64, u64],
-        u64, u64, u64, u64)) -> Result[(), Error] {
-        put(mut tx, input.0, input.1, input.4)?
-        put(mut tx, input.0, input.2, input.3)
-    })?
+    let ran = run(
+        mut db,
+        None,
+        (copy_env(t), a, b, va, vb),
+        fn(mut tx: Tx, input: (Table[u64, u64], u64, u64, u64, u64)) -> Result[(), Error] {
+            put(mut tx, input.0, input.1, input.4)?
+            put(mut tx, input.0, input.2, input.3)
+        },
+    )?
     let Committed(_) = take ran else {
         return Error(MigrationFault)
     }
@@ -166,17 +192,27 @@ fn lcu_swap(mut db: Db, t: Table[u64, u64], a: u64, b: u64, mut model: List[Opti
 
 // One round of OLD's writes. Fresh values are distinct, so only `duplicate`
 // makes two rows share a value.
-fn lcu_round(mut db: Db, t: Table[u64, u64], code_byte: u8, seed: u64, mut next_value: u64,
-    mut model: List[Option[u64]]) -> Result[(), Error] waits {
+fn lcu_round(
+    mut db: Db,
+    t: Table[u64, u64],
+    code_byte: u8,
+    seed: u64,
+    mut next_value: u64,
+    mut model: List[Option[u64]],
+) -> Result[(), Error] waits {
     let mut state = seed
     if code_byte == 98u8 {
-        let ran = run(mut db, None, (copy_env(t), next_value), fn(mut tx: Tx, input: (Table[u64,
-            u64], u64)) -> Result[(), Error] {
-            for k in 0u64 .. LCU_ROWS {
-                put(mut tx, input.0, k, input.1 + k)?
-            }
-            Ok(())
-        })?
+        let ran = run(
+            mut db,
+            None,
+            (copy_env(t), next_value),
+            fn(mut tx: Tx, input: (Table[u64, u64], u64)) -> Result[(), Error] {
+                for k in 0u64 .. LCU_ROWS {
+                    put(mut tx, input.0, k, input.1 + k)?
+                }
+                Ok(())
+            },
+        )?
         let Committed(_) = take ran else {
             return Error(MigrationFault)
         }
@@ -227,15 +263,25 @@ fn lcu_writes(seed: u64, mut next_value: u64, rows: u64) -> List[(u64, Option[u6
 }
 
 fn lcu_target() -> PreparedTarget {
-    PreparedTarget(describe: install_fixture_bytes(32u64, 66u8),
-        release: install_fixture_bytes(32u64, 67u8), digest: install_fixture_bytes(32u64, 68u8),
-        resident_limit: 2097152u64, pack_bytes: 1048576u64, checkpoint_bytes: 4096u64,
-        journal_limit: 16781392u64, limits: None)
+    PreparedTarget(
+        describe: install_fixture_bytes(32u64, 66u8),
+        release: install_fixture_bytes(32u64, 67u8),
+        digest: install_fixture_bytes(32u64, 68u8),
+        resident_limit: 2097152u64,
+        pack_bytes: 1048576u64,
+        checkpoint_bytes: 4096u64,
+        journal_limit: 16781392u64,
+        limits: None,
+    )
 }
 
 // The child ships PREPARED once; OLD validates it and keeps it.
-fn lcu_ship(mut db: Db, mut source: Preparation, staged: StagedMigration, d: Dir) -> Result[Inline[
-    u8, 32], DeployError] waits {
+fn lcu_ship(
+    mut db: Db,
+    mut source: Preparation,
+    staged: StagedMigration,
+    d: Dir,
+) -> Result[Inline[u8, 32], DeployError] waits {
     write_prepared(mut source, staged, d, lcu_target(), install_fixture_bytes(32, 24))?
     let checked = validate_prepared(d)?
     let work = reserve_import(mut db, take checked)?
@@ -246,8 +292,14 @@ fn lcu_ship(mut db: Db, mut source: Preparation, staged: StagedMigration, d: Dir
 }
 
 // One delta round: OLD's tail to the child, the child's ROUND back to OLD.
-fn lcu_follow(mut db: Db, scratch: Dir, d: Dir, attempt: Bytes, mut source: Preparation,
-    mut staged: StagedMigration) -> Result[bool, DeployError] waits {
+fn lcu_follow(
+    mut db: Db,
+    scratch: Dir,
+    d: Dir,
+    attempt: Bytes,
+    mut source: Preparation,
+    mut staged: StagedMigration,
+) -> Result[bool, DeployError] waits {
     match advance_export(mut db, scratch, attempt)? {
         Tail(take tail) => {
             let _ = copy_export_tail(take tail, d)?
@@ -261,9 +313,12 @@ fn lcu_follow(mut db: Db, scratch: Dir, d: Dir, attempt: Bytes, mut source: Prep
 }
 
 fn lcu_no_import_pin(db: Db) -> bool {
-    !std.list.any(pages.holder_pins(db.holders), fn(held: pages.Pin) -> bool {
-        held.owner == ImportPin
-    })
+    !std.list.any(
+        pages.holder_pins(db.holders),
+        fn(held: pages.Pin) -> bool {
+            held.owner == ImportPin
+        },
+    )
 }
 
 // The rows by_v serves, in index order, from the law's row model. A row
@@ -288,8 +343,11 @@ fn lcu_indexed_expected(model: List[Option[u64]]) -> Result[List[(u64, u64)], Er
 // published row count and charge with the model. A by_v entry key is the
 // four-byte collection prefix plus two u64 keys (20 bytes, charged as 24),
 // and its unit payload is empty, so STORE-SPEC's row charge is 62 + 24 = 86.
-fn lcu_untouched_check(db: Db, ix: Index[u64, u64, u64, ()], by_v: u32) -> Result[(),
-    DeployError] waits {
+fn lcu_untouched_check(
+    db: Db,
+    ix: Index[u64, u64, u64, ()],
+    by_v: u32,
+) -> Result[(), DeployError] waits {
     let expected = deploy_result(lcu_indexed_expected(lcu_untouched_model()))?
     let read_handle = deploy_result(reader(db, 0u64))?
     let mut rows = deploy_result(find(read_handle, snapshot(db), ix, Unbounded, Unbounded))?
@@ -314,14 +372,23 @@ fn lcu_untouched_check(db: Db, ix: Index[u64, u64, u64, ()], by_v: u32) -> Resul
     fail("L-IX catch-up: the followed index is missing from the catalog")
 }
 
-fn lcu_check(db: Db, model: List[Option[u64]], by_v: u32, by_id: u32, unique: bool) -> Result[(),
-    DeployError] {
-    if !deploy_result(lcu_public(db, by_v))? || deploy_result(lix_entries(db, by_v))? !=
-        deploy_result(lix_expected(by_v, model))? {
+fn lcu_check(
+    db: Db,
+    model: List[Option[u64]],
+    by_v: u32,
+    by_id: u32,
+    unique: bool,
+) -> Result[(), DeployError] {
+    if !deploy_result(lcu_public(db, by_v))?
+        || deploy_result(lix_entries(db, by_v))? != deploy_result(lix_expected(by_v, model))? {
         fail("L-IX catch-up: by_v differs from a next_value extraction of OLD's rows")
     }
-    if unique && (!deploy_result(lcu_public(db, by_id))? || deploy_result(
-        lcu_unique_entries(db, by_id))? != deploy_result(lcu_unique_expected(by_id, model))?) {
+    if unique
+        && (
+            !deploy_result(lcu_public(db, by_id))?
+                || deploy_result(lcu_unique_entries(db, by_id))?
+                    != deploy_result(lcu_unique_expected(by_id, model))?
+        ) {
         fail("L-IX catch-up: by_id differs from a next_value extraction of OLD's rows")
     }
     if !lcu_no_import_pin(db) {
@@ -367,8 +434,13 @@ fn lcu_import_leaf(db: Db) -> Result[page_layout.PagePtr, DeployError] {
 // Row 3992 + 4 * n is the first row the n-th 'u' round's first chunk builds:
 // the case built 3992 rows before the first round (3990 before the export,
 // two while the child prepares), and each round builds four.
-fn lcu_build_round(mut db: Db, t: Table[u64, u64], n: u64, mut next_value: u64, mut model: List[
-    Option[u64]]) -> Result[(), Error] waits {
+fn lcu_build_round(
+    mut db: Db,
+    t: Table[u64, u64],
+    n: u64,
+    mut next_value: u64,
+    mut model: List[Option[u64]],
+) -> Result[(), Error] waits {
     let _ = index_build_step(mut db, 2)?
     next_value += 1
     let k = 3992 + 4 * n
@@ -380,9 +452,13 @@ fn lcu_build_round(mut db: Db, t: Table[u64, u64], n: u64, mut next_value: u64, 
 
 // The child's copy of OLD after a round is OLD at the round's cut.
 fn lcu_mirrors(db: Db, source: Preparation, by_v: u32) -> Result[(), DeployError] {
-    if list.len(deploy_result(failure_result_from_rep(transfer.catalog_changes(
-        pages.holder_heads(source.db.holders)[0].roots, pages.holder_heads(
-        db.holders)[0].roots)))?) != 0 {
+    if list.len(
+        deploy_result(failure_result_from_rep(transfer.catalog_changes(
+            pages.holder_heads(source.db.holders)[0].roots,
+            pages.holder_heads(db.holders)[0].roots,
+        )))?,
+    )
+        != 0 {
         fail("L-IX catch-up: the child's catalog is not OLD's at the cut")
     }
     if deploy_result(lix_entries(source.db, by_v))? != deploy_result(lix_entries(db, by_v))? {
@@ -391,40 +467,66 @@ fn lcu_mirrors(db: Db, source: Preparation, by_v: u32) -> Result[(), DeployError
     Ok(())
 }
 
-fn lcu_case(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, rounds: String, unique: bool,
-    backfilling: bool, duplicate: bool, untouched: bool, damage: LcuDamage) -> Result[(),
-    DeployError] waits {
-    let building = std.list.any(string.as_bytes(rounds), fn(b: u8) -> bool {
-        b == 117u8 || b == 114u8
-    })
+fn lcu_case(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    seed: u64,
+    rounds: String,
+    unique: bool,
+    backfilling: bool,
+    duplicate: bool,
+    untouched: bool,
+    damage: LcuDamage,
+) -> Result[(), DeployError] waits {
+    let building = std.list.any(
+        string.as_bytes(rounds),
+        fn(b: u8) -> bool {
+            b == 117u8 || b == 114u8
+        },
+    )
     let directory = disk_test_directory(d)
     let scratch = disk_test_directory(d)
     let options = disk_crash_options("install")
     let mut db = deploy_result(open_funded(tasks, directory, c, r, options))?
     let mut staging = deploy_result(install_old(db))?
     let description = install_fixture_bytes(32u64, 65u8)
-    deploy_result(
-        stage_activation(mut staging, 1u64, None, description, std.codec.of_bytes(), description))?
+    deploy_result(stage_activation(
+        mut staging,
+        1u64,
+        None,
+        description,
+        std.codec.of_bytes(),
+        description,
+    ))?
     deploy_result(install_activation(mut db, take staging))?
     let key = std.codec.key_u64()
     let t = deploy_result(table(mut db, "rows", key, std.codec.of_u64()))?
     let mut model: List[Option[u64]] = list.new()
-    let filled = deploy_result(run(mut db, None, copy_env(t), fn(mut tx: Tx, rows_table: Table[u64,
-        u64]) -> Result[(), Error] {
-        for k in 0u64 .. LCU_ROWS {
-            put(mut tx, rows_table, k, 3 * k)?
-        }
-        Ok(())
-    }))?
+    let filled = deploy_result(run(
+        mut db,
+        None,
+        copy_env(t),
+        fn(mut tx: Tx, rows_table: Table[u64, u64]) -> Result[(), Error] {
+            for k in 0u64 .. LCU_ROWS {
+                put(mut tx, rows_table, k, 3 * k)?
+            }
+            Ok(())
+        },
+    ))?
     let Committed(_) = take filled else {
         return Error(Store(MigrationFault))
     }
     for k in 0u64 .. LCU_ROWS + 16 {
-        list.push(mut model, if k < LCU_ROWS {
-            Some(3 * k)
-        } else {
-            None
-        })
+        list.push(
+            mut model,
+            if k < LCU_ROWS {
+                Some(3 * k)
+            } else {
+                None
+            },
+        )
     }
     let mut moved_ix: Option[Index[u64, u64, u64, ()]] = None
     if backfilling || untouched {
@@ -435,26 +537,44 @@ fn lcu_case(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, rounds: String
         // small catalog move to catch up rather than renew.
         if untouched {
             let other_live = deploy_result(table(mut db, "other", key, std.codec.of_u64()))?
-            let filled_other = deploy_result(run(mut db, None, copy_env(other_live), fn(mut tx: Tx,
-                other_table: Table[u64, u64]) -> Result[(), Error] {
-                for k in 0u64 .. 12 {
-                    put(mut tx, other_table, k, 3 * k)?
-                }
-                Ok(())
-            }))?
+            let filled_other = deploy_result(run(
+                mut db,
+                None,
+                copy_env(other_live),
+                fn(mut tx: Tx, other_table: Table[u64, u64]) -> Result[(), Error] {
+                    for k in 0u64 .. 12 {
+                        put(mut tx, other_table, k, 3 * k)?
+                    }
+                    Ok(())
+                },
+            ))?
             let Committed(_) = take filled_other else {
                 return Error(Store(MigrationFault))
             }
         }
         let mut declaration = deploy_result(declare(db, Migrate))?
-        let mut rows_decl = deploy_result(
-            declare_table(mut declaration, "rows", key, std.codec.of_u64()))?
+        let mut rows_decl = deploy_result(declare_table(
+            mut declaration,
+            "rows",
+            key,
+            std.codec.of_u64(),
+        ))?
         if backfilling {
-            let ix = deploy_result(
-                index(mut declaration, mut rows_decl, "by_v", Many, code.describe(lix_keys), key))?
+            let ix = deploy_result(index(
+                mut declaration,
+                mut rows_decl,
+                "by_v",
+                Many,
+                code.describe(lix_keys),
+                key,
+            ))?
             let _ = deploy_result(finish(mut declaration, take rows_decl))?
-            let other = deploy_result(
-                declare_table(mut declaration, "other", key, std.codec.of_u64()))?
+            let other = deploy_result(declare_table(
+                mut declaration,
+                "other",
+                key,
+                std.codec.of_u64(),
+            ))?
             let _ = deploy_result(finish(mut declaration, take other))?
             let _ = deploy_result(seal(mut db, take declaration))?
             deploy_result(rebuild_index(mut db, ix))?
@@ -464,10 +584,20 @@ fn lcu_case(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, rounds: String
             }
         } else {
             let _ = deploy_result(finish(mut declaration, take rows_decl))?
-            let mut other_decl = deploy_result(
-                declare_table(mut declaration, "other", key, std.codec.of_u64()))?
-            let ix = deploy_result(
-                index(mut declaration, mut other_decl, "by_v", Many, code.describe(lix_keys), key))?
+            let mut other_decl = deploy_result(declare_table(
+                mut declaration,
+                "other",
+                key,
+                std.codec.of_u64(),
+            ))?
+            let ix = deploy_result(index(
+                mut declaration,
+                mut other_decl,
+                "by_v",
+                Many,
+                code.describe(lix_keys),
+                key,
+            ))?
             let _ = deploy_result(finish(mut declaration, take other_decl))?
             let _ = deploy_result(seal(mut db, take declaration))?
             moved_ix = Some(ix)
@@ -475,8 +605,12 @@ fn lcu_case(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, rounds: String
     }
     let _ = deploy_result(checkpoint(mut db))?
     let attempt = install_fixture_bytes(16u64, 7u8)
-    let first = begin_export_copy(mut db, scratch,
-        deploy_result(failure_result_from_rep(types.copied(attempt)))?, 1u64)?
+    let first = begin_export_copy(
+        mut db,
+        scratch,
+        deploy_result(failure_result_from_rep(types.copied(attempt)))?,
+        1u64,
+    )?
     let mut exported = export_copy(take first)?
     if building && !untouched {
         // A chunk while the child prepares, before PREPARED is kept: the
@@ -484,8 +618,11 @@ fn lcu_case(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, rounds: String
         let _ = deploy_result(index_build_step(mut db, 2))?
     }
     let mut source = open_export_funded(exported.dir, c, attempt, options)?
-    let (take initial_staged, by_v, by_id) = deploy_result(
-        lcu_stage_case(source, tasks, unique, untouched))?
+    let (
+        take initial_staged,
+        by_v,
+        by_id,
+    ) = deploy_result(lcu_stage_case(source, tasks, unique, untouched))?
     let mut staged = take initial_staged
     let mut digest = lcu_ship(mut db, mut source, staged, exported.dir)?
     if untouched {
@@ -541,8 +678,11 @@ fn lcu_case(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, rounds: String
                 }
                 exported = export_copy(take job)?
                 source = open_export_funded(exported.dir, c, attempt, options)?
-                let (take renewed, _, _) = deploy_result(
-                    lcu_stage_case(source, tasks, unique, untouched))?
+                let (
+                    take renewed,
+                    _,
+                    _,
+                ) = deploy_result(lcu_stage_case(source, tasks, unique, untouched))?
                 staged = take renewed
                 digest = lcu_ship(mut db, mut source, staged, exported.dir)?
             },
@@ -581,21 +721,34 @@ fn lcu_case(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, rounds: String
     if let CheckpointPack = damage {
         state = lix_next(state)
         deploy_result(lcu_round(mut db, t, 115u8, state, mut next_value, mut model))?
-        let name = deploy_result(failure_result_from_rep(
-            manifest.paged_pack_path(manifest.pack_next(disk_state(db).packs))))?
-        let refused = disk_cut_state(mut db, NoHolderChange, scoped fn(mut raw: Bytes,
-            context: format.DiskContext, fence: u32) -> Result[(), Error] waits {
-            let mut pack = failure_result_from_rep(
-                manifest.disk_read_paged_file(directory, name, 67108864))?
-            pack[88] = pack[88] ^ 1u8
-            failure_result_from_rep(manifest.disk_write_synced(directory, name, pack))?
-            seal_page_manifest_file(mut raw, context, fence)
-        })
+        let name = deploy_result(failure_result_from_rep(manifest.paged_pack_path(
+            manifest.pack_next(disk_state(db).packs),
+        )))?
+        let refused = disk_cut_state(
+            mut db,
+            NoHolderChange,
+            scoped fn(
+                mut raw: Bytes,
+                context: format.DiskContext,
+                fence: u32,
+            ) -> Result[(), Error] waits {
+                let mut pack = failure_result_from_rep(manifest.disk_read_paged_file(
+                    directory,
+                    name,
+                    67108864,
+                ))?
+                pack[88] = pack[88] ^ 1u8
+                failure_result_from_rep(manifest.disk_write_synced(directory, name, pack))?
+                seal_page_manifest_file(mut raw, context, fence)
+            },
+        )
         match refused {
-            Error(Corrupt(Fault(file: file, offset: at, why: Checksum))) if file == name && at ==
-                72 => (),
+            Error(
+                Corrupt(Fault(file: file, offset: at, why: Checksum)),
+            ) if file == name && at == 72 => (),
             _ => fail(
-                "L-IX catch-up: a checkpoint under the export lease reads back the pack it wrote"),
+                "L-IX catch-up: a checkpoint under the export lease reads back the pack it wrote",
+            ),
         }
         let _ = deploy_result(checkpoint(mut db))?
         if !lcu_follow(mut db, scratch, exported.dir, attempt, mut source, mut staged)? {
@@ -606,14 +759,19 @@ fn lcu_case(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, rounds: String
     if let SettledLeaf = damage {
         let leaf = lcu_import_leaf(db)?
         let name = deploy_result(failure_result_from_rep(manifest.paged_pack_path(leaf.pack)))?
-        let mut raw = deploy_result(
-            failure_result_from_rep(manifest.disk_read_paged_file(directory, name, 67108864)))?
+        let mut raw = deploy_result(failure_result_from_rep(manifest.disk_read_paged_file(
+            directory,
+            name,
+            67108864,
+        )))?
         let flipped = leaf.offset + 16 + int.widen(leaf.len) - 1
         raw[flipped] = raw[flipped] ^ 1u8
         deploy_result(failure_result_from_rep(manifest.disk_write_synced(directory, name, raw)))?
         let _ = crash_apply(mut db, attempt, digest)?
         let in_place = match manifest.disk_index_get(
-            manifest.pack_locations(disk_state(db).packs).frames, leaf.stamp) {
+            manifest.pack_locations(disk_state(db).packs).frames,
+            leaf.stamp,
+        ) {
             Some(kept) => kept.place == leaf,
             None => false,
         }
@@ -623,17 +781,24 @@ fn lcu_case(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, rounds: String
         trust_opt_out("catchup/settled-leaf", mut db)
         deploy_result(close(take db))?
         match open_funded(tasks, directory, c, r, options) {
-            Error(Corrupt(Fault(file: file, offset: at, why: Checksum))) if file == name && at ==
-                leaf.offset => return Ok(()),
+            Error(
+                Corrupt(Fault(file: file, offset: at, why: Checksum)),
+            ) if file == name && at == leaf.offset => return Ok(()),
             _ => fail("L-IX catch-up: open's AP21 finds the damaged settled pack"),
         }
     }
     let _ = crash_apply(mut db, attempt, digest)?
-    lcu_check(db, if untouched {
-        lcu_untouched_model()
-    } else {
-        clone(model)
-    }, by_v, by_id, unique)?
+    lcu_check(
+        db,
+        if untouched {
+            lcu_untouched_model()
+        } else {
+            clone(model)
+        },
+        by_v,
+        by_id,
+        unique,
+    )?
     if untouched {
         if built != 3 || !deploy_result(lcu_public(db, by_v))? {
             fail("L-IX catch-up: three untouched rounds finish OLD's by_v")
@@ -646,11 +811,17 @@ fn lcu_case(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, rounds: String
     }
     deploy_result(close(take db))?
     let reopened = deploy_result(open_funded(tasks, directory, c, r, options))?
-    lcu_check(reopened, if untouched {
-        lcu_untouched_model()
-    } else {
-        model
-    }, by_v, by_id, unique)?
+    lcu_check(
+        reopened,
+        if untouched {
+            lcu_untouched_model()
+        } else {
+            model
+        },
+        by_v,
+        by_id,
+        unique,
+    )?
     if untouched {
         let held_ix: Option[Index[u64, u64, u64, ()]] = clone(moved_ix)
         let Some(ix) = held_ix else {
@@ -662,8 +833,12 @@ fn lcu_case(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, rounds: String
 }
 
 @test
-fn test_index_catch_up_law(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    DeployError] waits {
+fn test_index_catch_up_law(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
     for seed in 0u64 .. 3 {
         lcu_case(d, c, r, tasks, seed * 7919 + 1, "ss", false, false, false, false, Undamaged)?
         lcu_case(d, c, r, tasks, seed * 7919 + 2, "scs", true, false, false, false, Undamaged)?
@@ -678,8 +853,12 @@ fn test_index_catch_up_law(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
 }
 
 @test
-fn test_round_export_mismatch_releases_import(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
-    (), DeployError] waits {
+fn test_round_export_mismatch_releases_import(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
     let directory = disk_test_directory(d)
     let scratch = disk_test_directory(d)
     let options = lcu_crash_options()
@@ -702,12 +881,19 @@ fn test_round_export_mismatch_releases_import(d: Dir, c: Clock, r: Random, tasks
     let _ = copy_export_tail(take tail, exported)?
     let _ = catch_up_export(exported, mut source, mut staged)?
     let next_round = validate_round(exported)?
-    let (take header, take ops) = transfer.round_changes(
-        transfer_result(transfer.read_round(exported))?)
+    let (
+        take header,
+        take ops,
+    ) = transfer.round_changes(transfer_result(transfer.read_round(exported))?)
     let mut stale = take header
     stale.to = clone(stale.from)
-    transfer_result(
-        transfer.write_round(exported, 1, store_key_to_rep(identity(db)), take stale, ops))?
+    transfer_result(transfer.write_round(
+        exported,
+        1,
+        store_key_to_rep(identity(db)),
+        take stale,
+        ops,
+    ))?
     let checked = validate_round(exported)?
     match apply_round(mut db, take checked) {
         Error(ExportMismatch) => (),
@@ -758,11 +944,14 @@ fn lcu_crash_options() -> OpenPlan {
 fn lcu_crash_model() -> List[Option[u64]] {
     let mut model: List[Option[u64]] = list.new()
     for k in 0u64 .. LCU_CRASH_ROWS + 8 {
-        list.push(mut model, if k < LCU_CRASH_ROWS {
-            Some(3 * k)
-        } else {
-            None
-        })
+        list.push(
+            mut model,
+            if k < LCU_CRASH_ROWS {
+                Some(3 * k)
+            } else {
+                None
+            },
+        )
     }
     let mut next_value = LCU_CRASH_FIRST
     let mut state = LCU_CRASH_SEED
@@ -782,13 +971,17 @@ fn lcu_crash_init(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error
     stage_activation(mut staging, 1u64, None, description, std.codec.of_bytes(), description)?
     install_activation(mut db, take staging)?
     let t = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
-    let filled = run(mut db, None, copy_env(t), fn(mut tx: Tx, rows_table: Table[u64, u64]) ->
-        Result[(), Error] {
-        for k in 0u64 .. LCU_CRASH_ROWS {
-            put(mut tx, rows_table, k, 3 * k)?
-        }
-        Ok(())
-    })?
+    let filled = run(
+        mut db,
+        None,
+        copy_env(t),
+        fn(mut tx: Tx, rows_table: Table[u64, u64]) -> Result[(), Error] {
+            for k in 0u64 .. LCU_CRASH_ROWS {
+                put(mut tx, rows_table, k, 3 * k)?
+            }
+            Ok(())
+        },
+    )?
     let Committed(_) = take filled else {
         return Error(MigrationFault)
     }
@@ -800,11 +993,14 @@ fn lcu_crash_run(mut db: Db, d: Dir, c: Clock, tasks: Tasks) -> Result[(), Deplo
     let t = deploy_result(table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))?
     let mut model: List[Option[u64]] = list.new()
     for k in 0u64 .. LCU_CRASH_ROWS + 8 {
-        list.push(mut model, if k < LCU_CRASH_ROWS {
-            Some(3 * k)
-        } else {
-            None
-        })
+        list.push(
+            mut model,
+            if k < LCU_CRASH_ROWS {
+                Some(3 * k)
+            } else {
+                None
+            },
+        )
     }
     let attempt = install_fixture_bytes(16u64, 7u8)
     let (scratch, _) = crash_install_prepared(mut db, d, c, tasks, attempt)?
@@ -837,8 +1033,15 @@ fn lcu_crash_write(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Erro
 }
 
 // The "catch-up" crash scenario's phases (disk_crash_main).
-fn lcu_crash_phase(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout,
-    phase: String) -> Result[(), Exit] waits {
+fn lcu_crash_phase(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    argv: Args,
+    out: Stdout,
+    phase: String,
+) -> Result[(), Exit] waits {
     if phase == "init" {
         lcu_crash_init(d, c, r, tasks) ?=> |_| Exit(status: 81u8)
         return Ok(())
@@ -894,8 +1097,13 @@ fn lcu_crash_state(mut db: Db) -> Result[Option[u32], Error] waits {
     Ok(Some(by_v))
 }
 
-fn lcu_crash_read(d: Dir, c: Clock, r: Random, tasks: Tasks, required_new: bool) -> Result[bool,
-    Error] waits {
+fn lcu_crash_read(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    required_new: bool,
+) -> Result[bool, Error] waits {
     let mut db = open_funded(tasks, d, c, r, lcu_crash_options())?
     let installed = lcu_crash_state(mut db)?
     trust_store(mut db)?
@@ -919,8 +1127,12 @@ fn lcu_crash_read(d: Dir, c: Clock, r: Random, tasks: Tasks, required_new: bool)
 // EV-6(a,b). The first source row read an existing org and the second read
 // a missing org. Neither source row changes between the export and the cut.
 @test
-fn test_prepared_hop_lookup_changes(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    DeployError] waits {
+fn test_prepared_hop_lookup_changes(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
     let directory = disk_test_directory(d)
     let scratch = disk_test_directory(d)
     let options = disk_crash_options("install")
@@ -929,17 +1141,29 @@ fn test_prepared_hop_lookup_changes(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     let (orgs, users) = deploy_result(rd_rows_before(mut old))?
     let mut initial = deploy_result(finish_migration(db, take old))?
     let description = install_fixture_bytes(32, 65)
-    deploy_result(
-        stage_activation(mut initial, 1, None, description, std.codec.of_bytes(), description))?
+    deploy_result(stage_activation(
+        mut initial,
+        1,
+        None,
+        description,
+        std.codec.of_bytes(),
+        description,
+    ))?
     deploy_result(install_activation(mut db, take initial))?
     deploy_result(ev_put(mut db, orgs, 1, 100))?
-    let Committed(_) = deploy_result(run(mut db, None, copy_env(users), fn(mut tx: Tx, t: Table[u64,
-        EvOne]) -> Result[(), Error] {
-        for k in 0u64 .. LCU_ROWS {
-            put(mut tx, t, k, EvOne(a: 1 + k % 2))?
-        }
-        Ok(())
-    }))? else {
+    let Committed(
+        _,
+    ) = deploy_result(run(
+        mut db,
+        None,
+        copy_env(users),
+        fn(mut tx: Tx, t: Table[u64, EvOne]) -> Result[(), Error] {
+            for k in 0u64 .. LCU_ROWS {
+                put(mut tx, t, k, EvOne(a: 1 + k % 2))?
+            }
+            Ok(())
+        },
+    ))? else {
         fail("EV-6: source rows refused")
     }
     let attempt = install_fixture_bytes(16, 95)
@@ -949,14 +1173,19 @@ fn test_prepared_hop_lookup_changes(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     let mut limited = deploy_result(declare_export(source))?
     let _ = deploy_result(rd_evolved_capped(mut limited))?
     match finish_export_declaration(source, take limited, install_fixture_bytes(32, 99)) {
-        Error(ValidationFailed(line)) if string.starts_with(line, "SE304 rows:") && string.contains(
-            line, "source key 0000000000000000") => (),
+        Error(
+            ValidationFailed(line),
+        ) if string.starts_with(line, "SE304 rows:")
+            && string.contains(line, "source key 0000000000000000") => (),
         _ => fail("EV-6: the hop's lookup limit did not name the failing source key"),
     }
     let mut declaration = deploy_result(declare_export(source))?
     let _ = deploy_result(rd_evolved(mut declaration))?
-    let mut staged = deploy_result(
-        finish_export_declaration(source, take declaration, install_fixture_bytes(32, 4)))?
+    let mut staged = deploy_result(finish_export_declaration(
+        source,
+        take declaration,
+        install_fixture_bytes(32, 4),
+    ))?
     let digest = lcu_ship(mut db, mut source, staged, exported.dir)?
     deploy_result(ev_put(mut db, orgs, 1, 22))?
     deploy_result(ev_put(mut db, orgs, 1, 23))?
@@ -969,11 +1198,16 @@ fn test_prepared_hop_lookup_changes(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     if over.applied || over.dirty != LCU_ROWS || over.fan_in != LCU_ROWS / 2 {
         fail("EV-11: the budget must count readers of a hit and a miss before running the hop")
     }
-    let weighted_key = deploy_result(failure_result_from_rep(catalog.logical_key(orgs.id,
-        deploy_result(failure_result_from_rep(catalog.encode_key(orgs.key, 1u64)))?)))?
-    if !list.any(over.readers, scoped fn(entry: (Bytes, u64)) -> bool {
-        entry.0 == weighted_key && entry.1 == LCU_ROWS
-    }) {
+    let weighted_key = deploy_result(failure_result_from_rep(catalog.logical_key(
+        orgs.id,
+        deploy_result(failure_result_from_rep(catalog.encode_key(orgs.key, 1u64)))?,
+    )))?
+    if !list.any(
+        over.readers,
+        scoped fn(entry: (Bytes, u64)) -> bool {
+            entry.0 == weighted_key && entry.1 == LCU_ROWS
+        },
+    ) {
         fail("EV-11: the hot key's weight must include both of its writes")
     }
     let followed = catch_up_rows(exported.dir, mut source, mut staged, Some(LCU_ROWS))?
@@ -983,10 +1217,17 @@ fn test_prepared_hop_lookup_changes(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     let checked = validate_round(exported.dir)?
     let _ = apply_round(mut db, take checked)?
     let request = Cutover(attempt: take attempt, digest: digest, deadline: 18446744073709551615u64)
-    let _ = perform_cutover(mut db, request, 1, description, std.codec.of_bytes(),
-        install_target_value, scoped fn() -> bool {
-        true
-    })?
+    let _ = perform_cutover(
+        mut db,
+        request,
+        1,
+        description,
+        std.codec.of_bytes(),
+        install_target_value,
+        scoped fn() -> bool {
+            true
+        },
+    )?
     deploy_result(ev6_literal_rows(mut db))?
     deploy_result(close(take db))?
     let mut reopened = deploy_result(open_funded(tasks, directory, c, r, options))?
@@ -1002,11 +1243,15 @@ fn ev6_literal_rows(mut db: Db) -> Result[(), Error] waits {
         let Some(row) = get(rd, at, rows, k)? else {
             fail("EV-6: source row missing after install")
         }
-        if row.a != 1 + k % 2 || row.b != (if k % 2 == 0 {
-            23u64
-        } else {
-            41u64
-        }) {
+        if row.a != 1 + k % 2
+            || row.b
+                != (
+                    if k % 2 == 0 {
+                        23u64
+                    } else {
+                        41u64
+                    }
+                ) {
             fail("EV-6: installed hop differs from the literal fold at the cut")
         }
     }
@@ -1020,12 +1265,20 @@ type Ev6Tables: shareable + send {
 }
 
 fn ev6_tables(mut d: Declare) -> Result[Ev6Tables, Error] {
-    Ok(Ev6Tables(users: ev4_named(mut d, "users")?, orgs: ev4_named(mut d, "orgs")?,
-        plans: ev4_named(mut d, "plans")?))
+    Ok(Ev6Tables(
+        users: ev4_named(mut d, "users")?,
+        orgs: ev4_named(mut d, "orgs")?,
+        plans: ev4_named(mut d, "plans")?,
+    ))
 }
 
-fn ev6_seed_row(mut out: Seed, mut reading: Lookup, env: (Ev6Tables, Target[u64, u64]), _user: u64,
-    take org: u64) -> Result[(), Error] {
+fn ev6_seed_row(
+    mut out: Seed,
+    mut reading: Lookup,
+    env: (Ev6Tables, Target[u64, u64]),
+    _user: u64,
+    take org: u64,
+) -> Result[(), Error] {
     let Some(plan_id) = look_table(mut reading, env.0.orgs, org)? else {
         return Ok(())
     }
@@ -1042,8 +1295,15 @@ fn ev6_seed(mut d: Declare) -> Result[Table[u64, u64], Error] {
     list.push(mut owned, owns(filled))
     let mut named = rd_one(reads_table(base.orgs))
     list.push(mut named, reads_table(base.plans))
-    seed_from(mut d, "org-prices", base.users, owned, read_list(2, named), (clone(base), filled),
-        code.describe(ev6_seed_row))?
+    seed_from(
+        mut d,
+        "org-prices",
+        base.users,
+        owned,
+        read_list(2, named),
+        (clone(base), filled),
+        code.describe(ev6_seed_row),
+    )?
     ev4_named(mut d, "prices")
 }
 
@@ -1087,8 +1347,15 @@ fn ev6_seed_expected(mut db: Db, expected: Map[u64, u64]) -> Result[(), Error] w
     Ok(())
 }
 
-fn ev6_round(mut db: Db, scratch: Dir, d: Dir, attempt: Bytes, mut source: Preparation,
-    mut staged: StagedMigration, dirty: u64) -> Result[(), DeployError] waits {
+fn ev6_round(
+    mut db: Db,
+    scratch: Dir,
+    d: Dir,
+    attempt: Bytes,
+    mut source: Preparation,
+    mut staged: StagedMigration,
+    dirty: u64,
+) -> Result[(), DeployError] waits {
     let Tail(take tail) = advance_export(mut db, scratch, attempt)? else {
         fail("EV-6: a point write reset the build")
     }
@@ -1102,8 +1369,12 @@ fn ev6_round(mut db: Db, scratch: Dir, d: Dir, attempt: Bytes, mut source: Prepa
 }
 
 @test
-fn test_prepared_nested_seed_under_writes(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    DeployError] waits {
+fn test_prepared_nested_seed_under_writes(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
     let directory = disk_test_directory(d)
     let scratch = disk_test_directory(d)
     let options = disk_crash_options("install")
@@ -1112,31 +1383,43 @@ fn test_prepared_nested_seed_under_writes(d: Dir, c: Clock, r: Random, tasks: Ta
     let t = deploy_result(ev6_tables(mut old))?
     let mut initial = deploy_result(finish_migration(db, take old))?
     let description = install_fixture_bytes(32, 65)
-    deploy_result(
-        stage_activation(mut initial, 1, None, description, std.codec.of_bytes(), description))?
+    deploy_result(stage_activation(
+        mut initial,
+        1,
+        None,
+        description,
+        std.codec.of_bytes(),
+        description,
+    ))?
     deploy_result(install_activation(mut db, take initial))?
-    let Committed(_) = deploy_result(run(mut db, None, copy_env(t), fn(mut tx, e) -> Result[(),
-        Error] {
-        for k in 0u64 .. LCU_ROWS {
-            let org = match k {
-                0u64 => 1u64,
-                1u64 => 2u64,
-                2u64 => 3u64,
-                3u64 => 4u64,
-                4u64 => 1u64,
-                5u64 => 2u64,
-                _ => 9u64,
+    let Committed(
+        _,
+    ) = deploy_result(run(
+        mut db,
+        None,
+        copy_env(t),
+        fn(mut tx, e) -> Result[(), Error] {
+            for k in 0u64 .. LCU_ROWS {
+                let org = match k {
+                    0u64 => 1u64,
+                    1u64 => 2u64,
+                    2u64 => 3u64,
+                    3u64 => 4u64,
+                    4u64 => 1u64,
+                    5u64 => 2u64,
+                    _ => 9u64,
+                }
+                put(mut tx, e.users, k, org)?
             }
-            put(mut tx, e.users, k, org)?
-        }
-        for org in 1u64 .. 10 {
-            if org != 3 {
-                put(mut tx, e.orgs, org, org * 10)?
+            for org in 1u64 .. 10 {
+                if org != 3 {
+                    put(mut tx, e.orgs, org, org * 10)?
+                }
+                put(mut tx, e.plans, org * 10, org * 100)?
             }
-            put(mut tx, e.plans, org * 10, org * 100)?
-        }
-        put(mut tx, e.plans, 21, 210)
-    }))? else {
+            put(mut tx, e.plans, 21, 210)
+        },
+    ))? else {
         fail("EV-6: seed fixture was refused")
     }
     let attempt = install_fixture_bytes(16, 95)
@@ -1164,8 +1447,11 @@ fn test_prepared_nested_seed_under_writes(d: Dir, c: Clock, r: Random, tasks: Ta
     }
     let mut declared = deploy_result(declare_export(source))?
     let _ = deploy_result(ev6_seed(mut declared))?
-    let mut staged = deploy_result(
-        finish_export_declaration(source, take declared, install_fixture_bytes(32, 4)))?
+    let mut staged = deploy_result(finish_export_declaration(
+        source,
+        take declared,
+        install_fixture_bytes(32, 4),
+    ))?
     // Lose the unfinished suffix of the child's first pass. Opening the same
     // head and image restores its completed prefix without replacing those pages.
     let mut files: List[std.dir.Entry] = list.new()
@@ -1185,8 +1471,11 @@ fn test_prepared_nested_seed_under_writes(d: Dir, c: Clock, r: Random, tasks: Ta
     source = open_export_funded(exported.dir, c, attempt, options)?
     let mut restarted = deploy_result(declare_export(source))?
     let _ = deploy_result(ev6_seed(mut restarted))?
-    staged = deploy_result(
-        finish_export_declaration(source, take restarted, install_fixture_bytes(32, 4)))?
+    staged = deploy_result(finish_export_declaration(
+        source,
+        take restarted,
+        install_fixture_bytes(32, 4),
+    ))?
     let restored = host.stat(exported.dir, saved_pages[0]) ?=> |e| Scratch(Io(e))
     if saved.inode != restored.inode || saved.modified_ns != restored.modified_ns {
         fail("EV-6: restarting at the same head and image rewrote a completed source page")
@@ -1202,28 +1491,36 @@ fn test_prepared_nested_seed_under_writes(d: Dir, c: Clock, r: Random, tasks: Ta
     let _ = copy_export_tail(take conflicting, exported.dir)?
     let detail = "source keys 0000000000000000 and 0000000000000001, target key 000000000000000a"
     match catch_up_rows(exported.dir, mut source, mut staged, None) {
-        Error(Store(ValidationFailed(line))) if string.starts_with(line, "SE303 prices:") &&
-            string.contains(line, detail) => (),
+        Error(
+            Store(ValidationFailed(line)),
+        ) if string.starts_with(line, "SE303 prices:") && string.contains(line, detail) => (),
         _ => fail("EV-6: a conflicting rerun did not identify the writers and target"),
     }
     let clashing = open_export_funded(exported.dir, c, attempt, options)?
     let mut full_conflict = deploy_result(declare_export(clashing))?
     let _ = deploy_result(ev6_seed(mut full_conflict))?
     match finish_export_declaration(clashing, take full_conflict, install_fixture_bytes(32, 4)) {
-        Error(ValidationFailed(line)) if string.starts_with(line, "SE303 prices:") &&
-            string.contains(line, detail) => (),
+        Error(
+            ValidationFailed(line),
+        ) if string.starts_with(line, "SE303 prices:") && string.contains(line, detail) => (),
         _ => fail("EV-6: a conflicting first pass did not identify the writers and target"),
     }
     deploy_result(ev_put(mut db, t.orgs, 2, 20))?
     // Exceed the journal share with distinct writes. A full export must bind the
     // dependency sets to the renewed head, including the source's new org.
-    let Committed(_) = deploy_result(run(mut db, None, copy_env(t), fn(mut tx, e) -> Result[(),
-        Error] {
-        for k in 1000u64 .. 1500u64 {
-            put(mut tx, e.plans, k, k)?
-        }
-        put(mut tx, e.users, 3u64, 5u64)
-    }))? else {
+    let Committed(
+        _,
+    ) = deploy_result(run(
+        mut db,
+        None,
+        copy_env(t),
+        fn(mut tx, e) -> Result[(), Error] {
+            for k in 1000u64 .. 1500u64 {
+                put(mut tx, e.plans, k, k)?
+            }
+            put(mut tx, e.users, 3u64, 5u64)
+        },
+    ))? else {
         fail("EV-6: renewal writes refused")
     }
     let Full(take renewed) = advance_export(mut db, scratch, attempt)? else {
@@ -1233,8 +1530,11 @@ fn test_prepared_nested_seed_under_writes(d: Dir, c: Clock, r: Random, tasks: Ta
     source = open_export_funded(exported.dir, c, attempt, options)?
     let mut after_renewal = deploy_result(declare_export(source))?
     let _ = deploy_result(ev6_seed(mut after_renewal))?
-    staged = deploy_result(
-        finish_export_declaration(source, take after_renewal, install_fixture_bytes(32, 4)))?
+    staged = deploy_result(finish_export_declaration(
+        source,
+        take after_renewal,
+        install_fixture_bytes(32, 4),
+    ))?
     let digest = lcu_ship(mut db, mut source, staged, exported.dir)?
     // (a,b,c,f,g,h) A and B exchange targets, C's miss becomes a hit and
     // D's new org vanishes. The 3,994 readers of plan 90 span multiple pages.
@@ -1268,10 +1568,17 @@ fn test_prepared_nested_seed_under_writes(d: Dir, c: Clock, r: Random, tasks: Ta
     ev6_round(mut db, scratch, exported.dir, attempt, mut source, mut staged, 0u64)?
     let expected = deploy_result(ev6_fold(db, t))?
     let request = Cutover(attempt: take attempt, digest: digest, deadline: 18446744073709551615u64)
-    let _ = perform_cutover(mut db, request, 1, description, std.codec.of_bytes(),
-        install_target_value, scoped fn() -> bool {
-        true
-    })?
+    let _ = perform_cutover(
+        mut db,
+        request,
+        1,
+        description,
+        std.codec.of_bytes(),
+        install_target_value,
+        scoped fn() -> bool {
+            true
+        },
+    )?
     deploy_result(ev6_seed_expected(mut db, expected))?
     deploy_result(close(take db))?
     let mut reopened = deploy_result(open_funded(tasks, directory, c, r, options))?
@@ -1280,8 +1587,12 @@ fn test_prepared_nested_seed_under_writes(d: Dir, c: Clock, r: Random, tasks: Ta
 }
 
 @test
-fn test_prepared_retained_variant_inserted_after_export(d: Dir, c: Clock, r: Random,
-    tasks: Tasks) -> Result[(), DeployError] waits {
+fn test_prepared_retained_variant_inserted_after_export(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
     let directory = disk_test_directory(d)
     let scratch = disk_test_directory(d)
     let options = disk_crash_options("install")
@@ -1291,22 +1602,43 @@ fn test_prepared_retained_variant_inserted_after_export(d: Dir, c: Clock, r: Ran
     let other_rows = deploy_result(ev4_named(mut old, "other"))?
     let mut initial = deploy_result(finish_migration(db, take old))?
     let description = install_fixture_bytes(32, 65)
-    deploy_result(
-        stage_activation(mut initial, 1, None, description, std.codec.of_bytes(), description))?
+    deploy_result(stage_activation(
+        mut initial,
+        1,
+        None,
+        description,
+        std.codec.of_bytes(),
+        description,
+    ))?
     deploy_result(install_activation(mut db, take initial))?
     // A one-row tail on an otherwise empty store renews the export. Keep the
     // validated table empty and give OLD enough unrelated rows for a tail.
-    let Committed(_) = deploy_result(run(mut db, None, other_rows, fn(mut tx, t) -> Result[(),
-        Error] {
-        for k in 0u64 .. 1024u64 {
-            put(mut tx, t, k, k)?
-        }
-        Ok(())
-    }))? else {
+    let Committed(
+        _,
+    ) = deploy_result(run(
+        mut db,
+        None,
+        other_rows,
+        fn(mut tx, t) -> Result[(), Error] {
+            for k in 0u64 .. 1024u64 {
+                put(mut tx, t, k, k)?
+            }
+            Ok(())
+        },
+    ))? else {
         fail("the unrelated rows were refused")
     }
-    let old_rows = deploy_result(table(mut db, "accounts", std.codec.key_u64(), std.codec.make(
-        code.describe(tag_put), code.describe(tag_take), code.describe(tag_schema), 12)))?
+    let old_rows = deploy_result(table(
+        mut db,
+        "accounts",
+        std.codec.key_u64(),
+        std.codec.make(
+            code.describe(tag_put),
+            code.describe(tag_take),
+            code.describe(tag_schema),
+            12,
+        ),
+    ))?
     let attempt = install_fixture_bytes(16, 95)
     let first = begin_export_copy(mut db, scratch, clone(attempt), 1)?
     let exported = export_copy(take first)?
@@ -1315,8 +1647,11 @@ fn test_prepared_retained_variant_inserted_after_export(d: Dir, c: Clock, r: Ran
     enable_evolution_validation(mut declaration)
     deploy_result(ev_cut(mut declaration))?
     let _ = deploy_result(ev4_named(mut declaration, "other"))?
-    let mut staged = deploy_result(
-        finish_export_declaration(source, take declaration, install_fixture_bytes(32, 4)))?
+    let mut staged = deploy_result(finish_export_declaration(
+        source,
+        take declaration,
+        install_fixture_bytes(32, 4),
+    ))?
     deploy_result(validate_export_migration(source, staged))?
     let _ = lcu_ship(mut db, mut source, staged, exported.dir)?
     deploy_result(ev_put(mut db, old_rows, 2u64, Marked(5u64)))?
@@ -1325,8 +1660,9 @@ fn test_prepared_retained_variant_inserted_after_export(d: Dir, c: Clock, r: Ran
     }
     let _ = copy_export_tail(take tail, exported.dir)?
     match catch_up_rows(exported.dir, mut source, mut staged, None) {
-        Error(Store(ValidationFailed(line))) if line ==
-            "table accounts refused 1 of 1 rows, first key 0x0000000000000002" => (),
+        Error(
+            Store(ValidationFailed(line)),
+        ) if line == "table accounts refused 1 of 1 rows, first key 0x0000000000000002" => (),
         _ => fail("catch-up accepted the variant OLD inserted into the empty table"),
     }
     match deploy_result(get(deploy_result(reader(db, 0u64))?, snapshot(db), old_rows, 2u64))? {
@@ -1337,8 +1673,12 @@ fn test_prepared_retained_variant_inserted_after_export(d: Dir, c: Clock, r: Ran
 }
 
 @test
-fn test_prepared_unique_lookup_demoted(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    DeployError] waits {
+fn test_prepared_unique_lookup_demoted(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
     let dir = disk_test_directory(d)
     let scratch = disk_test_directory(d)
     let mut options = disk_crash_options("install")
@@ -1348,17 +1688,29 @@ fn test_prepared_unique_lookup_demoted(d: Dir, c: Clock, r: Random, tasks: Tasks
     let base = deploy_result(rd_base(mut old))?
     let mut initial = deploy_result(finish_migration(db, take old))?
     let description = install_fixture_bytes(32, 65)
-    deploy_result(
-        stage_activation(mut initial, 1, None, description, std.codec.of_bytes(), description))?
+    deploy_result(stage_activation(
+        mut initial,
+        1,
+        None,
+        description,
+        std.codec.of_bytes(),
+        description,
+    ))?
     deploy_result(install_activation(mut db, take initial))?
     deploy_result(ev_put(mut db, base.orgs, 1, 100))?
-    let Committed(_) = deploy_result(run(mut db, None, copy_env(base.users), fn(mut tx, users) ->
-        Result[(), Error] {
-        for user in 0u64 .. LCU_ROWS {
-            put(mut tx, users, user, 1u64)?
-        }
-        Ok(())
-    }))? else {
+    let Committed(
+        _,
+    ) = deploy_result(run(
+        mut db,
+        None,
+        copy_env(base.users),
+        fn(mut tx, users) -> Result[(), Error] {
+            for user in 0u64 .. LCU_ROWS {
+                put(mut tx, users, user, 1u64)?
+            }
+            Ok(())
+        },
+    ))? else {
         fail("unique lookup fixture refused")
     }
     let attempt = install_fixture_bytes(16, 95)
@@ -1367,8 +1719,11 @@ fn test_prepared_unique_lookup_demoted(d: Dir, c: Clock, r: Random, tasks: Tasks
     let mut source = open_export_funded(exported.dir, c, attempt, options)?
     let mut decl = deploy_result(declare_export(source))?
     let _ = deploy_result(rd_unique(mut decl))?
-    let mut staged = deploy_result(
-        finish_export_declaration(source, take decl, install_fixture_bytes(32, 4)))?
+    let mut staged = deploy_result(finish_export_declaration(
+        source,
+        take decl,
+        install_fixture_bytes(32, 4),
+    ))?
     let _ = lcu_ship(mut db, mut source, staged, exported.dir)?
     deploy_result(rebuild_index(mut db, base.by_tier))?
     let Tail(take tail) = advance_export(mut db, scratch, attempt)? else {

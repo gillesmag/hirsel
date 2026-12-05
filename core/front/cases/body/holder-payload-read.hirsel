@@ -122,12 +122,29 @@ fn resource_read() -> u64 {
 }
 
 fn positive() -> bool {
-    deep_grow() == 12u64 && counted_field() == 6u64 && temporary_field() == 8u64 &&
-        temporary_index() == 2u64 && deep_run() == 5i64 && mixed_run() == 7i64 && set_run() ==
-        1u64 && f() == 6i64 && g_run() == 7u64 && h_run() == 11u64 && grow_run() == 19u64 && go() ==
-        3i64 && calculator() == 10i64 && counted() == 24i64 && nested() == 9i64 && fields() ==
-        456u64 && explicit() == 3u64 && borrowed() == 8u64 && temporary() == 6i64 && matched() ==
-        123u64 && tupled() == 42u64 && resource_read() == 18u64 && recursive_box_update() == 0
+    deep_grow() == 12u64
+        && counted_field() == 6u64
+        && temporary_field() == 8u64
+        && temporary_index() == 2u64
+        && deep_run() == 5i64
+        && mixed_run() == 7i64
+        && set_run() == 1u64
+        && f() == 6i64
+        && g_run() == 7u64
+        && h_run() == 11u64
+        && grow_run() == 19u64
+        && go() == 3i64
+        && calculator() == 10i64
+        && counted() == 24i64
+        && nested() == 9i64
+        && fields() == 456u64
+        && explicit() == 3u64
+        && borrowed() == 8u64
+        && temporary() == 6i64
+        && matched() == 123u64
+        && tupled() == 42u64
+        && resource_read() == 18u64
+        && recursive_box_update() == 0
 }
 
 fn go() -> i64 {

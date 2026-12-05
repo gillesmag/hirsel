@@ -36,9 +36,13 @@ fn helpers_map_nested_lists() -> bool {
     list.truncate(mut two, 2)
     list.push(mut xs, take two)
     let mut ys: List[u64] = list.with_capacity(3)
-    list.map(mut ys, xs, fn(row: List[u64]) -> u64 {
-        list.len(row)
-    })
+    list.map(
+        mut ys,
+        xs,
+        fn(row: List[u64]) -> u64 {
+            list.len(row)
+        },
+    )
     list.len(xs) == 3 && list.len(ys) == 3 && list.capacity(ys) == 3 && digits(ys) == 542
 }
 
@@ -49,11 +53,15 @@ fn helpers_try_map_success() -> bool {
     list.push(mut xs, string.from("abc"))
     list.push(mut xs, string.from("de"))
     let mut ys: List[String] = list.with_capacity(2)
-    result.unwrap(list.try_map(mut ys, xs, fn(s: String) -> Result[String, u64] {
-        let mut t = string.from(s)
-        string.push(mut t, "!")
-        Ok(take t)
-    }))
+    result.unwrap(list.try_map(
+        mut ys,
+        xs,
+        fn(s: String) -> Result[String, u64] {
+            let mut t = string.from(s)
+            string.push(mut t, "!")
+            Ok(take t)
+        },
+    ))
     list.len(ys) == 2 && list.capacity(ys) == 2 && ys[0] == "abc!" && ys[1] == "de!"
 }
 
@@ -65,18 +73,22 @@ fn helpers_try_map_first_error() -> bool {
     let mut seen: u64 = 0
     let mut ys: List[String] = list.new()
     list.push(mut ys, string.from("prefix"))
-    let r = list.try_map(mut ys, xs, scoped fn(x: u64) -> Result[String, String] {
-        seen = seen * 10 + x
-        let candidate: Result[u64, String] = if x == 2 {
-            Error(string.from("first"))
-        } else if x == 4 {
-            Error(string.from("second"))
-        } else {
-            Ok(x)
-        }
-        let _ = candidate?
-        Ok(string.from("mapped"))
-    })
+    let r = list.try_map(
+        mut ys,
+        xs,
+        scoped fn(x: u64) -> Result[String, String] {
+            seen = seen * 10 + x
+            let candidate: Result[u64, String] = if x == 2 {
+                Error(string.from("first"))
+            } else if x == 4 {
+                Error(string.from("second"))
+            } else {
+                Ok(x)
+            }
+            let _ = candidate?
+            Ok(string.from("mapped"))
+        },
+    )
     match r {
         Ok(_) => false,
         Error(e) => e == "first" && seen == 12 && list.len(ys) == 1 && ys[0] == "prefix",
@@ -87,25 +99,37 @@ fn helpers_try_map_first_error() -> bool {
 // expect: run helpers_map_capacity_before_callback() = fail Capacity
 fn helpers_map_capacity_before_callback() -> bool {
     let xs = five(1, 2, 3, 4, 5)
-    result.unwrap(bound bytes 0 {
-        let mut ys: List[u64] = list.new()
-        list.map(mut ys, xs, fn(x: u64) -> u64 {
-            fail("list.map called before reserving")
-        })
-        false
-    })
+    result.unwrap(
+        bound bytes 0 {
+            let mut ys: List[u64] = list.new()
+            list.map(
+                mut ys,
+                xs,
+                fn(x: u64) -> u64 {
+                    fail("list.map called before reserving")
+                },
+            )
+            false
+        },
+    )
 }
 
 // expect: run helpers_try_map_capacity_before_callback() = fail Capacity
 fn helpers_try_map_capacity_before_callback() -> bool {
     let xs = five(1, 2, 3, 4, 5)
-    result.unwrap(bound bytes 0 {
-        let mut ys: List[u64] = list.new()
-        let _ = list.try_map(mut ys, xs, fn(x: u64) -> Result[u64, u64] {
-            fail("list.try_map called before reserving")
-        })
-        false
-    })
+    result.unwrap(
+        bound bytes 0 {
+            let mut ys: List[u64] = list.new()
+            let _ = list.try_map(
+                mut ys,
+                xs,
+                fn(x: u64) -> Result[u64, u64] {
+                    fail("list.try_map called before reserving")
+                },
+            )
+            false
+        },
+    )
 }
 
 // The empty input supplies no callback argument to any helper.
@@ -117,18 +141,30 @@ fn helpers_empty() -> bool {
     }
     list.retain(mut xs, pred)
     let mut ys: List[u64] = list.new()
-    list.map(mut ys, xs, fn(x: u64) -> u64 {
-        fail("list.map called on an empty list")
-    })
+    list.map(
+        mut ys,
+        xs,
+        fn(x: u64) -> u64 {
+            fail("list.map called on an empty list")
+        },
+    )
     let mut zs: List[u64] = list.new()
-    result.unwrap(list.try_map(mut zs, xs, fn(x: u64) -> Result[u64, u64] {
-        fail("list.try_map called on an empty list")
-    }))
+    result.unwrap(list.try_map(
+        mut zs,
+        xs,
+        fn(x: u64) -> Result[u64, u64] {
+            fail("list.try_map called on an empty list")
+        },
+    ))
     let empty_map = list.len(ys) == 0 && list.capacity(ys) == 0
     let empty_try_map = list.len(zs) == 0 && list.capacity(zs) == 0
     let absent = option.copied(list.find(xs, pred)) == None && list.position(xs, pred) == None
-    list.len(xs) == 0 && empty_map && empty_try_map && absent && !list.any(xs, pred) && list.all(xs,
-        pred)
+    list.len(xs) == 0
+        && empty_map
+        && empty_try_map
+        && absent
+        && !list.any(xs, pred)
+        && list.all(xs, pred)
 }
 
 // Each predicate visits strings of length 1, 2 and 3, then stops. find
@@ -142,11 +178,14 @@ fn helpers_predicate_order() -> bool {
     list.push(mut xs, string.from("dddd"))
     list.push(mut xs, string.from("eeeee"))
     let mut seen: u64 = 0
-    let matches_third = match list.find(xs, scoped fn(s: String) -> bool {
-        let n = string.byte_len(s)
-        seen = seen * 10 + n
-        n >= 3
-    }) {
+    let matches_third = match list.find(
+        xs,
+        scoped fn(s: String) -> bool {
+            let n = string.byte_len(s)
+            seen = seen * 10 + n
+            n >= 3
+        },
+    ) {
         Some(s) => s == "ccc",
         None => false,
     }
@@ -154,31 +193,43 @@ fn helpers_predicate_order() -> bool {
         return false
     }
     seen = 0
-    let index = option.unwrap(list.position(xs, scoped fn(s: String) -> bool {
-        let n = string.byte_len(s)
-        seen = seen * 10 + n
-        n >= 3
-    }))
+    let index = option.unwrap(list.position(
+        xs,
+        scoped fn(s: String) -> bool {
+            let n = string.byte_len(s)
+            seen = seen * 10 + n
+            n >= 3
+        },
+    ))
     if index != 2 || seen != 123 {
         return false
     }
     seen = 0
-    let any = list.any(xs, scoped fn(s: String) -> bool {
-        let n = string.byte_len(s)
-        seen = seen * 10 + n
-        n >= 3
-    })
+    let any = list.any(
+        xs,
+        scoped fn(s: String) -> bool {
+            let n = string.byte_len(s)
+            seen = seen * 10 + n
+            n >= 3
+        },
+    )
     if !any || seen != 123 {
         return false
     }
     seen = 0
-    let all = list.all(xs, scoped fn(s: String) -> bool {
-        let n = string.byte_len(s)
-        seen = seen * 10 + n
-        n < 3
-    })
-    if all || seen != 123 || list.remove(mut xs, index) != "ccc" || list.len(xs) != 4 || xs[2] !=
-        "dddd" {
+    let all = list.all(
+        xs,
+        scoped fn(s: String) -> bool {
+            let n = string.byte_len(s)
+            seen = seen * 10 + n
+            n < 3
+        },
+    )
+    if all
+        || seen != 123
+        || list.remove(mut xs, index) != "ccc"
+        || list.len(xs) != 4
+        || xs[2] != "dddd" {
         return false
     }
     let too_large = scoped fn(s: String) -> bool {
@@ -204,13 +255,18 @@ fn helpers_retain_in_place() -> bool {
     list.push(mut xs, string.from("ghij"))
     list.push(mut xs, string.from("klmno"))
     let mut seen: u64 = 0
-    result.unwrap(bound bytes 0 {
-        list.retain(mut xs, scoped fn(s: String) -> bool {
-            let n = string.byte_len(s)
-            seen = seen * 10 + n
-            n % 2 == 0
-        })
-    })
+    result.unwrap(
+        bound bytes 0 {
+            list.retain(
+                mut xs,
+                scoped fn(s: String) -> bool {
+                    let n = string.byte_len(s)
+                    seen = seen * 10 + n
+                    n % 2 == 0
+                },
+            )
+        },
+    )
     seen == 12345 && list.len(xs) == 2 && list.capacity(xs) == 5 && xs[0] == "bc" && xs[1] == "ghij"
 }
 
@@ -228,21 +284,26 @@ resource type RetainAudit {
 // it unwinds. Any lost or duplicated string adds another failure cause.
 // expect: run helpers_retain_failure() = true
 fn helpers_retain_failure() -> bool {
-    let r = result.unwrap(isolate(fn() {
-        let mut xs: List[String] = list.with_capacity(4)
-        list.push(mut xs, string.from("a"))
-        list.push(mut xs, string.from("bb"))
-        list.push(mut xs, string.from("ccc"))
-        list.push(mut xs, string.from("dddd"))
-        let mut audit = result.unwrap(RetainAudit(xs: take xs))
-        list.retain(mut audit.xs, fn(s: String) -> bool {
-            if s == "ccc" {
-                let missing: Option[u64] = None
-                let _ = option.unwrap(missing)
-            }
-            s == "bb"
-        })
-    }))
+    let r = result.unwrap(isolate(
+        fn() {
+            let mut xs: List[String] = list.with_capacity(4)
+            list.push(mut xs, string.from("a"))
+            list.push(mut xs, string.from("bb"))
+            list.push(mut xs, string.from("ccc"))
+            list.push(mut xs, string.from("dddd"))
+            let mut audit = result.unwrap(RetainAudit(xs: take xs))
+            list.retain(
+                mut audit.xs,
+                fn(s: String) -> bool {
+                    if s == "ccc" {
+                        let missing: Option[u64] = None
+                        let _ = option.unwrap(missing)
+                    }
+                    s == "bb"
+                },
+            )
+        },
+    ))
     let Error(take causes) = take r else {
         return false
     }
@@ -269,16 +330,21 @@ resource type RetainDrop {
 // expect: run helpers_retain_delays_cleanup() = true
 fn helpers_retain_delays_cleanup() -> bool {
     let seen: Log[u64] = log.new()
-    let r = result.unwrap(isolate(scoped fn() {
-        let mut xs: List[RetainDrop] = list.with_capacity(3)
-        for id in 1u64 .. 4 {
-            list.push(mut xs, result.unwrap(RetainDrop(id)))
-        }
-        list.retain(mut xs, scoped fn(item: RetainDrop) -> bool {
-            log.append(seen, item.id)
-            item.id != 1
-        })
-    }))
+    let r = result.unwrap(isolate(
+        scoped fn() {
+            let mut xs: List[RetainDrop] = list.with_capacity(3)
+            for id in 1u64 .. 4 {
+                list.push(mut xs, result.unwrap(RetainDrop(id)))
+            }
+            list.retain(
+                mut xs,
+                scoped fn(item: RetainDrop) -> bool {
+                    log.append(seen, item.id)
+                    item.id != 1
+                },
+            )
+        },
+    ))
     let Error(take causes) = take r else {
         return false
     }
@@ -325,10 +391,12 @@ fn log_charges_stay_within_the_logical_bound() -> bool {
 
 fn log_inline_outcomes() -> u64 {
     let issued: Log[u64] = log.new()
-    let aborted = isolate(fn() {
-        log.append(issued, 1)
-        fail("abort after issuing")
-    })
+    let aborted = isolate(
+        fn() {
+            log.append(issued, 1)
+            fail("abort after issuing")
+        },
+    )
     if let Ok(Ok(())) = take aborted {
         return 0
     }
@@ -353,9 +421,11 @@ fn log_inline_fifth() -> (u64, u64, u64) {
     log.append(issued, 2)
     log.append(issued, 3)
     log.append(issued, 4)
-    let stopped = isolate(fn() {
-        log.append(issued, 5)
-    })
+    let stopped = isolate(
+        fn() {
+            log.append(issued, 5)
+        },
+    )
     let (requested, available) = match caught(take stopped) {
         Some(c) => (c.requested, c.available),
         None => (0u64, 0u64),
@@ -372,23 +442,29 @@ fn log_inline_fifth() -> (u64, u64, u64) {
 // 32-byte isolate cell are live. On refusal the prefix stays in the log.
 // expect: run log_inline_entries_survive_stops() = true
 fn log_inline_entries_survive_stops() -> bool {
-    let (denied, refunded) = result.unwrap(bound bytes 151 {
-        let denied = log_inline_fifth()
-        // The caught failure replaces the task's primary cell with the isolate's
-        // 32-byte cell. A 112-byte reserve fits only if the entries were refunded.
-        let mut check: Bytes = list.new()
-        let refunded = match list.try_reserve(mut check, 112) {
-            Ok(()) => true,
-            Error(_) => false,
-        }
-        (denied, refunded)
-    })
-    let growth = result.unwrap(bound bytes 152 {
-        (log_inline_fifth(), log_inline_fifth())
-    })
+    let (denied, refunded) = result.unwrap(
+        bound bytes 151 {
+            let denied = log_inline_fifth()
+            // The caught failure replaces the task's primary cell with the isolate's
+            // 32-byte cell. A 112-byte reserve fits only if the entries were refunded.
+            let mut check: Bytes = list.new()
+            let refunded = match list.try_reserve(mut check, 112) {
+                Ok(()) => true,
+                Error(_) => false,
+            }
+            (denied, refunded)
+        },
+    )
+    let growth = result.unwrap(
+        bound bytes 152 {
+            (log_inline_fifth(), log_inline_fifth())
+        },
+    )
     let admitted = (12345u64, 0u64, 0u64)
-    log_inline_outcomes() == 12 && denied == (1234u64, 64u64, 63u64) && refunded && growth == (
-        admitted, admitted)
+    log_inline_outcomes() == 12
+        && denied == (1234u64, 64u64, 63u64)
+        && refunded
+        && growth == (admitted, admitted)
 }
 
 fn fail_after_tail_write() {
@@ -427,20 +503,24 @@ fn tail_write_under(limit: u64) -> Result[(bool, bool), Capacity] {
 fn tail_from_other_limit() -> Bytes {
     let mut key = bytebuf.with_tail(12)
     list.fill(mut key, 12, 7u8)
-    let mut frame = result.unwrap(bound bytes 128 {
-        bytebuf.from_tail(mut key, 126)
-    })
+    let mut frame = result.unwrap(
+        bound bytes 128 {
+            bytebuf.from_tail(mut key, 126)
+        },
+    )
     list.fill(mut frame, 126, 19u8)
     take frame
 }
 
 fn tail_refusal() -> Result[Result[Result[Bytes, Capacity], Causes], Capacity] {
-    isolate(fn() {
-        let mut key = bytebuf.with_tail(12)
-        bound bytes 127 {
-            bytebuf.from_tail(mut key, 126)
-        }
-    })
+    isolate(
+        fn() {
+            let mut key = bytebuf.with_tail(12)
+            bound bytes 127 {
+                bytebuf.from_tail(mut key, 126)
+            }
+        },
+    )
 }
 
 fn tail_with_other_backing() -> bool {
@@ -455,8 +535,11 @@ fn tail_with_other_backing() -> bool {
     let mut key = bytebuf.with_tail(12)
     let mut oversized = bytebuf.from_tail(mut key, 161)
     list.fill(mut oversized, 161, 31u8)
-    local[0] == 11 && ordinary[0] == 29 && grown[12] == 5 && replacement[125] == 13 &&
-        oversized[160] == 31
+    local[0] == 11
+        && ordinary[0] == 29
+        && grown[12] == 5
+        && replacement[125] == 13
+        && oversized[160] == 31
 }
 
 // The key and frame charge 16 and 128. After an isolated failure, only the
@@ -483,8 +566,14 @@ fn byte_tail_charges_and_owners_are_independent() -> bool {
             return false
         }
     }
-    failed && refunded && refusal && live_frame[125] == 19 && key[11] == 7 && copied[11] == 7 &&
-        clone_frame[125] == 41 && tail_with_other_backing()
+    failed
+        && refunded
+        && refusal
+        && live_frame[125] == 19
+        && key[11] == 7
+        && copied[11] == 7
+        && clone_frame[125] == 41
+        && tail_with_other_backing()
 }
 
 // An initial capacity of 22 charges 24 bytes. Reserving 22 more after one
@@ -501,16 +590,23 @@ fn hinted_buffer_under(limit: u64) -> Result[bool, Capacity] {
         let grown = list.try_reserve(mut b, 22)
         if limit == 71 {
             match grown {
-                Error(c) => before == 22 && c.requested == 48 && c.available == 47 && list.capacity(
-                    b) == 22 && b[0] == 71,
+                Error(
+                    c,
+                ) => before == 22
+                    && c.requested == 48
+                    && c.available == 47
+                    && list.capacity(b) == 22
+                    && b[0] == 71,
                 _ => false,
             }
         } else {
             match grown {
                 Ok(()) => {
                     let spare: Bytes = list.with_capacity(24)
-                    before == 22 && list.capacity(b) == 44 && list.capacity(spare) == 24 && b[0] ==
-                        71
+                    before == 22
+                        && list.capacity(b) == 44
+                        && list.capacity(spare) == 24
+                        && b[0] == 71
                 },
                 _ => false,
             }
@@ -544,16 +640,21 @@ fn hinted_buffer_changes_payer() -> bool {
 
 // expect: run reserve_hint_charges_are_exact() = true
 fn reserve_hint_charges_are_exact() -> bool {
-    let attempts = isolate(fn() -> Result[bool, Capacity] {
-        bound bytes 72 {
-            let charges = match (hinted_buffer_under(71), hinted_buffer_under(72),
-                hinted_buffer_changes_payer()) {
-                (Ok(true), Ok(true), true) => true,
-                _ => false,
+    let attempts = isolate(
+        fn() -> Result[bool, Capacity] {
+            bound bytes 72 {
+                let charges = match (
+                    hinted_buffer_under(71),
+                    hinted_buffer_under(72),
+                    hinted_buffer_changes_payer(),
+                ) {
+                    (Ok(true), Ok(true), true) => true,
+                    _ => false,
+                }
+                charges
             }
-            charges
-        }
-    })
+        },
+    )
     match attempts {
         Ok(Ok(Ok(true))) => true,
         _ => false,
@@ -765,16 +866,22 @@ type IndexedEntries {
 // expect: run heap_sort_indexed_range() = true
 fn heap_sort_indexed_range() -> bool {
     let mut entries = IndexedEntries(keys: [9, 4, 2, 3, 1], values: [90, 40, 20, 30, 10])
-    list.heap_sort_by_index(mut entries, 1, 4, fn(table: IndexedEntries, i: u64, j: u64) -> Order {
-        order.compare(table.keys[i], table.keys[j])
-    }, fn(mut table: IndexedEntries, i: u64, j: u64) {
-        let key = table.keys[i]
-        let value = table.values[i]
-        table.keys[i] = table.keys[j]
-        table.values[i] = table.values[j]
-        table.keys[j] = key
-        table.values[j] = value
-    })
+    list.heap_sort_by_index(
+        mut entries,
+        1,
+        4,
+        fn(table: IndexedEntries, i: u64, j: u64) -> Order {
+            order.compare(table.keys[i], table.keys[j])
+        },
+        fn(mut table: IndexedEntries, i: u64, j: u64) {
+            let key = table.keys[i]
+            let value = table.values[i]
+            table.keys[i] = table.keys[j]
+            table.values[i] = table.values[j]
+            table.keys[j] = key
+            table.values[j] = value
+        },
+    )
     let keys: Inline[u32, 5] = [9, 2, 3, 4, 1]
     for i in 0u64 .. 5 {
         if entries.keys[i] != keys[i] || entries.values[i] != keys[i] * 10 {
@@ -787,18 +894,24 @@ fn heap_sort_indexed_range() -> bool {
 // expect: run sort_ascending() = 11345
 fn sort_ascending() -> u64 {
     let mut xs = five(3, 1, 4, 1, 5)
-    list.sort(mut xs, fn(a: u64, b: u64) -> Order {
-        order.compare(a, b)
-    })
+    list.sort(
+        mut xs,
+        fn(a: u64, b: u64) -> Order {
+            order.compare(a, b)
+        },
+    )
     digits(xs)
 }
 
 // expect: run sort_descending() = 54311
 fn sort_descending() -> u64 {
     let mut xs = five(3, 1, 4, 1, 5)
-    list.sort(mut xs, fn(a: u64, b: u64) -> Order {
-        order.compare(b, a)
-    })
+    list.sort(
+        mut xs,
+        fn(a: u64, b: u64) -> Order {
+            order.compare(b, a)
+        },
+    )
     digits(xs)
 }
 
@@ -810,9 +923,12 @@ fn sort_permutation_of_twenty() -> u64 {
     for i in 0u64 .. 20 {
         list.push(mut xs, (7 * i) % 20)
     }
-    list.sort(mut xs, fn(a: u64, b: u64) -> Order {
-        order.compare(a, b)
-    })
+    list.sort(
+        mut xs,
+        fn(a: u64, b: u64) -> Order {
+            order.compare(a, b)
+        },
+    )
     let mut placed: u64 = 0
     for i in 0u64 .. 20 {
         if xs[i] == i {
@@ -829,9 +945,12 @@ fn sort_many_equal() -> u64 {
     for i in 0u64 .. 30 {
         list.push(mut xs, i % 3)
     }
-    list.sort(mut xs, fn(a: u64, b: u64) -> Order {
-        order.compare(a, b)
-    })
+    list.sort(
+        mut xs,
+        fn(a: u64, b: u64) -> Order {
+            order.compare(a, b)
+        },
+    )
     let mut placed: u64 = 0
     for i in 0u64 .. 30 {
         if xs[i] == i / 10 {
@@ -883,8 +1002,10 @@ fn sort_law_permutation(xs: List[SortLawItem], n: u64, shape: u64) -> bool {
     }
     let mut seen: Inline[bool, 129] = [false; 129]
     for item in xs {
-        if item.id >= n || seen[item.id] || item.key != sort_law_key(item.id, n, shape) ||
-            item.payload != "live" {
+        if item.id >= n
+            || seen[item.id]
+            || item.key != sort_law_key(item.id, n, shape)
+            || item.payload != "live" {
             return false
         }
         seen[item.id] = true
@@ -898,9 +1019,12 @@ fn sort_run_and_duplicate_law() -> bool {
     for n in sizes {
         for shape in 0u64 .. 6 {
             let mut xs = sort_law_input(n, shape)
-            list.sort(mut xs, fn(a: SortLawItem, b: SortLawItem) -> Order {
-                order.compare(a.key, b.key)
-            })
+            list.sort(
+                mut xs,
+                fn(a: SortLawItem, b: SortLawItem) -> Order {
+                    order.compare(a.key, b.key)
+                },
+            )
             if !sort_law_permutation(xs, n, shape) {
                 return false
             }
@@ -925,23 +1049,28 @@ resource type UnstableSortAudit {
 fn sort_law_fail_at(n: u64, shape: u64, k: u64) {
     let mut audit = result.unwrap(UnstableSortAudit(items: sort_law_input(n, shape), n, shape))
     let mut calls: u64 = 0
-    list.sort(mut audit.items, scoped fn(a: SortLawItem, b: SortLawItem) -> Order {
-        calls += 1
-        if calls == k {
-            let missing: Option[u64] = None
-            let _ = option.unwrap(missing)
-        }
-        order.compare(a.key, b.key)
-    })
+    list.sort(
+        mut audit.items,
+        scoped fn(a: SortLawItem, b: SortLawItem) -> Order {
+            calls += 1
+            if calls == k {
+                let missing: Option[u64] = None
+                let _ = option.unwrap(missing)
+            }
+            order.compare(a.key, b.key)
+        },
+    )
 }
 
 // The resource finalizer checks the permutation during unwinding. Any
 // finalizer failure must appear as an extra cause alongside the injected one.
 fn sort_law_caught(n: u64, shape: u64, k: u64) -> bool {
-    match result.unwrap(isolate(fn() -> bool {
-        sort_law_fail_at(n, shape, k)
-        true
-    })) {
+    match result.unwrap(isolate(
+        fn() -> bool {
+            sort_law_fail_at(n, shape, k)
+            true
+        },
+    )) {
         Ok(_) => false,
         Error(take causes) => {
             let mut seen = false
@@ -986,16 +1115,19 @@ fn sort_comparator_failure_law() -> bool {
 fn sort_inconsistent_comparator_law() -> bool {
     let mut xs = sort_law_input(129, 5)
     let mut calls: u64 = 0
-    list.sort(mut xs, scoped fn(a: SortLawItem, b: SortLawItem) -> Order {
-        assert(a.payload == "live")
-        assert(b.payload == "live")
-        calls += 1
-        match calls % 3 {
-            0 => Less,
-            1 => Equal,
-            _ => Greater,
-        }
-    })
+    list.sort(
+        mut xs,
+        scoped fn(a: SortLawItem, b: SortLawItem) -> Order {
+            assert(a.payload == "live")
+            assert(b.payload == "live")
+            calls += 1
+            match calls % 3 {
+                0 => Less,
+                1 => Equal,
+                _ => Greater,
+            }
+        },
+    )
     sort_law_permutation(xs, 129, 5)
 }
 
@@ -1029,13 +1161,15 @@ fn fill_appends() -> u64 {
 // Under `bound bytes 0` the growth is refused and raises Capacity.
 // expect: run fill_under_bound() = 0
 fn fill_under_bound() -> u64 {
-    let r = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 0 {
-            let mut xs: List[u64] = list.new()
-            list.fill(mut xs, 3, 7)
-            list.len(xs)
-        }
-    })
+    let r = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 0 {
+                let mut xs: List[u64] = list.new()
+                list.fill(mut xs, 3, 7)
+                list.len(xs)
+            }
+        },
+    )
     match caught(take r) {
         Some(_) => 0,
         None => 99,
@@ -1133,13 +1267,15 @@ fn extend_copies() -> u64 {
 // expect: run extend_capacity() = 0
 fn extend_capacity() -> u64 {
     let ys = five(6, 7, 8, 9, 0)
-    let r = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 0 {
-            let mut xs: List[u64] = list.new()
-            list.extend(mut xs, ys)
-            list.len(xs)
-        }
-    })
+    let r = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 0 {
+                let mut xs: List[u64] = list.new()
+                list.extend(mut xs, ys)
+                list.len(xs)
+            }
+        },
+    )
     match caught(take r) {
         Some(_) => 0,
         None => 99,
@@ -1214,14 +1350,16 @@ fn swap_zero_sized() -> u64 {
 // 2^63 units overflows the count and raises Capacity.
 // expect: run append_zero_sized_count_overflows() = true
 fn append_zero_sized_count_overflows() -> bool {
-    let r = isolate(fn() -> Result[u64, Capacity] {
-        let mut xs: List[()] = list.new()
-        let mut ys: List[()] = list.new()
-        list.fill(mut xs, 9223372036854775808, ())
-        list.fill(mut ys, 9223372036854775808, ())
-        list.append(mut xs, ys)
-        Ok(list.len(xs))
-    })
+    let r = isolate(
+        fn() -> Result[u64, Capacity] {
+            let mut xs: List[()] = list.new()
+            let mut ys: List[()] = list.new()
+            list.fill(mut xs, 9223372036854775808, ())
+            list.fill(mut ys, 9223372036854775808, ())
+            list.append(mut xs, ys)
+            Ok(list.len(xs))
+        },
+    )
     match caught(take r) {
         Some(_) => true,
         None => false,
@@ -1232,9 +1370,12 @@ fn append_zero_sized_count_overflows() -> bool {
 // expect: run search_by_key() = 1
 fn search_by_key() -> u64 {
     let xs = five(10, 21, 22, 24, 30)
-    result.unwrap(list.binary_search_by(xs, fn(x: u64) -> Order {
-        order.compare(x / 10, 2)
-    }))
+    result.unwrap(list.binary_search_by(
+        xs,
+        fn(x: u64) -> Order {
+            order.compare(x / 10, 2)
+        },
+    ))
 }
 
 // Exact insertion indices before, between and after keys; a callback using the
@@ -1242,21 +1383,30 @@ fn search_by_key() -> u64 {
 // expect: run search_by_insertions() = 35
 fn search_by_insertions() -> u64 {
     let xs = five(10, 20, 30, 40, 50)
-    let a = match list.binary_search_by(xs, fn(x: u64) -> Order {
-        order.compare(x, 5)
-    }) {
+    let a = match list.binary_search_by(
+        xs,
+        fn(x: u64) -> Order {
+            order.compare(x, 5)
+        },
+    ) {
         Error(i) => i,
         _ => 99
     }
-    let b = match list.binary_search_by(xs, fn(x: u64) -> Order {
-        order.compare(x, 35)
-    }) {
+    let b = match list.binary_search_by(
+        xs,
+        fn(x: u64) -> Order {
+            order.compare(x, 35)
+        },
+    ) {
         Error(i) => i,
         _ => 99
     }
-    let c = match list.binary_search_by(xs, fn(x: u64) -> Order {
-        order.compare(x, 55)
-    }) {
+    let c = match list.binary_search_by(
+        xs,
+        fn(x: u64) -> Order {
+            order.compare(x, 55)
+        },
+    ) {
         Error(i) => i,
         _ => 99
     }
@@ -1267,9 +1417,12 @@ fn search_by_insertions() -> u64 {
 // expect: run search_by_empty() = 0
 fn search_by_empty() -> u64 {
     let xs: List[u64] = list.new()
-    match list.binary_search_by(xs, fn(x: u64) -> Order {
-        fail("empty comparator")
-    }) {
+    match list.binary_search_by(
+        xs,
+        fn(x: u64) -> Order {
+            fail("empty comparator")
+        },
+    ) {
         Error(i) => i,
         _ => 99,
     }
@@ -1280,9 +1433,12 @@ fn search_by_empty() -> u64 {
 fn search_by_capture() -> u64 {
     let xs = five(7, 7, 7, 7, 7)
     let key: u64 = 7
-    result.unwrap(list.binary_search_by(xs, fn(x: u64) -> Order {
-        order.compare(x, key)
-    }))
+    result.unwrap(list.binary_search_by(
+        xs,
+        fn(x: u64) -> Order {
+            order.compare(x, key)
+        },
+    ))
 }
 
 // Huffman nodes need not be ordered: the callback reads frequency alone.
@@ -1292,9 +1448,12 @@ fn search_by_unordered_record() -> u64 {
     list.push(mut xs, box.new(SearchNode(frequency: 1, name: true)))
     list.push(mut xs, box.new(SearchNode(frequency: 3, name: false)))
     list.push(mut xs, box.new(SearchNode(frequency: 3, name: true)))
-    result.unwrap(list.binary_search_by(xs, fn(x: Box[SearchNode]) -> Order {
-        order.compare(x.frequency, 3)
-    }))
+    result.unwrap(list.binary_search_by(
+        xs,
+        fn(x: Box[SearchNode]) -> Order {
+            order.compare(x.frequency, 3)
+        },
+    ))
 }
 
 type SearchNode {
@@ -1350,8 +1509,9 @@ fn find_byte_order_and_range() -> bool {
             xs[at] = 255
             xs[at + 1] = 255
             let matched = bound bytes 0 {
-                list.find_byte(xs, 0, n, 255) == Some(at) && list.find_byte(xs, 0, at, 255) ==
-                    None && list.find_byte(xs, at + 1, n, 255) == Some(at + 1)
+                list.find_byte(xs, 0, n, 255) == Some(at)
+                    && list.find_byte(xs, 0, at, 255) == None
+                    && list.find_byte(xs, at + 1, n, 255) == Some(at + 1)
             }
             match matched {
                 Ok(true) => (),
@@ -1418,9 +1578,9 @@ fn find_byte4_order_and_range() -> bool {
         xs[at] = first_byte
         xs[at + 1] = second_byte
         let matched = bound bytes 0 {
-            list.find_byte4(xs, 0, n, b'"', b',', 13, 10) == Some(at) && list.find_byte4(xs, 0, at,
-                b'"', b',', 13, 10) == None && list.find_byte4(xs, at + 1, n, b'"', b',', 13, 10) ==
-                Some(at + 1)
+            list.find_byte4(xs, 0, n, b'"', b',', 13, 10) == Some(at)
+                && list.find_byte4(xs, 0, at, b'"', b',', 13, 10) == None
+                && list.find_byte4(xs, at + 1, n, b'"', b',', 13, 10) == Some(at + 1)
         }
         match matched {
             Ok(true) => (),
@@ -1431,16 +1591,18 @@ fn find_byte4_order_and_range() -> bool {
     }
     // Check lengths 0..37 (scalar + 16-byte SIMD + 32-byte SIMD boundaries) for find_byte2/3/4.
     for len in 0u64 .. 38 {
-        if list.find_byte2(xs, 0, len, b',', 10) != None || list.find_byte3(xs, 0, len, b',', 13,
-            10) != None || list.find_byte4(xs, 0, len, b'"', b',', 13, 10) != None {
+        if list.find_byte2(xs, 0, len, b',', 10) != None
+            || list.find_byte3(xs, 0, len, b',', 13, 10) != None
+            || list.find_byte4(xs, 0, len, b'"', b',', 13, 10) != None {
             return false
         }
         if len > 0 {
             xs[len - 1] = 10
-            let ok = list.find_byte2(xs, 0, len, b',', 10) == find_byte4_ref(xs, 0, len, b',', 10,
-                b',', 10) && list.find_byte3(xs, 0, len, b',', 13, 10) == find_byte4_ref(xs, 0, len,
-                b',', 13, 10, 10) && list.find_byte4(xs, 0, len, b'"', b',', 13, 10) == Some(len -
-                1)
+            let ok = list.find_byte2(xs, 0, len, b',', 10)
+                == find_byte4_ref(xs, 0, len, b',', 10, b',', 10)
+                && list.find_byte3(xs, 0, len, b',', 13, 10)
+                    == find_byte4_ref(xs, 0, len, b',', 13, 10, 10)
+                && list.find_byte4(xs, 0, len, b'"', b',', 13, 10) == Some(len - 1)
             xs[len - 1] = b'z'
             if !ok {
                 return false

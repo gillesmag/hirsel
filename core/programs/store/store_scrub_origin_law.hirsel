@@ -14,12 +14,21 @@ fn scrub_origin_time(generation: u64, total: u64, start: u64, end: u64) -> u64 {
 }
 
 @test
-fn disk_test_scrub_restart_origins(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn disk_test_scrub_restart_origins(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let path = disk_test_directory(d)
     let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
-    options.scrub_pace = Some(
-        ScrubConfig(target_ms: 1000, max_rate_bps: 1000000, slice_bytes: 1, min_rate_bps: 1000000))
+    options
+        .scrub_pace = Some(ScrubConfig(
+        target_ms: 1000,
+        max_rate_bps: 1000000,
+        slice_bytes: 1,
+        min_rate_bps: 1000000,
+    ))
     options.pack_bytes = 512
     let mut db = open_funded(tasks, path, c, r, options)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
@@ -28,8 +37,9 @@ fn disk_test_scrub_restart_origins(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     let _ = checkpoint(mut db)?
     let mut manual = begin_scrub(mut db)?
     let n = list.len(manual.packs)
-    if n < 2 || manual.position != 0 || scrub_step(mut manual, 1)?.next != Some(
-        manual.packs[0].seq) {
+    if n < 2
+        || manual.position != 0
+        || scrub_step(mut manual, 1)?.next != Some(manual.packs[0].seq) {
         fail("manual scrub must start at the lowest listed pack")
     }
     let mut starts: List[u64] = list.new()
@@ -42,8 +52,12 @@ fn disk_test_scrub_restart_origins(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     list.push(mut starts, total)
     let mut clean: Option[u64] = None
     for origin in 0u64 .. n {
-        let mut now = scrub_origin_time(manual.generation, total, starts[origin], starts[origin +
-            1])
+        let mut now = scrub_origin_time(
+            manual.generation,
+            total,
+            starts[origin],
+            starts[origin + 1],
+        )
         let mut pacer = begin_scrub_pacer(db, now)?
         let mut seen = 0u64
         // Unbounded: ends at a break when the law has walked every row or step.
@@ -53,8 +67,9 @@ fn disk_test_scrub_restart_origins(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
                 fail("clean fixture reported a fault")
             }
             if let Some(round) = step.completed {
-                if seen != n || round.examined != total + 72u64 || step.status.last_clean_ms !=
-                    Some(now) {
+                if seen != n
+                    || round.examined != total + 72u64
+                    || step.status.last_clean_ms != Some(now) {
                     fail("clean completion requires exactly one visit to every pack")
                 }
                 clean = Some(now)
@@ -65,8 +80,8 @@ fn disk_test_scrub_restart_origins(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
             }
             if let Some(tour) = view pacer.tour {
                 if tour.at == 72 {
-                    if seen >= n || tour.packs[tour.position].seq != manual.packs[(origin + seen) %
-                        n].seq {
+                    if seen >= n
+                        || tour.packs[tour.position].seq != manual.packs[(origin + seen) % n].seq {
                         fail("restarted pacer visited the wrong pack")
                     }
                     seen += 1
@@ -82,8 +97,10 @@ fn disk_test_scrub_restart_origins(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     let now = scrub_origin_time(manual.generation, total, starts[n - 1], total)
     let mut restarted = begin_scrub_pacer(db, now)?
     let step = scrub_pacer_step(mut restarted, mut db, now)?
-    if list.len(step.faults) != 1 || !scrub_fault_is(step.faults[0], last_seq, 0, Truncated)? ||
-        step.completed != None || step.status.last_clean_ms != clean {
+    if list.len(step.faults) != 1
+        || !scrub_fault_is(step.faults[0], last_seq, 0, Truncated)?
+        || step.completed != None
+        || step.status.last_clean_ms != clean {
         fail("one restarted slice must find the last pack's damage")
     }
     failure_result_from_rep(manifest.disk_write_synced(path, name, original))?

@@ -74,8 +74,13 @@ pub fn decode_origin_wire(raw: Bytes, head_epoch: u64) -> Result[OriginFrame, Or
     let class = byte_to_class(raw[24])?
     let permit_epoch = read_u64_le(raw, 25)
     let permit_attempt = Id16(lo: read_u64_le(raw, 33), hi: read_u64_le(raw, 41))
-    Ok(OriginFrame(epoch: epoch, attempt: attempt, class: class, permit_epoch: permit_epoch,
-        permit_attempt: permit_attempt))
+    Ok(OriginFrame(
+        epoch: epoch,
+        attempt: attempt,
+        class: class,
+        permit_epoch: permit_epoch,
+        permit_attempt: permit_attempt,
+    ))
 }
 
 /// Rule O4: any head carrying ORIGIN must satisfy ORIGIN.epoch == HEAD.epoch.
@@ -87,22 +92,55 @@ pub fn valid_head_view(head: HeadView) -> bool {
 }
 
 /// Rule O3: compute the next ORIGIN frame for a successful claim over `prev`.
-pub fn next_origin(prev: Option[OriginFrame], new_epoch: u64, attempt: Id16, class: ClaimClass) ->
-    OriginFrame {
+pub fn next_origin(
+    prev: Option[OriginFrame],
+    new_epoch: u64,
+    attempt: Id16,
+    class: ClaimClass,
+) -> OriginFrame {
     match class {
-        Permit => OriginFrame(epoch: new_epoch, attempt: attempt, class: Permit,
-            permit_epoch: new_epoch, permit_attempt: attempt),
+        Permit => OriginFrame(
+            epoch: new_epoch,
+            attempt: attempt,
+            class: Permit,
+            permit_epoch: new_epoch,
+            permit_attempt: attempt,
+        ),
         Continue => match prev {
-            Some(old) => OriginFrame(epoch: new_epoch, attempt: attempt, class: Continue,
-                permit_epoch: old.permit_epoch, permit_attempt: old.permit_attempt),
-            None => OriginFrame(epoch: new_epoch, attempt: attempt, class: Continue,
-                permit_epoch: 0, permit_attempt: id16_zero()),
+            Some(
+                old,
+            ) => OriginFrame(
+                epoch: new_epoch,
+                attempt: attempt,
+                class: Continue,
+                permit_epoch: old.permit_epoch,
+                permit_attempt: old.permit_attempt,
+            ),
+            None => OriginFrame(
+                epoch: new_epoch,
+                attempt: attempt,
+                class: Continue,
+                permit_epoch: 0,
+                permit_attempt: id16_zero(),
+            ),
         },
         Adopt => match prev {
-            Some(old) => OriginFrame(epoch: new_epoch, attempt: attempt, class: Adopt,
-                permit_epoch: old.permit_epoch, permit_attempt: old.permit_attempt),
-            None => OriginFrame(epoch: new_epoch, attempt: attempt, class: Adopt, permit_epoch: 0,
-                permit_attempt: id16_zero()),
+            Some(
+                old,
+            ) => OriginFrame(
+                epoch: new_epoch,
+                attempt: attempt,
+                class: Adopt,
+                permit_epoch: old.permit_epoch,
+                permit_attempt: old.permit_attempt,
+            ),
+            None => OriginFrame(
+                epoch: new_epoch,
+                attempt: attempt,
+                class: Adopt,
+                permit_epoch: 0,
+                permit_attempt: id16_zero(),
+            ),
         },
     }
 }

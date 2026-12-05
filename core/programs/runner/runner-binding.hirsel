@@ -20,8 +20,10 @@ type BindAsk[G: send]: send {
     allowance: u64
 }
 
-fn bind_ask[G: send](supplied: Option[BindGrant[G]], take credential: Option[Bytes]) -> Option[
-    BindAsk[G]] {
+fn bind_ask[G: send](
+    supplied: Option[BindGrant[G]],
+    take credential: Option[Bytes],
+) -> Option[BindAsk[G]] {
     let Some(b) = view supplied else {
         return None
     }
@@ -29,19 +31,42 @@ fn bind_ask[G: send](supplied: Option[BindGrant[G]], take credential: Option[Byt
         Some(take bytes_in) => take bytes_in,
         None => list.new()
     }
-    Some(BindAsk(to: channel.sender(b.to), bind: b.wire.bind, probes: copy_probes(b.probes),
-        credential: take raw, steps: b.wire.bind_steps, allowance: b.wire.bind_bytes))
+    Some(BindAsk(
+        to: channel.sender(b.to),
+        bind: b.wire.bind,
+        probes: copy_probes(b.probes),
+        credential: take raw,
+        steps: b.wire.bind_steps,
+        allowance: b.wire.bind_bytes,
+    ))
 }
 
 // The bind mint's G for this bind, and the job that owns it. A failed mint is
 // not a credential failure, and the binding does not run (RUNNER-SPEC v2.70 F5).
-fn minted_binding[G: send](take ask: BindAsk[G], take anonymous: Caller) -> Result[(BindingJob[G],
-    u64), Fault] waits {
-    let BindAsk(to: take to, bind: bind_app, probes: take probes, credential: take credential,
-        steps: steps, allowance: allowance) = take ask
+fn minted_binding[G: send](
+    take ask: BindAsk[G],
+    take anonymous: Caller,
+) -> Result[(BindingJob[G], u64), Fault] waits {
+    let BindAsk(
+        to: take to,
+        bind: bind_app,
+        probes: take probes,
+        credential: take credential,
+        steps: steps,
+        allowance: allowance,
+    ) = take ask
     let made = ask_mint(to, ())?
-    Ok((BindingJob(grant: take made, bind: bind_app, probes: take probes,
-        credential: take credential, anonymous: take anonymous, steps: steps), allowance))
+    Ok((
+        BindingJob(
+            grant: take made,
+            bind: bind_app,
+            probes: take probes,
+            credential: take credential,
+            anonymous: take anonymous,
+            steps: steps,
+        ),
+        allowance,
+    ))
 }
 
 fn anonymous_caller(random: Random) -> Option[Caller] {
@@ -58,8 +83,10 @@ fn anonymous_binding(take caller: Caller) -> LiveBinding {
 
 // §3 "Binding": a binding whose exclusive expiry the wall clock has reached is refused like
 // any other, so a credential already expired at bind never yields a session.
-fn unexpired(clock: Clock, take given: Result[LiveBinding, BindRefusal]) -> Result[LiveBinding,
-    BindRefusal] waits {
+fn unexpired(
+    clock: Clock,
+    take given: Result[LiveBinding, BindRefusal],
+) -> Result[LiveBinding, BindRefusal] waits {
     let b = (take given)?
     if std.stream_watch.revoked(b.guard, clock) {
         return Error(Rejected)
@@ -73,8 +100,14 @@ fn unexpired(clock: Clock, take given: Result[LiveBinding, BindRefusal]) -> Resu
 }
 
 fn run_binding[G: send](take job: BindingJob[G]) -> Result[LiveBinding, BindRefusal] waits {
-    let BindingJob(grant: take made, bind: bind_app, probes: take probes,
-        credential: take credential, anonymous: take anonymous, steps: steps) = take job
+    let BindingJob(
+        grant: take made,
+        bind: bind_app,
+        probes: take probes,
+        credential: take credential,
+        anonymous: take anonymous,
+        steps: steps,
+    ) = take job
     invoke_binding(bind_app, probes, made, credential, take anonymous, steps)
 }
 
@@ -82,22 +115,36 @@ fn run_binding[G: send](take job: BindingJob[G]) -> Result[LiveBinding, BindRefu
 // Without a running bind reader no check could answer, so the bind is `Unavailable`.
 // An `Anonymous` answer takes the same fresh issuer-1 Caller as a place with no binding
 // (§3 "Anonymous"), with no expiry and no release guard.
-fn invoke_binding[B](bind_app: Binder[B], probes: Option[Sender[std.stream_watch.Probe]], seed: B,
-    credential: Bytes, take anonymous: Caller, steps: u64) -> Result[LiveBinding,
-    BindRefusal] waits {
+fn invoke_binding[B](
+    bind_app: Binder[B],
+    probes: Option[Sender[std.stream_watch.Probe]],
+    seed: B,
+    credential: Bytes,
+    take anonymous: Caller,
+    steps: u64,
+) -> Result[LiveBinding, BindRefusal] waits {
     let result = bound steps steps {
         match bind_app {
             DeadlineOnly(f) => match (code.callable(f))(seed, credential) {
-                Ok(Named(take identity)) => (Ok(
-                    Named(LiveBinding(binding: take identity, guard: None))) : Result[BindAnswer[
-                    LiveBinding], BindRefusal]),
+                Ok(
+                    Named(take identity),
+                ) => (
+                    Ok(Named(LiveBinding(
+                        binding: take identity,
+                        guard: None,
+                    ))) : Result[BindAnswer[LiveBinding], BindRefusal]
+                ),
                 Ok(Anonymous) => Ok(Anonymous),
                 Error(why) => Error(why),
             },
             Watched(f, _) => match (code.callable(f))(seed, credential) {
                 Ok(Named(WatchedCaller(binding: take identity, key: take key))) => match probes {
-                    Some(to) => Ok(Named(LiveBinding(binding: take identity,
-                        guard: Some(std.stream_watch.release_guard(to, take key))))),
+                    Some(
+                        to,
+                    ) => Ok(Named(LiveBinding(
+                        binding: take identity,
+                        guard: Some(std.stream_watch.release_guard(to, take key)),
+                    ))),
                     None => Error(Unavailable),
                 },
                 Ok(Anonymous) => Ok(Anonymous),
@@ -123,19 +170,43 @@ fn invoke_binding[B](bind_app: Binder[B], probes: Option[Sender[std.stream_watch
 // bound, expiry and anonymous rules before it opens a private session: an `Anonymous`
 // answer gives a fresh issuer-1 Caller drawn from `random`. The G is dropped when the
 // bind ends.
-pub fn bind_credential[G: send](tasks: Tasks, clock: Clock, random: Random, take grant: G,
+pub fn bind_credential[G: send](
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    take grant: G,
     bind_app: StaticFn[fn(G, Bytes) -> Result[BindAnswer[BoundCaller], BindRefusal] waits],
-    take credential: Bytes, bytes_budget: u64, steps: u64) -> Result[BoundCaller,
-    BindRefusal] waits {
+    take credential: Bytes,
+    bytes_budget: u64,
+    steps: u64,
+) -> Result[BoundCaller, BindRefusal] waits {
     let anonymous = option.unwrap(anonymous_caller(random))
-    let LiveBinding(binding: take identity, ..) = unexpired(clock, bound_caller(tasks, BindingJob(
-        grant: take grant, bind: DeadlineOnly(bind_app), probes: None, credential: take credential,
-        anonymous: take anonymous, steps: steps), bytes_budget))?
+    let LiveBinding(
+        binding: take identity,
+        ..,
+    ) = unexpired(
+        clock,
+        bound_caller(
+            tasks,
+            BindingJob(
+                grant: take grant,
+                bind: DeadlineOnly(bind_app),
+                probes: None,
+                credential: take credential,
+                anonymous: take anonymous,
+                steps: steps,
+            ),
+            bytes_budget,
+        ),
+    )?
     Ok(take identity)
 }
 
-fn bound_caller[G: send](tasks: Tasks, take job: BindingJob[G], allowance: u64) -> Result[
-    LiveBinding, BindRefusal] waits {
+fn bound_caller[G: send](
+    tasks: Tasks,
+    take job: BindingJob[G],
+    allowance: u64,
+) -> Result[LiveBinding, BindRefusal] waits {
     let run: fn(take BindingJob[G]) -> Result[LiveBinding, BindRefusal] waits = run_binding
     let handle = match task.try_spawn(tasks, bytes allowance, take job, run) {
         Ok(take child) => take child,
@@ -187,8 +258,12 @@ pub fn send_frame(mut output: WriteHalf, body: Bytes, maximum: u64, until: Until
     std.codec.put_u32(mut header, int.narrow(list.len(body)))
     let mut offset = 0u64
     while offset < 4u64 + list.len(body) {
-        match host.send_pair(mut output, list.slice(header, std.order.min(offset, 4u64), 4u64),
-            list.slice(body, int.saturating_sub(offset, 4u64), list.len(body)), until) {
+        match host.send_pair(
+            mut output,
+            list.slice(header, std.order.min(offset, 4u64), 4u64),
+            list.slice(body, int.saturating_sub(offset, 4u64), list.len(body)),
+            until,
+        ) {
             Ok(n) if n > 0u64 => {
                 offset += n
             },
@@ -327,8 +402,11 @@ fn launch_env() -> LaunchEnv {
         None
     }
     let prepare_mode = if launch_word(9u64, 0u64) != 0u64 {
-        Some((LaunchBytes(field: 10u64, size: 16u64), LaunchBytes(field: 11u64, size: 32u64),
-            LaunchBytes(field: 24u64, size: launch_word(23u64, 0u64))))
+        Some((
+            LaunchBytes(field: 10u64, size: 16u64),
+            LaunchBytes(field: 11u64, size: 32u64),
+            LaunchBytes(field: 24u64, size: launch_word(23u64, 0u64)),
+        ))
     } else {
         None
     }
@@ -361,13 +439,25 @@ fn launch_env() -> LaunchEnv {
             None
         }
     }
-    LaunchEnv(n_place: launch_word(0u64, 0u64), n_place_explicit: launch_word(16u64, 0u64) != 0u64,
-        revision: LaunchBytes(field: 18u64, size: launch_word(17u64, 0u64)), digest: launch_image(),
-        target: launch_target_bytes(), describe: launch_word(5u64, 0u64) != 0u64, preview: preview,
-        prepare: prepare_mode, wake: launch_word(12u64, 0u64) != 0u64, idle: idle,
-        store_id: store_id, install: install_at, predecessor: predecessor,
-        witness: launch_word(19u64, 0u64), store_op: store_op(launch_word(20u64, 0u64)),
-        move_envelope: move_envelope, embedded: launch_word(28u64, 0u64) != 0u64)
+    LaunchEnv(
+        n_place: launch_word(0u64, 0u64),
+        n_place_explicit: launch_word(16u64, 0u64) != 0u64,
+        revision: LaunchBytes(field: 18u64, size: launch_word(17u64, 0u64)),
+        digest: launch_image(),
+        target: launch_target_bytes(),
+        describe: launch_word(5u64, 0u64) != 0u64,
+        preview: preview,
+        prepare: prepare_mode,
+        wake: launch_word(12u64, 0u64) != 0u64,
+        idle: idle,
+        store_id: store_id,
+        install: install_at,
+        predecessor: predecessor,
+        witness: launch_word(19u64, 0u64),
+        store_op: store_op(launch_word(20u64, 0u64)),
+        move_envelope: move_envelope,
+        embedded: launch_word(28u64, 0u64) != 0u64,
+    )
 }
 
 // RUNNER-SPEC §14.6: the one source of a Bucket open's ClaimAuth. A managed
@@ -448,8 +538,9 @@ fn emit_embed_start_error(problem: StartError) {
     }
     let mut text = string.from("")
     if let Some(cap) = shortage {
-        string.push(mut text,
-            "PlaceCapacity(Room { requested: \(cap.requested), available: \(cap.available) }): ")
+        string.push(
+            mut text, "PlaceCapacity(Room { requested: \(cap.requested), available: \(cap.available) }): ",
+        )
     }
     string.push(mut text, start_text(problem))
     let msg = string.as_bytes(text)
@@ -479,8 +570,10 @@ fn embed_on_ready(launch: LaunchEnv, max_frame: u64) {
     }
 }
 
-fn embed_on_result(launch: LaunchEnv, take result: Result[Ended, StartError]) -> Result[Ended,
-    StartError] {
+fn embed_on_result(
+    launch: LaunchEnv,
+    take result: Result[Ended, StartError],
+) -> Result[Ended, StartError] {
     if launch.embedded {
         if let Error(problem) = result {
             emit_embed_start_error(problem)
@@ -490,13 +583,27 @@ fn embed_on_result(launch: LaunchEnv, take result: Result[Ended, StartError]) ->
 }
 
 /// `operate` with the operator settings `operator.read` resolved for this Place.
-pub fn operate_settled[G: send, H: shareable + inert + send, S: send, A: send](take p: PlaceConfig[
-    G, H, S, A], take stop: Receiver[()], status: Latest[Status], take watching: Option[Sender[
-    Receiver[Phase]]], settings: operator.BoundPlace) -> Result[Ended, StartError] waits {
+pub fn operate_settled[G: send, H: shareable + inert + send, S: send, A: send](
+    take p: PlaceConfig[G, H, S, A],
+    take stop: Receiver[()],
+    status: Latest[Status],
+    take watching: Option[Sender[Receiver[Phase]]],
+    settings: operator.BoundPlace,
+) -> Result[Ended, StartError] waits {
     let mut made = activate(p)
     let held = launch_n_place(p.n_place)
-    let ended = operate_with_report(mut made, take p, InUnit(take stop), status, take watching,
-        None, None, None, held, settings)
+    let ended = operate_with_report(
+        mut made,
+        take p,
+        InUnit(take stop),
+        status,
+        take watching,
+        None,
+        None,
+        None,
+        held,
+        settings,
+    )
     release_activation(take made)
     take ended
 }
@@ -504,18 +611,36 @@ pub fn operate_settled[G: send, H: shareable + inert + send, S: send, A: send](t
 // Starts one Place on the activation its caller made in place. `held` is what this task
 // holds of that activation: n_place when it registered here, nothing when its host did.
 // The caller releases the activation after this returns, when every task has ended.
-fn operate_with_report[G: send, H: shareable + inert + send, S: send, A: send](mut made: Activation[
-    G, H], take p: PlaceConfig[G, H, S, A], take stop: StopInput, status: Latest[Status],
-    take watching: Option[Sender[Receiver[Phase]]], take observer: Option[StatusObserver],
-    report: Option[Stderr], take probe: Option[Sender[PlaceChargeProbe]], held: u64,
-    settings: operator.BoundPlace) -> Result[Ended, StartError] waits {
+fn operate_with_report[G: send, H: shareable + inert + send, S: send, A: send](
+    mut made: Activation[G, H],
+    take p: PlaceConfig[G, H, S, A],
+    take stop: StopInput,
+    status: Latest[Status],
+    take watching: Option[Sender[Receiver[Phase]]],
+    take observer: Option[StatusObserver],
+    report: Option[Stderr],
+    take probe: Option[Sender[PlaceChargeProbe]],
+    held: u64,
+    settings: operator.BoundPlace,
+) -> Result[Ended, StartError] waits {
     let launch = launch_env()
     let mut cfg = local_place_run(take p)
     if launch.embedded {
         cfg.listen = Embedded(code.describe(embed_open_dials))
     }
-    let result = operate_with_report_body(launch, mut made, take cfg, take stop, status,
-        take watching, take observer, report, take probe, held, settings)
+    let result = operate_with_report_body(
+        launch,
+        mut made,
+        take cfg,
+        take stop,
+        status,
+        take watching,
+        take observer,
+        report,
+        take probe,
+        held,
+        settings,
+    )
     let funded: Result[Ended, StartError] = match take result {
         Error(Open(Store(Full(OpeningShare(cap))))) => Error(hosting_shortage(cap)),
         take other => take other,
@@ -524,16 +649,30 @@ fn operate_with_report[G: send, H: shareable + inert + send, S: send, A: send](m
 }
 
 fn operate_with_report_body[G: send, H: shareable + inert + send, S: send, A: send](
-    launch: LaunchEnv, mut made: Activation[G, H], take config: PlaceRun[G, H, S, A],
-    take stop: StopInput, status: Latest[Status], take watching: Option[Sender[Receiver[Phase]]],
-    take observer: Option[StatusObserver], report: Option[Stderr], take probe: Option[Sender[
-    PlaceChargeProbe]], kept: u64, settings: operator.BoundPlace) -> Result[Ended,
-    StartError] waits {
+    launch: LaunchEnv,
+    mut made: Activation[G, H],
+    take config: PlaceRun[G, H, S, A],
+    take stop: StopInput,
+    status: Latest[Status],
+    take watching: Option[Sender[Receiver[Phase]]],
+    take observer: Option[StatusObserver],
+    report: Option[Stderr],
+    take probe: Option[Sender[PlaceChargeProbe]],
+    kept: u64,
+    settings: operator.BoundPlace,
+) -> Result[Ended, StartError] waits {
     let mut p = take config
     if stores_only(launch, p.selection) {
         let shape = activation_shape(made)
-        return store_launch(launch, shape, head_owner(activation_owners(mut made)), take p, report,
-            kept, settings)
+        return store_launch(
+            launch,
+            shape,
+            head_owner(activation_owners(mut made)),
+            take p,
+            report,
+            kept,
+            settings,
+        )
     }
     let n_place = if launch.n_place_explicit {
         launch.n_place
@@ -550,22 +689,53 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send, A: se
         p.startup = LocalStartup(execution_lifecycle()?)
     }
     select_serving_archive(mut p)?
-    let (take options, _, store_bytes, take follower_plan, (claims, rooms)) = reserve_place_store(
-        shape, settings, p, n_place, kept, true, scoped fn(short: store.Shortage, cap: Capacity) ->
-        () waits {
-        report_store_shortage(report, short, cap)
-    })?
+    let (
+        take options,
+        _,
+        store_bytes,
+        take follower_plan,
+        (claims, rooms),
+    ) = reserve_place_store(
+        shape,
+        settings,
+        p,
+        n_place,
+        kept,
+        true,
+        scoped fn(short: store.Shortage, cap: Capacity) -> () waits {
+            report_store_shortage(report, short, cap)
+        },
+    )?
     let supplied: ServingFields = match p.startup {
         InstalledStartup(startup) => clone(startup.fields),
         LocalStartup(_) => standalone_fields(launch),
     }
-    let ServingActivation(registries: take registries, ..) = activation_owners(
-        mut made) ?=> |problem| Open(Place(take problem))
-    serve_managed_place(take registries, settings, take p, Some(take stop), status, take watching,
-        take observer, report, take probe, n_place, take supplied, take options, store_bytes,
-        take follower_plan, claims, rooms, None, scoped fn(frame_limit: u64) {
-        embed_on_ready(launch, frame_limit)
-    })
+    let ServingActivation(
+        registries: take registries,
+        ..,
+    ) = activation_owners(mut made) ?=> |problem| Open(Place(take problem))
+    serve_managed_place(
+        take registries,
+        settings,
+        take p,
+        Some(take stop),
+        status,
+        take watching,
+        take observer,
+        report,
+        take probe,
+        n_place,
+        take supplied,
+        take options,
+        store_bytes,
+        take follower_plan,
+        claims,
+        rooms,
+        None,
+        scoped fn(frame_limit: u64) {
+            embed_on_ready(launch, frame_limit)
+        },
+    )
 }
 
 // The launches that work on the store and serve nothing, each by its own branch of
@@ -594,10 +764,15 @@ fn stores_only(launch: LaunchEnv, selection: Selection) -> bool {
 
 // `head` is the registration's head owner; only an install reads it. It opens no listener
 // and takes no Front, so a factory that reaches it stays inside the serving mask (PACK-7).
-fn store_launch[G: send, H: shareable + inert + send, S: send, A: send](launch: LaunchEnv,
-    shape: Shape[G], take head: Result[Registry[G, H], RegisterError], take p: PlaceRun[G, H, S, A],
-    report: Option[Stderr], kept: u64, settings: operator.BoundPlace) -> Result[Ended,
-    StartError] waits {
+fn store_launch[G: send, H: shareable + inert + send, S: send, A: send](
+    launch: LaunchEnv,
+    shape: Shape[G],
+    take head: Result[Registry[G, H], RegisterError],
+    take p: PlaceRun[G, H, S, A],
+    report: Option[Stderr],
+    kept: u64,
+    settings: operator.BoundPlace,
+) -> Result[Ended, StartError] waits {
     let n_place = if launch.n_place_explicit {
         launch.n_place
     } else {
@@ -610,14 +785,21 @@ fn store_launch[G: send, H: shareable + inert + send, S: send, A: send](launch: 
         (None, None) => None,
     }
     store_op_header(launch.store_op)?
-    let sized_store = reserve_place_store(shape, settings, p, n_place, kept, true, scoped fn(
-        short: store.Shortage, cap: Capacity) -> () waits {
-        if let DryRun = launch.store_op {
-            let _ = launch_emit(string.as_bytes(shortage_text(short, cap)))
-        } else {
-            report_store_shortage(report, short, cap)
-        }
-    })
+    let sized_store = reserve_place_store(
+        shape,
+        settings,
+        p,
+        n_place,
+        kept,
+        true,
+        scoped fn(short: store.Shortage, cap: Capacity) -> () waits {
+            if let DryRun = launch.store_op {
+                let _ = launch_emit(string.as_bytes(shortage_text(short, cap)))
+            } else {
+                report_store_shortage(report, short, cap)
+            }
+        },
+    )
     let (take options, _, _, _, _) = match take sized_store {
         Ok(take reservation) => take reservation,
         Error(take e) => {
@@ -682,9 +864,17 @@ fn run_http_binding[G: send](take job: HttpBindingJob[G]) -> () waits {
     completion.sent = true
 }
 
-pub fn bind_http[G: send](supplied: Option[BindGrant[G]], take credential: Option[Bytes],
-    take entries: List[Bytes], random: Random, clock: Clock, tasks: Tasks, deadline: u64,
-    budget: u64, arg_max: u64) -> Result[Admitted, HttpBindError] waits {
+pub fn bind_http[G: send](
+    supplied: Option[BindGrant[G]],
+    take credential: Option[Bytes],
+    take entries: List[Bytes],
+    random: Random,
+    clock: Clock,
+    tasks: Tasks,
+    deadline: u64,
+    budget: u64,
+    arg_max: u64,
+) -> Result[Admitted, HttpBindError] waits {
     let arrived = host.mono_ns(clock)
     if arrived >= deadline {
         return Error(BindingDeadline)
@@ -695,8 +885,8 @@ pub fn bind_http[G: send](supplied: Option[BindGrant[G]], take credential: Optio
     }
     let allowance = hello_bytes(ask.allowance)
     let (to, from): (Sender[HttpBindingResult], Receiver[HttpBindingResult]) = channel.new(1u64)
-    let completion = BindingCompletion(to: channel.sender(to), sent: false) ?=> |(_,
-        _)| BindingCapacity
+    let completion = BindingCompletion(to: channel.sender(to), sent: false)
+        ?=> |(_, _)| BindingCapacity
     let alarm = std.clock.alarm(tasks, clock, deadline, to, BindingExpired)
     let job = HttpBindingJob(ask: take ask, anonymous: take anonymous, completion: take completion)
     let run: fn(take HttpBindingJob[G]) -> () waits = run_http_binding
@@ -710,10 +900,21 @@ pub fn bind_http[G: send](supplied: Option[BindGrant[G]], take credential: Optio
     }
     match take answer {
         Ok(Bound(take given)) => match unexpired(clock, take given) {
-            Ok(LiveBinding(binding: BoundCaller(caller: take caller, expires_at_ms: expiry),
-                guard: take guard)) => {
-                let mut context = admitted(take caller, expiry, take entries, arrived, now, budget,
-                    arg_max)
+            Ok(
+                LiveBinding(
+                    binding: BoundCaller(caller: take caller, expires_at_ms: expiry),
+                    guard: take guard,
+                ),
+            ) => {
+                let mut context = admitted(
+                    take caller,
+                    expiry,
+                    take entries,
+                    arrived,
+                    now,
+                    budget,
+                    arg_max,
+                )
                 context.guard = take guard
                 Ok(take context)
             },
@@ -770,20 +971,28 @@ fn validate_argument(check: CheckedArgument, arg: Bytes, maximum: u64) -> Option
 
 // The composition root supplies previous/current activation keys. A current key
 // always wins; retaining a gone key never substitutes a newly registered entry.
-pub fn retain_gone[G: send, H: shareable + inert + send](mut r: Registry[G, H], take key: Bytes) ->
-    Result[(), RegisterError] {
+pub fn retain_gone[G: send, H: shareable + inert + send](
+    mut r: Registry[G, H],
+    take key: Bytes,
+) -> Result[(), RegisterError] {
     // An explicit tombstone has no previous activation description to recover the bound from.
     retain_gone_bound(mut r, take key, REPLY_CEILING)
 }
 
-fn retain_gone_bound[G: send, H: shareable + inert + send](mut r: Registry[G, H], take key: Bytes,
-    maximum: u64) -> Result[(), RegisterError] {
+fn retain_gone_bound[G: send, H: shareable + inert + send](
+    mut r: Registry[G, H],
+    take key: Bytes,
+    maximum: u64,
+) -> Result[(), RegisterError] {
     let mut carried: Option[Bytes] = Some(take key)
-    edit_template(mut r, scoped fn(mut t: Template[G]) {
-        if let Some(take k) = replace(mut carried, None) {
-            map.insert(mut t.gone, take k, maximum)
-        }
-    })
+    edit_template(
+        mut r,
+        scoped fn(mut t: Template[G]) {
+            if let Some(take k) = replace(mut carried, None) {
+                map.insert(mut t.gone, take k, maximum)
+            }
+        },
+    )
     Ok(())
 }
 
@@ -800,10 +1009,25 @@ pub opaque type Admitted: send {
     arg_max: u64
 }
 
-fn admitted(take caller: Caller, expires_at_ms: Option[u64], take entries: List[Bytes],
-    arrived: u64, now: u64, budget: u64, arg_max: u64) -> Admitted {
-    Admitted(guard: None, caller: take caller, expires_at_ms: expires_at_ms, entries: take entries,
-        arrived: arrived, now: now, budget: budget, arg_max: arg_max)
+fn admitted(
+    take caller: Caller,
+    expires_at_ms: Option[u64],
+    take entries: List[Bytes],
+    arrived: u64,
+    now: u64,
+    budget: u64,
+    arg_max: u64,
+) -> Admitted {
+    Admitted(
+        guard: None,
+        caller: take caller,
+        expires_at_ms: expires_at_ms,
+        entries: take entries,
+        arrived: arrived,
+        now: now,
+        budget: budget,
+        arg_max: arg_max,
+    )
 }
 
 pub type CallWant: send {
@@ -835,23 +1059,42 @@ type LocalSend: send {
     reply_max: u64,
 }
 
-pub fn prepare[G: send, H: shareable + inert + send](r: Registry[G, H], a: Admitted,
-    take want: CallWant) -> Result[Send, Refusal] {
-    let CallWant(key: take key, stream: stream_id, p: p, arg: take arg, deadline_ms: relative) =
-        take want
+pub fn prepare[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    a: Admitted,
+    take want: CallWant,
+) -> Result[Send, Refusal] {
+    let CallWant(
+        key: take key,
+        stream: stream_id,
+        p: p,
+        arg: take arg,
+        deadline_ms: relative,
+    ) = take want
     prepare_call(r, a, take key, stream_id, p, take arg, int.widen(relative))
 }
 
-fn prepare_call[G: send, H: shareable + inert + send](r: Registry[G, H], a: Admitted,
-    take key: Bytes, stream_id: StreamId, p: u64, take arg: Bytes, relative: u64) -> Result[Send,
-    Refusal] {
+fn prepare_call[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    a: Admitted,
+    take key: Bytes,
+    stream_id: StreamId,
+    p: u64,
+    take arg: Bytes,
+    relative: u64,
+) -> Result[Send, Refusal] {
     let deadline = validate_call(r, a, key, arg, relative)?
     let maximum = entry_reply_max(r, key)
     Ok(prepare_send(a, maximum, take key, stream_id, p, take arg, deadline))
 }
 
-fn validate_call[G: send, H: shareable + inert + send](r: Registry[G, H], a: Admitted, key: Bytes,
-    arg: Bytes, relative: u64) -> Result[u64, Refusal] {
+fn validate_call[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    a: Admitted,
+    key: Bytes,
+    arg: Bytes,
+    relative: u64,
+) -> Result[u64, Refusal] {
     let known = option.is_some(registered_ordinal(r, key))
     if !known && !map.contains(r.t.gone, key) {
         return Error(NoEntry)
@@ -868,8 +1111,13 @@ fn validate_call[G: send, H: shareable + inert + send](r: Registry[G, H], a: Adm
     validate_admitted_call(r, a, key, arg, relative)
 }
 
-fn validate_admitted_call[G: send, H: shareable + inert + send](r: Registry[G, H], a: Admitted,
-    key: Bytes, arg: Bytes, relative: u64) -> Result[u64, Refusal] {
+fn validate_admitted_call[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    a: Admitted,
+    key: Bytes,
+    arg: Bytes,
+    relative: u64,
+) -> Result[u64, Refusal] {
     let size = list.len(arg)
     if size > a.arg_max {
         return Error(Budget(Room(requested: size, available: a.arg_max)))
@@ -889,49 +1137,122 @@ fn validate_admitted_call[G: send, H: shareable + inert + send](r: Registry[G, H
     Ok(end)
 }
 
-fn prepare_send(a: Admitted, reply_max: u64, take key: Bytes, stream_id: StreamId, p: u64,
-    take arg: Bytes, deadline: u64) -> Send {
+fn prepare_send(
+    a: Admitted,
+    reply_max: u64,
+    take key: Bytes,
+    stream_id: StreamId,
+    p: u64,
+    take arg: Bytes,
+    deadline: u64,
+) -> Send {
     let digest = store.request_digest(key, arg)
     let stream = store.StreamKey(caller: clone(a.caller), id: stream_id)
-    Send(stream: take stream, key: take key, p: p, arg: take arg, digest: digest,
-        deadline: deadline, budget: a.budget, expires_at_ms: a.expires_at_ms, claim: None,
-        reply_max)
+    Send(
+        stream: take stream,
+        key: take key,
+        p: p,
+        arg: take arg,
+        digest: digest,
+        deadline: deadline,
+        budget: a.budget,
+        expires_at_ms: a.expires_at_ms,
+        claim: None,
+        reply_max,
+    )
 }
 
-fn prepare_local_send(a: Admitted, reply_max: u64, take key: Bytes, take arg: Bytes,
-    deadline: u64) -> LocalSend {
+fn prepare_local_send(
+    a: Admitted,
+    reply_max: u64,
+    take key: Bytes,
+    take arg: Bytes,
+    deadline: u64,
+) -> LocalSend {
     LocalSend(caller: clone(a.caller), key: take key, arg: take arg, deadline: deadline, reply_max)
 }
 
-fn prepared_request(lease: HeadLease, take seed: Option[Arc[OwnerNumber]], take prepared: Send,
-    take from: Origin, dispatch_ns: u64) -> HeadIn {
+fn prepared_request(
+    lease: HeadLease,
+    take seed: Option[Arc[OwnerNumber]],
+    take prepared: Send,
+    take from: Origin,
+    dispatch_ns: u64,
+) -> HeadIn {
     let stream = if option.is_none(prepared.claim) {
         result.unwrap(store.stream_key_bytes(prepared.stream))
     } else {
         list.new()
     }
-    let Send(stream: store.StreamKey(caller: take caller, id: stream_id), key: take key, p: p,
-        arg: take arg, digest: digest, deadline: deadline, claim: take claim, ..) = take prepared
-    Requested(Request(flight: flight_dispatched(Some(dispatch_ns)), caller: take caller,
-        stream: take stream, stream_id: stream_id, p: p, key: take key, arg: take arg,
-        digest: digest, deadline: deadline, claim: take claim, origin: take from,
-        live: latest.handle(lease.live), identity: latest.handle(lease.identity), seed: take seed))
+    let Send(
+        stream: store.StreamKey(caller: take caller, id: stream_id),
+        key: take key,
+        p: p,
+        arg: take arg,
+        digest: digest,
+        deadline: deadline,
+        claim: take claim,
+        ..,
+    ) = take prepared
+    Requested(Request(
+        flight: flight_dispatched(Some(dispatch_ns)),
+        caller: take caller,
+        stream: take stream,
+        stream_id: stream_id,
+        p: p,
+        key: take key,
+        arg: take arg,
+        digest: digest,
+        deadline: deadline,
+        claim: take claim,
+        origin: take from,
+        live: latest.handle(lease.live),
+        identity: latest.handle(lease.identity),
+        seed: take seed,
+    ))
 }
 
-fn prepared_local_request(lease: HeadLease, clock: Clock, id: u64, take seed: Option[Arc[
-    OwnerNumber]], take prepared: LocalSend, take from: Origin, dispatch_ns: u64) -> HeadIn {
-    let LocalSend(caller: take caller, key: take key, arg: take arg, deadline: deadline, ..) =
-        take prepared
-    LocalRequested(LocalRequest(dispatch_ns, id: id, clock: clock, deadline: deadline,
-        origin: take from, caller: take caller, key: take key, arg: take arg,
-        lease: latest.handle(lease.live), identity: latest.handle(lease.identity), seed: take seed))
+fn prepared_local_request(
+    lease: HeadLease,
+    clock: Clock,
+    id: u64,
+    take seed: Option[Arc[OwnerNumber]],
+    take prepared: LocalSend,
+    take from: Origin,
+    dispatch_ns: u64,
+) -> HeadIn {
+    let LocalSend(
+        caller: take caller,
+        key: take key,
+        arg: take arg,
+        deadline: deadline,
+        ..,
+    ) = take prepared
+    LocalRequested(LocalRequest(
+        dispatch_ns,
+        id: id,
+        clock: clock,
+        deadline: deadline,
+        origin: take from,
+        caller: take caller,
+        key: take key,
+        arg: take arg,
+        lease: latest.handle(lease.live),
+        identity: latest.handle(lease.identity),
+        seed: take seed,
+    ))
 }
 
-fn stream_time(head: Sender[HeadInput], bookmark: Option[store.Position]) -> Option[
-    StreamTime] waits {
-    host_head(head, scoped fn(take to: Sender[StreamTime]) -> Result[HeadInput, Capacity] {
-        Ok(ReadStreamTime(take to, bookmark))
-    })
+fn stream_time(
+    head: Sender[HeadInput],
+    bookmark: Option[store.Position],
+) -> Option[StreamTime] waits {
+    host_head(
+        head,
+        scoped fn(take to: Sender[StreamTime]) -> Result[HeadInput, Capacity] {
+            Ok(ReadStreamTime(take to, bookmark))
+        },
+    )
 }
 
 type WireHello[G: send]: send {
@@ -945,8 +1266,15 @@ type WireHello[G: send]: send {
 }
 
 fn wire_bind_hello[G: send](take job: WireHello[G]) -> () waits {
-    let WireHello(binding: take binding, anonymous: take anonymous, tasks: tasks, to: take to,
-        head: take head, bookmark, reader: take reader) = take job
+    let WireHello(
+        binding: take binding,
+        anonymous: take anonymous,
+        tasks: tasks,
+        to: take to,
+        head: take head,
+        bookmark,
+        reader: take reader,
+    ) = take job
     let identity = match take binding {
         // A failed bind mint closes 1013, never 1008 (RUNNER-SPEC v2.70 F5). The
         // binding's task owns the G, so it is dropped before HelloBound is sent.
@@ -991,10 +1319,14 @@ pub type WatchedCaller: send {
     key: Bytes
 }
 
-type Binder[G]: send =
+type Binder[
+    G,
+]: send =
     DeadlineOnly(StaticFn[fn(G, Bytes) -> Result[BindAnswer[BoundCaller], BindRefusal] waits])
-    | Watched(StaticFn[fn(G, Bytes) -> Result[BindAnswer[WatchedCaller], BindRefusal] waits],
-        StaticFn[fn(G, store.Reader, store.Snapshot, Bytes) -> bool waits])
+    | Watched(
+        StaticFn[fn(G, Bytes) -> Result[BindAnswer[WatchedCaller], BindRefusal] waits],
+        StaticFn[fn(G, store.Reader, store.Snapshot, Bytes) -> bool waits],
+    )
 
 pub type BindRefusal: codec + send =
     Rejected
@@ -1018,17 +1350,23 @@ pub opaque type Wire[G: send]: send {
     bind_steps: u64,
 }
 
-pub fn wire[G: send](bind_app: StaticFn[fn(G, Bytes) -> Result[BindAnswer[BoundCaller],
-    BindRefusal] waits], bind_bytes: u64, bind_steps: u64) -> Wire[G] {
+pub fn wire[G: send](
+    bind_app: StaticFn[fn(G, Bytes) -> Result[BindAnswer[BoundCaller], BindRefusal] waits],
+    bind_bytes: u64,
+    bind_steps: u64,
+) -> Wire[G] {
     Wire(bind: DeadlineOnly(bind_app), bind_bytes: bind_bytes, bind_steps: bind_steps)
 }
 
 /// A wire whose transports stay open only while `live` says so. The place's bind reader
 /// calls `live` with a Reader of the place's own Store, the newest committed Snapshot and
 /// the key `bind_app` returned, at bind and at every release probe (§3 "Watched binding").
-pub fn watched_wire[G: send](bind_app: StaticFn[fn(G, Bytes) -> Result[BindAnswer[WatchedCaller],
-    BindRefusal] waits], live: StaticFn[fn(G, store.Reader, store.Snapshot, Bytes) -> bool waits],
-    bind_bytes: u64, bind_steps: u64) -> Wire[G] {
+pub fn watched_wire[G: send](
+    bind_app: StaticFn[fn(G, Bytes) -> Result[BindAnswer[WatchedCaller], BindRefusal] waits],
+    live: StaticFn[fn(G, store.Reader, store.Snapshot, Bytes) -> bool waits],
+    bind_bytes: u64,
+    bind_steps: u64,
+) -> Wire[G] {
     Wire(bind: Watched(bind_app, live), bind_bytes: bind_bytes, bind_steps: bind_steps)
 }
 
@@ -1063,8 +1401,9 @@ pub opaque type BindGrant[G: send]: send {
     probes: Option[Sender[std.stream_watch.Probe]],
 }
 
-fn copy_probes(probes: Option[Sender[std.stream_watch.Probe]]) -> Option[Sender[
-    std.stream_watch.Probe]] {
+fn copy_probes(
+    probes: Option[Sender[std.stream_watch.Probe]],
+) -> Option[Sender[std.stream_watch.Probe]] {
     match probes {
         Some(to) => Some(channel.sender(to)),
         None => None,
@@ -1073,8 +1412,13 @@ fn copy_probes(probes: Option[Sender[std.stream_watch.Probe]]) -> Option[Sender[
 
 pub fn copy_bind_grant[G: send](supplied: Option[BindGrant[G]]) -> Option[BindGrant[G]] {
     match supplied {
-        Some(b) => Some(BindGrant(wire: copy_wire(b.wire), to: channel.sender(b.to),
-            probes: copy_probes(b.probes))),
+        Some(
+            b,
+        ) => Some(BindGrant(
+            wire: copy_wire(b.wire),
+            to: channel.sender(b.to),
+            probes: copy_probes(b.probes),
+        )),
         None => None,
     }
 }
@@ -1082,8 +1426,11 @@ pub fn copy_bind_grant[G: send](supplied: Option[BindGrant[G]]) -> Option[BindGr
 // Why a guarded or expiring session may carry no further private byte. A bind-reader
 // answer of "no longer allowed" is 4402 `BindingRevoked`. A lapsed expiry, and a probe
 // that got no answer, is 4401 `AuthExpired`: the client may bind again.
-fn auth_refusal(check: Option[std.stream_watch.Guard], c: Clock, end: Option[u64]) -> Option[(u16,
-    CloseCause)] waits {
+fn auth_refusal(
+    check: Option[std.stream_watch.Guard],
+    c: Clock,
+    end: Option[u64],
+) -> Option[(u16, CloseCause)] waits {
     match std.stream_watch.verdict(check, c) {
         Revoked => Some((4402u16, Revoked)),
         Unanswered => Some((4401u16, AuthExpired)),
@@ -1101,8 +1448,11 @@ fn wire_auth_lapsed[C: send](mut st: WireRow[C]) -> bool waits {
     if st.transport.closing {
         return false
     }
-    match auth_refusal(st.turn.binding.auth_guard, st.turn.turn_route.clock,
-        st.transport.auth_end) {
+    match auth_refusal(
+        st.turn.binding.auth_guard,
+        st.turn.turn_route.clock,
+        st.transport.auth_end,
+    ) {
         Some((code, _)) => {
             wire_owner_refuse(mut st, code)
             true
@@ -1117,10 +1467,15 @@ fn wire_auth_lapsed[C: send](mut st: WireRow[C]) -> bool waits {
 // the same Close (4402 or 4401) and the same cause. A unit that continues a frame
 // already begun (`starts_frame` false) cannot be followed by a Close, so the session
 // ends there with that cause alone.
-fn wire_hand_unit[C: send](mut st: WireRow[C], take data: Bytes, starts_frame: bool,
-    dep: u64) waits {
-    if let Some((code, _)) = auth_refusal(st.turn.binding.auth_guard, st.turn.turn_route.clock,
-        st.transport.auth_end) {
+fn wire_hand_unit[C: send](
+    mut st: WireRow[C],
+    take data: Bytes,
+    starts_frame: bool,
+    dep: u64,
+) waits {
+    if let Some(
+        (code, _),
+    ) = auth_refusal(st.turn.binding.auth_guard, st.turn.turn_route.clock, st.transport.auth_end) {
         if !starts_frame {
             st.turn.output.done = Some(box.new(wire_event(Ended(code))));
             return
@@ -1144,8 +1499,13 @@ fn wire_hand_unit[C: send](mut st: WireRow[C], take data: Bytes, starts_frame: b
     }
     let release = FrontRelease(auth_end: st.transport.auth_end, guarded, starts_frame)
     let out_msg = if st.transport.front.generation != 0u64 && dep != 0u64 {
-        GatedUnit(st.transport.front.generation, st.transport.front.session, dep, release,
-            take data)
+        GatedUnit(
+            st.transport.front.generation,
+            st.transport.front.session,
+            dep,
+            release,
+            take data,
+        )
     } else {
         Unit(st.transport.front.session, release, take data)
     }
@@ -1186,26 +1546,52 @@ fn wire_front_probe[C: send](mut row: ParkedWireRow[C], clock: Clock, tasks: Tas
         let Some(take guard) = std.stream_watch.copy_guard(binding.auth_guard) else {
             return
         }
-        let job = WireFrontProbe(port: FrontPort(session: row.transport.front.session,
-            output: channel.sender(row.transport.front.output),
-            generation: row.transport.front.generation), clock, auth_end: row.transport.auth_end,
-            auth_close: binding.auth_close, guard: Some(take guard))
-        if let Ok(take checking) = task.try_spawn(tasks, bytes std.stream_watch.PROBE_BYTES,
-            take job, answer_wire_front_probe) {
+        let job = WireFrontProbe(
+            port: FrontPort(
+                session: row.transport.front.session,
+                output: channel.sender(row.transport.front.output),
+                generation: row.transport.front.generation,
+            ),
+            clock,
+            auth_end: row.transport.auth_end,
+            auth_close: binding.auth_close,
+            guard: Some(take guard),
+        )
+        if let Ok(
+            take checking,
+        ) = task.try_spawn(
+            tasks,
+            bytes std.stream_watch.PROBE_BYTES,
+            take job,
+            answer_wire_front_probe,
+        ) {
             binding.front_probe = Some(take checking)
         }
     }
 }
 
 /// Starts a Place and optionally provides a local guest-charge probe to its fixture.
-pub fn operate_probed[G: send, H: shareable + inert + send, S: send, A: send](take p: PlaceConfig[G,
-    H, S, A], take stop: Receiver[()], status: Latest[Status], take watching: Option[Sender[
-    Receiver[Phase]]], take probe: Option[Sender[PlaceChargeProbe]]) -> Result[Ended,
-    StartError] waits {
+pub fn operate_probed[G: send, H: shareable + inert + send, S: send, A: send](
+    take p: PlaceConfig[G, H, S, A],
+    take stop: Receiver[()],
+    status: Latest[Status],
+    take watching: Option[Sender[Receiver[Phase]]],
+    take probe: Option[Sender[PlaceChargeProbe]],
+) -> Result[Ended, StartError] waits {
     let mut made = activate(p)
     let held = launch_n_place(p.n_place)
-    let ended = operate_with_report(mut made, take p, InUnit(take stop), status, take watching,
-        None, None, take probe, held, operator.defaults())
+    let ended = operate_with_report(
+        mut made,
+        take p,
+        InUnit(take stop),
+        status,
+        take watching,
+        None,
+        None,
+        take probe,
+        held,
+        operator.defaults(),
+    )
     release_activation(take made)
     take ended
 }

@@ -11,8 +11,13 @@
 //   K12: pure `keys(Event)` bounded read-set selector.
 //   K13: total outcome handling including exhaustion, duplicates and unknown IDs.
 /// Initial state for a tracked Place on `objects@1` after genesis.
-pub fn init_state(place_id: u64, controller_epoch: u64, incumbent_node: u64,
-    incumbent_incarnation: u64, genesis_head: HeadView) -> State {
+pub fn init_state(
+    place_id: u64,
+    controller_epoch: u64,
+    incumbent_node: u64,
+    incumbent_incarnation: u64,
+    genesis_head: HeadView,
+) -> State {
     State(
         place_id: place_id,
         controller_epoch: controller_epoch,
@@ -45,8 +50,8 @@ pub fn settle_permit(permit: PermitRow, head: HeadView) -> Settlement {
     }
     match head.origin {
         Some(orig) => {
-            if orig.permit_attempt == permit.attempt && orig.permit_epoch == permit.expect.epoch +
-                1 {
+            if orig.permit_attempt == permit.attempt
+                && orig.permit_epoch == permit.expect.epoch + 1 {
                 SettledWon(orig.permit_epoch)
             } else {
                 SettledDead(head.pair)
@@ -113,8 +118,12 @@ fn push_settled_bounded(policy: Policy, mut hist: List[Id16], attempt: Id16) {
     list.push(mut hist, attempt)
 }
 
-fn push_outbox_bounded(policy: Policy, mut s: State, cmd: OutboxCmd, mut actions: List[Action]) ->
-    bool {
+fn push_outbox_bounded(
+    policy: Policy,
+    mut s: State,
+    cmd: OutboxCmd,
+    mut actions: List[Action],
+) -> bool {
     if list.len(s.outbox) >= policy.outbox {
         return false
     }
@@ -210,8 +219,10 @@ fn apply_head_read(policy: Policy, mut s: State, head: HeadView, mut actions: Li
                 let row = s.open_permits[i]
                 push_settled_bounded(policy, mut s.settled_attempts, row.attempt)
                 if i == winner_i {
-                    list.push(mut actions, Observe(ObsSettledWon(row.attempt, won_epoch,
-                        head.pair)))
+                    list.push(
+                        mut actions,
+                        Observe(ObsSettledWon(row.attempt, won_epoch, head.pair)),
+                    )
                 } else {
                     list.push(mut actions, Observe(ObsSettledDead(row.attempt, head.pair)))
                 }
@@ -238,14 +249,22 @@ fn apply_head_read(policy: Policy, mut s: State, head: HeadView, mut actions: Li
     }
 }
 
-fn handle_request_move(policy: Policy, mut s: State, target_node: u64, target_incarnation: u64,
-    generation: u64, mut actions: List[Action]) {
+fn handle_request_move(
+    policy: Policy,
+    mut s: State,
+    target_node: u64,
+    target_incarnation: u64,
+    generation: u64,
+    mut actions: List[Action],
+) {
     let barrier_ok = match s.barrier {
         BarrierClear => true,
         BarrierPending(_, _) => false,
     }
-    if !barrier_ok || s.frozen || list.len(s.open_permits) != 0 || list.len(s.outbox) >=
-        policy.outbox {
+    if !barrier_ok
+        || s.frozen
+        || list.len(s.open_permits) != 0
+        || list.len(s.outbox) >= policy.outbox {
         list.push(mut actions, Observe(ObsMoveRefused(target_node)))
         return
     }
@@ -271,27 +290,39 @@ fn handle_request_move(policy: Policy, mut s: State, target_node: u64, target_in
         s.desired_generation = generation
     }
     let auth = ClaimAuth(expect: Some(expect), attempt: attempt, class: Permit)
-    let _ = push_outbox_bounded(policy, mut s, IssueClaim(target_node, target_incarnation,
-        generation, auth), mut actions)
+    let _ = push_outbox_bounded(
+        policy,
+        mut s,
+        IssueClaim(target_node, target_incarnation, generation, auth),
+        mut actions,
+    )
     list.push(mut actions, ArmTimer(ClaimSettlement(attempt), policy.window))
     list.push(mut actions, Observe(ObsMoveAuthorized(attempt, expect, target_node)))
     list.push(mut actions, PersistState)
 }
 
-fn handle_request_recovery(policy: Policy, mut s: State, target_node: u64, target_incarnation: u64,
-    generation: u64, mut actions: List[Action]) {
+fn handle_request_recovery(
+    policy: Policy,
+    mut s: State,
+    target_node: u64,
+    target_incarnation: u64,
+    generation: u64,
+    mut actions: List[Action],
+) {
     let barrier_ok = match s.barrier {
         BarrierClear => true,
         BarrierPending(_, _) => false,
     }
-    if !barrier_ok || list.len(s.open_permits) != 1 || list.len(s.open_permits) >=
-        MAX_OPEN_PERMITS || list.len(s.outbox) >= policy.outbox {
+    if !barrier_ok
+        || list.len(s.open_permits) != 1
+        || list.len(s.open_permits) >= MAX_OPEN_PERMITS
+        || list.len(s.outbox) >= policy.outbox {
         list.push(mut actions, Observe(ObsMoveRefused(target_node)))
         return
     }
     let primary = s.open_permits[0]
-    if (target_node == primary.target_node && target_incarnation == primary.target_incarnation) ||
-        !all_share_expect(s.open_permits, primary.expect) {
+    if (target_node == primary.target_node && target_incarnation == primary.target_incarnation)
+        || !all_share_expect(s.open_permits, primary.expect) {
         list.push(mut actions, Observe(ObsMoveRefused(target_node)))
         return
     }
@@ -308,15 +339,24 @@ fn handle_request_recovery(policy: Policy, mut s: State, target_node: u64, targe
     )
     list.push(mut s.open_permits, row)
     let auth = ClaimAuth(expect: Some(expect), attempt: attempt, class: Permit)
-    let _ = push_outbox_bounded(policy, mut s, IssueClaim(target_node, target_incarnation,
-        generation, auth), mut actions)
+    let _ = push_outbox_bounded(
+        policy,
+        mut s,
+        IssueClaim(target_node, target_incarnation, generation, auth),
+        mut actions,
+    )
     list.push(mut actions, ArmTimer(ClaimSettlement(attempt), policy.window))
     list.push(mut actions, Observe(ObsRecoveryAuthorized(attempt, expect, target_node)))
     list.push(mut actions, PersistState)
 }
 
-fn handle_claim_outcome(policy: Policy, mut s: State, attempt: Id16, outcome: SinkOutcome,
-    mut actions: List[Action]) {
+fn handle_claim_outcome(
+    policy: Policy,
+    mut s: State,
+    attempt: Id16,
+    outcome: SinkOutcome,
+    mut actions: List[Action],
+) {
     let Some(idx) = has_open_attempt(s.open_permits, attempt) else {
         list.push(mut actions, Observe(ObsOutcomeIgnored(attempt)))
         return
@@ -384,12 +424,24 @@ pub fn step_with(policy: Policy, state: State, ev: Event) -> (State, List[Action
     }
     match ev {
         RequestMove(target_node, target_incarnation, generation, _) => {
-            handle_request_move(policy, mut s, target_node, target_incarnation, generation,
-                mut actions)
+            handle_request_move(
+                policy,
+                mut s,
+                target_node,
+                target_incarnation,
+                generation,
+                mut actions,
+            )
         },
         RequestRecovery(target_node, target_incarnation, generation, _) => {
-            handle_request_recovery(policy, mut s, target_node, target_incarnation, generation,
-                mut actions)
+            handle_request_recovery(
+                policy,
+                mut s,
+                target_node,
+                target_incarnation,
+                generation,
+                mut actions,
+            )
         },
         DesiredEdit(desired_node, desired_generation) => {
             if desired_generation > s.desired_generation {
@@ -404,8 +456,12 @@ pub fn step_with(policy: Policy, state: State, ev: Event) -> (State, List[Action
                 s.controller_epoch = new_epoch
                 s.barrier = BarrierPending(new_epoch, incumbent_node)
                 apply_head_read(policy, mut s, observed_head, mut actions)
-                let _ = push_outbox_bounded(policy, mut s, ProbeIncumbent(incumbent_node,
-                    new_epoch), mut actions)
+                let _ = push_outbox_bounded(
+                    policy,
+                    mut s,
+                    ProbeIncumbent(incumbent_node, new_epoch),
+                    mut actions,
+                )
                 list.push(mut actions, ArmTimer(BarrierWindow(new_epoch), policy.window))
                 list.push(mut actions, Observe(ObsBarrierEntered(new_epoch, incumbent_node)))
                 list.push(mut actions, PersistState)
@@ -414,8 +470,10 @@ pub fn step_with(policy: Policy, state: State, ev: Event) -> (State, List[Action
         IncumbentProbeOk(node, incarnation, head, ctrl_epoch) => {
             if ctrl_epoch == s.controller_epoch {
                 match s.barrier {
-                    BarrierPending(ep, expected_node) if ep == ctrl_epoch && expected_node ==
-                        node => {
+                    BarrierPending(
+                        ep,
+                        expected_node,
+                    ) if ep == ctrl_epoch && expected_node == node => {
                         s.barrier = BarrierClear
                         s.incumbent_node = node
                         s.incumbent_incarnation = incarnation
@@ -442,8 +500,9 @@ pub fn step_with(policy: Policy, state: State, ev: Event) -> (State, List[Action
             handle_claim_outcome(policy, mut s, attempt, outcome, mut actions)
         },
         LocalRestartObserved(node, incarnation, head) => {
-            if valid_head_view(head) && head.pair.epoch > s.known_head.pair.epoch && node ==
-                s.incumbent_node {
+            if valid_head_view(head)
+                && head.pair.epoch > s.known_head.pair.epoch
+                && node == s.incumbent_node {
                 s.incumbent_incarnation = incarnation
                 apply_head_read(policy, mut s, head, mut actions)
                 list.push(mut actions, Observe(ObsLocalRestart(node, head.pair)))

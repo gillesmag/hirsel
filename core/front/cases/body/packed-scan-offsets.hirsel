@@ -31,25 +31,40 @@ fn scan(n: u64) -> u64 {
     let _ = list.push(mut source, 3)
     let _ = list.push(mut source, 4)
     region r {
-        let b = match build_stream_in(r, bytes 256, fn(take w: Writer[Batch, in r]) -> Result[Child[
-            Batch], BuildError] {
-            emit(take w, Batch(items: emit(fn(take xs: Writer[IndexedSpan[Item], in r]) -> Result[
-                Child[IndexedSpan[Item]], BuildError] {
-                for i in 0u64 .. n {
-                    writer.append(mut xs, fn(take item: Writer[Item, in r]) -> Result[Child[Item],
-                        BuildError] {
-                        if i % 3 == 0 {
-                            emit(take item, Flag(i % 2 == 0))
-                        } else if i % 3 == 1 {
-                            emit(take item, Name("abc"))
-                        } else {
-                            emit(take item, Scores(source))
-                        }
-                    })?
-                }
-                writer.close(take xs)
-            })))
-        }) {
+        let b = match build_stream_in(
+            r,
+            bytes 256,
+            fn(take w: Writer[Batch, in r]) -> Result[Child[Batch], BuildError] {
+                emit(
+                    take w,
+                    Batch(
+                        items: emit(
+                            fn(
+                                take xs: Writer[IndexedSpan[Item], in r],
+                            ) -> Result[Child[IndexedSpan[Item]], BuildError] {
+                                for i in 0u64 .. n {
+                                    writer.append(
+                                        mut xs,
+                                        fn(
+                                            take item: Writer[Item, in r],
+                                        ) -> Result[Child[Item], BuildError] {
+                                            if i % 3 == 0 {
+                                                emit(take item, Flag(i % 2 == 0))
+                                            } else if i % 3 == 1 {
+                                                emit(take item, Name("abc"))
+                                            } else {
+                                                emit(take item, Scores(source))
+                                            }
+                                        },
+                                    )?
+                                }
+                                writer.close(take xs)
+                            },
+                        ),
+                    ),
+                )
+            },
+        ) {
             Ok(b) => b,
             Error(_) => return 99
         }
@@ -76,10 +91,13 @@ fn fixed(i: u64, first: u64) -> u64 {
     let _ = list.push(mut source, 3)
     let _ = list.push(mut source, 4)
     region r {
-        let b = match build_stream_in(r, bytes 26, fn(take w: Writer[Numbers, in r]) -> Result[
-            Child[Numbers], BuildError] {
-            emit(take w, Numbers(xs: source))
-        }) {
+        let b = match build_stream_in(
+            r,
+            bytes 26,
+            fn(take w: Writer[Numbers, in r]) -> Result[Child[Numbers], BuildError] {
+                emit(take w, Numbers(xs: source))
+            },
+        ) {
             Ok(b) => b,
             Error(_) => return 99
         }

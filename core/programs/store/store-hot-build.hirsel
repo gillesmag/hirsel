@@ -27,19 +27,26 @@ fn hot_source_bytes(head: Arc[page_layout.Page], id: u32) -> Result[u64, Error] 
 // F5: admits W₀ = 126 × (built descriptors) + min(`dirty_bytes`, Σ over the
 // sources of (`row_bytes` + 8 × `rows`)) on top of the plan's live bytes,
 // against the writer's resident admission, before any build draw.
-fn hot_admit(db: Db, plan: SchemaPlan, indexes: List[transfer.DeferredIndexBuild]) -> Result[(u64,
-    u64), Error] {
+fn hot_admit(
+    db: Db,
+    plan: SchemaPlan,
+    indexes: List[transfer.DeferredIndexBuild],
+) -> Result[(u64, u64), Error] {
     let head = pages.holder_heads(db.holders)[0u64].roots.collections.root
     let mut sources = 0u64
     for job in indexes {
-        sources = int.saturating_add(sources, hot_source_bytes(head, decode_catalog(
-            job.record_raw)?.owner)?)
+        sources = int.saturating_add(
+            sources,
+            hot_source_bytes(head, decode_catalog(job.record_raw)?.owner)?,
+        )
     }
     let descriptors = list.len(indexes)
     let base = int.saturating_add(plan.schema.live, int.saturating_mul(126u64, descriptors))
     let workspace = order.min(disk_state(db).options.dirty_bytes, sources)
-    failure_result_from_rep(catalog.over_ceiling(int.saturating_add(base, workspace),
-        txn.available_resident(db.accounting, db.call_streams.keyed_credit)))?
+    failure_result_from_rep(catalog.over_ceiling(
+        int.saturating_add(base, workspace),
+        txn.available_resident(db.accounting, db.call_streams.keyed_credit),
+    ))?
     Ok((base, workspace))
 }
 
@@ -48,8 +55,10 @@ fn hot_grow(db: Db, mut work: HotBuild, charge: u64) -> Result[(), Error] {
     if charge <= work.workspace {
         return Ok(())
     }
-    failure_result_from_rep(catalog.over_ceiling(int.saturating_add(work.base, charge),
-        txn.available_resident(db.accounting, db.call_streams.keyed_credit)))?
+    failure_result_from_rep(catalog.over_ceiling(
+        int.saturating_add(work.base, charge),
+        txn.available_resident(db.accounting, db.call_streams.keyed_credit),
+    ))?
     work.workspace = charge
     Ok(())
 }
@@ -61,17 +70,21 @@ fn run_hot_builds(mut db: Db, mut plan: SchemaPlan) -> Result[Option[u64], Error
     // before the stamp handover and the first build cut (v2.171 F3).
     let mut tiered_indexes: List[transfer.DeferredIndexBuild] = list.new()
     for take job in replace(mut plan.pending_indexes, list.new()) {
-        if failure_result_from_rep(transfer.table_is_tiered(plan.schema.roots.collections,
-            decode_catalog(job.record_raw)?.id))? {
+        if failure_result_from_rep(transfer.table_is_tiered(
+            plan.schema.roots.collections,
+            decode_catalog(job.record_raw)?.id,
+        ))? {
             list.push(mut tiered_indexes, take job)
         } else {
             hot_memory_index(mut db, mut plan, take job)?
         }
     }
-    list.sort(mut tiered_indexes, fn(a: transfer.DeferredIndexBuild,
-        b: transfer.DeferredIndexBuild) -> Order {
-        list.compare_bytes(a.catalog_key, b.catalog_key)
-    })
+    list.sort(
+        mut tiered_indexes,
+        fn(a: transfer.DeferredIndexBuild, b: transfer.DeferredIndexBuild) -> Order {
+            list.compare_bytes(a.catalog_key, b.catalog_key)
+        },
+    )
     let (base, workspace) = hot_admit(db, plan, tiered_indexes)?
     // F2: the writer takes the plan's stamp counter before the first build
     // draw. No writer draw runs during staging, so the plan's is the larger.
@@ -79,8 +92,12 @@ fn run_hot_builds(mut db: Db, mut plan: SchemaPlan) -> Result[Option[u64], Error
         pages.set_next_node(mut db.holders, plan.schema.next_node)
     }
     let inline = pages.holder_heads(db.holders)[0u64].roots.collections.inline
-    let mut work = HotBuild(map: pages.new_page_tree(CollectionMap, inline), built: list.new(),
-        base: base, workspace: workspace)
+    let mut work = HotBuild(
+        map: pages.new_page_tree(CollectionMap, inline),
+        built: list.new(),
+        base: base,
+        workspace: workspace,
+    )
     for take job in take tiered_indexes {
         hot_build_index(mut db, mut work, mut plan, take job)?
     }
@@ -94,8 +111,8 @@ fn run_hot_builds(mut db: Db, mut plan: SchemaPlan) -> Result[Option[u64], Error
 // bytes, so at most 4,096 entries) and a branch per level (at most 64);
 // reserved stamps left unused stay consumed (§11.4).
 fn hot_reserve(mut db: Db, mut builder: transfer.StreamBuilder) -> Result[(), Error] {
-    if builder.stamp_high > builder.next_stamp && builder.stamp_high - builder.next_stamp >=
-        4224u64 {
+    if builder.stamp_high > builder.next_stamp
+        && builder.stamp_high - builder.next_stamp >= 4224u64 {
         return Ok(())
     }
     let low = pages.holder_next_node(db.holders)
@@ -111,31 +128,60 @@ fn hot_reserve(mut db: Db, mut builder: transfer.StreamBuilder) -> Result[(), Er
     Ok(())
 }
 
-fn hot_push(mut db: Db, mut builder: transfer.StreamBuilder, mut map: pages.PageTree,
-    take row: page_layout.Row) -> Result[(), Error] waits {
+fn hot_push(
+    mut db: Db,
+    mut builder: transfer.StreamBuilder,
+    mut map: pages.PageTree,
+    take row: page_layout.Row,
+) -> Result[(), Error] waits {
     hot_reserve(mut db, mut builder)?
     stream_push_row(mut db, mut builder, mut map, take row)
 }
 
 // Ends `builder` and puts its tree into the working map at `id`.
-fn hot_put(mut db: Db, mut builder: transfer.StreamBuilder, mut map: pages.PageTree, id: u32) ->
-    Result[(), Error] {
+fn hot_put(
+    mut db: Db,
+    mut builder: transfer.StreamBuilder,
+    mut map: pages.PageTree,
+    id: u32,
+) -> Result[(), Error] {
     hot_reserve(mut db, mut builder)?
     let finished = failure_result_from_rep(transfer.stream_finish_range(mut builder))?
     let key = failure_result_from_rep(catalog.prefix(id))?
-    let private_from = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(
-        db.holders)))?
+    let private_from = failure_result_from_rep(catalog
+        .stamp_after(pages.holder_next_node(db.holders)))?
     let mut draw = private_from
     match take finished {
         Some(take node) => {
-            let transfer.StreamNode(slot: take node_slot, rows: node_rows, charge: node_charge,
-                ..) = take node
-            failure_result_from_rep(transfer.put_collection_with_residency(mut map, key, Some(
-                take node_slot), node_rows, node_charge, builder.kind, ResidentTiered, private_from,
-                mut draw))?
+            let transfer.StreamNode(
+                slot: take node_slot,
+                rows: node_rows,
+                charge: node_charge,
+                ..,
+            ) = take node
+            failure_result_from_rep(transfer.put_collection_with_residency(
+                mut map,
+                key,
+                Some(take node_slot),
+                node_rows,
+                node_charge,
+                builder.kind,
+                ResidentTiered,
+                private_from,
+                mut draw,
+            ))?
         },
-        None => failure_result_from_rep(transfer.put_collection_with_residency(mut map, key, None,
-            0, 0, builder.kind, ResidentTiered, private_from, mut draw))?,
+        None => failure_result_from_rep(transfer.put_collection_with_residency(
+            mut map,
+            key,
+            None,
+            0,
+            0,
+            builder.kind,
+            ResidentTiered,
+            private_from,
+            mut draw,
+        ))?,
     }
     failure_result_from_rep(pages.canonical_tree(mut map))?
     pages.set_next_node(mut db.holders, draw - 1)
@@ -148,13 +194,21 @@ fn hot_put(mut db: Db, mut builder: transfer.StreamBuilder, mut map: pages.PageT
 type HotKeys = EntryKeys(bool) | GroupKeys(indexes.GroupFormat)
 
 // The row kept for a key met twice, or the refusal.
-fn hot_combine(keys: HotKeys, name: String, take kept: Bytes, again: Bytes) -> Result[Bytes,
-    Error] {
+fn hot_combine(
+    keys: HotKeys,
+    name: String,
+    take kept: Bytes,
+    again: Bytes,
+) -> Result[Bytes, Error] {
     match keys {
         EntryKeys(unique) => {
-            if unique && list.slice(kept, 4, failure_result_from_rep(indexes.unique_owner_end(
-                kept))?) != list.slice(again, 4, failure_result_from_rep(indexes.unique_owner_end(
-                again))?) {
+            if unique
+                && list.slice(kept, 4, failure_result_from_rep(indexes.unique_owner_end(kept))?)
+                    != list.slice(
+                        again,
+                        4,
+                        failure_result_from_rep(indexes.unique_owner_end(again))?,
+                    ) {
                 return Error(Conflict(failure_result_from_rep(catalog.named(name))?))
             }
             Ok(take kept)
@@ -188,17 +242,41 @@ type HotTarget {
     runs: u32,
 }
 
-fn hot_target(db: Db, map: pages.PageTree, id: u32, scratch_id: u32, kind: u8, name: String,
-    keys: HotKeys) -> HotTarget {
-    HotTarget(id: id, scratch_id: scratch_id, name: clone(name), keys: keys,
-        builder: transfer.new_stream_builder(id, kind, map.inline, disk_state(
-        db).options.dirty_bytes, 1u64, 0u64, string.from(BUILD_PIN)), last_key: None, scratch: None,
-        runs: 0u32)
+fn hot_target(
+    db: Db,
+    map: pages.PageTree,
+    id: u32,
+    scratch_id: u32,
+    kind: u8,
+    name: String,
+    keys: HotKeys,
+) -> HotTarget {
+    HotTarget(
+        id: id,
+        scratch_id: scratch_id,
+        name: clone(name),
+        keys: keys,
+        builder: transfer.new_stream_builder(
+            id,
+            kind,
+            map.inline,
+            disk_state(db).options.dirty_bytes,
+            1u64,
+            0u64,
+            string.from(BUILD_PIN),
+        ),
+        last_key: None,
+        scratch: None,
+        runs: 0u32,
+    )
 }
 
 // Sorts one run and settles its rows of one key by the target's rule.
-fn hot_settle(take pending: List[page_layout.Row], keys: HotKeys, name: String) -> Result[List[
-    page_layout.Row], Error] {
+fn hot_settle(
+    take pending: List[page_layout.Row],
+    keys: HotKeys,
+    name: String,
+) -> Result[List[page_layout.Row], Error] {
     let mut rows = take pending
     failure_result_from_rep(maintenance.sort_bulk_rows(mut rows))?
     let mut kept: List[page_layout.Row] = list.new()
@@ -218,8 +296,12 @@ fn hot_settle(take pending: List[page_layout.Row], keys: HotKeys, name: String) 
 
 // Sorts one run and streams it into the target, or appends it to the
 // scratch runs once the build has turned to the merge.
-fn hot_run(mut db: Db, mut map: pages.PageTree, mut target: HotTarget, mut pending: List[
-    page_layout.Row]) -> Result[(), Error] waits {
+fn hot_run(
+    mut db: Db,
+    mut map: pages.PageTree,
+    mut target: HotTarget,
+    mut pending: List[page_layout.Row],
+) -> Result[(), Error] waits {
     if list.len(pending) == 0 {
         return Ok(())
     }
@@ -230,22 +312,39 @@ fn hot_run(mut db: Db, mut map: pages.PageTree, mut target: HotTarget, mut pendi
     }
     if let None = target.scratch {
         if ordered {
-            target.last_key = Some(failure_result_from_rep(types.copied(rows[list.len(rows) -
-                1u64].key))?)
+            target
+                .last_key = Some(
+                failure_result_from_rep(types.copied(rows[list.len(rows) - 1u64].key))?,
+            )
             for take row in take rows {
                 hot_push(mut db, mut target.builder, mut map, take row)?
             }
             return Ok(())
         }
         // The turn to the merge: the tree so far becomes run 0.
-        let reset = transfer.new_stream_builder(target.id, target.builder.kind, map.inline,
-            target.builder.dirty_bytes, 1u64, 0u64, string.from(BUILD_PIN))
+        let reset = transfer.new_stream_builder(
+            target.id,
+            target.builder.kind,
+            map.inline,
+            target.builder.dirty_bytes,
+            1u64,
+            0u64,
+            string.from(BUILD_PIN),
+        )
         let mut prefix_run = replace(mut target.builder, take reset)
         prefix_run.id = target.scratch_id + 1u32
         hot_put(mut db, mut prefix_run, mut map, target.scratch_id + 1u32)?
         failure_result_from_rep(pages.canonical_tree(mut map))?
-        target.scratch = Some(transfer.new_stream_builder(target.scratch_id, 1u8, map.inline,
-            target.builder.dirty_bytes, 1u64, 0u64, string.from(BUILD_PIN)))
+        target
+            .scratch = Some(transfer.new_stream_builder(
+            target.scratch_id,
+            1u8,
+            map.inline,
+            target.builder.dirty_bytes,
+            1u64,
+            0u64,
+            string.from(BUILD_PIN),
+        ))
         target.runs = 1u32
     }
     let Some(scratch0) = replace(mut target.scratch, None) else {
@@ -258,8 +357,12 @@ fn hot_run(mut db: Db, mut map: pages.PageTree, mut target: HotTarget, mut pendi
         let mut keyed: Bytes = list.with_capacity(4 + list.len(key))
         list.put_word_be(mut keyed, number)
         list.append(mut keyed, key)
-        hot_push(mut db, mut scratch, mut map, page_layout.Row(key: take keyed, value: take value,
-            charge: charge))?
+        hot_push(
+            mut db,
+            mut scratch,
+            mut map,
+            page_layout.Row(key: take keyed, value: take value, charge: charge),
+        )?
     }
     target.scratch = Some(take scratch)
     target.runs = number + 1u32
@@ -294,13 +397,25 @@ fn run_bounds(scratch: u32, number: u32) -> Result[(Bytes, Bytes), Error] {
 
 // Up to `limit` rows of [`low`, `high`) after `previous` in the working map:
 // through the writer's pager once a build cut has packed it, else resident.
-fn work_rows(db: Db, map: pages.PageTree, low: Bytes, high: Bytes, take previous: Option[Bytes],
-    limit: u64) -> Result[(List[(Bytes, Bytes)], bool), Error] waits {
+fn work_rows(
+    db: Db,
+    map: pages.PageTree,
+    low: Bytes,
+    high: Bytes,
+    take previous: Option[Bytes],
+    limit: u64,
+) -> Result[(List[(Bytes, Bytes)], bool), Error] waits {
     if let Some(inventory) = view map.paging {
         let mut roots = pages.empty_roots()
         roots.collections = pages.share_page_tree(map)
-        let s = snapshot_from(db, 0u64, pages.holder_heads(db.holders)[0u64].head, roots,
-            int.saturating_add(pages.holder_next_node(db.holders), 1), None)
+        let s = snapshot_from(
+            db,
+            0u64,
+            pages.holder_heads(db.holders)[0u64].head,
+            roots,
+            int.saturating_add(pages.holder_next_node(db.holders), 1),
+            None,
+        )
         return snapshot_rows_after(db, s, inventory, low, high, take previous, limit, false)
     }
     let start = match take previous {
@@ -323,16 +438,26 @@ fn hot_advance(db: Db, map: pages.PageTree, mut source: HotSource) -> Result[(),
     source.head = None
     for (key, value) in rows {
         source.previous = Some(failure_result_from_rep(types.copied(key))?)
-        source.head = Some((failure_result_from_rep(types.copied(list.slice(key, source.strip,
-            list.len(key))))?, failure_result_from_rep(types.copied(value))?))
+        source
+            .head = Some((
+            failure_result_from_rep(types.copied(list.slice(key, source.strip, list.len(key))))?,
+            failure_result_from_rep(types.copied(value))?,
+        ))
     }
     Ok(())
 }
 
 // Pushes one merged row into `out`, its key prefixed by `number` when `out`
 // is the scratch builder.
-fn hot_emit(mut db: Db, mut map: pages.PageTree, id: u32, mut out: transfer.StreamBuilder,
-    number: Option[u32], take key: Bytes, take value: Bytes) -> Result[(), Error] waits {
+fn hot_emit(
+    mut db: Db,
+    mut map: pages.PageTree,
+    id: u32,
+    mut out: transfer.StreamBuilder,
+    number: Option[u32],
+    take key: Bytes,
+    take value: Bytes,
+) -> Result[(), Error] waits {
     let mut full = failure_result_from_rep(catalog.prefix(id))?
     list.append(mut full, key)
     let charge = txn.entry(full, value)
@@ -345,15 +470,26 @@ fn hot_emit(mut db: Db, mut map: pages.PageTree, id: u32, mut out: transfer.Stre
         },
         None => take key,
     }
-    hot_push(mut db, mut out, mut map, page_layout.Row(key: take keyed, value: take value,
-        charge: charge))
+    hot_push(
+        mut db,
+        mut out,
+        mut map,
+        page_layout.Row(key: take keyed, value: take value, charge: charge),
+    )
 }
 
 // Merges `sources` in key order into `out`. Rows of one key are settled by
 // `keys` before the row is pushed, so a group spanning runs combines once.
-fn hot_merge(mut db: Db, mut map: pages.PageTree, id: u32, name: String, keys: HotKeys,
-    mut sources: List[HotSource], mut out: transfer.StreamBuilder, number: Option[u32]) -> Result[
-    (), Error] waits {
+fn hot_merge(
+    mut db: Db,
+    mut map: pages.PageTree,
+    id: u32,
+    name: String,
+    keys: HotKeys,
+    mut sources: List[HotSource],
+    mut out: transfer.StreamBuilder,
+    number: Option[u32],
+) -> Result[(), Error] waits {
     for i in 0u64 .. list.len(sources) {
         hot_advance(db, map, mut sources[i])?
     }
@@ -411,11 +547,20 @@ fn hot_finish(mut db: Db, mut work: HotBuild, take target0: HotTarget) -> Result
     let mut scratch = scratch0
     hot_put(mut db, mut scratch, mut work.map, target.scratch_id)?
     let height = list.len(scratch.levels) + 1u64
-    let fan_in = order.max(2u64, int.saturating_sub(disk_state(db).options.writer_pin_bytes,
-        VALUE_LIMIT) / (height * 16384u64))
+    let fan_in = order.max(
+        2u64,
+        int.saturating_sub(disk_state(db).options.writer_pin_bytes, VALUE_LIMIT)
+            / (height * 16384u64),
+    )
     let mut queue: List[HotSource] = list.new()
-    list.push(mut queue, hot_source(failure_result_from_rep(catalog.prefix(target.scratch_id +
-        1u32))?, failure_result_from_rep(catalog.prefix(target.scratch_id + 2u32))?, 4u64))
+    list.push(
+        mut queue,
+        hot_source(
+            failure_result_from_rep(catalog.prefix(target.scratch_id + 1u32))?,
+            failure_result_from_rep(catalog.prefix(target.scratch_id + 2u32))?,
+            4u64,
+        ),
+    )
     for number in 1u32 .. target.runs {
         let (take low, take high) = run_bounds(target.scratch_id, number)?
         list.push(mut queue, hot_source(take low, take high, 8u64))
@@ -424,8 +569,15 @@ fn hot_finish(mut db: Db, mut work: HotBuild, take target0: HotTarget) -> Result
     // scratch builder; the old scratch tree stays in the working map, and
     // pinned, until the pass puts the new one in its place.
     while list.len(queue) > fan_in limit list.len(queue) {
-        let mut out = transfer.new_stream_builder(target.scratch_id, 1u8, work.map.inline,
-            scratch.dirty_bytes, 1u64, 0u64, string.from(BUILD_PIN))
+        let mut out = transfer.new_stream_builder(
+            target.scratch_id,
+            1u8,
+            work.map.inline,
+            scratch.dirty_bytes,
+            1u64,
+            0u64,
+            string.from(BUILD_PIN),
+        )
         let mut rest: List[HotSource] = list.new()
         let mut group: List[HotSource] = list.new()
         let total = list.len(queue)
@@ -435,8 +587,16 @@ fn hot_finish(mut db: Db, mut work: HotBuild, take target0: HotTarget) -> Result
             seen = seen + 1u64
             if list.len(group) == fan_in || seen == total {
                 let number = target.runs
-                hot_merge(mut db, mut work.map, target.id, target.name, target.keys, mut group,
-                    mut out, Some(number))?
+                hot_merge(
+                    mut db,
+                    mut work.map,
+                    target.id,
+                    target.name,
+                    target.keys,
+                    mut group,
+                    mut out,
+                    Some(number),
+                )?
                 group = list.new()
                 target.runs = number + 1u32
                 let (take low, take high) = run_bounds(target.scratch_id, number)?
@@ -446,17 +606,39 @@ fn hot_finish(mut db: Db, mut work: HotBuild, take target0: HotTarget) -> Result
         hot_put(mut db, mut out, mut work.map, target.scratch_id)?
         queue = take rest
     }
-    let mut last_builder = replace(mut target.builder, transfer.new_stream_builder(target.id, 1u8,
-        work.map.inline, 0u64, 1u64, 0u64, string.from(BUILD_PIN)))
-    hot_merge(mut db, mut work.map, target.id, target.name, target.keys, mut queue,
-        mut last_builder, None)?
+    let mut last_builder = replace(
+        mut target.builder,
+        transfer.new_stream_builder(
+            target.id,
+            1u8,
+            work.map.inline,
+            0u64,
+            1u64,
+            0u64,
+            string.from(BUILD_PIN),
+        ),
+    )
+    hot_merge(
+        mut db,
+        mut work.map,
+        target.id,
+        target.name,
+        target.keys,
+        mut queue,
+        mut last_builder,
+        None,
+    )?
     hot_put(mut db, mut last_builder, mut work.map, target.id)?
     let mut draw = pages.holder_next_node(db.holders)
     for gone in 0u32 .. 2u32 {
         let private_from = failure_result_from_rep(catalog.stamp_after(draw))?
         let mut drawn = private_from
-        let _ = failure_result_from_rep(catalog.drop_collection(mut work.map, target.scratch_id +
-            gone, private_from, mut drawn))?
+        let _ = failure_result_from_rep(catalog.drop_collection(
+            mut work.map,
+            target.scratch_id + gone,
+            private_from,
+            mut drawn,
+        ))?
         draw = drawn - 1
     }
     failure_result_from_rep(pages.canonical_tree(mut work.map))?
@@ -470,8 +652,12 @@ fn hot_finish(mut db: Db, mut work: HotBuild, take target0: HotTarget) -> Result
 // most `dirty_bytes` of charge, built into the working map at the record's
 // id. An aggregate is rebuilt from an empty tree, each part a group row of
 // one member; a rebuilt index's old id is superseded.
-fn hot_build_index(mut db: Db, mut work: HotBuild, mut plan: SchemaPlan,
-    take job: transfer.DeferredIndexBuild) -> Result[(), Error] waits {
+fn hot_build_index(
+    mut db: Db,
+    mut work: HotBuild,
+    mut plan: SchemaPlan,
+    take job: transfer.DeferredIndexBuild,
+) -> Result[(), Error] waits {
     let record = decode_catalog(job.record_raw)?
     let bindings = replace(mut plan.bindings, indexes.empty_bindings())
     let slot = find_binding_index(bindings, record.owner, record.id)?
@@ -488,16 +674,22 @@ fn hot_build_index(mut db: Db, mut work: HotBuild, mut plan: SchemaPlan,
     // Unbounded: reads a collection in INDEX_CHUNK rows until done.
     loop forever {
         let cursor: Option[Bytes] = match previous {
-            Some(seen) => Some(failure_result_from_rep(types.copied(list.slice(seen, 4, list.len(
-                seen))))?),
+            Some(
+                seen,
+            ) => Some(failure_result_from_rep(types.copied(list.slice(seen, 4, list.len(seen))))?),
             None => None,
         }
-        let (take rows, done) = tiered_rows_after(db, record.owner, cursor,
-            maintenance.INDEX_CHUNK)?
+        let (
+            take rows,
+            done,
+        ) = tiered_rows_after(db, record.owner, cursor, maintenance.INDEX_CHUNK)?
         for (logical, raw) in rows {
             let primary = list.slice(logical, 4, list.len(logical))
-            let indexes.IndexValue(keys: take entry_keys, payload: take payload, sums: sums) =
-                extract_index(indexes.binding_at(bindings, slot), raw, primary)?
+            let indexes.IndexValue(
+                keys: take entry_keys,
+                payload: take payload,
+                sums: sums,
+            ) = extract_index(indexes.binding_at(bindings, slot), raw, primary)?
             let mut part = 0u64
             for take entry_key in take entry_keys {
                 if list.len(entry_key) > 4096 {
@@ -512,9 +704,15 @@ fn hot_build_index(mut db: Db, mut work: HotBuild, mut plan: SchemaPlan,
                 let row_charge = txn.entry(entry_key, value)
                 charge = int.saturating_add(charge, row_charge + 8u64)
                 hot_grow(db, mut work, charge)?
-                list.push(mut kept, page_layout.Row(key: failure_result_from_rep(types.copied(
-                    list.slice(entry_key, 4, list.len(entry_key))))?, value: take value,
-                    charge: row_charge))
+                list.push(
+                    mut kept,
+                    page_layout.Row(
+                        key: failure_result_from_rep(types
+                            .copied(list.slice(entry_key, 4, list.len(entry_key))))?,
+                        value: take value,
+                        charge: row_charge,
+                    ),
+                )
                 if charge >= dirty {
                     hot_run(mut db, mut work.map, mut target, mut kept)?
                     charge = 0
@@ -532,14 +730,21 @@ fn hot_build_index(mut db: Db, mut work: HotBuild, mut plan: SchemaPlan,
     let mut published = failure_result_from_rep(maintenance.copied_record(record))?
     failure_result_from_rep(indexes.set_index_state(mut published, Public))?
     plan.schema.next_node = pages.holder_next_node(db.holders)
-    failure_result_from_rep(maintenance.put_index_record(mut plan.schema, job.catalog_key,
-        published))?
+    failure_result_from_rep(maintenance.put_index_record(
+        mut plan.schema,
+        job.catalog_key,
+        published,
+    ))?
     pages.set_next_node(mut db.holders, plan.schema.next_node)
-    if let Some(_) = page_layout.collection_slot(plan.staged_map.root, failure_result_from_rep(
-        catalog.prefix(record.id))?) {
+    if let Some(
+        _,
+    ) = page_layout.collection_slot(
+        plan.staged_map.root,
+        failure_result_from_rep(catalog.prefix(record.id))?,
+    ) {
         if !list.contains(plan.schema.superseded, record.id) {
-            failure_result_from_rep(types.capacity(list.try_reserve(mut plan.schema.superseded,
-                1)))?
+            failure_result_from_rep(types
+                .capacity(list.try_reserve(mut plan.schema.superseded, 1)))?
             list.push(mut plan.schema.superseded, record.id)
         }
     }
@@ -551,8 +756,11 @@ fn hot_build_index(mut db: Db, mut work: HotBuild, mut plan: SchemaPlan,
 // plan: its source is read through the pager one chunk at a time at main's
 // head, which no build cut has moved yet. An entry index is built bottom up;
 // an aggregate chunk by chunk from an empty tree.
-fn hot_memory_index(mut db: Db, mut plan: SchemaPlan, take job: transfer.DeferredIndexBuild) ->
-    Result[(), Error] waits {
+fn hot_memory_index(
+    mut db: Db,
+    mut plan: SchemaPlan,
+    take job: transfer.DeferredIndexBuild,
+) -> Result[(), Error] waits {
     let _ = failure_result_from_rep(maintenance.demote_index(mut plan.schema, job.catalog_key))?
     let record = catalog_entry_in(plan.schema.roots.catalog, job.catalog_key)?
     let bindings = replace(mut plan.bindings, indexes.empty_bindings())
@@ -566,15 +774,28 @@ fn hot_memory_index(mut db: Db, mut plan: SchemaPlan, take job: transfer.Deferre
             if let Public = catalog_index(current)?.state {
                 break
             }
-            let (take rows, done) = tiered_rows_after(db, record.owner, cursor,
-                maintenance.INDEX_CHUNK)?
+            let (
+                take rows,
+                done,
+            ) = tiered_rows_after(db, record.owner, cursor, maintenance.INDEX_CHUNK)?
             if let Some((seen, _)) = list.last(rows) {
-                cursor = Some(failure_result_from_rep(types.copied(list.slice(seen, 4, list.len(
-                    seen))))?)
+                cursor = Some(
+                    failure_result_from_rep(types.copied(list.slice(seen, 4, list.len(seen))))?,
+                )
             }
-            if let Some(_) = failure_result_from_rep(maintenance.index_chunk(mut plan.schema,
-                job.catalog_key, take current, indexes.binding_at(bindings, slot), rows, done,
-                false, false, mut plan.step_rows))? {
+            if let Some(
+                _,
+            ) = failure_result_from_rep(maintenance.index_chunk(
+                mut plan.schema,
+                job.catalog_key,
+                take current,
+                indexes.binding_at(bindings, slot),
+                rows,
+                done,
+                false,
+                false,
+                mut plan.step_rows,
+            ))? {
                 return Error(Conflict(failure_result_from_rep(catalog.named(job.name))?))
             }
         }
@@ -591,21 +812,41 @@ fn hot_memory_index(mut db: Db, mut plan: SchemaPlan, take job: transfer.Deferre
     let mut read = 0u64
     // Unbounded: reads a collection in INDEX_CHUNK rows until done.
     loop forever {
-        let (take rows, done) = tiered_rows_after(db, record.owner, cursor,
-            maintenance.INDEX_CHUNK)?
+        let (
+            take rows,
+            done,
+        ) = tiered_rows_after(db, record.owner, cursor, maintenance.INDEX_CHUNK)?
         for (logical, raw) in rows {
             read += 1
-            failure_result_from_rep(maintenance.extract_entries(mut extracted, mut workspace,
-                plan.schema.ceiling, indexes.binding_at(bindings, slot), logical, raw))?
-            cursor = Some(failure_result_from_rep(types.copied(list.slice(logical, 4, list.len(
-                logical))))?)
+            failure_result_from_rep(maintenance.extract_entries(
+                mut extracted,
+                mut workspace,
+                plan.schema.ceiling,
+                indexes.binding_at(bindings, slot),
+                logical,
+                raw,
+            ))?
+            cursor = Some(
+                failure_result_from_rep(types.copied(list.slice(logical, 4, list.len(logical))))?,
+            )
         }
         if done {
             break
         }
     }
-    let (take duplicate, _, _) = failure_result_from_rep(maintenance.bulk_declared_index(
-        mut plan.schema, job.catalog_key, record, unique, take extracted, read, false))?
+    let (
+        take duplicate,
+        _,
+        _,
+    ) = failure_result_from_rep(maintenance.bulk_declared_index(
+        mut plan.schema,
+        job.catalog_key,
+        record,
+        unique,
+        take extracted,
+        read,
+        false,
+    ))?
     plan.bindings = take bindings
     if let Some(_) = duplicate {
         return Error(Conflict(failure_result_from_rep(catalog.named(job.name))?))
@@ -616,8 +857,10 @@ fn hot_memory_index(mut db: Db, mut plan: SchemaPlan, take job: transfer.Deferre
 fn same_edge(a: page_layout.Slot, b: page_layout.Slot) -> bool {
     match a {
         HotPage(x) => match b {
-            HotPage(y) => page_layout.stamp(page_layout.image_of(x)) == page_layout.stamp(
-                page_layout.image_of(y)),
+            HotPage(
+                y,
+            ) => page_layout.stamp(page_layout.image_of(x))
+                == page_layout.stamp(page_layout.image_of(y)),
             ColdPage(_) => false,
         },
         ColdPage(x) => match b {
@@ -639,22 +882,49 @@ fn same_collection(a: Arc[page_layout.Page], b: Arc[page_layout.Page], key: Byte
 }
 
 // Puts `from`'s entry for `key` into `tree` with its descriptor as it is.
-fn graft_collection(mut tree: pages.PageTree, from: Arc[page_layout.Page], key: Bytes,
-    private_from: u64, mut ids: u64) -> Result[(), Error] {
+fn graft_collection(
+    mut tree: pages.PageTree,
+    from: Arc[page_layout.Page],
+    key: Bytes,
+    private_from: u64,
+    mut ids: u64,
+) -> Result[(), Error] {
     let Some((slot, descriptor)) = page_layout.collection_slot(from, key) else {
         return Error(Missing("collection"))
     }
     let record = failure_result_from_rep(types.copied(descriptor))?
     match slot {
-        HotPage(child) => failure_result_from_rep(pages.page_result(page_layout.insert(
-            mut tree.root, key, record, Some(arc.share(child)), tree.inline, private_from,
-            mut ids))),
+        HotPage(
+            child,
+        ) => failure_result_from_rep(pages
+            .page_result(page_layout.insert(
+            mut tree.root,
+            key,
+            record,
+            Some(arc.share(child)),
+            tree.inline,
+            private_from,
+            mut ids,
+        ))),
         ColdPage(ptr) => {
             let stand_in = page_layout.empty(0, ptr.stamp, Collection)
-            failure_result_from_rep(pages.page_result(page_layout.insert(mut tree.root, key, record,
-                Some(take stand_in), tree.inline, private_from, mut ids)))?
-            failure_result_from_rep(pages.page_result(page_layout.install_tiered_root(mut tree.root,
-                key, ColdPage(ptr), mut ids)))
+            failure_result_from_rep(pages
+                .page_result(page_layout.insert(
+                mut tree.root,
+                key,
+                record,
+                Some(take stand_in),
+                tree.inline,
+                private_from,
+                mut ids,
+            )))?
+            failure_result_from_rep(pages
+                .page_result(page_layout.install_tiered_root(
+                mut tree.root,
+                key,
+                ColdPage(ptr),
+                mut ids,
+            )))
         },
     }
 }
@@ -666,8 +936,8 @@ fn graft_collection(mut tree: pages.PageTree, from: Arc[page_layout.Page], key: 
 // against the staging head, keeps main's current root.
 fn hot_graft(mut db: Db, mut plan: SchemaPlan, work: HotBuild) -> Result[(), Error] {
     let mut h = pages.share_page_tree(pages.holder_heads(db.holders)[0u64].roots.collections)
-    let private_from = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(
-        db.holders)))?
+    let private_from = failure_result_from_rep(catalog
+        .stamp_after(pages.holder_next_node(db.holders)))?
     let mut draw = private_from
     let no_prefix: Bytes = list.new()
     let plan_root = arc.share(plan.schema.roots.collections.root)
@@ -680,8 +950,8 @@ fn hot_graft(mut db: Db, mut plan: SchemaPlan, work: HotBuild) -> Result[(), Err
         let Some(_) = page_layout.cursor_next_key(mut changed, mut key, no_prefix) else {
             break
         }
-        if list.contains(work.built, list.word_be(key, 0)) || same_collection(plan_root, staged,
-            key) {
+        if list.contains(work.built, list.word_be(key, 0))
+            || same_collection(plan_root, staged, key) {
             continue
         }
         graft_collection(mut h, plan_root, key, private_from, mut draw)?
@@ -698,14 +968,23 @@ fn hot_graft(mut db: Db, mut plan: SchemaPlan, work: HotBuild) -> Result[(), Err
             continue
         }
         if let None = page_layout.collection_slot(plan_root, key) {
-            let _ = failure_result_from_rep(catalog.drop_collection(mut h, id, private_from,
-                mut draw))?
+            let _ = failure_result_from_rep(catalog.drop_collection(
+                mut h,
+                id,
+                private_from,
+                mut draw,
+            ))?
             failure_result_from_rep(transfer.discard_replayed_collection(mut h, id))?
         }
     }
     for id in work.built {
-        graft_collection(mut h, work.map.root, failure_result_from_rep(catalog.prefix(id))?,
-            private_from, mut draw)?
+        graft_collection(
+            mut h,
+            work.map.root,
+            failure_result_from_rep(catalog.prefix(id))?,
+            private_from,
+            mut draw,
+        )?
     }
     failure_result_from_rep(pages.canonical_tree(mut h))?
     pages.set_next_node(mut db.holders, draw - 1)

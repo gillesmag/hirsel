@@ -11,15 +11,24 @@ type RouteLawPlace {
 
 @test
 fn wildcard_default_group() -> Result[(), String] {
-    let routes = option.unwrap(compile_edge_routes([
-        EdgeFeedRow(group: "default", incarnation: 1u64,
+    let routes = option
+        .unwrap(compile_edge_routes([
+        EdgeFeedRow(
+            group: "default",
+            incarnation: 1u64,
             names: [EdgeFeedName(name: "*.w.test", challenge: Dns01)],
-            forward: EdgeFeedHttp("default", edge_default_routes())),
-        EdgeFeedRow(group: "exact", incarnation: 2u64,
+            forward: EdgeFeedHttp("default", edge_default_routes()),
+        ),
+        EdgeFeedRow(
+            group: "exact",
+            incarnation: 2u64,
             names: [EdgeFeedName(name: "x.w.test", challenge: TlsAlpn01)],
-            forward: EdgeFeedHttp("exact", edge_default_routes())),
+            forward: EdgeFeedHttp("exact", edge_default_routes()),
+        ),
     ]))
-    let cases: List[(String, Option[Bytes])] = [
+    let cases: List[
+        (String, Option[Bytes]),
+    ] = [
         ("A.W.Test", Some(b"default")),
         ("x.w.test", Some(b"exact")),
         ("w.test", None),
@@ -47,8 +56,10 @@ fn route_law_switch() -> Bytes {
 fn route_law_refusal(status: Bytes, cause: Bytes) -> Bytes {
     let mut reply: Bytes = clone(b"HTTP/1.1 ")
     list.append(mut reply, status)
-    list.append(mut reply,
-        b"Content-Type: application/json\r\nContent-Length: 27\r\n\r\n{\"refused\":\"")
+    list.append(
+        mut reply,
+        b"Content-Type: application/json\r\nContent-Length: 27\r\n\r\n{\"refused\":\"",
+    )
     list.append(mut reply, cause)
     list.append(mut reply, b"\"}")
     take reply
@@ -59,23 +70,43 @@ fn route_law_unknown() -> Bytes {
 }
 
 fn route_law_stopped() -> Bytes {
-    route_law_refusal(b"503 Service Unavailable\r\nConnection: close\r\nRetry-After: 1\r\n",
-        b"place_stopped")
+    route_law_refusal(
+        b"503 Service Unavailable\r\nConnection: close\r\nRetry-After: 1\r\n",
+        b"place_stopped",
+    )
 }
 
 // Start one Place's Front and publish its routes, which registers its key.
-fn route_law_start(n: Net, c: Clock, tasks: Tasks, directory: FrontDirectory, origin: u64,
-    take key: Option[Bytes], role: RouteRole) -> RouteLawPlace waits {
+fn route_law_start(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+    directory: FrontDirectory,
+    origin: u64,
+    take key: Option[Bytes],
+    role: RouteRole,
+) -> RouteLawPlace waits {
     route_law_start_config(n, c, tasks, directory, origin, take key, role, std.http.defaults())
 }
 
-fn route_law_start_config(n: Net, c: Clock, tasks: Tasks, directory: FrontDirectory, origin: u64,
-    take key: Option[Bytes], role: RouteRole, take cfg: std.http.Config) -> RouteLawPlace waits {
+fn route_law_start_config(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+    directory: FrontDirectory,
+    origin: u64,
+    take key: Option[Bytes],
+    role: RouteRole,
+    take cfg: std.http.Config,
+) -> RouteLawPlace waits {
     let (take listener, address) = result.unwrap(host.listen(n, std.net.localhost(0u16), 4u16))
     let routing = option.unwrap(front_routing(directory, origin, take key, role))
-    let SwapLawFront(control: take control, input: take source, output: take sink,
-        group: take group) = swap_law_front_config(take listener, tasks, c, 1u64, Some(
-        take routing), take cfg)
+    let SwapLawFront(
+        control: take control,
+        input: take source,
+        output: take sink,
+        group: take group,
+    ) = swap_law_front_config(take listener, tasks, c, 1u64, Some(take routing), take cfg)
     let mut input = take source
     let mut output = take sink
     let mut table: List[(String, String)] = list.new()
@@ -85,13 +116,25 @@ fn route_law_start_config(n: Net, c: Clock, tasks: Tasks, directory: FrontDirect
     list.push(mut table, ("GET", "/events"))
     list.push(mut table, ("POST", "/ops/{key}"))
     swap_law_send(mut output, Routes(take table))
-    RouteLawPlace(address, control: Some(take control), input: take input, output: take output,
-        group: take group)
+    RouteLawPlace(
+        address,
+        control: Some(take control),
+        input: take input,
+        output: take output,
+        group: take group,
+    )
 }
 
 // Start one Place's Front and prove its loop serves, so its key is registered.
-fn route_law_place(n: Net, c: Clock, tasks: Tasks, directory: FrontDirectory, origin: u64,
-    take key: Option[Bytes], role: RouteRole) -> RouteLawPlace waits {
+fn route_law_place(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+    directory: FrontDirectory,
+    origin: u64,
+    take key: Option[Bytes],
+    role: RouteRole,
+) -> RouteLawPlace waits {
     let mut place = route_law_start(n, c, tasks, directory, origin, take key, role)
     let probe = swap_law_request(n, place.address, b"/hirsel/status")
     let Open(session: id, route_key: Some(1u64), ..) = swap_law_receive(mut place.input) else {
@@ -103,8 +146,13 @@ fn route_law_place(n: Net, c: Clock, tasks: Tasks, directory: FrontDirectory, or
 }
 
 // The host is asked about `key` and answers `finding`.
-fn route_law_asked(c: Clock, asked: Receiver[Bytes], directory: FrontDirectory, key: Bytes,
-    finding: PlaceFinding) -> bool waits {
+fn route_law_asked(
+    c: Clock,
+    asked: Receiver[Bytes],
+    directory: FrontDirectory,
+    key: Bytes,
+    finding: PlaceFinding,
+) -> bool waits {
     let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 5000u64))
     let Ok(take sought) = channel.receive_until(asked, until) else {
         return false
@@ -184,8 +232,16 @@ fn front_routed_full_returns_empty_503(n: Net, c: Clock, tasks: Tasks) -> Result
     let lobby = route_law_place(n, c, tasks, directory, 1u64, None, HolderRoute)
     let mut cfg = std.http.defaults()
     cfg.sockets_max = 1u64
-    let mut place = route_law_start_config(n, c, tasks, directory, 2u64, Some(b"limited"),
-        HolderRoute, take cfg)
+    let mut place = route_law_start_config(
+        n,
+        c,
+        tasks,
+        directory,
+        2u64,
+        Some(b"limited"),
+        HolderRoute,
+        take cfg,
+    )
     let mut held = swap_law_request(n, place.address, b"/hirsel/status")
     let Open(session, ..) = swap_law_receive(mut place.input) else {
         return Error("the first request did not occupy the destination")
@@ -225,26 +281,42 @@ fn front_routed_full_returns_empty_503(n: Net, c: Clock, tasks: Tasks) -> Result
 }
 
 @test
-fn front_reaches_two_places_by_key_through_one_origin(n: Net, c: Clock, tasks: Tasks) -> Result[(),
-    u64] waits {
+fn front_reaches_two_places_by_key_through_one_origin(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), u64] waits {
     let (take directory, take serving) = result.unwrap(front_directory(tasks, None))
     let mut lobby = route_law_place(n, c, tasks, directory, 1u64, None, HolderRoute)
     let mut left = route_law_place(n, c, tasks, directory, 2u64, Some(clone(b"left")), HolderRoute)
-    let mut right = route_law_place(n, c, tasks, directory, 3u64, Some(clone(b"right.2")),
-        HolderRoute)
+    let mut right = route_law_place(
+        n,
+        c,
+        tasks,
+        directory,
+        3u64,
+        Some(clone(b"right.2")),
+        HolderRoute,
+    )
     let client = result.unwrap(host.connect(n, lobby.address, Never))
     let (take source, take sink) = net.split(take client)
     let mut from = take source
     let mut to = take sink
     // Plain HTTP reaches the first Place, which sees the request without the prefix.
     route_law_send(mut to, b"GET /place/left/hirsel/status?since=4 HTTP/1.1\r\nHost: test\r\n\r\n")
-    let Open(session: first, method, uri: target, route_key: Some(1u64), ..) = swap_law_receive(
-        mut left.input) else {
+    let Open(
+        session: first,
+        method,
+        uri: target,
+        route_key: Some(1u64),
+        ..,
+    ) = swap_law_receive(mut left.input) else {
         return Error(1u64)
     }
     let seen = b"GET /hirsel/status?since=4 HTTP/1.1\r\nHost: test\r\n\r\n"
-    if method != b"GET" || target != b"/hirsel/status?since=4" || route_law_read(mut left, first,
-        list.len(seen)) != seen {
+    if method != b"GET"
+        || target != b"/hirsel/status?since=4"
+        || route_law_read(mut left, first, list.len(seen)) != seen {
         return Error(2u64)
     }
     route_law_write(mut left, first, route_law_ok())
@@ -253,10 +325,16 @@ fn front_reaches_two_places_by_key_through_one_origin(n: Net, c: Clock, tasks: T
     }
     swap_law_send(mut left.output, Reusable(first))
     // The same connection then upgrades to the second Place.
-    route_law_send(mut to,
-        b"GET /place/right.2/hirsel HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
-    let Open(session: second, uri: upgraded, route_key: Some(0u64), ..) = swap_law_receive(
-        mut right.input) else {
+    route_law_send(
+        mut to,
+        b"GET /place/right.2/hirsel HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
+    )
+    let Open(
+        session: second,
+        uri: upgraded,
+        route_key: Some(0u64),
+        ..,
+    ) = swap_law_receive(mut right.input) else {
         return Error(4u64)
     }
     let upgrade =
@@ -283,16 +361,22 @@ fn front_reaches_two_places_by_key_through_one_origin(n: Net, c: Clock, tasks: T
     let (take events_source, take events_sink) = net.split(take events)
     let mut stream_from = take events_source
     let mut stream_to = take events_sink
-    route_law_send(mut stream_to,
-        b"GET /place/left/events?topic=a HTTP/1.1\r\nHost: test\r\nAccept: text/event-stream\r\n\r\n")
-    let Open(session: sse, uri: sse_target, route_key: Some(2u64), ..) = swap_law_receive(
-        mut left.input) else {
+    route_law_send(
+        mut stream_to,
+        b"GET /place/left/events?topic=a HTTP/1.1\r\nHost: test\r\nAccept: text/event-stream\r\n\r\n",
+    )
+    let Open(
+        session: sse,
+        uri: sse_target,
+        route_key: Some(2u64),
+        ..,
+    ) = swap_law_receive(mut left.input) else {
         return Error(12u64)
     }
     let sse_head =
         b"GET /events?topic=a HTTP/1.1\r\nHost: test\r\nAccept: text/event-stream\r\n\r\n"
-    if sse_target != b"/events?topic=a" || route_law_read(mut left, sse, list.len(sse_head)) !=
-        sse_head {
+    if sse_target != b"/events?topic=a"
+        || route_law_read(mut left, sse, list.len(sse_head)) != sse_head {
         return Error(13u64)
     }
     let sse_open =
@@ -308,15 +392,23 @@ fn front_reaches_two_places_by_key_through_one_origin(n: Net, c: Clock, tasks: T
     let (take keyed_source, take keyed_sink) = net.split(take keyed)
     let mut op_from = take keyed_source
     let mut op_to = take keyed_sink
-    route_law_send(mut op_to,
-        b"POST /place/left/ops/k1 HTTP/1.1\r\nHost: test\r\nContent-Length: 2\r\n\r\n{}")
-    let Open(session: op, method: op_method, uri: op_target, route_key: Some(3u64), ..) =
-        swap_law_receive(mut left.input) else {
+    route_law_send(
+        mut op_to,
+        b"POST /place/left/ops/k1 HTTP/1.1\r\nHost: test\r\nContent-Length: 2\r\n\r\n{}",
+    )
+    let Open(
+        session: op,
+        method: op_method,
+        uri: op_target,
+        route_key: Some(3u64),
+        ..,
+    ) = swap_law_receive(mut left.input) else {
         return Error(15u64)
     }
     let op_request = b"POST /ops/k1 HTTP/1.1\r\nHost: test\r\nContent-Length: 2\r\n\r\n{}"
-    if op_method != b"POST" || op_target != b"/ops/k1" || route_law_read(mut left, op,
-        list.len(op_request)) != op_request {
+    if op_method != b"POST"
+        || op_target != b"/ops/k1"
+        || route_law_read(mut left, op, list.len(op_request)) != op_request {
         return Error(16u64)
     }
     route_law_write(mut left, op, route_law_ok())
@@ -348,23 +440,38 @@ fn front_reaches_two_places_by_key_through_one_origin(n: Net, c: Clock, tasks: T
 
 // A keyed request on the reader group's own listener follows ordinary routing.
 @test
-fn outside_reader_address_reaches_registered_reader(n: Net, c: Clock, tasks: Tasks) -> Result[(),
-    u64] waits {
+fn outside_reader_address_reaches_registered_reader(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), u64] waits {
     let (take directory, take serving) = result.unwrap(front_directory(tasks, None))
     let holder = route_law_place(n, c, tasks, directory, 4u64, Some(clone(b"room")), HolderRoute)
-    let mut reader = route_law_place(n, c, tasks, directory, 2u64, Some(clone(b"room")),
-        ReaderRoute)
+    let mut reader = route_law_place(
+        n,
+        c,
+        tasks,
+        directory,
+        2u64,
+        Some(clone(b"room")),
+        ReaderRoute,
+    )
     let _client = swap_law_request(n, reader.address, b"/place/room/hirsel/status")
     {
         let Mail(inbox) = view reader.input else {
             return Error(1u64)
         }
-        let Ok(take item) = conn.receive_until(inbox,
-            At(c, std.clock.deadline_after_ms(host.mono_ns(c), 5000u64))) else {
+        let Ok(
+            take item,
+        ) = conn.receive_until(
+            inbox,
+            At(c, std.clock.deadline_after_ms(host.mono_ns(c), 5000u64)),
+        ) else {
             fail("outside exchange did not reach the registered reader")
         }
-        let Some(Open(uri: target, route_key: Some(1u64), caller: None, ..)) = decode_front_input(
-            list.slice(item, 4u64, list.len(item))) else {
+        let Some(
+            Open(uri: target, route_key: Some(1u64), caller: None, ..),
+        ) = decode_front_input(list.slice(item, 4u64, list.len(item))) else {
             return Error(2u64)
         }
         if target != b"/hirsel/status" {
@@ -390,25 +497,40 @@ fn outside_reader_address_reaches_registered_reader(n: Net, c: Clock, tasks: Tas
 // Points: 0 before the head is complete, 1 head delivered and unanswered, 2 upgraded
 // and open, 3 inside a request body.
 fn route_law_outcome(change: u64, point: u64) -> u64 {
-    let table = [[2u64, 0u64, 0u64, 0u64], [2u64, 2u64, 3u64, 2u64], [1u64, 0u64, 0u64, 0u64], [
-        1u64, 2u64, 3u64, 2u64], [1u64, 0u64, 0u64, 0u64], [1u64, 0u64, 0u64, 0u64], [1u64, 2u64,
-        3u64, 2u64], [0u64, 0u64, 0u64, 0u64]]
+    let table = [
+        [2u64, 0u64, 0u64, 0u64],
+        [2u64, 2u64, 3u64, 2u64],
+        [1u64, 0u64, 0u64, 0u64],
+        [1u64, 2u64, 3u64, 2u64],
+        [1u64, 0u64, 0u64, 0u64],
+        [1u64, 0u64, 0u64, 0u64],
+        [1u64, 2u64, 3u64, 2u64],
+        [0u64, 0u64, 0u64, 0u64],
+    ]
     table[change][point]
 }
 
 // A later session exchange reaches `place`, which has seen no other exchange under the key.
 fn route_law_later(n: Net, lobby: Addr, mut place: RouteLawPlace) -> bool waits {
     let _later = swap_law_request(n, lobby, b"/place/room/hirsel/status")
-    let Open(uri: target, route_key: Some(1u64), caller: None, ..) = swap_law_receive(
-        mut place.input) else {
+    let Open(
+        uri: target,
+        route_key: Some(1u64),
+        caller: None,
+        ..,
+    ) = swap_law_receive(mut place.input) else {
         return false
     }
     target == b"/hirsel/status"
 }
 
 // The serving Place answers the exchange from `point` and the client receives it.
-fn route_law_served(mut place: RouteLawPlace, mut from: ReadHalf, held: u64, point: u64) ->
-    bool waits {
+fn route_law_served(
+    mut place: RouteLawPlace,
+    mut from: ReadHalf,
+    held: u64,
+    point: u64,
+) -> bool waits {
     let upgrade =
         b"GET /hirsel HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
     if point == 2u64 {
@@ -431,8 +553,13 @@ fn route_law_served(mut place: RouteLawPlace, mut from: ReadHalf, held: u64, poi
     route_law_got(mut from, route_law_switch())
 }
 
-fn route_law_case(n: Net, c: Clock, tasks: Tasks, change: u64, point: u64) -> Result[(),
-    u64] waits {
+fn route_law_case(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+    change: u64,
+    point: u64,
+) -> Result[(), u64] waits {
     // The host has `room` registered and does not wake it.
     let (seek, asked): (Sender[Bytes], Receiver[Bytes]) = channel.new(4u64)
     let (take directory, take serving) = result.unwrap(front_directory(tasks, Some(take seek)))
@@ -441,16 +568,30 @@ fn route_law_case(n: Net, c: Clock, tasks: Tasks, change: u64, point: u64) -> Re
     let reads = change >= 5u64
     let mut home: Option[RouteLawPlace] = None
     if reads {
-        home = Some(
-            route_law_place(n, c, tasks, directory, 4u64, Some(clone(b"room")), HolderRoute))
+        home = Some(route_law_place(
+            n,
+            c,
+            tasks,
+            directory,
+            4u64,
+            Some(clone(b"room")),
+            HolderRoute,
+        ))
     }
     let first_role = if reads {
         ReaderRoute
     } else {
         HolderRoute
     }
-    let mut first = Some(
-        route_law_place(n, c, tasks, directory, 2u64, Some(clone(b"room")), first_role))
+    let mut first = Some(route_law_place(
+        n,
+        c,
+        tasks,
+        directory,
+        2u64,
+        Some(clone(b"room")),
+        first_role,
+    ))
     let mut next: Option[RouteLawPlace] = None
     let client = result.unwrap(host.connect(n, lobby.address, Never))
     let (take source, take sink) = net.split(take client)
@@ -459,18 +600,28 @@ fn route_law_case(n: Net, c: Clock, tasks: Tasks, change: u64, point: u64) -> Re
     let mut session = 0u64
     if let Some(mut place) = first {
         if point == 0u64 {
-            route_law_send(mut to,
-                b"GET /place/room/hirsel HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n")
+            route_law_send(
+                mut to,
+                b"GET /place/room/hirsel HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n",
+            )
         } else if point == 3u64 {
-            route_law_send(mut to,
-                b"POST /place/room/hirsel/recover HTTP/1.1\r\nHost: test\r\nContent-Length: 4\r\n\r\nbo")
-            session = route_law_opened(mut place,
-                b"POST /hirsel/recover HTTP/1.1\r\nHost: test\r\nContent-Length: 4\r\n\r\nbo")
+            route_law_send(
+                mut to,
+                b"POST /place/room/hirsel/recover HTTP/1.1\r\nHost: test\r\nContent-Length: 4\r\n\r\nbo",
+            )
+            session = route_law_opened(
+                mut place,
+                b"POST /hirsel/recover HTTP/1.1\r\nHost: test\r\nContent-Length: 4\r\n\r\nbo",
+            )
         } else {
-            route_law_send(mut to,
-                b"GET /place/room/hirsel HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
-            session = route_law_opened(mut place,
-                b"GET /hirsel HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+            route_law_send(
+                mut to,
+                b"GET /place/room/hirsel HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
+            )
+            session = route_law_opened(
+                mut place,
+                b"GET /hirsel HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
+            )
             if point == 2u64 {
                 route_law_write(mut place, session, route_law_switch())
                 if !route_law_got(mut from, route_law_switch()) {
@@ -491,20 +642,41 @@ fn route_law_case(n: Net, c: Clock, tasks: Tasks, change: u64, point: u64) -> Re
         route_law_crash(option.unwrap(replace(mut first, None)))
     }
     if change == 2u64 || change == 3u64 {
-        next = Some(
-            route_law_place(n, c, tasks, directory, 3u64, Some(clone(b"room")), HolderRoute))
+        next = Some(route_law_place(
+            n,
+            c,
+            tasks,
+            directory,
+            3u64,
+            Some(clone(b"room")),
+            HolderRoute,
+        ))
     }
     if change == 4u64 {
-        next = Some(
-            route_law_place(n, c, tasks, directory, 3u64, Some(clone(b"room")), ReaderRoute))
+        next = Some(route_law_place(
+            n,
+            c,
+            tasks,
+            directory,
+            3u64,
+            Some(clone(b"room")),
+            ReaderRoute,
+        ))
     }
     if change == 5u64 || change == 6u64 {
         next = replace(mut home, None)
     }
     if change == 7u64 {
         route_law_crash(option.unwrap(replace(mut home, None)))
-        next = Some(
-            route_law_place(n, c, tasks, directory, 3u64, Some(clone(b"room")), RemoteRoute(9u64)))
+        next = Some(route_law_place(
+            n,
+            c,
+            tasks,
+            directory,
+            3u64,
+            Some(clone(b"room")),
+            RemoteRoute(9u64),
+        ))
     }
     let outcome = route_law_outcome(change, point)
     if point == 0u64 {
@@ -547,8 +719,8 @@ fn route_law_case(n: Net, c: Clock, tasks: Tasks, change: u64, point: u64) -> Re
             Some(mut place) => route_law_later(n, lobby.address, mut place),
             None => {
                 let mut later = swap_law_request(n, lobby.address, b"/place/room/hirsel/status")
-                route_law_asked(c, asked, directory, b"room", FoundStopped) && route_law_got(
-                    mut later, route_law_stopped())
+                route_law_asked(c, asked, directory, b"room", FoundStopped)
+                    && route_law_got(mut later, route_law_stopped())
             },
         }
     }
@@ -578,55 +750,120 @@ fn local_front_link() -> (FrontLink, FrontLink) {
     (LocalLink(take in_a, take to_b), LocalLink(take in_b, take to_a))
 }
 
-fn route_law_link(c: Clock, tasks: Tasks, directory: FrontDirectory, key: Bytes, origin: u64,
-    role: RouteRole) -> (FrontLink, Task[Result[(), NetError]]) {
+fn route_law_link(
+    c: Clock,
+    tasks: Tasks,
+    directory: FrontDirectory,
+    key: Bytes,
+    origin: u64,
+    role: RouteRole,
+) -> (FrontLink, Task[Result[(), NetError]]) {
     let routing = option.unwrap(front_routing(directory, origin, Some(clone(key)), role))
     let (take host_side, take place_side) = local_front_link()
-    let running = task.spawn(tasks, bytes 4194304u64, (take host_side, tasks, c, take routing), fn(
-        take job) -> Result[(), NetError] waits {
-        let (take link, workers, time, take routes) = take job
-        run_front_group(RoutedOnly, take link, workers, time, std.http.defaults(), GroupLimits(
-            generation: 1u64, frame: 4096u64, reader_bytes: 262144u64, writer_bytes: 131072u64,
-            scratch: 4096u64), None, Some(take routes))
-    })
+    let running = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        (take host_side, tasks, c, take routing),
+        fn(take job) -> Result[(), NetError] waits {
+            let (take link, workers, time, take routes) = take job
+            run_front_group(
+                RoutedOnly,
+                take link,
+                workers,
+                time,
+                std.http.defaults(),
+                GroupLimits(
+                    generation: 1u64,
+                    frame: 4096u64,
+                    reader_bytes: 262144u64,
+                    writer_bytes: 131072u64,
+                    scratch: 4096u64,
+                ),
+                None,
+                Some(take routes),
+            )
+        },
+    )
     (take place_side, take running)
 }
 
 // The reader's session opens the holder leg and presents the original credential.
 fn route_law_write_leg(n: Net, c: Clock, tasks: Tasks, role: RouteRole) -> Result[(), u64] waits {
     let (take directory, take serving) = result.unwrap(front_directory(tasks, None))
-    let mut holder = route_law_place(n, c, tasks, directory, 4u64, Some(clone(b"room")),
-        HolderRoute)
+    let mut holder = route_law_place(
+        n,
+        c,
+        tasks,
+        directory,
+        4u64,
+        Some(clone(b"room")),
+        HolderRoute,
+    )
     let (take link, take group) = route_law_link(c, tasks, directory, b"room", 3u64, ReaderRoute)
     let (tail, _observe): (Sender[TailInput], Receiver[TailInput]) = channel.new(1u64)
-    let (take reader, take handles) = result.unwrap(start_reader_front(take link, tasks, 1u64, 4u64,
-        FrontFunding(frame_limit: 4096u64, row_bytes: 4068u64, group_bytes: 0u64,
-        reader_bytes: 262144u64, writer_bytes: 131072u64, service_bytes: 262144u64), take tail))
+    let (
+        take reader,
+        take handles,
+    ) = result
+        .unwrap(start_reader_front(
+        take link,
+        tasks,
+        1u64,
+        4u64,
+        FrontFunding(
+            frame_limit: 4096u64,
+            row_bytes: 4068u64,
+            group_bytes: 0u64,
+            reader_bytes: 262144u64,
+            writer_bytes: 131072u64,
+            service_bytes: 262144u64,
+        ),
+        take tail,
+    ))
     hint_law_ready(reader, c)
     if let RemoteRoute(_) = role {
         route_law_crash(take holder)
         holder = route_law_place(n, c, tasks, directory, 5u64, Some(clone(b"room")), role)
     }
     let PlaceFront(fence: take front, ..) = take reader
-    let client = task.spawn(tasks, bytes 1048576u64, (take front, c), fn(take job: (FrontFence,
-        Clock)) -> bool waits {
-        let (take fence, clock) = take job
-        let config = std.wsock.defaults(std.http_origin.native_origin())
-        let result = wire_client.open_write_leg(fence, clock, provide.random(54u64), list.new(),
-            Some(clone(b"client-credential")), config,
-            At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64)))
-        let Ok((_, _, _, caller, _, _, domain)) = take result else {
-            return false
-        }
-        caller.subject == b"owner" && domain == (store.StoreId(hi: 2u64, lo: 7u64), 1u32)
-    })
-    let Open(session: id, peer: Local, uri: target, route_key: Some(0u64), caller, credential, ..) =
-        swap_law_receive(mut holder.input) else {
+    let client = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        (take front, c),
+        fn(take job: (FrontFence, Clock)) -> bool waits {
+            let (take fence, clock) = take job
+            let config = std.wsock.defaults(std.http_origin.native_origin())
+            let result = wire_client.open_write_leg(
+                fence,
+                clock,
+                provide.random(54u64),
+                list.new(),
+                Some(clone(b"client-credential")),
+                config,
+                At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64)),
+            )
+            let Ok((_, _, _, caller, _, _, domain)) = take result else {
+                return false
+            }
+            caller.subject == b"owner" && domain == (store.StoreId(hi: 2u64, lo: 7u64), 1u32)
+        },
+    )
+    let Open(
+        session: id,
+        peer: Local,
+        uri: target,
+        route_key: Some(0u64),
+        caller,
+        credential,
+        ..,
+    ) = swap_law_receive(mut holder.input) else {
         return Error(1u64)
     }
     let stamped = match (role, take caller) {
-        (HolderRoute, Some(PlaceCaller(key, role: ReaderRoute, registration: 3u64))) => key ==
-            b"room",
+        (
+            HolderRoute,
+            Some(PlaceCaller(key, role: ReaderRoute, registration: 3u64)),
+        ) => key == b"room",
         (RemoteRoute(_), None) => true,
         _ => false,
     }
@@ -645,15 +882,34 @@ fn route_law_write_leg(n: Net, c: Clock, tasks: Tasks, role: RouteRole) -> Resul
     if list.len(spans) != 1u64 || spans[0u64] != (id, list.len(data)) {
         return Error(5u64)
     }
-    let welcome: Frame = Welcome(store.Caller(issuer: 2u8, subject: b"owner"), 1u64,
+    let welcome: Frame = Welcome(
+        store.Caller(issuer: 2u8, subject: b"owner"),
+        1u64,
         CallCredit(calls: 1u64, byte_count: 1024u64, share_calls: 1u32, share_bytes: 1024u64),
-        1024u32, 1024u64, b"", "room", 65536u64, 1u64, 1000u64, store.StoreId(hi: 2u64, lo: 7u64),
-        1u32)
-    let encoder = result.unwrap(
-        std.wsock.outbound(Server, std.wsock.defaults(std.http_origin.native_origin()), None))
-    swap_law_send(mut holder.output, Unit(id,
-        FrontRelease(auth_end: None, guarded: false, starts_frame: true),
-        result.unwrap(wire_encode(encoder, welcome))))
+        1024u32,
+        1024u64,
+        b"",
+        "room",
+        65536u64,
+        1u64,
+        1000u64,
+        store.StoreId(hi: 2u64, lo: 7u64),
+        1u32,
+    )
+    let encoder = result
+        .unwrap(std.wsock.outbound(
+        Server,
+        std.wsock.defaults(std.http_origin.native_origin()),
+        None,
+    ))
+    swap_law_send(
+        mut holder.output,
+        Unit(
+            id,
+            FrontRelease(auth_end: None, guarded: false, starts_frame: true),
+            result.unwrap(wire_encode(encoder, welcome)),
+        ),
+    )
     if !result.unwrap(task.join(take client)) {
         return Error(6u64)
     }
@@ -666,8 +922,11 @@ fn route_law_write_leg(n: Net, c: Clock, tasks: Tasks, role: RouteRole) -> Resul
 }
 
 @test
-fn test_reader_hold_uses_live_front_registration(n: Net, c: Clock, tasks: Tasks) -> Result[(),
-    ()] waits {
+fn test_reader_hold_uses_live_front_registration(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
     let (take directory, take directory_task) = result.unwrap(front_directory(tasks, None))
     let key = b"reader-hold-law"
     let mut holder = route_law_place(n, c, tasks, directory, 1u64, Some(clone(key)), HolderRoute)
@@ -675,8 +934,12 @@ fn test_reader_hold_uses_live_front_registration(n: Net, c: Clock, tasks: Tasks)
     let mut reader = route_law_place(n, c, tasks, directory, 3u64, Some(clone(key)), ReaderRoute)
     let mut outside = route_law_place(n, c, tasks, directory, 4u64, Some(b"elsewhere"), HolderRoute)
     let checkpoint = store.CheckpointTuple(seq: 17u64, epoch: 5u64, digest: 12u64)
-    let expected = store.ReaderHoldScope(store: store.StoreId(hi: 2u64, lo: 7u64), epoch: 5u64,
-        holder: store.StoreId(hi: 3u64, lo: 8u64), checkpoint)
+    let expected = store.ReaderHoldScope(
+        store: store.StoreId(hi: 2u64, lo: 7u64),
+        epoch: 5u64,
+        holder: store.StoreId(hi: 3u64, lo: 8u64),
+        checkpoint,
+    )
     let mut captures: List[store.CheckpointTuple] = list.with_capacity(1u64)
     list.push(mut captures, checkpoint)
     let request = store.ReaderHoldRequest(scope: expected, captures: take captures)
@@ -687,16 +950,21 @@ fn test_reader_hold_uses_live_front_registration(n: Net, c: Clock, tasks: Tasks)
     for i in 0u64 .. 167u64 {
         list.push(mut wide, store.CheckpointTuple(seq: i, epoch: 5u64, digest: i))
     }
-    swap_law_send(mut reader.output,
-        ReaderHold(store.ReaderHoldRequest(scope: expected, captures: take wide)))
+    swap_law_send(
+        mut reader.output,
+        ReaderHold(store.ReaderHoldRequest(scope: expected, captures: take wide)),
+    )
     swap_law_send(mut reader.output, ReaderHold(take request))
     let due = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 1000u64))
-    let Some(ReaderHoldFrom(PlaceCaller(key: stamped, role: ReaderRoute, registration: 3u64),
-        accepted)) = next_front_input_until(mut holder.input, 4096u64, due) else {
+    let Some(
+        ReaderHoldFrom(PlaceCaller(key: stamped, role: ReaderRoute, registration: 3u64), accepted),
+    ) = next_front_input_until(mut holder.input, 4096u64, due) else {
         fail("B-L4: no hold from the live reader registration")
     }
-    if stamped != key || accepted.scope != expected || list.len(accepted.captures) != 1u64 ||
-        accepted.captures[0u64] != checkpoint {
+    if stamped != key
+        || accepted.scope != expected
+        || list.len(accepted.captures) != 1u64
+        || accepted.captures[0u64] != checkpoint {
         fail("B-L4: the hold arrived under the wrong key or capture identity")
     }
     if let Some(_) = next_front_input_until(mut holder.input, 4096u64, due) {
@@ -711,8 +979,11 @@ fn test_reader_hold_uses_live_front_registration(n: Net, c: Clock, tasks: Tasks)
     Ok(())
 }
 
-fn next_front_input_until(mut source: FrontInput, maximum: u64, until: Until) -> Option[
-    FrontIn] waits {
+fn next_front_input_until(
+    mut source: FrontInput,
+    maximum: u64,
+    until: Until,
+) -> Option[FrontIn] waits {
     let Mail(inbox) = view source else {
         fail("expected local Front link")
     }
@@ -726,8 +997,11 @@ fn next_front_input_until(mut source: FrontInput, maximum: u64, until: Until) ->
 }
 
 @test
-fn front_reader_write_leg_preserves_credential(n: Net, c: Clock, tasks: Tasks) -> Result[(),
-    u64] waits {
+fn front_reader_write_leg_preserves_credential(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), u64] waits {
     for role in [HolderRoute, RemoteRoute(9u64)] {
         route_law_write_leg(n, c, tasks, role)?
     }
@@ -738,8 +1012,13 @@ fn front_reader_write_leg_preserves_credential(n: Net, c: Clock, tasks: Tasks) -
 // then cleared. Points: 0 before the request, 1 after the head began and before it is
 // complete. The token resolves when the head is complete, so a client gets the key
 // authorisation after a registration and 404 after a clear, and the connection closes.
-fn route_law_challenge(n: Net, c: Clock, tasks: Tasks, change: u64, point: u64) -> Result[(),
-    u64] waits {
+fn route_law_challenge(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+    change: u64,
+    point: u64,
+) -> Result[(), u64] waits {
     let (take directory, take serving) = result.unwrap(front_directory(tasks, None))
     let lobby = route_law_place(n, c, tasks, directory, 1u64, None, HolderRoute)
     let client = result.unwrap(host.connect(n, lobby.address, Never))
@@ -747,8 +1026,10 @@ fn route_law_challenge(n: Net, c: Clock, tasks: Tasks, change: u64, point: u64) 
     let mut from = take source
     let mut to = take sink
     if point == 1u64 {
-        route_law_send(mut to,
-            b"GET /.well-known/acme-challenge/tok_1 HTTP/1.1\r\nHost: a.test\r\n")
+        route_law_send(
+            mut to,
+            b"GET /.well-known/acme-challenge/tok_1 HTTP/1.1\r\nHost: a.test\r\n",
+        )
     }
     register_challenge(directory, clone(b"tok_1"), clone(b"tok_1.thumb"))
     if change == 5u64 {
@@ -757,8 +1038,10 @@ fn route_law_challenge(n: Net, c: Clock, tasks: Tasks, change: u64, point: u64) 
     if point == 1u64 {
         route_law_send(mut to, b"\r\n")
     } else {
-        route_law_send(mut to,
-            b"GET /.well-known/acme-challenge/tok_1 HTTP/1.1\r\nHost: a.test\r\n\r\n")
+        route_law_send(
+            mut to,
+            b"GET /.well-known/acme-challenge/tok_1 HTTP/1.1\r\nHost: a.test\r\n\r\n",
+        )
     }
     let expected = if change == 4u64 {
         b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/octet-stream\r\nContent-Length: 11\r\n\r\ntok_1.thumb"
@@ -778,8 +1061,11 @@ fn route_law_challenge(n: Net, c: Clock, tasks: Tasks, change: u64, point: u64) 
 }
 
 @test
-fn front_route_events_serve_refuse_or_close_by_name(n: Net, c: Clock, tasks: Tasks) -> Result[(),
-    u64] waits {
+fn front_route_events_serve_refuse_or_close_by_name(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), u64] waits {
     for change in 0u64 .. 8u64 {
         for point in 0u64 .. 4u64 {
             if let Error(code) = route_law_case(n, c, tasks, change, point) {
@@ -803,8 +1089,11 @@ fn front_route_events_serve_refuse_or_close_by_name(n: Net, c: Clock, tasks: Tas
 // Created and cold: the host wakes the Place, and the exchange that asked is served once it
 // registers, below its key, at an app route. Unwakeable: 503. Gone: 404, never 503.
 @test
-fn front_place_route_asks_the_host_for_a_key_with_no_live_place(n: Net, c: Clock, tasks: Tasks) ->
-    Result[(), u64] waits {
+fn front_place_route_asks_the_host_for_a_key_with_no_live_place(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), u64] waits {
     let (seek, asked): (Sender[Bytes], Receiver[Bytes]) = channel.new(4u64)
     let (take directory, take serving) = result.unwrap(front_directory(tasks, Some(take seek)))
     let lobby = route_law_place(n, c, tasks, directory, 1u64, None, HolderRoute)
@@ -818,8 +1107,12 @@ fn front_place_route_asks_the_host_for_a_key_with_no_live_place(n: Net, c: Clock
         return Error(1u64)
     }
     let mut cold = route_law_start(n, c, tasks, directory, 2u64, Some(clone(b"cold")), HolderRoute)
-    let Open(session: woke, uri: target, route_key: Some(2u64), ..) = swap_law_receive(
-        mut cold.input) else {
+    let Open(
+        session: woke,
+        uri: target,
+        route_key: Some(2u64),
+        ..,
+    ) = swap_law_receive(mut cold.input) else {
         return Error(2u64)
     }
     let woken = b"GET /events?topic=a HTTP/1.1\r\nHost: test\r\n\r\n"
@@ -938,8 +1231,12 @@ fn route_law_relay(take job: RouteLawRelay) waits {
             Open(session, ..) => {
                 let (take from, take to) = net.split(result.unwrap(host.connect(n, child, Never)))
                 toward = Some(take to)
-                back = Some(task.spawn(tasks, bytes 262144u64,
-                    (take from, session, channel.sender(outs)), route_law_back))
+                back = Some(task.spawn(
+                    tasks,
+                    bytes 262144u64,
+                    (take from, session, channel.sender(outs)),
+                    route_law_back,
+                ))
                 credit = 2048u64
                 let _ = channel.send(outs, Credit(session, credit))
             },
@@ -974,21 +1271,33 @@ fn route_law_relay(take job: RouteLawRelay) waits {
 /// answers Hello and one compute call returns its own argument 7. A path below the key
 /// other than `hirsel`, and a key of two segments, are `InvalidUrl`.
 @test
-fn wire_route_reaches_a_keyed_place_through_the_front(n: Net, c: Clock, random: Random,
-    tasks: Tasks, trace_sink: Telemetry) -> Result[(), u64] waits {
-    let child = result.unwrap(
-        fixture.start(room_law_settings(c, random, tasks, n, false, trace_sink), 5000u64))
+fn wire_route_reaches_a_keyed_place_through_the_front(
+    n: Net,
+    c: Clock,
+    random: Random,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), u64] waits {
+    let child = result
+        .unwrap(fixture.start(room_law_settings(c, random, tasks, n, false, trace_sink), 5000u64))
     let address = option.unwrap(fixture.status(child).addr)
     let (take directory, take serving) = result.unwrap(front_directory(tasks, None))
     let lobby = route_law_place(n, c, tasks, directory, 1u64, None, HolderRoute)
     let keyed = route_law_place(n, c, tasks, directory, 2u64, Some(clone(b"child")), HolderRoute)
-    let RouteLawPlace(input: take keyed_in, output: take keyed_out, group: take keyed_group, ..) =
-        take keyed
+    let RouteLawPlace(
+        input: take keyed_in,
+        output: take keyed_out,
+        group: take keyed_group,
+        ..,
+    ) = take keyed
     let (outs, queued): (Sender[FrontOut], Receiver[FrontOut]) = channel.new(16u64)
     let carry = task.spawn(tasks, bytes 262144u64, (take keyed_out, take queued), route_law_carry)
-    let relay = task.spawn(tasks, bytes 1048576u64,
+    let relay = task.spawn(
+        tasks,
+        bytes 1048576u64,
         RouteLawRelay(input: take keyed_in, outs: take outs, net: n, child: address, tasks),
-        route_law_relay)
+        route_law_relay,
+    )
     let origin = "ws://127.0.0.1:\(lobby.address.port)"
     for refused in ["/place/child/other", "/place/a/b/hirsel"] {
         match wire_client.route(n, "\(origin)\(refused)", System, Never) {
@@ -1000,9 +1309,19 @@ fn wire_route_reaches_a_keyed_place_through_the_front(n: Net, c: Clock, random: 
         return Error(2u64)
     }
     let keys = result.unwrap(client.entry_keys(code.describe(room_law_entries)))
-    let mut caller = result.unwrap(client.client_route(tasks, client.worker_cost(SocketWorkers),
-        take route, c, random, keys, std.wsock.defaults(std.http_origin.native_origin()), Anonymous,
-        None, 5000u64))
+    let mut caller = result
+        .unwrap(client.client_route(
+        tasks,
+        client.worker_cost(SocketWorkers),
+        take route,
+        c,
+        random,
+        keys,
+        std.wsock.defaults(std.http_origin.native_origin()),
+        Anonymous,
+        None,
+        5000u64,
+    ))
     let entry = client.compute_entry(code.describe(room_law_barrier))
     match client.call(mut caller, entry, 7u32, 5000u32) {
         Ok(client.Replied(answer: Returned(7u32), ..)) => (),
@@ -1031,8 +1350,12 @@ fn front_gzip_law_json() -> Bytes {
     take body
 }
 
-fn front_gzip_law_body(mut reader: ReadHalf, until: Until, chunked: bool, head_only: bool) ->
-    Result[(Bytes, Bytes), String] waits {
+fn front_gzip_law_body(
+    mut reader: ReadHalf,
+    until: Until,
+    chunked: bool,
+    head_only: bool,
+) -> Result[(Bytes, Bytes), String] waits {
     let mut raw: Bytes = list.with_capacity(8192u64)
     let mut parsed = std.http1.head()
     let mut cursor = std.http1.response_cursor()
@@ -1042,8 +1365,8 @@ fn front_gzip_law_body(mut reader: ReadHalf, until: Until, chunked: bool, head_o
             Partial => {},
             _ => return Error("invalid reply head"),
         }
-        let n = result.unwrap(
-            host.recv_bounded(mut reader, mut raw, 8192u64 - list.len(raw), until))
+        let n = result
+            .unwrap(host.recv_bounded(mut reader, mut raw, 8192u64 - list.len(raw), until))
         if n == 0u64 {
             return Error("missing reply head")
         }
@@ -1066,9 +1389,9 @@ fn front_gzip_law_body(mut reader: ReadHalf, until: Until, chunked: bool, head_o
             },
             More => {
                 list.drop_prefix(mut raw, decoder.used)
-                if result.unwrap(
-                    host.recv_bounded(mut reader, mut raw, 8192u64 - list.len(raw), until)) ==
-                    0u64 {
+                if result
+                    .unwrap(host.recv_bounded(mut reader, mut raw, 8192u64 - list.len(raw), until))
+                    == 0u64 {
                     return Error("short reply")
                 }
             },
@@ -1077,18 +1400,30 @@ fn front_gzip_law_body(mut reader: ReadHalf, until: Until, chunked: bool, head_o
 }
 
 @test
-fn front_dynamic_gzip_round_trip(n: Net, c: Clock, tasks: Tasks, out: Stdout) -> Result[(),
-    String] waits {
+fn front_dynamic_gzip_round_trip(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+    out: Stdout,
+) -> Result[(), String] waits {
     let (take directory, take serving) = result.unwrap(front_directory(tasks, None))
     let mut lobby = route_law_place(n, c, tasks, directory, 31u64, None, HolderRoute)
-    let mut place = route_law_place(n, c, tasks, directory, 32u64, Some(clone(b"gzip")),
-        HolderRoute)
+    let mut place = route_law_place(
+        n,
+        c,
+        tasks,
+        directory,
+        32u64,
+        Some(clone(b"gzip")),
+        HolderRoute,
+    )
     let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 5000u64))
     let body = front_gzip_law_json()
     let mut length = string.new()
     string.push_u64(mut length, list.len(body))
     let mut head: Bytes = clone(
-        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nETag: \"test\"\r\nContent-Length: ")
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nETag: \"test\"\r\nContent-Length: ",
+    )
     list.append(mut head, string.as_bytes(length))
     list.append(mut head, b"\r\n\r\n")
     let names = [b"/hirsel/status", b"/place/gzip/hirsel/status", b"/hirsel/status"]
@@ -1109,20 +1444,27 @@ fn front_dynamic_gzip_round_trip(n: Net, c: Clock, tasks: Tasks, out: Stdout) ->
             front_gzip_law_write(mut lobby, place_request, head, body)
         } else if i == 1u64 {
             let session = route_law_opened(mut place, place_request)
-            route_law_write(mut place, session,
-                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nETag: \"test\"\r\nTransfer-Encoding: chunked\r\n\r\n")
+            route_law_write(
+                mut place,
+                session,
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nETag: \"test\"\r\nTransfer-Encoding: chunked\r\n\r\n",
+            )
             front_gzip_law_chunks(mut place, session, body)
             swap_law_send(mut place.output, Reusable(session))
         } else {
             let session = route_law_opened(mut lobby, place_request)
-            route_law_write(mut lobby, session,
-                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nETag: \"test\"\r\nConnection: close\r\n\r\n")
+            route_law_write(
+                mut lobby,
+                session,
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nETag: \"test\"\r\nConnection: close\r\n\r\n",
+            )
             front_gzip_law_parts(mut lobby, session, body)
             swap_law_send(mut lobby.output, Close(session, 0u16))
         }
         let (response, compressed) = front_gzip_law_body(mut from, until, true, false)?
-        if !edge_law_has(response, b"Content-Encoding: gzip\r\n") || !edge_law_has(response,
-            b"Vary: Accept-Encoding\r\n") || !edge_law_has(response, b"ETag: W/\"test\"\r\n") {
+        if !edge_law_has(response, b"Content-Encoding: gzip\r\n")
+            || !edge_law_has(response, b"Vary: Accept-Encoding\r\n")
+            || !edge_law_has(response, b"ETag: W/\"test\"\r\n") {
             return Error("gzip reply metadata")
         }
         front_gzip_law_check(body, compressed, out)?
@@ -1185,23 +1527,36 @@ fn front_gzip_law_chunks(mut place: RouteLawPlace, session: u64, body: Bytes) wa
 }
 
 @test
-fn front_dynamic_gzip_preserves_identity(n: Net, c: Clock, tasks: Tasks) -> Result[(),
-    String] waits {
+fn front_dynamic_gzip_preserves_identity(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), String] waits {
     let (take directory, take serving) = result.unwrap(front_directory(tasks, None))
     let mut place = route_law_place(n, c, tasks, directory, 33u64, None, HolderRoute)
     let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 5000u64))
     let cases = [
-        (b"GET",
-            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"),
-        (b"GET",
-            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Encoding: br\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n"),
-        (b"HEAD",
-            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 5000\r\n\r\n"),
+        (
+            b"GET",
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}",
+        ),
+        (
+            b"GET",
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Encoding: br\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n",
+        ),
+        (
+            b"HEAD",
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 5000\r\n\r\n",
+        ),
         (b"GET", b"HTTP/1.1 204 No Content\r\nContent-Type: application/json\r\n\r\n"),
-        (b"GET",
-            b"HTTP/1.1 304 Not Modified\r\nContent-Type: application/json\r\nContent-Length: 5000\r\n\r\n"),
-        (b"GET",
-            b"HTTP/1.1 200 OK\r\nContent-Type: text/javascript\r\nAccept-Ranges: bytes\r\nVary: Accept-Encoding\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n"),
+        (
+            b"GET",
+            b"HTTP/1.1 304 Not Modified\r\nContent-Type: application/json\r\nContent-Length: 5000\r\n\r\n",
+        ),
+        (
+            b"GET",
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/javascript\r\nAccept-Ranges: bytes\r\nVary: Accept-Encoding\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n",
+        ),
     ]
     for (method, reply) in cases {
         let socket = result.unwrap(host.connect(n, place.address, until))
@@ -1209,8 +1564,10 @@ fn front_dynamic_gzip_preserves_identity(n: Net, c: Clock, tasks: Tasks) -> Resu
         let mut from = take source
         let mut to = take sink
         let mut req: Bytes = clone(method)
-        list.append(mut req,
-            b" /hirsel/status HTTP/1.1\r\nHost: test\r\nAccept-Encoding: gzip\r\n\r\n")
+        list.append(
+            mut req,
+            b" /hirsel/status HTTP/1.1\r\nHost: test\r\nAccept-Encoding: gzip\r\n\r\n",
+        )
         route_law_send(mut to, req)
         let s = route_law_opened(mut place, req)
         route_law_write(mut place, s, reply)
@@ -1229,7 +1586,8 @@ fn front_dynamic_gzip_preserves_identity(n: Net, c: Clock, tasks: Tasks) -> Resu
         let mut from = take source
         let mut to = take sink
         let mut req: Bytes = clone(
-            b"GET /hirsel/status HTTP/1.1\r\nHost: test\r\nAccept-Encoding: ")
+            b"GET /hirsel/status HTTP/1.1\r\nHost: test\r\nAccept-Encoding: ",
+        )
         list.append(mut req, accept)
         list.append(mut req, b"\r\n\r\n")
         route_law_send(mut to, req)
@@ -1237,8 +1595,9 @@ fn front_dynamic_gzip_preserves_identity(n: Net, c: Clock, tasks: Tasks) -> Resu
         route_law_write(mut place, s, streamed)
         front_gzip_law_chunks(mut place, s, body)
         let (response, received) = front_gzip_law_body(mut from, until, true, false)?
-        if received != body || !edge_law_has(response, b"Vary: Accept-Encoding\r\n") ||
-            edge_law_has(response, b"Content-Encoding:") {
+        if received != body
+            || !edge_law_has(response, b"Vary: Accept-Encoding\r\n")
+            || edge_law_has(response, b"Content-Encoding:") {
             return Error("identity negotiation changed the body or lost Vary")
         }
         swap_law_send(mut place.output, Close(s, 0u16))
@@ -1270,11 +1629,18 @@ fn front_dynamic_gzip_preserves_identity(n: Net, c: Clock, tasks: Tasks) -> Resu
 }
 
 @test
-fn front_upgrade_keeps_the_client_and_read_ahead(n: Net, c: Clock, tasks: Tasks) -> Result[(),
-    u64] waits {
+fn front_upgrade_keeps_the_client_and_read_ahead(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), u64] waits {
     let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 4u16))
-    let SwapLawFront(input: take source, output: take sink, group: take group, ..) =
-        swap_law_front_config(take listener, tasks, c, 1u64, None, std.http.defaults())
+    let SwapLawFront(
+        input: take source,
+        output: take sink,
+        group: take group,
+        ..,
+    ) = swap_law_front_config(take listener, tasks, c, 1u64, None, std.http.defaults())
     let mut input = take source
     let mut output = take sink
     let mut table: List[(String, String)] = list.new()
@@ -1290,15 +1656,30 @@ fn front_upgrade_keeps_the_client_and_read_ahead(n: Net, c: Clock, tasks: Tasks)
     let mut buffered: Bytes = clone(head)
     list.append(mut buffered, b"early")
     result.unwrap(host.send_pair(mut writer, buffered, b"", Never))
-    let Open(session, peer: remote, method: take method, uri: take uri, route_key: Some(1u64),
-        trace, caller: None, ..) = swap_law_receive(mut input) else {
+    let Open(
+        session,
+        peer: remote,
+        method: take method,
+        uri: take uri,
+        route_key: Some(1u64),
+        trace,
+        caller: None,
+        ..,
+    ) = swap_law_receive(mut input) else {
         let _ = task.cancel_join(take group)
         return Error(1u64)
     }
-    let expected = result.unwrap(std.telemetry.context(0x4bf92f3577b34da6u64, 0xa3ce929d0e0e4736u64,
-        0x00f067aa0ba902b7u64, 1u8))
-    if trace != Some(expected) || front_address(remote) != Some(peer) || method != b"GET" || uri !=
-        b"/wire/one?q=1" {
+    let expected = result
+        .unwrap(std.telemetry.context(
+        0x4bf92f3577b34da6u64,
+        0xa3ce929d0e0e4736u64,
+        0x00f067aa0ba902b7u64,
+        1u8,
+    ))
+    if trace != Some(expected)
+        || front_address(remote) != Some(peer)
+        || method != b"GET"
+        || uri != b"/wire/one?q=1" {
         let _ = task.cancel_join(take group)
         return Error(2u64)
     }
@@ -1355,14 +1736,25 @@ fn front_upgrade_keeps_the_client_and_read_ahead(n: Net, c: Clock, tasks: Tasks)
 }
 
 @test
-fn front_listener_full_returns_empty_503(n: Net, c: Clock, tasks: Tasks) -> Result[(),
-    String] waits {
+fn front_listener_full_returns_empty_503(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), String] waits {
     let (take directory, take serving) = result.unwrap(front_directory(tasks, None))
     let mut cfg = std.http.defaults()
     cfg.sockets_max = 1u64
     cfg.refuse_max = 1u64
-    let mut place = route_law_start_config(n, c, tasks, directory, 1u64, None, HolderRoute,
-        take cfg)
+    let mut place = route_law_start_config(
+        n,
+        c,
+        tasks,
+        directory,
+        1u64,
+        None,
+        HolderRoute,
+        take cfg,
+    )
     let mut held = swap_law_request(n, place.address, b"/hirsel/status")
     let Open(session, ..) = swap_law_receive(mut place.input) else {
         return Error("the first request did not occupy the listener's only seat")

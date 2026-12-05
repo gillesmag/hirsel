@@ -76,13 +76,31 @@ fn sframe_ratchet_vectors() -> bool {
     let mut r = import(base(), "sframe_import(receive)")
     let mut sealer = result.unwrap(schedule.sframe_sealer(mut s, 1, 5, 0))
     let wire = frame(mut sealer, 0, "50", hirsel(), unhex(""))
-    let ahead = opens(result.unwrap(schedule.sframe_opener(r, 1, 5)), 0, step1, 1, unhex(""),
-        hirsel())
-    let still = opens(result.unwrap(schedule.sframe_opener(r, 0, 4)), 0, step0, 1, unhex(""),
-        hirsel())
+    let ahead = opens(
+        result.unwrap(schedule.sframe_opener(r, 1, 5)),
+        0,
+        step1,
+        1,
+        unhex(""),
+        hirsel(),
+    )
+    let still = opens(
+        result.unwrap(schedule.sframe_opener(r, 0, 4)),
+        0,
+        step0,
+        1,
+        unhex(""),
+        hirsel(),
+    )
     result.unwrap(schedule.sframe_ratchet(mut r, 1))
-    let moved = opens(result.unwrap(schedule.sframe_opener(r, 0, 5)), 0, step1, 1, unhex(""),
-        hirsel())
+    let moved = opens(
+        result.unwrap(schedule.sframe_opener(r, 0, 5)),
+        0,
+        step1,
+        1,
+        unhex(""),
+        hirsel(),
+    )
     wire == unhex(step1) && ahead && still && moved
 }
 
@@ -96,8 +114,8 @@ fn sframe_resume_counts_every_step() -> bool {
     let mut sealer = result.unwrap(schedule.sframe_sealer(mut s, 16, 6, 0))
     let wire = frame(mut sealer, 0, "60", hirsel(), unhex(""))
     let far = "8008e0bbf345adb828e154604cca5da2c33300c8e0eea5dd"
-    wire == unhex("60bb96161ef36e11d27732010215f5e1ad43216999e373") && opens(result.unwrap(
-        schedule.sframe_opener(r, 65536, 8)), 0, far, 2, unhex(""), hirsel())
+    wire == unhex("60bb96161ef36e11d27732010215f5e1ad43216999e373")
+        && opens(result.unwrap(schedule.sframe_opener(r, 65536, 8)), 0, far, 2, unhex(""), hirsel())
 }
 
 fn invalid_sealer(mut s: schedule.Schedule, steps: u64, kid: u64) -> bool {
@@ -152,11 +170,18 @@ fn invalid_ratchet(mut s: schedule.Schedule, steps: u64) -> bool {
 // expect: run sframe_ownership_and_directions() = true
 fn sframe_ownership_and_directions() -> bool {
     let mut s = import(base(), "sframe_import(send,4,2)")
-    let overlaps = result.unwrap(bound bytes 0 {
-        send_overlap(s, 3, 2, true) && send_overlap(s, 7, 2, true) && send_overlap(s, 0, 12,
-            true) && send_overlap(s, 0, 2, false) && send_overlap(s, 2, 2, false) && send_overlap(s,
-            8, 2, false) && invalid_overlap(s, 4, 0) && invalid_overlap(s, 18446744073709551615, 2)
-    })
+    let overlaps = result.unwrap(
+        bound bytes 0 {
+            send_overlap(s, 3, 2, true)
+                && send_overlap(s, 7, 2, true)
+                && send_overlap(s, 0, 12, true)
+                && send_overlap(s, 0, 2, false)
+                && send_overlap(s, 2, 2, false)
+                && send_overlap(s, 8, 2, false)
+                && invalid_overlap(s, 4, 0)
+                && invalid_overlap(s, 18446744073709551615, 2)
+        },
+    )
     let mut first = result.unwrap(schedule.sframe_sealer(mut s, 0, 4, 0))
     let first_wire = frame(mut first, 0, "40", hirsel(), unhex(""))
     let twice = issued_sealer(mut s, 0, 4)
@@ -168,35 +193,50 @@ fn sframe_ownership_and_directions() -> bool {
     let _ = result.unwrap(schedule.sframe_opener(s, 0, 8))
     let _ = result.unwrap(schedule.sframe_opener(s, 0, 3))
     let inside = invalid_opener(s, 0, 4) && invalid_opener(s, 0, 7)
-    let steps = invalid_sealer(mut s, 65537, 5) && invalid_opener(s, 65537, 8) && invalid_ratchet(
-        mut s, 0) && invalid_ratchet(mut s, 65537)
+    let steps = invalid_sealer(mut s, 65537, 5)
+        && invalid_opener(s, 65537, 8)
+        && invalid_ratchet(mut s, 0)
+        && invalid_ratchet(mut s, 65537)
     let next = result.unwrap(schedule.sframe_sealer(mut s, 1, 4, 0))
     drop(take next)
     let again = issued_sealer(mut s, 0, 4)
     // The step-1 ledger holds KID 4. A refused call admits nothing, and the ratchet
     // refunds the ledger's 16: the second sealer fits in 1040 only if both hold.
-    let refunds = result.unwrap(bound bytes 1040 {
-        let refused = invalid_sealer(mut s, 0, 8) && issued_sealer(mut s, 0, 4)
-        let held = result.unwrap(schedule.sframe_sealer(mut s, 0, 5, 0))
-        drop(take held)
-        result.unwrap(schedule.sframe_ratchet(mut s, 1))
-        let renewed = result.unwrap(schedule.sframe_sealer(mut s, 0, 5, 0))
-        drop(take renewed)
-        refused
-    })
+    let refunds = result.unwrap(
+        bound bytes 1040 {
+            let refused = invalid_sealer(mut s, 0, 8) && issued_sealer(mut s, 0, 4)
+            let held = result.unwrap(schedule.sframe_sealer(mut s, 0, 5, 0))
+            drop(take held)
+            result.unwrap(schedule.sframe_ratchet(mut s, 1))
+            let renewed = result.unwrap(schedule.sframe_sealer(mut s, 0, 5, 0))
+            drop(take renewed)
+            refused
+        },
+    )
     let mut r = import(base(), "sframe_import(receive)")
     let receive = invalid_sealer(mut r, 0, 0) && invalid_sealer(mut r, 0, 4)
-    let mut last = import("101112131415161718191a1b1c1d1e1f",
-        "sframe_import(send,18446744073709486080,16)")
-    let top_overlap = send_overlap(last, 18446744073709486080, 65536, true) && send_overlap(last,
-        18446744073709551615, 1, true)
+    let mut last = import(
+        "101112131415161718191a1b1c1d1e1f",
+        "sframe_import(send,18446744073709486080,16)",
+    )
+    let top_overlap = send_overlap(last, 18446744073709486080, 65536, true)
+        && send_overlap(last, 18446744073709551615, 1, true)
     let top = result.unwrap(schedule.sframe_sealer(mut last, 0, 18446744073709551615, 0))
     drop(take top)
     let quic = result.unwrap(schedule.quic_initial(Client, unhex("8394c8f03e515708")))
     let directions = send_overlap(r, 4, 4, false) && invalid_overlap(quic, 4, 4)
-    overlaps && first_wire == unhex("40bc3483bd855c43d811deeb3085fc86274cff324394b9") && twice &&
-        after_drop && outside && inside && steps && again && refunds && receive && top_overlap &&
-        directions
+    overlaps
+        && first_wire == unhex("40bc3483bd855c43d811deeb3085fc86274cff324394b9")
+        && twice
+        && after_drop
+        && outside
+        && inside
+        && steps
+        && again
+        && refunds
+        && receive
+        && top_overlap
+        && directions
 }
 
 // The refusal's TLS-8 tag: Denied 1, Invalid 2, Issued 3, Spent 4, Capacity 5.
@@ -264,9 +304,10 @@ fn sframe_import_lengths_and_uses() -> bool {
         "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40"
     let k64 =
         "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"
-    let lengths = refused_import(k15, "sframe_import(receive)", 2, true) && refused_import(k65,
-        "sframe_import(receive)", 2, true) && shared_spent(k15, "sframe_import(receive)") &&
-        shared_spent(k65, "sframe_import(receive)")
+    let lengths = refused_import(k15, "sframe_import(receive)", 2, true)
+        && refused_import(k65, "sframe_import(receive)", 2, true)
+        && shared_spent(k15, "sframe_import(receive)")
+        && shared_spent(k65, "sframe_import(receive)")
     let a = import(base(), "sframe_import(receive)")
     let b = import(k64, "sframe_import(receive)")
     drop(take a)
@@ -298,21 +339,26 @@ fn sframe_import_lengths_and_uses() -> bool {
 // expect: run sframe_sealer_admits_before_ratchet() = true
 fn sframe_sealer_admits_before_ratchet() -> bool {
     let mut s = import(base(), "sframe_import(send,4,2)")
-    let short = result.unwrap(bound bytes 1039 {
-        match schedule.sframe_sealer(mut s, 1, 5, 0) {
-            Error(Capacity(c)) => c.requested == 1040 && c.available == 1039,
-            _ => false,
-        }
-    })
+    let short = result.unwrap(
+        bound bytes 1039 {
+            match schedule.sframe_sealer(mut s, 1, 5, 0) {
+                Error(Capacity(c)) => c.requested == 1040 && c.available == 1039,
+                _ => false,
+            }
+        },
+    )
     let mut zero = result.unwrap(schedule.sframe_sealer(mut s, 0, 4, 0))
     let step0 = frame(mut zero, 0, "40", hirsel(), unhex(""))
-    let mut next = result.unwrap(bound bytes 1040 {
-        let issued = result.unwrap(schedule.sframe_sealer(mut s, 1, 5, 0))
-        take issued
-    })
+    let mut next = result.unwrap(
+        bound bytes 1040 {
+            let issued = result.unwrap(schedule.sframe_sealer(mut s, 1, 5, 0))
+            take issued
+        },
+    )
     let one = frame(mut next, 0, "50", hirsel(), unhex(""))
-    short && step0 == unhex("40bc3483bd855c43d811deeb3085fc86274cff324394b9") && one == unhex(
-        "501779b9607a5841322c5952a56cb455d5803b545e1d1b")
+    short
+        && step0 == unhex("40bc3483bd855c43d811deeb3085fc86274cff324394b9")
+        && one == unhex("501779b9607a5841322c5952a56cb455d5803b545e1d1b")
 }
 
 fn sealed(key: String, uses: String) -> Secret {
@@ -334,48 +380,56 @@ fn sframe_send_registry() -> bool {
     // A registry Spent gives back the schedule's 512 and the entry's 48.
     let dup = sealed(base(), "sframe_import(send,4,2)")
     let fresh = sealed("202122232425262728292a2b2c2d2e2f", "sframe_import(send,4,2)")
-    let refunded = result.unwrap(bound bytes 560 {
-        let spent = match schedule.import_sframe(Aes128GcmSha256_128, take dup) {
-            Error((Spent, None)) => true,
-            _ => false,
-        }
-        let kept = result.unwrap(schedule.import_sframe(Aes128GcmSha256_128, take fresh))
-        drop(take kept)
-        spent
-    })
+    let refunded = result.unwrap(
+        bound bytes 560 {
+            let spent = match schedule.import_sframe(Aes128GcmSha256_128, take dup) {
+                Error((Spent, None)) => true,
+                _ => false,
+            }
+            let kept = result.unwrap(schedule.import_sframe(Aes128GcmSha256_128, take fresh))
+            drop(take kept)
+            spent
+        },
+    )
     let other = "303132333435363738393a3b3c3d3e3f"
     let low = sealed(other, "sframe_import(send,4,2)")
-    let short = result.unwrap(bound bytes 559 {
-        match schedule.import_sframe(Aes128GcmSha256_128, take low) {
-            Error((Capacity(c), Some(take back))) => {
-                drop(take back)
-                c.requested == 560 && c.available == 559
-            },
-            _ => false,
-        }
-    })
+    let short = result.unwrap(
+        bound bytes 559 {
+            match schedule.import_sframe(Aes128GcmSha256_128, take low) {
+                Error((Capacity(c), Some(take back))) => {
+                    drop(take back)
+                    c.requested == 560 && c.available == 559
+                },
+                _ => false,
+            }
+        },
+    )
     let before = sealed(other, "sframe_import(receive)")
-    let receive_fits = result.unwrap(bound bytes 512 {
-        let receiver = result.unwrap(schedule.import_sframe(Aes128GcmSha256_128, take before))
-        drop(take receiver)
-        true
-    })
+    let receive_fits = result.unwrap(
+        bound bytes 512 {
+            let receiver = result.unwrap(schedule.import_sframe(Aes128GcmSha256_128, take before))
+            drop(take receiver)
+            true
+        },
+    )
     // The entry outlives its schedule: after the drop only 512 of 560 come back.
     let send = sealed(other, "sframe_import(send,4,2)")
     let after = sealed(other, "sframe_import(receive)")
     let last = sealed("404142434445464748494a4b4c4d4e4f", "sframe_import(send,4,2)")
-    let held = result.unwrap(bound bytes 560 {
-        let sender = result.unwrap(schedule.import_sframe(Aes128GcmSha256_128, take send))
-        drop(take sender)
-        let receiver = result.unwrap(schedule.import_sframe(Aes128GcmSha256_128, take after))
-        drop(take receiver)
-        match schedule.import_sframe(Aes128GcmSha256_128, take last) {
-            Error((Capacity(c), Some(take back))) => {
-                drop(take back)
-                c.requested == 560 && c.available == 512
-            },
-            _ => false,
-        }
-    })
+    let held = result.unwrap(
+        bound bytes 560 {
+            let sender = result.unwrap(schedule.import_sframe(Aes128GcmSha256_128, take send))
+            drop(take sender)
+            let receiver = result.unwrap(schedule.import_sframe(Aes128GcmSha256_128, take after))
+            drop(take receiver)
+            match schedule.import_sframe(Aes128GcmSha256_128, take last) {
+                Error((Capacity(c), Some(take back))) => {
+                    drop(take back)
+                    c.requested == 560 && c.available == 512
+                },
+                _ => false,
+            }
+        },
+    )
     again && other_block && shared && refunded && short && receive_fits && held
 }

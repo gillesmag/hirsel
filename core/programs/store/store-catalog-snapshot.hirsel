@@ -34,19 +34,35 @@ pub fn catalog_snapshot(db: Db, describe: u32) -> Result[CatalogSnapshot, Error]
     snapshot_catalog(tip.roots, describe, catalog.next_table_id(db.schema), is_disk(db))
 }
 
-fn snapshot_catalog(roots: pages.Roots, describe: u32, next_table: u32, disk: bool) -> Result[
-    CatalogSnapshot, Error] {
+fn snapshot_catalog(
+    roots: pages.Roots,
+    describe: u32,
+    next_table: u32,
+    disk: bool,
+) -> Result[CatalogSnapshot, Error] {
     let mut held: List[SnapshotEntry] = list.new()
-    let mut rows = failure_result_from_rep(
-        pages.open_page_range(roots.catalog, None, true, false, None))?
+    let mut rows = failure_result_from_rep(pages.open_page_range(
+        roots.catalog,
+        None,
+        true,
+        false,
+        None,
+    ))?
     // Unbounded: walks a cursor until its rows run out.
-    while let Some((take key, raw)) = failure_result_from_rep(catalog.next_page_range(
-        mut rows))? forever {
+    while let Some(
+        (take key, raw),
+    ) = failure_result_from_rep(catalog.next_page_range(mut rows))? forever {
         let stored = decode_catalog(raw)?
         let record = failure_result_from_rep(types.copied(raw))?
         failure_result_from_rep(types.capacity(list.try_reserve(mut held, 1)))?
-        list.push(mut held, SnapshotEntry(key: take key, record: take record,
-            rows: maintenance.collection_rows(roots.collections, stored.id)))
+        list.push(
+            mut held,
+            SnapshotEntry(
+                key: take key,
+                record: take record,
+                rows: maintenance.collection_rows(roots.collections, stored.id),
+            ),
+        )
     }
     Ok(CatalogSnapshot(format: format.DISK_FORMAT, describe, next_table, disk, entries: take held))
 }
@@ -79,8 +95,11 @@ pub fn decode_catalog_snapshot(raw: Bytes, describe: u32) -> Result[CatalogSnaps
 
 // The exact catalog inputs and the candidate image digest identify
 // the plan. Physical Store identity is absent because restore changes it.
-pub fn evolution_digest(captured: CatalogSnapshot, base_version: u64, image: Bytes) -> Result[Bytes,
-    Error] {
+pub fn evolution_digest(
+    captured: CatalogSnapshot,
+    base_version: u64,
+    image: Bytes,
+) -> Result[Bytes, Error] {
     let codec: std.codec.Codec[CatalogSnapshot] = std.codec.of()
     let mut raw: Bytes = clone(b"hirsel.evolution.plan.v1")
     std.codec.encode(std.codec.of_bytes(), mut raw, image) ?=> |_| Limit(Value)
@@ -101,8 +120,11 @@ pub type EvolutionOpen: send {
     plan: Option[(Bytes, Bytes)]
 }
 
-fn check_evolution_open(selected: Option[EvolutionOpen], id: StoreId, state: pages.State) -> Result[
-    (), Error] {
+fn check_evolution_open(
+    selected: Option[EvolutionOpen],
+    id: StoreId,
+    state: pages.State,
+) -> Result[(), Error] {
     let Some(gate) = view selected else {
         return Ok(())
     }
@@ -110,8 +132,13 @@ fn check_evolution_open(selected: Option[EvolutionOpen], id: StoreId, state: pag
     let name = string.from("hirsel.runner.activation")
     let catalog_key = failure_result_from_rep(catalog.table_key(name))?
     if let Some(_) = pages.get_page_row(tip.roots.catalog, catalog_key) {
-        let t = catalog_handle(id, tip.roots.catalog, take name, std.codec.key_u8(),
-            std.codec.of_bytes())?
+        let t = catalog_handle(
+            id,
+            tip.roots.catalog,
+            take name,
+            std.codec.key_u8(),
+            std.codec.of_bytes(),
+        )?
         let mut key = failure_result_from_rep(catalog.prefixed(t.id, 1, false))?
         std.codec.encode_key(t.key, mut key, 0u8)
         if let Some(raw) = pages.get_page_row(tip.roots.collections, key) {
@@ -124,8 +151,10 @@ fn check_evolution_open(selected: Option[EvolutionOpen], id: StoreId, state: pag
                 0u32
             }
             if layout != gate.describe_layout {
-                return Error(
-                    NewStore(DescribeLayout(int.widen(layout), int.widen(gate.describe_layout))))
+                return Error(NewStore(DescribeLayout(
+                    int.widen(layout),
+                    int.widen(gate.describe_layout),
+                )))
             }
         }
     }
@@ -146,7 +175,8 @@ pub fn new_store_text(found: PlatformNumber) -> String {
         DescribeLayout(stored, release) => ("Describe layout version", stored, release),
     }
     string.from(
-        "the store's \(what) is \(stored) and this release's is \(release): no upgrade exists; this release needs a new Store")
+        "the store's \(what) is \(stored) and this release's is \(release): no upgrade exists; this release needs a new Store",
+    )
 }
 
 // Classify a declaration against a snapshot: load its catalog into `scratch`,
@@ -157,37 +187,59 @@ pub fn new_store_text(found: PlatformNumber) -> String {
 // A `scratch` that already holds a catalog row is refused `Exists`. A
 // snapshot of another platform (`snapshot_platform`, with `describe` the
 // release's Describe layout version) is refused before anything is loaded.
-pub fn plan_snapshot[H](mut scratch: Db, taken: CatalogSnapshot, describe: u32, schema: StaticFn[fn(
-    mut Declare) -> Result[H, Error]]) -> Result[EvolutionPlan, Error] waits {
+pub fn plan_snapshot[H](
+    mut scratch: Db,
+    taken: CatalogSnapshot,
+    describe: u32,
+    schema: StaticFn[fn(mut Declare) -> Result[H, Error]],
+) -> Result[EvolutionPlan, Error] waits {
     snapshot_platform(taken, describe)?
     let (take loaded, take counts) = load_snapshot(scratch, taken)?
     if loaded.schema.changed {
         let _ = publish_schema_plan(mut scratch, take loaded)?
     }
-    let (take plan, _) = planned_evolution(scratch, schema_plan(scratch), Some(take counts),
-        taken.disk, schema)?
+    let (
+        take plan,
+        _,
+    ) = planned_evolution(scratch, schema_plan(scratch), Some(take counts), taken.disk, schema)?
     Ok(take plan)
 }
 
 // The hosted preview runs before application grants have been opened.
-pub fn describe_snapshot[H](clock: Clock, taken: CatalogSnapshot, describe: u32, schema: StaticFn[
-    fn(mut Declare) -> Result[H, Error]]) -> Result[EvolutionPlan, Error] {
+pub fn describe_snapshot[H](
+    clock: Clock,
+    taken: CatalogSnapshot,
+    describe: u32,
+    schema: StaticFn[fn(mut Declare) -> Result[H, Error]],
+) -> Result[EvolutionPlan, Error] {
     snapshot_platform(taken, describe)?
-    let scratch = memory_at(clock, StoreId(hi: 0u64, lo: 0u64),
-        result.unwrap(bind_settings(Memory, 1074790400u64, default_settings())))
+    let scratch = memory_at(
+        clock,
+        StoreId(hi: 0u64, lo: 0u64),
+        result.unwrap(bind_settings(Memory, 1074790400u64, default_settings())),
+    )
     let (take loaded, take counts) = load_snapshot(scratch, taken)?
-    let (take plan, _) = planned_evolution(scratch, take loaded, Some(take counts), taken.disk,
-        schema)?
+    let (
+        take plan,
+        _,
+    ) = planned_evolution(scratch, take loaded, Some(take counts), taken.disk, schema)?
     Ok(take plan)
 }
 
 // Builds a scratch catalog with an empty collection for each snapshot entry.
-fn load_snapshot(scratch: Db, taken: CatalogSnapshot) -> Result[(SchemaPlan, Map[u32, u64]),
-    Error] {
+fn load_snapshot(
+    scratch: Db,
+    taken: CatalogSnapshot,
+) -> Result[(SchemaPlan, Map[u32, u64]), Error] {
     healthy(scratch)?
     let mut plan = schema_plan(scratch)
-    let mut present = failure_result_from_rep(
-        pages.open_page_range(plan.schema.roots.catalog, None, true, false, None))?
+    let mut present = failure_result_from_rep(pages.open_page_range(
+        plan.schema.roots.catalog,
+        None,
+        true,
+        false,
+        None,
+    ))?
     if let Some(_) = failure_result_from_rep(catalog.next_page_range(mut present))? {
         return Error(Exists("catalog"))
     }
@@ -199,22 +251,39 @@ fn load_snapshot(scratch: Db, taken: CatalogSnapshot) -> Result[(SchemaPlan, Map
             return Error(failure_from_rep(pages.malformed(0)))
         }
         if let Some(_) = pages.get_page_row(plan.schema.roots.catalog, entry.key) {
-            return Error(
-                Exists(failure_result_from_rep(catalog.catalog_collection_name(entry.key))?))
+            return Error(Exists(
+                failure_result_from_rep(catalog.catalog_collection_name(entry.key))?,
+            ))
         }
         map.insert(mut counts, stored.id, entry.rows)
-        let live_bytes = txn.catalog_recharge(plan.schema.live, plan.schema.roots, entry.key,
-            entry.record, plan.schema.retained)
+        let live_bytes = txn.catalog_recharge(
+            plan.schema.live,
+            plan.schema.roots,
+            entry.key,
+            entry.record,
+            plan.schema.retained,
+        )
         let base = pages.share_roots(plan.schema.roots)
-        let mut roots = failure_result_from_rep(
-            catalog.catalog_insert(mut plan.schema.next_node, base, entry.key, entry.record))?
-        failure_result_from_rep(catalog.define_store_collection(mut roots.collections, stored.id,
+        let mut roots = failure_result_from_rep(catalog.catalog_insert(
+            mut plan.schema.next_node,
+            base,
+            entry.key,
+            entry.record,
+        ))?
+        failure_result_from_rep(catalog.define_store_collection(
+            mut roots.collections,
+            stored.id,
             pages.descriptor_kind_byte(indexes.catalog_kind(stored.record)),
-            mut plan.schema.next_node))?
+            mut plan.schema.next_node,
+        ))?
         let mut charged = int.saturating_add(live_bytes, 126)
         if let CatalogSeqTable(counter) = stored.record {
-            failure_result_from_rep(catalog.define_store_collection(mut roots.collections, counter,
-                pages.descriptor_kind_byte(CellCollection), mut plan.schema.next_node))?
+            failure_result_from_rep(catalog.define_store_collection(
+                mut roots.collections,
+                counter,
+                pages.descriptor_kind_byte(CellCollection),
+                mut plan.schema.next_node,
+            ))?
             charged = int.saturating_add(charged, 126)
         }
         keep_schema(mut plan, take roots, charged, taken.next_table)?
@@ -222,8 +291,11 @@ fn load_snapshot(scratch: Db, taken: CatalogSnapshot) -> Result[(SchemaPlan, Map
     Ok((take plan, take counts))
 }
 
-pub fn export_evolution_digest(source: Preparation, describe: u32, image: Bytes) -> Result[Bytes,
-    Error] {
+pub fn export_evolution_digest(
+    source: Preparation,
+    describe: u32,
+    image: Bytes,
+) -> Result[Bytes, Error] {
     let heads = pages.holder_heads(source.db.holders)
     let tip = view heads[0]
     let captured = snapshot_catalog(tip.roots, describe, source.stamp.next_table, true)?

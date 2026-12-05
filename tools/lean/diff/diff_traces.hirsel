@@ -15,9 +15,16 @@ fn diff_next(mut g: DiffGen, n: u64) -> u64 {
     (g.s >> 33u64) % n
 }
 
-type DiffOp = DWrite(u64, u64, Due, bool) | DStart(Id, Bytes) | DHold(Attempt, u64, Bytes, Bytes)
-    | DRelease(Id, Option[Bytes]) | DCancel(Id) | DFinish(Attempt, Terminal) | DFinishCancel(Id)
-    | DFinishTransact(Id, Terminal) | DFence(Attempt)
+type DiffOp =
+    DWrite(u64, u64, Due, bool)
+    | DStart(Id, Bytes)
+    | DHold(Attempt, u64, Bytes, Bytes)
+    | DRelease(Id, Option[Bytes])
+    | DCancel(Id)
+    | DFinish(Attempt, Terminal)
+    | DFinishCancel(Id)
+    | DFinishTransact(Id, Terminal)
+    | DFence(Attempt)
 
 type DiffReply = DWrote(Id) | DBegan(Attempt) | DHeld | DFenced(bool) | DApplied
 
@@ -53,9 +60,22 @@ fn diff_entry(k: u64) -> Entry[u64] {
 
 // start, finish_cancel and finish_transact read only the Pending id.
 fn diff_pending(id: Id) -> Pending {
-    Pending(id: id, row: SubRow(path: list.new(), schema: list.new(), arg: list.new(), due: 0u64,
-        after_commit: false, observer: Run(Invocation), granted: false, attempt: 0u64,
-        revision: list.new(), state: Waiting, cancel: false))
+    Pending(
+        id: id,
+        row: SubRow(
+            path: list.new(),
+            schema: list.new(),
+            arg: list.new(),
+            due: 0u64,
+            after_commit: false,
+            observer: Run(Invocation),
+            granted: false,
+            attempt: 0u64,
+            revision: list.new(),
+            state: Waiting,
+            cancel: false,
+        ),
+    )
 }
 
 fn diff_apply(mut tx: store.Tx, call: DiffCall) -> Result[DiffReply, Error] {
@@ -341,8 +361,12 @@ fn diff_kind(r: u64) -> u64 {
 
 fn diff_trace(tasks: Tasks, mut s: String, seed: u64, steps: u64) waits {
     let (c, hand) = provide.clock(0u64, 0u64)
-    let mut db = result.unwrap(store.memory(c, provide.random(seed), store.writer_opening(Memory,
-        1074790400u64, store.default_settings())))
+    let mut db = result
+        .unwrap(store.memory(
+        c,
+        provide.random(seed),
+        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+    ))
     let tabs = result.unwrap(store.bind_declaration(mut db, Migrate, declare_tables))
     let reader = result.unwrap(store.reader(db, store.VALUE_LIMIT + 1048576u64))
     let mut g = DiffGen(s: seed)
@@ -351,8 +375,10 @@ fn diff_trace(tasks: Tasks, mut s: String, seed: u64, steps: u64) waits {
     let mut ids: List[Id] = list.new()
     let mut numbers: List[u64] = list.new()
     for j in 0u64 .. 3u64 {
-        list.push(mut ids, Id(store_hi: 0u64, store_lo: 0u64, branch: 0u32, version: 0u64,
-            index: j))
+        list.push(
+            mut ids,
+            Id(store_hi: 0u64, store_lo: 0u64, branch: 0u32, version: 0u64, index: j),
+        )
         list.push(mut numbers, 0u64)
     }
     string.push(mut s, "trace ")
@@ -414,8 +440,12 @@ fn diff_trace(tasks: Tasks, mut s: String, seed: u64, steps: u64) waits {
             string.push_u64(mut s, kind)
             string.push(mut s, " slot ")
             string.push_u64(mut s, i)
-            let call = DiffCall(tables: store.copy_env(tabs), entries: store.copy_env(entries),
-                target: take target, op: take op)
+            let call = DiffCall(
+                tables: store.copy_env(tabs),
+                entries: store.copy_env(entries),
+                target: take target,
+                op: take op,
+            )
             match result.unwrap(store.run(mut db, None, take call, diff_apply)) {
                 Committed(store.Done(value: take value, ticket: ticket, ..)) => {
                     string.push(mut s, " commit ")
@@ -450,8 +480,8 @@ fn diff_trace(tasks: Tasks, mut s: String, seed: u64, steps: u64) waits {
             }
             string.push(mut s, "\n")
             let snapshot = store.snapshot(db)
-            let mut rows = result.unwrap(store.scan(reader, snapshot, tabs.rows, Unbounded,
-                Unbounded))
+            let mut rows = result
+                .unwrap(store.scan(reader, snapshot, tabs.rows, Unbounded, Unbounded))
             while let Some((id, row)) = result.unwrap(store.next(reader, mut rows)) {
                 string.push(mut s, "  row ")
                 diff_push_id(mut s, id)
@@ -459,8 +489,8 @@ fn diff_trace(tasks: Tasks, mut s: String, seed: u64, steps: u64) waits {
                 diff_push_row(mut s, row)
                 string.push(mut s, "\n")
             }
-            let mut ends = result.unwrap(store.scan(reader, snapshot, tabs.outcomes, Unbounded,
-                Unbounded))
+            let mut ends = result
+                .unwrap(store.scan(reader, snapshot, tabs.outcomes, Unbounded, Unbounded))
             while let Some((id, t)) = result.unwrap(store.next(reader, mut ends)) {
                 string.push(mut s, "  outcome ")
                 diff_push_id(mut s, id)

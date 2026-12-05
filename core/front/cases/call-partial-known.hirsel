@@ -6,7 +6,10 @@ fn first[T, U](take x: T, take y: U) -> T {
 }
 
 fn f() -> u8 {
-    first({
-        7
-    }, false)
+    first(
+        {
+            7
+        },
+        false,
+    )
 }

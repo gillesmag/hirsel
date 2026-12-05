@@ -176,8 +176,11 @@ pub type EntryMeta: send {
 pub type Binding[B: shareable + send, P: send]: send {
     entries: List[EntryMeta],
     initial: B,
-    project: own[send] fn(B, take Unit, List[PendingIntent]) -> Result[(B, P),
-        std.codec.DecodeError],
+    project: own[send] fn(
+        B,
+        take Unit,
+        List[PendingIntent],
+    ) -> Result[(B, P), std.codec.DecodeError],
 }
 
 type ReleaseCredit: send {
@@ -223,7 +226,10 @@ type PreparedPage[B: shareable + send, P: send]: send {
     guard: ReleaseGuard,
 }
 
-type Envelope[B: shareable + send, P: send]: send =
+type Envelope[
+    B: shareable + send,
+    P: send,
+]: send =
     EnvPage(PreparedPage[B, P])
     | EnvNotice(Control, Option[Arc[B]], Option[(List[PendingIntent], Map[u64, Bytes])])
 

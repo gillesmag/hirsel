@@ -47,9 +47,18 @@ type ConnectJob: send {
 }
 
 fn run_connect_job(take job: ConnectJob) waits {
-    let ConnectJob(op_id, attempt_id, route_url: take route_url, dest: take initial_dest,
-        keys: take keys, token: take token, within_ms, bookmark, done: take done, wake: take wake) =
-        take job
+    let ConnectJob(
+        op_id,
+        attempt_id,
+        route_url: take route_url,
+        dest: take initial_dest,
+        keys: take keys,
+        token: take token,
+        within_ms,
+        bookmark,
+        done: take done,
+        wake: take wake,
+    ) = take job
     let mut dest = take initial_dest
     let mut resolved_route: Option[wire_client.Route] = None
     if let Some((net, take url, take trust)) = take route_url {
@@ -57,9 +66,14 @@ fn run_connect_job(take job: ConnectJob) waits {
         match wire_client.route(net, take url, take trust, until) {
             Ok(take r) => {
                 resolved_route = Some(wire_client.copy_route(r))
-                dest = wire_client.Destination(route: take r, clock: dest.clock,
-                    random: dest.random, socket: clone(dest.socket), within_ms: dest.within_ms,
-                    idle_ms: dest.idle_ms)
+                dest = wire_client.Destination(
+                    route: take r,
+                    clock: dest.clock,
+                    random: dest.random,
+                    socket: clone(dest.socket),
+                    within_ms: dest.within_ms,
+                    idle_ms: dest.idle_ms,
+                )
             },
             Error(take err) => {
                 let _ = channel.try_send(done, ConnectRouteErr(op_id, attempt_id, take err))
@@ -70,8 +84,10 @@ fn run_connect_job(take job: ConnectJob) waits {
     }
     match wire_client.handshake_once(dest, keys, take token, within_ms, bookmark) {
         Ok(take handshaked) => {
-            let _ = channel.try_send(done,
-                ConnectOk(op_id, attempt_id, take handshaked, take resolved_route))
+            let _ = channel.try_send(
+                done,
+                ConnectOk(op_id, attempt_id, take handshaked, take resolved_route),
+            )
         },
         Error((take err, code, welcomed)) => {
             let _ = channel.try_send(done, ConnectErr(op_id, attempt_id, take err, code, welcomed))
@@ -107,8 +123,11 @@ type ActorState[B: shareable + send, P: send] {
     random: Random,
     limits: Limits,
     entries: List[EntryMeta],
-    project: own[send] fn(B, take Unit, List[PendingIntent]) -> Result[(B, P),
-        std.codec.DecodeError],
+    project: own[send] fn(
+        B,
+        take Unit,
+        List[PendingIntent],
+    ) -> Result[(B, P), std.codec.DecodeError],
     wake: Wake,
     wake_channel: Option[(Sender[u64], u64)],
     wake_detached: bool,
@@ -164,13 +183,38 @@ fn clone_caller_opt(c: Option[store.Caller]) -> Option[store.Caller] {
 
 fn dummy_route(route: AccessRoute) -> (wire_client.Route, Option[(Net, String, Trust)]) {
     match route {
-        Url(net, url, trust) => (Tcp(net, std.net.localhost(0u16), list.new(),
-            string.from("/hirsel")), Some((net, clone(url), clone(trust)))),
-        TcpRoute(net, addr, authority, target) => (Tcp(net, addr, clone(authority), clone(target)),
-            None),
-        TlsRoute(net, addr, server_name, trust, authority, target) => (Tls(wire_client.TlsRoute(net,
-            address: addr, server_name: clone(server_name), trust: clone(trust),
-            authority: clone(authority), target: clone(target))), None),
+        Url(
+            net,
+            url,
+            trust,
+        ) => (
+            Tcp(net, std.net.localhost(0u16), list.new(), string.from("/hirsel")),
+            Some((net, clone(url), clone(trust))),
+        ),
+        TcpRoute(
+            net,
+            addr,
+            authority,
+            target,
+        ) => (Tcp(net, addr, clone(authority), clone(target)), None),
+        TlsRoute(
+            net,
+            addr,
+            server_name,
+            trust,
+            authority,
+            target,
+        ) => (
+            Tls(wire_client.TlsRoute(
+                net,
+                address: addr,
+                server_name: clone(server_name),
+                trust: clone(trust),
+                authority: clone(authority),
+                target: clone(target),
+            )),
+            None,
+        ),
         Dial(dialer) => (InProcess(std.wsock.copy_dialer(dialer)), None),
     }
 }
@@ -212,8 +256,11 @@ fn flush_out[B: shareable + send, P: send](mut a: ActorState[B, P]) {
     }
 }
 
-fn emit_notice[B: shareable + send, P: send](mut a: ActorState[B, P], take ctrl: Control,
-    include_pending: bool) {
+fn emit_notice[B: shareable + send, P: send](
+    mut a: ActorState[B, P],
+    take ctrl: Control,
+    include_pending: bool,
+) {
     let pending_snap: Option[(List[PendingIntent], Map[u64, Bytes])] = if include_pending {
         Some((visible_pending(a), visible_pending_args(a)))
     } else {
@@ -236,9 +283,17 @@ fn visible_pending[B: shareable + send, P: send](a: ActorState[B, P]) -> List[Pe
             (Some(fc), Some(ac)) => fc == ac,
         }
         if visible {
-            list.push(mut out, PendingIntent(intent: f.intent, queue: clone(f.queue),
-                order: f.order, slot: f.slot, entry_key: clone(f.entry_key),
-                phase: clone_phase(f.phase)))
+            list.push(
+                mut out,
+                PendingIntent(
+                    intent: f.intent,
+                    queue: clone(f.queue),
+                    order: f.order,
+                    slot: f.slot,
+                    entry_key: clone(f.entry_key),
+                    phase: clone_phase(f.phase),
+                ),
+            )
         }
     }
     take out
@@ -277,18 +332,27 @@ fn clone_phase(p: IntentPhase) -> IntentPhase {
     }
 }
 
-fn collect_owed_recoveries[B: shareable + send, P: send](a: ActorState[B, P]) -> List[
-    RecoveryIdentity] {
+fn collect_owed_recoveries[B: shareable + send, P: send](
+    a: ActorState[B, P],
+) -> List[RecoveryIdentity] {
     let mut out: List[RecoveryIdentity] = list.new()
     for f in a.intents {
         if f.kind == Transact && !f.local {
             match (f.stream, f.p, view f.caller) {
                 (Some(stream), Some(p), Some(caller)) => {
                     match f.phase {
-                        PhasePersisted(_) => list.push(mut out,
-                            RecoveryIdentity(caller: clone(caller), intent: f.intent, stream, p)),
-                        PhaseSent(_) => list.push(mut out,
-                            RecoveryIdentity(caller: clone(caller), intent: f.intent, stream, p)),
+                        PhasePersisted(
+                            _,
+                        ) => list.push(
+                            mut out,
+                            RecoveryIdentity(caller: clone(caller), intent: f.intent, stream, p),
+                        ),
+                        PhaseSent(
+                            _,
+                        ) => list.push(
+                            mut out,
+                            RecoveryIdentity(caller: clone(caller), intent: f.intent, stream, p),
+                        ),
                         _ => (),
                     }
                 },
@@ -299,54 +363,86 @@ fn collect_owed_recoveries[B: shareable + send, P: send](a: ActorState[B, P]) ->
     take out
 }
 
-fn collect_retained_intents[B: shareable + send, P: send](a: ActorState[B, P]) -> List[
-    PendingIntent] {
+fn collect_retained_intents[B: shareable + send, P: send](
+    a: ActorState[B, P],
+) -> List[PendingIntent] {
     let mut out: List[PendingIntent] = list.new()
     for f in a.intents {
         if let PhaseRetained(_) = f.phase {
-            list.push(mut out, PendingIntent(intent: f.intent, queue: clone(f.queue),
-                order: f.order, slot: f.slot, entry_key: clone(f.entry_key),
-                phase: clone_phase(f.phase)))
+            list.push(
+                mut out,
+                PendingIntent(
+                    intent: f.intent,
+                    queue: clone(f.queue),
+                    order: f.order,
+                    slot: f.slot,
+                    entry_key: clone(f.entry_key),
+                    phase: clone_phase(f.phase),
+                ),
+            )
         }
     }
     take out
 }
 
-fn make_release_guard[B: shareable + send, P: send](a: ActorState[B, P], page_id: u64,
-    cost: Budget) -> Result[ReleaseGuard, Capacity] {
-    match ReleaseGuard(page_id, cost, to: channel.sender(a.release_tx),
-        wake: channel.sender(a.actor_wake_tx)) {
+fn make_release_guard[B: shareable + send, P: send](
+    a: ActorState[B, P],
+    page_id: u64,
+    cost: Budget,
+) -> Result[ReleaseGuard, Capacity] {
+    match ReleaseGuard(
+        page_id,
+        cost,
+        to: channel.sender(a.release_tx),
+        wake: channel.sender(a.actor_wake_tx),
+    ) {
         Ok(take g) => Ok(take g),
         Error((cap, _)) => Error(cap),
     }
 }
 
-fn publish_unit[B: shareable + send, P: send](mut a: ActorState[B, P], take unit: Unit,
-    cost: Budget, is_reserve: bool) -> Result[(), String] {
+fn publish_unit[B: shareable + send, P: send](
+    mut a: ActorState[B, P],
+    take unit: Unit,
+    cost: Budget,
+    is_reserve: bool,
+) -> Result[(), String] {
     let pending_now = visible_pending(a)
     let pending_args = visible_pending_args(a)
     let current_b = arc.share(a.book)
-    let (take next_b, take payload) = (a.project)(current_b, take unit, clone(
-        pending_now)) ?=> |_| string.from("projection decode failed")
+    let (
+        take next_b,
+        take payload,
+    ) = (a.project)(current_b, take unit, clone(pending_now))
+        ?=> |_| string.from("projection decode failed")
     a.next_page_id += 1u64
     let page_id = a.next_page_id
-    let guard = make_release_guard(a, page_id, cost) ?=> |_| string.from(
-        "release guard capacity exhausted")
+    let guard = make_release_guard(a, page_id, cost)
+        ?=> |_| string.from("release guard capacity exhausted")
     let next_book = arc.new(take next_b)
     a.book = arc.share(next_book)
     a.charged = budget_add(a.charged, cost)
     map.insert(mut a.held_pages, page_id, cost)
-    let page = PreparedPage(page_id, cost, next_book: take next_book,
-        next_pending: take pending_now, next_pending_args: take pending_args, payload: take payload,
-        guard: take guard)
+    let page = PreparedPage(
+        page_id,
+        cost,
+        next_book: take next_book,
+        next_pending: take pending_now,
+        next_pending_args: take pending_args,
+        payload: take payload,
+        guard: take guard,
+    )
     deque.push_back(mut a.pending_out, EnvPage(take page))
     flush_out(mut a)
     let _ = is_reserve
     Ok(())
 }
 
-fn emit_capacity_end[B: shareable + send, P: send](mut a: ActorState[B, P], required: Budget,
-    take extra_fates: List[Fate]) waits {
+fn emit_capacity_end[B: shareable + send, P: send](
+    mut a: ActorState[B, P],
+    required: Budget,
+    take extra_fates: List[Fate],
+) waits {
     if a.terminal {
         return
     }
@@ -386,8 +482,9 @@ fn clone_end_reason(r: EndReason) -> EndReason {
     match r {
         SubEnded(h, o) => SubEnded(h, clone(o)),
         SessionClosed => SessionClosed,
-        CapacityExceeded(c) => CapacityExceeded(
-            CapacityEnd(required: c.required, hard: c.hard, owed: clone(c.owed))),
+        CapacityExceeded(
+            c,
+        ) => CapacityExceeded(CapacityEnd(required: c.required, hard: c.hard, owed: clone(c.owed))),
         MissingCapability(p) => MissingCapability(p),
         ProtocolMalformed(s) => ProtocolMalformed(clone(s)),
         SessionFenced => SessionFenced,
@@ -400,8 +497,10 @@ fn clone_end_reason(r: EndReason) -> EndReason {
     }
 }
 
-fn enter_terminal[B: shareable + send, P: send](mut a: ActorState[B, P],
-    take reason: EndReason) waits {
+fn enter_terminal[B: shareable + send, P: send](
+    mut a: ActorState[B, P],
+    take reason: EndReason,
+) waits {
     if a.terminal {
         return
     }
@@ -480,9 +579,18 @@ fn start_connect[B: shareable + send, P: send](mut a: ActorState[B, P]) waits {
         None => None,
     }
     let within_ms: u64 = int.widen(a.limits.default_call_deadline_ms)
-    let job = ConnectJob(op_id, attempt_id, route_url: take route_copy, dest: take dest,
-        keys: take keys, token: take token, within_ms, bookmark: client.bookmark(a.client),
-        done: channel.sender(a.connect_tx), wake: channel.sender(a.actor_wake_tx))
+    let job = ConnectJob(
+        op_id,
+        attempt_id,
+        route_url: take route_copy,
+        dest: take dest,
+        keys: take keys,
+        token: take token,
+        within_ms,
+        bookmark: client.bookmark(a.client),
+        done: channel.sender(a.connect_tx),
+        wake: channel.sender(a.actor_wake_tx),
+    )
     match task.try_spawn(a.tasks, bytes CONNECT_WORKER_BYTES, take job, run_connect_job) {
         Ok(take handle) => {
             a.connect_task = Some(take handle)
@@ -623,8 +731,12 @@ fn resubscribe_all[B: shareable + send, P: send](mut a: ActorState[B, P]) waits 
         let arg: Bytes = clone(updated.arg)
         map.insert(mut a.wire_to_handle, wire_id, h)
         map.insert(mut a.subs, h, take updated)
-        if let Error(_) = client.client_write_frame(mut a.client,
-            Subscribe(wire_id, slot, take arg, None, None, None)) {
+        if let Error(
+            _,
+        ) = client.client_write_frame(
+            mut a.client,
+            Subscribe(wire_id, slot, take arg, None, None, None),
+        ) {
             handle_disconnect(mut a)
             return
         }
@@ -640,8 +752,10 @@ fn resubscribe_all[B: shareable + send, P: send](mut a: ActorState[B, P]) waits 
     }
 }
 
-fn adopt_welcome_caller[B: shareable + send, P: send](mut a: ActorState[B, P],
-    next_caller: store.Caller) {
+fn adopt_welcome_caller[B: shareable + send, P: send](
+    mut a: ActorState[B, P],
+    next_caller: store.Caller,
+) {
     let prev = clone_caller_opt(a.active_caller)
     a.active_caller = Some(clone(next_caller))
     let mut anon_switch = false
@@ -742,15 +856,19 @@ fn drain_completions[B: shareable + send, P: send](mut a: ActorState[B, P]) wait
                 if let Some(take h) = replace(mut a.connect_task, None) {
                     let _ = task.join(take h)
                 }
-                let (call_err, refresh) = client.client_handshake_failed(mut a.client, take err,
-                    code, welcomed)
+                let (
+                    call_err,
+                    refresh,
+                ) = client.client_handshake_failed(mut a.client, take err, code, welcomed)
                 a.last_close_code = client.last_close_code(a.client)
                 match call_err {
                     BindingRevoked => enter_terminal(mut a, Revoked),
                     ConnectDenied => enter_terminal(mut a, Denied),
                     Incompatible(c) => enter_terminal(mut a, IncompatibleWire(c)),
-                    SubjectTooLong(limit, actual) => enter_terminal(mut a,
-                        SubjectLimit(limit, actual)),
+                    SubjectTooLong(
+                        limit,
+                        actual,
+                    ) => enter_terminal(mut a, SubjectLimit(limit, actual)),
                     Unbound(c) => enter_terminal(mut a, UnboundSession(c)),
                     CallerChanged => enter_terminal(mut a, SessionFenced),
                     _ => {
@@ -777,55 +895,131 @@ fn drain_completions[B: shareable + send, P: send](mut a: ActorState[B, P]) wait
 }
 
 fn actor_main[B: shareable + send, P: send](take seed: ActorSeed[B, P]) -> CloseReport waits {
-    let ActorSeed(tasks, clock, random, access: take access, limits, binding: take binding,
-        wake: take wake, wake_channel: take wake_channel, initial_book: take initial_book,
-        out_tx: take out_tx, cmd_rx: take cmd_rx, cmd_done_tx: take cmd_done_tx,
-        release_tx: take release_tx, release_rx: take release_rx, stop_rx: take stop_rx,
-        actor_wake_tx: take actor_wake_tx, actor_wake_rx: take actor_wake_rx,
-        ready_tx: take ready_tx) = take seed
-    let Access(route: take access_route, socket: take socket_cfg, within_ms, credential: take cred,
-        auto_connect, ..) = take access
+    let ActorSeed(
+        tasks,
+        clock,
+        random,
+        access: take access,
+        limits,
+        binding: take binding,
+        wake: take wake,
+        wake_channel: take wake_channel,
+        initial_book: take initial_book,
+        out_tx: take out_tx,
+        cmd_rx: take cmd_rx,
+        cmd_done_tx: take cmd_done_tx,
+        release_tx: take release_tx,
+        release_rx: take release_rx,
+        stop_rx: take stop_rx,
+        actor_wake_tx: take actor_wake_tx,
+        actor_wake_rx: take actor_wake_rx,
+        ready_tx: take ready_tx,
+    ) = take seed
+    let Access(
+        route: take access_route,
+        socket: take socket_cfg,
+        within_ms,
+        credential: take cred,
+        auto_connect,
+        ..,
+    ) = take access
     let Binding(entries: take entries, project: take project, ..) = take binding
     let keys = entry_meta_keys(entries)
     let (take initial_route, take route_url) = dummy_route(access_route)
     let idle_ms = socket_cfg.idle_ms
-    let dest = wire_client.Destination(route: take initial_route, clock, random,
-        socket: take socket_cfg, within_ms, idle_ms)
+    let dest = wire_client.Destination(
+        route: take initial_route,
+        clock,
+        random,
+        socket: take socket_cfg,
+        within_ms,
+        idle_ms,
+    )
     let child_budget = client.client_cost(cred)
     let mut c = match client.client_offline(tasks, child_budget, take dest, keys, take cred) {
         Ok(take made) => take made,
         Error(Underfunded(shortage)) => {
             let _ = channel.try_send(ready_tx, Error(Underfunded(shortage)))
-            return CloseReport(final_state: StateClosed(SessionClosed), last_close_code: None,
-                owed: list.new(), retained: list.new(), held_pages_at_close: 0u64,
-                wake_failures: 0u64)
+            return CloseReport(
+                final_state: StateClosed(SessionClosed),
+                last_close_code: None,
+                owed: list.new(),
+                retained: list.new(),
+                held_pages_at_close: 0u64,
+                wake_failures: 0u64,
+            )
         },
         Error(_) => {
-            let _ = channel.try_send(ready_tx,
-                Error(InvalidLimits(string.from("client offline init failed"))))
-            return CloseReport(final_state: StateClosed(SessionClosed), last_close_code: None,
-                owed: list.new(), retained: list.new(), held_pages_at_close: 0u64,
-                wake_failures: 0u64)
+            let _ = channel.try_send(
+                ready_tx,
+                Error(InvalidLimits(string.from("client offline init failed"))),
+            )
+            return CloseReport(
+                final_state: StateClosed(SessionClosed),
+                last_close_code: None,
+                owed: list.new(),
+                retained: list.new(),
+                held_pages_at_close: 0u64,
+                wake_failures: 0u64,
+            )
         },
     }
     let _ = client.notify(mut c, actor_wake_tx, WAKE_TRANSPORT)
     let mut default_queue: Bytes = list.with_capacity(16u64)
     host.random(random, mut default_queue)
     let (take ctx, take crx): (Sender[ConnectResult], Receiver[ConnectResult]) = channel.new(8u64)
-    let mut a = ActorState(tasks, clock, random, limits, entries: take entries,
-        project: take project, wake: take wake, wake_channel: take wake_channel,
-        wake_detached: false, wake_failures: 0u64, client: take c, route_url: take route_url,
-        auto_connect, conn_state: StateOpen, last_close_code: None, terminal: false,
-        published_version: 0u64, attempts: attempt_tracker(), connect_task: None,
-        connect_tx: take ctx, connect_rx: take crx, next_connect_at: None, backoff_ms: 100u64,
-        book: take initial_book, out_tx: take out_tx, pending_out: deque.new(), cmd_rx: take cmd_rx,
-        cmd_done_tx: take cmd_done_tx, release_tx: take release_tx, release_rx: take release_rx,
-        stop_rx: take stop_rx, actor_wake_tx: take actor_wake_tx, actor_wake_rx: take actor_wake_rx,
-        next_page_id: 0u64, charged: budget_zero(), held_pages: map.new(), stalled_frame: None,
-        subs: map.new(), wire_to_handle: map.new(), sub_order: list.new(), next_wire: 0u32,
-        intents: list.new(), next_order: 0u64, next_local_id: 0u64, queue_streams: map.new(),
-        active_caller: None, latest_stream: None, latest_sent: false,
-        default_queue: take default_queue, output_published_this_round: false)
+    let mut a = ActorState(
+        tasks,
+        clock,
+        random,
+        limits,
+        entries: take entries,
+        project: take project,
+        wake: take wake,
+        wake_channel: take wake_channel,
+        wake_detached: false,
+        wake_failures: 0u64,
+        client: take c,
+        route_url: take route_url,
+        auto_connect,
+        conn_state: StateOpen,
+        last_close_code: None,
+        terminal: false,
+        published_version: 0u64,
+        attempts: attempt_tracker(),
+        connect_task: None,
+        connect_tx: take ctx,
+        connect_rx: take crx,
+        next_connect_at: None,
+        backoff_ms: 100u64,
+        book: take initial_book,
+        out_tx: take out_tx,
+        pending_out: deque.new(),
+        cmd_rx: take cmd_rx,
+        cmd_done_tx: take cmd_done_tx,
+        release_tx: take release_tx,
+        release_rx: take release_rx,
+        stop_rx: take stop_rx,
+        actor_wake_tx: take actor_wake_tx,
+        actor_wake_rx: take actor_wake_rx,
+        next_page_id: 0u64,
+        charged: budget_zero(),
+        held_pages: map.new(),
+        stalled_frame: None,
+        subs: map.new(),
+        wire_to_handle: map.new(),
+        sub_order: list.new(),
+        next_wire: 0u32,
+        intents: list.new(),
+        next_order: 0u64,
+        next_local_id: 0u64,
+        queue_streams: map.new(),
+        active_caller: None,
+        latest_stream: None,
+        latest_sent: false,
+        default_queue: take default_queue,
+        output_published_this_round: false,
+    )
     emit_notice(mut a, ConnectionChanged(StateOpen, None), true)
     ring_ui(mut a)
     let _ = channel.try_send(ready_tx, Ok(()))
@@ -879,29 +1073,64 @@ fn actor_main[B: shareable + send, P: send](take seed: ActorSeed[B, P]) -> Close
     let wake_failures = a.wake_failures
     let ActorState(client: take raw_client, ..) = take a
     client.client_close(take raw_client)
-    CloseReport(final_state: take final_state, last_close_code: last_code, owed: take owed,
-        retained: take retained, held_pages_at_close: held_count, wake_failures)
+    CloseReport(
+        final_state: take final_state,
+        last_close_code: last_code,
+        owed: take owed,
+        retained: take retained,
+        held_pages_at_close: held_count,
+        wake_failures,
+    )
 }
 
 // ============================================================================
 // Public UI-task endpoint (DESIGN.md lines 48–60)
 // ============================================================================
-pub fn open[B: shareable + send, P: send](tasks: Tasks, clock: Clock, random: Random,
-    take access: Access, limits: Limits, take binding: Binding[B, P], take wake: Wake) -> Result[
-    Session[B, P], OpenError] waits {
+pub fn open[B: shareable + send, P: send](
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    take access: Access,
+    limits: Limits,
+    take binding: Binding[B, P],
+    take wake: Wake,
+) -> Result[Session[B, P], OpenError] waits {
     open_impl(tasks, clock, random, take access, limits, take binding, take wake, None)
 }
 
-pub fn open_notifying[B: shareable + send, P: send](tasks: Tasks, clock: Clock, random: Random,
-    take access: Access, limits: Limits, take binding: Binding[B, P], to: Sender[u64], note: u64,
-    take wake: Wake) -> Result[Session[B, P], OpenError] waits {
-    open_impl(tasks, clock, random, take access, limits, take binding, take wake, Some((
-        channel.sender(to), note)))
+pub fn open_notifying[B: shareable + send, P: send](
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    take access: Access,
+    limits: Limits,
+    take binding: Binding[B, P],
+    to: Sender[u64],
+    note: u64,
+    take wake: Wake,
+) -> Result[Session[B, P], OpenError] waits {
+    open_impl(
+        tasks,
+        clock,
+        random,
+        take access,
+        limits,
+        take binding,
+        take wake,
+        Some((channel.sender(to), note)),
+    )
 }
 
-fn open_impl[B: shareable + send, P: send](tasks: Tasks, clock: Clock, random: Random,
-    take access: Access, limits: Limits, take binding: Binding[B, P], take wake: Wake,
-    take wake_channel: Option[(Sender[u64], u64)]) -> Result[Session[B, P], OpenError] waits {
+fn open_impl[B: shareable + send, P: send](
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    take access: Access,
+    limits: Limits,
+    take binding: Binding[B, P],
+    take wake: Wake,
+    take wake_channel: Option[(Sender[u64], u64)],
+) -> Result[Session[B, P], OpenError] waits {
     if access.storage == CrashDurable {
         return Error(CapabilityUnavailable(CrashDurable))
     }
@@ -909,39 +1138,81 @@ fn open_impl[B: shareable + send, P: send](tasks: Tasks, clock: Clock, random: R
     let actor_limit = admit_live_workers(limits, access.credential) ?=> Underfunded
     let needed = live_worker_cost(limits.actor_bytes, access.credential)
     let initial_book = arc.new(clone_binding_initial(binding.initial))
-    let (take out_tx, take out_rx): (Sender[Envelope[B, P]], Receiver[Envelope[B, P]]) =
-        channel.new(limits.page_slots + 64u64)
-    let (take cmd_tx, take cmd_rx): (Sender[Command], Receiver[Command]) = channel.new(
-        limits.command_slots)
-    let (take cmd_done_tx, take cmd_done_rx): (Sender[u64], Receiver[u64]) = channel.new(
-        limits.command_slots)
-    let (take release_tx, take release_rx): (Sender[ReleaseCredit], Receiver[ReleaseCredit]) =
-        channel.new(limits.page_slots + 8u64)
+    let (
+        take out_tx,
+        take out_rx,
+    ): (Sender[Envelope[B, P]], Receiver[Envelope[B, P]]) = channel.new(limits.page_slots + 64u64)
+    let (
+        take cmd_tx,
+        take cmd_rx,
+    ): (Sender[Command], Receiver[Command]) = channel.new(limits.command_slots)
+    let (
+        take cmd_done_tx,
+        take cmd_done_rx,
+    ): (Sender[u64], Receiver[u64]) = channel.new(limits.command_slots)
+    let (
+        take release_tx,
+        take release_rx,
+    ): (Sender[ReleaseCredit], Receiver[ReleaseCredit]) = channel.new(limits.page_slots + 8u64)
     let (take stop_tx, take stop_rx): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (take actor_wake_tx, take actor_wake_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
-    let (take ready_tx, take ready_rx): (Sender[Result[(), OpenError]], Receiver[Result[(),
-        OpenError]]) = channel.new(1u64)
+    let (
+        take ready_tx,
+        take ready_rx,
+    ): (Sender[Result[(), OpenError]], Receiver[Result[(), OpenError]]) = channel.new(1u64)
     let entry_count = list.len(binding.entries)
-    let seed = ActorSeed(tasks, clock, random, access: take access, limits, binding: take binding,
-        wake: take wake, wake_channel: take wake_channel, initial_book: arc.share(initial_book),
-        out_tx: take out_tx, cmd_rx: take cmd_rx, cmd_done_tx: take cmd_done_tx,
-        release_tx: take release_tx, release_rx: take release_rx, stop_rx: take stop_rx,
-        actor_wake_tx: channel.sender(actor_wake_tx), actor_wake_rx: take actor_wake_rx,
-        ready_tx: take ready_tx)
+    let seed = ActorSeed(
+        tasks,
+        clock,
+        random,
+        access: take access,
+        limits,
+        binding: take binding,
+        wake: take wake,
+        wake_channel: take wake_channel,
+        initial_book: arc.share(initial_book),
+        out_tx: take out_tx,
+        cmd_rx: take cmd_rx,
+        cmd_done_tx: take cmd_done_tx,
+        release_tx: take release_tx,
+        release_rx: take release_rx,
+        stop_rx: take stop_rx,
+        actor_wake_tx: channel.sender(actor_wake_tx),
+        actor_wake_rx: take actor_wake_rx,
+        ready_tx: take ready_tx,
+    )
     let actor = match task.try_spawn(tasks, bytes actor_limit, take seed, actor_main) {
         Ok(take h) => take h,
-        Error((cap, _)) => return Error(Underfunded(client.WorkerShortage(needed,
-            available: client.WorkerBudget(tasks: limits.workers.tasks,
-            byte_count: cap.available)))),
+        Error(
+            (cap, _),
+        ) => return Error(Underfunded(client.WorkerShortage(
+            needed,
+            available: client.WorkerBudget(tasks: limits.workers.tasks, byte_count: cap.available),
+        ))),
     }
     match channel.receive(ready_rx) {
-        Ok(Ok(())) => Ok(Session(current_book: take initial_book, current_pending: list.new(),
-            current_pending_args: map.new(), staged_head: None, out_rx: take out_rx,
-            cmd_tx: take cmd_tx, cmd_done_rx: take cmd_done_rx, cmd_inflight_slots: 0u64,
-            cmd_inflight_bytes: 0u64, cmd_slots_max: limits.command_slots,
-            cmd_bytes_max: limits.command_bytes, entry_count, stop_tx: take stop_tx,
-            actor_wake: take actor_wake_tx, actor: take actor, next_ticket: 0u64, next_intent: 0u64,
-            closed: false)),
+        Ok(
+            Ok(()),
+        ) => Ok(Session(
+            current_book: take initial_book,
+            current_pending: list.new(),
+            current_pending_args: map.new(),
+            staged_head: None,
+            out_rx: take out_rx,
+            cmd_tx: take cmd_tx,
+            cmd_done_rx: take cmd_done_rx,
+            cmd_inflight_slots: 0u64,
+            cmd_inflight_bytes: 0u64,
+            cmd_slots_max: limits.command_slots,
+            cmd_bytes_max: limits.command_bytes,
+            entry_count,
+            stop_tx: take stop_tx,
+            actor_wake: take actor_wake_tx,
+            actor: take actor,
+            next_ticket: 0u64,
+            next_intent: 0u64,
+            closed: false,
+        )),
         Ok(Error(take err)) => {
             let _ = task.join(take actor)
             Error(take err)
@@ -987,9 +1258,15 @@ pub fn pull[B: shareable + send, P: send](mut s: Session[B, P], budget: Budget) 
                 s.staged_head = Some(EnvPage(take page))
                 return NeedBudget(required)
             }
-            let PreparedPage(page_id, cost, next_book: take next_book,
-                next_pending: take next_pending, next_pending_args: take next_pending_args,
-                payload: take payload, guard: take guard) = take page
+            let PreparedPage(
+                page_id,
+                cost,
+                next_book: take next_book,
+                next_pending: take next_pending,
+                next_pending_args: take next_pending_args,
+                payload: take payload,
+                guard: take guard,
+            ) = take page
             s.current_book = take next_book
             s.current_pending = take next_pending
             s.current_pending_args = take next_pending_args
@@ -1002,13 +1279,16 @@ pub fn book[B: shareable + send, P: send](s: Session[B, P]) -> View[B] in s noal
     view s.current_book
 }
 
-pub fn pending[B: shareable + send, P: send](s: Session[B, P]) -> View[List[
-    PendingIntent]] in s noalloc {
+pub fn pending[B: shareable + send, P: send](
+    s: Session[B, P],
+) -> View[List[PendingIntent]] in s noalloc {
     view s.current_pending
 }
 
-pub fn pending_arguments_authorized[B: shareable + send, P: send](s: Session[B, P],
-    intent: IntentId) -> Option[View[Bytes]] in s noalloc {
+pub fn pending_arguments_authorized[B: shareable + send, P: send](
+    s: Session[B, P],
+    intent: IntentId,
+) -> Option[View[Bytes]] in s noalloc {
     map.get(s.current_pending_args, intent.id)
 }
 
@@ -1026,8 +1306,16 @@ pub fn close[B: shareable + send, P: send](take s: Session[B, P]) -> CloseReport
     let _ = channel.try_send(wake_tx, WAKE_STOP)
     match task.join(take actor) {
         Ok(take report) => take report,
-        Error(_) => CloseReport(final_state: StateClosed(SessionClosed), last_close_code: None,
-            owed: list.new(), retained: list.new(), held_pages_at_close: 0u64, wake_failures: 0u64),
+        Error(
+            _,
+        ) => CloseReport(
+            final_state: StateClosed(SessionClosed),
+            last_close_code: None,
+            owed: list.new(),
+            retained: list.new(),
+            held_pages_at_close: 0u64,
+            wake_failures: 0u64,
+        ),
     }
 }
 
@@ -1038,8 +1326,10 @@ fn drain_cmd_completions[B: shareable + send, P: send](mut s: Session[B, P]) noa
     }
 }
 
-fn check_submit[B: shareable + send, P: send](mut s: Session[B, P], arg_bytes: u64) -> Result[(),
-    SubmitError] noalloc {
+fn check_submit[B: shareable + send, P: send](
+    mut s: Session[B, P],
+    arg_bytes: u64,
+) -> Result[(), SubmitError] noalloc {
     if s.closed {
         return Error(SubmitClosed)
     }
@@ -1054,8 +1344,11 @@ fn check_submit[B: shareable + send, P: send](mut s: Session[B, P], arg_bytes: u
     Ok(())
 }
 
-fn send_command[B: shareable + send, P: send](mut s: Session[B, P], take cmd: Command,
-    arg_bytes: u64) -> Result[(), SubmitError] noalloc {
+fn send_command[B: shareable + send, P: send](
+    mut s: Session[B, P],
+    take cmd: Command,
+    arg_bytes: u64,
+) -> Result[(), SubmitError] noalloc {
     match channel.try_send(s.cmd_tx, take cmd) {
         Ok(()) => {
             s.cmd_inflight_slots += 1u64
@@ -1071,8 +1364,12 @@ fn send_command[B: shareable + send, P: send](mut s: Session[B, P], take cmd: Co
     }
 }
 
-pub fn submit_subscribe[B: shareable + send, P: send](mut s: Session[B, P], handle: u32, slot: u32,
-    take arg: Bytes) -> Result[Ticket, SubmitError] {
+pub fn submit_subscribe[B: shareable + send, P: send](
+    mut s: Session[B, P],
+    handle: u32,
+    slot: u32,
+    take arg: Bytes,
+) -> Result[Ticket, SubmitError] {
     let slot_u64: u64 = int.widen(slot)
     if slot_u64 >= s.entry_count {
         return Error(SubmitInvalid(string.from("unknown slot")))
@@ -1085,8 +1382,10 @@ pub fn submit_subscribe[B: shareable + send, P: send](mut s: Session[B, P], hand
     Ok(ticket)
 }
 
-pub fn submit_unsubscribe[B: shareable + send, P: send](mut s: Session[B, P], handle: u32) ->
-    Result[Ticket, SubmitError] {
+pub fn submit_unsubscribe[B: shareable + send, P: send](
+    mut s: Session[B, P],
+    handle: u32,
+) -> Result[Ticket, SubmitError] {
     check_submit(mut s, 0u64)?
     let ticket = Ticket(id: s.next_ticket + 1u64)
     send_command(mut s, CmdUnsubscribe(ticket, handle), 0u64)?
@@ -1094,9 +1393,13 @@ pub fn submit_unsubscribe[B: shareable + send, P: send](mut s: Session[B, P], ha
     Ok(ticket)
 }
 
-pub fn submit_call[B: shareable + send, P: send](mut s: Session[B, P], slot: u32, take arg: Bytes,
-    deadline_ms: Option[u32], take queue: Option[Bytes]) -> Result[(Ticket, IntentId),
-    SubmitError] {
+pub fn submit_call[B: shareable + send, P: send](
+    mut s: Session[B, P],
+    slot: u32,
+    take arg: Bytes,
+    deadline_ms: Option[u32],
+    take queue: Option[Bytes],
+) -> Result[(Ticket, IntentId), SubmitError] {
     let slot_u64: u64 = int.widen(slot)
     if slot_u64 >= s.entry_count {
         return Error(SubmitInvalid(string.from("unknown slot")))
@@ -1110,15 +1413,20 @@ pub fn submit_call[B: shareable + send, P: send](mut s: Session[B, P], slot: u32
     check_submit(mut s, arg_bytes)?
     let ticket = Ticket(id: s.next_ticket + 1u64)
     let intent = client.IntentId(id: s.next_intent + 1u64)
-    send_command(mut s, CmdCall(ticket, intent, slot, take arg, deadline_ms, take queue),
-        arg_bytes)?
+    send_command(
+        mut s,
+        CmdCall(ticket, intent, slot, take arg, deadline_ms, take queue),
+        arg_bytes,
+    )?
     s.next_ticket = ticket.id
     s.next_intent = intent.id
     Ok((ticket, intent))
 }
 
-pub fn submit_acknowledge[B: shareable + send, P: send](mut s: Session[B, P], intent: IntentId) ->
-    Result[Ticket, SubmitError] {
+pub fn submit_acknowledge[B: shareable + send, P: send](
+    mut s: Session[B, P],
+    intent: IntentId,
+) -> Result[Ticket, SubmitError] {
     if intent.id == 0u64 {
         return Error(SubmitInvalid(string.from("invalid intent id")))
     }
@@ -1129,8 +1437,10 @@ pub fn submit_acknowledge[B: shareable + send, P: send](mut s: Session[B, P], in
     Ok(ticket)
 }
 
-pub fn submit_latest[B: shareable + send, P: send](mut s: Session[B, P], stream: store.StreamId) ->
-    Result[Ticket, SubmitError] {
+pub fn submit_latest[B: shareable + send, P: send](
+    mut s: Session[B, P],
+    stream: store.StreamId,
+) -> Result[Ticket, SubmitError] {
     check_submit(mut s, 0u64)?
     let ticket = Ticket(id: s.next_ticket + 1u64)
     send_command(mut s, CmdLatest(ticket, stream), 0u64)?
@@ -1138,8 +1448,9 @@ pub fn submit_latest[B: shareable + send, P: send](mut s: Session[B, P], stream:
     Ok(ticket)
 }
 
-pub fn submit_reconnect[B: shareable + send, P: send](mut s: Session[B, P]) -> Result[Ticket,
-    SubmitError] {
+pub fn submit_reconnect[B: shareable + send, P: send](
+    mut s: Session[B, P],
+) -> Result[Ticket, SubmitError] {
     check_submit(mut s, 0u64)?
     let ticket = Ticket(id: s.next_ticket + 1u64)
     send_command(mut s, CmdReconnect(ticket), 0u64)?

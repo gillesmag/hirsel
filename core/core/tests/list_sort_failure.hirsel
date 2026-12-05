@@ -43,11 +43,14 @@ resource type SortAudit {
             valid = false
         }
     }
-    let _ = stdout.write(t.out, if valid && mask == 31 {
-        "ok"
-    } else {
-        "bad"
-    })
+    let _ = stdout.write(
+        t.out,
+        if valid && mask == 31 {
+            "ok"
+        } else {
+            "bad"
+        },
+    )
 }
 
 fn sort_audit(out: Stdout) -> SortAudit {
@@ -68,20 +71,23 @@ fn sort_audit(out: Stdout) -> SortAudit {
 fn sort_fail_at(out: Stdout, failure: u64) -> u64 {
     let mut audit = sort_audit(out)
     let mut calls: u64 = 0
-    list.sort_stable(mut audit.values, fn(a: SortItem, b: SortItem) -> Order {
-        calls += 1
-        if calls == failure {
-            let none: Option[u64] = None;
-            let _ = option.unwrap(none)
-        }
-        if a.key < b.key {
-            Less
-        } else if a.key > b.key {
-            Greater
-        } else {
-            Equal
-        }
-    })
+    list.sort_stable(
+        mut audit.values,
+        fn(a: SortItem, b: SortItem) -> Order {
+            calls += 1
+            if calls == failure {
+                let none: Option[u64] = None;
+                let _ = option.unwrap(none)
+            }
+            if a.key < b.key {
+                Less
+            } else if a.key > b.key {
+                Greater
+            } else {
+                Equal
+            }
+        },
+    )
     let mut ids: u64 = 0
     for x in audit.values {
         ids = ids * 10 + x.id
@@ -170,11 +176,14 @@ resource type SevenAudit {
             }
         }
     }
-    let _ = stdout.write(t.out, if valid && mask == 127 {
-        "ok"
-    } else {
-        "bad"
-    })
+    let _ = stdout.write(
+        t.out,
+        if valid && mask == 127 {
+            "ok"
+        } else {
+            "bad"
+        },
+    )
 }
 
 fn seven_fail_at(out: Stdout, failure: u64) -> u64 {
@@ -189,20 +198,23 @@ fn seven_fail_at(out: Stdout, failure: u64) -> u64 {
     }
     let mut audit = result.unwrap(SevenAudit(out, values: take xs))
     let mut calls: u64 = 0
-    list.sort_stable(mut audit.values, fn(a: SortItem, b: SortItem) -> Order {
-        calls += 1
-        if calls == failure {
-            let none: Option[u64] = None;
-            let _ = option.unwrap(none)
-        }
-        if a.key < b.key {
-            Less
-        } else if a.key > b.key {
-            Greater
-        } else {
-            Equal
-        }
-    })
+    list.sort_stable(
+        mut audit.values,
+        fn(a: SortItem, b: SortItem) -> Order {
+            calls += 1
+            if calls == failure {
+                let none: Option[u64] = None;
+                let _ = option.unwrap(none)
+            }
+            if a.key < b.key {
+                Less
+            } else if a.key > b.key {
+                Greater
+            } else {
+                Equal
+            }
+        },
+    )
     let mut ids: u64 = 0
     for x in audit.values {
         ids = ids * 10 + x.id
@@ -223,22 +235,31 @@ fn seven_plain_fail_at(failure: u64) -> u64 {
         list.push(mut xs, key)
     }
     let mut calls: u64 = 0
-    list.sort_stable(mut xs, fn(a: u64, b: u64) -> Order {
-        calls += 1
-        if calls == failure {
-            let none: Option[u64] = None;
-            let _ = option.unwrap(none)
-        }
-        if a < b {
-            Less
-        } else if a > b {
-            Greater
-        } else {
-            Equal
-        }
-    })
-    if list.len(xs) == 7 && xs[0] == 0 && xs[1] == 1 && xs[2] == 1 && xs[3] == 2 && xs[4] == 2 &&
-        xs[5] == 3 && xs[6] == 3 {
+    list.sort_stable(
+        mut xs,
+        fn(a: u64, b: u64) -> Order {
+            calls += 1
+            if calls == failure {
+                let none: Option[u64] = None;
+                let _ = option.unwrap(none)
+            }
+            if a < b {
+                Less
+            } else if a > b {
+                Greater
+            } else {
+                Equal
+            }
+        },
+    )
+    if list.len(xs) == 7
+        && xs[0] == 0
+        && xs[1] == 1
+        && xs[2] == 1
+        && xs[3] == 2
+        && xs[4] == 2
+        && xs[5] == 3
+        && xs[6] == 3 {
         1
     } else {
         0
@@ -406,11 +427,14 @@ resource type MergeAudit {
             mask |= bit
         }
     }
-    let _ = stdout.write(t.out, if valid && mask == (1u64 << t.count) - 1 {
-        "ok"
-    } else {
-        "bad"
-    })
+    let _ = stdout.write(
+        t.out,
+        if valid && mask == (1u64 << t.count) - 1 {
+            "ok"
+        } else {
+            "bad"
+        },
+    )
 }
 
 // Stable sorted: keys never decrease and ids rise within a key.
@@ -421,20 +445,23 @@ fn merge_fail_at(out: Stdout, count: u64, failure: u64) -> bool {
     }
     let mut audit = result.unwrap(MergeAudit(out, values: take xs, count))
     let mut calls: u64 = 0
-    list.sort_stable(mut audit.values, fn(a: SortItem, b: SortItem) -> Order {
-        calls += 1
-        if calls == failure {
-            let none: Option[u64] = None;
-            let _ = option.unwrap(none)
-        }
-        if a.key < b.key {
-            Less
-        } else if a.key > b.key {
-            Greater
-        } else {
-            Equal
-        }
-    })
+    list.sort_stable(
+        mut audit.values,
+        fn(a: SortItem, b: SortItem) -> Order {
+            calls += 1
+            if calls == failure {
+                let none: Option[u64] = None;
+                let _ = option.unwrap(none)
+            }
+            if a.key < b.key {
+                Less
+            } else if a.key > b.key {
+                Greater
+            } else {
+                Equal
+            }
+        },
+    )
     let mut sorted = true
     for i in 1u64 .. count {
         let (ak, ai) = (audit.values[i - 1].key, audit.values[i - 1].id)
@@ -453,20 +480,23 @@ fn merge_plain_fail_at(count: u64, failure: u64) -> bool {
         list.push(mut xs, merge_key(count, i))
     }
     let mut calls: u64 = 0
-    list.sort_stable(mut xs, fn(a: u64, b: u64) -> Order {
-        calls += 1
-        if calls == failure {
-            let none: Option[u64] = None;
-            let _ = option.unwrap(none)
-        }
-        if a < b {
-            Less
-        } else if a > b {
-            Greater
-        } else {
-            Equal
-        }
-    })
+    list.sort_stable(
+        mut xs,
+        fn(a: u64, b: u64) -> Order {
+            calls += 1
+            if calls == failure {
+                let none: Option[u64] = None;
+                let _ = option.unwrap(none)
+            }
+            if a < b {
+                Less
+            } else if a > b {
+                Greater
+            } else {
+                Equal
+            }
+        },
+    )
     let mut sorted = list.len(xs) == count
     for i in 1u64 .. count {
         if xs[i - 1] > xs[i] {
@@ -749,20 +779,23 @@ fn sweep_fail_at(count: u64, failure: u64) -> bool {
     }
     let mut audit = result.unwrap(SweepAudit(values: take xs, count))
     let mut calls: u64 = 0
-    list.sort_stable(mut audit.values, fn(a: SweepItem, b: SweepItem) -> Order {
-        calls += 1
-        if calls == failure {
-            let none: Option[u64] = None;
-            let _ = option.unwrap(none)
-        }
-        if a.key < b.key {
-            Less
-        } else if a.key > b.key {
-            Greater
-        } else {
-            Equal
-        }
-    })
+    list.sort_stable(
+        mut audit.values,
+        fn(a: SweepItem, b: SweepItem) -> Order {
+            calls += 1
+            if calls == failure {
+                let none: Option[u64] = None;
+                let _ = option.unwrap(none)
+            }
+            if a.key < b.key {
+                Less
+            } else if a.key > b.key {
+                Greater
+            } else {
+                Equal
+            }
+        },
+    )
     let mut sorted = true
     for i in 1u64 .. count {
         let (ak, ai) = (audit.values[i - 1].key, audit.values[i - 1].id)
@@ -784,9 +817,11 @@ fn sweep(count: u64) -> u64 {
             return 0
         }
         let f = failed + 1
-        match result.unwrap(isolate(fn() -> bool {
-            sweep_fail_at(count, f)
-        })) {
+        match result.unwrap(isolate(
+            fn() -> bool {
+                sweep_fail_at(count, f)
+            },
+        )) {
             Ok(sorted) => {
                 return if sorted {
                     failed

@@ -29,8 +29,12 @@ type FrontPort: send {
 // waits.
 fn wire_grant_read[C: send](mut st: WireRow[C]) -> () {
     if st.transport.read_have == 0u64 {
-        st.transport.heard_by = std.clock.deadline_after_ms(host.mono_ns(st.turn.turn_route.clock),
-            st.turn.turn_route.c.idle_ms)
+        st
+            .transport
+            .heard_by = std.clock.deadline_after_ms(
+            host.mono_ns(st.turn.turn_route.clock),
+            st.turn.turn_route.c.idle_ms,
+        )
     }
     st.transport.read_have += 1u64
 }
@@ -38,8 +42,10 @@ fn wire_grant_read[C: send](mut st: WireRow[C]) -> () {
 // A standalone connection owns its pool. Reserve its session work, a progress
 // unit of call credit, and the return channel for the resulting pool size.
 fn wire_connection_pool_bytes(c: WireConfig, window: operator.Window) -> u64 {
-    let work = wire_fixed_pool_bytes(c) + CREDIT_ITEM_FIXED + REPLY_CEILING + wire_window_buffers(
-        window)
+    let work = wire_fixed_pool_bytes(c)
+        + CREDIT_ITEM_FIXED
+        + REPLY_CEILING
+        + wire_window_buffers(window)
     let mut n = order.min(c.n_pool, work)
     loop {
         let return_capacity = wire_return_capacity(c, n, 1u64, window.calls)
@@ -55,11 +61,28 @@ fn wire_connection_pool_bytes(c: WireConfig, window: operator.Window) -> u64 {
 type RowRun = Waiting | Finished(Result[(), std.wsock.Error])
 
 // Opens a seated session's row. Error(e) is its result when it ends before its first event.
-fn wire_row_open[C: send](take x: WireOwner[C], id: u64, hooked: bool, mut shared: WireShared[C]) ->
-    Result[WireRow[C], std.wsock.Error] {
-    let WireOwner(source, credential: take offered, timers, pending: take pending,
-        service: take initial_service, publisher: take pub_to, config: c, reclaim_ns, clock: clock,
-        tasks: tasks, managed: take managed, front: take port, to: take to, read_window) = take x
+fn wire_row_open[C: send](
+    take x: WireOwner[C],
+    id: u64,
+    hooked: bool,
+    mut shared: WireShared[C],
+) -> Result[WireRow[C], std.wsock.Error] {
+    let WireOwner(
+        source,
+        credential: take offered,
+        timers,
+        pending: take pending,
+        service: take initial_service,
+        publisher: take pub_to,
+        config: c,
+        reclaim_ns,
+        clock: clock,
+        tasks: tasks,
+        managed: take managed,
+        front: take port,
+        to: take to,
+        read_window,
+    ) = take x
     let lease = Some(take pending)
     let encoder = std.wsock.outbound(Server, c.socket, None)?
     let window = new_credit_update()
@@ -78,20 +101,60 @@ fn wire_row_open[C: send](take x: WireOwner[C], id: u64, hooked: bool, mut share
     work.state.opening.hello_deadline = hello_at
     let heard_by = std.clock.deadline_after_ms(host.mono_ns(clock), c.socket.idle_ms)
     let attach = WAttach(source, copy_port(to), share_post(pub_to), take offered)
-    let transport = WireTransport(id, hooked, end_reported: false, session_work: None, ready: true,
-        window_lease: None, credit_sent: None, credit_end: None, mail: deque.new(), idle: false,
-        read_have: read_window, read_lent: 0u64, probing: false, heard_by, read_over: false,
-        hello_seen: false, auth_end: None, post_retry: None, run: 0u64, busy: false, closing: false,
-        renewing: None, close_armed: false, read_closed: false, write_closed: false, close_at: None,
-        expired: false, front: take port)
-    let turn_route = WireDispatch(reclaim_ns, c: arc.share(shared.limits), clock, tasks,
-        pub_to: take pub_to, to: take to)
-    let turn = WireTurn(encoder: take encoder, turn_route: take turn_route,
-        steps: replace(mut shared.steps, None), opening: wire_opening_turn(take lease, hello_at),
-        requests: wire_requests_turn(), output: wire_output_turn(take first_write),
-        deferred: wire_deferred_turn(), binding: wire_binding_turn())
-    let mut st = WireRowWithWork(transport: take transport, service: Some(take initial_service),
-        work: take work, turn: take turn)
+    let transport = WireTransport(
+        id,
+        hooked,
+        end_reported: false,
+        session_work: None,
+        ready: true,
+        window_lease: None,
+        credit_sent: None,
+        credit_end: None,
+        mail: deque.new(),
+        idle: false,
+        read_have: read_window,
+        read_lent: 0u64,
+        probing: false,
+        heard_by,
+        read_over: false,
+        hello_seen: false,
+        auth_end: None,
+        post_retry: None,
+        run: 0u64,
+        busy: false,
+        closing: false,
+        renewing: None,
+        close_armed: false,
+        read_closed: false,
+        write_closed: false,
+        close_at: None,
+        expired: false,
+        front: take port,
+    )
+    let turn_route = WireDispatch(
+        reclaim_ns,
+        c: arc.share(shared.limits),
+        clock,
+        tasks,
+        pub_to: take pub_to,
+        to: take to,
+    )
+    let turn = WireTurn(
+        encoder: take encoder,
+        turn_route: take turn_route,
+        steps: replace(mut shared.steps, None),
+        opening: wire_opening_turn(take lease, hello_at),
+        requests: wire_requests_turn(),
+        output: wire_output_turn(take first_write),
+        deferred: wire_deferred_turn(),
+        binding: wire_binding_turn(),
+    )
+    let mut st = WireRowWithWork(
+        transport: take transport,
+        service: Some(take initial_service),
+        work: take work,
+        turn: take turn,
+    )
     let attached = wire_owner_step(mut st, take attach)
     shared.steps = replace(mut st.turn.steps, None)
     if let Error(code) = attached {
@@ -102,8 +165,11 @@ fn wire_row_open[C: send](take x: WireOwner[C], id: u64, hooked: bool, mut share
 
 // A whole message the Front decoded for this session: charged and decoded against the
 // ledger, then the row's next event. A Window message is taken by the ledger alone.
-fn wire_row_message[C: send](mut st: ParkedWireRow[C], mut shared: WireShared[C],
-    take payload: Bytes) {
+fn wire_row_message[C: send](
+    mut st: ParkedWireRow[C],
+    mut shared: WireShared[C],
+    take payload: Bytes,
+) {
     if st.transport.read_over {
         return
     }
@@ -137,8 +203,10 @@ fn wire_row_message[C: send](mut st: ParkedWireRow[C], mut shared: WireShared[C]
     match shared_message(mut shared, payload, host.mono_ns(shared.clock), epoch) {
         Ok(Some(Decoded(take frame, at, take parts, take backing))) => {
             st.transport.read_have = int.saturating_sub(st.transport.read_have, 1u64)
-            deque.push_back(mut st.transport.mail,
-                wire_event(Input(take frame, at, take parts, take backing)))
+            deque.push_back(
+                mut st.transport.mail,
+                wire_event(Input(take frame, at, take parts, take backing)),
+            )
         },
         Ok(_) => {},
         Error(Protocol(code)) => wire_row_read_over(mut st, Protocol, code),
@@ -147,16 +215,23 @@ fn wire_row_message[C: send](mut st: ParkedWireRow[C], mut shared: WireShared[C]
 }
 
 // A Ping (9) or Pong (10) the Front decoded: either answers a probe, a Ping is answered.
-fn wire_row_signal[C: send](mut st: ParkedWireRow[C], kind: u8, payload: Bytes, clock: Clock,
-    idle_ms: u64) {
+fn wire_row_signal[C: send](
+    mut st: ParkedWireRow[C],
+    kind: u8,
+    payload: Bytes,
+    clock: Clock,
+    idle_ms: u64,
+) {
     if st.transport.read_over {
         return
     }
     wire_row_heard(mut st, clock, idle_ms)
     if kind == 9u8 {
         st.transport.read_have = int.saturating_sub(st.transport.read_have, 1u64)
-        deque.push_back(mut st.transport.mail,
-            wire_event(Control(10u8, wire_control_payload(payload))))
+        deque.push_back(
+            mut st.transport.mail,
+            wire_event(Control(10u8, wire_control_payload(payload))),
+        )
     }
 }
 
@@ -177,24 +252,32 @@ fn wire_row_credit[C: send](mut st: WireRow[C]) waits {
     if st.transport.read_over || st.transport.read_lent >= st.transport.read_have {
         return
     }
-    if queue_front_output(st.transport.front.output,
-        Credit(st.transport.front.session, st.transport.read_have - st.transport.read_lent)) {
+    if queue_front_output(
+        st.transport.front.output,
+        Credit(st.transport.front.session, st.transport.read_have - st.transport.read_lent),
+    ) {
         st.transport.read_lent = st.transport.read_have
     }
 }
 
 // Runs the row until it waits for an event or a deadline, or ends. Every exit of a
 // session goes through here, including service refusal and the Front's Closed.
-fn wire_row_run[C: send](mut row: WireRow[C], mut shared: WireShared[C], mut effects: Deque[
-    ServeInput]) -> RowRun waits {
+fn wire_row_run[C: send](
+    mut row: WireRow[C],
+    mut shared: WireShared[C],
+    mut effects: Deque[ServeInput],
+) -> RowRun waits {
     row.turn.steps = replace(mut shared.steps, None)
     let ran = wire_row_turn(mut row, mut shared, mut effects)
     shared.steps = replace(mut row.turn.steps, None)
     take ran
 }
 
-fn wire_row_turn[C: send](mut row: WireRow[C], mut shared: WireShared[C], mut effects: Deque[
-    ServeInput]) -> RowRun waits {
+fn wire_row_turn[C: send](
+    mut row: WireRow[C],
+    mut shared: WireShared[C],
+    mut effects: Deque[ServeInput],
+) -> RowRun waits {
     let result: Result[(), std.wsock.Error] = loop {
         wire_owner_join(mut row)
         if row.transport.hooked {
@@ -247,8 +330,9 @@ fn wire_row_turn[C: send](mut row: WireRow[C], mut shared: WireShared[C], mut ef
         let WireEvent(e: take received) = box.unbox(take queued_event)
         row.turn.requests.flush_open = true
         row.turn.requests.flushed = false
-        let mut bound_hello: Option[(Result[Caller, BindRefusal], Option[u64], Option[
-            std.stream_watch.Guard])] = None
+        let mut bound_hello: Option[
+            (Result[Caller, BindRefusal], Option[u64], Option[std.stream_watch.Guard]),
+        ] = None
         if row.transport.hooked && !row.transport.end_reported {
             let observed: Option[CloseCause] = match received {
                 ReadClosed(cause, ..) => Some(cause),
@@ -259,8 +343,10 @@ fn wire_row_turn[C: send](mut row: WireRow[C], mut shared: WireShared[C], mut ef
                 Ended(4401u16) => Some(AuthExpired),
                 Ended(_) => Some(PeerLost),
                 RetireWire => Some(Draining),
-                DrainWake if wire_admission_closed(row.work, row.turn.turn_route.clock) => Some(
-                    Draining),
+                DrainWake if wire_admission_closed(
+                    row.work,
+                    row.turn.turn_route.clock,
+                ) => Some(Draining),
                 _ => None,
             }
             if let Some(cause) = observed {
@@ -285,8 +371,14 @@ fn wire_row_turn[C: send](mut row: WireRow[C], mut shared: WireShared[C], mut ef
                         Call(..) => host.mono_ns(row.turn.turn_route.clock),
                         _ => at
                     }
-                    match wire_owner_input(mut row, shared, take f, arrival, take parts,
-                        take backing) {
+                    match wire_owner_input(
+                        mut row,
+                        shared,
+                        take f,
+                        arrival,
+                        take parts,
+                        take backing,
+                    ) {
                         Go(take next) => take next,
                         Again => continue,
                         Stop(take r) => break take r
@@ -307,24 +399,44 @@ fn wire_row_turn[C: send](mut row: WireRow[C], mut shared: WireShared[C], mut ef
                     None => None,
                 }
                 let _ = replace(mut row.turn.requests.running.asking, None)
-                let (take identity_result, auth_end, take guard): (Result[Caller, BindRefusal],
-                    Option[u64], Option[std.stream_watch.Guard]) = match unexpired(
-                    row.turn.turn_route.clock, take given) {
-                    Ok(LiveBinding(binding: BoundCaller(caller: take caller, expires_at_ms: end),
-                        guard: take guard)) => (Ok(take caller), end, take guard),
+                let (
+                    take identity_result,
+                    auth_end,
+                    take guard,
+                ): (
+                    Result[Caller, BindRefusal],
+                    Option[u64],
+                    Option[std.stream_watch.Guard],
+                ) = match unexpired(row.turn.turn_route.clock, take given) {
+                    Ok(
+                        LiveBinding(
+                            binding: BoundCaller(caller: take caller, expires_at_ms: end),
+                            guard: take guard,
+                        ),
+                    ) => (Ok(take caller), end, take guard),
                     Error(why) => (Error(why), None, None),
                 }
-                let reset = match (view identity_result, row.work.state.opening.hello_bookmark,
-                    sample) {
-                    (Ok(_), Some(bookmark), Some(head)) if bookmark.store != head.position.store ||
-                        bookmark.branch != head.position.branch || bookmark.version >
-                        head.position.version => Some(head.position.version),
+                let reset = match (
+                    view identity_result,
+                    row.work.state.opening.hello_bookmark,
+                    sample,
+                ) {
+                    (
+                        Ok(_),
+                        Some(bookmark),
+                        Some(head),
+                    ) if bookmark.store != head.position.store
+                        || bookmark.branch != head.position.branch
+                        || bookmark.version > head.position.version => Some(head.position.version),
                     _ => None,
                 }
-                let asks = row.transport.hooked && (match identity_result {
-                    Ok(_) => true,
-                    Error(_) => false
-                })
+                let asks = row.transport.hooked
+                    && (
+                        match identity_result {
+                            Ok(_) => true,
+                            Error(_) => false
+                        }
+                    )
                 if let Some(version) = reset {
                     row.turn.opening.hello_refusal = Some(OldBookmark(version))
                     row.transport.closing = true
@@ -335,16 +447,30 @@ fn wire_row_turn[C: send](mut row: WireRow[C], mut shared: WireShared[C], mut ef
                         }
                         clone(caller)
                     }
-                    let (told, waiting): (Sender[SessionDecision], Receiver[SessionDecision]) =
-                        channel.new(1u64)
+                    let (
+                        told,
+                        waiting,
+                    ): (Sender[SessionDecision], Receiver[SessionDecision]) = channel.new(1u64)
                     let (active, work): (Sender[()], Receiver[()]) = channel.new(1u64)
-                    let asked = SessionOpening(owner: row.transport.id, caller: take named,
-                        waiting: take told, work: take work)
+                    let asked = SessionOpening(
+                        owner: row.transport.id,
+                        caller: take named,
+                        waiting: take told,
+                        work: take work,
+                    )
                     deque.push_back(mut effects, SessionOpening(box.new(take asked)))
                     row.turn.opening.deciding = true
-                    row.turn.opening.opening = Some(box.new(HelloHeld(
-                        identity: take identity_result, auth_end, guard: take guard,
-                        waiting: take waiting, active: take active)))
+                    row
+                        .turn
+                        .opening
+                        .opening = Some(box
+                        .new(HelloHeld(
+                        identity: take identity_result,
+                        auth_end,
+                        guard: take guard,
+                        waiting: take waiting,
+                        active: take active,
+                    )))
                 } else {
                     bound_hello = Some((take identity_result, auth_end, take guard))
                 }
@@ -368,8 +494,13 @@ fn wire_row_turn[C: send](mut row: WireRow[C], mut shared: WireShared[C], mut ef
                 let Some(take held) = replace(mut row.turn.opening.opening, None) else {
                     continue
                 }
-                let HelloHeld(identity: take identity_result, auth_end, guard: take guard,
-                    active: take active, ..) = box.unbox(take held)
+                let HelloHeld(
+                    identity: take identity_result,
+                    auth_end,
+                    guard: take guard,
+                    active: take active,
+                    ..,
+                ) = box.unbox(take held)
                 row.turn.opening.deciding = false
                 if row.transport.closing {
                     continue
@@ -382,8 +513,9 @@ fn wire_row_turn[C: send](mut row: WireRow[C], mut shared: WireShared[C], mut ef
                     Unavailable => wire_owner_refuse(mut row, 1013u16),
                 }
                 if !row.transport.closing {
-                    let reason: Option[(u16, CloseCause)] = if wire_admission_closed(row.work,
-                        row.turn.turn_route.clock) {
+                    let reason: Option[
+                        (u16, CloseCause),
+                    ] = if wire_admission_closed(row.work, row.turn.turn_route.clock) {
                         Some((1001u16, Draining))
                     } else {
                         auth_refusal(guard, row.turn.turn_route.clock, auth_end)
@@ -493,16 +625,19 @@ fn wire_row_turn[C: send](mut row: WireRow[C], mut shared: WireShared[C], mut ef
                 }
                 match replace(mut row.turn.output.unit, None) {
                     Some(EventOctet(take first, take report)) => {
-                        if let Error(take problem) = finish_event_prefix(mut row, shared,
-                            take first, take report) {
+                        if let Error(
+                            take problem,
+                        ) = finish_event_prefix(mut row, shared, take first, take report) {
                             break Error(take problem)
                         }
                     },
                     Some(RoomUnit(take sent)) => wire_room_sent(mut row, take sent),
                     Some(Whole(take notify)) => {
                         if let Some(take report) = take notify {
-                            let _ = channel.try_send(report,
-                                host.mono_ns(row.turn.turn_route.clock))
+                            let _ = channel.try_send(
+                                report,
+                                host.mono_ns(row.turn.turn_route.clock),
+                            )
                         }
                         row.transport.busy = false
                         if let Some(take sent) = replace(mut row.turn.output.credit_write, None) {
@@ -601,16 +736,22 @@ fn wire_row_turn[C: send](mut row: WireRow[C], mut shared: WireShared[C], mut ef
 // ends the connection now and never waits out the close deadline for a gone session.
 fn wire_row_end[C: send](take row: WireRow[C]) -> u64 waits {
     if !row.transport.write_closed {
-        let _ = queue_front_output(row.transport.front.output,
-            Close(row.transport.front.session, 0u16))
+        let _ = queue_front_output(
+            row.transport.front.output,
+            Close(row.transport.front.session, 0u16),
+        )
     }
     let abandoned = if row.transport.expired {
         row.work.state.retained.abandoned
     } else {
         0u64
     }
-    let WireRowWithWork(transport: _, service: take held, work: take work, turn: take turn) =
-        take row
+    let WireRowWithWork(
+        transport: _,
+        service: take held,
+        work: take work,
+        turn: take turn,
+    ) = take row
     let WireTurn(turn_route: take turn_route, binding: take binding, ..) = take turn
     let WireBindingTurn(front_probe: take probe, ..) = take binding
     if let Some(take checking) = take probe {
@@ -672,8 +813,12 @@ fn wire_owner_post[C: send](mut st: WireRow[C]) {
     match wire_post(mut st.work, copy_port(st.turn.turn_route.to)) {
         PostTaken => {},
         PostHeld => {
-            st.transport.post_retry = Some(
-                std.clock.deadline_after_ms(host.mono_ns(st.turn.turn_route.clock), 1u64))
+            st
+                .transport
+                .post_retry = Some(std.clock.deadline_after_ms(
+                host.mono_ns(st.turn.turn_route.clock),
+                1u64,
+            ))
         },
         PostLost => wire_owner_refuse(mut st, 1011u16),
     }
@@ -691,8 +836,10 @@ fn wire_owner_join[C: send](mut st: WireRow[C]) waits {
 // service and the session's work, which come back with its answer. A step that fails
 // takes both with it. The session keeps fresh, empty work, its later steps do nothing, and
 // it closes 1011; the Place, its ledger and its other sessions do not see the failure.
-fn wire_owner_step[C: send](mut st: WireRow[C], take input: ServiceInput) -> Result[Option[Frame],
-    u16] {
+fn wire_owner_step[C: send](
+    mut st: WireRow[C],
+    take input: ServiceInput,
+) -> Result[Option[Frame], u16] {
     match wire_owner_job(mut st, Some(take input), false, true, None) {
         Some(WireJobDone(answer: take answer, ..)) => take answer,
         None => Ok(None),
@@ -717,11 +864,19 @@ type WireJobDone {
 // (`stepping`); the subscriptions' flush when the row's event is due one; and, given the
 // row's side of writability (`poll`), the service's poll. Returns None when the service is
 // gone or failed (the session then closes 1011).
-fn wire_owner_job[C: send](mut st: WireRow[C], take input: Option[ServiceInput], check: bool,
-    stepping: bool, poll: Option[bool]) -> Option[WireJobDone] {
+fn wire_owner_job[C: send](
+    mut st: WireRow[C],
+    take input: Option[ServiceInput],
+    check: bool,
+    stepping: bool,
+    poll: Option[bool],
+) -> Option[WireJobDone] {
     let flush = st.turn.requests.flush_open && !st.transport.busy && !st.transport.closing
-    if !stepping && !check && !flush && option.is_none(poll) && deque.len(
-        st.turn.requests.queued) == 0u64 {
+    if !stepping
+        && !check
+        && !flush
+        && option.is_none(poll)
+        && deque.len(st.turn.requests.queued) == 0u64 {
         return None
     }
     let Some(take service) = replace(mut st.service, None) else {
@@ -740,20 +895,32 @@ fn wire_owner_job[C: send](mut st: WireRow[C], take input: Option[ServiceInput],
         }
     }
     let carried = wire_owner_carry(mut st)
-    let job = WireStepJob(service: take service, work: take carried, queued: take queued,
-        input: take input, check, step: stepping, flush, flushed: st.turn.requests.flushed, poll,
-        max_frame: st.turn.turn_route.c.max_frame, budget: st.turn.turn_route.c.budget)
+    let job = WireStepJob(
+        service: take service,
+        work: take carried,
+        queued: take queued,
+        input: take input,
+        check,
+        step: stepping,
+        flush,
+        flushed: st.turn.requests.flushed,
+        poll,
+        max_frame: st.turn.turn_route.c.max_frame,
+        budget: st.turn.turn_route.c.budget,
+    )
     let ran = bound bytes st.turn.turn_route.c.service_bytes {
         if let Error(_) = channel.try_send(steps.to, take job) {
             fail("runner: the serve loop's step channel still holds a job")
         }
         let inbox = view steps.from
-        isolate(scoped fn() -> Option[WireStepped[C]] {
-            match channel.try_receive(inbox) {
-                Ok(take next) => Some(wire_step_job(take next)),
-                _ => None
-            }
-        })
+        isolate(
+            scoped fn() -> Option[WireStepped[C]] {
+                match channel.try_receive(inbox) {
+                    Ok(take next) => Some(wire_step_job(take next)),
+                    _ => None
+                }
+            },
+        )
     }
     // A failed isolate admission may leave the job in the channel.
     let _ = channel.try_receive(steps.from)
@@ -809,9 +976,22 @@ type WireStepped[C: send] {
 // The row takes a step's results: the service, the work, and each drained frame's read
 // credit and refusal as wire_owner_handled takes a single frame's.
 fn wire_owner_stepped[C: send](mut st: WireRow[C], take stepped: WireStepped[C]) -> WireJobDone {
-    let WireStepped(service: take kept, work: take after, checked, answer: take answer,
-        left: take left, ready, flushed, posts: take posts, served, served_ready, refused,
-        unrun: take unrun, fault: take fault, polled: take polled) = take stepped
+    let WireStepped(
+        service: take kept,
+        work: take after,
+        checked,
+        answer: take answer,
+        left: take left,
+        ready,
+        flushed,
+        posts: take posts,
+        served,
+        served_ready,
+        refused,
+        unrun: take unrun,
+        fault: take fault,
+        polled: take polled,
+    ) = take stepped
     st.service = Some(take kept)
     wire_owner_install(mut st, take after)
     st.turn.requests.flushed = flushed
@@ -903,8 +1083,11 @@ fn wire_step_ok(answer: Result[Option[Frame], u16]) -> bool noalloc {
 }
 
 // The flush a step owes at its end, if it may.
-fn wire_step_flush[C: send](mut service: Box[Service[C]], mut work: WireWork, mut posts: List[
-    PubIn]) {
+fn wire_step_flush[C: send](
+    mut service: Box[Service[C]],
+    mut work: WireWork,
+    mut posts: List[PubIn],
+) {
     let flush_subscriptions = service.flush_subscriptions
     let mut owed = flush_subscriptions(mut service.context, mut work)
     list.reverse(mut owed)
@@ -914,9 +1097,19 @@ fn wire_step_flush[C: send](mut service: Box[Service[C]], mut work: WireWork, mu
 }
 
 fn wire_step_job[C: send](take job: WireStepJob[C]) -> WireStepped[C] {
-    let WireStepJob(service: take owned, work: take carried, queued: take queued, input: take input,
-        check, step: stepping, flush: flush_open, flushed: flushed_before, poll, max_frame,
-        budget) = take job
+    let WireStepJob(
+        service: take owned,
+        work: take carried,
+        queued: take queued,
+        input: take input,
+        check,
+        step: stepping,
+        flush: flush_open,
+        flushed: flushed_before,
+        poll,
+        max_frame,
+        budget,
+    ) = take job
     let mut service = take owned
     let mut work = wire_work_of(take carried)
     let mut flush = flush_open
@@ -950,8 +1143,9 @@ fn wire_step_job[C: send](take job: WireStepJob[C]) -> WireStepped[C] {
                     },
                 }
                 let outcome = match take answer {
-                    Ok(Some(take out)) => match wire_queue_external(mut work, max_frame, budget,
-                        take out, None) {
+                    Ok(
+                        Some(take out),
+                    ) => match wire_queue_external(mut work, max_frame, budget, take out, None) {
                         Ok(()) => Ok(None),
                         // An answer flood refuses 1008, as the event's own answer does (§3).
                         Error(Busy) => Error(1008u16),
@@ -1010,31 +1204,56 @@ fn wire_step_job[C: send](take job: WireStepJob[C]) -> WireStepped[C] {
     let mut polled: Option[Result[Option[Frame], u16]] = None
     if let Some(open) = poll {
         if option.is_none(refused) && option.is_none(fault) {
-            let writable = open && (list.len(work.state.writes.output) == 0u64 ||
-                work.state.writes.output[0u64].external != External)
+            let writable = open
+                && (
+                    list.len(work.state.writes.output) == 0u64
+                        || work.state.writes.output[0u64].external != External
+                )
             let advance = service.step
             let got = advance(mut service.context, mut work, WPoll(writable))
-            polled = Some(if writable {
-                take got
-            } else {
-                match take got {
-                    Ok(Some(take f)) => {
-                        let held_check = replace(mut work.state.writes.check, None)
-                        if let Error(e) = wire_queue_external(mut work, max_frame, budget, take f,
-                            held_check) {
-                            fault = Some(e)
-                        }
-                        Ok(None)
-                    },
-                    take other => take other,
-                }
-            })
+            polled = Some(
+                if writable {
+                    take got
+                } else {
+                    match take got {
+                        Ok(Some(take f)) => {
+                            let held_check = replace(mut work.state.writes.check, None)
+                            if let Error(
+                                e,
+                            ) = wire_queue_external(
+                                mut work,
+                                max_frame,
+                                budget,
+                                take f,
+                                held_check,
+                            ) {
+                                fault = Some(e)
+                            }
+                            Ok(None)
+                        },
+                        take other => take other,
+                    }
+                },
+            )
         }
     }
     let ready = (service.ready)(service.context)
-    WireStepped(service: take service, work: take work, checked, answer: take answer,
-        left: take left, ready, flushed, posts: take posts, served, served_ready, refused,
-        unrun: take unrun, fault: take fault, polled: take polled)
+    WireStepped(
+        service: take service,
+        work: take work,
+        checked,
+        answer: take answer,
+        left: take left,
+        ready,
+        flushed,
+        posts: take posts,
+        served,
+        served_ready,
+        refused,
+        unrun: take unrun,
+        fault: take fault,
+        polled: take polled,
+    )
 }
 
 // Whether the service takes input now, as its last isolate found it. A service a failure
@@ -1052,16 +1271,18 @@ fn wire_owner_finish[C: send](take service: Box[Service[C]], pub_to: PublisherPo
     let ran = bound bytes limit {
         let (to, from): (Sender[Box[Service[C]]], Receiver[Box[Service[C]]]) = channel.new(1u64)
         let _ = channel.try_send(to, take service)
-        isolate(scoped fn() -> Option[PubIn] {
-            match channel.try_receive(from) {
-                Ok(take owned) => {
-                    let mut last = take owned
-                    let finishing = last.finish
-                    finishing(mut last.context)
-                },
-                _ => None
-            }
-        })
+        isolate(
+            scoped fn() -> Option[PubIn] {
+                match channel.try_receive(from) {
+                    Ok(take owned) => {
+                        let mut last = take owned
+                        let finishing = last.finish
+                        finishing(mut last.context)
+                    },
+                    _ => None
+                }
+            },
+        )
     }
     if let Ok(Ok(Ok(Some(take left)))) = take ran {
         let _ = try_input(pub_to, take left)
@@ -1070,13 +1291,17 @@ fn wire_owner_finish[C: send](take service: Box[Service[C]], pub_to: PublisherPo
 
 // A service allocation in its bounded isolate. One that fails takes the service, and the
 // session closes 1011 as after a failed step (None).
-fn wire_owner_allocate[C: send](mut st: WireRow[C], shared: WireShared[C],
-    take plan: ServiceAllocation) -> Option[Result[Box[ServicePlan], u16]] {
+fn wire_owner_allocate[C: send](
+    mut st: WireRow[C],
+    shared: WireShared[C],
+    take plan: ServiceAllocation,
+) -> Option[Result[Box[ServicePlan], u16]] {
     let Some(take service) = replace(mut st.service, None) else {
         return None
     }
-    let Some(AllocatedState(service: take restored, status: take status, ready)) = shared_allocate(
-        shared, take service, take plan) else {
+    let Some(
+        AllocatedState(service: take restored, status: take status, ready),
+    ) = shared_allocate(shared, take service, take plan) else {
         wire_owner_fault(mut st)
         return None
     }
@@ -1093,10 +1318,16 @@ fn wire_owner_next[C: send](mut st: WireRow[C]) {
     st.transport.idle = false
     if option.is_none(st.turn.output.done) {
         if list.len(st.turn.deferred.deferred) != 0u64 && wire_service_ready(st) {
-            let (take frame, at, take parts, take backing) = list.remove(
-                mut st.turn.deferred.deferred, 0u64)
-            st.turn.output.done = Some(
-                box.new(wire_event(Input(take frame, at, take parts, take backing))))
+            let (
+                take frame,
+                at,
+                take parts,
+                take backing,
+            ) = list.remove(mut st.turn.deferred.deferred, 0u64)
+            st
+                .turn
+                .output
+                .done = Some(box.new(wire_event(Input(take frame, at, take parts, take backing))))
         } else if option.is_some(st.turn.deferred.held) {
             st.turn.output.done = replace(mut st.turn.deferred.held, None)
         } else {
@@ -1136,8 +1367,10 @@ fn wire_owner_next[C: send](mut st: WireRow[C]) {
     }
     let closes: Option[u64] = match st.work.state.retained.drain {
         Some(drain_root) => match drain_window(latest.read(drain_root)) {
-            Some(window) if host.mono_ns(st.turn.turn_route.clock) >= window.admission &&
-                option.is_none(st.work.state.retained.deadline) => Some(window.deadline),
+            Some(
+                window,
+            ) if host.mono_ns(st.turn.turn_route.clock) >= window.admission
+                && option.is_none(st.work.state.retained.deadline) => Some(window.deadline),
             _ => None,
         },
         None => None,
@@ -1160,8 +1393,11 @@ type WireDue =
     | DueReaderHeld
     | DueReaderRetry
 
-fn wire_sooner(first: Option[(u64, WireDue)], at: u64, what: WireDue) -> Option[(u64,
-    WireDue)] noalloc {
+fn wire_sooner(
+    first: Option[(u64, WireDue)],
+    at: u64,
+    what: WireDue,
+) -> Option[(u64, WireDue)] noalloc {
     if let Some((prior, kept)) = first {
         if prior <= at {
             return Some((prior, kept))
@@ -1199,8 +1435,15 @@ fn wire_owner_due[C: send](mut st: WireRow[C]) -> Option[(u64, WireDue)] {
         first = wire_sooner(first, st.turn.binding.auth_tick, DueProbe)
     }
     if option.is_some(st.transport.auth_end) {
-        first = wire_sooner(first, std.stream.release_deadline(st.turn.turn_route.clock,
-            st.transport.auth_end, 18446744073709551615u64), DueAuth)
+        first = wire_sooner(
+            first,
+            std.stream.release_deadline(
+                st.turn.turn_route.clock,
+                st.transport.auth_end,
+                18446744073709551615u64,
+            ),
+            DueAuth,
+        )
     }
     if let Some(named) = st.work.state.writes.reader_named {
         if let Some(at) = reader_named_earliest_held_due(named) {
@@ -1234,8 +1477,13 @@ fn wire_owner_fire[C: send](mut st: WireRow[C], what: WireDue) {
             }
             match found {
                 Live => {
-                    st.turn.binding.auth_tick = std.clock.deadline_after_ms(
-                        host.mono_ns(st.turn.turn_route.clock), 100u64)
+                    st
+                        .turn
+                        .binding
+                        .auth_tick = std.clock.deadline_after_ms(
+                        host.mono_ns(st.turn.turn_route.clock),
+                        100u64,
+                    )
                 },
                 Revoked => {
                     st.turn.binding.auth_watch = None
@@ -1262,19 +1510,27 @@ fn wire_owner_fire[C: send](mut st: WireRow[C], what: WireDue) {
             wire_row_read_over(mut st, TimedOut, 1001u16)
         } else {
             st.transport.probing = true
-            st.transport.heard_by = std.clock.deadline_after_ms(
-                host.mono_ns(st.turn.turn_route.clock), st.turn.turn_route.c.idle_ms)
+            st
+                .transport
+                .heard_by = std.clock.deadline_after_ms(
+                host.mono_ns(st.turn.turn_route.clock),
+                st.turn.turn_route.c.idle_ms,
+            )
             st.transport.read_have -= 1u64
-            st.turn.output.done = Some(
-                box.new(wire_event(Control(9u8, wire_control_payload(list.new())))))
+            st
+                .turn
+                .output
+                .done = Some(box.new(wire_event(Control(9u8, wire_control_payload(list.new())))))
         },
         DueReaderHeld => {
             let age = match st.work.state.writes.reader_named {
                 Some(named) => named.reader_age_ms,
                 None => 0u64,
             }
-            st.turn.output.done = Some(
-                box.new(reader_wire_event(ReaderVersionMissed(0u64, 0u64, age))))
+            st
+                .turn
+                .output
+                .done = Some(box.new(reader_wire_event(ReaderVersionMissed(0u64, 0u64, age))))
         },
         DueReaderRetry => {
             if let Some(mut named) = st.work.state.writes.reader_named {
@@ -1320,15 +1576,27 @@ fn wire_owner_refuse[C: send](mut st: WireRow[C], code: u16) {
         }
     }
     let mut close_frame: Bytes = list.new()
-    result.unwrap(
-        std.wsock.encode(mut st.turn.encoder, mut close_frame, true, 8u8, wire_close_payload(code)))
+    result
+        .unwrap(std.wsock.encode(
+        mut st.turn.encoder,
+        mut close_frame,
+        true,
+        8u8,
+        wire_close_payload(code),
+    ))
     st.turn.output.control = Some(take close_frame)
     st.transport.closing = true
 }
 
 // The service's answer to a frame from the client.
-fn wire_owner_input[C: send](mut st: WireRow[C], shared: WireShared[C], take given: Frame, at: u64,
-    take parts: Deque[CreditParts], take backing: Option[WireScratch]) -> WireStep waits {
+fn wire_owner_input[C: send](
+    mut st: WireRow[C],
+    shared: WireShared[C],
+    take given: Frame,
+    at: u64,
+    take parts: Deque[CreditParts],
+    take backing: Option[WireScratch],
+) -> WireStep waits {
     // A plain frame and those queued behind it run in the poll's isolate, each with its
     // check, step, flush and ready.
     if wire_plain(given) && wire_service_ready(st) {
@@ -1353,7 +1621,8 @@ fn wire_owner_input[C: send](mut st: WireRow[C], shared: WireShared[C], take giv
     if match checked {
         None => true,
         _ => false
-    } && !wire_service_ready(st) {
+    }
+        && !wire_service_ready(st) {
         list.push(mut st.turn.deferred.deferred, (take f, at, take parts, take backing))
         return Again
     }
@@ -1367,8 +1636,11 @@ fn wire_owner_input[C: send](mut st: WireRow[C], shared: WireShared[C], take giv
     let handled: Result[Option[Frame], u16] = match checked {
         Some(code) => Error(code),
         None => if let Subscribe(sub, wire_slot, take arg, take resume, freshness, _) = f {
-            match wire_owner_allocate(mut st, shared,
-                ValidateSubscribe(sub, wire_slot, take arg, take resume, freshness)) {
+            match wire_owner_allocate(
+                mut st,
+                shared,
+                ValidateSubscribe(sub, wire_slot, take arg, take resume, freshness),
+            ) {
                 Some(Ok(take plan)) => wire_owner_step(mut st, WPrepared(take plan)),
                 Some(Error(code)) => Error(code),
                 None => Ok(None),
@@ -1394,14 +1666,18 @@ fn wire_plain(f: Frame) -> bool noalloc {
 // arrival order: up to the next frame of another kind, an event or deadline due first, a
 // lapsed binding, or the take that owes the publisher its drain wake.
 fn wire_owner_drain[C: send](mut st: WireRow[C]) waits {
-    if list.len(st.turn.deferred.deferred) != 0u64 || option.is_some(st.turn.deferred.held) ||
-        option.is_some(st.turn.output.done) {
+    if list.len(st.turn.deferred.deferred) != 0u64
+        || option.is_some(st.turn.deferred.held)
+        || option.is_some(st.turn.output.done) {
         return
     }
-    while st.transport.run + 1u64 < SESSION_OUTPUT_C && (match deque.front(st.transport.mail) {
-        Some(WireEvent(e: Input(f, ..))) => wire_plain(f),
-        _ => false,
-    }) {
+    while st.transport.run + 1u64 < SESSION_OUTPUT_C
+        && (
+            match deque.front(st.transport.mail) {
+                Some(WireEvent(e: Input(f, ..))) => wire_plain(f),
+                _ => false,
+            }
+        ) {
         if let Some((at, _)) = wire_owner_due(mut st) {
             if host.mono_ns(st.turn.turn_route.clock) >= at {
                 return
@@ -1410,8 +1686,9 @@ fn wire_owner_drain[C: send](mut st: WireRow[C]) waits {
         if wire_auth_lapsed(mut st) {
             return
         }
-        let Some(WireEvent(e: Input(take f, at, take parts, _))) = deque.pop_front(
-            mut st.transport.mail) else {
+        let Some(
+            WireEvent(e: Input(take f, at, take parts, _)),
+        ) = deque.pop_front(mut st.transport.mail) else {
             fail("runner: a drained frame left the mail")
         }
         st.transport.run += 1u64
@@ -1421,21 +1698,27 @@ fn wire_owner_drain[C: send](mut st: WireRow[C]) waits {
 
 // The service's check of a frame in its own isolate, with the frame back; None when the
 // check failed and took the service.
-fn wire_owner_check[C: send](mut st: WireRow[C], take f: Frame, at: u64) -> Option[(Option[u16],
-    Frame)] {
+fn wire_owner_check[C: send](
+    mut st: WireRow[C],
+    take f: Frame,
+    at: u64,
+) -> Option[(Option[u16], Frame)] {
     if option.is_none(st.service) {
         return Some((None, take f))
     }
     match wire_owner_job(mut st, Some(WClient(take f, at)), true, false, None) {
-        Some(WireJobDone(checked, left: Some(WClient(take back, _)), ..)) => Some((checked,
-            take back)),
+        Some(
+            WireJobDone(checked, left: Some(WClient(take back, _)), ..),
+        ) => Some((checked, take back)),
         _ => None,
     }
 }
 
 // A client frame's answer, or its refusal: the read credit it frees and the close it sends.
-fn wire_owner_handled[C: send](mut st: WireRow[C], take handled: Result[Option[Frame], u16]) ->
-    WireStep {
+fn wire_owner_handled[C: send](
+    mut st: WireRow[C],
+    take handled: Result[Option[Frame], u16],
+) -> WireStep {
     if wire_service_ready(st) {
         wire_grant_read(mut st)
     } else {
@@ -1460,8 +1743,11 @@ fn wire_owner_handled[C: send](mut st: WireRow[C], take handled: Result[Option[F
 }
 
 // The service's answer to a publisher notice.
-fn wire_owner_runner[C: send](mut st: WireRow[C], shared: WireShared[C], take e: Notice) -> Option[
-    Frame] {
+fn wire_owner_runner[C: send](
+    mut st: WireRow[C],
+    shared: WireShared[C],
+    take e: Notice,
+) -> Option[Frame] {
     let applied = if option.is_some(st.work.state.writes.reader_named) {
         let _ = wire_owner_step(mut st, WPoll(false))
         wire_owner_step(mut st, WRunner(take e))
@@ -1499,8 +1785,13 @@ fn wire_owner_runner[C: send](mut st: WireRow[C], shared: WireShared[C], take e:
 // run, in inbox order, and staged by one delivery job, so an owner whose staging falls behind
 // the publisher's rounds takes its backlog at once instead of one job per round.
 fn wire_take_updates[C: send](mut st: WireRow[C], mut updates: List[Update]) {
-    let wakes = wire_take_queued(mut st.transport.mail, mut st.transport.run, SESSION_OUTPUT_C,
-        mut updates, mut st.turn.deferred.held)
+    let wakes = wire_take_queued(
+        mut st.transport.mail,
+        mut st.transport.run,
+        SESSION_OUTPUT_C,
+        mut updates,
+        mut st.turn.deferred.held,
+    )
     if wakes != 0u64 {
         let _ = wire_owner_step(mut st, WDrained)
     }
@@ -1509,8 +1800,13 @@ fn wire_take_updates[C: send](mut st: WireRow[C], mut updates: List[Update]) {
 // Takes queued Updates into `updates` until it holds `capacity`, the mail is empty, or an
 // event of another kind comes; that event is kept in `held` and handled next. Each take
 // counts toward the drain wake as any take does; returns the wakes due.
-fn wire_take_queued(mut mail: Deque[WireEvent], mut run: u64, capacity: u64, mut updates: List[
-    Update], mut held: Option[Box[WireEvent]]) -> u64 {
+fn wire_take_queued(
+    mut mail: Deque[WireEvent],
+    mut run: u64,
+    capacity: u64,
+    mut updates: List[Update],
+    mut held: Option[Box[WireEvent]],
+) -> u64 {
     let mut wakes = 0u64
     while list.len(updates) < capacity {
         let Some(take e) = wire_take_mail(mut mail) else {
@@ -1520,8 +1816,9 @@ fn wire_take_queued(mut mail: Deque[WireEvent], mut run: u64, capacity: u64, mut
             wakes += 1u64
         }
         match take e {
-            WireEvent(e: FromRunner(Notice(e: Updated(take more)))) => list.push(mut updates,
-                take more),
+            WireEvent(
+                e: FromRunner(Notice(e: Updated(take more))),
+            ) => list.push(mut updates, take more),
             take other => {
                 held = Some(box.new(take other));
                 return wakes
@@ -1532,8 +1829,11 @@ fn wire_take_queued(mut mail: Deque[WireEvent], mut run: u64, capacity: u64, mut
 }
 
 // Installs the Hello binding's result and joins the session to the ledger.
-fn wire_owner_hello[C: send](mut st: WireRow[C], mut shared: WireShared[C], take result: Result[
-    Caller, BindRefusal]) {
+fn wire_owner_hello[C: send](
+    mut st: WireRow[C],
+    mut shared: WireShared[C],
+    take result: Result[Caller, BindRefusal],
+) {
     let caller = match take result {
         Ok(take caller) => take caller,
         Error(why) => {
@@ -1572,9 +1872,15 @@ fn wire_owner_hello[C: send](mut st: WireRow[C], mut shared: WireShared[C], take
         return wire_owner_fault(mut st)
     }
     let timed: Option[StreamTime] = match st.work.state.opening.stream_time {
-        Some(sample) => Some(StreamTime(now_ms: sample.now_ms, retention_ms: sample.retention_ms,
-            stream_max: sample.stream_max, caller_max: sample.caller_max,
-            position: sample.position)),
+        Some(
+            sample,
+        ) => Some(StreamTime(
+            now_ms: sample.now_ms,
+            retention_ms: sample.retention_ms,
+            stream_max: sample.stream_max,
+            caller_max: sample.caller_max,
+            position: sample.position,
+        )),
         None => None,
     }
     let Some(sample) = timed else {
@@ -1593,17 +1899,23 @@ fn wire_owner_hello[C: send](mut st: WireRow[C], mut shared: WireShared[C], take
 }
 
 // The call's grant backs its decoded input, reply and deadline state.
-fn wire_owner_call[C: send](mut st: WireRow[C], shared: WireShared[C], take input: WireCallInput) ->
-    Option[Frame] {
+fn wire_owner_call[C: send](
+    mut st: WireRow[C],
+    shared: WireShared[C],
+    take input: WireCallInput,
+) -> Option[Frame] {
     let mut pending = take input
     loop {
         let Some(take service) = replace(mut st.service, None) else {
             return None
         }
         let carried = wire_owner_carry(mut st)
-        let Some(AppliedCall(service: take restored, work: take updated, status: take status,
-            ready)) = shared_apply_call(shared,
-            WireCallJob(service: take service, work: take carried, input: take pending)) else {
+        let Some(
+            AppliedCall(service: take restored, work: take updated, status: take status, ready),
+        ) = shared_apply_call(
+            shared,
+            WireCallJob(service: take service, work: take carried, input: take pending),
+        ) else {
             wire_owner_fault(mut st)
             return None
         }
@@ -1636,8 +1948,11 @@ fn wire_owner_call[C: send](mut st: WireRow[C], shared: WireShared[C], take inpu
     }
 }
 
-fn wire_owner_control[C: send](mut st: WireRow[C], op: u8, payload: Box[std.websocket.Control]) ->
-    WireStep {
+fn wire_owner_control[C: send](
+    mut st: WireRow[C],
+    op: u8,
+    payload: Box[std.websocket.Control],
+) -> WireStep {
     wire_grant_read(mut st)
     if st.transport.closing {
         return Again
@@ -1659,8 +1974,10 @@ fn wire_owner_control[C: send](mut st: WireRow[C], op: u8, payload: Box[std.webs
     Go(None)
 }
 
-fn wire_owner_read_closed[C: send](mut st: WireRow[C], payload: Box[std.websocket.Control]) ->
-    WireStep {
+fn wire_owner_read_closed[C: send](
+    mut st: WireRow[C],
+    payload: Box[std.websocket.Control],
+) -> WireStep {
     st.transport.read_closed = true
     if st.transport.write_closed {
         return Stop(Ok(()))
@@ -1684,16 +2001,23 @@ fn wire_owner_read_closed[C: send](mut st: WireRow[C], payload: Box[std.websocke
 
 // After an event: queues its frame, polls the service, and decides the frame to
 // write now, if any.
-fn wire_owner_poll[C: send](mut st: WireRow[C], mut frame: Option[Frame]) -> Result[bool,
-    std.wsock.Error] {
+fn wire_owner_poll[C: send](
+    mut st: WireRow[C],
+    mut frame: Option[Frame],
+) -> Result[bool, std.wsock.Error] {
     if wire_owner_cut(mut st) {
         return Ok(false)
     }
     if !st.transport.closing {
         if option.is_some(frame) {
             let f = option.unwrap(replace(mut frame, None))
-            match wire_queue_external(mut st.work, st.turn.turn_route.c.max_frame,
-                st.turn.turn_route.c.budget, take f, None) {
+            match wire_queue_external(
+                mut st.work,
+                st.turn.turn_route.c.max_frame,
+                st.turn.turn_route.c.budget,
+                take f,
+                None,
+            ) {
                 Ok(()) => {},
                 // A peer that outruns its writer with answers it is owed, pipelined
                 // Latest reads, is refused with a Close, not a dropped transport (§3).
@@ -1702,8 +2026,9 @@ fn wire_owner_poll[C: send](mut st: WireRow[C], mut frame: Option[Frame]) -> Res
             }
         }
         // The output's own side of writability is the step's: its queued frames come first.
-        let open = wire_ready(st.transport.busy) && !st.transport.write_closed && option.is_none(
-            st.turn.output.control)
+        let open = wire_ready(st.transport.busy)
+            && !st.transport.write_closed
+            && option.is_none(st.turn.output.control)
         match wire_owner_job(mut st, None, false, false, Some(open)) {
             Some(WireJobDone(polled: Some(Ok(Some(take f))), ..)) => {
                 frame = Some(take f)
@@ -1722,9 +2047,12 @@ fn wire_owner_poll[C: send](mut st: WireRow[C], mut frame: Option[Frame]) -> Res
         wire_grant_read(mut st);
         st.turn.deferred.held_credit = false
     }
-    if !st.transport.closing && map.len(st.work.state.requests.timers) == 0u64 && wire_ready(
-        st.transport.busy) && list.len(st.work.state.writes.output) == 0u64 && wire_service_ready(
-        st) && list.len(st.turn.deferred.deferred) == 0u64 {
+    if !st.transport.closing
+        && map.len(st.work.state.requests.timers) == 0u64
+        && wire_ready(st.transport.busy)
+        && list.len(st.work.state.writes.output) == 0u64
+        && wire_service_ready(st)
+        && list.len(st.turn.deferred.deferred) == 0u64 {
         if let None = frame {
             if let Some(code) = st.transport.renewing {
                 wire_owner_refuse(mut st, code)
@@ -1737,8 +2065,8 @@ fn wire_owner_poll[C: send](mut st: WireRow[C], mut frame: Option[Frame]) -> Res
 }
 
 fn wire_excess(grant: CallCredit, observed: CreditAmount) -> bool noalloc {
-    int.saturating_sub(grant.calls, observed.calls) > int.widen(grant.share_calls) ||
-        int.saturating_sub(grant.byte_count, observed.byte_count) > grant.share_bytes
+    int.saturating_sub(grant.calls, observed.calls) > int.widen(grant.share_calls)
+        || int.saturating_sub(grant.byte_count, observed.byte_count) > grant.share_bytes
 }
 
 fn wire_clear_reclaim[C: send](mut st: WireRow[C]) noalloc {
@@ -1746,8 +2074,11 @@ fn wire_clear_reclaim[C: send](mut st: WireRow[C]) noalloc {
     st.transport.credit_sent = None
 }
 
-fn wire_credit_sent[C: send](mut st: WireRow[C], mut shared: WireShared[C], take sent: Arc[
-    CreditUpdate]) {
+fn wire_credit_sent[C: send](
+    mut st: WireRow[C],
+    mut shared: WireShared[C],
+    take sent: Arc[CreditUpdate],
+) {
     let elapsed_from = host.mono_ns(st.turn.turn_route.clock)
     let before = replace(mut st.transport.credit_sent, None)
     // Observed spend only increases. A grant already within share when it was
@@ -1778,19 +2109,27 @@ fn wire_credit_sent[C: send](mut st: WireRow[C], mut shared: WireShared[C], take
 
 // Packs and offers the next data frame or the queued control frame, and arms
 // the close alarm once closing.
-fn wire_owner_send[C: send](mut st: WireRow[C], mut shared: WireShared[C], take outgoing: Option[
-    Frame]) -> WireStep waits {
+fn wire_owner_send[C: send](
+    mut st: WireRow[C],
+    mut shared: WireShared[C],
+    take outgoing: Option[Frame],
+) -> WireStep waits {
     let mut data_frame: Option[(Bytes, bool, Option[u64], Option[Arc[CreditUpdate]])] = None
     // Outbound delivery is the second check: nothing reaches the client past expiry.
     let _ = wire_auth_lapsed(mut st)
-    if wire_ready(st.transport.busy) && !st.transport.write_closed && !st.transport.closing &&
-        option.is_none(st.turn.output.control) {
+    if wire_ready(st.transport.busy)
+        && !st.transport.write_closed
+        && !st.transport.closing
+        && option.is_none(st.turn.output.control) {
         let next = match take outgoing {
             Some(take f) => Some(take f),
-            None => if list.len(st.work.state.writes.output) != 0u64 &&
-                st.work.state.writes.output[0u64].external == External {
-                let WireOutput(frame: take f, check: held_check, ..) = list.remove(
-                    mut st.work.state.writes.output, 0u64)
+            None => if list.len(st.work.state.writes.output) != 0u64
+                && st.work.state.writes.output[0u64].external == External {
+                let WireOutput(
+                    frame: take f,
+                    check: held_check,
+                    ..,
+                ) = list.remove(mut st.work.state.writes.output, 0u64)
                 st.work.state.writes.check = held_check
                 Some(take f)
             } else {
@@ -1805,8 +2144,10 @@ fn wire_owner_send[C: send](mut st: WireRow[C], mut shared: WireShared[C], take 
                     _ => None,
                 }
                 if let Some(grant) = relayed {
-                    if !queue_front_output(st.transport.front.output,
-                        Bound(st.transport.front.session, grant.calls, grant.byte_count)) {
+                    if !queue_front_output(
+                        st.transport.front.output,
+                        Bound(st.transport.front.session, grant.calls, grant.byte_count),
+                    ) {
                         return Stop(Ok(()))
                     }
                 }
@@ -1837,8 +2178,13 @@ fn wire_owner_send[C: send](mut st: WireRow[C], mut shared: WireShared[C], take 
                 },
                 Error(Protocol(1013u16)) => {
                     let mut refused: Bytes = list.new()
-                    match std.wsock.encode(mut st.turn.encoder, mut refused, true, 8u8,
-                        wire_close_payload(1013u16)) {
+                    match std.wsock.encode(
+                        mut st.turn.encoder,
+                        mut refused,
+                        true,
+                        8u8,
+                        wire_close_payload(1013u16),
+                    ) {
                         Ok(()) => {
                             st.turn.output.control = Some(take refused)
                         },
@@ -1856,8 +2202,10 @@ fn wire_owner_send[C: send](mut st: WireRow[C], mut shared: WireShared[C], take 
     if st.transport.closing && !st.transport.close_armed {
         let own_close = match st.transport.close_at {
             Some(end) => end,
-            None => std.clock.deadline_after_ms(host.mono_ns(st.turn.turn_route.clock),
-                st.turn.turn_route.c.close_ms),
+            None => std.clock.deadline_after_ms(
+                host.mono_ns(st.turn.turn_route.clock),
+                st.turn.turn_route.c.close_ms,
+            ),
         }
         let deadline = match st.work.state.retained.deadline {
             Some(cut) => if cut < own_close {
@@ -1875,8 +2223,15 @@ fn wire_owner_send[C: send](mut st: WireRow[C], mut shared: WireShared[C], take 
             let frame = wire_open_refusal(why)
             let codec: std.codec.Codec[Frame] = std.codec.of()
             let mut packet: Bytes = list.new()
-            if let Error(e) = std.wsock.encode_with(st.turn.encoder, mut packet, codec, frame,
-                wire_output_size(frame)) {
+            if let Error(
+                e,
+            ) = std.wsock.encode_with(
+                st.turn.encoder,
+                mut packet,
+                codec,
+                frame,
+                wire_output_size(frame),
+            ) {
                 return Stop(Error(e))
             }
             wire_owner_refuse(mut st, 1008u16)
@@ -1895,8 +2250,10 @@ fn wire_owner_send[C: send](mut st: WireRow[C], mut shared: WireShared[C], take 
                     let low: u16 = int.widen(b[3u64])
                     code = (high << 8u16) | low
                 }
-                let told = queue_front_output(st.transport.front.output,
-                    Close(st.transport.front.session, code))
+                let told = queue_front_output(
+                    st.transport.front.output,
+                    Close(st.transport.front.session, code),
+                )
                 st.transport.write_closed = true
                 if !told || st.transport.read_closed {
                     return Stop(Ok(()))
@@ -1909,9 +2266,10 @@ fn wire_owner_send[C: send](mut st: WireRow[C], mut shared: WireShared[C], take 
         if let Some((take packed, welcome, check, take credit)) = take data_frame {
             // The Front learns a grant before the frame that tells the peer of it.
             if let Some(issued) = credit {
-                if !queue_front_output(st.transport.front.output,
-                    Bound(st.transport.front.session, issued.grant.calls,
-                    issued.grant.byte_count)) {
+                if !queue_front_output(
+                    st.transport.front.output,
+                    Bound(st.transport.front.session, issued.grant.calls, issued.grant.byte_count),
+                ) {
                     return Stop(Ok(()))
                 }
             }
@@ -1919,8 +2277,12 @@ fn wire_owner_send[C: send](mut st: WireRow[C], mut shared: WireShared[C], take 
             st.turn.output.room_pass = None
             // The check version travels with the unit; WSent or WDropped clears the copy.
             st.work.state.writes.check = check
-            let unit = wire_unit(st.work, take packed, check,
-                option.is_some(st.turn.output.first_write))
+            let unit = wire_unit(
+                st.work,
+                take packed,
+                check,
+                option.is_some(st.turn.output.first_write),
+            )
             wire_owner_write(mut st, take unit)
             if welcome {
                 st.turn.opening.hello_at = None
@@ -1928,8 +2290,9 @@ fn wire_owner_send[C: send](mut st: WireRow[C], mut shared: WireShared[C], take 
                     std.wsock.hello_accepted(take accepted)
                 }
             }
-        } else if !st.transport.closing && list.len(st.work.state.writes.output) == 0u64 &&
-            wire_room_offer(mut st) {
+        } else if !st.transport.closing
+            && list.len(st.work.state.writes.output) == 0u64
+            && wire_room_offer(mut st) {
             return Again
         }
     }
@@ -1962,8 +2325,18 @@ fn wire_owner_write[C: send](mut st: WireRow[C], take u: WireUnit) waits {
             if list.len(frame) < 2u64 || frame[0u64] != 130u8 {
                 fail("runner: event is not a binary message")
             }
-            st.turn.output.unit = Some(EventOctet(box.new(EventFrame(packet: take frame,
-                instances: take stamps, check: option.unwrap(take check))), take report))
+            st
+                .turn
+                .output
+                .unit = Some(EventOctet(
+                box
+                    .new(EventFrame(
+                    packet: take frame,
+                    instances: take stamps,
+                    check: option.unwrap(take check),
+                )),
+                take report,
+            ))
             wire_hand_unit(mut st, b"\x82", true, dep)
         },
         None => {

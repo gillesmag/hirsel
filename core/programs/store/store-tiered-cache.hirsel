@@ -132,15 +132,19 @@ fn tiered_warm_count(mut pager_cache: TieredCache) {
 // One served frame of a tracked pack.
 fn tiered_warm_hit(mut pager_cache: TieredCache, seq: u64) {
     let era = pager_cache.warm_era
-    let hit = map.update(mut pager_cache.warm, seq, fn(mut pack: WarmPack) {
-        let current = warm_heat(pack, era)
-        pack.heat = if current < WARM_HEAT_MAX {
-            current + 1
-        } else {
-            current
-        }
-        pack.era = era
-    })
+    let hit = map.update(
+        mut pager_cache.warm,
+        seq,
+        fn(mut pack: WarmPack) {
+            let current = warm_heat(pack, era)
+            pack.heat = if current < WARM_HEAT_MAX {
+                current + 1
+            } else {
+                current
+            }
+            pack.era = era
+        },
+    )
     if let Some(()) = hit {
         tiered_warm_count(mut pager_cache)
     }
@@ -161,8 +165,11 @@ fn tiered_warm_place(mut pager_cache: TieredCache, item: pages.HistoryRef, class
             let _ = map.remove(mut pager_cache.warm, seq)
         }
     }
-    map.insert(mut pager_cache.warm, item.seq, WarmPack(item: item, class: class, heat: heat,
-        era: pager_cache.warm_era))
+    map.insert(
+        mut pager_cache.warm,
+        item.seq,
+        WarmPack(item: item, class: class, heat: heat, era: pager_cache.warm_era),
+    )
 }
 
 // A frame of `item` read outside the RAM cache: a tracked pack gains one, a
@@ -240,13 +247,14 @@ pub fn tiered_warm_encode(mut pager_cache: TieredCache) -> Result[Option[Bytes],
 // The rows of a hint body in warm-up order, or None for anything that is
 // not exactly a version 1 hint. Nothing in a row is trusted.
 pub fn tiered_warm_decode(body: Bytes) -> Option[List[WarmPack]] {
-    if list.len(body) != WARM_HINT_BYTES || list.word_le(body, 0) != WARM_MAGIC || list.word_le(
-        body, 8) != 1 {
+    if list.len(body) != WARM_HINT_BYTES
+        || list.word_le(body, 0) != WARM_MAGIC
+        || list.word_le(body, 8) != 1 {
         return None
     }
     let count = list.word_le(body, 16)
-    if count > WARM_PACKS || std.check.xxh3(body, 0, WARM_HINT_BYTES - 8) != list.word_le(body,
-        WARM_HINT_BYTES - 8) {
+    if count > WARM_PACKS
+        || std.check.xxh3(body, 0, WARM_HINT_BYTES - 8) != list.word_le(body, WARM_HINT_BYTES - 8) {
         return None
     }
     let mut rows: List[WarmPack] = list.new()
@@ -260,19 +268,47 @@ pub fn tiered_warm_decode(body: Bytes) -> Option[List[WarmPack]] {
         if (class != 3 && class != 4) || heat == 0 || heat > WARM_HEAT_MAX {
             return None
         }
-        list.push(mut rows, WarmPack(item: pages.HistoryRef(seq: list.word_le(body, at),
-            epoch: list.word_le(body, at + 8), len: list.word_le(body, at + 16),
-            digest: list.word_le(body, at + 24)), class: int.truncate(class), heat: heat, era: 0))
+        list.push(
+            mut rows,
+            WarmPack(
+                item: pages.HistoryRef(
+                    seq: list.word_le(body, at),
+                    epoch: list.word_le(body, at + 8),
+                    len: list.word_le(body, at + 16),
+                    digest: list.word_le(body, at + 24),
+                ),
+                class: int.truncate(class),
+                heat: heat,
+                era: 0,
+            ),
+        )
     }
     Some(take rows)
 }
 
 pub fn new_tiered_cache(shared: u64) -> TieredCache {
-    TieredCache(entries: map.new(), small: tiered_fifo(), main: tiered_fifo(),
-        ghosts: tiered_fifo(), ghost_numbers: map.new(), ghost_next: 1, ghost_limit: shared / 24,
-        overlap: list.new(), reader_grants: list.new(), cached_bytes: 0, small_bytes: 0,
-        overlap_bytes: 0, reader_reserved: 0, shared_bytes: shared, small_limit: shared / 10,
-        warm: map.new(), warm_on: false, warm_era: 0, warm_bumps: 0, warm_mute: false)
+    TieredCache(
+        entries: map.new(),
+        small: tiered_fifo(),
+        main: tiered_fifo(),
+        ghosts: tiered_fifo(),
+        ghost_numbers: map.new(),
+        ghost_next: 1,
+        ghost_limit: shared / 24,
+        overlap: list.new(),
+        reader_grants: list.new(),
+        cached_bytes: 0,
+        small_bytes: 0,
+        overlap_bytes: 0,
+        reader_reserved: 0,
+        shared_bytes: shared,
+        small_limit: shared / 10,
+        warm: map.new(),
+        warm_on: false,
+        warm_era: 0,
+        warm_bumps: 0,
+        warm_mute: false,
+    )
 }
 
 pub fn tiered_cache_key(facts: format.TieredFrameId) -> TieredCacheKey {
@@ -283,17 +319,25 @@ pub fn tiered_frame_charge(frame: format.TieredFrame) -> u64 {
     16 + frame.identity.len
 }
 
-pub fn tiered_cache_lookup(mut pager_cache: TieredCache, path: String,
-    target: format.TieredTarget) -> Result[Option[Arc[format.TieredFrame]], types.Failure] {
+pub fn tiered_cache_lookup(
+    mut pager_cache: TieredCache,
+    path: String,
+    target: format.TieredTarget,
+) -> Result[Option[Arc[format.TieredFrame]], types.Failure] {
     let key = tiered_cache_key(format.tiered_frame_id(target))
-    let found = map.update(mut pager_cache.entries, key, scoped fn(
-        mut cached_entry: TieredCacheEntry) -> Result[Arc[format.TieredFrame], types.Failure] {
-        format.verify_tiered_edge(path, target, cached_entry.frame.identity)?
-        if cached_entry.frequency < 3 {
-            cached_entry.frequency += 1
-        }
-        Ok(arc.share(cached_entry.frame))
-    })
+    let found = map.update(
+        mut pager_cache.entries,
+        key,
+        scoped fn(
+            mut cached_entry: TieredCacheEntry,
+        ) -> Result[Arc[format.TieredFrame], types.Failure] {
+            format.verify_tiered_edge(path, target, cached_entry.frame.identity)?
+            if cached_entry.frequency < 3 {
+                cached_entry.frequency += 1
+            }
+            Ok(arc.share(cached_entry.frame))
+        },
+    )
     match take found {
         Some(Ok(take retained)) => {
             if pager_cache.warm_on {
@@ -394,17 +438,22 @@ pub fn tiered_cache_evict(mut pager_cache: TieredCache) -> Result[bool, Capacity
             pager_cache.small_bytes -= charge
         } else {
             tiered_fifo_remove(mut pager_cache.main)
-            let _ = map.update(mut pager_cache.entries, key, fn(
-                mut cached_entry: TieredCacheEntry) {
-                cached_entry.frequency -= 1
-            })
+            let _ = map.update(
+                mut pager_cache.entries,
+                key,
+                fn(mut cached_entry: TieredCacheEntry) {
+                    cached_entry.frequency -= 1
+                },
+            )
         }
         list.push(mut pager_cache.main.queue, key)
         return Ok(true)
     }
     list.try_reserve(mut pager_cache.overlap, 1)?
-    let TieredCacheEntry(frame: take retired, ..) = option.unwrap(map.remove(
-        mut pager_cache.entries, key))
+    let TieredCacheEntry(
+        frame: take retired,
+        ..,
+    ) = option.unwrap(map.remove(mut pager_cache.entries, key))
     pager_cache.cached_bytes -= charge
     if from_small {
         tiered_fifo_remove(mut pager_cache.small)
@@ -428,8 +477,10 @@ fn tiered_cache_room(mut pager_cache: TieredCache, extra: u64) -> Result[u64, Ca
     tiered_cache_refresh_overlap(mut pager_cache)
     // Unbounded: evicts or demotes one cache entry per round until room or empty.
     loop forever {
-        let available = pager_cache.shared_bytes - pager_cache.reader_reserved -
-            pager_cache.overlap_bytes - pager_cache.cached_bytes
+        let available = pager_cache.shared_bytes -
+            pager_cache.reader_reserved -
+            pager_cache.overlap_bytes -
+            pager_cache.cached_bytes
         if available >= extra || !tiered_cache_evict(mut pager_cache)? {
             return Ok(available)
         }
@@ -463,8 +514,11 @@ pub fn tiered_cache_admit(mut pager_cache: TieredCache, frame: Arc[format.Tiered
         list.push(mut pager_cache.small.queue, key)
     }
     pager_cache.cached_bytes += charge
-    map.insert(mut pager_cache.entries, key, TieredCacheEntry(frame: arc.share(frame),
-        frequency: 0))
+    map.insert(
+        mut pager_cache.entries,
+        key,
+        TieredCacheEntry(frame: arc.share(frame), frequency: 0),
+    )
 }
 
 // STORE-SPEC §13.4: the least pin_bytes a Reader may ask for on a Tiered open.
@@ -477,8 +531,10 @@ pub fn check_reader_pin_bytes(requested: u64) -> Result[(), types.Failure] {
     Ok(())
 }
 
-pub fn tiered_cache_reserve_reader(mut pager_cache: TieredCache, grant: TieredReaderGrant) ->
-    Result[Arc[TieredReaderGrant], types.Failure] {
+pub fn tiered_cache_reserve_reader(
+    mut pager_cache: TieredCache,
+    grant: TieredReaderGrant,
+) -> Result[Arc[TieredReaderGrant], types.Failure] {
     let requested = grant.pin_bytes
     check_reader_pin_bytes(requested)?
     let available = types.capacity(tiered_cache_room(mut pager_cache, requested))?
@@ -486,9 +542,11 @@ pub fn tiered_cache_reserve_reader(mut pager_cache: TieredCache, grant: TieredRe
         return Error(Full(Cache(Capacity(requested: requested, available: available))))
     }
     types.capacity(list.try_reserve(mut pager_cache.reader_grants, 1))?
-    let granted = manifest.disk_allocation(fn() -> Result[Arc[TieredReaderGrant], types.Failure] {
-        Ok(arc.new(grant))
-    })?
+    let granted = manifest.disk_allocation(
+        fn() -> Result[Arc[TieredReaderGrant], types.Failure] {
+            Ok(arc.new(grant))
+        },
+    )?
     pager_cache.reader_reserved += requested
     list.push(mut pager_cache.reader_grants, Some(arc.share(granted)))
     Ok(take granted)

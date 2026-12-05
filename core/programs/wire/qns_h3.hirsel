@@ -22,8 +22,12 @@ fn argument(a: Args, i: u64) -> Option[String] {
     }
 }
 
-fn serve_file(req: std.http.Request, _scratch: Region, mut _out: std.http.Responder, www: Dir) ->
-    Result[std.http.Outcome, std.http.HandlerError] waits {
+fn serve_file(
+    req: std.http.Request,
+    _scratch: Region,
+    mut _out: std.http.Responder,
+    www: Dir,
+) -> Result[std.http.Outcome, std.http.HandlerError] waits {
     let segs = std.http.segments(req)
     if list.len(segs) != 1u64 {
         let reply = std.http.response(404, b"", false)?
@@ -32,8 +36,14 @@ fn serve_file(req: std.http.Request, _scratch: Region, mut _out: std.http.Respon
     let name = segs[0u64]
     match std.dir.stat(www, name) {
         Ok(Stat(kind: File, size, modified_ns, ..)) => {
-            let span = std.http_writer.FileSpan(root: www, path: string.from(name), size,
-                modified_ns, offset: 0u64, length: size)
+            let span = std.http_writer.FileSpan(
+                root: www,
+                path: string.from(name),
+                size,
+                modified_ns,
+                offset: 0u64,
+                length: size,
+            )
             let mut reply = std.http.response_file(200, take span)?
             std.http.header(mut reply, b"content-type", b"application/octet-stream")?
             Ok(Reply(take reply))
@@ -87,19 +97,32 @@ fn edge_from_der(r: Random, clock: Clock, hq: Dir, count: u64) -> Option[runner.
     list.push(mut candidates, string.from("localhost"))
     let mut installed: List[runner.EdgeFeedName] = list.new()
     for host_name in candidates {
-        let row = std.https.Row(name: string.from(host_name), chain: clone(chain),
-            key_wrap: clone(wrapped), kek_gen: 1u32, not_after_ns: 4102444800000000000u64)
+        let row = std.https.Row(
+            name: string.from(host_name),
+            chain: clone(chain),
+            key_wrap: clone(wrapped),
+            kek_gen: 1u32,
+            not_after_ns: 4102444800000000000u64,
+        )
         if let Ok(()) = std.https.install(runner.edge_certificates(e), take row, r, now_ns) {
-            list.push(mut installed,
-                runner.EdgeFeedName(name: string.from(host_name), challenge: TlsAlpn01))
+            list.push(
+                mut installed,
+                runner.EdgeFeedName(name: string.from(host_name), challenge: TlsAlpn01),
+            )
         }
     }
     if list.len(installed) == 0u64 {
         return None
     }
-    let routes: List[runner.EdgeFeedRow] = [
-        runner.EdgeFeedRow(group: "qns", incarnation: 1u64, names: take installed,
-            forward: EdgeFeedHttp("qns", runner.edge_default_routes())),
+    let routes: List[
+        runner.EdgeFeedRow,
+    ] = [
+        runner.EdgeFeedRow(
+            group: "qns",
+            incarnation: 1u64,
+            names: take installed,
+            forward: EdgeFeedHttp("qns", runner.edge_default_routes()),
+        ),
     ]
     if !runner.publish_edge_routes(e, routes) {
         return None
@@ -107,21 +130,55 @@ fn edge_from_der(r: Random, clock: Clock, hq: Dir, count: u64) -> Option[runner.
     Some(take e)
 }
 
-fn run_place(take job: (runner.http_front.Front, Clock, Tasks, Stderr, std.http.Config,
-    std.router.Router[Dir], Dir)) -> Result[(), std.http.ServeError] waits {
+fn run_place(
+    take job: (
+        runner.http_front.Front,
+        Clock,
+        Tasks,
+        Stderr,
+        std.http.Config,
+        std.router.Router[Dir],
+        Dir,
+    ),
+) -> Result[(), std.http.ServeError] waits {
     let (take front, clock, tasks, err, take cfg, take routes, www) = take job
-    std.http.serve(runner.http_front.ingress(take front), clock, tasks, err, take cfg, take routes,
-        www)
+    std.http.serve(
+        runner.http_front.ingress(take front),
+        clock,
+        tasks,
+        err,
+        take cfg,
+        take routes,
+        www,
+    )
 }
 
-fn run_h3(take job: (UdpSocket, runner.Edge, runner.FrontDirectory, runner.EdgeH3Limits, Random,
-    Clock, Tasks)) waits {
+fn run_h3(
+    take job: (
+        UdpSocket,
+        runner.Edge,
+        runner.FrontDirectory,
+        runner.EdgeH3Limits,
+        Random,
+        Clock,
+        Tasks,
+    ),
+) waits {
     let (take sock, take e, take directory, limits, r, clock, tasks) = take job
     runner.serve_edge_h3(take sock, e, directory, limits, None, r, clock, tasks)
 }
 
-pub fn serve(a: Args, n: Net, clock: Clock, r: Random, tasks: Tasks, out: Stdout, err: Stderr,
-    www: Dir, hq: Dir) -> Result[(), ()] waits {
+pub fn serve(
+    a: Args,
+    n: Net,
+    clock: Clock,
+    r: Random,
+    tasks: Tasks,
+    out: Stdout,
+    err: Stderr,
+    www: Dir,
+    hq: Dir,
+) -> Result[(), ()] waits {
     let Some(role) = argument(a, 0u64) else {
         return Error(())
     }
@@ -144,12 +201,18 @@ pub fn serve(a: Args, n: Net, clock: Clock, r: Random, tasks: Tasks, out: Stdout
     cfg.conns_max = 128u64
     cfg.ip_sockets_max = 128u64
     cfg.http_max = 128u64
-    let funding = runner.FrontFunding(frame_limit: 32768u64, row_bytes: 16356u64,
-        group_bytes: 33554432u64, reader_bytes: 262144u64, writer_bytes: 262144u64,
-        service_bytes: 4194304u64)
+    let funding = runner.FrontFunding(
+        frame_limit: 32768u64,
+        row_bytes: 16356u64,
+        group_bytes: 33554432u64,
+        reader_bytes: 262144u64,
+        writer_bytes: 262144u64,
+        service_bytes: 4194304u64,
+    )
     let routing = runner.front_routing(directory, 1u64, Some(clone(b"qns")), HolderRoute)
-    let Ok((take _control, take front, take _owner)) = runner.local_edge_front_routed(tasks, clock,
-        cfg, funding, take routing) else {
+    let Ok(
+        (take _control, take front, take _owner),
+    ) = runner.local_edge_front_routed(tasks, clock, cfg, funding, take routing) else {
         return Error(())
     }
     let mut built: std.router.Builder[Dir] = std.router.builder()
@@ -162,15 +225,24 @@ pub fn serve(a: Args, n: Net, clock: Clock, r: Random, tasks: Tasks, out: Stdout
     let Ok(take routes) = std.router.build(take built) else {
         return Error(())
     }
-    let place = task.spawn(tasks, bytes 67108864u64, (take front, clock, tasks, err, clone(cfg),
-        take routes, www), run_place)
+    let place = task.spawn(
+        tasks,
+        bytes 67108864u64,
+        (take front, clock, tasks, err, clone(cfg), take routes, www),
+        run_place,
+    )
     let addr = if local {
         std.net.localhost(0u16)
     } else {
         std.net.unspecified(443u16)
     }
-    let Ok((take sock, local_addr)) = host.udp_bind(n, addr,
-        UdpOptions(slots: 64u32, slot_bytes: 2048u32, recv_bytes: 0u32, send_bytes: 0u32)) else {
+    let Ok(
+        (take sock, local_addr),
+    ) = host.udp_bind(
+        n,
+        addr,
+        UdpOptions(slots: 64u32, slot_bytes: 2048u32, recv_bytes: 0u32, send_bytes: 0u32),
+    ) else {
         return Error(())
     }
     let mut h3_limits = runner.edge_h3_limits()
@@ -183,8 +255,12 @@ pub fn serve(a: Args, n: Net, clock: Clock, r: Random, tasks: Tasks, out: Stdout
     let Some(h3_bytes) = runner.edge_h3_task_bytes(h3_limits) else {
         return Error(())
     }
-    let serving = task.spawn(tasks, bytes h3_bytes,
-        (take sock, take e, runner.share_directory(directory), h3_limits, r, clock, tasks), run_h3)
+    let serving = task.spawn(
+        tasks,
+        bytes h3_bytes,
+        (take sock, take e, runner.share_directory(directory), h3_limits, r, clock, tasks),
+        run_h3,
+    )
     // Allow serve_edge_h3 to sync certs & routes before advertising readiness.
     host.sleep_until(clock, int.saturating_add(host.mono_ns(clock), 20000000u64))
     let mut ready = string.from("listening ")

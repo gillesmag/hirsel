@@ -106,7 +106,10 @@ pub type State[H: key + shareable, R: key + shareable]: codec {
 /// Launcher, rights-table, and authorization inputs are facts produced by
 /// the trusted shell. A handle input is permitted only after version, cell,
 /// secret, caller, and current grants have been checked at that operation.
-pub type Event[H: key + shareable, R: key + shareable]: codec + send =
+pub type Event[
+    H: key + shareable,
+    R: key + shareable,
+]: codec + send =
     Restart(R, R)
     | LauncherFenced(R, u64)
     | CustodyEmpty(R, u64)
@@ -135,7 +138,10 @@ pub type Event[H: key + shareable, R: key + shareable]: codec + send =
     | Activate(protocol.Checkout[H, R], u64, bool)
     | BoundExhausted
 
-pub type Action[H: key + shareable, R: key + shareable]: codec + send =
+pub type Action[
+    H: key + shareable,
+    R: key + shareable,
+]: codec + send =
     AssumeOwner(DeskOwner[H], H, R, u64, u64)
     | Offer(H, protocol.Offer[H, R])
     | DropOffer(H, protocol.Credit[H, R])
@@ -242,15 +248,26 @@ pub fn keys[H: key + shareable, R: key + shareable](ev: Event[H, R]) -> List[Key
     take out
 }
 
-pub fn init[H: key + shareable, R: key + shareable](take cfg: Config[H], take run: R) -> State[H,
-    R] {
+pub fn init[H: key + shareable, R: key + shareable](
+    take cfg: Config[H],
+    take run: R,
+) -> State[H, R] {
     let mut slots: List[Slot] = list.with_capacity(list.len(cfg.slot_classes))
     for class_id in cfg.slot_classes {
         if class_id >= list.len(cfg.classes) {
             fail("compute slot has no staged class")
         }
-        list.push(mut slots, Slot(serial: 0, generation: 0, owner_epoch: 0, desk_session: 0,
-            warm: false, phase: Free))
+        list.push(
+            mut slots,
+            Slot(
+                serial: 0,
+                generation: 0,
+                owner_epoch: 0,
+                desk_session: 0,
+                warm: false,
+                phase: Free,
+            ),
+        )
     }
     let mut owners: List[Owner[H]] = list.with_capacity(list.len(cfg.owners))
     for desk in cfg.owners {
@@ -258,18 +275,30 @@ pub fn init[H: key + shareable, R: key + shareable](take cfg: Config[H], take ru
     }
     let mut windows: List[u64] = list.with_capacity(list.len(cfg.classes))
     for profile in cfg.classes {
-        if profile.shard >= list.len(owners) || profile.cost.starts == 0 ||
-            profile.warm_cost.starts != 0 || resources.capacity(profile.cost, profile.warm_cost) ==
-            0 {
+        if profile.shard >= list.len(owners)
+            || profile.cost.starts == 0
+            || profile.warm_cost.starts != 0
+            || resources.capacity(profile.cost, profile.warm_cost) == 0 {
             fail("compute class needs a shard, positive start charge and a valid warm vector")
         }
         list.push(mut windows, 0)
     }
     let escrows = initial_escrows(cfg.escrows)
     let pool = cfg.pool
-    State(config: take cfg, run: take run, custody: Closed, serving: false, available: pool,
-        slots: take slots, owners: take owners, windows: take windows, escrows: take escrows,
-        sessions: map.new(), occupied: 0, last_credit: 0)
+    State(
+        config: take cfg,
+        run: take run,
+        custody: Closed,
+        serving: false,
+        available: pool,
+        slots: take slots,
+        owners: take owners,
+        windows: take windows,
+        escrows: take escrows,
+        sessions: map.new(),
+        occupied: 0,
+        last_credit: 0,
+    )
 }
 
 fn initial_escrows(escrows: List[Escrow]) -> Map[u64, EscrowBalance] {
@@ -282,8 +311,16 @@ fn initial_escrows(escrows: List[Escrow]) -> Map[u64, EscrowBalance] {
             Some((id, lowering)) => Applied(id, lowering),
             None => Idle,
         }
-        map.insert(mut balances, escrow.principal, EscrowBalance(assigned: escrow.rights, free: 0,
-            epoch: escrow.epoch, progress: progress))
+        map.insert(
+            mut balances,
+            escrow.principal,
+            EscrowBalance(
+                assigned: escrow.rights,
+                free: 0,
+                epoch: escrow.epoch,
+                progress: progress,
+            ),
+        )
     }
     take balances
 }
@@ -292,13 +329,16 @@ pub fn occupied[H: key + shareable, R: key + shareable](s: State[H, R]) -> u64 n
     s.occupied
 }
 
-pub fn available[H: key + shareable, R: key + shareable](s: State[H, R]) ->
-    resources.Vector noalloc {
+pub fn available[H: key + shareable, R: key + shareable](
+    s: State[H, R],
+) -> resources.Vector noalloc {
     s.available
 }
 
-pub fn class_capacity[H: key + shareable, R: key + shareable](s: State[H, R], class_id: u64) ->
-    u64 {
+pub fn class_capacity[H: key + shareable, R: key + shareable](
+    s: State[H, R],
+    class_id: u64,
+) -> u64 {
     if !s.serving || class_id >= list.len(s.config.classes) {
         return 0
     }
@@ -328,11 +368,19 @@ fn session_of(attempt: protocol.Attempt) -> Session noalloc {
     Session(caller: attempt.caller, principal: attempt.principal, id: attempt.session)
 }
 
-fn credit_at[H: key + shareable, R: key + shareable](s: State[H, R], slot: u64) -> protocol.Credit[
-    H, R] {
+fn credit_at[H: key + shareable, R: key + shareable](
+    s: State[H, R],
+    slot: u64,
+) -> protocol.Credit[H, R] {
     let entry = s.slots[slot]
-    protocol.Credit(host: clone(s.config.host), run: clone(s.run), slot: slot, serial: entry.serial,
-        owner_epoch: entry.owner_epoch, desk_session: entry.desk_session)
+    protocol.Credit(
+        host: clone(s.config.host),
+        run: clone(s.run),
+        slot: slot,
+        serial: entry.serial,
+        owner_epoch: entry.owner_epoch,
+        desk_session: entry.desk_session,
+    )
 }
 
 fn right(escrows: Map[u64, EscrowBalance], principal: u64) -> u64 noalloc {
@@ -342,8 +390,14 @@ fn right(escrows: Map[u64, EscrowBalance], principal: u64) -> u64 noalloc {
     }
 }
 
-fn freeze_decrease[H: key + shareable, R: key + shareable](mut s: State[H, R], principal: u64,
-    lower_epoch: u64, transfer: u64, amount: u64, mut out: List[Action[H, R]]) {
+fn freeze_decrease[H: key + shareable, R: key + shareable](
+    mut s: State[H, R],
+    principal: u64,
+    lower_epoch: u64,
+    transfer: u64,
+    amount: u64,
+    mut out: List[Action[H, R]],
+) {
     if let Some(old) = map.remove(mut s.escrows, principal) {
         let mut balance = take old
         if lower_epoch > balance.epoch && amount > 0 && amount <= balance.assigned {
@@ -352,13 +406,20 @@ fn freeze_decrease[H: key + shareable, R: key + shareable](mut s: State[H, R], p
                 _ => {
                     let held = order.min(balance.free, amount)
                     balance.free -= held
-                    balance.progress = Frozen(Freeze(transfer: transfer, epoch: lower_epoch,
-                        amount: amount, held: held))
+                    balance
+                        .progress = Frozen(Freeze(
+                        transfer: transfer,
+                        epoch: lower_epoch,
+                        amount: amount,
+                        held: held,
+                    ))
                 },
             }
             if let Frozen(frozen) = balance.progress {
-                if frozen.epoch == lower_epoch && frozen.transfer == transfer && frozen.amount ==
-                    amount && frozen.held == amount {
+                if frozen.epoch == lower_epoch
+                    && frozen.transfer == transfer
+                    && frozen.amount == amount
+                    && frozen.held == amount {
                     list.push(mut out, DecreaseFrozen(principal, transfer, lower_epoch))
                 }
             }
@@ -386,8 +447,13 @@ fn return_right(mut balance: EscrowBalance) -> Option[(u64, u64)] noalloc {
 
 // The rights authority signs one successor per table. These events are the
 // worker's durable install receipts, delivered after signature and predecessor checks.
-fn assignment_receipt[H: key + shareable, R: key + shareable](principal: u64, epoch: u64,
-    transfer: u64, lowering: bool, mut out: List[Action[H, R]]) {
+fn assignment_receipt[H: key + shareable, R: key + shareable](
+    principal: u64,
+    epoch: u64,
+    transfer: u64,
+    lowering: bool,
+    mut out: List[Action[H, R]],
+) {
     if lowering {
         list.push(mut out, DecreaseApplied(principal, transfer, epoch))
     } else {
@@ -395,8 +461,15 @@ fn assignment_receipt[H: key + shareable, R: key + shareable](principal: u64, ep
     }
 }
 
-fn commit_assignment[H: key + shareable, R: key + shareable](mut s: State[H, R], principal: u64,
-    epoch: u64, transfer: u64, lowering: bool, amount: u64, mut out: List[Action[H, R]]) {
+fn commit_assignment[H: key + shareable, R: key + shareable](
+    mut s: State[H, R],
+    principal: u64,
+    epoch: u64,
+    transfer: u64,
+    lowering: bool,
+    amount: u64,
+    mut out: List[Action[H, R]],
+) {
     if let Some(old) = map.remove(mut s.escrows, principal) {
         let mut balance = take old
         if epoch == balance.epoch {
@@ -407,8 +480,10 @@ fn commit_assignment[H: key + shareable, R: key + shareable](mut s: State[H, R],
             }
         } else if epoch > balance.epoch {
             let install = if let Frozen(frozen) = balance.progress {
-                if lowering && transfer == frozen.transfer && epoch == frozen.epoch &&
-                    frozen.held == frozen.amount {
+                if lowering
+                    && transfer == frozen.transfer
+                    && epoch == frozen.epoch
+                    && frozen.held == frozen.amount {
                     balance.assigned -= frozen.amount
                     true
                 } else {
@@ -460,8 +535,11 @@ fn stage_stock[H: key + shareable, R: key + shareable](mut s: State[H, R], slot:
     }
 }
 
-fn mint[H: key + shareable, R: key + shareable](mut s: State[H, R], slot: u64, mut out: List[Action[
-    H, R]]) {
+fn mint[H: key + shareable, R: key + shareable](
+    mut s: State[H, R],
+    slot: u64,
+    mut out: List[Action[H, R]],
+) {
     if !s.serving || slot >= list.len(s.slots) {
         return
     }
@@ -476,8 +554,10 @@ fn mint[H: key + shareable, R: key + shareable](mut s: State[H, R], slot: u64, m
     let warm = s.slots[slot].warm
     let cost = hold_cost(profile, warm)
     let generation = s.slots[slot].generation
-    if s.windows[class_id] >= profile.window || resources.capacity(s.available, cost) == 0 ||
-        s.last_credit == 18446744073709551615 || generation == 18446744073709551615 {
+    if s.windows[class_id] >= profile.window
+        || resources.capacity(s.available, cost) == 0
+        || s.last_credit == 18446744073709551615
+        || generation == 18446744073709551615 {
         return
     }
     let mut principals: List[u64] = list.new()
@@ -495,40 +575,68 @@ fn mint[H: key + shareable, R: key + shareable](mut s: State[H, R], slot: u64, m
     s.available = resources.debit(s.available, cost)
     s.windows[class_id] += 1
     s.last_credit += 1
-    s.slots[slot] = Slot(serial: s.last_credit, generation: generation, owner_epoch: epoch,
-        desk_session: owner.desk.session, warm: warm, phase: Offered)
-    let offer = protocol.Offer(credit: credit_at(s, slot), class_id: class_id,
-        principals: take principals)
+    s.slots[
+        slot
+    ] = Slot(
+        serial: s.last_credit,
+        generation: generation,
+        owner_epoch: epoch,
+        desk_session: owner.desk.session,
+        warm: warm,
+        phase: Offered,
+    )
+    let offer = protocol.Offer(
+        credit: credit_at(s, slot),
+        class_id: class_id,
+        principals: take principals,
+    )
     list.push(mut out, Offer(take member, take offer))
 }
 
-fn current[H: key + shareable, R: key + shareable](s: State[H, R], credit: protocol.Credit[H, R]) ->
-    bool noalloc {
-    credit.host == s.config.host && credit.run == s.run && credit.slot < list.len(s.slots) &&
-        credit.serial == s.slots[credit.slot].serial && credit.owner_epoch ==
-        s.slots[credit.slot].owner_epoch && credit.desk_session == s.slots[credit.slot].desk_session
+fn current[H: key + shareable, R: key + shareable](
+    s: State[H, R],
+    credit: protocol.Credit[H, R],
+) -> bool noalloc {
+    credit.host == s.config.host
+        && credit.run == s.run
+        && credit.slot < list.len(s.slots)
+        && credit.serial == s.slots[credit.slot].serial
+        && credit.owner_epoch == s.slots[credit.slot].owner_epoch
+        && credit.desk_session == s.slots[credit.slot].desk_session
 }
 
-fn withdraw[H: key + shareable, R: key + shareable](mut s: State[H, R], slot: u64, mut out: List[
-    Action[H, R]]) {
+fn withdraw[H: key + shareable, R: key + shareable](
+    mut s: State[H, R],
+    slot: u64,
+    mut out: List[Action[H, R]],
+) {
     if let Offered = s.slots[slot].phase {
         let class_id = s.config.slot_classes[slot]
         let profile = s.config.classes[class_id]
-        list.push(mut out, DropOffer(clone(s.owners[profile.shard].desk.member), credit_at(s,
-            slot)))
+        list.push(
+            mut out,
+            DropOffer(clone(s.owners[profile.shard].desk.member), credit_at(s, slot)),
+        )
         release_offer(mut s, slot, class_id, profile)
     }
 }
 
-fn release_offer[H: key + shareable, R: key + shareable](mut s: State[H, R], slot: u64,
-    class_id: u64, profile: Class) noalloc {
+fn release_offer[H: key + shareable, R: key + shareable](
+    mut s: State[H, R],
+    slot: u64,
+    class_id: u64,
+    profile: Class,
+) noalloc {
     s.slots[slot].phase = Free
     s.available = resources.refund(s.available, hold_cost(profile, s.slots[slot].warm))
     s.windows[class_id] -= 1
 }
 
-fn prior_admission[H: key + shareable, R: key + shareable](s: State[H, R], session: Session,
-    attempt: protocol.Attempt) -> Option[protocol.Consumption[H, R]] {
+fn prior_admission[H: key + shareable, R: key + shareable](
+    s: State[H, R],
+    session: Session,
+    attempt: protocol.Attempt,
+) -> Option[protocol.Consumption[H, R]] {
     let Some(old) = map.get(s.sessions, session) else {
         return Some(Refused(LateUnknownId))
     }
@@ -551,9 +659,14 @@ fn prior_admission[H: key + shareable, R: key + shareable](s: State[H, R], sessi
     None
 }
 
-fn admit[H: key + shareable, R: key + shareable](mut s: State[H, R], credit: protocol.Credit[H, R],
-    attempt: protocol.Attempt, retry: protocol.RetryClass, auth: protocol.Authorization,
-    mut out: List[Action[H, R]]) -> protocol.Consumption[H, R] {
+fn admit[H: key + shareable, R: key + shareable](
+    mut s: State[H, R],
+    credit: protocol.Credit[H, R],
+    attempt: protocol.Attempt,
+    retry: protocol.RetryClass,
+    auth: protocol.Authorization,
+    mut out: List[Action[H, R]],
+) -> protocol.Consumption[H, R] {
     let Authenticated(allowed) = auth else {
         return Refused(Denied)
     }
@@ -600,10 +713,18 @@ fn admit[H: key + shareable, R: key + shareable](mut s: State[H, R], credit: pro
     balance.free = unspent - 1
     map.insert(mut s.escrows, attempt.principal, take balance)
     let generation = s.slots[slot].generation + 1
-    let checkout: protocol.Checkout[H, R] = protocol.Checkout(credit: clone(credit),
-        principal: attempt.principal, generation: generation)
-    let cached: Cached[H, R] = Cached(digest: attempt.digest, checkout: clone(checkout),
-        result: Pending)
+    let checkout: protocol.Checkout[
+        H,
+        R,
+    ] = protocol.Checkout(
+        credit: clone(credit),
+        principal: attempt.principal,
+        generation: generation,
+    )
+    let cached: Cached[
+        H,
+        R,
+    ] = Cached(digest: attempt.digest, checkout: clone(checkout), result: Pending)
     let mut row = option.unwrap(map.remove(mut s.sessions, session))
     map.insert(mut row.accepted, attempt.seq, take cached)
     map.insert(mut s.sessions, session, take row)
@@ -616,9 +737,12 @@ fn admit[H: key + shareable, R: key + shareable](mut s: State[H, R], credit: pro
     Pending
 }
 
-fn settle_launch[H: key + shareable, R: key + shareable](mut s: State[H, R],
-    attempt: protocol.Attempt, take result: protocol.Consumption[H, R], mut out: List[Action[H,
-    R]]) {
+fn settle_launch[H: key + shareable, R: key + shareable](
+    mut s: State[H, R],
+    attempt: protocol.Attempt,
+    take result: protocol.Consumption[H, R],
+    mut out: List[Action[H, R]],
+) {
     let session = session_of(attempt)
     if let Some(old) = map.remove(mut s.sessions, session) {
         let mut row = take old
@@ -632,8 +756,11 @@ fn settle_launch[H: key + shareable, R: key + shareable](mut s: State[H, R],
     list.push(mut out, Redeemed(take result))
 }
 
-fn retire_attempts[H: key + shareable, R: key + shareable](mut s: State[H, R], session: Session,
-    floor: u64) {
+fn retire_attempts[H: key + shareable, R: key + shareable](
+    mut s: State[H, R],
+    session: Session,
+    floor: u64,
+) {
     if let Some(old) = map.remove(mut s.sessions, session) {
         let mut row = take old
         if floor > row.floor {
@@ -652,8 +779,10 @@ fn retire_attempts[H: key + shareable, R: key + shareable](mut s: State[H, R], s
     }
 }
 
-fn occupant[H: key + shareable, R: key + shareable](s: State[H, R], checkout: protocol.Checkout[H,
-    R]) -> Option[Occupancy] noalloc {
+fn occupant[H: key + shareable, R: key + shareable](
+    s: State[H, R],
+    checkout: protocol.Checkout[H, R],
+) -> Option[Occupancy] noalloc {
     if let Open = s.custody {} else {
         return None
     }
@@ -669,8 +798,12 @@ fn occupant[H: key + shareable, R: key + shareable](s: State[H, R], checkout: pr
     None
 }
 
-fn handle_fresh[H: key + shareable, R: key + shareable](s: State[H, R], checkout: protocol.Checkout[
-    H, R], principal: u64, permitted: bool) -> bool noalloc {
+fn handle_fresh[H: key + shareable, R: key + shareable](
+    s: State[H, R],
+    checkout: protocol.Checkout[H, R],
+    principal: u64,
+    permitted: bool,
+) -> bool noalloc {
     if !permitted || checkout.principal != principal {
         return false
     }
@@ -684,8 +817,12 @@ fn handle_fresh[H: key + shareable, R: key + shareable](s: State[H, R], checkout
     }
 }
 
-fn return_slot[H: key + shareable, R: key + shareable](mut s: State[H, R], slot: u64,
-    occ: Occupancy, mut out: List[Action[H, R]]) {
+fn return_slot[H: key + shareable, R: key + shareable](
+    mut s: State[H, R],
+    slot: u64,
+    occ: Occupancy,
+    mut out: List[Action[H, R]],
+) {
     let class_id = s.config.slot_classes[slot]
     let cost = s.config.classes[class_id].cost
     if let Starting = occ.phase {
@@ -704,17 +841,30 @@ fn return_slot[H: key + shareable, R: key + shareable](mut s: State[H, R], slot:
     s.occupied -= 1
 }
 
-fn begin_retiring[H: key + shareable, R: key + shareable](mut s: State[H, R],
-    take checkout: protocol.Checkout[H, R], mut occ: Occupancy, mut out: List[Action[H, R]]) {
+fn begin_retiring[H: key + shareable, R: key + shareable](
+    mut s: State[H, R],
+    take checkout: protocol.Checkout[H, R],
+    mut occ: Occupancy,
+    mut out: List[Action[H, R]],
+) {
     occ.phase = Retiring
     s.slots[checkout.credit.slot].phase = Busy(clone(occ))
     list.push(mut out, Reap(take checkout))
 }
 
-fn handoff[H: key + shareable, R: key + shareable](mut s: State[H, R], shard: u64, from: DeskOwner[
-    H], epoch: u64, take to: DeskOwner[H], mut out: List[Action[H, R]]) {
-    if shard >= list.len(s.owners) || from == to || epoch == 18446744073709551615 ||
-        s.owners[shard].epoch != epoch || s.owners[shard].desk != from {
+fn handoff[H: key + shareable, R: key + shareable](
+    mut s: State[H, R],
+    shard: u64,
+    from: DeskOwner[H],
+    epoch: u64,
+    take to: DeskOwner[H],
+    mut out: List[Action[H, R]],
+) {
+    if shard >= list.len(s.owners)
+        || from == to
+        || epoch == 18446744073709551615
+        || s.owners[shard].epoch != epoch
+        || s.owners[shard].desk != from {
         return
     }
     let mut withdrawn: List[u64] = list.new()
@@ -734,8 +884,10 @@ fn handoff[H: key + shareable, R: key + shareable](mut s: State[H, R], shard: u6
     }
 }
 
-fn reset_after_reap[H: key + shareable, R: key + shareable](mut s: State[H, R], mut out: List[
-    Action[H, R]]) {
+fn reset_after_reap[H: key + shareable, R: key + shareable](
+    mut s: State[H, R],
+    mut out: List[Action[H, R]],
+) {
     s.custody = Open
     s.serving = true
     s.available = s.config.pool
@@ -753,8 +905,16 @@ fn reset_after_reap[H: key + shareable, R: key + shareable](mut s: State[H, R], 
     s.occupied = 0
     s.last_credit = 0
     for slot in 0u64 .. list.len(s.slots) {
-        s.slots[slot] = Slot(serial: 0, generation: 0, owner_epoch: 0, desk_session: 0, warm: false,
-            phase: Free)
+        s.slots[
+            slot
+        ] = Slot(
+            serial: 0,
+            generation: 0,
+            owner_epoch: 0,
+            desk_session: 0,
+            warm: false,
+            phase: Free,
+        )
     }
     for class_id in 0u64 .. list.len(s.windows) {
         s.windows[class_id] = 0
@@ -766,8 +926,10 @@ fn reset_after_reap[H: key + shareable, R: key + shareable](mut s: State[H, R], 
     }
 }
 
-pub fn step[H: key + shareable, R: key + shareable](take state: State[H, R], take ev: Event[H,
-    R]) -> (State[H, R], List[Action[H, R]]) {
+pub fn step[H: key + shareable, R: key + shareable](
+    take state: State[H, R],
+    take ev: Event[H, R],
+) -> (State[H, R], List[Action[H, R]]) {
     let mut s = take state
     let mut out: List[Action[H, R]] = list.new()
     match take ev {
@@ -881,14 +1043,18 @@ pub fn step[H: key + shareable, R: key + shareable](take state: State[H, R], tak
             }
         },
         OfferSendRoom(run, shard, desk, epoch) => {
-            if run == s.run && shard < list.len(s.owners) && s.owners[shard].epoch == epoch &&
-                s.owners[shard].desk == desk {
+            if run == s.run
+                && shard < list.len(s.owners)
+                && s.owners[shard].epoch == epoch
+                && s.owners[shard].desk == desk {
                 s.owners[shard].send_blocked = false
             }
         },
         DeskStreamReset(run, shard, desk, epoch) => {
-            if run == s.run && shard < list.len(s.owners) && s.owners[shard].epoch == epoch &&
-                s.owners[shard].desk == desk {
+            if run == s.run
+                && shard < list.len(s.owners)
+                && s.owners[shard].epoch == epoch
+                && s.owners[shard].desk == desk {
                 s.owners[shard].send_blocked = true
                 for slot in 0u64 .. list.len(s.slots) {
                     if let Offered = s.slots[slot].phase {

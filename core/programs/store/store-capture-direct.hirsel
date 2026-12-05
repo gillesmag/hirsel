@@ -1,14 +1,26 @@
-fn capture_directory_event(dir: Dir, id: StoreId, deadline: Option[(Clock, u64)],
-    take event: format.JournalEvent) -> Result[format.JournalEvent, Error] waits {
+fn capture_directory_event(
+    dir: Dir,
+    id: StoreId,
+    deadline: Option[(Clock, u64)],
+    take event: format.JournalEvent,
+) -> Result[format.JournalEvent, Error] waits {
     match take event {
         Commit(take captured) => {
             let mut commit = take captured
             for i in 0u64 .. list.len(commit.data) {
                 let fixed: Option[Arc[format.DirectBlob]] = clone(commit.data[i].direct)
                 if let Some(d) = fixed {
-                    commit.data[i].value = Some(failure_result_from_rep(
-                        manifest.read_directory_direct(dir, store_key_to_rep(id), d, None, true,
-                        deadline))?)
+                    commit.data[i]
+                        .value = Some(
+                        failure_result_from_rep(manifest.read_directory_direct(
+                            dir,
+                            store_key_to_rep(id),
+                            d,
+                            None,
+                            true,
+                            deadline,
+                        ))?,
+                    )
                 }
             }
             Ok(Commit(take commit))
@@ -17,8 +29,13 @@ fn capture_directory_event(dir: Dir, id: StoreId, deadline: Option[(Clock, u64)]
     }
 }
 
-fn capture_fixed_stamps(id: StoreId, mut segments: List[journal.CaptureSegment], torn_tail: bool,
-    limits: types.LimitsRep, deadline: Option[(Clock, u64)]) -> Result[u64, Error] waits {
+fn capture_fixed_stamps(
+    id: StoreId,
+    mut segments: List[journal.CaptureSegment],
+    torn_tail: bool,
+    limits: types.LimitsRep,
+    deadline: Option[(Clock, u64)],
+) -> Result[u64, Error] waits {
     let mut high = 0u64
     for i in 0u64 .. list.len(segments) {
         failure_result_from_rep(format.check_journal_deadline(deadline))?
@@ -32,8 +49,19 @@ fn capture_fixed_stamps(id: StoreId, mut segments: List[journal.CaptureSegment],
         } else {
             durable_end
         }
-        let (fixed, _) = direct_segment_frontier(mut segments[i].file, id, segments[i].seq, limits,
-            durable_end, end, torn, deadline)?
+        let (
+            fixed,
+            _,
+        ) = direct_segment_frontier(
+            mut segments[i].file,
+            id,
+            segments[i].seq,
+            limits,
+            durable_end,
+            end,
+            torn,
+            deadline,
+        )?
         high = order.max(high, fixed)
     }
     Ok(high)
@@ -41,9 +69,17 @@ fn capture_fixed_stamps(id: StoreId, mut segments: List[journal.CaptureSegment],
 
 // All expected failures of I/O and verification propagate unchanged. Only
 // the opener which owns the changed reservation restarts its private replay.
-fn capture_object_event(mut client: s3.Client, prefix: String, id: types.StoreKey, authority: u8,
-    epoch: u64, deadline: u64, take event: format.JournalEvent, domain: core.Cell[u64],
-    mut replay: pager.JournalReplay) -> Result[format.JournalEvent, Error] waits {
+fn capture_object_event(
+    mut client: s3.Client,
+    prefix: String,
+    id: types.StoreKey,
+    authority: u8,
+    epoch: u64,
+    deadline: u64,
+    take event: format.JournalEvent,
+    domain: core.Cell[u64],
+    mut replay: pager.JournalReplay,
+) -> Result[format.JournalEvent, Error] waits {
     match take event {
         Commit(take captured) => {
             let mut commit = take captured
@@ -68,26 +104,43 @@ fn capture_object_event(mut client: s3.Client, prefix: String, id: types.StoreKe
                 if let Some(place) = fixed {
                     let ref = history.direct_history_ref(place)
                     let rel = failure_result_from_rep(history.history_read_key("p-", ref))?
-                    let path = disk_allocation(scoped fn() -> Result[String, Error] {
-                        Ok(host_stream.stream_key(prefix, rel))
-                    })?
-                    let raw = failure_result_from_rep(history.history_read_object(mut client, path,
-                        ref, deadline))?
-                    let frame = failure_result_from_rep(history.verify_group_pack(path, id, place,
-                        raw, authority, epoch))?
-                    commit.data[i].value = Some(failure_result_from_rep(types.copied(list.slice(raw,
-                        frame.payload + 8, frame.end)))?)
+                    let path = disk_allocation(
+                        scoped fn() -> Result[String, Error] {
+                            Ok(host_stream.stream_key(prefix, rel))
+                        },
+                    )?
+                    let raw = failure_result_from_rep(history.history_read_object(
+                        mut client,
+                        path,
+                        ref,
+                        deadline,
+                    ))?
+                    let frame = failure_result_from_rep(history.verify_group_pack(
+                        path,
+                        id,
+                        place,
+                        raw,
+                        authority,
+                        epoch,
+                    ))?
+                    commit.data[i]
+                        .value = Some(
+                        failure_result_from_rep(types
+                            .copied(list.slice(raw, frame.payload + 8, frame.end)))?,
+                    )
                     if let Some(_) = view replay.claim_packs {
-                        failure_result_from_rep(types.capacity(list.try_reserve(mut introductions,
-                            1)))?
+                        failure_result_from_rep(types
+                            .capacity(list.try_reserve(mut introductions, 1)))?
                         list.push(mut introductions, arc.share(place))
                     }
                 }
             }
             if list.len(introductions) != 0 {
                 if let Some(mut claim) = replay.claim_packs {
-                    failure_result_from_rep(manifest.seed_direct_packs(mut claim.disk,
-                        introductions))?
+                    failure_result_from_rep(manifest.seed_direct_packs(
+                        mut claim.disk,
+                        introductions,
+                    ))?
                 }
             }
             Ok(Commit(take commit))
@@ -103,21 +156,36 @@ pub fn open_read_only(d: Dir, c: Clock, input: Opening) -> Result[ReadOnly, Erro
 }
 
 /// Captures the Directory store at a named application pin.
-pub fn open_read_only_pin(d: Dir, c: Clock, input: Opening, name: String) -> Result[ReadOnly,
-    Error] waits {
+pub fn open_read_only_pin(
+    d: Dir,
+    c: Clock,
+    input: Opening,
+    name: String,
+) -> Result[ReadOnly, Error] waits {
     open_read_only_selected(d, c, input, Some(clone(name)))
 }
 
 /// Captures a Preview child Directory (§15.7). `archive` grants range reads
 /// of the parent's archive and nothing else: the capture and its Readers
 /// send GET requests only and write no hold, lease or head.
-pub fn open_read_only_preview(d: Dir, c: Clock, input: Opening, archive: s3.Opener, op_ms: u64) ->
-    Result[ReadOnly, Error] waits {
-    capture_read_only(d, c, None, Some(view archive), op_ms, scoped fn(id: StoreId,
-        limits: types.LimitsRep, quota: u64) -> Result[(u64, u64), Error] {
-        let plan = bind_recorded_directory(input, id, limits, quota)?
-        Ok((plan.resident_limit, plan.lock_poll_ns))
-    })
+pub fn open_read_only_preview(
+    d: Dir,
+    c: Clock,
+    input: Opening,
+    archive: s3.Opener,
+    op_ms: u64,
+) -> Result[ReadOnly, Error] waits {
+    capture_read_only(
+        d,
+        c,
+        None,
+        Some(view archive),
+        op_ms,
+        scoped fn(id: StoreId, limits: types.LimitsRep, quota: u64) -> Result[(u64, u64), Error] {
+            let plan = bind_recorded_directory(input, id, limits, quota)?
+            Ok((plan.resident_limit, plan.lock_poll_ns))
+        },
+    )
 }
 
 /// The mounted point a timeline capture answers at, and a second point of the
@@ -132,13 +200,26 @@ pub type TimelineSelect {
 /// end at the point is `Lost`. With `select.other`, the second Snapshot is the
 /// other point's branch at its version, taken inside the same replay, so the
 /// two may be passed to `changes_page`.
-pub fn open_read_only_timeline(d: Dir, c: Clock, input: Opening, archive: s3.Opener, op_ms: u64,
-    select: TimelineSelect) -> Result[(ReadOnly, Option[Snapshot]), Error] waits {
-    capture_selected(d, c, None, Some(view archive), op_ms, Some(view select), scoped fn(
-        id: StoreId, limits: types.LimitsRep, quota: u64) -> Result[(u64, u64), Error] {
-        let plan = bind_recorded_directory(input, id, limits, quota)?
-        Ok((plan.resident_limit, plan.lock_poll_ns))
-    })
+pub fn open_read_only_timeline(
+    d: Dir,
+    c: Clock,
+    input: Opening,
+    archive: s3.Opener,
+    op_ms: u64,
+    select: TimelineSelect,
+) -> Result[(ReadOnly, Option[Snapshot]), Error] waits {
+    capture_selected(
+        d,
+        c,
+        None,
+        Some(view archive),
+        op_ms,
+        Some(view select),
+        scoped fn(id: StoreId, limits: types.LimitsRep, quota: u64) -> Result[(u64, u64), Error] {
+            let plan = bind_recorded_directory(input, id, limits, quota)?
+            Ok((plan.resident_limit, plan.lock_poll_ns))
+        },
+    )
 }
 
 /// A Directory's StoreId and its archive binding id, 0 when it has none, read from its
@@ -163,17 +244,28 @@ pub fn read_only_opening_at(d: Dir, resident: u64) -> Result[Opening, Error] wai
     let (_, _, take record) = failure_result_from_rep(capture.read_only_manifest(d))?
     let mut settings = default_settings()
     settings.limits = Some(limits_from_rep(record.limits))
-    settings.resident_limit = Some(order.max(order.max(manifest.manifest_account(record),
-        resident), history.MIB))
+    settings
+        .resident_limit = Some(order.max(
+        order.max(manifest.manifest_account(record), resident),
+        history.MIB,
+    ))
     let share = directory_writer_need(settings)
     Ok(writer_opening(Directory, share, settings))
 }
 
 /// The binding id the archive head of `parent` carries now.
-pub fn archive_head_binding(mut src: s3.Client, parent: StoreId, op_ms: u64) -> Result[u64,
-    Error] waits {
-    let Some((head, _)) = failure_result_from_rep(history.archive_head_fetch(mut src,
-        store_key_to_rep(parent), s3.deadline_after_ms(src, op_ms)))? else {
+pub fn archive_head_binding(
+    mut src: s3.Client,
+    parent: StoreId,
+    op_ms: u64,
+) -> Result[u64, Error] waits {
+    let Some(
+        (head, _),
+    ) = failure_result_from_rep(history.archive_head_fetch(
+        mut src,
+        store_key_to_rep(parent),
+        s3.deadline_after_ms(src, op_ms),
+    ))? else {
         return Error(NotFound)
     }
     Ok(head.binding_id)
@@ -184,9 +276,12 @@ pub fn archive_head_binding(mut src: s3.Client, parent: StoreId, op_ms: u64) -> 
 pub fn timeline_shared(a: RestorePoint, b: RestorePoint) -> bool {
     let x = a.token.boundary
     let y = b.token.boundary
-    a.branch == b.branch && a.token.parent == b.token.parent && a.token.binding_id ==
-        b.token.binding_id && x.source_kind == y.source_kind && x.base_ordinal == y.base_ordinal &&
-        x.base_digest == y.base_digest
+    a.branch == b.branch
+        && a.token.parent == b.token.parent
+        && a.token.binding_id == b.token.binding_id
+        && x.source_kind == y.source_kind
+        && x.base_ordinal == y.base_ordinal
+        && x.base_digest == y.base_digest
 }
 
 /// Whether `a`'s boundary is at or after `b`'s in their shared replay.
@@ -196,59 +291,103 @@ pub fn timeline_reaches(a: RestorePoint, b: RestorePoint) -> bool {
     x.unit > y.unit || (x.unit == y.unit && x.frame_end >= y.frame_end)
 }
 
-fn open_read_only_selected(d: Dir, c: Clock, input: Opening, take selection: Option[String]) ->
-    Result[ReadOnly, Error] waits {
-    capture_read_only(d, c, take selection, None, 0, scoped fn(id: StoreId, limits: types.LimitsRep,
-        quota: u64) -> Result[(u64, u64), Error] {
-        let plan = bind_recorded_directory(input, id, limits, quota)?
-        Ok((plan.resident_limit, plan.lock_poll_ns))
-    })
+fn open_read_only_selected(
+    d: Dir,
+    c: Clock,
+    input: Opening,
+    take selection: Option[String],
+) -> Result[ReadOnly, Error] waits {
+    capture_read_only(
+        d,
+        c,
+        take selection,
+        None,
+        0,
+        scoped fn(id: StoreId, limits: types.LimitsRep, quota: u64) -> Result[(u64, u64), Error] {
+            let plan = bind_recorded_directory(input, id, limits, quota)?
+            Ok((plan.resident_limit, plan.lock_poll_ns))
+        },
+    )
 }
 
 fn open_read_only_funded(d: Dir, c: Clock, options: OpenPlan) -> Result[ReadOnly, Error] waits {
     read_only_funded(d, c, options, None, 0)
 }
 
-fn open_read_only_preview_funded(d: Dir, c: Clock, options: OpenPlan, archive: s3.Opener,
-    op_ms: u64) -> Result[ReadOnly, Error] waits {
+fn open_read_only_preview_funded(
+    d: Dir,
+    c: Clock,
+    options: OpenPlan,
+    archive: s3.Opener,
+    op_ms: u64,
+) -> Result[ReadOnly, Error] waits {
     read_only_funded(d, c, options, Some(view archive), op_ms)
 }
 
-fn read_only_funded(d: Dir, c: Clock, options: OpenPlan, archive: Option[View[s3.Opener]],
-    op_ms: u64) -> Result[ReadOnly, Error] waits {
+fn read_only_funded(
+    d: Dir,
+    c: Clock,
+    options: OpenPlan,
+    archive: Option[View[s3.Opener]],
+    op_ms: u64,
+) -> Result[ReadOnly, Error] waits {
     if let Bucket(_) = options.authority {
         return Error(Unsupported(1))
     }
-    failure_result_from_rep(object_writer.open_checks(options.group_commits, options.group_bytes,
-        optional_limits_to_rep(options.limits)))?
-    capture_read_only(d, c, None, archive, op_ms, scoped fn(id: StoreId, limits: types.LimitsRep,
-        quota: u64) -> Result[(u64, u64), Error] {
-        failure_result_from_rep(manifest.check_expected_store(optional_store_key_to_rep(
-            options.expect), store_key_to_rep(id)))?
-        check_recorded_open_limits(options, limits, quota)?
-        Ok((options.resident_limit, options.lock_poll_ns))
-    })
+    failure_result_from_rep(object_writer.open_checks(
+        options.group_commits,
+        options.group_bytes,
+        optional_limits_to_rep(options.limits),
+    ))?
+    capture_read_only(
+        d,
+        c,
+        None,
+        archive,
+        op_ms,
+        scoped fn(id: StoreId, limits: types.LimitsRep, quota: u64) -> Result[(u64, u64), Error] {
+            failure_result_from_rep(manifest.check_expected_store(
+                optional_store_key_to_rep(options.expect),
+                store_key_to_rep(id),
+            ))?
+            check_recorded_open_limits(options, limits, quota)?
+            Ok((options.resident_limit, options.lock_poll_ns))
+        },
+    )
 }
 
 // A Tiered store is captured like any other (§3.3b): its Cold pages stay
 // Cold, and the capture keeps the identity of the MANIFEST it read so that a
 // Reader can decide each Cold result against the directory (§13.5).
-fn capture_read_only(d: Dir, c: Clock, take selection: Option[String], archive: Option[View[
-    s3.Opener]], op_ms: u64, fund: scoped fn(StoreId, types.LimitsRep, u64) -> Result[(u64, u64),
-    Error]) -> Result[ReadOnly, Error] waits {
+fn capture_read_only(
+    d: Dir,
+    c: Clock,
+    take selection: Option[String],
+    archive: Option[View[s3.Opener]],
+    op_ms: u64,
+    fund: scoped fn(StoreId, types.LimitsRep, u64) -> Result[(u64, u64), Error],
+) -> Result[ReadOnly, Error] waits {
     let (take captured, _) = capture_selected(d, c, take selection, archive, op_ms, None, fund)?
     Ok(take captured)
 }
 
-fn capture_selected(d: Dir, c: Clock, take selection: Option[String], archive: Option[View[
-    s3.Opener]], op_ms: u64, timeline: Option[View[TimelineSelect]], fund: scoped fn(StoreId,
-    types.LimitsRep, u64) -> Result[(u64, u64), Error]) -> Result[(ReadOnly, Option[Snapshot]),
-    Error] waits {
+fn capture_selected(
+    d: Dir,
+    c: Clock,
+    take selection: Option[String],
+    archive: Option[View[s3.Opener]],
+    op_ms: u64,
+    timeline: Option[View[TimelineSelect]],
+    fund: scoped fn(StoreId, types.LimitsRep, u64) -> Result[(u64, u64), Error],
+) -> Result[(ReadOnly, Option[Snapshot]), Error] waits {
     let mut restarted = false
     // Unbounded: restarts while the MANIFEST changes under capture.
     loop forever {
-        let (take raw, store, take page_record) = failure_result_from_rep(
-            capture.read_only_manifest(d))?
+        let (
+            take raw,
+            store,
+            take page_record,
+        ) = failure_result_from_rep(capture.read_only_manifest(d))?
         let id = store_key_from_rep(store)
         let (allowance, poll_ns) = fund(id, page_record.limits, page_record.streams_max)?
         let held: Option[pager.PreviewRead] = match archive {
@@ -280,23 +419,39 @@ fn capture_selected(d: Dir, c: Clock, take selection: Option[String], archive: O
             Some(_) => page_record.origin,
             None => None,
         }
-        let candidate = failure_result_from_rep(journal.capture_walk(d, store_key_to_rep(id),
-            page_record.first_live, restarted))?
+        let candidate = failure_result_from_rep(journal.capture_walk(
+            d,
+            store_key_to_rep(id),
+            page_record.first_live,
+            restarted,
+        ))?
         let Some(take selected) = take candidate else {
             restarted = true
             continue
         }
         let mut walk = take selected
-        failure_result_from_rep(journal.capture_fence(d, c, 18446744073709551615u64, poll_ns,
-            mut walk))?
+        failure_result_from_rep(journal.capture_fence(
+            d,
+            c,
+            18446744073709551615u64,
+            poll_ns,
+            mut walk,
+        ))?
         failure_result_from_rep(manifest.disk_io(host.sync_dir(d)))?
         if failure_result_from_rep(manifest.read_page_manifest_bytes(d))? != raw {
             restarted = false
             continue
         }
         let none = manifest.new_page_locations()
-        let validated = walk_directory_preview(d, id, take page_record, true, false,
-            manifest.SettledPacks(below: 0, locations: view none), preview)?
+        let validated = walk_directory_preview(
+            d,
+            id,
+            take page_record,
+            true,
+            false,
+            manifest.SettledPacks(below: 0, locations: view none),
+            preview,
+        )?
         let mut initial = read_only_checkpoint(take validated, Some((store, std.sha256.hash(raw))))?
         initial.immutable = true
         if let Some(select) = timeline {
@@ -310,14 +465,21 @@ fn capture_selected(d: Dir, c: Clock, take selection: Option[String], archive: O
             continue
         }
         let replay = (take captured)?
-        failure_result_from_rep(catalog.over_ceiling(failure_result_from_rep(
-            journal.journal_account(replay))?, allowance))?
+        failure_result_from_rep(catalog.over_ceiling(
+            failure_result_from_rep(journal.journal_account(replay))?,
+            allowance,
+        ))?
         if let Some(source) = preview {
             failure_result_from_rep(pager.preview_recheck(source))?
         }
         let Some(select) = timeline else {
-            let inner = failure_result_from_rep(read.read_only_state(store, replay, take selection,
-                d, origin))?
+            let inner = failure_result_from_rep(read.read_only_state(
+                store,
+                replay,
+                take selection,
+                d,
+                origin,
+            ))?
             return Ok((ReadOnly(inner: take inner), None))
         }
         let point = view select.point
@@ -325,8 +487,13 @@ fn capture_selected(d: Dir, c: Clock, take selection: Option[String], archive: O
         if main.head != point.main_version || main.at != point.main_at {
             return Error(Lost)
         }
-        let inner = failure_result_from_rep(read.read_only_branch_state(store, replay, point.branch,
-            d, origin))?
+        let inner = failure_result_from_rep(read.read_only_branch_state(
+            store,
+            replay,
+            point.branch,
+            d,
+            origin,
+        ))?
         let (_, head, _) = read.read_only_identity(inner)
         if head != point.version || read.read_only_at(inner) != point.at {
             return Error(Lost)
@@ -340,38 +507,75 @@ fn capture_selected(d: Dir, c: Clock, take selection: Option[String], archive: O
                 if marked.at != other.at {
                     return Error(Lost)
                 }
-                Some(Snapshot(domain: 0, clock: None, lease: None, store: id, open: 0,
-                    branch: other.branch, head: other.version, roots: pages.share_roots(
-                    marked.roots), watermark: failure_result_from_rep(catalog.stamp_after(
-                    marked.next_node))?, bases: pages.share_tail_bases(marked.bases)))
+                Some(Snapshot(
+                    domain: 0,
+                    clock: None,
+                    lease: None,
+                    store: id,
+                    open: 0,
+                    branch: other.branch,
+                    head: other.version,
+                    roots: pages.share_roots(marked.roots),
+                    watermark: failure_result_from_rep(catalog.stamp_after(marked.next_node))?,
+                    bases: pages.share_tail_bases(marked.bases),
+                ))
             },
         }
         return Ok((ReadOnly(inner: take inner), take base))
     }
 }
 
-fn direct_segment_frontier(mut file: HostFile, id: StoreId, seq: u64, limits: types.LimitsRep,
-    durable_end: u64, end: u64, torn: bool, deadline: Option[(Clock, u64)]) -> Result[(u64, u64),
-    Error] waits {
+fn direct_segment_frontier(
+    mut file: HostFile,
+    id: StoreId,
+    seq: u64,
+    limits: types.LimitsRep,
+    durable_end: u64,
+    end: u64,
+    torn: bool,
+    deadline: Option[(Clock, u64)],
+) -> Result[(u64, u64), Error] waits {
     let mut high = (0u64, 0u64)
-    let _ = failure_result_from_rep(capture.capture_scan_frames(mut file, store_key_to_rep(id), seq,
-        limits, durable_end, end, torn, KeepCommit, deadline, mut high, scoped fn(mut water: (u64,
-        u64), path: String, _at: u64, _kind: u16, raw: Bytes) -> Result[(), types.Failure] {
-        format.check_journal_deadline(deadline)?
-        let mut ops = format.capture_data_ops(path, raw)?
-        // Unbounded: walks a cursor until its rows run out.
-        while let Some(op) = format.capture_next_op(path, raw, limits.value, mut ops)? forever {
-            if let CaptureDirect(_, _, _, place) = op {
-                water = (order.max(water.0, place.stamp), order.max(water.1, place.pack))
+    let _ = failure_result_from_rep(capture.capture_scan_frames(
+        mut file,
+        store_key_to_rep(id),
+        seq,
+        limits,
+        durable_end,
+        end,
+        torn,
+        KeepCommit,
+        deadline,
+        mut high,
+        scoped fn(
+            mut water: (u64, u64),
+            path: String,
+            _at: u64,
+            _kind: u16,
+            raw: Bytes,
+        ) -> Result[(), types.Failure] {
+            format.check_journal_deadline(deadline)?
+            let mut ops = format.capture_data_ops(path, raw)?
+            // Unbounded: walks a cursor until its rows run out.
+            while let Some(op) = format.capture_next_op(path, raw, limits.value, mut ops)? forever {
+                if let CaptureDirect(_, _, _, place) = op {
+                    water = (order.max(water.0, place.stamp), order.max(water.1, place.pack))
+                }
             }
-        }
-        Ok(())
-    }))?
+            Ok(())
+        },
+    ))?
     Ok(high)
 }
 
-fn export_direct_frontier(d: Dir, id: StoreId, first: u64, terminal: u64, limit: u64,
-    limits: types.LimitsRep) -> Result[(u64, u64), Error] waits {
+fn export_direct_frontier(
+    d: Dir,
+    id: StoreId,
+    first: u64,
+    terminal: u64,
+    limit: u64,
+    limits: types.LimitsRep,
+) -> Result[(u64, u64), Error] waits {
     let mut high = (0u64, 0u64)
     let mut seq = first
     loop limit int.saturating_sub(terminal, seq) + 1 {
@@ -379,15 +583,23 @@ fn export_direct_frontier(d: Dir, id: StoreId, first: u64, terminal: u64, limit:
         let end = if seq == terminal {
             limit
         } else {
-            let Some(header) = failure_result_from_rep(manifest.journal_header(d, store_key_to_rep(
-                id), seq + 1, None))? else {
+            let Some(
+                header,
+            ) = failure_result_from_rep(manifest.journal_header(
+                d,
+                store_key_to_rep(id),
+                seq + 1,
+                None,
+            ))? else {
                 return Error(failure_from_rep(format.disk_fault(path, 0, Header)))
             }
             header.prev_end
         }
         let mut file = host.open(d, path, Read) ?=> Io
-        let (fixed, pack) = direct_segment_frontier(mut file, id, seq, limits, end, end, false,
-            None)?
+        let (
+            fixed,
+            pack,
+        ) = direct_segment_frontier(mut file, id, seq, limits, end, end, false, None)?
         host.close(take file) ?=> Io
         high = (order.max(high.0, fixed), order.max(high.1, pack))
         if seq == terminal {
@@ -397,18 +609,32 @@ fn export_direct_frontier(d: Dir, id: StoreId, first: u64, terminal: u64, limit:
     }
 }
 
-fn seed_claim_snapshots(replay: pager.JournalReplay, mut state: pages.State,
-    mut tiered: pager.DiskPagerState) -> Result[(), Error] {
+fn seed_claim_snapshots(
+    replay: pager.JournalReplay,
+    mut state: pages.State,
+    mut tiered: pager.DiskPagerState,
+) -> Result[(), Error] {
     let Some(claim) = view replay.claim_packs else {
         return Ok(())
     }
-    seed_direct_snapshots(claim.disk, claim.checkpoint, claim.generation, replay.next_node,
-        mut state, mut tiered)
+    seed_direct_snapshots(
+        claim.disk,
+        claim.checkpoint,
+        claim.generation,
+        replay.next_node,
+        mut state,
+        mut tiered,
+    )
 }
 
-fn seed_direct_snapshots(disk: manifest.PackDiskState, checkpoint_inventory: Option[Arc[
-    pages.TieredReadInventory]], generation: u64, next_node: u64, mut state: pages.State,
-    mut tiered: pager.DiskPagerState) -> Result[(), Error] {
+fn seed_direct_snapshots(
+    disk: manifest.PackDiskState,
+    checkpoint_inventory: Option[Arc[pages.TieredReadInventory]],
+    generation: u64,
+    next_node: u64,
+    mut state: pages.State,
+    mut tiered: pager.DiskPagerState,
+) -> Result[(), Error] {
     let direct = manifest.direct_packs(disk)
     if std.omap.len(direct.rows.values) == 0 {
         return Ok(())
@@ -424,35 +650,44 @@ fn seed_direct_snapshots(disk: manifest.PackDiskState, checkpoint_inventory: Opt
         let (take revised, _) = std.omap.insert_owned(mut ids, take packs, seq, clone(row.pack))
         packs = take revised
     }
-    let lease = arc.new(pages.TieredReadInventory(checkpoint: match checkpoint_inventory {
-        Some(base) => base.checkpoint,
-        None => None
-    }, directory: match checkpoint_inventory {
-        Some(base) => base.directory,
-        None => None
-    }, packs: take packs, generation, next_stamp: failure_result_from_rep(catalog.stamp_after(
-        next_node))?))
+    let lease = arc.new(pages.TieredReadInventory(
+        checkpoint: match checkpoint_inventory {
+            Some(base) => base.checkpoint,
+            None => None
+        },
+        directory: match checkpoint_inventory {
+            Some(base) => base.directory,
+            None => None
+        },
+        packs: take packs,
+        generation,
+        next_stamp: failure_result_from_rep(catalog.stamp_after(next_node))?,
+    ))
     failure_result_from_rep(pager.reserve_direct_lease(mut tiered))?
     pager.hold_direct_lease(mut tiered, lease)
     for i in 0u64 .. list.len(state.tips) {
-        if pages.needs_read_inventory(state.tips[i].roots.collections.root, scoped fn(seq: u64) ->
-            bool {
-            if let Some(row) = std.omap.get(lease.packs, seq) {
-                return row.inventory.class == 4
-            }
-            false
-        }) {
+        if pages.needs_read_inventory(
+            state.tips[i].roots.collections.root,
+            scoped fn(seq: u64) -> bool {
+                if let Some(row) = std.omap.get(lease.packs, seq) {
+                    return row.inventory.class == 4
+                }
+                false
+            },
+        ) {
             state.tips[i].roots.collections.paging = Some(arc.share(lease))
         }
     }
     for i in 0u64 .. list.len(state.pins) {
-        if pages.needs_read_inventory(state.pins[i].roots.collections.root, scoped fn(seq: u64) ->
-            bool {
-            if let Some(row) = std.omap.get(lease.packs, seq) {
-                return row.inventory.class == 4
-            }
-            false
-        }) {
+        if pages.needs_read_inventory(
+            state.pins[i].roots.collections.root,
+            scoped fn(seq: u64) -> bool {
+                if let Some(row) = std.omap.get(lease.packs, seq) {
+                    return row.inventory.class == 4
+                }
+                false
+            },
+        ) {
             state.pins[i].roots.collections.paging = Some(arc.share(lease))
         }
     }

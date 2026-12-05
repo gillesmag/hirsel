@@ -10,7 +10,11 @@ pub fn attack(seed: u64) -> Bytes {
         list.get(local, 0)
     }
     match dangling {
-        Some(v) => if v == seed { b"read-freed" } else { b"read-other" },
+        Some(v) => if v == seed {
+            b"read-freed"
+        } else {
+            b"read-other"
+        },
         None => b"none"
     }
 }

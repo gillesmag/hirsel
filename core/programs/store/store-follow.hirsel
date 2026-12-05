@@ -8,8 +8,11 @@ fn directory_journal(db: Db) -> bool {
     }
 }
 
-fn prepare_directory_publication[R, A](mut db: Db, i: u64, take admitted: AdmittedDraft[R, A]) ->
-    Result[AdmittedDraft[R, A], Error] {
+fn prepare_directory_publication[R, A](
+    mut db: Db,
+    i: u64,
+    take admitted: AdmittedDraft[R, A],
+) -> Result[AdmittedDraft[R, A], Error] {
     if !directory_journal(db) {
         return Ok(take admitted)
     }
@@ -51,10 +54,13 @@ fn record_commit_follower(mut db: Db, take publication: CommitPublication) {
         UpdateUnsealed(slot, take root) => {
             let mut captured = Some(take root)
             if let Some(mut pending) = db.followers[slot].unsealed {
-                let _ = option.unwrap(arc.with_unique(mut pending, scoped fn(
-                    mut view_root: Snapshot) {
-                    view_root = option.unwrap(replace(mut captured, None))
-                }))
+                let _ = option
+                    .unwrap(arc.with_unique(
+                    mut pending,
+                    scoped fn(mut view_root: Snapshot) {
+                        view_root = option.unwrap(replace(mut captured, None))
+                    },
+                ))
             } else {
                 fail("store: missing unsealed follower root")
             }
@@ -91,10 +97,12 @@ fn publish_acknowledged_followers(mut registered: List[BranchFollower], sequence
         }
         if let Some(i) = final_slot {
             let root = arc.share(registered[slot].journal[i].1)
-            std.list.retain(mut registered[slot].journal, scoped fn(queued: (u64, Arc[Snapshot])) ->
-                bool {
-                queued.0 > sequence
-            })
+            std.list.retain(
+                mut registered[slot].journal,
+                scoped fn(queued: (u64, Arc[Snapshot])) -> bool {
+                    queued.0 > sequence
+                },
+            )
             latest.publish(registered[slot].latest, take root)
         }
     }

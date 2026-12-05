@@ -22,8 +22,14 @@ type TxReadHandles: shareable + send {
 fn tx_read_handles(mut db: Db, mode: Mode) -> Result[TxReadHandles, Error] waits {
     let mut d = declare(db, mode)?
     let mut declared = declare_table(mut d, "rows", std.codec.key_u64(), std.codec.of_u64())?
-    let ix = index(mut d, mut declared, "i", Many, code.describe(tx_read_bucket),
-        std.codec.key_u64())?
+    let ix = index(
+        mut d,
+        mut declared,
+        "i",
+        Many,
+        code.describe(tx_read_bucket),
+        std.codec.key_u64(),
+    )?
     let rows = finish(mut d, take declared)?
     let declared_plain = declare_table(mut d, "plain", std.codec.key_u64(), std.codec.of_u64())?
     let plain = finish(mut d, take declared_plain)?
@@ -34,27 +40,48 @@ fn tx_read_handles(mut db: Db, mode: Mode) -> Result[TxReadHandles, Error] waits
 // A 600-row table with a bucket index. `set_residency` moves the table and
 // the index each to its own residency, and the cut emits every Tiered one
 // Cold into class-3 packs. The "plain" table stays Memory.
-fn tx_read_fixture(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64, rows_tiered: bool,
-    ix_tiered: bool) -> Result[(), Error] waits {
-    let mut db = open_funded(tasks, d, c, r, l70_source_plan(l70_open_options(floor)?, 2048 +
-        TX_READ_ROWS * 256))?
+fn tx_read_fixture(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    floor: u64,
+    rows_tiered: bool,
+    ix_tiered: bool,
+) -> Result[(), Error] waits {
+    let mut db = open_funded(
+        tasks,
+        d,
+        c,
+        r,
+        l70_source_plan(l70_open_options(floor)?, 2048 + TX_READ_ROWS * 256),
+    )?
     let handles = tx_read_handles(mut db, Migrate)?
-    let Committed(_) = run(mut db, None, copy_env(handles), fn(mut tx: Tx, env: TxReadHandles) ->
-        Result[(), Error] {
-        for key in 0u64 .. TX_READ_ROWS {
-            put(mut tx, env.rows, key, key)?
-        }
-        for key in 0u64 .. 3 {
-            put(mut tx, env.plain, key, key + 100)?
-        }
-        Ok(())
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        None,
+        copy_env(handles),
+        fn(mut tx: Tx, env: TxReadHandles) -> Result[(), Error] {
+            for key in 0u64 .. TX_READ_ROWS {
+                put(mut tx, env.rows, key, key)?
+            }
+            for key in 0u64 .. 3 {
+                put(mut tx, env.plain, key, key + 100)?
+            }
+            Ok(())
+        },
+    )? else {
         fail("Tx reads: fixture puts commit")
     }
-    for id in[handles.rows.id, handles.ix.id] {
-        let Some((root, _)) = page_layout.collection_entry(pages.holder_heads(
-            db.holders)[0u64].roots.collections.root, failure_result_from_rep(catalog.prefix(
-            id))?) else {
+    for id in [handles.rows.id, handles.ix.id] {
+        let Some(
+            (root, _),
+        ) = page_layout.collection_entry(
+            pages.holder_heads(db.holders)[0u64].roots.collections.root,
+            failure_result_from_rep(catalog.prefix(id))?,
+        ) else {
             fail("Tx reads: the fixture has its table and index")
         }
         if page_layout.level(page_layout.image_of(root)) == 0 {
@@ -82,11 +109,15 @@ fn tx_read_mode(tiered: bool) -> page_descriptor.Residency {
 
 // Each side keeps the residency the fixture gave it; nothing reclassifies
 // it at open (L98 (c)).
-fn tx_read_modes(db: Db, handles: TxReadHandles, rows_tiered: bool, ix_tiered: bool) -> Result[(),
-    Error] {
-    if residency_mode(db, handles.rows.id)? != (TableCollection, tx_read_mode(rows_tiered)) ||
-        residency_mode(db, handles.ix.id)? != (IndexCollection, tx_read_mode(ix_tiered)) ||
-        residency_mode(db, handles.plain.id)? != (TableCollection, ResidentMemory) {
+fn tx_read_modes(
+    db: Db,
+    handles: TxReadHandles,
+    rows_tiered: bool,
+    ix_tiered: bool,
+) -> Result[(), Error] {
+    if residency_mode(db, handles.rows.id)? != (TableCollection, tx_read_mode(rows_tiered))
+        || residency_mode(db, handles.ix.id)? != (IndexCollection, tx_read_mode(ix_tiered))
+        || residency_mode(db, handles.plain.id)? != (TableCollection, ResidentMemory) {
         fail("L98 (c): a collection's residency changed without set_residency")
     }
     Ok(())
@@ -243,10 +274,16 @@ fn tx_read_check(tx: Tx, env: TxReadHandles, edited: bool) -> Result[u64, Error]
 }
 
 fn tx_read_run(mut db: Db, handles: TxReadHandles) -> Result[(), Error] waits {
-    let Committed(done) = run(mut db, Some(10000000), copy_env(handles), fn(mut tx: Tx,
-        env: TxReadHandles) -> Result[u64, Error] {
-        tx_read_check(tx, env, true)
-    })? else {
+    let Committed(
+        done,
+    ) = run(
+        mut db,
+        Some(10000000),
+        copy_env(handles),
+        fn(mut tx: Tx, env: TxReadHandles) -> Result[u64, Error] {
+            tx_read_check(tx, env, true)
+        },
+    )? else {
         fail("Tx reads: the read call commits")
     }
     if done.value != 0 {
@@ -255,13 +292,24 @@ fn tx_read_run(mut db: Db, handles: TxReadHandles) -> Result[(), Error] waits {
     Ok(())
 }
 
-fn tx_read_look(db: Db, s: Snapshot, handles: TxReadHandles, edited: bool) -> Result[(),
-    Error] waits {
+fn tx_read_look(
+    db: Db,
+    s: Snapshot,
+    handles: TxReadHandles,
+    edited: bool,
+) -> Result[(), Error] waits {
     let read_handle = reader(db, READER_PIN_MIN)?
-    let Seen(seen) = look(read_handle, s, Some(10000000), (copy_env(handles), edited), fn(tx: Tx,
-        env: (TxReadHandles, bool)) -> Result[u64, Error] {
-        tx_read_check(tx, env.0, env.1)
-    })? else {
+    let Seen(
+        seen,
+    ) = look(
+        read_handle,
+        s,
+        Some(10000000),
+        (copy_env(handles), edited),
+        fn(tx: Tx, env: (TxReadHandles, bool)) -> Result[u64, Error] {
+            tx_read_check(tx, env.0, env.1)
+        },
+    )? else {
         fail("Tx reads: the look runs")
     }
     let Ok(0) = view seen.value else {
@@ -283,8 +331,15 @@ fn tx_read_look_head(db: Db, handles: TxReadHandles) -> Result[(), Error] waits 
 // commit and over the cut that relocates its pages, a replayed journal over
 // the Cold trees, and the folded Cold trees. Every read equals the model, and
 // `verify` finds no drift at each root.
-fn tx_read_pair(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64, rows_tiered: bool,
-    ix_tiered: bool) -> Result[(), Error] waits {
+fn tx_read_pair(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    floor: u64,
+    rows_tiered: bool,
+    ix_tiered: bool,
+) -> Result[(), Error] waits {
     tx_read_fixture(d, c, r, tasks, floor, rows_tiered, ix_tiered)?
     let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let handles = tx_read_handles(mut db, Open)?
@@ -292,13 +347,17 @@ fn tx_read_pair(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64, rows_tier
     let held = snapshot(db)
     tx_read_look(db, held, handles, false)?
     // The edits are staged in the same body that reads them.
-    let edited = match run(mut db, Some(10000000), copy_env(handles), fn(mut tx: Tx,
-        env: TxReadHandles) -> Result[u64, Error] {
-        put(mut tx, env.rows, 7u64, 1007u64)?
-        let _ = delete(mut tx, env.rows, 9u64)?
-        put(mut tx, env.rows, 2000u64, 2000u64)?
-        tx_read_check(tx, env, true)
-    })? {
+    let edited = match run(
+        mut db,
+        Some(10000000),
+        copy_env(handles),
+        fn(mut tx: Tx, env: TxReadHandles) -> Result[u64, Error] {
+            put(mut tx, env.rows, 7u64, 1007u64)?
+            let _ = delete(mut tx, env.rows, 9u64)?
+            put(mut tx, env.rows, 2000u64, 2000u64)?
+            tx_read_check(tx, env, true)
+        },
+    )? {
         Committed(done) => done,
         Aborted(_) => fail("Tx reads: the edit call commits (aborted)"),
         Failed(Raised(cs)) => {
@@ -349,8 +408,12 @@ fn tx_read_pair(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64, rows_tier
 // model rows and entries. The oracle is the fixture's generator and the
 // body's own edits, independent of either residency.
 @test
-fn test_l98_index_residency_pairs_read_the_model(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn test_l98_index_residency_pairs_read_the_model(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     for pair in 0u64 .. 4 {
         tx_read_pair(disk_test_directory(d), c, r, tasks, floor, pair % 2 == 1, pair >= 2)?
@@ -361,9 +424,11 @@ fn test_l98_index_residency_pairs_read_the_model(d: Dir, c: Clock, r: Random, ta
 // L98(d) exercises each Memory index cursor at a real step and byte boundary.
 fn l98_memory_case(tx: Tx, input: (TxReadHandles, u64, Option[u64])) -> Result[bool, Error] {
     if let Some(grant_bytes) = input.2 {
-        return failure_result_from_rep(types.capacity(bound bytes grant_bytes {
-            l98_memory_read(tx, input.0, input.1)
-        }))?
+        return failure_result_from_rep(types.capacity(
+            bound bytes grant_bytes {
+                l98_memory_read(tx, input.0, input.1)
+            },
+        ))?
     }
     l98_memory_read(tx, input.0, input.1)
 }
@@ -374,8 +439,12 @@ fn l98_memory_read(tx: Tx, handles: TxReadHandles, which: u64) -> Result[bool, E
         if next_entry(mut rows)? != Some((1u64, 1u64, ())) {
             return Ok(false)
         }
-        return Ok(which == 4 || (next_entry(mut rows)? == Some((1u64, 5u64, ())) && next_entry(
-            mut rows)? == None))
+        return Ok(
+            which == 4
+                || (
+                    next_entry(mut rows)? == Some((1u64, 5u64, ())) && next_entry(mut rows)? == None
+                ),
+        )
     }
     let mut rows = match which {
         0 => lookup(tx, handles.ix, Included(2u64), Included(1u64))?,
@@ -384,15 +453,22 @@ fn l98_memory_read(tx: Tx, handles: TxReadHandles, which: u64) -> Result[bool, E
         _ => lookup_prefix(tx, handles.ix, 1u64, std.codec.key_u64())?,
     }
     let first = next_indexed(mut rows)?
-    Ok(if which == 0 || which == 2 {
-        first == None
-    } else {
-        first == Some((1u64, 1u64))
-    })
+    Ok(
+        if which == 0 || which == 2 {
+            first == None
+        } else {
+            first == Some((1u64, 1u64))
+        },
+    )
 }
 
-fn l98_threshold(r: Reader, s: Snapshot, handles: TxReadHandles, which: u64, grant_bytes: bool) ->
-    Result[u64, Error] waits {
+fn l98_threshold(
+    r: Reader,
+    s: Snapshot,
+    handles: TxReadHandles,
+    which: u64,
+    grant_bytes: bool,
+) -> Result[u64, Error] waits {
     let mut lo = 0u64
     let mut hi = if grant_bytes {
         65536u64
@@ -431,23 +507,33 @@ fn l98_threshold(r: Reader, s: Snapshot, handles: TxReadHandles, which: u64, gra
 }
 
 @test
-fn test_l98_memory_index_cost(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l98_memory_index_cost(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let mut db = open_funded(tasks, d, c, r, l70_source_plan(l70_open_options(182375272)?, 2048))?
     let handles = tx_read_handles(mut db, Migrate)?
-    let Committed(_) = run(mut db, None, copy_env(handles.rows), fn(mut tx: Tx, t: Table[u64,
-        u64]) -> Result[(), Error] {
-        put(mut tx, t, 1u64, 1u64)?
-        put(mut tx, t, 5u64, 5u64)
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        None,
+        copy_env(handles.rows),
+        fn(mut tx: Tx, t: Table[u64, u64]) -> Result[(), Error] {
+            put(mut tx, t, 1u64, 1u64)?
+            put(mut tx, t, 5u64, 5u64)
+        },
+    )? else {
         fail("L98(d): fixture writes must commit")
     }
     // Case order is empty, hit, miss, prefix, partial, exhausted.
     // MEM-30 includes bulk work. The D7-S4 byte ceilings still apply.
-    let memory_steps: Inline[u64, 6] =[188, 548, 310, 611, 318, 425]
-    let mixed_steps: Inline[u64, 6] =[193, 628, 316, 691, 318, 425]
-    let byte_ceiling: Inline[u64, 6] =[64, 568, 432, 568, 424, 472]
-    for mixed in[false, true] {
+    let memory_steps: Inline[u64, 6] = [188, 548, 310, 611, 318, 425]
+    let mixed_steps: Inline[u64, 6] = [193, 628, 316, 691, 318, 425]
+    let byte_ceiling: Inline[u64, 6] = [64, 568, 432, 568, 424, 472]
+    for mixed in [false, true] {
         if mixed {
             set_residency(mut db, handles.plain.id, Tiered)?
         }
@@ -462,11 +548,13 @@ fn test_l98_memory_index_cost(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
             let steps = l98_threshold(reading, snap, handles, which, false)?
             let charged = l98_threshold(reading, snap, handles, which, true)?
             if steps > step_ceiling[which] || charged > byte_ceiling[which] {
-                let mut message = string.from(if mixed {
-                    "L98(d) mixed case "
-                } else {
-                    "L98(d) memory case "
-                })
+                let mut message = string.from(
+                    if mixed {
+                        "L98(d) mixed case "
+                    } else {
+                        "L98(d) memory case "
+                    },
+                )
                 string.push_u64(mut message, which)
                 string.push(mut message, " steps ")
                 string.push_u64(mut message, steps)
@@ -481,19 +569,26 @@ fn test_l98_memory_index_cost(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
 
 // One lookup of bucket 3 through the index, with the writer partition set to
 // `pin_bytes`, returns the call's refusal fields.
-fn l98_refusal(mut db: Db, handles: TxReadHandles, pin_bytes: u64) -> Result[(u64, u64),
-    Error] waits {
+fn l98_refusal(
+    mut db: Db,
+    handles: TxReadHandles,
+    pin_bytes: u64,
+) -> Result[(u64, u64), Error] waits {
     let partition = pager.replace_writer_pin_bytes(mut db.pager, pin_bytes)
-    let outcome = run(mut db, Some(10000000), copy_env(handles), fn(mut tx: Tx,
-        env: TxReadHandles) -> Result[u64, Error] {
-        let mut seen = 0u64
-        let mut rows = lookup(tx, env.ix, Included(3u64), Included(3u64))?
-        // Unbounded: walks a cursor until its rows run out.
-        while let Some(_) = next_indexed(mut rows)? forever {
-            seen += 1
-        }
-        Ok(seen)
-    })
+    let outcome = run(
+        mut db,
+        Some(10000000),
+        copy_env(handles),
+        fn(mut tx: Tx, env: TxReadHandles) -> Result[u64, Error] {
+            let mut seen = 0u64
+            let mut rows = lookup(tx, env.ix, Included(3u64), Included(3u64))?
+            // Unbounded: walks a cursor until its rows run out.
+            while let Some(_) = next_indexed(mut rows)? forever {
+                seen += 1
+            }
+            Ok(seen)
+        },
+    )
     let _ = pager.replace_writer_pin_bytes(mut db.pager, partition)
     let Refused(Cache(problem)) = outcome? else {
         fail("L98 (a'): a Tiered index read past the writer partition is Refused(Cache)")
@@ -508,18 +603,28 @@ fn l98_refusal(mut db: Db, handles: TxReadHandles, pin_bytes: u64) -> Result[(u6
 // with the same `Capacity` from a cold cache, a warm cache and a reopened
 // (evicted) cache, since a touch is charged by its bytes, not by its miss.
 @test
-fn test_l98_tiered_index_round_trip_keeps_account_and_refusal(d: Dir, c: Clock, r: Random,
-    tasks: Tasks) -> Result[(), Error] waits {
+fn test_l98_tiered_index_round_trip_keeps_account_and_refusal(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     tx_read_fixture(d, c, r, tasks, floor, false, false)?
-    let mut db = open_funded(tasks, d, c, r, l70_source_plan(l70_open_options(floor)?, 2048 +
-        TX_READ_ROWS * 256))?
+    let mut db = open_funded(
+        tasks,
+        d,
+        c,
+        r,
+        l70_source_plan(l70_open_options(floor)?, 2048 + TX_READ_ROWS * 256),
+    )?
     let handles = tx_read_handles(mut db, Open)?
     let (_, _, take before) = failure_result_from_rep(capture.read_only_manifest(d))?
     set_residency(mut db, handles.ix.id, Tiered)?
     let (_, _, take tiered) = failure_result_from_rep(capture.read_only_manifest(d))?
-    if tiered.account_tiered <= before.account_tiered || tiered.account_memory +
-        tiered.account_tiered != before.account_memory + before.account_tiered {
+    if tiered.account_tiered <= before.account_tiered
+        || tiered.account_memory + tiered.account_tiered
+            != before.account_memory + before.account_tiered {
         fail("L98 (b): Memory -> Tiered moves the index's charge between the accounts whole")
     }
     let cold = l98_refusal(mut db, handles, 4096)?
@@ -535,8 +640,8 @@ fn test_l98_tiered_index_round_trip_keeps_account_and_refusal(d: Dir, c: Clock, 
     }
     set_residency(mut reopened, again.ix.id, Memory)?
     let (_, _, take after) = failure_result_from_rep(capture.read_only_manifest(d))?
-    if after.account_memory != before.account_memory || after.account_tiered !=
-        before.account_tiered {
+    if after.account_memory != before.account_memory
+        || after.account_tiered != before.account_tiered {
         fail("L98 (b): Memory -> Tiered -> Memory keeps the exact account")
     }
     tx_read_modes(reopened, again, false, false)?
@@ -562,27 +667,47 @@ fn write_posting_batch(mut tx: Tx, batch: (Table[u64, Bytes], u64, Bytes)) -> Re
     Ok(())
 }
 
-fn tiered_posting_batch_progress(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn tiered_posting_batch_progress(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let mut db = open_funded(tasks, d, c, r, l70_source_plan(l70_open_options(182375272)?, 2048))?
     let mut decl = declare(db, Migrate)?
     let mut source = declare_table(mut decl, "docs", std.codec.key_u64(), std.codec.of_bytes())?
-    let ix = index(mut decl, mut source, "terms", Many, code.describe(ten_postings),
-        std.codec.key_u64())?
+    let ix = index(
+        mut decl,
+        mut source,
+        "terms",
+        Many,
+        code.describe(ten_postings),
+        std.codec.key_u64(),
+    )?
     let rows = finish(mut decl, take source)?
     let _ = seal(mut db, take decl)?
     set_residency(mut db, rows.id, Tiered)?
     set_residency(mut db, ix.id, Tiered)?
     let payload = install_fixture_bytes(2048, 0x61u8)
-    let Committed(_) = run(mut db, Some(1000000000), (copy_env(rows), 0u64, copy_env(payload)),
-        write_posting_batch)? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        Some(1000000000),
+        (copy_env(rows), 0u64, copy_env(payload)),
+        write_posting_batch,
+    )? else {
         fail("the first 256 primary rows and 2560 postings must commit")
     }
     let _ = checkpoint(mut db)?
     let before = version(snapshot(db))
     let normal = pager.replace_writer_pin_bytes(mut db.pager, 1)
-    let refusal = run(mut db, Some(1000000000), (copy_env(rows), 256u64, copy_env(payload)),
-        write_posting_batch)
+    let refusal = run(
+        mut db,
+        Some(1000000000),
+        (copy_env(rows), 256u64, copy_env(payload)),
+        write_posting_batch,
+    )
     let _ = pager.replace_writer_pin_bytes(mut db.pager, normal)
     let Refused(Cache(room)) = refusal? else {
         fail("the cold posting batch must refuse its first unaffordable frame")
@@ -590,32 +715,44 @@ fn tiered_posting_batch_progress(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
     if room.available != 1 || room.requested <= 1 || version(snapshot(db)) != before {
         fail("pin refusal must preserve the published head")
     }
-    let Committed(_) = run(mut db, Some(1000000000), (copy_env(rows), 256u64, copy_env(payload)),
-        write_posting_batch)? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        Some(1000000000),
+        (copy_env(rows), 256u64, copy_env(payload)),
+        write_posting_batch,
+    )? else {
         fail("the same cold posting batch must commit under the funded partition")
     }
-    let Committed(done) = run(mut db, Some(1000000000), copy_env(ix), fn(mut tx, index_handle) ->
-        Result[u64, Error] {
-        let mut term_entries = entries(tx, index_handle, Unbounded, Unbounded)?
-        let mut seen = 0u64
-        // Unbounded: walks a cursor until its rows run out.
-        while let Some((term, k, _)) = next_entry(mut term_entries)? forever {
-            let expected = if seen < 9 * 512 {
-                (seen / 512, seen % 512)
-            } else {
-                (9 + seen - 9 * 512, seen - 9 * 512)
+    let Committed(
+        done,
+    ) = run(
+        mut db,
+        Some(1000000000),
+        copy_env(ix),
+        fn(mut tx, index_handle) -> Result[u64, Error] {
+            let mut term_entries = entries(tx, index_handle, Unbounded, Unbounded)?
+            let mut seen = 0u64
+            // Unbounded: walks a cursor until its rows run out.
+            while let Some((term, k, _)) = next_entry(mut term_entries)? forever {
+                let expected = if seen < 9 * 512 {
+                    (seen / 512, seen % 512)
+                } else {
+                    (9 + seen - 9 * 512, seen - 9 * 512)
+                }
+                if (term, k) != expected {
+                    fail("unexpected index entry after retry")
+                }
+                seen += 1
             }
-            if (term, k) != expected {
-                fail("unexpected index entry after retry")
-            }
-            seen += 1
-        }
-        Ok(seen)
-    })? else {
+            Ok(seen)
+        },
+    )? else {
         fail("reading the committed postings must complete")
     }
-    if done.value != 5120 || get(reader(db, READER_PIN_MIN)?, snapshot(db), rows, 511)? != Some(
-        payload) {
+    if done.value != 5120
+        || get(reader(db, READER_PIN_MIN)?, snapshot(db), rows, 511)? != Some(payload) {
         fail("retry must publish all rows and all ten postings per row")
     }
     close(take db)

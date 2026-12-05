@@ -25,8 +25,12 @@ fn refused(d: Dir, path: String) -> bool waits {
     result.unwrap(file.read_string(d, mut child, "a/keep"))
     result.unwrap(host.remove_tree(d, "a"))
     result.unwrap(host.remove(d, "keep"))
-    open_denied && mkdir_denied && remove_denied && tree_denied && root == "root" && child ==
-        "child"
+    open_denied
+        && mkdir_denied
+        && remove_denied
+        && tree_denied
+        && root == "root"
+        && child == "child"
 }
 
 // expect: run nul(dir) = true

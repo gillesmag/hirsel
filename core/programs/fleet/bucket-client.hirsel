@@ -12,24 +12,48 @@ fn open_bucket_child(n: Net, c: Clock, input: Stdin, err: Stderr) -> Result[(), 
     }
     let co: std.codec.Codec[platform.BucketChild] = std.codec.of()
     let child = std.codec.decode(co, raw) ?=> |_| Exit(status: 64)
-    let row = live.RestorePlacement(group: clone(child.source.group.name), place: child.place,
-        node: 1u64, child: child.child, boundary: clone(child.boundary), branch: child.branch,
-        version: child.version, at: child.at, main_version: child.main_version,
-        main_at: child.main_at, activation: child.source.activation, binding: child.binding,
-        attempt: child.attempt)
+    let row = live.RestorePlacement(
+        group: clone(child.source.group.name),
+        place: child.place,
+        node: 1u64,
+        child: child.child,
+        boundary: clone(child.boundary),
+        branch: child.branch,
+        version: child.version,
+        at: child.at,
+        main_version: child.main_version,
+        main_at: child.main_at,
+        activation: child.source.activation,
+        binding: child.binding,
+        attempt: child.attempt,
+    )
     match exchange(n, c, PlaceRestored(take row)) {
         Some(Deployed(1u64, _)) => (),
-        _ => return Error(refuse(err, "bucket", "controller refused restored Place assignment",
-            75)),
+        _ => return Error(refuse(
+            err,
+            "bucket",
+            "controller refused restored Place assignment",
+            75,
+        )),
     }
-    let query: platform.operator.Ask = BucketOpenedAsk(clone(child.source.group.name),
+    let query: platform.operator.Ask = BucketOpenedAsk(
+        clone(child.source.group.name),
         child.source.group.incarnation,
-        platform.operator.CatalogStore(hi: child.child.hi, lo: child.child.lo))
+        platform.operator.CatalogStore(hi: child.child.hi, lo: child.child.lo),
+    )
     loop {
-        match platform.operator.exchange(n, "fleet", "operator.sock", query, FRAME,
-            within(c, EXCHANGE_MS)) {
-            Some(GroupAnswer(group)) if group.name == child.source.group.name &&
-                group.incarnation == child.source.group.incarnation => return Ok(()),
+        match platform.operator.exchange(
+            n,
+            "fleet",
+            "operator.sock",
+            query,
+            FRAME,
+            within(c, EXCHANGE_MS),
+        ) {
+            Some(
+                GroupAnswer(group),
+            ) if group.name == child.source.group.name
+                && group.incarnation == child.source.group.incarnation => return Ok(()),
             Some(ErrorAnswer(BusyClass, _)) => std.clock.sleep_ns(c, POLL_NS),
             _ => return Error(refuse(err, "bucket", "restored Place opening was refused", 75)),
         }

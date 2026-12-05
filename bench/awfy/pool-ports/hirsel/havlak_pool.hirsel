@@ -147,8 +147,15 @@ fn contains(items: List[u64], target: u64) -> bool {
 
 fn new_loop(mut forest: Forest, block: Option[u64], reducible: bool) -> Result[u64, Capacity] {
     let index = list.len(forest.loops)
-    let loop_value = SimpleLoop(blocks: empty(), children: empty(), parent: None, root: block ==
-        None, reducible: reducible, depth: 0, nesting: 0)
+    let loop_value = SimpleLoop(
+        blocks: empty(),
+        children: empty(),
+        parent: None,
+        root: block == None,
+        reducible: reducible,
+        depth: 0,
+        nesting: 0,
+    )
     list.push(mut forest.loops, loop_value)
     if let Some(node) = block {
         append(mut forest.loops[index].blocks, mut forest.links, node)?
@@ -206,9 +213,16 @@ type Finder {
 }
 
 fn new_finder(size: u64) -> Result[Finder, Capacity] {
-    let mut f = Finder(incoming: list.new(), back: list.new(), links: list.new(),
-        number: numbers_pool.new()?, header: list.new(), kind: list.new(), last: list.new(),
-        nodes: list.new())
+    let mut f = Finder(
+        incoming: list.new(),
+        back: list.new(),
+        links: list.new(),
+        number: numbers_pool.new()?,
+        header: list.new(),
+        kind: list.new(),
+        last: list.new(),
+        nodes: list.new(),
+    )
     for _ in 0 .. size {
         list.push(mut f.incoming, empty())
         list.push(mut f.back, empty())
@@ -224,8 +238,9 @@ fn new_finder(size: u64) -> Result[Finder, Capacity] {
 // Upstream's recursive doDFS: number `block` with `current`, then each unvisited
 // successor with the next ordinal; returns the last ordinal in its subtree.
 fn dfs(graph: Graph, mut f: Finder, block: u64, current: u64) -> Result[u64, Capacity] {
-    f.nodes[current] = UnionNode(parent: current, block: Some(block), loop_id: None,
-        ordinal: current)
+    f.nodes[
+        current
+    ] = UnionNode(parent: current, block: Some(block), loop_id: None, ordinal: current)
     numbers_pool.put(mut f.number, block, current)?
     let mut last = current
     let mut edge = graph.blocks[block].outgoing.head
@@ -337,8 +352,11 @@ fn process_header(mut f: Finder, mut forest: Forest, w: u64, block: u64) -> Resu
             if let Some(child) = f.nodes[node].loop_id {
                 set_parent(mut forest, child, loop_id)?
             } else {
-                unique(mut forest.loops[loop_id].blocks, mut forest.links, option.unwrap(
-                    f.nodes[node].block))?
+                unique(
+                    mut forest.loops[loop_id].blocks,
+                    mut forest.links,
+                    option.unwrap(f.nodes[node].block),
+                )?
             }
         }
     }

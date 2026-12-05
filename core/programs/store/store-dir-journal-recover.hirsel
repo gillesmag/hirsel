@@ -1,13 +1,23 @@
-pub fn journal_input(take file: HostFile, flush: bool) -> Result[format.JournalInput,
-    types.Failure] waits {
+pub fn journal_input(
+    take file: HostFile,
+    flush: bool,
+) -> Result[format.JournalInput, types.Failure] waits {
     journal_input_with_deadline(take file, flush, None)
 }
 
-pub fn journal_input_with_deadline(take file: HostFile, flush: bool, deadline: Option[(Clock,
-    u64)]) -> Result[format.JournalInput, types.Failure] waits {
-    format.open_journal_input(take file, flush, deadline, fn() -> Result[Bytes, types.Failure] {
-        manifest.disk_read_buffer(format.REPLAY_CHUNK_BYTES)
-    })
+pub fn journal_input_with_deadline(
+    take file: HostFile,
+    flush: bool,
+    deadline: Option[(Clock, u64)],
+) -> Result[format.JournalInput, types.Failure] waits {
+    format.open_journal_input(
+        take file,
+        flush,
+        deadline,
+        fn() -> Result[Bytes, types.Failure] {
+            manifest.disk_read_buffer(format.REPLAY_CHUNK_BYTES)
+        },
+    )
 }
 
 pub type JournalRecovered {
@@ -23,37 +33,58 @@ pub type JournalRecovered {
 // A live reader may stat before the writer extends the file and then read a
 // newer END or successor. The boundary names bytes the writer synced, so the
 // handle's current size covers it unless the file is damaged.
-pub fn journal_refresh_size(mut input: format.JournalInput, boundary: Option[u64]) -> Result[(),
-    types.Failure] waits {
+pub fn journal_refresh_size(
+    mut input: format.JournalInput,
+    boundary: Option[u64],
+) -> Result[(), types.Failure] waits {
     format.refresh_journal_size(mut input, boundary)
 }
 
-pub fn journal_apply_fork(file: String, mut replay: pager.JournalReplay,
-    take encoded: format.JournalFork) -> Result[(), types.Failure] {
-    let format.JournalFork(id: id, parent: parent, forked_at: forked_at, name: take name,
-        watermark: watermark) = take encoded
+pub fn journal_apply_fork(
+    file: String,
+    mut replay: pager.JournalReplay,
+    take encoded: format.JournalFork,
+) -> Result[(), types.Failure] {
+    let format.JournalFork(
+        id: id,
+        parent: parent,
+        forked_at: forked_at,
+        name: take name,
+        watermark: watermark,
+    ) = take encoded
     if id < replay.state.next_branch || id == 4294967295 || map.contains(replay.names, name) {
         return Error(format.disk_fault(file, 0, Malformed))
     }
-    let (take roots, at, take key) = manifest.disk_allocation(scoped fn() -> Result[(pages.Roots,
-        u64, String), types.Failure] {
-        for source in replay.state.tips {
-            if source.id != parent {
-                continue
+    let (
+        take roots,
+        at,
+        take key,
+    ) = manifest.disk_allocation(
+        scoped fn() -> Result[(pages.Roots, u64, String), types.Failure] {
+            for source in replay.state.tips {
+                if source.id != parent {
+                    continue
+                }
+                if source.head != forked_at {
+                    return Error(format.disk_fault(file, 0, Malformed))
+                }
+                let mut roots = pages.share_roots(source.roots)
+                if let Some(layer) = view source.roots.collections.replay {
+                    roots
+                        .collections
+                        .replay = Some(arc
+                        .new(pages.ReplayBranch(
+                        collections: clone(layer.collections),
+                        fork_time: Some(clone(layer.collections)),
+                        ids: layer.ids,
+                        charged: layer.charged,
+                    )))
+                }
+                return Ok((take roots, source.at, string.from(name)))
             }
-            if source.head != forked_at {
-                return Error(format.disk_fault(file, 0, Malformed))
-            }
-            let mut roots = pages.share_roots(source.roots)
-            if let Some(layer) = view source.roots.collections.replay {
-                roots.collections.replay = Some(arc.new(pages.ReplayBranch(
-                    collections: clone(layer.collections), fork_time: Some(clone(
-                    layer.collections)), ids: layer.ids, charged: layer.charged)))
-            }
-            return Ok((take roots, source.at, string.from(name)))
-        }
-        Error(format.disk_fault(file, 0, Malformed))
-    })?
+            Error(format.disk_fault(file, 0, Malformed))
+        },
+    )?
     let charge = manifest.branch_root_bytes(name, roots)
     if charge > replay.limits.meta - replay.record_bytes {
         return Error(format.disk_fault(file, 0, Malformed))
@@ -62,11 +93,23 @@ pub fn journal_apply_fork(file: String, mut replay: pager.JournalReplay,
     types.capacity(list.try_reserve(mut replay.forked, 1))?
     types.capacity(map.try_reserve(mut replay.names, 1))?
     map.insert(mut replay.names, take key, id)
-    list.push(mut replay.state.tips, pages.Tip(id: id, name: take name, parent: parent,
-        forked_at: forked_at, roots: take roots, head: forked_at, at: at))
+    list.push(
+        mut replay.state.tips,
+        pages.Tip(
+            id: id,
+            name: take name,
+            parent: parent,
+            forked_at: forked_at,
+            roots: take roots,
+            head: forked_at,
+            at: at,
+        ),
+    )
     replay.record_bytes += charge
-    list.push(mut replay.forked,
-        manifest.LineageFork(child: id, parent: parent, watermark: watermark, adopted: false))
+    list.push(
+        mut replay.forked,
+        manifest.LineageFork(child: id, parent: parent, watermark: watermark, adopted: false),
+    )
     replay.state.next_branch = id + 1
     replay.next_node = order.max(replay.next_node, watermark - 1)
     replay.tiered.exact = false
@@ -96,8 +139,11 @@ pub fn capture_end_image(d: Dir, seq: u64) -> Result[Option[Bytes], types.Failur
     }
 }
 
-pub fn capture_end(id: types.StoreKey, seq: u64, raw: Option[Bytes]) -> Result[Option[u64],
-    types.Failure] {
+pub fn capture_end(
+    id: types.StoreKey,
+    seq: u64,
+    raw: Option[Bytes],
+) -> Result[Option[u64], types.Failure] {
     if let Some(image) = raw {
         let path = manifest.journal_path(seq, ".end")?
         match disk_read_end(path, id, seq, image) {
@@ -112,8 +158,12 @@ pub fn capture_end(id: types.StoreKey, seq: u64, raw: Option[Bytes]) -> Result[O
 
 // Hold the descriptions walked so a cut cannot substitute a file between
 // its checked HEADER or END and the scan. No fence is taken during the walk.
-pub fn capture_walk(d: Dir, id: types.StoreKey, first: u64, restarted: bool) -> Result[Option[
-    CaptureWalk], types.Failure] waits {
+pub fn capture_walk(
+    d: Dir,
+    id: types.StoreKey,
+    first: u64,
+    restarted: bool,
+) -> Result[Option[CaptureWalk], types.Failure] waits {
     let mut seen: List[CaptureSegment] = list.new()
     let mut terminal_image: Option[Bytes] = None
     let mut seq = first
@@ -130,8 +180,9 @@ pub fn capture_walk(d: Dir, id: types.StoreKey, first: u64, restarted: bool) -> 
         let boundary_read = capture_end(id, seq, image)?
         let header_read = manifest.read_disk_bytes(mut file, path, 0, 72)
         let parsed_header = match take header_read {
-            Ok(take head_bytes) => manifest.disk_read_header(path, head_bytes, 2, Some(seq),
-                Some(id)),
+            Ok(
+                take head_bytes,
+            ) => manifest.disk_read_header(path, head_bytes, 2, Some(seq), Some(id)),
             Error(take problem) => Error(take problem),
         }
         let header = match take parsed_header {
@@ -176,8 +227,13 @@ pub fn capture_lock_free(d: Dir) -> Result[bool, types.Failure] waits {
     Ok(free)
 }
 
-pub fn capture_fence(d: Dir, c: Clock, deadline: u64, poll_ns: u64, mut walk: CaptureWalk) ->
-    Result[(), types.Failure] waits {
+pub fn capture_fence(
+    d: Dir,
+    c: Clock,
+    deadline: u64,
+    poll_ns: u64,
+    mut walk: CaptureWalk,
+) -> Result[(), types.Failure] waits {
     let segment_count = list.len(walk.segments)
     if segment_count == 0 {
         return Ok(())
@@ -207,8 +263,9 @@ pub fn journal_sorted_run(ops: List[format.JournalOp], start: u64) -> u64 noallo
         if let Some(_) = op.trim {
             break
         }
-        if list.len(op.key) < 4 || list.slice(op.key, 0, 4) != collection || list.compare_bytes(
-            ops[end - 1].key, op.key) != Less {
+        if list.len(op.key) < 4
+            || list.slice(op.key, 0, 4) != collection
+            || list.compare_bytes(ops[end - 1].key, op.key) != Less {
             break
         }
         end += 1
@@ -216,30 +273,56 @@ pub fn journal_sorted_run(ops: List[format.JournalOp], start: u64) -> u64 noallo
     end
 }
 
-pub fn journal_collection_batch(file: String, mut tree: pages.PageTree, ops: List[format.JournalOp],
-    start: u64, end: u64, mut draw: u64) -> Result[(), types.Failure] {
+pub fn journal_collection_batch(
+    file: String,
+    mut tree: pages.PageTree,
+    ops: List[format.JournalOp],
+    start: u64,
+    end: u64,
+    mut draw: u64,
+) -> Result[(), types.Failure] {
     let collection = list.slice(ops[start].key, 0, 4)
-    match pages.apply_collection_batch(mut tree, collection, ops, visit_journal_edit, start, end, 0,
-        mut draw) {
+    match pages.apply_collection_batch(
+        mut tree,
+        collection,
+        ops,
+        visit_journal_edit,
+        start,
+        end,
+        0,
+        mut draw,
+    ) {
         Ok(()) => Ok(()),
         Error(MalformedPage) => Error(format.disk_fault(file, 0, Malformed)),
         Error(problem) => Error(pages.page_error(problem)),
     }
 }
 
-pub fn visit_journal_edit(ops: List[format.JournalOp], slot: u64, visit: scoped fn(
-    page_layout.SourceEdit) -> Result[(), page_layout.Error]) -> Result[(), page_layout.Error] {
+pub fn visit_journal_edit(
+    ops: List[format.JournalOp],
+    slot: u64,
+    visit: scoped fn(page_layout.SourceEdit) -> Result[(), page_layout.Error],
+) -> Result[(), page_layout.Error] {
     let op = view ops[slot]
     let value: Option[(View[Bytes], Option[View[Arc[Bytes]]])] = match view op.value {
         Some(raw) => Some((raw, None)),
         None => None,
     }
-    visit(page_layout.SourceEdit(key: list.slice(op.key, 4, list.len(op.key)), value: value,
-        prior: Some(op.prior)))
+    visit(page_layout.SourceEdit(
+        key: list.slice(op.key, 4, list.len(op.key)),
+        value: value,
+        prior: Some(op.prior),
+    ))
 }
 
-pub fn journal_collection_empty(file: String, mut tree: pages.PageTree, ops: List[format.JournalOp],
-    start: u64, end: u64, mut draw: u64) -> Result[(), types.Failure] {
+pub fn journal_collection_empty(
+    file: String,
+    mut tree: pages.PageTree,
+    ops: List[format.JournalOp],
+    start: u64,
+    end: u64,
+    mut draw: u64,
+) -> Result[(), types.Failure] {
     let mut has_put = false
     for slot in start .. end {
         let op = view ops[slot]

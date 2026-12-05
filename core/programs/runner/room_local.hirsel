@@ -27,26 +27,67 @@ fn note_of(note: Option[(Sender[u64], u64)]) -> Option[runner.LocalNote] {
 
 /// Joins the room `key` names. `note` is the caller's own channel and the value the Place
 /// `try_send`s on it after each event, for a waiter that parks on that channel.
-pub fn join[S: codec, M: codec](take handle: runner.RoomHandle, random: Random, take key: Bytes,
-    take arg: Bytes, take note: Option[(Sender[u64], u64)]) -> Result[Membership[S, M], (
-    runner.RoomHandle, runner.LocalRefusal)] waits {
+pub fn join[S: codec, M: codec](
+    take handle: runner.RoomHandle,
+    random: Random,
+    take key: Bytes,
+    take arg: Bytes,
+    take note: Option[(Sender[u64], u64)],
+) -> Result[Membership[S, M], (runner.RoomHandle, runner.LocalRefusal)] waits {
     let state: std.codec.Codec[S] = std.codec.of()
     let message: std.codec.Codec[M] = std.codec.of()
-    let held = runner.local_join(take handle, random, key, clone(arg), note_of(note), state,
-        message)?
-    let mut room: Membership[S, M] = Membership(held: None, handle: None, random, key: take key,
-        arg: take arg, note: take note, message, state, grant: None,
-        member: room_client.new_member(), stored: None, parts: list.new())
+    let held = runner.local_join(
+        take handle,
+        random,
+        key,
+        clone(arg),
+        note_of(note),
+        state,
+        message,
+    )?
+    let mut room: Membership[
+        S,
+        M,
+    ] = Membership(
+        held: None,
+        handle: None,
+        random,
+        key: take key,
+        arg: take arg,
+        note: take note,
+        message,
+        state,
+        grant: None,
+        member: room_client.new_member(),
+        stored: None,
+        parts: list.new(),
+    )
     room.held = Some(take held)
     Ok(take room)
 }
 
 /// A membership not yet joined: `rejoin` joins it.
-pub fn membership[S: codec, M: codec](take handle: Option[runner.RoomHandle], random: Random,
-    take key: Bytes, take arg: Bytes, take note: Option[(Sender[u64], u64)]) -> Membership[S, M] {
-    Membership(held: None, handle: take handle, random, key: take key, arg: take arg,
-        note: take note, message: std.codec.of(), state: std.codec.of(), grant: None,
-        member: room_client.new_member(), stored: None, parts: list.new())
+pub fn membership[S: codec, M: codec](
+    take handle: Option[runner.RoomHandle],
+    random: Random,
+    take key: Bytes,
+    take arg: Bytes,
+    take note: Option[(Sender[u64], u64)],
+) -> Membership[S, M] {
+    Membership(
+        held: None,
+        handle: take handle,
+        random,
+        key: take key,
+        arg: take arg,
+        note: take note,
+        message: std.codec.of(),
+        state: std.codec.of(),
+        grant: None,
+        member: room_client.new_member(),
+        stored: None,
+        parts: list.new(),
+    )
 }
 
 /// Joins again after Lost, with the same room, argument and note.
@@ -55,8 +96,15 @@ pub fn rejoin[S: codec, M: codec](mut room: Membership[S, M]) -> Result[(), Erro
     let Some(take handle) = replace(mut room.handle, None) else {
         return Error(Room(Closed))
     }
-    match runner.local_join(take handle, room.random, room.key, clone(room.arg), note_of(room.note),
-        room.state, room.message) {
+    match runner.local_join(
+        take handle,
+        room.random,
+        room.key,
+        clone(room.arg),
+        note_of(room.note),
+        room.state,
+        room.message,
+    ) {
         Ok(take held) => {
             room.held = Some(take held);
             Ok(())
@@ -110,8 +158,10 @@ pub fn set[S: codec, M](mut room: Membership[S, M], take state: Option[S]) -> Re
 
 /// Sends one message under the member's send credit, waiting for the Place to return one
 /// when none is left. Closed when the membership has ended; the next `next` then says Lost.
-pub fn send[S: codec, M: codec](mut room: Membership[S, M], take out: room_client.RoomOut[S, M]) ->
-    Result[(), Error] waits {
+pub fn send[S: codec, M: codec](
+    mut room: Membership[S, M],
+    take out: room_client.RoomOut[S, M],
+) -> Result[(), Error] waits {
     let (to, take value) = match take out {
         ToPeer(peer, take m) => (Some(peer), take m),
         ToRoom(take m) => (None, take m),
@@ -153,8 +203,10 @@ pub fn member[S: codec, M](room: Membership[S, M]) -> room_client.Member[S] {
 
 /// Waits for the room's next events and appends them. False after Lost, when the
 /// membership has ended.
-pub fn next[S: codec, M: codec](mut room: Membership[S, M], mut into: List[room_client.RoomIn[S,
-    M]]) -> Result[bool, Error] waits {
+pub fn next[S: codec, M: codec](
+    mut room: Membership[S, M],
+    mut into: List[room_client.RoomIn[S, M]],
+) -> Result[bool, Error] waits {
     loop {
         if let Some(live) = turn(mut room, mut into, true)? {
             return Ok(live)
@@ -163,13 +215,18 @@ pub fn next[S: codec, M: codec](mut room: Membership[S, M], mut into: List[room_
 }
 
 /// `next` without waiting: None when nothing has come.
-pub fn try_next[S: codec, M: codec](mut room: Membership[S, M], mut into: List[room_client.RoomIn[S,
-    M]]) -> Result[Option[bool], Error] waits {
+pub fn try_next[S: codec, M: codec](
+    mut room: Membership[S, M],
+    mut into: List[room_client.RoomIn[S, M]],
+) -> Result[Option[bool], Error] waits {
     turn(mut room, mut into, false)
 }
 
-fn turn[S: codec, M: codec](mut room: Membership[S, M], mut into: List[room_client.RoomIn[S, M]],
-    wait: bool) -> Result[Option[bool], Error] waits {
+fn turn[S: codec, M: codec](
+    mut room: Membership[S, M],
+    mut into: List[room_client.RoomIn[S, M]],
+    wait: bool,
+) -> Result[Option[bool], Error] waits {
     let mut held = match replace(mut room.held, None) {
         Some(take h) => take h,
         None => return Ok(Some(false)),
@@ -204,8 +261,9 @@ fn turn[S: codec, M: codec](mut room: Membership[S, M], mut into: List[room_clie
         if part.sub != 0u32 {
             continue
         }
-        if let Error(take e) = room_client.take_part(mut room.member, room.state, room.message,
-            part, mut into) {
+        if let Error(
+            take e,
+        ) = room_client.take_part(mut room.member, room.state, room.message, part, mut into) {
             failed = Some(take e)
             break
         }

@@ -12,13 +12,16 @@ resource type DrainValue {
     out: Stdout,
     id: u64
 } drop(x) {
-    let _ = stdout.write(x.out, if x.id == 0 {
-        "V0"
-    } else if x.id == 1 {
-        "V1"
-    } else {
-        "V2"
-    })
+    let _ = stdout.write(
+        x.out,
+        if x.id == 0 {
+            "V0"
+        } else if x.id == 1 {
+            "V1"
+        } else {
+            "V2"
+        },
+    )
 }
 
 fn seed(out: Stdout) -> Map[DrainKey, DrainValue] {

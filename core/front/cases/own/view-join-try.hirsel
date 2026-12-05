@@ -64,11 +64,14 @@ fn width_plus(b: Bytes, n: u64) -> u64 {
 fn tried_in(c: u64) -> Option[u64] {
     let a = mk(1)
     let b = mk(2)
-    Some(plus(if c < 5 {
-        me(mk(3))
-    } else {
-        view a
-    }, opt(c)?))
+    Some(plus(
+        if c < 5 {
+            me(mk(3))
+        } else {
+            view a
+        },
+        opt(c)?,
+    ))
 }
 
 fn tried(c: u64) -> u64 {
@@ -79,10 +82,13 @@ fn tried(c: u64) -> u64 {
 }
 
 fn tried_bytes_in(c: u64) -> Option[u64] {
-    Some(width_plus(match c {
-        1 => string.as_bytes(made("abc")),
-        _ => string.as_bytes(made("abcde"))
-    }, opt(c)?))
+    Some(width_plus(
+        match c {
+            1 => string.as_bytes(made("abc")),
+            _ => string.as_bytes(made("abcde"))
+        },
+        opt(c)?,
+    ))
 }
 
 fn tried_bytes(c: u64) -> u64 {

@@ -17,19 +17,34 @@ pub fn credentials(c: Cred, until: Until) -> Result[Credentials, CredError] wait
 }
 
 /// The record of a static key from a Secret grant: it never expires.
-pub fn from_secret(take access_key_id: String, take secret: Secret, take session_token: String) ->
-    Credentials noalloc {
-    Credentials(access_key_id: take access_key_id, secret: take secret,
-        session_token: take session_token, expires_ns: 18446744073709551615u64)
+pub fn from_secret(
+    take access_key_id: String,
+    take secret: Secret,
+    take session_token: String,
+) -> Credentials noalloc {
+    Credentials(
+        access_key_id: take access_key_id,
+        secret: take secret,
+        session_token: take session_token,
+        expires_ns: 18446744073709551615u64,
+    )
 }
 
-fn fetch_into(c: Cred, key_id_bytes: u64, token_bytes: u64, until: Until) -> Result[Credentials,
-    CredError] waits {
+fn fetch_into(
+    c: Cred,
+    key_id_bytes: u64,
+    token_bytes: u64,
+    until: Until,
+) -> Result[Credentials, CredError] waits {
     let mut key_id = string.with_capacity(key_id_bytes)
     let mut token = string.with_capacity(token_bytes)
     let (secret, expires_ns) = cred.fetch(c, mut key_id, mut token, until)?
-    Ok(Credentials(access_key_id: take key_id, secret: take secret, session_token: take token,
-        expires_ns: expires_ns))
+    Ok(Credentials(
+        access_key_id: take key_id,
+        secret: take secret,
+        session_token: take token,
+        expires_ns: expires_ns,
+    ))
 }
 
 pub type RefreshSettings {
@@ -53,8 +68,10 @@ pub opaque type RefreshSource: send {
     policy: RenewalPolicy,
 }
 
-pub fn read_refresh_settings(input: Bytes, limits: data.Limits) -> Result[RefreshSettings,
-    data.Report] noalloc {
+pub fn read_refresh_settings(
+    input: Bytes,
+    limits: data.Limits,
+) -> Result[RefreshSettings, data.Report] noalloc {
     let witness: data.Witness[RefreshSettings] = data.witness("host_credentials")
     data.decode(witness, input, limits)
 }
@@ -71,24 +88,37 @@ pub fn resolve_refresh(settings: RefreshSettings) -> Result[RenewalPolicy, Refre
     let max_lead = 18446744073709551615u64 / 1000000000
     let max_retry = 18446744073709551615u64 / 1000000
     if lead == 0 || lead > max_lead {
-        return Error(Range(setting: "host.credentials.refresh_lead_s", value: lead, min: 1,
-            max: max_lead))
+        return Error(Range(
+            setting: "host.credentials.refresh_lead_s",
+            value: lead,
+            min: 1,
+            max: max_lead,
+        ))
     }
     if retry == 0 || retry > max_retry {
-        return Error(Range(setting: "host.credentials.retry_initial_ms", value: retry, min: 1,
-            max: max_retry))
+        return Error(Range(
+            setting: "host.credentials.retry_initial_ms",
+            value: retry,
+            min: 1,
+            max: max_retry,
+        ))
     }
     let lead_ms = lead * 1000
     if retry > lead_ms {
-        return Error(RetryExceedsLead(setting: "host.credentials.retry_initial_ms", retry_ms: retry,
-            lead_ms: lead_ms))
+        return Error(RetryExceedsLead(
+            setting: "host.credentials.retry_initial_ms",
+            retry_ms: retry,
+            lead_ms: lead_ms,
+        ))
     }
     Ok(RenewalPolicy(lead_ms, retry_ms: retry))
 }
 
 /// Checks the client's refresh policy before it can start any fetches or workers.
-pub fn refresh_source(grant: Cred, settings: RefreshSettings) -> Result[RefreshSource,
-    RefreshRefusal] noalloc {
+pub fn refresh_source(
+    grant: Cred,
+    settings: RefreshSettings,
+) -> Result[RefreshSource, RefreshRefusal] noalloc {
     let policy = resolve_refresh(settings)?
     Ok(RefreshSource(grant, policy))
 }
@@ -112,10 +142,16 @@ pub fn refresh_wall_ms(expiry_ns: u64, policy: RenewalPolicy) -> u64 noalloc {
     expiry - order.min(policy.lead_ms, expiry)
 }
 
-pub fn refresh_retry(now: u64, expiry_ns: u64, backoff: u64, policy: RenewalPolicy) -> (u64,
-    u64) noalloc {
-    (order.min(expiry_wall_ms(expiry_ns), int.saturating_add(now, backoff)), order.min(
-        policy.lead_ms, backoff * 2))
+pub fn refresh_retry(
+    now: u64,
+    expiry_ns: u64,
+    backoff: u64,
+    policy: RenewalPolicy,
+) -> (u64, u64) noalloc {
+    (
+        order.min(expiry_wall_ms(expiry_ns), int.saturating_add(now, backoff)),
+        order.min(policy.lead_ms, backoff * 2),
+    )
 }
 
 /// Whether wall time has reached a dynamic credential's expiry.

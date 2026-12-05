@@ -14,10 +14,11 @@ fn net_connect(mut s: Served[NetOp], id: u64) -> bool waits {
     match provide.next(mut s) {
         Some(take call) => {
             let op = match provide.net_op(call) {
-                Connect(addr, ..) => addr.port == 443 && match addr.ip {
-                    V4(127, 0, 0, 1) => true,
-                    _ => false
-                },
+                Connect(addr, ..) => addr.port == 443
+                    && match addr.ip {
+                        V4(127, 0, 0, 1) => true,
+                        _ => false
+                    },
                 _ => false
             }
             op && net_answer(mut s, take call, Socket(id, Addr(ip: V4(127, 0, 0, 1), port: 443)))
@@ -31,11 +32,12 @@ fn net_released(mut s: Served[NetOp], id: u64, part: u64) -> bool waits {
     match provide.next(mut s) {
         Some(take call) => {
             let op = match provide.net_op(call) {
-                Released(id: h, part: p) => h == id && match p {
-                    Whole => part == 0,
-                    Read => part == 1,
-                    Write => part == 2,
-                },
+                Released(id: h, part: p) => h == id
+                    && match p {
+                        Whole => part == 0,
+                        Read => part == 1,
+                        Write => part == 2,
+                    },
                 _ => false
             }
             op && net_answer(mut s, take call, Done)
@@ -50,8 +52,12 @@ fn net_secured(mut s: Served[NetOp]) -> bool waits {
     match provide.next(mut s) {
         Some(take call) => {
             let op = match provide.net_op(call) {
-                Handshake(socket, name, alpn, system) => socket == 8 && name == 10 && alpn == 0 &&
+                Handshake(
+                    socket,
+                    name,
+                    alpn,
                     system,
+                ) => socket == 8 && name == 10 && alpn == 0 && system,
                 _ => false
             }
             let digest: (u64, u64, u64, u64) = (0, 0, 0, 0)
@@ -136,8 +142,10 @@ fn net_join_crossed(tasks: Tasks) -> bool waits {
     let child = task.spawn(tasks, bytes 65536, n, crossed_client)
     let dialed = net_connect(mut served, 8) && net_connect(mut served, 9)
     let sent = net_one_byte(mut served, 9) && net_one_byte(mut served, 8)
-    let parts = net_released(mut served, 8, 1) && net_released(mut served, 9, 2) && net_released(
-        mut served, 8, 2) && net_released(mut served, 9, 1)
+    let parts = net_released(mut served, 8, 1)
+        && net_released(mut served, 9, 2)
+        && net_released(mut served, 8, 2)
+        && net_released(mut served, 9, 1)
     let client = result.unwrap(task.join(take child))
     dialed && sent && parts && client && net_quiet(mut served)
 }

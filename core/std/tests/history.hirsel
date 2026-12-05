@@ -66,8 +66,21 @@ fn versioned_history_case(seed: u64) -> Result[(), sim.history.Violation] {
 }
 
 fn versioned_history_anomalies() -> bool {
-    let expected: Inline[sim.history.Anomaly, 10] =[NonMonotone, ReadYourWrites, OutputGate,
-        RetryDuplicate, StaleFollower, RetryLost, RetryResult, ModelMismatch, Freshness, Freshness]
+    let expected: Inline[
+        sim.history.Anomaly,
+        10,
+    ] = [
+        NonMonotone,
+        ReadYourWrites,
+        OutputGate,
+        RetryDuplicate,
+        StaleFollower,
+        RetryLost,
+        RetryResult,
+        ModelMismatch,
+        Freshness,
+        Freshness,
+    ]
     for i in 0u64 .. 10 {
         let seed = i + 1
         let Error(bad) = versioned_history_case(seed) else {

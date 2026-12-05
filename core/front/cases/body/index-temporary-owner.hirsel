@@ -142,10 +142,20 @@ fn repeated() -> u64 {
 }
 
 fn positive() -> bool {
-    immediate() == 3u64 && let_bound() == 3u64 && nested() == 3u64 && if_tail(true) == 3u64 &&
-        if_tail(false) == 3u64 && match_tail(true) == 3u64 && match_tail(false) == 3u64 &&
-        if_let() == 3u64 && if_let_tail() == 3u64 && copy_fence() == 3u64 && chosen() == 3u64 &&
-        repeated() == 9u64 && owner_block() == 3u64 && owner_group() == 3u64
+    immediate() == 3u64
+        && let_bound() == 3u64
+        && nested() == 3u64
+        && if_tail(true) == 3u64
+        && if_tail(false) == 3u64
+        && match_tail(true) == 3u64
+        && match_tail(false) == 3u64
+        && if_let() == 3u64
+        && if_let_tail() == 3u64
+        && copy_fence() == 3u64
+        && chosen() == 3u64
+        && repeated() == 9u64
+        && owner_block() == 3u64
+        && owner_group() == 3u64
 }
 
 // Wrappers around the owner preserve its identity without scanning plain expressions.
@@ -155,7 +165,9 @@ fn owner_block() -> u64 {
     let v = {
         {
             mk()
-        }[0]
+        }[
+            0
+        ]
     };
     string.byte_len(v)
 }

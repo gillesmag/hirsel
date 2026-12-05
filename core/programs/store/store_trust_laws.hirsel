@@ -40,8 +40,11 @@ fn trust_store(mut db: Db) -> Result[(), Error] waits {
 }
 
 // End-of-seed Bucket check over a live s3.bucket.Bucket before bucket_law_finish stops it.
-fn trust_bucket_sim(tasks: Tasks, sim: s3.bucket.Bucket, host_name: String) -> Result[(),
-    Error] waits {
+fn trust_bucket_sim(
+    tasks: Tasks,
+    sim: s3.bucket.Bucket,
+    host_name: String,
+) -> Result[(), Error] waits {
     let mut client = bucket_law_client_with(sim, tasks, host_name, 991, true)?
     let deadline = s3.deadline_after_ms(client, BUCKET_LAW_OP_MS)
     let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
@@ -51,12 +54,19 @@ fn trust_bucket_sim(tasks: Tasks, sim: s3.bucket.Bucket, host_name: String) -> R
         Error(take problem) => return Error(take problem),
     }
     let captured = failure_result_from_rep(history.history_decode_head(raw))?
-    failure_result_from_rep(
-        object_writer.teardown_validate_bucket_checkpoint(mut client, captured.head, deadline))
+    failure_result_from_rep(object_writer.teardown_validate_bucket_checkpoint(
+        mut client,
+        captured.head,
+        deadline,
+    ))
 }
 
-fn trust_bucket_then[T](tasks: Tasks, sim: s3.bucket.Bucket, host_name: String,
-    take observed: Result[T, Error]) -> Result[T, Error] waits {
+fn trust_bucket_then[T](
+    tasks: Tasks,
+    sim: s3.bucket.Bucket,
+    host_name: String,
+    take observed: Result[T, Error],
+) -> Result[T, Error] waits {
     let value = observed?
     trust_bucket_sim(tasks, sim, host_name)?
     Ok(take value)
@@ -78,27 +88,41 @@ fn trust_bucket_report(report: s3.sim.Report) -> Result[(), Error] {
         return Error(Corrupt(Fault(file: cp_key, offset: 0, why: Absent)))
     }
     failure_result_from_rep(history.history_object_digest(cp_key, head.checkpoint, stored_cp.data))?
-    let mark = failure_result_from_rep(
-        history.history_read_mark(cp_key, head.store, head.checkpoint, stored_cp.data))?
+    let mark = failure_result_from_rep(history.history_read_mark(
+        cp_key,
+        head.store,
+        head.checkpoint,
+        stored_cp.data,
+    ))?
     let manifest_key = history.history_key("m-", mark.manifest)
     let Some(stored_manifest) = map.get(report.objects, manifest_key) else {
         return Error(Corrupt(Fault(file: manifest_key, offset: 0, why: Absent)))
     }
-    let _ = failure_result_from_rep(history.history_decode_manifest(manifest_key, head.store, mark,
-        head.checkpoint.seq, clone(stored_manifest.data)))?
+    let _ = failure_result_from_rep(history.history_decode_manifest(
+        manifest_key,
+        head.store,
+        mark,
+        head.checkpoint.seq,
+        clone(stored_manifest.data),
+    ))?
     if mark.depth == 0 {
         let mut at = mark.locate_at
         while at < mark.locate_end limit mark.locate_end {
-            let item = pages.HistoryRef(seq: format.read_le(stored_cp.data, at, 8),
+            let item = pages.HistoryRef(
+                seq: format.read_le(stored_cp.data, at, 8),
                 epoch: format.read_le(stored_cp.data, at + 8, 8),
                 len: format.read_le(stored_cp.data, at + 16, 8),
-                digest: format.read_le(stored_cp.data, at + 24, 8))
+                digest: format.read_le(stored_cp.data, at + 24, 8),
+            )
             let pack_key = history.history_key("p-", item)
             let Some(stored_pack) = map.get(report.objects, pack_key) else {
                 return Error(Corrupt(Fault(file: pack_key, offset: 0, why: Absent)))
             }
-            failure_result_from_rep(history.history_object_digest(pack_key, item,
-                stored_pack.data))?
+            failure_result_from_rep(history.history_object_digest(
+                pack_key,
+                item,
+                stored_pack.data,
+            ))?
             at += 32
         }
     }
@@ -109,14 +133,27 @@ fn trust_bucket_report(report: s3.sim.Report) -> Result[(), Error] {
 // opt-outs, and seeded-law fault gating.
 fn trust_expected_fault(case: String, problem: Error) -> bool {
     match problem {
-        Corrupt(Fault(file: file, why: Truncated, ..)) if case == "read-only/torn-manifest" =>
-            file == "MANIFEST" || file == manifest.MANIFEST_A || file == manifest.MANIFEST_B,
+        Corrupt(
+            Fault(file: file, why: Truncated, ..),
+        ) if case
+            == "read-only/torn-manifest" => file == "MANIFEST"
+            || file == manifest.MANIFEST_A
+            || file == manifest.MANIFEST_B,
         Corrupt(Fault(why: Absent, ..)) => case == "bucket_test_m2_retention_witness",
-        Corrupt(_) => case == "L69/seeded-write" || case == "scrub/misdirected" || case ==
-            "scrub/damage-budget" || case == "scrub/pack-index" || case == "scrub/tiered-repair" ||
-            case == "tiered/corrupt-fold" || case == "catchup/settled-leaf",
-        Poisoned(_) => case == "journal/poison" || case == "follower-crash/enospc" || case ==
-            "crash-sim/fault",
+        Corrupt(
+            _,
+        ) => case == "L69/seeded-write"
+            || case == "scrub/misdirected"
+            || case == "scrub/damage-budget"
+            || case == "scrub/pack-index"
+            || case == "scrub/tiered-repair"
+            || case == "tiered/corrupt-fold"
+            || case == "catchup/settled-leaf",
+        Poisoned(
+            _,
+        ) => case == "journal/poison"
+            || case == "follower-crash/enospc"
+            || case == "crash-sim/fault",
         _ => false,
     }
 }
@@ -126,11 +163,19 @@ fn trust_expected_reopen_fault(case: String, problem: Error) -> bool {
 }
 
 fn trust_allows_teardown_opt_out(case: String) -> bool {
-    case == "L69/seeded-write" || case == "scrub/misdirected" || case == "scrub/damage-budget" ||
-        case == "scrub/pack-index" || case == "scrub/tiered-repair" || case ==
-        "tiered/corrupt-fold" || case == "catchup/settled-leaf" || case == "journal/poison" ||
-        case == "follower-crash/enospc" || case == "teardown/opt-out-control" || case ==
-        "teardown/session-scope" || case == "scrub/paced-history" || case == "crash-sim/fault"
+    case == "L69/seeded-write"
+        || case == "scrub/misdirected"
+        || case == "scrub/damage-budget"
+        || case == "scrub/pack-index"
+        || case == "scrub/tiered-repair"
+        || case == "tiered/corrupt-fold"
+        || case == "catchup/settled-leaf"
+        || case == "journal/poison"
+        || case == "follower-crash/enospc"
+        || case == "teardown/opt-out-control"
+        || case == "teardown/session-scope"
+        || case == "scrub/paced-history"
+        || case == "crash-sim/fault"
 }
 
 fn trust_require_opt_out(case: String) {
@@ -167,8 +212,10 @@ fn trust_seed_gate(law: String, take outcome: Result[(), Error]) -> Result[(), E
     }
 }
 
-fn trust_seed_deploy_gate(law: String, take outcome: Result[(), DeployError]) -> Result[(),
-    DeployError] {
+fn trust_seed_deploy_gate(
+    law: String,
+    take outcome: Result[(), DeployError],
+) -> Result[(), DeployError] {
     match take outcome {
         Ok(()) => Ok(()),
         Error(Store(take problem)) => match trust_seed_gate(law, Error(take problem)) {
@@ -216,15 +263,30 @@ fn trust_causes_contain(causes: Causes, needle: String) -> bool {
     false
 }
 
-fn trust_bucket_indexed_fixture(tasks: Tasks, r: Random, sim: s3.bucket.Bucket) -> Result[(Db,
-    Table[u64, u64], Index[u64, u64, u64, ()]), Error] waits {
+fn trust_bucket_indexed_fixture(
+    tasks: Tasks,
+    r: Random,
+    sim: s3.bucket.Bucket,
+) -> Result[(Db, Table[u64, u64], Index[u64, u64, u64, ()]), Error] waits {
     let authority = bucket_law_authority(sim, tasks, "s3.test", 41)?
-    let mut db = open_authority_funded(tasks, take authority, sim.time, r,
-        bucket_order_options(true)) ?=> |Refusal(error: take problem, ..)| take problem
+    let mut db = open_authority_funded(
+        tasks,
+        take authority,
+        sim.time,
+        r,
+        bucket_order_options(true),
+    )
+        ?=> |Refusal(error: take problem, ..)| take problem
     let mut d = declare(db, Migrate)?
     let mut items = declare_table(mut d, "items", std.codec.key_u64(), std.codec.of_u64())?
-    let by_v = index(mut d, mut items, "by_v", Many, code.describe(crash_value),
-        std.codec.key_u64())?
+    let by_v = index(
+        mut d,
+        mut items,
+        "by_v",
+        Many,
+        code.describe(crash_value),
+        std.codec.key_u64(),
+    )?
     let rows = finish(mut d, take items)?
     let _ = seal(mut db, take d)?
     for k in 1u64 .. 5 {
@@ -278,15 +340,35 @@ fn trust_teardown_dir_case(take job: TeardownDirCase) -> Result[(), Error] waits
 }
 
 fn trust_teardown_bucket_case(take job: TeardownBucketCase) -> Result[(), Error] waits {
-    let client = bucket_endpoint_client(job.endpoint, s3.sim.endpoint_network(job.endpoint),
-        job.time, job.tasks, "s3.test", 41, true, 0)?
+    let client = bucket_endpoint_client(
+        job.endpoint,
+        s3.sim.endpoint_network(job.endpoint),
+        job.time,
+        job.tasks,
+        "s3.test",
+        41,
+        true,
+        0,
+    )?
     let authority = object_authority(take client, "bucket", BUCKET_LAW_OP_MS)
-    let mut bad_bucket = open_authority_funded(job.tasks, take authority, job.time, job.r,
-        bucket_order_options(true)) ?=> |Refusal(error: take problem, ..)| take problem
+    let mut bad_bucket = open_authority_funded(
+        job.tasks,
+        take authority,
+        job.time,
+        job.r,
+        bucket_order_options(true),
+    )
+        ?=> |Refusal(error: take problem, ..)| take problem
     let mut decl = declare(bad_bucket, Migrate)?
     let mut items = declare_table(mut decl, "items", std.codec.key_u64(), std.codec.of_u64())?
-    let by_v = index(mut decl, mut items, "by_v", Many, code.describe(crash_value),
-        std.codec.key_u64())?
+    let by_v = index(
+        mut decl,
+        mut items,
+        "by_v",
+        Many,
+        code.describe(crash_value),
+        std.codec.key_u64(),
+    )?
     let rows = finish(mut decl, take items)?
     let _ = seal(mut bad_bucket, take decl)?
     for k in 1u64 .. 5 {
@@ -299,18 +381,30 @@ fn trust_teardown_bucket_case(take job: TeardownBucketCase) -> Result[(), Error]
     Ok(())
 }
 
-fn trust_indexed_schema(mut decl: Declare) -> Result[(Table[u64, u64], Index[u64, u64, u64, ()]),
-    Error] {
+fn trust_indexed_schema(
+    mut decl: Declare,
+) -> Result[(Table[u64, u64], Index[u64, u64, u64, ()]), Error] {
     let mut items = declare_table(mut decl, "items", std.codec.key_u64(), std.codec.of_u64())?
-    let by_v = index(mut decl, mut items, "by_v", Many, code.describe(crash_value),
-        std.codec.key_u64())?
+    let by_v = index(
+        mut decl,
+        mut items,
+        "by_v",
+        Many,
+        code.describe(crash_value),
+        std.codec.key_u64(),
+    )?
     let rows = finish(mut decl, take items)?
     Ok((rows, by_v))
 }
 
 fn trust_teardown_session_reopen_case(take job: TeardownSessionCase) -> Result[(), Error] waits {
-    let mut reopened = open_funded(job.tasks, job.d, job.c, job.r, disk_crash_options(
-        "checkpoint"))?
+    let mut reopened = open_funded(
+        job.tasks,
+        job.d,
+        job.c,
+        job.r,
+        disk_crash_options("checkpoint"),
+    )?
     if identity(reopened) != job.id {
         fail("store trust: the reopened session has a different StoreId")
     }
@@ -319,8 +413,12 @@ fn trust_teardown_session_reopen_case(take job: TeardownSessionCase) -> Result[(
     Ok(())
 }
 
-fn trust_indexed_directory_fixture(tasks: Tasks, d: Dir, c: Clock, r: Random) -> Result[(Db, Table[
-    u64, u64]), Error] waits {
+fn trust_indexed_directory_fixture(
+    tasks: Tasks,
+    d: Dir,
+    c: Clock,
+    r: Random,
+) -> Result[(Db, Table[u64, u64]), Error] waits {
     let mut db = open_funded(tasks, d, c, r, disk_crash_options("checkpoint"))?
     let mut decl = declare(db, Migrate)?
     let (rows, _) = trust_indexed_schema(mut decl)?
@@ -339,8 +437,12 @@ fn trust_indexed_directory_fixture(tasks: Tasks, d: Dir, c: Clock, r: Random) ->
 // or pack in a live Db (Memory, Directory, and Bucket) and returns normally.
 // With teardown verification active, drop/close fails with the walker's finding.
 @test
-fn test_teardown_catches_corrupt_live_db(c: Clock, d: Dir, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_teardown_catches_corrupt_live_db(
+    c: Clock,
+    d: Dir,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     // 1. Live Memory Db with a corrupted index binding left to drop unclosed.
     let mem_task = task.spawn(tasks, bytes 16777216, TeardownMemCase(c), trust_teardown_mem_case)
     match task.join(take mem_task) {
@@ -355,12 +457,16 @@ fn test_teardown_catches_corrupt_live_db(c: Clock, d: Dir, r: Random, tasks: Tas
     let pack = failure_result_from_rep(manifest.paged_pack_path(root.pack))?
     let mut raw = failure_result_from_rep(manifest.disk_read_paged_file(child, pack, 67108864))?
     raw[root.offset + 16] = raw[root.offset + 16] ^ 1u8
-    let dir_task = task.spawn(tasks, bytes 33554432,
+    let dir_task = task.spawn(
+        tasks,
+        bytes 33554432,
         TeardownDirCase(d: child, c, r, tasks, pack: clone(pack), raw: take raw),
-        trust_teardown_dir_case)
+        trust_teardown_dir_case,
+    )
     match task.join(take dir_task) {
-        Error(Failed(causes)) if trust_causes_contain(causes, "Corrupt") && trust_causes_contain(
-            causes, pack) => (),
+        Error(
+            Failed(causes),
+        ) if trust_causes_contain(causes, "Corrupt") && trust_causes_contain(causes, pack) => (),
         _ => fail("store trust: teardown missed corrupted pack in live Directory Db"),
     }
     // 3. Live Bucket Db: clean close passes; corrupted index binding goes red on drop.
@@ -369,9 +475,12 @@ fn test_teardown_catches_corrupt_live_db(c: Clock, d: Dir, r: Random, tasks: Tas
     close(take clean_bucket)?
     let _ = bucket_law_finish(take sim)
     let sim_bad = s3.bucket.start(tasks, c, s3.bucket.spec(702u64))
-    let bucket_task = task.spawn(tasks, bytes 16777216,
+    let bucket_task = task.spawn(
+        tasks,
+        bytes 16777216,
         TeardownBucketCase(tasks, r, time: sim_bad.time, endpoint: sim_bad.endpoint),
-        trust_teardown_bucket_case)
+        trust_teardown_bucket_case,
+    )
     let caught_bucket = task.join(take bucket_task)
     let _ = bucket_law_finish(take sim_bad)
     match caught_bucket {
@@ -384,9 +493,11 @@ fn test_teardown_catches_corrupt_live_db(c: Clock, d: Dir, r: Random, tasks: Tas
     walk_edit(mut opted.db, opted.bucket.id, walk_entry(3, Some(3)), None)?
     trust_opt_out("teardown/opt-out-control", mut opted.db)
     drop(take opted)
-    let rejected_opt_out = result.unwrap(isolate(scoped fn() {
-        trust_require_opt_out("not-in-allowlist")
-    }))
+    let rejected_opt_out = result.unwrap(isolate(
+        scoped fn() {
+            trust_require_opt_out("not-in-allowlist")
+        },
+    ))
     match rejected_opt_out {
         Error(causes) if trust_causes_contain(causes, "unlisted teardown opt-out") => (),
         _ => fail("store trust: unlisted opt-out must fail"),
@@ -398,16 +509,25 @@ fn test_teardown_catches_corrupt_live_db(c: Clock, d: Dir, r: Random, tasks: Tas
 // exempt, then the same directory is reopened as session B and B's own corrupted
 // index still turns its teardown red.
 @test
-fn test_teardown_session_opt_out_does_not_leak(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
-    (), Error] waits {
+fn test_teardown_session_opt_out_does_not_leak(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let directory = disk_test_directory(d)
     let (take initial, rows) = trust_indexed_directory_fixture(tasks, directory, c, r)?
     let mut first = take initial
     let id = identity(first)
     fixture_broken_handoff(mut first)
-    let failed = run(mut first, None, copy_env(rows), fn(mut tx, t) -> Result[(), Error] {
-        put(mut tx, t, 9u64, 90u64)
-    })
+    let failed = run(
+        mut first,
+        None,
+        copy_env(rows),
+        fn(mut tx, t) -> Result[(), Error] {
+            put(mut tx, t, 9u64, 90u64)
+        },
+    )
     match failed {
         Error(Poisoned(Closed)) => (),
         _ => fail("store trust: session fixture did not poison session A"),
@@ -417,8 +537,12 @@ fn test_teardown_session_opt_out_does_not_leak(d: Dir, c: Clock, r: Random, task
         Error(Poisoned(Closed)) => (),
         _ => fail("store trust: session A close did not report its poison"),
     }
-    let reopened_case = task.spawn(tasks, bytes 33554432,
-        TeardownSessionCase(d: directory, c, r, tasks, id), trust_teardown_session_reopen_case)
+    let reopened_case = task.spawn(
+        tasks,
+        bytes 33554432,
+        TeardownSessionCase(d: directory, c, r, tasks, id),
+        trust_teardown_session_reopen_case,
+    )
     match task.join(take reopened_case) {
         Error(Failed(causes)) if trust_causes_contain(causes, "index by_v fault Missing") => (),
         Error(Failed(_)) => fail("store trust: reopened session B failed without its index fault"),
@@ -429,8 +553,12 @@ fn test_teardown_session_opt_out_does_not_leak(d: Dir, c: Clock, r: Random, task
     Ok(())
 }
 
-fn bucket_m2_register_fence_run(c: Clock, tasks: Tasks, seed_grant: Env, out: Stdout) -> Result[(),
-    Error] waits {
+fn bucket_m2_register_fence_run(
+    c: Clock,
+    tasks: Tasks,
+    seed_grant: Env,
+    out: Stdout,
+) -> Result[(), Error] waits {
     let sim = s3.bucket.start(tasks, c, s3.bucket.spec(bucket_law_seed(seed_grant, 5)))
     let observed = trust_bucket_then(tasks, sim, "s3.test", bucket_m2_law_register(tasks, sim))
     let report = bucket_law_finish(take sim)
@@ -441,9 +569,11 @@ fn bucket_m2_register_fence_run(c: Clock, tasks: Tasks, seed_grant: Env, out: St
     let (committed, orphan) = observed?
     let published = option.unwrap(map.get(report.objects, "head"))
     let final_capture = failure_result_from_rep(history.history_decode_head(published.data))?
-    if final_capture.head.pair.epoch != 2 || final_capture.head.entry.seq != 4 ||
-        !history.history_ref_matches(final_capture.head.entry, committed) || !map.contains(
-        report.objects, history.history_key("e-", orphan)) || report.writes != 11 {
+    if final_capture.head.pair.epoch != 2
+        || final_capture.head.entry.seq != 4
+        || !history.history_ref_matches(final_capture.head.entry, committed)
+        || !map.contains(report.objects, history.history_key("e-", orphan))
+        || report.writes != 11 {
         fail("the fenced advance appeared in the register")
     }
     Ok(())
@@ -459,28 +589,50 @@ fn bucket_m2_link_recovery_run(c: Clock, tasks: Tasks, seed_grant: Env) -> Resul
     let test_id = StoreId(hi: 9, lo: 10)
     let mut raw: Bytes = list.with_capacity(1024)
     let largest = pages.HistoryRef(seq: 1, epoch: 1, len: wire_limit, digest: 3)
-    let fitted = failure_result_from_rep(history.history_genesis_packet(mut raw,
-        store_key_to_rep(test_id), 1, largest,
-        history.HistoryLocateRoot(depth: 0, rows: list.new())))?
-    let admitted = failure_result_from_rep(
-        history.history_read_mark("max MANIFEST", store_key_to_rep(test_id), fitted, raw))?
+    let fitted = failure_result_from_rep(history.history_genesis_packet(
+        mut raw,
+        store_key_to_rep(test_id),
+        1,
+        largest,
+        history.HistoryLocateRoot(depth: 0, rows: list.new()),
+    ))?
+    let admitted = failure_result_from_rep(history.history_read_mark(
+        "max MANIFEST",
+        store_key_to_rep(test_id),
+        fitted,
+        raw,
+    ))?
     if admitted.manifest.len != wire_limit {
         fail("the max legal MANIFEST wire length was refused")
     }
     let excess = pages.HistoryRef(seq: 1, epoch: 1, len: wire_limit + 1, digest: 3)
-    let too_large = failure_result_from_rep(history.history_genesis_packet(mut raw,
-        store_key_to_rep(test_id), 1, excess, history.HistoryLocateRoot(depth: 0,
-        rows: list.new())))?
-    if let Error(Corrupt(Fault(why: Malformed, ..))) = failure_result_from_rep(
-        history.history_read_mark("oversize MANIFEST", store_key_to_rep(test_id), too_large,
-        raw)) {} else {
+    let too_large = failure_result_from_rep(history.history_genesis_packet(
+        mut raw,
+        store_key_to_rep(test_id),
+        1,
+        excess,
+        history.HistoryLocateRoot(depth: 0, rows: list.new()),
+    ))?
+    if let Error(
+        Corrupt(Fault(why: Malformed, ..)),
+    ) = failure_result_from_rep(history.history_read_mark(
+        "oversize MANIFEST",
+        store_key_to_rep(test_id),
+        too_large,
+        raw,
+    )) {} else {
         fail("one byte above the wire limit was admitted for GET")
     }
     Ok(())
 }
 
-fn bucket_m2_paged_recovery_run(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_grant: Env) ->
-    Result[(), Error] waits {
+fn bucket_m2_paged_recovery_run(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    seed_grant: Env,
+) -> Result[(), Error] waits {
     let directory = disk_test_directory(d)
     bucket_m2_seed_checkpoint(directory, c, r, tasks)?
     trust_directory(directory)?
@@ -502,16 +654,23 @@ fn bucket_m2_retry_budget_run(c: Clock, tasks: Tasks, seed_grant: Env) -> Result
     let start = host.mono_ns(sim.time)
     let due = s3.deadline_after_ms(client, BUCKET_LAW_OP_MS)
     let issued_head = history.history_write_head_issue(mut client, Absent, mut body, due)
-    let outcome = history.history_write_head_finish(mut client, take issued_head, mut body,
-        mut witness, due)
+    let outcome = history.history_write_head_finish(
+        mut client,
+        take issued_head,
+        mut body,
+        mut witness,
+        due,
+    )
     let elapsed = host.mono_ns(sim.time) - start
     let _ = take client
     let report = bucket_law_finish(take sim)
     if let HistoryUndecided = outcome {} else {
         fail("a throttled register reached a terminal verdict without evidence")
     }
-    if elapsed < 1500000000 || report.attempts > 5 || report.writes != 0 || body != string.as_bytes(
-        "proposed head") {
+    if elapsed < 1500000000
+        || report.attempts > 5
+        || report.writes != 0
+        || body != string.as_bytes("proposed head") {
         fail("conditional retries escaped the client's backoff or attempt budget")
     }
     Ok(())
@@ -528,14 +687,23 @@ fn bucket_m2_head_probe_run(c: Clock, tasks: Tasks, seed_grant: Env) -> Result[(
     Ok(())
 }
 
-fn bucket_m2_admitted_claim_run(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_grant: Env) ->
-    Result[(), Error] waits {
+fn bucket_m2_admitted_claim_run(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    seed_grant: Env,
+) -> Result[(), Error] waits {
     let directory = disk_test_directory(d)
     bucket_m2_seed_checkpoint(directory, c, r, tasks)?
     trust_directory(directory)?
     let sim = s3.bucket.start(tasks, c, s3.bucket.spec(bucket_law_seed(seed_grant, 42)))
-    let checked = trust_bucket_then(tasks, sim, "s3.test",
-        bucket_m2_law_admit(directory, tasks, r, sim))
+    let checked = trust_bucket_then(
+        tasks,
+        sim,
+        "s3.test",
+        bucket_m2_law_admit(directory, tasks, r, sim),
+    )
     let report = bucket_law_finish(take sim)
     checked?
     let visible = option.unwrap(map.get(report.objects, "head"))
@@ -546,16 +714,24 @@ fn bucket_m2_admitted_claim_run(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_
     Ok(())
 }
 
-fn bucket_m2_fresh_order_run(c: Clock, r: Random, tasks: Tasks, seed_grant: Env) -> Result[(),
-    Error] waits {
+fn bucket_m2_fresh_order_run(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    seed_grant: Env,
+) -> Result[(), Error] waits {
     let seed = bucket_law_seed(seed_grant, 571)
     bucket_order_fresh_case(tasks, c, r, seed, LostReply)?
     bucket_order_fresh_case(tasks, c, r, seed, Overtaken)?
     bucket_order_fresh_case(tasks, c, r, seed, FencedAfterRead)
 }
 
-fn bucket_m2_ack_history_run(c: Clock, r: Random, tasks: Tasks, seed_grant: Env) -> Result[(),
-    Error] waits {
+fn bucket_m2_ack_history_run(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    seed_grant: Env,
+) -> Result[(), Error] waits {
     let seed = bucket_law_seed(seed_grant, 581)
     for (replaced, acks) in [(false, 8u64), (true, 4u64)] {
         let sim = bucket_ack_fixture(tasks, c, seed)
@@ -568,23 +744,34 @@ fn bucket_m2_ack_history_run(c: Clock, r: Random, tasks: Tasks, seed_grant: Env)
     Ok(())
 }
 
-fn bucket_m2_claim_witness_run(c: Clock, r: Random, tasks: Tasks, seed_grant: Env) -> Result[(),
-    Error] waits {
+fn bucket_m2_claim_witness_run(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    seed_grant: Env,
+) -> Result[(), Error] waits {
     let seed = bucket_law_seed(seed_grant, 521)
     witness_case(tasks, c, r, seed, false)?
     witness_case(tasks, c, r, seed, true)
 }
 
-fn bucket_m2_genesis_debris_run(d: Dir, c: Clock, tasks: Tasks, seed_grant: Env) -> Result[(),
-    DeployError] waits {
+fn bucket_m2_genesis_debris_run(
+    d: Dir,
+    c: Clock,
+    tasks: Tasks,
+    seed_grant: Env,
+) -> Result[(), DeployError] waits {
     let seed = bucket_law_seed(seed_grant, 542)
     genesis_debris_case(d, c, tasks, seed, AfterManifest)?
     genesis_debris_case(d, c, tasks, seed, AfterCheckpoint)?
     genesis_debris_case(d, c, tasks, seed, ConcurrentList)
 }
 
-fn bucket_m2_follower_read_admission_run(c: Clock, tasks: Tasks, seed_grant: Env) -> Result[(),
-    Error] waits {
+fn bucket_m2_follower_read_admission_run(
+    c: Clock,
+    tasks: Tasks,
+    seed_grant: Env,
+) -> Result[(), Error] waits {
     let sim = s3.bucket.start(tasks, c, s3.bucket.spec(bucket_law_seed(seed_grant, 1010)))
     let verdict = follower_destination_admission(tasks, sim)
     let trace = bucket_law_finish(take sim)
@@ -595,8 +782,13 @@ fn bucket_m2_follower_read_admission_run(c: Clock, tasks: Tasks, seed_grant: Env
     Ok(())
 }
 
-fn bucket_m2_follower_overlap_run(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_grant: Env) ->
-    Result[(), Error] waits {
+fn bucket_m2_follower_overlap_run(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    seed_grant: Env,
+) -> Result[(), Error] waits {
     let sim = s3.bucket.start(tasks, c, s3.bucket.spec(bucket_law_seed(seed_grant, 1101)))
     let checked = trust_bucket_then(tasks, sim, "s3.test", follower_overlap_law(c, r, tasks, sim))
     let _ = bucket_law_finish(take sim)

@@ -151,14 +151,16 @@ fn clear_static() -> u64 {
 // fits afterwards. A clear that copied the literal first (charge 8) would hold the whole bound.
 // expect: run clear_static_admits_nothing() = true
 fn clear_static_admits_nothing() -> bool {
-    let r = isolate(fn() -> Result[bool, Capacity] {
-        bound bytes 8 {
-            let mut s = "xyz"
-            string.clear(mut s)
-            let _ = string.from("abcdefgh")
-            string.byte_len(s) == 0
-        }
-    })
+    let r = isolate(
+        fn() -> Result[bool, Capacity] {
+            bound bytes 8 {
+                let mut s = "xyz"
+                string.clear(mut s)
+                let _ = string.from("abcdefgh")
+                string.byte_len(s) == 0
+            }
+        },
+    )
     match r {
         Ok(Ok(Ok(b))) => b,
         _ => false,
@@ -363,8 +365,11 @@ fn reverse_split_matches(s: String, pat: String) -> bool {
         return false
     }
     match (string.rsplit_once(s, pat), expected) {
-        (Some((before, after)), Some(at)) => before == string.slice(s, 0, at) && after ==
-            string.slice(s, at + string.byte_len(pat), string.byte_len(s)),
+        (
+            Some((before, after)),
+            Some(at),
+        ) => before == string.slice(s, 0, at)
+            && after == string.slice(s, at + string.byte_len(pat), string.byte_len(s)),
         (None, None) => true,
         _ => false,
     }
@@ -375,11 +380,14 @@ fn find_binary_text(n: u64, seed: u64) -> String {
     let mut x = seed
     for _ in 0u64 .. n {
         x = int.wrapping_add(int.wrapping_mul(x, 6364136223846793005), 1)
-        string.push(mut out, if (x >> 63) == 0 {
-            "a"
-        } else {
-            "b"
-        })
+        string.push(
+            mut out,
+            if (x >> 63) == 0 {
+                "a"
+            } else {
+                "b"
+            },
+        )
     }
     take out
 }
@@ -400,14 +408,16 @@ fn find_binary_differential() -> bool {
             return false
         }
         for start in 0u64 .. 5 {
-            if string.find(s, start, pat) != find_oracle(s, start, pat, false) || string.find(
-                suffix, start, pat) != find_oracle(suffix, start, pat, false) {
+            if string.find(s, start, pat) != find_oracle(s, start, pat, false)
+                || string.find(suffix, start, pat) != find_oracle(suffix, start, pat, false) {
                 return false
             }
         }
-        if string.find("", 0, pat) != find_oracle("", 0, pat, false) || !reverse_split_matches("",
-            pat) || !reverse_split_matches(s, pat) || !reverse_split_matches(prefix, pat) ||
-            !reverse_split_matches(suffix, pat) {
+        if string.find("", 0, pat) != find_oracle("", 0, pat, false)
+            || !reverse_split_matches("", pat)
+            || !reverse_split_matches(s, pat)
+            || !reverse_split_matches(prefix, pat)
+            || !reverse_split_matches(suffix, pat) {
             return false
         }
         if m >= 3 {
@@ -419,11 +429,14 @@ fn find_binary_differential() -> bool {
                     } else {
                         i == m - 2
                     }
-                    string.push(mut needle, if is_b {
-                        "b"
-                    } else {
-                        "a"
-                    })
+                    string.push(
+                        mut needle,
+                        if is_b {
+                            "b"
+                        } else {
+                            "a"
+                        },
+                    )
                 }
                 let mut hay = repeated("a", 67)
                 if string.find(hay, 0, needle) != None || !reverse_split_matches(hay, needle) {
@@ -445,8 +458,10 @@ fn find_binary_differential() -> bool {
     let mut hay = repeated("a", 62)
     string.push(mut hay, string.slice(periodic, 2, 15))
     string.push(mut hay, "aba")
-    string.find(hay, 0, periodic) == find_oracle(hay, 0, periodic, false) && reverse_split_matches(
-        hay, periodic) && reverse_split_matches("ééé🧪", "éé") && reverse_split_matches("aaa", "aa")
+    string.find(hay, 0, periodic) == find_oracle(hay, 0, periodic, false)
+        && reverse_split_matches(hay, periodic)
+        && reverse_split_matches("ééé🧪", "éé")
+        && reverse_split_matches("aaa", "aa")
 }
 
 // Equal endpoints alone can be false matches. The true match can start in
@@ -495,10 +510,13 @@ fn starts_with_prefix() -> bool {
     let seven = string.as_bytes("abcdefg")
     let eight = string.as_bytes("abcdefgh")
     let empty = string.as_bytes("")
-    string.starts_with("GET /", "GET ") && list.starts_with_at(data, 1, seven) &&
-        list.starts_with_at(data, 1, eight) && !list.starts_with_at(data, 0, eight) &&
-        !list.starts_with_at(data, 2, eight) && list.starts_with_at(data, 9, empty) &&
-        !list.starts_with_at(data, 10, empty)
+    string.starts_with("GET /", "GET ")
+        && list.starts_with_at(data, 1, seven)
+        && list.starts_with_at(data, 1, eight)
+        && !list.starts_with_at(data, 0, eight)
+        && !list.starts_with_at(data, 2, eight)
+        && list.starts_with_at(data, 9, empty)
+        && !list.starts_with_at(data, 10, empty)
 }
 
 // expect: run starts_with_longer() = false
@@ -553,8 +571,10 @@ fn next_split_pieces() -> bool {
 // on "::" is x, y, ":z" (the first "::" of ":::" is the separator); é pieces keep both bytes.
 // expect: run next_split_edges() = true
 fn next_split_edges() -> bool {
-    same(pieces("", ","), "[]") && same(pieces("abc", ","), "[abc]") && same(
-        pieces("x::y:::z", "::"), "[x][y][:z]") && same(pieces("é;é", ";"), "[é][é]")
+    same(pieces("", ","), "[]")
+        && same(pieces("abc", ","), "[abc]")
+        && same(pieces("x::y:::z", "::"), "[x][y][:z]")
+        && same(pieces("é;é", ";"), "[é][é]")
 }
 
 // Cursor 5 is one past "a,b,"'s end (4 + 1): None. Cursor 6 is past that.
@@ -597,9 +617,13 @@ fn next_line_edges() -> bool {
     string.each_line("", visit)
     string.each_line("é\r\n\n🧪\r\n", visit)
     string.each_line("a\rb\r", visit)
-    same(pieces("", ""), "") && same(pieces("a\n", ""), "[a]") && same(pieces("\n", ""), "[]") &&
-        same(pieces("\r\n", ""), "[]") && same(pieces("x\n\n", ""), "[x][]") && pieces("é\n",
-        "\n") == "[é][]" && visited == "[é][][🧪][a\rb\r]"
+    same(pieces("", ""), "")
+        && same(pieces("a\n", ""), "[a]")
+        && same(pieces("\n", ""), "[]")
+        && same(pieces("\r\n", ""), "[]")
+        && same(pieces("x\n\n", ""), "[x][]")
+        && pieces("é\n", "\n") == "[é][]"
+        && visited == "[é][][🧪][a\rb\r]"
 }
 
 // A cursor inside é (bytes 1 and 2 of "aé") is refused.
@@ -688,11 +712,14 @@ fn trim_all_space() -> u64 {
 // Unicode trim must use scalar boundaries, trim White_Space only and avoid a copy.
 // expect: run trim_keeps_other_scalars() = true
 fn trim_keeps_other_scalars() -> bool {
-    result.unwrap(bound bytes 0 {
-        same(string.trim_ascii(" É "), "É") && same(string.trim("\u{a0}🧪\u{200b}é\u{3000}\u{85}"),
-            "🧪\u{200b}é") && same(string.trim("\u{a0}\u{202f}\u{b}"), "") && same(string.trim(""),
-            "")
-    })
+    result.unwrap(
+        bound bytes 0 {
+            same(string.trim_ascii(" É "), "É")
+                && same(string.trim("\u{a0}🧪\u{200b}é\u{3000}\u{85}"), "🧪\u{200b}é")
+                && same(string.trim("\u{a0}\u{202f}\u{b}"), "")
+                && same(string.trim(""), "")
+        },
+    )
 }
 
 // Core operations with bodies (core/core/string.hirsel), against core.md and RFC 3629.
@@ -737,8 +764,9 @@ fn utf8_error_at(b: Bytes, at: u64, n: Option[u64]) -> bool {
 fn from_utf8_boundaries() -> u64 {
     // Rust std::str::from_utf8 distinguishes a bad available byte from a
     // valid prefix that still needs bytes.
-    if !utf8_error_is(b"a\xED\xA0", 1, Some(1)) || !utf8_error_is(b"a\xE1\x80", 1, None) ||
-        !utf8_error_is(b"\xF0\x9F\xA6A", 0, Some(3)) {
+    if !utf8_error_is(b"a\xED\xA0", 1, Some(1))
+        || !utf8_error_is(b"a\xE1\x80", 1, None)
+        || !utf8_error_is(b"\xF0\x9F\xA6A", 0, Some(3)) {
         return 0
     }
     let mut v: u64 = utf8(b"a\xC3\xA9")
@@ -852,10 +880,12 @@ fn utf8_vector_case(pad: u64, take tail: Bytes, rest: u64) -> bool {
 // expect: run from_utf8_vector_edges() = true
 fn from_utf8_vector_edges() -> bool {
     for i in 28u64 .. 36 {
-        if !utf8_vector_case(i, b"\xE0\xA0\x80", 256) || !utf8_vector_case(i, b"\xF4\x8F\xBF\xBF",
-            256) || utf8_vector_case(i, b"\xED\xA0\x80", 256) || utf8_vector_case(i,
-            b"\xF0\x8F\xBF\xBF", 256) || utf8_vector_case(i, b"\xC1\xBF", 256) || utf8_vector_case(
-            i, b"\x80", 256) {
+        if !utf8_vector_case(i, b"\xE0\xA0\x80", 256)
+            || !utf8_vector_case(i, b"\xF4\x8F\xBF\xBF", 256)
+            || utf8_vector_case(i, b"\xED\xA0\x80", 256)
+            || utf8_vector_case(i, b"\xF0\x8F\xBF\xBF", 256)
+            || utf8_vector_case(i, b"\xC1\xBF", 256)
+            || utf8_vector_case(i, b"\x80", 256) {
             return false
         }
     }
@@ -863,12 +893,13 @@ fn from_utf8_vector_edges() -> bool {
     // counts the lead and two valid continuations before the bad fourth byte.
     let mut split = a_run(31, b"\xF0\x90\x80A")
     list.fill(mut split, 256, b'a')
-    if !utf8_error_at(split, 31, Some(3)) || !utf8_error_at(a_run(255, b"\xF0\x90\x80"), 255,
-        None) {
+    if !utf8_error_at(split, 31, Some(3))
+        || !utf8_error_at(a_run(255, b"\xF0\x90\x80"), 255, None) {
         return false
     }
-    utf8_vector_case(255, b"\xF0\x90\x80\x80", 0) && !utf8_vector_case(255, b"\xF0\x90\x80", 0) &&
-        !utf8_vector_case(255, b"\xF4\x90\x80\x80", 0)
+    utf8_vector_case(255, b"\xF0\x90\x80\x80", 0)
+        && !utf8_vector_case(255, b"\xF0\x90\x80", 0)
+        && !utf8_vector_case(255, b"\xF4\x90\x80\x80", 0)
 }
 
 fn utf8_prefix_buf(pad: u64, multibyte: bool, take bad: Bytes, tail_len: u64) -> Bytes {
@@ -900,8 +931,10 @@ fn utf8_prefix_buf(pad: u64, multibyte: bool, take bad: Bytes, tail_len: u64) ->
 // multibyte prefixes. Exact valid_up_to and error_len follow RFC 3629.
 // expect: run from_utf8_malformed_boundaries() = true
 fn from_utf8_malformed_boundaries() -> bool {
-    let pads: Inline[u64, 15] = [0, 3, 31, 63, 64, 65, 126, 127, 128, 254, 255, 256, 4094, 4095,
-        4096]
+    let pads: Inline[
+        u64,
+        15,
+    ] = [0, 3, 31, 63, 64, 65, 126, 127, 128, 254, 255, 256, 4094, 4095, 4096]
     for pad in pads {
         for mb in 0u64 .. 2 {
             let multi = mb == 1
@@ -1036,8 +1069,8 @@ fn from_utf8_pair_shards_cover_every_byte() -> bool {
 fn every_pair_shard(i: u64) -> u64 {
     let lo = pair_shard(i)
     let hi = pair_shard(i + 1)
-    (pairs_accepted(lo, hi, 0, 0) * 100000 + pairs_accepted(lo, hi, 13, 0)) * 100000 +
-        pairs_accepted(lo, hi, 16, 16)
+    (pairs_accepted(lo, hi, 0, 0) * 100000 + pairs_accepted(lo, hi, 13, 0)) * 100000
+        + pairs_accepted(lo, hi, 16, 16)
 }
 
 // By the table above, per shard, the same at each placement. x 00..3F and 40..7F: ASCII then
@@ -1134,20 +1167,24 @@ fn from_owned() -> u64 {
 // Under `bound bytes 0` the copy of "abc" (charge 8) raises Capacity; under 8 it fits.
 // expect: run from_under_bound() = 12
 fn from_under_bound() -> u64 {
-    let small = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 0 {
-            string.byte_len(string.from("abc"))
-        }
-    })
+    let small = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 0 {
+                string.byte_len(string.from("abc"))
+            }
+        },
+    )
     let refused: u64 = match caught(take small) {
         Some(_) => 1,
         None => 0,
     }
-    let enough = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 8 {
-            string.byte_len(string.from("abc"))
-        }
-    })
+    let enough = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 8 {
+                string.byte_len(string.from("abc"))
+            }
+        },
+    )
     let admitted: u64 = match enough {
         Ok(Ok(Ok(3))) => 2,
         _ => 0,
@@ -1163,20 +1200,24 @@ fn decimal(n: u64) -> String {
 
 // expect: run push_u64_digits() = true
 fn push_u64_digits() -> bool {
-    decimal(0) == "0" && decimal(9) == "9" && decimal(10) == "10" && decimal(
-        18446744073709551615) == "18446744073709551615"
+    decimal(0) == "0"
+        && decimal(9) == "9"
+        && decimal(10) == "10"
+        && decimal(18446744073709551615) == "18446744073709551615"
 }
 
 // Appending the 20 digits of u64::MAX to a one-byte literal needs 21
 // bytes of storage, charged as 24.
 // expect: run push_u64_refusal_keeps_literal() = true
 fn push_u64_refusal_keeps_literal() -> bool {
-    let out = isolate(fn() -> Result[(), Capacity] {
-        let mut s = "x"
-        bound bytes 7 {
-            string.push_u64(mut s, 18446744073709551615)
-        }
-    })
+    let out = isolate(
+        fn() -> Result[(), Capacity] {
+            let mut s = "x"
+            bound bytes 7 {
+                string.push_u64(mut s, 18446744073709551615)
+            }
+        },
+    )
     match caught(take out) {
         Some(c) => c.requested == 24 && c.available == 7,
         None => false,
@@ -1233,12 +1274,18 @@ fn push_u64_repdigits() -> u64 {
 // blocks of eight: a digit in the wrong position shows.
 // expect: run push_u64_digit_order() = true
 fn push_u64_digit_order() -> bool {
-    decimal(1) == "1" && decimal(12) == "12" && decimal(123) == "123" && decimal(1234) == "1234" &&
-        decimal(12345) == "12345" && decimal(123456789) == "123456789" && decimal(9876543210) ==
-        "9876543210" && decimal(10203040506) == "10203040506" && decimal(123456789012) ==
-        "123456789012" && decimal(98765432109876543) == "98765432109876543" && decimal(
-        1234567890123456789) == "1234567890123456789" && decimal(12345678901234567890) ==
-        "12345678901234567890"
+    decimal(1) == "1"
+        && decimal(12) == "12"
+        && decimal(123) == "123"
+        && decimal(1234) == "1234"
+        && decimal(12345) == "12345"
+        && decimal(123456789) == "123456789"
+        && decimal(9876543210) == "9876543210"
+        && decimal(10203040506) == "10203040506"
+        && decimal(123456789012) == "123456789012"
+        && decimal(98765432109876543) == "98765432109876543"
+        && decimal(1234567890123456789) == "1234567890123456789"
+        && decimal(12345678901234567890) == "12345678901234567890"
 }
 
 // Onto owned bytes, twice: the digits land after what is there, zeros inside n included.
@@ -1289,8 +1336,8 @@ fn push_char_width_edges() -> bool {
     string.push_char(mut s, '\u{FFFF}')
     string.push_char(mut s, '\u{10000}')
     string.push_char(mut s, '\u{10FFFF}')
-    s == "\u{7F}\u{80}\u{7FF}\u{800}\u{D7FF}\u{E000}\u{FFFF}\u{10000}\u{10FFFF}" && string.byte_len(
-        s) == 25
+    s == "\u{7F}\u{80}\u{7FF}\u{800}\u{D7FF}\u{E000}\u{FFFF}\u{10000}\u{10FFFF}"
+        && string.byte_len(s) == 25
 }
 
 // "aé€" is 61 C3 A9 E2 82 AC: scalars start at 0, 1 and 3, and end at 6.
@@ -1357,11 +1404,13 @@ fn into_bytes_literal() -> u64 {
 // Under `bound bytes 0` the copy of the literal is refused and raises Capacity.
 // expect: run into_bytes_under_bound() = true
 fn into_bytes_under_bound() -> bool {
-    let r = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 0 {
-            list.len(string.into_bytes("abc"))
-        }
-    })
+    let r = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 0 {
+                list.len(string.into_bytes("abc"))
+            }
+        },
+    )
     match caught(take r) {
         Some(c) => c.requested > 0,
         None => false,
@@ -1370,17 +1419,23 @@ fn into_bytes_under_bound() -> bool {
 
 // expect: run rfind_byte_offsets() = true
 fn rfind_byte_offsets() -> bool {
-    string.rfind("", "") == Some(0) && string.rfind("é😀", "") == Some(6) && string.rfind("ababa",
-        "aba") == Some(2) && string.rfind("ababa", "a") == Some(4) && string.rfind("é😀é😀", "😀") ==
-        Some(8) && string.rfind("é😀é😀", "é😀") == Some(6) && string.rfind("é😀", "é😀é") == None &&
-        string.rfind("é😀", "€") == None
+    string.rfind("", "") == Some(0)
+        && string.rfind("é😀", "") == Some(6)
+        && string.rfind("ababa", "aba") == Some(2)
+        && string.rfind("ababa", "a") == Some(4)
+        && string.rfind("é😀é😀", "😀") == Some(8)
+        && string.rfind("é😀é😀", "é😀") == Some(6)
+        && string.rfind("é😀", "é😀é") == None
+        && string.rfind("é😀", "€") == None
 }
 
 // expect: run truncate_fit_byte_limits() = true
 fn truncate_fit_byte_limits() -> bool {
     // a, é, €, and 😀 end at byte offsets 1, 3, 6, and 10.
-    let prefixes: Inline[String, 12] = ["", "a", "a", "aé", "aé", "aé", "aé€", "aé€", "aé€", "aé€",
-        "aé€😀", "aé€😀"]
+    let prefixes: Inline[
+        String,
+        12,
+    ] = ["", "a", "a", "aé", "aé", "aé", "aé€", "aé€", "aé€", "aé€", "aé€😀", "aé€😀"]
     for i in 0u64 .. 12 {
         let mut literal = "aé€😀"
         let mut owned = string.from(literal)
@@ -1390,8 +1445,10 @@ fn truncate_fit_byte_limits() -> bool {
         }
         string.truncate_fit(mut literal, i)
         string.truncate_fit(mut owned, i)
-        if literal != prefixes[i] || owned != prefixes[i] || list.capacity(string.as_bytes(
-            literal)) != 0 || list.capacity(string.as_bytes(owned)) != capacity {
+        if literal != prefixes[i]
+            || owned != prefixes[i]
+            || list.capacity(string.as_bytes(literal)) != 0
+            || list.capacity(string.as_bytes(owned)) != capacity {
             return false
         }
     }
@@ -1488,7 +1545,10 @@ fn truncate_literal() -> u64 {
 // give independent single-, double- and triple-byte malformed prefixes.
 // expect: run rust_utf8_admission() = true
 fn rust_utf8_admission() -> bool {
-    let invalid: Inline[Bytes, 19] = [
+    let invalid: Inline[
+        Bytes,
+        19,
+    ] = [
         b"A\xC3\xA9 \xFF ",
         b"A\xC3\xA9 \x80 ",
         b"A\xC3\xA9 \xC1 ",
@@ -1557,28 +1617,47 @@ fn unicode_lower_scalar(c: char, expected: String) -> bool {
 // the pinned data. Conditional case mappings are excluded.
 // expect: run unicode_scalar_cases() = true
 fn unicode_scalar_cases() -> bool {
-    unicode_upper_scalar('ß', "SS") && unicode_lower_scalar('ß', "ß") && unicode_lower_scalar('ẞ',
-        "ß") && unicode_upper_scalar('ẞ', "ẞ") && unicode_lower_scalar('İ', "i\u{307}") &&
-        unicode_lower_scalar('I', "i") && unicode_upper_scalar('ΐ', "\u{399}\u{308}\u{301}") &&
-        unicode_upper_scalar('ﬃ', "FFI") && unicode_upper_scalar('և', "\u{535}\u{552}") &&
-        unicode_upper_scalar('ᾈ', "\u{1f08}\u{399}") && unicode_lower_scalar('ᾈ', "\u{1f80}") &&
-        unicode_upper_scalar('ǅ', "\u{1c4}") && unicode_lower_scalar('ǅ', "\u{1c6}") &&
-        unicode_lower_scalar('Σ', "σ") && unicode_lower_scalar('\u{212a}', "k") &&
-        unicode_upper_scalar('\u{212a}', "\u{212a}") && unicode_lower_scalar('Ⅷ', "\u{2177}") &&
-        unicode_upper_scalar('\u{345}', "\u{399}") && unicode_upper_scalar('ª', "ª") &&
-        unicode_lower_scalar('𐐀', "\u{10428}") && unicode_upper_scalar('ꟓ', "\u{a7d2}") &&
-        unicode_upper_scalar('ɷ', "\u{a7dd}") && unicode_lower_scalar('\u{a7dd}', "ɷ") &&
-        unicode_upper_scalar('\u{1df95}', "SS") && unicode_lower_scalar('\u{1df95}', "\u{1df95}")
+    unicode_upper_scalar('ß', "SS")
+        && unicode_lower_scalar('ß', "ß")
+        && unicode_lower_scalar('ẞ', "ß")
+        && unicode_upper_scalar('ẞ', "ẞ")
+        && unicode_lower_scalar('İ', "i\u{307}")
+        && unicode_lower_scalar('I', "i")
+        && unicode_upper_scalar('ΐ', "\u{399}\u{308}\u{301}")
+        && unicode_upper_scalar('ﬃ', "FFI")
+        && unicode_upper_scalar('և', "\u{535}\u{552}")
+        && unicode_upper_scalar('ᾈ', "\u{1f08}\u{399}")
+        && unicode_lower_scalar('ᾈ', "\u{1f80}")
+        && unicode_upper_scalar('ǅ', "\u{1c4}")
+        && unicode_lower_scalar('ǅ', "\u{1c6}")
+        && unicode_lower_scalar('Σ', "σ")
+        && unicode_lower_scalar('\u{212a}', "k")
+        && unicode_upper_scalar('\u{212a}', "\u{212a}")
+        && unicode_lower_scalar('Ⅷ', "\u{2177}")
+        && unicode_upper_scalar('\u{345}', "\u{399}")
+        && unicode_upper_scalar('ª', "ª")
+        && unicode_lower_scalar('𐐀', "\u{10428}")
+        && unicode_upper_scalar('ꟓ', "\u{a7d2}")
+        && unicode_upper_scalar('ɷ', "\u{a7dd}")
+        && unicode_lower_scalar('\u{a7dd}', "ɷ")
+        && unicode_upper_scalar('\u{1df95}', "SS")
+        && unicode_lower_scalar('\u{1df95}', "\u{1df95}")
 }
 
 // UNI-7. These include strings that grow, keep their byte length, and remain empty.
 // expect: run unicode_string_cases() = true
 fn unicode_string_cases() -> bool {
-    let empty = result.unwrap(bound bytes 0 {
-        upper("") == "" && lower("") == ""
-    })
-    upper("Straße") == "STRASSE" && lower("İ") == "i\u{307}" && upper("ΐ") ==
-        "\u{399}\u{308}\u{301}" && lower("ΣΑΣ") == "σασ" && lower("Ⅷ ǅ") == "ⅷ ǆ" && empty
+    let empty = result.unwrap(
+        bound bytes 0 {
+            upper("") == "" && lower("") == ""
+        },
+    )
+    upper("Straße") == "STRASSE"
+        && lower("İ") == "i\u{307}"
+        && upper("ΐ") == "\u{399}\u{308}\u{301}"
+        && lower("ΣΑΣ") == "σασ"
+        && lower("Ⅷ ǅ") == "ⅷ ǆ"
+        && empty
 }
 
 fn lower_parts(a: String, b: String) -> String {
@@ -1591,8 +1670,10 @@ fn lower_parts(a: String, b: String) -> String {
 // UNI-4. Joining across a word boundary must not introduce final sigma.
 // expect: run unicode_lower_concatenates() = true
 fn unicode_lower_concatenates() -> bool {
-    lower("ΑΣ ") == lower_parts("ΑΣ", " ") && lower("ΣΑ") == lower_parts("Σ", "Α") && lower_parts(
-        "ΑΣ", " ") == "ασ " && lower_parts("Σ", "Α") == "σα"
+    lower("ΑΣ ") == lower_parts("ΑΣ", " ")
+        && lower("ΣΑ") == lower_parts("Σ", "Α")
+        && lower_parts("ΑΣ", " ") == "ασ "
+        && lower_parts("Σ", "Α") == "σα"
 }
 
 // UNI-5. Compare both single-scalar appending and the whole-string ASCII path.
@@ -1611,26 +1692,35 @@ fn unicode_ascii_case_agreement() -> bool {
     let mut ascii_lower = string.from(input)
     string.make_ascii_upper(mut ascii_upper)
     string.make_ascii_lower(mut ascii_lower)
-    scalar_upper == ascii_upper && scalar_lower == ascii_lower && upper(input) == ascii_upper &&
-        lower(input) == ascii_lower
+    scalar_upper == ascii_upper
+        && scalar_lower == ascii_lower
+        && upper(input) == ascii_upper
+        && lower(input) == ascii_lower
 }
 
 // U+0390 maps to three two-byte scalars. A six-byte result is charged as eight.
 // expect: run unicode_case_exact_charge() = true
 fn unicode_case_exact_charge() -> bool {
-    let fits = result.unwrap(bound bytes 8 {
-        let s = upper("ΐ")
-        s == "\u{399}\u{308}\u{301}" && list.capacity(string.as_bytes(s)) == 6
-    })
-    let refused = isolate(fn() -> Result[String, Capacity] {
-        bound bytes 7 {
-            upper("ΐ")
-        }
-    })
-    fits && (match caught(take refused) {
-        Some(c) => c.requested == 8 && c.available == 7,
-        None => false,
-    })
+    let fits = result.unwrap(
+        bound bytes 8 {
+            let s = upper("ΐ")
+            s == "\u{399}\u{308}\u{301}" && list.capacity(string.as_bytes(s)) == 6
+        },
+    )
+    let refused = isolate(
+        fn() -> Result[String, Capacity] {
+            bound bytes 7 {
+                upper("ΐ")
+            }
+        },
+    )
+    fits
+        && (
+            match caught(take refused) {
+                Some(c) => c.requested == 8 && c.available == 7,
+                None => false,
+            }
+        )
 }
 
 resource type CaseAppendAudit {
@@ -1643,12 +1733,14 @@ resource type CaseAppendAudit {
 // The finalizer sees out during unwind and adds a cause if a prefix was appended.
 // expect: run unicode_push_refusal_is_atomic() = true
 fn unicode_push_refusal_is_atomic() -> bool {
-    let attempt = result.unwrap(isolate(fn() {
-        let mut audit = result.unwrap(CaseAppendAudit(out: "123456"))
-        let _ = bound bytes 8 {
-            string.push_char_upper(mut audit.out, 'ΐ')
-        }
-    }))
+    let attempt = result.unwrap(isolate(
+        fn() {
+            let mut audit = result.unwrap(CaseAppendAudit(out: "123456"))
+            let _ = bound bytes 8 {
+                string.push_char_upper(mut audit.out, 'ΐ')
+            }
+        },
+    ))
     exact_append_refusal(take attempt)
 }
 
@@ -1656,13 +1748,15 @@ fn unicode_push_refusal_is_atomic() -> bool {
 // suffix costs 16 bytes; the finalizer must see the six original bytes.
 // expect: run reserved_suffix_refusal_keeps_prefix() = true
 fn reserved_suffix_refusal_keeps_prefix() -> bool {
-    let attempt = result.unwrap(isolate(fn() {
-        let mut audit = result.unwrap(CaseAppendAudit(out: "123456"))
-        let rest = "yz"
-        let _ = bound bytes 8 {
-            string.push(mut audit.out, "x\(rest)")
-        }
-    }))
+    let attempt = result.unwrap(isolate(
+        fn() {
+            let mut audit = result.unwrap(CaseAppendAudit(out: "123456"))
+            let rest = "yz"
+            let _ = bound bytes 8 {
+                string.push(mut audit.out, "x\(rest)")
+            }
+        },
+    ))
     exact_append_refusal(take attempt)
 }
 
@@ -1700,25 +1794,39 @@ fn micro_string() -> bool {
     let mut streamed = string.from("prefix:")
     let mut producer_state = "ready"
     let source = "xé"
-    string.join_with(mut streamed, "§", scoped fn(accept_item: scoped fn(String)) {
-        assert(producer_state == "ready")
-        producer_state = "sent"
-        accept_item("")
-        accept_item(string.slice(source, 1, 3))
-        accept_item("")
-    })
+    string.join_with(
+        mut streamed,
+        "§",
+        scoped fn(accept_item: scoped fn(String)) {
+            assert(producer_state == "ready")
+            producer_state = "sent"
+            accept_item("")
+            accept_item(string.slice(source, 1, 3))
+            accept_item("")
+        },
+    )
     let mut measured: List[String] = list.new()
     list.push(mut measured, "abc")
     list.push(mut measured, "é")
     list.push(mut measured, "🧪")
-    let fits = result.unwrap(bound bytes 16 {
-        joined(measured, "/") == "abc/é/🧪"
-    })
-    joined(parts, "") == "abé" && joined(parts, "/") == "ab//é" && joined(empty, "/") == "" &&
-        appended == "prefix:ab§§é" && streamed == "prefix:§é§" && fits && string.contains("aé🧪b",
-        "é🧪") && string.contains("", "") && !string.contains("aé🧪b", "🧪é") && replaced("éa", "",
-        "-") == "-é-a-" && replaced("", "", "-") == "-" && replaced("aaaaa", "aa", "b") == "bba" &&
-        replaced("é", "a", "-") == "é"
+    let fits = result.unwrap(
+        bound bytes 16 {
+            joined(measured, "/") == "abc/é/🧪"
+        },
+    )
+    joined(parts, "") == "abé"
+        && joined(parts, "/") == "ab//é"
+        && joined(empty, "/") == ""
+        && appended == "prefix:ab§§é"
+        && streamed == "prefix:§é§"
+        && fits
+        && string.contains("aé🧪b", "é🧪")
+        && string.contains("", "")
+        && !string.contains("aé🧪b", "🧪é")
+        && replaced("éa", "", "-") == "-é-a-"
+        && replaced("", "", "-") == "-"
+        && replaced("aaaaa", "aa", "b") == "bba"
+        && replaced("é", "a", "-") == "é"
 }
 
 fn after_prefix(text: String) -> String {
@@ -1736,8 +1844,9 @@ fn case_sinks_keep_prefix(input: String) -> bool {
     string.push_case_fold(mut fold, input)
     let mut folded = string.new()
     string.push_case_fold(mut folded, input)
-    up == after_prefix(upper(input)) && low == after_prefix(lower(input)) && fold == after_prefix(
-        folded)
+    up == after_prefix(upper(input))
+        && low == after_prefix(lower(input))
+        && fold == after_prefix(folded)
 }
 
 // API.md "Output buffers": appending to a sink that holds "aB" leaves "aB" as it was, then
@@ -1748,9 +1857,11 @@ fn case_sinks_keep_prefix(input: String) -> bool {
 fn sink_prefix_law() -> bool {
     let mut r = string.from("aB")
     string.push_replaced(mut r, "x-y--z", "-", "+=")
-    case_sinks_keep_prefix("Mixed Case 42") && case_sinks_keep_prefix("Straße ΣΑΣ") &&
-        case_sinks_keep_prefix("") && r == after_prefix(replaced("x-y--z", "-", "+=")) && r ==
-        "aBx+=y+=+=z"
+    case_sinks_keep_prefix("Mixed Case 42")
+        && case_sinks_keep_prefix("Straße ΣΑΣ")
+        && case_sinks_keep_prefix("")
+        && r == after_prefix(replaced("x-y--z", "-", "+="))
+        && r == "aBx+=y+=+=z"
 }
 
 // A String push call and two nonempty UTF-8 spans cost three steps. Spending
@@ -1773,19 +1884,26 @@ fn reserved_suffix_copy_debits() -> bool {
     }
     let mut pair = string.from("old:")
     measured_pair(mut pair, a, b)
-    let refused = isolate(fn() -> Result[(), Capacity] {
-        let mut grown = string.with_capacity(8)
-        bound bytes 0 {
-            // Replacing the reserved backing invalidates the grant.
-            rebind_measured(mut grown, "é")
-        }
-    })
-    match (take short, take exact) {
-        (Error(e), Ok(take out)) => e.steps == 2 && out == "é!" && pair == "old:é!" && match caught(
-            take refused) {
-            Some(c) => c.requested == 8 && c.available == 0,
-            None => false,
+    let refused = isolate(
+        fn() -> Result[(), Capacity] {
+            let mut grown = string.with_capacity(8)
+            bound bytes 0 {
+                // Replacing the reserved backing invalidates the grant.
+                rebind_measured(mut grown, "é")
+            }
         },
+    )
+    match (take short, take exact) {
+        (
+            Error(e),
+            Ok(take out),
+        ) => e.steps == 2
+            && out == "é!"
+            && pair == "old:é!"
+            && match caught(take refused) {
+                Some(c) => c.requested == 8 && c.available == 0,
+                None => false,
+            },
         _ => false,
     }
 }

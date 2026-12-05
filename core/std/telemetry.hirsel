@@ -14,8 +14,10 @@ pub type Status: key = Unset | Succeeded | Failed
 /// A span's place in a trace, as W3C Trace Context carries it: the 16-byte trace id, the
 /// 8-byte span id and the trace flags, 25 plain bytes in network order. Neither id is all
 /// zeros.
-pub opaque type Context: codec + key + send via Inline[u8,
-    25] (to: context_wire, from: checked_context) {
+pub opaque type Context: codec + key + send via Inline[
+    u8,
+    25,
+] (to: context_wire, from: checked_context) {
     octets: Inline[u8, 25]
 }
 
@@ -75,8 +77,12 @@ const EVENT_HEAD: u64 = 28
 /// The context with these ids, each word in network order, and these flags.
 /// Fails: Error(ZeroTrace) when both trace words are 0, else Error(ZeroSpan) when span is 0.
 /// Alloc: nothing. Ex: `let parent = telemetry.context(hi, lo, span, 1)?`
-pub fn context(trace_hi: u64, trace_lo: u64, span: u64, bits: u8) -> Result[Context,
-    ContextError] noalloc {
+pub fn context(
+    trace_hi: u64,
+    trace_lo: u64,
+    span: u64,
+    bits: u8,
+) -> Result[Context, ContextError] noalloc {
     let mut b: Inline[u8, 25] = [0; 25]
     inline.set_word_be(mut b, 0, trace_hi)
     inline.set_word_be(mut b, 8, trace_lo)
@@ -278,8 +284,12 @@ fn put(mut out: Inline[u8, 240], at: u64, f: Field) -> (u64, bool) noalloc {
 }
 
 /// Packs one event into out and returns the bytes used. Layout: api/telemetry.md.
-pkg fn pack(mut out: Inline[u8, 240], level: Level, at: Option[Context], fields: View[List[
-    Field]]) -> u64 noalloc {
+pkg fn pack(
+    mut out: Inline[u8, 240],
+    level: Level,
+    at: Option[Context],
+    fields: View[List[Field]],
+) -> u64 noalloc {
     out[0] = match level {
         Debug => 0,
         Info => 1,

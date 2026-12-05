@@ -116,12 +116,18 @@ fn reads_view[in r](mut h: Holder31[in r]) -> u64 {
 
 // 32: a completed element is read while the enclosing writer continues.
 fn build[in r](take w: Writer[SeqSpan[u64], in r]) -> Result[Child[SeqSpan[u64]], BuildError] {
-    writer.append(mut w, fn(take item: Writer[u64, in r]) -> Result[Child[u64], BuildError] {
-        emit(take item, 1)
-    })?
+    writer.append(
+        mut w,
+        fn(take item: Writer[u64, in r]) -> Result[Child[u64], BuildError] {
+            emit(take item, 1)
+        },
+    )?
     let first: Option[View[u64]] = writer.completed(w, 0)
-    writer.append(mut w, fn(take item: Writer[u64, in r]) -> Result[Child[u64], BuildError] {
-        emit(take item, 2)
-    })?
+    writer.append(
+        mut w,
+        fn(take item: Writer[u64, in r]) -> Result[Child[u64], BuildError] {
+            emit(take item, 2)
+        },
+    )?
     writer.close(take w)
 }

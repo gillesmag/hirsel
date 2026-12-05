@@ -152,15 +152,17 @@ fn read_only_dir_denies_writes(d: Dir) -> bool waits {
     result.unwrap(file.write(d, "nested/value", string.as_bytes("kept")))
     let ro = host.read_only(host.read_only(d))
     let child = result.unwrap(host.open_dir(ro, "nested"))
-    if !read_only_open_denied(host.open(child, "value", Write)) || !read_only_open_denied(
-        host.open(child, "value", Append)) || !read_only_open_denied(
-        host.open(child, "new", CreateNew)) || !read_only_open_denied(
-        host.open(child, "value", ReadWrite)) {
+    if !read_only_open_denied(host.open(child, "value", Write))
+        || !read_only_open_denied(host.open(child, "value", Append))
+        || !read_only_open_denied(host.open(child, "new", CreateNew))
+        || !read_only_open_denied(host.open(child, "value", ReadWrite)) {
         return false
     }
-    if io(host.mkdir(child, "new")) != 2 || io(host.remove(child, "value")) != 2 || io(
-        host.rename(child, "value", "renamed")) != 2 || io(host.rename_dir(ro, "nested",
-        "moved")) != 2 || io(host.remove_tree(ro, "nested")) != 2 {
+    if io(host.mkdir(child, "new")) != 2
+        || io(host.remove(child, "value")) != 2
+        || io(host.rename(child, "value", "renamed")) != 2
+        || io(host.rename_dir(ro, "nested", "moved")) != 2
+        || io(host.remove_tree(ro, "nested")) != 2 {
         return false
     }
     let mut name = string.new()
@@ -170,8 +172,8 @@ fn read_only_dir_denies_writes(d: Dir) -> bool waits {
     }
     let mut f = result.unwrap(host.open(child, "value", Read))
     let replacement = string.as_bytes("lost")
-    if !read_only_write_denied(host.write(mut f, replacement)) || !read_only_write_denied(
-        host.write_at(mut f, 0, replacement)) {
+    if !read_only_write_denied(host.write(mut f, replacement))
+        || !read_only_write_denied(host.write_at(mut f, 0, replacement)) {
         return false
     }
     let mut got: Bytes = list.with_capacity(4)
@@ -278,8 +280,18 @@ fn walk_skip_and_resume(d: Dir) -> bool waits {
 // expect: run glob_matches_walk(dir) = true
 fn glob_matches_walk(d: Dir) -> bool waits {
     walk_tree(d)
-    for pattern in ["**", "a/**", "a/**/q", "a/x", "**/q", "*/*.txt", "**/.*", "?/x/*", "a\\.txt",
-        "missing/*"] {
+    for pattern in [
+        "**",
+        "a/**",
+        "a/**/q",
+        "a/x",
+        "**/q",
+        "*/*.txt",
+        "**/.*",
+        "?/x/*",
+        "a\\.txt",
+        "missing/*",
+    ] {
         let mut actual: List[String] = list.new()
         result.unwrap(dir.glob(d, mut actual, pattern))
         let mut index: u64 = 0
@@ -340,17 +352,18 @@ fn host_rename_dir_laws(d: Dir) -> bool waits {
     result.unwrap(host.mkdir(d, "occupied"))
     result.unwrap(host.mkdir(d, "sub"))
     result.unwrap(file.write(d, "regular", string.as_bytes("stay")))
-    if io(host.rename_dir(d, "stage", "occupied")) != 3 || io(
-        host.rename_dir(d, "stage", "regular")) != 3 || io(host.rename_dir(d, "stage", "stage")) !=
-        3 {
+    if io(host.rename_dir(d, "stage", "occupied")) != 3
+        || io(host.rename_dir(d, "stage", "regular")) != 3
+        || io(host.rename_dir(d, "stage", "stage")) != 3 {
         return false
     }
-    if io(host.rename_dir(d, "regular", "moved")) != 2 || io(
-        host.rename_dir(d, "stage", "stage/child")) != 2 || io(
-        host.rename_dir(d, "stage", "stage/deep/child")) != 2 || io(
-        host.rename_dir(d, ".", "moved")) != 2 || io(host.rename_dir(d, "stage", "..")) != 2 || io(
-        host.rename_dir(d, "stage", "../escape")) != 2 || io(host.rename_dir(d, "missing",
-        "moved")) != 1 {
+    if io(host.rename_dir(d, "regular", "moved")) != 2
+        || io(host.rename_dir(d, "stage", "stage/child")) != 2
+        || io(host.rename_dir(d, "stage", "stage/deep/child")) != 2
+        || io(host.rename_dir(d, ".", "moved")) != 2
+        || io(host.rename_dir(d, "stage", "..")) != 2
+        || io(host.rename_dir(d, "stage", "../escape")) != 2
+        || io(host.rename_dir(d, "missing", "moved")) != 1 {
         return false
     }
     result.unwrap(host.rename_dir(d, "stage", "stage_next"))

@@ -24,15 +24,24 @@ fn http_script_answer(position: u64) -> Outcome {
     }
 }
 
-fn http_status_script(req: std.http.Request, _scratch: Region, mut _body: std.http.Responder,
-    state: HttpStatusScript) -> Result[std.http.Outcome, std.http.HandlerError] {
+fn http_status_script(
+    req: std.http.Request,
+    _scratch: Region,
+    mut _body: std.http.Responder,
+    state: HttpStatusScript,
+) -> Result[std.http.Outcome, std.http.HandlerError] {
     let Some((_, position)) = http_request_identity(req) else {
         return Ok(Reply(http_identity_refusal()?))
     }
     let bytes_out = relay_encode(http_script_answer(position))
-    let response = http_render_stream(req, state.binding, state.reply,
+    let response = http_render_stream(
+        req,
+        state.binding,
+        state.reply,
         RelayOutcome(payload: take bytes_out, replayed: position == 14u64, expires: None, at: None),
-        None, operator.http_defaults().refusal_retry_s)?
+        None,
+        operator.http_defaults().refusal_retry_s,
+    )?
     Ok(Reply(take response))
 }
 
@@ -48,29 +57,53 @@ fn http_status_serve(take seed: HttpStatusListener) waits {
     let binding: HttpBinding = clone(registered.t.bindings[0u64].binding)
     let reply_plan = result.unwrap(bind_shape(registered.t.exported[0u64].described.result))
     let mut builder: std.router.Builder[HttpStatusScript] = std.router.builder()
-    result.unwrap(std.router.add_tagged(mut builder, "POST", "/status", 1u64,
-        std.router.raw(http_status_script)))
+    result
+        .unwrap(std.router.add_tagged(
+        mut builder,
+        "POST",
+        "/status",
+        1u64,
+        std.router.raw(http_status_script),
+    ))
     let mut listeners: List[Listener] = list.with_capacity(1u64)
     list.push(mut listeners, take listener)
     let state = HttpStatusScript(binding: take binding, reply: arc.new(take reply_plan))
-    result.unwrap(std.http.serve(Listeners(take listeners, None), clock, tasks, http_law_log(),
-        http_law_config(), result.unwrap(std.router.build(take builder)), take state))
+    result
+        .unwrap(std.http.serve(
+        Listeners(take listeners, None),
+        clock,
+        tasks,
+        http_law_log(),
+        http_law_config(),
+        result.unwrap(std.router.build(take builder)),
+        take state,
+    ))
 }
 
 @test
 fn test_l14(c: Clock, tasks: Tasks, n: Net) -> Result[(), ()] waits {
     let mut app_reply = result.unwrap(std.http.response(422u16, list.new(), false))
-    if let Error(HeaderReserved) = std.http.header(mut app_reply, b"iDempotent-Outcome",
-        b"committed") {} else {
+    if let Error(
+        HeaderReserved,
+    ) = std.http.header(mut app_reply, b"iDempotent-Outcome", b"committed") {} else {
         fail("L14 application supplied a reserved response header")
     }
     let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 8u16))
-    let server = task.spawn(tasks, bytes 4194304u64,
-        HttpStatusListener(listener: take listener, clock: c, tasks: tasks), http_status_serve)
+    let server = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        HttpStatusListener(listener: take listener, clock: c, tasks: tasks),
+        http_status_serve,
+    )
     // The status route reads only the position; the stream is the law's minted one.
     let stream = http_law_stream(host.wall_ms(c), 0u32)
     let mut position = 0u64
-    for (status, body, retry, committed) in [
+    for (
+        status,
+        body,
+        retry,
+        committed,
+    ) in [
         (404u16, b"", false, false),
         (400u16, b"{\"refused\":\"malformed\",\"kind\":3}", false, false),
         (403u16, b"", false, false),
@@ -89,17 +122,36 @@ fn test_l14(c: Clock, tasks: Tasks, n: Net) -> Result[(), ()] waits {
         (422u16, b"{\"refused\":\"request_mismatch\"}", false, true),
     ] {
         let got = http_law_post(n, c, addr, "/status", b"", stream, position, b"", 1000u32)
-        if got.status != status || got.body != body || (got.retry_after == Some(1u64)) != retry ||
-            got.committed != committed || got.replayed != (position == 14u64) {
+        if got.status != status
+            || got.body != body
+            || (got.retry_after == Some(1u64)) != retry
+            || got.committed != committed
+            || got.replayed != (position == 14u64) {
             fail("L14 status, response JSON or header differs from B-7")
         }
         position += 1u64
     }
-    let repeated = http_law_request_with("POST", n, c, addr, "/status", b"", stream, 0u64, b"",
-        1000u32, None, b"Idempotency-Key: \"00000000000000000000000000000000.0\"\r\n")
-    if repeated.status != 400u16 || repeated.body != string.as_bytes(
-        "{\"refused\":\"idempotency_key\",\"expected\":\"\\\"<32 hex t‖n>.<p>\\\"\"}") ||
-        repeated.committed || option.is_some(repeated.retry_after) {
+    let repeated = http_law_request_with(
+        "POST",
+        n,
+        c,
+        addr,
+        "/status",
+        b"",
+        stream,
+        0u64,
+        b"",
+        1000u32,
+        None,
+        b"Idempotency-Key: \"00000000000000000000000000000000.0\"\r\n",
+    )
+    if repeated.status != 400u16
+        || repeated.body
+            != string.as_bytes(
+                "{\"refused\":\"idempotency_key\",\"expected\":\"\\\"<32 hex t‖n>.<p>\\\"\"}",
+            )
+        || repeated.committed
+        || option.is_some(repeated.retry_after) {
         fail("L14 repeated Idempotency-Key was not refused via http_request_identity")
     }
     let _ = std.task.cancel_join(take server)

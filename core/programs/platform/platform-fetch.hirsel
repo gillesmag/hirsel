@@ -55,9 +55,14 @@ pub fn code_object_key(w: launcher.Wanted) -> Option[String] {
 // (u64 little-endian) ‖ bytes`, in one `AdmitData`; and after the last part, the zero tag that
 // ends the frames and `AdmitEnd`. An object over `max_object` bytes is the GET's `TooLarge`. A
 // key that cannot be fetched answers nothing: the caller releases the attempt.
-pub fn fetch_need(mut c: s3.Client, a: launcher.Attempt, keys: List[launcher.Wanted],
-    final_part: bool, max_object: u64, deadline_ns: u64) -> Result[List[launcher.Request],
-    FetchFailed] waits {
+pub fn fetch_need(
+    mut c: s3.Client,
+    a: launcher.Attempt,
+    keys: List[launcher.Wanted],
+    final_part: bool,
+    max_object: u64,
+    deadline_ns: u64,
+) -> Result[List[launcher.Request], FetchFailed] waits {
     let mut frames: Bytes = list.new()
     for w in keys {
         let Some((tag, _, hash)) = frame_tag(w) else {

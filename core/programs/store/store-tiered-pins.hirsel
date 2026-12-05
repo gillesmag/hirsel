@@ -41,8 +41,14 @@ pub fn tiered_window(pins: TieredPins) -> u64 {
 }
 
 pub fn empty_tiered_pins(root: TieredPinRoot, partition: u64) -> TieredPins {
-    TieredPins(root: clone(root), frames: map.new(), ordered: list.new(), retained: 0,
-        partition: partition, demands: 0)
+    TieredPins(
+        root: clone(root),
+        frames: map.new(),
+        ordered: list.new(),
+        retained: 0,
+        partition: partition,
+        demands: 0,
+    )
 }
 
 pub fn tiered_reset_pins(mut pins: TieredPins, root: TieredPinRoot) {
@@ -72,16 +78,23 @@ fn tiered_pin_eviction(pins: TieredPins, touched: Map[u64, ()], needed: u64) -> 
     }
 }
 
-pub fn tiered_install_pin(mut pins: TieredPins, from_root: TieredPinRoot, touched: Map[u64, ()],
-    frame: Arc[format.TieredFrame]) -> Result[bool, types.Failure] {
+pub fn tiered_install_pin(
+    mut pins: TieredPins,
+    from_root: TieredPinRoot,
+    touched: Map[u64, ()],
+    frame: Arc[format.TieredFrame],
+) -> Result[bool, types.Failure] {
     if pins.root != from_root {
         return Ok(false)
     }
     let target_key = tiered_cache_key(frame.identity)
     if let Some(previous) = map.get(pins.frames, target_key) {
         if previous.identity != frame.identity {
-            return Error(format.disk_fault(manifest.paged_pack_path(target_key.0)?, target_key.1,
-                Checksum))
+            return Error(format.disk_fault(
+                manifest.paged_pack_path(target_key.0)?,
+                target_key.1,
+                Checksum,
+            ))
         }
         return Ok(true)
     }

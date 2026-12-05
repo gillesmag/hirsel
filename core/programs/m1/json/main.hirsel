@@ -33,27 +33,43 @@ fn write_tree(w: std.json.Writer, mut out: String, j: Json, depth: u64) {
         Bool(b) => std.json.write_bool(w, mut out, b),
         Num(s) => std.json.write_number_spelling(w, mut out, s),
         Str(s) => std.json.write_string_value(w, mut out, s),
-        Arr(xs) => std.json.array(w, mut out, depth, scoped fn(child: std.json.Writer,
-            mut child_out: String, mut items: std.json.Items) {
-            for x in xs {
-                std.json.element(child, mut child_out, mut items)
-                write_tree(child, mut child_out, x, items.depth)
-            }
-        }),
-        Obj(fields) => std.json.object(w, mut out, depth, scoped fn(child: std.json.Writer,
-            mut child_out: String, mut items: std.json.Items) {
-            for (key, value) in fields {
-                std.json.write_member(child, mut child_out, mut items, key)
-                write_tree(child, mut child_out, value, items.depth)
-            }
-        }),
+        Arr(
+            xs,
+        ) => std.json.array(
+            w,
+            mut out,
+            depth,
+            scoped fn(child: std.json.Writer, mut child_out: String, mut items: std.json.Items) {
+                for x in xs {
+                    std.json.element(child, mut child_out, mut items)
+                    write_tree(child, mut child_out, x, items.depth)
+                }
+            },
+        ),
+        Obj(
+            fields,
+        ) => std.json.object(
+            w,
+            mut out,
+            depth,
+            scoped fn(child: std.json.Writer, mut child_out: String, mut items: std.json.Items) {
+                for (key, value) in fields {
+                    std.json.write_member(child, mut child_out, mut items, key)
+                    write_tree(child, mut child_out, value, items.depth)
+                }
+            },
+        ),
     }
 }
 
 fn render(mut out: String, j: Json) {
-    std.json.write(mut out, true, scoped fn(w: std.json.Writer, mut w_out: String) {
-        write_tree(w, mut w_out, j, 0)
-    })
+    std.json.write(
+        mut out,
+        true,
+        scoped fn(w: std.json.Writer, mut w_out: String) {
+            write_tree(w, mut w_out, j, 0)
+        },
+    )
 }
 
 fn query(j: Json, path: String, at: u64) -> Result[View[Json], m1.support.Error] in j {
@@ -85,21 +101,32 @@ fn query(j: Json, path: String, at: u64) -> Result[View[Json], m1.support.Error]
     }
 }
 
-fn document(out: Stdout, s: String, path: String, variant: String, n: u64, tx: Sender[String]) ->
-    Result[(u64, u64), m1.support.Error] waits {
+fn document(
+    out: Stdout,
+    s: String,
+    path: String,
+    variant: String,
+    n: u64,
+    tx: Sender[String],
+) -> Result[(u64, u64), m1.support.Error] waits {
     let owner = m1.support.marker(tx, m1.support.name("document", n, ""))?
     let mut nodes: u64 = 0
-    let root = std.json.parse_tree(s, scoped fn() -> Result[(), m1.support.Error] {
-        nodes += 1
-        let mut site = m1.support.name("document", n, ".node")
-        string.push_u64(mut site, nodes)
-        m1.support.admission(variant, site, 0)
-    }, make, scoped fn(take e: std.json.Error) -> m1.support.Error {
-        match parse_error(e, n) {
-            Ok(take problem) => take problem,
-            Error(take capacity) => take capacity,
-        }
-    })?
+    let root = std.json.parse_tree(
+        s,
+        scoped fn() -> Result[(), m1.support.Error] {
+            nodes += 1
+            let mut site = m1.support.name("document", n, ".node")
+            string.push_u64(mut site, nodes)
+            m1.support.admission(variant, site, 0)
+        },
+        make,
+        scoped fn(take e: std.json.Error) -> m1.support.Error {
+            match parse_error(e, n) {
+                Ok(take problem) => take problem,
+                Error(take capacity) => take capacity,
+            }
+        },
+    )?
     let mut pretty = string.new()
     render(mut pretty, root)
     let selected = query(root, path, 1)?
@@ -114,8 +141,15 @@ fn document(out: Stdout, s: String, path: String, variant: String, n: u64, tx: S
     Ok((string.byte_len(pretty), list.sum_bytes(string.as_bytes(pretty))))
 }
 
-fn documents(out: Stdout, input: String, variant: String, tx: Sender[String], mut count: u64,
-    mut total: u64, mut checksum: u64) -> Result[(), m1.support.Error] waits {
+fn documents(
+    out: Stdout,
+    input: String,
+    variant: String,
+    tx: Sender[String],
+    mut count: u64,
+    mut total: u64,
+    mut checksum: u64,
+) -> Result[(), m1.support.Error] waits {
     let mut at: u64 = 0
     let path = m1.support.line(input, mut at)
     while at < string.byte_len(input) {
@@ -128,8 +162,12 @@ fn documents(out: Stdout, input: String, variant: String, tx: Sender[String], mu
     Ok(())
 }
 
-fn run(out: Stdout, input: String, variant: String, take tx: Sender[String]) -> Result[(),
-    m1.support.Error] waits {
+fn run(
+    out: Stdout,
+    input: String,
+    variant: String,
+    take tx: Sender[String],
+) -> Result[(), m1.support.Error] waits {
     let mut count: u64 = 0
     let mut total: u64 = 0
     let mut checksum: u64 = 0

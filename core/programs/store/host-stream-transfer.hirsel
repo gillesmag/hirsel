@@ -28,9 +28,13 @@ pub fn slot_genesis(link: SlotLink) -> Option[types.StoreKey] {
     link.genesis
 }
 
-fn fleet_restriction(slot: ServiceSlotHandle, genesis: Option[types.StoreKey], prefix: String,
-    store: types.StoreKey, predecessor: StreamPredecessor) -> Result[FleetSlotRestriction,
-    types.Failure] {
+fn fleet_restriction(
+    slot: ServiceSlotHandle,
+    genesis: Option[types.StoreKey],
+    prefix: String,
+    store: types.StoreKey,
+    predecessor: StreamPredecessor,
+) -> Result[FleetSlotRestriction, types.Failure] {
     let live_sid = match predecessor {
         NoLivePredecessor => None,
         Exact(root, hi, lo) => {
@@ -43,16 +47,21 @@ fn fleet_restriction(slot: ServiceSlotHandle, genesis: Option[types.StoreKey], p
     let restriction = FleetSlotRestriction(prefix: string.from(prefix), store, live_sid)
     validate_restriction(restriction, slot.root, genesis)?
     if let Some(prior) = slot.restriction {
-        if prior.store != store || prior.prefix != prefix || prior.live_sid != live_sid ||
-            slot.genesis != genesis {
+        if prior.store != store
+            || prior.prefix != prefix
+            || prior.live_sid != live_sid
+            || slot.genesis != genesis {
             return Error(Foreign)
         }
     }
     Ok(take restriction)
 }
 
-fn validate_restriction(restriction: FleetSlotRestriction, root: String, genesis: Option[
-    types.StoreKey]) -> Result[(), types.Failure] {
+fn validate_restriction(
+    restriction: FleetSlotRestriction,
+    root: String,
+    genesis: Option[types.StoreKey],
+) -> Result[(), types.Failure] {
     if stream_overlaps(restriction.prefix, root) || root != stream_root_dir(root) {
         return Error(Foreign)
     }
@@ -64,25 +73,46 @@ fn validate_restriction(restriction: FleetSlotRestriction, root: String, genesis
     Ok(())
 }
 
-pub fn slot_grant(slot: ServiceSlotHandle, genesis: Option[types.StoreKey], prefix: String,
-    store: types.StoreKey, predecessor: StreamPredecessor) -> Result[SlotGrant, types.Failure] {
+pub fn slot_grant(
+    slot: ServiceSlotHandle,
+    genesis: Option[types.StoreKey],
+    prefix: String,
+    store: types.StoreKey,
+    predecessor: StreamPredecessor,
+) -> Result[SlotGrant, types.Failure] {
     let restriction = fleet_restriction(slot, genesis, prefix, store, predecessor)?
-    Ok(SlotGrant(slot: slot.slot, sid_hi: slot.sid.hi, sid_lo: slot.sid.lo,
-        endpoint: string.from(slot.endpoint), aws_region: string.from(slot.aws_region),
-        bucket: string.from(slot.bucket), root: string.from(slot.root), slot_bytes: slot.slot_bytes,
-        max_batch_bytes: slot.max_batch_bytes, max_rows: slot.max_rows, genesis,
-        restriction: take restriction))
+    Ok(SlotGrant(
+        slot: slot.slot,
+        sid_hi: slot.sid.hi,
+        sid_lo: slot.sid.lo,
+        endpoint: string.from(slot.endpoint),
+        aws_region: string.from(slot.aws_region),
+        bucket: string.from(slot.bucket),
+        root: string.from(slot.root),
+        slot_bytes: slot.slot_bytes,
+        max_batch_bytes: slot.max_batch_bytes,
+        max_rows: slot.max_rows,
+        genesis,
+        restriction: take restriction,
+    ))
 }
 
-pkg fn restrict_slot(mut slot: ServiceSlotHandle, prefix: String, store: types.StoreKey,
-    predecessor: StreamPredecessor) -> Result[(), types.Failure] {
+pkg fn restrict_slot(
+    mut slot: ServiceSlotHandle,
+    prefix: String,
+    store: types.StoreKey,
+    predecessor: StreamPredecessor,
+) -> Result[(), types.Failure] {
     let restricted = fleet_restriction(slot, slot.genesis, prefix, store, predecessor)?
     slot.restriction = Some(take restricted)
     Ok(())
 }
 
-fn check_slot_place(restriction: Option[FleetSlotRestriction], prefix: String,
-    store: types.StoreKey) -> Result[(), types.Failure] {
+fn check_slot_place(
+    restriction: Option[FleetSlotRestriction],
+    prefix: String,
+    store: types.StoreKey,
+) -> Result[(), types.Failure] {
     if let Some(binding) = restriction {
         if binding.prefix != prefix || binding.store != store {
             return Error(Foreign)
@@ -91,8 +121,13 @@ fn check_slot_place(restriction: Option[FleetSlotRestriction], prefix: String,
     Ok(())
 }
 
-pub fn slot_admit(link: SlotLink, prefix: String, store: types.StoreKey, live_sid: Option[(u64,
-    u64)], missing: bool) -> Result[(), types.Failure] {
+pub fn slot_admit(
+    link: SlotLink,
+    prefix: String,
+    store: types.StoreKey,
+    live_sid: Option[(u64, u64)],
+    missing: bool,
+) -> Result[(), types.Failure] {
     check_slot_place(link.restriction, prefix, store)?
     let Some(binding) = link.restriction else {
         return Ok(())
@@ -114,43 +149,89 @@ pub type SlotRelay: send {
 
 pkg fn import_slot(grant: SlotGrant) -> Result[(ServiceSlotHandle, SlotRelay), types.Failure] {
     validate_restriction(grant.restriction, grant.root, grant.genesis)?
-    if grant.max_rows < 2 || grant.max_rows > HOLD_REGISTER_ROWS || grant.max_rows % 2 != 0 ||
-        int.widen(grant.slot) >= grant.max_rows / 2 || grant.slot_bytes < STREAM_MIN_SLOT_BYTES ||
-        grant.max_batch_bytes > 4294967296 || grant.max_batch_bytes < types.LIMIT_VALUE_FLOOR +
-        types.LIMIT_FRAME_ROOM + format.stream_batch_overhead(1) {
+    if grant.max_rows < 2
+        || grant.max_rows > HOLD_REGISTER_ROWS
+        || grant.max_rows % 2 != 0
+        || int.widen(grant.slot) >= grant.max_rows / 2
+        || grant.slot_bytes < STREAM_MIN_SLOT_BYTES
+        || grant.max_batch_bytes > 4294967296
+        || grant.max_batch_bytes
+            < types.LIMIT_VALUE_FLOOR + types.LIMIT_FRAME_ROOM + format.stream_batch_overhead(1) {
         return Error(Foreign)
     }
-    let (take data, take frames): (Client[SlotMsg], Inbox[SlotMsg]) = types.capacity(
-        conn.new(STREAM_SLOT_CHUNKS, bytes grant.slot_bytes))?
+    let (
+        take data,
+        take frames,
+    ): (
+        Client[SlotMsg],
+        Inbox[SlotMsg],
+    ) = types.capacity(conn.new(STREAM_SLOT_CHUNKS, bytes grant.slot_bytes))?
     let (take bell, take bells): (Client[u32], Inbox[u32]) = types.capacity(conn.new(1, bytes 0))?
-    let (take reports, take notices): (Client[SlotReport], Inbox[SlotReport]) = types.capacity(
-        conn.new(grant.max_rows + 4, bytes 0))?
-    let slot = ServiceSlotHandle(data: take data, bell: take bell, reports: take reports,
-        slot: grant.slot, sid: types.HostStreamIdRep(hi: grant.sid_hi, lo: grant.sid_lo),
-        endpoint: string.from(grant.endpoint), aws_region: string.from(grant.aws_region),
-        bucket: string.from(grant.bucket), root: string.from(grant.root),
-        slot_bytes: grant.slot_bytes, max_batch_bytes: grant.max_batch_bytes,
-        max_rows: grant.max_rows, genesis: grant.genesis,
-        restriction: Some(clone(grant.restriction)))
+    let (
+        take reports,
+        take notices,
+    ): (
+        Client[SlotReport],
+        Inbox[SlotReport],
+    ) = types.capacity(conn.new(grant.max_rows + 4, bytes 0))?
+    let slot = ServiceSlotHandle(
+        data: take data,
+        bell: take bell,
+        reports: take reports,
+        slot: grant.slot,
+        sid: types.HostStreamIdRep(hi: grant.sid_hi, lo: grant.sid_lo),
+        endpoint: string.from(grant.endpoint),
+        aws_region: string.from(grant.aws_region),
+        bucket: string.from(grant.bucket),
+        root: string.from(grant.root),
+        slot_bytes: grant.slot_bytes,
+        max_batch_bytes: grant.max_batch_bytes,
+        max_rows: grant.max_rows,
+        genesis: grant.genesis,
+        restriction: Some(clone(grant.restriction)),
+    )
     Ok((take slot, SlotRelay(data: take frames, bells: take bells, reports: take notices)))
 }
 
 pub fn share_slot(slot: ServiceSlotHandle) -> ServiceSlotHandle {
-    ServiceSlotHandle(data: conn.client(slot.data), bell: conn.client(slot.bell),
-        reports: conn.client(slot.reports), slot: slot.slot, sid: slot.sid,
-        endpoint: string.from(slot.endpoint), aws_region: string.from(slot.aws_region),
-        bucket: string.from(slot.bucket), root: string.from(slot.root), slot_bytes: slot.slot_bytes,
-        max_batch_bytes: slot.max_batch_bytes, max_rows: slot.max_rows, genesis: slot.genesis,
-        restriction: clone(slot.restriction))
+    ServiceSlotHandle(
+        data: conn.client(slot.data),
+        bell: conn.client(slot.bell),
+        reports: conn.client(slot.reports),
+        slot: slot.slot,
+        sid: slot.sid,
+        endpoint: string.from(slot.endpoint),
+        aws_region: string.from(slot.aws_region),
+        bucket: string.from(slot.bucket),
+        root: string.from(slot.root),
+        slot_bytes: slot.slot_bytes,
+        max_batch_bytes: slot.max_batch_bytes,
+        max_rows: slot.max_rows,
+        genesis: slot.genesis,
+        restriction: clone(slot.restriction),
+    )
 }
 
-pub fn transfer_attach(slot: ServiceSlotHandle, store: types.StoreKey, epoch: u64,
-    prefix: String) -> Result[Inbox[journal.SlotAck], types.Failure] waits {
+pub fn transfer_attach(
+    slot: ServiceSlotHandle,
+    store: types.StoreKey,
+    epoch: u64,
+    prefix: String,
+) -> Result[Inbox[journal.SlotAck], types.Failure] waits {
     check_slot_place(slot.restriction, prefix, store)?
-    let (take send, take inbox): (Client[journal.SlotAck], Inbox[journal.SlotAck]) = types.capacity(
-        conn.new(STREAM_SLOT_ACKS, bytes 0))?
-    if let Error(_) = conn.send(slot.data,
-        SlotAttach(store.hi, store.lo, epoch, string.from(prefix), take send)) {
+    let (
+        take send,
+        take inbox,
+    ): (
+        Client[journal.SlotAck],
+        Inbox[journal.SlotAck],
+    ) = types.capacity(conn.new(STREAM_SLOT_ACKS, bytes 0))?
+    if let Error(
+        _,
+    ) = conn.send(
+        slot.data,
+        SlotAttach(store.hi, store.lo, epoch, string.from(prefix), take send),
+    ) {
         return Error(Io(Closed))
     }
     let _ = conn.try_send(slot.bell, slot.slot)
@@ -159,8 +240,11 @@ pub fn transfer_attach(slot: ServiceSlotHandle, store: types.StoreKey, epoch: u6
 
 // The remote frame is complete before the first local chunk is visible to the
 // service. Its remaining chunks can be delivered without another socket read.
-pub fn transfer_frame(slot: ServiceSlotHandle, frame: Bytes, seq: u64) -> Result[(),
-    types.Failure] waits {
+pub fn transfer_frame(
+    slot: ServiceSlotHandle,
+    frame: Bytes,
+    seq: u64,
+) -> Result[(), types.Failure] waits {
     let width = list.len(frame)
     if width < 16 || width > slot.max_batch_bytes - format.stream_batch_overhead(1) {
         return Error(format.disk_fault("slot", 0, Malformed))
@@ -184,14 +268,29 @@ pub fn transfer_frame(slot: ServiceSlotHandle, frame: Bytes, seq: u64) -> Result
     Ok(())
 }
 
-pub fn transfer_report(slot: ServiceSlotHandle, store: types.StoreKey, epoch: u64, inc: u64,
-    take report: SlotReport) -> bool waits {
+pub fn transfer_report(
+    slot: ServiceSlotHandle,
+    store: types.StoreKey,
+    epoch: u64,
+    inc: u64,
+    take report: SlotReport,
+) -> bool waits {
     let matches = match report {
         ReportSettled(n, id, e, ..) => n == slot.slot && id == store && e == epoch,
         ReportFenced(n, id, e, ..) => n == slot.slot && id == store && e == epoch,
         ReportDetached(n, id, e) => n == slot.slot && id == store && e == epoch,
-        ReportHead(n, hi, lo, observed, _, ranges) => n == slot.slot && hi == store.hi && lo ==
-            store.lo && observed == inc && ranges.count <= 9u8,
+        ReportHead(
+            n,
+            hi,
+            lo,
+            observed,
+            _,
+            ranges,
+        ) => n == slot.slot
+            && hi == store.hi
+            && lo == store.lo
+            && observed == inc
+            && ranges.count <= 9u8,
     }
     if !matches {
         return false

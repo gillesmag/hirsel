@@ -52,20 +52,27 @@ pub type CatalogSchemas: send {
 }
 
 /// The catalog as `catalog_entries` orders it, each record with its schemas when `schemas`.
-pub fn catalog_records(s: Snapshot, schemas: bool) -> Result[List[(CatalogEntry, CatalogSchemas)],
-    Error] {
+pub fn catalog_records(
+    s: Snapshot,
+    schemas: bool,
+) -> Result[List[(CatalogEntry, CatalogSchemas)], Error] {
     let mut out: List[(CatalogEntry, CatalogSchemas)] = list.new()
     let mut names: Map[u32, String] = map.new()
-    let prefixes: Inline[catalog.CatalogPrefix, 3] =[NamedPrefix, SequencePrefix, IndexPrefix]
+    let prefixes: Inline[catalog.CatalogPrefix, 3] = [NamedPrefix, SequencePrefix, IndexPrefix]
     for tag in prefixes {
         let previous_count = list.len(out)
         let mut records = failure_result_from_rep(catalog.named_catalog(s.roots.catalog, tag))?
         // Unbounded: walks a cursor until its rows run out.
-        while let Some((take key, raw)) = failure_result_from_rep(catalog.next_bytes(
-            mut records))? forever {
+        while let Some(
+            (take key, raw),
+        ) = failure_result_from_rep(catalog.next_bytes(mut records))? forever {
             let record = failure_result_from_rep(indexes.decode_catalog_row(key, raw))?
-            let (name, owner_name, form, state) = if let CatalogIndex(
-                index_meta) = view record.record {
+            let (
+                name,
+                owner_name,
+                form,
+                state,
+            ) = if let CatalogIndex(index_meta) = view record.record {
                 let index_name = failure_result_from_rep(catalog.declaration_index_name(key))?
                 let table_name = match map.get(names, record.owner) {
                     Some(found) => string.from(found),
@@ -88,8 +95,14 @@ pub fn catalog_records(s: Snapshot, schemas: bool) -> Result[List[(CatalogEntry,
                 }
                 (string.from(own), take own, form, Public)
             }
-            let (rows, charge, tiered) = match page_layout.collection_slot(s.roots.collections.root,
-                failure_result_from_rep(catalog.prefix(record.id))?) {
+            let (
+                rows,
+                charge,
+                tiered,
+            ) = match page_layout.collection_slot(
+                s.roots.collections.root,
+                failure_result_from_rep(catalog.prefix(record.id))?,
+            ) {
                 Some((_, map_value)) => {
                     let descriptor = pages.collection_descriptor(map_value)
                     (descriptor.rows, descriptor.row_bytes, descriptor.residency == ResidentTiered)
@@ -99,25 +112,48 @@ pub fn catalog_records(s: Snapshot, schemas: bool) -> Result[List[(CatalogEntry,
             let kept = if schemas {
                 let mut values: List[catalog.ValueSchema] = list.new()
                 for v in record.schemas {
-                    list.push(mut values, catalog.ValueSchema(number: v.number,
-                        fingerprint: v.fingerprint, schema: failure_result_from_rep(types.copied(
-                        v.schema))?))
+                    list.push(
+                        mut values,
+                        catalog.ValueSchema(
+                            number: v.number,
+                            fingerprint: v.fingerprint,
+                            schema: failure_result_from_rep(types.copied(v.schema))?,
+                        ),
+                    )
                 }
-                CatalogSchemas(key: failure_result_from_rep(types.copied(record.key))?,
-                    values: take values)
+                CatalogSchemas(
+                    key: failure_result_from_rep(types.copied(record.key))?,
+                    values: take values,
+                )
             } else {
                 CatalogSchemas(key: list.new(), values: list.new())
             }
             failure_result_from_rep(types.capacity(list.try_reserve(mut out, 1)))?
-            list.push(mut out, (CatalogEntry(name: take name, table: take owner_name, id: record.id,
-                form: form, state: take state, revision: failure_result_from_rep(types.copied(
-                record.revision))?, rows: rows, charge: charge, tiered: tiered), take kept))
+            list.push(
+                mut out,
+                (
+                    CatalogEntry(
+                        name: take name,
+                        table: take owner_name,
+                        id: record.id,
+                        form: form,
+                        state: take state,
+                        revision: failure_result_from_rep(types.copied(record.revision))?,
+                        rows: rows,
+                        charge: charge,
+                        tiered: tiered,
+                    ),
+                    take kept,
+                ),
+            )
         }
         if tag == SequencePrefix && previous_count != 0 && list.len(out) != previous_count {
-            list.sort(mut out, fn(a: (CatalogEntry, CatalogSchemas), b: (CatalogEntry,
-                CatalogSchemas)) -> Order {
-                order.compare(a.0 .name, b.0 .name)
-            })
+            list.sort(
+                mut out,
+                fn(a: (CatalogEntry, CatalogSchemas), b: (CatalogEntry, CatalogSchemas)) -> Order {
+                    order.compare(a.0.name, b.0.name)
+                },
+            )
         }
     }
     Ok(take out)
@@ -138,8 +174,10 @@ pub type VerifyOutcome: send {
 
 /// Declares `schema` in verify mode, scrubs every pack and walks every index
 /// this release binds to the end in Report mode. It never commits.
-pub fn verify_release[H](mut db: Db, schema: StaticFn[fn(mut Declare) -> Result[H, Error]]) ->
-    Result[VerifyOutcome, Error] waits {
+pub fn verify_release[H](
+    mut db: Db,
+    schema: StaticFn[fn(mut Declare) -> Result[H, Error]],
+) -> Result[VerifyOutcome, Error] waits {
     let mut d = declare_verify(db)?
     let _ = (code.callable(schema))(mut d)?
     let changed_names = seal_verify(mut db, take d)?
@@ -172,15 +210,26 @@ pub fn verify_release[H](mut db: Db, schema: StaticFn[fn(mut Declare) -> Result[
         checked = report.checked
         for f in report.findings {
             failure_result_from_rep(types.capacity(list.try_reserve(mut findings, 1)))?
-            list.push(mut findings, WalkFinding(index: clone(f.index),
-                entry: failure_result_from_rep(types.copied(f.entry))?, fault: f.fault))
+            list.push(
+                mut findings,
+                WalkFinding(
+                    index: clone(f.index),
+                    entry: failure_result_from_rep(types.copied(f.entry))?,
+                    fault: f.fault,
+                ),
+            )
         }
         if report.done {
             break
         }
     }
-    Ok(VerifyOutcome(changed: take changed_names, faults: take faults, findings: take findings,
-        checked: checked, coverage: walk_coverage(db)?))
+    Ok(VerifyOutcome(
+        changed: take changed_names,
+        faults: take faults,
+        findings: take findings,
+        checked: checked,
+        coverage: walk_coverage(db)?,
+    ))
 }
 
 /// What `repair_indexes` did: the walk's findings (each demoted its index),
@@ -201,8 +250,14 @@ pub fn repair_indexes(mut db: Db) -> Result[RepairOutcome, Error] waits {
         let report = verify_step(mut db, mut walk, maintenance.OPERATOR_ROWS)?
         for f in report.findings {
             failure_result_from_rep(types.capacity(list.try_reserve(mut findings, 1)))?
-            list.push(mut findings, WalkFinding(index: clone(f.index),
-                entry: failure_result_from_rep(types.copied(f.entry))?, fault: f.fault))
+            list.push(
+                mut findings,
+                WalkFinding(
+                    index: clone(f.index),
+                    entry: failure_result_from_rep(types.copied(f.entry))?,
+                    fault: f.fault,
+                ),
+            )
         }
         if report.done {
             break

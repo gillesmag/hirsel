@@ -33,18 +33,39 @@ type Upkeep {
 
 fn upkeep(take policy: operator.UpkeepPolicy) -> Upkeep {
     let project_enabled = list.contains(policy.jobs, Project)
-    Upkeep(policy: take policy, project_enabled, building: true, built: false, sweeping: true,
-        swept: 0u64, retaining: true, scrubbing: true, tour: None, tour_from: 0u64,
-        tour_start_version: 0u64, tour_started_ms: 0u64, tour_faults: 0u64, tours: 0u64,
-        scrub_faults: 0u64, walking: true, walk: store.begin_verify(Repair), walk_from: 0u64,
-        walks: 0u64, walk_findings: 0u64, halted: list.new(), project_from: 0u64,
-        project_checked: 0u64, projected: 0u64)
+    Upkeep(
+        policy: take policy,
+        project_enabled,
+        building: true,
+        built: false,
+        sweeping: true,
+        swept: 0u64,
+        retaining: true,
+        scrubbing: true,
+        tour: None,
+        tour_from: 0u64,
+        tour_start_version: 0u64,
+        tour_started_ms: 0u64,
+        tour_faults: 0u64,
+        tours: 0u64,
+        scrub_faults: 0u64,
+        walking: true,
+        walk: store.begin_verify(Repair),
+        walk_from: 0u64,
+        walks: 0u64,
+        walk_findings: 0u64,
+        halted: list.new(),
+        project_from: 0u64,
+        project_checked: 0u64,
+        projected: 0u64,
+    )
 }
 
 // One slice of the first job that has work. False when none has, so the
 // head waits for its inbox.
-fn advance_maintenance[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[bool,
-    store.Error] waits {
+fn advance_maintenance[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+) -> Result[bool, store.Error] waits {
     for i in 0u64 .. list.len(hd.upkeep.policy.jobs) {
         let worked = match hd.upkeep.policy.jobs[i] {
             Build => upkeep_build(mut hd)?,
@@ -61,8 +82,9 @@ fn advance_maintenance[G: send, H: shareable + inert + send](mut hd: Head[G, H])
     Ok(false)
 }
 
-fn upkeep_build[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[bool,
-    store.Error] waits {
+fn upkeep_build[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+) -> Result[bool, store.Error] waits {
     if !hd.upkeep.building {
         return Ok(false)
     }
@@ -86,8 +108,9 @@ fn upkeep_build[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Res
 
 // Readers serve from the last released snapshot, so a finished build is
 // released for them to serve its index. Chunks before it change no row.
-fn upkeep_built[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[(),
-    store.Error] waits {
+fn upkeep_built[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+) -> Result[(), store.Error] waits {
     if hd.upkeep.built {
         hd.upkeep.built = false
         upkeep_release(mut hd)?
@@ -95,8 +118,9 @@ fn upkeep_built[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Res
     Ok(())
 }
 
-fn upkeep_release[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[(),
-    store.Error] waits {
+fn upkeep_release[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+) -> Result[(), store.Error] waits {
     fund_publisher(mut hd)?
     let release = durable_release(publisher_base(hd.db, hd.publish_images), no_owed())
     if list.len(hd.held) != 0u64 {
@@ -110,14 +134,17 @@ fn upkeep_release[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> R
 // A sweep's commit is a data commit like a group's: it is released to
 // readers once its sync covers it, behind any held group. A drift the sweep
 // proved demoted an index, so readers must stop serving it.
-fn upkeep_sweep[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[bool,
-    store.Error] waits {
+fn upkeep_sweep[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+) -> Result[bool, store.Error] waits {
     if !hd.upkeep.sweeping {
         return Ok(false)
     }
     let before = store.main_commit_version(hd.db)
-    match store.sweep_expired(mut hd.db,
-        store.Limits(rows: hd.upkeep.policy.rows, byte_limit: hd.upkeep.policy.sweep_bytes)) {
+    match store.sweep_expired(
+        mut hd.db,
+        store.Limits(rows: hd.upkeep.policy.rows, byte_limit: hd.upkeep.policy.sweep_bytes),
+    ) {
         Ok(store.Swept(rows: rows, ticket: Some(ticket))) => {
             hd.upkeep.swept = int.saturating_add(hd.upkeep.swept, rows)
             hd.last = Some(ticket)
@@ -141,8 +168,9 @@ fn upkeep_sweep[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Res
 
 // A retention sweep is a data commit like an expiry sweep's: it closes as a
 // group with no answers and is released once its sync covers it (V4).
-fn upkeep_retain[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[bool,
-    store.Error] waits {
+fn upkeep_retain[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+) -> Result[bool, store.Error] waits {
     if !hd.upkeep.retaining {
         return Ok(false)
     }
@@ -161,17 +189,21 @@ fn upkeep_retain[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Re
     }
 }
 
-fn interleave_projector[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[bool,
-    store.Error] waits {
-    if !hd.upkeep.project_enabled || int.saturating_sub(store.main_commit_version(hd.db),
-        hd.upkeep.project_checked) < hd.upkeep.policy.project_commits {
+fn interleave_projector[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+) -> Result[bool, store.Error] waits {
+    if !hd.upkeep.project_enabled
+        || int.saturating_sub(store.main_commit_version(hd.db), hd.upkeep.project_checked)
+            < hd.upkeep.policy.project_commits {
         return Ok(false)
     }
     upkeep_project(mut hd, true)
 }
 
-fn upkeep_project[G: send, H: shareable + inert + send](mut hd: Head[G, H], interleaved: bool) ->
-    Result[bool, store.Error] waits {
+fn upkeep_project[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    interleaved: bool,
+) -> Result[bool, store.Error] waits {
     if store.export_leased(hd.db) {
         return Ok(false)
     }
@@ -182,16 +214,21 @@ fn upkeep_project[G: send, H: shareable + inert + send](mut hd: Head[G, H], inte
 
 // An idle turn searches for work. Under load, give one registered projector
 // a turn, even if its step turns out to be idle.
-fn projector_turn[G: send, H: shareable + inert + send](mut hd: Head[G, H], interleaved: bool) ->
-    Result[bool, store.Error] waits {
+fn projector_turn[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    interleaved: bool,
+) -> Result[bool, store.Error] waits {
     let names = store.projector_names(hd.db)
     let n = list.len(names)
     for k in 0u64 .. n {
         let at = (hd.upkeep.project_from + k) % n
         let name = names[at]
-        if list.any(hd.upkeep.halted, fn(held: String) -> bool {
-            held == name
-        }) {
+        if list.any(
+            hd.upkeep.halted,
+            fn(held: String) -> bool {
+                held == name
+            },
+        ) {
             continue
         }
         if interleaved {
@@ -205,8 +242,11 @@ fn projector_turn[G: send, H: shareable + inert + send](mut hd: Head[G, H], inte
             hd.upkeep.project_from = (at + 1u64) % n
         }
         let before = store.main_commit_version(hd.db)
-        match store.project_step(mut hd.db, name,
-            store.Limits(rows: hd.upkeep.policy.rows, byte_limit: hd.upkeep.policy.projector_bytes)) {
+        match store.project_step(
+            mut hd.db,
+            name,
+            store.Limits(rows: hd.upkeep.policy.rows, byte_limit: hd.upkeep.policy.projector_bytes),
+        ) {
             Ok(Idle) => if interleaved {
                 return Ok(false)
             },
@@ -232,8 +272,9 @@ fn projector_turn[G: send, H: shareable + inert + send](mut hd: Head[G, H], inte
 
 // A tour ends when its last pack is read, and is dropped then, so it holds
 // no pack past its end. A store without a directory has nothing to scrub.
-fn upkeep_scrub[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[bool,
-    store.Error] waits {
+fn upkeep_scrub[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+) -> Result[bool, store.Error] waits {
     if !hd.upkeep.scrubbing {
         return Ok(false)
     }
@@ -274,10 +315,18 @@ fn upkeep_scrub[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Res
                 let _ = take tour
                 hd.upkeep.tours += 1u64
                 let now_ms = store.keyed_time(hd.db)
-                let _ = store.record_scrub_round(hd.db, report.generation,
-                    hd.upkeep.tour_start_version, store.main_commit_version(hd.db),
-                    hd.upkeep.tour_started_ms, now_ms, report.checked, hd.upkeep.tour_faults, true,
-                    report.provenance)
+                let _ = store.record_scrub_round(
+                    hd.db,
+                    report.generation,
+                    hd.upkeep.tour_start_version,
+                    store.main_commit_version(hd.db),
+                    hd.upkeep.tour_started_ms,
+                    now_ms,
+                    report.checked,
+                    hd.upkeep.tour_faults,
+                    true,
+                    report.provenance,
+                )
                 if let Some(next) = int.checked_add(now_ms, hd.upkeep.policy.rest_ms) {
                     hd.upkeep.tour_from = next
                 } else {
@@ -308,8 +357,9 @@ fn upkeep_scrub[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Res
     }
 }
 
-fn upkeep_walk[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[bool,
-    store.Error] waits {
+fn upkeep_walk[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+) -> Result[bool, store.Error] waits {
     if !hd.upkeep.walking || store.keyed_time(hd.db) < hd.upkeep.walk_from {
         return Ok(false)
     }
@@ -318,16 +368,21 @@ fn upkeep_walk[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Resu
         Ok(report) => {
             if report.done {
                 hd.upkeep.walks += 1u64
-                if let Some(next) = int.checked_add(store.keyed_time(hd.db),
-                    hd.upkeep.policy.rest_ms) {
+                if let Some(
+                    next,
+                ) = int.checked_add(store.keyed_time(hd.db), hd.upkeep.policy.rest_ms) {
                     hd.upkeep.walk_from = next
                 } else {
                     hd.upkeep.walking = false
                 }
                 return Ok(false)
             }
-            hd.upkeep.walk_findings = int.saturating_add(hd.upkeep.walk_findings,
-                list.len(report.findings))
+            hd
+                .upkeep
+                .walk_findings = int.saturating_add(
+                hd.upkeep.walk_findings,
+                list.len(report.findings),
+            )
             // A demotion: readers must stop serving the index it proved wrong.
             if store.main_commit_version(hd.db) != before {
                 upkeep_release(mut hd)?

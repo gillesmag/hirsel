@@ -5,8 +5,12 @@ fn sample_child(h: Host, row: operator.Workload, mut children: List[launcher.Chi
     }
 }
 
-fn observe_residents(mut h: Host, conn: u64, take observed: Result[operator.Answer, Refused],
-    mut out: List[launcher.Request]) {
+fn observe_residents(
+    mut h: Host,
+    conn: u64,
+    take observed: Result[operator.Answer, Refused],
+    mut out: List[launcher.Request],
+) {
     let mut children: List[launcher.Child] = list.new()
     match observed {
         Ok(WorkloadAnswer(row)) => sample_child(h, row, mut children),
@@ -22,8 +26,11 @@ fn observe_residents(mut h: Host, conn: u64, take observed: Result[operator.Answ
     let Ok(take reply) = take observed else {
         return
     }
-    map.insert(mut h.sampling, conn,
-        Sent(conn, answer: take reply, close: true, observed_mono_ns: Some(h.observed_mono_ns)))
+    map.insert(
+        mut h.sampling,
+        conn,
+        Sent(conn, answer: take reply, close: true, observed_mono_ns: Some(h.observed_mono_ns)),
+    )
     list.push(mut out, SampleResidents(conn, take children))
 }
 

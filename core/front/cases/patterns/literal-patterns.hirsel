@@ -79,7 +79,7 @@ fn inputs(miss: u8) -> (i16, char, String, bool, u8, Bytes) {
 fn top(miss: u8) -> bool {
     let (n, c, take s, b, byte, take data) = inputs(miss)
     let integer = match n {
-        - 7 => true,
+        -7 => true,
         _ => false,
     }
     let character = match c {
@@ -118,7 +118,7 @@ fn option(miss: u8) -> bool {
     let by: Option[u8] = Some(byte)
     let bs: Option[Bytes] = Some(take data)
     let integer = match ni {
-        Some(- 7) => true,
+        Some(-7) => true,
         _ => false,
     }
     let character = match ch {
@@ -156,7 +156,7 @@ fn variant(kind: u8, miss: u8, guard: bool) -> u8 {
         _ => End,
     }
     match token {
-        Integer(- 7) => 1,
+        Integer(-7) => 1,
         Character('é') => 2,
         TextToken("é\0") if guard => 3,
         TextToken("é\0") => 7,
@@ -169,8 +169,8 @@ fn variant(kind: u8, miss: u8, guard: bool) -> u8 {
 
 fn tuple(miss: u8, guard: bool) -> u8 {
     match inputs(miss) {
-        (- 7, 'é', "é\0", true, b'a', b"\xffa") if guard => 1,
-        (- 7, 'é', "é\0", true, b'a', b"\xffa") => 2,
+        (-7, 'é', "é\0", true, b'a', b"\xffa") if guard => 1,
+        (-7, 'é', "é\0", true, b'a', b"\xffa") => 2,
         _ => 0,
     }
 }

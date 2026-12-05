@@ -512,8 +512,14 @@ pub fn next_up_f32(x: f32) -> f32 noalloc {
     if is_nan_f32(x) {
         x
     } else {
-        float.from_bits32(int.narrow(binary_neighbor(int.widen(float.to_bits32(x)),
-            int.widen(F32_SIGN), int.widen(F32_INF), true)))
+        float
+            .from_bits32(int
+            .narrow(binary_neighbor(
+            int.widen(float.to_bits32(x)),
+            int.widen(F32_SIGN),
+            int.widen(F32_INF),
+            true,
+        )))
     }
 }
 
@@ -522,8 +528,14 @@ pub fn next_down_f32(x: f32) -> f32 noalloc {
     if is_nan_f32(x) {
         x
     } else {
-        float.from_bits32(int.narrow(binary_neighbor(int.widen(float.to_bits32(x)),
-            int.widen(F32_SIGN), int.widen(F32_INF), false)))
+        float
+            .from_bits32(int
+            .narrow(binary_neighbor(
+            int.widen(float.to_bits32(x)),
+            int.widen(F32_SIGN),
+            int.widen(F32_INF),
+            false,
+        )))
     }
 }
 

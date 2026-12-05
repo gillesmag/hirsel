@@ -86,18 +86,23 @@ fn csim_fail(st: CsimState, what: String) -> String {
     for i in 0u64 .. 21 {
         if st.stats[i] != 0 {
             string.push(mut text, " ")
-            string.push(mut text, if i < 17 {
-                csim_op_name(i)
-            } else {
-                csim_stat_name(i)
-            })
+            string.push(
+                mut text,
+                if i < 17 {
+                    csim_op_name(i)
+                } else {
+                    csim_stat_name(i)
+                },
+            )
             string.push(mut text, "=")
             string.push_u64(mut text, st.stats[i])
         }
     }
     csim_show_evidence(st.ev, mut text)
-    string.push(mut text,
-        "; replay: hirsel test core/programs/store --libraries core --exact store@1/store/test_store_crash_sim --seed <sim seed>")
+    string.push(
+        mut text,
+        "; replay: hirsel test core/programs/store --libraries core --exact store@1/store/test_store_crash_sim --seed <sim seed>",
+    )
     take text
 }
 
@@ -186,8 +191,12 @@ fn csim_kill_fired(mut st: CsimState) -> bool {
 // An error from a step. Under an active fault it makes the step's effect
 // uncertain: its world (if any) stays possible and the driver crashes.
 // Otherwise it fails the law.
-fn csim_error(mut st: CsimState, what: String, e: Error, take maybe: Option[CsimWorld]) -> Result[
-    CsimNext, String] {
+fn csim_error(
+    mut st: CsimState,
+    what: String,
+    e: Error,
+    take maybe: Option[CsimWorld],
+) -> Result[CsimNext, String] {
     csim_drain(mut st)
     if csim_kill_fired(mut st) && csim_kill_excused(e) {
         st.faulted = true
@@ -230,8 +239,11 @@ fn csim_read_error(mut st: CsimState, what: String, bad: CsimRead) -> Result[Csi
 }
 
 // (b): every head, fork, pin and held Snapshot reads its reference rows.
-fn csim_check_views(db: Db, rows: Table[u64, Bytes], mut st: CsimState) -> Result[CsimNext,
-    String] waits {
+fn csim_check_views(
+    db: Db,
+    rows: Table[u64, Bytes],
+    mut st: CsimState,
+) -> Result[CsimNext, String] waits {
     let expected = csim_last(st.history)
     let seen = match csim_observe(db, rows) {
         Ok(take w) => take w,
@@ -249,7 +261,8 @@ fn csim_check_views(db: Db, rows: Table[u64, Bytes], mut st: CsimState) -> Resul
         match csim_read(db, rows, st.held[i].snap) {
             Ok(got) => if !csim_rows_equal(got, st.held[i].rows) {
                 let mut text = string.from(
-                    "(b) a held Snapshot no longer reads what it captured: store ")
+                    "(b) a held Snapshot no longer reads what it captured: store ",
+                )
                 csim_show_rows(got, mut text)
                 string.push(mut text, " reference ")
                 csim_show_rows(st.held[i].rows, mut text)
@@ -263,8 +276,12 @@ fn csim_check_views(db: Db, rows: Table[u64, Bytes], mut st: CsimState) -> Resul
 
 // (a): the reopened store is one allowed world of the history.
 // `mark` is how many journal receipts were drained before the open.
-fn csim_recovered(db: Db, rows: Table[u64, Bytes], mut st: CsimState, mark: u64) -> Result[bool,
-    String] waits {
+fn csim_recovered(
+    db: Db,
+    rows: Table[u64, Bytes],
+    mut st: CsimState,
+    mark: u64,
+) -> Result[bool, String] waits {
     let after_cut = replace(mut st.cut, false)
     let observed = csim_observe(db, rows)
     csim_drain(mut st)
@@ -296,11 +313,13 @@ fn csim_recovered(db: Db, rows: Table[u64, Bytes], mut st: CsimState, mark: u64)
         }
     }
     if found == n || !csim_rollback_allowed(st.ev, found, st.floor) {
-        let mut text = string.from(if found == n {
-            "(a) L3: the recovered store is no allowed prefix of the acknowledged history: store "
-        } else {
-            "(a) L3 unresolved: the recovered store lost an acknowledged durable point and no delivered journal write fault explains it (D6): store "
-        })
+        let mut text = string.from(
+            if found == n {
+                "(a) L3: the recovered store is no allowed prefix of the acknowledged history: store "
+            } else {
+                "(a) L3 unresolved: the recovered store lost an acknowledged durable point and no delivered journal write fault explains it (D6): store "
+            },
+        )
         csim_show_world(seen, mut text)
         string.push(mut text, "; durable floor ")
         csim_show_world(st.history[st.floor], mut text)
@@ -354,21 +373,30 @@ type CsimTx {
     edits: List[(u64, Option[u8])]
 }
 
-fn csim_commit(mut db: Db, b: Branch, rows: Table[u64, Bytes], edits: List[(u64, Option[u8])]) ->
-    Result[Option[Ticket], Error] waits {
+fn csim_commit(
+    mut db: Db,
+    b: Branch,
+    rows: Table[u64, Bytes],
+    edits: List[(u64, Option[u8])],
+) -> Result[Option[Ticket], Error] waits {
     let job = CsimTx(table: clone(rows), edits: clone(edits))
-    let outcome = run_on(mut db, b, Some(CSIM_TX_STEPS), copy_env(job), fn(mut tx: Tx,
-        env: CsimTx) -> Result[(), Error] {
-        for (k, edit) in env.edits {
-            match edit {
-                Some(e) => put(mut tx, env.table, k, csim_value(k, e))?,
-                None => {
-                    let _ = delete(mut tx, env.table, k)?
-                },
+    let outcome = run_on(
+        mut db,
+        b,
+        Some(CSIM_TX_STEPS),
+        copy_env(job),
+        fn(mut tx: Tx, env: CsimTx) -> Result[(), Error] {
+            for (k, edit) in env.edits {
+                match edit {
+                    Some(e) => put(mut tx, env.table, k, csim_value(k, e))?,
+                    None => {
+                        let _ = delete(mut tx, env.table, k)?
+                    },
+                }
             }
-        }
-        Ok(())
-    })?
+            Ok(())
+        },
+    )?
     match outcome {
         Committed(done) => Ok(Some(done.ticket)),
         _ => Ok(None),
@@ -381,8 +409,17 @@ fn csim_pick_head(w: CsimWorld, n: u64) -> String {
     clone(names[n % list.len(names)])
 }
 
-fn csim_step(mut db: Db, tasks: Tasks, c: Clock, r: Random, root: Dir, options: OpenPlan,
-    rows: Table[u64, Bytes], mut st: CsimState, step: CsimStep) -> Result[CsimNext, String] waits {
+fn csim_step(
+    mut db: Db,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    root: Dir,
+    options: OpenPlan,
+    rows: Table[u64, Bytes],
+    mut st: CsimState,
+    step: CsimStep,
+) -> Result[CsimNext, String] waits {
     let cur = csim_last(st.history)
     let a = step.a
     let b = step.b
@@ -402,16 +439,20 @@ fn csim_step(mut db: Db, tasks: Tasks, c: Clock, r: Random, root: Dir, options: 
                 }
             }
             let mut after: CsimWorld = clone(cur)
-            map.update(mut after.heads, name, scoped fn(mut head: Map[u64, u8]) {
-                for (k, edit) in edits {
-                    match edit {
-                        Some(e) => map.insert(mut head, k, e),
-                        None => {
-                            let _ = map.remove(mut head, k)
-                        },
+            map.update(
+                mut after.heads,
+                name,
+                scoped fn(mut head: Map[u64, u8]) {
+                    for (k, edit) in edits {
+                        match edit {
+                            Some(e) => map.insert(mut head, k, e),
+                            None => {
+                                let _ = map.remove(mut head, k)
+                            },
+                        }
                     }
-                }
-            })
+                },
+            )
             let tk = match csim_commit(mut db, handle, rows, edits) {
                 Ok(Some(t)) => t,
                 Ok(None) => return csim_error(mut st, "run", Io(Closed), Some(take after)),
@@ -456,11 +497,13 @@ fn csim_step(mut db: Db, tasks: Tasks, c: Clock, r: Random, root: Dir, options: 
                     map.insert(mut st.tiered_names, clone(name), 1)
                 }
                 let Some(handle) = csim_branch(db, source) else {
-                    return Error(
-                        csim_fail(st, "a head in the reference has no branch in the store"))
+                    return Error(csim_fail(
+                        st,
+                        "a head in the reference has no branch in the store",
+                    ))
                 }
-                let s = snapshot_of(db, handle) ?=> |e| csim_fail(st,
-                    "snapshot_of refused a live head")
+                let s = snapshot_of(db, handle)
+                    ?=> |e| csim_fail(st, "snapshot_of refused a live head")
                 let Some(rows_now) = map.get(cur.heads, source) else {
                     fail("crash sim: picked head is in the reference")
                 }
@@ -509,8 +552,10 @@ fn csim_step(mut db: Db, tasks: Tasks, c: Clock, r: Random, root: Dir, options: 
                 rt_held(gone.snap, "drop", mut st)
             }
             rt_held(s, "capture", mut st)
-            list.push(mut st.held,
-                CsimHeld(snap: take s, rows: map_copy(rows_now), tiered: from_tiered))
+            list.push(
+                mut st.held,
+                CsimHeld(snap: take s, rows: map_copy(rows_now), tiered: from_tiered),
+            )
             Ok(Go)
         },
         op if op == CS_RELEASE => {
@@ -560,11 +605,13 @@ fn csim_step(mut db: Db, tasks: Tasks, c: Clock, r: Random, root: Dir, options: 
                     map.insert(mut st.tiered_names, clone(name), 1)
                 }
                 let Some(handle) = csim_branch(db, source) else {
-                    return Error(
-                        csim_fail(st, "a head in the reference has no branch in the store"))
+                    return Error(csim_fail(
+                        st,
+                        "a head in the reference has no branch in the store",
+                    ))
                 }
-                let s = snapshot_of(db, handle) ?=> |e| csim_fail(st,
-                    "snapshot_of refused a live head")
+                let s = snapshot_of(db, handle)
+                    ?=> |e| csim_fail(st, "snapshot_of refused a live head")
                 let Some(rows_now) = map.get(cur.heads, source) else {
                     fail("crash sim: picked head is in the reference")
                 }
@@ -617,11 +664,15 @@ fn csim_step(mut db: Db, tasks: Tasks, c: Clock, r: Random, root: Dir, options: 
         op if op == CS_RESIDENCY => {
             let to_tiered = st.tiered != 1
             let empty = csim_main_empty(cur) && csim_tiered_now(db, rows.id)
-            match set_residency(mut db, rows.id, if to_tiered {
-                Tiered
-            } else {
-                Memory
-            }) {
+            match set_residency(
+                mut db,
+                rows.id,
+                if to_tiered {
+                    Tiered
+                } else {
+                    Memory
+                },
+            ) {
                 Ok(()) => {
                     if !to_tiered && empty && !csim_tiered_now(db, rows.id) {
                         st.outcomes[CO_EMPTY_TO_MEMORY] += 1
@@ -643,8 +694,8 @@ fn csim_step(mut db: Db, tasks: Tasks, c: Clock, r: Random, root: Dir, options: 
                 },
             }
         },
-        op if op == CS_BACKUP => csim_backup(mut db, tasks, c, r, root, options, rows, mut st,
-            step),
+        op if op
+            == CS_BACKUP => csim_backup(mut db, tasks, c, r, root, options, rows, mut st, step),
         op if op == CS_SCRUB => csim_scrub(mut db, mut st),
         op if op == CS_CRASH => Ok(Crash),
         op if op == CS_POWER => Ok(Power),
@@ -685,8 +736,10 @@ fn csim_scrub(mut db: Db, mut st: CsimState) -> Result[CsimNext, String] waits {
         Ok(Some(_)) => (),
         Ok(None) => {
             if untiered && map.len(reported) != 0 {
-                return Error(csim_fail(st,
-                    "(d) a tour reported a damaged Memory pack and scrub_repair cut nothing"))
+                return Error(csim_fail(
+                    st,
+                    "(d) a tour reported a damaged Memory pack and scrub_repair cut nothing",
+                ))
             }
             return Ok(Go)
         },
@@ -722,8 +775,17 @@ fn csim_scrub(mut db: Db, mut st: CsimState) -> Result[CsimNext, String] waits {
 // (c): a backup leased at main's head, with a commit after the lease, then
 // restored and opened, reads exactly main's rows at the lease (Memory or
 // Tiered, M3b-S4).
-fn csim_backup(mut db: Db, tasks: Tasks, c: Clock, r: Random, root: Dir, options: OpenPlan,
-    rows: Table[u64, Bytes], mut st: CsimState, step: CsimStep) -> Result[CsimNext, String] waits {
+fn csim_backup(
+    mut db: Db,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    root: Dir,
+    options: OpenPlan,
+    rows: Table[u64, Bytes],
+    mut st: CsimState,
+    step: CsimStep,
+) -> Result[CsimNext, String] waits {
     let cur = csim_last(st.history)
     let Some(leased) = map.get(cur.heads, "") else {
         fail("crash sim: main is in the reference")
@@ -760,9 +822,13 @@ fn csim_backup(mut db: Db, tasks: Tasks, c: Clock, r: Random, root: Dir, options
     let mut edits: List[(u64, Option[u8])] = list.new()
     list.push(mut edits, (k, Some(edit)))
     let mut after: CsimWorld = clone(cur)
-    map.update(mut after.heads, "", scoped fn(mut head: Map[u64, u8]) {
-        map.insert(mut head, k, edit)
-    })
+    map.update(
+        mut after.heads,
+        "",
+        scoped fn(mut head: Map[u64, u8]) {
+            map.insert(mut head, k, edit)
+        },
+    )
     let main_handle = main_branch(db)
     match csim_commit(mut db, main_handle, rows, edits) {
         Ok(Some(_)) => csim_record(mut st, take after),
@@ -781,8 +847,16 @@ fn csim_backup(mut db: Db, tasks: Tasks, c: Clock, r: Random, root: Dir, options
             return Error(csim_fail(st, take text))
         },
     }
-    match restore_funded(tasks, exported.dir, restored, c, r, clone(options), Latest,
-        restore_attempt(r)) {
+    match restore_funded(
+        tasks,
+        exported.dir,
+        restored,
+        c,
+        r,
+        clone(options),
+        Latest,
+        restore_attempt(r),
+    ) {
         Ok(_) => (),
         Error(Store(e)) => return csim_error(mut st, "restore", e, None),
         Error(Scratch(e)) => return csim_error(mut st, "restore", e, None),
@@ -819,7 +893,8 @@ fn csim_backup(mut db: Db, tasks: Tasks, c: Clock, r: Random, root: Dir, options
     }
     if !csim_rows_equal(got, leased_rows) {
         let mut text = string.from(
-            "(c) the restored backup differs from main at the lease: restored ")
+            "(c) the restored backup differs from main at the lease: restored ",
+        )
         csim_show_rows(got, mut text)
         string.push(mut text, " reference ")
         csim_show_rows(leased_rows, mut text)
@@ -848,44 +923,71 @@ fn csim_soak_case(take case: std.prop.Case[CsimPlan]) -> Result[(), String] wait
 }
 
 // One crash-sim case; with a recorder, the retention trace it observed.
-fn csim_run(take case: std.prop.Case[CsimPlan], take trace: Option[RtTrace]) -> Result[Option[
-    RtTrace], String] waits {
+fn csim_run(
+    take case: std.prop.Case[CsimPlan],
+    take trace: Option[RtTrace],
+) -> Result[Option[RtTrace], String] waits {
     let (take kept, _) = csim_run_outcomes(take case, take trace, false)?
     Ok(take kept)
 }
 
 // The same, with the verified outcome counts.
-fn csim_run_outcomes(take case: std.prop.Case[CsimPlan], take retention: Option[RtTrace],
-    record: bool) -> Result[(Option[RtTrace], Inline[u64, 6]), String] waits {
+fn csim_run_outcomes(
+    take case: std.prop.Case[CsimPlan],
+    take retention: Option[RtTrace],
+    record: bool,
+) -> Result[(Option[RtTrace], Inline[u64, 6]), String] waits {
     let std.prop.Case(value: take plan, world_seed, tasks, ..) = take case
     let (c, _hand) = provide.clock(0, 0)
     let r = provide.random(world_seed)
     let s = plan.swarm
-    let write_faults = std.sim.world.swarm_on(s, Corrupt) || std.sim.world.swarm_on(s, Misdirect) ||
-        std.sim.world.swarm_on(s, LostWrite) || std.sim.world.swarm_on(s, Rot)
-    let mut st = CsimState(history: list.new(), held: list.new(), tiered: 0, write_faults,
-        damage_seen: false, tap: None, ev: csim_evidence(int.widen(plan.options.group_commits)),
-        floor: 0, tiered_names: map.new(), faulted: false, stats: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0], at: 0, note: string.new(), outcomes: [0, 0, 0, 0, 0, 0],
-        cut: false, trace: take retention, replay: if record {
-        Some(string.from("crash sim trace world=\(world_seed)"))
-    } else {
-        None
-    }, last_fault: None, kill_fired: None, kill_target: None, kill_triggered: false)
+    let write_faults = std.sim.world.swarm_on(s, Corrupt)
+        || std.sim.world.swarm_on(s, Misdirect)
+        || std.sim.world.swarm_on(s, LostWrite)
+        || std.sim.world.swarm_on(s, Rot)
+    let mut st = CsimState(
+        history: list.new(),
+        held: list.new(),
+        tiered: 0,
+        write_faults,
+        damage_seen: false,
+        tap: None,
+        ev: csim_evidence(int.widen(plan.options.group_commits)),
+        floor: 0,
+        tiered_names: map.new(),
+        faulted: false,
+        stats: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        at: 0,
+        note: string.new(),
+        outcomes: [0, 0, 0, 0, 0, 0],
+        cut: false,
+        trace: take retention,
+        replay: if record {
+            Some(string.from("crash sim trace world=\(world_seed)"))
+        } else {
+            None
+        },
+        last_fault: None,
+        kill_fired: None,
+        kill_target: None,
+        kill_triggered: false,
+    )
     let mut kill_rng = std.rand.new(world_seed, 4242)
     let mut op_counts: Inline[u64, 17] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     let mut barrier_counts: Inline[u64, 17] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     let mut sync_dir_counts: Inline[u64, 17] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     list.push(mut st.history, csim_empty())
     // A clean setup mount: the store directory and the one table.
-    let (clean, clean_server) = sim_disk_mount(tasks, c, std.sim.fs.new(),
-        std.sim.world.plan(world_seed), CSIM_ROOM)
+    let (
+        clean,
+        clean_server,
+    ) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(world_seed), CSIM_ROOM)
     host.mkdir(clean, "s") ?=> |_| "crash sim: setup mkdir failed"
     host.sync_dir(clean) ?=> |_| "crash sim: setup sync_dir failed"
     let rows = {
         let setup_dir = host.open_dir(clean, "s") ?=> |_| "crash sim: setup open_dir failed"
-        let mut db = open_funded(tasks, setup_dir, c, r, clone(
-            plan.options)) ?=> |_| "crash sim: setup open failed"
+        let mut db = open_funded(tasks, setup_dir, c, r, clone(plan.options))
+            ?=> |_| "crash sim: setup open failed"
         let t = csim_schema(mut db) ?=> |_| "crash sim: setup schema failed"
         close(take db) ?=> |_| "crash sim: setup close failed"
         take t
@@ -907,23 +1009,46 @@ fn csim_run_outcomes(take case: std.prop.Case[CsimPlan], take retention: Option[
             let _ = std.prop.sometimes("crash sim fault phase ran out of mounts", true)
             break
         }
-        let (tx, rx): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) =
-            channel.new(CSIM_TAP)
+        let (
+            tx,
+            rx,
+        ): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(CSIM_TAP)
         st.tap = Some(take rx)
         list.clear(mut st.ev.seen)
         std.sim.fs.torn_writes(image, mut st.ev.seen)
         let (root, server, gate_tx, ops_counter) = if plan.mid_step_kill {
-            let (gtx, grx): (Sender[std.sim.fs.ServeGate], Receiver[std.sim.fs.ServeGate]) =
-                channel.new(16u64)
-            let counter = latest.new(
-                arc.new(std.sim.fs.GateCounts(all: 0, writes: 0, barriers: 0, sync_dirs: 0)))
-            let (r_dir, srv) = sim_disk_mount_tapped_gated(tasks, c, take image,
-                csim_mount_plan(plan, world_seed, epoch), CSIM_ROOM, take tx, take grx,
-                latest.handle(counter))
+            let (
+                gtx,
+                grx,
+            ): (Sender[std.sim.fs.ServeGate], Receiver[std.sim.fs.ServeGate]) = channel.new(16u64)
+            let counter = latest
+                .new(arc.new(std.sim.fs.GateCounts(all: 0, writes: 0, barriers: 0, sync_dirs: 0)))
+            let (
+                r_dir,
+                srv,
+            ) = sim_disk_mount_tapped_gated(
+                tasks,
+                c,
+                take image,
+                csim_mount_plan(plan, world_seed, epoch),
+                CSIM_ROOM,
+                take tx,
+                take grx,
+                latest.handle(counter),
+            )
             (r_dir, take srv, Some(take gtx), Some(counter))
         } else {
-            let (r_dir, srv) = sim_disk_mount_tapped(tasks, c, take image,
-                csim_mount_plan(plan, world_seed, epoch), CSIM_ROOM, Some(take tx))
+            let (
+                r_dir,
+                srv,
+            ) = sim_disk_mount_tapped(
+                tasks,
+                c,
+                take image,
+                csim_mount_plan(plan, world_seed, epoch),
+                CSIM_ROOM,
+                Some(take tx),
+            )
             (r_dir, take srv, None, None)
         }
         let mut power = false
@@ -1031,8 +1156,17 @@ fn csim_run_outcomes(take case: std.prop.Case[CsimPlan], take retention: Option[
                         }
                     }
                 }
-                after = match csim_step(mut db, tasks, c, r, root, plan.options, rows, mut st,
-                    step) {
+                after = match csim_step(
+                    mut db,
+                    tasks,
+                    c,
+                    r,
+                    root,
+                    plan.options,
+                    rows,
+                    mut st,
+                    step,
+                ) {
                     Ok(n) => n,
                     Error(text) => {
                         // The law's own failure, not the teardown check's.
@@ -1061,16 +1195,19 @@ fn csim_run_outcomes(take case: std.prop.Case[CsimPlan], take retention: Option[
                         let b_delta = int.saturating_sub(ops_after.barriers, barriers_before)
                         let s_delta = int.saturating_sub(ops_after.sync_dirs, sync_dirs_before)
                         if w_delta > 0 {
-                            op_counts[step.op] = order.max(op_counts[step.op],
-                                order.min(w_delta, 40u64))
+                            op_counts[
+                                step.op
+                            ] = order.max(op_counts[step.op], order.min(w_delta, 40u64))
                         }
                         if b_delta > 0 {
-                            barrier_counts[step.op] = order.max(barrier_counts[step.op],
-                                order.min(b_delta, 18u64))
+                            barrier_counts[
+                                step.op
+                            ] = order.max(barrier_counts[step.op], order.min(b_delta, 18u64))
                         }
                         if s_delta > 0 {
-                            sync_dir_counts[step.op] = order.max(sync_dir_counts[step.op],
-                                order.min(s_delta, 4u64))
+                            sync_dir_counts[
+                                step.op
+                            ] = order.max(sync_dir_counts[step.op], order.min(s_delta, 4u64))
                         }
                     }
                     rt_cut(db, root, mut st)?
@@ -1111,8 +1248,9 @@ fn csim_run_outcomes(take case: std.prop.Case[CsimPlan], take retention: Option[
                             // A delivered EIO can reach open_dir too; the
                             // open's excuses below cover it.
                             let final_open = match host.open_dir(root, "s") {
-                                Ok(final_dir) => open_funded(tasks, final_dir, c, r,
-                                    clone(plan.options)),
+                                Ok(
+                                    final_dir,
+                                ) => open_funded(tasks, final_dir, c, r, clone(plan.options)),
                                 Error(e) => Error(Io(e)),
                             }
                             csim_drain(mut st)
@@ -1187,8 +1325,10 @@ fn csim_run_outcomes(take case: std.prop.Case[CsimPlan], take retention: Option[
         csim_drain(mut st)
         st.tap = None
         if std.sim.fs.receipts_dropped(image) != 0 {
-            return Error(csim_fail(st,
-                "unresolved: the disk's receipt tap overflowed, so the fault evidence is incomplete"))
+            return Error(csim_fail(
+                st,
+                "unresolved: the disk's receipt tap overflowed, so the fault evidence is incomplete",
+            ))
         }
         if let Some(mut trace) = st.replay {
             // The drained ledger has already withdrawn replies that never reached the caller.
@@ -1318,10 +1458,13 @@ fn twin_body(mut tx: Tx, env: TwinPut) -> Result[Bytes, Error] {
     let mut reply: Bytes = list.with_capacity(list.len(env.edits))
     for (k, edit) in env.edits {
         let prior: Option[Bytes] = fetch(tx, env.table, k)?
-        list.push(mut reply, match prior {
-            Some(v) if list.len(v) != 0 => v[0u64],
-            _ => 255u8,
-        })
+        list.push(
+            mut reply,
+            match prior {
+                Some(v) if list.len(v) != 0 => v[0u64],
+                _ => 255u8,
+            },
+        )
         match edit {
             Some(e) => put(mut tx, env.table, k, csim_value(k, e))?,
             None => {
@@ -1335,8 +1478,13 @@ fn twin_body(mut tx: Tx, env: TwinPut) -> Result[Bytes, Error] {
 // Stages the call under a step or a byte grant and drops the draft. The stamp
 // counter is put back, so a probe leaves the store as it found it. Returns
 // whether the call staged and whether its edits were planned in place.
-fn twin_probe(mut db: Db, i: u64, job: TwinPut, steps: Option[u64], grant: Option[u64]) -> (bool,
-    bool) {
+fn twin_probe(
+    mut db: Db,
+    i: u64,
+    job: TwinPut,
+    steps: Option[u64],
+    grant: Option[u64],
+) -> (bool, bool) {
     let saved = pages.holder_next_node(db.holders)
     let wall = host.wall_ms(db.clock)
     let keep: Option[fn(Error) -> bool] = None
@@ -1346,17 +1494,28 @@ fn twin_probe(mut db: Db, i: u64, job: TwinPut, steps: Option[u64], grant: Optio
         None => TWIN_GRANT * 2048,
     }
     let staged = bound bytes limit {
-        stage(mut db, i, wall, steps, keep, attempt, map.new(), scoped fn(mut tx: Tx) -> Result[
-            Bytes, Error] {
-            twin_body(mut tx, job)
-        })
+        stage(
+            mut db,
+            i,
+            wall,
+            steps,
+            keep,
+            attempt,
+            map.new(),
+            scoped fn(mut tx: Tx) -> Result[Bytes, Error] {
+                twin_body(mut tx, job)
+            },
+        )
     }
     pages.set_next_node(mut db.holders, saved)
     match staged {
-        Ok(Ran(draft)) => (true, match draft.inline_plan {
-            Some(_) => true,
-            None => false,
-        }),
+        Ok(Ran(draft)) => (
+            true,
+            match draft.inline_plan {
+                Some(_) => true,
+                None => false,
+            },
+        ),
         _ => (false, false),
     }
 }
@@ -1381,8 +1540,12 @@ fn twin_boundary(mut db: Db, i: u64, job: TwinPut, by_room: bool) -> u64 {
     lo
 }
 
-fn twin_hold(db: Db, rows: Table[u64, Bytes], take s: Arc[Snapshot], what: u64) -> Result[TwinHeld,
-    String] waits {
+fn twin_hold(
+    db: Db,
+    rows: Table[u64, Bytes],
+    take s: Arc[Snapshot],
+    what: u64,
+) -> Result[TwinHeld, String] waits {
     let seen = csim_read(db, rows, s) ?=> |_| "sharing twin: a share could not be read when taken"
     Ok(TwinHeld(snap: take s, rows: take seen, what: what))
 }
@@ -1398,8 +1561,11 @@ fn twin_release(db: Db, rows: Table[u64, Bytes], take h: TwinHeld) -> Result[(),
     Ok(())
 }
 
-fn twin_release_all(mut n: TwinNemesis, db: Db, rows: Table[u64, Bytes]) -> Result[(),
-    String] waits {
+fn twin_release_all(
+    mut n: TwinNemesis,
+    db: Db,
+    rows: Table[u64, Bytes],
+) -> Result[(), String] waits {
     while let Some(take h) = list.pop(mut n.held) limit list.len(n.held) {
         twin_release(db, rows, take h)?
     }
@@ -1495,15 +1661,20 @@ fn twin_push_rows(mut text: String, label: String, got: Map[u64, u8]) {
 // The store's accounts, its stamp counter and the rows of every head and pin.
 fn twin_push_state(mut text: String, db: Db, rows: Table[u64, Bytes]) -> Result[(), String] waits {
     let a = accounts(db)
-    string.push(mut text,
-        "; directory=\(a.directory_used)/\(a.directory_grant) logical=\(a.logical) tiered=\(a.tiered)")
-    string.push(mut text, if a.exact {
-        " exact"
-    } else {
-        " settling"
-    })
-    string.push(mut text,
-        " frames=\(a.frames) journal=\(a.journal) stamps=\(pages.holder_next_node(db.holders));")
+    string.push(
+        mut text, "; directory=\(a.directory_used)/\(a.directory_grant) logical=\(a.logical) tiered=\(a.tiered)",
+    )
+    string.push(
+        mut text,
+        if a.exact {
+            " exact"
+        } else {
+            " settling"
+        },
+    )
+    string.push(
+        mut text, " frames=\(a.frames) journal=\(a.journal) stamps=\(pages.holder_next_node(db.holders));",
+    )
     let w = csim_observe(db, rows) ?=> |_| "sharing twin: a head or pin could not be read"
     for i in 0u64 .. 4 {
         let name = if i == 0 {
@@ -1512,11 +1683,15 @@ fn twin_push_state(mut text: String, db: Db, rows: Table[u64, Bytes]) -> Result[
             csim_fork_name(i - 1)
         }
         if let Some(got) = map.get(w.heads, name) {
-            twin_push_rows(mut text, if i == 0 {
-                "main"
-            } else {
-                name
-            }, got)
+            twin_push_rows(
+                mut text,
+                if i == 0 {
+                    "main"
+                } else {
+                    name
+                },
+                got,
+            )
         }
     }
     for i in 0u64 .. 3 {
@@ -1540,8 +1715,8 @@ fn twin_files(dir: Dir) -> Result[Map[String, Bytes], String] waits {
     let mut files: Map[String, Bytes] = map.new()
     for entry in listed {
         if let File = entry.kind {
-            let raw = manifest.disk_read_file(dir, entry.name,
-                CSIM_ROOM) ?=> |_| "sharing twin: a store file did not read"
+            let raw = manifest.disk_read_file(dir, entry.name, CSIM_ROOM)
+                ?=> |_| "sharing twin: a store file did not read"
             map.insert(mut files, clone(entry.name), take raw)
         }
     }
@@ -1552,8 +1727,14 @@ fn twin_files(dir: Dir) -> Result[Map[String, Bytes], String] waits {
 // step and byte grants the call needs, then commit under exactly that step
 // grant, so a charge that depended on a holder shows as a different grant or
 // as a stop.
-fn twin_commit(mut db: Db, rows: Table[u64, Bytes], slot: u64, edits: List[(u64, Option[u8])],
-    mut nemesis: Option[TwinNemesis], mut line: String) -> Result[(), String] waits {
+fn twin_commit(
+    mut db: Db,
+    rows: Table[u64, Bytes],
+    slot: u64,
+    edits: List[(u64, Option[u8])],
+    mut nemesis: Option[TwinNemesis],
+    mut line: String,
+) -> Result[(), String] waits {
     let id = pages.holder_heads(db.holders)[slot].id
     let was = pages.holder_heads(db.holders)[slot].head
     let job = TwinPut(table: clone(rows), edits: clone(edits))
@@ -1564,21 +1745,27 @@ fn twin_commit(mut db: Db, rows: Table[u64, Bytes], slot: u64, edits: List[(u64,
     string.push_u64(mut line, steps)
     string.push(mut line, " bytes=")
     string.push_u64(mut line, room)
-    string.push(mut line, if in_place {
-        " in-place"
-    } else {
-        " rebuilt"
-    })
+    string.push(
+        mut line,
+        if in_place {
+            " in-place"
+        } else {
+            " rebuilt"
+        },
+    )
     let mut before: Option[TwinHeld] = None
     if let Some(mut n) = nemesis {
         if std.rand.below(mut n.g, 3) == 0 {
             before = Some(twin_hold(db, rows, arc.new(head_snapshot(db, slot)), TW_EVENT)?)
         }
     }
-    let root_alone = pages.edit_inline_collection(mut db.holders, slot, scoped fn(
-        mut tree: pages.PageTree) -> bool {
-        arc.with_unique(mut tree.root, scoped fn(mut _page) {}) != None
-    })
+    let root_alone = pages.edit_inline_collection(
+        mut db.holders,
+        slot,
+        scoped fn(mut tree: pages.PageTree) -> bool {
+            arc.with_unique(mut tree.root, scoped fn(mut _page) {}) != None
+        },
+    )
     let mut pin_holds = false
     for p in 0u64 .. 3 {
         if let Some(s) = pinned(db, csim_pin_name(p)) {
@@ -1592,8 +1779,8 @@ fn twin_commit(mut db: Db, rows: Table[u64, Bytes], slot: u64, edits: List[(u64,
         None => false,
     }
     let on = Branch(store: db.store, id: id)
-    let outcome = run_on(mut db, on, Some(steps), copy_env(job), twin_body) ?=> |e| csim_error_name(
-        e)
+    let outcome = run_on(mut db, on, Some(steps), copy_env(job), twin_body)
+        ?=> |e| csim_error_name(e)
     let committed = match take outcome {
         Committed(done) => {
             string.push(mut line, " committed")
@@ -1696,20 +1883,31 @@ fn twin_run(tasks: Tasks, seed: u64, beside: bool) -> Result[TwinTrace, String] 
     let options = csim_index_options()
     let mut g = std.rand.new(seed, 3910)
     let mut nemesis: Option[TwinNemesis] = if beside {
-        Some(TwinNemesis(g: std.rand.new(seed, 3911), held: list.new(), feeds: list.new(),
-            publishing: false, published: None, reach: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64]))
+        Some(TwinNemesis(
+            g: std.rand.new(seed, 3911),
+            held: list.new(),
+            feeds: list.new(),
+            publishing: false,
+            published: None,
+            reach: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        ))
     } else {
         None
     }
-    let mut trace = TwinTrace(lines: list.new(), disks: list.new(), reach: [0u64, 0u64, 0u64, 0u64,
-        0u64, 0u64])
-    let (clean, clean_server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(seed),
-        CSIM_ROOM)
+    let mut trace = TwinTrace(
+        lines: list.new(),
+        disks: list.new(),
+        reach: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+    )
+    let (
+        clean,
+        clean_server,
+    ) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(seed), CSIM_ROOM)
     host.mkdir(clean, "s") ?=> |_| "sharing twin: setup mkdir failed"
     host.sync_dir(clean) ?=> |_| "sharing twin: setup sync_dir failed"
     let setup_dir = host.open_dir(clean, "s") ?=> |_| "sharing twin: setup open_dir failed"
-    let mut setup_db = open_funded(tasks, setup_dir, c, r, clone(
-        options)) ?=> |_| "sharing twin: setup open failed"
+    let mut setup_db = open_funded(tasks, setup_dir, c, r, clone(options))
+        ?=> |_| "sharing twin: setup open failed"
     let rows = csim_schema(mut setup_db) ?=> |_| "sharing twin: setup schema failed"
     close(take setup_db) ?=> |_| "sharing twin: setup close failed"
     let mut image = sim_disk_unmount(take clean, take clean_server)
@@ -1717,11 +1915,13 @@ fn twin_run(tasks: Tasks, seed: u64, beside: bool) -> Result[TwinTrace, String] 
     let mut epoch = 0u64
     while at < TWIN_STEPS limit TWIN_STEPS {
         epoch += 1
-        let (root, server) = sim_disk_mount(tasks, c, take image, std.sim.world.plan(seed + epoch),
-            CSIM_ROOM)
+        let (
+            root,
+            server,
+        ) = sim_disk_mount(tasks, c, take image, std.sim.world.plan(seed + epoch), CSIM_ROOM)
         let dir = host.open_dir(root, "s") ?=> |_| "sharing twin: open_dir failed"
-        let mut db = open_funded(tasks, dir, c, r, clone(
-            options)) ?=> |_| "sharing twin: open failed"
+        let mut db = open_funded(tasks, dir, c, r, clone(options))
+            ?=> |_| "sharing twin: open failed"
         let mut opened = string.from("open")
         twin_push_state(mut opened, db, rows)?
         list.push(mut trace.lines, take opened)
@@ -1768,8 +1968,11 @@ fn twin_run(tasks: Tasks, seed: u64, beside: bool) -> Result[TwinTrace, String] 
                 let from = head_snapshot(db, slot)
                 twin_ticket(mut line, "pin", pin(mut db, name, take from))
             } else if roll < 85 {
-                twin_ticket(mut line, "unpin",
-                    unpin(mut db, csim_pin_name(std.rand.below(mut g, 3))))
+                twin_ticket(
+                    mut line,
+                    "unpin",
+                    unpin(mut db, csim_pin_name(std.rand.below(mut g, 3))),
+                )
             } else if roll < 90 {
                 let name = csim_fork_name(std.rand.below(mut g, 2))
                 string.push(mut line, " fork")
@@ -1785,13 +1988,16 @@ fn twin_run(tasks: Tasks, seed: u64, beside: bool) -> Result[TwinTrace, String] 
                 up = false
                 tidy = roll >= 97
                 power = roll < 94
-                string.push(mut line, if tidy {
-                    " close"
-                } else if power {
-                    " power cut"
-                } else {
-                    " crash"
-                })
+                string.push(
+                    mut line,
+                    if tidy {
+                        " close"
+                    } else if power {
+                        " power cut"
+                    } else {
+                        " crash"
+                    },
+                )
             }
             if up {
                 twin_push_state(mut line, db, rows)?
@@ -1813,8 +2019,10 @@ fn twin_run(tasks: Tasks, seed: u64, beside: bool) -> Result[TwinTrace, String] 
             std.sim.fs.crash(mut image, mut cut)
         }
     }
-    let (root, server) = sim_disk_mount(tasks, c, take image, std.sim.world.plan(seed + 2000),
-        CSIM_ROOM)
+    let (
+        root,
+        server,
+    ) = sim_disk_mount(tasks, c, take image, std.sim.world.plan(seed + 2000), CSIM_ROOM)
     let dir = host.open_dir(root, "s") ?=> |_| "sharing twin: final open_dir failed"
     let ended_db = open_funded(tasks, dir, c, r, options) ?=> |_| "sharing twin: final open failed"
     let mut ended = string.from("final open")
@@ -1831,8 +2039,9 @@ fn twin_run(tasks: Tasks, seed: u64, beside: bool) -> Result[TwinTrace, String] 
 
 fn twin_differs(seed: u64, what: String, alone: String, beside: String) -> String {
     let mut text = string.from("sharing twin seed ")
-    string.push(mut text,
-        "\(seed): \(what) depends on who else holds the head's pages. Alone: \(alone) | beside the nemesis: \(beside)")
+    string.push(
+        mut text, "\(seed): \(what) depends on who else holds the head's pages. Alone: \(alone) | beside the nemesis: \(beside)",
+    )
     take text
 }
 
@@ -1854,12 +2063,16 @@ fn twin_compare(seed: u64, alone: TwinTrace, beside: TwinTrace) -> Result[(), St
     let shared = order.min(list.len(alone.lines), list.len(beside.lines))
     for i in 0u64 .. shared {
         if alone.lines[i] != beside.lines[i] {
-            return Error(twin_differs(seed, "a step's outcome, charge or state", alone.lines[i],
-                beside.lines[i]))
+            return Error(twin_differs(
+                seed,
+                "a step's outcome, charge or state",
+                alone.lines[i],
+                beside.lines[i],
+            ))
         }
     }
-    if list.len(alone.lines) != list.len(beside.lines) || list.len(alone.disks) != list.len(
-        beside.disks) {
+    if list.len(alone.lines) != list.len(beside.lines)
+        || list.len(alone.disks) != list.len(beside.disks) {
         return Error(twin_differs(seed, "the number of steps run", "", ""))
     }
     for i in 0u64 .. list.len(alone.disks) {
@@ -1877,14 +2090,22 @@ fn twin_compare(seed: u64, alone: TwinTrace, beside: TwinTrace) -> Result[(), St
                 None => false,
             }
             if !same {
-                return Error(twin_differs(seed, "a file of the store directory",
-                    twin_file_text(name, Some(view raw), at), twin_file_text(name, other, at)))
+                return Error(twin_differs(
+                    seed,
+                    "a file of the store directory",
+                    twin_file_text(name, Some(view raw), at),
+                    twin_file_text(name, other, at),
+                ))
             }
         }
         for (name, _) in beside.disks[i] {
             if !map.contains(alone.disks[i], name) {
-                return Error(twin_differs(seed, "a file of the store directory",
-                    twin_file_text(name, None, 0), "present"))
+                return Error(twin_differs(
+                    seed,
+                    "a file of the store directory",
+                    twin_file_text(name, None, 0),
+                    "present",
+                ))
             }
         }
     }
@@ -1949,15 +2170,177 @@ fn csim_seed_soak(tasks: Tasks, seed_grant: Env, seed: u64) -> Result[(), ()] wa
 // 9bb3746a, and all of them pass with the per-seed swarm draw; the seeds left
 // out may pass now too. With --seed (nightly-vopr.sh, the soak tier) the
 // test runs that one seed with profile draws and mid-step KillAtCall(k).
-const CSIM_QUICK: Inline[u64, 166] = [0, 1, 2, 3, 4, 5, 8, 9, 10, 12, 13, 14, 15, 16, 17, 18, 19,
-    21, 22, 23, 24, 25, 27, 29, 30, 32, 33, 34, 35, 36, 38, 39, 40, 41, 42, 43, 44, 45, 46, 48, 50,
-    51, 52, 53, 54, 55, 56, 58, 59, 60, 61, 62, 63, 64, 65, 66, 68, 69, 70, 71, 72, 73, 74, 75, 76,
-    77, 78, 80, 81, 82, 83, 84, 85, 86, 87, 89, 90, 91, 92, 93, 94, 95, 97, 100, 101, 103, 104, 106,
-    107, 108, 109, 110, 111, 112, 114, 115, 116, 117, 118, 120, 121, 122, 123, 126, 128, 129, 130,
-    131, 132, 133, 134, 135, 136, 137, 138, 140, 141, 142, 143, 146, 147, 148, 149, 152, 153, 154,
-    155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 166, 167, 168, 169, 172, 173, 174, 175, 176,
-    177, 178, 179, 180, 181, 182, 183, 184, 185, 187, 188, 189, 190, 191, 193, 194, 195, 196, 197,
-    198, 199]
+const CSIM_QUICK: Inline[
+    u64,
+    166,
+] = [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    8,
+    9,
+    10,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    21,
+    22,
+    23,
+    24,
+    25,
+    27,
+    29,
+    30,
+    32,
+    33,
+    34,
+    35,
+    36,
+    38,
+    39,
+    40,
+    41,
+    42,
+    43,
+    44,
+    45,
+    46,
+    48,
+    50,
+    51,
+    52,
+    53,
+    54,
+    55,
+    56,
+    58,
+    59,
+    60,
+    61,
+    62,
+    63,
+    64,
+    65,
+    66,
+    68,
+    69,
+    70,
+    71,
+    72,
+    73,
+    74,
+    75,
+    76,
+    77,
+    78,
+    80,
+    81,
+    82,
+    83,
+    84,
+    85,
+    86,
+    87,
+    89,
+    90,
+    91,
+    92,
+    93,
+    94,
+    95,
+    97,
+    100,
+    101,
+    103,
+    104,
+    106,
+    107,
+    108,
+    109,
+    110,
+    111,
+    112,
+    114,
+    115,
+    116,
+    117,
+    118,
+    120,
+    121,
+    122,
+    123,
+    126,
+    128,
+    129,
+    130,
+    131,
+    132,
+    133,
+    134,
+    135,
+    136,
+    137,
+    138,
+    140,
+    141,
+    142,
+    143,
+    146,
+    147,
+    148,
+    149,
+    152,
+    153,
+    154,
+    155,
+    156,
+    157,
+    158,
+    159,
+    160,
+    161,
+    162,
+    163,
+    164,
+    166,
+    167,
+    168,
+    169,
+    172,
+    173,
+    174,
+    175,
+    176,
+    177,
+    178,
+    179,
+    180,
+    181,
+    182,
+    183,
+    184,
+    185,
+    187,
+    188,
+    189,
+    190,
+    191,
+    193,
+    194,
+    195,
+    196,
+    197,
+    198,
+    199,
+]
 
 @test
 fn test_store_crash_sim(tasks: Tasks, seed_grant: Env) -> Result[(), String] waits {

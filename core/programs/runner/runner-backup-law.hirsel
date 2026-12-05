@@ -7,8 +7,9 @@ fn backup_law_attempt(byte: u8) -> Bytes {
     take raw
 }
 
-fn backup_law_drive(take args: (Sender[HeadInput], Dir)) -> (HostReply, HostReply,
-    HostReply) waits {
+fn backup_law_drive(
+    take args: (Sender[HeadInput], Dir),
+) -> (HostReply, HostReply, HostReply) waits {
     let (take to_head, scratch_dir) = take args
     let r1 = host_backup(to_head, scratch_dir, backup_law_attempt(1u8))
     let r2 = host_backup(to_head, scratch_dir, backup_law_attempt(2u8))
@@ -19,8 +20,13 @@ fn backup_law_drive(take args: (Sender[HeadInput], Dir)) -> (HostReply, HostRepl
 }
 
 @test
-fn runner_online_backup_copies_without_stopping_head(d: Dir, c: Clock, r: Random, tasks: Tasks,
-    trace_sink: Telemetry) -> Result[(), store.Error] waits {
+fn runner_online_backup_copies_without_stopping_head(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), store.Error] waits {
     let mut store_name = string.with_capacity(64u64)
     string.push(mut store_name, "runner-backup-store-")
     let store_dir = result.unwrap(host.mkdtemp(d, mut store_name))
@@ -40,10 +46,15 @@ fn runner_online_backup_copies_without_stopping_head(d: Dir, c: Clock, r: Random
     let items = store.finish(mut schema, take decl)?
     let schema_ticket = store.seal(mut db, take schema)?
     store.durable(mut db, schema_ticket)?
-    let seed = store.run(mut db, None, items, fn(mut tx, t) -> Result[(), store.Error] {
-        store.put(mut tx, t, 1u64, 10u64)?
-        store.put(mut tx, t, 2u64, 20u64)
-    })?
+    let seed = store.run(
+        mut db,
+        None,
+        items,
+        fn(mut tx, t) -> Result[(), store.Error] {
+            store.put(mut tx, t, 1u64, 10u64)?
+            store.put(mut tx, t, 2u64, 20u64)
+        },
+    )?
     let Committed(seed_done) = seed else {
         fail("seed write did not commit")
     }
@@ -54,14 +65,37 @@ fn runner_online_backup_copies_without_stopping_head(d: Dir, c: Clock, r: Random
     let (to_head, from_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(4u64)
     let Mailbox(to: take out, from: _published, ..) = result.unwrap(mailbox(8u64, RowsOnly))
     let entries: Registry[(), ()] = registry()
-    let mut hd = Head(publisher_funded: store.reader_pins_active(db), db: take db,
-        publish_images: true, anonymous: anonymous_streams(), r: take entries, h: arc.new(()),
-        out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
-        held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, session: None, desk: no_desk(),
-        upkeep: upkeep(operator.upkeep_defaults()), tel: head_telemetry(trace_sink, r, 1000000))
-    let driving = task.spawn(tasks, bytes 16777216u64, (take to_head, scratch_dir),
-        backup_law_drive)
+    let mut hd = Head(
+        publisher_funded: store.reader_pins_active(db),
+        db: take db,
+        publish_images: true,
+        anonymous: anonymous_streams(),
+        r: take entries,
+        h: arc.new(()),
+        out: take out,
+        busy: map.new(),
+        waiting: list.new(),
+        group: list.new(),
+        last: None,
+        held: list.new(),
+        wakes: false,
+        minted: 0u64,
+        ports: head_ports(),
+        cut: false,
+        trigger_drive: None,
+        parked: list.new(),
+        recovery: None,
+        session: None,
+        desk: no_desk(),
+        upkeep: upkeep(operator.upkeep_defaults()),
+        tel: head_telemetry(trace_sink, r, 1000000),
+    )
+    let driving = task.spawn(
+        tasks,
+        bytes 16777216u64,
+        (take to_head, scratch_dir),
+        backup_law_drive,
+    )
     let mut no_triggers: Option[triggers.Tables] = None
     let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
     let _ = serve_head(mut hd, take from_head, None, mut no_triggers, mut failed_cleanup)?
@@ -85,29 +119,53 @@ fn runner_online_backup_copies_without_stopping_head(d: Dir, c: Clock, r: Random
     }
     // Restore both backups and verify each opens with the exact store identity, head, and rows.
     let dir1 = result.unwrap(std.dir.narrow(scratch_dir, name1))
-    let stamp1 = result.unwrap(store.restore(tasks, dir1, restored1_dir, c, r, opts, Latest,
-        store.restore_attempt(r)))
-    if stamp1.point.main_version != expected_head1 || stamp1.point.token.parent != expected_id ||
-        stamp1.child == expected_id {
+    let stamp1 = result
+        .unwrap(store.restore(
+        tasks,
+        dir1,
+        restored1_dir,
+        c,
+        r,
+        opts,
+        Latest,
+        store.restore_attempt(r),
+    ))
+    if stamp1.point.main_version != expected_head1
+        || stamp1.point.token.parent != expected_id
+        || stamp1.child == expected_id {
         fail("first restored stamp disagreed with live head")
     }
     let dir2 = result.unwrap(std.dir.narrow(scratch_dir, name2))
-    let stamp2 = result.unwrap(store.restore(tasks, dir2, restored2_dir, c, r, opts, Latest,
-        store.restore_attempt(r)))
+    let stamp2 = result
+        .unwrap(store.restore(
+        tasks,
+        dir2,
+        restored2_dir,
+        c,
+        r,
+        opts,
+        Latest,
+        store.restore_attempt(r),
+    ))
     if stamp2.point.main_version != expected_head1 {
         fail("second restored stamp disagreed with live head")
     }
     let mut reopened = store.open(tasks, restored1_dir, c, r, opts)?
     let mut r_schema = store.declare(reopened, Open)?
-    let r_decl = store.declare_table(mut r_schema, "items", std.codec.key_u64(),
-        std.codec.of_u64())?
+    let r_decl = store.declare_table(
+        mut r_schema,
+        "items",
+        std.codec.key_u64(),
+        std.codec.of_u64(),
+    )?
     let r_items = store.finish(mut r_schema, take r_decl)?
     let _ = store.seal(mut reopened, take r_schema)?
     let snap = store.snapshot(reopened)
     let rdr = result.unwrap(store.reader(reopened, 0u64))
-    if store.version(snap) != expected_head1 || store.get(rdr, snap, r_items, 1u64)? != Some(
-        10u64) || store.get(rdr, snap, r_items, 2u64)? != Some(20u64) || store.get(rdr, snap,
-        r_items, 3u64)? != None {
+    if store.version(snap) != expected_head1
+        || store.get(rdr, snap, r_items, 1u64)? != Some(10u64)
+        || store.get(rdr, snap, r_items, 2u64)? != Some(20u64)
+        || store.get(rdr, snap, r_items, 3u64)? != None {
         fail("restored online backup rows disagreed with live source")
     }
     store.close(take reopened)?

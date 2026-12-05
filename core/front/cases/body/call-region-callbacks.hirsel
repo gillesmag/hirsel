@@ -10,18 +10,25 @@ fn invoke(r: Region, f: scoped fn(Text in r) -> u64) -> u64 {
 
 fn local() -> u64 {
     region r {
-        invoke(r, fn(t: Text in r) -> u64 {
-            text.len(t)
-        })
+        invoke(
+            r,
+            fn(t: Text in r) -> u64 {
+                text.len(t)
+            },
+        )
     }
 }
 
 fn stream() -> u64 {
     region r {
-        let b = result.unwrap(build_stream_in(r, bytes 32, fn(take w: Writer[Text, in r]) -> Result[
-            Child[Text], BuildError] {
-            emit(take w, "hi")
-        }));
+        let b = result
+            .unwrap(build_stream_in(
+            r,
+            bytes 32,
+            fn(take w: Writer[Text, in r]) -> Result[Child[Text], BuildError] {
+                emit(take w, "hi")
+            },
+        ));
         let t: Text in r = finish_trim(take b);
         text.len(t)
     }
@@ -29,26 +36,41 @@ fn stream() -> u64 {
 
 fn expected() -> u64 {
     region r {
-        let b: Result[Builder[Text, in r], BuildError] = build_stream_in(r, bytes 32, fn(
-            take w: Writer[Text, in r]) -> Result[Child[Text], BuildError] {
-            emit(take w, "yo")
-        });
+        let b: Result[
+            Builder[Text, in r],
+            BuildError,
+        ] = build_stream_in(
+            r,
+            bytes 32,
+            fn(take w: Writer[Text, in r]) -> Result[Child[Text], BuildError] {
+                emit(take w, "yo")
+            },
+        );
         let t: Text in r = finish_trim(result.unwrap(take b));
         text.len(t)
     }
 }
 
-fn both(a: Region, b: Region, fa: scoped fn(Text in a) -> u64, fb: scoped fn(Text in b) -> u64) ->
-    u64 {
+fn both(
+    a: Region,
+    b: Region,
+    fa: scoped fn(Text in a) -> u64,
+    fb: scoped fn(Text in b) -> u64,
+) -> u64 {
     invoke(a, fa) + invoke(b, fb)
 }
 
 fn swapped(a: Region, b: Region) -> u64 {
-    both(b, a, fn(t: Text in b) -> u64 {
-        text.len(t)
-    }, fn(t: Text in a) -> u64 {
-        text.len(t)
-    })
+    both(
+        b,
+        a,
+        fn(t: Text in b) -> u64 {
+            text.len(t)
+        },
+        fn(t: Text in a) -> u64 {
+            text.len(t)
+        },
+    )
 }
 
 fn checked() -> u64 {

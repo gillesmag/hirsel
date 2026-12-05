@@ -21,5 +21,9 @@ fn build(n: u64) -> Chain {
 pub fn attack(seed: u64) -> Bytes {
     let deep = build(200000)
     let twin: Chain = clone(deep)
-    if twin == deep { b"glue-survived" } else { b"glue-differs" }
+    if twin == deep {
+        b"glue-survived"
+    } else {
+        b"glue-differs"
+    }
 }

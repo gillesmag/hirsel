@@ -1,8 +1,16 @@
 // RUNNER-SPEC H6 and H7: unrecovered entries that take the head's boot stamp and the
 // writer-open session, and the takeover hook that establishes that session.
 type StampedRun[H: shareable + inert + send]: send {
-    go: own[send] fn(mut store.BodyDraft, store.WriteIndexes, H, Caller, Option[SessionId], u64,
-        Bytes, Bytes) -> Result[Outcome, Outcome]
+    go: own[send] fn(
+        mut store.BodyDraft,
+        store.WriteIndexes,
+        H,
+        Caller,
+        Option[SessionId],
+        u64,
+        Bytes,
+        Bytes,
+    ) -> Result[Outcome, Outcome]
 }
 
 type TakeoverRun[H: shareable + inert + send]: send {
@@ -29,8 +37,10 @@ type StampedBody[H, S, Env: inert + send, A, R, E] {
     raw: Bytes
 }
 
-fn stamped_body[H: shareable + inert + send, S, Env: inert + send, A, R, E](mut tx: store.Tx,
-    env: StampedBody[H, S, Env, A, R, E]) -> Ran {
+fn stamped_body[H: shareable + inert + send, S, Env: inert + send, A, R, E](
+    mut tx: store.Tx,
+    env: StampedBody[H, S, Env, A, R, E],
+) -> Ran {
     let session = match std.codec.decode(env.entry.session, env.session) {
         Ok(take established) => take established,
         Error(_) => fail("runner: the takeover session does not decode"),
@@ -39,16 +49,25 @@ fn stamped_body[H: shareable + inert + send, S, Env: inert + send, A, R, E](mut 
         Ok(take a) => {
             store.bind_reply_room(mut tx, env.entry.room)
             bind_session(mut tx, env.sent_by)
-            let res = (env.entry.run)(mut tx, env.handles, env.caller, env.boot_ns, session, take a,
-                env.entry.env)
+            let res = (env.entry.run)(
+                mut tx,
+                env.handles,
+                env.caller,
+                env.boot_ns,
+                session,
+                take a,
+                env.entry.env,
+            )
             ran_result(res, env.entry.reply, env.entry.error, env.entry.room)
         },
         Error(e) => Refuse(Malformed(bad(e))),
     }
 }
 
-fn run_stamped[H: shareable + inert + send, S, Env: inert + send, A, R, E](mut tx: store.Tx, env: (
-    StampedBody[H, S, Env, A, R, E], u64)) -> Result[Outcome, Outcome] {
+fn run_stamped[H: shareable + inert + send, S, Env: inert + send, A, R, E](
+    mut tx: store.Tx,
+    env: (StampedBody[H, S, Env, A, R, E], u64),
+) -> Result[Outcome, Outcome] {
     let ran = bound bytes env.1 {
         stamped_body(mut tx, env.0)
     }
@@ -63,49 +82,129 @@ pub type Recovery: codec + key + shareable + send = Recovered | Unrecovered | Pa
 /// Registers an unrecovered entry whose body takes the head's boot reading for this call
 /// and the session the Place's takeover hook established at this writer open. The caller
 /// supplies neither. The Place must also register `takeover`.
-pub fn transact_participating[G: send, H: shareable + inert + send, S: codec, A: codec, R: codec,
-    E: codec](mut r: Registry[G, H], f: StaticFn[fn(mut store.Tx, H, Caller, u64, S, take A) ->
-    Result[R, E]], n: u64, s: u64) -> Result[(), RegisterError] {
+pub fn transact_participating[
+    G: send,
+    H: shareable + inert + send,
+    S: codec,
+    A: codec,
+    R: codec,
+    E: codec,
+](
+    mut r: Registry[G, H],
+    f: StaticFn[fn(mut store.Tx, H, Caller, u64, S, take A) -> Result[R, E]],
+    n: u64,
+    s: u64,
+) -> Result[(), RegisterError] {
     transact_via_participating(mut r, f, f, plain_participating, n, s)
 }
 
-fn plain_participating[H, S, A, R, E](mut tx: store.Tx, handles: H, author: Caller, boot_ns: u64,
-    session: S, take arg: A, f: StaticFn[fn(mut store.Tx, H, Caller, u64, S, take A) -> Result[R,
-    E]]) -> Result[R, E] {
+fn plain_participating[H, S, A, R, E](
+    mut tx: store.Tx,
+    handles: H,
+    author: Caller,
+    boot_ns: u64,
+    session: S,
+    take arg: A,
+    f: StaticFn[fn(mut store.Tx, H, Caller, u64, S, take A) -> Result[R, E]],
+) -> Result[R, E] {
     (code.callable(f))(mut tx, handles, author, boot_ns, session, take arg)
 }
 
-pub fn transact_via_participating[G: send, H: shareable + inert + send, S: codec, F,
-    Env: inert + send, A: codec, R: codec, E: codec](mut r: Registry[G, H], definition: StaticFn[F],
-    descriptor: Env, run: fn(mut store.Tx, H, Caller, u64, S, take A, Env) -> Result[R, E], n: u64,
-    s: u64) -> Result[(), RegisterError] {
+pub fn transact_via_participating[
+    G: send,
+    H: shareable + inert + send,
+    S: codec,
+    F,
+    Env: inert + send,
+    A: codec,
+    R: codec,
+    E: codec,
+](
+    mut r: Registry[G, H],
+    definition: StaticFn[F],
+    descriptor: Env,
+    run: fn(mut store.Tx, H, Caller, u64, S, take A, Env) -> Result[R, E],
+    n: u64,
+    s: u64,
+) -> Result[(), RegisterError] {
     check_call_reserve(n, s, r.reply_max)?
     let ca: std.codec.Codec[A] = std.codec.of()
     let cr: std.codec.Codec[R] = std.codec.of()
     let ce: std.codec.Codec[E] = std.codec.of()
     let cs: std.codec.Codec[S] = std.codec.of()
     let carried: std.codec.Codec[Result[R, E]] = std.codec.of()
-    let (take key, take d) = entry_described(scoped fn() -> Result[(Bytes, Exported),
-        RegisterError] {
-        Ok(describe_transact(code.identity(definition), code.revision(definition), Participating,
-            ca, carried) ?=> |_| Bounds)
-    })?
-    let entry = StampedEntry(run: run, env: store.copy_env(descriptor), session: cs, args: ca,
-        reply: cr, error: ce, room: returned_room(r.reply_max))
-    let go: own[send] fn(mut store.BodyDraft, store.WriteIndexes, H, Caller, Option[SessionId], u64,
-        Bytes, Bytes) -> Result[Outcome, Outcome] = fn(mut draft: store.BodyDraft,
-        writes: store.WriteIndexes, h: H, author: Caller, sent_by: Option[SessionId], boot_ns: u64,
-        session: Bytes, raw: Bytes) -> Result[Outcome, Outcome] {
-        store.apply_body(mut draft, writes, scoped fn(mut tx: store.Tx) -> Result[Outcome,
-            Outcome] {
-            let body = StampedBody(entry: store.copy_env(entry), handles: store.copy_env(h),
-                caller: clone(author), sent_by, boot_ns: boot_ns, session: clone(session),
-                raw: clone(raw))
-            run_stamped(mut tx, (take body, n))
-        })
+    let (
+        take key,
+        take d,
+    ) = entry_described(
+        scoped fn() -> Result[(Bytes, Exported), RegisterError] {
+            Ok(
+                describe_transact(
+                    code.identity(definition),
+                    code.revision(definition),
+                    Participating,
+                    ca,
+                    carried,
+                )
+                    ?=> |_| Bounds,
+            )
+        },
+    )?
+    let entry = StampedEntry(
+        run: run,
+        env: store.copy_env(descriptor),
+        session: cs,
+        args: ca,
+        reply: cr,
+        error: ce,
+        room: returned_room(r.reply_max),
+    )
+    let go: own[send] fn(
+        mut store.BodyDraft,
+        store.WriteIndexes,
+        H,
+        Caller,
+        Option[SessionId],
+        u64,
+        Bytes,
+        Bytes,
+    ) -> Result[
+        Outcome,
+        Outcome,
+    ] = fn(
+        mut draft: store.BodyDraft,
+        writes: store.WriteIndexes,
+        h: H,
+        author: Caller,
+        sent_by: Option[SessionId],
+        boot_ns: u64,
+        session: Bytes,
+        raw: Bytes,
+    ) -> Result[Outcome, Outcome] {
+        store.apply_body(
+            mut draft,
+            writes,
+            scoped fn(mut tx: store.Tx) -> Result[Outcome, Outcome] {
+                let body = StampedBody(
+                    entry: store.copy_env(entry),
+                    handles: store.copy_env(h),
+                    caller: clone(author),
+                    sent_by,
+                    boot_ns: boot_ns,
+                    session: clone(session),
+                    raw: clone(raw),
+                )
+                run_stamped(mut tx, (take body, n))
+            },
+        )
     }
-    insert_writer(mut r, take key, take d, Participating(n, s, StampedRun(go: take go)),
-        Some(checked_argument(ca, n, s)))
+    insert_writer(
+        mut r,
+        take key,
+        take d,
+        Participating(n, s, StampedRun(go: take go)),
+        Some(checked_argument(ca, n, s)),
+    )
 }
 
 type TakeoverEntry[H, S, E]: send {
@@ -113,8 +212,10 @@ type TakeoverEntry[H, S, E]: send {
     session: std.codec.Codec[S]
 }
 
-fn run_takeover[H: shareable + inert + send, S, E](mut tx: store.Tx, env: (TakeoverEntry[H, S, E],
-    H, u64)) -> Result[Bytes, ()] {
+fn run_takeover[H: shareable + inert + send, S, E](
+    mut tx: store.Tx,
+    env: (TakeoverEntry[H, S, E], H, u64),
+) -> Result[Bytes, ()] {
     match (code.callable(env.0.hook))(mut tx, env.1, env.2) {
         Ok(session) => {
             let mut out: Bytes = list.new()
@@ -130,20 +231,37 @@ fn run_takeover[H: shareable + inert + send, S, E](mut tx: store.Tx, env: (Takeo
 /// Registers the Place's takeover hook. Each exclusive writer open runs it once, in a
 /// transaction over the recovered Store, with the head's boot reading at that open. Its
 /// value is the session every participating call of that open receives.
-pub fn takeover[G: send, H: shareable + inert + send, S: codec, E](mut r: Registry[G, H],
-    hook: StaticFn[fn(mut store.Tx, H, u64) -> Result[S, E]]) -> Result[(), RegisterError] {
+pub fn takeover[G: send, H: shareable + inert + send, S: codec, E](
+    mut r: Registry[G, H],
+    hook: StaticFn[fn(mut store.Tx, H, u64) -> Result[S, E]],
+) -> Result[(), RegisterError] {
     if let Some(_) = r.takeover {
         let name: Bytes = clone(code.identity(hook))
         return Error(AlreadyRegistered(take name))
     }
     let cs: std.codec.Codec[S] = std.codec.of()
     let entry = TakeoverEntry(hook: hook, session: cs)
-    let go: own[send] fn(mut store.BodyDraft, store.WriteIndexes, H, u64) -> Result[Bytes, ()] = fn(
-        mut draft: store.BodyDraft, writes: store.WriteIndexes, h: H, boot_ns: u64) -> Result[Bytes,
-        ()] {
-        store.apply_body(mut draft, writes, scoped fn(mut tx: store.Tx) -> Result[Bytes, ()] {
-            run_takeover(mut tx, (store.copy_env(entry), store.copy_env(h), boot_ns))
-        })
+    let go: own[send] fn(
+        mut store.BodyDraft,
+        store.WriteIndexes,
+        H,
+        u64,
+    ) -> Result[
+        Bytes,
+        (),
+    ] = fn(
+        mut draft: store.BodyDraft,
+        writes: store.WriteIndexes,
+        h: H,
+        boot_ns: u64,
+    ) -> Result[Bytes, ()] {
+        store.apply_body(
+            mut draft,
+            writes,
+            scoped fn(mut tx: store.Tx) -> Result[Bytes, ()] {
+                run_takeover(mut tx, (store.copy_env(entry), store.copy_env(h), boot_ns))
+            },
+        )
     }
     r.takeover = Some(TakeoverRun(go: take go))
     Ok(())
@@ -151,8 +269,11 @@ pub fn takeover[G: send, H: shareable + inert + send, S: codec, E](mut r: Regist
 
 // H7: runs before the publisher starts, so no session sees a Welcome or Credit first.
 // The session is installed only once its commit is durable.
-fn open_takeover[G: send, H: shareable + inert + send](mut db: store.Db, r: Registry[G, H], h: H) ->
-    Result[Option[Bytes], OpenError] waits {
+fn open_takeover[G: send, H: shareable + inert + send](
+    mut db: store.Db,
+    r: Registry[G, H],
+    h: H,
+) -> Result[Option[Bytes], OpenError] waits {
     let Some(hook) = view r.takeover else {
         for row in r.writers {
             if let Emitting(_, _, writer) = row {
@@ -167,10 +288,14 @@ fn open_takeover[G: send, H: shareable + inert + send](mut db: store.Db, r: Regi
         return Ok(None)
     }
     let boot_ns = std.clock.boot_ns(store.claim_clock(db))
-    let ran = store.run_draft_scoped(mut db, None, scoped fn(mut draft: store.BodyDraft,
-        writes: store.WriteIndexes) -> Result[Bytes, ()] {
-        (hook.go)(mut draft, writes, h, boot_ns)
-    }) ?=> Store
+    let ran = store.run_draft_scoped(
+        mut db,
+        None,
+        scoped fn(mut draft: store.BodyDraft, writes: store.WriteIndexes) -> Result[Bytes, ()] {
+            (hook.go)(mut draft, writes, h, boot_ns)
+        },
+    )
+        ?=> Store
     match take ran {
         Committed(store.Done(value: take session, ticket: ticket, ..)) => {
             store.durable(mut db, ticket) ?=> Store

@@ -80,9 +80,13 @@ fn dynamic_no(tasks: Tasks) -> u64 waits {
 }
 
 pub fn main(tasks: Tasks) -> Result[(), Exit] waits {
-    if scalar(tasks) == 42u64 && record_input(tasks) == 42u64 && record_result(tasks) == 2021u64 &&
-        empty_input(tasks) == 42u64 && floating(tasks) && dynamic(tasks, true) == 42u64 && dynamic(
-        tasks, false) == 43u64 {
+    if scalar(tasks) == 42u64
+        && record_input(tasks) == 42u64
+        && record_result(tasks) == 2021u64
+        && empty_input(tasks) == 42u64
+        && floating(tasks)
+        && dynamic(tasks, true) == 42u64
+        && dynamic(tasks, false) == 43u64 {
         Ok(())
     } else {
         Error(Exit(status: 1))

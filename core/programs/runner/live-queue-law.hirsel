@@ -26,34 +26,57 @@ fn q2b_encode_err(e: u8) -> Bytes {
 }
 
 fn q2b_binding() -> Binding[LawBook, LawPub] {
-    let q_entry: client.ViewEntry[u8, u8] = client.remote_view_entry(b"q2b_q", 11u64, 12u64,
-        list.new())
-    let tx_rec: client.Callee[u8, Result[u8, u8]] = client.remote_callee(b"q2b_tx", 13u64, 14u64,
-        Transact, Some(Recovered))
-    let tx_unrec: client.Callee[u8, Result[u8, u8]] = client.remote_callee(b"q2b_unrec", 15u64,
-        16u64, Transact, Some(Unrecovered))
-    let ev_entry: client.EventEntry[u8, u8, u8] = client.remote_event_entry(b"q2b_ev", 17u64, 18u64,
-        list.new())
+    let q_entry: client.ViewEntry[
+        u8,
+        u8,
+    ] = client.remote_view_entry(b"q2b_q", 11u64, 12u64, list.new())
+    let tx_rec: client.Callee[
+        u8,
+        Result[u8, u8],
+    ] = client.remote_callee(b"q2b_tx", 13u64, 14u64, Transact, Some(Recovered))
+    let tx_unrec: client.Callee[
+        u8,
+        Result[u8, u8],
+    ] = client.remote_callee(b"q2b_unrec", 15u64, 16u64, Transact, Some(Unrecovered))
+    let ev_entry: client.EventEntry[
+        u8,
+        u8,
+        u8,
+    ] = client.remote_event_entry(b"q2b_ev", 17u64, 18u64, list.new())
     let mut entries: List[EntryMeta] = list.new()
     list.push(mut entries, query_entry_meta(q_entry, list.new()))
     list.push(mut entries, transact_entry_meta(tx_rec, Recovered))
     list.push(mut entries, transact_entry_meta(tx_unrec, Unrecovered))
     list.push(mut entries, event_entry_meta(ev_entry, list.new()))
-    make_binding(take entries, LawBook(version: 0u64, values: map.new(), fates_seen: 0u64), fn(
-        prev: LawBook, take unit: Unit, pending_items: List[PendingIntent]) -> Result[(LawBook,
-        LawPub), std.codec.DecodeError] {
-        law_project(prev, take unit, pending_items)
-    })
+    make_binding(
+        take entries,
+        LawBook(version: 0u64, values: map.new(), fates_seen: 0u64),
+        fn(
+            prev: LawBook,
+            take unit: Unit,
+            pending_items: List[PendingIntent],
+        ) -> Result[(LawBook, LawPub), std.codec.DecodeError] {
+            law_project(prev, take unit, pending_items)
+        },
+    )
 }
 
-fn q2b_handshake(inbox: Inbox[std.wsock.Dial], clock: Clock, issuer: u8, subject: Bytes) -> (
-    std.wsock.Reader, std.wsock.Writer, std.wsock.Outbound) waits {
+fn q2b_handshake(
+    inbox: Inbox[std.wsock.Dial],
+    clock: Clock,
+    issuer: u8,
+    subject: Bytes,
+) -> (std.wsock.Reader, std.wsock.Writer, std.wsock.Outbound) waits {
     let cfg = std.wsock.defaults(std.http_origin.native_origin())
     let pool = result.unwrap(std.wsock.pending(cfg))
     let pending_slot = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
     let dialed = result.unwrap(conn.receive(inbox))
-    let std.wsock.Upgraded(reader: take input, writer: take writer, pending: take opening, ..) =
-        result.unwrap(std.wsock.local_server(take dialed, take pending_slot, cfg, clock))
+    let std.wsock.Upgraded(
+        reader: take input,
+        writer: take writer,
+        pending: take opening,
+        ..,
+    ) = result.unwrap(std.wsock.local_server(take dialed, take pending_slot, cfg, clock))
     let mut r = take input
     let mut w = take writer
     let mut out = result.unwrap(std.wsock.outbound(Server, cfg, None))
@@ -61,27 +84,62 @@ fn q2b_handshake(inbox: Inbox[std.wsock.Dial], clock: Clock, issuer: u8, subject
         fail("expected Hello")
     }
     std.wsock.hello_accepted(take opening)
-    let grant = runner.CallCredit(calls: 16u64, byte_count: 65536u64, share_calls: 16u32,
-        share_bytes: 65536u64)
-    send_wire_frame(mut w, mut out, clock, Welcome(store.Caller(issuer, subject: clone(subject)),
-        1u64, grant, 65536u32, 65536u64, b"", "live-2b", 1048576u64, 1u64, 10000u64,
-        store.StoreId(hi: 0u64, lo: 0u64), 0u32))
+    let grant = runner.CallCredit(
+        calls: 16u64,
+        byte_count: 65536u64,
+        share_calls: 16u32,
+        share_bytes: 65536u64,
+    )
+    send_wire_frame(
+        mut w,
+        mut out,
+        clock,
+        Welcome(
+            store.Caller(issuer, subject: clone(subject)),
+            1u64,
+            grant,
+            65536u32,
+            65536u64,
+            b"",
+            "live-2b",
+            1048576u64,
+            1u64,
+            10000u64,
+            store.StoreId(hi: 0u64, lo: 0u64),
+            0u32,
+        ),
+    )
     for i in 0u32 .. 4u32 {
         send_wire_frame(mut w, mut out, clock, Placed(Ready(i)))
     }
     (take r, take w, take out)
 }
 
-fn q2b_next_call(mut r: std.wsock.Reader, mut w: std.wsock.Writer, mut out: std.wsock.Outbound,
-    clock: Clock) -> runner.CallItem waits {
+fn q2b_next_call(
+    mut r: std.wsock.Reader,
+    mut w: std.wsock.Writer,
+    mut out: std.wsock.Outbound,
+    clock: Clock,
+) -> runner.CallItem waits {
     loop {
         match result.unwrap(wire_client.receive(mut r, mut w, mut out, clock, Never)) {
             Call(items, _) if list.len(items) == 1u64 => return clone(items[0u64]),
             Window(epoch, want, spent_calls, spent_bytes) => {
                 if want.calls != 0u32 {
-                    send_wire_frame(mut w, mut out, clock, Credit(epoch, runner.CallCredit(
-                        calls: spent_calls + int.widen(want.calls), byte_count: spent_bytes +
-                        want.byte_count, share_calls: want.calls, share_bytes: want.byte_count)))
+                    send_wire_frame(
+                        mut w,
+                        mut out,
+                        clock,
+                        Credit(
+                            epoch,
+                            runner.CallCredit(
+                                calls: spent_calls + int.widen(want.calls),
+                                byte_count: spent_bytes + want.byte_count,
+                                share_calls: want.calls,
+                                share_bytes: want.byte_count,
+                            ),
+                        ),
+                    )
                 }
             },
             _ => (),
@@ -112,10 +170,16 @@ fn offline_queue_peer(take job: (Inbox[std.wsock.Dial], Clock)) waits {
     }
     // Answer queue 2 at version 1, then close connection 1 leaving q1_item unsettled!
     let mut done_q2: List[runner.Done] = list.new()
-    list.push(mut done_q2,
-        runner.Done(stream: q2_item.stream, p: 0u64, outcome: Returned(q2b_encode_ok(170u8))))
-    send_wire_frame(mut w, mut out, clock,
-        Batch(1u64, Holder, 0u64, list.new(), take done_q2, list.new()))
+    list.push(
+        mut done_q2,
+        runner.Done(stream: q2_item.stream, p: 0u64, outcome: Returned(q2b_encode_ok(170u8))),
+    )
+    send_wire_frame(
+        mut w,
+        mut out,
+        clock,
+        Batch(1u64, Holder, 0u64, list.new(), take done_q2, list.new()),
+    )
     // Close connection 1 cleanly by dropping r/w/out.
     let _ = (take r, take w, take out)
     // Connection 2: q1_item MUST resend at exact (q1_item.stream, p=0, arg=0x01).
@@ -129,46 +193,77 @@ fn offline_queue_peer(take job: (Inbox[std.wsock.Dial], Clock)) waits {
     }
     // Answer q1[0] at version 2.
     let mut d1: List[runner.Done] = list.new()
-    list.push(mut d1,
-        runner.Done(stream: resent.stream, p: 0u64, outcome: Returned(q2b_encode_ok(11u8))))
-    send_wire_frame(mut w2m, mut out2m, clock,
-        Batch(2u64, Holder, 0u64, list.new(), take d1, list.new()))
+    list.push(
+        mut d1,
+        runner.Done(stream: resent.stream, p: 0u64, outcome: Returned(q2b_encode_ok(11u8))),
+    )
+    send_wire_frame(
+        mut w2m,
+        mut out2m,
+        clock,
+        Batch(2u64, Holder, 0u64, list.new(), take d1, list.new()),
+    )
     // Now queue 1 head advances to arg 0x02 at exact (stream, p=1).
     let next2 = q2b_next_call(mut r2m, mut w2m, mut out2m, clock)
     if next2.stream != q1_item.stream || next2.p != 1u64 || next2.arg != b"\x02" {
         fail("second intent in queue did not dispatch at p=1 after settlement")
     }
     let mut d2: List[runner.Done] = list.new()
-    list.push(mut d2,
-        runner.Done(stream: next2.stream, p: 1u64, outcome: Returned(q2b_encode_ok(22u8))))
-    send_wire_frame(mut w2m, mut out2m, clock,
-        Batch(3u64, Holder, 0u64, list.new(), take d2, list.new()))
+    list.push(
+        mut d2,
+        runner.Done(stream: next2.stream, p: 1u64, outcome: Returned(q2b_encode_ok(22u8))),
+    )
+    send_wire_frame(
+        mut w2m,
+        mut out2m,
+        clock,
+        Batch(3u64, Holder, 0u64, list.new(), take d2, list.new()),
+    )
     // Now queue 1 head advances to arg 0x03 at exact (stream, p=2).
     let next3 = q2b_next_call(mut r2m, mut w2m, mut out2m, clock)
     if next3.stream != q1_item.stream || next3.p != 2u64 || next3.arg != b"\x03" {
         fail("third intent in queue did not dispatch at p=2 after settlement")
     }
     let mut d3: List[runner.Done] = list.new()
-    list.push(mut d3,
-        runner.Done(stream: next3.stream, p: 2u64, outcome: Returned(q2b_encode_ok(33u8))))
-    send_wire_frame(mut w2m, mut out2m, clock,
-        Batch(4u64, Holder, 0u64, list.new(), take d3, list.new()))
+    list.push(
+        mut d3,
+        runner.Done(stream: next3.stream, p: 2u64, outcome: Returned(q2b_encode_ok(33u8))),
+    )
+    send_wire_frame(
+        mut w2m,
+        mut out2m,
+        clock,
+        Batch(4u64, Holder, 0u64, list.new(), take d3, list.new()),
+    )
     let _ = wire_client.receive(mut r2m, mut w2m, mut out2m, clock, Never)
 }
 
 /// bug: offline submits fail before Ready, reorder within a queue, assign positions before dispatch, or lose/duplicate an unsettled head across reconnect.
 /// oracle: 3 intents submitted to default queue + 1 to a second queue while offline (StateOpen); after connect, queue 2 settles while queue 1 drops unsettled at p=0; after reconnect queue 1 resends exact (stream, p=0, 0x01), then dispatches 0x02 at p=1 and 0x03 at p=2 strictly after each settlement, delivering all 4 Fates with exact delivery versions and emptying pending(s).
 @test
-pub fn live_offline_queue_bind_settle_and_order(tasks: Tasks, clock: Clock, random: Random) ->
-    Result[(), ()] waits {
+pub fn live_offline_queue_bind_settle_and_order(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+) -> Result[(), ()] waits {
     let (dialer, take inbox) = result.unwrap(std.wsock.dials(4u64))
     let peer = task.spawn(tasks, bytes 1048576u64, (take inbox, clock), offline_queue_peer)
     let (wake_tx, wake_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     let mut access = default_access(Dial(dialer), Anonymous)
     access.auto_connect = false
     let limits = default_limits(Anonymous)
-    let mut s = result.unwrap(open_notifying(tasks, clock, random, take access, limits,
-        q2b_binding(), wake_tx, 1u64, posted_wake()))
+    let mut s = result
+        .unwrap(open_notifying(
+        tasks,
+        clock,
+        random,
+        take access,
+        limits,
+        q2b_binding(),
+        wake_tx,
+        1u64,
+        posted_wake(),
+    ))
     // Submit 3 intents on default queue and 1 on queue 2 while completely disconnected (StateOpen).
     let (_, i1) = result.unwrap(submit_call(mut s, 1u32, b"\x01", None, None))
     let (_, i2) = result.unwrap(submit_call(mut s, 1u32, b"\x02", None, None))
@@ -233,8 +328,10 @@ pub fn live_offline_queue_bind_settle_and_order(tasks: Tasks, clock: Clock, rand
             None => false,
         }
     }
-    if !check_ver(settled_versions, j1, 1u64) || !check_ver(settled_versions, i1, 2u64) ||
-        !check_ver(settled_versions, i2, 3u64) || !check_ver(settled_versions, i3, 4u64) {
+    if !check_ver(settled_versions, j1, 1u64)
+        || !check_ver(settled_versions, i1, 2u64)
+        || !check_ver(settled_versions, i2, 3u64)
+        || !check_ver(settled_versions, i3, 4u64) {
         fail("queue delivery versions out of expected order")
     }
     if list.len(pending(s)) != 0u64 {
@@ -257,10 +354,16 @@ fn retained_failures_peer(take job: (Inbox[std.wsock.Dial], Clock)) waits {
         fail("c1 expected p=0")
     }
     let mut d1: List[runner.Done] = list.new()
-    list.push(mut d1,
-        runner.Done(stream: c1.stream, p: 0u64, outcome: Returned(q2b_encode_err(7u8))))
-    send_wire_frame(mut w, mut out, clock,
-        Batch(1u64, Holder, 0u64, list.new(), take d1, list.new()))
+    list.push(
+        mut d1,
+        runner.Done(stream: c1.stream, p: 0u64, outcome: Returned(q2b_encode_err(7u8))),
+    )
+    send_wire_frame(
+        mut w,
+        mut out,
+        clock,
+        Batch(1u64, Holder, 0u64, list.new(), take d1, list.new()),
+    )
     // Call 2 MUST dispatch at p=1 (queue does not stop on failure, Returned(Error) consumed p=0).
     // Answer Refused(NotAllowed) -> does NOT consume p=1, and is Retained!
     let c2 = q2b_next_call(mut r, mut w, mut out, clock)
@@ -269,18 +372,28 @@ fn retained_failures_peer(take job: (Inbox[std.wsock.Dial], Clock)) waits {
     }
     let mut d2: List[runner.Done] = list.new()
     list.push(mut d2, runner.Done(stream: c2.stream, p: 1u64, outcome: Refused(NotAllowed)))
-    send_wire_frame(mut w, mut out, clock,
-        Batch(2u64, Holder, 0u64, list.new(), take d2, list.new()))
+    send_wire_frame(
+        mut w,
+        mut out,
+        clock,
+        Batch(2u64, Holder, 0u64, list.new(), take d2, list.new()),
+    )
     // Call 3 MUST dispatch at p=1 (Refused did not consume p=1!). Answer Ok(55) so it retires.
     let c3 = q2b_next_call(mut r, mut w, mut out, clock)
     if c3.stream != c1.stream || c3.p != 1u64 {
         fail("c3 did not reuse p=1 after Refused(NotAllowed)")
     }
     let mut d3: List[runner.Done] = list.new()
-    list.push(mut d3,
-        runner.Done(stream: c3.stream, p: 1u64, outcome: Returned(q2b_encode_ok(55u8))))
-    send_wire_frame(mut w, mut out, clock,
-        Batch(3u64, Holder, 0u64, list.new(), take d3, list.new()))
+    list.push(
+        mut d3,
+        runner.Done(stream: c3.stream, p: 1u64, outcome: Returned(q2b_encode_ok(55u8))),
+    )
+    send_wire_frame(
+        mut w,
+        mut out,
+        clock,
+        Batch(3u64, Holder, 0u64, list.new(), take d3, list.new()),
+    )
     let _ = wire_client.receive(mut r, mut w, mut out, clock, Never)
 }
 
@@ -289,11 +402,15 @@ fn retained_failures_peer(take job: (Inbox[std.wsock.Dial], Clock)) waits {
 @test
 pub fn live_retained_failures_bounds_age_and_acknowledge(tasks: Tasks) -> Result[(), ()] waits {
     let (take world, clock) = std.sim.world.new(4091u64, 0u64, 1000000u64)
-    let time_task = task.spawn(tasks, bytes 65536u64, take world, fn(
-        take w: std.sim.world.World) waits {
-        let mut running = take w
-        std.sim.world.run(mut running)
-    })
+    let time_task = task.spawn(
+        tasks,
+        bytes 65536u64,
+        take world,
+        fn(take w: std.sim.world.World) waits {
+            let mut running = take w
+            std.sim.world.run(mut running)
+        },
+    )
     let random = provide.random(4091u64)
     // Part 1: Returned(Error) + Refused(NotAllowed) + queue bounds + acknowledge.
     let (dialer, take inbox) = result.unwrap(std.wsock.dials(2u64))
@@ -302,8 +419,18 @@ pub fn live_retained_failures_bounds_age_and_acknowledge(tasks: Tasks) -> Result
     let access = default_access(Dial(dialer), Anonymous)
     let mut limits = default_limits(Anonymous)
     limits.queue_intents_max = 3u64
-    let mut s = result.unwrap(open_notifying(tasks, clock, random, take access, limits,
-        q2b_binding(), wake_tx, 1u64, posted_wake()))
+    let mut s = result
+        .unwrap(open_notifying(
+        tasks,
+        clock,
+        random,
+        take access,
+        limits,
+        q2b_binding(),
+        wake_tx,
+        1u64,
+        posted_wake(),
+    ))
     wait_until_ready(mut s, wake_rx, clock)
     let (_, i1) = result.unwrap(submit_call(mut s, 1u32, b"\x11", None, None))
     let (_, i2) = result.unwrap(submit_call(mut s, 1u32, b"\x22", None, None))
@@ -384,8 +511,18 @@ pub fn live_retained_failures_bounds_age_and_acknowledge(tasks: Tasks) -> Result
     let mut lim2 = default_limits(Anonymous)
     lim2.queue_intents_max = 2u64
     lim2.queue_age_ms = 300u64
-    let mut s2 = result.unwrap(open_notifying(tasks, clock, random, take acc2, lim2, q2b_binding(),
-        wake_tx2, 1u64, posted_wake()))
+    let mut s2 = result
+        .unwrap(open_notifying(
+        tasks,
+        clock,
+        random,
+        take acc2,
+        lim2,
+        q2b_binding(),
+        wake_tx2,
+        1u64,
+        posted_wake(),
+    ))
     let (_, d_intent) = result.unwrap(submit_call(mut s2, 1u32, b"\x01", Some(100u32), None))
     let (_, a_intent) = result.unwrap(submit_call(mut s2, 1u32, b"\x02", None, None))
     // 3rd intent exceeds queue_intents_max=2 -> RefusedQueueFull!
@@ -475,16 +612,34 @@ fn protocol_laws_peer(take job: (Inbox[std.wsock.Dial], Clock)) waits {
     let mut w = take w1
     let mut out = take out1
     // Expect 3 subscribes: wire 0 (handle 10, event), wire 1 (handle 5, event), wire 2 (handle 2, query).
-    let Subscribe(0u32, 3u32, _, _, _, _) = result.unwrap(
-        wire_client.receive(mut r, mut w, mut out, clock, Never)) else {
+    let Subscribe(
+        0u32,
+        3u32,
+        _,
+        _,
+        _,
+        _,
+    ) = result.unwrap(wire_client.receive(mut r, mut w, mut out, clock, Never)) else {
         fail("expected sub wire 0")
     }
-    let Subscribe(1u32, 3u32, _, _, _, _) = result.unwrap(
-        wire_client.receive(mut r, mut w, mut out, clock, Never)) else {
+    let Subscribe(
+        1u32,
+        3u32,
+        _,
+        _,
+        _,
+        _,
+    ) = result.unwrap(wire_client.receive(mut r, mut w, mut out, clock, Never)) else {
         fail("expected sub wire 1")
     }
-    let Subscribe(2u32, 0u32, _, _, _, _) = result.unwrap(
-        wire_client.receive(mut r, mut w, mut out, clock, Never)) else {
+    let Subscribe(
+        2u32,
+        0u32,
+        _,
+        _,
+        _,
+        _,
+    ) = result.unwrap(wire_client.receive(mut r, mut w, mut out, clock, Never)) else {
         fail("expected sub wire 2")
     }
     // Batch at version 10: establish all 3 subs AND deliver tied events (order=1) on wire 1 then wire 0
@@ -500,16 +655,25 @@ fn protocol_laws_peer(take job: (Inbox[std.wsock.Dial], Clock)) waits {
     list.push(mut ev0, runner.GroupEvent(order: 1u32, payload: b"\x77"))
     list.push(mut g1, Delta(1u32, None, list.new(), take ev1))
     list.push(mut g1, Delta(0u32, None, list.new(), take ev0))
-    send_wire_frame(mut w, mut out, clock,
-        Batch(10u64, Holder, 0u64, take g1, list.new(), list.new()))
+    send_wire_frame(
+        mut w,
+        mut out,
+        clock,
+        Batch(10u64, Holder, 0u64, take g1, list.new(), list.new()),
+    )
     // Equal-version continuation Batch (version 10 again) is legal (CLIENT-SPEC §4)!
     let mut g2: List[runner.Group] = list.new()
     list.push(mut g2, Delta(2u32, Some(b"\x0b"), list.new(), list.new()))
-    send_wire_frame(mut w, mut out, clock,
-        Batch(10u64, Holder, 0u64, take g2, list.new(), list.new()))
+    send_wire_frame(
+        mut w,
+        mut out,
+        clock,
+        Batch(10u64, Holder, 0u64, take g2, list.new(), list.new()),
+    )
     // Expect Latest(stream) and answer LatestPosition with 32-byte digest.
-    let Latest(stream) = result.unwrap(wire_client.receive(mut r, mut w, mut out, clock,
-        Never)) else {
+    let Latest(
+        stream,
+    ) = result.unwrap(wire_client.receive(mut r, mut w, mut out, clock, Never)) else {
         fail("expected Latest frame")
     }
     let mut digest: Bytes = list.with_capacity(32u64)
@@ -519,16 +683,34 @@ fn protocol_laws_peer(take job: (Inbox[std.wsock.Dial], Clock)) waits {
     send_wire_frame(mut w, mut out, clock, LatestPosition(stream, Some((4u64, take digest))))
     // Send Reset at version 12 -> client must report Gap and resubscribe in original order (10, 5, 2) with wire IDs 3, 4, 5!
     send_wire_frame(mut w, mut out, clock, Reset(12u64, Holder, 0u64, list.new(), list.new()))
-    let Subscribe(3u32, 3u32, a3, _, _, _) = result.unwrap(
-        wire_client.receive(mut r, mut w, mut out, clock, Never)) else {
+    let Subscribe(
+        3u32,
+        3u32,
+        a3,
+        _,
+        _,
+        _,
+    ) = result.unwrap(wire_client.receive(mut r, mut w, mut out, clock, Never)) else {
         fail("expected resub wire 3 for handle 10")
     }
-    let Subscribe(4u32, 3u32, a4, _, _, _) = result.unwrap(
-        wire_client.receive(mut r, mut w, mut out, clock, Never)) else {
+    let Subscribe(
+        4u32,
+        3u32,
+        a4,
+        _,
+        _,
+        _,
+    ) = result.unwrap(wire_client.receive(mut r, mut w, mut out, clock, Never)) else {
         fail("expected resub wire 4 for handle 5")
     }
-    let Subscribe(5u32, 0u32, a5, _, _, _) = result.unwrap(
-        wire_client.receive(mut r, mut w, mut out, clock, Never)) else {
+    let Subscribe(
+        5u32,
+        0u32,
+        a5,
+        _,
+        _,
+        _,
+    ) = result.unwrap(wire_client.receive(mut r, mut w, mut out, clock, Never)) else {
         fail("expected resub wire 5 for handle 2")
     }
     if a3 != b"\x0a" || a4 != b"\x05" || a5 != b"\x02" {
@@ -539,23 +721,40 @@ fn protocol_laws_peer(take job: (Inbox[std.wsock.Dial], Clock)) waits {
     let mut bad_groups: List[runner.Group] = list.new()
     list.push(mut bad_groups, Complete(5u32, b"\x63", list.new()))
     list.push(mut bad_groups, Delta(3u32, None, list.new(), list.new()))
-    send_wire_frame(mut w, mut out, clock,
-        Batch(13u64, Holder, 0u64, take bad_groups, list.new(), list.new()))
+    send_wire_frame(
+        mut w,
+        mut out,
+        clock,
+        Batch(13u64, Holder, 0u64, take bad_groups, list.new(), list.new()),
+    )
     let _ = wire_client.receive(mut r, mut w, mut out, clock, Never)
 }
 
 /// bug: cross-handle event ties sort by handle instead of wire ID, equal-version batches fail, Latest allows concurrent asks, Reset drops/reorders subscriptions, or a malformed trailing group leaks the earlier group's update.
 /// oracle: handles (10, 5, 2) get wire IDs (0, 1, 2); tied events at order=1 deliver handle 10 before handle 5 and preserve duplicate 0x77 payloads; equal-version Batch(10) succeeds; Latest returns digest while concurrent Latest refuses RefusedLatestInFlight; Reset reports Gap and resubscribes in order (10, 5, 2) on wire IDs (3, 4, 5); malformed Batch(13) with valid Complete(5, 0x63) + invalid Delta(3) leaves handle 2 at 0x0b (NOT 0x63) and closes ProtocolMalformed.
 @test
-pub fn live_reset_resubscribe_events_latest_and_malformed_unit(tasks: Tasks, clock: Clock,
-    random: Random) -> Result[(), ()] waits {
+pub fn live_reset_resubscribe_events_latest_and_malformed_unit(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+) -> Result[(), ()] waits {
     let (dialer, take inbox) = result.unwrap(std.wsock.dials(1u64))
     let peer = task.spawn(tasks, bytes 1048576u64, (take inbox, clock), protocol_laws_peer)
     let (wake_tx, wake_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     let access = default_access(Dial(dialer), Anonymous)
     let limits = default_limits(Anonymous)
-    let mut s = result.unwrap(open_notifying(tasks, clock, random, take access, limits,
-        q2b_binding(), wake_tx, 1u64, posted_wake()))
+    let mut s = result
+        .unwrap(open_notifying(
+        tasks,
+        clock,
+        random,
+        take access,
+        limits,
+        q2b_binding(),
+        wake_tx,
+        1u64,
+        posted_wake(),
+    ))
     wait_until_ready(mut s, wake_rx, clock)
     // Subscribe handle 10 first (wire 0), handle 5 second (wire 1), handle 2 third (wire 2).
     let _ = result.unwrap(submit_subscribe(mut s, 10u32, 3u32, b"\x0a"))
@@ -570,9 +769,12 @@ pub fn live_reset_resubscribe_events_latest_and_malformed_unit(tasks: Tasks, clo
                 if let UnitBatch(Some(10u64), _, events, _) = publication(p).unit {
                     if list.len(events) == 3u64 {
                         // Tied order=1: wire 0 (handle 10) MUST precede wire 1 (handle 5)!
-                        if events[0u64].handle != 10u32 || events[1u64].handle != 5u32 ||
-                            events[2u64].handle != 5u32 || events[0u64].payload != b"\x77" ||
-                            events[1u64].payload != b"\x77" || events[2u64].payload != b"\x77" {
+                        if events[0u64].handle != 10u32
+                            || events[1u64].handle != 5u32
+                            || events[2u64].handle != 5u32
+                            || events[0u64].payload != b"\x77"
+                            || events[1u64].payload != b"\x77"
+                            || events[2u64].payload != b"\x77" {
                             fail("tied events misordered or duplicate payload collapsed")
                         }
                         saw_tied_events = true
@@ -618,7 +820,8 @@ pub fn live_reset_resubscribe_events_latest_and_malformed_unit(tasks: Tasks, clo
                     UnitGap(Some(10u64), handles, ev_handles, _) => {
                         if list.len(handles) != 3u64 || list.len(ev_handles) != 2u64 {
                             fail(
-                                "Reset Gap did not report all established handles and event handles")
+                                "Reset Gap did not report all established handles and event handles",
+                            )
                         }
                         saw_gap = true
                     },
@@ -671,25 +874,44 @@ fn anon_switch_peer(take job: (Inbox[std.wsock.Dial], Clock)) waits {
         fail("anon-b replayed unsettled anon-a call instead of dispatching waiting 0x02")
     }
     let mut d2: List[runner.Done] = list.new()
-    list.push(mut d2,
-        runner.Done(stream: c2.stream, p: c2.p, outcome: Returned(q2b_encode_ok(88u8))))
-    send_wire_frame(mut w2m, mut out2m, clock,
-        Batch(1u64, Holder, 0u64, list.new(), take d2, list.new()))
+    list.push(
+        mut d2,
+        runner.Done(stream: c2.stream, p: c2.p, outcome: Returned(q2b_encode_ok(88u8))),
+    )
+    send_wire_frame(
+        mut w2m,
+        mut out2m,
+        clock,
+        Batch(1u64, Holder, 0u64, list.new(), take d2, list.new()),
+    )
     let _ = wire_client.receive(mut r2m, mut w2m, mut out2m, clock, Never)
 }
 
 /// bug: anonymous Caller reconnect replays a previous anonymous session's unsettled call or drops a waiting queued call.
 /// oracle: under anon-a, i1 (0x01) is sent and cut unsettled while i2 (0x02) waits in the same queue; when anon-b welcomes, i1 ends LocallyUnknown (Retained, never replayed on anon-b) and i2 moves to anon-b and settles Returned(Ok(88)).
 @test
-pub fn live_anonymous_caller_switch(tasks: Tasks, clock: Clock, random: Random) -> Result[(),
-    ()] waits {
+pub fn live_anonymous_caller_switch(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+) -> Result[(), ()] waits {
     let (dialer, take inbox) = result.unwrap(std.wsock.dials(4u64))
     let peer = task.spawn(tasks, bytes 1048576u64, (take inbox, clock), anon_switch_peer)
     let (wake_tx, wake_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     let access = default_access(Dial(dialer), Anonymous)
     let limits = default_limits(Anonymous)
-    let mut s = result.unwrap(open_notifying(tasks, clock, random, take access, limits,
-        q2b_binding(), wake_tx, 1u64, posted_wake()))
+    let mut s = result
+        .unwrap(open_notifying(
+        tasks,
+        clock,
+        random,
+        take access,
+        limits,
+        q2b_binding(),
+        wake_tx,
+        1u64,
+        posted_wake(),
+    ))
     wait_until_ready(mut s, wake_rx, clock)
     let (_, i1) = result.unwrap(submit_call(mut s, 1u32, b"\x01", None, None))
     let (_, i2) = result.unwrap(submit_call(mut s, 1u32, b"\x02", None, None))

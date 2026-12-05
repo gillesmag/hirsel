@@ -112,9 +112,11 @@ fn number_words_keep_grammar_and_range() -> bool {
     }
     // Array: 9 header +10 and13 Num bytes +8 offset bytes =40. Skipping a
     // non-digit word would swallow the comma or close instead of ending a token.
-    size_of("[0.125,12345678]") == 40 && not_finite_at("[12345678e999x,0]") == 1 && size_of(
-        "-12345678.125e+2") == 21 && syntax_at("12345678+1") == 8 && syntax_at(
-        "000000000000000000001") == 1
+    size_of("[0.125,12345678]") == 40
+        && not_finite_at("[12345678e999x,0]") == 1
+        && size_of("-12345678.125e+2") == 21
+        && syntax_at("12345678+1") == 8
+        && syntax_at("000000000000000000001") == 1
 }
 
 // expect: run lone_low_surrogate() = 1
@@ -145,10 +147,18 @@ fn unknown_escape() -> u64 {
 // first-byte branch breaks the unknown non-ASCII head instead of returning Syntax.
 // expect: run keyword_dispatch_and_bad_heads() = true
 fn keyword_dispatch_and_bad_heads() -> bool {
-    size_of("[null,true,false]") == 24 && syntax_at("nxll") == 0 && syntax_at("truX") == 0 &&
-        syntax_at("falsX") == 0 && syntax_at("n") == 0 && syntax_at("tru") == 0 && syntax_at(
-        "fals") == 0 && syntax_at("truex") == 4 && syntax_at("1x") == 1 && not_finite_at(
-        "1e999x") == 0 && syntax_at("€€") == 0 && syntax_at(" [€€]") == 2
+    size_of("[null,true,false]") == 24
+        && syntax_at("nxll") == 0
+        && syntax_at("truX") == 0
+        && syntax_at("falsX") == 0
+        && syntax_at("n") == 0
+        && syntax_at("tru") == 0
+        && syntax_at("fals") == 0
+        && syntax_at("truex") == 4
+        && syntax_at("1x") == 1
+        && not_finite_at("1e999x") == 0
+        && syntax_at("€€") == 0
+        && syntax_at(" [€€]") == 2
 }
 
 // JSON keywords are ASCII byte sequences. A malformed UTF-8-containing token is
@@ -156,9 +166,15 @@ fn keyword_dispatch_and_bad_heads() -> bool {
 // A String-slice prefix probe faults instead; accepting just n/t/f also fails these.
 // expect: run literal_keywords_compare_bytes() = true
 fn literal_keywords_compare_bytes() -> bool {
-    syntax_at("nu€") == 0 && syntax_at("tr€") == 0 && syntax_at("fal€") == 0 && syntax_at("n🙂") ==
-        0 && syntax_at("[tr€]") == 1 && syntax_at("falset") == 5 && size_of("null") == 1 && size_of(
-        "true") == 1 && size_of("false") == 1
+    syntax_at("nu€") == 0
+        && syntax_at("tr€") == 0
+        && syntax_at("fal€") == 0
+        && syntax_at("n🙂") == 0
+        && syntax_at("[tr€]") == 1
+        && syntax_at("falset") == 5
+        && size_of("null") == 1
+        && size_of("true") == 1
+        && size_of("false") == 1
 }
 
 /// Whether v is a number spelled w.
@@ -279,8 +295,8 @@ fn equal_keys_order_by_ordinal() -> bool {
 // expect: run print_nested_round_trip() = true
 fn print_nested_round_trip() -> bool {
     region r {
-        let doc = result.unwrap(
-            json.parse(r, " {\"b\": [null, false, true, -0.50e+2], \"b\":{}, \"a\": []} "))
+        let doc = result
+            .unwrap(json.parse(r, " {\"b\": [null, false, true, -0.50e+2], \"b\":{}, \"a\": []} "))
         let mut out = string.from("prefix:")
         let _ = json.push_json(mut out, doc)
         let expected = "{\"b\":[null,false,true,-0.50e+2],\"b\":{},\"a\":[]}"
@@ -296,8 +312,8 @@ fn print_nested_round_trip() -> bool {
 // expect: run print_escapes_round_trip() = true
 fn print_escapes_round_trip() -> bool {
     region r {
-        let doc = result.unwrap(
-            json.parse(r, "{\"\\u0000\\u001f\":\"é\\b\\t\\n\\f\\r\\\"\\\\/😀\"}"))
+        let doc = result
+            .unwrap(json.parse(r, "{\"\\u0000\\u001f\":\"é\\b\\t\\n\\f\\r\\\"\\\\/😀\"}"))
         let mut out = string.new()
         let _ = json.push_json(mut out, doc)
         let expected = "{\"\\u0000\\u001f\":\"é\\b\\t\\n\\f\\r\\\"\\\\/😀\"}"
@@ -310,57 +326,71 @@ fn print_escapes_round_trip() -> bool {
 
 // expect: run parse_admission_order() = true
 fn parse_admission_order() -> bool {
-    let malformed = result.unwrap(bound bytes 0 {
-        region r {
-            let bad = match json.parse(r, "[1,]") {
-                Error(Syntax(3)) => true,
-                _ => false,
-            }
-            let bad_key = match json.parse_tree("{\"abcdef\\q\":0}", fn() -> Result[(),
-                json.Error] {
-                Ok(())
-            }, fn(take node: json.TreeValue[()]) {
-                drop(take node)
-            }, fn(take e: json.Error) -> json.Error {
-                take e
-            }) {
-                Error(Syntax(9)) => true,
-                _ => false,
-            }
-            bad && bad_key
-        }
-    })
-    let out = isolate(fn() -> Result[(), Capacity] {
+    let malformed = result.unwrap(
         bound bytes 0 {
             region r {
-                let _ = json.parse(r, "null")
+                let bad = match json.parse(r, "[1,]") {
+                    Error(Syntax(3)) => true,
+                    _ => false,
+                }
+                let bad_key = match json.parse_tree(
+                    "{\"abcdef\\q\":0}",
+                    fn() -> Result[(), json.Error] {
+                        Ok(())
+                    },
+                    fn(take node: json.TreeValue[()]) {
+                        drop(take node)
+                    },
+                    fn(take e: json.Error) -> json.Error {
+                        take e
+                    },
+                ) {
+                    Error(Syntax(9)) => true,
+                    _ => false,
+                }
+                bad && bad_key
             }
+        },
+    )
+    let out = isolate(
+        fn() -> Result[(), Capacity] {
+            bound bytes 0 {
+                region r {
+                    let _ = json.parse(r, "null")
+                }
+            }
+        },
+    )
+    malformed
+        && match caught(take out) {
+            Some(c) => c.requested == 8 && c.available == 0,
+            None => false,
         }
-    })
-    malformed && match caught(take out) {
-        Some(c) => c.requested == 8 && c.available == 0,
-        None => false,
-    }
 }
 
 // expect: run parse_tree_boolean_values() = true
 fn parse_tree_boolean_values() -> bool {
-    match json.parse_tree(" [ true, false ] ", fn() -> Result[(), json.Error] {
-        Ok(())
-    }, fn(take node: json.TreeValue[u64]) -> u64 {
-        match node {
-            True => 1,
-            False => 2,
-            Arr(xs) => if list.len(xs) == 2 && xs[0] == 1 && xs[1] == 2 {
-                3
-            } else {
-                0
-            },
-            _ => 0,
-        }
-    }, fn(take e: json.Error) -> json.Error {
-        take e
-    }) {
+    match json.parse_tree(
+        " [ true, false ] ",
+        fn() -> Result[(), json.Error] {
+            Ok(())
+        },
+        fn(take node: json.TreeValue[u64]) -> u64 {
+            match node {
+                True => 1,
+                False => 2,
+                Arr(xs) => if list.len(xs) == 2 && xs[0] == 1 && xs[1] == 2 {
+                    3
+                } else {
+                    0
+                },
+                _ => 0,
+            }
+        },
+        fn(take e: json.Error) -> json.Error {
+            take e
+        },
+    ) {
         Ok(3) => true,
         _ => false,
     }
@@ -369,22 +399,24 @@ fn parse_tree_boolean_values() -> bool {
 // Two exact one-tag blobs remain charged and readable; the third raises Capacity.
 // expect: run parse_retains_admitted_prefix() = true
 fn parse_retains_admitted_prefix() -> bool {
-    let out = isolate(fn() -> Result[bool, Capacity] {
-        bound bytes 16 {
-            region r {
-                let a = result.unwrap(json.parse(r, "null"))
-                let b = result.unwrap(json.parse(r, "true"))
-                let readable = match (a, b) {
-                    (Null, True) => true,
-                    _ => false
+    let out = isolate(
+        fn() -> Result[bool, Capacity] {
+            bound bytes 16 {
+                region r {
+                    let a = result.unwrap(json.parse(r, "null"))
+                    let b = result.unwrap(json.parse(r, "true"))
+                    let readable = match (a, b) {
+                        (Null, True) => true,
+                        _ => false
+                    }
+                    if readable {
+                        let _ = json.parse(r, "false")
+                    }
+                    false
                 }
-                if readable {
-                    let _ = json.parse(r, "false")
-                }
-                false
             }
-        }
-    })
+        },
+    )
     match caught(take out) {
         Some(c) => c.requested == 8 && c.available == 0,
         None => false,
@@ -397,16 +429,18 @@ fn parse_retains_admitted_prefix() -> bool {
 // piecemeal requests 8 first and fails this law.
 // expect: run print_capacity_prefixes() = true
 fn printed(src: String, limit: u64, requested: u64, available: u64) -> bool {
-    let out = isolate(fn() -> Result[u64, Capacity] {
-        region r {
-            let x = result.unwrap(json.parse(r, src))
-            bound bytes limit {
-                let mut s = string.new()
-                json.push_json(mut s, x)
-                string.byte_len(s)
+    let out = isolate(
+        fn() -> Result[u64, Capacity] {
+            region r {
+                let x = result.unwrap(json.parse(r, src))
+                bound bytes limit {
+                    let mut s = string.new()
+                    json.push_json(mut s, x)
+                    string.byte_len(s)
+                }
             }
-        }
-    })
+        },
+    )
     match caught(take out) {
         Some(c) => c.requested == requested && c.available == available,
         None => false,
@@ -414,21 +448,31 @@ fn printed(src: String, limit: u64, requested: u64, available: u64) -> bool {
 }
 
 fn print_capacity_prefixes() -> bool {
-    printed("\"a\\nb\"", 0, 8, 0) && printed("\"a\\nb\"", 8, 8, 0) && printed("\"abc\\u0000\"", 16,
-        16, 8)
+    printed("\"a\\nb\"", 0, 8, 0)
+        && printed("\"a\\nb\"", 8, 8, 0)
+        && printed("\"abc\\u0000\"", 16, 16, 8)
 }
 
 fn read_named_values(s: String, mut cursor: json.Cursor) -> Result[List[f64], json.Error] {
-    json.record_of(s, mut cursor, list.new(), fn(key: String, input: String, mut c: json.Cursor,
-        mut values: List[f64]) -> Result[(), json.Error] {
-        if key == "xy" {
-            values = list.new()
-            json.list_of(mut values, input, mut c, json.read_f64)?
-        } else {
-            json.skip_value(input, mut c)?
-        }
-        Ok(())
-    })
+    json.record_of(
+        s,
+        mut cursor,
+        list.new(),
+        fn(
+            key: String,
+            input: String,
+            mut c: json.Cursor,
+            mut values: List[f64],
+        ) -> Result[(), json.Error] {
+            if key == "xy" {
+                values = list.new()
+                json.list_of(mut values, input, mut c, json.read_f64)?
+            } else {
+                json.skip_value(input, mut c)?
+            }
+            Ok(())
+        },
+    )
 }
 
 fn decode_refuses(s: String) -> bool {
@@ -444,9 +488,12 @@ fn decode_refuses(s: String) -> bool {
 fn typed_record_decode() -> bool {
     let source = " {\"unused\":[false,{\"a\":null}],\"x\u{005c}u0079\":[-2.5,3e1]} "
     let values = result.unwrap(json.decode(source, read_named_values))
-    list.len(values) == 2 && float.to_bits64(values[0]) == float.to_bits64(-2.5) && float.to_bits64(
-        values[1]) == float.to_bits64(30.0) && decode_refuses("{\"xy\":[],\"unused\":[true,]}") &&
-        decode_refuses("{\"xy\":[false]}") && decode_refuses("{\"xy\":[]}{}")
+    list.len(values) == 2
+        && float.to_bits64(values[0]) == float.to_bits64(-2.5)
+        && float.to_bits64(values[1]) == float.to_bits64(30.0)
+        && decode_refuses("{\"xy\":[],\"unused\":[true,]}")
+        && decode_refuses("{\"xy\":[false]}")
+        && decode_refuses("{\"xy\":[]}{}")
 }
 
 type JsonTestExpectation = AcceptJson | RefuseJson | RefuseJsonSyntax | RefuseJsonNumber
@@ -468,8 +515,8 @@ fn decode_json_fixture(hex: String) -> Bytes {
     let n = string.byte_len(hex)
     let mut input: Bytes = list.with_capacity(n / 2)
     for i in 0u64 .. n / 2 {
-        let byte: u8 = int.narrow(
-            result.unwrap(int.parse_uint(string.slice(hex, 2 * i, 2 * i + 2), 16)))
+        let byte: u8 = int
+            .narrow(result.unwrap(int.parse_uint(string.slice(hex, 2 * i, 2 * i + 2), 16)))
         list.push(mut input, byte)
     }
     take input
@@ -507,7 +554,10 @@ fn json_test_suite() -> bool {
 // Source: serde_json tests/test.rs, f51fa15a7015c7d02817a46d2db44c899a0016e8, MIT.
 // expect: run serde_json_numbers() = true
 fn serde_json_numbers() -> bool {
-    let valid: Inline[(String, u64), 10] = [
+    let valid: Inline[
+        (String, u64),
+        10,
+    ] = [
         ("-0", 0x8000000000000000),
         ("-0.0", 0x8000000000000000),
         ("-0e2", 0x8000000000000000),
@@ -528,7 +578,10 @@ fn serde_json_numbers() -> bool {
             Error(_) => fail(string.from(input)),
         }
     }
-    let invalid: Inline[(String, JsonTestExpectation), 9] = [
+    let invalid: Inline[
+        (String, JsonTestExpectation),
+        9,
+    ] = [
         ("00", RefuseJsonSyntax),
         ("0x80", RefuseJsonSyntax),
         (".0", RefuseJsonSyntax),
@@ -557,12 +610,14 @@ fn nested_json_input(unit: String, count: u64, tail: String) -> String {
 
 fn refuses_depth_before_admission(input: String) -> bool {
     region r {
-        result.unwrap(bound bytes 0 {
-            match json.parse(r, input) {
-                Error(Depth) => true,
-                _ => false,
-            }
-        })
+        result.unwrap(
+            bound bytes 0 {
+                match json.parse(r, input) {
+                    Error(Depth) => true,
+                    _ => false,
+                }
+            },
+        )
     }
 }
 
@@ -603,24 +658,29 @@ fn json_nesting_129() -> bool {
 }
 
 fn parse_tree_depth(input: String) -> Result[u64, json.Error] {
-    json.parse_tree(input, fn() -> Result[(), json.Error] {
-        Ok(())
-    }, fn(take node: json.TreeValue[u64]) -> u64 {
-        match node {
-            Arr(xs) => if list.len(xs) == 0 {
-                1
-            } else {
-                xs[0] + 1
-            },
-            Obj(ms) => match map.get(ms, "a") {
-                Some(d) => d + 1,
-                None => 1,
-            },
-            _ => 0,
-        }
-    }, fn(take e: json.Error) -> json.Error {
-        take e
-    })
+    json.parse_tree(
+        input,
+        fn() -> Result[(), json.Error] {
+            Ok(())
+        },
+        fn(take node: json.TreeValue[u64]) -> u64 {
+            match node {
+                Arr(xs) => if list.len(xs) == 0 {
+                    1
+                } else {
+                    xs[0] + 1
+                },
+                Obj(ms) => match map.get(ms, "a") {
+                    Some(d) => d + 1,
+                    None => 1,
+                },
+                _ => 0,
+            }
+        },
+        fn(take e: json.Error) -> json.Error {
+            take e
+        },
+    )
 }
 
 fn parse_tree_refuses_depth(input: String) -> bool {
@@ -643,21 +703,28 @@ fn parse_tree_nesting() -> bool {
     let mut close_obj_129 = string.new()
     string.push_repeat(mut close_obj_129, "}", 129)
     let arr_129 = nested_json_input("[", 129, close_129)
-    let arr_129_refused = result.unwrap(bound bytes 0 {
-        parse_tree_refuses_depth(arr_129)
-    })
+    let arr_129_refused = result.unwrap(
+        bound bytes 0 {
+            parse_tree_refuses_depth(arr_129)
+        },
+    )
     if !arr_129_refused {
         return false
     }
-    let obj_129_refused = parse_tree_refuses_depth(
-        nested_json_input("{\"a\":", 128, nested_json_input("{", 1, close_obj_129)))
+    let obj_129_refused = parse_tree_refuses_depth(nested_json_input(
+        "{\"a\":",
+        128,
+        nested_json_input("{", 1, close_obj_129),
+    ))
     if !obj_129_refused {
         return false
     }
     let arr_100k = nested_json_input("[", 100000, "")
-    let arr_100k_refused = result.unwrap(bound bytes 0 {
-        parse_tree_refuses_depth(arr_100k)
-    })
+    let arr_100k_refused = result.unwrap(
+        bound bytes 0 {
+            parse_tree_refuses_depth(arr_100k)
+        },
+    )
     if !arr_100k_refused {
         return false
     }
@@ -671,8 +738,11 @@ fn parse_tree_nesting() -> bool {
         Ok(128u64) => true,
         _ => false,
     }
-    let obj_128_ok = match parse_tree_depth(
-        nested_json_input("{\"a\":", 127, nested_json_input("{", 1, close_obj_128))) {
+    let obj_128_ok = match parse_tree_depth(nested_json_input(
+        "{\"a\":",
+        127,
+        nested_json_input("{", 1, close_obj_128),
+    )) {
         Ok(128u64) => true,
         _ => false,
     }
@@ -682,17 +752,25 @@ fn parse_tree_nesting() -> bool {
 fn wire_utf8_offset(plan: json.JsonPlan, binary: Bytes) -> Option[u64] waits {
     let mut out: Bytes = list.new()
     let mut chunk: Bytes = list.with_capacity(16)
-    let measure: fn(json.JsonPlan, u64, Bytes) -> Result[u64, json.TypedWriteError] noalloc =
-        json.wire_length
+    let measure: fn(
+        json.JsonPlan,
+        u64,
+        Bytes,
+    ) -> Result[u64, json.TypedWriteError] noalloc = json.wire_length
     let len_offset = match measure(plan, plan.root, binary) {
         Error(Binary(Utf8(offset))) => Some(offset),
         _ => None,
     }
-    let write_offset = match json.write_wire(plan, plan.root, binary, mut chunk, scoped fn(
-        data: Bytes) -> bool {
-        list.append(mut out, data)
-        true
-    }) {
+    let write_offset = match json.write_wire(
+        plan,
+        plan.root,
+        binary,
+        mut chunk,
+        scoped fn(data: Bytes) -> bool {
+            list.append(mut out, data)
+            true
+        },
+    ) {
         Error(Binary(Utf8(offset))) => Some(offset),
         _ => None,
     }
@@ -722,11 +800,13 @@ fn write_wire_validates_utf8() -> bool waits {
     let map_bad_first = b"\x01\x00\x00\x00\x02\x00\x00\x00\xff\xfe\x00\x00\x00\x00\x00\x00\x00\x00"
     let map_bad_second =
         b"\x02\x00\x00\x00\x01\x00\x00\x00a\x01\x00\x00\x00\x00\x00\x00\x00\x03\x00\x00\x00x\xffy\x02\x00\x00\x00\x00\x00\x00\x00"
-    let refusals = wire_utf8_offset(strict_str, bad_ff) == Some(4) && wire_utf8_offset(interop_str,
-        bad_ff) == Some(4) && wire_utf8_offset(strict_str, bad_mid) == Some(6) && wire_utf8_offset(
-        strict_str, bad_seq) == Some(4) && wire_utf8_offset(interop_map, map_bad_first) == Some(
-        8) && wire_utf8_offset(interop_map, map_bad_second) == Some(22) && wire_utf8_offset(
-        strict_map, map_bad_first) == Some(8)
+    let refusals = wire_utf8_offset(strict_str, bad_ff) == Some(4)
+        && wire_utf8_offset(interop_str, bad_ff) == Some(4)
+        && wire_utf8_offset(strict_str, bad_mid) == Some(6)
+        && wire_utf8_offset(strict_str, bad_seq) == Some(4)
+        && wire_utf8_offset(interop_map, map_bad_first) == Some(8)
+        && wire_utf8_offset(interop_map, map_bad_second) == Some(22)
+        && wire_utf8_offset(strict_map, map_bad_first) == Some(8)
     // Valid String and Interop Map[String, u64] still stream identically to push_typed.
     let interop_fmt: json.Format[Map[String, u64]] = result.unwrap(json.interop())
     let mut m: Map[String, u64] = map.new()
@@ -736,11 +816,16 @@ fn write_wire_validates_utf8() -> bool waits {
     let plan = result.unwrap(json.encode_wire(mut wire, interop_fmt, m))
     let mut streamed: Bytes = list.new()
     let mut chunk: Bytes = list.with_capacity(8)
-    let valid_ok = match json.write_wire(plan, plan.root, wire, mut chunk, scoped fn(data: Bytes) ->
-        bool {
-        list.append(mut streamed, data)
-        true
-    }) {
+    let valid_ok = match json.write_wire(
+        plan,
+        plan.root,
+        wire,
+        mut chunk,
+        scoped fn(data: Bytes) -> bool {
+            list.append(mut streamed, data)
+            true
+        },
+    ) {
         Ok(true) => streamed == string.as_bytes(typed_text(interop_fmt, m)),
         _ => false,
     }
@@ -787,11 +872,17 @@ fn profile_encode[T](f: json.Format[T], v: T) -> String {
     let mut scratch: Bytes = list.new()
     let mut output: Bytes = list.new()
     let mut declared: u64 = 0
-    let measured = result.unwrap(json.encode_typed(f, v, mut scratch, scoped fn(n: u64) {
-        declared = n
-    }, scoped fn(byte: u8) {
-        list.push(mut output, byte)
-    }))
+    let measured = result.unwrap(json.encode_typed(
+        f,
+        v,
+        mut scratch,
+        scoped fn(n: u64) {
+            declared = n
+        },
+        scoped fn(byte: u8) {
+            list.push(mut output, byte)
+        },
+    ))
     assert(measured == declared)
     assert(measured == list.len(output))
     result.unwrap(string.from_utf8(take output))
@@ -822,46 +913,235 @@ fn typed_json_tuple_containers() -> bool {
     }
     let mut values: List[(u16, bool)] = list.new()
     list.push(mut values, (7, true))
-    profile_law(items, values, " [ [7,true] ] ", "[[7,true]]") && profile_law(maybe, Some((7u16,
-        true)), " [7,true] ", "[7,true]") && profile_law(maybe, None, " null ", "null")
+    profile_law(items, values, " [ [7,true] ] ", "[[7,true]]")
+        && profile_law(maybe, Some((7u16, true)), " [7,true] ", "[7,true]")
+        && profile_law(maybe, None, " null ", "null")
 }
 
 type TuplePayload: codec = WithPair((u16, bool))
 
 type TupleRecord: codec {
     payload: TuplePayload,
-    nested: ((
-        u16,
-    ), bool)
+    nested: ((u16,), bool)
 }
 
 // expect: run typed_json_tuple_products() = true
 fn typed_json_tuple_products() -> bool {
     let record: json.Format[TupleRecord] = result.unwrap(json.interop())
-    let value = TupleRecord(payload: WithPair((17, true)), nested: ((
-        23,
-    ), false))
+    let value = TupleRecord(payload: WithPair((17, true)), nested: ((23,), false))
     let canonical = "{\"payload\":{\"WithPair\":[17,true]},\"nested\":[[23],false]}"
-    if !profile_law(record, value,
-        " { \"nested\":[[23],false],\"payload\":{\"WithPair\":[17,true]} } ", canonical) {
+    if !profile_law(
+        record,
+        value,
+        " { \"nested\":[[23],false],\"payload\":{\"WithPair\":[17,true]} } ",
+        canonical,
+    ) {
         return false
     }
-    let wide: json.Format[(u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16,
-        u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16,
-        u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16,
-        u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16)] = result.unwrap(
-        json.typed())
-    let wide_value: (u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16,
-        u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16,
-        u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16,
-        u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16) = (0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
-        10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
-        33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55,
-        56, 57, 58, 59, 60, 61, 62, 63)
+    let wide: json.Format[
+        (
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+            u16,
+        ),
+    ] = result.unwrap(json.typed())
+    let wide_value: (
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+    ) = (
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        47,
+        48,
+        49,
+        50,
+        51,
+        52,
+        53,
+        54,
+        55,
+        56,
+        57,
+        58,
+        59,
+        60,
+        61,
+        62,
+        63,
+    )
     let array =
         "[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63]"
-    profile_law(wide, wide_value, array, array) && typed_json_tuple_schema() &&
-        typed_json_tuple_refusals()
+    profile_law(wide, wide_value, array, array)
+        && typed_json_tuple_schema()
+        && typed_json_tuple_refusals()
 }
 
 fn typed_json_tuple_schema() -> bool {
@@ -873,10 +1153,12 @@ fn typed_json_tuple_schema() -> bool {
     let source = result.unwrap(string.from_utf8(take out))
     region r {
         let doc = result.unwrap(json.parse(r, source))
-        pointer_text_matches(doc, "/type", "array") && pointer_text_matches(doc,
-            "/prefixItems/0/type", "integer") && pointer_text_matches(doc, "/prefixItems/1/type",
-            "boolean") && pointer_text_matches(doc, "/prefixItems/1/description", "Switch") &&
-            schema_number_at(doc, "/minItems", 2) && schema_number_at(doc, "/maxItems", 2)
+        pointer_text_matches(doc, "/type", "array")
+            && pointer_text_matches(doc, "/prefixItems/0/type", "integer")
+            && pointer_text_matches(doc, "/prefixItems/1/type", "boolean")
+            && pointer_text_matches(doc, "/prefixItems/1/description", "Switch")
+            && schema_number_at(doc, "/minItems", 2)
+            && schema_number_at(doc, "/maxItems", 2)
     }
 }
 
@@ -917,11 +1199,28 @@ fn typed_json_profile_round_trips() -> bool {
     let mut series: List[u16] = list.new()
     list.push(mut series, 2u16)
     list.push(mut series, 0u16)
-    let value = ProfileRow(unit: (), flag: true, scalar: '😀', a8: 255, a16: 65535, a32: 4294967295,
-        a64: 18446744073709551615, b8: -128, b16: -32768, b32: -2147483648,
-        b64: -9223372036854775808, narrow: 1.0000001, wide: float.from_bits64(0x8000000000000000),
-        label: string.from("é\n/\"\\\u{001f}"), payload: take payload, series: take series,
-        lookup: take lookup, maybe: None, outcome: Ok(()), choice: Multiple(7, false))
+    let value = ProfileRow(
+        unit: (),
+        flag: true,
+        scalar: '😀',
+        a8: 255,
+        a16: 65535,
+        a32: 4294967295,
+        a64: 18446744073709551615,
+        b8: -128,
+        b16: -32768,
+        b32: -2147483648,
+        b64: -9223372036854775808,
+        narrow: 1.0000001,
+        wide: float.from_bits64(0x8000000000000000),
+        label: string.from("é\n/\"\\\u{001f}"),
+        payload: take payload,
+        series: take series,
+        lookup: take lookup,
+        maybe: None,
+        outcome: Ok(()),
+        choice: Multiple(7, false),
+    )
     let alternative =
         " { \"choice\": {\"Multiple\": [7,false]}, \"outcome\": {\"ok\":null}, \"lookup\":[[\"10\",\"ten\"],[\"2\",\"two\"]], \"series\":[2,0], \"payload\":\"TQ==\", \"label\":\"é\\n\\/\\\"\\\\\\u001f\", \"wide\":-0.0e4, \"narrow\":1.0000000596046448, \"b64\":\"-9223372036854775808\", \"b32\":-2147483648, \"b16\":-32768, \"b8\":-128, \"a64\":\"18446744073709551615\", \"a32\":4294967295, \"a16\":65535, \"a8\":255, \"scalar\":\"\\uD83D\\uDE00\", \"flag\":true, \"unit\":null } "
     let canonical =
@@ -946,9 +1245,18 @@ type ProfileAlternates: codec {
 // B-4's other variant/option forms and the Number::toString exponent edges.
 // expect: run typed_json_profile_variants_and_floats() = true
 fn typed_json_profile_variants_and_floats() -> bool {
-    let value = ProfileAlternates(empty: Empty, single: Single('x'), present: Some(9),
-        failed: Error(()), low: 1e-7, fixed: 1e-6, high: 1e21, nan: float.from_bits32(0x7fc00000),
-        inf: float.from_bits64(0x7ff0000000000000), neg_inf: float.from_bits32(0xff800000))
+    let value = ProfileAlternates(
+        empty: Empty,
+        single: Single('x'),
+        present: Some(9),
+        failed: Error(()),
+        low: 1e-7,
+        fixed: 1e-6,
+        high: 1e21,
+        nan: float.from_bits32(0x7fc00000),
+        inf: float.from_bits64(0x7ff0000000000000),
+        neg_inf: float.from_bits32(0xff800000),
+    )
     let alternative =
         "{\"empty\":\"\\u0045mpty\",\"single\":{\"Single\":\"\\u0078\"},\"present\":9,\"failed\":{\"error\":null},\"low\":0.0000001,\"fixed\":1E-06,\"high\":1000000000000000000000,\"nan\":\"NaN\",\"inf\":\"Infinity\",\"neg_inf\":\"-Infinity\"}"
     let canonical =
@@ -971,8 +1279,11 @@ type ProfileDepth: codec = Stop | Next(List[ProfileDepth])
 // expect: run typed_json_profile_refusals() = true
 fn typed_json_profile_refusals() -> bool {
     let f: json.Format[ProfileBad] = result.unwrap(json.typed())
-    let duplicate = match json.decode_typed(f, typed_input("{\"wide\":\"1\",\"\\u0077ide\":\"2\"}"),
-        65536) {
+    let duplicate = match json.decode_typed(
+        f,
+        typed_input("{\"wide\":\"1\",\"\\u0077ide\":\"2\"}"),
+        65536,
+    ) {
         Error(Input(12, path, DuplicateMember)) => path == "/wide",
         _ => false,
     }
@@ -992,8 +1303,11 @@ fn typed_json_profile_refusals() -> bool {
         Error(Input(_, path, ExpectedValue)) => path == "/label",
         _ => false,
     }
-    let overflow = match json.decode_typed(f, typed_input("{\"real\":1.7976931348623159e308}"),
-        65536) {
+    let overflow = match json.decode_typed(
+        f,
+        typed_input("{\"real\":1.7976931348623159e308}"),
+        65536,
+    ) {
         Error(Input(8, path, InvalidNumber)) => path == "/real",
         _ => false,
     }
@@ -1019,17 +1333,29 @@ fn typed_json_profile_refusals() -> bool {
     let mut items: List[ProfileDepth] = list.new()
     list.push(mut items, take nested)
     let mut starts: u64 = 0
-    let bad_depth = match json.encode_typed(f_deep, Next(take items), mut wire_value, scoped fn(
-        n: u64) {
-        starts = n
-    }, scoped fn(byte: u8) {
-        assert(byte == 0)
-    }) {
+    let bad_depth = match json.encode_typed(
+        f_deep,
+        Next(take items),
+        mut wire_value,
+        scoped fn(n: u64) {
+            starts = n
+        },
+        scoped fn(byte: u8) {
+            assert(byte == 0)
+        },
+    ) {
         Error(DepthLimit) => starts == 0,
         _ => false,
     }
-    duplicate && unknown && bare && padding && surrogate && overflow && depth && good_depth &&
-        bad_depth
+    duplicate
+        && unknown
+        && bare
+        && padding
+        && surrogate
+        && overflow
+        && depth
+        && good_depth
+        && bad_depth
 }
 
 // The output starts with an existing byte, and é uses two bytes on the wire.
@@ -1055,25 +1381,33 @@ fn typed_json_buffer_helpers() -> bool {
         Error(DepthLimit) => true,
         _ => false,
     }
-    let enter = isolate(fn() -> Result[bool, Capacity] {
-        bound bytes 0 {
-            match json.from_string(format, "\"é\"", 8) {
-                Error(Capacity(_)) => true,
-                _ => false,
+    let enter = isolate(
+        fn() -> Result[bool, Capacity] {
+            bound bytes 0 {
+                match json.from_string(format, "\"é\"", 8) {
+                    Error(Capacity(_)) => true,
+                    _ => false,
+                }
             }
+        },
+    )
+    let in_bound = isolate(
+        fn() -> Result[bool, Capacity] {
+            bound bytes 0 {
+                let _ = json.from_string(format, "\"é\"", 0)
+                false
+            }
+        },
+    )
+    n == 10
+        && encoded == "\"é\\u000A\""
+        && decoded == text
+        && refused
+        && out == "!\"é\\u000A\""
+        && match (take enter, caught(take in_bound)) {
+            (Ok(Ok(Ok(true))), Some(c)) => c.available == 0,
+            _ => false,
         }
-    })
-    let in_bound = isolate(fn() -> Result[bool, Capacity] {
-        bound bytes 0 {
-            let _ = json.from_string(format, "\"é\"", 0)
-            false
-        }
-    })
-    n == 10 && encoded == "\"é\\u000A\"" && decoded == text && refused && out == "!\"é\\u000A\"" &&
-        match (take enter, caught(take in_bound)) {
-        (Ok(Ok(Ok(true))), Some(c)) => c.available == 0,
-        _ => false,
-    }
 }
 
 type InteropRecord: codec {
@@ -1122,15 +1456,19 @@ fn interop_ignored_members(format: json.Format[InteropRecord]) -> bool {
 }
 
 fn interop_record_commas(format: json.Format[InteropRecord]) -> bool {
-    let value = result.unwrap(
-        json.from_string(format, "{\"d\":false,\"c\":null,\"b\":7,\"x\":{\"b\":true}}", 65536))
+    let value = result
+        .unwrap(json.from_string(
+        format,
+        "{\"d\":false,\"c\":null,\"b\":7,\"x\":{\"b\":true}}",
+        65536,
+    ))
     typed_text(format, value) == "{\"b\":7,\"d\":false}"
 }
 
 fn interop_numbers_and_maps() -> bool {
     let map_format: json.Format[Map[String, u64]] = result.unwrap(json.interop())
-    let value = result.unwrap(
-        json.from_string(map_format, "{\"z\":18446744073709551615,\"a\":0}", 65536))
+    let value = result
+        .unwrap(json.from_string(map_format, "{\"z\":18446744073709551615,\"a\":0}", 65536))
     let encoded = typed_text(map_format, value)
     let decoded = match (map.get(value, "z"), map.get(value, "a")) {
         (Some(z), Some(a)) => z == 18446744073709551615 && a == 0,
@@ -1152,9 +1490,14 @@ fn interop_numbers_and_maps() -> bool {
     }
     let other_map: json.Format[Map[u8, bool]] = result.unwrap(json.interop())
     let pairs = result.unwrap(json.from_string(other_map, "[[4,true]]", 65536))
-    encoded == "{\"z\":18446744073709551615,\"a\":0}" && decoded && duplicate && minimum ==
-        -9223372036854775808 && typed_text(i64_format, minimum) == "-9223372036854775808" &&
-        quoted && too_big && typed_text(other_map, pairs) == "[[4,true]]"
+    encoded == "{\"z\":18446744073709551615,\"a\":0}"
+        && decoded
+        && duplicate
+        && minimum == -9223372036854775808
+        && typed_text(i64_format, minimum) == "-9223372036854775808"
+        && quoted
+        && too_big
+        && typed_text(other_map, pairs) == "[[4,true]]"
 }
 
 fn interop_closed() -> bool {
@@ -1180,8 +1523,12 @@ fn interop_closed() -> bool {
         Error(NonFinite) => true,
         _ => false,
     }
-    let nan = match json.push_typed(mut out, real, float.from_bits64(0x7ff8000000000000),
-        mut scratch) {
+    let nan = match json.push_typed(
+        mut out,
+        real,
+        float.from_bits64(0x7ff8000000000000),
+        mut scratch,
+    ) {
         Error(NonFinite) => true,
         _ => false,
     }
@@ -1191,8 +1538,10 @@ fn interop_closed() -> bool {
 // expect: run typed_json_interop_contract() = true
 fn typed_json_interop_contract() -> bool {
     let format: json.Format[InteropRecord] = result.unwrap(json.interop())
-    interop_ignored_members(format) && interop_record_commas(format) &&
-        interop_numbers_and_maps() && interop_closed()
+    interop_ignored_members(format)
+        && interop_record_commas(format)
+        && interop_numbers_and_maps()
+        && interop_closed()
 }
 
 fn cursor_item(s: String, mut c: json.Cursor) -> Result[u64, json.Error] {
@@ -1204,17 +1553,22 @@ fn cursor_item(s: String, mut c: json.Cursor) -> Result[u64, json.Error] {
         },
         JsonNull => {
             let mut called = false
-            let item = json.read_option(s, mut c, scoped fn(input: String,
-                mut cursor: json.Cursor) -> Result[u64, json.Error] {
-                called = true
-                json.read_u64(input, mut cursor)
-            })?
+            let item = json.read_option(
+                s,
+                mut c,
+                scoped fn(input: String, mut cursor: json.Cursor) -> Result[u64, json.Error] {
+                    called = true
+                    json.read_u64(input, mut cursor)
+                },
+            )?
             match item {
-                None => Ok(if called {
-                    0
-                } else {
-                    3
-                }),
+                None => Ok(
+                    if called {
+                        0
+                    } else {
+                        3
+                    },
+                ),
                 Some(_) => Ok(0),
             }
         },
@@ -1225,27 +1579,33 @@ fn cursor_item(s: String, mut c: json.Cursor) -> Result[u64, json.Error] {
         JsonString => {
             let mut text = string.new()
             json.read_string(mut text, s, mut c)?
-            Ok(if text == "😀" {
-                5
-            } else {
-                0
-            })
+            Ok(
+                if text == "😀" {
+                    5
+                } else {
+                    0
+                },
+            )
         },
         JsonArray => {
             let raw = json.read_raw(s, mut c)?
-            Ok(if raw == "[null]" {
-                6
-            } else {
-                0
-            })
+            Ok(
+                if raw == "[null]" {
+                    6
+                } else {
+                    0
+                },
+            )
         },
         JsonObject => {
             let raw = json.read_raw(s, mut c)?
-            Ok(if raw == "{\"\\u0061\": 1 }" {
-                7
-            } else {
-                0
-            })
+            Ok(
+                if raw == "{\"\\u0061\": 1 }" {
+                    7
+                } else {
+                    0
+                },
+            )
         },
     }
 }
@@ -1283,58 +1643,88 @@ fn cursor_writer() -> bool {
     let mut refused = false
     // A writer reused with another output must append every escaped run there.
     let mut other = string.from("other:")
-    json.write(mut out, false, scoped fn(w: json.Writer, mut w_out: String) {
-        json.write_string_value(w, mut other, "abcdefgh\n\"é\\tail")
-        refused = match json.write_raw(w, mut w_out, "1,2") {
-            Error(Syntax(1)) => true,
-            _ => false,
-        }
-        json.array(w, mut w_out, 0, fn(array: json.Writer, mut array_out: String,
-            mut items: json.Items) {
-            json.element(array, mut array_out, mut items)
-            json.write_u64(array, mut array_out, 18446744073709551615)
-            json.element(array, mut array_out, mut items)
-            result.unwrap(json.write_raw(array, mut array_out, " {\"x\":true} "))
-            json.element(array, mut array_out, mut items)
-            json.object(array, mut array_out, items.depth, fn(object: json.Writer,
-                mut object_out: String, mut fields: json.Items) {
-                json.field_i64(object, mut object_out, mut fields, "a\"b", -42)
-                json.field_f64(object, mut object_out, mut fields, "line\n", -0.5)
-                json.field_u64(object, mut object_out, mut fields, "", 18446744073709551615)
-                json.field_string(object, mut object_out, mut fields, "é", "one\ntwo")
-                json.field_bool(object, mut object_out, mut fields, "on", true)
-            })
-        })
-    })
-    refused && other == "other:\"abcdefgh\\n\\\"é\\\\tail\"" && out ==
-        "prefix[18446744073709551615, {\"x\":true} ,{\"a\\\"b\":-42,\"line\\n\":-0.5,\"\":18446744073709551615,\"é\":\"one\\ntwo\",\"on\":true}]"
+    json.write(
+        mut out,
+        false,
+        scoped fn(w: json.Writer, mut w_out: String) {
+            json.write_string_value(w, mut other, "abcdefgh\n\"é\\tail")
+            refused = match json.write_raw(w, mut w_out, "1,2") {
+                Error(Syntax(1)) => true,
+                _ => false,
+            }
+            json.array(
+                w,
+                mut w_out,
+                0,
+                fn(array: json.Writer, mut array_out: String, mut items: json.Items) {
+                    json.element(array, mut array_out, mut items)
+                    json.write_u64(array, mut array_out, 18446744073709551615)
+                    json.element(array, mut array_out, mut items)
+                    result.unwrap(json.write_raw(array, mut array_out, " {\"x\":true} "))
+                    json.element(array, mut array_out, mut items)
+                    json.object(
+                        array,
+                        mut array_out,
+                        items.depth,
+                        fn(object: json.Writer, mut object_out: String, mut fields: json.Items) {
+                            json.field_i64(object, mut object_out, mut fields, "a\"b", -42)
+                            json.field_f64(object, mut object_out, mut fields, "line\n", -0.5)
+                            json.field_u64(
+                                object,
+                                mut object_out,
+                                mut fields,
+                                "",
+                                18446744073709551615,
+                            )
+                            json.field_string(object, mut object_out, mut fields, "é", "one\ntwo")
+                            json.field_bool(object, mut object_out, mut fields, "on", true)
+                        },
+                    )
+                },
+            )
+        },
+    )
+    refused
+        && other == "other:\"abcdefgh\\n\\\"é\\\\tail\""
+        && out
+            == "prefix[18446744073709551615, {\"x\":true} ,{\"a\\\"b\":-42,\"line\\n\":-0.5,\"\":18446744073709551615,\"é\":\"one\\ntwo\",\"on\":true}]"
 }
 
 // expect: run write_u64_returns_unit() = true
 fn write_u64_returns_unit() -> bool {
     let mut out = string.new()
-    json.write(mut out, false, fn(w: json.Writer, mut body: String) {
-        json.object(w, mut body, 0, fn(object: json.Writer, mut fields_out: String,
-            mut fields: json.Items) {
-            json.write_member(object, mut fields_out, mut fields, "zero")
-            let _zero: () = json.write_u64(object, mut fields_out, 0)
-            json.write_member(object, mut fields_out, mut fields, "max")
-            let _max: () = json.write_u64(object, mut fields_out, 18446744073709551615)
-            json.field_bool(object, mut fields_out, mut fields, "end", true)
-        })
-    })
+    json.write(
+        mut out,
+        false,
+        fn(w: json.Writer, mut body: String) {
+            json.object(
+                w,
+                mut body,
+                0,
+                fn(object: json.Writer, mut fields_out: String, mut fields: json.Items) {
+                    json.write_member(object, mut fields_out, mut fields, "zero")
+                    let _zero: () = json.write_u64(object, mut fields_out, 0)
+                    json.write_member(object, mut fields_out, mut fields, "max")
+                    let _max: () = json.write_u64(object, mut fields_out, 18446744073709551615)
+                    json.field_bool(object, mut fields_out, mut fields, "end", true)
+                },
+            )
+        },
+    )
     out == "{\"zero\":0,\"max\":18446744073709551615,\"end\":true}"
 }
 
 // expect: run json_streaming_contract() = true
 fn json_streaming_contract() -> bool {
-    let items = result.unwrap(json.decode(
+    let items = result
+        .unwrap(json.decode(
         "[false,true, null,18446744073709551615, \"\\ud83d\\ude00\", [null], {\"\\u0061\": 1 } ]",
         fn(s: String, mut c: json.Cursor) -> Result[List[u64], json.Error] {
-        let mut items: List[u64] = list.new()
-        json.list_of(mut items, s, mut c, cursor_item)?
-        Ok(take items)
-    }))
+            let mut items: List[u64] = list.new()
+            json.list_of(mut items, s, mut c, cursor_item)?
+            Ok(take items)
+        },
+    ))
     if list.len(items) != 7 {
         return false
     }
@@ -1346,10 +1736,12 @@ fn json_streaming_contract() -> bool {
     // The array fails after its first element: the sink is left at its entry length.
     let mut kept: List[u64] = list.new()
     list.push(mut kept, 9)
-    let failed = json.decode("[false, ]", fn(s: String, mut c: json.Cursor) -> Result[(),
-        json.Error] {
-        json.list_of(mut kept, s, mut c, cursor_item)
-    })
+    let failed = json.decode(
+        "[false, ]",
+        fn(s: String, mut c: json.Cursor) -> Result[(), json.Error] {
+            json.list_of(mut kept, s, mut c, cursor_item)
+        },
+    )
     let Error(_) = failed else {
         return false
     }
@@ -1382,10 +1774,26 @@ fn dom_numbers(doc: json.Json) -> bool {
     let Some(text) = json.pointer(doc, "/a~1b/~01/4") else {
         return false
     }
-    match (json.as_i64(low), json.as_u64(high), json.as_f64(zero), json.as_i64(high), json.as_u64(
-        low), json.as_i64(fraction), json.as_f64(text)) {
-        (Some(i), Some(u), Some(f), None, None, None, None) => i == -9223372036854775808 && u ==
-            18446744073709551615 && float.to_bits64(f) == 0x8000000000000000,
+    match (
+        json.as_i64(low),
+        json.as_u64(high),
+        json.as_f64(zero),
+        json.as_i64(high),
+        json.as_u64(low),
+        json.as_i64(fraction),
+        json.as_f64(text),
+    ) {
+        (
+            Some(i),
+            Some(u),
+            Some(f),
+            None,
+            None,
+            None,
+            None,
+        ) => i == -9223372036854775808
+            && u == 18446744073709551615
+            && float.to_bits64(f) == 0x8000000000000000,
         _ => false,
     }
 }
@@ -1416,8 +1824,11 @@ fn copy_discriminator() -> String {
 // expect: run json_compact_helpers() = true
 fn json_compact_helpers() -> bool {
     region r {
-        let doc = result.unwrap(json.parse(r,
-            "{\"\":true,\"a/b\":{\"~1\":[-9223372036854775808,18446744073709551615,-0,1.0,\"2\"]},\"copy\":0,\"a~2b\":null,\"\\u0063opy\":1}"))
+        let doc = result
+            .unwrap(json.parse(
+            r,
+            "{\"\":true,\"a/b\":{\"~1\":[-9223372036854775808,18446744073709551615,-0,1.0,\"2\"]},\"copy\":0,\"a~2b\":null,\"\\u0063opy\":1}",
+        ))
         let duplicates = match json.pointer(doc, "") {
             Some(Obj(ms)) => json.has_duplicates(json.index(ms)),
             _ => false,
@@ -1430,18 +1841,32 @@ fn json_compact_helpers() -> bool {
             Some(True) => true,
             _ => false,
         }
-        let tags = result.unwrap(json.parse(r,
-            "{\"\\u006bind\":\"ready\",\"number\":1,\"copy\":\"ready\",\"\\u0063opy\":\"ready\",\"a/b\":\"ready\"}"))
-        let borrowed = result.unwrap(bound bytes 0 {
-            pointer_text_matches(tags, "/kind", "ready") && !pointer_text_matches(tags, "/number",
-                "1") && !pointer_text_matches(tags, "/absent", "ready") && !pointer_text_matches(
-                tags, "/copy", "ready")
-        })
-        borrowed && pointer_text_matches(tags, "/a~1b", "ready") && copy_discriminator() ==
-            "ready" && duplicates && unique && empty && dom_numbers(doc) && missing_pointer(doc,
-            "/copy") && missing_pointer(doc, "/a~2b") && missing_pointer(doc, "copy") &&
-            missing_pointer(doc, "/a~1b/~01/00") && missing_pointer(doc, "/a~1b/~01/-") &&
-            missing_pointer(doc, "/a~1b/~01/5")
+        let tags = result
+            .unwrap(json.parse(
+            r,
+            "{\"\\u006bind\":\"ready\",\"number\":1,\"copy\":\"ready\",\"\\u0063opy\":\"ready\",\"a/b\":\"ready\"}",
+        ))
+        let borrowed = result.unwrap(
+            bound bytes 0 {
+                pointer_text_matches(tags, "/kind", "ready")
+                    && !pointer_text_matches(tags, "/number", "1")
+                    && !pointer_text_matches(tags, "/absent", "ready")
+                    && !pointer_text_matches(tags, "/copy", "ready")
+            },
+        )
+        borrowed
+            && pointer_text_matches(tags, "/a~1b", "ready")
+            && copy_discriminator() == "ready"
+            && duplicates
+            && unique
+            && empty
+            && dom_numbers(doc)
+            && missing_pointer(doc, "/copy")
+            && missing_pointer(doc, "/a~2b")
+            && missing_pointer(doc, "copy")
+            && missing_pointer(doc, "/a~1b/~01/00")
+            && missing_pointer(doc, "/a~1b/~01/-")
+            && missing_pointer(doc, "/a~1b/~01/5")
     }
 }
 
@@ -1485,49 +1910,64 @@ fn schema_example(i: u64) -> SchemaExample {
     match i {
         0 => SchemaExample(
             document: "{\"name\":\"a\",\"wide\":18446744073709551615,\"payload\":\"TQ==\",\"values\":[-32768,32767],\"choice\":\"Empty\",\"tree\":\"Leaf\"}",
-            decodes: true),
+            decodes: true,
+        ),
         1 => SchemaExample(
             document: "{\"name\":\"a\",\"wide\":0,\"payload\":\"\",\"values\":[],\"choice\":{\"Single\":\"é\"},\"tree\":{\"Branch\":[\"Leaf\",{\"Branch\":[]}]},\"maybe\":null,\"score\":1}",
-            decodes: true),
+            decodes: true,
+        ),
         2 => SchemaExample(
             document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"TWE=\",\"values\":[0],\"choice\":{\"Multiple\":[1,true]},\"tree\":\"Leaf\",\"maybe\":false}",
-            decodes: true),
+            decodes: true,
+        ),
         3 => SchemaExample(
             document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"TWFu\",\"values\":[],\"choice\":\"Empty\",\"tree\":\"Leaf\",\"extra\":{}}",
-            decodes: true),
+            decodes: true,
+        ),
         4 => SchemaExample(
             document: "{\"wide\":1,\"payload\":\"TWFu\",\"values\":[],\"choice\":\"Empty\",\"tree\":\"Leaf\"}",
-            decodes: false),
+            decodes: false,
+        ),
         5 => SchemaExample(
             document: "{\"name\":\"a\",\"wide\":18446744073709551616,\"payload\":\"TWFu\",\"values\":[],\"choice\":\"Empty\",\"tree\":\"Leaf\"}",
-            decodes: false),
+            decodes: false,
+        ),
         6 => SchemaExample(
             document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"TR==\",\"values\":[],\"choice\":\"Empty\",\"tree\":\"Leaf\"}",
-            decodes: false),
+            decodes: false,
+        ),
         7 => SchemaExample(
             document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"TQ==\\n\",\"values\":[],\"choice\":\"Empty\",\"tree\":\"Leaf\"}",
-            decodes: false),
+            decodes: false,
+        ),
         8 => SchemaExample(
             document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"\",\"values\":[32768],\"choice\":\"Empty\",\"tree\":\"Leaf\"}",
-            decodes: false),
+            decodes: false,
+        ),
         9 => SchemaExample(
             document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"\",\"values\":[],\"choice\":{\"Empty\":null},\"tree\":\"Leaf\"}",
-            decodes: false),
+            decodes: false,
+        ),
         10 => SchemaExample(
             document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"\",\"values\":[],\"choice\":{\"Single\":\"ab\"},\"tree\":\"Leaf\"}",
-            decodes: false),
+            decodes: false,
+        ),
         11 => SchemaExample(
             document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"\",\"values\":[],\"choice\":{\"Multiple\":[1]},\"tree\":\"Leaf\"}",
-            decodes: false),
+            decodes: false,
+        ),
         12 => SchemaExample(
             document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"\",\"values\":[],\"choice\":{\"Multiple\":[1,true,null]},\"tree\":\"Leaf\"}",
-            decodes: false),
+            decodes: false,
+        ),
         13 => SchemaExample(
             document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"\",\"values\":[],\"choice\":{\"Multiple\":[1,true],\"extra\":0},\"tree\":\"Leaf\"}",
-            decodes: false),
+            decodes: false,
+        ),
         14 => SchemaExample(
             document: "{\"name\":\"a\",\"wide\":1,\"payload\":\"\",\"values\":[],\"choice\":\"Empty\",\"tree\":{\"Branch\":[\"Missing\"]}}",
-            decodes: false),
+            decodes: false,
+        ),
         _ => fail("JSON Schema example index"),
     }
 }
@@ -1536,8 +1976,10 @@ fn schema_annotations() -> List[(String, String)] {
     let mut annotations: List[(String, String)] = list.with_capacity(3)
     list.push(mut annotations, ("", "Tool arguments"))
     list.push(mut annotations, ("/properties/name", "A \"quoted\" name\n"))
-    list.push(mut annotations, ("/properties/choice/oneOf/2/properties/Multiple/prefixItems/1",
-        "Switch"))
+    list.push(
+        mut annotations,
+        ("/properties/choice/oneOf/2/properties/Multiple/prefixItems/1", "Switch"),
+    )
     take annotations
 }
 
@@ -1612,7 +2054,10 @@ fn check_schema_member_cases(format: json.Format[SchemaMembers], admits_extra: b
     let source = result.unwrap(string.from_utf8(take out))
     region r {
         let schema = result.unwrap(json.parse(r, source))
-        let cases: Inline[(String, bool), 5] = [
+        let cases: Inline[
+            (String, bool),
+            5,
+        ] = [
             ("{\"left\":{\"flag\":true},\"right\":{\"flag\":false}}", true),
             ("{\"left\":{\"flag\":true},\"right\":{\"flag\":false},\"extra\":{}}", admits_extra),
             ("{\"left\":{\"flag\":true,\"extra\":[]},\"right\":{\"flag\":false}}", admits_extra),
@@ -1627,11 +2072,13 @@ fn check_schema_member_cases(format: json.Format[SchemaMembers], admits_extra: b
                 Error(_) => false,
             }
             if admits != expected || decodes != expected {
-                let mut issue = string.from(if admits != expected {
-                    "Wrong schema verdict for "
-                } else {
-                    "Wrong decoder verdict for "
-                })
+                let mut issue = string.from(
+                    if admits != expected {
+                        "Wrong schema verdict for "
+                    } else {
+                        "Wrong decoder verdict for "
+                    },
+                )
                 string.push(mut issue, document)
                 fail(take issue)
             }
@@ -1647,10 +2094,13 @@ fn typed_json_schema_contract() -> bool {
     let schema = schema_text(format)
     region r {
         let doc = result.unwrap(json.parse(r, schema))
-        if !pointer_text_matches(doc, "/description", "Tool arguments") || !pointer_text_matches(
-            doc, "/properties/name/description", "A \"quoted\" name\n") || !pointer_text_matches(
-            doc, "/properties/choice/oneOf/2/properties/Multiple/prefixItems/1/description",
-            "Switch") {
+        if !pointer_text_matches(doc, "/description", "Tool arguments")
+            || !pointer_text_matches(doc, "/properties/name/description", "A \"quoted\" name\n")
+            || !pointer_text_matches(
+                doc,
+                "/properties/choice/oneOf/2/properties/Multiple/prefixItems/1/description",
+                "Switch",
+            ) {
             return false
         }
     }
@@ -1788,8 +2238,10 @@ fn reviewed_json() -> u64 {
         let projection = reviewed_bytes(reviewed_field(row, mut next))
         let (first, shown) = reviewed_json_case(clone(raw))
         let (second, replayed) = reviewed_json_case(take raw)
-        if first != second || shown != replayed || reviewed_json_name(first) != class ||
-            string.as_bytes(shown) != projection {
+        if first != second
+            || shown != replayed
+            || reviewed_json_name(first) != class
+            || string.as_bytes(shown) != projection {
             fail(string.from(id))
         }
         completed += 1

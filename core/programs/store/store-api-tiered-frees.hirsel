@@ -1,21 +1,31 @@
-fn enqueue_tiered_free(mut queue: manifest.TieredDeferredQueue, take row: manifest.DeferredFree) ->
-    Result[u64, Error] {
+fn enqueue_tiered_free(
+    mut queue: manifest.TieredDeferredQueue,
+    take row: manifest.DeferredFree,
+) -> Result[u64, Error] {
     let seq = queue.next_seq
     let following = failure_result_from_rep(catalog.stamp_after(seq))?
-    let (take pending, issued) = disk_allocation(scoped fn() -> Result[(std.omap.OMap[u64,
-        manifest.DeferredFree], u64), Error] {
-        let mut draw = queue.issued
-        let (take rows, _) = std.omap.insert(mut draw, queue.rows, seq, clone(row))
-        Ok((take rows, draw))
-    })?
+    let (
+        take pending,
+        issued,
+    ) = disk_allocation(
+        scoped fn() -> Result[(std.omap.OMap[u64, manifest.DeferredFree], u64), Error] {
+            let mut draw = queue.issued
+            let (take rows, _) = std.omap.insert(mut draw, queue.rows, seq, clone(row))
+            Ok((take rows, draw))
+        },
+    )?
     queue.rows = take pending
     queue.issued = issued
     queue.next_seq = following
     Ok(seq)
 }
 
-fn tiered_drain_page(cut: pager.TieredPageSource, ptr: page_layout.PagePtr, branch_id: u32,
-    mut queue: manifest.TieredDeferredQueue) -> Result[(), Error] waits {
+fn tiered_drain_page(
+    cut: pager.TieredPageSource,
+    ptr: page_layout.PagePtr,
+    branch_id: u32,
+    mut queue: manifest.TieredDeferredQueue,
+) -> Result[(), Error] waits {
     let mut children: List[manifest.DeferredFree] = list.new()
     failure_result_from_rep(pager.queue_page_children(cut, ptr, branch_id, mut children))?
     for take child in take children {
@@ -24,18 +34,25 @@ fn tiered_drain_page(cut: pager.TieredPageSource, ptr: page_layout.PagePtr, bran
     Ok(())
 }
 
-fn drain_tiered_frees(cut: pager.TieredPageSource, mut queue: manifest.TieredDeferredQueue,
-    rewritten: Map[u64, ()], budget: u64) -> Result[List[manifest.TieredDrainKill], Error] waits {
+fn drain_tiered_frees(
+    cut: pager.TieredPageSource,
+    mut queue: manifest.TieredDeferredQueue,
+    rewritten: Map[u64, ()],
+    budget: u64,
+) -> Result[List[manifest.TieredDrainKill], Error] waits {
     let mut lower: std.omap.Bound[u64] = Unbounded
     let mut pages = 0u64
     let mut killed: List[manifest.TieredDrainKill] = list.new()
     // Unbounded: spends a page budget that skipped entries do not charge.
     while pages < budget forever {
-        let item: Option[(u64, manifest.DeferredFree)] = disk_allocation(scoped fn() -> Result[
-            Option[(u64, manifest.DeferredFree)], Error] {
-            let mut cursor = std.omap.range(queue.rows, lower, Unbounded)
-            Ok(std.omap.next(mut cursor))
-        })?
+        let item: Option[
+            (u64, manifest.DeferredFree),
+        ] = disk_allocation(
+            scoped fn() -> Result[Option[(u64, manifest.DeferredFree)], Error] {
+                let mut cursor = std.omap.range(queue.rows, lower, Unbounded)
+                Ok(std.omap.next(mut cursor))
+            },
+        )?
         let Some((seq, row)) = take item else {
             break
         }
@@ -52,12 +69,16 @@ fn drain_tiered_frees(cut: pager.TieredPageSource, mut queue: manifest.TieredDef
             TieredBlob(body) => manifest.replaced_blob(body),
         }
         failure_result_from_rep(types.capacity(list.try_reserve(mut killed, 1)))?
-        let (take remaining, following) = disk_allocation(scoped fn() -> Result[(std.omap.OMap[u64,
-            manifest.DeferredFree], u64), Error] {
-            let mut draw = queue.issued
-            let rows = std.omap.remove(mut draw, queue.rows, seq)
-            Ok((take rows, draw))
-        })?
+        let (
+            take remaining,
+            following,
+        ) = disk_allocation(
+            scoped fn() -> Result[(std.omap.OMap[u64, manifest.DeferredFree], u64), Error] {
+                let mut draw = queue.issued
+                let rows = std.omap.remove(mut draw, queue.rows, seq)
+                Ok((take rows, draw))
+            },
+        )?
         queue.rows = take remaining
         queue.issued = following
         list.push(mut killed, manifest.TieredDrainKill(branch_id: row.branch_id, frame: replaced))

@@ -97,12 +97,14 @@ fn selected() -> u64 {
 
 fn refused() -> u64 {
     let x = strings()
-    let outer = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 60 {
-            let c: List[String] = clone(x)
-            0
-        }
-    })
+    let outer = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 60 {
+                let c: List[String] = clone(x)
+                0
+            }
+        },
+    )
     match caught(take outer) {
         Some(e) => e.requested * 100 + e.available + list.len(x) - 2,
         None => 1
@@ -111,12 +113,14 @@ fn refused() -> u64 {
 
 fn two_refused() -> u64 {
     let x = Two(a: own("ab"), b: own("cde"))
-    let outer = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 12 {
-            let c: Two = clone(x)
-            0
-        }
-    })
+    let outer = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 12 {
+                let c: Two = clone(x)
+                0
+            }
+        },
+    )
     match caught(take outer) {
         Some(e) => e.requested * 100 + e.available,
         None => 1
@@ -125,12 +129,14 @@ fn two_refused() -> u64 {
 
 fn box_refused() -> u64 {
     let x = box.new(Cell(s: own("hello"), n: 2))
-    let outer = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 36 {
-            let c: Box[Cell] = clone(x)
-            0
-        }
-    })
+    let outer = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 36 {
+                let c: Box[Cell] = clone(x)
+                0
+            }
+        },
+    )
     match caught(take outer) {
         Some(e) => e.requested * 100 + e.available,
         None => 1

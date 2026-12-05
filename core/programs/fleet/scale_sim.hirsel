@@ -139,18 +139,26 @@ fn make_register(place_id: u64, initial_node: u64) -> SimRegister {
         permit_epoch: 0u64,
         permit_attempt: fleet_kernel.move_kernel.id16_zero(),
     )
-    let head = fleet_kernel.move_kernel.HeadView(pair: fleet_kernel.move_kernel.HeadPair(
-        epoch: 1u64, holder: h1), origin: Some(orig))
+    let head = fleet_kernel.move_kernel.HeadView(
+        pair: fleet_kernel.move_kernel.HeadPair(epoch: 1u64, holder: h1),
+        origin: Some(orig),
+    )
     let mut holders: Map[u64, fleet_kernel.move_kernel.Id16] = map.new()
     map.insert(mut holders, 1u64, h1)
     let _ = initial_node
-    SimRegister(head: head, next_holder: 2u64, epoch_holders: take holders,
-        authorized_permits: map.new())
+    SimRegister(
+        head: head,
+        next_holder: 2u64,
+        epoch_holders: take holders,
+        authorized_permits: map.new(),
+    )
 }
 
-fn exec_register_cas(mut reg: SimRegister, place_id: u64,
-    auth: fleet_kernel.move_kernel.ClaimAuth) -> Result[fleet_kernel.move_kernel.HeadView,
-    fleet_kernel.move_kernel.HeadPair] {
+fn exec_register_cas(
+    mut reg: SimRegister,
+    place_id: u64,
+    auth: fleet_kernel.move_kernel.ClaimAuth,
+) -> Result[fleet_kernel.move_kernel.HeadView, fleet_kernel.move_kernel.HeadPair] {
     let Some(expected) = auth.expect else {
         fail("scale_sim: non-genesis ClaimAuth missing expect")
     }
@@ -160,8 +168,12 @@ fn exec_register_cas(mut reg: SimRegister, place_id: u64,
     let fresh_holder = fleet_kernel.move_kernel.Id16(lo: reg.next_holder, hi: place_id)
     reg.next_holder += 1u64
     let new_epoch = reg.head.pair.epoch + 1u64
-    let next_orig = fleet_kernel.move_kernel.next_origin(reg.head.origin, new_epoch, auth.attempt,
-        auth.class)
+    let next_orig = fleet_kernel.move_kernel.next_origin(
+        reg.head.origin,
+        new_epoch,
+        auth.attempt,
+        auth.class,
+    )
     if let Permit = auth.class {
         let Some(auth_expect) = map.get(reg.authorized_permits, auth.attempt.lo) else {
             fail("scale_sim invariant: unauthorized Permit attempt executed CAS")
@@ -173,8 +185,10 @@ fn exec_register_cas(mut reg: SimRegister, place_id: u64,
     if map.contains(reg.epoch_holders, new_epoch) {
         fail("scale_sim invariant: duplicate holder installed at same epoch")
     }
-    let next_head = fleet_kernel.move_kernel.HeadView(pair: fleet_kernel.move_kernel.HeadPair(
-        epoch: new_epoch, holder: fresh_holder), origin: Some(next_orig))
+    let next_head = fleet_kernel.move_kernel.HeadView(
+        pair: fleet_kernel.move_kernel.HeadPair(epoch: new_epoch, holder: fresh_holder),
+        origin: Some(next_orig),
+    )
     // Check 49-byte ORIGIN wire round-trip and O4 invariant.
     let wire = fleet_kernel.move_kernel.encode_origin_wire(next_orig)
     if list.len(wire) != fleet_kernel.move_kernel.ORIGIN_WIRE_BYTES {
@@ -189,8 +203,9 @@ fn exec_register_cas(mut reg: SimRegister, place_id: u64,
     Ok(next_head)
 }
 
-fn find_claim_action(actions: List[fleet_kernel.move_kernel.Action]) -> Option[
-    fleet_kernel.move_kernel.ClaimAuth] {
+fn find_claim_action(
+    actions: List[fleet_kernel.move_kernel.Action],
+) -> Option[fleet_kernel.move_kernel.ClaimAuth] {
     for act in actions {
         if let EmitOutbox(entry) = act {
             if let IssueClaim(_, _, _, auth) = entry.cmd {
@@ -227,9 +242,15 @@ fn sm1_snap(p: SimPlace) -> ScaleSm1State {
     )
 }
 
-fn record_sm1(mut capture: Option[std.sim.trace.Tape[ScaleSm1Event, fleet_kernel.move_kernel.Action,
-    ScaleSm1State]], ev: ScaleSm1Event, acts: List[fleet_kernel.move_kernel.Action], p: SimPlace,
-    mut count: u64) {
+fn record_sm1(
+    mut capture: Option[
+        std.sim.trace.Tape[ScaleSm1Event, fleet_kernel.move_kernel.Action, ScaleSm1State],
+    ],
+    ev: ScaleSm1Event,
+    acts: List[fleet_kernel.move_kernel.Action],
+    p: SimPlace,
+    mut count: u64,
+) {
     if count >= 256u64 {
         return
     }
@@ -249,16 +270,16 @@ fn place_violation(p: SimPlace) -> Option[String] {
     if list.len(p.state.open_permits) > fleet_kernel.move_kernel.MAX_OPEN_PERMITS {
         return Some("open_permits exceeded K3 cap")
     }
-    if list.len(p.state.outbox) > fleet_kernel.move_kernel.outbox_limit(
-        fleet_kernel.move_kernel.defaults()) {
+    if list.len(p.state.outbox)
+        > fleet_kernel.move_kernel.outbox_limit(fleet_kernel.move_kernel.defaults()) {
         return Some("outbox exceeded K3 cap")
     }
-    if list.len(p.state.settled_attempts) > fleet_kernel.move_kernel.history_limit(
-        fleet_kernel.move_kernel.defaults()) {
+    if list.len(p.state.settled_attempts)
+        > fleet_kernel.move_kernel.history_limit(fleet_kernel.move_kernel.defaults()) {
         return Some("settled_attempts exceeded K3 cap")
     }
-    if list.len(p.state.open_permits) == 2 && p.state.open_permits[0].expect !=
-        p.state.open_permits[1].expect {
+    if list.len(p.state.open_permits) == 2
+        && p.state.open_permits[0].expect != p.state.open_permits[1].expect {
         return Some("Rule F1 violated across open_permits")
     }
     None
@@ -269,31 +290,42 @@ fn check_place_step[T: codec](mut checks: PlaceChecks, p: SimPlace, input: T) {
     if let Some(reason) = place_violation(p) {
         let format: std.json.Format[T] = result.unwrap(std.json.interop())
         let mut msg = "scale_sim invariant: "
-        string.push(mut msg,
-            "\(reason) seed=\(checks.seed) step=\(checks.steps) place=\(p.place_id) input=")
+        string.push(
+            mut msg, "\(reason) seed=\(checks.seed) step=\(checks.steps) place=\(p.place_id) input=",
+        )
         let mut scratch: Bytes = list.new()
         result.unwrap(std.json.push_typed(mut msg, format, input, mut scratch))
         fail(take msg)
     }
 }
 
-fn step_place(mut p: SimPlace, ev: fleet_kernel.move_kernel.Event, mut checks: PlaceChecks) -> List[
-    fleet_kernel.move_kernel.Action] {
+fn step_place(
+    mut p: SimPlace,
+    ev: fleet_kernel.move_kernel.Event,
+    mut checks: PlaceChecks,
+) -> List[fleet_kernel.move_kernel.Action] {
     let (next, actions) = fleet_kernel.move_kernel.step(p.state, ev)
     p.state = take next
     check_place_step(mut checks, p, ev)
     take actions
 }
 
-fn step_cas(mut p: SimPlace, auth: fleet_kernel.move_kernel.ClaimAuth, mut checks: PlaceChecks) ->
-    Result[fleet_kernel.move_kernel.HeadView, fleet_kernel.move_kernel.HeadPair] {
+fn step_cas(
+    mut p: SimPlace,
+    auth: fleet_kernel.move_kernel.ClaimAuth,
+    mut checks: PlaceChecks,
+) -> Result[fleet_kernel.move_kernel.HeadView, fleet_kernel.move_kernel.HeadPair] {
     let applied = exec_register_cas(mut p.reg, p.place_id, auth)
     check_place_step(mut checks, p, auth)
     applied
 }
 
-fn pick_healthy_target(mut world: std.sim.world.World, hosts: List[SimHost], exclude_a: u64,
-    exclude_b: u64) -> u64 {
+fn pick_healthy_target(
+    mut world: std.sim.world.World,
+    hosts: List[SimHost],
+    exclude_a: u64,
+    exclude_b: u64,
+) -> u64 {
     let n = list.len(hosts)
     let start = std.sim.world.choose(mut world, n)
     for offset in 0u64 .. n {
@@ -315,8 +347,10 @@ fn pick_healthy_target(mut world: std.sim.world.World, hosts: List[SimHost], exc
 
 fn host_boot_from_base(base_ns: u64, rate_ppm: i64) -> u64 {
     let rate: u64 = int.truncate(int.abs(rate_ppm))
-    let drift = int.saturating_add(int.saturating_mul(base_ns / 1000000u64, rate), (base_ns %
-        1000000u64) * rate / 1000000u64)
+    let drift = int.saturating_add(
+        int.saturating_mul(base_ns / 1000000u64, rate),
+        (base_ns % 1000000u64) * rate / 1000000u64,
+    )
     if rate_ppm >= 0 {
         int.saturating_add(base_ns, drift)
     } else {
@@ -368,15 +402,18 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
             let d: u32 = int.truncate(200u64 - draw_ppm)
             0i64 - int.widen(d)
         }
-        list.push(mut hosts, SimHost(
-            node_id: node_id,
-            zone: zone,
-            incarnation: 1u64,
-            rate_ppm: rate_ppm,
-            isolated: false,
-            paused: false,
-            heartbeat_seq: 0u64,
-        ))
+        list.push(
+            mut hosts,
+            SimHost(
+                node_id: node_id,
+                zone: zone,
+                incarnation: 1u64,
+                rate_ppm: rate_ppm,
+                isolated: false,
+                paused: false,
+                heartbeat_seq: 0u64,
+            ),
+        )
     }
     // Build M durable Places managed by fleet@1's production fleet_kernel.move_kernel.
     let mut places: List[SimPlace] = list.with_capacity(cfg.places)
@@ -385,8 +422,10 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
         let init_node = (i % cfg.hosts) + 1u64
         let reg = make_register(place_id, init_node)
         let st = fleet_kernel.move_kernel.init_state(place_id, 1u64, init_node, 1u64, reg.head)
-        list.push(mut places, SimPlace(place_id: place_id, reg: take reg, state: take st,
-            in_flight_attempt: None))
+        list.push(
+            mut places,
+            SimPlace(place_id: place_id, reg: take reg, state: take st, in_flight_attempt: None),
+        )
     }
     // Build P dedicated, keyspace-partitioned Directory[u64] Places (strictly outside fleet@1).
     let span = (cfg.hosts + cfg.partitions - 1u64) / cfg.partitions
@@ -402,21 +441,36 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
             first_renew_ns: SIM_LEASE_NS,
             wait_unit: Nanoseconds,
         )
-        let dir = result.unwrap(lease_directory.sim_directory_new(dcfg, std.codec.key_u64(), lo, hi,
-            std.clock.boot_ns(dir_clocks[p])))
+        let dir = result
+            .unwrap(lease_directory.sim_directory_new(
+            dcfg,
+            std.codec.key_u64(),
+            lo,
+            hi,
+            std.clock.boot_ns(dir_clocks[p]),
+        ))
         list.push(mut dirs, take dir)
     }
     // Build ephemeral Archetype B rooms (one per host) mapped across the P Directory[u64] partitions.
     let mut rooms: List[EphemeralRoom] = list.with_capacity(cfg.hosts)
     for k in 0u64 .. cfg.hosts {
         let p_idx = k / span
-        list.push(mut rooms, EphemeralRoom(room_key: k, partition_idx: p_idx, holder_node: 0u64,
-            term: 0u64, lease: None))
+        list.push(
+            mut rooms,
+            EphemeralRoom(
+                room_key: k,
+                partition_idx: p_idx,
+                holder_node: 0u64,
+                term: 0u64,
+                lease: None,
+            ),
+        )
     }
     // Wire queue for Fault 1 (std.sim.message holds) and SM1 trace capture.
     let mut msg_q: std.sim.message.Queue[SimWire] = std.sim.message.new()
-    let mut capture: Option[std.sim.trace.Tape[ScaleSm1Event, fleet_kernel.move_kernel.Action,
-        ScaleSm1State]] = Some(result.unwrap(std.sim.trace.start(cfg.seed)))
+    let mut capture: Option[
+        std.sim.trace.Tape[ScaleSm1Event, fleet_kernel.move_kernel.Action, ScaleSm1State],
+    ] = Some(result.unwrap(std.sim.trace.start(cfg.seed)))
     let mut checks = PlaceChecks(seed: cfg.seed, steps: 0)
     let mut sm1_count: u64 = 0u64
     let no_acts: List[fleet_kernel.move_kernel.Action] = list.new()
@@ -443,23 +497,39 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
         } else {
             host_boot_from_base(0u64, hosts[holder - 1].rate_ppm)
         }
-        let g = result.unwrap(lease_directory.sim_directory_claim(mut dirs[p_idx], dir_boot,
+        let g = result
+            .unwrap(lease_directory.sim_directory_claim(
+            mut dirs[p_idx],
+            dir_boot,
             lease_directory.ClaimReq(
-            key: k,
-            holder: scale_holder(holder),
-            expect_term: 0u64,
-            holder_boot_ns: h_boot,
-            reported_drift_ppm: SIM_DRIFT_PPM,
-            payload: b"init",
-        )))
-        let renew = result.unwrap(lease_directory.sim_directory_renew(mut dirs[p_idx], dir_boot,
-            lease_directory.RenewReq(key: k, holder: scale_holder(holder), term: g.term, seq: 1,
-            lease_ns: SIM_LEASE_NS, holder_boot_ns: h_boot, reported_drift_ppm: SIM_DRIFT_PPM,
-            max_rtt_ns: 0)))
+                key: k,
+                holder: scale_holder(holder),
+                expect_term: 0u64,
+                holder_boot_ns: h_boot,
+                reported_drift_ppm: SIM_DRIFT_PPM,
+                payload: b"init",
+            ),
+        ))
+        let renew = result
+            .unwrap(lease_directory.sim_directory_renew(
+            mut dirs[p_idx],
+            dir_boot,
+            lease_directory.RenewReq(
+                key: k,
+                holder: scale_holder(holder),
+                term: g.term,
+                seq: 1,
+                lease_ns: SIM_LEASE_NS,
+                holder_boot_ns: h_boot,
+                reported_drift_ppm: SIM_DRIFT_PPM,
+                max_rtt_ns: 0,
+            ),
+        ))
         rooms[k].holder_node = holder
         rooms[k].term = g.term
-        rooms[k].lease = Some(result.unwrap(lease_directory.holder_accept_grant(scale_holder(
-            holder), h_boot, renew)))
+        rooms[k]
+            .lease = Some(result
+            .unwrap(lease_directory.holder_accept_grant(scale_holder(holder), h_boot, renew)))
         dir_renews += 1u64
         dir_claims += 1u64
     }
@@ -469,23 +539,30 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     } else {
         0u64
     }
-    let bad_decl = lease_directory.sim_directory_claim(mut dirs[0], std.clock.boot_ns(
-        dir_clocks[0]), lease_directory.ClaimReq(
-        key: drifter_key,
-        holder: scale_holder(9999u64),
-        expect_term: 1u64,
-        holder_boot_ns: std.clock.boot_ns(clk_bad_drifter),
-        reported_drift_ppm: SIM_DRIFT_PPM + 50u64,
-        payload: b"bad-drift",
-    ))
+    let bad_decl = lease_directory.sim_directory_claim(
+        mut dirs[0],
+        std.clock.boot_ns(dir_clocks[0]),
+        lease_directory.ClaimReq(
+            key: drifter_key,
+            holder: scale_holder(9999u64),
+            expect_term: 1u64,
+            holder_boot_ns: std.clock.boot_ns(clk_bad_drifter),
+            reported_drift_ppm: SIM_DRIFT_PPM + 50u64,
+            payload: b"bad-drift",
+        ),
+    )
     if let Error(DriftExceeded(_, _)) = bad_decl {
         dir_drift_refusals += 1u64
     } else {
         fail("scale_sim: Directory[K] did not refuse declared drift > d")
     }
     // Spawn the std.sim.world clock driver for the whole simulation timeline.
-    let driver = task.spawn(tasks, bytes 131072, ScaleClockDriver(clocks: take clocks, tasks),
-        run_scale_clocks)
+    let driver = task.spawn(
+        tasks,
+        bytes 131072,
+        ScaleClockDriver(clocks: take clocks, tasks),
+        run_scale_clocks,
+    )
     // ---- PHASE A: Fault 1 (Message Hold + Stale-Open Races + Lost-H Read-Only Settlement) ----
     let race_count = order.min(cfg.places, 8u64)
     for r_i in 0u64 .. race_count {
@@ -497,8 +574,10 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
         let target_b = pick_healthy_target(mut world, hosts, inc, inc)
         let target_c = pick_healthy_target(mut world, hosts, inc, target_b)
         // K12 keys check before stepping.
-        let ks = fleet_kernel.move_kernel.keys(places[p_idx].place_id, RequestMove(target_b, 1u64,
-            1u64, 1u64))
+        let ks = fleet_kernel.move_kernel.keys(
+            places[p_idx].place_id,
+            RequestMove(target_b, 1u64, 1u64, 1u64),
+        )
         if list.len(ks) == 0 || list.len(ks) > 3 {
             fail("scale_sim: K12 keys out of bounds")
         }
@@ -506,46 +585,98 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
         string.push_u64(mut hold_ev, r_i)
         std.sim.message.hold_until(mut msg_q, 0u64, target_b, "move_claim", clone(hold_ev))
         std.sim.message.hold_until(mut msg_q, inc, inc, "janitor_claim", clone(hold_ev))
-        let acts1 = step_place(mut places[p_idx], RequestMove(target_b, 1u64, 1u64, 1u64),
-            mut checks)
+        let acts1 = step_place(
+            mut places[p_idx],
+            RequestMove(target_b, 1u64, 1u64, 1u64),
+            mut checks,
+        )
         let Some(auth_b) = find_claim_action(acts1) else {
             fail("scale_sim: primary RequestMove did not emit IssueClaim")
         }
-        map.insert(mut places[p_idx].reg.authorized_permits, auth_b.attempt.lo, option.unwrap(
-            auth_b.expect))
-        record_sm1(mut capture, EvMoveAuth(places[p_idx].place_id, target_b), acts1, places[p_idx],
-            mut sm1_count)
-        std.sim.message.send(mut msg_q, std.sim.message.Message(from: 0u64, to: target_b,
-            name: "move_claim", value: WireMoveClaim(p_idx, auth_b)))
+        map.insert(
+            mut places[p_idx].reg.authorized_permits,
+            auth_b.attempt.lo,
+            option.unwrap(auth_b.expect),
+        )
+        record_sm1(
+            mut capture,
+            EvMoveAuth(places[p_idx].place_id, target_b),
+            acts1,
+            places[p_idx],
+            mut sm1_count,
+        )
+        std.sim.message.send(
+            mut msg_q,
+            std.sim.message.Message(
+                from: 0u64,
+                to: target_b,
+                name: "move_claim",
+                value: WireMoveClaim(p_idx, auth_b),
+            ),
+        )
         // In-flight janitor Continue from incumbent A at old head pair.
-        let jan_auth = fleet_kernel.move_kernel.ClaimAuth(expect: Some(places[p_idx].reg.head.pair),
-            attempt: fleet_kernel.move_kernel.id16_from_u64(50000u64 + r_i), class: Continue)
-        std.sim.message.send(mut msg_q, std.sim.message.Message(from: inc, to: inc,
-            name: "janitor_claim", value: WireJanitorContinue(p_idx, jan_auth)))
+        let jan_auth = fleet_kernel.move_kernel.ClaimAuth(
+            expect: Some(places[p_idx].reg.head.pair),
+            attempt: fleet_kernel.move_kernel.id16_from_u64(50000u64 + r_i),
+            class: Continue,
+        )
+        std.sim.message.send(
+            mut msg_q,
+            std.sim.message.Message(
+                from: inc,
+                to: inc,
+                name: "janitor_claim",
+                value: WireJanitorContinue(p_idx, jan_auth),
+            ),
+        )
         // Recovery contender C shares exact expect (Rule F1) and wins immediately!
-        let acts2 = step_place(mut places[p_idx], RequestRecovery(target_c, 1u64, 1u64, 1u64),
-            mut checks)
+        let acts2 = step_place(
+            mut places[p_idx],
+            RequestRecovery(target_c, 1u64, 1u64, 1u64),
+            mut checks,
+        )
         let Some(auth_c) = find_claim_action(acts2) else {
             fail("scale_sim: RequestRecovery did not emit IssueClaim")
         }
-        map.insert(mut places[p_idx].reg.authorized_permits, auth_c.attempt.lo, option.unwrap(
-            auth_c.expect))
-        record_sm1(mut capture, EvRecoveryAuth(places[p_idx].place_id, target_c), acts2,
-            places[p_idx], mut sm1_count)
+        map.insert(
+            mut places[p_idx].reg.authorized_permits,
+            auth_c.attempt.lo,
+            option.unwrap(auth_c.expect),
+        )
+        record_sm1(
+            mut capture,
+            EvRecoveryAuth(places[p_idx].place_id, target_c),
+            acts2,
+            places[p_idx],
+            mut sm1_count,
+        )
         let head_c = result.unwrap(step_cas(mut places[p_idx], auth_c, mut checks))
-        record_sm1(mut capture, EvCasWon(places[p_idx].place_id, head_c.pair.epoch), no_acts,
-            places[p_idx], mut sm1_count)
+        record_sm1(
+            mut capture,
+            EvCasWon(places[p_idx].place_id, head_c.pair.epoch),
+            no_acts,
+            places[p_idx],
+            mut sm1_count,
+        )
         // Simulate lost H reply -> ClaimUndecided -> read-only HeadRead settles C Won and B Dead!
-        let _ = step_place(mut places[p_idx], ClaimOutcome(auth_c.attempt, ClaimUndecided),
-            mut checks)
+        let _ = step_place(
+            mut places[p_idx],
+            ClaimOutcome(auth_c.attempt, ClaimUndecided),
+            mut checks,
+        )
         let head = places[p_idx].reg.head
         let acts4 = step_place(mut places[p_idx], HeadRead(head), mut checks)
-        if places[p_idx].state.incumbent_node != target_c || list.len(
-            places[p_idx].state.open_permits) != 0 {
+        if places[p_idx].state.incumbent_node != target_c
+            || list.len(places[p_idx].state.open_permits) != 0 {
             fail("scale_sim: lost-H read-only settlement failed")
         }
-        record_sm1(mut capture, EvSettle(places[p_idx].place_id), acts4, places[p_idx],
-            mut sm1_count)
+        record_sm1(
+            mut capture,
+            EvSettle(places[p_idx].place_id),
+            acts4,
+            places[p_idx],
+            mut sm1_count,
+        )
         lost_h_settled += 1u64
         moves_completed += 1u64
         // Release held messages for B and janitor A -> BOTH must be refused Superseded!
@@ -558,8 +689,13 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
         }
         if let Error(_) = step_cas(mut places[bp], b_cmd, mut checks) {
             stale_races_blocked += 1u64
-            record_sm1(mut capture, EvCasSuperseded(places[bp].place_id, b_cmd.attempt.lo), no_acts,
-                places[bp], mut sm1_count)
+            record_sm1(
+                mut capture,
+                EvCasSuperseded(places[bp].place_id, b_cmd.attempt.lo),
+                no_acts,
+                places[bp],
+                mut sm1_count,
+            )
         } else {
             fail("scale_sim VIOLATION: delayed held A->B move stole newer epoch from C")
         }
@@ -585,8 +721,11 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
         let tgt = pick_healthy_target(mut world, hosts, inc, inc)
         let acts1 = step_place(mut places[idx], RequestMove(tgt, 1u64, 2u64, 1u64), mut checks)
         if let Some(auth) = find_claim_action(acts1) {
-            map.insert(mut places[idx].reg.authorized_permits, auth.attempt.lo, option.unwrap(
-                auth.expect))
+            map.insert(
+                mut places[idx].reg.authorized_permits,
+                auth.attempt.lo,
+                option.unwrap(auth.expect),
+            )
             places[idx].in_flight_attempt = Some(auth)
             // Execute half of the in-flight CAS ops BEFORE controller kill so recovery sees both Open and Won permits!
             if idx % 2 == 0 {
@@ -603,8 +742,13 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
         let head = places[idx].reg.head
         let acts_t = step_place(mut places[idx], ControllerTakeover(2u64, inc, head), mut checks)
         if idx < 4u64 {
-            record_sm1(mut capture, EvControllerKill(places[idx].place_id), acts_t, places[idx],
-                mut sm1_count)
+            record_sm1(
+                mut capture,
+                EvControllerKill(places[idx].place_id),
+                acts_t,
+                places[idx],
+                mut sm1_count,
+            )
         }
     }
     // Probe healthy half of Places immediately; leave odd-indexed Places unprobed behind scoped barrier.
@@ -619,8 +763,11 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
             let head = places[idx].reg.head
             let _ = step_place(mut places[idx], IncumbentProbeOk(inc, 1u64, head, 1u64), mut checks)
             let tgt = pick_healthy_target(mut world, hosts, inc, inc)
-            let try_acts = step_place(mut places[idx], RequestMove(tgt, 1u64, 3u64, 1u64),
-                mut checks)
+            let try_acts = step_place(
+                mut places[idx],
+                RequestMove(tgt, 1u64, 3u64, 1u64),
+                mut checks,
+            )
             if !has_move_refused(try_acts) {
                 fail("scale_sim VIOLATION: move not refused while scoped takeover barrier pending")
             }
@@ -665,7 +812,8 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
             let m_acts = step_place(mut places[idx], RequestMove(tgt, 1u64, 4u64, 1u64), mut checks)
             if !has_move_refused(m_acts) || find_claim_action(m_acts) != None {
                 fail(
-                    "scale_sim VIOLATION: discretionary move authorized during zone-isolation freeze")
+                    "scale_sim VIOLATION: discretionary move authorized during zone-isolation freeze",
+                )
             }
             freeze_blocks += 1u64
         }
@@ -680,19 +828,24 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
         }
         let dir_boot = std.clock.boot_ns(dir_clocks[p_idx])
         let h_boot = host_boot_from_base(500 * NS_PER_MS, hosts[holder - 1].rate_ppm)
-        let g = result.unwrap(lease_directory.sim_directory_renew(mut dirs[p_idx], dir_boot,
+        let g = result
+            .unwrap(lease_directory.sim_directory_renew(
+            mut dirs[p_idx],
+            dir_boot,
             lease_directory.RenewReq(
-            key: k,
-            holder: scale_holder(holder),
-            term: rooms[k].term,
-            seq: 2u64,
-            lease_ns: SIM_LEASE_NS,
-            holder_boot_ns: h_boot,
-            reported_drift_ppm: SIM_DRIFT_PPM,
-            max_rtt_ns: 0u64,
-        )))
-        rooms[k].lease = Some(result.unwrap(lease_directory.holder_accept_grant(scale_holder(
-            holder), h_boot, g)))
+                key: k,
+                holder: scale_holder(holder),
+                term: rooms[k].term,
+                seq: 2u64,
+                lease_ns: SIM_LEASE_NS,
+                holder_boot_ns: h_boot,
+                reported_drift_ppm: SIM_DRIFT_PPM,
+                max_rtt_ns: 0u64,
+            ),
+        ))
+        rooms[k]
+            .lease = Some(result
+            .unwrap(lease_directory.holder_accept_grant(scale_holder(holder), h_boot, g)))
         dir_renews += 1u64
     }
     // Heal isolated zone and thaw circuit breaker after 2 healthy windows.
@@ -709,27 +862,43 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     // Advance past W (~1000.4ms) while paused holder (room 0) is STILL paused [100ms, 1400ms)!
     host.sleep_until(clk_world, 1050 * NS_PER_MS)
     let chal_send = std.clock.boot_ns(clk_challenger)
-    let chal_grant = result.unwrap(lease_directory.sim_directory_claim(mut dirs[0],
-        std.clock.boot_ns(dir_clocks[0]), lease_directory.ClaimReq(
-        key: 0u64,
-        holder: scale_holder(2u64),
-        expect_term: 1u64,
-        holder_boot_ns: chal_send,
-        reported_drift_ppm: SIM_DRIFT_PPM,
-        payload: b"challenger",
-    )))
+    let chal_grant = result
+        .unwrap(lease_directory.sim_directory_claim(
+        mut dirs[0],
+        std.clock.boot_ns(dir_clocks[0]),
+        lease_directory.ClaimReq(
+            key: 0u64,
+            holder: scale_holder(2u64),
+            expect_term: 1u64,
+            holder_boot_ns: chal_send,
+            reported_drift_ppm: SIM_DRIFT_PPM,
+            payload: b"challenger",
+        ),
+    ))
     if chal_grant.term != 2u64 {
         fail("scale_sim: challenger did not win term 2 on room 0 after W")
     }
     let old_room0_lease = option.unwrap(rooms[0].lease)
     rooms[0].holder_node = 2u64
     rooms[0].term = chal_grant.term
-    let renew = result.unwrap(lease_directory.sim_directory_renew(mut dirs[0], std.clock.boot_ns(
-        dir_clocks[0]), lease_directory.RenewReq(key: 0u64, holder: scale_holder(2),
-        term: chal_grant.term, seq: 1, lease_ns: SIM_LEASE_NS, holder_boot_ns: chal_send,
-        reported_drift_ppm: SIM_DRIFT_PPM, max_rtt_ns: 0)))
-    rooms[0].lease = Some(result.unwrap(lease_directory.holder_accept_grant(scale_holder(2),
-        chal_send, renew)))
+    let renew = result
+        .unwrap(lease_directory.sim_directory_renew(
+        mut dirs[0],
+        std.clock.boot_ns(dir_clocks[0]),
+        lease_directory.RenewReq(
+            key: 0u64,
+            holder: scale_holder(2),
+            term: chal_grant.term,
+            seq: 1,
+            lease_ns: SIM_LEASE_NS,
+            holder_boot_ns: chal_send,
+            reported_drift_ppm: SIM_DRIFT_PPM,
+            max_rtt_ns: 0,
+        ),
+    ))
+    rooms[0]
+        .lease = Some(result
+        .unwrap(lease_directory.holder_accept_grant(scale_holder(2), chal_send, renew)))
     dir_renews += 1u64
     dir_claims += 1u64
     // Advance past pause end (1400ms -> 1500ms): paused holder wakes up; MUST see boot_ns lease expired (0 dual holders)!
@@ -746,15 +915,18 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     let repl_sess = result.unwrap(lease_directory.sim_directory_takeover(mut dirs[0], repl_boot))
     dir_takeovers += 1u64
     // During quarantine (< W): new-term claim on partition 0 MUST be refused Quarantined!
-    let q_try = lease_directory.sim_directory_claim(mut dirs[0], repl_boot,
+    let q_try = lease_directory.sim_directory_claim(
+        mut dirs[0],
+        repl_boot,
         lease_directory.ClaimReq(
-        key: 0u64,
-        holder: scale_holder(3u64),
-        expect_term: 2u64,
-        holder_boot_ns: std.clock.boot_ns(clk_challenger),
-        reported_drift_ppm: SIM_DRIFT_PPM,
-        payload: b"too-early",
-    ))
+            key: 0u64,
+            holder: scale_holder(3u64),
+            expect_term: 2u64,
+            holder_boot_ns: std.clock.boot_ns(clk_challenger),
+            reported_drift_ppm: SIM_DRIFT_PPM,
+            payload: b"too-early",
+        ),
+    )
     if let Error(Quarantined(wait)) = q_try {
         if wait != repl_sess.quarantine_until_boot_ns - repl_boot {
             fail("scale_sim: wrong quarantine wait")
@@ -765,45 +937,57 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     }
     // Same-term renewal of room 0 by incumbent challenger 2 MUST succeed immediately during quarantine!
     let c_ren_send = std.clock.boot_ns(clk_challenger)
-    let c_ren = result.unwrap(lease_directory.sim_directory_renew(mut dirs[0], std.clock.boot_ns(
-        clk_dir_repl), lease_directory.RenewReq(
-        key: 0u64,
-        holder: scale_holder(2u64),
-        term: 2u64,
-        seq: 2u64,
-        lease_ns: SIM_LEASE_NS,
-        holder_boot_ns: c_ren_send,
-        reported_drift_ppm: SIM_DRIFT_PPM,
-        max_rtt_ns: 0u64,
-    )))
-    rooms[0].lease = Some(result.unwrap(lease_directory.holder_accept_grant(scale_holder(2),
-        c_ren_send, c_ren)))
+    let c_ren = result
+        .unwrap(lease_directory.sim_directory_renew(
+        mut dirs[0],
+        std.clock.boot_ns(clk_dir_repl),
+        lease_directory.RenewReq(
+            key: 0u64,
+            holder: scale_holder(2u64),
+            term: 2u64,
+            seq: 2u64,
+            lease_ns: SIM_LEASE_NS,
+            holder_boot_ns: c_ren_send,
+            reported_drift_ppm: SIM_DRIFT_PPM,
+            max_rtt_ns: 0u64,
+        ),
+    ))
+    rooms[0]
+        .lease = Some(result
+        .unwrap(lease_directory.holder_accept_grant(scale_holder(2), c_ren_send, c_ren)))
     dir_renews += 1u64
     // Advance past W (1500ms + 1050ms = 2550ms) and verify post-quarantine claim succeeds + out-of-bound drift refused!
     host.sleep_until(clk_world, 2600 * NS_PER_MS)
     let post_q_send = std.clock.boot_ns(clk_bad_drifter)
-    let _ = result.unwrap(lease_directory.sim_directory_claim(mut dirs[0], std.clock.boot_ns(
-        clk_dir_repl), lease_directory.ClaimReq(
-        key: 0u64,
-        holder: scale_holder(4u64),
-        expect_term: 2u64,
-        holder_boot_ns: post_q_send,
-        reported_drift_ppm: SIM_DRIFT_PPM,
-        payload: b"drifter-test",
-    )))
+    let _ = result
+        .unwrap(lease_directory.sim_directory_claim(
+        mut dirs[0],
+        std.clock.boot_ns(clk_dir_repl),
+        lease_directory.ClaimReq(
+            key: 0u64,
+            holder: scale_holder(4u64),
+            expect_term: 2u64,
+            holder_boot_ns: post_q_send,
+            reported_drift_ppm: SIM_DRIFT_PPM,
+            payload: b"drifter-test",
+        ),
+    ))
     dir_claims += 1u64
     host.sleep_until(clk_world, 3000 * NS_PER_MS)
-    let drift_check = lease_directory.sim_directory_renew(mut dirs[0], std.clock.boot_ns(
-        clk_dir_repl), lease_directory.RenewReq(
-        key: 0u64,
-        holder: scale_holder(4u64),
-        term: 3u64,
-        seq: 1u64,
-        lease_ns: SIM_LEASE_NS,
-        holder_boot_ns: std.clock.boot_ns(clk_bad_drifter),
-        reported_drift_ppm: SIM_DRIFT_PPM,
-        max_rtt_ns: 0u64,
-    ))
+    let drift_check = lease_directory.sim_directory_renew(
+        mut dirs[0],
+        std.clock.boot_ns(clk_dir_repl),
+        lease_directory.RenewReq(
+            key: 0u64,
+            holder: scale_holder(4u64),
+            term: 3u64,
+            seq: 1u64,
+            lease_ns: SIM_LEASE_NS,
+            holder_boot_ns: std.clock.boot_ns(clk_bad_drifter),
+            reported_drift_ppm: SIM_DRIFT_PPM,
+            max_rtt_ns: 0u64,
+        ),
+    )
     if let Error(DriftExceeded(_, _)) = drift_check {
         dir_drift_refusals += 1u64
     } else {
@@ -826,22 +1010,33 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
             let gen = places[p_idx].state.desired_generation + 1u64
             let _ = step_place(mut places[p_idx], DesiredEdit(tgt, gen), mut checks)
             let domain = (p_idx % NUM_ZONES) + 1u64
-            let acts_m = step_place(mut places[p_idx], RequestMove(tgt, 1u64, gen, domain),
-                mut checks)
+            let acts_m = step_place(
+                mut places[p_idx],
+                RequestMove(tgt, 1u64, gen, domain),
+                mut checks,
+            )
             let Some(auth) = find_claim_action(acts_m) else {
                 fail("scale_sim: steady-state move refused unexpectedly")
             }
-            map.insert(mut places[p_idx].reg.authorized_permits, auth.attempt.lo, option.unwrap(
-                auth.expect))
+            map.insert(
+                mut places[p_idx].reg.authorized_permits,
+                auth.attempt.lo,
+                option.unwrap(auth.expect),
+            )
             let h_new = result.unwrap(step_cas(mut places[p_idx], auth, mut checks))
             let acts_s = step_place(mut places[p_idx], HeadRead(h_new), mut checks)
-            if places[p_idx].state.incumbent_node != tgt || list.len(
-                places[p_idx].state.open_permits) != 0 {
+            if places[p_idx].state.incumbent_node != tgt
+                || list.len(places[p_idx].state.open_permits) != 0 {
                 fail("scale_sim: steady-state move failed to converge")
             }
             if round == 0 && p_idx < 8u64 {
-                record_sm1(mut capture, EvSettle(places[p_idx].place_id), acts_s, places[p_idx],
-                    mut sm1_count)
+                record_sm1(
+                    mut capture,
+                    EvSettle(places[p_idx].place_id),
+                    acts_s,
+                    places[p_idx],
+                    mut sm1_count,
+                )
             }
             moves_completed += 1u64
         }
@@ -857,17 +1052,23 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
         let nid = hosts[i].node_id
         if i % 2 == 0 {
             fleet_kernel.advisory.set_heartbeat(mut adv_a, nid, 100u64 + i)
-            fleet_kernel.advisory.set_route(mut adv_a, fleet_kernel.advisory.RouteEntry(
-                range_id: nid, generation: 2u64, owner_node: nid))
+            fleet_kernel.advisory.set_route(
+                mut adv_a,
+                fleet_kernel.advisory.RouteEntry(range_id: nid, generation: 2u64, owner_node: nid),
+            )
         } else {
             fleet_kernel.advisory.set_heartbeat(mut adv_b, nid, 105u64 + i)
-            fleet_kernel.advisory.set_route(mut adv_b, fleet_kernel.advisory.RouteEntry(
-                range_id: nid, generation: 3u64, owner_node: nid))
+            fleet_kernel.advisory.set_route(
+                mut adv_b,
+                fleet_kernel.advisory.RouteEntry(range_id: nid, generation: 3u64, owner_node: nid),
+            )
         }
     }
-    if !fleet_kernel.advisory.equal(fleet_kernel.advisory.merge(adv_a, adv_b),
-        fleet_kernel.advisory.merge(adv_b, adv_a)) || !fleet_kernel.advisory.equal(
-        fleet_kernel.advisory.merge(adv_a, adv_a), adv_a) {
+    if !fleet_kernel.advisory.equal(
+        fleet_kernel.advisory.merge(adv_a, adv_b),
+        fleet_kernel.advisory.merge(adv_b, adv_a),
+    )
+        || !fleet_kernel.advisory.equal(fleet_kernel.advisory.merge(adv_a, adv_a), adv_a) {
         fail("scale_sim invariant: K10 advisory lattice violation")
     }
     // ---- PHASE F: End-of-seed kernel invariants + Directory[K] invariants + SM1 trace verification ----
@@ -894,24 +1095,27 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     let mut itf = string.new()
     result.unwrap(std.sim.trace.itf(tape, mut itf, None))
     let mut lines: u64 = 0u64
-    string.each_line(ndjson, scoped fn(line: String) {
-        region r_nd {
-            let doc = result.unwrap(std.json.parse(r_nd, line))
-            let Some(seed_v) = std.json.pointer(doc, "/seed") else {
-                fail("scale_sim SM1 NDJSON missing /seed")
+    string.each_line(
+        ndjson,
+        scoped fn(line: String) {
+            region r_nd {
+                let doc = result.unwrap(std.json.parse(r_nd, line))
+                let Some(seed_v) = std.json.pointer(doc, "/seed") else {
+                    fail("scale_sim SM1 NDJSON missing /seed")
+                }
+                if std.json.as_u64(seed_v) != Some(cfg.seed) {
+                    fail("scale_sim SM1 NDJSON seed mismatch")
+                }
+                let Some(idx_v) = std.json.pointer(doc, "/index") else {
+                    fail("scale_sim SM1 NDJSON missing /index")
+                }
+                if std.json.as_u64(idx_v) != Some(lines) {
+                    fail("scale_sim SM1 NDJSON index mismatch")
+                }
             }
-            if std.json.as_u64(seed_v) != Some(cfg.seed) {
-                fail("scale_sim SM1 NDJSON seed mismatch")
-            }
-            let Some(idx_v) = std.json.pointer(doc, "/index") else {
-                fail("scale_sim SM1 NDJSON missing /index")
-            }
-            if std.json.as_u64(idx_v) != Some(lines) {
-                fail("scale_sim SM1 NDJSON index mismatch")
-            }
-        }
-        lines += 1u64
-    })
+            lines += 1u64
+        },
+    )
     if lines == 0 || lines != sm1_count {
         fail("scale_sim SM1 NDJSON row count mismatch")
     }

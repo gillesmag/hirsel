@@ -32,8 +32,12 @@ pub const NAME_SLOT: u64 = 32
 
 pub const CAPTURE_SCRATCH: u64 = 32768
 
-const BOOTSTRAP_FIXED: u64 = 2 * manifest.PAGE_MANIFEST_FILE_LIMIT + MANIFEST_DECODED + END_IMAGE +
-    types.FRAME_LIMIT + CAPTURE_PATH + CAPTURE_SCRATCH
+const BOOTSTRAP_FIXED: u64 = 2 * manifest.PAGE_MANIFEST_FILE_LIMIT
+    + MANIFEST_DECODED
+    + END_IMAGE
+    + types.FRAME_LIMIT
+    + CAPTURE_PATH
+    + CAPTURE_SCRATCH
 
 pub const BOOTSTRAP: u64 = BOOTSTRAP_FIXED + format.REPLAY_CHUNK_CHARGE
 
@@ -67,8 +71,12 @@ pub fn capture_mul(a: u64, b: u64) -> u64 {
 }
 
 pub fn capture_bootstrap(p: PreparedState) -> u64 {
-    2 * format.round8(list.len(p.raw)) + 2 * p.manifest.limits.meta + 4096 + END_IMAGE +
-        p.manifest.limits.frame + CAPTURE_PATH
+    2 * format.round8(list.len(p.raw))
+        + 2 * p.manifest.limits.meta
+        + 4096
+        + END_IMAGE
+        + p.manifest.limits.frame
+        + CAPTURE_PATH
 }
 
 pub fn capture_list_slots(p: PreparedState) -> u64 {
@@ -77,11 +85,14 @@ pub fn capture_list_slots(p: PreparedState) -> u64 {
 
 pub fn capture_bitmap_bytes(p: PreparedState) -> u64 {
     let stamp = p.manifest.next_stamp
-    stamp / 8 + (if stamp % 8 == 0 {
-        0u64
-    } else {
-        1u64
-    })
+    stamp / 8
+        + (
+            if stamp % 8 == 0 {
+                0u64
+            } else {
+                1u64
+            }
+        )
 }
 
 pub fn capture_branch_slots(limits: types.LimitsRep) -> u64 {
@@ -90,15 +101,22 @@ pub fn capture_branch_slots(limits: types.LimitsRep) -> u64 {
 
 pub fn capture_check_scratch(p: PreparedState) -> u64 {
     // A collections-map path can lead into a second page tree.
-    capture_bootstrap(p) + CAPTURE_PATH + CAPTURE_BRANCH * capture_branch_slots(p.manifest.limits) +
-        2 * format.REPLAY_CHUNK_CHARGE + CAPTURE_SCRATCH
+    capture_bootstrap(p)
+        + CAPTURE_PATH
+        + CAPTURE_BRANCH * capture_branch_slots(p.manifest.limits)
+        + 2 * format.REPLAY_CHUNK_CHARGE
+        + CAPTURE_SCRATCH
 }
 
 pub fn capture_check_need(p: PreparedState, copying: bool) -> u64 {
-    let tables = capture_add(capture_mul(CAPTURE_LIST_ROW, capture_list_slots(p)), 2 *
-        capture_bitmap_bytes(p))
-    let total = capture_add(capture_add(capture_check_scratch(p), tables),
-        capture_mul(SEG, list.len(p.segments)))
+    let tables = capture_add(
+        capture_mul(CAPTURE_LIST_ROW, capture_list_slots(p)),
+        2 * capture_bitmap_bytes(p),
+    )
+    let total = capture_add(
+        capture_add(capture_check_scratch(p), tables),
+        capture_mul(SEG, list.len(p.segments)),
+    )
     if copying {
         return capture_add(total, format.REPLAY_CHUNK_CHARGE)
     }
@@ -124,15 +142,19 @@ pub fn capture_same_manifest(d: Dir, raw: Bytes) -> Result[bool, types.Failure] 
     }
 }
 
-fn capture_measure_pages(mut packs: CapturePacks, page_record: manifest.PageManifest) -> Result[(
-    CaptureListCount, u64, u64), types.Failure] waits {
+fn capture_measure_pages(
+    mut packs: CapturePacks,
+    page_record: manifest.PageManifest,
+) -> Result[(CaptureListCount, u64, u64), types.Failure] waits {
     let lists = capture_lists(mut packs, page_record)?
     let (names, amount) = capture_count_catalog(mut packs, page_record.branches[0].roots.catalog)?
     Ok((lists, names, amount))
 }
 
-fn capture_measure(d: Dir, locked: Option[(Clock, u64)]) -> Result[CaptureSelection,
-    types.Failure] waits {
+fn capture_measure(
+    d: Dir,
+    locked: Option[(Clock, u64)],
+) -> Result[CaptureSelection, types.Failure] waits {
     let (take raw, id, take page_record) = read_only_manifest(d)?
     let mut packs = capture_packs(d, id, page_record, false, 0)
     let measured: Result[(CaptureListCount, u64, u64), types.Failure] = if let Some(_) = locked {
@@ -155,8 +177,15 @@ fn capture_measure(d: Dir, locked: Option[(Clock, u64)]) -> Result[CaptureSelect
     }
     let mut segment_count = 0u64
     let mut ignored: List[PreparedSegment] = list.new()
-    match capture_segment_walk(d, id, page_record.first_live, false, locked, mut segment_count,
-        mut ignored) {
+    match capture_segment_walk(
+        d,
+        id,
+        page_record.first_live,
+        false,
+        locked,
+        mut segment_count,
+        mut ignored,
+    ) {
         Ok(_) => (),
         Error(take problem) => {
             if !capture_same_manifest(d, raw)? {
@@ -165,15 +194,29 @@ fn capture_measure(d: Dir, locked: Option[(Clock, u64)]) -> Result[CaptureSelect
             return Error(take problem)
         },
     }
-    Ok(CaptureSelection(dir: d, raw: take raw, id: id, manifest: take page_record,
-        segments: segment_count, lists: lists, names: names, name_bytes: amount))
+    Ok(CaptureSelection(
+        dir: d,
+        raw: take raw,
+        id: id,
+        manifest: take page_record,
+        segments: segment_count,
+        lists: lists,
+        names: names,
+        name_bytes: amount,
+    ))
 }
 
 // In the measurement pass no handle survives an iteration. In the second
 // pass a successor supplies the preceding handle's exact end.
-fn capture_segment_walk(d: Dir, id: types.StoreKey, first: u64, hold: bool, locked: Option[(Clock,
-    u64)], mut segment_count: u64, mut segments: List[PreparedSegment]) -> Result[bool,
-    types.Failure] waits {
+fn capture_segment_walk(
+    d: Dir,
+    id: types.StoreKey,
+    first: u64,
+    hold: bool,
+    locked: Option[(Clock, u64)],
+    mut segment_count: u64,
+    mut segments: List[PreparedSegment],
+) -> Result[bool, types.Failure] waits {
     let mut seq = first
     // Unbounded: walks segment files until the first missing one.
     loop forever {
@@ -202,8 +245,8 @@ fn capture_segment_walk(d: Dir, id: types.StoreKey, first: u64, hold: bool, lock
                 } else {
                     false
                 }
-                if successor || journal.capture_end(id, seq, journal.capture_end_image(d, seq)?)? !=
-                    None {
+                if successor
+                    || journal.capture_end(id, seq, journal.capture_end_image(d, seq)?)? != None {
                     return Error(Corrupt(take fault))
                 }
                 return Ok(true)
@@ -229,12 +272,23 @@ fn capture_segment_walk(d: Dir, id: types.StoreKey, first: u64, hold: bool, lock
     }
 }
 
-fn capture_segment_bounds(s: CaptureSelection, c: Clock, poll_ns: u64, mut segments: List[
-    PreparedSegment]) -> Result[bool, types.Failure] waits {
+fn capture_segment_bounds(
+    s: CaptureSelection,
+    c: Clock,
+    poll_ns: u64,
+    mut segments: List[PreparedSegment],
+) -> Result[bool, types.Failure] waits {
     let d = s.dir
     let mut segment_count = s.segments
-    if !capture_segment_walk(d, s.id, s.manifest.first_live, true, None, mut segment_count,
-        mut segments)? {
+    if !capture_segment_walk(
+        d,
+        s.id,
+        s.manifest.first_live,
+        true,
+        None,
+        mut segment_count,
+        mut segments,
+    )? {
         return Ok(false)
     }
     let n = list.len(segments)
@@ -269,11 +323,30 @@ fn capture_segment_bounds(s: CaptureSelection, c: Clock, poll_ns: u64, mut segme
         manifest.disk_io(host.sync(mut segments[tail].file))?
         let size = manifest.disk_io(host.stat_file(mut segments[tail].file))?.size
         let mut ignored = ()
-        let (end, _) = capture_scan_frames(mut segments[tail].file, s.id, seq, s.manifest.limits,
-            durable_end, size, true, SkipPayload, None, mut ignored, fn(mut _state: (),
-            _path: String, _at: u64, _kind: u16, _payload: Bytes) -> Result[(), types.Failure] {
-            Ok(())
-        })?
+        let (
+            end,
+            _,
+        ) = capture_scan_frames(
+            mut segments[tail].file,
+            s.id,
+            seq,
+            s.manifest.limits,
+            durable_end,
+            size,
+            true,
+            SkipPayload,
+            None,
+            mut ignored,
+            fn(
+                mut _state: (),
+                _path: String,
+                _at: u64,
+                _kind: u16,
+                _payload: Bytes,
+            ) -> Result[(), types.Failure] {
+                Ok(())
+            },
+        )?
         manifest.disk_io(host.unlock(mut segments[tail].file))?
         end
     } else {
@@ -287,14 +360,22 @@ pub fn prepare_live(d: Dir, c: Clock, poll_ns: u64) -> Result[PreparedState, typ
     prepare_capture(d, c, poll_ns, true, None)
 }
 
-pub fn prepare_locked(c: Clock, poll_ns: u64, take held: CaptureLock) -> Result[PreparedState,
-    types.Failure] waits {
+pub fn prepare_locked(
+    c: Clock,
+    poll_ns: u64,
+    take held: CaptureLock,
+) -> Result[PreparedState, types.Failure] waits {
     let CaptureLock(dir, file: take locked) = take held
     prepare_capture(dir, c, poll_ns, false, Some(take locked))
 }
 
-fn prepare_capture(d: Dir, c: Clock, poll_ns: u64, live: bool, take lock: Option[HostFile]) ->
-    Result[PreparedState, types.Failure] waits {
+fn prepare_capture(
+    d: Dir,
+    c: Clock,
+    poll_ns: u64,
+    live: bool,
+    take lock: Option[HostFile],
+) -> Result[PreparedState, types.Failure] waits {
     let locked: Option[(Clock, u64)] = if live {
         None
     } else {
@@ -302,25 +383,32 @@ fn prepare_capture(d: Dir, c: Clock, poll_ns: u64, live: bool, take lock: Option
     }
     // Unbounded: remeasures while the MANIFEST changes under capture.
     loop forever {
-        let selection = types.capacity(bound bytes BOOTSTRAP {
-            capture_measure(d, locked)
-        })?
+        let selection = types.capacity(
+            bound bytes BOOTSTRAP {
+                capture_measure(d, locked)
+            },
+        )?
         let s = match take selection {
             Ok(take found) => take found,
             Error(Changed(file)) if file == "MANIFEST" => continue,
             Error(take problem) => return Error(take problem),
         }
-        let mut segments: List[PreparedSegment] = types.capacity(bound bytes capture_mul(SEG,
-            s.segments) {
-            list.with_capacity(s.segments)
-        })?
-        let selected = types.capacity(bound bytes BOOTSTRAP {
-            if live {
-                capture_segment_bounds(s, c, poll_ns, mut segments)
-            } else {
-                capture_locked_bounds(s, c, poll_ns, mut segments)
-            }
-        })?
+        let mut segments: List[
+            PreparedSegment,
+        ] = types.capacity(
+            bound bytes capture_mul(SEG, s.segments) {
+                list.with_capacity(s.segments)
+            },
+        )?
+        let selected = types.capacity(
+            bound bytes BOOTSTRAP {
+                if live {
+                    capture_segment_bounds(s, c, poll_ns, mut segments)
+                } else {
+                    capture_locked_bounds(s, c, poll_ns, mut segments)
+                }
+            },
+        )?
         let stable = match take selected {
             Ok(stable) => stable,
             Error(take problem) => {
@@ -333,21 +421,48 @@ fn prepare_capture(d: Dir, c: Clock, poll_ns: u64, live: bool, take lock: Option
         if !stable {
             continue
         }
-        let CaptureSelection(dir: dir, raw: take raw, id: id, manifest: take manifest, lists: lists,
-            names: names, name_bytes: amount, ..) = take s
-        return Ok(PreparedState(dir: dir, raw: take raw, id: id, manifest: take manifest,
-            segments: take segments, lists: lists, names: names, name_bytes: amount,
-            lock: take lock))
+        let CaptureSelection(
+            dir: dir,
+            raw: take raw,
+            id: id,
+            manifest: take manifest,
+            lists: lists,
+            names: names,
+            name_bytes: amount,
+            ..,
+        ) = take s
+        return Ok(PreparedState(
+            dir: dir,
+            raw: take raw,
+            id: id,
+            manifest: take manifest,
+            segments: take segments,
+            lists: lists,
+            names: names,
+            name_bytes: amount,
+            lock: take lock,
+        ))
     }
 }
 
 // The caller owns LOCK. Every selected segment was fenced and synced before
 // its HEADER supplied a predecessor bound or its own tail was examined.
-fn capture_locked_bounds(s: CaptureSelection, c: Clock, poll_ns: u64, mut segments: List[
-    PreparedSegment]) -> Result[bool, types.Failure] waits {
+fn capture_locked_bounds(
+    s: CaptureSelection,
+    c: Clock,
+    poll_ns: u64,
+    mut segments: List[PreparedSegment],
+) -> Result[bool, types.Failure] waits {
     let mut segment_count = s.segments
-    if !capture_segment_walk(s.dir, s.id, s.manifest.first_live, true, Some((c, poll_ns)),
-        mut segment_count, mut segments)? {
+    if !capture_segment_walk(
+        s.dir,
+        s.id,
+        s.manifest.first_live,
+        true,
+        Some((c, poll_ns)),
+        mut segment_count,
+        mut segments,
+    )? {
         return Error(format.disk_fault("MANIFEST", 72, Malformed))
     }
     manifest.disk_io(host.sync_dir(s.dir))?
@@ -363,11 +478,30 @@ fn capture_locked_bounds(s: CaptureSelection, c: Clock, poll_ns: u64, mut segmen
     }
     let size = manifest.disk_io(host.stat_file(mut segments[tail].file))?.size
     let mut ignored = ()
-    let (end, _) = capture_scan_frames(mut segments[tail].file, s.id, seq, s.manifest.limits,
-        durable_end, size, true, SkipPayload, None, mut ignored, fn(mut _state: (), _path: String,
-        _at: u64, _kind: u16, _payload: Bytes) -> Result[(), types.Failure] {
-        Ok(())
-    })?
+    let (
+        end,
+        _,
+    ) = capture_scan_frames(
+        mut segments[tail].file,
+        s.id,
+        seq,
+        s.manifest.limits,
+        durable_end,
+        size,
+        true,
+        SkipPayload,
+        None,
+        mut ignored,
+        fn(
+            mut _state: (),
+            _path: String,
+            _at: u64,
+            _kind: u16,
+            _payload: Bytes,
+        ) -> Result[(), types.Failure] {
+            Ok(())
+        },
+    )?
     segments[tail].end = end
     Ok(true)
 }
@@ -420,13 +554,31 @@ pub fn prepared_terminal(p: PreparedState) -> Option[(u64, u64)] {
     Some((terminal.seq, terminal.end))
 }
 
-pub fn scan_prepared_segment[S](mut p: PreparedState, slot: u64, keep: CapturePayload, mut state: S,
-    consume: scoped[view] fn(mut S, String, u64, u16, Bytes) -> Result[(), types.Failure] waits) ->
-    Result[(u64, u64), types.Failure] waits {
+pub fn scan_prepared_segment[S](
+    mut p: PreparedState,
+    slot: u64,
+    keep: CapturePayload,
+    mut state: S,
+    consume: scoped[view] fn(mut S, String, u64, u16, Bytes) -> Result[(), types.Failure] waits,
+) -> Result[(u64, u64), types.Failure] waits {
     let seq = p.segments[slot].seq
     let limit = p.segments[slot].end
     let start = p.segments[slot].start
-    let (end, frames) = capture_scan_frames(mut p.segments[slot].file, p.id, seq, p.manifest.limits,
-        limit, limit, false, keep, None, mut state, consume)?
+    let (
+        end,
+        frames,
+    ) = capture_scan_frames(
+        mut p.segments[slot].file,
+        p.id,
+        seq,
+        p.manifest.limits,
+        limit,
+        limit,
+        false,
+        keep,
+        None,
+        mut state,
+        consume,
+    )?
     Ok((end - start, frames))
 }

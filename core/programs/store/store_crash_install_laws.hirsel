@@ -59,8 +59,12 @@ fn declare_after(mut db: Db, mode: Mode) -> Result[Table[u64, u64], Error] waits
 }
 
 @test
-fn test_crash_install_expired_cutover(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    DeployError] waits {
+fn test_crash_install_expired_cutover(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
     let directory = disk_test_directory(d)
     deploy_result(crash_install_init(directory, c, r, tasks))?
     let mut db = deploy_result(open_funded(tasks, directory, c, r, disk_crash_options("install")))?
@@ -69,10 +73,17 @@ fn test_crash_install_expired_cutover(d: Dir, c: Clock, r: Random, tasks: Tasks)
     let digest = crash_import(mut db, scratch, c, tasks, attempt, 66, 16781392)?
     let request = Cutover(attempt: take attempt, digest: digest, deadline: 0)
     let description = install_fixture_bytes(32, 65)
-    match perform_cutover(mut db, request, 1, description, std.codec.of_bytes(),
-        install_target_value, scoped fn() -> bool {
-        true
-    }) {
+    match perform_cutover(
+        mut db,
+        request,
+        1,
+        description,
+        std.codec.of_bytes(),
+        install_target_value,
+        scoped fn() -> bool {
+            true
+        },
+    ) {
         Error(Expired) => (),
         _ => fail("the prepared cutover did not refuse the expired deadline"),
     }

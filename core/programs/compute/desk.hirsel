@@ -90,7 +90,10 @@ pub type State[H: key + shareable, R: key + shareable]: codec {
     refreshed: u64
 }
 
-pub type Event[H: key + shareable, R: key + shareable]: codec + send =
+pub type Event[
+    H: key + shareable,
+    R: key + shareable,
+]: codec + send =
     Attach(H, R, u64)
     | Assume(H, R, u64, u64)
     | WorkerDown(H, u64)
@@ -104,19 +107,19 @@ pub type Event[H: key + shareable, R: key + shareable]: codec + send =
     | Disconnect(u64)
     | BoundExhausted
 
-pub type Action[H: key + shareable, R: key + shareable]: codec + send =
+pub type Action[
+    H: key + shareable,
+    R: key + shareable,
+]: codec + send =
     Grant(Ask, protocol.Credit[H, R])
     | Abandon(protocol.Credit[H, R])
     | NoCredit(u64)
     | NoRight(u64, u64)
     | Refused(protocol.Refusal)
 
-pub type Key[H: key + shareable]: codec + send =
-    Desk
-    | Host(H)
-    | Slot(H, u64)
-    | ConnectionKey(u64)
-    | ClassKey(u64)
+pub type Key[
+    H: key + shareable,
+]: codec + send = Desk | Host(H) | Slot(H, u64) | ConnectionKey(u64) | ClassKey(u64)
 
 pub fn keys[H: key + shareable, R: key + shareable](ev: Event[H, R]) -> List[Key[H]] {
     let mut out: List[Key[H]] = list.new()
@@ -184,11 +187,24 @@ pub fn init[H: key + shareable, R: key + shareable](take config: Config) -> Stat
     }
     let slots = config.workers * config.slots_per_worker
     let entries: List[Option[Entry[H, R]]] = list.with_capacity(slots)
-    State(config: take config, workers: map.new(), entries: take entries, ready: map.new(),
-        connections: map.new(), last_connection: 0, outstanding: take outstanding,
-        pending: map.new(), waiting_count: 0, ready_count: take ready_count, scale: scale,
-        head_tags: map.new(), weights: take weights, demanders: map.new(), dirty: map.new(),
-        refreshed: 0)
+    State(
+        config: take config,
+        workers: map.new(),
+        entries: take entries,
+        ready: map.new(),
+        connections: map.new(),
+        last_connection: 0,
+        outstanding: take outstanding,
+        pending: map.new(),
+        waiting_count: 0,
+        ready_count: take ready_count,
+        scale: scale,
+        head_tags: map.new(),
+        weights: take weights,
+        demanders: map.new(),
+        dirty: map.new(),
+        refreshed: 0,
+    )
 }
 
 fn touch[H: key + shareable, R: key + shareable](mut s: State[H, R], principal: u64) {
@@ -206,8 +222,12 @@ fn touch_asks[H: key + shareable, R: key + shareable](mut s: State[H, R], conn: 
     }
 }
 
-fn set_demander[H: key + shareable, R: key + shareable](mut s: State[H, R], bucket: (u64, u64),
-    connection: u64, positive: bool) {
+fn set_demander[H: key + shareable, R: key + shareable](
+    mut s: State[H, R],
+    bucket: (u64, u64),
+    connection: u64,
+    positive: bool,
+) {
     let mut held: Map[u64, ()] = match map.remove(mut s.demanders, bucket) {
         Some(old) => take old,
         None => map.new(),
@@ -242,8 +262,11 @@ fn grant_count(counts: Map[u64, u64], principal: u64) -> u64 noalloc {
     }
 }
 
-fn retire[H: key + shareable, R: key + shareable](mut s: State[H, R], id: u64, mut entry: Entry[H,
-    R]) {
+fn retire[H: key + shareable, R: key + shareable](
+    mut s: State[H, R],
+    id: u64,
+    mut entry: Entry[H, R],
+) {
     for position in entry.positions {
         let pid = position.principal
         let pos = position.index
@@ -287,11 +310,18 @@ fn retire[H: key + shareable, R: key + shareable](mut s: State[H, R], id: u64, m
     }
 }
 
-fn same_stream[H: key + shareable, R: key + shareable](s: State[H, R], credit: protocol.Credit[H,
-    R], stream: u64) -> bool noalloc {
+fn same_stream[H: key + shareable, R: key + shareable](
+    s: State[H, R],
+    credit: protocol.Credit[H, R],
+    stream: u64,
+) -> bool noalloc {
     if let Some(worker) = map.get(s.workers, credit.host) {
-        return credit.desk_session == s.config.session && worker.live && worker.stream == stream &&
-            worker.run == credit.run && worker.epoch == credit.owner_epoch && worker.epoch != 0
+        return credit.desk_session == s.config.session
+            && worker.live
+            && worker.stream == stream
+            && worker.run == credit.run
+            && worker.epoch == credit.owner_epoch
+            && worker.epoch != 0
     }
     false
 }
@@ -305,8 +335,11 @@ fn includes_principal(positions: List[Position], principal: u64) -> bool noalloc
     false
 }
 
-fn entry_index[H: key + shareable, R: key + shareable](s: State[H, R], host: H, slot: u64) ->
-    Option[u64] noalloc {
+fn entry_index[H: key + shareable, R: key + shareable](
+    s: State[H, R],
+    host: H,
+    slot: u64,
+) -> Option[u64] noalloc {
     if slot < s.config.slots_per_worker {
         if let Some(worker) = map.get(s.workers, host) {
             return Some(worker.first_slot + slot)
@@ -315,8 +348,13 @@ fn entry_index[H: key + shareable, R: key + shareable](s: State[H, R], host: H, 
     None
 }
 
-fn update_offer[H: key + shareable, R: key + shareable](mut s: State[H, R],
-    take credit: protocol.Credit[H, R], stream: u64, class_id: u64, principals: List[u64]) {
+fn update_offer[H: key + shareable, R: key + shareable](
+    mut s: State[H, R],
+    take credit: protocol.Credit[H, R],
+    stream: u64,
+    class_id: u64,
+    principals: List[u64],
+) {
     if !same_stream(s, credit, stream) || class_id >= s.config.classes {
         return
     }
@@ -347,12 +385,23 @@ fn update_offer[H: key + shareable, R: key + shareable](mut s: State[H, R],
         }
     }
     s.ready_count[class_id] += 1
-    s.entries[id] = Some(Entry(credit: take credit, stream: stream, class_id: class_id,
-        positions: take positions, available: true, granted: None))
+    s.entries[
+        id
+    ] = Some(Entry(
+        credit: take credit,
+        stream: stream,
+        class_id: class_id,
+        positions: take positions,
+        available: true,
+        granted: None,
+    ))
 }
 
-fn withdraw[H: key + shareable, R: key + shareable](mut s: State[H, R], credit: protocol.Credit[H,
-    R], stream: u64) {
+fn withdraw[H: key + shareable, R: key + shareable](
+    mut s: State[H, R],
+    credit: protocol.Credit[H, R],
+    stream: u64,
+) {
     if !same_stream(s, credit, stream) {
         return
     }
@@ -368,12 +417,23 @@ fn withdraw[H: key + shareable, R: key + shareable](mut s: State[H, R], credit: 
         retire(mut s, id, mut entry)
     }
     // Keep the ordinal even when withdrawal beat the offer to the desk.
-    s.entries[id] = Some(Entry(credit: clone(credit), stream: stream, class_id: 0,
-        positions: list.new(), available: false, granted: None))
+    s.entries[
+        id
+    ] = Some(Entry(
+        credit: clone(credit),
+        stream: stream,
+        class_id: 0,
+        positions: list.new(),
+        available: false,
+        granted: None,
+    ))
 }
 
-fn detach[H: key + shareable, R: key + shareable](mut s: State[H, R], first_slot: u64,
-    mut out: List[Action[H, R]]) {
+fn detach[H: key + shareable, R: key + shareable](
+    mut s: State[H, R],
+    first_slot: u64,
+    mut out: List[Action[H, R]],
+) {
     for id in first_slot .. first_slot + s.config.slots_per_worker {
         if let Some(old) = list.set(mut s.entries, id, None) {
             let mut entry = take old
@@ -386,8 +446,12 @@ fn detach[H: key + shareable, R: key + shareable](mut s: State[H, R], first_slot
     }
 }
 
-fn set_demand[H: key + shareable, R: key + shareable](mut s: State[H, R], ask: Ask, cancel: bool,
-    mut out: List[Action[H, R]]) {
+fn set_demand[H: key + shareable, R: key + shareable](
+    mut s: State[H, R],
+    ask: Ask,
+    cancel: bool,
+    mut out: List[Action[H, R]],
+) {
     if ask.class_id >= s.config.classes || !map.contains(s.outstanding, ask.principal) {
         list.push(mut out, Refused(Denied))
         return
@@ -410,9 +474,9 @@ fn set_demand[H: key + shareable, R: key + shareable](mut s: State[H, R], ask: A
             }
         } else if ask.version > old.version {
             let waiting_left = s.waiting_count - old.count
-            let refused = ask.count > s.config.pending_per_connection - left || ask.count >
-                s.config.pending_per_principal - pending_left || ask.count > 18446744073709551615 -
-                waiting_left
+            let refused = ask.count > s.config.pending_per_connection - left
+                || ask.count > s.config.pending_per_principal - pending_left
+                || ask.count > 18446744073709551615 - waiting_left
             let count = if refused {
                 list.push(mut out, Refused((BoundExhausted : protocol.Refusal)))
                 0u64
@@ -439,8 +503,11 @@ fn set_demand[H: key + shareable, R: key + shareable](mut s: State[H, R], ask: A
     }
 }
 
-fn waiting[H: key + shareable, R: key + shareable](s: State[H, R], class_id: u64, principal: u64) ->
-    Option[Ask] noalloc {
+fn waiting[H: key + shareable, R: key + shareable](
+    s: State[H, R],
+    class_id: u64,
+    principal: u64,
+) -> Option[Ask] noalloc {
     let bucket = (class_id, principal)
     let granted: u64 = grant_count(s.outstanding, principal)
     if !map.contains(s.ready, bucket) || granted >= s.config.grants_per_principal {
@@ -462,8 +529,13 @@ fn waiting[H: key + shareable, R: key + shareable](s: State[H, R], class_id: u64
                 None => true,
             }
             if earlier {
-                choice = Some(Ask(connection: id, class_id: class_id, principal: principal,
-                    version: demand.version, count: 1))
+                choice = Some(Ask(
+                    connection: id,
+                    class_id: class_id,
+                    principal: principal,
+                    version: demand.version,
+                    count: 1,
+                ))
             }
         }
     }
@@ -497,8 +569,10 @@ fn grant[H: key + shareable, R: key + shareable](mut s: State[H, R], ask: Ask, i
     s.entries[id] = Some(take entry)
 }
 
-fn eligible[H: key + shareable, R: key + shareable](s: State[H, R], principal: u64) -> Option[
-    Ask] noalloc {
+fn eligible[H: key + shareable, R: key + shareable](
+    s: State[H, R],
+    principal: u64,
+) -> Option[Ask] noalloc {
     if grant_count(s.pending, principal) == 0 {
         return None
     }
@@ -540,13 +614,15 @@ fn update_tags[H: key + shareable, R: key + shareable](mut s: State[H, R]) {
     }
 }
 
-fn select_head[H: key + shareable, R: key + shareable](s: State[H, R]) -> Option[(Ask,
-    u64)] noalloc {
+fn select_head[H: key + shareable, R: key + shareable](
+    s: State[H, R],
+) -> Option[(Ask, u64)] noalloc {
     let mut best: Option[(Ask, u64)] = None
     for (principal, head) in s.head_tags {
         let earlier = match best {
-            Some((other, prior)) => head.tag < prior || (head.tag == prior && principal <
-                other.principal),
+            Some(
+                (other, prior),
+            ) => head.tag < prior || (head.tag == prior && principal < other.principal),
             None => true,
         }
         if earlier {
@@ -558,9 +634,13 @@ fn select_head[H: key + shareable, R: key + shareable](s: State[H, R]) -> Option
 
 /// Offer one grant to a nonblocking transport before charging demand or consuming the credit.
 /// None means the grant was not admitted; the offer and its fairness tag are unchanged.
-pub fn try_pop[H: key + shareable, R: key + shareable, T](mut s: State[H, R], class_id: u64,
-    principal: u64, mut transport: T, send: fn(mut T, Ask, protocol.Credit[H, R]) -> bool) ->
-    Option[Action[H, R]] {
+pub fn try_pop[H: key + shareable, R: key + shareable, T](
+    mut s: State[H, R],
+    class_id: u64,
+    principal: u64,
+    mut transport: T,
+    send: fn(mut T, Ask, protocol.Credit[H, R]) -> bool,
+) -> Option[Action[H, R]] {
     if let Some((ask, tag)) = select_head(s) {
         let id = grant_slot(s, ask)
         let credit: protocol.Credit[H, R] = {
@@ -583,16 +663,19 @@ pub fn try_pop[H: key + shareable, R: key + shareable, T](mut s: State[H, R], cl
         grant(mut s, ask, id)
         update_tags(mut s)
         Some(Grant(ask, take credit))
-    } else if class_id < list.len(s.ready_count) && s.ready_count[class_id] != 0 && !map.contains(
-        s.ready, (class_id, principal)) {
+    } else if class_id < list.len(s.ready_count)
+        && s.ready_count[class_id] != 0
+        && !map.contains(s.ready, (class_id, principal)) {
         Some(NoRight(class_id, principal))
     } else {
         Some(NoCredit(class_id))
     }
 }
 
-pub fn step[H: key + shareable, R: key + shareable](take state: State[H, R], take ev: Event[H,
-    R]) -> (State[H, R], List[Action[H, R]]) {
+pub fn step[H: key + shareable, R: key + shareable](
+    take state: State[H, R],
+    take ev: Event[H, R],
+) -> (State[H, R], List[Action[H, R]]) {
     let mut s = take state
     let mut out: List[Action[H, R]] = list.new()
     match take ev {
@@ -618,15 +701,25 @@ pub fn step[H: key + shareable, R: key + shareable](take state: State[H, R], tak
                     } else {
                         detach(mut s, first_slot, mut out)
                     }
-                    map.insert(mut s.workers, take host, Worker(stream: stream,
-                        first_slot: first_slot, run: take run, epoch: 0, live: true))
+                    map.insert(
+                        mut s.workers,
+                        take host,
+                        Worker(
+                            stream: stream,
+                            first_slot: first_slot,
+                            run: take run,
+                            epoch: 0,
+                            live: true,
+                        ),
+                    )
                 }
             }
         },
         Assume(host, run, stream, epoch) => {
             let changed: Option[u64] = match map.get(s.workers, host) {
-                Some(old) => if old.live && old.run == run && old.stream == stream && epoch >
-                    old.epoch {
+                Some(
+                    old,
+                ) => if old.live && old.run == run && old.stream == stream && epoch > old.epoch {
                     Some(old.first_slot)
                 } else {
                     None
@@ -635,8 +728,17 @@ pub fn step[H: key + shareable, R: key + shareable](take state: State[H, R], tak
             }
             if let Some(first_slot) = changed {
                 detach(mut s, first_slot, mut out)
-                map.insert(mut s.workers, take host, Worker(stream: stream, first_slot: first_slot,
-                    run: take run, epoch: epoch, live: true))
+                map.insert(
+                    mut s.workers,
+                    take host,
+                    Worker(
+                        stream: stream,
+                        first_slot: first_slot,
+                        run: take run,
+                        epoch: epoch,
+                        live: true,
+                    ),
+                )
             }
         },
         WorkerDown(host, stream) => {
@@ -655,13 +757,18 @@ pub fn step[H: key + shareable, R: key + shareable](take state: State[H, R], tak
                 map.insert(mut s.workers, take host, take row)
             }
         },
-        Offer(offer, stream) => update_offer(mut s, clone(offer.credit), stream, offer.class_id,
-            offer.principals),
+        Offer(
+            offer,
+            stream,
+        ) => update_offer(mut s, clone(offer.credit), stream, offer.class_id, offer.principals),
         Withdraw(credit, stream) => withdraw(mut s, credit, stream),
         Connect(conn) => {
             if conn > s.last_connection && map.len(s.connections) < s.config.connections {
-                map.insert(mut s.connections, conn, Connection(asks: map.new(), grants: map.new(),
-                    pending: 0))
+                map.insert(
+                    mut s.connections,
+                    conn,
+                    Connection(asks: map.new(), grants: map.new(), pending: 0),
+                )
                 s.last_connection = conn
             } else {
                 list.push(mut out, Refused((BoundExhausted : protocol.Refusal)))
@@ -671,10 +778,16 @@ pub fn step[H: key + shareable, R: key + shareable](take state: State[H, R], tak
         Cancel(ask) => set_demand(mut s, ask, true, mut out),
         Pop(class_id, principal) => {
             let mut local = ()
-            let action = option.unwrap(try_pop(mut s, class_id, principal, mut local, fn(mut _local,
-                _ask, _credit) {
-                true
-            }))
+            let action = option
+                .unwrap(try_pop(
+                mut s,
+                class_id,
+                principal,
+                mut local,
+                fn(mut _local, _ask, _credit) {
+                    true
+                },
+            ))
             list.push(mut out, take action)
             return (take s, take out)
         },

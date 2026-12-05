@@ -53,7 +53,7 @@ pkg fn next_quote_escape(b: Bytes, start: u64, end: u64) -> u64 noalloc {
 const ESCAPE_OFFSETS: Inline[u8, 256] = escape_offsets()
 
 fn escape_offsets() -> Inline[u8, 256] noalloc {
-    let mut offsets: Inline[u8, 256] =[255; 256]
+    let mut offsets: Inline[u8, 256] = [255; 256]
     for c in 0u8 .. 32 {
         offsets[c] = 14 + 6 * c
     }

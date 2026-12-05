@@ -95,10 +95,12 @@ fn compression_example() -> bool {
     let Ok(a) = dns.decode(compression_message()) else {
         return false
     }
-    list.len(a.records) == 4 && text_of(a.records[0].owner) == "f.isi.arpa" && text_of(
-        a.records[1].owner) == "foo.f.isi.arpa" && text_of(a.records[2].owner) == "arpa" && text_of(
-        a.records[3].owner) == "." && a.records[1].owner == result.unwrap(dns.name(
-        "FOO.F.ISI.ARPA."))
+    list.len(a.records) == 4
+        && text_of(a.records[0].owner) == "f.isi.arpa"
+        && text_of(a.records[1].owner) == "foo.f.isi.arpa"
+        && text_of(a.records[2].owner) == "arpa"
+        && text_of(a.records[3].owner) == "."
+        && a.records[1].owner == result.unwrap(dns.name("FOO.F.ISI.ARPA."))
 }
 
 fn compression_message() -> Bytes {
@@ -127,8 +129,15 @@ fn compression_message() -> Bytes {
 // 8c527904 = 140.82.121.4, 010b = 267.
 // expect: run captured_resolver_answers() = true
 fn captured_resolver_answers() -> bool {
-    let Ok(a) = doh.check(200, Some(b"application/dns-message"), github_capture(), result.unwrap(
-        dns.name("www.github.com")), A) else {
+    let Ok(
+        a,
+    ) = doh.check(
+        200,
+        Some(b"application/dns-message"),
+        github_capture(),
+        result.unwrap(dns.name("www.github.com")),
+        A,
+    ) else {
         return false
     }
     if list.len(a.records) != 2 || a.rcode != NoError || a.authenticated || a.truncated {
@@ -142,14 +151,25 @@ fn captured_resolver_answers() -> bool {
         A(v) => v == 0x8c527904u32,
         _ => false,
     }
-    if !cname || !address || a.records[0].ttl != 3482 || a.records[1].ttl != 3 || text_of(
-        a.records[1].owner) != "github.com" {
+    if !cname
+        || !address
+        || a.records[0].ttl != 3482
+        || a.records[1].ttl != 3
+        || text_of(a.records[1].owner) != "github.com" {
         return false
     }
     let example = unhex(
-        b"000081800001000200000000076578616d706c6503636f6d0000100001c00c001000010000010b000c0b763d73706631202d616c6cc00c001000010000010b0021205f6b326e31793476773371746234736b6478396537647874393771726d6d7139")
-    let Ok(t) = doh.check(200, Some(b"application/dns-message"), example, result.unwrap(dns.name(
-        "example.com")), Txt) else {
+        b"000081800001000200000000076578616d706c6503636f6d0000100001c00c001000010000010b000c0b763d73706631202d616c6cc00c001000010000010b0021205f6b326e31793476773371746234736b6478396537647874393771726d6d7139",
+    )
+    let Ok(
+        t,
+    ) = doh.check(
+        200,
+        Some(b"application/dns-message"),
+        example,
+        result.unwrap(dns.name("example.com")),
+        Txt,
+    ) else {
         return false
     }
     if list.len(t.records) != 2 || t.records[0].ttl != 267 {
@@ -168,7 +188,8 @@ fn captured_resolver_answers() -> bool {
 
 fn github_capture() -> Bytes {
     unhex(
-        b"000081800001000200000000037777770667697468756203636f6d0000010001c00c0005000100000d9a0002c010c010000100010000000300048c527904")
+        b"000081800001000200000000037777770667697468756203636f6d0000010001c00c0005000100000d9a0002c010c010000100010000000300048c527904",
+    )
 }
 
 // DN2. Character-strings come back exactly; a length past RDATA, or a byte
@@ -190,9 +211,11 @@ fn txt_strings_exact() -> bool {
     list.append(mut long, long_text)
     let mut full: List[Bytes] = list.new()
     list.push(mut full, take long_text)
-    txt_strings(txt_answer(unhex(b"03616263")), one) && txt_strings(txt_answer(unhex(
-        b"016100026263")), three) && txt_strings(txt_answer(long), full) && refuses(txt_answer(
-        unhex(b"056162")), RecordLength) && refuses(txt_answer(unhex(b"016102")), RecordLength)
+    txt_strings(txt_answer(unhex(b"03616263")), one)
+        && txt_strings(txt_answer(unhex(b"016100026263")), three)
+        && txt_strings(txt_answer(long), full)
+        && refuses(txt_answer(unhex(b"056162")), RecordLength)
+        && refuses(txt_answer(unhex(b"016102")), RecordLength)
 }
 
 // A root CNAME question, then a skipped type-99 answer at 17 whose RDATA
@@ -221,10 +244,11 @@ fn pointer_safety() -> bool {
         list.push(mut chain, int.truncate(0xc0 | (target >> 8)))
         list.push(mut chain, int.truncate(target))
     }
-    refuses(response(0, b"c00c", b"0005", list.new()), Pointer) && refuses(response(0, b"c00ec00c",
-        b"0005", list.new()), Pointer) && refuses(response(0, b"c0ff", b"0005", list.new()),
-        Pointer) && refuses(two_records(chain, unhex(b"c118")), PointerLimit) && decodes(
-        two_records(chain, unhex(b"c116")))
+    refuses(response(0, b"c00c", b"0005", list.new()), Pointer)
+        && refuses(response(0, b"c00ec00c", b"0005", list.new()), Pointer)
+        && refuses(response(0, b"c0ff", b"0005", list.new()), Pointer)
+        && refuses(two_records(chain, unhex(b"c118")), PointerLimit)
+        && decodes(two_records(chain, unhex(b"c116")))
 }
 
 fn labels(count: u64, size: u64) -> Bytes {
@@ -250,9 +274,10 @@ fn size_limits() -> bool {
     list.append(mut over, unhex(b"c01c"))
     let mut exact = labels(1, 61)
     list.append(mut exact, unhex(b"c01c"))
-    refuses(two_records(three, over), NameLength) && decodes(two_records(three, exact)) && refuses(
-        response(0, b"40", b"", list.new()), Label) && refuses(response(0, b"80", b"", list.new()),
-        Label)
+    refuses(two_records(three, over), NameLength)
+        && decodes(two_records(three, exact))
+        && refuses(response(0, b"40", b"", list.new()), Label)
+        && refuses(response(0, b"80", b"", list.new()), Label)
 }
 
 // DN5. The RFC 8484 section 4.1.1 example query, appended after a byte
@@ -261,8 +286,10 @@ fn size_limits() -> bool {
 fn query_bytes() -> bool {
     let mut out = b"\x07"
     let n = dns.encode_query(result.unwrap(dns.name("www.example.com")), A, 0u16, None, mut out)
-    n == 33 && out[0] == 7 && list.slice(out, 1, list.len(out)) == unhex(
-        b"00000100000100000000000003777777076578616d706c6503636f6d0000010001")
+    n == 33
+        && out[0] == 7
+        && list.slice(out, 1, list.len(out))
+            == unhex(b"00000100000100000000000003777777076578616d706c6503636f6d0000010001")
 }
 
 fn only(high: Bytes, low: Bytes, ad: bool, tc: bool, code: dns.Rcode) -> bool {
@@ -283,11 +310,16 @@ fn only(high: Bytes, low: Bytes, ad: bool, tc: bool, code: dns.Rcode) -> bool {
 // is read as AD or TC.
 // expect: run flags_and_codes() = true
 fn flags_and_codes() -> bool {
-    only(b"80", b"00", false, false, NoError) && only(b"82", b"00", false, true, NoError) && only(
-        b"80", b"20", true, false, NoError) && only(b"80", b"01", false, false, FormErr) && only(
-        b"80", b"02", false, false, ServFail) && only(b"80", b"03", false, false, NxDomain) && only(
-        b"80", b"04", false, false, NotImp) && only(b"80", b"05", false, false, Refused) && only(
-        b"80", b"09", false, false, Other(9u16)) && only(b"85", b"9f", false, false, Other(15u16))
+    only(b"80", b"00", false, false, NoError)
+        && only(b"82", b"00", false, true, NoError)
+        && only(b"80", b"20", true, false, NoError)
+        && only(b"80", b"01", false, false, FormErr)
+        && only(b"80", b"02", false, false, ServFail)
+        && only(b"80", b"03", false, false, NxDomain)
+        && only(b"80", b"04", false, false, NotImp)
+        && only(b"80", b"05", false, false, Refused)
+        && only(b"80", b"09", false, false, Other(9u16))
+        && only(b"85", b"9f", false, false, Other(15u16))
 }
 
 fn wrote(r: Result[u64, dns.Error], n: u64) -> bool {
@@ -328,41 +360,63 @@ fn mx_and_srv() -> bool {
     let Ok(m) = dns.decode(mx_capture()) else {
         return false
     }
-    if list.len(m.records) != 5 || m.kind != Mx || m.records[1].ttl != 1021 || text_of(
-        m.records[1].owner) != "gmail.com" {
+    if list.len(m.records) != 5
+        || m.kind != Mx
+        || m.records[1].ttl != 1021
+        || text_of(m.records[1].owner) != "gmail.com" {
         return false
     }
-    let exchanges = mx_is(m.records[0], 30, "alt3.gmail-smtp-in.l.google.com") && mx_is(
-        m.records[1], 5, "gmail-smtp-in.l.google.com") && mx_is(m.records[2], 20,
-        "alt2.gmail-smtp-in.l.google.com") && mx_is(m.records[3], 10,
-        "alt1.gmail-smtp-in.l.google.com") && mx_is(m.records[4], 40,
-        "alt4.gmail-smtp-in.l.google.com")
+    let exchanges = mx_is(m.records[0], 30, "alt3.gmail-smtp-in.l.google.com")
+        && mx_is(m.records[1], 5, "gmail-smtp-in.l.google.com")
+        && mx_is(m.records[2], 20, "alt2.gmail-smtp-in.l.google.com")
+        && mx_is(m.records[3], 10, "alt1.gmail-smtp-in.l.google.com")
+        && mx_is(m.records[4], 40, "alt4.gmail-smtp-in.l.google.com")
     let srv_rdata = unhex(b"0005000003e104696d617005676d61696c03636f6d00")
     let mut srv_message = unhex(
-        b"000081800001000100000000065f696d617073045f74637005676d61696c03636f6d0000210001c00c00210001000151800016")
+        b"000081800001000100000000065f696d617073045f74637005676d61696c03636f6d0000210001c00c00210001000151800016",
+    )
     list.append(mut srv_message, srv_rdata)
     let Ok(s) = dns.decode(srv_message) else {
         return false
     }
     let fields = match s.records[0].data {
-        Srv(priority: p, weight: w, port: port, target: t) => p == 5 && w == 0 && port == 993 &&
-            text_of(t) == "imap.gmail.com",
+        Srv(
+            priority: p,
+            weight: w,
+            port: port,
+            target: t,
+        ) => p == 5 && w == 0 && port == 993 && text_of(t) == "imap.gmail.com",
         _ => false,
     }
     let srv = list.len(s.records) == 1 && s.records[0].ttl == 86400 && s.payload == None && fields
     let mut mx_out = b"\x07"
-    let mx_n = dns.encode_rdata(Mx(preference: 10u16, exchange: result.unwrap(dns.name(
-        "mail.example.com"))), mut mx_out)
+    let mx_n = dns.encode_rdata(
+        Mx(preference: 10u16, exchange: result.unwrap(dns.name("mail.example.com"))),
+        mut mx_out,
+    )
     let mut srv_out: Bytes = list.new()
-    let srv_n = dns.encode_rdata(Srv(priority: 5u16, weight: 0u16, port: 993u16,
-        target: result.unwrap(dns.name("imap.gmail.com"))), mut srv_out)
-    exchanges && srv && wrote(mx_n, 20) && list.slice(mx_out, 1, list.len(mx_out)) == unhex(
-        b"000a046d61696c076578616d706c6503636f6d00") && wrote(srv_n, 22) && srv_out == srv_rdata
+    let srv_n = dns.encode_rdata(
+        Srv(
+            priority: 5u16,
+            weight: 0u16,
+            port: 993u16,
+            target: result.unwrap(dns.name("imap.gmail.com")),
+        ),
+        mut srv_out,
+    )
+    exchanges
+        && srv
+        && wrote(mx_n, 20)
+        && list.slice(mx_out, 1, list.len(mx_out))
+            == unhex(b"000a046d61696c076578616d706c6503636f6d00")
+        && wrote(srv_n, 22)
+        && srv_out == srv_rdata
 }
 
 fn mx_capture() -> Bytes {
     unhex(
-        b"12348180000100050000000105676d61696c03636f6d00000f0001c00c000f0001000003fd0020001e04616c74330d676d61696c2d736d74702d696e016c06676f6f676c65c012c00c000f0001000003fd00040005c02ec00c000f0001000003fd0009001404616c7432c02ec00c000f0001000003fd0009000a04616c7431c02ec00c000f0001000003fd0009002804616c7434c02e00002904d0000000000000")
+        b"12348180000100050000000105676d61696c03636f6d00000f0001c00c000f0001000003fd0020001e04616c74330d676d61696c2d736d74702d696e016c06676f6f676c65c012c00c000f0001000003fd00040005c02ec00c000f0001000003fd0009001404616c7432c02ec00c000f0001000003fd0009000a04616c7431c02ec00c000f0001000003fd0009002804616c7434c02e00002904d0000000000000",
+    )
 }
 
 // One answer after a root question of type `qtype`: owner the root, class IN,
@@ -397,13 +451,21 @@ fn host_names() -> bool {
     let mut srv_good = unhex(b"0005000003e1")
     list.append(mut srv_good, unhex(good))
     let mut out = b"\x07"
-    let mx_encode = not_host(dns.encode_rdata(Mx(preference: 10u16, exchange: dns.Name(wire: unhex(
-        bad))), mut out))
-    let srv_encode = not_host(dns.encode_rdata(Srv(priority: 5u16, weight: 0u16, port: 993u16,
-        target: dns.Name(wire: unhex(bad))), mut out))
-    refuses(one_answer(b"000f", mx_bad), Host) && decodes(one_answer(b"000f", mx_good)) && refuses(
-        one_answer(b"0021", srv_bad), Host) && decodes(one_answer(b"0021", srv_good)) &&
-        mx_encode && srv_encode && out == b"\x07"
+    let mx_encode = not_host(dns.encode_rdata(
+        Mx(preference: 10u16, exchange: dns.Name(wire: unhex(bad))),
+        mut out,
+    ))
+    let srv_encode = not_host(dns.encode_rdata(
+        Srv(priority: 5u16, weight: 0u16, port: 993u16, target: dns.Name(wire: unhex(bad))),
+        mut out,
+    ))
+    refuses(one_answer(b"000f", mx_bad), Host)
+        && decodes(one_answer(b"000f", mx_good))
+        && refuses(one_answer(b"0021", srv_bad), Host)
+        && decodes(one_answer(b"0021", srv_good))
+        && mx_encode
+        && srv_encode
+        && out == b"\x07"
 }
 
 // A root A question with header byte 3 `low`, `an` answer and `ar` additional
@@ -437,8 +499,13 @@ fn code_is(message: Bytes, code: dns.Rcode, payload: Option[u16]) -> bool {
 // expect: run edns() = true
 fn edns() -> bool {
     let mut q: Bytes = list.new()
-    let n = dns.encode_query(result.unwrap(dns.name("gmail.com")), Mx, 0x1234u16, Some(1232u16),
-        mut q)
+    let n = dns.encode_query(
+        result.unwrap(dns.name("gmail.com")),
+        Mx,
+        0x1234u16,
+        Some(1232u16),
+        mut q,
+    )
     let opt = b"0000291000010000000000"
     let mut two = unhex(opt)
     list.append(mut two, unhex(opt))
@@ -446,13 +513,18 @@ fn edns() -> bool {
         Ok(a) => a.payload == Some(1232u16) && a.rcode == NoError,
         Error(_) => false,
     }
-    n == 38 && q == unhex(
-        b"12340100000100000000000105676d61696c03636f6d00000f000100002904d0000000000000") &&
-        captured && code_is(counted(b"80", 0, 1, unhex(opt)), Other(16u16), Some(4096u16)) &&
-        code_is(counted(b"83", 0, 1, unhex(opt)), Other(19u16), Some(4096u16)) && code_is(counted(
-        b"83", 0, 0, list.new()), NxDomain, None) && refuses(counted(b"80", 0, 2, two), Opt) &&
-        refuses(counted(b"80", 1, 0, unhex(opt)), Opt) && refuses(counted(b"80", 0, 1, unhex(
-        b"01610000291000010000000000")), Opt)
+    n == 38
+        && q
+            == unhex(
+                b"12340100000100000000000105676d61696c03636f6d00000f000100002904d0000000000000",
+            )
+        && captured
+        && code_is(counted(b"80", 0, 1, unhex(opt)), Other(16u16), Some(4096u16))
+        && code_is(counted(b"83", 0, 1, unhex(opt)), Other(19u16), Some(4096u16))
+        && code_is(counted(b"83", 0, 0, list.new()), NxDomain, None)
+        && refuses(counted(b"80", 0, 2, two), Opt)
+        && refuses(counted(b"80", 1, 0, unhex(opt)), Opt)
+        && refuses(counted(b"80", 0, 1, unhex(b"01610000291000010000000000")), Opt)
 }
 
 // DH1. The RFC 8484 section 4.1.1 GET URL; a resolver with userinfo is
@@ -460,19 +532,30 @@ fn edns() -> bool {
 // expect: run request_url_example() = true
 fn request_url_example() -> bool {
     let mut out = string.new()
-    let Ok(n) = doh.request_url("https://dnsserver.example.net/dns-query", result.unwrap(dns.name(
-        "www.example.com")), A, mut out) else {
+    let Ok(
+        n,
+    ) = doh.request_url(
+        "https://dnsserver.example.net/dns-query",
+        result.unwrap(dns.name("www.example.com")),
+        A,
+        mut out,
+    ) else {
         return false
     }
     let mut refused = string.new()
-    let userinfo = match doh.request_url("https://u@dnsserver.example.net/dns-query", result.unwrap(
-        dns.name("www.example.com")), A, mut refused) {
+    let userinfo = match doh.request_url(
+        "https://u@dnsserver.example.net/dns-query",
+        result.unwrap(dns.name("www.example.com")),
+        A,
+        mut refused,
+    ) {
         Error(Resolver) => string.byte_len(refused) == 0,
         _ => false,
     }
-    out ==
-        "https://dnsserver.example.net/dns-query?dns=AAABAAABAAAAAAAAA3d3dwdleGFtcGxlA2NvbQAAAQAB" &&
-        n == string.byte_len(out) && userinfo
+    out
+        == "https://dnsserver.example.net/dns-query?dns=AAABAAABAAAAAAAAA3d3dwdleGFtcGxlA2NvbQAAAQAB"
+        && n == string.byte_len(out)
+        && userinfo
 }
 
 fn www() -> Bytes {
@@ -531,9 +614,9 @@ fn mismatch(body: Bytes) -> bool {
 // Mismatch.
 // expect: run answer_bound_to_question() = true
 fn answer_bound_to_question() -> bool {
-    mismatch(example_answer(b"0001", www(), b"0001")) && mismatch(example_answer(b"0000",
-        b"03777777076578616d706c65036e657400", b"0001")) && mismatch(example_answer(b"0000", www(),
-        b"001c"))
+    mismatch(example_answer(b"0001", www(), b"0001"))
+        && mismatch(example_answer(b"0000", b"03777777076578616d706c65036e657400", b"0001"))
+        && mismatch(example_answer(b"0000", www(), b"001c"))
 }
 
 fn refuses_text(text: String) -> bool {
@@ -587,10 +670,16 @@ fn name_text_bounds() -> bool {
     string.push(mut dotted, ".")
     let mut long_label = x_text(0, 0, 63)
     string.push(mut long_label, ".com")
-    wire_is(".", unhex(b"00")) && wire_is(long_label, longest) && refuses_text(x_text(1, 64, 3)) &&
-        wire_is(x_text(3, 63, 61), full) && wire_is(dotted, full) && refuses_text(x_text(3, 63,
-        62)) && refuses_text("a..b") && refuses_text("a\rb") && refuses_text("a\nb") &&
-        refuses_text("")
+    wire_is(".", unhex(b"00"))
+        && wire_is(long_label, longest)
+        && refuses_text(x_text(1, 64, 3))
+        && wire_is(x_text(3, 63, 61), full)
+        && wire_is(dotted, full)
+        && refuses_text(x_text(3, 63, 62))
+        && refuses_text("a..b")
+        && refuses_text("a\rb")
+        && refuses_text("a\nb")
+        && refuses_text("")
 }
 
 fn address_is(message: Bytes, high: u64, low: u64) -> bool {
@@ -620,19 +709,23 @@ fn record_framing() -> bool {
     let mut aaaa_long = unhex(aaaa)
     list.push(mut aaaa_long, 0u8)
     let cname = match dns.decode(one_answer(b"0005", unhex(b"00"))) {
-        Ok(a) => list.len(a.records) == 1 && match a.records[0].data {
-            Cname(target) => target.wire == unhex(b"00"),
-            _ => false,
-        },
+        Ok(a) => list.len(a.records) == 1
+            && match a.records[0].data {
+                Cname(target) => target.wire == unhex(b"00"),
+                _ => false,
+            },
         Error(_) => false,
     }
-    address_is(one_answer(b"0001", unhex(b"0a000001")), 0, 0x0a000001) && refuses(answers_of(2,
-        b"0001", unhex(b"0a000001")), Counts) && refuses(one_answer(b"0001", unhex(b"0a0000")),
-        RecordLength) && refuses(one_answer(b"0001", unhex(b"0a00000100")), RecordLength) &&
-        address_is(one_answer(b"001c", unhex(aaaa)), 0x20010db800000000, 1) && refuses(one_answer(
-        b"001c", unhex(b"20010db8")), RecordLength) && refuses(one_answer(b"001c", aaaa_long),
-        RecordLength) && cname && refuses(one_answer(b"0005", unhex(b"0000")), RecordLength) &&
-        refuses(one_answer(b"0005", unhex(b"0161")), RecordLength)
+    address_is(one_answer(b"0001", unhex(b"0a000001")), 0, 0x0a000001)
+        && refuses(answers_of(2, b"0001", unhex(b"0a000001")), Counts)
+        && refuses(one_answer(b"0001", unhex(b"0a0000")), RecordLength)
+        && refuses(one_answer(b"0001", unhex(b"0a00000100")), RecordLength)
+        && address_is(one_answer(b"001c", unhex(aaaa)), 0x20010db800000000, 1)
+        && refuses(one_answer(b"001c", unhex(b"20010db8")), RecordLength)
+        && refuses(one_answer(b"001c", aaaa_long), RecordLength)
+        && cname
+        && refuses(one_answer(b"0005", unhex(b"0000")), RecordLength)
+        && refuses(one_answer(b"0005", unhex(b"0161")), RecordLength)
 }
 
 fn edge_byte(mut s: prop.Source) -> u8 {
@@ -653,29 +746,32 @@ fn show_hex(m: Bytes, mut out: String) {
 // A captured or hand-built response cut at a random length, with up to 8
 // bytes overwritten and up to 16 appended, biased to 00, c0, ff, 3f and 40.
 fn mangled_messages() -> prop.Gen[Bytes] {
-    prop.make(fn(mut s: prop.Source) -> Bytes {
-        let seed = match prop.below(mut s, 4) {
-            0 => mx_capture(),
-            1 => github_capture(),
-            2 => compression_message(),
-            _ => one_answer(b"001c", unhex(b"20010db8000000000000000000000001")),
-        }
-        let cut = prop.below(mut s, list.len(seed) + 1)
-        let mut m: Bytes = list.with_capacity(cut + 16)
-        list.append(mut m, list.slice(seed, 0, cut))
-        let edits = prop.below(mut s, 9)
-        for _ in 0u64 .. edits {
-            if list.len(m) > 0 {
-                let at = prop.below(mut s, list.len(m))
-                m[at] = edge_byte(mut s)
+    prop.make(
+        fn(mut s: prop.Source) -> Bytes {
+            let seed = match prop.below(mut s, 4) {
+                0 => mx_capture(),
+                1 => github_capture(),
+                2 => compression_message(),
+                _ => one_answer(b"001c", unhex(b"20010db8000000000000000000000001")),
             }
-        }
-        let extra = prop.below(mut s, 17)
-        for _ in 0u64 .. extra {
-            list.push(mut m, edge_byte(mut s))
-        }
-        take m
-    }, show_hex)
+            let cut = prop.below(mut s, list.len(seed) + 1)
+            let mut m: Bytes = list.with_capacity(cut + 16)
+            list.append(mut m, list.slice(seed, 0, cut))
+            let edits = prop.below(mut s, 9)
+            for _ in 0u64 .. edits {
+                if list.len(m) > 0 {
+                    let at = prop.below(mut s, list.len(m))
+                    m[at] = edge_byte(mut s)
+                }
+            }
+            let extra = prop.below(mut s, 17)
+            for _ in 0u64 .. extra {
+                list.push(mut m, edge_byte(mut s))
+            }
+            take m
+        },
+        show_hex,
+    )
 }
 
 fn decode_total(m: Bytes) -> Result[(), String] {
@@ -752,51 +848,60 @@ fn push_byte(mut out: String, b: u8) {
 // One to five labels, half the time each 60 to 63 bytes so the wire form
 // lands either side of 255, with the wire form built here by hand.
 fn query_draws() -> prop.Gen[QueryDraw] {
-    prop.make(fn(mut s: prop.Source) -> QueryDraw {
-        let count = 1 + prop.below(mut s, 5)
-        let big = prop.weighted(mut s, 1, 2)
-        let mut text = string.new()
-        let mut lower = string.new()
-        let mut wire: Bytes = list.new()
-        for i in 0u64 .. count {
-            if i != 0 {
+    prop.make(
+        fn(mut s: prop.Source) -> QueryDraw {
+            let count = 1 + prop.below(mut s, 5)
+            let big = prop.weighted(mut s, 1, 2)
+            let mut text = string.new()
+            let mut lower = string.new()
+            let mut wire: Bytes = list.new()
+            for i in 0u64 .. count {
+                if i != 0 {
+                    string.push(mut text, ".")
+                    string.push(mut lower, ".")
+                }
+                let size = if big {
+                    63 - prop.below(mut s, 4)
+                } else {
+                    1 + prop.below(mut s, 63)
+                }
+                list.push(mut wire, int.truncate(size))
+                for _ in 0u64 .. size {
+                    let (b, low) = label_char(prop.below(mut s, 64))
+                    push_byte(mut text, b)
+                    push_byte(mut lower, low)
+                    list.push(mut wire, low)
+                }
+            }
+            list.push(mut wire, 0u8)
+            if prop.weighted(mut s, 1, 4) {
                 string.push(mut text, ".")
-                string.push(mut lower, ".")
             }
-            let size = if big {
-                63 - prop.below(mut s, 4)
+            let kind: dns.RrType = match prop.below(mut s, 6) {
+                0 => A,
+                1 => Aaaa,
+                2 => Cname,
+                3 => Txt,
+                4 => Mx,
+                _ => Srv,
+            }
+            let id: u16 = int.truncate(prop.word(mut s))
+            let opt_size: Option[u16] = if prop.weighted(mut s, 1, 2) {
+                Some(int.truncate(prop.word(mut s)))
             } else {
-                1 + prop.below(mut s, 63)
+                None
             }
-            list.push(mut wire, int.truncate(size))
-            for _ in 0u64 .. size {
-                let (b, low) = label_char(prop.below(mut s, 64))
-                push_byte(mut text, b)
-                push_byte(mut lower, low)
-                list.push(mut wire, low)
-            }
-        }
-        list.push(mut wire, 0u8)
-        if prop.weighted(mut s, 1, 4) {
-            string.push(mut text, ".")
-        }
-        let kind: dns.RrType = match prop.below(mut s, 6) {
-            0 => A,
-            1 => Aaaa,
-            2 => Cname,
-            3 => Txt,
-            4 => Mx,
-            _ => Srv,
-        }
-        let id: u16 = int.truncate(prop.word(mut s))
-        let opt_size: Option[u16] = if prop.weighted(mut s, 1, 2) {
-            Some(int.truncate(prop.word(mut s)))
-        } else {
-            None
-        }
-        QueryDraw(text: take text, lower: take lower, wire: take wire, kind: kind, id: id,
-            edns: opt_size)
-    }, show_query)
+            QueryDraw(
+                text: take text,
+                lower: take lower,
+                wire: take wire,
+                kind: kind,
+                id: id,
+                edns: opt_size,
+            )
+        },
+        show_query,
+    )
 }
 
 fn query_round_trip(d: QueryDraw) -> Result[(), String] {
@@ -830,8 +935,14 @@ fn query_round_trip(d: QueryDraw) -> Result[(), String] {
     let Ok(a) = dns.decode(q) else {
         return Error(string.from("the query with QR set did not decode"))
     }
-    if a.id != d.id || a.name != n || a.kind != d.kind || a.payload != d.edns || list.len(
-        a.records) != 0 || a.rcode != NoError || a.truncated || a.authenticated {
+    if a.id != d.id
+        || a.name != n
+        || a.kind != d.kind
+        || a.payload != d.edns
+        || list.len(a.records) != 0
+        || a.rcode != NoError
+        || a.truncated
+        || a.authenticated {
         return Error(string.from("decoded question differs from the query"))
     }
     Ok(())

@@ -40,15 +40,17 @@ fn push_item(mut full: List[Pair]) {
 fn item_refuses_before_growth() -> u64 {
     // Two 16-byte elements fill the 32-byte backing block. Only eight bytes
     // remain for item's first admission. Growth would request 4 * 16.
-    let result = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 40 {
-            let mut full: List[Pair] = list.with_capacity(2)
-            list.push(mut full, Pair(a: 3, b: 4))
-            list.push(mut full, Pair(a: 5, b: 6))
-            push_item(mut full)
-            0
-        }
-    })
+    let result = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 40 {
+                let mut full: List[Pair] = list.with_capacity(2)
+                list.push(mut full, Pair(a: 3, b: 4))
+                list.push(mut full, Pair(a: 5, b: 6))
+                push_item(mut full)
+                0
+            }
+        },
+    )
     match caught(take result) {
         Some(why) => why.requested * 100 + why.available,
         None => 0,
@@ -82,11 +84,14 @@ fn failed_cleanup() -> u64 {
 }
 
 fn replacement_value(fails: bool) -> Envelope {
-    let failure = new_part(2, if fails {
-        0
-    } else {
-        1
-    })
+    let failure = new_part(
+        2,
+        if fails {
+            0
+        } else {
+            1
+        },
+    )
     if fails {
         return Envelope(part: new_part(0, 1))
     }
@@ -106,9 +111,12 @@ type TwoParts {
 }
 
 fn leave_while_building() -> TwoParts {
-    TwoParts(first: new_part(3, 1), second: {
-        return TwoParts(first: new_part(4, 1), second: new_part(5, 1))
-    })
+    TwoParts(
+        first: new_part(3, 1),
+        second: {
+            return TwoParts(first: new_part(4, 1), second: new_part(5, 1))
+        },
+    )
 }
 
 fn nested_return() -> u64 {
@@ -170,8 +178,14 @@ fn result_writes_once(n: u64) -> u64 {
 fn spare_slot_writes_once(n: u64) -> u64 {
     let mut xs: List[Eight] = list.with_capacity(1)
     list.push(mut xs, eight(n))
-    xs[0].a + 2 * xs[0].b + 3 * xs[0].c + 4 * xs[0].d + 5 * xs[0].e + 6 * xs[0].f + 7 * xs[0].g +
-        8 * xs[0].h
+    xs[0].a
+        + 2 * xs[0].b
+        + 3 * xs[0].c
+        + 4 * xs[0].d
+        + 5 * xs[0].e
+        + 6 * xs[0].f
+        + 7 * xs[0].g
+        + 8 * xs[0].h
 }
 
 fn collection_order() -> u64 {
@@ -223,12 +237,16 @@ fn stepped(depth: u64) -> Option[Stepped] {
 // A bound isolate builds each layer of its nested Result in the place it returns into, so no
 // layer copies the 80-byte result between layers (unwrapping and rewrapping it at each layer
 // copied it three times).
-fn bounded(depth: u64, room: u64) -> Result[Result[Result[Option[Stepped], Causes], Capacity],
-    Capacity] {
+fn bounded(
+    depth: u64,
+    room: u64,
+) -> Result[Result[Result[Option[Stepped], Causes], Capacity], Capacity] {
     bound bytes room {
-        isolate(fn() -> Option[Stepped] {
-            stepped(depth)
-        })
+        isolate(
+            fn() -> Option[Stepped] {
+                stepped(depth)
+            },
+        )
     }
 }
 
@@ -248,21 +266,27 @@ fn read(ran: Result[Result[Result[Option[Stepped], Causes], Capacity], Capacity]
 // The isolate's 32-byte cause cell does not fit a 16-byte bound; an 8192-byte bound does not
 // fit the 4096 bytes around it.
 fn bounded_code(depth: u64, room: u64) -> u64 {
-    result.unwrap(bound bytes 4096 {
-        read(bounded(depth, room))
-    })
+    result.unwrap(
+        bound bytes 4096 {
+            read(bounded(depth, room))
+        },
+    )
 }
 
 // The same layers bound to a local, whose type the bound learns only from its body.
 fn local_code(depth: u64, room: u64) -> u64 {
-    result.unwrap(bound bytes 4096 {
-        let ran = bound bytes room {
-            isolate(fn() -> Option[Stepped] {
-                stepped(depth)
-            })
-        }
-        read(ran)
-    })
+    result.unwrap(
+        bound bytes 4096 {
+            let ran = bound bytes room {
+                isolate(
+                    fn() -> Option[Stepped] {
+                        stepped(depth)
+                    },
+                )
+            }
+            read(ran)
+        },
+    )
 }
 
 // The primary cause of a caught failure, when it is a refused admission.

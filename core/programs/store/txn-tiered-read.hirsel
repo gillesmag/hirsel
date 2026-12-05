@@ -1,12 +1,15 @@
-fn fetch_base[Event: inert + shareable + send](tx: TxState[Event], key: Bytes) -> Result[Option[
-    View[Bytes]], types.Failure] in tx {
+fn fetch_base[Event: inert + shareable + send](
+    tx: TxState[Event],
+    key: Bytes,
+) -> Result[Option[View[Bytes]], types.Failure] in tx {
     let held = tx_roots(tx)
     let tree = view held.collections
     if list.len(key) < 4 {
         return Ok(None)
     }
-    let Some((edge, descriptor)) = page_layout.collection_slot(tree.root, list.slice(key, 0,
-        4)) else {
+    let Some(
+        (edge, descriptor),
+    ) = page_layout.collection_slot(tree.root, list.slice(key, 0, 4)) else {
         return Ok(None)
     }
     let fields = pages.collection_descriptor(descriptor)
@@ -36,8 +39,9 @@ fn fetch_base[Event: inert + shareable + send](tx: TxState[Event], key: Bytes) -
         fail("page: cold child requires a resolver")
     }
     if let Some(bank) = tx.bank {
-        let Some((leaf, slot, _)) = head_directory.lookup(bank, root, list.word_be(key, 0),
-            inner) else {
+        let Some(
+            (leaf, slot, _),
+        ) = head_directory.lookup(bank, root, list.word_be(key, 0), inner) else {
             return Ok(None)
         }
         match page_inline.read_row(leaf, slot) {
@@ -57,15 +61,18 @@ fn fetch_base[Event: inert + shareable + send](tx: TxState[Event], key: Bytes) -
     Ok(page_layout.lookup(root, inner))
 }
 
-fn tx_page_row[Event: inert + shareable + send](tx: TxState[Event], key: Bytes) -> Result[Option[
-    View[Bytes]], types.Failure] in tx {
+fn tx_page_row[Event: inert + shareable + send](
+    tx: TxState[Event],
+    key: Bytes,
+) -> Result[Option[View[Bytes]], types.Failure] in tx {
     let held = tx_roots(tx)
     let tree = view held.collections
     if list.len(key) < 4 {
         return Ok(None)
     }
-    let Some((edge, descriptor)) = page_layout.collection_slot(tree.root, list.slice(key, 0,
-        4)) else {
+    let Some(
+        (edge, descriptor),
+    ) = page_layout.collection_slot(tree.root, list.slice(key, 0, 4)) else {
         return Ok(None)
     }
     let fields = pages.collection_descriptor(descriptor)
@@ -83,20 +90,28 @@ fn tx_page_row[Event: inert + shareable + send](tx: TxState[Event], key: Bytes) 
         }
     }
     if let Some(row) = pager.tiered_replayed_row(tree, key) {
-        return Ok(match row.now {
-            ReplayDirect(place) => {
-                let Some(attempt) = tx.attempt else {
-                    return Error(Missed)
-                }
-                pager.tiered_seek(attempt,
-                    SeekKey(types.copied(list.slice(key, 4, list.len(key)))?))
-                let resident = pager.tiered_pinned_blob(attempt, tx.pins, format.direct_ref(place))?
-                pager.tiered_seek(attempt, SeekOperation)
-                Some(view resident)
+        return Ok(
+            match row.now {
+                ReplayDirect(place) => {
+                    let Some(attempt) = tx.attempt else {
+                        return Error(Missed)
+                    }
+                    pager.tiered_seek(
+                        attempt,
+                        SeekKey(types.copied(list.slice(key, 4, list.len(key)))?),
+                    )
+                    let resident = pager.tiered_pinned_blob(
+                        attempt,
+                        tx.pins,
+                        format.direct_ref(place),
+                    )?
+                    pager.tiered_seek(attempt, SeekOperation)
+                    Some(view resident)
+                },
+                ReplayPut(value) => Some(view value),
+                ReplayAbsent => None,
             },
-            ReplayPut(value) => Some(view value),
-            ReplayAbsent => None,
-        })
+        )
     }
     // The call made its attempt record because its head has this collection.
     let Some(attempt) = tx.attempt else {
@@ -132,17 +147,21 @@ type TieredWrites {
     ids: u64
 }
 
-pub fn tx_tiered_snapshot[Event: inert + shareable + send](tx: TxState[Event]) -> std.omap.OMap[
-    Bytes, Option[Arc[Bytes]]] {
+pub fn tx_tiered_snapshot[Event: inert + shareable + send](
+    tx: TxState[Event],
+) -> std.omap.OMap[Bytes, Option[Arc[Bytes]]] {
     match view tx.tiered_writes {
         Some(held) => std.omap.snapshot(held.rows),
         None => std.omap.new(),
     }
 }
 
-fn save_table_op[Event: inert + shareable + send](mut tx: TxState[Event], take key: Bytes,
-    take value: Option[format.StagedValue], prior: Option[u32]) -> Result[(u64, Option[u64]),
-    types.Failure] {
+fn save_table_op[Event: inert + shareable + send](
+    mut tx: TxState[Event],
+    take key: Bytes,
+    take value: Option[format.StagedValue],
+    prior: Option[u32],
+) -> Result[(u64, Option[u64]), types.Failure] {
     if let Some(_) = tx.attempt {
         if read.tiered_staged_key(tx_roots(tx).collections, key) {
             if let Some(mut held) = tx.tiered_writes {
@@ -157,20 +176,28 @@ fn save_table_op[Event: inert + shareable + send](mut tx: TxState[Event], take k
     Ok(save_data_op(mut tx.ops, tx.below, false, mut tx.rows, take key, take value, prior))
 }
 
-pub fn tx_tiered_descriptor[Event: inert + shareable + send](tx: TxState[Event], collection: u32) ->
-    Result[bool, types.Failure] {
+pub fn tx_tiered_descriptor[Event: inert + shareable + send](
+    tx: TxState[Event],
+    collection: u32,
+) -> Result[bool, types.Failure] {
     if let None = tx.attempt {
         return Ok(false)
     }
-    let Some(descriptor) = page_layout.lookup(tx_roots(tx).collections.root,
-        catalog.prefix(collection)?) else {
+    let Some(
+        descriptor,
+    ) = page_layout.lookup(tx_roots(tx).collections.root, catalog.prefix(collection)?) else {
         return Ok(false)
     }
     Ok(pages.collection_descriptor(descriptor).residency == ResidentTiered)
 }
 
-pub fn tx_tiered_rows[Event: inert + shareable + send](tx: TxState[Event], collection: u32,
-    low: Bytes, high: Bytes, staged: bool) -> Result[Option[TxTieredRows], types.Failure] {
+pub fn tx_tiered_rows[Event: inert + shareable + send](
+    tx: TxState[Event],
+    collection: u32,
+    low: Bytes,
+    high: Bytes,
+    staged: bool,
+) -> Result[Option[TxTieredRows], types.Failure] {
     if !tx_tiered_descriptor(tx, collection)? {
         return Ok(None)
     }
@@ -179,14 +206,22 @@ pub fn tx_tiered_rows[Event: inert + shareable + send](tx: TxState[Event], colle
     } else {
         std.omap.new()
     }
-    Ok(Some(TxTieredRows(collection: collection, staged: take rows, from: types.copied(low)?,
-        to: types.copied(high)?)))
+    Ok(Some(TxTieredRows(
+        collection: collection,
+        staged: take rows,
+        from: types.copied(low)?,
+        to: types.copied(high)?,
+    )))
 }
 
 // The rows of a Tiered table in [low, high): the committed count by rank
 // difference over the replay overlay, then each staged op's change.
-pub fn tx_tiered_count[Event: inert + shareable + send](tx: TxState[Event], collection: u32,
-    low: Bytes, high: Bytes) -> Result[u64, types.Failure] {
+pub fn tx_tiered_count[Event: inert + shareable + send](
+    tx: TxState[Event],
+    collection: u32,
+    low: Bytes,
+    high: Bytes,
+) -> Result[u64, types.Failure] {
     let held = tx_roots(tx)
     let tree = view held.collections
     let id = catalog.prefix(collection)?
@@ -234,8 +269,11 @@ pub fn tx_tiered_count[Event: inert + shareable + send](tx: TxState[Event], coll
     }
     let staged = tx_tiered_snapshot(tx)
     let mut total = committed
-    let mut cursor = std.omap.range(staged, Included(types.copied(low)?),
-        Excluded(types.copied(high)?))
+    let mut cursor = std.omap.range(
+        staged,
+        Included(types.copied(low)?),
+        Excluded(types.copied(high)?),
+    )
     // Unbounded: walks a cursor until its rows run out.
     while let Some((key, value)) = std.omap.next(mut cursor) forever {
         let had = match tx_page_row(tx, key)? {
@@ -261,24 +299,35 @@ pub scoped type IndexTiered {
     staged: std.omap.OMap[Bytes, Option[Arc[Bytes]]],
 }
 
-fn tx_index_tiered[Event: inert + shareable + send](tx: TxState[Event]) -> Result[Option[
-    IndexTiered], types.Failure] in tx {
+fn tx_index_tiered[Event: inert + shareable + send](
+    tx: TxState[Event],
+) -> Result[Option[IndexTiered], types.Failure] in tx {
     if let None = tx.attempt {
         return Ok(None)
     }
     Ok(Some(IndexTiered(attempt: tx.attempt, pins: tx.pins, staged: tx_tiered_snapshot(tx))))
 }
 
-pub fn next_index_tiered_row(tree: pages.PageTree, context: IndexTiered, id: u32, low: Bytes,
-    high: Bytes) -> Result[Option[(Bytes, Arc[Bytes])], types.Failure] {
+pub fn next_index_tiered_row(
+    tree: pages.PageTree,
+    context: IndexTiered,
+    id: u32,
+    low: Bytes,
+    high: Bytes,
+) -> Result[Option[(Bytes, Arc[Bytes])], types.Failure] {
     read.next_tiered_index_row(tree, context.attempt, context.pins, context.staged, id, low, high)
 }
 
-fn resolve_tx_tiered_primary(tiered: IndexTieredView, table: u32, data: pages.PageTree,
-    primary: Bytes, visit: scoped[view] fn(Bytes) -> Result[(), types.Failure]) -> Result[(),
-    types.Failure] {
-    let Some((edge, descriptor)) = page_layout.collection_slot(data.root, list.slice(primary, 0,
-        4)) else {
+fn resolve_tx_tiered_primary(
+    tiered: IndexTieredView,
+    table: u32,
+    data: pages.PageTree,
+    primary: Bytes,
+    visit: scoped[view] fn(Bytes) -> Result[(), types.Failure],
+) -> Result[(), types.Failure] {
+    let Some(
+        (edge, descriptor),
+    ) = page_layout.collection_slot(data.root, list.slice(primary, 0, 4)) else {
         return Error(Stale(table))
     }
     if pages.collection_descriptor(descriptor).residency == ResidentMemory {
@@ -317,32 +366,49 @@ fn resolve_tx_tiered_primary(tiered: IndexTieredView, table: u32, data: pages.Pa
     visit(value)
 }
 
-fn probe_tx_tiered_index_primary(tiered: IndexTieredView, table: u32, unique: bool, skip: Option[
-    own[send] fn(Bytes, mut u64) -> Result[(), std.codec.DecodeError]], data: pages.PageTree,
-    row_key: Bytes, raw: Bytes) {
+fn probe_tx_tiered_index_primary(
+    tiered: IndexTieredView,
+    table: u32,
+    unique: bool,
+    skip: Option[own[send] fn(Bytes, mut u64) -> Result[(), std.codec.DecodeError]],
+    data: pages.PageTree,
+    row_key: Bytes,
+    raw: Bytes,
+) {
     let Ok(Some(primary)) = read.row_primary_key(table, unique, skip, row_key, raw) else {
         return
     }
-    let _ = resolve_tx_tiered_primary(tiered, table, data, primary, scoped fn(_v: Bytes) -> Result[
-        (), types.Failure] {
-        Ok(())
-    })
+    let _ = resolve_tx_tiered_primary(
+        tiered,
+        table,
+        data,
+        primary,
+        scoped fn(_v: Bytes) -> Result[(), types.Failure] {
+            Ok(())
+        },
+    )
 }
 
 // An index row's primary when its table is Tiered: the staged op, else the
 // replay overlay, else the Cold row through the attempt. The Cold read is a
 // point read, so it keeps resolving in an index walk's batch (§13.3
 // "Batched index primaries").
-pub fn tx_tiered_index_row[K, V, R: shareable + send](tiered: IndexTieredView, r: read.RowDecoder[K,
-    R], data: pages.PageTree, row_key: Bytes, raw: Bytes, decode: fn(R, u32, Bytes) -> Result[V,
-    types.Failure], seen: scoped[view] fn(Bytes) -> Result[(), types.Failure]) -> Result[Option[((K,
-    V), u64)], types.Failure] {
+pub fn tx_tiered_index_row[K, V, R: shareable + send](
+    tiered: IndexTieredView,
+    r: read.RowDecoder[K, R],
+    data: pages.PageTree,
+    row_key: Bytes,
+    raw: Bytes,
+    decode: fn(R, u32, Bytes) -> Result[V, types.Failure],
+    seen: scoped[view] fn(Bytes) -> Result[(), types.Failure],
+) -> Result[Option[((K, V), u64)], types.Failure] {
     let (take k, take owner) = read.decode_row_key(r, row_key, raw)?
     let Some(primary) = view owner else {
         return read.finish_row(r, take k, row_key, raw, None, decode, seen)
     }
-    let Some((edge, descriptor)) = page_layout.collection_slot(data.root, list.slice(primary, 0,
-        4)) else {
+    let Some(
+        (edge, descriptor),
+    ) = page_layout.collection_slot(data.root, list.slice(primary, 0, 4)) else {
         return Error(Stale(r.table))
     }
     if pages.collection_descriptor(descriptor).residency == ResidentMemory {
@@ -385,25 +451,42 @@ pub fn tx_tiered_index_row[K, V, R: shareable + send](tiered: IndexTieredView, r
 // the entries left in the index leaf and the attempt's sibling window of
 // leaves beyond it, so each later miss joins the latched one's demand. The
 // walk's rows are discarded with the attempt.
-pub fn gather_index_page(mut walk: page_layout.Cursor, leading: Bytes, table: u32, unique: bool,
+pub fn gather_index_page(
+    mut walk: page_layout.Cursor,
+    leading: Bytes,
+    table: u32,
+    unique: bool,
     skip: Option[own[send] fn(Bytes, mut u64) -> Result[(), std.codec.DecodeError]],
-    data: pages.PageTree, tiered: IndexTieredView) {
+    data: pages.PageTree,
+    tiered: IndexTieredView,
+) {
     let Some(attempt) = tiered.attempt else {
         return
     }
-    read.gather_index_leaves(attempt, mut walk, scoped fn(suffix: Bytes, raw: Bytes) {
-        let key = pages.collection_row_key(leading, suffix)
-        probe_tx_tiered_index_primary(tiered, table, unique, skip, data, key, raw)
-    })
+    read.gather_index_leaves(
+        attempt,
+        mut walk,
+        scoped fn(suffix: Bytes, raw: Bytes) {
+            let key = pages.collection_row_key(leading, suffix)
+            probe_tx_tiered_index_primary(tiered, table, unique, skip, data, key, raw)
+        },
+    )
 }
 
 // After a Tiered index's walk misses a Cold primary, resolves the primaries
 // of the index rows after `low` that the attempt already holds: the batch
 // ends at the first index page it has not pinned, whose miss joins the
 // demand too.
-pub fn gather_index_tiered(tree: pages.PageTree, context: IndexTiered, id: u32, key: Bytes,
-    high: Bytes, table: u32, unique: bool, skip: Option[own[send] fn(Bytes, mut u64) -> Result[(),
-    std.codec.DecodeError]]) -> Result[(), types.Failure] {
+pub fn gather_index_tiered(
+    tree: pages.PageTree,
+    context: IndexTiered,
+    id: u32,
+    key: Bytes,
+    high: Bytes,
+    table: u32,
+    unique: bool,
+    skip: Option[own[send] fn(Bytes, mut u64) -> Result[(), std.codec.DecodeError]],
+) -> Result[(), types.Failure] {
     let Some(attempt) = context.attempt else {
         return Ok(())
     }

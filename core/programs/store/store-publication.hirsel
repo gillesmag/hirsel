@@ -66,8 +66,11 @@ fn publication_table(db: Db) -> Result[Table[Bytes, PublicationRow], Error] {
     system_table(db, PUBLICATION_TABLE, std.codec.key_bytes(), std.codec.of())
 }
 
-fn publication_row(roots: pages.Roots, t: Table[Bytes, PublicationRow], key: Bytes) -> Result[
-    Option[PublicationRow], Error] {
+fn publication_row(
+    roots: pages.Roots,
+    t: Table[Bytes, PublicationRow],
+    key: Bytes,
+) -> Result[Option[PublicationRow], Error] {
     let encoded = failure_result_from_rep(catalog.encode_key(t.key, key))?
     let logical = failure_result_from_rep(catalog.logical_key(t.id, encoded))?
     match pages.get_page_row(roots.collections, logical) {
@@ -76,8 +79,11 @@ fn publication_row(roots: pages.Roots, t: Table[Bytes, PublicationRow], key: Byt
     }
 }
 
-fn remove_publication_row(mut plan: SchemaPlan, t: Table[Bytes, PublicationRow], key: Bytes) ->
-    Result[(), Error] {
+fn remove_publication_row(
+    mut plan: SchemaPlan,
+    t: Table[Bytes, PublicationRow],
+    key: Bytes,
+) -> Result[(), Error] {
     let encoded = failure_result_from_rep(catalog.encode_key(t.key, key))?
     let logical = failure_result_from_rep(catalog.logical_key(t.id, encoded))?
     if !plan.schema.retained {
@@ -86,8 +92,11 @@ fn remove_publication_row(mut plan: SchemaPlan, t: Table[Bytes, PublicationRow],
         }
         plan.schema.live -= txn.entry(logical, raw)
     }
-    failure_result_from_rep(catalog.remove_store_row(mut plan.schema.roots.collections, logical,
-        mut plan.schema.next_node))?
+    failure_result_from_rep(catalog.remove_store_row(
+        mut plan.schema.roots.collections,
+        logical,
+        mut plan.schema.next_node,
+    ))?
     plan.step_drift = true
     Ok(())
 }
@@ -99,8 +108,10 @@ fn publication_damaged() -> Error {
 /// Retain the caller's CAC-2 verified closure, with members in typed key order.
 /// Library members carry expanded canonical content. The cut makes the rows
 /// and reference durable together, including for closures larger than a frame.
-pub fn retain_publication(mut db: Db, publication: AdmittedPublication) -> Result[PublicationHold,
-    Error] waits {
+pub fn retain_publication(
+    mut db: Db,
+    publication: AdmittedPublication,
+) -> Result[PublicationHold, Error] waits {
     let root = view publication.root
     let members = view publication.members
     healthy(db)?
@@ -113,8 +124,10 @@ pub fn retain_publication(mut db: Db, publication: AdmittedPublication) -> Resul
     let store = identity(db)
     let chunk_room = db.limits.value - 32
     let mut plan = schema_plan(db)
-    let t: Table[Bytes, PublicationRow] = stage_system_table(mut plan, PUBLICATION_TABLE,
-        std.codec.key_bytes(), std.codec.of())?
+    let t: Table[
+        Bytes,
+        PublicationRow,
+    ] = stage_system_table(mut plan, PUBLICATION_TABLE, std.codec.key_bytes(), std.codec.of())?
     let live_holds = match publication_row(plan.schema.roots, t, publication_count_key())? {
         Some(Count(n)) => n,
         None => 0u64,
@@ -133,18 +146,26 @@ pub fn retain_publication(mut db: Db, publication: AdmittedPublication) -> Resul
                 let Some(next_refs) = int.checked_add(refs, 1u64) else {
                     return Error(Limit(Ids))
                 }
-                stage_system_put(mut plan, t, publication_object_key(part.key), Object(next_refs,
-                    chunks))?
+                stage_system_put(
+                    mut plan,
+                    t,
+                    publication_object_key(part.key),
+                    Object(next_refs, chunks),
+                )?
             },
             None => {
                 let mut at = 0u64
                 let mut n = 0u64
                 while at < width limit width {
                     let end = at + order.min(chunk_room, width - at)
-                    let chunk = failure_result_from_rep(types.copied(list.slice(part.canonical, at,
-                        end)))?
-                    stage_system_put(mut plan, t, publication_chunk_key(part.key, n), Chunk(
-                        take chunk))?
+                    let chunk = failure_result_from_rep(types
+                        .copied(list.slice(part.canonical, at, end)))?
+                    stage_system_put(
+                        mut plan,
+                        t,
+                        publication_chunk_key(part.key, n),
+                        Chunk(take chunk),
+                    )?
                     at = end
                     n += 1
                 }
@@ -158,14 +179,20 @@ pub fn retain_publication(mut db: Db, publication: AdmittedPublication) -> Resul
         return Error(Limit(Ids))
     }
     stage_system_put(mut plan, t, publication_count_key(), Count(next_holds))?
-    stage_system_put(mut plan, t, publication_hold_key(number), Hold(clone(root), list.len(members),
-        held_bytes))?
+    stage_system_put(
+        mut plan,
+        t,
+        publication_hold_key(number),
+        Hold(clone(root), list.len(members), held_bytes),
+    )?
     let _ = publish_schema_plan(mut db, take plan)?
     Ok(PublicationHold(store, version: number))
 }
 
-fn publication_header(db: Db, held: PublicationHold) -> Result[(Table[Bytes, PublicationRow],
-    PublicationKey, u64, u64), PublicationError] {
+fn publication_header(
+    db: Db,
+    held: PublicationHold,
+) -> Result[(Table[Bytes, PublicationRow], PublicationKey, u64, u64), PublicationError] {
     if !types.same(db.store.hi, db.store.lo, held.store.hi, held.store.lo) {
         return Error(RevisionUnknown)
     }
@@ -188,29 +215,34 @@ pub fn publication_bytes(db: Db, held: PublicationHold) -> Result[u64, Publicati
     Ok(bytes_held)
 }
 
-fn publication_contents(db: Db, held: PublicationHold) -> Result[(PublicationKey, List[
-    PublicationMember], u64), PublicationError] {
+fn publication_contents(
+    db: Db,
+    held: PublicationHold,
+) -> Result[(PublicationKey, List[PublicationMember], u64), PublicationError] {
     let (t, root, member_count, held_bytes) = publication_header(db, held)?
     let roots = pages.holder_heads(db.holders)[0].roots
     let mut members: List[PublicationMember] = list.new()
     failure_result_from_rep(types.capacity(list.try_reserve(mut members, member_count))) ?=> Store
     for i in 0u64 .. member_count {
-        let Some(Member(key)) = publication_row(roots, t, publication_member_key(held.version,
-            i)) ?=> Store else {
+        let Some(
+            Member(key),
+        ) = publication_row(roots, t, publication_member_key(held.version, i)) ?=> Store else {
             return Error(Store(publication_damaged()))
         }
-        let Some(Object(_, chunks)) = publication_row(roots, t, publication_object_key(
-            key)) ?=> Store else {
+        let Some(
+            Object(_, chunks),
+        ) = publication_row(roots, t, publication_object_key(key)) ?=> Store else {
             return Error(Store(publication_damaged()))
         }
         let mut canonical: Bytes = list.new()
         for n in 0u64 .. chunks {
-            let Some(Chunk(take raw)) = publication_row(roots, t, publication_chunk_key(key,
-                n)) ?=> Store else {
+            let Some(
+                Chunk(take raw),
+            ) = publication_row(roots, t, publication_chunk_key(key, n)) ?=> Store else {
                 return Error(Store(publication_damaged()))
             }
-            failure_result_from_rep(types.capacity(list.try_reserve(mut canonical, list.len(
-                raw)))) ?=> Store
+            failure_result_from_rep(types.capacity(list.try_reserve(mut canonical, list.len(raw))))
+                ?=> Store
             list.append(mut canonical, raw)
         }
         list.push(mut members, PublicationMember(key, canonical: take canonical))
@@ -218,12 +250,15 @@ fn publication_contents(db: Db, held: PublicationHold) -> Result[(PublicationKey
     Ok((root, take members, held_bytes))
 }
 
-pub fn release_publication(mut db: Db, held: PublicationHold) -> Result[(),
-    PublicationError] waits {
+pub fn release_publication(
+    mut db: Db,
+    held: PublicationHold,
+) -> Result[(), PublicationError] waits {
     let (t, _, member_count, _) = publication_header(db, held)?
     let mut plan = schema_plan(db)
-    let Some(Count(live_holds)) = publication_row(plan.schema.roots, t,
-        publication_count_key()) ?=> Store else {
+    let Some(
+        Count(live_holds),
+    ) = publication_row(plan.schema.roots, t, publication_count_key()) ?=> Store else {
         return Error(Store(publication_damaged()))
     }
     if live_holds == 1 {
@@ -234,8 +269,9 @@ pub fn release_publication(mut db: Db, held: PublicationHold) -> Result[(),
             let Some(Member(key)) = publication_row(plan.schema.roots, t, member) ?=> Store else {
                 return Error(Store(publication_damaged()))
             }
-            let Some(Object(refs, chunks)) = publication_row(plan.schema.roots, t,
-                publication_object_key(key)) ?=> Store else {
+            let Some(
+                Object(refs, chunks),
+            ) = publication_row(plan.schema.roots, t, publication_object_key(key)) ?=> Store else {
                 return Error(Store(publication_damaged()))
             }
             if refs == 1 {
@@ -244,8 +280,8 @@ pub fn release_publication(mut db: Db, held: PublicationHold) -> Result[(),
                 }
                 remove_publication_row(mut plan, t, publication_object_key(key)) ?=> Store
             } else {
-                stage_system_put(mut plan, t, publication_object_key(key), Object(refs - 1,
-                    chunks)) ?=> Store
+                stage_system_put(mut plan, t, publication_object_key(key), Object(refs - 1, chunks))
+                    ?=> Store
             }
             remove_publication_row(mut plan, t, member) ?=> Store
         }
@@ -275,24 +311,27 @@ fn append_publication_length(mut out: Bytes, length: u64) {
 /// Acquire the closure under the current reference and encode its CAC-1 bundle.
 pub fn export_publication(db: Db, held: PublicationHold) -> Result[Bytes, PublicationError] {
     let (root, take members, _) = publication_contents(db, held)?
-    let bundle = disk_allocation(scoped fn() -> Result[Bytes, Error] {
-        let mut out: Bytes = clone(b"HIRSCLOS\x01")
-        append_publication_key(mut out, root)
-        append_publication_length(mut out, list.len(members))
-        let mut packed: Bytes = list.new()
-        for member in members {
-            append_publication_key(mut out, member.key)
-            if member.key.kind == 6 {
-                list.clear(mut packed)
-                std.zstd.encode(mut packed, member.canonical, 1)
-                append_publication_length(mut out, list.len(packed))
-                list.append(mut out, packed)
-            } else {
-                append_publication_length(mut out, list.len(member.canonical))
-                list.append(mut out, member.canonical)
+    let bundle = disk_allocation(
+        scoped fn() -> Result[Bytes, Error] {
+            let mut out: Bytes = clone(b"HIRSCLOS\x01")
+            append_publication_key(mut out, root)
+            append_publication_length(mut out, list.len(members))
+            let mut packed: Bytes = list.new()
+            for member in members {
+                append_publication_key(mut out, member.key)
+                if member.key.kind == 6 {
+                    list.clear(mut packed)
+                    std.zstd.encode(mut packed, member.canonical, 1)
+                    append_publication_length(mut out, list.len(packed))
+                    list.append(mut out, packed)
+                } else {
+                    append_publication_length(mut out, list.len(member.canonical))
+                    list.append(mut out, member.canonical)
+                }
             }
-        }
-        Ok(take out)
-    }) ?=> Store
+            Ok(take out)
+        },
+    )
+        ?=> Store
     Ok(take bundle)
 }

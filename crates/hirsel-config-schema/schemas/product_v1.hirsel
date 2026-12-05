@@ -31,8 +31,13 @@ pub type Inventory {
     additions: List[RoleEntry],
 }
 
-pub type RoleEntry = Platform(PayloadEntry) | Ingress(PayloadEntry) | Certificates(PayloadEntry)
-    | Fleet(PayloadEntry) | Storage(PayloadEntry) | Assembly(PayloadEntry)
+pub type RoleEntry =
+    Platform(PayloadEntry)
+    | Ingress(PayloadEntry)
+    | Certificates(PayloadEntry)
+    | Fleet(PayloadEntry)
+    | Storage(PayloadEntry)
+    | Assembly(PayloadEntry)
 
 /// Minimum role memberships and host ABIs for signed inventory version 1.
 pub type HostInventoryV1 {

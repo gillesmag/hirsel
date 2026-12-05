@@ -16,24 +16,54 @@ pub fn fixture_owner(pub_in: PublisherPost, take caller: Caller) -> FixtureOwner
     let (progressed, progress): (Sender[()], Receiver[()]) = channel.new(1u64)
     let who = join_with(pub_in, wire_port(take to), None, Some(take progress))
     let (out, from): (Sender[Down], Receiver[Down]) = channel.new(64u64)
-    FixtureOwner(inbox: take inbox, out: take out, from: take from, post: share_post(pub_in),
-        who: who, progress: take progressed, caller: take caller)
+    FixtureOwner(
+        inbox: take inbox,
+        out: take out,
+        from: take from,
+        post: share_post(pub_in),
+        who: who,
+        progress: take progressed,
+        caller: take caller,
+    )
 }
 
-pub fn fixture_subscribe(owner: FixtureOwner, sub: u32, take key: Bytes, take arg: Bytes) ->
-    () waits {
+pub fn fixture_subscribe(
+    owner: FixtureOwner,
+    sub: u32,
+    take key: Bytes,
+    take arg: Bytes,
+) -> () waits {
     let copied: Caller = clone(owner.caller)
     let _ = send_input(owner.post, Subscribed(owner.who, sub, take copied, take key, take arg))
 }
 
-fn join_with(to: PublisherPost, take ev: WirePort, take mark: Option[Receiver[()]],
-    take progress: Option[Receiver[()]]) -> u64 waits {
+fn join_with(
+    to: PublisherPost,
+    take ev: WirePort,
+    take mark: Option[Receiver[()]],
+    take progress: Option[Receiver[()]],
+) -> u64 waits {
     let (told, hear): (Sender[Admit], Receiver[Admit]) = channel.new(1u64)
-    if let Error(_) = send_input(to, Joined(Join(to: take ev, told: take told, mark: take mark,
-        closed: None, identity: None, fence: None, progress: match take progress {
-        Some(take inbox) => Some(DrainInbox(take inbox)),
-        None => None
-    }, taken: None, first: None, http_credit: None))) {
+    if let Error(
+        _,
+    ) = send_input(
+        to,
+        Joined(Join(
+            to: take ev,
+            told: take told,
+            mark: take mark,
+            closed: None,
+            identity: None,
+            fence: None,
+            progress: match take progress {
+                Some(take inbox) => Some(DrainInbox(take inbox)),
+                None => None
+            },
+            taken: None,
+            first: None,
+            http_credit: None,
+        )),
+    ) {
         return 0u64
     }
     match channel.receive(hear) {
@@ -45,8 +75,9 @@ fn join_with(to: PublisherPost, take ev: WirePort, take mark: Option[Receiver[()
 fn fixture_content(owner: FixtureOwner, take message: WireEvent) -> () waits {
     let Notice(e: take e) = publisher_notice(take message)
     let mut dropped: List[u32] = list.new()
-    if let Updated(Update(version: _, content: Some(take o), outcomes: take outcomes,
-        ..)) = take e {
+    if let Updated(
+        Update(version: _, content: Some(take o), outcomes: take outcomes, ..),
+    ) = take e {
         let mut rows: List[KeyedDone] = list.new()
         for take row in outcomes {
             list.push(mut rows, unpack_delivery(take row))

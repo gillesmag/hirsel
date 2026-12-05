@@ -10,8 +10,12 @@ pub const INDEX_CHUNK: u64 = 4096
 
 // Up to `limit` rows of table `table_id` after `cursor`, read from resident
 // roots. The flag says the table has no rows past the last one returned.
-pub fn resident_rows_after(roots: pages.Roots, table_id: u32, cursor: Option[Bytes], limit: u64) ->
-    Result[(List[(Bytes, Bytes)], bool), types.Failure] {
+pub fn resident_rows_after(
+    roots: pages.Roots,
+    table_id: u32,
+    cursor: Option[Bytes],
+    limit: u64,
+) -> Result[(List[(Bytes, Bytes)], bool), types.Failure] {
     let start: std.omap.Bound[Bytes] = match cursor {
         Some(final_key) => {
             let mut k = catalog.prefix(table_id)?
@@ -50,10 +54,17 @@ pub fn collection_rows(tree: pages.PageTree, id: u32) -> u64 {
 // returns the first two primary keys found under one Unique key. Outside a
 // preview that ends the chunk with `plan` untouched; a preview skips the
 // later row and keeps building, as the scratch index keeps one row per key.
-pub fn index_chunk(mut plan: catalog.SchemaPlan, key: Bytes, take chunk_record: indexes.Catalog,
-    extractor: indexes.RegisteredIndex, rows: List[(Bytes, Bytes)], done: bool, preview: bool,
-    record_steps: bool, mut steps: List[transfer.StepOp]) -> Result[Option[(Bytes, Bytes)],
-    types.Failure] {
+pub fn index_chunk(
+    mut plan: catalog.SchemaPlan,
+    key: Bytes,
+    take chunk_record: indexes.Catalog,
+    extractor: indexes.RegisteredIndex,
+    rows: List[(Bytes, Bytes)],
+    done: bool,
+    preview: bool,
+    record_steps: bool,
+    mut steps: List[transfer.StepOp],
+) -> Result[Option[(Bytes, Bytes)], types.Failure] {
     let mut record = take chunk_record
     let mut roots = pages.share_roots(plan.roots)
     let mut live_bytes = plan.live
@@ -67,8 +78,18 @@ pub fn index_chunk(mut plan: catalog.SchemaPlan, key: Bytes, take chunk_record: 
         None
     }
     if let Groups(encoding) = indexes.catalog_index(record)?.shape {
-        add_chunk_totals(encoding, mut roots.collections, mut live_bytes, plan.retained,
-            plan.ceiling, first, mut next_stamp, extractor, rows, mut chunk_steps)?
+        add_chunk_totals(
+            encoding,
+            mut roots.collections,
+            mut live_bytes,
+            plan.retained,
+            plan.ceiling,
+            first,
+            mut next_stamp,
+            extractor,
+            rows,
+            mut chunk_steps,
+        )?
         if let Some((logical, _)) = list.last(rows) {
             cursor = Some(types.copied(list.slice(logical, 4, list.len(logical)))?)
         }
@@ -100,12 +121,23 @@ pub fn index_chunk(mut plan: catalog.SchemaPlan, key: Bytes, take chunk_record: 
                 }
                 live_bytes = int.saturating_add(live_bytes, txn.entry(row, values.payload))
                 catalog.over_ceiling(live_bytes, plan.ceiling)?
-                pages.put_page_row(mut roots.collections, row, values.payload, first,
-                    mut next_stamp)?
+                pages.put_page_row(
+                    mut roots.collections,
+                    row,
+                    values.payload,
+                    first,
+                    mut next_stamp,
+                )?
                 if let Some(mut step_rows) = chunk_steps {
                     types.capacity(list.try_reserve(mut step_rows, 1))?
-                    list.push(mut step_rows, transfer.StepOp(key: types.copied(row)?, value: Some(
-                        types.copied(values.payload)?), prior: prior_width))
+                    list.push(
+                        mut step_rows,
+                        transfer.StepOp(
+                            key: types.copied(row)?,
+                            value: Some(types.copied(values.payload)?),
+                            prior: prior_width,
+                        ),
+                    )
                 }
             }
             cursor = Some(types.copied(primary)?)
@@ -142,9 +174,13 @@ pub fn index_chunk(mut plan: catalog.SchemaPlan, key: Bytes, take chunk_record: 
 // Inserting chunk by chunk copied every page a chunk touched once per chunk,
 // and grew faster than the rows (store-child-build-2660). An aggregate keeps
 // the chunked builder: its group rows add up parts, which a sort does not.
-pub fn build_declared_index(mut plan: catalog.SchemaPlan, key: Bytes, record: indexes.Catalog,
-    extractor: indexes.RegisteredIndex, preview: bool) -> Result[(Option[(Bytes, Bytes)], u64, u64),
-    types.Failure] {
+pub fn build_declared_index(
+    mut plan: catalog.SchemaPlan,
+    key: Bytes,
+    record: indexes.Catalog,
+    extractor: indexes.RegisteredIndex,
+    preview: bool,
+) -> Result[(Option[(Bytes, Bytes)], u64, u64), types.Failure] {
     if let Groups(_) = indexes.catalog_index(record)?.shape {
         return chunked_declared_index(mut plan, key, record, extractor, preview)
     }
@@ -157,8 +193,11 @@ pub fn build_declared_index(mut plan: catalog.SchemaPlan, key: Bytes, record: in
     let mut read_count = 0u64
     let mut workspace = plan.live
     {
-        let mut rows = read.byte_cursor(plan.roots.collections, Included(catalog.prefix(
-            record.owner)?), catalog.prefix(record.owner + 1)?)?
+        let mut rows = read.byte_cursor(
+            plan.roots.collections,
+            Included(catalog.prefix(record.owner)?),
+            catalog.prefix(record.owner + 1)?,
+        )?
         // Unbounded: walks a cursor until its rows run out.
         while let Some((take logical, raw)) = catalog.next_bytes(mut rows)? forever {
             read_count += 1
@@ -170,8 +209,14 @@ pub fn build_declared_index(mut plan: catalog.SchemaPlan, key: Bytes, record: in
 
 // One row's entries for a bottom-up build, each charged to `workspace` as it
 // is kept.
-pub fn extract_entries(mut extracted: List[page_layout.Row], mut workspace: u64, ceiling: u64,
-    extractor: indexes.RegisteredIndex, logical: Bytes, raw: Bytes) -> Result[(), types.Failure] {
+pub fn extract_entries(
+    mut extracted: List[page_layout.Row],
+    mut workspace: u64,
+    ceiling: u64,
+    extractor: indexes.RegisteredIndex,
+    logical: Bytes,
+    raw: Bytes,
+) -> Result[(), types.Failure] {
     let primary = list.slice(logical, 4, list.len(logical))
     let values = indexes.extract_row(extractor, raw, primary)?
     for row in values.keys {
@@ -182,17 +227,29 @@ pub fn extract_entries(mut extracted: List[page_layout.Row], mut workspace: u64,
         workspace = int.saturating_add(workspace, charge + 8)
         catalog.over_ceiling(workspace, ceiling)?
         types.capacity(list.try_reserve(mut extracted, 1))?
-        list.push(mut extracted, page_layout.Row(key: types.copied(list.slice(row, 4, list.len(
-            row)))?, value: types.copied(values.payload)?, charge: charge))
+        list.push(
+            mut extracted,
+            page_layout.Row(
+                key: types.copied(list.slice(row, 4, list.len(row)))?,
+                value: types.copied(values.payload)?,
+                charge: charge,
+            ),
+        )
     }
     Ok(())
 }
 
 // Sorts the extracted entries and builds the collection from them, which
 // replaces the one the record had (AP13).
-pub fn bulk_declared_index(mut plan: catalog.SchemaPlan, key: Bytes, record: indexes.Catalog,
-    unique: bool, take found: List[page_layout.Row], read: u64, preview: bool) -> Result[(Option[(
-    Bytes, Bytes)], u64, u64), types.Failure] {
+pub fn bulk_declared_index(
+    mut plan: catalog.SchemaPlan,
+    key: Bytes,
+    record: indexes.Catalog,
+    unique: bool,
+    take found: List[page_layout.Row],
+    read: u64,
+    preview: bool,
+) -> Result[(Option[(Bytes, Bytes)], u64, u64), types.Failure] {
     let mut extracted = take found
     // The sort keeps rows of one key in primary order, so the first is the
     // owner the chunked builder kept. The pair reported is the one a scan in
@@ -205,8 +262,11 @@ pub fn bulk_declared_index(mut plan: catalog.SchemaPlan, key: Bytes, record: ind
         if let Some(previous) = list.last(kept) {
             if previous.key == row.key {
                 if unique {
-                    let owner = list.slice(previous.value, 4, indexes.unique_owner_end(
-                        previous.value)?)
+                    let owner = list.slice(
+                        previous.value,
+                        4,
+                        indexes.unique_owner_end(previous.value)?,
+                    )
                     let second = list.slice(row.value, 4, indexes.unique_owner_end(row.value)?)
                     let earlier = match view duplicate {
                         Some((_, met)) => second < met,
@@ -229,8 +289,11 @@ pub fn bulk_declared_index(mut plan: catalog.SchemaPlan, key: Bytes, record: ind
     let mut current = copied_record(record)?
     let mut roots = pages.share_roots(plan.roots)
     let mut live_bytes = plan.live
-    let former = catalog.remove_store_collection(mut roots.collections, current.id,
-        mut plan.next_node)?
+    let former = catalog.remove_store_collection(
+        mut roots.collections,
+        current.id,
+        mut plan.next_node,
+    )?
     if !plan.retained {
         live_bytes = int.saturating_sub(live_bytes, former)
     }
@@ -240,8 +303,13 @@ pub fn bulk_declared_index(mut plan: catalog.SchemaPlan, key: Bytes, record: ind
     }
     catalog.over_ceiling(live_bytes, plan.ceiling)?
     let written = list.len(kept)
-    catalog.bulk_store_collection(mut roots.collections, current.id, 2, take kept,
-        mut plan.next_node)?
+    catalog.bulk_store_collection(
+        mut roots.collections,
+        current.id,
+        2,
+        take kept,
+        mut plan.next_node,
+    )?
     // F4: mark the replaced collection id superseded so a non-empty bulk
     // redefinition under an export lease is caught as Drift at the cut.
     types.capacity(list.try_reserve(mut plan.superseded, 1))?
@@ -256,9 +324,13 @@ pub fn bulk_declared_index(mut plan: catalog.SchemaPlan, key: Bytes, record: ind
 }
 
 // An aggregate's declared build: every chunk runs in the declaration's plan.
-fn chunked_declared_index(mut plan: catalog.SchemaPlan, key: Bytes, record: indexes.Catalog,
-    extractor: indexes.RegisteredIndex, preview: bool) -> Result[(Option[(Bytes, Bytes)], u64, u64),
-    types.Failure] {
+fn chunked_declared_index(
+    mut plan: catalog.SchemaPlan,
+    key: Bytes,
+    record: indexes.Catalog,
+    extractor: indexes.RegisteredIndex,
+    preview: bool,
+) -> Result[(Option[(Bytes, Bytes)], u64, u64), types.Failure] {
     let mut current = copied_record(record)?
     let mut read = 0u64
     let mut duplicate: Option[(Bytes, Bytes)] = None
@@ -271,8 +343,17 @@ fn chunked_declared_index(mut plan: catalog.SchemaPlan, key: Bytes, record: inde
         }
         let (take rows, done) = resident_rows_after(plan.roots, current.owner, cursor, INDEX_CHUNK)?
         read += list.len(rows)
-        let found = index_chunk(mut plan, key, copied_record(current)?, extractor, rows, done,
-            preview, false, mut no_steps)?
+        let found = index_chunk(
+            mut plan,
+            key,
+            copied_record(current)?,
+            extractor,
+            rows,
+            done,
+            preview,
+            false,
+            mut no_steps,
+        )?
         if let Some(take pair) = take found {
             if !preview {
                 return Ok((Some(take pair), read, 0))
@@ -286,8 +367,10 @@ fn chunked_declared_index(mut plan: catalog.SchemaPlan, key: Bytes, record: inde
             break
         }
     }
-    let written = match page_layout.collection_child(plan.roots.collections.root, catalog.prefix(
-        record.id)?) {
+    let written = match page_layout.collection_child(
+        plan.roots.collections.root,
+        catalog.prefix(record.id)?,
+    ) {
         Some(root) => {
             let (rows, _) = page_layout.totals(root)
             rows
@@ -305,8 +388,10 @@ pub fn copied_record(record: indexes.Catalog) -> Result[indexes.Catalog, types.F
 // extractor this release binds, with its catalog key and record. An index
 // this release does not bind waits for the release that declares it, so
 // only the index ranges of the tables it binds are read, in catalog order.
-pub fn building_index(catalog_tree: pages.PageTree, owner: indexes.IndexOwner) -> Result[Option[(
-    Bytes, indexes.Catalog)], types.Failure] {
+pub fn building_index(
+    catalog_tree: pages.PageTree,
+    owner: indexes.IndexOwner,
+) -> Result[Option[(Bytes, indexes.Catalog)], types.Failure] {
     for table_id in indexes.bound_tables(owner) {
         let Some(rows) = indexes.index_rows_in(catalog_tree, table_id)? else {
             continue
@@ -345,8 +430,11 @@ pub fn unready_index(catalog_tree: pages.PageTree) -> Result[Option[String], typ
     Ok(None)
 }
 
-pub fn put_index_record(mut plan: catalog.SchemaPlan, key: Bytes, record: indexes.Catalog) ->
-    Result[(), types.Failure] {
+pub fn put_index_record(
+    mut plan: catalog.SchemaPlan,
+    key: Bytes,
+    record: indexes.Catalog,
+) -> Result[(), types.Failure] {
     let raw = indexes.encode_catalog(record)?
     let live_bytes = txn.catalog_recharge(plan.live, plan.roots, key, raw, plan.retained)
     let roots = catalog.catalog_insert(mut plan.next_node, plan.roots, key, raw)?
@@ -384,18 +472,21 @@ pub fn sort_bulk_rows(mut rows: List[page_layout.Row]) -> Result[(), types.Failu
         let key = view rows[slot].key
         list.push(mut order_keys, (key_word_at(key, 0), key_word_at(key, 8), slot))
     }
-    list.sort(mut order_keys, scoped fn(a: (u64, u64, u64), b: (u64, u64, u64)) -> Order {
-        if a.0 != b.0 {
-            return order.compare(a.0, b.0)
-        }
-        if a.1 != b.1 {
-            return order.compare(a.1, b.1)
-        }
-        match list.compare_bytes(rows[a.2].key, rows[b.2].key) {
-            Equal => order.compare(a.2, b.2),
-            different => different,
-        }
-    })
+    list.sort(
+        mut order_keys,
+        scoped fn(a: (u64, u64, u64), b: (u64, u64, u64)) -> Order {
+            if a.0 != b.0 {
+                return order.compare(a.0, b.0)
+            }
+            if a.1 != b.1 {
+                return order.compare(a.1, b.1)
+            }
+            match list.compare_bytes(rows[a.2].key, rows[b.2].key) {
+                Equal => order.compare(a.2, b.2),
+                different => different,
+            }
+        },
+    )
     let mut positions: List[u64] = list.new()
     types.capacity(list.try_reserve(mut positions, n))?
     for (_, _, slot) in order_keys {
@@ -419,15 +510,26 @@ pub fn sort_bulk_rows(mut rows: List[page_layout.Row]) -> Result[(), types.Failu
 
 // A build chunk's totals: each row's groups and values, gathered and
 // sorted by group, then added to each group's totals in one write.
-fn add_chunk_totals(encoding: indexes.GroupFormat, mut collections: pages.PageTree,
-    mut live_bytes: u64, retained: bool, ceiling: u64, first: u64, mut next_stamp: u64,
-    extractor: indexes.RegisteredIndex, rows: List[(Bytes, Bytes)], mut written_ops: Option[List[
-    transfer.StepOp]]) -> Result[(), types.Failure] {
+fn add_chunk_totals(
+    encoding: indexes.GroupFormat,
+    mut collections: pages.PageTree,
+    mut live_bytes: u64,
+    retained: bool,
+    ceiling: u64,
+    first: u64,
+    mut next_stamp: u64,
+    extractor: indexes.RegisteredIndex,
+    rows: List[(Bytes, Bytes)],
+    mut written_ops: Option[List[transfer.StepOp]],
+) -> Result[(), types.Failure] {
     let mut parts: List[indexes.GroupPart] = list.new()
     for (logical, raw) in rows {
         let primary = list.slice(logical, 4, list.len(logical))
-        let indexes.IndexValue(keys: take keys, sums: take sums, ..) = indexes.extract_row(
-            extractor, raw, primary)?
+        let indexes.IndexValue(
+            keys: take keys,
+            sums: take sums,
+            ..,
+        ) = indexes.extract_row(extractor, raw, primary)?
         let mut at = 0u64
         for take group in take keys {
             list.push(mut parts, indexes.GroupPart(key: take group, value: sums[at]))
@@ -458,8 +560,14 @@ fn add_chunk_totals(encoding: indexes.GroupFormat, mut collections: pages.PageTr
         pages.put_page_row(mut collections, group, value, first, mut next_stamp)?
         if let Some(mut step_rows) = written_ops {
             types.capacity(list.try_reserve(mut step_rows, 1))?
-            list.push(mut step_rows, transfer.StepOp(key: types.copied(group)?, value: Some(
-                types.copied(value)?), prior: prior_width))
+            list.push(
+                mut step_rows,
+                transfer.StepOp(
+                    key: types.copied(group)?,
+                    value: Some(types.copied(value)?),
+                    prior: prior_width,
+                ),
+            )
         }
     }
     Ok(())
@@ -499,8 +607,11 @@ pub fn demote_index(mut plan: catalog.SchemaPlan, key: Bytes) -> Result[bool, ty
     Ok(true)
 }
 
-pub fn define_empty_tiered_index(mut tree: pages.PageTree, id: u32, mut final_item: u64) -> Result[
-    (), types.Failure] {
+pub fn define_empty_tiered_index(
+    mut tree: pages.PageTree,
+    id: u32,
+    mut final_item: u64,
+) -> Result[(), types.Failure] {
     let (take record, take root) = {
         let Some(empty_root) = view tree.empty_collection else {
             fail("store: missing empty collection page")
@@ -509,8 +620,16 @@ pub fn define_empty_tiered_index(mut tree: pages.PageTree, id: u32, mut final_it
     }
     let first = catalog.stamp_after(final_item)?
     let mut draw = first
-    pages.page_result(page_layout.insert(mut tree.root, catalog.prefix(id)?, record, Some(
-        take root), tree.inline, first, mut draw))?
+    pages
+        .page_result(page_layout.insert(
+        mut tree.root,
+        catalog.prefix(id)?,
+        record,
+        Some(take root),
+        tree.inline,
+        first,
+        mut draw,
+    ))?
     pages.canonical_tree(mut tree)?
     final_item = draw - 1
     Ok(())

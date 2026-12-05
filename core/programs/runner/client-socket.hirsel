@@ -22,8 +22,12 @@ pub type TlsRoute: send {
 /// path, where `<key>` is one segment the Front's place routes accept. Any other path or
 /// a query is `InvalidUrl`. A host name resolves through the `Net`'s Resolve rule by
 /// `until`, and the route keeps its first address; an IP literal needs no lookup.
-pub fn route(n: Net, url: String, trust: Trust, until: Until) -> Result[Route,
-    std.websocket.Error] waits {
+pub fn route(
+    n: Net,
+    url: String,
+    trust: Trust,
+    until: Until,
+) -> Result[Route, std.websocket.Error] waits {
     let peer = std.websocket.endpoint(url)?
     let Some(target) = wire_target(peer.target) else {
         return Error(InvalidUrl)
@@ -44,8 +48,14 @@ pub fn route(n: Net, url: String, trust: Trust, until: Until) -> Result[Route,
     if peer.secure {
         let server_name: String = clone(peer.host)
         let trusted: Trust = clone(trust)
-        Ok(Tls(TlsRoute(net: n, address, server_name: take server_name, trust: take trusted,
-            authority: take authority, target: take target)))
+        Ok(Tls(TlsRoute(
+            net: n,
+            address,
+            server_name: take server_name,
+            trust: take trusted,
+            authority: take authority,
+            target: take target,
+        )))
     } else {
         Ok(Tcp(n, address, take authority, take target))
     }
@@ -59,8 +69,9 @@ fn wire_target(path: String) -> Option[String] {
     }
     let raw = string.as_bytes(path)
     let n = list.len(raw)
-    if n <= 14u64 || list.slice(raw, 0u64, 7u64) != b"/place/" || list.slice(raw, n - 7u64, n) !=
-        b"/hirsel" {
+    if n <= 14u64
+        || list.slice(raw, 0u64, 7u64) != b"/place/"
+        || list.slice(raw, n - 7u64, n) != b"/hirsel" {
         return None
     }
     let key: Bytes = clone(list.slice(raw, 7u64, n - 7u64))
@@ -96,23 +107,45 @@ pub type OpenError: send =
 pub fn copy_route(r: Route) -> Route {
     match r {
         Tcp(net, address, authority, target) => Tcp(net, address, clone(authority), clone(target)),
-        Tls(t) => Tls(TlsRoute(net: t.net, address: t.address, server_name: clone(t.server_name),
-            trust: clone(t.trust), authority: clone(t.authority), target: clone(t.target))),
+        Tls(
+            t,
+        ) => Tls(TlsRoute(
+            net: t.net,
+            address: t.address,
+            server_name: clone(t.server_name),
+            trust: clone(t.trust),
+            authority: clone(t.authority),
+            target: clone(t.target),
+        )),
         InProcess(dialer) => InProcess(std.wsock.copy_dialer(dialer)),
     }
 }
 
 pub fn copy_destination(d: Destination) -> Destination {
-    Destination(route: copy_route(d.route), clock: d.clock, random: d.random,
-        socket: clone(d.socket), within_ms: d.within_ms, idle_ms: d.idle_ms)
+    Destination(
+        route: copy_route(d.route),
+        clock: d.clock,
+        random: d.random,
+        socket: clone(d.socket),
+        within_ms: d.within_ms,
+        idle_ms: d.idle_ms,
+    )
 }
 
 // The socket that saw the refusal supplies its generation. Other sockets can
 // already have refreshed it while this one was offline.
-pub fn establish(tasks: Tasks, d: Destination, keys: List[Bytes], mut auth: credential.Session,
-    expired: bool, within_ms: u64, bookmark: Option[store.Position], mut mailbox: Option[Mailbox],
-    mut last_close_code: Option[u16], take notes: Option[Receiver[Note]]) -> Result[Conn,
-    OpenError] waits {
+pub fn establish(
+    tasks: Tasks,
+    d: Destination,
+    keys: List[Bytes],
+    mut auth: credential.Session,
+    expired: bool,
+    within_ms: u64,
+    bookmark: Option[store.Position],
+    mut mailbox: Option[Mailbox],
+    mut last_close_code: Option[u16],
+    take notes: Option[Receiver[Note]],
+) -> Result[Conn, OpenError] waits {
     if credential.fenced(auth) {
         return Error(Fenced)
     }
@@ -123,7 +156,8 @@ pub fn establish(tasks: Tasks, d: Destination, keys: List[Bytes], mut auth: cred
         credential.refused(mut auth)
     } else {
         credential.current(mut auth)
-    } ?=> |_| Unbound(None)
+    }
+        ?=> |_| Unbound(None)
     loop {
         let mut greeting = Greeting(welcomed: false, close_code: None, bookmark)
         let made = handshake(d, keys, take bytes_out, within_ms, mut greeting)
@@ -136,8 +170,10 @@ pub fn establish(tasks: Tasks, d: Destination, keys: List[Bytes], mut auth: cred
             Error(SubjectTooLong(limit, actual)) => return Error(SubjectTooLong(limit, actual)),
             Error(Behind(applied)) => return Error(Behind(applied)),
             Error(BookmarkReset) => return Error(BookmarkReset),
-            Error(Transport(_)) if (!greeting.welcomed && greeting.close_code == Some(1008u16)) ||
-                greeting.close_code == Some(4401u16) => {
+            Error(
+                Transport(_),
+            ) if (!greeting.welcomed && greeting.close_code == Some(1008u16))
+                || greeting.close_code == Some(4401u16) => {
                 last_close_code = greeting.close_code
                 bytes_out = credential.refused(mut auth) ?=> |_| Unbound(greeting.close_code)
             },
@@ -154,8 +190,10 @@ pub fn establish(tasks: Tasks, d: Destination, keys: List[Bytes], mut auth: cred
                     Tcp(..) => d.idle_ms,
                     Tls(..) => d.idle_ms,
                 }
-                return Ok(conn_over(tasks, take opened, d.clock, interval, true, mut mailbox,
-                    take notes) ?=> Transport)
+                return Ok(
+                    conn_over(tasks, take opened, d.clock, interval, true, mut mailbox, take notes)
+                        ?=> Transport,
+                )
             },
         }
     }

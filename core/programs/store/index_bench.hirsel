@@ -18,8 +18,10 @@ fn account_take(b: Bytes, mut at: u64) -> Result[Account, std.codec.DecodeError]
     Ok(Account(id: id, owner: take owner, balance: balance))
 }
 
-fn account_schema(mut s: std.codec.Schema, dictionary: std.codec.Codec[Account]) -> Result[(),
-    std.codec.EncodeError] {
+fn account_schema(
+    mut s: std.codec.Schema,
+    dictionary: std.codec.Codec[Account],
+) -> Result[(), std.codec.EncodeError] {
     std.codec.define(mut s, "store.bench.Account", 0)?
     if std.codec.record(mut s, 3)? {
         return Ok(())
@@ -35,8 +37,12 @@ fn account_schema(mut s: std.codec.Schema, dictionary: std.codec.Codec[Account])
 }
 
 fn accounts() -> std.codec.Codec[Account] {
-    std.codec.make(code.describe(account_put), code.describe(account_take), code.describe(
-        account_schema), 24)
+    std.codec.make(
+        code.describe(account_put),
+        code.describe(account_take),
+        code.describe(account_schema),
+        24,
+    )
 }
 
 fn bucket(a: Account) -> Result[u64, Capacity] {
@@ -50,21 +56,34 @@ fn account_buckets(key: u64, account: Account) -> Result[List[u64], Capacity] {
 }
 
 fn save(mut db: store.Db, t: store.Table[u64, Account], k: u64, balance: u64) -> u64 waits {
-    let done = result.unwrap(store.run(mut db, None, (copy_env(balance), copy_env(k), copy_env(t)),
+    let done = result
+        .unwrap(store.run(
+        mut db,
+        None,
+        (copy_env(balance), copy_env(k), copy_env(t)),
         fn(mut tx, call_env) -> Result[u64, store.Error] {
-        let a = Account(id: call_env.1, owner: string.from("owner000"), balance: int.narrow(
-            call_env.0))
-        store.put(mut tx, call_env.2, call_env.1, a)?
-        Ok(call_env.0)
-    }))
+            let a = Account(
+                id: call_env.1,
+                owner: string.from("owner000"),
+                balance: int.narrow(call_env.0),
+            )
+            store.put(mut tx, call_env.2, call_env.1, a)?
+            Ok(call_env.0)
+        },
+    ))
     match take done {
         Committed(x) => x.value,
         _ => fail("unchanged-index put refused")
     }
 }
 
-pub fn main(dir: Dir, clock: Clock, random: Random, out: Stdout, argv: Args) -> Result[(),
-    Exit] waits {
+pub fn main(
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    out: Stdout,
+    argv: Args,
+) -> Result[(), Exit] waits {
     let mode = option.unwrap(args.get(argv, 0))
     let count: u64 = if mode == "0" {
         0
@@ -73,11 +92,15 @@ pub fn main(dir: Dir, clock: Clock, random: Random, out: Stdout, argv: Args) -> 
     } else {
         3
     }
-    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
-        1074790400u64, store.default_settings())))
+    let mut db = result
+        .unwrap(store.memory(
+        clock,
+        random,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+    ))
     let mut d = result.unwrap(store.declare(db, Migrate))
-    let mut declared = result.unwrap(store.declare_table(mut d, "accounts", std.codec.key_u64(),
-        accounts()))
+    let mut declared = result
+        .unwrap(store.declare_table(mut d, "accounts", std.codec.key_u64(), accounts()))
     for i in 0u64 .. count {
         let name = if i == 0 {
             "i0"
@@ -86,8 +109,15 @@ pub fn main(dir: Dir, clock: Clock, random: Random, out: Stdout, argv: Args) -> 
         } else {
             "i2"
         }
-        let _ = result.unwrap(store.index(mut d, mut declared, name, Many, code.describe(
-            account_buckets), std.codec.key_u64()))
+        let _ = result
+            .unwrap(store.index(
+            mut d,
+            mut declared,
+            name,
+            Many,
+            code.describe(account_buckets),
+            std.codec.key_u64(),
+        ))
     }
     let t = result.unwrap(store.finish(mut d, take declared))
     let _ = result.unwrap(store.seal(mut db, take d))
@@ -120,8 +150,8 @@ pub fn main(dir: Dir, clock: Clock, random: Random, out: Stdout, argv: Args) -> 
     let snapshot = store.snapshot(db)
     let shape = view t
     for i in 0u64 .. 10000 {
-        let a = option.unwrap(result.unwrap(store.get(result.unwrap(reader(db, 0u64)), snapshot,
-            shape, i)))
+        let a = option
+            .unwrap(result.unwrap(store.get(result.unwrap(reader(db, 0u64)), snapshot, shape, i)))
         if a.id != i || a.balance != int.narrow(i + 100000) || a.owner != "owner000" {
             return Error(Exit(status: 8))
         }

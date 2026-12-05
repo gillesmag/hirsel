@@ -45,7 +45,7 @@ pub fn fft(re: List[f64], im: List[f64], wr: List[f64], wi: List[f64], mut out: 
 
 pub fn score(a: List[f32], b: List[f32], l2: bool) -> f32 {
     let n = list.len(a)
-    let mut acc: Inline[f32, 8] =[0.0f32; 8]
+    let mut acc: Inline[f32, 8] = [0.0f32; 8]
     let mut i = 0u64
     while n - i >= 8 {
         for j in 0u64 .. 8 {

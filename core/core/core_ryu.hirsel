@@ -35,11 +35,12 @@ fn ryu32(fraction: u32, biased: i64) -> (u64, i64) noalloc {
     let center = m << 2
     let upper = center + 2
     let wider_below = fraction != 0 || biased <= 1
-    let lower = center - if wider_below {
-        2
-    } else {
-        1
-    }
+    let lower = center -
+        if wider_below {
+            2
+        } else {
+            1
+        }
     let even = m & 1 == 0
     let mut vr: u32 = 0
     let mut vp: u32 = 0
@@ -57,8 +58,8 @@ fn ryu32(fraction: u32, biased: i64) -> (u64, i64) noalloc {
         if q != 0 && (vp - 1) / 10 <= vm / 10 {
             let finer = q - 1
             let finer_shift = finer + ryu_pow5_bits(finer) + 60 - e
-            last = ryu32_mul_shift(center, WIDE_POWER5.ryu32_inv[int.truncate(finer)],
-                finer_shift) % 10
+            last = ryu32_mul_shift(center, WIDE_POWER5.ryu32_inv[int.truncate(finer)], finer_shift)
+                % 10
         }
         if q <= 9 {
             let divisor: u32 = int.truncate(POW5_U64[int.truncate(q)])
@@ -180,11 +181,14 @@ fn power5_prefix(p: Power5) -> (u64, u64) noalloc {
 
 fn power5_round_up(hi: u64, lo: u64) -> (u64, u64) noalloc {
     let next = int.wrapping_add(lo, 1)
-    (if next == 0 {
-        hi + 1
-    } else {
-        hi
-    }, next)
+    (
+        if next == 0 {
+            hi + 1
+        } else {
+            hi
+        },
+        next,
+    )
 }
 
 type WidePower5Tables {
@@ -229,11 +233,14 @@ fn wide_power5_tables() -> WidePower5Tables noalloc {
             tables.ryu64[q] = (hi >> 3, (hi << 61) | (lo >> 3))
         }
         if q != 0 {
-            inv = power5_div(inv, if q == 1 {
-                bits
-            } else {
-                shift
-            })
+            inv = power5_div(
+                inv,
+                if q == 1 {
+                    bits
+                } else {
+                    shift
+                },
+            )
             let (hi, lo) = power5_prefix(inv)
             // The parser rounds its first 27 reciprocals up. Ryū rounds all
             // reciprocals up at its own precision.
@@ -294,11 +301,12 @@ fn ryu64(fraction: u64, biased: i64) -> (u64, i64) noalloc {
     let center = m << 2
     let upper = center + 2
     let wider_below = fraction != 0 || biased <= 1
-    let lower = center - if wider_below {
-        2
-    } else {
-        1
-    }
+    let lower = center -
+        if wider_below {
+            2
+        } else {
+            1
+        }
     let even = m & 1 == 0
     let mut vr: u64 = 0
     let mut vp: u64 = 0
@@ -306,15 +314,19 @@ fn ryu64(fraction: u64, biased: i64) -> (u64, i64) noalloc {
     let mut vr_exact = false
     let mut vm_exact = false
     let scale_power = if e >= 0 {
-        let q = ((e * 78913) >> 18) - if e > 3 {
-            1
-        } else {
-            0
-        }
+        let q = ((e * 78913) >> 18) -
+            if e > 3 {
+                1
+            } else {
+                0
+            }
         let shift = q + ryu_pow5_bits(q) + 124 - e
         let (hi, lo) = WIDE_POWER5.ryu64_inv[int.truncate(q)]
-        let (scaled_center, scaled_upper, scaled_lower) = ryu64_scale_interval(center, hi, lo,
-            shift, wider_below)
+        let (
+            scaled_center,
+            scaled_upper,
+            scaled_lower,
+        ) = ryu64_scale_interval(center, hi, lo, shift, wider_below)
         vr = scaled_center
         vp = scaled_upper
         vm = scaled_lower
@@ -330,16 +342,20 @@ fn ryu64(fraction: u64, biased: i64) -> (u64, i64) noalloc {
         }
         q
     } else {
-        let q = (((-e) * 732923) >> 20) - if e < -1 {
-            1
-        } else {
-            0
-        }
+        let q = (((-e) * 732923) >> 20) -
+            if e < -1 {
+                1
+            } else {
+                0
+            }
         let i = -e - q
         let shift = q + 125 - ryu_pow5_bits(i)
         let (hi, lo) = WIDE_POWER5.ryu64[int.truncate(i)]
-        let (scaled_center, scaled_upper, scaled_lower) = ryu64_scale_interval(center, hi, lo,
-            shift, wider_below)
+        let (
+            scaled_center,
+            scaled_upper,
+            scaled_lower,
+        ) = ryu64_scale_interval(center, hi, lo, shift, wider_below)
         vr = scaled_center
         vp = scaled_upper
         vm = scaled_lower
@@ -358,19 +374,20 @@ fn ryu64(fraction: u64, biased: i64) -> (u64, i64) noalloc {
     }
     // An exact lower endpoint belongs to the interval. Move the strict bound
     // down one so (below, vp] describes both kinds of interval.
-    let below = vm - if vm_exact {
-        1
-    } else {
-        0
-    }
+    let below = vm -
+        if vm_exact {
+            1
+        } else {
+            0
+        }
     let removed = decimal_interval_places(below, vp)
     let (scale, reciprocal) = DECIMAL[removed]
     let center_digits = decimal_quotient(vr, scale, reciprocal)
     let center_at_scale = int.wrapping_mul(center_digits, scale)
     let remainder = vr - center_at_scale
     let halfway = scale >> 1
-    let rounds_up = removed != 0 && (remainder > halfway || (remainder == halfway && (!vr_exact ||
-        center_digits & 1 != 0)))
+    let rounds_up = removed != 0
+        && (remainder > halfway || (remainder == halfway && (!vr_exact || center_digits & 1 != 0)))
     let c = if center_at_scale <= below || rounds_up {
         center_digits + 1
     } else {
@@ -450,8 +467,13 @@ fn decimal_trailing_places(value: u64) -> u64 noalloc {
 // products differ from the center by twice the factor, or by one factor on
 // the narrow side of a power of two. Split those offsets at the same bit
 // so only the carry or borrow across the cut affects the integer endpoints.
-fn ryu64_scale_interval(center: u64, hi: u64, lo: u64, shift: i64, wider_below: bool) -> (u64, u64,
-    u64) noalloc {
+fn ryu64_scale_interval(
+    center: u64,
+    hi: u64,
+    lo: u64,
+    shift: i64,
+    wider_below: bool,
+) -> (u64, u64, u64) noalloc {
     let (low_high, bottom) = int.mul_wide(center, lo)
     let (high, low) = int.mul_wide(center, hi)
     let middle = int.wrapping_add(low, low_high)

@@ -1,5 +1,8 @@
-fn bucket_restore_release(db: Db, selected: RestorePoint, verify: fn(Db) -> Result[RestoreRelease,
-    Error] waits) -> Result[RestorePoint, DeployError] waits {
+fn bucket_restore_release(
+    db: Db,
+    selected: RestorePoint,
+    verify: fn(Db) -> Result[RestoreRelease, Error] waits,
+) -> Result[RestorePoint, DeployError] waits {
     let mut point = selected
     let release = verified_point_release(db, point, verify)?
     point.activation = release.activation
@@ -7,10 +10,21 @@ fn bucket_restore_release(db: Db, selected: RestorePoint, verify: fn(Db) -> Resu
     Ok(point)
 }
 
-fn restore_bucket_staged(tasks: Tasks, mut source: RestoreSource, mut dst: s3.Client, work: Dir,
-    c: Clock, r: Random, options: RestoreFunding, selected: RestorePoint, attempt: Inline[u8, 16],
-    exact_retry: bool, level_name: String, op_ms: u64, verify: fn(Db) -> Result[RestoreRelease,
-    Error] waits) -> Result[Restored, DeployError] waits {
+fn restore_bucket_staged(
+    tasks: Tasks,
+    mut source: RestoreSource,
+    mut dst: s3.Client,
+    work: Dir,
+    c: Clock,
+    r: Random,
+    options: RestoreFunding,
+    selected: RestorePoint,
+    attempt: Inline[u8, 16],
+    exact_retry: bool,
+    level_name: String,
+    op_ms: u64,
+    verify: fn(Db) -> Result[RestoreRelease, Error] waits,
+) -> Result[Restored, DeployError] waits {
     let mut point = selected
     let requested = restore_origin_for(point, attempt)
     let stamp = restore_stage(tasks, mut source, work, point)?
@@ -18,90 +32,205 @@ fn restore_bucket_staged(tasks: Tasks, mut source: RestoreSource, mut dst: s3.Cl
     let recovered = open_copied(work, c, stamp.attempt, plan, false)?
     point = bucket_restore_release(recovered.db, point, verify)?
     let _ = take recovered
-    if let Some((published, saved)) = deploy_result(
-        restore_bucket_published(mut dst, requested, exact_retry, op_ms))? {
+    if let Some(
+        (published, saved),
+    ) = deploy_result(restore_bucket_published(mut dst, requested, exact_retry, op_ms))? {
         return Ok(Restored(child: published, point: restore_saved_point(point, saved), attempt))
     }
     restore_fold(tasks, work, c, r, plan, point, stamp)?
-    let (child, origin) = deploy_result(
-        restore_bucket_reservation(mut dst, requested, exact_retry, r, op_ms))?
+    let (
+        child,
+        origin,
+    ) = deploy_result(restore_bucket_reservation(mut dst, requested, exact_retry, r, op_ms))?
     point = restore_saved_point(point, origin)
     scratch_result(failure_result_from_rep(manifest.disk_io(host.mkdir(work, "foundation"))))?
-    let foundation = scratch_result(
-        failure_result_from_rep(manifest.disk_io(host.open_dir(work, "foundation"))))?
+    let foundation = scratch_result(failure_result_from_rep(manifest
+        .disk_io(host.open_dir(work, "foundation"))))?
     deploy_result(restore_write_foundation(work, foundation, child, point, origin))?
-    deploy_result(restore_emit_bucket(mut dst, foundation, child, origin,
-        RestoreRelease(activation: point.activation, binding: point.binding), level_name, r,
-        op_ms))?
+    deploy_result(restore_emit_bucket(
+        mut dst,
+        foundation,
+        child,
+        origin,
+        RestoreRelease(activation: point.activation, binding: point.binding),
+        level_name,
+        r,
+        op_ms,
+    ))?
     // The head now carries the reservation's identity and provenance.
     let due = s3.deadline_after_ms(dst, op_ms)
     let _ = s3.erase(mut dst, RESTORE_RESERVATION, due)
     Ok(Restored(child, point, attempt))
 }
 
-pub fn restore_to_bucket(tasks: Tasks, take input: RestoreSource, mut destination: s3.Client,
-    level_name: String, namespaces: RestoreNamespaces, scratch: Dir, c: Clock, r: Random,
-    request: Opening, target: RestoreTarget, attempt: Inline[u8, 16], op_ms: u64, verify: fn(Db) ->
-    Result[RestoreRelease, Error] waits) -> Result[Restored, DeployError] waits {
-    restore_to_bucket_selected(tasks, take input, mut destination, level_name, namespaces, scratch,
-        c, r, SelectedOpening(clone(request)), target, attempt, op_ms, verify)
+pub fn restore_to_bucket(
+    tasks: Tasks,
+    take input: RestoreSource,
+    mut destination: s3.Client,
+    level_name: String,
+    namespaces: RestoreNamespaces,
+    scratch: Dir,
+    c: Clock,
+    r: Random,
+    request: Opening,
+    target: RestoreTarget,
+    attempt: Inline[u8, 16],
+    op_ms: u64,
+    verify: fn(Db) -> Result[RestoreRelease, Error] waits,
+) -> Result[Restored, DeployError] waits {
+    restore_to_bucket_selected(
+        tasks,
+        take input,
+        mut destination,
+        level_name,
+        namespaces,
+        scratch,
+        c,
+        r,
+        SelectedOpening(clone(request)),
+        target,
+        attempt,
+        op_ms,
+        verify,
+    )
 }
 
-fn restore_to_bucket_funded(tasks: Tasks, take input: RestoreSource, mut destination: s3.Client,
-    level_name: String, namespaces: RestoreNamespaces, scratch: Dir, c: Clock, r: Random,
-    options: OpenPlan, target: RestoreTarget, attempt: Inline[u8, 16], op_ms: u64, verify: fn(Db) ->
-    Result[RestoreRelease, Error] waits) -> Result[Restored, DeployError] waits {
-    restore_to_bucket_selected(tasks, take input, mut destination, level_name, namespaces, scratch,
-        c, r, FundedRestore(clone(options)), target, attempt, op_ms, verify)
+fn restore_to_bucket_funded(
+    tasks: Tasks,
+    take input: RestoreSource,
+    mut destination: s3.Client,
+    level_name: String,
+    namespaces: RestoreNamespaces,
+    scratch: Dir,
+    c: Clock,
+    r: Random,
+    options: OpenPlan,
+    target: RestoreTarget,
+    attempt: Inline[u8, 16],
+    op_ms: u64,
+    verify: fn(Db) -> Result[RestoreRelease, Error] waits,
+) -> Result[Restored, DeployError] waits {
+    restore_to_bucket_selected(
+        tasks,
+        take input,
+        mut destination,
+        level_name,
+        namespaces,
+        scratch,
+        c,
+        r,
+        FundedRestore(clone(options)),
+        target,
+        attempt,
+        op_ms,
+        verify,
+    )
 }
 
-fn restore_to_bucket_selected(tasks: Tasks, take input: RestoreSource, mut destination: s3.Client,
-    level_name: String, namespaces: RestoreNamespaces, scratch: Dir, c: Clock, r: Random,
-    options: RestoreFunding, target: RestoreTarget, attempt: Inline[u8, 16], op_ms: u64, verify: fn(
-    Db) -> Result[RestoreRelease, Error] waits) -> Result[Restored, DeployError] waits {
+fn restore_to_bucket_selected(
+    tasks: Tasks,
+    take input: RestoreSource,
+    mut destination: s3.Client,
+    level_name: String,
+    namespaces: RestoreNamespaces,
+    scratch: Dir,
+    c: Clock,
+    r: Random,
+    options: RestoreFunding,
+    target: RestoreTarget,
+    attempt: Inline[u8, 16],
+    op_ms: u64,
+    verify: fn(Db) -> Result[RestoreRelease, Error] waits,
+) -> Result[Restored, DeployError] waits {
     let mut source = take input
     deploy_result(restore_disjoint(s3.bucket_config(destination), source, namespaces))?
     let resolution = bucket_restore_selection(mut source, target)?
     let point = publication_point(take resolution)?
     let checking = s3.deadline_after_ms(destination, op_ms)
-    deploy_result(
-        failure_result_from_rep(history.history_check_endpoint(mut destination, checking)))?
+    deploy_result(failure_result_from_rep(history.history_check_endpoint(
+        mut destination,
+        checking,
+    )))?
     let mut tmp = string.with_capacity(64)
     string.push(mut tmp, "restore-")
-    let mut staging = RestoreStaging(dir: scratch, path: take tmp, armed: false) ?=> |(room,
-        _)| Scratch(Full(Allocation(room)))
-    let work = scratch_result(
-        failure_result_from_rep(manifest.disk_io(host.mkdtemp(scratch, mut staging.path))))?
+    let mut staging = RestoreStaging(dir: scratch, path: take tmp, armed: false)
+        ?=> |(room, _)| Scratch(Full(Allocation(room)))
+    let work = scratch_result(failure_result_from_rep(manifest
+        .disk_io(host.mkdtemp(scratch, mut staging.path))))?
     staging.armed = true
-    let answer_out = restore_bucket_staged(tasks, mut source, mut destination, work, c, r, options,
-        point, attempt, restore_is_pinned(target), level_name, op_ms, verify)
-    scratch_result(
-        failure_result_from_rep(manifest.disk_io(host.remove_tree(scratch, staging.path))))?
+    let answer_out = restore_bucket_staged(
+        tasks,
+        mut source,
+        mut destination,
+        work,
+        c,
+        r,
+        options,
+        point,
+        attempt,
+        restore_is_pinned(target),
+        level_name,
+        op_ms,
+        verify,
+    )
+    scratch_result(failure_result_from_rep(manifest
+        .disk_io(host.remove_tree(scratch, staging.path))))?
     staging.armed = false
     take answer_out
 }
 
-fn bucket_restore_selection(mut source: RestoreSource, target: RestoreTarget) -> Result[
-    RestoreResolution, DeployError] waits {
+fn bucket_restore_selection(
+    mut source: RestoreSource,
+    target: RestoreTarget,
+) -> Result[RestoreResolution, DeployError] waits {
     match source {
         StampedBackup(d) => plan_backup_restore(d, target),
-        ArchivedStore(mut src, parent, ms) => deploy_result(
-            plan_archive_restore(mut src, parent, target, ms)),
+        ArchivedStore(
+            mut src,
+            parent,
+            ms,
+        ) => deploy_result(plan_archive_restore(mut src, parent, target, ms)),
     }
 }
 
-pub fn plan_bucket_restore(tasks: Tasks, mut source: RestoreSource, mut destination: s3.Client,
-    namespaces: RestoreNamespaces, work: Dir, c: Clock, request: Opening, target: RestoreTarget,
-    op_ms: u64, verify: fn(Db) -> Result[RestoreRelease, Error] waits) -> Result[RestoreResolution,
-    DeployError] waits {
-    plan_bucket_restore_selected(tasks, mut source, mut destination, namespaces, work, c,
-        SelectedOpening(clone(request)), target, op_ms, verify)
+pub fn plan_bucket_restore(
+    tasks: Tasks,
+    mut source: RestoreSource,
+    mut destination: s3.Client,
+    namespaces: RestoreNamespaces,
+    work: Dir,
+    c: Clock,
+    request: Opening,
+    target: RestoreTarget,
+    op_ms: u64,
+    verify: fn(Db) -> Result[RestoreRelease, Error] waits,
+) -> Result[RestoreResolution, DeployError] waits {
+    plan_bucket_restore_selected(
+        tasks,
+        mut source,
+        mut destination,
+        namespaces,
+        work,
+        c,
+        SelectedOpening(clone(request)),
+        target,
+        op_ms,
+        verify,
+    )
 }
 
-fn plan_bucket_restore_selected(tasks: Tasks, mut source: RestoreSource, mut destination: s3.Client,
-    namespaces: RestoreNamespaces, work: Dir, c: Clock, options: RestoreFunding,
-    target: RestoreTarget, op_ms: u64, verify: fn(Db) -> Result[RestoreRelease, Error] waits) ->
-    Result[RestoreResolution, DeployError] waits {
+fn plan_bucket_restore_selected(
+    tasks: Tasks,
+    mut source: RestoreSource,
+    mut destination: s3.Client,
+    namespaces: RestoreNamespaces,
+    work: Dir,
+    c: Clock,
+    options: RestoreFunding,
+    target: RestoreTarget,
+    op_ms: u64,
+    verify: fn(Db) -> Result[RestoreRelease, Error] waits,
+) -> Result[RestoreResolution, DeployError] waits {
     deploy_result(restore_disjoint(s3.bucket_config(destination), source, namespaces))?
     let due = s3.deadline_after_ms(destination, op_ms)
     deploy_result(failure_result_from_rep(history.history_check_endpoint(mut destination, due)))?
@@ -116,13 +245,26 @@ fn plan_bucket_restore_selected(tasks: Tasks, mut source: RestoreSource, mut des
     Ok(RestorePresent(bucket_restore_release(recovered.db, point, verify)?))
 }
 
-pub fn published_bucket_restore(mut dst: s3.Client, token: RestoreToken, branch_id: u32,
-    selected_version: u64, at: u64, attempt: Inline[u8, 16], op_ms: u64) -> Result[Option[StoreId],
-    Error] waits {
-    let expected = manifest.RestoreOrigin(parent: store_key_to_rep(token.parent),
-        binding_id: token.binding_id, branch: branch_id, version: selected_version, at,
-        boundary: token.boundary, attempt, capture_attempt: token.capture_attempt,
-        intent: Successor)
+pub fn published_bucket_restore(
+    mut dst: s3.Client,
+    token: RestoreToken,
+    branch_id: u32,
+    selected_version: u64,
+    at: u64,
+    attempt: Inline[u8, 16],
+    op_ms: u64,
+) -> Result[Option[StoreId], Error] waits {
+    let expected = manifest.RestoreOrigin(
+        parent: store_key_to_rep(token.parent),
+        binding_id: token.binding_id,
+        branch: branch_id,
+        version: selected_version,
+        at,
+        boundary: token.boundary,
+        attempt,
+        capture_attempt: token.capture_attempt,
+        intent: Successor,
+    )
     let found = restore_bucket_published(mut dst, expected, false, op_ms)?
     match found {
         Some((child, _)) if child == token.parent => Error(Foreign),

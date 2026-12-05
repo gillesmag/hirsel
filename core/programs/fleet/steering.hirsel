@@ -33,9 +33,13 @@ pub fn declare(mut d: store.Declare) -> Result[store.Table[u64, bool], store.Err
     store.finish(mut d, take decl)
 }
 
-pub fn attach(db: store.Db, take intents: store.Table[u64, bool], take name: String,
-    take provider: certs.AddressDnsProvider, take edges: List[Edge]) -> Result[State,
-    store.Error] waits {
+pub fn attach(
+    db: store.Db,
+    take intents: store.Table[u64, bool],
+    take name: String,
+    take provider: certs.AddressDnsProvider,
+    take edges: List[Edge],
+) -> Result[State, store.Error] waits {
     let reader = store.reader(db, 1048576u64)?
     let snap = store.snapshot(db)
     let mut scan = store.scan(reader, snap, intents, Unbounded, Unbounded)?
@@ -43,8 +47,16 @@ pub fn attach(db: store.Db, take intents: store.Table[u64, bool], take name: Str
     while let Some((node, mark)) = store.next(reader, mut scan)? {
         map.insert(mut pending, node, mark)
     }
-    Ok(State(name: take name, provider: take provider, edges: take edges, intents: take intents,
-        pending: take pending, status: map.new(), next: 0u64, cursor: 0u64))
+    Ok(State(
+        name: take name,
+        provider: take provider,
+        edges: take edges,
+        intents: take intents,
+        pending: take pending,
+        status: map.new(),
+        next: 0u64,
+        cursor: 0u64,
+    ))
 }
 
 fn edge_index(s: State, node: u64) -> Option[u64] {
@@ -72,15 +84,21 @@ pub fn status(s: State, node: u64) -> Status {
 
 fn remember(mut s: State, mut db: store.Db, node: u64, pending: bool) -> bool waits {
     let table: store.Table[u64, bool] = clone(s.intents)
-    let Ok(take ran) = store.run(mut db, None, store.copy_env((take table, node, pending)), fn(
-        mut tx, e) -> Result[(), store.Error] {
-        if e.2 {
-            store.put(mut tx, e.0, e.1, true)
-        } else {
-            let _ = store.delete(mut tx, e.0, e.1)?
-            Ok(())
-        }
-    }) else {
+    let Ok(
+        take ran,
+    ) = store.run(
+        mut db,
+        None,
+        store.copy_env((take table, node, pending)),
+        fn(mut tx, e) -> Result[(), store.Error] {
+            if e.2 {
+                store.put(mut tx, e.0, e.1, true)
+            } else {
+                let _ = store.delete(mut tx, e.0, e.1)?
+                Ok(())
+            }
+        },
+    ) else {
         return false
     }
     let Committed(take done) = take ran else {
@@ -112,11 +130,15 @@ fn steer(mut s: State, i: u64, publish: bool) -> bool waits {
             return false
         }
     }
-    map.insert(mut s.status, node, if publish {
-        Published
-    } else {
-        Withdrawn
-    })
+    map.insert(
+        mut s.status,
+        node,
+        if publish {
+            Published
+        } else {
+            Withdrawn
+        },
+    )
     true
 }
 

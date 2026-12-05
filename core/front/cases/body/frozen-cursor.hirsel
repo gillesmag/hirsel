@@ -59,9 +59,11 @@ fn tail(at: u64) -> u64 {
 }
 
 fn metered(s: u64) -> u64 {
-    match (bound steps s {
-        edges(3, 3, false, 9)
-    }) {
+    match (
+        bound steps s {
+            edges(3, 3, false, 9)
+        }
+    ) {
         Ok(value) => value,
         Error(e) => 10000u64 + e.steps
     }

@@ -9,22 +9,33 @@ type HeldCapture {
     inventories: List[Arc[pages.TieredReadInventory]]
 }
 
-fn keep_capture_inventory(mut inventories: List[Arc[pages.TieredReadInventory]],
-    tree: pages.PageTree) {
+fn keep_capture_inventory(
+    mut inventories: List[Arc[pages.TieredReadInventory]],
+    tree: pages.PageTree,
+) {
     if let Some(paging) = view tree.paging {
-        if pages.inventory_reachable(tree.root, true, scoped fn(seq: u64) -> bool {
-            if let Some(pack) = std.omap.get(paging.packs, seq) {
-                return pack.inventory.class == 4
-            }
-            false
-        }) || pages.has_direct_overlay(tree) {
+        if pages.inventory_reachable(
+            tree.root,
+            true,
+            scoped fn(seq: u64) -> bool {
+                if let Some(pack) = std.omap.get(paging.packs, seq) {
+                    return pack.inventory.class == 4
+                }
+                false
+            },
+        )
+            || pages.has_direct_overlay(tree) {
             list.push(mut inventories, arc.share(paging))
         }
     }
 }
 
-fn capture_lease(db: Db, primary: pages.PageTree, bases: pages.TailBases, branch_id: u32) -> Option[
-    Arc[pages.CaptureLease]] {
+fn capture_lease(
+    db: Db,
+    primary: pages.PageTree,
+    bases: pages.TailBases,
+    branch_id: u32,
+) -> Option[Arc[pages.CaptureLease]] {
     let Some(disk) = view db.disk else {
         return None
     }
@@ -32,21 +43,40 @@ fn capture_lease(db: Db, primary: pages.PageTree, bases: pages.TailBases, branch
         return None
     }
     let now = host.mono_ns(db.clock)
-    let Some(take held) = capture_at(disk, primary, bases, branch_id, db.accounting.checkpointed,
-        object_writer.installed_checkpoint(object_state(db)), now) else {
+    let Some(
+        take held,
+    ) = capture_at(
+        disk,
+        primary,
+        bases,
+        branch_id,
+        db.accounting.checkpointed,
+        object_writer.installed_checkpoint(object_state(db)),
+        now,
+    ) else {
         return None
     }
     let token = arc.share(held.token)
-    let evicted = cell.with(leases.live, (take held, now, disk.options.lease_generations),
-        register_capture)
+    let evicted = cell.with(
+        leases.live,
+        (take held, now, disk.options.lease_generations),
+        register_capture,
+    )
     if let Some(take next_floor) = take evicted {
         latest.publish(leases.floor, take next_floor)
     }
     Some(take token)
 }
 
-fn capture_at(disk: DiskState, primary: pages.PageTree, bases: pages.TailBases, branch_id: u32,
-    generation: u64, selected: pages.HistoryRef, now: u64) -> Option[HeldCapture] {
+fn capture_at(
+    disk: DiskState,
+    primary: pages.PageTree,
+    bases: pages.TailBases,
+    branch_id: u32,
+    generation: u64,
+    selected: pages.HistoryRef,
+    now: u64,
+) -> Option[HeldCapture] {
     let mut inventories: List[Arc[pages.TieredReadInventory]] = list.new()
     keep_capture_inventory(mut inventories, primary)
     if let Some(tails) = view bases {
@@ -60,19 +90,22 @@ fn capture_at(disk: DiskState, primary: pages.PageTree, bases: pages.TailBases, 
     if list.len(inventories) == 0 {
         return None
     }
-    let token = arc.new(pages.CaptureLease(generation, deadline: clock.deadline_after_ms(now,
-        disk.options.lease_ms)))
+    let token = arc
+        .new(pages.CaptureLease(
+        generation,
+        deadline: clock.deadline_after_ms(now, disk.options.lease_ms),
+    ))
     Some(HeldCapture(token: take token, checkpoint: selected, inventories: take inventories))
 }
 
 fn prune_captures(mut held: List[HeldCapture], now: u64) {
     let mut k = 0u64
     while k < list.len(held) limit list.len(held) {
-        let ended = now >= held[k].token.deadline || match arc.with_unique(mut held[k].token, fn(
-            mut _token: pages.CaptureLease) {}) {
-            Some(()) => true,
-            None => false,
-        }
+        let ended = now >= held[k].token.deadline
+            || match arc.with_unique(mut held[k].token, fn(mut _token: pages.CaptureLease) {}) {
+                Some(()) => true,
+                None => false,
+            }
         if ended {
             let _ = list.remove(mut held, k)
         } else {
@@ -81,8 +114,10 @@ fn prune_captures(mut held: List[HeldCapture], now: u64) {
     }
 }
 
-fn register_capture(mut active: List[HeldCapture], take input: (HeldCapture, u64, u64)) -> Option[
-    Arc[pages.LeaseFloor]] {
+fn register_capture(
+    mut active: List[HeldCapture],
+    take input: (HeldCapture, u64, u64),
+) -> Option[Arc[pages.LeaseFloor]] {
     let (take capture, now, limit) = take input
     prune_captures(mut active, now)
     if capture.token.deadline <= now {
@@ -102,8 +137,8 @@ fn register_capture(mut active: List[HeldCapture], take input: (HeldCapture, u64
     if generations > limit {
         let oldest = active[0u64].token.generation
         let next_floor = arc.new(pages.LeaseFloor(generation: int.saturating_add(oldest, 1u64)))
-        while list.len(active) != 0 && active[0u64].token.generation == oldest limit list.len(
-            active) {
+        while list.len(active) != 0
+            && active[0u64].token.generation == oldest limit list.len(active) {
             let _ = list.remove(mut active, 0)
         }
         return Some(take next_floor)
@@ -127,8 +162,11 @@ fn capture_protection(db: Db) -> Result[object_writer.ReadPackMaps, Error] {
     let Some(leases) = view state.leases else {
         fail("Bucket reclaim needs a lease registry")
     }
-    let mut held = failure_result_from_rep(cell.with(leases.live, host.mono_ns(db.clock),
-        copy_live_protection))?
+    let mut held = failure_result_from_rep(cell.with(
+        leases.live,
+        host.mono_ns(db.clock),
+        copy_live_protection,
+    ))?
     let tours = manifest.pack_scrubs(state.packs)
     failure_result_from_rep(types.capacity(list.try_reserve(mut held, list.len(tours))))?
     for tour in tours {
@@ -137,23 +175,27 @@ fn capture_protection(db: Db) -> Result[object_writer.ReadPackMaps, Error] {
     Ok(take held)
 }
 
-fn copy_live_protection(mut active: List[HeldCapture], take now: u64) -> Result[
-    object_writer.ReadPackMaps, types.Failure] {
+fn copy_live_protection(
+    mut active: List[HeldCapture],
+    take now: u64,
+) -> Result[object_writer.ReadPackMaps, types.Failure] {
     prune_captures(mut active, now)
-    manifest.disk_allocation(scoped fn() -> Result[object_writer.ReadPackMaps, types.Failure] {
-        let mut held: object_writer.ReadPackMaps = list.new()
-        let mut previous: Option[pages.HistoryRef] = None
-        for cap in active {
-            if previous != Some(cap.checkpoint) {
-                list.push(mut held, ReadCheckpoint(cap.checkpoint))
-                previous = Some(cap.checkpoint)
+    manifest.disk_allocation(
+        scoped fn() -> Result[object_writer.ReadPackMaps, types.Failure] {
+            let mut held: object_writer.ReadPackMaps = list.new()
+            let mut previous: Option[pages.HistoryRef] = None
+            for cap in active {
+                if previous != Some(cap.checkpoint) {
+                    list.push(mut held, ReadCheckpoint(cap.checkpoint))
+                    previous = Some(cap.checkpoint)
+                }
+                for inventory in cap.inventories {
+                    list.push(mut held, ReadPacks(std.omap.snapshot(inventory.packs)))
+                }
             }
-            for inventory in cap.inventories {
-                list.push(mut held, ReadPacks(std.omap.snapshot(inventory.packs)))
-            }
-        }
-        Ok(take held)
-    })
+            Ok(take held)
+        },
+    )
 }
 
 // A residency subscriber receives the sealed replacement at the accepted
@@ -163,9 +205,15 @@ type CutPublication {
     captures: Option[(List[HeldCapture], Option[Arc[pages.LeaseFloor]])]
 }
 
-fn prepare_cut_publication(db: Db, delta: HolderDelta, staged: pager.TieredCutStage,
-    bases: pages.TailBases, generation: u64, selected: pages.HistoryRef, watermark: u64) -> Result[
-    Option[CutPublication], Error] {
+fn prepare_cut_publication(
+    db: Db,
+    delta: HolderDelta,
+    staged: pager.TieredCutStage,
+    bases: pages.TailBases,
+    generation: u64,
+    selected: pages.HistoryRef,
+    watermark: u64,
+) -> Result[Option[CutPublication], Error] {
     let disk = disk_state(db)
     let ReplaceMain(main, _) = view delta else {
         return Ok(None)
@@ -180,41 +228,68 @@ fn prepare_cut_publication(db: Db, delta: HolderDelta, staged: pager.TieredCutSt
         fail("Bucket writer owns capture leases")
     }
     let now = host.mono_ns(db.clock)
-    disk_allocation(scoped fn() -> Result[Option[CutPublication], Error] {
-        let tails = match view bases {
-            Some(tail) => Some(arc.share(tail)),
-            None => pages.share_tail_bases(pages.holder_bases(db.holders)),
-        }
-        let captured = capture_at(disk, staged.roots[0].collections, tails, 0, generation, selected,
-            now)
-        let token = match view captured {
-            Some(held) => Some(arc.share(held.token)),
-            None => None,
-        }
-        let snap = Snapshot(domain: 0, clock: Some(main.at), lease: take token, store: db.store,
-            open: open_number(db), branch: 0, head: main.head, roots: pages.share_roots(
-            staged.roots[0]), watermark, bases: take tails)
-        let event = Publication(followed: Some((latest.handle(db.followers[slot].latest), arc.new(
-            take snap))))
-        let captures = match take captured {
-            Some(take held) => {
-                let mut active = cell.with(registry.live, now, copy_captures)
-                let floor = register_capture(mut active, (take held, now,
-                    disk.options.lease_generations))
-                Some((take active, take floor))
-            },
-            None => None,
-        }
-        Ok(Some(CutPublication(event: take event, captures: take captures)))
-    })
+    disk_allocation(
+        scoped fn() -> Result[Option[CutPublication], Error] {
+            let tails = match view bases {
+                Some(tail) => Some(arc.share(tail)),
+                None => pages.share_tail_bases(pages.holder_bases(db.holders)),
+            }
+            let captured = capture_at(
+                disk,
+                staged.roots[0].collections,
+                tails,
+                0,
+                generation,
+                selected,
+                now,
+            )
+            let token = match view captured {
+                Some(held) => Some(arc.share(held.token)),
+                None => None,
+            }
+            let snap = Snapshot(
+                domain: 0,
+                clock: Some(main.at),
+                lease: take token,
+                store: db.store,
+                open: open_number(db),
+                branch: 0,
+                head: main.head,
+                roots: pages.share_roots(staged.roots[0]),
+                watermark,
+                bases: take tails,
+            )
+            let event = Publication(
+                followed: Some((latest.handle(db.followers[slot].latest), arc.new(take snap))),
+            )
+            let captures = match take captured {
+                Some(take held) => {
+                    let mut active = cell.with(registry.live, now, copy_captures)
+                    let floor = register_capture(
+                        mut active,
+                        (take held, now, disk.options.lease_generations),
+                    )
+                    Some((take active, take floor))
+                },
+                None => None,
+            }
+            Ok(Some(CutPublication(event: take event, captures: take captures)))
+        },
+    )
 }
 
 fn copy_captures(mut active: List[HeldCapture], take now: u64) -> List[HeldCapture] {
     prune_captures(mut active, now)
     let mut kept: List[HeldCapture] = list.with_capacity(list.len(active) + 1)
     for cap in active {
-        list.push(mut kept, HeldCapture(token: arc.share(cap.token), checkpoint: cap.checkpoint,
-            inventories: clone(cap.inventories)))
+        list.push(
+            mut kept,
+            HeldCapture(
+                token: arc.share(cap.token),
+                checkpoint: cap.checkpoint,
+                inventories: clone(cap.inventories),
+            ),
+        )
     }
     take kept
 }

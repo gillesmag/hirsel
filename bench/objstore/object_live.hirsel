@@ -90,8 +90,15 @@ fn erase_live(mut c: s3.Client, until: u64) -> bool waits {
     false
 }
 
-pub fn main(n: Net, c: Clock, tasks: Tasks, random: Random, root: Secret, a: Args, out: Stdout) ->
-    Result[(), Exit] waits {
+pub fn main(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+    random: Random,
+    root: Secret,
+    a: Args,
+    out: Stdout,
+) -> Result[(), Exit] waits {
     let Some(endpoint) = args.get(a, 0) else {
         return Error(Exit(status: 2))
     }
@@ -107,12 +114,27 @@ pub fn main(n: Net, c: Clock, tasks: Tasks, random: Random, root: Secret, a: Arg
     let Some(access_id) = args.get(a, 4) else {
         return Error(Exit(status: 2))
     }
-    let config = s3.Bucket(endpoint: string.from(endpoint), aws_region: string.from(region_name),
-        bucket: string.from(bucket_name), prefix: string.from(prefix), style: Path)
+    let config = s3.Bucket(
+        endpoint: string.from(endpoint),
+        aws_region: string.from(region_name),
+        bucket: string.from(bucket_name),
+        prefix: string.from(prefix),
+        style: Path,
+    )
     let deadline = clock.deadline_after_ms(host.mono_ns(c), 120000)
     let set = cred.from_secret(string.from(access_id), secret.share(root), string.new())
-    let mut client = match s3.start(n, tasks, take config, take set, None, System, c, random,
-        s3.LaneConfig(requested_lanes: 4, lane_bytes: 1048576), deadline) {
+    let mut client = match s3.start(
+        n,
+        tasks,
+        take config,
+        take set,
+        None,
+        System,
+        c,
+        random,
+        s3.LaneConfig(requested_lanes: 4, lane_bytes: 1048576),
+        deadline,
+    ) {
         Ok(take open) => take open,
         Error(_) => return Error(Exit(status: 3)),
     }

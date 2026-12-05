@@ -28,19 +28,43 @@ fn publish(out: Stdout, mark: String, ns: u64) waits {
     result.unwrap(stdout.write(out, line))
 }
 
-fn profile(net: Net, time: Clock, tasks: Tasks, random: Random, input: Stdin, out: Stdout,
-    port: u16, count: u64, put: bool) waits {
+fn profile(
+    net: Net,
+    time: Clock,
+    tasks: Tasks,
+    random: Random,
+    input: Stdin,
+    out: Stdout,
+    port: u16,
+    count: u64,
+    put: bool,
+) waits {
     let mut url = string.from("http://localhost:")
     string.push_u64(mut url, int.widen(port))
-    let bucket = s3.Bucket(endpoint: take url, aws_region: string.from("us-east-1"),
-        bucket: string.from("bench"), prefix: string.new(), style: Path)
+    let bucket = s3.Bucket(
+        endpoint: take url,
+        aws_region: string.from("us-east-1"),
+        bucket: string.from("bench"),
+        prefix: string.new(),
+        style: Path,
+    )
     let mut key: Bytes = list.with_capacity(32)
     list.fill(mut key, 32, 165u8)
     let secret_key = result.unwrap(secret.seal(take key, "kdf"))
     let credentials = std.cred.from_secret(string.from("bench"), take secret_key, string.new())
-    let mut client = result.unwrap(s3.start(net, tasks, take bucket, take credentials, None, System,
-        time, random, s3.LaneConfig(requested_lanes: 1, lane_bytes: 4194304),
-        clock.deadline_after_ms(host.mono_ns(time), 10000)))
+    let mut client = result
+        .unwrap(s3.start(
+        net,
+        tasks,
+        take bucket,
+        take credentials,
+        None,
+        System,
+        time,
+        random,
+        s3.LaneConfig(requested_lanes: 1, lane_bytes: 4194304),
+        clock.deadline_after_ms(host.mono_ns(time), 10000),
+    ))
     let mut buf: Bytes = list.with_capacity(BODY)
     if put {
         list.fill(mut buf, BODY, 165u8)
@@ -76,8 +100,12 @@ fn stalled_upload(take upload: Upload) -> (u64, Bytes) waits {
     (end, take body)
 }
 
-fn cancelled_send(mut write: WriteHalf, body: Bytes, time: Clock, blocked: Sender[()]) ->
-    u64 waits {
+fn cancelled_send(
+    mut write: WriteHalf,
+    body: Bytes,
+    time: Clock,
+    blocked: Sender[()],
+) -> u64 waits {
     let empty = string.as_bytes("")
     let mut sent = 0u64
     while sent < BODY - 1 {
@@ -102,8 +130,15 @@ fn cancelled_send(mut write: WriteHalf, body: Bytes, time: Clock, blocked: Sende
     fail("peer received or buffered the entire PUT")
 }
 
-fn abort_put(network: Net, time: Clock, tasks: Tasks, out: Stdout, port: u16, count: u64,
-    measure: bool) waits {
+fn abort_put(
+    network: Net,
+    time: Clock,
+    tasks: Tasks,
+    out: Stdout,
+    port: u16,
+    count: u64,
+    measure: bool,
+) waits {
     let put_start: Bytes =
         b"PUT /object HTTP/1.1\r\nHost: localhost\r\nContent-Length: 8388608\r\n\r\n\xa5"
     let mut body: Bytes = list.with_capacity(BODY)
@@ -118,16 +153,25 @@ fn abort_put(network: Net, time: Clock, tasks: Tasks, out: Stdout, port: u16, co
         let mut write = take sender
         let mut sent = 0u64
         while sent < list.len(put_start) {
-            sent += result.unwrap(host.send_pair(mut write, list.slice(put_start, sent, list.len(
-                put_start)), string.as_bytes(""), until))
+            sent += result
+                .unwrap(host.send_pair(
+                mut write,
+                list.slice(put_start, sent, list.len(put_start)),
+                string.as_bytes(""),
+                until,
+            ))
         }
         list.clear(mut ack)
         if result.unwrap(host.recv_bounded(mut read, mut ack, 1, until)) != 1 || ack[0] != b'x' {
             fail("peer did not stop reading")
         }
         let (signal, blocked): (Sender[()], Receiver[()]) = channel.new(1)
-        let mut writer = task.spawn(tasks, bytes 16777216, Upload(write: take write,
-            body: take body, time, blocked: take signal), stalled_upload)
+        let mut writer = task.spawn(
+            tasks,
+            bytes 16777216,
+            Upload(write: take write, body: take body, time, blocked: take signal),
+            stalled_upload,
+        )
         result.unwrap(channel.receive(blocked))
         // Give the child a scheduling turn to enter the untimed send.
         host.sleep_until(time, clock.deadline_after_ms(host.mono_ns(time), 1))
@@ -144,8 +188,15 @@ fn abort_put(network: Net, time: Clock, tasks: Tasks, out: Stdout, port: u16, co
     }
 }
 
-pub fn main(net: Net, time: Clock, tasks: Tasks, random: Random, input: Stdin, out: Stdout,
-    argv: Args) -> Result[(), Exit] waits {
+pub fn main(
+    net: Net,
+    time: Clock,
+    tasks: Tasks,
+    random: Random,
+    input: Stdin,
+    out: Stdout,
+    argv: Args,
+) -> Result[(), Exit] waits {
     let Some(method) = args.get(argv, 0) else {
         return Error(Exit(status: 2))
     }

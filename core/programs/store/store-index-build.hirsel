@@ -1,20 +1,37 @@
 // The same rows on main's head when the table is Tiered: each is read
 // through the pager under a reader's pin extractor, as a snapshot scan reads.
-fn tiered_rows_after(db: Db, table_id: u32, cursor: Option[Bytes], limit: u64) -> Result[(List[(
-    Bytes, Bytes)], bool), Error] waits {
+fn tiered_rows_after(
+    db: Db,
+    table_id: u32,
+    cursor: Option[Bytes],
+    limit: u64,
+) -> Result[(List[(Bytes, Bytes)], bool), Error] waits {
     tiered_rows_after_mode(db, table_id, cursor, limit, false)
 }
 
-fn tiered_rows_after_mode(db: Db, table_id: u32, cursor: Option[Bytes], limit: u64, direct: bool) ->
-    Result[(List[(Bytes, Bytes)], bool), Error] waits {
+fn tiered_rows_after_mode(
+    db: Db,
+    table_id: u32,
+    cursor: Option[Bytes],
+    limit: u64,
+    direct: bool,
+) -> Result[(List[(Bytes, Bytes)], bool), Error] waits {
     let s = snapshot(db)
     if !failure_result_from_rep(transfer.table_is_tiered(s.roots.collections, table_id))? {
-        return failure_result_from_rep(
-            maintenance.resident_rows_after(s.roots, table_id, cursor, limit))
+        return failure_result_from_rep(maintenance.resident_rows_after(
+            s.roots,
+            table_id,
+            cursor,
+            limit,
+        ))
     }
     let Some(inventory) = view s.roots.collections.paging else {
-        return failure_result_from_rep(
-            maintenance.resident_rows_after(s.roots, table_id, cursor, limit))
+        return failure_result_from_rep(maintenance.resident_rows_after(
+            s.roots,
+            table_id,
+            cursor,
+            limit,
+        ))
     }
     let low = failure_result_from_rep(catalog.prefix(table_id))?
     let high = failure_result_from_rep(catalog.prefix(table_id + 1))?
@@ -31,9 +48,16 @@ fn tiered_rows_after_mode(db: Db, table_id: u32, cursor: Option[Bytes], limit: u
 
 // Up to `limit` rows of [`low`, `high`) after `previous` in `s`, each read
 // through the pager (or directly, on a store with no pager task).
-fn snapshot_rows_after(db: Db, s: Snapshot, inventory: pages.TieredReadInventory, low: Bytes,
-    high: Bytes, take after: Option[Bytes], limit: u64, direct: bool) -> Result[(List[(Bytes,
-    Bytes)], bool), Error] waits {
+fn snapshot_rows_after(
+    db: Db,
+    s: Snapshot,
+    inventory: pages.TieredReadInventory,
+    low: Bytes,
+    high: Bytes,
+    take after: Option[Bytes],
+    limit: u64,
+    direct: bool,
+) -> Result[(List[(Bytes, Bytes)], bool), Error] waits {
     let mut previous = take after
     let direct_dir: Option[Dir] = if direct {
         match view db.disk {
@@ -46,8 +70,18 @@ fn snapshot_rows_after(db: Db, s: Snapshot, inventory: pages.TieredReadInventory
     let mut out: List[(Bytes, Bytes)] = list.new()
     if let Some(d) = direct_dir {
         while list.len(out) <= limit limit limit + 1 {
-            let Some((take key, value, take resume)) = snapshot_tiered_span_step_direct(d, db.store,
-                pager.pin_partition(db.pager), s, inventory, low, high, previous)? else {
+            let Some(
+                (take key, value, take resume),
+            ) = snapshot_tiered_span_step_direct(
+                d,
+                db.store,
+                pager.pin_partition(db.pager),
+                s,
+                inventory,
+                low,
+                high,
+                previous,
+            )? else {
                 return Ok((take out, true))
             }
             if list.len(out) == limit {
@@ -69,8 +103,9 @@ fn snapshot_rows_after(db: Db, s: Snapshot, inventory: pages.TieredReadInventory
     }
     let r = reader(db, READER_PIN_MIN)?
     while list.len(out) <= limit limit limit + 1 {
-        let Some((take key, value, take resume)) = snapshot_tiered_span_step(r, s, inventory, low,
-            high, previous)? else {
+        let Some(
+            (take key, value, take resume),
+        ) = snapshot_tiered_span_step(r, s, inventory, low, high, previous)? else {
             return Ok((take out, true))
         }
         if list.len(out) == limit {
@@ -93,16 +128,21 @@ pub fn index_build_step(mut db: Db, limit: u64) -> Result[Option[String], Error]
     if limit == 0 {
         return Error(Limit(Transaction))
     }
-    let Some((take key, take record)) = failure_result_from_rep(
-        maintenance.building_index(pages.holder_heads(db.holders)[0].roots.catalog,
-        db.indexes))? else {
+    let Some(
+        (take key, take record),
+    ) = failure_result_from_rep(maintenance.building_index(
+        pages.holder_heads(db.holders)[0].roots.catalog,
+        db.indexes,
+    ))? else {
         return Ok(None)
     }
     let name = failure_result_from_rep(catalog.declaration_index_name(key))?
-    let tiered = failure_result_from_rep(
-        transfer.table_is_tiered(pages.holder_heads(db.holders)[0].roots.collections, record.id))?
-    if tiered && index_build_has_overlay(pages.holder_heads(db.holders)[0].roots.collections,
-        record.id) {
+    let tiered = failure_result_from_rep(transfer.table_is_tiered(
+        pages.holder_heads(db.holders)[0].roots.collections,
+        record.id,
+    ))?
+    if tiered
+        && index_build_has_overlay(pages.holder_heads(db.holders)[0].roots.collections, record.id) {
         let _ = cut_install(mut db, NoHolderChange)?
     }
     let cursor = match catalog_index(record)?.state {
@@ -115,8 +155,15 @@ pub fn index_build_step(mut db: Db, limit: u64) -> Result[Option[String], Error]
         let chunk = prepare_tiered_index_chunk(mut db, record, rows)?
         match take chunk {
             ChunkDuplicate(take previous, take next_key) => Some((take previous, take next_key)),
-            ChunkReady(pager.TieredWritePlan(tree: take tree, next_stamp: following,
-                freed: take freed, ..), take step_ops) => {
+            ChunkReady(
+                pager.TieredWritePlan(
+                    tree: take tree,
+                    next_stamp: following,
+                    freed: take freed,
+                    ..,
+                ),
+                take step_ops,
+            ) => {
                 plan.schema.roots.collections = take tree
                 plan.schema.next_node = following - 1
                 plan.chunk_freed = Some(take freed)
@@ -125,13 +172,18 @@ pub fn index_build_step(mut db: Db, limit: u64) -> Result[Option[String], Error]
                 if done {
                     failure_result_from_rep(indexes.set_index_state(mut published, Public))?
                 } else if let Some((logical, _)) = list.last(rows) {
-                    let after = failure_result_from_rep(
-                        types.copied(list.slice(logical, 4, list.len(logical))))?
-                    failure_result_from_rep(
-                        indexes.set_index_state(mut published, Backfilling(Some(take after))))?
+                    let after = failure_result_from_rep(types
+                        .copied(list.slice(logical, 4, list.len(logical))))?
+                    failure_result_from_rep(indexes.set_index_state(
+                        mut published,
+                        Backfilling(Some(take after)),
+                    ))?
                 }
-                failure_result_from_rep(
-                    maintenance.put_index_record(mut plan.schema, key, published))?
+                failure_result_from_rep(maintenance.put_index_record(
+                    mut plan.schema,
+                    key,
+                    published,
+                ))?
                 None
             },
         }
@@ -139,14 +191,24 @@ pub fn index_build_step(mut db: Db, limit: u64) -> Result[Option[String], Error]
         let Some(extractor) = indexes.bound_extractor(db.indexes, record) else {
             return Error(Stale(record.id))
         }
-        failure_result_from_rep(maintenance.index_chunk(mut plan.schema, key,
-            failure_result_from_rep(maintenance.copied_record(record))?, extractor, rows, done,
-            false, true, mut plan.step_rows))?
+        failure_result_from_rep(maintenance.index_chunk(
+            mut plan.schema,
+            key,
+            failure_result_from_rep(maintenance.copied_record(record))?,
+            extractor,
+            rows,
+            done,
+            false,
+            true,
+            mut plan.step_rows,
+        ))?
     }
     if let Some((take first, take second)) = take found {
         let mut failed = failure_result_from_rep(maintenance.copied_record(record))?
-        failure_result_from_rep(
-            indexes.set_index_state(mut failed, Failed(take first, take second)))?
+        failure_result_from_rep(indexes.set_index_state(
+            mut failed,
+            Failed(take first, take second),
+        ))?
         failure_result_from_rep(maintenance.put_index_record(mut plan.schema, key, failed))?
     }
     let _ = publish_schema_plan(mut db, take plan)?
@@ -163,8 +225,10 @@ fn demote_drifted(mut db: Db, seen: List[(u32, u32)]) -> Result[(), Error] waits
     let mut demoted: List[(u32, u32)] = list.new()
     for (owner, id) in seen {
         let name = find_index_name(plan.schema.roots.catalog, owner, id)?
-        if failure_result_from_rep(maintenance.demote_index(mut plan.schema,
-            failure_result_from_rep(catalog.catalog_index_key(owner, name))?))? {
+        if failure_result_from_rep(maintenance.demote_index(
+            mut plan.schema,
+            failure_result_from_rep(catalog.catalog_index_key(owner, name))?,
+        ))? {
             failure_result_from_rep(types.capacity(list.try_reserve(mut demoted, 1)))?
             list.push(mut demoted, (owner, id))
         }
@@ -198,15 +262,26 @@ pub fn rebuild_index[J, K, V, P](mut db: Db, ix: Index[J, K, V, P]) -> Result[()
 // record as Backfilling(None) over an empty collection; an existing entry
 // index is rebuilt whole, an aggregate resumes from its cursor, and a Failed
 // one restarts from an empty index.
-fn stage_index_build(mut plan: SchemaPlan, owner_store: StoreId, table_id: u32,
-    table_catalog_key: Bytes, key: Bytes, name: String, take record: indexes.Catalog,
-    extractor: indexes.RegisteredIndex, new_index: bool, take cause: String) -> Result[(), Error] {
+fn stage_index_build(
+    mut plan: SchemaPlan,
+    owner_store: StoreId,
+    table_id: u32,
+    table_catalog_key: Bytes,
+    key: Bytes,
+    name: String,
+    take record: indexes.Catalog,
+    extractor: indexes.RegisteredIndex,
+    new_index: bool,
+    take cause: String,
+) -> Result[(), Error] {
     if !types.same(plan.store.hi, plan.store.lo, owner_store.hi, owner_store.lo) {
         return Error(Foreign)
     }
     let mut proposed = take record
-    let owner_tiered = failure_result_from_rep(
-        transfer.table_is_tiered(plan.schema.roots.collections, table_id))?
+    let owner_tiered = failure_result_from_rep(transfer.table_is_tiered(
+        plan.schema.roots.collections,
+        table_id,
+    ))?
     // A hot build draws a Tiered target's two scratch ids with it (§13.10a).
     let hot = !plan.schema.defer_tiered
     let mut scratch = 0u32
@@ -226,32 +301,62 @@ fn stage_index_build(mut plan: SchemaPlan, owner_store: StoreId, table_id: u32,
         scratch = proposed.id + 1u32
         failure_result_from_rep(indexes.set_index_state(mut proposed, Backfilling(None)))?
         let raw = encode_catalog(proposed)?
-        let mut live_bytes = int.saturating_add(126, txn.catalog_recharge(plan.schema.live,
-            plan.schema.roots, key, raw, plan.schema.retained))
+        let mut live_bytes = int.saturating_add(
+            126,
+            txn.catalog_recharge(
+                plan.schema.live,
+                plan.schema.roots,
+                key,
+                raw,
+                plan.schema.retained,
+            ),
+        )
         meta.epoch += 1
         let changed = encode_catalog(meta)?
-        live_bytes = txn.catalog_recharge(live_bytes, plan.schema.roots, table_catalog_key, changed,
-            plan.schema.retained)
+        live_bytes = txn.catalog_recharge(
+            live_bytes,
+            plan.schema.roots,
+            table_catalog_key,
+            changed,
+            plan.schema.retained,
+        )
         failure_result_from_rep(catalog.over_ceiling(live_bytes, plan.schema.ceiling))?
         let mut roots = pages.share_roots(plan.schema.roots)
         if owner_tiered {
-            failure_result_from_rep(maintenance.define_empty_tiered_index(mut roots.collections,
-                proposed.id, mut plan.schema.next_node))?
+            failure_result_from_rep(maintenance.define_empty_tiered_index(
+                mut roots.collections,
+                proposed.id,
+                mut plan.schema.next_node,
+            ))?
         } else {
-            failure_result_from_rep(catalog.define_store_collection(mut roots.collections,
-                proposed.id, 2, mut plan.schema.next_node))?
+            failure_result_from_rep(catalog.define_store_collection(
+                mut roots.collections,
+                proposed.id,
+                2,
+                mut plan.schema.next_node,
+            ))?
         }
-        roots = failure_result_from_rep(
-            catalog.catalog_insert(mut plan.schema.next_node, roots, key, raw))?
-        roots = failure_result_from_rep(
-            catalog.catalog_insert(mut plan.schema.next_node, roots, table_catalog_key, changed))?
+        roots = failure_result_from_rep(catalog.catalog_insert(
+            mut plan.schema.next_node,
+            roots,
+            key,
+            raw,
+        ))?
+        roots = failure_result_from_rep(catalog.catalog_insert(
+            mut plan.schema.next_node,
+            roots,
+            table_catalog_key,
+            changed,
+        ))?
         keep_schema(mut plan, take roots, live_bytes, next_table)?
     } else if let Failed(_, _) = catalog_index(proposed)?.state {
         let _ = failure_result_from_rep(maintenance.demote_index(mut plan.schema, key))?
     }
     let current = catalog_entry_in(plan.schema.roots.catalog, key)?
-    let target_tiered = failure_result_from_rep(
-        transfer.table_is_tiered(plan.schema.roots.collections, current.id))?
+    let target_tiered = failure_result_from_rep(transfer.table_is_tiered(
+        plan.schema.roots.collections,
+        current.id,
+    ))?
     if target_tiered && hot && !new_index {
         scratch = plan.schema.next_table
         let Some(next_table) = int.checked_add(scratch, 2u32) else {
@@ -263,42 +368,84 @@ fn stage_index_build(mut plan: SchemaPlan, owner_store: StoreId, table_id: u32,
         let source_rows = stored_rows(plan, table_id)
         let preview_slot: Option[u64] = if plan.evolution.planning {
             let slot = list.len(plan.evolution.builds)
-            let table_name = failure_result_from_rep(
-                catalog.catalog_collection_name(table_catalog_key))?
-            list.push(mut plan.evolution.builds, Build(table: take table_name,
-                index: Some(clone(name)), cause: Some(take cause), read: 0, written: 0,
-                deferred: Some(source_rows)))
+            let table_name = failure_result_from_rep(catalog.catalog_collection_name(
+                table_catalog_key,
+            ))?
+            list.push(
+                mut plan.evolution.builds,
+                Build(
+                    table: take table_name,
+                    index: Some(clone(name)),
+                    cause: Some(take cause),
+                    read: 0,
+                    written: 0,
+                    deferred: Some(source_rows),
+                ),
+            )
             Some(slot)
         } else {
             None
         }
         failure_result_from_rep(types.capacity(list.try_reserve(mut plan.pending_indexes, 1)))?
-        list.push(mut plan.pending_indexes, transfer.DeferredIndexBuild(
-            catalog_key: failure_result_from_rep(types.copied(key))?,
-            name: failure_result_from_rep(catalog.named(name))?,
-            record_raw: encode_catalog(current)?, scratch: scratch, preview_slot: preview_slot))
+        list.push(
+            mut plan.pending_indexes,
+            transfer.DeferredIndexBuild(
+                catalog_key: failure_result_from_rep(types.copied(key))?,
+                name: failure_result_from_rep(catalog.named(name))?,
+                record_raw: encode_catalog(current)?,
+                scratch: scratch,
+                preview_slot: preview_slot,
+            ),
+        )
         plan.step_drift = true
         // A queued build publishes even when it resumes an unchanged record.
         plan.schema.changed = true
         return Ok(())
     }
     let preview = plan.evolution.planning
-    let (take duplicate, read, written) = failure_result_from_rep(
-        maintenance.build_declared_index(mut plan.schema, key, current, extractor, preview))?
+    let (
+        take duplicate,
+        read,
+        written,
+    ) = failure_result_from_rep(maintenance.build_declared_index(
+        mut plan.schema,
+        key,
+        current,
+        extractor,
+        preview,
+    ))?
     let table_name = failure_result_from_rep(catalog.catalog_collection_name(table_catalog_key))?
     if let Some((take first, take second)) = take duplicate {
         let rows = stored_rows(plan, table_id)
-        list.push(mut plan.evolution.refusals, EvolutionRefusal(
-            reason: UniqueConflict(ConflictKeys(first: take first, second: take second)),
-            collection: clone(table_name), index: Some(clone(name)), path: string.new(),
-            schema: None, rows: rows, stored: string.new(), declared: string.new()))
+        list.push(
+            mut plan.evolution.refusals,
+            EvolutionRefusal(
+                reason: UniqueConflict(ConflictKeys(first: take first, second: take second)),
+                collection: clone(table_name),
+                index: Some(clone(name)),
+                path: string.new(),
+                schema: None,
+                rows: rows,
+                stored: string.new(),
+                declared: string.new(),
+            ),
+        )
         if !preview {
             return Error(Conflict(failure_result_from_rep(catalog.named(name))?))
         }
     }
     if preview {
-        list.push(mut plan.evolution.builds, Build(table: take table_name, index: Some(clone(name)),
-            cause: Some(take cause), read: read, written: written, deferred: None))
+        list.push(
+            mut plan.evolution.builds,
+            Build(
+                table: take table_name,
+                index: Some(clone(name)),
+                cause: Some(take cause),
+                read: read,
+                written: written,
+                deferred: None,
+            ),
+        )
     }
     Ok(())
 }
@@ -325,11 +472,21 @@ type Rewrite {
 
 // Stage one rewrite as a new table id with a single stored number (§6.6),
 // built here, bottom up (AP13). A Tiered source is `Tiered(Memory)`.
-fn stage_incarnation(mut plan: SchemaPlan, take rewrite: Rewrite, take convert: RowConverter) ->
-    Result[(), Error] {
-    let Rewrite(from: from_id, from_key: take from_key, number, to_name: take to_name,
-        target: take target, key_schema: take key_schema, schema: take schema, cause: take cause) =
-        take rewrite
+fn stage_incarnation(
+    mut plan: SchemaPlan,
+    take rewrite: Rewrite,
+    take convert: RowConverter,
+) -> Result[(), Error] {
+    let Rewrite(
+        from: from_id,
+        from_key: take from_key,
+        number,
+        to_name: take to_name,
+        target: take target,
+        key_schema: take key_schema,
+        schema: take schema,
+        cause: take cause,
+    ) = take rewrite
     if number == 65535 {
         return Error(Limit(Value))
     }
@@ -341,46 +498,92 @@ fn stage_incarnation(mut plan: SchemaPlan, take rewrite: Rewrite, take convert: 
     let id = plan.schema.next_table
     plan.step_drift = true
     // 3150 F2: the source and its retired indexes supersede their ids.
-    failure_result_from_rep(types.capacity(list.try_reserve(mut plan.schema.superseded, 1 +
-        list.len(olds))))?
+    failure_result_from_rep(types
+        .capacity(list.try_reserve(mut plan.schema.superseded, 1 + list.len(olds))))?
     list.push(mut plan.schema.superseded, from_id)
     for old in olds {
         list.push(mut plan.schema.superseded, old.id)
     }
     let fp = std.codec.fingerprint_of(schema)
     let mut schemas: List[catalog.ValueSchema] = list.new()
-    list.push(mut schemas,
-        catalog.ValueSchema(number: number, fingerprint: fp, schema: take schema))
+    list.push(
+        mut schemas,
+        catalog.ValueSchema(number: number, fingerprint: fp, schema: take schema),
+    )
     let source_record = catalog_entry_in(plan.schema.roots.catalog, from_key)?
     let origin = match indexes.table_origin(source_record) {
         Some(ancestor) => ancestor,
         None => from_id,
     }
-    let table_raw = encode_catalog(indexes.Catalog(record: CatalogTable, id: id, owner: 0, epoch: 1,
-        key: take key_schema, schemas: take schemas, next: number + 1,
-        by: failure_result_from_rep(catalog.prefix(origin))?, revision: list.new()))?
+    let table_raw = encode_catalog(indexes.Catalog(
+        record: CatalogTable,
+        id: id,
+        owner: 0,
+        epoch: 1,
+        key: take key_schema,
+        schemas: take schemas,
+        next: number + 1,
+        by: failure_result_from_rep(catalog.prefix(origin))?,
+        revision: list.new(),
+    ))?
     let shown = failure_result_from_rep(catalog.named(to_name))?
     let base = pages.share_roots(plan.schema.roots)
     let mut ids = plan.schema.next_node
-    let mut pass = row_pass(plan.staged_map, plan.schema.roots.collections, plan.first_table,
+    let mut pass = row_pass(
+        plan.staged_map,
+        plan.schema.roots.collections,
+        plan.first_table,
         match plan.row_builds {
-        Some(_) => true,
-        None => false
-    })
-    let built = rewrite_build(plan.schema.roots.collections, take base, mut ids, plan.schema.live,
-        plan.schema.ceiling, plan.schema.retained, from_id, from_key, olds, clone(shown), convert,
-        mut pass, mut plan.evolution.lookup_counts, id, target, table_raw)
+            Some(_) => true,
+            None => false
+        },
+    )
+    let built = rewrite_build(
+        plan.schema.roots.collections,
+        take base,
+        mut ids,
+        plan.schema.live,
+        plan.schema.ceiling,
+        plan.schema.retained,
+        from_id,
+        from_key,
+        olds,
+        clone(shown),
+        convert,
+        mut pass,
+        mut plan.evolution.lookup_counts,
+        id,
+        target,
+        table_raw,
+    )
     plan.schema.next_node = ids
     let catalog.Built(roots: take roots, live: live_bytes, read, written) = built?
     keep_schema(mut plan, take roots, live_bytes, id + 1)?
     record_migrate_source(mut plan, from_id, id)?
     if let Some(mut builds) = plan.row_builds {
-        list.push(mut builds, PreparedRows(name: clone(shown), source: from_id, target: id,
-            program: HopRows(take convert), reads: empty_links()))
+        list.push(
+            mut builds,
+            PreparedRows(
+                name: clone(shown),
+                source: from_id,
+                target: id,
+                program: HopRows(take convert),
+                reads: empty_links(),
+            ),
+        )
     }
     if plan.evolution.planning {
-        list.push(mut plan.evolution.builds, Build(table: shown, index: None, cause: take cause,
-            read: read, written: written, deferred: None))
+        list.push(
+            mut plan.evolution.builds,
+            Build(
+                table: shown,
+                index: None,
+                cause: take cause,
+                read: read,
+                written: written,
+                deferred: None,
+            ),
+        )
     }
     Ok(())
 }

@@ -4,18 +4,36 @@
 // Abort and rerun (§13.3): each attempt runs the body at the head with a
 // fresh attempt record over the call's pin map. A latched miss is delivered
 // into the map and the body reruns; any other latch decides the call.
-fn staged_until_decided[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], keep_reply: Option[
-    fn(A) -> bool], force_frame: bool, body: scoped[view] fn(mut BodyDraft, WriteIndexes) -> Result[
-    R, A]) -> Result[Stage[R, A], Error] waits {
+fn staged_until_decided[R, A](
+    mut db: Db,
+    i: u64,
+    wall: u64,
+    steps: Option[u64],
+    keep_reply: Option[fn(A) -> bool],
+    force_frame: bool,
+    body: scoped[view] fn(mut BodyDraft, WriteIndexes) -> Result[R, A],
+) -> Result[Stage[R, A], Error] waits {
     let mut pins = pager.empty_tiered_pins(call_pin_root(db, i), pager.pin_partition(db.pager))
     let mut pending: Option[(format.TieredTarget, types.Failure)] = None
     // Unbounded: reruns the attempt after pinning each missed page.
     loop forever {
         txn.refresh_call_pins(mut pins, mut pending, call_pin_root(db, i))
-        let attempt = pager.call_attempt(call_captures_tiered(db, i), pager.pin_partition(db.pager),
-            pager.tiered_window(pins))
-        let staged = stage_with(mut db, i, wall, steps, keep_reply, force_frame, attempt,
-            pins.frames, body)
+        let attempt = pager.call_attempt(
+            call_captures_tiered(db, i),
+            pager.pin_partition(db.pager),
+            pager.tiered_window(pins),
+        )
+        let staged = stage_with(
+            mut db,
+            i,
+            wall,
+            steps,
+            keep_reply,
+            force_frame,
+            attempt,
+            pins.frames,
+            body,
+        )
         let Some(state) = pager.call_attempt_finish(take attempt) else {
             return Ok(take staged)
         }
@@ -34,8 +52,14 @@ fn staged_until_decided[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64],
             Some(AttemptMiss(_)) => {
                 // An inline call is held from its first miss (§13.3a "Inline calls").
                 revoke_parked(mut db)
-                deliver_call_miss(db, pages.holder_heads(db.holders)[i].roots.collections,
-                    pages.holder_bases(db.holders), state, mut pins, mut pending)?
+                deliver_call_miss(
+                    db,
+                    pages.holder_heads(db.holders)[i].roots.collections,
+                    pages.holder_bases(db.holders),
+                    state,
+                    mut pins,
+                    mut pending,
+                )?
                 count_rerun(mut db, steps)
             },
         }
@@ -53,13 +77,20 @@ fn count_rerun(mut db: Db, steps: Option[u64]) {
 // §13.3 "The captured read roots": a call at head i reads that head and the
 // tail bases its branch's projector pins carry.
 fn call_pin_root(db: Db, i: u64) -> pager.TieredPinRoot {
-    capture_pin_root(open_number(db), pages.holder_heads(db.holders)[i].id, pages.holder_heads(
-        db.holders)[i].roots.collections, pages.holder_bases(db.holders))
+    capture_pin_root(
+        open_number(db),
+        pages.holder_heads(db.holders)[i].id,
+        pages.holder_heads(db.holders)[i].roots.collections,
+        pages.holder_bases(db.holders),
+    )
 }
 
 fn call_captures_tiered(db: Db, i: u64) -> bool {
-    captured_tiered(pages.holder_heads(db.holders)[i].roots.collections, pages.holder_bases(
-        db.holders), pages.holder_heads(db.holders)[i].id)
+    captured_tiered(
+        pages.holder_heads(db.holders)[i].roots.collections,
+        pages.holder_bases(db.holders),
+        pages.holder_heads(db.holders)[i].id,
+    )
 }
 
 // Whether a capture is retry-capable (§13.3 "Retry-capable calls are
@@ -82,15 +113,25 @@ fn captured_tiered(primary: pages.PageTree, bases: pages.TailBases, branch_id: u
 
 // A capture's identity (§13.3 "A capture change starts an empty map"): its
 // primary and each tail base of its branch, with their generations.
-fn capture_pin_root(opened: u64, branch_id: u32, primary: pages.PageTree, bases: pages.TailBases) ->
-    pager.TieredPinRoot {
+fn capture_pin_root(
+    opened: u64,
+    branch_id: u32,
+    primary: pages.PageTree,
+    bases: pages.TailBases,
+) -> pager.TieredPinRoot {
     let mut root = txn.tiered_pin_root(opened, branch_id, primary)
     if let Some(held) = view bases {
         for k in 0u64 .. list.len(held) {
             if held[k].branch == branch_id {
                 let tree = view held[k].roots.collections
-                list.push(mut root.tails, pager.TieredTailRoot(version: held[k].version,
-                    generation: txn.tree_generation(tree), root_stamp: pages.tree_stamp(tree)))
+                list.push(
+                    mut root.tails,
+                    pager.TieredTailRoot(
+                        version: held[k].version,
+                        generation: txn.tree_generation(tree),
+                        root_stamp: pages.tree_stamp(tree),
+                    ),
+                )
             }
         }
     }
@@ -99,9 +140,13 @@ fn capture_pin_root(opened: u64, branch_id: u32, primary: pages.PageTree, bases:
 
 // The inventory a latched miss resolves through (§13.3 "A miss names its
 // source tree"): the primary's, or that of the tail base the miss named.
-fn capture_page_source(requests: Option[View[Sender[pager.TieredPagerMessage]]], direct: Option[
-    View[pager.DirectPages]], primary: pages.PageTree, bases: pages.TailBases, source: u64) ->
-    Result[pager.TieredPageSource, Error] {
+fn capture_page_source(
+    requests: Option[View[Sender[pager.TieredPagerMessage]]],
+    direct: Option[View[pager.DirectPages]],
+    primary: pages.PageTree,
+    bases: pages.TailBases,
+    source: u64,
+) -> Result[pager.TieredPageSource, Error] {
     if source == 0 {
         return capture_tree_source(requests, direct, primary)
     }
@@ -112,90 +157,164 @@ fn capture_page_source(requests: Option[View[Sender[pager.TieredPagerMessage]]],
     capture_tree_source(requests, direct, held[source - 1].roots.collections)
 }
 
-fn capture_tree_source(requests: Option[View[Sender[pager.TieredPagerMessage]]], direct: Option[
-    View[pager.DirectPages]], tree: pages.PageTree) -> Result[pager.TieredPageSource, Error] {
-    failure_result_from_rep(match direct {
-        Some(own) => pager.direct_page_source(own, tree),
-        None => pager.tx_page_source(requests, tree),
-    })
+fn capture_tree_source(
+    requests: Option[View[Sender[pager.TieredPagerMessage]]],
+    direct: Option[View[pager.DirectPages]],
+    tree: pages.PageTree,
+) -> Result[pager.TieredPageSource, Error] {
+    failure_result_from_rep(
+        match direct {
+            Some(own) => pager.direct_page_source(own, tree),
+            None => pager.tx_page_source(requests, tree),
+        },
+    )
 }
 
-fn deliver_call_miss(db: Db, primary: pages.PageTree, bases: pages.TailBases,
-    state: pager.TieredTouchSet, mut pins: pager.TieredPins, mut pending: Option[(
-    format.TieredTarget, types.Failure)]) -> Result[(), Error] waits {
+fn deliver_call_miss(
+    db: Db,
+    primary: pages.PageTree,
+    bases: pages.TailBases,
+    state: pager.TieredTouchSet,
+    mut pins: pager.TieredPins,
+    mut pending: Option[(format.TieredTarget, types.Failure)],
+) -> Result[(), Error] waits {
     let SeekKey(sought) = view state.seek else {
         fail("store: a call's miss has no seek key")
     }
-    let requests: Option[View[Sender[pager.TieredPagerMessage]]] = match pager.pager_requests(
-        db.pager) {
+    let requests: Option[
+        View[Sender[pager.TieredPagerMessage]],
+    ] = match pager.pager_requests(db.pager) {
         Some(pager) => Some(view pager),
         None => None,
     }
     let source = capture_page_source(requests, None, primary, bases, state.miss_source)?
-    failure_result_from_rep(object_writer.serve_tiered_miss(source, clone(pins.root), state, sought,
-        TieredPoint, None, mut pins, mut pending))
+    failure_result_from_rep(object_writer.serve_tiered_miss(
+        source,
+        clone(pins.root),
+        state,
+        sought,
+        TieredPoint,
+        None,
+        mut pins,
+        mut pending,
+    ))
 }
 
 // One serve attempt over the pin map `drive_served` holds. A latched
 // attempt's stage is discarded by the driver, so it is not read here.
-fn draft_call(db: Db, complete: Completion, ci: CallInfo, plan: Plan, attempt: Option[core.Cell[
-    pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
-    body: scoped[view] fn(mut Tx) -> Result[Bytes, Bytes]) -> DraftedCall {
-    draft_call_with(db, complete, ci, plan, attempt, pins, scoped fn(mut draft: BodyDraft,
-        writes: WriteIndexes) -> Result[Bytes, Bytes] {
-        apply_body(mut draft, writes, body)
-    })
+fn draft_call(
+    db: Db,
+    complete: Completion,
+    ci: CallInfo,
+    plan: Plan,
+    attempt: Option[core.Cell[pager.TieredTouchSet]],
+    pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+    body: scoped[view] fn(mut Tx) -> Result[Bytes, Bytes],
+) -> DraftedCall {
+    draft_call_with(
+        db,
+        complete,
+        ci,
+        plan,
+        attempt,
+        pins,
+        scoped fn(mut draft: BodyDraft, writes: WriteIndexes) -> Result[Bytes, Bytes] {
+            apply_body(mut draft, writes, body)
+        },
+    )
 }
 
-fn draft_call_with(db: Db, complete: Completion, ci: CallInfo, plan: Plan, attempt: Option[
-    core.Cell[pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
-    body: scoped[view] fn(mut BodyDraft, WriteIndexes) -> Result[Bytes, Bytes]) -> DraftedCall {
-    let caught = isolate(fn() -> Result[Result[CallDraft, Capacity], OutOfTime] {
-        let perform = scoped fn() -> Result[CallDraft, Capacity] {
-            let keep: Option[fn(ServeReply) -> bool] = Some(keep_terminal_reply)
-            let draft = bound bytes plan.n_e {
-                let issued: core.Cell[u64] = cell.new(0)
-                let mut staged = draft_with(tx_start(db), pages.holder_bases(db.holders),
-                    db.accounting.tiered, indexes.index_registry(db.indexes), pages.holder_heads(
-                    db.holders)[0].roots, pages.holder_heads(db.holders)[0].bank, ci, keep, None,
-                    issued, attempt, pins, scoped fn(mut draft: BodyDraft, writes: WriteIndexes) ->
-                    Result[Bytes, ServeReply] {
-                    draft.sink = plan_sink(plan)
-                    stage_reply(mut draft, writes, complete, plan.reply_max,
-                        keyed_completion_credit(db, complete), db.call_streams.streams_max, body)
-                })
-                let result = if let Prepared(_, mut prepared) = staged {
-                    prepare_writer_pages(db, pages.holder_heads(db.holders)[0].roots, issued,
-                        attempt, pins, mut prepared)
+fn draft_call_with(
+    db: Db,
+    complete: Completion,
+    ci: CallInfo,
+    plan: Plan,
+    attempt: Option[core.Cell[pager.TieredTouchSet]],
+    pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+    body: scoped[view] fn(mut BodyDraft, WriteIndexes) -> Result[Bytes, Bytes],
+) -> DraftedCall {
+    let caught = isolate(
+        fn() -> Result[Result[CallDraft, Capacity], OutOfTime] {
+            let perform = scoped fn() -> Result[CallDraft, Capacity] {
+                let keep: Option[fn(ServeReply) -> bool] = Some(keep_terminal_reply)
+                let draft = bound bytes plan.n_e {
+                    let issued: core.Cell[u64] = cell.new(0)
+                    let mut staged = draft_with(
+                        tx_start(db),
+                        pages.holder_bases(db.holders),
+                        db.accounting.tiered,
+                        indexes.index_registry(db.indexes),
+                        pages.holder_heads(db.holders)[0].roots,
+                        pages.holder_heads(db.holders)[0].bank,
+                        ci,
+                        keep,
+                        None,
+                        issued,
+                        attempt,
+                        pins,
+                        scoped fn(
+                            mut draft: BodyDraft,
+                            writes: WriteIndexes,
+                        ) -> Result[Bytes, ServeReply] {
+                            draft.sink = plan_sink(plan)
+                            stage_reply(
+                                mut draft,
+                                writes,
+                                complete,
+                                plan.reply_max,
+                                keyed_completion_credit(db, complete),
+                                db.call_streams.streams_max,
+                                body,
+                            )
+                        },
+                    )
+                    let result = if let Prepared(_, mut prepared) = staged {
+                        prepare_writer_pages(
+                            db,
+                            pages.holder_heads(db.holders)[0].roots,
+                            issued,
+                            attempt,
+                            pins,
+                            mut prepared,
+                        )
+                    } else {
+                        Ok(())
+                    }
+                    if let Error(take failure) = take result {
+                        staged = match take failure {
+                            Full(problem) => RolledBack(Refused(problem)),
+                            take problem => DraftFault(take problem),
+                        }
+                    }
+                    CallDraft(finished: take staged, issued: take issued)
+                }
+                let mut pending = (take draft)?
+                // Encoding spends the call's steps and the head's frame bytes.
+                let result = if let Prepared(_, mut prepared) = pending.finished {
+                    frame_draft(
+                        db,
+                        pages.holder_heads(db.holders)[0].roots.collections,
+                        ci,
+                        false,
+                        mut prepared,
+                    )
                 } else {
                     Ok(())
                 }
-                if let Error(take failure) = take result {
-                    staged = match take failure {
-                        Full(problem) => RolledBack(Refused(problem)),
-                        take problem => DraftFault(take problem),
-                    }
+                if let Error(problem) = result {
+                    pending
+                        .finished = RolledBack(Aborted(Undone(
+                        value: StoreFailure(Full(Allocation(problem))),
+                        ticket: None,
+                    )))
                 }
-                CallDraft(finished: take staged, issued: take issued)
+                Ok(take pending)
             }
-            let mut pending = (take draft)?
-            // Encoding spends the call's steps and the head's frame bytes.
-            let result = if let Prepared(_, mut prepared) = pending.finished {
-                frame_draft(db, pages.holder_heads(db.holders)[0].roots.collections, ci, false,
-                    mut prepared)
-            } else {
-                Ok(())
+            bound steps plan.s_e {
+                perform()
             }
-            if let Error(problem) = result {
-                pending.finished = RolledBack(Aborted(Undone(value: StoreFailure(Full(Allocation(
-                    problem))), ticket: None)))
-            }
-            Ok(take pending)
-        }
-        bound steps plan.s_e {
-            perform()
-        }
-    })
+        },
+    )
     let mut next_id = pages.holder_next_node(db.holders)
     let staged: Stage[Bytes, ServeReply] = match take caught {
         Error(problem) => Over(Refused(Allocation(problem))),
@@ -211,8 +330,11 @@ fn draft_call_with(db: Db, complete: Completion, ci: CallInfo, plan: Plan, attem
             if high > next_id {
                 next_id = high
             }
-            txn.finish_stage(CallInfo(id: ci.id, at: ci.at, seed: ci.seed, trace: None),
-                take result, list.new())
+            txn.finish_stage(
+                CallInfo(id: ci.id, at: ci.at, seed: ci.seed, trace: None),
+                take result,
+                list.new(),
+            )
         },
     }
     // A fault or step stop drops the private roots, so none of their IDs escape.
@@ -231,20 +353,40 @@ type DraftedCall {
 
 type DraftRefusal = AdmissionBytes(Capacity) | DraftStopped(Stop)
 
-fn metered_draft(db: Db, complete: Completion, ci: CallInfo, plan: Plan, grant: CallReserve,
-    attempt: Option[core.Cell[pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[
-    format.TieredFrame]], body: scoped[view] fn(mut Tx) -> Result[Bytes, Bytes]) -> Result[
-    DraftedCall, DraftRefusal] {
-    metered_draft_with(db, complete, ci, plan, grant, attempt, pins, scoped fn(mut draft: BodyDraft,
-        writes: WriteIndexes) -> Result[Bytes, Bytes] {
-        apply_body(mut draft, writes, body)
-    })
+fn metered_draft(
+    db: Db,
+    complete: Completion,
+    ci: CallInfo,
+    plan: Plan,
+    grant: CallReserve,
+    attempt: Option[core.Cell[pager.TieredTouchSet]],
+    pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+    body: scoped[view] fn(mut Tx) -> Result[Bytes, Bytes],
+) -> Result[DraftedCall, DraftRefusal] {
+    metered_draft_with(
+        db,
+        complete,
+        ci,
+        plan,
+        grant,
+        attempt,
+        pins,
+        scoped fn(mut draft: BodyDraft, writes: WriteIndexes) -> Result[Bytes, Bytes] {
+            apply_body(mut draft, writes, body)
+        },
+    )
 }
 
-fn metered_draft_with(db: Db, complete: Completion, ci: CallInfo, plan: Plan, grant: CallReserve,
-    attempt: Option[core.Cell[pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[
-    format.TieredFrame]], body: scoped[view] fn(mut BodyDraft, WriteIndexes) -> Result[Bytes,
-    Bytes]) -> Result[DraftedCall, DraftRefusal] {
+fn metered_draft_with(
+    db: Db,
+    complete: Completion,
+    ci: CallInfo,
+    plan: Plan,
+    grant: CallReserve,
+    attempt: Option[core.Cell[pager.TieredTouchSet]],
+    pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+    body: scoped[view] fn(mut BodyDraft, WriteIndexes) -> Result[Bytes, Bytes],
+) -> Result[DraftedCall, DraftRefusal] {
     // These synchronous scopes cannot lose task room between admission and use.
     // Refund the admission before encoding, so frame bytes come from the head.
     let admitted = bound bytes grant.retained {
@@ -262,16 +404,30 @@ fn metered_draft_with(db: Db, complete: Completion, ci: CallInfo, plan: Plan, gr
     }
 }
 
-pub fn look[E: inert, R](r: Reader, s: Snapshot, steps: Option[u64], env: E, body: fn(Tx, E) ->
-    R) -> Result[Looked[R], Error] waits {
-    look_scoped(r, s, steps, scoped fn(tx: Tx) -> R {
-        body(tx, env)
-    })
+pub fn look[E: inert, R](
+    r: Reader,
+    s: Snapshot,
+    steps: Option[u64],
+    env: E,
+    body: fn(Tx, E) -> R,
+) -> Result[Looked[R], Error] waits {
+    look_scoped(
+        r,
+        s,
+        steps,
+        scoped fn(tx: Tx) -> R {
+            body(tx, env)
+        },
+    )
 }
 
 /// `look` for a caller-borrowed body.
-pub fn look_scoped[R](r: Reader, s: Snapshot, steps: Option[u64], body: scoped[view] fn(Tx) -> R) ->
-    Result[Looked[R], Error] waits {
+pub fn look_scoped[R](
+    r: Reader,
+    s: Snapshot,
+    steps: Option[u64],
+    body: scoped[view] fn(Tx) -> R,
+) -> Result[Looked[R], Error] waits {
     read_access(r, s)?
     let tiered = captured_tiered(s.roots.collections, s.bases, s.branch)
     if let None = steps {
@@ -320,15 +476,38 @@ pub fn look_scoped[R](r: Reader, s: Snapshot, steps: Option[u64], body: scoped[v
                     return Error(Missing("pin_bytes"))
                 }
                 let pager_link = read.reader_requests(r.inner)
-                let source = capture_page_source(pager_link, read.reader_direct(r.inner),
-                    s.roots.collections, s.bases, state.miss_source)?
-                if let Error(problem) = object_writer.serve_tiered_miss(source, clone(pins.root),
-                    state, sought, TieredPoint, Some(arc.share(grant)), mut pins, mut pending) {
-                    return failure_result_from_rep(match view witness {
-                        Some((w, packs)) => read.decide_cold(w, packs, Some(format.tiered_frame_id(
-                            target)), Error(problem)),
-                        None => Error(problem),
-                    })
+                let source = capture_page_source(
+                    pager_link,
+                    read.reader_direct(r.inner),
+                    s.roots.collections,
+                    s.bases,
+                    state.miss_source,
+                )?
+                if let Error(
+                    problem,
+                ) = object_writer.serve_tiered_miss(
+                    source,
+                    clone(pins.root),
+                    state,
+                    sought,
+                    TieredPoint,
+                    Some(arc.share(grant)),
+                    mut pins,
+                    mut pending,
+                ) {
+                    return failure_result_from_rep(
+                        match view witness {
+                            Some(
+                                (w, packs),
+                            ) => read.decide_cold(
+                                w,
+                                packs,
+                                Some(format.tiered_frame_id(target)),
+                                Error(problem),
+                            ),
+                            None => Error(problem),
+                        },
+                    )
                 }
             },
         }
@@ -337,8 +516,10 @@ pub fn look_scoped[R](r: Reader, s: Snapshot, steps: Option[u64], body: scoped[v
 
 // The identity a follower capture's Cold roots came from, its primary's or a
 // tail base's, with the reader's directory authority.
-fn look_witness(r: Reader, s: Snapshot) -> Option[(read.ColdWitness, std.omap.OMap[u64,
-    pages.TieredPagerPack])] {
+fn look_witness(
+    r: Reader,
+    s: Snapshot,
+) -> Option[(read.ColdWitness, std.omap.OMap[u64, pages.TieredPagerPack])] {
     if let Some(inventory) = view s.roots.collections.paging {
         if let Some(w) = read.reader_witness(r.inner, inventory, s.lease) {
             return Some((w, std.omap.snapshot(inventory.packs)))
@@ -356,39 +537,79 @@ fn look_witness(r: Reader, s: Snapshot) -> Option[(read.ColdWitness, std.omap.OM
     None
 }
 
-fn look_attempt[E: inert, R](s: Snapshot, steps: Option[u64], env: E, body: fn(Tx, E) -> R,
-    attempt: Option[core.Cell[pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[
-    format.TieredFrame]]) -> Looked[R] {
-    look_attempt_scoped(s, steps, scoped fn(tx: Tx) -> R {
-        body(tx, env)
-    }, attempt, pins)
+fn look_attempt[E: inert, R](
+    s: Snapshot,
+    steps: Option[u64],
+    env: E,
+    body: fn(Tx, E) -> R,
+    attempt: Option[core.Cell[pager.TieredTouchSet]],
+    pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+) -> Looked[R] {
+    look_attempt_scoped(
+        s,
+        steps,
+        scoped fn(tx: Tx) -> R {
+            body(tx, env)
+        },
+        attempt,
+        pins,
+    )
 }
 
-fn look_attempt_scoped[R](s: Snapshot, steps: Option[u64], body: scoped[view] fn(Tx) -> R,
-    attempt: Option[core.Cell[pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[
-    format.TieredFrame]]) -> Looked[R] {
+fn look_attempt_scoped[R](
+    s: Snapshot,
+    steps: Option[u64],
+    body: scoped[view] fn(Tx) -> R,
+    attempt: Option[core.Cell[pager.TieredTouchSet]],
+    pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+) -> Looked[R] {
     let reads: core.Log[Read] = log.new()
     let issued: core.Cell[u64] = cell.new(0)
     let observed_info: core.Cell[bool] = cell.new(false)
-    let caught = isolate(scoped fn() -> Result[R, OutOfTime] {
-        let perform = scoped fn() -> R {
-            let scope = txn.TxViews(bank: None, base: view s.roots, reads: Some(view reads),
-                issued: view issued, observed_info: view observed_info, attempt: view attempt,
-                pins: view pins)
-            let start = txn.TxStart(store: types.StoreKey(hi: s.store.hi, lo: s.store.lo), ids: 0,
-                resident: 0, retain_old: false, journaled: false, limits: types.default_limits())
-            let tx = Tx(inner: txn.begin_tx(scope, s.bases, start), indexes: None, info: CallInfo(
-                id: CallId(store: s.store, branch: s.branch, version: s.head), at: 0, seed: 0,
-                trace: None), reply_room: None, sent_by: None, clock: s.clock, sink: None)
-            body(tx)
-        }
-        match steps {
-            Some(n) => bound steps n {
-                perform()
-            },
-            None => Ok(perform()),
-        }
-    })
+    let caught = isolate(
+        scoped fn() -> Result[R, OutOfTime] {
+            let perform = scoped fn() -> R {
+                let scope = txn.TxViews(
+                    bank: None,
+                    base: view s.roots,
+                    reads: Some(view reads),
+                    issued: view issued,
+                    observed_info: view observed_info,
+                    attempt: view attempt,
+                    pins: view pins,
+                )
+                let start = txn.TxStart(
+                    store: types.StoreKey(hi: s.store.hi, lo: s.store.lo),
+                    ids: 0,
+                    resident: 0,
+                    retain_old: false,
+                    journaled: false,
+                    limits: types.default_limits(),
+                )
+                let tx = Tx(
+                    inner: txn.begin_tx(scope, s.bases, start),
+                    indexes: None,
+                    info: CallInfo(
+                        id: CallId(store: s.store, branch: s.branch, version: s.head),
+                        at: 0,
+                        seed: 0,
+                        trace: None,
+                    ),
+                    reply_room: None,
+                    sent_by: None,
+                    clock: s.clock,
+                    sink: None,
+                )
+                body(tx)
+            }
+            match steps {
+                Some(n) => bound steps n {
+                    perform()
+                },
+                None => Ok(perform()),
+            }
+        },
+    )
     let _ = cell.into_inner(take observed_info)
     let _ = cell.into_inner(take issued)
     let seen = log.finish(take reads)
@@ -404,48 +625,99 @@ fn look_attempt_scoped[R](s: Snapshot, steps: Option[u64], body: scoped[view] fn
 }
 
 fn tx_start(db: Db) -> txn.TxStart {
-    txn.TxStart(store: types.StoreKey(hi: db.store.hi, lo: db.store.lo),
-        ids: pages.holder_next_node(db.holders), resident: db.accounting.resident,
-        retain_old: retaining(db), journaled: if let Some(_) = db.disk {
-        true
-    } else {
-        false
-    }, limits: types.LimitsRep(frame: db.limits.frame, value: db.limits.value,
-        meta: db.limits.meta))
+    txn.TxStart(
+        store: types.StoreKey(hi: db.store.hi, lo: db.store.lo),
+        ids: pages.holder_next_node(db.holders),
+        resident: db.accounting.resident,
+        retain_old: retaining(db),
+        journaled: if let Some(_) = db.disk {
+            true
+        } else {
+            false
+        },
+        limits: types.LimitsRep(
+            frame: db.limits.frame,
+            value: db.limits.value,
+            meta: db.limits.meta,
+        ),
+    )
 }
 
-fn draft_body[R, A](db: Db, registry: indexes.IndexRegistry, head: pages.Head, ci: CallInfo,
-    keep_reply: Option[fn(A) -> bool], reads: Option[View[core.Log[Read]]], issued: core.Cell[u64],
-    attempt: Option[core.Cell[pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[
-    format.TieredFrame]], body: scoped[view] fn(mut Tx) -> Result[R, A]) -> Finished[R, A] {
-    draft_with(tx_start(db), pages.holder_bases(db.holders), db.accounting.tiered, registry,
-        head.roots, head.bank, ci, keep_reply, reads, issued, attempt, pins, scoped fn(
-        mut draft: BodyDraft, writes: WriteIndexes) -> Result[R, A] {
-        apply_body(mut draft, writes, body)
-    })
+fn draft_body[R, A](
+    db: Db,
+    registry: indexes.IndexRegistry,
+    head: pages.Head,
+    ci: CallInfo,
+    keep_reply: Option[fn(A) -> bool],
+    reads: Option[View[core.Log[Read]]],
+    issued: core.Cell[u64],
+    attempt: Option[core.Cell[pager.TieredTouchSet]],
+    pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+    body: scoped[view] fn(mut Tx) -> Result[R, A],
+) -> Finished[R, A] {
+    draft_with(
+        tx_start(db),
+        pages.holder_bases(db.holders),
+        db.accounting.tiered,
+        registry,
+        head.roots,
+        head.bank,
+        ci,
+        keep_reply,
+        reads,
+        issued,
+        attempt,
+        pins,
+        scoped fn(mut draft: BodyDraft, writes: WriteIndexes) -> Result[R, A] {
+            apply_body(mut draft, writes, body)
+        },
+    )
 }
 
-fn draft_with[R, A](start: txn.TxStart, bases: pages.TailBases, tiered_bytes: u64,
-    registry: indexes.IndexRegistry, base: pages.Roots, bank: head_directory.Bank, ci: CallInfo,
-    keep_reply: Option[fn(A) -> bool], reads: Option[View[core.Log[Read]]], issued: core.Cell[u64],
-    attempt: Option[core.Cell[pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[
-    format.TieredFrame]], body: scoped[view] fn(mut BodyDraft, WriteIndexes) -> Result[R, A]) ->
-    Finished[R, A] {
+fn draft_with[R, A](
+    start: txn.TxStart,
+    bases: pages.TailBases,
+    tiered_bytes: u64,
+    registry: indexes.IndexRegistry,
+    base: pages.Roots,
+    bank: head_directory.Bank,
+    ci: CallInfo,
+    keep_reply: Option[fn(A) -> bool],
+    reads: Option[View[core.Log[Read]]],
+    issued: core.Cell[u64],
+    attempt: Option[core.Cell[pager.TieredTouchSet]],
+    pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+    body: scoped[view] fn(mut BodyDraft, WriteIndexes) -> Result[R, A],
+) -> Finished[R, A] {
     let observed_info: core.Cell[bool] = cell.new(false)
-    let scope = txn.TxViews(bank: Some(view bank), base: view base, reads: reads,
-        issued: view issued, observed_info: view observed_info, attempt: view attempt,
-        pins: view pins)
+    let scope = txn.TxViews(
+        bank: Some(view bank),
+        base: view base,
+        reads: reads,
+        issued: view issued,
+        observed_info: view observed_info,
+        attempt: view attempt,
+        pins: view pins,
+    )
     let writes = write_index_service(registry)
     let mut draft = BodyDraft(state: Some(txn.begin_tx(scope, bases, start)), info: ci, sink: None)
     let outcome = body(mut draft, writes)
     let BodyDraft(state: take completed, ..) = take draft
     let state = option.unwrap(take completed)
-    match txn.finish_body(take state, take outcome, keep_reply, base, start.resident, tiered_bytes,
+    match txn.finish_body(
+        take state,
+        take outcome,
+        keep_reply,
+        base,
+        start.resident,
+        tiered_bytes,
         if let Some(_) = attempt {
-        true
-    } else {
-        false
-    }, observed_info) {
+            true
+        } else {
+            false
+        },
+        observed_info,
+    ) {
         BodyPrepared(take value, take prepared) => Prepared(take value, take prepared),
         OutOfRoom(problem) => RolledBack(Refused(capacity_from_rep(problem))),
         BodyAborted(take value) => RolledBack(Aborted(Undone(value: take value, ticket: None))),
@@ -456,11 +728,27 @@ fn draft_with[R, A](start: txn.TxStart, bases: pages.TailBases, tiered_bytes: u6
 
 // Runs the body on branch `i` inside isolate. Everything but a body that
 // returned Ok, or Error after a reply, is final here.
-fn stage[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], keep_reply: Option[fn(A) -> bool],
-    attempt: Option[core.Cell[pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[
-    format.TieredFrame]], body: scoped[view] fn(mut Tx) -> Result[R, A]) -> Stage[R, A] {
-    stage_with(mut db, i, wall, steps, keep_reply, false, attempt, pins, scoped fn(
-        mut draft: BodyDraft, writes: WriteIndexes) -> Result[R, A] {
-        apply_body(mut draft, writes, body)
-    })
+fn stage[R, A](
+    mut db: Db,
+    i: u64,
+    wall: u64,
+    steps: Option[u64],
+    keep_reply: Option[fn(A) -> bool],
+    attempt: Option[core.Cell[pager.TieredTouchSet]],
+    pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+    body: scoped[view] fn(mut Tx) -> Result[R, A],
+) -> Stage[R, A] {
+    stage_with(
+        mut db,
+        i,
+        wall,
+        steps,
+        keep_reply,
+        false,
+        attempt,
+        pins,
+        scoped fn(mut draft: BodyDraft, writes: WriteIndexes) -> Result[R, A] {
+            apply_body(mut draft, writes, body)
+        },
+    )
 }

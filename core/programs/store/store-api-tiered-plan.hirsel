@@ -13,30 +13,47 @@ fn index_build_has_overlay(tree: pages.PageTree, id: u32) -> bool {
 
 // A schema chunk uses the writer's attempt partition. Its prepared roots
 // and replacements belong to the cut candidate until MANIFEST publication.
-fn prepare_tiered_index_chunk(mut db: Db, record: indexes.Catalog, rows: List[(Bytes, Bytes)]) ->
-    Result[TieredIndexChunk, Error] waits {
+fn prepare_tiered_index_chunk(
+    mut db: Db,
+    record: indexes.Catalog,
+    rows: List[(Bytes, Bytes)],
+) -> Result[TieredIndexChunk, Error] waits {
     let mut pins = pager.empty_tiered_pins(call_pin_root(db, 0), pager.pin_partition(db.pager))
     let mut pending: Option[(format.TieredTarget, types.Failure)] = None
     // Unbounded: reruns the attempt after pinning each missed page.
     loop forever {
         let attempt = pager.tiered_attempt(pager.pin_partition(db.pager), pager.tiered_window(pins))
-        let prepared = disk_allocation(scoped fn() -> Result[Result[TieredIndexChunk, Error],
-            Error] {
-            let Some(extractor) = indexes.bound_extractor(db.indexes, record) else {
-                return Error(Stale(record.id))
-            }
-            let first = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(
-                db.holders)))?
-            Ok(draft_tiered_index_chunk(attempt, pins.frames, pages.holder_heads(
-                db.holders)[0].roots.collections, record, extractor, rows, first))
-        })
+        let prepared = disk_allocation(
+            scoped fn() -> Result[Result[TieredIndexChunk, Error], Error] {
+                let Some(extractor) = indexes.bound_extractor(db.indexes, record) else {
+                    return Error(Stale(record.id))
+                }
+                let first = failure_result_from_rep(catalog
+                    .stamp_after(pages.holder_next_node(db.holders)))?
+                Ok(draft_tiered_index_chunk(
+                    attempt,
+                    pins.frames,
+                    pages.holder_heads(db.holders)[0].roots.collections,
+                    record,
+                    extractor,
+                    rows,
+                    first,
+                ))
+            },
+        )
         let state = pager.tiered_finish(take attempt)
         match state.stopped {
             None => return (take prepared)?,
             Some(AttemptMiss(_)) => {
                 revoke_parked(mut db)
-                deliver_call_miss(db, pages.holder_heads(db.holders)[0].roots.collections,
-                    pages.no_tail_bases(), state, mut pins, mut pending)?
+                deliver_call_miss(
+                    db,
+                    pages.holder_heads(db.holders)[0].roots.collections,
+                    pages.no_tail_bases(),
+                    state,
+                    mut pins,
+                    mut pending,
+                )?
             },
             Some(AttemptPinLimit(problem)) => return Error(Full(Cache(problem))),
             Some(AttemptAllocation(problem)) => return Error(Full(Allocation(problem))),
@@ -45,13 +62,22 @@ fn prepare_tiered_index_chunk(mut db: Db, record: indexes.Catalog, rows: List[(B
     }
 }
 
-fn draft_tiered_index_chunk(attempt: core.Cell[pager.TieredTouchSet], visible: Map[
-    pager.TieredCacheKey, Arc[format.TieredFrame]], tree: pages.PageTree, record: indexes.Catalog,
-    extractor: indexes.RegisteredIndex, rows: List[(Bytes, Bytes)], first: u64) -> Result[
-    TieredIndexChunk, Error] {
+fn draft_tiered_index_chunk(
+    attempt: core.Cell[pager.TieredTouchSet],
+    visible: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+    tree: pages.PageTree,
+    record: indexes.Catalog,
+    extractor: indexes.RegisteredIndex,
+    rows: List[(Bytes, Bytes)],
+    first: u64,
+) -> Result[TieredIndexChunk, Error] {
     let shape = catalog_index(record)?.shape
-    let Some((edge, _)) = page_layout.collection_slot(tree.root, failure_result_from_rep(
-        catalog.prefix(record.id))?) else {
+    let Some(
+        (edge, _),
+    ) = page_layout.collection_slot(
+        tree.root,
+        failure_result_from_rep(catalog.prefix(record.id))?,
+    ) else {
         return Error(Stale(record.id))
     }
     let mut operations = pages.empty_ops()
@@ -59,8 +85,11 @@ fn draft_tiered_index_chunk(attempt: core.Cell[pager.TieredTouchSet], visible: M
     let mut row_count = 0u64
     for (logical, raw) in rows {
         let primary = list.slice(logical, 4, list.len(logical))
-        let indexes.IndexValue(keys: take keys, payload: take payload, sums: sums) = extract_index(
-            extractor, raw, primary)?
+        let indexes.IndexValue(
+            keys: take keys,
+            payload: take payload,
+            sums: sums,
+        ) = extract_index(extractor, raw, primary)?
         let mut part = 0u64
         for take key in take keys {
             if list.len(key) > 4096 {
@@ -74,11 +103,16 @@ fn draft_tiered_index_chunk(attempt: core.Cell[pager.TieredTouchSet], visible: M
             let value = match shape {
                 Entries(UniqueEntry) => {
                     if let Some(value) = view prior {
-                        let owner = list.slice(value, 4, failure_result_from_rep(
-                            indexes.unique_owner_end(value))?)
+                        let owner = list.slice(
+                            value,
+                            4,
+                            failure_result_from_rep(indexes.unique_owner_end(value))?,
+                        )
                         if owner != primary {
-                            return Ok(ChunkDuplicate(failure_result_from_rep(types.copied(owner))?,
-                                failure_result_from_rep(types.copied(primary))?))
+                            return Ok(ChunkDuplicate(
+                                failure_result_from_rep(types.copied(owner))?,
+                                failure_result_from_rep(types.copied(primary))?,
+                            ))
                         }
                     }
                     failure_result_from_rep(types.copied(payload))?
@@ -96,15 +130,29 @@ fn draft_tiered_index_chunk(attempt: core.Cell[pager.TieredTouchSet], visible: M
                 },
             }
             part += 1
-            let _ = txn.save_data_op(mut operations, no_layers, false, mut row_count, take key,
-                Some(pages.stage_value(take value, tree.inline)), None)
+            let _ = txn.save_data_op(
+                mut operations,
+                no_layers,
+                false,
+                mut row_count,
+                take key,
+                Some(pages.stage_value(take value, tree.inline)),
+                None,
+            )
         }
     }
     let order = failure_result_from_rep(types.capacity(pages.data_order(operations.rows)))?
-    let write_plan = failure_result_from_rep(pager.prepare_tiered_writes(attempt, visible, tree,
-        operations.rows, order, first))?
-    let mut step_rows: List[transfer.StepOp] = list.with_capacity(pages.data_row_count(
-        operations.rows))
+    let write_plan = failure_result_from_rep(pager.prepare_tiered_writes(
+        attempt,
+        visible,
+        tree,
+        operations.rows,
+        order,
+        first,
+    ))?
+    let mut step_rows: List[
+        transfer.StepOp,
+    ] = list.with_capacity(pages.data_row_count(operations.rows))
     for slot in 0u64 .. pages.data_row_count(operations.rows) {
         let op = pager.ordered_row(operations.rows, order, slot)
         let prior = match write_plan.deltas[slot] {
@@ -115,30 +163,49 @@ fn draft_tiered_index_chunk(attempt: core.Cell[pager.TieredTouchSet], visible: M
             Some(value) => Some(failure_result_from_rep(types.copied(format.staged_bytes(value)))?),
             None => None,
         }
-        list.push(mut step_rows, transfer.StepOp(key: failure_result_from_rep(types.copied(
-            op.key))?, value: take val, prior: prior))
+        list.push(
+            mut step_rows,
+            transfer.StepOp(
+                key: failure_result_from_rep(types.copied(op.key))?,
+                value: take val,
+                prior: prior,
+            ),
+        )
     }
     Ok(ChunkReady(take write_plan, take step_rows))
 }
 
-fn tiered_chunk_prior(attempt: core.Cell[pager.TieredTouchSet], visible: Map[pager.TieredCacheKey,
-    Arc[format.TieredFrame]], edge: page_layout.Slot, staged: pages.DataOps, key: Bytes) -> Result[
-    Option[Arc[Bytes]], Error] {
+fn tiered_chunk_prior(
+    attempt: core.Cell[pager.TieredTouchSet],
+    visible: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+    edge: page_layout.Slot,
+    staged: pages.DataOps,
+    key: Bytes,
+) -> Result[Option[Arc[Bytes]], Error] {
     if let Some(slot) = pages.op_slot(staged, key) {
         let raw = pages.data_row(staged.rows, slot).value
-        return Ok(match raw {
-            Some(BlobBody(body)) => Some(arc.share(body)),
-            Some(PendingChunk(body)) => Some(arc.share(body)),
-            Some(SealedChunk(chunk)) => Some(arc.share(chunk.stored)),
-            Some(PageValue(body)) => Some(arc.new(failure_result_from_rep(types.copied(body))?)),
-            None => None,
-        })
+        return Ok(
+            match raw {
+                Some(BlobBody(body)) => Some(arc.share(body)),
+                Some(PendingChunk(body)) => Some(arc.share(body)),
+                Some(SealedChunk(chunk)) => Some(arc.share(chunk.stored)),
+                Some(
+                    PageValue(body),
+                ) => Some(arc.new(failure_result_from_rep(types.copied(body))?)),
+                None => None,
+            },
+        )
     }
     let suffix = list.slice(key, 4, list.len(key))
     pager.tiered_seek(attempt, SeekKey(failure_result_from_rep(types.copied(suffix))?))
     pager.tiered_reading(attempt, ValuesAt)
-    let selected = failure_result_from_rep(pager.tiered_point_path(attempt, visible, edge, None,
-        suffix))?
+    let selected = failure_result_from_rep(pager.tiered_point_path(
+        attempt,
+        visible,
+        edge,
+        None,
+        suffix,
+    ))?
     pager.tiered_seek(attempt, SeekOperation)
     Ok(take selected)
 }

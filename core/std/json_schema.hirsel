@@ -9,8 +9,11 @@ type SchemaWriter {
 
 /// Appends one JSON Schema draft 2020-12 document for the format's wire shape.
 /// An annotation error leaves out intact.
-pub fn write(plan: json.JsonPlan, mut out: Bytes, annotations: List[(String, String)]) -> Result[(),
-    SchemaWriteError] {
+pub fn write(
+    plan: json.JsonPlan,
+    mut out: Bytes,
+    annotations: List[(String, String)],
+) -> Result[(), SchemaWriteError] {
     let mut descriptions: Map[String, String] = map.new()
     for (path, description) in annotations {
         if let Some(_) = map.get(descriptions, path) {
@@ -19,19 +22,25 @@ pub fn write(plan: json.JsonPlan, mut out: Bytes, annotations: List[(String, Str
         map.insert(mut descriptions, string.from(path), string.from(description))
     }
     let root = plan.facts[plan.root].form
-    let mut w = SchemaWriter(text: string.from(
-        "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\","), path: string.new(),
-        shared: schema_references(plan, root), descriptions: take descriptions)
+    let mut w = SchemaWriter(
+        text: string.from("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\","),
+        path: string.new(),
+        shared: schema_references(plan, root),
+        descriptions: take descriptions,
+    )
     schema_shape(plan, root, mut w)
     schema_description(mut w, ",")
     let mut first = true
     for id in 0u64 .. list.len(w.shared) {
         if w.shared[id] == 2 && id != root {
-            string.push(mut w.text, if first {
-                ",\"$defs\":{"
-            } else {
-                ","
-            })
+            string.push(
+                mut w.text,
+                if first {
+                    ",\"$defs\":{"
+                } else {
+                    ","
+                },
+            )
             first = false
             let name = schema_index(id)
             schema_key(mut w.text, name)
@@ -154,8 +163,10 @@ fn schema_shape(plan: json.JsonPlan, id: u64, mut w: SchemaWriter) {
     match plan.shapes[id] {
         Atom(op) => schema_atom(plan.profile, op, mut w),
         Array(item) => if let Atom(3) = plan.shapes[item] {
-            string.push(mut w.text,
-                "\"type\":\"string\",\"contentEncoding\":\"base64\",\"pattern\":\"^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$\"")
+            string.push(
+                mut w.text,
+                "\"type\":\"string\",\"contentEncoding\":\"base64\",\"pattern\":\"^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$\"",
+            )
         } else {
             string.push(mut w.text, "\"type\":\"array\",\"items\":")
             schema_child(plan, item, "items", mut w)
@@ -203,11 +214,14 @@ fn schema_shape(plan: json.JsonPlan, id: u64, mut w: SchemaWriter) {
             let mut i: u64 = 0
             for variant in variants {
                 if variant.live {
-                    string.push(mut w.text, if i == 0 {
-                        "\"oneOf\":["
-                    } else {
-                        ","
-                    })
+                    string.push(
+                        mut w.text,
+                        if i == 0 {
+                            "\"oneOf\":["
+                        } else {
+                            ","
+                        },
+                    )
                     schema_variant(plan, variant.name, variant.fields, i, mut w)
                     i += 1
                 }
@@ -257,8 +271,13 @@ fn schema_record(plan: json.JsonPlan, id: u64, fields: List[json.Field], mut w: 
     string.push(mut w.text, "]")
 }
 
-fn schema_variant(plan: json.JsonPlan, name: String, fields: List[u64], branch_index: u64,
-    mut w: SchemaWriter) {
+fn schema_variant(
+    plan: json.JsonPlan,
+    name: String,
+    fields: List[u64],
+    branch_index: u64,
+    mut w: SchemaWriter,
+) {
     let path = string.byte_len(w.path)
     string.push(mut w.path, "/oneOf/")
     string.push_u64(mut w.path, branch_index)
@@ -267,8 +286,10 @@ fn schema_variant(plan: json.JsonPlan, name: String, fields: List[u64], branch_i
         string.push(mut w.text, "{\"const\":")
         json.push_quoted(mut w.text, name)
     } else {
-        string.push(mut w.text,
-            "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[")
+        string.push(
+            mut w.text,
+            "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[",
+        )
         json.push_quoted(mut w.text, name)
         string.push(mut w.text, "],\"properties\":{")
         schema_key(mut w.text, name)
@@ -394,11 +415,14 @@ pub fn pointer_token(mut path: String, name: String) {
     for i in 0u64 .. list.len(b) {
         if b[i] == b'~' || b[i] == b'/' {
             string.push(mut path, string.slice(name, start, i))
-            string.push(mut path, if b[i] == b'~' {
-                "~0"
-            } else {
-                "~1"
-            })
+            string.push(
+                mut path,
+                if b[i] == b'~' {
+                    "~0"
+                } else {
+                    "~1"
+                },
+            )
             start = i + 1
         }
     }
@@ -428,16 +452,20 @@ pub fn length_bound(plan: json.JsonPlan) -> Option[LengthBound] {
             },
             Pairs(key, value) => {
                 header = order.max(header, 2u64)
-                let fields = int.checked_add(zero_text(plan, key, mut zero)?, zero_text(plan, value,
-                    mut zero)?)?
+                let fields = int.checked_add(
+                    zero_text(plan, key, mut zero)?,
+                    zero_text(plan, value, mut zero)?,
+                )?
                 entry = order.max(entry, int.checked_add(4u64, fields)?)
             },
             Optional(item) => {
                 header = order.max(header, order.max(4u64, zero_text(plan, item, mut zero)?))
             },
             Outcome(ok, err) => {
-                let child = order.max(zero_text(plan, ok, mut zero)?, zero_text(plan, err,
-                    mut zero)?)
+                let child = order.max(
+                    zero_text(plan, ok, mut zero)?,
+                    zero_text(plan, err, mut zero)?,
+                )
                 header = order.max(header, int.checked_add(10u64, child)?)
             },
             Sum(variants) => for variant in variants {
@@ -494,8 +522,10 @@ fn zero_text(plan: json.JsonPlan, id: u64, mut memo: List[Option[u64]]) -> Optio
 }
 
 /// Prepares the shape graph and its depth-independent validation facts.
-pub fn prepare(take description: codec.Schema, profile: json.Profile) -> Result[json.JsonPlan,
-    json.TypedError] {
+pub fn prepare(
+    take description: codec.Schema,
+    profile: json.Profile,
+) -> Result[json.JsonPlan, json.TypedError] {
     let count = codec.schema_definitions(description)
     let mut shapes: List[json.Shape] = list.with_capacity(count)
     let mut pending: List[u64] = list.new()
@@ -505,20 +535,35 @@ pub fn prepare(take description: codec.Schema, profile: json.Profile) -> Result[
     let mut seen: Bytes = list.new()
     list.fill(mut seen, count, 0)
     let mut pos: u64 = 0
-    let root = compile_shape(codec.schema_root(description), mut pos, mut shapes, mut seen,
-        mut pending)?
+    let root = compile_shape(
+        codec.schema_root(description),
+        mut pos,
+        mut shapes,
+        mut seen,
+        mut pending,
+    )?
     while let Some(node) = list.pop(mut pending) {
         let d = codec.schema_definition(description, node)
         let shape = compile_definition(d, mut shapes, mut seen, mut pending)?
         let _ = list.set(mut shapes, node, take shape)
     }
     let facts = shape_facts(shapes)?
-    Ok(json.JsonPlan(description: take description, root, shapes: take shapes, facts: take facts,
-        profile))
+    Ok(json.JsonPlan(
+        description: take description,
+        root,
+        shapes: take shapes,
+        facts: take facts,
+        profile,
+    ))
 }
 
-fn compile_shape(b: Bytes, mut pos: u64, mut shapes: List[json.Shape], mut seen: Bytes,
-    mut pending: List[u64]) -> Result[u64, json.TypedError] {
+fn compile_shape(
+    b: Bytes,
+    mut pos: u64,
+    mut shapes: List[json.Shape],
+    mut seen: Bytes,
+    mut pending: List[u64],
+) -> Result[u64, json.TypedError] {
     let op = b[pos]
     pos += 1
     let shape: json.Shape = match op {
@@ -570,8 +615,12 @@ fn schema_name(b: Bytes, mut pos: u64) -> Result[String, json.TypedError] {
     }
 }
 
-fn compile_definition(b: Bytes, mut shapes: List[json.Shape], mut seen: Bytes, mut pending: List[
-    u64]) -> Result[json.Shape, json.TypedError] {
+fn compile_definition(
+    b: Bytes,
+    mut shapes: List[json.Shape],
+    mut seen: Bytes,
+    mut pending: List[u64],
+) -> Result[json.Shape, json.TypedError] {
     let mut pos: u64 = 1
     if b[0] == 2 {
         return Ok(Via(compile_shape(b, mut pos, mut shapes, mut seen, mut pending)?))
@@ -616,8 +665,11 @@ fn compile_definition(b: Bytes, mut shapes: List[json.Shape], mut seen: Bytes, m
 
 // Tuples, records and via types can follow a required child without consuming
 // codec bytes. A DFS over those edges checks cycles and finds LEAST == 0.
-fn shape_fact(shapes: List[json.Shape], mut facts: List[json.ShapeFact], node: u64) -> Result[(),
-    json.TypedError] noalloc {
+fn shape_fact(
+    shapes: List[json.Shape],
+    mut facts: List[json.ShapeFact],
+    node: u64,
+) -> Result[(), json.TypedError] noalloc {
     match facts[node].state {
         2 => return Ok(()),
         1 => return Error(Schema(19, NonConsumingCycle)),

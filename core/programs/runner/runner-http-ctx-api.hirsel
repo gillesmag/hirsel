@@ -16,20 +16,31 @@ pub fn call(context: runner.Ctx, take want: runner.CallWant) -> runner.Outcome w
 
 /// Calls an unrecovered, participating or compute entry named by the matched route
 /// without a client retry identity (H5).
-pub fn call_unrecovered(context: runner.Ctx, take key: Bytes, take arg: Bytes, deadline_ms: u32) ->
-    runner.Outcome waits {
+pub fn call_unrecovered(
+    context: runner.Ctx,
+    take key: Bytes,
+    take arg: Bytes,
+    deadline_ms: u32,
+) -> runner.Outcome waits {
     runner.context_call_unrecovered(context, take key, take arg, deadline_ms)
 }
 
 /// Reads an allowed query through the managed publisher.
-pub fn read(context: runner.Ctx, resp: std.http.Responder, take key: Bytes, take arg: Bytes) ->
-    Result[std.http.Outcome, std.http.HandlerError] waits {
+pub fn read(
+    context: runner.Ctx,
+    resp: std.http.Responder,
+    take key: Bytes,
+    take arg: Bytes,
+) -> Result[std.http.Outcome, std.http.HandlerError] waits {
     runner.context_read(context, resp, take key, take arg)
 }
 
 /// Opens an SSE subscription to an allowed query.
-pub fn subscribe(context: runner.Ctx, take key: Bytes, take arg: Bytes) -> Result[std.http.Outcome,
-    std.http.HandlerError] waits {
+pub fn subscribe(
+    context: runner.Ctx,
+    take key: Bytes,
+    take arg: Bytes,
+) -> Result[std.http.Outcome, std.http.HandlerError] waits {
     runner.context_subscribe(context, take key, take arg)
 }
 

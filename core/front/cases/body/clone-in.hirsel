@@ -19,9 +19,13 @@ fn again() -> u64 {
 }
 
 fn make_span2(r: Region, start: u64, end: u64) -> Result[Span2 in r, Capacity] {
-    match build_in(r, bytes 16, fn(mut d: Dest[Span2]) -> Result[Child[Span2], BuildError] {
-        dest.put(mut d, Span2(start: start, end: end))
-    }) {
+    match build_in(
+        r,
+        bytes 16,
+        fn(mut d: Dest[Span2]) -> Result[Child[Span2], BuildError] {
+            dest.put(mut d, Span2(start: start, end: end))
+        },
+    ) {
         Ok(take built) => Ok(finish(take built)),
         Error(Overflow) => fail("fixed document size"),
     }
@@ -36,9 +40,13 @@ type Label {
 }
 
 fn label(r: Region) -> Result[Label in r, BuildError] {
-    let b = build_in(r, bytes 64, fn(mut d: Dest[Label]) -> Result[Child[Label], BuildError] {
-        dest.put(mut d, Label(n: 41, text: "sheep"))
-    })?
+    let b = build_in(
+        r,
+        bytes 64,
+        fn(mut d: Dest[Label]) -> Result[Child[Label], BuildError] {
+            dest.put(mut d, Label(n: 41, text: "sheep"))
+        },
+    )?
     Ok(finish(take b))
 }
 
@@ -46,12 +54,14 @@ fn label(r: Region) -> Result[Label in r, BuildError] {
 fn copy_nested() -> bool {
     region source {
         let holder = result.unwrap(label(source))
-        match (bound bytes 8 {
-            region out {
-                let t: Text in out = clone_in(out, holder.text)
-                text.as_string(t) == "sheep"
+        match (
+            bound bytes 8 {
+                region out {
+                    let t: Text in out = clone_in(out, holder.text)
+                    text.as_string(t) == "sheep"
+                }
             }
-        }) {
+        ) {
             Ok(equal) => equal,
             Error(_) => false,
         }
@@ -62,11 +72,15 @@ fn copy_nested() -> bool {
 type Expr = Num(u64) | Add(Link[Expr], Link[Expr])
 
 fn tree(r: Region) -> Result[Expr in r, BuildError] {
-    let b = build_in(r, bytes 64, fn(mut d: Dest[Expr]) -> Result[Child[Expr], BuildError] {
-        let a = dest.put(mut d, Num(2))?
-        let b = dest.put(mut d, Num(5))?
-        dest.put(mut d, Add(a, b))
-    })?
+    let b = build_in(
+        r,
+        bytes 64,
+        fn(mut d: Dest[Expr]) -> Result[Child[Expr], BuildError] {
+            let a = dest.put(mut d, Num(2))?
+            let b = dest.put(mut d, Num(5))?
+            dest.put(mut d, Add(a, b))
+        },
+    )?
     Ok(finish(take b))
 }
 
@@ -82,17 +96,19 @@ fn sum(e: Expr) -> u64 {
 // expect: run copy_linked(32) = 7
 // expect: run copy_linked(31) = 3231 used 32
 fn copy_linked(limit: u64) -> u64 {
-    let outer = isolate(fn() -> Result[u64, Capacity] {
-        region source {
-            let root = result.unwrap(tree(source))
-            bound bytes limit {
-                region out {
-                    let copied: Expr in out = clone_in(out, root)
-                    sum(copied)
+    let outer = isolate(
+        fn() -> Result[u64, Capacity] {
+            region source {
+                let root = result.unwrap(tree(source))
+                bound bytes limit {
+                    region out {
+                        let copied: Expr in out = clone_in(out, root)
+                        sum(copied)
+                    }
                 }
             }
-        }
-    })
+        },
+    )
     if let Ok(Ok(Ok(n))) = outer {
         return n
     }

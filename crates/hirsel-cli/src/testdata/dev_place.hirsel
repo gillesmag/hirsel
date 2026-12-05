@@ -27,17 +27,31 @@ fn dev_fixture_schema(mut declaration: store.Declare) -> Result[DevFixtureTables
     }
     let tables = triggers.declare_tables(mut declaration)?
     let id_codec: std.codec.Codec[triggers.Id] = std.codec.of()
-    let held_table = store.declare_table(mut declaration, "dev_held", std.codec.key_u64(),
-        id_codec)?
-    let data = store.declare_table(mut declaration, data_name, std.codec.key_u64(),
-        std.codec.of_u64())?
+    let held_table = store.declare_table(
+        mut declaration,
+        "dev_held",
+        std.codec.key_u64(),
+        id_codec,
+    )?
+    let data = store.declare_table(
+        mut declaration,
+        data_name,
+        std.codec.key_u64(),
+        std.codec.of_u64(),
+    )?
     let held = store.finish(mut declaration, take held_table)?
-    Ok(DevFixtureTables(data: store.finish(mut declaration, take data)?, held: held,
-        triggers: take tables))
+    Ok(DevFixtureTables(
+        data: store.finish(mut declaration, take data)?,
+        held: held,
+        triggers: take tables,
+    ))
 }
 
-fn dev_fixture_read(tx: store.Tx, h: DevFixtureTables, take _input: ()) -> Result[Answer[u64],
-    Capacity] {
+fn dev_fixture_read(
+    tx: store.Tx,
+    h: DevFixtureTables,
+    take _input: (),
+) -> Result[Answer[u64], Capacity] {
     let value = option.unwrap(result.unwrap(store.fetch(tx, h.data, 0u64)))
     Ok(Answer(value: value + DEV_FIXTURE_RELEASE, covers: covers()))
 }
@@ -47,8 +61,11 @@ fn dev_fixture_read(tx: store.Tx, h: DevFixtureTables, take _input: ()) -> Resul
 // A run's grant carries its attempt's context; a wire bind's carries nothing.
 type DevFixtureGrant: send = Run(TriggerContext) | Bound
 
-fn dev_fixture_run(g: DevFixtureGrant, caller: Caller, take unused: u64) -> Result[u64,
-    Capacity] waits {
+fn dev_fixture_run(
+    g: DevFixtureGrant,
+    caller: Caller,
+    take unused: u64,
+) -> Result[u64, Capacity] waits {
     let Run(ctx) = view g else {
         fail("dev fixture: a run without its attempt's context")
     }
@@ -58,18 +75,26 @@ fn dev_fixture_run(g: DevFixtureGrant, caller: Caller, take unused: u64) -> Resu
     }
 }
 
-fn dev_fixture_grant(seed: (), unused_handles: DevFixtureTables, ctx: TriggerContext) -> Result[
-    DevFixtureGrant, Capacity] {
+fn dev_fixture_grant(
+    seed: (),
+    unused_handles: DevFixtureTables,
+    ctx: TriggerContext,
+) -> Result[DevFixtureGrant, Capacity] {
     Ok(Run(share_trigger_context(ctx)))
 }
 
-fn dev_fixture_bind(seed: (), unused_handles: DevFixtureTables, unused: ()) -> Result[
-    DevFixtureGrant, Capacity] {
+fn dev_fixture_bind(
+    seed: (),
+    unused_handles: DevFixtureTables,
+    unused: (),
+) -> Result[DevFixtureGrant, Capacity] {
     Ok(Bound)
 }
 
-fn dev_fixture_caller(unused: DevFixtureGrant, supplied: Bytes) -> Result[BindAnswer[BoundCaller],
-    BindRefusal] {
+fn dev_fixture_caller(
+    unused: DevFixtureGrant,
+    supplied: Bytes,
+) -> Result[BindAnswer[BoundCaller], BindRefusal] {
     if list.len(supplied) != 16u64 {
         return Error(Rejected)
     }
@@ -78,31 +103,58 @@ fn dev_fixture_caller(unused: DevFixtureGrant, supplied: Bytes) -> Result[BindAn
     for i in 0u64 .. 16u64 {
         list.push(mut subject, digest[i])
     }
-    Ok(Named(BoundCaller(caller: store.Caller(issuer: 2u8, subject: take subject),
-        expires_at_ms: None)))
+    Ok(Named(BoundCaller(
+        caller: store.Caller(issuer: 2u8, subject: take subject),
+        expires_at_ms: None,
+    )))
 }
 
 fn dev_fixture_entries() -> triggers.Entries {
     let mut listed = triggers.empty_entries()
-    result.unwrap(triggers.allow(mut listed, result.unwrap(triggers.granted(code.describe(
-        dev_fixture_run)))))
+    result
+        .unwrap(triggers.allow(
+        mut listed,
+        result.unwrap(triggers.granted(code.describe(dev_fixture_run))),
+    ))
     take listed
 }
 
-fn dev_fixture_registration(mut target_registry: Registry[DevFixtureGrant, DevFixtureTables]) ->
-    Result[(), RegisterError] {
-    use_trigger_tables(mut target_registry, fn(h: DevFixtureTables) -> triggers.Tables {
-        clone(h.triggers)
-    })
+fn dev_fixture_registration(
+    mut target_registry: Registry[DevFixtureGrant, DevFixtureTables],
+) -> Result[(), RegisterError] {
+    use_trigger_tables(
+        mut target_registry,
+        fn(h: DevFixtureTables) -> triggers.Tables {
+            clone(h.triggers)
+        },
+    )
     query(mut target_registry, code.describe(dev_fixture_read), slots(), 65536u64, DEFAULT_STEPS)?
     let key = {
         let export = target_registry.t.exported[0u64]
-        entry_key(view export.described.identity, export.args_fp, export.result_fp,
-            export.described.recovery)
+        entry_key(
+            view export.described.identity,
+            export.args_fp,
+            export.result_fp,
+            export.described.recovery,
+        )
     }
-    bind(mut target_registry, HttpBinding(op: "read", method: Get, path: "/read", entry: take key,
-        fields: list.new(), mode: Read, ok_status: 200u16, error_status: 422u16, body_max: 0u64,
-        arg_max: 4096u64, deadline_ms: 1000u64, steps: DEFAULT_STEPS))?
+    bind(
+        mut target_registry,
+        HttpBinding(
+            op: "read",
+            method: Get,
+            path: "/read",
+            entry: take key,
+            fields: list.new(),
+            mode: Read,
+            ok_status: 200u16,
+            error_status: 422u16,
+            body_max: 0u64,
+            arg_max: 4096u64,
+            deadline_ms: 1000u64,
+            steps: DEFAULT_STEPS,
+        ),
+    )?
     granted(mut target_registry, code.describe(dev_fixture_run), 131072u64, DEFAULT_STEPS)
 }
 
@@ -114,8 +166,12 @@ fn dev_fixture_write(mut tx: store.Tx, h: DevFixtureTables) -> Result[(), store.
     store.put(mut tx, h.data, 0u64, 271828u64)
 }
 
-fn dev_fixture_open(d: Dir, c: Clock, random: Random, tasks: Tasks) -> (store.Db,
-    DevFixtureTables) waits {
+fn dev_fixture_open(
+    d: Dir,
+    c: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> (store.Db, DevFixtureTables) waits {
     let options = store.writer_opening(Directory, 134217728u64, store.default_settings())
     let mut db = result.unwrap(store.open(tasks, d, c, random, options))
     let h = result.unwrap(open_place_schema(mut db, code.describe(dev_fixture_schema)))
@@ -137,27 +193,48 @@ fn dev_fixture_seed_held(d: Dir, c: Clock, random: Random, tasks: Tasks) waits {
     let (take opened, h) = dev_fixture_open(d, c, random, tasks)
     let mut db = take opened
     let listed = dev_fixture_entries()
-    let written = store.run(mut db, None, (store.copy_env(h), store.copy_env(listed)), fn(mut tx,
-        env) -> Result[triggers.Id, triggers.Error] {
-        let id = triggers.write(mut tx, env.0 .triggers, env.1, triggers.granted(code.describe(
-            dev_fixture_run)) ?=> |_| MissingEntry, 0u64, At(DEV_FIXTURE_DUE))?
-        store.put(mut tx, env.0 .held, 0u64, id) ?=> Store
-        Ok(id)
-    })
+    let written = store.run(
+        mut db,
+        None,
+        (store.copy_env(h), store.copy_env(listed)),
+        fn(mut tx, env) -> Result[triggers.Id, triggers.Error] {
+            let id = triggers.write(
+                mut tx,
+                env.0.triggers,
+                env.1,
+                triggers.granted(code.describe(dev_fixture_run)) ?=> |_| MissingEntry,
+                0u64,
+                At(DEV_FIXTURE_DUE),
+            )?
+            store.put(mut tx, env.0.held, 0u64, id) ?=> Store
+            Ok(id)
+        },
+    )
     let id = result.unwrap(trigger_commit(take written)).value
-    let Some(take pending) = result.unwrap(triggers.pending_at(result.unwrap(store.reader(db,
-        0u64)), store.snapshot(db), h.triggers, id)) else {
+    let Some(
+        take pending,
+    ) = result
+        .unwrap(triggers.pending_at(
+        result.unwrap(store.reader(db, 0u64)),
+        store.snapshot(db),
+        h.triggers,
+        id,
+    )) else {
         fail("dev fixture: the held row is missing")
     }
     let mut stamp: Bytes = list.with_capacity(32u64)
     list.fill(mut stamp, 32u64, 7u8)
-    let started = store.run(mut db, None, (store.copy_env(h.triggers), store.copy_env(pending),
-        store.copy_env(stamp)), fn(mut tx, env) -> Result[u64, triggers.Error] {
-        let Body(first) = triggers.start(mut tx, env.0, env.1, env.2)? else {
-            return Error(StaleAttempt)
-        }
-        Ok(triggers.number(first))
-    })
+    let started = store.run(
+        mut db,
+        None,
+        (store.copy_env(h.triggers), store.copy_env(pending), store.copy_env(stamp)),
+        fn(mut tx, env) -> Result[u64, triggers.Error] {
+            let Body(first) = triggers.start(mut tx, env.0, env.1, env.2)? else {
+                return Error(StaleAttempt)
+            }
+            Ok(triggers.number(first))
+        },
+    )
     if result.unwrap(trigger_commit(take started)).value != 1u64 {
         fail("dev fixture: the held run did not start attempt 1")
     }
@@ -166,17 +243,26 @@ fn dev_fixture_seed_held(d: Dir, c: Clock, random: Random, tasks: Tasks) waits {
 
 fn push_flag(mut line: String, name: String, value: bool) {
     string.push(mut line, name)
-    string.push(mut line, if value {
-        "true "
-    } else {
-        "false "
-    })
+    string.push(
+        mut line,
+        if value {
+            "true "
+        } else {
+            "false "
+        },
+    )
 }
 
 // Prints the held run's row, or its outcome once a head has finished it. The
 // argument is the hex identity digest the row's stamp is compared with.
-fn dev_fixture_print_held(d: Dir, c: Clock, random: Random, tasks: Tasks, errors: Stderr,
-    identity: String) waits {
+fn dev_fixture_print_held(
+    d: Dir,
+    c: Clock,
+    random: Random,
+    tasks: Tasks,
+    errors: Stderr,
+    identity: String,
+) waits {
     let mut image: Bytes = list.new()
     if !std.hex.decode(mut image, clone(string.as_bytes(identity))) {
         fail("dev fixture: the identity is not hex")
@@ -191,10 +277,14 @@ fn dev_fixture_print_held(d: Dir, c: Clock, random: Random, tasks: Tasks, errors
     match result.unwrap(triggers.pending_at(read_handle, snap, h.triggers, id)) {
         Some(take row) => {
             push_flag(mut line, "waiting=", triggers.waiting(row))
-            push_flag(mut line, "parked=", match triggers.parked_by(row) {
-                Some(_) => true,
-                None => false,
-            })
+            push_flag(
+                mut line,
+                "parked=",
+                match triggers.parked_by(row) {
+                    Some(_) => true,
+                    None => false,
+                },
+            )
             push_flag(mut line, "cancel=", triggers.cancelling(row))
             push_flag(mut line, "stamped=", triggers.stamped(row, image))
             string.push(mut line, "attempt=")
@@ -233,8 +323,17 @@ fn dev_fixture_print(d: Dir, c: Clock, random: Random, tasks: Tasks, errors: Std
 
 // The fixture's own actions and describe answer here, then the launches that only work on
 // the store. A host serves through `dev_fixture_serve`.
-pub fn dev_fixture(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Args,
-    process: Process, errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
+pub fn dev_fixture(
+    d: Dir,
+    n: Net,
+    c: Clock,
+    random: Random,
+    tasks: Tasks,
+    a: Args,
+    process: Process,
+    errors: Stderr,
+    trace_sink: Telemetry,
+) -> Result[(), Exit] waits {
     if let Some(action) = args.get(a, 0u64) {
         if action == "seed-fixture" {
             dev_fixture_seed(d, c, random, tasks)
@@ -261,48 +360,117 @@ pub fn dev_fixture(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Ar
     let Some(_) = launch_factory(c, reg, schema, code.describe(dev_fixture_serve))? else {
         return Ok(())
     }
-    store_place(process, errors, tasks, scoped fn() -> Result[PlaceSetup[DevFixtureGrant,
-        DevFixtureTables, ()], MainError] {
-        dev_fixture_config(d, n, c, random, tasks, a, trace_sink)
-    })
+    store_place(
+        process,
+        errors,
+        tasks,
+        scoped fn() -> Result[PlaceSetup[DevFixtureGrant, DevFixtureTables, ()], MainError] {
+            dev_fixture_config(d, n, c, random, tasks, a, trace_sink)
+        },
+    )
 }
 
-fn dev_fixture_serve(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Args,
-    process: Process, errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
-    serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[Ended,
-        MainError] waits {
-        let configured = dev_fixture_serving(dev_fixture_config(d, n, c, random, tasks, a,
-            trace_sink)?)
-        Ok(serve_installed(a, take configured, take stop, result.unwrap(status_root()),
-            errors) ?=> Start)
-    })
+fn dev_fixture_serve(
+    d: Dir,
+    n: Net,
+    c: Clock,
+    random: Random,
+    tasks: Tasks,
+    a: Args,
+    process: Process,
+    errors: Stderr,
+    trace_sink: Telemetry,
+) -> Result[(), Exit] waits {
+    serve_main(
+        process,
+        errors,
+        tasks,
+        scoped fn(take stop: Receiver[()]) -> Result[Ended, MainError] waits {
+            let configured = dev_fixture_serving(
+                dev_fixture_config(d, n, c, random, tasks, a, trace_sink)?,
+            )
+            Ok(
+                serve_installed(a, take configured, take stop, result.unwrap(status_root()), errors)
+                    ?=> Start,
+            )
+        },
+    )
 }
 
-fn dev_fixture_serving(take setup: PlaceSetup[DevFixtureGrant, DevFixtureTables, ()]) ->
-    PlaceConfig[DevFixtureGrant, DevFixtureTables, (), ()] {
-    let grants: Grants[DevFixtureGrant, DevFixtureTables, ()] = Grants(attempt: Some(Mint(seed: (),
-        mint: dev_fixture_grant, mint_bytes: 65536u64, mint_steps: DEFAULT_STEPS)), call: None,
-        claim: None, bind: Some(Mint(seed: (), mint: dev_fixture_bind, mint_bytes: 4096u64,
-        mint_steps: DEFAULT_STEPS)))
-    place_config(take setup, Some(wire(code.describe(dev_fixture_caller), 4096u64, 65536u64)), Some(
-        take grants))
+fn dev_fixture_serving(
+    take setup: PlaceSetup[DevFixtureGrant, DevFixtureTables, ()],
+) -> PlaceConfig[DevFixtureGrant, DevFixtureTables, (), ()] {
+    let grants: Grants[
+        DevFixtureGrant,
+        DevFixtureTables,
+        (),
+    ] = Grants(
+        attempt: Some(Mint(
+            seed: (),
+            mint: dev_fixture_grant,
+            mint_bytes: 65536u64,
+            mint_steps: DEFAULT_STEPS,
+        )),
+        call: None,
+        claim: None,
+        bind: Some(Mint(
+            seed: (),
+            mint: dev_fixture_bind,
+            mint_bytes: 4096u64,
+            mint_steps: DEFAULT_STEPS,
+        )),
+    )
+    place_config(
+        take setup,
+        Some(wire(code.describe(dev_fixture_caller), 4096u64, 65536u64)),
+        Some(take grants),
+    )
 }
 
-fn dev_fixture_config(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Args,
-    trace_sink: Telemetry) -> Result[PlaceSetup[DevFixtureGrant, DevFixtureTables, ()], MainError] {
+fn dev_fixture_config(
+    d: Dir,
+    n: Net,
+    c: Clock,
+    random: Random,
+    tasks: Tasks,
+    a: Args,
+    trace_sink: Telemetry,
+) -> Result[PlaceSetup[DevFixtureGrant, DevFixtureTables, ()], MainError] {
     let reg = code.describe(dev_fixture_registration)
     let schema = code.describe(dev_fixture_schema)
-    Ok(PlaceSetup(startup: None, backing: runner.disk_backing(d), sizes: store.default_settings(),
-        selection: launch_selection(a) ?=> Usage, place: reg, n_place: 1048576u64, schema: schema,
-        session: wire_defaults(65536u64, std.http_origin.native_origin()), max_sessions: 2u64,
-        proxies: list.new(), publisher_bytes: Some(8388608u64), listen: Network(Addr(ip: V4(127, 0,
-        0, 1), port: 0u16)), net: n, tasks: tasks, clock: c, random: random, telemetry: trace_sink,
-        stop: Stop(lag_ms: 0u64, grace_ms: 1000u64), triggers: Some(TriggerConfig(
-        entries: dev_fixture_entries(), author: store.Caller(issuer: 0u8, subject: list.new()))),
-        idle: None, http: None, members: None))
+    Ok(PlaceSetup(
+        startup: None,
+        backing: runner.disk_backing(d),
+        sizes: store.default_settings(),
+        selection: launch_selection(a) ?=> Usage,
+        place: reg,
+        n_place: 1048576u64,
+        schema: schema,
+        session: wire_defaults(65536u64, std.http_origin.native_origin()),
+        max_sessions: 2u64,
+        proxies: list.new(),
+        publisher_bytes: Some(8388608u64),
+        listen: Network(Addr(ip: V4(127, 0, 0, 1), port: 0u16)),
+        net: n,
+        tasks: tasks,
+        clock: c,
+        random: random,
+        telemetry: trace_sink,
+        stop: Stop(lag_ms: 0u64, grace_ms: 1000u64),
+        triggers: Some(TriggerConfig(
+            entries: dev_fixture_entries(),
+            author: store.Caller(issuer: 0u8, subject: list.new()),
+        )),
+        idle: None,
+        http: None,
+        members: None,
+    ))
 }
 
 pub fn dev_fixture_replay() -> ReplayEntry[DevFixtureGrant, DevFixtureTables] {
-    replay_entry(code.describe(dev_fixture_registration), code.describe(dev_fixture_schema),
-        1048576u64)
+    replay_entry(
+        code.describe(dev_fixture_registration),
+        code.describe(dev_fixture_schema),
+        1048576u64,
+    )
 }

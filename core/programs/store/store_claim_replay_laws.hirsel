@@ -27,22 +27,31 @@ fn claim_upload_entry(mut tx: Tx, b: Blobs[u64], reference: Bytes) -> Result[Byt
 
 // An admitted claim recovers an upload by its fixed-width reference.
 @test
-fn claim_recovery_reads_upload_by_reference(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn claim_recovery_reads_upload_by_reference(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let directory = disk_test_directory(d)
     let mut options = journal_crash_options()
     options.resident_limit = 134217728
     let mut db = open_funded(tasks, directory, c, r, options)?
     let mut schema = declare(db, Migrate)?
-    let b = declare_blobs(mut schema, "bodies", std.codec.key_u64(), BlobLimits(
-        chunk: BLOB_LAW_CHUNK, max: 65536))?
+    let b = declare_blobs(
+        mut schema,
+        "bodies",
+        std.codec.key_u64(),
+        BlobLimits(chunk: BLOB_LAW_CHUNK, max: 65536),
+    )?
     let _ = seal(mut db, take schema)?
     let u = blob_law_begin(mut db, b)?
     let _ = blob_law_append(mut db, b, u, 0, 8, 1024)?
     let staged = blob_law_append(mut db, b, u, 8, 1, 100)?
     let reference = blob_ref(staged)?
-    if list.len(reference) != BLOB_REF_BYTES || blob_ref_info(reference)? != staged ||
-        staged.size != 8292 {
+    if list.len(reference) != BLOB_REF_BYTES
+        || blob_ref_info(reference)? != staged
+        || staged.size != 8292 {
         fail("the reference does not name the staged upload")
     }
     let mut expected = 0u64
@@ -70,18 +79,24 @@ fn claim_recovery_reads_upload_by_reference(d: Dir, c: Clock, r: Random, tasks: 
     close(take db)?
     options.create = false
     let mut reopened = open_funded(tasks, directory, c, r, options)?
-    let Some(ClaimRecovery(arguments: take recovered, completion: take completion, ..)) =
-        recover_claim(reopened, claim_key_bytes(first)?)? else {
+    let Some(
+        ClaimRecovery(arguments: take recovered, completion: take completion, ..),
+    ) = recover_claim(reopened, claim_key_bytes(first)?)? else {
         fail("the by-reference claim did not recover")
     }
     if recovered != reference {
         fail("the admitted claim did not keep the upload reference")
     }
     let before = accounts(reopened).journal
-    let done = serve(mut reopened, keyed_completion(take completion, 8192), plan, (copy_env(b),
-        copy_env(recovered)), fn(mut tx: Tx, env: (Blobs[u64], Bytes)) -> Result[Bytes, Bytes] {
-        claim_upload_entry(mut tx, env.0, env.1)
-    })
+    let done = serve(
+        mut reopened,
+        keyed_completion(take completion, 8192),
+        plan,
+        (copy_env(b), copy_env(recovered)),
+        fn(mut tx: Tx, env: (Blobs[u64], Bytes)) -> Result[Bytes, Bytes] {
+            claim_upload_entry(mut tx, env.0, env.1)
+        },
+    )
     let Ok(Committed(success)) = done else {
         fail("the by-reference call did not commit")
     }
@@ -94,8 +109,9 @@ fn claim_recovery_reads_upload_by_reference(d: Dir, c: Clock, r: Random, tasks: 
     if attached != Some(clone(staged)) {
         fail("the recovered call did not attach the named upload")
     }
-    let Duplicate(saved) = admit_claim(mut reopened, first, digest, reference, Some(
-        take policy))? else {
+    let Duplicate(
+        saved,
+    ) = admit_claim(mut reopened, first, digest, reference, Some(take policy))? else {
         fail("the by-reference reply was not kept")
     }
     if saved != expected_reply {

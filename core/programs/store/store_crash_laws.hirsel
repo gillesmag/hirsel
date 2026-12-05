@@ -6,12 +6,23 @@ fn crash_rewrite(mut d: Declare, name: String) -> Result[(), Error] {
     let target = seed_target(mut d, name, std.codec.key_u64(), std.codec.of_u64())?
     let mut filled: List[Owned] = list.new()
     list.push(mut filled, owns(target))
-    seed_from_former(mut d, "\(name)-rewrite", stored, filled, read_list(0, list.new()), target,
-        code.describe(crash_plus_thousand))
+    seed_from_former(
+        mut d, "\(name)-rewrite",
+        stored,
+        filled,
+        read_list(0, list.new()),
+        target,
+        code.describe(crash_plus_thousand),
+    )
 }
 
-fn crash_plus_thousand(mut out: Seed, mut _look: Lookup, t: Target[u64, u64], k: u64,
-    take v: u64) -> Result[(), Error] {
+fn crash_plus_thousand(
+    mut out: Seed,
+    mut _look: Lookup,
+    t: Target[u64, u64],
+    k: u64,
+    take v: u64,
+) -> Result[(), Error] {
     emit(mut out, t, k, v + 1000)
 }
 
@@ -21,8 +32,14 @@ fn crash_value(_k: u64, v: u64) -> Result[List[u64], Capacity] {
     Ok(take keys)
 }
 
-fn disk_crash_read(d: Dir, c: Clock, r: Random, tasks: Tasks, scenario: String,
-    required_new: bool) -> Result[bool, Error] waits {
+fn disk_crash_read(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    scenario: String,
+    required_new: bool,
+) -> Result[bool, Error] waits {
     let mut options = disk_crash_options(scenario)
     options.create = false
     let mut db = match open_funded(tasks, d, c, r, options) {
@@ -32,8 +49,8 @@ fn disk_crash_read(d: Dir, c: Clock, r: Random, tasks: Tasks, scenario: String,
     }
     if scenario == "genesis" && pages.holder_heads(db.holders)[0].head == 0 {
         trust_store(mut db)?
-        let empty = page_row_count(pages.holder_heads(db.holders)[0].roots.collections) == 0 &&
-            page_row_count(pages.holder_heads(db.holders)[0].roots.catalog) == 0
+        let empty = page_row_count(pages.holder_heads(db.holders)[0].roots.collections) == 0
+            && page_row_count(pages.holder_heads(db.holders)[0].roots.catalog) == 0
         close(take db)?
         return Ok(empty && !required_new)
     }
@@ -90,15 +107,16 @@ fn disk_crash_read(d: Dir, c: Clock, r: Random, tasks: Tasks, scenario: String,
     } else if scenario == "refusal" {
         good = old
         let big = table(mut db, "big", std.codec.key_u64(), std.codec.of_string())?
-        if !old || pages.holder_heads(db.holders)[0].head < 98 || pages.holder_heads(
-            db.holders)[0].head > 100 || (required_new && pages.holder_heads(db.holders)[0].head !=
-            100) {
+        if !old
+            || pages.holder_heads(db.holders)[0].head < 98
+            || pages.holder_heads(db.holders)[0].head > 100
+            || (required_new && pages.holder_heads(db.holders)[0].head != 100) {
             good = false
         }
         match get(result.unwrap(reader(db, 0u64)), snapshot(db), big, 1)? {
             Some(value) => {
-                if pages.holder_heads(db.holders)[0].head != 99 || string.byte_len(value) !=
-                    1048566 {
+                if pages.holder_heads(db.holders)[0].head != 99
+                    || string.byte_len(value) != 1048566 {
                     good = false
                 }
                 for byte in string.as_bytes(value) {
@@ -124,17 +142,36 @@ fn disk_crash_read(d: Dir, c: Clock, r: Random, tasks: Tasks, scenario: String,
         let mut whole = false
         if moved && listed == 1 && pages.holder_heads(db.holders)[0].head == 98 {
             let mut decl = declare(db, Open)?
-            let mut indexed = declare_table(mut decl, "rows", std.codec.key_u64(),
-                std.codec.of_u64())?
-            let ix = index(mut decl, mut indexed, "by_v", Many, code.describe(crash_value),
-                std.codec.key_u64())?
+            let mut indexed = declare_table(
+                mut decl,
+                "rows",
+                std.codec.key_u64(),
+                std.codec.of_u64(),
+            )?
+            let ix = index(
+                mut decl,
+                mut indexed,
+                "by_v",
+                Many,
+                code.describe(crash_value),
+                std.codec.key_u64(),
+            )?
             let _ = finish(mut decl, take indexed)?
-            let added_decl = declare_table(mut decl, "added", std.codec.key_u64(),
-                std.codec.of_u64())?
+            let added_decl = declare_table(
+                mut decl,
+                "added",
+                std.codec.key_u64(),
+                std.codec.of_u64(),
+            )?
             let _ = finish(mut decl, take added_decl)?
             let _ = seal(mut db, take decl)?
-            let mut rows = find(result.unwrap(reader(db, 0u64)), snapshot(db), ix, Unbounded,
-                Unbounded)?
+            let mut rows = find(
+                result.unwrap(reader(db, 0u64)),
+                snapshot(db),
+                ix,
+                Unbounded,
+                Unbounded,
+            )?
             let mut expect = 0u64
             whole = true
             // Unbounded: walks a cursor until its rows run out.
@@ -173,8 +210,8 @@ fn disk_crash_read(d: Dir, c: Clock, r: Random, tasks: Tasks, scenario: String,
                 } else {
                     Some(1)
                 }
-                if get(result.unwrap(reader(db, 0u64)), at_b, sh, 0)? != k0 || get(
-                    result.unwrap(reader(db, 0u64)), at_b, sh, 95)? != Some(96u64) {
+                if get(result.unwrap(reader(db, 0u64)), at_b, sh, 0)? != k0
+                    || get(result.unwrap(reader(db, 0u64)), at_b, sh, 95)? != Some(96u64) {
                     good = false
                 }
                 version(at_b)
@@ -182,20 +219,27 @@ fn disk_crash_read(d: Dir, c: Clock, r: Random, tasks: Tasks, scenario: String,
             None => 0u64
         }
         let known = (b_head == 0) || (has_pin && b_head == 97) || b_head == 98
-        good = good && old && pages.holder_heads(db.holders)[0].head == 97 && known &&
-            (!required_new || (!has_pin && b_head == 98))
+        good = good
+            && old
+            && pages.holder_heads(db.holders)[0].head == 97
+            && known
+            && (!required_new || (!has_pin && b_head == 98))
     } else if scenario == "genesis" {
-        good = old && pages.holder_heads(db.holders)[0].head >= 1 && pages.holder_heads(
-            db.holders)[0].head <= 97 && (!required_new || pages.holder_heads(db.holders)[0].head ==
-            97)
+        good = old
+            && pages.holder_heads(db.holders)[0].head >= 1
+            && pages.holder_heads(db.holders)[0].head <= 97
+            && (!required_new || pages.holder_heads(db.holders)[0].head == 97)
     }
     trust_store(mut db)?
     close(take db)?
     Ok(good)
 }
 
-fn install_target_value(_db: Db, target: PreparedTarget, _witness: Inline[u8, 32]) -> Result[(Bytes,
-    ReplyExpiry), DeployError] {
+fn install_target_value(
+    _db: Db,
+    target: PreparedTarget,
+    _witness: Inline[u8, 32],
+) -> Result[(Bytes, ReplyExpiry), DeployError] {
     let answer = deploy_result(failure_result_from_rep(types.copied(target.release)))?
     Ok((take answer, no_reply_expiry()))
 }
@@ -210,8 +254,13 @@ fn crash_install_init(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), E
     crash_install_init_with(d, c, r, tasks, disk_crash_options("install"))
 }
 
-fn crash_install_init_with(d: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan) -> Result[
-    (), Error] waits {
+fn crash_install_init_with(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    options: OpenPlan,
+) -> Result[(), Error] waits {
     let mut db = open_funded(tasks, d, c, r, options)?
     let mut staging = install_old(db)?
     let description = install_fixture_bytes(32u64, 65u8)
@@ -227,10 +276,21 @@ fn crash_install_init_with(d: Dir, c: Clock, r: Random, tasks: Tasks, options: O
     close(take db)
 }
 
-fn crash_install_prepared(mut db: Db, d: Dir, c: Clock, tasks: Tasks, attempt: Bytes) -> Result[(
-    Dir, u64), DeployError] waits {
-    let copying = begin_export(mut db, tasks, d,
-        deploy_result(failure_result_from_rep(types.copied(attempt)))?, 1u64, 4194304u64)?
+fn crash_install_prepared(
+    mut db: Db,
+    d: Dir,
+    c: Clock,
+    tasks: Tasks,
+    attempt: Bytes,
+) -> Result[(Dir, u64), DeployError] waits {
+    let copying = begin_export(
+        mut db,
+        tasks,
+        d,
+        deploy_result(failure_result_from_rep(types.copied(attempt)))?,
+        1u64,
+        4194304u64,
+    )?
     let exported = match task.join(take copying) {
         Ok(take answer) => (take answer)?,
         Error(_) => return Error(ExportMismatch),
@@ -238,23 +298,52 @@ fn crash_install_prepared(mut db: Db, d: Dir, c: Clock, tasks: Tasks, attempt: B
     Ok((exported.dir, exported.stamp.head))
 }
 
-fn crash_import(mut db: Db, scratch: Dir, c: Clock, tasks: Tasks, attempt: Bytes, image: u8,
-    journal_cap: u64) -> Result[Inline[u8, 32], DeployError] waits {
-    crash_import_with(mut db, scratch, c, tasks, attempt, image, journal_cap,
-        disk_crash_options("install"))
+fn crash_import(
+    mut db: Db,
+    scratch: Dir,
+    c: Clock,
+    tasks: Tasks,
+    attempt: Bytes,
+    image: u8,
+    journal_cap: u64,
+) -> Result[Inline[u8, 32], DeployError] waits {
+    crash_import_with(
+        mut db,
+        scratch,
+        c,
+        tasks,
+        attempt,
+        image,
+        journal_cap,
+        disk_crash_options("install"),
+    )
 }
 
 // crash_import with the child opened under `options`, whose resident limit
 // the prepared header carries to NEW.
-fn crash_import_with(mut db: Db, scratch: Dir, c: Clock, tasks: Tasks, attempt: Bytes, image: u8,
-    journal_cap: u64, options: OpenPlan) -> Result[Inline[u8, 32], DeployError] waits {
+fn crash_import_with(
+    mut db: Db,
+    scratch: Dir,
+    c: Clock,
+    tasks: Tasks,
+    attempt: Bytes,
+    image: u8,
+    journal_cap: u64,
+    options: OpenPlan,
+) -> Result[Inline[u8, 32], DeployError] waits {
     let resident = options.resident_limit
     let mut source = open_export_funded(scratch, c, attempt, options)?
     let staged = deploy_result(stage_next(source))?
-    let header = PreparedTarget(describe: install_fixture_bytes(32u64, image),
-        release: install_fixture_bytes(32u64, 67u8), digest: install_fixture_bytes(32u64, 68u8),
-        resident_limit: resident, pack_bytes: 1048576u64, checkpoint_bytes: 4096u64,
-        journal_limit: journal_cap, limits: None)
+    let header = PreparedTarget(
+        describe: install_fixture_bytes(32u64, image),
+        release: install_fixture_bytes(32u64, 67u8),
+        digest: install_fixture_bytes(32u64, 68u8),
+        resident_limit: resident,
+        pack_bytes: 1048576u64,
+        checkpoint_bytes: 4096u64,
+        journal_limit: journal_cap,
+        limits: None,
+    )
     write_prepared(mut source, staged, scratch, take header, install_fixture_bytes(32, 24))?
     let checked = validate_prepared(scratch)?
     let work = reserve_import(mut db, take checked)?
@@ -264,15 +353,28 @@ fn crash_import_with(mut db: Db, scratch: Dir, c: Clock, tasks: Tasks, attempt: 
     Ok(digest)
 }
 
-fn crash_apply(mut db: Db, attempt: Bytes, digest: Inline[u8, 32]) -> Result[u64,
-    DeployError] waits {
-    let requested = Cutover(attempt: deploy_result(failure_result_from_rep(types.copied(attempt)))?,
-        digest: digest, deadline: 18446744073709551615u64)
+fn crash_apply(
+    mut db: Db,
+    attempt: Bytes,
+    digest: Inline[u8, 32],
+) -> Result[u64, DeployError] waits {
+    let requested = Cutover(
+        attempt: deploy_result(failure_result_from_rep(types.copied(attempt)))?,
+        digest: digest,
+        deadline: 18446744073709551615u64,
+    )
     let description = install_fixture_bytes(32u64, 65u8)
-    perform_cutover(mut db, requested, 1u64, description, std.codec.of_bytes(),
-        install_target_value, scoped fn() -> bool {
-        true
-    })
+    perform_cutover(
+        mut db,
+        requested,
+        1u64,
+        description,
+        std.codec.of_bytes(),
+        install_target_value,
+        scoped fn() -> bool {
+            true
+        },
+    )
 }
 
 fn crash_install_run(mut db: Db, d: Dir, c: Clock, tasks: Tasks) -> Result[u64, DeployError] waits {
@@ -283,17 +385,31 @@ fn crash_install_run(mut db: Db, d: Dir, c: Clock, tasks: Tasks) -> Result[u64, 
 }
 
 @test
-fn export_refuses_a_second_lease(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    DeployError] waits {
+fn export_refuses_a_second_lease(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
     let directory = disk_test_directory(d)
     let scratch = disk_test_directory(d)
     let mut db = deploy_result(open_funded(tasks, directory, c, r, disk_crash_options("install")))?
     let first = install_fixture_bytes(16, 7)
     let second = install_fixture_bytes(16, 8)
-    let _ = begin_export_copy(mut db, scratch,
-        deploy_result(failure_result_from_rep(types.copied(first)))?, 0)?
-    if let Error(AttemptBusy) = begin_export_copy(mut db, scratch,
-        deploy_result(failure_result_from_rep(types.copied(second)))?, 0) {} else {
+    let _ = begin_export_copy(
+        mut db,
+        scratch,
+        deploy_result(failure_result_from_rep(types.copied(first)))?,
+        0,
+    )?
+    if let Error(
+        AttemptBusy,
+    ) = begin_export_copy(
+        mut db,
+        scratch,
+        deploy_result(failure_result_from_rep(types.copied(second)))?,
+        0,
+    ) {} else {
         fail("a second export replaced the current lease")
     }
     release_export(mut db, second)
@@ -301,18 +417,26 @@ fn export_refuses_a_second_lease(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
         fail("the refused attempt could release the first export")
     }
     release_export(mut db, first)
-    let _ = begin_export_copy(mut db, scratch,
-        deploy_result(failure_result_from_rep(types.copied(second)))?, 0)?
+    let _ = begin_export_copy(
+        mut db,
+        scratch,
+        deploy_result(failure_result_from_rep(types.copied(second)))?,
+        0,
+    )?
     release_export(mut db, second)
     deploy_result(close(take db))
 }
 
 fn crash_prepared_meta(d: Dir) -> Result[Bytes, DeployError] waits {
-    let mut file = scratch_result(
-        failure_result_from_rep(manifest.disk_io(host.open(d, "PREPARED", Read))))?
+    let mut file = scratch_result(failure_result_from_rep(manifest
+        .disk_io(host.open(d, "PREPARED", Read))))?
     // AP1b gives 288 + 32 bytes for this fixture's 32-byte describe and no limits.
-    let frame = scratch_result(
-        failure_result_from_rep(manifest.read_disk_bytes(mut file, "PREPARED", 72, 16 + 320)))?
+    let frame = scratch_result(failure_result_from_rep(manifest.read_disk_bytes(
+        mut file,
+        "PREPARED",
+        72,
+        16 + 320,
+    )))?
     scratch_result(failure_result_from_rep(manifest.disk_io(host.close(take file))))?
     let kind: u16 = list.word_le(frame, 0)
     let width: u32 = list.word_le(frame, 4)
@@ -324,8 +448,12 @@ fn crash_prepared_meta(d: Dir) -> Result[Bytes, DeployError] waits {
 
 // Exercise the pre-rename refusals together with a fresh export after drift.
 // No cut in this case is permitted to change the activation until the retry.
-fn crash_install_refusals(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    DeployError] waits {
+fn crash_install_refusals(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
     let mut db = deploy_result(open_funded(tasks, d, c, r, disk_crash_options("install")))?
     let attempt = install_fixture_bytes(16u64, 7u8)
     let old_journal_limit = disk_state(db).options.journal_limit
@@ -350,16 +478,18 @@ fn crash_install_refusals(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
     let limited_meta = crash_prepared_meta(scratch_limit)?
     let fitted: u64 = list.word_le(fitted_meta, 252)
     let limited: u64 = list.word_le(limited_meta, 252)
-    if fitted != 16781392 || limited != 16781391 || list.slice(fitted_meta, 0, 252) != list.slice(
-        limited_meta, 0, 252) || list.slice(fitted_meta, 260, 320) != list.slice(limited_meta, 260,
-        320) {
+    if fitted != 16781392
+        || limited != 16781391
+        || list.slice(fitted_meta, 0, 252) != list.slice(limited_meta, 0, 252)
+        || list.slice(fitted_meta, 260, 320) != list.slice(limited_meta, 260, 320) {
         fail("PREPARED did not preserve the exact target options")
     }
     // keep_import publishes its pin. The refused cutover must preserve that manifest.
     let before = deploy_result(failure_result_from_rep(manifest.read_page_manifest_bytes(d)))?
     match crash_apply(mut db, attempt, blocked) {
-        Error(FullNew(Journal(problem))) if problem.requested == 16781392 && problem.available ==
-            16781391 => (),
+        Error(
+            FullNew(Journal(problem)),
+        ) if problem.requested == 16781392 && problem.available == 16781391 => (),
         _ => fail("cutover ignored NEW's journal floor"),
     }
     let after = deploy_result(failure_result_from_rep(manifest.read_page_manifest_bytes(d)))?
@@ -375,10 +505,14 @@ fn crash_install_refusals(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
     let (scratch_writes, _) = crash_install_prepared(mut db, d, c, tasks, attempt)?
     let stale = crash_import(mut db, scratch_writes, c, tasks, attempt, 66u8, 16781392u64)?
     let t = deploy_result(table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))?
-    let acknowledged = deploy_result(run(mut db, None, t, fn(mut tx, call_env) -> Result[(),
-        Error] {
-        put(mut tx, call_env, 0u64, 77u64)
-    }))?
+    let acknowledged = deploy_result(run(
+        mut db,
+        None,
+        t,
+        fn(mut tx, call_env) -> Result[(), Error] {
+            put(mut tx, call_env, 0u64, 77u64)
+        },
+    ))?
     if let Committed(done) = acknowledged {
         deploy_result(durable(mut db, done.ticket))?
     } else {
@@ -405,11 +539,20 @@ fn crash_install_refusals(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
     }
     deploy_result(close(take db))?
     let reopened = deploy_result(open_funded(tasks, d, c, r, disk_crash_options("install")))?
-    let migrated = deploy_result(
-        system_table(reopened, "rows", std.codec.key_u64(), std.codec.of_u64()))?
+    let migrated = deploy_result(system_table(
+        reopened,
+        "rows",
+        std.codec.key_u64(),
+        std.codec.of_u64(),
+    ))?
     let _ = deploy_result(system_table(reopened, "kept", std.codec.key_u64(), std.codec.of_u64()))?
-    if deploy_result(get(result.unwrap(reader(reopened, 0u64)), snapshot(reopened), migrated,
-        0u64))? != Some(1077u64) {
+    if deploy_result(get(
+        result.unwrap(reader(reopened, 0u64)),
+        snapshot(reopened),
+        migrated,
+        0u64,
+    ))?
+        != Some(1077u64) {
         fail("fresh export lost the acknowledged row")
     }
     deploy_result(close(take reopened))
@@ -428,8 +571,13 @@ fn crash_install_write(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     close(take db)
 }
 
-fn crash_install_read(d: Dir, c: Clock, r: Random, tasks: Tasks, required_new: bool) -> Result[bool,
-    Error] waits {
+fn crash_install_read(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    required_new: bool,
+) -> Result[bool, Error] waits {
     let mut db = open_funded(tasks, d, c, r, disk_crash_options("install"))?
     let snap = snapshot(db)
     let v = version(snap)
@@ -441,22 +589,35 @@ fn crash_install_read(d: Dir, c: Clock, r: Random, tasks: Tasks, required_new: b
         bind_declaration(mut db, Open, installed_schema)?
     }
     trust_store(mut db)?
-    let activated = system_table(db, "hirsel.runner.activation", std.codec.key_u8(),
-        std.codec.of_bytes())?
-    let release = system_table(db, "hirsel.runner.releases", std.codec.key_u64(),
-        std.codec.of_bytes())?
+    let activated = system_table(
+        db,
+        "hirsel.runner.activation",
+        std.codec.key_u8(),
+        std.codec.of_bytes(),
+    )?
+    let release = system_table(
+        db,
+        "hirsel.runner.releases",
+        std.codec.key_u64(),
+        std.codec.of_bytes(),
+    )?
     let found = option.unwrap(get(result.unwrap(reader(db, 0u64)), snap, activated, 0u8)?)
-    if found != install_fixture_bytes(32u64, if installed {
-        66u8
-    } else {
-        65u8
-    }) || catalog.current_fence(db.schema) != 1 {
+    if found
+        != install_fixture_bytes(
+            32u64,
+            if installed {
+                66u8
+            } else {
+                65u8
+            },
+        )
+        || catalog.current_fence(db.schema) != 1 {
         return Ok(false)
     }
     let new_release = get(result.unwrap(reader(db, 0u64)), snap, release, 98u64)?
     if installed {
-        if option.unwrap(take new_release) != install_fixture_bytes(32u64, 67u8) ||
-            catalog.next_table_id(db.schema) != 10u32 {
+        if option.unwrap(take new_release) != install_fixture_bytes(32u64, 67u8)
+            || catalog.next_table_id(db.schema) != 10u32 {
             return Ok(false)
         }
     } else if let Some(_) = new_release {
@@ -464,18 +625,22 @@ fn crash_install_read(d: Dir, c: Clock, r: Random, tasks: Tasks, required_new: b
     }
     let t = system_table(db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     for k in 0u64 .. 96u64 {
-        if get(result.unwrap(reader(db, 0u64)), snap, t, k)? != Some(k + if installed {
-            1001u64
-        } else {
-            1u64
-        }) {
+        if get(result.unwrap(reader(db, 0u64)), snap, t, k)?
+            != Some(
+                k
+                    + if installed {
+                        1001u64
+                    } else {
+                        1u64
+                    },
+            ) {
             return Ok(false)
         }
     }
     if installed {
         let other = system_table(db, "other", std.codec.key_u64(), std.codec.of_u64())?
-        if list.len(index_catalog(db, other.id)?) != 1 || page_row_count(
-            pages.holder_heads(db.holders)[0].roots.streams) != 0u64 {
+        if list.len(index_catalog(db, other.id)?) != 1
+            || page_row_count(pages.holder_heads(db.holders)[0].roots.streams) != 0u64 {
             return Ok(false)
         }
         let _ = declare_after(mut db, Migrate)?
@@ -489,8 +654,8 @@ fn crash_install_read(d: Dir, c: Clock, r: Random, tasks: Tasks, required_new: b
         let _ = declare_after(mut reopened, Open)?
         trust_store(mut reopened)?
         for k in 0u64 .. 96u64 {
-            if get(result.unwrap(reader(reopened, 0u64)), snapshot(reopened), t, k)? != Some(k +
-                1001u64) {
+            if get(result.unwrap(reader(reopened, 0u64)), snapshot(reopened), t, k)?
+                != Some(k + 1001u64) {
                 return Ok(false)
             }
         }
@@ -503,16 +668,31 @@ fn crash_install_read(d: Dir, c: Clock, r: Random, tasks: Tasks, required_new: b
 
 // Native provider entry; the adapter invokes it for init, one cut and reopen.
 // The expected rows and schema versions above follow the specified history.
-pub fn disk_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout) ->
-    Result[(), Exit] waits {
+pub fn disk_crash_main(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    argv: Args,
+    out: Stdout,
+) -> Result[(), Exit] waits {
     let phase = option.unwrap(args.get(argv, 0))
     let scenario = option.unwrap(args.get(argv, 1))
     if scenario == "publication-retain" || scenario == "publication-release" {
-        return disk_publication_crash(d, c, r, tasks, argv, out, phase, scenario ==
-            "publication-release")
+        return disk_publication_crash(
+            d,
+            c,
+            r,
+            tasks,
+            argv,
+            out,
+            phase,
+            scenario == "publication-release",
+        )
     }
-    if scenario == "window" || scenario == "window-chunk-failure" || scenario ==
-        "window-sync-failure" {
+    if scenario == "window"
+        || scenario == "window-chunk-failure"
+        || scenario == "window-sync-failure" {
         return disk_window_crash(d, c, r, tasks, argv, out, phase, scenario != "window")
     }
     if scenario == "read-only" {
@@ -534,10 +714,14 @@ pub fn disk_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, ou
         disk_crash_read_only(d, c, published) ?=> |_| Exit(status: 33)
         return Ok(())
     }
-    if scenario == "follower-durable" || scenario == "follower-boundary" || scenario ==
-        "read-only-durable" || scenario == "read-only-creation" || scenario == "follower-polls" ||
-        scenario == "follower-poison" || scenario == "follower-restart" || scenario ==
-        "follower-cut" {
+    if scenario == "follower-durable"
+        || scenario == "follower-boundary"
+        || scenario == "read-only-durable"
+        || scenario == "read-only-creation"
+        || scenario == "follower-polls"
+        || scenario == "follower-poison"
+        || scenario == "follower-restart"
+        || scenario == "follower-cut" {
         return disk_crash_live_read_main(d, c, r, tasks, argv, out, scenario)
     }
     if scenario == "watermark-absent" || scenario == "watermark-torn" {
@@ -673,8 +857,9 @@ fn disk_crash_read_only(d: Dir, c: Clock, torn: bool) -> Result[(), Error] waits
     let opened = open_read_only_funded(d, c, disk_crash_options("checkpoint"))
     if torn {
         match opened {
-            Error(problem) if trust_expected_reopen_fault("read-only/torn-manifest", problem) =>
-                return Ok(()),
+            Error(
+                problem,
+            ) if trust_expected_reopen_fault("read-only/torn-manifest", problem) => return Ok(()),
             _ => (),
         }
         fail("read-only open accepted a published torn MANIFEST or lost its fault")
@@ -699,42 +884,72 @@ fn disk_crash_read_only(d: Dir, c: Clock, torn: bool) -> Result[(), Error] waits
 }
 
 @test
-fn disk_test_read_only_snapshot(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn disk_test_read_only_snapshot(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let child = disk_test_directory(d)
-    if let Error(NotFound) = open_read_only_funded(child, c,
-        result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))) {} else {
+    if let Error(
+        NotFound,
+    ) = open_read_only_funded(
+        child,
+        c,
+        result.unwrap(bind_settings(Directory, 2147483648u64, default_settings())),
+    ) {} else {
         fail("read-only open of an empty directory must refuse")
     }
-    let mut db = open_funded(tasks, child, c, r,
-        result.unwrap(bind_settings(Directory, 2147483648u64, default_settings())))?
+    let mut db = open_funded(
+        tasks,
+        child,
+        c,
+        r,
+        result.unwrap(bind_settings(Directory, 2147483648u64, default_settings())),
+    )?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let opened_rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     if !typed_put(mut db, opened_rows, 7, 70) {
         fail("could not commit first row")
     }
-    let final_item = Ticket(store: db.store, open: open_number(db),
-        mark: Journal(db.frame_seq, 0, 0))
+    let final_item = Ticket(
+        store: db.store,
+        open: open_number(db),
+        mark: Journal(db.frame_seq, 0, 0),
+    )
     durable(mut db, final_item)?
     close(take db)?
-    let saved = open_read_only_funded(child, c,
-        result.unwrap(bind_settings(Directory, 2147483648u64, default_settings())))?
+    let saved = open_read_only_funded(
+        child,
+        c,
+        result.unwrap(bind_settings(Directory, 2147483648u64, default_settings())),
+    )?
     let rows = read_only_table(saved, "rows", std.codec.key_u64(), std.codec.of_u64())?
     if version(read_only_snapshot(saved)) != 2 || read_only_get(saved, rows, 7)? != Some(70u64) {
         fail("read-only open missed a durable journal row")
     }
-    let mut again = open_funded(tasks, child, c, r,
-        result.unwrap(bind_settings(Directory, 2147483648u64, default_settings())))?
+    let mut again = open_funded(
+        tasks,
+        child,
+        c,
+        r,
+        result.unwrap(bind_settings(Directory, 2147483648u64, default_settings())),
+    )?
     let again_rows = table(mut again, "rows", std.codec.key_u64(), std.codec.of_u64())?
     if !typed_put(mut again, again_rows, 7, 71) {
         fail("could not commit replacement row")
     }
     checkpoint(mut again)?
     close(take again)?
-    let newer = open_read_only_funded(child, c,
-        result.unwrap(bind_settings(Directory, 2147483648u64, default_settings())))?
-    if version(read_only_snapshot(saved)) != 2 || read_only_get(saved, rows, 7)? != Some(70u64) ||
-        version(read_only_snapshot(newer)) != 3 || read_only_get(newer, rows, 7)? != Some(71u64) {
+    let newer = open_read_only_funded(
+        child,
+        c,
+        result.unwrap(bind_settings(Directory, 2147483648u64, default_settings())),
+    )?
+    if version(read_only_snapshot(saved)) != 2
+        || read_only_get(saved, rows, 7)? != Some(70u64)
+        || version(read_only_snapshot(newer)) != 3
+        || read_only_get(newer, rows, 7)? != Some(71u64) {
         fail("read-only reads changed after the writer replaced the row")
     }
     Ok(())
@@ -749,16 +964,22 @@ fn lix_keys(key: u64, value: u64) -> Result[List[u64], Capacity] {
     let a = value % 7
     let b = (value / 2) % 7
     let mut keys: List[u64] = list.new()
-    list.push(mut keys, if a <= b {
-        a
-    } else {
-        b
-    })
-    list.push(mut keys, if a <= b {
-        b
-    } else {
-        a
-    })
+    list.push(
+        mut keys,
+        if a <= b {
+            a
+        } else {
+            b
+        },
+    )
+    list.push(
+        mut keys,
+        if a <= b {
+            b
+        } else {
+            a
+        },
+    )
     Ok(take keys)
 }
 
@@ -787,13 +1008,16 @@ fn lix_expected(id: u32, model: List[Option[u64]]) -> Result[List[Bytes], Error]
 
 fn lix_entries(db: Db, id: u32) -> Result[List[Bytes], Error] {
     let s = snapshot(db)
-    let mut cursor = byte_cursor(s.roots.collections,
+    let mut cursor = byte_cursor(
+        s.roots.collections,
         Included(failure_result_from_rep(catalog.prefix(id))?),
-        failure_result_from_rep(catalog.prefix(id + 1))?)?
+        failure_result_from_rep(catalog.prefix(id + 1))?,
+    )?
     let mut out: List[Bytes] = list.new()
     // Unbounded: walks a cursor until its rows run out.
-    while let Some((take key, _)) = failure_result_from_rep(catalog.next_bytes(
-        mut cursor))? forever {
+    while let Some(
+        (take key, _),
+    ) = failure_result_from_rep(catalog.next_bytes(mut cursor))? forever {
         list.push(mut out, take key)
     }
     Ok(take out)
@@ -820,14 +1044,22 @@ fn lix_state(db: Db, name: String) -> Result[IndexState, Error] {
 
 // Whether `ix` is Public, as attention reports it, after checking that it
 // serves reads exactly then.
-fn lix_serves[J, K, V, P](db: Db, ix: Index[J, K, V, P], name: String) -> Result[bool,
-    Error] waits {
+fn lix_serves[J, K, V, P](
+    db: Db,
+    ix: Index[J, K, V, P],
+    name: String,
+) -> Result[bool, Error] waits {
     let public = match lix_state(db, name)? {
         Public => true,
         _ => false,
     }
-    let served = match find(result.unwrap(reader(db, 0u64)), snapshot(db), ix, Unbounded,
-        Unbounded) {
+    let served = match find(
+        result.unwrap(reader(db, 0u64)),
+        snapshot(db),
+        ix,
+        Unbounded,
+        Unbounded,
+    ) {
         Ok(_) => true,
         Error(NotReady(_)) => false,
         Error(take problem) => return Error(take problem),
@@ -839,15 +1071,20 @@ fn lix_serves[J, K, V, P](db: Db, ix: Index[J, K, V, P], name: String) -> Result
 }
 
 fn lix_write(mut db: Db, t: Table[u64, u64], k: u64, v: Option[u64]) -> Result[(), Error] waits {
-    let ran = run(mut db, None, (copy_env(t), k, v), fn(mut tx, input) -> Result[(), Error] {
-        match input.2 {
-            Some(value) => put(mut tx, input.0, input.1, value),
-            None => {
-                let _ = delete(mut tx, input.0, input.1)?
-                Ok(())
-            },
-        }
-    })?
+    let ran = run(
+        mut db,
+        None,
+        (copy_env(t), k, v),
+        fn(mut tx, input) -> Result[(), Error] {
+            match input.2 {
+                Some(value) => put(mut tx, input.0, input.1, value),
+                None => {
+                    let _ = delete(mut tx, input.0, input.1)?
+                    Ok(())
+                },
+            }
+        },
+    )?
     match take ran {
         Committed(_) => Ok(()),
         _ => Error(MigrationFault),
@@ -922,16 +1159,27 @@ fn lix_duplicate_case(c: Clock, rows: u64, duplicate: Option[u64]) -> Result[(),
     let key = std.codec.key_u64()
     let mut declaration = declare(db, Migrate)?
     let mut rows_decl = declare_table(mut declaration, "rows", key, std.codec.of_u64())?
-    let ix = index(mut declaration, mut rows_decl, "unique", Unique, code.describe(backfill_keys),
-        key)?
+    let ix = index(
+        mut declaration,
+        mut rows_decl,
+        "unique",
+        Unique,
+        code.describe(backfill_keys),
+        key,
+    )?
     let t = finish(mut declaration, take rows_decl)?
     let _ = seal(mut db, take declaration)?
-    let filled = run(mut db, None, (copy_env(t), rows), fn(mut tx, input) -> Result[(), Error] {
-        for i in 0u64 .. input.1 {
-            put(mut tx, input.0, i, i)?
-        }
-        Ok(())
-    })?
+    let filled = run(
+        mut db,
+        None,
+        (copy_env(t), rows),
+        fn(mut tx, input) -> Result[(), Error] {
+            for i in 0u64 .. input.1 {
+                put(mut tx, input.0, i, i)?
+            }
+            Ok(())
+        },
+    )?
     if let Committed(_) = filled {} else {
         return Error(MigrationFault)
     }
@@ -948,8 +1196,9 @@ fn lix_duplicate_case(c: Clock, rows: u64, duplicate: Option[u64]) -> Result[(),
     let _ = index_build_step(mut db, maintenance.INDEX_CHUNK)?
     let first_chunk = match lix_state(db, "unique")? {
         Public => 0u64,
-        Backfilling(Some(cursor)) => if list.len(cursor) == 8 && list.word_be(cursor, 0) ==
-            maintenance.INDEX_CHUNK - 1 {
+        Backfilling(
+            Some(cursor),
+        ) => if list.len(cursor) == 8 && list.word_be(cursor, 0) == maintenance.INDEX_CHUNK - 1 {
             1u64
         } else {
             9u64

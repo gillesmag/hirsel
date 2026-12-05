@@ -56,8 +56,12 @@ fn ok(take r: Result[Bytes, Capacity]) -> Result[Bytes, m2b.journal.Diverged] {
 
 // Two recorded calls, a recorded clock read and a recorded sleep. Returns the
 // second call's length and the clock reading.
-fn session(mut j: m2b.journal.Journal, c: Clock, a: String, second: StaticFn[
-    m2b.journal.Recorded]) -> Result[(u64, u64), m2b.journal.Diverged] waits {
+fn session(
+    mut j: m2b.journal.Journal,
+    c: Clock,
+    a: String,
+    second: StaticFn[m2b.journal.Recorded],
+) -> Result[(u64, u64), m2b.journal.Diverged] waits {
     let arg = text(a)?
     let o1 = ok(m2b.journal.call(mut j, code.describe(double), arg)?)?
     let o2 = ok(m2b.journal.call(mut j, second, o1)?)?
@@ -95,8 +99,11 @@ pub fn outcome(c: Clock) -> Result[u64, m2b.journal.Diverged] waits {
     }
     let mut changed: Bytes = list.new()
     list.push(mut changed, 0u8)
-    let _ = list.set(mut j.entries, 1, m2b.journal.Entry(code: code1, arg: take arg1,
-        outcome: take changed))
+    let _ = list.set(
+        mut j.entries,
+        1,
+        m2b.journal.Entry(code: code1, arg: take arg1, outcome: take changed),
+    )
     let _ = session(mut j, c, "ab", code.describe(double))?
     Ok(0)
 }
@@ -159,8 +166,11 @@ pub fn clock(c: Clock) -> Result[u64, m2b.journal.Diverged] {
         list.push(mut seven, byte)
         i += 1
     }
-    let _ = list.set(mut j.entries, 0, m2b.journal.Entry(code: code0, arg: list.new(),
-        outcome: take seven))
+    let _ = list.set(
+        mut j.entries,
+        0,
+        m2b.journal.Entry(code: code0, arg: list.new(), outcome: take seven),
+    )
     m2b.journal.rewind(mut j)
     let t = m2b.journal.now(mut j, c)?
     m2b.journal.finish(j)?
@@ -215,8 +225,12 @@ pub fn refused() -> Result[u64, m2b.journal.Diverged] {
 pub fn identity() -> Result[u64, m2b.journal.Diverged] {
     let mut want: Bytes = list.new()
     list.push(mut want, 2u8)
-    list.append(mut want, string.as_bytes(
-        "app@1/main/double(core@1/core/List[u8])->core@1/core/Result[core@1/core/List[u8],core@1/core/Capacity]"))
+    list.append(
+        mut want,
+        string.as_bytes(
+            "app@1/main/double(core@1/core/List[u8])->core@1/core/Result[core@1/core/List[u8],core@1/core/Capacity]",
+        ),
+    )
     let s: StaticFn[m2b.journal.Recorded] = code.describe(double)
     if code.identity(s) == want {
         Ok(1)

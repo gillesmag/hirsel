@@ -244,11 +244,14 @@ pub fn encode_query(n: Name, kind: RrType, id: u16, edns: Option[u16], mut out: 
     push_u16(mut out, 1u16)
     push_u16(mut out, 0u16)
     push_u16(mut out, 0u16)
-    push_u16(mut out, if edns == None {
-        0u16
-    } else {
-        1u16
-    })
+    push_u16(
+        mut out,
+        if edns == None {
+            0u16
+        } else {
+            1u16
+        },
+    )
     list.append(mut out, n.wire)
     push_u16(mut out, type_code(kind))
     push_u16(mut out, 1u16)
@@ -331,20 +334,24 @@ fn read_name(m: Bytes, mut at: u64, end: u64, over: Error) -> Result[Name, Error
             end
         }
         if pos >= limit {
-            return Error(if jumped {
-                Short
-            } else {
-                over
-            })
+            return Error(
+                if jumped {
+                    Short
+                } else {
+                    over
+                },
+            )
         }
         let len = m[pos]
         if len & 0xC0 == 0xC0 {
             if pos + 2 > limit {
-                return Error(if jumped {
-                    Short
-                } else {
-                    over
-                })
+                return Error(
+                    if jumped {
+                        Short
+                    } else {
+                        over
+                    },
+                )
             }
             let high: u64 = int.widen(len & 0x3F)
             let target = (high << 8) | int.widen(m[pos + 1])
@@ -371,11 +378,13 @@ fn read_name(m: Bytes, mut at: u64, end: u64, over: Error) -> Result[Name, Error
         } else {
             let size: u64 = int.widen(len)
             if size + 1 > limit - pos {
-                return Error(if jumped {
-                    Short
-                } else {
-                    over
-                })
+                return Error(
+                    if jumped {
+                        Short
+                    } else {
+                        over
+                    },
+                )
             }
             if list.len(wire) + size + 2 > MAX_NAME {
                 return Error(NameLength)
@@ -473,8 +482,12 @@ fn rdata(m: Bytes, kind: RrType, start: u64, end: u64) -> Result[Rdata, Error] {
             if !is_host(target) {
                 return Error(Host)
             }
-            Ok(Srv(priority: u16_at(m, start), weight: u16_at(m, start + 2), port: u16_at(m, start +
-                4), target: take target))
+            Ok(Srv(
+                priority: u16_at(m, start),
+                weight: u16_at(m, start + 2),
+                port: u16_at(m, start + 4),
+                target: take target,
+            ))
         },
     }
 }
@@ -559,9 +572,16 @@ fn decode_message(m: Bytes) -> Result[Answer, Error] {
         return Error(Trailing)
     }
     let code_low: u16 = int.widen(low & 0x0F)
-    Ok(Answer(id: id, rcode: rcode((code_high << 4) | code_low), authenticated: low & 0x20 != 0,
-        truncated: high & 0x02 != 0, name: take question, kind: kind, records: take records,
-        payload: payload))
+    Ok(Answer(
+        id: id,
+        rcode: rcode((code_high << 4) | code_low),
+        authenticated: low & 0x20 != 0,
+        truncated: high & 0x02 != 0,
+        name: take question,
+        kind: kind,
+        records: take records,
+        payload: payload,
+    ))
 }
 
 pub type Config: send {
@@ -575,8 +595,13 @@ pub type Config: send {
 /// Two attempts per server, five seconds each, a 1232-byte EDNS payload and
 /// sixteen CNAME links. Ex: `defaults(servers)`.
 pub fn defaults(take servers: List[Addr]) -> Config noalloc {
-    Config(servers: take servers, attempts: 2, attempt_ns: 5000000000, udp_payload: 1232,
-        cname_chain_max: 16)
+    Config(
+        servers: take servers,
+        attempts: 2,
+        attempt_ns: 5000000000,
+        udp_payload: 1232,
+        cname_chain_max: 16,
+    )
 }
 
 fn ipv6(server: Addr) -> bool noalloc {
@@ -593,12 +618,19 @@ fn open_udp(n: Net, server: Addr, capacity: u64) -> Result[UdpSocket, NetError] 
         capacity
     }
     let slot_bytes: u32 = int.narrow(((room + 7) / 8) * 8 + 256)
-    host.udp_open(n, ipv6(server),
-        UdpOptions(slots: 4, slot_bytes: slot_bytes, recv_bytes: 0, send_bytes: 0))
+    host.udp_open(
+        n,
+        ipv6(server),
+        UdpOptions(slots: 4, slot_bytes: slot_bytes, recv_bytes: 0, send_bytes: 0),
+    )
 }
 
-fn send_udp(mut socket: UdpSocket, server: Addr, body: Bytes, until: Until) -> Result[(),
-    NetError] waits {
+fn send_udp(
+    mut socket: UdpSocket,
+    server: Addr,
+    body: Bytes,
+    until: Until,
+) -> Result[(), NetError] waits {
     let mut packets: List[UdpTx] = list.with_capacity(1)
     list.push(mut packets, UdpTx(to: server, at: 0, len: list.len(body), ecn: 0, dscp: 0))
     let count = host.udp_send(mut socket, body, packets, until)?
@@ -609,8 +641,12 @@ fn send_udp(mut socket: UdpSocket, server: Addr, body: Bytes, until: Until) -> R
     }
 }
 
-fn receive_udp(mut socket: UdpSocket, server: Addr, mut reply: Bytes, until: Until) -> Result[u64,
-    NetError] waits {
+fn receive_udp(
+    mut socket: UdpSocket,
+    server: Addr,
+    mut reply: Bytes,
+    until: Until,
+) -> Result[u64, NetError] waits {
     let start = list.len(reply)
     let mut packets: List[UdpPacket] = list.with_capacity(1)
     loop {
@@ -625,8 +661,13 @@ fn receive_udp(mut socket: UdpSocket, server: Addr, mut reply: Bytes, until: Unt
 }
 
 /// Send one datagram and append a complete datagram from the same peer.
-pub fn exchange_udp(n: Net, server: Addr, body: Bytes, mut reply: Bytes, until: Until) -> Result[
-    u64, Error] waits {
+pub fn exchange_udp(
+    n: Net,
+    server: Addr,
+    body: Bytes,
+    mut reply: Bytes,
+    until: Until,
+) -> Result[u64, Error] waits {
     let room = list.capacity(reply) - list.len(reply)
     if room == 0 || room > 65535 || list.len(body) > 65535 {
         return Error(MessageLimit)
@@ -646,7 +687,8 @@ fn frame_send(mut w: WriteHalf, body: Bytes, until: Until) -> Result[(), Error] 
             host.send_pair(mut w, list.slice(length, at, 2), body, until)
         } else {
             host.send_pair(mut w, b"", list.slice(body, at - 2, n), until)
-        } ?=> Net
+        }
+            ?=> Net
         if sent == 0 {
             return Error(TruncatedStream)
         }
@@ -656,8 +698,13 @@ fn frame_send(mut w: WriteHalf, body: Bytes, until: Until) -> Result[(), Error] 
 }
 
 /// Send a length-prefixed query and append one frame within the reply's spare capacity.
-pub fn exchange_tcp(n: Net, server: Addr, body: Bytes, mut reply: Bytes, until: Until) -> Result[
-    u64, Error] waits {
+pub fn exchange_tcp(
+    n: Net,
+    server: Addr,
+    body: Bytes,
+    mut reply: Bytes,
+    until: Until,
+) -> Result[u64, Error] waits {
     let query_size = list.len(body)
     if query_size == 0 || query_size > 65535 {
         return Error(FrameLength)
@@ -682,8 +729,13 @@ pub fn exchange_tcp(n: Net, server: Addr, body: Bytes, mut reply: Bytes, until: 
     Ok(size)
 }
 
-fn receive_match(mut socket: UdpSocket, server: Addr, state: Plan, mut reply: Bytes,
-    until: Until) -> Result[(), NetError] waits {
+fn receive_match(
+    mut socket: UdpSocket,
+    server: Addr,
+    state: Plan,
+    mut reply: Bytes,
+    until: Until,
+) -> Result[(), NetError] waits {
     loop {
         let _ = receive_udp(mut socket, server, mut reply, until)?
         if plan_accepts(state, reply) {
@@ -702,8 +754,15 @@ fn plan_event(take status: Result[(), NetError], take reply: Bytes) -> PlanEvent
 }
 
 /// Query the configured endpoints under one absolute deadline.
-pub fn query(n: Net, r: Random, clock: Clock, cfg: Config, qname: Name, kind: RrType,
-    deadline_ns: u64) -> Result[Answer, Error] waits {
+pub fn query(
+    n: Net,
+    r: Random,
+    clock: Clock,
+    cfg: Config,
+    qname: Name,
+    kind: RrType,
+    deadline_ns: u64,
+) -> Result[Answer, Error] waits {
     let payload: u64 = int.widen(cfg.udp_payload)
     if payload < 512 || cfg.attempt_ns == 0 {
         return Error(ConfigValue)
@@ -756,8 +815,13 @@ pub fn query(n: Net, r: Random, clock: Clock, cfg: Config, qname: Name, kind: Rr
             },
             SendTcp(server: index) => {
                 let mut reply: Bytes = list.with_capacity(maximum)
-                match exchange_tcp(n, cfg.servers[index], request, mut reply,
-                    At(clock, attempt_end)) {
+                match exchange_tcp(
+                    n,
+                    cfg.servers[index],
+                    request,
+                    mut reply,
+                    At(clock, attempt_end),
+                ) {
                     Ok(_) => {
                         next_event = Reply(take reply)
                     },
@@ -775,8 +839,15 @@ pub fn query(n: Net, r: Random, clock: Clock, cfg: Config, qname: Name, kind: Rr
     }
 }
 
-fn typed_records(n: Net, r: Random, clock: Clock, cfg: Config, qname: Name, kind: RrType,
-    deadline_ns: u64) -> Result[List[Record], Error] waits {
+fn typed_records(
+    n: Net,
+    r: Random,
+    clock: Clock,
+    cfg: Config,
+    qname: Name,
+    kind: RrType,
+    deadline_ns: u64,
+) -> Result[List[Record], Error] waits {
     let answer = query(n, r, clock, cfg, qname, kind, deadline_ns)?
     if answer.rcode != (NoError : Rcode) {
         return Ok(list.new())
@@ -784,14 +855,23 @@ fn typed_records(n: Net, r: Random, clock: Clock, cfg: Config, qname: Name, kind
     let owner = canonical_name(answer, qname, cfg.cname_chain_max)?
     let Answer(records: take rows, ..) = take answer
     let mut matching = take rows
-    list.retain(mut matching, scoped fn(row: Record) -> bool {
-        row.owner == owner
-    })
+    list.retain(
+        mut matching,
+        scoped fn(row: Record) -> bool {
+            row.owner == owner
+        },
+    )
     Ok(take matching)
 }
 
-pub fn a(n: Net, r: Random, clock: Clock, cfg: Config, qname: Name, deadline_ns: u64) -> Result[
-    List[u32], Error] waits {
+pub fn a(
+    n: Net,
+    r: Random,
+    clock: Clock,
+    cfg: Config,
+    qname: Name,
+    deadline_ns: u64,
+) -> Result[List[u32], Error] waits {
     let rows = typed_records(n, r, clock, cfg, qname, A, deadline_ns)?
     let mut result: List[u32] = list.new()
     for row in rows {
@@ -802,8 +882,14 @@ pub fn a(n: Net, r: Random, clock: Clock, cfg: Config, qname: Name, deadline_ns:
     Ok(take result)
 }
 
-pub fn aaaa(n: Net, r: Random, clock: Clock, cfg: Config, qname: Name, deadline_ns: u64) -> Result[
-    List[(u64, u64)], Error] waits {
+pub fn aaaa(
+    n: Net,
+    r: Random,
+    clock: Clock,
+    cfg: Config,
+    qname: Name,
+    deadline_ns: u64,
+) -> Result[List[(u64, u64)], Error] waits {
     let rows = typed_records(n, r, clock, cfg, qname, Aaaa, deadline_ns)?
     let mut result: List[(u64, u64)] = list.new()
     for row in rows {
@@ -814,8 +900,14 @@ pub fn aaaa(n: Net, r: Random, clock: Clock, cfg: Config, qname: Name, deadline_
     Ok(take result)
 }
 
-pub fn mx(n: Net, r: Random, clock: Clock, cfg: Config, qname: Name, deadline_ns: u64) -> Result[
-    List[(u16, Name)], Error] waits {
+pub fn mx(
+    n: Net,
+    r: Random,
+    clock: Clock,
+    cfg: Config,
+    qname: Name,
+    deadline_ns: u64,
+) -> Result[List[(u16, Name)], Error] waits {
     let rows = typed_records(n, r, clock, cfg, qname, Mx, deadline_ns)?
     let mut result: List[(u16, Name)] = list.new()
     for take row in take rows {
@@ -824,14 +916,23 @@ pub fn mx(n: Net, r: Random, clock: Clock, cfg: Config, qname: Name, deadline_ns
             list.push(mut result, (preference, take target))
         }
     }
-    list.sort_stable(mut result, fn(left: (u16, Name), right: (u16, Name)) -> Order {
-        order.compare(left.0, right.0)
-    })
+    list.sort_stable(
+        mut result,
+        fn(left: (u16, Name), right: (u16, Name)) -> Order {
+            order.compare(left.0, right.0)
+        },
+    )
     Ok(take result)
 }
 
-pub fn txt(n: Net, r: Random, clock: Clock, cfg: Config, qname: Name, deadline_ns: u64) -> Result[
-    List[Bytes], Error] waits {
+pub fn txt(
+    n: Net,
+    r: Random,
+    clock: Clock,
+    cfg: Config,
+    qname: Name,
+    deadline_ns: u64,
+) -> Result[List[Bytes], Error] waits {
     let rows = typed_records(n, r, clock, cfg, qname, Txt, deadline_ns)?
     let mut result: List[Bytes] = list.new()
     for row in rows {
@@ -855,9 +956,12 @@ type Service {
 
 fn weighted_order(mut remaining: List[Service], mut rng: rand.Pcg) -> List[(u16, u16, u16, Name)] {
     rand.shuffle(mut rng, mut remaining)
-    list.sort_stable(mut remaining, fn(x: Service, y: Service) -> Order {
-        order.compare((x.priority, x.weight != 0), (y.priority, y.weight != 0))
-    })
+    list.sort_stable(
+        mut remaining,
+        fn(x: Service, y: Service) -> Order {
+            order.compare((x.priority, x.weight != 0), (y.priority, y.weight != 0))
+        },
+    )
     let mut result: List[(u16, u16, u16, Name)] = list.with_capacity(list.len(remaining))
     while list.len(remaining) != 0 {
         let priority = remaining[0].priority
@@ -873,22 +977,35 @@ fn weighted_order(mut remaining: List[Service], mut rng: rand.Pcg) -> List[(u16,
             ticket -= int.widen(remaining[selected].weight)
             selected += 1
         }
-        let Service(priority: p, weight: weight, port: port, target: take target) = list.remove(
-            mut remaining, selected)
+        let Service(
+            priority: p,
+            weight: weight,
+            port: port,
+            target: take target,
+        ) = list.remove(mut remaining, selected)
         list.push(mut result, (p, weight, port, take target))
     }
     take result
 }
 
-pub fn srv(n: Net, r: Random, clock: Clock, cfg: Config, qname: Name, deadline_ns: u64,
-    mut rng: rand.Pcg) -> Result[List[(u16, u16, u16, Name)], Error] waits {
+pub fn srv(
+    n: Net,
+    r: Random,
+    clock: Clock,
+    cfg: Config,
+    qname: Name,
+    deadline_ns: u64,
+    mut rng: rand.Pcg,
+) -> Result[List[(u16, u16, u16, Name)], Error] waits {
     let rows = typed_records(n, r, clock, cfg, qname, Srv, deadline_ns)?
     let mut remaining: List[Service] = list.new()
     for take row in take rows {
         let Record(data: take data, ..) = take row
         if let Srv(priority: p, weight: w, port: port, target: take target) = take data {
-            list.push(mut remaining,
-                Service(priority: p, weight: w, port: port, target: take target))
+            list.push(
+                mut remaining,
+                Service(priority: p, weight: w, port: port, target: take target),
+            )
         }
     }
     Ok(weighted_order(mut remaining, mut rng))
@@ -913,9 +1030,17 @@ type Plan {
 }
 
 fn plan(take qname: Name, kind: RrType, cfg: Config) -> Plan noalloc {
-    Plan(name: take qname, kind: kind, cname_chain_max: cfg.cname_chain_max,
-        servers: list.len(cfg.servers), attempts: cfg.attempts, server: 0, attempt: 0, id: 0,
-        tcp: false)
+    Plan(
+        name: take qname,
+        kind: kind,
+        cname_chain_max: cfg.cname_chain_max,
+        servers: list.len(cfg.servers),
+        attempts: cfg.attempts,
+        server: 0,
+        attempt: 0,
+        id: 0,
+        tcp: false,
+    )
 }
 
 fn plan_set_id(mut s: Plan, id: u16) noalloc {
@@ -1001,8 +1126,8 @@ fn plan_reply(mut s: Plan, body: Bytes) -> Step {
         return SendTcp(server: s.server)
     }
     match answer.rcode {
-        code if code == (ServFail : Rcode) || code == (Refused : Rcode) => plan_advance(mut s,
-            true),
+        code if code == (ServFail : Rcode)
+            || code == (Refused : Rcode) => plan_advance(mut s, true),
         NoError => match canonical_name(answer, s.name, s.cname_chain_max) {
             Ok(_) => Done(take answer),
             Error(e) => Fail(e),
@@ -1095,8 +1220,9 @@ pub fn parse_resolv_conf(b: Bytes) -> Result[Config, Error] {
                 let (from, to) = conf_word(b, mut start, stop)
                 let option = list.slice(b, from, to)
                 if list.starts_with(option, b"timeout:") {
-                    config.attempt_ns = conf_positive(b, from + 8, to, 18446744073, line)? *
-                        1000000000
+                    config
+                        .attempt_ns = conf_positive(b, from + 8, to, 18446744073, line)?
+                        * 1000000000
                 } else if list.starts_with(option, b"attempts:") {
                     config.attempts = int.narrow(conf_positive(b, from + 9, to, 255, line)?)
                 }

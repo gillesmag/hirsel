@@ -1,6 +1,11 @@
-fn replay_retained_probe(mut h: SeatHost, take old: platform.launcher.Child,
-    mut selected: RunningSeat, env: SeatWorld, mut client: runner.client.Client,
-    ack: SeatAck) waits {
+fn replay_retained_probe(
+    mut h: SeatHost,
+    take old: platform.launcher.Child,
+    mut selected: RunningSeat,
+    env: SeatWorld,
+    mut client: runner.client.Client,
+    ack: SeatAck,
+) waits {
     let Serving(retired_gen) = old.role else {
         fail("retired probe lost its serving generation")
     }
@@ -47,11 +52,19 @@ fn replay_retained_probe(mut h: SeatHost, take old: platform.launcher.Child,
                         acked_old = true
                     },
                     Start(_) => fail("retired inventory started an extra generation"),
-                    Stop(child) if platform.launcher.same_child(child, selected.child) => fail(
-                        "retired inventory stopped the successor"),
-                    Command(child, HostStoreAccepted) if platform.launcher.same_child(child,
-                        selected.child) => send_seat_command(mut selected.output,
-                        HostStoreAccepted),
+                    Stop(
+                        child,
+                    ) if platform.launcher.same_child(
+                        child,
+                        selected.child,
+                    ) => fail("retired inventory stopped the successor"),
+                    Command(
+                        child,
+                        HostStoreAccepted,
+                    ) if platform.launcher.same_child(
+                        child,
+                        selected.child,
+                    ) => send_seat_command(mut selected.output, HostStoreAccepted),
                     _ => (),
                 }
                 let events = platform.launcher.handle(mut h.launcher, clone(effect))
@@ -67,8 +80,11 @@ fn replay_retained_probe(mut h: SeatHost, take old: platform.launcher.Child,
     let Dirty(obligation) = afterward.wake else {
         fail("retired inventory cleared the dirty obligation")
     }
-    assert(obligation == gen && afterward.gen == persisted.gen && platform.launcher.routes_to(
-        h.launcher, selected.child))
+    assert(
+        obligation == gen
+            && afterward.gen == persisted.gen
+            && platform.launcher.routes_to(h.launcher, selected.child),
+    )
     let wrote = seat_ack(mut client, 55, b"successor after retained inventory")
     seat_read(mut client, env.tasks, wrote)
 }

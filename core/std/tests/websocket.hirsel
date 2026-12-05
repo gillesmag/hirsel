@@ -101,8 +101,10 @@ fn length_before_reserve() -> bool {
         let scratch: Bytes = list.with_capacity(8192)
         let mut d = websocket.decoder(Server, 262144)
         let mut at: u64 = 0
-        event(websocket.next(mut d, c, mut at)) == 0 && websocket.buffered(d) == 3 &&
-            websocket.capacity(d) == 4 && list.capacity(scratch) == 8192
+        event(websocket.next(mut d, c, mut at)) == 0
+            && websocket.buffered(d) == 3
+            && websocket.capacity(d) == 4
+            && list.capacity(scratch) == 8192
     }
     result.unwrap(refused) && result.unwrap(partial)
 }
@@ -116,15 +118,17 @@ fn grow_preserves_partial() -> bool {
         list.push(mut prefix, 97u8)
     }
     let last = unhex("62")
-    let small = isolate(fn() -> Result[bool, Capacity] {
-        bound bytes 128u64 {
-            let mut d = websocket.decoder(Server, 256u64)
-            let mut at = 0u64
-            let got_prefix = event(websocket.next(mut d, prefix, mut at)) == 0
-            at = 0u64
-            got_prefix && event(websocket.next(mut d, last, mut at)) == 2
-        }
-    })
+    let small = isolate(
+        fn() -> Result[bool, Capacity] {
+            bound bytes 128u64 {
+                let mut d = websocket.decoder(Server, 256u64)
+                let mut at = 0u64
+                let got_prefix = event(websocket.next(mut d, prefix, mut at)) == 0
+                at = 0u64
+                got_prefix && event(websocket.next(mut d, last, mut at)) == 2
+            }
+        },
+    )
     let refused = match caught(take small) {
         Some(c) => c.requested == 128u64 && c.available == 64u64,
         None => false,
@@ -135,8 +139,12 @@ fn grow_preserves_partial() -> bool {
         let got_prefix = event(websocket.next(mut d, prefix, mut at)) == 0
         at = 0u64
         match websocket.next(mut d, last, mut at) {
-            Message(message) => got_prefix && list.len(message) == 65u64 && list.slice(message,
-                0u64, 64u64) == list.slice(prefix, 6u64, 70u64) && message[64u64] == 98u8,
+            Message(
+                message,
+            ) => got_prefix
+                && list.len(message) == 65u64
+                && list.slice(message, 0u64, 64u64) == list.slice(prefix, 6u64, 70u64)
+                && message[64u64] == 98u8,
             _ => false,
         }
     }
@@ -165,8 +173,9 @@ fn binary_ping_mid_fragments() -> bool {
     let b = unhex("02 81 00 00 00 00 61 89 81 00 00 00 00 70")
     let mut d = websocket.decoder(Server, 256)
     let mut at: u64 = 0
-    let ping = control(websocket.next(mut d, b, mut at), 9, b"p") && at == list.len(b) &&
-        websocket.buffered(d) == 1
+    let ping = control(websocket.next(mut d, b, mut at), 9, b"p")
+        && at == list.len(b)
+        && websocket.buffered(d) == 1
     let c = unhex("80 82 00 00 00 00 62 63")
     at = 0
     ping && payload(websocket.next(mut d, c, mut at), b"abc")
@@ -184,10 +193,14 @@ fn ping_mid_fragments() -> bool {
         Text(v) => v == unhex("e2 82 ac"),
         _ => false
     }
-    ping && text && first(unhex("01 01 e2 80 02 28 a1"), Client, 256) == 1007 && first(
-        unhex("01 01 e2 80 00"), Client, 256) == 1007 && first(unhex("81 01 e2"), Client, 256) ==
-        1007 && first(unhex("81 02 c0 80"), Client, 256) == 1007 && first(unhex("81 03 ed a0 80"),
-        Client, 256) == 1007 && first(unhex("81 04 f4 90 80 80"), Client, 256) == 1007
+    ping
+        && text
+        && first(unhex("01 01 e2 80 02 28 a1"), Client, 256) == 1007
+        && first(unhex("01 01 e2 80 00"), Client, 256) == 1007
+        && first(unhex("81 01 e2"), Client, 256) == 1007
+        && first(unhex("81 02 c0 80"), Client, 256) == 1007
+        && first(unhex("81 03 ed a0 80"), Client, 256) == 1007
+        && first(unhex("81 04 f4 90 80 80"), Client, 256) == 1007
 }
 
 // RFC 6455 protocol guards, with one counterexample per deleted check.
@@ -245,10 +258,10 @@ fn rejects_masked_server() -> u16 {
 // Mutants: ignore_length_high_bit, allow_nonminimal_length, skip_size_limit.
 // expect: run frame_lengths() = true
 fn frame_lengths() -> bool {
-    first(unhex("82 7f ff ff ff ff ff ff ff ff"), Client, 262144) == 1002 && first(
-        unhex("82 7e 00 01"), Client, 262144) == 1002 && first(
-        unhex("82 7f 00 00 00 00 00 00 00 7e"), Client, 262144) == 1002 && first(
-        unhex("82 07 01 02 03 04 05 06 07"), Client, 4) == 1009
+    first(unhex("82 7f ff ff ff ff ff ff ff ff"), Client, 262144) == 1002
+        && first(unhex("82 7e 00 01"), Client, 262144) == 1002
+        && first(unhex("82 7f 00 00 00 00 00 00 00 7e"), Client, 262144) == 1002
+        && first(unhex("82 07 01 02 03 04 05 06 07"), Client, 4) == 1009
 }
 
 // F17 / RFC 6455 section 7.4: a code is 1000..1014 except 1004..1006,
@@ -260,11 +273,15 @@ fn close_validation() -> bool {
     let mut at: u64 = 0
     let b = unhex("88 05 03 e8 62 79 65")
     let closed = control(websocket.next(mut d, b, mut at), 8, unhex("03 e8 62 79 65"))
-    closed && event(websocket.next(mut d, b, mut at)) == 65535 && first(unhex("88 00"), Client,
-        256) == 8 && first(unhex("88 01 00"), Client, 256) == 1002 && first(unhex("88 02 03 ed"),
-        Client, 256) == 1002 && first(unhex("88 02 03 e7"), Client, 256) == 1002 && first(
-        unhex("88 03 03 e8 ff"), Client, 256) == 1007 && first(unhex("88 04 03 e8 e2 82"), Client,
-        256) == 1007 && first(unhex("88 02 0b b8"), Client, 256) == 8
+    closed
+        && event(websocket.next(mut d, b, mut at)) == 65535
+        && first(unhex("88 00"), Client, 256) == 8
+        && first(unhex("88 01 00"), Client, 256) == 1002
+        && first(unhex("88 02 03 ed"), Client, 256) == 1002
+        && first(unhex("88 02 03 e7"), Client, 256) == 1002
+        && first(unhex("88 03 03 e8 ff"), Client, 256) == 1007
+        && first(unhex("88 04 03 e8 e2 82"), Client, 256) == 1007
+        && first(unhex("88 02 0b b8"), Client, 256) == 8
 }
 
 // Full legal payload and fragmented assembly at the configured limit. No
@@ -278,8 +295,13 @@ fn assembly_at_limit() -> bool {
     let mut d = websocket.decoder(Client, 256)
     let mut at: u64 = 0
     let full = match websocket.next(mut d, b, mut at) {
-        Message(v) => list.len(v) == 256 && v[0] == b'a' && v[127] == b'a' && v[128] == b'b' &&
-            v[255] == b'b',
+        Message(
+            v,
+        ) => list.len(v) == 256
+            && v[0] == b'a'
+            && v[127] == b'a'
+            && v[128] == b'b'
+            && v[255] == b'b',
         _ => false
     }
     let mut over = websocket.decoder(Client, 128)
@@ -301,8 +323,9 @@ fn all_splits() -> bool {
     let mut fill65536: Bytes = list.new()
     list.fill(mut fill65536, 65536, 0xfe)
     let hello = unhex("82 85 37 fa 21 3d 7f 9f 4d 51 58")
-    splits(hello, b"Hello", list.len(hello)) && splits(wide, fill126, list.len(wide)) && splits(
-        huge, fill65536, 24)
+    splits(hello, b"Hello", list.len(hello))
+        && splits(wide, fill126, list.len(wide))
+        && splits(huge, fill65536, 24)
 }
 
 // A client frame of n 0xfe bytes after `head`, masked with RFC 6455's 37fa213d.
@@ -340,18 +363,21 @@ fn encode_vectors() -> bool {
     let mut client = websocket.client_encoder(256)
     let mut out: Bytes = list.new()
     let mask: Inline[u8, 4] = [0x37, 0xfa, 0x21, 0x3d]
-    let masked = websocket.encode_client(mut client, mut out, true, 2, b"Hello", mask) == Ok(()) &&
-        out == unhex("82 85 37 fa 21 3d 7f 9f 4d 51 58")
+    let masked = websocket.encode_client(mut client, mut out, true, 2, b"Hello", mask) == Ok(())
+        && out == unhex("82 85 37 fa 21 3d 7f 9f 4d 51 58")
     let mut server = websocket.server_encoder(256)
     list.clear(mut out)
     let ping = websocket.encode_server(mut server, mut out, true, 9, unhex("04 05")) == Ok(())
-    let pong = websocket.encode_server(mut server, mut out, true, 10, unhex("01")) == Ok(()) &&
-        out == unhex("89 02 04 05 8a 01 01")
+    let pong = websocket.encode_server(mut server, mut out, true, 10, unhex("01")) == Ok(())
+        && out == unhex("89 02 04 05 8a 01 01")
     list.clear(mut out)
-    let closed = websocket.encode_server(mut server, mut out, true, 8, unhex("03 e8")) == Ok(()) &&
-        out == unhex("88 02 03 e8")
-    masked && ping && pong && closed && websocket.encode_server(mut server, mut out, true, 2,
-        b"x") == Error(1002)
+    let closed = websocket.encode_server(mut server, mut out, true, 8, unhex("03 e8")) == Ok(())
+        && out == unhex("88 02 03 e8")
+    masked
+        && ping
+        && pong
+        && closed
+        && websocket.encode_server(mut server, mut out, true, 2, b"x") == Error(1002)
 }
 
 // expect: run role_typed_encoders() = true
@@ -362,18 +388,50 @@ fn role_typed_encoders() -> bool {
     assert(server_wire == unhex("82 03 61 62 63"))
     let mut client = websocket.client_encoder(4)
     let mut client_wire: Bytes = list.new()
-    assert(websocket.encode_client(mut client, mut client_wire, false, 1, unhex("e2"), [1u8, 2u8,
-        3u8, 4u8]) == Ok(()))
-    assert(websocket.encode_client(mut client, mut client_wire, true, 2, b"x", [5u8, 6u8, 7u8,
-        8u8]) == Error(1002))
-    assert(websocket.encode_client(mut client, mut client_wire, true, 9, b"p", [9u8, 10u8, 11u8,
-        12u8]) == Ok(()))
-    assert(websocket.encode_client(mut client, mut client_wire, true, 0, unhex("82 ac"), [13u8,
-        14u8, 15u8, 16u8]) == Ok(()))
-    assert(websocket.encode_client(mut client, mut client_wire, true, 0, b"x", [17u8, 18u8, 19u8,
-        20u8]) == Error(1002))
     assert(
-        client_wire == unhex("01 81 01 02 03 04 e3 89 81 09 0a 0b 0c 79 80 82 0d 0e 0f 10 8f a2"))
+        websocket.encode_client(
+            mut client,
+            mut client_wire,
+            false,
+            1,
+            unhex("e2"),
+            [1u8, 2u8, 3u8, 4u8],
+        )
+            == Ok(()),
+    )
+    assert(
+        websocket.encode_client(mut client, mut client_wire, true, 2, b"x", [5u8, 6u8, 7u8, 8u8])
+            == Error(1002),
+    )
+    assert(
+        websocket.encode_client(mut client, mut client_wire, true, 9, b"p", [9u8, 10u8, 11u8, 12u8])
+            == Ok(()),
+    )
+    assert(
+        websocket.encode_client(
+            mut client,
+            mut client_wire,
+            true,
+            0,
+            unhex("82 ac"),
+            [13u8, 14u8, 15u8, 16u8],
+        )
+            == Ok(()),
+    )
+    assert(
+        websocket.encode_client(
+            mut client,
+            mut client_wire,
+            true,
+            0,
+            b"x",
+            [17u8, 18u8, 19u8, 20u8],
+        )
+            == Error(1002),
+    )
+    assert(
+        client_wire == unhex("01 81 01 02 03 04 e3 89 81 09 0a 0b 0c 79 80 82 0d 0e 0f 10 8f a2"),
+    )
     let mut receive = websocket.decoder(Server, 4)
     let mut at = 0u64
     let ping = control(websocket.next(mut receive, client_wire, mut at), 9, b"p") && at == 14
@@ -381,8 +439,11 @@ fn role_typed_encoders() -> bool {
     let Text(decoded) = text else {
         return false
     }
-    ping && decoded == unhex("e2 82 ac") && at == list.len(client_wire) && first(server_wire,
-        Server, 4) == 1002 && first(client_wire, Client, 4) == 1002
+    ping
+        && decoded == unhex("e2 82 ac")
+        && at == list.len(client_wire)
+        && first(server_wire, Server, 4) == 1002
+        && first(client_wire, Client, 4) == 1002
 }
 
 // The sender has the same fragmentation, text and size contract as the reader.
@@ -397,45 +458,52 @@ fn encode_validation() -> bool {
     let finished = websocket.encode_server(mut e, mut out, true, 0, unhex("82 ac")) == Ok(())
     let invalid = websocket.encode_server(mut e, mut out, true, 8, unhex("00")) == Error(1002)
     let before = list.len(out)
-    let long = websocket.encode_server(mut e, mut out, true, 2, b"fives") == Error(1009) &&
-        list.len(out) == before
-    start && between && ping && finished && invalid && long && out == unhex(
-        "01 01 e2 89 01 70 80 02 82 ac")
+    let long = websocket.encode_server(mut e, mut out, true, 2, b"fives") == Error(1009)
+        && list.len(out) == before
+    start
+        && between
+        && ping
+        && finished
+        && invalid
+        && long
+        && out == unhex("01 01 e2 89 01 70 80 02 82 ac")
 }
 
 // Default cap exercised under g(max_frame), with recv-sized slices. The
 // input belongs to the caller, scratch is funded before reading. Mutant:
 // reserve_declared (caught for a tiny arrival in length_before_reserve).
 fn receive_default(raw: Bytes) -> bool {
-    result.unwrap(bound bytes 401408 {
-        let scratch: Bytes = list.with_capacity(8192)
-        let mut d = websocket.decoder(Client, 262144)
-        let mut offset: u64 = 0
-        let mut done = false
-        while offset < list.len(raw) {
-            let end = if list.len(raw) - offset > 8192 {
-                offset + 8192
-            } else {
-                list.len(raw)
+    result.unwrap(
+        bound bytes 401408 {
+            let scratch: Bytes = list.with_capacity(8192)
+            let mut d = websocket.decoder(Client, 262144)
+            let mut offset: u64 = 0
+            let mut done = false
+            while offset < list.len(raw) {
+                let end = if list.len(raw) - offset > 8192 {
+                    offset + 8192
+                } else {
+                    list.len(raw)
+                }
+                let mut at: u64 = 0
+                match websocket.next(mut d, list.slice(raw, offset, end), mut at) {
+                    Message(v) => {
+                        if list.len(v) != 262144 || v[0] != b'a' || v[262143] != b'a' {
+                            return false
+                        };
+                        done = true
+                    },
+                    Need => {},
+                    _ => return false
+                }
+                if at != end - offset {
+                    return false
+                }
+                offset = end
             }
-            let mut at: u64 = 0
-            match websocket.next(mut d, list.slice(raw, offset, end), mut at) {
-                Message(v) => {
-                    if list.len(v) != 262144 || v[0] != b'a' || v[262143] != b'a' {
-                        return false
-                    };
-                    done = true
-                },
-                Need => {},
-                _ => return false
-            }
-            if at != end - offset {
-                return false
-            }
-            offset = end
-        }
-        done && list.capacity(scratch) == 8192
-    })
+            done && list.capacity(scratch) == 8192
+        },
+    )
 }
 
 // expect: run full_default_limit() = true
@@ -468,8 +536,14 @@ fn ping_preserves_assembly() -> bool {
 fn upgrade_frame_handoff() -> bool {
     let mut protocols: List[String] = list.new()
     list.push(mut protocols, "hirsel.11")
-    let offer = result.unwrap(
-        websocket.offer("example.com", "/hirsel", take protocols, list.new(), b"the sample nonce"))
+    let offer = result
+        .unwrap(websocket.offer(
+        "example.com",
+        "/hirsel",
+        take protocols,
+        list.new(),
+        b"the sample nonce",
+    ))
     let mut input: Bytes = list.new()
     list.append(mut input, websocket.request(offer))
     list.append(mut input, unhex("82 83 00 00 00 00 61 62 63"))
@@ -528,11 +602,13 @@ fn close_deadline(c: Clock) -> bool waits {
     let mut peer = wsock.timers(config, now)
     wsock.closing(mut peer, now, true)
     wsock.closing(mut peer, now + 1000000, true)
-    let before = wsock.due(mut local, now + 1999999) == Wait && wsock.due(mut peer, now +
-        1999999) == Wait
+    let before = wsock.due(mut local, now + 1999999) == Wait
+        && wsock.due(mut peer, now + 1999999) == Wait
     host.sleep_until(c, now + 2000000)
-    unchanged && before && wsock.due(mut local, host.mono_ns(c)) == Expired && wsock.due(mut peer,
-        host.mono_ns(c)) == Expired
+    unchanged
+        && before
+        && wsock.due(mut local, host.mono_ns(c)) == Expired
+        && wsock.due(mut peer, host.mono_ns(c)) == Expired
 }
 
 // WIRE 2.1: a timed-out upgrade's lease returns to the bounded allowance.
@@ -591,8 +667,13 @@ fn connection_timers(c: Clock) -> bool {
         At(_, end) => end == 65000000000,
         _ => false
     }
-    hello && outer && ping_due && next && second && closing && wsock.due(mut t, 65000000000) ==
-        Expired
+    hello
+        && outer
+        && ping_due
+        && next
+        && second
+        && closing
+        && wsock.due(mut t, 65000000000) == Expired
 }
 
 // WIRE 2.2. A committed prefix may never be overwritten by a control frame.
@@ -610,8 +691,8 @@ fn blocked_pong_drains() -> bool {
     let mut ping_payload = websocket.Control(data: [0; 125], len: 1)
     ping_payload.data[0] = b'p'
     wsock.owe_pong(mut pending, ping_payload)
-    let blocked = !result.unwrap(wsock.prepare(mut pending, mut encoder)) && wsock.remaining(
-        pending) == b"abc"
+    let blocked = !result.unwrap(wsock.prepare(mut pending, mut encoder))
+        && wsock.remaining(pending) == b"abc"
     wsock.wrote(mut pending, 3)
     let mut other: Bytes = list.new()
     result.unwrap(wsock.encode(mut encoder, mut other, true, 2, b"later"))
@@ -619,11 +700,14 @@ fn blocked_pong_drains() -> bool {
         Error(_) => true,
         Ok(_) => false
     }
-    let drained = !result.unwrap(wsock.prepare(mut pending, mut encoder)) && wsock.remaining(
-        pending) == b"\x8a\x01p"
+    let drained = !result.unwrap(wsock.prepare(mut pending, mut encoder))
+        && wsock.remaining(pending) == b"\x8a\x01p"
     wsock.wrote(mut pending, 3)
-    blocked && priority && drained && result.unwrap(wsock.prepare(mut pending, mut encoder)) &&
-        wsock.idle(pending)
+    blocked
+        && priority
+        && drained
+        && result.unwrap(wsock.prepare(mut pending, mut encoder))
+        && wsock.idle(pending)
 }
 
 // Output-buffer law (std API.md): a frame appended to a non-empty sink is the
@@ -643,8 +727,10 @@ fn encode_appends(role: websocket.Role, body: Bytes) -> bool {
         _ => false
     }
     let head = list.len(alone) + 5
-    refused && list.len(out) == head && list.slice(out, 0, 5) == b"prior" && list.slice(out, 5,
-        head) == alone
+    refused
+        && list.len(out) == head
+        && list.slice(out, 0, 5) == b"prior"
+        && list.slice(out, 5, head) == alone
 }
 
 // expect: run encode_sink_prefix() = true
@@ -653,8 +739,10 @@ fn encode_sink_prefix() -> bool {
     for i in 0u64 .. 300u64 {
         list.push(mut wide, int.truncate(i))
     }
-    encode_appends(Server, b"abc") && encode_appends(Client, b"abcdefghijklm") && encode_appends(
-        Server, wide) && encode_appends(Client, wide)
+    encode_appends(Server, b"abc")
+        && encode_appends(Client, b"abcdefghijklm")
+        && encode_appends(Server, wide)
+        && encode_appends(Client, wide)
 }
 
 // Match std clock's checked deadline arithmetic, never shorten a requested
@@ -673,17 +761,21 @@ fn fragment_frame_progress() -> bool {
     let mut d = websocket.decoder(Client, 256)
     let mut at: u64 = 0
     let a = unhex("01 01 61")
-    let start = websocket.frame_count(d) == 0 && event(websocket.next(mut d, a, mut at)) == 0 &&
-        websocket.frame_count(d) == 1
+    let start = websocket.frame_count(d) == 0
+        && event(websocket.next(mut d, a, mut at)) == 0
+        && websocket.frame_count(d) == 1
     at = 0
     let b = unhex("00 01 62")
     let middle = event(websocket.next(mut d, b, mut at)) == 0 && websocket.frame_count(d) == 2
     at = 0
     let last = websocket.next(mut d, unhex("80 01 63"), mut at)
-    start && middle && websocket.frame_count(d) == 3 && match last {
-        Text(text) => text == b"abc",
-        _ => false
-    }
+    start
+        && middle
+        && websocket.frame_count(d) == 3
+        && match last {
+            Text(text) => text == b"abc",
+            _ => false
+        }
 }
 
 // RFC 6455 sections 7.4.1 and 8.1. E2 82 still owes one continuation when
@@ -728,28 +820,43 @@ fn autobahn_text_messages() -> bool {
         // 6.1.2. Three empty fragments still produce one text message.
         ("01 00 00 00 80 00", Some("")),
         // 6.1.3. Only the middle fragment contains data.
-        ("01 00 00 14 6d 69 64 64 6c 65 20 66 72 61 6d 65 20 70 61 79 6c 6f 61 64 80 00", Some(
-            "6d 69 64 64 6c 65 20 66 72 61 6d 65 20 70 61 79 6c 6f 61 64")),
+        (
+            "01 00 00 14 6d 69 64 64 6c 65 20 66 72 61 6d 65 20 70 61 79 6c 6f 61 64 80 00",
+            Some("6d 69 64 64 6c 65 20 66 72 61 6d 65 20 70 61 79 6c 6f 61 64"),
+        ),
         // 6.2.1. One complete frame of multibyte UTF-8.
-        ("81 1d 48 65 6c 6c 6f 2d c2 b5 40 c3 9f c3 b6 c3 a4 c3 bc c3 a0 c3 a1 2d 55 54 46 2d 38 21 21",
+        (
+            "81 1d 48 65 6c 6c 6f 2d c2 b5 40 c3 9f c3 b6 c3 a4 c3 bc c3 a0 c3 a1 2d 55 54 46 2d 38 21 21",
             Some(
-            "48 65 6c 6c 6f 2d c2 b5 40 c3 9f c3 b6 c3 a4 c3 bc c3 a0 c3 a1 2d 55 54 46 2d 38 21 21")),
+                "48 65 6c 6c 6f 2d c2 b5 40 c3 9f c3 b6 c3 a4 c3 bc c3 a0 c3 a1 2d 55 54 46 2d 38 21 21",
+            ),
+        ),
         // 6.2.2. Split at a code-point boundary.
-        ("01 0f 48 65 6c 6c 6f 2d c2 b5 40 c3 9f c3 b6 c3 a4 80 0e c3 bc c3 a0 c3 a1 2d 55 54 46 2d 38 21 21",
+        (
+            "01 0f 48 65 6c 6c 6f 2d c2 b5 40 c3 9f c3 b6 c3 a4 80 0e c3 bc c3 a0 c3 a1 2d 55 54 46 2d 38 21 21",
             Some(
-            "48 65 6c 6c 6f 2d c2 b5 40 c3 9f c3 b6 c3 a4 c3 bc c3 a0 c3 a1 2d 55 54 46 2d 38 21 21")),
+                "48 65 6c 6c 6f 2d c2 b5 40 c3 9f c3 b6 c3 a4 c3 bc c3 a0 c3 a1 2d 55 54 46 2d 38 21 21",
+            ),
+        ),
         // 6.2.3. Split inside code points, one byte per frame.
-        ("01 01 48 00 01 65 00 01 6c 00 01 6c 00 01 6f 00 01 2d 00 01 c2 00 01 b5 00 01 40 00 01 c3 00 01 9f 00 01 c3 00 01 b6 00 01 c3 00 01 a4 00 01 c3 00 01 bc 00 01 c3 00 01 a0 00 01 c3 00 01 a1 00 01 2d 00 01 55 00 01 54 00 01 46 00 01 2d 00 01 38 00 01 21 80 01 21",
+        (
+            "01 01 48 00 01 65 00 01 6c 00 01 6c 00 01 6f 00 01 2d 00 01 c2 00 01 b5 00 01 40 00 01 c3 00 01 9f 00 01 c3 00 01 b6 00 01 c3 00 01 a4 00 01 c3 00 01 bc 00 01 c3 00 01 a0 00 01 c3 00 01 a1 00 01 2d 00 01 55 00 01 54 00 01 46 00 01 2d 00 01 38 00 01 21 80 01 21",
             Some(
-            "48 65 6c 6c 6f 2d c2 b5 40 c3 9f c3 b6 c3 a4 c3 bc c3 a0 c3 a1 2d 55 54 46 2d 38 21 21")),
+                "48 65 6c 6c 6f 2d c2 b5 40 c3 9f c3 b6 c3 a4 c3 bc c3 a0 c3 a1 2d 55 54 46 2d 38 21 21",
+            ),
+        ),
         // 6.2.4. Accept the Greek text with each UTF-8 byte in its own frame.
-        ("01 01 ce 00 01 ba 00 01 e1 00 01 bd 00 01 b9 00 01 cf 00 01 83 00 01 ce 00 01 bc 00 01 ce 80 01 b5",
-            Some("ce ba e1 bd b9 cf 83 ce bc ce b5")),
+        (
+            "01 01 ce 00 01 ba 00 01 e1 00 01 bd 00 01 b9 00 01 cf 00 01 83 00 01 ce 00 01 bc 00 01 ce 80 01 b5",
+            Some("ce ba e1 bd b9 cf 83 ce bc ce b5"),
+        ),
         // 6.3.1. Reject a surrogate between otherwise valid scalars in one frame.
         ("81 14 ce ba e1 bd b9 cf 83 ce bc ce b5 ed a0 80 65 64 69 74 65 64", None),
         // 6.3.2. Reject the same message with every byte in its own frame.
-        ("01 01 ce 00 01 ba 00 01 e1 00 01 bd 00 01 b9 00 01 cf 00 01 83 00 01 ce 00 01 bc 00 01 ce 00 01 b5 00 01 ed 00 01 a0 00 01 80 00 01 65 00 01 64 00 01 69 00 01 74 00 01 65 80 01 64",
-            None),
+        (
+            "01 01 ce 00 01 ba 00 01 e1 00 01 bd 00 01 b9 00 01 cf 00 01 83 00 01 ce 00 01 bc 00 01 ce 00 01 b5 00 01 ed 00 01 a0 00 01 80 00 01 65 00 01 64 00 01 69 00 01 74 00 01 65 80 01 64",
+            None,
+        ),
     ]
     for (raw, expected) in rows {
         let mut decoder = websocket.decoder(Client, 256)

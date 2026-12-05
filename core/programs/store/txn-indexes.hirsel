@@ -3,8 +3,9 @@ pub type IndexStop: send = Duplicate(String) | Drifted(String)
 
 // The drift that fails a transaction, with the (table, index) pairs its
 // removes proved wrong, or None when no remove did. A Duplicate stays.
-fn take_drift[Event: inert + shareable + send](mut tx: TxState[Event]) -> Option[(String, List[(u32,
-    u32)])] {
+fn take_drift[Event: inert + shareable + send](
+    mut tx: TxState[Event],
+) -> Option[(String, List[(u32, u32)])] {
     let drifted = match tx.index_conflict {
         Some(Drifted(_)) => true,
         _ => false,
@@ -22,23 +23,39 @@ fn take_drift[Event: inert + shareable + send](mut tx: TxState[Event]) -> Option
     Some((take name, take evidence))
 }
 
-fn registered_index(registry: indexes.IndexRows, table_id: u32, schema: u16,
-    record: indexes.Catalog) -> Result[View[indexes.RegisteredIndex], types.Failure] in registry {
+fn registered_index(
+    registry: indexes.IndexRows,
+    table_id: u32,
+    schema: u16,
+    record: indexes.Catalog,
+) -> Result[View[indexes.RegisteredIndex], types.Failure] in registry {
     match indexes.registered_index(registry, table_id, schema, record) {
         Some(held) => Ok(held),
         None => Error(Stale(table_id)),
     }
 }
 
-fn plan_index_put[Event: inert + shareable + send](tx: TxState[Event],
-    mut edits: indexes.IndexEdits, mut frame: Option[u64], record: indexes.Catalog, primary: Bytes,
-    old_keys: List[Bytes], take incoming: indexes.IndexValue) -> Result[(), types.Failure] {
+fn plan_index_put[Event: inert + shareable + send](
+    tx: TxState[Event],
+    mut edits: indexes.IndexEdits,
+    mut frame: Option[u64],
+    record: indexes.Catalog,
+    primary: Bytes,
+    old_keys: List[Bytes],
+    take incoming: indexes.IndexValue,
+) -> Result[(), types.Failure] {
     let indexes.IndexValue(keys: take keys, payload: take payload, ..) = take incoming
     let mut old = 0u64
     for take key in take keys {
         while old < list.len(old_keys) && old_keys[old] < key limit list.len(old_keys) {
-            append_index_remove(tx, mut edits, record, primary, types.copied(old_keys[old])?,
-                mut frame)?
+            append_index_remove(
+                tx,
+                mut edits,
+                record,
+                primary,
+                types.copied(old_keys[old])?,
+                mut frame,
+            )?
             old += 1
         }
         let unchanged = old < list.len(old_keys) && old_keys[old] == key
@@ -57,17 +74,29 @@ fn plan_index_put[Event: inert + shareable + send](tx: TxState[Event],
         indexes.push_index_edit(mut edits, StoreRow(take key, types.copied(payload)?))
     }
     while old < list.len(old_keys) limit list.len(old_keys) {
-        append_index_remove(tx, mut edits, record, primary, types.copied(old_keys[old])?,
-            mut frame)?
+        append_index_remove(
+            tx,
+            mut edits,
+            record,
+            primary,
+            types.copied(old_keys[old])?,
+            mut frame,
+        )?
         old += 1
     }
     Ok(())
 }
 
-fn plan_index_put_one[Event: inert + shareable + send](tx: TxState[Event],
-    mut edits: indexes.IndexEdits, mut frame: Option[u64], record: indexes.Catalog, primary: Bytes,
-    take old_key: Option[Bytes], take key: Bytes, take payload: Bytes) -> Result[(),
-    types.Failure] {
+fn plan_index_put_one[Event: inert + shareable + send](
+    tx: TxState[Event],
+    mut edits: indexes.IndexEdits,
+    mut frame: Option[u64],
+    record: indexes.Catalog,
+    primary: Bytes,
+    take old_key: Option[Bytes],
+    take key: Bytes,
+    take payload: Bytes,
+) -> Result[(), types.Failure] {
     let unchanged = match take old_key {
         Some(take prev) => if prev == key {
             true
@@ -93,38 +122,52 @@ fn plan_index_put_one[Event: inert + shareable + send](tx: TxState[Event],
     Ok(())
 }
 
-fn probe_index_keys[Event: inert + shareable + send](tx: TxState[Event], table_id: u32,
-    primary: Bytes, probes: List[(u32, Bytes)]) -> Result[(), types.Failure] {
+fn probe_index_keys[Event: inert + shareable + send](
+    tx: TxState[Event],
+    table_id: u32,
+    primary: Bytes,
+    probes: List[(u32, Bytes)],
+) -> Result[(), types.Failure] {
     for (index_id, key) in probes {
         if let Some(prior) = transaction_row(tx, key)? {
             if list.slice(prior, 4, indexes.unique_owner_end(prior)?) != primary {
-                return Error(
-                    Conflict(indexes.find_index_name(tx_roots(tx).catalog, table_id, index_id)?))
+                return Error(Conflict(
+                    indexes.find_index_name(tx_roots(tx).catalog, table_id, index_id)?,
+                ))
             }
         }
     }
     Ok(())
 }
 
-fn edit_stamp_cost[Event: inert + shareable + send](tx: TxState[Event], edit: indexes.DataEdit) ->
-    Result[u64, types.Failure] {
+fn edit_stamp_cost[Event: inert + shareable + send](
+    tx: TxState[Event],
+    edit: indexes.DataEdit,
+) -> Result[u64, types.Failure] {
     match edit {
         StoreRow(key, _) => write_stamp_cost(tx, key),
         RemoveRow(key, _) => Ok(6 * transaction_write_height(tx, key)? + 2),
     }
 }
 
-fn write_stamp_cost[Event: inert + shareable + send](tx: TxState[Event], key: Bytes) -> Result[u64,
-    types.Failure] {
-    if let None = page_layout.collection_slot(tx_roots(tx).collections.root, list.slice(key, 0,
-        4)) {
+fn write_stamp_cost[Event: inert + shareable + send](
+    tx: TxState[Event],
+    key: Bytes,
+) -> Result[u64, types.Failure] {
+    if let None = page_layout.collection_slot(
+        tx_roots(tx).collections.root,
+        list.slice(key, 0, 4),
+    ) {
         return Error(Stale(list.word_be(key, 0)))
     }
     Ok(6 * transaction_write_height(tx, key)? + 2)
 }
 
-fn preflight_index_edits[Event: inert + shareable + send](tx: TxState[Event],
-    edits: indexes.IndexEdits, primary: Bytes) -> Result[(), types.Failure] {
+fn preflight_index_edits[Event: inert + shareable + send](
+    tx: TxState[Event],
+    edits: indexes.IndexEdits,
+    primary: Bytes,
+) -> Result[(), types.Failure] {
     let mut stamps = write_stamp_cost(tx, primary)?
     if let Some(edit) = edits.first {
         stamps = int.saturating_add(stamps, edit_stamp_cost(tx, edit)?)
@@ -142,12 +185,24 @@ fn preflight_index_edits[Event: inert + shareable + send](tx: TxState[Event],
 // entries: a Public index, or a Backfilling one at or before its cursor.
 // A building index has no entries past its cursor yet, and a Failed one
 // is incomplete, so a remove there may find nothing.
-fn append_index_remove[Event: inert + shareable + send](tx: TxState[Event],
-    mut edits: indexes.IndexEdits, record: indexes.Catalog, primary: Bytes, take key: Bytes,
-    mut frame: Option[u64]) -> Result[(), types.Failure] {
+fn append_index_remove[Event: inert + shareable + send](
+    tx: TxState[Event],
+    mut edits: indexes.IndexEdits,
+    record: indexes.Catalog,
+    primary: Bytes,
+    take key: Bytes,
+    mut frame: Option[u64],
+) -> Result[(), types.Failure] {
     if let Some(refund) = delete_refund(tx, key)? {
-        frame = indexes.edit_frame(tx.ops, tx.below, tx.extra_bytes, key, None, frame,
-            types.transaction_limit(tx.limits))?
+        frame = indexes.edit_frame(
+            tx.ops,
+            tx.below,
+            tx.extra_bytes,
+            key,
+            None,
+            frame,
+            types.transaction_limit(tx.limits),
+        )?
         indexes.push_index_edit(mut edits, RemoveRow(take key, refund))
         return Ok(())
     }
@@ -159,8 +214,10 @@ fn append_index_remove[Event: inert + shareable + send](tx: TxState[Event],
 
 // Makes the transaction abort-only with `Drift`, keeping the evidence its
 // driver counts and demotes by.
-pub fn drift_stop[Event: inert + shareable + send](mut tx: TxState[Event], take seen: List[(u32,
-    u32)]) -> types.Failure {
+pub fn drift_stop[Event: inert + shareable + send](
+    mut tx: TxState[Event],
+    take seen: List[(u32, u32)],
+) -> types.Failure {
     let (owner, id) = seen[0u64]
     let name = match indexes.find_index_name(tx_roots(tx).catalog, owner, id) {
         Ok(take name) => take name,
@@ -171,17 +228,21 @@ pub fn drift_stop[Event: inert + shareable + send](mut tx: TxState[Event], take 
     Drift(take name)
 }
 
-fn apply_edit[Event: inert + shareable + send](mut tx: TxState[Event],
-    take edit: indexes.DataEdit) -> Result[(), types.Failure] {
+fn apply_edit[Event: inert + shareable + send](
+    mut tx: TxState[Event],
+    take edit: indexes.DataEdit,
+) -> Result[(), types.Failure] {
     match take edit {
         StoreRow(take key, take raw) => apply_put(mut tx, take key, take raw, false),
         RemoveRow(take key, refund) => apply_delete(mut tx, take key, refund),
     }
 }
 
-fn apply_edits[Event: inert + shareable + send](mut tx: TxState[Event],
-    take edits: indexes.IndexEdits, point_event: fn(take Bytes) -> Event) -> Result[(),
-    types.Failure] {
+fn apply_edits[Event: inert + shareable + send](
+    mut tx: TxState[Event],
+    take edits: indexes.IndexEdits,
+    point_event: fn(take Bytes) -> Event,
+) -> Result[(), types.Failure] {
     let indexes.IndexEdits(probes: take probes, first: take first, rest: take rest, ..) = take edits
     if let Some(take edit) = take first {
         apply_edit(mut tx, take edit)?
@@ -201,8 +262,11 @@ fn apply_edits[Event: inert + shareable + send](mut tx: TxState[Event],
 // a delete and put are emitted only for distinct keys. Each planned edit can
 // therefore check the original op table while carrying the cumulative frame size.
 // A returned Error leaves all roots, accounting and issued IDs untouched.
-pub fn encoded_row[V](schema: u16, codec: std.codec.Codec[V], v: V) -> Result[Bytes,
-    types.Failure] {
+pub fn encoded_row[V](
+    schema: u16,
+    codec: std.codec.Codec[V],
+    v: V,
+) -> Result[Bytes, types.Failure] {
     // The schema tag and the value's exact encoded length, counted without
     // allocating, so the row is one buffer and a put peaks at the value plus
     // its encoding (about 2·v) rather than a growing buffer's copies.
@@ -214,37 +278,60 @@ pub fn encoded_row[V](schema: u16, codec: std.codec.Codec[V], v: V) -> Result[By
     Ok(take raw)
 }
 
-pub fn put_encoded[Event: inert + shareable + send](mut tx: TxState[Event],
-    registry: indexes.IndexRows, id: u32, schema: u16, bound_records: List[(u64, indexes.Catalog)],
-    take p: Bytes, take raw: Bytes, tail: bool, point_event: fn(take Bytes) -> Event) -> Result[(),
-    types.Failure] {
+pub fn put_encoded[Event: inert + shareable + send](
+    mut tx: TxState[Event],
+    registry: indexes.IndexRows,
+    id: u32,
+    schema: u16,
+    bound_records: List[(u64, indexes.Catalog)],
+    take p: Bytes,
+    take raw: Bytes,
+    tail: bool,
+    point_event: fn(take Bytes) -> Event,
+) -> Result[(), types.Failure] {
     let mut frame = put_frame(tx, p, raw, tx.frame_bytes)?
     if list.len(bound_records) == 0 {
         apply_put(mut tx, take p, take raw, tail)?
     } else {
         let mut edits = {
             let previous = transaction_row(tx, p)?
-            let mut pending = indexes.IndexEdits(probes: list.new(), drift: None, first: None,
-                rest: list.new())
+            let mut pending = indexes.IndexEdits(
+                probes: list.new(),
+                drift: None,
+                first: None,
+                rest: list.new(),
+            )
             let primary = list.slice(p, 4, list.len(p))
             for (_, ix) in bound_records {
                 let bound_index = registered_index(registry, id, schema, ix)?
                 if indexes.has_scalar_extract(bound_index) {
-                    let (take key, take payload) = indexes.extract_row_one(bound_index, raw,
-                        primary)?
+                    let (
+                        take key,
+                        take payload,
+                    ) = indexes.extract_row_one(bound_index, raw, primary)?
                     if list.len(payload) > tx.limits.value {
                         return Error(Limit(Value))
                     }
                     let old_key = match previous {
                         Some(value) => {
-                            let (take old, _) = indexes.extract_row_one(bound_index, value,
-                                primary)?
+                            let (
+                                take old,
+                                _,
+                            ) = indexes.extract_row_one(bound_index, value, primary)?
                             Some(take old)
                         },
                         None => None,
                     }
-                    plan_index_put_one(tx, mut pending, mut frame, ix, primary, take old_key,
-                        take key, take payload)?
+                    plan_index_put_one(
+                        tx,
+                        mut pending,
+                        mut frame,
+                        ix,
+                        primary,
+                        take old_key,
+                        take key,
+                        take payload,
+                    )?
                     continue
                 }
                 let incoming = indexes.extract_row(bound_index, raw, primary)?
@@ -256,14 +343,24 @@ pub fn put_encoded[Event: inert + shareable + send](mut tx: TxState[Event],
                         Some(value) => Some(indexes.extract_row(bound_index, value, primary)?),
                         None => None,
                     }
-                    plan_aggregate_edit(tx, mut pending, mut frame, ix, encoding, primary, take old,
-                        Some(take incoming))?
+                    plan_aggregate_edit(
+                        tx,
+                        mut pending,
+                        mut frame,
+                        ix,
+                        encoding,
+                        primary,
+                        take old,
+                        Some(take incoming),
+                    )?
                     continue
                 }
                 let old_keys = match previous {
                     Some(value) => {
-                        let indexes.IndexValue(keys: take keys, ..) = indexes.extract_row(
-                            bound_index, value, primary)?
+                        let indexes.IndexValue(
+                            keys: take keys,
+                            ..,
+                        ) = indexes.extract_row(bound_index, value, primary)?
                         take keys
                     },
                     None => list.new(),
@@ -297,34 +394,52 @@ pub fn put_encoded[Event: inert + shareable + send](mut tx: TxState[Event],
 
 // Every index on table `table_id`, with the extractors bound for value
 // schema `schema`, in declaration order.
-pub fn bound_indexes[Event: inert + shareable + send](tx: TxState[Event],
-    registry: indexes.IndexRows, table_id: u32, schema: u16) -> Result[List[(u64, indexes.Catalog)],
-    types.Failure] {
+pub fn bound_indexes[Event: inert + shareable + send](
+    tx: TxState[Event],
+    registry: indexes.IndexRows,
+    table_id: u32,
+    schema: u16,
+) -> Result[List[(u64, indexes.Catalog)], types.Failure] {
     let records = indexes.index_catalog_in(tx_roots(tx).catalog, table_id)?
     let mut bound_records: List[(u64, indexes.Catalog)] = list.new()
     for take record in take records {
         let bound_index = registered_index(registry, table_id, schema, record)?
         list.push(mut bound_records, (indexes.ordinal(bound_index), take record))
     }
-    list.sort(mut bound_records, fn(a: (u64, indexes.Catalog), b: (u64, indexes.Catalog)) -> Order {
-        order.compare(a.0, b.0)
-    })
+    list.sort(
+        mut bound_records,
+        fn(a: (u64, indexes.Catalog), b: (u64, indexes.Catalog)) -> Order {
+            order.compare(a.0, b.0)
+        },
+    )
     Ok(take bound_records)
 }
 
 // `schema` is the table's current value schema, which names the extractors
 // bound for it. The expiry sweep deletes through here by table id (§1.2).
-pub fn delete_impl[Event: inert + shareable + send](mut tx: TxState[Event],
-    registry: indexes.IndexRows, table_id: u32, schema: u16, bound_records: List[(u64,
-    indexes.Catalog)], key: Bytes, point_event: fn(take Bytes) -> Event) -> Result[bool,
-    types.Failure] {
+pub fn delete_impl[Event: inert + shareable + send](
+    mut tx: TxState[Event],
+    registry: indexes.IndexRows,
+    table_id: u32,
+    schema: u16,
+    bound_records: List[(u64, indexes.Catalog)],
+    key: Bytes,
+    point_event: fn(take Bytes) -> Event,
+) -> Result[bool, types.Failure] {
     let p = catalog.logical_key(table_id, key)?
     if list.len(bound_records) == 0 {
         let Some(refund) = delete_refund(tx, p)? else {
             return Ok(false)
         }
-        let frame = indexes.edit_frame(tx.ops, tx.below, tx.extra_bytes, p, None, tx.frame_bytes,
-            types.transaction_limit(tx.limits))?
+        let frame = indexes.edit_frame(
+            tx.ops,
+            tx.below,
+            tx.extra_bytes,
+            p,
+            None,
+            tx.frame_bytes,
+            types.transaction_limit(tx.limits),
+        )?
         stage_delete(mut tx, take p, refund, false)?
         tx.frame_bytes = frame
         return Ok(true)
@@ -339,14 +454,24 @@ pub fn delete_impl[Event: inert + shareable + send](mut tx: TxState[Event],
     Ok(true)
 }
 
-pub fn plan_delete[Event: inert + shareable + send](tx: TxState[Event], registry: indexes.IndexRows,
-    table_id: u32, schema: u16, bound_records: List[(u64, indexes.Catalog)], p: Bytes,
-    old: Bytes) -> Result[indexes.DeletePlan, types.Failure] {
+pub fn plan_delete[Event: inert + shareable + send](
+    tx: TxState[Event],
+    registry: indexes.IndexRows,
+    table_id: u32,
+    schema: u16,
+    bound_records: List[(u64, indexes.Catalog)],
+    p: Bytes,
+    old: Bytes,
+) -> Result[indexes.DeletePlan, types.Failure] {
     let key = list.slice(p, 4, list.len(p))
     let mut frame = tx.frame_bytes
     let refund = row_refund(tx, p, old)
-    let mut pending = indexes.IndexEdits(probes: list.new(), drift: None, first: None,
-        rest: list.new())
+    let mut pending = indexes.IndexEdits(
+        probes: list.new(),
+        drift: None,
+        first: None,
+        rest: list.new(),
+    )
     for (_, ix) in bound_records {
         let bound_index = registered_index(registry, table_id, schema, ix)?
         if indexes.has_scalar_extract(bound_index) {
@@ -356,8 +481,16 @@ pub fn plan_delete[Event: inert + shareable + send](tx: TxState[Event], registry
         }
         let removed = indexes.extract_row(bound_index, old, key)?
         if let Groups(encoding) = indexes.catalog_index(ix)?.shape {
-            plan_aggregate_edit(tx, mut pending, mut frame, ix, encoding, key, Some(take removed),
-                None)?
+            plan_aggregate_edit(
+                tx,
+                mut pending,
+                mut frame,
+                ix,
+                encoding,
+                key,
+                Some(take removed),
+                None,
+            )?
             continue
         }
         let indexes.IndexValue(keys: take keys, ..) = take removed
@@ -365,21 +498,40 @@ pub fn plan_delete[Event: inert + shareable + send](tx: TxState[Event], registry
             append_index_remove(tx, mut pending, ix, key, take row, mut frame)?
         }
     }
-    Ok(indexes.DeletePlan(edits: take pending, refund: refund, frame: frame,
-        indexed: list.len(bound_records) != 0))
+    Ok(indexes.DeletePlan(
+        edits: take pending,
+        refund: refund,
+        frame: frame,
+        indexed: list.len(bound_records) != 0,
+    ))
 }
 
-pub fn apply_delete_plan[Event: inert + shareable + send](mut tx: TxState[Event], take p: Bytes,
-    take plan: indexes.DeletePlan, popped: bool, point_event: fn(take Bytes) -> Event) -> Result[(),
-    types.Failure] {
-    let indexes.DeletePlan(edits: take edits, refund: refund, frame: frame, indexed: indexed) =
-        take plan
+pub fn apply_delete_plan[Event: inert + shareable + send](
+    mut tx: TxState[Event],
+    take p: Bytes,
+    take plan: indexes.DeletePlan,
+    popped: bool,
+    point_event: fn(take Bytes) -> Event,
+) -> Result[(), types.Failure] {
+    let indexes.DeletePlan(
+        edits: take edits,
+        refund: refund,
+        frame: frame,
+        indexed: indexed,
+    ) = take plan
     let mut edit_plan = take edits
     if let Some(take seen) = replace(mut edit_plan.drift, None) {
         return Error(drift_stop(mut tx, take seen))
     }
-    let next_frame = indexes.edit_frame(tx.ops, tx.below, tx.extra_bytes, p, None, frame,
-        types.transaction_limit(tx.limits))?
+    let next_frame = indexes.edit_frame(
+        tx.ops,
+        tx.below,
+        tx.extra_bytes,
+        p,
+        None,
+        frame,
+        types.transaction_limit(tx.limits),
+    )?
     if indexed {
         preflight_index_edits(tx, edit_plan, p)?
     }
@@ -393,10 +545,16 @@ pub fn apply_delete_plan[Event: inert + shareable + send](mut tx: TxState[Event]
 // its count and sum less the old row's part and plus the new row's. The
 // edits are planned against the transaction's rows before any is applied;
 // a claimed row whose old part is not in its group's totals is drift.
-fn plan_aggregate_edit[Event: inert + shareable + send](tx: TxState[Event],
-    mut edits: indexes.IndexEdits, mut frame: Option[u64], record: indexes.Catalog,
-    encoding: indexes.GroupFormat, primary: Bytes, take old: Option[indexes.IndexValue],
-    take new: Option[indexes.IndexValue]) -> Result[(), types.Failure] {
+fn plan_aggregate_edit[Event: inert + shareable + send](
+    tx: TxState[Event],
+    mut edits: indexes.IndexEdits,
+    mut frame: Option[u64],
+    record: indexes.Catalog,
+    encoding: indexes.GroupFormat,
+    primary: Bytes,
+    take old: Option[indexes.IndexValue],
+    take new: Option[indexes.IndexValue],
+) -> Result[(), types.Failure] {
     if !indexes.index_claims(indexes.catalog_index(record)?.state, primary) {
         return Ok(())
     }
@@ -410,12 +568,12 @@ fn plan_aggregate_edit[Event: inert + shareable + send](tx: TxState[Event],
     }
     let mut i = 0u64
     let mut j = 0u64
-    while i < list.len(old_keys) || j < list.len(new_keys) limit list.len(old_keys) + list.len(
-        new_keys) {
-        let take_old = i < list.len(old_keys) && (j >= list.len(new_keys) || old_keys[i] <=
-            new_keys[j])
-        let take_new = j < list.len(new_keys) && (i >= list.len(old_keys) || new_keys[j] <=
-            old_keys[i])
+    while i < list.len(old_keys)
+        || j < list.len(new_keys) limit list.len(old_keys) + list.len(new_keys) {
+        let take_old = i < list.len(old_keys)
+            && (j >= list.len(new_keys) || old_keys[i] <= new_keys[j])
+        let take_new = j < list.len(new_keys)
+            && (i >= list.len(old_keys) || new_keys[j] <= old_keys[i])
         let key = if take_old {
             types.copied(old_keys[i])?
         } else {
@@ -462,8 +620,15 @@ fn plan_aggregate_edit[Event: inert + shareable + send](tx: TxState[Event],
                 return Ok(())
             }
             if let Some(refund) = delete_refund(tx, key)? {
-                frame = indexes.edit_frame(tx.ops, tx.below, tx.extra_bytes, key, None, frame,
-                    types.transaction_limit(tx.limits))?
+                frame = indexes.edit_frame(
+                    tx.ops,
+                    tx.below,
+                    tx.extra_bytes,
+                    key,
+                    None,
+                    frame,
+                    types.transaction_limit(tx.limits),
+                )?
                 indexes.push_index_edit(mut edits, RemoveRow(take key, refund))
             }
             continue
@@ -475,19 +640,29 @@ fn plan_aggregate_edit[Event: inert + shareable + send](tx: TxState[Event],
     Ok(())
 }
 
-pub fn read_totals[Event: inert + shareable + send, G](tx: TxState[Event],
-    store_key: types.StoreKey, catalog_key: Bytes, catalog_page: Bytes, id: u32, visible: bool,
-    key: std.codec.Key[G], group: G, notify: fn(take Bytes) -> Event) -> Result[(u64, u64),
-    types.Failure] {
+pub fn read_totals[Event: inert + shareable + send, G](
+    tx: TxState[Event],
+    store_key: types.StoreKey,
+    catalog_key: Bytes,
+    catalog_page: Bytes,
+    id: u32,
+    visible: bool,
+    key: std.codec.Key[G],
+    group: G,
+    notify: fn(take Bytes) -> Event,
+) -> Result[(u64, u64), types.Failure] {
     check_index_read(tx, store_key, catalog_key, catalog_page, id, visible)?
     let mut encoded = catalog.prefix(id)?
     std.codec.encode_key(key, mut encoded, group)
     read_group(tx, CountSum, take encoded, notify)
 }
 
-pub fn read_group[Event: inert + shareable + send](tx: TxState[Event],
-    encoding: indexes.GroupFormat, take encoded: Bytes, notify: fn(take Bytes) -> Event) -> Result[(
-    u64, u64), types.Failure] {
+pub fn read_group[Event: inert + shareable + send](
+    tx: TxState[Event],
+    encoding: indexes.GroupFormat,
+    take encoded: Bytes,
+    notify: fn(take Bytes) -> Event,
+) -> Result[(u64, u64), types.Failure] {
     match fetch_logical(tx, take encoded, notify)? {
         Some(raw) => indexes.group_totals(encoding, raw),
         None => Ok((0u64, 0u64)),

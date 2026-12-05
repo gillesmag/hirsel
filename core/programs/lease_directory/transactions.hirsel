@@ -11,8 +11,11 @@ fn table_name(base: String, suffix: String) -> String {
     take out
 }
 
-pub fn declare_directory[K](mut d: store.Declare, name: String, take key_codec: std.codec.Key[K]) ->
-    Result[DirectoryHandles[K], store.Error] {
+pub fn declare_directory[K](
+    mut d: store.Declare,
+    name: String,
+    take key_codec: std.codec.Key[K],
+) -> Result[DirectoryHandles[K], store.Error] {
     let meta_codec: std.codec.Codec[PartitionMeta] = std.codec.of()
     let row_codec: std.codec.Codec[LeaseRow] = std.codec.of()
     let meta = store.declare_cell(mut d, table_name(name, ".meta"), meta_codec)?
@@ -31,8 +34,14 @@ fn fetch_meta[K](tx: store.Tx, h: DirectoryHandles[K]) -> Result[PartitionMeta, 
 }
 
 /// Initialize the partition and establish the first writer session in the same commit.
-pub fn init_partition_tx[K](mut tx: store.Tx, h: DirectoryHandles[K], cfg: DirectoryConfig,
-    min_key: K, max_key: K, boot_ns: u64) -> Result[DirSession, DirError] {
+pub fn init_partition_tx[K](
+    mut tx: store.Tx,
+    h: DirectoryHandles[K],
+    cfg: DirectoryConfig,
+    min_key: K,
+    max_key: K,
+    boot_ns: u64,
+) -> Result[DirSession, DirError] {
     let current = store.cell_fetch(tx, h.meta) ?=> |_| StoreErr
     if let Some(_) = current {
         return Error(InvalidConfig)
@@ -45,8 +54,14 @@ pub fn init_partition_tx[K](mut tx: store.Tx, h: DirectoryHandles[K], cfg: Direc
 
 /// H7 takeover hook body for a Place that owns one partition: genesis on an empty Store,
 /// takeover on every later writer open.
-pub fn open_writer_tx[K](mut tx: store.Tx, h: DirectoryHandles[K], cfg: DirectoryConfig, min_key: K,
-    max_key: K, boot_ns: u64) -> Result[DirSession, DirError] {
+pub fn open_writer_tx[K](
+    mut tx: store.Tx,
+    h: DirectoryHandles[K],
+    cfg: DirectoryConfig,
+    min_key: K,
+    max_key: K,
+    boot_ns: u64,
+) -> Result[DirSession, DirError] {
     let current = store.cell_fetch(tx, h.meta) ?=> |_| StoreErr
     match current {
         Some(_) => start_takeover_session(mut tx, h, boot_ns),
@@ -55,16 +70,24 @@ pub fn open_writer_tx[K](mut tx: store.Tx, h: DirectoryHandles[K], cfg: Director
 }
 
 /// H7 takeover hook body. The exclusive open installs the session after this transaction commits.
-pub fn start_takeover_session[K](mut tx: store.Tx, h: DirectoryHandles[K], boot_ns: u64) -> Result[
-    DirSession, DirError] {
+pub fn start_takeover_session[K](
+    mut tx: store.Tx,
+    h: DirectoryHandles[K],
+    boot_ns: u64,
+) -> Result[DirSession, DirError] {
     let mut meta = fetch_meta(tx, h)?
     let session = eval_takeover(mut meta, boot_ns)?
     store.cell_set(mut tx, h.meta, take meta) ?=> |_| StoreErr
     Ok(session)
 }
 
-pub fn claim_tx[K](mut tx: store.Tx, h: DirectoryHandles[K], session: DirSession, boot_ns: u64,
-    take req: ClaimReq[K]) -> Result[LeaseGrant, DirError] {
+pub fn claim_tx[K](
+    mut tx: store.Tx,
+    h: DirectoryHandles[K],
+    session: DirSession,
+    boot_ns: u64,
+    take req: ClaimReq[K],
+) -> Result[LeaseGrant, DirError] {
     let mut claim = take req
     let meta = fetch_meta(tx, h)?
     check_key_in_partition(meta, h.key_codec, claim.key)?
@@ -78,8 +101,13 @@ pub fn claim_tx[K](mut tx: store.Tx, h: DirectoryHandles[K], session: DirSession
     Ok(grant)
 }
 
-pub fn renew_tx[K](mut tx: store.Tx, h: DirectoryHandles[K], session: DirSession, boot_ns: u64,
-    req: RenewReq[K]) -> Result[LeaseGrant, DirError] {
+pub fn renew_tx[K](
+    mut tx: store.Tx,
+    h: DirectoryHandles[K],
+    session: DirSession,
+    boot_ns: u64,
+    req: RenewReq[K],
+) -> Result[LeaseGrant, DirError] {
     let mut meta = fetch_meta(tx, h)?
     check_key_in_partition(meta, h.key_codec, req.key)?
     let existing = store.fetch(tx, h.leases, req.key) ?=> |_| StoreErr
@@ -92,8 +120,13 @@ pub fn renew_tx[K](mut tx: store.Tx, h: DirectoryHandles[K], session: DirSession
     Ok(grant)
 }
 
-pub fn release_tx[K](mut tx: store.Tx, h: DirectoryHandles[K], session: DirSession, boot_ns: u64,
-    req: ReleaseReq[K]) -> Result[(), DirError] {
+pub fn release_tx[K](
+    mut tx: store.Tx,
+    h: DirectoryHandles[K],
+    session: DirSession,
+    boot_ns: u64,
+    req: ReleaseReq[K],
+) -> Result[(), DirError] {
     let meta = fetch_meta(tx, h)?
     check_key_in_partition(meta, h.key_codec, req.key)?
     let existing = store.fetch(tx, h.leases, req.key) ?=> |_| StoreErr
@@ -112,8 +145,10 @@ pub fn read_tx[K](tx: store.Tx, h: DirectoryHandles[K], key: K) -> Result[LeaseR
     Ok(take row)
 }
 
-fn durable_result[R](mut db: store.Db, take ran: store.Outcome[R, DirError]) -> Result[R,
-    DirError] waits {
+fn durable_result[R](
+    mut db: store.Db,
+    take ran: store.Outcome[R, DirError],
+) -> Result[R, DirError] waits {
     match take ran {
         Committed(take done) => {
             let _ = store.durable(mut db, done.ticket) ?=> |_| StoreErr
@@ -125,29 +160,57 @@ fn durable_result[R](mut db: store.Db, take ran: store.Outcome[R, DirError]) -> 
     }
 }
 
-pub fn durable_claim[K: inert + send](mut db: store.Db, h: DirectoryHandles[K], session: DirSession,
-    boot_ns: u64, req: ClaimReq[K]) -> Result[LeaseGrant, DirError] waits {
-    let ran = store.run(mut db, None, (store.copy_env(h), session, boot_ns, store.copy_env(req)),
+pub fn durable_claim[K: inert + send](
+    mut db: store.Db,
+    h: DirectoryHandles[K],
+    session: DirSession,
+    boot_ns: u64,
+    req: ClaimReq[K],
+) -> Result[LeaseGrant, DirError] waits {
+    let ran = store.run(
+        mut db,
+        None,
+        (store.copy_env(h), session, boot_ns, store.copy_env(req)),
         fn(mut tx, input) -> Result[LeaseGrant, DirError] {
-        claim_tx(mut tx, input.0, input.1, input.2, clone(input.3))
-    }) ?=> |_| StoreErr
+            claim_tx(mut tx, input.0, input.1, input.2, clone(input.3))
+        },
+    )
+        ?=> |_| StoreErr
     durable_result(mut db, take ran)
 }
 
-pub fn durable_renew[K: inert + send](mut db: store.Db, h: DirectoryHandles[K], session: DirSession,
-    boot_ns: u64, req: RenewReq[K]) -> Result[LeaseGrant, DirError] waits {
-    let ran = store.run(mut db, None, (store.copy_env(h), session, boot_ns, store.copy_env(req)),
+pub fn durable_renew[K: inert + send](
+    mut db: store.Db,
+    h: DirectoryHandles[K],
+    session: DirSession,
+    boot_ns: u64,
+    req: RenewReq[K],
+) -> Result[LeaseGrant, DirError] waits {
+    let ran = store.run(
+        mut db,
+        None,
+        (store.copy_env(h), session, boot_ns, store.copy_env(req)),
         fn(mut tx, input) -> Result[LeaseGrant, DirError] {
-        renew_tx(mut tx, input.0, input.1, input.2, input.3)
-    }) ?=> |_| StoreErr
+            renew_tx(mut tx, input.0, input.1, input.2, input.3)
+        },
+    )
+        ?=> |_| StoreErr
     durable_result(mut db, take ran)
 }
 
-pub fn durable_takeover[K: send](mut db: store.Db, h: DirectoryHandles[K], boot_ns: u64) -> Result[
-    DirSession, DirError] waits {
-    let ran = store.run(mut db, None, (store.copy_env(h), boot_ns), fn(mut tx, input) -> Result[
-        DirSession, DirError] {
-        start_takeover_session(mut tx, input.0, input.1)
-    }) ?=> |_| StoreErr
+pub fn durable_takeover[K: send](
+    mut db: store.Db,
+    h: DirectoryHandles[K],
+    boot_ns: u64,
+) -> Result[DirSession, DirError] waits {
+    let ran = store.run(
+        mut db,
+        None,
+        (store.copy_env(h), boot_ns),
+        fn(mut tx, input) -> Result[DirSession, DirError] {
+            start_takeover_session(mut tx, input.0, input.1)
+        },
+    )
+        ?=> |_| StoreErr
     durable_result(mut db, take ran)
 }

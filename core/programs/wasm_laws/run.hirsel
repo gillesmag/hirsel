@@ -114,11 +114,15 @@ fn loans(f: Foreign[laws.Box], tasks: Tasks, out: Stdout) waits {
     let filled = native.fill(f, mut b)
     number(out, "FW5 fill", filled)
     number(out, "FW5 len", list.len(b))
-    number(out, "FW5 marked", if all(b, 0xABu8) {
-        1
-    } else {
-        0
-    })
+    number(
+        out,
+        "FW5 marked",
+        if all(b, 0xABu8) {
+            1
+        } else {
+            0
+        },
+    )
     let mut c: Bytes = list.with_capacity(12)
     for i in 0u64 .. 12u64 {
         let byte: u8 = int.narrow(i)
@@ -153,56 +157,100 @@ fn loans(f: Foreign[laws.Box], tasks: Tasks, out: Stdout) waits {
 fn area(f: Foreign[laws.Box], out: Stdout) waits {
     let _ = native.set_area(f, 1)
     let b = zeros(16)
-    say(out, primary(isolate(fn() -> u64 {
-        native.sum(f, b)
-    })))
+    say(
+        out,
+        primary(isolate(
+            fn() -> u64 {
+                native.sum(f, b)
+            },
+        )),
+    )
     number(out, "FW6 count", native.count(f))
 }
 
 fn traps(f: Foreign[laws.Box], out: Stdout) waits {
     for k in 1u32 .. 11u32 {
-        say(out, primary(isolate(fn() -> i32 {
-            native.trap(f, k)
-        })))
+        say(
+            out,
+            primary(isolate(
+                fn() -> i32 {
+                    native.trap(f, k)
+                },
+            )),
+        )
         number(out, "FW12 count", native.count(f))
     }
-    say(out, primary(isolate(fn() -> u32 {
-        native.recurse(f, 10000000)
-    })))
+    say(
+        out,
+        primary(isolate(
+            fn() -> u32 {
+                native.recurse(f, 10000000)
+            },
+        )),
+    )
     say(out, "FW16 after")
 }
 
 fn handles(f: Foreign[laws.Box], out: Stdout) waits {
     // FW13: a handle of a discarded instance, used twice.
     let h = held(f)
-    say(out, primary(isolate(fn() -> i32 {
-        native.trap(f, 1)
-    })))
-    say(out, primary(isolate(fn() -> i32 {
-        native.free(h.f, h.p)
-    })))
-    say(out, primary(isolate(fn() -> i32 {
-        native.free(h.f, h.p)
-    })))
+    say(
+        out,
+        primary(isolate(
+            fn() -> i32 {
+                native.trap(f, 1)
+            },
+        )),
+    )
+    say(
+        out,
+        primary(isolate(
+            fn() -> i32 {
+                native.free(h.f, h.p)
+            },
+        )),
+    )
+    say(
+        out,
+        primary(isolate(
+            fn() -> i32 {
+                native.free(h.f, h.p)
+            },
+        )),
+    )
     // A box made before a trap and dropped after it.
-    say(out, primary(isolate(fn() -> u64 {
-        let boxed = obj_box(f)
-        let _ = isolate(fn() -> i32 {
-            native.trap(f, 1)
-        })
-        let _ = take boxed
-        0
-    })))
+    say(
+        out,
+        primary(isolate(
+            fn() -> u64 {
+                let boxed = obj_box(f)
+                let _ = isolate(
+                    fn() -> i32 {
+                        native.trap(f, 1)
+                    },
+                )
+                let _ = take boxed
+                0
+            },
+        )),
+    )
     number(out, "FW13 count", native.count(f))
     // FW26: a handle of the old generation beside a live one at its address.
     let old = held(f)
-    let _ = isolate(fn() -> i32 {
-        native.trap(f, 1)
-    })
+    let _ = isolate(
+        fn() -> i32 {
+            native.trap(f, 1)
+        },
+    )
     let q = make_cell(f)
-    say(out, primary(isolate(fn() -> i32 {
-        native.free(old.f, old.p)
-    })))
+    say(
+        out,
+        primary(isolate(
+            fn() -> i32 {
+                native.free(old.f, old.p)
+            },
+        )),
+    )
     number(out, "FW26 live", native.live(f))
     let _ = native.free(f, q)
 }
@@ -231,14 +279,16 @@ fn dirty(take f: Foreign[laws.Box]) -> u64 {
 // grant: a fresh counter, zero bytes, its initial 2 pages, and room for one
 // page more under the bound of its initial 131,104 bytes plus one page.
 fn clean(take f: Foreign[laws.Box]) -> u64 {
-    match (bound bytes 196640 {
-        let entries = native.count(f)
-        let byte: u64 = int.widen(native.fill_mem(f, 0))
-        let pages = word(native.grow(f, 0))
-        let one = word(native.grow(f, 1))
-        let two = word(native.grow(f, 1) + 1)
-        ((entries * 10 + byte) * 10 + pages) * 100 + one * 10 + two
-    }) {
+    match (
+        bound bytes 196640 {
+            let entries = native.count(f)
+            let byte: u64 = int.widen(native.fill_mem(f, 0))
+            let pages = word(native.grow(f, 0))
+            let one = word(native.grow(f, 1))
+            let two = word(native.grow(f, 1) + 1)
+            ((entries * 10 + byte) * 10 + pages) * 100 + one * 10 + two
+        }
+    ) {
         Ok(n) => n,
         Error(_) => 1,
     }
@@ -268,23 +318,33 @@ fn boxes(f: Foreign[laws.Box], out: Stdout) waits {
     let ObjBox(f: g, p: p) = take two
     let _ = native.free(g, p)
     number(out, "FW15 freed", native.live(f))
-    say(out, primary(isolate(fn() -> u64 {
-        let failing = match FailBox(f: f, p: make_cell(f)) {
-            Ok(take o) => take o,
-            Error(_) => fail("wasm_laws: no room for a box"),
-        }
-        let _ = take failing
-        0
-    })))
+    say(
+        out,
+        primary(isolate(
+            fn() -> u64 {
+                let failing = match FailBox(f: f, p: make_cell(f)) {
+                    Ok(take o) => take o,
+                    Error(_) => fail("wasm_laws: no room for a box"),
+                }
+                let _ = take failing
+                0
+            },
+        )),
+    )
     number(out, "FW15 released", native.live(f))
 }
 
 fn faults(take parts: (Foreign[laws.Box], Stdout, Sender[()])) -> u64 waits {
     let (f, out, started) = take parts
     for i in 0u64 .. 1000u64 {
-        say(out, primary(isolate(fn() -> i32 {
-            native.trap(f, 2)
-        })))
+        say(
+            out,
+            primary(isolate(
+                fn() -> i32 {
+                    native.trap(f, 2)
+                },
+            )),
+        )
         if i == 0 {
             result.unwrap(channel.send(started, ()))
         }
@@ -328,40 +388,77 @@ fn stepped(out: Stdout, label: String, take r: Result[u64, OutOfTime]) waits {
 
 fn steps(f: Foreign[laws.Box], out: Stdout) waits {
     let _ = native.count(f)
-    stepped(out, "FW7 spin 1e9", bound steps 1000 {
-        native.spin(f, 1000000000)
-    })
-    stepped(out, "FW7 spin 10", bound steps 1000000 {
-        native.spin(f, 10)
-    })
+    stepped(
+        out,
+        "FW7 spin 1e9",
+        bound steps 1000 {
+            native.spin(f, 1000000000)
+        },
+    )
+    stepped(
+        out,
+        "FW7 spin 10",
+        bound steps 1000000 {
+            native.spin(f, 10)
+        },
+    )
     let _ = native.count(f)
-    stepped(out, "FW21 straight", bound steps 2 {
-        word(native.straight(f))
-    })
+    stepped(
+        out,
+        "FW21 straight",
+        bound steps 2 {
+            word(native.straight(f))
+        },
+    )
     let _ = native.count(f)
-    stepped(out, "FW21 straight_trap", bound steps 2 {
-        word(native.straight_trap(f))
-    })
+    stepped(
+        out,
+        "FW21 straight_trap",
+        bound steps 2 {
+            word(native.straight_trap(f))
+        },
+    )
     let _ = native.count(f)
-    stepped(out, "FW21 straight 300", bound steps 300 {
-        word(native.straight(f))
-    })
-    stepped(out, "FW23 fill 100", bound steps 100 {
-        int.widen(native.fill_mem(f, 65536))
-    })
+    stepped(
+        out,
+        "FW21 straight 300",
+        bound steps 300 {
+            word(native.straight(f))
+        },
+    )
+    stepped(
+        out,
+        "FW23 fill 100",
+        bound steps 100 {
+            int.widen(native.fill_mem(f, 65536))
+        },
+    )
     let _ = native.count(f)
-    stepped(out, "FW23 fill 1e4", bound steps 10000 {
-        int.widen(native.fill_mem(f, 65536))
-    })
+    stepped(
+        out,
+        "FW23 fill 1e4",
+        bound steps 10000 {
+            int.widen(native.fill_mem(f, 65536))
+        },
+    )
     // FW24: a handle made before the stop, used after it.
     let h = held(f)
-    stepped(out, "FW24 spin", bound steps 1000 {
-        native.spin(f, 1000000000)
-    })
+    stepped(
+        out,
+        "FW24 spin",
+        bound steps 1000 {
+            native.spin(f, 1000000000)
+        },
+    )
     number(out, "FW24 count", native.count(f))
-    say(out, primary(isolate(fn() -> i32 {
-        native.free(h.f, h.p)
-    })))
+    say(
+        out,
+        primary(isolate(
+            fn() -> i32 {
+                native.free(h.f, h.p)
+            },
+        )),
+    )
 }
 
 // The smallest bound in [1, 2^20] at which `fits(n)` holds, which holds at 2^20.
@@ -382,9 +479,11 @@ fn least(f: Foreign[laws.Box], fits: fn(Foreign[laws.Box], u64) -> bool) -> u64 
 // Each attempt starts from a live instance, so no attempt pays an instantiation.
 fn spin_fits(f: Foreign[laws.Box], n: u64) -> bool {
     let _ = native.count(f)
-    match (bound steps n {
-        native.spin(f, 10000)
-    }) {
+    match (
+        bound steps n {
+            native.spin(f, 10000)
+        }
+    ) {
         Ok(_) => true,
         Error(_) => false,
     }
@@ -392,11 +491,13 @@ fn spin_fits(f: Foreign[laws.Box], n: u64) -> bool {
 
 fn trap_fits(f: Foreign[laws.Box], n: u64) -> bool {
     let _ = native.count(f)
-    match isolate(fn() -> Result[i32, OutOfTime] {
-        bound steps n {
-            native.trap(f, 7)
-        }
-    }) {
+    match isolate(
+        fn() -> Result[i32, OutOfTime] {
+            bound steps n {
+                native.trap(f, 7)
+            }
+        },
+    ) {
         Ok(Error(_)) => true,
         _ => false,
     }
@@ -404,15 +505,21 @@ fn trap_fits(f: Foreign[laws.Box], n: u64) -> bool {
 
 fn div_fits(f: Foreign[laws.Box], n: u64) -> bool {
     let _ = native.count(f)
-    match (bound steps n {
-        let one = isolate(fn() -> i32 {
-            native.loop_div(f, 100000)
-        })
-        let two = isolate(fn() -> i32 {
-            native.loop_div(f, 100000)
-        })
-        primary(take one) != "ok" && primary(take two) != "ok"
-    }) {
+    match (
+        bound steps n {
+            let one = isolate(
+                fn() -> i32 {
+                    native.loop_div(f, 100000)
+                },
+            )
+            let two = isolate(
+                fn() -> i32 {
+                    native.loop_div(f, 100000)
+                },
+            )
+            primary(take one) != "ok" && primary(take two) != "ok"
+        }
+    ) {
         Ok(both) => both,
         Error(_) => false,
     }
@@ -425,9 +532,11 @@ fn bisect(f: Foreign[laws.Box], out: Stdout) waits {
 }
 
 fn spinner(take f: Foreign[laws.Box]) -> u64 {
-    match (bound steps 1000000000 {
-        native.spin(f, 100000000)
-    }) {
+    match (
+        bound steps 1000000000 {
+            native.spin(f, 100000000)
+        }
+    ) {
         Ok(n) => n,
         Error(_) => 0,
     }
@@ -478,13 +587,17 @@ fn grower(take f: Foreign[laws.Box]) -> u64 {
 
 fn bytes_law(f: Foreign[laws.Box], tasks: Tasks, out: Stdout) waits {
     // FW10: in a fresh instance, a refused grow then an admitted one.
-    let _ = isolate(fn() -> i32 {
-        native.trap(f, 1)
-    })
+    let _ = isolate(
+        fn() -> i32 {
+            native.trap(f, 1)
+        },
+    )
     let _ = native.count(f)
-    match (bound bytes 1048576 {
-        (native.grow(f, 32), native.grow(f, 1))
-    }) {
+    match (
+        bound bytes 1048576 {
+            (native.grow(f, 32), native.grow(f, 1))
+        }
+    ) {
         Ok((big, one)) => {
             number(out, "FW10 big+1", word(big + 1))
             number(out, "FW10 one", word(one))
@@ -492,38 +605,56 @@ fn bytes_law(f: Foreign[laws.Box], tasks: Tasks, out: Stdout) waits {
         Error(_) => say(out, "FW10 bound refused"),
     }
     // A fresh instance's 131,104 bytes against 65,536.
-    let _ = isolate(fn() -> i32 {
-        native.trap(f, 1)
-    })
-    say(out, reason(isolate(fn() -> u64 {
-        match (bound bytes 65536 {
-            native.count(f)
-        }) {
-            Ok(n) => n,
-            Error(_) => 7,
-        }
-    })))
+    let _ = isolate(
+        fn() -> i32 {
+            native.trap(f, 1)
+        },
+    )
+    say(
+        out,
+        reason(isolate(
+            fn() -> u64 {
+                match (
+                    bound bytes 65536 {
+                        native.count(f)
+                    }
+                ) {
+                    Ok(n) => n,
+                    Error(_) => 7,
+                }
+            },
+        )),
+    )
     number(out, "FW10 count", native.count(f))
     // A child's 16 pages come back when it ends.
-    match (bound bytes 4194304 {
-        let child = task.spawn(tasks, bytes 2097152, f, grower)
-        let old = result.unwrap(task.join(take child))
-        match (bound bytes 4128768 {
-            0u64
-        }) {
-            Ok(_) => old,
-            Error(_) => 1000,
+    match (
+        bound bytes 4194304 {
+            let child = task.spawn(tasks, bytes 2097152, f, grower)
+            let old = result.unwrap(task.join(take child))
+            match (
+                bound bytes 4128768 {
+                    0u64
+                }
+            ) {
+                Ok(_) => old,
+                Error(_) => 1000,
+            }
         }
-    }) {
+    ) {
         Ok(n) => number(out, "FW10 child", n),
         Error(_) => say(out, "FW10 outer refused"),
     }
 }
 
 fn fuel(f: Foreign[laws.Box], out: Stdout) waits {
-    say(out, primary(isolate(fn() -> i32 {
-        native.tgrow(f, 8589934592)
-    })))
+    say(
+        out,
+        primary(isolate(
+            fn() -> i32 {
+                native.tgrow(f, 8589934592)
+            },
+        )),
+    )
     say(out, "FW29 after")
 }
 
@@ -562,9 +693,14 @@ pub fn main(f: Foreign[laws.Box], tasks: Tasks, argv: Args, out: Stdout) -> Resu
     } else if mode == "area" {
         area(f, out)
     } else if mode == "stack" {
-        say(out, primary(isolate(fn() -> u32 {
-            native.recurse(f, 1024)
-        })))
+        say(
+            out,
+            primary(isolate(
+                fn() -> u32 {
+                    native.recurse(f, 1024)
+                },
+            )),
+        )
     } else if mode == "traps" {
         traps(f, out)
     } else if mode == "handles" {

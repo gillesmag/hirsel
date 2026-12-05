@@ -60,11 +60,15 @@ fn reverse_cases() -> u64 {
 // Covers all nine pairs. Taking b unconditionally changes the result.
 // expect: run then_cases() = 12222
 fn then_cases() -> u64 {
-    rank(order.then(Less, Less)) * 100000000 + rank(order.then(Less, Equal)) * 10000000 + rank(
-        order.then(Less, Greater)) * 1000000 + rank(order.then(Equal, Less)) * 100000 + rank(
-        order.then(Equal, Equal)) * 10000 + rank(order.then(Equal, Greater)) * 1000 + rank(
-        order.then(Greater, Less)) * 100 + rank(order.then(Greater, Equal)) * 10 + rank(order.then(
-        Greater, Greater))
+    rank(order.then(Less, Less)) * 100000000
+        + rank(order.then(Less, Equal)) * 10000000
+        + rank(order.then(Less, Greater)) * 1000000
+        + rank(order.then(Equal, Less)) * 100000
+        + rank(order.then(Equal, Equal)) * 10000
+        + rank(order.then(Equal, Greater)) * 1000
+        + rank(order.then(Greater, Less)) * 100
+        + rank(order.then(Greater, Equal)) * 10
+        + rank(order.then(Greater, Greater))
 }
 
 /// The order through a generic body, where `T` reaches order.compare unresolved.
@@ -132,8 +136,11 @@ fn generic_record_equal() -> u64 {
 
 // expect: run clamp_ordered() = 0
 fn clamp_ordered() -> u64 {
-    if order.clamp(-9i64, -3, 4) != -3 || order.clamp(2i64, -3, 4) != 2 || order.clamp(7i64, -3,
-        4) != 4 || order.clamp(7i64, 4, 4) != 4 || order.clamp('z', 'a', 'f') != 'f' {
+    if order.clamp(-9i64, -3, 4) != -3
+        || order.clamp(2i64, -3, 4) != 2
+        || order.clamp(7i64, -3, 4) != 4
+        || order.clamp(7i64, 4, 4) != 4
+        || order.clamp('z', 'a', 'f') != 'f' {
         return 1
     }
     0

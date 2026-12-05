@@ -16,18 +16,34 @@ fn group_caller(rig: W3cRig) -> Caller {
 // A put of `value` at (stream, p), as the session prepares it for the head.
 fn group_request(rig: W3cRig, lease: HeadLease, ask: GroupCall) -> HeadIn {
     let codec: std.codec.Codec[Result[u64, u32]] = std.codec.of()
-    let key = w3c_key(code.identity(code.describe(w3c_put)), std.codec.of_u32(), codec,
-        Some(Recovered))
+    let key = w3c_key(
+        code.identity(code.describe(w3c_put)),
+        std.codec.of_u32(),
+        codec,
+        Some(Recovered),
+    )
     let arg = w3c_arg(ask.value)
     let digest = store.request_digest(key, arg)
     let id = w3c_stream(rig, ask.stream)
     let caller = group_caller(rig)
     let stream = wire_stream(caller, id)
     let deadline = int.saturating_add(host.mono_ns(rig.owner.origin.clock), 10000000000u64)
-    Requested(Request(flight: flight_dispatched(None), caller: take caller, stream: take stream,
-        stream_id: id, p: ask.p, key: take key, arg: take arg, digest: digest, deadline: deadline,
-        claim: None, origin: Wire(None), live: latest.handle(lease.live),
-        identity: latest.handle(lease.identity), seed: result.unwrap(owner_seed(lease))))
+    Requested(Request(
+        flight: flight_dispatched(None),
+        caller: take caller,
+        stream: take stream,
+        stream_id: id,
+        p: ask.p,
+        key: take key,
+        arg: take arg,
+        digest: digest,
+        deadline: deadline,
+        claim: None,
+        origin: Wire(None),
+        live: latest.handle(lease.live),
+        identity: latest.handle(lease.identity),
+        seed: result.unwrap(owner_seed(lease)),
+    ))
 }
 
 fn group_one(rig: W3cRig, lease: HeadLease, to: WirePort, ask: GroupCall) -> Requests {
@@ -80,8 +96,11 @@ fn group_drain(rig: W3cRig, mut seen: List[Bytes]) -> bool {
     let mut whole = true
     while let Ok(Command(take message)) = channel.try_receive(plain_messages(rig.releases)) {
         if let Released(Release(owed: take owed, ..)) = take message {
-            if list.len(owed.outcomes) != 0u64 && (list.len(owed.spans) != 1u64 ||
-                owed.spans[0u64].count != list.len(owed.outcomes)) {
+            if list.len(owed.outcomes) != 0u64
+                && (
+                    list.len(owed.spans) != 1u64
+                        || owed.spans[0u64].count != list.len(owed.outcomes)
+                ) {
                 whole = false
             }
             for row in owed.outcomes {
@@ -100,15 +119,18 @@ fn group_one_event(inbox: Receiver[WireEvent]) -> bool {
         Ok(WireEvent(e: FromRunner(_))) => true,
         _ => false,
     }
-    got && match channel.try_receive(inbox) {
-        Error(Empty) => true,
-        _ => false,
-    }
+    got
+        && match channel.try_receive(inbox) {
+            Error(Empty) => true,
+            _ => false,
+        }
 }
 
 fn group_step(mut state: u64) -> u64 {
-    state = int.wrapping_add(int.wrapping_mul(state, 6364136223846793005u64),
-        1442695040888963407u64)
+    state = int.wrapping_add(
+        int.wrapping_mul(state, 6364136223846793005u64),
+        1442695040888963407u64,
+    )
     state >> 33u64
 }
 
@@ -121,8 +143,14 @@ type GroupArm {
 
 // The calls reach the head loop as batches of 1 to 3 requests, 1 to 3 batches to an inbox,
 // cut by `seed`. Seed 0 is the serial arm: one request to a batch, one batch to an inbox.
-fn group_arm(tasks: Tasks, clock: Clock, random: Random, calls: List[GroupCall], seed: u64,
-    trace_sink: Telemetry) -> GroupArm waits {
+fn group_arm(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    calls: List[GroupCall],
+    seed: u64,
+    trace_sink: Telemetry,
+) -> GroupArm waits {
     let mut rig = w3c_rig(tasks, clock, random, trace_sink)
     // Room for every Release of an inbox's nine requests.
     let (to_pub, releases): (PublisherPost, PublisherInbox) = publisher_channel(32u64, RowsOnly)
@@ -155,8 +183,12 @@ fn group_arm(tasks: Tasks, clock: Clock, random: Random, calls: List[GroupCall],
                 at += 1u64
                 k += 1u64
             }
-            if let Error(_) = channel.try_send(to_head,
-                RunRequests(Requests(to: Some(copy_port(me)), items: take items))) {
+            if let Error(
+                _,
+            ) = channel.try_send(
+                to_head,
+                RunRequests(Requests(to: Some(copy_port(me)), items: take items)),
+            ) {
                 fail("group law: the chunk inbox is full")
             }
             sent += 1u64
@@ -164,14 +196,25 @@ fn group_arm(tasks: Tasks, clock: Clock, random: Random, calls: List[GroupCall],
         let _ = take to_head
         let mut no_triggers: Option[triggers.Tables] = None
         let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
-        let _ = result.unwrap(
-            serve_head(mut rig.head, take from_head, None, mut no_triggers, mut failed_cleanup))
+        let _ = result
+            .unwrap(serve_head(
+            mut rig.head,
+            take from_head,
+            None,
+            mut no_triggers,
+            mut failed_cleanup,
+        ))
         whole = group_drain(rig, mut rows) && whole
     }
     let at_last = store.snapshot(rig.head.db)
     let version = store.version(at_last)
-    let value = result.unwrap(
-        store.get(result.unwrap(store.reader(rig.head.db, 0u64)), at_last, rig.head.h.data, 0u64))
+    let value = result
+        .unwrap(store.get(
+        result.unwrap(store.reader(rig.head.db, 0u64)),
+        at_last,
+        rig.head.h.data,
+        0u64,
+    ))
     let _ = take lease
     w3c_close(take rig)
     GroupArm(rows: take rows, version: version, value: value, whole: whole)
@@ -206,13 +249,31 @@ fn group_same_stream(a: List[Bytes], b: List[Bytes], stream: u8) -> bool {
 // Store state as the sequence sent one request at a time. A row that joined a call in its
 // group rides behind that call's row, so only a stream's own order is fixed. The sequence commits on three streams,
 // resends a decided position (V2) and resends one with another argument (V3).
-pub fn law_group_partition(tasks: Tasks, clock: Clock, random: Random, trace_sink: Telemetry) ->
-    Result[(), u64] waits {
+pub fn law_group_partition(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    trace_sink: Telemetry,
+) -> Result[(), u64] waits {
     let mut calls: List[GroupCall] = list.new()
-    for (stream, p, value) in [(0u32, 0u64, 7u32), (1u32, 0u64, 8u32), (0u32, 0u64, 7u32), (2u32,
-        0u64, 9u32), (0u32, 1u64, 10u32), (1u32, 0u64, 11u32), (1u32, 1u64, 12u32), (2u32, 1u64,
-        13u32), (0u32, 1u64, 10u32), (2u32, 1u64, 14u32), (0u32, 2u64, 15u32), (1u32, 2u64,
-        16u32)] {
+    for (
+        stream,
+        p,
+        value,
+    ) in [
+        (0u32, 0u64, 7u32),
+        (1u32, 0u64, 8u32),
+        (0u32, 0u64, 7u32),
+        (2u32, 0u64, 9u32),
+        (0u32, 1u64, 10u32),
+        (1u32, 0u64, 11u32),
+        (1u32, 1u64, 12u32),
+        (2u32, 1u64, 13u32),
+        (0u32, 1u64, 10u32),
+        (2u32, 1u64, 14u32),
+        (0u32, 2u64, 15u32),
+        (1u32, 2u64, 16u32),
+    ] {
         list.push(mut calls, GroupCall(stream: stream, p: p, value: value))
     }
     let serial = group_arm(tasks, clock, random, calls, 0u64, trace_sink)
@@ -249,8 +310,12 @@ pub fn law_group_partition(tasks: Tasks, clock: Clock, random: Random, trace_sin
 
 // L75 (V2, H3). Two sessions owed the same position in one group: one commit, one Release,
 // one span and one row for each session, each delivered to its own port.
-pub fn law_group_two_owed(tasks: Tasks, clock: Clock, random: Random, trace_sink: Telemetry) ->
-    bool waits {
+pub fn law_group_two_owed(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    trace_sink: Telemetry,
+) -> bool waits {
     let mut rig = w3c_rig(tasks, clock, random, trace_sink)
     let first = result.unwrap(head_lease(copy_wire_head(rig.owner.head)))
     let second = result.unwrap(head_lease(copy_wire_head(rig.owner.head)))
@@ -268,8 +333,11 @@ pub fn law_group_two_owed(tasks: Tasks, clock: Clock, random: Random, trace_sink
     let Some(Release(version: Some(2u64), owed: take owed, ..)) = group_released(rig) else {
         return false
     }
-    if list.len(owed.spans) != 2u64 || list.len(owed.outcomes) != 2u64 || owed.spans[0u64].count !=
-        1u64 || owed.spans[1u64].count != 1u64 || owed.spans[0u64].owner == owed.spans[1u64].owner {
+    if list.len(owed.spans) != 2u64
+        || list.len(owed.outcomes) != 2u64
+        || owed.spans[0u64].count != 1u64
+        || owed.spans[1u64].count != 1u64
+        || owed.spans[0u64].owner == owed.spans[1u64].owner {
         return false
     }
     let mut expected: Bytes = list.new()
@@ -297,8 +365,12 @@ pub fn law_group_two_owed(tasks: Tasks, clock: Clock, random: Random, trace_sink
 // L76 (V3). A commitless reply decided while a commit is unreleased stays behind it: no
 // byte reaches the publisher before the seal, and the Release owes both rows in decision
 // order. With nothing unreleased, the same reply is released at once.
-pub fn law_group_commitless_behind(tasks: Tasks, clock: Clock, random: Random,
-    trace_sink: Telemetry) -> bool waits {
+pub fn law_group_commitless_behind(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    trace_sink: Telemetry,
+) -> bool waits {
     let mut rig = w3c_rig(tasks, clock, random, trace_sink)
     let lease = result.unwrap(head_lease(copy_wire_head(rig.owner.head)))
     let me = wire_me(rig.owner)
@@ -343,13 +415,29 @@ pub fn law_group_commitless_behind(tasks: Tasks, clock: Clock, random: Random,
 // L77 (§3 deadline). A call whose deadline passes while its group is in flight is answered
 // Abandoned once. The group's Release, arriving after, adds no second answer, and the
 // commit stands.
-pub fn law_group_deadline_in_flight(tasks: Tasks, clock: Clock, random: Random,
-    trace_sink: Telemetry) -> bool waits {
+pub fn law_group_deadline_in_flight(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    trace_sink: Telemetry,
+) -> bool waits {
     let mut rig = w3c_rig(tasks, clock, random, trace_sink)
     let at = host.mono_ns(rig.owner.origin.clock)
     let stream = w3c_stream(rig, 0u32)
-    result.unwrap(wire_call_ready(mut rig.owner, rig.head.r, mut rig.work, WirePending(
-        stream: stream, p: 0u64, wire_slot: 0u32, deadline: 10000u32, arg: w3c_arg(7u32), at: at)))
+    result
+        .unwrap(wire_call_ready(
+        mut rig.owner,
+        rig.head.r,
+        mut rig.work,
+        WirePending(
+            stream: stream,
+            p: 0u64,
+            wire_slot: 0u32,
+            deadline: 10000u32,
+            arg: w3c_arg(7u32),
+            at: at,
+        ),
+    ))
     if let Some(_) = transport_receive(mut rig.owner, mut rig.work) {
         return false
     }
@@ -370,11 +458,16 @@ pub fn law_group_deadline_in_flight(tasks: Tasks, clock: Clock, random: Random,
     }
     let _ = result.unwrap(wire_step(mut rig.owner, mut rig.work, WRunner(take expired)))
     let abandoned = match transport_receive(mut rig.owner, mut rig.work) {
-        Some(Batch(_, _, _, rows, done, _)) => list.len(rows) == 0u64 && list.len(done) == 1u64 &&
-            done[0u64].stream == stream && done[0u64].p == 0u64 && match done[0u64].outcome {
-            Abandoned => true,
-            _ => false,
-        },
+        Some(
+            Batch(_, _, _, rows, done, _),
+        ) => list.len(rows) == 0u64
+            && list.len(done) == 1u64
+            && done[0u64].stream == stream
+            && done[0u64].p == 0u64
+            && match done[0u64].outcome {
+                Abandoned => true,
+                _ => false,
+            },
         _ => false,
     }
     result.unwrap(gate(mut rig.head))
@@ -397,22 +490,36 @@ pub fn law_group_deadline_in_flight(tasks: Tasks, clock: Clock, random: Random,
         Some(_) => false,
     }
     let at_last = store.snapshot(rig.head.db)
-    let stands = store.version(at_last) == 2u64 && result.unwrap(
-        store.get(result.unwrap(store.reader(rig.head.db, 0u64)), at_last, rig.head.h.data,
-        0u64)) == Some(7u32)
+    let stands = store.version(at_last) == 2u64
+        && result
+            .unwrap(store.get(
+            result.unwrap(store.reader(rig.head.db, 0u64)),
+            at_last,
+            rig.head.h.data,
+            0u64,
+        ))
+            == Some(7u32)
     w3c_close(take rig)
     abandoned && once && stands
 }
 
 @test
-fn test_group_partition_invariance(tasks: Tasks, clock: Clock, random: Random,
-    trace_sink: Telemetry) -> Result[(), u64] waits {
+fn test_group_partition_invariance(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    trace_sink: Telemetry,
+) -> Result[(), u64] waits {
     law_group_partition(tasks, clock, random, trace_sink)
 }
 
 @test
-fn test_group_two_owed(tasks: Tasks, clock: Clock, random: Random, trace_sink: Telemetry) -> Result[
-    (), ()] waits {
+fn test_group_two_owed(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     if law_group_two_owed(tasks, clock, random, trace_sink) {
         Ok(())
     } else {
@@ -421,8 +528,12 @@ fn test_group_two_owed(tasks: Tasks, clock: Clock, random: Random, trace_sink: T
 }
 
 @test
-fn test_group_commitless_behind(tasks: Tasks, clock: Clock, random: Random,
-    trace_sink: Telemetry) -> Result[(), ()] waits {
+fn test_group_commitless_behind(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     if law_group_commitless_behind(tasks, clock, random, trace_sink) {
         Ok(())
     } else {
@@ -431,8 +542,12 @@ fn test_group_commitless_behind(tasks: Tasks, clock: Clock, random: Random,
 }
 
 @test
-fn test_group_deadline_in_flight(tasks: Tasks, clock: Clock, random: Random,
-    trace_sink: Telemetry) -> Result[(), ()] waits {
+fn test_group_deadline_in_flight(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     if law_group_deadline_in_flight(tasks, clock, random, trace_sink) {
         Ok(())
     } else {

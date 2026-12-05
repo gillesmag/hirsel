@@ -45,8 +45,11 @@ type ServiceControl: send =
     | MissingPrefixes(Sender[Result[List[types.StoreKey], types.Failure]])
     | ResolvePrefix(types.StoreKey, String, Sender[Result[(), types.Failure]])
     | ClearStream(DetachedStore, bool, Sender[Result[(u64, u64), types.Failure]])
-    | RetireStream(types.HostStreamIdRep, Map[types.StoreKey, String], Sender[Result[(u64, u64),
-        types.Failure]])
+    | RetireStream(
+        types.HostStreamIdRep,
+        Map[types.StoreKey, String],
+        Sender[Result[(u64, u64), types.Failure]],
+    )
     | StopService
 
 const STREAM_SERVICE_FIXED: u64 = 262144
@@ -57,8 +60,8 @@ pub fn stream_plan_check(plan: ServicePlan, op_ms: u64) -> Result[u64, types.Fai
     }
     let limits = plan.limits
     let batch = plan.batching.max_batch_bytes
-    if batch < types.LIMIT_VALUE_FLOOR + types.LIMIT_FRAME_ROOM + format.stream_batch_overhead(1) ||
-        batch > 4294967296 {
+    if batch < types.LIMIT_VALUE_FLOOR + types.LIMIT_FRAME_ROOM + format.stream_batch_overhead(1)
+        || batch > 4294967296 {
         return Error(Stream(Bound(MaxBatchBytes)))
     }
     let slots: u64 = int.widen(limits.max_slots)
@@ -141,16 +144,25 @@ pub fn slot_report(link: SlotLink, take report: SlotReport) {
     slot_ring(link)
 }
 
-pub fn slot_report_head(link: SlotLink, store: types.StoreKey, attach: Option[format.Attach],
-    obs_seq: u64) {
+pub fn slot_report_head(
+    link: SlotLink,
+    store: types.StoreKey,
+    attach: Option[format.Attach],
+    obs_seq: u64,
+) {
     let ranges = stream_attach_head_ranges(attach, link.sid)
     slot_report(link, ReportHead(link.slot, store.hi, store.lo, link.inc, obs_seq, ranges))
 }
 
 // The grant (§12.11.5): the service registers (store, epoch, place_prefix) on
 // this slot and names its incarnation and the next_seq batch seq.
-pub fn slot_attach(mut link: SlotLink, store: types.StoreKey, epoch: u64, place_prefix: String,
-    limits: types.LimitsRep) -> Result[(u64, u64), types.Failure] waits {
+pub fn slot_attach(
+    mut link: SlotLink,
+    store: types.StoreKey,
+    epoch: u64,
+    place_prefix: String,
+    limits: types.LimitsRep,
+) -> Result[(u64, u64), types.Failure] waits {
     check_slot_place(link.restriction, place_prefix, store)?
     if limits.frame + format.stream_batch_overhead(1) > link.max_batch_bytes {
         return Error(Stream(Bound(MaxBatchBytes)))
@@ -160,8 +172,12 @@ pub fn slot_attach(mut link: SlotLink, store: types.StoreKey, epoch: u64, place_
     let Some(take answer_client) = replace(mut link.answer_client, None) else {
         return Error(format.disk_fault("slot", 0, Malformed))
     }
-    if let Error(_) = conn.send(link.data,
-        SlotAttach(store.hi, store.lo, epoch, string.from(place_prefix), take answer_client)) {
+    if let Error(
+        _,
+    ) = conn.send(
+        link.data,
+        SlotAttach(store.hi, store.lo, epoch, string.from(place_prefix), take answer_client),
+    ) {
         return Error(Io(Closed))
     }
     slot_ring(link)
@@ -189,9 +205,11 @@ pub fn slot_send(link: SlotLink, raw: Bytes, sequence: u64) -> Result[(), types.
     // Unbounded: sends one frame in slot-sized chunks.
     loop forever {
         let end = order.min(at + link.chunk, total)
-        let mut piece = manifest.disk_allocation(scoped fn() -> Result[Bytes, types.Failure] {
-            Ok(list.with_capacity(end - at))
-        })?
+        let mut piece = manifest.disk_allocation(
+            scoped fn() -> Result[Bytes, types.Failure] {
+                Ok(list.with_capacity(end - at))
+            },
+        )?
         list.append(mut piece, list.slice(raw, at, end))
         let message = if at == 0 {
             SlotFrame(total, sequence, take piece)
@@ -311,18 +329,40 @@ pub opaque type ServicePlan: cross {
     limits: ServiceLimits
 }
 
-pub fn service_plan(sid: types.HostStreamIdRep, prefix: String, max_wait_ms: u64,
-    max_batch_bytes: u64, max_slots: u32, max_pins: u32, hold_ms: u64, idle_poll_ms: u64,
-    index_every: u64, pin_ttl_s: u64, slot_bytes: u64) -> ServicePlan {
-    ServicePlan(sid, prefix: string.from(prefix),
-        batching: ServiceBatching(max_wait_ms, max_batch_bytes), limits: ServiceLimits(max_slots,
-        max_pins, hold_ms, idle_poll_ms, index_every, pin_ttl_s, slot_bytes))
+pub fn service_plan(
+    sid: types.HostStreamIdRep,
+    prefix: String,
+    max_wait_ms: u64,
+    max_batch_bytes: u64,
+    max_slots: u32,
+    max_pins: u32,
+    hold_ms: u64,
+    idle_poll_ms: u64,
+    index_every: u64,
+    pin_ttl_s: u64,
+    slot_bytes: u64,
+) -> ServicePlan {
+    ServicePlan(
+        sid,
+        prefix: string.from(prefix),
+        batching: ServiceBatching(max_wait_ms, max_batch_bytes),
+        limits: ServiceLimits(
+            max_slots,
+            max_pins,
+            hold_ms,
+            idle_poll_ms,
+            index_every,
+            pin_ttl_s,
+            slot_bytes,
+        ),
+    )
 }
 
 pub fn validate_slot(slot: ServiceSlotHandle, client: s3.Client) -> Result[(), types.Failure] {
     let place = s3.bucket_config(client)
-    if place.endpoint != slot.endpoint || place.aws_region != slot.aws_region || place.bucket !=
-        slot.bucket {
+    if place.endpoint != slot.endpoint
+        || place.aws_region != slot.aws_region
+        || place.bucket != slot.bucket {
         return Error(Foreign)
     }
     if let Some(binding) = slot.restriction {
@@ -340,21 +380,32 @@ fn stream_service_size(max_batch_bytes: u64, max_slots: u32, room: u64) -> Optio
     let batch = max_batch_bytes + format.BINDING_BYTES + 64
     let reg = format.REG_LIMIT + 88 + format.BINDING_BYTES + 64
     let slots: u64 = int.widen(max_slots)
-    let slot_headers = STREAM_CONNECTION_BASE + STREAM_SLOT_CHUNKS * bytes[SlotMsg] +
-        bytes[ServiceSlot]
+    let slot_headers = STREAM_CONNECTION_BASE
+        + STREAM_SLOT_CHUNKS * bytes[SlotMsg]
+        + bytes[ServiceSlot]
     let per_slot = int.checked_add(room, slot_headers + stream_slot_chunk(room))?
-    let fixed = STREAM_CONNECTION_BASE + (slots + 1) * bytes[u32] + STREAM_SERVICE_FIXED +
-        STREAM_TIMER_BYTES
+    let fixed = STREAM_CONNECTION_BASE
+        + (slots + 1) * bytes[u32]
+        + STREAM_SERVICE_FIXED
+        + STREAM_TIMER_BYTES
     let buffers = 3 * order.max(batch, reg)
     int.checked_add(buffers + fixed, int.checked_mul(slots, per_slot)?)
 }
 
-pub fn stream_service_start(tasks: Tasks, take client: s3.Client, plan: ServicePlan, budget: u64,
-    c: Clock, kind: u8, holder: types.StoreKey, op_ms: u64) -> Result[ServiceHandle, (s3.Client,
-    types.Failure)] waits {
+pub fn stream_service_start(
+    tasks: Tasks,
+    take client: s3.Client,
+    plan: ServicePlan,
+    budget: u64,
+    c: Clock,
+    kind: u8,
+    holder: types.StoreKey,
+    op_ms: u64,
+) -> Result[ServiceHandle, (s3.Client, types.Failure)] waits {
     let home = s3.bucket_config(client)
     let mut root = string.with_capacity(
-        string.byte_len(home.prefix) + string.byte_len(plan.prefix) + 1)
+        string.byte_len(home.prefix) + string.byte_len(plan.prefix) + 1,
+    )
     string.push(mut root, home.prefix)
     string.push(mut root, stream_root_dir(plan.prefix))
     let slots: u64 = int.widen(plan.limits.max_slots)
@@ -363,21 +414,38 @@ pub fn stream_service_start(tasks: Tasks, take client: s3.Client, plan: ServiceP
         Ok(take pair) => take pair,
         Error(e) => return Error((take client, Full(Allocation(e)))),
     }
-    let made_reports: Result[(Client[SlotReport], Inbox[SlotReport]), Capacity] = conn.new(2 *
-        slots + 4, bytes 0)
+    let made_reports: Result[
+        (Client[SlotReport], Inbox[SlotReport]),
+        Capacity,
+    ] = conn.new(2 * slots + 4, bytes 0)
     let (take report_client, take report_inbox) = match take made_reports {
         Ok(take pair) => take pair,
         Error(e) => return Error((take client, Full(Allocation(e)))),
     }
-    let (control_send, control_receive): (Sender[ServiceControl], Receiver[ServiceControl]) =
-        channel.new(slots + 1)
-    let (ready_send, ready_receive): (Sender[Result[(), types.Failure]], Receiver[Result[(),
-        types.Failure]]) = channel.new(1)
+    let (
+        control_send,
+        control_receive,
+    ): (Sender[ServiceControl], Receiver[ServiceControl]) = channel.new(slots + 1)
+    let (
+        ready_send,
+        ready_receive,
+    ): (Sender[Result[(), types.Failure]], Receiver[Result[(), types.Failure]]) = channel.new(1)
     let (take requests, take workers) = s3.split(take client)
-    let input = StreamServiceInput(requests: take requests, clock: c, plan: clone(plan),
-        dir: stream_root_dir(plan.prefix), authority_kind: kind, holder: holder, op_ms,
-        control: take control_receive, rings: take rings, reports: take report_inbox,
-        ready: take ready_send, tasks, bell: conn.client(bell))
+    let input = StreamServiceInput(
+        requests: take requests,
+        clock: c,
+        plan: clone(plan),
+        dir: stream_root_dir(plan.prefix),
+        authority_kind: kind,
+        holder: holder,
+        op_ms,
+        control: take control_receive,
+        rings: take rings,
+        reports: take report_inbox,
+        ready: take ready_send,
+        tasks,
+        bell: conn.client(bell),
+    )
     let running = match task.try_spawn(tasks, bytes budget, take input, stream_service_task) {
         Ok(take handle) => take handle,
         Error((problem, take back)) => {
@@ -400,17 +468,34 @@ pub fn stream_service_start(tasks: Tasks, take client: s3.Client, plan: ServiceP
             Error(_) => fail("journal_service: the service task failed at its start"),
         }
     }
-    Ok(ServiceHandle(task: take running, control: take control_send, bell: take bell,
-        reports: take report_client, workers: take workers, sid: plan.sid,
-        endpoint: string.from(home.endpoint), aws_region: string.from(home.aws_region),
-        bucket: string.from(home.bucket), root: take root, slot_bytes: plan.limits.slot_bytes,
-        max_batch_bytes: plan.batching.max_batch_bytes, max_rows: 2 * slots))
+    Ok(ServiceHandle(
+        task: take running,
+        control: take control_send,
+        bell: take bell,
+        reports: take report_client,
+        workers: take workers,
+        sid: plan.sid,
+        endpoint: string.from(home.endpoint),
+        aws_region: string.from(home.aws_region),
+        bucket: string.from(home.bucket),
+        root: take root,
+        slot_bytes: plan.limits.slot_bytes,
+        max_batch_bytes: plan.batching.max_batch_bytes,
+        max_rows: 2 * slots,
+    ))
 }
 
-fn journal_slot_kind(mut s: ServiceHandle, reserved: bool) -> Result[ServiceSlotHandle,
-    types.Failure] waits {
-    let (reply_send, reply_receive): (Sender[Result[(Client[SlotMsg], u32), types.Failure]],
-        Receiver[Result[(Client[SlotMsg], u32), types.Failure]]) = channel.new(1)
+fn journal_slot_kind(
+    mut s: ServiceHandle,
+    reserved: bool,
+) -> Result[ServiceSlotHandle, types.Failure] waits {
+    let (
+        reply_send,
+        reply_receive,
+    ): (
+        Sender[Result[(Client[SlotMsg], u32), types.Failure]],
+        Receiver[Result[(Client[SlotMsg], u32), types.Failure]],
+    ) = channel.new(1)
     let req = if reserved {
         NewReservedSlot(take reply_send)
     } else {
@@ -427,15 +512,28 @@ fn journal_slot_kind(mut s: ServiceHandle, reserved: bool) -> Result[ServiceSlot
         Ok(Error(take e)) => return Error(take e),
         Error(_) => return Error(Io(Closed)),
     }
-    Ok(ServiceSlotHandle(data: take data, bell: conn.client(s.bell), reports: conn.client(
-        s.reports), slot, sid: s.sid, endpoint: string.from(s.endpoint),
-        aws_region: string.from(s.aws_region), bucket: string.from(s.bucket),
-        root: string.from(s.root), slot_bytes: s.slot_bytes, max_batch_bytes: s.max_batch_bytes,
-        max_rows: s.max_rows, genesis: None, restriction: None))
+    Ok(ServiceSlotHandle(
+        data: take data,
+        bell: conn.client(s.bell),
+        reports: conn.client(s.reports),
+        slot,
+        sid: s.sid,
+        endpoint: string.from(s.endpoint),
+        aws_region: string.from(s.aws_region),
+        bucket: string.from(s.bucket),
+        root: string.from(s.root),
+        slot_bytes: s.slot_bytes,
+        max_batch_bytes: s.max_batch_bytes,
+        max_rows: s.max_rows,
+        genesis: None,
+        restriction: None,
+    ))
 }
 
-pub fn journal_janitor_still(mut s: ServiceHandle, ask: JanitorAsk) -> Result[bool,
-    types.Failure] waits {
+pub fn journal_janitor_still(
+    mut s: ServiceHandle,
+    ask: JanitorAsk,
+) -> Result[bool, types.Failure] waits {
     let (reply_send, reply_receive): (Sender[bool], Receiver[bool]) = channel.new(1)
     let asked: JanitorAsk = clone(ask)
     if let Error(_) = channel.send(s.control, JanitorStill(take asked, take reply_send)) {
@@ -451,8 +549,10 @@ pub fn journal_janitor_still(mut s: ServiceHandle, ask: JanitorAsk) -> Result[bo
 }
 
 pub fn journal_janitor_asks(mut s: ServiceHandle) -> Result[List[JanitorAsk], types.Failure] waits {
-    let (reply_send, reply_receive): (Sender[List[JanitorAsk]], Receiver[List[JanitorAsk]]) =
-        channel.new(1)
+    let (
+        reply_send,
+        reply_receive,
+    ): (Sender[List[JanitorAsk]], Receiver[List[JanitorAsk]]) = channel.new(1)
     if let Error(_) = channel.send(s.control, JanitorPoll(take reply_send)) {
         return Error(Io(Closed))
     }
@@ -466,8 +566,13 @@ pub fn journal_janitor_asks(mut s: ServiceHandle) -> Result[List[JanitorAsk], ty
 }
 
 pub fn missing_prefixes(mut s: ServiceHandle) -> Result[List[types.StoreKey], types.Failure] waits {
-    let (to, reply): (Sender[Result[List[types.StoreKey], types.Failure]], Receiver[Result[List[
-        types.StoreKey], types.Failure]]) = channel.new(1)
+    let (
+        to,
+        reply,
+    ): (
+        Sender[Result[List[types.StoreKey], types.Failure]],
+        Receiver[Result[List[types.StoreKey], types.Failure]],
+    ) = channel.new(1)
     if let Error(_) = channel.send(s.control, MissingPrefixes(take to)) {
         return Error(Io(Closed))
     }
@@ -480,13 +585,18 @@ pub fn missing_prefixes(mut s: ServiceHandle) -> Result[List[types.StoreKey], ty
     }
 }
 
-pub fn resolve_prefix(mut s: ServiceHandle, store: types.StoreKey, prefix: String) -> Result[(),
-    types.Failure] waits {
+pub fn resolve_prefix(
+    mut s: ServiceHandle,
+    store: types.StoreKey,
+    prefix: String,
+) -> Result[(), types.Failure] waits {
     if string.byte_len(prefix) == 0 || stream_overlaps(prefix, s.root) {
         return Error(Stream(Overlap))
     }
-    let (to, reply): (Sender[Result[(), types.Failure]], Receiver[Result[(), types.Failure]]) =
-        channel.new(1)
+    let (
+        to,
+        reply,
+    ): (Sender[Result[(), types.Failure]], Receiver[Result[(), types.Failure]]) = channel.new(1)
     if let Error(_) = channel.send(s.control, ResolvePrefix(store, string.from(prefix), take to)) {
         return Error(Io(Closed))
     }
@@ -500,8 +610,13 @@ pub fn resolve_prefix(mut s: ServiceHandle, store: types.StoreKey, prefix: Strin
 }
 
 pub fn close_service(take s: ServiceHandle) -> Result[(), types.Failure] waits {
-    let ServiceHandle(task: take running, control: take control, bell: take bell,
-        workers: take workers, ..) = take s
+    let ServiceHandle(
+        task: take running,
+        control: take control,
+        bell: take bell,
+        workers: take workers,
+        ..,
+    ) = take s
     let _ = channel.send(control, StopService)
     let _ = conn.send(bell, STREAM_CONTROL_RING)
     let ended = match task.join(take running) {
@@ -513,23 +628,38 @@ pub fn close_service(take s: ServiceHandle) -> Result[(), types.Failure] waits {
 }
 
 pub fn slot_link(slot: ServiceSlotHandle) -> Result[SlotLink, types.Failure] {
-    let made: Result[(Client[journal.SlotAck], Inbox[journal.SlotAck]), Capacity] = conn.new(
-        STREAM_SLOT_ACKS, bytes 0)
+    let made: Result[
+        (Client[journal.SlotAck], Inbox[journal.SlotAck]),
+        Capacity,
+    ] = conn.new(STREAM_SLOT_ACKS, bytes 0)
     let (take answer_client, take answers) = types.capacity(take made)?
-    Ok(SlotLink(data: conn.client(slot.data), bell: conn.client(slot.bell),
-        reports: conn.client(slot.reports), slot: slot.slot, sid: slot.sid,
-        chunk: stream_slot_chunk(slot.slot_bytes), max_batch_bytes: slot.max_batch_bytes,
-        answers: Some(take answers), answer_client: Some(take answer_client), inc: 0,
-        last_batch_seq: 0, commit_batches: list.new(), root: string.from(slot.root),
-        max_rows: slot.max_rows, genesis: slot.genesis, restriction: clone(slot.restriction)))
+    Ok(SlotLink(
+        data: conn.client(slot.data),
+        bell: conn.client(slot.bell),
+        reports: conn.client(slot.reports),
+        slot: slot.slot,
+        sid: slot.sid,
+        chunk: stream_slot_chunk(slot.slot_bytes),
+        max_batch_bytes: slot.max_batch_bytes,
+        answers: Some(take answers),
+        answer_client: Some(take answer_client),
+        inc: 0,
+        last_batch_seq: 0,
+        commit_batches: list.new(),
+        root: string.from(slot.root),
+        max_rows: slot.max_rows,
+        genesis: slot.genesis,
+        restriction: clone(slot.restriction),
+    ))
 }
 
 pub fn journal_slot(mut s: ServiceHandle) -> Result[ServiceSlotHandle, types.Failure] waits {
     journal_slot_kind(mut s, false)
 }
 
-pub fn journal_reserved_slot(mut s: ServiceHandle) -> Result[ServiceSlotHandle,
-    types.Failure] waits {
+pub fn journal_reserved_slot(
+    mut s: ServiceHandle,
+) -> Result[ServiceSlotHandle, types.Failure] waits {
     journal_slot_kind(mut s, true)
 }
 
@@ -599,8 +729,13 @@ pub fn slot_unsettled_batches(link: SlotLink, from_seq: u64) -> u64 {
 }
 
 pub fn slot_root_bucket(slot: ServiceSlotHandle) -> s3.Bucket {
-    s3.Bucket(endpoint: string.from(slot.endpoint), aws_region: string.from(slot.aws_region),
-        bucket: string.from(slot.bucket), prefix: string.from(slot.root), style: Path)
+    s3.Bucket(
+        endpoint: string.from(slot.endpoint),
+        aws_region: string.from(slot.aws_region),
+        bucket: string.from(slot.bucket),
+        prefix: string.from(slot.root),
+        style: Path,
+    )
 }
 
 pub opaque type DeferredSlotReport {
@@ -611,19 +746,40 @@ pub opaque type DeferredSlotReport {
 }
 
 pub fn defer_slot_report(link: SlotLink, take report: SlotReport) -> DeferredSlotReport {
-    DeferredSlotReport(reports: conn.client(link.reports), bell: conn.client(link.bell),
-        slot: link.slot, report: take report)
+    DeferredSlotReport(
+        reports: conn.client(link.reports),
+        bell: conn.client(link.bell),
+        slot: link.slot,
+        report: take report,
+    )
 }
 
-pub fn defer_slot_head(link: SlotLink, store: types.StoreKey, attach: Option[format.Attach],
-    obs_seq: u64) -> DeferredSlotReport {
-    defer_slot_report(link, ReportHead(link.slot, store.hi, store.lo, link.inc, obs_seq,
-        stream_attach_head_ranges(attach, link.sid)))
+pub fn defer_slot_head(
+    link: SlotLink,
+    store: types.StoreKey,
+    attach: Option[format.Attach],
+    obs_seq: u64,
+) -> DeferredSlotReport {
+    defer_slot_report(
+        link,
+        ReportHead(
+            link.slot,
+            store.hi,
+            store.lo,
+            link.inc,
+            obs_seq,
+            stream_attach_head_ranges(attach, link.sid),
+        ),
+    )
 }
 
 pub fn deliver_slot_report(take deferred: DeferredSlotReport) {
-    let DeferredSlotReport(reports: take reports, bell: take bell, slot, report: take report) =
-        take deferred
+    let DeferredSlotReport(
+        reports: take reports,
+        bell: take bell,
+        slot,
+        report: take report,
+    ) = take deferred
     let _ = conn.try_send(reports, take report)
     let _ = conn.try_send(bell, slot)
 }

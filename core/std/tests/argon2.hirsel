@@ -25,52 +25,87 @@ fn phc_case(password: Bytes, m: u32, t: u32, p: u32, expected: String) -> bool {
 // test-limit: 68157440
 // expect: run ar2_libargon2_1() = true
 fn ar2_libargon2_1() -> bool {
-    phc_case(b"password", 65536, 2, 1,
-        "$argon2id$v=19$m=65536,t=2,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc")
+    phc_case(
+        b"password",
+        65536,
+        2,
+        1,
+        "$argon2id$v=19$m=65536,t=2,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc",
+    )
 }
 
 // test-native-only: budget: AR2 runs the larger libargon2 costs on native engines.
 // test-limit: 269484032
 // expect: run ar2_libargon2_2() = true
 fn ar2_libargon2_2() -> bool {
-    phc_case(b"password", 262144, 2, 1,
-        "$argon2id$v=19$m=262144,t=2,p=1$c29tZXNhbHQ$eP4eyR+zqlZX1y5xCFTkw9m5GYx0L5YWwvCFvtlbLow")
+    phc_case(
+        b"password",
+        262144,
+        2,
+        1,
+        "$argon2id$v=19$m=262144,t=2,p=1$c29tZXNhbHQ$eP4eyR+zqlZX1y5xCFTkw9m5GYx0L5YWwvCFvtlbLow",
+    )
 }
 
 // expect: run ar2_libargon2_3() = true
 fn ar2_libargon2_3() -> bool {
-    phc_case(b"password", 256, 2, 1,
-        "$argon2id$v=19$m=256,t=2,p=1$c29tZXNhbHQ$nf65EOgLrQMR/uIPnA4rEsF5h7TKyQwu9U1bMCHGi/4")
+    phc_case(
+        b"password",
+        256,
+        2,
+        1,
+        "$argon2id$v=19$m=256,t=2,p=1$c29tZXNhbHQ$nf65EOgLrQMR/uIPnA4rEsF5h7TKyQwu9U1bMCHGi/4",
+    )
 }
 
 // expect: run ar2_libargon2_4() = true
 fn ar2_libargon2_4() -> bool {
-    phc_case(b"password", 256, 2, 2,
-        "$argon2id$v=19$m=256,t=2,p=2$c29tZXNhbHQ$bQk8UB/VmZZF4Oo79iDXuL5/0ttZwg2f/5U52iv1cDc")
+    phc_case(
+        b"password",
+        256,
+        2,
+        2,
+        "$argon2id$v=19$m=256,t=2,p=2$c29tZXNhbHQ$bQk8UB/VmZZF4Oo79iDXuL5/0ttZwg2f/5U52iv1cDc",
+    )
 }
 
 // test-native-only: budget: AR2 runs the larger libargon2 costs on native engines.
 // test-limit: 68157440
 // expect: run ar2_libargon2_5() = true
 fn ar2_libargon2_5() -> bool {
-    phc_case(b"password", 65536, 1, 1,
-        "$argon2id$v=19$m=65536,t=1,p=1$c29tZXNhbHQ$9qWtwbpyPd3vm1rB1GThgPzZ3/ydHL92zKL+15XZypg")
+    phc_case(
+        b"password",
+        65536,
+        1,
+        1,
+        "$argon2id$v=19$m=65536,t=1,p=1$c29tZXNhbHQ$9qWtwbpyPd3vm1rB1GThgPzZ3/ydHL92zKL+15XZypg",
+    )
 }
 
 // test-native-only: budget: AR2 runs the larger libargon2 costs on native engines.
 // test-limit: 68157440
 // expect: run ar2_libargon2_6() = true
 fn ar2_libargon2_6() -> bool {
-    phc_case(b"password", 65536, 4, 1,
-        "$argon2id$v=19$m=65536,t=4,p=1$c29tZXNhbHQ$kCXUjmjvc5XMqQedpMTsOv+zyJEf5PhtGiUghW9jFyw")
+    phc_case(
+        b"password",
+        65536,
+        4,
+        1,
+        "$argon2id$v=19$m=65536,t=4,p=1$c29tZXNhbHQ$kCXUjmjvc5XMqQedpMTsOv+zyJEf5PhtGiUghW9jFyw",
+    )
 }
 
 // test-native-only: budget: AR2 runs the larger libargon2 costs on native engines.
 // test-limit: 68157440
 // expect: run ar2_libargon2_7() = true
 fn ar2_libargon2_7() -> bool {
-    phc_case(b"differentpassword", 65536, 2, 1,
-        "$argon2id$v=19$m=65536,t=2,p=1$c29tZXNhbHQ$C4TWUs9rDEvq7w3+J4umqA32aWKB1+DSiRuBfYxFj94")
+    phc_case(
+        b"differentpassword",
+        65536,
+        2,
+        1,
+        "$argon2id$v=19$m=65536,t=2,p=1$c29tZXNhbHQ$C4TWUs9rDEvq7w3+J4umqA32aWKB1+DSiRuBfYxFj94",
+    )
 }
 
 fn block_steps(memory_kib: u32) -> bool {
@@ -117,19 +152,28 @@ fn malformed(phc: Bytes) -> bool {
 // expect: run ar6_phc_strictness() = true
 fn ar6_phc_strictness() -> bool {
     malformed(
-        b"$argon2i$v=19$m=65536,t=2,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc") &&
-        malformed(
-        b"$argon2id$v=16$m=65536,t=2,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc") &&
-        malformed(
-        b"$argon2id$m=65536,t=2,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc") &&
-        malformed(
-        b"$argon2id$v=19$t=2,m=65536,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc") &&
-        malformed(
-        b"$argon2id$v=19$m=065536,t=2,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc") &&
-        malformed(
-        b"$argon2id$v=19$m=65536,t=2,p=1$c29tZXNhbHQ=$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc") &&
-        malformed(
-        b"$argon2id$v=19$m=65536,t=2,p=1,keyid=AAAA$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc") &&
-        malformed(b"$argon2id$v=19$m=65536,t=2,p=1$c29tZXNhbHQ$AAAA") && malformed(
-        b"$argon2id$v=19$m=65536,t=2,p=1$c29tZXNhbHR$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc")
+        b"$argon2i$v=19$m=65536,t=2,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc",
+    )
+        && malformed(
+            b"$argon2id$v=16$m=65536,t=2,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc",
+        )
+        && malformed(
+            b"$argon2id$m=65536,t=2,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc",
+        )
+        && malformed(
+            b"$argon2id$v=19$t=2,m=65536,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc",
+        )
+        && malformed(
+            b"$argon2id$v=19$m=065536,t=2,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc",
+        )
+        && malformed(
+            b"$argon2id$v=19$m=65536,t=2,p=1$c29tZXNhbHQ=$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc",
+        )
+        && malformed(
+            b"$argon2id$v=19$m=65536,t=2,p=1,keyid=AAAA$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc",
+        )
+        && malformed(b"$argon2id$v=19$m=65536,t=2,p=1$c29tZXNhbHQ$AAAA")
+        && malformed(
+            b"$argon2id$v=19$m=65536,t=2,p=1$c29tZXNhbHR$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc",
+        )
 }

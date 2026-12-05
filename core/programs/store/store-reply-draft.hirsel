@@ -35,38 +35,75 @@ fn serve_after(take result: Result[(), Error]) -> Result[(), ServeError] {
     }
 }
 
-fn save_reply(mut tx: Tx, complete: Completion, output: Bytes, credit: Option[format.KeyedCredit],
-    streams_max: u64) -> Result[(), Error] {
+fn save_reply(
+    mut tx: Tx,
+    complete: Completion,
+    output: Bytes,
+    credit: Option[format.KeyedCredit],
+    streams_max: u64,
+) -> Result[(), Error] {
     if let Some(keyed) = complete.keyed {
         let Some(remaining) = credit else {
             fail("store: keyed completion must apply its terminal credit")
         }
-        return stage_claim_reply(mut tx, complete.stream, complete.request,
-            keyed.policy.retention_ms, complete.reply_max, output, remaining)
+        return stage_claim_reply(
+            mut tx,
+            complete.stream,
+            complete.request,
+            keyed.policy.retention_ms,
+            complete.reply_max,
+            output,
+            remaining,
+        )
     }
     if let Some(insert) = view complete.insert {
-        failure_result_from_rep(txn.write_reserved_stream_changes(mut tx.inner, insert,
-            streams_max))?
+        failure_result_from_rep(txn.write_reserved_stream_changes(
+            mut tx.inner,
+            insert,
+            streams_max,
+        ))?
     }
-    failure_result_from_rep(txn.stage_reply(mut tx.inner, complete.stream, complete.p,
-        complete.request.b, complete.entry, complete.reply_max, output))
+    failure_result_from_rep(txn.stage_reply(
+        mut tx.inner,
+        complete.stream,
+        complete.p,
+        complete.request.b,
+        complete.entry,
+        complete.reply_max,
+        output,
+    ))
 }
 
-fn stage_reply(mut draft: BodyDraft, writes: WriteIndexes, complete: Completion, reply_max: u64,
-    credit: Option[format.KeyedCredit], streams_max: u64, body: scoped[view] fn(mut BodyDraft,
-    WriteIndexes) -> Result[Bytes, Bytes]) -> Result[Bytes, ServeReply] {
+fn stage_reply(
+    mut draft: BodyDraft,
+    writes: WriteIndexes,
+    complete: Completion,
+    reply_max: u64,
+    credit: Option[format.KeyedCredit],
+    streams_max: u64,
+    body: scoped[view] fn(mut BodyDraft, WriteIndexes) -> Result[Bytes, Bytes],
+) -> Result[Bytes, ServeReply] {
     let returned: core.Cell[Option[Result[Bytes, Bytes]]] = cell.new(Some(body(mut draft, writes)))
-    apply_body(mut draft, writes, scoped fn(mut tx: Tx) -> Result[Bytes, ServeReply] {
-        let Some(take answer) = cell.replace(returned, None) else {
-            fail("store: a staged reply is saved once")
-        }
-        save_staged_reply(mut tx, complete, reply_max, credit, streams_max, take answer)
-    })
+    apply_body(
+        mut draft,
+        writes,
+        scoped fn(mut tx: Tx) -> Result[Bytes, ServeReply] {
+            let Some(take answer) = cell.replace(returned, None) else {
+                fail("store: a staged reply is saved once")
+            }
+            save_staged_reply(mut tx, complete, reply_max, credit, streams_max, take answer)
+        },
+    )
 }
 
-fn save_staged_reply(mut tx: Tx, complete: Completion, reply_max: u64, credit: Option[
-    format.KeyedCredit], streams_max: u64, take returned: Result[Bytes, Bytes]) -> Result[Bytes,
-    ServeReply] {
+fn save_staged_reply(
+    mut tx: Tx,
+    complete: Completion,
+    reply_max: u64,
+    credit: Option[format.KeyedCredit],
+    streams_max: u64,
+    take returned: Result[Bytes, Bytes],
+) -> Result[Bytes, ServeReply] {
     match txn.take_tx_refusal(mut tx.inner) {
         Some(Memory(problem)) => return Error(BodyStop(OutOfBytes(problem))),
         Some(Reply(problem)) => return Error(BodyStop(ReplyMax(problem))),
@@ -84,8 +121,10 @@ fn save_staged_reply(mut tx: Tx, complete: Completion, reply_max: u64, credit: O
         Error(take payload) => (false, take payload),
     }
     if list.len(output) > reply_max {
-        return Error(BodyStop(ReplyMax(Capacity(requested: list.len(output),
-            available: reply_max))))
+        return Error(BodyStop(ReplyMax(Capacity(
+            requested: list.len(output),
+            available: reply_max,
+        ))))
     }
     match save_reply(mut tx, complete, output, credit, streams_max) {
         Ok(()) => (),

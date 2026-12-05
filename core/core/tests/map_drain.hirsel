@@ -1,25 +1,27 @@
 // test-of: core.map
 // test-reason: private slot state is required to prove moved entries are not cleaned twice
 fn drain_word(i: u64) -> String {
-    string.from(match i {
-        0 => "a",
-        1 => "b",
-        2 => "c",
-        3 => "d",
-        4 => "e",
-        5 => "f",
-        6 => "g",
-        7 => "h",
-        8 => "i",
-        9 => "j",
-        10 => "k",
-        11 => "l",
-        12 => "m",
-        13 => "n",
-        14 => "o",
-        15 => "p",
-        _ => "q"
-    })
+    string.from(
+        match i {
+            0 => "a",
+            1 => "b",
+            2 => "c",
+            3 => "d",
+            4 => "e",
+            5 => "f",
+            6 => "g",
+            7 => "h",
+            8 => "i",
+            9 => "j",
+            10 => "k",
+            11 => "l",
+            12 => "m",
+            13 => "n",
+            14 => "o",
+            15 => "p",
+            _ => "q"
+        },
+    )
 }
 
 // Removing eight entries and filling the table forces compact before key16.
@@ -139,15 +141,22 @@ fn update_or_insert_once() -> bool {
 // Capacity, never the callback's Unwrap.
 // expect: run update_or_insert_refused() = true
 fn update_or_insert_refused() -> bool {
-    match refusal(isolate(fn() -> Result[(), Capacity] {
-        bound bytes 0 {
-            let mut m: Map[String, String] = map.new()
-            map.update_or_insert(mut m, "key", "value", scoped fn(mut value: String) {
-                let none: Option[u64] = None
-                let _ = option.unwrap(none)
-            })
-        }
-    })) {
+    match refusal(isolate(
+        fn() -> Result[(), Capacity] {
+            bound bytes 0 {
+                let mut m: Map[String, String] = map.new()
+                map.update_or_insert(
+                    mut m,
+                    "key",
+                    "value",
+                    scoped fn(mut value: String) {
+                        let none: Option[u64] = None
+                        let _ = option.unwrap(none)
+                    },
+                )
+            }
+        },
+    )) {
         Some(c) => c.available == 0,
         None => false,
     }

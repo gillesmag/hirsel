@@ -45,8 +45,13 @@ fn render(take job: Job) -> Bytes {
     take block
 }
 
-pub fn main(tasks: Tasks, out: Stdout, err: Stderr, clock: Clock, argv: Args) -> Result[(),
-    Exit] waits {
+pub fn main(
+    tasks: Tasks,
+    out: Stdout,
+    err: Stderr,
+    clock: Clock,
+    argv: Args,
+) -> Result[(), Exit] waits {
     let Some(number) = args.get(argv, 0) else {
         return Error(Exit(status: 2))
     }
@@ -59,8 +64,11 @@ pub fn main(tasks: Tasks, out: Stdout, err: Stderr, clock: Clock, argv: Args) ->
     let start = host.mono_ns(clock)
     for index in 0 .. BLOCKS {
         let block = BLOCKS - index - 1
-        let job = Job(width: width, start: block * width / BLOCKS, end: (block + 1) * width /
-            BLOCKS)
+        let job = Job(
+            width: width,
+            start: block * width / BLOCKS,
+            end: (block + 1) * width / BLOCKS,
+        )
         let h = task.spawn(tasks, bytes 1048576, job, render)
         list.push(mut jobs, take h)
     }

@@ -63,35 +63,67 @@ pub opaque type ObjectWorkerOpen {
     weak: Option[WeakWriterOpen]
 }
 
-pub fn prepare_worker(tasks: Tasks, c: Clock, group_room: u64, group_commits: u64,
-    head_poll_ms: u64, slot: Option[View[host_stream.ServiceSlotHandle]], sim: Option[(View[List[
-    String]], View[Sender[LevelCommand]])]) -> Result[(ObjectWorkerOpen, Option[
-    host_stream.SlotLink]), types.Failure] waits {
-    let (take channels, (take start, take starting), take health_state, (take health_tx,
-        take health_rx), (take idle_send, take idle_receive)) = manifest.disk_allocation(
-        scoped fn() -> Result[(JournalChannels, (Sender[ObjectJournalStart], Receiver[
-        ObjectJournalStart]), Latest[status.Health], (Sender[()], Receiver[()]), (Sender[()],
-        Receiver[()])), types.Failure] {
-        let startup: (Sender[ObjectJournalStart], Receiver[ObjectJournalStart]) = channel.new(1)
-        let initial_health: status.Health = Ok(0)
-        let live_health = latest.new(arc.new(take initial_health))
-        let signal: (Sender[()], Receiver[()]) = channel.new(1)
-        let idle: (Sender[()], Receiver[()]) = channel.new(1)
-        Ok((journal_channels(group_commits), take startup, take live_health, take signal,
-            take idle))
-    })?
-    let reclaims_state = manifest.disk_allocation(scoped fn() -> Result[Latest[ReclaimFailures],
-        types.Failure] {
-        Ok(latest.new(arc.new(ReclaimFailures(count: 0, pending: false))))
-    })?
-    let archive_observed_state = manifest.disk_allocation(scoped fn() -> Result[Latest[
-        ArchiveObservedState], types.Failure] {
-        Ok(latest.new(arc.new(empty_archive_observed())))
-    })?
-    let JournalChannels(frames: take frames, queued: take queued, acks: take journal_acks,
-        received: take journal_received, written_send: take written_send,
-        written_receive: take written_receive, synced_send: take synced_send,
-        synced_receive: take synced_receive, ..) = take channels
+pub fn prepare_worker(
+    tasks: Tasks,
+    c: Clock,
+    group_room: u64,
+    group_commits: u64,
+    head_poll_ms: u64,
+    slot: Option[View[host_stream.ServiceSlotHandle]],
+    sim: Option[(View[List[String]], View[Sender[LevelCommand]])],
+) -> Result[(ObjectWorkerOpen, Option[host_stream.SlotLink]), types.Failure] waits {
+    let (
+        take channels,
+        (take start, take starting),
+        take health_state,
+        (take health_tx, take health_rx),
+        (take idle_send, take idle_receive),
+    ) = manifest.disk_allocation(
+        scoped fn() -> Result[
+            (
+                JournalChannels,
+                (Sender[ObjectJournalStart], Receiver[ObjectJournalStart]),
+                Latest[status.Health],
+                (Sender[()], Receiver[()]),
+                (Sender[()], Receiver[()]),
+            ),
+            types.Failure,
+        ] {
+            let startup: (Sender[ObjectJournalStart], Receiver[ObjectJournalStart]) = channel.new(1)
+            let initial_health: status.Health = Ok(0)
+            let live_health = latest.new(arc.new(take initial_health))
+            let signal: (Sender[()], Receiver[()]) = channel.new(1)
+            let idle: (Sender[()], Receiver[()]) = channel.new(1)
+            Ok((
+                journal_channels(group_commits),
+                take startup,
+                take live_health,
+                take signal,
+                take idle,
+            ))
+        },
+    )?
+    let reclaims_state = manifest.disk_allocation(
+        scoped fn() -> Result[Latest[ReclaimFailures], types.Failure] {
+            Ok(latest.new(arc.new(ReclaimFailures(count: 0, pending: false))))
+        },
+    )?
+    let archive_observed_state = manifest.disk_allocation(
+        scoped fn() -> Result[Latest[ArchiveObservedState], types.Failure] {
+            Ok(latest.new(arc.new(empty_archive_observed())))
+        },
+    )?
+    let JournalChannels(
+        frames: take frames,
+        queued: take queued,
+        acks: take journal_acks,
+        received: take journal_received,
+        written_send: take written_send,
+        written_receive: take written_receive,
+        synced_send: take synced_send,
+        synced_receive: take synced_receive,
+        ..,
+    ) = take channels
     let idle_ns = int.saturating_mul(head_poll_ms, 1000000)
     let link = match slot {
         Some(handle) => Some(host_stream.slot_link(handle)?),
@@ -105,10 +137,18 @@ pub fn prepare_worker(tasks: Tasks, c: Clock, group_room: u64, group_commits: u6
     // stands in for it (§12.11.13). Instead its timer slot holds the reply
     // relay task started once open finishes.
     let timer = if !attached {
-        let timer_input = JournalIdleTimer(clock: c, requests: take idle_receive,
-            journal: channel.sender(frames), interval_ns: idle_ns)
-        match task.try_spawn(tasks, bytes OBJECT_TIMER_GRANT, take timer_input,
-            journal_idle_timer) {
+        let timer_input = JournalIdleTimer(
+            clock: c,
+            requests: take idle_receive,
+            journal: channel.sender(frames),
+            interval_ns: idle_ns,
+        )
+        match task.try_spawn(
+            tasks,
+            bytes OBJECT_TIMER_GRANT,
+            take timer_input,
+            journal_idle_timer,
+        ) {
             Ok(take running) => Some(take running),
             Error((problem, _)) => return Error(Full(Allocation(problem))),
         }
@@ -124,53 +164,102 @@ pub fn prepare_worker(tasks: Tasks, c: Clock, group_room: u64, group_commits: u6
         Some((names, commands)) if list.len(names) != 0 => Some(weak_publisher(commands, names)?),
         _ => None,
     }
-    let actor = ObjectJournalTask(ready: take starting, receive: take queued,
-        acks: take journal_acks, notices: channel.sender(written_send), synced: take synced_send,
-        group_bytes: group_room, group_commits: group_commits, idle: take idle_requests,
-        health_signal: Some(
-        ObjectHealthSignal(value: latest.handle(health_state), terminal: channel.sender(
-        health_tx))), reclaims: Some(latest.handle(reclaims_state)),
-        archive_observed: Some(latest.handle(archive_observed_state)), clock: Some(c))
+    let actor = ObjectJournalTask(
+        ready: take starting,
+        receive: take queued,
+        acks: take journal_acks,
+        notices: channel.sender(written_send),
+        synced: take synced_send,
+        group_bytes: group_room,
+        group_commits: group_commits,
+        idle: take idle_requests,
+        health_signal: Some(ObjectHealthSignal(
+            value: latest.handle(health_state),
+            terminal: channel.sender(health_tx),
+        )),
+        reclaims: Some(latest.handle(reclaims_state)),
+        archive_observed: Some(latest.handle(archive_observed_state)),
+        clock: Some(c),
+    )
     let worker_room = object_writer_journal_room(group_room)
     let work = match task.try_spawn(tasks, bytes worker_room, take actor, object_journal_worker) {
         Ok(take running) => take running,
         Error((problem, _)) => return Error(Full(Allocation(problem))),
     }
-    Ok((ObjectWorkerOpen(start: take start, frames: take frames,
-        journal_received: take journal_received, written_send: take written_send,
-        written_receive: take written_receive, synced_receive: take synced_receive,
-        health_state: take health_state, reclaims_state: take reclaims_state,
-        archive_observed_state: take archive_observed_state, health_tx: take health_tx,
-        health_rx: take health_rx, timer: take timer, work: take work, weak: take weak), take link))
+    Ok((
+        ObjectWorkerOpen(
+            start: take start,
+            frames: take frames,
+            journal_received: take journal_received,
+            written_send: take written_send,
+            written_receive: take written_receive,
+            synced_receive: take synced_receive,
+            health_state: take health_state,
+            reclaims_state: take reclaims_state,
+            archive_observed_state: take archive_observed_state,
+            health_tx: take health_tx,
+            health_rx: take health_rx,
+            timer: take timer,
+            work: take work,
+            weak: take weak,
+        ),
+        take link,
+    ))
 }
 
-pub fn start_slot_relay(mut worker: ObjectWorkerOpen, tasks: Tasks, take answers: Inbox[
-    journal.SlotAck]) -> Result[(), types.Failure] {
+pub fn start_slot_relay(
+    mut worker: ObjectWorkerOpen,
+    tasks: Tasks,
+    take answers: Inbox[journal.SlotAck],
+) -> Result[(), types.Failure] {
     let relay_input = SlotRelayInput(answers: take answers, journal: channel.sender(worker.frames))
-    let timer = task.try_spawn(tasks, bytes OBJECT_TIMER_GRANT, take relay_input, slot_relay) ?=> |(
-        problem, _)| Full(Allocation(problem))
+    let timer = task.try_spawn(tasks, bytes OBJECT_TIMER_GRANT, take relay_input, slot_relay)
+        ?=> |(problem, _)| Full(Allocation(problem))
     worker.timer = Some(take timer)
     Ok(())
 }
 
-pub fn stage_worker(take opening: ObjectWorkerOpen, take requests: s3.Requests,
-    take workers: Option[s3.Workers], take src_bucket: s3.Bucket,
-    take register: history.HistoryRegister, take metadata: Bytes,
-    take workspace: history.HistoryBuffers, op_ms: u64, sweep: manifest.SweepCursor,
-    generation: u64, uncovered: u64, next_pack: u64, take names_in_order: List[String],
-    take locator: history.HistoryLocator, cache: Option[pager.ObjectsCache], take link: Option[
-    host_stream.SlotLink]) -> (ObjectWriterState, bool, Sender[ObjectJournalStart],
-    ObjectJournalStart) {
-    let ObjectWorkerOpen(start: take start, frames: take frames,
-        journal_received: take journal_received, written_send: take written_send,
-        written_receive: take written_receive, synced_receive: take synced_receive,
-        health_state: take health_state, reclaims_state: take reclaims_state,
-        archive_observed_state: take archive_observed_state, health_tx: take health_tx,
-        health_rx: take health_rx, timer: take timer, work: take work, weak: take weak) =
-        take opening
+pub fn stage_worker(
+    take opening: ObjectWorkerOpen,
+    take requests: s3.Requests,
+    take workers: Option[s3.Workers],
+    take src_bucket: s3.Bucket,
+    take register: history.HistoryRegister,
+    take metadata: Bytes,
+    take workspace: history.HistoryBuffers,
+    op_ms: u64,
+    sweep: manifest.SweepCursor,
+    generation: u64,
+    uncovered: u64,
+    next_pack: u64,
+    take names_in_order: List[String],
+    take locator: history.HistoryLocator,
+    cache: Option[pager.ObjectsCache],
+    take link: Option[host_stream.SlotLink],
+) -> (ObjectWriterState, bool, Sender[ObjectJournalStart], ObjectJournalStart) {
+    let ObjectWorkerOpen(
+        start: take start,
+        frames: take frames,
+        journal_received: take journal_received,
+        written_send: take written_send,
+        written_receive: take written_receive,
+        synced_receive: take synced_receive,
+        health_state: take health_state,
+        reclaims_state: take reclaims_state,
+        archive_observed_state: take archive_observed_state,
+        health_tx: take health_tx,
+        health_rx: take health_rx,
+        timer: take timer,
+        work: take work,
+        weak: take weak,
+    ) = take opening
     let head = history.register_head(register)
-    let (attached, attached_sid, has_sealed, force_open_cut) = match history.register_attach(
-        register) {
+    let (
+        attached,
+        attached_sid,
+        has_sealed,
+        force_open_cut,
+    ) = match history.register_attach(register) {
         Some(a) => {
             let live_missing = match a.live {
                 None => true,
@@ -196,37 +285,78 @@ pub fn stage_worker(take opening: ObjectWorkerOpen, take requests: s3.Requests,
         None => (false, None, false, false),
     }
     let (take publisher, take waiters) = match take weak {
-        Some(WeakWriterOpen(publisher: take publisher, waiters: take waiters)) => (Some(
-            take publisher), Some(take waiters)),
+        Some(
+            WeakWriterOpen(publisher: take publisher, waiters: take waiters),
+        ) => (Some(take publisher), Some(take waiters)),
         None => (None, None),
     }
-    let startup = ObjectJournalStart(requests: take requests, register: take register,
-        authority: take metadata, buffers: take workspace, op_ms, failed_polls: 0, sweep,
-        issued_generation: generation, next_pack, export_lease: None, reclaim: None,
-        weak: take publisher, stream: take link, archive_reclaim: None)
-    let object = ObjectWriterState(workers: take workers, source_bucket: take src_bucket,
-        health: take health_state, reclaims: take reclaims_state,
-        archive_observed: take archive_observed_state, unhealthy: Some(take health_rx),
-        export_lifetime: None, watch: None, terminal: take health_tx, locator: take locator,
-        levels: take names_in_order, weak: take waiters, pair: head.pair,
-        authority_kind: head.authority_kind, origin: head.origin, recovered: head.checkpoint,
-        installed_checkpoint: head.checkpoint, entries: head.entry.seq - head.checkpoint.seq,
-        failed: None, stream: attached_sid, attached, has_sealed, drop_attach_on_cut: false, cache,
-        head_entry_seq: head.entry.seq, draft_offset: 72, journal: take frames,
-        acks: take journal_received, accounting: journal.queue_accounting(uncovered),
-        written: take written_receive, written_send: take written_send,
-        synced: Some(take synced_receive), writer: take work, timer: take timer)
+    let startup = ObjectJournalStart(
+        requests: take requests,
+        register: take register,
+        authority: take metadata,
+        buffers: take workspace,
+        op_ms,
+        failed_polls: 0,
+        sweep,
+        issued_generation: generation,
+        next_pack,
+        export_lease: None,
+        reclaim: None,
+        weak: take publisher,
+        stream: take link,
+        archive_reclaim: None,
+    )
+    let object = ObjectWriterState(
+        workers: take workers,
+        source_bucket: take src_bucket,
+        health: take health_state,
+        reclaims: take reclaims_state,
+        archive_observed: take archive_observed_state,
+        unhealthy: Some(take health_rx),
+        export_lifetime: None,
+        watch: None,
+        terminal: take health_tx,
+        locator: take locator,
+        levels: take names_in_order,
+        weak: take waiters,
+        pair: head.pair,
+        authority_kind: head.authority_kind,
+        origin: head.origin,
+        recovered: head.checkpoint,
+        installed_checkpoint: head.checkpoint,
+        entries: head.entry.seq - head.checkpoint.seq,
+        failed: None,
+        stream: attached_sid,
+        attached,
+        has_sealed,
+        drop_attach_on_cut: false,
+        cache,
+        head_entry_seq: head.entry.seq,
+        draft_offset: 72,
+        journal: take frames,
+        acks: take journal_received,
+        accounting: journal.queue_accounting(uncovered),
+        written: take written_receive,
+        written_send: take written_send,
+        synced: Some(take synced_receive),
+        writer: take work,
+        timer: take timer,
+    )
     (take object, force_open_cut, take start, take startup)
 }
 
-pub fn refused_open_client(mut writer: ObjectWriterState, take initial: ObjectJournalStart) ->
-    s3.Client {
+pub fn refused_open_client(
+    mut writer: ObjectWriterState,
+    take initial: ObjectJournalStart,
+) -> s3.Client {
     let ObjectJournalStart(requests: take requests, ..) = take initial
     s3.attach(take requests, replace(mut writer.workers, None))
 }
 
-pub fn return_object_journal(take lane: ObjectJournalSession, resume: Sender[ObjectJournalStart]) ->
-    Result[(), types.Failure] waits {
+pub fn return_object_journal(
+    take lane: ObjectJournalSession,
+    resume: Sender[ObjectJournalStart],
+) -> Result[(), types.Failure] waits {
     let return_io = object_journal_pause(take lane)
     if let Error(_) = channel.send(resume, take return_io) {
         return Error(Io(Closed))
@@ -260,8 +390,10 @@ pub fn queue_accounting(writer: ObjectWriterState) -> View[journal.QueueAccounti
     view writer.accounting
 }
 
-pub fn edit_accounting[R](mut writer: ObjectWriterState, edit: scoped fn(
-    mut journal.QueueAccounting) -> R) -> R {
+pub fn edit_accounting[R](
+    mut writer: ObjectWriterState,
+    edit: scoped fn(mut journal.QueueAccounting) -> R,
+) -> R {
     edit(mut writer.accounting)
 }
 
@@ -269,8 +401,9 @@ pub fn write_notices(writer: ObjectWriterState) -> View[Receiver[journal.WriteNo
     view writer.written
 }
 
-pub fn write_notice_sender(writer: ObjectWriterState) -> View[Sender[
-    journal.WriteNotice]] in writer {
+pub fn write_notice_sender(
+    writer: ObjectWriterState,
+) -> View[Sender[journal.WriteNotice]] in writer {
     view writer.written_send
 }
 
@@ -327,9 +460,12 @@ pub fn source_bucket(writer: ObjectWriterState) -> View[s3.Bucket] in writer {
 
 pub fn archive_observed(writer: ObjectWriterState) -> ArchiveObservedState {
     let current = latest.read(writer.archive_observed)
-    ArchiveObservedState(settled_through: current.settled_through,
-        acked_unsettled: current.acked_unsettled, observed_ns: current.observed_ns,
-        known: current.known)
+    ArchiveObservedState(
+        settled_through: current.settled_through,
+        acked_unsettled: current.acked_unsettled,
+        observed_ns: current.observed_ns,
+        known: current.known,
+    )
 }
 
 // Hands the journal worker the pager's pending answer to PagerWarm. A full
@@ -338,15 +474,23 @@ pub fn send_warm_hint(writer: ObjectWriterState, take body: Receiver[Option[Byte
     let _ = channel.try_send(writer.journal, WarmHint(take body))
 }
 
-pub fn send_archive_reclaim(writer: ObjectWriterState, take cfg: Option[
-    ObjectArchiveReclaimConfig]) waits {
+pub fn send_archive_reclaim(
+    writer: ObjectWriterState,
+    take cfg: Option[ObjectArchiveReclaimConfig],
+) waits {
     let _ = channel.send(writer.journal, SetArchiveReclaim(take cfg))
 }
 
-pub fn request_archive_settle_now(writer: ObjectWriterState) -> Result[ArchiveObservedState,
-    types.Failure] waits {
-    let (reply_tx, reply_rx): (Sender[Result[ArchiveObservedState, types.Failure]], Receiver[Result[
-        ArchiveObservedState, types.Failure]]) = channel.new(1)
+pub fn request_archive_settle_now(
+    writer: ObjectWriterState,
+) -> Result[ArchiveObservedState, types.Failure] waits {
+    let (
+        reply_tx,
+        reply_rx,
+    ): (
+        Sender[Result[ArchiveObservedState, types.Failure]],
+        Receiver[Result[ArchiveObservedState, types.Failure]],
+    ) = channel.new(1)
     if let Error(_) = channel.send(writer.journal, ArchiveSettleNow(take reply_tx)) {
         return Error(Io(Closed))
     }
@@ -356,8 +500,12 @@ pub fn request_archive_settle_now(writer: ObjectWriterState) -> Result[ArchiveOb
     }
 }
 
-pub fn watch_unhealthy[M: send](mut writer: ObjectWriterState, tasks: Tasks,
-    take destination: Sender[M], take message: M) -> Result[(), types.Failure] {
+pub fn watch_unhealthy[M: send](
+    mut writer: ObjectWriterState,
+    tasks: Tasks,
+    take destination: Sender[M],
+    take message: M,
+) -> Result[(), types.Failure] {
     let Some(take ready) = replace(mut writer.unhealthy, None) else {
         return Error(Held)
     }
@@ -443,16 +591,33 @@ pub fn install_cut(mut writer: ObjectWriterState, take cut: PublishedCut) {
     writer.draft_offset = 72
 }
 
-pub fn close_worker(take state: ObjectWriterState, take prior: Option[types.Failure]) -> Result[(),
-    types.Failure] waits {
+pub fn close_worker(
+    take state: ObjectWriterState,
+    take prior: Option[types.Failure],
+) -> Result[(), types.Failure] waits {
     let mut failure = take prior
-    let ObjectWriterState(workers: take workers, health: take live_health,
-        reclaims: take live_reclaims, archive_observed: take live_archive_obs,
-        unhealthy: take unhealthy, export_lifetime: take export_lifetime, locator: take locator,
-        levels: take level_names, weak: take waiters, failed: take failed_state,
-        terminal: take terminal, watch: take watch, journal: take frames,
-        acks: take acknowledgements, writer: take writer, timer: take timer, written: take notices,
-        written_send: take notice_to, accounting: take accounting, ..) = take state
+    let ObjectWriterState(
+        workers: take workers,
+        health: take live_health,
+        reclaims: take live_reclaims,
+        archive_observed: take live_archive_obs,
+        unhealthy: take unhealthy,
+        export_lifetime: take export_lifetime,
+        locator: take locator,
+        levels: take level_names,
+        weak: take waiters,
+        failed: take failed_state,
+        terminal: take terminal,
+        watch: take watch,
+        journal: take frames,
+        acks: take acknowledgements,
+        writer: take writer,
+        timer: take timer,
+        written: take notices,
+        written_send: take notice_to,
+        accounting: take accounting,
+        ..,
+    ) = take state
     if let Some(take running) = take timer {
         let mut t = take running
         task.cancel(mut t)
@@ -487,9 +652,18 @@ pub fn close_worker(take state: ObjectWriterState, take prior: Option[types.Fail
     let _ = take notices
     let _ = take notice_to
     // The transport and export lease remain live while the journal drains.
-    let _ = (take workers, take live_health, take live_reclaims, take live_archive_obs,
-        take unhealthy, take export_lifetime, take locator, take level_names, take waiters,
-        take failed_state)
+    let _ = (
+        take workers,
+        take live_health,
+        take live_reclaims,
+        take live_archive_obs,
+        take unhealthy,
+        take export_lifetime,
+        take locator,
+        take level_names,
+        take waiters,
+        take failed_state,
+    )
     let _ = take terminal
     if let Some(take live_watch) = take watch {
         let _ = task.join(take live_watch)

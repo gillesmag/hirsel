@@ -37,10 +37,10 @@ fn make(width: u64, height: u64, mut g: helper.Lcg) -> Result[Maze, helper.Error
     for y in 0 .. h {
         let mut row: List[Cell] = list.with_capacity(w)
         for x in 0 .. w {
-            let mut neighbors: Inline[(u64, u64), 4] =[(0u64, 0u64); 4]
+            let mut neighbors: Inline[(u64, u64), 4] = [(0u64, 0u64); 4]
             let border = x == 0 || y == 0 || x == w - 1 || y == h - 1
             if !border {
-                neighbors =[(y - 1, x), (y + 1, x), (y, x + 1), (y, x - 1)]
+                neighbors = [(y - 1, x), (y + 1, x), (y, x + 1), (y, x - 1)]
                 for _ in 0u64 .. 4u64 {
                     let i: u64 = int.narrow(helper.next_int(mut g, 4))
                     let j: u64 = int.narrow(helper.next_int(mut g, 4))
@@ -51,11 +51,19 @@ fn make(width: u64, height: u64, mut g: helper.Lcg) -> Result[Maze, helper.Error
                     }
                 }
             }
-            push(mut row, Cell(kind: if border {
-                4
-            } else {
-                0
-            }, neighbors, x, y))?
+            push(
+                mut row,
+                Cell(
+                    kind: if border {
+                        4
+                    } else {
+                        0
+                    },
+                    neighbors,
+                    x,
+                    y,
+                ),
+            )?
         }
         push(mut cells, take row)?
     }
@@ -253,8 +261,12 @@ fn astar(m: Maze) -> Result[List[(u64, u64)], helper.Error] {
     Ok(list.new())
 }
 
-pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: u64) -> Result[u32,
-    helper.Error] {
+pub fn dispatch(
+    config: helper.Settings,
+    name: String,
+    warmup: u64,
+    iterations: u64,
+) -> Result[u32, helper.Error] {
     if name != "Maze::Generator" && name != "Maze::BFS" && name != "Maze::AStar" {
         return Error(UnknownTask)
     }
@@ -297,8 +309,12 @@ pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: 
 }
 
 pub fn main(out: Stdout, d: Dir, argv: Args) -> Result[(), Exit] waits {
-    harness.main(out, d, argv, fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32,
-        helper.Error] {
-        dispatch(c, n, w, i)
-    })
+    harness.main(
+        out,
+        d,
+        argv,
+        fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32, helper.Error] {
+            dispatch(c, n, w, i)
+        },
+    )
 }

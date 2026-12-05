@@ -24,8 +24,12 @@ fn operates(op: StoreOp) -> bool {
     }
 }
 
-fn run_store_op[G: send, H: shareable + inert + send, S: send, A: send](p: PlaceRun[G, H, S, A],
-    take options: store.Opening, n_place: u64, op: StoreOp) -> Result[Ended, StartError] waits {
+fn run_store_op[G: send, H: shareable + inert + send, S: send, A: send](
+    p: PlaceRun[G, H, S, A],
+    take options: store.Opening,
+    n_place: u64,
+    op: StoreOp,
+) -> Result[Ended, StartError] waits {
     match op {
         Serving => Error(Missing("a store operation")),
         DryRun => operate_dry_run(p, take options, n_place),
@@ -57,23 +61,28 @@ fn push_operator_refusal(mut line: String, refusal: OperatorRefusal) {
         UnderfundedWindow(budget, from) => {
             string.push(mut line, "place.call_window.calls and place.call_window.item_bytes")
             if let Some(origin) = from {
-                string.push(mut line,
-                    " for \(origin.place) in \(origin.document) (calls: \(window_setting_source(origin.calls)), item_bytes: \(window_setting_source(origin.item_bytes))")
+                string.push(
+                    mut line, " for \(origin.place) in \(origin.document) (calls: \(window_setting_source(origin.calls)), item_bytes: \(window_setting_source(origin.item_bytes))",
+                )
                 string.push(mut line, ")")
             } else {
                 string.push(mut line, " (Place defaults)")
             }
             string.push(mut line, " cannot fund one call: ")
             push_capacity(mut line, window_budget_capacity(budget))
-            string.push(mut line,
-                " (service job \(budget.service_job), credit returns \(budget.credit_returns), call backing \(budget.call_record)")
+            string.push(
+                mut line, " (service job \(budget.service_job), credit returns \(budget.credit_returns), call backing \(budget.call_record)",
+            )
             string.push(mut line, ", item buffers \(budget.item_buffers))")
         },
     }
 }
 
-fn operate_dry_run[G: send, H: shareable + inert + send, S: send, A: send](p: PlaceRun[G, H, S, A],
-    take options: store.Opening, n_place: u64) -> Result[Ended, StartError] waits {
+fn operate_dry_run[G: send, H: shareable + inert + send, S: send, A: send](
+    p: PlaceRun[G, H, S, A],
+    take options: store.Opening,
+    n_place: u64,
+) -> Result[Ended, StartError] waits {
     let dir = match p.backing.source {
         Disk(d, ..) => d,
         Temp(d, _) => d,
@@ -98,19 +107,23 @@ fn operate_dry_run[G: send, H: shareable + inert + send, S: send, A: send](p: Pl
             text = dry_run_sizes(opening)
             let plan = store.rehearse_evolution(db, p.schema)
             if let Ok(shown) = plan {
-                if list.len(shown.refusals) == 0u64 && option.is_none(shown.failure) && !list.any(
-                    shown.validation, fn(scan: store.ValidationScan) -> bool {
-                    scan.refused != 0u64
-                }) {
+                if list.len(shown.refusals) == 0u64
+                    && option.is_none(shown.failure)
+                    && !list.any(
+                        shown.validation,
+                        fn(scan: store.ValidationScan) -> bool {
+                            scan.refused != 0u64
+                        },
+                    ) {
                     let image = launch_digest() ?=> |_| Open(IdentityUnknown)
                     if list.len(image) != 32u64 {
                         return Error(Open(IdentityUnknown))
                     }
-                    let catalog = store.catalog_snapshot(db, describe_version()) ?=> |problem| Open(
-                        Store(problem))
+                    let catalog = store.catalog_snapshot(db, describe_version())
+                        ?=> |problem| Open(Store(problem))
                     let at = store.version(store.snapshot(db))
-                    let digest = store.evolution_digest(catalog, at, image) ?=> |problem| Open(
-                        Store(problem))
+                    let digest = store.evolution_digest(catalog, at, image)
+                        ?=> |problem| Open(Store(problem))
                     string.push(mut text, "plan ")
                     std.hex.encode(mut text, digest)
                     string.push(mut text, "\n")
@@ -119,8 +132,10 @@ fn operate_dry_run[G: send, H: shareable + inert + send, S: send, A: send](p: Pl
             take plan
         },
         Error(UnsupportedDescribeVersion(found, supported)) => {
-            let boundary: store.PlatformNumber = DescribeLayout(int.widen(found),
-                int.widen(supported))
+            let boundary: store.PlatformNumber = DescribeLayout(
+                int.widen(found),
+                int.widen(supported),
+            )
             Error(NewStore(boundary))
         },
         Error(take problem) => Error(take problem),
@@ -133,8 +148,10 @@ fn operate_dry_run[G: send, H: shareable + inert + send, S: send, A: send](p: Pl
 // the rollback verdict. A refusal or a failure ends it with that error. A
 // snapshot of another platform has no plan: its report is the one
 // `new store: ` line, and the run ends `NewStore`.
-fn dry_run_report(mut text: String, take planned: Result[store.EvolutionPlan, store.Error]) ->
-    Result[Ended, StartError] {
+fn dry_run_report(
+    mut text: String,
+    take planned: Result[store.EvolutionPlan, store.Error],
+) -> Result[Ended, StartError] {
     let plan = match take planned {
         Ok(take plan) => take plan,
         Error(NewStore(found)) => {
@@ -155,8 +172,9 @@ fn dry_run_report(mut text: String, take planned: Result[store.EvolutionPlan, st
             Resolves(name, number, rows) => {
                 string.push(mut text, "resolve ")
                 string.push(mut text, name)
-                string.push(mut text,
-                    ": value schema \(number) appended, \(rows) rows keep their stored schemas")
+                string.push(
+                    mut text, ": value schema \(number) appended, \(rows) rows keep their stored schemas",
+                )
             },
             Creates(item) => {
                 string.push(mut text, "add ")
@@ -180,8 +198,10 @@ fn dry_run_report(mut text: String, take planned: Result[store.EvolutionPlan, st
     for cut in plan.observers {
         string.push(mut text, "incarnation ")
         string.push(mut text, cut.table)
-        string.push(mut text,
-            ": one change event. Affected views reset their subscribers. Followers rebind across a checkpoint.\n")
+        string.push(
+            mut text,
+            ": one change event. Affected views reset their subscribers. Followers rebind across a checkpoint.\n",
+        )
         for name in cut.projectors {
             string.push(mut text, "rebuild projection ")
             string.push(mut text, name)
@@ -211,8 +231,10 @@ fn dry_run_report(mut text: String, take planned: Result[store.EvolutionPlan, st
         }
     }
     if plan.partial {
-        string.push(mut text,
-            "partial: the refusal above ended the declaration; collections declared after it are not classified\n")
+        string.push(
+            mut text,
+            "partial: the refusal above ended the declaration; collections declared after it are not classified\n",
+        )
     }
     string.push(mut text, store.rollback_line(plan.rollback))
     string.push(mut text, "\n")
@@ -252,11 +274,14 @@ fn dry_run_build(mut text: String, built: store.Build) {
 }
 
 fn dry_run_collection(mut text: String, item: store.DeclaredCollection) {
-    string.push(mut text, match store.catalog.decode_kind(item.kind) {
-        Ok(IndexKind) => "index ",
-        Ok(SequenceKind) => "sequence table ",
-        _ => "table ",
-    })
+    string.push(
+        mut text,
+        match store.catalog.decode_kind(item.kind) {
+            Ok(IndexKind) => "index ",
+            Ok(SequenceKind) => "sequence table ",
+            _ => "table ",
+        },
+    )
     string.push(mut text, item.name)
 }
 
@@ -286,16 +311,21 @@ fn dry_run_size(mut text: String, name: String, count: u64) {
 // revision it would change, each scrub fault, each report-walk finding under
 // its own extractors and each index the walk could not check, then a summary.
 // Any change, fault or finding ends it Unverified, a nonzero exit.
-fn operate_store_verify[G: send, H: shareable + inert + send, S: send, A: send](p: PlaceRun[G, H, S,
-    A], take options: store.Opening, n_place: u64) -> Result[Ended, StartError] waits {
+fn operate_store_verify[G: send, H: shareable + inert + send, S: send, A: send](
+    p: PlaceRun[G, H, S, A],
+    take options: store.Opening,
+    n_place: u64,
+) -> Result[Ended, StartError] waits {
     let mut db = open_operator_store(p, take options, n_place)?
     let found = store.verify_release(mut db, p.schema) ?=> |problem| Open(Store(problem))
     let mut text = string.new()
     for name in found.changed {
         string.push(mut text, "changed ")
         string.push(mut text, name)
-        string.push(mut text,
-            ": this release's revision differs (an open refuses it, a deploy rebuilds it)\n")
+        string.push(
+            mut text,
+            ": this release's revision differs (an open refuses it, a deploy rebuilds it)\n",
+        )
     }
     for fault in found.faults {
         string.push(mut text, "scrub fault \(fault.file) at \(fault.offset)\n")
@@ -303,11 +333,14 @@ fn operate_store_verify[G: send, H: shareable + inert + send, S: send, A: send](
     for finding in found.findings {
         string.push(mut text, "finding ")
         string.push(mut text, finding.index)
-        string.push(mut text, match finding.fault {
-            Missing => " Missing ",
-            Extra => " Extra ",
-            Payload => " Payload ",
-        })
+        string.push(
+            mut text,
+            match finding.fault {
+                Missing => " Missing ",
+                Extra => " Extra ",
+                Payload => " Payload ",
+            },
+        )
         std.hex.encode(mut text, finding.entry)
         string.push(mut text, "\n")
     }
@@ -324,8 +357,9 @@ fn operate_store_verify[G: send, H: shareable + inert + send, S: send, A: send](
         string.push(mut text, "\n")
     }
     let problems = list.len(found.changed) + list.len(found.faults) + list.len(found.findings)
-    string.push(mut text,
-        "verify: walked \(found.checked) rows and entries, \(problems) problems\n")
+    string.push(
+        mut text, "verify: walked \(found.checked) rows and entries, \(problems) problems\n",
+    )
     let _ = store.close(take db)
     if !launch_emit(string.as_bytes(text)) {
         return Error(Missing("store report output"))
@@ -339,11 +373,14 @@ fn operate_store_verify[G: send, H: shareable + inert + send, S: send, A: send](
 // `hirsel store repair DIR --release EXE`: the release opens DIR in place
 // (Open; a changed revision refuses), walks every index it binds in Repair
 // mode and builds every Backfilling index to the end.
-fn operate_store_repair[G: send, H: shareable + inert + send, S: send, A: send](p: PlaceRun[G, H, S,
-    A], take options: store.Opening, n_place: u64) -> Result[Ended, StartError] waits {
+fn operate_store_repair[G: send, H: shareable + inert + send, S: send, A: send](
+    p: PlaceRun[G, H, S, A],
+    take options: store.Opening,
+    n_place: u64,
+) -> Result[Ended, StartError] waits {
     let mut db = open_operator_store(p, take options, n_place)?
-    let _ = store.bind_declaration(mut db, Open, code.callable(p.schema)) ?=> |problem| Open(
-        Store(problem))
+    let _ = store.bind_declaration(mut db, Open, code.callable(p.schema))
+        ?=> |problem| Open(Store(problem))
     let done = store.repair_indexes(mut db) ?=> |problem| Open(Store(problem))
     let mut text = string.new()
     for finding in done.findings {
@@ -371,8 +408,11 @@ fn operate_store_repair[G: send, H: shareable + inert + send, S: send, A: send](
     Ok(Unstarted)
 }
 
-fn open_operator_store[G: send, H: shareable + inert + send, S: send, A: send](p: PlaceRun[G, H, S,
-    A], take options: store.Opening, n_place: u64) -> Result[store.Db, StartError] waits {
+fn open_operator_store[G: send, H: shareable + inert + send, S: send, A: send](
+    p: PlaceRun[G, H, S, A],
+    take options: store.Opening,
+    n_place: u64,
+) -> Result[store.Db, StartError] waits {
     let dir = match p.backing.source {
         Disk(d, ..) => d,
         Temp(d, _) => d,
@@ -389,12 +429,20 @@ const SNAPSHOT_BYTES: u64 = 67108864u64
 
 // A store for a release's catalog or a snapshot's: Memory, in the share the
 // launch reserved for the Place's store, so the release writes no file.
-fn snapshot_store[G: send, H: shareable + inert + send, S: send, A: send](p: PlaceRun[G, H, S, A],
-    options: store.Opening, n_place: u64) -> Result[store.Db, StartError] {
+fn snapshot_store[G: send, H: shareable + inert + send, S: send, A: send](
+    p: PlaceRun[G, H, S, A],
+    options: store.Opening,
+    n_place: u64,
+) -> Result[store.Db, StartError] {
     let _ = placed(p.place, n_place) ?=> |problem| Open(Place(problem))
-    Ok(store.memory(p.clock, p.random,
-        store.writer_opening(Memory, options.share, store.default_settings())) ?=> |problem| Open(
-        Store(problem)))
+    Ok(
+        store.memory(
+            p.clock,
+            p.random,
+            store.writer_opening(Memory, options.share, store.default_settings()),
+        )
+            ?=> |problem| Open(Store(problem)),
+    )
 }
 
 fn emit_snapshot(taken: store.CatalogSnapshot) -> Result[Ended, StartError] {
@@ -410,8 +458,11 @@ fn emit_snapshot(taken: store.CatalogSnapshot) -> Result[Ended, StartError] {
 // `hirsel store snapshot DIR --release EXE` (STORE-SPEC §1.2 "The catalog
 // snapshot"): the release opens a cloned image of DIR and prints its catalog
 // snapshot.
-fn operate_store_snapshot[G: send, H: shareable + inert + send, S: send, A: send](p: PlaceRun[G, H,
-    S, A], take options: store.Opening, n_place: u64) -> Result[Ended, StartError] waits {
+fn operate_store_snapshot[G: send, H: shareable + inert + send, S: send, A: send](
+    p: PlaceRun[G, H, S, A],
+    take options: store.Opening,
+    n_place: u64,
+) -> Result[Ended, StartError] waits {
     let db = open_operator_store(p, take options, n_place)?
     let taken = match store_describe_version(db) {
         Ok(layout) => store.catalog_snapshot(db, layout),
@@ -423,11 +474,14 @@ fn operate_store_snapshot[G: send, H: shareable + inert + send, S: send, A: send
 
 // `hirsel store snapshot --release EXE`: the release declares its schema on
 // an empty Memory store and prints that store's snapshot, every row count 0.
-fn operate_release_snapshot[G: send, H: shareable + inert + send, S: send, A: send](p: PlaceRun[G,
-    H, S, A], take options: store.Opening, n_place: u64) -> Result[Ended, StartError] waits {
+fn operate_release_snapshot[G: send, H: shareable + inert + send, S: send, A: send](
+    p: PlaceRun[G, H, S, A],
+    take options: store.Opening,
+    n_place: u64,
+) -> Result[Ended, StartError] waits {
     let mut db = snapshot_store(p, options, n_place)?
-    let _ = store.bind_declaration(mut db, Migrate, code.callable(p.schema)) ?=> |problem| Open(
-        Migrate(problem))
+    let _ = store.bind_declaration(mut db, Migrate, code.callable(p.schema))
+        ?=> |problem| Open(Migrate(problem))
     let taken = store.catalog_snapshot(db, describe_version())
     store.close(take db) ?=> |problem| Open(Store(problem))
     emit_snapshot(taken ?=> |problem| Open(Store(problem)))
@@ -436,16 +490,19 @@ fn operate_release_snapshot[G: send, H: shareable + inert + send, S: send, A: se
 // `hirsel store rehearse --snapshot FILE --release EXE`: the release reads
 // the snapshot the CLI put in its directory as `catalog.snapshot`, loads it
 // into an empty Memory store and prints the dry run's report of its plan.
-fn operate_snapshot_dry_run[G: send, H: shareable + inert + send, S: send, A: send](p: PlaceRun[G,
-    H, S, A], take options: store.Opening, n_place: u64) -> Result[Ended, StartError] waits {
+fn operate_snapshot_dry_run[G: send, H: shareable + inert + send, S: send, A: send](
+    p: PlaceRun[G, H, S, A],
+    take options: store.Opening,
+    n_place: u64,
+) -> Result[Ended, StartError] waits {
     let dir = match p.backing.source {
         Disk(d, ..) => d,
         Temp(d, _) => d,
         _ => return Error(Missing("directory store")),
     }
     let mut raw: Bytes = list.new()
-    std.file.read_bounded(dir, mut raw, "catalog.snapshot", SNAPSHOT_BYTES) ?=> |_| Missing(
-        "catalog snapshot")
+    std.file.read_bounded(dir, mut raw, "catalog.snapshot", SNAPSHOT_BYTES)
+        ?=> |_| Missing("catalog snapshot")
     let taken = match store.decode_catalog_snapshot(raw, describe_version()) {
         Ok(take captured) => take captured,
         Error(NewStore(found)) => {

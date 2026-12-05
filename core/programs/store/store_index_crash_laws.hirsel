@@ -17,8 +17,13 @@ fn location_owner(k: u64, _value: Bytes) -> Result[List[u64], Capacity] {
     Ok(take keys)
 }
 
-fn location_index_schema(mut db: Db, mode: Mode) -> Result[(Table[u64, Bytes], Index[u64, u64,
-    Bytes, ()], Index[u64, u64, Bytes, ()]), Error] waits {
+fn location_index_schema(
+    mut db: Db,
+    mode: Mode,
+) -> Result[
+    (Table[u64, Bytes], Index[u64, u64, Bytes, ()], Index[u64, u64, Bytes, ()]),
+    Error,
+] waits {
     let mut d = declare(db, mode)?
     let key = std.codec.key_u64()
     let mut declared = declare_table(mut d, "rows", key, std.codec.of_bytes())?
@@ -31,8 +36,11 @@ fn location_index_schema(mut db: Db, mode: Mode) -> Result[(Table[u64, Bytes], I
 
 // Compare the complete index against the ordered (index key, primary key)
 // pairs from a table scan of the same recovered snapshot.
-fn exact_index_entries[V](tx: Tx, ix: Index[u64, u64, V, ()], take expected: List[(u64, u64)]) ->
-    Result[bool, Error] {
+fn exact_index_entries[V](
+    tx: Tx,
+    ix: Index[u64, u64, V, ()],
+    take expected: List[(u64, u64)],
+) -> Result[bool, Error] {
     let mut keys = take expected
     list.sort_ordered(mut keys)
     let mut actual = entries(tx, ix, Unbounded, Unbounded)?
@@ -44,8 +52,10 @@ fn exact_index_entries[V](tx: Tx, ix: Index[u64, u64, V, ()], take expected: Lis
     Ok(next_entry(mut actual)? == None)
 }
 
-fn location_indexes_match(tx: Tx, input: (Table[u64, Bytes], Index[u64, u64, Bytes, ()], Index[u64,
-    u64, Bytes, ()])) -> Result[bool, Error] {
+fn location_indexes_match(
+    tx: Tx,
+    input: (Table[u64, Bytes], Index[u64, u64, Bytes, ()], Index[u64, u64, Bytes, ()]),
+) -> Result[bool, Error] {
     let mut rows = range(tx, input.0, Unbounded, Unbounded)?
     let mut grouped: List[(u64, u64)] = list.new()
     let mut owners: List[(u64, u64)] = list.new()
@@ -58,12 +68,17 @@ fn location_indexes_match(tx: Tx, input: (Table[u64, Bytes], Index[u64, u64, Byt
         let unique = failure_result_from_rep(types.capacity(location_owner(key, value)))?
         list.push(mut owners, (unique[0u64], key))
     }
-    Ok(list.len(owners) == 6666 && exact_index_entries(tx, input.1, take grouped)? &&
-        exact_index_entries(tx, input.2, take owners)?)
+    Ok(
+        list.len(owners) == 6666
+            && exact_index_entries(tx, input.1, take grouped)?
+            && exact_index_entries(tx, input.2, take owners)?,
+    )
 }
 
-fn index_build_entries_match(tx: Tx, input: (Table[u64, u64], Index[u64, u64, u64, ()])) -> Result[
-    bool, Error] {
+fn index_build_entries_match(
+    tx: Tx,
+    input: (Table[u64, u64], Index[u64, u64, u64, ()]),
+) -> Result[bool, Error] {
     let mut rows = range(tx, input.0, Unbounded, Unbounded)?
     let mut expected: List[(u64, u64)] = list.new()
     // Unbounded: walks a cursor until its rows run out.
@@ -83,8 +98,13 @@ fn index_build_parts(k: u64, v: u64) -> Result[List[(u64, u64)], Capacity] {
     Ok(take parts)
 }
 
-fn index_build_open(d: Dir, c: Clock, r: Random, tasks: Tasks, create: bool) -> Result[(Db,
-    IndexBuildSchema), Error] waits {
+fn index_build_open(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    create: bool,
+) -> Result[(Db, IndexBuildSchema), Error] waits {
     let mut options = disk_crash_options("index-build")
     options.create = create
     let mut db = open_funded(tasks, d, c, r, options)?
@@ -96,14 +116,28 @@ fn index_build_schema(mut db: Db, mode: Mode) -> Result[IndexBuildSchema, Error]
     index_build_schema_kind(mut db, mode, Many)
 }
 
-fn index_build_schema_kind(mut db: Db, mode: Mode, kind: IndexKind) -> Result[IndexBuildSchema,
-    Error] waits {
+fn index_build_schema_kind(
+    mut db: Db,
+    mode: Mode,
+    kind: IndexKind,
+) -> Result[IndexBuildSchema, Error] waits {
     let mut d = declare(db, mode)?
     let mut declared = declare_table(mut d, "rows", std.codec.key_u64(), std.codec.of_u64())?
-    let ix = index(mut d, mut declared, "by_v", kind, code.describe(crash_value),
-        std.codec.key_u64())?
-    let groups = aggregate(mut d, mut declared, "by_sum", code.describe(index_build_parts),
-        std.codec.key_u64())?
+    let ix = index(
+        mut d,
+        mut declared,
+        "by_v",
+        kind,
+        code.describe(crash_value),
+        std.codec.key_u64(),
+    )?
+    let groups = aggregate(
+        mut d,
+        mut declared,
+        "by_sum",
+        code.describe(index_build_parts),
+        std.codec.key_u64(),
+    )?
     let t = finish(mut d, take declared)?
     let _ = seal(mut db, take d)?
     Ok(IndexBuildSchema(rows: t, by_v: take ix, by_sum: groups))
@@ -153,9 +187,11 @@ fn index_build_sums_match(db: Db, schema: IndexBuildSchema) -> Result[bool, Erro
         }
     }
     let id = schema.by_sum.groups.id
-    let mut stored = byte_cursor(image.roots.collections,
+    let mut stored = byte_cursor(
+        image.roots.collections,
         Included(failure_result_from_rep(catalog.prefix(id))?),
-        failure_result_from_rep(catalog.prefix(id + 1))?)?
+        failure_result_from_rep(catalog.prefix(id + 1))?,
+    )?
     for group in 0u64 .. 8 {
         let Some((key, raw)) = failure_result_from_rep(catalog.next_bytes(mut stored))? else {
             return Ok(false)
@@ -164,28 +200,39 @@ fn index_build_sums_match(db: Db, schema: IndexBuildSchema) -> Result[bool, Erro
             return Ok(false)
         }
         let found_group: u64 = list.word_be(key, 4)
-        if found_group != group || format.read_le(raw, 0, 8) != members[group] || format.read_le(
-            raw, 8, 8) != sums[group] {
+        if found_group != group
+            || format.read_le(raw, 0, 8) != members[group]
+            || format.read_le(raw, 8, 8) != sums[group] {
             return Ok(false)
         }
     }
-    Ok(match failure_result_from_rep(catalog.next_bytes(mut stored))? {
-        None => true,
-        Some(_) => false,
-    })
+    Ok(
+        match failure_result_from_rep(catalog.next_bytes(mut stored))? {
+            None => true,
+            Some(_) => false,
+        },
+    )
 }
 
-fn index_build_read(d: Dir, c: Clock, r: Random, tasks: Tasks, required_new: bool) -> Result[bool,
-    Error] waits {
+fn index_build_read(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    required_new: bool,
+) -> Result[bool, Error] waits {
     let (take opened, schema) = index_build_open(d, c, r, tasks, false)?
     let mut db = take opened
     trust_store(mut db)?
     let mut good = !required_new
     if lix_serves(db, schema.by_v, "by_v")? {
-        let handles: (Table[u64, u64], Index[u64, u64, u64, ()]) = (clone(schema.rows), clone(
-            schema.by_v))
-        let Seen(Seen(value: take matches, ..)) = look(reader(db, 0)?, snapshot(db), None, handles,
-            index_build_entries_match)? else {
+        let handles: (
+            Table[u64, u64],
+            Index[u64, u64, u64, ()],
+        ) = (clone(schema.rows), clone(schema.by_v))
+        let Seen(
+            Seen(value: take matches, ..),
+        ) = look(reader(db, 0)?, snapshot(db), None, handles, index_build_entries_match)? else {
             return Ok(false)
         }
         good = matches?
@@ -223,12 +270,20 @@ fn index_build_read(d: Dir, c: Clock, r: Random, tasks: Tasks, required_new: boo
     Ok(good)
 }
 
-fn d7_index_write(mut db: Db, rows: Table[u64, u64], key: u64, value: u64) -> Result[(),
-    Error] waits {
-    let ran = run(mut db, Some(100000), (copy_env(rows), key, value), fn(mut tx, input) -> Result[
-        (), Error] {
-        put(mut tx, input.0, input.1, input.2)
-    })?
+fn d7_index_write(
+    mut db: Db,
+    rows: Table[u64, u64],
+    key: u64,
+    value: u64,
+) -> Result[(), Error] waits {
+    let ran = run(
+        mut db,
+        Some(100000),
+        (copy_env(rows), key, value),
+        fn(mut tx, input) -> Result[(), Error] {
+            put(mut tx, input.0, input.1, input.2)
+        },
+    )?
     match take ran {
         Committed(done) => durable(mut db, done.ticket),
         Aborted(Undone(value: take problem, ..)) => Error(take problem),
@@ -246,8 +301,13 @@ fn d7_seed_kind(seed: D7Seed) -> IndexKind {
     }
 }
 
-fn d7_demote_input(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: D7Seed) -> Result[(Db,
-    IndexBuildSchema), Error] waits {
+fn d7_demote_input(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    seed: D7Seed,
+) -> Result[(Db, IndexBuildSchema), Error] waits {
     let overwrite = seed == D7Update || seed == D7Fork
     let plan = l70_open_options(l70_default_floor())?
     let mut seeded = open_funded(tasks, d, c, r, plan)?
@@ -258,12 +318,19 @@ fn d7_demote_input(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: D7Seed) -> R
     let mut db = open_funded(tasks, d, c, r, source)?
     let schema = index_build_schema_kind(mut db, Open, d7_seed_kind(seed))?
     // The fixture skips only set_residency's public kind check.
-    residency_to_tiered(mut db, schema.by_v.id,
-        failure_result_from_rep(catalog.prefix(schema.by_v.id))?)?
+    residency_to_tiered(
+        mut db,
+        schema.by_v.id,
+        failure_result_from_rep(catalog.prefix(schema.by_v.id))?,
+    )?
     {
         let base = pages.holder_heads(db.holders)[0].roots.collections
-        let Some((ColdPage(_), descriptor)) = page_layout.collection_slot(base.root,
-            failure_result_from_rep(catalog.prefix(schema.by_v.id))?) else {
+        let Some(
+            (ColdPage(_), descriptor),
+        ) = page_layout.collection_slot(
+            base.root,
+            failure_result_from_rep(catalog.prefix(schema.by_v.id))?,
+        ) else {
             fail("L68: the checkpoint must store the index in a Cold leaf")
         }
         if seed != D7Unique && pages.collection_descriptor(descriptor).row_bytes != 86 {
@@ -287,8 +354,9 @@ fn d7_demote_input(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: D7Seed) -> R
     if seed != D7Unique {
         let tree = pages.holder_heads(reopened.holders)[0].roots.collections
         let inserted = law_read_key(rebound.by_v.id, 20u64, Some(primary))
-        let Some(pages.ReplayRow(base: 0, now: ReplayPut(raw))) = pager.tiered_replayed_row(tree,
-            inserted) else {
+        let Some(
+            pages.ReplayRow(base: 0, now: ReplayPut(raw)),
+        ) = pager.tiered_replayed_row(tree, inserted) else {
             fail("L68: the durable insert must replay with prior zero")
         }
         if list.len(raw) != 0 {
@@ -296,8 +364,9 @@ fn d7_demote_input(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: D7Seed) -> R
         }
         let old = law_read_key(rebound.by_v.id, 10u64, Some(1u64))
         if overwrite {
-            let Some(pages.ReplayRow(base: 1, now: ReplayAbsent)) = pager.tiered_replayed_row(tree,
-                old) else {
+            let Some(
+                pages.ReplayRow(base: 1, now: ReplayAbsent),
+            ) = pager.tiered_replayed_row(tree, old) else {
                 fail("L68(f): deleting a present empty payload needs prior one")
             }
         } else if let Some(_) = pager.tiered_replayed_row(tree, old) {
@@ -312,17 +381,24 @@ fn d7_check_demoted(db: Db, schema: IndexBuildSchema, primary: u64) -> Result[()
         fail("L68: the schema cut must publish Backfilling(None)")
     }
     let tree = pages.holder_heads(db.holders)[0].roots.collections
-    let Some((HotPage(root), fields)) = page_layout.collection_slot(tree.root,
-        failure_result_from_rep(catalog.prefix(schema.by_v.id))?) else {
+    let Some(
+        (HotPage(root), fields),
+    ) = page_layout.collection_slot(
+        tree.root,
+        failure_result_from_rep(catalog.prefix(schema.by_v.id))?,
+    ) else {
         fail("L68: the schema cut must publish the empty index root")
     }
     let descriptor = pages.collection_descriptor(fields)
-    if descriptor.residency != ResidentTiered || descriptor.rows != 0 || descriptor.row_bytes !=
-        0 || page_layout.totals(root) != (0u64, 0u64) {
+    if descriptor.residency != ResidentTiered
+        || descriptor.rows != 0
+        || descriptor.row_bytes != 0
+        || page_layout.totals(root) != (0u64, 0u64) {
         fail("L68: superseded entries must not reappear in the rebuilt root")
     }
-    if let Some(_) = pager.tiered_replayed_row(tree,
-        law_read_key(schema.by_v.id, 20u64, Some(primary))) {
+    if let Some(
+        _,
+    ) = pager.tiered_replayed_row(tree, law_read_key(schema.by_v.id, 20u64, Some(primary))) {
         fail("L68: the new root must not retain the old overlay")
     }
     let logical = law_read_key(schema.rows.id, primary, None)
@@ -338,27 +414,58 @@ fn d7_check_demoted(db: Db, schema: IndexBuildSchema, primary: u64) -> Result[()
 // Seal the real demotion candidate through the same cut used by rebuild.
 fn d7_demote_seal(mut db: Db, schema: IndexBuildSchema) -> Result[Bytes, Error] waits {
     let mut plan = schema_plan(db)
-    if !failure_result_from_rep(maintenance.demote_index(mut plan.schema,
-        schema.by_v.catalog_key))? {
+    if !failure_result_from_rep(maintenance.demote_index(
+        mut plan.schema,
+        schema.by_v.catalog_key,
+    ))? {
         fail("L68(f): the fixture must start with a Public index")
     }
-    let SchemaPlan(schema: catalog.SchemaPlan(roots: take roots, next_node: ids, next_table: tables,
-        superseded: take superseded, ..), ..) = take plan
+    let SchemaPlan(
+        schema: catalog.SchemaPlan(
+            roots: take roots,
+            next_node: ids,
+            next_table: tables,
+            superseded: take superseded,
+            ..,
+        ),
+        ..,
+    ) = take plan
     pages.set_next_node(mut db.holders, ids)
-    let replacement = ProposedMain(residency: Stay, roots: take roots,
-        head: pages.holder_heads(db.holders)[0].head + 1, at: pages.holder_heads(db.holders)[0].at,
-        tables: tables, activation: None, drop_pin: None, superseded: take superseded,
-        chunk_freed: None, step_rows: list.new(), step_drift: false)
+    let replacement = ProposedMain(
+        residency: Stay,
+        roots: take roots,
+        head: pages.holder_heads(db.holders)[0].head + 1,
+        at: pages.holder_heads(db.holders)[0].at,
+        tables: tables,
+        activation: None,
+        drop_pin: None,
+        superseded: take superseded,
+        chunk_freed: None,
+        step_rows: list.new(),
+        step_drift: false,
+    )
     refused_cut_bytes(mut db, ReplaceMain(take replacement, None))
 }
 
-fn d7_demote_law(d: Dir, c: Clock, r: Random, tasks: Tasks, overwrite: bool, drift: bool) -> Result[
-    (), Error] waits {
-    let (take opened, schema) = d7_demote_input(d, c, r, tasks, if overwrite {
-        D7Update
-    } else {
-        D7Insert
-    })?
+fn d7_demote_law(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    overwrite: bool,
+    drift: bool,
+) -> Result[(), Error] waits {
+    let (take opened, schema) = d7_demote_input(
+        d,
+        c,
+        r,
+        tasks,
+        if overwrite {
+            D7Update
+        } else {
+            D7Insert
+        },
+    )?
     let mut db = take opened
     let primary = if overwrite {
         let sealed = d7_demote_seal(mut db, schema)?
@@ -383,7 +490,9 @@ fn d7_demote_law(d: Dir, c: Clock, r: Random, tasks: Tasks, overwrite: bool, dri
         }
         let inserted = law_read_key(rebound.by_v.id, 20u64, Some(1u64))
         if let None = pager.tiered_replayed_row(
-            pages.holder_heads(recovered.holders)[0].roots.collections, inserted) {
+            pages.holder_heads(recovered.holders)[0].roots.collections,
+            inserted,
+        ) {
             fail("L68(f): the previous overlay survives a refused schema cut")
         }
         let mut evidence: List[(u32, u32)] = list.new()
@@ -395,8 +504,13 @@ fn d7_demote_law(d: Dir, c: Clock, r: Random, tasks: Tasks, overwrite: bool, dri
     if overwrite {
         d7_expect_entries(recovered, snapshot(recovered), rebound.by_v, (20u64, 1u64), None)?
     } else {
-        d7_expect_entries(recovered, snapshot(recovered), rebound.by_v, (10u64, 1u64), Some((20u64,
-            2u64)))?
+        d7_expect_entries(
+            recovered,
+            snapshot(recovered),
+            rebound.by_v,
+            (10u64, 1u64),
+            Some((20u64, 2u64)),
+        )?
     }
     close(take recovered)
 }
@@ -407,8 +521,12 @@ fn test_l68_demote_prior_one(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
 }
 
 @test
-fn test_l68_drift_before_rename(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l68_drift_before_rename(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     d7_demote_law(d, c, r, tasks, true, true)
 }
 
@@ -417,18 +535,29 @@ fn test_l68_demote_insert(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
     d7_demote_law(d, c, r, tasks, false, false)
 }
 
-fn d7_expect_entries(db: Db, snap: Snapshot, ix: Index[u64, u64, u64, ()], first: (u64, u64),
-    second: Option[(u64, u64)]) -> Result[(), Error] waits {
+fn d7_expect_entries(
+    db: Db,
+    snap: Snapshot,
+    ix: Index[u64, u64, u64, ()],
+    first: (u64, u64),
+    second: Option[(u64, u64)],
+) -> Result[(), Error] waits {
     let mut expected: List[(u64, u64)] = list.new()
     list.push(mut expected, first)
     if let Some(pair) = second {
         list.push(mut expected, pair)
     }
-    let Seen(Seen(value: Ok(true), ..)) = look(reader(db, READER_PIN_MIN)?, snap, Some(100000), (
-        copy_env(ix), take expected), fn(tx: Tx, input: (Index[u64, u64, u64, ()], List[(u64,
-        u64)])) -> Result[bool, Error] {
-        exact_index_entries(tx, input.0, clone(input.1))
-    })? else {
+    let Seen(
+        Seen(value: Ok(true), ..),
+    ) = look(
+        reader(db, READER_PIN_MIN)?,
+        snap,
+        Some(100000),
+        (copy_env(ix), take expected),
+        fn(tx: Tx, input: (Index[u64, u64, u64, ()], List[(u64, u64)])) -> Result[bool, Error] {
+            exact_index_entries(tx, input.0, clone(input.1))
+        },
+    )? else {
         fail("D7: the published index must match the acknowledged table model")
     }
     Ok(())
@@ -442,13 +571,19 @@ fn d7_finish_index(mut db: Db) -> Result[(), Error] waits {
 
 fn d7_check_chunk_capacity(mut db: Db) -> Result[(), Error] waits {
     let before = db.accounting.checkpointed
-    let room = edit_disk(mut db.disk, scoped fn(mut state: DiskState) -> u64 {
-        replace(mut state.options.dirty_bytes, 1)
-    })
+    let room = edit_disk(
+        mut db.disk,
+        scoped fn(mut state: DiskState) -> u64 {
+            replace(mut state.options.dirty_bytes, 1)
+        },
+    )
     let refused = index_build_step(mut db, 1)
-    edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-        state.options.dirty_bytes = room
-    })
+    edit_disk(
+        mut db.disk,
+        scoped fn(mut state: DiskState) {
+            state.options.dirty_bytes = room
+        },
+    )
     let Error(Full(Resident(Capacity(requested: requested, available: 1)))) = refused else {
         fail("L-IX: one dirty byte cannot admit a Tiered build chunk")
     }
@@ -463,23 +598,36 @@ fn d7_check_chunk_capacity(mut db: Db) -> Result[(), Error] waits {
 
 fn d7_check_tiered_sums(mut db: Db, schema: IndexBuildSchema) -> Result[(), Error] waits {
     d7_index_write(mut db, schema.rows, 6u64, 40u64)?
-    residency_to_tiered(mut db, schema.by_sum.groups.id,
-        failure_result_from_rep(catalog.prefix(schema.by_sum.groups.id))?)?
+    residency_to_tiered(
+        mut db,
+        schema.by_sum.groups.id,
+        failure_result_from_rep(catalog.prefix(schema.by_sum.groups.id))?,
+    )?
     rebuild_aggregate(mut db, schema.by_sum)?
     d7_finish_index(mut db)?
-    let Seen(Seen(value: Ok(Totals(count: 2, sum: 72)), ..)) = look(reader(db, READER_PIN_MIN)?,
-        snapshot(db), Some(100000), copy_env(schema.by_sum), fn(tx: Tx, sums: Aggregate[u64]) ->
-        Result[Totals, Error] {
-        totals(tx, sums, 1u64)
-    })? else {
+    let Seen(
+        Seen(value: Ok(Totals(count: 2, sum: 72)), ..),
+    ) = look(
+        reader(db, READER_PIN_MIN)?,
+        snapshot(db),
+        Some(100000),
+        copy_env(schema.by_sum),
+        fn(tx: Tx, sums: Aggregate[u64]) -> Result[Totals, Error] {
+            totals(tx, sums, 1u64)
+        },
+    )? else {
         fail("L-IX: the Tiered aggregate sums both rows for group one")
     }
     Ok(())
 }
 
 @test
-fn test_lix_tiered_index_build_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_lix_tiered_index_build_reopen(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let (take opened, schema) = d7_demote_input(d, c, r, tasks, D7Insert)?
     let mut db = take opened
     rebuild_index(mut db, schema.by_v)?
@@ -499,8 +647,12 @@ fn test_lix_tiered_index_build_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks)
     let rebound = index_build_schema(mut recovered, Open)?
     {
         let earlier = law_read_key(rebound.by_v.id, 10u64, Some(1u64))
-        let Some(pages.ReplayRow(base: 1, now: ReplayAbsent)) = pager.tiered_replayed_row(
-            pages.holder_heads(recovered.holders)[0].roots.collections, earlier) else {
+        let Some(
+            pages.ReplayRow(base: 1, now: ReplayAbsent),
+        ) = pager.tiered_replayed_row(
+            pages.holder_heads(recovered.holders)[0].roots.collections,
+            earlier,
+        ) else {
             fail("L-IX: reopen replays the acknowledged write behind the cursor")
         }
     }
@@ -511,8 +663,13 @@ fn test_lix_tiered_index_build_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks)
     if recovered.accounting.checkpointed != generation + 2 {
         fail("L-IX: the chunk first folds the replay overlay and then publishes the build")
     }
-    d7_expect_entries(recovered, snapshot(recovered), rebound.by_v, (20u64, 2u64), Some((30u64,
-        1u64)))?
+    d7_expect_entries(
+        recovered,
+        snapshot(recovered),
+        rebound.by_v,
+        (20u64, 2u64),
+        Some((30u64, 1u64)),
+    )?
     let walked = compact_walk(d, recovered, rebound.by_v.id)?
     if map.len(walked.places) != 1 {
         fail("L-IX: the two rebuilt rows occupy one Cold leaf")
@@ -534,17 +691,25 @@ fn test_l68_demote_fork(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
         fail("L68(h): reopen replays the fork")
     }
     let base = compact_branch_root(db, 0, schema.by_v.id)?
-    edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-        state.options.probe_budget = 0
-    })
+    edit_disk(
+        mut db.disk,
+        scoped fn(mut state: DiskState) {
+            state.options.probe_budget = 0
+        },
+    )
     rebuild_index(mut db, schema.by_v)?
     d7_check_demoted(db, schema, 1u64)?
     {
         let state = disk_state(db)
         let page_record = manifest.pack_lists(state.packs).rows
         let forked = option.unwrap(map.get(page_record.forks, beta.id))
-        let cell = manifest.LineageCell(branch: 0, boundary: forked.watermark, side: 1, interval: 0,
-            pack: base.pack)
+        let cell = manifest.LineageCell(
+            branch: 0,
+            boundary: forked.watermark,
+            side: 1,
+            interval: 0,
+            pack: base.pack,
+        )
         let expected: u64 = int.widen(base.len)
         let Some(filed) = map.get(page_record.cells, cell) else {
             fail("L68(h): main must file the old leaf at beta's fork boundary")
@@ -555,10 +720,13 @@ fn test_l68_demote_fork(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     }
     d7_finish_index(mut db)?
     let other = branch_index(db, beta)?
-    edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-        state.options.probe_budget = 64
-        state.options.compact_permille = 1001
-    })
+    edit_disk(
+        mut db.disk,
+        scoped fn(mut state: DiskState) {
+            state.options.probe_budget = 64
+            state.options.compact_permille = 1001
+        },
+    )
     for _ in 0u64 .. 8 {
         if !compact_listed(db, base.pack) {
             break
@@ -588,8 +756,12 @@ fn same_index_step(step: Option[String]) -> bool {
 }
 
 @test
-fn test_l68_demote_unique_insert(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l68_demote_unique_insert(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let (take opened, schema) = d7_demote_input(d, c, r, tasks, D7Unique)?
     let mut db = take opened
     rebuild_index(mut db, schema.by_v)?

@@ -40,14 +40,14 @@ pub fn main(clock: Clock, out: Stdout) -> Result[(), Exit] waits {
                 return Error(Exit(status: 1))
             }
         }
-        let expected: Inline[f64, 4] =[0.8125, 0.1875, 0.25, 0.25]
+        let expected: Inline[f64, 4] = [0.8125, 0.1875, 0.25, 0.25]
         for j in 0 .. 4 * h {
             if float.to_bits64(fft[j]) != float.to_bits64(expected[j / h]) {
                 return Error(Exit(status: 2))
             }
         }
-        if float.to_bits32(dot) != float.to_bits32(48.125f32) || float.to_bits32(l2) !=
-            float.to_bits32(-24.0625f32) {
+        if float.to_bits32(dot) != float.to_bits32(48.125f32)
+            || float.to_bits32(l2) != float.to_bits32(-24.0625f32) {
             return Error(Exit(status: 3))
         }
         if trial > 0 {

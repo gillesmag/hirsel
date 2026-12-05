@@ -69,11 +69,13 @@ fn arg_direct(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let g = scoped fn(k: u64) -> u64 {
-        id_of(if k == 1 {
-            view a
-        } else {
-            view b
-        })
+        id_of(
+            if k == 1 {
+                view a
+            } else {
+                view b
+            },
+        )
     }
     g(c)
 }
@@ -82,11 +84,13 @@ fn arg_temp(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let g = scoped fn(k: u64) -> u64 {
-        id_of(if k == 1 {
-            me(mk(3))
-        } else {
-            me(mk(4))
-        })
+        id_of(
+            if k == 1 {
+                me(mk(3))
+            } else {
+                me(mk(4))
+            },
+        )
     }
     g(c)
 }
@@ -95,11 +99,13 @@ fn arg_local(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let g = scoped fn(k: u64) -> u64 {
-        id_of(if k == 1 {
-            me(a)
-        } else {
-            me(b)
-        })
+        id_of(
+            if k == 1 {
+                me(a)
+            } else {
+                me(b)
+            },
+        )
     }
     g(c)
 }
@@ -108,11 +114,13 @@ fn arg_bytes(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let g = scoped fn(k: u64) -> u64 {
-        last_byte(if k == 1 {
-            string.as_bytes(made("abc"))
-        } else {
-            string.as_bytes(made("abcde"))
-        })
+        last_byte(
+            if k == 1 {
+                string.as_bytes(made("abc"))
+            } else {
+                string.as_bytes(made("abcde"))
+            },
+        )
     }
     g(c)
 }
@@ -135,11 +143,14 @@ fn field(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let g = scoped fn(k: u64) -> u64 {
-        (if k == 1 {
-            view a
-        } else {
-            me(mk(4))
-        }).id
+        (
+            if k == 1 {
+                view a
+            } else {
+                me(mk(4))
+            }
+        )
+            .id
     }
     g(c)
 }
@@ -148,11 +159,13 @@ fn holder(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let g = scoped fn(k: u64) -> u64 {
-        let h = Holder(m: if k == 1 {
-            view a
-        } else {
-            me(mk(4))
-        })
+        let h = Holder(
+            m: if k == 1 {
+                view a
+            } else {
+                me(mk(4))
+            },
+        )
         id_of(h.m)
     }
     g(c)
@@ -162,15 +175,18 @@ fn two(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let g = scoped fn(k: u64) -> u64 {
-        both(if k == 1 {
-            view a
-        } else {
-            me(mk(4))
-        }, if k == 1 {
-            me(mk(3))
-        } else {
-            view b
-        })
+        both(
+            if k == 1 {
+                view a
+            } else {
+                me(mk(4))
+            },
+            if k == 1 {
+                me(mk(3))
+            } else {
+                view b
+            },
+        )
     }
     g(c)
 }

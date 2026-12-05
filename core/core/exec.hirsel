@@ -13,17 +13,39 @@ pub fn spawn(e: Exec, l: Launch) -> Result[Spawned, ExecError] waits {
         target.unsupported("iOS apps cannot create processes")
     } else {
         match l.io {
-            Streams(stdin: stdin, stdout: stdout, stderr: stderr) => spawn_raw(e, l.program, l.args,
-                l.env, l.dir, l.path, int.truncate(stream_bit(stdin)), stream_bit(stdout),
-                stream_bit(stderr)),
-            Terminal(size: size) => spawn_raw(e, l.program, l.args, l.env, l.dir, l.path, 2,
-                size.cols, size.rows),
+            Streams(
+                stdin: stdin,
+                stdout: stdout,
+                stderr: stderr,
+            ) => spawn_raw(
+                e,
+                l.program,
+                l.args,
+                l.env,
+                l.dir,
+                l.path,
+                int.truncate(stream_bit(stdin)),
+                stream_bit(stdout),
+                stream_bit(stderr),
+            ),
+            Terminal(
+                size: size,
+            ) => spawn_raw(e, l.program, l.args, l.env, l.dir, l.path, 2, size.cols, size.rows),
         }
     }
 }
 
-fn spawn_raw(e: Exec, program: String, args: List[Bytes], env: List[(String, Bytes)], dir: String,
-    path: String, mode: u8, b: u16, c: u16) -> Result[Spawned, ExecError] waits
+fn spawn_raw(
+    e: Exec,
+    program: String,
+    args: List[Bytes],
+    env: List[(String, Bytes)],
+    dir: String,
+    path: String,
+    mode: u8,
+    b: u16,
+    c: u16,
+) -> Result[Spawned, ExecError] waits
 
 pub fn wait(mut p: Proc, until: Until) -> Result[Termination, ExecError] waits {
     if target.os == (Ios : target.Os) {

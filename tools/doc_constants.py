@@ -147,12 +147,20 @@ class Definition:
 
 
 def continued(lines, start, text):
-    """`text` with the following lines appended while its expression is open."""
+    """`text` with the following lines appended while its expression is open.
+
+    The canonical formatter breaks before a binary operator, so a continuation
+    can also start with one instead of following a trailing operator.
+    """
     at = start
-    while (text.count('(') > text.count(')') or text.count('[') > text.count(']')
-           or text.rstrip().endswith(('+', '-', '*', '/', '(', ','))):
+    while at + 1 < len(lines):
+        rest, following = text.rstrip(), lines[at + 1].lstrip()
+        if not (text.count('(') > text.count(')') or text.count('[') > text.count(']')
+                or rest.endswith(('+', '-', '*', '/', '(', ','))
+                or following[:1] in ('+', '-', '*', '/')):
+            break
         at += 1
-        text += ' ' + lines[at].strip()
+        text += ' ' + following
     return text
 
 

@@ -23,38 +23,46 @@ scoped type Holder {
 }
 
 fn run(f: scoped[view] fn() -> u64) -> u64 {
-    match isolate(fn() -> u64 {
-        f()
-    }) {
+    match isolate(
+        fn() -> u64 {
+            f()
+        },
+    ) {
         Ok(Ok(n)) => n,
         _ => 99
     }
 }
 
 fn read(x: (u64, u64)) -> u64 {
-    match isolate(fn() -> u64 {
-        x.0
-    }) {
+    match isolate(
+        fn() -> u64 {
+            x.0
+        },
+    ) {
         Ok(Ok(n)) => n,
         _ => 99
     }
 }
 
 fn copied(take x: u64) -> u64 {
-    let _ = isolate(fn() -> u64 {
-        let mut y = x;
-        y += 1;
-        y
-    });
+    let _ = isolate(
+        fn() -> u64 {
+            let mut y = x;
+            y += 1;
+            y
+        },
+    );
     x
 }
 
 fn copied_fail(take x: u64) -> u64 {
-    let _ = isolate(fn() -> u64 {
-        let mut y = x;
-        y += 1;
-        fail("x")
-    });
+    let _ = isolate(
+        fn() -> u64 {
+            let mut y = x;
+            y += 1;
+            fail("x")
+        },
+    );
     x
 }
 
@@ -66,28 +74,34 @@ fn allocate(r: Region) -> u64 {
 }
 
 fn field(x: Holder) -> u64 {
-    run(fn() -> u64 {
-        (x.f)()
-    })
+    run(
+        fn() -> u64 {
+            (x.f)()
+        },
+    )
 }
 
 pub fn array() -> u64 {
-    let x =[2u64, 8u64];
-    match isolate(fn() -> u64 {
-        x[1]
-    }) {
+    let x = [2u64, 8u64];
+    match isolate(
+        fn() -> u64 {
+            x[1]
+        },
+    ) {
         Ok(Ok(n)) => n,
         _ => 99
     }
 }
 
 pub fn array_fail() -> u64 {
-    let x =[2u64, 8u64];
-    let _ = isolate(fn() -> u64 {
-        let mut y = x[1];
-        y += 1;
-        fail("x")
-    });
+    let x = [2u64, 8u64];
+    let _ = isolate(
+        fn() -> u64 {
+            let mut y = x[1];
+            y += 1;
+            fail("x")
+        },
+    );
     x[1]
 }
 
@@ -105,9 +119,11 @@ pub fn take_copy_fail() -> u64 {
 
 pub fn recursive() -> u64 {
     let x = Chain(next: None, value: 13u64);
-    match isolate(fn() -> u64 {
-        x.value
-    }) {
+    match isolate(
+        fn() -> u64 {
+            x.value
+        },
+    ) {
         Ok(Ok(n)) => n,
         _ => 99
     }
@@ -115,19 +131,23 @@ pub fn recursive() -> u64 {
 
 pub fn recursive_fail() -> u64 {
     let x = Chain(next: None, value: 13u64);
-    let _ = isolate(fn() -> u64 {
-        let mut y = x.value;
-        y += 1;
-        fail("x")
-    });
+    let _ = isolate(
+        fn() -> u64 {
+            let mut y = x.value;
+            y += 1;
+            fail("x")
+        },
+    );
     x.value
 }
 
 pub fn mutual() -> u64 {
     let x = A(b: None, value: 14u64);
-    match isolate(fn() -> u64 {
-        x.value
-    }) {
+    match isolate(
+        fn() -> u64 {
+            x.value
+        },
+    ) {
         Ok(Ok(n)) => n,
         _ => 99
     }
@@ -135,19 +155,23 @@ pub fn mutual() -> u64 {
 
 pub fn mutual_fail() -> u64 {
     let x = A(b: None, value: 14u64);
-    let _ = isolate(fn() -> u64 {
-        let mut y = x.value;
-        y += 1;
-        fail("x")
-    });
+    let _ = isolate(
+        fn() -> u64 {
+            let mut y = x.value;
+            y += 1;
+            fail("x")
+        },
+    );
     x.value
 }
 
 pub fn region_call() -> u64 {
     region r {
-        match isolate(fn() -> u64 {
-            allocate(r)
-        }) {
+        match isolate(
+            fn() -> u64 {
+                allocate(r)
+            },
+        ) {
             Ok(Ok(n)) => n,
             _ => 99
         }
@@ -157,10 +181,12 @@ pub fn region_call() -> u64 {
 pub fn region_call_fail() -> u64 {
     region r {
         let s = result.unwrap(make_stamp(r, 5));
-        let _ = isolate(fn() -> u64 {
-            let _ = allocate(r);
-            fail("x")
-        });
+        let _ = isolate(
+            fn() -> u64 {
+                let _ = allocate(r);
+                fail("x")
+            },
+        );
         s.n
     }
 }
@@ -168,20 +194,24 @@ pub fn region_call_fail() -> u64 {
 pub fn region_fit() -> u64 {
     region r {
         let s = result.unwrap(make_stamp(r, 6));
-        run(fn() -> u64 {
-            s.n
-        })
+        run(
+            fn() -> u64 {
+                s.n
+            },
+        )
     }
 }
 
 pub fn region_fit_fail() -> u64 {
     region r {
         let s = result.unwrap(make_stamp(r, 6));
-        let _ = run(fn() -> u64 {
-            let _ = allocate(r);
-            let _ = s.n;
-            fail("x")
-        });
+        let _ = run(
+            fn() -> u64 {
+                let _ = allocate(r);
+                let _ = s.n;
+                fail("x")
+            },
+        );
         s.n
     }
 }
@@ -190,42 +220,53 @@ pub fn map_entry() -> u64 {
     let mut m: Map[u64, u64] = map.new();
     let _ = map.insert(mut m, 1u64, 5u64);
     let v = option.unwrap(map.get(m, 1u64));
-    run(fn() -> u64 {
-        v
-    })
+    run(
+        fn() -> u64 {
+            v
+        },
+    )
 }
 
 pub fn map_entry_fail() -> u64 {
     let mut m: Map[u64, u64] = map.new();
     let _ = map.insert(mut m, 1u64, 5u64);
     let v = option.unwrap(map.get(m, 1u64));
-    let _ = run(fn() -> u64 {
-        let mut y: u64 = v;
-        y += 1;
-        fail("x")
-    });
+    let _ = run(
+        fn() -> u64 {
+            let mut y: u64 = v;
+            y += 1;
+            fail("x")
+        },
+    );
     v
 }
 
 pub fn qualified_field() -> u64 {
     let n = 7u64;
-    field(Holder(f: fn() -> u64 {
-        n
-    }))
+    field(Holder(
+        f: fn() -> u64 {
+            n
+        },
+    ))
 }
 
 pub fn plain_array() -> u64 {
-    let xs =[fn() -> u64 {
-        6u64
-    }];
+    let xs = [
+        fn() -> u64 {
+            6u64
+        },
+    ];
     xs[0]()
 }
 
 pub fn scoped_sums() -> u64 {
     let n = 7u64;
-    let x = Some((scoped fn() -> u64 {
-        n
-    }, 2u64));
+    let x = Some((
+        scoped fn() -> u64 {
+            n
+        },
+        2u64,
+    ));
     match x {
         Some(p) => (p.0)() + p.1,
         None => 0
@@ -251,11 +292,13 @@ pub fn scoped_sums() -> u64 {
 // expect: run plain_array() = 6
 // expect: run scoped_sums() = 9
 fn read_fail(x: (u64, u64)) -> u64 {
-    let _ = isolate(fn() -> u64 {
-        let mut y = x.0;
-        y += 1;
-        fail("x")
-    });
+    let _ = isolate(
+        fn() -> u64 {
+            let mut y = x.0;
+            y += 1;
+            fail("x")
+        },
+    );
     x.0
 }
 
@@ -266,39 +309,50 @@ pub fn view_parameter_fail() -> u64 {
 // expect: run view_parameter_fail() = 4 used 32
 pub fn qualified_field_fail() -> u64 {
     let n = 7u64
-    let _ = field(Holder(f: fn() -> u64 {
-        let mut y = n;
-        y += 1;
-        fail("x")
-    }))
+    let _ = field(Holder(
+        f: fn() -> u64 {
+            let mut y = n;
+            y += 1;
+            fail("x")
+        },
+    ))
     n
 }
 
 pub fn plain_array_fail() -> u64 {
-    let xs =[fn() -> u64 {
-        6u64
-    }]
-    let _ = isolate(fn() -> u64 {
-        let mut y = xs[0]();
-        y += 1;
-        fail("x")
-    })
+    let xs = [
+        fn() -> u64 {
+            6u64
+        },
+    ]
+    let _ = isolate(
+        fn() -> u64 {
+            let mut y = xs[0]();
+            y += 1;
+            fail("x")
+        },
+    )
     xs[0]()
 }
 
 pub fn scoped_sums_fail() -> u64 {
     let n = 7u64
-    let x = Some((scoped fn() -> u64 {
-        n
-    }, 2u64))
-    let _ = run(fn() -> u64 {
-        let mut y: u64 = match x {
-            Some(p) => (p.0)() + p.1,
-            None => 0
-        }
-        y += 1
-        fail("x")
-    })
+    let x = Some((
+        scoped fn() -> u64 {
+            n
+        },
+        2u64,
+    ))
+    let _ = run(
+        fn() -> u64 {
+            let mut y: u64 = match x {
+                Some(p) => (p.0)() + p.1,
+                None => 0
+            }
+            y += 1
+            fail("x")
+        },
+    )
     n
 }
 
@@ -335,9 +389,13 @@ pub fn main(out: Stdout) -> Result[(), Exit] waits {
 }
 
 fn make_stamp(r: Region, n: u64) -> Result[Stamp in r, Capacity] {
-    match build_in(r, bytes 8, fn(mut d: Dest[Stamp]) -> Result[Child[Stamp], BuildError] {
-        dest.put(mut d, Stamp(n: n))
-    }) {
+    match build_in(
+        r,
+        bytes 8,
+        fn(mut d: Dest[Stamp]) -> Result[Child[Stamp], BuildError] {
+            dest.put(mut d, Stamp(n: n))
+        },
+    ) {
         Ok(take built) => Ok(finish(take built)),
         Error(Overflow) => fail("fixed document size"),
     }

@@ -19,7 +19,11 @@ fn transported(raw: Inline[u32, 8], turns: u64) -> u32 {
     let mut v: Simd[f32, 8] = simd.from_bits(bits)
     let step: fn(Simd[f32, 8]) -> Simd[f32, 8] = rotate
     for i in 0 .. turns {
-        v = if i % 2 == 0 { rotate(v) } else { step(v) }
+        v = if i % 2 == 0 {
+            rotate(v)
+        } else {
+            step(v)
+        }
     }
     let mut scratch: Inline[f32, 9] = [0.0f32; 9]
     inline.set_lanes(mut scratch, 1, v)
@@ -27,9 +31,18 @@ fn transported(raw: Inline[u32, 8], turns: u64) -> u32 {
 }
 
 fn transported_lane(turns: u64) -> u32 {
-    let raw: Inline[u32, 8] = [
-        0x3F800000, 0x40000000, 0x7F800042, 0x80000000,
-        0x00000001, 0x7F800000, 0xFF800000, 0xBF800000,
+    let raw: Inline[
+        u32,
+        8,
+    ] = [
+        0x3F800000,
+        0x40000000,
+        0x7F800042,
+        0x80000000,
+        0x00000001,
+        0x7F800000,
+        0xFF800000,
+        0xBF800000,
     ]
     transported(raw, turns)
 }

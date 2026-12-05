@@ -14,8 +14,13 @@ type BoundSlot: send {
     collection: (store.StoreId, u32),
     http_key: HttpKey,
     publish_value: own[send] fn(store.Change) -> Result[Option[Bytes], store.Error],
-    tail_window: Option[own[send] fn(store.Reader, store.Snapshot, u64) -> Result[store.LogBounds,
-        store.Error] waits],
+    tail_window: Option[
+        own[send] fn(
+            store.Reader,
+            store.Snapshot,
+            u64,
+        ) -> Result[store.LogBounds, store.Error] waits,
+    ],
     // An aggregate's rows are its totals only while it is Public at the published Snapshot.
     ready: Option[own[send] fn(store.Snapshot) -> Result[(), store.Error]]
 }
@@ -45,10 +50,19 @@ pub fn slots[H: send]() -> Slots[H] {
     Slots(declared: list.new(), numbers: map.new())
 }
 
-fn declare_slot[H: send, K, V: codec](mut s: Slots[H], take name: String, kind: SlotKind,
-    ordered: Option[std.codec.Key[K]], key_codec: std.codec.Codec[K], value_codec: std.codec.Codec[
-    V], take bind_selector: own[send] fn(H, SlotSchema, take HttpKey) -> Result[BoundSlot,
-    RegisterError]) -> Result[(), RegisterError] {
+fn declare_slot[H: send, K, V: codec](
+    mut s: Slots[H],
+    take name: String,
+    kind: SlotKind,
+    ordered: Option[std.codec.Key[K]],
+    key_codec: std.codec.Codec[K],
+    value_codec: std.codec.Codec[V],
+    take bind_selector: own[send] fn(
+        H,
+        SlotSchema,
+        take HttpKey,
+    ) -> Result[BoundSlot, RegisterError],
+) -> Result[(), RegisterError] {
     let position = list.len(s.declared)
     if position == 65536u64 {
         return Error(Bounds)
@@ -76,8 +90,13 @@ fn declare_slot[H: send, K, V: codec](mut s: Slots[H], take name: String, kind: 
     std.codec.schema(value_codec, mut value) ?=> |_| Bounds
     list.reserve(mut s.declared, 1u64)
     map.insert(mut s.numbers, clone(name), int.truncate(position))
-    let description = SlotSchema(name: take name, kind: kind, key: take key,
-        key_json: take key_json, value: take value)
+    let description = SlotSchema(
+        name: take name,
+        kind: kind,
+        key: take key,
+        key_json: take key_json,
+        value: take value,
+    )
     let check: RowCheck = match ordered {
         Some(_) => fn(row: Row) -> Result[(), std.codec.DecodeError] {
             if list.len(row.key) < 4u64 {
@@ -102,65 +121,129 @@ fn declare_slot[H: send, K, V: codec](mut s: Slots[H], take name: String, kind: 
             Ok(())
         },
     }
-    list.push(mut s.declared,
-        SlotDeclaration(check: check, description: take description, bind: take bind_handle))
+    list.push(
+        mut s.declared,
+        SlotDeclaration(check: check, description: take description, bind: take bind_handle),
+    )
     Ok(())
 }
 
-fn check_slot_schema(actual: store.RowSchemas, definition: SlotSchema) -> Result[(),
-    RegisterError] {
+fn check_slot_schema(
+    actual: store.RowSchemas,
+    definition: SlotSchema,
+) -> Result[(), RegisterError] {
     if actual.key != definition.key || actual.value != definition.value {
         return Error(Bounds)
     }
     Ok(())
 }
 
-fn row_slot[H: send, T: shareable + inert + send, K, V: codec](mut s: Slots[H], take name: String,
-    kind: SlotKind, select: StaticFn[fn(H) -> T], ordered: Option[std.codec.Key[K]],
-    key_codec: std.codec.Codec[K], value_codec: std.codec.Codec[V], schemas: fn(T) -> Arc[
-    store.RowSchemas], identity: fn(T) -> (store.StoreId, u32), publish_change: fn(T,
-    store.Change) -> Result[Option[Bytes], store.Error]) -> Result[(), RegisterError] {
-    let bind_selector = fn(h: H, definition: SlotSchema, take convert: HttpKey) -> Result[BoundSlot,
-        RegisterError] {
+fn row_slot[H: send, T: shareable + inert + send, K, V: codec](
+    mut s: Slots[H],
+    take name: String,
+    kind: SlotKind,
+    select: StaticFn[fn(H) -> T],
+    ordered: Option[std.codec.Key[K]],
+    key_codec: std.codec.Codec[K],
+    value_codec: std.codec.Codec[V],
+    schemas: fn(T) -> Arc[store.RowSchemas],
+    identity: fn(T) -> (store.StoreId, u32),
+    publish_change: fn(T, store.Change) -> Result[Option[Bytes], store.Error],
+) -> Result[(), RegisterError] {
+    let bind_selector = fn(
+        h: H,
+        definition: SlotSchema,
+        take convert: HttpKey,
+    ) -> Result[BoundSlot, RegisterError] {
         let rows = (code.callable(select))(h)
         check_slot_schema(schemas(rows), definition)?
         let collection = identity(rows)
         let publication = fn(change: store.Change) -> Result[Option[Bytes], store.Error] {
             publish_change(rows, change)
         }
-        Ok(BoundSlot(collection: collection, http_key: take convert,
-            publish_value: take publication, tail_window: None, ready: None))
+        Ok(BoundSlot(
+            collection: collection,
+            http_key: take convert,
+            publish_value: take publication,
+            tail_window: None,
+            ready: None,
+        ))
     }
     declare_slot(mut s, take name, kind, ordered, key_codec, value_codec, take bind_selector)
 }
 
-pub fn slot[H: send, K: codec, V: codec](mut s: Slots[H], take name: String, select: StaticFn[fn(
-    H) -> store.Table[K, V]]) -> Result[(), RegisterError] {
+pub fn slot[H: send, K: codec, V: codec](
+    mut s: Slots[H],
+    take name: String,
+    select: StaticFn[fn(H) -> store.Table[K, V]],
+) -> Result[(), RegisterError] {
     let key: std.codec.Key[K] = std.codec.key_of()
     let value: std.codec.Codec[V] = std.codec.of()
-    row_slot(mut s, take name, Table(), select, Some(key), std.codec.of(), value, store.row_schemas,
-        store.table_identity, store.published_value)
+    row_slot(
+        mut s,
+        take name,
+        Table(),
+        select,
+        Some(key),
+        std.codec.of(),
+        value,
+        store.row_schemas,
+        store.table_identity,
+        store.published_value,
+    )
 }
 
-pub fn slot_cell[H: send, V: codec](mut s: Slots[H], take name: String, select: StaticFn[fn(H) ->
-    store.Cell[V]]) -> Result[(), RegisterError] {
+pub fn slot_cell[H: send, V: codec](
+    mut s: Slots[H],
+    take name: String,
+    select: StaticFn[fn(H) -> store.Cell[V]],
+) -> Result[(), RegisterError] {
     let value: std.codec.Codec[V] = std.codec.of()
-    row_slot(mut s, take name, Cell(), select, (None : Option[std.codec.Key[()]]),
-        std.codec.of_unit(), value, store.cell_schemas, store.cell_identity, store.published_cell)
+    row_slot(
+        mut s,
+        take name,
+        Cell(),
+        select,
+        (None : Option[std.codec.Key[()]]),
+        std.codec.of_unit(),
+        value,
+        store.cell_schemas,
+        store.cell_identity,
+        store.published_cell,
+    )
 }
 
-pub fn slot_seq[H: send, V: codec](mut s: Slots[H], take name: String, select: StaticFn[fn(H) ->
-    store.SeqTable[V]]) -> Result[(), RegisterError] {
+pub fn slot_seq[H: send, V: codec](
+    mut s: Slots[H],
+    take name: String,
+    select: StaticFn[fn(H) -> store.SeqTable[V]],
+) -> Result[(), RegisterError] {
     let value: std.codec.Codec[V] = std.codec.of()
-    row_slot(mut s, take name, SeqTable(), select, Some(std.codec.key_u64()), std.codec.of_u64(),
-        value, store.seq_schemas, store.seq_table_identity, store.published_seq_value)
+    row_slot(
+        mut s,
+        take name,
+        SeqTable(),
+        select,
+        Some(std.codec.key_u64()),
+        std.codec.of_u64(),
+        value,
+        store.seq_schemas,
+        store.seq_table_identity,
+        store.published_seq_value,
+    )
 }
 
-pub fn slot_log[H: send, V: codec](mut s: Slots[H], take name: String, select: StaticFn[fn(H) ->
-    store.Log[V]]) -> Result[(), RegisterError] {
+pub fn slot_log[H: send, V: codec](
+    mut s: Slots[H],
+    take name: String,
+    select: StaticFn[fn(H) -> store.Log[V]],
+) -> Result[(), RegisterError] {
     let value_codec: std.codec.Codec[V] = std.codec.of()
-    let bind_selector = fn(h: H, definition: SlotSchema, take convert: HttpKey) -> Result[BoundSlot,
-        RegisterError] {
+    let bind_selector = fn(
+        h: H,
+        definition: SlotSchema,
+        take convert: HttpKey,
+    ) -> Result[BoundSlot, RegisterError] {
         let log = (code.callable(select))(h)
         check_slot_schema(store.log_schemas(log), definition)?
         let identity = store.log_identity(log)
@@ -168,24 +251,45 @@ pub fn slot_log[H: send, V: codec](mut s: Slots[H], take name: String, select: S
         let publication = fn(change: store.Change) -> Result[Option[Bytes], store.Error] {
             store.published_log(log, change)
         }
-        let window = fn(reader: store.Reader, at: store.Snapshot, length: u64) -> Result[
-            store.LogBounds, store.Error] waits {
+        let window = fn(
+            reader: store.Reader,
+            at: store.Snapshot,
+            length: u64,
+        ) -> Result[store.LogBounds, store.Error] waits {
             store.tail_window(reader, at, tail_log, length)
         }
-        Ok(BoundSlot(collection: identity, http_key: take convert, publish_value: take publication,
-            tail_window: Some(take window), ready: None))
+        Ok(BoundSlot(
+            collection: identity,
+            http_key: take convert,
+            publish_value: take publication,
+            tail_window: Some(take window),
+            ready: None,
+        ))
     }
-    declare_slot(mut s, take name, Log(), Some(std.codec.key_u64()), std.codec.of_u64(),
-        value_codec, take bind_selector)
+    declare_slot(
+        mut s,
+        take name,
+        Log(),
+        Some(std.codec.key_u64()),
+        std.codec.of_u64(),
+        value_codec,
+        take bind_selector,
+    )
 }
 
-pub fn slot_groups[H: send, G: codec](mut s: Slots[H], take name: String, select: StaticFn[fn(H) ->
-    store.Aggregate[G]]) -> Result[(), RegisterError] {
+pub fn slot_groups[H: send, G: codec](
+    mut s: Slots[H],
+    take name: String,
+    select: StaticFn[fn(H) -> store.Aggregate[G]],
+) -> Result[(), RegisterError] {
     let key_codec: std.codec.Key[G] = std.codec.key_of()
     let key_value_codec: std.codec.Codec[G] = std.codec.of()
     let value_codec: std.codec.Codec[store.Totals] = std.codec.of()
-    let bind_selector = fn(h: H, definition: SlotSchema, take convert: HttpKey) -> Result[BoundSlot,
-        RegisterError] {
+    let bind_selector = fn(
+        h: H,
+        definition: SlotSchema,
+        take convert: HttpKey,
+    ) -> Result[BoundSlot, RegisterError] {
         let groups = (code.callable(select))(h)
         let actual = store.group_schemas(groups) ?=> |_| Bounds
         check_slot_schema(actual, definition)?
@@ -197,22 +301,40 @@ pub fn slot_groups[H: send, G: codec](mut s: Slots[H], take name: String, select
         let readiness = fn(at: store.Snapshot) -> Result[(), store.Error] {
             store.groups_ready(at, checked)
         }
-        Ok(BoundSlot(collection: identity, http_key: take convert, publish_value: take publication,
-            tail_window: None, ready: Some(take readiness)))
+        Ok(BoundSlot(
+            collection: identity,
+            http_key: take convert,
+            publish_value: take publication,
+            tail_window: None,
+            ready: Some(take readiness),
+        ))
     }
-    declare_slot(mut s, take name, Groups(), Some(key_codec), key_value_codec, value_codec,
-        take bind_selector)
+    declare_slot(
+        mut s,
+        take name,
+        Groups(),
+        Some(key_codec),
+        key_value_codec,
+        value_codec,
+        take bind_selector,
+    )
 }
 
-fn canonical_http_key[K](ordered: std.codec.Key[K], value: std.codec.Codec[K], raw: Bytes,
-    mut into: Bytes) -> Result[(), store.Error] {
+fn canonical_http_key[K](
+    ordered: std.codec.Key[K],
+    value: std.codec.Codec[K],
+    raw: Bytes,
+    mut into: Bytes,
+) -> Result[(), store.Error] {
     let decoded = std.codec.decode_key(ordered, raw) ?=> |_| Limit(Key)
     std.codec.encode(value, mut into, decoded) ?=> |_| Limit(Key)
     Ok(())
 }
 
-pub fn table_slot[H: send, K: codec, V: codec](take name: String, select: StaticFn[fn(H) ->
-    store.Table[K, V]]) -> Result[Slots[H], RegisterError] {
+pub fn table_slot[H: send, K: codec, V: codec](
+    take name: String,
+    select: StaticFn[fn(H) -> store.Table[K, V]],
+) -> Result[Slots[H], RegisterError] {
     let mut declared: Slots[H] = slots()
     slot(mut declared, take name, select)?
     Ok(take declared)
@@ -222,13 +344,18 @@ fn map_slots[Outer: send, H: send](take input: Slots[H], select: fn(Outer) -> H)
     let Slots(declared: take definitions, numbers: take numbers) = take input
     let mut declared: List[SlotDeclaration[Outer]] = list.with_capacity(list.len(definitions))
     for take definition in take definitions {
-        let SlotDeclaration(check: check, description: take description, bind: take bind_selector) =
-            take definition
+        let SlotDeclaration(
+            check: check,
+            description: take description,
+            bind: take bind_selector,
+        ) = take definition
         let projected = fn(handles: Outer, schema: SlotSchema) -> Result[BoundSlot, RegisterError] {
             bind_selector(select(handles), schema)
         }
-        list.push(mut declared,
-            SlotDeclaration(check: check, description: take description, bind: take projected))
+        list.push(
+            mut declared,
+            SlotDeclaration(check: check, description: take description, bind: take projected),
+        )
     }
     Slots(declared: take declared, numbers: take numbers)
 }
@@ -264,40 +391,79 @@ pub fn covers() -> CoverSet {
     CoverSet(spans: list.new())
 }
 
-pub fn cover[K, V](mut c: CoverSet, take name: String, t: store.Table[K, V], lo: store.Bound[K],
-    hi: store.Bound[K]) -> Result[(), store.Error] {
-    cover_span(mut c, take name, store.table_identity(t), scoped fn() -> Result[store.Read,
-        store.Error] {
-        store.key_span(t, lo, hi)
-    })
+pub fn cover[K, V](
+    mut c: CoverSet,
+    take name: String,
+    t: store.Table[K, V],
+    lo: store.Bound[K],
+    hi: store.Bound[K],
+) -> Result[(), store.Error] {
+    cover_span(
+        mut c,
+        take name,
+        store.table_identity(t),
+        scoped fn() -> Result[store.Read, store.Error] {
+            store.key_span(t, lo, hi)
+        },
+    )
 }
 
-pub fn cover_seq[V](mut c: CoverSet, take name: String, t: store.SeqTable[V], lo: store.Bound[u64],
-    hi: store.Bound[u64]) -> Result[(), store.Error] {
-    cover_span(mut c, take name, store.seq_table_identity(t), scoped fn() -> Result[store.Read,
-        store.Error] {
-        store.seq_key_span(t, lo, hi)
-    })
+pub fn cover_seq[V](
+    mut c: CoverSet,
+    take name: String,
+    t: store.SeqTable[V],
+    lo: store.Bound[u64],
+    hi: store.Bound[u64],
+) -> Result[(), store.Error] {
+    cover_span(
+        mut c,
+        take name,
+        store.seq_table_identity(t),
+        scoped fn() -> Result[store.Read, store.Error] {
+            store.seq_key_span(t, lo, hi)
+        },
+    )
 }
 
-pub fn cover_groups[G](mut c: CoverSet, take name: String, a: store.Aggregate[G], lo: store.Bound[
-    G], hi: store.Bound[G]) -> Result[(), store.Error] {
-    cover_span(mut c, take name, store.aggregate_identity(a), scoped fn() -> Result[store.Read,
-        store.Error] {
-        store.group_span(a, lo, hi)
-    })
+pub fn cover_groups[G](
+    mut c: CoverSet,
+    take name: String,
+    a: store.Aggregate[G],
+    lo: store.Bound[G],
+    hi: store.Bound[G],
+) -> Result[(), store.Error] {
+    cover_span(
+        mut c,
+        take name,
+        store.aggregate_identity(a),
+        scoped fn() -> Result[store.Read, store.Error] {
+            store.group_span(a, lo, hi)
+        },
+    )
 }
 
-fn cover_span(mut c: CoverSet, take name: String, identity: (store.StoreId, u32),
-    span: scoped fn() -> Result[store.Read, store.Error]) -> Result[(), store.Error] {
+fn cover_span(
+    mut c: CoverSet,
+    take name: String,
+    identity: (store.StoreId, u32),
+    span: scoped fn() -> Result[store.Read, store.Error],
+) -> Result[(), store.Error] {
     if list.len(c.spans) == COVER_MAX {
         return Error(Limit(Key))
     }
     let Span(take low, take high) = span()? else {
         fail("store span returned a point")
     }
-    list.push(mut c.spans, CoverSelection(name: take name, collection: identity, low: take low,
-        high: take high, tail: None))
+    list.push(
+        mut c.spans,
+        CoverSelection(
+            name: take name,
+            collection: identity,
+            low: take low,
+            high: take high,
+            tail: None,
+        ),
+    )
     Ok(())
 }
 
@@ -313,32 +479,60 @@ fn cover_log_key(id: u32, seq: u64) -> Bytes {
     take key
 }
 
-pub fn cover_cell[V](mut c: CoverSet, take name: String, cell: store.Cell[V]) -> Result[(),
-    store.Error] {
+pub fn cover_cell[V](
+    mut c: CoverSet,
+    take name: String,
+    cell: store.Cell[V],
+) -> Result[(), store.Error] {
     if list.len(c.spans) == COVER_MAX {
         return Error(Limit(Key))
     }
     let identity = store.cell_identity(cell)
     let mut high = cover_prefix(identity.1, 5u64)
     list.push(mut high, 0u8)
-    list.push(mut c.spans, CoverSelection(name: take name, collection: identity,
-        low: cover_prefix(identity.1, 4u64), high: take high, tail: None))
+    list.push(
+        mut c.spans,
+        CoverSelection(
+            name: take name,
+            collection: identity,
+            low: cover_prefix(identity.1, 4u64),
+            high: take high,
+            tail: None,
+        ),
+    )
     Ok(())
 }
 
-pub fn cover_log[V](mut c: CoverSet, take name: String, log: store.Log[V], lo: u64, hi: u64) ->
-    Result[(), store.Error] {
+pub fn cover_log[V](
+    mut c: CoverSet,
+    take name: String,
+    log: store.Log[V],
+    lo: u64,
+    hi: u64,
+) -> Result[(), store.Error] {
     if list.len(c.spans) == COVER_MAX {
         return Error(Limit(Key))
     }
     let identity = store.log_identity(log)
-    list.push(mut c.spans, CoverSelection(name: take name, collection: identity,
-        low: cover_log_key(identity.1, lo), high: cover_log_key(identity.1, hi), tail: None))
+    list.push(
+        mut c.spans,
+        CoverSelection(
+            name: take name,
+            collection: identity,
+            low: cover_log_key(identity.1, lo),
+            high: cover_log_key(identity.1, hi),
+            tail: None,
+        ),
+    )
     Ok(())
 }
 
-pub fn cover_tail[V](mut c: CoverSet, take name: String, log: store.Log[V], t: u64) -> Result[(),
-    store.Error] {
+pub fn cover_tail[V](
+    mut c: CoverSet,
+    take name: String,
+    log: store.Log[V],
+    t: u64,
+) -> Result[(), store.Error] {
     if t == 0u64 {
         return Error(Missing("n"))
     }
@@ -346,14 +540,25 @@ pub fn cover_tail[V](mut c: CoverSet, take name: String, log: store.Log[V], t: u
         return Error(Limit(Key))
     }
     let identity = store.log_identity(log)
-    list.push(mut c.spans, CoverSelection(name: take name, collection: identity,
-        low: cover_prefix(identity.1, 4u64), high: cover_prefix(identity.1 + 1u32, 4u64),
-        tail: Some(t)))
+    list.push(
+        mut c.spans,
+        CoverSelection(
+            name: take name,
+            collection: identity,
+            low: cover_prefix(identity.1, 4u64),
+            high: cover_prefix(identity.1 + 1u32, 4u64),
+            tail: Some(t),
+        ),
+    )
     Ok(())
 }
 
-pub fn table_answer[K, V](take name: String, t: store.Table[K, V], lo: store.Bound[K],
-    hi: store.Bound[K]) -> Result[Answer[()], Capacity] {
+pub fn table_answer[K, V](
+    take name: String,
+    t: store.Table[K, V],
+    lo: store.Bound[K],
+    hi: store.Bound[K],
+) -> Result[Answer[()], Capacity] {
     let mut selected = covers()
     match cover(mut selected, take name, t, lo, hi) {
         Ok(()) => Ok(Answer(value: (), covers: take selected)),
@@ -383,8 +588,11 @@ fn compare_covers(a: Cover, b: Cover) -> Order {
     }
 }
 
-fn matched_covers[H: send](c: CoverSet, declared: Slots[H], bindings: List[BoundSlot]) -> Result[
-    List[Cover], Outcome] {
+fn matched_covers[H: send](
+    c: CoverSet,
+    declared: Slots[H],
+    bindings: List[BoundSlot],
+) -> Result[List[Cover], Outcome] {
     let mut ordered: List[Cover] = list.with_capacity(list.len(c.spans))
     for selection in c.spans {
         let Some(slot_id) = option.copied(map.get(declared.numbers, selection.name)) else {
@@ -395,15 +603,25 @@ fn matched_covers[H: send](c: CoverSet, declared: Slots[H], bindings: List[Bound
             return Error(Failed(Raised(5u32)))
         }
         if selection.low < selection.high {
-            list.push(mut ordered, Cover(slot: slot_id, low: arc.new(clone(selection.low)),
-                high: arc.new(clone(selection.high)), tail: selection.tail))
+            list.push(
+                mut ordered,
+                Cover(
+                    slot: slot_id,
+                    low: arc.new(clone(selection.low)),
+                    high: arc.new(clone(selection.high)),
+                    tail: selection.tail,
+                ),
+            )
         }
     }
     Ok(merge_covers(take ordered))
 }
 
-fn slots_ready(at: store.Snapshot, spans: List[Cover], bindings: List[BoundSlot]) -> Result[(),
-    store.Error] {
+fn slots_ready(
+    at: store.Snapshot,
+    spans: List[Cover],
+    bindings: List[BoundSlot],
+) -> Result[(), store.Error] {
     for span in spans {
         if let Some(check) = view bindings[int.widen(span.slot)].ready {
             check(at)?
@@ -450,16 +668,20 @@ fn decode_query_schema(raw: Bytes) -> Result[QuerySchema, std.codec.DecodeError]
     std.codec.decode((std.codec.of() : std.codec.Codec[QuerySchema]), raw)
 }
 
-fn encode_query_schema(take value: Bytes, take descriptions: List[SlotSchema]) -> Result[Bytes,
-    std.codec.EncodeError] {
+fn encode_query_schema(
+    take value: Bytes,
+    take descriptions: List[SlotSchema],
+) -> Result[Bytes, std.codec.EncodeError] {
     let codec: std.codec.Codec[QuerySchema] = std.codec.of()
     let mut result: Bytes = list.new()
     std.codec.encode(codec, mut result, (take value, take descriptions))?
     Ok(take result)
 }
 
-pub fn query_result_schema[H: send, R](value: std.codec.Codec[R], s: Slots[H]) -> Result[Bytes,
-    std.codec.EncodeError] {
+pub fn query_result_schema[H: send, R](
+    value: std.codec.Codec[R],
+    s: Slots[H],
+) -> Result[Bytes, std.codec.EncodeError] {
     let mut schema: Bytes = list.new()
     std.codec.schema(value, mut schema)?
     encode_query_schema(take schema, slot_descriptions(s))

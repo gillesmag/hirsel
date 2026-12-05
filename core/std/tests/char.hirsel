@@ -41,8 +41,9 @@ fn upper_letter() -> u32 {
 // '`' (96) and '{' (123) border a-z and stay; é (233) is not ASCII and stays.
 // expect: run upper_borders() = true
 fn upper_borders() -> bool {
-    char.to_u32(char.to_ascii_upper('`')) == 96 && char.to_u32(char.to_ascii_upper('{')) == 123 &&
-        char.to_u32(char.to_ascii_upper('é')) == 233
+    char.to_u32(char.to_ascii_upper('`')) == 96
+        && char.to_u32(char.to_ascii_upper('{')) == 123
+        && char.to_u32(char.to_ascii_upper('é')) == 233
 }
 
 // 'a' is 97.
@@ -54,8 +55,9 @@ fn lower_letter() -> u32 {
 // '@' (64) and '[' (91) border A-Z and stay; É (201) is not ASCII and stays.
 // expect: run lower_borders() = true
 fn lower_borders() -> bool {
-    char.to_u32(char.to_ascii_lower('@')) == 64 && char.to_u32(char.to_ascii_lower('[')) == 91 &&
-        char.to_u32(char.to_ascii_lower('É')) == 201
+    char.to_u32(char.to_ascii_lower('@')) == 64
+        && char.to_u32(char.to_ascii_lower('[')) == 91
+        && char.to_u32(char.to_ascii_lower('É')) == 201
 }
 
 // The 22 probes, in order: tab, LF, VT, FF, CR, space, / 0 9 : @ A Z [ ` a z {, U+0085,
@@ -65,11 +67,14 @@ fn probes() -> String {
 }
 
 fn mark(mut out: String, yes: bool) {
-    string.push(mut out, if yes {
-        "1"
-    } else {
-        "0"
-    })
+    string.push(
+        mut out,
+        if yes {
+            "1"
+        } else {
+            "0"
+        },
+    )
 }
 
 // Only '0' and '9' (probes 8 and 9).
@@ -156,17 +161,39 @@ fn digit_base_1() -> u32 {
 // expect: run unicode_classification_examples() = true
 fn unicode_classification_examples() -> bool {
     let half: char.Category = char.category('½')
-    char.UNICODE_VERSION == (18, 0, 0) && char.category('ß') == Ll && char.is_lowercase('ß') &&
-        char.category('ᾈ') == Lt && !char.is_uppercase('ǅ') && !char.is_lowercase('ǅ') &&
-        char.category('Ⅷ') == Nl && char.is_alphabetic('Ⅷ') && !char.is_letter('Ⅷ') &&
-        char.is_numeric('Ⅷ') && char.is_uppercase('Ⅷ') && char.category('\u{345}') == Mn &&
-        char.is_alphabetic('\u{345}') && !char.is_letter('\u{345}') && char.is_lowercase(
-        '\u{345}') && char.category('ª') == Lo && char.is_lowercase('ª') && char.is_decimal('٠') &&
-        !char.is_alphabetic('٠') && char.is_alphanumeric('٠') && half == No && char.is_numeric(
-        '½') && !char.is_decimal('½') && char.is_whitespace('\u{b}') && !char.is_ascii_whitespace(
-        '\u{b}') && char.category('\u{b}') == Cc && char.is_whitespace('\u{85}') && char.category(
-        '一') == Lo && char.category('\u{f0000}') == Co && char.category('\u{ffff}') == Cn &&
-        char.category('ʕ') == Lo && !char.is_lowercase('ʕ') && char.category('\u{a7dd}') == Lu
+    char.UNICODE_VERSION == (18, 0, 0)
+        && char.category('ß') == Ll
+        && char.is_lowercase('ß')
+        && char.category('ᾈ') == Lt
+        && !char.is_uppercase('ǅ')
+        && !char.is_lowercase('ǅ')
+        && char.category('Ⅷ') == Nl
+        && char.is_alphabetic('Ⅷ')
+        && !char.is_letter('Ⅷ')
+        && char.is_numeric('Ⅷ')
+        && char.is_uppercase('Ⅷ')
+        && char.category('\u{345}') == Mn
+        && char.is_alphabetic('\u{345}')
+        && !char.is_letter('\u{345}')
+        && char.is_lowercase('\u{345}')
+        && char.category('ª') == Lo
+        && char.is_lowercase('ª')
+        && char.is_decimal('٠')
+        && !char.is_alphabetic('٠')
+        && char.is_alphanumeric('٠')
+        && half == No
+        && char.is_numeric('½')
+        && !char.is_decimal('½')
+        && char.is_whitespace('\u{b}')
+        && !char.is_ascii_whitespace('\u{b}')
+        && char.category('\u{b}') == Cc
+        && char.is_whitespace('\u{85}')
+        && char.category('一') == Lo
+        && char.category('\u{f0000}') == Co
+        && char.category('\u{ffff}') == Cn
+        && char.category('ʕ') == Lo
+        && !char.is_lowercase('ʕ')
+        && char.category('\u{a7dd}') == Lu
 }
 
 // UNI-5. ASCII whitespace differs only at vertical tab.
@@ -177,12 +204,14 @@ fn unicode_ascii_classification() -> bool {
         let letter = char.is_ascii_alpha(c)
         let digit = char.is_ascii_digit(c)
         let space = char.is_ascii_whitespace(c) || code == 11
-        if char.is_letter(c) != letter || char.is_alphabetic(c) != letter || char.is_numeric(c) !=
-            digit || char.is_decimal(c) != digit || char.is_alphanumeric(c) != (letter || digit) ||
-            char.is_whitespace(c) != space {
+        if char.is_letter(c) != letter
+            || char.is_alphabetic(c) != letter
+            || char.is_numeric(c) != digit
+            || char.is_decimal(c) != digit
+            || char.is_alphanumeric(c) != (letter || digit)
+            || char.is_whitespace(c) != space {
             return false
         }
     }
     true
 }
-

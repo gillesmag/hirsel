@@ -46,8 +46,11 @@ type CatchUpIndex {
 // OLD's steps move only index records' build states (`export_step`). A record
 // the plan leaves as OLD had it follows OLD; one the plan changed must ship
 // (or be dropped by it), since the install takes the plan's record and range.
-pub fn follow_moves(mut plan: catalog.SchemaPlan, moved: List[CatalogChange], ranges: List[
-    KeptRange]) -> Result[(), DeployFailure] {
+pub fn follow_moves(
+    mut plan: catalog.SchemaPlan,
+    moved: List[CatalogChange],
+    ranges: List[KeptRange],
+) -> Result[(), DeployFailure] {
     for change in moved {
         let (Some(was), Some(now)) = (change.before, change.after) else {
             return Error(Drift)
@@ -57,10 +60,19 @@ pub fn follow_moves(mut plan: catalog.SchemaPlan, moved: List[CatalogChange], ra
             None => false,
         }
         if untouched {
-            let live_bytes = txn.catalog_recharge(plan.live, plan.roots, change.key, now,
-                plan.retained)
-            let roots = deploy_result(
-                catalog.catalog_insert(mut plan.next_node, plan.roots, change.key, now))?
+            let live_bytes = txn.catalog_recharge(
+                plan.live,
+                plan.roots,
+                change.key,
+                now,
+                plan.retained,
+            )
+            let roots = deploy_result(catalog.catalog_insert(
+                mut plan.next_node,
+                plan.roots,
+                change.key,
+                now,
+            ))?
             let next_table = plan.next_table
             deploy_result(catalog.keep_schema(mut plan, take roots, live_bytes, next_table))?
             continue
@@ -82,11 +94,20 @@ pub fn follow_moves(mut plan: catalog.SchemaPlan, moved: List[CatalogChange], ra
 // The index ranges the preparation ships, each with the extractor its
 // declaration bound. A shipped table range with rows, or an index range
 // without a bound extractor, cannot be caught up from row changes.
-pub fn catch_up_indexes(plan: catalog.SchemaPlan, bindings: indexes.IndexBindings, ranges: List[
-    KeptRange], builders: Map[u32, ()]) -> Result[List[CatchUpIndex], DeployFailure] {
+pub fn catch_up_indexes(
+    plan: catalog.SchemaPlan,
+    bindings: indexes.IndexBindings,
+    ranges: List[KeptRange],
+    builders: Map[u32, ()],
+) -> Result[List[CatchUpIndex], DeployFailure] {
     let mut found: List[CatchUpIndex] = list.new()
-    let mut records = deploy_result(
-        pages.open_page_range(plan.roots.catalog, None, true, false, None))?
+    let mut records = deploy_result(pages.open_page_range(
+        plan.roots.catalog,
+        None,
+        true,
+        false,
+        None,
+    ))?
     // Unbounded: walks a cursor until its rows run out.
     while let Some((take key, raw)) = deploy_result(catalog.next_page_range(mut records))? forever {
         let record = deploy_result(indexes.decode_catalog(raw))?
@@ -101,8 +122,8 @@ pub fn catch_up_indexes(plan: catalog.SchemaPlan, bindings: indexes.IndexBinding
         }
         let kind = {
             let CatalogIndex(index_meta) = view record.record else {
-                if !map.contains(builders, record.id) && deploy_result(
-                    range_rows(plan.roots.collections, record.id))? != 0 {
+                if !map.contains(builders, record.id)
+                    && deploy_result(range_rows(plan.roots.collections, record.id))? != 0 {
                     return Error(Drift)
                 }
                 continue
@@ -118,8 +139,10 @@ pub fn catch_up_indexes(plan: catalog.SchemaPlan, bindings: indexes.IndexBinding
         let Some(slot) = indexes.matching_binding_index(bindings, record) else {
             return Error(Drift)
         }
-        list.push(mut found,
-            CatchUpIndex(name: take index_name, record: take record, kind: kind, binding: slot))
+        list.push(
+            mut found,
+            CatchUpIndex(name: take index_name, record: take record, kind: kind, binding: slot),
+        )
     }
     Ok(take found)
 }
@@ -129,23 +152,39 @@ pub fn catch_up_indexes(plan: catalog.SchemaPlan, bindings: indexes.IndexBinding
 // written, so two rows that trade a Unique key do not collide on the way.
 // A Unique key two rows claim at the new head fails the round with Conflict,
 // as a full build of the same rows does.
-pub fn patch_index_ranges(mut ctx: ChildCutContext, opened: u64, mut plan: catalog.SchemaPlan,
-    bindings: indexes.IndexBindings, before: pages.PageTree, shipped: List[CatchUpIndex],
-    rows: List[CatchUpChange], mut touched: List[Touch]) -> Result[(), types.Failure] waits {
+pub fn patch_index_ranges(
+    mut ctx: ChildCutContext,
+    opened: u64,
+    mut plan: catalog.SchemaPlan,
+    bindings: indexes.IndexBindings,
+    before: pages.PageTree,
+    shipped: List[CatchUpIndex],
+    rows: List[CatchUpChange],
+    mut touched: List[Touch],
+) -> Result[(), types.Failure] waits {
     if list.len(shipped) == 0 || list.len(rows) == 0 {
         return Ok(())
     }
-    let (take roots, live_bytes, next_node) = patch_entries(mut ctx, opened, plan, bindings, before,
-        shipped, rows, mut touched)?
+    let (
+        take roots,
+        live_bytes,
+        next_node,
+    ) = patch_entries(mut ctx, opened, plan, bindings, before, shipped, rows, mut touched)?
     plan.next_node = next_node
     let next_table = plan.next_table
     catalog.keep_schema(mut plan, take roots, live_bytes, next_table)
 }
 
-fn patch_entries(mut ctx: ChildCutContext, opened: u64, plan: catalog.SchemaPlan,
-    bindings: indexes.IndexBindings, before: pages.PageTree, shipped: List[CatchUpIndex],
-    rows: List[CatchUpChange], mut touched: List[Touch]) -> Result[(pages.Roots, u64, u64),
-    types.Failure] waits {
+fn patch_entries(
+    mut ctx: ChildCutContext,
+    opened: u64,
+    plan: catalog.SchemaPlan,
+    bindings: indexes.IndexBindings,
+    before: pages.PageTree,
+    shipped: List[CatchUpIndex],
+    rows: List[CatchUpChange],
+    mut touched: List[Touch],
+) -> Result[(pages.Roots, u64, u64), types.Failure] waits {
     let mut roots = pages.share_roots(plan.roots)
     let mut live_bytes = plan.live
     let mut first = catalog.stamp_after(plan.next_node)?
@@ -166,14 +205,18 @@ fn patch_entries(mut ctx: ChildCutContext, opened: u64, plan: catalog.SchemaPlan
             let primary = list.slice(row.tree_key, 4, list.len(row.tree_key))
             let old_keys: List[Bytes] = match view row.before {
                 Some(raw) => {
-                    let indexes.IndexValue(keys: take keys, ..) = indexes.extract_row(extractor,
-                        raw, primary)?
+                    let indexes.IndexValue(
+                        keys: take keys,
+                        ..,
+                    ) = indexes.extract_row(extractor, raw, primary)?
                     take keys
                 },
                 None => match pages.get_page_row(before, row.tree_key) {
                     Some(raw) => {
-                        let indexes.IndexValue(keys: take keys, ..) = indexes.extract_row(extractor,
-                            raw, primary)?
+                        let indexes.IndexValue(
+                            keys: take keys,
+                            ..,
+                        ) = indexes.extract_row(extractor, raw, primary)?
                         take keys
                     },
                     None => list.new(),
@@ -191,8 +234,16 @@ fn patch_entries(mut ctx: ChildCutContext, opened: u64, plan: catalog.SchemaPlan
                 if kept {
                     continue
                 }
-                let Some(charge) = owned_entry_direct(ctx, opened, roots.collections, key,
-                    target.kind, primary)? else {
+                let Some(
+                    charge,
+                ) = owned_entry_direct(
+                    ctx,
+                    opened,
+                    roots.collections,
+                    key,
+                    target.kind,
+                    primary,
+                )? else {
                     continue
                 }
                 if !target_tiered && !plan.retained {
@@ -200,26 +251,46 @@ fn patch_entries(mut ctx: ChildCutContext, opened: u64, plan: catalog.SchemaPlan
                 }
                 note_touch_direct(mut touched, ctx, opened, roots.collections, key)?
                 if target_tiered {
-                    child_apply_tiered_op(ctx.dir, ctx.store, ctx.writer_pin_bytes, opened,
-                        mut roots.collections, types.copied(key)?, ReplayAbsent, first,
-                        mut next_stamp)?
+                    child_apply_tiered_op(
+                        ctx.dir,
+                        ctx.store,
+                        ctx.writer_pin_bytes,
+                        opened,
+                        mut roots.collections,
+                        types.copied(key)?,
+                        ReplayAbsent,
+                        first,
+                        mut next_stamp,
+                    )?
                     if tiered_tree_hot_bytes(roots.collections)? >= ctx.dirty_bytes {
                         pages.canonical_tree(mut roots.collections)?
-                        child_cut_tiered(mut roots.collections, ctx.dir, ctx.store,
-                            mut ctx.next_pack, ctx.pack_bytes, next_stamp - 1)?
+                        child_cut_tiered(
+                            mut roots.collections,
+                            ctx.dir,
+                            ctx.store,
+                            mut ctx.next_pack,
+                            ctx.pack_bytes,
+                            next_stamp - 1,
+                        )?
                         first = catalog.stamp_after(next_stamp - 1)?
                         next_stamp = first
                     }
                 } else {
-                    let _ = pages.remove_page_row(mut roots.collections, key, first,
-                        mut next_stamp)?
+                    let _ = pages.remove_page_row(
+                        mut roots.collections,
+                        key,
+                        first,
+                        mut next_stamp,
+                    )?
                 }
             }
             if let Some(take value) = take current {
                 let indexes.IndexValue(keys: take keys, payload: take payload, ..) = take value
                 for take key in take keys {
-                    list.push(mut additions,
-                        (i, take key, types.copied(payload)?, types.copied(primary)?))
+                    list.push(
+                        mut additions,
+                        (i, take key, types.copied(payload)?, types.copied(primary)?),
+                    )
                 }
             }
         }
@@ -227,8 +298,16 @@ fn patch_entries(mut ctx: ChildCutContext, opened: u64, plan: catalog.SchemaPlan
     for (i, key, payload, primary) in additions {
         let target = view shipped[i]
         let target_tiered = table_is_tiered(roots.collections, target.record.id)?
-        if let Some(prior) = child_get_row(ctx.dir, ctx.store, ctx.writer_pin_bytes, opened,
-            roots.collections, key)? {
+        if let Some(
+            prior,
+        ) = child_get_row(
+            ctx.dir,
+            ctx.store,
+            ctx.writer_pin_bytes,
+            opened,
+            roots.collections,
+            key,
+        )? {
             if let UniqueEntry = target.kind {
                 if list.slice(prior, 4, indexes.unique_owner_end(prior)?) != primary {
                     return Error(Conflict(catalog.named(target.name)?))
@@ -244,13 +323,27 @@ fn patch_entries(mut ctx: ChildCutContext, opened: u64, plan: catalog.SchemaPlan
         }
         note_touch_direct(mut touched, ctx, opened, roots.collections, key)?
         if target_tiered {
-            child_apply_tiered_op(ctx.dir, ctx.store, ctx.writer_pin_bytes, opened,
-                mut roots.collections, types.copied(key)?,
-                ReplayPut(arc.new(types.copied(payload)?)), first, mut next_stamp)?
+            child_apply_tiered_op(
+                ctx.dir,
+                ctx.store,
+                ctx.writer_pin_bytes,
+                opened,
+                mut roots.collections,
+                types.copied(key)?,
+                ReplayPut(arc.new(types.copied(payload)?)),
+                first,
+                mut next_stamp,
+            )?
             if tiered_tree_hot_bytes(roots.collections)? >= ctx.dirty_bytes {
                 pages.canonical_tree(mut roots.collections)?
-                child_cut_tiered(mut roots.collections, ctx.dir, ctx.store, mut ctx.next_pack,
-                    ctx.pack_bytes, next_stamp - 1)?
+                child_cut_tiered(
+                    mut roots.collections,
+                    ctx.dir,
+                    ctx.store,
+                    mut ctx.next_pack,
+                    ctx.pack_bytes,
+                    next_stamp - 1,
+                )?
                 first = catalog.stamp_after(next_stamp - 1)?
                 next_stamp = first
             }
@@ -264,10 +357,17 @@ fn patch_entries(mut ctx: ChildCutContext, opened: u64, plan: catalog.SchemaPlan
 
 // The charge of `key`'s entry when it belongs to `primary`. A Unique entry
 // another row holds is that row's, and stays.
-fn owned_entry_direct(ctx: ChildCutContext, opened: u64, tree: pages.PageTree, key: Bytes,
-    kind: indexes.EntryKind, primary: Bytes) -> Result[Option[u64], types.Failure] waits {
-    let Some(prior) = child_get_row(ctx.dir, ctx.store, ctx.writer_pin_bytes, opened, tree,
-        key)? else {
+fn owned_entry_direct(
+    ctx: ChildCutContext,
+    opened: u64,
+    tree: pages.PageTree,
+    key: Bytes,
+    kind: indexes.EntryKind,
+    primary: Bytes,
+) -> Result[Option[u64], types.Failure] waits {
+    let Some(
+        prior,
+    ) = child_get_row(ctx.dir, ctx.store, ctx.writer_pin_bytes, opened, tree, key)? else {
         return Ok(None)
     }
     if let UniqueEntry = kind {
@@ -278,8 +378,13 @@ fn owned_entry_direct(ctx: ChildCutContext, opened: u64, tree: pages.PageTree, k
     Ok(Some(txn.entry(key, prior)))
 }
 
-fn note_touch_direct(mut touched: List[Touch], ctx: ChildCutContext, opened: u64,
-    tree: pages.PageTree, key: Bytes) -> Result[(), types.Failure] waits {
+fn note_touch_direct(
+    mut touched: List[Touch],
+    ctx: ChildCutContext,
+    opened: u64,
+    tree: pages.PageTree,
+    key: Bytes,
+) -> Result[(), types.Failure] waits {
     let prior = child_get_row(ctx.dir, ctx.store, ctx.writer_pin_bytes, opened, tree, key)?
     let seq = list.len(touched)
     let note = Touch(key: types.copied(key)?, seq: seq, prior: take prior)
@@ -288,20 +393,29 @@ fn note_touch_direct(mut touched: List[Touch], ctx: ChildCutContext, opened: u64
     Ok(())
 }
 
-pub fn round_ops_direct(d: Dir, id: types.StoreKey, writer_pin_bytes: u64, opened: u64,
-    after: pages.PageTree, mut touched: List[Touch]) -> Result[List[RoundOp], types.Failure] waits {
-    list.sort(mut touched, fn(a: Touch, b: Touch) -> Order {
-        match bytes_order(a.key, b.key) {
-            Equal => if a.seq < b.seq {
-                Less
-            } else if b.seq < a.seq {
-                Greater
-            } else {
-                Equal
-            },
-            other => other,
-        }
-    })
+pub fn round_ops_direct(
+    d: Dir,
+    id: types.StoreKey,
+    writer_pin_bytes: u64,
+    opened: u64,
+    after: pages.PageTree,
+    mut touched: List[Touch],
+) -> Result[List[RoundOp], types.Failure] waits {
+    list.sort(
+        mut touched,
+        fn(a: Touch, b: Touch) -> Order {
+            match bytes_order(a.key, b.key) {
+                Equal => if a.seq < b.seq {
+                    Less
+                } else if b.seq < a.seq {
+                    Greater
+                } else {
+                    Equal
+                },
+                other => other,
+            }
+        },
+    )
     let mut ops: List[RoundOp] = list.new()
     for i in 0u64 .. list.len(touched) {
         let note = view touched[i]
@@ -320,13 +434,17 @@ pub fn round_ops_direct(d: Dir, id: types.StoreKey, writer_pin_bytes: u64, opene
                     },
                     None => false,
                 }
-                list.push(mut ops,
-                    RoundOp(key: types.copied(note.key)?, value: Some(take raw), prior: had))
+                list.push(
+                    mut ops,
+                    RoundOp(key: types.copied(note.key)?, value: Some(take raw), prior: had),
+                )
             },
             None => {
                 if let Some(_) = note.prior {
-                    list.push(mut ops,
-                        RoundOp(key: types.copied(note.key)?, value: None, prior: true))
+                    list.push(
+                        mut ops,
+                        RoundOp(key: types.copied(note.key)?, value: None, prior: true),
+                    )
                 }
             },
         }

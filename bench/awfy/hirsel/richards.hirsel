@@ -20,8 +20,11 @@ type Packet {
     data: Inline[u64, 4]
 }
 
-type Action = Device(Option[u64]) | Handler(Option[u64], Option[u64]) | Idle(u64, u64) | Worker(u64,
-    u64)
+type Action =
+    Device(Option[u64])
+    | Handler(Option[u64], Option[u64])
+    | Idle(u64, u64)
+    | Worker(u64, u64)
 
 type TaskControl {
     link: Option[u64],
@@ -58,20 +61,42 @@ fn append(mut s: Scheduler, p: u64, queue: Option[u64]) -> Option[u64] {
     Some(head)
 }
 
-fn create_packet(mut s: Scheduler, link: Option[u64], identity: u64, is_work: bool) -> Result[u64,
-    Capacity] {
+fn create_packet(
+    mut s: Scheduler,
+    link: Option[u64],
+    identity: u64,
+    is_work: bool,
+) -> Result[u64, Capacity] {
     let index = list.len(s.packets)
-    list.push(mut s.packets, Packet(link: link, identity: identity, is_work: is_work, datum: 0,
-        data: [0; 4]))
+    list.push(
+        mut s.packets,
+        Packet(link: link, identity: identity, is_work: is_work, datum: 0, data: [0; 4]),
+    )
     Ok(index)
 }
 
-fn create_task(mut s: Scheduler, identity: u64, priority: u64, input: Option[u64], waiting: bool,
-    action: Action) -> Result[(), Capacity] {
+fn create_task(
+    mut s: Scheduler,
+    identity: u64,
+    priority: u64,
+    input: Option[u64],
+    waiting: bool,
+    action: Action,
+) -> Result[(), Capacity] {
     let index = list.len(s.tasks)
-    list.push(mut s.tasks, TaskControl(link: s.head, identity: identity, priority: priority,
-        input: input, packet_pending: input != None, waiting: waiting, holding: false,
-        action: action))
+    list.push(
+        mut s.tasks,
+        TaskControl(
+            link: s.head,
+            identity: identity,
+            priority: priority,
+            input: input,
+            packet_pending: input != None,
+            waiting: waiting,
+            holding: false,
+            action: action,
+        ),
+    )
     s.head = Some(index)
     s.table[identity] = index
     Ok(())
@@ -91,11 +116,13 @@ fn mark_waiting(mut s: Scheduler) -> Option[u64] {
 fn release(mut s: Scheduler, identity: u64) -> Option[u64] {
     let t = s.table[identity]
     s.tasks[t].holding = false
-    Some(if s.tasks[t].priority > s.tasks[s.current].priority {
-        t
-    } else {
-        s.current
-    })
+    Some(
+        if s.tasks[t].priority > s.tasks[s.current].priority {
+            t
+        } else {
+            s.current
+        },
+    )
 }
 
 fn queue_packet(mut s: Scheduler, p: u64) -> Option[u64] {
@@ -129,8 +156,13 @@ fn run_device(mut s: Scheduler, t: u64, message: Option[u64], pending: Option[u6
     mark_waiting(mut s)
 }
 
-fn run_handler(mut s: Scheduler, t: u64, message: Option[u64], work_in: Option[u64],
-    device_in: Option[u64]) -> Option[u64] {
+fn run_handler(
+    mut s: Scheduler,
+    t: u64,
+    message: Option[u64],
+    work_in: Option[u64],
+    device_in: Option[u64],
+) -> Option[u64] {
     let mut work = work_in
     let mut device = device_in
     if let Some(p) = message {
@@ -173,8 +205,13 @@ fn run_idle(mut s: Scheduler, t: u64, control: u64, count: u64) -> Option[u64] {
     }
 }
 
-fn run_worker(mut s: Scheduler, t: u64, message: Option[u64], dest: u64, count: u64) -> Option[
-    u64] {
+fn run_worker(
+    mut s: Scheduler,
+    t: u64,
+    message: Option[u64],
+    dest: u64,
+    count: u64,
+) -> Option[u64] {
     let Some(p) = message else {
         return mark_waiting(mut s)
     }
@@ -229,8 +266,12 @@ fn schedule(mut s: Scheduler) {
     }
 }
 
-fn packet_chain(mut s: Scheduler, count: u64, identity: u64, is_work: bool) -> Result[Option[u64],
-    Capacity] {
+fn packet_chain(
+    mut s: Scheduler,
+    count: u64,
+    identity: u64,
+    is_work: bool,
+) -> Result[Option[u64], Capacity] {
     let mut head: Option[u64] = None
     for _ in 0 .. count {
         head = Some(create_packet(mut s, head, identity, is_work)?)
@@ -239,8 +280,16 @@ fn packet_chain(mut s: Scheduler, count: u64, identity: u64, is_work: bool) -> R
 }
 
 pub fn benchmark(count: u64) -> Result[bool, Capacity] {
-    let mut s = Scheduler(packets: list.new(), tasks: list.new(), table: [0; 6], head: None,
-        current: 0, current_identity: 0, queue_count: 0, hold_count: 0)
+    let mut s = Scheduler(
+        packets: list.new(),
+        tasks: list.new(),
+        table: [0; 6],
+        head: None,
+        current: 0,
+        current_identity: 0,
+        queue_count: 0,
+        hold_count: 0,
+    )
     create_task(mut s, IDLE, 0, None, false, Idle(1, count))?
     let worker = packet_chain(mut s, 2, WORKER, true)?
     create_task(mut s, WORKER, 1000, worker, true, Worker(HANDLER_A, 0))?

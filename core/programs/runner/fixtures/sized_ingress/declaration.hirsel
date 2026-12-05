@@ -4,12 +4,38 @@ pub fn ingress() -> runner.SizingDeclaration {
     pins.ingress.handshakes_max = Some(2u64)
     pins.ingress.h3.connections_max = Some(4u32)
     pins.ingress.h3.unvalidated_max = Some(2u32)
-    runner.SizingDeclaration(profile: WebApp, owners: [runner.SizeDebit(path: "startup",
-        parent: None, multiplicity: 1u64, own_bytes: 33554432u64, grant: None,
-        task_result_bytes: None)], ingress: Some(runner.SizeIngressDemand(connections: 4u64,
-        handshakes: 2u64, tls: true, rows_feed: true, names_feed: false, local_bytes: 8388608u64,
-        group_bytes: result.unwrap(runner.ingress_group_pool(16u64, 2u64)), h3: Some(
-        runner.SizeH3Demand(udp_available: true, connections: 4u32, unvalidated: 2u32,
-        streams: 64u64, data: 1048576u64, stream_data: 131072u64, mtu: 1200u16)))),
-        ingress_overrides: pins.ingress, requires: list.new(), resolved: None)
+    runner.SizingDeclaration(
+        profile: WebApp,
+        owners: [
+            runner.SizeDebit(
+                path: "startup",
+                parent: None,
+                multiplicity: 1u64,
+                own_bytes: 33554432u64,
+                grant: None,
+                task_result_bytes: None,
+            ),
+        ],
+        ingress: Some(runner.SizeIngressDemand(
+            connections: 4u64,
+            handshakes: 2u64,
+            tls: true,
+            rows_feed: true,
+            names_feed: false,
+            local_bytes: 8388608u64,
+            group_bytes: result.unwrap(runner.ingress_group_pool(16u64, 2u64)),
+            h3: Some(runner.SizeH3Demand(
+                udp_available: true,
+                connections: 4u32,
+                unvalidated: 2u32,
+                streams: 64u64,
+                data: 1048576u64,
+                stream_data: 131072u64,
+                mtu: 1200u16,
+            )),
+        )),
+        ingress_overrides: pins.ingress,
+        requires: list.new(),
+        resolved: None,
+    )
 }

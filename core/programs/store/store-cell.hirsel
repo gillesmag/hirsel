@@ -19,21 +19,34 @@ pub fn cell_schemas[V](c: Cell[V]) -> Arc[RowSchemas] {
     arc.share(c.binding.readers.schemas)
 }
 
-pub fn declare_cell[V](mut d: Declare, name: String, take value: std.codec.Codec[V]) -> Result[Cell[
-    V], Error] {
+pub fn declare_cell[V](
+    mut d: Declare,
+    name: String,
+    take value: std.codec.Codec[V],
+) -> Result[Cell[V], Error] {
     let cell_binding = declare_value_collection(mut d, name, CatalogCell, list.new(), take value)?
     let key = arc.new(failure_result_from_rep(catalog.prefix(cell_binding.id))?)
     Ok(Cell(binding: take cell_binding, key: take key))
 }
 
-fn declare_value_collection[V](mut d: Declare, name: String, take form: indexes.CatalogRecord,
-    key_schema: Bytes, take value: std.codec.Codec[V]) -> Result[ValueCollection[V], Error] {
+fn declare_value_collection[V](
+    mut d: Declare,
+    name: String,
+    take form: indexes.CatalogRecord,
+    key_schema: Bytes,
+    take value: std.codec.Codec[V],
+) -> Result[ValueCollection[V], Error] {
     failure_result_from_rep(catalog.declaration_name(name))?
     declare_value_named(mut d, name, take form, key_schema, take value)
 }
 
-fn declare_value_named[V](mut d: Declare, name: String, take form: indexes.CatalogRecord,
-    key_schema: Bytes, take value: std.codec.Codec[V]) -> Result[ValueCollection[V], Error] {
+fn declare_value_named[V](
+    mut d: Declare,
+    name: String,
+    take form: indexes.CatalogRecord,
+    key_schema: Bytes,
+    take value: std.codec.Codec[V],
+) -> Result[ValueCollection[V], Error] {
     if d.failed {
         return Error(MigrationFault)
     }
@@ -77,9 +90,17 @@ fn declare_value_named[V](mut d: Declare, name: String, take form: indexes.Catal
             let Migrate = d.mode else {
                 return Error(Missing(failure_result_from_rep(catalog.named(name))?))
             }
-            let initial = indexes.Catalog(record: take form, id: d.plan.schema.next_table, owner: 0,
-                epoch: 1, key: failure_result_from_rep(types.copied(key_schema))?,
-                schemas: list.new(), next: 0, by: list.new(), revision: list.new())
+            let initial = indexes.Catalog(
+                record: take form,
+                id: d.plan.schema.next_table,
+                owner: 0,
+                epoch: 1,
+                key: failure_result_from_rep(types.copied(key_schema))?,
+                schemas: list.new(),
+                next: 0,
+                by: list.new(),
+                revision: list.new(),
+            )
             (take initial, true)
         },
     }
@@ -101,34 +122,56 @@ fn declare_value_named[V](mut d: Declare, name: String, take form: indexes.Catal
     let rows = stored_rows(d.plan, record.id)
     let resolved = readers(value, record, number, schema, mut d.plan.evolution, name, rows)?
     if number == record.next {
-        list.push(mut record.schemas, catalog.ValueSchema(number: number, fingerprint: fp,
-            schema: take schema))
+        list.push(
+            mut record.schemas,
+            catalog.ValueSchema(number: number, fingerprint: fp, schema: take schema),
+        )
         record.next += 1
         stage_value_collection(mut d.plan, key, record, created)?
     }
     map.insert(mut d.tables, record.id, true)
     d.failed = false
-    Ok(ValueCollection(store: d.plan.store, id: record.id, catalog_key: failure_result_from_rep(
-        catalog.catalog_key_handle(take key))?, catalog_page: failure_result_from_rep(
-        catalog.catalog_page(d.plan.schema.roots.catalog))?, readers: take resolved))
+    Ok(ValueCollection(
+        store: d.plan.store,
+        id: record.id,
+        catalog_key: failure_result_from_rep(catalog.catalog_key_handle(take key))?,
+        catalog_page: failure_result_from_rep(catalog.catalog_page(d.plan.schema.roots.catalog))?,
+        readers: take resolved,
+    ))
 }
 
-fn stage_value_collection(mut plan: SchemaPlan, key: Bytes, record: indexes.Catalog,
-    created: bool) -> Result[(), Error] {
+fn stage_value_collection(
+    mut plan: SchemaPlan,
+    key: Bytes,
+    record: indexes.Catalog,
+    created: bool,
+) -> Result[(), Error] {
     let wire = encode_catalog(record)?
-    let mut live_bytes = txn.catalog_recharge(plan.schema.live, plan.schema.roots, key, wire,
-        plan.schema.retained)
+    let mut live_bytes = txn.catalog_recharge(
+        plan.schema.live,
+        plan.schema.roots,
+        key,
+        wire,
+        plan.schema.retained,
+    )
     let base = pages.share_roots(plan.schema.roots)
-    let mut roots = failure_result_from_rep(catalog.catalog_insert(mut plan.schema.next_node, base,
-        key, wire))?
+    let mut roots = failure_result_from_rep(catalog.catalog_insert(
+        mut plan.schema.next_node,
+        base,
+        key,
+        wire,
+    ))?
     let mut next_id = plan.schema.next_table
     if created {
         if next_id == 4294967295 {
             return Error(Limit(Ids))
         }
-        failure_result_from_rep(catalog.define_store_collection(mut roots.collections, record.id,
+        failure_result_from_rep(catalog.define_store_collection(
+            mut roots.collections,
+            record.id,
             pages.descriptor_kind_byte(indexes.catalog_kind(record.record)),
-            mut plan.schema.next_node))?
+            mut plan.schema.next_node,
+        ))?
         live_bytes = int.saturating_add(live_bytes, 126)
         next_id += 1
     }
@@ -177,9 +220,17 @@ pub fn published_cell[V](c: Cell[V], change: Change) -> Result[Option[Bytes], Er
     publish_row(c.binding.id, c.binding.readers, change)
 }
 
-fn readable_value[V](store_id: StoreId, roots: pages.Roots, schema_binding: ValueCollection[V]) ->
-    Result[(), Error] {
-    failure_result_from_rep(txn.readable_value(types.StoreKey(hi: store_id.hi, lo: store_id.lo),
-        roots, types.StoreKey(hi: schema_binding.store.hi, lo: schema_binding.store.lo),
-        schema_binding.catalog_key, schema_binding.catalog_page, schema_binding.id))
+fn readable_value[V](
+    store_id: StoreId,
+    roots: pages.Roots,
+    schema_binding: ValueCollection[V],
+) -> Result[(), Error] {
+    failure_result_from_rep(txn.readable_value(
+        types.StoreKey(hi: store_id.hi, lo: store_id.lo),
+        roots,
+        types.StoreKey(hi: schema_binding.store.hi, lo: schema_binding.store.lo),
+        schema_binding.catalog_key,
+        schema_binding.catalog_page,
+        schema_binding.id,
+    ))
 }

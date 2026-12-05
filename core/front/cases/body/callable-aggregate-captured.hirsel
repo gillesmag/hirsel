@@ -8,13 +8,16 @@ fn receive(cb: scoped fn() -> u64, mut other: u64) -> u64 {
 fn checked() -> u64 {
     let mut a: u64 = 1
     let mut b: u64 = 10
-    let p = (scoped fn() -> u64 {
-        a += 1;
-        a
-    }, scoped fn() -> u64 {
-        b += 1;
-        b
-    })
+    let p = (
+        scoped fn() -> u64 {
+            a += 1;
+            a
+        },
+        scoped fn() -> u64 {
+            b += 1;
+            b
+        },
+    )
     let g = scoped fn() -> u64 {
         p.0()
     }

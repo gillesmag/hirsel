@@ -67,11 +67,17 @@ fn checked() -> u64 {
         let fourth = option(a)
         let aliased = alias
         let sixth = aliased(a)
-        first(7) + second(10) + outside(13) + fifth(6) + sixth(8) + expected(a) + nested_alias() +
-            match fourth {
-            Some(f) => f(16),
-            None => 0
-        }
+        first(7)
+            + second(10)
+            + outside(13)
+            + fifth(6)
+            + sixth(8)
+            + expected(a)
+            + nested_alias()
+            + match fourth {
+                Some(f) => f(16),
+                None => 0
+            }
     }
 }
 

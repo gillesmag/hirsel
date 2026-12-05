@@ -8,10 +8,14 @@ type Note {
 // expect: run sized_document() = true
 fn sized_document() -> bool {
     region r {
-        let b = result.unwrap(build_in(r, bytes 14, fn(mut d: Dest[Note]) -> Result[Child[Note],
-            BuildError] {
-            dest.put(mut d, Note(id: 7, body: "hi"))
-        }))
+        let b = result
+            .unwrap(build_in(
+            r,
+            bytes 14,
+            fn(mut d: Dest[Note]) -> Result[Child[Note], BuildError] {
+                dest.put(mut d, Note(id: 7, body: "hi"))
+            },
+        ))
         let n: Note in r = finish(take b)
         n.id == 7 && text.as_string(n.body) == "hi"
     }
@@ -22,19 +26,25 @@ fn sized_document() -> bool {
 fn streaming_runs_once() -> u64 {
     region r {
         let mut calls: u64 = 0
-        let b = result.unwrap(build_stream_in(r, bytes 64, fn(take w: Writer[Text, in r]) -> Result[
-            Child[Text], BuildError] {
-            calls += 1
-            writer.push(mut w, "é")?
-            writer.scalar(mut w, '!')?
-            writer.close(take w)
-        }))
+        let b = result
+            .unwrap(build_stream_in(
+            r,
+            bytes 64,
+            fn(take w: Writer[Text, in r]) -> Result[Child[Text], BuildError] {
+                calls += 1
+                writer.push(mut w, "é")?
+                writer.scalar(mut w, '!')?
+                writer.close(take w)
+            },
+        ))
         let t: Text in r = finish_trim(take b)
-        text.len(t) * 100 + calls * 10 + if text.as_string(t) == "é!" {
-            2
-        } else {
-            0
-        }
+        text.len(t) * 100
+            + calls * 10
+            + if text.as_string(t) == "é!" {
+                2
+            } else {
+                0
+            }
     }
 }
 
@@ -48,18 +58,21 @@ fn sized_and_unknown_spans() -> u64 {
         list.push(mut xs, 8)
         let a = arena.copy_span(r, xs)
         let mut at: u64 = 0
-        let b = arena.collect_span(r, fn() -> Option[u64] {
-            at += 1
-            if at == 1 {
-                Some(3)
-            } else if at == 2 {
-                Some(5)
-            } else if at == 3 {
-                Some(8)
-            } else {
-                None
-            }
-        })
+        let b = arena.collect_span(
+            r,
+            fn() -> Option[u64] {
+                at += 1
+                if at == 1 {
+                    Some(3)
+                } else if at == 2 {
+                    Some(5)
+                } else if at == 3 {
+                    Some(8)
+                } else {
+                    None
+                }
+            },
+        )
         if span.len(a) != 3 || span.len(b) != 3 {
             return 0
         }
@@ -69,17 +82,19 @@ fn sized_and_unknown_spans() -> u64 {
 
 // n copies of a Text "x" (8+1 rounded to 16) under `bound bytes limit`.
 fn copies(limit: u64, n: u64) -> Result[Result[Result[bool, Capacity], Causes], Capacity] {
-    isolate(fn() -> Result[bool, Capacity] {
-        bound bytes limit {
-            region r {
-                let mut same = true
-                for i in 0u64 .. n {
-                    same = same && text.as_string(text.copy_in(r, "x")) == "x"
+    isolate(
+        fn() -> Result[bool, Capacity] {
+            bound bytes limit {
+                region r {
+                    let mut same = true
+                    for i in 0u64 .. n {
+                        same = same && text.as_string(text.copy_in(r, "x")) == "x"
+                    }
+                    same
                 }
-                same
             }
-        }
-    })
+        },
+    )
 }
 
 // Refusal at each of three admissions: limit / 16 copies fit, the next raises Capacity
@@ -97,10 +112,11 @@ fn prefix_at(limit: u64) -> bool {
     if fits == 3 {
         return admitted
     }
-    admitted && match caught(copies(limit, fits + 1)) {
-        Some(c) => c.requested == 16 && c.available == 0,
-        None => false,
-    }
+    admitted
+        && match caught(copies(limit, fits + 1)) {
+            Some(c) => c.requested == 16 && c.available == 0,
+            None => false,
+        }
 }
 
 // expect: run admission_prefixes() = true
@@ -112,28 +128,42 @@ fn admission_prefixes() -> bool {
 // A rollback/refund mutant admits the second document and returns false.
 // expect: run failed_document_retains_reservation() = true
 fn failed_document_retains_reservation() -> bool {
-    let out = isolate(fn() -> Result[bool, Capacity] {
-        bound bytes 16 {
-            region r {
-                let first: Result[Builder[Note, in r], BuildError] = build_in(r, bytes 16, fn(
-                    mut d: Dest[Note]) -> Result[Child[Note], BuildError] {
-                    let _ = dest.put(mut d, Note(id: 1, body: "hi"))?
-                    Error(Overflow)
-                })
-                let failed = match first {
-                    Error(Overflow) => true,
-                    _ => false
+    let out = isolate(
+        fn() -> Result[bool, Capacity] {
+            bound bytes 16 {
+                region r {
+                    let first: Result[
+                        Builder[Note, in r],
+                        BuildError,
+                    ] = build_in(
+                        r,
+                        bytes 16,
+                        fn(mut d: Dest[Note]) -> Result[Child[Note], BuildError] {
+                            let _ = dest.put(mut d, Note(id: 1, body: "hi"))?
+                            Error(Overflow)
+                        },
+                    )
+                    let failed = match first {
+                        Error(Overflow) => true,
+                        _ => false
+                    }
+                    if failed {
+                        let _second: Result[
+                            Builder[Note, in r],
+                            BuildError,
+                        ] = build_in(
+                            r,
+                            bytes 16,
+                            fn(mut d: Dest[Note]) -> Result[Child[Note], BuildError] {
+                                dest.put(mut d, Note(id: 2, body: "hi"))
+                            },
+                        )
+                    }
+                    false
                 }
-                if failed {
-                    let _second: Result[Builder[Note, in r], BuildError] = build_in(r, bytes 16, fn(
-                        mut d: Dest[Note]) -> Result[Child[Note], BuildError] {
-                        dest.put(mut d, Note(id: 2, body: "hi"))
-                    })
-                }
-                false
             }
-        }
-    })
+        },
+    )
     match caught(take out) {
         Some(c) => c.requested == 16 && c.available == 0,
         None => false,
@@ -144,38 +174,49 @@ fn failed_document_retains_reservation() -> bool {
 // A following 48-byte admission fits exactly. Without trim it is refused.
 // expect: run streaming_refunds_only_unused_tail() = true
 fn streaming_refunds_only_unused_tail() -> bool {
-    result.unwrap(bound bytes 64 {
-        region r {
-            let b = result.unwrap(build_stream_in(r, bytes 64, fn(take w: Writer[Text, in r]) ->
-                Result[Child[Text], BuildError] {
-                emit(take w, "hi")
-            }))
-            let first: Text in r = finish_trim(take b)
-            let second = text.copy_in(r, "1234567890123456789012345678901234567890")
-            text.as_string(first) == "hi" && text.len(second) == 40
-        }
-    })
+    result.unwrap(
+        bound bytes 64 {
+            region r {
+                let b = result
+                    .unwrap(build_stream_in(
+                    r,
+                    bytes 64,
+                    fn(take w: Writer[Text, in r]) -> Result[Child[Text], BuildError] {
+                        emit(take w, "hi")
+                    },
+                ))
+                let first: Text in r = finish_trim(take b)
+                let second = text.copy_in(r, "1234567890123456789012345678901234567890")
+                text.as_string(first) == "hi" && text.len(second) == 40
+            }
+        },
+    )
 }
 
 // GROWTH: capacities4,8,16 cost40,72,136 including the eight-byte header.
 // Abandoned region storage is not refunded: cumulative charges40,112,248.
 fn collected(limit: u64, n: u64) -> Result[Result[Result[bool, Capacity], Causes], Capacity] {
-    isolate(fn() -> Result[bool, Capacity] {
-        bound bytes limit {
-            region r {
-                let mut called: u64 = 0
-                let xs: FixedSpan[u64] in r = arena.collect_span(r, fn() -> Option[u64] {
-                    called += 1
-                    if called <= n {
-                        Some(called)
-                    } else {
-                        None
-                    }
-                })
-                called == n + 1 && span.len(xs) == n && (n == 0 || xs[0] == 1 && xs[n - 1] == n)
+    isolate(
+        fn() -> Result[bool, Capacity] {
+            bound bytes limit {
+                region r {
+                    let mut called: u64 = 0
+                    let xs: FixedSpan[u64] in r = arena.collect_span(
+                        r,
+                        fn() -> Option[u64] {
+                            called += 1
+                            if called <= n {
+                                Some(called)
+                            } else {
+                                None
+                            }
+                        },
+                    )
+                    called == n + 1 && span.len(xs) == n && (n == 0 || xs[0] == 1 && xs[n - 1] == n)
+                }
             }
-        }
-    })
+        },
+    )
 }
 
 // Ten items under limit: the first refused-1 items fit, item `refused` raises Capacity
@@ -191,59 +232,75 @@ fn collect_prefix(limit: u64, refused: u64, charge: u64) -> bool {
         Ok(Ok(Ok(b))) => b,
         _ => false,
     }
-    prefix && match caught(collected(limit, 10)) {
-        Some(c) => c.requested == charge && c.available == 0,
-        None => false,
-    }
+    prefix
+        && match caught(collected(limit, 10)) {
+            Some(c) => c.requested == charge && c.available == 0,
+            None => false,
+        }
 }
 
 // A mutant refunding abandoned span blocks admits the ninth element under112.
 // expect: run collect_failure_prefixes() = true
 fn collect_failure_prefixes() -> bool {
-    collect_prefix(0, 1, 40) && collect_prefix(40, 5, 72) && collect_prefix(112, 9, 136) &&
-        collect_prefix(248, 0, 0)
+    collect_prefix(0, 1, 40)
+        && collect_prefix(40, 5, 72)
+        && collect_prefix(112, 9, 136)
+        && collect_prefix(248, 0, 0)
 }
 
 // Empty collection needs no admission, whether its size was known or discovered.
 // expect: run empty_builders_admit_nothing() = true
 fn empty_builders_admit_nothing() -> bool {
     let xs: List[u64] = list.new()
-    result.unwrap(bound bytes 0 {
-        region r {
-            let a = arena.copy_span(r, xs)
-            let b = arena.collect_span(r, fn() -> Option[u64] {
-                None
-            })
-            span.len(a) == 0 && span.len(b) == 0
-        }
-    })
+    result.unwrap(
+        bound bytes 0 {
+            region r {
+                let a = arena.copy_span(r, xs)
+                let b = arena.collect_span(
+                    r,
+                    fn() -> Option[u64] {
+                        None
+                    },
+                )
+                span.len(a) == 0 && span.len(b) == 0
+            }
+        },
+    )
 }
 
 // A failed stream does not invoke trim: its whole16-byte reservation stays charged.
 // expect: run failed_stream_retains_reservation() = true
 fn failed_stream_retains_reservation() -> bool {
-    let out = isolate(fn() -> Result[bool, Capacity] {
-        bound bytes 16 {
-            region r {
-                let mut called: u64 = 0
-                let first: Result[Builder[Text, in r], BuildError] = build_stream_in(r, bytes 16,
-                    fn(take w: Writer[Text, in r]) -> Result[Child[Text], BuildError] {
-                    called += 1
-                    writer.push(mut w, "hi")?
-                    writer.push(mut w, "too-long")?
-                    writer.close(take w)
-                })
-                let failed = match first {
-                    Error(Overflow) => true,
-                    _ => false
+    let out = isolate(
+        fn() -> Result[bool, Capacity] {
+            bound bytes 16 {
+                region r {
+                    let mut called: u64 = 0
+                    let first: Result[
+                        Builder[Text, in r],
+                        BuildError,
+                    ] = build_stream_in(
+                        r,
+                        bytes 16,
+                        fn(take w: Writer[Text, in r]) -> Result[Child[Text], BuildError] {
+                            called += 1
+                            writer.push(mut w, "hi")?
+                            writer.push(mut w, "too-long")?
+                            writer.close(take w)
+                        },
+                    )
+                    let failed = match first {
+                        Error(Overflow) => true,
+                        _ => false
+                    }
+                    if failed && called == 1 {
+                        let _ = text.copy_in(r, "x")
+                    }
+                    false
                 }
-                if failed && called == 1 {
-                    let _ = text.copy_in(r, "x")
-                }
-                false
             }
-        }
-    })
+        },
+    )
     match caught(take out) {
         Some(c) => c.requested == 16 && c.available == 0,
         None => false,
@@ -256,17 +313,29 @@ fn failed_stream_retains_reservation() -> bool {
 fn streaming_batch_runs_once() -> u64 {
     region r {
         let mut calls: u64 = 0
-        let xs: SeqSpan[u64] in r = result.unwrap(arena.batch(r, 64, fn(take w: Writer[SeqSpan[u64],
-            in r]) -> Result[Child[SeqSpan[u64]], BuildError] {
-            calls += 1
-            writer.append(mut w, fn(take e: Writer[u64, in r]) -> Result[Child[u64], BuildError] {
-                emit(take e, 7u64)
-            })?
-            writer.append(mut w, fn(take e: Writer[u64, in r]) -> Result[Child[u64], BuildError] {
-                emit(take e, 9u64)
-            })?
-            writer.close(take w)
-        }))
+        let xs: SeqSpan[
+            u64,
+        ] in r = result
+            .unwrap(arena.batch(
+            r,
+            64,
+            fn(take w: Writer[SeqSpan[u64], in r]) -> Result[Child[SeqSpan[u64]], BuildError] {
+                calls += 1
+                writer.append(
+                    mut w,
+                    fn(take e: Writer[u64, in r]) -> Result[Child[u64], BuildError] {
+                        emit(take e, 7u64)
+                    },
+                )?
+                writer.append(
+                    mut w,
+                    fn(take e: Writer[u64, in r]) -> Result[Child[u64], BuildError] {
+                        emit(take e, 9u64)
+                    },
+                )?
+                writer.close(take w)
+            },
+        ))
         let a: u64 = match seq.nth(xs, 0) {
             Some(x) => x,
             None => 0
@@ -284,43 +353,58 @@ fn streaming_batch_runs_once() -> u64 {
 // fails, and its whole reservation stays charged. Discarding a failed blob breaks it.
 // expect: run completed_view_survives_failed_stream() = true
 fn completed_view_survives_failed_stream() -> bool {
-    let out = isolate(fn() -> Result[bool, Capacity] {
-        bound bytes 32 {
-            region r {
-                let mut saved: Option[View[u64]] = None
-                let built: Result[Builder[SeqSpan[u64], in r], BuildError] = build_stream_in(r,
-                    bytes 32, fn(take w: Writer[SeqSpan[u64], in r]) -> Result[Child[SeqSpan[u64]],
-                    BuildError] {
-                    writer.append(mut w, fn(take e: Writer[u64, in r]) -> Result[Child[u64],
-                        BuildError] {
-                        emit(take e, 7u64)
-                    })?
-                    saved = writer.last_completed(w)
-                    writer.append(mut w, fn(take e: Writer[u64, in r]) -> Result[Child[u64],
-                        BuildError] {
-                        emit(take e, 9u64)
-                    })?
-                    writer.append(mut w, fn(take e: Writer[u64, in r]) -> Result[Child[u64],
-                        BuildError] {
-                        emit(take e, 11u64)
-                    })?
-                    writer.close(take w)
-                })
-                let failed = match built {
-                    Error(Overflow) => true,
-                    _ => false
+    let out = isolate(
+        fn() -> Result[bool, Capacity] {
+            bound bytes 32 {
+                region r {
+                    let mut saved: Option[View[u64]] = None
+                    let built: Result[
+                        Builder[SeqSpan[u64], in r],
+                        BuildError,
+                    ] = build_stream_in(
+                        r,
+                        bytes 32,
+                        fn(
+                            take w: Writer[SeqSpan[u64], in r],
+                        ) -> Result[Child[SeqSpan[u64]], BuildError] {
+                            writer.append(
+                                mut w,
+                                fn(take e: Writer[u64, in r]) -> Result[Child[u64], BuildError] {
+                                    emit(take e, 7u64)
+                                },
+                            )?
+                            saved = writer.last_completed(w)
+                            writer.append(
+                                mut w,
+                                fn(take e: Writer[u64, in r]) -> Result[Child[u64], BuildError] {
+                                    emit(take e, 9u64)
+                                },
+                            )?
+                            writer.append(
+                                mut w,
+                                fn(take e: Writer[u64, in r]) -> Result[Child[u64], BuildError] {
+                                    emit(take e, 11u64)
+                                },
+                            )?
+                            writer.close(take w)
+                        },
+                    )
+                    let failed = match built {
+                        Error(Overflow) => true,
+                        _ => false
+                    }
+                    let value = match saved {
+                        Some(x) => x == 7,
+                        None => false
+                    }
+                    if failed && value {
+                        let _ = text.copy_in(r, "x")
+                    }
+                    false
                 }
-                let value = match saved {
-                    Some(x) => x == 7,
-                    None => false
-                }
-                if failed && value {
-                    let _ = text.copy_in(r, "x")
-                }
-                false
             }
-        }
-    })
+        },
+    )
     match caught(take out) {
         Some(c) => c.requested == 16 && c.available == 0,
         None => false,
@@ -330,9 +414,13 @@ fn completed_view_survives_failed_stream() -> bool {
 // This formal-Region writer isolates original-payer refunds. The local-Region
 // stream laws above separately cover callback argument and result root substitution.
 fn reserved_text(r: Region) -> Result[Builder[Text, in r], BuildError] {
-    build_stream_in(r, bytes 64, fn(take w: Writer[Text, in r]) -> Result[Child[Text], BuildError] {
-        emit(take w, "hi")
-    })
+    build_stream_in(
+        r,
+        bytes 64,
+        fn(take w: Writer[Text, in r]) -> Result[Child[Text], BuildError] {
+            emit(take w, "hi")
+        },
+    )
 }
 
 // M22/MEM-23: Text uses round8(8+2)=16 of64. Trim inside a zero-byte child limit
@@ -340,36 +428,43 @@ fn reserved_text(r: Region) -> Result[Builder[Text, in r], BuildError] {
 // fails, then the outer payer can admit an exactly48-byte Text while the first survives.
 // expect: run trim_refunds_original_payer() = true
 fn trim_refunds_original_payer() -> bool {
-    let child = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 64 {
-            region r {
-                let b = result.unwrap(reserved_text(r))
-                let inner = bound bytes 0 {
-                    let t: Text in r = finish_trim(take b)
-                    let _ = text.copy_in(r, "x")
-                    text.len(t)
-                }
-                match inner {
-                    Ok(n) => n,
-                    Error(_) => 0,
+    let child = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 64 {
+                region r {
+                    let b = result.unwrap(reserved_text(r))
+                    let inner = bound bytes 0 {
+                        let t: Text in r = finish_trim(take b)
+                        let _ = text.copy_in(r, "x")
+                        text.len(t)
+                    }
+                    match inner {
+                        Ok(n) => n,
+                        Error(_) => 0,
+                    }
                 }
             }
-        }
-    })
+        },
+    )
     let child_empty = match caught(take child) {
         Some(c) => c.requested == 16 && c.available == 0,
         None => false,
     }
-    child_empty && result.unwrap(bound bytes 64 {
-        region r {
-            let b = result.unwrap(reserved_text(r))
-            let first: Text in r = result.unwrap(bound bytes 0 {
-                finish_trim(take b)
-            })
-            let second = text.copy_in(r, "1234567890123456789012345678901234567890")
-            text.as_string(first) == "hi" && text.len(second) == 40
-        }
-    })
+    child_empty
+        && result.unwrap(
+            bound bytes 64 {
+                region r {
+                    let b = result.unwrap(reserved_text(r))
+                    let first: Text in r = result.unwrap(
+                        bound bytes 0 {
+                            finish_trim(take b)
+                        },
+                    )
+                    let second = text.copy_in(r, "1234567890123456789012345678901234567890")
+                    text.as_string(first) == "hi" && text.len(second) == 40
+                }
+            },
+        )
 }
 
 // The primary cause of a caught failure, when it is a refused admission.

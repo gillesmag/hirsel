@@ -12,8 +12,13 @@ type Env: send {
     handler: StaticFn[fn(mut store.Tx, Rows, Proof, take u64) -> Result[u64, u64]]
 }
 
-fn adapt(mut tx: store.Tx, rows: Rows, caller: runner.Caller, take arg: u64, env: Env) -> Result[
-    u64, u64] {
+fn adapt(
+    mut tx: store.Tx,
+    rows: Rows,
+    caller: runner.Caller,
+    take arg: u64,
+    env: Env,
+) -> Result[u64, u64] {
     if caller.issuer != 7u8 || result.unwrap(store.fetch(tx, rows, caller.subject)) != Some(1u64) {
         return Error(13u64)
     }
@@ -21,7 +26,11 @@ fn adapt(mut tx: store.Tx, rows: Rows, caller: runner.Caller, take arg: u64, env
     (code.callable(env.handler))(mut tx, rows, Proof(subject: view owner), take arg)
 }
 
-pub fn register(mut r: runner.Registry[(), Rows], f: StaticFn[fn(mut store.Tx, Rows, Proof,
-    take u64) -> Result[u64, u64]], n: u64, s: u64) -> Result[(), runner.RegisterError] {
+pub fn register(
+    mut r: runner.Registry[(), Rows],
+    f: StaticFn[fn(mut store.Tx, Rows, Proof, take u64) -> Result[u64, u64]],
+    n: u64,
+    s: u64,
+) -> Result[(), runner.RegisterError] {
     runner.transact_via_recovered(mut r, f, Env(handler: f), adapt, n, s)
 }

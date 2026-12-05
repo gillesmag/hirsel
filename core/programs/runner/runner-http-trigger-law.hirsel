@@ -2,28 +2,41 @@
 // that admitted the HTTP delivery.
 type WebhookTriggerGrant: send = Front | Attempt(TriggerContext, Sender[u64])
 
-fn webhook_trigger_mint(ack: Sender[u64], _h: TriggerLawTables, ctx: TriggerContext) -> Result[
-    WebhookTriggerGrant, Capacity] {
+fn webhook_trigger_mint(
+    ack: Sender[u64],
+    _h: TriggerLawTables,
+    ctx: TriggerContext,
+) -> Result[WebhookTriggerGrant, Capacity] {
     Ok(Attempt(share_trigger_context(ctx), channel.sender(ack)))
 }
 
-fn webhook_front_mint(_ack: Sender[u64], _h: TriggerLawTables, _input: ()) -> Result[
-    WebhookTriggerGrant, Capacity] {
+fn webhook_front_mint(
+    _ack: Sender[u64],
+    _h: TriggerLawTables,
+    _input: (),
+) -> Result[WebhookTriggerGrant, Capacity] {
     Ok(Front)
 }
 
-fn webhook_trigger_wire(_grant: WebhookTriggerGrant, _credentials: Bytes) -> Result[BindAnswer[
-    BoundCaller], BindRefusal] {
+fn webhook_trigger_wire(
+    _grant: WebhookTriggerGrant,
+    _credentials: Bytes,
+) -> Result[BindAnswer[BoundCaller], BindRefusal] {
     Error(Rejected)
 }
 
-fn webhook_trigger_claim(_grant: WebhookTriggerGrant, _request: ClaimRequest) -> Result[Claimed,
-    ()] {
+fn webhook_trigger_claim(
+    _grant: WebhookTriggerGrant,
+    _request: ClaimRequest,
+) -> Result[Claimed, ()] {
     Ok(Claimed(caller: store.Caller(issuer: 9, subject: b"provider"), key: b"delivery"))
 }
 
-fn webhook_trigger_send(grant: WebhookTriggerGrant, caller: Caller, take digit: u64) -> Result[u64,
-    Capacity] waits {
+fn webhook_trigger_send(
+    grant: WebhookTriggerGrant,
+    caller: Caller,
+    take digit: u64,
+) -> Result[u64, Capacity] waits {
     let Attempt(ctx, seen) = view grant else {
         fail("trigger ran without its attempt mint")
     }
@@ -34,36 +47,72 @@ fn webhook_trigger_send(grant: WebhookTriggerGrant, caller: Caller, take digit: 
 
 fn webhook_trigger_entries() -> triggers.Entries {
     let mut entries = triggers.empty_entries()
-    result.unwrap(triggers.allow(mut entries,
-        result.unwrap(triggers.granted(code.describe(webhook_trigger_send)))))
+    result
+        .unwrap(triggers.allow(
+        mut entries,
+        result.unwrap(triggers.granted(code.describe(webhook_trigger_send))),
+    ))
     take entries
 }
 
-fn webhook_trigger_schedule(mut tx: store.Tx, h: TriggerLawTables, _caller: Caller,
-    take arg: WebhookLawInput) -> Result[u64, ()] {
+fn webhook_trigger_schedule(
+    mut tx: store.Tx,
+    h: TriggerLawTables,
+    _caller: Caller,
+    take arg: WebhookLawInput,
+) -> Result[u64, ()] {
     let target = result.unwrap(triggers.granted(code.describe(webhook_trigger_send)))
-    let id = triggers.write(mut tx, h.triggers, webhook_trigger_entries(), target,
-        int.widen(arg.test), AfterCommit) ?=> |_| ()
+    let id = triggers.write(
+        mut tx,
+        h.triggers,
+        webhook_trigger_entries(),
+        target,
+        int.widen(arg.test),
+        AfterCommit,
+    )
+        ?=> |_| ()
     Ok(id.index)
 }
 
-fn webhook_trigger_place(mut r: Registry[WebhookTriggerGrant, TriggerLawTables]) -> Result[(),
-    RegisterError] {
-    use_trigger_tables(mut r, fn(h: TriggerLawTables) -> triggers.Tables {
-        clone(h.triggers)
-    })
+fn webhook_trigger_place(
+    mut r: Registry[WebhookTriggerGrant, TriggerLawTables],
+) -> Result[(), RegisterError] {
+    use_trigger_tables(
+        mut r,
+        fn(h: TriggerLawTables) -> triggers.Tables {
+            clone(h.triggers)
+        },
+    )
     transact_recovered(mut r, code.describe(webhook_trigger_schedule), 131072, DEFAULT_STEPS)?
     transact_recovered(mut r, code.describe(trigger_law_body), 131072, DEFAULT_STEPS)?
     granted(mut r, code.describe(webhook_trigger_send), 131072, DEFAULT_STEPS)?
     let mut fields: List[FieldSource] = list.new()
     list.push(mut fields, FieldSource(field: "test", source: Body))
-    let binding = HttpBinding(op: "hook", method: Post, path: "/hook",
-        entry: http_law_key(r.t.exported[0]), fields: take fields, mode: Keyed, ok_status: 201,
-        error_status: 422, body_max: 1024, arg_max: 4096, deadline_ms: 1000, steps: DEFAULT_STEPS)
-    let claim = Claim(f: code.describe(webhook_trigger_claim), headers: list.new(),
-        claim_bytes: 8192, claim_steps: DEFAULT_STEPS)
-    bind_keyed(mut r, take binding,
-        KeyedRule(claim: take claim, retention_ms: 60000, keys_max: 1, principal_keys_max: 1))
+    let binding = HttpBinding(
+        op: "hook",
+        method: Post,
+        path: "/hook",
+        entry: http_law_key(r.t.exported[0]),
+        fields: take fields,
+        mode: Keyed,
+        ok_status: 201,
+        error_status: 422,
+        body_max: 1024,
+        arg_max: 4096,
+        deadline_ms: 1000,
+        steps: DEFAULT_STEPS,
+    )
+    let claim = Claim(
+        f: code.describe(webhook_trigger_claim),
+        headers: list.new(),
+        claim_bytes: 8192,
+        claim_steps: DEFAULT_STEPS,
+    )
+    bind_keyed(
+        mut r,
+        take binding,
+        KeyedRule(claim: take claim, retention_ms: 60000, keys_max: 1, principal_keys_max: 1),
+    )
 }
 
 type WebhookTriggerClient: send {
@@ -75,58 +124,136 @@ type WebhookTriggerClient: send {
 }
 
 fn webhook_trigger_client(take client: WebhookTriggerClient) -> bool waits {
-    let first = webhook_law_request(client.net, client.clock, client.addr, b"/hook", b"",
-        b"{\"test\":1}")
-    let delivered = channel.receive_until(client.ack,
-        At(client.clock, std.clock.deadline_after_ms(host.mono_ns(client.clock), 2000)))
-    let duplicate = webhook_law_request(client.net, client.clock, client.addr, b"/hook", b"",
-        b"{\"test\":1}")
+    let first = webhook_law_request(
+        client.net,
+        client.clock,
+        client.addr,
+        b"/hook",
+        b"",
+        b"{\"test\":1}",
+    )
+    let delivered = channel.receive_until(
+        client.ack,
+        At(client.clock, std.clock.deadline_after_ms(host.mono_ns(client.clock), 2000)),
+    )
+    let duplicate = webhook_law_request(
+        client.net,
+        client.clock,
+        client.addr,
+        b"/hook",
+        b"",
+        b"{\"test\":1}",
+    )
     result.unwrap(channel.send(client.stop, ()))
     let once = match delivered {
         Ok(1u64) => true,
         _ => false,
     }
-    once && first.status == 201 && first.committed && !first.replayed && duplicate.status == 201 &&
-        duplicate.replayed
+    once
+        && first.status == 201
+        && first.committed
+        && !first.replayed
+        && duplicate.status == 201
+        && duplicate.replayed
 }
 
-fn webhook_trigger_config(c: Clock, r: Random, tasks: Tasks, n: Net, take ack: Sender[u64],
-    trace_sink: Telemetry) -> PlaceConfig[WebhookTriggerGrant, TriggerLawTables, Sender[u64], ()] {
-    let bind_mint = Mint(seed: channel.sender(ack), mint: webhook_front_mint, mint_bytes: 8192,
-        mint_steps: DEFAULT_STEPS)
-    let claim_mint = Mint(seed: channel.sender(ack), mint: webhook_front_mint, mint_bytes: 8192,
-        mint_steps: DEFAULT_STEPS)
-    let trigger_mint = Mint(seed: take ack, mint: webhook_trigger_mint, mint_bytes: 65536,
-        mint_steps: DEFAULT_STEPS)
-    let app: PlaceHttp[WebhookTriggerGrant, TriggerLawTables, ()] = PlaceHttp(
-        raw: std.router.builder(), app: no_http_app(), managed: list.new(), http: http_law_config(),
+fn webhook_trigger_config(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    take ack: Sender[u64],
+    trace_sink: Telemetry,
+) -> PlaceConfig[WebhookTriggerGrant, TriggerLawTables, Sender[u64], ()] {
+    let bind_mint = Mint(
+        seed: channel.sender(ack),
+        mint: webhook_front_mint,
+        mint_bytes: 8192,
+        mint_steps: DEFAULT_STEPS,
+    )
+    let claim_mint = Mint(
+        seed: channel.sender(ack),
+        mint: webhook_front_mint,
+        mint_bytes: 8192,
+        mint_steps: DEFAULT_STEPS,
+    )
+    let trigger_mint = Mint(
+        seed: take ack,
+        mint: webhook_trigger_mint,
+        mint_bytes: 65536,
+        mint_steps: DEFAULT_STEPS,
+    )
+    let app: PlaceHttp[
+        WebhookTriggerGrant,
+        TriggerLawTables,
+        (),
+    ] = PlaceHttp(
+        raw: std.router.builder(),
+        app: no_http_app(),
+        managed: list.new(),
+        http: http_law_config(),
         err: http_law_log(),
         relay: RelayConfig(http_max: 2, sends_max: 2, positions_max: 2, arg_max: 4096),
-        server_bytes: Some(8388608), state_bytes: Some(2097152), request_bytes: Some(65536),
-        subscription_read_bytes: None, frame_bytes: Some(65536), stream_queue: Some(4))
-    PlaceConfig(startup: None, backing: memory_backing(), sizes: store.default_settings(),
-        selection: Current(0), place: code.describe(webhook_trigger_place),
-        n_place: HTTP_LAW_PLACE_BYTES, schema: code.describe(trigger_law_schema),
-        session: wire_defaults(262144, std.http_origin.native_origin()), max_sessions: 4,
-        proxies: list.new(), publisher_bytes: Some(8388608),
-        listen: Network(std.net.localhost(0u16)), net: n, tasks, clock: c, random: r,
-        telemetry: trace_sink, stop: Stop(lag_ms: 1, grace_ms: 2000),
-        wire: Some(wire(code.describe(webhook_trigger_wire), 8192, DEFAULT_STEPS)), grants: Some(
-        Grants(attempt: Some(take trigger_mint), call: None, claim: Some(take claim_mint),
-        bind: Some(take bind_mint))), triggers: Some(trigger_law_config(webhook_trigger_entries())),
-        idle: None, http: Some(take app), members: None)
+        server_bytes: Some(8388608),
+        state_bytes: Some(2097152),
+        request_bytes: Some(65536),
+        subscription_read_bytes: None,
+        frame_bytes: Some(65536),
+        stream_queue: Some(4),
+    )
+    PlaceConfig(
+        startup: None,
+        backing: memory_backing(),
+        sizes: store.default_settings(),
+        selection: Current(0),
+        place: code.describe(webhook_trigger_place),
+        n_place: HTTP_LAW_PLACE_BYTES,
+        schema: code.describe(trigger_law_schema),
+        session: wire_defaults(262144, std.http_origin.native_origin()),
+        max_sessions: 4,
+        proxies: list.new(),
+        publisher_bytes: Some(8388608),
+        listen: Network(std.net.localhost(0u16)),
+        net: n,
+        tasks,
+        clock: c,
+        random: r,
+        telemetry: trace_sink,
+        stop: Stop(lag_ms: 1, grace_ms: 2000),
+        wire: Some(wire(code.describe(webhook_trigger_wire), 8192, DEFAULT_STEPS)),
+        grants: Some(Grants(
+            attempt: Some(take trigger_mint),
+            call: None,
+            claim: Some(take claim_mint),
+            bind: Some(take bind_mint),
+        )),
+        triggers: Some(trigger_law_config(webhook_trigger_entries())),
+        idle: None,
+        http: Some(take app),
+        members: None,
+    )
 }
 
 @test
-fn webhook_executes_trigger_on_http_head(c: Clock, r: Random, tasks: Tasks, n: Net,
-    trace_sink: Telemetry) -> Result[(), ()] waits {
+fn webhook_executes_trigger_on_http_head(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     let (ack, seen): (Sender[u64], Receiver[u64]) = channel.new(1)
-    let served = result.unwrap(
-        fixture.start(webhook_trigger_config(c, r, tasks, n, take ack, trace_sink), 5000))
+    let served = result
+        .unwrap(fixture.start(webhook_trigger_config(c, r, tasks, n, take ack, trace_sink), 5000))
     let addr = option.unwrap(fixture.status(served).addr)
     let (stop, _stopped): (Sender[()], Receiver[()]) = channel.new(1)
-    let delivered = webhook_trigger_client(
-        WebhookTriggerClient(addr, net: n, clock: c, ack: take seen, stop: take stop))
+    let delivered = webhook_trigger_client(WebhookTriggerClient(
+        addr,
+        net: n,
+        clock: c,
+        ack: take seen,
+        stop: take stop,
+    ))
     match result.unwrap(fixture.end(take served, 5000)) {
         Stopped(_) => (),
         _ => fail("the Place did not stop in order"),

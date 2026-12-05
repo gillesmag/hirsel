@@ -5,29 +5,59 @@ pub type TieredIndexRequest: send {
     deadline: u64
 }
 
-pub fn checked_tiered_index(path: String, owner: types.StoreKey, pack_seq: u64, at: u64, width: u64,
-    wire: Bytes) -> Result[u64, types.Failure] {
+pub fn checked_tiered_index(
+    path: String,
+    owner: types.StoreKey,
+    pack_seq: u64,
+    at: u64,
+    width: u64,
+    wire: Bytes,
+) -> Result[u64, types.Failure] {
     let head = manifest.disk_read_frame_head(path, list.slice(wire, 0, 16), at)?
     if head.kind != manifest.PACK_INDEX_KIND || head.flags != 1 || head.size > width - 16 {
         return Error(format.disk_fault(path, at, Malformed))
     }
     let end = 16 + head.size
     let context = format.DiskContext(store: owner, role: 3, seq: pack_seq)
-    if types.capacity(format.disk_check(context, at, list.slice(wire, 0, 16), list.slice(wire, 16,
-        end)))? != head.checksum {
+    if types
+        .capacity(format.disk_check(
+        context,
+        at,
+        list.slice(wire, 0, 16),
+        list.slice(wire, 16, end),
+    ))?
+        != head.checksum {
         return Error(format.disk_fault(path, at, Checksum))
     }
     Ok(end)
 }
 
-fn pin_tiered_index(cut: TieredPageSource, pack: u64, offset: u64, listed: pages.TieredPagerPack) ->
-    Result[Arc[Bytes], types.Failure] waits {
-    let request = TieredIndexRequest(pack: pack, offset: offset, listed: clone(listed),
-        deadline: cut.deadline)
-    let (answer, delivered) = manifest.disk_allocation(fn() -> Result[(Sender[Result[Arc[Bytes],
-        types.Failure]], Receiver[Result[Arc[Bytes], types.Failure]]), types.Failure] {
-        Ok(channel.new(1))
-    })?
+fn pin_tiered_index(
+    cut: TieredPageSource,
+    pack: u64,
+    offset: u64,
+    listed: pages.TieredPagerPack,
+) -> Result[Arc[Bytes], types.Failure] waits {
+    let request = TieredIndexRequest(
+        pack: pack,
+        offset: offset,
+        listed: clone(listed),
+        deadline: cut.deadline,
+    )
+    let (
+        answer,
+        delivered,
+    ) = manifest.disk_allocation(
+        fn() -> Result[
+            (
+                Sender[Result[Arc[Bytes], types.Failure]],
+                Receiver[Result[Arc[Bytes], types.Failure]],
+            ),
+            types.Failure,
+        ] {
+            Ok(channel.new(1))
+        },
+    )?
     let Some(requests) = view cut.pager else {
         return Error(Io(Closed))
     }
@@ -51,13 +81,24 @@ pub type TieredProbeCursor: send {
 }
 
 pub fn start_tiered_probe(pack: pages.PagePack) -> TieredProbeCursor {
-    TieredProbeCursor(index_at: pack.index, previous_index: 0, inside: None, next_data: 72, rows: 0,
-        passed: 0)
+    TieredProbeCursor(
+        index_at: pack.index,
+        previous_index: 0,
+        inside: None,
+        next_data: 72,
+        rows: 0,
+        passed: 0,
+    )
 }
 
-pub fn probe_tiered_index[S](cut: TieredPageSource, seq: u64, mut cursor: TieredProbeCursor,
-    budget: u64, mut state: S, visit: scoped fn(mut S, manifest.PackIndexRow) -> Result[bool,
-    types.Failure] waits) -> Result[bool, types.Failure] waits {
+pub fn probe_tiered_index[S](
+    cut: TieredPageSource,
+    seq: u64,
+    mut cursor: TieredProbeCursor,
+    budget: u64,
+    mut state: S,
+    visit: scoped fn(mut S, manifest.PackIndexRow) -> Result[bool, types.Failure] waits,
+) -> Result[bool, types.Failure] waits {
     let path = manifest.paged_pack_path(seq)?
     let Some(listed) = std.omap.get(cut.packs, seq) else {
         return Error(format.disk_fault(path, cursor.index_at, Absent))
@@ -89,9 +130,12 @@ pub fn probe_tiered_index[S](cut: TieredPageSource, seq: u64, mut cursor: Tiered
             } else {
                 0x22u8
             }
-            if row.kind != expected_kind || row.offset != cursor.next_data || row.stamp >=
-                cut.next_stamp || row.offset >= pack.index || 16 + width > pack.index -
-                row.offset || cursor.rows >= int.widen(pack.frames) {
+            if row.kind != expected_kind
+                || row.offset != cursor.next_data
+                || row.stamp >= cut.next_stamp
+                || row.offset >= pack.index
+                || 16 + width > pack.index - row.offset
+                || cursor.rows >= int.widen(pack.frames) {
                 return Error(format.disk_fault(path, at, Malformed))
             }
             let _ = probe_routing_key(seq, row)?

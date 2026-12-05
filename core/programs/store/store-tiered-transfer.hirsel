@@ -9,8 +9,9 @@ fn record_migrate_source(mut plan: SchemaPlan, from_id: u32, to_id: u32) -> Resu
         }
     }
     if let Some(at) = found {
-        let mut kept: List[transfer.MigrateSource] = list.with_capacity(list.len(
-            plan.migrate_sources))
+        let mut kept: List[
+            transfer.MigrateSource,
+        ] = list.with_capacity(list.len(plan.migrate_sources))
         for i in 0u64 .. list.len(plan.migrate_sources) {
             if i != at {
                 list.push(mut kept, plan.migrate_sources[i])
@@ -38,25 +39,46 @@ fn drop_migrate_source(mut plan: SchemaPlan, id: u32) {
 
 // Flushes every HotPage currently in `builder.levels` into class-3/4 packs via
 // one cut that sets the builder's owner-3 pin, replacing each HotPage with its ColdPage(ptr).
-fn stream_flush_chunk(mut db: Db, mut builder: transfer.StreamBuilder,
-    mut collections: pages.PageTree) -> Result[(), Error] waits {
-    let mut temp_stamp = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(
-        db.holders)))?
-    let Some(take root_node) = failure_result_from_rep(transfer.stream_temporary_root_multi(
-        builder.levels, mut temp_stamp))? else {
+fn stream_flush_chunk(
+    mut db: Db,
+    mut builder: transfer.StreamBuilder,
+    mut collections: pages.PageTree,
+) -> Result[(), Error] waits {
+    let mut temp_stamp = failure_result_from_rep(catalog
+        .stamp_after(pages.holder_next_node(db.holders)))?
+    let Some(
+        take root_node,
+    ) = failure_result_from_rep(transfer.stream_temporary_root_multi(
+        builder.levels,
+        mut temp_stamp,
+    ))? else {
         return Ok(())
     }
-    let transfer.StreamNode(slot: take root_slot, rows: root_rows, charge: root_charge, ..) =
-        take root_node
+    let transfer.StreamNode(
+        slot: take root_slot,
+        rows: root_rows,
+        charge: root_charge,
+        ..,
+    ) = take root_node
     let key = failure_result_from_rep(catalog.prefix(builder.id))?
     let private_from = temp_stamp
-    failure_result_from_rep(transfer.put_collection_with_residency(mut collections, key, Some(
-        take root_slot), root_rows, root_charge, builder.kind, ResidentTiered, private_from,
-        mut temp_stamp))?
+    failure_result_from_rep(transfer.put_collection_with_residency(
+        mut collections,
+        key,
+        Some(take root_slot),
+        root_rows,
+        root_charge,
+        builder.kind,
+        ResidentTiered,
+        private_from,
+        mut temp_stamp,
+    ))?
     failure_result_from_rep(pages.canonical_tree(mut collections))?
     pages.set_next_node(mut db.holders, temp_stamp - 1)
-    let (take packed, emitted) = hold_owner3_emitted(mut db, builder.pin, pages.share_page_tree(
-        collections))?
+    let (
+        take packed,
+        emitted,
+    ) = hold_owner3_emitted(mut db, builder.pin, pages.share_page_tree(collections))?
     collections = take packed
     for l in 0u64 .. list.len(builder.levels) {
         for j in 0u64 .. list.len(builder.levels[l]) {
@@ -77,8 +99,12 @@ fn stream_flush_chunk(mut db: Db, mut builder: transfer.StreamBuilder,
     Ok(())
 }
 
-fn stream_push_row(mut db: Db, mut builder: transfer.StreamBuilder, mut collections: pages.PageTree,
-    take row: page_layout.Row) -> Result[(), Error] waits {
+fn stream_push_row(
+    mut db: Db,
+    mut builder: transfer.StreamBuilder,
+    mut collections: pages.PageTree,
+    take row: page_layout.Row,
+) -> Result[(), Error] waits {
     let key_len = list.len(row.key)
     let val_len = list.len(row.value)
     let width = transfer.stream_leaf_row_width(key_len, val_len, builder.inline)
@@ -86,13 +112,24 @@ fn stream_push_row(mut db: Db, mut builder: transfer.StreamBuilder, mut collecti
     let mut next_prefix = key_len
     if list.len(builder.leaf_rows) != 0 {
         next_prefix = page_layout.common_prefix(builder.leaf_rows[0u64].key, row.key)
-        fits = transfer.stream_compressed(builder.leaf_sum + width, list.len(builder.leaf_rows) + 1,
-            next_prefix) <= 4096
+        fits = transfer.stream_compressed(
+            builder.leaf_sum + width,
+            list.len(builder.leaf_rows) + 1,
+            next_prefix,
+        )
+            <= 4096
     }
     if !fits {
         let ready_rows = replace(mut builder.leaf_rows, list.new())
-        let (take leaf_node, hot) = failure_result_from_rep(transfer.stream_encode_leaf(
-            take ready_rows, builder.inline, mut builder.next_stamp, builder.stamp_high))?
+        let (
+            take leaf_node,
+            hot,
+        ) = failure_result_from_rep(transfer.stream_encode_leaf(
+            take ready_rows,
+            builder.inline,
+            mut builder.next_stamp,
+            builder.stamp_high,
+        ))?
         builder.hot_bytes = int.saturating_add(builder.hot_bytes, hot)
         failure_result_from_rep(transfer.stream_push_node(mut builder, 0u64, take leaf_node))?
         builder.leaf_sum = 0
@@ -112,16 +149,32 @@ fn stream_push_row(mut db: Db, mut builder: transfer.StreamBuilder, mut collecti
 // streaming each range bottom-up into `collections` and flushing via
 // `hold_import` cuts at `dirty_bytes`. Re-derives each range's digest; a
 // mismatch forgets the import and returns `ImportMalformed`.
-fn build_tiered_import_pass2(mut db: Db, d: Dir, ranges: List[transfer.ImportedRange],
-    mut collections: pages.PageTree, low: u64, high: u64, inline: u64) -> Result[(),
-    DeployError] waits {
-    let mut file = scratch_result(failure_result_from_rep(manifest.disk_io(host.open(d, "PREPARED",
-        Read))))?
+fn build_tiered_import_pass2(
+    mut db: Db,
+    d: Dir,
+    ranges: List[transfer.ImportedRange],
+    mut collections: pages.PageTree,
+    low: u64,
+    high: u64,
+    inline: u64,
+) -> Result[(), DeployError] waits {
+    let mut file = scratch_result(failure_result_from_rep(manifest
+        .disk_io(host.open(d, "PREPARED", Read))))?
     let header = scratch_result(failure_result_from_rep(transfer.prepared_read(mut file, 72u64)))?
-    let head = deploy_result(failure_result_from_rep(manifest.disk_read_header("PREPARED", header,
-        6, None, optional_store_key_to_rep(None))))?
-    let mut input = transfer.PreparedInput(file: take file, ctx: head.context, offset: 72u64,
-        digest: std.sha256.start(), peek: None)
+    let head = deploy_result(failure_result_from_rep(manifest.disk_read_header(
+        "PREPARED",
+        header,
+        6,
+        None,
+        optional_store_key_to_rep(None),
+    )))?
+    let mut input = transfer.PreparedInput(
+        file: take file,
+        ctx: head.context,
+        offset: 72u64,
+        digest: std.sha256.start(),
+        peek: None,
+    )
     let metadata_codec: std.codec.Codec[transfer.PreparedMeta] = std.codec.of()
     let delta_codec: std.codec.Codec[transfer.CatalogChange] = std.codec.of()
     let inventory_codec: std.codec.Codec[transfer.Inventory] = std.codec.of()
@@ -132,8 +185,10 @@ fn build_tiered_import_pass2(mut db: Db, d: Dir, ranges: List[transfer.ImportedR
     }
     let mut inventory: List[transfer.Inventory] = list.with_capacity(meta.ranges)
     for _ in 0u64 .. meta.ranges {
-        list.push(mut inventory, transfer_result(transfer.prepared_frame(mut input, 0x0083,
-            inventory_codec))?)
+        list.push(
+            mut inventory,
+            transfer_result(transfer.prepared_frame(mut input, 0x0083, inventory_codec))?,
+        )
     }
     if meta.changes != 0 {
         let _ = transfer_result(transfer.read_optional_source_map(mut input))?
@@ -155,12 +210,21 @@ fn build_tiered_import_pass2(mut db: Db, d: Dir, ranges: List[transfer.ImportedR
             }
             continue
         }
-        let mut builder = transfer.new_stream_builder(target.id, target.kind, inline, dirty_bytes,
-            stamp_cursor, high, string.from(IMPORT_PIN))
+        let mut builder = transfer.new_stream_builder(
+            target.id,
+            target.kind,
+            inline,
+            dirty_bytes,
+            stamp_cursor,
+            high,
+            string.from(IMPORT_PIN),
+        )
         let mut digest = std.check.start()
         for _ in 0u64 .. desc.count {
-            let transfer.PreparedRow(key: take key, value: take encoded) = transfer_result(
-                transfer.prepared_frame(mut input, 0x0084, row_codec))?
+            let transfer.PreparedRow(
+                key: take key,
+                value: take encoded,
+            ) = transfer_result(transfer.prepared_frame(mut input, 0x0084, row_codec))?
             if list.len(key) < 4 {
                 return Error(ImportMalformed)
             }
@@ -170,33 +234,59 @@ fn build_tiered_import_pass2(mut db: Db, d: Dir, ranges: List[transfer.ImportedR
             }
             deploy_result(failure_result_from_rep(transfer.checksum_row(mut digest, key, encoded)))?
             let row_charge = txn.entry(key, encoded)
-            let suffix = deploy_result(failure_result_from_rep(types.copied(list.slice(key, 4,
-                list.len(key)))))?
-            deploy_result(stream_push_row(mut db, mut builder, mut collections, page_layout.Row(
-                key: take suffix, value: take encoded, charge: row_charge)))?
+            let suffix = deploy_result(failure_result_from_rep(types
+                .copied(list.slice(key, 4, list.len(key)))))?
+            deploy_result(stream_push_row(
+                mut db,
+                mut builder,
+                mut collections,
+                page_layout.Row(key: take suffix, value: take encoded, charge: row_charge),
+            ))?
         }
         if std.check.finish(digest) != target.digest {
             return Error(ImportMalformed)
         }
         let finished = deploy_result(failure_result_from_rep(transfer.stream_finish_range(
-            mut builder)))?
+            mut builder,
+        )))?
         stamp_cursor = builder.next_stamp
         let key = deploy_result(failure_result_from_rep(catalog.prefix(target.id)))?
         let private_from = deploy_result(failure_result_from_rep(catalog.stamp_after(
-            pages.holder_next_node(db.holders))))?
+            pages.holder_next_node(db.holders),
+        )))?
         let mut map_stamp = private_from
         match take finished {
             Some(take node) => {
-                let transfer.StreamNode(slot: take node_slot, rows: node_rows, charge: node_charge,
-                    ..) = take node
+                let transfer.StreamNode(
+                    slot: take node_slot,
+                    rows: node_rows,
+                    charge: node_charge,
+                    ..,
+                ) = take node
                 deploy_result(failure_result_from_rep(transfer.put_collection_with_residency(
-                    mut collections, key, Some(take node_slot), node_rows, node_charge, target.kind,
-                    ResidentTiered, private_from, mut map_stamp)))?
+                    mut collections,
+                    key,
+                    Some(take node_slot),
+                    node_rows,
+                    node_charge,
+                    target.kind,
+                    ResidentTiered,
+                    private_from,
+                    mut map_stamp,
+                )))?
             },
             None => {
                 deploy_result(failure_result_from_rep(transfer.put_collection_with_residency(
-                    mut collections, key, None, 0, 0, target.kind, ResidentTiered, private_from,
-                    mut map_stamp)))?
+                    mut collections,
+                    key,
+                    None,
+                    0,
+                    0,
+                    target.kind,
+                    ResidentTiered,
+                    private_from,
+                    mut map_stamp,
+                )))?
             },
         }
         deploy_result(failure_result_from_rep(pages.canonical_tree(mut collections)))?

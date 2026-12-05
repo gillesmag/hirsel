@@ -74,7 +74,7 @@ pub opaque type Decoder: send {
 
 const WINDOW: u64 = 32768
 
-const ORDER: Inline[u64, 19] =[16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+const ORDER: Inline[u64, 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
 
 // The shared length prefix is followed by canonical count/symbol tables for
 // the code-length, literal/length and distance alphabets. Slot zero of each
@@ -93,9 +93,23 @@ pub fn decoder(format: Format) -> Decoder {
     list.fill(mut window, WINDOW, 0)
     let mut tables: List[u16] = list.with_capacity(TABLE_SIZE)
     list.fill(mut tables, TABLE_SIZE, 0)
-    Decoder(format: format, phase: Start(), fault: None(), bits: Bits(data: 0, count: 0, used: 0,
-        at: 0, offset: 0), window: take window, tables: take tables, size: 0, max_distance: WINDOW,
-        last: false, pending: 0, distance: 0, header_crc: 0, crc: 0, adler_a: 1, adler_b: 0)
+    Decoder(
+        format: format,
+        phase: Start(),
+        fault: None(),
+        bits: Bits(data: 0, count: 0, used: 0, at: 0, offset: 0),
+        window: take window,
+        tables: take tables,
+        size: 0,
+        max_distance: WINDOW,
+        last: false,
+        pending: 0,
+        distance: 0,
+        header_crc: 0,
+        crc: 0,
+        adler_a: 1,
+        adler_b: 0,
+    )
 }
 
 fn read_bits(mut b: Bits, input: Bytes, n: u64) -> Result[u64, FlateError] noalloc {
@@ -147,7 +161,7 @@ fn fixed_symbol(mut b: Bits, input: Bytes) -> Result[u64, FlateError] noalloc {
 }
 
 fn build_codes(mut tables: List[u16], root: u64, start: u64, n: u64) -> bool noalloc {
-    let mut count: Inline[u16, 16] =[0; 16]
+    let mut count: Inline[u16, 16] = [0; 16]
     let mut max: u64 = 0
     for i in 0u64 .. n {
         let length: u64 = int.widen(tables[start + i])
@@ -159,7 +173,7 @@ fn build_codes(mut tables: List[u16], root: u64, start: u64, n: u64) -> bool noa
         }
     }
     let mut left: u16 = 1
-    let mut offsets: Inline[u64, 16] =[0; 16]
+    let mut offsets: Inline[u64, 16] = [0; 16]
     let mut total: u64 = 0
     for length in 1u64 .. 16 {
         left *= 2
@@ -185,8 +199,12 @@ fn build_codes(mut tables: List[u16], root: u64, start: u64, n: u64) -> bool noa
     true
 }
 
-fn read_symbol(mut b: Bits, input: Bytes, tables: List[u16], root: u64) -> Result[u64,
-    FlateError] noalloc {
+fn read_symbol(
+    mut b: Bits,
+    input: Bytes,
+    tables: List[u16],
+    root: u64,
+) -> Result[u64, FlateError] noalloc {
     let max: u64 = int.widen(tables[root])
     let mut code: u64 = 0
     let mut first: u64 = 0
@@ -247,8 +265,13 @@ fn length_base(code: u64) -> (u64, u64) noalloc {
     }
 }
 
-fn advance_symbols(mut d: Decoder, input: Bytes, limit: u64, mut out: Bytes, fixed: bool) -> Result[
-    Option[Stop], FlateError] {
+fn advance_symbols(
+    mut d: Decoder,
+    input: Bytes,
+    limit: u64,
+    mut out: Bytes,
+    fixed: bool,
+) -> Result[Option[Stop], FlateError] {
     while d.pending > 0 {
         if list.len(out) == limit {
             return Ok(Some(NeedOutput()))
@@ -307,8 +330,12 @@ fn advance_symbols(mut d: Decoder, input: Bytes, limit: u64, mut out: Bytes, fix
     Ok(None())
 }
 
-fn advance(mut d: Decoder, input: Bytes, limit: u64, mut out: Bytes) -> Result[Option[Stop],
-    FlateError] {
+fn advance(
+    mut d: Decoder,
+    input: Bytes,
+    limit: u64,
+    mut out: Bytes,
+) -> Result[Option[Stop], FlateError] {
     let phase = d.phase
     match phase {
         Start() => {
@@ -319,8 +346,10 @@ fn advance(mut d: Decoder, input: Bytes, limit: u64, mut out: Bytes) -> Result[O
                 Zlib() => {
                     let method = read_bits(mut d.bits, input, 8)?
                     let flags = read_bits(mut d.bits, input, 8)?
-                    if method & 15 != 8 || method >> 4 > 7 || (method * 256 + flags) % 31 != 0 ||
-                        flags & 32 != 0 {
+                    if method & 15 != 8
+                        || method >> 4 > 7
+                        || (method * 256 + flags) % 31 != 0
+                        || flags & 32 != 0 {
                         return Error(Header())
                     }
                     d.max_distance = 256u64 << (method >> 4)
@@ -335,8 +364,10 @@ fn advance(mut d: Decoder, input: Bytes, limit: u64, mut out: Bytes) -> Result[O
         GzipHeader(at, flags) => {
             let first = d.bits.at
             let byte: u8 = int.narrow(read_bits(mut d.bits, input, 8)?)
-            if (at == 0 && byte != 31) || (at == 1 && byte != 139) || (at == 2 && byte != 8) ||
-                (at == 3 && byte & 224 != 0) {
+            if (at == 0 && byte != 31)
+                || (at == 1 && byte != 139)
+                || (at == 2 && byte != 8)
+                || (at == 3 && byte & 224 != 0) {
                 return Error(Header())
             }
             d.header_crc = crc32.update(d.header_crc, input, first, d.bits.at)
@@ -457,8 +488,9 @@ fn advance(mut d: Decoder, input: Bytes, limit: u64, mut out: Bytes) -> Result[O
                 d.tables[i] = value
             }
             if end == nlit + ndist {
-                if d.tables[256] == 0 || !build_codes(mut d.tables, LITERAL_TABLE, 0, nlit) ||
-                    !build_codes(mut d.tables, DISTANCE_TABLE, nlit, ndist) {
+                if d.tables[256] == 0
+                    || !build_codes(mut d.tables, LITERAL_TABLE, 0, nlit)
+                    || !build_codes(mut d.tables, DISTANCE_TABLE, nlit, ndist) {
                     return Error(Corrupt(unit_offset(d.bits)))
                 }
                 d.phase = Dynamic()
@@ -518,8 +550,10 @@ fn advance(mut d: Decoder, input: Bytes, limit: u64, mut out: Bytes) -> Result[O
                 Raw() => (),
                 Zlib() => {
                     let wire = read_bits(mut d.bits, input, 32)?
-                    let expected = (d.adler_a & 255) << 24 | (d.adler_a >> 8) << 16 | (d.adler_b &
-                        255) << 8 | (d.adler_b >> 8)
+                    let expected = (d.adler_a & 255) << 24
+                        | (d.adler_a >> 8) << 16
+                        | (d.adler_b & 255) << 8
+                        | (d.adler_b >> 8)
                     let expected64: u64 = int.widen(expected)
                     if wire != expected64 {
                         return Error(Checksum())
@@ -612,15 +646,26 @@ fn run(mut d: Decoder, input: Bytes, limit: u64, mut out: Bytes) -> Result[Stop,
 
 /// Append decoded bytes into the spare capacity of out. Reports the end of
 /// one stream, leaving any following bytes unconsumed. Alloc: none.
-pub fn decode_step(mut d: Decoder, mut out: Bytes, input: Bytes, lo: u64, hi: u64) -> Result[Step,
-    FlateError] {
+pub fn decode_step(
+    mut d: Decoder,
+    mut out: Bytes,
+    input: Bytes,
+    lo: u64,
+    hi: u64,
+) -> Result[Step, FlateError] {
     decode_step_bounded(mut d, mut out, input, lo, hi, 0xffffffffffffffff)
 }
 
 /// Append at most max bytes. TooLarge means the stream needs another output
 /// byte at that bound, even if the caller's physical capacity is also full.
-pub fn decode_step_bounded(mut d: Decoder, mut out: Bytes, input: Bytes, lo: u64, hi: u64,
-    max: u64) -> Result[Step, FlateError] {
+pub fn decode_step_bounded(
+    mut d: Decoder,
+    mut out: Bytes,
+    input: Bytes,
+    lo: u64,
+    hi: u64,
+    max: u64,
+) -> Result[Step, FlateError] {
     if let Some(error) = d.fault {
         return Error(error)
     }
@@ -699,11 +744,11 @@ const BLOCK_BYTES: u64 = 32768
 
 // Chain hops, the match length that ends a search, and the longest match
 // whose inner positions are still entered into the chains, by level.
-const SEARCH: Inline[u64, 10] =[0, 4, 8, 16, 32, 64, 128, 256, 1024, 4096]
+const SEARCH: Inline[u64, 10] = [0, 4, 8, 16, 32, 64, 128, 256, 1024, 4096]
 
-const NICE: Inline[u64, 10] =[0, 8, 16, 32, 32, 64, 128, 128, 258, 258]
+const NICE: Inline[u64, 10] = [0, 8, 16, 32, 32, 64, 128, 128, 258, 258]
 
-const ENTERED: Inline[u64, 10] =[0, 4, 8, 16, 258, 258, 258, 258, 258, 258]
+const ENTERED: Inline[u64, 10] = [0, 4, 8, 16, 258, 258, 258, 258, 258, 258]
 
 // One table holds the three alphabets: literals and lengths, distances, and
 // the code lengths of a dynamic header.
@@ -759,12 +804,33 @@ pub fn compact_encoder(format: Format, level: u8) -> Encoder {
 }
 
 fn make_encoder(format: Format, level: u8, block_bytes: u64) -> Encoder {
-    let mut e = Encoder(format: format, level: level, block: list.with_capacity(block_bytes),
-        pending: list.with_capacity(block_bytes * 9u64 / 8u64 + 16u64), scanned: 0,
-        heads: list.new(), links: list.new(), stamp: 0, tokens: list.new(), counts: list.new(),
-        lengths: list.new(), codes: list.new(), fixed: list.new(), sorted: list.new(),
-        work: list.new(), tally: list.new(), runs: list.new(), extra_bits: 0, word: 0, bits: 0,
-        crc: 0, adler_a: 1, adler_b: 0, size: 0, final_written: false)
+    let mut e = Encoder(
+        format: format,
+        level: level,
+        block: list.with_capacity(block_bytes),
+        pending: list.with_capacity(block_bytes * 9u64 / 8u64 + 16u64),
+        scanned: 0,
+        heads: list.new(),
+        links: list.new(),
+        stamp: 0,
+        tokens: list.new(),
+        counts: list.new(),
+        lengths: list.new(),
+        codes: list.new(),
+        fixed: list.new(),
+        sorted: list.new(),
+        work: list.new(),
+        tally: list.new(),
+        runs: list.new(),
+        extra_bits: 0,
+        word: 0,
+        bits: 0,
+        crc: 0,
+        adler_a: 1,
+        adler_b: 0,
+        size: 0,
+        final_written: false,
+    )
     reset(mut e, format, level)
     take e
 }
@@ -1281,24 +1347,34 @@ fn write_tokens(mut e: Encoder) {
             let (length_code, length_extra) = length_symbol(short)
             let code: u64 = int.widen(e.codes[257 + length_code])
             let width = code >> 16
-            write_bits(mut e, (code & 0xffff) | ((short & ((1u64 << length_extra) - 1)) << width),
-                width + length_extra)
+            write_bits(
+                mut e,
+                (code & 0xffff) | ((short & ((1u64 << length_extra) - 1)) << width),
+                width + length_extra,
+            )
             let (distance_code, distance_extra) = distance_symbol(near)
             let far: u64 = int.widen(e.codes[DISTANCES + distance_code])
             let far_width = far >> 16
-            write_bits(mut e, (far & 0xffff) | ((near & ((1u64 << distance_extra) - 1)) <<
-                far_width), far_width + distance_extra)
+            write_bits(
+                mut e,
+                (far & 0xffff) | ((near & ((1u64 << distance_extra) - 1)) << far_width),
+                far_width + distance_extra,
+            )
         }
     }
     write_code(mut e, 256)
 }
 
 fn stored_block(mut e: Encoder, last: bool) {
-    write_bits(mut e, if last {
-        1
-    } else {
-        0
-    }, 3)
+    write_bits(
+        mut e,
+        if last {
+            1
+        } else {
+            0
+        },
+        3,
+    )
     pad_bits(mut e)
     let len: u16 = int.narrow(list.len(e.block))
     let _ = list.put_word_le(mut e.pending, len)
@@ -1419,11 +1495,15 @@ pub fn encode_step(mut e: Encoder, mut out: Bytes, input: Bytes, lo: u64, hi: u6
     let end = list.len(source)
     let mut at: u64 = 0
     if e.final_written {
-        return Step(consumed: 0, produced: 0, stop: if list.len(e.pending) == 0 {
-            Done()
-        } else {
-            NeedOutput()
-        })
+        return Step(
+            consumed: 0,
+            produced: 0,
+            stop: if list.len(e.pending) == 0 {
+                Done()
+            } else {
+                NeedOutput()
+            },
+        )
     }
     let block_bytes = list.capacity(e.block)
     let mut drained = drain(mut e, mut out)
@@ -1471,11 +1551,15 @@ pub fn finish_step(mut e: Encoder, mut out: Bytes) -> Step {
         e.final_written = true
         done = drain(mut e, mut out)
     }
-    Step(consumed: 0, produced: list.len(out) - start, stop: if done {
-        Done()
-    } else {
-        NeedOutput()
-    })
+    Step(
+        consumed: 0,
+        produced: list.len(out) - start,
+        stop: if done {
+            Done()
+        } else {
+            NeedOutput()
+        },
+    )
 }
 
 /// Encode exactly one stream at level 0 through 9 and append it to out.

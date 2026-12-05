@@ -22,8 +22,13 @@ pub fn fill(f: Foreign[laws.Box], mut b: Bytes) -> u64
 
 pub fn sum(f: Foreign[laws.Box], b: Bytes) -> u64
 
-pub fn typed_words(f: Foreign[laws.Box], prefix: Bytes, src: List[u32], mut dst: List[u32],
-    empty: List[u64]) -> u64
+pub fn typed_words(
+    f: Foreign[laws.Box],
+    prefix: Bytes,
+    src: List[u32],
+    mut dst: List[u32],
+    empty: List[u64],
+) -> u64
 
 pub fn write_float_loans(f: Foreign[laws.Box], mut narrow: List[f32], mut wide: List[f64]) -> ()
 

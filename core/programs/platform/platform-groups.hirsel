@@ -29,8 +29,10 @@ fn bucket_cutover_sources(h: Host) -> Result[operator.Answer, Refused] waits {
     Ok(BucketSourcesAnswer(directory_sources(h.db, h.t)?))
 }
 
-fn directory_sources(db: store.Db, t: Tables) -> Result[List[operator.BucketSource],
-    Refused] waits {
+fn directory_sources(
+    db: store.Db,
+    t: Tables,
+) -> Result[List[operator.BucketSource], Refused] waits {
     let reader = st(store.reader(db, 0u64))?
     let snap = store.snapshot(db)
     let mut groups = st(store.scan(reader, snap, t.groups, Unbounded, Unbounded))?
@@ -39,12 +41,13 @@ fn directory_sources(db: store.Db, t: Tables) -> Result[List[operator.BucketSour
         if name == CERTS_GROUP {
             continue
         }
-        if option.is_some(g.retiring) || option.is_some(g.recovery) || option.is_some(
-            st(store.get(reader, snap, t.active, name))?) {
+        if option.is_some(g.retiring)
+            || option.is_some(g.recovery)
+            || option.is_some(st(store.get(reader, snap, t.active, name))?) {
             return Error(Denied("group has an operation in progress: \(name)"))
         }
-        if option.is_some(g.record) || option.is_some(
-            st(store.get(reader, snap, t.assignments, name))?) {
+        if option.is_some(g.record)
+            || option.is_some(st(store.get(reader, snap, t.assignments, name))?) {
             return Error(Denied("group already has a Fleet seat or recording: \(name)"))
         }
         let Some(binding) = view g.open_binding else {
@@ -59,9 +62,16 @@ fn directory_sources(db: store.Db, t: Tables) -> Result[List[operator.BucketSour
         let Some((hi, lo)) = view g.store_id else {
             return Error(Denied("group has no acknowledged Directory StoreId: \(name)"))
         }
-        list.push(mut sources, operator.BucketSource(group: group_of(name, g.incarnation),
-            parent: operator.CatalogStore(hi, lo), activation: g.activation,
-            assembly: clone(g.assembly), directory: string.from(g.store)))
+        list.push(
+            mut sources,
+            operator.BucketSource(
+                group: group_of(name, g.incarnation),
+                parent: operator.CatalogStore(hi, lo),
+                activation: g.activation,
+                assembly: clone(g.assembly),
+                directory: string.from(g.store),
+            ),
+        )
     }
     let Some(limits) = st(store.get(reader, snap, t.config, 0u64))? else {
         return Error(Missing("config"))
@@ -82,9 +92,14 @@ fn directory_sources(db: store.Db, t: Tables) -> Result[List[operator.BucketSour
     Ok(take sources)
 }
 
-pub fn add_restored_bucket_group(mut h: Host, spec: NewGroup, mut backing: s3.Client, op_ms: u64,
-    restored: store.Restored, description: runner.Describe) -> Result[List[launcher.Request],
-    Refused] waits {
+pub fn add_restored_bucket_group(
+    mut h: Host,
+    spec: NewGroup,
+    mut backing: s3.Client,
+    op_ms: u64,
+    restored: store.Restored,
+    description: runner.Describe,
+) -> Result[List[launcher.Request], Refused] waits {
     if spec.name == CERTS_GROUP {
         return Error(Denied("certs@1 is the host's own group"))
     }
@@ -93,15 +108,31 @@ pub fn add_restored_bucket_group(mut h: Host, spec: NewGroup, mut backing: s3.Cl
         return Error(Denied("Bucket child has no restored release"))
     }
     let child = restored.child
-    let intent = restored_launch(spec.assembly, spec.activation, selected.activation,
-        selected.binding, description)?
+    let intent = restored_launch(
+        spec.assembly,
+        spec.activation,
+        selected.activation,
+        selected.binding,
+        description,
+    )?
     let claim = st(store.verify_restored_bucket(mut backing, restored, op_ms))?
-    let selection = BucketEnrollment(parent: selected.token.parent, child, intent: take intent,
-        claim, next_attempt: fresh_claim_attempt(h))
-    let added = add_group_turn(mut h, spec, Some(take selection), None, (), fn(mut tx: store.Tx,
-        unused: ()) -> Result[(), store.Error] {
-        Ok(())
-    })
+    let selection = BucketEnrollment(
+        parent: selected.token.parent,
+        child,
+        intent: take intent,
+        claim,
+        next_attempt: fresh_claim_attempt(h),
+    )
+    let added = add_group_turn(
+        mut h,
+        spec,
+        Some(take selection),
+        None,
+        (),
+        fn(mut tx: store.Tx, unused: ()) -> Result[(), store.Error] {
+            Ok(())
+        },
+    )
     turned_result(mut h, take added)
 }
 
@@ -114,8 +145,14 @@ type BucketEnrollment: send {
 }
 
 // Called inside the same transaction that creates the group or retires its Directory owner.
-fn enroll_restored_bucket(mut tx: store.Tx, t: Tables, name: String, mut group: GroupRow, gen: u64,
-    selected: BucketEnrollment) -> Result[(), Refused] {
+fn enroll_restored_bucket(
+    mut tx: store.Tx,
+    t: Tables,
+    name: String,
+    mut group: GroupRow,
+    gen: u64,
+    selected: BucketEnrollment,
+) -> Result[(), Refused] {
     st(check_bucket_predecessor(tx, t, selected.parent))?
     check_restored_peers(tx, t, name, group.listen, selected.child)?
     group.store_id = Some((selected.child.hi, selected.child.lo))
@@ -124,8 +161,11 @@ fn enroll_restored_bucket(mut tx: store.Tx, t: Tables, name: String, mut group: 
     st(store.put(mut tx, t.restored_groups, group.incarnation, selected.intent))
 }
 
-fn check_bucket_predecessor(tx: store.Tx, t: Tables, parent: store.StoreId) -> Result[(),
-    store.Error] {
+fn check_bucket_predecessor(
+    tx: store.Tx,
+    t: Tables,
+    parent: store.StoreId,
+) -> Result[(), store.Error] {
     let mut groups = store.range(tx, t.groups, Unbounded, Unbounded)?
     while let Some((_, group)) = store.next_in(tx, mut groups)? {
         if group.store_id == Some((parent.hi, parent.lo)) {
@@ -138,10 +178,15 @@ fn check_bucket_predecessor(tx: store.Tx, t: Tables, parent: store.StoreId) -> R
 // Adds a group: `Clean(None)` at gen 0 under a new incarnation (§14.1 "A new group"),
 // then the launcher binds its listener.
 pub fn add_group(mut h: Host, spec: NewGroup) -> Result[List[launcher.Request], Refused] waits {
-    add_group_with(mut h, spec, None, (), fn(mut tx: store.Tx, unused: ()) -> Result[(),
-        store.Error] {
-        Ok(())
-    })
+    add_group_with(
+        mut h,
+        spec,
+        None,
+        (),
+        fn(mut tx: store.Tx, unused: ()) -> Result[(), store.Error] {
+            Ok(())
+        },
+    )
 }
 
 // Adds a group and commits `also`'s writes in the same transaction, so a catalog the
@@ -149,9 +194,13 @@ pub fn add_group(mut h: Host, spec: NewGroup) -> Result[List[launcher.Request], 
 // pair of a Store the caller itself made for the group before adding it: the row records
 // it with a fresh attempt, so the group's first start presents the group's claim over it
 // (RUNNER-SPEC §14.6 "The group's claim") like every later one.
-pub fn add_group_with[E: inert](mut h: Host, spec: NewGroup, opened: Option[store.Claim], env: E,
-    also: fn(mut store.Tx, E) -> Result[(), store.Error]) -> Result[List[launcher.Request],
-    Refused] waits {
+pub fn add_group_with[E: inert](
+    mut h: Host,
+    spec: NewGroup,
+    opened: Option[store.Claim],
+    env: E,
+    also: fn(mut store.Tx, E) -> Result[(), store.Error],
+) -> Result[List[launcher.Request], Refused] waits {
     if spec.name == CERTS_GROUP {
         return Error(Denied("certs@1 is the host's own group"))
     }
@@ -159,22 +208,43 @@ pub fn add_group_with[E: inert](mut h: Host, spec: NewGroup, opened: Option[stor
     turned_result(mut h, take r)
 }
 
-fn add_group_turn[E: inert](mut h: Host, spec: NewGroup, restore: Option[BucketEnrollment],
-    opened: Option[store.Claim], env: E, also: fn(mut store.Tx, E) -> Result[(), store.Error]) ->
-    Result[List[launcher.Request], Refused] waits {
+fn add_group_turn[E: inert](
+    mut h: Host,
+    spec: NewGroup,
+    restore: Option[BucketEnrollment],
+    opened: Option[store.Claim],
+    env: E,
+    also: fn(mut store.Tx, E) -> Result[(), store.Error],
+) -> Result[List[launcher.Request], Refused] waits {
     let claim: Option[((u64, Bytes), Bytes)] = match opened {
         Some(pair) => Some(((pair.epoch, clone(pair.holder)), fresh_claim_attempt(h))),
         None => None,
     }
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, ((also, store.copy_env(env)), store.copy_env(spec),
-            store.copy_env(t), store.copy_env(restore), store.copy_env(claim)), fn(mut tx,
-            call_env) -> Result[GroupRow, Refused] {
-            let g = add_group_rows(mut tx, call_env.2, call_env.1, call_env.3, None, call_env.4)?
-            st((call_env.0.0)(mut tx, call_env.0.1))?
-            Ok(g)
-        })
+        store.run(
+            mut h.db,
+            None,
+            (
+                (also, store.copy_env(env)),
+                store.copy_env(spec),
+                store.copy_env(t),
+                store.copy_env(restore),
+                store.copy_env(claim),
+            ),
+            fn(mut tx, call_env) -> Result[GroupRow, Refused] {
+                let g = add_group_rows(
+                    mut tx,
+                    call_env.2,
+                    call_env.1,
+                    call_env.3,
+                    None,
+                    call_env.4,
+                )?
+                st((call_env.0.0)(mut tx, call_env.0.1))?
+                Ok(g)
+            },
+        )
     }
     let g = decided(mut h, take made)?
     let mut out: List[launcher.Request] = list.new()
@@ -185,17 +255,30 @@ fn add_group_turn[E: inert](mut h: Host, spec: NewGroup, restore: Option[BucketE
 
 // Removes a group (§14.5 "Removing a group"): a Clean one at once; a Dirty one, failing or
 // not, is retired: a durable mark, then `Retire`, then one transaction at `Retired`.
-pub fn remove(mut h: Host, name: String, disposition: Disposition) -> Result[List[launcher.Request],
-    Refused] waits {
-    remove_with(mut h, name, disposition, (), fn(mut tx: store.Tx, unused: ()) -> Result[(),
-        store.Error] {
-        Ok(())
-    })
+pub fn remove(
+    mut h: Host,
+    name: String,
+    disposition: Disposition,
+) -> Result[List[launcher.Request], Refused] waits {
+    remove_with(
+        mut h,
+        name,
+        disposition,
+        (),
+        fn(mut tx: store.Tx, unused: ()) -> Result[(), store.Error] {
+            Ok(())
+        },
+    )
 }
 
 // Removes a group and commits `also`'s writes in the transaction that removes or retires it.
-pub fn remove_with[E: inert](mut h: Host, name: String, disposition: Disposition, env: E, also: fn(
-    mut store.Tx, E) -> Result[(), store.Error]) -> Result[List[launcher.Request], Refused] waits {
+pub fn remove_with[E: inert](
+    mut h: Host,
+    name: String,
+    disposition: Disposition,
+    env: E,
+    also: fn(mut store.Tx, E) -> Result[(), store.Error],
+) -> Result[List[launcher.Request], Refused] waits {
     if name == CERTS_GROUP {
         return Error(Denied("certs@1 is the host's own group"))
     }
@@ -203,27 +286,40 @@ pub fn remove_with[E: inert](mut h: Host, name: String, disposition: Disposition
     turned_result(mut h, take r)
 }
 
-fn remove_turn[E: inert](mut h: Host, name: String, disposition: Disposition, env: E, also: fn(
-    mut store.Tx, E) -> Result[(), store.Error]) -> Result[List[launcher.Request], Refused] waits {
+fn remove_turn[E: inert](
+    mut h: Host,
+    name: String,
+    disposition: Disposition,
+    env: E,
+    also: fn(mut store.Tx, E) -> Result[(), store.Error],
+) -> Result[List[launcher.Request], Refused] waits {
     if map.contains(h.captures, name) {
         return Error(Busy(0u64))
     }
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, ((also, store.copy_env(env)), store.copy_env(disposition),
-            store.copy_env(name), store.copy_env(t)), fn(mut tx, call_env) -> Result[(GroupRow,
-            bool), Refused] {
-            if let Some(g) = st(store.fetch(tx, call_env.3.groups, call_env.2))? {
-                if option.is_some(g.capture_gen) {
-                    return Error(Busy(0u64))
+        store.run(
+            mut h.db,
+            None,
+            (
+                (also, store.copy_env(env)),
+                store.copy_env(disposition),
+                store.copy_env(name),
+                store.copy_env(t),
+            ),
+            fn(mut tx, call_env) -> Result[(GroupRow, bool), Refused] {
+                if let Some(g) = st(store.fetch(tx, call_env.3.groups, call_env.2))? {
+                    if option.is_some(g.capture_gen) {
+                        return Error(Busy(0u64))
+                    }
+                    if option.is_some(g.class) {
+                        return Error(Denied(CLASS_RETIREMENT))
+                    }
                 }
-                if option.is_some(g.class) {
-                    return Error(Denied(CLASS_RETIREMENT))
-                }
-            }
-            st((call_env.0.0)(mut tx, call_env.0.1))?
-            retire_rows(mut tx, call_env.3, call_env.2, call_env.1)
-        })
+                st((call_env.0.0)(mut tx, call_env.0.1))?
+                retire_rows(mut tx, call_env.3, call_env.2, call_env.1)
+            },
+        )
     }
     let (g, gone) = decided(mut h, take made)?
     let mut out = removed_requests(mut h, name, g, gone)
@@ -234,8 +330,12 @@ fn remove_turn[E: inert](mut h: Host, name: String, disposition: Disposition, en
 // Removes a Clean group's rows at once, or marks a Dirty one retiring, in the caller's
 // transaction; true when the rows are gone. A class child's tenant charge is released by
 // the commit that marks it retiring (launch.md "`remove`", step 1).
-fn retire_rows(mut tx: store.Tx, t: Tables, name: String, disposition: Disposition) -> Result[(
-    GroupRow, bool), Refused] {
+fn retire_rows(
+    mut tx: store.Tx,
+    t: Tables,
+    name: String,
+    disposition: Disposition,
+) -> Result[(GroupRow, bool), Refused] {
     let found_g = st(store.fetch(tx, t.groups, name))? ?=> |_| Unknown
     let mut g = found_g
     if let Some(_) = g.retiring {
@@ -272,8 +372,12 @@ fn retire_rows(mut tx: store.Tx, t: Tables, name: String, disposition: Dispositi
 // What the launcher is asked after a removal committed: the running admission's release,
 // then, for a group whose rows are gone, the deletion its store owes and `Close`, or `Retire`
 // for one marked retiring.
-fn removed_requests(mut h: Host, name: String, g: GroupRow, gone: bool) -> List[
-    launcher.Request] waits {
+fn removed_requests(
+    mut h: Host,
+    name: String,
+    g: GroupRow,
+    gone: bool,
+) -> List[launcher.Request] waits {
     dequeue(mut h, name)
     let mut out: List[launcher.Request] = list.new()
     let mut v = vol_read(h, name)
@@ -296,8 +400,14 @@ fn removed_requests(mut h: Host, name: String, g: GroupRow, gone: bool) -> List[
 // wake row `Clean(None)` at gen 0 and its tenant's charge (§14.1 "A new group"). `claim` is
 // the pair of a Store made for the group before it was added and the attempt drawn for it,
 // recorded at gen 0.
-fn add_group_rows(mut tx: store.Tx, t: Tables, spec: NewGroup, restore: Option[BucketEnrollment],
-    class: Option[ClassId], claim: Option[((u64, Bytes), Bytes)]) -> Result[GroupRow, Refused] {
+fn add_group_rows(
+    mut tx: store.Tx,
+    t: Tables,
+    spec: NewGroup,
+    restore: Option[BucketEnrollment],
+    class: Option[ClassId],
+    claim: Option[((u64, Bytes), Bytes)],
+) -> Result[GroupRow, Refused] {
     if let Some(_) = st(store.fetch(tx, t.groups, spec.name))? {
         return Error(Exists)
     }
@@ -317,16 +427,38 @@ fn add_group_rows(mut tx: store.Tx, t: Tables, spec: NewGroup, restore: Option[B
         Some((pair, attempt)) => (Some((0u64, clone(pair))), clone(attempt)),
         None => (None, list.new()),
     }
-    let mut g = GroupRow(tenant: string.from(spec.tenant), workdir: string.from(spec.workdir),
-        author: spec.author, listen: string.from(spec.listen), fronts: resolve_fronts(spec.fronts),
-        store: string.from(spec.store), memory: spec.memory, assembly: clone(spec.assembly),
-        activation: spec.activation, retained: list.new(), recovery: None, store_id: None,
-        store_claim: take store_claim, claim_attempt: take claim_attempt, moved: list.new(),
-        incarnation: meta.next_incarnation, retiring: None, args: clone(spec.args),
-        capture_gen: None, record: clone(spec.record), packages: list.new(), source: None,
-        class: clone(class), class_template: None, class_root_limit: 0u64,
-        class_binding: list.new(), open_binding: None, desired: list.new(), recipe: list.new(),
-        desired_digest: list.new())
+    let mut g = GroupRow(
+        tenant: string.from(spec.tenant),
+        workdir: string.from(spec.workdir),
+        author: spec.author,
+        listen: string.from(spec.listen),
+        fronts: resolve_fronts(spec.fronts),
+        store: string.from(spec.store),
+        memory: spec.memory,
+        assembly: clone(spec.assembly),
+        activation: spec.activation,
+        retained: list.new(),
+        recovery: None,
+        store_id: None,
+        store_claim: take store_claim,
+        claim_attempt: take claim_attempt,
+        moved: list.new(),
+        incarnation: meta.next_incarnation,
+        retiring: None,
+        args: clone(spec.args),
+        capture_gen: None,
+        record: clone(spec.record),
+        packages: list.new(),
+        source: None,
+        class: clone(class),
+        class_template: None,
+        class_root_limit: 0u64,
+        class_binding: list.new(),
+        open_binding: None,
+        desired: list.new(),
+        recipe: list.new(),
+        desired_digest: list.new(),
+    )
     if let Some(selected) = restore {
         enroll_restored_bucket(mut tx, t, spec.name, mut g, 0u64, selected)?
     }
@@ -371,31 +503,63 @@ pub fn undeployed_group_bytes(spec: NewGroup) -> Option[u64] {
     }
     let mut identity: Bytes = list.with_capacity(32)
     list.fill(mut identity, 32, 255u8)
-    let g = GroupRow(tenant: string.from(spec.tenant), workdir: string.from(spec.workdir),
-        author: spec.author, listen: string.from(spec.listen), fronts: resolve_fronts(spec.fronts),
-        store: string.from(spec.store), memory: spec.memory, assembly: clone(spec.assembly),
-        activation: max, retained: list.new(), recovery: None, store_id: Some((max, max)),
-        store_claim: Some((max, (max, clone(widest)))), claim_attempt: take widest,
-        moved: list.new(), incarnation: max, retiring: Some(Delete), args: clone(spec.args),
-        capture_gen: Some(max), record: clone(spec.record), packages: list.new(), source: None,
-        class: None, class_template: None, class_root_limit: 0u64, class_binding: list.new(),
+    let g = GroupRow(
+        tenant: string.from(spec.tenant),
+        workdir: string.from(spec.workdir),
+        author: spec.author,
+        listen: string.from(spec.listen),
+        fronts: resolve_fronts(spec.fronts),
+        store: string.from(spec.store),
+        memory: spec.memory,
+        assembly: clone(spec.assembly),
+        activation: max,
+        retained: list.new(),
+        recovery: None,
+        store_id: Some((max, max)),
+        store_claim: Some((max, (max, clone(widest)))),
+        claim_attempt: take widest,
+        moved: list.new(),
+        incarnation: max,
+        retiring: Some(Delete),
+        args: clone(spec.args),
+        capture_gen: Some(max),
+        record: clone(spec.record),
+        packages: list.new(),
+        source: None,
+        class: None,
+        class_template: None,
+        class_root_limit: 0u64,
+        class_binding: list.new(),
         open_binding: Some(Binding(identity: take identity, n_place: max, bucket_cutover: true)),
-        desired: list.new(), recipe: list.new(), desired_digest: list.new())
+        desired: list.new(),
+        recipe: list.new(),
+        desired_digest: list.new(),
+    )
     let groups: std.codec.Codec[GroupRow] = std.codec.of()
     let wakes: std.codec.Codec[WakeRow] = std.codec.of()
     let stores: std.codec.Codec[String] = std.codec.of()
     let dirty_wake = encoded_len(wakes, WakeRow(wake: Dirty(max), gen: max))?
     let clean_wake = encoded_len(wakes, WakeRow(wake: Clean(Some(max)), gen: max))?
     let mut total = store.resident_row_bytes(name_key, encoded_len(groups, g)?)
-    total = int.checked_add(total,
-        store.resident_row_bytes(name_key, order.max(dirty_wake, clean_wake)))?
-    total = int.checked_add(total,
-        store.resident_row_bytes(name_key, encoded_len(std.codec.of_u64(), max)?))?
-    total = int.checked_add(total, store.resident_row_bytes(
-        encoded_key_len(due_key(), DueKey(at: max, name: string.from(spec.name))),
-        encoded_len(std.codec.of_u8(), 0u8)?))?
-    int.checked_add(total,
-        store.resident_row_bytes(name_key, encoded_len(stores, string.from(spec.store))?))
+    total = int.checked_add(
+        total,
+        store.resident_row_bytes(name_key, order.max(dirty_wake, clean_wake)),
+    )?
+    total = int.checked_add(
+        total,
+        store.resident_row_bytes(name_key, encoded_len(std.codec.of_u64(), max)?),
+    )?
+    total = int.checked_add(
+        total,
+        store.resident_row_bytes(
+            encoded_key_len(due_key(), DueKey(at: max, name: string.from(spec.name))),
+            encoded_len(std.codec.of_u8(), 0u8)?,
+        ),
+    )?
+    int.checked_add(
+        total,
+        store.resident_row_bytes(name_key, encoded_len(stores, string.from(spec.store))?),
+    )
 }
 
 fn st[T](take r: Result[T, store.Error]) -> Result[T, Refused] {
@@ -407,8 +571,10 @@ fn st[T](take r: Result[T, store.Error]) -> Result[T, Refused] {
 
 // Commits a decision. The caller may act on it within the turn; the turn's end makes it
 // durable before any request or answer it decided leaves the host.
-fn decided[R](mut h: Host, take attempted: Result[store.Outcome[R, Refused], store.Error]) ->
-    Result[R, Refused] {
+fn decided[R](
+    mut h: Host,
+    take attempted: Result[store.Outcome[R, Refused], store.Error],
+) -> Result[R, Refused] {
     match take attempted {
         Ok(Committed(store.Done(value: take value, ticket: ticket, ..))) => {
             h.unsynced = Some(ticket)
@@ -424,11 +590,23 @@ fn decided[R](mut h: Host, take attempted: Result[store.Outcome[R, Refused], sto
     }
 }
 
-fn drop_rows(mut tx: store.Tx, t: Tables, name: String, g: GroupRow, due: Option[u64], dirty: bool,
-    disposition: Disposition) -> Result[(), Refused] {
+fn drop_rows(
+    mut tx: store.Tx,
+    t: Tables,
+    name: String,
+    g: GroupRow,
+    due: Option[u64],
+    dirty: bool,
+    disposition: Disposition,
+) -> Result[(), Refused] {
     if let Some(d) = st(store.fetch(tx, t.active, name))? {
-        finish_request(mut tx, t, name, d,
-            FailedPhase(UnknownGroupClass, "the group was removed", operator.no_report()))?
+        finish_request(
+            mut tx,
+            t,
+            name,
+            d,
+            FailedPhase(UnknownGroupClass, "the group was removed", operator.no_report()),
+        )?
     }
     let _ = st(store.delete(mut tx, t.groups, name))?
     let _ = st(store.delete(mut tx, t.restored_groups, g.incarnation))?
@@ -462,9 +640,13 @@ fn drop_rows(mut tx: store.Tx, t: Tables, name: String, g: GroupRow, due: Option
     }
 }
 
-fn restored_launch(assembly: Bytes, activation: u64, selected_activation: u64,
-    selected_binding: Inline[u8, 32], description: runner.Describe) -> Result[RestoredLaunch,
-    Refused] {
+fn restored_launch(
+    assembly: Bytes,
+    activation: u64,
+    selected_activation: u64,
+    selected_binding: Inline[u8, 32],
+    description: runner.Describe,
+) -> Result[RestoredLaunch, Refused] {
     let Some(binding) = binding_of(description) else {
         return Error(Denied("invalid restore Describe"))
     }
@@ -481,8 +663,13 @@ fn restored_launch(assembly: Bytes, activation: u64, selected_activation: u64,
         return Error(Denied("unactivated restore binding"))
     }
     let release = runner.described_release(description) ?=> |_| Denied("restore Describe")
-    Ok(RestoredLaunch(activation: selected_activation, assembly: clone(assembly),
-        binding: take binding, release: take release, accepted: false))
+    Ok(RestoredLaunch(
+        activation: selected_activation,
+        assembly: clone(assembly),
+        binding: take binding,
+        release: take release,
+        accepted: false,
+    ))
 }
 
 // A group whose listener the launcher could not bind is failing; a registering group's
@@ -529,13 +716,30 @@ fn hold_certs(mut h: Host) waits {
     if let Ok(Some(_)) = group_row(h, CERTS_GROUP) {
         return
     }
-    let spec = NewGroup(name: string.from(CERTS_GROUP), tenant: "host", workdir: ".",
-        author: Trusted, listen: "127.0.0.1:0", fronts: list.new(), store: string.new(),
-        memory: None, assembly: certs_assembly(), activation: 0u64, args: list.new(), record: None)
-    let _ = add_group_turn(mut h, spec, None, None, (), fn(mut tx: store.Tx, unused: ()) -> Result[
-        (), store.Error] {
-        Ok(())
-    })
+    let spec = NewGroup(
+        name: string.from(CERTS_GROUP),
+        tenant: "host",
+        workdir: ".",
+        author: Trusted,
+        listen: "127.0.0.1:0",
+        fronts: list.new(),
+        store: string.new(),
+        memory: None,
+        assembly: certs_assembly(),
+        activation: 0u64,
+        args: list.new(),
+        record: None,
+    )
+    let _ = add_group_turn(
+        mut h,
+        spec,
+        None,
+        None,
+        (),
+        fn(mut tx: store.Tx, unused: ()) -> Result[(), store.Error] {
+            Ok(())
+        },
+    )
 }
 
 fn group_row(h: Host, name: String) -> Result[Option[GroupRow], Refused] waits {
@@ -543,8 +747,12 @@ fn group_row(h: Host, name: String) -> Result[Option[GroupRow], Refused] waits {
 }
 
 fn host_config(h: Host) -> Result[LiveLimits, Refused] waits {
-    match st(
-        store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db), h.t.config, 0u64))? {
+    match st(store.get(
+        result.unwrap(store.reader(h.db, 0u64)),
+        store.snapshot(h.db),
+        h.t.config,
+        0u64,
+    ))? {
         Some(c) => Ok(c),
         None => Error(Missing("config"))
     }
@@ -553,22 +761,38 @@ fn host_config(h: Host) -> Result[LiveLimits, Refused] waits {
 pub fn status(h: Host) -> Status waits {
     let mut dirty = 0u64
     let mut max_places = 0u64
-    if let Ok(Some(m)) = store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db),
-        h.t.meta, 0u64) {
+    if let Ok(
+        Some(m),
+    ) = store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db), h.t.meta, 0u64) {
         dirty = m.dirty
     }
-    if let Ok(Some(c)) = store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db),
-        h.t.config, 0u64) {
+    if let Ok(
+        Some(c),
+    ) = store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db), h.t.config, 0u64) {
         max_places = c.max_places
     }
     let mut failing: List[Failing] = list.new()
     for (name, v) in h.vol {
         if v.failing {
-            list.push(mut failing, Failing(name: string.from(name), count: v.count,
-                retry_at: v.retry_at, last: failing_last(h, name, v.last)))
+            list.push(
+                mut failing,
+                Failing(
+                    name: string.from(name),
+                    count: v.count,
+                    retry_at: v.retry_at,
+                    last: failing_last(h, name, v.last),
+                ),
+            )
         }
     }
     let queued: List[Queued] = clone(h.queue)
-    Status(dirty: dirty, max_places: max_places, probes: h.probes, due_wakes: h.due_wakes,
-        arrival_wakes: h.arrival_wakes, queued: take queued, failing: take failing)
+    Status(
+        dirty: dirty,
+        max_places: max_places,
+        probes: h.probes,
+        due_wakes: h.due_wakes,
+        arrival_wakes: h.arrival_wakes,
+        queued: take queued,
+        failing: take failing,
+    )
 }

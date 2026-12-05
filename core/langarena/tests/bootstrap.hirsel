@@ -34,8 +34,12 @@ fn encode(s: String) -> Result[String, helper.Error] {
     Ok(take result)
 }
 
-pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: u64) -> Result[u32,
-    helper.Error] {
+pub fn dispatch(
+    config: helper.Settings,
+    name: String,
+    warmup: u64,
+    iterations: u64,
+) -> Result[u32, helper.Error] {
     if name != "Base64::Encode" {
         return Error(UnknownTask)
     }
@@ -73,10 +77,14 @@ pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: 
 }
 
 pub fn main(out: Stdout, d: Dir, argv: Args) -> Result[(), Exit] waits {
-    harness.main(out, d, argv, fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32,
-        helper.Error] {
-        dispatch(c, n, w, i)
-    })
+    harness.main(
+        out,
+        d,
+        argv,
+        fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32, helper.Error] {
+            dispatch(c, n, w, i)
+        },
+    )
 }
 
 pub fn helper_laws() -> bool {
@@ -114,8 +122,9 @@ pub fn helper_laws() -> bool {
     if result.unwrap(helper.config_i64(selected, "count")) != 7i64 {
         return false
     }
-    if helper.checksum_str("") != 5381u32 || helper.checksum_str("a") != 177670u32 ||
-        helper.checksum_str("abc") != 193485963u32 {
+    if helper.checksum_str("") != 5381u32
+        || helper.checksum_str("a") != 177670u32
+        || helper.checksum_str("abc") != 193485963u32 {
         return false
     }
     // Hand-derived DJB2 of the exact seven-decimal strings, not formatter self-comparison.
@@ -131,11 +140,13 @@ pub fn helper_laws() -> bool {
     if result.unwrap(helper.checksum_f64(1.25)) != 969109563u32 {
         return false
     }
-    let refused = isolate(fn() -> Result[Result[u32, helper.Error], Capacity] {
-        bound bytes 0 {
-            helper.checksum_f64(1.25)
-        }
-    })
+    let refused = isolate(
+        fn() -> Result[Result[u32, helper.Error], Capacity] {
+            bound bytes 0 {
+                helper.checksum_f64(1.25)
+            }
+        },
+    )
     match take refused {
         Ok(Error(causes)) => {
             for cause in causes {

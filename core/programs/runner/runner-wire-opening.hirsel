@@ -36,21 +36,38 @@ fn opening_status_target(target: Bytes) -> bool noalloc {
 }
 
 fn serve_site_exchange(take job: SiteExchange) waits {
-    let SiteExchange(exchange: take exchange, pending: take pending, config, site: take site, clock,
-        control: take control, report, completion: take completion) = take job
+    let SiteExchange(
+        exchange: take exchange,
+        pending: take pending,
+        config,
+        site: take site,
+        clock,
+        control: take control,
+        report,
+        completion: take completion,
+    ) = take job
     let std.http.Exchange(stream: take stream, accepted_ns, peer, ..) = take exchange
-    let _ = std.wsock.server_with_site_report(take stream, take pending, peer.ip, config, clock,
-        accepted_ns, Some(take site), scoped fn(path: Bytes) -> Result[Option[(bool, String)],
-        Capacity] {
-        if opening_status_target(path) {
-            if let Some(life) = control {
-                return Ok(Some(status_response(latest.read(life.status))?))
+    let _ = std.wsock.server_with_site_report(
+        take stream,
+        take pending,
+        peer.ip,
+        config,
+        clock,
+        accepted_ns,
+        Some(take site),
+        scoped fn(path: Bytes) -> Result[Option[(bool, String)], Capacity] {
+            if opening_status_target(path) {
+                if let Some(life) = control {
+                    return Ok(Some(status_response(latest.read(life.status))?))
+                }
             }
-        }
-        Ok(None)
-    }, scoped fn(_ip: Ip) -> bool {
-        false
-    }, report)
+            Ok(None)
+        },
+        scoped fn(_ip: Ip) -> bool {
+            false
+        },
+        report,
+    )
     let _ = take completion
 }
 
@@ -63,14 +80,23 @@ fn send_opening_bytes(port: FrontPort, data: Bytes, offset: u64, maximum: u64) -
     queue_front_output(port.output, Frames(take span, clone(list.slice(data, offset, offset + n))))
 }
 
-fn opening_chunk(mut opening: WireOpening, part: Bytes, port: FrontPort, maximum: u64,
-    config: std.wsock.Config, proxies: List[std.net.Prefix], lifecycle: Option[ServeDrain],
-    clock: Clock) -> OpeningProgress waits {
+fn opening_chunk(
+    mut opening: WireOpening,
+    part: Bytes,
+    port: FrontPort,
+    maximum: u64,
+    config: std.wsock.Config,
+    proxies: List[std.net.Prefix],
+    lifecycle: Option[ServeDrain],
+    clock: Clock,
+) -> OpeningProgress waits {
     if host.mono_ns(clock) >= opening.until {
         return OpenFailed
     }
-    let (take upgrade_peer, take reply): (Option[(Ip, Option[Bytes])], Bytes) = if let Reading(
-        mut read) = opening.state {
+    let (
+        take upgrade_peer,
+        take reply,
+    ): (Option[(Ip, Option[Bytes])], Bytes) = if let Reading(mut read) = opening.state {
         let n = list.len(part)
         if n == 0u64 || n > read.granted {
             return OpenFailed
@@ -86,8 +112,8 @@ fn opening_chunk(mut opening: WireOpening, part: Bytes, port: FrontPort, maximum
             Partial => {
                 if read.granted == 0u64 {
                     read.granted = order.min(maximum, std.http1.HEAD_MAX - list.len(read.input))
-                    if read.granted == 0u64 || !queue_front_output(port.output,
-                        Credit(port.session, read.granted)) {
+                    if read.granted == 0u64
+                        || !queue_front_output(port.output, Credit(port.session, read.granted)) {
                         return OpenFailed
                     }
                 }
@@ -117,9 +143,15 @@ fn opening_chunk(mut opening: WireOpening, part: Bytes, port: FrontPort, maximum
     AwaitMore
 }
 
-fn opening_reply(input: Bytes, head: std.http1.Head, peer: Ip, config: std.wsock.Config,
-    proxies: List[std.net.Prefix], lifecycle: Option[ServeDrain], clock: Clock) -> (Option[(Ip,
-    Option[Bytes])], Bytes) {
+fn opening_reply(
+    input: Bytes,
+    head: std.http1.Head,
+    peer: Ip,
+    config: std.wsock.Config,
+    proxies: List[std.net.Prefix],
+    lifecycle: Option[ServeDrain],
+    clock: Clock,
+) -> (Option[(Ip, Option[Bytes])], Bytes) {
     if let Some(life) = lifecycle {
         let path = list.slice(input, head.target.start, head.target.end)
         let method = list.slice(input, head.method.start, head.method.end)
@@ -128,8 +160,12 @@ fn opening_reply(input: Bytes, head: std.http1.Head, peer: Ip, config: std.wsock
                 return (None, b"")
             }
             let mut reply: Bytes = list.new()
-            std.wsock_site.static_head(mut reply, ready, "application/json",
-                list.len(string.as_bytes(body)))
+            std.wsock_site.static_head(
+                mut reply,
+                ready,
+                "application/json",
+                list.len(string.as_bytes(body)),
+            )
             if method == b"GET" {
                 list.append(mut reply, string.as_bytes(body))
             }
@@ -139,8 +175,13 @@ fn opening_reply(input: Bytes, head: std.http1.Head, peer: Ip, config: std.wsock
     match std.wsock.upgrade_head(input, clone(head), config.origin) {
         Error(code) => (None, clone(string.as_bytes(std.wsock.refusal_head(code)))),
         Ok((current, take response)) => {
-            let ip = match ingress_policy.source_for_head(input, head, peer, proxies,
-                ForwardedFor) {
+            let ip = match ingress_policy.source_for_head(
+                input,
+                head,
+                peer,
+                proxies,
+                ForwardedFor,
+            ) {
                 Ok(ip) => ip,
                 Error(code) => return (None, clone(string.as_bytes(std.wsock.refusal_head(code)))),
             }
@@ -160,11 +201,17 @@ fn opening_reply(input: Bytes, head: std.http1.Head, peer: Ip, config: std.wsock
     }
 }
 
-fn opening_written(mut opening: WireOpening, count: u64, port: FrontPort, maximum: u64,
-    clock: Clock) -> OpeningProgress waits {
+fn opening_written(
+    mut opening: WireOpening,
+    count: u64,
+    port: FrontPort,
+    maximum: u64,
+    clock: Clock,
+) -> OpeningProgress waits {
     if let Writing(data, mut at, accepted) = opening.state {
-        if host.mono_ns(clock) >= opening.until || count == 0u64 || count > order.min(maximum,
-            list.len(data) - at) {
+        if host.mono_ns(clock) >= opening.until
+            || count == 0u64
+            || count > order.min(maximum, list.len(data) - at) {
             return OpenFailed
         }
         at += count
@@ -185,9 +232,14 @@ fn opening_written(mut opening: WireOpening, count: u64, port: FrontPort, maximu
     }
 }
 
-fn begin_wire_opening[C: send](take exchange: std.http.Exchange, take pending: std.wsock.Pending,
-    take service: Box[Service[C]], front: FrontFence, until: u64, clock: Clock) -> Result[Option[
-    Box[OpeningSeat[C]]], std.wsock.Error] waits {
+fn begin_wire_opening[C: send](
+    take exchange: std.http.Exchange,
+    take pending: std.wsock.Pending,
+    take service: Box[Service[C]],
+    front: FrontFence,
+    until: u64,
+    clock: Clock,
+) -> Result[Option[Box[OpeningSeat[C]]], std.wsock.Error] waits {
     let std.http.Exchange(stream: take socket, peer, target: take target, ..) = take exchange
     if host.mono_ns(clock) >= until {
         return Ok(None)
@@ -196,9 +248,23 @@ fn begin_wire_opening[C: send](take exchange: std.http.Exchange, take pending: s
     if !queue_front_output(front.responses, Credit(target.notice.session, grant)) {
         return Error(Network(Reset))
     }
-    let read = box.new(OpeningRead(input: list.with_capacity(std.http1.HEAD_MAX),
-        head: std.http1.head(), cursor: std.http1.cursor(), granted: grant))
-    Ok(Some(box.new(OpeningSeat(handshake: WireOpening(socket: take socket, pending: take pending,
-        source: peer.ip, credential: None, until, state: Reading(take read)),
-        service: take service))))
+    let read = box
+        .new(OpeningRead(
+        input: list.with_capacity(std.http1.HEAD_MAX),
+        head: std.http1.head(),
+        cursor: std.http1.cursor(),
+        granted: grant,
+    ))
+    Ok(Some(box
+        .new(OpeningSeat(
+        handshake: WireOpening(
+            socket: take socket,
+            pending: take pending,
+            source: peer.ip,
+            credential: None,
+            until,
+            state: Reading(take read),
+        ),
+        service: take service,
+    ))))
 }

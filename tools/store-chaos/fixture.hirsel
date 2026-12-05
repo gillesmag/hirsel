@@ -41,8 +41,15 @@ fn chaos_row(out: Stdout, kind: String, width: u64, fields: Inline[u64, 4]) wait
     result.unwrap(stdout.write(out, line))
 }
 
-pub fn chaos_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, input: Stdin,
-    out: Stdout) -> Result[(), Exit] waits {
+pub fn chaos_main(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    argv: Args,
+    input: Stdin,
+    out: Stdout,
+) -> Result[(), Exit] waits {
     let mode = option.unwrap(args.get(argv, 0))
     let mut o = writer_opening(Directory, 2147483648, default_settings())
     o.settings.create = Some(mode == "init")
@@ -58,11 +65,14 @@ pub fn chaos_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, input: 
         },
         Error(_) => return Error(Exit(status: 3)),
     }
-    let mut decl = result.unwrap(declare(db, if mode == "init" {
-        Migrate
-    } else {
-        Open
-    }))
+    let mut decl = result.unwrap(declare(
+        db,
+        if mode == "init" {
+            Migrate
+        } else {
+            Open
+        },
+    ))
     let td = result.unwrap(declare_table(mut decl, "data", std.codec.key_u64(), std.codec.of_u64()))
     let data = result.unwrap(finish(mut decl, take td))
     let rec_codec: std.codec.Codec[ChaosRead] = std.codec.of()
@@ -71,19 +81,19 @@ pub fn chaos_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, input: 
     if mode == "init" {
         let sealed = result.unwrap(seal(mut db, take decl))
         result.unwrap(durable(mut db, sealed))
-        chaos_row(out, "BASE", 1,[snapshot(db).head, 0, 0, 0])
+        chaos_row(out, "BASE", 1, [snapshot(db).head, 0, 0, 0])
     } else if mode == "dump" {
         let snap = snapshot(db)
         let rd = result.unwrap(reader(db, 0))
         let mut tx_rows = result.unwrap(scan(rd, snap, ledger, Unbounded, Unbounded))
         while let Some((v, rec)) = result.unwrap(next(rd, mut tx_rows)) {
-            chaos_row(out, "TX", 4,[v, rec.op, rec.left, rec.right])
+            chaos_row(out, "TX", 4, [v, rec.op, rec.left, rec.right])
         }
         let mut rows = result.unwrap(scan(rd, snap, data, Unbounded, Unbounded))
         while let Some((k, n)) = result.unwrap(next(rd, mut rows)) {
-            chaos_row(out, "KEY", 2,[k, n, 0, 0])
+            chaos_row(out, "KEY", 2, [k, n, 0, 0])
         }
-        chaos_row(out, "HEAD", 1,[snap.head, 0, 0, 0])
+        chaos_row(out, "HEAD", 1, [snap.head, 0, 0, 0])
     } else if mode == "serve" || mode == "pressure" {
         result.unwrap(stdout.write(out, "READY\n"))
         let mut buf: Bytes = list.with_capacity(1)
@@ -106,13 +116,14 @@ pub fn chaos_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, input: 
             } else {
                 let next_v = snapshot(db).head + 1
                 let job = ChaosTx(data: clone(data), ledger: clone(ledger), version: next_v, op)
-                let Committed(done) = result.unwrap(run(mut db, None, copy_env(job),
-                    chaos_body)) else {
+                let Committed(
+                    done,
+                ) = result.unwrap(run(mut db, None, copy_env(job), chaos_body)) else {
                     fail("chaos transaction failed")
                 }
                 result.unwrap(durable(mut db, done.ticket))
-                chaos_row(out, "FRAME", 2,[file_seq(db), file_end(db), 0, 0])
-                chaos_row(out, "ACK", 4,[snapshot(db).head, op, done.value.left, done.value.right])
+                chaos_row(out, "FRAME", 2, [file_seq(db), file_end(db), 0, 0])
+                chaos_row(out, "ACK", 4, [snapshot(db).head, op, done.value.left, done.value.right])
             }
         }
     } else {

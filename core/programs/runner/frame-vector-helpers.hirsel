@@ -29,8 +29,11 @@ fn row(chunk: u32) -> runner.Row {
 }
 
 fn done() -> runner.Done {
-    runner.Done(stream: store.StreamId(t: 0x0102030405060708u64, n: 0x2122232425262728u64),
-        p: 0x0102030405060708u64, outcome: Returned(b("0000000001")))
+    runner.Done(
+        stream: store.StreamId(t: 0x0102030405060708u64, n: 0x2122232425262728u64),
+        p: 0x0102030405060708u64,
+        outcome: Returned(b("0000000001")),
+    )
 }
 
 fn batch_empty() -> runner.Frame {
@@ -38,18 +41,36 @@ fn batch_empty() -> runner.Frame {
 }
 
 fn batch_initial() -> runner.Frame {
-    Batch(0x0102030405060708u64, Reader, 0x4142434445464748u64, one(Complete(7u32, list.new(),
-        list.new())), list.new(), list.new())
+    Batch(
+        0x0102030405060708u64,
+        Reader,
+        0x4142434445464748u64,
+        one(Complete(7u32, list.new(), list.new())),
+        list.new(),
+        list.new(),
+    )
 }
 
 fn batch_viewer() -> runner.Frame {
-    Batch(0x0102030405060708u64, Reader, 0x4142434445464748u64, one(Delta(7u32, None, one(row(
-        0x05060708u32)), list.new())), list.new(), list.new())
+    Batch(
+        0x0102030405060708u64,
+        Reader,
+        0x4142434445464748u64,
+        one(Delta(7u32, None, one(row(0x05060708u32)), list.new())),
+        list.new(),
+        list.new(),
+    )
 }
 
 fn batch_caller() -> runner.Frame {
-    Batch(0x0102030405060708u64, Reader, 0x4142434445464748u64, one(Delta(7u32, None, one(row(
-        0x05060708u32)), list.new())), one(done()), list.new())
+    Batch(
+        0x0102030405060708u64,
+        Reader,
+        0x4142434445464748u64,
+        one(Delta(7u32, None, one(row(0x05060708u32)), list.new())),
+        one(done()),
+        list.new(),
+    )
 }
 
 fn batch_board() -> runner.Frame {
@@ -57,24 +78,42 @@ fn batch_board() -> runner.Frame {
     for i in 0u32 .. 1954u32 {
         list.push(mut rows, row(i))
     }
-    Batch(0x0102030405060708u64, Reader, 0x4142434445464748u64, one(Complete(7u32, list.new(),
-        take rows)), list.new(), list.new())
+    Batch(
+        0x0102030405060708u64,
+        Reader,
+        0x4142434445464748u64,
+        one(Complete(7u32, list.new(), take rows)),
+        list.new(),
+        list.new(),
+    )
 }
 
 fn batch_move() -> runner.Frame {
     let mut rows: List[runner.Row] = list.new()
     list.push(mut rows, runner.Row(slot: 0u16, key: b("0102030405060708"), value: None))
     list.push(mut rows, runner.Row(slot: 2u16, key: b("0102030405060708"), value: Some(b("07"))))
-    Batch(0x0102030405060708u64, Reader, 0x4142434445464748u64, one(Delta(7u32, Some(b("13000000")),
-        take rows, list.new())), list.new(), list.new())
+    Batch(
+        0x0102030405060708u64,
+        Reader,
+        0x4142434445464748u64,
+        one(Delta(7u32, Some(b("13000000")), take rows, list.new())),
+        list.new(),
+        list.new(),
+    )
 }
 
 fn batch_events() -> runner.Frame {
     let mut events: List[runner.GroupEvent] = list.new()
     list.push(mut events, runner.GroupEvent(order: 0u32, payload: b("aabb")))
     list.push(mut events, runner.GroupEvent(order: 2u32, payload: b("cafe")))
-    Batch(0x0102030405060708u64, Reader, 0x4142434445464748u64, one(Delta(7u32, None, list.new(),
-        take events)), list.new(), list.new())
+    Batch(
+        0x0102030405060708u64,
+        Reader,
+        0x4142434445464748u64,
+        one(Delta(7u32, None, list.new(), take events)),
+        list.new(),
+        list.new(),
+    )
 }
 
 fn batch_replaced() -> runner.Frame {

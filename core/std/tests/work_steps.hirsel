@@ -15,12 +15,12 @@ fn input(len: u64) -> Bytes {
 fn sha256_blocks_steps() -> bool {
     let b = input(58368)
     let done = bound steps 230 {
-        let mut h: Inline[u32, 8] =[0; 8]
+        let mut h: Inline[u32, 8] = [0; 8]
         sha256.blocks(mut h, b, 0, 912)
         h[0]
     }
     let short = bound steps 229 {
-        let mut h: Inline[u32, 8] =[0; 8]
+        let mut h: Inline[u32, 8] = [0; 8]
         sha256.blocks(mut h, b, 0, 912)
         h[0]
     }
@@ -36,7 +36,7 @@ fn sha256_blocks_steps() -> bool {
 fn sha256_repro_refused() -> bool {
     let b = input(58368)
     let run = bound steps 8000 {
-        let mut h: Inline[u32, 8] =[0; 8]
+        let mut h: Inline[u32, 8] = [0; 8]
         for _ in 0u64 .. 3990 {
             sha256.blocks(mut h, b, 0, 912)
         }
@@ -53,12 +53,12 @@ fn sha256_repro_refused() -> bool {
 fn sha1_blocks_steps() -> bool {
     let b = input(58368)
     let done = bound steps 230 {
-        let mut h: Inline[u32, 5] =[0; 5]
+        let mut h: Inline[u32, 5] = [0; 5]
         sha1.blocks(mut h, b)
         h[0]
     }
     let short = bound steps 229 {
-        let mut h: Inline[u32, 5] =[0; 5]
+        let mut h: Inline[u32, 5] = [0; 5]
         sha1.blocks(mut h, b)
         h[0]
     }
@@ -73,12 +73,12 @@ fn sha1_blocks_steps() -> bool {
 fn sha512_blocks_steps() -> bool {
     let b = input(58368)
     let done = bound steps 1826 {
-        let mut h: Inline[u64, 8] =[0; 8]
+        let mut h: Inline[u64, 8] = [0; 8]
         sha512.blocks(mut h, b, 0, 456)
         h[0]
     }
     let short = bound steps 1825 {
-        let mut h: Inline[u64, 8] =[0; 8]
+        let mut h: Inline[u64, 8] = [0; 8]
         sha512.blocks(mut h, b, 0, 456)
         h[0]
     }
@@ -171,8 +171,12 @@ fn rsa_verify_steps() -> bool {
         rsa.verify_pss_sha256(n, e, msg, sig)
     }
     match (done, short, pss_done, pss_short) {
-        (Ok(false), Error(OutOfTime(steps: 2276)), Ok(false), Error(OutOfTime(steps: 2276))) =>
-            true,
+        (
+            Ok(false),
+            Error(OutOfTime(steps: 2276)),
+            Ok(false),
+            Error(OutOfTime(steps: 2276)),
+        ) => true,
         _ => false,
     }
 }
@@ -224,8 +228,12 @@ fn hmac_steps() -> bool {
         secret.verify_hmac_sha256(key, data, tag)
     }
     match (done, short, verify_done, verify_short) {
-        (Ok(Ok(_)), Error(OutOfTime(steps: 229)), Ok(Ok(false)), Error(OutOfTime(steps: 229))) =>
-            true,
+        (
+            Ok(Ok(_)),
+            Error(OutOfTime(steps: 229)),
+            Ok(Ok(false)),
+            Error(OutOfTime(steps: 229)),
+        ) => true,
         _ => false,
     }
 }
@@ -234,8 +242,12 @@ fn hmac_steps() -> bool {
 // expect: run sign_steps() = true
 fn sign_steps() -> bool {
     let mut pkcs8: Bytes = list.new()
-    assert(hex.decode(mut pkcs8, string.as_bytes(
-        "308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721a1440342000460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299")))
+    assert(hex.decode(
+        mut pkcs8,
+        string.as_bytes(
+            "308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721a1440342000460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299",
+        ),
+    ))
     let key = result.unwrap(secret.seal(take pkcs8, "sign(p256)"))
     let random = provide.random(7)
     let msg = input(58368)
@@ -404,8 +416,10 @@ fn base64_steps() -> bool {
         coded
     }
     match (done, short) {
-        (Ok(_), Error(OutOfTime(steps: 7316))) => base64_phase_steps() &&
-            base64_refusal_keeps_output(),
+        (
+            Ok(_),
+            Error(OutOfTime(steps: 7316)),
+        ) => base64_phase_steps() && base64_refusal_keeps_output(),
         _ => false,
     }
 }
@@ -414,28 +428,36 @@ fn base64_steps() -> bool {
 // two leading triples. Check the scalar/vector transitions and both pads.
 fn base64_phase_steps() -> bool {
     let source = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-    let cases =[
+    let cases = [
         (0u64, b"prefix:"),
         (24u64, b"prefix:MDEyMzQ1Njc4OUFCQ0RFRkdISUpLTE1O"),
         (33u64, b"prefix:MDEyMzQ1Njc4OUFCQ0RFRkdISUpLTE1OT1BRUlNUVVZX"),
         (34u64, b"prefix:MDEyMzQ1Njc4OUFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWA=="),
         (35u64, b"prefix:MDEyMzQ1Njc4OUFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFk="),
         (48u64, b"prefix:MDEyMzQ1Njc4OUFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaYWJjZGVmZ2hpamts"),
-        (57u64,
-            b"prefix:MDEyMzQ1Njc4OUFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaYWJjZGVmZ2hpamtsbW5vcHFyc3R1"),
-        (58u64,
-            b"prefix:MDEyMzQ1Njc4OUFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaYWJjZGVmZ2hpamtsbW5vcHFyc3R1dg=="),
-        (59u64,
-            b"prefix:MDEyMzQ1Njc4OUFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnc="),
+        (
+            57u64,
+            b"prefix:MDEyMzQ1Njc4OUFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaYWJjZGVmZ2hpamtsbW5vcHFyc3R1",
+        ),
+        (
+            58u64,
+            b"prefix:MDEyMzQ1Njc4OUFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaYWJjZGVmZ2hpamtsbW5vcHFyc3R1dg==",
+        ),
+        (
+            59u64,
+            b"prefix:MDEyMzQ1Njc4OUFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnc=",
+        ),
     ]
     for (n, expected) in cases {
         let raw = list.slice(source, 0, n)
         // The appended output fits in one COPY quantum when nonempty.
-        let steps = 1 + (n + 7) / 8 + if n == 0 {
-            0
-        } else {
-            1
-        }
+        let steps = 1
+            + (n + 7) / 8
+            + if n == 0 {
+                0
+            } else {
+                1
+            }
         let done = bound steps steps {
             let mut out = b"prefix:"
             string.append_base64_bytes(raw, mut out)
@@ -455,7 +477,7 @@ resource type Base64AppendAudit {
     out: Bytes
 } drop(audit) {
     assert(list.len(audit.out) == 7)
-    let prefix: Inline[u8, 7] =[b'p', b'r', b'e', b'f', b'i', b'x', b':']
+    let prefix: Inline[u8, 7] = [b'p', b'r', b'e', b'f', b'i', b'x', b':']
     for i in 0u64 .. 7u64 {
         assert(audit.out[i] == prefix[i])
     }
@@ -463,12 +485,14 @@ resource type Base64AppendAudit {
 
 fn base64_refusal_keeps_output() -> bool {
     let raw = input(58)
-    let attempt = result.unwrap(isolate(fn() -> Result[(), Capacity] {
-        let mut audit = result.unwrap(Base64AppendAudit(out: b"prefix:"))
-        bound bytes 0 {
-            string.append_base64_bytes(raw, mut audit.out)
-        }
-    }))
+    let attempt = result.unwrap(isolate(
+        fn() -> Result[(), Capacity] {
+            let mut audit = result.unwrap(Base64AppendAudit(out: b"prefix:"))
+            bound bytes 0 {
+                string.append_base64_bytes(raw, mut audit.out)
+            }
+        },
+    ))
     let Error(take causes) = take attempt else {
         return false
     }
@@ -616,8 +640,8 @@ fn structural_eq_steps() -> bool {
     let words_short = bound steps 1152 {
         ws == vs
     }
-    let p: Inline[u8, 65536] =[1; 65536]
-    let q: Inline[u8, 65536] =[1; 65536]
+    let p: Inline[u8, 65536] = [1; 65536]
+    let q: Inline[u8, 65536] = [1; 65536]
     let inl = bound steps 2049 {
         p == q
     }
@@ -639,8 +663,8 @@ fn structural_eq_steps() -> bool {
 // value in.
 // expect: run inline_columns_steps() = true
 fn inline_columns_steps() -> bool {
-    let a1: Inline[u8, 65536] =[1; 65536]
-    let a2: Inline[u8, 65536] =[1; 65536]
+    let a1: Inline[u8, 65536] = [1; 65536]
+    let a2: Inline[u8, 65536] = [1; 65536]
     let moved = bound steps 17 {
         let mut a = a1
         inline.copy_within(mut a, 0, 1, 65535)
@@ -875,8 +899,16 @@ fn map_set_probe_depth_steps() -> bool {
         set.remove(mut cur, query)
     }
     match (ins_short, ins_ok, rem_short, rem_ok, set_short, set_ok, srem_short, srem_ok) {
-        (Error(OutOfTime(steps: 101)), Ok(()), Error(OutOfTime(steps: 101)), Ok(Some(42)), Error(
-            OutOfTime(steps: 103)), Ok(true), Error(OutOfTime(steps: 102)), Ok(true)) => true,
+        (
+            Error(OutOfTime(steps: 101)),
+            Ok(()),
+            Error(OutOfTime(steps: 101)),
+            Ok(Some(42)),
+            Error(OutOfTime(steps: 103)),
+            Ok(true),
+            Error(OutOfTime(steps: 102)),
+            Ok(true),
+        ) => true,
         _ => false,
     }
 }
@@ -889,16 +921,20 @@ fn map_set_probe_depth_steps() -> bool {
 fn deep_walks_stop() -> bool {
     let a = chain(1000000)
     let b = chain(1000000)
-    let eq = isolate(fn() -> Result[bool, OutOfTime] {
-        bound steps 1000 {
-            a == b
-        }
-    })
-    let lt = isolate(fn() -> Result[bool, OutOfTime] {
-        bound steps 1000 {
-            a < b
-        }
-    })
+    let eq = isolate(
+        fn() -> Result[bool, OutOfTime] {
+            bound steps 1000 {
+                a == b
+            }
+        },
+    )
+    let lt = isolate(
+        fn() -> Result[bool, OutOfTime] {
+            bound steps 1000 {
+                a < b
+            }
+        },
+    )
     let k = take a
     let hashed = bound steps 1000 {
         let mut m: Map[Chain, u64] = map.new()
@@ -906,8 +942,11 @@ fn deep_walks_stop() -> bool {
         map.len(m)
     }
     match (eq, lt, hashed) {
-        (Ok(Ok(Error(OutOfTime(steps: 1000)))), Ok(Ok(Error(OutOfTime(steps: 1000)))), Error(
-            OutOfTime(steps: 1000))) => true,
+        (
+            Ok(Ok(Error(OutOfTime(steps: 1000)))),
+            Ok(Ok(Error(OutOfTime(steps: 1000)))),
+            Error(OutOfTime(steps: 1000)),
+        ) => true,
         _ => false,
     }
 }

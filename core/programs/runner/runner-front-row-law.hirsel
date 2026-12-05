@@ -4,21 +4,56 @@ fn framed_law_sized(n: Net, c: Clock, tasks: Tasks, frame: u64, scratch: u64) ->
     framed_law_on(n, c, tasks, frame, scratch, None)
 }
 
-fn framed_law_on(n: Net, c: Clock, tasks: Tasks, frame: u64, scratch: u64, take routing: Option[
-    FrontRouting]) -> FramedLaw waits {
+fn framed_law_on(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+    frame: u64,
+    scratch: u64,
+    take routing: Option[FrontRouting],
+) -> FramedLaw waits {
     let loopback = std.net.localhost(0u16)
     let (take listener, address) = result.unwrap(host.listen(n, loopback, 4u16))
     let (take host_link, take place_link) = local_front_link()
-    let group = task.spawn(tasks, bytes 4194304u64, (take listener, take host_link, tasks, c,
-        take routing, GroupLimits(generation: 1u64, frame, reader_bytes: 262144u64,
-        writer_bytes: 131072u64, scratch)), fn(take job) waits {
-        let (take owner, take link, workers, clock, take routes, limits) = take job
-        let _ = run_front_group(NetworkListener(take owner), take link, workers, clock,
-            std.http.defaults(), limits, None, take routes)
-    })
+    let group = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        (
+            take listener,
+            take host_link,
+            tasks,
+            c,
+            take routing,
+            GroupLimits(
+                generation: 1u64,
+                frame,
+                reader_bytes: 262144u64,
+                writer_bytes: 131072u64,
+                scratch,
+            ),
+        ),
+        fn(take job) waits {
+            let (take owner, take link, workers, clock, take routes, limits) = take job
+            let _ = run_front_group(
+                NetworkListener(take owner),
+                take link,
+                workers,
+                clock,
+                std.http.defaults(),
+                limits,
+                None,
+                take routes,
+            )
+        },
+    )
     let (take source, take sink) = split_front_link(take place_link)
-    let mut law = FramedLaw(input: take source, output: take sink, address, group: take group,
-        frame)
+    let mut law = FramedLaw(
+        input: take source,
+        output: take sink,
+        address,
+        group: take group,
+        frame,
+    )
     let mut published: List[(String, String)] = list.new()
     list.push(mut published, ("GET", "/hirsel"))
     framed_law_send(mut law, Routes(take published))
@@ -37,8 +72,13 @@ fn framed_law_open(mut law: FramedLaw, n: Net, maximum: u64) -> (u64, ReadHalf, 
     framed_law_open_at(mut law, n, maximum, address, false)
 }
 
-fn framed_law_open_at(mut law: FramedLaw, n: Net, maximum: u64, address: Addr, routed: bool) -> (
-    u64, ReadHalf, WriteHalf) waits {
+fn framed_law_open_at(
+    mut law: FramedLaw,
+    n: Net,
+    maximum: u64,
+    address: Addr,
+    routed: bool,
+) -> (u64, ReadHalf, WriteHalf) waits {
     let client = result.unwrap(host.connect(n, address, Never))
     let (take from_front, take to_front) = net.split(take client)
     let mut reader = take from_front
@@ -104,8 +144,8 @@ fn row_law_messages(mut law: FramedLaw, session: u64, count: u64) -> List[(u64, 
 fn row_law_refused(take source: ReadHalf, c: Clock) -> bool waits {
     let mut reader = take source
     let mut close: Bytes = list.with_capacity(4u64)
-    read_exact(mut reader, mut close, 4u64, At(c, host.mono_ns(c) + 5000000000u64)) && close ==
-        b"\x88\x02\x03\xf5"
+    read_exact(mut reader, mut close, 4u64, At(c, host.mono_ns(c) + 5000000000u64))
+        && close == b"\x88\x02\x03\xf5"
 }
 
 fn row_law_told(closed: List[(u64, FrontCause)], session: u64) -> bool {
@@ -126,8 +166,11 @@ fn row_law_told(closed: List[(u64, FrontCause)], session: u64) -> bool {
 // publishes all of it once credited. Messages of 8 bytes cost 40 against
 // 1024 + 32: 20 fit, 64 overflow.
 @test
-fn front_backlog_overflow_closes_its_session_alone(n: Net, c: Clock, tasks: Tasks) -> Result[(),
-    u64] waits {
+fn front_backlog_overflow_closes_its_session_alone(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), u64] waits {
     let mut law = framed_law(n, c, tasks)
     let (flood, take flood_source, take flood_sink) = framed_law_client(mut law, n)
     let (kept, _, take kept_sink) = framed_law_client(mut law, n)
@@ -194,8 +237,11 @@ fn row_law_fill(count: u64) -> Bytes {
 // a second session that starts such a message while the first holds it is closed
 // with 1013; the first completes and publishes, and its scratch then serves a third.
 @test
-fn front_scratch_exhaustion_closes_the_session_that_needs_it(n: Net, c: Clock, tasks: Tasks) ->
-    Result[(), u64] waits {
+fn front_scratch_exhaustion_closes_the_session_that_needs_it(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), u64] waits {
     let mut law = framed_law_sized(n, c, tasks, 65536u64, 16384u64)
     let (holder, _, take holder_sink) = framed_law_open(mut law, n, 16384u64)
     let (second, take second_source, take second_sink) = framed_law_open(mut law, n, 16384u64)
@@ -244,15 +290,24 @@ fn row_law_receive_until(mut law: FramedLaw, until: Until) -> Option[FrontIn] wa
 // While the decision is pending, the Front can end the stream but cannot put
 // a Close frame on it. Check the real peer after the prefix receipt.
 @test
-fn front_close_preserves_frame_boundary(n: Net, c: Clock, tasks: Tasks) -> Result[(),
-    String] waits {
+fn front_close_preserves_frame_boundary(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), String] waits {
     let mut law = framed_law(n, c, tasks)
     let (session, take source, _sink) = framed_law_client(mut law, n)
     let mut reader = take source
     let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 5000u64))
     let prefix = b"\x82\x04a"
-    framed_law_send(mut law, Unit(session,
-        FrontRelease(auth_end: None, guarded: false, starts_frame: true), clone(prefix)))
+    framed_law_send(
+        mut law,
+        Unit(
+            session,
+            FrontRelease(auth_end: None, guarded: false, starts_frame: true),
+            clone(prefix),
+        ),
+    )
     let Some(Sent(written)) = row_law_receive_until(mut law, until) else {
         return Error("the prefix had no receipt")
     }
@@ -279,16 +334,20 @@ fn front_close_preserves_frame_boundary(n: Net, c: Clock, tasks: Tasks) -> Resul
     }
     let (next, take next_source, _next_sink) = framed_law_client(mut law, n)
     let mut next_reader = take next_source
-    framed_law_send(mut law,
-        Unit(next, FrontRelease(auth_end: None, guarded: false, starts_frame: true), clone(prefix)))
+    framed_law_send(
+        mut law,
+        Unit(next, FrontRelease(auth_end: None, guarded: false, starts_frame: true), clone(prefix)),
+    )
     let Some(Sent(first)) = row_law_receive_until(mut law, until) else {
         return Error("the second prefix had no receipt")
     }
     if first != next {
         return Error("the second prefix receipt named the wrong session")
     }
-    framed_law_send(mut law,
-        Unit(next, FrontRelease(auth_end: None, guarded: false, starts_frame: false), b"bcd"))
+    framed_law_send(
+        mut law,
+        Unit(next, FrontRelease(auth_end: None, guarded: false, starts_frame: false), b"bcd"),
+    )
     let Some(Sent(last)) = row_law_receive_until(mut law, until) else {
         return Error("the suffix had no receipt")
     }
@@ -297,20 +356,28 @@ fn front_close_preserves_frame_boundary(n: Net, c: Clock, tasks: Tasks) -> Resul
     }
     framed_law_send(mut law, Close(next, 4402u16))
     let mut complete: Bytes = list.with_capacity(10u64)
-    if !read_exact(mut next_reader, mut complete, 10u64, until) || complete !=
-        b"\x82\x04abcd\x88\x02\x11\x32" {
+    if !read_exact(mut next_reader, mut complete, 10u64, until)
+        || complete != b"\x82\x04abcd\x88\x02\x11\x32" {
         return Error("the Front did not send the Close after the complete data frame")
     }
     Ok(())
 }
 
-fn row_law_guard_case(watchdog: Clock, tasks: Tasks, revoke: bool, routed: bool) -> Result[(),
-    String] waits {
+fn row_law_guard_case(
+    watchdog: Clock,
+    tasks: Tasks,
+    revoke: bool,
+    routed: bool,
+) -> Result[(), String] waits {
     let (clock, take handle) = provide.clock(0u64, 0u64)
     let mut time = take handle
     let (network, take port) = provide.net(bytes 65536u64)
-    let serving_net = task.spawn(tasks, bytes 4194304u64, (take port, clock, tasks, network),
-        event_law_net)
+    let serving_net = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        (take port, clock, tasks, network),
+        event_law_net,
+    )
     let (directory, serving_directory) = result.unwrap(front_directory(tasks, None))
     let serving = front_routing(directory, 1u64, Some(b"guard"), HolderRoute)
     let mut law = framed_law_on(network, clock, tasks, 8192u64, 4096u64, take serving)
@@ -327,8 +394,11 @@ fn row_law_guard_case(watchdog: Clock, tasks: Tasks, revoke: bool, routed: bool)
     // An exchange on the serving Front establishes its registration before the
     // guarded client opens through the other Front.
     let (other, take other_input, _other_output) = framed_law_client(mut law, network)
-    let (session, take input, _output) = framed_law_open_at(mut law, network, 1024u64, address,
-        routed)
+    let (
+        session,
+        take input,
+        _output,
+    ) = framed_law_open_at(mut law, network, 1024u64, address, routed)
     let mut client = take input
     let mut other_client = take other_input
     let until = At(watchdog, std.clock.deadline_after_ms(host.mono_ns(watchdog), 5000u64))
@@ -338,16 +408,28 @@ fn row_law_guard_case(watchdog: Clock, tasks: Tasks, revoke: bool, routed: bool)
         // cannot send even its header until this frame is read.
         list.append(mut filler, b"\x82\x7e\x0f\xfc")
         list.fill(mut filler, EVENT_PIPE - 4u64, 0u8)
-        framed_law_send(mut law, Unit(session,
-            FrontRelease(auth_end: None, guarded: false, starts_frame: true), clone(filler)))
+        framed_law_send(
+            mut law,
+            Unit(
+                session,
+                FrontRelease(auth_end: None, guarded: false, starts_frame: true),
+                clone(filler),
+            ),
+        )
         if let Some(Sent(id)) = row_law_receive_until(mut law, until) {
             assert(id == session)
         } else {
             return Error("public frame did not fill the pipe")
         }
     }
-    framed_law_send(mut law, Unit(session,
-        FrontRelease(auth_end: None, guarded: true, starts_frame: true), b"\x82\x02ok"))
+    framed_law_send(
+        mut law,
+        Unit(
+            session,
+            FrontRelease(auth_end: None, guarded: true, starts_frame: true),
+            b"\x82\x02ok",
+        ),
+    )
     if core.clock.idle(mut time) != Some(100000000u64) {
         return Error("Front did not wait for a guard verdict before writing")
     }
@@ -356,8 +438,14 @@ fn row_law_guard_case(watchdog: Clock, tasks: Tasks, revoke: bool, routed: bool)
     } else {
         return Error("Front did not probe before the guarded write")
     }
-    framed_law_send(mut law, Unit(other,
-        FrontRelease(auth_end: None, guarded: false, starts_frame: true), b"\x82\x02hi"))
+    framed_law_send(
+        mut law,
+        Unit(
+            other,
+            FrontRelease(auth_end: None, guarded: false, starts_frame: true),
+            b"\x82\x02hi",
+        ),
+    )
     if let Some(Sent(id)) = row_law_receive_until(mut law, until) {
         assert(id == other)
     } else {
@@ -415,24 +503,36 @@ fn row_law_guard_case(watchdog: Clock, tasks: Tasks, revoke: bool, routed: bool)
 }
 
 @test
-fn front_guard_checks_blocked_writes_and_unanswered_probes(clock: Clock, tasks: Tasks) -> Result[(),
-    String] waits {
+fn front_guard_checks_blocked_writes_and_unanswered_probes(
+    clock: Clock,
+    tasks: Tasks,
+) -> Result[(), String] waits {
     row_law_guard_case(clock, tasks, true, false)?
     row_law_guard_case(clock, tasks, false, false)?
     row_law_guard_case(clock, tasks, true, true)?
     row_law_guard_case(clock, tasks, false, true)
 }
 
-fn local_write_law_dial(dialer: std.wsock.Dialer, take to_place: FrontOutput,
-    take from_front: FrontInput, until: Until) -> Result[(Inbox[Bytes], u64, FrontOutput,
-    FrontInput, core.Client[Bytes]), String] waits {
-    let (take back, take replies) = result.unwrap(
-        std.wsock.local_conn(std.wsock.defaults(std.http_origin.native_origin())))
-    let made: Result[(core.Client[std.wsock.Accepted], Inbox[std.wsock.Accepted]), Capacity] =
-        conn.new(1u64, bytes 0u64)
+fn local_write_law_dial(
+    dialer: std.wsock.Dialer,
+    take to_place: FrontOutput,
+    take from_front: FrontInput,
+    until: Until,
+) -> Result[(Inbox[Bytes], u64, FrontOutput, FrontInput, core.Client[Bytes]), String] waits {
+    let (
+        take back,
+        take replies,
+    ) = result.unwrap(std.wsock.local_conn(std.wsock.defaults(std.http_origin.native_origin())))
+    let made: Result[
+        (core.Client[std.wsock.Accepted], Inbox[std.wsock.Accepted]),
+        Capacity,
+    ] = conn.new(1u64, bytes 0u64)
     let (take accept, feedback) = result.unwrap(take made)
-    result.unwrap(conn.send(dialer.to,
-        std.wsock.Dial(back: take back, accept: take accept, credential: list.new())))
+    result
+        .unwrap(conn.send(
+        dialer.to,
+        std.wsock.Dial(back: take back, accept: take accept, credential: list.new()),
+    ))
     let mut input = take from_front
     let mut output = take to_place
     let Some(Open(session, ..)) = local_guard_receive_until(input, until) else {
@@ -442,8 +542,9 @@ fn local_write_law_dial(dialer: std.wsock.Dialer, take to_place: FrontOutput,
     if !write_front_frame(mut output, upgraded, 4096u64) {
         return Error("the Front dropped the upgrade")
     }
-    let Ok(std.wsock.Accepted(code: 101u16, to: take to)) = conn.receive_until(feedback,
-        until) else {
+    let Ok(
+        std.wsock.Accepted(code: 101u16, to: take to),
+    ) = conn.receive_until(feedback, until) else {
         return Error("the Front did not accept the dial")
     }
     Ok((take replies, session, take output, take input, take to))
@@ -462,15 +563,30 @@ fn front_local_write_resumes_on_room(watchdog: Clock, tasks: Tasks) -> Result[()
     let (clock, take time) = provide.clock(0u64, 0u64)
     let (take dialer, take dials) = result.unwrap(std.wsock.dials(2u64))
     let (take host_link, take place_link) = local_front_link()
-    let group = task.spawn(tasks, bytes 4194304u64, (take dials, take host_link, tasks, clock), fn(
-        take job) waits {
-        let (take arrivals, take link, workers, front_clock) = take job
-        let _ = run_front_group(
-            LocalDials(take arrivals, std.wsock.defaults(std.http_origin.native_origin())),
-            take link, workers, front_clock, std.http.defaults(), GroupLimits(generation: 1u64,
-            frame: 4096u64, reader_bytes: 262144u64, writer_bytes: 131072u64, scratch: 4096u64),
-            None, None)
-    })
+    let group = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        (take dials, take host_link, tasks, clock),
+        fn(take job) waits {
+            let (take arrivals, take link, workers, front_clock) = take job
+            let _ = run_front_group(
+                LocalDials(take arrivals, std.wsock.defaults(std.http_origin.native_origin())),
+                take link,
+                workers,
+                front_clock,
+                std.http.defaults(),
+                GroupLimits(
+                    generation: 1u64,
+                    frame: 4096u64,
+                    reader_bytes: 262144u64,
+                    writer_bytes: 131072u64,
+                    scratch: 4096u64,
+                ),
+                None,
+                None,
+            )
+        },
+    )
     let (take from_front, take to_place) = split_front_link(take place_link)
     let mut output = take to_place
     let mut routes: List[(String, String)] = list.new()
@@ -478,10 +594,20 @@ fn front_local_write_resumes_on_room(watchdog: Clock, tasks: Tasks) -> Result[()
     let published = option.unwrap(encode_front_output(Routes(take routes)))
     assert(write_front_frame(mut output, published, 4096u64))
     let until = At(watchdog, std.clock.deadline_after_ms(host.mono_ns(watchdog), 5000u64))
-    let (take slow, slow_session, take to_second, take after_first, take slow_to) =
-        local_write_law_dial(dialer, take output, take from_front, until)?
-    let (take fast, fast_session, take after_dials, take reports, take fast_to) =
-        local_write_law_dial(dialer, take to_second, take after_first, until)?
+    let (
+        take slow,
+        slow_session,
+        take to_second,
+        take after_first,
+        take slow_to,
+    ) = local_write_law_dial(dialer, take output, take from_front, until)?
+    let (
+        take fast,
+        fast_session,
+        take after_dials,
+        take reports,
+        take fast_to,
+    ) = local_write_law_dial(dialer, take to_second, take after_first, until)?
     let mut to = take after_dials
     let write = fn(mut link: FrontOutput, session: u64, take data: Bytes) waits {
         let mut spans: List[(u64, u64)] = list.with_capacity(1u64)
@@ -506,16 +632,26 @@ fn front_local_write_resumes_on_room(watchdog: Clock, tasks: Tasks) -> Result[()
     Ok(())
 }
 
-fn local_write_law_framed(dialer: std.wsock.Dialer, take to_place: FrontOutput,
-    take from_front: FrontInput, until: Until) -> Result[(Inbox[Bytes], u64, FrontOutput,
-    FrontInput, core.Client[Bytes]), String] waits {
-    let (take back, take replies) = result.unwrap(
-        std.wsock.local_conn(std.wsock.defaults(std.http_origin.native_origin())))
-    let made: Result[(core.Client[std.wsock.Accepted], Inbox[std.wsock.Accepted]), Capacity] =
-        conn.new(1u64, bytes 0u64)
+fn local_write_law_framed(
+    dialer: std.wsock.Dialer,
+    take to_place: FrontOutput,
+    take from_front: FrontInput,
+    until: Until,
+) -> Result[(Inbox[Bytes], u64, FrontOutput, FrontInput, core.Client[Bytes]), String] waits {
+    let (
+        take back,
+        take replies,
+    ) = result.unwrap(std.wsock.local_conn(std.wsock.defaults(std.http_origin.native_origin())))
+    let made: Result[
+        (core.Client[std.wsock.Accepted], Inbox[std.wsock.Accepted]),
+        Capacity,
+    ] = conn.new(1u64, bytes 0u64)
     let (take accept, feedback) = result.unwrap(take made)
-    result.unwrap(conn.send(dialer.to,
-        std.wsock.Dial(back: take back, accept: take accept, credential: list.new())))
+    result
+        .unwrap(conn.send(
+        dialer.to,
+        std.wsock.Dial(back: take back, accept: take accept, credential: list.new()),
+    ))
     let mut input = take from_front
     let mut output = take to_place
     let Some(Open(session, ..)) = local_guard_receive_until(input, until) else {
@@ -525,8 +661,9 @@ fn local_write_law_framed(dialer: std.wsock.Dialer, take to_place: FrontOutput,
     if !write_front_frame(mut output, framed, 4096u64) {
         return Error("the Front dropped Framed")
     }
-    let Ok(std.wsock.Accepted(code: 101u16, to: take to)) = conn.receive_until(feedback,
-        until) else {
+    let Ok(
+        std.wsock.Accepted(code: 101u16, to: take to),
+    ) = conn.receive_until(feedback, until) else {
         return Error("the Front did not accept the framed dial")
     }
     Ok((take replies, session, take output, take input, take to))
@@ -545,21 +682,38 @@ fn local_guard_receive_until(input: FrontInput, until: Until) -> Option[FrontIn]
 // A blocked guarded local write re-probes at 100 ms and, when revoked, discards the
 // uncommitted private frame and delivers the exact 4402 Close frame once room frees.
 @test
-fn front_local_guard_revokes_blocked_write_with_4402(watchdog: Clock, tasks: Tasks) -> Result[(),
-    String] waits {
+fn front_local_guard_revokes_blocked_write_with_4402(
+    watchdog: Clock,
+    tasks: Tasks,
+) -> Result[(), String] waits {
     let (clock, take handle) = provide.clock(0u64, 0u64)
     let mut time = take handle
     let (take dialer, take dials) = result.unwrap(std.wsock.dials(2u64))
     let (take host_link, take place_link) = local_front_link()
-    let group = task.spawn(tasks, bytes 4194304u64, (take dials, take host_link, tasks, clock), fn(
-        take job) waits {
-        let (take arrivals, take link, workers, front_clock) = take job
-        let _ = run_front_group(
-            LocalDials(take arrivals, std.wsock.defaults(std.http_origin.native_origin())),
-            take link, workers, front_clock, std.http.defaults(), GroupLimits(generation: 1u64,
-            frame: 4096u64, reader_bytes: 262144u64, writer_bytes: 131072u64, scratch: 4096u64),
-            None, None)
-    })
+    let group = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        (take dials, take host_link, tasks, clock),
+        fn(take job) waits {
+            let (take arrivals, take link, workers, front_clock) = take job
+            let _ = run_front_group(
+                LocalDials(take arrivals, std.wsock.defaults(std.http_origin.native_origin())),
+                take link,
+                workers,
+                front_clock,
+                std.http.defaults(),
+                GroupLimits(
+                    generation: 1u64,
+                    frame: 4096u64,
+                    reader_bytes: 262144u64,
+                    writer_bytes: 131072u64,
+                    scratch: 4096u64,
+                ),
+                None,
+                None,
+            )
+        },
+    )
     let (take from_front, take to_place) = split_front_link(take place_link)
     let mut output = take to_place
     let mut routes: List[(String, String)] = list.new()
@@ -567,10 +721,20 @@ fn front_local_guard_revokes_blocked_write_with_4402(watchdog: Clock, tasks: Tas
     let published = option.unwrap(encode_front_output(Routes(take routes)))
     assert(write_front_frame(mut output, published, 4096u64))
     let until = At(watchdog, std.clock.deadline_after_ms(host.mono_ns(watchdog), 5000u64))
-    let (take slow, slow_session, take to_second, take after_first, take slow_to) =
-        local_write_law_framed(dialer, take output, take from_front, until)?
-    let (take fast, fast_session, take after_dials, take reports_in, take fast_to) =
-        local_write_law_framed(dialer, take to_second, take after_first, until)?
+    let (
+        take slow,
+        slow_session,
+        take to_second,
+        take after_first,
+        take slow_to,
+    ) = local_write_law_framed(dialer, take output, take from_front, until)?
+    let (
+        take fast,
+        fast_session,
+        take after_dials,
+        take reports_in,
+        take fast_to,
+    ) = local_write_law_framed(dialer, take to_second, take after_first, until)?
     let mut to = take after_dials
     let mut reports = take reports_in
     let send_out = fn(mut link: FrontOutput, take msg: FrontOut) waits {
@@ -579,14 +743,26 @@ fn front_local_guard_revokes_blocked_write_with_4402(watchdog: Clock, tasks: Tas
     }
     // Fill the 1-slot local inbox with a public frame so the guarded write blocks without
     // committing any private bytes.
-    send_out(mut to, Unit(slow_session,
-        FrontRelease(auth_end: None, guarded: false, starts_frame: true), b"\x82\x04pub1"))
+    send_out(
+        mut to,
+        Unit(
+            slow_session,
+            FrontRelease(auth_end: None, guarded: false, starts_frame: true),
+            b"\x82\x04pub1",
+        ),
+    )
     let Some(Sent(sent_id)) = local_guard_receive_until(reports, until) else {
         return Error("public frame did not fill the local inbox")
     }
     assert(sent_id == slow_session)
-    send_out(mut to, Unit(slow_session,
-        FrontRelease(auth_end: None, guarded: true, starts_frame: true), b"\x82\x02ok"))
+    send_out(
+        mut to,
+        Unit(
+            slow_session,
+            FrontRelease(auth_end: None, guarded: true, starts_frame: true),
+            b"\x82\x02ok",
+        ),
+    )
     let Some(GuardProbe(probe_id)) = local_guard_receive_until(reports, until) else {
         return Error("Front did not probe before the guarded local write")
     }
@@ -595,8 +771,14 @@ fn front_local_guard_revokes_blocked_write_with_4402(watchdog: Clock, tasks: Tas
         return Error("Front did not wait for a guard verdict before writing locally")
     }
     // Sibling local session still delivers while the guarded session awaits its verdict.
-    send_out(mut to, Unit(fast_session,
-        FrontRelease(auth_end: None, guarded: false, starts_frame: true), b"\x82\x02hi"))
+    send_out(
+        mut to,
+        Unit(
+            fast_session,
+            FrontRelease(auth_end: None, guarded: false, starts_frame: true),
+            b"\x82\x02hi",
+        ),
+    )
     let Some(Sent(fast_id)) = local_guard_receive_until(reports, until) else {
         return Error("waiting for local guard verdict blocked sibling")
     }
@@ -607,8 +789,14 @@ fn front_local_guard_revokes_blocked_write_with_4402(watchdog: Clock, tasks: Tas
     send_out(mut to, GuardReply(slow_session, Some(true)))
     // Sending a second sibling frame on the same FIFO link guarantees GuardReply has been
     // processed and slow has attempted its send, hit Full, and parked at the 100 ms re-probe.
-    send_out(mut to, Unit(fast_session,
-        FrontRelease(auth_end: None, guarded: false, starts_frame: true), b"\x82\x02s2"))
+    send_out(
+        mut to,
+        Unit(
+            fast_session,
+            FrontRelease(auth_end: None, guarded: false, starts_frame: true),
+            b"\x82\x02s2",
+        ),
+    )
     let Some(Sent(fast_id2)) = local_guard_receive_until(reports, until) else {
         return Error("blocked local guarded write stalled sibling")
     }
@@ -642,8 +830,11 @@ fn front_local_guard_revokes_blocked_write_with_4402(watchdog: Clock, tasks: Tas
     Ok(())
 }
 
-fn framed_owner_law_open(mut law: FramedLaw, n: Net, until: Until) -> Result[(u64, ReadHalf,
-    WriteHalf), String] waits {
+fn framed_owner_law_open(
+    mut law: FramedLaw,
+    n: Net,
+    until: Until,
+) -> Result[(u64, ReadHalf, WriteHalf), String] waits {
     let client = host.connect(n, law.address, until) ?=> |_| "the client could not connect"
     let (take from_front, take to_front) = net.split(take client)
     let mut reader = take from_front
@@ -676,37 +867,56 @@ fn framed_owner_law_open(mut law: FramedLaw, n: Net, until: Until) -> Result[(u6
         return Error("the Place did not receive the upgrade write receipt")
     }
     let mut answer: Bytes = list.with_capacity(list.len(accepted))
-    if who != session || count != list.len(accepted) || !read_exact(mut reader, mut answer,
-        list.len(accepted), until) || answer != accepted {
+    if who != session
+        || count != list.len(accepted)
+        || !read_exact(mut reader, mut answer, list.len(accepted), until)
+        || answer != accepted {
         return Error("the peer did not receive the 101 response")
     }
     framed_law_send(mut law, Framed(session, 1024u64, 1000u64))
     Ok((session, take reader, take writer))
 }
 
-fn framed_owner_law_message(mut law: FramedLaw, session: u64, mut writer: WriteHalf, payload: Bytes,
-    until: Until) -> bool waits {
+fn framed_owner_law_message(
+    mut law: FramedLaw,
+    session: u64,
+    mut writer: WriteHalf,
+    payload: Bytes,
+    until: Until,
+) -> bool waits {
     framed_law_send(mut law, Credit(session, 1u64))
     if !edge_law_send_all(mut writer, framed_law_frame(130u8, payload), until) {
         return false
     }
     match row_law_receive_until(mut law, until) {
-        Some(Messages(spans, data)) => data == payload && list.len(spans) == 1u64 && spans[0u64] ==
-            (session, list.len(payload)),
+        Some(
+            Messages(spans, data),
+        ) => data == payload
+            && list.len(spans) == 1u64
+            && spans[0u64] == (session, list.len(payload)),
         _ => false,
     }
 }
 
 @test
-fn front_framed_provided_net_releases_open_reader(c: Clock, tasks: Tasks) -> Result[(),
-    String] waits {
+fn front_framed_provided_net_releases_open_reader(
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), String] waits {
     let (network, take port) = provide.net(bytes 65536u64)
-    let serving_net = task.spawn(tasks, bytes 4194304u64, (take port, c, tasks, network),
-        event_law_net)
+    let serving_net = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        (take port, c, tasks, network),
+        event_law_net,
+    )
     let mut law = framed_law_on(network, c, tasks, 4096u64, 4096u64, None)
     let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 5000u64))
-    let (oldest, take first_read, take first_write) = framed_owner_law_open(mut law, network,
-        until)?
+    let (
+        oldest,
+        take first_read,
+        take first_write,
+    ) = framed_owner_law_open(mut law, network, until)?
     let mut first = take first_write
     if !framed_owner_law_message(mut law, oldest, mut first, b"\x02\x00\x00\x00first", until) {
         return Error("the first framed client did not reach the Place")
@@ -738,20 +948,45 @@ fn front_framed_provided_net_releases_open_reader(c: Clock, tasks: Tasks) -> Res
 // FrontGroup progresses through pipelined/keep-alive requests, and refilling credit
 // resumes the paused member's remaining body bytes in exact stream order.
 @test
-fn front_h1_shared_credit_pauses_and_resumes_in_order(n: Net, c: Clock, tasks: Tasks) -> Result[(),
-    String] waits {
+fn front_h1_shared_credit_pauses_and_resumes_in_order(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), String] waits {
     let (take listener, address) = result.unwrap(host.listen(n, std.net.localhost(0u16), 8u16))
     let (take host_link, take place_link) = local_front_link()
-    let group = task.spawn(tasks, bytes 4194304u64, (take listener, take host_link, tasks, c), fn(
-        take job) waits {
-        let (take owner, take link, workers, clock) = take job
-        let _ = run_front_group(NetworkListener(take owner), take link, workers, clock,
-            std.http.defaults(), GroupLimits(generation: 1u64, frame: 8192u64,
-            reader_bytes: 262144u64, writer_bytes: 131072u64, scratch: 8192u64), None, None)
-    })
+    let group = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        (take listener, take host_link, tasks, c),
+        fn(take job) waits {
+            let (take owner, take link, workers, clock) = take job
+            let _ = run_front_group(
+                NetworkListener(take owner),
+                take link,
+                workers,
+                clock,
+                std.http.defaults(),
+                GroupLimits(
+                    generation: 1u64,
+                    frame: 8192u64,
+                    reader_bytes: 262144u64,
+                    writer_bytes: 131072u64,
+                    scratch: 8192u64,
+                ),
+                None,
+                None,
+            )
+        },
+    )
     let (take source, take sink) = split_front_link(take place_link)
-    let mut law = FramedLaw(input: take source, output: take sink, address, group: take group,
-        frame: 8192u64)
+    let mut law = FramedLaw(
+        input: take source,
+        output: take sink,
+        address,
+        group: take group,
+        frame: 8192u64,
+    )
     let mut published: List[(String, String)] = list.new()
     list.push(mut published, ("POST", "/upload"))
     list.push(mut published, ("GET", "/ping"))
@@ -768,8 +1003,8 @@ fn front_h1_shared_credit_pauses_and_resumes_in_order(n: Net, c: Clock, tasks: T
     let (take a_read, take a_write) = net.split(take client_a)
     let mut a_reader = take a_read
     let mut a_writer = take a_write
-    if !edge_law_send_all(mut a_writer, head_a, until) || !edge_law_send_all(mut a_writer, body,
-        until) {
+    if !edge_law_send_all(mut a_writer, head_a, until)
+        || !edge_law_send_all(mut a_writer, body, until) {
         return Error("client A failed to send request")
     }
     let Some(Open(session: session_a, ..)) = row_law_receive_until(mut law, until) else {
@@ -862,8 +1097,9 @@ fn front_h1_shared_credit_pauses_and_resumes_in_order(n: Net, c: Clock, tasks: T
         return Error("client A missed write receipt")
     }
     let mut reply_a: Bytes = list.with_capacity(list.len(resp_ok))
-    if who_a != session_a || !read_exact(mut a_reader, mut reply_a, list.len(resp_ok), until) ||
-        reply_a != resp_ok {
+    if who_a != session_a
+        || !read_exact(mut a_reader, mut reply_a, list.len(resp_ok), until)
+        || reply_a != resp_ok {
         return Error("client A did not receive 200 OK after ordered resume")
     }
     let _ = take a_reader
@@ -880,8 +1116,11 @@ fn front_h1_shared_credit_pauses_and_resumes_in_order(n: Net, c: Clock, tasks: T
 // releases them in order, ignores retired-route notices and rows, and discards any
 // staged units above the acknowledged prefix when the Place disconnects.
 @test
-fn front_watermark_gate_orders_and_discards(n: Net, c: Clock, tasks: Tasks) -> Result[(),
-    String] waits {
+fn front_watermark_gate_orders_and_discards(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), String] waits {
     let mut law = framed_law(n, c, tasks)
     let (s1, take r1_in, _w1) = framed_law_client(mut law, n)
     let (s2, take r2_in, _w2) = framed_law_client(mut law, n)

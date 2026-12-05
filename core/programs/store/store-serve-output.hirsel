@@ -2,9 +2,13 @@
 // and completion authority alone. The regular stream receipt contains reply bytes.
 pub type OutputServed[O] = CommittedOutput(Receipt, O) | WithoutOutput(Served)
 
-pub fn serve_with_output[E: inert, O: inert](mut db: Db, take complete: Completion, plan: Plan,
-    env: E, body: fn(mut Tx, E) -> Result[(Bytes, O), Bytes]) -> Result[OutputServed[O],
-    ServeError] waits {
+pub fn serve_with_output[E: inert, O: inert](
+    mut db: Db,
+    take complete: Completion,
+    plan: Plan,
+    env: E,
+    body: fn(mut Tx, E) -> Result[(Bytes, O), Bytes],
+) -> Result[OutputServed[O], ServeError] waits {
     serve_before(journal_poll(mut db))?
     serve_before(healthy(db))?
     registered_completion(db, complete)?
@@ -12,16 +16,32 @@ pub fn serve_with_output[E: inert, O: inert](mut db: Db, take complete: Completi
     let Some(grant) = call_reserves(plan) else {
         return Error(Before(Limit(Transaction), None))
     }
-    let first = txn.CallRun(id: None, attempts: 0, pins: pager.empty_tiered_pins(call_pin_root(db,
-        0), pager.pin_partition(db.pager)), pending: None, crowded: false)
-    drive_with_output(mut db, take complete, plan, grant, wall, take first, scoped fn(mut tx: Tx) ->
-        Result[(Bytes, O), Bytes] {
-        body(mut tx, env)
-    })
+    let first = txn.CallRun(
+        id: None,
+        attempts: 0,
+        pins: pager.empty_tiered_pins(call_pin_root(db, 0), pager.pin_partition(db.pager)),
+        pending: None,
+        crowded: false,
+    )
+    drive_with_output(
+        mut db,
+        take complete,
+        plan,
+        grant,
+        wall,
+        take first,
+        scoped fn(mut tx: Tx) -> Result[(Bytes, O), Bytes] {
+            body(mut tx, env)
+        },
+    )
 }
 
-pub fn resume_with_output[E: inert, O: inert](mut db: Db, take p: Parked, env: E, body: fn(mut Tx,
-    E) -> Result[(Bytes, O), Bytes]) -> Result[OutputServed[O], ServeError] waits {
+pub fn resume_with_output[E: inert, O: inert](
+    mut db: Db,
+    take p: Parked,
+    env: E,
+    body: fn(mut Tx, E) -> Result[(Bytes, O), Bytes],
+) -> Result[OutputServed[O], ServeError] waits {
     let Some(k) = pager.park_slot(pager.park_queue(db.pager), p.id) else {
         return Error(Before(Missing("parked"), None))
     }
@@ -36,41 +56,81 @@ pub fn resume_with_output[E: inert, O: inert](mut db: Db, take p: Parked, env: E
     if !pager.park_queue(db.pager).entries[k].ready {
         return Ok(WithoutOutput(Parked(take p)))
     }
-    let pager.ParkEntry(attempts: attempts, pins: take pins, pending: take pending,
-        failed: take failed, crowded: crowded, ..) = pager.remove_parked(mut db.pager, k)
+    let pager.ParkEntry(
+        attempts: attempts,
+        pins: take pins,
+        pending: take pending,
+        failed: take failed,
+        crowded: crowded,
+        ..,
+    ) = pager.remove_parked(mut db.pager, k)
     if let Some(take problem) = take failed {
         return Error(Before(failure_from_rep(take problem), None))
     }
     let Parked(id: id, completion: take complete, plan: plan, grant: grant, at: at) = take p
     registered_completion(db, complete)?
-    let carry = txn.CallRun(id: Some(id), attempts: attempts, pins: take pins,
-        pending: take pending, crowded: crowded)
-    drive_with_output(mut db, take complete, plan, grant, at, take carry, scoped fn(mut tx: Tx) ->
-        Result[(Bytes, O), Bytes] {
-        body(mut tx, env)
-    })
+    let carry = txn.CallRun(
+        id: Some(id),
+        attempts: attempts,
+        pins: take pins,
+        pending: take pending,
+        crowded: crowded,
+    )
+    drive_with_output(
+        mut db,
+        take complete,
+        plan,
+        grant,
+        at,
+        take carry,
+        scoped fn(mut tx: Tx) -> Result[(Bytes, O), Bytes] {
+            body(mut tx, env)
+        },
+    )
 }
 
-fn drive_with_output[O: inert](mut db: Db, take complete: Completion, plan: Plan,
-    grant: CallReserve, at: u64, take carry: txn.CallRun, body: scoped[view] fn(mut Tx) -> Result[(
-    Bytes, O), Bytes]) -> Result[OutputServed[O], ServeError] waits {
+fn drive_with_output[O: inert](
+    mut db: Db,
+    take complete: Completion,
+    plan: Plan,
+    grant: CallReserve,
+    at: u64,
+    take carry: txn.CallRun,
+    body: scoped[view] fn(mut Tx) -> Result[(Bytes, O), Bytes],
+) -> Result[OutputServed[O], ServeError] waits {
     let mut call = take carry
     let mut revoked = false
     // Unbounded: reruns the call after pinning each missed page.
     loop forever {
-        let ci = call_info(db.store, 0, pages.holder_heads(db.holders)[0].head + 1, at,
-            pages.holder_heads(db.holders)[0].at)
+        let ci = call_info(
+            db.store,
+            0,
+            pages.holder_heads(db.holders)[0].head + 1,
+            at,
+            pages.holder_heads(db.holders)[0].at,
+        )
         txn.refresh_call_pins(mut call.pins, mut call.pending, call_pin_root(db, 0))
         call.attempts += 1
-        let attempt = pager.call_attempt(call_captures_tiered(db, 0), pager.pin_partition(db.pager),
-            pager.tiered_window(call.pins))
+        let attempt = pager.call_attempt(
+            call_captures_tiered(db, 0),
+            pager.pin_partition(db.pager),
+            pager.tiered_window(call.pins),
+        )
         let captured: core.Cell[Option[O]] = cell.new(None)
-        let metered = metered_draft(db, complete, ci, plan, grant, attempt, call.pins.frames,
+        let metered = metered_draft(
+            db,
+            complete,
+            ci,
+            plan,
+            grant,
+            attempt,
+            call.pins.frames,
             scoped fn(mut tx: Tx) -> Result[Bytes, Bytes] {
-            let (take reply, take output) = body(mut tx)?
-            cell.set(captured, Some(take output))
-            Ok(take reply)
-        })
+                let (take reply, take output) = body(mut tx)?
+                cell.set(captured, Some(take output))
+                Ok(take reply)
+            },
+        )
         let stopped = pager.call_attempt_finish(take attempt)
         if let Some(take state) = take stopped {
             if let Some(_) = state.stopped {
@@ -81,12 +141,22 @@ fn drive_with_output[O: inert](mut db: Db, take complete: Completion, plan: Plan
                         call = take retry;
                         continue
                     },
-                    ParkAt(id) => return Ok(WithoutOutput(Parked(Parked(id: id,
-                        completion: take complete, plan: plan, grant: grant, at: ci.at)))),
+                    ParkAt(
+                        id,
+                    ) => return Ok(WithoutOutput(Parked(Parked(
+                        id: id,
+                        completion: take complete,
+                        plan: plan,
+                        grant: grant,
+                        at: ci.at,
+                    )))),
                     RefusedAttempt(problem) => {
                         let unchanged = pages.holder_next_node(db.holders)
-                        let refused = decide_served(mut db, take complete, Ok(DraftedCall(
-                            stage: Over(Refused(problem)), next_id: unchanged)))?
+                        let refused = decide_served(
+                            mut db,
+                            take complete,
+                            Ok(DraftedCall(stage: Over(Refused(problem)), next_id: unchanged)),
+                        )?
                         return Ok(WithoutOutput(take refused))
                     },
                 }
@@ -94,8 +164,9 @@ fn drive_with_output[O: inert](mut db: Db, take complete: Completion, plan: Plan
         }
         let decided = decide_served(mut db, take complete, take metered)?
         return match take decided {
-            Committed(take receipt) => Ok(CommittedOutput(take receipt, option.unwrap(
-                cell.into_inner(take captured)))),
+            Committed(
+                take receipt,
+            ) => Ok(CommittedOutput(take receipt, option.unwrap(cell.into_inner(take captured)))),
             take other => Ok(WithoutOutput(take other)),
         }
     }

@@ -17,8 +17,11 @@ fn typed_json_error_pointers() -> bool {
         Error(Input(43, path, ExpectedValue)) => path == "/10/0/label",
         _ => false,
     }
-    let duplicate = match json.from_string(format, nested_input(
-        "{\"label\":\"ok\",\"\\u006cabel\":\"again\"}]]"), 65536) {
+    let duplicate = match json.from_string(
+        format,
+        nested_input("{\"label\":\"ok\",\"\\u006cabel\":\"again\"}]]"),
+        65536,
+    ) {
         Error(Input(46, path, DuplicateMember)) => path == "/10/0/label",
         _ => false,
     }

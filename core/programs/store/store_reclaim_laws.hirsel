@@ -10,28 +10,48 @@ fn count_reclaim_item(items: List[ReclaimItem], kind: ReclaimKind, key: String) 
 }
 
 fn lane_sweep_cursor(db: Db) -> manifest.SweepCursor waits {
-    let (handover, paused): (Sender[object_writer.ObjectJournalStart], Receiver[
-        object_writer.ObjectJournalStart]) = channel.new(1)
-    let (resume, resuming): (Sender[object_writer.ObjectJournalStart], Receiver[
-        object_writer.ObjectJournalStart]) = channel.new(1)
-    result.unwrap(channel.send(object_sender(disk_state(db)), ObjectPause(take handover,
-        take resuming)))
+    let (
+        handover,
+        paused,
+    ): (
+        Sender[object_writer.ObjectJournalStart],
+        Receiver[object_writer.ObjectJournalStart],
+    ) = channel.new(1)
+    let (
+        resume,
+        resuming,
+    ): (
+        Sender[object_writer.ObjectJournalStart],
+        Receiver[object_writer.ObjectJournalStart],
+    ) = channel.new(1)
+    result
+        .unwrap(channel.send(
+        object_sender(disk_state(db)),
+        ObjectPause(take handover, take resuming),
+    ))
     let parked = result.unwrap(channel.receive(paused))
     let cursor = object_writer.reclaim_law_cursor(parked)
     result.unwrap(channel.send(resume, take parked))
     cursor
 }
 
-fn reclaim_preview_setup(c: Clock, r: Random, tasks: Tasks, sim: s3.bucket.Bucket) -> Result[(Db,
-    s3.Client, String, String, String, String, String, String, String, u64), Error] waits {
-    let mut options = result.unwrap(bind_settings(Bucket(bucket_law_lanes(1)), 2147483648u64,
-        default_settings()))
+fn reclaim_preview_setup(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    sim: s3.bucket.Bucket,
+) -> Result[
+    (Db, s3.Client, String, String, String, String, String, String, String, u64),
+    Error,
+] waits {
+    let mut options = result
+        .unwrap(bind_settings(Bucket(bucket_law_lanes(1)), 2147483648u64, default_settings()))
     options.group_bytes = 65536
     options.head_poll_ms = 10000
     options.retain = 1
     let first = bucket_law_authority(sim, tasks, "s3.test", 1)?
-    let mut seed = open_authority_funded(tasks, take first, c, r, options) ?=> |Refusal(
-        error: take problem, ..)| take problem
+    let mut seed = open_authority_funded(tasks, take first, c, r, options)
+        ?=> |Refusal(error: take problem, ..)| take problem
     let _ = law_table(mut seed, "kept", std.codec.key_u64(), std.codec.of_u64())?
     let _ = checkpoint(mut seed)?
     reclaim_barrier(seed)?
@@ -39,27 +59,52 @@ fn reclaim_preview_setup(c: Clock, r: Random, tasks: Tasks, sim: s3.bucket.Bucke
     let mut witness = bucket_law_client_lanes(sim, tasks, "s3.test", 2, true, 1)?
     let deadline = s3.deadline_after_ms(witness, BUCKET_LAW_OP_MS)
     let mut workspace = failure_result_from_rep(history.history_buffers(65536))?
-    let _ = failure_result_from_rep(history.history_fetch(mut witness, "head",
-        mut workspace.witness, deadline))?
+    let _ = failure_result_from_rep(history.history_fetch(
+        mut witness,
+        "head",
+        mut workspace.witness,
+        deadline,
+    ))?
     let after_seed = failure_result_from_rep(history.history_decode_head(workspace.witness))?
     if after_seed.head.floor < 2 {
         fail("retain-one seed checkpoint did not advance floor past entry 1")
     }
-    let dead_sweep = history.history_key("e-", pages.HistoryRef(seq: 1, epoch: 1, len: 1,
-        digest: 0xaaaa))
-    let dead_manifest = history.history_key("m-", pages.HistoryRef(seq: 1, epoch: 1, len: 1,
-        digest: 0xbbbb))
-    let dead_pack = history.history_key("p-", pages.HistoryRef(seq: 50, epoch: 1, len: 1,
-        digest: 0xcccc))
+    let dead_sweep = history.history_key(
+        "e-",
+        pages.HistoryRef(seq: 1, epoch: 1, len: 1, digest: 0xaaaa),
+    )
+    let dead_manifest = history.history_key(
+        "m-",
+        pages.HistoryRef(seq: 1, epoch: 1, len: 1, digest: 0xbbbb),
+    )
+    let dead_pack = history.history_key(
+        "p-",
+        pages.HistoryRef(seq: 50, epoch: 1, len: 1, digest: 0xcccc),
+    )
     let mut sweep_bytes = string.into_bytes(string.from("sweep"))
     let mut manifest_bytes = string.into_bytes(string.from("manifest!"))
     let mut pack_bytes = string.into_bytes(string.from("pack-dead-123"))
-    failure_result_from_rep(history.history_create(mut witness, dead_sweep, mut sweep_bytes,
-        mut workspace.compare, deadline))?
-    failure_result_from_rep(history.history_create(mut witness, dead_manifest, mut manifest_bytes,
-        mut workspace.compare, deadline))?
-    failure_result_from_rep(history.history_create(mut witness, dead_pack, mut pack_bytes,
-        mut workspace.compare, deadline))?
+    failure_result_from_rep(history.history_create(
+        mut witness,
+        dead_sweep,
+        mut sweep_bytes,
+        mut workspace.compare,
+        deadline,
+    ))?
+    failure_result_from_rep(history.history_create(
+        mut witness,
+        dead_manifest,
+        mut manifest_bytes,
+        mut workspace.compare,
+        deadline,
+    ))?
+    failure_result_from_rep(history.history_create(
+        mut witness,
+        dead_pack,
+        mut pack_bytes,
+        mut workspace.compare,
+        deadline,
+    ))?
     // Two duplicate pending uploads under the same old-epoch key, plus one current-epoch upload.
     let dead_upload = pending_pack_name(60, 1)
     let live_upload = pending_pack_name(61, 2)
@@ -69,36 +114,69 @@ fn reclaim_preview_setup(c: Clock, r: Random, tasks: Tasks, sim: s3.bucket.Bucke
     options.create = false
     options.claim_auth = Some(bucket_law_adopt_auth())
     let second = bucket_law_authority(sim, tasks, "s3.test", 3)?
-    let mut writer = open_authority_funded(tasks, take second, c, r, options) ?=> |Refusal(
-        error: take problem, ..)| take problem
+    let mut writer = open_authority_funded(tasks, take second, c, r, options)
+        ?=> |Refusal(error: take problem, ..)| take problem
     if claim_of(writer)?.epoch != 2 {
         fail("reclaim preview fixture opened at unexpected epoch")
     }
     let kept = table(mut writer, "kept", std.codec.key_u64(), std.codec.of_u64())?
-    let committed = run(mut writer, None, kept, fn(mut tx, t) -> Result[(), Error] {
-        put(mut tx, t, 1u64, 42u64)
-    })?
+    let committed = run(
+        mut writer,
+        None,
+        kept,
+        fn(mut tx, t) -> Result[(), Error] {
+            put(mut tx, t, 1u64, 42u64)
+        },
+    )?
     let Committed(take receipt) = take committed else {
         fail("reclaim preview fixture write did not commit")
     }
     durable(mut writer, receipt.ticket)?
-    let _ = failure_result_from_rep(history.history_fetch(mut witness, "head",
-        mut workspace.witness, deadline))?
+    let _ = failure_result_from_rep(history.history_fetch(
+        mut witness,
+        "head",
+        mut workspace.witness,
+        deadline,
+    ))?
     let current = failure_result_from_rep(history.history_decode_head(workspace.witness))?
-    let dead_live_range = history.history_key("e-", pages.HistoryRef(seq: current.head.entry.seq,
-        epoch: 2, len: 1, digest: 0xdddd))
-    let future_entry = history.history_key("e-", pages.HistoryRef(seq: current.head.entry.seq + 1,
-        epoch: 2, len: 1, digest: 0xeeee))
+    let dead_live_range = history.history_key(
+        "e-",
+        pages.HistoryRef(seq: current.head.entry.seq, epoch: 2, len: 1, digest: 0xdddd),
+    )
+    let future_entry = history.history_key(
+        "e-",
+        pages.HistoryRef(seq: current.head.entry.seq + 1, epoch: 2, len: 1, digest: 0xeeee),
+    )
     let mut orphan_bytes = string.into_bytes(string.from("orphan-live"))
     let mut future_bytes = string.into_bytes(string.from("future"))
-    failure_result_from_rep(history.history_create(mut witness, dead_live_range, mut orphan_bytes,
-        mut workspace.compare, deadline))?
-    failure_result_from_rep(history.history_create(mut witness, future_entry, mut future_bytes,
-        mut workspace.compare, deadline))?
+    failure_result_from_rep(history.history_create(
+        mut witness,
+        dead_live_range,
+        mut orphan_bytes,
+        mut workspace.compare,
+        deadline,
+    ))?
+    failure_result_from_rep(history.history_create(
+        mut witness,
+        future_entry,
+        mut future_bytes,
+        mut workspace.compare,
+        deadline,
+    ))?
     // Hand-derived exact byte total of the four dead objects (uploads have 0 bytes).
     let expected_bytes = 5u64 + 9u64 + 13u64 + 11u64
-    Ok((take writer, take witness, take dead_sweep, take dead_live_range, take dead_manifest,
-        take dead_pack, take dead_upload, take live_upload, take future_entry, expected_bytes))
+    Ok((
+        take writer,
+        take witness,
+        take dead_sweep,
+        take dead_live_range,
+        take dead_manifest,
+        take dead_pack,
+        take dead_upload,
+        take live_upload,
+        take future_entry,
+        expected_bytes,
+    ))
 }
 
 // CLOUD #7: preview uses the exact reclaim selector with a private sweep cursor and zero
@@ -106,13 +184,26 @@ fn reclaim_preview_setup(c: Clock, r: Random, tasks: Tasks, sim: s3.bucket.Bucke
 // tool and format versions. Purge refuses any mismatched tool version, format version, or
 // store identity before I/O, and rechecks eligibility on real execution.
 @test
-fn bucket_test_m2_reclaim_preview_and_purge(c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn bucket_test_m2_reclaim_preview_and_purge(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     // Arm 1: preview-only run checks zero DELETE / Abort requests in the sim history.
     let sim_dry = s3.bucket.start(tasks, c, s3.bucket.spec(20261))
     let setup_dry = reclaim_preview_setup(c, r, tasks, sim_dry)
-    let (writer_dry0, witness_dry0, dead_sweep, dead_live_range, dead_manifest, dead_pack,
-        dead_upload, live_upload, future_entry, expected_bytes) = match take setup_dry {
+    let (
+        writer_dry0,
+        witness_dry0,
+        dead_sweep,
+        dead_live_range,
+        dead_manifest,
+        dead_pack,
+        dead_upload,
+        live_upload,
+        future_entry,
+        expected_bytes,
+    ) = match take setup_dry {
         Ok(take parts) => take parts,
         Error(take problem) => {
             let _ = bucket_law_finish(take sim_dry)
@@ -124,12 +215,13 @@ fn bucket_test_m2_reclaim_preview_and_purge(c: Clock, r: Random, tasks: Tasks) -
     let before_cursor = lane_sweep_cursor(writer_dry)
     let preview = reclaim_preview(mut writer_dry, 1000u64)?
     let after_cursor = lane_sweep_cursor(writer_dry)
-    if before_cursor.position != after_cursor.position || before_cursor.epoch !=
-        after_cursor.epoch || before_cursor.digest != after_cursor.digest {
+    if before_cursor.position != after_cursor.position
+        || before_cursor.epoch != after_cursor.epoch
+        || before_cursor.digest != after_cursor.digest {
         fail("reclaim_preview mutated the writer's sweep cursor")
     }
-    if preview.tool_version != RECLAIM_TOOL_VERSION || preview.format_version !=
-        RECLAIM_FORMAT_VERSION {
+    if preview.tool_version != RECLAIM_TOOL_VERSION
+        || preview.format_version != RECLAIM_FORMAT_VERSION {
         fail("reclaim_preview did not stamp tool and format versions")
     }
     if preview.store.hi != writer_dry.store.hi || preview.store.lo != writer_dry.store.lo {
@@ -141,12 +233,13 @@ fn bucket_test_m2_reclaim_preview_and_purge(c: Clock, r: Random, tasks: Tasks) -
     if list.len(preview.items) != 6u64 || preview.total_bytes != expected_bytes {
         fail("reclaim_preview count or byte total disagreed with hand-derived oracle")
     }
-    if count_reclaim_item(preview.items, SweepEntry, dead_sweep) != 1u64 || count_reclaim_item(
-        preview.items, LiveRangeEntry, dead_live_range) != 1u64 || count_reclaim_item(preview.items,
-        ManifestObject, dead_manifest) != 1u64 || count_reclaim_item(preview.items, PackObject,
-        dead_pack) != 1u64 || count_reclaim_item(preview.items, PendingUpload, dead_upload) !=
-        2u64 || count_reclaim_item(preview.items, PendingUpload, live_upload) != 0u64 ||
-        count_reclaim_item(preview.items, LiveRangeEntry, future_entry) != 0u64 {
+    if count_reclaim_item(preview.items, SweepEntry, dead_sweep) != 1u64
+        || count_reclaim_item(preview.items, LiveRangeEntry, dead_live_range) != 1u64
+        || count_reclaim_item(preview.items, ManifestObject, dead_manifest) != 1u64
+        || count_reclaim_item(preview.items, PackObject, dead_pack) != 1u64
+        || count_reclaim_item(preview.items, PendingUpload, dead_upload) != 2u64
+        || count_reclaim_item(preview.items, PendingUpload, live_upload) != 0u64
+        || count_reclaim_item(preview.items, LiveRangeEntry, future_entry) != 0u64 {
         fail("reclaim_preview items disagreed with hand-derived oracle")
     }
     // Bounded preview caps output and reports the omitted count.
@@ -158,15 +251,17 @@ fn bucket_test_m2_reclaim_preview_and_purge(c: Clock, r: Random, tasks: Tasks) -
     let mut bad_tool: ReclaimList = clone(preview)
     bad_tool.tool_version = RECLAIM_TOOL_VERSION + 1u64
     match reclaim_purge(mut writer_dry, take bad_tool) {
-        Error(ToolVersionMismatch(want, got)) if want == RECLAIM_TOOL_VERSION && got ==
-            RECLAIM_TOOL_VERSION + 1u64 => (),
+        Error(
+            ToolVersionMismatch(want, got),
+        ) if want == RECLAIM_TOOL_VERSION && got == RECLAIM_TOOL_VERSION + 1u64 => (),
         _ => fail("reclaim_purge did not refuse a list from another tool version"),
     }
     let mut bad_format: ReclaimList = clone(preview)
     bad_format.format_version = RECLAIM_FORMAT_VERSION + 1u64
     match reclaim_purge(mut writer_dry, take bad_format) {
-        Error(FormatVersionMismatch(want, got)) if want == RECLAIM_FORMAT_VERSION && got ==
-            RECLAIM_FORMAT_VERSION + 1u64 => (),
+        Error(
+            FormatVersionMismatch(want, got),
+        ) if want == RECLAIM_FORMAT_VERSION && got == RECLAIM_FORMAT_VERSION + 1u64 => (),
         _ => fail("reclaim_purge did not refuse a list from another format version"),
     }
     let mut bad_store: ReclaimList = clone(preview)
@@ -178,16 +273,25 @@ fn bucket_test_m2_reclaim_preview_and_purge(c: Clock, r: Random, tasks: Tasks) -
     // Preview + refused purges must leave every dead object and pending upload untouched.
     let deadline_dry = s3.deadline_after_ms(witness_dry, BUCKET_LAW_OP_MS)
     let mut ws_dry = failure_result_from_rep(history.history_buffers(65536))?
-    for name in[string.from(dead_sweep), string.from(dead_live_range), string.from(dead_manifest),
-        string.from(dead_pack), string.from(future_entry)] {
-        let _ = failure_result_from_rep(history.history_fetch(mut witness_dry, name,
-            mut ws_dry.compare, deadline_dry))?
+    for name in [
+        string.from(dead_sweep),
+        string.from(dead_live_range),
+        string.from(dead_manifest),
+        string.from(dead_pack),
+        string.from(future_entry),
+    ] {
+        let _ = failure_result_from_rep(history.history_fetch(
+            mut witness_dry,
+            name,
+            mut ws_dry.compare,
+            deadline_dry,
+        ))?
     }
     let _ = take witness_dry
     close(take writer_dry)?
     let dry_report = bucket_law_finish(take sim_dry)
     // Only epoch 1's own seed reclaim may have sent DELETEs; none of our dead keys or uploads were touched.
-    for name in[dead_sweep, dead_live_range, dead_manifest, dead_pack, future_entry] {
+    for name in [dead_sweep, dead_live_range, dead_manifest, dead_pack, future_entry] {
         if !map.contains(dry_report.objects, name) {
             fail("reclaim_preview or refused purge deleted an object")
         }
@@ -198,8 +302,18 @@ fn bucket_test_m2_reclaim_preview_and_purge(c: Clock, r: Random, tasks: Tasks) -
     // Arm 2: real purge of a valid list (with one ineligible future key injected to prove recheck).
     let sim_purge = s3.bucket.start(tasks, c, s3.bucket.spec(20262))
     let setup_purge = reclaim_preview_setup(c, r, tasks, sim_purge)
-    let (writer0, witness0, p_sweep, p_live_range, p_manifest, p_pack, p_dead_upload, p_live_upload,
-        p_future, p_bytes) = match take setup_purge {
+    let (
+        writer0,
+        witness0,
+        p_sweep,
+        p_live_range,
+        p_manifest,
+        p_pack,
+        p_dead_upload,
+        p_live_upload,
+        p_future,
+        p_bytes,
+    ) = match take setup_purge {
         Ok(take parts) => take parts,
         Error(take problem) => {
             let _ = bucket_law_finish(take sim_purge)
@@ -214,22 +328,38 @@ fn bucket_test_m2_reclaim_preview_and_purge(c: Clock, r: Random, tasks: Tasks) -
         Ok(report) => report,
         Error(_) => fail("reclaim_purge failed on a valid version-matched list"),
     }
-    if purged.deleted != 4u64 || purged.aborted != 2u64 || purged.skipped != 1u64 ||
-        purged.freed_bytes != p_bytes {
+    if purged.deleted != 4u64
+        || purged.aborted != 2u64
+        || purged.skipped != 1u64
+        || purged.freed_bytes != p_bytes {
         fail("reclaim_purge report disagreed with hand-derived oracle")
     }
     let deadline = s3.deadline_after_ms(witness, BUCKET_LAW_OP_MS)
     let mut ws = failure_result_from_rep(history.history_buffers(65536))?
-    for gone in[p_sweep, p_live_range, p_manifest, p_pack] {
-        if let Error(Remote(NotFound)) = failure_result_from_rep(history.history_fetch(mut witness,
-            gone, mut ws.compare, deadline)) {} else {
+    for gone in [p_sweep, p_live_range, p_manifest, p_pack] {
+        if let Error(
+            Remote(NotFound),
+        ) = failure_result_from_rep(history.history_fetch(
+            mut witness,
+            gone,
+            mut ws.compare,
+            deadline,
+        )) {} else {
             fail("reclaim_purge left a planned dead object behind")
         }
     }
-    let _ = failure_result_from_rep(history.history_fetch(mut witness, p_future, mut ws.compare,
-        deadline))?
-    let _ = failure_result_from_rep(history.history_fetch(mut witness, "head", mut ws.witness,
-        deadline))?
+    let _ = failure_result_from_rep(history.history_fetch(
+        mut witness,
+        p_future,
+        mut ws.compare,
+        deadline,
+    ))?
+    let _ = failure_result_from_rep(history.history_fetch(
+        mut witness,
+        "head",
+        mut ws.witness,
+        deadline,
+    ))?
     let current = failure_result_from_rep(history.history_decode_head(ws.witness))?
     let mut cold = history.history_reader(take witness, deadline)
     let recovered = history_paged_capture(mut cold, current.head, 1048576)?
@@ -239,24 +369,37 @@ fn bucket_test_m2_reclaim_preview_and_purge(c: Clock, r: Random, tasks: Tasks) -
     }
     close(take writer)?
     let purge_report = bucket_law_finish(take sim_purge)
-    if list.len(purge_report.pending) != 1u64 || list.contains(purge_report.pending,
-        p_dead_upload) || !list.contains(purge_report.pending, p_live_upload) {
+    if list.len(purge_report.pending) != 1u64
+        || list.contains(purge_report.pending, p_dead_upload)
+        || !list.contains(purge_report.pending, p_live_upload) {
         fail("reclaim_purge aborted the wrong set of pending uploads")
     }
     Ok(())
 }
 
 @test
-fn ap21_bucket_group_below_recovered_checkpoint(c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn ap21_bucket_group_below_recovered_checkpoint(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let sim = s3.bucket.start(tasks, c, s3.bucket.spec(3470))
     let client = bucket_law_client_lanes(sim, tasks, "s3.test", 1, true, 1)?
-    let mut writer = open_authority_funded(tasks, object_authority(take client, "bucket",
-        BUCKET_LAW_OP_MS), c, r, object_law_options(1)) ?=> |Refusal(error: take problem,
-        ..)| take problem
+    let mut writer = open_authority_funded(
+        tasks,
+        object_authority(take client, "bucket", BUCKET_LAW_OP_MS),
+        c,
+        r,
+        object_law_options(1),
+    )
+        ?=> |Refusal(error: take problem, ..)| take problem
     let mut schema = declare(writer, Migrate)?
-    let blobs = declare_blobs(mut schema, "chunks", std.codec.key_u64(), BlobLimits(chunk: 128,
-        max: 512))?
+    let blobs = declare_blobs(
+        mut schema,
+        "chunks",
+        std.codec.key_u64(),
+        BlobLimits(chunk: 128, max: 512),
+    )?
     let _ = seal(mut writer, take schema)?
     let _ = checkpoint(mut writer)?
     let (_, collection) = blobs_identity(blobs)
@@ -265,8 +408,11 @@ fn ap21_bucket_group_below_recovered_checkpoint(c: Clock, r: Random, tasks: Task
     assert(std.hex.decode(mut stored, b"010003000000616263"))
     let (take parked, take resume) = take_object_journal(mut writer)?
     let mut lane = take parked
-    let checked = failure_result_from_rep(object_writer.law_reclaim_historical_group(mut lane, key,
-        arc.new(take stored)))
+    let checked = failure_result_from_rep(object_writer.law_reclaim_historical_group(
+        mut lane,
+        key,
+        arc.new(take stored),
+    ))
     failure_result_from_rep(object_writer.return_object_journal(take lane, resume))?
     close(take writer)?
     let _ = bucket_law_finish(take sim)
@@ -286,7 +432,7 @@ fn ap21_bucket_attached_slice_cursors(c: Clock, tasks: Tasks) -> Result[(), Erro
     let key = blob_chunk_key(1, 1, 0, false)?
     for epoch in 1u64 .. 3 {
         let mut slices: List[format.BatchSlice] = list.new()
-        for hi in[head.store.hi, head.store.hi + 1] {
+        for hi in [head.store.hi, head.store.hi + 1] {
             let store = types.StoreKey(hi, lo: head.store.lo)
             let ctx = format.DiskContext(store, role: format.ROLE_BATCH, seq: epoch)
             let mut octets: Bytes = list.new()
@@ -299,29 +445,50 @@ fn ap21_bucket_attached_slice_cursors(c: Clock, tasks: Tasks) -> Result[(), Erro
                 list.push(mut body, 0u8)
                 list.put_word_le(mut body, 1u32)
                 let pack = epoch * 10 + (hi - head.store.hi) * 100 + i
-                let direct = format.DirectBlob(stamp: pack, len: 8, checksum: 0, pack, offset: 72,
-                    epoch, pack_len: 192, digest: pack)
+                let direct = format.DirectBlob(
+                    stamp: pack,
+                    len: 8,
+                    checksum: 0,
+                    pack,
+                    offset: 72,
+                    epoch,
+                    pack_len: 192,
+                    digest: pack,
+                )
                 result.unwrap(format.encode_direct_op(mut body, key, 0, direct))
                 let frame = result.unwrap(format.disk_seal(ctx, list.len(octets), 0x0011, 1, body))
                 list.append(mut octets, frame)
             }
             list.push(mut slices, format.BatchSlice(store, epoch, frames: 2, octets: take octets))
         }
-        let mut raw: Bytes = list.with_capacity(format.stream_batch_size(slices) +
-            format.BINDING_BYTES)
-        failure_result_from_rep(format.stream_batch_encode(mut raw, sid, epoch, epoch, 1, 1,
-            slices))?
+        let mut raw: Bytes = list.with_capacity(
+            format.stream_batch_size(slices) + format.BINDING_BYTES,
+        )
+        failure_result_from_rep(format.stream_batch_encode(
+            mut raw,
+            sid,
+            epoch,
+            epoch,
+            1,
+            1,
+            slices,
+        ))?
         let mut batch = string.with_capacity(48)
         format.stream_batch_key(mut batch, epoch, epoch)
         let path = host_stream.stream_key(dir, batch)
         let mut compare: Bytes = list.with_capacity(list.len(raw))
-        failure_result_from_rep(host_stream.stream_at_root(mut client, scoped fn(
-            mut access: s3.Client) -> Result[(), types.Failure] waits {
-            history.history_create(mut access, path, mut raw, mut compare, due)
-        }))?
+        failure_result_from_rep(host_stream.stream_at_root(
+            mut client,
+            scoped fn(mut access: s3.Client) -> Result[(), types.Failure] waits {
+                history.history_create(mut access, path, mut raw, mut compare, due)
+            },
+        ))?
     }
-    let sealed = format.SealedTail(tail: format.StreamRef(sid, inc: 1, from_seq: 1, from_frame: 1),
-        cutoff: 1, at: 5)
+    let sealed = format.SealedTail(
+        tail: format.StreamRef(sid, inc: 1, from_seq: 1, from_frame: 1),
+        cutoff: 1,
+        at: 5,
+    )
     let current_tail = format.StreamRef(sid, inc: 2, from_seq: 2, from_frame: 1)
     let mut tails: List[format.SealedTail] = list.new()
     list.push(mut tails, sealed)
@@ -330,8 +497,15 @@ fn ap21_bucket_attached_slice_cursors(c: Clock, tasks: Tasks) -> Result[(), Erro
     list.push(mut batches, 2u64)
     let attach = format.Attach(settles: 0, live: Some(current_tail), sealed: take tails)
     let mut keep: Map[String, ()] = map.new()
-    failure_result_from_rep(host_stream.reclaim_attached_packs(mut client, head, attach, root,
-        batches, mut keep, due))?
+    failure_result_from_rep(host_stream.reclaim_attached_packs(
+        mut client,
+        head,
+        attach,
+        root,
+        batches,
+        mut keep,
+        due,
+    ))?
     let _ = take client
     let _ = bucket_law_finish(take sim)
     if map.len(keep) != 2 {
@@ -359,10 +533,17 @@ fn reader_hold_law_mark(mut observer: s3.Client) -> Result[ReaderHoldLawMark, Er
     let _ = failure_result_from_rep(history.history_fetch(mut observer, "head", mut raw, deadline))?
     let captured = failure_result_from_rep(history.history_decode_head(raw))?
     let head = captured.head
-    let (take mark, take packet) = failure_result_from_rep(history.history_checkpoint(mut observer,
-        head, deadline))?
-    let locator = failure_result_from_rep(history.history_locator(mut observer, head, mark, packet,
-        deadline))?
+    let (
+        take mark,
+        take packet,
+    ) = failure_result_from_rep(history.history_checkpoint(mut observer, head, deadline))?
+    let locator = failure_result_from_rep(history.history_locator(
+        mut observer,
+        head,
+        mark,
+        packet,
+        deadline,
+    ))?
     if list.len(history.locator_chunks(locator)) != 0 {
         fail("B-L6: the fixture no longer has inline locators")
     }
@@ -373,8 +554,14 @@ fn reader_hold_law_mark(mut observer: s3.Client) -> Result[ReaderHoldLawMark, Er
     Ok(ReaderHoldLawMark(head, mark: take mark, packs: take packs))
 }
 
-fn reader_hold_law_open(tasks: Tasks, r: Random, sim: s3.bucket.Bucket, seed: u64, create: bool,
-    budget: u64) -> Result[Db, Error] waits {
+fn reader_hold_law_open(
+    tasks: Tasks,
+    r: Random,
+    sim: s3.bucket.Bucket,
+    seed: u64,
+    create: bool,
+    budget: u64,
+) -> Result[Db, Error] waits {
     let mut settings = default_settings()
     settings.retained_checkpoints = Some(1u8)
     settings.reader_hold_bytes = Some(budget)
@@ -383,8 +570,10 @@ fn reader_hold_law_open(tasks: Tasks, r: Random, sim: s3.bucket.Bucket, seed: u6
     let mut opening = writer_opening(Bucket(bucket_law_lanes(0)), 2147483648u64, take settings)
     opening.claim_auth = Some(bucket_law_adopt_auth())
     let authority = bucket_law_authority(sim, tasks, "s3.test", seed)?
-    Ok(open_authority(tasks, take authority, sim.time, r, opening) ?=> |Refusal(error: take problem,
-        ..)| take problem)
+    Ok(
+        open_authority(tasks, take authority, sim.time, r, opening)
+            ?=> |Refusal(error: take problem, ..)| take problem,
+    )
 }
 
 fn reader_hold_law_request(scope: ReaderHoldScope, older: CheckpointTuple) -> ReaderHoldRequest {
@@ -395,8 +584,12 @@ fn reader_hold_law_request(scope: ReaderHoldScope, older: CheckpointTuple) -> Re
     ReaderHoldRequest(scope, captures: take captures)
 }
 
-fn reader_hold_law_cold(mut observer: s3.Client, name: String, item: pages.HistoryRef,
-    expected_live: bool) waits {
+fn reader_hold_law_cold(
+    mut observer: s3.Client,
+    name: String,
+    item: pages.HistoryRef,
+    expected_live: bool,
+) waits {
     let deadline = s3.deadline_after_ms(observer, BUCKET_LAW_OP_MS)
     let key = history.history_key(name, item)
     match history.history_read_object(mut observer, key, item, deadline) {
@@ -406,12 +599,23 @@ fn reader_hold_law_cold(mut observer: s3.Client, name: String, item: pages.Histo
     }
 }
 
-fn reader_hold_law(c: Clock, r: Random, tasks: Tasks, budget: Option[u64], short: bool) -> Result[
-    u64, Error] waits {
+fn reader_hold_law(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    budget: Option[u64],
+    short: bool,
+) -> Result[u64, Error] waits {
     let sim = s3.bucket.start(tasks, c, s3.bucket.spec(30117))
     let mut observer = bucket_law_client_lanes(sim, tasks, "s3.test", 901u64, true, 1u64)?
-    let mut writer = reader_hold_law_open(tasks, r, sim, 902u64, true, history.size_or(budget,
-        1048576u64))?
+    let mut writer = reader_hold_law_open(
+        tasks,
+        r,
+        sim,
+        902u64,
+        true,
+        history.size_or(budget, 1048576u64),
+    )?
     let rows = bucket_law_rows_table(mut writer)?
     let original = l96_blob_value(11u8, 32768u64)
     let replacement = l96_blob_value(22u8, 32768u64)
@@ -432,8 +636,9 @@ fn reader_hold_law(c: Clock, r: Random, tasks: Tasks, budget: Option[u64], short
     bucket_law_checkpoint(mut writer)?
     reclaim_barrier(writer)?
     let b = reader_hold_law_mark(mut observer)?
-    if list.len(b.mark.retained) != 1 || b.mark.retained[0] != a.head.checkpoint || b.head.floor !=
-        a.head.checkpoint.seq {
+    if list.len(b.mark.retained) != 1
+        || b.mark.retained[0] != a.head.checkpoint
+        || b.head.floor != a.head.checkpoint.seq {
         fail("B-L6: the first successor omitted the live old capture")
     }
     let tip_version = main_commit_version(writer)
@@ -445,8 +650,12 @@ fn reader_hold_law(c: Clock, r: Random, tasks: Tasks, budget: Option[u64], short
     // The test wrote one replacement between A and B. The suffix contains its GROUP and B.
     // B's locator shares the replacement packs with the next cut. The old pack is unique to A.
     let deadline = s3.deadline_after_ms(observer, BUCKET_LAW_OP_MS)
-    let chain = failure_result_from_rep(history.history_suffix(mut observer, b.head,
-        a.head.checkpoint, deadline))?
+    let chain = failure_result_from_rep(history.history_suffix(
+        mut observer,
+        b.head,
+        a.head.checkpoint,
+        deadline,
+    ))?
     let mut exact = a.head.checkpoint.len + a.mark.manifest.len + b.mark.manifest.len
     for entry in chain {
         exact += entry.len
@@ -462,11 +671,15 @@ fn reader_hold_law(c: Clock, r: Random, tasks: Tasks, budget: Option[u64], short
         fail("B-L6: no cold pack was unique to the old capture")
     }
     if let Some(allowed) = budget {
-        if allowed != exact - (if short {
-            1u64
-        } else {
-            0u64
-        }) {
+        if allowed
+            != exact -
+                (
+                    if short {
+                        1u64
+                    } else {
+                        0u64
+                    }
+                ) {
             fail("B-L6: the fixture's checkpoint charge changed between runs")
         }
     }
@@ -494,11 +707,14 @@ fn reader_hold_law(c: Clock, r: Random, tasks: Tasks, budget: Option[u64], short
     } else {
         a.head.checkpoint.seq
     }
-    if actual_version != tip_version || granted.head.checkpoint.seq <= b.head.checkpoint.seq ||
-        selected_count != expected_rows || granted.mark.retained[expected_rows - 1] !=
-        b.head.checkpoint || granted.head.floor != expected_floor {
+    if actual_version != tip_version
+        || granted.head.checkpoint.seq <= b.head.checkpoint.seq
+        || selected_count != expected_rows
+        || granted.mark.retained[expected_rows - 1] != b.head.checkpoint
+        || granted.head.floor != expected_floor {
         fail(
-            "B-L6: budget \(exact), MARK rows \(selected_count) expected \(expected_rows), floor \(granted.head.floor) expected \(expected_floor), branch version \(actual_version) expected \(tip_version)")
+            "B-L6: budget \(exact), MARK rows \(selected_count) expected \(expected_rows), floor \(granted.head.floor) expected \(expected_floor), branch version \(actual_version) expected \(tip_version)",
+        )
     }
     if !short && granted.mark.retained[0] != a.head.checkpoint {
         fail("B-L6: exact budget omitted the older capture")
@@ -512,8 +728,9 @@ fn reader_hold_law(c: Clock, r: Random, tasks: Tasks, budget: Option[u64], short
     close(take writer)?
     writer = reader_hold_law_open(tasks, r, sim, 905u64, false, 1048576u64)?
     let recovered = reader_hold_law_mark(mut observer)?
-    if recovered.mark.retained != granted.mark.retained || recovered.head.floor !=
-        granted.head.floor || recovered.head.pair.epoch == granted.head.pair.epoch {
+    if recovered.mark.retained != granted.mark.retained
+        || recovered.head.floor != granted.head.floor
+        || recovered.head.pair.epoch == granted.head.pair.epoch {
         fail("B-L6: a new holder lost the active grant before a cut")
     }
     if request_reader_hold(mut writer, reader_hold_law_request(old_claim, first.checkpoint))? {
@@ -531,14 +748,22 @@ fn reader_hold_law(c: Clock, r: Random, tasks: Tasks, budget: Option[u64], short
     list.push(mut dependencies, held_a)
     list.push(mut dependencies, held_b)
     list.push(mut dependencies, held_c)
-    let witnessed = observe_reader_holds(witness, dependencies, clock.deadline_after_ms(
-        host.mono_ns(sim.time), BUCKET_LAW_OP_MS))?
-    if witnessed.scope.checkpoint != held_c || witnessed.scope.epoch != recovered.head.pair.epoch ||
-        list.len(witnessed.omitted) != (if short {
-        1u64
-    } else {
-        0u64
-    }) || (short && witnessed.omitted[0] != held_a) {
+    let witnessed = observe_reader_holds(
+        witness,
+        dependencies,
+        clock.deadline_after_ms(host.mono_ns(sim.time), BUCKET_LAW_OP_MS),
+    )?
+    if witnessed.scope.checkpoint != held_c
+        || witnessed.scope.epoch != recovered.head.pair.epoch
+        || list.len(witnessed.omitted)
+            != (
+                if short {
+                    1u64
+                } else {
+                    0u64
+                }
+            )
+        || (short && witnessed.omitted[0] != held_a) {
         fail("B-L6: one witness missed the granting MARK or retained an omitted tuple")
     }
     match follower_floor(mut cold, first_version)? {
@@ -554,15 +779,19 @@ fn reader_hold_law(c: Clock, r: Random, tasks: Tasks, budget: Option[u64], short
     bucket_law_checkpoint(mut writer)?
     reclaim_barrier(writer)?
     let expired = reader_hold_law_mark(mut observer)?
-    if main_commit_version(writer) != tip_version || expired.head.checkpoint.seq <=
-        granted.head.checkpoint.seq || expired.head.floor != expired.head.checkpoint.seq ||
-        list.len(expired.mark.retained) != 0 {
+    if main_commit_version(writer) != tip_version
+        || expired.head.checkpoint.seq <= granted.head.checkpoint.seq
+        || expired.head.floor != expired.head.checkpoint.seq
+        || list.len(expired.mark.retained) != 0 {
         fail("B-L6: a dead reader's last request survived a second successor")
     }
-    let released = observe_reader_holds(witness, dependencies, clock.deadline_after_ms(host.mono_ns(
-        sim.time), BUCKET_LAW_OP_MS))?
-    if released.scope.checkpoint != checkpoint_tuple(expired.head.checkpoint) || released.omitted !=
-        dependencies {
+    let released = observe_reader_holds(
+        witness,
+        dependencies,
+        clock.deadline_after_ms(host.mono_ns(sim.time), BUCKET_LAW_OP_MS),
+    )?
+    if released.scope.checkpoint != checkpoint_tuple(expired.head.checkpoint)
+        || released.omitted != dependencies {
         fail("B-L6: the witness accepted a capture after an idle cut omitted it")
     }
     drop(take witness)

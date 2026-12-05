@@ -81,8 +81,11 @@ pub fn finish_rows(mut walk: IndexWalk, done: bool, rows: u64) {
 // The index the walk is on: its current one while that record is still the
 // same Public index, else the next Public index after it that this release
 // binds, from its first row.
-pub fn walk_index(tree: pages.PageTree, owner: indexes.IndexOwner, mut walk: IndexWalk) -> Result[
-    Option[(Bytes, indexes.Catalog)], types.Failure] {
+pub fn walk_index(
+    tree: pages.PageTree,
+    owner: indexes.IndexOwner,
+    mut walk: IndexWalk,
+) -> Result[Option[(Bytes, indexes.Catalog)], types.Failure] {
     let mut low = catalog.named_key(IndexPrefix, "")?
     if let Some((key, _)) = view walk.at {
         low = types.copied(key)?
@@ -138,8 +141,12 @@ pub fn begin_sum_walk(mut walk: IndexWalk, head: u64) {
     }
 }
 
-pub fn fold_sum_rows(mut walk: IndexWalk, extractor: indexes.RegisteredIndex, rows: List[(Bytes,
-    Bytes)], done: bool) -> Result[(), types.Failure] {
+pub fn fold_sum_rows(
+    mut walk: IndexWalk,
+    extractor: indexes.RegisteredIndex,
+    rows: List[(Bytes, Bytes)],
+    done: bool,
+) -> Result[(), types.Failure] {
     for (logical, raw) in rows {
         let primary = list.slice(logical, 4, list.len(logical))
         let values = indexes.extract_row(extractor, raw, primary)?
@@ -156,26 +163,37 @@ pub fn fold_sum_rows(mut walk: IndexWalk, extractor: indexes.RegisteredIndex, ro
 }
 
 fn fold_sum_row(mut fold: WalkSums, values: indexes.IndexValue) -> Result[(), types.Failure] {
-    let (take updated, issued) = manifest.disk_allocation(scoped fn() -> Result[(std.omap.OMap[
-        Bytes, (u64, u64)], u64), types.Failure] {
-        let mut ids = fold.ids
-        let mut groups: std.omap.OMap[Bytes, (u64, u64)] = clone(fold.groups)
-        for slot in 0u64 .. list.len(values.keys) {
-            let key = view values.keys[slot]
-            let (members, sum) = match std.omap.get(groups, key) {
-                Some(prior) => (prior.0, prior.1),
-                None => (0u64, 0u64),
+    let (
+        take updated,
+        issued,
+    ) = manifest.disk_allocation(
+        scoped fn() -> Result[(std.omap.OMap[Bytes, (u64, u64)], u64), types.Failure] {
+            let mut ids = fold.ids
+            let mut groups: std.omap.OMap[Bytes, (u64, u64)] = clone(fold.groups)
+            for slot in 0u64 .. list.len(values.keys) {
+                let key = view values.keys[slot]
+                let (members, sum) = match std.omap.get(groups, key) {
+                    Some(prior) => (prior.0, prior.1),
+                    None => (0u64, 0u64),
+                }
+                let Some(total) = int.checked_add(sum, values.sums[slot]) else {
+                    return Error(Limit(Value))
+                }
+                let prior = replace(mut groups, std.omap.new())
+                let (
+                    take merged,
+                    _,
+                ) = std.omap.insert_owned(
+                    mut ids,
+                    take prior,
+                    types.copied(key)?,
+                    (members + 1, total),
+                )
+                groups = take merged
             }
-            let Some(total) = int.checked_add(sum, values.sums[slot]) else {
-                return Error(Limit(Value))
-            }
-            let prior = replace(mut groups, std.omap.new())
-            let (take merged, _) = std.omap.insert_owned(mut ids, take prior, types.copied(key)?, (
-                members + 1, total))
-            groups = take merged
-        }
-        Ok((take groups, ids))
-    })?
+            Ok((take groups, ids))
+        },
+    )?
     fold.groups = take updated
     fold.ids = issued
     Ok(())
@@ -193,8 +211,11 @@ pub fn sum_groups(walk: IndexWalk) -> Result[std.omap.Cursor[Bytes, (u64, u64)],
     Ok(std.omap.range(folded, lower, Unbounded))
 }
 
-pub fn sum_payload_matches(encoding: indexes.GroupFormat, raw: Bytes, expected: (u64, u64)) ->
-    Result[bool, types.Failure] {
+pub fn sum_payload_matches(
+    encoding: indexes.GroupFormat,
+    raw: Bytes,
+    expected: (u64, u64),
+) -> Result[bool, types.Failure] {
     Ok(raw == indexes.totals_bytes(encoding, expected.0, expected.1)?)
 }
 
@@ -202,8 +223,9 @@ pub type VerifyEntries =
     VerifyMemoryEntries(pages.PageRange)
     | VerifyTieredEntries(List[(Bytes, Bytes)], u64)
 
-pub fn next_verify_entry(mut walk: VerifyEntries) -> Result[Option[(Bytes, Arc[Bytes])],
-    types.Failure] {
+pub fn next_verify_entry(
+    mut walk: VerifyEntries,
+) -> Result[Option[(Bytes, Arc[Bytes])], types.Failure] {
     match walk {
         VerifyMemoryEntries(mut cursor) => catalog.next_bytes(mut cursor),
         VerifyTieredEntries(rows, mut at) => {
@@ -219,27 +241,38 @@ pub fn next_verify_entry(mut walk: VerifyEntries) -> Result[Option[(Bytes, Arc[B
 
 pub type EntryFault = Extra | Payload
 
-pub fn entry_primary_range(record: indexes.Catalog, extractor: indexes.RegisteredIndex,
-    entry_key: Bytes, raw: Bytes) -> Result[(bool, u64, u64), types.Failure] {
+pub fn entry_primary_range(
+    record: indexes.Catalog,
+    extractor: indexes.RegisteredIndex,
+    entry_key: Bytes,
+    raw: Bytes,
+) -> Result[(bool, u64, u64), types.Failure] {
     if let Entries(UniqueEntry) = indexes.catalog_index(record)?.shape {
         return Ok((true, 4, indexes.unique_owner_end(raw)?))
     }
     Ok((false, indexes.entry_primary_offset(extractor, entry_key)?, list.len(entry_key)))
 }
 
-pub fn walk_check_entry_row(extractor: indexes.RegisteredIndex, entry_key: Bytes, raw: Bytes,
-    primary: Bytes, stored: Option[View[Bytes]]) -> Result[Option[EntryFault], types.Failure] {
+pub fn walk_check_entry_row(
+    extractor: indexes.RegisteredIndex,
+    entry_key: Bytes,
+    raw: Bytes,
+    primary: Bytes,
+    stored: Option[View[Bytes]],
+) -> Result[Option[EntryFault], types.Failure] {
     let Some(row) = stored else {
         return Ok(Some(Extra))
     }
     let values = indexes.extract_row(extractor, row, primary)?
     for produced in values.keys {
         if produced == entry_key {
-            return Ok(if catalog.same_bytes(values.payload, raw) {
-                None
-            } else {
-                Some(Payload)
-            })
+            return Ok(
+                if catalog.same_bytes(values.payload, raw) {
+                    None
+                } else {
+                    Some(Payload)
+                },
+            )
         }
     }
     Ok(Some(Extra))

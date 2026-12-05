@@ -15,8 +15,10 @@ pub opaque type ReplayEntry[G: send, H: shareable + inert + send] {
     n_place: u64
 }
 
-pub fn replay_entry[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Registry[G, H]) ->
-    Result[(), RegisterError]], schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
-    n_place: u64) -> ReplayEntry[G, H] {
+pub fn replay_entry[G: send, H: shareable + inert + send](
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+    n_place: u64,
+) -> ReplayEntry[G, H] {
     ReplayEntry(place, schema, n_place)
 }

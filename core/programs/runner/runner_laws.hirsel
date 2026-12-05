@@ -45,8 +45,12 @@ fn e1(take x: u64) -> Result[u64, Capacity] {
 // A key as a client builds it: identity ++ fingerprint(A) ++ fingerprint(R), from
 // code.identity and the std codec, not from the runner.
 fn key_of[A, R](id: View[Bytes], ca: std.codec.Codec[A], cr: std.codec.Codec[R]) -> Bytes {
-    runner.entry_key(id, result.unwrap(std.codec.schema_fingerprint(ca)),
-        result.unwrap(std.codec.schema_fingerprint(cr)), None)
+    runner.entry_key(
+        id,
+        result.unwrap(std.codec.schema_fingerprint(ca)),
+        result.unwrap(std.codec.schema_fingerprint(cr)),
+        None,
+    )
 }
 
 fn u32_arg(x: u32) -> Bytes {
@@ -84,8 +88,11 @@ pub fn law_p01_call() -> bool {
         Returned(b) => list.len(b) == 1u64 && b[0u64] == 0u8,
         _ => false,
     }
-    let fault = match runner.call(r,
-        key_of(code.identity(code.describe(boom)), std.codec.of_u32(), std.codec.of_u32()), four) {
+    let fault = match runner.call(
+        r,
+        key_of(code.identity(code.describe(boom)), std.codec.of_u32(), std.codec.of_u32()),
+        four,
+    ) {
         Failed(Raised(2u32)) => true,
         _ => false,
     }
@@ -93,8 +100,11 @@ pub fn law_p01_call() -> bool {
         Refused(NoEntry) => true,
         _ => false,
     }
-    let other_kind = match runner.call(r,
-        key_of(code.identity(code.describe(stamp)), std.codec.of_u32(), std.codec.of_u64()), four) {
+    let other_kind = match runner.call(
+        r,
+        key_of(code.identity(code.describe(stamp)), std.codec.of_u32(), std.codec.of_u64()),
+        four,
+    ) {
         Refused(NoEntry) => true,
         _ => false,
     }
@@ -151,10 +161,16 @@ pub fn law_p09_describe() -> bool {
         (Compute, Compute, Granted) => true,
         _ => false,
     }
-    kinds && d0.identity == code.identity(code.describe(toggle)) && d1.identity == code.identity(
-        code.describe(boom)) && d2.identity == code.identity(code.describe(stamp)) && d0.args ==
-        u32s && d0.result == bools && d1.args == u32s && d1.result == u32s && d2.args == u32s &&
-        d2.result == u64s
+    kinds
+        && d0.identity == code.identity(code.describe(toggle))
+        && d1.identity == code.identity(code.describe(boom))
+        && d2.identity == code.identity(code.describe(stamp))
+        && d0.args == u32s
+        && d0.result == bools
+        && d1.args == u32s
+        && d1.result == u32s
+        && d2.args == u32s
+        && d2.result == u64s
 }
 
 // p13: registering a key already present is refused with that key, and the registry
@@ -163,8 +179,12 @@ pub fn law_p13_duplicate_refused() -> bool {
     let mut r = three()
     let before = described(r)
     let tk = key_of(code.identity(code.describe(toggle)), std.codec.of_u32(), std.codec.of_bool())
-    let refused = match runner.compute(mut r, code.describe(toggle), 65536u64,
-        runner.DEFAULT_STEPS) {
+    let refused = match runner.compute(
+        mut r,
+        code.describe(toggle),
+        65536u64,
+        runner.DEFAULT_STEPS,
+    ) {
         Error(AlreadyRegistered(k)) => k == tk,
         _ => false,
     }
@@ -298,22 +318,37 @@ pub fn law_p15_types_roundtrip() -> bool {
     list.push(mut b, 5u8)
     list.push(mut b, 7u8)
     let mut ok = trip(c, Returned(take b)) && trip(c, Failed(Raised(9u32)))
-    ok = ok && trip(c, Failed(OutOfBytes(runner.Room(requested: 2u64, available: 1u64)))) && trip(c,
-        Failed(OutOfTime(77u64)))
+    ok = ok
+        && trip(c, Failed(OutOfBytes(runner.Room(requested: 2u64, available: 1u64))))
+        && trip(c, Failed(OutOfTime(77u64)))
     ok = ok && trip(c, Failed(ReplyMax(runner.ReplyOver(reply_max: 8192u64, size: 8193u64))))
-    ok = ok && trip(c, Failed(Gone)) && trip(c, Refused(NoEntry)) && trip(c,
-        Refused(Malformed(runner.Bad(kind: 3u32, at: 11u64))))
-    ok = ok && trip(c, Refused(Overloaded)) && trip(c, Refused(Deadline)) && trip(c,
-        Refused(Budget(runner.Room(requested: 5u64, available: 4u64))))
-    ok = ok && trip(c, Refused(NotAllowed)) && trip(c, Refused(RequestMismatch)) && trip(c,
-        Refused(HistoryUnavailable)) && trip(c, Abandoned) && trip(c, InDoubt)
+    ok = ok
+        && trip(c, Failed(Gone))
+        && trip(c, Refused(NoEntry))
+        && trip(c, Refused(Malformed(runner.Bad(kind: 3u32, at: 11u64))))
+    ok = ok
+        && trip(c, Refused(Overloaded))
+        && trip(c, Refused(Deadline))
+        && trip(c, Refused(Budget(runner.Room(requested: 5u64, available: 4u64))))
+    ok = ok
+        && trip(c, Refused(NotAllowed))
+        && trip(c, Refused(RequestMismatch))
+        && trip(c, Refused(HistoryUnavailable))
+        && trip(c, Abandoned)
+        && trip(c, InDoubt)
     let dc: std.codec.Codec[runner.Described] = std.codec.of()
     let mut id: Bytes = list.new()
     list.push(mut id, 1u8)
     let mut out: Bytes = list.new()
-    let d = runner.Described(kind: Transact, identity: take id, args: u32_arg(1u32),
-        result: u32_arg(2u32), recovery: Some(Recovered), reply_max: runner.DEFAULT_REPLY_MAX,
-        reads: None)
+    let d = runner.Described(
+        kind: Transact,
+        identity: take id,
+        args: u32_arg(1u32),
+        result: u32_arg(2u32),
+        recovery: Some(Recovered),
+        reply_max: runner.DEFAULT_REPLY_MAX,
+        reads: None,
+    )
     result.unwrap(std.codec.encode(dc, mut out, d))
     let back = match std.codec.decode(dc, out) {
         Ok(take x) => take x,
@@ -357,8 +392,10 @@ pub fn law_p19_place_bound() -> bool {
     let small = branching_under(4096u64)
     let large = branching_under(33554432u64)
     let again = branching_under(4096u64)
-    list.len(small) > 8u64 && small == again && small != large && large == branching_under(
-        33554432u64)
+    list.len(small) > 8u64
+        && small == again
+        && small != large
+        && large == branching_under(33554432u64)
 }
 
 fn size_call(r: Reg, key: Bytes, arg: Bytes) -> runner.Outcome {
@@ -415,11 +452,12 @@ pub fn law_l4_malformed_flood() -> bool {
     }
     let n = 16384u64
     let large = match runner.call(r, key, valid) {
-        Returned(b) => b == {
-            let mut e: Bytes = list.new()
-            std.codec.put_u64(mut e, 4096u64)
-            e
-        },
+        Returned(b) => b
+            == {
+                let mut e: Bytes = list.new()
+                std.codec.put_u64(mut e, 4096u64)
+                e
+            },
         _ => false,
     }
     let peak = valid_peak(r, key, valid, n)
@@ -447,19 +485,27 @@ pub fn law_l4_malformed_flood() -> bool {
     let mut g: Reg = runner.registry()
     result.unwrap(runner.compute(mut g, code.describe(grow), 4096u64, runner.DEFAULT_STEPS))
     let gk = key_of(code.identity(code.describe(grow)), std.codec.of_u64(), std.codec.of_string())
-    let over = match runner.call(g, gk, {
-        let mut a: Bytes = list.new()
-        std.codec.put_u64(mut a, 3000u64)
-        a
-    }) {
+    let over = match runner.call(
+        g,
+        gk,
+        {
+            let mut a: Bytes = list.new()
+            std.codec.put_u64(mut a, 3000u64)
+            a
+        },
+    ) {
         Failed(OutOfBytes(_)) => true,
         _ => false,
     }
-    let fits = match runner.call(g, gk, {
-        let mut a: Bytes = list.new()
-        std.codec.put_u64(mut a, 100u64)
-        a
-    }) {
+    let fits = match runner.call(
+        g,
+        gk,
+        {
+            let mut a: Bytes = list.new()
+            std.codec.put_u64(mut a, 100u64)
+            a
+        },
+    ) {
         Returned(b) => list.len(b) == 104u64,
         _ => false,
     }
@@ -525,28 +571,47 @@ fn test_l4_malformed_flood() -> Result[(), ()] {
 pub fn law_p02_start_finish(c: Clock, tasks: Tasks) -> bool waits {
     let r = three()
     let sk = key_of(code.identity(code.describe(stamp)), std.codec.of_u32(), std.codec.of_u64())
-    let t = match runner.start(r, tasks, c, store.Caller(issuer: 0u8, subject: list.new()), sk,
-        u32_arg(41u32)) {
+    let t = match runner.start(
+        r,
+        tasks,
+        c,
+        store.Caller(issuer: 0u8, subject: list.new()),
+        sk,
+        u32_arg(41u32),
+    ) {
         Ok(take t) => take t,
         Error(_) => return false,
     }
     let ok = match runner.finish(take t) {
-        Returned(b) => b == {
-            let mut e: Bytes = list.new()
-            std.codec.put_u64(mut e, 42u64)
-            e
-        },
+        Returned(b) => b
+            == {
+                let mut e: Bytes = list.new()
+                std.codec.put_u64(mut e, 42u64)
+                e
+            },
         _ => false,
     }
     let tk = key_of(code.identity(code.describe(toggle)), std.codec.of_u32(), std.codec.of_bool())
-    let other = match runner.start(r, tasks, c, store.Caller(issuer: 0u8, subject: list.new()), tk,
-        u32_arg(41u32)) {
+    let other = match runner.start(
+        r,
+        tasks,
+        c,
+        store.Caller(issuer: 0u8, subject: list.new()),
+        tk,
+        u32_arg(41u32),
+    ) {
         Error(NoEntry) => true,
         _ => false,
     }
     let empty: Bytes = list.new()
-    let m = match runner.start(r, tasks, c, store.Caller(issuer: 0u8, subject: list.new()), sk,
-        take empty) {
+    let m = match runner.start(
+        r,
+        tasks,
+        c,
+        store.Caller(issuer: 0u8, subject: list.new()),
+        sk,
+        take empty,
+    ) {
         Ok(take t2) => match runner.finish(take t2) {
             Refused(Malformed(b)) => b.kind == 0u32,
             _ => false,
@@ -585,12 +650,26 @@ pub fn law_granted_tasks_copy_steps(tasks: Tasks) -> bool waits {
     let mut arg: Bytes = list.new()
     std.codec.put_u64(mut arg, 7u64)
     let ran = bound steps 1000000u64 {
-        match runner.start(r, tasks, tasks, store.Caller(issuer: 0u8, subject: list.new()), key,
-            take arg) {
+        match runner.start(
+            r,
+            tasks,
+            tasks,
+            store.Caller(issuer: 0u8, subject: list.new()),
+            key,
+            take arg,
+        ) {
             Ok(take h) => match runner.finish(take h) {
-                Returned(b) => list.len(b) == 8u64 && b[0u64] == 7u8 && b[1u64] == 0u8 && b[2u64] ==
-                    0u8 && b[3u64] == 0u8 && b[4u64] == 0u8 && b[5u64] == 0u8 && b[6u64] == 0u8 &&
-                    b[7u64] == 0u8,
+                Returned(
+                    b,
+                ) => list.len(b) == 8u64
+                    && b[0u64] == 7u8
+                    && b[1u64] == 0u8
+                    && b[2u64] == 0u8
+                    && b[3u64] == 0u8
+                    && b[4u64] == 0u8
+                    && b[5u64] == 0u8
+                    && b[6u64] == 0u8
+                    && b[7u64] == 0u8,
                 _ => false,
             },
             Error(_) => false,
@@ -644,8 +723,14 @@ pub fn law_step_bounds(c: Clock, tasks: Tasks) -> bool waits {
         _ => return false,
     }
     let kg = key_of(code.identity(code.describe(granted_forever)), ca, cr)
-    let h = match runner.start(r, tasks, c, store.Caller(issuer: 0u8, subject: list.new()), kg,
-        u32_arg(7u32)) {
+    let h = match runner.start(
+        r,
+        tasks,
+        c,
+        store.Caller(issuer: 0u8, subject: list.new()),
+        kg,
+        u32_arg(7u32),
+    ) {
         Ok(take t) => take t,
         _ => return false,
     }
@@ -665,8 +750,14 @@ pub fn law_step_bounds(c: Clock, tasks: Tasks) -> bool waits {
     result.unwrap(runner.granted(mut owned, code.describe(grant_returns), 65536u64, 32u64))
     let ko = key_of(code.identity(code.describe(grant_returns)), ca, cr)
     let g = result.unwrap(BusyGrant(clock: c))
-    let finalizing = match runner.start(owned, tasks, take g,
-        store.Caller(issuer: 0u8, subject: list.new()), ko, u32_arg(2u32)) {
+    let finalizing = match runner.start(
+        owned,
+        tasks,
+        take g,
+        store.Caller(issuer: 0u8, subject: list.new()),
+        ko,
+        u32_arg(2u32),
+    ) {
         Ok(take t) => take t,
         _ => return false,
     }

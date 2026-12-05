@@ -7,10 +7,13 @@ pub type PatchIssue: codec = Operation(u64, String) | Limit
 
 pub fn apply_patch(input: PatchInput) -> Result[doc.Doc, PatchIssue] {
     let limits = doc.Limits(max_bytes: 16777216, depth: 64)
-    Ok(doc.patched(doc.root(input.base), doc.root(input.operations), limits) ?=> |e| match e {
-        Operation(index, pointer) => Operation(index, string.from(pointer)),
-        Limit(_) => Limit,
-    })
+    Ok(
+        doc.patched(doc.root(input.base), doc.root(input.operations), limits)
+            ?=> |e| match e {
+                Operation(index, pointer) => Operation(index, string.from(pointer)),
+                Limit(_) => Limit,
+            },
+    )
 }
 
 // The document machine: the state is the canonical document.
@@ -24,10 +27,11 @@ pub fn restore(take image: doc.Doc) -> Document {
 
 pub fn apply(mut document: Document, operations: doc.Doc) -> Result[(), PatchIssue] {
     let limits = doc.Limits(max_bytes: 16777216, depth: 64)
-    let next = doc.patched(doc.root(document.content), doc.root(operations), limits) ?=> |e| match e {
-        Operation(index, pointer) => Operation(index, string.from(pointer)),
-        Limit(_) => Limit,
-    }
+    let next = doc.patched(doc.root(document.content), doc.root(operations), limits)
+        ?=> |e| match e {
+            Operation(index, pointer) => Operation(index, string.from(pointer)),
+            Limit(_) => Limit,
+        }
     document.content = take next
     Ok(())
 }

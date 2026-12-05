@@ -4,50 +4,59 @@ pub opaque scoped type Sink {
 }
 
 pub fn append[T](walk: StaticFn[fn(T, Sink)], mut out: Bytes, x: T) {
-    let s = Sink(word: scoped fn(bits: u64, width: u8) {
-        match width {
-            1u8 => {
-                let n: u8 = int.truncate(bits);
-                list.push(mut out, n)
-            },
-            2u8 => {
-                let n: u16 = int.truncate(bits);
-                list.put_word_be(mut out, n)
-            },
-            4u8 => {
-                let n: u32 = int.truncate(bits);
-                list.put_word_be(mut out, n)
-            },
-            _ => list.put_word_be(mut out, bits)
-        }
-    })
+    let s = Sink(
+        word: scoped fn(bits: u64, width: u8) {
+            match width {
+                1u8 => {
+                    let n: u8 = int.truncate(bits);
+                    list.push(mut out, n)
+                },
+                2u8 => {
+                    let n: u16 = int.truncate(bits);
+                    list.put_word_be(mut out, n)
+                },
+                4u8 => {
+                    let n: u32 = int.truncate(bits);
+                    list.put_word_be(mut out, n)
+                },
+                _ => list.put_word_be(mut out, bits)
+            }
+        },
+    )
     (code.callable(walk))(x, s)
 }
 
 pub fn count[T](walk: StaticFn[fn(T, Sink)], x: T) -> u64 {
     let mut n = 0u64
-    let s = Sink(word: scoped fn(_bits: u64, width: u8) {
-        n += int.widen(width)
-    })
+    let s = Sink(
+        word: scoped fn(_bits: u64, width: u8) {
+            n += int.widen(width)
+        },
+    )
     (code.callable(walk))(x, s)
     n
 }
 
 pub fn reversed[T](walk: StaticFn[fn(T, Sink)], x: T, out: Sink) {
-    let inverted = Sink(word: scoped fn(bits: u64, width: u8) {
-        (out.word)(bits ^ 0xffffffffffffffff, width)
-    })
+    let inverted = Sink(
+        word: scoped fn(bits: u64, width: u8) {
+            (out.word)(bits ^ 0xffffffffffffffff, width)
+        },
+    )
     (code.callable(walk))(x, inverted)
 }
 
 pub fn write_unit(_x: (), _out: Sink) noalloc {}
 
 pub fn write_bool(x: bool, out: Sink) {
-    write_u8(if x {
-        1u8
-    } else {
-        0u8
-    }, out)
+    write_u8(
+        if x {
+            1u8
+        } else {
+            0u8
+        },
+        out,
+    )
 }
 
 pub fn write_u8(x: u8, out: Sink) {

@@ -12,32 +12,61 @@ pub fn directory_u64_schema(mut d: store.Declare) -> Result[Handles, store.Error
 }
 
 fn directory_u64_config() -> lease_directory.DirectoryConfig {
-    lease_directory.DirectoryConfig(partition_id: 0, drift_ppm: lease_directory.DEFAULT_DRIFT_PPM,
-        default_lease_ns: HOME_LEASE_NS, max_lease_cap_ns: HOME_LEASE_NS,
-        first_renew_ns: HOME_RENEW_NS, wait_unit: Nanoseconds)
+    lease_directory.DirectoryConfig(
+        partition_id: 0,
+        drift_ppm: lease_directory.DEFAULT_DRIFT_PPM,
+        default_lease_ns: HOME_LEASE_NS,
+        max_lease_cap_ns: HOME_LEASE_NS,
+        first_renew_ns: HOME_RENEW_NS,
+        wait_unit: Nanoseconds,
+    )
 }
 
-pub fn directory_u64_takeover(mut tx: store.Tx, h: Handles, boot_ns: u64) -> Result[
-    lease_directory.DirSession, lease_directory.DirError] {
-    lease_directory.open_writer_tx(mut tx, h, directory_u64_config(), 0u64, 18446744073709551615u64,
-        boot_ns)
+pub fn directory_u64_takeover(
+    mut tx: store.Tx,
+    h: Handles,
+    boot_ns: u64,
+) -> Result[lease_directory.DirSession, lease_directory.DirError] {
+    lease_directory.open_writer_tx(
+        mut tx,
+        h,
+        directory_u64_config(),
+        0u64,
+        18446744073709551615u64,
+        boot_ns,
+    )
 }
 
-pub fn directory_u64_claim(mut tx: store.Tx, h: Handles, _caller: runner.Caller, boot_ns: u64,
-    session: lease_directory.DirSession, take req: lease_directory.ClaimReq[u64]) -> Result[
-    lease_directory.LeaseGrant, lease_directory.DirError] {
+pub fn directory_u64_claim(
+    mut tx: store.Tx,
+    h: Handles,
+    _caller: runner.Caller,
+    boot_ns: u64,
+    session: lease_directory.DirSession,
+    take req: lease_directory.ClaimReq[u64],
+) -> Result[lease_directory.LeaseGrant, lease_directory.DirError] {
     lease_directory.claim_tx(mut tx, h, session, boot_ns, take req)
 }
 
-pub fn directory_u64_renew(mut tx: store.Tx, h: Handles, _caller: runner.Caller, boot_ns: u64,
-    session: lease_directory.DirSession, take req: lease_directory.RenewReq[u64]) -> Result[
-    lease_directory.LeaseGrant, lease_directory.DirError] {
+pub fn directory_u64_renew(
+    mut tx: store.Tx,
+    h: Handles,
+    _caller: runner.Caller,
+    boot_ns: u64,
+    session: lease_directory.DirSession,
+    take req: lease_directory.RenewReq[u64],
+) -> Result[lease_directory.LeaseGrant, lease_directory.DirError] {
     lease_directory.renew_tx(mut tx, h, session, boot_ns, req)
 }
 
-pub fn directory_u64_release(mut tx: store.Tx, h: Handles, _caller: runner.Caller, boot_ns: u64,
-    session: lease_directory.DirSession, take req: lease_directory.ReleaseReq[u64]) -> Result[(),
-    lease_directory.DirError] {
+pub fn directory_u64_release(
+    mut tx: store.Tx,
+    h: Handles,
+    _caller: runner.Caller,
+    boot_ns: u64,
+    session: lease_directory.DirSession,
+    take req: lease_directory.ReleaseReq[u64],
+) -> Result[(), lease_directory.DirError] {
     lease_directory.release_tx(mut tx, h, session, boot_ns, req)
 }
 
@@ -45,21 +74,42 @@ fn directory_u64_leases(h: Handles) -> store.Table[u64, lease_directory.LeaseRow
     clone(h.leases)
 }
 
-pub fn directory_u64_read(_tx: store.Tx, h: Handles, take _arg: ()) -> Result[runner.Answer[()],
-    Capacity] {
+pub fn directory_u64_read(
+    _tx: store.Tx,
+    h: Handles,
+    take _arg: (),
+) -> Result[runner.Answer[()], Capacity] {
     runner.table_answer("leases", h.leases, Unbounded, Unbounded)
 }
 
-pub fn register_u64_directory_place(mut registry: runner.Registry[(), Handles]) -> Result[(),
-    runner.RegisterError] {
+pub fn register_u64_directory_place(
+    mut registry: runner.Registry[(), Handles],
+) -> Result[(), runner.RegisterError] {
     runner.takeover(mut registry, code.describe(directory_u64_takeover))?
-    runner.transact_participating(mut registry, code.describe(directory_u64_claim), 65536u64,
-        runner.DEFAULT_STEPS)?
-    runner.transact_participating(mut registry, code.describe(directory_u64_renew), 65536u64,
-        runner.DEFAULT_STEPS)?
-    runner.transact_participating(mut registry, code.describe(directory_u64_release), 65536u64,
-        runner.DEFAULT_STEPS)?
+    runner.transact_participating(
+        mut registry,
+        code.describe(directory_u64_claim),
+        65536u64,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.transact_participating(
+        mut registry,
+        code.describe(directory_u64_renew),
+        65536u64,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.transact_participating(
+        mut registry,
+        code.describe(directory_u64_release),
+        65536u64,
+        runner.DEFAULT_STEPS,
+    )?
     let slots = runner.table_slot("leases", code.describe(directory_u64_leases))?
-    runner.query(mut registry, code.describe(directory_u64_read), take slots, 65536u64,
-        runner.DEFAULT_STEPS)
+    runner.query(
+        mut registry,
+        code.describe(directory_u64_read),
+        take slots,
+        65536u64,
+        runner.DEFAULT_STEPS,
+    )
 }

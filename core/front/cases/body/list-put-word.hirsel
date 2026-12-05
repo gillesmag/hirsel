@@ -37,14 +37,16 @@ fn exact_fit() -> bool {
 // Capacity 1 costs 8. Growing to len+8 = 9 costs 16; none remains under bound 8.
 // Refusal must retain data, len, cap, and the original byte.
 fn refused() -> bool {
-    let r = isolate(fn() -> Result[bool, Capacity] {
-        bound bytes 8 {
-            let mut b: Bytes = list.with_capacity(1)
-            list.push(mut b, 0xA5)
-            list.put_word_le(mut b, 0x0807060504030201u64)
-            false
-        }
-    })
+    let r = isolate(
+        fn() -> Result[bool, Capacity] {
+            bound bytes 8 {
+                let mut b: Bytes = list.with_capacity(1)
+                list.push(mut b, 0xA5)
+                list.put_word_le(mut b, 0x0807060504030201u64)
+                false
+            }
+        },
+    )
     match caught(take r) {
         Some(c) => c.requested == 16 && c.available == 0,
         None => false
@@ -55,8 +57,13 @@ fn literal_bytes() -> bool {
     let mut b = b"abc"
     list.put_word_le(mut b, 0x0807060504030201u64)
     let again = b"abc"
-    list.len(b) == 11 && b[0] == 97 && b[1] == 98 && b[2] == 99 && bytes_match(b, 3) && list.len(
-        again) == 3 && again[2] == 99
+    list.len(b) == 11
+        && b[0] == 97
+        && b[1] == 98
+        && b[2] == 99
+        && bytes_match(b, 3)
+        && list.len(again) == 3
+        && again[2] == 99
 }
 
 fn unaligned() -> bool {

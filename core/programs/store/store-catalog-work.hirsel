@@ -5,13 +5,21 @@ pub fn tiered_source(roots: pages.Roots, id: u32) -> Result[bool, types.Failure]
     Ok(pages.collection_descriptor(descriptor).residency == ResidentTiered)
 }
 
-pub fn define_collection(mut tree: pages.PageTree, id: u32, kind: u8, private_from: u64,
-    mut ids: u64) -> Result[(), types.Failure] {
+pub fn define_collection(
+    mut tree: pages.PageTree,
+    id: u32,
+    kind: u8,
+    private_from: u64,
+    mut ids: u64,
+) -> Result[(), types.Failure] {
     pages.put_collection(mut tree, prefix(id)?, None, kind, private_from, mut ids)
 }
 
-pub fn remove_store_collection(mut tree: pages.PageTree, id: u32, mut final_item: u64) -> Result[
-    u64, types.Failure] {
+pub fn remove_store_collection(
+    mut tree: pages.PageTree,
+    id: u32,
+    mut final_item: u64,
+) -> Result[u64, types.Failure] {
     let key = prefix(id)?
     let charge = match page_layout.lookup(tree.root, key) {
         Some(descriptor) => {
@@ -32,14 +40,24 @@ pub fn remove_store_collection(mut tree: pages.PageTree, id: u32, mut final_item
     Ok(charge)
 }
 
-pub fn bulk_collection(mut tree: pages.PageTree, id: u32, kind: u8, rows: List[page_layout.Row],
-    private_from: u64, mut ids: u64) -> Result[(), types.Failure] {
+pub fn bulk_collection(
+    mut tree: pages.PageTree,
+    id: u32,
+    kind: u8,
+    rows: List[page_layout.Row],
+    private_from: u64,
+    mut ids: u64,
+) -> Result[(), types.Failure] {
     let bulk = pages.page_result(page_layout.bulk(rows, Collection, tree.inline, mut ids))?
     pages.put_collection(mut tree, prefix(id)?, bulk, kind, private_from, mut ids)
 }
 
-pub fn count_page_rows(tree: pages.PageTree, id: u32, low: Bytes, high: Bytes) -> Result[u64,
-    types.Failure] {
+pub fn count_page_rows(
+    tree: pages.PageTree,
+    id: u32,
+    low: Bytes,
+    high: Bytes,
+) -> Result[u64, types.Failure] {
     let collection_key = prefix(id)?
     let Some((root, descriptor)) = page_layout.collection_entry(tree.root, collection_key) else {
         return Ok(0u64)
@@ -50,13 +68,22 @@ pub fn count_page_rows(tree: pages.PageTree, id: u32, low: Bytes, high: Bytes) -
     Ok(int.saturating_sub(until, from))
 }
 
-pub fn drop_collection(mut tree: pages.PageTree, id: u32, private_from: u64, mut ids: u64) ->
-    Result[bool, types.Failure] {
+pub fn drop_collection(
+    mut tree: pages.PageTree,
+    id: u32,
+    private_from: u64,
+    mut ids: u64,
+) -> Result[bool, types.Failure] {
     pages.page_result(page_layout.remove(mut tree.root, prefix(id)?, private_from, mut ids))
 }
 
-pub fn collection_cursor(tree: pages.PageTree, id: u32, low: Bytes, high: Bytes, reverse: bool) ->
-    Result[Option[pages.CollectionCursor], types.Failure] {
+pub fn collection_cursor(
+    tree: pages.PageTree,
+    id: u32,
+    low: Bytes,
+    high: Bytes,
+    reverse: bool,
+) -> Result[Option[pages.CollectionCursor], types.Failure] {
     let leading = prefix(id)?
     let low_prefix = list.slice(low, 0, order.min(4, list.len(low)))
     let high_prefix = list.slice(high, 0, order.min(4, list.len(high)))
@@ -84,8 +111,9 @@ pub fn collection_cursor(tree: pages.PageTree, id: u32, low: Bytes, high: Bytes,
     Ok(Some(pages.CollectionCursor(walk: take walk, leading: take leading)))
 }
 
-pub fn next_page_range(mut rows: pages.PageRange) -> Result[Option[(Bytes, Arc[Bytes])],
-    types.Failure] {
+pub fn next_page_range(
+    mut rows: pages.PageRange,
+) -> Result[Option[(Bytes, Arc[Bytes])], types.Failure] {
     if !rows.nested {
         if let Some(take item) = page_layout.cursor_next(mut rows.listed) {
             let page_layout.CursorRow(key: take key, value: take value, ..) = take item
@@ -105,8 +133,11 @@ pub fn next_page_range(mut rows: pages.PageRange) -> Result[Option[(Bytes, Arc[B
         let Some(take found) = page_layout.cursor_next(mut rows.listed) else {
             return Ok(None)
         }
-        let page_layout.CursorRow(key: take key, value: take descriptor, collection: take subtree) =
-            take found
+        let page_layout.CursorRow(
+            key: take key,
+            value: take descriptor,
+            collection: take subtree,
+        ) = take found
         let Some(take root) = take subtree else {
             return Error(pages.malformed(0))
         }
@@ -283,8 +314,12 @@ pub fn stamp_after(final_item: u64) -> Result[u64, types.Failure] {
     Ok(next_stamp)
 }
 
-pub fn define_store_collection(mut tree: pages.PageTree, id: u32, kind: u8, mut final_item: u64) ->
-    Result[(), types.Failure] {
+pub fn define_store_collection(
+    mut tree: pages.PageTree,
+    id: u32,
+    kind: u8,
+    mut final_item: u64,
+) -> Result[(), types.Failure] {
     let first = stamp_after(final_item)?
     let mut next_stamp = first
     define_collection(mut tree, id, kind, first, mut next_stamp)?
@@ -293,8 +328,13 @@ pub fn define_store_collection(mut tree: pages.PageTree, id: u32, kind: u8, mut 
     Ok(())
 }
 
-pub fn bulk_store_collection(mut tree: pages.PageTree, id: u32, kind: u8, rows: List[
-    page_layout.Row], mut final_item: u64) -> Result[(), types.Failure] {
+pub fn bulk_store_collection(
+    mut tree: pages.PageTree,
+    id: u32,
+    kind: u8,
+    rows: List[page_layout.Row],
+    mut final_item: u64,
+) -> Result[(), types.Failure] {
     let first = stamp_after(final_item)?
     let mut next_stamp = first
     bulk_collection(mut tree, id, kind, rows, first, mut next_stamp)?
@@ -303,8 +343,11 @@ pub fn bulk_store_collection(mut tree: pages.PageTree, id: u32, kind: u8, rows: 
     Ok(())
 }
 
-pub fn remove_store_row(mut tree: pages.PageTree, key: Bytes, mut final_item: u64) -> Result[(),
-    types.Failure] {
+pub fn remove_store_row(
+    mut tree: pages.PageTree,
+    key: Bytes,
+    mut final_item: u64,
+) -> Result[(), types.Failure] {
     let first = stamp_after(final_item)?
     let mut next_stamp = first
     let _ = pages.remove_page_row(mut tree, key, first, mut next_stamp)?
@@ -328,8 +371,12 @@ pub fn over_ceiling(live_bytes: u64, ceiling: u64) -> Result[(), types.Failure] 
     Ok(())
 }
 
-pub fn insert_row(mut ids: u64, mut roots: pages.Roots, take p: Bytes, take raw: Bytes) -> Result[
-    bool, types.Failure] {
+pub fn insert_row(
+    mut ids: u64,
+    mut roots: pages.Roots,
+    take p: Bytes,
+    take raw: Bytes,
+) -> Result[bool, types.Failure] {
     let replaced = match pages.get_page_row(roots.collections, p) {
         Some(_) => true,
         None => false
@@ -354,8 +401,12 @@ pub fn same_bytes(a: Bytes, b: Bytes) -> bool {
     a == b
 }
 
-pub fn catalog_insert(mut ids: u64, roots: pages.Roots, k: Bytes, v: Bytes) -> Result[pages.Roots,
-    types.Failure] {
+pub fn catalog_insert(
+    mut ids: u64,
+    roots: pages.Roots,
+    k: Bytes,
+    v: Bytes,
+) -> Result[pages.Roots, types.Failure] {
     let mut edited = pages.share_roots(roots)
     let first = stamp_after(ids)?
     let mut next_stamp = first

@@ -5,11 +5,15 @@
 // ctf: expect bounded:Stack
 // ctf: steps 4000000000
 fn dive(n: u64) -> u64 {
-    let pad: Inline[u64, 512] =[n; 512]
+    let pad: Inline[u64, 512] = [n; 512]
     let below = dive(n + 1)
     below + pad[0]
 }
 
 pub fn attack(seed: u64) -> Bytes {
-    if dive(seed) == 0 { b"bottom" } else { b"returned" }
+    if dive(seed) == 0 {
+        b"bottom"
+    } else {
+        b"returned"
+    }
 }

@@ -7,15 +7,23 @@ type ScheduleLaw: shareable + send {
 
 fn schedule_law_schema(mut d: store.Declare) -> Result[ScheduleLaw, store.Error] {
     let triggers = triggers.declare_tables(mut d)?
-    let Error(Missing(name)) = schedule.declare_tables(mut d, clone(triggers),
-        schedule.Settings(history: Some(4294967296u64))) else {
+    let Error(
+        Missing(name),
+    ) = schedule.declare_tables(
+        mut d,
+        clone(triggers),
+        schedule.Settings(history: Some(4294967296u64)),
+    ) else {
         fail("unrepresentable schedule history was accepted")
     }
     if name != "entry.schedule.history exceeds the codec collection length" {
         fail("schedule history refusal lost its field")
     }
-    let schedules = schedule.declare_tables(mut d, clone(triggers),
-        schedule.Settings(history: None))?
+    let schedules = schedule.declare_tables(
+        mut d,
+        clone(triggers),
+        schedule.Settings(history: None),
+    )?
     Ok(ScheduleLaw(triggers: take triggers, schedules: take schedules))
 }
 
@@ -26,8 +34,12 @@ fn schedule_law_wiring() -> (triggers.Entries, triggers.Entry[schedule.Tick]) {
     (take entries, take work)
 }
 
-fn schedule_law_run(mut _tx: store.Tx, _h: ScheduleLaw, _caller: Caller, take arg: schedule.Tick) ->
-    Result[(), u64] {
+fn schedule_law_run(
+    mut _tx: store.Tx,
+    _h: ScheduleLaw,
+    _caller: Caller,
+    take arg: schedule.Tick,
+) -> Result[(), u64] {
     Error(arg.anchor)
 }
 
@@ -38,45 +50,73 @@ fn schedule_law_commit[R, E](take run: Result[store.Outcome[R, E], store.Error])
     }
 }
 
-fn schedule_law_first(mut db: store.Db, h: ScheduleLaw, period: u64) -> store.Done[
-    triggers.Id] waits {
-    let made = store.run(mut db, None, (store.copy_env(h), period), fn(mut tx, env) -> Result[
-        triggers.Id, schedule.Error] {
-        let (take wiring, take work) = schedule_law_wiring()
-        schedule.every(mut tx, env.0.schedules, wiring, "job", env.1, work, Invocation)
-    })
+fn schedule_law_first(
+    mut db: store.Db,
+    h: ScheduleLaw,
+    period: u64,
+) -> store.Done[triggers.Id] waits {
+    let made = store.run(
+        mut db,
+        None,
+        (store.copy_env(h), period),
+        fn(mut tx, env) -> Result[triggers.Id, schedule.Error] {
+            let (take wiring, take work) = schedule_law_wiring()
+            schedule.every(mut tx, env.0.schedules, wiring, "job", env.1, work, Invocation)
+        },
+    )
     let commit = schedule_law_commit(take made)
     result.unwrap(store.durable(mut db, commit.ticket))
     take commit
 }
 
 fn schedule_law_status(mut db: store.Db, h: ScheduleLaw) -> schedule.Status waits {
-    let observed = store.run(mut db, None, store.copy_env(h.schedules), fn(mut tx, tables) ->
-        Result[schedule.Status, store.Error] {
-        Ok(option.unwrap(schedule.status(tx, tables, "job")?))
-    })
+    let observed = store.run(
+        mut db,
+        None,
+        store.copy_env(h.schedules),
+        fn(mut tx, tables) -> Result[schedule.Status, store.Error] {
+            Ok(option.unwrap(schedule.status(tx, tables, "job")?))
+        },
+    )
     let commit = schedule_law_commit(take observed)
     let store.Done(value: take status, ..) = take commit
     take status
 }
 
 fn schedule_law_attempt(mut db: store.Db, h: ScheduleLaw, id: triggers.Id) -> TriggerDraft waits {
-    let pend = option.unwrap(result.unwrap(triggers.next_pending(
-        result.unwrap(store.reader(db, 0u64)), store.snapshot(db), h.triggers, scoped fn(
-        current: triggers.Id) -> bool {
-        current != id
-    })))
+    let pend = option
+        .unwrap(result
+        .unwrap(triggers.next_pending(
+        result.unwrap(store.reader(db, 0u64)),
+        store.snapshot(db),
+        h.triggers,
+        scoped fn(current: triggers.Id) -> bool {
+            current != id
+        },
+    )))
     let (take entries, _) = schedule_law_wiring()
     let mut reg: Registry[(), ScheduleLaw] = registry()
-    use_schedule_tables(mut reg, fn(handles: ScheduleLaw) -> schedule.Tables {
-        clone(handles.schedules)
-    })
-    result.unwrap(
-        transact_recovered(mut reg, code.describe(schedule_law_run), 131072, DEFAULT_STEPS))
+    use_schedule_tables(
+        mut reg,
+        fn(handles: ScheduleLaw) -> schedule.Tables {
+            clone(handles.schedules)
+        },
+    )
+    result
+        .unwrap(transact_recovered(mut reg, code.describe(schedule_law_run), 131072, DEFAULT_STEPS))
     let config = trigger_law_config(take entries)
     let (take key, _) = option.unwrap(result.unwrap(trigger_key(reg, pend, config.entries)))
-    result.unwrap(invoke_trigger_transaction(mut db, reg, h, h.triggers, config.entries,
-        config.author, pend, Some(key)))
+    result
+        .unwrap(invoke_trigger_transaction(
+        mut db,
+        reg,
+        h,
+        h.triggers,
+        config.entries,
+        config.author,
+        pend,
+        Some(key),
+    ))
 }
 
 fn schedule_law_fire(mut db: store.Db, h: ScheduleLaw, id: triggers.Id) waits {
@@ -116,8 +156,9 @@ fn every_no_double_no_gap(d: Dir, random: Random, tasks: Tasks) -> Result[(), ()
     }
     clock.set_wall(mut time, base + 2000u64)
     let unconsumed = schedule_law_status(mut reopened, h2)
-    if unconsumed.tick != prior.tick || unconsumed.next != prior.next || option.is_some(
-        unconsumed.tick_outcome) {
+    if unconsumed.tick != prior.tick
+        || unconsumed.next != prior.next
+        || option.is_some(unconsumed.tick_outcome) {
         fail("failed rearm consumed the schedule's only wake")
     }
     schedule_law_fire(mut reopened, h2, prior.tick)
@@ -147,19 +188,34 @@ fn every_no_double_no_gap(d: Dir, random: Random, tasks: Tasks) -> Result[(), ()
     if one != base + 1000u64 || two != base + 2000u64 || three != base + 3000u64 {
         return Error(())
     }
-    let refused = store.run(mut reopened, None, store.copy_env(h2), fn(mut tx, handles) -> Result[
-        (), ()] {
-        let (take wiring, take work) = schedule_law_wiring()
-        let Error(InvalidInterval) = schedule.every(mut tx, handles.schedules, wiring, "job", 0,
-            work, Invocation) else {
-            return Error(())
-        }
-        let Error(InvalidCron) = schedule.cron(mut tx, handles.schedules, wiring, "job",
-            "0 24 * * *", 0, work, Invocation) else {
-            return Error(())
-        }
-        Ok(())
-    })
+    let refused = store.run(
+        mut reopened,
+        None,
+        store.copy_env(h2),
+        fn(mut tx, handles) -> Result[(), ()] {
+            let (take wiring, take work) = schedule_law_wiring()
+            let Error(
+                InvalidInterval,
+            ) = schedule.every(mut tx, handles.schedules, wiring, "job", 0, work, Invocation) else {
+                return Error(())
+            }
+            let Error(
+                InvalidCron,
+            ) = schedule.cron(
+                mut tx,
+                handles.schedules,
+                wiring,
+                "job",
+                "0 24 * * *",
+                0,
+                work,
+                Invocation,
+            ) else {
+                return Error(())
+            }
+            Ok(())
+        },
+    )
     let checked = schedule_law_commit(take refused)
     result.unwrap(store.durable(mut reopened, checked.ticket))
     let kept = schedule_law_status(mut reopened, h2)
@@ -167,32 +223,54 @@ fn every_no_double_no_gap(d: Dir, random: Random, tasks: Tasks) -> Result[(), ()
         return Error(())
     }
     // 2024-02-29 00:15 at UTC+01:00 is 2024-02-28 23:15 UTC.
-    let added = store.run(mut reopened, None, store.copy_env(h2), fn(mut tx, handles) -> Result[
-        triggers.Id, schedule.Error] {
-        let (take wiring, take work) = schedule_law_wiring()
-        schedule.cron(mut tx, handles.schedules, wiring, "job", "15 0 29 2 *", 60, work, Invocation)
-    })
+    let added = store.run(
+        mut reopened,
+        None,
+        store.copy_env(h2),
+        fn(mut tx, handles) -> Result[triggers.Id, schedule.Error] {
+            let (take wiring, take work) = schedule_law_wiring()
+            schedule.cron(
+                mut tx,
+                handles.schedules,
+                wiring,
+                "job",
+                "15 0 29 2 *",
+                60,
+                work,
+                Invocation,
+            )
+        },
+    )
     let replacement = schedule_law_commit(take added)
     result.unwrap(store.durable(mut reopened, replacement.ticket))
     let cron = schedule_law_status(mut reopened, h2)
-    if cron.next != 1709162100000u64 || cron.tick != replacement.value || cron.last_run != Some(
-        next_run) {
+    if cron.next != 1709162100000u64
+        || cron.tick != replacement.value
+        || cron.last_run != Some(next_run) {
         return Error(())
     }
     result.unwrap(store.close(take reopened))
     let mut narrow = result.unwrap(store.open(tasks, dir, c, random, triggers.law_options()))
-    let small = result.unwrap(store.bind_declaration(mut narrow, Open, fn(
-        mut decl: store.Declare) -> Result[ScheduleLaw, store.Error] {
-        let triggers = triggers.declare_tables(mut decl)?
-        let schedules = schedule.declare_tables(mut decl, clone(triggers),
-            schedule.Settings(history: Some(1)))?
-        Ok(ScheduleLaw(triggers: take triggers, schedules: take schedules))
-    }))
+    let small = result
+        .unwrap(store.bind_declaration(
+        mut narrow,
+        Open,
+        fn(mut decl: store.Declare) -> Result[ScheduleLaw, store.Error] {
+            let triggers = triggers.declare_tables(mut decl)?
+            let schedules = schedule.declare_tables(
+                mut decl,
+                clone(triggers),
+                schedule.Settings(history: Some(1)),
+            )?
+            Ok(ScheduleLaw(triggers: take triggers, schedules: take schedules))
+        },
+    ))
     clock.set_wall(mut time, cron.next)
     schedule_law_fire(mut narrow, small, cron.tick)
     let trimmed = schedule_law_status(mut narrow, small)
-    if list.len(trimmed.history) != 1 || trimmed.last_run != cron.last_run || trimmed.next <=
-        cron.next {
+    if list.len(trimmed.history) != 1
+        || trimmed.last_run != cron.last_run
+        || trimmed.next <= cron.next {
         return Error(())
     }
     result.unwrap(store.close(take narrow))
@@ -224,22 +302,39 @@ type ExpiryLaw: shareable + send {
 
 // A memory store whose "sessions" rows k in 1..7 expire at times[k - 1],
 // with a parity index beside the expiry.
-fn expiry_law_store(time: Clock, random: Random, times: Inline[u64, 7]) -> Result[(store.Db,
-    ExpiryLaw), store.Error] waits {
-    let mut db = result.unwrap(store.memory(time, random,
-        store.writer_opening(Memory, 1073741824u64, store.default_settings())))
+fn expiry_law_store(
+    time: Clock,
+    random: Random,
+    times: Inline[u64, 7],
+) -> Result[(store.Db, ExpiryLaw), store.Error] waits {
+    let mut db = result
+        .unwrap(store.memory(
+        time,
+        random,
+        store.writer_opening(Memory, 1073741824u64, store.default_settings()),
+    ))
     let mut d = store.declare(db, Migrate)?
     let mut decl = store.declare_table(mut d, "sessions", std.codec.key_u64(), std.codec.of_u64())?
     store.expire_rows(mut d, mut decl, code.describe(expiry_law_at))?
-    let parity = store.index(mut d, mut decl, "parity", Many, code.describe(expiry_law_parity),
-        std.codec.key_u64())?
+    let parity = store.index(
+        mut d,
+        mut decl,
+        "parity",
+        Many,
+        code.describe(expiry_law_parity),
+        std.codec.key_u64(),
+    )?
     let rows = store.finish(mut d, take decl)?
     let _ = store.seal(mut db, take d)?
     for i in 0u64 .. 7u64 {
-        let filled = store.run(mut db, None, (store.copy_env(rows), i + 1u64, times[i]), fn(mut tx,
-            env) -> Result[(), store.Error] {
-            store.put(mut tx, env.0, env.1, env.2)
-        })?
+        let filled = store.run(
+            mut db,
+            None,
+            (store.copy_env(rows), i + 1u64, times[i]),
+            fn(mut tx, env) -> Result[(), store.Error] {
+                store.put(mut tx, env.0, env.1, env.2)
+            },
+        )?
         if let Committed(_) = filled {} else {
             fail("expiry law: a fixture row did not commit")
         }
@@ -249,8 +344,11 @@ fn expiry_law_store(time: Clock, random: Random, times: Inline[u64, 7]) -> Resul
 
 // The keys in `s`, in order, as the digits of one number: keys 3, 4 and 6
 // read 346.
-fn expiry_law_keys(db: store.Db, s: store.Snapshot, t: store.Table[u64, u64]) -> Result[u64,
-    store.Error] waits {
+fn expiry_law_keys(
+    db: store.Db,
+    s: store.Snapshot,
+    t: store.Table[u64, u64],
+) -> Result[u64, store.Error] waits {
     let r = store.reader(db, 0u64)?
     let mut rows = store.scan(r, s, t, Unbounded, Unbounded)?
     let mut keys = 0u64
@@ -273,8 +371,14 @@ fn expiry_sweep_keeps_time_and_limits(random: Random) -> Result[(), store.Error]
     let (time, take control) = provide.clock(0u64, 1000u64)
     let mut wall_hand = take control
     // Rows 1..7 expire at 1500, 1200, never, 2000, 1200, 1800, 1500.
-    let (take made, h) = expiry_law_store(time, random, [1500u64, 1200u64, 0u64, 2000u64, 1200u64,
-        1800u64, 1500u64])?
+    let (
+        take made,
+        h,
+    ) = expiry_law_store(
+        time,
+        random,
+        [1500u64, 1200u64, 0u64, 2000u64, 1200u64, 1800u64, 1500u64],
+    )?
     let mut db = take made
     let big = 1073741824u64
     clock.set_wall(mut wall_hand, 1600u64)
@@ -366,27 +470,52 @@ fn expiry_law_drive(take job: (ClockHand, Sender[HeadInput])) waits {
 }
 
 @test
-fn head_sweeps_expired_rows(random: Random, tasks: Tasks, trace_sink: Telemetry) -> Result[(),
-    store.Error] waits {
+fn head_sweeps_expired_rows(
+    random: Random,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), store.Error] waits {
     let (time, take control) = provide.clock(0u64, 1000u64)
     // Rows 1..7 expire at 1100, 1200, never, 1200, 1300, never, never.
     // Nothing is due at 1000; at 1199 row 1 is; at 1200 rows 2 and 4 are; at
     // 5000 row 5.
-    let (take made, h) = expiry_law_store(time, random, [1100u64, 1200u64, 0u64, 1200u64, 1300u64,
-        0u64, 0u64])?
+    let (
+        take made,
+        h,
+    ) = expiry_law_store(time, random, [1100u64, 1200u64, 0u64, 1200u64, 1300u64, 0u64, 0u64])?
     let (to_head, from_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(2u64)
     let Mailbox(to: take out, from: take published, ..) = result.unwrap(mailbox(8u64, RowsOnly))
     let entries: Registry[(), ()] = registry()
-    let policy = result.unwrap(window_settings(
+    let policy = result
+        .unwrap(window_settings(
         b"operator.Settings(place_template: Some(Place(upkeep: Some(Upkeep(jobs: Some([Sweep]), sweep_bytes: Some(1))))))",
-        0))
-    let mut hd = Head(publisher_funded: store.reader_pins_active(made), db: take made,
-        publish_images: true, anonymous: anonymous_streams(), r: take entries, h: arc.new(()),
-        out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
-        held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, session: None, desk: no_desk(),
+        0,
+    ))
+    let mut hd = Head(
+        publisher_funded: store.reader_pins_active(made),
+        db: take made,
+        publish_images: true,
+        anonymous: anonymous_streams(),
+        r: take entries,
+        h: arc.new(()),
+        out: take out,
+        busy: map.new(),
+        waiting: list.new(),
+        group: list.new(),
+        last: None,
+        held: list.new(),
+        wakes: false,
+        minted: 0u64,
+        ports: head_ports(),
+        cut: false,
+        trigger_drive: None,
+        parked: list.new(),
+        recovery: None,
+        session: None,
+        desk: no_desk(),
         upkeep: upkeep(operator.upkeep_policy(policy)),
-        tel: head_telemetry(trace_sink, random, 1000000))
+        tel: head_telemetry(trace_sink, random, 1000000),
+    )
     let driving = task.spawn(tasks, bytes 65536u64, (take control, take to_head), expiry_law_drive)
     let mut no_triggers: Option[triggers.Tables] = None
     let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
@@ -401,8 +530,11 @@ fn head_sweeps_expired_rows(random: Random, tasks: Tasks, trace_sink: Telemetry)
             list.push(mut served, expiry_law_keys(db, at, h.rows)?)
         }
     }
-    if list.len(served) != 4 || served[0] != 234567 || served[1] != 34567 || served[2] != 3567 ||
-        served[3] != 367 {
+    if list.len(served) != 4
+        || served[0] != 234567
+        || served[1] != 34567
+        || served[2] != 3567
+        || served[3] != 367 {
         fail("each one-byte sweep must release one oversized due row")
     }
     if expiry_law_keys(db, store.snapshot(db), h.rows)? != 367u64 {

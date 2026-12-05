@@ -123,8 +123,14 @@ fn live_place(key: Bytes, entry: PlaceEntry, reader: Option[u64]) -> Option[Plac
             return Some(PlaceStopped)
         }
         return match entry.holder {
-            LiveHolder(LocalHolder(_), _, port) => Some(PlaceLive(channel.sender(port),
-                Some(PlaceCaller(key: clone(key), role: ReaderRoute, registration: registered)))),
+            LiveHolder(
+                LocalHolder(_),
+                _,
+                port,
+            ) => Some(PlaceLive(
+                channel.sender(port),
+                Some(PlaceCaller(key: clone(key), role: ReaderRoute, registration: registered)),
+            )),
             LiveHolder(RemoteHolder(_), _, port) => Some(PlaceLive(channel.sender(port), None)),
             NoHolder => None,
         }
@@ -159,11 +165,14 @@ type PlaceWaiters {
 
 fn answer_place_waiters(take waiting: PlaceWaiters, stopped: bool) {
     for (_, reply) in waiting.replies {
-        let _ = channel.try_send(reply, if stopped {
-            PlaceStopped
-        } else {
-            PlaceUnknown
-        })
+        let _ = channel.try_send(
+            reply,
+            if stopped {
+                PlaceStopped
+            } else {
+                PlaceUnknown
+            },
+        )
     }
 }
 
@@ -270,10 +279,11 @@ fn serve_front_directory(take job: (Receiver[DirectoryOrder], Option[Sender[Byte
                     }
                 }
                 serve_place_waiters(key, entry, mut waiting)
-                let empty = option.is_none(entry.reader) && match entry.holder {
-                    NoHolder => true,
-                    _ => false,
-                }
+                let empty = option.is_none(entry.reader)
+                    && match entry.holder {
+                        NoHolder => true,
+                        _ => false,
+                    }
                 if !empty {
                     map.insert(mut places, take key, take entry)
                 }
@@ -287,10 +297,13 @@ fn serve_front_directory(take job: (Receiver[DirectoryOrder], Option[Sender[Byte
             },
             HoldPlace(take key, origin, take request) => {
                 if let Some(entry) = map.get(places, key) {
-                    if let Some(PlaceLive(take port, Some(take caller))) = live_place(key, entry,
-                        Some(origin)) {
-                        let _ = channel.try_send(port,
-                            ToPlace(ReaderHoldFrom(take caller, take request)))
+                    if let Some(
+                        PlaceLive(take port, Some(take caller)),
+                    ) = live_place(key, entry, Some(origin)) {
+                        let _ = channel.try_send(
+                            port,
+                            ToPlace(ReaderHoldFrom(take caller, take request)),
+                        )
                     }
                 }
             },
@@ -300,8 +313,10 @@ fn serve_front_directory(take job: (Receiver[DirectoryOrder], Option[Sender[Byte
                     None => None,
                 }
                 if let Some(port) = view target {
-                    let _ = channel.try_send(port,
-                        HandedClient(LocalClient(take dial, take cfg, Ingress, None), at))
+                    let _ = channel.try_send(
+                        port,
+                        HandedClient(LocalClient(take dial, take cfg, Ingress, None), at),
+                    )
                 } else {
                     let _ = ask_place_host(seek, b"certs@1")
                     let _ = std.wsock.try_refuse(take dial, 503u16)
@@ -360,11 +375,18 @@ fn serve_front_directory(take job: (Receiver[DirectoryOrder], Option[Sender[Byte
 /// Start a directory. It ends when its last handle and routing are dropped. A `seek`
 /// receives each key under which no Place is live while an exchange waits on it, and the
 /// host answers with `found_front_place`.
-pub fn front_directory(tasks: Tasks, take seek: Option[Sender[Bytes]]) -> Result[(FrontDirectory,
-    Task[()]), StartError] {
+pub fn front_directory(
+    tasks: Tasks,
+    take seek: Option[Sender[Bytes]],
+) -> Result[(FrontDirectory, Task[()]), StartError] {
     let (to, orders): (Sender[DirectoryOrder], Receiver[DirectoryOrder]) = channel.new(64u64)
-    let serving = task.try_spawn(tasks, bytes 262144u64, (take orders, take seek),
-        serve_front_directory) ?=> |(cap, _)| hosting_shortage(cap)
+    let serving = task.try_spawn(
+        tasks,
+        bytes 262144u64,
+        (take orders, take seek),
+        serve_front_directory,
+    )
+        ?=> |(cap, _)| hosting_shortage(cap)
     Ok((FrontDirectory(orders: take to), take serving))
 }
 
@@ -380,8 +402,12 @@ pub fn found_front_place(directory: FrontDirectory, take key: Bytes, finding: Pl
 
 /// A group's routing in `directory`. With no key the group reaches other Places and is
 /// not reachable itself. A key that `place_key` refuses gives None.
-pub fn front_routing(directory: FrontDirectory, origin: u64, take key: Option[Bytes],
-    role: RouteRole) -> Option[FrontRouting] {
+pub fn front_routing(
+    directory: FrontDirectory,
+    origin: u64,
+    take key: Option[Bytes],
+    role: RouteRole,
+) -> Option[FrontRouting] {
     if let Some(named) = key {
         if named != b"certs@1" && !place_key(named) {
             return None
@@ -399,23 +425,47 @@ type CertificateDial: send {
 }
 
 fn forward_certificate_dial(take job: CertificateDial) waits {
-    let CertificateDial(queue: take queue, directory: take directory, config: take config, holder,
-        clock) = take job
+    let CertificateDial(
+        queue: take queue,
+        directory: take directory,
+        config: take config,
+        holder,
+        clock,
+    ) = take job
     while let Ok(take dial) = conn.receive(queue) {
-        if let Error(_) = channel.send(directory.orders,
-            DialCertificates(holder, take dial, clone(config), host.mono_ns(clock))) {
+        if let Error(
+            _,
+        ) = channel.send(
+            directory.orders,
+            DialCertificates(holder, take dial, clone(config), host.mono_ns(clock)),
+        ) {
             return
         }
     }
 }
 
 // Only the supervised ingress has this dialer to its private directory.
-fn certificate_dialer(directory: FrontDirectory, holder: bool, config: std.wsock.Config,
-    tasks: Tasks, clock: Clock) -> Result[(std.wsock.Dialer, Task[()]), Capacity] {
+fn certificate_dialer(
+    directory: FrontDirectory,
+    holder: bool,
+    config: std.wsock.Config,
+    tasks: Tasks,
+    clock: Clock,
+) -> Result[(std.wsock.Dialer, Task[()]), Capacity] {
     let (take dialer, take queue) = std.wsock.dials(1u64)?
-    let forwarding = task.try_spawn(tasks, bytes 65536u64, CertificateDial(queue: take queue,
-        directory: share_directory(directory), config: clone(config), holder, clock),
-        forward_certificate_dial) ?=> |(cap, _)| cap
+    let forwarding = task.try_spawn(
+        tasks,
+        bytes 65536u64,
+        CertificateDial(
+            queue: take queue,
+            directory: share_directory(directory),
+            config: clone(config),
+            holder,
+            clock,
+        ),
+        forward_certificate_dial,
+    )
+        ?=> |(cap, _)| cap
     Ok((take dialer, take forwarding))
 }
 
@@ -426,8 +476,13 @@ pub fn challenge_token(token: Bytes) -> bool noalloc {
         return false
     }
     for b in token {
-        if !((b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z') || (b >= b'0' && b <= b'9') ||
-            b == b'-' || b == b'_') {
+        if !(
+            (b >= b'a' && b <= b'z')
+                || (b >= b'A' && b <= b'Z')
+                || (b >= b'0' && b <= b'9')
+                || b == b'-'
+                || b == b'_'
+        ) {
             return false
         }
     }
@@ -436,11 +491,16 @@ pub fn challenge_token(token: Bytes) -> bool noalloc {
 
 /// Answer HTTP-01 for `token` with `key_authorization` on every group that shares the
 /// directory, replacing an earlier answer. A token `challenge_token` refuses is ignored.
-pub fn register_challenge(directory: FrontDirectory, take token: Bytes,
-    take key_authorization: Bytes) waits {
+pub fn register_challenge(
+    directory: FrontDirectory,
+    take token: Bytes,
+    take key_authorization: Bytes,
+) waits {
     if challenge_token(token) {
-        let _ = channel.send(directory.orders,
-            RegisterChallenge(take token, take key_authorization))
+        let _ = channel.send(
+            directory.orders,
+            RegisterChallenge(take token, take key_authorization),
+        )
     }
 }
 
@@ -453,8 +513,11 @@ const EDGE_CHALLENGE_NS: u64 = 5000000000u64
 
 type ChallengeLookup: send = ChallengeFound(Bytes) | ChallengeMissing | ChallengeUnavailable
 
-fn resolve_challenge(routing: Option[FrontRouting], take token: Bytes, until: Until) ->
-    ChallengeLookup waits {
+fn resolve_challenge(
+    routing: Option[FrontRouting],
+    take token: Bytes,
+    until: Until,
+) -> ChallengeLookup waits {
     let Some(held) = view routing else {
         return ChallengeMissing
     }
@@ -475,7 +538,8 @@ fn challenge_answer(take found: ChallengeLookup, head_only: bool) -> Bytes {
     match take found {
         ChallengeFound(take body) => {
             let mut reply: Bytes = clone(
-                b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/octet-stream\r\nContent-Length: ")
+                b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/octet-stream\r\nContent-Length: ",
+            )
             let mut length = string.new()
             string.push_u64(mut length, list.len(body))
             list.append(mut reply, string.as_bytes(length))
@@ -486,16 +550,24 @@ fn challenge_answer(take found: ChallengeLookup, head_only: bool) -> Bytes {
             take reply
         },
         ChallengeMissing => clone(
-            b"HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"),
+            b"HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+        ),
         ChallengeUnavailable => clone(
-            b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"),
+            b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+        ),
     }
 }
 
 fn share_front_routing(routing: Option[FrontRouting]) -> Option[FrontRouting] {
     match routing {
-        Some(held) => Some(FrontRouting(orders: channel.sender(held.orders), origin: held.origin,
-            key: clone(held.key), role: held.role)),
+        Some(
+            held,
+        ) => Some(FrontRouting(
+            orders: channel.sender(held.orders),
+            origin: held.origin,
+            key: clone(held.key),
+            role: held.role,
+        )),
         None => None,
     }
 }
@@ -503,8 +575,10 @@ fn share_front_routing(routing: Option[FrontRouting]) -> Option[FrontRouting] {
 fn register_front_place(routing: Option[FrontRouting], port: Sender[FrontEvent]) waits {
     if let Some(held) = routing {
         if let Some(key) = held.key {
-            let _ = channel.send(held.orders,
-                RegisterPlace(clone(key), held.origin, held.role, channel.sender(port)))
+            let _ = channel.send(
+                held.orders,
+                RegisterPlace(clone(key), held.origin, held.role, channel.sender(port)),
+            )
         }
     }
 }
@@ -648,8 +722,12 @@ fn track_front_frames(mut seen: FrontSentFrames, data: Bytes, count: u64) noallo
 
 // A Place the host is waking that has not registered by `until` is answered as one that
 // cannot be woken.
-fn resolve_front_place(routing: Option[FrontRouting], take key: Bytes, reader: Option[u64],
-    until: Until) -> (u64, PlaceAnswer) waits {
+fn resolve_front_place(
+    routing: Option[FrontRouting],
+    take key: Bytes,
+    reader: Option[u64],
+    until: Until,
+) -> (u64, PlaceAnswer) waits {
     if let Some(held) = routing {
         let (reply, resolving): (Sender[PlaceAnswer], Receiver[PlaceAnswer]) = channel.new(1u64)
         if let Ok(()) = channel.send(held.orders, ResolvePlace(take key, reader, take reply)) {
@@ -674,8 +752,12 @@ fn forward_reader_hold(routing: Option[FrontRouting], take request: store.Reader
     }
 }
 
-fn send_write_leg_credential(mut group: FrontGroup, session: u64, take credential: Bytes,
-    out: Sender[FrontIn]) -> bool waits {
+fn send_write_leg_credential(
+    mut group: FrontGroup,
+    session: u64,
+    take credential: Bytes,
+    out: Sender[FrontIn],
+) -> bool waits {
     if let Some(id) = front_connection_of(group, session) {
         return front_write_leg_credential(mut group, id, session, take credential, out)
     }
@@ -686,13 +768,16 @@ fn open_front_write_leg(mut group: FrontGroup, request: u64, out: Sender[FrontIn
     let Some(take routing) = share_front_routing(group.routing) else {
         return front_send(mut group, out, WriteLegOpened(request, None))
     }
-    if !role_reads(routing.role) || option.is_none(routing.key) || map.len(group.connections) >=
-        group.cfg.sockets_max || group.last_connection >= FRONT_H1_READ_BIT - 1u64 ||
-        group.last_session >= FRONT_H1_READ_BIT - 1u64 {
+    if !role_reads(routing.role)
+        || option.is_none(routing.key)
+        || map.len(group.connections) >= group.cfg.sockets_max
+        || group.last_connection >= FRONT_H1_READ_BIT - 1u64
+        || group.last_session >= FRONT_H1_READ_BIT - 1u64 {
         return front_send(mut group, out, WriteLegOpened(request, None))
     }
-    let Ok((take back, take replies)) = std.wsock.local_conn(
-        std.wsock.defaults(std.http_origin.native_origin())) else {
+    let Ok(
+        (take back, take replies),
+    ) = std.wsock.local_conn(std.wsock.defaults(std.http_origin.native_origin())) else {
         return front_send(mut group, out, WriteLegOpened(request, None))
     }
     let id = group.last_connection + 1u64
@@ -702,14 +787,21 @@ fn open_front_write_leg(mut group: FrontGroup, request: u64, out: Sender[FrontIn
     group.last_session = session
     map.insert(mut group.connections, id, direct_front_connection(Some(session)))
     map.insert(mut group.sessions, session, id)
-    map.insert(mut group.local_dials, id,
-        LocalUpgraded(session, take replies, list.new(), 0u64, false))
+    map.insert(
+        mut group.local_dials,
+        id,
+        LocalUpgraded(session, take replies, list.new(), 0u64, false),
+    )
     front_writer_add_write_leg(mut group, id, session, take routing, take back, deadline)
     front_send(mut group, out, WriteLegOpened(request, Some(session)))
 }
 
-fn begin_front_relay(mut group: FrontGroup, connection: u64, leg: LegId, take port: Sender[
-    FrontEvent]) -> bool {
+fn begin_front_relay(
+    mut group: FrontGroup,
+    connection: u64,
+    leg: LegId,
+    take port: Sender[FrontEvent],
+) -> bool {
     let Some(take held) = map.remove(mut group.connections, connection) else {
         return true
     }
@@ -722,8 +814,15 @@ fn begin_front_relay(mut group: FrontGroup, connection: u64, leg: LegId, take po
             rel.away = Some((leg, take port))
         },
         None => {
-            client.relay = Some(box.new(FrontConnectionRelay(orders: DirectRead,
-                writes: DirectWrite, away: Some((leg, take port)), leg: None, lease: None)))
+            client
+                .relay = Some(box
+                .new(FrontConnectionRelay(
+                orders: DirectRead,
+                writes: DirectWrite,
+                away: Some((leg, take port)),
+                leg: None,
+                lease: None,
+            )))
         },
     }
     map.insert(mut group.connections, connection, take client)
@@ -756,38 +855,66 @@ fn admit_front_leg(mut group: FrontGroup, take leg: RouteLeg, out: Sender[FrontI
         let _ = send_write_order(writes, RefuseLeg(InvalidTarget))
         return true
     }
-    if map.len(group.connections) >= group.cfg.sockets_max || group.last_connection >=
-        FRONT_H1_READ_BIT - 1u64 || group.last_session >= FRONT_H1_READ_BIT - 1u64 {
+    if map.len(group.connections) >= group.cfg.sockets_max
+        || group.last_connection >= FRONT_H1_READ_BIT - 1u64
+        || group.last_session >= FRONT_H1_READ_BIT - 1u64 {
         let _ = send_write_order(writes, RefuseLeg(Full))
         return true
     }
-    let FrontHead(peer: take peer, method: take method, uri: take uri, accepted, trace,
-        credential: take credential, ..) = take opening
+    let FrontHead(
+        peer: take peer,
+        method: take method,
+        uri: take uri,
+        accepted,
+        trace,
+        credential: take credential,
+        ..,
+    ) = take opening
     group.last_connection += 1u64
     let connection = group.last_connection
     group.last_session += 1u64
     let session = group.last_session
     let ready = send_read_order(orders, Assigned(session))
-    map.insert(mut group.connections, connection,
-        relayed_front_connection(session, take orders, take writes, id))
+    map.insert(
+        mut group.connections,
+        connection,
+        relayed_front_connection(session, take orders, take writes, id),
+    )
     map.insert(mut group.sessions, session, connection)
     map.insert(mut group.legs, id, connection)
     if let Error(_) = ready {
         return finish_front_client(mut group, connection, out)
     }
-    send_front_input(out, announce_front(FrontHead(peer: take peer, method: take method,
-        uri: take uri, route_key, accepted, trace, caller: None, credential: take credential),
-        session))
+    send_front_input(
+        out,
+        announce_front(
+            FrontHead(
+                peer: take peer,
+                method: take method,
+                uri: take uri,
+                route_key,
+                accepted,
+                trace,
+                caller: None,
+                credential: take credential,
+            ),
+            session,
+        ),
+    )
 }
 
 // Admit one HTTP/2 or HTTP/3 stream leg into this group's Front loop. Refusal reports
 // LegClosed immediately so the mux connection can reply 503 and release its A4 work slot.
-fn admit_front_mux_leg(mut group: FrontGroup, take leg: MuxRouteLeg, out: Sender[FrontIn]) ->
-    bool waits {
+fn admit_front_mux_leg(
+    mut group: FrontGroup,
+    take leg: MuxRouteLeg,
+    out: Sender[FrontIn],
+) -> bool waits {
     let MuxRouteLeg(id, opening: take opening, peer: take mux_peer) = take leg
-    if map.len(group.connections) >= group.cfg.sockets_max || group.last_connection >=
-        FRONT_H1_READ_BIT - 1u64 || group.last_session >= FRONT_H1_READ_BIT - 1u64 ||
-        option.is_some(front_leg_connection(group, id)) {
+    if map.len(group.connections) >= group.cfg.sockets_max
+        || group.last_connection >= FRONT_H1_READ_BIT - 1u64
+        || group.last_session >= FRONT_H1_READ_BIT - 1u64
+        || option.is_some(front_leg_connection(group, id)) {
         mux_peer_send_closed(take mux_peer)
         return true
     }
@@ -795,31 +922,59 @@ fn admit_front_mux_leg(mut group: FrontGroup, take leg: MuxRouteLeg, out: Sender
         mux_peer_send_closed(take mux_peer)
         return true
     }
-    let FrontHead(peer: take peer, method: take method, uri: take uri, accepted, trace,
-        caller: take caller, credential: take credential, ..) = take opening
+    let FrontHead(
+        peer: take peer,
+        method: take method,
+        uri: take uri,
+        accepted,
+        trace,
+        caller: take caller,
+        credential: take credential,
+        ..,
+    ) = take opening
     group.last_connection += 1u64
     let connection = group.last_connection
     group.last_session += 1u64
     let session = group.last_session
     let ready = mux_peer_send_assigned(mux_peer, session)
     let (take read_sink, take write_sink) = mux_peer_sinks(take mux_peer)
-    map.insert(mut group.connections, connection,
-        relayed_front_connection(session, take read_sink, take write_sink, id))
+    map.insert(
+        mut group.connections,
+        connection,
+        relayed_front_connection(session, take read_sink, take write_sink, id),
+    )
     map.insert(mut group.sessions, session, connection)
     map.insert(mut group.legs, id, connection)
     if let Error(_) = ready {
         return finish_front_client(mut group, connection, out)
     }
-    send_front_input(out, announce_front(FrontHead(peer: take peer, method: take method,
-        uri: take uri, route_key, accepted, trace, caller: take caller,
-        credential: take credential), session))
+    send_front_input(
+        out,
+        announce_front(
+            FrontHead(
+                peer: take peer,
+                method: take method,
+                uri: take uri,
+                route_key,
+                accepted,
+                trace,
+                caller: take caller,
+                credential: take credential,
+            ),
+            session,
+        ),
+    )
 }
 
 // Abort an active HTTP/2 or HTTP/3 stream leg: tell the Place `Closed(session, Lost)` and
 // hold `mux_peer` in `draining_work` until the Place releases the session, so A4 credit
 // returns only when handler work actually ends.
-fn abort_front_mux_leg(mut group: FrontGroup, leg: LegId, take mux_peer: MuxPeer, out: Sender[
-    FrontIn]) -> bool waits {
+fn abort_front_mux_leg(
+    mut group: FrontGroup,
+    leg: LegId,
+    take mux_peer: MuxPeer,
+    out: Sender[FrontIn],
+) -> bool waits {
     let Some(id) = front_leg_connection(group, leg) else {
         mux_peer_send_work_done(take mux_peer)
         return true

@@ -11,9 +11,13 @@ pub opaque scoped type TxIndexTiered {
 pub fn fetch_many[K, V](tx: Tx, t: Table[K, V], keys: List[K]) -> Result[List[Option[V]], Error] {
     let mut rows: List[Option[V]] = list.new()
     failure_result_from_rep(types.capacity(list.try_reserve(mut rows, list.len(keys))))?
-    table_fetch_many_loop(tx, list.len(keys), scoped fn(i: u64) -> Result[(), Error] {
-        list.push(mut rows, fetch(tx, t, keys[i])?)
-        Ok(())
-    })?
+    table_fetch_many_loop(
+        tx,
+        list.len(keys),
+        scoped fn(i: u64) -> Result[(), Error] {
+            list.push(mut rows, fetch(tx, t, keys[i])?)
+            Ok(())
+        },
+    )?
     Ok(take rows)
 }

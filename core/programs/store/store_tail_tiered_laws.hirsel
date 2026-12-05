@@ -1,22 +1,33 @@
-fn tail_pin_page(db: Db, fixture: ProjectorFixture, image: Image) -> Result[page_layout.PagePtr,
-    Error] {
+fn tail_pin_page(
+    db: Db,
+    fixture: ProjectorFixture,
+    image: Image,
+) -> Result[page_layout.PagePtr, Error] {
     let name = pages.projector_pin_name(fixture.decl.name, image.slot)
     let slot = pin_index(db, ProjectorPin, name)
     let key = failure_result_from_rep(catalog.prefix(fixture.source_table.id))?
-    let Some((ColdPage(ptr), _)) = page_layout.collection_slot(pages.holder_pins(
-        db.holders)[slot].roots.collections.root, key) else {
+    let Some(
+        (ColdPage(ptr), _),
+    ) = page_layout.collection_slot(
+        pages.holder_pins(db.holders)[slot].roots.collections.root,
+        key,
+    ) else {
         fail("Tiered tail: the published pin must hold a Cold source")
     }
     Ok(ptr)
 }
 
-fn checkpoint_tail_pin(mut db: Db, fixture: ProjectorFixture, image: Image) -> Result[(),
-    Error] waits {
+fn checkpoint_tail_pin(
+    mut db: Db,
+    fixture: ProjectorFixture,
+    image: Image,
+) -> Result[(), Error] waits {
     let original = tail_pin_page(db, fixture, image)?
     let _ = checkpoint(mut db)?
     let moved = tail_pin_page(db, fixture, image)?
-    if original.pack == moved.pack || original.stamp != moved.stamp || compact_listed(db,
-        original.pack) {
+    if original.pack == moved.pack
+        || original.stamp != moved.stamp
+        || compact_listed(db, original.pack) {
         fail("Tiered tail: the cut must relocate the image root and retire the old pack")
     }
     Ok(())

@@ -64,22 +64,26 @@ fn arg_temp(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    id_of(if k == 1 {
-        me(mk(3))
-    } else {
-        me(mk(4))
-    })
+    id_of(
+        if k == 1 {
+            me(mk(3))
+        } else {
+            me(mk(4))
+        },
+    )
 }
 
 fn arg_local(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    id_of(if k == 1 {
-        me(a)
-    } else {
-        me(b)
-    })
+    id_of(
+        if k == 1 {
+            me(a)
+        } else {
+            me(b)
+        },
+    )
 }
 
 fn let_temp(c: u64) -> u64 {
@@ -98,22 +102,27 @@ fn field(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    (if k == 1 {
-        view a
-    } else {
-        me(mk(4))
-    }).id
+    (
+        if k == 1 {
+            view a
+        } else {
+            me(mk(4))
+        }
+    )
+        .id
 }
 
 fn holder(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    let h = Holder(m: if k == 1 {
-        view a
-    } else {
-        me(mk(4))
-    })
+    let h = Holder(
+        m: if k == 1 {
+            view a
+        } else {
+            me(mk(4))
+        },
+    )
     id_of(h.m)
 }
 
@@ -121,15 +130,18 @@ fn two(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    both(if k == 1 {
-        view a
-    } else {
-        me(mk(4))
-    }, if k == 1 {
-        me(mk(3))
-    } else {
-        view b
-    })
+    both(
+        if k == 1 {
+            view a
+        } else {
+            me(mk(4))
+        },
+        if k == 1 {
+            me(mk(3))
+        } else {
+            view b
+        },
+    )
 }
 
 fn option(c: u64) -> u64 {

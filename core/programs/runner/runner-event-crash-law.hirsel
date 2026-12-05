@@ -5,8 +5,10 @@ fn event_crash_client(n: Net, argv: Args) waits {
         fail("missing crash fixture port")
     }
     let port = result.unwrap(std.int.parse_uint(port_text, 10u32))
-    let (take input, _) = net.split(result.unwrap(host.connect(n, staged_crash_addr(int.narrow(
-        port)), Never)))
+    let (
+        take input,
+        _,
+    ) = net.split(result.unwrap(host.connect(n, staged_crash_addr(int.narrow(port)), Never)))
     let mut socket = take input
     let mut packet: Bytes = list.with_capacity(4096u64)
     loop {
@@ -24,40 +26,62 @@ fn event_crash_client(n: Net, argv: Args) waits {
         fail("missing fresh image")
     }
     let codec: std.codec.Codec[Frame] = std.codec.of()
-    let Batch(_, _, _, groups, done, local) = result.unwrap(std.codec.decode(codec,
-        bytes_in)) else {
+    let Batch(
+        _,
+        _,
+        _,
+        groups,
+        done,
+        local,
+    ) = result.unwrap(std.codec.decode(codec, bytes_in)) else {
         fail("first batch")
     }
     let Some(mode) = args.get(argv, 2u64) else {
         fail("missing crash fixture mode")
     }
     let recovered = mode == "read" && args.get(argv, 5u64) == Some("1")
-    if index != list.len(packet) || list.len(groups) != 1u64 || list.len(done) + list.len(local) !=
-        0u64 {
+    if index != list.len(packet)
+        || list.len(groups) != 1u64
+        || list.len(done) + list.len(local) != 0u64 {
         fail("crash client saw an event, an outcome, or the wrong fresh state")
     }
     let Complete(1u32, value, rows) = view groups[0u64] else {
         fail("crash client saw an event, an outcome, or the wrong fresh state")
     }
-    if list.len(value) != 0u64 || list.len(rows) != 1u64 || rows[0u64].value != Some(encoded_u64(
-        if recovered {
-        88u64
-    } else {
-        3u64
-    })) {
+    if list.len(value) != 0u64
+        || list.len(rows) != 1u64
+        || rows[0u64].value
+            != Some(encoded_u64(
+                if recovered {
+                    88u64
+                } else {
+                    3u64
+                },
+            )) {
         fail("crash client saw an event, an outcome, or the wrong fresh state")
     }
 }
 
 fn crash_event_body(mut raw: store.Tx, h: Qh) -> Result[(Bytes, EventTail), Bytes] {
-    let (_, take tail) = event_attempt(mut raw, draft_law_directory(board_feed()), EventLimits(
-        count: 1u32, byte_count: 4096u64), scoped fn(mut tx: EventTx) -> Result[(), ()] {
-        with_rows(mut tx, scoped fn(mut rows: store.Tx) {
-            result.unwrap(store.put(mut rows, h.t, 1u64, 88u64))
-        })
-        result.unwrap(emit(mut tx, board_feed(), 7u8, 165u8))
-        Ok(())
-    }) ?=> |_| b"aborted"
+    let (
+        _,
+        take tail,
+    ) = event_attempt(
+        mut raw,
+        draft_law_directory(board_feed()),
+        EventLimits(count: 1u32, byte_count: 4096u64),
+        scoped fn(mut tx: EventTx) -> Result[(), ()] {
+            with_rows(
+                mut tx,
+                scoped fn(mut rows: store.Tx) {
+                    result.unwrap(store.put(mut rows, h.t, 1u64, 88u64))
+                },
+            )
+            result.unwrap(emit(mut tx, board_feed(), 7u8, 165u8))
+            Ok(())
+        },
+    )
+        ?=> |_| b"aborted"
     Ok((b"committed", take tail))
 }
 
@@ -69,8 +93,16 @@ fn cut_before_event_sync(take observing: (Receiver[u32], Sender[()], Stdout)) wa
     fail("event cut returned before ack")
 }
 
-pub fn event_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout, n: Net,
-    trace_sink: Telemetry) -> Result[(), Exit] waits {
+pub fn event_crash_main(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    argv: Args,
+    out: Stdout,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), Exit] waits {
     let Some(phase) = args.get(argv, 0u64) else {
         fail("missing phase")
     }
@@ -82,8 +114,14 @@ pub fn event_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, o
         event_crash_client(n, argv);
         return Ok(())
     }
-    let mut db = result.unwrap(store.open(tasks, d, c, r, store.writer_opening(Directory, 48u64 *
-        1048576u64, store.default_settings())))
+    let mut db = result
+        .unwrap(store.open(
+        tasks,
+        d,
+        c,
+        r,
+        store.writer_opening(Directory, 48u64 * 1048576u64, store.default_settings()),
+    ))
     if phase == "init" {
         let h = result.unwrap(install_subs_data(mut db))
         set(mut db, h.t, 0u64, 1u64)
@@ -97,27 +135,42 @@ pub fn event_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, o
     let base = store.snapshot(db)
     let reader = result.unwrap(store.reader(db, 0u64))
     let timestamp = option.unwrap(result.unwrap(store.get(reader, base, data, 17u64)))
-    let stream = store.StreamKey(caller: law_caller(1u64), id: store.StreamId(t: timestamp,
-        n: 91u64))
+    let stream = store.StreamKey(
+        caller: law_caller(1u64),
+        id: store.StreamId(t: timestamp, n: 91u64),
+    )
     let digest = store.request_digest(b"recovered-call", b"args")
     let mut reg = result.unwrap(placed(code.describe(board_place), 1048576u64))
     result.unwrap(prepare_event_writers(mut reg))
     let key: Bytes = clone(reg.t.rows[0u64].key)
-    let Mailbox(to: take to, from: take inbox, rounds: take rounds) = result.unwrap(mailbox(8u64,
-        WithEvents))
-    let (ready, started): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
-        channel.new(1u64)
-    let job = Publish(registration: result.unwrap(placed(code.describe(board_place), 1048576u64)),
-        staging: 1048576u64, h: arc.new(Qh(t: clone(data))), read_handle: take reader, base: RowsAt(
-        take base), from: take inbox, rounds: take rounds, ready: take ready, generations: None,
-        waker: None)
+    let Mailbox(
+        to: take to,
+        from: take inbox,
+        rounds: take rounds,
+    ) = result.unwrap(mailbox(8u64, WithEvents))
+    let (
+        ready,
+        started,
+    ): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) = channel.new(1u64)
+    let job = Publish(
+        registration: result.unwrap(placed(code.describe(board_place), 1048576u64)),
+        staging: 1048576u64,
+        h: arc.new(Qh(t: clone(data))),
+        read_handle: take reader,
+        base: RowsAt(take base),
+        from: take inbox,
+        rounds: take rounds,
+        ready: take ready,
+        generations: None,
+        waker: None,
+    )
     let publishing = task.spawn(tasks, bytes 8388608u64, take job, publish)
     if let Ok(None) = channel.receive(started) {} else {
         fail("publisher startup")
     }
     let mut socket = staged_crash_accept(n, out)
-    let mut peer = option.unwrap(staged_subscribe_to(to, tasks, c, r, gap_law_input(key, 1u64, 7u8),
-        None))
+    let mut peer = option
+        .unwrap(staged_subscribe_to(to, tasks, c, r, gap_law_input(key, 1u64, 7u8), None))
     let Ok(WireEvent(e: FromRunner(take initial))) = channel.receive(peer.inbox) else {
         fail("missing initial image")
     }
@@ -146,26 +199,57 @@ pub fn event_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, o
     let mut observer: Option[Task[()]] = None
     let mut forwarder: Option[Task[()]] = None
     if !after_ack {
-        let store.FixtureSyncLatch(submitted: take submitted, release: take release,
-            forwarder: take forwarding) = store.fixture_hold_group(mut db, tasks)
-        observer = Some(task.spawn(tasks, bytes 65536u64, (take submitted, take release, out),
-            cut_before_event_sync))
+        let store.FixtureSyncLatch(
+            submitted: take submitted,
+            release: take release,
+            forwarder: take forwarding,
+        ) = store.fixture_hold_group(mut db, tasks)
+        observer = Some(task.spawn(
+            tasks,
+            bytes 65536u64,
+            (take submitted, take release, out),
+            cut_before_event_sync,
+        ))
         forwarder = Some(take forwarding)
     }
     let h = Qh(t: take data)
-    let served = result.unwrap(store.serve_with_output(mut db, take token, store.Plan(
-        n_e: 131072u64, s_e: 2000000u64, reply_max: 32u64, trace: None), h, crash_event_body))
+    let served = result
+        .unwrap(store.serve_with_output(
+        mut db,
+        take token,
+        store.Plan(n_e: 131072u64, s_e: 2000000u64, reply_max: 32u64, trace: None),
+        h,
+        crash_event_body,
+    ))
     let CommittedOutput(take saved, Some(take tail)) = take served else {
         fail("missing deciding output")
     }
     let Mailbox(to: take held_to, from: take held, ..) = result.unwrap(mailbox(1u64, WithEvents))
-    let mut hd = Head(publisher_funded: store.reader_pins_active(db), db: take db,
-        publish_images: true, anonymous: anonymous_streams(), r: take reg, h: arc.new(take h),
-        out: take held_to, busy: map.new(), waiting: list.new(), group: list.new(), last: Some(
-        saved.ticket), held: list.new(), wakes: false, minted: 0u64, ports: head_ports(),
-        cut: false, trigger_drive: None, parked: list.new(), recovery: None, session: None,
-        desk: no_desk(), upkeep: upkeep(operator.upkeep_defaults()), tel: head_telemetry(trace_sink,
-        r, 1000000))
+    let mut hd = Head(
+        publisher_funded: store.reader_pins_active(db),
+        db: take db,
+        publish_images: true,
+        anonymous: anonymous_streams(),
+        r: take reg,
+        h: arc.new(take h),
+        out: take held_to,
+        busy: map.new(),
+        waiting: list.new(),
+        group: list.new(),
+        last: Some(saved.ticket),
+        held: list.new(),
+        wakes: false,
+        minted: 0u64,
+        ports: head_ports(),
+        cut: false,
+        trigger_drive: None,
+        parked: list.new(),
+        recovery: None,
+        session: None,
+        desk: no_desk(),
+        upkeep: upkeep(operator.upkeep_defaults()),
+        tel: head_telemetry(trace_sink, r, 1000000),
+    )
     result.unwrap(seal_event(mut hd, take tail))
     result.unwrap(gate(mut hd))
     if !after_ack {

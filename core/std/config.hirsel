@@ -65,8 +65,18 @@ pub fn new(source: Option[Env], a: Args, max_errors: u64) -> Reader {
         }
         list.push(mut claims, kind)
     }
-    Reader(source, arguments: a, claims: take claims, modes: map.new(), help, usage: string.new(),
-        positional_bounds: None, errors: list.new(), max_errors, omitted: 0)
+    Reader(
+        source,
+        arguments: a,
+        claims: take claims,
+        modes: map.new(),
+        help,
+        usage: string.new(),
+        positional_bounds: None,
+        errors: list.new(),
+        max_errors,
+        omitted: 0,
+    )
 }
 
 fn flag_name(key: String) -> Result[String, ConfigProblem] {
@@ -119,8 +129,12 @@ fn usage_line(mut r: Reader, name: String, key: String, switch: bool) {
     string.push(mut r.usage, key)
 }
 
-fn declare_flag(mut r: Reader, key: String, switch: bool, suffix: scoped fn(mut String)) -> Result[
-    String, ConfigProblem] {
+fn declare_flag(
+    mut r: Reader,
+    key: String,
+    switch: bool,
+    suffix: scoped fn(mut String),
+) -> Result[String, ConfigProblem] {
     let name = flag_name(key)?
     let declared = option.copied(map.get(r.modes, name))
     if let Some(previous) = declared {
@@ -158,8 +172,10 @@ fn claim_flag(mut r: Reader, name: String, switch: bool, mut next: u64) -> Optio
             continue
         }
         let _ = list.set(mut r.claims, i, CLAIMED_FLAG)
-        if !switch && end == string.byte_len(token) && next < list.len(r.claims) &&
-            r.claims[next] == LOOSE {
+        if !switch
+            && end == string.byte_len(token)
+            && next < list.len(r.claims)
+            && r.claims[next] == LOOSE {
             let _ = list.set(mut r.claims, next, FLAG_VALUE)
         }
         return Some(i)
@@ -167,8 +183,12 @@ fn claim_flag(mut r: Reader, name: String, switch: bool, mut next: u64) -> Optio
     None
 }
 
-fn read_flag[T](r: Reader, i: u64, switch: bool, parse: scoped fn(String) -> Result[T,
-    ConfigProblem]) -> Result[T, ConfigProblem] {
+fn read_flag[T](
+    r: Reader,
+    i: u64,
+    switch: bool,
+    parse: scoped fn(String) -> Result[T, ConfigProblem],
+) -> Result[T, ConfigProblem] {
     let token = argument(r.arguments, i)
     let end = flag_end(token)
     if end < string.byte_len(token) {
@@ -182,8 +202,11 @@ fn read_flag[T](r: Reader, i: u64, switch: bool, parse: scoped fn(String) -> Res
     }
 }
 
-fn read_env[T](source: Option[Env], key: String, parse: scoped fn(String) -> Result[T,
-    ConfigProblem]) -> Result[Option[T], ConfigProblem] {
+fn read_env[T](
+    source: Option[Env],
+    key: String,
+    parse: scoped fn(String) -> Result[T, ConfigProblem],
+) -> Result[Option[T], ConfigProblem] {
     let Some(e) = source else {
         return Ok(None)
     }
@@ -195,8 +218,13 @@ fn read_env[T](source: Option[Env], key: String, parse: scoped fn(String) -> Res
     }
 }
 
-fn read[T](mut r: Reader, key: String, switch: bool, parse: scoped fn(String) -> Result[T,
-    ConfigProblem], suffix: scoped fn(mut String)) -> Result[Option[T], ConfigProblem] {
+fn read[T](
+    mut r: Reader,
+    key: String,
+    switch: bool,
+    parse: scoped fn(String) -> Result[T, ConfigProblem],
+    suffix: scoped fn(mut String),
+) -> Result[Option[T], ConfigProblem] {
     let name = declare_flag(mut r, key, switch, suffix)?
     let mut next: u64 = 0
     let Some(first) = claim_flag(mut r, name, switch, mut next) else {
@@ -213,15 +241,28 @@ fn read[T](mut r: Reader, key: String, switch: bool, parse: scoped fn(String) ->
     }
 }
 
-fn get[T](mut r: Reader, key: String, take fallback: Option[T], take placeholder: T, switch: bool,
-    parse: scoped fn(String) -> Result[T, ConfigProblem], show: scoped fn(mut String, T)) -> T {
-    let reading = read(mut r, key, switch, parse, scoped fn(mut text: String) {
-        if let Some(value) = fallback {
-            string.push(mut text, " (default: ")
-            show(mut text, value)
-            string.push(mut text, ")")
-        }
-    })
+fn get[T](
+    mut r: Reader,
+    key: String,
+    take fallback: Option[T],
+    take placeholder: T,
+    switch: bool,
+    parse: scoped fn(String) -> Result[T, ConfigProblem],
+    show: scoped fn(mut String, T),
+) -> T {
+    let reading = read(
+        mut r,
+        key,
+        switch,
+        parse,
+        scoped fn(mut text: String) {
+            if let Some(value) = fallback {
+                string.push(mut text, " (default: ")
+                show(mut text, value)
+                string.push(mut text, ")")
+            }
+        },
+    )
     let problem = match take reading {
         Ok(Some(take value)) => return take value,
         Ok(None) => match take fallback {
@@ -339,11 +380,14 @@ pub fn duration_ms_or(mut r: Reader, key: String, fallback: u64) -> u64 {
 }
 
 fn push_bool(mut text: String, b: bool) {
-    string.push(mut text, if b {
-        "true"
-    } else {
-        "false"
-    })
+    string.push(
+        mut text,
+        if b {
+            "true"
+        } else {
+            "false"
+        },
+    )
 }
 
 fn push_port(mut text: String, n: u16) {
@@ -365,12 +409,15 @@ fn parse_level(s: String) -> Result[telemetry.Level, ConfigProblem] noalloc {
 }
 
 fn push_level(mut text: String, level: telemetry.Level) {
-    string.push(mut text, match level {
-        Debug => "debug",
-        Info => "info",
-        Warn => "warn",
-        Error => "error",
-    })
+    string.push(
+        mut text,
+        match level {
+            Debug => "debug",
+            Info => "info",
+            Warn => "warn",
+            Error => "error",
+        },
+    )
 }
 
 /// Reads a log level, or returns Info on error.
@@ -386,9 +433,14 @@ pub fn log_level_or(mut r: Reader, key: String, fallback: telemetry.Level) -> te
 /// Reads every occurrence in command-line order, or one unsplit environment value.
 pub fn strings(mut r: Reader, key: String) -> List[String] {
     let mut values: List[String] = list.new()
-    let named = declare_flag(mut r, key, false, scoped fn(mut text: String) {
-        string.push(mut text, " (repeatable)")
-    })
+    let named = declare_flag(
+        mut r,
+        key,
+        false,
+        scoped fn(mut text: String) {
+            string.push(mut text, " (repeatable)")
+        },
+    )
     let name = match take named {
         Ok(take name) => take name,
         Error(take problem) => {

@@ -43,8 +43,11 @@ fn upgrade_fates(raw: Bytes) -> Option[places.Fates] {
 }
 
 fn upgrade_id(group: launcher.Group, recipe: Bytes) -> Bytes {
-    let subject: (String, launcher.Group, Bytes) = ("hirsel.host.places.upgrade.v1", clone(group),
-        clone(recipe))
+    let subject: (
+        String,
+        launcher.Group,
+        Bytes,
+    ) = ("hirsel.host.places.upgrade.v1", clone(group), clone(recipe))
     let identity = plan_bytes(subject)
     clone(list.slice(digest_of(identity), 0u64, 16u64))
 }
@@ -65,8 +68,8 @@ fn upgrade_check(tx: store.Tx, t: Tables, row: RequestRow, control: bool) -> Res
     }
     if let Some(line) = st(store.fetch(tx, t.classes, class))? {
         if let OpenTemplate(allowed) = view line.template {
-            if option.is_none(line.ending) && (control || option.is_some(
-                held_template(line, previous))) {
+            if option.is_none(line.ending)
+                && (control || option.is_some(held_template(line, previous))) {
                 if let Some(i) = held_template(line, recipe) {
                     if template_allowed(line.published[i], allowed) {
                         return Ok(())
@@ -80,8 +83,12 @@ fn upgrade_check(tx: store.Tx, t: Tables, row: RequestRow, control: bool) -> Res
 
 // Preparing can be denied on its clearing transaction. A cleared cutover still needs
 // the two templates for its install and recovery, so narrowing waits for its outcome.
-fn check_narrowing_cutovers(tx: store.Tx, t: Tables, class: ClassId, dropped: List[HeldTemplate]) ->
-    Result[(), Refused] {
+fn check_narrowing_cutovers(
+    tx: store.Tx,
+    t: Tables,
+    class: ClassId,
+    dropped: List[HeldTemplate],
+) -> Result[(), Refused] {
     if list.len(dropped) == 0u64 {
         return Ok(())
     }
@@ -89,8 +96,8 @@ fn check_narrowing_cutovers(tx: store.Tx, t: Tables, class: ClassId, dropped: Li
     for template in dropped {
         map.insert(mut recipes, clone(template.recipe), ())
     }
-    let mut children = store.range(tx, t.class_children, Included(child_at(class, "")),
-        Unbounded) ?=> |e| Store(take e)
+    let mut children = store.range(tx, t.class_children, Included(child_at(class, "")), Unbounded)
+        ?=> |e| Store(take e)
     while let Some((key, _)) = st(store.next_in(tx, mut children))? {
         if key.hub != class.hub || key.param != class.param {
             break
@@ -120,15 +127,22 @@ fn check_narrowing_cutovers(tx: store.Tx, t: Tables, class: ClassId, dropped: Li
     Ok(())
 }
 
-fn upgrade_begin(mut tx: store.Tx, t: Tables, class: ClassId, key: Bytes, recipe: Bytes,
-    fates: places.Fates) -> Result[UpgradeStart, UpgradeStop] {
+fn upgrade_begin(
+    mut tx: store.Tx,
+    t: Tables,
+    class: ClassId,
+    key: Bytes,
+    recipe: Bytes,
+    fates: places.Fates,
+) -> Result[UpgradeStart, UpgradeStop] {
     let row = (st(store.fetch(tx, t.classes, class)) ?=> |_| MoveStore) ?=> |_| MoveDenied
     let OpenTemplate(_) = view row.template else {
         return Error(MoveDenied)
     }
     let name = place_key(row.secret, key)
-    let Some(child) = st(store.fetch(tx, t.class_children, child_at(class,
-        name))) ?=> |_| MoveStore else {
+    let Some(
+        child,
+    ) = st(store.fetch(tx, t.class_children, child_at(class, name))) ?=> |_| MoveStore else {
         return Error(MoveGone)
     }
     let g = (st(store.fetch(tx, t.groups, name)) ?=> |_| MoveStore) ?=> |_| MoveGone
@@ -138,8 +152,10 @@ fn upgrade_begin(mut tx: store.Tx, t: Tables, class: ClassId, key: Bytes, recipe
     let Some(previous) = view child.template else {
         return Error(MoveGone)
     }
-    if option.is_some(g.retiring) || option.is_some(row.ending) || !same_class(owner, class) ||
-        child.key != key {
+    if option.is_some(g.retiring)
+        || option.is_some(row.ending)
+        || !same_class(owner, class)
+        || child.key != key {
         return Error(MoveGone)
     }
     let Some(i) = held_template(row, recipe) else {
@@ -160,20 +176,33 @@ fn upgrade_begin(mut tx: store.Tx, t: Tables, class: ClassId, key: Bytes, recipe
         let Hub(prior_class, _) = view prior.principal else {
             return Error(MoveBusy)
         }
-        if !same_class(prior_class, class) || prior.group.incarnation != g.incarnation ||
-            prior.group.name != name {
+        if !same_class(prior_class, class)
+            || prior.group.incarnation != g.incarnation
+            || prior.group.name != name {
             return Error(MoveBusy)
         }
     }
     let held = view row.published[i]
     let mut grants = launcher.no_grants()
     grants.added = clone(held.grants)
-    let wanted = RequestRow(principal: Hub(clone(class), clone(previous)), begin: list.new(),
-        group: clone(group), input: PublicationInput(clone(recipe)),
-        attempt: fresh_attempt(mut tx, t) ?=> |_| MoveStore, deadline_ms: 0u64, status: Open,
-        approved: take grants, admission_plan: None, prepared_plan: None, entries: None,
-        approved_entries: None, fates: Some(clone(fates)), shown: list.new(),
-        gate: Some(clone(held.gate)), assets_staged: false)
+    let wanted = RequestRow(
+        principal: Hub(clone(class), clone(previous)),
+        begin: list.new(),
+        group: clone(group),
+        input: PublicationInput(clone(recipe)),
+        attempt: fresh_attempt(mut tx, t) ?=> |_| MoveStore,
+        deadline_ms: 0u64,
+        status: Open,
+        approved: take grants,
+        admission_plan: None,
+        prepared_plan: None,
+        entries: None,
+        approved_entries: None,
+        fates: Some(clone(fates)),
+        shown: list.new(),
+        gate: Some(clone(held.gate)),
+        assets_staged: false,
+    )
     st(store.put(mut tx, t.requests, d, wanted)) ?=> |_| MoveStore
     st(store.put(mut tx, t.active, name, clone(d))) ?=> |_| MoveStore
     Ok(MoveBegin(take d, take group))
@@ -202,8 +231,17 @@ fn bytes_with_move(moved: u8) -> Bytes {
     take reply
 }
 
-fn upgrade_asked(mut h: Host, class: ClassId, hub: GroupRow, c: launcher.Child, n: u64, key: Bytes,
-    raw: Bytes, f: PlaceFrame, mut out: List[launcher.Request]) -> Option[Bytes] waits {
+fn upgrade_asked(
+    mut h: Host,
+    class: ClassId,
+    hub: GroupRow,
+    c: launcher.Child,
+    n: u64,
+    key: Bytes,
+    raw: Bytes,
+    f: PlaceFrame,
+    mut out: List[launcher.Request],
+) -> Option[Bytes] waits {
     let Some(template) = f.template else {
         return Some(place_tag(PLACE_DENIED))
     }
@@ -225,24 +263,35 @@ fn upgrade_asked(mut h: Host, class: ClassId, hub: GroupRow, c: launcher.Child, 
     }
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(t), store.copy_env(class), store.copy_env(key),
-            store.copy_env(recipe), store.copy_env(fates)), fn(mut tx, env) -> Result[UpgradeStart,
-            UpgradeStop] {
-            upgrade_begin(mut tx, env.0, env.1, env.2, env.3, env.4)
-        })
+        store.run(
+            mut h.db,
+            None,
+            (
+                store.copy_env(t),
+                store.copy_env(class),
+                store.copy_env(key),
+                store.copy_env(recipe),
+                store.copy_env(fates),
+            ),
+            fn(mut tx, env) -> Result[UpgradeStart, UpgradeStop] {
+                upgrade_begin(mut tx, env.0, env.1, env.2, env.3, env.4)
+            },
+        )
     }
     let plan = match take made {
         Ok(Committed(store.Done(value: take intent, ticket: ticket, ..))) => {
             h.unsynced = Some(ticket)
             take intent
         },
-        Ok(Aborted(store.Undone(value: why, ..))) => return Some(match why {
-            MoveGone => place_tag(PLACE_GONE),
-            MoveUnpublished => place_tag(6u8),
-            MoveBusy => place_tag(10u8),
-            MoveDenied => place_tag(PLACE_DENIED),
-            MoveStore => place_unavailable(),
-        }),
+        Ok(Aborted(store.Undone(value: why, ..))) => return Some(
+            match why {
+                MoveGone => place_tag(PLACE_GONE),
+                MoveUnpublished => place_tag(6u8),
+                MoveBusy => place_tag(10u8),
+                MoveDenied => place_tag(PLACE_DENIED),
+                MoveStore => place_unavailable(),
+            },
+        ),
         _ => return Some(place_unavailable()),
     }
     let (d, group): (Bytes, Option[launcher.Group]) = match take plan {
@@ -321,8 +370,14 @@ fn continue_upgrade(mut h: Host, name: String, d: Bytes, mut out: List[launcher.
     }
 }
 
-fn start_upgrade(mut h: Host, name: String, d: Bytes, row: RequestRow, goal: HeldTemplate,
-    mut out: List[launcher.Request]) -> Result[(), Refused] waits {
+fn start_upgrade(
+    mut h: Host,
+    name: String,
+    d: Bytes,
+    row: RequestRow,
+    goal: HeldTemplate,
+    mut out: List[launcher.Request],
+) -> Result[(), Refused] waits {
     let Ok(description) = runner.decode_description(goal.describe) else {
         return Error(Missing("the held template has no description"))
     }
@@ -354,9 +409,22 @@ fn start_upgrade(mut h: Host, name: String, d: Bytes, row: RequestRow, goal: Hel
             Some(control_selection(group, None)?)
         },
     }
-    let asks = prepare_release(mut h, name, Some((clone(d), row.attempt)), goal.assembly,
-        description.digest, description.target, description.n_place, goal.root_limit, None,
-        row.approved, None, None, None, control)?
+    let asks = prepare_release(
+        mut h,
+        name,
+        Some((clone(d), row.attempt)),
+        goal.assembly,
+        description.digest,
+        description.target,
+        description.n_place,
+        goal.root_limit,
+        None,
+        row.approved,
+        None,
+        None,
+        None,
+        control,
+    )?
     for take ask in take asks {
         list.push(mut out, take ask)
     }
@@ -379,35 +447,52 @@ fn control_target_held(h: Host, name: String, assembly: Bytes) -> bool waits {
     let Some(i) = held_template(line, recipe) else {
         return false
     }
-    option.is_none(line.ending) && line.published[i].assembly == assembly && template_allowed(
-        line.published[i], allowed)
+    option.is_none(line.ending)
+        && line.published[i].assembly == assembly
+        && template_allowed(line.published[i], allowed)
 }
 
-fn control_selection(group: GroupRow, witness: Option[u64]) -> Result[runner.StoreControl,
-    Refused] {
+fn control_selection(
+    group: GroupRow,
+    witness: Option[u64],
+) -> Result[runner.StoreControl, Refused] {
     let Some(id) = group.store_id else {
         return Error(Missing("child StoreId"))
     }
     let Some(binding) = view group.open_binding else {
         return Error(Missing("the child has no recorded release binding"))
     }
-    Ok(runner.StoreControl(activation: group.activation, store_id: id,
-        binding: clone(binding.identity), allowance: group.class_root_limit,
-        n_place: binding.n_place, witness: witness))
+    Ok(runner.StoreControl(
+        activation: group.activation,
+        store_id: id,
+        binding: clone(binding.identity),
+        allowance: group.class_root_limit,
+        n_place: binding.n_place,
+        witness: witness,
+    ))
 }
 
 // A bare launcher has lost both ends of a pending cut. Read its witness under the same
 // Directory lock, including when OLD is revoked. Neither application runs for this read.
-fn probe_control(mut h: Host, name: String, g: GroupRow, d: DeployRow, mut out: List[
-    launcher.Request]) -> Result[(), Refused] waits {
+fn probe_control(
+    mut h: Host,
+    name: String,
+    g: GroupRow,
+    d: DeployRow,
+    mut out: List[launcher.Request],
+) -> Result[(), Refused] waits {
     let selected = control_selection(g, Some(d.activation))?
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(t), store.copy_env(name)), fn(mut tx, env) ->
-            Result[u64, Refused] {
-            let (_, gen) = remark(mut tx, env.0, env.1)?
-            Ok(gen)
-        })
+        store.run(
+            mut h.db,
+            None,
+            (store.copy_env(t), store.copy_env(name)),
+            fn(mut tx, env) -> Result[u64, Refused] {
+                let (_, gen) = remark(mut tx, env.0, env.1)?
+                Ok(gen)
+            },
+        )
     }
     let gen = decided(mut h, take made)?
     let mut state = vol_read(h, name)
@@ -420,34 +505,58 @@ fn probe_control(mut h: Host, name: String, g: GroupRow, d: DeployRow, mut out: 
     Ok(())
 }
 
-fn control_witness(mut h: Host, name: String, g: GroupRow, gen: u64, reply: runner.HostReply,
-    d: DeployRow, mut out: List[launcher.Request]) waits {
+fn control_witness(
+    mut h: Host,
+    name: String,
+    g: GroupRow,
+    gen: u64,
+    reply: runner.HostReply,
+    d: DeployRow,
+    mut out: List[launcher.Request],
+) waits {
     let selection = launcher.Selection(activation: g.activation, assembly: clone(g.assembly))
     match reply {
         PlaceCurrent(at, raw) => {
             if let Some(read) = read_place(raw) {
-                if at == d.activation && list.len(d.digest) == 32u64 && read.witness_present &&
-                    read.prepared == d.digest && matches_binding(d.binding, read) {
+                if at == d.activation
+                    && list.len(d.digest) == 32u64
+                    && read.witness_present
+                    && read.prepared == d.digest
+                    && matches_binding(d.binding, read) {
                     report_recovery(mut h, name, gen, at, selection, raw, false)
                 }
             }
         },
         PlaceOpened(ready) => {
             if let Some(read) = read_place(ready.read) {
-                if ready.version == g.activation && !read.witness_present && list.len(
-                    read.prepared) == 0u64 && matches_binding(d.old_binding, read) {
+                if ready.version == g.activation
+                    && !read.witness_present
+                    && list.len(read.prepared) == 0u64
+                    && matches_binding(d.old_binding, read) {
                     report_recovery(mut h, name, gen, ready.version, selection, ready.read, true)
                 }
             }
-            list.push(mut out, Command(deploy_owner(name, g.incarnation, gen, true),
-                abort_command(d.attempt, d.retry_of)))
+            list.push(
+                mut out,
+                Command(
+                    deploy_owner(name, g.incarnation, gen, true),
+                    abort_command(d.attempt, d.retry_of),
+                ),
+            )
         },
         _ => (),
     }
 }
 
-fn control_placed(mut h: Host, c: launcher.Child, gen: u64, g: GroupRow, reply: runner.HostReply,
-    now: Now, mut out: List[launcher.Request]) waits {
+fn control_placed(
+    mut h: Host,
+    c: launcher.Child,
+    gen: u64,
+    g: GroupRow,
+    reply: runner.HostReply,
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
     let name = view c.group.name
     let state = vol_read(h, name)
     if state.control != Some(gen) {
@@ -460,12 +569,23 @@ fn control_placed(mut h: Host, c: launcher.Child, gen: u64, g: GroupRow, reply: 
         let p: Prep = clone(preparing)
         if let Describing = p.stage {
             match reply {
-                PlaceOpened(ready) if ready.version == g.activation && g.store_id == Some((
-                    ready.store_hi, ready.store_lo)) => prep_description(mut h, name, g, take p,
-                    ready.describe, mut out),
+                PlaceOpened(
+                    ready,
+                ) if ready.version == g.activation
+                    && g.store_id
+                        == Some((
+                            ready.store_hi,
+                            ready.store_lo,
+                        )) => prep_description(mut h, name, g, take p, ready.describe, mut out),
                 PlaceRefused(why) => prep_fail(mut h, name, take p, why, false, mut out),
-                _ => prep_fail(mut h, name, take p, "Store control opened another release", true,
-                    mut out),
+                _ => prep_fail(
+                    mut h,
+                    name,
+                    take p,
+                    "Store control opened another release",
+                    true,
+                    mut out,
+                ),
             }
         } else {
             prep_placed(mut h, name, take p, reply, mut out)
@@ -489,8 +609,14 @@ fn control_placed(mut h: Host, c: launcher.Child, gen: u64, g: GroupRow, reply: 
     }
 }
 
-fn select_upgrade(mut tx: store.Tx, t: Tables, name: String, mut g: GroupRow, request: Option[
-    Bytes], new: bool) -> Result[(), Refused] {
+fn select_upgrade(
+    mut tx: store.Tx,
+    t: Tables,
+    name: String,
+    mut g: GroupRow,
+    request: Option[Bytes],
+    new: bool,
+) -> Result[(), Refused] {
     let Some(d) = view request else {
         return Ok(())
     }
@@ -527,8 +653,9 @@ fn select_upgrade(mut tx: store.Tx, t: Tables, name: String, mut g: GroupRow, re
 // A crash can split recording the request from recording its Preparing deploy.
 fn interrupt_unstarted_upgrades(mut h: Host) waits {
     let reader = result.unwrap(store.reader(h.db, 0u64))
-    let Ok(take scanned) = store.scan(reader, store.snapshot(h.db), h.t.active, Unbounded,
-        Unbounded) else {
+    let Ok(
+        take scanned,
+    ) = store.scan(reader, store.snapshot(h.db), h.t.active, Unbounded, Unbounded) else {
         return
     }
     let mut interrupted_ids: List[Bytes] = list.new()

@@ -28,11 +28,12 @@ pub fn window(n: u64) -> Result[Window, WindowError] {
     }
     let mut wide: List[u64] = list.new()
     if n > INLINE_BITS {
-        let count = n / 64 + if n % 64 == 0 {
-            0
-        } else {
-            1
-        }
+        let count = n / 64
+            + if n % 64 == 0 {
+                0
+            } else {
+                1
+            }
         list.try_reserve(mut wide, count) ?=> |c| Capacity(c)
         list.fill(mut wide, count, 0u64)
     }

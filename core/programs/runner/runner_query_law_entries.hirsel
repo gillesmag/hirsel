@@ -1,8 +1,15 @@
 fn owe_content_view(o: Owe) -> OweContent {
     match o.body {
-        Content(content) => OweContent(generations: clone(content.generations),
-            rows: clone(content.rows), groups: clone(content.groups), ended: clone(content.ended),
-            group_bytes: content.group_bytes, frame_limit: content.frame_limit),
+        Content(
+            content,
+        ) => OweContent(
+            generations: clone(content.generations),
+            rows: clone(content.rows),
+            groups: clone(content.groups),
+            ended: clone(content.ended),
+            group_bytes: content.group_bytes,
+            frame_limit: content.frame_limit,
+        ),
         Reset(_) => empty_owe_content(),
     }
 }
@@ -44,8 +51,11 @@ fn wire_law_open[G: send](mut s: WireSession[G], take caller: Caller) {
 }
 
 // Tests seed an already-open session one entry at a time.
-fn wire_know[G: send, H: shareable + inert + send](mut s: WireSession[G], r: Registry[G, H],
-    take key: Bytes) {
+fn wire_know[G: send, H: shareable + inert + send](
+    mut s: WireSession[G],
+    r: Registry[G, H],
+    take key: Bytes,
+) {
     if let Open(caller: _, entries: mut entries, ..) = s.seat.handshake {
         list.push(mut entries, wire_known_entry(r, take key))
     } else {
@@ -172,16 +182,18 @@ fn plain_messages(inbox: PublisherInbox) -> View[Receiver[PublisherMessage[Never
     from
 }
 
-fn event_messages(inbox: PublisherInbox) -> View[Receiver[PublisherMessage[Box[
-    EventBoundary]]]] in inbox {
+fn event_messages(
+    inbox: PublisherInbox,
+) -> View[Receiver[PublisherMessage[Box[EventBoundary]]]] in inbox {
     let EventInbox(from) = view inbox else {
         fail("expected an event publisher inbox")
     }
     from
 }
 
-fn event_sender(address: PublisherPost) -> View[Sender[PublisherMessage[Box[
-    EventBoundary]]]] in address {
+fn event_sender(
+    address: PublisherPost,
+) -> View[Sender[PublisherMessage[Box[EventBoundary]]]] in address {
     let EventPost(to) = view address else {
         fail("expected an event publisher address")
     }

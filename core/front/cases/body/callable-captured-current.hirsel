@@ -31,11 +31,14 @@ fn fields() -> u64 {
     let mut a: u64 = 1;
     let mut b: u64 = 2;
     let mut c: u64 = 3
-    let mut p = (scoped fn() {
-        a += 1
-    }, scoped fn() {
-        b += 10
-    })
+    let mut p = (
+        scoped fn() {
+            a += 1
+        },
+        scoped fn() {
+            b += 10
+        },
+    )
     let invoke = scoped fn() {
         p.0()
     }
@@ -50,11 +53,14 @@ fn copied() -> u64 {
     let mut a: u64 = 1;
     let mut b: u64 = 2;
     let mut c: u64 = 3
-    let mut p = (scoped fn() {
-        a += 1
-    }, scoped fn() {
-        b += 10
-    })
+    let mut p = (
+        scoped fn() {
+            a += 1
+        },
+        scoped fn() {
+            b += 10
+        },
+    )
     let invoke = scoped fn() {
         let q = view p;
         q.0()
@@ -184,8 +190,16 @@ fn alias() -> u64 {
 }
 
 pub fn main() -> Result[(), Exit] {
-    if direct() + fields() + copied() + nested() + captureless() + coalesced() + cycle() + modes() +
-        alias() == 264u64 {
+    if direct()
+        + fields()
+        + copied()
+        + nested()
+        + captureless()
+        + coalesced()
+        + cycle()
+        + modes()
+        + alias()
+        == 264u64 {
         Ok(())
     } else {
         Error(Exit(status: 1))

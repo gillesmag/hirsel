@@ -42,12 +42,26 @@ fn plan_fork(mut db: Db, name: String, from: Snapshot) -> Result[ForkPlan, Error
         return Ok(LiveFork(slot))
     }
     check_capture_lease(db, from)?
-    let (take head, take indexed_name) = disk_allocation(scoped fn() -> Result[(pages.Head, String),
-        Error] {
-        Ok((pages.Head(bank: head_directory.empty(), id: id, name: string.from(name),
-            parent: from.branch, forked_at: from.head, roots: pages.share_roots(from.roots),
-            head: from.head, at: at), string.from(name)))
-    })?
+    let (
+        take head,
+        take indexed_name,
+    ) = disk_allocation(
+        scoped fn() -> Result[(pages.Head, String), Error] {
+            Ok((
+                pages.Head(
+                    bank: head_directory.empty(),
+                    id: id,
+                    name: string.from(name),
+                    parent: from.branch,
+                    forked_at: from.head,
+                    roots: pages.share_roots(from.roots),
+                    head: from.head,
+                    at: at,
+                ),
+                string.from(name),
+            ))
+        },
+    )?
     // The cut consumes this id even if admission or publication later refuses it (§11.13).
     pages.advance_branch(mut db.holders)
     Ok(CutFork(id, AddHead(take head, take indexed_name, from.watermark)))
@@ -57,33 +71,57 @@ fn fork_live(mut db: Db, name: String, parent: u64) -> Result[(Branch, Ticket), 
     let size = 42 + string.byte_len(name)
     let disk = is_disk(db)
     if disk {
-        if let Some(over) = txn.journal_refusal(queue_accounting(disk_state(db)).uncovered, size,
-            txn.available_journal(disk_state(db).options.journal_limit,
-            db.call_streams.keyed_credit)) {
+        if let Some(
+            over,
+        ) = txn.journal_refusal(
+            queue_accounting(disk_state(db)).uncovered,
+            size,
+            txn.available_journal(
+                disk_state(db).options.journal_limit,
+                db.call_streams.keyed_credit,
+            ),
+        ) {
             return Error(Full(Journal(over)))
         }
     }
     let credit = head_directory.reserved(pages.holder_heads(db.holders)[parent].bank)
     let slots = prepare_head_slots(mut db, credit)?
     let id = pages.holder_next_branch(db.holders)
-    let watermark = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(
-        db.holders)))?
-    let (take head, take indexed_name, take frame) = disk_allocation(scoped fn() -> Result[(
-        pages.Head, String, Option[Bytes]), Error] {
-        let source = pages.holder_heads(db.holders)[parent]
-        let head = pages.Head(bank: clone(source.bank), id: id, name: string.from(name),
-            parent: source.id, forked_at: source.head, roots: pages.share_roots(source.roots),
-            head: source.head, at: source.at)
-        let frame: Option[Bytes] = if disk {
-            let context = format.DiskContext(store: store_key_to_rep(db.store), role: 2,
-                seq: file_seq(db))
-            Some(failure_result_from_rep(
-                types.capacity(pages.encode_fork(context, file_end(db), head, watermark)))?)
-        } else {
-            None
-        }
-        Ok((take head, string.from(name), take frame))
-    })?
+    let watermark = failure_result_from_rep(catalog
+        .stamp_after(pages.holder_next_node(db.holders)))?
+    let (
+        take head,
+        take indexed_name,
+        take frame,
+    ) = disk_allocation(
+        scoped fn() -> Result[(pages.Head, String, Option[Bytes]), Error] {
+            let source = pages.holder_heads(db.holders)[parent]
+            let head = pages.Head(
+                bank: clone(source.bank),
+                id: id,
+                name: string.from(name),
+                parent: source.id,
+                forked_at: source.head,
+                roots: pages.share_roots(source.roots),
+                head: source.head,
+                at: source.at,
+            )
+            let frame: Option[Bytes] = if disk {
+                let context = format.DiskContext(
+                    store: store_key_to_rep(db.store),
+                    role: 2,
+                    seq: file_seq(db),
+                )
+                Some(
+                    failure_result_from_rep(types
+                        .capacity(pages.encode_fork(context, file_end(db), head, watermark)))?,
+                )
+            } else {
+                None
+            }
+            Ok((take head, string.from(name), take frame))
+        },
+    )?
     let lineage = if disk {
         failure_result_from_rep(manifest.prepare_pack_fork(disk_state(db).packs))?
     } else {
@@ -98,9 +136,12 @@ fn fork_live(mut db: Db, name: String, parent: u64) -> Result[(Branch, Ticket), 
     let exact = !retaining(db) || db.accounting.changes == db.accounting.settled
     let sequence = if let Some(take raw) = take frame {
         db.frame_seq += 1
-        edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-            advance_frame_offset(mut state, size)
-        })
+        edit_disk(
+            mut db.disk,
+            scoped fn(mut state: DiskState) {
+                advance_frame_offset(mut state, size)
+            },
+        )
         handoff(mut db, Some(Detached(take raw)))?
         db.frame_seq
     } else {
@@ -111,8 +152,16 @@ fn fork_live(mut db: Db, name: String, parent: u64) -> Result[(Branch, Ticket), 
         durable(mut db, fork_ticket)?
     }
     if disk {
-        note_fork_row(mut db, manifest.LineageFork(child: id, parent: head.parent,
-            watermark: watermark, adopted: false), take lineage)
+        note_fork_row(
+            mut db,
+            manifest.LineageFork(
+                child: id,
+                parent: head.parent,
+                watermark: watermark,
+                adopted: false,
+            ),
+            take lineage,
+        )
     }
     pages.advance_branch(mut db.holders)
     pages.install_head_slots(mut db.holders, take slots)

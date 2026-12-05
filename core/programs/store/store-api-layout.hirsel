@@ -1,17 +1,25 @@
 // Runner laws (admission-laws L33) break the frame handoff with this.
 // It disconnects the writer after the runner has admitted a position.
 pub fn fixture_broken_handoff(mut db: Db) {
-    edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-        match state.backend {
-            DirBackend(mut directory) => {
-                let (to, abandoned): (core.Client[journal.DirJournalMsg], Inbox[
-                    journal.DirJournalMsg]) = result.unwrap(conn.new(1, bytes 65536))
-                drop(take abandoned)
-                let _ = journal.replace_sender(mut directory, take to)
-            },
-            ObjectBackend(mut writer) => object_writer.break_handoff(mut writer),
-        }
-    })
+    edit_disk(
+        mut db.disk,
+        scoped fn(mut state: DiskState) {
+            match state.backend {
+                DirBackend(mut directory) => {
+                    let (
+                        to,
+                        abandoned,
+                    ): (
+                        core.Client[journal.DirJournalMsg],
+                        Inbox[journal.DirJournalMsg],
+                    ) = result.unwrap(conn.new(1, bytes 65536))
+                    drop(take abandoned)
+                    let _ = journal.replace_sender(mut directory, take to)
+                },
+                ObjectBackend(mut writer) => object_writer.break_handoff(mut writer),
+            }
+        },
+    )
 }
 
 // Runner's durable publication law parks a submitted Directory group immediately
@@ -48,24 +56,43 @@ fn forward_latched_journal(take inputs: FixtureJournalForward) waits {
 
 pub fn fixture_hold_group(mut db: Db, tasks: Tasks) -> FixtureSyncLatch {
     let room = match db.disk {
-        Some(disk) => option.unwrap(
-            charge.seq(bytes[u8], journal.log_chunk_bytes(int.widen(disk.options.group_bytes)))),
+        Some(
+            disk,
+        ) => option
+            .unwrap(charge.seq(
+            bytes[u8],
+            journal.log_chunk_bytes(int.widen(disk.options.group_bytes)),
+        )),
         None => journal.LOG_UNIT_CHUNK,
     }
-    let (to, from): (core.Client[journal.DirJournalMsg], Inbox[journal.DirJournalMsg]) =
-        result.unwrap(conn.new(2u64, bytes room))
+    let (
+        to,
+        from,
+    ): (
+        core.Client[journal.DirJournalMsg],
+        Inbox[journal.DirJournalMsg],
+    ) = result.unwrap(conn.new(2u64, bytes room))
     let mut new_sender = Some(take to)
     let mut old_sender: Option[core.Client[journal.DirJournalMsg]] = None
-    edit_disk(mut db.disk, scoped fn(mut disk: DiskState) {
-        if let DirBackend(mut directory) = disk.backend {
-            old_sender = Some(
-                journal.replace_sender(mut directory, option.unwrap(replace(mut new_sender, None))))
-        }
-    })
+    edit_disk(
+        mut db.disk,
+        scoped fn(mut disk: DiskState) {
+            if let DirBackend(mut directory) = disk.backend {
+                old_sender = Some(journal.replace_sender(
+                    mut directory,
+                    option.unwrap(replace(mut new_sender, None)),
+                ))
+            }
+        },
+    )
     let (submitted, held): (Sender[u32], Receiver[u32]) = channel.new(1u64)
     let (release, gate): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let input = FixtureJournalForward(to: option.unwrap(take old_sender), from: take from,
-        submitted: take submitted, release: take gate)
+    let input = FixtureJournalForward(
+        to: option.unwrap(take old_sender),
+        from: take from,
+        submitted: take submitted,
+        release: take gate,
+    )
     let forwarder = task.spawn(tasks, bytes room + 65536u64, take input, forward_latched_journal)
     FixtureSyncLatch(submitted: take held, release: take release, forwarder: take forwarder)
 }

@@ -14,9 +14,15 @@ fn wake_clock(take seed: (ClockHand, Clock)) waits {
     }
 }
 
-fn due_place(parent: Dir, wall: Clock, random: Random, tasks: Tasks, network: Net,
-    take stop: Receiver[()], trace_sink: Telemetry) -> Result[runner.Ended,
-    runner.MainError] waits {
+fn due_place(
+    parent: Dir,
+    wall: Clock,
+    random: Random,
+    tasks: Tasks,
+    network: Net,
+    take stop: Receiver[()],
+    trace_sink: Telemetry,
+) -> Result[runner.Ended, runner.MainError] waits {
     let (virtual_time, take hand) = provide.clock(0u64, 1000u64)
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
@@ -36,21 +42,45 @@ fn due_place(parent: Dir, wall: Clock, random: Random, tasks: Tasks, network: Ne
     }
 }
 
-pub fn wake_report_main(a: Args, process: Process, err: Stderr, d: Dir, c: Clock, r: Random,
-    tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[(), Exit] waits {
+pub fn wake_report_main(
+    a: Args,
+    process: Process,
+    err: Stderr,
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), Exit] waits {
     // The mode is the place's serving argument: an install needs none.
     let configure = scoped fn() -> Result[runner.PlaceSetup[(), Hd, ()], runner.MainError] {
-        let mut settings = managed_setup(d, c, r, tasks, n, std.net.localhost(0u16),
-            runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), trace_sink)
+        let mut settings = managed_setup(
+            d,
+            c,
+            r,
+            tasks,
+            n,
+            std.net.localhost(0u16),
+            runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+            trace_sink,
+        )
         settings.selection = runner.launch_selection(a) ?=> Usage
         Ok(take settings)
     }
-    let run = scoped fn(take settings: runner.PlaceSetup[(), Hd, ()], take stop: Receiver[()]) ->
-        Result[runner.Ended, runner.MainError] waits {
+    let run = scoped fn(
+        take settings: runner.PlaceSetup[(), Hd, ()],
+        take stop: Receiver[()],
+    ) -> Result[runner.Ended, runner.MainError] waits {
         match args.get(a, 0u64) {
             Some(mode) if mode == "clean" => {
-                let ended = runner.operate(ingress_fixture.serving(take settings), take stop,
-                    result.unwrap(runner.status_root()), None) ?=> Start
+                let ended = runner.operate(
+                    ingress_fixture.serving(take settings),
+                    take stop,
+                    result.unwrap(runner.status_root()),
+                    None,
+                )
+                    ?=> Start
                 Ok(ended)
             },
             Some(mode) if mode == "due" => due_place(d, c, r, tasks, n, take stop, trace_sink),
@@ -60,19 +90,28 @@ pub fn wake_report_main(a: Args, process: Process, err: Stderr, d: Dir, c: Clock
             _ => Error(Usage(Exit(status: 2u8))),
         }
     }
-    runner.launch_server(a, c, code.describe(place), code.describe(schema), scoped fn() -> Result[
-        (), Exit] waits {
-        match runner.launch_selection(a)? {
-            Install(_) => return runner.store_place(process, err, tasks, configure),
-            PlannedInstall(_, _) => return runner.store_place(process, err, tasks, configure),
-            _ => (),
-        }
-        runner.serve_main(process, err, tasks, scoped fn(take stop: Receiver[()]) -> Result[
-            runner.Ended, runner.MainError] waits {
-            let configured = configure()?
-            run(take configured, take stop)
-        })
-    })
+    runner.launch_server(
+        a,
+        c,
+        code.describe(place),
+        code.describe(schema),
+        scoped fn() -> Result[(), Exit] waits {
+            match runner.launch_selection(a)? {
+                Install(_) => return runner.store_place(process, err, tasks, configure),
+                PlannedInstall(_, _) => return runner.store_place(process, err, tasks, configure),
+                _ => (),
+            }
+            runner.serve_main(
+                process,
+                err,
+                tasks,
+                scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+                    let configured = configure()?
+                    run(take configured, take stop)
+                },
+            )
+        },
+    )
 }
 
 // L3 (§8): a Failed position re-sent k times runs its handler exactly once. A Failed
@@ -87,14 +126,22 @@ fn drive_runs_once(take d: Drive) -> () waits {
     for _ in 0u64 .. 4u64 {
         ask(s0, d.clock, 0u64, 0u64, k_tally(), u64_arg(5u64), LATER)
         let f = frame(s0)
-        want(is(f.outcome, Failed(Raised(2u32))) && f.version == 2u64,
-            "runs_once: Failed(Raised(2)) at 2")
+        want(
+            is(f.outcome, Failed(Raised(2u32))) && f.version == 2u64,
+            "runs_once: Failed(Raised(2)) at 2",
+        )
     }
     hang(take s0)
 }
 
-pub fn law_calls_runs_once(c: Clock, r: Random, tasks: Tasks, n: Net, sockets: runner.WireSockets,
-    trace_sink: Telemetry) -> bool waits {
+pub fn law_calls_runs_once(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    sockets: runner.WireSockets,
+    trace_sink: Telemetry,
+) -> bool waits {
     served(c, r, tasks, n, sockets, drive_runs_once, trace_sink)
 }
 
@@ -105,20 +152,28 @@ fn drive_store_refusal(take d: Drive) -> () waits {
     let s0 = conn(d, 1u64)
     ask(s0, d.clock, 0u64, 0u64, k_write(), u64_arg(0u64), LATER)
     let first = frame(s0)
-    want(first.p == 0u64 && ok_value(first.outcome) == Some(3u64),
-        "store_refusal: commit the predecessor")
+    want(
+        first.p == 0u64 && ok_value(first.outcome) == Some(3u64),
+        "store_refusal: commit the predecessor",
+    )
     ask(s0, d.clock, 0u64, 1u64, k_flood(), u64_arg(FLOOD), LATER)
     let a = frame(s0)
-    want(a.p == 1u64 && is(a.outcome, Refused(Overloaded)) && a.version == 3u64,
-        "store_refusal: p1 refused by the store")
+    want(
+        a.p == 1u64 && is(a.outcome, Refused(Overloaded)) && a.version == 3u64,
+        "store_refusal: p1 refused by the store",
+    )
     ask(s0, d.clock, 0u64, 2u64, k_write(), u64_arg(1u64), 2000000u64)
     let b = frame(s0)
-    want(b.p == 2u64 && is(b.outcome, Abandoned),
-        "store_refusal: p2 not admitted while p1 is unreplied")
+    want(
+        b.p == 2u64 && is(b.outcome, Abandoned),
+        "store_refusal: p2 not admitted while p1 is unreplied",
+    )
     ask(s0, d.clock, 0u64, 1u64, k_flood(), u64_arg(FLOOD), LATER)
     let c = frame(s0)
-    want(c.p == 1u64 && is(c.outcome, Refused(Overloaded)),
-        "store_refusal: re-sent p1 runs again, not HistoryUnavailable")
+    want(
+        c.p == 1u64 && is(c.outcome, Refused(Overloaded)),
+        "store_refusal: re-sent p1 runs again, not HistoryUnavailable",
+    )
     hang(take s0)
 }
 
@@ -127,36 +182,63 @@ fn drive_store_refusal(take d: Drive) -> () waits {
 const FLOOD: u64 = 512u64
 
 fn refusal_schema(mut declaration: store.Declare) -> Result[Hd, store.Error] {
-    let pad = store.declare_table(mut declaration, "padding", std.codec.key_u64(),
-        std.codec.of_bytes())?
+    let pad = store.declare_table(
+        mut declaration,
+        "padding",
+        std.codec.key_u64(),
+        std.codec.of_bytes(),
+    )?
     let _ = store.finish(mut declaration, take pad)?
     schema(mut declaration)
 }
 
-pub fn law_calls_store_refusal(c: Clock, r: Random, tasks: Tasks, n: Net,
-    sockets: runner.WireSockets, trace_sink: Telemetry) -> bool waits {
+pub fn law_calls_store_refusal(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    sockets: runner.WireSockets,
+    trace_sink: Telemetry,
+) -> bool waits {
     let mut settings = store.default_settings()
     settings.resident_limit = Some(1048576u64)
-    let mut db = result.unwrap(
-        store.memory(c, r, store.writer_opening(Memory, 2147483648u64, settings)))
+    let mut db = result
+        .unwrap(store.memory(c, r, store.writer_opening(Memory, 2147483648u64, settings)))
     let mut declaration = result.unwrap(store.declare(db, Migrate))
     let _ = result.unwrap(refusal_schema(mut declaration))
     let _ = result.unwrap(store.seal(mut db, take declaration))
-    let pad = result.unwrap(
-        store.table(mut db, "padding", std.codec.key_u64(), std.codec.of_bytes()))
+    let pad = result
+        .unwrap(store.table(mut db, "padding", std.codec.key_u64(), std.codec.of_bytes()))
     let len = 1048576u64 - 32768u64 - store.accounts(db).logical - store.resident_row_bytes(8, 4)
-    let seeded = result.unwrap(store.run(mut db, None, (pad, len), fn(mut tx, seed) -> Result[(),
-        store.Error] {
-        let mut data: Bytes = list.with_capacity(seed.1)
-        list.fill(mut data, seed.1, 0u8)
-        store.put(mut tx, seed.0, 0u64, data)
-    }))
+    let seeded = result
+        .unwrap(store.run(
+        mut db,
+        None,
+        (pad, len),
+        fn(mut tx, seed) -> Result[(), store.Error] {
+            let mut data: Bytes = list.with_capacity(seed.1)
+            list.fill(mut data, seed.1, 0u8)
+            store.put(mut tx, seed.0, 0u64, data)
+        },
+    ))
     if let Committed(_) = seeded {} else {
         return false
     }
     let mut token: Bytes = list.new()
-    served_on_with_place(take db, c, tasks, n, sockets, r, mut token, 0u64, drive_store_refusal,
-        code.describe(place), code.describe(refusal_schema), trace_sink)
+    served_on_with_place(
+        take db,
+        c,
+        tasks,
+        n,
+        sockets,
+        r,
+        mut token,
+        0u64,
+        drive_store_refusal,
+        code.describe(place),
+        code.describe(refusal_schema),
+        trace_sink,
+    )
 }
 
 // G1 may coalesce the Releases for the predecessor and its held successor.
@@ -165,10 +247,16 @@ fn held_replies(cn: Conn, stream: u64, predecessor: u64, sends: u64) -> () waits
     let Batched(take first) = down(cn) else {
         fail("held call: expected the predecessor's Batch")
     }
-    want(list.len(first.rows) == 0u64 && list.len(first.outcomes) != 0u64,
-        "held call: expected outcome rows")
-    want(first.outcomes[0].stream == stream_id && first.outcomes[0].p == 1u64 && ok_value(
-        first.outcomes[0].outcome) == Some(predecessor), "held call: p1 commits first")
+    want(
+        list.len(first.rows) == 0u64 && list.len(first.outcomes) != 0u64,
+        "held call: expected outcome rows",
+    )
+    want(
+        first.outcomes[0].stream == stream_id
+            && first.outcomes[0].p == 1u64
+            && ok_value(first.outcomes[0].outcome) == Some(predecessor),
+        "held call: p1 commits first",
+    )
     let (take batch, offset) = if list.len(first.outcomes) == 1u64 {
         want(first.version == predecessor, "held call: predecessor-only Batch version")
         let Batched(take next) = down(cn) else {
@@ -179,13 +267,21 @@ fn held_replies(cn: Conn, stream: u64, predecessor: u64, sends: u64) -> () waits
         (take first, 1u64)
     }
     let successor = predecessor + 1u64
-    want(batch.version == successor && list.len(batch.rows) == 0u64 && list.len(batch.outcomes) ==
-        offset + sends, "held call: successor Batch version and outcome count")
+    want(
+        batch.version == successor
+            && list.len(batch.rows) == 0u64
+            && list.len(batch.outcomes) == offset + sends,
+        "held call: successor Batch version and outcome count",
+    )
     for i in offset .. offset + sends {
         let got = view batch.outcomes[i]
-        want(got.stream == stream_id && got.p == 2u64 && ok_value(got.outcome) == Some(successor) &&
-            is(got.outcome, batch.outcomes[offset].outcome),
-            "held call: one identical p2 reply per send")
+        want(
+            got.stream == stream_id
+                && got.p == 2u64
+                && ok_value(got.outcome) == Some(successor)
+                && is(got.outcome, batch.outcomes[offset].outcome),
+            "held call: one identical p2 reply per send",
+        )
     }
 }
 
@@ -214,12 +310,16 @@ fn drive_one_outcome_per_send(take d: Drive) -> () waits {
     want(b1.p == 1u64 && ok_value(b1.outcome) == Some(3u64), "one_outcome: p1 at 3")
     ask(s0, d.clock, 1u64, 0u64, k_write(), u64_arg(100u64), LATER)
     let other = frame(s0)
-    want(other.stream == sid(1u64) && other.p == 0u64 && ok_value(other.outcome) == Some(5u64),
-        "one_outcome: another stream proceeds, and p2's run has no Outcome")
+    want(
+        other.stream == sid(1u64) && other.p == 0u64 && ok_value(other.outcome) == Some(5u64),
+        "one_outcome: another stream proceeds, and p2's run has no Outcome",
+    )
     ask(s0, d.clock, 0u64, 3u64, k_write(), u64_arg(3u64), LATER)
     let c = frame(s0)
-    want(c.stream == sid(0u64) && c.p == 3u64 && ok_value(c.outcome) == Some(6u64),
-        "one_outcome: p3 next, and p2 ran once with no Outcome")
+    want(
+        c.stream == sid(0u64) && c.p == 3u64 && ok_value(c.outcome) == Some(6u64),
+        "one_outcome: p3 next, and p2 ran once with no Outcome",
+    )
     ask(s0, d.clock, 2u64, 0u64, k_write(), u64_arg(200u64), LATER)
     want(ok_value(frame(s0).outcome) == Some(7u64), "one_outcome: stream 2 p0 at 7")
     ask(s0, d.clock, 2u64, 2u64, k_write(), u64_arg(202u64), LATER)
@@ -250,17 +350,27 @@ fn drive_one_outcome_per_send(take d: Drive) -> () waits {
     want(f1.p == 1u64 && ok_value(f1.outcome) == Some(15u64), "one_outcome: stream 4 p1 at 15")
     ask(s0, d.clock, 4u64, 2u64, k_write(), u64_arg(402u64), LATER)
     let f2 = frame(s0)
-    want(f2.p == 2u64 && ok_value(f2.outcome) == Some(16u64),
-        "one_outcome: replacement session sends p2")
+    want(
+        f2.p == 2u64 && ok_value(f2.outcome) == Some(16u64),
+        "one_outcome: replacement session sends p2",
+    )
     ask(s0, d.clock, 4u64, 3u64, k_write(), u64_arg(403u64), LATER)
     let f3 = frame(s0)
-    want(f3.p == 3u64 && ok_value(f3.outcome) == Some(17u64),
-        "one_outcome: stream 4 p3 after the replacement p2")
+    want(
+        f3.p == 3u64 && ok_value(f3.outcome) == Some(17u64),
+        "one_outcome: stream 4 p3 after the replacement p2",
+    )
     hang(take s0)
 }
 
-pub fn law_calls_one_outcome_per_send(c: Clock, r: Random, tasks: Tasks, n: Net,
-    sockets: runner.WireSockets, trace_sink: Telemetry) -> bool waits {
+pub fn law_calls_one_outcome_per_send(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    sockets: runner.WireSockets,
+    trace_sink: Telemetry,
+) -> bool waits {
     served(c, r, tasks, n, sockets, drive_one_outcome_per_send, trace_sink)
 }
 
@@ -275,12 +385,16 @@ fn drive_deadline_held(take d: Drive) -> () waits {
     let s0 = conn(d, 1u64)
     ask(s0, d.clock, 0u64, 0u64, k_write(), u64_arg(10u64), LATER)
     let f0 = frame(s0)
-    want(f0.p == 0u64 && ok_value(f0.outcome) == Some(2u64) && f0.version == 2u64,
-        "deadline_held: p0 at 2")
+    want(
+        f0.p == 0u64 && ok_value(f0.outcome) == Some(2u64) && f0.version == 2u64,
+        "deadline_held: p0 at 2",
+    )
     ask(s0, d.clock, 0u64, 2u64, k_write(), u64_arg(12u64), 2000000u64)
     let a = frame(s0)
-    want(is(a.outcome, Abandoned) && a.p == 2u64 && a.version == 2u64,
-        "deadline_held: Abandoned at the deadline")
+    want(
+        is(a.outcome, Abandoned) && a.p == 2u64 && a.version == 2u64,
+        "deadline_held: Abandoned at the deadline",
+    )
     // Join p2 while p1 is still absent, so its retained head request must answer the re-send.
     ask(s0, d.clock, 0u64, 2u64, k_write(), u64_arg(12u64), LATER)
     ask(s0, d.clock, 0u64, 1u64, k_write(), u64_arg(11u64), LATER)
@@ -291,8 +405,14 @@ fn drive_deadline_held(take d: Drive) -> () waits {
     hang(take s0)
 }
 
-pub fn law_calls_deadline_held(c: Clock, r: Random, tasks: Tasks, n: Net,
-    sockets: runner.WireSockets, trace_sink: Telemetry) -> bool waits {
+pub fn law_calls_deadline_held(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    sockets: runner.WireSockets,
+    trace_sink: Telemetry,
+) -> bool waits {
     served(c, r, tasks, n, sockets, drive_deadline_held, trace_sink)
 }
 
@@ -311,10 +431,20 @@ fn holding(take h: Holding) -> () waits {
     while let Ok(take q) = channel.receive(h.from) {
         match take q {
             ReadStreamTime(take to, _) => {
-                let _ = channel.try_send(to, runner.StreamTime(now_ms: host.wall_ms(h.clock),
-                    retention_ms: store.STREAM_RETENTION_MS, stream_max: 4096u64,
-                    caller_max: 256u64, position: store.Position(
-                    store: store.StoreId(hi: 0u64, lo: 0u64), branch: 0u32, version: 0u64)))
+                let _ = channel.try_send(
+                    to,
+                    runner.StreamTime(
+                        now_ms: host.wall_ms(h.clock),
+                        retention_ms: store.STREAM_RETENTION_MS,
+                        stream_max: 4096u64,
+                        caller_max: 256u64,
+                        position: store.Position(
+                            store: store.StoreId(hi: 0u64, lo: 0u64),
+                            branch: 0u32,
+                            version: 0u64,
+                        ),
+                    ),
+                )
             },
             take other => {
                 let _ = channel.send(h.hold, take other)
@@ -328,8 +458,12 @@ fn holding(take h: Holding) -> () waits {
 fn drive_session_mismatch(take d: Drive) -> () waits {
     let (head, inbox) = calls_inbox()
     let (ready, held): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let proxy = task.spawn(d.tasks, bytes 65536u64, (channel.sender(d.head), take inbox,
-        take ready), runner.hold_session_mismatch_reply)
+    let proxy = task.spawn(
+        d.tasks,
+        bytes 65536u64,
+        (channel.sender(d.head), take inbox, take ready),
+        runner.hold_session_mismatch_reply,
+    )
     let s0 = conn_at(d, head, 1u64)
     ask(s0, d.clock, 0u64, 0u64, k_write(), u64_arg(5u64), LATER)
     result.unwrap(channel.receive(held))
@@ -354,21 +488,45 @@ fn drive_session_mismatch(take d: Drive) -> () waits {
     hang(take s1)
 }
 
-pub fn law_calls_held_head(c: Clock, tasks: Tasks, n: Net, sockets: runner.WireSockets,
-    r: Random) -> bool waits {
+pub fn law_calls_held_head(
+    c: Clock,
+    tasks: Tasks,
+    n: Net,
+    sockets: runner.WireSockets,
+    r: Random,
+) -> bool waits {
     let (head, from): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(64u64)
-    let (held_to, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(
-        64u64)
-    let mut holder = task.spawn(tasks, bytes 65536u64,
-        Holding(from: take from, hold: take held_to, clock: c), holding)
+    let (
+        held_to,
+        inbox,
+    ): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(64u64)
+    let mut holder = task.spawn(
+        tasks,
+        bytes 65536u64,
+        Holding(from: take from, hold: take held_to, clock: c),
+        holding,
+    )
     let mail = result.unwrap(runner.mailbox(1u64, RowsOnly))
     let post = runner.post(mail)
     let credential = ingress_fixture.credential(r)
-    let db = result.unwrap(
-        store.memory(c, r, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
-    let d = Drive(head: channel.sender(head), post: runner.share_post(post), clock: c, tasks: tasks,
-        net: n, sockets: sockets, random: r, token: clone(credential), accepted: None,
-        birth: host.wall_ms(c))
+    let db = result
+        .unwrap(store.memory(
+        c,
+        r,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+    ))
+    let d = Drive(
+        head: channel.sender(head),
+        post: runner.share_post(post),
+        clock: c,
+        tasks: tasks,
+        net: n,
+        sockets: sockets,
+        random: r,
+        token: clone(credential),
+        accepted: None,
+        birth: host.wall_ms(c),
+    )
     let s0 = conn(d, 0u64)
     ask(s0, c, 0u64, 0u64, k_write(), u64_arg(1u64), 2000000u64)
     let a = frame(s0)
@@ -387,18 +545,24 @@ pub fn law_calls_held_head(c: Clock, tasks: Tasks, n: Net, sockets: runner.WireS
     let s1 = conn(d, 1u64)
     ask(s1, c, 0u64, 0u64, k_write(), u64_arg(1u64), 2000000u64)
     ask(s1, c, 0u64, 1u64, k_write(), u64_arg(2u64), 2000000u64)
-    want(is(frame(s1).outcome, Abandoned) && is(frame(s1).outcome, Abandoned),
-        "held_head: both answered by the session")
+    want(
+        is(frame(s1).outcome, Abandoned) && is(frame(s1).outcome, Abandoned),
+        "held_head: both answered by the session",
+    )
     hang(take s1)
     let s3 = conn(d, 1u64)
     ask(s3, c, 0u64, 0u64, k_write(), u64_arg(3u64), 2000000u64)
     let b_at = host.mono_ns(c) + 50000000u64
     ask(s3, c, 0u64, 0u64, k_write(), u64_arg(3u64), 50000000u64)
     let first = frame(s3)
-    want(is(first.outcome, Abandoned) && host.mono_ns(c) < b_at,
-        "held_head: the first send is Abandoned at its own deadline")
-    want(is(frame(s3).outcome, Abandoned) && host.mono_ns(c) >= b_at,
-        "held_head: the second send at its own")
+    want(
+        is(first.outcome, Abandoned) && host.mono_ns(c) < b_at,
+        "held_head: the first send is Abandoned at its own deadline",
+    )
+    want(
+        is(frame(s3).outcome, Abandoned) && host.mono_ns(c) >= b_at,
+        "held_head: the second send at its own",
+    )
     hang(take s3)
     let s2 = conn(d, 0u64)
     ask(s2, c, 0u64, 9u64, k_write(), u64_arg(9u64), 2000000u64)
@@ -426,25 +590,40 @@ fn drive_retired_head(take d: Drive) -> () waits {
     ask(prior, d.clock, 0u64, 1u64, k_write(), u64_arg(10u64), LATER)
     want(ok_value(frame(prior).outcome) == Some(3u64), "retired head: the predecessor commits")
     ask(prior, d.clock, 1u64, 0u64, k_write(), u64_arg(11u64), LATER)
-    want(ok_value(frame(prior).outcome) == Some(4u64),
-        "retired head: the departed successor consumed no commit")
+    want(
+        ok_value(frame(prior).outcome) == Some(4u64),
+        "retired head: the departed successor consumed no commit",
+    )
     ask(next, d.clock, 0u64, 3u64, k_write(), u64_arg(13u64), LATER)
     ask(prior, d.clock, 0u64, 2u64, k_write(), u64_arg(12u64), LATER)
     want(ok_value(frame(prior).outcome) == Some(5u64), "retired head: the replacement commits")
-    want(ok_value(frame(next).outcome) == Some(6u64),
-        "retired head: the live successor follows on its other session")
+    want(
+        ok_value(frame(next).outcome) == Some(6u64),
+        "retired head: the live successor follows on its other session",
+    )
     hang(take next)
     hang(take prior)
 }
 
-pub fn law_calls_retired_head(c: Clock, r: Random, tasks: Tasks, n: Net,
-    sockets: runner.WireSockets, trace_sink: Telemetry) -> bool waits {
+pub fn law_calls_retired_head(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    sockets: runner.WireSockets,
+    trace_sink: Telemetry,
+) -> bool waits {
     served(c, r, tasks, n, sockets, drive_retired_head, trace_sink)
 }
 
 @test
-fn test_calls_retired_head(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
-    Result[(), ()] waits {
+fn test_calls_retired_head(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     if law_calls_retired_head(c, r, tasks, n, HostSockets, trace_sink) {
         Ok(())
     } else {
@@ -453,8 +632,13 @@ fn test_calls_retired_head(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink
 }
 
 @test
-fn test_calls_two_streams(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
-    Result[(), ()] waits {
+fn test_calls_two_streams(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     if law_calls_two_streams(c, r, tasks, n, HostSockets, trace_sink) {
         Ok(())
     } else {
@@ -463,8 +647,13 @@ fn test_calls_two_streams(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink:
 }
 
 @test
-fn test_calls_session_charge(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
-    Result[(), ()] waits {
+fn test_calls_session_charge(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     if law_calls_session_charge(c, r, tasks, n, HostSockets, trace_sink) {
         Ok(())
     } else {
@@ -473,8 +662,13 @@ fn test_calls_session_charge(c: Clock, r: Random, tasks: Tasks, n: Net, trace_si
 }
 
 @test
-fn test_calls_group_version(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
-    Result[(), ()] waits {
+fn test_calls_group_version(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     if law_calls_group_version(c, r, tasks, n, HostSockets, trace_sink) {
         Ok(())
     } else {
@@ -483,8 +677,13 @@ fn test_calls_group_version(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sin
 }
 
 @test
-fn test_calls_joiners(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[
-    (), ()] waits {
+fn test_calls_joiners(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     if law_calls_joiners(c, r, tasks, n, HostSockets, trace_sink) {
         Ok(())
     } else {
@@ -493,8 +692,13 @@ fn test_calls_joiners(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Tel
 }
 
 @test
-fn test_calls_duplicate(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[
-    (), ()] waits {
+fn test_calls_duplicate(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     if law_calls_duplicate(c, r, tasks, n, HostSockets, trace_sink) {
         Ok(())
     } else {
@@ -503,8 +707,13 @@ fn test_calls_duplicate(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: T
 }
 
 @test
-fn test_calls_refusals(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[
-    (), ()] waits {
+fn test_calls_refusals(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     if law_calls_refusals(c, r, tasks, n, HostSockets, trace_sink) {
         Ok(())
     } else {
@@ -513,8 +722,13 @@ fn test_calls_refusals(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Te
 }
 
 @test
-fn test_calls_one_outcome_per_send(c: Clock, r: Random, tasks: Tasks, n: Net,
-    trace_sink: Telemetry) -> Result[(), ()] waits {
+fn test_calls_one_outcome_per_send(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     if law_calls_one_outcome_per_send(c, r, tasks, n, HostSockets, trace_sink) {
         Ok(())
     } else {
@@ -523,8 +737,13 @@ fn test_calls_one_outcome_per_send(c: Clock, r: Random, tasks: Tasks, n: Net,
 }
 
 @test
-fn test_calls_store_refusal(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
-    Result[(), ()] waits {
+fn test_calls_store_refusal(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     if law_calls_store_refusal(c, r, tasks, n, HostSockets, trace_sink) {
         Ok(())
     } else {
@@ -542,8 +761,13 @@ fn test_calls_held_head(c: Clock, tasks: Tasks, n: Net, r: Random) -> Result[(),
 }
 
 @test
-fn test_calls_deadline_held(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
-    Result[(), ()] waits {
+fn test_calls_deadline_held(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     if law_calls_deadline_held(c, r, tasks, n, HostSockets, trace_sink) {
         Ok(())
     } else {
@@ -552,8 +776,13 @@ fn test_calls_deadline_held(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sin
 }
 
 @test
-fn test_calls_runs_once(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[
-    (), ()] waits {
+fn test_calls_runs_once(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     if law_calls_runs_once(c, r, tasks, n, HostSockets, trace_sink) {
         Ok(())
     } else {
@@ -568,29 +797,47 @@ fn schema_refuses_late(mut d: store.Declare) -> Result[Hd, store.Error] {
 
 // L33. The declaration fails after it staged the table. Reopen the backing store: the
 // version is 0 and the schema's table "data" is not in the recovered catalog.
-pub fn law_atomic_migration(d: Dir, c: Clock, r: Random, tasks: Tasks, trace_sink: Telemetry) ->
-    bool waits {
+pub fn law_atomic_migration(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> bool waits {
     let options = disk_options()
     let db = result.unwrap(store.open(tasks, d, c, r, options))
     let (_, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(1)
     let mail = result.unwrap(runner.mailbox(1, RowsOnly))
-    let opened = runner.place_head(take db, code.describe(place), N_PLACE,
-        code.describe(schema_refuses_late), take inbox, take mail, tasks, 1048576,
-        runner.head_telemetry(trace_sink, r, 1000000))
+    let opened = runner.place_head(
+        take db,
+        code.describe(place),
+        N_PLACE,
+        code.describe(schema_refuses_late),
+        take inbox,
+        take mail,
+        tasks,
+        1048576,
+        runner.head_telemetry(trace_sink, r, 1000000),
+    )
     if let Error(Migrate(MigrationFault)) = opened {} else {
         return false
     }
     let reopened = result.unwrap(store.open(tasks, d, c, r, options))
     let snapshot = store.snapshot(reopened)
-    let unchanged = store.version(snapshot) == 0 && !result.unwrap(
-        store.has_table(snapshot, "data"))
+    let unchanged = store.version(snapshot) == 0
+        && !result.unwrap(store.has_table(snapshot, "data"))
     result.unwrap(store.close(take reopened))
     unchanged
 }
 
 @test
-fn test_atomic_migration(parent: Dir, c: Clock, r: Random, tasks: Tasks, trace_sink: Telemetry) ->
-    Result[(), ()] waits {
+fn test_atomic_migration(
+    parent: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let directory = result.unwrap(host.mkdtemp(parent, mut name))
     let good = law_atomic_migration(directory, c, r, tasks, trace_sink)
@@ -620,8 +867,12 @@ fn note_schema(mut d: store.Declare) -> Result[NoteHandles, store.Error] {
     Ok(NoteHandles(notes: take note_table, members: take member_table))
 }
 
-fn note_write(mut tx: store.Tx, hd: NoteHandles, caller: runner.Caller, take unused: u64) -> Result[
-    u64, u32] {
+fn note_write(
+    mut tx: store.Tx,
+    hd: NoteHandles,
+    caller: runner.Caller,
+    take unused: u64,
+) -> Result[u64, u32] {
     let owner: u64 = int.widen(caller.subject[0])
     if result.unwrap(store.fetch(tx, hd.members, owner)) != Some(1u64) {
         return Error(17u32)
@@ -634,8 +885,12 @@ fn note_write(mut tx: store.Tx, hd: NoteHandles, caller: runner.Caller, take unu
     Ok(owner * 1000u64 + count)
 }
 
-fn note_revoke(mut tx: store.Tx, hd: NoteHandles, caller: runner.Caller, take owner: u64) -> Result[
-    u64, u32] {
+fn note_revoke(
+    mut tx: store.Tx,
+    hd: NoteHandles,
+    caller: runner.Caller,
+    take owner: u64,
+) -> Result[u64, u32] {
     if caller.subject[0] != 0u8 {
         return Error(18u32)
     }
@@ -656,16 +911,32 @@ type NoteDriver: send {
     birth: u64
 }
 
-fn note_send(d: NoteDriver, owner: u8, stream: u32, p: u64, f: StaticFn[fn(mut store.Tx,
-    NoteHandles, runner.Caller, take u64) -> Result[u64, u32]], arg: u64) -> runner.Outcome waits {
+fn note_send(
+    d: NoteDriver,
+    owner: u8,
+    stream: u32,
+    p: u64,
+    f: StaticFn[fn(mut store.Tx, NoteHandles, runner.Caller, take u64) -> Result[u64, u32]],
+    arg: u64,
+) -> runner.Outcome waits {
     let mut subject: Bytes = list.new()
     list.push(mut subject, owner)
     let caller = store.Caller(issuer: 1u8, subject: take subject)
     let name = store.StreamId(t: d.birth, n: int.widen(stream))
     let key = key_of(code.identity(f), std.codec.of_u64(), reply(), Some(Recovered))
     let (to, from): (Sender[runner.WireEvent], Receiver[runner.WireEvent]) = channel.new(1u64)
-    result.unwrap(channel.send(d.head, RunRequests(runner.head_request(take caller, name, p,
-        take key, u64_arg(arg), runner.wire_port(take to)))))
+    result
+        .unwrap(channel.send(
+        d.head,
+        RunRequests(runner.head_request(
+            take caller,
+            name,
+            p,
+            take key,
+            u64_arg(arg),
+            runner.wire_port(take to),
+        )),
+    ))
     let delivery = option.unwrap(runner.head_outcome(result.unwrap(channel.receive(from))))
     let runner.KeyedDone(outcome: take outcome, ..) = take delivery
     take outcome
@@ -676,40 +947,75 @@ fn drive_notes(take d: NoteDriver) -> () waits {
     let entry = code.describe(note_write)
     let first = note_send(d, 1u8, 7u32, 0u64, entry, 0u64)
     want(ok_value(first) == Some(1001u64), "L32: A's first call counts one")
-    want(ok_value(note_send(d, 0u8, 0u32, 0u64, code.describe(note_revoke), 1u64)) == Some(1u64),
-        "L32: the administrator removes A")
-    want(is(note_send(d, 1u8, 7u32, 0u64, entry, 0u64), first),
-        "L32: A's duplicate is its saved reply, unchanged")
-    want(err_value(note_send(d, 1u8, 7u32, 1u64, entry, 0u64)) == Some(17u32),
-        "L32: A's next position runs and refuses")
-    want(is(note_send(d, 1u8, 7u32, 0u64, entry, 0u64), Refused(HistoryUnavailable)),
-        "L32: A's older position is unavailable")
-    want(ok_value(note_send(d, 2u8, 7u32, 0u64, entry, 0u64)) == Some(2001u64),
-        "L32: B's position runs fresh")
+    want(
+        ok_value(note_send(d, 0u8, 0u32, 0u64, code.describe(note_revoke), 1u64)) == Some(1u64),
+        "L32: the administrator removes A",
+    )
+    want(
+        is(note_send(d, 1u8, 7u32, 0u64, entry, 0u64), first),
+        "L32: A's duplicate is its saved reply, unchanged",
+    )
+    want(
+        err_value(note_send(d, 1u8, 7u32, 1u64, entry, 0u64)) == Some(17u32),
+        "L32: A's next position runs and refuses",
+    )
+    want(
+        is(note_send(d, 1u8, 7u32, 0u64, entry, 0u64), Refused(HistoryUnavailable)),
+        "L32: A's older position is unavailable",
+    )
+    want(
+        ok_value(note_send(d, 2u8, 7u32, 0u64, entry, 0u64)) == Some(2001u64),
+        "L32: B's position runs fresh",
+    )
 }
 
-pub fn law_duplicate_own_reply(c: Clock, r: Random, tasks: Tasks, trace_sink: Telemetry) ->
-    bool waits {
-    let mut db = result.unwrap(
-        store.memory(c, r, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
+pub fn law_duplicate_own_reply(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> bool waits {
+    let mut db = result
+        .unwrap(store.memory(
+        c,
+        r,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+    ))
     let mut declaration = result.unwrap(store.declare(db, Migrate))
     let hd = result.unwrap(note_schema(mut declaration))
     let _ = result.unwrap(store.seal(mut db, take declaration))
-    let seeded = result.unwrap(store.run(mut db, None, hd, fn(mut tx, call_env) -> Result[(),
-        store.Error] {
-        store.put(mut tx, call_env.members, 1u64, 1u64)?
-        store.put(mut tx, call_env.members, 2u64, 1u64)
-    }))
+    let seeded = result
+        .unwrap(store.run(
+        mut db,
+        None,
+        hd,
+        fn(mut tx, call_env) -> Result[(), store.Error] {
+            store.put(mut tx, call_env.members, 1u64, 1u64)?
+            store.put(mut tx, call_env.members, 2u64, 1u64)
+        },
+    ))
     if let Committed(_) = seeded {} else {
         return false
     }
     let (head, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(4u64)
     let mail = result.unwrap(runner.mailbox(4u64, RowsOnly))
-    let driving = task.spawn(tasks, bytes 1048576u64,
-        NoteDriver(head: take head, birth: store.keyed_time(db)), drive_notes)
-    let ended = runner.place_head(take db, code.describe(note_place), N_PLACE,
-        code.describe(note_schema), take inbox, take mail, tasks, 1048576u64,
-        runner.head_telemetry(trace_sink, r, 1000000))
+    let driving = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        NoteDriver(head: take head, birth: store.keyed_time(db)),
+        drive_notes,
+    )
+    let ended = runner.place_head(
+        take db,
+        code.describe(note_place),
+        N_PLACE,
+        code.describe(note_schema),
+        take inbox,
+        take mail,
+        tasks,
+        1048576u64,
+        runner.head_telemetry(trace_sink, r, 1000000),
+    )
     let drove = task.join(take driving)
     match (take ended, take drove) {
         (Ok(()), Ok(())) => true,
@@ -718,8 +1024,12 @@ pub fn law_duplicate_own_reply(c: Clock, r: Random, tasks: Tasks, trace_sink: Te
 }
 
 @test
-fn test_duplicate_own_reply(c: Clock, r: Random, tasks: Tasks, trace_sink: Telemetry) -> Result[(),
-    ()] waits {
+fn test_duplicate_own_reply(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     if law_duplicate_own_reply(c, r, tasks, trace_sink) {
         Ok(())
     } else {

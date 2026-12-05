@@ -40,16 +40,18 @@ fn range(mut out: List[Piece], ps: List[Piece], lo: u64, hi: u64) -> Result[(), 
     for p in ps {
         let end = offset + p.hi - p.lo
         if lo < end && hi > offset {
-            let a = p.lo + if lo > offset {
-                lo - offset
-            } else {
-                0
-            }
-            let b = p.lo + if hi < end {
-                hi - offset
-            } else {
-                end - offset
-            }
+            let a = p.lo
+                + if lo > offset {
+                    lo - offset
+                } else {
+                    0
+                }
+            let b = p.lo
+                + if hi < end {
+                    hi - offset
+                } else {
+                    end - offset
+                }
             list.push(mut out, Piece(chunk: rc.share(p.chunk), lo: a, hi: b))
         }
         offset = end
@@ -57,8 +59,14 @@ fn range(mut out: List[Piece], ps: List[Piece], lo: u64, hi: u64) -> Result[(), 
     Ok(())
 }
 
-fn edit(ps: List[Piece], pos: u64, len: u64, replacement: String, id: u64, variant: String) ->
-    Result[List[Piece], m1.support.Error] {
+fn edit(
+    ps: List[Piece],
+    pos: u64,
+    len: u64,
+    replacement: String,
+    id: u64,
+    variant: String,
+) -> Result[List[Piece], m1.support.Error] {
     let n = length(ps)
     if pos > n || len > n - pos || !boundary(ps, pos) || !boundary(ps, pos + len) {
         return Error(m1.support.error("InvalidPosition"))
@@ -89,8 +97,14 @@ fn live(ps: List[Piece], history: List[List[Piece]]) -> Result[u64, m1.support.E
     Ok(std.set.len(seen))
 }
 
-fn operations(input: String, at_start: u64, variant: String, mut current: List[Piece],
-    mut history: List[List[Piece]], mut edits: u64) -> Result[(), m1.support.Error] {
+fn operations(
+    input: String,
+    at_start: u64,
+    variant: String,
+    mut current: List[Piece],
+    mut history: List[List[Piece]],
+    mut edits: u64,
+) -> Result[(), m1.support.Error] {
     let mut at = at_start
     while at < string.byte_len(input) {
         let row = m1.support.line(input, mut at)
@@ -106,8 +120,14 @@ fn operations(input: String, at_start: u64, variant: String, mut current: List[P
             let Some((b, replacement)) = string.split_once(rest, " ") else {
                 return Error(m1.support.error("InvalidPosition"))
             }
-            let next = edit(current, m1.support.number(a)?, m1.support.number(b)?, replacement,
-                edits + 1, variant)?
+            let next = edit(
+                current,
+                m1.support.number(a)?,
+                m1.support.number(b)?,
+                replacement,
+                edits + 1,
+                variant,
+            )?
             // Reserve history before publication. Moving the previous descriptor list copies no text.
             let needed = list.len(history) + 1
             list.reserve(mut history, needed)
@@ -130,8 +150,14 @@ fn program(out: Stdout, d: Dir, argv: Args) -> Result[(), m1.support.Error] wait
     list.push(mut current, piece(initial, 0)?)
     let mut history: List[List[Piece]] = list.new()
     let mut edits: u64 = 0
-    let outcome = operations(input, at, m1.support.case_variant(argv), mut current, mut history,
-        mut edits)
+    let outcome = operations(
+        input,
+        at,
+        m1.support.case_variant(argv),
+        mut current,
+        mut history,
+        mut edits,
+    )
     let mut checksum: u64 = 0
     for p in current {
         checksum += list.sum_bytes(list.slice(string.as_bytes(p.chunk.value), p.lo, p.hi))

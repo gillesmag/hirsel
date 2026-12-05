@@ -8,19 +8,40 @@ type AdmissionServer: send {
 }
 
 fn start(take server: AdmissionServer) waits {
-    let AdmissionServer(ingress: take ingress, clock, tasks, config: take config,
-        routes: take routes, stop: take stop) = take server
+    let AdmissionServer(
+        ingress: take ingress,
+        clock,
+        tasks,
+        config: take config,
+        routes: take routes,
+        stop: take stop,
+    ) = take server
     let (log, _) = provide.stderr(bytes 0, None)
     match take stop {
-        Some(take closing) => result.unwrap(http.serve_with_stop(take ingress, clock, tasks, log,
-            take config, take routes, (), take closing)),
-        None => result.unwrap(
-            http.serve(take ingress, clock, tasks, log, take config, take routes, ())),
+        Some(
+            take closing,
+        ) => result
+            .unwrap(http.serve_with_stop(
+            take ingress,
+            clock,
+            tasks,
+            log,
+            take config,
+            take routes,
+            (),
+            take closing,
+        )),
+        None => result
+            .unwrap(http.serve(take ingress, clock, tasks, log, take config, take routes, ())),
     }
 }
 
-fn reply(_req: http.Request, _region: Region, mut _out: http.Responder, _state: ()) -> Result[
-    http.Outcome, http.ResponseError] {
+fn reply(
+    _req: http.Request,
+    _region: Region,
+    mut _out: http.Responder,
+    _state: (),
+) -> Result[http.Outcome, http.ResponseError] {
     Ok(Reply(http.response(204, list.new(), false)?))
 }
 
@@ -51,14 +72,30 @@ fn status(mut input: ReadHalf, until: Until) -> u16 waits {
     }
 }
 
-fn listen(n: Net, c: Clock, tasks: Tasks, take config: http.Config, take routes: router.Router[()],
-    take source: Option[Arc[http.SourcePolicy]]) -> (Task[()], Addr) waits {
+fn listen(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+    take config: http.Config,
+    take routes: router.Router[()],
+    take source: Option[Arc[http.SourcePolicy]],
+) -> (Task[()], Addr) waits {
     let (take listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
     let mut listeners: List[Listener] = list.with_capacity(1)
     list.push(mut listeners, take listener)
-    let server = task.spawn(tasks, bytes 1048576u64, AdmissionServer(
-        ingress: Listeners(take listeners, take source), clock: c, tasks, config: take config,
-        routes: take routes, stop: None), start)
+    let server = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        AdmissionServer(
+            ingress: Listeners(take listeners, take source),
+            clock: c,
+            tasks,
+            config: take config,
+            routes: take routes,
+            stop: None,
+        ),
+        start,
+    )
     (take server, addr)
 }
 
@@ -72,8 +109,12 @@ fn admission_config() -> http.Config {
     config
 }
 
-fn trust(_bytes: Bytes, _head: http1.Head, peer: http.TransportPeer, _prefixes: List[net.Prefix]) ->
-    Result[Ip, u16] noalloc {
+fn trust(
+    _bytes: Bytes,
+    _head: http1.Head,
+    peer: http.TransportPeer,
+    _prefixes: List[net.Prefix],
+) -> Result[Ip, u16] noalloc {
     match peer {
         IpPeer(ip) => Ok(ip),
         UnixPeer => Error(400),
@@ -81,16 +122,32 @@ fn trust(_bytes: Bytes, _head: http1.Head, peer: http.TransportPeer, _prefixes: 
 }
 
 // expect: run trusted_pending_heads_have_a_bound_and_claim_the_first_source(network) = true
-fn trusted_pending_heads_have_a_bound_and_claim_the_first_source(n: Net, c: Clock, tasks: Tasks) ->
-    bool waits {
+fn trusted_pending_heads_have_a_bound_and_claim_the_first_source(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> bool waits {
     let mut builder: router.Builder[()] = router.builder()
     result.unwrap(router.add(mut builder, "GET", "/", router.raw(reply)))
     let mut prefixes: List[net.Prefix] = list.new()
     list.push(mut prefixes, option.unwrap(net.parse_prefix("127.0.0.1/32")))
-    let source = arc.new(
-        http.SourcePolicy(prefixes: take prefixes, trusted_pre_head_max: Some(2), resolve: trust))
-    let (take server, addr) = listen(n, c, tasks, admission_config(),
-        result.unwrap(router.build(take builder)), Some(take source))
+    let source = arc
+        .new(http.SourcePolicy(
+        prefixes: take prefixes,
+        trusted_pre_head_max: Some(2),
+        resolve: trust,
+    ))
+    let (
+        take server,
+        addr,
+    ) = listen(
+        n,
+        c,
+        tasks,
+        admission_config(),
+        result.unwrap(router.build(take builder)),
+        Some(take source),
+    )
     let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 1000))
     let (take r0, take w0) = net.split(result.unwrap(host.connect(n, addr, until)))
     let (take r1, take w1) = net.split(result.unwrap(host.connect(n, addr, until)))
@@ -119,14 +176,32 @@ fn a_route_limit_applies_to_the_matched_route(n: Net, c: Clock, tasks: Tasks) ->
     let mut builder: router.Builder[()] = router.builder()
     result.unwrap(router.add(mut builder, "GET", "/full", router.raw(reply)))
     result.unwrap(router.add(mut builder, "GET", "/open", router.raw(reply)))
-    assert(router.set_admission(mut builder, "GET", "/full",
-        router.RouteAdmission(requests_max: Some(0), upgrades_max: None,
-            chunk_work: http.DEFAULT_CHUNK_WORK)))
-    assert(!router.set_admission(mut builder, "GET", "/missing",
-        router.RouteAdmission(requests_max: Some(0), upgrades_max: None,
-            chunk_work: http.DEFAULT_CHUNK_WORK)))
-    let (take server, addr) = listen(n, c, tasks, admission_config(),
-        result.unwrap(router.build(take builder)), None)
+    assert(router.set_admission(
+        mut builder,
+        "GET",
+        "/full",
+        router.RouteAdmission(
+            requests_max: Some(0),
+            upgrades_max: None,
+            chunk_work: http.DEFAULT_CHUNK_WORK,
+        ),
+    ))
+    assert(
+        !router.set_admission(
+            mut builder,
+            "GET",
+            "/missing",
+            router.RouteAdmission(
+                requests_max: Some(0),
+                upgrades_max: None,
+                chunk_work: http.DEFAULT_CHUNK_WORK,
+            ),
+        ),
+    )
+    let (
+        take server,
+        addr,
+    ) = listen(n, c, tasks, admission_config(), result.unwrap(router.build(take builder)), None)
     let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 1000))
     let (take rd, take wr) = net.split(result.unwrap(host.connect(n, addr, until)))
     let mut r = take rd
@@ -139,15 +214,21 @@ fn a_route_limit_applies_to_the_matched_route(n: Net, c: Clock, tasks: Tasks) ->
     true
 }
 
-fn unix_source(raw: Bytes, head: http1.Head, peer: http.TransportPeer, _prefixes: List[
-    net.Prefix]) -> Result[Ip, u16] noalloc {
+fn unix_source(
+    raw: Bytes,
+    head: http1.Head,
+    peer: http.TransportPeer,
+    _prefixes: List[net.Prefix],
+) -> Result[Ip, u16] noalloc {
     let UnixPeer = peer else {
         return Error(403)
     }
     for i in 0u64 .. head.count {
         let f = head.fields[i]
-        if http1.equal_ascii(list.slice(raw, f.name.start, f.name.end),
-            string.as_bytes("x-test-client")) {
+        if http1.equal_ascii(
+            list.slice(raw, f.name.start, f.name.end),
+            string.as_bytes("x-test-client"),
+        ) {
             if let Some(ip) = net.parse_canonical_ip(list.slice(raw, f.value.start, f.value.end)) {
                 return Ok(ip)
             }
@@ -156,8 +237,12 @@ fn unix_source(raw: Bytes, head: http1.Head, peer: http.TransportPeer, _prefixes
     Error(400)
 }
 
-fn unix_reply(req: http.Request, _region: Region, mut _out: http.Responder, _state: ()) -> Result[
-    http.Outcome, http.ResponseError] {
+fn unix_reply(
+    req: http.Request,
+    _region: Region,
+    mut _out: http.Responder,
+    _state: (),
+) -> Result[http.Outcome, http.ResponseError] {
     assert(http.transport_peer(req) == UnixPeer)
     http.empty_reply(204, false)
 }
@@ -169,22 +254,41 @@ fn unix_reply(req: http.Request, _region: Region, mut _out: http.Responder, _sta
 // expect: run unix_http_admission_and_stop(network) = true
 fn unix_http_admission_and_stop(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let listener = result.unwrap(host.listen_unix(n, "origin", "origin.sock", 8))
-    let source = arc.new(http.SourcePolicy(prefixes: list.new(), trusted_pre_head_max: Some(2),
-        resolve: unix_source))
+    let source = arc
+        .new(http.SourcePolicy(
+        prefixes: list.new(),
+        trusted_pre_head_max: Some(2),
+        resolve: unix_source,
+    ))
     let mut builder: router.Builder[()] = router.builder()
     result.unwrap(router.add(mut builder, "GET", "/origin", router.raw(unix_reply)))
     let (halt, stop): (Sender[u64], Receiver[u64]) = channel.new(1)
-    let server = task.spawn(tasks, bytes 1048576u64, AdmissionServer(
-        ingress: UnixIngress(take listener, take source), clock: c, tasks,
-        config: admission_config(), routes: result.unwrap(router.build(take builder)),
-        stop: Some(take stop)), start)
+    let server = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        AdmissionServer(
+            ingress: UnixIngress(take listener, take source),
+            clock: c,
+            tasks,
+            config: admission_config(),
+            routes: result.unwrap(router.build(take builder)),
+            stop: Some(take stop),
+        ),
+        start,
+    )
     let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))
-    let (take first_in, take first_out) = net.split(
-        result.unwrap(host.connect_unix(n, "origin", "origin.sock", until)))
-    let (take second_in, take second_out) = net.split(
-        result.unwrap(host.connect_unix(n, "origin", "origin.sock", until)))
-    let (take extra_in, take _extra_out) = net.split(
-        result.unwrap(host.connect_unix(n, "origin", "origin.sock", until)))
+    let (
+        take first_in,
+        take first_out,
+    ) = net.split(result.unwrap(host.connect_unix(n, "origin", "origin.sock", until)))
+    let (
+        take second_in,
+        take second_out,
+    ) = net.split(result.unwrap(host.connect_unix(n, "origin", "origin.sock", until)))
+    let (
+        take extra_in,
+        take _extra_out,
+    ) = net.split(result.unwrap(host.connect_unix(n, "origin", "origin.sock", until)))
     let mut excess = take extra_in
     assert(status(mut excess, until) == 503)
     let mut left = take first_in
@@ -195,25 +299,32 @@ fn unix_http_admission_and_stop(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let b = b"GET /origin HTTP/1.1\r\nHost: a\r\nX-Test-Client: 192.0.2.2\r\n\r\n"
     send_request(mut to_left, a, until)
     assert(status(mut left, until) == 204)
-    send_request(mut to_left,
-        b"GET /missing HTTP/1.1\r\nHost: a\r\nX-Test-Client: 192.0.2.1\r\n\r\n", until)
+    send_request(
+        mut to_left,
+        b"GET /missing HTTP/1.1\r\nHost: a\r\nX-Test-Client: 192.0.2.1\r\n\r\n",
+        until,
+    )
     assert(status(mut left, until) == 404)
     send_request(mut to_right, b, until)
     assert(status(mut right, until) == 204)
     send_request(mut to_right, a, until)
     assert(status(mut right, until) == 503)
-    let (take fresh_in, take fresh_out) = net.split(
-        result.unwrap(host.connect_unix(n, "origin", "origin.sock", until)))
+    let (
+        take fresh_in,
+        take fresh_out,
+    ) = net.split(result.unwrap(host.connect_unix(n, "origin", "origin.sock", until)))
     let mut fresh = take fresh_in
     let mut to_fresh = take fresh_out
     send_request(mut to_fresh, b"GET /origin HTTP/1.1\r\nHost: a\r\n\r\n", until)
     assert(status(mut fresh, until) == 400)
     result.unwrap(channel.send(halt, host.mono_ns(c)))
     result.unwrap(task.join(take server))
-    assert(match host.connect_unix(n, "origin", "origin.sock", until) {
-        Error(Refused) => true,
-        _ => false,
-    })
+    assert(
+        match host.connect_unix(n, "origin", "origin.sock", until) {
+            Error(Refused) => true,
+            _ => false,
+        },
+    )
     match host.listen_unix(n, "origin", "origin.sock", 8) {
         Error(InUse) => true,
         _ => false,
@@ -237,19 +348,32 @@ fn selected_state(plan: TestPlan) -> Arc[TestStatus] noalloc {
     arc.share(plan.status)
 }
 
-fn which_plan(_request: http.Request, _scratch: Region, mut _body: http.Responder,
-    selected: TestStatus) -> Result[http.Outcome, http.HandlerError] {
+fn which_plan(
+    _request: http.Request,
+    _scratch: Region,
+    mut _body: http.Responder,
+    selected: TestStatus,
+) -> Result[http.Outcome, http.HandlerError] {
     http.empty_reply(selected.code, false)
 }
 
-fn plan_stream(req: http.Request, _scratch: Region, mut body: http.Responder,
-    selected: TestStatus) -> Result[http.Outcome, http.HandlerError] waits {
+fn plan_stream(
+    req: http.Request,
+    _scratch: Region,
+    mut body: http.Responder,
+    selected: TestStatus,
+) -> Result[http.Outcome, http.HandlerError] waits {
     let mut input: Bytes = list.with_capacity(1)
     if http.read(mut body, mut input) != Ok(1) || input != b"x" {
         return http.empty_reply(400, true)
     }
-    Ok(Stream(stream.spec_contextual(req, selected.code,
-        stream.Bounds(event_max: 32, producer_bytes: 4096, producer_steps: 8192))?))
+    Ok(Stream(
+        stream.spec_contextual(
+            req,
+            selected.code,
+            stream.Bounds(event_max: 32, producer_bytes: 4096, producer_steps: 8192),
+        )?,
+    ))
 }
 
 fn admission_cap(plan: TestPlan, head: http.AdmissionHead[TestStatus]) -> http.BodyDecision {
@@ -280,15 +404,21 @@ fn admission_cap(plan: TestPlan, head: http.AdmissionHead[TestStatus]) -> http.B
         Chunked => {},
         _ => return RefuseBody,
     }
-    LowerCap(if plan.status.code == 201 {
-        2u64
-    } else {
-        1u64
-    })
+    LowerCap(
+        if plan.status.code == 201 {
+            2u64
+        } else {
+            1u64
+        },
+    )
 }
 
-fn cap_body(req: http.Request, _scratch: Region, mut body: http.Responder, state: TestStatus) ->
-    Result[http.Outcome, http.HandlerError] waits {
+fn cap_body(
+    req: http.Request,
+    _scratch: Region,
+    mut body: http.Responder,
+    state: TestStatus,
+) -> Result[http.Outcome, http.HandlerError] waits {
     if http.field(req, b"expect") != None {
         return http.empty_reply(409, true)
     }
@@ -314,12 +444,22 @@ fn test_plan(code: u16, first: bool) -> Arc[TestPlan] {
     result.unwrap(router.add(mut builder, "POST", "/events", take route))
     if !first {
         result.unwrap(router.add(mut builder, "GET", "/plan", router.raw(which_plan)))
-        assert(router.set_admission(mut builder, "POST", "/events",
-            router.RouteAdmission(requests_max: Some(1), upgrades_max: None,
-            chunk_work: http.DEFAULT_CHUNK_WORK)))
+        assert(router.set_admission(
+            mut builder,
+            "POST",
+            "/events",
+            router.RouteAdmission(
+                requests_max: Some(1),
+                upgrades_max: None,
+                chunk_work: http.DEFAULT_CHUNK_WORK,
+            ),
+        ))
     }
-    arc.new(TestPlan(routes: arc.new(result.unwrap(router.build(take builder))),
-        status: arc.new(TestStatus(code))))
+    arc
+        .new(TestPlan(
+        routes: arc.new(result.unwrap(router.build(take builder))),
+        status: arc.new(TestStatus(code)),
+    ))
 }
 
 type StreamWitness: send {
@@ -364,37 +504,82 @@ fn plan_config() -> http.Config {
 }
 
 fn run_plans(take job: PlannedServer) waits {
-    let PlannedServer(listener: take listener, c, tasks, plans: take plans, entered: take entered,
-        retired: take retired, stop: take stop) = take job
+    let PlannedServer(
+        listener: take listener,
+        c,
+        tasks,
+        plans: take plans,
+        entered: take entered,
+        retired: take retired,
+        stop: take stop,
+    ) = take job
     let mut listeners: List[Listener] = list.with_capacity(1)
     list.push(mut listeners, take listener)
     let cfg = plan_config()
     let (err, _) = provide.stderr(bytes 0, None)
-    let serving: http.PlanServing[TestPlan, TestStatus, StreamWitness, ()] = http.PlanServing(
+    let serving: http.PlanServing[
+        TestPlan,
+        TestStatus,
+        StreamWitness,
+        (),
+    ] = http.PlanServing(
         routes: selected_router,
         body_policy: Some(http.BodyPolicy(steps: 65536, decide: admission_cap)),
-        state: selected_state, stream_bytes: 0, make_stream: fn(plan: Arc[TestPlan]) -> Option[
-        StreamWitness] {
-        Some(StreamWitness(epoch: plan.status.code, entered: channel.sender(entered)))
-    }, drive: witness_driver, retired: Some(scoped fn() {
-        result.unwrap(channel.try_send(retired, ()))
-    }), make_session: None)
-    result.unwrap(http.serve_planned(Listeners(take listeners, None), c, tasks, err, take cfg,
-        take plans, serving, Some(take stop)))
+        state: selected_state,
+        stream_bytes: 0,
+        make_stream: fn(plan: Arc[TestPlan]) -> Option[StreamWitness] {
+            Some(StreamWitness(epoch: plan.status.code, entered: channel.sender(entered)))
+        },
+        drive: witness_driver,
+        retired: Some(
+            scoped fn() {
+                result.unwrap(channel.try_send(retired, ()))
+            },
+        ),
+        make_session: None,
+    )
+    result
+        .unwrap(http.serve_planned(
+        Listeners(take listeners, None),
+        c,
+        tasks,
+        err,
+        take cfg,
+        take plans,
+        serving,
+        Some(take stop),
+    ))
 }
 
-fn launch_plans(n: Net, c: Clock, tasks: Tasks, take plans: Latest[TestPlan]) -> (Task[()], Addr,
-    Receiver[(u16, Sender[()])], Receiver[()], Sender[u64]) waits {
+fn launch_plans(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+    take plans: Latest[TestPlan],
+) -> (Task[()], Addr, Receiver[(u16, Sender[()])], Receiver[()], Sender[u64]) waits {
     let (take listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
-    let (entered, observed): (Sender[(u16, Sender[()])], Receiver[(u16, Sender[()])]) = channel.new(
-        1)
+    let (
+        entered,
+        observed,
+    ): (Sender[(u16, Sender[()])], Receiver[(u16, Sender[()])]) = channel.new(1)
     let (retired, joined): (Sender[()], Receiver[()]) = channel.new(1)
     let (halt, stop): (Sender[u64], Receiver[u64]) = channel.new(1)
-    let funding = option.unwrap(
-        http.planned_supervisor_bytes(plan_config(), 1, 0, None, Some(131072)))
-    let server = task.spawn(tasks, bytes funding, PlannedServer(listener: take listener, c, tasks,
-        plans: take plans, entered: take entered, retired: take retired, stop: take stop),
-        run_plans)
+    let funding = option
+        .unwrap(http.planned_supervisor_bytes(plan_config(), 1, 0, None, Some(131072)))
+    let server = task.spawn(
+        tasks,
+        bytes funding,
+        PlannedServer(
+            listener: take listener,
+            c,
+            tasks,
+            plans: take plans,
+            entered: take entered,
+            retired: take retired,
+            stop: take stop,
+        ),
+        run_plans,
+    )
     (take server, addr, take observed, take joined, take halt)
 }
 
@@ -402,8 +587,13 @@ fn launch_plans(n: Net, c: Clock, tasks: Tasks, take plans: Latest[TestPlan]) ->
 fn published_plan_spans_head_and_promotion(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let old = test_plan(201, true)
     let root = latest.new(arc.share(old))
-    let (take server, addr, take observed, take joined, take halt) = launch_plans(n, c, tasks,
-        latest.handle(root))
+    let (
+        take server,
+        addr,
+        take observed,
+        take joined,
+        take halt,
+    ) = launch_plans(n, c, tasks, latest.handle(root))
     let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))
     let (take left, take to_left) = net.split(result.unwrap(host.connect(n, addr, until)))
     let mut client = take left
@@ -414,9 +604,11 @@ fn published_plan_spans_head_and_promotion(n: Net, c: Clock, tasks: Tasks) -> bo
     let (take right, take to_right) = net.split(result.unwrap(host.connect(n, addr, until)))
     let mut stream_input = take right
     let mut upload = take to_right
-    send_request(mut upload,
+    send_request(
+        mut upload,
         b"POST /events HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\nExpect: 100-continue\r\n\r\n",
-        until)
+        until,
+    )
     assert(status(mut stream_input, until) == 100)
     latest.publish(root, test_plan(202, false))
     send_request(mut request, query, until)
@@ -432,8 +624,11 @@ fn published_plan_spans_head_and_promotion(n: Net, c: Clock, tasks: Tasks) -> bo
     let mut to_probe = take to_third
     send_request(mut to_probe, query, until)
     assert(status(mut probe, until) == 202)
-    send_request(mut to_probe, b"POST /events HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\n\r\nx",
-        until)
+    send_request(
+        mut to_probe,
+        b"POST /events HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\n\r\nx",
+        until,
+    )
     assert(status(mut probe, until) == 503)
     let remaining = match arc.try_unwrap(take old) {
         Error(take held) => take held,
@@ -441,10 +636,12 @@ fn published_plan_spans_head_and_promotion(n: Net, c: Clock, tasks: Tasks) -> bo
     }
     result.unwrap(channel.send(release, ()))
     result.unwrap(channel.receive_until(joined, until))
-    assert(match arc.try_unwrap(take remaining) {
-        Ok(plan) => plan.status.code == 201u16,
-        Error(_) => false,
-    })
+    assert(
+        match arc.try_unwrap(take remaining) {
+            Ok(plan) => plan.status.code == 201u16,
+            Error(_) => false,
+        },
+    )
     result.unwrap(channel.send(halt, host.mono_ns(c)))
     result.unwrap(task.join(take server))
     true
@@ -461,37 +658,72 @@ fn cap_status(n: Net, addr: Addr, raw: Bytes, until: Until) -> u16 waits {
 // expect: run head_policy_refines_fixed_and_chunked_admission(network) = true
 fn head_policy_refines_fixed_and_chunked_admission(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let root = latest.new(test_plan(201, true))
-    let (take server, addr, take _observed, take _joined, take halt) = launch_plans(n, c, tasks,
-        latest.handle(root))
+    let (
+        take server,
+        addr,
+        take _observed,
+        take _joined,
+        take halt,
+    ) = launch_plans(n, c, tasks, latest.handle(root))
     let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))
     let (take from, take to) = net.split(result.unwrap(host.connect(n, addr, until)))
     let mut input = take from
     let mut output = take to
-    send_request(mut output,
+    send_request(
+        mut output,
         b"POST http://origin.test/p/met%61data.json?version=1 HTTP/1.1\r\nHost: ignored.test\r\nContent-Length: 2\r\n\r\nxy",
-        until)
+        until,
+    )
     assert(status(mut input, until) == 201)
     latest.publish(root, test_plan(202, false))
-    send_request(mut output,
+    send_request(
+        mut output,
         b"POST /p/metadata.json?version=1 HTTP/1.1\r\nHost: origin.test\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n0\r\n\r\n",
-        until)
+        until,
+    )
     assert(status(mut input, until) == 202)
-    send_request(mut output,
+    send_request(
+        mut output,
         b"POST /p/metadata.json?version=1 HTTP/1.1\r\nHost: origin.test\r\nContent-Length: 2\r\nExpect: 100-continue\r\n\r\n",
-        until)
+        until,
+    )
     assert(status(mut input, until) == 413)
-    assert(cap_status(n, addr,
-        b"POST /p/budget HTTP/1.1\r\nHost: origin.test\r\nContent-Length: 1\r\nExpect: 100-continue\r\n\r\n",
-        until) == 503)
-    assert(cap_status(n, addr,
-        b"POST /p/deny HTTP/1.1\r\nHost: origin.test\r\nContent-Length: 1\r\nExpect: 100-continue\r\n\r\n",
-        until) == 413)
-    assert(cap_status(n, addr,
-        b"POST /p/wide HTTP/1.1\r\nHost: origin.test\r\nContent-Length: 4097\r\nExpect: 100-continue\r\n\r\n",
-        until) == 413)
-    assert(cap_status(n, addr,
-        b"POST /p/metadata.json?version=1 HTTP/1.1\r\nHost: origin.test\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n1\r\ny\r\n0\r\n\r\n",
-        until) == 413)
+    assert(
+        cap_status(
+            n,
+            addr,
+            b"POST /p/budget HTTP/1.1\r\nHost: origin.test\r\nContent-Length: 1\r\nExpect: 100-continue\r\n\r\n",
+            until,
+        )
+            == 503,
+    )
+    assert(
+        cap_status(
+            n,
+            addr,
+            b"POST /p/deny HTTP/1.1\r\nHost: origin.test\r\nContent-Length: 1\r\nExpect: 100-continue\r\n\r\n",
+            until,
+        )
+            == 413,
+    )
+    assert(
+        cap_status(
+            n,
+            addr,
+            b"POST /p/wide HTTP/1.1\r\nHost: origin.test\r\nContent-Length: 4097\r\nExpect: 100-continue\r\n\r\n",
+            until,
+        )
+            == 413,
+    )
+    assert(
+        cap_status(
+            n,
+            addr,
+            b"POST /p/metadata.json?version=1 HTTP/1.1\r\nHost: origin.test\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n1\r\ny\r\n0\r\n\r\n",
+            until,
+        )
+            == 413,
+    )
     result.unwrap(channel.send(halt, host.mono_ns(c)))
     result.unwrap(task.join(take server))
     true
@@ -512,13 +744,21 @@ fn state_routes(state: RoutedState) -> Arc[router.Router[RoutedState]] noalloc {
     arc.share(state.routes)
 }
 
-fn plan_a_reply(_request: http.Request, _scratch: Region, mut _body: http.Responder,
-    _state: RoutedState) -> Result[http.Outcome, http.HandlerError] {
+fn plan_a_reply(
+    _request: http.Request,
+    _scratch: Region,
+    mut _body: http.Responder,
+    _state: RoutedState,
+) -> Result[http.Outcome, http.HandlerError] {
     http.empty_reply(201, false)
 }
 
-fn plan_b_reply(_request: http.Request, _scratch: Region, mut _body: http.Responder,
-    _state: RoutedState) -> Result[http.Outcome, http.HandlerError] {
+fn plan_b_reply(
+    _request: http.Request,
+    _scratch: Region,
+    mut _body: http.Responder,
+    _state: RoutedState,
+) -> Result[http.Outcome, http.HandlerError] {
     http.empty_reply(202, false)
 }
 
@@ -547,26 +787,51 @@ type RoutedServer: send {
 }
 
 fn run_routed(take job: RoutedServer) waits {
-    let RoutedServer(listener: take listener, c, tasks, plans: take plans, made: take made,
-        stop: take stop) = take job
+    let RoutedServer(
+        listener: take listener,
+        c,
+        tasks,
+        plans: take plans,
+        made: take made,
+        stop: take stop,
+    ) = take job
     let mut listeners: List[Listener] = list.with_capacity(1)
     list.push(mut listeners, take listener)
     let first = latest.read(plans)
     let initial = arc.share(first.routes)
-    let promotion: http.PromotionConfig[RoutedState, (), (), ()] = http.PromotionConfig(
-        lifecycle: http.promotion_defaults(bytes[RoutedState] + 64), make_state: fn() ->
-        http.ConnectionPlan[RoutedState, ()] {
-        let plan = latest.read(plans)
-        result.unwrap(channel.try_send(made, ()))
-        http.ConnectionPlan(state: RoutedState(routes: arc.share(plan.routes)), retire: None)
-    }, make_stream: fn(_retirement: Option[()]) -> Option[()] {
-        None
-    }, drive: unused_stream, retired: None, make_session: None)
+    let promotion: http.PromotionConfig[
+        RoutedState,
+        (),
+        (),
+        (),
+    ] = http.PromotionConfig(
+        lifecycle: http.promotion_defaults(bytes[RoutedState] + 64),
+        make_state: fn() -> http.ConnectionPlan[RoutedState, ()] {
+            let plan = latest.read(plans)
+            result.unwrap(channel.try_send(made, ()))
+            http.ConnectionPlan(state: RoutedState(routes: arc.share(plan.routes)), retire: None)
+        },
+        make_stream: fn(_retirement: Option[()]) -> Option[()] {
+            None
+        },
+        drive: unused_stream,
+        retired: None,
+        make_session: None,
+    )
     let mut cfg = admission_config()
     cfg.ip_sockets_max = 2
     let (err, _) = provide.stderr(bytes 0, None)
-    result.unwrap(http.serve_ingress(Listeners(take listeners, None), c, tasks, err, take cfg,
-        StateRoutes(take initial, state_routes), promotion, Some(take stop)))
+    result
+        .unwrap(http.serve_ingress(
+        Listeners(take listeners, None),
+        c,
+        tasks,
+        err,
+        take cfg,
+        StateRoutes(take initial, state_routes),
+        promotion,
+        Some(take stop),
+    ))
 }
 
 // expect: run a_head_dispatches_through_its_state_router(network) = true
@@ -575,8 +840,19 @@ fn a_head_dispatches_through_its_state_router(n: Net, c: Clock, tasks: Tasks) ->
     let (take listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
     let (made, observed): (Sender[()], Receiver[()]) = channel.new(1)
     let (halt, stop): (Sender[u64], Receiver[u64]) = channel.new(1)
-    let server = task.spawn(tasks, bytes 1048576u64, RoutedServer(listener: take listener, c,
-        tasks, plans: latest.handle(root), made: take made, stop: take stop), run_routed)
+    let server = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        RoutedServer(
+            listener: take listener,
+            c,
+            tasks,
+            plans: latest.handle(root),
+            made: take made,
+            stop: take stop,
+        ),
+        run_routed,
+    )
     let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))
     let query = b"GET /which HTTP/1.1\r\nHost: a\r\n\r\n"
     let (take from_a, take to_a) = net.split(result.unwrap(host.connect(n, addr, until)))
@@ -619,12 +895,19 @@ fn credit_take(pool: Sender[()], permits: Receiver[()]) -> Option[http.SendCredi
     }
 }
 
-fn credit_route(req: http.Request, _scratch: Region, mut _body: http.Responder,
-    state: CreditState) -> Result[http.Outcome, http.HandlerError] {
+fn credit_route(
+    req: http.Request,
+    _scratch: Region,
+    mut _body: http.Responder,
+    state: CreditState,
+) -> Result[http.Outcome, http.HandlerError] {
     let path = http.path(req)
     if path == b"/credit-stream" {
-        let mut held = stream.spec_contextual(req, 200,
-            stream.Bounds(event_max: 32, producer_bytes: 4096, producer_steps: 8192))?
+        let mut held = stream.spec_contextual(
+            req,
+            200,
+            stream.Bounds(event_max: 32, producer_bytes: 4096, producer_steps: 8192),
+        )?
         let first = match http.send_credit(channel.sender(state.pool)) {
             Ok(take credit) => take credit,
             Error(_) => return http.empty_reply(503, true),
@@ -675,16 +958,33 @@ type CreditServer: send {
 }
 
 fn run_credit_server(take job: CreditServer) waits {
-    let CreditServer(listener: take listener, pool, c, tasks, config: take config, routes: take
-        routes, stop: take stop) = take job
+    let CreditServer(
+        listener: take listener,
+        pool,
+        c,
+        tasks,
+        config: take config,
+        routes: take routes,
+        stop: take stop,
+    ) = take job
     let mut listeners: List[Listener] = list.with_capacity(1)
     list.push(mut listeners, take listener)
     let make: scoped[view] fn() -> CreditState = fn() -> CreditState {
         CreditState(pool: channel.sender(pool))
     }
     let (err, _) = provide.stderr(bytes 0, None)
-    result.unwrap(http.serve_with_factory(take listeners, c, tasks, err, take config, take routes,
-        bytes[CreditState] + 64, make, Some(take stop)))
+    result
+        .unwrap(http.serve_with_factory(
+        take listeners,
+        c,
+        tasks,
+        err,
+        take config,
+        take routes,
+        bytes[CreditState] + 64,
+        make,
+        Some(take stop),
+    ))
 }
 
 fn credit_config() -> http.Config {
@@ -695,13 +995,29 @@ fn credit_config() -> http.Config {
     config
 }
 
-fn credit_server(n: Net, c: Clock, tasks: Tasks, take config: http.Config, take stop: Receiver[
-    u64]) -> (Task[()], Addr, Sender[()], Receiver[()]) waits {
+fn credit_server(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+    take config: http.Config,
+    take stop: Receiver[u64],
+) -> (Task[()], Addr, Sender[()], Receiver[()]) waits {
     let (take listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
     let (pool, returns): (Sender[()], Receiver[()]) = channel.new(4)
-    let server = task.spawn(tasks, bytes 4194304u64, CreditServer(listener: take listener,
-        pool: channel.sender(pool), c, tasks, config: take config, routes: credit_routes(),
-        stop: take stop), run_credit_server)
+    let server = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        CreditServer(
+            listener: take listener,
+            pool: channel.sender(pool),
+            c,
+            tasks,
+            config: take config,
+            routes: credit_routes(),
+            stop: take stop,
+        ),
+        run_credit_server,
+    )
     (take server, addr, take pool, take returns)
 }
 
@@ -783,8 +1099,11 @@ fn credit_returns_once_on_disconnect(n: Net, c: Clock, tasks: Tasks) -> bool wai
 }
 
 // expect: run credit_returns_once_when_stream_promotion_is_refused(network) = true
-fn credit_returns_once_when_stream_promotion_is_refused(n: Net, c: Clock, tasks: Tasks) -> bool
-    waits {
+fn credit_returns_once_when_stream_promotion_is_refused(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> bool waits {
     let (halt, stop): (Sender[u64], Receiver[u64]) = channel.new(1)
     let (take server, addr, pool, returns) = credit_server(n, c, tasks, credit_config(), take stop)
     let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))
@@ -903,13 +1222,24 @@ fn credit_drop_never_blocks_and_refuses_overflow(_n: Net, _c: Clock, _tasks: Tas
     kept && credit_absent(permits)
 }
 
-fn chunk_work_handler(_request: http.Request, _scratch: Region, mut body: http.Responder,
-    _state: ()) -> Result[http.Outcome, http.HandlerError] waits {
+fn chunk_work_handler(
+    _request: http.Request,
+    _scratch: Region,
+    mut body: http.Responder,
+    _state: (),
+) -> Result[http.Outcome, http.HandlerError] waits {
     let mut decoded: Bytes = list.with_capacity(2)
     if let Error(e) = http.read_body(mut body, mut decoded) {
         return http.empty_reply(e.status, true)
     }
-    http.empty_reply(if decoded == b"xy" { 204 } else { 400 }, true)
+    http.empty_reply(
+        if decoded == b"xy" {
+            204
+        } else {
+            400
+        },
+        true,
+    )
 }
 
 // Each of the two one-byte chunks has seven control bytes. The last chunk costs five.
@@ -942,10 +1272,21 @@ fn chunk_work_origin(take job: (Listener, Until)) waits {
     }
 }
 
-fn chunk_work_download(n: Net, c: Clock, addr: Addr, deadline: u64, budget: http.ChunkWork,
-    payload_cap: u64, fits: bool) -> bool waits {
-    let request = http_client.Request(method: "GET", target: "/", headers: list.new(),
-        body: Segments(list.new()))
+fn chunk_work_download(
+    n: Net,
+    c: Clock,
+    addr: Addr,
+    deadline: u64,
+    budget: http.ChunkWork,
+    payload_cap: u64,
+    fits: bool,
+) -> bool waits {
+    let request = http_client.Request(
+        method: "GET",
+        target: "/",
+        headers: list.new(),
+        body: Segments(list.new()),
+    )
     let mut conn = result.unwrap(http_client.open(n, addr, "a", c, deadline))
     result.unwrap(http_client.start(mut conn, request, deadline))
     result.unwrap(http_client.finish_request(mut conn, 4096))
@@ -979,8 +1320,12 @@ fn cumulative_chunk_work_bounds_both_directions(n: Net, c: Clock, tasks: Tasks) 
         let mut route = router.raw(chunk_work_handler)
         route.body_max = Some(2)
         result.unwrap(router.add(mut builder, "POST", path, take route))
-        assert(router.set_admission(mut builder, "POST", path, router.RouteAdmission(
-            requests_max: None, upgrades_max: None, chunk_work: work)))
+        assert(router.set_admission(
+            mut builder,
+            "POST",
+            path,
+            router.RouteAdmission(requests_max: None, upgrades_max: None, chunk_work: work),
+        ))
     }
     let mut cfg = admission_config()
     cfg.ip_sockets_max = 4
@@ -988,10 +1333,26 @@ fn cumulative_chunk_work_bounds_both_directions(n: Net, c: Clock, tasks: Tasks) 
     let (take server, addr) = listen(n, c, tasks, take cfg, take routes, None)
     let deadline = clock.deadline_after_ms(host.mono_ns(c), 5000)
     let until = At(c, deadline)
-    assert(chunk_work_request(n, c, addr,
-        b"POST /exact HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n", until) == 204)
-    assert(chunk_work_request(n, c, addr,
-        b"POST /short HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n", until) == 413)
+    assert(
+        chunk_work_request(
+            n,
+            c,
+            addr,
+            b"POST /exact HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n",
+            until,
+        )
+            == 204,
+    )
+    assert(
+        chunk_work_request(
+            n,
+            c,
+            addr,
+            b"POST /short HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n",
+            until,
+        )
+            == 413,
+    )
     let _ = task.cancel_join(take server)
     let (take listener, upstream) = result.unwrap(host.listen(n, net.localhost(0), 2))
     let origin = task.spawn(tasks, bytes 16384, (take listener, until), chunk_work_origin)

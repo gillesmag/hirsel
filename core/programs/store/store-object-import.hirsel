@@ -1,6 +1,10 @@
 /// Publishes a validated export as the first checkpoint of a new object store.
-pub fn import_authority(take authority: Authority, take source: Preparation, r: Random,
-    input: Opening) -> Result[StoreId, Error] waits {
+pub fn import_authority(
+    take authority: Authority,
+    take source: Preparation,
+    r: Random,
+    input: Opening,
+) -> Result[StoreId, Error] waits {
     {
         let ObjectAuthority(config) = view authority else {
             return Error(Unsupported(0))
@@ -13,20 +17,33 @@ pub fn import_authority(take authority: Authority, take source: Preparation, r: 
         }
     }
     let limits = limits_to_rep(store_limits(source.db))
-    check_genesis_choice(input.settings.limits, input.settings.streams_max, limits,
-        source.db.call_streams.streams_max)?
+    check_genesis_choice(
+        input.settings.limits,
+        input.settings.streams_max,
+        limits,
+        source.db.call_streams.streams_max,
+    )?
     let resolved = bind_selected_writer(input, limits)?
     import_authority_funded(take authority, take source, r, resolved)
 }
 
-fn import_authority_funded(take authority: Authority, take source: Preparation, r: Random,
-    options: OpenPlan) -> Result[StoreId, Error] waits {
+fn import_authority_funded(
+    take authority: Authority,
+    take source: Preparation,
+    r: Random,
+    options: OpenPlan,
+) -> Result[StoreId, Error] waits {
     let ObjectAuthority(take settings) = take authority else {
         return Error(Unsupported(0))
     }
-    failure_result_from_rep(object_writer.object_open_checks(options.group_commits,
-        options.group_bytes, optional_limits_to_rep(options.limits), options.head_poll_ms,
-        options.checkpoint_entries, options.retain))?
+    failure_result_from_rep(object_writer.object_open_checks(
+        options.group_commits,
+        options.group_bytes,
+        optional_limits_to_rep(options.limits),
+        options.head_poll_ms,
+        options.checkpoint_entries,
+        options.retain,
+    ))?
     check_open_journal_floor(options, store_limits(source.db).frame)?
     if !options.create || (options.activation != None && options.activation != Some(0u64)) {
         return Error(NotFound)
@@ -34,16 +51,24 @@ fn import_authority_funded(take authority: Authority, take source: Preparation, 
     if let Some(_) = options.expect {
         return Error(NotFound)
     }
-    let ObjectAuthorityConfig(client: take connected, level_name: take level_name, op_ms, ..) =
-        take settings
+    let ObjectAuthorityConfig(
+        client: take connected,
+        level_name: take level_name,
+        op_ms,
+        ..,
+    ) = take settings
     let mut client = take connected
     let metadata = failure_result_from_rep(history.history_config_bytes(
-        history.object_history_config(s3.bucket_config(client), take level_name)))?
+        history.object_history_config(s3.bucket_config(client), take level_name),
+    ))?
     let deadline = s3.deadline_after_ms(client, op_ms)
     let mut workspace = failure_result_from_rep(history.history_buffers(65536))?
     failure_result_from_rep(history.history_check_endpoint(mut client, deadline))?
-    match failure_result_from_rep(
-        history.history_fetch_serving_head(mut client, mut workspace.witness, deadline)) {
+    match failure_result_from_rep(history.history_fetch_serving_head(
+        mut client,
+        mut workspace.witness,
+        deadline,
+    )) {
         Ok(_) => return Error(Exists("authority")),
         Error(Remote(NotFound)) => (),
         Error(take problem) => return Error(take problem),
@@ -55,46 +80,122 @@ fn import_authority_funded(take authority: Authority, take source: Preparation, 
     let mut draft = take recovered
     draft.store = store_key_from_rep(id)
     let _ = catalog.propose_fence(mut draft.schema, 1)
-    let (manifest, take locator) = history_import_base(mut client, draft, options, mut workspace,
-        deadline)?
-    match failure_result_from_rep(history.history_publish_base(mut client,
-        store_key_to_rep(store_key_from_rep(id)), store_key_to_rep(store_key_from_rep(holder)), 1,
-        metadata, manifest, locator, mut workspace, deadline, None)) {
+    let (
+        manifest,
+        take locator,
+    ) = history_import_base(mut client, draft, options, mut workspace, deadline)?
+    match failure_result_from_rep(history.history_publish_base(
+        mut client,
+        store_key_to_rep(store_key_from_rep(id)),
+        store_key_to_rep(store_key_from_rep(holder)),
+        1,
+        metadata,
+        manifest,
+        locator,
+        mut workspace,
+        deadline,
+        None,
+    )) {
         Ok(_) => Ok(store_key_from_rep(id)),
         Error(Exists(existing)) if existing == "head" => Error(Lost),
         Error(take problem) => Error(take problem),
     }
 }
 
-fn history_import_base(mut client: s3.Client, draft: Db, options: OpenPlan,
-    mut workspace: history.HistoryBuffers, deadline: u64) -> Result[(pages.HistoryRef,
-    history.HistoryLocateRoot), Error] waits {
-    let participants = disk_allocation(scoped fn() -> Result[manifest.CutParticipants, Error] {
-        cut_participants(draft, NoHolderChange)
-    })?
+fn history_import_base(
+    mut client: s3.Client,
+    draft: Db,
+    options: OpenPlan,
+    mut workspace: history.HistoryBuffers,
+    deadline: u64,
+) -> Result[(pages.HistoryRef, history.HistoryLocateRoot), Error] waits {
+    let participants = disk_allocation(
+        scoped fn() -> Result[manifest.CutParticipants, Error] {
+            cut_participants(draft, NoHolderChange)
+        },
+    )?
     let blank = manifest.new_page_locations()
-    let base = failure_result_from_rep(
-        manifest.page_retry_base(blank, map.new(), participants.holders, participants.roots))?
+    let base = failure_result_from_rep(manifest.page_retry_base(
+        blank,
+        map.new(),
+        participants.holders,
+        participants.roots,
+    ))?
     failure_result_from_rep(catalog.over_ceiling(base.account, options.resident_limit))?
-    let mut next_stamp = failure_result_from_rep(
-        catalog.stamp_after(pages.holder_next_node(draft.holders)))?
-    let cut_plan = plan_page_cut(base, participants.holders, manifest.empty_paged_lists(),
-        manifest.no_cut_queue(), manifest.empty_lineage(), None, 1, options.pack_bytes, map.new(),
-        None, map.new(), mut next_stamp)?
-    let limit = order.max(options.pack_bytes, manifest.page_manifest_file_size(
-        manifest.MANIFEST_LIMIT, 1) + manifest.RESTORE_ORIGIN_FRAME)
-    let mut buffers = failure_result_from_rep(
-        manifest.cut_output_buffers(cut_plan, cut_manifest_size(draft, NoHolderChange), limit))?
+    let mut next_stamp = failure_result_from_rep(catalog
+        .stamp_after(pages.holder_next_node(draft.holders)))?
+    let cut_plan = plan_page_cut(
+        base,
+        participants.holders,
+        manifest.empty_paged_lists(),
+        manifest.no_cut_queue(),
+        manifest.empty_lineage(),
+        None,
+        1,
+        options.pack_bytes,
+        map.new(),
+        None,
+        map.new(),
+        mut next_stamp,
+    )?
+    let limit = order.max(
+        options.pack_bytes,
+        manifest.page_manifest_file_size(manifest.MANIFEST_LIMIT, 1)
+            + manifest.RESTORE_ORIGIN_FRAME,
+    )
+    let mut buffers = failure_result_from_rep(manifest.cut_output_buffers(
+        cut_plan,
+        cut_manifest_size(draft, NoHolderChange),
+        limit,
+    ))?
     let no_packs = history.empty_history_locator()
-    let (take layout, take refs) = failure_result_from_rep(object_writer.history_write_page_cut(
-        mut client, store_key_to_rep(draft.store), 1, 1, take cut_plan, no_packs, None, mut buffers,
-        mut workspace, deadline))?
-    fill_cut_manifest(mut buffers.out, draft, NoHolderChange, participants.roots, 1, 1, 1, layout,
-        next_stamp, base.account, seal_page_manifest_file)?
+    let (
+        take layout,
+        take refs,
+    ) = failure_result_from_rep(object_writer.history_write_page_cut(
+        mut client,
+        store_key_to_rep(draft.store),
+        1,
+        1,
+        take cut_plan,
+        no_packs,
+        None,
+        mut buffers,
+        mut workspace,
+        deadline,
+    ))?
+    fill_cut_manifest(
+        mut buffers.out,
+        draft,
+        NoHolderChange,
+        participants.roots,
+        1,
+        1,
+        1,
+        layout,
+        next_stamp,
+        base.account,
+        seal_page_manifest_file,
+    )?
     let (_, take page_record) = disk_read_page_manifest("MANIFEST", buffers.out)?
-    let uploaded = failure_result_from_rep(history.history_create_manifest(mut client,
-        store_key_to_rep(draft.store), 1, 1, page_record, mut workspace, deadline))?
-    let locator = failure_result_from_rep(history.history_make_locator(mut client,
-        store_key_to_rep(draft.store), 1, 1, 1, take refs, mut workspace, deadline))?
+    let uploaded = failure_result_from_rep(history.history_create_manifest(
+        mut client,
+        store_key_to_rep(draft.store),
+        1,
+        1,
+        page_record,
+        mut workspace,
+        deadline,
+    ))?
+    let locator = failure_result_from_rep(history.history_make_locator(
+        mut client,
+        store_key_to_rep(draft.store),
+        1,
+        1,
+        1,
+        take refs,
+        mut workspace,
+        deadline,
+    ))?
     Ok((uploaded, take locator))
 }

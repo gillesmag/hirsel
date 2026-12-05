@@ -81,8 +81,10 @@ fn folded_fma_split() -> bool {
     let b: f32 = 1.0 - 0.0001220703125
     let x: f64 = 1.0 + 0.000000007450580596923828125
     let y: f64 = 1.0 - 0.000000007450580596923828125
-    separate32(a, b) == 0 && separate64(x, y) == 0 && fused32(a, b) == 0xb2800000 && fused64(x,
-        y) == 0xbc90000000000000
+    separate32(a, b) == 0
+        && separate64(x, y) == 0
+        && fused32(a, b) == 0xb2800000
+        && fused64(x, y) == 0xbc90000000000000
 }
 
 fn subtract32(a: u32, b: u32) -> u32 {

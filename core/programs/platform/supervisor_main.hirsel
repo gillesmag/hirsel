@@ -77,9 +77,12 @@ pub fn main(input: Stdin, out: Stdout) -> Result[(), Exit] waits {
             _ => None,
         }
         let mut encoded: Bytes = list.new()
-        std.codec.encode(response, mut encoded,
-            Response(version: 2u32, sequence: sequence, effects: take effects)) ?=> |_| Exit(
-            status: 74)
+        std.codec.encode(
+            response,
+            mut encoded,
+            Response(version: 2u32, sequence: sequence, effects: take effects),
+        )
+            ?=> |_| Exit(status: 74)
         send_frame(out, encoded) ?=> |e| e
         if let Some(ready) = replay {
             let mut raw: Bytes = list.new()

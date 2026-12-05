@@ -1,34 +1,62 @@
-fn event_law_dial(clock: Clock, config: WireConfig, item_room: u64, fill: bool) -> (
-    std.wsock.Upgraded, Inbox[Bytes], std.wsock.Accepted) waits {
-    let (back, peer): (core.Client[Bytes], Inbox[Bytes]) = result.unwrap(
-        conn.new(item_room, bytes 8192u64))
+fn event_law_dial(
+    clock: Clock,
+    config: WireConfig,
+    item_room: u64,
+    fill: bool,
+) -> (std.wsock.Upgraded, Inbox[Bytes], std.wsock.Accepted) waits {
+    let (
+        back,
+        peer,
+    ): (core.Client[Bytes], Inbox[Bytes]) = result.unwrap(conn.new(item_room, bytes 8192u64))
     if fill {
         result.unwrap(conn.try_send(back, b"held"))
     }
-    let (accept, answer): (core.Client[std.wsock.Accepted], Inbox[std.wsock.Accepted]) =
-        result.unwrap(conn.new(1u64, bytes 4096u64))
+    let (
+        accept,
+        answer,
+    ): (
+        core.Client[std.wsock.Accepted],
+        Inbox[std.wsock.Accepted],
+    ) = result.unwrap(conn.new(1u64, bytes 4096u64))
     let pending_slots = result.unwrap(std.wsock.pending(config.socket))
-    let upgraded = result.unwrap(std.wsock.local_server(
+    let upgraded = result
+        .unwrap(std.wsock.local_server(
         std.wsock.Dial(back: take back, accept: take accept, credential: list.new()),
-        option.unwrap(result.unwrap(std.wsock.acquire(pending_slots))), config.socket, clock))
+        option.unwrap(result.unwrap(std.wsock.acquire(pending_slots))),
+        config.socket,
+        clock,
+    ))
     (take upgraded, take peer, result.unwrap(conn.receive(answer)))
 }
 
 // The owner's decision once the Front reports the public octet written: the frame
 // whose suffix it hands over next.
-fn decide_held_packet(config: WireConfig, take check: WireCheck, take generations: List[(u32, u64)],
-    private_frame: Frame, mut service: Box[Service[WireSession[()]]], mut work: WireWork,
-    revoked: bool) -> Result[Frame, String] {
+fn decide_held_packet(
+    config: WireConfig,
+    take check: WireCheck,
+    take generations: List[(u32, u64)],
+    private_frame: Frame,
+    mut service: Box[Service[WireSession[()]]],
+    mut work: WireWork,
+    revoked: bool,
+) -> Result[Frame, String] {
     let out = result.unwrap(std.wsock.outbound(Server, config.socket, None))
     let original = result.unwrap(encode_published_frame(out, private_frame, list.new()))
-    let (take saved, take input) = event_prefix_input(
-        EventFrame(packet: take original, instances: take generations, check: take check))
+    let (
+        take saved,
+        take input,
+    ) = event_prefix_input(EventFrame(
+        packet: take original,
+        instances: take generations,
+        check: take check,
+    ))
     let advance = service.step
     let replacement = result.unwrap(advance(mut service.context, mut work, take input))
     let packet = match take replacement {
         None if !revoked => take saved,
-        Some(take reset) if revoked => result.unwrap(encode_published_frame(out, reset,
-            list.new())),
+        Some(
+            take reset,
+        ) if revoked => result.unwrap(encode_published_frame(out, reset, list.new())),
         _ => return Error("wrong first-byte decision"),
     }
     let mut index = 0u64
@@ -51,20 +79,26 @@ fn event_blocked_writer(clock: Clock, random: Random, tasks: Tasks) -> Result[()
     let config = wire_defaults(1048576u64, std.http_origin.native_origin())
     for arm in 0u64 .. 3u64 {
         let (head, _requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
-        let mut service: Box[Service[WireSession[()]]] = box.new(
-            wire_service_seed(random, no_wire(), head, clock, tasks, config, string.new()))
+        let mut service: Box[
+            Service[WireSession[()]],
+        ] = box.new(wire_service_seed(random, no_wire(), head, clock, tasks, config, string.new()))
         let mut work = wire_work()
         service.context.seat.last = 8u64
         list.push(mut service.context.seat.subs, (1u32, 4u64))
         work.state.writes.check = Some(7u64)
         let mut owed_local: List[LocalDone] = list.with_capacity(1u64)
         list.push(mut owed_local, LocalDone(id: 22u64, outcome: Returned(b"owed")))
-        work.state.writes.sending_rows = Some(
-            box.new(WireSendingRows(done: list.new(), local: take owed_local)))
+        work
+            .state
+            .writes
+            .sending_rows = Some(box.new(WireSendingRows(done: list.new(), local: take owed_local)))
         let register = latest.new(arc.new(std.http.ReleaseRound(at: 7u64)))
         let fence = latest.new(arc.new(std.http.ReleaseFence(prior: 0u64, latest: 0u64)))
-        let check = WireCheck(version: 7u64, round: latest.handle(register),
-            fence: latest.handle(fence))
+        let check = WireCheck(
+            version: 7u64,
+            round: latest.handle(register),
+            fence: latest.handle(fence),
+        )
         if !release_load(register, fence, 7u64) {
             return Error("initial event already fenced")
         }
@@ -76,16 +110,34 @@ fn event_blocked_writer(clock: Clock, random: Random, tasks: Tasks) -> Result[()
         if arm == 1u64 {
             latest.publish(fence, arc.new(std.http.ReleaseFence(prior: 0u64, latest: 8u64)))
             latest.publish(register, arc.new(std.http.ReleaseRound(at: 8u64)))
-            event_observe_answer(clock, config, 8u64, store.StreamId(t: 1u64, n: 1u64),
-                Returned(b"ok"))?
+            event_observe_answer(
+                clock,
+                config,
+                8u64,
+                store.StreamId(t: 1u64, n: 1u64),
+                Returned(b"ok"),
+            )?
         }
         if arm == 2u64 {
             let _ = list.set(mut service.context.seat.subs, 0u64, (1u32, 5u64))
         }
-        match decide_held_packet(config, take check, take generations, private_frame, mut service,
-            mut work, arm != 0u64)? {
-            Batch(7u64, _, _, items, _, _) if arm == 0u64 && law_complete_value(items[0u64],
-                b"private-first-byte") => (),
+        match decide_held_packet(
+            config,
+            take check,
+            take generations,
+            private_frame,
+            mut service,
+            mut work,
+            arm != 0u64,
+        )? {
+            Batch(
+                7u64,
+                _,
+                _,
+                items,
+                _,
+                _,
+            ) if arm == 0u64 && law_complete_value(items[0u64], b"private-first-byte") => (),
             Reset(8u64, _, _, _, local) if arm != 0u64 && list.len(local) == 1u64 => {
                 if let LocalDone(id: 22u64, outcome: Returned(payload)) = local[0u64] {
                     if payload != b"owed" {
@@ -102,19 +154,28 @@ fn event_blocked_writer(clock: Clock, random: Random, tasks: Tasks) -> Result[()
 }
 
 // Connection B must receive the answer before the test frees a slot on A.
-fn event_observe_answer(time: Clock, config: WireConfig, at: u64, id: StreamId,
-    take answer: Outcome) -> Result[(), String] waits {
+fn event_observe_answer(
+    time: Clock,
+    config: WireConfig,
+    at: u64,
+    id: StreamId,
+    take answer: Outcome,
+) -> Result[(), String] waits {
     let (take responding, take observer, _) = event_law_dial(time, config, 1u64, false)
     let std.wsock.Upgraded(writer: take output, ..) = take responding
     let mut writer = take output
     let out = result.unwrap(std.wsock.outbound(Server, config.socket, None))
     let mut done: List[Done] = list.new()
     list.push(mut done, Done(stream: id, p: 0u64, outcome: take answer))
-    let ack = result.unwrap(encode_published_frame(out,
-        Batch(at, Holder, 0u64, list.new(), take done, list.new()), list.new()))
+    let ack = result
+        .unwrap(encode_published_frame(
+        out,
+        Batch(at, Holder, 0u64, list.new(), take done, list.new()),
+        list.new(),
+    ))
     let mut pos = 0u64
-    if !result.unwrap(std.wsock.flush_bytes(mut writer, ack, mut pos, Never)) || result.unwrap(
-        conn.receive(observer)) != ack {
+    if !result.unwrap(std.wsock.flush_bytes(mut writer, ack, mut pos, Never))
+        || result.unwrap(conn.receive(observer)) != ack {
         return Error("observer did not receive the round answer")
     }
     Ok(())
@@ -131,14 +192,28 @@ type EventLawBacklog: send {
 // One row driven as the session task drives it. Queue both events before the row
 // starts writing.
 fn event_law_backlog_owner(take seed: EventLawBacklog) -> () waits {
-    let EventLawBacklog(owner: take owner, round: take register, fence: take fence, to: take to,
-        inbox: take inbox) = take seed
+    let EventLawBacklog(
+        owner: take owner,
+        round: take register,
+        fence: take fence,
+        to: take to,
+        inbox: take inbox,
+    ) = take seed
     let window = operator.call_window(operator.defaults())
     let places: Registry[(), ()] = registry()
     let allocate = allocate_event_wire(take places, owner.config.n_service, 0u64, None)
     let time = owner.clock
-    let mut shared = result.unwrap(wire_shared(owner.tasks, owner.config, time,
-        wire_connection_pool_bytes(owner.config, window), 1u64, window, to, take allocate))
+    let mut shared = result
+        .unwrap(wire_shared(
+        owner.tasks,
+        owner.config,
+        time,
+        wire_connection_pool_bytes(owner.config, window),
+        1u64,
+        window,
+        to,
+        take allocate,
+    ))
     let mut row = result.unwrap(wire_row_open(take owner, 1u64, false, mut shared))
     row.work.state.retained.round = Some(take register)
     row.work.state.retained.fence = Some(take fence)
@@ -154,8 +229,12 @@ fn event_law_backlog_owner(take seed: EventLawBacklog) -> () waits {
         } else {
             None
         }
-        result.unwrap(wire_update(mut service.context, mut row.work,
-            event_budget_update(1u32, 4u64, 6u64 + i, owed)))
+        result
+            .unwrap(wire_update(
+            mut service.context,
+            mut row.work,
+            event_budget_update(1u32, 4u64, 6u64 + i, owed),
+        ))
     }
     row.service = Some(take service)
     row.turn.output.done = Some(box.new(wire_event(JoinReady)))
@@ -170,10 +249,12 @@ fn event_law_backlog_owner(take seed: EventLawBacklog) -> () waits {
             None => Never,
         }
         match channel.receive_until(inbox, limit) {
-            Ok(RowNudge(_, nudge)) => deque.push_back(mut row.transport.mail,
-                wire_event(nudge_event(nudge))),
-            Ok(RowEvent(_, take arrived)) => deque.push_back(mut row.transport.mail,
-                box.unbox(take arrived)),
+            Ok(
+                RowNudge(_, nudge),
+            ) => deque.push_back(mut row.transport.mail, wire_event(nudge_event(nudge))),
+            Ok(
+                RowEvent(_, take arrived),
+            ) => deque.push_back(mut row.transport.mail, box.unbox(take arrived)),
             Ok(CreditsBack(take batch)) => shared_released(mut shared, take batch),
             Ok(_) => {},
             Error(Empty) => {},
@@ -189,14 +270,22 @@ const EVENT_PIPE: u64 = 4096u64
 
 fn event_law_net(take args: (Served[NetOp], Clock, Tasks, Net)) waits {
     let (take port, time, tasks, link) = take args
-    let network = std.sim.net.new(
-        std.sim.net.Config(queue_bytes: EVENT_PIPE, fragment_bytes: EVENT_PIPE, latency_ns: 0u64))
+    let network = std
+        .sim
+        .net
+        .new(std.sim.net.Config(
+        queue_bytes: EVENT_PIPE,
+        fragment_bytes: EVENT_PIPE,
+        latency_ns: 0u64,
+    ))
     let mut words: List[u64] = list.with_capacity(128u64)
     list.fill(mut words, 128u64, 18446744073709551615u64)
     let mut streams: List[List[u64]] = list.new()
     list.push(mut streams, take words)
     let mut plan = std.sim.world.plan_from(
-        std.sim.world.Script(tail_seed: 0u64, streams: take streams), 0u64)
+        std.sim.world.Script(tail_seed: 0u64, streams: take streams),
+        0u64,
+    )
     let _ = std.sim.net.serve(tasks, link, network, mut plan, time, take port)
 }
 
@@ -240,8 +329,13 @@ fn event_law_write_all(mut writer: WriteHalf, data: Bytes, until: Until) -> bool
 // The session's place at the Front: its units and its Close go through the Front's
 // wire boundary rules in link order, and each unit's Sent comes back as its row's event.
 fn event_law_front(take job: EventLawFront) waits {
-    let EventLawFront(sink: take sink, clock: time, tasks: _, output: take output,
-        seat: take seat_notice) = take job
+    let EventLawFront(
+        sink: take sink,
+        clock: time,
+        tasks: _,
+        output: take output,
+        seat: take seat_notice,
+    ) = take job
     let mut writer = take sink
     let mut seen = front_sent_frames()
     while let Ok(take raw) = channel.receive(output) {
@@ -255,8 +349,11 @@ fn event_law_front(take job: EventLawFront) waits {
                     if std.stream.auth_lapsed(time, release.auth_end) {
                         if boundary {
                             let end = std.clock.deadline_after_ms(host.mono_ns(time), 1000u64)
-                            let _ = event_law_write_all(mut writer, front_close_frame(4401u16),
-                                At(time, end))
+                            let _ = event_law_write_all(
+                                mut writer,
+                                front_close_frame(4401u16),
+                                At(time, end),
+                            )
                         }
                         ok = false
                         break
@@ -284,8 +381,11 @@ fn event_law_front(take job: EventLawFront) waits {
             },
             Some(Close(_, code)) => {
                 if code != 0u16 && front_frame_boundary(seen) {
-                    let _ = event_law_write_all(mut writer, front_close_frame(code),
-                        At(time, deadline))
+                    let _ = event_law_write_all(
+                        mut writer,
+                        front_close_frame(code),
+                        At(time, deadline),
+                    )
                 }
                 break
             },
@@ -324,27 +424,65 @@ fn event_expiry_trial(tasks: Tasks, space: u64) -> Result[(), String] waits {
     let (take up, take _local_peer, _) = event_law_dial(time, config, 1u64, false)
     let (head, _requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     let (pub_to, _rounds) = publisher_channel(4u64, WithEvents)
-    let mut service: Service[WireSession[()]] = wire_service_seed(provide.random(1u64), no_wire(),
-        head, time, tasks, config, string.new())
+    let mut service: Service[
+        WireSession[()],
+    ] = wire_service_seed(provide.random(1u64), no_wire(), head, time, tasks, config, string.new())
     enable_event_wire(mut service)
     let register = latest.new(arc.new(std.http.ReleaseRound(at: 7u64)))
     let fence = latest.new(arc.new(std.http.ReleaseFence(prior: 0u64, latest: 0u64)))
     // The peer sends nothing, so the seat carries only the session's writes.
     let (seat_output, seat_sent): (Sender[Bytes], Receiver[Bytes]) = channel.new(4u64)
-    let (seat_grant, seat_messages): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(
-        serve_inbox_capacity(1u64))
-    let fronting = task.spawn(tasks, bytes 1048576u64, EventLawFront(sink: take sink, clock: time,
-        tasks, output: take seat_sent, seat: channel.sender(seat_grant)), event_law_front)
-    let std.wsock.Upgraded(source, credential: take offered, timers, pending: take pending, ..) =
-        take up
-    let owner = WireOwner(source, credential: take offered, timers, pending: take pending,
-        service: box.new(take service), publisher: take pub_to, config, reclaim_ns: 0u64,
-        clock: time, tasks, managed: None,
+    let (
+        seat_grant,
+        seat_messages,
+    ): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(serve_inbox_capacity(1u64))
+    let fronting = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        EventLawFront(
+            sink: take sink,
+            clock: time,
+            tasks,
+            output: take seat_sent,
+            seat: channel.sender(seat_grant),
+        ),
+        event_law_front,
+    )
+    let std.wsock.Upgraded(
+        source,
+        credential: take offered,
+        timers,
+        pending: take pending,
+        ..,
+    ) = take up
+    let owner = WireOwner(
+        source,
+        credential: take offered,
+        timers,
+        pending: take pending,
+        service: box.new(take service),
+        publisher: take pub_to,
+        config,
+        reclaim_ns: 0u64,
+        clock: time,
+        tasks,
+        managed: None,
         front: FrontPort(session: 1u64, output: take seat_output, generation: 0u64),
-        to: row_port(1u64, seat_grant), read_window: SESSION_OUTPUT_C)
-    let running = task.spawn(tasks, bytes 16777216u64, EventLawBacklog(owner: take owner,
-        round: take register, fence: take fence, to: take seat_grant, inbox: take seat_messages),
-        event_law_backlog_owner)
+        to: row_port(1u64, seat_grant),
+        read_window: SESSION_OUTPUT_C,
+    )
+    let running = task.spawn(
+        tasks,
+        bytes 16777216u64,
+        EventLawBacklog(
+            owner: take owner,
+            round: take register,
+            fence: take fence,
+            to: take seat_grant,
+            inbox: take seat_messages,
+        ),
+        event_law_backlog_owner,
+    )
     // Only the event write uses the binding's remaining 10 ms as a monotonic
     // deadline. The wall alarm waits separately.
     if clock.idle(mut timer) != Some(10000000u64) {
@@ -361,7 +499,8 @@ fn event_expiry_trial(tasks: Tasks, space: u64) -> Result[(), String] waits {
         while result.unwrap(host.recv_bounded(mut peer, mut received, EVENT_PIPE, Never)) != 0u64 {}
         if received != b"\x82" {
             return Error(
-                "expected only the public octet before EOF, received \(list.len(received)) bytes")
+                "expected only the public octet before EOF, received \(list.len(received)) bytes",
+            )
         }
     } else {
         let mut expected = event_law_packet()
@@ -403,40 +542,54 @@ fn event_budget_update(sub: u32, generation: u64, at: u64, saved_call: Option[u6
     if let Some(id) = saved_call {
         list.push(mut outcomes, LocalDelivery(id, Immediate(Returned(b"owed")), None))
     }
-    Update(version: at, content: Some(Owe(session: 7u64, version: at, body: Content(take body))),
-        outcomes: take outcomes, exact: true, reader_age: None, slot: None)
+    Update(
+        version: at,
+        content: Some(Owe(session: 7u64, version: at, body: Content(take body))),
+        outcomes: take outcomes,
+        exact: true,
+        reader_age: None,
+        slot: None,
+    )
 }
 
 fn reply_ceiling_subscribe(clock: Clock, random: Random, tasks: Tasks) -> Result[(), String] {
     let (head, _requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     let mut config = wire_defaults(1048576u64, std.http_origin.native_origin())
     config.socket.max_frame = 262144u64
-    let mut service: Service[WireSession[()]] = wire_service_seed(random, no_wire(), head, clock,
-        tasks, config, string.new())
+    let mut service: Service[
+        WireSession[()],
+    ] = wire_service_seed(random, no_wire(), head, clock, tasks, config, string.new())
     let reg = result.unwrap(placed(code.describe(subs_place), 1048576u64))
     let (owner, _events): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     let (to_pub, _inbox) = publisher_channel(1u64, RowsOnly)
     let mut work = wire_work()
-    let _ = result.unwrap(wire_step(mut service.context, mut work,
-        WAttach(std.net.LOCALHOST_V4, wire_port(take owner), take to_pub, None)))
+    let _ = result
+        .unwrap(wire_step(
+        mut service.context,
+        mut work,
+        WAttach(std.net.LOCALHOST_V4, wire_port(take owner), take to_pub, None),
+    ))
     wire_law_open(mut service.context, law_caller(1u64))
     wire_know(mut service.context, reg, query_key(code.describe(q1)))
     let mut reply_max = REPLY_CEILING
     while reply_max >= MIN_REPLY_MAX {
         service.context.seat.session_reply_max = reply_max
         let sub: u32 = int.narrow(REPLY_CEILING - reply_max)
-        let plan = wire_service_allocate(mut service.context, reg,
-            ValidateSubscribe(sub, 0u32, no_arg(), None, None)) ?=> |_| string.from(
-            "Subscribe closed the session during admission")
+        let plan = wire_service_allocate(
+            mut service.context,
+            reg,
+            ValidateSubscribe(sub, 0u32, no_arg(), None, None),
+        )
+            ?=> |_| string.from("Subscribe closed the session during admission")
         // The frame leaves 262108 bytes after its envelope. Each of five
         // outcome rows reserves reply_max + 48 bytes. An empty Complete is 16 bytes.
         let available = 262108u64 - 5u64 * (reply_max + 48u64)
         if available < 16u64 {
-            let _ = wire_step(mut service.context, mut work, WPrepared(box.new(
-                take plan))) ?=> |_| string.from(
-                "Subscribe closed the session instead of sending Ended")
-            if let Some(Ended(id, Refused(Budget(Room(requested: 16u64,
-                available: have))))) = transport_receive(mut service.context, mut work) {
+            let _ = wire_step(mut service.context, mut work, WPrepared(box.new(take plan)))
+                ?=> |_| string.from("Subscribe closed the session instead of sending Ended")
+            if let Some(
+                Ended(id, Refused(Budget(Room(requested: 16u64, available: have)))),
+            ) = transport_receive(mut service.context, mut work) {
                 if id != sub || have != available {
                     return Error("Subscribe refusal reported the wrong id or available bytes")
                 }
@@ -458,10 +611,13 @@ fn reply_ceiling_subscribe(clock: Clock, random: Random, tasks: Tasks) -> Result
 // leaves 18 B; at m = 52,371 it leaves 13 B, and registration refuses the view.
 fn unservable_view_at(reply_max: u64) -> Result[(), RegisterError] {
     let mut r: Registry[(), Qh] = registry()
-    with_reply_max(mut r, reply_max, scoped fn(mut reg: Registry[(), Qh]) -> Result[(),
-        RegisterError] {
-        query(mut reg, code.describe(q1), law_query_slots()?, 65536u64, DEFAULT_STEPS)
-    })
+    with_reply_max(
+        mut r,
+        reply_max,
+        scoped fn(mut reg: Registry[(), Qh]) -> Result[(), RegisterError] {
+            query(mut reg, code.describe(q1), law_query_slots()?, 65536u64, DEFAULT_STEPS)
+        },
+    )
 }
 
 @test
@@ -470,8 +626,11 @@ fn unservable_view_refused_at_registration() -> Result[(), String] {
         return Error("a view with 18 B left for its Complete was refused")
     }
     match unservable_view_at(52371u64) {
-        Error(Unservable(u)) => if u.requested != 16u64 || u.available != 13u64 || u.entry !=
-            code.identity(code.describe(q1)) {
+        Error(
+            Unservable(u),
+        ) => if u.requested != 16u64
+            || u.available != 13u64
+            || u.entry != code.identity(code.describe(q1)) {
             Error("the refusal named the wrong view or sizes")
         } else {
             Ok(())
@@ -484,25 +643,43 @@ fn unservable_view_refused_at_registration() -> Result[(), String] {
 fn event_writer_budget(clock: Clock, random: Random, tasks: Tasks) -> Result[(), String] {
     reply_ceiling_subscribe(clock, random, tasks)?
     let (head, _requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
-    let mut service: Service[WireSession[()]] = wire_service_seed(random, no_wire(), head, clock,
-        tasks, wire_defaults(1048576u64, std.http_origin.native_origin()), string.new())
+    let mut service: Service[
+        WireSession[()],
+    ] = wire_service_seed(
+        random,
+        no_wire(),
+        head,
+        clock,
+        tasks,
+        wire_defaults(1048576u64, std.http_origin.native_origin()),
+        string.new(),
+    )
     enable_event_wire(mut service)
     let mut work = wire_work()
     work.state.retained.splice = true
     service.context.seat.joined = Some(7u64)
     list.push(mut service.context.seat.subs, (1u32, 1u64))
-    let _ = result.unwrap(wire_event_step(mut service.context, mut work,
-        WRunner(Notice(e: Updated(event_budget_update(1u32, 1u64, 10u64, None))))))
-    let Some(take frame) = result.unwrap(
-        wire_event_step(mut service.context, mut work, WPoll(true))) else {
+    let _ = result
+        .unwrap(wire_event_step(
+        mut service.context,
+        mut work,
+        WRunner(Notice(e: Updated(event_budget_update(1u32, 1u64, 10u64, None)))),
+    ))
+    let Some(
+        take frame,
+    ) = result.unwrap(wire_event_step(mut service.context, mut work, WPoll(true))) else {
         return Error("failed to take private frame")
     }
-    let out = result.unwrap(
-        std.wsock.outbound(Server, std.wsock.defaults(std.http_origin.native_origin()), None))
+    let out = result
+        .unwrap(std.wsock.outbound(
+        Server,
+        std.wsock.defaults(std.http_origin.native_origin()),
+        None,
+    ))
     let packet = result.unwrap(encode_published_frame(out, frame, work.state.writes.packing))
     let held = option.unwrap(charge.seq(bytes[u8], list.capacity(packet)))
-    if held_external_bytes(work.state.writes.sending) != held || owner_output_budget(
-        service.context) != service.context.budget - held {
+    if held_external_bytes(work.state.writes.sending) != held
+        || owner_output_budget(service.context) != service.context.budget - held {
         return Error("held charge differs from encoded buffer capacity")
     }
     // The next event fits the empty queue by itself. Keeping the first frame at
@@ -514,8 +691,12 @@ fn event_writer_budget(clock: Clock, random: Random, tasks: Tasks) -> Result[(),
     let charge = BATCH_HEADER_BYTES + cached_charge(owe_content_view(sample).groups)
     service.context.budget = held + wire_queued_bytes(work.state.writes.output) + charge - 1u64
     map.insert(mut service.context.calls.local_inflight, 22u64, None)
-    let _ = result.unwrap(wire_event_step(mut service.context, mut work,
-        WRunner(Notice(e: Updated(event_budget_update(1u32, 1u64, 11u64, Some(22u64)))))))
+    let _ = result
+        .unwrap(wire_event_step(
+        mut service.context,
+        mut work,
+        WRunner(Notice(e: Updated(event_budget_update(1u32, 1u64, 11u64, Some(22u64))))),
+    ))
     if !service.context.seat.reset_seen {
         return Error("first byte overrun did not count")
     }
@@ -540,16 +721,22 @@ fn event_writer_budget(clock: Clock, random: Random, tasks: Tasks) -> Result[(),
     if owner_output_budget(service.context) != service.context.budget {
         return Error("writer charge leaked")
     }
-    let Some(Reset(..)) = result.unwrap(wire_event_step(mut service.context, mut work, WPoll(
-        true))) else {
+    let Some(
+        Reset(..),
+    ) = result.unwrap(wire_event_step(mut service.context, mut work, WPoll(true))) else {
         return Error("missing queued reset")
     }
     let _ = result.unwrap(wire_event_step(mut service.context, mut work, WSent))
     service.context.seat.joined = Some(7u64)
     list.push(mut service.context.seat.subs, (2u32, 2u64))
     service.context.budget = wire_queued_bytes(work.state.writes.output) + charge - 1u64
-    if let Error(1008u16) = wire_event_step(mut service.context, mut work,
-        WRunner(Notice(e: Updated(event_budget_update(2u32, 2u64, 12u64, None))))) {} else {
+    if let Error(
+        1008u16,
+    ) = wire_event_step(
+        mut service.context,
+        mut work,
+        WRunner(Notice(e: Updated(event_budget_update(2u32, 2u64, 12u64, None)))),
+    ) {} else {
         return Error("second counted overrun did not close 1008")
     }
     Ok(())
@@ -569,13 +756,24 @@ fn latest_flood_owner(take seed: LatestFloodOwner) -> () waits {
     let places: Registry[(), ()] = registry()
     let allocate = allocate_event_wire(take places, owner.config.n_service, 0u64, None)
     let time = owner.clock
-    let mut shared = result.unwrap(wire_shared(owner.tasks, owner.config, time,
-        wire_connection_pool_bytes(owner.config, window), 1u64, window, to, take allocate))
+    let mut shared = result
+        .unwrap(wire_shared(
+        owner.tasks,
+        owner.config,
+        time,
+        wire_connection_pool_bytes(owner.config, window),
+        1u64,
+        window,
+        to,
+        take allocate,
+    ))
     let mut row = result.unwrap(wire_row_open(take owner, 1u64, false, mut shared))
     row.transport.hello_seen = true
     for n in 0u64 .. 7u64 {
-        deque.push_back(mut row.transport.mail,
-            wire_event(LatestRead(Some(LatestPosition(store.StreamId(t: 0u64, n: n), None)))))
+        deque.push_back(
+            mut row.transport.mail,
+            wire_event(LatestRead(Some(LatestPosition(store.StreamId(t: 0u64, n: n), None)))),
+        )
     }
     let mut effects: Deque[ServeInput] = deque.new()
     loop {
@@ -584,10 +782,12 @@ fn latest_flood_owner(take seed: LatestFloodOwner) -> () waits {
             _ => break,
         }
         match channel.receive(inbox) {
-            Ok(RowNudge(_, nudge)) => deque.push_back(mut row.transport.mail,
-                wire_event(nudge_event(nudge))),
-            Ok(RowEvent(_, take arrived)) => deque.push_back(mut row.transport.mail,
-                box.unbox(take arrived)),
+            Ok(
+                RowNudge(_, nudge),
+            ) => deque.push_back(mut row.transport.mail, wire_event(nudge_event(nudge))),
+            Ok(
+                RowEvent(_, take arrived),
+            ) => deque.push_back(mut row.transport.mail, box.unbox(take arrived)),
             Ok(CreditsBack(take batch)) => shared_released(mut shared, take batch),
             Ok(_) => {},
             Error(_) => break,
@@ -613,23 +813,55 @@ fn latest_flood_closes_1008(tasks: Tasks) -> Result[(), String] waits {
     let (take up, take _local_peer, _) = event_law_dial(time, config, 1u64, false)
     let (head, _requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     let (pub_to, _rounds) = publisher_channel(4u64, RowsOnly)
-    let service: Service[WireSession[()]] = wire_service_seed(provide.random(1u64), no_wire(), head,
-        time, tasks, config, string.new())
+    let service: Service[
+        WireSession[()],
+    ] = wire_service_seed(provide.random(1u64), no_wire(), head, time, tasks, config, string.new())
     let (seat_output, seat_sent): (Sender[Bytes], Receiver[Bytes]) = channel.new(16u64)
-    let (seat_grant, seat_messages): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(
-        serve_inbox_capacity(1u64))
-    let fronting = task.spawn(tasks, bytes 1048576u64, EventLawFront(sink: take sink, clock: time,
-        tasks, output: take seat_sent, seat: channel.sender(seat_grant)), event_law_front)
-    let std.wsock.Upgraded(source, credential: take offered, timers, pending: take pending, ..) =
-        take up
-    let owner = WireOwner(source, credential: take offered, timers, pending: take pending,
-        service: box.new(take service), publisher: take pub_to, config, reclaim_ns: 0u64,
-        clock: time, tasks, managed: None,
+    let (
+        seat_grant,
+        seat_messages,
+    ): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(serve_inbox_capacity(1u64))
+    let fronting = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        EventLawFront(
+            sink: take sink,
+            clock: time,
+            tasks,
+            output: take seat_sent,
+            seat: channel.sender(seat_grant),
+        ),
+        event_law_front,
+    )
+    let std.wsock.Upgraded(
+        source,
+        credential: take offered,
+        timers,
+        pending: take pending,
+        ..,
+    ) = take up
+    let owner = WireOwner(
+        source,
+        credential: take offered,
+        timers,
+        pending: take pending,
+        service: box.new(take service),
+        publisher: take pub_to,
+        config,
+        reclaim_ns: 0u64,
+        clock: time,
+        tasks,
+        managed: None,
         front: FrontPort(session: 1u64, output: take seat_output, generation: 0u64),
-        to: row_port(1u64, seat_grant), read_window: SESSION_OUTPUT_C)
-    let running = task.spawn(tasks, bytes 16777216u64,
+        to: row_port(1u64, seat_grant),
+        read_window: SESSION_OUTPUT_C,
+    )
+    let running = task.spawn(
+        tasks,
+        bytes 16777216u64,
         LatestFloodOwner(owner: take owner, to: take seat_grant, inbox: take seat_messages),
-        latest_flood_owner)
+        latest_flood_owner,
+    )
     let mut received: Bytes = list.with_capacity(EVENT_PIPE)
     if result.unwrap(host.recv_bounded(mut peer, mut received, EVENT_PIPE, Never)) != EVENT_PIPE {
         return Error("pipe prefill did not drain")
@@ -637,8 +869,12 @@ fn latest_flood_closes_1008(tasks: Tasks) -> Result[(), String] waits {
     list.clear(mut received)
     let codec: std.codec.Codec[Frame] = std.codec.of()
     let mut first: Bytes = list.new()
-    result.unwrap(
-        std.codec.encode(codec, mut first, LatestPosition(store.StreamId(t: 0u64, n: 0u64), None)))
+    result
+        .unwrap(std.codec.encode(
+        codec,
+        mut first,
+        LatestPosition(store.StreamId(t: 0u64, n: 0u64), None),
+    ))
     let mut encoder = std.websocket.server_encoder(EVENT_PIPE)
     let mut expected: Bytes = list.new()
     result.unwrap(std.websocket.encode_server(mut encoder, mut expected, true, 2u8, first))

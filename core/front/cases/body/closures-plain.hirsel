@@ -8,7 +8,11 @@ fn f(n: u64) -> u64 {
     let cb: fn(u64) -> u64 = fn(x: u64) {
         x + 3
     }
-    apply(cb, n) + apply(fn(x: u64) -> u64 {
-        x + 3
-    }, n)
+    apply(cb, n)
+        + apply(
+            fn(x: u64) -> u64 {
+                x + 3
+            },
+            n,
+        )
 }

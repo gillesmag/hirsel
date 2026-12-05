@@ -29,17 +29,25 @@ pub fn journal_law_trigger_revision(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     result.unwrap(allow(mut allowed, target))
     let r1 = result.unwrap(copy_bytes(string.as_bytes("r1")))
     let r2 = result.unwrap(copy_bytes(string.as_bytes("r2")))
-    let queued_run = store.run(mut before, None, (store.copy_env(original), store.copy_env(target),
-        store.copy_env(allowed)), fn(mut tx, call_env) -> Result[Id, Error] {
-        write(mut tx, call_env.0, call_env.2, call_env.1, 42u64, AfterCommit)
-    })
+    let queued_run = store.run(
+        mut before,
+        None,
+        (store.copy_env(original), store.copy_env(target), store.copy_env(allowed)),
+        fn(mut tx, call_env) -> Result[Id, Error] {
+            write(mut tx, call_env.0, call_env.2, call_env.1, 42u64, AfterCommit)
+        },
+    )
     let queued = done(take queued_run)
     result.unwrap(store.durable(mut before, queued.ticket))
     let scheduled = option.unwrap(first(before, original))
-    let started_run = store.run(mut before, None, (store.copy_env(original), store.copy_env(r1),
-        store.copy_env(scheduled)), fn(mut tx, call_env) -> Result[Started, Error] {
-        start(mut tx, call_env.0, call_env.2, call_env.1)
-    })
+    let started_run = store.run(
+        mut before,
+        None,
+        (store.copy_env(original), store.copy_env(r1), store.copy_env(scheduled)),
+        fn(mut tx, call_env) -> Result[Started, Error] {
+            start(mut tx, call_env.0, call_env.2, call_env.1)
+        },
+    )
     let started = done(take started_run)
     result.unwrap(store.durable(mut before, started.ticket))
     let Body(a1) = started.value else {
@@ -52,10 +60,14 @@ pub fn journal_law_trigger_revision(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     let mut db = result.unwrap(store.open(tasks, dir, c, r, law_options()))
     let t = result.unwrap(store.bind_declaration(mut db, Open, declare_tables))
     let p = option.unwrap(first(db, t))
-    let decision_run = store.run(mut db, None, (store.copy_env(r2), store.copy_env(t),
-        store.copy_env(p)), fn(mut tx, call_env) -> Result[Started, Error] {
-        start(mut tx, call_env.1, call_env.2, call_env.0)
-    })
+    let decision_run = store.run(
+        mut db,
+        None,
+        (store.copy_env(r2), store.copy_env(t), store.copy_env(p)),
+        fn(mut tx, call_env) -> Result[Started, Error] {
+            start(mut tx, call_env.1, call_env.2, call_env.0)
+        },
+    )
     let decision = done(take decision_run)
     result.unwrap(store.durable(mut db, decision.ticket))
     if let Held = decision.value {} else {
@@ -64,36 +76,52 @@ pub fn journal_law_trigger_revision(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     if let Some(_) = first(db, t) {
         return false
     }
-    let refused = store.run(mut db, None, (store.copy_env(a1), store.copy_env(t)), fn(mut tx,
-        call_env) -> Result[(), Error] {
-        let _ = fence(mut tx, call_env.1, call_env.0)?
-        Ok(())
-    })
+    let refused = store.run(
+        mut db,
+        None,
+        (store.copy_env(a1), store.copy_env(t)),
+        fn(mut tx, call_env) -> Result[(), Error] {
+            let _ = fence(mut tx, call_env.1, call_env.0)?
+            Ok(())
+        },
+    )
     match refused {
         Ok(Aborted(store.Undone(value: StaleAttempt, ticket: None))) => (),
         _ => return false
     }
-    let released_run = store.run(mut db, None, (store.copy_env(r2), store.copy_env(queued),
-        store.copy_env(t)), fn(mut tx, call_env) -> Result[(), Error] {
-        release(mut tx, call_env.2, call_env.1 .value, Some(copy_bytes(call_env.0)?))
-    })
+    let released_run = store.run(
+        mut db,
+        None,
+        (store.copy_env(r2), store.copy_env(queued), store.copy_env(t)),
+        fn(mut tx, call_env) -> Result[(), Error] {
+            release(mut tx, call_env.2, call_env.1.value, Some(copy_bytes(call_env.0)?))
+        },
+    )
     let released = done(take released_run)
     result.unwrap(store.durable(mut db, released.ticket))
     let ready = option.unwrap(first(db, t))
-    let restarted_run = store.run(mut db, None, (store.copy_env(r2), store.copy_env(t),
-        store.copy_env(ready)), fn(mut tx, call_env) -> Result[Started, Error] {
-        start(mut tx, call_env.1, call_env.2, call_env.0)
-    })
+    let restarted_run = store.run(
+        mut db,
+        None,
+        (store.copy_env(r2), store.copy_env(t), store.copy_env(ready)),
+        fn(mut tx, call_env) -> Result[Started, Error] {
+            start(mut tx, call_env.1, call_env.2, call_env.0)
+        },
+    )
     let restarted = done(take restarted_run)
     result.unwrap(store.durable(mut db, restarted.ticket))
     let Body(a2) = restarted.value else {
         return false
     }
     let same = run_id(a2) == queued.value
-    let old = store.run(mut db, None, (store.copy_env(a1), store.copy_env(t)), fn(mut tx,
-        call_env) -> Result[(), Error] {
-        finish(mut tx, call_env.1, call_env.0, Returned(list.new()))
-    })
+    let old = store.run(
+        mut db,
+        None,
+        (store.copy_env(a1), store.copy_env(t)),
+        fn(mut tx, call_env) -> Result[(), Error] {
+            finish(mut tx, call_env.1, call_env.0, Returned(list.new()))
+        },
+    )
     match old {
         Ok(Aborted(store.Undone(value: StaleAttempt, ticket: None))) => (),
         _ => return false
@@ -103,8 +131,12 @@ pub fn journal_law_trigger_revision(d: Dir, c: Clock, r: Random, tasks: Tasks) -
 }
 
 @test
-fn journal_test_trigger_revision(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    ()] waits {
+fn journal_test_trigger_revision(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
     if journal_law_trigger_revision(d, c, r, tasks) {
         Ok(())
     } else {
@@ -123,8 +155,14 @@ fn law_old_tables(mut d: store.Declare) -> Result[Tables, store.Error] {
     let value: std.codec.Codec[SubRow] = std.codec.of()
     let terminal: std.codec.Codec[Terminal] = std.codec.of()
     let mut pending = store.declare_table(mut d, rows_name(), id_key(), value)?
-    let due = store.index(mut d, mut pending, "due", Many, code.describe(law_old_due),
-        std.codec.key_u64())?
+    let due = store.index(
+        mut d,
+        mut pending,
+        "due",
+        Many,
+        code.describe(law_old_due),
+        std.codec.key_u64(),
+    )?
     let rows = store.finish(mut d, take pending)?
     let completed = store.declare_table(mut d, outcomes_name(), id_key(), terminal)?
     let outcomes = store.finish(mut d, take completed)?
@@ -146,12 +184,16 @@ pub fn journal_law_due_rebuild(d: Dir, c: Clock, r: Random, tasks: Tasks) -> boo
     let target: Entry[u64] = result.unwrap(granted(code.describe(sample_granted)))
     let mut allowed = empty_entries()
     result.unwrap(allow(mut allowed, target))
-    let wrote = store.run(mut db, None, (store.copy_env(old), store.copy_env(target),
-        store.copy_env(allowed)), fn(mut tx, call_env) -> Result[(), Error] {
-        let _ = write(mut tx, call_env.0, call_env.2, call_env.1, 0u64, At(5u64))?
-        let _ = write(mut tx, call_env.0, call_env.2, call_env.1, 1u64, At(3u64))?
-        Ok(())
-    })
+    let wrote = store.run(
+        mut db,
+        None,
+        (store.copy_env(old), store.copy_env(target), store.copy_env(allowed)),
+        fn(mut tx, call_env) -> Result[(), Error] {
+            let _ = write(mut tx, call_env.0, call_env.2, call_env.1, 0u64, At(5u64))?
+            let _ = write(mut tx, call_env.0, call_env.2, call_env.1, 1u64, At(3u64))?
+            Ok(())
+        },
+    )
     let written = done(take wrote)
     result.unwrap(store.durable(mut db, written.ticket))
     if due_time(option.unwrap(first(db, old))) != 5u64 {
@@ -172,8 +214,8 @@ pub fn journal_law_due_rebuild(d: Dir, c: Clock, r: Random, tasks: Tasks) -> boo
     let mut reopened = result.unwrap(store.open(tasks, dir, c, r, law_options()))
     let at = store.version(store.snapshot(reopened))
     let t = result.unwrap(store.bind_declaration(mut reopened, Open, declare_tables))
-    let kept = store.version(store.snapshot(reopened)) == at && due_time(option.unwrap(first(
-        reopened, t))) == 3u64
+    let kept = store.version(store.snapshot(reopened)) == at
+        && due_time(option.unwrap(first(reopened, t))) == 3u64
     let refused = match store.bind_declaration(mut reopened, Open, law_old_tables) {
         Error(Changed(_)) => true,
         _ => false,

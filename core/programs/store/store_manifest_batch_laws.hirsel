@@ -1,35 +1,59 @@
 fn manifest_law_free(seq: u64) -> manifest.DeferredFree {
-    let ptr = page_layout.PagePtr(pack: 7, offset: 72 + 128 * seq, len: 64, checksum: seq,
-        stamp: seq + 1)
+    let ptr = page_layout.PagePtr(
+        pack: 7,
+        offset: 72 + 128 * seq,
+        len: 64,
+        checksum: seq,
+        stamp: seq + 1,
+    )
     let target: format.TieredTarget = if seq % 2 == 0 {
         TieredPage(ptr)
     } else {
-        TieredBlob(page_layout.BlobRef(stamp: ptr.stamp, len: 56, checksum: seq, pack: 8,
-            offset: ptr.offset, body: 0))
+        TieredBlob(page_layout.BlobRef(
+            stamp: ptr.stamp,
+            len: 56,
+            checksum: seq,
+            pack: 8,
+            offset: ptr.offset,
+            body: 0,
+        ))
     }
     manifest.DeferredFree(branch_id: int.truncate(seq % 3), target: take target)
 }
 
 fn manifest_law_pack(seq: u64) -> pages.PagePack {
     let source: Option[pages.ForeignPack] = if seq % 4 == 0 {
-        Some(pages.ForeignPack(parent: types.StoreKey(hi: 1, lo: 2), incarnation: [3; 16], epoch: 4,
-            len: 8192, digest: seq))
+        Some(pages.ForeignPack(
+            parent: types.StoreKey(hi: 1, lo: 2),
+            incarnation: [3; 16],
+            epoch: 4,
+            len: 8192,
+            digest: seq,
+        ))
     } else {
         None
     }
-    pages.PagePack(foreign: source, class: int.truncate(seq % 5), frames: 8, live: 4096,
-        payload_bytes: 4096, index: 0)
+    pages.PagePack(
+        foreign: source,
+        class: int.truncate(seq % 5),
+        frames: 8,
+        live: 4096,
+        payload_bytes: 4096,
+        index: 0,
+    )
 }
 
 fn manifest_law_drain(mut queue: manifest.CutQueue, seq: u64, row: manifest.DeferredFree) {
-    list.push(mut queue.drained, (seq, int.truncate(list.len(manifest.deferred_free_value(row)) +
-        1)))
+    list.push(
+        mut queue.drained,
+        (seq, int.truncate(list.len(manifest.deferred_free_value(row)) + 1)),
+    )
 }
 
 // The model applies the old operations to a flat map, including inserts which
 // a later drain removes. Check every surviving key and the gaps in both scans.
 fn manifest_law_scan(root: Arc[page_layout.Page], expected: Map[u64, Bytes], limit: u64) {
-    for reverse in[false, true] {
+    for reverse in [false, true] {
         let mut cursor = page_layout.cursor_open(arc.share(root), None, true, reverse)
         for slot in 0u64 .. limit {
             let seq = if reverse {
@@ -44,8 +68,12 @@ fn manifest_law_scan(root: Arc[page_layout.Page], expected: Map[u64, Bytes], lim
                 if row.key != types.key_word(seq) || list.compare_bytes(row.value, value) != Equal {
                     fail("manifest row differs from flat model")
                 }
-                let mut seek = page_layout.cursor_open(arc.share(root), Some(types.key_word(seq)),
-                    true, reverse)
+                let mut seek = page_layout.cursor_open(
+                    arc.share(root),
+                    Some(types.key_word(seq)),
+                    true,
+                    reverse,
+                )
                 let Some(hit) = page_layout.cursor_next(mut seek) else {
                     fail("manifest seek missed a row")
                 }
@@ -110,11 +138,26 @@ fn test_manifest_settled_rows() -> Result[(), Error] {
             } else {
                 map.insert(mut packs, seq, manifest.encode_pack_row(pack))
             }
-            failure_result_from_rep(types.capacity(manifest.disk_index_put(mut known.packs, seq,
-                take pack, manifest.pack_edge_charge)))?
+            failure_result_from_rep(types
+                .capacity(manifest.disk_index_put(
+                mut known.packs,
+                seq,
+                take pack,
+                manifest.pack_edge_charge,
+            )))?
         }
-        let lists = plan_paged_lists(mut known, installed, queue, manifest.empty_lineage(), None,
-            1000 + cut * 100, 65536, issued, None, map.new())?
+        let lists = plan_paged_lists(
+            mut known,
+            installed,
+            queue,
+            manifest.empty_lineage(),
+            None,
+            1000 + cut * 100,
+            65536,
+            issued,
+            None,
+            map.new(),
+        )?
         if lists.roots.deferred_next != next_free || lists.removals != retired {
             fail("manifest sequence or retirements differ")
         }
@@ -137,10 +180,21 @@ fn test_manifest_settled_rows() -> Result[(), Error] {
             list.push(mut cancelled.retiring, seq)
         }
     }
-    let final_lists = plan_paged_lists(mut known, installed, cancelled, manifest.empty_lineage(),
-        None, 2000, 65536, issued, None, map.new())?
-    if final_lists.roots.deferred_next != next_free + 128 || cell.get(issued) != before || list.len(
-        final_lists.run_packs.frames) != 0 {
+    let final_lists = plan_paged_lists(
+        mut known,
+        installed,
+        cancelled,
+        manifest.empty_lineage(),
+        None,
+        2000,
+        65536,
+        issued,
+        None,
+        map.new(),
+    )?
+    if final_lists.roots.deferred_next != next_free + 128
+        || cell.get(issued) != before
+        || list.len(final_lists.run_packs.frames) != 0 {
         fail("born-and-drained queue rows consumed stamps or emitted class-2 pages")
     }
     Ok(())
@@ -160,15 +214,18 @@ fn test_manifest_batch_refusal() -> Result[(), Error] {
     // Unbounded: ends at a break when the law has walked every row or step.
     loop forever {
         let first = cell.get(issued)
-        let trial = disk_allocation(scoped fn() -> Result[(), Error] {
-            let mut root = arc.share(base.deferred)
-            let admitted = bound bytes room {
-                manifest.edit_deferred_list(mut root, 0, queue, issued)
-            }
-            let _ = failure_result_from_rep(failure_result_from_rep(types.capacity(
-                take admitted))?)?
-            Ok(())
-        })
+        let trial = disk_allocation(
+            scoped fn() -> Result[(), Error] {
+                let mut root = arc.share(base.deferred)
+                let admitted = bound bytes room {
+                    manifest.edit_deferred_list(mut root, 0, queue, issued)
+                }
+                let _ = failure_result_from_rep(
+                    failure_result_from_rep(types.capacity(take admitted))?,
+                )?
+                Ok(())
+            },
+        )
         match take trial {
             Error(Full(Allocation(_))) => {
                 if cell.get(issued) > first {
@@ -182,8 +239,9 @@ fn test_manifest_batch_refusal() -> Result[(), Error] {
     let retry_at = cell.get(issued)
     let mut root = arc.share(base.deferred)
     let end = failure_result_from_rep(manifest.edit_deferred_list(mut root, 0, queue, issued))?
-    if end != 256 || page_layout.stamp(page_layout.image_of(root)) < retry_at || page_layout.count(
-        page_layout.image_of(base.deferred)) != 0 {
+    if end != 256
+        || page_layout.stamp(page_layout.image_of(root)) < retry_at
+        || page_layout.count(page_layout.image_of(base.deferred)) != 0 {
         fail("refused manifest batch changed the installed root or reused its stamp")
     }
     let mut missing = manifest.no_cut_queue()
@@ -198,8 +256,9 @@ fn test_manifest_batch_refusal() -> Result[(), Error] {
     let mut overflow = manifest.no_cut_queue()
     list.push(mut overflow.added, manifest_law_free(1))
     list.push(mut overflow.drained, (18446744073709551615u64, 0u32))
-    if let Error(Limit(Ids)) = manifest.edit_deferred_list(mut root, 18446744073709551615u64,
-        overflow, issued) {
+    if let Error(
+        Limit(Ids),
+    ) = manifest.edit_deferred_list(mut root, 18446744073709551615u64, overflow, issued) {
         return Ok(())
     }
     fail("cancellation bypassed the deferred sequence limit")

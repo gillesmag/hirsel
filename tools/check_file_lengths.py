@@ -146,10 +146,15 @@ def check_transition(root, before, after, paths, moved=None):
         old_cap = max(baseline, old_entry.get('lines', baseline))
         new_cap = new_entry.get('lines', baseline)
         limit = min(old_cap, new_cap, max(baseline, prior))
+        # A file with no cap gains its first one in the same commit that takes
+        # it past the default limit, so a lane that crosses the limit states
+        # why there. An existing cap is only raised from above the baseline.
+        first_cap = path not in old
         explicit_raise = (new_cap > old_cap
                           or new_entry.get('raise_revision', 0) > old_entry.get('raise_revision', 0))
-        raised = (after is not None and path in old and path in changed and explicit_raise
-                  and baseline < prior < new_cap == lines and 'reason' in new_entry)
+        raised = (after is not None and path in changed and explicit_raise
+                  and (first_cap or baseline < prior) and prior < new_cap == lines
+                  and 'reason' in new_entry)
         if raised:
             limit = new_cap
         elif new_cap > old_cap:
@@ -257,22 +262,21 @@ def main(root):
         path = Path(file).as_posix()
         if not args.reason or not args.reason.strip():
             parser.error('--raise requires --reason with the lane name')
-        if path not in entries:
-            parser.error(f'{path} has no existing cap to raise')
         try:
             lines = int(lines)
         except ValueError:
             parser.error('LINES must be an integer')
         prior = line_count(snapshot(root, 'HEAD', {path}).get(path, b''))
-        baseline = default_limit(path)
-        if prior <= baseline:
-            parser.error(f'{path} must exceed {baseline:,} lines in HEAD to raise its limit')
+        if path not in entries and lines <= default_limit(path):
+            parser.error(f'{path} is within the {default_limit(path):,} default limit')
         if lines <= prior:
-            parser.error(f'LINES must exceed the current length of {prior:,}')
+            parser.error(f'LINES must exceed the length of {prior:,} in HEAD')
         # A raise can set a stale cap to the same or a lower number. Record a
         # fresh revision so an ordinary cap update cannot authorize growth.
+        # A file without a cap records its first cap here, so a lane that takes
+        # it past the default limit states why in the same commit.
         entries[path] = {'lines': lines, 'reason': args.reason.strip(),
-                         'raise_revision': entries[path].get('raise_revision', 0) + 1}
+                         'raise_revision': entries.get(path, {}).get('raise_revision', 0) + 1}
     write_ratchet(root, entries)
     return 0
 

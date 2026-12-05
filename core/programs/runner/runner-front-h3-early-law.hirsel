@@ -1,38 +1,73 @@
 /// The real Edge and Place exchange requests on a resumed H3 connection. Requests
 /// are queued before the client's first flight, without an Early-Data header.
 @test
-fn front_h3_edge_accepts_safe_early_data(r: Random, tasks: Tasks, kek: Secret) -> Result[(),
-    String] waits {
+fn front_h3_edge_accepts_safe_early_data(
+    r: Random,
+    tasks: Tasks,
+    kek: Secret,
+) -> Result[(), String] waits {
     let env = h3_sim_env(tasks, 30209u64, 1000000u64)
     let clock = env.clock
     let n = env.udp_net
     let (take directory, take dir_task) = result.unwrap(front_directory(tasks, None))
     let place = h3_law_start_place(tasks, clock, directory, 1u64, b"web", true)
-    let routes: List[EdgeFeedRow] = [EdgeFeedRow(group: "web", incarnation: 1u64, names: [
-        EdgeFeedName(name: "web.test", challenge: TlsAlpn01)],
-        forward: EdgeFeedHttp("web", edge_default_routes()))]
+    let routes: List[
+        EdgeFeedRow,
+    ] = [
+        EdgeFeedRow(
+            group: "web",
+            incarnation: 1u64,
+            names: [EdgeFeedName(name: "web.test", challenge: TlsAlpn01)],
+            forward: EdgeFeedHttp("web", edge_default_routes()),
+        ),
+    ]
     let (take e, _, pins) = h3_law_multi_sni_with_kek(kek, ["web.test"], routes)
     let key = secret.ticket_key(r) ?=> |_| "H3 ticket key generation failed"
     let mut wrapped: Bytes = list.with_capacity(256u64)
     let _ = secret.wrap(kek, key, mut wrapped) ?=> |_| "H3 ticket key wrap failed"
     let mut proven = edge_proven()
-    apply_edge_rows(e, directory, mut proven, EdgeSnapshot(certificates: list.new(),
-        challenges: list.new(), tickets: [EdgeTicket(key_wrap: take wrapped, kek_gen: 1u32,
-        issued_at: host.wall_ms(clock))]), clock, r)
-    let (take socket, server_addr) = result.unwrap(
-        host.udp_bind(n, std.net.localhost(443u16), h3_law_udp_opts()))
+    apply_edge_rows(
+        e,
+        directory,
+        mut proven,
+        EdgeSnapshot(
+            certificates: list.new(),
+            challenges: list.new(),
+            tickets: [
+                EdgeTicket(key_wrap: take wrapped, kek_gen: 1u32, issued_at: host.wall_ms(clock)),
+            ],
+        ),
+        clock,
+        r,
+    )
+    let (
+        take socket,
+        server_addr,
+    ) = result.unwrap(host.udp_bind(n, std.net.localhost(443u16), h3_law_udp_opts()))
     let mut limits = edge_h3_limits()
     limits.connections_max = 4u32
     limits.unvalidated_max = 4u32
     limits.max_streams_bidi = 8u64
     let (stop_tx, stop_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
-    let server = task.spawn(tasks, bytes option.unwrap(edge_h3_task_bytes(limits)), H3EdgeServerJob(
-        socket: take socket, edge: share_edge(e), directory: share_directory(directory), limits,
-        stop: Some(take stop_rx), r, clock, tasks), run_h3_law_server)
+    let server = task.spawn(
+        tasks,
+        bytes option.unwrap(edge_h3_task_bytes(limits)),
+        H3EdgeServerJob(
+            socket: take socket,
+            edge: share_edge(e),
+            directory: share_directory(directory),
+            limits,
+            stop: Some(take stop_rx),
+            r,
+            clock,
+            tasks,
+        ),
+        run_h3_law_server,
+    )
     let deadline = host.mono_ns(clock) + 5000000000u64
     let pin = option.unwrap(map.get(pins, "web.test"))
-    let mut first = h3_law_connect(n, clock, r, server_addr, "web.test", pin, 8u64,
-        deadline) ?=> |_| "initial H3 handshake failed"
+    let mut first = h3_law_connect(n, clock, r, server_addr, "web.test", pin, 8u64, deadline)
+        ?=> |_| "initial H3 handshake failed"
     let mut ticket = quic.take_session_ticket(mut first.ep, first.handle)
     while option.is_none(ticket) && host.mono_ns(clock) < deadline {
         h3_law_drive_step(mut first, clock, 5000000u64)?
@@ -43,22 +78,38 @@ fn front_h3_edge_accepts_safe_early_data(r: Random, tasks: Tasks, kek: Secret) -
     }
     let sock = host.udp_open(n, false, h3_law_udp_opts()) ?=> |_| "resumed UDP open failed"
     let mut ep = h3_law_client_ep(r, 8u64)
-    let handle = quic.connect_resuming(mut ep, host.mono_ns(clock), server_addr, "web.test",
-        [Cert(pin)], None, h3_law_client_transport(8u64), None, take session,
-        true) ?=> |_| "H3 resumption failed to start"
+    let handle = quic.connect_resuming(
+        mut ep,
+        host.mono_ns(clock),
+        server_addr,
+        "web.test",
+        [Cert(pin)],
+        None,
+        h3_law_client_transport(8u64),
+        None,
+        take session,
+        true,
+    )
+        ?=> |_| "H3 resumption failed to start"
     let h = h3.start(mut ep, handle, true, h3.defaults()) ?=> |_| "H3 early streams unavailable"
-    let mut client = H3LawClient(ep: take ep, sock: take sock, handle, h: take h, raw: list.new(),
-        events: list.new())
+    let mut client = H3LawClient(
+        ep: take ep,
+        sock: take sock,
+        handle,
+        h: take h,
+        raw: list.new(),
+        events: list.new(),
+    )
     let get = h3_law_req_fields(b"GET", b"web.test", b"/hello", list.new())
     let get_id = h3.request(mut client.h, mut client.ep, get, true) ?=> |_| "early GET queue failed"
     let head = h3_law_req_fields(b"HEAD", b"web.test", b"/hello", list.new())
-    let head_id = h3.request(mut client.h, mut client.ep, head,
-        true) ?=> |_| "early HEAD queue failed"
+    let head_id = h3.request(mut client.h, mut client.ep, head, true)
+        ?=> |_| "early HEAD queue failed"
     let mut unsafe_ids: List[quic.StreamId] = list.new()
     for method in [b"POST", b"PUT", b"DELETE"] {
         let fields = h3_law_req_fields(method, b"web.test", b"/echo", list.new())
-        let id = h3.request(mut client.h, mut client.ep, fields,
-            true) ?=> |_| "early write queue failed"
+        let id = h3.request(mut client.h, mut client.ep, fields, true)
+            ?=> |_| "early write queue failed"
         list.push(mut unsafe_ids, id)
     }
     let (get_status, _, body) = h3_law_response(mut client, clock, get_id, deadline)?

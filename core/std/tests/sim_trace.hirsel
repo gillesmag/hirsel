@@ -18,8 +18,13 @@ fn nd_state(line: String, epoch: u64, delta: i64) -> bool {
     }
 }
 
-fn itf_state(doc: json.Json, epoch_path: String, delta_path: String, epoch: u64, delta: i64) ->
-    bool {
+fn itf_state(
+    doc: json.Json,
+    epoch_path: String,
+    delta_path: String,
+    epoch: u64,
+    delta: i64,
+) -> bool {
     let e_text = match json.pointer(doc, epoch_path) {
         Some(node) => json.as_text(node),
         None => None,
@@ -45,18 +50,28 @@ fn itf_state(doc: json.Json, epoch_path: String, delta_path: String, epoch: u64,
 fn trace_formats_preserve_integer_states() -> bool {
     let mut capture: Option[sim.trace.Tape[Event, String, State]] = None
     let no_actions: List[String] = list.new()
-    result.unwrap(sim.trace.record(mut capture, Finish(false), no_actions, State(epoch: 0,
-        delta: 0)))
+    result
+        .unwrap(sim.trace.record(mut capture, Finish(false), no_actions, State(epoch: 0, delta: 0)))
     let None = capture else {
         return false
     }
     capture = Some(result.unwrap(sim.trace.start(71)))
     let mut actions: List[String] = list.new()
     list.push(mut actions, "reply\n")
-    result.unwrap(sim.trace.record(mut capture, Propose(9007199254740993), actions, State(
-        epoch: 9007199254740993, delta: -9007199254740993)))
-    result.unwrap(sim.trace.record(mut capture, Finish(false), no_actions, State(
-        epoch: 18446744073709551615, delta: 0)))
+    result
+        .unwrap(sim.trace.record(
+        mut capture,
+        Propose(9007199254740993),
+        actions,
+        State(epoch: 9007199254740993, delta: -9007199254740993),
+    ))
+    result
+        .unwrap(sim.trace.record(
+        mut capture,
+        Finish(false),
+        no_actions,
+        State(epoch: 18446744073709551615, delta: 0),
+    ))
     let Some(tape) = capture else {
         return false
     }
@@ -64,8 +79,10 @@ fn trace_formats_preserve_integer_states() -> bool {
     result.unwrap(sim.trace.ndjson(tape, mut lines))
     let mut expected_ndjson: String =
         "{\"seed\":71,\"index\":0,\"event\":{\"tag\":\"Propose\",\"value\":9007199254740993},\"actions\":[\"reply\\n\"],\"state\":{\"epoch\":9007199254740993,\"delta\":-9007199254740993}}\n"
-    string.push(mut expected_ndjson,
-        "{\"seed\":71,\"index\":1,\"event\":{\"tag\":\"Finish\",\"value\":false},\"actions\":[],\"state\":{\"epoch\":18446744073709551615,\"delta\":0}}\n")
+    string.push(
+        mut expected_ndjson,
+        "{\"seed\":71,\"index\":1,\"event\":{\"tag\":\"Finish\",\"value\":false},\"actions\":[],\"state\":{\"epoch\":18446744073709551615,\"delta\":0}}\n",
+    )
     if lines != expected_ndjson {
         return false
     }
@@ -75,27 +92,46 @@ fn trace_formats_preserve_integer_states() -> bool {
     let Some((second, end)) = string.next_line(lines, next) else {
         return false
     }
-    if end != string.byte_len(lines) || !nd_state(first, 9007199254740993, -9007199254740993) ||
-        !nd_state(second, 18446744073709551615, 0) {
+    if end != string.byte_len(lines)
+        || !nd_state(first, 9007199254740993, -9007199254740993)
+        || !nd_state(second, 18446744073709551615, 0) {
         return false
     }
-    let types = sim.trace.Types(event: "Propose(Int) | Finish(Bool)", actions: "Seq(Str)",
-        state: "{ epoch: Int, delta: Int }")
+    let types = sim.trace.Types(
+        event: "Propose(Int) | Finish(Bool)",
+        actions: "Seq(Str)",
+        state: "{ epoch: Int, delta: Int }",
+    )
     let mut itf = string.new()
     result.unwrap(sim.trace.itf(tape, mut itf, Some(take types)))
     let mut expected_itf: String =
         "{\"#meta\":{\"seed\":{\"#bigint\":\"71\"},\"varTypes\":{\"event\":\"Propose(Int) | Finish(Bool)\",\"actions\":\"Seq(Str)\",\"state\":\"{ epoch: Int, delta: Int }\"}},\"vars\":[\"event\",\"actions\",\"state\"],\"states\":["
-    string.push(mut expected_itf,
-        "{\"#meta\":{\"index\":0},\"event\":{\"tag\":\"Propose\",\"value\":{\"#bigint\":\"9007199254740993\"}},\"actions\":[\"reply\\n\"],\"state\":{\"epoch\":{\"#bigint\":\"9007199254740993\"},\"delta\":{\"#bigint\":\"-9007199254740993\"}}}")
-    string.push(mut expected_itf,
-        ",{\"#meta\":{\"index\":1},\"event\":{\"tag\":\"Finish\",\"value\":false},\"actions\":[],\"state\":{\"epoch\":{\"#bigint\":\"18446744073709551615\"},\"delta\":{\"#bigint\":\"0\"}}}]}")
+    string.push(
+        mut expected_itf,
+        "{\"#meta\":{\"index\":0},\"event\":{\"tag\":\"Propose\",\"value\":{\"#bigint\":\"9007199254740993\"}},\"actions\":[\"reply\\n\"],\"state\":{\"epoch\":{\"#bigint\":\"9007199254740993\"},\"delta\":{\"#bigint\":\"-9007199254740993\"}}}",
+    )
+    string.push(
+        mut expected_itf,
+        ",{\"#meta\":{\"index\":1},\"event\":{\"tag\":\"Finish\",\"value\":false},\"actions\":[],\"state\":{\"epoch\":{\"#bigint\":\"18446744073709551615\"},\"delta\":{\"#bigint\":\"0\"}}}]}",
+    )
     if itf != expected_itf {
         return false
     }
     region r {
         let doc = result.unwrap(json.parse(r, itf))
-        itf_state(doc, "/states/0/state/epoch/#bigint", "/states/0/state/delta/#bigint",
-            9007199254740993, -9007199254740993) && itf_state(doc, "/states/1/state/epoch/#bigint",
-            "/states/1/state/delta/#bigint", 18446744073709551615, 0)
+        itf_state(
+            doc,
+            "/states/0/state/epoch/#bigint",
+            "/states/0/state/delta/#bigint",
+            9007199254740993,
+            -9007199254740993,
+        )
+            && itf_state(
+                doc,
+                "/states/1/state/epoch/#bigint",
+                "/states/1/state/delta/#bigint",
+                18446744073709551615,
+                0,
+            )
     }
 }

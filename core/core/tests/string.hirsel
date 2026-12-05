@@ -58,19 +58,21 @@ fn case_edges_across_vectors() -> bool {
     string.make_ascii_upper(mut up)
     let mut low = string.from("@AZ[`az{É@AZ[`az{É@AZ[`az{É@AZ[`az{É")
     string.make_ascii_lower(mut low)
-    same(up, string.from("`AZ{@AZ[é`AZ{@AZ[é`AZ{@AZ[é`AZ{@AZ[é")) && same(low, string.from(
-        "@az[`az{É@az[`az{É@az[`az{É@az[`az{É"))
+    same(up, string.from("`AZ{@AZ[é`AZ{@AZ[é`AZ{@AZ[é`AZ{@AZ[é"))
+        && same(low, string.from("@az[`az{É@az[`az{É@az[`az{É@az[`az{É"))
 }
 
 // Under `bound bytes 0` the copy of the literal is refused: 8 bytes for "Abc".
 // expect: run upper_static_refused() = 8
 fn upper_static_refused() -> u64 {
-    refused_request(isolate(fn() -> Result[(), Capacity] {
-        bound bytes 0 {
-            let mut s = "Abc"
-            string.make_ascii_upper(mut s)
-        }
-    }))
+    refused_request(isolate(
+        fn() -> Result[(), Capacity] {
+            bound bytes 0 {
+                let mut s = "Abc"
+                string.make_ascii_upper(mut s)
+            }
+        },
+    ))
 }
 
 // The primary cause of a caught failure, when it is a refused admission.

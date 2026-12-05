@@ -160,10 +160,19 @@ fn verify_full(mut hp: Heap) -> u64 {
     if support.present(t) {
         fold_entry(mut h, t)
     }
-    let edge: Inline[Entry, 8] = [Entry(key: support.I64_MIN, value: 5), Entry(key: support.I64_MAX,
-        value: 0), Entry(key: support.I64_MIN, value: -5), Entry(key: 0, value: 0), Entry(key:
-        support.I64_MIN, value: -5), Entry(key: -1, value: support.I64_MIN), Entry(key:
-        support.I64_MAX, value: support.I64_MAX), Entry(key: support.I64_MIN, value: support.I64_MIN)]
+    let edge: Inline[
+        Entry,
+        8,
+    ] = [
+        Entry(key: support.I64_MIN, value: 5),
+        Entry(key: support.I64_MAX, value: 0),
+        Entry(key: support.I64_MIN, value: -5),
+        Entry(key: 0, value: 0),
+        Entry(key: support.I64_MIN, value: -5),
+        Entry(key: -1, value: support.I64_MIN),
+        Entry(key: support.I64_MAX, value: support.I64_MAX),
+        Entry(key: support.I64_MIN, value: support.I64_MIN),
+    ]
     for e in edge {
         push(mut hp, e.key, e.value)
     }

@@ -68,8 +68,14 @@ cold fn indent_line(mut out: String, depth: u64) {
     }
 }
 
-fn container(w: json.Writer, mut out: String, depth: u64, open: String, close: String,
-    body: scoped fn(json.Writer, mut String, mut Items)) {
+fn container(
+    w: json.Writer,
+    mut out: String,
+    depth: u64,
+    open: String,
+    close: String,
+    body: scoped fn(json.Writer, mut String, mut Items),
+) {
     string.push(mut out, open)
     let mut items = Items(depth: depth + 1, first: true)
     body(w, mut out, mut items)
@@ -80,14 +86,22 @@ fn container(w: json.Writer, mut out: String, depth: u64, open: String, close: S
 }
 
 /// At root depth zero or a parent's items.depth, calls body to emit elements.
-pub fn array(w: json.Writer, mut out: String, depth: u64, body: scoped fn(json.Writer, mut String,
-    mut Items)) {
+pub fn array(
+    w: json.Writer,
+    mut out: String,
+    depth: u64,
+    body: scoped fn(json.Writer, mut String, mut Items),
+) {
     container(w, mut out, depth, "[", "]", body)
 }
 
 /// Uses array's depth convention. Call write_member before each value.
-pub fn object(w: json.Writer, mut out: String, depth: u64, body: scoped fn(json.Writer, mut String,
-    mut Items)) {
+pub fn object(
+    w: json.Writer,
+    mut out: String,
+    depth: u64,
+    body: scoped fn(json.Writer, mut String, mut Items),
+) {
     container(w, mut out, depth, "{", "}", body)
 }
 
@@ -165,17 +179,25 @@ pub fn field_bool(w: json.Writer, mut out: String, mut items: Items, key: String
 /// in s, possibly an unfinished JSON value; the refused append changes nothing.
 /// Alloc: GROWTH of s. Cost: O(encoded bytes). Ex: std.json.push_json(mut s, doc)
 pub fn push_json(mut s: String, x: Json) {
-    write(mut s, false, scoped fn(w: json.Writer, mut w_out: String) {
-        write_document(w, mut w_out, x, 0, false)
-    })
+    write(
+        mut s,
+        false,
+        scoped fn(w: json.Writer, mut w_out: String) {
+            write_document(w, mut w_out, x, 0, false)
+        },
+    )
 }
 
 /// Indents two spaces with the ObjectIndex duplicate policy. Capacity preserves completed appends.
 /// Alloc: GROWTH of s plus an index per object. Cost: O(encoded bytes) plus indexing.
 pub fn push_pretty(mut s: String, x: Json) {
-    write(mut s, true, scoped fn(w: json.Writer, mut w_out: String) {
-        write_document(w, mut w_out, x, 0, true)
-    })
+    write(
+        mut s,
+        true,
+        scoped fn(w: json.Writer, mut w_out: String) {
+            write_document(w, mut w_out, x, 0, true)
+        },
+    )
 }
 
 fn write_document(w: json.Writer, mut out: String, x: Json, depth: u64, unique: bool) {
@@ -185,29 +207,44 @@ fn write_document(w: json.Writer, mut out: String, x: Json, depth: u64, unique: 
         True => write_bool(w, mut out, true),
         Num(t) => write_number_spelling(w, mut out, text.as_string(t)),
         Str(t) => write_string_value(w, mut out, text.as_string(t)),
-        Arr(xs) => array(w, mut out, depth, scoped fn(w2, mut w2_out, mut items) {
-            for v in xs {
-                element(w2, mut w2_out, mut items)
-                write_document(w2, mut w2_out, v, items.depth, unique)
-            }
-        }),
+        Arr(xs) => array(
+            w,
+            mut out,
+            depth,
+            scoped fn(w2, mut w2_out, mut items) {
+                for v in xs {
+                    element(w2, mut w2_out, mut items)
+                    write_document(w2, mut w2_out, v, items.depth, unique)
+                }
+            },
+        ),
         Obj(ms) => if unique {
             let order = index(ms)
-            object(w, mut out, depth, scoped fn(w2, mut w2_out, mut items) {
-                for i in 0u64 .. seq.len(ms) {
-                    if let Some((key, value)) = shown(order, i) {
-                        write_member(w2, mut w2_out, mut items, key)
-                        write_document(w2, mut w2_out, value, items.depth, true)
+            object(
+                w,
+                mut out,
+                depth,
+                scoped fn(w2, mut w2_out, mut items) {
+                    for i in 0u64 .. seq.len(ms) {
+                        if let Some((key, value)) = shown(order, i) {
+                            write_member(w2, mut w2_out, mut items, key)
+                            write_document(w2, mut w2_out, value, items.depth, true)
+                        }
                     }
-                }
-            })
+                },
+            )
         } else {
-            object(w, mut out, depth, scoped fn(w2, mut w2_out, mut items) {
-                for m in ms {
-                    write_member(w2, mut w2_out, mut items, text.as_string(m.key))
-                    write_document(w2, mut w2_out, m.value, items.depth, false)
-                }
-            })
+            object(
+                w,
+                mut out,
+                depth,
+                scoped fn(w2, mut w2_out, mut items) {
+                    for m in ms {
+                        write_member(w2, mut w2_out, mut items, text.as_string(m.key))
+                        write_document(w2, mut w2_out, m.value, items.depth, false)
+                    }
+                },
+            )
         },
     }
 }

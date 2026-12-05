@@ -32,8 +32,9 @@ fn actions(s: Ledger, mut out: List[Command]) {
     for id in 0u64 .. 4u64 {
         let phase = s.operations[id].phase
         if phase == "" {
-            if id < 2 && s.activation == 0 || id == 2 && s.activation == 1 || id == 3 &&
-                s.activation == 2 {
+            if id < 2 && s.activation == 0
+                || id == 2 && s.activation == 1
+                || id == 3 && s.activation == 2 {
                 list.push(mut out, Command(verb: "plan", operation: id))
             }
         } else if phase == "planned" {
@@ -77,11 +78,14 @@ fn step(s: Ledger, c: Command) -> Ledger {
             next.operations[id].phase = "saved"
         },
         "write" => {
-            list.push(mut next.rows, if s.release == 1 {
-                "00000001:101"
-            } else {
-                "00000002:202"
-            })
+            list.push(
+                mut next.rows,
+                if s.release == 1 {
+                    "00000001:101"
+                } else {
+                    "00000002:202"
+                },
+            )
         },
         _ => {},
     }
@@ -100,13 +104,19 @@ fn observe(_before: Ledger, c: Command, after: Ledger) -> Option[Observation] {
     } else {
         0u64
     }
-    Some(Observation(reply: take reply, predecessor: predecessor, activation: after.activation,
-        release: after.release, rows: clone(after.rows)))
+    Some(Observation(
+        reply: take reply,
+        predecessor: predecessor,
+        activation: after.activation,
+        release: after.release,
+        rows: clone(after.rows),
+    ))
 }
 
 fn show(c: Command, o: Observation, mut text: String) {
-    string.push(mut text,
-        "\(c.verb) \(c.operation): \(o.reply), predecessor \(o.predecessor), activation \(o.activation), release \(o.release), rows ")
+    string.push(
+        mut text, "\(c.verb) \(c.operation): \(o.reply), predecessor \(o.predecessor), activation \(o.activation), release \(o.release), rows ",
+    )
     for row in o.rows {
         string.push(mut text, row)
         string.push(mut text, " ")
@@ -125,25 +135,44 @@ pub fn main(input: Stdin) -> Result[(), Exit] waits {
     assert(list.len(entries) > 0)
     let mut trace: List[std.model.Seen[Command, Observation]] = list.new()
     for entry in entries {
-        list.push(mut trace,
-            std.model.Seen(hint: clone(entry.command), seen: clone(entry.observation)))
+        list.push(
+            mut trace,
+            std.model.Seen(hint: clone(entry.command), seen: clone(entry.observation)),
+        )
     }
     let mut operations: List[Operation] = list.new()
     for _ in 0u64 .. 4u64 {
         list.push(mut operations, Operation(phase: "", predecessor: 0))
     }
     let initial = Ledger(operations: take operations, activation: 0, release: 0, rows: list.new())
-    let model: std.model.Model[Ledger, Command] = std.model.Model(init: [take initial],
-        start: Command(verb: "", operation: 0), actions: actions, step: step, done: rolled_back,
+    let model: std.model.Model[
+        Ledger,
+        Command,
+    ] = std.model.Model(
+        init: [take initial],
+        start: Command(verb: "", operation: 0),
+        actions: actions,
+        step: step,
+        done: rolled_back,
         always: [],
         sometimes: [std.model.Sometimes(label: "rollback installed", holds: rolled_back)],
-        sometimes_step: [], show: fn(c: Command, mut out: String) {
-        string.push(mut out, c.verb)
-    })
-    let boundary: std.model.Boundary[Ledger, Command, Command, Observation] = std.model.Boundary(
+        sometimes_step: [],
+        show: fn(c: Command, mut out: String) {
+            string.push(mut out, c.verb)
+        },
+    )
+    let boundary: std.model.Boundary[
+        Ledger,
+        Command,
+        Command,
+        Observation,
+    ] = std.model.Boundary(
         label: fn(c: Command) -> Command {
-        clone(c)
-    }, observe: observe, show: show)
+            clone(c)
+        },
+        observe: observe,
+        show: show,
+    )
     let bounds = std.model.Bounds(depth: 32, states: 8, step_steps: 200000, step_bytes: 1048576)
     result.unwrap(std.model.conforms_check(model, bounds, boundary, trace))
     Ok(())

@@ -8,39 +8,78 @@ pub type Selection: send =
     | InstallFrom(places.Fates)
     | ClassInstall(u64)
 
-fn open_place_schema[H: shareable + inert + send](mut db: store.Db, schema: StaticFn[fn(
-    mut store.Declare) -> Result[H, store.Error]]) -> Result[H, store.Error] waits {
+fn open_place_schema[H: shareable + inert + send](
+    mut db: store.Db,
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+) -> Result[H, store.Error] waits {
     let mut declaration = store.declare(db, Open)?
     let h = (code.callable(schema))(mut declaration)?
     let _ = store.seal(mut db, take declaration)?
     Ok(take h)
 }
 
-fn head_prepare[G: send, H: shareable + inert + send](mut db: store.Db, selection: Selection,
-    persistent: bool, place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
-    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]], n_place: u64,
-    tasks: Tasks) -> Result[(Registry[G, H], H, Bytes), OpenError] waits {
+fn head_prepare[G: send, H: shareable + inert + send](
+    mut db: store.Db,
+    selection: Selection,
+    persistent: bool,
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+    n_place: u64,
+    tasks: Tasks,
+) -> Result[(Registry[G, H], H, Bytes), OpenError] waits {
     let registered = placed(place, n_place)
-    head_prepare_registered(mut db, selection, persistent, take registered, schema, n_place, tasks,
-        None)
+    head_prepare_registered(
+        mut db,
+        selection,
+        persistent,
+        take registered,
+        schema,
+        n_place,
+        tasks,
+        None,
+    )
 }
 
-fn head_prepare_registered[G: send, H: shareable + inert + send](mut db: store.Db,
-    selection: Selection, persistent: bool, take registration: Result[Registry[G, H],
-    RegisterError], schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]], n_place: u64,
-    tasks: Tasks, take prepared: Option[(Bytes, ReleaseRecord)]) -> Result[(Registry[G, H], H,
-    Bytes), OpenError] waits {
+fn head_prepare_registered[G: send, H: shareable + inert + send](
+    mut db: store.Db,
+    selection: Selection,
+    persistent: bool,
+    take registration: Result[Registry[G, H], RegisterError],
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+    n_place: u64,
+    tasks: Tasks,
+    take prepared: Option[(Bytes, ReleaseRecord)],
+) -> Result[(Registry[G, H], H, Bytes), OpenError] waits {
     let launch = launch_env()
     let mut migrated = false
-    head_prepare_for(mut db, selection, persistent, take registration, schema, n_place, tasks,
-        take prepared, standalone_fields(launch), predecessor_bytes(launch), mut migrated)
+    head_prepare_for(
+        mut db,
+        selection,
+        persistent,
+        take registration,
+        schema,
+        n_place,
+        tasks,
+        take prepared,
+        standalone_fields(launch),
+        predecessor_bytes(launch),
+        mut migrated,
+    )
 }
 
-fn head_prepare_for[G: send, H: shareable + inert + send](mut db: store.Db, selection: Selection,
-    persistent: bool, take registration: Result[Registry[G, H], RegisterError], schema: StaticFn[fn(
-    mut store.Declare) -> Result[H, store.Error]], n_place: u64, tasks: Tasks,
-    take prepared: Option[(Bytes, ReleaseRecord)], fields: ServingFields, predecessor: Option[
-    Bytes], mut migrated: bool) -> Result[(Registry[G, H], H, Bytes), OpenError] waits {
+fn head_prepare_for[G: send, H: shareable + inert + send](
+    mut db: store.Db,
+    selection: Selection,
+    persistent: bool,
+    take registration: Result[Registry[G, H], RegisterError],
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+    n_place: u64,
+    tasks: Tasks,
+    take prepared: Option[(Bytes, ReleaseRecord)],
+    fields: ServingFields,
+    predecessor: Option[Bytes],
+    mut migrated: bool,
+) -> Result[(Registry[G, H], H, Bytes), OpenError] waits {
     if !store.is_disk(db) {
         let reg = (take registration) ?=> Place
         let installing = match selection {
@@ -52,7 +91,8 @@ fn head_prepare_for[G: send, H: shareable + inert + send](mut db: store.Db, sele
         }
         check_live_session_contract(db, reg) ?=> Store
         let expiry = allowed_reply_expiry(
-            store.assess_replies(db, reply_declarations(reg.t.exported)) ?=> Store)?
+            store.assess_replies(db, reply_declarations(reg.t.exported)) ?=> Store,
+        )?
         let h = if installing {
             migrated = true
             let mut declaration = store.declare(db, Migrate) ?=> Migrate
@@ -61,8 +101,9 @@ fn head_prepare_for[G: send, H: shareable + inert + send](mut db: store.Db, sele
                 Error(take problem) => return Error(migrate_refused(declaration, take problem)),
             }
             complete_migration(mut declaration)?
-            if option.is_some(reg.lifecycle) || (store.has_session_contract(db) ?=> Store) ||
-                store.reply_expiry_changes(db, expiry) {
+            if option.is_some(reg.lifecycle)
+                || (store.has_session_contract(db) ?=> Store)
+                || store.reply_expiry_changes(db, expiry) {
                 let mut stage = store.finish_migration(db, take declaration) ?=> Migrate
                 store.stage_reply_expiry(mut stage, expiry) ?=> Migrate
                 stage_session_table(reg, mut stage) ?=> Migrate
@@ -74,8 +115,8 @@ fn head_prepare_for[G: send, H: shareable + inert + send](mut db: store.Db, sele
         } else {
             open_place_schema(mut db, schema) ?=> Store
         }
-        let release = contract_release(reg.t.exported, reg.t.bindings, session_contracts(
-            reg)) ?=> |_| Place(Bounds)
+        let release = contract_release(reg.t.exported, reg.t.bindings, session_contracts(reg))
+            ?=> |_| Place(Bounds)
         return Ok((take reg, take h, take release))
     }
     if persistent && list.len(fields.revision) == 0u64 {
@@ -87,18 +128,28 @@ fn head_prepare_for[G: send, H: shareable + inert + send](mut db: store.Db, sele
         PlannedInstall(_, _) => None,
         InstallAt(target, _) => {
             let next = store.version(store.snapshot(db)) + 1u64
-            if next != (if target == 0u64 {
-                1u64
-            } else {
-                target
-            }) {
+            if next
+                != (
+                    if target == 0u64 {
+                        1u64
+                    } else {
+                        target
+                    }
+                ) {
                 return Error(InstallVersion(next))
             }
             None
         },
         ClassInstall(version) => {
-            return install_class(mut db, take registration, schema, n_place, fields, predecessor,
-                version)
+            return install_class(
+                mut db,
+                take registration,
+                schema,
+                n_place,
+                fields,
+                predecessor,
+                version,
+            )
         },
         InstallFrom(_) => {
             let Some(expected) = view predecessor else {
@@ -128,8 +179,12 @@ fn head_prepare_for[G: send, H: shareable + inert + send](mut db: store.Db, sele
             Some(_) => {
                 let version = activation_result(activation_version(db))?
                 if version != expected {
-                    return Error(not_current_activation(db, version, option.unwrap(take current),
-                        fields.witness))
+                    return Error(not_current_activation(
+                        db,
+                        version,
+                        option.unwrap(take current),
+                        fields.witness,
+                    ))
                 }
                 Some(version)
             },
@@ -138,7 +193,8 @@ fn head_prepare_for[G: send, H: shareable + inert + send](mut db: store.Db, sele
     let reg = (take registration) ?=> Place
     check_live_session_contract(db, reg) ?=> Store
     let expiry = allowed_reply_expiry(
-        store.assess_replies(db, reply_declarations(reg.t.exported)) ?=> Store)?
+        store.assess_replies(db, reply_declarations(reg.t.exported)) ?=> Store,
+    )?
     let (take description, take record) = match take prepared {
         Some(take pair) => take pair,
         None => activation_of(reg, n_place, list.new(), release_image(fields)) ?=> Place,
@@ -167,16 +223,29 @@ fn head_prepare_for[G: send, H: shareable + inert + send](mut db: store.Db, sele
     complete_migration(mut declaration)?
     let stage = store.finish_migration(db, take declaration) ?=> Migrate
     store.validate_migration(db, stage) ?=> Migrate
-    let _ = commit_registered(mut db, take stage, selection, reg, h, current, description, record,
-        expiry)?
+    let _ = commit_registered(
+        mut db,
+        take stage,
+        selection,
+        reg,
+        h,
+        current,
+        description,
+        record,
+        expiry,
+    )?
     let ReleaseRecord(release: take release, ..) = take record
     Ok((take reg, take h, take release))
 }
 
 // The opened release's full Describe, its tables included, as describe mode reports it.
-fn opened_description[G: send, H: shareable + inert + send](r: Registry[G, H], clock: Clock,
-    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]], n_place: u64,
-    fields: ServingFields) -> Result[Bytes, OpenError] {
+fn opened_description[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    clock: Clock,
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+    n_place: u64,
+    fields: ServingFields,
+) -> Result[Bytes, OpenError] {
     let tables = store.describe_declarations(clock, schema) ?=> Migrate
     let (take payload, _) = activation_of(r, n_place, take tables, release_image(fields)) ?=> Place
     Ok(take payload)
@@ -185,25 +254,39 @@ fn opened_description[G: send, H: shareable + inert + send](r: Registry[G, H], c
 // Register a candidate once under its allowance and derive its Describe and release
 // record here, from the rows it bound and the image its admitted recipe names. The
 // resident process's own launch words describe the generation it replaces.
-fn stage_resident[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Registry[G, H]) ->
-    Result[(), RegisterError]], clock: Clock, schema: StaticFn[fn(mut store.Declare) -> Result[H,
-    store.Error]], n_place: u64, take image: ReleaseImage) -> Result[(Registry[G, H], Bytes,
-    ReleaseRecord), OpenError] {
+fn stage_resident[G: send, H: shareable + inert + send](
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    clock: Clock,
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+    n_place: u64,
+    take image: ReleaseImage,
+) -> Result[(Registry[G, H], Bytes, ReleaseRecord), OpenError] {
     if list.len(image.revision) != 32u64 {
         return Error(IdentityUnknown)
     }
     let reg = placed(place, n_place) ?=> Place
     let tables = store.describe_declarations(clock, schema) ?=> Migrate
-    let (take description, take record) = activation_of(reg, n_place, take tables,
-        take image) ?=> Place
+    let (
+        take description,
+        take record,
+    ) = activation_of(reg, n_place, take tables, take image) ?=> Place
     Ok((take reg, take description, take record))
 }
 
 // The head serializes this call with its write turns. The predecessor identifies
 // the last activation, independent of ordinary commits since that activation.
-fn install_resident[G: send, H: shareable + inert + send](mut db: store.Db, reg: Registry[G, H],
-    h: H, expected: (u64, u64), activation: u64, predecessor: Bytes, fates: places.Fates,
-    description: Bytes, record: ReleaseRecord, witness: u64) -> Result[u64, OpenError] waits {
+fn install_resident[G: send, H: shareable + inert + send](
+    mut db: store.Db,
+    reg: Registry[G, H],
+    h: H,
+    expected: (u64, u64),
+    activation: u64,
+    predecessor: Bytes,
+    fates: places.Fates,
+    description: Bytes,
+    record: ReleaseRecord,
+    witness: u64,
+) -> Result[u64, OpenError] waits {
     let actual = store.identity_words(db)
     if actual != expected {
         return Error(StoreMismatch(expected, actual))
@@ -219,16 +302,31 @@ fn install_resident[G: send, H: shareable + inert + send](mut db: store.Db, reg:
     }
     check_live_session_contract(db, reg) ?=> Store
     let expiry = allowed_reply_expiry(
-        store.assess_replies(db, reply_declarations(reg.t.exported)) ?=> Store)?
+        store.assess_replies(db, reply_declarations(reg.t.exported)) ?=> Store,
+    )?
     let stage = store.stage_current_layout(db) ?=> Store
-    commit_registered(mut db, take stage, InstallFrom(clone(fates)), reg, h, Some(take current),
-        description, record, expiry)
+    commit_registered(
+        mut db,
+        take stage,
+        InstallFrom(clone(fates)),
+        reg,
+        h,
+        Some(take current),
+        description,
+        record,
+        expiry,
+    )
 }
 
-fn install_class[G: send, H: shareable + inert + send](mut db: store.Db, take registration: Result[
-    Registry[G, H], RegisterError], schema: StaticFn[fn(mut store.Declare) -> Result[H,
-    store.Error]], n_place: u64, fields: ServingFields, predecessor: Option[Bytes],
-    expected: u64) -> Result[(Registry[G, H], H, Bytes), OpenError] waits {
+fn install_class[G: send, H: shareable + inert + send](
+    mut db: store.Db,
+    take registration: Result[Registry[G, H], RegisterError],
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+    n_place: u64,
+    fields: ServingFields,
+    predecessor: Option[Bytes],
+    expected: u64,
+) -> Result[(Registry[G, H], H, Bytes), OpenError] waits {
     let Some(anchor) = view predecessor else {
         return Error(IdentityUnknown)
     }
@@ -237,20 +335,23 @@ fn install_class[G: send, H: shareable + inert + send](mut db: store.Db, take re
         return Error(PredecessorChanged(clone(prior.binding)))
     }
     let reg = (take registration) ?=> Place
-    let (take description, take record) = activation_of(reg, n_place, list.new(),
-        release_image(fields)) ?=> Place
+    let (
+        take description,
+        take record,
+    ) = activation_of(reg, n_place, list.new(), release_image(fields)) ?=> Place
     let release: Bytes = clone(record.release)
     let latest = activation_result(activation_version(db))?
     if latest != expected {
         let codec: std.codec.Codec[ReleaseRecord] = std.codec.of()
-        let table = store.system_table(db, "hirsel.runner.releases", std.codec.key_u64(),
-            codec) ?=> Store
+        let table = store.system_table(db, "hirsel.runner.releases", std.codec.key_u64(), codec)
+            ?=> Store
         let reader = store.reader(db, store.READER_PIN_MIN) ?=> Store
-        let mut rows = store.scan(reader, store.snapshot(db), table, Excluded(expected),
-            Unbounded) ?=> Store
+        let mut rows = store.scan(reader, store.snapshot(db), table, Excluded(expected), Unbounded)
+            ?=> Store
         let (version, installed) = (store.next(reader, mut rows) ?=> Store) ?=> |_| IdentityUnknown
-        if version != latest || installed.binding != record.binding || installed.digest !=
-            record.digest {
+        if version != latest
+            || installed.binding != record.binding
+            || installed.digest != record.digest {
             return Error(PredecessorChanged(clone(installed.binding)))
         }
     }
@@ -258,29 +359,53 @@ fn install_class[G: send, H: shareable + inert + send](mut db: store.Db, take re
     if latest == expected {
         check_live_session_contract(db, reg) ?=> Store
         let expiry = allowed_reply_expiry(
-            store.assess_replies(db, reply_declarations(reg.t.exported)) ?=> Store)?
+            store.assess_replies(db, reply_declarations(reg.t.exported)) ?=> Store,
+        )?
         let stage = store.stage_current_layout(db) ?=> Store
         let current = activation_result(current_description(db))?
-        let _ = commit_registered(mut db, take stage, InstallFrom(fate.none()), reg, h, current,
-            description, record, expiry)?
+        let _ = commit_registered(
+            mut db,
+            take stage,
+            InstallFrom(fate.none()),
+            reg,
+            h,
+            current,
+            description,
+            record,
+            expiry,
+        )?
     }
     Ok((take reg, take h, take release))
 }
 
-fn commit_registered[G: send, H: shareable + inert + send](mut db: store.Db,
-    take staging: store.StagedMigration, selection: Selection, reg: Registry[G, H], h: H,
-    current: Option[Bytes], description: Bytes, record: ReleaseRecord, expiry: store.ReplyExpiry) ->
-    Result[u64, OpenError] waits {
+fn commit_registered[G: send, H: shareable + inert + send](
+    mut db: store.Db,
+    take staging: store.StagedMigration,
+    selection: Selection,
+    reg: Registry[G, H],
+    h: H,
+    current: Option[Bytes],
+    description: Bytes,
+    record: ReleaseRecord,
+    expiry: store.ReplyExpiry,
+) -> Result[u64, OpenError] waits {
     let mut stage = take staging
     store.stage_reply_expiry(mut stage, expiry) ?=> Migrate
     stage_session_table(reg, mut stage) ?=> Migrate
     settle_held(db, mut stage, selection, reg, h, current, record.binding)?
     let version = store.version(store.snapshot(db)) + 1u64
     let release_codec: std.codec.Codec[ReleaseRecord] = std.codec.of()
-    activation_result(
-        store.stage_activation(mut stage, version, current, description, release_codec, record))?
-    if let Error(take problem) = store.install_bound_activation(mut db, take stage, version,
-        record.binding) {
+    activation_result(store.stage_activation(
+        mut stage,
+        version,
+        current,
+        description,
+        release_codec,
+        record,
+    ))?
+    if let Error(
+        take problem,
+    ) = store.install_bound_activation(mut db, take stage, version, record.binding) {
         if let InstallAt(_, _) = selection {
             return Error(InstallUncertain(take problem))
         }
@@ -302,8 +427,10 @@ fn activation_result[T](take answer: Result[T, store.Error]) -> Result[T, OpenEr
 fn push_undeclared_schema(mut line: String, name: String) {
     string.push(mut line, "undeclared table or index: ")
     string.push(mut line, name)
-    string.push(mut line,
-        ". Declare it in schema, or remove it during an upgrade. For a table, write store.former in schema. For an index, omit it from its table's declaration.")
+    string.push(
+        mut line,
+        ". Declare it in schema, or remove it during an upgrade. For a table, write store.former in schema. For an index, omit it from its table's declaration.",
+    )
 }
 
 // A poisoned Store is closed without the test-build teardown verifier: the
@@ -323,9 +450,15 @@ fn close_store(take db: store.Db) -> Result[(), OpenError] waits {
 // The activation fate of a disk install (RUNNER-SPEC §14.6): every held row is
 // rewritten in the activation's own staging, or the install is refused
 // `Unsettled` before it stages any activation.
-fn settle_held[G: send, H: shareable + inert + send](db: store.Db, mut stage: store.StagedMigration,
-    selection: Selection, reg: Registry[G, H], h: H, current: Option[Bytes], binding: Bytes) ->
-    Result[(), OpenError] waits {
+fn settle_held[G: send, H: shareable + inert + send](
+    db: store.Db,
+    mut stage: store.StagedMigration,
+    selection: Selection,
+    reg: Registry[G, H],
+    h: H,
+    current: Option[Bytes],
+    binding: Bytes,
+) -> Result[(), OpenError] waits {
     let Some(tables) = (declared_triggers(reg, h, store.snapshot(db)) ?=> Store) else {
         return Ok(())
     }
@@ -431,21 +564,23 @@ fn select_arg(mut s: Selecting, name: String) -> Result[(), Exit] {
 fn selection_of(take s: Selecting) -> Result[Selection, Exit] {
     let Selecting(selected: take chosen, fates: take fates, held: held) = take s
     // Held fates are install options (RUNNER-SPEC §14.6 "Who supplies a fate").
-    Ok(match take chosen {
-        Some(Install(_)) => Install(take fates),
-        Some(take choice) => {
-            if held {
-                return Error(Exit(status: 1u8))
-            }
-            take choice
+    Ok(
+        match take chosen {
+            Some(Install(_)) => Install(take fates),
+            Some(take choice) => {
+                if held {
+                    return Error(Exit(status: 1u8))
+                }
+                take choice
+            },
+            None => {
+                if held {
+                    return Error(Exit(status: 1u8))
+                }
+                Reopen
+            },
         },
-        None => {
-            if held {
-                return Error(Exit(status: 1u8))
-            }
-            Reopen
-        },
-    })
+    )
 }
 
 // Keep these options in Args so they are also present during Run tape replay.
@@ -495,11 +630,21 @@ pub fn launch_selection(a: Args) -> Result[Selection, Exit] {
 
 // Installation shares the serving head's open and activation, then closes the store
 // before it sends proof. No publisher, triggers, or listener start for this launch.
-fn operate_install[G: send, H: shareable + inert + send, S: send, A: send](take head: Result[
-    Registry[G, H], RegisterError], take p: PlaceRun[G, H, S, A], take options: store.Opening,
-    selection: Selection, n_place: u64) -> Result[u64, StartError] waits {
-    let PlaceRun(backing: take backing, tasks: tasks, clock: clock, random: random, schema: schema,
-        ..) = take p
+fn operate_install[G: send, H: shareable + inert + send, S: send, A: send](
+    take head: Result[Registry[G, H], RegisterError],
+    take p: PlaceRun[G, H, S, A],
+    take options: store.Opening,
+    selection: Selection,
+    n_place: u64,
+) -> Result[u64, StartError] waits {
+    let PlaceRun(
+        backing: take backing,
+        tasks: tasks,
+        clock: clock,
+        random: random,
+        schema: schema,
+        ..,
+    ) = take p
     let persistent = persistent_backing(backing)
     let typed = match selection {
         PlannedInstall(_, _) => true,
@@ -514,11 +659,16 @@ fn operate_install[G: send, H: shareable + inert + send, S: send, A: send](take 
     let mut opening = options
     let (take fields, take predecessor) = if class_install_projection() {
         let fields = class_install_fields(clock)?
-        opening.claim_auth = decode_claim_auth(fields.image.move_envelope) ?=> |problem| Open(
-            Store(take problem))
+        opening
+            .claim_auth = decode_claim_auth(fields.image.move_envelope)
+            ?=> |problem| Open(Store(take problem))
         opening.settings.create = Some(false)
-        opening.evolution = Some(store.EvolutionOpen(describe_magic: DESCRIBE_MAGIC,
-            describe_layout: describe_version(), plan: None))
+        opening
+            .evolution = Some(store.EvolutionOpen(
+            describe_magic: DESCRIBE_MAGIC,
+            describe_layout: describe_version(),
+            plan: None,
+        ))
         let image: ServingFields = clone(fields.image)
         let prior: Bytes = clone(fields.predecessor)
         (take image, Some(take prior))
@@ -536,8 +686,12 @@ fn operate_install[G: send, H: shareable + inert + send, S: send, A: send](take 
             },
             _ => None,
         }
-        opening.evolution = Some(store.EvolutionOpen(describe_magic: DESCRIBE_MAGIC,
-            describe_layout: describe_version(), plan: take digest))
+        opening
+            .evolution = Some(store.EvolutionOpen(
+            describe_magic: DESCRIBE_MAGIC,
+            describe_layout: describe_version(),
+            plan: take digest,
+        ))
         let launch = launch_env()
         (standalone_fields(launch), predecessor_bytes(launch))
     }
@@ -545,8 +699,10 @@ fn operate_install[G: send, H: shareable + inert + send, S: send, A: send](take 
     if let Some((hi, lo)) = expected {
         opening.expect = Some(store.StoreId(hi, lo))
     }
-    let (take db, take temporary) = open_selected(take backing, opening, tasks, clock,
-        random) ?=> backing_start_error
+    let (
+        take db,
+        take temporary,
+    ) = open_selected(take backing, opening, tasks, clock, random) ?=> backing_start_error
     let mut opened = take db
     if let Some(id) = expected {
         let actual = store.identity_words(opened)
@@ -556,8 +712,22 @@ fn operate_install[G: send, H: shareable + inert + send, S: send, A: send](take 
         }
     }
     let mut migrated = false
-    let installed: Result[u64, StartError] = match head_prepare_for(mut opened, selection,
-        persistent, take head, schema, n_place, tasks, None, fields, predecessor, mut migrated) {
+    let installed: Result[
+        u64,
+        StartError,
+    ] = match head_prepare_for(
+        mut opened,
+        selection,
+        persistent,
+        take head,
+        schema,
+        n_place,
+        tasks,
+        None,
+        fields,
+        predecessor,
+        mut migrated,
+    ) {
         Ok(_) => if persistent {
             match activation_version(opened) {
                 Ok(version) => Ok(version),
@@ -593,8 +763,13 @@ fn finish_install(take result: Result[u64, StartError]) -> Result[Ended, StartEr
         }
         let codec: std.codec.Codec[HostReply] = std.codec.of()
         let mut out: Bytes = list.new()
-        if let Ok(()) = std.codec.encode(codec, mut out,
-            PlaceDeposed(actual.epoch, clone(actual.holder), clone(origin))) {
+        if let Ok(
+            (),
+        ) = std.codec.encode(
+            codec,
+            mut out,
+            PlaceDeposed(actual.epoch, clone(actual.holder), clone(origin)),
+        ) {
             let _ = emit_install_reply(out)
         }
         return Ok(Deposed(clone(actual), take origin))
@@ -602,21 +777,23 @@ fn finish_install(take result: Result[u64, StartError]) -> Result[Ended, StartEr
     let reply: Option[HostReply] = match result {
         Error(Open(InstallUncertain(_))) => None,
         Ok(version) => Some(PlaceInstalled(version, false)),
-        Error(problem) => Some(PlaceInstallRefused(match problem {
-            Open(Store(Held)) => InstallHeld,
-            Open(Store(Full(_))) => InstallCapacity,
-            Full(_) => InstallCapacity,
-            Open(Store(_)) => InstallStore,
-            Open(Place(_)) => InstallPlace,
-            Open(Migrate(_)) => InstallMigration,
-            Open(Refused(_)) => InstallMigration,
-            Open(NotCurrent(_)) => InstallCurrent,
-            Open(IdentityUnknown) => InstallIdentity,
-            Open(InstallVersion(next)) => InstallWrongVersion(next),
-            Open(PredecessorChanged(found)) => InstallPredecessor(clone(found)),
-            Open(Unsettled(_)) => InstallUnsettled,
-            _ => InstallConfig,
-        })),
+        Error(problem) => Some(PlaceInstallRefused(
+            match problem {
+                Open(Store(Held)) => InstallHeld,
+                Open(Store(Full(_))) => InstallCapacity,
+                Full(_) => InstallCapacity,
+                Open(Store(_)) => InstallStore,
+                Open(Place(_)) => InstallPlace,
+                Open(Migrate(_)) => InstallMigration,
+                Open(Refused(_)) => InstallMigration,
+                Open(NotCurrent(_)) => InstallCurrent,
+                Open(IdentityUnknown) => InstallIdentity,
+                Open(InstallVersion(next)) => InstallWrongVersion(next),
+                Open(PredecessorChanged(found)) => InstallPredecessor(clone(found)),
+                Open(Unsettled(_)) => InstallUnsettled,
+                _ => InstallConfig,
+            },
+        )),
     }
     if let Some(take value) = take reply {
         let codec: std.codec.Codec[HostReply] = std.codec.of()
@@ -636,16 +813,21 @@ fn reply_declarations(exported: List[Exported]) -> Map[Bytes, u64] {
     let mut bounds: Map[Bytes, u64] = map.new()
     for row in exported {
         if row.described.recovery == Some(Recovered) {
-            let key = entry_key(view row.described.identity, row.args_fp, row.result_fp,
-                row.described.recovery)
+            let key = entry_key(
+                view row.described.identity,
+                row.args_fp,
+                row.result_fp,
+                row.described.recovery,
+            )
             map.insert(mut bounds, take key, row.described.reply_max - DONE_POSITION_BYTES)
         }
     }
     take bounds
 }
 
-fn allowed_reply_expiry(take assessment: store.ReplyAssessment) -> Result[store.ReplyExpiry,
-    OpenError] {
+fn allowed_reply_expiry(
+    take assessment: store.ReplyAssessment,
+) -> Result[store.ReplyExpiry, OpenError] {
     match take assessment {
         Owed(take debt) => Error(ReplyBoundOwed(declared_debt(debt))),
         Allowed(take expiry) => Ok(take expiry),
@@ -666,8 +848,12 @@ fn owed_reply_text(debt: store.OwedReply) -> String {
 }
 
 fn declared_debt(debt: store.OwedReply) -> store.OwedReply {
-    store.OwedReply(entry: clone(debt.entry), proposed: debt.proposed + DONE_POSITION_BYTES,
-        owed: debt.owed + DONE_POSITION_BYTES, clears_at: debt.clears_at)
+    store.OwedReply(
+        entry: clone(debt.entry),
+        proposed: debt.proposed + DONE_POSITION_BYTES,
+        owed: debt.owed + DONE_POSITION_BYTES,
+        clears_at: debt.clears_at,
+    )
 }
 
 // A failed Migrate declaration: its refusals when Store recorded any (STORE-SPEC §1.2

@@ -1,22 +1,28 @@
 // Step 5's images, built before the rename so the swap allocates nothing.
 // Each sealed tree reads its Cold roots through the new generation's packs.
 // The cut settles (§13.7): the live Tiered account becomes the published X.
-pub fn prepare_tiered_install(mut cut_stage: pager.TieredCutStage,
-    installed: manifest.PageLocations, locator: Option[View[HistoryLocator]], generation: u64,
-    next_stamp: u64) -> Result[u64, types.Failure] {
+pub fn prepare_tiered_install(
+    mut cut_stage: pager.TieredCutStage,
+    installed: manifest.PageLocations,
+    locator: Option[View[HistoryLocator]],
+    generation: u64,
+    next_stamp: u64,
+) -> Result[u64, types.Failure] {
     let settled = pager.cut_tiered_account(cut_stage.roots)?
     if pager.tiered_cut_stage_empty(cut_stage) {
         return Ok(settled)
     }
     let paging = recovered_tiered_inventory(installed, locator, generation, next_stamp)?
     for slot in 0u64 .. list.len(cut_stage.roots) {
-        let needs_lease = pages.needs_read_inventory(cut_stage.roots[slot].collections.root,
+        let needs_lease = pages.needs_read_inventory(
+            cut_stage.roots[slot].collections.root,
             scoped fn(seq: u64) -> bool {
-            if let Some(row) = std.omap.get(paging.packs, seq) {
-                return row.inventory.class == 4
-            }
-            false
-        })
+                if let Some(row) = std.omap.get(paging.packs, seq) {
+                    return row.inventory.class == 4
+                }
+                false
+            },
+        )
         cut_stage.roots[slot].collections.paging = if needs_lease {
             Some(arc.share(paging))
         } else {

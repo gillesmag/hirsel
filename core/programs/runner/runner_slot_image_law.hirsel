@@ -21,17 +21,39 @@ fn image_law_schema(mut d: store.Declare) -> Result[ImageLawHandles, store.Error
     let empty = store.declare_log(mut d, "empty", std.codec.of_u64(), Forever)?
     let setting = store.declare_cell(mut d, "setting", std.codec.of_u64())?
     let mut rows_decl = store.declare_table(mut d, "rows", std.codec.key_u64(), std.codec.of_u64())?
-    let by_band = store.aggregate(mut d, mut rows_decl, "by_band", code.describe(image_band),
-        std.codec.key_u64())?
-    let _ = store.index(mut d, mut rows_decl, "by_value", Many, code.describe(upkeep_law_keys),
-        std.codec.key_u64())?
+    let by_band = store.aggregate(
+        mut d,
+        mut rows_decl,
+        "by_band",
+        code.describe(image_band),
+        std.codec.key_u64(),
+    )?
+    let _ = store.index(
+        mut d,
+        mut rows_decl,
+        "by_value",
+        Many,
+        code.describe(upkeep_law_keys),
+        std.codec.key_u64(),
+    )?
     let seq = store.declare_seq_table(mut d, "journal", std.codec.of_u64())?
     let journal = store.finish_seq(mut d, take seq)?
-    let _ = store.declare_blobs(mut d, "files", std.codec.key_u64(), store.BlobLimits(chunk: 128,
-        max: 1024))?
+    let _ = store.declare_blobs(
+        mut d,
+        "files",
+        std.codec.key_u64(),
+        store.BlobLimits(chunk: 128, max: 1024),
+    )?
     let rows = store.finish(mut d, take rows_decl)?
-    Ok(ImageLawHandles(first: take first, second: take second, empty: take empty,
-        setting: take setting, rows: take rows, by_band: take by_band, journal: take journal))
+    Ok(ImageLawHandles(
+        first: take first,
+        second: take second,
+        empty: take empty,
+        setting: take setting,
+        rows: take rows,
+        by_band: take by_band,
+        journal: take journal,
+    ))
 }
 
 fn image_first(h: ImageLawHandles) -> store.Log[u64] {
@@ -77,8 +99,11 @@ type ImageLawCase: codec =
     | BandCover
     | JournalRange
 
-fn image_law_query(tx: store.Tx, h: ImageLawHandles, take test: ImageLawCase) -> Result[Answer[u64],
-    Capacity] {
+fn image_law_query(
+    tx: store.Tx,
+    h: ImageLawHandles,
+    take test: ImageLawCase,
+) -> Result[Answer[u64], Capacity] {
     let mut selected = covers()
     let value = match test {
         Mixed => {
@@ -141,13 +166,25 @@ fn image_law_query(tx: store.Tx, h: ImageLawHandles, take test: ImageLawCase) ->
             0u64
         },
         JournalRange => {
-            result.unwrap(cover_seq(mut selected, "journal", h.journal, Included(1u64), Excluded(
-                3u64)))
+            result
+                .unwrap(cover_seq(
+                mut selected,
+                "journal",
+                h.journal,
+                Included(1u64),
+                Excluded(3u64),
+            ))
             0u64
         },
         BandCover => {
-            result.unwrap(cover_groups(mut selected, "bands", h.by_band, Included(1u64), Excluded(
-                3u64)))
+            result
+                .unwrap(cover_groups(
+                mut selected,
+                "bands",
+                h.by_band,
+                Included(1u64),
+                Excluded(3u64),
+            ))
             0u64
         },
     }
@@ -171,8 +208,12 @@ fn image_law_place(mut r: Registry[(), ImageLawHandles]) -> Result[(), RegisterE
 }
 
 fn image_law_db(clock: Clock, random: Random) -> (store.Db, ImageLawHandles) waits {
-    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory, 67108864u64,
-        store.default_settings())))
+    let mut db = result
+        .unwrap(store.memory(
+        clock,
+        random,
+        store.writer_opening(Memory, 67108864u64, store.default_settings()),
+    ))
     let mut declaration = result.unwrap(store.declare(db, Migrate))
     let handles = result.unwrap(image_law_schema(mut declaration))
     let _ = result.unwrap(store.seal(mut db, take declaration))
@@ -184,17 +225,31 @@ fn image_law_board(db: store.Db, h: ImageLawHandles) -> (Board[(), ImageLawHandl
     result.unwrap(bind_query_slots(mut registered, h))
     let key = {
         let entry = view registered.t.exported[0u64]
-        entry_key(entry.described.identity, entry.args_fp, entry.result_fp,
-            entry.described.recovery)
+        entry_key(
+            entry.described.identity,
+            entry.args_fp,
+            entry.result_fp,
+            entry.described.recovery,
+        )
     }
-    let b = Board(r: take registered, h: arc.new(clone(h)), read_handle: result.unwrap(store.reader(
-        db, 0u64)), reads: publisher_reads(), base: RowsAt(store.snapshot(db)), newest: None,
-        subs: subscriptions())
+    let b = Board(
+        r: take registered,
+        h: arc.new(clone(h)),
+        read_handle: result.unwrap(store.reader(db, 0u64)),
+        reads: publisher_reads(),
+        base: RowsAt(store.snapshot(db)),
+        newest: None,
+        subs: subscriptions(),
+    )
     (take b, take key)
 }
 
-fn image_law_sub(mut b: Board[(), ImageLawHandles], key: Bytes, session: u64, test: ImageLawCase) ->
-    Owe waits {
+fn image_law_sub(
+    mut b: Board[(), ImageLawHandles],
+    key: Bytes,
+    session: u64,
+    test: ImageLawCase,
+) -> Owe waits {
     let mut input: Bytes = list.new()
     let codec: std.codec.Codec[ImageLawCase] = std.codec.of()
     result.unwrap(std.codec.encode(codec, mut input, test))
@@ -213,46 +268,50 @@ type ImageLawEdit: shareable + send =
     | EditJournal
 
 fn image_law_write(mut db: store.Db, h: ImageLawHandles, edit: ImageLawEdit) waits {
-    let committed = store.run(mut db, None, (store.copy_env(h), edit), fn(mut tx, state) -> Result[
-        (), store.Error] {
-        let (handles, operation) = view state
-        match operation {
-            Fill(first, second) => {
-                let first_seq = store.bounds(tx, handles.first)?.next
-                for next in first_seq .. first_seq + first {
-                    let _ = store.append(mut tx, handles.first, next + 1000u64)?
-                }
-                let other_start = store.bounds(tx, handles.second)?.next
-                for next in other_start .. other_start + second {
-                    let _ = store.append(mut tx, handles.second, next + 2000u64)?
-                }
-                Ok(())
-            },
-            Trim(floor) => store.trim_before(mut tx, handles.first, floor),
-            Setting(n) => store.cell_set(mut tx, handles.setting, n),
-            Clear => store.cell_clear(mut tx, handles.setting),
-            AdvanceEmpty => {
-                let _ = store.append(mut tx, handles.empty, 99u64)?
-                store.trim_before(mut tx, handles.empty, 1u64)
-            },
-            AppendJournal(v) => {
-                let _ = store.put_next(mut tx, handles.journal, v)?
-                Ok(())
-            },
-            EditJournal => {
-                if !store.seq_delete(mut tx, handles.journal, 2u64)? || !store.seq_replace(mut tx,
-                    handles.journal, 1u64, 99u64)? {
-                    fail("missing sequence edit fixture")
-                }
-                Ok(())
-            },
-            Put(k, v) => store.put(mut tx, handles.rows, k, v),
-            Remove(k) => {
-                let _ = store.delete(mut tx, handles.rows, k)?
-                Ok(())
-            },
-        }
-    })
+    let committed = store.run(
+        mut db,
+        None,
+        (store.copy_env(h), edit),
+        fn(mut tx, state) -> Result[(), store.Error] {
+            let (handles, operation) = view state
+            match operation {
+                Fill(first, second) => {
+                    let first_seq = store.bounds(tx, handles.first)?.next
+                    for next in first_seq .. first_seq + first {
+                        let _ = store.append(mut tx, handles.first, next + 1000u64)?
+                    }
+                    let other_start = store.bounds(tx, handles.second)?.next
+                    for next in other_start .. other_start + second {
+                        let _ = store.append(mut tx, handles.second, next + 2000u64)?
+                    }
+                    Ok(())
+                },
+                Trim(floor) => store.trim_before(mut tx, handles.first, floor),
+                Setting(n) => store.cell_set(mut tx, handles.setting, n),
+                Clear => store.cell_clear(mut tx, handles.setting),
+                AdvanceEmpty => {
+                    let _ = store.append(mut tx, handles.empty, 99u64)?
+                    store.trim_before(mut tx, handles.empty, 1u64)
+                },
+                AppendJournal(v) => {
+                    let _ = store.put_next(mut tx, handles.journal, v)?
+                    Ok(())
+                },
+                EditJournal => {
+                    if !store.seq_delete(mut tx, handles.journal, 2u64)?
+                        || !store.seq_replace(mut tx, handles.journal, 1u64, 99u64)? {
+                        fail("missing sequence edit fixture")
+                    }
+                    Ok(())
+                },
+                Put(k, v) => store.put(mut tx, handles.rows, k, v),
+                Remove(k) => {
+                    let _ = store.delete(mut tx, handles.rows, k)?
+                    Ok(())
+                },
+            }
+        },
+    )
     if let Ok(Committed(_)) = committed {} else {
         fail("slot image fixture did not commit")
     }
@@ -285,13 +344,20 @@ fn image_law_rows(mut rows: List[Row], position: u16, id: u8, lo: u64, hi: u64, 
         } else {
             None
         }
-        list.push(mut rows, Row(slot: position, key: image_law_key(id, Some(seq)),
-            value: take value))
+        list.push(
+            mut rows,
+            Row(slot: position, key: image_law_key(id, Some(seq)), value: take value),
+        )
     }
 }
 
-fn image_law_expect(owing: Owe, rows: List[Row], value: Option[u64], complete: bool,
-    message: String) -> Result[(), String] {
+fn image_law_expect(
+    owing: Owe,
+    rows: List[Row],
+    value: Option[u64],
+    complete: bool,
+    message: String,
+) -> Result[(), String] {
     let Some(payload) = group_payload(owing) else {
         return Error(clone(message))
     }
@@ -299,9 +365,11 @@ fn image_law_expect(owing: Owe, rows: List[Row], value: Option[u64], complete: b
         Some(n) => image_law_number(n),
         None => list.new()
     }
-    if owe_is_reset(owing) || list.len(owe_content_view(owing).ended) != 0u64 || (list.len(
-        owe_completes(owe_content_view(owing))) == 1u64) != complete || payload.value != expected ||
-        list.len(payload.rows) != list.len(rows) {
+    if owe_is_reset(owing)
+        || list.len(owe_content_view(owing).ended) != 0u64
+        || (list.len(owe_completes(owe_content_view(owing))) == 1u64) != complete
+        || payload.value != expected
+        || list.len(payload.rows) != list.len(rows) {
         return Error(clone(message))
     }
     for i in 0u64 .. list.len(rows) {
@@ -341,27 +409,52 @@ fn image_law_cover_only(clock: Clock, random: Random) -> Result[(), String] wait
     let mut board = take configured
     let mut want: List[Row] = list.new()
     image_law_rows(mut want, 0u16, 1u8, 85u64, 100u64, true)
-    image_law_expect(image_law_sub(mut board, key, 1u64, Mixed), want, Some(0u64), true,
-        "mixed Subscribe image")?
-    image_law_expect(image_law_sub(mut board, key, 2u64, Mixed), want, Some(0u64), true,
-        "mixed join image")?
+    image_law_expect(
+        image_law_sub(mut board, key, 1u64, Mixed),
+        want,
+        Some(0u64),
+        true,
+        "mixed Subscribe image",
+    )?
+    image_law_expect(
+        image_law_sub(mut board, key, 2u64, Mixed),
+        want,
+        Some(0u64),
+        true,
+        "mixed join image",
+    )?
     if !mark_due(mut board.subs, 2u64, 1u32) {
         return Error("mixed subscriber did not become due")
     }
     let initial_version = published_version(board.base)
-    image_law_expect(repair_entry(mut board, 2u64, 1u32, initial_version), want, Some(0u64), true,
-        "mixed repair image")?
+    image_law_expect(
+        repair_entry(mut board, 2u64, 1u32, initial_version),
+        want,
+        Some(0u64),
+        true,
+        "mixed repair image",
+    )?
     let _ = remove_sub(mut board.subs, 2u64, 1u32)
     image_law_write(mut db, h, Trim(92u64))
     want = list.new()
     image_law_rows(mut want, 0u16, 1u8, 85u64, 92u64, false)
-    image_law_expect(image_law_one(image_law_cover_round(mut board, db)), want, None, false,
-        "mixed trim lost or duplicated deletions")?
+    image_law_expect(
+        image_law_one(image_law_cover_round(mut board, db)),
+        want,
+        None,
+        false,
+        "mixed trim lost or duplicated deletions",
+    )?
     image_law_write(mut db, h, Fill(3u64, 0u64))
     want = list.new()
     image_law_rows(mut want, 0u16, 1u8, 100u64, 103u64, true)
-    image_law_expect(image_law_one(image_law_cover_round(mut board, db)), want, None, false,
-        "mixed append dropped a fixed key")?
+    image_law_expect(
+        image_law_one(image_law_cover_round(mut board, db)),
+        want,
+        None,
+        false,
+        "mixed append dropped a fixed key",
+    )?
     result.unwrap(store.close(take db))
     let (take short_opened, take short_h) = image_law_db(clock, random)
     let mut short_db = take short_opened
@@ -370,14 +463,24 @@ fn image_law_cover_only(clock: Clock, random: Random) -> Result[(), String] wait
     let mut short_board = take short_configured
     want = list.new()
     image_law_rows(mut want, 0u16, 1u8, 5u64, 10u64, true)
-    image_law_expect(image_law_sub(mut short_board, short_key, 1u64, TwoTails), want, Some(0u64),
-        true, "widest tail Subscribe image")?
+    image_law_expect(
+        image_law_sub(mut short_board, short_key, 1u64, TwoTails),
+        want,
+        Some(0u64),
+        true,
+        "widest tail Subscribe image",
+    )?
     image_law_write(mut short_db, short_h, Fill(1u64, 0u64))
     want = list.new()
     image_law_rows(mut want, 0u16, 1u8, 5u64, 6u64, false)
     image_law_rows(mut want, 0u16, 1u8, 10u64, 11u64, true)
-    image_law_expect(image_law_one(image_law_cover_round(mut short_board, short_db)), want, None,
-        false, "two tails did not give the widest window's difference")?
+    image_law_expect(
+        image_law_one(image_law_cover_round(mut short_board, short_db)),
+        want,
+        None,
+        false,
+        "two tails did not give the widest window's difference",
+    )?
     result.unwrap(store.close(take short_db))
     Ok(())
 }
@@ -392,30 +495,55 @@ fn image_law_resize(clock: Clock, random: Random) -> Result[(), String] waits {
     let mut want: List[Row] = list.new()
     image_law_rows(mut want, 0u16, 1u8, 0u64, 5u64, true)
     image_law_rows(mut want, 0u16, 1u8, 7u64, 10u64, true)
-    image_law_expect(image_law_sub(mut board, key, 1u64, Grow), want, Some(0u64), true,
-        "mixed rerun initial image")?
+    image_law_expect(
+        image_law_sub(mut board, key, 1u64, Grow),
+        want,
+        Some(0u64),
+        true,
+        "mixed rerun initial image",
+    )?
     image_law_write(mut db, h, Setting(10u64))
     want = list.new()
     image_law_rows(mut want, 0u16, 1u8, 5u64, 7u64, true)
-    image_law_expect(image_law_one(step(mut board, db)), want, None, false,
-        "tail grew into already covered fixed keys")?
+    image_law_expect(
+        image_law_one(step(mut board, db)),
+        want,
+        None,
+        false,
+        "tail grew into already covered fixed keys",
+    )?
     image_law_write(mut db, h, Setting(3u64))
     want = list.new()
     image_law_rows(mut want, 0u16, 1u8, 5u64, 7u64, false)
-    image_law_expect(image_law_one(step(mut board, db)), want, None, false,
-        "shrinking tail deleted keys still covered")?
+    image_law_expect(
+        image_law_one(step(mut board, db)),
+        want,
+        None,
+        false,
+        "shrinking tail deleted keys still covered",
+    )?
     let _ = remove_sub(mut board.subs, 1u64, 1u32)
     image_law_write(mut db, h, Setting(1u64))
     let _ = step(mut board, db)
     want = list.new()
     image_law_rows(mut want, 0u16, 1u8, 9u64, 10u64, true)
-    image_law_expect(image_law_sub(mut board, key, 1u64, TailOnly), want, Some(0u64), true,
-        "tail-only initial image")?
+    image_law_expect(
+        image_law_sub(mut board, key, 1u64, TailOnly),
+        want,
+        Some(0u64),
+        true,
+        "tail-only initial image",
+    )?
     image_law_write(mut db, h, Setting(3u64))
     want = list.new()
     image_law_rows(mut want, 0u16, 1u8, 7u64, 9u64, true)
-    image_law_expect(image_law_one(step(mut board, db)), want, None, false,
-        "tail-only rerun used equal lengths")?
+    image_law_expect(
+        image_law_one(step(mut board, db)),
+        want,
+        None,
+        false,
+        "tail-only rerun used equal lengths",
+    )?
     result.unwrap(store.close(take db))
     Ok(())
 }
@@ -429,18 +557,28 @@ fn image_law_move(clock: Clock, random: Random) -> Result[(), String] waits {
     let mut board = take configured
     let mut want: List[Row] = list.new()
     image_law_rows(mut want, 0u16, 1u8, 2u64, 5u64, true)
-    image_law_expect(image_law_sub(mut board, key, 1u64, Move), want, Some(0u64), true,
-        "Log move initial image")?
+    image_law_expect(
+        image_law_sub(mut board, key, 1u64, Move),
+        want,
+        Some(0u64),
+        true,
+        "Log move initial image",
+    )?
     image_law_write(mut db, h, Setting(1u64))
     want = list.new()
     image_law_rows(mut want, 0u16, 1u8, 2u64, 5u64, false)
     image_law_rows(mut want, 1u16, 2u8, 0u64, 2u64, true)
-    image_law_expect(image_law_one(step(mut board, db)), want, Some(1u64), false,
-        "Log move split rows or value")?
+    image_law_expect(
+        image_law_one(step(mut board, db)),
+        want,
+        Some(1u64),
+        false,
+        "Log move split rows or value",
+    )?
     image_law_write(mut db, h, Setting(2u64))
     let refused = image_law_one(step(mut board, db))
-    if list.len(owe_content_view(refused).groups) != 0u64 || list.len(owe_content_view(
-        refused).ended) != 1u64 {
+    if list.len(owe_content_view(refused).groups) != 0u64
+        || list.len(owe_content_view(refused).ended) != 1u64 {
         return Error("another Log satisfied a bound slot")
     }
     let Failed(Raised(5u32)) = owe_content_view(refused).ended[0u64].outcome else {
@@ -456,12 +594,27 @@ fn image_law_bounds_and_cell(clock: Clock, random: Random) -> Result[(), String]
     image_law_write(mut db, h, Setting(9u64))
     let (take configured, take key) = image_law_board(db, h)
     let mut board = take configured
-    image_law_expect(image_law_sub(mut board, key, 1u64, Bounds), list.new(), Some(0u64), true,
-        "bounds query initial image")?
-    image_law_expect(image_law_sub(mut board, key, 2u64, Last), list.new(), Some(0u64), true,
-        "empty last query initial image")?
-    image_law_expect(image_law_sub(mut board, key, 3u64, EmptyCover), list.new(), Some(0u64), true,
-        "empty tail initial image")?
+    image_law_expect(
+        image_law_sub(mut board, key, 1u64, Bounds),
+        list.new(),
+        Some(0u64),
+        true,
+        "bounds query initial image",
+    )?
+    image_law_expect(
+        image_law_sub(mut board, key, 2u64, Last),
+        list.new(),
+        Some(0u64),
+        true,
+        "empty last query initial image",
+    )?
+    image_law_expect(
+        image_law_sub(mut board, key, 3u64, EmptyCover),
+        list.new(),
+        Some(0u64),
+        true,
+        "empty tail initial image",
+    )?
     let Mailbox(rounds: take reserved, ..) = result.unwrap(mailbox(8u64, RowsOnly))
     let mut rounds = take reserved
     let mut joined: List[Joiner] = list.new()
@@ -476,28 +629,51 @@ fn image_law_bounds_and_cell(clock: Clock, random: Random) -> Result[(), String]
     let delta = owe_rows(round(mut board, mut marks))
     let version = published_version(board.base)
     fence_round(mut joined, take marks, version, mut rounds)
-    if version <= base || latest.read(rounds.round).at != version || latest.read(
-        point.fence).latest != version || latest.read(span.fence).latest != version || latest.read(
-        cover_only.fence).latest != 0u64 || list.len(delta) != 0u64 {
+    if version <= base
+        || latest.read(rounds.round).at != version
+        || latest.read(point.fence).latest != version
+        || latest.read(span.fence).latest != version
+        || latest.read(cover_only.fence).latest != 0u64
+        || list.len(delta) != 0u64 {
         return Error(
-            "bounds-only commit must fence just the Point and Span readers and sends no group")
+            "bounds-only commit must fence just the Point and Span readers and sends no group",
+        )
     }
     let mut want: List[Row] = list.new()
-    list.push(mut want, Row(slot: 3u16, key: image_law_key(4u8, None), value: Some(image_law_number(
-        9u64))))
-    image_law_expect(image_law_sub(mut board, key, 4u64, CellCover), want, Some(0u64), true,
-        "inline Cell initial image")?
+    list.push(
+        mut want,
+        Row(slot: 3u16, key: image_law_key(4u8, None), value: Some(image_law_number(9u64))),
+    )
+    image_law_expect(
+        image_law_sub(mut board, key, 4u64, CellCover),
+        want,
+        Some(0u64),
+        true,
+        "inline Cell initial image",
+    )?
     image_law_write(mut db, h, Setting(12u64))
     want = list.new()
-    list.push(mut want, Row(slot: 3u16, key: image_law_key(4u8, None), value: Some(image_law_number(
-        12u64))))
-    image_law_expect(image_law_one(image_law_cover_round(mut board, db)), want, None, false,
-        "Cell update codec")?
+    list.push(
+        mut want,
+        Row(slot: 3u16, key: image_law_key(4u8, None), value: Some(image_law_number(12u64))),
+    )
+    image_law_expect(
+        image_law_one(image_law_cover_round(mut board, db)),
+        want,
+        None,
+        false,
+        "Cell update codec",
+    )?
     image_law_write(mut db, h, Clear)
     want = list.new()
     list.push(mut want, Row(slot: 3u16, key: image_law_key(4u8, None), value: None))
-    image_law_expect(image_law_one(image_law_cover_round(mut board, db)), want, None, false,
-        "Cell deletion")?
+    image_law_expect(
+        image_law_one(image_law_cover_round(mut board, db)),
+        want,
+        None,
+        false,
+        "Cell deletion",
+    )?
     result.unwrap(store.close(take db))
     Ok(())
 }
@@ -533,13 +709,23 @@ fn image_law_groups(clock: Clock, random: Random) -> Result[(), String] waits {
     let mut want: List[Row] = list.new()
     list.push(mut want, image_law_band(1u64, Some((2u64, 23u64))))
     list.push(mut want, image_law_band(2u64, Some((1u64, 25u64))))
-    image_law_expect(image_law_sub(mut board, key, 1u64, BandCover), want, Some(0u64), true,
-        "group range initial image")?
+    image_law_expect(
+        image_law_sub(mut board, key, 1u64, BandCover),
+        want,
+        Some(0u64),
+        true,
+        "group range initial image",
+    )?
     image_law_write(mut db, h, Put(5u64, 14u64))
     want = list.new()
     list.push(mut want, image_law_band(1u64, Some((3u64, 37u64))))
-    image_law_expect(image_law_one(image_law_cover_round(mut board, db)), want, None, false,
-        "one changed group is one Cover row with no rerun")?
+    image_law_expect(
+        image_law_one(image_law_cover_round(mut board, db)),
+        want,
+        None,
+        false,
+        "one changed group is one Cover row with no rerun",
+    )?
     image_law_write(mut db, h, Put(6u64, 31u64))
     if list.len(image_law_cover_round(mut board, db)) != 0u64 {
         return Error("a group outside the Cover sent an update")
@@ -547,8 +733,13 @@ fn image_law_groups(clock: Clock, random: Random) -> Result[(), String] waits {
     image_law_write(mut db, h, Remove(3u64))
     want = list.new()
     list.push(mut want, image_law_band(2u64, None))
-    image_law_expect(image_law_one(image_law_cover_round(mut board, db)), want, None, false,
-        "a group's last row removes its Cover row")?
+    image_law_expect(
+        image_law_one(image_law_cover_round(mut board, db)),
+        want,
+        None,
+        false,
+        "a group's last row removes its Cover row",
+    )?
     result.unwrap(store.rebuild_aggregate(mut db, h.by_band))
     let owing = image_law_one(image_law_cover_round(mut board, db))
     let Reset(_) = view owing.body else {
@@ -618,26 +809,46 @@ fn image_law_sequence(clock: Clock, random: Random) -> Result[(), String] waits 
     let collection: u8 = int.truncate(journal_id)
     let (take configured, take key) = image_law_board(db, h)
     let mut board = take configured
-    image_law_expect(image_law_sub(mut board, key, 1u64, JournalRange), list.new(), Some(0u64),
-        true, "empty sequence range")?
-    let written: Inline[u64, 4] =[81u64, 23u64, 12u64, 77u64]
+    image_law_expect(
+        image_law_sub(mut board, key, 1u64, JournalRange),
+        list.new(),
+        Some(0u64),
+        true,
+        "empty sequence range",
+    )?
+    let written: Inline[u64, 4] = [81u64, 23u64, 12u64, 77u64]
     for value in written {
         image_law_write(mut db, h, AppendJournal(value))
     }
     let mut want: List[Row] = list.new()
     list.push(mut want, journal_row(collection, 1u64, Some(23u64)))
     list.push(mut want, journal_row(collection, 2u64, Some(12u64)))
-    image_law_expect(image_law_one(image_law_cover_round(mut board, db)), want, None, false,
-        "sequence append range or id order")?
-    image_law_expect(image_law_sub(mut board, key, 2u64, JournalRange), want, Some(0u64), true,
-        "sequence join image")?
+    image_law_expect(
+        image_law_one(image_law_cover_round(mut board, db)),
+        want,
+        None,
+        false,
+        "sequence append range or id order",
+    )?
+    image_law_expect(
+        image_law_sub(mut board, key, 2u64, JournalRange),
+        want,
+        Some(0u64),
+        true,
+        "sequence join image",
+    )?
     let _ = remove_sub(mut board.subs, 2u64, 1u32)
     image_law_write(mut db, h, EditJournal)
     want = list.new()
     list.push(mut want, journal_row(collection, 1u64, Some(99u64)))
     list.push(mut want, journal_row(collection, 2u64, None))
-    image_law_expect(image_law_one(image_law_cover_round(mut board, db)), want, None, false,
-        "sequence replacement and deletion")?
+    image_law_expect(
+        image_law_one(image_law_cover_round(mut board, db)),
+        want,
+        None,
+        false,
+        "sequence replacement and deletion",
+    )?
     result.unwrap(store.close(take db))
     Ok(())
 }
@@ -690,8 +901,14 @@ pub fn slot_image_retention(clock: Clock, random: Random, argv: Args) -> Result[
         (1u16, 2u8, 100u64)
     }
     image_law_rows(mut want, position, id, next - length, next, true)
-    image_law_expect(image_law_sub(mut board, key, 1u64, Probe(long, length)), want, Some(0u64),
-        true, "retention Subscribe image") ?=> |_| Exit(status: 3)
+    image_law_expect(
+        image_law_sub(mut board, key, 1u64, Probe(long, length)),
+        want,
+        Some(0u64),
+        true,
+        "retention Subscribe image",
+    )
+        ?=> |_| Exit(status: 3)
     drop(take want)
     task.check_cancel()
     if mode == "1" {
@@ -699,12 +916,24 @@ pub fn slot_image_retention(clock: Clock, random: Random, argv: Args) -> Result[
         let mut delta: List[Row] = list.new()
         image_law_rows(mut delta, 0u16, 1u8, 99990u64, 99993u64, false)
         image_law_rows(mut delta, 0u16, 1u8, 100000u64, 100003u64, true)
-        image_law_expect(image_law_one(image_law_cover_round(mut board, db)), delta, None, false,
-            "large Log append") ?=> |_| Exit(status: 4)
+        image_law_expect(
+            image_law_one(image_law_cover_round(mut board, db)),
+            delta,
+            None,
+            false,
+            "large Log append",
+        )
+            ?=> |_| Exit(status: 4)
         delta = list.new()
         image_law_rows(mut delta, 0u16, 1u8, 9995u64, 10005u64, true)
-        image_law_expect(image_law_sub(mut board, key, 2u64, FixedTrim), delta, Some(0u64), true,
-            "fixed range before trim") ?=> |_| Exit(status: 5)
+        image_law_expect(
+            image_law_sub(mut board, key, 2u64, FixedTrim),
+            delta,
+            Some(0u64),
+            true,
+            "fixed range before trim",
+        )
+            ?=> |_| Exit(status: 5)
         image_law_write(mut db, h, Trim(10000u64))
         delta = list.new()
         image_law_rows(mut delta, 0u16, 1u8, 9995u64, 10000u64, false)
@@ -712,8 +941,8 @@ pub fn slot_image_retention(clock: Clock, random: Random, argv: Args) -> Result[
         if owing.session != 2u64 {
             return Error(Exit(status: 6))
         }
-        image_law_expect(owing, delta, None, false,
-            "large trim overlapped fixed range") ?=> |_| Exit(status: 7)
+        image_law_expect(owing, delta, None, false, "large trim overlapped fixed range")
+            ?=> |_| Exit(status: 7)
     }
     result.unwrap(store.close(take db))
     Ok(())

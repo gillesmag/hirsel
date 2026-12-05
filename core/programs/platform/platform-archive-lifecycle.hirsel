@@ -7,15 +7,27 @@ type ArchiveInspector: send {
 }
 
 // Installed platform_main imports these rights from the founder launch descriptor.
-pkg fn attach_archive_inspector(mut h: Host, clock: Clock, network: Net, credential: Cred,
-    take rights: operator.ArchiveCatalogRights) {
+pkg fn attach_archive_inspector(
+    mut h: Host,
+    clock: Clock,
+    network: Net,
+    credential: Cred,
+    take rights: operator.ArchiveCatalogRights,
+) {
     let operator.ArchiveCatalogRights(scope: take scope, roles: take roles) = take rights
-    h.archive_inspector = Some(
-        ArchiveInspector(clock, network, credential, scope: take scope, roles: take roles))
+    h
+        .archive_inspector = Some(ArchiveInspector(
+        clock,
+        network,
+        credential,
+        scope: take scope,
+        roles: take roles,
+    ))
 }
 
-fn committed_archive_scope(h: Host) -> Result[Option[operator.ArchiveInspectionScope],
-    Refused] waits {
+fn committed_archive_scope(
+    h: Host,
+) -> Result[Option[operator.ArchiveInspectionScope], Refused] waits {
     let Some(inspector) = view h.archive_inspector else {
         return Ok(None)
     }
@@ -27,68 +39,88 @@ fn committed_archive_scope(h: Host) -> Result[Option[operator.ArchiveInspectionS
     }
     let reader = st(store.reader(h.db, 0u64))?
     let attachment = st(store.get(reader, store.snapshot(h.db), h.t.bucket_attachment, 0u64))?
-    if enrollment.node != 1u64 || coordinates != inspector.scope.coordinates || attachment != Some(
-        clone(inspector.scope.attachment)) || list.len(inspector.scope.attachment) != 16u64 {
+    if enrollment.node != 1u64
+        || coordinates != inspector.scope.coordinates
+        || attachment != Some(clone(inspector.scope.attachment))
+        || list.len(inspector.scope.attachment) != 16u64 {
         return Error(Denied("archive inspection scope differs from the committed attachment"))
     }
     Ok(Some(clone(inspector.scope)))
 }
 
-fn accept_archive_authority(mut h: Host, authority: operator.ArchiveAuthority, signature: Bytes) ->
-    Result[operator.Answer, Refused] waits {
+fn accept_archive_authority(
+    mut h: Host,
+    authority: operator.ArchiveAuthority,
+    signature: Bytes,
+) -> Result[operator.Answer, Refused] waits {
     let id = store.identity(h.db)
     let selected = operator.CatalogStore(hi: id.hi, lo: id.lo)
-    if authority.epoch == 0u64 || authority.catalog != selected || committed_archive_scope(h)? !=
-        Some(clone(authority.scope)) || !fleet_signed(h,
-        operator.archive_authority_message(authority), signature) {
+    if authority.epoch == 0u64
+        || authority.catalog != selected
+        || committed_archive_scope(h)? != Some(clone(authority.scope))
+        || !fleet_signed(h, operator.archive_authority_message(authority), signature) {
         return Error(Denied("archive authority differs from the committed attachment"))
     }
-    let made = store.run(mut h.db, None,
-        (store.copy_env(h.t.archive_authority), store.copy_env(authority)), fn(mut tx, e) -> Result[
-        (), Refused] {
-        if let Some(prior) = st(store.cell_fetch(tx, e.0))? {
-            if prior != e.1 {
-                return Error(Denied("archive attachment already selected"))
+    let made = store.run(
+        mut h.db,
+        None,
+        (store.copy_env(h.t.archive_authority), store.copy_env(authority)),
+        fn(mut tx, e) -> Result[(), Refused] {
+            if let Some(prior) = st(store.cell_fetch(tx, e.0))? {
+                if prior != e.1 {
+                    return Error(Denied("archive attachment already selected"))
+                }
+                return Ok(())
             }
-            return Ok(())
-        }
-        st(store.cell_set(mut tx, e.0, clone(e.1)))
-    })
+            st(store.cell_set(mut tx, e.0, clone(e.1)))
+        },
+    )
     decided(mut h, take made)?
     Ok(ArchiveAuthorityAccepted)
 }
 
-fn archive_decision(h: Host, request: Bytes, challenge: Bytes) -> Result[operator.Answer,
-    Refused] waits {
+fn archive_decision(
+    h: Host,
+    request: Bytes,
+    challenge: Bytes,
+) -> Result[operator.Answer, Refused] waits {
     if list.len(request) != 16u64 || list.len(challenge) != 32u64 {
         return Error(Denied("invalid archive decision challenge"))
     }
     let reader = st(store.reader(h.db, 0u64))?
     let snap = store.snapshot(h.db)
-    let pending = st(store.get(reader, snap, h.t.archive_decisions, request))? ?=> |_| Missing(
-        "durable archive decision")
+    let pending = st(store.get(reader, snap, h.t.archive_decisions, request))?
+        ?=> |_| Missing("durable archive decision")
     let cut = view pending.cut
     {
         let serving = view cut.serving
         let binding = view cut.decision.binding
         let scope = committed_archive_scope(h)? ?=> |_| Missing("committed archive attachment")
-        let active = st(store.cell_get(reader, snap, h.t.archive_authority))? ?=> |_| Missing(
-            "active archive attachment")
+        let active = st(store.cell_get(reader, snap, h.t.archive_authority))?
+            ?=> |_| Missing("active archive attachment")
         let g = st(store.get(reader, snap, h.t.groups, serving.group))? ?=> |_| Unknown
-        let a = st(store.get(reader, snap, h.t.assignments, serving.group))? ?=> |_| Missing(
-            "assignment")
-        if active.scope != scope || active.epoch != binding.attachment_epoch || scope.attachment !=
-            serving.attachment || g.incarnation != binding.group_incarnation || option.is_some(
-            g.retiring) || run_gen(h, serving.group) != Some(serving.serving_generation) ||
-            serving.catalog_incarnation != h.node.incarnation || serving.place != a.place ||
-            serving.assignment_generation != a.generation || a.group_incarnation != g.incarnation ||
-            enrolled(h) != Some(serving.node) || cut.activation.binding != binding ||
-            cut.activation.store_id != cut.decision.store_id {
+        let a = st(store.get(reader, snap, h.t.assignments, serving.group))?
+            ?=> |_| Missing("assignment")
+        if active.scope != scope
+            || active.epoch != binding.attachment_epoch
+            || scope.attachment != serving.attachment
+            || g.incarnation != binding.group_incarnation
+            || option.is_some(g.retiring)
+            || run_gen(h, serving.group) != Some(serving.serving_generation)
+            || serving.catalog_incarnation != h.node.incarnation
+            || serving.place != a.place
+            || serving.assignment_generation != a.generation
+            || a.group_incarnation != g.incarnation
+            || enrolled(h) != Some(serving.node)
+            || cut.activation.binding != binding
+            || cut.activation.store_id != cut.decision.store_id {
             return Error(Denied("archive decision does not belong to the current serving cut"))
         }
     }
-    let signature = archive_catalog_signature(h,
-        operator.archive_catalog_cut_message(cut, challenge))?
+    let signature = archive_catalog_signature(
+        h,
+        operator.archive_catalog_cut_message(cut, challenge),
+    )?
     Ok(ArchiveDecisionAnswer(clone(cut), take signature))
 }
 
@@ -96,8 +128,8 @@ fn archive_catalog_signature(h: Host, message: Bytes) -> Result[Bytes, Refused] 
     let mut public: Bytes = list.with_capacity(32)
     let key = catalog_signing_key(h, mut public)?
     let mut signature: Bytes = list.with_capacity(64)
-    let wrote = secret.sign(key, Ed25519, h.random, message, mut signature) ?=> |_| Missing(
-        "archive Catalog signature")
+    let wrote = secret.sign(key, Ed25519, h.random, message, mut signature)
+        ?=> |_| Missing("archive Catalog signature")
     if wrote != 64u64 {
         return Error(Missing("archive Catalog signature"))
     }
@@ -113,16 +145,27 @@ fn archive_attachment(h: Host, challenge: Bytes) -> Result[operator.Answer, Refu
     }
     let id = store.identity(h.db)
     let commit = operator.ArchiveAttachmentCommit(
-        catalog: operator.CatalogStore(hi: id.hi, lo: id.lo), node: 1u64,
-        catalog_incarnation: h.node.incarnation, scope: take scope)
-    let signature = archive_catalog_signature(h,
-        operator.archive_attachment_message(commit, challenge))?
-    Ok(ArchiveAttachmentAnswer(
-        Some(operator.ArchiveAttachmentProof(attachment: take commit, signature: take signature))))
+        catalog: operator.CatalogStore(hi: id.hi, lo: id.lo),
+        node: 1u64,
+        catalog_incarnation: h.node.incarnation,
+        scope: take scope,
+    )
+    let signature = archive_catalog_signature(
+        h,
+        operator.archive_attachment_message(commit, challenge),
+    )?
+    Ok(ArchiveAttachmentAnswer(Some(operator.ArchiveAttachmentProof(
+        attachment: take commit,
+        signature: take signature,
+    ))))
 }
 
-fn verify_archive_open(h: Host, spec: operator.Registration, group: GroupRow,
-    take selected: store.ArchiveOpen) -> Result[store.ArchiveOpen, operator.Class] waits {
+fn verify_archive_open(
+    h: Host,
+    spec: operator.Registration,
+    group: GroupRow,
+    take selected: store.ArchiveOpen,
+) -> Result[store.ArchiveOpen, operator.Class] waits {
     let Some(inspector) = view h.archive_inspector else {
         return Error(LifecycleUnknownClass)
     }
@@ -137,8 +180,8 @@ fn verify_archive_open(h: Host, spec: operator.Registration, group: GroupRow,
     }
     let scope = committed_archive_scope(h) ?=> |_| ConflictClass
     let reader = store.reader(h.db, 0u64) ?=> |_| StoreClass
-    let authority = store.cell_get(reader, store.snapshot(h.db),
-        h.t.archive_authority) ?=> |_| StoreClass
+    let authority = store.cell_get(reader, store.snapshot(h.db), h.t.archive_authority)
+        ?=> |_| StoreClass
     let Some(active) = authority else {
         return Error(LifecycleUnknownClass)
     }
@@ -148,12 +191,16 @@ fn verify_archive_open(h: Host, spec: operator.Registration, group: GroupRow,
             return Error(ConflictClass)
         }
         let sink = view binding.sink
-        if scope != Some(clone(active.scope)) || binding.fleet != enrollment.seed.fleet_key ||
-            binding.attachment_epoch != active.epoch || sink != operator.archive_sink(coordinates,
-            binding.id) || selected.policy.pitr_days != spec.pitr_days || selected.read !=
-            roles.read || selected.write != roles.write || roles.expire.recipient !=
-            roles.read.recipient || roles.expire.generation == 0u64 || !store.valid_archive_open(
-            selected, group.incarnation, group.store_id) {
+        if scope != Some(clone(active.scope))
+            || binding.fleet != enrollment.seed.fleet_key
+            || binding.attachment_epoch != active.epoch
+            || sink != operator.archive_sink(coordinates, binding.id)
+            || selected.policy.pitr_days != spec.pitr_days
+            || selected.read != roles.read
+            || selected.write != roles.write
+            || roles.expire.recipient != roles.read.recipient
+            || roles.expire.generation == 0u64
+            || !store.valid_archive_open(selected, group.incarnation, group.store_id) {
             return Error(ConflictClass)
         }
         let clock = inspector.clock
@@ -166,19 +213,38 @@ fn verify_archive_open(h: Host, spec: operator.Registration, group: GroupRow,
         let Ok(take credentials) = std.cred.credentials(inspector.credential, At(clock, due)) else {
             return Error(LifecycleDeniedClass)
         }
-        inspect_archive_lifecycle(inspector.network, clock, sink,
-            clone(inspector.scope.expected_owner), take credentials, started, due)?
+        inspect_archive_lifecycle(
+            inspector.network,
+            clock,
+            sink,
+            clone(inspector.scope.expected_owner),
+            take credentials,
+            started,
+            due,
+        )?
     }
     Ok(take selected)
 }
 
-fn inspect_archive_lifecycle(network: Net, clock: Clock, sink: store.ArchiveSink,
-    take owner: String, take credentials: std.cred.Credentials, started: u64, due: u64) -> Result[
-    (), operator.Class] waits {
-    let bucket = s3.Bucket(endpoint: clone(sink.endpoint), aws_region: clone(sink.aws_region),
-        bucket: clone(sink.bucket), prefix: clone(sink.prefix), style: Path)
-    let Ok(take opened) = s3.open_lifecycle_reader(network, clock, take bucket, take credentials,
-        take owner) else {
+fn inspect_archive_lifecycle(
+    network: Net,
+    clock: Clock,
+    sink: store.ArchiveSink,
+    take owner: String,
+    take credentials: std.cred.Credentials,
+    started: u64,
+    due: u64,
+) -> Result[(), operator.Class] waits {
+    let bucket = s3.Bucket(
+        endpoint: clone(sink.endpoint),
+        aws_region: clone(sink.aws_region),
+        bucket: clone(sink.bucket),
+        prefix: clone(sink.prefix),
+        style: Path,
+    )
+    let Ok(
+        take opened,
+    ) = s3.open_lifecycle_reader(network, clock, take bucket, take credentials, take owner) else {
         return Error(LifecycleUnknownClass)
     }
     let mut lifecycle = take opened

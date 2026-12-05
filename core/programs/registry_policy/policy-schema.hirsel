@@ -63,21 +63,36 @@ pub type Upload: cross {
 fn check_upload(u: Upload, mut c: std.data.Check[Upload]) -> () {
     if let Some(frame) = u.frame_bytes {
         if let Some(message) = upload_frame_fault(frame) {
-            std.data.issue(mut c, "registry.upload.frame_bytes", message,
-                std.data.path(u, "frame_bytes"), None)
+            std.data.issue(
+                mut c,
+                "registry.upload.frame_bytes",
+                message,
+                std.data.path(u, "frame_bytes"),
+                None,
+            )
         }
     }
     if let Some(total) = u.total_bytes {
         if let Some(message) = upload_total_fault(total) {
-            std.data.issue(mut c, "registry.upload.total_bytes", message,
-                std.data.path(u, "total_bytes"), None)
+            std.data.issue(
+                mut c,
+                "registry.upload.total_bytes",
+                message,
+                std.data.path(u, "total_bytes"),
+                None,
+            )
         }
     }
     if let Some(frame) = u.frame_bytes {
         if let Some(total) = u.total_bytes {
             if let Some(message) = upload_order_fault(frame, total) {
-                std.data.issue(mut c, "registry.upload.order", message,
-                    std.data.path(u, "frame_bytes"), Some(std.data.path(u, "total_bytes")))
+                std.data.issue(
+                    mut c,
+                    "registry.upload.order",
+                    message,
+                    std.data.path(u, "frame_bytes"),
+                    Some(std.data.path(u, "total_bytes")),
+                )
             }
         }
     }

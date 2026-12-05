@@ -15,25 +15,34 @@ pub fn law_single_main_manifest(populated: bool) -> Bytes {
     list.put_word_le(mut raw, meta)
     list.put_word_le(mut raw, 1024u32)
     list.put_word_le(mut raw, transaction)
-    list.put_word_le(mut raw, if populated {
-        3u64
-    } else {
-        1u64
-    })
+    list.put_word_le(
+        mut raw,
+        if populated {
+            3u64
+        } else {
+            1u64
+        },
+    )
     list.put_word_le(mut raw, 1u32)
     list.put_word_le(mut raw, 1u32)
-    list.put_word_le(mut raw, if populated {
-        3u64
-    } else {
-        1u64
-    })
+    list.put_word_le(
+        mut raw,
+        if populated {
+            3u64
+        } else {
+            1u64
+        },
+    )
     list.put_word_le(mut raw, 1u64)
     list.put_word_le(mut raw, 1u64)
-    list.put_word_le(mut raw, if populated {
-        78u64
-    } else {
-        0u64
-    })
+    list.put_word_le(
+        mut raw,
+        if populated {
+            78u64
+        } else {
+            0u64
+        },
+    )
     // account_tiered, lineage, deferred_frees, deferred_next, binding_id, sweep.
     list.fill(mut raw, 8 + 2 * 36 + 2 * 8 + 3 * 8, 0u8)
     if populated {

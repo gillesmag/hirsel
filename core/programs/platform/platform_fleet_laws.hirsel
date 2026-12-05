@@ -11,16 +11,22 @@
 @test
 fn node_incarnation(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 2u64)
-    expect(host_incarnation(r.h) == 1u64 && enrolled(r.h) == None,
-        "node: a new catalog is not unenrolled at incarnation 1")
+    expect(
+        host_incarnation(r.h) == 1u64 && enrolled(r.h) == None,
+        "node: a new catalog is not unenrolled at incarnation 1",
+    )
     must(enroll(mut r.h, 7u64, join_seed()), "enroll")
     let r2 = restart(take r, 2u64)
     expect(host_incarnation(r2.h) == 2u64, "node: a restart did not raise the incarnation to 2")
-    expect(enrolled(r2.h) == Some(7u64) && pinned_seed(r2.h) == Some(join_seed()),
-        "node: the enrollment did not outlive a restart")
+    expect(
+        enrolled(r2.h) == Some(7u64) && pinned_seed(r2.h) == Some(join_seed()),
+        "node: the enrollment did not outlive a restart",
+    )
     let mut r3 = restart(take r2, 2u64)
-    expect(host_incarnation(r3.h) == 3u64,
-        "node: a second restart did not raise the incarnation to 3")
+    expect(
+        host_incarnation(r3.h) == 3u64,
+        "node: a second restart did not raise the incarnation to 3",
+    )
     let other = match enroll(mut r3.h, 8u64, join_seed()) {
         Error(Denied(_)) => true,
         _ => false
@@ -48,9 +54,16 @@ fn moved_join_seed() -> operator.Seed {
 }
 
 fn join_seed_under(key: Bytes, prefix: String) -> operator.Seed {
-    operator.Seed(controller: b"\x01", fleet_key: clone(key), bucket: Some(
-        operator.BucketCoordinates(endpoint: "https://s3.example", aws_region: "auto",
-        name: "places", prefix: clone(prefix))))
+    operator.Seed(
+        controller: b"\x01",
+        fleet_key: clone(key),
+        bucket: Some(operator.BucketCoordinates(
+            endpoint: "https://s3.example",
+            aws_region: "auto",
+            name: "places",
+            prefix: clone(prefix),
+        )),
+    )
 }
 
 // CERT-9 `certs_host_start`: a host whose launcher holds an edge KEK holds the group
@@ -60,14 +73,34 @@ fn join_seed_under(key: Bytes, prefix: String) -> operator.Seed {
 // order their certificates, and one that starts a Place that can only end `KekMissing`.
 @test
 fn certs_host_start(c: Clock, rnd: Random) -> Result[(), ()] waits {
-    let keyed = Settings(max_places: Some(2u64), idle_ms: Some(1000u64), operator: None,
-        evolve: None, restart: None, gc: None, places: None, edge_keks: Some(1u64), fleet: None)
+    let keyed = Settings(
+        max_places: Some(2u64),
+        idle_ms: Some(1000u64),
+        operator: None,
+        evolve: None,
+        restart: None,
+        gc: None,
+        places: None,
+        edge_keks: Some(1u64),
+        fleet: None,
+    )
     let bare = rig(c, rnd, 2u64)
-    expect(launches(bare, "certs@1") == 0u64 && option.is_none(wake_row(bare.h, "certs@1")),
-        "certs: a host with no edge KEK holds or starts certs@1")
-    let r = rig_on(result.unwrap(
-        store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64, store.default_settings()))),
-        rnd, launcher.fake(), keyed, Now(wall_ms: T0, mono_ns: SECOND_NS))
+    expect(
+        launches(bare, "certs@1") == 0u64 && option.is_none(wake_row(bare.h, "certs@1")),
+        "certs: a host with no edge KEK holds or starts certs@1",
+    )
+    let r = rig_on(
+        result
+            .unwrap(store.memory(
+            c,
+            rnd,
+            store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+        )),
+        rnd,
+        launcher.fake(),
+        keyed,
+        Now(wall_ms: T0, mono_ns: SECOND_NS),
+    )
     expect(launches(r, "certs@1") == 1u64, "certs: the first open did not start certs@1 once")
     let mut built_in = false
     for l in r.sent {
@@ -82,8 +115,10 @@ fn certs_host_start(c: Clock, rnd: Random) -> Result[(), ()] waits {
         Ok(Some(g)) => g.incarnation == incarnation,
         _ => false,
     }
-    expect(kept && launches(again, "certs@1") == 0u64,
-        "certs: a restart made certs@1 a second group or started its running child again")
+    expect(
+        kept && launches(again, "certs@1") == 0u64,
+        "certs: a restart made certs@1 a second group or started its running child again",
+    )
     Ok(())
 }
 
@@ -171,17 +206,23 @@ fn assignment_wake(c: Clock, rnd: Random) -> Result[(), ()] waits {
         Error(Denied(_)) => true,
         _ => false
     }
-    expect(unpinned && launches(r, "a") == before,
-        "assignment: a host with no pinned fleet key accepted an assignment")
+    expect(
+        unpinned && launches(r, "a") == before,
+        "assignment: a host with no pinned fleet key accepted an assignment",
+    )
     must(enroll(mut r.h, 7u64, join_seed()), "enroll")
-    let forged = match assign(mut r.h,
+    let forged = match assign(
+        mut r.h,
         Assignment(group: "a", place: 1u64, node: 7u64, incarnation: 1u64, generation: 2u64),
-        signed_a_7_1_1()) {
+        signed_a_7_1_1(),
+    ) {
         Error(Denied(_)) => true,
         _ => false
     }
-    expect(forged && launches(r, "a") == before,
-        "assignment: a signature over another generation was accepted")
+    expect(
+        forged && launches(r, "a") == before,
+        "assignment: a signature over another generation was accepted",
+    )
     let foreign = match assign(mut r.h, first, foreign_a_7_1_1()) {
         Error(Denied(_)) => true,
         _ => false
@@ -190,62 +231,88 @@ fn assignment_wake(c: Clock, rnd: Random) -> Result[(), ()] waits {
         Error(Denied(_)) => true,
         _ => false
     }
-    expect(foreign && repinned && launches(r, "a") == before,
-        "assignment: another fleet's key signed for this host, or replaced its pinned key")
+    expect(
+        foreign && repinned && launches(r, "a") == before,
+        "assignment: another fleet's key signed for this host, or replaced its pinned key",
+    )
     let unplaced = match assign(mut r.h, first, unplaced_a_7_1_1()) {
         Error(Denied(_)) => true,
         _ => false
     }
-    expect(unplaced && launches(r, "a") == before,
-        "assignment: a signature over the layout without its Place was accepted")
-    let other = match assign(mut r.h,
+    expect(
+        unplaced && launches(r, "a") == before,
+        "assignment: a signature over the layout without its Place was accepted",
+    )
+    let other = match assign(
+        mut r.h,
         Assignment(group: "a", place: 1u64, node: 8u64, incarnation: 1u64, generation: 1u64),
-        signed_a_8_1_1()) {
+        signed_a_8_1_1(),
+    ) {
         Error(Denied(_)) => true,
         _ => false
     }
-    expect(other && launches(r, "a") == before,
-        "assignment: an assignment to node 8 woke node 7's group")
+    expect(
+        other && launches(r, "a") == before,
+        "assignment: an assignment to node 8 woke node 7's group",
+    )
     let reqs = must(assign(mut r.h, first, signed_a_7_1_1()), "assign")
     pump(mut r, take reqs)
-    expect(launches(r, "a") == before + 1u64,
-        "assignment: a signed assignment did not wake its group")
+    expect(
+        launches(r, "a") == before + 1u64,
+        "assignment: a signed assignment did not wake its group",
+    )
     let again = must(assign(mut r.h, first, signed_a_7_1_1()), "assign again")
     pump(mut r, take again)
-    expect(launches(r, "a") == before + 1u64,
-        "assignment: a replay of the same generation woke the group again")
-    let moved_place = match assigned(assign(mut r.h,
+    expect(
+        launches(r, "a") == before + 1u64,
+        "assignment: a replay of the same generation woke the group again",
+    )
+    let moved_place = match assigned(assign(
+        mut r.h,
         Assignment(group: "a", place: 2u64, node: 7u64, incarnation: 1u64, generation: 2u64),
-        signed_a_place2_7_1_2())) {
+        signed_a_place2_7_1_2(),
+    )) {
         Place(recorded) => recorded == 1u64,
         _ => false
     }
     expect(moved_place, "assignment: a second Place for a group was not Place(1)")
     let b_before = launches(r, "b")
-    let shared = match assigned(assign(mut r.h,
+    let shared = match assigned(assign(
+        mut r.h,
         Assignment(group: "b", place: 1u64, node: 7u64, incarnation: 1u64, generation: 1u64),
-        signed_b_7_1_1())) {
+        signed_b_7_1_1(),
+    )) {
         Place(recorded) => recorded == 1u64,
         _ => false
     }
-    expect(shared && launches(r, "b") == b_before,
-        "assignment: a second group for a Place was not Place(1)")
+    expect(
+        shared && launches(r, "b") == b_before,
+        "assignment: a second group for a Place was not Place(1)",
+    )
     let NodeAnswer(ledger) = observe_answer(mut r, NodeAsk) else {
         fail("assignment: no ledger")
     }
-    expect(list.len(ledger.assignments) == 1u64 && ledger.assignments[0u64].group == "a" &&
-        ledger.assignments[0u64].place == 1u64 && ledger.assignments[0u64].generation == 1u64,
-        "assignment: a Place refusal moved the generation floor or recorded another Place")
+    expect(
+        list.len(ledger.assignments) == 1u64
+            && ledger.assignments[0u64].group == "a"
+            && ledger.assignments[0u64].place == 1u64
+            && ledger.assignments[0u64].generation == 1u64,
+        "assignment: a Place refusal moved the generation floor or recorded another Place",
+    )
     let mut r2 = restart(take r, 4u64)
     let stale_boot = match assigned(assign(mut r2.h, first, signed_a_7_1_1())) {
         WrongIncarnation(n) => n == 2u64,
         _ => false
     }
-    expect(stale_boot,
-        "assignment: a restarted host accepted an assignment signed for its previous incarnation")
-    let below = match assigned(assign(mut r2.h,
+    expect(
+        stale_boot,
+        "assignment: a restarted host accepted an assignment signed for its previous incarnation",
+    )
+    let below = match assigned(assign(
+        mut r2.h,
         Assignment(group: "a", place: 1u64, node: 7u64, incarnation: 2u64, generation: 0u64),
-        signed_a_7_2_0())) {
+        signed_a_7_2_0(),
+    )) {
         Stale(n) => n == 1u64,
         _ => false
     }
@@ -282,9 +349,17 @@ fn permit_claim() -> Bytes {
     }
     let codec: std.codec.Codec[store.ClaimAuth] = std.codec.of()
     let mut raw: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, mut raw, store.ClaimAuth(
-        expect: Some(store.Claim(epoch: 1u64, holder: take holder)), expect_progress: None,
-        attempt: take attempt, class: Permit)))
+    result
+        .unwrap(std.codec.encode(
+        codec,
+        mut raw,
+        store.ClaimAuth(
+            expect: Some(store.Claim(epoch: 1u64, holder: take holder)),
+            expect_progress: None,
+            attempt: take attempt,
+            class: Permit,
+        ),
+    ))
     raw
 }
 
@@ -294,13 +369,22 @@ fn permit_claim() -> Bytes {
 fn move_onto_dirty_group(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut config = settings(Some(4u64), Some(1000u64))
     config.fleet = Some(FleetSettings(listen: None, bucket_credential: Some("file")))
-    let db = result.unwrap(
-        store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
+    let db = result
+        .unwrap(store.memory(
+        c,
+        rnd,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+    ))
     let mut r = rig_on(take db, rnd, launcher.fake(), config, Now(wall_ms: T0, mono_ns: SECOND_NS))
     must(enroll(mut r.h, 7u64, join_seed()), "enroll")
     add(mut r, "a", "t")
-    let genesis = Assignment(group: "a", place: 1u64, node: 7u64, incarnation: 1u64,
-        generation: 1u64)
+    let genesis = Assignment(
+        group: "a",
+        place: 1u64,
+        node: 7u64,
+        incarnation: 1u64,
+        generation: 1u64,
+    )
     let started = must(assign(mut r.h, genesis, signed_a_7_1_1()), "genesis")
     pump(mut r, take started)
     expect(is_dirty(r, "a", 1u64), "move: the genesis order did not leave a Dirty(1)")
@@ -315,10 +399,16 @@ fn move_onto_dirty_group(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let NodeAnswer(held) = observe_answer(mut r, NodeAsk) else {
         fail("move: no ledger")
     }
-    expect(busy && list.len(held.assignments) == 1u64 && held.assignments[0].group == "a" &&
-        held.assignments[0].place == 1u64 && held.assignments[0].generation == 1u64 && launches(r,
-        "a") == before && is_dirty(r, "a", 1u64),
-        "move: a move onto a Dirty group was not Busy or changed its assignment or wake")
+    expect(
+        busy
+            && list.len(held.assignments) == 1u64
+            && held.assignments[0].group == "a"
+            && held.assignments[0].place == 1u64
+            && held.assignments[0].generation == 1u64
+            && launches(r, "a") == before
+            && is_dirty(r, "a", 1u64),
+        "move: a move onto a Dirty group was not Busy or changed its assignment or wake",
+    )
     idle_stop(mut r, "a", None)
     expect(is_clean(r, "a"), "move: the group did not stop Clean")
     let reqs = must(assign_move(mut r.h, moved, claim, sig), "move after Clean")
@@ -331,13 +421,19 @@ fn move_onto_dirty_group(c: Clock, rnd: Random) -> Result[(), ()] waits {
             }
         }
     }
-    expect(launches(r, "a") == before + 1u64 && envelope == Some(claim),
-        "move: the retry after Clean did not launch the group under the move's Permit")
+    expect(
+        launches(r, "a") == before + 1u64 && envelope == Some(claim),
+        "move: the retry after Clean did not launch the group under the move's Permit",
+    )
     let NodeAnswer(ledger) = observe_answer(mut r, NodeAsk) else {
         fail("move: no ledger after the move")
     }
-    expect(list.len(ledger.assignments) == 1u64 && ledger.assignments[0u64].group == "a" &&
-        ledger.assignments[0u64].generation == 2u64, "move: the ledger does not hold the move")
+    expect(
+        list.len(ledger.assignments) == 1u64
+            && ledger.assignments[0u64].group == "a"
+            && ledger.assignments[0u64].generation == 2u64,
+        "move: the ledger does not hold the move",
+    )
     Ok(())
 }
 
@@ -392,12 +488,21 @@ fn reservation_slot(g: u64, c: u64) -> Reservation {
 fn reservation_generations(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 3u64)
     must(enroll(mut r.h, 7u64, join_seed()), "enroll")
-    let wide = Reservation(group: "n", node: 7u64, incarnation: 1u64, generation: 1u64,
-        capacity: 2u64)
-    expect(option.is_none(reserved(reserve(mut r.h, reservation_slot(1u64, 2u64),
-        reserve_m_1_2()))), "reservation: m gen 1 refused")
-    expect(option.is_none(reserved(reserve(mut r.h, reservation_slot(2u64, 2u64),
-        reserve_m_2_2()))), "reservation: m gen 2 refused: its gen 1 slots were counted twice")
+    let wide = Reservation(
+        group: "n",
+        node: 7u64,
+        incarnation: 1u64,
+        generation: 1u64,
+        capacity: 2u64,
+    )
+    expect(
+        option.is_none(reserved(reserve(mut r.h, reservation_slot(1u64, 2u64), reserve_m_1_2()))),
+        "reservation: m gen 1 refused",
+    )
+    expect(
+        option.is_none(reserved(reserve(mut r.h, reservation_slot(2u64, 2u64), reserve_m_2_2()))),
+        "reservation: m gen 2 refused: its gen 1 slots were counted twice",
+    )
     let full = match reserved(reserve(mut r.h, wide, reserve_n_1_2())) {
         Some(Full(Count(k))) => k == 3u64,
         _ => false
@@ -411,15 +516,27 @@ fn reservation_generations(c: Clock, rnd: Random) -> Result[(), ()] waits {
     // m's assignment consumes its reservation: m takes 1 slot, 2 are free.
     add(mut r, "m", "t")
     add(mut r, "a", "t")
-    let reqs = must(assign(mut r.h,
-        Assignment(group: "m", place: 3u64, node: 7u64, incarnation: 1u64, generation: 2u64),
-        assign_m_2()), "assign m")
+    let reqs = must(
+        assign(
+            mut r.h,
+            Assignment(group: "m", place: 3u64, node: 7u64, incarnation: 1u64, generation: 2u64),
+            assign_m_2(),
+        ),
+        "assign m",
+    )
     pump(mut r, take reqs)
     op_wake(mut r, "a")
-    let n1 = Reservation(group: "n", node: 7u64, incarnation: 1u64, generation: 1u64,
-        capacity: 1u64)
-    expect(option.is_none(reserved(reserve(mut r.h, n1, reserve_n_1_1()))),
-        "reservation: m's assignment did not release its reservation")
+    let n1 = Reservation(
+        group: "n",
+        node: 7u64,
+        incarnation: 1u64,
+        generation: 1u64,
+        capacity: 1u64,
+    )
+    expect(
+        option.is_none(reserved(reserve(mut r.h, n1, reserve_n_1_1()))),
+        "reservation: m's assignment did not release its reservation",
+    )
     // Two live places and n's slot fill the host: an ordinary wake is refused.
     add(mut r, "b", "t")
     let held = match woken(wake(mut r.h, "b", r.now)) {
@@ -429,8 +546,10 @@ fn reservation_generations(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(held, "reservation: a wake took a slot n holds")
     // A restart ends incarnation 1 and every reservation it made.
     let mut r2 = restart(take r, 3u64)
-    expect(option.is_none(woken(wake(mut r2.h, "b", r2.now))),
-        "reservation: a reservation outlived its incarnation")
+    expect(
+        option.is_none(woken(wake(mut r2.h, "b", r2.now))),
+        "reservation: a reservation outlived its incarnation",
+    )
     Ok(())
 }
 
@@ -439,71 +558,133 @@ fn reservation_generations(c: Clock, rnd: Random) -> Result[(), ()] waits {
 @test
 fn node_ledger_answer(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut config = settings(Some(3u64), Some(1000u64))
-    config.fleet = Some(
-        FleetSettings(listen: None, bucket_credential: Some("Fleet seat Cred sealed:bucket kdf")))
-    let mut r = rig_on(result.unwrap(
-        store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64,
-        store.default_settings()))), rnd, launcher.fake(), config,
-        Now(wall_ms: T0, mono_ns: SECOND_NS))
+    config
+        .fleet = Some(FleetSettings(
+        listen: None,
+        bucket_credential: Some("Fleet seat Cred sealed:bucket kdf"),
+    ))
+    let mut r = rig_on(
+        result
+            .unwrap(store.memory(
+            c,
+            rnd,
+            store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+        )),
+        rnd,
+        launcher.fake(),
+        config,
+        Now(wall_ms: T0, mono_ns: SECOND_NS),
+    )
     let NodeAnswer(fresh) = observe_answer(mut r, NodeAsk) else {
         fail("node: no ledger from a new host")
     }
-    expect(fresh.enrolled == None && fresh.incarnation == 1u64 && fresh.max_places == 3u64 &&
-        fresh.places == 0u64 && fresh.reserved == 0u64 && list.len(fresh.reservations) == 0u64 &&
-        list.len(fresh.assignments) == 0u64, "node: a new host does not read empty")
+    expect(
+        fresh.enrolled == None
+            && fresh.incarnation == 1u64
+            && fresh.max_places == 3u64
+            && fresh.places == 0u64
+            && fresh.reserved == 0u64
+            && list.len(fresh.reservations) == 0u64
+            && list.len(fresh.assignments) == 0u64,
+        "node: a new host does not read empty",
+    )
     let mut pin: Bytes = list.new()
     list.fill(mut pin, 32, 1u8)
     let CatalogAttestationAnswer(catalog) = observe_answer(mut r, CatalogAttestationAsk) else {
         fail("catalog attestation key missing")
     }
-    let sig = fleet_signed_by_key(rnd,
-        operator.enrollment_message(7, pin, operator.seed_digest(join_seed()), catalog))
-    let ErrorAnswer(DeniedClass, _) = observe_answer(mut r,
-        EnrollAsk(8, join_seed(), clone(pin), clone(sig))) else {
+    let sig = fleet_signed_by_key(
+        rnd,
+        operator.enrollment_message(7, pin, operator.seed_digest(join_seed()), catalog),
+    )
+    let ErrorAnswer(
+        DeniedClass,
+        _,
+    ) = observe_answer(mut r, EnrollAsk(8, join_seed(), clone(pin), clone(sig))) else {
         fail("catalog accepted an ID the controller did not sign")
     }
-    let NodeAnswer(named) = observe_answer(mut r,
-        EnrollAsk(7u64, join_seed(), clone(pin), clone(sig))) else {
+    let NodeAnswer(
+        named,
+    ) = observe_answer(mut r, EnrollAsk(7u64, join_seed(), clone(pin), clone(sig))) else {
         fail("node: enrollment refused")
     }
     expect(named.enrolled == Some(7u64), "node: the enrollment answer names no node")
-    let other = match observe_answer(mut r, EnrollAsk(8u64, join_seed(), clone(pin),
-        fleet_signed_by_key(rnd,
-        operator.enrollment_message(8, pin, operator.seed_digest(join_seed()), catalog)))) {
+    let other = match observe_answer(
+        mut r,
+        EnrollAsk(
+            8u64,
+            join_seed(),
+            clone(pin),
+            fleet_signed_by_key(
+                rnd,
+                operator.enrollment_message(8, pin, operator.seed_digest(join_seed()), catalog),
+            ),
+        ),
+    ) {
         ErrorAnswer(DeniedClass, _) => true,
         _ => false
     }
     expect(other, "node: an enrolled host took a second NodeId")
-    expect(option.is_none(reserved(reserve(mut r.h, reservation_slot(1u64, 2u64),
-        reserve_m_1_2()))), "node: m gen 1 refused")
+    expect(
+        option.is_none(reserved(reserve(mut r.h, reservation_slot(1u64, 2u64), reserve_m_1_2()))),
+        "node: m gen 1 refused",
+    )
     add(mut r, "m", "t")
-    let reqs = must(assign(mut r.h,
-        Assignment(group: "m", place: 3u64, node: 7u64, incarnation: 1u64, generation: 2u64),
-        assign_m_2()), "assign m")
+    let reqs = must(
+        assign(
+            mut r.h,
+            Assignment(group: "m", place: 3u64, node: 7u64, incarnation: 1u64, generation: 2u64),
+            assign_m_2(),
+        ),
+        "assign m",
+    )
     pump(mut r, take reqs)
-    let n1 = Reservation(group: "n", node: 7u64, incarnation: 1u64, generation: 1u64,
-        capacity: 1u64)
+    let n1 = Reservation(
+        group: "n",
+        node: 7u64,
+        incarnation: 1u64,
+        generation: 1u64,
+        capacity: 1u64,
+    )
     expect(option.is_none(reserved(reserve(mut r.h, n1, reserve_n_1_1()))), "node: n gen 1 refused")
     let NodeAnswer(ledger) = observe_answer(mut r, NodeAsk) else {
         fail("node: no ledger")
     }
-    expect(ledger.enrolled == Some(7u64) && ledger.incarnation == 1u64 && ledger.places == 1u64 &&
-        ledger.reserved == 1u64, "node: the ledger miscounts places or reserved slots")
-    expect(list.len(ledger.reservations) == 1u64 && ledger.reservations[0u64].group == "n" &&
-        ledger.reservations[0u64].generation == 1u64 && ledger.reservations[0u64].capacity == 1u64,
-        "node: the ledger does not list n's reservation alone")
-    expect(list.len(ledger.assignments) == 1u64 && ledger.assignments[0u64].group == "m" &&
-        ledger.assignments[0u64].place == 3u64 && ledger.assignments[0u64].incarnation == 1u64 &&
-        ledger.assignments[0u64].generation == 2u64,
-        "node: the ledger does not list m's assignment")
+    expect(
+        ledger.enrolled == Some(7u64)
+            && ledger.incarnation == 1u64
+            && ledger.places == 1u64
+            && ledger.reserved == 1u64,
+        "node: the ledger miscounts places or reserved slots",
+    )
+    expect(
+        list.len(ledger.reservations) == 1u64
+            && ledger.reservations[0u64].group == "n"
+            && ledger.reservations[0u64].generation == 1u64
+            && ledger.reservations[0u64].capacity == 1u64,
+        "node: the ledger does not list n's reservation alone",
+    )
+    expect(
+        list.len(ledger.assignments) == 1u64
+            && ledger.assignments[0u64].group == "m"
+            && ledger.assignments[0u64].place == 3u64
+            && ledger.assignments[0u64].incarnation == 1u64
+            && ledger.assignments[0u64].generation == 2u64,
+        "node: the ledger does not list m's assignment",
+    )
     let mut r2 = restart_with(take r, config)
     let NodeAnswer(reopened) = observe_answer(mut r2, NodeAsk) else {
         fail("node: no ledger after a restart")
     }
-    expect(reopened.enrolled == Some(7u64) && reopened.incarnation == 2u64 && reopened.reserved ==
-        0u64 && list.len(reopened.reservations) == 0u64 && list.len(reopened.assignments) == 1u64 &&
-        reopened.assignments[0u64].incarnation == 1u64,
-        "node: a restart kept a reservation or lost the assignment's incarnation")
+    expect(
+        reopened.enrolled == Some(7u64)
+            && reopened.incarnation == 2u64
+            && reopened.reserved == 0u64
+            && list.len(reopened.reservations) == 0u64
+            && list.len(reopened.assignments) == 1u64
+            && reopened.assignments[0u64].incarnation == 1u64,
+        "node: a restart kept a reservation or lost the assignment's incarnation",
+    )
     Ok(())
 }
 
@@ -519,8 +700,9 @@ const LAW_TOKEN: String = "evaGxfADs6pSRb2LAv9IZf17Dt3juxGJ-PCt92wr-oA"
 const LAW_AUTHORIZATION: String =
     "evaGxfADs6pSRb2LAv9IZf17Dt3juxGJ-PCt92wr-oA.NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs"
 
-fn run_law_port80(take job: (Listener, runner.FrontDirectory, runner.EdgeLimits, Clock,
-    Tasks)) waits {
+fn run_law_port80(
+    take job: (Listener, runner.FrontDirectory, runner.EdgeLimits, Clock, Tasks),
+) waits {
     let (take listener, take directory, limits, clock, tasks) = take job
     runner.serve_edge_http(take listener, directory, limits, None, clock, tasks)
 }
@@ -540,8 +722,12 @@ fn law_port80(n: Net, c: Clock, at: Addr, target: String) -> Bytes waits {
     let empty: Bytes = list.new()
     let mut sent = 0u64
     while sent < list.len(request) {
-        match host.send_pair(mut output, list.slice(request, sent, list.len(request)), empty,
-            until) {
+        match host.send_pair(
+            mut output,
+            list.slice(request, sent, list.len(request)),
+            empty,
+            until,
+        ) {
             Ok(k) if k > 0u64 => {
                 sent += k
             },
@@ -589,8 +775,14 @@ fn challenge_any_host(n: Net, c: Clock, tasks: Tasks) -> Result[(), u64] waits {
         let Some(http_bytes) = runner.edge_http_task_bytes(limits) else {
             return Error(3)
         }
-        let Ok(take answering) = task.try_spawn(tasks, bytes http_bytes, (take listener,
-            runner.share_directory(directory), limits, c, tasks), run_law_port80) else {
+        let Ok(
+            take answering,
+        ) = task.try_spawn(
+            tasks,
+            bytes http_bytes,
+            (take listener, runner.share_directory(directory), limits, c, tasks),
+            run_law_port80,
+        ) else {
             return Error(3)
         }
         list.push(mut directories, take directory)
@@ -606,20 +798,24 @@ fn challenge_any_host(n: Net, c: Clock, tasks: Tasks) -> Result[(), u64] waits {
         }
     }
     for directory in directories {
-        runner.register_challenge(directory, clone(string.as_bytes(LAW_TOKEN)),
-            clone(string.as_bytes(LAW_AUTHORIZATION)))
+        runner.register_challenge(
+            directory,
+            clone(string.as_bytes(LAW_TOKEN)),
+            clone(string.as_bytes(LAW_AUTHORIZATION)),
+        )
     }
     let mut body: Bytes = clone(b"\r\n\r\n")
     list.append(mut body, string.as_bytes(LAW_AUTHORIZATION))
     for at in addresses {
         let reply = law_port80(n, c, at, challenge)
-        if !law_status(reply, b"200") || list.len(reply) < list.len(body) || list.slice(reply,
-            list.len(reply) - list.len(body), list.len(reply)) != body {
+        if !law_status(reply, b"200")
+            || list.len(reply) < list.len(body)
+            || list.slice(reply, list.len(reply) - list.len(body), list.len(reply)) != body {
             return Error(11)
         }
         let moved = law_port80(n, c, at, "/x?y=1")
-        if !law_status(moved, b"308") || !law_has(moved,
-            b"\r\nLocation: https://edge.test/x?y=1\r\n") {
+        if !law_status(moved, b"308")
+            || !law_has(moved, b"\r\nLocation: https://edge.test/x?y=1\r\n") {
             return Error(12)
         }
     }
@@ -641,8 +837,12 @@ fn fleet_genesis_floor_survives_group_creation(c: Clock, rnd: Random) -> Result[
     let now = Now(wall_ms: T0, mono_ns: SECOND_NS)
     let mut config = settings(Some(4u64), Some(1000u64))
     config.fleet = Some(FleetSettings(listen: None, bucket_credential: Some("file")))
-    let db = result.unwrap(
-        store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
+    let db = result
+        .unwrap(store.memory(
+        c,
+        rnd,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+    ))
     let (take opened, _) = must(open(take db, rnd, config), "open")
     let mut h = take opened
     let mut setup: List[launcher.Request] = list.new()
@@ -662,9 +862,20 @@ fn fleet_genesis_floor_survives_group_creation(c: Clock, rnd: Random) -> Result[
     list.put_word_le(mut frame, 64u32)
     list.append(mut frame, sig)
     let _ = link_asked(mut h, 30u64, frame, now)
-    let group = NewGroup(name: "a", tenant: "t", workdir: "a", author: Trusted,
-        listen: "127.0.0.1:0", fronts: [], store: string.new(), memory: None, assembly: image(),
-        activation: 1u64, args: list.new(), record: None)
+    let group = NewGroup(
+        name: "a",
+        tenant: "t",
+        workdir: "a",
+        author: Trusted,
+        listen: "127.0.0.1:0",
+        fronts: [],
+        store: string.new(),
+        memory: None,
+        assembly: image(),
+        activation: 1u64,
+        args: list.new(),
+        record: None,
+    )
     let _ = must(add_group(mut h, group), "register")
     let ask: operator.Ask = AssignAsk("a", 1u64, 7u64, 1u64, 1u64, signed_a_7_1_1())
     let requests = link_asked(mut h, 31u64, operator.ask_bytes(ask), now)
@@ -681,16 +892,22 @@ fn fleet_genesis_floor_survives_group_creation(c: Clock, rnd: Random) -> Result[
             }
         }
     }
-    expect(stale && must(group_place(h, "a"), "read assignment") == None,
-        "the catalog did not refuse the signed genesis assignment at the Place floor")
+    expect(
+        stale && must(group_place(h, "a"), "read assignment") == None,
+        "the catalog did not refuse the signed genesis assignment at the Place floor",
+    )
     Ok(())
 }
 
 @test
 fn catalog_attestation_survives_restart(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let conf = settings(Some(2u64), Some(1000u64))
-    let db = result.unwrap(
-        store.memory(c, rnd, store.writer_opening(Memory, 16777216u64, store.default_settings())))
+    let db = result
+        .unwrap(store.memory(
+        c,
+        rnd,
+        store.writer_opening(Memory, 16777216u64, store.default_settings()),
+    ))
     let (take host1, _) = must(open(take db, rnd, conf), "open")
     let first = must(catalog_public_key(host1), "catalog key")
     let (take host2, _) = must(open(close(take host1), rnd, conf), "reopen")
@@ -701,12 +918,19 @@ fn catalog_attestation_survives_restart(c: Clock, rnd: Random) -> Result[(), ()]
     let mut sig: Bytes = list.with_capacity(64)
     let message = b"catalog law"
     let _ = result.unwrap(secret.sign(key, Ed25519, rnd, message, mut sig))
-    expect(ed25519.verify(first, message, sig),
-        "reopened catalog cannot attest under its enrolled key")
-    let desk = result.unwrap(
-        store.desk_session(result.unwrap(store.reader(host2.db, 0u64)), store.snapshot(host2.db)))
-    let reply = store.desk_answer(desk, Get(source: "platform.attestation", keys: [
-        b"\x00\x00\x00\x00\x00\x00\x00\x00"]))
+    expect(
+        ed25519.verify(first, message, sig),
+        "reopened catalog cannot attest under its enrolled key",
+    )
+    let desk = result
+        .unwrap(store.desk_session(
+        result.unwrap(store.reader(host2.db, 0u64)),
+        store.snapshot(host2.db),
+    ))
+    let reply = store.desk_answer(
+        desk,
+        Get(source: "platform.attestation", keys: [b"\x00\x00\x00\x00\x00\x00\x00\x00"]),
+    )
     let Refused(Reserved(_)) = reply else {
         fail("Store desk exposed the catalog attestation table")
     }
@@ -718,8 +942,12 @@ fn catalog_fences_only_unlaunched_genesis(c: Clock, rnd: Random) -> Result[(), (
     let now = Now(wall_ms: T0, mono_ns: SECOND_NS)
     let mut config = settings(Some(4u64), Some(1000u64))
     config.fleet = Some(FleetSettings(listen: None, bucket_credential: Some("file")))
-    let db = result.unwrap(
-        store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
+    let db = result
+        .unwrap(store.memory(
+        c,
+        rnd,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+    ))
     let (take opened, _) = must(open(take db, rnd, config), "open")
     let mut h = take opened
     let mut setup: List[launcher.Request] = list.new()
@@ -727,9 +955,20 @@ fn catalog_fences_only_unlaunched_genesis(c: Clock, rnd: Random) -> Result[(), (
     let _ = turned(mut h, take setup)
     must(enroll(mut h, 7u64, join_seed()), "enroll")
     let public = must(catalog_public_key(h), "attestation")
-    let group = NewGroup(name: "a", tenant: "t", workdir: "a", author: Trusted,
-        listen: "127.0.0.1:0", fronts: [], store: string.new(), memory: None, assembly: image(),
-        activation: 1u64, args: list.new(), record: None)
+    let group = NewGroup(
+        name: "a",
+        tenant: "t",
+        workdir: "a",
+        author: Trusted,
+        listen: "127.0.0.1:0",
+        fronts: [],
+        store: string.new(),
+        memory: None,
+        assembly: image(),
+        activation: 1u64,
+        args: list.new(),
+        record: None,
+    )
     let _ = must(add_group(mut h, group), "register")
     let genesis = Assignment(group: "a", place: 1, node: 7, incarnation: 1, generation: 1)
     let launch = must(assign(mut h, genesis, signed_a_7_1_1()), "genesis")
@@ -759,8 +998,10 @@ fn catalog_fences_only_unlaunched_genesis(c: Clock, rnd: Random) -> Result[(), (
         if place == 1u64 {
             expect(was_denied && !allowed, "restarted catalog certified a launched genesis")
         } else {
-            expect(allowed && !was_denied,
-                "catalog with an unlaunched genesis did not attest its fence")
+            expect(
+                allowed && !was_denied,
+                "catalog with an unlaunched genesis did not attest its fence",
+            )
         }
     }
     Ok(())
@@ -771,22 +1012,45 @@ fn catalog_remove_requires_launcher_completion(c: Clock, rnd: Random) -> Result[
     let now = Now(wall_ms: T0, mono_ns: SECOND_NS)
     let mut config = settings(Some(4u64), Some(1000u64))
     config.fleet = Some(FleetSettings(listen: None, bucket_credential: Some("file")))
-    let db = result.unwrap(
-        store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
+    let db = result
+        .unwrap(store.memory(
+        c,
+        rnd,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+    ))
     let (take opened, _) = must(open(take db, rnd, config), "open")
     let mut h = take opened
     let mut setup: List[launcher.Request] = list.new()
     reconcile(mut h, list.new(), list.new(), list.new(), now, mut setup)
     let _ = turned(mut h, take setup)
     must(enroll(mut h, 7u64, join_seed()), "enroll")
-    let grp = NewGroup(name: "a", tenant: "t", workdir: "a", author: Trusted, listen: "127.0.0.1:0",
-        fronts: [], store: string.new(), memory: None, assembly: image(), activation: 1,
-        args: list.new(), record: None)
+    let grp = NewGroup(
+        name: "a",
+        tenant: "t",
+        workdir: "a",
+        author: Trusted,
+        listen: "127.0.0.1:0",
+        fronts: [],
+        store: string.new(),
+        memory: None,
+        assembly: image(),
+        activation: 1,
+        args: list.new(),
+        record: None,
+    )
     let _ = must(add_group(mut h, grp), "register")
     let assignment = Assignment(group: "a", place: 2, node: 7, incarnation: 1, generation: 2)
-    let mut order = EraseClaim(designation: 2, step: FinishErase, store: None,
-        auth: store.ClaimAuth(expect: None, expect_progress: None, attempt: b"0123456789abcdef",
-        class: Permit))
+    let mut order = EraseClaim(
+        designation: 2,
+        step: FinishErase,
+        store: None,
+        auth: store.ClaimAuth(
+            expect: None,
+            expect_progress: None,
+            attempt: b"0123456789abcdef",
+            class: Permit,
+        ),
+    )
     let codec: std.codec.Codec[EraseClaim] = std.codec.of()
     let mut encoded: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, mut encoded, order))
@@ -805,8 +1069,9 @@ fn catalog_remove_requires_launcher_completion(c: Clock, rnd: Random) -> Result[
     let mut dispatched = false
     for req in out {
         if let EraseSeat(2u64, 2u64, seat, payload) = req {
-            dispatched = seat.prefix == "f/place/2/" && seat.bucket == "places" && payload ==
-                encoded
+            dispatched = seat.prefix == "f/place/2/"
+                && seat.bucket == "places"
+                && payload == encoded
         }
         if let Close(g) | Retire(g) = req {
             expect(g.name != "a", "erasing a remote Place retired an unrelated same-name group")
@@ -841,8 +1106,11 @@ fn catalog_remove_requires_launcher_completion(c: Clock, rnd: Random) -> Result[
     for sent in outgoing(mut restored, now.mono_ns) {
         if sent.conn == 4 {
             if let RemoveReceiptAnswer(signature) = sent.answer {
-                verified = ed25519.verify(key, remove_receipt_message(assignment, encoded),
-                    signature)
+                verified = ed25519.verify(
+                    key,
+                    remove_receipt_message(assignment, encoded),
+                    signature,
+                )
             }
         }
     }
@@ -851,20 +1119,34 @@ fn catalog_remove_requires_launcher_completion(c: Clock, rnd: Random) -> Result[
 }
 
 @test
-fn worker_bucket_requires_signature_and_launcher_open(c: Clock, rnd: Random) -> Result[(),
-    ()] waits {
+fn worker_bucket_requires_signature_and_launcher_open(
+    c: Clock,
+    rnd: Random,
+) -> Result[(), ()] waits {
     let now = Now(wall_ms: T0, mono_ns: SECOND_NS)
     let config = settings(Some(4u64), Some(1000u64))
-    let db = result.unwrap(
-        store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
+    let db = result
+        .unwrap(store.memory(
+        c,
+        rnd,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+    ))
     let (take opened, _) = must(open(take db, rnd, config), "open")
     let mut h = take opened
     let mut seed = join_seed()
     seed.bucket = None
     must(enroll(mut h, 7u64, seed), "enroll")
-    let proto = operator.WorkerBucket(node: 7, catalog: must(catalog_public_key(h), "attestation"),
-        coordinates: operator.BucketCoordinates(endpoint: "https://bucket.test",
-        aws_region: "region", name: "work", prefix: "fleet/"), envelope: b"sealed bytes")
+    let proto = operator.WorkerBucket(
+        node: 7,
+        catalog: must(catalog_public_key(h), "attestation"),
+        coordinates: operator.BucketCoordinates(
+            endpoint: "https://bucket.test",
+            aws_region: "region",
+            name: "work",
+            prefix: "fleet/",
+        ),
+        envelope: b"sealed bytes",
+    )
     let signature = fleet_signed_by_key(rnd, operator.worker_bucket_message(proto))
     let mut wrong: operator.WorkerBucket = clone(proto)
     wrong.coordinates.prefix = "another/"
@@ -888,8 +1170,10 @@ fn worker_bucket_requires_signature_and_launcher_open(c: Clock, rnd: Random) -> 
         let _ = event(mut h, WorkerBucketInstalled(conn, conn == 12), now)
     }
     let (take resumed, _) = must(open(close(take h), rnd, config), "reopen")
-    expect(enrolled(resumed) == Some(7) && fleet_bucket(resumed) == Some(clone(proto.coordinates)),
-        "restarting lost the worker's pinned Bucket or its original node")
+    expect(
+        enrolled(resumed) == Some(7) && fleet_bucket(resumed) == Some(clone(proto.coordinates)),
+        "restarting lost the worker's pinned Bucket or its original node",
+    )
     Ok(())
 }
 
@@ -907,10 +1191,21 @@ fn law_stream_message(domain: String, place: u64, generation: u64, root: String,
 }
 
 fn law_stream_grant(rnd: Random, lo: u64) -> operator.StreamGrant {
-    operator.StreamGrant(entry: operator.StreamEntry(place: 1, node: 7, incarnation: 1,
-        root: "streams/", stream_hi: 9, stream_lo: lo), generation: 1,
-        signature: fleet_signed_by_key(rnd,
-        law_stream_message("hirsel fleet stream grant v2", 1, 1, "streams/", lo)))
+    operator.StreamGrant(
+        entry: operator.StreamEntry(
+            place: 1,
+            node: 7,
+            incarnation: 1,
+            root: "streams/",
+            stream_hi: 9,
+            stream_lo: lo,
+        ),
+        generation: 1,
+        signature: fleet_signed_by_key(
+            rnd,
+            law_stream_message("hirsel fleet stream grant v2", 1, 1, "streams/", lo),
+        ),
+    )
 }
 
 // One journal helper ask on session 5, answered within the turn.
@@ -959,8 +1254,12 @@ fn fleet_stream_grant_precedes_use(c: Clock, rnd: Random) -> Result[(), ()] wait
     let now = Now(wall_ms: T0, mono_ns: SECOND_NS)
     let mut config = settings(Some(4u64), Some(1000u64))
     config.fleet = Some(FleetSettings(listen: None, bucket_credential: Some("file")))
-    let db = result.unwrap(
-        store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
+    let db = result
+        .unwrap(store.memory(
+        c,
+        rnd,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+    ))
     let (take opened, _) = must(open(take db, rnd, config), "open")
     let mut h = take opened
     let mut setup: List[launcher.Request] = list.new()
@@ -968,9 +1267,20 @@ fn fleet_stream_grant_precedes_use(c: Clock, rnd: Random) -> Result[(), ()] wait
     let _ = turned(mut h, take setup)
     must(enroll(mut h, 7u64, join_seed()), "enroll")
     let public = must(catalog_public_key(h), "attestation")
-    let group = NewGroup(name: "a", tenant: "t", workdir: "a", author: Trusted,
-        listen: "127.0.0.1:0", fronts: [], store: string.new(), memory: None, assembly: image(),
-        activation: 1u64, args: list.new(), record: None)
+    let group = NewGroup(
+        name: "a",
+        tenant: "t",
+        workdir: "a",
+        author: Trusted,
+        listen: "127.0.0.1:0",
+        fronts: [],
+        store: string.new(),
+        memory: None,
+        assembly: image(),
+        activation: 1u64,
+        args: list.new(),
+        record: None,
+    )
     let _ = must(add_group(mut h, group), "register")
     let genesis = Assignment(group: "a", place: 1, node: 7, incarnation: 1, generation: 1)
     let launch = must(assign(mut h, genesis, signed_a_7_1_1()), "genesis")
@@ -985,19 +1295,29 @@ fn fleet_stream_grant_precedes_use(c: Clock, rnd: Random) -> Result[(), ()] wait
     let Some(request) = law_stream_need(mut h, 40u64, now) else {
         fail("the catalog did not ask for its stream grant")
     }
-    expect(request.entry == law_stream_grant(rnd, 254u64).entry && request.generation == 1u64 &&
-        ed25519.verify(public,
-        law_stream_message("hirsel fleet stream request v1", 1, 1, "streams/", 254),
-        request.signature),
-        "the catalog's request does not bind its Place, node, incarnation, root and stream")
-    let old_signature = fleet_signed_by_key(rnd,
-        law_stream_message("hirsel fleet stream grant v1", 1, 1, "streams/", 254))
+    expect(
+        request.entry == law_stream_grant(rnd, 254u64).entry
+            && request.generation == 1u64
+            && ed25519.verify(
+                public,
+                law_stream_message("hirsel fleet stream request v1", 1, 1, "streams/", 254),
+                request.signature,
+            ),
+        "the catalog's request does not bind its Place, node, incarnation, root and stream",
+    )
+    let old_signature = fleet_signed_by_key(
+        rnd,
+        law_stream_message("hirsel fleet stream grant v1", 1, 1, "streams/", 254),
+    )
     let old_row = StreamGrantRow(generation: 1u64, signature: take old_signature, used: false)
-    let saved = store.run(mut h.db, None,
-        (store.copy_env(h.t.stream_grants), store.copy_env(request.entry), take old_row), fn(mut tx,
-        e) -> Result[(), store.Error] {
-        store.put(mut tx, e.0, clone(e.1), clone(e.2))
-    })
+    let saved = store.run(
+        mut h.db,
+        None,
+        (store.copy_env(h.t.stream_grants), store.copy_env(request.entry), take old_row),
+        fn(mut tx, e) -> Result[(), store.Error] {
+            store.put(mut tx, e.0, clone(e.1), clone(e.2))
+        },
+    )
     let Committed(ticketed) = result.unwrap(take saved) else {
         fail("could not load the pre-cutover grant record")
     }
@@ -1017,26 +1337,46 @@ fn fleet_stream_grant_precedes_use(c: Clock, rnd: Random) -> Result[(), ()] wait
         fail("the catalog refused a stream the controller granted")
     }
     expect(prefix == "f/place/1/", "the granted stream attached another Place's prefix")
-    let BoundSlot(Some(("f/place/1/", id, NoLivePredecessor))) = law_journal(mut h,
-        Bind(clone(child), 1, None)) else {
+    let BoundSlot(
+        Some(("f/place/1/", id, NoLivePredecessor)),
+    ) = law_journal(mut h, Bind(clone(child), 1, None)) else {
         fail("the catalog did not authorize a prospective genesis slot")
     }
     let (take again, _) = must(open(close(take h), rnd, config), "reopen")
     let mut resumed = take again
     let reader = result.unwrap(store.reader(resumed.db, 0u64))
-    let row = result.unwrap(store.get(reader, store.snapshot(resumed.db), resumed.t.stream_grants,
-        law_stream_grant(rnd, 254u64).entry))
-    let unused = result.unwrap(store.get(reader, store.snapshot(resumed.db),
-        resumed.t.stream_grants, law_stream_grant(rnd, 255u64).entry))
+    let row = result
+        .unwrap(store.get(
+        reader,
+        store.snapshot(resumed.db),
+        resumed.t.stream_grants,
+        law_stream_grant(rnd, 254u64).entry,
+    ))
+    let unused = result
+        .unwrap(store.get(
+        reader,
+        store.snapshot(resumed.db),
+        resumed.t.stream_grants,
+        law_stream_grant(rnd, 255u64).entry,
+    ))
     match (row, unused) {
-        (Some(first), Some(other)) => expect(first.used && !other.used,
-            "first use was not durable before the stream was admitted"),
+        (
+            Some(first),
+            Some(other),
+        ) => expect(
+            first.used && !other.used,
+            "first use was not durable before the stream was admitted",
+        ),
         _ => fail("a restart lost the controller's stream grants"),
     }
     let mut resumed_setup: List[launcher.Request] = list.new()
-    let pending_child = launcher.ChildState(child: clone(child), phase: Pending,
+    let pending_child = launcher.ChildState(
+        child: clone(child),
+        phase: Pending,
         selection: Some(launcher.Selection(activation: 1u64, assembly: clone(started.assembly))),
-        answer: None, store_accepted: false)
+        answer: None,
+        store_accepted: false,
+    )
     reconcile(mut resumed, [take pending_child], list.new(), list.new(), now, mut resumed_setup)
     let _ = turned(mut resumed, take resumed_setup)
     law_journal_offer(mut resumed, child, 300u64, now)
@@ -1052,29 +1392,45 @@ fn fleet_stream_grant_precedes_use(c: Clock, rnd: Random) -> Result[(), ()] wait
     let Attach(5u64, _, 1u64, _) = law_journal(mut resumed, Next) else {
         fail("the catalog refused to observe the head under the destination grant")
     }
-    let observed = journal_wire.Observation(id,
-        pair: store.Claim(epoch: 2, holder: b"0123456789abcdef"), origin: None, live_sid: Some((
-        9u64, 301u64)))
-    let BoundSlot(None) = law_journal(mut resumed, Bind(clone(child), 1, Some(clone(
-        observed)))) else {
+    let observed = journal_wire.Observation(
+        id,
+        pair: store.Claim(epoch: 2, holder: b"0123456789abcdef"),
+        origin: None,
+        live_sid: Some((9u64, 301u64)),
+    )
+    let BoundSlot(
+        None,
+    ) = law_journal(mut resumed, Bind(clone(child), 1, Some(clone(observed)))) else {
         fail("a destination grant let the slot mutate a different live predecessor")
     }
     let Some(prior) = law_stream_need(mut resumed, 46u64, now) else {
         fail("the catalog did not request the missing predecessor")
     }
-    expect(prior.entry == law_stream_grant(rnd, 301u64).entry && prior.generation == 1u64 &&
-        ed25519.verify(public,
-        law_stream_message("hirsel fleet stream request v1", 1, 1, "streams/", 301),
-        prior.signature), "the predecessor request did not bind the exact observation")
-    let pending = result.unwrap(store.get(result.unwrap(store.reader(resumed.db, 0u64)),
-        store.snapshot(resumed.db), resumed.t.stream_grants, law_stream_grant(rnd, 300u64).entry))
+    expect(
+        prior.entry == law_stream_grant(rnd, 301u64).entry
+            && prior.generation == 1u64
+            && ed25519.verify(
+                public,
+                law_stream_message("hirsel fleet stream request v1", 1, 1, "streams/", 301),
+                prior.signature,
+            ),
+        "the predecessor request did not bind the exact observation",
+    )
+    let pending = result
+        .unwrap(store.get(
+        result.unwrap(store.reader(resumed.db, 0u64)),
+        store.snapshot(resumed.db),
+        resumed.t.stream_grants,
+        law_stream_grant(rnd, 300u64).entry,
+    ))
     let Some(unused_destination) = pending else {
         fail("the destination grant was lost")
     }
     expect(!unused_destination.used, "an incomplete grant set recorded first use")
     law_grant(mut resumed, 47u64, law_stream_grant(rnd, 301u64), now)
-    let BoundSlot(Some(("f/place/1/", original, Exact("f/streams/", 9u64, 301u64)))) = law_journal(
-        mut resumed, Bind(clone(child), 1, Some(take observed))) else {
+    let BoundSlot(
+        Some(("f/place/1/", original, Exact("f/streams/", 9u64, 301u64))),
+    ) = law_journal(mut resumed, Bind(clone(child), 1, Some(take observed))) else {
         fail("the dual grant did not bind the originally observed predecessor")
     }
     expect(original == id, "the dual grant changed the assigned Store")
@@ -1090,15 +1446,30 @@ fn fleet_stream_grant_precedes_use(c: Clock, rnd: Random) -> Result[(), ()] wait
     let BoundSlot(None) = law_journal(mut resumed, Bind(clone(child), 1, None)) else {
         fail("a removal floor between the offer and binding allowed a journal slot")
     }
-    expect(option.is_none(must(journal_admit(mut resumed, "a", None), "read grant floor")),
-        "a cached stream grant bypassed the removal floor")
+    expect(
+        option.is_none(must(journal_admit(mut resumed, "a", None), "read grant floor")),
+        "a cached stream grant bypassed the removal floor",
+    )
     for lo in [254u64, 300u64, 301u64] {
         law_stream_nonuse(mut resumed, rnd, lo, 3, false, now)
     }
     law_stream_nonuse(mut resumed, rnd, 255u64, 3, true, now)
-    let (take clean_host, _) = must(open(result.unwrap(
-        store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64,
-        store.default_settings()))), rnd, config), "fresh catalog")
+    let (
+        take clean_host,
+        _,
+    ) = must(
+        open(
+            result
+                .unwrap(store.memory(
+                c,
+                rnd,
+                store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+            )),
+            rnd,
+            config,
+        ),
+        "fresh catalog",
+    )
     let mut clean = take clean_host
     must(enroll(mut clean, 7u64, join_seed()), "enroll fresh catalog")
     law_grant(mut clean, 42u64, law_stream_grant(rnd, 255u64), now)
@@ -1106,15 +1477,29 @@ fn fleet_stream_grant_precedes_use(c: Clock, rnd: Random) -> Result[(), ()] wait
     let (take floored, _) = must(open(close(take clean), rnd, config), "reopen floored catalog")
     let mut restarted = take floored
     law_grant(mut restarted, 43u64, law_stream_grant(rnd, 301u64), now)
-    let floor = result.unwrap(store.get(result.unwrap(store.reader(restarted.db, 0u64)),
-        store.snapshot(restarted.db), restarted.t.genesis_floors, 1u64))
+    let floor = result
+        .unwrap(store.get(
+        result.unwrap(store.reader(restarted.db, 0u64)),
+        store.snapshot(restarted.db),
+        restarted.t.genesis_floors,
+        1u64,
+    ))
     expect(floor == Some(2u64), "the non-use reply preceded the durable removal floor")
     law_stream_nonuse(mut restarted, rnd, 301u64, 2, true, now)
-    let mut old_db = result.unwrap(
-        store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
+    let mut old_db = result
+        .unwrap(store.memory(
+        c,
+        rnd,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+    ))
     let mut initial = result.unwrap(store.declare(old_db, Migrate))
-    let _ = result.unwrap(
-        declared(mut initial, "platform.genesis_floors", std.codec.key_u64(), std.codec.of_u64()))
+    let _ = result
+        .unwrap(declared(
+        mut initial,
+        "platform.genesis_floors",
+        std.codec.key_u64(),
+        std.codec.of_u64(),
+    ))
     let _ = result.unwrap(store.seal(mut old_db, take initial))
     let (take older, _) = must(open(take old_db, rnd, config), "open catalog without use history")
     let mut migrated = take older
@@ -1123,14 +1508,24 @@ fn fleet_stream_grant_precedes_use(c: Clock, rnd: Random) -> Result[(), ()] wait
     Ok(())
 }
 
-fn law_stream_nonuse(mut h: Host, rnd: Random, lo: u64, removal: u64, eligible: bool,
-    now: Now) waits {
+fn law_stream_nonuse(
+    mut h: Host,
+    rnd: Random,
+    lo: u64,
+    removal: u64,
+    eligible: bool,
+    now: Now,
+) waits {
     let public = must(catalog_public_key(h), "attestation")
     let Some(seed) = pinned_seed(h) else {
         fail("missing test enrollment")
     }
-    let coverage = operator.StreamCoverage(fleet: clone(seed.fleet_key),
-        entry: clone(law_stream_grant(rnd, lo).entry), through: 1, removal)
+    let coverage = operator.StreamCoverage(
+        fleet: clone(seed.fleet_key),
+        entry: clone(law_stream_grant(rnd, lo).entry),
+        through: 1,
+        removal,
+    )
     let signature = fleet_signed_by_key(rnd, operator.stream_nonuse_message(coverage, false))
     let wire: operator.Ask = StreamNonUseAsk(clone(coverage), take signature)
     let _ = link_asked(mut h, lo, operator.ask_bytes(wire), now)
@@ -1138,9 +1533,19 @@ fn law_stream_nonuse(mut h: Host, rnd: Random, lo: u64, removal: u64, eligible: 
     for sent in outgoing(mut h, now.mono_ns) {
         if sent.conn == lo {
             proof_matches = match sent.answer {
-                StreamNonUseAnswer(receipt) => eligible && ed25519.verify(public,
-                    operator.stream_nonuse_message(coverage, true), receipt) && !ed25519.verify(
-                    public, operator.stream_nonuse_message(coverage, false), receipt),
+                StreamNonUseAnswer(
+                    receipt,
+                ) => eligible
+                    && ed25519.verify(
+                        public,
+                        operator.stream_nonuse_message(coverage, true),
+                        receipt,
+                    )
+                    && !ed25519.verify(
+                        public,
+                        operator.stream_nonuse_message(coverage, false),
+                        receipt,
+                    ),
                 ErrorAnswer(DeniedClass, _) => !eligible,
                 _ => false,
             }

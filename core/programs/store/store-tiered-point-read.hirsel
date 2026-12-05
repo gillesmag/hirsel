@@ -1,5 +1,7 @@
-pub fn tiered_replayed_row(tree: pages.PageTree, logical: Bytes) -> Option[View[
-    pages.ReplayRow]] in tree {
+pub fn tiered_replayed_row(
+    tree: pages.PageTree,
+    logical: Bytes,
+) -> Option[View[pages.ReplayRow]] in tree {
     let Some(overlays) = view tree.replay else {
         return None
     }
@@ -31,17 +33,36 @@ pub fn page_backend(source: TieredPageSource) -> TieredPageBackend {
 
 // The demand for a latched miss, or the failure an earlier delivery of the
 // same target recorded.
-pub fn tiered_miss_demand(source: TieredPageSource, state: TieredTouchSet, sought: Bytes,
-    direction: TieredDirection, take grant: Option[Arc[TieredReaderGrant]], mut pending: Option[(
-    format.TieredTarget, types.Failure)]) -> Result[TieredPointDemand, types.Failure] {
-    tiered_miss_demand_raw(source.packs, source.next_stamp, source.deadline, state, sought,
-        direction, take grant, mut pending)
+pub fn tiered_miss_demand(
+    source: TieredPageSource,
+    state: TieredTouchSet,
+    sought: Bytes,
+    direction: TieredDirection,
+    take grant: Option[Arc[TieredReaderGrant]],
+    mut pending: Option[(format.TieredTarget, types.Failure)],
+) -> Result[TieredPointDemand, types.Failure] {
+    tiered_miss_demand_raw(
+        source.packs,
+        source.next_stamp,
+        source.deadline,
+        state,
+        sought,
+        direction,
+        take grant,
+        mut pending,
+    )
 }
 
-pub fn tiered_miss_demand_raw(packs: std.omap.OMap[u64, pages.TieredPagerPack], next_stamp: u64,
-    deadline: u64, state: TieredTouchSet, sought: Bytes, direction: TieredDirection,
-    take grant: Option[Arc[TieredReaderGrant]], mut pending: Option[(format.TieredTarget,
-    types.Failure)]) -> Result[TieredPointDemand, types.Failure] {
+pub fn tiered_miss_demand_raw(
+    packs: std.omap.OMap[u64, pages.TieredPagerPack],
+    next_stamp: u64,
+    deadline: u64,
+    state: TieredTouchSet,
+    sought: Bytes,
+    direction: TieredDirection,
+    take grant: Option[Arc[TieredReaderGrant]],
+    mut pending: Option[(format.TieredTarget, types.Failure)],
+) -> Result[TieredPointDemand, types.Failure] {
     let Some(AttemptMiss(target)) = view state.stopped else {
         fail("store: only a latched miss is delivered")
     }
@@ -60,11 +81,20 @@ pub fn tiered_miss_demand_raw(packs: std.omap.OMap[u64, pages.TieredPagerPack], 
         Ahead(_, false) => TieredForward,
         NoAhead => direction,
     }
-    Ok(TieredPointDemand(target: clone(target), key: types.copied(sought)?, values: clone(
-        state.values), room: int.saturating_sub(state.partition, state.touched_bytes),
-        direction: descent, paths: clone(state.gather.paths), siblings: clone(state.siblings),
-        ahead: clone(state.ahead), packs: std.omap.snapshot(packs), next_stamp: next_stamp,
-        deadline: deadline, grant: take grant))
+    Ok(TieredPointDemand(
+        target: clone(target),
+        key: types.copied(sought)?,
+        values: clone(state.values),
+        room: int.saturating_sub(state.partition, state.touched_bytes),
+        direction: descent,
+        paths: clone(state.gather.paths),
+        siblings: clone(state.siblings),
+        ahead: clone(state.ahead),
+        packs: std.omap.snapshot(packs),
+        next_stamp: next_stamp,
+        deadline: deadline,
+        grant: take grant,
+    ))
 }
 
 // Installs a delivered batch in its order and records its failure. The
@@ -72,11 +102,19 @@ pub fn tiered_miss_demand_raw(packs: std.omap.OMap[u64, pages.TieredPagerPack], 
 // later frame of the same batch never evicts one and the next attempt finds
 // every path it was demanded for. It is false when a path frame did not fit
 // the map's partition (§13.3a "crowded").
-pub fn tiered_install_delivery(take delivered: TieredPointDelivery, root: TieredPinRoot,
-    touched: Map[u64, ()], mut pins: TieredPins, mut pending: Option[(format.TieredTarget,
-    types.Failure)]) -> Result[bool, types.Failure] {
-    let TieredPointDelivery(frames: take frames, held: held, failure: take failure, ..) =
-        take delivered
+pub fn tiered_install_delivery(
+    take delivered: TieredPointDelivery,
+    root: TieredPinRoot,
+    touched: Map[u64, ()],
+    mut pins: TieredPins,
+    mut pending: Option[(format.TieredTarget, types.Failure)],
+) -> Result[bool, types.Failure] {
+    let TieredPointDelivery(
+        frames: take frames,
+        held: held,
+        failure: take failure,
+        ..,
+    ) = take delivered
     let mut kept: Map[u64, ()] = map.new()
     if held != 0 {
         types.capacity(map.try_reserve(mut kept, map.len(touched) + held))?
@@ -111,24 +149,38 @@ pub fn tiered_install_delivery(take delivered: TieredPointDelivery, root: Tiered
 }
 
 // The source a Tx attempt's misses are served from, at the root it reads.
-pub fn tx_page_source(pager: Option[View[Sender[TieredPagerMessage]]], tree: pages.PageTree) ->
-    Result[TieredPageSource, types.Failure] {
+pub fn tx_page_source(
+    pager: Option[View[Sender[TieredPagerMessage]]],
+    tree: pages.PageTree,
+) -> Result[TieredPageSource, types.Failure] {
     let Some(requests) = pager else {
         return Error(Io(Closed))
     }
     let Some(inventory) = view tree.paging else {
         fail("store: a Cold edge has no pack inventory")
     }
-    Ok(TieredPageSource(pager: Some(channel.sender(requests)), direct: None,
-        packs: std.omap.snapshot(inventory.packs), next_stamp: inventory.next_stamp, deadline: 0))
+    Ok(TieredPageSource(
+        pager: Some(channel.sender(requests)),
+        direct: None,
+        packs: std.omap.snapshot(inventory.packs),
+        next_stamp: inventory.next_stamp,
+        deadline: 0,
+    ))
 }
 
 // The source a pager-less capture's misses are served from (§3.3b).
-pub fn direct_page_source(direct: DirectPages, tree: pages.PageTree) -> Result[TieredPageSource,
-    types.Failure] {
+pub fn direct_page_source(
+    direct: DirectPages,
+    tree: pages.PageTree,
+) -> Result[TieredPageSource, types.Failure] {
     let Some(inventory) = view tree.paging else {
         fail("store: a Cold edge has no pack inventory")
     }
-    Ok(TieredPageSource(pager: None, direct: Some(share_direct_pages(direct)),
-        packs: std.omap.snapshot(inventory.packs), next_stamp: inventory.next_stamp, deadline: 0))
+    Ok(TieredPageSource(
+        pager: None,
+        direct: Some(share_direct_pages(direct)),
+        packs: std.omap.snapshot(inventory.packs),
+        next_stamp: inventory.next_stamp,
+        deadline: 0,
+    ))
 }

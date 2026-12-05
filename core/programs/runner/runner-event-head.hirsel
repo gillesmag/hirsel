@@ -6,10 +6,16 @@ type EventBoundary: send {
 
 // The ordinary release and the event boundary consume the same worker ledger.
 // H3: the rows leave in decision order, one span per run of a session's rows.
-fn group_answers(mut busy: Map[Bytes, Worker], ports: HeadPorts, take group: List[GroupReply]) ->
-    Owed {
-    let mut answers = Owed(spans: list.new(),
-        outcomes: list.with_capacity(group_recipients(busy, group)), relay: list.new())
+fn group_answers(
+    mut busy: Map[Bytes, Worker],
+    ports: HeadPorts,
+    take group: List[GroupReply],
+) -> Owed {
+    let mut answers = Owed(
+        spans: list.new(),
+        outcomes: list.with_capacity(group_recipients(busy, group)),
+        relay: list.new(),
+    )
     for take answer in group {
         let stream = match take answer {
             StreamReply(take stream) => take stream,
@@ -22,21 +28,30 @@ fn group_answers(mut busy: Map[Bytes, Worker], ports: HeadPorts, take group: Lis
             Some(take x) => take x,
             None => continue,
         }
-        let Worker(p: p, outcome: take outcome, first: take first, waiters: take waiters, ..) =
-            take w
+        let Worker(
+            p: p,
+            outcome: take outcome,
+            first: take first,
+            waiters: take waiters,
+            ..,
+        ) = take w
         let mut last = take first
         for take next in waiters {
             let recipient = replace(mut last, take next)
-            owe_answer(mut answers, ports,
-                call_answer(take recipient, stream, p, clone(outcome), false))
+            owe_answer(
+                mut answers,
+                ports,
+                call_answer(take recipient, stream, p, clone(outcome), false),
+            )
         }
         owe_answer(mut answers, ports, call_answer(take last, stream, p, take outcome, false))
     }
     take answers
 }
 
-fn after_release[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[(),
-    store.Error] waits {
+fn after_release[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+) -> Result[(), store.Error] waits {
     match sweep_head_streams(mut hd.db, hd.busy, hd.waiting) {
         Ok(()) => (),
         Error(Full(_)) => (),
@@ -48,11 +63,15 @@ fn after_release[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Re
     Ok(())
 }
 
-fn seal_before_events[G: send, H: shareable + inert + send](mut hd: Head[G, H],
-    take before: store.Snapshot) {
+fn seal_before_events[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    take before: store.Snapshot,
+) {
     if let Some(ticket) = replace(mut hd.last, None) {
-        list.push(mut hd.held,
-            Sealed(ticket, RowsAt(take before), replace(mut hd.group, list.new())))
+        list.push(
+            mut hd.held,
+            Sealed(ticket, RowsAt(take before), replace(mut hd.group, list.new())),
+        )
     }
 }
 
@@ -67,19 +86,26 @@ const EVENT_WINDOW: u64 = 8
 
 fn event_answer_bytes(maximum: u64) -> u64 {
     let stream = option.unwrap(charge.seq(1u64, SUBJECT_MAX + 18u64))
-    return option.unwrap(charge.seq(bytes[CallAnswer], 1u64)) + stream + option.unwrap(
-        charge.seq(1u64, maximum)) + option.unwrap(charge.seq(bytes[CallWaiter], 4u64))
+    return option.unwrap(charge.seq(bytes[CallAnswer], 1u64))
+        + stream
+        + option.unwrap(charge.seq(1u64, maximum))
+        + option.unwrap(charge.seq(bytes[CallWaiter], 4u64))
 }
 
 fn event_reservation(max_emission: u64, maximum: u64) -> u64 {
     let snapshot = store.snapshot_backing_bytes()
     let transfer = option.unwrap(charge.boxed(bytes[EventBoundary]))
     let retained = option.unwrap(charge.boxed(bytes[PendingEvent]))
-    let ledger = option.unwrap(charge.seq(bytes[GroupReply], 4u64)) + option.unwrap(
-        charge.seq(bytes[Held], 4u64)) + option.unwrap(
-        charge.map(bytes[Bytes], bytes[Worker], 4u64))
-    return 2u64 * snapshot + bytes[store.Snapshot] + transfer + retained + ledger + 2u64 *
-        event_answer_bytes(maximum) + max_emission
+    let ledger = option.unwrap(charge.seq(bytes[GroupReply], 4u64))
+        + option.unwrap(charge.seq(bytes[Held], 4u64))
+        + option.unwrap(charge.map(bytes[Bytes], bytes[Worker], 4u64))
+    return 2u64 * snapshot
+        + bytes[store.Snapshot]
+        + transfer
+        + retained
+        + ledger
+        + 2u64 * event_answer_bytes(maximum)
+        + max_emission
 }
 
 fn group_recipients(busy: Map[Bytes, Worker], group: List[GroupReply]) -> u64 {
@@ -160,25 +186,31 @@ fn window_charge[G: send, H: shareable + inert + send](hd: Head[G, H]) -> u64 {
         group_window_charge(hd.busy, hd.group, reserved)
     }
     for item in hd.held {
-        used = int.saturating_add(used, match item {
-            Sealed(_, _, group) => group_window_charge(hd.busy, group, reserved),
-            EventSealed(pending) => group_window_charge(hd.busy, pending.group, reserved),
-            Loose(release) => owed_window_charge(release.owed, reserved),
-        })
+        used = int.saturating_add(
+            used,
+            match item {
+                Sealed(_, _, group) => group_window_charge(hd.busy, group, reserved),
+                EventSealed(pending) => group_window_charge(hd.busy, pending.group, reserved),
+                Loose(release) => owed_window_charge(release.owed, reserved),
+            },
+        )
     }
     used
 }
 
 // The head is the only allocator of a new boundary. Reserve the complete
 // transfer before calling user code, including answers still in worker ledgers.
-fn reserve_event_turn[G: send, H: shareable + inert + send](mut hd: Head[G, H], key: Bytes) ->
-    Result[(), store.Error] waits {
+fn reserve_event_turn[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    key: Bytes,
+) -> Result[(), store.Error] waits {
     if hd.r.event_width == 0u64 {
         return Ok(())
     }
     let (entry, required) = match registered_writer(hd.r, key) {
-        Some(Emitting(n, _, writer)) => (n, event_reservation(writer.limits.byte_count,
-            entry_reply_max(hd.r, key))),
+        Some(
+            Emitting(n, _, writer),
+        ) => (n, event_reservation(writer.limits.byte_count, entry_reply_max(hd.r, key))),
         _ => return Ok(()),
     }
     let cap = hd.r.event_width * hd.r.event_bytes
@@ -219,11 +251,17 @@ fn held_events(groups: List[Held]) -> u64 {
 
 // Capture the exact image before the head may run another body. Draining a
 // full window also keeps a blocked publisher transfer charged to this head.
-fn seal_event[G: send, H: shareable + inert + send](mut hd: Head[G, H], take tail: Arc[Emission]) ->
-    Result[(), store.Error] waits {
+fn seal_event[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    take tail: Arc[Emission],
+) -> Result[(), store.Error] waits {
     fund_publisher(mut hd)?
-    let pending = PendingEvent(ticket: option.unwrap(replace(mut hd.last, None)),
-        image: store.snapshot(hd.db), tail: take tail, group: replace(mut hd.group, list.new()))
+    let pending = PendingEvent(
+        ticket: option.unwrap(replace(mut hd.last, None)),
+        image: store.snapshot(hd.db),
+        tail: take tail,
+        group: replace(mut hd.group, list.new()),
+    )
     list.push(mut hd.held, EventSealed(box.new(take pending)))
     if !store.is_disk(hd.db) || held_events(hd.held) >= hd.r.event_width {
         release_held(mut hd, true)?
@@ -240,8 +278,9 @@ fn held_ticket(item: Held) -> Option[store.Ticket] {
 }
 
 // Each side of a failed physical group can be in the same logical window.
-fn handoff_confirmed[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[bool,
-    store.Error] waits {
+fn handoff_confirmed[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+) -> Result[bool, store.Error] waits {
     let mut advanced = false
     while !hd.cut && list.len(hd.held) != 0u64 {
         if let Some(ticket) = held_ticket(hd.held[0u64]) {
@@ -263,12 +302,19 @@ fn handoff_first[G: send, H: shareable + inert + send](mut hd: Head[G, H]) waits
             publish_release(mut hd, durable_release(take at, take answers))
         },
         EventSealed(take retained) => {
-            let PendingEvent(image: take image, tail: take tail, group: take group, ..) = box.unbox(
-                take retained)
+            let PendingEvent(
+                image: take image,
+                tail: take tail,
+                group: take group,
+                ..,
+            ) = box.unbox(take retained)
             let version = store.version(image)
             front_watermark_released(hd, version)
-            let boundary = EventBoundary(image: take image, tail: take tail,
-                owed: group_answers(mut hd.busy, hd.ports, take group))
+            let boundary = EventBoundary(
+                image: take image,
+                tail: take tail,
+                owed: group_answers(mut hd.busy, hd.ports, take group),
+            )
             if let Error(_) = send_boundary(hd.out, box.new(take boundary)) {
                 hd.cut = true
             } else {
@@ -293,8 +339,10 @@ fn newest_held_ticket(held: List[Held]) -> Option[store.Ticket] {
 // the newest held ticket) releases every held group it covers, oldest first. A failed
 // completion, or any failure inside an event window, first releases the acknowledged
 // prefix; a failed gate wait outside one releases nothing.
-fn release_held[G: send, H: shareable + inert + send](mut hd: Head[G, H], wait: bool) -> Result[(),
-    store.Error] waits {
+fn release_held[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    wait: bool,
+) -> Result[(), store.Error] waits {
     let taken = if !wait {
         store.acknowledge(mut hd.db)
     } else if let Some(t) = newest_held_ticket(hd.held) {
@@ -317,42 +365,72 @@ fn release_held[G: send, H: shareable + inert + send](mut hd: Head[G, H], wait: 
     Ok(())
 }
 
-fn execute_event[G: send, H: shareable + inert + send](mut hd: Head[G, H], take incoming: Request,
-    take complete: store.Completion) -> Result[(), store.Error] waits {
+fn execute_event[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    take incoming: Request,
+    take complete: store.Completion,
+) -> Result[(), store.Error] waits {
     let mut q = take incoming
     reserve_event_turn(mut hd, q.key)?
     let tried: Effect = match registered_writer(hd.r, q.key) {
         Some(Emitting(n, s, go)) if go.recovery == Recovered => {
             let before = store.snapshot(hd.db)
-            let plan = store.Plan(n_e: n, s_e: s, reply_max: entry_reply_max(hd.r, q.key) -
-                DONE_POSITION_BYTES, trace: None)
-            let ran = (go.serve)(mut hd.db, take complete, plan, writer_directory(go), hd.h,
-                q.caller, reply_session(hd.r, q.origin), mut q.arg)
+            let plan = store.Plan(
+                n_e: n,
+                s_e: s,
+                reply_max: entry_reply_max(hd.r, q.key) - DONE_POSITION_BYTES,
+                trace: None,
+            )
+            let ran = (go.serve)(
+                mut hd.db,
+                take complete,
+                plan,
+                writer_directory(go),
+                hd.h,
+                q.caller,
+                reply_session(hd.r, q.origin),
+                mut q.arg,
+            )
             EventDecision(take before, take ran)
         },
         _ => Unregistered(store.untried(take complete)),
     }
     match take tried {
-        EventDecision(take before, take ran) => settle_event_call(mut hd, take q, take before,
-            take ran),
+        EventDecision(
+            take before,
+            take ran,
+        ) => settle_event_call(mut hd, take q, take before, take ran),
         OrdinaryDecision(take ran) => {
             let facts = call_facts(registered_ordinal(hd.r, q.key), q)
             settle_served(mut hd, take q, take ran, None, facts)
         },
-        Unregistered(take pending_run) => reply_only(mut hd, take q, take pending_run, Failed(
-            Gone)),
+        Unregistered(
+            take pending_run,
+        ) => reply_only(mut hd, take q, take pending_run, Failed(Gone)),
     }
 }
 
-fn resume_event[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request,
-    take parked_call: store.Parked) -> Result[(), store.Error] waits {
+fn resume_event[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    take q: Request,
+    take parked_call: store.Parked,
+) -> Result[(), store.Error] waits {
     reserve_event_turn(mut hd, q.key)?
-    let (take before, take ran): (store.Snapshot, EventServe) = match registered_writer(hd.r,
-        q.key) {
+    let (
+        take before,
+        take ran,
+    ): (store.Snapshot, EventServe) = match registered_writer(hd.r, q.key) {
         Some(Emitting(_, _, go)) => {
             let before = store.snapshot(hd.db)
-            let ran = (go.resume)(mut hd.db, take parked_call, writer_directory(go), hd.h, q.caller,
-                reply_session(hd.r, q.origin), q.arg)
+            let ran = (go.resume)(
+                mut hd.db,
+                take parked_call,
+                writer_directory(go),
+                hd.h,
+                q.caller,
+                reply_session(hd.r, q.origin),
+                q.arg,
+            )
             (take before, take ran)
         },
         _ => fail("runner: a parked call's entry is registered"),
@@ -360,8 +438,12 @@ fn resume_event[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q
     settle_event_call(mut hd, take q, take before, take ran)
 }
 
-fn settle_event_call[G: send, H: shareable + inert + send](mut hd: Head[G, H], take req: Request,
-    take before: store.Snapshot, take decision: EventServe) -> Result[(), store.Error] waits {
+fn settle_event_call[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    take req: Request,
+    take before: store.Snapshot,
+    take decision: EventServe,
+) -> Result[(), store.Error] waits {
     match take decision {
         Ok(CommittedOutput(take receipt, Some(take tail))) => {
             seal_before_events(mut hd, take before)
@@ -380,8 +462,9 @@ fn settle_event_call[G: send, H: shareable + inert + send](mut hd: Head[G, H], t
     }
 }
 
-fn prepare_event_writers[G: send, H: shareable + inert + send](mut reg: Registry[G, H]) -> Result[
-    (), Capacity] {
+fn prepare_event_writers[G: send, H: shareable + inert + send](
+    mut reg: Registry[G, H],
+) -> Result[(), Capacity] {
     let mut maximum = 0u64
     let mut entry = 0u64
     for installed in reg.writers {
@@ -420,12 +503,15 @@ fn writer_directory[H: shareable + inert + send](writer: EmittingWriter[H]) -> E
     arc.share(declared)
 }
 
-fn unpack_event_local[R, E](take result: store.Outcome[(R, EventTail), E],
-    take before: store.Snapshot, mut emitted: Option[(store.Snapshot, Arc[Emission])]) ->
-    store.Outcome[R, E] {
+fn unpack_event_local[R, E](
+    take result: store.Outcome[(R, EventTail), E],
+    take before: store.Snapshot,
+    mut emitted: Option[(store.Snapshot, Arc[Emission])],
+) -> store.Outcome[R, E] {
     match take result {
-        Committed(store.Done(value: (take value, take tail), ticket: t, info: take ci,
-            reads: take reads)) => {
+        Committed(
+            store.Done(value: (take value, take tail), ticket: t, info: take ci, reads: take reads),
+        ) => {
             if let Some(take surviving) = take tail {
                 emitted = Some((take before, take surviving))
             }
@@ -438,9 +524,13 @@ fn unpack_event_local[R, E](take result: store.Outcome[(R, EventTail), E],
     }
 }
 
-fn settle_event_claim[G: send, H: shareable + inert + send](mut hd: Head[G, H],
-    mut state: RecoverClaims, take run: ClaimRun, take before: store.Snapshot,
-    take decided: EventServe) -> Result[(), store.Error] waits {
+fn settle_event_claim[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    mut state: RecoverClaims,
+    take run: ClaimRun,
+    take before: store.Snapshot,
+    take decided: EventServe,
+) -> Result[(), store.Error] waits {
     let served: Result[store.Served, store.ServeError] = match take decided {
         Ok(CommittedOutput(take receipt, Some(take tail))) => {
             recovery_replied(mut state.queue, run.claim)
@@ -462,8 +552,14 @@ fn settle_event_claim[G: send, H: shareable + inert + send](mut hd: Head[G, H],
                 for take req in waiters {
                     let owner = latest.read(req.identity).number
                     let Request(stream: take stream, p: p, origin: take from, ..) = take req
-                    let answer = call_answer_with_expiry(CallWaiter(owner: owner,
-                        origin: take from), stream, p, Immediate(clone(outcome)), false, expires)
+                    let answer = call_answer_with_expiry(
+                        CallWaiter(owner: owner, origin: take from),
+                        stream,
+                        p,
+                        Immediate(clone(outcome)),
+                        false,
+                        expires,
+                    )
                     list.push(mut hd.group, LocalReply(take answer))
                 }
             }
@@ -476,7 +572,9 @@ fn settle_event_claim[G: send, H: shareable + inert + send](mut hd: Head[G, H],
     recovery_settlement(mut hd, mut state, take run, take served)
 }
 
-fn bind_writer_directory[H: shareable + inert + send](mut writer: Box[EmittingWriter[H]],
-    declared: EventDirectory) {
+fn bind_writer_directory[H: shareable + inert + send](
+    mut writer: Box[EmittingWriter[H]],
+    declared: EventDirectory,
+) {
     writer.directory = Some(arc.share(declared))
 }

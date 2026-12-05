@@ -87,27 +87,43 @@ pub fn stopped(p: Process) waits noalloc
 
 pub fn connect(n: Net, a: Addr, until: Until) -> Result[Socket, NetError] waits
 
-pub fn resolve(n: Net, name: String, mut out: List[Ip], until: Until) -> Result[u64,
-    NetError] waits noalloc
+pub fn resolve(
+    n: Net,
+    name: String,
+    mut out: List[Ip],
+    until: Until,
+) -> Result[u64, NetError] waits noalloc
 
 pub fn listen(n: Net, a: Addr, backlog: u16) -> Result[(Listener, Addr), NetError] waits
 
 pub fn accept(mut l: Listener, until: Until) -> Result[(Socket, Addr), NetError] waits
 
-pub fn recv_bounded(mut r: ReadHalf, mut buf: Bytes, max_receive: u64, until: Until) -> Result[u64,
-    NetError] waits
+pub fn recv_bounded(
+    mut r: ReadHalf,
+    mut buf: Bytes,
+    max_receive: u64,
+    until: Until,
+) -> Result[u64, NetError] waits
 
 pub fn recv_ready(mut r: ReadHalf, until: Until) -> Result[(), NetError] waits
 
-pub fn send_pair(mut w: WriteHalf, prefix: Bytes, tail: Bytes, until: Until) -> Result[u64,
-    NetError] waits
+pub fn send_pair(
+    mut w: WriteHalf,
+    prefix: Bytes,
+    tail: Bytes,
+    until: Until,
+) -> Result[u64, NetError] waits
 
 pub fn shared_receive(tx: Sender[u64], note: u64) -> Result[SharedReceive, NetError]
 
 pub fn shared_add(mut s: SharedReceive, take r: ReadHalf, key: u64) -> Result[(), NetError]
 
-pub fn shared_add_credit(mut s: SharedReceive, take r: ReadHalf, key: u64, credit: u64) -> Result[
-    (), NetError]
+pub fn shared_add_credit(
+    mut s: SharedReceive,
+    take r: ReadHalf,
+    key: u64,
+    credit: u64,
+) -> Result[(), NetError]
 
 pub fn shared_credit(mut s: SharedReceive, key: u64, credit: u64) -> Result[(), NetError]
 
@@ -119,23 +135,39 @@ pub fn shared_add_writer(mut s: SharedReceive, take w: WriteHalf, key: u64) -> R
 
 pub fn shared_remove_writer(mut s: SharedReceive, key: u64) -> Result[(), NetError]
 
-pub fn shared_send(mut s: SharedReceive, key: u64, prefix: Bytes, tail: Bytes) -> Result[u64,
-    NetError]
+pub fn shared_send(
+    mut s: SharedReceive,
+    key: u64,
+    prefix: Bytes,
+    tail: Bytes,
+) -> Result[u64, NetError]
 
-pub fn shared_commit(mut s: SharedReceive, key: u64, prefix: Bytes, tail: Bytes) -> Result[(),
-    NetError]
+pub fn shared_commit(
+    mut s: SharedReceive,
+    key: u64,
+    prefix: Bytes,
+    tail: Bytes,
+) -> Result[(), NetError]
 
 pub fn shared_writable(mut s: SharedReceive) -> Result[(u64, u64), NetError]
 
 pub fn shared_watch[T: cross](mut s: SharedReceive, i: Inbox[T], key: u64) -> Result[(), NetError]
 
-pub fn shared_reserve[T: cross](mut s: SharedReceive, c: Client[T], room: u64, key: u64) -> Result[
-    (), NetError]
+pub fn shared_reserve[T: cross](
+    mut s: SharedReceive,
+    c: Client[T],
+    room: u64,
+    key: u64,
+) -> Result[(), NetError]
 
 pub fn shared_forget(mut s: SharedReceive, key: u64) -> Result[(), NetError]
 
-pub fn connect_unix(n: Net, root: String, path: String, until: Until) -> Result[Socket,
-    NetError] waits {
+pub fn connect_unix(
+    n: Net,
+    root: String,
+    path: String,
+    until: Until,
+) -> Result[Socket, NetError] waits {
     if target.os == (Ios : target.Os) {
         target.unsupported("Unix socket naming needs `pthread_fchdir_np`, which iOS does not offer")
     } else {
@@ -143,11 +175,19 @@ pub fn connect_unix(n: Net, root: String, path: String, until: Until) -> Result[
     }
 }
 
-fn connect_unix_raw(n: Net, root: String, path: String, until: Until) -> Result[Socket,
-    NetError] waits
+fn connect_unix_raw(
+    n: Net,
+    root: String,
+    path: String,
+    until: Until,
+) -> Result[Socket, NetError] waits
 
-pub fn listen_unix(n: Net, root: String, path: String, backlog: u16) -> Result[UnixListener,
-    NetError] waits {
+pub fn listen_unix(
+    n: Net,
+    root: String,
+    path: String,
+    backlog: u16,
+) -> Result[UnixListener, NetError] waits {
     if target.os == (Ios : target.Os) {
         target.unsupported("Unix socket naming needs `pthread_fchdir_np`, which iOS does not offer")
     } else {
@@ -155,8 +195,12 @@ pub fn listen_unix(n: Net, root: String, path: String, backlog: u16) -> Result[U
     }
 }
 
-fn listen_unix_raw(n: Net, root: String, path: String, backlog: u16) -> Result[UnixListener,
-    NetError] waits
+fn listen_unix_raw(
+    n: Net,
+    root: String,
+    path: String,
+    backlog: u16,
+) -> Result[UnixListener, NetError] waits
 
 pub fn accept_unix(mut l: UnixListener, until: Until) -> Result[Socket, NetError] waits {
     if target.os == (Ios : target.Os) {
@@ -188,8 +232,11 @@ pub fn bind_datagram(n: Net, root: String, path: String) -> Result[UnixDatagram,
 
 fn bind_datagram_raw(n: Net, root: String, path: String) -> Result[UnixDatagram, NetError] waits
 
-pub fn connect_datagram(mut d: UnixDatagram, root: String, path: String) -> Result[(),
-    NetError] waits {
+pub fn connect_datagram(
+    mut d: UnixDatagram,
+    root: String,
+    path: String,
+) -> Result[(), NetError] waits {
     if target.os == (Ios : target.Os) {
         target.unsupported("Unix socket naming needs `pthread_fchdir_np`, which iOS does not offer")
     } else {
@@ -197,8 +244,11 @@ pub fn connect_datagram(mut d: UnixDatagram, root: String, path: String) -> Resu
     }
 }
 
-fn connect_datagram_raw(mut d: UnixDatagram, root: String, path: String) -> Result[(),
-    NetError] waits
+fn connect_datagram_raw(
+    mut d: UnixDatagram,
+    root: String,
+    path: String,
+) -> Result[(), NetError] waits
 
 pub fn send_datagram(mut d: UnixDatagram, b: Bytes, until: Until) -> Result[(), NetError] waits {
     if target.os == (Ios : target.Os) {
@@ -210,8 +260,13 @@ pub fn send_datagram(mut d: UnixDatagram, b: Bytes, until: Until) -> Result[(), 
 
 fn send_datagram_raw(mut d: UnixDatagram, b: Bytes, until: Until) -> Result[(), NetError] waits
 
-pub fn send_to(mut d: UnixDatagram, root: String, path: String, b: Bytes, until: Until) -> Result[
-    (), NetError] waits {
+pub fn send_to(
+    mut d: UnixDatagram,
+    root: String,
+    path: String,
+    b: Bytes,
+    until: Until,
+) -> Result[(), NetError] waits {
     if target.os == (Ios : target.Os) {
         target.unsupported("Unix socket naming needs `pthread_fchdir_np`, which iOS does not offer")
     } else {
@@ -219,11 +274,19 @@ pub fn send_to(mut d: UnixDatagram, root: String, path: String, b: Bytes, until:
     }
 }
 
-fn send_to_raw(mut d: UnixDatagram, root: String, path: String, b: Bytes, until: Until) -> Result[
-    (), NetError] waits
+fn send_to_raw(
+    mut d: UnixDatagram,
+    root: String,
+    path: String,
+    b: Bytes,
+    until: Until,
+) -> Result[(), NetError] waits
 
-pub fn recv_datagram(mut d: UnixDatagram, mut buf: Bytes, until: Until) -> Result[Received,
-    NetError] waits {
+pub fn recv_datagram(
+    mut d: UnixDatagram,
+    mut buf: Bytes,
+    until: Until,
+) -> Result[Received, NetError] waits {
     if target.os == (Ios : target.Os) {
         target.unsupported("Unix socket naming needs `pthread_fchdir_np`, which iOS does not offer")
     } else {
@@ -231,8 +294,11 @@ pub fn recv_datagram(mut d: UnixDatagram, mut buf: Bytes, until: Until) -> Resul
     }
 }
 
-fn recv_datagram_raw(mut d: UnixDatagram, mut buf: Bytes, until: Until) -> Result[Received,
-    NetError] waits
+fn recv_datagram_raw(
+    mut d: UnixDatagram,
+    mut buf: Bytes,
+    until: Until,
+) -> Result[Received, NetError] waits
 
 // `opts.recv_bytes` and `opts.send_bytes` request `SO_RCVBUF`/`SO_SNDBUF` in bytes (`0` keeps
 // the host default; nonzero sizes above `host.udp.kernel_bytes` or clamped by the kernel
@@ -241,20 +307,37 @@ pub fn udp_open(n: Net, v6: bool, opts: UdpOptions) -> Result[UdpSocket, NetErro
 
 pub fn udp_bind(n: Net, a: Addr, opts: UdpOptions) -> Result[(UdpSocket, Addr), NetError] waits
 
-pub fn udp_bind_group(n: Net, a: Addr, opts: UdpOptions, members: u16, steer: Steer, mut out: List[
-    UdpSocket]) -> Result[Addr, NetError] waits
+pub fn udp_bind_group(
+    n: Net,
+    a: Addr,
+    opts: UdpOptions,
+    members: u16,
+    steer: Steer,
+    mut out: List[UdpSocket],
+) -> Result[Addr, NetError] waits
 
-pub fn udp_recv(mut s: UdpSocket, mut buf: Bytes, mut out: List[UdpPacket], until: Until) -> Result[
-    u64, NetError] waits
+pub fn udp_recv(
+    mut s: UdpSocket,
+    mut buf: Bytes,
+    mut out: List[UdpPacket],
+    until: Until,
+) -> Result[u64, NetError] waits
 
 // Drains the datagrams already queued for `s` into `buf` and `out` with `udp_recv`'s batch,
 // bounds and step rules. It never parks and never arms readiness: it returns `Ok(0)` when
 // nothing is queued, and also when the poller turn's UDP budget is spent before a read. It
 // `waits` only because a served Net supplies the answer, as `udp_local_addr` does (NET-1).
-pub fn udp_try_recv(mut s: UdpSocket, mut buf: Bytes, mut out: List[UdpPacket]) -> Result[u64,
-    NetError] waits
+pub fn udp_try_recv(
+    mut s: UdpSocket,
+    mut buf: Bytes,
+    mut out: List[UdpPacket],
+) -> Result[u64, NetError] waits
 
-pub fn udp_send(mut s: UdpSocket, data: Bytes, pkts: List[UdpTx], until: Until) -> Result[u64,
-    NetError] waits
+pub fn udp_send(
+    mut s: UdpSocket,
+    data: Bytes,
+    pkts: List[UdpTx],
+    until: Until,
+) -> Result[u64, NetError] waits
 
 pub fn udp_local_addr(s: UdpSocket) -> Result[Addr, NetError] waits

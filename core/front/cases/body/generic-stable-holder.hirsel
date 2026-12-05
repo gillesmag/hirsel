@@ -53,9 +53,13 @@ fn widened() -> u64 {
 }
 
 fn make_span2(r: Region, start: u64, end: u64) -> Result[Span2 in r, Capacity] {
-    match build_in(r, bytes 16, fn(mut d: Dest[Span2]) -> Result[Child[Span2], BuildError] {
-        dest.put(mut d, Span2(start: start, end: end))
-    }) {
+    match build_in(
+        r,
+        bytes 16,
+        fn(mut d: Dest[Span2]) -> Result[Child[Span2], BuildError] {
+            dest.put(mut d, Span2(start: start, end: end))
+        },
+    ) {
         Ok(take built) => Ok(finish(take built)),
         Error(Overflow) => fail("fixed document size"),
     }

@@ -37,21 +37,44 @@ type LevelStart: send {
     ready: Sender[()]
 }
 
-pub fn level_world(tasks: Tasks, clock: Clock, take holds: List[LevelHold], world_bytes: u64) ->
-    Result[LevelWorld, Error] waits {
-    let (outlet, inbound): (Sender[object_writer.LevelCommand], Receiver[
-        object_writer.LevelCommand]) = disk_allocation(fn() -> Result[(Sender[
-        object_writer.LevelCommand], Receiver[object_writer.LevelCommand]), Error] {
-        Ok(channel.new(1))
-    })?
-    let (ready, started): (Sender[()], Receiver[()]) = failure_result_from_rep(types.capacity(
+pub fn level_world(
+    tasks: Tasks,
+    clock: Clock,
+    take holds: List[LevelHold],
+    world_bytes: u64,
+) -> Result[LevelWorld, Error] waits {
+    let (
+        outlet,
+        inbound,
+    ): (
+        Sender[object_writer.LevelCommand],
+        Receiver[object_writer.LevelCommand],
+    ) = disk_allocation(
+        fn() -> Result[
+            (Sender[object_writer.LevelCommand], Receiver[object_writer.LevelCommand]),
+            Error,
+        ] {
+            Ok(channel.new(1))
+        },
+    )?
+    let (
+        ready,
+        started,
+    ): (Sender[()], Receiver[()]) = failure_result_from_rep(types.capacity(
         bound bytes 64 {
-        channel.new(1)
-    }))?
-    let start = LevelStart(clock, tasks, holds: take holds, commands: take inbound,
-        outlet: channel.sender(outlet), ready: take ready)
-    let worker = task.try_spawn(tasks, bytes world_bytes, take start, level_world_loop) ?=> |(room,
-        _)| Full(Allocation(room))
+            channel.new(1)
+        },
+    ))?
+    let start = LevelStart(
+        clock,
+        tasks,
+        holds: take holds,
+        commands: take inbound,
+        outlet: channel.sender(outlet),
+        ready: take ready,
+    )
+    let worker = task.try_spawn(tasks, bytes world_bytes, take start, level_world_loop)
+        ?=> |(room, _)| Full(Allocation(room))
     channel.receive(started) ?=> |_| Io(Closed)
     Ok(LevelWorld(commands: take outlet, worker: take worker))
 }
@@ -61,10 +84,14 @@ pub fn level_sync(mut w: LevelWorld) -> Result[LevelSync, Error] {
 }
 
 pub fn level_mark(mut s: LevelSync, label: u64) -> Result[(), Error] waits {
-    let (response, await_mark): (Sender[()], Receiver[()]) = failure_result_from_rep(types.capacity(
+    let (
+        response,
+        await_mark,
+    ): (Sender[()], Receiver[()]) = failure_result_from_rep(types.capacity(
         bound bytes 64 {
-        channel.new(1)
-    }))?
+            channel.new(1)
+        },
+    ))?
     channel.send(s.commands, MarkLevel(label, take response)) ?=> |_| Io(Closed)
     channel.receive(await_mark) ?=> |_| Io(Closed)
     Ok(())
@@ -76,14 +103,25 @@ pub fn level_log(take w: LevelWorld) -> Result[List[LevelEvent], Error] waits {
     Ok(task.join(take worker) ?=> |_| Io(Closed))
 }
 
-fn level_event(mut events: List[LevelEvent], name: String, epoch: u64, kind: LevelKind,
-    clock: Clock) {
-    list.push(mut events, LevelEvent(level: string.from(name), epoch, kind, at_ns: host.mono_ns(
-        clock)))
+fn level_event(
+    mut events: List[LevelEvent],
+    name: String,
+    epoch: u64,
+    kind: LevelKind,
+    clock: Clock,
+) {
+    list.push(
+        mut events,
+        LevelEvent(level: string.from(name), epoch, kind, at_ns: host.mono_ns(clock)),
+    )
 }
 
-fn level_released(name: String, holds: List[LevelHold], events: List[LevelEvent], clock: Clock) ->
-    bool {
+fn level_released(
+    name: String,
+    holds: List[LevelHold],
+    events: List[LevelEvent],
+    clock: Clock,
+) -> bool {
     for hold in holds {
         if hold.level != name {
             continue
@@ -112,8 +150,12 @@ fn level_released(name: String, holds: List[LevelHold], events: List[LevelEvent]
     true
 }
 
-fn level_sample(mut opens: List[object_writer.LevelOpen], holds: List[LevelHold], mut events: List[
-    LevelEvent], clock: Clock) {
+fn level_sample(
+    mut opens: List[object_writer.LevelOpen],
+    holds: List[LevelHold],
+    mut events: List[LevelEvent],
+    clock: Clock,
+) {
     let mut i = 0u64
     while i < list.len(opens) limit list.len(opens) {
         if let Error(Closed) = channel.try_receive(opens[i].lifetime) {
@@ -136,8 +178,12 @@ fn level_sample(mut opens: List[object_writer.LevelOpen], holds: List[LevelHold]
     }
 }
 
-fn level_sample_open(mut active: object_writer.LevelOpen, holds: List[LevelHold], mut events: List[
-    LevelEvent], clock: Clock) -> bool {
+fn level_sample_open(
+    mut active: object_writer.LevelOpen,
+    holds: List[LevelHold],
+    mut events: List[LevelEvent],
+    clock: Clock,
+) -> bool {
     let progress = latest.read(active.progress)
     if progress.position > active.requested {
         active.requested = progress.position
@@ -148,8 +194,8 @@ fn level_sample_open(mut active: object_writer.LevelOpen, holds: List[LevelHold]
     let mut changed = false
     for slot_index in 0u64 .. list.len(active.names) {
         let name = view active.names[slot_index]
-        if progress.position > active.synced[slot_index] && level_released(name, holds, events,
-            clock) {
+        if progress.position > active.synced[slot_index]
+            && level_released(name, holds, events, clock) {
             active.synced[slot_index] = progress.position
             level_event(mut events, name, progress.epoch, Synced(progress.position), clock)
             let old = latest.read(active.frontiers)
@@ -157,8 +203,10 @@ fn level_sample_open(mut active: object_writer.LevelOpen, holds: List[LevelHold]
             seqs[slot_index] = progress.seq
             latest.publish(active.frontiers, arc.new(object_writer.WeakFrontiers(seqs)))
             for weaker in 0u64 .. slot_index + 1 {
-                let _ = channel.try_send(active.notices[weaker], WeakSynced(slot_index,
-                    progress.seq))
+                let _ = channel.try_send(
+                    active.notices[weaker],
+                    WeakSynced(slot_index, progress.seq),
+                )
             }
             changed = true
         }
@@ -171,10 +219,15 @@ fn level_world_loop(take input: LevelStart) -> List[LevelEvent] waits {
     for hold in input.holds {
         if let At(at) = hold.until {
             if at > host.mono_ns(input.clock) {
-                let timer = object_writer.LevelTimer(at, clock: input.clock, outlet: channel.sender(
-                    input.outlet))
-                list.push(mut timers, task.spawn(input.tasks, bytes 0, take timer,
-                    object_writer.wake_level_at))
+                let timer = object_writer.LevelTimer(
+                    at,
+                    clock: input.clock,
+                    outlet: channel.sender(input.outlet),
+                )
+                list.push(
+                    mut timers,
+                    task.spawn(input.tasks, bytes 0, take timer, object_writer.wake_level_at),
+                )
             }
         }
     }

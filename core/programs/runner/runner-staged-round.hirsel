@@ -20,9 +20,12 @@ fn mark_round_hits(subs: Subscriptions, hits: List[(u64, bool)], mut fenced: Fen
             continue
         }
         let shared = option.unwrap(seat_value(subs.indexed, serial))
-        seat_walk(shared.subscribers, scoped fn(_serial: u64, id: SubId) {
-            map.insert(mut fenced.sessions, id.who, ())
-        })
+        seat_walk(
+            shared.subscribers,
+            scoped fn(_serial: u64, id: SubId) {
+                map.insert(mut fenced.sessions, id.who, ())
+            },
+        )
     }
 }
 
@@ -35,8 +38,13 @@ type CoverProjection {
     group: Option[Arc[GroupProjection]]
 }
 
-fn view_round[G: send, H: shareable + inert + send](b: Board[G, H], newest: store.Snapshot,
-    serial: u64, read: bool, mut projected: Option[CoverProjection]) -> Option[ViewRound] waits {
+fn view_round[G: send, H: shareable + inert + send](
+    b: Board[G, H],
+    newest: store.Snapshot,
+    serial: u64,
+    read: bool,
+    mut projected: Option[CoverProjection],
+) -> Option[ViewRound] waits {
     let shared = seat_value(b.subs.indexed, serial)?
     let Some(key) = shared.key else {
         return None
@@ -45,17 +53,23 @@ fn view_round[G: send, H: shareable + inert + send](b: Board[G, H], newest: stor
         fail("runner: missing live view image")
     }
     let mut members: List[SubId] = list.with_capacity(shared.live)
-    seat_walk(shared.subscribers, scoped fn(_serial: u64, id: SubId) {
-        let member = option.unwrap(sub_at(b.subs, id.who, id.sub))
-        if member.live {
-            list.push(mut members, id)
-        }
-    })
+    seat_walk(
+        shared.subscribers,
+        scoped fn(_serial: u64, id: SubId) {
+            let member = option.unwrap(sub_at(b.subs, id.who, id.sub))
+            if member.live {
+                list.push(mut members, id)
+            }
+        },
+    )
     if !read {
         if let Some(prior) = projected {
             if prior.entry == key.entry && prior.image.covers == image.covers {
-                return Some(ViewRound(key: clone(key), members: take members,
-                    update: Rows(clone(prior.group))))
+                return Some(ViewRound(
+                    key: clone(key),
+                    members: take members,
+                    update: Rows(clone(prior.group)),
+                ))
             }
         }
     }
@@ -64,8 +78,11 @@ fn view_round[G: send, H: shareable + inert + send](b: Board[G, H], newest: stor
     let progress = advance_view(b, newest, member, image, read)
     if let Rows(group) = view progress {
         if packed_for_stage(group) {
-            projected = Some(CoverProjection(entry: clone(key.entry), image: arc.share(image),
-                group: clone(group)))
+            projected = Some(CoverProjection(
+                entry: clone(key.entry),
+                image: arc.share(image),
+                group: clone(group),
+            ))
         }
     }
     Some(ViewRound(key: clone(key), members: take members, update: take progress))
@@ -91,8 +108,11 @@ fn staged_view_ok(progress: SubUpdate) -> bool {
     }
 }
 
-fn stage_round[G: send, H: shareable + inert + send](b: Board[G, H], newest: store.Snapshot,
-    allowance: u64) -> Option[StagedRound] waits {
+fn stage_round[G: send, H: shareable + inert + send](
+    b: Board[G, H],
+    newest: store.Snapshot,
+    allowance: u64,
+) -> Option[StagedRound] waits {
     let attempted = bound bytes allowance {
         plan_staged(b, newest)
     }
@@ -102,8 +122,10 @@ fn stage_round[G: send, H: shareable + inert + send](b: Board[G, H], newest: sto
     }
 }
 
-fn plan_staged[G: send, H: shareable + inert + send](b: Board[G, H], newest: store.Snapshot) ->
-    Option[StagedRound] waits {
+fn plan_staged[G: send, H: shareable + inert + send](
+    b: Board[G, H],
+    newest: store.Snapshot,
+) -> Option[StagedRound] waits {
     let mut hits = match affected_routes(b, newest) {
         Ok(take hits) => take hits,
         Error(_) => return None
@@ -120,20 +142,41 @@ fn plan_staged[G: send, H: shareable + inert + send](b: Board[G, H], newest: sto
             list.push(mut views, take next)
         }
     }
-    Some(StagedRound(base: published_version(b.base), version: store.version(newest),
-        fenced: take fenced, resets: replace(mut hits.resets, map.new()), views: take views))
+    Some(StagedRound(
+        base: published_version(b.base),
+        version: store.version(newest),
+        fenced: take fenced,
+        resets: replace(mut hits.resets, map.new()),
+        views: take views,
+    ))
 }
 
-fn install_staged[G: send, H: shareable + inert + send](mut b: Board[G, H], mut fenced: Fenced,
-    take released: store.Snapshot, take prepared: StagedRound) -> Owes {
-    let StagedRound(version: version, fenced: take hits, resets: take resets, views: take plans,
-        ..) = take prepared
+fn install_staged[G: send, H: shareable + inert + send](
+    mut b: Board[G, H],
+    mut fenced: Fenced,
+    take released: store.Snapshot,
+    take prepared: StagedRound,
+) -> Owes {
+    let StagedRound(
+        version: version,
+        fenced: take hits,
+        resets: take resets,
+        views: take plans,
+        ..,
+    ) = take prepared
     fenced = take hits
     let mut owes = owes_new()
     for take planned in plans {
         let ViewRound(key: take key, members: take members, update: take progress) = take planned
-        apply_view_round(mut b.subs, mut owes, mut fenced, take key, members, version,
-            take progress)
+        apply_view_round(
+            mut b.subs,
+            mut owes,
+            mut fenced,
+            take key,
+            members,
+            version,
+            take progress,
+        )
     }
     reset_incarnation_sessions(mut b.subs, mut owes, mut fenced, resets, version)
     b.base = RowsAt(take released)

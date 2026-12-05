@@ -10,13 +10,15 @@ fn grow(mut xs: List[u64]) {
 }
 
 fn refused() -> u64 {
-    let got = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 0 {
-            let mut xs: List[u64] = list.new()
-            grow(mut xs)
-            list.len(xs)
-        }
-    })
+    let got = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 0 {
+                let mut xs: List[u64] = list.new()
+                grow(mut xs)
+                list.len(xs)
+            }
+        },
+    )
     match caught(take got) {
         Some(e) => e.requested * 100 + e.available,
         None => 0

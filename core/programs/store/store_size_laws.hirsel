@@ -47,11 +47,16 @@ fn granted_open_commit(take input: GrantedOpen) -> Result[(), Error] waits {
     let codec = std.codec.of_bytes()
     let _ = law_table(mut db, "values", std.codec.key_u64(), codec)?
     let t = table(mut db, "values", std.codec.key_u64(), codec)?
-    let saved = run(mut db, None, t, fn(mut tx, call_env) -> Result[(), Error] {
-        let mut value: Bytes = list.with_capacity(64)
-        list.fill(mut value, 64, 7u8)
-        put(mut tx, call_env, 1, value)
-    })?
+    let saved = run(
+        mut db,
+        None,
+        t,
+        fn(mut tx, call_env) -> Result[(), Error] {
+            let mut value: Bytes = list.with_capacity(64)
+            list.fill(mut value, 64, 7u8)
+            put(mut tx, call_env, 1, value)
+        },
+    )?
     let Committed(done) = saved else {
         return Error(Foreign)
     }
@@ -114,16 +119,22 @@ fn check_directory_sizing_boundary(o: Settings) {
 //            = 33,749,700, above the write peak of 2 × 16,777,296
 //   total: 102,053,988
 @test
-fn directory_grant_covers_journal_worker(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn directory_grant_covers_journal_worker(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     if journal_channel_bytes() != 528 {
         fail("§1.1: the five Directory connections cost 528 bytes")
     }
     let o = group_override(67108864)
     let need = 136132692u64
-    match (bound bytes 0u64 {
-        directory_writer_need(o)
-    }) {
+    match (
+        bound bytes 0u64 {
+            directory_writer_need(o)
+        }
+    ) {
         Ok(total) if total == need => (),
         Ok(total) => {
             let mut text = string.from("§1.1: unexpected Directory need ")
@@ -144,8 +155,10 @@ fn directory_grant_covers_journal_worker(d: Dir, c: Clock, r: Random, tasks: Tas
     let options = opening_plan(place)
     let total = planned_bytes(place)
     let plan = writer_plan_funded(Directory, options) ?=> |_| Missing("writer plan")
-    if total != need || writer_bytes(plan) != need || options.group_bytes != 67108864u32 ||
-        options.resident_limit != 1048576 {
+    if total != need
+        || writer_bytes(plan) != need
+        || options.group_bytes != 67108864u32
+        || options.resident_limit != 1048576 {
         fail("§1.1: the Directory peak at its exact share")
     }
     let input = GrantedOpen(tasks, d: disk_test_directory(d), c, r, options: planned_opening(place))
@@ -171,8 +184,12 @@ fn directory_grant_covers_journal_worker(d: Dir, c: Clock, r: Random, tasks: Tas
 // (the cut phase, 33,749,700, wins there; directory_grant_covers_journal_worker
 // keeps the default figure).
 @test
-fn small_directory_place_need(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn small_directory_place_need(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let mut o = group_override(65536)
     o.pack_bytes = Some(65536)
     o.resident_limit = Some(history.MIB)
@@ -233,11 +250,19 @@ type GrantedBucketOpen: send {
 }
 
 fn granted_bucket_cut(take input: GrantedBucketOpen) -> Result[(), Error] waits {
-    let client = bucket_endpoint_client(input.endpoint, input.network, input.c, input.tasks,
-        "s3.test", 2151, true, 1)?
+    let client = bucket_endpoint_client(
+        input.endpoint,
+        input.network,
+        input.c,
+        input.tasks,
+        "s3.test",
+        2151,
+        true,
+        1,
+    )?
     let authority = object_authority(take client, "bucket", BUCKET_LAW_OP_MS)
-    let mut db = open_authority(input.tasks, take authority, input.c, input.r,
-        input.options) ?=> |Refusal(error: take problem, ..)| take problem
+    let mut db = open_authority(input.tasks, take authority, input.c, input.r, input.options)
+        ?=> |Refusal(error: take problem, ..)| take problem
     bucket_law_commit(mut db, 7)?
     bucket_law_checkpoint(mut db)?
     close(take db)
@@ -272,8 +297,11 @@ fn bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result[(), E
     let capture = option.unwrap(planned_capture(place))
     let writer = result.unwrap(writer_plan_funded(kind, opening_plan(place)))
     let selected_plan = opening_plan(place)
-    let directory = option.unwrap(
-        directory_envelope(selected_plan.resident_limit, selected_plan.head_directory_bytes))
+    let directory = option
+        .unwrap(directory_envelope(
+        selected_plan.resident_limit,
+        selected_plan.head_directory_bytes,
+    ))
     if plan_bytes(capture) != writer_bytes(writer) - lanes.lane_bytes - directory {
         fail("§1.1: the capture envelope must use the sized writer grant")
     }
@@ -289,17 +317,25 @@ fn bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result[(), E
     }
     let service = view refused.parts[n - 2]
     let starter = view refused.parts[n - 1]
-    if service.0 != "follower_service" || service.1 != follower_service_bytes() || starter.0 !=
-        "follower_starter" || starter.1 != follower_starter_bytes() {
+    if service.0 != "follower_service"
+        || service.1 != follower_service_bytes()
+        || starter.0 != "follower_starter"
+        || starter.1 != follower_starter_bytes() {
         fail("§1.1: the Bucket shortage must itemize both capture terms")
     }
     if writer_bytes(writer) != writer_need {
         fail("§1.1: the Bucket writer plan at its exact grant")
     }
-    let archive = ArchiveSettings(probe_deadline_ns: None, binding: Some(7u64), op_ms: Some(1u64),
-        tick_ms: None, hold_bytes: None, task_bytes: None)
-    let arch_plan = result.unwrap(
-        writer_plan_funded(kind, archive_law_plan(opening_plan(place), archive)))
+    let archive = ArchiveSettings(
+        probe_deadline_ns: None,
+        binding: Some(7u64),
+        op_ms: Some(1u64),
+        tick_ms: None,
+        hold_bytes: None,
+        task_bytes: None,
+    )
+    let arch_plan = result
+        .unwrap(writer_plan_funded(kind, archive_law_plan(opening_plan(place), archive)))
     let before = writer_law_room()
     let reserved = reserve_archive_worker(tasks, result.unwrap(archive_policy(archive)), true)?
     let allocated = before - writer_law_room()
@@ -308,8 +344,14 @@ fn bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result[(), E
     }
     let _ = take reserved
     let sim = s3.bucket.start(tasks, c, s3.bucket.spec(2151))
-    let input = GrantedBucketOpen(endpoint: clone(sim.endpoint), network: sim.network, c: sim.time,
-        r, tasks, options: planned_opening(place))
+    let input = GrantedBucketOpen(
+        endpoint: clone(sim.endpoint),
+        network: sim.network,
+        c: sim.time,
+        r,
+        tasks,
+        options: planned_opening(place),
+    )
     let running = task.spawn(tasks, bytes writer_need, take input, granted_bucket_cut)
     let opened = task.join(take running)
     let _ = bucket_law_finish(take sim)
@@ -341,8 +383,14 @@ fn small_bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result
         fail("§11.1 AP4a: the small Bucket shortage must name the whole place grant")
     }
     let sim = s3.bucket.start(tasks, c, s3.bucket.spec(2151))
-    let input = GrantedBucketOpen(endpoint: clone(sim.endpoint), network: sim.network, c: sim.time,
-        r, tasks, options: planned_opening(place))
+    let input = GrantedBucketOpen(
+        endpoint: clone(sim.endpoint),
+        network: sim.network,
+        c: sim.time,
+        r,
+        tasks,
+        options: planned_opening(place),
+    )
     let running = task.spawn(tasks, bytes writer_need, take input, granted_bucket_cut)
     let opened = task.join(take running)
     let _ = bucket_law_finish(take sim)
@@ -358,8 +406,10 @@ fn staged_row_layout_charge() -> Result[(), Error] {
         return Error(Missing("staged row logical size changed"))
     }
     let mut ops = pages.empty_ops()
-    pages.push_data_row(mut ops.rows,
-        format.DataOp(key: list.new(), value: None, trim: None, prior: None))
+    pages.push_data_row(
+        mut ops.rows,
+        format.DataOp(key: list.new(), value: None, trim: None, prior: None),
+    )
     let staged = pages.Staged(ops: take ops, stream_ops: pages.empty_ops())
     let before = writer_law_room()
     let frozen = arc.new(take staged)
@@ -380,12 +430,18 @@ fn staged_row_layout_charge() -> Result[(), Error] {
 fn directory_grows_past_default(c: Clock) -> Result[(), Error] {
     let mut db = raw_test_db(c, 134217728)
     let initial = accounts(db).directory_grant
-    let seeded = execute(mut db, 0, 20, None, scoped fn(mut tx: Tx) -> Result[(), Error] {
-        for key in 0u64 .. 16384 {
-            put_bytes(mut tx, 1, types.key_word(key), types.key_word(key + 1))?
-        }
-        Ok(())
-    })?
+    let seeded = execute(
+        mut db,
+        0,
+        20,
+        None,
+        scoped fn(mut tx: Tx) -> Result[(), Error] {
+            for key in 0u64 .. 16384 {
+                put_bytes(mut tx, 1, types.key_word(key), types.key_word(key + 1))?
+            }
+            Ok(())
+        },
+    )?
     if let Committed(_) = seeded {} else {
         return Error(Missing("ordinary grant must admit the initial 16384 rows"))
     }
@@ -401,8 +457,10 @@ fn directory_grows_past_default(c: Clock) -> Result[(), Error] {
     let Ok(Ok(Refused(Allocation(room)))) = refused else {
         return Error(Missing("directory growth allocation refusal"))
     }
-    if room.requested <= room.available || version(snapshot(db)) != before || value_at(snapshot(db),
-        16384) != 0 || accounts(db).directory_used != initial {
+    if room.requested <= room.available
+        || version(snapshot(db)) != before
+        || value_at(snapshot(db), 16384) != 0
+        || accounts(db).directory_used != initial {
         return Error(Missing("refused directory growth changed the head"))
     }
     // A 1.5 MiB caller covers the two 16640-slot grants and the walk,
@@ -414,14 +472,19 @@ fn directory_grows_past_default(c: Clock) -> Result[(), Error] {
         return Error(Missing("bounded directory growth must admit the 16385th row"))
     }
     let funded = accounts(db)
-    if initial != 721192 || funded.directory_used != 732456 || funded.directory_grant !=
-        funded.directory_used || value_at(snapshot(db), 16384) != 16385 {
+    if initial != 721192
+        || funded.directory_used != 732456
+        || funded.directory_grant != funded.directory_used
+        || value_at(snapshot(db), 16384) != 16385 {
         return Error(Missing("full head credit after growth"))
     }
     let head = pages.holder_heads(db.holders)[0]
     let bank = head.bank
-    let root = option.unwrap(page_layout.collection_child(head.roots.collections.root,
-        failure_result_from_rep(catalog.prefix(1))?))
+    let root = option
+        .unwrap(page_layout.collection_child(
+        head.roots.collections.root,
+        failure_result_from_rep(catalog.prefix(1))?,
+    ))
     for k in 0u64 .. 16385 {
         let Some((leaf, slot, _)) = head_directory.lookup(bank, root, 1, types.key_word(k)) else {
             return Error(Missing("row missing from grown head directory"))
@@ -436,10 +499,21 @@ fn directory_grows_past_default(c: Clock) -> Result[(), Error] {
 
 @test
 fn store_settings_removed_keys_refuse() -> Result[(), ()] {
-    let budget = std.data.Limits(input_bytes: 8192, depth: 32, nodes: 256, collection: 64,
-        decoded_bytes: 32768, comparison_bytes: 8192, diagnostics: 4, validation_steps: 0,
-        validation_bytes: 0)
-    for source in [b"store.Options()", b"store.Overrides()", b"store.Settings(lease_ms: Some(1))",
+    let budget = std.data.Limits(
+        input_bytes: 8192,
+        depth: 32,
+        nodes: 256,
+        collection: 64,
+        decoded_bytes: 32768,
+        comparison_bytes: 8192,
+        diagnostics: 4,
+        validation_steps: 0,
+        validation_bytes: 0,
+    )
+    for source in [
+        b"store.Options()",
+        b"store.Overrides()",
+        b"store.Settings(lease_ms: Some(1))",
         b"store.Settings(lease_ms: Some(1), snapshot: Some(SnapshotSettings(lease_ms: Some(1))))",
         b"store.Settings(tiered_scan_window: Some(8))",
         b"store.Settings(lease_generations: Some(1))",
@@ -450,9 +524,11 @@ fn store_settings_removed_keys_refuse() -> Result[(), ()] {
         b"store.Settings(archive: Some(ArchiveSettings(binding_id: Some(1), binding: Some(1))))",
         b"store.Settings(checkpoint_task_bytes: Some(65536))",
         b"store.Settings(checkpoint_task_bytes: Some(65536), checkpoint_bytes: Some(65536))",
-        b"store.Settings(retain: Some(2))", b"store.Settings(target_ms: Some(1))",
+        b"store.Settings(retain: Some(2))",
+        b"store.Settings(target_ms: Some(1))",
         b"store.Settings(target_ms: Some(1), scrub: Some(ScrubSettings(target_ms: Some(1))))",
-        b"store.Settings(retained_checkpoints: Some(2), retain: Some(2))"] {
+        b"store.Settings(retained_checkpoints: Some(2), retain: Some(2))",
+    ] {
         match read_settings(source, budget) {
             Error(std.data.Report(outcome: Invalid, ..)) => (),
             _ => fail("removed Store setting accepted or refused for a resource limit"),
@@ -460,7 +536,8 @@ fn store_settings_removed_keys_refuse() -> Result[(), ()] {
     }
     for source in [
         b"store.StreamPlan(sid: HostStreamId(hi: 1, lo: 2), prefix: \"journal\", batching: Batching(), limits: StreamSettings())",
-        b"store.StreamPlan(sid: HostStreamId(hi: 1, lo: 2), prefix: \"journal\", batching: Batching(), limits: StreamSettings(), stream: StreamSettings())"] {
+        b"store.StreamPlan(sid: HostStreamId(hi: 1, lo: 2), prefix: \"journal\", batching: Batching(), limits: StreamSettings(), stream: StreamSettings())",
+    ] {
         match read_stream_plan(source, budget) {
             Error(std.data.Report(outcome: Invalid, ..)) => (),
             _ => fail("removed stream limits key accepted"),
@@ -477,8 +554,11 @@ fn store_settings_removed_keys_refuse() -> Result[(), ()] {
     }
     let input = b"store.Settings(checkpoint_bytes: Some(65536), retained_checkpoints: Some(2))"
     match read_settings(input, budget) {
-        Ok(s) if s.checkpoint_bytes == Some(65536u64) && s.retained_checkpoints == Some(2u8) &&
-            s.resident_limit == None => Ok(()),
+        Ok(
+            s,
+        ) if s.checkpoint_bytes == Some(65536u64)
+            && s.retained_checkpoints == Some(2u8)
+            && s.resident_limit == None => Ok(()),
         _ => fail("partial typed Store settings lost an explicit or omitted field"),
     }
 }
@@ -486,77 +566,175 @@ fn store_settings_removed_keys_refuse() -> Result[(), ()] {
 @test
 fn store_setting_refusals() -> Result[(), ()] {
     let lanes = bucket_law_lanes(1)
-    let budget = std.data.Limits(input_bytes: 8192, depth: 32, nodes: 256, collection: 64,
-        decoded_bytes: 32768, comparison_bytes: 8192, diagnostics: 4, validation_steps: 0,
-        validation_bytes: 0)
+    let budget = std.data.Limits(
+        input_bytes: 8192,
+        depth: 32,
+        nodes: 256,
+        collection: 64,
+        decoded_bytes: 32768,
+        comparison_bytes: 8192,
+        diagnostics: 4,
+        validation_steps: 0,
+        validation_bytes: 0,
+    )
     let directory_kind: Kind = Directory
     let memory_kind: Kind = Memory
     let bucket_kind: Kind = Bucket(lanes)
-    for (kind, field, source) in [
-        (directory_kind, "store.tiered_pager_queue",
-            b"store.Settings(tiered_pager_queue: Some(0))"),
+    for (
+        kind,
+        field,
+        source,
+    ) in [
+        (
+            directory_kind,
+            "store.tiered_pager_queue",
+            b"store.Settings(tiered_pager_queue: Some(0))",
+        ),
         (memory_kind, "store.tiered_pager_queue", b"store.Settings(tiered_pager_queue: Some(1))"),
-        (directory_kind, "store.tiered_pager_queue",
-            b"store.Settings(tiered_pager_queue: Some(18446744073709551615))"),
-        (directory_kind, "store.transfer.frame_batch",
-            b"store.Settings(transfer: Some(TransferSettings(frame_batch: Some(0))))"),
-        (memory_kind, "store.transfer.frame_batch",
-            b"store.Settings(transfer: Some(TransferSettings(frame_batch: Some(1))))"),
-        (directory_kind, "store.journal.bulk_bytes",
-            b"store.Settings(journal: Some(JournalSettings(bulk_bytes: Some(0))))"),
-        (bucket_kind, "store.journal.bulk_bytes",
-            b"store.Settings(journal: Some(JournalSettings(bulk_bytes: Some(1))))"),
-        (directory_kind, "store.journal.small_groups",
-            b"store.Settings(journal: Some(JournalSettings(small_groups: Some(0))))"),
-        (bucket_kind, "store.journal.small_groups",
-            b"store.Settings(journal: Some(JournalSettings(small_groups: Some(1))))"),
-        (directory_kind, "store.journal.lock_poll_ns",
-            b"store.Settings(journal: Some(JournalSettings(lock_poll_ns: Some(0))))"),
-        (bucket_kind, "store.journal.lock_poll_ns",
-            b"store.Settings(journal: Some(JournalSettings(lock_poll_ns: Some(1))))"),
-        (bucket_kind, "store.archive.probe_deadline_ns",
-            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1), op_ms: Some(1), probe_deadline_ns: Some(0))))"),
-        (directory_kind, "store.archive.probe_deadline_ns",
-            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1), op_ms: Some(1), probe_deadline_ns: Some(1))))"),
-        (bucket_kind, "store.snapshot.lease_ms",
-            b"store.Settings(snapshot: Some(SnapshotSettings(lease_ms: Some(0))))"),
-        (bucket_kind, "store.snapshot.lease_ms",
-            b"store.Settings(snapshot: Some(SnapshotSettings(lease_ms: Some(18446744073710))))"),
-        (bucket_kind, "store.snapshot.lease_generations",
-            b"store.Settings(snapshot: Some(SnapshotSettings(lease_generations: Some(0))))"),
-        (directory_kind, "store.snapshot.lease_ms",
-            b"store.Settings(snapshot: Some(SnapshotSettings(lease_ms: Some(1))))"),
-        (directory_kind, "store.snapshot.lease_generations",
-            b"store.Settings(snapshot: Some(SnapshotSettings(lease_generations: Some(1))))"),
-        (memory_kind, "store.archive.binding",
-            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1), op_ms: Some(1))))"),
-        (directory_kind, "store.archive.binding",
-            b"store.Settings(archive: Some(ArchiveSettings(hold_bytes: Some(1))))"),
-        (directory_kind, "store.archive.binding",
-            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(0))))"),
-        (directory_kind, "store.archive.op_ms",
-            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1))))"),
-        (directory_kind, "store.archive.op_ms",
-            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1), op_ms: Some(0))))"),
-        (directory_kind, "store.archive.op_ms",
-            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1), op_ms: Some(18446744073710))))"),
-        (directory_kind, "store.archive.tick_ms",
-            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1), op_ms: Some(1), tick_ms: Some(0))))"),
-        (directory_kind, "store.archive.tick_ms",
-            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1), op_ms: Some(1), tick_ms: Some(18446744073710))))"),
-        (directory_kind, "store.archive.task_bytes",
-            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1), op_ms: Some(1), task_bytes: Some(0))))"),
-        (directory_kind, "store.archive.task_bytes",
-            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1), op_ms: Some(1), task_bytes: Some(18446744073709551615))))"),
+        (
+            directory_kind,
+            "store.tiered_pager_queue",
+            b"store.Settings(tiered_pager_queue: Some(18446744073709551615))",
+        ),
+        (
+            directory_kind,
+            "store.transfer.frame_batch",
+            b"store.Settings(transfer: Some(TransferSettings(frame_batch: Some(0))))",
+        ),
+        (
+            memory_kind,
+            "store.transfer.frame_batch",
+            b"store.Settings(transfer: Some(TransferSettings(frame_batch: Some(1))))",
+        ),
+        (
+            directory_kind,
+            "store.journal.bulk_bytes",
+            b"store.Settings(journal: Some(JournalSettings(bulk_bytes: Some(0))))",
+        ),
+        (
+            bucket_kind,
+            "store.journal.bulk_bytes",
+            b"store.Settings(journal: Some(JournalSettings(bulk_bytes: Some(1))))",
+        ),
+        (
+            directory_kind,
+            "store.journal.small_groups",
+            b"store.Settings(journal: Some(JournalSettings(small_groups: Some(0))))",
+        ),
+        (
+            bucket_kind,
+            "store.journal.small_groups",
+            b"store.Settings(journal: Some(JournalSettings(small_groups: Some(1))))",
+        ),
+        (
+            directory_kind,
+            "store.journal.lock_poll_ns",
+            b"store.Settings(journal: Some(JournalSettings(lock_poll_ns: Some(0))))",
+        ),
+        (
+            bucket_kind,
+            "store.journal.lock_poll_ns",
+            b"store.Settings(journal: Some(JournalSettings(lock_poll_ns: Some(1))))",
+        ),
+        (
+            bucket_kind,
+            "store.archive.probe_deadline_ns",
+            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1), op_ms: Some(1), probe_deadline_ns: Some(0))))",
+        ),
+        (
+            directory_kind,
+            "store.archive.probe_deadline_ns",
+            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1), op_ms: Some(1), probe_deadline_ns: Some(1))))",
+        ),
+        (
+            bucket_kind,
+            "store.snapshot.lease_ms",
+            b"store.Settings(snapshot: Some(SnapshotSettings(lease_ms: Some(0))))",
+        ),
+        (
+            bucket_kind,
+            "store.snapshot.lease_ms",
+            b"store.Settings(snapshot: Some(SnapshotSettings(lease_ms: Some(18446744073710))))",
+        ),
+        (
+            bucket_kind,
+            "store.snapshot.lease_generations",
+            b"store.Settings(snapshot: Some(SnapshotSettings(lease_generations: Some(0))))",
+        ),
+        (
+            directory_kind,
+            "store.snapshot.lease_ms",
+            b"store.Settings(snapshot: Some(SnapshotSettings(lease_ms: Some(1))))",
+        ),
+        (
+            directory_kind,
+            "store.snapshot.lease_generations",
+            b"store.Settings(snapshot: Some(SnapshotSettings(lease_generations: Some(1))))",
+        ),
+        (
+            memory_kind,
+            "store.archive.binding",
+            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1), op_ms: Some(1))))",
+        ),
+        (
+            directory_kind,
+            "store.archive.binding",
+            b"store.Settings(archive: Some(ArchiveSettings(hold_bytes: Some(1))))",
+        ),
+        (
+            directory_kind,
+            "store.archive.binding",
+            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(0))))",
+        ),
+        (
+            directory_kind,
+            "store.archive.op_ms",
+            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1))))",
+        ),
+        (
+            directory_kind,
+            "store.archive.op_ms",
+            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1), op_ms: Some(0))))",
+        ),
+        (
+            directory_kind,
+            "store.archive.op_ms",
+            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1), op_ms: Some(18446744073710))))",
+        ),
+        (
+            directory_kind,
+            "store.archive.tick_ms",
+            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1), op_ms: Some(1), tick_ms: Some(0))))",
+        ),
+        (
+            directory_kind,
+            "store.archive.tick_ms",
+            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1), op_ms: Some(1), tick_ms: Some(18446744073710))))",
+        ),
+        (
+            directory_kind,
+            "store.archive.task_bytes",
+            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1), op_ms: Some(1), task_bytes: Some(0))))",
+        ),
+        (
+            directory_kind,
+            "store.archive.task_bytes",
+            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1), op_ms: Some(1), task_bytes: Some(18446744073709551615))))",
+        ),
     ] {
         let settings = result.unwrap(read_settings(source, budget))
         if invalid_store_setting(kind, settings) != Some(clone(field)) {
             fail("Store validation lost the refused field")
         }
     }
-    for (source, key) in [
-        (b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1))))",
-            "store.archive.binding"),
+    for (
+        source,
+        key,
+    ) in [
+        (
+            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1))))",
+            "store.archive.binding",
+        ),
         (b"store.Settings(archive: Some(ArchiveSettings(op_ms: Some(1))))", "store.archive.op_ms"),
     ] {
         let template = result.unwrap(read_settings(source, budget))
@@ -565,27 +743,34 @@ fn store_setting_refusals() -> Result[(), ()] {
             _ => fail("template supplied an owner-only archive field"),
         }
     }
-    let instance = result.unwrap(read_settings(
+    let instance = result
+        .unwrap(read_settings(
         b"store.Settings(archive: Some(ArchiveSettings(binding: Some(3), op_ms: Some(4), tick_ms: Some(5))), snapshot: Some(SnapshotSettings(lease_generations: Some(6))))",
-        budget))
-    let template = result.unwrap(read_settings(
+        budget,
+    ))
+    let template = result
+        .unwrap(read_settings(
         b"store.Settings(archive: Some(ArchiveSettings(tick_ms: Some(7), hold_bytes: Some(8))), snapshot: Some(SnapshotSettings(lease_ms: Some(9))))",
-        budget))
+        budget,
+    ))
     let overlaid = result.unwrap(overlay_settings(bucket_kind, instance, template))
     let resolved = option.unwrap(result.unwrap(granted_archive(overlaid.archive, Some(3))))
     let lifetime = snapshot_fields(overlaid.snapshot)
-    if resolved.tick_ms != 5 || resolved.op_ms != 4 || resolved.hold_bytes != Some(8u64) ||
-        lifetime.lease_generations != Some(6u64) || lifetime.lease_ms != Some(9u64) {
+    if resolved.tick_ms != 5
+        || resolved.op_ms != 4
+        || resolved.hold_bytes != Some(8u64)
+        || lifetime.lease_generations != Some(6u64)
+        || lifetime.lease_ms != Some(9u64) {
         fail("Store archive or snapshot field precedence changed")
     }
     match granted_archive(overlaid.archive, Some(2)) {
         Error(Missing(key)) if key == "store.archive.binding" => (),
         _ => fail("archive binding accepted another sink's grant"),
     }
-    let bad_maintenance = result.unwrap(
-        read_settings(b"store.Settings(resident_limit: Some(1048575))", budget))
-    let good_maintenance = result.unwrap(
-        read_settings(b"store.Settings(resident_limit: Some(4194304))", budget))
+    let bad_maintenance = result
+        .unwrap(read_settings(b"store.Settings(resident_limit: Some(1048575))", budget))
+    let good_maintenance = result
+        .unwrap(read_settings(b"store.Settings(resident_limit: Some(4194304))", budget))
     match overlay_settings(Memory, bad_maintenance, good_maintenance) {
         Error(InvalidSetting(key, source: Instance)) if key == "store.resident_limit" => (),
         _ => fail("an invalid Store instance value did not name its source"),
@@ -594,12 +779,21 @@ fn store_setting_refusals() -> Result[(), ()] {
         Error(InvalidSetting(key, source: Template)) if key == "store.resident_limit" => (),
         _ => fail("an invalid Store template value did not name its source"),
     }
-    let bad = result.unwrap(read_settings(
-        b"store.Settings(journal: Some(JournalSettings(bulk_bytes: Some(0))))", budget))
-    let good = result.unwrap(read_settings(
-        b"store.Settings(journal: Some(JournalSettings(bulk_bytes: Some(65536))))", budget))
-    let sibling = result.unwrap(read_settings(
-        b"store.Settings(journal: Some(JournalSettings(small_groups: Some(64))))", budget))
+    let bad = result
+        .unwrap(read_settings(
+        b"store.Settings(journal: Some(JournalSettings(bulk_bytes: Some(0))))",
+        budget,
+    ))
+    let good = result
+        .unwrap(read_settings(
+        b"store.Settings(journal: Some(JournalSettings(bulk_bytes: Some(65536))))",
+        budget,
+    ))
+    let sibling = result
+        .unwrap(read_settings(
+        b"store.Settings(journal: Some(JournalSettings(small_groups: Some(64))))",
+        budget,
+    ))
     match overlay_settings(Directory, bad, good) {
         Error(InvalidSetting(key, source: Instance)) if key == "store.journal.bulk_bytes" => (),
         _ => fail("an invalid instance journal field did not name its source"),
@@ -612,9 +806,14 @@ fn store_setting_refusals() -> Result[(), ()] {
     if journal_fields(overridden.journal).bulk_bytes != Some(65536u64) {
         fail("an overridden Store template value blocked a valid instance value")
     }
-    let cases: Inline[(Kind, Bytes), 24] = [
-        (directory_kind,
-            b"store.Settings(transfer: Some(TransferSettings(frame_batch: Some(536870913))))"),
+    let cases: Inline[
+        (Kind, Bytes),
+        24,
+    ] = [
+        (
+            directory_kind,
+            b"store.Settings(transfer: Some(TransferSettings(frame_batch: Some(536870913))))",
+        ),
         (directory_kind, b"store.Settings(tiered_pager_queue: Some(536870912))"),
         (directory_kind, b"store.Settings(resident_limit: Some(1048575))"),
         (directory_kind, b"store.Settings(journal_limit: Some(1))"),
@@ -645,52 +844,93 @@ fn store_setting_refusals() -> Result[(), ()] {
             fail("invalid Store setting produced an open plan")
         }
     }
-    for (key, target, floor, cap, slice) in [("store.scrub.target_ms", 0u64, 1u64, 1u64, 1u64), (
-        "store.scrub.min_rate_bps", 1u64, 0u64, 1u64, 1u64), ("store.scrub.max_rate_bps", 1u64,
-        1u64, 0u64, 1u64), ("store.scrub.slice_bytes", 1u64, 1u64, 1u64, 0u64), (
-        "store.scrub.min_rate_bps", 1u64, 2u64, 1u64, 1u64)] {
+    for (
+        key,
+        target,
+        floor,
+        cap,
+        slice,
+    ) in [
+        ("store.scrub.target_ms", 0u64, 1u64, 1u64, 1u64),
+        ("store.scrub.min_rate_bps", 1u64, 0u64, 1u64, 1u64),
+        ("store.scrub.max_rate_bps", 1u64, 1u64, 0u64, 1u64),
+        ("store.scrub.slice_bytes", 1u64, 1u64, 1u64, 0u64),
+        ("store.scrub.min_rate_bps", 1u64, 2u64, 1u64, 1u64),
+    ] {
         let mut input = default_settings()
-        input.scrub = Some(ScrubSettings(target_ms: Some(target), min_rate_bps: Some(floor),
-            max_rate_bps: Some(cap), slice_bytes: Some(slice), round_history: None, repair: None))
+        input
+            .scrub = Some(ScrubSettings(
+            target_ms: Some(target),
+            min_rate_bps: Some(floor),
+            max_rate_bps: Some(cap),
+            slice_bytes: Some(slice),
+            round_history: None,
+            repair: None,
+        ))
         if invalid_store_setting(Directory, input) != Some(clone(key)) {
             fail("invalid paced tour must refuse its qualified setting")
         }
     }
-    for (source, key) in [(b"store.Settings(free_budget: Some(0))", "store.free_budget"), (
-        b"store.Settings(probe_budget: Some(0))", "store.probe_budget"), (
-        b"store.Settings(compact_permille: Some(1001))", "store.compact_permille"), (
-        b"store.Settings(scrub: Some(ScrubSettings(target_ms: Some(1))))",
-        "store.scrub.min_rate_bps"), (
-        b"store.Settings(scrub: Some(ScrubSettings(min_rate_bps: Some(1))))",
-        "store.scrub.target_ms"), (
-        b"store.Settings(scrub: Some(ScrubSettings(target_ms: Some(1), min_rate_bps: Some(1))))",
-        "store.scrub.max_rate_bps"), (
-        b"store.Settings(scrub: Some(ScrubSettings(target_ms: Some(1), min_rate_bps: Some(1), max_rate_bps: Some(1))))",
-        "store.scrub.slice_bytes"), (
-        b"store.Settings(scrub: Some(ScrubSettings(round_history: Some(65))))",
-        "store.scrub.round_history")] {
+    for (
+        source,
+        key,
+    ) in [
+        (b"store.Settings(free_budget: Some(0))", "store.free_budget"),
+        (b"store.Settings(probe_budget: Some(0))", "store.probe_budget"),
+        (b"store.Settings(compact_permille: Some(1001))", "store.compact_permille"),
+        (
+            b"store.Settings(scrub: Some(ScrubSettings(target_ms: Some(1))))",
+            "store.scrub.min_rate_bps",
+        ),
+        (
+            b"store.Settings(scrub: Some(ScrubSettings(min_rate_bps: Some(1))))",
+            "store.scrub.target_ms",
+        ),
+        (
+            b"store.Settings(scrub: Some(ScrubSettings(target_ms: Some(1), min_rate_bps: Some(1))))",
+            "store.scrub.max_rate_bps",
+        ),
+        (
+            b"store.Settings(scrub: Some(ScrubSettings(target_ms: Some(1), min_rate_bps: Some(1), max_rate_bps: Some(1))))",
+            "store.scrub.slice_bytes",
+        ),
+        (
+            b"store.Settings(scrub: Some(ScrubSettings(round_history: Some(65))))",
+            "store.scrub.round_history",
+        ),
+    ] {
         let input = result.unwrap(read_settings(source, budget))
         if invalid_store_setting(Directory, input) != Some(clone(key)) {
             fail("invalid maintenance setting did not name the refused field")
         }
     }
-    for (source, key) in [(b"store.Settings(scrub: Some(ScrubSettings(round_history: Some(0))))",
-        "store.scrub.round_history")] {
+    for (
+        source,
+        key,
+    ) in [
+        (
+            b"store.Settings(scrub: Some(ScrubSettings(round_history: Some(0))))",
+            "store.scrub.round_history",
+        ),
+    ] {
         let input = result.unwrap(read_settings(source, budget))
-        if invalid_store_setting(memory_kind, input) != Some(clone(key)) || invalid_store_setting(
-            bucket_kind, input) != Some(clone(key)) || invalid_store_setting(Directory, input) !=
-            None {
+        if invalid_store_setting(memory_kind, input) != Some(clone(key))
+            || invalid_store_setting(bucket_kind, input) != Some(clone(key))
+            || invalid_store_setting(Directory, input) != None {
             fail("Directory observation accepted the wrong backing or refused an explicit zero")
         }
     }
     // Stream policy accepts every u64 value, including zero. The decoder
     // refuses an unrepresentable value before any opener can use it.
-    for source in [b"store.Settings(free_budget: Some(-1))",
-        b"store.Settings(probe_budget: Some(-1))", b"store.Settings(compact_permille: Some(-1))",
+    for source in [
+        b"store.Settings(free_budget: Some(-1))",
+        b"store.Settings(probe_budget: Some(-1))",
+        b"store.Settings(compact_permille: Some(-1))",
         b"store.Settings(repair_cuts: Some(64))",
         b"store.Settings(stream_retention_ms: Some(18446744073709551616))",
         b"store.Settings(streams_per_caller_max: Some(18446744073709551616))",
-        b"store.Settings(streams_max: Some(18446744073709551616))"] {
+        b"store.Settings(streams_max: Some(18446744073709551616))",
+    ] {
         match read_settings(source, budget) {
             Error(std.data.Report(outcome: Invalid, ..)) => (),
             _ => fail("invalid Store policy was accepted"),
@@ -698,10 +938,18 @@ fn store_setting_refusals() -> Result[(), ()] {
     }
     // AP4a: value and meta from 4096 through their format ceilings, frame from
     // value + 65,616 through 16,777,296.
-    for (key, frame, value, meta) in [("store.limits.value", 69711u64, 4095u64, 4096u64), (
-        "store.limits.value", 16777296u64, 16711681u64, 4096u64), ("store.limits.frame",
-        16777297u64, 16711680u64, 4096u64), ("store.limits.meta", 16777296u64, 16711680u64,
-        4095u64), ("store.limits.meta", 16777296u64, 16711680u64, 16777217u64)] {
+    for (
+        key,
+        frame,
+        value,
+        meta,
+    ) in [
+        ("store.limits.value", 69711u64, 4095u64, 4096u64),
+        ("store.limits.value", 16777296u64, 16711681u64, 4096u64),
+        ("store.limits.frame", 16777297u64, 16711680u64, 4096u64),
+        ("store.limits.meta", 16777296u64, 16711680u64, 4095u64),
+        ("store.limits.meta", 16777296u64, 16711680u64, 16777217u64),
+    ] {
         let mut input = default_settings()
         input.limits = Some(StoreLimits(frame, value, meta))
         if invalid_store_setting(Directory, input) != Some(clone(key)) {
@@ -724,12 +972,18 @@ fn store_setting_refusals() -> Result[(), ()] {
 @test
 fn structural_insert_bank_work(c: Clock) -> Result[(), Error] waits {
     let mut db = raw_test_db(c, 134217728)
-    let seeded = execute(mut db, 0, 20, None, scoped fn(mut tx: Tx) -> Result[(), Error] {
-        for i in 0u64 .. 10230 {
-            put_bytes(mut tx, 1, types.key_word(i * 2), types.key_word(i + 1))?
-        }
-        Ok(())
-    })?
+    let seeded = execute(
+        mut db,
+        0,
+        20,
+        None,
+        scoped fn(mut tx: Tx) -> Result[(), Error] {
+            for i in 0u64 .. 10230 {
+                put_bytes(mut tx, 1, types.key_word(i * 2), types.key_word(i + 1))?
+            }
+            Ok(())
+        },
+    )?
     if let Committed(_) = seeded {} else {
         return Error(Missing("directory seed"))
     }
@@ -744,10 +998,15 @@ fn structural_insert_bank_work(c: Clock) -> Result[(), Error] waits {
         let mut committed = true
         for i in 0u64 .. 64 {
             let key = i * 2 + 1
-            let outcome = execute(mut active, 0, 20, None, scoped fn(mut tx: Tx) -> Result[(),
-                Error] {
-                put_bytes(mut tx, 1, types.key_word(key), types.key_word(key + 9))
-            })
+            let outcome = execute(
+                mut active,
+                0,
+                20,
+                None,
+                scoped fn(mut tx: Tx) -> Result[(), Error] {
+                    put_bytes(mut tx, 1, types.key_word(key), types.key_word(key + 9))
+                },
+            )
             if let Ok(Committed(_)) = outcome {} else {
                 committed = false
             }
@@ -764,8 +1023,11 @@ fn structural_insert_bank_work(c: Clock) -> Result[(), Error] waits {
     for head in 0u64 .. 2 {
         let h = pages.holder_heads(inspected.holders)[head]
         let bank = h.bank
-        let root = option.unwrap(page_layout.collection_child(h.roots.collections.root,
-            failure_result_from_rep(catalog.prefix(1))?))
+        let root = option
+            .unwrap(page_layout.collection_child(
+            h.roots.collections.root,
+            failure_result_from_rep(catalog.prefix(1))?,
+        ))
         for i in 0u64 .. 10230 {
             let key = types.key_word(2 * i)
             let Some((leaf, slot, _)) = head_directory.lookup(bank, root, 1, key) else {
@@ -794,23 +1056,32 @@ fn structural_insert_bank_work(c: Clock) -> Result[(), Error] waits {
     }
     // Retire whole leaves on the edited head and reuse their numbers for keys at
     // the opposite end. The sibling retains the old bindings throughout.
-    let moved = execute(mut inspected, 0, 20, None, scoped fn(mut tx: Tx) -> Result[(), Error] {
-        for key in 0u64 .. 96 {
-            if !delete_bytes(mut tx, 1, types.key_word(key))? {
-                return Error(Missing("move source"))
+    let moved = execute(
+        mut inspected,
+        0,
+        20,
+        None,
+        scoped fn(mut tx: Tx) -> Result[(), Error] {
+            for key in 0u64 .. 96 {
+                if !delete_bytes(mut tx, 1, types.key_word(key))? {
+                    return Error(Missing("move source"))
+                }
+                put_bytes(mut tx, 1, types.key_word(30000 + key), types.key_word(key + 100))?
             }
-            put_bytes(mut tx, 1, types.key_word(30000 + key), types.key_word(key + 100))?
-        }
-        Ok(())
-    })?
+            Ok(())
+        },
+    )?
     if let Committed(_) = moved {} else {
         return Error(Missing("move transaction"))
     }
     for head in 0u64 .. 2 {
         let h = pages.holder_heads(inspected.holders)[head]
         let bank = h.bank
-        let root = option.unwrap(page_layout.collection_child(h.roots.collections.root,
-            failure_result_from_rep(catalog.prefix(1))?))
+        let root = option
+            .unwrap(page_layout.collection_child(
+            h.roots.collections.root,
+            failure_result_from_rep(catalog.prefix(1))?,
+        ))
         for k in 0u64 .. 96 {
             for key in [k, k + 30000] {
                 let encoded = types.key_word(key)
@@ -840,9 +1111,11 @@ fn structural_insert_bank_work(c: Clock) -> Result[(), Error] waits {
     let charged = pages.directory_allocated(inspected.holders)
     let before = writer_law_room()
     pages.retire_bank(mut inspected.holders, 1)
-    if pages.directory_allocated(inspected.holders) != head_directory.allocated(
-        pages.holder_heads(inspected.holders)[0].bank) + option.unwrap(
-        pages.registry_increment(list.capacity(pages.holder_heads(inspected.holders)))) {
+    if pages.directory_allocated(inspected.holders)
+        != head_directory.allocated(pages.holder_heads(inspected.holders)[0].bank)
+            + option
+                .unwrap(pages
+                .registry_increment(list.capacity(pages.holder_heads(inspected.holders)))) {
         return Error(Missing("directory storage after releasing the sibling"))
     }
     pages.retire_bank(mut inspected.holders, 0)
@@ -860,12 +1133,18 @@ fn structural_commit_bank_work_excludes_unchanged_leaves(c: Clock) -> Result[(),
     let mut db = raw_test_db(c, 268435456)
     // 409,600 even keys, appended in 40 commits.
     for batch in 0u64 .. 40 {
-        let seeded = execute(mut db, 0, 20, None, scoped fn(mut tx: Tx) -> Result[(), Error] {
-            for i in batch * 10240 .. (batch + 1) * 10240 {
-                put_bytes(mut tx, 1, types.key_word(i * 2), types.key_word(i + 1))?
-            }
-            Ok(())
-        })?
+        let seeded = execute(
+            mut db,
+            0,
+            20,
+            None,
+            scoped fn(mut tx: Tx) -> Result[(), Error] {
+                for i in batch * 10240 .. (batch + 1) * 10240 {
+                    put_bytes(mut tx, 1, types.key_word(i * 2), types.key_word(i + 1))?
+                }
+                Ok(())
+            },
+        )?
         if let Committed(_) = seeded {} else {
             return Error(Missing("directory seed"))
         }
@@ -880,12 +1159,18 @@ fn structural_commit_bank_work_excludes_unchanged_leaves(c: Clock) -> Result[(),
     let owned = take db
     let measured = bound steps 17825792 {
         let mut active = take owned
-        let outcome = execute(mut active, 0, 20, None, scoped fn(mut tx: Tx) -> Result[(), Error] {
-            for i in 0u64 .. 2048 {
-                put_bytes(mut tx, 1, types.key_word(i * 2 + 1), types.key_word(i + 7))?
-            }
-            Ok(())
-        })
+        let outcome = execute(
+            mut active,
+            0,
+            20,
+            None,
+            scoped fn(mut tx: Tx) -> Result[(), Error] {
+                for i in 0u64 .. 2048 {
+                    put_bytes(mut tx, 1, types.key_word(i * 2 + 1), types.key_word(i + 7))?
+                }
+                Ok(())
+            },
+        )
         let committed = if let Ok(Committed(_)) = outcome {
             true
         } else {
@@ -900,8 +1185,11 @@ fn structural_commit_bank_work_excludes_unchanged_leaves(c: Clock) -> Result[(),
         return Error(Missing("structural commit refused within the directory work bound"))
     }
     let h = pages.holder_heads(loaded.holders)[0u64]
-    let root = option.unwrap(page_layout.collection_child(h.roots.collections.root,
-        failure_result_from_rep(catalog.prefix(1))?))
+    let root = option
+        .unwrap(page_layout.collection_child(
+        h.roots.collections.root,
+        failure_result_from_rep(catalog.prefix(1))?,
+    ))
     // Every inserted row, its even neighbours, and rows of unchanged leaves
     // across the table resolve through the patched bank.
     for i in 0u64 .. 4096 {
@@ -911,8 +1199,9 @@ fn structural_commit_bank_work_excludes_unchanged_leaves(c: Clock) -> Result[(),
             let even = (i - 2048) * 200
             (even * 2, even + 1)
         }
-        let Some((leaf, slot, _)) = head_directory.lookup(h.bank, root, 1, types.key_word(
-            key)) else {
+        let Some(
+            (leaf, slot, _),
+        ) = head_directory.lookup(h.bank, root, 1, types.key_word(key)) else {
             return Error(Missing("row missing from the patched directory"))
         }
         let value = types.key_word(expected)
@@ -944,14 +1233,20 @@ fn place_worker_grants_match_settings() -> Result[(), ()] {
         let head_batch = ((payload + 7) / 8) * 8 + 24 + 8 + 24
         let registered = 2 * (((payload + 4095) / 4096) * 4096 + 4096)
         let inbox = 64 + 2 * bytes[journal.DirJournalMsg] + payload
-        let worker = registered + 4096 + inbox + payload + 32768 + 288 + bytes[Result[(),
-            types.Failure]]
+        let worker = registered
+            + 4096
+            + inbox
+            + payload
+            + 32768
+            + 288
+            + bytes[Result[(), types.Failure]]
         let cut: u64 = 16777736 + 65536 + 2 * ((mib + 10) / 11) + 4096 + 16711680
         let dir_floor = head_batch + worker + 528 + 1768 + banks + mib + cut
         let directory_need = result.unwrap(place_need(Directory, o))
         if directory_need != dir_floor {
             fail(
-                "Directory journal and cut at group \(group): expected \(dir_floor), got \(directory_need)")
+                "Directory journal and cut at group \(group): expected \(dir_floor), got \(directory_need)",
+            )
         }
         let dir_kind: Kind = Directory
         let remote_kind: Kind = Bucket(bucket_law_lanes(1))
@@ -964,42 +1259,64 @@ fn place_worker_grants_match_settings() -> Result[(), ()] {
             if sizes.pager_task_bytes != group {
                 fail("pager lost its configured grant")
             }
-            with_worker.archive = Some(ArchiveSettings(probe_deadline_ns: None, binding: Some(7),
-                op_ms: Some(1), tick_ms: None, hold_bytes: None, task_bytes: Some(group)))
-            let control = option.unwrap(charge.channel(bytes[ArchiveWorkerInput], 1)) +
-                option.unwrap(charge.channel(bytes[ArchiveWakeTimerInput], 1)) + option.unwrap(
-                charge.channel(bytes[history.ArchiveLaneMsg], 16)) + option.unwrap(
-                charge.latest()) + option.unwrap(charge.counted(bytes[ArchiveStatusSnapshot])) +
-                option.unwrap(charge.task(bytes[()], 4096))
+            with_worker
+                .archive = Some(ArchiveSettings(
+                probe_deadline_ns: None,
+                binding: Some(7),
+                op_ms: Some(1),
+                tick_ms: None,
+                hold_bytes: None,
+                task_bytes: Some(group),
+            ))
+            let control = option.unwrap(charge.channel(bytes[ArchiveWorkerInput], 1))
+                + option.unwrap(charge.channel(bytes[ArchiveWakeTimerInput], 1))
+                + option.unwrap(charge.channel(bytes[history.ArchiveLaneMsg], 16))
+                + option.unwrap(charge.latest())
+                + option.unwrap(charge.counted(bytes[ArchiveStatusSnapshot]))
+                + option.unwrap(charge.task(bytes[()], 4096))
             let source = if let Bucket(_) = kind {
-                option.unwrap(charge.channel(bytes[history.ArchiveFetchReq], 8)) + option.unwrap(
-                    charge.channel(bytes[ArchiveSourceBridgeInput], 1)) + option.unwrap(
-                    charge.task(bytes[()], 4096))
+                option.unwrap(charge.channel(bytes[history.ArchiveFetchReq], 8))
+                    + option.unwrap(charge.channel(bytes[ArchiveSourceBridgeInput], 1))
+                    + option.unwrap(charge.task(bytes[()], 4096))
             } else {
                 0u64
             }
-            if result.unwrap(place_need(kind, with_worker)) != base + control + source +
-                option.unwrap(charge.task(bytes[()], group)) {
+            if result.unwrap(place_need(kind, with_worker))
+                != base + control + source + option.unwrap(charge.task(bytes[()], group)) {
                 fail("archive worker, wake timer, and source bridge grants")
             }
         }
-        let remote_worker: u64 = 4 * group + 524288 + 1000 * (1032 + 8 + 72) + 288 + bytes[Result[
-            (), types.Failure]]
+        let remote_worker: u64 = 4 * group
+            + 524288
+            + 1000 * (1032 + 8 + 72)
+            + 288
+            + bytes[Result[(), types.Failure]]
         let entry: u64 = ((group + 112 + 33 + 7) / 8) * 8
         let workspace: u64 = 2 * entry + 2 * 65776 + 64
         let timer: u64 = 4096 + 288 + 64
         let provision = capture_provision_floor()
         // With group_commits = 64, the five channels hold 128 requests,
         // 195 acknowledgments, one startup value and two write notices.
-        let bucket_channels = 5 * 64 + 128 * bytes[object_writer.JournalMsg] + 195 *
-            bytes[object_writer.ObjectAck] + bytes[object_writer.ObjectJournalStart] + 2 *
-            bytes[journal.WriteNotice]
-        let bucket_floor: u64 = mib + workspace + remote_worker + timer + bucket_channels + 1768 +
-            banks + mib + 68493788 + provision
+        let bucket_channels = 5 * 64
+            + 128 * bytes[object_writer.JournalMsg]
+            + 195 * bytes[object_writer.ObjectAck]
+            + bytes[object_writer.ObjectJournalStart]
+            + 2 * bytes[journal.WriteNotice]
+        let bucket_floor: u64 = mib
+            + workspace
+            + remote_worker
+            + timer
+            + bucket_channels
+            + 1768
+            + banks
+            + mib
+            + 68493788
+            + provision
         let bucket_need = result.unwrap(place_need(remote_kind, o))
         if bucket_need != bucket_floor {
             fail(
-                "Bucket journal, timer, transport and follower at group \(group): expected \(bucket_floor), got \(bucket_need)")
+                "Bucket journal, timer, transport and follower at group \(group): expected \(bucket_floor), got \(bucket_need)",
+            )
         }
         let plan = result.unwrap(planned(remote_kind, bucket_floor, o))
         let capture = option.unwrap(planned_capture(plan))

@@ -44,8 +44,10 @@ fn routes_at(h: Host, snap: store.Snapshot) -> Result[List[Route], Refused] wait
         }
         let GroupRow(fronts: take fronts, retiring: retiring, incarnation, ..) = take row
         if let None = retiring {
-            list.push(mut routes,
-                Route(group: take name, incarnation, listen: take endpoint, fronts: take fronts))
+            list.push(
+                mut routes,
+                Route(group: take name, incarnation, listen: take endpoint, fronts: take fronts),
+            )
         }
     }
     Ok(take routes)
@@ -62,8 +64,11 @@ fn front_route_error(take e: runner.EdgeRouteError) -> FrontError {
     }
 }
 
-fn check_front(mut claims: runner.EdgeRouteClaims, listen: String, row: runner.EdgeFeedRow) ->
-    Result[(), FrontError] {
+fn check_front(
+    mut claims: runner.EdgeRouteClaims,
+    listen: String,
+    row: runner.EdgeFeedRow,
+) -> Result[(), FrontError] {
     let Ok(addr) = std.net.parse_addr(listen) else {
         return Error(InvalidListener(string.from(listen)))
     }
@@ -95,16 +100,26 @@ fn resolve_fronts(fronts: List[operator.Front]) -> List[operator.Front] {
     for front in fronts {
         let mut names: List[operator.FrontName] = list.with_capacity(list.len(front.names))
         for named in front.names {
-            list.push(mut names, operator.FrontName(name: clone(named.name),
-                challenge: Some(front_challenge(named))))
+            list.push(
+                mut names,
+                operator.FrontName(
+                    name: clone(named.name),
+                    challenge: Some(front_challenge(named)),
+                ),
+            )
         }
         list.push(mut resolved, operator.Front(names: take names, forward: clone(front.forward)))
     }
     take resolved
 }
 
-fn edge_feed_row(group: String, incarnation: u64, listen: String, front: operator.Front,
-    idle_ms: u64) -> runner.EdgeFeedRow {
+fn edge_feed_row(
+    group: String,
+    incarnation: u64,
+    listen: String,
+    front: operator.Front,
+    idle_ms: u64,
+) -> runner.EdgeFeedRow {
     let forward: runner.EdgeFeedForward = match front.forward {
         Http(routes) => EdgeFeedHttp(string.from(group), clone(routes)),
         Stream => EdgeFeedStream(string.from(listen), int.saturating_mul(idle_ms, 1000000u64)),
@@ -119,13 +134,22 @@ fn edge_feed_row(group: String, incarnation: u64, listen: String, front: operato
         }
         list.push(mut names, runner.EdgeFeedName(name: lower_front_name(named.name), challenge))
     }
-    runner.EdgeFeedRow(group: string.from(group), incarnation, names: take names,
-        forward: take forward)
+    runner.EdgeFeedRow(
+        group: string.from(group),
+        incarnation,
+        names: take names,
+        forward: take forward,
+    )
 }
 
 // Check in the same transaction that claims the group's name and inserts its row.
-fn check_front_registration(tx: store.Tx, t: Tables, group: String, listen: String, fronts: List[
-    operator.Front]) -> Result[(), Refused] {
+fn check_front_registration(
+    tx: store.Tx,
+    t: Tables,
+    group: String,
+    listen: String,
+    fronts: List[operator.Front],
+) -> Result[(), Refused] {
     if list.len(fronts) == 0u64 {
         return Ok(())
     }
@@ -150,8 +174,14 @@ fn check_front_registration(tx: store.Tx, t: Tables, group: String, listen: Stri
         check_front(mut claims, listen, proposed) ?=> |e| FrontConfig(take e)
         list.push(mut edge_rows, take proposed)
     }
-    let Some(_) = runner.encode_edge_routes(runner.EdgeRoutesTable(
-        catalog: store.StoreId(hi: 0u64, lo: 0u64), position: 0u64, rows: take edge_rows)) else {
+    let Some(
+        _,
+    ) = runner
+        .encode_edge_routes(runner.EdgeRoutesTable(
+        catalog: store.StoreId(hi: 0u64, lo: 0u64),
+        position: 0u64,
+        rows: take edge_rows,
+    )) else {
         return Error(FrontConfig(TableFull))
     }
     Ok(())
@@ -167,12 +197,18 @@ fn edge_routes_bytes(h: Host) -> Option[Bytes] waits {
     let mut rows: List[runner.EdgeFeedRow] = list.new()
     for route in routes {
         for f in route.fronts {
-            list.push(mut rows,
-                edge_feed_row(route.group, route.incarnation, route.listen, f, h.policy.idle_ms))
+            list.push(
+                mut rows,
+                edge_feed_row(route.group, route.incarnation, route.listen, f, h.policy.idle_ms),
+            )
         }
     }
-    runner.encode_edge_routes(runner.EdgeRoutesTable(catalog: store.snapshot_identity(snap),
-        position: store.version(snap), rows: take rows))
+    runner
+        .encode_edge_routes(runner.EdgeRoutesTable(
+        catalog: store.snapshot_identity(snap),
+        position: store.version(snap),
+        rows: take rows,
+    ))
 }
 
 // Ends a host turn (see `synced`) and, when the turn committed, sends the edge routing
@@ -203,8 +239,10 @@ fn sync_edge_routes(mut h: Host, force: bool, mut out: List[launcher.Request]) w
     let changed = match h.routes_sent {
         // The fixed-width catalog position follows the 16-byte Store identity. A
         // commit that changes only the position does not change the routes.
-        Some(prev) => list.slice(prev, 0u64, 16u64) != list.slice(table, 0u64, 16u64) || list.slice(
-            prev, 24u64, list.len(prev)) != list.slice(table, 24u64, list.len(table)),
+        Some(
+            prev,
+        ) => list.slice(prev, 0u64, 16u64) != list.slice(table, 0u64, 16u64)
+            || list.slice(prev, 24u64, list.len(prev)) != list.slice(table, 24u64, list.len(table)),
         None => true,
     }
     if force || changed {
@@ -220,11 +258,15 @@ fn sync_edge_routes(mut h: Host, force: bool, mut out: List[launcher.Request]) w
 // registered. A Place the wake leaves without a child, such as a failing one, is unwakeable.
 fn sought(mut h: Host, key: String, now: Now, mut out: List[launcher.Request]) waits {
     let finding: launcher.Finding = match group_row(h, key) {
-        Ok(Some(g)) if option.is_none(g.retiring) => match wake_cause(mut h, key, Arrival, now,
-            mut out) {
-            Ok(()) if option.is_some(run_gen(h, key)) || option.is_some(
-                vol_read(h, key).class_install) || option.is_some(vol_read(h, key).control) ||
-                option.is_some(queued_at(h, key)) => Waking,
+        Ok(
+            Some(g),
+        ) if option.is_none(g.retiring) => match wake_cause(mut h, key, Arrival, now, mut out) {
+            Ok(
+                (),
+            ) if option.is_some(run_gen(h, key))
+                || option.is_some(vol_read(h, key).class_install)
+                || option.is_some(vol_read(h, key).control)
+                || option.is_some(queued_at(h, key)) => Waking,
             Ok(()) => Unwakeable,
             Error(Unknown) => Unregistered,
             Error(Retiring) => Unregistered,
@@ -245,8 +287,12 @@ fn arrived(mut h: Host, g: launcher.Group, now: Now, mut out: List[launcher.Requ
     }
 }
 
-fn bound_listener(mut h: Host, g: launcher.Group, address: String, mut out: List[
-    launcher.Request]) waits {
+fn bound_listener(
+    mut h: Host,
+    g: launcher.Group,
+    address: String,
+    mut out: List[launcher.Request],
+) waits {
     if let Ok(Some(row)) = group_row(h, g.name) {
         if row.incarnation == g.incarnation {
             map.insert(mut h.listeners, string.from(g.name), (g.incarnation, string.from(address)))

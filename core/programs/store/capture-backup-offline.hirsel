@@ -31,8 +31,13 @@ pub fn copy_backup_journal(mut p: PreparedState, target: Dir) -> Result[(), type
     for i in 0u64 .. list.len(p.segments) {
         let path = manifest.journal_path(p.segments[i].seq, "")?
         let end = p.segments[i].end
-        copy_export_prefix(mut p.segments[i].file, target, path, Some(end),
-            format.REPLAY_CHUNK_BYTES)?
+        copy_export_prefix(
+            mut p.segments[i].file,
+            target,
+            path,
+            Some(end),
+            format.REPLAY_CHUNK_BYTES,
+        )?
     }
     Ok(())
 }

@@ -21,8 +21,12 @@ type EdgeNamesJob: send {
     random: Random,
 }
 
-fn edge_rows_session(job: EdgeRowsJob, mut held: EdgeProven, mut connection: client.Client,
-    mut ready: bool) -> bool waits {
+fn edge_rows_session(
+    job: EdgeRowsJob,
+    mut held: EdgeProven,
+    mut connection: client.Client,
+    mut ready: bool,
+) -> bool waits {
     let entry = client.edge_query_entry()
     let Ok(subscription) = client.subscribe(mut connection, entry, (), 5000u64) else {
         return false
@@ -35,8 +39,14 @@ fn edge_rows_session(job: EdgeRowsJob, mut held: EdgeProven, mut connection: cli
                 next = int.saturating_add(fresh.version, 1u64)
                 let client.Seen(value: take value, ..) = take fresh
                 if let Snapshot(take snapshot) = take value {
-                    apply_edge_rows(job.edge, job.directory, mut held, take snapshot, job.clock,
-                        job.random)
+                    apply_edge_rows(
+                        job.edge,
+                        job.directory,
+                        mut held,
+                        take snapshot,
+                        job.clock,
+                        job.random,
+                    )
                     observed = true
                     if !replace(mut ready, true) {
                         if let Error(_) = channel.send(job.events, IngressRowsReady) {
@@ -66,8 +76,17 @@ fn run_edge_rows(take job: EdgeRowsJob) waits {
         if delay != 0u64 {
             std.clock.sleep_ns(job.clock, delay)
         }
-        let observed = match client.client_dial(job.tasks, budget, job.dialer, job.clock,
-            job.random, keys, config, Anonymous, None) {
+        let observed = match client.client_dial(
+            job.tasks,
+            budget,
+            job.dialer,
+            job.clock,
+            job.random,
+            keys,
+            config,
+            Anonymous,
+            None,
+        ) {
             Ok(take opened) => {
                 let mut connection = take opened
                 let observed = edge_rows_session(job, mut held, mut connection, mut reported)
@@ -99,8 +118,19 @@ fn run_edge_names(take job: EdgeNamesJob) waits {
         if let Some(table) = view published.table {
             let position = (table.catalog, table.position)
             if applied != Some(position) {
-                if let Ok(take opened) = client.client_dial(job.tasks, budget, job.dialer,
-                    job.clock, job.random, keys, config, Anonymous, None) {
+                if let Ok(
+                    take opened,
+                ) = client.client_dial(
+                    job.tasks,
+                    budget,
+                    job.dialer,
+                    job.clock,
+                    job.random,
+                    keys,
+                    config,
+                    Anonymous,
+                    None,
+                ) {
                     let mut connection = take opened
                     let reply = client.call(mut connection, entry, clone(table), 5000u32)
                     client.close(take connection)

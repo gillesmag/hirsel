@@ -21,10 +21,19 @@ fn refuse(err: Stderr, text: String, status: u8) -> Exit waits {
     cli_support.refuse(err, "hirsel fleet_link", text, status)
 }
 
-fn ask_host(n: Net, c: Clock, ask: platform.operator.Ask) -> Option[
-    platform.operator.Answer] waits {
-    platform.operator.exchange(n, "host", "fleet-link.sock", ask, live.REGISTRATION_FRAME,
-        At(c, std.clock.deadline_after_ms(host.mono_ns(c), HOST_MS)))
+fn ask_host(
+    n: Net,
+    c: Clock,
+    ask: platform.operator.Ask,
+) -> Option[platform.operator.Answer] waits {
+    platform.operator.exchange(
+        n,
+        "host",
+        "fleet-link.sock",
+        ask,
+        live.REGISTRATION_FRAME,
+        At(c, std.clock.deadline_after_ms(host.mono_ns(c), HOST_MS)),
+    )
 }
 
 fn word(argv: Args, i: u64) -> Option[u64] {
@@ -39,8 +48,18 @@ fn word(argv: Args, i: u64) -> Option[u64] {
 // host that does not answer, is reconciling or cannot write its catalog is asked again
 // with the controller's next resend.
 fn relay(n: Net, c: Clock, order: live.Order, signature: Bytes) -> Option[live.Outcome] waits {
-    match ask_host(n, c, AssignAsk(clone(order.group), order.place, order.node, order.incarnation,
-        order.generation, clone(signature)))? {
+    match ask_host(
+        n,
+        c,
+        AssignAsk(
+            clone(order.group),
+            order.place,
+            order.node,
+            order.incarnation,
+            order.generation,
+            clone(signature),
+        ),
+    )? {
         NodeAnswer(_) => Some(Taken),
         ErrorAnswer(BusyClass, _) => None,
         ErrorAnswer(StoreClass, _) => None,
@@ -54,8 +73,19 @@ fn relay(n: Net, c: Clock, order: live.Order, signature: Bytes) -> Option[live.O
 // controller's next resend. The controller settles the move from the Place's head, so the
 // answer itself is not sent back.
 fn relay_move(n: Net, c: Clock, order: live.Order, claim: Bytes, signature: Bytes) -> bool waits {
-    match ask_host(n, c, MoveAsk(clone(order.group), order.place, order.node, order.incarnation,
-        order.generation, clone(claim), clone(signature))) {
+    match ask_host(
+        n,
+        c,
+        MoveAsk(
+            clone(order.group),
+            order.place,
+            order.node,
+            order.incarnation,
+            order.generation,
+            clone(claim),
+            clone(signature),
+        ),
+    ) {
         Some(NodeAnswer(_)) => true,
         Some(ErrorAnswer(BusyClass, _)) => false,
         Some(ErrorAnswer(StoreClass, _)) => false,
@@ -64,10 +94,20 @@ fn relay_move(n: Net, c: Clock, order: live.Order, claim: Bytes, signature: Byte
     }
 }
 
-pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> Result[(),
-    Exit] waits {
-    let (Some(listen_text), Some(node), Some(incarnation), Some(row_text)) = (args.get(argv, 0u64),
-        word(argv, 1u64), word(argv, 2u64), args.get(argv, 3u64)) else {
+pub fn main(
+    keys: Dir,
+    c: Clock,
+    r: Random,
+    n: Net,
+    argv: Args,
+    err: Stderr,
+) -> Result[(), Exit] waits {
+    let (
+        Some(listen_text),
+        Some(node),
+        Some(incarnation),
+        Some(row_text),
+    ) = (args.get(argv, 0u64), word(argv, 1u64), word(argv, 2u64), args.get(argv, 3u64)) else {
         return Error(refuse(err, "expected LISTEN NODE INCARNATION ROSTER-ROW", 64u8))
     }
     let Ok(listen) = std.net.parse_addr(listen_text) else {
@@ -84,9 +124,19 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
     let Some(take identity) = cli_support.read_identity(keys) else {
         return Error(refuse(err, "STATE/fleet needs key.der (PKCS#8 P-256) and cert.der", 66u8))
     }
-    let Ok(take links) = host_links.open_links(c, r, node, incarnation, controller, take identity,
-        take initial, host_links.transport_defaults(),
-        host_links.compute_transport_defaults()) else {
+    let Ok(
+        take links,
+    ) = host_links.open_links(
+        c,
+        r,
+        node,
+        incarnation,
+        controller,
+        take identity,
+        take initial,
+        host_links.transport_defaults(),
+        host_links.compute_transport_defaults(),
+    ) else {
         return Error(refuse(err, "cannot open the Fleet links", 70u8))
     }
     let mut hub = take links
@@ -127,8 +177,9 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
                 }
             }
         }
-        if let Error(_) = host_links.drive(mut hub, mut socket, c, host.mono_ns(c) + TURN_NS,
-            mut incoming) {
+        if let Error(
+            _,
+        ) = host_links.drive(mut hub, mut socket, c, host.mono_ns(c) + TURN_NS, mut incoming) {
             return Error(refuse(err, "the Fleet links failed", 70u8))
         }
         for e in incoming {
@@ -138,21 +189,37 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
             if from == controller {
                 if let Some(EraseOrder(order, take raw, take sig)) = live.decode(data) {
                     if order.node == node && order.incarnation <= incarnation {
-                        let query: platform.operator.Ask = RemoveAsk(clone(order.group),
-                            order.place, order.node, order.incarnation, order.generation, take raw,
-                            take sig)
+                        let query: platform.operator.Ask = RemoveAsk(
+                            clone(order.group),
+                            order.place,
+                            order.node,
+                            order.incarnation,
+                            order.generation,
+                            take raw,
+                            take sig,
+                        )
                         if let Some(RemoveReceiptAnswer(take receipt)) = ask_host(n, c, query) {
-                            let who = live.GenesisRecipient(place: order.place, node: order.node,
-                                incarnation: order.incarnation)
-                            live.send(mut hub, controller, 0,
-                                ErasedPlace(who, order.generation, take receipt))
+                            let who = live.GenesisRecipient(
+                                place: order.place,
+                                node: order.node,
+                                incarnation: order.incarnation,
+                            )
+                            live.send(
+                                mut hub,
+                                controller,
+                                0,
+                                ErasedPlace(who, order.generation, take receipt),
+                            )
                         }
                     }
                     continue
                 }
                 if let Some(WorkerBucketPart(at, size, digest, part)) = live.decode(data) {
-                    if !needs_bucket || size > live.REGISTRATION_FRAME || at >= size || list.len(
-                        part) == 0 || list.len(part) > size - at {
+                    if !needs_bucket
+                        || size > live.REGISTRATION_FRAME
+                        || at >= size
+                        || list.len(part) == 0
+                        || list.len(part) > size - at {
                         continue
                     }
                     if grant_id != Some(digest) {
@@ -164,10 +231,12 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
                     }
                     if list.len(incoming_grant) == size {
                         if std.sha256.hash(incoming_grant) == digest {
-                            if let Some(WorkerBucketAsk(take grant,
-                                take sig)) = platform.operator.decode_ask(incoming_grant) {
-                                if let Some(NodeAnswer(accepted)) = ask_host(n, c,
-                                    WorkerBucketAsk(take grant, take sig)) {
+                            if let Some(
+                                WorkerBucketAsk(take grant, take sig),
+                            ) = platform.operator.decode_ask(incoming_grant) {
+                                if let Some(
+                                    NodeAnswer(accepted),
+                                ) = ask_host(n, c, WorkerBucketAsk(take grant, take sig)) {
                                     if let Some(seed) = accepted.seed {
                                         needs_bucket = seed.bucket == None
                                     }
@@ -180,11 +249,20 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
                 }
                 if let Some(FenceGenesis(who, generation, take sig)) = live.decode(data) {
                     if who.node == node && who.incarnation <= incarnation {
-                        let query: platform.operator.Ask = FenceGenesisAsk(who.place, who.node,
-                            who.incarnation, generation, take sig)
+                        let query: platform.operator.Ask = FenceGenesisAsk(
+                            who.place,
+                            who.node,
+                            who.incarnation,
+                            generation,
+                            take sig,
+                        )
                         if let Some(FenceReceiptAnswer(take receipt)) = ask_host(n, c, query) {
-                            live.send(mut hub, controller, 0,
-                                FencedGenesis(who, generation, take receipt))
+                            live.send(
+                                mut hub,
+                                controller,
+                                0,
+                                FencedGenesis(who, generation, take receipt),
+                            )
                         }
                     }
                     continue
@@ -192,10 +270,14 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
                 let stream = live.stream_frame(mut frames, from, peer_inc, data)
                 if let Some(StreamNonUseOrder(coverage, take sig)) = stream {
                     if coverage.entry.node == node {
-                        if let Some(StreamNonUseAnswer(take proof)) = ask_host(n, c,
-                            StreamNonUseAsk(clone(coverage), take sig)) {
-                            live.send_stream(mut hub, controller,
-                                StreamUnused(clone(coverage), take proof))
+                        if let Some(
+                            StreamNonUseAnswer(take proof),
+                        ) = ask_host(n, c, StreamNonUseAsk(clone(coverage), take sig)) {
+                            live.send_stream(
+                                mut hub,
+                                controller,
+                                StreamUnused(clone(coverage), take proof),
+                            )
                         }
                     }
                     continue
@@ -207,17 +289,35 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
                     continue
                 }
                 if let Some(RestoredOrder(order, sig)) = live.decode(data) {
-                    if from == controller && order.node == node && order.incarnation ==
-                        incarnation {
-                        let query: platform.operator.Ask = AssignRestoredAsk(clone(order),
-                            clone(sig))
+                    if from == controller
+                        && order.node == node
+                        && order.incarnation == incarnation {
+                        let query: platform.operator.Ask = AssignRestoredAsk(
+                            clone(order),
+                            clone(sig),
+                        )
                         if let Some(reply) = ask_host(n, c, take query) {
                             match reply {
-                                NodeAnswer(_) => live.assign_answer(mut hub, controller,
-                                    order.place, order.generation, Taken),
+                                NodeAnswer(
+                                    _,
+                                ) => live.assign_answer(
+                                    mut hub,
+                                    controller,
+                                    order.place,
+                                    order.generation,
+                                    Taken,
+                                ),
                                 ErrorAnswer(BusyClass, _) => (),
-                                ErrorAnswer(_, why) => live.assign_answer(mut hub, controller,
-                                    order.place, order.generation, Refusal(clone(why))),
+                                ErrorAnswer(
+                                    _,
+                                    why,
+                                ) => live.assign_answer(
+                                    mut hub,
+                                    controller,
+                                    order.place,
+                                    order.generation,
+                                    Refusal(clone(why)),
+                                ),
                                 _ => (),
                             }
                         }
@@ -238,16 +338,18 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
                     continue
                 }
             }
-            if let Some((place, take order, take claim, take signature)) = live.move_order(from,
-                controller, data) {
-                if moved != Some((place, order.generation)) && relay_move(n, c, order, claim,
-                    signature) {
+            if let Some(
+                (place, take order, take claim, take signature),
+            ) = live.move_order(from, controller, data) {
+                if moved != Some((place, order.generation))
+                    && relay_move(n, c, order, claim, signature) {
                     moved = Some((place, order.generation))
                 }
                 continue
             }
-            let Some((place, take order, take signature)) = live.assign_order(from, controller,
-                data) else {
+            let Some(
+                (place, take order, take signature),
+            ) = live.assign_order(from, controller, data) else {
                 continue
             }
             if let Some((p, g, known)) = settled {
@@ -269,8 +371,9 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
             let report: live.Wire = MoveReport(slots, 0u64)
             live.send(mut hub, controller, 0u64, report)
             if let None = pending {
-                if let Some(RegistrationAnswer(next)) = ask_host(n, c,
-                    RegistrationAsk(clone(cursor))) {
+                if let Some(
+                    RegistrationAnswer(next),
+                ) = ask_host(n, c, RegistrationAsk(clone(cursor))) {
                     match next {
                         Some(row_offer) => {
                             pending = Some(live.offer_registration(row_offer))
@@ -299,8 +402,16 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
 
 // The installer stages the signed enrollment before starting the service. This
 // exchange has no local operator grant and does not change the local catalog.
-pub fn redeem(keys: Dir, clock: Clock, random: Random, network: Net, argv: Args, input: Stdin,
-    out: Stdout, err: Stderr) -> Result[(), Exit] waits {
+pub fn redeem(
+    keys: Dir,
+    clock: Clock,
+    random: Random,
+    network: Net,
+    argv: Args,
+    input: Stdin,
+    out: Stdout,
+    err: Stderr,
+) -> Result[(), Exit] waits {
     let mut raw: Bytes = list.new()
     loop {
         let mut chunk: Bytes = list.with_capacity(4096)
@@ -319,8 +430,11 @@ pub fn redeem(keys: Dir, clock: Clock, random: Random, network: Net, argv: Args,
     let controller = std.codec.decode(codec, token.seed.controller) ?=> |_| Exit(status: 64)
     if args.get(argv, 0) == Some("up-controller-ip") {
         if token.seed.bucket == None {
-            return Error(
-                refuse(err, "run hirsel fleet bucket s3://… before joining another host", 64))
+            return Error(refuse(
+                err,
+                "run hirsel fleet bucket s3://… before joining another host",
+                64,
+            ))
         }
         let address = fleet_kernel.roster.socket_addr(controller.listen)
         let mut ip = string.new()
@@ -341,26 +455,55 @@ pub fn redeem(keys: Dir, clock: Clock, random: Random, network: Net, argv: Args,
             return Error(refuse(err, "invalid host sealing recipient", 64))
         }
     }
-    let Some(CatalogAttestationAnswer(take catalog)) = platform.operator.exchange(network, "host",
-        "operator.sock", CatalogAttestationAsk, 1048576u64,
-        At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), HOST_MS))) else {
+    let Some(
+        CatalogAttestationAnswer(take catalog),
+    ) = platform.operator.exchange(
+        network,
+        "host",
+        "operator.sock",
+        CatalogAttestationAsk,
+        1048576u64,
+        At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), HOST_MS)),
+    ) else {
         return Error(refuse(err, "catalog attestation key unavailable", 75))
     }
-    let Some(take proof) = live.join_request(bearer, identity,
-        fleet_kernel.roster.listen_addr(listen), catalog, recipient, random) else {
+    let Some(
+        take proof,
+    ) = live.join_request(
+        bearer,
+        identity,
+        fleet_kernel.roster.listen_addr(listen),
+        catalog,
+        recipient,
+        random,
+    ) else {
         return Error(refuse(err, "could not sign the enrollment request", 65))
     }
     let requests: std.codec.Codec[live.JoinProof] = std.codec.of()
     let mut encoded: Bytes = list.new()
     std.codec.encode(requests, mut encoded, proof) ?=> |_| Exit(status: 65)
     let answer = {
-        let (take udp, _) = host.udp_bind(network, listen,
-            UdpOptions(slots: 64, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)) ?=> |_| Exit(
-            status: 71)
+        let (
+            take udp,
+            _,
+        ) = host.udp_bind(
+            network,
+            listen,
+            UdpOptions(slots: 64, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0),
+        )
+            ?=> |_| Exit(status: 71)
         let mut socket = take udp
         let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), 5000)
-        let Some(take answer) = host_links.exchange_join(clock, random, mut socket, controller,
-            take encoded, deadline) else {
+        let Some(
+            take answer,
+        ) = host_links.exchange_join(
+            clock,
+            random,
+            mut socket,
+            controller,
+            take encoded,
+            deadline,
+        ) else {
             return Error(refuse(err, "enrollment outcome unknown", 75))
         }
         take answer
@@ -368,8 +511,12 @@ pub fn redeem(keys: Dir, clock: Clock, random: Random, network: Net, argv: Args,
     let verdicts: std.codec.Codec[live.JoinVerdict] = std.codec.of()
     let verdict = std.codec.decode(verdicts, answer) ?=> |_| Exit(status: 75)
     let (node, take signature, take recovery, take envelope) = match take verdict {
-        Joined(id, take sig, take recovery_key, take ciphertext) => (id, take sig,
-            take recovery_key, take ciphertext),
+        Joined(
+            id,
+            take sig,
+            take recovery_key,
+            take ciphertext,
+        ) => (id, take sig, take recovery_key, take ciphertext),
         JoinDenied(Spent) => return Error(refuse(err, "invitation already spent", 1)),
         JoinDenied(Expired) => return Error(refuse(err, "invitation expired", 1)),
         JoinDenied(_) => return Error(refuse(err, "enrollment refused", 1)),
@@ -377,13 +524,21 @@ pub fn redeem(keys: Dir, clock: Clock, random: Random, network: Net, argv: Args,
     let pin = host_links.identity_pin(identity) ?=> |_| Exit(status: 65)
     let digest = fleet_kernel.roster.pin_digest(pin)
     let pin_bytes: Bytes = clone(bytebuf.view_inline(digest, 0, 32))
-    let authorized = platform.operator.enrollment_message(node, pin_bytes,
-        platform.operator.seed_digest(token.seed), catalog)
+    let authorized = platform.operator.enrollment_message(
+        node,
+        pin_bytes,
+        platform.operator.seed_digest(token.seed),
+        catalog,
+    )
     if !ed25519.verify(token.seed.fleet_key, authorized, signature) {
         return Error(refuse(err, "invalid Fleet enrollment signature", 65))
     }
-    let request: platform.operator.Ask = EnrollAsk(node, clone(token.seed), take pin_bytes,
-        take signature)
+    let request: platform.operator.Ask = EnrollAsk(
+        node,
+        clone(token.seed),
+        take pin_bytes,
+        take signature,
+    )
     let enrollment = platform.operator.ask_bytes(request)
     let mut reply: Bytes = list.new()
     std.codec.put_u32(mut reply, int.narrow(list.len(enrollment)))

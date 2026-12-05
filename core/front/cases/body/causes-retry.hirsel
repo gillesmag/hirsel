@@ -36,9 +36,11 @@ pub type Outcome = Done(u64) | GaveUp(u64) | Stopped(u64) | NoRoom
 fn with_retry(start: u64, limit: u64) -> Outcome {
     let mut n = start
     loop {
-        let caught = isolate(fn() -> u64 {
-            attempt(n)
-        })
+        let caught = isolate(
+            fn() -> u64 {
+                attempt(n)
+            },
+        )
         match take caught {
             Error(_) => return NoRoom,
             Ok(Ok(v)) => return Done(v),
@@ -87,9 +89,11 @@ pub fn case_gives_up() -> u64 {
 
 // attempt(0) fails with the heap message "busy"; the Causes is dropped unread
 pub fn case_drop() -> u64 {
-    match isolate(fn() -> u64 {
-        attempt(0)
-    }) {
+    match isolate(
+        fn() -> u64 {
+            attempt(0)
+        },
+    ) {
         Error(_) => 9,
         Ok(Ok(v)) => v,
         Ok(Error(_)) => 1,
@@ -98,9 +102,11 @@ pub fn case_drop() -> u64 {
 
 // read once: its primary is the Fail
 pub fn case_read() -> u64 {
-    match isolate(fn() -> u64 {
-        attempt(0)
-    }) {
+    match isolate(
+        fn() -> u64 {
+            attempt(0)
+        },
+    ) {
         Error(_) => 9,
         Ok(Ok(v)) => v,
         Ok(Error(take cs)) => if retryable(cs) {

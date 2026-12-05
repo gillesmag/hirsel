@@ -61,8 +61,13 @@ fn attempt_arg(argv: Args, i: u64) -> Result[Inline[u8, 16], Exit] {
     Ok(nonce)
 }
 
-fn counter_field(w: std.json.Writer, mut out: String, mut members: std.json.Items, key: String,
-    value: u64) {
+fn counter_field(
+    w: std.json.Writer,
+    mut out: String,
+    mut members: std.json.Items,
+    key: String,
+    value: u64,
+) {
     let mut s = string.new()
     string.push_u64(mut s, value)
     std.json.field_string(w, mut out, mut members, key, s)
@@ -75,35 +80,69 @@ fn point_text(point: store.RestorePoint, child: Option[store.StoreId]) -> Result
         list.push(mut hash, point.binding[i])
     }
     let mut line = string.new()
-    std.json.write(mut line, false, scoped fn(w: std.json.Writer, mut w_out: String) {
-        std.json.object(w, mut w_out, 0, scoped fn(obj: std.json.Writer, mut obj_out: String,
-            mut fields: std.json.Items) {
-            std.json.field_string(obj, mut obj_out, mut fields, "parent",
-                id_hex(point.token.parent.hi, point.token.parent.lo))
-            if let Some(id) = child {
-                std.json.field_string(obj, mut obj_out, mut fields, "child", id_hex(id.hi, id.lo))
-            }
-            std.json.field_string(obj, mut obj_out, mut fields, "boundary", token)
-            counter_field(obj, mut obj_out, mut fields, "branch", int.widen(point.branch))
-            counter_field(obj, mut obj_out, mut fields, "version", point.version)
-            counter_field(obj, mut obj_out, mut fields, "at_ms", point.at)
-            counter_field(obj, mut obj_out, mut fields, "main_version", point.main_version)
-            counter_field(obj, mut obj_out, mut fields, "main_at_ms", point.main_at)
-            counter_field(obj, mut obj_out, mut fields, "base", point.token.boundary.base_ordinal)
-            counter_field(obj, mut obj_out, mut fields, "unit", point.token.boundary.unit)
-            counter_field(obj, mut obj_out, mut fields, "frame_end", point.token.boundary.frame_end)
-            counter_field(obj, mut obj_out, mut fields, "activation", point.activation)
-            let mut binding = string.new()
-            std.hex.encode(mut binding, hash)
-            std.json.field_string(obj, mut obj_out, mut fields, "release_binding", binding)
-        })
-    })
+    std.json.write(
+        mut line,
+        false,
+        scoped fn(w: std.json.Writer, mut w_out: String) {
+            std.json.object(
+                w,
+                mut w_out,
+                0,
+                scoped fn(obj: std.json.Writer, mut obj_out: String, mut fields: std.json.Items) {
+                    std.json.field_string(
+                        obj,
+                        mut obj_out,
+                        mut fields,
+                        "parent",
+                        id_hex(point.token.parent.hi, point.token.parent.lo),
+                    )
+                    if let Some(id) = child {
+                        std.json.field_string(
+                            obj,
+                            mut obj_out,
+                            mut fields,
+                            "child",
+                            id_hex(id.hi, id.lo),
+                        )
+                    }
+                    std.json.field_string(obj, mut obj_out, mut fields, "boundary", token)
+                    counter_field(obj, mut obj_out, mut fields, "branch", int.widen(point.branch))
+                    counter_field(obj, mut obj_out, mut fields, "version", point.version)
+                    counter_field(obj, mut obj_out, mut fields, "at_ms", point.at)
+                    counter_field(obj, mut obj_out, mut fields, "main_version", point.main_version)
+                    counter_field(obj, mut obj_out, mut fields, "main_at_ms", point.main_at)
+                    counter_field(
+                        obj,
+                        mut obj_out,
+                        mut fields,
+                        "base",
+                        point.token.boundary.base_ordinal,
+                    )
+                    counter_field(obj, mut obj_out, mut fields, "unit", point.token.boundary.unit)
+                    counter_field(
+                        obj,
+                        mut obj_out,
+                        mut fields,
+                        "frame_end",
+                        point.token.boundary.frame_end,
+                    )
+                    counter_field(obj, mut obj_out, mut fields, "activation", point.activation)
+                    let mut binding = string.new()
+                    std.hex.encode(mut binding, hash)
+                    std.json.field_string(obj, mut obj_out, mut fields, "release_binding", binding)
+                },
+            )
+        },
+    )
     string.push(mut line, "\n")
     Ok(take line)
 }
 
-fn selected_point(resolution: store.RestoreResolution, err: Stderr, out: Stdout) -> Result[(),
-    Exit] waits {
+fn selected_point(
+    resolution: store.RestoreResolution,
+    err: Stderr,
+    out: Stdout,
+) -> Result[(), Exit] waits {
     match resolution {
         RestorePresent(p) => say(out, point_text(p, None)?),
         Past(_) => refused(err, "Past"),
@@ -115,8 +154,17 @@ fn selected_point(resolution: store.RestoreResolution, err: Stderr, out: Stdout)
     }
 }
 
-fn backup_pitr(from: Dir, to: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, err: Stderr,
-    argv: Args, verb: String) -> Result[(), Exit] waits {
+fn backup_pitr(
+    from: Dir,
+    to: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    out: Stdout,
+    err: Stderr,
+    argv: Args,
+    verb: String,
+) -> Result[(), Exit] waits {
     let target = selector(argv)?
     let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     if verb == "plan-backup" {
@@ -128,8 +176,15 @@ fn backup_pitr(from: Dir, to: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdou
             return selected_point(resolution, err, out)
         }
         let mut input: store.RestoreSource = StampedBackup(from)
-        return match store.verify_restore_point(tasks, mut input, to, c, options, point,
-            runner.restored_release) {
+        return match store.verify_restore_point(
+            tasks,
+            mut input,
+            to,
+            c,
+            options,
+            point,
+            runner.restored_release,
+        ) {
             Ok(verified) => say(out, point_text(verified, None)?),
             Error(e) => refused(err, deploy_refusal(e)),
         }
@@ -142,9 +197,16 @@ fn backup_pitr(from: Dir, to: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdou
     published_point(take res, to, tasks, c, r, options, out, err)
 }
 
-fn published_point(take answer: Result[store.Restored, store.DeployError], to: Dir, tasks: Tasks,
-    c: Clock, r: Random, options: store.Opening, out: Stdout, err: Stderr) -> Result[(),
-    Exit] waits {
+fn published_point(
+    take answer: Result[store.Restored, store.DeployError],
+    to: Dir,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    options: store.Opening,
+    out: Stdout,
+    err: Stderr,
+) -> Result[(), Exit] waits {
     match take answer {
         Ok(take receipt) => {
             let mut inspect_opts: store.Opening = clone(options)
@@ -173,8 +235,14 @@ fn observe_restore(dir: Dir, out: Stdout, err: Stderr, argv: Args) -> Result[(),
     let BranchBoundary(branch_id, token) = selector(argv)? else {
         return Error(usage())
     }
-    match store.published_restore(dir, token, branch_id, count_arg(argv, 5)?, count_arg(argv, 6)?,
-        attempt_arg(argv, 4)?) {
+    match store.published_restore(
+        dir,
+        token,
+        branch_id,
+        count_arg(argv, 5)?,
+        count_arg(argv, 6)?,
+        attempt_arg(argv, 4)?,
+    ) {
         Ok(Some(id)) => say(out, id_hex(id.hi, id.lo)),
         Ok(None) => say(out, "pending"),
         Error(e) => refused(err, store_refusal(e)),
@@ -197,15 +265,29 @@ fn restore_receipt_at(target: store.RestoreTarget, argv: Args) -> Result[store.R
     for i in 0u64 .. 32 {
         binding[i] = hash[i]
     }
-    let point = store.RestorePoint(token, branch: branch_id, version: count_arg(argv, 5)?,
-        at: count_arg(argv, 6)?, main_version: count_arg(argv, 7)?, main_at: count_arg(argv, 8)?,
-        activation: count_arg(argv, 9)?, binding)
+    let point = store.RestorePoint(
+        token,
+        branch: branch_id,
+        version: count_arg(argv, 5)?,
+        at: count_arg(argv, 6)?,
+        main_version: count_arg(argv, 7)?,
+        main_at: count_arg(argv, 8)?,
+        activation: count_arg(argv, 9)?,
+        binding,
+    )
     let child = archive_parent(operand(argv, 11)?)?
     Ok(store.Restored(child, point, attempt: attempt_arg(argv, 4)?))
 }
 
-fn inspect_restored(dir: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, err: Stderr,
-    argv: Args) -> Result[(), Exit] waits {
+fn inspect_restored(
+    dir: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    out: Stdout,
+    err: Stderr,
+    argv: Args,
+) -> Result[(), Exit] waits {
     let receipt = restore_receipt_at(selector(argv)?, argv)?
     let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     options.settings.create = Some(false)

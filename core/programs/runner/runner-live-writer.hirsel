@@ -37,16 +37,23 @@ pub opaque type LiveWriter: send {
 type LiveWriterOp: send =
     LiveSetPin(String, Sender[Result[PinProof, LiveWriterError]])
     | LiveUnpin(String, Sender[Result[(), LiveWriterError]])
-    | LiveOpenPin(String, Option[u64], Sender[Result[(store.Reader, store.Snapshot),
-        LiveWriterError]])
+    | LiveOpenPin(
+        String,
+        Option[u64],
+        Sender[Result[(store.Reader, store.Snapshot), LiveWriterError]],
+    )
 
 pub fn copy_live_writer(w: LiveWriter) -> LiveWriter {
     LiveWriter(head: channel.sender(w.head))
 }
 
-fn publish_ready(status: Latest[Status], watch: Option[Sender[Phase]], observer: Option[
-    StatusObserver], mut current: Status, head_to: Sender[HeadInput]) -> Result[(),
-    StartError] waits {
+fn publish_ready(
+    status: Latest[Status],
+    watch: Option[Sender[Phase]],
+    observer: Option[StatusObserver],
+    mut current: Status,
+    head_to: Sender[HeadInput],
+) -> Result[(), StartError] waits {
     if let Some(obs) = observer {
         if let Some(to) = obs.writer {
             let _ = channel.try_send(to, LiveWriter(head: channel.sender(head_to)))
@@ -56,12 +63,20 @@ fn publish_ready(status: Latest[Status], watch: Option[Sender[Phase]], observer:
 }
 
 /// Durably sets or replaces the named application pin `name` at the live Place's head snapshot.
-pub fn live_set_pin(writer: LiveWriter, take name: String) -> Result[PinProof,
-    LiveWriterError] waits {
-    let (reply, answer): (Sender[Result[PinProof, LiveWriterError]], Receiver[Result[PinProof,
-        LiveWriterError]]) = channel.new(1u64)
-    if let Error(_) = channel.send(writer.head, LiveWriterCommand(box.new(LiveSetPin(take name,
-        take reply)))) {
+pub fn live_set_pin(
+    writer: LiveWriter,
+    take name: String,
+) -> Result[PinProof, LiveWriterError] waits {
+    let (
+        reply,
+        answer,
+    ): (
+        Sender[Result[PinProof, LiveWriterError]],
+        Receiver[Result[PinProof, LiveWriterError]],
+    ) = channel.new(1u64)
+    if let Error(
+        _,
+    ) = channel.send(writer.head, LiveWriterCommand(box.new(LiveSetPin(take name, take reply)))) {
         return Error(PinBusy)
     }
     match channel.receive(answer) {
@@ -72,10 +87,16 @@ pub fn live_set_pin(writer: LiveWriter, take name: String) -> Result[PinProof,
 
 /// Durably removes the named application pin `name` from the live Place's Store.
 pub fn live_unpin(writer: LiveWriter, take name: String) -> Result[(), LiveWriterError] waits {
-    let (reply, answer): (Sender[Result[(), LiveWriterError]], Receiver[Result[(),
-        LiveWriterError]]) = channel.new(1u64)
-    if let Error(_) = channel.send(writer.head, LiveWriterCommand(box.new(LiveUnpin(take name,
-        take reply)))) {
+    let (
+        reply,
+        answer,
+    ): (
+        Sender[Result[(), LiveWriterError]],
+        Receiver[Result[(), LiveWriterError]],
+    ) = channel.new(1u64)
+    if let Error(
+        _,
+    ) = channel.send(writer.head, LiveWriterCommand(box.new(LiveUnpin(take name, take reply)))) {
         return Error(PinBusy)
     }
     match channel.receive(answer) {
@@ -86,12 +107,24 @@ pub fn live_unpin(writer: LiveWriter, take name: String) -> Result[(), LiveWrite
 
 /// Opens a `store.Reader` and the pinned `store.Snapshot` named `name` from the live Place's
 /// head so a caller can project it off the head task.
-pub fn live_open_pin(writer: LiveWriter, take name: String, expected_version: Option[u64]) ->
-    Result[(store.Reader, store.Snapshot), LiveWriterError] waits {
-    let (reply, answer): (Sender[Result[(store.Reader, store.Snapshot), LiveWriterError]], Receiver[
-        Result[(store.Reader, store.Snapshot), LiveWriterError]]) = channel.new(1u64)
-    if let Error(_) = channel.send(writer.head, LiveWriterCommand(box.new(LiveOpenPin(take name,
-        expected_version, take reply)))) {
+pub fn live_open_pin(
+    writer: LiveWriter,
+    take name: String,
+    expected_version: Option[u64],
+) -> Result[(store.Reader, store.Snapshot), LiveWriterError] waits {
+    let (
+        reply,
+        answer,
+    ): (
+        Sender[Result[(store.Reader, store.Snapshot), LiveWriterError]],
+        Receiver[Result[(store.Reader, store.Snapshot), LiveWriterError]],
+    ) = channel.new(1u64)
+    if let Error(
+        _,
+    ) = channel.send(
+        writer.head,
+        LiveWriterCommand(box.new(LiveOpenPin(take name, expected_version, take reply))),
+    ) {
         return Error(PinBusy)
     }
     match channel.receive(answer) {
@@ -100,8 +133,11 @@ pub fn live_open_pin(writer: LiveWriter, take name: String, expected_version: Op
     }
 }
 
-fn handle_live_writer[G: send, H: shareable + inert + send](mut head: Head[G, H],
-    take op: LiveWriterOp, busy: bool) -> Result[(), store.Error] waits {
+fn handle_live_writer[G: send, H: shareable + inert + send](
+    mut head: Head[G, H],
+    take op: LiveWriterOp,
+    busy: bool,
+) -> Result[(), store.Error] waits {
     if busy {
         match take op {
             LiveSetPin(_, take reply) => {

@@ -38,7 +38,7 @@ pub fn respond(take vault: Held[send], n0: u64, n1: u64, n2: u64) -> Answer {
     let opened: Result[Vault, (code.TakeError, Held[send])] = code.take_as(take vault)
     match take opened {
         Ok(take v) => {
-            let mut block: Inline[u8, 64] =[0; 64]
+            let mut block: Inline[u8, 64] = [0; 64]
             for i in 0u64 .. 32u64 {
                 block[i] = v.token[i]
             }
@@ -52,11 +52,27 @@ pub fn respond(take vault: Held[send], n0: u64, n1: u64, n2: u64) -> Answer {
             block[55] = 128
             block[62] = 1
             block[63] = 184
-            let mut h: Inline[u32, 8] =[0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f,
-                0x9b05688c, 0x1f83d9ab, 0x5be0cd19]
+            let mut h: Inline[
+                u32,
+                8,
+            ] = [
+                0x6a09e667,
+                0xbb67ae85,
+                0x3c6ef372,
+                0xa54ff53a,
+                0x510e527f,
+                0x9b05688c,
+                0x1f83d9ab,
+                0x5be0cd19,
+            ]
             sha256.block(mut h, block)
-            Answer(d0: pair(h, 0), d1: pair(h, 2), d2: pair(h, 4), d3: pair(h, 6), vault: code.hold(
-                take v))
+            Answer(
+                d0: pair(h, 0),
+                d1: pair(h, 2),
+                d2: pair(h, 4),
+                d3: pair(h, 6),
+                vault: code.hold(take v),
+            )
         }
         Error(_) => fail("the canary vault is not a Vault")
     }

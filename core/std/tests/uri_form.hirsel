@@ -43,8 +43,9 @@ fn form_pairs() -> bool {
     let Some(n3) = result.unwrap(uri.read_form_pair(wire, n2, mut key, mut value)) else {
         return false
     }
-    key == b"flag" && list.len(value) == 0 && result.unwrap(uri.read_form_pair(wire, n3, mut key,
-        mut value)) == None
+    key == b"flag"
+        && list.len(value) == 0
+        && result.unwrap(uri.read_form_pair(wire, n3, mut key, mut value)) == None
 }
 
 // The writer inserts '&' only after the first pair and uses form encoding.

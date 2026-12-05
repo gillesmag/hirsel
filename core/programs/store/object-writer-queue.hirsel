@@ -49,13 +49,23 @@ fn journal_channels(group_count: u64) -> JournalChannels {
     let (frames, queued): (Sender[JournalMsg], Receiver[JournalMsg]) = channel.new(group_count * 2)
     // One ack per frame, for the queued and grouped frames, the handoff
     // and byte-split frames, and a final failure (Y1).
-    let (acks, received): (Sender[ObjectAck], Receiver[ObjectAck]) = channel.new(group_count * 3 +
-        3)
-    let (written_send, written_receive): (Sender[journal.WriteNotice], Receiver[
-        journal.WriteNotice]) = channel.new(2)
+    let (
+        acks,
+        received,
+    ): (Sender[ObjectAck], Receiver[ObjectAck]) = channel.new(group_count * 3 + 3)
+    let (
+        written_send,
+        written_receive,
+    ): (Sender[journal.WriteNotice], Receiver[journal.WriteNotice]) = channel.new(2)
     let (synced_send, synced_receive): (Sender[()], Receiver[()]) = channel.new(1)
-    JournalChannels(frames: take frames, queued: take queued, acks: take acks,
-        received: take received, written_send: take written_send,
-        written_receive: take written_receive, synced_send: take synced_send,
-        synced_receive: take synced_receive)
+    JournalChannels(
+        frames: take frames,
+        queued: take queued,
+        acks: take acks,
+        received: take received,
+        written_send: take written_send,
+        written_receive: take written_receive,
+        synced_send: take synced_send,
+        synced_receive: take synced_receive,
+    )
 }

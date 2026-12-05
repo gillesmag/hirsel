@@ -97,13 +97,22 @@ pub opaque type Callee[A, R]: shareable + send {
     reply: std.codec.Codec[R]
 }
 
-fn callee[F, A, R](f: StaticFn[F], kind: runner.Kind, args: std.codec.Codec[A],
-    reply: std.codec.Codec[R]) -> Callee[A, R] {
+fn callee[F, A, R](
+    f: StaticFn[F],
+    kind: runner.Kind,
+    args: std.codec.Codec[A],
+    reply: std.codec.Codec[R],
+) -> Callee[A, R] {
     recovery_callee(f, kind, Recovered, args, reply)
 }
 
-fn recovery_callee[F, A, R](f: StaticFn[F], kind: runner.Kind, recovery: runner.Recovery,
-    args: std.codec.Codec[A], reply: std.codec.Codec[R]) -> Callee[A, R] {
+fn recovery_callee[F, A, R](
+    f: StaticFn[F],
+    kind: runner.Kind,
+    recovery: runner.Recovery,
+    args: std.codec.Codec[A],
+    reply: std.codec.Codec[R],
+) -> Callee[A, R] {
     let derived = if kind == Transact {
         runner.transact_key(f, recovery, args, reply)
     } else {
@@ -113,42 +122,54 @@ fn recovery_callee[F, A, R](f: StaticFn[F], kind: runner.Kind, recovery: runner.
         Ok(take k) => take k,
         Error(_) => fail("fixture: entry schema has no fingerprint")
     }
-    Callee(key: take key, kind: kind, local: kind == Transact && recovery == Unrecovered,
-        args: args, reply: reply)
+    Callee(
+        key: take key,
+        kind: kind,
+        local: kind == Transact && recovery == Unrecovered,
+        args: args,
+        reply: reply,
+    )
 }
 
-pub fn compute_entry[A: codec, R: codec](f: StaticFn[fn(take A) -> Result[R, Capacity]]) -> Callee[
-    A, R] {
+pub fn compute_entry[A: codec, R: codec](
+    f: StaticFn[fn(take A) -> Result[R, Capacity]],
+) -> Callee[A, R] {
     callee(f, Compute, std.codec.of(), std.codec.of())
 }
 
-pub fn transact_entry[H, A: codec, R: codec, E: codec](f: StaticFn[fn(mut store.Tx, H,
-    runner.Caller, take A) -> Result[R, E]]) -> Callee[A, Result[R, E]] {
+pub fn transact_entry[H, A: codec, R: codec, E: codec](
+    f: StaticFn[fn(mut store.Tx, H, runner.Caller, take A) -> Result[R, E]],
+) -> Callee[A, Result[R, E]] {
     callee(f, Transact, std.codec.of(), std.codec.of())
 }
 
-pub fn unrecovered_entry[H, A: codec, R: codec, E: codec](f: StaticFn[fn(mut store.Tx, H,
-    runner.Caller, take A) -> Result[R, E]]) -> Callee[A, Result[R, E]] {
+pub fn unrecovered_entry[H, A: codec, R: codec, E: codec](
+    f: StaticFn[fn(mut store.Tx, H, runner.Caller, take A) -> Result[R, E]],
+) -> Callee[A, Result[R, E]] {
     recovery_callee(f, Transact, Unrecovered, std.codec.of(), std.codec.of())
 }
 
 // A `transact_via_recovered` entry, named by `definition`; `run` fixes A, R and E.
-pub fn transact_via_entry[F, H, Env, A: codec, R: codec, E: codec](definition: StaticFn[F], run: fn(
-    mut store.Tx, H, runner.Caller, take A, Env) -> Result[R, E]) -> Callee[A, Result[R, E]] {
+pub fn transact_via_entry[F, H, Env, A: codec, R: codec, E: codec](
+    definition: StaticFn[F],
+    run: fn(mut store.Tx, H, runner.Caller, take A, Env) -> Result[R, E],
+) -> Callee[A, Result[R, E]] {
     callee(definition, Transact, std.codec.of(), std.codec.of())
 }
 
 // A `transact_via_unrecovered` entry, named by `definition`; `run` fixes A, R and E. The place
 // runs the registration's own adapter, so its body gets whatever the adapter makes of the
 // session's bound Caller.
-pub fn unrecovered_via_entry[F, H, Env, A: codec, R: codec, E: codec](definition: StaticFn[F],
-    run: fn(mut store.Tx, H, runner.Caller, take A, Env) -> Result[R, E]) -> Callee[A, Result[R,
-    E]] {
+pub fn unrecovered_via_entry[F, H, Env, A: codec, R: codec, E: codec](
+    definition: StaticFn[F],
+    run: fn(mut store.Tx, H, runner.Caller, take A, Env) -> Result[R, E],
+) -> Callee[A, Result[R, E]] {
     recovery_callee(definition, Transact, Unrecovered, std.codec.of(), std.codec.of())
 }
 
-pub fn granted_entry[G, A: codec, R: codec](f: StaticFn[fn(G, runner.Caller, take A) -> Result[R,
-    Capacity] waits]) -> Callee[A, R] {
+pub fn granted_entry[G, A: codec, R: codec](
+    f: StaticFn[fn(G, runner.Caller, take A) -> Result[R, Capacity] waits],
+) -> Callee[A, R] {
     callee(f, Granted, std.codec.of(), std.codec.of())
 }
 
@@ -160,37 +181,50 @@ pub opaque type ViewEntry[A, R]: shareable + send {
     row_checks: List[runner.RowCheck]
 }
 
-fn view_entry[F, H: send, A: codec, R: codec](f: StaticFn[F], declared: runner.Slots[H]) ->
-    ViewEntry[A, R] {
+fn view_entry[F, H: send, A: codec, R: codec](
+    f: StaticFn[F],
+    declared: runner.Slots[H],
+) -> ViewEntry[A, R] {
     let args: std.codec.Codec[A] = std.codec.of()
     let reply: std.codec.Codec[R] = std.codec.of()
     let schema = result.unwrap(runner.query_result_schema(reply, declared))
     let identity = code.identity(f)
-    let key = runner.entry_key(identity, result.unwrap(std.codec.schema_fingerprint(args)),
-        std.codec.fingerprint_of(schema), None)
+    let key = runner.entry_key(
+        identity,
+        result.unwrap(std.codec.schema_fingerprint(args)),
+        std.codec.fingerprint_of(schema),
+        None,
+    )
     ViewEntry(key: take key, args: args, reply: reply, row_checks: runner.row_checks(declared))
 }
 
-pub fn query_entry[H: send, A: codec, R: codec](f: StaticFn[fn(store.Tx, H, take A) -> Result[
-    runner.Answer[R], Capacity]], declared: runner.Slots[H]) -> ViewEntry[A, R] {
+pub fn query_entry[H: send, A: codec, R: codec](
+    f: StaticFn[fn(store.Tx, H, take A) -> Result[runner.Answer[R], Capacity]],
+    declared: runner.Slots[H],
+) -> ViewEntry[A, R] {
     view_entry(f, declared)
 }
 
-pub fn query_as_entry[H: send, A: codec, R: codec](f: StaticFn[fn(store.Tx, H, runner.Caller,
-    take A) -> Result[runner.Answer[R], Capacity]], declared: runner.Slots[H]) -> ViewEntry[A, R] {
+pub fn query_as_entry[H: send, A: codec, R: codec](
+    f: StaticFn[fn(store.Tx, H, runner.Caller, take A) -> Result[runner.Answer[R], Capacity]],
+    declared: runner.Slots[H],
+) -> ViewEntry[A, R] {
     view_entry(f, declared)
 }
 
 // A `query_as_via` entry, named by `definition`; `run` fixes A and R.
-pub fn query_as_via_entry[H: send, F, Env, A: codec, R: codec](definition: StaticFn[F], run: fn(
-    store.Tx, H, runner.Caller, take A, Env) -> Result[runner.Answer[R], Capacity],
-    declared: runner.Slots[H]) -> ViewEntry[A, R] {
+pub fn query_as_via_entry[H: send, F, Env, A: codec, R: codec](
+    definition: StaticFn[F],
+    run: fn(store.Tx, H, runner.Caller, take A, Env) -> Result[runner.Answer[R], Capacity],
+    declared: runner.Slots[H],
+) -> ViewEntry[A, R] {
     view_entry(definition, declared)
 }
 
 // The place's entry keys in registration order, as its Hello lists them.
-fn place_keys[G: send, H: shareable + inert + send](place: StaticFn[fn(mut runner.Registry[G, H]) ->
-    Result[(), runner.RegisterError]]) -> Result[List[Bytes], runner.StartError] {
+fn place_keys[G: send, H: shareable + inert + send](
+    place: StaticFn[fn(mut runner.Registry[G, H]) -> Result[(), runner.RegisterError]],
+) -> Result[List[Bytes], runner.StartError] {
     let mut r: runner.Registry[G, H] = runner.registry()
     let run = code.callable(place)
     if let Error(e) = run(mut r) {
@@ -207,8 +241,15 @@ fn place_keys[G: send, H: shareable + inert + send](place: StaticFn[fn(mut runne
     }
     let mut keys: List[Bytes] = list.with_capacity(list.len(entries))
     for d in entries {
-        list.push(mut keys, runner.entry_key(view d.identity, std.codec.fingerprint_of(d.args),
-            std.codec.fingerprint_of(d.result), d.recovery))
+        list.push(
+            mut keys,
+            runner.entry_key(
+                view d.identity,
+                std.codec.fingerprint_of(d.args),
+                std.codec.fingerprint_of(d.result),
+                d.recovery,
+            ),
+        )
     }
     Ok(take keys)
 }
@@ -220,17 +261,36 @@ fn loopback_any(a: Addr) -> bool {
     }
 }
 
-fn run_place[G: send, H: shareable + inert + send, S: send, A: send](take job: PlaceJob[G, H, S,
-    A]) -> () waits {
-    let PlaceJob(config: take config, stop: take halt, status: take root, to: take to, need: need,
-        settings: take settings, probe: take probe, errors) = take job
+fn run_place[G: send, H: shareable + inert + send, S: send, A: send](
+    take job: PlaceJob[G, H, S, A],
+) -> () waits {
+    let PlaceJob(
+        config: take config,
+        stop: take halt,
+        status: take root,
+        to: take to,
+        need: need,
+        settings: take settings,
+        probe: take probe,
+        errors,
+    ) = take job
     let tasks = config.tasks
-    let (handoff, phases_from): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) =
-        channel.new(1u64)
-    let request = Operated(config: take config, stop: take halt, status: take root,
-        watch: take handoff, settings: take settings, probe: take probe, errors)
-    let run: fn(take Operated[G, H, S, A]) -> Result[runner.Ended, runner.StartError] waits =
-        run_operate
+    let (
+        handoff,
+        phases_from,
+    ): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) = channel.new(1u64)
+    let request = Operated(
+        config: take config,
+        stop: take halt,
+        status: take root,
+        watch: take handoff,
+        settings: take settings,
+        probe: take probe,
+        errors,
+    )
+    let run: fn(
+        take Operated[G, H, S, A],
+    ) -> Result[runner.Ended, runner.StartError] waits = run_operate
     let running = task.spawn(tasks, bytes need, take request, run)
     if let Ok(take phases) = channel.receive(phases_from) {
         while let Ok(phase) = channel.receive(phases) {
@@ -246,22 +306,38 @@ fn run_place[G: send, H: shareable + inert + send, S: send, A: send](take job: P
     let _ = channel.send(to, Finished(take ended))
 }
 
-fn run_operate[G: send, H: shareable + inert + send, S: send, A: send](take request: Operated[G, H,
-    S, A]) -> Result[runner.Ended, runner.StartError] waits {
-    let Operated(config: take config, stop: take halt, status: take root, watch: take phases,
-        settings: take settings, probe: take probe, errors) = take request
+fn run_operate[G: send, H: shareable + inert + send, S: send, A: send](
+    take request: Operated[G, H, S, A],
+) -> Result[runner.Ended, runner.StartError] waits {
+    let Operated(
+        config: take config,
+        stop: take halt,
+        status: take root,
+        watch: take phases,
+        settings: take settings,
+        probe: take probe,
+        errors,
+    ) = take request
     match (take settings, errors) {
-        (Some(resolved), _) => runner.operate_settled(take config, take halt, root,
-            Some(take phases), resolved),
-        (None, Some(report)) => runner.operate_report(take config, take halt, root,
-            Some(take phases), report),
-        (None, None) => runner.operate_probed(take config, take halt, root, Some(take phases),
-            take probe),
+        (
+            Some(resolved),
+            _,
+        ) => runner.operate_settled(take config, take halt, root, Some(take phases), resolved),
+        (
+            None,
+            Some(report),
+        ) => runner.operate_report(take config, take halt, root, Some(take phases), report),
+        (
+            None,
+            None,
+        ) => runner.operate_probed(take config, take halt, root, Some(take phases), take probe),
     }
 }
 
-pub fn start[G: send, H: shareable + inert + send, S: send, A: send](take p: runner.PlaceConfig[G,
-    H, S, A], within_ms: u64) -> Result[Fixture, FixtureError] waits {
+pub fn start[G: send, H: shareable + inert + send, S: send, A: send](
+    take p: runner.PlaceConfig[G, H, S, A],
+    within_ms: u64,
+) -> Result[Fixture, FixtureError] waits {
     match p.listen {
         Network(at) => if !loopback_any(at) {
             return Error(Start(Missing("listen")))
@@ -272,15 +348,19 @@ pub fn start[G: send, H: shareable + inert + send, S: send, A: send](take p: run
 }
 
 pub fn start_probed[G: send, H: shareable + inert + send, S: send, A: send](
-    take p: runner.PlaceConfig[G, H, S, A], within_ms: u64, take probe: Option[Sender[
-    runner.PlaceChargeProbe]]) -> Result[Fixture, FixtureError] waits {
+    take p: runner.PlaceConfig[G, H, S, A],
+    within_ms: u64,
+    take probe: Option[Sender[runner.PlaceChargeProbe]],
+) -> Result[Fixture, FixtureError] waits {
     started(take p, None, None, take probe, None, within_ms)
 }
 
 // `start` for a Place that reports on `errors`, as a launched Place does on its stderr.
 pub fn start_reported[G: send, H: shareable + inert + send, S: send, A: send](
-    take p: runner.PlaceConfig[G, H, S, A], errors: Stderr, within_ms: u64) -> Result[Fixture,
-    FixtureError] waits {
+    take p: runner.PlaceConfig[G, H, S, A],
+    errors: Stderr,
+    within_ms: u64,
+) -> Result[Fixture, FixtureError] waits {
     match p.listen {
         Network(at) => if !loopback_any(at) {
             return Error(Start(Missing("listen")))
@@ -292,8 +372,10 @@ pub fn start_reported[G: send, H: shareable + inert + send, S: send, A: send](
 
 // `start` with the operator settings resolved for this Place.
 pub fn start_settled[G: send, H: shareable + inert + send, S: send, A: send](
-    take p: runner.PlaceConfig[G, H, S, A], settings: runner.operator.BoundPlace, within_ms: u64) ->
-    Result[Fixture, FixtureError] waits {
+    take p: runner.PlaceConfig[G, H, S, A],
+    settings: runner.operator.BoundPlace,
+    within_ms: u64,
+) -> Result[Fixture, FixtureError] waits {
     match p.listen {
         Network(at) => if !loopback_any(at) {
             return Error(Start(Missing("listen")))
@@ -306,13 +388,17 @@ pub fn start_settled[G: send, H: shareable + inert + send, S: send, A: send](
 // `start` for a place reached in process (RUNNER-SPEC §14.11): the fixture makes the
 // place's dial connection, replaces `listen` with it, and its clients dial.
 pub fn start_dialed[G: send, H: shareable + inert + send, S: send, A: send](
-    take p: runner.PlaceConfig[G, H, S, A], within_ms: u64) -> Result[Fixture, FixtureError] waits {
+    take p: runner.PlaceConfig[G, H, S, A],
+    within_ms: u64,
+) -> Result[Fixture, FixtureError] waits {
     start_dialed_probed(take p, within_ms, None)
 }
 
 pub fn start_dialed_probed[G: send, H: shareable + inert + send, S: send, A: send](
-    take p: runner.PlaceConfig[G, H, S, A], within_ms: u64, take probe: Option[Sender[
-    runner.PlaceChargeProbe]]) -> Result[Fixture, FixtureError] waits {
+    take p: runner.PlaceConfig[G, H, S, A],
+    within_ms: u64,
+    take probe: Option[Sender[runner.PlaceChargeProbe]],
+) -> Result[Fixture, FixtureError] waits {
     let (take listen, take dialing) = match runner.local_listen() {
         Ok(take pair) => take pair,
         Error(cap) => return Error(Full(cap)),
@@ -322,10 +408,14 @@ pub fn start_dialed_probed[G: send, H: shareable + inert + send, S: send, A: sen
     started(take placed, Some(take dialing), None, take probe, None, within_ms)
 }
 
-fn started[G: send, H: shareable + inert + send, S: send, A: send](take p: runner.PlaceConfig[G, H,
-    S, A], take dialing: Option[Inbox[std.wsock.Dialer]], take settings: Option[
-    runner.operator.BoundPlace], take probe: Option[Sender[runner.PlaceChargeProbe]],
-    errors: Option[Stderr], within_ms: u64) -> Result[Fixture, FixtureError] waits {
+fn started[G: send, H: shareable + inert + send, S: send, A: send](
+    take p: runner.PlaceConfig[G, H, S, A],
+    take dialing: Option[Inbox[std.wsock.Dialer]],
+    take settings: Option[runner.operator.BoundPlace],
+    take probe: Option[Sender[runner.PlaceChargeProbe]],
+    errors: Option[Stderr],
+    within_ms: u64,
+) -> Result[Fixture, FixtureError] waits {
     if !runner.fixture_backing(p.backing) {
         return Error(Start(Missing("backing")))
     }
@@ -337,8 +427,8 @@ fn started[G: send, H: shareable + inert + send, S: send, A: send](take p: runne
     // declares `sizes.resident_limit`, which raises the minimum (RUNNER-SPEC §12.3).
     let minimum = runner.operate_task_bytes(p) ?=> |take problem| Start(take problem)
     let Some(need) = int.checked_add(minimum, WORKING_BYTES) else {
-        return Error(Start(
-            runner.hosting_shortage(Capacity(requested: 18446744073709551615u64, available: 0u64))))
+        return Error(Start(runner
+            .hosting_shortage(Capacity(requested: 18446744073709551615u64, available: 0u64))))
     }
     let root = match runner.status_root() {
         Ok(take made) => take made,
@@ -349,11 +439,23 @@ fn started[G: send, H: shareable + inert + send, S: send, A: send](take p: runne
     let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), within_ms)
     let (stop_to, stop_from): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (me, events): (Sender[PlaceEvent], Receiver[PlaceEvent]) = channel.new(16u64)
-    let job = PlaceJob(config: take p, stop: take stop_from, status: latest.handle(root),
-        to: channel.sender(me), need: need, settings: take settings, probe: take probe, errors)
+    let job = PlaceJob(
+        config: take p,
+        stop: take stop_from,
+        status: latest.handle(root),
+        to: channel.sender(me),
+        need: need,
+        settings: take settings,
+        probe: take probe,
+        errors,
+    )
     let run: fn(take PlaceJob[G, H, S, A]) -> () waits = run_place
-    let place = match task.try_spawn(tasks, bytes int.saturating_add(need, OWN_BYTES), take job,
-        run) {
+    let place = match task.try_spawn(
+        tasks,
+        bytes int.saturating_add(need, OWN_BYTES),
+        take job,
+        run,
+    ) {
         Ok(take spawned) => take spawned,
         Error((cap, _)) => return Error(Start(runner.hosting_shortage(cap))),
     }
@@ -395,9 +497,20 @@ fn started[G: send, H: shareable + inert + send, S: send, A: send](take p: runne
         },
         None => None,
     }
-    Ok(Fixture(stop: take stop_to, events: take events, me: take me, place: take place,
-        status: take root, keys: take keys, net: net, tasks: tasks, clock: clock, random: random,
-        socket: socket, dialer: take dialer))
+    Ok(Fixture(
+        stop: take stop_to,
+        events: take events,
+        me: take me,
+        place: take place,
+        status: take root,
+        keys: take keys,
+        net: net,
+        tasks: tasks,
+        clock: clock,
+        random: random,
+        socket: socket,
+        dialer: take dialer,
+    ))
 }
 
 pub fn status(f: Fixture) -> runner.Status {
@@ -409,8 +522,15 @@ fn copy_status(value: runner.Status) -> runner.Status {
 }
 
 pub fn end(take f: Fixture, within_ms: u64) -> Result[runner.Ended, FixtureError] waits {
-    let Fixture(stop: take stop, events: take events, me: take me, place: take place, clock: clock,
-        tasks: tasks, ..) = take f
+    let Fixture(
+        stop: take stop,
+        events: take events,
+        me: take me,
+        place: take place,
+        clock: clock,
+        tasks: tasks,
+        ..,
+    ) = take f
     let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), within_ms)
     let _ = channel.send(stop, ())
     let alarm = std.clock.alarm(tasks, clock, deadline, me, Expired)
@@ -441,13 +561,27 @@ pub fn end(take f: Fixture, within_ms: u64) -> Result[runner.Ended, FixtureError
 // No read waits for longer than this; the fixture's own bounds and V1 end every wait first.
 const IDLE_MS: u64 = 0xffffffffffffffffu64
 
-pub fn client(f: Fixture, budget: client.WorkerBudget, take offered: Option[Bytes],
-    within_ms: u64) -> Result[Client, CallError] waits {
+pub fn client(
+    f: Fixture,
+    budget: client.WorkerBudget,
+    take offered: Option[Bytes],
+    within_ms: u64,
+) -> Result[Client, CallError] waits {
     let deadline = std.clock.deadline_after_ms(host.mono_ns(f.clock), within_ms)
     match connect(f, budget, take offered, within_ms) {
-        Ok(take c) => Ok(Client(conn: take c, keys: clone(f.keys), next_p: 0u64, next_local: 0u64,
-            images: client.publications(), lost: false, generation: 0u64, tasks: f.tasks,
-            clock: f.clock)),
+        Ok(
+            take c,
+        ) => Ok(Client(
+            conn: take c,
+            keys: clone(f.keys),
+            next_p: 0u64,
+            next_local: 0u64,
+            images: client.publications(),
+            lost: false,
+            generation: 0u64,
+            tasks: f.tasks,
+            clock: f.clock,
+        )),
         Error(Underfunded(shortage)) => Error(Underfunded(shortage)),
         Error(_) => if host.mono_ns(f.clock) >= deadline {
             Error(Deadline(within_ms))
@@ -460,14 +594,41 @@ pub fn client(f: Fixture, budget: client.WorkerBudget, take offered: Option[Byte
 // One connection to this fixture's place over the transport it was started with, and the
 // transport's own error when it is refused. `within_ms` bounds a TCP open; a dial has no
 // deadline (RUNNER-SPEC §14.11), and the place's Hello alarm ends a session it never binds.
-pub fn connect(f: Fixture, budget: client.WorkerBudget, take offered: Option[Bytes],
-    within_ms: u64) -> Result[wire_client.Conn, wire_client.ConnectError] waits {
+pub fn connect(
+    f: Fixture,
+    budget: client.WorkerBudget,
+    take offered: Option[Bytes],
+    within_ms: u64,
+) -> Result[wire_client.Conn, wire_client.ConnectError] waits {
     match f.dialer {
-        Some(d) => wire_client.connect_dial(f.tasks, budget, std.wsock.copy_dialer(d), f.clock,
-            f.random, f.keys, take offered, f.socket),
+        Some(
+            d,
+        ) => wire_client.connect_dial(
+            f.tasks,
+            budget,
+            std.wsock.copy_dialer(d),
+            f.clock,
+            f.random,
+            f.keys,
+            take offered,
+            f.socket,
+        ),
         None => match latest.read(f.status).addr {
-            Some(a) => wire_client.connect_for(f.tasks, budget, f.net, a, f.clock, f.random, f.keys,
-                take offered, f.socket, within_ms, IDLE_MS),
+            Some(
+                a,
+            ) => wire_client.connect_for(
+                f.tasks,
+                budget,
+                f.net,
+                a,
+                f.clock,
+                f.random,
+                f.keys,
+                take offered,
+                f.socket,
+                within_ms,
+                IDLE_MS,
+            ),
             None => Error(Transport(Eof)),
         },
     }
@@ -504,20 +665,42 @@ pub fn presented(credential: Bytes) -> Bytes {
 }
 
 // The entry keys a client of a place registered by `place` may call.
-pub fn entry_keys[G: send, H: shareable + inert + send](place: StaticFn[fn(mut runner.Registry[G,
-    H]) -> Result[(), runner.RegisterError]]) -> Result[List[Bytes], runner.StartError] {
+pub fn entry_keys[G: send, H: shareable + inert + send](
+    place: StaticFn[fn(mut runner.Registry[G, H]) -> Result[(), runner.RegisterError]],
+) -> Result[List[Bytes], runner.StartError] {
     place_keys(place)
 }
 
 // A client of a place this fixture did not start, such as a directory's (§13), found by its address.
 // It calls on a fresh stream, or with `resume` (from `resume_at`) continues the stream an
 // earlier connection of the same Caller called on, at that stream's next position.
-pub fn client_at(tasks: Tasks, budget: client.WorkerBudget, net: Net, clock: Clock, random: Random,
-    keys: List[Bytes], socket: std.wsock.Config, address: Addr, take offered: Option[Bytes],
-    resume: Option[wire_client.Resume], within_ms: u64) -> Result[Client, CallError] waits {
+pub fn client_at(
+    tasks: Tasks,
+    budget: client.WorkerBudget,
+    net: Net,
+    clock: Clock,
+    random: Random,
+    keys: List[Bytes],
+    socket: std.wsock.Config,
+    address: Addr,
+    take offered: Option[Bytes],
+    resume: Option[wire_client.Resume],
+    within_ms: u64,
+) -> Result[Client, CallError] waits {
     let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), within_ms)
-    let conn = match wire_client.connect_for(tasks, budget, net, address, clock, random, keys,
-        take offered, socket, within_ms, IDLE_MS) {
+    let conn = match wire_client.connect_for(
+        tasks,
+        budget,
+        net,
+        address,
+        clock,
+        random,
+        keys,
+        take offered,
+        socket,
+        within_ms,
+        IDLE_MS,
+    ) {
         Ok(take c) => take c,
         Error(Underfunded(shortage)) => return Error(Underfunded(shortage)),
         Error(_) => return if host.mono_ns(clock) >= deadline {
@@ -532,11 +715,27 @@ pub fn client_at(tasks: Tasks, budget: client.WorkerBudget, net: Net, clock: Clo
 // `client_at` on an in-process place, through the dialer its lease carries
 // (`platform.local.dialer`). It takes no deadline: an in-process read has none (CONC-17),
 // and the place's Hello alarm answers or closes the session.
-pub fn client_dial(tasks: Tasks, budget: client.WorkerBudget, dialer: std.wsock.Dialer,
-    clock: Clock, random: Random, keys: List[Bytes], socket: std.wsock.Config, take offered: Option[
-    Bytes], resume: Option[wire_client.Resume]) -> Result[Client, CallError] waits {
-    let conn = match wire_client.connect_dial(tasks, budget, dialer, clock, random, keys,
-        take offered, socket) {
+pub fn client_dial(
+    tasks: Tasks,
+    budget: client.WorkerBudget,
+    dialer: std.wsock.Dialer,
+    clock: Clock,
+    random: Random,
+    keys: List[Bytes],
+    socket: std.wsock.Config,
+    take offered: Option[Bytes],
+    resume: Option[wire_client.Resume],
+) -> Result[Client, CallError] waits {
+    let conn = match wire_client.connect_dial(
+        tasks,
+        budget,
+        dialer,
+        clock,
+        random,
+        keys,
+        take offered,
+        socket,
+    ) {
         Ok(take c) => take c,
         Error(Underfunded(shortage)) => return Error(Underfunded(shortage)),
         Error(_) => return Error(Closed),
@@ -544,8 +743,13 @@ pub fn client_dial(tasks: Tasks, budget: client.WorkerBudget, dialer: std.wsock.
     fixture_client(take conn, keys, resume, tasks, clock)
 }
 
-fn fixture_client(take opened: wire_client.Conn, keys: List[Bytes], resume: Option[
-    wire_client.Resume], tasks: Tasks, clock: Clock) -> Result[Client, CallError] {
+fn fixture_client(
+    take opened: wire_client.Conn,
+    keys: List[Bytes],
+    resume: Option[wire_client.Resume],
+    tasks: Tasks,
+    clock: Clock,
+) -> Result[Client, CallError] {
     let mut conn = take opened
     let held: List[Bytes] = clone(keys)
     let mut next_p = 0u64
@@ -556,8 +760,17 @@ fn fixture_client(take opened: wire_client.Conn, keys: List[Bytes], resume: Opti
         conn.stream = r.stream
         next_p = r.next
     }
-    Ok(Client(conn: take conn, keys: take held, next_p: next_p, next_local: 0u64,
-        images: client.publications(), lost: false, generation: 0u64, tasks: tasks, clock: clock))
+    Ok(Client(
+        conn: take conn,
+        keys: take held,
+        next_p: next_p,
+        next_local: 0u64,
+        images: client.publications(),
+        lost: false,
+        generation: 0u64,
+        tasks: tasks,
+        clock: clock,
+    ))
 }
 
 // Identity returned by the place in Welcome after binding the credential.
@@ -638,12 +851,18 @@ fn encoded[A](codec: std.codec.Codec[A], a: A) -> Result[Bytes, CallError] {
     }
 }
 
-pub fn call[A: codec, R: codec](mut c: Client, e: Callee[A, R], take a: A, deadline_ms: u32) ->
-    Result[Replied[R], CallError] waits {
+pub fn call[A: codec, R: codec](
+    mut c: Client,
+    e: Callee[A, R],
+    take a: A,
+    deadline_ms: u32,
+) -> Result[Replied[R], CallError] waits {
     let slot = match slot_of(c, e.key) {
         Some(s) => s,
-        None => return Ok(
-            Replied(answer: Refused(NoEntry), version: client.publication_version(c.images)))
+        None => return Ok(Replied(
+            answer: Refused(NoEntry),
+            version: client.publication_version(c.images),
+        ))
     }
     let arg = encoded(e.args, a)?
     let p = c.next_p
@@ -653,11 +872,15 @@ pub fn call[A: codec, R: codec](mut c: Client, e: Callee[A, R], take a: A, deadl
     let (sent, awaited): (Result[(), wire_client.SendError], client.ReplyTarget) = if e.local {
         // H5: the one send of an unrecovered call, on no stream position.
         c.next_local += 1u64
-        (wire_client.try_send_local(c.conn, c.next_local, slot, deadline_ms, take arg),
-            ConnectionLocal(c.next_local, check))
+        (
+            wire_client.try_send_local(c.conn, c.next_local, slot, deadline_ms, take arg),
+            ConnectionLocal(c.next_local, check),
+        )
     } else {
-        (wire_client.try_send_call(c.conn, c.conn.stream, p, slot, deadline_ms, take arg), Stored(
-            c.conn.stream, p, e.kind, check))
+        (
+            wire_client.try_send_call(c.conn, c.conn.stream, p, slot, deadline_ms, take arg),
+            Stored(c.conn.stream, p, e.kind, check),
+        )
     }
     match sent {
         Ok(()) => (),
@@ -738,16 +961,21 @@ fn wait_until(mut c: Client, within_ms: u64, goal: Goal) -> Result[(), CallError
     outcome
 }
 
-pub fn subscribe[A: codec, R](mut c: Client, e: ViewEntry[A, R], take a: A, within_ms: u64) ->
-    Result[u32, CallError] waits {
+pub fn subscribe[A: codec, R](
+    mut c: Client,
+    e: ViewEntry[A, R],
+    take a: A,
+    within_ms: u64,
+) -> Result[u32, CallError] waits {
     let slot = match slot_of(c, e.key) {
         Some(s) => s,
         None => return Error(Protocol("entry not in the place"))
     }
     let arg = encoded(e.args, a)?
     let id = client.track_query(mut c.images, slot, clone(arg), e.reply, e.row_checks)
-    if let Error(_) = channel.send(c.conn.to, Send(Subscribe(id, slot, take arg, None, None,
-        None))) {
+    if let Error(
+        _,
+    ) = channel.send(c.conn.to, Send(Subscribe(id, slot, take arg, None, None, None))) {
         let _ = client.forget_publication(mut c.images, id)
         return Error(Closed)
     }
@@ -773,8 +1001,12 @@ pub fn close(take c: Client) -> () waits {
     let _ = wire_client.close(take conn)
 }
 
-pub fn seen_at(mut c: Client, sub: u32, version: u64, within_ms: u64) -> Result[Seen,
-    CallError] waits {
+pub fn seen_at(
+    mut c: Client,
+    sub: u32,
+    version: u64,
+    within_ms: u64,
+) -> Result[Seen, CallError] waits {
     wait_until(mut c, within_ms, Reached(sub, version))?
     let rows = client.publication_rows(c.images, sub) ?=> publication_error
     Ok(Seen(version: client.publication_version(c.images), rows: take rows))
@@ -852,28 +1084,70 @@ fn relay_run(take job: RelayJob) waits {
     let pool = result.unwrap(std.wsock.pending(config))
     let pending = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
     let (take near, addr) = result.unwrap(host.accept(mut j.listener, Never))
-    let std.wsock.Upgraded(reader: take near_in, writer: take near_out, pending: take lease,
-        credential: take offered, ..) = result.unwrap(
-        std.wsock.server(take near, take pending, addr.ip, config, j.clock, host.mono_ns(j.clock)))
+    let std.wsock.Upgraded(
+        reader: take near_in,
+        writer: take near_out,
+        pending: take lease,
+        credential: take offered,
+        ..,
+    ) = result
+        .unwrap(std.wsock.server(
+        take near,
+        take pending,
+        addr.ip,
+        config,
+        j.clock,
+        host.mono_ns(j.clock),
+    ))
     // The relay ends the client's upgrade, so it carries that upgrade's token to the place.
     let carried: Option[Bytes] = match take offered {
-        Some(value) if list.len(value) >= 7u64 && list.slice(value, 0u64, 7u64) == b"Bearer " =>
-            Some(clone(list.slice(value, 7u64, list.len(value)))),
+        Some(
+            value,
+        ) if list.len(value) >= 7u64
+            && list.slice(value, 0u64, 7u64)
+                == b"Bearer " => Some(clone(list.slice(value, 7u64, list.len(value)))),
         _ => None,
     }
     let far = result.unwrap(host.connect(j.network, j.upstream, Never))
     let (take far_read, take far_write) = std.net.split(take far)
-    let std.wsock.Connected(reader: take far_in, writer: take far_out, outgoing: take far_frames,
-        ..) = result.unwrap(std.wsock.client(take far_read, take far_write, b"127.0.0.1", "/hirsel",
-        config, j.clock, j.random, take carried))
+    let std.wsock.Connected(
+        reader: take far_in,
+        writer: take far_out,
+        outgoing: take far_frames,
+        ..,
+    ) = result
+        .unwrap(std.wsock.client(
+        take far_read,
+        take far_write,
+        b"127.0.0.1",
+        "/hirsel",
+        config,
+        j.clock,
+        j.random,
+        take carried,
+    ))
     std.wsock.hello_accepted(take lease)
     let near_frames = result.unwrap(std.wsock.outbound(Server, config, None))
     let RelayJob(cut: take cut, clock: clock, tasks: tasks, ..) = take j
-    let replies = task.spawn(tasks, bytes 1048576u64, RelayPipe(reader: take far_in,
-        writer: take near_out, outgoing: take near_frames, clock: clock, cut: Some(take cut)),
-        relay_pipe)
-    relay_pipe(RelayPipe(reader: take near_in, writer: take far_out, outgoing: take far_frames,
-        clock: clock, cut: None))
+    let replies = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        RelayPipe(
+            reader: take far_in,
+            writer: take near_out,
+            outgoing: take near_frames,
+            clock: clock,
+            cut: Some(take cut),
+        ),
+        relay_pipe,
+    )
+    relay_pipe(RelayPipe(
+        reader: take near_in,
+        writer: take far_out,
+        outgoing: take far_frames,
+        clock: clock,
+        cut: None,
+    ))
     let _ = task.join(take replies)
 }
 
@@ -884,13 +1158,29 @@ pub opaque type Relay {
     running: Task[()]
 }
 
-pub fn relay(tasks: Tasks, network: Net, upstream: Addr, clock: Clock, random: Random) -> Result[
-    Relay, NetError] waits {
+pub fn relay(
+    tasks: Tasks,
+    network: Net,
+    upstream: Addr,
+    clock: Clock,
+    random: Random,
+) -> Result[Relay, NetError] waits {
     let (take listener, address) = host.listen(network, std.net.localhost(0u16), 1u16)?
     let (cut, cutting): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let running = task.spawn(tasks, bytes 2097152u64, RelayJob(listener: take listener,
-        upstream: upstream, network: network, tasks: tasks, clock: clock, random: random,
-        cut: take cutting), relay_run)
+    let running = task.spawn(
+        tasks,
+        bytes 2097152u64,
+        RelayJob(
+            listener: take listener,
+            upstream: upstream,
+            network: network,
+            tasks: tasks,
+            clock: clock,
+            random: random,
+            cut: take cutting,
+        ),
+        relay_run,
+    )
     Ok(Relay(address: address, cut: take cut, running: take running))
 }
 

@@ -29,33 +29,59 @@ pub fn direct_chunk_suffix(suffix: Bytes) -> bool {
 }
 
 pub fn direct_ref(place: DirectBlob) -> page_layout.BlobRef {
-    page_layout.BlobRef(stamp: place.stamp, len: place.len, checksum: place.checksum, pack: place.pack,
-        offset: place.offset, body: 0)
+    page_layout.BlobRef(
+        stamp: place.stamp,
+        len: place.len,
+        checksum: place.checksum,
+        pack: place.pack,
+        offset: place.offset,
+        body: 0,
+    )
 }
 
-pub fn decode_direct_blob(path: String, raw: Bytes, mut at: u64, key: Bytes, value_limit: u64) ->
-    Result[DirectBlob, types.Failure] {
+pub fn decode_direct_blob(
+    path: String,
+    raw: Bytes,
+    mut at: u64,
+    key: Bytes,
+    value_limit: u64,
+) -> Result[DirectBlob, types.Failure] {
     if at > list.len(raw) || list.len(raw) - at < DIRECT_BLOB_BYTES {
         return Error(disk_fault(path, at, Truncated))
     }
-    let place = DirectBlob(stamp: list.word_le(raw, at), len: list.word_le(raw, at + 8),
-        checksum: list.word_le(raw, at + 16), pack: list.word_le(raw, at + 24),
-        offset: list.word_le(raw, at + 32), epoch: list.word_le(raw, at + 40),
-        pack_len: list.word_le(raw, at + 48), digest: list.word_le(raw, at + 56))
+    let place = DirectBlob(
+        stamp: list.word_le(raw, at),
+        len: list.word_le(raw, at + 8),
+        checksum: list.word_le(raw, at + 16),
+        pack: list.word_le(raw, at + 24),
+        offset: list.word_le(raw, at + 32),
+        epoch: list.word_le(raw, at + 40),
+        pack_len: list.word_le(raw, at + 48),
+        digest: list.word_le(raw, at + 56),
+    )
     // The stored bytes include the value schema and bytes-codec prefix.
     // The BLOB frame has a 16-byte envelope and an 8-byte stamp, and the
     // trailing PACK_INDEX must start before the end of the pack.
-    if !direct_chunk_key(key) || place.stamp == 0 || place.pack == 0 || place.len <= 6 ||
-        place.len > order.min(value_limit, types.FORMAT_VALUE_MAX) || place.offset < 72 ||
-        place.offset > place.pack_len || place.pack_len - place.offset <= 24 + place.len {
+    if !direct_chunk_key(key)
+        || place.stamp == 0
+        || place.pack == 0
+        || place.len <= 6
+        || place.len > order.min(value_limit, types.FORMAT_VALUE_MAX)
+        || place.offset < 72
+        || place.offset > place.pack_len
+        || place.pack_len - place.offset <= 24 + place.len {
         return Error(disk_fault(path, at, Malformed))
     }
     at += DIRECT_BLOB_BYTES
     Ok(place)
 }
 
-pub fn encode_direct_op(mut payload: Bytes, key: Bytes, prior: u32, place: DirectBlob) -> Result[(),
-    Capacity] {
+pub fn encode_direct_op(
+    mut payload: Bytes,
+    key: Bytes,
+    prior: u32,
+    place: DirectBlob,
+) -> Result[(), Capacity] {
     list.push(mut payload, 4u8)
     blob(mut payload, key)?
     list.put_word_le(mut payload, prior)
@@ -78,8 +104,12 @@ pub type DirectIdentities {
     offsets: Map[(u64, u64), ()]
 }
 
-pub fn record_direct_identity(path: String, at: u64, mut recorded: Option[DirectIdentities],
-    place: DirectBlob) -> Result[(), types.Failure] {
+pub fn record_direct_identity(
+    path: String,
+    at: u64,
+    mut recorded: Option[DirectIdentities],
+    place: DirectBlob,
+) -> Result[(), types.Failure] {
     if let None = recorded {
         recorded = Some(DirectIdentities(packs: map.new(), stamps: map.new(), offsets: map.new()))
     }

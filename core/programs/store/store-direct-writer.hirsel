@@ -1,6 +1,11 @@
-fn prepare_writer_pages(db: Db, base: pages.Roots, issued: core.Cell[u64], attempt: Option[
-    core.Cell[pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
-    mut prepared: txn.Prepared) -> Result[(), Error] {
+fn prepare_writer_pages(
+    db: Db,
+    base: pages.Roots,
+    issued: core.Cell[u64],
+    attempt: Option[core.Cell[pager.TieredTouchSet]],
+    pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+    mut prepared: txn.Prepared,
+) -> Result[(), Error] {
     if pages.draft_has_chunks(prepared.ops) {
         let disk = disk_state(db)
         let (epoch, authority) = match disk.backend {
@@ -8,16 +13,28 @@ fn prepare_writer_pages(db: Db, base: pages.Roots, issued: core.Cell[u64], attem
             ObjectBackend(writer) => object_writer.direct_seal_authority(writer),
         }
         let mut seq = manifest.pack_allocation_next(disk.packs)
-        let mut stamp = order.max(prepared.first_stamp,
-            failure_result_from_rep(catalog.stamp_after(cell.get(issued)))?)
+        let mut stamp = order.max(
+            prepared.first_stamp,
+            failure_result_from_rep(catalog.stamp_after(cell.get(issued)))?,
+        )
         for i in 0u64 .. pages.data_row_count(prepared.ops) {
             let write = {
                 let row = pages.data_row(prepared.ops, i)
                 let Some(PendingChunk(body)) = view row.value else {
                     continue
                 }
-                let (place, take pack) = failure_result_from_rep(pager.seal_direct_chunk(
-                    store_key_to_rep(db.store), seq, stamp, epoch, authority, row.key, body))?
+                let (
+                    place,
+                    take pack,
+                ) = failure_result_from_rep(pager.seal_direct_chunk(
+                    store_key_to_rep(db.store),
+                    seq,
+                    stamp,
+                    epoch,
+                    authority,
+                    row.key,
+                    body,
+                ))?
                 let pager.DirectPackWire(wire: take wire, ..) = take pack
                 format.DirectWrite(place: place, stored: arc.share(body), wire: take wire)
             }
@@ -36,8 +53,12 @@ fn prepare_writer_pages(db: Db, base: pages.Roots, issued: core.Cell[u64], attem
     if pages.draft_has_chunks(prepared.ops) {
         if let Some(mut roots) = prepared.roots {
             let next_stamp = failure_result_from_rep(catalog.stamp_after(cell.get(issued)))?
-            failure_result_from_rep(extend_direct_inventory(mut roots.collections, prepared.ops,
-                db.accounting.checkpointed, next_stamp))?
+            failure_result_from_rep(extend_direct_inventory(
+                mut roots.collections,
+                prepared.ops,
+                db.accounting.checkpointed,
+                next_stamp,
+            ))?
         }
     }
     Ok(())
@@ -55,8 +76,12 @@ fn direct_writes(ops: pages.DataRows) -> Result[List[Arc[format.DirectWrite]], t
     Ok(take writes)
 }
 
-fn extend_direct_inventory(mut tree: pages.PageTree, edits: pages.DataRows, generation: u64,
-    next_stamp: u64) -> Result[(), types.Failure] {
+fn extend_direct_inventory(
+    mut tree: pages.PageTree,
+    edits: pages.DataRows,
+    generation: u64,
+    next_stamp: u64,
+) -> Result[(), types.Failure] {
     let mut packs = match view tree.paging {
         Some(old) => std.omap.snapshot(old.packs),
         None => std.omap.new(),
@@ -64,24 +89,35 @@ fn extend_direct_inventory(mut tree: pages.PageTree, edits: pages.DataRows, gene
     let mut ids = 0u64
     for chunk in direct_writes(edits)? {
         let place = chunk.place
-        let (take revised, _) = std.omap.insert_owned(mut ids, take packs, place.pack,
-            manifest.direct_pack_row(place))
+        let (
+            take revised,
+            _,
+        ) = std.omap.insert_owned(mut ids, take packs, place.pack, manifest.direct_pack_row(place))
         packs = take revised
     }
-    tree.paging = Some(arc.new(pages.TieredReadInventory(checkpoint: match tree.paging {
-        Some(base) => base.checkpoint,
-        None => None
-    }, directory: match tree.paging {
-        Some(base) => base.directory,
-        None => None
-    }, packs: take packs, generation: generation, next_stamp: next_stamp)))
+    tree.paging = Some(arc.new(pages.TieredReadInventory(
+        checkpoint: match tree.paging {
+            Some(base) => base.checkpoint,
+            None => None
+        },
+        directory: match tree.paging {
+            Some(base) => base.directory,
+            None => None
+        },
+        packs: take packs,
+        generation: generation,
+        next_stamp: next_stamp,
+    )))
     Ok(())
 }
 
 // Preallocate the new journal hold and inventory lease, then complete all
 // backing barriers before the caller can publish a root or hand off its frame.
-fn secure_direct_writes(mut db: Db, edits: pages.DataRows, draft_roots: Option[pages.Roots]) ->
-    Result[(), Error] waits {
+fn secure_direct_writes(
+    mut db: Db,
+    edits: pages.DataRows,
+    draft_roots: Option[pages.Roots],
+) -> Result[(), Error] waits {
     if !pages.draft_has_chunks(edits) {
         return Ok(())
     }
@@ -89,13 +125,18 @@ fn secure_direct_writes(mut db: Db, edits: pages.DataRows, draft_roots: Option[p
     if list.len(writes) == 0 {
         return Ok(())
     }
-    let candidate = disk_allocation(scoped fn() -> Result[manifest.DirectPacks, Error] {
-        let mut introduced: List[Arc[format.DirectBlob]] = list.with_capacity(list.len(writes))
-        for chunk in writes {
-            list.push(mut introduced, arc.new(chunk.place))
-        }
-        failure_result_from_rep(manifest.candidate_direct_packs(disk_state(db).packs, introduced))
-    })?
+    let candidate = disk_allocation(
+        scoped fn() -> Result[manifest.DirectPacks, Error] {
+            let mut introduced: List[Arc[format.DirectBlob]] = list.with_capacity(list.len(writes))
+            for chunk in writes {
+                list.push(mut introduced, arc.new(chunk.place))
+            }
+            failure_result_from_rep(manifest.candidate_direct_packs(
+                disk_state(db).packs,
+                introduced,
+            ))
+        },
+    )?
     let end = failure_result_from_rep(catalog.stamp_after(writes[list.len(writes) - 1].place.pack))?
     let Some(roots) = view draft_roots else {
         fail("store: direct write has no private root")
@@ -103,11 +144,14 @@ fn secure_direct_writes(mut db: Db, edits: pages.DataRows, draft_roots: Option[p
     let Some(lease) = view roots.collections.paging else {
         fail("store: direct write has no read inventory")
     }
-    edit_disk(mut db.disk, scoped fn(mut disk: DiskState) -> Result[(), Error] {
-        failure_result_from_rep(pager.reserve_direct_lease(mut disk.tiered))?
-        manifest.reserve_pack_frontier(mut disk.packs, end)
-        Ok(())
-    })?
+    edit_disk(
+        mut db.disk,
+        scoped fn(mut disk: DiskState) -> Result[(), Error] {
+            failure_result_from_rep(pager.reserve_direct_lease(mut disk.tiered))?
+            manifest.reserve_pack_frontier(mut disk.packs, end)
+            Ok(())
+        },
+    )?
     if object_writer_open(db) {
         let (take paused, take resume) = take_object_journal_with(mut db, true)?
         let mut lane = take paused
@@ -124,11 +168,13 @@ fn secure_direct_writes(mut db: Db, edits: pages.DataRows, draft_roots: Option[p
         let d = log_directory(db)?
         for i in 0u64 .. list.len(writes) {
             let chunk = writes[i]
-            if let Error(take problem) = manifest.install_direct_pack(d, chunk.place.pack,
-                chunk.wire) {
+            if let Error(
+                take problem,
+            ) = manifest.install_direct_pack(d, chunk.place.pack, chunk.wire) {
                 for installed in 0u64 .. i {
-                    let name = failure_result_from_rep(
-                        manifest.paged_pack_path(writes[installed].place.pack))?
+                    let name = failure_result_from_rep(manifest.paged_pack_path(
+                        writes[installed].place.pack,
+                    ))?
                     let _ = failure_result_from_rep(manifest.disk_remove_optional(d, name))?
                 }
                 failure_result_from_rep(manifest.disk_io(host.sync_dir(d)))?
@@ -136,16 +182,22 @@ fn secure_direct_writes(mut db: Db, edits: pages.DataRows, draft_roots: Option[p
             }
         }
     }
-    write_disk(mut db.disk, take candidate, scoped fn(mut state: DiskState,
-        take retained: manifest.DirectPacks) {
-        pager.hold_direct_lease(mut state.tiered, lease)
-        manifest.install_direct_packs(mut state.packs, take retained)
-    })
+    write_disk(
+        mut db.disk,
+        take candidate,
+        scoped fn(mut state: DiskState, take retained: manifest.DirectPacks) {
+            pager.hold_direct_lease(mut state.tiered, lease)
+            manifest.install_direct_packs(mut state.packs, take retained)
+        },
+    )
     Ok(())
 }
 
-fn install_object_chunks(mut lane: object_writer.ObjectJournalSession, writes: List[Arc[
-    format.DirectWrite]], deadline: u64) -> Result[(), types.Failure] waits {
+fn install_object_chunks(
+    mut lane: object_writer.ObjectJournalSession,
+    writes: List[Arc[format.DirectWrite]],
+    deadline: u64,
+) -> Result[(), types.Failure] waits {
     for chunk in writes {
         let _ = object_writer.install_direct_pack(mut lane, chunk.place, chunk.wire, deadline)?
     }
@@ -155,8 +207,12 @@ fn install_object_chunks(mut lane: object_writer.ObjectJournalSession, writes: L
 // AP15 can install an intervening cut after admission. The old coordinates
 // were only a private plan. Rebind the compact ops and the resident leaves
 // to the new frontiers before issuing any pack I/O.
-fn rebind_direct_after_cut[R, A](mut db: Db, i: u64, mut draft: Ran[R, A], mut wire: Bytes) ->
-    Result[CommitPublication, Error] {
+fn rebind_direct_after_cut[R, A](
+    mut db: Db,
+    i: u64,
+    mut draft: Ran[R, A],
+    mut wire: Bytes,
+) -> Result[CommitPublication, Error] {
     let (epoch, authority, allocation) = {
         let disk = disk_state(db)
         let (e, k) = match disk.backend {
@@ -166,16 +222,26 @@ fn rebind_direct_after_cut[R, A](mut db: Db, i: u64, mut draft: Ran[R, A], mut w
         (e, k, manifest.pack_allocation_next(disk.packs))
     }
     let mut seq = allocation
-    let mut stamp = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(
-        db.holders)))?
+    let mut stamp = failure_result_from_rep(catalog
+        .stamp_after(pages.holder_next_node(db.holders)))?
     for slot in 0u64 .. pages.data_row_count(draft.edits) {
         let replacement = {
             let row = pages.data_row(draft.edits, slot)
             let Some(SealedChunk(old)) = view row.value else {
                 continue
             }
-            let (place, take output) = failure_result_from_rep(pager.seal_direct_chunk(
-                store_key_to_rep(db.store), seq, stamp, epoch, authority, row.key, old.stored))?
+            let (
+                place,
+                take output,
+            ) = failure_result_from_rep(pager.seal_direct_chunk(
+                store_key_to_rep(db.store),
+                seq,
+                stamp,
+                epoch,
+                authority,
+                row.key,
+                old.stored,
+            ))?
             let pager.DirectPackWire(wire: take pack_bytes, ..) = take output
             format.DirectWrite(place: place, stored: arc.share(old.stored), wire: take pack_bytes)
         }
@@ -200,14 +266,24 @@ fn rebind_direct_after_cut[R, A](mut db: Db, i: u64, mut draft: Ran[R, A], mut w
                 list.set_word_le(mut wire, start, place.stamp)
                 list.set_word_le(mut wire, start + 24, place.pack)
                 list.set_word_le(mut wire, start + 56, place.digest)
-                failure_result_from_rep(pages.put_direct_page_row(mut roots.collections, row.key,
-                    format.direct_ref(place), Some(arc.share(chunk.stored)), first, mut stamp))?
+                failure_result_from_rep(pages.put_direct_page_row(
+                    mut roots.collections,
+                    row.key,
+                    format.direct_ref(place),
+                    Some(arc.share(chunk.stored)),
+                    first,
+                    mut stamp,
+                ))?
             }
             at += format.data_op_size(row, false)
         }
         roots.collections.paging = clone(pages.holder_heads(db.holders)[i].roots.collections.paging)
-        failure_result_from_rep(extend_direct_inventory(mut roots.collections, draft.edits,
-            db.accounting.checkpointed, stamp))?
+        failure_result_from_rep(extend_direct_inventory(
+            mut roots.collections,
+            draft.edits,
+            db.accounting.checkpointed,
+            stamp,
+        ))?
         let high = stamp - 1
         pages.set_next_node(mut db.holders, high)
         if directory_journal(db) {

@@ -2,8 +2,14 @@
 // session adds at most 4,096 logical bytes across Runner and Front, including after
 // earlier traffic has drained, across H1, local dial and H2 (single joined stream).
 @test
-fn warm_wire_place_seat_ceiling(tasks: Tasks, clock: Clock, random: Random, net: Net,
-    sink: Telemetry, out: Stdout) -> Result[(), ()] waits {
+fn warm_wire_place_seat_ceiling(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    net: Net,
+    sink: Telemetry,
+    out: Stdout,
+) -> Result[(), ()] waits {
     let plain = idle_wire_cycle(clock, random, tasks, net, sink, false, true, out)
     let hooked = idle_wire_cycle(clock, random, tasks, net, sink, true, true, out)
     if plain > 3800u64 || hooked > 4050u64 {
@@ -12,14 +18,25 @@ fn warm_wire_place_seat_ceiling(tasks: Tasks, clock: Clock, random: Random, net:
     Ok(())
 }
 
-fn idle_front_sample(probe: PlaceChargeProbe, clock: Clock, connections: u64, rows: u64,
-    h1_readers: u64, h2_conns: u64, h2_streams: u64) -> FrontChargeSample waits {
+fn idle_front_sample(
+    probe: PlaceChargeProbe,
+    clock: Clock,
+    connections: u64,
+    rows: u64,
+    h1_readers: u64,
+    h2_conns: u64,
+    h2_streams: u64,
+) -> FrontChargeSample waits {
     let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64)
     while host.mono_ns(clock) < deadline {
         let sample = result.unwrap(place_charge_front(probe, At(clock, deadline)))
-        if sample.connections == connections && sample.rows == rows && sample.h1_readers ==
-            h1_readers && sample.h2_conns == h2_conns && sample.h2_streams == h2_streams &&
-            sample.active_writers == 0u64 && sample.refusing == 0u64 {
+        if sample.connections == connections
+            && sample.rows == rows
+            && sample.h1_readers == h1_readers
+            && sample.h2_conns == h2_conns
+            && sample.h2_streams == h2_streams
+            && sample.active_writers == 0u64
+            && sample.refusing == 0u64 {
             return sample
         }
         host.sleep_until(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 1u64))
@@ -27,9 +44,16 @@ fn idle_front_sample(probe: PlaceChargeProbe, clock: Clock, connections: u64, ro
     fail("the FrontGroup did not reach warm idle")
 }
 
-fn law12_wire_report(label: String, phase: String, seats: u64, vacant_place: PlaceChargeSample,
-    sample_place: PlaceChargeSample, vacant_front: FrontChargeSample,
-    sample_front: FrontChargeSample, out: Stdout) -> u64 waits {
+fn law12_wire_report(
+    label: String,
+    phase: String,
+    seats: u64,
+    vacant_place: PlaceChargeSample,
+    sample_place: PlaceChargeSample,
+    vacant_front: FrontChargeSample,
+    sample_front: FrontChargeSample,
+    out: Stdout,
+) -> u64 waits {
     let serving_total = int.saturating_sub(vacant_place.serve_free, sample_place.serve_free)
     let pub_total = int.saturating_sub(vacant_place.publisher_free, sample_place.publisher_free)
     let mut table_total = 0u64
@@ -40,18 +64,29 @@ fn law12_wire_report(label: String, phase: String, seats: u64, vacant_place: Pla
     let serving = (serving_total + seats - 1u64) / seats
     let publishing = (pub_total + seats - 1u64) / seats
     let tables = (table_total + seats - 1u64) / seats
-    let inbox = bytes[ServeInput] * (session_inbox_capacity(seats, false) - session_inbox_capacity(
-        0u64, false)) / seats
+    let inbox = bytes[ServeInput]
+        * (session_inbox_capacity(seats, false) - session_inbox_capacity(0u64, false))
+        / seats
     let front = (front_total + seats - 1u64) / seats
     let total = serving + publishing + tables + inbox + front
-    result.unwrap(stdout.write(out,
-        "Law12 \(label) \(phase) seats=\(seats): place_serving=\(serving) place_pub=\(publishing) place_tables=\(tables) place_inbox=\(inbox) front=\(front) (front_raw=\(front_total) conns=\(sample_front.connections) rows=\(sample_front.rows) h1_r=\(sample_front.h1_readers) h1_w=\(sample_front.h1_writers) local_in=\(sample_front.local_inputs)) total=\(total) B\n"))
+    result
+        .unwrap(stdout.write(
+        out, "Law12 \(label) \(phase) seats=\(seats): place_serving=\(serving) place_pub=\(publishing) place_tables=\(tables) place_inbox=\(inbox) front=\(front) (front_raw=\(front_total) conns=\(sample_front.connections) rows=\(sample_front.rows) h1_r=\(sample_front.h1_readers) h1_w=\(sample_front.h1_writers) local_in=\(sample_front.local_inputs)) total=\(total) B\n",
+    ))
     total
 }
 
-fn law12_measure_wire_transport(label: String, dialed: bool, seats: u64, clock: Clock,
-    random: Random, tasks: Tasks, net: Net, sink: Telemetry, out: Stdout) -> Result[(),
-    String] waits {
+fn law12_measure_wire_transport(
+    label: String,
+    dialed: bool,
+    seats: u64,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    sink: Telemetry,
+    out: Stdout,
+) -> Result[(), String] waits {
     let mut session = wire_defaults(262144u64, std.http_origin.native_origin())
     session.n_pool = 8388608u64
     session.socket.max_frame = wire_socket_frame_floor()
@@ -59,38 +94,77 @@ fn law12_measure_wire_transport(label: String, dialed: bool, seats: u64, clock: 
     let frame = session.socket.max_frame
     let mut sizes = store.default_settings()
     sizes.resident_limit = Some(2097152u64)
-    let cfg: PlaceConfig[(), Qh, (), ()] = PlaceConfig(startup: None, backing: memory_backing(),
-        sizes: take sizes, selection: Current(0u64), place: code.describe(idle_wire_place),
-        n_place: 1048576u64, schema: code.describe(subs_data), session: take session,
-        max_sessions: seats, proxies: list.new(), publisher_bytes: Some(1048576u64),
-        listen: Network(std.net.localhost(0u16)), net, tasks, clock, random, telemetry: sink,
-        stop: Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: None, grants: None, triggers: None,
-        idle: None, http: None, members: None)
-    let (to_probe, from_probe): (Sender[PlaceChargeProbe], Receiver[PlaceChargeProbe]) =
-        channel.new(1u64)
+    let cfg: PlaceConfig[
+        (),
+        Qh,
+        (),
+        (),
+    ] = PlaceConfig(
+        startup: None,
+        backing: memory_backing(),
+        sizes: take sizes,
+        selection: Current(0u64),
+        place: code.describe(idle_wire_place),
+        n_place: 1048576u64,
+        schema: code.describe(subs_data),
+        session: take session,
+        max_sessions: seats,
+        proxies: list.new(),
+        publisher_bytes: Some(1048576u64),
+        listen: Network(std.net.localhost(0u16)),
+        net,
+        tasks,
+        clock,
+        random,
+        telemetry: sink,
+        stop: Stop(lag_ms: 0u64, grace_ms: 1000u64),
+        wire: None,
+        grants: None,
+        triggers: None,
+        idle: None,
+        http: None,
+        members: None,
+    )
+    let (
+        to_probe,
+        from_probe,
+    ): (Sender[PlaceChargeProbe], Receiver[PlaceChargeProbe]) = channel.new(1u64)
     let wired = if dialed {
         result.unwrap(fixture.start_dialed_probed(take cfg, 5000u64, Some(take to_probe)))
     } else {
         result.unwrap(fixture.start_probed(take cfg, 5000u64, Some(take to_probe)))
     }
-    let probe = result.unwrap(channel.receive_until(from_probe,
-        At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64))))
+    let probe = result
+        .unwrap(channel.receive_until(
+        from_probe,
+        At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64)),
+    ))
     let vacant_place = idle_wire_sample(probe, clock, 0u64, 0u64)
     let vacant_front = idle_front_sample(probe, clock, 0u64, 0u64, 0u64, 0u64, 0u64)
-    let view_entry = fixture.query_entry(code.describe(idle_wire_hooks),
-        result.unwrap(law_query_slots()))
+    let view_entry = fixture.query_entry(
+        code.describe(idle_wire_hooks),
+        result.unwrap(law_query_slots()),
+    )
     let call_entry = fixture.compute_entry(code.describe(idle_wire_length))
     let length = frame - CALL_FRAME_HEADER_BYTES - CALL_ITEM_HEADER_BYTES - 4u64
     let mut peers: List[fixture.Client] = list.with_capacity(seats)
     for _ in 0u64 .. seats {
-        let peer = result.unwrap(
-            fixture.client(wired, client.worker_cost(SocketWorkers), None, 5000u64))
+        let peer = result
+            .unwrap(fixture.client(wired, client.worker_cost(SocketWorkers), None, 5000u64))
         list.push(mut peers, take peer)
     }
     let before_place = idle_wire_sample(probe, clock, seats, 0u64)
     let before_front = idle_front_sample(probe, clock, seats, seats, 0u64, 0u64, 0u64)
-    let before_total = law12_wire_report(label, "before_traffic", seats, vacant_place, before_place,
-        vacant_front, before_front, out)
+    let before_total = law12_wire_report(
+        label,
+        "before_traffic",
+        seats,
+        vacant_place,
+        before_place,
+        vacant_front,
+        before_front,
+        out,
+    )
     // Drive maximal-size calls plus subscribe/unsubscribe across every session, then let all
     // buffers drain back to idle.
     let mut active_peers: List[fixture.Client] = list.with_capacity(seats)
@@ -118,8 +192,16 @@ fn law12_measure_wire_transport(label: String, dialed: bool, seats: u64, clock: 
     }
     let after_place = idle_wire_sample(probe, clock, seats, 0u64)
     let after_front = idle_front_sample(probe, clock, seats, seats, 0u64, 0u64, 0u64)
-    let after_total = law12_wire_report(label, "after_traffic", seats, vacant_place, after_place,
-        vacant_front, after_front, out)
+    let after_total = law12_wire_report(
+        label,
+        "after_traffic",
+        seats,
+        vacant_place,
+        after_place,
+        vacant_front,
+        after_front,
+        out,
+    )
     while let Some(take peer) = list.pop(mut active_peers) {
         fixture.close(take peer)
     }
@@ -127,8 +209,10 @@ fn law12_measure_wire_transport(label: String, dialed: bool, seats: u64, clock: 
     let closed_front = idle_front_sample(probe, clock, 0u64, 0u64, 0u64, 0u64, 0u64)
     let leaked_front = int.saturating_sub(vacant_front.free, closed_front.free)
     let leaked_serve = int.saturating_sub(vacant_place.serve_free, closed_place.serve_free)
-    result.unwrap(stdout.write(out,
-        "Law12 \(label) vacant_after_close: place_serving=\(leaked_serve) front=\(leaked_front) B\n"))
+    result
+        .unwrap(stdout.write(
+        out, "Law12 \(label) vacant_after_close: place_serving=\(leaked_serve) front=\(leaked_front) B\n",
+    ))
     if let Ok(Stopped(None)) = fixture.end(take wired, 5000u64) {} else {
         return Error("\(label): Place did not stop cleanly")
     }
@@ -159,8 +243,11 @@ fn law12_h2_block_auth(path: Bytes, authority: Bytes, auth: Bytes, accept: Bytes
     take b
 }
 
-fn law12_h2_read_until_stream_data(mut r: ReadHalf, stream: u32, until: Until) -> Result[Bytes,
-    String] waits {
+fn law12_h2_read_until_stream_data(
+    mut r: ReadHalf,
+    stream: u32,
+    until: Until,
+) -> Result[Bytes, String] waits {
     let mut seen = string.new()
     loop {
         let Ok(f) = h2_law_read_frame(mut r, until) else {
@@ -206,8 +293,11 @@ fn law12_h2_read_settings_ack(mut r: ReadHalf, until: Until) -> Result[(), Strin
     }
 }
 
-fn law12_h2_read_until_stream_end(mut r: ReadHalf, stream: u32, until: Until) -> Result[(),
-    String] waits {
+fn law12_h2_read_until_stream_end(
+    mut r: ReadHalf,
+    stream: u32,
+    until: Until,
+) -> Result[(), String] waits {
     loop {
         let Ok(f) = h2_law_read_frame(mut r, until) else {
             return Error("h2 connection closed before sibling stream ended")
@@ -224,25 +314,42 @@ fn law12_h2_read_until_stream_end(mut r: ReadHalf, stream: u32, until: Until) ->
     }
 }
 
-fn law12_measure_h2_transport(clock: Clock, random: Random, tasks: Tasks, network: Net,
-    sink: Telemetry, out: Stdout) -> Result[(), String] waits {
+fn law12_measure_h2_transport(
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    network: Net,
+    sink: Telemetry,
+    out: Stdout,
+) -> Result[(), String] waits {
     let mut http_cfg = app_http_law_http()
     http_cfg.heartbeat_ms = 60000u64
     let cfg = app_http_law_config(clock, random, tasks, network, app_http_law_app(http_cfg), sink)
-    let (to_probe, from_probe): (Sender[PlaceChargeProbe], Receiver[PlaceChargeProbe]) =
-        channel.new(1u64)
+    let (
+        to_probe,
+        from_probe,
+    ): (Sender[PlaceChargeProbe], Receiver[PlaceChargeProbe]) = channel.new(1u64)
     let served = result.unwrap(fixture.start_probed(take cfg, 5000u64, Some(take to_probe)))
     let addr = app_http_law_addr(served)
-    let probe = result.unwrap(channel.receive_until(from_probe,
-        At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64))))
+    let probe = result
+        .unwrap(channel.receive_until(
+        from_probe,
+        At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64)),
+    ))
     // Warm the one-time group-wide H2FrontPool and FrontGroup tables with a throwaway H1 + H2 exchange.
-    let warm_h1 = http_law_exchange(network, clock, addr,
-        b"GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
+    let warm_h1 = http_law_exchange(
+        network,
+        clock,
+        addr,
+        b"GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+    )
     if warm_h1.status != 200u16 {
         return Error("h2 warmup h1 exchange failed")
     }
-    let (take h2_lis_raw, h2_addr) = result.unwrap(
-        host.listen(network, std.net.localhost(0u16), 8u16))
+    let (
+        take h2_lis_raw,
+        h2_addr,
+    ) = result.unwrap(host.listen(network, std.net.localhost(0u16), 8u16))
     let mut h2_lis = take h2_lis_raw
     let warm_cli = result.unwrap(host.connect(network, h2_addr, Never))
     let (take warm_srv, warm_peer) = result.unwrap(host.accept(mut h2_lis, Never))
@@ -276,8 +383,11 @@ fn law12_measure_h2_transport(clock: Clock, random: Random, tasks: Tasks, networ
     drop(take warm_cli_w)
     drop(take warm_cli_r)
     let vacant_front = idle_front_sample(probe, clock, 0u64, 0u64, 0u64, 0u64, 0u64)
-    let vacant_place = result.unwrap(place_charge_sample(probe,
-        At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64))))
+    let vacant_place = result
+        .unwrap(place_charge_sample(
+        probe,
+        At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64)),
+    ))
     // Hand one live H2 connection to the FrontGroup.
     let cli = result.unwrap(host.connect(network, h2_addr, Never))
     let (take srv, peer) = result.unwrap(host.accept(mut h2_lis, Never))
@@ -304,21 +414,30 @@ fn law12_measure_h2_transport(clock: Clock, random: Random, tasks: Tasks, networ
     result.unwrap(stdout.write(out, "Law12 h2 empty_carrier: front=\(empty_h2_bytes) B\n"))
     // Open stream 1 as a joined SSE subscription stream on /events.
     let mut open_sse: Bytes = list.new()
-    h2_law_headers(mut open_sse, 1u32, true,
-        law12_h2_block_auth(b"/events", b"a", b"token", b"text/event-stream"))
+    h2_law_headers(
+        mut open_sse,
+        1u32,
+        true,
+        law12_h2_block_auth(b"/events", b"a", b"token", b"text/event-stream"),
+    )
     if !h2_law_send(mut cli_w, open_sse) {
         return Error("h2 stream 1 HEADERS send failed")
     }
     let _ = law12_h2_read_until_stream_data(mut cli_r, 1u32, until)?
     let before_front = idle_front_sample(probe, clock, 1u64, 0u64, 0u64, 1u64, 1u64)
-    let before_place = result.unwrap(place_charge_sample(probe,
-        At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64))))
+    let before_place = result
+        .unwrap(place_charge_sample(
+        probe,
+        At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64)),
+    ))
     let before_front_b = int.saturating_sub(vacant_front.free, before_front.free)
     let before_pub_b = int.saturating_sub(vacant_place.publisher_free, before_place.publisher_free)
     let before_serve_b = int.saturating_sub(vacant_place.serve_free, before_place.serve_free)
     let before_total = before_front_b + before_pub_b + before_serve_b
-    result.unwrap(stdout.write(out,
-        "Law12 h2 single_joined_stream before_traffic: front=\(before_front_b) place_pub=\(before_pub_b) place_serve=\(before_serve_b) total=\(before_total) B (h2_conns=\(before_front.h2_conns) h2_streams=\(before_front.h2_streams) conns=\(before_front.connections))\n"))
+    result
+        .unwrap(stdout.write(
+        out, "Law12 h2 single_joined_stream before_traffic: front=\(before_front_b) place_pub=\(before_pub_b) place_serve=\(before_serve_b) total=\(before_total) B (h2_conns=\(before_front.h2_conns) h2_streams=\(before_front.h2_streams) conns=\(before_front.connections))\n",
+    ))
     // Drive sibling H2 streams and a live mutation patch delivered over stream 1, then drain.
     for i in 0u64 .. 4u64 {
         let sid: u32 = int.narrow(i * 2u64 + 3u64)
@@ -330,21 +449,35 @@ fn law12_measure_h2_transport(clock: Clock, random: Random, tasks: Tasks, networ
         law12_h2_read_until_stream_end(mut cli_r, sid, until)?
     }
     let stream_id = http_law_stream(host.wall_ms(clock), 1u32)
-    let wrote = http_law_post(network, clock, addr, "/insert", b"token", stream_id, 0u64, b"",
-        1000u32)
+    let wrote = http_law_post(
+        network,
+        clock,
+        addr,
+        "/insert",
+        b"token",
+        stream_id,
+        0u64,
+        b"",
+        1000u32,
+    )
     if wrote.status != 201u16 {
         return Error("h2 live mutation post failed")
     }
     let _ = law12_h2_read_until_stream_data(mut cli_r, 1u32, until)?
     let after_front = idle_front_sample(probe, clock, 1u64, 0u64, 0u64, 1u64, 1u64)
-    let after_place = result.unwrap(place_charge_sample(probe,
-        At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64))))
+    let after_place = result
+        .unwrap(place_charge_sample(
+        probe,
+        At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64)),
+    ))
     let after_front_b = int.saturating_sub(vacant_front.free, after_front.free)
     let after_pub_b = int.saturating_sub(vacant_place.publisher_free, after_place.publisher_free)
     let after_serve_b = int.saturating_sub(vacant_place.serve_free, after_place.serve_free)
     let after_total = after_front_b + after_pub_b + after_serve_b
-    result.unwrap(stdout.write(out,
-        "Law12 h2 single_joined_stream after_traffic: front=\(after_front_b) place_pub=\(after_pub_b) place_serve=\(after_serve_b) total=\(after_total) B (h2_conns=\(after_front.h2_conns) h2_streams=\(after_front.h2_streams) conns=\(after_front.connections))\n"))
+    result
+        .unwrap(stdout.write(
+        out, "Law12 h2 single_joined_stream after_traffic: front=\(after_front_b) place_pub=\(after_pub_b) place_serve=\(after_serve_b) total=\(after_total) B (h2_conns=\(after_front.h2_conns) h2_streams=\(after_front.h2_streams) conns=\(after_front.connections))\n",
+    ))
     drop(take cli_w)
     drop(take cli_r)
     let closed_front = idle_front_sample(probe, clock, 0u64, 0u64, 0u64, 0u64, 0u64)
@@ -366,8 +499,14 @@ fn law12_measure_h2_transport(clock: Clock, random: Random, tasks: Tasks, networ
 /// session adds at most 4,096 logical bytes across Runner and Front, including after
 /// earlier traffic has drained.
 @test
-fn joint_idle_session_charge_law_12(tasks: Tasks, clock: Clock, random: Random, net: Net,
-    sink: Telemetry, out: Stdout) -> Result[(), String] waits {
+fn joint_idle_session_charge_law_12(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    net: Net,
+    sink: Telemetry,
+    out: Stdout,
+) -> Result[(), String] waits {
     law12_measure_wire_transport("h1", false, 8u64, clock, random, tasks, net, sink, out)?
     law12_measure_wire_transport("local_dial", true, 8u64, clock, random, tasks, net, sink, out)?
     law12_measure_h2_transport(clock, random, tasks, net, sink, out)

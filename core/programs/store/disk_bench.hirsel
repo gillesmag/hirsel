@@ -11,8 +11,13 @@ fn disk_bench_bucket(_k: u64, a: DiskAccount) -> Result[List[u64], Capacity] {
     Ok(take keys)
 }
 
-fn disk_bench_upgrade(mut out: Seed, mut _look: Lookup, migrated: Target[u64, DiskAccount],
-    key: u64, take a: DiskAccount) -> Result[(), Error] {
+fn disk_bench_upgrade(
+    mut out: Seed,
+    mut _look: Lookup,
+    migrated: Target[u64, DiskAccount],
+    key: u64,
+    take a: DiskAccount,
+) -> Result[(), Error] {
     let changed = DiskAccount(id: a.id, balance: a.balance + 1, owner: clone(a.owner))
     emit(mut out, migrated, key, changed)
 }
@@ -26,24 +31,45 @@ fn disk_bench_migrate(mut db: Db, indexed: bool) -> Result[Ticket, Error] waits 
     let migrated = seed_target(mut d, "migrated", std.codec.key_u64(), dictionary)?
     let mut filled: List[Owned] = list.new()
     list.push(mut filled, owns(migrated))
-    seed_from_former(mut d, "migrated-from-accounts", former_accounts, filled, read_list(0,
-        list.new()), migrated, code.describe(disk_bench_upgrade))?
+    seed_from_former(
+        mut d,
+        "migrated-from-accounts",
+        former_accounts,
+        filled,
+        read_list(0, list.new()),
+        migrated,
+        code.describe(disk_bench_upgrade),
+    )?
     let mut declared = declare_table(mut d, "migrated", std.codec.key_u64(), dictionary)?
     if indexed {
-        let _ = index(mut d, mut declared, "bucket", Many, code.describe(disk_bench_bucket),
-            std.codec.key_u64())?
+        let _ = index(
+            mut d,
+            mut declared,
+            "bucket",
+            Many,
+            code.describe(disk_bench_bucket),
+            std.codec.key_u64(),
+        )?
     }
     let _ = finish(mut d, take declared)?
     seal(mut db, take d)
 }
 
 fn disk_bench_put(mut db: Db, t: Table[u64, DiskAccount], key: u64, balance: u64) waits {
-    let done = result.unwrap(run(mut db, None, (copy_env(balance), copy_env(key), copy_env(t)), fn(
-        mut tx, call_env) -> Result[(), Error] {
-        let a = DiskAccount(id: call_env.1, balance: int.narrow(call_env.0), owner: string.from(
-            "owner000"))
-        put(mut tx, call_env.2, call_env.1, a)
-    }))
+    let done = result
+        .unwrap(run(
+        mut db,
+        None,
+        (copy_env(balance), copy_env(key), copy_env(t)),
+        fn(mut tx, call_env) -> Result[(), Error] {
+            let a = DiskAccount(
+                id: call_env.1,
+                balance: int.narrow(call_env.0),
+                owner: string.from("owner000"),
+            )
+            put(mut tx, call_env.2, call_env.1, a)
+        },
+    ))
     if let Committed(_) = done {} else {
         fail("disk bench put")
     }
@@ -57,13 +83,21 @@ fn disk_bench_next_pack(d: Dir) -> u64 waits {
 // R4/R5 (MEASURE.md, store-build-1010's workload): commit c (from 0) puts Account
 // {id c % 16, balance c, owner "owner000"} at key c % 16 and returns c.
 fn disk_bench_commit(mut db: Db, t: Table[u64, DiskAccount], c: u64) -> Ticket waits {
-    let done = result.unwrap(run(mut db, None, (copy_env(c), copy_env(t)), fn(mut tx, call_env) ->
-        Result[u64, Error] {
-        let a = DiskAccount(id: call_env.0 % 16, balance: int.narrow(call_env.0),
-            owner: string.from("owner000"))
-        put(mut tx, call_env.1, call_env.0 % 16, a)?
-        Ok(call_env.0)
-    }))
+    let done = result
+        .unwrap(run(
+        mut db,
+        None,
+        (copy_env(c), copy_env(t)),
+        fn(mut tx, call_env) -> Result[u64, Error] {
+            let a = DiskAccount(
+                id: call_env.0 % 16,
+                balance: int.narrow(call_env.0),
+                owner: string.from("owner000"),
+            )
+            put(mut tx, call_env.1, call_env.0 % 16, a)?
+            Ok(call_env.0)
+        },
+    ))
     match done {
         Committed(take d) => {
             if d.value != c {
@@ -79,8 +113,14 @@ fn disk_bench_commit(mut db: Db, t: Table[u64, DiskAccount], c: u64) -> Ticket w
 // to back for 10 s, durable after every 64th, the clock read after each durable;
 // DONE is the number of commits. Before READY, 64 durable commits. After the gate the
 // store is closed, reopened by replay, and its 16 rows and version are checked.
-fn disk_bench_journal(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, mode: String) ->
-    Result[(), Exit] waits {
+fn disk_bench_journal(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    out: Stdout,
+    mode: String,
+) -> Result[(), Exit] waits {
     let child = disk_test_directory(d)
     let mut options = writer_opening(Directory, 2147483648u64, default_settings())
     let mut db = result.unwrap(open(tasks, child, c, r, options))
@@ -145,14 +185,16 @@ fn disk_bench_journal(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, mo
         fail("disk bench replayed version")
     }
     let mut t2 = result.unwrap(table(mut reopened, "accounts", std.codec.key_u64(), dictionary))
-    let mut rows = result.unwrap(scan(result.unwrap(reader(reopened, 0u64)), s, t2, Unbounded,
-        Unbounded))
+    let mut rows = result
+        .unwrap(scan(result.unwrap(reader(reopened, 0u64)), s, t2, Unbounded, Unbounded))
     for k in 0u64 .. 16 {
         let expected_commit = (n - 1) - ((n - 1) % 16 + 16 - k) % 16
-        let row = option.unwrap(result.unwrap(next(result.unwrap(reader(reopened, 0u64)),
-            mut rows)))
-        if row.0 != k || row.1 .id != k || row.1 .balance != int.narrow(expected_commit) ||
-            row.1 .owner != "owner000" {
+        let row = option
+            .unwrap(result.unwrap(next(result.unwrap(reader(reopened, 0u64)), mut rows)))
+        if row.0 != k
+            || row.1.id != k
+            || row.1.balance != int.narrow(expected_commit)
+            || row.1.owner != "owner000" {
             fail("disk bench replayed row")
         }
     }
@@ -170,16 +212,28 @@ fn disk_bench_journal(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, mo
     Ok(())
 }
 
-fn disk_bench_burst_commit(mut db: Db, t: Table[u64, DiskAccount], n: u64, width: u64) ->
-    Ticket waits {
-    let outcome = result.unwrap(run(mut db, None, (copy_env(n), copy_env(t), copy_env(width - 89)),
+fn disk_bench_burst_commit(
+    mut db: Db,
+    t: Table[u64, DiskAccount],
+    n: u64,
+    width: u64,
+) -> Ticket waits {
+    let outcome = result
+        .unwrap(run(
+        mut db,
+        None,
+        (copy_env(n), copy_env(t), copy_env(width - 89)),
         fn(mut tx, input) -> Result[(), Error] {
-        let mut raw: Bytes = list.with_capacity(input.2)
-        list.fill(mut raw, input.2, 120u8)
-        let account = DiskAccount(id: input.0 % 16, balance: int.narrow(input.0),
-            owner: result.unwrap(string.from_utf8(take raw)))
-        put(mut tx, input.1, input.0 % 16, account)
-    }))
+            let mut raw: Bytes = list.with_capacity(input.2)
+            list.fill(mut raw, input.2, 120u8)
+            let account = DiskAccount(
+                id: input.0 % 16,
+                balance: int.narrow(input.0),
+                owner: result.unwrap(string.from_utf8(take raw)),
+            )
+            put(mut tx, input.1, input.0 % 16, account)
+        },
+    ))
     let Committed(take done) = take outcome else {
         fail("disk bench burst commit")
     }
@@ -189,15 +243,23 @@ fn disk_bench_burst_commit(mut db: Db, t: Table[u64, DiskAccount], n: u64, width
 // The control writes one different owner byte at key 0 before timing. The
 // normal workload overwrites it, so reopening alone cannot detect it.
 fn disk_bench_burst_substitution(mut db: Db, t: Table[u64, DiskAccount]) waits {
-    let outcome = result.unwrap(run(mut db, None, copy_env(t), fn(mut tx, bench_table) -> Result[(),
-        Error] {
-        let mut raw: Bytes = list.with_capacity(4007)
-        list.fill(mut raw, 4007, 120u8)
-        raw[0] = 121u8
-        let account = DiskAccount(id: 0, balance: 0, owner: result.unwrap(string.from_utf8(
-            take raw)))
-        put(mut tx, bench_table, 0u64, account)
-    }))
+    let outcome = result
+        .unwrap(run(
+        mut db,
+        None,
+        copy_env(t),
+        fn(mut tx, bench_table) -> Result[(), Error] {
+            let mut raw: Bytes = list.with_capacity(4007)
+            list.fill(mut raw, 4007, 120u8)
+            raw[0] = 121u8
+            let account = DiskAccount(
+                id: 0,
+                balance: 0,
+                owner: result.unwrap(string.from_utf8(take raw)),
+            )
+            put(mut tx, bench_table, 0u64, account)
+        },
+    ))
     let Committed(take done) = take outcome else {
         fail("disk bench burst substitution commit")
     }
@@ -223,8 +285,17 @@ fn disk_bench_burst_rows(reopened: ReadOnly, t: Table[u64, DiskAccount], out: St
     }
 }
 
-fn disk_bench_burst(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, width: u64, burst: u64,
-    gate_name: String, substitution: bool) -> Result[(), Exit] waits {
+fn disk_bench_burst(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    out: Stdout,
+    width: u64,
+    burst: u64,
+    gate_name: String,
+    substitution: bool,
+) -> Result[(), Exit] waits {
     if (width != 97 && width != 4096) || (burst != 1 && burst != 8 && burst != 64) {
         return Error(Exit(status: 7))
     }
@@ -307,8 +378,8 @@ fn disk_bench_burst(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, widt
     result.unwrap(close(take db))
     // Replay from disk without starting a new journal segment.
     let reopened = result.unwrap(open_read_only(child, c, options))
-    let reopened_table = result.unwrap(read_only_table(reopened, "accounts", std.codec.key_u64(),
-        dictionary))
+    let reopened_table = result
+        .unwrap(read_only_table(reopened, "accounts", std.codec.key_u64(), dictionary))
     disk_bench_burst_rows(reopened, reopened_table, out)
     Ok(())
 }
@@ -345,8 +416,14 @@ fn disk_bench_phase(out: Stdout, word: String, value: u64, started: u64, ended: 
 // driver gates each phase, so it can split the helper handoffs by phase and start a
 // follower (BL15F) between OPENED and the commits. Each phase line carries the
 // phase's own mono_ns bounds (disk_bench_phase).
-fn disk_bench_bl15(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: u64) -> Result[(),
-    Exit] waits {
+fn disk_bench_bl15(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    out: Stdout,
+    n: u64,
+) -> Result[(), Exit] waits {
     let mut name = string.with_capacity(64)
     string.push(mut name, "store-law-")
     let child = result.unwrap(host.mkdtemp(d, mut name))
@@ -370,12 +447,20 @@ fn disk_bench_bl15(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: u6
     let mut latencies: List[u64] = list.with_capacity(n)
     for k in 0u64 .. n {
         let started = host.mono_ns(c)
-        let done = result.unwrap(run(mut db, None, (copy_env(k), copy_env(t)), fn(mut tx,
-            call_env) -> Result[(), Error] {
-            let a = DiskAccount(id: call_env.0, balance: int.narrow(call_env.0), owner: string.from(
-                "owner000"))
-            put(mut tx, call_env.1, call_env.0, a)
-        }))
+        let done = result
+            .unwrap(run(
+            mut db,
+            None,
+            (copy_env(k), copy_env(t)),
+            fn(mut tx, call_env) -> Result[(), Error] {
+                let a = DiskAccount(
+                    id: call_env.0,
+                    balance: int.narrow(call_env.0),
+                    owner: string.from("owner000"),
+                )
+                put(mut tx, call_env.1, call_env.0, a)
+            },
+        ))
         let Committed(take committed) = take done else {
             fail("BL15 commit")
         }
@@ -390,7 +475,7 @@ fn disk_bench_bl15(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: u6
     let mut rows = result.unwrap(scan(read, s, t, Unbounded, Unbounded))
     for k in 0u64 .. n {
         let row = option.unwrap(result.unwrap(next(read, mut rows)))
-        if row.0 != k || row.1 .balance != int.narrow(k) {
+        if row.0 != k || row.1.balance != int.narrow(k) {
             fail("BL15 wrong row")
         }
     }
@@ -413,15 +498,27 @@ fn disk_bench_bl15(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: u6
 
 // BL15's log@1 follower: polls at_least for each next version of main until it
 // applies `target`, then prints its poll count.
-fn disk_bench_bl15_follower(d: Dir, c: Clock, tasks: Tasks, out: Stdout, name: String,
-    target: u64) -> Result[(), Exit] waits {
+fn disk_bench_bl15_follower(
+    d: Dir,
+    c: Clock,
+    tasks: Tasks,
+    out: Stdout,
+    name: String,
+    target: u64,
+) -> Result[(), Exit] waits {
     let child = result.unwrap(host.open_dir(d, name))
     let options = writer_opening(Directory, 536870912u64, default_settings())
     let plan = result.unwrap(follower_plan(Directory, options))
     let service = result.unwrap(follower_law_service(tasks, plan, 1))
     let mut ids = followers()
-    let mut replica = result.unwrap(follower(mut ids, result.unwrap(follower_slot(result.unwrap(
-        follower_owner(service)), plan)), log_authority(child), c, None))
+    let mut replica = result
+        .unwrap(follower(
+        mut ids,
+        result.unwrap(follower_slot(result.unwrap(follower_owner(service)), plan)),
+        log_authority(child),
+        c,
+        None,
+    ))
     let trunk = follower_main(replica)
     disk_bench_say(out, "FOLLOWING", result.unwrap(applied(replica, trunk)).version)
     let forever = 18446744073709551615u64
@@ -457,16 +554,28 @@ fn disk_bench_unit(take u: DiskBenchUnit) -> Result[(), Exit] waits {
 
 // The body runs in one spawned unit, as checkbox's shipping_benchmark runs its app, so the
 // binary links the units runner and its file ops take the slot ring (STORE-SPEC §3.3b).
-pub fn disk_bench_main(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, argv: Args) ->
-    Result[(), Exit] waits {
+pub fn disk_bench_main(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    out: Stdout,
+    argv: Args,
+) -> Result[(), Exit] waits {
     let u = DiskBenchUnit(d: d, c: c, r: r, tasks: tasks, out: out, argv: argv)
-    let h = result.unwrap(task.spawn_unit(tasks, bytes 1073741824 - 1048576, take u,
-        disk_bench_unit))
+    let h = result
+        .unwrap(task.spawn_unit(tasks, bytes 1073741824 - 1048576, take u, disk_bench_unit))
     result.unwrap(task.join(take h))
 }
 
-fn disk_bench_body(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, argv: Args) -> Result[(),
-    Exit] waits {
+fn disk_bench_body(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    out: Stdout,
+    argv: Args,
+) -> Result[(), Exit] waits {
     let mode = option.unwrap(args.get(argv, 0))
     if mode == "RB" || mode == "RB-SUBSTITUTION" {
         let width_arg = option.unwrap(args.get(argv, 1))
@@ -474,8 +583,17 @@ fn disk_bench_body(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, argv:
         let gate_name = option.unwrap(args.get(argv, 3))
         let width: u64 = result.unwrap(int.parse(width_arg))
         let burst: u64 = result.unwrap(int.parse(burst_arg))
-        return disk_bench_burst(d, c, r, tasks, out, width, burst, gate_name, mode ==
-            "RB-SUBSTITUTION")
+        return disk_bench_burst(
+            d,
+            c,
+            r,
+            tasks,
+            out,
+            width,
+            burst,
+            gate_name,
+            mode == "RB-SUBSTITUTION",
+        )
     }
     if mode == "BL15" {
         let count_arg = option.unwrap(args.get(argv, 1))
@@ -523,8 +641,19 @@ fn disk_bench_body(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, argv:
     let mut db = result.unwrap(open(tasks, child, c, r, options))
     let dictionary: std.codec.Codec[DiskAccount] = std.codec.of()
     let t = if indexed {
-        let (rows, _) = result.unwrap(law_indexed(mut db, "accounts", std.codec.key_u64(),
-            dictionary, "bucket", code.describe(disk_bench_bucket), std.codec.key_u64()))
+        let (
+            rows,
+            _,
+        ) = result
+            .unwrap(law_indexed(
+            mut db,
+            "accounts",
+            std.codec.key_u64(),
+            dictionary,
+            "bucket",
+            code.describe(disk_bench_bucket),
+            std.codec.key_u64(),
+        ))
         rows
     } else {
         result.unwrap(law_table(mut db, "accounts", std.codec.key_u64(), dictionary))
@@ -575,8 +704,13 @@ fn disk_bench_body(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, argv:
         list.push(mut holder, take opened)
     } else if mode == "R6" {
         timing = Some(CutTiming(pause_ns: 0, removal_ns: 0, removal_attempts: 0, drain_groups: 0))
-        let _ = result.unwrap(disk_cut_timed(mut holder[0], NoHolderChange, seal_page_manifest_file,
-            mut timing))
+        let _ = result
+            .unwrap(disk_cut_timed(
+            mut holder[0],
+            NoHolderChange,
+            seal_page_manifest_file,
+            mut timing,
+        ))
     } else if migrating {
         let cut = result.unwrap(disk_bench_migrate(mut holder[0], indexed))
         result.unwrap(durable(mut holder[0], cut))
@@ -604,15 +738,16 @@ fn disk_bench_body(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, argv:
     }
     if let Some(measured) = timing {
         let mut stats = string.new()
-        string.push(mut stats,
-            "CUT \(measured.pause_ns) REMOVAL \(measured.removal_ns) REMOVE_ATTEMPTS \(measured.removal_attempts) DRAIN_GROUP_SYNCS \(measured.drain_groups)")
+        string.push(
+            mut stats, "CUT \(measured.pause_ns) REMOVAL \(measured.removal_ns) REMOVE_ATTEMPTS \(measured.removal_attempts) DRAIN_GROUP_SYNCS \(measured.drain_groups)",
+        )
         string.push(mut stats, "\n")
         result.unwrap(stdout.write(out, stats))
     }
     // Full values are verified after the phase counters and RSS have stopped.
     let sh = if migrating {
-        let target = result.unwrap(table(mut holder[0], "migrated", std.codec.key_u64(),
-            dictionary))
+        let target = result
+            .unwrap(table(mut holder[0], "migrated", std.codec.key_u64(), dictionary))
         if pages.holder_heads(holder[0].holders)[0].head != original_head + 1 {
             fail("disk bench migrate version")
         }
@@ -637,8 +772,10 @@ fn disk_bench_body(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, argv:
                 }
             }
         }
-        if row.0 != k || row.1 .id != k || row.1 .balance != int.narrow(balance) || row.1 .owner !=
-            "owner000" {
+        if row.0 != k
+            || row.1.id != k
+            || row.1.balance != int.narrow(balance)
+            || row.1.owner != "owner000" {
             fail("disk bench wrong row")
         }
     }
@@ -650,11 +787,16 @@ fn disk_bench_body(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, argv:
     let mut pages: u64 = 0
     for seq in first_pack .. page_manifest.next_pack {
         let path = result.unwrap(manifest.paged_pack_path(seq))
-        let raw = result.unwrap(manifest.disk_read_file(child, path, disk_state(
-            holder[0]).options.pack_bytes + 72))
+        let raw = result
+            .unwrap(manifest.disk_read_file(
+            child,
+            path,
+            disk_state(holder[0]).options.pack_bytes + 72,
+        ))
         written += list.len(raw)
-        let ctx = result.unwrap(manifest.disk_read_header(path, raw, 3, Some(seq), Some(
-            store_key_to_rep(id)))).context
+        let ctx = result
+            .unwrap(manifest.disk_read_header(path, raw, 3, Some(seq), Some(store_key_to_rep(id))))
+            .context
         let mut offset = 72u64
         while offset < list.len(raw) limit list.len(raw) {
             let frame = result.unwrap(manifest.disk_read_frame(path, ctx, raw, offset))
@@ -665,8 +807,9 @@ fn disk_bench_body(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, argv:
         }
     }
     let mut extra = string.new()
-    string.push(mut extra,
-        "PACK_BYTES \(written) NEW_PAGES \(pages) ACCOUNT \(holder[0].accounting.resident)\n")
+    string.push(
+        mut extra, "PACK_BYTES \(written) NEW_PAGES \(pages) ACCOUNT \(holder[0].accounting.resident)\n",
+    )
     result.unwrap(stdout.write(out, extra))
     let mut finished = take holder
     let owned = option.unwrap(list.pop(mut finished))
@@ -676,8 +819,15 @@ fn disk_bench_body(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, argv:
 
 // A sized rung uses the same table and individual commit path as R8. Its
 // directory survives the insert process so scan and delete can be timed later.
-fn disk_bench_sized(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: u64, mode: String) ->
-    Result[(), Exit] waits {
+fn disk_bench_sized(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    out: Stdout,
+    n: u64,
+    mode: String,
+) -> Result[(), Exit] waits {
     if n != 256 && n != 2048 && n != 8192 {
         return Error(Exit(status: 8))
     }
@@ -719,10 +869,15 @@ fn disk_bench_sized(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: u
         (visited, digest)
     } else {
         for key in 0u64 .. n {
-            let outcome = result.unwrap(run(mut db, None, (copy_env(key), copy_env(t)), fn(mut tx,
-                input) -> Result[bool, Error] {
-                delete(mut tx, input.1, input.0)
-            }))
+            let outcome = result
+                .unwrap(run(
+                mut db,
+                None,
+                (copy_env(key), copy_env(t)),
+                fn(mut tx, input) -> Result[bool, Error] {
+                    delete(mut tx, input.1, input.0)
+                },
+            ))
             let Committed(done) = outcome else {
                 fail("disk bench sized delete did not commit")
             }
@@ -769,10 +924,14 @@ fn disk_bench_sized(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: u
     disk_bench_say(out, "OPEN_NS", host.mono_ns(c) - opening)
     let checking = host.mono_ns(c)
     let recovered = read_only_snapshot(reopened)
-    let reopened_table = result.unwrap(read_only_table(reopened, "accounts", std.codec.key_u64(),
-        dictionary))
-    let digest = disk_bench_sized_verify(result.unwrap(read_only_reader(reopened, 0u64)), recovered,
-        reopened_table, final_rows)
+    let reopened_table = result
+        .unwrap(read_only_table(reopened, "accounts", std.codec.key_u64(), dictionary))
+    let digest = disk_bench_sized_verify(
+        result.unwrap(read_only_reader(reopened, 0u64)),
+        recovered,
+        reopened_table,
+        final_rows,
+    )
     if recovered.head != head || (mode == "sized-scan" && digest != workload.1) {
         fail("disk bench sized recovery or scan digest")
     }
@@ -789,19 +948,25 @@ fn disk_bench_sized(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: u
 fn disk_bench_sized_hash(digest: u64, row: (u64, DiskAccount)) -> u64 {
     // Incorporate position, key, value and owner length. Exact field
     // inspection takes place outside the measured windows.
-    let balance: u64 = int.truncate(row.1 .balance)
-    let fields = row.0 * 29 + row.1 .id * 17 + balance * 13 + string.byte_len(row.1 .owner)
+    let balance: u64 = int.truncate(row.1.balance)
+    let fields = row.0 * 29 + row.1.id * 17 + balance * 13 + string.byte_len(row.1.owner)
     int.wrapping_add(int.wrapping_mul(digest, 1099511628211), fields)
 }
 
-fn disk_bench_sized_verify(read: Reader, state: Snapshot, t: Table[u64, DiskAccount], n: u64) ->
-    u64 waits {
+fn disk_bench_sized_verify(
+    read: Reader,
+    state: Snapshot,
+    t: Table[u64, DiskAccount],
+    n: u64,
+) -> u64 waits {
     let mut rows = result.unwrap(scan(read, state, t, Unbounded, Unbounded))
     let mut digest = 0u64
     for key in 0u64 .. n {
         let row = option.unwrap(result.unwrap(next(read, mut rows)))
-        if row.0 != key || row.1 .id != key || row.1 .balance != int.narrow(key) || row.1 .owner !=
-            "owner000" {
+        if row.0 != key
+            || row.1.id != key
+            || row.1.balance != int.narrow(key)
+            || row.1.owner != "owner000" {
             fail("disk bench sized wrong row")
         }
         digest = disk_bench_sized_hash(digest, row)

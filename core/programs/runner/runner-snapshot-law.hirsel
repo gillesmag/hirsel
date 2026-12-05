@@ -4,8 +4,12 @@
 // closed to writes. A snapshot taken after every write equals it byte for byte. One taken
 // between the writes differs only in the table's row count, which is exactly the writes
 // the head had committed when it read its head.
-fn snapshot_law_write(mut tx: store.Tx, rows: store.Table[u64, u64], _author: Caller,
-    take key: u64) -> Result[(), u64] {
+fn snapshot_law_write(
+    mut tx: store.Tx,
+    rows: store.Table[u64, u64],
+    _author: Caller,
+    take key: u64,
+) -> Result[(), u64] {
     result.unwrap(store.put(mut tx, rows, key, key + 1))
     Ok(())
 }
@@ -49,11 +53,18 @@ fn snapshot_law_decode(take reply: HostReply, what: String) -> store.CatalogSnap
 }
 
 @test
-fn runner_live_snapshot_matches_quiescent_catalog(random: Random, tasks: Tasks,
-    trace_sink: Telemetry) -> Result[(), store.Error] waits {
+fn runner_live_snapshot_matches_quiescent_catalog(
+    random: Random,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), store.Error] waits {
     let (time, take _clock_handle) = provide.clock(0, 100)
-    let mut db = result.unwrap(store.memory(time, random, store.writer_opening(Memory,
-        1073741824u64, store.default_settings())))
+    let mut db = result
+        .unwrap(store.memory(
+        time,
+        random,
+        store.writer_opening(Memory, 1073741824u64, store.default_settings()),
+    ))
     let mut d = store.declare(db, Migrate)?
     let rows_def = store.declare_table(mut d, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let rows = store.finish(mut d, take rows_def)?
@@ -70,20 +81,51 @@ fn runner_live_snapshot_matches_quiescent_catalog(random: Random, tasks: Tasks,
         let author = store.Caller(issuer: 1u8, subject: list.new())
         let mut arg: Bytes = list.new()
         std.codec.put_u64(mut arg, key)
-        list.push(mut requests, head_request(take author, store.StreamId(t: 100, n: key + 1), 0,
-            clone(entry), take arg, wire_port(channel.sender(reply_to))))
+        list.push(
+            mut requests,
+            head_request(
+                take author,
+                store.StreamId(t: 100, n: key + 1),
+                0,
+                clone(entry),
+                take arg,
+                wire_port(channel.sender(reply_to)),
+            ),
+        )
     }
     let (to_head, from_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(4u64)
     let (out, _published): (PublisherPost, PublisherInbox) = publisher_channel(128, RowsOnly)
-    let mut head = Head(publisher_funded: store.reader_pins_active(db), db: take db,
-        publish_images: true, anonymous: anonymous_streams(), r: take entries, h: arc.new(
-        store.copy_env(rows)), out: take out, busy: map.new(), waiting: list.new(),
-        group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64,
-        ports: head_ports(), cut: false, trigger_drive: None, parked: list.new(), recovery: None,
-        session: None, desk: no_desk(), upkeep: upkeep(operator.upkeep_defaults()),
-        tel: head_telemetry(trace_sink, random, 1000000))
-    let driving = task.spawn(tasks, bytes 16777216u64, SnapshotLawDrive(to_head: take to_head,
-        requests: take requests, half: half), snapshot_law_drive)
+    let mut head = Head(
+        publisher_funded: store.reader_pins_active(db),
+        db: take db,
+        publish_images: true,
+        anonymous: anonymous_streams(),
+        r: take entries,
+        h: arc.new(store.copy_env(rows)),
+        out: take out,
+        busy: map.new(),
+        waiting: list.new(),
+        group: list.new(),
+        last: None,
+        held: list.new(),
+        wakes: false,
+        minted: 0u64,
+        ports: head_ports(),
+        cut: false,
+        trigger_drive: None,
+        parked: list.new(),
+        recovery: None,
+        session: None,
+        desk: no_desk(),
+        upkeep: upkeep(operator.upkeep_defaults()),
+        tel: head_telemetry(trace_sink, random, 1000000),
+    )
+    let driving = task.spawn(
+        tasks,
+        bytes 16777216u64,
+        SnapshotLawDrive(to_head: take to_head, requests: take requests, half: half),
+        snapshot_law_drive,
+    )
     let mut no_triggers: Option[triggers.Tables] = None
     let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
     let _ = serve_head(mut head, take from_head, None, mut no_triggers, mut failed_cleanup)?
@@ -104,8 +146,13 @@ fn runner_live_snapshot_matches_quiescent_catalog(random: Random, tasks: Tasks,
     if after_bytes != quiet_bytes {
         fail("the snapshot after every write differs from the quiescent catalog snapshot")
     }
-    let store.CatalogSnapshot(format: format, describe: layout, next_table: next_table, disk: disk,
-        entries: take taken) = snapshot_law_decode(take middle, "between the writes")
+    let store.CatalogSnapshot(
+        format: format,
+        describe: layout,
+        next_table: next_table,
+        disk: disk,
+        entries: take taken,
+    ) = snapshot_law_decode(take middle, "between the writes")
     let mut table_rows: Option[u64] = None
     let mut counted: List[store.SnapshotEntry] = list.new()
     for take held in take taken {
@@ -116,8 +163,13 @@ fn runner_live_snapshot_matches_quiescent_catalog(random: Random, tasks: Tasks,
         }
         list.push(mut counted, take counted_row)
     }
-    let during = store.CatalogSnapshot(format: format, describe: layout, next_table: next_table,
-        disk: disk, entries: take counted)
+    let during = store.CatalogSnapshot(
+        format: format,
+        describe: layout,
+        next_table: next_table,
+        disk: disk,
+        entries: take counted,
+    )
     if table_rows != Some(half) {
         fail("the snapshot between the writes did not count exactly the writes before it")
     }

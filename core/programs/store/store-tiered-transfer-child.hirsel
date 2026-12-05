@@ -6,8 +6,13 @@ fn span_batch_resume(rows: List[(Bytes, Arc[Bytes])]) -> Result[Option[Bytes], E
     }
 }
 
-fn tiered_range_inventory_direct(d: Dir, id: StoreId, writer_pin_bytes: u64, snap: Snapshot,
-    collection_id: u32) -> Result[(u64, u64), Error] waits {
+fn tiered_range_inventory_direct(
+    d: Dir,
+    id: StoreId,
+    writer_pin_bytes: u64,
+    snap: Snapshot,
+    collection_id: u32,
+) -> Result[(u64, u64), Error] waits {
     let Some(inventory) = view snap.roots.collections.paging else {
         return Error(Io(Closed))
     }
@@ -19,8 +24,17 @@ fn tiered_range_inventory_direct(d: Dir, id: StoreId, writer_pin_bytes: u64, sna
     let mut limit = SPAN_BATCH
     // Unbounded: runs until an exit inside the body.
     loop forever {
-        let rows = snapshot_tiered_span_batch_direct(d, id, writer_pin_bytes, snap, inventory, low,
-            high, previous, mut limit)?
+        let rows = snapshot_tiered_span_batch_direct(
+            d,
+            id,
+            writer_pin_bytes,
+            snap,
+            inventory,
+            low,
+            high,
+            previous,
+            mut limit,
+        )?
         let Some(take resume) = span_batch_resume(rows)? else {
             break
         }
@@ -33,9 +47,15 @@ fn tiered_range_inventory_direct(d: Dir, id: StoreId, writer_pin_bytes: u64, sna
     Ok((row_total, std.check.finish(checksum)))
 }
 
-fn write_tiered_prepared_rows_direct(mut file: transfer.FrameFile, d: Dir, id: StoreId,
-    writer_pin_bytes: u64, snap: Snapshot, collection_id: u32, row_codec: std.codec.Codec[
-    transfer.PreparedRow]) -> Result[(), DeployError] waits {
+fn write_tiered_prepared_rows_direct(
+    mut file: transfer.FrameFile,
+    d: Dir,
+    id: StoreId,
+    writer_pin_bytes: u64,
+    snap: Snapshot,
+    collection_id: u32,
+    row_codec: std.codec.Codec[transfer.PreparedRow],
+) -> Result[(), DeployError] waits {
     let Some(inventory) = view snap.roots.collections.paging else {
         return Error(Store(Io(Closed)))
     }
@@ -45,17 +65,32 @@ fn write_tiered_prepared_rows_direct(mut file: transfer.FrameFile, d: Dir, id: S
     let mut limit = SPAN_BATCH
     // Unbounded: runs until an exit inside the body.
     loop forever {
-        let rows = deploy_result(snapshot_tiered_span_batch_direct(d, id, writer_pin_bytes, snap,
-            inventory, low, high, previous, mut limit))?
+        let rows = deploy_result(snapshot_tiered_span_batch_direct(
+            d,
+            id,
+            writer_pin_bytes,
+            snap,
+            inventory,
+            low,
+            high,
+            previous,
+            mut limit,
+        ))?
         let Some(take resume) = deploy_result(span_batch_resume(rows))? else {
             break
         }
         previous = Some(take resume)
         for take (take key, value) in take rows {
-            let row = transfer.PreparedRow(key: take key, value: deploy_result(
-                failure_result_from_rep(types.copied(value)))?)
-            scratch_result(failure_result_from_rep(transfer.write_prepared_frame(mut file, 0x0084,
-                row_codec, row)))?
+            let row = transfer.PreparedRow(
+                key: take key,
+                value: deploy_result(failure_result_from_rep(types.copied(value)))?,
+            )
+            scratch_result(failure_result_from_rep(transfer.write_prepared_frame(
+                mut file,
+                0x0084,
+                row_codec,
+                row,
+            )))?
         }
     }
     Ok(())
@@ -68,30 +103,54 @@ fn write_tiered_prepared_rows_direct(mut file: transfer.FrameFile, d: Dir, id: S
 // which is `Drift`. The merge reads only the spans `tiered_diff_spans`
 // leaves (§1.5), so a round's reads follow the leaves and replayed keys that
 // differ, not the collection. `visited` gains the rows read from both sides.
-fn catch_up_tiered_diffs(d: Dir, id: StoreId, writer_pin_bytes: u64, before: Snapshot,
-    after: Snapshot, deferred: List[pager.TieredRowDiff], mut visited: u64) -> Result[List[
-    transfer.CatchUpChange], DeployError] waits {
+fn catch_up_tiered_diffs(
+    d: Dir,
+    id: StoreId,
+    writer_pin_bytes: u64,
+    before: Snapshot,
+    after: Snapshot,
+    deferred: List[pager.TieredRowDiff],
+    mut visited: u64,
+) -> Result[List[transfer.CatchUpChange], DeployError] waits {
     let mut out: List[transfer.CatchUpChange] = list.new()
     for diff in deferred {
-        if (diff.before && deploy_result(catch_up_side_unread(before, diff.id))?) || (diff.after &&
-            deploy_result(catch_up_side_unread(after, diff.id))?) {
+        if (diff.before && deploy_result(catch_up_side_unread(before, diff.id))?)
+            || (diff.after && deploy_result(catch_up_side_unread(after, diff.id))?) {
             return Error(Drift)
         }
         let low = match diff.start {
-            Some(suffix) => deploy_result(failure_result_from_rep(catalog.logical_key(diff.id,
-                suffix)))?,
+            Some(
+                suffix,
+            ) => deploy_result(failure_result_from_rep(catalog.logical_key(diff.id, suffix)))?,
             None => deploy_result(failure_result_from_rep(catalog.prefix(diff.id)))?,
         }
         let high = match diff.stop {
-            Some(suffix) => deploy_result(failure_result_from_rep(catalog.logical_key(diff.id,
-                suffix)))?,
+            Some(
+                suffix,
+            ) => deploy_result(failure_result_from_rep(catalog.logical_key(diff.id, suffix)))?,
             None => deploy_result(failure_result_from_rep(catalog.prefix(diff.id + 1u32)))?,
         }
-        let spans = deploy_result(tiered_diff_spans(DirectPages(d, id, writer_pin_bytes), before,
-            after, diff, low, high))?
+        let spans = deploy_result(tiered_diff_spans(
+            DirectPages(d, id, writer_pin_bytes),
+            before,
+            after,
+            diff,
+            low,
+            high,
+        ))?
         for span in spans {
-            deploy_result(catch_up_span_changes(d, id, writer_pin_bytes, before, after, diff,
-                span.0, span.1, mut out, mut visited))?
+            deploy_result(catch_up_span_changes(
+                d,
+                id,
+                writer_pin_bytes,
+                before,
+                after,
+                diff,
+                span.0,
+                span.1,
+                mut out,
+                mut visited,
+            ))?
         }
     }
     Ok(take out)
@@ -99,13 +158,32 @@ fn catch_up_tiered_diffs(d: Dir, id: StoreId, writer_pin_bytes: u64, before: Sna
 
 // Merges one span's rows from both roots into `out`: a key only `before`
 // holds, a key only `after` holds, and a key whose two values differ.
-fn catch_up_span_changes(d: Dir, id: StoreId, writer_pin_bytes: u64, before: Snapshot,
-    after: Snapshot, diff: pager.TieredRowDiff, low: Bytes, high: Bytes, mut out: List[
-    transfer.CatchUpChange], mut visited: u64) -> Result[(), Error] waits {
-    let mut left = pager.TieredDiffSide(rows: list.new(), at: 0, from: failure_result_from_rep(
-        types.copied(low))?, done: !diff.before, visited: 0)
-    let mut right = pager.TieredDiffSide(rows: list.new(), at: 0, from: failure_result_from_rep(
-        types.copied(low))?, done: !diff.after, visited: 0)
+fn catch_up_span_changes(
+    d: Dir,
+    id: StoreId,
+    writer_pin_bytes: u64,
+    before: Snapshot,
+    after: Snapshot,
+    diff: pager.TieredRowDiff,
+    low: Bytes,
+    high: Bytes,
+    mut out: List[transfer.CatchUpChange],
+    mut visited: u64,
+) -> Result[(), Error] waits {
+    let mut left = pager.TieredDiffSide(
+        rows: list.new(),
+        at: 0,
+        from: failure_result_from_rep(types.copied(low))?,
+        done: !diff.before,
+        visited: 0,
+    )
+    let mut right = pager.TieredDiffSide(
+        rows: list.new(),
+        at: 0,
+        from: failure_result_from_rep(types.copied(low))?,
+        done: !diff.after,
+        visited: 0,
+    )
     // Unbounded: runs until an exit inside the body.
     loop forever {
         tiered_diff_fill(DirectPages(d, id, writer_pin_bytes), before, diff.id, mut left, high)?
@@ -122,17 +200,32 @@ fn catch_up_span_changes(d: Dir, id: StoreId, writer_pin_bytes: u64, before: Sna
             break
         }
         if comparison == Less {
-            list.push(mut out, transfer.CatchUpChange(tree_key: failure_result_from_rep(
-                types.copied(left.rows[left.at].0))?, before: Some(arc.share(left.rows[left.at].1)),
-                after: None))
+            list.push(
+                mut out,
+                transfer.CatchUpChange(
+                    tree_key: failure_result_from_rep(types.copied(left.rows[left.at].0))?,
+                    before: Some(arc.share(left.rows[left.at].1)),
+                    after: None,
+                ),
+            )
         } else if comparison == Greater {
-            list.push(mut out, transfer.CatchUpChange(tree_key: failure_result_from_rep(
-                types.copied(right.rows[right.at].0))?, before: None, after: Some(arc.share(
-                right.rows[right.at].1))))
+            list.push(
+                mut out,
+                transfer.CatchUpChange(
+                    tree_key: failure_result_from_rep(types.copied(right.rows[right.at].0))?,
+                    before: None,
+                    after: Some(arc.share(right.rows[right.at].1)),
+                ),
+            )
         } else if left.rows[left.at].1 != right.rows[right.at].1 {
-            list.push(mut out, transfer.CatchUpChange(tree_key: failure_result_from_rep(
-                types.copied(right.rows[right.at].0))?, before: Some(arc.share(
-                left.rows[left.at].1)), after: Some(arc.share(right.rows[right.at].1))))
+            list.push(
+                mut out,
+                transfer.CatchUpChange(
+                    tree_key: failure_result_from_rep(types.copied(right.rows[right.at].0))?,
+                    before: Some(arc.share(left.rows[left.at].1)),
+                    after: Some(arc.share(right.rows[right.at].1)),
+                ),
+            )
         }
         if comparison != Greater {
             left.at = left.at + 1
@@ -160,14 +253,23 @@ fn catch_up_side_unread(snap: Snapshot, collection_id: u32) -> Result[bool, Erro
 // ---------------------------------------------------------------------------
 // Applies one Tiered round op to `tree` via OLD's writer partition call
 // attempt (`pager.pin_partition(db.pager)`).
-fn apply_one_tiered_round_op(mut db: Db, mut tree: pages.PageTree, key: Bytes, take value: Option[
-    Bytes], prior: bool, private_from: u64, mut next_stamp: u64) -> Result[(), DeployError] waits {
-    let collection_bytes = deploy_result(failure_result_from_rep(types.copied(list.slice(key, 0,
-        4))))?
-    let suffix = deploy_result(failure_result_from_rep(types.copied(list.slice(key, 4, list.len(
-        key)))))?
-    let mut pins = pager.empty_tiered_pins(txn.tiered_pin_root(open_number(db), 0u32, tree),
-        pager.pin_partition(db.pager))
+fn apply_one_tiered_round_op(
+    mut db: Db,
+    mut tree: pages.PageTree,
+    key: Bytes,
+    take value: Option[Bytes],
+    prior: bool,
+    private_from: u64,
+    mut next_stamp: u64,
+) -> Result[(), DeployError] waits {
+    let collection_bytes = deploy_result(failure_result_from_rep(types
+        .copied(list.slice(key, 0, 4))))?
+    let suffix = deploy_result(failure_result_from_rep(types
+        .copied(list.slice(key, 4, list.len(key)))))?
+    let mut pins = pager.empty_tiered_pins(
+        txn.tiered_pin_root(open_number(db), 0u32, tree),
+        pager.pin_partition(db.pager),
+    )
     let mut pending: Option[(format.TieredTarget, types.Failure)] = None
     let replay_val: pages.ReplayValue = match take value {
         Some(take raw) => ReplayPut(arc.new(take raw)),
@@ -176,50 +278,84 @@ fn apply_one_tiered_round_op(mut db: Db, mut tree: pages.PageTree, key: Bytes, t
     // Unbounded: reruns the apply after pinning each missed page.
     loop forever {
         let attempt = pager.tiered_attempt(pager.pin_partition(db.pager), 0)
-        let apply_res = disk_allocation(scoped fn() -> Result[Result[(pages.PageTree, u64),
-            DeployError], Error] {
-            let mut staged = pages.share_page_tree(tree)
-            let staged_inline = staged.inline
-            let (take ready, kind_byte, draw0) = {
-                let Some((edge, desc)) = page_layout.collection_slot(staged.root,
-                    collection_bytes) else {
-                    return Ok(Error(ImportMalformed))
-                }
-                let fields = pages.collection_descriptor(desc)
-                pager.tiered_seek(attempt, SeekKey(failure_result_from_rep(types.copied(suffix))?))
-                let prior_width = failure_result_from_rep(pager.tiered_plan_prior(attempt,
-                    pins.frames, staged, key))?
-                let present = prior_width != 0
-                match view replay_val {
-                    ReplayDirect(_) => if present != prior {
+        let apply_res = disk_allocation(
+            scoped fn() -> Result[Result[(pages.PageTree, u64), DeployError], Error] {
+                let mut staged = pages.share_page_tree(tree)
+                let staged_inline = staged.inline
+                let (take ready, kind_byte, draw0) = {
+                    let Some(
+                        (edge, desc),
+                    ) = page_layout.collection_slot(staged.root, collection_bytes) else {
                         return Ok(Error(ImportMalformed))
-                    },
-                    ReplayPut(_) => if present != prior {
-                        return Ok(Error(ImportMalformed))
-                    },
-                    ReplayAbsent => if !present {
-                        return Ok(Error(ImportMalformed))
-                    },
+                    }
+                    let fields = pages.collection_descriptor(desc)
+                    pager.tiered_seek(
+                        attempt,
+                        SeekKey(failure_result_from_rep(types.copied(suffix))?),
+                    )
+                    let prior_width = failure_result_from_rep(pager.tiered_plan_prior(
+                        attempt,
+                        pins.frames,
+                        staged,
+                        key,
+                    ))?
+                    let present = prior_width != 0
+                    match view replay_val {
+                        ReplayDirect(_) => if present != prior {
+                            return Ok(Error(ImportMalformed))
+                        },
+                        ReplayPut(_) => if present != prior {
+                            return Ok(Error(ImportMalformed))
+                        },
+                        ReplayAbsent => if !present {
+                            return Ok(Error(ImportMalformed))
+                        },
+                    }
+                    let Some(empty_root) = view staged.empty_collection else {
+                        fail("store: missing empty collection page")
+                    }
+                    let mut stamp_draw = next_stamp
+                    let ready = failure_result_from_rep(pager.stage_tiered_row(
+                        attempt,
+                        pins.frames,
+                        edge,
+                        empty_root,
+                        suffix,
+                        transfer.clone_replay_value(replay_val),
+                        staged_inline,
+                        fields.kind == LogCollection,
+                        private_from,
+                        mut stamp_draw,
+                    ))?
+                    (take ready, pages.descriptor_kind_byte(fields.kind), stamp_draw)
                 }
-                let Some(empty_root) = view staged.empty_collection else {
-                    fail("store: missing empty collection page")
-                }
-                let mut stamp_draw = next_stamp
-                let ready = failure_result_from_rep(pager.stage_tiered_row(attempt, pins.frames,
-                    edge, empty_root, suffix, transfer.clone_replay_value(replay_val),
-                    staged_inline, fields.kind == LogCollection, private_from, mut stamp_draw))?
-                (take ready, pages.descriptor_kind_byte(fields.kind), stamp_draw)
-            }
-            let mut draw = draw0
-            let revised = failure_result_from_rep(pages.rooted_collection_record(ready, kind_byte,
-                ResidentTiered))?
-            failure_result_from_rep(pages.page_result(page_layout.insert(mut staged.root,
-                collection_bytes, revised, Some(take ready), staged_inline, private_from,
-                mut draw)))?
-            failure_result_from_rep(pager.restore_planned_root(mut staged.root, collection_bytes,
-                suffix, private_from, pins.frames, mut draw))?
-            Ok(Ok((take staged, draw)))
-        })
+                let mut draw = draw0
+                let revised = failure_result_from_rep(pages.rooted_collection_record(
+                    ready,
+                    kind_byte,
+                    ResidentTiered,
+                ))?
+                failure_result_from_rep(pages
+                    .page_result(page_layout.insert(
+                    mut staged.root,
+                    collection_bytes,
+                    revised,
+                    Some(take ready),
+                    staged_inline,
+                    private_from,
+                    mut draw,
+                )))?
+                failure_result_from_rep(pager.restore_planned_root(
+                    mut staged.root,
+                    collection_bytes,
+                    suffix,
+                    private_from,
+                    pins.frames,
+                    mut draw,
+                ))?
+                Ok(Ok((take staged, draw)))
+            },
+        )
         let state = pager.tiered_finish(take attempt)
         match state.stopped {
             None => {
@@ -231,8 +367,14 @@ fn apply_one_tiered_round_op(mut db: Db, mut tree: pages.PageTree, key: Bytes, t
             },
             Some(AttemptMiss(_)) => {
                 revoke_parked(mut db)
-                deploy_result(deliver_call_miss(db, tree, pages.no_tail_bases(), state, mut pins,
-                    mut pending))?
+                deploy_result(deliver_call_miss(
+                    db,
+                    tree,
+                    pages.no_tail_bases(),
+                    state,
+                    mut pins,
+                    mut pending,
+                ))?
             },
             Some(AttemptPinLimit(problem)) => return Error(Store(Full(Cache(problem)))),
             Some(AttemptAllocation(problem)) => return Error(Store(Full(Allocation(problem)))),
@@ -245,12 +387,21 @@ fn apply_one_tiered_round_op(mut db: Db, mut tree: pages.PageTree, key: Bytes, t
 // Queued Cold `stage_rewrite` validation and activation application (§3.5)
 // ---------------------------------------------------------------------------
 fn child_cut_context(source: Preparation) -> transfer.ChildCutContext {
-    let next_seq = cell.with(source.next_pack, (), fn(mut v: u64, take _u: ()) -> u64 {
-        v
-    })
-    transfer.ChildCutContext(dir: source.dir, store: store_key_to_rep(source.db.store),
-        next_pack: next_seq, pack_bytes: source.pack_bytes, dirty_bytes: source.dirty_bytes,
-        writer_pin_bytes: pager.pin_partition(source.db.pager))
+    let next_seq = cell.with(
+        source.next_pack,
+        (),
+        fn(mut v: u64, take _u: ()) -> u64 {
+            v
+        },
+    )
+    transfer.ChildCutContext(
+        dir: source.dir,
+        store: store_key_to_rep(source.db.store),
+        next_pack: next_seq,
+        pack_bytes: source.pack_bytes,
+        dirty_bytes: source.dirty_bytes,
+        writer_pin_bytes: pager.pin_partition(source.db.pager),
+    )
 }
 
 fn save_child_cut_pack(source: Preparation, next_pack: u64) {
@@ -260,16 +411,28 @@ fn save_child_cut_pack(source: Preparation, next_pack: u64) {
 // Runs one writer call attempt over every queued Cold rewrite in `staged`,
 // checking existence (`Missing("row")`) and index invariance (`Changed(<ix>)`)
 // pinned against `writer_pin_bytes` (`Full(Cache(Capacity))`).
-fn check_queued_rewrites(take backend: pager.TieredPageBackend, writer_pin_bytes: u64, opened: u64,
-    store_id: StoreId, staged: StagedMigration, staged_collections: pages.PageTree,
-    registry: indexes.IndexRows) -> Result[(), Error] waits {
+fn check_queued_rewrites(
+    take backend: pager.TieredPageBackend,
+    writer_pin_bytes: u64,
+    opened: u64,
+    store_id: StoreId,
+    staged: StagedMigration,
+    staged_collections: pages.PageTree,
+    registry: indexes.IndexRows,
+) -> Result[(), Error] waits {
     if list.len(staged.queued_rewrites) == 0 {
         return Ok(())
     }
-    let grant = disk_allocation(scoped fn() -> Result[Arc[pager.TieredReaderGrant], Error] {
-        Ok(arc.new(pager.TieredReaderGrant(store: store_key_to_rep(store_id), opened: opened,
-            pin_bytes: writer_pin_bytes)))
-    })?
+    let grant = disk_allocation(
+        scoped fn() -> Result[Arc[pager.TieredReaderGrant], Error] {
+            Ok(arc
+                .new(pager.TieredReaderGrant(
+                store: store_key_to_rep(store_id),
+                opened: opened,
+                pin_bytes: writer_pin_bytes,
+            )))
+        },
+    )?
     let inventory = match view staged_collections.paging {
         Some(inv) => arc.share(inv),
         None => match view staged.base_rows.paging {
@@ -277,82 +440,141 @@ fn check_queued_rewrites(take backend: pager.TieredPageBackend, writer_pin_bytes
             None => return Error(Io(Closed)),
         },
     }
-    let root = pager.TieredPinRoot(domain: opened, branch: 0u32, generation: inventory.generation,
-        root_stamp: pages.tree_stamp(staged_collections), tails: list.new())
+    let root = pager.TieredPinRoot(
+        domain: opened,
+        branch: 0u32,
+        generation: inventory.generation,
+        root_stamp: pages.tree_stamp(staged_collections),
+        tails: list.new(),
+    )
     let empty_hint: Bytes = list.new()
-    retry_tiered_read_with(take backend, std.omap.snapshot(inventory.packs), inventory.next_stamp,
-        0, grant, root, empty_hint, None, TieredPoint, scoped fn(attempt: core.Cell[
-        pager.TieredTouchSet], visible: Map[pager.TieredCacheKey, Arc[format.TieredFrame]]) ->
-        Result[(), Error] {
-        for qr in staged.queued_rewrites {
-            let tree = if qr.staged_range {
-                view staged_collections
-            } else {
-                view staged.base_rows
-            }
-            let old_bytes: Option[Bytes] = if let Some(row) = pager.tiered_replayed_row(tree,
-                qr.logical) {
-                match row.now {
-                    ReplayDirect(place) => {
-                        let bytes_value = pager.tiered_pinned_blob(attempt, visible,
-                            format.direct_ref(place)) ?=> failure_from_rep
-                        Some(failure_result_from_rep(types.copied(bytes_value))?)
-                    },
-                    ReplayPut(v) => Some(failure_result_from_rep(types.copied(v))?),
-                    ReplayAbsent => None,
+    retry_tiered_read_with(
+        take backend,
+        std.omap.snapshot(inventory.packs),
+        inventory.next_stamp,
+        0,
+        grant,
+        root,
+        empty_hint,
+        None,
+        TieredPoint,
+        scoped fn(
+            attempt: core.Cell[pager.TieredTouchSet],
+            visible: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+        ) -> Result[(), Error] {
+            for qr in staged.queued_rewrites {
+                let tree = if qr.staged_range {
+                    view staged_collections
+                } else {
+                    view staged.base_rows
                 }
-            } else {
-                let Some((edge, _)) = page_layout.collection_slot(tree.root, list.slice(qr.logical,
-                    0, 4)) else {
+                let old_bytes: Option[
+                    Bytes,
+                ] = if let Some(row) = pager.tiered_replayed_row(tree, qr.logical) {
+                    match row.now {
+                        ReplayDirect(place) => {
+                            let bytes_value = pager.tiered_pinned_blob(
+                                attempt,
+                                visible,
+                                format.direct_ref(place),
+                            )
+                                ?=> failure_from_rep
+                            Some(failure_result_from_rep(types.copied(bytes_value))?)
+                        },
+                        ReplayPut(v) => Some(failure_result_from_rep(types.copied(v))?),
+                        ReplayAbsent => None,
+                    }
+                } else {
+                    let Some(
+                        (edge, _),
+                    ) = page_layout.collection_slot(tree.root, list.slice(qr.logical, 0, 4)) else {
+                        return Error(Missing("row"))
+                    }
+                    pager.tiered_seek(
+                        attempt,
+                        SeekKey(failure_result_from_rep(types.copied(qr.key))?),
+                    )
+                    pager.tiered_reading(attempt, ValuesAt)
+                    let backing = pager.TieredBorrowedRoot(edge: view edge, pins: view visible)
+                    match pager.tiered_point_bytes(attempt, backing, qr.key) ?=> failure_from_rep {
+                        Some(raw) => Some(failure_result_from_rep(types.copied(raw))?),
+                        None => None,
+                    }
+                }
+                let Some(take old) = take old_bytes else {
                     return Error(Missing("row"))
                 }
-                pager.tiered_seek(attempt, SeekKey(failure_result_from_rep(types.copied(qr.key))?))
-                pager.tiered_reading(attempt, ValuesAt)
-                let backing = pager.TieredBorrowedRoot(edge: view edge, pins: view visible)
-                match pager.tiered_point_bytes(attempt, backing, qr.key) ?=> failure_from_rep {
-                    Some(raw) => Some(failure_result_from_rep(types.copied(raw))?),
-                    None => None,
+                if staged.current {
+                    failure_result_from_rep(transfer.check_registered_rewrite(
+                        staged.plan.schema.roots.catalog,
+                        registry,
+                        qr.id,
+                        qr.schema,
+                        qr.key,
+                        old,
+                        qr.raw,
+                    ))?
+                } else {
+                    failure_result_from_rep(transfer.check_rewrite_indexes(
+                        staged.plan.schema.roots.catalog,
+                        staged.plan.bindings,
+                        qr.id,
+                        qr.schema,
+                        qr.key,
+                        old,
+                        qr.raw,
+                    ))?
                 }
             }
-            let Some(take old) = take old_bytes else {
-                return Error(Missing("row"))
-            }
-            if staged.current {
-                failure_result_from_rep(transfer.check_registered_rewrite(
-                    staged.plan.schema.roots.catalog, registry, qr.id, qr.schema, qr.key, old,
-                    qr.raw))?
-            } else {
-                failure_result_from_rep(transfer.check_rewrite_indexes(
-                    staged.plan.schema.roots.catalog, staged.plan.bindings, qr.id, qr.schema,
-                    qr.key, old, qr.raw))?
-            }
-        }
-        Ok(())
-    })
+            Ok(())
+        },
+    )
 }
 
-fn resolve_queued_rewrites(take backend: pager.TieredPageBackend, writer_pin_bytes: u64,
-    opened: u64, store_id: StoreId, mut staged: StagedMigration, mut child_cut: Option[
-    transfer.ChildCutContext], registry: indexes.IndexRows) -> Result[List[
-    transfer.ActivationRewrite], Error] waits {
+fn resolve_queued_rewrites(
+    take backend: pager.TieredPageBackend,
+    writer_pin_bytes: u64,
+    opened: u64,
+    store_id: StoreId,
+    mut staged: StagedMigration,
+    mut child_cut: Option[transfer.ChildCutContext],
+    registry: indexes.IndexRows,
+) -> Result[List[transfer.ActivationRewrite], Error] waits {
     if list.len(staged.queued_rewrites) == 0 {
         return Ok(list.new())
     }
-    check_queued_rewrites(transfer.clone_pager_backend(backend), writer_pin_bytes, opened, store_id,
-        staged, staged.plan.schema.roots.collections, registry)?
+    check_queued_rewrites(
+        transfer.clone_pager_backend(backend),
+        writer_pin_bytes,
+        opened,
+        store_id,
+        staged,
+        staged.plan.schema.roots.collections,
+        registry,
+    )?
     let queued = replace(mut staged.queued_rewrites, list.new())
-    let rows = failure_result_from_rep(transfer.apply_queued_rewrites(take backend,
-        writer_pin_bytes, opened, store_key_to_rep(store_id),
-        mut staged.plan.schema.roots.collections, mut staged.plan.schema.next_node, queued,
-        mut child_cut))?
+    let rows = failure_result_from_rep(transfer.apply_queued_rewrites(
+        take backend,
+        writer_pin_bytes,
+        opened,
+        store_key_to_rep(store_id),
+        mut staged.plan.schema.roots.collections,
+        mut staged.plan.schema.next_node,
+        queued,
+        mut child_cut,
+    ))?
     staged.plan.schema.changed = true
     Ok(take rows)
 }
 
 // OLD's leased-base check for activation rewrites on Cold rows (§3.5): runs
 // as one call attempt on OLD's writer partition against `lease.collections`.
-fn validate_rewrite_base_tiered(db: Db, rewrites: List[transfer.ActivationRewrite],
-    base_next_table: u32, ranges: List[transfer.ValidatedRange]) -> Result[(), DeployError] waits {
+fn validate_rewrite_base_tiered(
+    db: Db,
+    rewrites: List[transfer.ActivationRewrite],
+    base_next_table: u32,
+    ranges: List[transfer.ValidatedRange],
+) -> Result[(), DeployError] waits {
     if list.len(rewrites) == 0 {
         return Ok(())
     }
@@ -362,14 +584,19 @@ fn validate_rewrite_base_tiered(db: Db, rewrites: List[transfer.ActivationRewrit
     let tree = view lease.collections
     let mut cold_rows: List[(u32, Bytes, Bytes)] = list.new()
     for row in rewrites {
-        if row.id == 0 || row.id >= base_next_table || !rewrite_table(pages.holder_heads(
-            db.holders)[0].roots.catalog, row)? {
+        if row.id == 0
+            || row.id >= base_next_table
+            || !rewrite_table(pages.holder_heads(db.holders)[0].roots.catalog, row)? {
             return Error(ImportMalformed)
         }
-        if let Ok(_) = list.binary_search_by(ranges, scoped fn(
-            checked_range: transfer.ValidatedRange) -> Order {
-            order.compare(checked_range.id, row.id)
-        }) {
+        if let Ok(
+            _,
+        ) = list.binary_search_by(
+            ranges,
+            scoped fn(checked_range: transfer.ValidatedRange) -> Order {
+                order.compare(checked_range.id, row.id)
+            },
+        ) {
             return Error(ImportMalformed)
         }
         let id_key = deploy_result(failure_result_from_rep(catalog.prefix(row.id)))?
@@ -380,15 +607,21 @@ fn validate_rewrite_base_tiered(db: Db, rewrites: List[transfer.ActivationRewrit
         if fields.kind != TableCollection {
             return Error(ImportMalformed)
         }
-        let logical = failure_result_from_rep(catalog.logical_key(row.id,
-            row.key)) ?=> |_| ImportMalformed
+        let logical = failure_result_from_rep(catalog.logical_key(row.id, row.key))
+            ?=> |_| ImportMalformed
         if fields.residency == ResidentMemory {
             let Some(_) = pages.get_page_row(tree, logical) else {
                 return Error(ImportMalformed)
             }
         } else {
-            list.push(mut cold_rows, (row.id, deploy_result(failure_result_from_rep(types.copied(
-                row.key)))?, take logical))
+            list.push(
+                mut cold_rows,
+                (
+                    row.id,
+                    deploy_result(failure_result_from_rep(types.copied(row.key)))?,
+                    take logical,
+                ),
+            )
         }
     }
     if list.len(cold_rows) == 0 {
@@ -401,39 +634,60 @@ fn validate_rewrite_base_tiered(db: Db, rewrites: List[transfer.ActivationRewrit
         Some(sender) => PagerTask(channel.sender(sender)),
         None => PagerDirect(deploy_result(log_directory(db))?, store_key_to_rep(db.store)),
     }
-    let grant = deploy_result(disk_allocation(scoped fn() -> Result[Arc[pager.TieredReaderGrant],
-        Error] {
-        Ok(arc.new(pager.TieredReaderGrant(store: store_key_to_rep(db.store), opened: open_number(
-            db), pin_bytes: pager.pin_partition(db.pager))))
-    }))?
+    let grant = deploy_result(disk_allocation(
+        scoped fn() -> Result[Arc[pager.TieredReaderGrant], Error] {
+            Ok(arc
+                .new(pager.TieredReaderGrant(
+                store: store_key_to_rep(db.store),
+                opened: open_number(db),
+                pin_bytes: pager.pin_partition(db.pager),
+            )))
+        },
+    ))?
     let root = txn.tiered_pin_root(open_number(db), 0u32, tree)
     let empty_hint: Bytes = list.new()
-    let checked = retry_tiered_read_with(take backend, std.omap.snapshot(inventory.packs),
-        inventory.next_stamp, 0, grant, root, empty_hint, None, TieredPoint, scoped fn(
-        attempt: core.Cell[pager.TieredTouchSet], visible: Map[pager.TieredCacheKey, Arc[
-        format.TieredFrame]]) -> Result[bool, Error] {
-        for (cid, key, logical) in cold_rows {
-            if let Some(replayed) = pager.tiered_replayed_row(tree, logical) {
-                match replayed.now {
-                    ReplayDirect(_) => continue,
-                    ReplayPut(_) => continue,
-                    ReplayAbsent => return Ok(false),
+    let checked = retry_tiered_read_with(
+        take backend,
+        std.omap.snapshot(inventory.packs),
+        inventory.next_stamp,
+        0,
+        grant,
+        root,
+        empty_hint,
+        None,
+        TieredPoint,
+        scoped fn(
+            attempt: core.Cell[pager.TieredTouchSet],
+            visible: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+        ) -> Result[bool, Error] {
+            for (cid, key, logical) in cold_rows {
+                if let Some(replayed) = pager.tiered_replayed_row(tree, logical) {
+                    match replayed.now {
+                        ReplayDirect(_) => continue,
+                        ReplayPut(_) => continue,
+                        ReplayAbsent => return Ok(false),
+                    }
+                }
+                let Some(
+                    (edge, _),
+                ) = page_layout.collection_slot(
+                    tree.root,
+                    failure_result_from_rep(catalog.prefix(cid))?,
+                ) else {
+                    return Ok(false)
+                }
+                pager.tiered_seek(attempt, SeekKey(failure_result_from_rep(types.copied(key))?))
+                pager.tiered_reading(attempt, ValuesAt)
+                let backing = pager.TieredBorrowedRoot(edge: view edge, pins: view visible)
+                let Some(
+                    _,
+                ) = pager.tiered_point_bytes(attempt, backing, key) ?=> failure_from_rep else {
+                    return Ok(false)
                 }
             }
-            let Some((edge, _)) = page_layout.collection_slot(tree.root, failure_result_from_rep(
-                catalog.prefix(cid))?) else {
-                return Ok(false)
-            }
-            pager.tiered_seek(attempt, SeekKey(failure_result_from_rep(types.copied(key))?))
-            pager.tiered_reading(attempt, ValuesAt)
-            let backing = pager.TieredBorrowedRoot(edge: view edge, pins: view visible)
-            let Some(_) = pager.tiered_point_bytes(attempt, backing,
-                key) ?=> failure_from_rep else {
-                return Ok(false)
-            }
-        }
-        Ok(true)
-    })
+            Ok(true)
+        },
+    )
     match take checked {
         Ok(true) => Ok(()),
         Ok(false) => Error(ImportMalformed),
@@ -443,8 +697,11 @@ fn validate_rewrite_base_tiered(db: Db, rewrites: List[transfer.ActivationRewrit
 
 // Activation cut rewrite application (§3.5): Memory tables use `insert_row`,
 // Tiered tables use a cut read on K (`CUT_PIN_BYTES`) through `retry_fold_edit`.
-fn apply_import_rewrites_tiered(db: Db, mut plan: SchemaPlan, rewrites: List[
-    transfer.ActivationRewrite]) -> Result[(), DeployError] waits {
+fn apply_import_rewrites_tiered(
+    db: Db,
+    mut plan: SchemaPlan,
+    rewrites: List[transfer.ActivationRewrite],
+) -> Result[(), DeployError] waits {
     for row in rewrites {
         if !rewrite_table(plan.schema.roots.catalog, row)? {
             return Error(ImportMalformed)
@@ -452,24 +709,35 @@ fn apply_import_rewrites_tiered(db: Db, mut plan: SchemaPlan, rewrites: List[
         let key = deploy_result(failure_result_from_rep(catalog.logical_key(row.id, row.key)))?
         let raw = deploy_result(failure_result_from_rep(types.copied(row.value)))?
         if !deploy_result(failure_result_from_rep(transfer.table_is_tiered(
-            plan.schema.roots.collections, row.id)))? {
+            plan.schema.roots.collections,
+            row.id,
+        )))? {
             let _ = deploy_result(failure_result_from_rep(catalog.insert_row(
-                mut plan.schema.next_node, mut plan.schema.roots, take key, take raw)))?
+                mut plan.schema.next_node,
+                mut plan.schema.roots,
+                take key,
+                take raw,
+            )))?
             continue
         }
-        let pager_link: Option[View[Sender[pager.TieredPagerMessage]]] = match pager.pager_requests(
-            db.pager) {
+        let pager_link: Option[
+            View[Sender[pager.TieredPagerMessage]],
+        ] = match pager.pager_requests(db.pager) {
             Some(requests) => Some(view requests),
             None => None,
         }
         let id_key = deploy_result(failure_result_from_rep(catalog.prefix(row.id)))?
         let first = deploy_result(failure_result_from_rep(catalog.stamp_after(
-            plan.schema.next_node)))?
+            plan.schema.next_node,
+        )))?
         let (take updated, rows, charge, kind_byte, draw0) = {
-            let cut = deploy_result(failure_result_from_rep(pager.tx_page_source(pager_link,
-                plan.schema.roots.collections)))?
-            let Some((edge, desc)) = page_layout.collection_slot(plan.schema.roots.collections.root,
-                id_key) else {
+            let cut = deploy_result(failure_result_from_rep(pager.tx_page_source(
+                pager_link,
+                plan.schema.roots.collections,
+            )))?
+            let Some(
+                (edge, desc),
+            ) = page_layout.collection_slot(plan.schema.roots.collections.root, id_key) else {
                 return Error(ImportMalformed)
             }
             let desc_fields = pages.collection_descriptor(desc)
@@ -479,10 +747,18 @@ fn apply_import_rewrites_tiered(db: Db, mut plan: SchemaPlan, rewrites: List[
             }
             let mut stamp_draw = first
             let mut effects: Option[List[pager.TieredFoldEffect]] = None
-            let updated = deploy_result(failure_result_from_rep(pager.fold_materialize_row(cut,
-                edge, empty_root, key, pages.ReplayRow(base: 0u32, now: ReplayPut(arc.new(
-                take raw))), plan.schema.roots.collections.inline, false, first, mut stamp_draw,
-                mut effects)))?
+            let updated = deploy_result(failure_result_from_rep(pager.fold_materialize_row(
+                cut,
+                edge,
+                empty_root,
+                key,
+                pages.ReplayRow(base: 0u32, now: ReplayPut(arc.new(take raw))),
+                plan.schema.roots.collections.inline,
+                false,
+                first,
+                mut stamp_draw,
+                mut effects,
+            )))?
             let (rows, charge) = match view updated {
                 HotPage(p) => page_layout.totals(p),
                 ColdPage(_) => (desc_fields.rows, desc_fields.row_bytes),
@@ -491,10 +767,19 @@ fn apply_import_rewrites_tiered(db: Db, mut plan: SchemaPlan, rewrites: List[
         }
         let mut draw = draw0
         deploy_result(failure_result_from_rep(transfer.put_collection_with_residency(
-            mut plan.schema.roots.collections, id_key, Some(take updated), rows, charge, kind_byte,
-            ResidentTiered, first, mut draw)))?
+            mut plan.schema.roots.collections,
+            id_key,
+            Some(take updated),
+            rows,
+            charge,
+            kind_byte,
+            ResidentTiered,
+            first,
+            mut draw,
+        )))?
         deploy_result(failure_result_from_rep(pages.canonical_tree(
-            mut plan.schema.roots.collections)))?
+            mut plan.schema.roots.collections,
+        )))?
         plan.schema.next_node = draw - 1
     }
     Ok(())
@@ -503,8 +788,11 @@ fn apply_import_rewrites_tiered(db: Db, mut plan: SchemaPlan, rewrites: List[
 // ---------------------------------------------------------------------------
 // Chunked Tiered declared index build (§4.4)
 // ---------------------------------------------------------------------------
-fn find_binding_index(bindings: indexes.IndexBindings, table_id: u32, index_id: u32) -> Result[u64,
-    Error] {
+fn find_binding_index(
+    bindings: indexes.IndexBindings,
+    table_id: u32,
+    index_id: u32,
+) -> Result[u64, Error] {
     match indexes.find_binding_index(bindings, table_id, index_id) {
         Some(slot) => Ok(slot),
         None => Error(MigrationFault),
@@ -514,9 +802,17 @@ fn find_binding_index(bindings: indexes.IndexBindings, table_id: u32, index_id: 
 // Runs every deferred Tiered index build queued in `pending` in chunks against
 // `roots` / `next_node`, reading source rows via `snapshot_tiered_span_batch_direct`
 // (or resident cursor if Memory table + Tiered index) and cutting at `dirty_bytes`.
-fn run_deferred_index_builds_roots(mut ctx: transfer.ChildCutContext, opened: u64, pending: List[
-    transfer.DeferredIndexBuild], bindings: indexes.IndexBindings, mut roots: pages.Roots,
-    mut next_node: u64, live_bytes: u64, ceiling: u64, retained: bool) -> Result[(), Error] waits {
+fn run_deferred_index_builds_roots(
+    mut ctx: transfer.ChildCutContext,
+    opened: u64,
+    pending: List[transfer.DeferredIndexBuild],
+    bindings: indexes.IndexBindings,
+    mut roots: pages.Roots,
+    mut next_node: u64,
+    live_bytes: u64,
+    ceiling: u64,
+    retained: bool,
+) -> Result[(), Error] waits {
     if list.len(pending) == 0 {
         return Ok(())
     }
@@ -524,10 +820,14 @@ fn run_deferred_index_builds_roots(mut ctx: transfer.ChildCutContext, opened: u6
         let record = decode_catalog(job.record_raw)?
         let bind_idx = find_binding_index(bindings, record.owner, record.id)?
         let shape = catalog_index(record)?.shape
-        let target_tiered = failure_result_from_rep(transfer.table_is_tiered(roots.collections,
-            record.id))?
-        let source_tiered = failure_result_from_rep(transfer.table_is_tiered(roots.collections,
-            record.owner))?
+        let target_tiered = failure_result_from_rep(transfer.table_is_tiered(
+            roots.collections,
+            record.id,
+        ))?
+        let source_tiered = failure_result_from_rep(transfer.table_is_tiered(
+            roots.collections,
+            record.owner,
+        ))?
         let low = failure_result_from_rep(catalog.prefix(record.owner))?
         let high = failure_result_from_rep(catalog.prefix(record.owner + 1u32))?
         let mut previous: Option[Bytes] = None
@@ -535,17 +835,34 @@ fn run_deferred_index_builds_roots(mut ctx: transfer.ChildCutContext, opened: u6
         loop forever {
             let mut batch: List[(Bytes, Bytes)] = list.new()
             if source_tiered {
-                let snap = Snapshot(domain: 0, clock: None, lease: None, store: store_key_from_rep(
-                    ctx.store), open: opened, branch: 0u32, head: 0u64, roots: pages.share_roots(
-                    roots), watermark: next_node + 1, bases: pages.no_tail_bases())
+                let snap = Snapshot(
+                    domain: 0,
+                    clock: None,
+                    lease: None,
+                    store: store_key_from_rep(ctx.store),
+                    open: opened,
+                    branch: 0u32,
+                    head: 0u64,
+                    roots: pages.share_roots(roots),
+                    watermark: next_node + 1,
+                    bases: pages.no_tail_bases(),
+                )
                 let Some(inventory) = view roots.collections.paging else {
                     return Error(Io(Closed))
                 }
                 let mut limit = SPAN_BATCH
                 while list.len(batch) < maintenance.INDEX_CHUNK limit maintenance.INDEX_CHUNK {
-                    let rows = snapshot_tiered_span_batch_direct(ctx.dir, store_key_from_rep(
-                        ctx.store), ctx.writer_pin_bytes, snap, inventory, low, high, previous,
-                        mut limit)?
+                    let rows = snapshot_tiered_span_batch_direct(
+                        ctx.dir,
+                        store_key_from_rep(ctx.store),
+                        ctx.writer_pin_bytes,
+                        snap,
+                        inventory,
+                        low,
+                        high,
+                        previous,
+                        mut limit,
+                    )?
                     let Some(take resume) = span_batch_resume(rows)? else {
                         break
                     }
@@ -556,12 +873,22 @@ fn run_deferred_index_builds_roots(mut ctx: transfer.ChildCutContext, opened: u6
                 }
             } else {
                 let cursor: Option[Bytes] = match previous {
-                    Some(prev) => Some(failure_result_from_rep(types.copied(list.slice(prev, 4,
-                        list.len(prev))))?),
+                    Some(
+                        prev,
+                    ) => Some(
+                        failure_result_from_rep(types.copied(list.slice(prev, 4, list.len(prev))))?,
+                    ),
                     None => None,
                 }
-                let (take mem_rows, _) = failure_result_from_rep(maintenance.resident_rows_after(
-                    roots, record.owner, cursor, maintenance.INDEX_CHUNK))?
+                let (
+                    take mem_rows,
+                    _,
+                ) = failure_result_from_rep(maintenance.resident_rows_after(
+                    roots,
+                    record.owner,
+                    cursor,
+                    maintenance.INDEX_CHUNK,
+                ))?
                 if let Some((last_k, _)) = list.last(mem_rows) {
                     previous = Some(failure_result_from_rep(types.copied(last_k))?)
                 }
@@ -571,12 +898,27 @@ fn run_deferred_index_builds_roots(mut ctx: transfer.ChildCutContext, opened: u6
                 break
             }
             if !target_tiered {
-                let mut tmp = catalog.schema_plan(pages.share_roots(roots), next_node, 0u32,
-                    live_bytes, ceiling, retained, VALUE_LIMIT)
+                let mut tmp = catalog.schema_plan(
+                    pages.share_roots(roots),
+                    next_node,
+                    0u32,
+                    live_bytes,
+                    ceiling,
+                    retained,
+                    VALUE_LIMIT,
+                )
                 let mut no_steps: List[transfer.StepOp] = list.new()
-                let dup = failure_result_from_rep(maintenance.index_chunk(mut tmp, job.catalog_key,
-                    failure_result_from_rep(maintenance.copied_record(record))?, indexes.binding_at(
-                    bindings, bind_idx), batch, false, false, false, mut no_steps))?
+                let dup = failure_result_from_rep(maintenance.index_chunk(
+                    mut tmp,
+                    job.catalog_key,
+                    failure_result_from_rep(maintenance.copied_record(record))?,
+                    indexes.binding_at(bindings, bind_idx),
+                    batch,
+                    false,
+                    false,
+                    false,
+                    mut no_steps,
+                ))?
                 if let Some(_) = dup {
                     return Error(Conflict(failure_result_from_rep(catalog.named(job.name))?))
                 }
@@ -588,8 +930,11 @@ fn run_deferred_index_builds_roots(mut ctx: transfer.ChildCutContext, opened: u6
             let mut draw = private_from
             for (logical, raw) in batch {
                 let primary = list.slice(logical, 4, list.len(logical))
-                let indexes.IndexValue(keys: take keys, payload: take payload, sums: sums) =
-                    extract_index(indexes.binding_at(bindings, bind_idx), raw, primary)?
+                let indexes.IndexValue(
+                    keys: take keys,
+                    payload: take payload,
+                    sums: sums,
+                ) = extract_index(indexes.binding_at(bindings, bind_idx), raw, primary)?
                 let mut part = 0u64
                 for take entry_key in take keys {
                     if list.len(entry_key) > 4096 {
@@ -598,17 +943,27 @@ fn run_deferred_index_builds_roots(mut ctx: transfer.ChildCutContext, opened: u6
                     let prior: Option[Bytes] = if let Entries(ManyEntry) = shape {
                         None
                     } else {
-                        failure_result_from_rep(transfer.child_get_row(ctx.dir, ctx.store,
-                            ctx.writer_pin_bytes, opened, roots.collections, entry_key))?
+                        failure_result_from_rep(transfer.child_get_row(
+                            ctx.dir,
+                            ctx.store,
+                            ctx.writer_pin_bytes,
+                            opened,
+                            roots.collections,
+                            entry_key,
+                        ))?
                     }
                     let val = match shape {
                         Entries(UniqueEntry) => {
                             if let Some(existing) = view prior {
-                                let owner = list.slice(existing, 4, failure_result_from_rep(
-                                    indexes.unique_owner_end(existing))?)
+                                let owner = list.slice(
+                                    existing,
+                                    4,
+                                    failure_result_from_rep(indexes.unique_owner_end(existing))?,
+                                )
                                 if owner != primary {
-                                    return Error(Conflict(failure_result_from_rep(catalog.named(
-                                        job.name))?))
+                                    return Error(Conflict(
+                                        failure_result_from_rep(catalog.named(job.name))?,
+                                    ))
                                 }
                             }
                             failure_result_from_rep(types.copied(payload))?
@@ -626,24 +981,42 @@ fn run_deferred_index_builds_roots(mut ctx: transfer.ChildCutContext, opened: u6
                         },
                     }
                     part += 1
-                    failure_result_from_rep(transfer.child_apply_tiered_op(ctx.dir, ctx.store,
-                        ctx.writer_pin_bytes, opened, mut roots.collections, take entry_key,
-                        ReplayPut(arc.new(take val)), private_from, mut draw))?
+                    failure_result_from_rep(transfer.child_apply_tiered_op(
+                        ctx.dir,
+                        ctx.store,
+                        ctx.writer_pin_bytes,
+                        opened,
+                        mut roots.collections,
+                        take entry_key,
+                        ReplayPut(arc.new(take val)),
+                        private_from,
+                        mut draw,
+                    ))?
                 }
             }
             failure_result_from_rep(pages.canonical_tree(mut roots.collections))?
             next_node = draw - 1
-            if failure_result_from_rep(transfer.tiered_tree_hot_bytes(roots.collections))? >=
-                ctx.dirty_bytes {
-                failure_result_from_rep(transfer.child_cut_tiered(mut roots.collections, ctx.dir,
-                    ctx.store, mut ctx.next_pack, ctx.pack_bytes, next_node))?
+            if failure_result_from_rep(transfer.tiered_tree_hot_bytes(roots.collections))?
+                >= ctx.dirty_bytes {
+                failure_result_from_rep(transfer.child_cut_tiered(
+                    mut roots.collections,
+                    ctx.dir,
+                    ctx.store,
+                    mut ctx.next_pack,
+                    ctx.pack_bytes,
+                    next_node,
+                ))?
             }
         }
         let mut published = failure_result_from_rep(maintenance.copied_record(record))?
         failure_result_from_rep(indexes.set_index_state(mut published, Public))?
         let raw_cat = encode_catalog(published)?
-        roots = failure_result_from_rep(catalog.catalog_insert(mut next_node, roots,
-            job.catalog_key, raw_cat))?
+        roots = failure_result_from_rep(catalog.catalog_insert(
+            mut next_node,
+            roots,
+            job.catalog_key,
+            raw_cat,
+        ))?
     }
     Ok(())
 }

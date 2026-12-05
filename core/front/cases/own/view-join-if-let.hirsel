@@ -66,33 +66,39 @@ fn arg_temp(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    id_of(if let Some(_) = pick(k) {
-        me(mk(3))
-    } else {
-        me(mk(4))
-    })
+    id_of(
+        if let Some(_) = pick(k) {
+            me(mk(3))
+        } else {
+            me(mk(4))
+        },
+    )
 }
 
 fn arg_local(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    id_of(if let Some(_) = pick(k) {
-        me(a)
-    } else {
-        me(b)
-    })
+    id_of(
+        if let Some(_) = pick(k) {
+            me(a)
+        } else {
+            me(b)
+        },
+    )
 }
 
 fn arg_bytes(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    last_byte(if let Some(_) = pick(k) {
-        string.as_bytes(made("abc"))
-    } else {
-        string.as_bytes(made("abcde"))
-    })
+    last_byte(
+        if let Some(_) = pick(k) {
+            string.as_bytes(made("abc"))
+        } else {
+            string.as_bytes(made("abcde"))
+        },
+    )
 }
 
 fn let_temp(c: u64) -> u64 {
@@ -111,22 +117,27 @@ fn field(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    (if let Some(_) = pick(k) {
-        view a
-    } else {
-        me(mk(4))
-    }).id
+    (
+        if let Some(_) = pick(k) {
+            view a
+        } else {
+            me(mk(4))
+        }
+    )
+        .id
 }
 
 fn holder(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    let h = Holder(m: if let Some(_) = pick(k) {
-        view a
-    } else {
-        me(mk(4))
-    })
+    let h = Holder(
+        m: if let Some(_) = pick(k) {
+            view a
+        } else {
+            me(mk(4))
+        },
+    )
     id_of(h.m)
 }
 
@@ -134,15 +145,18 @@ fn two(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    both(if let Some(_) = pick(k) {
-        view a
-    } else {
-        me(mk(4))
-    }, if let Some(_) = pick(k) {
-        me(mk(3))
-    } else {
-        view b
-    })
+    both(
+        if let Some(_) = pick(k) {
+            view a
+        } else {
+            me(mk(4))
+        },
+        if let Some(_) = pick(k) {
+            me(mk(3))
+        } else {
+            view b
+        },
+    )
 }
 
 fn option(c: u64) -> u64 {

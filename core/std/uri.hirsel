@@ -44,13 +44,26 @@ fn width(s: http1.Span) -> u64 noalloc {
 }
 
 fn unreserved(b: u8) -> bool noalloc {
-    int.is_ascii_alpha(b) || int.is_ascii_digit(b) || b == b'-' || b == b'.' || b == b'_' || b ==
-        b'~'
+    int.is_ascii_alpha(b)
+        || int.is_ascii_digit(b)
+        || b == b'-'
+        || b == b'.'
+        || b == b'_'
+        || b == b'~'
 }
 
 fn sub_delim(b: u8) -> bool noalloc {
-    b == b'!' || b == b'$' || b == b'&' || b == 39 || b == b'(' || b == b')' || b == b'*' || b ==
-        b'+' || b == b',' || b == b';' || b == b'='
+    b == b'!'
+        || b == b'$'
+        || b == b'&'
+        || b == 39
+        || b == b'('
+        || b == b')'
+        || b == b'*'
+        || b == b'+'
+        || b == b','
+        || b == b';'
+        || b == b'='
 }
 
 fn allowed(b: u8, set: Set) -> bool noalloc {
@@ -80,8 +93,13 @@ fn escaped(data: Bytes, i: u64, end: u64) -> Result[u8, Error] noalloc {
     Ok((hi << 4) | lo)
 }
 
-fn scan_part(data: Bytes, start: u64, end: u64, set: Set, query_delimits: bool) -> Result[u64,
-    Error] noalloc {
+fn scan_part(
+    data: Bytes,
+    start: u64,
+    end: u64,
+    set: Set,
+    query_delimits: bool,
+) -> Result[u64, Error] noalloc {
     let mut i = start
     while i < end {
         let b = data[i]
@@ -108,8 +126,11 @@ fn digits_port(data: Bytes, s: http1.Span) -> Result[u16, Error] noalloc {
     }
 }
 
-fn parse_authority(text: String, start: u64, text_end: u64) -> Result[(Option[http1.Span], Host,
-    Option[http1.Span], u64), Error] noalloc {
+fn parse_authority(
+    text: String,
+    start: u64,
+    text_end: u64,
+) -> Result[(Option[http1.Span], Host, Option[http1.Span], u64), Error] noalloc {
     let data = string.as_bytes(text)
     // Until the first @, a colon can belong to userinfo or introduce a port.
     let may_have_user = start < text_end && data[start] != b'['
@@ -192,8 +213,14 @@ pub fn parse(text: String) -> Result[Uri, Error] noalloc {
             i += 1
             break
         }
-        scheme_possible = scheme_possible && (int.is_ascii_alpha(b) || int.is_ascii_digit(b) || b ==
-            b'+' || b == b'-' || b == b'.')
+        scheme_possible = scheme_possible
+            && (
+                int.is_ascii_alpha(b)
+                    || int.is_ascii_digit(b)
+                    || b == b'+'
+                    || b == b'-'
+                    || b == b'.'
+            )
         if b == b'%' {
             let _ = escaped(data, i, end)?
             i += 3
@@ -258,8 +285,12 @@ fn piece(text: String, s: http1.Span, mut out: String) -> http1.Span {
     span(start, string.byte_len(out))
 }
 
-fn optional_piece(text: String, s: Option[http1.Span], delimiter: String, mut out: String) ->
-    Option[http1.Span] {
+fn optional_piece(
+    text: String,
+    s: Option[http1.Span],
+    delimiter: String,
+    mut out: String,
+) -> Option[http1.Span] {
     if let Some(part) = s {
         string.push(mut out, delimiter)
         return Some(piece(text, part, mut out))
@@ -267,8 +298,11 @@ fn optional_piece(text: String, s: Option[http1.Span], delimiter: String, mut ou
     None
 }
 
-fn authority(text: String, u: Uri, mut out: String) -> (Option[http1.Span], Option[Host], Option[
-    http1.Span]) {
+fn authority(
+    text: String,
+    u: Uri,
+    mut out: String,
+) -> (Option[http1.Span], Option[Host], Option[http1.Span]) {
     let Some(host) = u.host else {
         return (None, None, None)
     }
@@ -308,8 +342,10 @@ pub fn push(mut out: String, text: String, u: Uri) {
         Some(Ip6(s)) => 4 + width(s),
         None => 0
     }
-    let mut size = optional_width(u.scheme) + width(u.path) + optional_width(u.query) +
-        optional_width(u.fragment)
+    let mut size = optional_width(u.scheme)
+        + width(u.path)
+        + optional_width(u.query)
+        + optional_width(u.fragment)
     if u.host != None {
         size += host_width + optional_width(u.userinfo) + optional_width(u.port)
     }
@@ -373,8 +409,9 @@ fn remove_dot_segments(prefix: String, tail: String, mut out: String) -> http1.S
             next += 1
         }
         let dot = next - segment == 1 && path_byte(head, data, segment) == b'.'
-        let dot_dot = next - segment == 2 && path_byte(head, data, segment) == b'.' && path_byte(
-            head, data, segment + 1) == b'.'
+        let dot_dot = next - segment == 2
+            && path_byte(head, data, segment) == b'.'
+            && path_byte(head, data, segment + 1) == b'.'
         if dot || dot_dot {
             if slash {
                 if dot_dot {
@@ -409,8 +446,13 @@ fn remove_dot_segments(prefix: String, tail: String, mut out: String) -> http1.S
     span(start, string.byte_len(out))
 }
 
-fn merge_path(base_text: String, base: Uri, ref_text: String, path: http1.Span, mut out: String) ->
-    http1.Span {
+fn merge_path(
+    base_text: String,
+    base: Uri,
+    ref_text: String,
+    path: http1.Span,
+    mut out: String,
+) -> http1.Span {
     let tail = string.slice(ref_text, path.start, path.end)
     if string.as_bytes(tail)[0] == b'/' {
         return remove_dot_segments("", tail, mut out)
@@ -428,8 +470,13 @@ fn merge_path(base_text: String, base: Uri, ref_text: String, path: http1.Span, 
 /// before any write. Reserves len(base_text) + len(ref_text) + 1 before writing.
 /// Alloc: GROWTH of out. Cost: O(len base + len ref).
 /// Ex: `let t = std.uri.resolve(b, bu, s, su, mut out)?`.
-pub fn resolve(base_text: String, base: Uri, ref_text: String, r: Uri, mut out: String) -> Result[
-    Uri, Error] {
+pub fn resolve(
+    base_text: String,
+    base: Uri,
+    ref_text: String,
+    r: Uri,
+    mut out: String,
+) -> Result[Uri, Error] {
     let Some(base_scheme) = base.scheme else {
         return Error(Relative)
     }
@@ -438,8 +485,14 @@ pub fn resolve(base_text: String, base: Uri, ref_text: String, r: Uri, mut out: 
     Ok(resolve_reserved(base_text, base, base_scheme, ref_text, r, mut out))
 }
 
-fn resolve_reserved(base_text: String, base: Uri, base_scheme: http1.Span, ref_text: String, r: Uri,
-    mut out: String) -> Uri {
+fn resolve_reserved(
+    base_text: String,
+    base: Uri,
+    base_scheme: http1.Span,
+    ref_text: String,
+    r: Uri,
+    mut out: String,
+) -> Uri {
     let scheme = match r.scheme {
         Some(s) => piece(ref_text, s, mut out),
         None => piece(base_text, base_scheme, mut out)
@@ -465,12 +518,23 @@ fn resolve_reserved(base_text: String, base: Uri, base_scheme: http1.Span, ref_t
         optional_piece(ref_text, r.query, "?", mut out)
     }
     let fragment = optional_piece(ref_text, r.fragment, "#", mut out)
-    Uri(scheme: Some(scheme), userinfo: userinfo, host: host, port: port, path: path, query: query,
-        fragment: fragment)
+    Uri(
+        scheme: Some(scheme),
+        userinfo: userinfo,
+        host: host,
+        port: port,
+        path: path,
+        query: query,
+        fragment: fragment,
+    )
 }
 
-fn percent_or_plain(data: Bytes, i: u64, end: u64, form_space: bool) -> Result[(u8, u64),
-    Error] noalloc {
+fn percent_or_plain(
+    data: Bytes,
+    i: u64,
+    end: u64,
+    form_space: bool,
+) -> Result[(u8, u64), Error] noalloc {
     if form_space && data[i] == b'+' {
         return Ok((b' ', i + 1))
     }
@@ -501,8 +565,12 @@ fn decoded_size(data: Bytes, s: http1.Span, form_space: bool) -> Result[u64, Err
     Ok(size)
 }
 
-fn append_decoded(data: Bytes, s: http1.Span, mut out: Bytes, form_space: bool) -> Result[(),
-    Error] {
+fn append_decoded(
+    data: Bytes,
+    s: http1.Span,
+    mut out: Bytes,
+    form_space: bool,
+) -> Result[(), Error] {
     let mut i = s.start
     while i < s.end {
         let (b, next) = percent_or_plain(data, i, s.end, form_space)?
@@ -523,8 +591,12 @@ pub fn decode(text: String, s: http1.Span, mut out: Bytes) -> Result[(), Error] 
     append_decoded(data, s, mut out, false)
 }
 
-fn decoded_scalar(data: Bytes, start: u64, end: u64, form_space: bool) -> Result[(char, u64, u64),
-    Error] noalloc {
+fn decoded_scalar(
+    data: Bytes,
+    start: u64,
+    end: u64,
+    form_space: bool,
+) -> Result[(char, u64, u64), Error] noalloc {
     let (b, next) = percent_or_plain(data, start, end, form_space)?
     let Some(head) = string.utf8_head(b) else {
         return Error(NotUtf8(start))
@@ -537,7 +609,7 @@ fn decoded_scalar(data: Bytes, start: u64, end: u64, form_space: bool) -> Result
     }
     let mut value: u32 = int.widen(bits)
     let mut i = next
-    let mut sequence: Inline[u8, 4] =[0; 4]
+    let mut sequence: Inline[u8, 4] = [0; 4]
     for k in 1u64 .. octets {
         if i == end {
             return Error(NotUtf8(start))
@@ -551,17 +623,25 @@ fn decoded_scalar(data: Bytes, start: u64, end: u64, form_space: bool) -> Result
         value = (value << 6) | int.widen(c & 0x3f)
         i = after
     }
-    if let Error(_) = string.utf8_tail(head, octets, fn(offset: u64) -> u8 {
-        sequence[offset]
-    }) {
+    if let Error(_) = string.utf8_tail(
+        head,
+        octets,
+        fn(offset: u64) -> u8 {
+            sequence[offset]
+        },
+    ) {
         return Error(NotUtf8(start))
     }
     let scalar = option.unwrap(char.from_u32(value))
     Ok((scalar, i, octets))
 }
 
-fn decode_string(data: Bytes, s: http1.Span, mut out: String, form_space: bool) -> Result[(),
-    Error] {
+fn decode_string(
+    data: Bytes,
+    s: http1.Span,
+    mut out: String,
+    form_space: bool,
+) -> Result[(), Error] {
     let _ = list.slice(data, s.start, s.end)
     let mut size: u64 = 0
     let mut i = s.start
@@ -609,7 +689,7 @@ pub fn encode(mut out: String, raw: Bytes, set: Set) {
         }
     }
     string.reserve(mut out, size)
-    let mut digits: Inline[u8, 64] =[0; 64]
+    let mut digits: Inline[u8, 64] = [0; 64]
     for b in raw {
         if allowed(b, set) {
             let _ = string.push_char(mut out, ascii(b))
@@ -625,11 +705,13 @@ pub fn encode(mut out: String, raw: Bytes, set: Set) {
 }
 
 fn upper_hex(byte: u8) -> char noalloc {
-    ascii(if byte >= b'a' {
-        byte - 32
-    } else {
-        byte
-    })
+    ascii(
+        if byte >= b'a' {
+            byte - 32
+        } else {
+            byte
+        },
+    )
 }
 
 /// Walks a raw query from at, initially zero. Splits at '&' and then
@@ -701,8 +783,14 @@ pub fn builder(take base: String) -> Result[Builder, BuildError] noalloc {
     } else {
         string.as_bytes(base)[path.end - 1] != b'/'
     }
-    Ok(Builder(out: take base, relative_empty, needs_slash, root_only, query: parsed.query != None,
-        fragment: parsed.fragment != None))
+    Ok(Builder(
+        out: take base,
+        relative_empty,
+        needs_slash,
+        root_only,
+        query: parsed.query != None,
+        fragment: parsed.fragment != None,
+    ))
 }
 
 /// Appends one raw path segment. Raises Capacity atomically.
@@ -746,11 +834,14 @@ pub fn push_query(mut b: Builder, key: Bytes, value: Bytes) -> Result[(), BuildE
     encode(mut k, key, QueryPart)
     encode(mut v, value, QueryPart)
     string.reserve(mut b.out, string.byte_len(k) + string.byte_len(v) + 2)
-    let _ = string.push(mut b.out, if b.query {
-        "&"
-    } else {
-        "?"
-    })
+    let _ = string.push(
+        mut b.out,
+        if b.query {
+            "&"
+        } else {
+            "?"
+        },
+    )
     let _ = string.push(mut b.out, k)
     let _ = string.push(mut b.out, "=")
     let _ = string.push(mut b.out, v)
@@ -797,8 +888,12 @@ fn byte_index(data: Bytes, wanted: u8) -> Option[u64] noalloc {
 }
 
 fn form_allowed(b: u8) -> bool noalloc {
-    int.is_ascii_alpha(b) || int.is_ascii_digit(b) || b == b'*' || b == b'-' || b == b'.' || b ==
-        b'_'
+    int.is_ascii_alpha(b)
+        || int.is_ascii_digit(b)
+        || b == b'*'
+        || b == b'-'
+        || b == b'.'
+        || b == b'_'
 }
 
 fn form_size(raw: Bytes) -> u64 noalloc {
@@ -814,7 +909,7 @@ fn form_size(raw: Bytes) -> u64 noalloc {
 }
 
 fn append_form(mut out: Bytes, raw: Bytes) {
-    let mut digits: Inline[u8, 64] =[0; 64]
+    let mut digits: Inline[u8, 64] = [0; 64]
     for b in raw {
         if form_allowed(b) {
             let _ = list.push(mut out, b)
@@ -880,8 +975,12 @@ pub fn write_form_pair(mut w: FormWriter, mut out: Bytes, key: Bytes, value: Byt
 /// their byte contents on success. Returns the next offset, or None at end.
 /// Missing '=' yields an empty value. Malformed escapes and Capacity leave both
 /// byte sequences unchanged. Alloc: growth of key and value. Cost: O(pair).
-pub fn read_form_pair(data: Bytes, at: u64, mut key: Bytes, mut value: Bytes) -> Result[Option[u64],
-    Error] {
+pub fn read_form_pair(
+    data: Bytes,
+    at: u64,
+    mut key: Bytes,
+    mut value: Bytes,
+) -> Result[Option[u64], Error] {
     let Some((ks, vs, next)) = next_pair(data, at) else {
         return Ok(None)
     }

@@ -20,11 +20,13 @@ fn id_of(m: Mark) -> u64 {
 fn chosen(c: u64) -> u64 {
     let a = result.unwrap(Mark(id: 1))
     let b = result.unwrap(Mark(id: 2))
-    id_of(if c == 1 {
-        view a
-    } else {
-        view b
-    })
+    id_of(
+        if c == 1 {
+            view a
+        } else {
+            view b
+        },
+    )
 }
 
 fn chosen_let(c: u64) -> u64 {
@@ -35,9 +37,11 @@ fn chosen_let(c: u64) -> u64 {
     } else {
         None
     }
-    id_of(if let Some(_) = o {
-        view a
-    } else {
-        view b
-    })
+    id_of(
+        if let Some(_) = o {
+            view a
+        } else {
+            view b
+        },
+    )
 }

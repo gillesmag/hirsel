@@ -1,13 +1,20 @@
-fn law_describe_ticket(mut db: store.Db, outcome: store.Outcome[(), store.Error]) -> Result[(),
-    store.Error] waits {
+fn law_describe_ticket(
+    mut db: store.Db,
+    outcome: store.Outcome[(), store.Error],
+) -> Result[(), store.Error] waits {
     if let Committed(done) = outcome {
         return store.durable(mut db, done.ticket)
     }
     fail("describe fixture did not commit")
 }
 
-fn law_describe_matches_case(d: Dir, c: Clock, r: Random, tasks: Tasks, mask_appends: bool) ->
-    Result[(), store.Error] waits {
+fn law_describe_matches_case(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    mask_appends: bool,
+) -> Result[(), store.Error] waits {
     let options = store.writer_opening(Directory, 268435456, store.default_settings())
     let mut db = store.open(tasks, d, c, r, options)?
     let mut schema = store.declare(db, Migrate)?
@@ -16,73 +23,98 @@ fn law_describe_matches_case(d: Dir, c: Clock, r: Random, tasks: Tasks, mask_app
     let single = store.declare_cell(mut schema, "cell", std.codec.of_u64())?
     let history = store.declare_log(mut schema, "history", std.codec.of_bytes(), Forever)?
     let _ = store.seal(mut db, take schema)?
-    let seeded = store.run(mut db, None, items, fn(mut tx, t) -> Result[(), store.Error] {
-        store.put(mut tx, t, 1u64, 11u64)?
-        store.put(mut tx, t, 2u64, 22u64)
-    })?
+    let seeded = store.run(
+        mut db,
+        None,
+        items,
+        fn(mut tx, t) -> Result[(), store.Error] {
+            store.put(mut tx, t, 1u64, 11u64)?
+            store.put(mut tx, t, 2u64, 22u64)
+        },
+    )?
     law_describe_ticket(mut db, seeded)?
     let _ = store.checkpoint(mut db)?
     let cut = store.snapshot(db)
     let (child, forked) = store.fork(mut db, "child", cut)?
     store.durable(mut db, forked)?
-    let child_write = store.run_on(mut db, child, None, items, fn(mut tx, t) -> Result[(),
-        store.Error] {
-        store.put(mut tx, t, 3u64, 33u64)
-    })?
+    let child_write = store.run_on(
+        mut db,
+        child,
+        None,
+        items,
+        fn(mut tx, t) -> Result[(), store.Error] {
+            store.put(mut tx, t, 3u64, 33u64)
+        },
+    )?
     law_describe_ticket(mut db, child_write)?
     if !mask_appends {
-        let first = store.run(mut db, None, history, fn(mut tx, rows) -> Result[(), store.Error] {
-            for _ in 0u64 .. 4 {
-                let _ = store.append(mut tx, rows, b"x")?
-            }
-            Ok(())
-        })?
+        let first = store.run(
+            mut db,
+            None,
+            history,
+            fn(mut tx, rows) -> Result[(), store.Error] {
+                for _ in 0u64 .. 4 {
+                    let _ = store.append(mut tx, rows, b"x")?
+                }
+                Ok(())
+            },
+        )?
         law_describe_ticket(mut db, first)?
     }
-    let changed = store.run(mut db, None, (items, single, history, mask_appends), fn(mut tx, env) ->
-        Result[(), store.Error] {
-        store.put(mut tx, env.0, 1u64, 111u64)?
-        let _ = store.delete(mut tx, env.0, 2u64)?
-        store.cell_set(mut tx, env.1, 7u64)?
-        if env.3 {
-            for _ in 0u64 .. 4 {
-                let _ = store.append(mut tx, env.2, b"x")?
+    let changed = store.run(
+        mut db,
+        None,
+        (items, single, history, mask_appends),
+        fn(mut tx, env) -> Result[(), store.Error] {
+            store.put(mut tx, env.0, 1u64, 111u64)?
+            let _ = store.delete(mut tx, env.0, 2u64)?
+            store.cell_set(mut tx, env.1, 7u64)?
+            if env.3 {
+                for _ in 0u64 .. 4 {
+                    let _ = store.append(mut tx, env.2, b"x")?
+                }
             }
-        }
-        store.trim_before(mut tx, env.2, 18446744073709551615u64)?
-        let n = if env.3 {
-            8u64
-        } else {
-            4u64
-        }
-        for i in 0u64 .. n {
-            // Stored Bytes has six bytes of schema and length framing.
-            let width = if env.3 {
-                1u64
-            } else if i == 0 {
-                82u64
+            store.trim_before(mut tx, env.2, 18446744073709551615u64)?
+            let n = if env.3 {
+                8u64
             } else {
-                90u64
+                4u64
             }
-            let mut value: Bytes = list.with_capacity(width)
-            list.fill(mut value, width, 1u8)
-            let _ = store.append(mut tx, env.2, value)?
-        }
-        Ok(())
-    })?
+            for i in 0u64 .. n {
+                // Stored Bytes has six bytes of schema and length framing.
+                let width = if env.3 {
+                    1u64
+                } else if i == 0 {
+                    82u64
+                } else {
+                    90u64
+                }
+                let mut value: Bytes = list.with_capacity(width)
+                list.fill(mut value, width, 1u8)
+                let _ = store.append(mut tx, env.2, value)?
+            }
+            Ok(())
+        },
+    )?
     law_describe_ticket(mut db, changed)?
     store.close(take db)?
     let prepared = store.prepare(d, c, Describe)?
     let observed: core.Cell[List[(u32, u64, u64)]] = cell.new(list.new())
-    let described = store.describe_capture(take prepared, scoped fn(fact: store.DescribeLine) ->
-        Result[(), store.Error] {
-        if let DescribeCollection(row) = fact {
-            cell.with(observed, (row.id, row.rows, row.charge), fn(mut rows, take found) {
-                list.push(mut rows, found)
-            })
-        }
-        Ok(())
-    })?
+    let described = store.describe_capture(
+        take prepared,
+        scoped fn(fact: store.DescribeLine) -> Result[(), store.Error] {
+            if let DescribeCollection(row) = fact {
+                cell.with(
+                    observed,
+                    (row.id, row.rows, row.charge),
+                    fn(mut rows, take found) {
+                        list.push(mut rows, found)
+                    },
+                )
+            }
+            Ok(())
+        },
+    )?
     let reopened = store.open(tasks, d, c, r, options)?
     let oracle = store.snapshot(reopened)
     let entries = store.catalog_entries(oracle)?
@@ -103,8 +135,12 @@ fn law_describe_matches_case(d: Dir, c: Clock, r: Random, tasks: Tasks, mask_app
 }
 
 @test
-fn describe_matches_open(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    store.Error] waits {
+fn describe_matches_open(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), store.Error] waits {
     let mut name = string.with_capacity(64)
     string.push(mut name, "capture-a-")
     let a = result.unwrap(host.mkdtemp(d, mut name))
@@ -118,8 +154,12 @@ fn describe_matches_open(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[()
 // The adoption receipt is operator input. A parent at the selected version has
 // the right rows and release, but no fresh-child provenance in its manifest.
 @test
-fn test_la9_adoption_checks_restore_origin(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    store.Error] waits {
+fn test_la9_adoption_checks_restore_origin(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), store.Error] waits {
     let mut src_name = string.with_capacity(64)
     string.push(mut src_name, "la9-")
     let src = result.unwrap(host.mkdtemp(d, mut src_name))
@@ -136,7 +176,7 @@ fn test_la9_adoption_checks_restore_origin(d: Dir, c: Clock, r: Random, tasks: T
     let lease = result.unwrap(store.begin_backup(mut parent, captured, clone(nonce)))
     let _ = result.unwrap(store.export_copy(take lease))
     store.release_export(mut parent, nonce)
-    let genuine = result.unwrap(store.restore(tasks, captured, child, c, r, opts, Latest,[42; 16]))
+    let genuine = result.unwrap(store.restore(tasks, captured, child, c, r, opts, Latest, [42; 16]))
     let parent_id = store.snapshot_identity(store.snapshot(parent))
     let mut forged: store.Restored = clone(genuine)
     forged.child = parent_id

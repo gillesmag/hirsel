@@ -1,13 +1,23 @@
 fn stream_control(db: Db) -> Result[txn.StreamControl, Error] {
     let Some(raw) = pages.get_page_row(pages.holder_heads(db.holders)[0].roots.streams, b"") else {
-        return Ok(
-            txn.StreamControl(max: db.call_streams.streams_max, count: 0u64, expiry_floor: None))
+        return Ok(txn.StreamControl(
+            max: db.call_streams.streams_max,
+            count: 0u64,
+            expiry_floor: None,
+        ))
     }
     failure_result_from_rep(txn.decode_stream_control(raw))
 }
 
-fn admit_stream(mut db: Db, name: StreamKey, take key: Bytes, p: u64, digest: RequestDigest,
-    at: u64, protected: scoped[view] fn(StreamKey) -> bool) -> Result[Admission, Error] waits {
+fn admit_stream(
+    mut db: Db,
+    name: StreamKey,
+    take key: Bytes,
+    p: u64,
+    digest: RequestDigest,
+    at: u64,
+    protected: scoped[view] fn(StreamKey) -> bool,
+) -> Result[Admission, Error] waits {
     if name.id.t > at && name.id.t - at > STREAM_FUTURE_SLACK_MS {
         return Ok(StreamFuture(at))
     }
@@ -21,10 +31,16 @@ fn admit_stream(mut db: Db, name: StreamKey, take key: Bytes, p: u64, digest: Re
         // sweep. A wider retention on reopen cannot recover a refused reply.
         txn.raise_expiry(mut control, option.unwrap(aged))
         let no_reply: Option[fn(Error) -> bool] = None
-        let outcome = store_body_at(mut db, 0u64, at, None, no_reply, scoped fn(mut tx: Tx) ->
-            Result[(), Error] {
-            failure_result_from_rep(txn.write_stream_control(mut tx.inner, control))
-        })?
+        let outcome = store_body_at(
+            mut db,
+            0u64,
+            at,
+            None,
+            no_reply,
+            scoped fn(mut tx: Tx) -> Result[(), Error] {
+                failure_result_from_rep(txn.write_stream_control(mut tx.inner, control))
+            },
+        )?
         return match take outcome {
             Committed(done) => {
                 durable(mut db, done.ticket)?;
@@ -36,8 +52,12 @@ fn admit_stream(mut db: Db, name: StreamKey, take key: Bytes, p: u64, digest: Re
         }
     }
     let existing = match pages.get_page_row(pages.holder_heads(db.holders)[0].roots.streams, key) {
-        Some(raw) => Some((failure_result_from_rep(txn.stream_position(raw))?, list.slice(raw, 8,
-            40) == bytebuf.view_inline(digest.b, 0, 32))),
+        Some(
+            raw,
+        ) => Some((
+            failure_result_from_rep(txn.stream_position(raw))?,
+            list.slice(raw, 8, 40) == bytebuf.view_inline(digest.b, 0, 32),
+        )),
         None => None,
     }
     if let Some((latest, same_request)) = existing {
@@ -78,23 +98,38 @@ fn admit_stream(mut db: Db, name: StreamKey, take key: Bytes, p: u64, digest: Re
     reserve_stream(mut db, take key, 0u64, digest, Some(take edits))
 }
 
-fn stream_changes(db: Db, caller: Caller, control: txn.StreamControl) -> Result[txn.StreamChanges,
-    Error] {
+fn stream_changes(
+    db: Db,
+    caller: Caller,
+    control: txn.StreamControl,
+) -> Result[txn.StreamChanges, Error] {
     let mut caller_prefix: Bytes = list.new()
     failure_result_from_rep(types.capacity(caller_key(caller, mut caller_prefix)))?
     let metadata = caller_streams(pages.holder_heads(db.holders)[0].roots.streams, caller_prefix)?
-    Ok(txn.StreamChanges(caller_prefix: take caller_prefix, control: control, caller: metadata,
-        deletes: list.new()))
+    Ok(txn.StreamChanges(
+        caller_prefix: take caller_prefix,
+        control: control,
+        caller: metadata,
+        deletes: list.new(),
+    ))
 }
 
 // The first two aged idle rows can be reclaimed. The next row is the only
 // possible quota victim and can be examined without extending the reclaim.
-fn reclaim_front(db: Db, mut edits: txn.StreamChanges, age: Option[u64], protected: scoped[view] fn(
-    StreamKey) -> bool) -> Result[Option[(Bytes, StreamId, bool)], Error] {
+fn reclaim_front(
+    db: Db,
+    mut edits: txn.StreamChanges,
+    age: Option[u64],
+    protected: scoped[view] fn(StreamKey) -> bool,
+) -> Result[Option[(Bytes, StreamId, bool)], Error] {
     let caller_prefix = failure_result_from_rep(types.copied(edits.caller_prefix))?
     let mut rows = failure_result_from_rep(pages.open_page_range(
-        pages.holder_heads(db.holders)[0].roots.streams, Some(clone(caller_prefix)), false, false,
-        txn.stream_prefix_end(caller_prefix)))?
+        pages.holder_heads(db.holders)[0].roots.streams,
+        Some(clone(caller_prefix)),
+        false,
+        false,
+        txn.stream_prefix_end(caller_prefix),
+    ))?
     for reclaimed in 0u64 .. 3u64 {
         let Some((take key, _)) = failure_result_from_rep(catalog.next_page_range(mut rows))? else {
             break
@@ -128,12 +163,19 @@ pub fn reclaim_streams(mut db: Db, caller: Caller) -> Result[u64, Error] waits {
     }
     let mut control = stream_control(db)?
     let mut rows = failure_result_from_rep(pages.open_page_range(
-        pages.holder_heads(db.holders)[0].roots.streams, Some(clone(caller_prefix)), false, false,
-        txn.stream_prefix_end(caller_prefix)))?
+        pages.holder_heads(db.holders)[0].roots.streams,
+        Some(clone(caller_prefix)),
+        false,
+        false,
+        txn.stream_prefix_end(caller_prefix),
+    ))?
     let mut deletes: List[Bytes] = list.with_capacity(metadata.count)
     for _ in 0u64 .. metadata.count {
-        let (take key, _) = failure_result_from_rep(catalog.next_page_range(
-            mut rows))? ?=> |_| failure_from_rep(pages.malformed(0))
+        let (
+            take key,
+            _,
+        ) = failure_result_from_rep(catalog.next_page_range(mut rows))?
+            ?=> |_| failure_from_rep(pages.malformed(0))
         if stream_admit_held(db, key) {
             return Error(Held)
         }
@@ -142,16 +184,30 @@ pub fn reclaim_streams(mut db: Db, caller: Caller) -> Result[u64, Error] waits {
     let _ = take rows
     control.count -= metadata.count
     let no_reply: Option[fn(Error) -> bool] = None
-    let settled = store_body_at(mut db, 0u64, at, None, no_reply, scoped fn(mut tx: Tx) -> Result[
-        (), Error] {
-        for key in deletes {
-            failure_result_from_rep(txn.stream_edit(mut tx.inner,
-                failure_result_from_rep(types.copied(key))?, None, 0u64))?
-        }
-        failure_result_from_rep(txn.stream_edit(mut tx.inner,
-            failure_result_from_rep(types.copied(caller_prefix))?, None, 0u64))?
-        failure_result_from_rep(txn.write_stream_control(mut tx.inner, control))
-    })?
+    let settled = store_body_at(
+        mut db,
+        0u64,
+        at,
+        None,
+        no_reply,
+        scoped fn(mut tx: Tx) -> Result[(), Error] {
+            for key in deletes {
+                failure_result_from_rep(txn.stream_edit(
+                    mut tx.inner,
+                    failure_result_from_rep(types.copied(key))?,
+                    None,
+                    0u64,
+                ))?
+            }
+            failure_result_from_rep(txn.stream_edit(
+                mut tx.inner,
+                failure_result_from_rep(types.copied(caller_prefix))?,
+                None,
+                0u64,
+            ))?
+            failure_result_from_rep(txn.write_stream_control(mut tx.inner, control))
+        },
+    )?
     match take settled {
         Committed(_) => Ok(metadata.count),
         Refused(c) => Error(Full(c)),
@@ -168,16 +224,24 @@ pub fn anonymous_cursor() -> AnonymousCursor {
     AnonymousCursor(key: clone(b"\x01"))
 }
 
-pub fn reclaim_startup_streams(mut db: Db, cursor: AnonymousCursor, current: scoped[view] fn(
-    Caller) -> bool) -> Result[Option[AnonymousCursor], Error] waits {
+pub fn reclaim_startup_streams(
+    mut db: Db,
+    cursor: AnonymousCursor,
+    current: scoped[view] fn(Caller) -> bool,
+) -> Result[Option[AnonymousCursor], Error] waits {
     let mut next_key = failure_result_from_rep(types.copied(cursor.key))?
     for _ in 0u64 .. 8u64 {
         let caller = {
             let mut rows = failure_result_from_rep(pages.open_page_range(
-                pages.holder_heads(db.holders)[0].roots.streams, Some(clone(next_key)), true, false,
-                Some(clone(b"\x02"))))?
-            let Some((take key, _)) = failure_result_from_rep(catalog.next_page_range(
-                mut rows))? else {
+                pages.holder_heads(db.holders)[0].roots.streams,
+                Some(clone(next_key)),
+                true,
+                false,
+                Some(clone(b"\x02")),
+            ))?
+            let Some(
+                (take key, _),
+            ) = failure_result_from_rep(catalog.next_page_range(mut rows))? else {
                 return Ok(None)
             }
             if list.len(key) < 2u64 {
@@ -192,8 +256,10 @@ pub fn reclaim_startup_streams(mut db: Db, cursor: AnonymousCursor, current: sco
                 return Error(failure_from_rep(pages.malformed(0)))
             }
             next_key = take after
-            Caller(issuer: 1u8,
-                subject: failure_result_from_rep(types.copied(list.slice(key, 2u64, end)))?)
+            Caller(
+                issuer: 1u8,
+                subject: failure_result_from_rep(types.copied(list.slice(key, 2u64, end)))?,
+            )
         }
         if !current(caller) {
             let _ = reclaim_streams(mut db, caller)?
@@ -203,8 +269,10 @@ pub fn reclaim_startup_streams(mut db: Db, cursor: AnonymousCursor, current: sco
     Ok(Some(AnonymousCursor(key: take next_key)))
 }
 
-pub fn sweep_streams(mut db: Db, protected: scoped[view] fn(StreamKey) -> bool) -> Result[(),
-    Error] waits {
+pub fn sweep_streams(
+    mut db: Db,
+    protected: scoped[view] fn(StreamKey) -> bool,
+) -> Result[(), Error] waits {
     collect_released_streams(mut db)
     let at = keyed_time(db)
     if at < db.stream_sweep_due {
@@ -224,7 +292,12 @@ pub fn sweep_streams(mut db: Db, protected: scoped[view] fn(StreamKey) -> bool) 
     // The earliest time at which a row this run examined and kept could be deleted.
     let mut earliest = NEVER_DUE
     let mut rows = failure_result_from_rep(pages.open_page_range(
-        pages.holder_heads(db.holders)[0].roots.streams, start, inclusive, false, None))?
+        pages.holder_heads(db.holders)[0].roots.streams,
+        start,
+        inclusive,
+        false,
+        None,
+    ))?
     let mut after: Option[txn.StreamSweepCursor] = None
     let mut edits: List[txn.StreamSweepEdit] = list.new()
     let mut deletes: List[Bytes] = list.new()
@@ -243,16 +316,20 @@ pub fn sweep_streams(mut db: Db, protected: scoped[view] fn(StreamKey) -> bool) 
         if caller_end > list.len(key) {
             return Error(failure_from_rep(pages.malformed(0)))
         }
-        let caller_prefix = failure_result_from_rep(types.copied(list.slice(key, 0u64,
-            caller_end)))?
+        let caller_prefix = failure_result_from_rep(types
+            .copied(list.slice(key, 0u64, caller_end)))?
         after = Some(txn.StreamSweepCursor(key: clone(key), inclusive: false))
         if key[0u64] == 1u8 {
             let Some(take next_caller) = txn.stream_prefix_end(caller_prefix) else {
                 break
             }
             rows = failure_result_from_rep(pages.open_page_range(
-                pages.holder_heads(db.holders)[0].roots.streams, Some(clone(next_caller)), true,
-                false, None))?
+                pages.holder_heads(db.holders)[0].roots.streams,
+                Some(clone(next_caller)),
+                true,
+                false,
+                None,
+            ))?
             after = Some(txn.StreamSweepCursor(key: take next_caller, inclusive: true))
             continue
         }
@@ -266,11 +343,15 @@ pub fn sweep_streams(mut db: Db, protected: scoped[view] fn(StreamKey) -> bool) 
                 if let Some(id) = metadata.floor {
                     txn.raise_expiry(mut control, id.t)
                 }
-                list.push(mut edits,
-                    txn.StreamSweepEdit(caller_prefix: take caller_prefix, metadata: None))
+                list.push(
+                    mut edits,
+                    txn.StreamSweepEdit(caller_prefix: take caller_prefix, metadata: None),
+                )
             } else if metadata.count == 0u64 {
-                earliest = order.min(earliest,
-                    deletable_at(option.unwrap(metadata.floor).t, retention))
+                earliest = order.min(
+                    earliest,
+                    deletable_at(option.unwrap(metadata.floor).t, retention),
+                )
             }
             continue
         }
@@ -289,8 +370,12 @@ pub fn sweep_streams(mut db: Db, protected: scoped[view] fn(StreamKey) -> bool) 
                 break
             }
             rows = failure_result_from_rep(pages.open_page_range(
-                pages.holder_heads(db.holders)[0].roots.streams, Some(clone(next_caller)), true,
-                false, None))?
+                pages.holder_heads(db.holders)[0].roots.streams,
+                Some(clone(next_caller)),
+                true,
+                false,
+                None,
+            ))?
             after = Some(txn.StreamSweepCursor(key: take next_caller, inclusive: true))
             continue
         }
@@ -305,8 +390,10 @@ pub fn sweep_streams(mut db: Db, protected: scoped[view] fn(StreamKey) -> bool) 
             caller_streams(pages.holder_heads(db.holders)[0].roots.streams, caller_prefix)?
         }
         metadata.count -= 1u64
-        list.push(mut edits,
-            txn.StreamSweepEdit(caller_prefix: take caller_prefix, metadata: Some(metadata)))
+        list.push(
+            mut edits,
+            txn.StreamSweepEdit(caller_prefix: take caller_prefix, metadata: Some(metadata)),
+        )
     }
     let _ = take rows
     if list.len(edits) == 0u64 {
@@ -322,23 +409,42 @@ pub fn sweep_streams(mut db: Db, protected: scoped[view] fn(StreamKey) -> bool) 
     db.stream_sweep_earliest = 0u64
     db.stream_sweep_due = 0u64
     let no_reply: Option[fn(Error) -> bool] = None
-    let settled = store_body_at(mut db, 0u64, at, None, no_reply, scoped fn(mut tx: Tx) -> Result[
-        (), Error] {
-        for key in deletes {
-            failure_result_from_rep(txn.stream_edit(mut tx.inner,
-                failure_result_from_rep(types.copied(key))?, None, 0u64))?
-        }
-        for edit in edits {
-            let key = failure_result_from_rep(types.copied(edit.caller_prefix))?
-            match edit.metadata {
-                Some(metadata) => failure_result_from_rep(
-                    txn.write_caller_streams(mut tx.inner, take key, metadata))?,
-                None => failure_result_from_rep(txn.stream_edit(mut tx.inner, take key, None,
-                    0u64))?,
+    let settled = store_body_at(
+        mut db,
+        0u64,
+        at,
+        None,
+        no_reply,
+        scoped fn(mut tx: Tx) -> Result[(), Error] {
+            for key in deletes {
+                failure_result_from_rep(txn.stream_edit(
+                    mut tx.inner,
+                    failure_result_from_rep(types.copied(key))?,
+                    None,
+                    0u64,
+                ))?
             }
-        }
-        failure_result_from_rep(txn.write_stream_control(mut tx.inner, control))
-    })?
+            for edit in edits {
+                let key = failure_result_from_rep(types.copied(edit.caller_prefix))?
+                match edit.metadata {
+                    Some(
+                        metadata,
+                    ) => failure_result_from_rep(txn.write_caller_streams(
+                        mut tx.inner,
+                        take key,
+                        metadata,
+                    ))?,
+                    None => failure_result_from_rep(txn.stream_edit(
+                        mut tx.inner,
+                        take key,
+                        None,
+                        0u64,
+                    ))?,
+                }
+            }
+            failure_result_from_rep(txn.write_stream_control(mut tx.inner, control))
+        },
+    )?
     match take settled {
         Committed(_) => {
             db.call_streams.stream_sweep_after = take after;
@@ -395,14 +501,17 @@ fn stream_admit_held(db: Db, key: Bytes) -> bool {
 // The completion and the open each hold one lease. When the completion
 // drops, the open can reclaim its quota before the next admission or sweep.
 fn forget_released_stream(mut db: Db, key: Bytes) {
-    let dropped = map.update(mut db.call_streams.admits, key, scoped fn(
-        mut active: txn.OpenAdmit) -> Option[u64] {
-        let held_position = active.p
-        match arc.with_unique(mut active.lease, fn(mut unit: ()) {}) {
-            Some(()) => Some(held_position),
-            None => None,
-        }
-    })
+    let dropped = map.update(
+        mut db.call_streams.admits,
+        key,
+        scoped fn(mut active: txn.OpenAdmit) -> Option[u64] {
+            let held_position = active.p
+            match arc.with_unique(mut active.lease, fn(mut unit: ()) {}) {
+                Some(()) => Some(held_position),
+                None => None,
+            }
+        },
+    )
     if let Some(Some(held_position)) = dropped {
         free_stream_reservation(mut db, key, held_position, None)
     }
@@ -449,10 +558,13 @@ fn free_stream_reservation(mut db: Db, key: Bytes, p: u64, id: Option[u64]) {
         if pending_count == 1u64 {
             let _ = map.remove(mut db.call_streams.pending_callers, insert.caller_prefix)
         } else {
-            let _ = map.update(mut db.call_streams.pending_callers, insert.caller_prefix, scoped fn(
-                mut pending: u64) {
-                pending -= 1u64
-            })
+            let _ = map.update(
+                mut db.call_streams.pending_callers,
+                insert.caller_prefix,
+                scoped fn(mut pending: u64) {
+                    pending -= 1u64
+                },
+            )
         }
     }
 }
@@ -489,16 +601,34 @@ pub fn stream_latest(db: Db, stream: StreamKey) -> Result[Option[(u64, RequestDi
     Ok(Some((p, RequestDigest(b: b))))
 }
 
-pub fn admit(mut db: Db, stream: StreamKey, p: u64, d: RequestDigest) -> Result[Admission,
-    Error] waits {
-    admit_while(mut db, stream, p, d, b"", types.FORMAT_VALUE_MAX, fn(_name: StreamKey) -> bool {
-        false
-    })
+pub fn admit(
+    mut db: Db,
+    stream: StreamKey,
+    p: u64,
+    d: RequestDigest,
+) -> Result[Admission, Error] waits {
+    admit_while(
+        mut db,
+        stream,
+        p,
+        d,
+        b"",
+        types.FORMAT_VALUE_MAX,
+        fn(_name: StreamKey) -> bool {
+            false
+        },
+    )
 }
 
-pub fn admit_while(mut db: Db, stream: StreamKey, p: u64, d: RequestDigest, entry: Bytes,
-    reply_max: u64, protected: scoped[view] fn(StreamKey) -> bool) -> Result[Admission,
-    Error] waits {
+pub fn admit_while(
+    mut db: Db,
+    stream: StreamKey,
+    p: u64,
+    d: RequestDigest,
+    entry: Bytes,
+    reply_max: u64,
+    protected: scoped[view] fn(StreamKey) -> bool,
+) -> Result[Admission, Error] waits {
     journal_poll(mut db)?
     healthy(db)?
     let at = keyed_time(db)
@@ -515,8 +645,14 @@ pub fn admit_while(mut db: Db, stream: StreamKey, p: u64, d: RequestDigest, entr
     }
 }
 
-fn admit_existing(mut db: Db, take stream: Bytes, p: u64, d: RequestDigest, latest: u64,
-    same_request: bool) -> Result[Admission, Error] {
+fn admit_existing(
+    mut db: Db,
+    take stream: Bytes,
+    p: u64,
+    d: RequestDigest,
+    latest: u64,
+    same_request: bool,
+) -> Result[Admission, Error] {
     if p < latest {
         return Ok(HistoryUnavailable)
     }
@@ -524,8 +660,9 @@ fn admit_existing(mut db: Db, take stream: Bytes, p: u64, d: RequestDigest, late
         if !same_request {
             return Ok(RequestMismatch)
         }
-        let Some(raw) = pages.get_page_row(pages.holder_heads(db.holders)[0].roots.streams,
-            stream) else {
+        let Some(
+            raw,
+        ) = pages.get_page_row(pages.holder_heads(db.holders)[0].roots.streams, stream) else {
             return Error(failure_from_rep(pages.malformed(0)))
         }
         return Ok(Duplicate(stored_reply(raw)?))
@@ -543,8 +680,13 @@ fn admit_existing(mut db: Db, take stream: Bytes, p: u64, d: RequestDigest, late
     reserve_stream(mut db, take stream, p, d, None)
 }
 
-fn reserve_stream(mut db: Db, take stream: Bytes, p: u64, request: RequestDigest,
-    take edits: Option[txn.StreamChanges]) -> Result[Admission, Error] {
+fn reserve_stream(
+    mut db: Db,
+    take stream: Bytes,
+    p: u64,
+    request: RequestDigest,
+    take edits: Option[txn.StreamChanges],
+) -> Result[Admission, Error] {
     let held_stream = failure_result_from_rep(types.copied(stream))?
     let Some(reservation) = int.checked_add(db.call_streams.next_reservation, 1u64) else {
         return Error(Limit(Transaction))
@@ -562,17 +704,32 @@ fn reserve_stream(mut db: Db, take stream: Bytes, p: u64, request: RequestDigest
         Some(plan) => Some(arc.share(plan)),
         None => None,
     }
-    map.insert(mut db.call_streams.admits, take stream,
-        txn.OpenAdmit(reservation, p, lease: arc.share(lease), insert: take held))
-    Ok(Admitted(Completion(store, open: opened, stream: take held_stream, p, request, reservation,
-        lease: Some(take lease), insert: take insert, entry: list.new(), reply_max: 0,
-        keyed: None)))
+    map.insert(
+        mut db.call_streams.admits,
+        take stream,
+        txn.OpenAdmit(reservation, p, lease: arc.share(lease), insert: take held),
+    )
+    Ok(Admitted(Completion(
+        store,
+        open: opened,
+        stream: take held_stream,
+        p,
+        request,
+        reservation,
+        lease: Some(take lease),
+        insert: take insert,
+        entry: list.new(),
+        reply_max: 0,
+        keyed: None,
+    )))
 }
 
-fn reserve_stream_insert(mut db: Db, take edits: txn.StreamChanges) -> Result[Arc[txn.StreamInsert],
-    Error] {
-    failure_result_from_rep(
-        types.capacity(map.try_reserve(mut db.call_streams.victims, list.len(edits.deletes))))?
+fn reserve_stream_insert(
+    mut db: Db,
+    take edits: txn.StreamChanges,
+) -> Result[Arc[txn.StreamInsert], Error] {
+    failure_result_from_rep(types
+        .capacity(map.try_reserve(mut db.call_streams.victims, list.len(edits.deletes))))?
     let mut victims: List[Bytes] = list.with_capacity(list.len(edits.deletes))
     for victim in edits.deletes {
         list.push(mut victims, failure_result_from_rep(types.copied(victim))?)
@@ -581,17 +738,26 @@ fn reserve_stream_insert(mut db: Db, take edits: txn.StreamChanges) -> Result[Ar
         let caller = failure_result_from_rep(types.copied(edits.caller_prefix))?
         let pending_count = stream_pending_caller(db, caller)
         if pending_count == 0u64 {
-            failure_result_from_rep(
-                types.capacity(map.try_reserve(mut db.call_streams.pending_callers, 1u64)))?
+            failure_result_from_rep(types
+                .capacity(map.try_reserve(mut db.call_streams.pending_callers, 1u64)))?
         }
         Some((take caller, pending_count + 1u64))
     } else {
         None
     }
-    let txn.StreamChanges(caller_prefix: take caller_prefix, control, caller,
-        deletes: take deletes) = take edits
-    let insert = arc.new(txn.StreamInsert(caller_prefix: take caller_prefix, deletes: take deletes,
-        expiry_floor: control.expiry_floor, caller_floor: caller.floor))
+    let txn.StreamChanges(
+        caller_prefix: take caller_prefix,
+        control,
+        caller,
+        deletes: take deletes,
+    ) = take edits
+    let insert = arc
+        .new(txn.StreamInsert(
+        caller_prefix: take caller_prefix,
+        deletes: take deletes,
+        expiry_floor: control.expiry_floor,
+        caller_floor: caller.floor,
+    ))
     if let Some((take prefix, pending_count)) = take quota {
         map.insert(mut db.call_streams.pending_callers, take prefix, pending_count)
         db.call_streams.pending_new += 1u64
@@ -624,8 +790,13 @@ pub opaque type ReplyExpiry: send {
 
 pub type ReplyAssessment = Allowed(ReplyExpiry) | Owed(OwedReply)
 
-fn keep_reply_debt(mut held: Option[OwedReply], entry_key: Bytes, proposed: u64, owed: u64,
-    clears_at: Option[u64]) {
+fn keep_reply_debt(
+    mut held: Option[OwedReply],
+    entry_key: Bytes,
+    proposed: u64,
+    owed: u64,
+    clears_at: Option[u64],
+) {
     if let Some(mut prior) = held {
         if prior.entry == entry_key {
             prior.owed = order.max(prior.owed, owed)
@@ -635,8 +806,12 @@ fn keep_reply_debt(mut held: Option[OwedReply], entry_key: Bytes, proposed: u64,
             }
         }
     } else {
-        held = Some(OwedReply(entry: clone(entry_key), proposed: proposed, owed: owed,
-            clears_at: clears_at))
+        held = Some(OwedReply(
+            entry: clone(entry_key),
+            proposed: proposed,
+            owed: owed,
+            clears_at: clears_at,
+        ))
     }
 }
 
@@ -670,12 +845,16 @@ pub fn assess_replies(db: Db, declarations: Map[Bytes, u64]) -> Result[ReplyAsse
             continue
         }
         let end = int.checked_add(name.id.t, db.call_streams.stream_retention_ms)
-        if txn.stream_at_or_below(name.id.t, txn.age_floor(at,
-            db.call_streams.stream_retention_ms)) {
-            expired.stream_floor = Some(match expired.stream_floor {
-                Some(old) => order.max(old, name.id.t),
-                None => name.id.t,
-            })
+        if txn.stream_at_or_below(
+            name.id.t,
+            txn.age_floor(at, db.call_streams.stream_retention_ms),
+        ) {
+            expired.stream_floor = Some(
+                match expired.stream_floor {
+                    Some(old) => order.max(old, name.id.t),
+                    None => name.id.t,
+                },
+            )
         } else {
             keep_reply_debt(mut debt, entry_key, proposed, owed, end)
         }
@@ -690,8 +869,13 @@ pub fn assess_replies(db: Db, declarations: Map[Bytes, u64]) -> Result[ReplyAsse
                 continue
             }
             let op_end = failure_result_from_rep(txn.claim_op_end(row.key))?
-            let Some(raw_policy) = pages.keyed_lookup(roots.keyed, txn.KEYED_OPS,
-                list.slice(row.key, 0, op_end)) else {
+            let Some(
+                raw_policy,
+            ) = pages.keyed_lookup(
+                roots.keyed,
+                txn.KEYED_OPS,
+                list.slice(row.key, 0, op_end),
+            ) else {
                 return Error(failure_from_rep(pages.malformed(0)))
             }
             let policy = read_keyed_policy(raw_policy)?
@@ -704,12 +888,17 @@ pub fn assess_replies(db: Db, declarations: Map[Bytes, u64]) -> Result[ReplyAsse
             if txn.claim_expired(state.expiry, at) {
                 expired.at = order.max(expired.at, state.expiry)
             } else {
-                keep_reply_debt(mut debt, policy.entry, proposed, state.reply_max,
+                keep_reply_debt(
+                    mut debt,
+                    policy.entry,
+                    proposed,
+                    state.reply_max,
                     if state.expiry == txn.CLAIM_NEVER {
-                    None
-                } else {
-                    Some(state.expiry)
-                })
+                        None
+                    } else {
+                        Some(state.expiry)
+                    },
+                )
             }
         }
     }
@@ -719,8 +908,10 @@ pub fn assess_replies(db: Db, declarations: Map[Bytes, u64]) -> Result[ReplyAsse
     }
 }
 
-pub fn assess_export_replies(source: Preparation, declarations: Map[Bytes, u64]) -> Result[
-    ReplyAssessment, Error] {
+pub fn assess_export_replies(
+    source: Preparation,
+    declarations: Map[Bytes, u64],
+) -> Result[ReplyAssessment, Error] {
     assess_replies(source.db, declarations)
 }
 
@@ -744,8 +935,13 @@ pub fn stage_reply_expiry(mut staged: StagedMigration, expired: ReplyExpiry) -> 
     let charge = txn.entry(b"", raw)
     let first = failure_result_from_rep(catalog.stamp_after(staged.plan.schema.next_node))?
     let mut next_stamp = first
-    failure_result_from_rep(
-        pages.put_page_row(mut staged.plan.schema.roots.streams, b"", raw, first, mut next_stamp))?
+    failure_result_from_rep(pages.put_page_row(
+        mut staged.plan.schema.roots.streams,
+        b"",
+        raw,
+        first,
+        mut next_stamp,
+    ))?
     failure_result_from_rep(pages.canonical_tree(mut staged.plan.schema.roots.streams))?
     staged.plan.schema.next_node = next_stamp - 1
     if !staged.plan.schema.retained {

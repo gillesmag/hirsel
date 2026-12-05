@@ -54,11 +54,13 @@ fn parity_client(take a: Attempt) -> u64 waits {
             Error(_) => 0
         }
         let same = list.len(b) == 5 && b[0] == 0x68 && b[4] == 0x6f
-        made + got + if same {
-            100000u64
-        } else {
-            0u64
-        }
+        made
+            + got
+            + if same {
+                100000u64
+            } else {
+                0u64
+            }
     }
     match run {
         Ok(v) => v,
@@ -198,15 +200,24 @@ fn dial_client(take d: Dial) -> u64 waits {
                 let (take listener, at) = take pair
                 let mut l = take listener
                 let rest: u64 = match host.connect(n, at, Never) {
-                    Ok(take dialed) => match net.accept_from(mut l, result.unwrap(net.local_addr(
-                        dialed)), Never) {
+                    Ok(
+                        take dialed,
+                    ) => match net.accept_from(
+                        mut l,
+                        result.unwrap(net.local_addr(dialed)),
+                        Never,
+                    ) {
                         Ok(take far) => {
                             let (dr, dw) = net.split(take dialed)
                             let (ar, aw) = net.split(take far)
                             let mut w = take dw
                             let mut r = take ar
-                            let sent: u64 = match host.send_pair(mut w, string.as_bytes("hello"),
-                                string.as_bytes(""), Never) {
+                            let sent: u64 = match host.send_pair(
+                                mut w,
+                                string.as_bytes("hello"),
+                                string.as_bytes(""),
+                                Never,
+                            ) {
                                 Ok(k) => if k > 0 {
                                     1000u64
                                 } else {
@@ -228,11 +239,14 @@ fn dial_client(take d: Dial) -> u64 waits {
                             let _ = take w
                             let _ = take r
                             let _ = take aw
-                            110 + sent + got + if same {
-                                100000u64
-                            } else {
-                                0u64
-                            }
+                            110
+                                + sent
+                                + got
+                                + if same {
+                                    100000u64
+                                } else {
+                                    0u64
+                                }
                         },
                         Error(_) => {
                             let _ = take dialed
@@ -414,8 +428,12 @@ fn recovered_file(d: Dir, name: String, absent: String) -> Result[bool, IoError]
 
 fn rename_survival(tasks: Tasks, c: Clock, barrier: bool, seed: u64, any_cut: bool) -> bool waits {
     let (dir, s) = provide.dir(bytes 4096)
-    let first = task.spawn(tasks, bytes 65536, SimMount(fs: sim.fs.new(), port: take s, clock: c),
-        serve_sim)
+    let first = task.spawn(
+        tasks,
+        bytes 65536,
+        SimMount(fs: sim.fs.new(), port: take s, clock: c),
+        serve_sim,
+    )
     result.unwrap(write_rename(dir, barrier))
     let mut fs = result.unwrap(task.join(take first))
     // SplitMix64(seed 1)'s first word is 0x910a2dec89025cc1. Multiplying by
@@ -423,12 +441,20 @@ fn rename_survival(tasks: Tasks, c: Clock, barrier: bool, seed: u64, any_cut: bo
     let mut plan = sim.world.plan(seed)
     sim.fs.crash(mut fs, mut plan)
     let (recovered, sr) = provide.dir(bytes 4096)
-    let second = task.spawn(tasks, bytes 65536, SimMount(fs: take fs, port: take sr, clock: c),
-        serve_sim)
-    let after_rename = barrier || (any_cut && match host.stat(recovered, "snap") {
-        Ok(_) => true,
-        Error(_) => false,
-    })
+    let second = task.spawn(
+        tasks,
+        bytes 65536,
+        SimMount(fs: take fs, port: take sr, clock: c),
+        serve_sim,
+    )
+    let after_rename = barrier
+        || (
+            any_cut
+                && match host.stat(recovered, "snap") {
+                    Ok(_) => true,
+                    Error(_) => false,
+                }
+        )
     let recovered_bytes = if after_rename {
         recovered_file(recovered, "snap", "temp")
     } else {
@@ -454,8 +480,9 @@ fn sim_rename_durability_case(tasks: Tasks, seed: u64, any_cut: bool) -> bool wa
     let driver = task.spawn(tasks, bytes 65536, take w, drive_sim_clock)
     host.sleep_until(c, 123)
     result.unwrap(task.join(take driver))
-    host.mono_ns(c) == 123 && rename_survival(tasks, c, false, seed, any_cut) && rename_survival(
-        tasks, c, true, seed, any_cut)
+    host.mono_ns(c) == 123
+        && rename_survival(tasks, c, false, seed, any_cut)
+        && rename_survival(tasks, c, true, seed, any_cut)
 }
 
 fn drive_sim_clock(take w: sim.world.World) waits {
@@ -480,7 +507,7 @@ fn sim_script_monotone_pick_seeded(seed: u64) -> bool {
     list.push(mut streams, take words)
     let s = sim.world.Script(tail_seed: 0, streams: take streams)
     let mut plan = sim.world.plan_from(s, 0)
-    let expected: Inline[u64, 4] =[0, 0, 1, 2]
+    let expected: Inline[u64, 4] = [0, 0, 1, 2]
     for index in expected {
         if sim.world.pick(mut plan, 3) != index {
             return false
@@ -491,8 +518,10 @@ fn sim_script_monotone_pick_seeded(seed: u64) -> bool {
     list.push(mut stream, word)
     let mut draws: List[List[u64]] = list.new()
     list.push(mut draws, take stream)
-    let mut generated = sim.world.plan_from(sim.world.Script(tail_seed: seed, streams: take draws),
-        0)
+    let mut generated = sim.world.plan_from(
+        sim.world.Script(tail_seed: seed, streams: take draws),
+        0,
+    )
     sim.world.pick(mut generated, 8) == (word >> 61)
 }
 
@@ -511,13 +540,25 @@ fn serve_script(take server: ScriptServer) -> (u64, u64, u64) waits {
     (host.mono_ns(time), prefix, tail)
 }
 
-fn script_servers(tasks: Tasks, s: sim.world.Script, a: u64, b: u64) -> ((u64, u64, u64), (u64, u64,
-    u64)) waits {
+fn script_servers(
+    tasks: Tasks,
+    s: sim.world.Script,
+    a: u64,
+    b: u64,
+) -> ((u64, u64, u64), (u64, u64, u64)) waits {
     let (world, time) = sim.world.new(0, 0, 0)
-    let first = task.spawn(tasks, bytes 65536, ScriptServer(plan: sim.world.plan_from(s, 0),
-        clock: time, start: a), serve_script)
-    let second = task.spawn(tasks, bytes 65536, ScriptServer(plan: sim.world.plan_from(s, 1),
-        clock: time, start: b), serve_script)
+    let first = task.spawn(
+        tasks,
+        bytes 65536,
+        ScriptServer(plan: sim.world.plan_from(s, 0), clock: time, start: a),
+        serve_script,
+    )
+    let second = task.spawn(
+        tasks,
+        bytes 65536,
+        ScriptServer(plan: sim.world.plan_from(s, 1), clock: time, start: b),
+        serve_script,
+    )
     let driver = task.spawn(tasks, bytes 65536, take world, drive_sim_clock)
     let first_draws = result.unwrap(task.join(take first))
     let second_draws = result.unwrap(task.join(take second))
@@ -537,8 +578,8 @@ fn sim_script_provider_isolation(tasks: Tasks) -> bool waits {
     list.push(mut streams, take first)
     list.push(mut streams, take second)
     let s = sim.world.Script(tail_seed: 0, streams: take streams)
-    script_servers(tasks, s, 1, 2) == ((1, 1, 7), (2, 4, 5)) && script_servers(tasks, s, 2, 1) == ((
-        2, 1, 7), (1, 4, 5))
+    script_servers(tasks, s, 1, 2) == ((1, 1, 7), (2, 4, 5))
+        && script_servers(tasks, s, 2, 1) == ((2, 1, 7), (1, 4, 5))
 }
 
 fn sim_script_provider_isolation_seeded(tasks: Tasks, seed: u64) -> bool waits {
@@ -554,8 +595,11 @@ fn sim_script_provider_isolation_seeded(tasks: Tasks, seed: u64) -> bool waits {
     let s = sim.world.Script(tail_seed: seed, streams: take streams)
     let ((t0, p0, tail0), (t1, p1, tail1)) = script_servers(tasks, s, 1, 2)
     let reversed = script_servers(tasks, s, 2, 1)
-    t0 == 1 && t1 == 2 && p0 == (a >> 61) && p1 == (b >> 61) && reversed == ((2, p0, tail0), (1, p1,
-        tail1))
+    t0 == 1
+        && t1 == 2
+        && p0 == (a >> 61)
+        && p1 == (b >> 61)
+        && reversed == ((2, p0, tail0), (1, p1, tail1))
 }
 
 type SimLink: send {
@@ -623,8 +667,12 @@ fn sim_read_withdrawal(tasks: Tasks, cancel: bool, seed: u64) -> bool waits {
     let (world, c) = sim.world.new(seed, 0, 0)
     let (network, port) = provide.net(bytes 4096)
     let driver = task.spawn(tasks, bytes 65536, take world, drive_sim_clock)
-    let server = task.spawn(tasks, bytes 65536, SimLink(clock: c, port: take port, seed, tasks,
-        network), serve_sim_link)
+    let server = task.spawn(
+        tasks,
+        bytes 65536,
+        SimLink(clock: c, port: take port, seed, tasks, network),
+        serve_sim_link,
+    )
     let (listener, address) = result.unwrap(host.listen(network, net.localhost(0), 1))
     let mut l = take listener
     let client = result.unwrap(host.connect(network, address, Never))
@@ -638,15 +686,19 @@ fn sim_read_withdrawal(tasks: Tasks, cancel: bool, seed: u64) -> bool waits {
     let (reader, unused_writer) = net.split(take accepted)
     let _ = take client_read
     let _ = take unused_writer
-    let mut read = task.spawn(tasks, bytes 65536, LateRead(input: take reader, c: c,
-        cancel: cancel), timed_read)
+    let mut read = task.spawn(
+        tasks,
+        bytes 65536,
+        LateRead(input: take reader, c: c, cancel: cancel),
+        timed_read,
+    )
     host.sleep_until(c, 1)
     if cancel {
         task.cancel(mut read)
     }
     let mut w = take writer
-    let sent = result.unwrap(host.send_pair(mut w, string.as_bytes("x"), string.as_bytes(""),
-        Never))
+    let sent = result
+        .unwrap(host.send_pair(mut w, string.as_bytes("x"), string.as_bytes(""), Never))
     let (withdrawn, returned) = result.unwrap(task.join(take read))
     let _ = take w
     let mut r = take returned
@@ -657,8 +709,16 @@ fn sim_read_withdrawal(tasks: Tasks, cancel: bool, seed: u64) -> bool waits {
     let _ = take l
     result.unwrap(task.join(take server))
     result.unwrap(task.join(take driver))
-    peer_is_local && peer.port != 0 && address.port != 0 && withdrawn && sent == 1 && received ==
-        1 && eof == 0 && host.mono_ns(c) == 11 && list.len(data) == 1 && data[0] == b'x'
+    peer_is_local
+        && peer.port != 0
+        && address.port != 0
+        && withdrawn
+        && sent == 1
+        && received == 1
+        && eof == 0
+        && host.mono_ns(c) == 11
+        && list.len(data) == 1
+        && data[0] == b'x'
 }
 
 type WaitForStop: send {
@@ -708,9 +768,13 @@ fn sim_captured_stop_seeded(tasks: Tasks, seed: u64) -> bool waits {
     let a = result.unwrap(task.join(take out_task))
     let b = result.unwrap(task.join(take err_task))
     result.unwrap(task.join(take driver))
-    terminals && before == 21 + offset && stopped == 42 + offset && list.len(a) == 8 && list.len(
-        b) == 5 && list.starts_with(a, string.as_bytes("alpha\nβ")) && list.starts_with(b,
-        string.as_bytes("error"))
+    terminals
+        && before == 21 + offset
+        && stopped == 42 + offset
+        && list.len(a) == 8
+        && list.len(b) == 5
+        && list.starts_with(a, string.as_bytes("alpha\nβ"))
+        && list.starts_with(b, string.as_bytes("error"))
 }
 
 type UnixAttempt: send {
@@ -725,8 +789,10 @@ fn unix_client(take input: UnixAttempt) -> u64 waits {
         let mut tx = result.unwrap(host.open_datagram(n))
         result.unwrap(host.send_to(mut tx, "parity", "packet", string.as_bytes("abc"), Never))
         let mut buf: Bytes = list.with_capacity(2)
-        let Received(len: len, truncated: truncated) = result.unwrap(host.recv_datagram(mut rx,
-            mut buf, Never))
+        let Received(
+            len: len,
+            truncated: truncated,
+        ) = result.unwrap(host.recv_datagram(mut rx, mut buf, Never))
         if len == 3 && truncated && list.len(buf) == 2 && buf[0] == b'a' && buf[1] == b'b' {
             1u64
         } else {
@@ -777,8 +843,8 @@ fn unix_loopback(take input: Served[NetOp]) -> u64 waits {
                         let mut endpoint: Bytes = list.with_capacity(path)
                         provide.payload(c, 0, mut label)
                         provide.payload(c, 1, mut endpoint)
-                        let reply: NetReply = if label == string.as_bytes("parity") && endpoint ==
-                            string.as_bytes("packet") {
+                        let reply: NetReply = if label == string.as_bytes("parity")
+                            && endpoint == string.as_bytes("packet") {
                             Datagram(id)
                         } else {
                             Failed(Denied)
@@ -792,8 +858,8 @@ fn unix_loopback(take input: Served[NetOp]) -> u64 waits {
                         provide.payload(c, 1, mut label)
                         provide.payload(c, 2, mut endpoint)
                         provide.payload(c, 3, mut packet)
-                        let reply: NetReply = if label == string.as_bytes("parity") && endpoint ==
-                            string.as_bytes("packet") {
+                        let reply: NetReply = if label == string.as_bytes("parity")
+                            && endpoint == string.as_bytes("packet") {
                             Done
                         } else {
                             Failed(Denied)
@@ -826,8 +892,14 @@ fn unix_loopback(take input: Served[NetOp]) -> u64 waits {
     packets
 }
 
-fn unix_parity_attempt(n: Net, v: Net, dir: Dir, tasks: Tasks, b: u64, steps: u64) -> (bool,
-    u64) waits {
+fn unix_parity_attempt(
+    n: Net,
+    v: Net,
+    dir: Dir,
+    tasks: Tasks,
+    b: u64,
+    steps: u64,
+) -> (bool, u64) waits {
     let native = unix_attempt(tasks, n, b, steps)
     match host.stat(dir, "packet") {
         Ok(_) => result.unwrap(host.remove(dir, "packet")),
@@ -925,19 +997,24 @@ fn unix_reply_validation(tasks: Tasks) -> bool waits {
     let mut valid = true
     while mode < 5 {
         let (n, port) = provide.net(bytes 4096)
-        let server = task.spawn(tasks, bytes 4096, UnixReplyCase(port: take port, mode: mode),
-            unix_reply_server)
+        let server = task.spawn(
+            tasks,
+            bytes 4096,
+            UnixReplyCase(port: take port, mode: mode),
+            unix_reply_server,
+        )
         let caller = if mode == 4 {
-            let only = result.unwrap(net.narrow(n, one_rule(Unix(dir: UnixListen, root: "root",
-                path: "sock"))))
+            let only = result
+                .unwrap(net.narrow(n, one_rule(Unix(dir: UnixListen, root: "root", path: "sock"))))
             let denied = match host.listen_unix(only, "root", "other", 1) {
                 Error(Denied) => true,
                 _ => false
             }
-            denied && match host.listen_unix(only, "root", "sock", 1) {
-                Error(BoundNotListening(22)) => true,
-                _ => false
-            }
+            denied
+                && match host.listen_unix(only, "root", "sock", 1) {
+                    Error(BoundNotListening(22)) => true,
+                    _ => false
+                }
         } else {
             let mut d = result.unwrap(host.bind_datagram(n, "root", "sock"))
             let mut buf: Bytes = list.with_capacity(2)
@@ -977,8 +1054,14 @@ type ExecAttempt: send {
 }
 
 fn exec_launch(stdin: Stdio, stdout: Stdio, stderr: Stdio) -> Launch {
-    Launch(program: "parity", args: list.new(), env: list.new(), dir: "work", path: "", io: Streams(
-        stdin: stdin, stdout: stdout, stderr: stderr))
+    Launch(
+        program: "parity",
+        args: list.new(),
+        env: list.new(),
+        dir: "work",
+        path: "",
+        io: Streams(stdin: stdin, stdout: stdout, stderr: stderr),
+    )
 }
 
 fn exec_client(take request: ExecAttempt) -> u64 waits {
@@ -1023,8 +1106,11 @@ fn exec_attempt(tasks: Tasks, grant: Exec, bytes n: u64, steps: u64) -> (u64, u6
     }
 }
 
-fn exec_answer(mut s: Served[ExecOp], take c: Call[ExecOp], reply: ExecReply) -> Result[(),
-    Withdrawn] {
+fn exec_answer(
+    mut s: Served[ExecOp],
+    take c: Call[ExecOp],
+    reply: ExecReply,
+) -> Result[(), Withdrawn] {
     provide.reply(mut s, take c, provide.exec_reply(reply))
 }
 
@@ -1037,8 +1123,14 @@ fn exec_parity_server(take s: Served[ExecOp]) -> u64 waits {
             None => return releases,
             Some(take call) => {
                 let response: ExecReply = match provide.exec_op(call) {
-                    Spawn(io: Streams(stdin: Piped, stdout: Piped, stderr: Piped), program: _,
-                        args: _, env: _, dir: _, path: _) => {
+                    Spawn(
+                        io: Streams(stdin: Piped, stdout: Piped, stderr: Piped),
+                        program: _,
+                        args: _,
+                        env: _,
+                        dir: _,
+                        path: _,
+                    ) => {
                         let first = next
                         next += 4
                         Started(proc: first, stdin: first + 1, stdout: first + 2, stderr: first + 3)
@@ -1096,8 +1188,11 @@ fn exec_started_short(tasks: Tasks) -> bool waits {
         Error(Failed(causes)) => {
             for c in causes {
                 match c.kind {
-                    Capacity(k) => return caller == (4u64, 0u64, 0u64) && k.requested == 128 &&
-                        k.available == 127,
+                    Capacity(
+                        k,
+                    ) => return caller == (4u64, 0u64, 0u64)
+                        && k.requested == 128
+                        && k.available == 127,
                     _ => ()
                 }
             }
@@ -1138,8 +1233,8 @@ fn exec_bad_server(take test: ExecReplyTest) -> bool waits {
         result.unwrap(exec_answer(mut port, take first, reply))
         return false
     }
-    result.unwrap(exec_answer(mut port, take first, Started(proc: 1, stdin: 2, stdout: 3,
-        stderr: 4)))
+    result
+        .unwrap(exec_answer(mut port, take first, Started(proc: 1, stdin: 2, stdout: 3, stderr: 4)))
     let mut call = option.unwrap(provide.next(mut port))
     if op == 3 {
         let payload = string.as_bytes("a")
@@ -1176,11 +1271,13 @@ fn exec_bad_caller(e: Exec, op: u64, io_error: bool) -> bool waits {
         let mut b: Bytes = list.with_capacity(2)
         list.push(mut b, 0x7au8)
         let received = host.recv_bounded(mut pipe, mut b, 1, Never)
-        return list.len(b) == 1 && b[0] == 0x7a && match received {
-            Error(Reset) => !io_error,
-            Error(Other(42)) => io_error,
-            _ => false
-        }
+        return list.len(b) == 1
+            && b[0] == 0x7a
+            && match received {
+                Error(Reset) => !io_error,
+                Error(Other(42)) => io_error,
+                _ => false
+            }
     }
     let mut pipe = option.unwrap(take input)
     match host.send_pair(mut pipe, string.as_bytes("a"), string.as_bytes("b"), Never) {
@@ -1191,8 +1288,12 @@ fn exec_bad_caller(e: Exec, op: u64, io_error: bool) -> bool waits {
 
 fn exec_reject_reply(tasks: Tasks, op: u64, reply: ExecReply, io_error: bool) -> bool waits {
     let (e, port) = provide.exec(bytes 256)
-    let server = task.spawn(tasks, bytes 4096, ExecReplyTest(port: take port, op: op, reply: reply),
-        exec_bad_server)
+    let server = task.spawn(
+        tasks,
+        bytes 4096,
+        ExecReplyTest(port: take port, op: op, reply: reply),
+        exec_bad_server,
+    )
     let unchanged = exec_bad_caller(e, op, io_error)
     let rejected = match task.join(take server) {
         Ok(ok) => io_error && ok,
@@ -1235,11 +1336,12 @@ fn exec_reply_matrix(tasks: Tasks) -> bool waits {
         }
         op += 1
     }
-    exec_reject_reply(tasks, 0, Started(proc: 1, stdin: 2, stdout: 2, stderr: 4), false) &&
-        exec_reject_reply(tasks, 0, Started(proc: 0, stdin: 2, stdout: 3, stderr: 4), false) &&
-        exec_reject_reply(tasks, 0, Started(proc: 1, stdin: 2, stdout: 3, stderr: 0), false) &&
-        exec_reject_reply(tasks, 3, Count(0), false) && exec_reject_reply(tasks, 4, Count(3),
-        false) && exec_reject_reply(tasks, 3, IoFailed(Other(42)), true)
+    exec_reject_reply(tasks, 0, Started(proc: 1, stdin: 2, stdout: 2, stderr: 4), false)
+        && exec_reject_reply(tasks, 0, Started(proc: 0, stdin: 2, stdout: 3, stderr: 4), false)
+        && exec_reject_reply(tasks, 0, Started(proc: 1, stdin: 2, stdout: 3, stderr: 0), false)
+        && exec_reject_reply(tasks, 3, Count(0), false)
+        && exec_reject_reply(tasks, 4, Count(3), false)
+        && exec_reject_reply(tasks, 3, IoFailed(Other(42)), true)
 }
 
 fn exec_start_client(take e: Exec) -> bool waits {
@@ -1258,16 +1360,23 @@ fn exec_spawn_withdrawal(tasks: Tasks) -> bool waits {
     let mut first = task.spawn(tasks, bytes 32, e, exec_start_client)
     let withdrawn_call = option.unwrap(provide.next(mut port))
     task.cancel(mut first)
-    let withdrawal = match exec_answer(mut port, take withdrawn_call, Started(proc: 1, stdin: 2,
-        stdout: 3, stderr: 4)) {
+    let withdrawal = match exec_answer(
+        mut port,
+        take withdrawn_call,
+        Started(proc: 1, stdin: 2, stdout: 3, stderr: 4),
+    ) {
         Error(Withdrawn()) => true,
         _ => false
     }
     let aborted = result.unwrap(task.join(take first))
     let second = task.spawn(tasks, bytes 32, e, exec_cached_client)
     let spawn_call = option.unwrap(provide.next(mut port))
-    result.unwrap(exec_answer(mut port, take spawn_call, Started(proc: 1, stdin: 2, stdout: 3,
-        stderr: 4)))
+    result
+        .unwrap(exec_answer(
+        mut port,
+        take spawn_call,
+        Started(proc: 1, stdin: 2, stdout: 3, stderr: 4),
+    ))
     let wait_call = option.unwrap(provide.next(mut port))
     result.unwrap(exec_answer(mut port, take wait_call, Ended(Signalled(15))))
     let signal_call = option.unwrap(provide.next(mut port))
@@ -1300,8 +1409,12 @@ fn exec_spawn_withdrawal(tasks: Tasks) -> bool waits {
 }
 
 fn exec_cached_client(take e: Exec) -> bool waits {
-    let Spawned(take process, take _input, take _output, take _errors) = result.unwrap(exec.spawn(e,
-        exec_launch(Piped, Piped, Piped)))
+    let Spawned(
+        take process,
+        take _input,
+        take _output,
+        take _errors,
+    ) = result.unwrap(exec.spawn(e, exec_launch(Piped, Piped, Piped)))
     let mut child = take process
     let first = match exec.wait(mut child, Never) {
         Ok(Signalled(15)) => true,
@@ -1367,21 +1480,28 @@ type ExecDeadline: send {
 
 fn exec_deadline_client(take input: ExecDeadline) -> bool waits {
     let ExecDeadline(grant: e, time) = take input
-    let Spawned(take process, _, take read_half, _) = result.unwrap(exec.spawn(e, exec_launch(
-        Discard, Piped, Discard)))
+    let Spawned(
+        take process,
+        _,
+        take read_half,
+        _,
+    ) = result.unwrap(exec.spawn(e, exec_launch(Discard, Piped, Discard)))
     let mut proc = take process
     let mut output = option.unwrap(take read_half)
     let mut buf: Bytes = list.with_capacity(4)
     list.push(mut buf, b'z')
     let read_result = host.recv_bounded(mut output, mut buf, 1, At(time, 1))
     let timed_wait = exec.wait(mut proc, At(time, 2))
-    list.len(buf) == 1 && buf[0] == b'z' && match read_result {
-        Error(TimedOut) => true,
-        _ => false
-    } && match timed_wait {
-        Error(TimedOut) => true,
-        _ => false
-    }
+    list.len(buf) == 1
+        && buf[0] == b'z'
+        && match read_result {
+            Error(TimedOut) => true,
+            _ => false
+        }
+        && match timed_wait {
+            Error(TimedOut) => true,
+            _ => false
+        }
 }
 
 // The server takes and stages a live read. After advancing the virtual clock,
@@ -1392,11 +1512,15 @@ fn exec_deadline_withdrawal(tasks: Tasks) -> bool waits {
     let (time, clock_hand) = provide.clock(0, 0)
     let mut hand = take clock_hand
     let mut port = take s
-    let caller = task.spawn(tasks, bytes 64, ExecDeadline(grant: e, time: time),
-        exec_deadline_client)
+    let caller = task.spawn(
+        tasks,
+        bytes 64,
+        ExecDeadline(grant: e, time: time),
+        exec_deadline_client,
+    )
     let call = option.unwrap(provide.next(mut port))
-    result.unwrap(exec_answer(mut port, take call, Started(proc: 1, stdin: 0, stdout: 2,
-        stderr: 0)))
+    result
+        .unwrap(exec_answer(mut port, take call, Started(proc: 1, stdin: 0, stdout: 2, stderr: 0)))
     let mut read = option.unwrap(provide.next(mut port))
     let offer = match provide.exec_op(read) {
         Recv(pipe: 2, room: 3, max: 1) => true,
@@ -1432,14 +1556,23 @@ type EscalationAttempt: send {
 
 fn escalation_client(take input: EscalationAttempt) -> bool waits {
     let EscalationAttempt(grant: e, time, scenario) = take input
-    let Spawned(take child, _, _, _) = result.unwrap(exec.spawn(e, exec_launch(Discard, Discard,
-        Discard)))
+    let Spawned(
+        take child,
+        _,
+        _,
+        _,
+    ) = result.unwrap(exec.spawn(e, exec_launch(Discard, Discard, Discard)))
     let mut proc = take child
     let outcome = exec.run_until(mut proc, time, 12, 3)
     if let SweepDenied = scenario {
         return match outcome {
-            Ok(exec.RunResult(stage: Terminated, termination: Exited(23), final_sweep: Some(Error(
-                Other(1))))) => host.mono_ns(time) == 15,
+            Ok(
+                exec.RunResult(
+                    stage: Terminated,
+                    termination: Exited(23),
+                    final_sweep: Some(Error(Other(1))),
+                ),
+            ) => host.mono_ns(time) == 15,
             _ => false,
         }
     }
@@ -1447,17 +1580,20 @@ fn escalation_client(take input: EscalationAttempt) -> bool waits {
         Error(Aborted) => true,
         _ => false,
     }
-    aborted && match exec.wait(mut proc, Never) {
-        Ok(Exited(23)) => true,
-        _ => false,
-    }
+    aborted
+        && match exec.wait(mut proc, Never) {
+            Ok(Exited(23)) => true,
+            _ => false,
+        }
 }
 
 fn expect_await(call: Call[ExecOp]) {
-    assert(match provide.exec_op(call) {
-        Await(proc: 1) => true,
-        _ => false,
-    })
+    assert(
+        match provide.exec_op(call) {
+            Await(proc: 1) => true,
+            _ => false,
+        },
+    )
 }
 
 fn escalation_case(tasks: Tasks, scenario: EscalationCase) -> bool waits {
@@ -1465,11 +1601,15 @@ fn escalation_case(tasks: Tasks, scenario: EscalationCase) -> bool waits {
     let (time, h) = provide.clock(0, 0)
     let mut hand = take h
     let mut port = take s
-    let mut client = task.spawn(tasks, bytes 64, EscalationAttempt(grant: e, time, scenario),
-        escalation_client)
+    let mut client = task.spawn(
+        tasks,
+        bytes 64,
+        EscalationAttempt(grant: e, time, scenario),
+        escalation_client,
+    )
     let spawn = option.unwrap(provide.next(mut port))
-    result.unwrap(exec_answer(mut port, take spawn, Started(proc: 1, stdin: 0, stdout: 0,
-        stderr: 0)))
+    result
+        .unwrap(exec_answer(mut port, take spawn, Started(proc: 1, stdin: 0, stdout: 0, stderr: 0)))
     let initial = option.unwrap(provide.next(mut port))
     expect_await(initial)
     let mut cancelled_wait: Option[Call[ExecOp]] = None
@@ -1479,10 +1619,12 @@ fn escalation_case(tasks: Tasks, scenario: EscalationCase) -> bool waits {
     } else {
         clock.advance_to(mut hand, 12)
         let term = option.unwrap(provide.next(mut port))
-        assert(match provide.exec_op(term) {
-            Signal(proc: 1, signal: SigTerm) => true,
-            _ => false,
-        })
+        assert(
+            match provide.exec_op(term) {
+                Signal(proc: 1, signal: SigTerm) => true,
+                _ => false,
+            },
+        )
         result.unwrap(exec_answer(mut port, take term, Done))
         let grace = option.unwrap(provide.next(mut port))
         expect_await(grace)
@@ -1506,18 +1648,22 @@ fn escalation_case(tasks: Tasks, scenario: EscalationCase) -> bool waits {
         }
         if let SweepDenied = scenario {
             let kill = option.unwrap(provide.next(mut port))
-            assert(match provide.exec_op(kill) {
-                Signal(proc: 1, signal: SigKill) => true,
-                _ => false,
-            })
+            assert(
+                match provide.exec_op(kill) {
+                    Signal(proc: 1, signal: SigKill) => true,
+                    _ => false,
+                },
+            )
             result.unwrap(exec_answer(mut port, take kill, Failed(Other(1))))
         }
         if let CancelFinal = scenario {
             let kill = option.unwrap(provide.next(mut port))
-            assert(match provide.exec_op(kill) {
-                Signal(proc: 1, signal: SigKill) => true,
-                _ => false,
-            })
+            assert(
+                match provide.exec_op(kill) {
+                    Signal(proc: 1, signal: SigKill) => true,
+                    _ => false,
+                },
+            )
             result.unwrap(exec_answer(mut port, take kill, Done))
             let last = option.unwrap(provide.next(mut port))
             expect_await(last)
@@ -1534,10 +1680,12 @@ fn escalation_case(tasks: Tasks, scenario: EscalationCase) -> bool waits {
         let next = option.unwrap(provide.next(mut port))
         expect_await(next)
         let cancelled = option.unwrap(take cancelled_wait)
-        assert(match exec_answer(mut port, take cancelled, Ended(Exited(99))) {
-            Error(Withdrawn()) => true,
-            _ => false,
-        })
+        assert(
+            match exec_answer(mut port, take cancelled, Ended(Exited(99))) {
+                Error(Withdrawn()) => true,
+                _ => false,
+            },
+        )
         result.unwrap(exec_answer(mut port, take next, Ended(Exited(23))))
     }
     let release = option.unwrap(provide.next(mut port))
@@ -1550,9 +1698,11 @@ fn escalation_case(tasks: Tasks, scenario: EscalationCase) -> bool waits {
 
 // expect: run exec_escalation_parity(tasks) = true
 fn exec_escalation_parity(tasks: Tasks) -> bool waits {
-    escalation_case(tasks, SweepDenied) && escalation_case(tasks, CancelInitial) && escalation_case(
-        tasks, CancelTerm) && escalation_case(tasks, CancelTimer) && escalation_case(tasks,
-        CancelFinal)
+    escalation_case(tasks, SweepDenied)
+        && escalation_case(tasks, CancelInitial)
+        && escalation_case(tasks, CancelTerm)
+        && escalation_case(tasks, CancelTimer)
+        && escalation_case(tasks, CancelFinal)
 }
 
 fn exec_bytes(text: String) -> Bytes {
@@ -1568,8 +1718,14 @@ fn exec_payload_client(take e: Exec) -> bool waits {
     let mut env: List[(String, Bytes)] = list.with_capacity(2)
     list.push(mut env, ("Z", exec_bytes("last")))
     list.push(mut env, ("A", exec_bytes("first")))
-    let launch = Launch(program: "parity", args: take args, env: take env, dir: "work", path: "sub",
-        io: Streams(stdin: Discard, stdout: Discard, stderr: Piped))
+    let launch = Launch(
+        program: "parity",
+        args: take args,
+        env: take env,
+        dir: "work",
+        path: "sub",
+        io: Streams(stdin: Discard, stdout: Discard, stderr: Piped),
+    )
     match exec.spawn(e, launch) {
         Error(Other(99)) => true,
         _ => false
@@ -1600,8 +1756,14 @@ fn exec_spawn_payloads(tasks: Tasks) -> bool waits {
     let caller = task.spawn(tasks, bytes 512, e, exec_payload_client)
     let call = option.unwrap(provide.next(mut port))
     let fields = match provide.exec_op(call) {
-        Spawn(program: 6, args: 6, env: 27, dir: 4, path: 3, io: Streams(stdin: Discard,
-            stdout: Discard, stderr: Piped)) => true,
+        Spawn(
+            program: 6,
+            args: 6,
+            env: 27,
+            dir: 4,
+            path: 3,
+            io: Streams(stdin: Discard, stdout: Discard, stderr: Piped),
+        ) => true,
         _ => false
     }
     let mut program: Bytes = list.with_capacity(6)
@@ -1623,11 +1785,19 @@ fn exec_spawn_payloads(tasks: Tasks) -> bool waits {
             false
         }
     }
-    fields && failed && empty && program == string.as_bytes("parity") && dir == string.as_bytes(
-        "work") && path == string.as_bytes("sub") && list.len(args) == 6 && exec_wire_field(args, 0,
-        string.as_bytes("ab")) && list.len(env) == 27 && exec_wire_field(env, 0, string.as_bytes(
-        "A")) && exec_wire_field(env, 5, string.as_bytes("first")) && exec_wire_field(env, 14,
-        string.as_bytes("Z")) && exec_wire_field(env, 19, string.as_bytes("last"))
+    fields
+        && failed
+        && empty
+        && program == string.as_bytes("parity")
+        && dir == string.as_bytes("work")
+        && path == string.as_bytes("sub")
+        && list.len(args) == 6
+        && exec_wire_field(args, 0, string.as_bytes("ab"))
+        && list.len(env) == 27
+        && exec_wire_field(env, 0, string.as_bytes("A"))
+        && exec_wire_field(env, 5, string.as_bytes("first"))
+        && exec_wire_field(env, 14, string.as_bytes("Z"))
+        && exec_wire_field(env, 19, string.as_bytes("last"))
 }
 
 fn one_rule(take r: Rule) -> List[Rule] {

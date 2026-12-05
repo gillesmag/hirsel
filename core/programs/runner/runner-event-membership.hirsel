@@ -1,8 +1,15 @@
 // A plain publisher has unit state. Event publishers retain their topic index
 // for the lifetime of the subscription that paid for each membership.
-fn plain_join[G: send, H: shareable + inert + send](mut _mode: (), mut b: Board[G, H],
-    mut joined: List[Joiner], mut owes: Owes, who: u64, sub: u32, generation: u64,
-    take input: SubscriptionInput) waits {
+fn plain_join[G: send, H: shareable + inert + send](
+    mut _mode: (),
+    mut b: Board[G, H],
+    mut joined: List[Joiner],
+    mut owes: Owes,
+    who: u64,
+    sub: u32,
+    generation: u64,
+    take input: SubscriptionInput,
+) waits {
     publish_wire_subscription(mut b, mut joined, mut owes, who, sub, generation, take input)
 }
 
@@ -23,18 +30,40 @@ fn sweep(mut subs: Subscriptions, mut joined: List[Joiner]) {
     sweep_retiring(mut subs, mut joined, mut plain, plain_forget)
 }
 
-fn plain_settle[G: send, H: shareable + inert + send](mut _mode: (), mut b: Board[G, H],
-    mut joined: List[Joiner], mut waiting: List[Replies], take owes: List[Owe], at: u64,
-    reader_age: Option[u64]) {
+fn plain_settle[G: send, H: shareable + inert + send](
+    mut _mode: (),
+    mut b: Board[G, H],
+    mut joined: List[Joiner],
+    mut waiting: List[Replies],
+    take owes: List[Owe],
+    at: u64,
+    reader_age: Option[u64],
+) {
     let mut projected = take owes
     http_project_owes(mut b, mut projected)
-    settle_retiring(mut b.subs, mut joined, mut waiting, take projected, at, (), ordinary_recipient,
-        scoped fn(_all: Subscriptions, _who: u64) {}, reader_age)
+    settle_retiring(
+        mut b.subs,
+        mut joined,
+        mut waiting,
+        take projected,
+        at,
+        (),
+        ordinary_recipient,
+        scoped fn(_all: Subscriptions, _who: u64) {},
+        reader_age,
+    )
 }
 
-fn no_event_release[G: send, H: shareable + inert + send](mut _mode: (), mut _board: Board[G, H],
-    mut _joined: List[Joiner], mut _waiting: List[Replies], mut _relay: List[Option[RelayTell]],
-    mut _rounds: RoundRegister, take boundary: Never, _staging: u64) -> u64 {
+fn no_event_release[G: send, H: shareable + inert + send](
+    mut _mode: (),
+    mut _board: Board[G, H],
+    mut _joined: List[Joiner],
+    mut _waiting: List[Replies],
+    mut _relay: List[Option[RelayTell]],
+    mut _rounds: RoundRegister,
+    take boundary: Never,
+    _staging: u64,
+) -> u64 {
     take boundary
 }
 
@@ -54,47 +83,83 @@ fn event_left(mut topics: EventTopics, mut all: Subscriptions, mut joined: List[
     forget(mut all, mut joined, who)
 }
 
-fn event_settle[G: send, H: shareable + inert + send](mut topics: EventTopics, mut b: Board[G, H],
-    mut joined: List[Joiner], mut waiting: List[Replies], take owes: List[Owe], at: u64,
-    reader_age: Option[u64]) {
+fn event_settle[G: send, H: shareable + inert + send](
+    mut topics: EventTopics,
+    mut b: Board[G, H],
+    mut joined: List[Joiner],
+    mut waiting: List[Replies],
+    take owes: List[Owe],
+    at: u64,
+    reader_age: Option[u64],
+) {
     let mut projected = take owes
     http_project_owes(mut b, mut projected)
-    settle_retiring(mut b.subs, mut joined, mut waiting, take projected, at, (), ordinary_recipient,
+    settle_retiring(
+        mut b.subs,
+        mut joined,
+        mut waiting,
+        take projected,
+        at,
+        (),
+        ordinary_recipient,
         scoped fn(all: Subscriptions, who: u64) {
-        event_forget(mut topics, all, who)
-    }, reader_age)
+            event_forget(mut topics, all, who)
+        },
+        reader_age,
+    )
 }
 
 fn event_forget(mut topics: EventTopics, all: Subscriptions, who: u64) {
     if let Some(members) = seat_value(all.by_session, who) {
-        seat_walk(members, scoped fn(_sub: u32, entry: Sub) {
-            remove_feed_member(mut topics, entry)
-        })
+        seat_walk(
+            members,
+            scoped fn(_sub: u32, entry: Sub) {
+                remove_feed_member(mut topics, entry)
+            },
+        )
     }
 }
 
-fn index_admitted(mut topics: EventTopics, all: Subscriptions, who: u64, sub: u32) -> Result[(),
-    Capacity] {
+fn index_admitted(
+    mut topics: EventTopics,
+    all: Subscriptions,
+    who: u64,
+    sub: u32,
+) -> Result[(), Capacity] {
     if let Some(entry) = sub_at(all, who, sub) {
         if entry.live {
-            return add_feed_member(mut topics, entry.input,
-                SubId(who: who, sub: sub, serial: entry.serial))
+            return add_feed_member(
+                mut topics,
+                entry.input,
+                SubId(who: who, sub: sub, serial: entry.serial),
+            )
         }
     }
     Ok(())
 }
 
-fn event_join[G: send, H: shareable + inert + send](mut topics: EventTopics, mut b: Board[G, H],
-    mut joined: List[Joiner], mut owes: Owes, who: u64, sub: u32, generation: u64,
-    take input: SubscriptionInput) waits {
+fn event_join[G: send, H: shareable + inert + send](
+    mut topics: EventTopics,
+    mut b: Board[G, H],
+    mut joined: List[Joiner],
+    mut owes: Owes,
+    who: u64,
+    sub: u32,
+    generation: u64,
+    take input: SubscriptionInput,
+) waits {
     event_leave(mut topics, b.subs, who, sub)
     publish_wire_subscription(mut b, mut joined, mut owes, who, sub, generation, take input)
     if let Error(problem) = index_admitted(mut topics, b.subs, who, sub) {
         let _ = remove_sub(mut b.subs, who, sub)
         let index = list.len(owes.rows) - 1u64
         let _ = list.set(mut owes.rows, index, empty_owe(who, published_version(b.base)))
-        append_terminal(mut owes.rows[index], sub, generation,
-            Refused(Budget(capacity_room(problem))))
+        append_terminal(
+            mut owes.rows[index],
+            sub,
+            generation,
+            Refused(Budget(capacity_room(problem))),
+        )
     }
 }
 

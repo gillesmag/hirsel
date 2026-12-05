@@ -69,7 +69,7 @@ pub fn main(clock: Clock, out: Stdout, dir: Dir) -> Result[(), Exit] waits {
             }
         }
     }
-    for text in[record, source] {
+    for text in [record, source] {
         let nested = string.starts_with(text, "{")
         let path = if nested {
             "/id"

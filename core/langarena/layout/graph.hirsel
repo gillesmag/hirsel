@@ -92,17 +92,19 @@ fn copy_arc(node: Arc[ANode], depth: u64) -> Result[Arc[ANode], Capacity] {
 }
 
 fn sum_rc(node: Rc[RNode]) -> u64 {
-    node.value + match node.tail {
-        Some(t) => sum_rc(t),
-        None => 0
-    }
+    node.value
+        + match node.tail {
+            Some(t) => sum_rc(t),
+            None => 0
+        }
 }
 
 fn sum_arc(node: Arc[ANode]) -> u64 {
-    node.value + match node.tail {
-        Some(t) => sum_arc(t),
-        None => 0
-    }
+    node.value
+        + match node.tail {
+            Some(t) => sum_arc(t),
+            None => 0
+        }
 }
 
 fn snapshots_rc(n: u64, versions: u64) -> Result[u64, Capacity] {
@@ -182,8 +184,10 @@ pub fn arc_main(out: Stdout) -> Result[(), Exit] waits {
 // Hand-derived: exclusive 0+1+2+3 +4*2 =14; churn final sum14 +8 stale probes=22;
 // Three-node snapshots sum5,7,9: two copied nodes increase per version, total21.
 pub fn small_law() -> bool {
-    result.unwrap(exclusive(4, 2)) == 14 && result.unwrap(churn(4, 2)) == 22 && result.unwrap(
-        snapshots_rc(3, 3)) == 21 && result.unwrap(snapshots_arc(3, 3)) == 21
+    result.unwrap(exclusive(4, 2)) == 14
+        && result.unwrap(churn(4, 2)) == 22
+        && result.unwrap(snapshots_rc(3, 3)) == 21
+        && result.unwrap(snapshots_arc(3, 3)) == 21
 }
 
 // Logical charge-v1 laws, independent of native layout and Option niche decisions.
@@ -195,67 +199,96 @@ pub fn small_law() -> bool {
 const SNAPSHOT_BUDGET: u64 = (31 + 256 * 33) * 32 + 256 * 8
 
 pub fn charges_main(out: Stdout) -> Result[(), Exit] waits {
-    let churn_ok = match (bound bytes 212992 {
-        churn(graph_inputs.CHURN_NODES, graph_inputs.CHURN_ROUNDS)
-    }) {
+    let churn_ok = match (
+        bound bytes 212992 {
+            churn(graph_inputs.CHURN_NODES, graph_inputs.CHURN_ROUNDS)
+        }
+    ) {
         Ok(Ok(8517632)) => true,
         _ => false
     }
-    let churn_short = match (bound bytes 212991 {
-        churn(graph_inputs.CHURN_NODES, graph_inputs.CHURN_ROUNDS)
-    }) {
+    let churn_short = match (
+        bound bytes 212991 {
+            churn(graph_inputs.CHURN_NODES, graph_inputs.CHURN_ROUNDS)
+        }
+    ) {
         Ok(Error(c)) => c.requested == 98304 && c.available == 98303,
         _ => false
     }
-    let rc_ok = match (bound bytes SNAPSHOT_BUDGET {
-        snapshots_rc(graph_inputs.SNAPSHOT_NODES, graph_inputs.SNAPSHOT_VERSIONS)
-    }) {
+    let rc_ok = match (
+        bound bytes SNAPSHOT_BUDGET {
+            snapshots_rc(graph_inputs.SNAPSHOT_NODES, graph_inputs.SNAPSHOT_VERSIONS)
+        }
+    ) {
         Ok(Ok(1601664)) => true,
         _ => false
     }
-    let rc_short = match (bound bytes (SNAPSHOT_BUDGET - 1) {
-        snapshots_rc(graph_inputs.SNAPSHOT_NODES, graph_inputs.SNAPSHOT_VERSIONS)
-    }) {
+    let rc_short = match (
+        bound bytes (SNAPSHOT_BUDGET - 1) {
+            snapshots_rc(graph_inputs.SNAPSHOT_NODES, graph_inputs.SNAPSHOT_VERSIONS)
+        }
+    ) {
         Ok(Error(c)) => c.requested == 32 && c.available == 31,
         _ => false
     }
-    let arc_ok = match (bound bytes SNAPSHOT_BUDGET {
-        snapshots_arc(graph_inputs.SNAPSHOT_NODES, graph_inputs.SNAPSHOT_VERSIONS)
-    }) {
+    let arc_ok = match (
+        bound bytes SNAPSHOT_BUDGET {
+            snapshots_arc(graph_inputs.SNAPSHOT_NODES, graph_inputs.SNAPSHOT_VERSIONS)
+        }
+    ) {
         Ok(Ok(1601664)) => true,
         _ => false
     }
-    let arc_short = match (bound bytes (SNAPSHOT_BUDGET - 1) {
-        snapshots_arc(graph_inputs.SNAPSHOT_NODES, graph_inputs.SNAPSHOT_VERSIONS)
-    }) {
+    let arc_short = match (
+        bound bytes (SNAPSHOT_BUDGET - 1) {
+            snapshots_arc(graph_inputs.SNAPSHOT_NODES, graph_inputs.SNAPSHOT_VERSIONS)
+        }
+    ) {
         Ok(Error(c)) => c.requested == 32 && c.available == 31,
         _ => false
     }
-    let mask: u64 = (if churn_ok {
-        1u64
-    } else {
-        0
-    }) + (if churn_short {
-        2u64
-    } else {
-        0
-    }) + (if rc_ok {
-        4u64
-    } else {
-        0
-    }) + (if rc_short {
-        8u64
-    } else {
-        0
-    }) + (if arc_ok {
-        16u64
-    } else {
-        0
-    }) + (if arc_short {
-        32u64
-    } else {
-        0
-    })
+    let mask: u64 = (
+        if churn_ok {
+            1u64
+        } else {
+            0
+        }
+    )
+        + (
+            if churn_short {
+                2u64
+            } else {
+                0
+            }
+        )
+        + (
+            if rc_ok {
+                4u64
+            } else {
+                0
+            }
+        )
+        + (
+            if rc_short {
+                8u64
+            } else {
+                0
+            }
+        )
+        + (
+            if arc_ok {
+                16u64
+            } else {
+                0
+            }
+        )
+        + (
+            if arc_short {
+                32u64
+            } else {
+                0
+            }
+        )
     show(out, Ok(mask))
 }
 
@@ -274,93 +307,113 @@ pub fn lifetime_main(out: Stdout) -> Result[(), Exit] waits {
 // expect: run exclusive_refusal() = true
 pub fn exclusive_refusal() -> bool {
     // Four plain (u64,u32) nodes charge48, independent of physical padding.
-    let exact = match (bound bytes 48 {
-        exclusive(4, 2)
-    }) {
+    let exact = match (
+        bound bytes 48 {
+            exclusive(4, 2)
+        }
+    ) {
         Ok(Ok(14)) => true,
         _ => false
     }
-    let short = result.unwrap(bound bytes 47 {
-        let denied = match exclusive(4, 2) {
-            Error(c) => c.requested == 48 && c.available == 47,
-            _ => false
-        }
-        let xs: List[u64] = list.with_capacity(5)
-        denied && list.len(xs) == 0
-    })
+    let short = result.unwrap(
+        bound bytes 47 {
+            let denied = match exclusive(4, 2) {
+                Error(c) => c.requested == 48 && c.available == 47,
+                _ => false
+            }
+            let xs: List[u64] = list.with_capacity(5)
+            denied && list.len(xs) == 0
+        },
+    )
     exact && short
 }
 
 // expect: run churn_refusal_and_refund() = true
 pub fn churn_refusal_and_refund() -> bool {
     // Four slots charge112; four Id holders charge96, total208.
-    let exact = match (bound bytes 208 {
-        churn(4, 2)
-    }) {
+    let exact = match (
+        bound bytes 208 {
+            churn(4, 2)
+        }
+    ) {
         Ok(Ok(22)) => true,
         _ => false
     }
-    let short = result.unwrap(bound bytes 207 {
-        let denied = match churn(4, 2) {
-            Error(c) => c.requested == 96 && c.available == 95,
-            _ => false
-        }
-        // The admitted pool was destroyed, so a new192-byte list fits.
-        denied && result.unwrap(exclusive(16, 0)) == 120
-    })
+    let short = result.unwrap(
+        bound bytes 207 {
+            let denied = match churn(4, 2) {
+                Error(c) => c.requested == 96 && c.available == 95,
+                _ => false
+            }
+            // The admitted pool was destroyed, so a new192-byte list fits.
+            denied && result.unwrap(exclusive(16, 0)) == 120
+        },
+    )
     exact && short
 }
 
 // expect: run rc_refusal_and_refund() = true
 pub fn rc_refusal_and_refund() -> bool {
     // One shared suffix +3 versions of2 copied nodes, each charge32; holders24.
-    let exact = match (bound bytes 248 {
-        snapshots_rc(3, 3)
-    }) {
+    let exact = match (
+        bound bytes 248 {
+            snapshots_rc(3, 3)
+        }
+    ) {
         Ok(Ok(21)) => true,
         _ => false
     }
-    let short = match (bound bytes 247 {
-        snapshots_rc(3, 3)
-    }) {
+    let short = match (
+        bound bytes 247 {
+            snapshots_rc(3, 3)
+        }
+    ) {
         Ok(Error(c)) => c.requested == 32 && c.available == 31,
         _ => false
     }
     let root = rc.new(RNode(value: 2, tail: Some(rc.new(RNode(value: 1, tail: None)))))
-    let prefix = result.unwrap(bound bytes 63 {
-        let denied = match copy_rc(root, 1) {
-            Error(c) => c.requested == 32 && c.available == 31,
-            _ => false
-        }
-        let next = result.unwrap(copy_rc(root, 0))
-        denied && sum_rc(root) == 3 && sum_rc(next) == 4
-    })
+    let prefix = result.unwrap(
+        bound bytes 63 {
+            let denied = match copy_rc(root, 1) {
+                Error(c) => c.requested == 32 && c.available == 31,
+                _ => false
+            }
+            let next = result.unwrap(copy_rc(root, 0))
+            denied && sum_rc(root) == 3 && sum_rc(next) == 4
+        },
+    )
     exact && short && prefix
 }
 
 // expect: run arc_refusal_and_refund() = true
 pub fn arc_refusal_and_refund() -> bool {
-    let exact = match (bound bytes 248 {
-        snapshots_arc(3, 3)
-    }) {
+    let exact = match (
+        bound bytes 248 {
+            snapshots_arc(3, 3)
+        }
+    ) {
         Ok(Ok(21)) => true,
         _ => false
     }
-    let short = match (bound bytes 247 {
-        snapshots_arc(3, 3)
-    }) {
+    let short = match (
+        bound bytes 247 {
+            snapshots_arc(3, 3)
+        }
+    ) {
         Ok(Error(c)) => c.requested == 32 && c.available == 31,
         _ => false
     }
     let root = arc.new(ANode(value: 2, tail: Some(arc.new(ANode(value: 1, tail: None)))))
-    let prefix = result.unwrap(bound bytes 63 {
-        let denied = match copy_arc(root, 1) {
-            Error(c) => c.requested == 32 && c.available == 31,
-            _ => false
-        }
-        let next = result.unwrap(copy_arc(root, 0))
-        denied && sum_arc(root) == 3 && sum_arc(next) == 4
-    })
+    let prefix = result.unwrap(
+        bound bytes 63 {
+            let denied = match copy_arc(root, 1) {
+                Error(c) => c.requested == 32 && c.available == 31,
+                _ => false
+            }
+            let next = result.unwrap(copy_arc(root, 0))
+            denied && sum_arc(root) == 3 && sum_arc(next) == 4
+        },
+    )
     exact && short && prefix
 }
 
@@ -417,72 +470,110 @@ pub fn malformed_graph_input() -> bool {
     let mut nodes: List[Node] = list.new()
     list.push(mut nodes, Node(value: 0, edge: 1))
     list.push(mut nodes, Node(value: 1, edge: int.narrow(graph_inputs.MALFORMED_EDGE)))
-    zero && width && match edges(nodes) {
-        Error(1) => true,
-        _ => false
-    }
+    zero
+        && width
+        && match edges(nodes) {
+            Error(1) => true,
+            _ => false
+        }
 }
 
 // expect: run small_law() = true
 pub fn graph_capacity_main(out: Stdout) -> Result[(), Exit] waits {
-    let mask = (if exclusive_refusal() {
-        1u64
-    } else {
-        0
-    }) + (if churn_refusal_and_refund() {
-        2u64
-    } else {
-        0
-    }) + (if rc_refusal_and_refund() {
-        4u64
-    } else {
-        0
-    }) + (if arc_refusal_and_refund() {
-        8u64
-    } else {
-        0
-    })
+    let mask = (
+        if exclusive_refusal() {
+            1u64
+        } else {
+            0
+        }
+    )
+        + (
+            if churn_refusal_and_refund() {
+                2u64
+            } else {
+                0
+            }
+        )
+        + (
+            if rc_refusal_and_refund() {
+                4u64
+            } else {
+                0
+            }
+        )
+        + (
+            if arc_refusal_and_refund() {
+                8u64
+            } else {
+                0
+            }
+        )
     show(out, Ok(mask))
 }
 
 pub fn graph_malformed_main(out: Stdout) -> Result[(), Exit] waits {
-    show(out, Ok(if malformed_graph_input() && stale_and_foreign_probes() {
-        7
-    } else {
-        0
-    }))
+    show(
+        out,
+        Ok(
+            if malformed_graph_input() && stale_and_foreign_probes() {
+                7
+            } else {
+                0
+            },
+        ),
+    )
 }
 
 pub fn exclusive_capacity_main(out: Stdout) -> Result[(), Exit] waits {
-    show(out, Ok(if exclusive_refusal() {
-        1
-    } else {
-        0
-    }))
+    show(
+        out,
+        Ok(
+            if exclusive_refusal() {
+                1
+            } else {
+                0
+            },
+        ),
+    )
 }
 
 pub fn churn_capacity_main(out: Stdout) -> Result[(), Exit] waits {
-    show(out, Ok(if churn_refusal_and_refund() {
-        1
-    } else {
-        0
-    }))
+    show(
+        out,
+        Ok(
+            if churn_refusal_and_refund() {
+                1
+            } else {
+                0
+            },
+        ),
+    )
 }
 
 pub fn rc_capacity_main(out: Stdout) -> Result[(), Exit] waits {
-    show(out, Ok(if rc_refusal_and_refund() {
-        1
-    } else {
-        0
-    }))
+    show(
+        out,
+        Ok(
+            if rc_refusal_and_refund() {
+                1
+            } else {
+                0
+            },
+        ),
+    )
 }
 
 pub fn arc_capacity_main(out: Stdout) -> Result[(), Exit] waits {
-    show(out, Ok(if arc_refusal_and_refund() {
-        1
-    } else {
-        0
-    }))
+    show(
+        out,
+        Ok(
+            if arc_refusal_and_refund() {
+                1
+            } else {
+                0
+            },
+        ),
+    )
 }
 
 // Every sub-budget of the three-node/three-snapshot case must refuse at the next
@@ -513,15 +604,19 @@ pub fn snapshot_admission_prefixes() -> bool {
         } else {
             216
         }
-        let a = match (bound bytes cap {
-            snapshots_rc(3, 3)
-        }) {
+        let a = match (
+            bound bytes cap {
+                snapshots_rc(3, 3)
+            }
+        ) {
             Ok(Error(c)) => c.requested == requested && c.available == cap - base,
             _ => false,
         }
-        let b = match (bound bytes cap {
-            snapshots_arc(3, 3)
-        }) {
+        let b = match (
+            bound bytes cap {
+                snapshots_arc(3, 3)
+            }
+        ) {
             Ok(Error(c)) => c.requested == requested && c.available == cap - base,
             _ => false,
         }
@@ -534,9 +629,11 @@ pub fn snapshot_admission_prefixes() -> bool {
 
 // expect: run churn_first_admission() = true
 pub fn churn_first_admission() -> bool {
-    match (bound bytes 111 {
-        churn(4, 2)
-    }) {
+    match (
+        bound bytes 111 {
+            churn(4, 2)
+        }
+    ) {
         Ok(Error(c)) => c.requested == 112 && c.available == 111,
         _ => false,
     }

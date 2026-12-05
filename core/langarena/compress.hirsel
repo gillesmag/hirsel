@@ -25,17 +25,17 @@ fn bwt_encode(input: Bytes) -> Result[Bwt, helper.Error] {
     }
     let mut sa: List[u64] = list.new()
     list.fill(mut sa, n, 0u64)
-    let mut counts: Inline[u64, 256] =[0; 256]
+    let mut counts: Inline[u64, 256] = [0; 256]
     for byte in input {
         counts[int.widen(byte)] += 1
     }
-    let mut positions: Inline[u64, 256] =[0; 256]
+    let mut positions: Inline[u64, 256] = [0; 256]
     let mut total: u64 = 0
     for i in 0u64 .. 256u64 {
         positions[i] = total;
         total += counts[i]
     }
-    let mut temp: Inline[u64, 256] =[0; 256]
+    let mut temp: Inline[u64, 256] = [0; 256]
     for i in 0 .. n {
         let byte: u64 = int.widen(input[i])
         sa[positions[byte] + temp[byte]] = i
@@ -59,19 +59,23 @@ fn bwt_encode(input: Bytes) -> Result[Bwt, helper.Error] {
             for i in 0 .. n {
                 push(mut pairs, (rank[i], rank[(i + k) % n]))?
             }
-            list.sort_stable(mut sa, fn(a: u64, b: u64) -> Order {
-                std.order.compare(pairs[a], pairs[b])
-            })
+            list.sort_stable(
+                mut sa,
+                fn(a: u64, b: u64) -> Order {
+                    std.order.compare(pairs[a], pairs[b])
+                },
+            )
             let mut next_rank: List[u64] = list.new()
             list.fill(mut next_rank, n, 0u64)
             for i in 1 .. n {
                 let prev = sa[i - 1]
                 let curr = sa[i]
-                next_rank[curr] = next_rank[prev] + if pairs[prev] == pairs[curr] {
-                    0u64
-                } else {
-                    1u64
-                }
+                next_rank[curr] = next_rank[prev]
+                    + if pairs[prev] == pairs[curr] {
+                        0u64
+                    } else {
+                        1u64
+                    }
             }
             rank = take next_rank
             k <<= 1
@@ -98,11 +102,11 @@ fn bwt_decode(encoded: Bwt) -> Result[Bytes, helper.Error] {
     if n == 0 {
         return Ok(list.new())
     }
-    let mut counts: Inline[i32, 256] =[0; 256]
+    let mut counts: Inline[i32, 256] = [0; 256]
     for byte in b {
         counts[int.widen(byte)] += 1
     }
-    let mut positions: Inline[i32, 256] =[0; 256]
+    let mut positions: Inline[i32, 256] = [0; 256]
     let mut total: i32 = 0
     for i in 0u64 .. 256u64 {
         positions[i] = total;
@@ -110,7 +114,7 @@ fn bwt_decode(encoded: Bwt) -> Result[Bytes, helper.Error] {
     }
     let mut next: List[u64] = list.new()
     list.fill(mut next, n, 0u64)
-    let mut temp: Inline[i32, 256] =[0; 256]
+    let mut temp: Inline[i32, 256] = [0; 256]
     for i in 0 .. n {
         let byte: u64 = int.widen(b[i])
         let pos: u64 = int.narrow(positions[byte] + temp[byte])
@@ -293,8 +297,8 @@ fn read_bit(data: Bytes, mut position: u64) -> u64 {
 
 fn arith_decode(encoded: Arith) -> Result[Bytes, helper.Error] {
     // Upstream's decoder builds its own [i32; 256] tables on the stack.
-    let mut low_table: Inline[i32, 256] =[0i32; 256]
-    let mut high_table: Inline[i32, 256] =[0i32; 256]
+    let mut low_table: Inline[i32, 256] = [0i32; 256]
+    let mut high_table: Inline[i32, 256] = [0i32; 256]
     let mut cum: i32 = 0
     for i in 0u64 .. 256u64 {
         low_table[i] = cum;
@@ -412,8 +416,13 @@ type HuffEncoded {
     frequencies: List[i32]
 }
 
-fn node(frequency: i32, byte: u8, leaf: bool, take left: Option[Box[Huff]], take right: Option[Box[
-    Huff]]) -> Result[Box[Huff], helper.Error] {
+fn node(
+    frequency: i32,
+    byte: u8,
+    leaf: bool,
+    take left: Option[Box[Huff]],
+    take right: Option[Box[Huff]],
+) -> Result[Box[Huff], helper.Error] {
     Ok(box.new(Huff(frequency, byte, leaf, left: take left, right: take right)))
 }
 
@@ -424,9 +433,12 @@ fn huff_tree(frequencies: List[i32]) -> Result[Option[Box[Huff]], helper.Error] 
             push(mut nodes, node(frequencies[i], int.narrow(i), true, None, None)?)?
         }
     }
-    list.sort_stable(mut nodes, fn(a: Box[Huff], b: Box[Huff]) -> Order {
-        std.order.compare(a.frequency, b.frequency)
-    })
+    list.sort_stable(
+        mut nodes,
+        fn(a: Box[Huff], b: Box[Huff]) -> Order {
+            std.order.compare(a.frequency, b.frequency)
+        },
+    )
     if list.len(nodes) == 1 {
         let child = list.remove(mut nodes, 0)
         let frequency = child.frequency
@@ -438,9 +450,12 @@ fn huff_tree(frequencies: List[i32]) -> Result[Option[Box[Huff]], helper.Error] 
         let right = list.remove(mut nodes, 0)
         let frequency = left.frequency + right.frequency
         let parent = node(frequency, 0, false, Some(take left), Some(take right))?
-        let pos = match list.binary_search_by(nodes, fn(n: Box[Huff]) -> Order {
-            std.order.compare(n.frequency, frequency)
-        }) {
+        let pos = match list.binary_search_by(
+            nodes,
+            fn(n: Box[Huff]) -> Order {
+                std.order.compare(n.frequency, frequency)
+            },
+        ) {
             Ok(i) => i,
             Error(i) => i
         }
@@ -560,12 +575,20 @@ fn huff_decode(encoded: HuffEncoded) -> Result[Bytes, helper.Error] {
     }
 }
 
-pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: u64) -> Result[u32,
-    helper.Error] {
-    if name != "Compress::BWTEncode" && name != "Compress::BWTDecode" && name !=
-        "Compress::LZWEncode" && name != "Compress::LZWDecode" && name != "Compress::ArithEncode" &&
-        name != "Compress::ArithDecode" && name != "Compress::HuffEncode" && name !=
-        "Compress::HuffDecode" {
+pub fn dispatch(
+    config: helper.Settings,
+    name: String,
+    warmup: u64,
+    iterations: u64,
+) -> Result[u32, helper.Error] {
+    if name != "Compress::BWTEncode"
+        && name != "Compress::BWTDecode"
+        && name != "Compress::LZWEncode"
+        && name != "Compress::LZWDecode"
+        && name != "Compress::ArithEncode"
+        && name != "Compress::ArithDecode"
+        && name != "Compress::HuffEncode"
+        && name != "Compress::HuffDecode" {
         return Error(UnknownTask)
     }
     let size = helper.config_i64(config, "size")?
@@ -619,16 +642,25 @@ pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: 
         }
         checksum = int.wrapping_add(checksum, int.narrow(n))
     }
-    if (name == "Compress::BWTDecode" || name == "Compress::LZWDecode" || name ==
-        "Compress::ArithDecode" || name == "Compress::HuffDecode") && decoded == input {
+    if (
+        name == "Compress::BWTDecode"
+            || name == "Compress::LZWDecode"
+            || name == "Compress::ArithDecode"
+            || name == "Compress::HuffDecode"
+    )
+        && decoded == input {
         checksum = int.wrapping_add(checksum, 100000u32)
     }
     Ok(checksum)
 }
 
 pub fn main(out: Stdout, d: Dir, argv: Args) -> Result[(), Exit] waits {
-    harness.main(out, d, argv, fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32,
-        helper.Error] {
-        dispatch(c, n, w, i)
-    })
+    harness.main(
+        out,
+        d,
+        argv,
+        fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32, helper.Error] {
+            dispatch(c, n, w, i)
+        },
+    )
 }

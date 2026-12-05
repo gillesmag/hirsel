@@ -16,9 +16,14 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
     let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(1)
     let (go, go_rx): (Sender[u64], Receiver[u64]) = channel.new(1)
     let mut h = task.spawn(tasks, bytes 4096, In(rx: take rx, out: out), waiter)
-    let k = task.spawn(tasks, bytes 4096, take go, fn(take g: Sender[u64]) waits {
-        result.unwrap(channel.send(g, 1u64))
-    })
+    let k = task.spawn(
+        tasks,
+        bytes 4096,
+        take go,
+        fn(take g: Sender[u64]) waits {
+            result.unwrap(channel.send(g, 1u64))
+        },
+    )
     let _ = result.unwrap(channel.receive(go_rx))
     result.unwrap(stdout.write(out, "P"))
     task.cancel(mut h)

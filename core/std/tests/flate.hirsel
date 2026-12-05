@@ -112,8 +112,9 @@ fn split_decode() -> bool {
     for row in wires {
         let (id, original, wire) = row
         let expected = plain[original]
-        if !stream_matches(framing(id), wire, expected, true) || !stream_matches(framing(id), wire,
-            expected, false) || !starved_matches(framing(id), wire, expected) {
+        if !stream_matches(framing(id), wire, expected, true)
+            || !stream_matches(framing(id), wire, expected, false)
+            || !starved_matches(framing(id), wire, expected) {
             return false
         }
     }
@@ -152,35 +153,46 @@ fn malformed(data: Bytes) -> bool {
 // FAIL-5: even while the failed decoder remains live, the same limit can
 // be borrowed again. The failed whole-buffer call also refunds its output.
 fn refunds(bad_sum: Bytes, too_large: Bytes) -> bool {
-    result.unwrap(bound bytes 65536 {
-        let mut d = flate.decoder(Zlib())
-        let mut output: Bytes = list.new()
-        let occupied = match (bound bytes 65536 {
-            true
-        }) {
-            Error(_) => true,
-            _ => false,
-        }
-        let failed = flate.decode_step(mut d, mut output, bad_sum, 0, list.len(bad_sum))
-        let recover = match (bound bytes 65536 {
-            true
-        }) {
-            Ok(true) => true,
-            _ => false,
-        }
-        let sticky = flate.decode_step(mut d, mut output, bad_sum, 0, 0)
-        let whole = decode_fresh(Zlib(), too_large, 99)
-        let full = match (bound bytes 65536 {
-            true
-        }) {
-            Ok(true) => true,
-            _ => false,
-        }
-        occupied && recover && full && match (failed, sticky, whole) {
-            (Error(Checksum()), Error(Checksum()), Error(Data(TooLarge()))) => true,
-            _ => false,
-        }
-    })
+    result.unwrap(
+        bound bytes 65536 {
+            let mut d = flate.decoder(Zlib())
+            let mut output: Bytes = list.new()
+            let occupied = match (
+                bound bytes 65536 {
+                    true
+                }
+            ) {
+                Error(_) => true,
+                _ => false,
+            }
+            let failed = flate.decode_step(mut d, mut output, bad_sum, 0, list.len(bad_sum))
+            let recover = match (
+                bound bytes 65536 {
+                    true
+                }
+            ) {
+                Ok(true) => true,
+                _ => false,
+            }
+            let sticky = flate.decode_step(mut d, mut output, bad_sum, 0, 0)
+            let whole = decode_fresh(Zlib(), too_large, 99)
+            let full = match (
+                bound bytes 65536 {
+                    true
+                }
+            ) {
+                Ok(true) => true,
+                _ => false,
+            }
+            occupied
+                && recover
+                && full
+                && match (failed, sticky, whole) {
+                    (Error(Checksum()), Error(Checksum()), Error(Data(TooLarge()))) => true,
+                    _ => false,
+                }
+        },
+    )
 }
 
 fn gzip_boundary(member: Bytes) -> bool {
@@ -192,11 +204,14 @@ fn gzip_boundary(member: Bytes) -> bool {
     let n = list.len(member)
     let first = result.unwrap(flate.decode_step(mut d, mut out, two, 0, n * 2))
     let ended = result.unwrap(flate.decode_step(mut d, mut out, two, n, n * 2))
-    first.stop == Done && first.consumed == n && ended.stop == Done && ended.consumed == 0 &&
-        match decode_fresh(Gzip(), two, 0) {
-        Error(Data(TrailingData(at))) => at == n,
-        _ => false,
-    }
+    first.stop == Done
+        && first.consumed == n
+        && ended.stop == Done
+        && ended.consumed == 0
+        && match decode_fresh(Gzip(), two, 0) {
+            Error(Data(TrailingData(at))) => at == n,
+            _ => false,
+        }
 }
 
 // RFC 1951 3.2.3 reserved BTYPE, 3.2.4 LEN/NLEN mismatch, and an
@@ -234,16 +249,30 @@ fn hostile_decode() -> bool {
         (Error(Checksum()), Error(Checksum())) => true,
         _ => false,
     }
-    let budget_result = result.unwrap(bound bytes 0 {
-        flate.decode_step(mut d, mut out, bad_sum, 0, 8)
-    })
-    limited && header && tail && checksums && gzip_boundary(gzip) && refunds(bad_sum, too_large) &&
-        (match budget_result {
-        Error(Checksum()) => true,
-        _ => false
-    }) && malformed(b"\x07") && malformed(b"\xfc\xfe\x36") && malformed(b"\x01\x00\x00\x00\x00") &&
-        truncated(Raw(), raw, 0) && truncated(Zlib(), zlib, 2) && truncated(Gzip(), gzip, 0) &&
-        truncated(Gzip(), old_gzip, 12)
+    let budget_result = result.unwrap(
+        bound bytes 0 {
+            flate.decode_step(mut d, mut out, bad_sum, 0, 8)
+        },
+    )
+    limited
+        && header
+        && tail
+        && checksums
+        && gzip_boundary(gzip)
+        && refunds(bad_sum, too_large)
+        && (
+            match budget_result {
+                Error(Checksum()) => true,
+                _ => false
+            }
+        )
+        && malformed(b"\x07")
+        && malformed(b"\xfc\xfe\x36")
+        && malformed(b"\x01\x00\x00\x00\x00")
+        && truncated(Raw(), raw, 0)
+        && truncated(Zlib(), zlib, 2)
+        && truncated(Gzip(), gzip, 0)
+        && truncated(Gzip(), old_gzip, 12)
 }
 
 fn split_encode(mut e: flate.Encoder, format: flate.Format, data: Bytes, level: u8) -> Bytes {
@@ -273,8 +302,8 @@ fn sha256_matches(d: Inline[u8, 32], hex: String) -> bool {
     let alphabet = string.as_bytes("0123456789abcdef")
     let expected = string.as_bytes(hex)
     for i in 0u64 .. 32u64 {
-        if alphabet[int.widen(d[i] >> 4)] != expected[i * 2] || alphabet[int.widen(d[i] & 15)] !=
-            expected[i * 2 + 1] {
+        if alphabet[int.widen(d[i] >> 4)] != expected[i * 2]
+            || alphabet[int.widen(d[i] & 15)] != expected[i * 2 + 1] {
             return false
         }
     }
@@ -285,8 +314,14 @@ fn sha256_matches(d: Inline[u8, 32], hex: String) -> bool {
 // count, 1 waiting for input, 2 Corrupt, 3 Header, 4 Checksum. On success the sink has
 // one byte of room past zlib's output, so a decoder that emits more fails too; an error
 // row gets a whole window, since zlib discards what it wrote before the error.
-fn infcover_row(format: flate.Format, wire: Bytes, verdict: u8, trailing: u64, length: u64,
-    digest: String) -> bool {
+fn infcover_row(
+    format: flate.Format,
+    wire: Bytes,
+    verdict: u8,
+    trailing: u64,
+    length: u64,
+    digest: String,
+) -> bool {
     let n = list.len(wire)
     let mut d = flate.decoder(format)
     let room = if verdict >= 2 {
@@ -299,8 +334,10 @@ fn infcover_row(format: flate.Format, wire: Bytes, verdict: u8, trailing: u64, l
         Ok(step) => {
             let produced = list.len(out) == length && sha256_matches(sha256.hash(out), digest)
             if verdict == 0 {
-                produced && step.stop == Done && step.consumed == n - trailing && (trailing > 0 ||
-                    stream_matches(format, wire, out, true))
+                produced
+                    && step.stop == Done
+                    && step.consumed == n - trailing
+                    && (trailing > 0 || stream_matches(format, wire, out, true))
             } else {
                 verdict == 1 && produced && step.stop == NeedInput
             }
@@ -368,8 +405,11 @@ fn gzip_next_member() -> bool {
         let (wire, verdict, length, digest) = row
         for width in 0u64 .. 2 {
             let good = match concatenated(wire, width) {
-                Ok(out) => verdict == 0 && list.len(out) == length && sha256_matches(sha256.hash(
-                    out), digest),
+                Ok(
+                    out,
+                ) => verdict == 0
+                    && list.len(out) == length
+                    && sha256_matches(sha256.hash(out), digest),
                 Error(Corrupt(_)) => verdict == 2,
                 Error(Header()) => verdict == 3,
                 Error(_) => false,
@@ -414,11 +454,16 @@ fn encode_interop_and_ratio() -> bool {
         let crc: u32 = list.word_le(member, m - 8)
         let size: u32 = list.word_le(member, m - 4)
         let size64: u64 = int.widen(size)
-        if packed != wire || w * 100 >= n * 55 || (kind != 1 && kind != 2) || raw != list.slice(
-            wire, 2, w - 4) || list.slice(member, 0, 4) != b"\x1f\x8b\x08\x00" || list.slice(member,
-            10, m - 8) != raw || crc != crc32.hash(input) || size64 != n || split_encode(mut reused,
-            Zlib(), input, level) != wire || split_encode(mut reused, Gzip(), input, level) !=
-            member {
+        if packed != wire
+            || w * 100 >= n * 55
+            || (kind != 1 && kind != 2)
+            || raw != list.slice(wire, 2, w - 4)
+            || list.slice(member, 0, 4) != b"\x1f\x8b\x08\x00"
+            || list.slice(member, 10, m - 8) != raw
+            || crc != crc32.hash(input)
+            || size64 != n
+            || split_encode(mut reused, Zlib(), input, level) != wire
+            || split_encode(mut reused, Gzip(), input, level) != member {
             return false
         }
     }

@@ -20,14 +20,17 @@ pub fn main() -> Result[(), Exit] {
     // The limit funding the existing storage still has eight bytes available.
     // An isolate body may not capture a mutable place, so it grows its own copy
     // of s: reserving 100 more on 5 bytes asks for round8(5 + 100) = 112.
-    if refused(isolate(fn() -> Result[(), Capacity] {
-        let mut t = string.new()
-        string.reserve(mut t, 3)
-        string.push(mut t, "abcé")
-        bound bytes 0 {
-            string.reserve(mut t, 100)
-        }
-    })) != 112u64 {
+    if refused(isolate(
+        fn() -> Result[(), Capacity] {
+            let mut t = string.new()
+            string.reserve(mut t, 3)
+            string.push(mut t, "abcé")
+            bound bytes 0 {
+                string.reserve(mut t, 100)
+            }
+        },
+    ))
+        != 112u64 {
         return Error(Exit(status: 3))
     }
     Ok(())

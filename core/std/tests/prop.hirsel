@@ -12,8 +12,10 @@ fn show_u64(value: u64, mut out: String) {
     string.push_u64(mut out, value)
 }
 
-fn prop_failure_text(take run: Result[Result[Outcome, Causes], Capacity], expected: String) ->
-    bool {
+fn prop_failure_text(
+    take run: Result[Result[Outcome, Causes], Capacity],
+    expected: String,
+) -> bool {
     if let Ok(Error(causes)) = take run {
         for cause in causes {
             if let Fail(text) = cause.kind {
@@ -28,16 +30,23 @@ fn prop_failure_text(take run: Result[Result[Outcome, Causes], Capacity], expect
 // Catches a noncanonical byte encoding or a decoded case index or word in the wrong position.
 // expect: run prop_token_vector() = true
 fn prop_token_vector() -> bool {
-    let g = make(fn(mut s: Source) -> u64 {
-        word(mut s) + word(mut s) + word(mut s)
-    }, show_u64)
+    let g = make(
+        fn(mut s: Source) -> u64 {
+            word(mut s) + word(mut s) + word(mut s)
+        },
+        show_u64,
+    )
     let c = replay(config(), "AQcDAwCsAg==")
     if let Falsified(result) = search(c, g, law_returns_error) {
         let mut text = string.new()
         token(result, mut text)
-        return text == "AQcDAwCsAg==" && result.index == 7 && result.rendered == "303" && list.len(
-            result.tape) == 3 && result.tape[0].value == 3 && result.tape[1].value == 0 &&
-            result.tape[2].value == 300
+        return text == "AQcDAwCsAg=="
+            && result.index == 7
+            && result.rendered == "303"
+            && list.len(result.tape) == 3
+            && result.tape[0].value == 3
+            && result.tape[1].value == 0
+            && result.tape[2].value == 300
     }
     false
 }
@@ -58,12 +67,17 @@ fn prop_case_seed() -> u64 {
 // A draw of 9 against bound 5 must record the normalized choice and render zero.
 // expect: run prop_replay_misalignment() = true
 fn prop_replay_misalignment() -> bool {
-    let g = make(fn(mut s: Source) -> u64 {
-        below(mut s, 5)
-    }, show_u64)
+    let g = make(
+        fn(mut s: Source) -> u64 {
+            below(mut s, 5)
+        },
+        show_u64,
+    )
     if let Falsified(result) = search(replay(config(), "AQABCQ=="), g, law_returns_error) {
-        return result.rendered == "0" && list.len(result.tape) == 1 && result.tape[0].value == 0 &&
-            result.tape[0].limit == 5
+        return result.rendered == "0"
+            && list.len(result.tape) == 1
+            && result.tape[0].value == 0
+            && result.tape[0].limit == 5
     }
     false
 }
@@ -71,12 +85,17 @@ fn prop_replay_misalignment() -> bool {
 // Catches running the always-false law with a missing second choice.
 // expect: run prop_replay_overrun() = true
 fn prop_replay_overrun() -> bool {
-    let g = make(fn(mut s: Source) -> u64 {
-        word(mut s) + word(mut s)
-    }, show_u64)
-    let short_run = isolate(fn() -> Outcome {
-        search(replay(config(), "AQABAQ=="), g, law_returns_error)
-    })
+    let g = make(
+        fn(mut s: Source) -> u64 {
+            word(mut s) + word(mut s)
+        },
+        show_u64,
+    )
+    let short_run = isolate(
+        fn() -> Outcome {
+            search(replay(config(), "AQABAQ=="), g, law_returns_error)
+        },
+    )
     if !prop_failure_text(take short_run, "prop: replay token no longer fails") {
         return false
     }
@@ -93,9 +112,11 @@ fn prop_config_bytes_refused() -> bool {
         let g = make(word, show_u64)
         let mut c = config()
         c.case_bytes = 8192
-        let run = isolate(fn() -> Outcome {
-            search(c, g, law_returns_error)
-        })
+        let run = isolate(
+            fn() -> Outcome {
+                search(c, g, law_returns_error)
+            },
+        )
         prop_failure_text(take run, "prop: config: case_bytes 8192 refused")
     }
     match trial {
@@ -108,9 +129,11 @@ fn prop_config_bytes_refused() -> bool {
 // expect: run prop_stale_replay() = true
 fn prop_stale_replay() -> bool {
     let g = make(word, show_u64)
-    let run = isolate(fn() -> Outcome {
-        search(replay(config(), "AQABCQ=="), g, law_passes)
-    })
+    let run = isolate(
+        fn() -> Outcome {
+            search(replay(config(), "AQABCQ=="), g, law_passes)
+        },
+    )
     prop_failure_text(take run, "prop: replay token no longer fails")
 }
 
@@ -130,7 +153,7 @@ fn prop_case_steps() -> bool {
 // Catches continuing to alternate after the shorter side of the range is exhausted.
 // expect: run prop_zigzag() = true
 fn prop_zigzag() -> bool {
-    let expected: Inline[i64, 8] =[0, 1, -1, 2, -2, 3, 4, 5]
+    let expected: Inline[i64, 8] = [0, 1, -1, 2, -2, 3, 4, 5]
     let g = i64_in(-2, 5)
     for i in 0u64 .. 8 {
         let mut tape: List[u64] = list.new()
@@ -162,25 +185,28 @@ fn fresh_value[T](g: Gen[T], index: u64) -> T {
 // give each integer range its lo, hi, 0 and -1, and lists and strings their minimum length.
 // expect: run prop_type_boundaries() = true
 fn prop_type_boundaries() -> bool {
-    let wide: Inline[i64, 4] =[-9223372036854775808, 9223372036854775807, 0, -1]
-    let narrow: Inline[i64, 4] =[-128, 127, 0, -1]
-    let positive: Inline[i64, 4] =[3, 9, 3, 3]
-    let unsigned: Inline[u64, 4] =[0, 18446744073709551615, 0, 18446744073709551615]
-    let octets: Inline[u8, 4] =[0, 255, 0, 255]
+    let wide: Inline[i64, 4] = [-9223372036854775808, 9223372036854775807, 0, -1]
+    let narrow: Inline[i64, 4] = [-128, 127, 0, -1]
+    let positive: Inline[i64, 4] = [3, 9, 3, 3]
+    let unsigned: Inline[u64, 4] = [0, 18446744073709551615, 0, 18446744073709551615]
+    let octets: Inline[u8, 4] = [0, 255, 0, 255]
     for k in 0u64 .. 4 {
-        if fresh_value(i64_in(-9223372036854775808, 9223372036854775807), k) != wide[k] ||
-            fresh_value(i64_in(-128, 127), k) != narrow[k] || fresh_value(i64_in(3, 9), k) !=
-            positive[k] || fresh_value(u64_in(0, 18446744073709551615), k) != unsigned[k] ||
-            fresh_value(u8_any(), k) != octets[k] {
+        if fresh_value(i64_in(-9223372036854775808, 9223372036854775807), k) != wide[k]
+            || fresh_value(i64_in(-128, 127), k) != narrow[k]
+            || fresh_value(i64_in(3, 9), k) != positive[k]
+            || fresh_value(u64_in(0, 18446744073709551615), k) != unsigned[k]
+            || fresh_value(u8_any(), k) != octets[k] {
             return false
         }
     }
-    if list.len(fresh_value(list_of(u64_in(0, 9), 0, 5), 0)) != 0 || fresh_value(string_of(ascii(
-        ), 0, 5), 0) != "" || list.len(fresh_value(list_of(u64_in(0, 9), 2, 5), 0)) != 2 {
+    if list.len(fresh_value(list_of(u64_in(0, 9), 0, 5), 0)) != 0
+        || fresh_value(string_of(ascii(), 0, 5), 0) != ""
+        || list.len(fresh_value(list_of(u64_in(0, 9), 2, 5), 0)) != 2 {
         return false
     }
-    if let Falsified(result) = search(config(), i64_in(-9223372036854775808,
-        9223372036854775807), successor_fits) {
+    if let Falsified(
+        result,
+    ) = search(config(), i64_in(-9223372036854775808, 9223372036854775807), successor_fits) {
         return result.index == 1 && result.rendered == "9223372036854775807"
     }
     false
@@ -214,11 +240,22 @@ fn prop_list_flags() -> bool {
     list.push(mut long_tape, 2)
     let mut long = source(0, 0, 8, Some(take long_tape))
     let large = draw(mut long, g)
-    !short.overrun && !long.overrun && list.len(small) == 2 && small[0] == 4 && small[1] == 7 &&
-        list.len(large) == 3 && large[0] == 4 && large[1] == 7 && large[2] == 2 && list.len(
-        short.tape) == 4 && list.len(long.tape) == 5 && list.len(short.spans) == 3 &&
-        short.spans[0].end == 1 && short.spans[1].label == 1 && short.spans[1].start == 1 &&
-        short.spans[1].end == 3
+    !short.overrun
+        && !long.overrun
+        && list.len(small) == 2
+        && small[0] == 4
+        && small[1] == 7
+        && list.len(large) == 3
+        && large[0] == 4
+        && large[1] == 7
+        && large[2] == 2
+        && list.len(short.tape) == 4
+        && list.len(long.tape) == 5
+        && list.len(short.spans) == 3
+        && short.spans[0].end == 1
+        && short.spans[1].label == 1
+        && short.spans[1].start == 1
+        && short.spans[1].end == 3
 }
 
 // Catches counting UTF-16 surrogate code points as scalar choices.
@@ -241,8 +278,11 @@ fn prop_one_of_span() -> bool {
     list.push(mut tape, 1)
     list.push(mut tape, 3)
     let mut s = source(0, 0, 2, Some(take tape))
-    draw(mut s, one_of(take gs)) == 93 && list.len(s.spans) == 1 && s.spans[0].label == 3 &&
-        s.spans[0].start == 1 && s.spans[0].end == 2
+    draw(mut s, one_of(take gs)) == 93
+        && list.len(s.spans) == 1
+        && s.spans[0].label == 3
+        && s.spans[0].start == 1
+        && s.spans[0].end == 2
 }
 
 fn reject_value(value: u64) -> bool {
@@ -272,11 +312,18 @@ fn prop_filter_rejects() -> bool {
 }
 
 fn all_pair() -> Gen[(bool, u8)] {
-    pair(bool_(), map_shown(u64_in(0, 2), fn(value: u64) -> u8 {
-        int.narrow(value)
-    }, fn(value: u8, mut text: String) {
-        string.push_u64(mut text, int.widen(value))
-    }))
+    pair(
+        bool_(),
+        map_shown(
+            u64_in(0, 2),
+            fn(value: u64) -> u8 {
+                int.narrow(value)
+            },
+            fn(value: u8, mut text: String) {
+                string.push_u64(mut text, int.widen(value))
+            },
+        ),
+    )
 }
 
 fn all_pair_passes(value: (bool, u8)) -> Result[(), String] {
@@ -288,17 +335,23 @@ fn all_pair_passes(value: (bool, u8)) -> Result[(), String] {
 fn prop_all_order() -> bool {
     let mut c = config()
     c.cases = 6
-    let expected: Inline[(bool, u8), 6] =[(false, 0), (false, 1), (false, 2), (true, 0), (true, 1),
-        (true, 2)]
+    let expected: Inline[
+        (bool, u8),
+        6,
+    ] = [(false, 0), (false, 1), (false, 2), (true, 0), (true, 1), (true, 2)]
     for i in 0u64 .. 6 {
         let target = expected[i]
-        let Falsified(result) = all(c, all_pair(), fn(value: (bool, u8)) -> Result[(), String] {
-            if value == target {
-                Error(string.from("target"))
-            } else {
-                Ok(())
-            }
-        }) else {
+        let Falsified(result) = all(
+            c,
+            all_pair(),
+            fn(value: (bool, u8)) -> Result[(), String] {
+                if value == target {
+                    Error(string.from("target"))
+                } else {
+                    Ok(())
+                }
+            },
+        ) else {
             return false
         }
         if result.index != i || result.cases != i + 1 {
@@ -331,8 +384,9 @@ fn prop_all_corner() -> bool {
         return false
     }
     if let Falsified(replayed) = search(replay(config(), text), all_pair(), all_corner_law) {
-        return replayed.index == 5 && replayed.rendered == "(true, 2)" && replayed.message ==
-            "corner"
+        return replayed.index == 5
+            && replayed.rendered == "(true, 2)"
+            && replayed.message == "corner"
     }
     false
 }
@@ -340,13 +394,16 @@ fn prop_all_corner() -> bool {
 // Catches skipping a live word, recording the wrong position or continuing with a dummy value.
 // expect: run prop_all_unbounded_position() = true
 fn prop_all_unbounded_position() -> bool {
-    let g = make(fn(mut s: Source) -> u64 {
-        if below(mut s, 2) == 0 {
-            return 0
-        }
-        let _ = below(mut s, 1)
-        1u64 / word(mut s)
-    }, show_u64)
+    let g = make(
+        fn(mut s: Source) -> u64 {
+            if below(mut s, 2) == 0 {
+                return 0
+            }
+            let _ = below(mut s, 1)
+            1u64 / word(mut s)
+        },
+        show_u64,
+    )
     match all(config(), g, law_passes) {
         Unbounded(at) => at == 2,
         _ => false,
@@ -398,15 +455,18 @@ fn prop_all_limits_and_rejects() -> bool {
 // Catches sampling weighted choices at the probability endpoints on a variable-length path.
 // expect: run prop_all_weighted() = true
 fn prop_all_weighted() -> bool {
-    let g = make(fn(mut s: Source) -> u64 {
-        if weighted(mut s, 0, 100) {
-            2
-        } else if weighted(mut s, 100, 100) {
-            1
-        } else {
-            0
-        }
-    }, show_u64)
+    let g = make(
+        fn(mut s: Source) -> u64 {
+            if weighted(mut s, 0, 100) {
+                2
+            } else if weighted(mut s, 100, 100) {
+                1
+            } else {
+                0
+            }
+        },
+        show_u64,
+    )
     let mut c = config()
     c.cases = 3
     let Falsified(first) = all(c, g, require_nonzero) else {
@@ -528,8 +588,9 @@ fn prop_shrink_sum() -> bool {
         return false
     }
     if let Falsified(reproduced) = search(replay(config(), printed), g, sum_below_ten) {
-        return reproduced.rendered == "[10]" && reproduced.shrinks == 0 && reproduced.message ==
-            "sum >= 10"
+        return reproduced.rendered == "[10]"
+            && reproduced.shrinks == 0
+            && reproduced.message == "sum >= 10"
     }
     false
 }
@@ -538,12 +599,16 @@ fn prop_shrink_sum() -> bool {
 // expect: run prop_shrink_length() = true
 fn prop_shrink_length() -> bool {
     let mut tape: List[u64] = list.new()
-    let words: Inline[u64, 9] =[1, 5, 1, 6, 1, 7, 1, 8, 0]
+    let words: Inline[u64, 9] = [1, 5, 1, 6, 1, 7, 1, 8, 0]
     for value in words {
         list.push(mut tape, value)
     }
-    let result = shrink_from(config(), list_of(u64_in(0, 100), 0, 50), length_below_three,
-        take tape)
+    let result = shrink_from(
+        config(),
+        list_of(u64_in(0, 100), 0, 50),
+        length_below_three,
+        take tape,
+    )
     result.rendered == "[0, 0, 0]"
 }
 
@@ -562,8 +627,12 @@ fn prop_shrink_pair() -> bool {
     let mut tape: List[u64] = list.new()
     list.push(mut tape, 7)
     list.push(mut tape, 5)
-    let result = shrink_from(config(), pair(u64_in(0, 100), u64_in(0, 100)), pair_sum_below_ten,
-        take tape)
+    let result = shrink_from(
+        config(),
+        pair(u64_in(0, 100), u64_in(0, 100)),
+        pair_sum_below_ten,
+        take tape,
+    )
     result.rendered == "(0, 10)"
 }
 
@@ -593,8 +662,12 @@ fn prop_shrink_duplicates() -> bool {
     let mut tape: List[u64] = list.new()
     list.push(mut tape, 9)
     list.push(mut tape, 9)
-    let result = shrink_from(config(), pair(u64_in(0, 100), u64_in(0, 100)), duplicate_failure,
-        take tape)
+    let result = shrink_from(
+        config(),
+        pair(u64_in(0, 100), u64_in(0, 100)),
+        duplicate_failure,
+        take tape,
+    )
     result.rendered == "(3, 3)"
 }
 
@@ -612,9 +685,11 @@ fn prop_shrink_generator_error() -> bool {
 // expect: run prop_shrink_generator_failure() = true
 fn prop_shrink_generator_failure() -> bool {
     let g = make(failing_generator, show_u64)
-    let result = isolate(fn() -> Outcome {
-        search(config(), g, law_passes)
-    })
+    let result = isolate(
+        fn() -> Outcome {
+            search(config(), g, law_passes)
+        },
+    )
     prop_failure_text(take result, "prop: generator failed at case 0")
 }
 
@@ -656,8 +731,14 @@ fn seed_case(take trial: Case[(u64, (u64, u64))]) -> Result[(), String] {
 // Catches either seed affecting the other stream at the spawn boundary.
 // expect: run prop_tasks_seed_isolation(tasks) = true
 fn prop_tasks_seed_isolation(tasks: Tasks) -> bool waits {
-    let vectors: Inline[(u64, u64, u64, u64), 3] =[(5, 5, 0x3eb2ecbc903907fc, 4), (5, 6,
-        0x7fe2811fc126dc6f, 4), (2, 5, 0x3eb2ecbc903907fc, 8)]
+    let vectors: Inline[
+        (u64, u64, u64, u64),
+        3,
+    ] = [
+        (5, 5, 0x3eb2ecbc903907fc, 4),
+        (5, 6, 0x7fe2811fc126dc6f, 4),
+        (2, 5, 0x3eb2ecbc903907fc, 8),
+    ]
     for (data_seed, sim_seed, expected_world, expected_value) in vectors {
         let mut c = config()
         c.seed = data_seed
@@ -746,10 +827,13 @@ fn prop_tasks_script_shrink_replay_case(tasks: Tasks, seed: Option[u64]) -> bool
         return false
     }
     c.seed = 2
-    if let Falsified(reproduced) = search_tasks(tasks, replay(take c, printed), g,
-        script_wakes_at_wrong_tick) {
-        return reproduced.index == smallest.index && reproduced.rendered == smallest.rendered &&
-            reproduced.message == smallest.message && reproduced.shrinks == 0
+    if let Falsified(
+        reproduced,
+    ) = search_tasks(tasks, replay(take c, printed), g, script_wakes_at_wrong_tick) {
+        return reproduced.index == smallest.index
+            && reproduced.rendered == smallest.rendered
+            && reproduced.message == smallest.message
+            && reproduced.shrinks == 0
     }
     false
 }
@@ -770,9 +854,9 @@ fn pilot_rare(take run: sim.world.ScriptRun) -> (bool, sim.world.Feedback) {
     let mut trace = take feedback
     let mut first = sim.world.plan_from(trial.script, 0)
     let mut second = sim.world.plan_from(trial.script, 1)
-    let hit = sim.world.pick_observed(mut first, mut trace, 0, 0, 16) == 15 &&
-        sim.world.pick_observed(mut second, mut trace, 1, 1, 16) == 15 && sim.world.pick_observed(
-        mut first, mut trace, 0, 2, 16) == 15
+    let hit = sim.world.pick_observed(mut first, mut trace, 0, 0, 16) == 15
+        && sim.world.pick_observed(mut second, mut trace, 1, 1, 16) == 15
+        && sim.world.pick_observed(mut first, mut trace, 0, 2, 16) == 15
     (!hit, take trace)
 }
 
@@ -783,8 +867,9 @@ fn pilot_fixed_rare(take trial: Case[sim.world.Script]) -> Result[(), String] {
     }
     let mut first = sim.world.plan_from(trial.value, 0)
     let mut second = sim.world.plan_from(trial.value, 1)
-    if sim.world.pick(mut first, 16) == 15 && sim.world.pick(mut second, 16) == 15 &&
-        sim.world.pick(mut first, 16) == 15 {
+    if sim.world.pick(mut first, 16) == 15
+        && sim.world.pick(mut second, 16) == 15
+        && sim.world.pick(mut first, 16) == 15 {
         Error(string.from("three modeled transitions"))
     } else {
         Ok(())
@@ -793,8 +878,15 @@ fn pilot_fixed_rare(take trial: Case[sim.world.Script]) -> Result[(), String] {
 
 // expect: run sim_script_campaign_fixed_replay(tasks) = true
 fn sim_script_campaign_fixed_replay(tasks: Tasks) -> bool waits {
-    let cfg = sim.world.CampaignConfig(seed: 0, cases: 128, providers: 2, max_draws: 2,
-        max_features: 64, case_steps: 1000000, case_bytes: 1048576)
+    let cfg = sim.world.CampaignConfig(
+        seed: 0,
+        cases: 128,
+        providers: 2,
+        max_draws: 2,
+        max_features: 64,
+        case_steps: 1000000,
+        case_bytes: 1048576,
+    )
     let run = sim.world.campaign(tasks, cfg, pilot_seed_script, pilot_rare)
     let sim.world.CampaignResult(failure: take failure, ..) = take run
     let Some(take hit) = take failure else {
@@ -822,8 +914,9 @@ fn sim_script_campaign_fixed_replay(tasks: Tasks) -> bool waits {
     let minimized_case = shrink_tasks_from(tasks, settings, g, pilot_fixed_rare, 48, input)
     let mut minimized = string.new()
     token(minimized_case, mut minimized)
-    if let Falsified(replayed) = search_tasks(tasks, replay(take settings, minimized), g,
-        pilot_fixed_rare) {
+    if let Falsified(
+        replayed,
+    ) = search_tasks(tasks, replay(take settings, minimized), g, pilot_fixed_rare) {
         return replayed.index == 48 && replayed.message == "three modeled transitions"
     }
     false

@@ -51,15 +51,25 @@ fn event(tx: Sender[Event], prefix: String, name: String) -> () {
     }
 }
 
-fn acquired(take handle: Option[HostFile], take lock: Option[std.file.Lock], name: String,
-    variant: String, tx: Sender[Event]) -> Result[Owned, m1.support.Error] {
+fn acquired(
+    take handle: Option[HostFile],
+    take lock: Option[std.file.Lock],
+    name: String,
+    variant: String,
+    tx: Sender[Event],
+) -> Result[Owned, m1.support.Error] {
     let mut failure = string.from("error-release-")
     string.push(mut failure, name)
     let mut line = string.from("acquire=")
     string.push(mut line, name)
-    let owner = Owned(handle: take handle, lock: take lock, name: string.from(name),
-        injected: variant == failure || variant == "error-cleanup-all", tx: channel.sender(
-        tx)) ?=> |(c, _)| m1.support.ambient_capacity(c)
+    let owner = Owned(
+        handle: take handle,
+        lock: take lock,
+        name: string.from(name),
+        injected: variant == failure || variant == "error-cleanup-all",
+        tx: channel.sender(tx),
+    )
+        ?=> |(c, _)| m1.support.ambient_capacity(c)
     match channel.try_send(tx, Line(take line)) {
         Ok(()) => {},
         Error(_) => fail("trace capacity")
@@ -91,8 +101,10 @@ fn copy_files(d: Dir, variant: String, tx: Sender[Event]) -> Result[(), m1.suppo
     }
     let source_file = io(std.file.open(d, source_path, Read), "Io@open-source")?
     let mut source = acquired(Some(take source_file), None, "source", variant, tx)?
-    let destination_file = io(std.file.open(d, "destination.txt", CreateNew),
-        "Io@create-destination")?
+    let destination_file = io(
+        std.file.open(d, "destination.txt", CreateNew),
+        "Io@create-destination",
+    )?
     let mut destination = acquired(Some(take destination_file), None, "destination", variant, tx)?
     let lf = io(std.file.open(d, "lock.txt", Append), "Lock@acquire")?
     let locked = match std.file.try_lock(take lf) {
@@ -133,8 +145,14 @@ fn copy_files(d: Dir, variant: String, tx: Sender[Event]) -> Result[(), m1.suppo
     Ok(())
 }
 
-fn run(out: Stdout, parent: Dir, input: String, variant: String, take tx: Sender[Event],
-    take rx: Receiver[Event]) -> Result[(), m1.support.Error] waits {
+fn run(
+    out: Stdout,
+    parent: Dir,
+    input: String,
+    variant: String,
+    take tx: Sender[Event],
+    take rx: Receiver[Event],
+) -> Result[(), m1.support.Error] waits {
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let directory = io(std.dir.create_temp(parent, mut name), "Io@temp")?
     let temporary = match Temp(parent, name: take name) {
@@ -152,11 +170,13 @@ fn run(out: Stdout, parent: Dir, input: String, variant: String, take tx: Sender
     let mut holder: Option[std.file.Lock] = None
     if variant == "error-lock" {
         let f = io(std.file.open(directory, "lock.txt", Append), "Io@setup")?
-        holder = Some(match std.file.try_lock(take f) {
-            Ok(take l) => l,
-            Error(Capacity(c, take returned)) => return lock_capacity(c, take returned),
-            Error(_) => return Error(m1.support.error("Lock@setup"))
-        })
+        holder = Some(
+            match std.file.try_lock(take f) {
+                Ok(take l) => l,
+                Error(Capacity(c, take returned)) => return lock_capacity(c, take returned),
+                Error(_) => return Error(m1.support.error("Lock@setup"))
+            },
+        )
     }
     let outcome = copy_files(directory, variant, tx)
     let _ = replace(mut holder, None)
@@ -187,11 +207,14 @@ fn run(out: Stdout, parent: Dir, input: String, variant: String, take tx: Sender
     }
     let mut rendered = m1.support.name("destination-bytes=", list.len(data), " sum=")
     string.push_u64(mut rendered, list.sum_bytes(data))
-    string.push(mut rendered, if free {
-        " lock-free=true\n"
-    } else {
-        " lock-free=false\n"
-    })
+    string.push(
+        mut rendered,
+        if free {
+            " lock-free=true\n"
+        } else {
+            " lock-free=false\n"
+        },
+    )
     m1.support.put(out, rendered)?
     let mut primary = outcome
     if let Ok(()) = primary {

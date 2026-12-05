@@ -220,102 +220,145 @@ fn table_cell(slot: u64) -> TableCell {
         list.push(mut digits, rest % size)
         rest = rest / size
     }
-    TableCell(entry: digits[0], position: digits[1], successor: digits[2], header: digits[3],
-        end: digits[4], at: digits[5], fault: digits[6], walk: digits[7], fence: digits[8],
-        previous: digits[9], predecessor: digits[10])
+    TableCell(
+        entry: digits[0],
+        position: digits[1],
+        successor: digits[2],
+        header: digits[3],
+        end: digits[4],
+        at: digits[5],
+        fault: digits[6],
+        walk: digits[7],
+        fence: digits[8],
+        previous: digits[9],
+        predecessor: digits[10],
+    )
 }
 
 fn table_push_value(mut out: String, axis: u64, value: u64) {
     if axis == 0 {
-        string.push(mut out, if value == TABLE_OWNER {
-            "owner"
-        } else {
-            "follower"
-        })
+        string.push(
+            mut out,
+            if value == TABLE_OWNER {
+                "owner"
+            } else {
+                "follower"
+            },
+        )
     } else if axis == 1 {
-        string.push(mut out, if value == TABLE_MIDDLE {
-            "middle"
-        } else {
-            "terminal"
-        })
+        string.push(
+            mut out,
+            if value == TABLE_MIDDLE {
+                "middle"
+            } else {
+                "terminal"
+            },
+        )
     } else if axis == 2 {
-        string.push(mut out, if value == TABLE_NO_SUCCESSOR {
-            "no-successor"
-        } else if value == TABLE_GOOD_SUCCESSOR {
-            "good-successor"
-        } else {
-            "torn-successor"
-        })
+        string.push(
+            mut out,
+            if value == TABLE_NO_SUCCESSOR {
+                "no-successor"
+            } else if value == TABLE_GOOD_SUCCESSOR {
+                "good-successor"
+            } else {
+                "torn-successor"
+            },
+        )
     } else if axis == 3 {
-        string.push(mut out, if value == TABLE_GOOD {
-            "header-good"
-        } else {
-            "header-bad"
-        })
+        string.push(
+            mut out,
+            if value == TABLE_GOOD {
+                "header-good"
+            } else {
+                "header-bad"
+            },
+        )
     } else if axis == 4 {
-        string.push(mut out, if value == TABLE_END_GOOD {
-            "end-good"
-        } else if value == TABLE_END_MISSING {
-            "end-missing"
-        } else {
-            "end-bad"
-        })
+        string.push(
+            mut out,
+            if value == TABLE_END_GOOD {
+                "end-good"
+            } else if value == TABLE_END_MISSING {
+                "end-missing"
+            } else {
+                "end-bad"
+            },
+        )
     } else if axis == 5 {
-        string.push(mut out, if value == TABLE_BELOW {
-            "below"
-        } else {
-            "at-or-above"
-        })
+        string.push(
+            mut out,
+            if value == TABLE_BELOW {
+                "below"
+            } else {
+                "at-or-above"
+            },
+        )
     } else if axis == 6 {
-        string.push(mut out, if value == TABLE_CLEAN_EOF {
-            "clean-eof"
-        } else if value == TABLE_ZERO_TAIL {
-            "zero-tail"
-        } else if value == TABLE_TRUNCATED {
-            "truncated"
-        } else if value == TABLE_BAD_LENGTH {
-            "bad-length"
-        } else if value == TABLE_BAD_CHECKSUM {
-            "bad-checksum"
-        } else if value == TABLE_BAD_FRAME_HEAD {
-            "bad-frame-head"
-        } else {
-            "straddle"
-        })
+        string.push(
+            mut out,
+            if value == TABLE_CLEAN_EOF {
+                "clean-eof"
+            } else if value == TABLE_ZERO_TAIL {
+                "zero-tail"
+            } else if value == TABLE_TRUNCATED {
+                "truncated"
+            } else if value == TABLE_BAD_LENGTH {
+                "bad-length"
+            } else if value == TABLE_BAD_CHECKSUM {
+                "bad-checksum"
+            } else if value == TABLE_BAD_FRAME_HEAD {
+                "bad-frame-head"
+            } else {
+                "straddle"
+            },
+        )
     } else if axis == 7 {
-        string.push(mut out, if value == TABLE_NA {
-            "walk-na"
-        } else if value == TABLE_STABLE {
-            "stable-walk"
-        } else {
-            "changing-first-walk"
-        })
+        string.push(
+            mut out,
+            if value == TABLE_NA {
+                "walk-na"
+            } else if value == TABLE_STABLE {
+                "stable-walk"
+            } else {
+                "changing-first-walk"
+            },
+        )
     } else if axis == 8 {
-        string.push(mut out, if value == TABLE_NA {
-            "fence-na"
-        } else if value == TABLE_GRANTED {
-            "fence-granted"
-        } else if value == TABLE_LOCK_HELD {
-            "fence-refused-lock-held"
-        } else if value == TABLE_WAIT {
-            "fence-refused-lock-free-then-granted"
-        } else {
-            "fence-refused-to-deadline"
-        })
+        string.push(
+            mut out,
+            if value == TABLE_NA {
+                "fence-na"
+            } else if value == TABLE_GRANTED {
+                "fence-granted"
+            } else if value == TABLE_LOCK_HELD {
+                "fence-refused-lock-held"
+            } else if value == TABLE_WAIT {
+                "fence-refused-lock-free-then-granted"
+            } else {
+                "fence-refused-to-deadline"
+            },
+        )
     } else if axis == 9 {
-        string.push(mut out, if value == TABLE_NA {
-            "previous-na"
-        } else if value == TABLE_INITIAL {
-            "initial-capture"
-        } else {
-            "advancing-from-published"
-        })
+        string.push(
+            mut out,
+            if value == TABLE_NA {
+                "previous-na"
+            } else if value == TABLE_INITIAL {
+                "initial-capture"
+            } else {
+                "advancing-from-published"
+            },
+        )
     } else {
-        string.push(mut out, if value == TABLE_PREDECESSOR {
-            "after-predecessor"
-        } else {
-            "first-live"
-        })
+        string.push(
+            mut out,
+            if value == TABLE_PREDECESSOR {
+                "after-predecessor"
+            } else {
+                "first-live"
+            },
+        )
     }
 }
 
@@ -343,27 +386,30 @@ fn table_cell_text(cell: TableCell) -> String {
 }
 
 fn table_push_answer(mut out: String, answer: u64) {
-    string.push(mut out, if answer == TABLE_ACCEPT {
-        "accept"
-    } else if answer == TABLE_TORN_STOP {
-        "torn_stop"
-    } else if answer == TABLE_ABSENT {
-        "absent"
-    } else if answer == TABLE_RETAIN_PREVIOUS {
-        "retain_previous_capture"
-    } else if answer == TABLE_DIVERGED {
-        "diverged"
-    } else if answer == TABLE_CORRUPT_HEADER {
-        "corrupt_header"
-    } else if answer == TABLE_CORRUPT_FRAME {
-        "corrupt_frame"
-    } else if answer == TABLE_DEADLINE_HIT {
-        "deadline"
-    } else if answer == TABLE_RESTART_FIRST_WALK {
-        "restart_first_walk"
-    } else {
-        "wait"
-    })
+    string.push(
+        mut out,
+        if answer == TABLE_ACCEPT {
+            "accept"
+        } else if answer == TABLE_TORN_STOP {
+            "torn_stop"
+        } else if answer == TABLE_ABSENT {
+            "absent"
+        } else if answer == TABLE_RETAIN_PREVIOUS {
+            "retain_previous_capture"
+        } else if answer == TABLE_DIVERGED {
+            "diverged"
+        } else if answer == TABLE_CORRUPT_HEADER {
+            "corrupt_header"
+        } else if answer == TABLE_CORRUPT_FRAME {
+            "corrupt_frame"
+        } else if answer == TABLE_DEADLINE_HIT {
+            "deadline"
+        } else if answer == TABLE_RESTART_FIRST_WALK {
+            "restart_first_walk"
+        } else {
+            "wait"
+        },
+    )
 }
 
 fn table_expected(answer: u64, wanted: u64, walks: u64, probes: u64) -> TableVerdict {
@@ -415,8 +461,10 @@ fn table_verdict(cell: TableCell) -> TableVerdict {
     // A first-live S that is absent leaves no segment, and the fence is the
     // terminal segment's (§3.3b step 2), so nothing can refuse a capture.
     let first_live = cell.predecessor == TABLE_FIRST_LIVE
-    let leaves_none = first_live && cell.header == TABLE_BAD && cell.successor ==
-        TABLE_NO_SUCCESSOR && !certified
+    let leaves_none = first_live
+        && cell.header == TABLE_BAD
+        && cell.successor == TABLE_NO_SUCCESSOR
+        && !certified
     if !owner && leaves_none && cell.fence != TABLE_GRANTED {
         return TableImpossible(TABLE_NO_SEGMENT_TO_FENCE)
     }

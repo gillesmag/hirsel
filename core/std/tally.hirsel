@@ -58,11 +58,13 @@ pub type HandleError = Exhausted | Capacity(Capacity)
 /// Alloc: the channel's charge for max(n, 1) items of (u64, T), and n x size(Option[T]).
 /// Ex: `let mut hits = std.tally.new(64, fn() -> u64 { 0 }, fn(take a: u64, take b: u64) -> u64 { a + b })?`
 pub fn new[T: send](n: u64, start: fn() -> T, combine: fn(take T, take T) -> T) -> Tally[T] {
-    let (tx, rx): (Sender[(u64, T)], Receiver[(u64, T)]) = channel.new(if n == 0 {
-        1
-    } else {
-        n
-    })
+    let (tx, rx): (Sender[(u64, T)], Receiver[(u64, T)]) = channel.new(
+        if n == 0 {
+            1
+        } else {
+            n
+        },
+    )
     let slots: List[Option[T]] = list.with_capacity(n)
     Tally(tx: take tx, rx: take rx, slots: take slots, cap: n, start, combine)
 }
@@ -137,8 +139,14 @@ pub fn read[T: plain](mut t: Tally[T]) -> T {
 /// schedule. Waits for every issued handle. Events: one receive per message plus one.
 /// Ex: `let total = std.tally.finish(take hits)`
 pub fn finish[T: send](take t: Tally[T]) -> T waits {
-    let Tally(tx: take tx, rx: take rx, slots: take slots0, cap: _, start: first, combine: f) =
-        take t
+    let Tally(
+        tx: take tx,
+        rx: take rx,
+        slots: take slots0,
+        cap: _,
+        start: first,
+        combine: f,
+    ) = take t
     {
         let closed = take tx
     }

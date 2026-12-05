@@ -1,14 +1,23 @@
 // Reads one round's edges in order, with one handle per local pack or one
 // GET window per pack on a non-Preview Bucket.
-fn tiered_pager_read_edges(mut input: pager.TieredPagerInput, mut pager_cache: pager.TieredCache,
-    owner: types.StoreKey, demand: pager.TieredPointDemand, edges: List[format.TieredTarget]) ->
-    Result[List[Result[Arc[format.TieredFrame], types.Failure]], types.Failure] waits {
+fn tiered_pager_read_edges(
+    mut input: pager.TieredPagerInput,
+    mut pager_cache: pager.TieredCache,
+    owner: types.StoreKey,
+    demand: pager.TieredPointDemand,
+    edges: List[format.TieredTarget],
+) -> Result[List[Result[Arc[format.TieredFrame], types.Failure]], types.Failure] waits {
     if list.len(edges) > 1 {
         match input {
-            PagerLocal(..) => return tiered_pager_local_batch(mut input, mut pager_cache, owner,
-                demand, edges),
-            PagerObjects(_, _, _, None) => return tiered_pager_bucket_batch(mut input,
-                mut pager_cache, owner, demand, edges),
+            PagerLocal(
+                ..,
+            ) => return tiered_pager_local_batch(mut input, mut pager_cache, owner, demand, edges),
+            PagerObjects(
+                _,
+                _,
+                _,
+                None,
+            ) => return tiered_pager_bucket_batch(mut input, mut pager_cache, owner, demand, edges),
             PagerObjects(_, _, _, Some(_)) => (),
         }
     }
@@ -21,9 +30,13 @@ fn tiered_pager_read_edges(mut input: pager.TieredPagerInput, mut pager_cache: p
     Ok(take fetched)
 }
 
-fn tiered_pager_local_batch(mut input: pager.TieredPagerInput, mut pager_cache: pager.TieredCache,
-    owner: types.StoreKey, demand: pager.TieredPointDemand, edges: List[format.TieredTarget]) ->
-    Result[List[Result[Arc[format.TieredFrame], types.Failure]], types.Failure] waits {
+fn tiered_pager_local_batch(
+    mut input: pager.TieredPagerInput,
+    mut pager_cache: pager.TieredCache,
+    owner: types.StoreKey,
+    demand: pager.TieredPointDemand,
+    edges: List[format.TieredTarget],
+) -> Result[List[Result[Arc[format.TieredFrame], types.Failure]], types.Failure] waits {
     let width = list.len(edges)
     let mut fetched: List[Result[Arc[format.TieredFrame], types.Failure]] = list.new()
     types.capacity(list.try_reserve(mut fetched, width))?
@@ -33,9 +46,13 @@ fn tiered_pager_local_batch(mut input: pager.TieredPagerInput, mut pager_cache: 
     // are fixed for the round, so each local sequence names one immutable pack.
     for slot in 0u64 .. width {
         let seq = format.tiered_frame_id(edges[slot]).pack
-        let assigned = map.update(mut groups, seq, scoped fn(mut group: (u64, u64)) {
-            group = (group.0, slot)
-        })
+        let assigned = map.update(
+            mut groups,
+            seq,
+            scoped fn(mut group: (u64, u64)) {
+                group = (group.0, slot)
+            },
+        )
         if let None = assigned {
             types.capacity(map.try_reserve(mut groups, 1))?
             types.capacity(list.try_reserve(mut opened, 1))?
@@ -50,8 +67,16 @@ fn tiered_pager_local_batch(mut input: pager.TieredPagerInput, mut pager_cache: 
         // Probe and admit in request order, even for repeated offsets. The
         // same frame reader handles Preview and only opens local cache misses.
         let mut delivered = match pager.tiered_pager_demand_target(demand, edge) {
-            Ok(target) => tiered_pager_frame_with_pack(mut input, mut pager_cache, owner, target,
-                mut opened[index], last),
+            Ok(
+                target,
+            ) => tiered_pager_frame_with_pack(
+                mut input,
+                mut pager_cache,
+                owner,
+                target,
+                mut opened[index],
+                last,
+            ),
             Error(take problem) => Error(take problem),
         }
         if last {
@@ -68,21 +93,35 @@ fn tiered_pager_local_batch(mut input: pager.TieredPagerInput, mut pager_cache: 
     Ok(take fetched)
 }
 
-fn tiered_pager_bucket_batch(mut input: pager.TieredPagerInput, mut pager_cache: pager.TieredCache,
-    owner: types.StoreKey, demand: pager.TieredPointDemand, edges: List[format.TieredTarget]) ->
-    Result[List[Result[Arc[format.TieredFrame], types.Failure]], types.Failure] waits {
+fn tiered_pager_bucket_batch(
+    mut input: pager.TieredPagerInput,
+    mut pager_cache: pager.TieredCache,
+    owner: types.StoreKey,
+    demand: pager.TieredPointDemand,
+    edges: List[format.TieredTarget],
+) -> Result[List[Result[Arc[format.TieredFrame], types.Failure]], types.Failure] waits {
     let width = list.len(edges)
-    let (take positions, take pending) = manifest.disk_allocation(scoped fn() -> Result[(List[
-        Option[Result[Arc[format.TieredFrame], types.Failure]]], List[pager.TieredBucketTarget]),
-        types.Failure] {
-        // Reserve the two lists before probing the cache.
-        let mut positions: List[Option[Result[Arc[format.TieredFrame], types.Failure]]] =
-            list.with_capacity(width)
-        for _ in 0u64 .. width {
-            list.push(mut positions, None)
-        }
-        Ok((take positions, list.with_capacity(width)))
-    })?
+    let (
+        take positions,
+        take pending,
+    ) = manifest.disk_allocation(
+        scoped fn() -> Result[
+            (
+                List[Option[Result[Arc[format.TieredFrame], types.Failure]]],
+                List[pager.TieredBucketTarget],
+            ),
+            types.Failure,
+        ] {
+            // Reserve the two lists before probing the cache.
+            let mut positions: List[
+                Option[Result[Arc[format.TieredFrame], types.Failure]],
+            ] = list.with_capacity(width)
+            for _ in 0u64 .. width {
+                list.push(mut positions, None)
+            }
+            Ok((take positions, list.with_capacity(width)))
+        },
+    )?
     let mut outcomes = take positions
     let mut misses = take pending
     for slot in 0u64 .. width {
@@ -110,8 +149,15 @@ fn tiered_pager_bucket_batch(mut input: pager.TieredPagerInput, mut pager_cache:
             Ok(None) => {
                 let item = option.unwrap(target.object)
                 pager.tiered_warm_note(mut pager_cache, item, target.inventory.class)
-                list.push(mut misses, pager.TieredBucketTarget(slot: slot, pack: item, edge: clone(
-                    edge), direction: target.direction))
+                list.push(
+                    mut misses,
+                    pager.TieredBucketTarget(
+                        slot: slot,
+                        pack: item,
+                        edge: clone(edge),
+                        direction: target.direction,
+                    ),
+                )
             },
             Error(take problem) => {
                 outcomes[slot] = Some(Error(take problem))
@@ -125,16 +171,26 @@ fn tiered_pager_bucket_batch(mut input: pager.TieredPagerInput, mut pager_cache:
             } else {
                 demand.deadline
             }
-            list.sort(mut misses, fn(a: pager.TieredBucketTarget, b: pager.TieredBucketTarget) ->
-                Order {
-                order.compare((a.pack.seq, a.slot), (b.pack.seq, b.slot))
-            })
-            let batch = manifest.disk_allocation(scoped fn() -> Result[pager.TieredBucketBatch,
-                types.Failure] {
-                history.plan_bucket_batch(misses, deadline)
-            })?
-            fetch_bucket_batch(client, mut cache, owner, demand.next_stamp, misses, batch,
-                mut outcomes)?
+            list.sort(
+                mut misses,
+                fn(a: pager.TieredBucketTarget, b: pager.TieredBucketTarget) -> Order {
+                    order.compare((a.pack.seq, a.slot), (b.pack.seq, b.slot))
+                },
+            )
+            let batch = manifest.disk_allocation(
+                scoped fn() -> Result[pager.TieredBucketBatch, types.Failure] {
+                    history.plan_bucket_batch(misses, deadline)
+                },
+            )?
+            fetch_bucket_batch(
+                client,
+                mut cache,
+                owner,
+                demand.next_stamp,
+                misses,
+                batch,
+                mut outcomes,
+            )?
         } else {
             fail("store: a Bucket batch needs an object client")
         }
@@ -153,10 +209,15 @@ fn tiered_pager_bucket_batch(mut input: pager.TieredPagerInput, mut pager_cache:
 
 // The batch's cached and stored files stay pinned until it ends, so making
 // room for a later window never evicts an earlier one (§13.2).
-fn fetch_bucket_batch(client: s3.Opener, mut cache: Option[pager.PackCacheIndex],
-    owner: types.StoreKey, next_stamp: u64, misses: List[pager.TieredBucketTarget],
-    batch: pager.TieredBucketBatch, mut outcomes: List[Option[Result[Arc[format.TieredFrame],
-    types.Failure]]]) -> Result[(), types.Failure] waits {
+fn fetch_bucket_batch(
+    client: s3.Opener,
+    mut cache: Option[pager.PackCacheIndex],
+    owner: types.StoreKey,
+    next_stamp: u64,
+    misses: List[pager.TieredBucketTarget],
+    batch: pager.TieredBucketBatch,
+    mut outcomes: List[Option[Result[Arc[format.TieredFrame], types.Failure]]],
+) -> Result[(), types.Failure] waits {
     let mut slots: List[u64] = list.new()
     let mut pending: List[pager.TieredBucketGet] = list.new()
     let window_count = list.len(batch.requests)
@@ -165,19 +226,33 @@ fn fetch_bucket_batch(client: s3.Opener, mut cache: Option[pager.PackCacheIndex]
     }
     let caching = match cache {
         None => false,
-        Some(_) => match (list.try_reserve(mut slots, window_count), list.try_reserve(mut pending,
-            window_count)) {
+        Some(
+            _,
+        ) => match (
+            list.try_reserve(mut slots, window_count),
+            list.try_reserve(mut pending, window_count),
+        ) {
             (Ok(()), Ok(())) => true,
             _ => false,
         },
     }
     if !caching {
-        let responses = history.read_tiered_bucket_windows(client, batch.requests,
-            pager.TIERED_GET_STREAMS)?
+        let responses = history.read_tiered_bucket_windows(
+            client,
+            batch.requests,
+            pager.TIERED_GET_STREAMS,
+        )?
         let mut slot_at = 0u64
         for response in responses {
-            let _ = history.unpack_bucket_window(owner, next_stamp, misses, batch.requests[slot_at],
-                batch.members[slot_at], response, mut outcomes)
+            let _ = history.unpack_bucket_window(
+                owner,
+                next_stamp,
+                misses,
+                batch.requests[slot_at],
+                batch.members[slot_at],
+                response,
+                mut outcomes,
+            )
             slot_at += 1
         }
         return Ok(())
@@ -188,8 +263,15 @@ fn fetch_bucket_batch(client: s3.Opener, mut cache: Option[pager.PackCacheIndex]
         if let Some(mut local) = cache {
             if let Some((take raw, key)) = history.tiered_window_cached(mut local, request) {
                 let cached_read: Result[Bytes, types.Failure] = Ok(take raw)
-                if history.unpack_bucket_window(owner, next_stamp, misses, request, members,
-                    cached_read, mut outcomes) {
+                if history.unpack_bucket_window(
+                    owner,
+                    next_stamp,
+                    misses,
+                    request,
+                    members,
+                    cached_read,
+                    mut outcomes,
+                ) {
                     pager.pack_cache_pin(mut local, key)
                     continue
                 }
@@ -207,8 +289,15 @@ fn fetch_bucket_batch(client: s3.Opener, mut cache: Option[pager.PackCacheIndex]
     for response in responses {
         let at = slots[answer_at]
         let request = batch.requests[at]
-        let valid = history.unpack_bucket_window(owner, next_stamp, misses, request,
-            batch.members[at], response, mut outcomes)
+        let valid = history.unpack_bucket_window(
+            owner,
+            next_stamp,
+            misses,
+            request,
+            batch.members[at],
+            response,
+            mut outcomes,
+        )
         if valid {
             if let Some(mut local) = cache {
                 if let Ok(raw) = response {

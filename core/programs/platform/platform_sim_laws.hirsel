@@ -34,14 +34,18 @@ fn wake_restart_reordered_ends(c: Clock, rnd: Random, seed_grant: Env) -> Result
         let next = gen + 1u64
         let take successor = restart_bare(take r, 4u64)
         r = take successor
-        expect(gens(r, "g") == one(next) && is_dirty(r, "g", next),
-            "restart: expected one successor")
+        expect(
+            gens(r, "g") == one(next) && is_dirty(r, "g", next),
+            "restart: expected one successor",
+        )
         for _ in 0u64 .. 2u64 + std.sim.world.pick(mut plan, 5u64) {
             let e = delayed[std.sim.world.pick(mut plan, list.len(delayed))]
             let more = apply(mut r, Got(clone(e)))
             pump(mut r, take more)
-            expect(gens(r, "g") == one(next) && is_dirty(r, "g", next),
-                "restart: stale end changed the owner")
+            expect(
+                gens(r, "g") == one(next) && is_dirty(r, "g", next),
+                "restart: stale end changed the owner",
+            )
         }
     }
     let due = T0 + 500u64
@@ -79,8 +83,11 @@ fn geneses(r: Rig, place: String) -> u64 {
 
 // One answer of `ensure` against the model's slot for the key: `Created` exactly when the
 // slot is empty, and always the slot's PlaceKey once it is filled. Fills the slot.
-fn modelled(take a: Result[PlaceAnswer, PlaceRefused], mut slot: Option[String], what: String) -> (
-    bool, String) {
+fn modelled(
+    take a: Result[PlaceAnswer, PlaceRefused],
+    mut slot: Option[String],
+    what: String,
+) -> (bool, String) {
     let (made, place) = match take a {
         Ok(PlaceCreated(take p)) => (true, take p),
         Ok(PlaceExists(take p)) => (false, take p),
@@ -88,8 +95,11 @@ fn modelled(take a: Result[PlaceAnswer, PlaceRefused], mut slot: Option[String],
     }
     match slot {
         None => expect(made, "\(what): the first commit did not answer Created"),
-        Some(held) => expect(!made && held == place,
-            "\(what): a filled key did not answer Exists with its PlaceKey"),
+        Some(
+            held,
+        ) => expect(
+            !made && held == place, "\(what): a filled key did not answer Exists with its PlaceKey",
+        ),
     }
     slot = Some(string.from(place))
     (made, take place)
@@ -132,12 +142,17 @@ fn one_child_case(c: Clock, rnd: Random, crash_at: u64, wake_at: u64) waits {
         }
     }
     expect(created <= 1u64, "\(what): more than one answer was Created")
-    expect(has_group(r, place) && listed(r, None, 10u32) == "r-1=\(place)",
-        "\(what): the catalog does not hold exactly one child for the key")
+    expect(
+        has_group(r, place)
+            && listed(r, None, 10u32)
+                == "r-1=\(place)", "\(what): the catalog does not hold exactly one child for the key",
+    )
     started += geneses(r, place)
     let mut done = restart(take r, 4u64)
-    expect(listed(done, None, 10u32) == "r-1=\(place)",
-        "\(what): a restart changed the class's children")
+    expect(
+        listed(done, None, 10u32)
+            == "r-1=\(place)", "\(what): a restart changed the class's children",
+    )
     started += geneses(done, place)
     let expected: u64 = if wake_at == 0u64 {
         0u64

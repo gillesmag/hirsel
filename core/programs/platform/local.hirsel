@@ -406,16 +406,26 @@ fn stop_kid(mut k: Kid) {
 // Carries out a Start of a serving child: the group's store at root/<workdir>, the
 // activation the host names, and the host's idle bound.
 fn start(mut a: Actor, take l: launcher.Launch, mut events: List[launcher.Event]) waits {
-    let launcher.Launch(group: take group, workdir: take workdir, mode: take mode,
-        assembly: take assembly, ..) = take l
+    let launcher.Launch(
+        group: take group,
+        workdir: take workdir,
+        mode: take mode,
+        assembly: take assembly,
+        ..,
+    ) = take l
     let role = launcher.role_of(mode)
     if let Install(_) = role {
         list.push(mut events, Refused(launcher.Child(group: clone(group), role: role), Mismatch))
         return
     }
     let ServingMode(gen, serve) = take mode else {
-        list.push(mut events, Refused(launcher.Child(group: clone(group), role: role),
-            Unbuilt(string.from("in-process launcher serves only"))))
+        list.push(
+            mut events,
+            Refused(
+                launcher.Child(group: clone(group), role: role),
+                Unbuilt(string.from("in-process launcher serves only")),
+            ),
+        )
         return
     }
     let child = launcher.Child(group: clone(group), role: Serving(gen))
@@ -431,8 +441,9 @@ fn start(mut a: Actor, take l: launcher.Launch, mut events: List[launcher.Event]
     }
     let bucket_session: Option[LocalBucket] = match a.backing {
         DiskBacking => None,
-        BucketBacking(b) => Some(
-            share_bucket_with_prefix(b, bucket_session_prefix(b.prefix, group.name))),
+        BucketBacking(
+            b,
+        ) => Some(share_bucket_with_prefix(b, bucket_session_prefix(b.prefix, group.name))),
     }
     let built: Result[LaunchBacking, Refused] = match take bucket_session {
         None => {
@@ -466,22 +477,45 @@ fn start(mut a: Actor, take l: launcher.Launch, mut events: List[launcher.Event]
     }
     let job = a.next_job
     a.next_job += 1u64
-    list.push(mut a.kids, Kid(child: take child, stop: None, stopping: false, status: take root,
-        job: job, shard: 0u64, charge: 0u64, expect: serve.store_id, ready: false,
-        store_accepted: false,
-        selected: launcher.Selection(activation: serve.activation, assembly: take assembly),
-        dialer: None))
-    list.push(mut a.pending, Launch(job: job, name: string.from(group.name),
-        backing: take launch_backing, claim: clone(serve.move_envelope), sizing: a.sizing,
-        version: serve.activation, idle: serve.idle, sessions: a.sessions, available: 0u64))
+    list.push(
+        mut a.kids,
+        Kid(
+            child: take child,
+            stop: None,
+            stopping: false,
+            status: take root,
+            job: job,
+            shard: 0u64,
+            charge: 0u64,
+            expect: serve.store_id,
+            ready: false,
+            store_accepted: false,
+            selected: launcher.Selection(activation: serve.activation, assembly: take assembly),
+            dialer: None,
+        ),
+    )
+    list.push(
+        mut a.pending,
+        Launch(
+            job: job,
+            name: string.from(group.name),
+            backing: take launch_backing,
+            claim: clone(serve.move_envelope),
+            sizing: a.sizing,
+            version: serve.activation,
+            idle: serve.idle,
+            sessions: a.sessions,
+            available: 0u64,
+        ),
+    )
 }
 
 fn local_store_directory(mut a: Actor, name: String) -> Result[Dir, Refused] waits {
     if let Some(dir) = workdir_of(mut a, name) {
         return Ok(dir)
     }
-    store.require_writable_directory(a.root, name) ?=> |e| Failed(
-        store_text("session store parent: ", e))
+    store.require_writable_directory(a.root, name)
+        ?=> |e| Failed(store_text("session store parent: ", e))
     let _ = std.dir.create_dir(a.root, name)
     let Some(dir) = workdir_of(mut a, name) else {
         return Error(Failed("workdir"))
@@ -530,8 +564,12 @@ fn job_index(a: Actor, job: u64) -> Option[u64] noalloc {
     None
 }
 
-fn admit_place(mut a: Actor, i: u64, take admitted: Option[(Client[()], u64)],
-    take why: Refused) waits {
+fn admit_place(
+    mut a: Actor,
+    i: u64,
+    take admitted: Option[(Client[()], u64)],
+    take why: Refused,
+) waits {
     a.admitting = false
     let mut events: List[launcher.Event] = list.new()
     match take admitted {
@@ -559,8 +597,12 @@ fn admit_place(mut a: Actor, i: u64, take admitted: Option[(Client[()], u64)],
 // A serving start this launcher refuses is reported to the host as `Spawn`, and its group's
 // waiting routes are answered with `why` once the host has applied the refusal, unless the
 // host started the group again at once (§14.9 "Ends").
-fn refuse_start(mut a: Actor, take child: launcher.Child, take why: Refused, mut events: List[
-    launcher.Event]) {
+fn refuse_start(
+    mut a: Actor,
+    take child: launcher.Child,
+    take why: Refused,
+    mut events: List[launcher.Event],
+) {
     list.push(mut a.refused, (string.from(child.group.name), clone(why)))
     list.push(mut events, Refused(take child, Spawn(refused_text(why))))
 }
@@ -608,8 +650,15 @@ fn delete_store(mut a: Actor, take name: String, mut events: List[launcher.Event
                 Error(_) => false,
             }
         },
-        BucketBacking(b) => erase_session_objects(a.tasks, a.net, a.clock, a.random,
-            share_bucket_with_prefix(b, bucket_session_prefix(b.prefix, name))),
+        BucketBacking(
+            b,
+        ) => erase_session_objects(
+            a.tasks,
+            a.net,
+            a.clock,
+            a.random,
+            share_bucket_with_prefix(b, bucket_session_prefix(b.prefix, name)),
+        ),
     }
     if gone {
         list.push(mut events, StoreDeleted(take name))
@@ -646,9 +695,16 @@ fn carry_out(mut a: Actor, take r: launcher.Request, mut events: List[launcher.E
             let mut children: List[launcher.ChildState] = list.new()
             for k in a.kids {
                 if k.charge != 0u64 {
-                    list.push(mut children, launcher.ChildState(child: clone(k.child),
-                        phase: Started, selection: Some(clone(k.selected)), answer: None,
-                        store_accepted: k.store_accepted))
+                    list.push(
+                        mut children,
+                        launcher.ChildState(
+                            child: clone(k.child),
+                            phase: Started,
+                            selection: Some(clone(k.selected)),
+                            answer: None,
+                            store_accepted: k.store_accepted,
+                        ),
+                    )
                 }
             }
             list.push(mut events, Inventory(take children, list.new(), list.new()))
@@ -679,12 +735,24 @@ fn carry_out(mut a: Actor, take r: launcher.Request, mut events: List[launcher.E
         CollectBegin => list.push(mut events, Fenced),
         Collect(_) => list.push(mut events, Collected(0u64)),
         CollectAbort => list.push(mut events, Collected(0u64)),
-        Admit(_, take attempt, _, _, _) => list.push(mut events,
-            AdmissionFailed(take attempt, Unassembled(string.from("in-process launcher")))),
+        Admit(
+            _,
+            take attempt,
+            _,
+            _,
+            _,
+        ) => list.push(
+            mut events,
+            AdmissionFailed(take attempt, Unassembled(string.from("in-process launcher"))),
+        ),
         AdmitData(_, _) => (),
         AdmitEnd(_) => (),
-        Assemble(take attempt) => list.push(mut events,
-            AdmissionFailed(take attempt, Unassembled(string.from("in-process launcher")))),
+        Assemble(
+            take attempt,
+        ) => list.push(
+            mut events,
+            AdmissionFailed(take attempt, Unassembled(string.from("in-process launcher"))),
+        ),
         CutoverAck(_, _) => (),
         SelectServing(take c, cut) => select_serving(mut a, take c, cut),
         // A place task here has no `places` stream, so nothing is ever asked of the host.
@@ -694,15 +762,32 @@ fn carry_out(mut a: Actor, take r: launcher.Request, mut events: List[launcher.E
         // An in-process host has no `host.fleet.listen`, so it asks for no link helper.
         StartLink(_, _, _, _) => (),
         InstallWorkerBucket(conn, _) => list.push(mut events, WorkerBucketInstalled(conn, false)),
-        StageAssets(_, take attempt, _, _, _, _) => list.push(mut events,
-            AssetsFailed(take attempt, string.from("in-process launcher"))),
+        StageAssets(
+            _,
+            take attempt,
+            _,
+            _,
+            _,
+            _,
+        ) => list.push(mut events, AssetsFailed(take attempt, string.from("in-process launcher"))),
         StageAssetsData(_, _) => (),
         StageAssetsEnd(_) => (),
-        StartCapture(take launch, _, _) => list.push(mut events, Refused(
-            launcher.Child(group: clone(launch.group), role: launcher.role_of(launch.mode)),
-            Mismatch)),
-        ReadCapture(attempt, _, _) => list.push(mut events,
-            CaptureFailed(attempt, "in-process launcher")),
+        StartCapture(
+            take launch,
+            _,
+            _,
+        ) => list.push(
+            mut events,
+            Refused(
+                launcher.Child(group: clone(launch.group), role: launcher.role_of(launch.mode)),
+                Mismatch,
+            ),
+        ),
+        ReadCapture(
+            attempt,
+            _,
+            _,
+        ) => list.push(mut events, CaptureFailed(attempt, "in-process launcher")),
         DropCapture(_) => (),
         SampleResidents(conn, _) => list.push(mut events, ResidentsSampled(conn, list.new())),
         EdgeRoutes(_) => (),
@@ -832,14 +917,24 @@ fn on_up(mut a: Actor, i: u64, take dialing: std.wsock.Dialer) waits {
     if mismatch {
         let want = option.unwrap(a.kids[i].expect)
         stop_kid(mut a.kids[i])
-        list.push(mut events,
-            Placed(take child, PlaceStoreMismatch(want.0, want.1, s.store_id.0, s.store_id.1)))
+        list.push(
+            mut events,
+            Placed(take child, PlaceStoreMismatch(want.0, want.1, s.store_id.0, s.store_id.1)),
+        )
     } else {
         a.kids[i].ready = true
         a.kids[i].dialer = Some(take dialing)
-        let ready = runner.PlaceReady(version: s.activation, store_hi: s.store_id.0,
-            store_lo: s.store_id.1, release: clone(s.release), ready_ns: host.mono_ns(a.clock),
-            ingress_sockets: 0u64, read: clone(s.read), describe: list.new(), archive: None)
+        let ready = runner.PlaceReady(
+            version: s.activation,
+            store_hi: s.store_id.0,
+            store_lo: s.store_id.1,
+            release: clone(s.release),
+            ready_ns: host.mono_ns(a.clock),
+            ingress_sockets: 0u64,
+            read: clone(s.read),
+            describe: list.new(),
+            archive: None,
+        )
         list.push(mut events, Placed(take child, PlaceOpened(take ready)))
         if let Some(id) = id_of(name) {
             count_up(mut a, id)
@@ -858,10 +953,17 @@ fn on_up(mut a: Actor, i: u64, take dialing: std.wsock.Dialer) waits {
 // hosted place answers it on its private endpoint.
 fn end_of(ended: Result[runner.Ended, runner.StartError], readable: bool) -> launcher.End {
     match ended {
-        Ok(Stopped(next)) => launcher.End(status: Code(0i32), report: Some(next),
-            readable: readable, oom_kills: None),
-        Ok(Unstarted) => launcher.End(status: Code(0i32), report: None, readable: false,
-            oom_kills: None),
+        Ok(
+            Stopped(next),
+        ) => launcher.End(
+            status: Code(0i32),
+            report: Some(next),
+            readable: readable,
+            oom_kills: None,
+        ),
+        Ok(
+            Unstarted,
+        ) => launcher.End(status: Code(0i32), report: None, readable: false, oom_kills: None),
         _ => launcher.End(status: Code(1i32), report: None, readable: false, oom_kills: None),
     }
 }
@@ -899,8 +1001,10 @@ fn on_down(mut a: Actor, i: u64, take ended: Result[runner.Ended, runner.StartEr
     let mut events: List[launcher.Event] = list.new()
     let mut failed: Option[Refused] = None
     if let Ok(Deposed(claim, origin)) = ended {
-        list.push(mut events,
-            Placed(clone(k.child), PlaceDeposed(claim.epoch, clone(claim.holder), clone(origin))))
+        list.push(
+            mut events,
+            Placed(clone(k.child), PlaceDeposed(claim.epoch, clone(claim.holder), clone(origin))),
+        )
         if !k.ready {
             failed = Some(Failed(string.from("deposed")))
         }
@@ -988,32 +1092,48 @@ fn forward_host(take f: Forward) -> () waits {
     }
 }
 
-fn declared[K, V](mut d: store.Declare, name: String, take key: std.codec.Key[K],
-    take value: std.codec.Codec[V]) -> Result[store.Table[K, V], store.Error] {
+fn declared[K, V](
+    mut d: store.Declare,
+    name: String,
+    take key: std.codec.Key[K],
+    take value: std.codec.Codec[V],
+) -> Result[store.Table[K, V], store.Error] {
     let table = store.declare_table(mut d, name, take key, take value)?
     store.finish(mut d, take table)
 }
 
 // The host store holds the session catalog beside the host's tables: one declaration.
-fn open_sessions(mut db: store.Db, max_places: u64) -> Result[Option[(Sessions, platform.Tables)],
-    store.Error] waits {
+fn open_sessions(
+    mut db: store.Db,
+    max_places: u64,
+) -> Result[Option[(Sessions, platform.Tables)], store.Error] waits {
     let mut d = store.declare(db, Migrate)?
     let catalog = Catalog(
         sessions: declared(mut d, "local.sessions", std.codec.key_u64(), std.codec.of())?,
         keys: declared(mut d, "local.keys", std.codec.key_bytes(), std.codec.of())?,
-        meta: declared(mut d, "local.meta", std.codec.key_u64(), std.codec.of())?)
+        meta: declared(mut d, "local.meta", std.codec.key_u64(), std.codec.of())?,
+    )
     let tables = platform.declare_tables(mut d, store.snapshot(db))?
     let _ = store.seal(mut db, take d)?
     let snap = store.snapshot(db)
-    let next_id = match store.get(result.unwrap(store.reader(db, 0u64)), snap, catalog.meta,
-        NEXT_ID)? {
+    let next_id = match store.get(
+        result.unwrap(store.reader(db, 0u64)),
+        snap,
+        catalog.meta,
+        NEXT_ID,
+    )? {
         Some(n) => n,
         None => 0u64
     }
     let mut by_id: Map[u64, Bytes] = map.new()
     let mut by_key: Map[Bytes, u64] = map.new()
-    let mut rows = store.scan(result.unwrap(store.reader(db, 0u64)), snap, catalog.sessions,
-        Unbounded, Unbounded)?
+    let mut rows = store.scan(
+        result.unwrap(store.reader(db, 0u64)),
+        snap,
+        catalog.sessions,
+        Unbounded,
+        Unbounded,
+    )?
     while let Some((id, key)) = store.next(result.unwrap(store.reader(db, 0u64)), mut rows)? {
         if map.len(by_id) == max_places {
             return Ok(None)
@@ -1021,18 +1141,25 @@ fn open_sessions(mut db: store.Db, max_places: u64) -> Result[Option[(Sessions, 
         map.insert(mut by_key, clone(key), id)
         map.insert(mut by_id, id, clone(key))
     }
-    Ok(Some((Sessions(catalog: take catalog, by_id: take by_id, by_key: take by_key,
-        next_id: next_id), take tables)))
+    Ok(Some((
+        Sessions(catalog: take catalog, by_id: take by_id, by_key: take by_key, next_id: next_id),
+        take tables,
+    )))
 }
 
-fn open_host(tasks: Tasks, root: Dir, clock: Clock, random: Random, options: store.Opening,
-    first: platform.Policy) -> Result[(platform.Host, Sessions, List[launcher.Request]),
-    Refused] waits {
+fn open_host(
+    tasks: Tasks,
+    root: Dir,
+    clock: Clock,
+    random: Random,
+    options: store.Opening,
+    first: platform.Policy,
+) -> Result[(platform.Host, Sessions, List[launcher.Request]), Refused] waits {
     let dir = match std.dir.narrow(root, "host") {
         Ok(opened) => opened,
         Error(NotFound) => {
-            store.require_writable_directory(root, "host") ?=> |e| Failed(
-                store_text("host store parent: ", e))
+            store.require_writable_directory(root, "host")
+                ?=> |e| Failed(store_text("host store parent: ", e))
             let _ = std.dir.create_dir(root, "host")
             std.dir.narrow(root, "host") ?=> |_| Failed("host dir")
         },
@@ -1064,17 +1191,41 @@ fn open_host(tasks: Tasks, root: Dir, clock: Clock, random: Random, options: sto
 }
 
 fn run_local[T: cross](take begin: Begin[T]) -> () waits {
-    let Begin(config: take config, partition: take partition, inbox: take inbox, me: take me,
-        ready: take ready) = take begin
-    let Config(root: root, options: take options, factory: take making, seed: take seed,
-        tasks: tasks, clock: clock, random: random, net: net, telemetry: telemetry,
-        watch: take watch) = take config
-    let Partition(backing: take backing, journal: take journal_plan, host: host_policy,
-        shard: shard_settings, place_bytes: place_bytes, units: units, sessions: sessions, ..) =
-        take partition
+    let Begin(
+        config: take config,
+        partition: take partition,
+        inbox: take inbox,
+        me: take me,
+        ready: take ready,
+    ) = take begin
+    let Config(
+        root: root,
+        options: take options,
+        factory: take making,
+        seed: take seed,
+        tasks: tasks,
+        clock: clock,
+        random: random,
+        net: net,
+        telemetry: telemetry,
+        watch: take watch,
+    ) = take config
+    let Partition(
+        backing: take backing,
+        journal: take journal_plan,
+        host: host_policy,
+        shard: shard_settings,
+        place_bytes: place_bytes,
+        units: units,
+        sessions: sessions,
+        ..,
+    ) = take partition
     let max_places = platform.max_places_of(host_policy)
-    let (opened_host, listed_sessions, hello) = match open_host(tasks, root, clock, random, options,
-        host_policy) {
+    let (
+        opened_host,
+        listed_sessions,
+        hello,
+    ) = match open_host(tasks, root, clock, random, options, host_policy) {
         Ok(take opened) => take opened,
         Error(take why) => {
             let _ = channel.send(ready, Error(take why));
@@ -1086,8 +1237,10 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
         None => None,
     }
     let journal_service: Option[store.JournalService] = match (view backing, take journal_plan) {
-        (BucketBacking(b), Some(plan)) => match open_journal_service(tasks, net, clock, random, b,
-            plan) {
+        (
+            BucketBacking(b),
+            Some(plan),
+        ) => match open_journal_service(tasks, net, clock, random, b, plan) {
             Ok(take svc) => Some(take svc),
             Error(take why) => {
                 let _ = store.close(platform.close(take opened_host))
@@ -1102,8 +1255,23 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
         },
         (_, None) => None,
     }
-    let (shards, forwarding_places) = match start_shards(making, seed, units, place_bytes,
-        max_places, shard_settings, tasks, clock, random, net, telemetry, me) {
+    let (
+        shards,
+        forwarding_places,
+    ) = match start_shards(
+        making,
+        seed,
+        units,
+        place_bytes,
+        max_places,
+        shard_settings,
+        tasks,
+        clock,
+        random,
+        net,
+        telemetry,
+        me,
+    ) {
         Ok(take made) => take made,
         Error(take why) => {
             if let Some(take svc) = take journal_service {
@@ -1114,22 +1282,57 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
             return
         },
     }
-    let (host_to, host_from): (Sender[platform.Input], Receiver[platform.Input]) = channel.new(
-        64u64)
+    let (
+        host_to,
+        host_from,
+    ): (Sender[platform.Input], Receiver[platform.Input]) = channel.new(64u64)
     let fwd: fn(take Forward) -> () waits = forward_host
-    let forwarding = task.spawn(tasks, bytes 65536u64,
-        Forward(from: take host_from, to: channel.sender(me)), fwd)
+    let forwarding = task.spawn(
+        tasks,
+        bytes 65536u64,
+        Forward(from: take host_from, to: channel.sender(me)),
+        fwd,
+    )
     let timers = platform.driver(tasks, clock, take host_to)
     let sizing = place_sizing(backing, options)
-    let mut a = Actor(h: take opened_host, driving: take timers, shards: take shards,
-        next_job: 0u64, admitting: false, pending: list.new(), root: root, backing: take backing,
-        net: net, journal: take journal_service, workdirs: map.new(), options: take options, sizing,
-        max_sessions: max_places, s: take listed_sessions, marks: map.new(), watching: map.new(),
-        next_watch: 0u64, waiters: map.new(), sessions: sessions, tasks: tasks, clock: clock,
-        random: random, watch: take watch, kids: list.new(), serving: map.new(), routes: list.new(),
-        refused: list.new(), unloads: list.new(), removes: list.new(), reads: list.new(),
-        next_pin_req: 1u64, pin_ops: list.new(), retiring: list.new(), halting: false,
-        unloaded: list.new())
+    let mut a = Actor(
+        h: take opened_host,
+        driving: take timers,
+        shards: take shards,
+        next_job: 0u64,
+        admitting: false,
+        pending: list.new(),
+        root: root,
+        backing: take backing,
+        net: net,
+        journal: take journal_service,
+        workdirs: map.new(),
+        options: take options,
+        sizing,
+        max_sessions: max_places,
+        s: take listed_sessions,
+        marks: map.new(),
+        watching: map.new(),
+        next_watch: 0u64,
+        waiters: map.new(),
+        sessions: sessions,
+        tasks: tasks,
+        clock: clock,
+        random: random,
+        watch: take watch,
+        kids: list.new(),
+        serving: map.new(),
+        routes: list.new(),
+        refused: list.new(),
+        unloads: list.new(),
+        removes: list.new(),
+        reads: list.new(),
+        next_pin_req: 1u64,
+        pin_ops: list.new(),
+        retiring: list.new(),
+        halting: false,
+        unloaded: list.new(),
+    )
     // Hello is answered with an empty inventory, so the host starts every Dirty group and
     // every passed due time (§14.5).
     apply(mut a, take hello)
@@ -1176,11 +1379,14 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
                 on_access(mut a, id, check, wake, take reply)
             },
             Peek(id, take reply) => {
-                let _ = channel.try_send(reply, if a.halting {
-                    Error(Stopping)
-                } else {
-                    on_peek(a, id)
-                })
+                let _ = channel.try_send(
+                    reply,
+                    if a.halting {
+                        Error(Stopping)
+                    } else {
+                        on_peek(a, id)
+                    },
+                )
             },
             Unload(id, take reply) => if a.halting {
                 let _ = channel.try_send(reply, Error(Stopping))
@@ -1258,9 +1464,15 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
         a.shards[shard].room += charge
         reply_pin_error(take pin_reply, Stopping)
     }
-    let Actor(h: take ended_host, driving: take ended_timers, unloaded: take unloaded,
-        waiters: take waiters, shards: take ending_shards, journal: take ending_journal, ..) =
-        take a
+    let Actor(
+        h: take ended_host,
+        driving: take ended_timers,
+        unloaded: take unloaded,
+        waiters: take waiters,
+        shards: take ending_shards,
+        journal: take ending_journal,
+        ..,
+    ) = take a
     for take (_, waiting) in take waiters {
         for take (_, r) in take waiting {
             let _ = channel.try_send(r, Error(Stopping))

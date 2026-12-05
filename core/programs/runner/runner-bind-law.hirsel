@@ -54,14 +54,18 @@ fn probe_bind(s: ProbeSeed, unused_handles: Hd, _bind: ()) -> Result[Probe, Capa
     probe_make(s, 3u64)
 }
 
-fn probe_attempt(s: ProbeSeed, unused_handles: Hd, _context: runner.TriggerContext) -> Result[Probe,
-    Capacity] {
+fn probe_attempt(
+    s: ProbeSeed,
+    unused_handles: Hd,
+    _context: runner.TriggerContext,
+) -> Result[Probe, Capacity] {
     probe_make(s, 2u64)
 }
 
 // A call list naming one granted entry.
-fn granted_list[G, A: codec, R](f: StaticFn[fn(G, runner.Caller, take A) -> Result[R,
-    Capacity] waits]) -> triggers.Entries {
+fn granted_list[G, A: codec, R](
+    f: StaticFn[fn(G, runner.Caller, take A) -> Result[R, Capacity] waits],
+) -> triggers.Entries {
     let mut entries = triggers.empty_entries()
     result.unwrap(triggers.allow(mut entries, result.unwrap(triggers.granted(f))))
     take entries
@@ -96,9 +100,12 @@ fn arm_probe(mut tx: store.Tx, h: Hd, author: runner.Caller, take k: u64) -> Res
 }
 
 fn probe_place(mut r: runner.Registry[Probe, Hd]) -> Result[(), runner.RegisterError] {
-    runner.use_trigger_tables(mut r, fn(h: Hd) -> triggers.Tables {
-        ping_tables(h)
-    })
+    runner.use_trigger_tables(
+        mut r,
+        fn(h: Hd) -> triggers.Tables {
+            ping_tables(h)
+        },
+    )
     runner.transact_recovered(mut r, code.describe(write), 65536u64, runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut r, code.describe(arm_probe), 65536u64, runner.DEFAULT_STEPS)?
     runner.granted(mut r, code.describe(probed), 65536u64, runner.DEFAULT_STEPS)?
@@ -106,8 +113,10 @@ fn probe_place(mut r: runner.Registry[Probe, Hd]) -> Result[(), runner.RegisterE
 }
 
 // The bind's G is the bind mint's Probe, which this binding only checks the kind of.
-fn chosen_caller(g: Probe, offered: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
-    runner.BindRefusal] {
+fn chosen_caller(
+    g: Probe,
+    offered: Bytes,
+) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
     let credential = fixture.presented(offered)
     if list.len(credential) != 1u64 || g.kind != 3u64 {
         return Error(Rejected)
@@ -115,36 +124,85 @@ fn chosen_caller(g: Probe, offered: Bytes) -> Result[runner.BindAnswer[runner.Bo
     Ok(Named(runner.BoundCaller(caller: subject_caller(credential[0u64]), expires_at_ms: None)))
 }
 
-fn probe_settings(clock: Clock, random: Random, tasks: Tasks, net: Net, report: Sender[u64],
-    call: bool, trace_sink: Telemetry) -> runner.PlaceConfig[Probe, Hd, ProbeSeed, ()] {
+fn probe_settings(
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    report: Sender[u64],
+    call: bool,
+    trace_sink: Telemetry,
+) -> runner.PlaceConfig[Probe, Hd, ProbeSeed, ()] {
     let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     session.n_pool = 4194304u64
     session.n_granted = 131072u64
     let binding: runner.Wire[Probe] = runner.wire(code.describe(chosen_caller), 4096u64, 65536u64)
-    let bind_mint = runner.Mint(seed: probe_seed(report), mint: probe_bind, mint_bytes: 65536u64,
-        mint_steps: runner.DEFAULT_STEPS)
-    let attempt = runner.Mint(seed: probe_seed(report), mint: probe_attempt, mint_bytes: 65536u64,
-        mint_steps: runner.DEFAULT_STEPS)
+    let bind_mint = runner.Mint(
+        seed: probe_seed(report),
+        mint: probe_bind,
+        mint_bytes: 65536u64,
+        mint_steps: runner.DEFAULT_STEPS,
+    )
+    let attempt = runner.Mint(
+        seed: probe_seed(report),
+        mint: probe_attempt,
+        mint_bytes: 65536u64,
+        mint_steps: runner.DEFAULT_STEPS,
+    )
     let grants: runner.Grants[Probe, Hd, ProbeSeed] = if call {
-        let calls = runner.Mint(seed: probe_seed(report), mint: probe_call, mint_bytes: 65536u64,
-            mint_steps: runner.DEFAULT_STEPS)
-        runner.Grants(attempt: Some(take attempt), call: Some(
-            runner.CallMint(mint: take calls, entries: granted_list(code.describe(probed)))),
-            claim: None, bind: Some(take bind_mint))
+        let calls = runner.Mint(
+            seed: probe_seed(report),
+            mint: probe_call,
+            mint_bytes: 65536u64,
+            mint_steps: runner.DEFAULT_STEPS,
+        )
+        runner.Grants(
+            attempt: Some(take attempt),
+            call: Some(runner.CallMint(
+                mint: take calls,
+                entries: granted_list(code.describe(probed)),
+            )),
+            claim: None,
+            bind: Some(take bind_mint),
+        )
     } else {
-        runner.Grants(attempt: Some(take attempt), call: None, claim: None,
-            bind: Some(take bind_mint))
+        runner.Grants(
+            attempt: Some(take attempt),
+            call: None,
+            claim: None,
+            bind: Some(take bind_mint),
+        )
     }
     let (entries, _) = probe_entries()
-    runner.PlaceConfig(startup: None, backing: runner.memory_backing(),
-        sizes: store.default_settings(), selection: Current(0u64), place: code.describe(
-        probe_place), n_place: N_PLACE, schema: code.describe(ping_schema), session: session,
-        max_sessions: 2u64, proxies: list.new(), publisher_bytes: Some(1048576u64),
-        listen: Network(std.net.localhost(0u16)), net: net, tasks: tasks, clock: clock,
-        random: random, telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
-        wire: Some(take binding), grants: Some(take grants), triggers: Some(runner.TriggerConfig(
-        entries: take entries, author: store.Caller(issuer: 0u8, subject: list.new()))), idle: None,
-        http: None, members: None)
+    runner.PlaceConfig(
+        startup: None,
+        backing: runner.memory_backing(),
+        sizes: store.default_settings(),
+        selection: Current(0u64),
+        place: code.describe(probe_place),
+        n_place: N_PLACE,
+        schema: code.describe(ping_schema),
+        session: session,
+        max_sessions: 2u64,
+        proxies: list.new(),
+        publisher_bytes: Some(1048576u64),
+        listen: Network(std.net.localhost(0u16)),
+        net: net,
+        tasks: tasks,
+        clock: clock,
+        random: random,
+        telemetry: trace_sink,
+        stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+        wire: Some(take binding),
+        grants: Some(take grants),
+        triggers: Some(runner.TriggerConfig(
+            entries: take entries,
+            author: store.Caller(issuer: 0u8, subject: list.new()),
+        )),
+        idle: None,
+        http: None,
+        members: None,
+    )
 }
 
 fn quiet(reports: Receiver[u64]) -> bool {
@@ -172,22 +230,36 @@ fn next_report(clock: Clock, reports: Receiver[u64]) -> u64 waits {
 
 // Each place's mint log is checked against grant_mint_model; the second place's mints
 // start their serials again, so it has its own log.
-pub fn law_bind_granted(clock: Clock, random: Random, tasks: Tasks, net: Net,
-    trace_sink: Telemetry) -> bool waits {
+pub fn law_bind_granted(
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> bool waits {
     let mut log: MintLog = list.new()
     let mut bare_log: MintLog = list.new()
     let put_entry = fixture.transact_entry(code.describe(write))
     let arm_entry = fixture.transact_entry(code.describe(arm_probe))
     let probe_entry = fixture.granted_entry(code.describe(probed))
     let (report, reports): (Sender[u64], Receiver[u64]) = channel.new(16u64)
-    let wired = result.unwrap(
-        fixture.start(probe_settings(clock, random, tasks, net, report, true, trace_sink), 5000u64))
-    let mut c = result.unwrap(fixture.client(wired, client.worker_cost(SocketWorkers),
-        Some(fixture.token(b"\x02")), 5000u64))
+    let wired = result
+        .unwrap(fixture.start(
+        probe_settings(clock, random, tasks, net, report, true, trace_sink),
+        5000u64,
+    ))
+    let mut c = result
+        .unwrap(fixture.client(
+        wired,
+        client.worker_cost(SocketWorkers),
+        Some(fixture.token(b"\x02")),
+        5000u64,
+    ))
     let welcome = fixture.bound_caller(c)
     // (5) The bind mint made this session's G once, before the binding read it.
-    let welcomed = welcome.issuer == 2u8 && welcome.subject == b"\x02" && logged_bind(mut log,
-        clock, reports) == 301u64
+    let welcomed = welcome.issuer == 2u8
+        && welcome.subject == b"\x02"
+        && logged_bind(mut log, clock, reports) == 301u64
     // (2) A pure call commits and mints nothing.
     let pure = match result.unwrap(fixture.call(mut c, put_entry, 5u64, 2000u32)).answer {
         Returned(Ok(_)) => quiet(reports),
@@ -203,27 +275,49 @@ pub fn law_bind_granted(clock: Clock, random: Random, tasks: Tasks, net: Net,
     // store admits only latest + 1 and would hold a later stored call behind it.
     // (1) A granted call runs with a call-minted G and the bound Caller.
     let called = match result.unwrap(fixture.call(mut c, probe_entry, 0u64, 2000u32)).answer {
-        Returned(r) => r.seed == 7u64 && r.kind == 1u64 && r.serial == 1u64 && r.caller.issuer ==
-            2u8 && r.caller.subject == b"\x02",
+        Returned(
+            r,
+        ) => r.seed == 7u64
+            && r.kind == 1u64
+            && r.serial == 1u64
+            && r.caller.issuer == 2u8
+            && r.caller.subject == b"\x02",
         _ => false,
     }
     let call_record = next_report(clock, reports)
     list.push(mut log, MintStart(call_record))
-    list.push(mut log, MintAnswer(call_record, if called {
-        SawG
-    } else {
-        SawOther
-    }))
+    list.push(
+        mut log,
+        MintAnswer(
+            call_record,
+            if called {
+                SawG
+            } else {
+                SawOther
+            },
+        ),
+    )
     let call_minted = call_record == 101u64 && quiet(reports)
     // (3) A rejected credential closes 1008 before any entry runs; its bind still minted
     // and served the binding its G (v2.71 B6).
     let probe_keys = result.unwrap(fixture.entry_keys(code.describe(probe_place)))
     let address = option.unwrap(fixture.status(wired).addr)
-    let rejected = match wire_client.connect_for(tasks, client.worker_cost(SocketWorkers), net,
-        address, clock, random, probe_keys, Some(fixture.token(b"\x02\x02")),
-        std.wsock.defaults(std.http_origin.native_origin()), 5000u64, 5000u64) {
-        Error(Transport(Protocol(1008u16))) => logged_bind(mut log, clock, reports) == 302u64 &&
-            quiet(reports),
+    let rejected = match wire_client.connect_for(
+        tasks,
+        client.worker_cost(SocketWorkers),
+        net,
+        address,
+        clock,
+        random,
+        probe_keys,
+        Some(fixture.token(b"\x02\x02")),
+        std.wsock.defaults(std.http_origin.native_origin()),
+        5000u64,
+        5000u64,
+    ) {
+        Error(
+            Transport(Protocol(1008u16)),
+        ) => logged_bind(mut log, clock, reports) == 302u64 && quiet(reports),
         _ => false,
     }
     fixture.close(take c)
@@ -232,10 +326,18 @@ pub fn law_bind_granted(clock: Clock, random: Random, tasks: Tasks, net: Net,
         _ => false
     }
     // (4) Without a call mint the granted call is refused and nothing is minted.
-    let bare = result.unwrap(fixture.start(
-        probe_settings(clock, random, tasks, net, report, false, trace_sink), 5000u64))
-    let mut d = result.unwrap(fixture.client(bare, client.worker_cost(SocketWorkers),
-        Some(fixture.token(b"\x02")), 5000u64))
+    let bare = result
+        .unwrap(fixture.start(
+        probe_settings(clock, random, tasks, net, report, false, trace_sink),
+        5000u64,
+    ))
+    let mut d = result
+        .unwrap(fixture.client(
+        bare,
+        client.worker_cost(SocketWorkers),
+        Some(fixture.token(b"\x02")),
+        5000u64,
+    ))
     let bare_bound = logged_bind(mut bare_log, clock, reports) == 301u64
     let refused = match result.unwrap(fixture.call(mut d, probe_entry, 0u64, 2000u32)).answer {
         Refused(NotAllowed) => quiet(reports),
@@ -250,13 +352,28 @@ pub fn law_bind_granted(clock: Clock, random: Random, tasks: Tasks, net: Net,
         (Ok(()), Ok(())) => true,
         _ => false,
     }
-    welcomed && pure && called && call_minted && armed && attempted && rejected && stopped &&
-        bare_bound && refused && bare_stopped && traced
+    welcomed
+        && pure
+        && called
+        && call_minted
+        && armed
+        && attempted
+        && rejected
+        && stopped
+        && bare_bound
+        && refused
+        && bare_stopped
+        && traced
 }
 
 @test
-fn test_bind_granted(clock: Clock, random: Random, tasks: Tasks, net: Net, trace_sink: Telemetry) ->
-    Result[(), ()] waits {
+fn test_bind_granted(
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     if law_bind_granted(clock, random, tasks, net, trace_sink) {
         Ok(())
     } else {
@@ -264,10 +381,15 @@ fn test_bind_granted(clock: Clock, random: Random, tasks: Tasks, net: Net, trace
     }
 }
 
-pub fn short_worker_binding(_seed: (), _credential: Bytes) -> Result[runner.BindAnswer[
-    runner.BoundCaller], runner.BindRefusal] {
-    client.admit_workers(client.WorkerBudget(tasks: 2u64, byte_count: 2048u64),
-        client.WorkerBudget(tasks: 1u64, byte_count: 1024u64)) ?=> |shortage| Underfunded(shortage)
+pub fn short_worker_binding(
+    _seed: (),
+    _credential: Bytes,
+) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
+    client.admit_workers(
+        client.WorkerBudget(tasks: 2u64, byte_count: 2048u64),
+        client.WorkerBudget(tasks: 1u64, byte_count: 1024u64),
+    )
+        ?=> |shortage| Underfunded(shortage)
     fail("bind law: worker admission unexpectedly succeeded")
 }
 
@@ -276,22 +398,39 @@ fn law_bind_worker_shortage(clock: Clock, random: Random, tasks: Tasks) -> bool 
     let binding = runner.wire(code.describe(short_worker_binding), 4096u64, 65536u64)
     let supplied = runner.grant_binds_of(grants, take binding)
     let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64)
-    let admission = runner.bind_http(supplied, Some(b"underfunded"), list.new(), random, clock,
-        tasks, deadline, 65536u64, 1024u64)
+    let admission = runner.bind_http(
+        supplied,
+        Some(b"underfunded"),
+        list.new(),
+        random,
+        clock,
+        tasks,
+        deadline,
+        65536u64,
+        1024u64,
+    )
     runner.stop_grants(Some(take grants))
-    if let Error(BindingRefused(Underfunded(client.WorkerShortage(needed,
-        available)))) = admission {
-        return needed.tasks == 2u64 && needed.byte_count == 2048u64 && available.tasks == 1u64 &&
-            available.byte_count == 1024u64
+    if let Error(
+        BindingRefused(Underfunded(client.WorkerShortage(needed, available))),
+    ) = admission {
+        return needed.tasks == 2u64
+            && needed.byte_count == 2048u64
+            && available.tasks == 1u64
+            && available.byte_count == 1024u64
     }
     false
 }
 
 @test
-fn test_bind_worker_shortage(clock: Clock, random: Random, tasks: Tasks, net: Net,
-    trace_sink: Telemetry) -> Result[(), ()] waits {
-    if law_bind_worker_shortage(clock, random, tasks) && runner.law_bind_worker_transport(clock,
-        random, tasks, net, trace_sink) {
+fn test_bind_worker_shortage(
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
+    if law_bind_worker_shortage(clock, random, tasks)
+        && runner.law_bind_worker_transport(clock, random, tasks, net, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -304,8 +443,10 @@ fn latch_grant(seed: BindLatch, _h: Hd, _input: ()) -> Result[BindLatch, Capacit
     Ok(channel.sender(seed))
 }
 
-fn latched_binding(latch: BindLatch, offered: Bytes) -> Result[runner.BindAnswer[
-    runner.BoundCaller], runner.BindRefusal] waits {
+fn latched_binding(
+    latch: BindLatch,
+    offered: Bytes,
+) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] waits {
     let credential = fixture.presented(offered)
     if credential == b"admit" {
         return Ok(Named(runner.BoundCaller(caller: subject_caller(3u8), expires_at_ms: None)))
@@ -319,8 +460,12 @@ fn latched_binding(latch: BindLatch, offered: Bytes) -> Result[runner.BindAnswer
     Ok(Named(runner.BoundCaller(caller: subject_caller(2u8), expires_at_ms: None)))
 }
 
-fn deny_after_marker(mut tx: store.Tx, h: Hd, who: runner.Caller, id: runner.SessionId) -> Result[
-    (), runner.ConnectRefusal] {
+fn deny_after_marker(
+    mut tx: store.Tx,
+    h: Hd,
+    who: runner.Caller,
+    id: runner.SessionId,
+) -> Result[(), runner.ConnectRefusal] {
     if who == subject_caller(3u8) {
         result.unwrap(store.put(mut tx, h.t, 20u64, id.version))
         return Ok(())
@@ -329,8 +474,13 @@ fn deny_after_marker(mut tx: store.Tx, h: Hd, who: runner.Caller, id: runner.Ses
     Error(Denied)
 }
 
-fn record_disconnect(mut tx: store.Tx, h: Hd, who: runner.Caller, id: runner.SessionId,
-    why: runner.CloseCause) -> Result[(), store.Error] {
+fn record_disconnect(
+    mut tx: store.Tx,
+    h: Hd,
+    who: runner.Caller,
+    id: runner.SessionId,
+    why: runner.CloseCause,
+) -> Result[(), store.Error] {
     if who == subject_caller(3u8) {
         let cause: u64 = match why {
             Clean => 1u64,
@@ -346,8 +496,12 @@ fn record_disconnect(mut tx: store.Tx, h: Hd, who: runner.Caller, id: runner.Ses
     store.put(mut tx, h.t, 12u64, id.version)
 }
 
-fn admission_marker(mut tx: store.Tx, h: Hd, _who: runner.Caller, take _arg: u64) -> Result[u64,
-    u32] {
+fn admission_marker(
+    mut tx: store.Tx,
+    h: Hd,
+    _who: runner.Caller,
+    take _arg: u64,
+) -> Result[u64, u32] {
     Ok(option.unwrap(result.unwrap(store.fetch(tx, h.t, 20u64))))
 }
 
@@ -355,10 +509,19 @@ fn denying_place(mut reg: runner.Registry[BindLatch, Hd]) -> Result[(), runner.R
     runner.on_connect(mut reg, code.describe(deny_after_marker), 65536u64, runner.DEFAULT_STEPS)?
     runner.on_disconnect(mut reg, code.describe(record_disconnect), 65536u64, runner.DEFAULT_STEPS)?
     runner.transact_unrecovered(mut reg, code.describe(write), 65536u64, runner.DEFAULT_STEPS)?
-    runner.query(mut reg, code.describe(everything), query_slots()?, 65536u64,
-        runner.DEFAULT_STEPS)?
-    runner.transact_recovered(mut reg, code.describe(admission_marker), 65536u64,
-        runner.DEFAULT_STEPS)
+    runner.query(
+        mut reg,
+        code.describe(everything),
+        query_slots()?,
+        65536u64,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.transact_recovered(
+        mut reg,
+        code.describe(admission_marker),
+        65536u64,
+        runner.DEFAULT_STEPS,
+    )
 }
 
 fn first_lifecycle_reply(take job: (std.wsock.Reader, Sender[u16])) waits {
@@ -384,8 +547,13 @@ fn first_lifecycle_reply(take job: (std.wsock.Reader, Sender[u16])) waits {
 }
 
 // The lifecycle probes each send one recovered u64 after admission.
-fn request_marker_credit(mut reader: std.wsock.Reader, mut writer: std.wsock.Writer,
-    mut outgoing: std.wsock.Outbound, time: Clock, window: wire_client.ClientWindow) waits {
+fn request_marker_credit(
+    mut reader: std.wsock.Reader,
+    mut writer: std.wsock.Writer,
+    mut outgoing: std.wsock.Outbound,
+    time: Clock,
+    window: wire_client.ClientWindow,
+) waits {
     let mut credit = window
     let amount = runner.CALL_ITEM_HEADER_BYTES + list.len(u64_arg(0u64))
     let head = wire_client.one_call(amount)
@@ -395,19 +563,38 @@ fn request_marker_credit(mut reader: std.wsock.Reader, mut writer: std.wsock.Wri
     result.unwrap(std.codec.encode(codec, mut payload, demand))
     result.unwrap(wire_client.send(mut writer, mut outgoing, 2u8, payload, time))
     while !wire_client.can_send(credit, amount) {
-        let packet = result.unwrap(
-            wire_client.receive(mut reader, mut writer, mut outgoing, time, Never))
+        let packet = result
+            .unwrap(wire_client.receive(mut reader, mut writer, mut outgoing, time, Never))
         if let Credit(epoch, value) = packet {
             wire_client.grant(mut credit, epoch, value)
         }
     }
 }
 
-fn accepted_session(dialer: std.wsock.Dialer, time: Clock, random: Random, entry_keys: List[Bytes],
-    socket: std.wsock.Config) -> Result[u64, String] waits {
-    let (take input, take output, take encoder, who, stream, window, _) = result.unwrap(
-        wire_client.open_dial(dialer, time, random, entry_keys, Some(fixture.token(b"admit")),
-        socket))
+fn accepted_session(
+    dialer: std.wsock.Dialer,
+    time: Clock,
+    random: Random,
+    entry_keys: List[Bytes],
+    socket: std.wsock.Config,
+) -> Result[u64, String] waits {
+    let (
+        take input,
+        take output,
+        take encoder,
+        who,
+        stream,
+        window,
+        _,
+    ) = result
+        .unwrap(wire_client.open_dial(
+        dialer,
+        time,
+        random,
+        entry_keys,
+        Some(fixture.token(b"admit")),
+        socket,
+    ))
     if who != subject_caller(3u8) {
         return Error("admitted caller changed")
     }
@@ -421,8 +608,8 @@ fn accepted_session(dialer: std.wsock.Dialer, time: Clock, random: Random, entry
     result.unwrap(std.codec.encode(frame_codec, mut payload, call))
     result.unwrap(wire_client.send(mut writer, mut outgoing, 2u8, payload, time))
     let id = loop {
-        let packet = result.unwrap(
-            wire_client.receive(mut reader, mut writer, mut outgoing, time, Never))
+        let packet = result
+            .unwrap(wire_client.receive(mut reader, mut writer, mut outgoing, time, Never))
         if let Batch(_, _, _, _, done, _) = view packet {
             if list.len(done) == 0u64 {
                 continue
@@ -466,9 +653,14 @@ fn admission_disk(take disk: AdmissionDisk) waits {
 
 fn settle_lifecycle(time: Clock, mut hand: ClockHand, tasks: Tasks) waits {
     let at = host.mono_ns(time) + 1u64
-    let tick = task.spawn(tasks, bytes 0u64, (time, at), fn(take timer: (Clock, u64)) waits {
-        host.sleep_until(timer.0, timer.1)
-    })
+    let tick = task.spawn(
+        tasks,
+        bytes 0u64,
+        (time, at),
+        fn(take timer: (Clock, u64)) waits {
+            host.sleep_until(timer.0, timer.1)
+        },
+    )
     if clock.idle(mut hand) != Some(at) {
         fail("lifecycle observation missed its clock tick")
     }
@@ -476,45 +668,68 @@ fn settle_lifecycle(time: Clock, mut hand: ClockHand, tasks: Tasks) waits {
     result.unwrap(task.join(take tick))
 }
 
-fn held_admission(dialer: std.wsock.Dialer, time: Clock, random: Random, entry_keys: List[Bytes],
-    socket: std.wsock.Config, gates: Sender[Sender[Sender[()]]], tasks: Tasks) -> Result[(),
-    String] waits {
+fn held_admission(
+    dialer: std.wsock.Dialer,
+    time: Clock,
+    random: Random,
+    entry_keys: List[Bytes],
+    socket: std.wsock.Config,
+    gates: Sender[Sender[Sender[()]]],
+    tasks: Tasks,
+) -> Result[(), String] waits {
     let (observe, held): (Sender[Sender[()]], Receiver[Sender[()]]) = channel.new(1u64)
     if let Error(_) = channel.send(gates, take observe) {
         return Error("journal gate closed")
     }
-    let connected = result.unwrap(
-        std.wsock.local_client(dialer, socket, time, random, Some(fixture.bearer(b"admit"))))
-    let std.wsock.Connected(reader: take input, writer: take output, outgoing: take encoder, ..) =
-        take connected
+    let connected = result
+        .unwrap(std.wsock.local_client(
+        dialer,
+        socket,
+        time,
+        random,
+        Some(fixture.bearer(b"admit")),
+    ))
+    let std.wsock.Connected(
+        reader: take input,
+        writer: take output,
+        outgoing: take encoder,
+        ..,
+    ) = take connected
     let mut writer = take output
     let mut outgoing = take encoder
     let (observed, replies): (Sender[bool], Receiver[bool]) = channel.new(1u64)
-    let reading = task.spawn(tasks, bytes 1048576u64, (take input, take observed), fn(
-        take job) waits {
-        let (take raw, take feedback) = take job
-        let mut reader = take raw
-        loop {
-            match std.wsock.read(mut reader, Never) {
-                Ok(Need) => (),
-                Ok(Message(take bytes_in)) => {
-                    let codec: std.codec.Codec[runner.Frame] = std.codec.of()
-                    let welcome = match std.codec.decode(codec, bytes_in) {
-                        Ok(Welcome(..)) => true,
-                        _ => false
-                    }
-                    result.unwrap(channel.send(feedback, welcome))
-                    return
-                },
-                _ => {
-                    result.unwrap(channel.send(feedback, false));
-                    return
-                },
+    let reading = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        (take input, take observed),
+        fn(take job) waits {
+            let (take raw, take feedback) = take job
+            let mut reader = take raw
+            loop {
+                match std.wsock.read(mut reader, Never) {
+                    Ok(Need) => (),
+                    Ok(Message(take bytes_in)) => {
+                        let codec: std.codec.Codec[runner.Frame] = std.codec.of()
+                        let welcome = match std.codec.decode(codec, bytes_in) {
+                            Ok(Welcome(..)) => true,
+                            _ => false
+                        }
+                        result.unwrap(channel.send(feedback, welcome))
+                        return
+                    },
+                    _ => {
+                        result.unwrap(channel.send(feedback, false));
+                        return
+                    },
+                }
             }
-        }
-    })
-    let hello: runner.Frame = Hello(wire_client.wants(entry_keys),
-        runner.WindowWant(calls: 1u32, byte_count: 44u64, head_bytes: 44u32), None)
+        },
+    )
+    let hello: runner.Frame = Hello(
+        wire_client.wants(entry_keys),
+        runner.WindowWant(calls: 1u32, byte_count: 44u64, head_bytes: 44u32),
+        None,
+    )
     let codec: std.codec.Codec[runner.Frame] = std.codec.of()
     let mut encoded: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, mut encoded, hello))
@@ -533,30 +748,80 @@ fn held_admission(dialer: std.wsock.Dialer, time: Clock, random: Random, entry_k
 }
 
 @test
-fn lifecycle_deny_before_service(time: Clock, random: Random, tasks: Tasks, net: Net,
-    trace_sink: Telemetry) -> Result[(), String] waits {
+fn lifecycle_deny_before_service(
+    time: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
     let (ticks_clock, ticks) = provide.clock(0u64, 1000u64)
     let mut hand = take ticks
     let (dir, port) = provide.dir(bytes 1048576u64)
-    let (gates, arms): (Sender[Sender[Sender[()]]], Receiver[Sender[Sender[()]]]) = channel.new(
-        1u64)
-    let serving_disk = task.spawn(tasks, bytes 67108864u64,
-        AdmissionDisk(port: take port, gates: take arms, clock: time), admission_disk)
+    let (
+        gates,
+        arms,
+    ): (Sender[Sender[Sender[()]]], Receiver[Sender[Sender[()]]]) = channel.new(1u64)
+    let serving_disk = task.spawn(
+        tasks,
+        bytes 67108864u64,
+        AdmissionDisk(port: take port, gates: take arms, clock: time),
+        admission_disk,
+    )
     let (local, dialing) = result.unwrap(runner.local_listen())
     let (latch, waiting): (BindLatch, Receiver[Sender[()]]) = channel.new(1u64)
     let stop = runner.Stop(lag_ms: 0u64, grace_ms: 1000u64)
-    let base = managed_settings(dir, time, random, tasks, net, std.net.localhost(0u16), stop,
-        trace_sink)
-    let config: runner.PlaceConfig[BindLatch, Hd, BindLatch, ()] = runner.PlaceConfig(startup: None,
-        backing: runner.disk_backing(dir), sizes: clone(base.sizes), selection: Current(0u64),
-        place: code.describe(denying_place), n_place: N_PLACE, schema: code.describe(schema),
-        session: clone(base.session), max_sessions: 3u64, proxies: list.new(),
-        publisher_bytes: Some(1048576u64), listen: take local, net, tasks, clock: time, random,
-        telemetry: trace_sink, stop,
+    let base = managed_settings(
+        dir,
+        time,
+        random,
+        tasks,
+        net,
+        std.net.localhost(0u16),
+        stop,
+        trace_sink,
+    )
+    let config: runner.PlaceConfig[
+        BindLatch,
+        Hd,
+        BindLatch,
+        (),
+    ] = runner.PlaceConfig(
+        startup: None,
+        backing: runner.disk_backing(dir),
+        sizes: clone(base.sizes),
+        selection: Current(0u64),
+        place: code.describe(denying_place),
+        n_place: N_PLACE,
+        schema: code.describe(schema),
+        session: clone(base.session),
+        max_sessions: 3u64,
+        proxies: list.new(),
+        publisher_bytes: Some(1048576u64),
+        listen: take local,
+        net,
+        tasks,
+        clock: time,
+        random,
+        telemetry: trace_sink,
+        stop,
         wire: Some(runner.wire(code.describe(latched_binding), 65536u64, runner.DEFAULT_STEPS)),
-        grants: Some(runner.Grants(attempt: None, call: None, claim: None, bind: Some(runner.Mint(
-        seed: take latch, mint: latch_grant, mint_bytes: 4096u64,
-        mint_steps: runner.DEFAULT_STEPS)))), triggers: None, idle: None, http: None, members: None)
+        grants: Some(runner.Grants(
+            attempt: None,
+            call: None,
+            claim: None,
+            bind: Some(runner.Mint(
+                seed: take latch,
+                mint: latch_grant,
+                mint_bytes: 4096u64,
+                mint_steps: runner.DEFAULT_STEPS,
+            )),
+        )),
+        triggers: None,
+        idle: None,
+        http: None,
+        members: None,
+    )
     let (running, halt, phases, _) = start_managed(tasks, take config, false)
     loop {
         match channel.receive(phases) {
@@ -566,23 +831,39 @@ fn lifecycle_deny_before_service(time: Clock, random: Random, tasks: Tasks, net:
         }
     }
     let dialer = result.unwrap(conn.receive(dialing))
-    let connected = result.unwrap(std.wsock.local_client(dialer, base.session.socket, time, random,
-        Some(fixture.bearer(b"client"))))
-    let std.wsock.Connected(reader: take read, writer: take w, outgoing: take out, ..) =
-        take connected
+    let connected = result
+        .unwrap(std.wsock.local_client(
+        dialer,
+        base.session.socket,
+        time,
+        random,
+        Some(fixture.bearer(b"client")),
+    ))
+    let std.wsock.Connected(
+        reader: take read,
+        writer: take w,
+        outgoing: take out,
+        ..,
+    ) = take connected
     let mut writer = take w
     let mut outgoing = take out
     let (told, first): (Sender[u16], Receiver[u16]) = channel.new(1u64)
-    let observing = task.spawn(tasks, bytes 1048576u64, (take read, take told),
-        first_lifecycle_reply)
+    let observing = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        (take read, take told),
+        first_lifecycle_reply,
+    )
     let entry_keys = result.unwrap(fixture.entry_keys(code.describe(denying_place)))
     let marker = u64_arg(13u64)
     let marker_window = wire_client.one_call(runner.LOCAL_ITEM_HEADER_BYTES + list.len(marker))
     let mut frames: List[runner.Frame] = list.new()
     list.push(mut frames, Hello(wire_client.wants(entry_keys), marker_window, None))
     let mut items: List[runner.LocalItem] = list.new()
-    list.push(mut items,
-        runner.LocalItem(id: 1u64, slot: 0u32, deadline_ms: 1000u32, arg: take marker, trace: None))
+    list.push(
+        mut items,
+        runner.LocalItem(id: 1u64, slot: 0u32, deadline_ms: 1000u32, arg: take marker, trace: None),
+    )
     list.push(mut frames, Call(list.new(), take items))
     list.push(mut frames, Subscribe(1u32, 1u32, b"\x00\x00\x00\x00", None, None, None))
     let codec: std.codec.Codec[runner.Frame] = std.codec.of()
@@ -603,8 +884,16 @@ fn lifecycle_deny_before_service(time: Clock, random: Random, tasks: Tasks, net:
     result.unwrap(task.join(take observing))
     result.unwrap(wire_client.send(mut writer, mut outgoing, 8u8, b"\x11\x33", time))
     let _ = take writer
-    let bad = wire_client.connect_dial(tasks, client.worker_cost(SocketWorkers), dialer, time,
-        random, entry_keys, Some(fixture.token(b"bad")), base.session.socket)
+    let bad = wire_client.connect_dial(
+        tasks,
+        client.worker_cost(SocketWorkers),
+        dialer,
+        time,
+        random,
+        entry_keys,
+        Some(fixture.token(b"bad")),
+        base.session.socket,
+    )
     if let Error(Transport(Protocol(1008u16))) = take bad {} else {
         return Error("bind refusal must precede hooks")
     }
@@ -651,8 +940,10 @@ fn lifecycle_deny_before_service(time: Clock, random: Random, tasks: Tasks, net:
     Ok(())
 }
 
-fn lifecycle_identity(_grant: (), offered: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
-    runner.BindRefusal] {
+fn lifecycle_identity(
+    _grant: (),
+    offered: Bytes,
+) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
     let token = fixture.presented(offered)
     if list.len(token) != 9u64 {
         return Error(Rejected)
@@ -666,15 +957,24 @@ fn lifecycle_identity(_grant: (), offered: Bytes) -> Result[runner.BindAnswer[ru
     Ok(Named(runner.BoundCaller(caller: subject_caller(token[0u64]), expires_at_ms: end)))
 }
 
-fn test_close_connect(mut tx: store.Tx, h: Hd, who: runner.Caller, id: runner.SessionId) -> Result[
-    (), runner.ConnectRefusal] {
+fn test_close_connect(
+    mut tx: store.Tx,
+    h: Hd,
+    who: runner.Caller,
+    id: runner.SessionId,
+) -> Result[(), runner.ConnectRefusal] {
     let k: u64 = int.widen(who.subject[0u64])
     result.unwrap(store.put(mut tx, h.t, k + 100u64, id.version))
     Ok(())
 }
 
-fn test_close_disconnect(mut tx: store.Tx, h: Hd, who: runner.Caller, id: runner.SessionId,
-    why: runner.CloseCause) -> Result[(), store.Error] {
+fn test_close_disconnect(
+    mut tx: store.Tx,
+    h: Hd,
+    who: runner.Caller,
+    id: runner.SessionId,
+    why: runner.CloseCause,
+) -> Result[(), store.Error] {
     let k: u64 = int.widen(who.subject[0u64])
     if store.fetch(tx, h.t, k + 100u64)? != Some(id.version) {
         return Error(Changed("wrong disconnect ID"))
@@ -701,8 +1001,12 @@ fn test_close_disconnect(mut tx: store.Tx, h: Hd, who: runner.Caller, id: runner
 
 fn close_place(mut reg: runner.Registry[(), Hd]) -> Result[(), runner.RegisterError] {
     runner.on_connect(mut reg, code.describe(test_close_connect), 65536u64, runner.DEFAULT_STEPS)?
-    runner.on_disconnect(mut reg, code.describe(test_close_disconnect), 65536u64,
-        runner.DEFAULT_STEPS)?
+    runner.on_disconnect(
+        mut reg,
+        code.describe(test_close_disconnect),
+        65536u64,
+        runner.DEFAULT_STEPS,
+    )?
     runner.transact_recovered(mut reg, code.describe(write), 65536u64, runner.DEFAULT_STEPS)?
     runner.query(mut reg, code.describe(close_row), query_slots()?, 65536u64, runner.DEFAULT_STEPS)
 }
@@ -711,10 +1015,27 @@ fn close_row(tx: store.Tx, h: Hd, take key: u64) -> Result[runner.Answer[()], Ca
     runner.table_answer("data", h.t, Included(key), Included(key))
 }
 
-fn observe_peer_loss(tasks: Tasks, net: Net, address: Addr, time: Clock, random: Random,
-    socket: std.wsock.Config, entry_keys: List[Bytes]) -> Result[(), String] waits {
-    let observer = result.unwrap(wire_client.connect(tasks, client.worker_cost(SocketWorkers), net,
-        address, time, random, entry_keys, Some(fixture.token(b"\x0b\0\0\0\0\0\0\0\0")), socket))
+fn observe_peer_loss(
+    tasks: Tasks,
+    net: Net,
+    address: Addr,
+    time: Clock,
+    random: Random,
+    socket: std.wsock.Config,
+    entry_keys: List[Bytes],
+) -> Result[(), String] waits {
+    let observer = result
+        .unwrap(wire_client.connect(
+        tasks,
+        client.worker_cost(SocketWorkers),
+        net,
+        address,
+        time,
+        random,
+        entry_keys,
+        Some(fixture.token(b"\x0b\0\0\0\0\0\0\0\0")),
+        socket,
+    ))
     wire_client.send_frame(observer, Subscribe(1u32, 1u32, u64_arg(2u64), None, None, None))
     loop {
         match wire_client.next(observer) {
@@ -748,8 +1069,13 @@ fn close_packet(mut reader: std.wsock.Reader, time: Clock, want_ping: bool) -> u
 }
 
 @test
-fn lifecycle_close_causes(time: Clock, random: Random, tasks: Tasks, net: Net,
-    trace_sink: Telemetry) -> Result[(), String] waits {
+fn lifecycle_close_causes(
+    time: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
     for mark in 1u8 .. 7u8 {
         close_with_admitted_work(mark, time, random, tasks, net, trace_sink)?
     }
@@ -759,18 +1085,38 @@ fn lifecycle_close_causes(time: Clock, random: Random, tasks: Tasks, net: Net,
     Ok(())
 }
 
-fn close_with_admitted_work(mark: u8, time: Clock, random: Random, tasks: Tasks, net: Net,
-    trace_sink: Telemetry) -> Result[(), String] waits {
+fn close_with_admitted_work(
+    mark: u8,
+    time: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
     let (dir, port) = provide.dir(bytes 1048576u64)
-    let (gates, arms): (Sender[Sender[Sender[()]]], Receiver[Sender[Sender[()]]]) = channel.new(
-        1u64)
-    let serving_disk = task.spawn(tasks, bytes 67108864u64,
-        AdmissionDisk(port: take port, gates: take arms, clock: time), admission_disk)
-    let mut config = managed_settings(dir, time, random, tasks, net, std.net.localhost(0u16),
-        runner.Stop(lag_ms: 0u64, grace_ms: 3000u64), trace_sink)
+    let (
+        gates,
+        arms,
+    ): (Sender[Sender[Sender[()]]], Receiver[Sender[Sender[()]]]) = channel.new(1u64)
+    let serving_disk = task.spawn(
+        tasks,
+        bytes 67108864u64,
+        AdmissionDisk(port: take port, gates: take arms, clock: time),
+        admission_disk,
+    )
+    let mut config = managed_settings(
+        dir,
+        time,
+        random,
+        tasks,
+        net,
+        std.net.localhost(0u16),
+        runner.Stop(lag_ms: 0u64, grace_ms: 3000u64),
+        trace_sink,
+    )
     config.place = code.describe(close_place)
-    config.wire = Some(
-        runner.wire(code.describe(lifecycle_identity), 65536u64, runner.DEFAULT_STEPS))
+    config
+        .wire = Some(runner.wire(code.describe(lifecycle_identity), 65536u64, runner.DEFAULT_STEPS))
     config.max_sessions = 8u64
     config.session.socket.idle_ms = 250u64
     let socket: std.wsock.Config = clone(config.session.socket)
@@ -795,9 +1141,26 @@ fn close_with_admitted_work(mark: u8, time: Clock, random: Random, tasks: Tasks,
             0u64
         }
         std.codec.put_u64(mut token, expiry)
-        let (take input, take output, take encoder, _, stream, window, _) = result.unwrap(
-            wire_client.open(net, address, b"localhost", time, random, entry_keys,
-            Some(fixture.token(token)), socket, 5000u64))
+        let (
+            take input,
+            take output,
+            take encoder,
+            _,
+            stream,
+            window,
+            _,
+        ) = result
+            .unwrap(wire_client.open(
+            net,
+            address,
+            b"localhost",
+            time,
+            random,
+            entry_keys,
+            Some(fixture.token(token)),
+            socket,
+            5000u64,
+        ))
         let mut reader = take input
         let mut writer = take output
         let mut outgoing = take encoder
@@ -819,8 +1182,8 @@ fn close_with_admitted_work(mark: u8, time: Clock, random: Random, tasks: Tasks,
         } else {
             let expected = match mark {
                 1u8 => {
-                    result.unwrap(
-                        wire_client.send(mut writer, mut outgoing, 8u8, b"\x03\xe8", time))
+                    result
+                        .unwrap(wire_client.send(mut writer, mut outgoing, 8u8, b"\x03\xe8", time))
                     1000u16
                 },
                 3u8 => {
@@ -887,19 +1250,39 @@ fn close_with_admitted_work(mark: u8, time: Clock, random: Random, tasks: Tasks,
     Ok(())
 }
 
-fn forced_config(dir: Dir, c: Clock, r: Random, t: Tasks, n: Net, trace_sink: Telemetry) ->
-    runner.PlaceConfig[(), Hd, (), ()] {
-    let mut config = managed_settings(dir, c, r, t, n, std.net.localhost(0u16),
-        runner.Stop(lag_ms: 25u64, grace_ms: 25u64), trace_sink)
+fn forced_config(
+    dir: Dir,
+    c: Clock,
+    r: Random,
+    t: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> runner.PlaceConfig[(), Hd, (), ()] {
+    let mut config = managed_settings(
+        dir,
+        c,
+        r,
+        t,
+        n,
+        std.net.localhost(0u16),
+        runner.Stop(lag_ms: 25u64, grace_ms: 25u64),
+        trace_sink,
+    )
     config.place = code.describe(close_place)
-    config.wire = Some(
-        runner.wire(code.describe(lifecycle_identity), 65536u64, runner.DEFAULT_STEPS))
+    config
+        .wire = Some(runner.wire(code.describe(lifecycle_identity), 65536u64, runner.DEFAULT_STEPS))
     take config
 }
 
 @test
-fn lifecycle_force_and_reopen(parent: Dir, c: Clock, r: Random, t: Tasks, n: Net,
-    trace_sink: Telemetry) -> Result[(), String] waits {
+fn lifecycle_force_and_reopen(
+    parent: Dir,
+    c: Clock,
+    r: Random,
+    t: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
     let cfg = forced_config(dir, c, r, t, n, trace_sink)
@@ -913,8 +1296,18 @@ fn lifecycle_force_and_reopen(parent: Dir, c: Clock, r: Random, t: Tasks, n: Net
         }
     }
     let token: Bytes = b"\x07\x00\x00\x00\x00\x00\x00\x00\x00"
-    let peer = result.unwrap(wire_client.open(n, managed_address(latest.read(status)), b"localhost",
-        c, r, list.new(), Some(fixture.token(token)), socket, 5000u64))
+    let peer = result
+        .unwrap(wire_client.open(
+        n,
+        managed_address(latest.read(status)),
+        b"localhost",
+        c,
+        r,
+        list.new(),
+        Some(fixture.token(token)),
+        socket,
+        5000u64,
+    ))
     result.unwrap(channel.send(halt, ()))
     if let Ok(Ok(Forced(_))) = task.join(take running) {} else {
         return Error("deadline did not force the Place")
@@ -948,13 +1341,25 @@ fn lifecycle_force_and_reopen(parent: Dir, c: Clock, r: Random, t: Tasks, n: Net
 
 // Hold the admission's journal write until the credential, handshake deadline,
 // or drain wins. A durable Open can arrive after its waiting owner has ended.
-fn close_while_opening(mark: u8, c: Clock, r: Random, t: Tasks, n: Net, trace_sink: Telemetry) ->
-    Result[(), String] waits {
+fn close_while_opening(
+    mark: u8,
+    c: Clock,
+    r: Random,
+    t: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
     let (dir, port) = provide.dir(bytes 1048576u64)
-    let (gates, arms): (Sender[Sender[Sender[()]]], Receiver[Sender[Sender[()]]]) = channel.new(
-        1u64)
-    let disk = task.spawn(t, bytes 67108864u64,
-        AdmissionDisk(port: take port, gates: take arms, clock: c), admission_disk)
+    let (
+        gates,
+        arms,
+    ): (Sender[Sender[Sender[()]]], Receiver[Sender[Sender[()]]]) = channel.new(1u64)
+    let disk = task.spawn(
+        t,
+        bytes 67108864u64,
+        AdmissionDisk(port: take port, gates: take arms, clock: c),
+        admission_disk,
+    )
     let (local, dialing) = result.unwrap(runner.local_listen())
     let mut cfg = forced_config(dir, c, r, t, n, trace_sink)
     cfg.listen = take local
@@ -983,19 +1388,26 @@ fn close_while_opening(mark: u8, c: Clock, r: Random, t: Tasks, n: Net, trace_si
         0u64
     }
     std.codec.put_u64(mut token, expires)
-    let peer = result.unwrap(
-        std.wsock.local_client(dialer, socket, c, r, Some(fixture.bearer(token))))
-    let std.wsock.Connected(reader: take reader, writer: take raw_writer,
-        outgoing: take raw_encoder, ..) = take peer
+    let peer = result
+        .unwrap(std.wsock.local_client(dialer, socket, c, r, Some(fixture.bearer(token))))
+    let std.wsock.Connected(
+        reader: take reader,
+        writer: take raw_writer,
+        outgoing: take raw_encoder,
+        ..,
+    ) = take peer
     let mut writer = take raw_writer
     let mut outbound = take raw_encoder
     let (notice, observed): (Sender[u16], Receiver[u16]) = channel.new(1u64)
     let reading = task.spawn(t, bytes 1048576u64, (take reader, take notice), first_lifecycle_reply)
-    let hello: runner.Frame = Hello(list.new(),
-        runner.WindowWant(calls: 1u32, byte_count: 44u64, head_bytes: 44u32), None)
+    let hello: runner.Frame = Hello(
+        list.new(),
+        runner.WindowWant(calls: 1u32, byte_count: 44u64, head_bytes: 44u32),
+        None,
+    )
     let mut raw: Bytes = list.new()
-    result.unwrap(
-        std.codec.encode((std.codec.of() : std.codec.Codec[runner.Frame]), mut raw, hello))
+    result
+        .unwrap(std.codec.encode((std.codec.of() : std.codec.Codec[runner.Frame]), mut raw, hello))
     result.unwrap(wire_client.send(mut writer, mut outbound, 2u8, raw, c))
     let resume = result.unwrap(channel.receive(held))
     if mark == 10u8 {
@@ -1004,8 +1416,13 @@ fn close_while_opening(mark: u8, c: Clock, r: Random, t: Tasks, n: Net, trace_si
             return Error("pending open missed drain")
         }
     } else if mark == 8u8 {
-        host.sleep_until(c, std.clock.deadline_after_ms(host.mono_ns(c),
-            expires - order.min(expires, host.wall_ms(c))))
+        host.sleep_until(
+            c,
+            std.clock.deadline_after_ms(
+                host.mono_ns(c),
+                expires - order.min(expires, host.wall_ms(c)),
+            ),
+        )
     }
     let code: u16 = match mark {
         8u8 => 4401u16,
@@ -1067,25 +1484,35 @@ type WatchClose: send {
 }
 
 fn watch_close_mint(seed: Option[Sender[()]], h: Hd, _bind: ()) -> Result[WatchClose, Capacity] {
-    Ok(WatchClose(h: clone(h), pass: match seed {
-        Some(pass) => Some(channel.sender(pass)),
-        None => None,
-    }))
+    Ok(WatchClose(
+        h: clone(h),
+        pass: match seed {
+            Some(pass) => Some(channel.sender(pass)),
+            None => None,
+        },
+    ))
 }
 
-fn watch_close_identity(_g: WatchClose, offered: Bytes) -> Result[runner.BindAnswer[
-    runner.WatchedCaller], runner.BindRefusal] {
+fn watch_close_identity(
+    _g: WatchClose,
+    offered: Bytes,
+) -> Result[runner.BindAnswer[runner.WatchedCaller], runner.BindRefusal] {
     let token = fixture.presented(offered)
     if list.len(token) != 1u64 {
         return Error(Rejected)
     }
     Ok(Named(runner.WatchedCaller(
         binding: runner.BoundCaller(caller: subject_caller(token[0u64]), expires_at_ms: None),
-        key: clone(token))))
+        key: clone(token),
+    )))
 }
 
-fn watch_close_live(g: WatchClose, reader: store.Reader, snap: store.Snapshot, key: Bytes) ->
-    bool waits {
+fn watch_close_live(
+    g: WatchClose,
+    reader: store.Reader,
+    snap: store.Snapshot,
+    key: Bytes,
+) -> bool waits {
     if list.len(key) != 1u64 {
         return false
     }
@@ -1107,22 +1534,42 @@ fn watch_close_live(g: WatchClose, reader: store.Reader, snap: store.Snapshot, k
 
 fn watch_close_place(mut reg: runner.Registry[WatchClose, Hd]) -> Result[(), runner.RegisterError] {
     runner.on_connect(mut reg, code.describe(test_close_connect), 65536u64, runner.DEFAULT_STEPS)?
-    runner.on_disconnect(mut reg, code.describe(test_close_disconnect), 65536u64,
-        runner.DEFAULT_STEPS)?
+    runner.on_disconnect(
+        mut reg,
+        code.describe(test_close_disconnect),
+        65536u64,
+        runner.DEFAULT_STEPS,
+    )?
     runner.transact_recovered(mut reg, code.describe(write), 65536u64, runner.DEFAULT_STEPS)
 }
 
-fn watch_close_call(mut writer: std.wsock.Writer, mut outgoing: std.wsock.Outbound, c: Clock,
-    stream: store.StreamId, row: u64) waits {
+fn watch_close_call(
+    mut writer: std.wsock.Writer,
+    mut outgoing: std.wsock.Outbound,
+    c: Clock,
+    stream: store.StreamId,
+    row: u64,
+) waits {
     let codec: std.codec.Codec[runner.Frame] = std.codec.of()
     let mut raw: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, mut raw,
-        runner.single_call(stream, 0u64, 0u32, 5000u32, u64_arg(row))))
+    result
+        .unwrap(std.codec.encode(
+        codec,
+        mut raw,
+        runner.single_call(stream, 0u64, 0u32, 5000u32, u64_arg(row)),
+    ))
     result.unwrap(wire_client.send(mut writer, mut outgoing, 2u8, raw, c))
 }
 
-fn watched_wire_closes(writer_first: bool, parent: Dir, c: Clock, r: Random, t: Tasks, n: Net,
-    trace_sink: Telemetry) -> Result[(), String] waits {
+fn watched_wire_closes(
+    writer_first: bool,
+    parent: Dir,
+    c: Clock,
+    r: Random,
+    t: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
     let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
@@ -1134,25 +1581,63 @@ fn watched_wire_closes(writer_first: bool, parent: Dir, c: Clock, r: Random, t: 
         None
     }
     let mint: fn(Option[Sender[()]], Hd, ()) -> Result[WatchClose, Capacity] = watch_close_mint
-    let grants: runner.Grants[WatchClose, Hd, Option[Sender[()]]] = runner.Grants(attempt: None,
-        call: None, claim: None, bind: Some(runner.Mint(seed: take seed, mint: mint,
-        mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS)))
+    let grants: runner.Grants[
+        WatchClose,
+        Hd,
+        Option[Sender[()]],
+    ] = runner.Grants(
+        attempt: None,
+        call: None,
+        claim: None,
+        bind: Some(runner.Mint(
+            seed: take seed,
+            mint: mint,
+            mint_bytes: 65536u64,
+            mint_steps: runner.DEFAULT_STEPS,
+        )),
+    )
     let mut sizes = store.default_settings()
     sizes.resident_limit = Some(1048576u64)
     sizes.checkpoint_bytes = Some(4194304u64)
     sizes.pack_bytes = Some(512u64)
     sizes.group_bytes = Some(1048576u64)
     sizes.group_commits = Some(2u32)
-    let cfg: runner.PlaceConfig[WatchClose, Hd, Option[Sender[()]], ()] = runner.PlaceConfig(
-        startup: None, backing: runner.disk_backing(dir), sizes: take sizes,
-        selection: Current(0u64), place: code.describe(watch_close_place), n_place: N_PLACE,
-        schema: code.describe(schema), session: session, max_sessions: 2u64, proxies: list.new(),
-        publisher_bytes: Some(1048576u64), listen: Network(std.net.localhost(0u16)), net: n,
-        tasks: t, clock: c, random: r, telemetry: trace_sink,
-        stop: runner.Stop(lag_ms: 0u64, grace_ms: 3000u64), wire: Some(runner.watched_wire(
-        code.describe(watch_close_identity), code.describe(watch_close_live), 65536u64,
-        runner.DEFAULT_STEPS)), grants: Some(take grants), triggers: None, idle: None, http: None,
-        members: None)
+    let cfg: runner.PlaceConfig[
+        WatchClose,
+        Hd,
+        Option[Sender[()]],
+        (),
+    ] = runner.PlaceConfig(
+        startup: None,
+        backing: runner.disk_backing(dir),
+        sizes: take sizes,
+        selection: Current(0u64),
+        place: code.describe(watch_close_place),
+        n_place: N_PLACE,
+        schema: code.describe(schema),
+        session: session,
+        max_sessions: 2u64,
+        proxies: list.new(),
+        publisher_bytes: Some(1048576u64),
+        listen: Network(std.net.localhost(0u16)),
+        net: n,
+        tasks: t,
+        clock: c,
+        random: r,
+        telemetry: trace_sink,
+        stop: runner.Stop(lag_ms: 0u64, grace_ms: 3000u64),
+        wire: Some(runner.watched_wire(
+            code.describe(watch_close_identity),
+            code.describe(watch_close_live),
+            65536u64,
+            runner.DEFAULT_STEPS,
+        )),
+        grants: Some(take grants),
+        triggers: None,
+        idle: None,
+        http: None,
+        members: None,
+    )
     let socket: std.wsock.Config = clone(cfg.session.socket)
     let (running, halt, phases, status) = start_managed(t, take cfg, false)
     loop {
@@ -1164,24 +1649,60 @@ fn watched_wire_closes(writer_first: bool, parent: Dir, c: Clock, r: Random, t: 
     }
     let entry_keys = result.unwrap(fixture.entry_keys(code.describe(watch_close_place)))
     let address = managed_address(latest.read(status))
-    let (take input, take output, take encoder, _, own_stream, own_window, _) = result.unwrap(
-        wire_client.open(n, address, b"localhost", c, r, entry_keys, Some(fixture.token(b"\x0c")),
-        socket, 5000u64))
+    let (
+        take input,
+        take output,
+        take encoder,
+        _,
+        own_stream,
+        own_window,
+        _,
+    ) = result
+        .unwrap(wire_client.open(
+        n,
+        address,
+        b"localhost",
+        c,
+        r,
+        entry_keys,
+        Some(fixture.token(b"\x0c")),
+        socket,
+        5000u64,
+    ))
     let mut reader = take input
     let mut writer = take output
     let mut outgoing = take encoder
     if !writer_first {
-        let faulty = wire_client.open(n, address, b"localhost", c, r, entry_keys,
-            Some(fixture.token(b"\x0e")), socket, 5000u64)
+        let faulty = wire_client.open(
+            n,
+            address,
+            b"localhost",
+            c,
+            r,
+            entry_keys,
+            Some(fixture.token(b"\x0e")),
+            socket,
+            5000u64,
+        )
         if let Error(Transport(Protocol(1008u16))) = take faulty {} else {
             return Error("a fault in live did not refuse the bind")
         }
     }
     // Another session commits the revocation.
-    let another = wire_client.open(n, address, b"localhost", c, r, entry_keys,
-        Some(fixture.token(b"\x0d")), socket, 5000u64)
-    let Ok((take other_in, take other_out, take other_encoder, _, stream, window, _)) =
-        take another else {
+    let another = wire_client.open(
+        n,
+        address,
+        b"localhost",
+        c,
+        r,
+        entry_keys,
+        Some(fixture.token(b"\x0d")),
+        socket,
+        5000u64,
+    )
+    let Ok(
+        (take other_in, take other_out, take other_encoder, _, stream, window, _),
+    ) = take another else {
         return Error("a valid bind after the live fault was refused")
     }
     let mut revoker_reader = take other_in
@@ -1237,8 +1758,14 @@ fn watched_wire_closes(writer_first: bool, parent: Dir, c: Clock, r: Random, t: 
 /// A fault refuses the offending bind. A different credential still binds and can revoke
 /// an existing key. The revoked key closes with 4402.
 @test
-fn watched_wire_closes_on_revocation(parent: Dir, c: Clock, r: Random, t: Tasks, n: Net,
-    trace_sink: Telemetry) -> Result[(), String] waits {
+fn watched_wire_closes_on_revocation(
+    parent: Dir,
+    c: Clock,
+    r: Random,
+    t: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
     watched_wire_closes(false, parent, c, r, t, n, trace_sink)
 }
 
@@ -1247,8 +1774,14 @@ fn watched_wire_closes_on_revocation(parent: Dir, c: Clock, r: Random, t: Tasks,
 /// oracle: RUNNER-SPEC §3 "Fail closed": every denied probe of a frame not yet begun
 /// closes 4402 with cause Revoked.
 @test
-fn watched_wire_closes_on_revocation_at_write(parent: Dir, c: Clock, r: Random, t: Tasks, n: Net,
-    trace_sink: Telemetry) -> Result[(), String] waits {
+fn watched_wire_closes_on_revocation_at_write(
+    parent: Dir,
+    c: Clock,
+    r: Random,
+    t: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
     watched_wire_closes(true, parent, c, r, t, n, trace_sink)
 }
 
@@ -1264,32 +1797,62 @@ fn canary_mint(_seed: (), _h: (), _request: ()) -> Result[(), Capacity] {
     Ok(())
 }
 
-fn canary_settings(clock: Clock, random: Random, tasks: Tasks, net: Net, trace_sink: Telemetry) ->
-    runner.PlaceConfig[(), (), (), ()] {
+fn canary_settings(
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> runner.PlaceConfig[(), (), (), ()] {
     let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     session.n_pool = 4194304u64
     session.n_granted = 131072u64
-    let bind = runner.Mint(seed: (), mint: canary_mint, mint_bytes: 65536u64,
-        mint_steps: runner.DEFAULT_STEPS)
-    runner.PlaceConfig(startup: None, backing: runner.memory_backing(),
-        sizes: store.default_settings(), selection: Current(0u64),
-        place: code.describe(canary_place), n_place: N_PLACE, schema: code.describe(canary_schema),
-        session, max_sessions: 2u64, proxies: list.new(), publisher_bytes: Some(1048576u64),
-        listen: Network(std.net.localhost(0u16)), net, tasks, clock, random, telemetry: trace_sink,
+    let bind = runner.Mint(
+        seed: (),
+        mint: canary_mint,
+        mint_bytes: 65536u64,
+        mint_steps: runner.DEFAULT_STEPS,
+    )
+    runner.PlaceConfig(
+        startup: None,
+        backing: runner.memory_backing(),
+        sizes: store.default_settings(),
+        selection: Current(0u64),
+        place: code.describe(canary_place),
+        n_place: N_PLACE,
+        schema: code.describe(canary_schema),
+        session,
+        max_sessions: 2u64,
+        proxies: list.new(),
+        publisher_bytes: Some(1048576u64),
+        listen: Network(std.net.localhost(0u16)),
+        net,
+        tasks,
+        clock,
+        random,
+        telemetry: trace_sink,
         stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
         wire: Some(runner.wire(code.describe(canary_caller), 4096u64, 65536u64)),
         grants: Some(runner.Grants(attempt: None, call: None, claim: None, bind: Some(take bind))),
-        triggers: None, idle: None, http: None, members: None)
+        triggers: None,
+        idle: None,
+        http: None,
+        members: None,
+    )
 }
 
 // Binds exactly one token, the renewed canary, and refuses every other credential.
-fn canary_caller(_g: (), offered: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
-    runner.BindRefusal] {
+fn canary_caller(
+    _g: (),
+    offered: Bytes,
+) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
     if offered != b"Bearer canary-30072-renewed-m2xd" {
         return Error(Rejected)
     }
-    Ok(Named(runner.BoundCaller(caller: store.Caller(issuer: 2u8, subject: b"canary-user"),
-        expires_at_ms: None)))
+    Ok(Named(runner.BoundCaller(
+        caller: store.Caller(issuer: 2u8, subject: b"canary-user"),
+        expires_at_ms: None,
+    )))
 }
 
 // Whether `wanted` occurs anywhere in `text`.
@@ -1306,10 +1869,10 @@ fn canary_within(text: Bytes, wanted: Bytes) -> bool {
 }
 
 fn canary_spelled(text: Bytes) -> bool {
-    canary_within(text, b"canary-30072-refused-kq7w") || canary_within(text,
-        b"canary-30072-renewed-m2xd") || canary_within(text,
-        b"Y2FuYXJ5LTMwMDcyLXJlZnVzZWQta3E3dw") || canary_within(text,
-        b"Y2FuYXJ5LTMwMDcyLXJlbmV3ZWQtbTJ4ZA")
+    canary_within(text, b"canary-30072-refused-kq7w")
+        || canary_within(text, b"canary-30072-renewed-m2xd")
+        || canary_within(text, b"Y2FuYXJ5LTMwMDcyLXJlZnVzZWQta3E3dw")
+        || canary_within(text, b"Y2FuYXJ5LTMwMDcyLXJlbmV3ZWQtbTJ4ZA")
 }
 
 type CanaryLog: send {
@@ -1341,7 +1904,8 @@ fn canary_log(take job: CanaryLog) waits {
 fn canary_exchange(n: Net, clock: Clock, addr: Addr, offered: Bytes) -> Bytes waits {
     let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 300u64))
     let mut request: Bytes = clone(
-        b"GET /hirsel HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n")
+        b"GET /hirsel HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n",
+    )
     list.append(mut request, offered)
     list.append(mut request, b"\r\n")
     let mut encoder = std.websocket.client_encoder(65536u64)
@@ -1349,8 +1913,15 @@ fn canary_exchange(n: Net, clock: Clock, addr: Addr, offered: Bytes) -> Bytes wa
     for _ in 0u64 .. 28u64 {
         list.push(mut hello, 0u8)
     }
-    result.unwrap(std.websocket.encode_client(mut encoder, mut request, true, 2u8, hello, [1u8, 2u8,
-        3u8, 4u8]))
+    result
+        .unwrap(std.websocket.encode_client(
+        mut encoder,
+        mut request,
+        true,
+        2u8,
+        hello,
+        [1u8, 2u8, 3u8, 4u8],
+    ))
     let (take input, take output) = net.split(result.unwrap(host.connect(n, addr, until)))
     let mut reader = take input
     let mut writer = take output
@@ -1378,24 +1949,47 @@ fn canary_exchange(n: Net, clock: Clock, addr: Addr, offered: Bytes) -> Bytes wa
 /// bug: a Place answers a credential with the credential: a refusal body or Close reason quotes the token it refused, the 101 echoes the `hirsel.bearer.` entry among the selected subprotocols, the Welcome carries the token it bound, or a stderr line records either.
 /// oracle: the canary bytes. Two tokens and their hand-derived unpadded base64url spellings (RFC 4648 §5) are searched for in every byte the Place returns and writes to stderr. The binding refuses `canary-30072-refused-kq7w` and binds `canary-30072-renewed-m2xd` as subject `canary-user`. Per Place run the law presents the refused token as the header and as the entry, the renewed token in both spellings at once, then the renewed token as the header and as the entry; the Place is then ended and a second one started for the same five. A bound upgrade's bytes hold `canary-user` and a refused one's do not, which shows each token reached the binding.
 @test
-fn credential_canary_stays_out(clock: Clock, random: Random, tasks: Tasks, net: Net,
-    trace_sink: Telemetry) -> Result[(), ()] waits {
-    let offers: Inline[(Bytes, bool), 5] = [(
-        b"Sec-WebSocket-Protocol: hirsel.11\r\nAuthorization: Bearer canary-30072-refused-kq7w\r\n",
-        false), (
-        b"Sec-WebSocket-Protocol: hirsel.11, hirsel.bearer.Y2FuYXJ5LTMwMDcyLXJlZnVzZWQta3E3dw\r\n",
-        false), (
-        b"Sec-WebSocket-Protocol: hirsel.11, hirsel.bearer.Y2FuYXJ5LTMwMDcyLXJlbmV3ZWQtbTJ4ZA\r\nAuthorization: Bearer canary-30072-renewed-m2xd\r\n",
-        false), (
-        b"Sec-WebSocket-Protocol: hirsel.11\r\nAuthorization: Bearer canary-30072-renewed-m2xd\r\n",
-        true), (
-        b"Sec-WebSocket-Protocol: hirsel.11, hirsel.bearer.Y2FuYXJ5LTMwMDcyLXJlbmV3ZWQtbTJ4ZA\r\n",
-        true)]
+fn credential_canary_stays_out(
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
+    let offers: Inline[
+        (Bytes, bool),
+        5,
+    ] = [
+        (
+            b"Sec-WebSocket-Protocol: hirsel.11\r\nAuthorization: Bearer canary-30072-refused-kq7w\r\n",
+            false,
+        ),
+        (
+            b"Sec-WebSocket-Protocol: hirsel.11, hirsel.bearer.Y2FuYXJ5LTMwMDcyLXJlZnVzZWQta3E3dw\r\n",
+            false,
+        ),
+        (
+            b"Sec-WebSocket-Protocol: hirsel.11, hirsel.bearer.Y2FuYXJ5LTMwMDcyLXJlbmV3ZWQtbTJ4ZA\r\nAuthorization: Bearer canary-30072-renewed-m2xd\r\n",
+            false,
+        ),
+        (
+            b"Sec-WebSocket-Protocol: hirsel.11\r\nAuthorization: Bearer canary-30072-renewed-m2xd\r\n",
+            true,
+        ),
+        (
+            b"Sec-WebSocket-Protocol: hirsel.11, hirsel.bearer.Y2FuYXJ5LTMwMDcyLXJlbmV3ZWQtbTJ4ZA\r\n",
+            true,
+        ),
+    ]
     let (leak_to, leaks): (Sender[()], Receiver[()]) = channel.new(2u64)
     for _run in 0u64 .. 2u64 {
         let (errors, capture) = provide.stderr(bytes 65536, None)
-        let log = task.spawn(tasks, bytes 1048576u64,
-            CanaryLog(port: take capture, leaked: channel.sender(leak_to)), canary_log)
+        let log = task.spawn(
+            tasks,
+            bytes 1048576u64,
+            CanaryLog(port: take capture, leaked: channel.sender(leak_to)),
+            canary_log,
+        )
         let p = canary_settings(clock, random, tasks, net, trace_sink)
         let running = result.unwrap(fixture.start_reported(take p, errors, 5000u64))
         let addr = option.unwrap(fixture.status(running).addr)

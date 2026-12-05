@@ -9,16 +9,21 @@ pub type StreamPages =
     InlineStreams(page_layout.InlinePlan)
     | MaterializedStreams(Arc[page_layout.Page])
 
-pub fn reserve_stream_pages(mut tree: pages.PageTree, mut streams: StreamPages) -> Result[(),
-    Capacity] {
+pub fn reserve_stream_pages(
+    mut tree: pages.PageTree,
+    mut streams: StreamPages,
+) -> Result[(), Capacity] {
     match streams {
         InlineStreams(mut plan) => reserve_inline_tree(mut tree, mut plan),
         MaterializedStreams(_) => Ok(()),
     }
 }
 
-pub fn install_stream_pages(mut tree: pages.PageTree, mut streams: StreamPages,
-    rows: pages.DataRows) {
+pub fn install_stream_pages(
+    mut tree: pages.PageTree,
+    mut streams: StreamPages,
+    rows: pages.DataRows,
+) {
     match streams {
         InlineStreams(mut plan) => install_inline_tree(mut tree, mut plan, rows, InOrder),
         MaterializedStreams(root) => {
@@ -27,8 +32,13 @@ pub fn install_stream_pages(mut tree: pages.PageTree, mut streams: StreamPages,
     }
 }
 
-fn inline_rows(tree: pages.PageTree, rows: pages.DataRows, order: format.DataOrder,
-    mut node: page_layout.InlinePlan, mut charge_bytes: u64) -> bool {
+fn inline_rows(
+    tree: pages.PageTree,
+    rows: pages.DataRows,
+    order: format.DataOrder,
+    mut node: page_layout.InlinePlan,
+    mut charge_bytes: u64,
+) -> bool {
     let collection_map = pages.tree_domain(tree) == CollectionMap
     let count = pages.data_row_count(rows)
     let mut end = 0u64
@@ -76,17 +86,30 @@ fn inline_rows(tree: pages.PageTree, rows: pages.DataRows, order: format.DataOrd
         } else {
             None
         }
-        if !page_layout.plan_inline_row(mut node, tree.root, collection, list.slice(row.key, prefix,
-            list.len(row.key)), format.staged_bytes(raw), tree.inline, i, batch, false, path,
-            mut charge_bytes) {
+        if !page_layout.plan_inline_row(
+            mut node,
+            tree.root,
+            collection,
+            list.slice(row.key, prefix, list.len(row.key)),
+            format.staged_bytes(raw),
+            tree.inline,
+            i,
+            batch,
+            false,
+            path,
+            mut charge_bytes,
+        ) {
             return false
         }
     }
     true
 }
 
-fn plan_inline_draft(prepared: Prepared, base: pages.Roots, mut next: u64) -> Result[Option[
-    InlineDraft], types.Failure] {
+fn plan_inline_draft(
+    prepared: Prepared,
+    base: pages.Roots,
+    mut next: u64,
+) -> Result[Option[InlineDraft], types.Failure] {
     if let Some(_) = prepared.roots {
         return Ok(None)
     }
@@ -103,8 +126,13 @@ fn plan_inline_draft(prepared: Prepared, base: pages.Roots, mut next: u64) -> Re
     // A first reply can create caller and quota rows. Their tree can change shape
     // while the account edits still preserve every collection key and slot.
     let data_charge = charge_bytes
-    let prepared_streams = if inline_rows(base.streams, prepared.stream_ops, InOrder, mut streams,
-        mut charge_bytes) {
+    let prepared_streams = if inline_rows(
+        base.streams,
+        prepared.stream_ops,
+        InOrder,
+        mut streams,
+        mut charge_bytes,
+    ) {
         pages.page_result(page_layout.stamp_inline_plan(mut streams, mut next))?
         InlineStreams(take streams)
     } else {
@@ -114,30 +142,41 @@ fn plan_inline_draft(prepared: Prepared, base: pages.Roots, mut next: u64) -> Re
         pages.canonical_tree(mut tree)?
         MaterializedStreams(arc.share(tree.root))
     }
-    types.capacity(bound bytes charge_bytes {
-        ()
-    })?
+    types.capacity(
+        bound bytes charge_bytes {
+            ()
+        },
+    )?
     Ok(Some(InlineDraft(data: take data, streams: take prepared_streams)))
 }
 
-pub fn reserve_inline_tree(mut tree: pages.PageTree, mut node: page_layout.InlinePlan) -> Result[(),
-    Capacity] {
+pub fn reserve_inline_tree(
+    mut tree: pages.PageTree,
+    mut node: page_layout.InlinePlan,
+) -> Result[(), Capacity] {
     page_layout.reserve_inline_plan(mut tree.root, mut node)
 }
 
-pub fn install_inline_tree(mut tree: pages.PageTree, mut node: page_layout.InlinePlan,
-    rows: pages.DataRows, order: format.DataOrder) {
+pub fn install_inline_tree(
+    mut tree: pages.PageTree,
+    mut node: page_layout.InlinePlan,
+    rows: pages.DataRows,
+    order: format.DataOrder,
+) {
     let prefix = if pages.tree_domain(tree) == CollectionMap {
         4u64
     } else {
         0u64
     }
-    page_layout.apply_inline_plan(mut tree.root, mut node, scoped fn(slot: u64, visit: scoped fn(
-        Bytes, Bytes)) {
-        let row = pager.ordered_row(rows, order, slot)
-        let Some(raw) = view row.value else {
-            fail("store: planned inline put has a value")
-        }
-        visit(list.slice(row.key, prefix, list.len(row.key)), format.staged_bytes(raw))
-    })
+    page_layout.apply_inline_plan(
+        mut tree.root,
+        mut node,
+        scoped fn(slot: u64, visit: scoped fn(Bytes, Bytes)) {
+            let row = pager.ordered_row(rows, order, slot)
+            let Some(raw) = view row.value else {
+                fail("store: planned inline put has a value")
+            }
+            visit(list.slice(row.key, prefix, list.len(row.key)), format.staged_bytes(raw))
+        },
+    )
 }

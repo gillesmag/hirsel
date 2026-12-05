@@ -58,17 +58,25 @@ fn st_edits(width: u64, edit: u8) -> List[(u64, Option[u8])] {
 }
 
 fn st_apply(mut w: CsimWorld, head: String, edits: List[(u64, Option[u8])]) {
-    let _ = map.update(mut w.heads, head, scoped fn(mut rows: Map[u64, u8]) {
-        for (k, edit) in edits {
-            if let Some(e) = edit {
-                map.insert(mut rows, k, e)
+    let _ = map.update(
+        mut w.heads,
+        head,
+        scoped fn(mut rows: Map[u64, u8]) {
+            for (k, edit) in edits {
+                if let Some(e) = edit {
+                    map.insert(mut rows, k, e)
+                }
             }
-        }
-    })
+        },
+    )
 }
 
-fn st_durable(mut db: Db, head: String, rows: Table[u64, Bytes], edits: List[(u64, Option[u8])]) ->
-    Result[(), Error] waits {
+fn st_durable(
+    mut db: Db,
+    head: String,
+    rows: Table[u64, Bytes],
+    edits: List[(u64, Option[u8])],
+) -> Result[(), Error] waits {
     let Some(b) = csim_branch(db, head) else {
         fail("sector tear: the head has no branch")
     }
@@ -89,8 +97,13 @@ fn st_text(what: String, e: Error) -> String {
 // The image before the torn commit and the world it holds: two small rows
 // on main, then by shape a pin or a fork of that state and one more row on
 // main, every step acknowledged durable and the Db closed cleanly.
-fn st_prefix(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, shape: u64) -> Result[(
-    std.sim.fs.Fs, Table[u64, Bytes], CsimWorld), String] waits {
+fn st_prefix(
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    options: OpenPlan,
+    shape: u64,
+) -> Result[(std.sim.fs.Fs, Table[u64, Bytes], CsimWorld), String] waits {
     let (d, server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(1), CSIM_ROOM)
     host.mkdir(d, "s") ?=> |_| "sector tear: setup mkdir failed"
     host.sync_dir(d) ?=> |_| "sector tear: setup sync_dir failed"
@@ -144,15 +157,27 @@ fn st_warm() -> List[(u64, Option[u8])] {
 
 // One mount of `image` with EIO scripted at `site`: open, one small
 // acknowledged commit, then the commit under test.
-fn st_trial(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, take image: std.sim.fs.Fs,
-    rows: Table[u64, Bytes], shape: u64, edits: List[(u64, Option[u8])], site: u64) ->
-    StTrial waits {
-    let (tx, rx): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(
-        CSIM_TAP)
+fn st_trial(
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    options: OpenPlan,
+    take image: std.sim.fs.Fs,
+    rows: Table[u64, Bytes],
+    shape: u64,
+    edits: List[(u64, Option[u8])],
+    site: u64,
+) -> StTrial waits {
+    let (
+        tx,
+        rx,
+    ): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(CSIM_TAP)
     let mut plan = std.sim.world.plan(2)
     std.sim.world.script(mut plan, site, Eio)
-    let (d, server) = sim_disk_mount_tapped(tasks, c, take image, take plan, CSIM_ROOM, Some(
-        take tx))
+    let (
+        d,
+        server,
+    ) = sim_disk_mount_tapped(tasks, c, take image, take plan, CSIM_ROOM, Some(take tx))
     let opened = match host.open_dir(d, "s") {
         Ok(dir) => open_funded(tasks, dir, c, r, clone(options)),
         Error(e) => Error(Io(e)),
@@ -189,9 +214,16 @@ fn st_trial(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, take image: st
 }
 
 // Every site at which the commit's journal writes can be refused, in order.
-fn st_search(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, image: std.sim.fs.Fs,
-    rows: Table[u64, Bytes], shape: u64, edits: List[(u64, Option[u8])]) -> Result[List[StHit],
-    String] waits {
+fn st_search(
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    options: OpenPlan,
+    image: std.sim.fs.Fs,
+    rows: Table[u64, Bytes],
+    shape: u64,
+    edits: List[(u64, Option[u8])],
+) -> Result[List[StHit], String] waits {
     let mut hits: List[StHit] = list.new()
     for site in 0u64 .. 4096 {
         match st_trial(tasks, c, r, options, clone(image), rows, shape, edits, site) {
@@ -224,17 +256,23 @@ fn st_cut(mode: u64, sectors: u64) -> std.sim.world.Plan {
     let top = 0xffffffffffffffffu64
     let mut words: List[u64] = list.new()
     list.push(mut words, top)
-    list.push(mut words, match mode {
-        0 => 0u64,
-        1 => 0x8000000000000000u64,
-        _ => top,
-    })
+    list.push(
+        mut words,
+        match mode {
+            0 => 0u64,
+            1 => 0x8000000000000000u64,
+            _ => top,
+        },
+    )
     for i in 0u64 .. sectors {
-        list.push(mut words, if i % 2 == 0 {
-            top
-        } else {
-            0u64
-        })
+        list.push(
+            mut words,
+            if i % 2 == 0 {
+                top
+            } else {
+                0u64
+            },
+        )
     }
     let mut streams: List[List[u64]] = list.new()
     list.push(mut streams, take words)
@@ -243,14 +281,21 @@ fn st_cut(mode: u64, sectors: u64) -> std.sim.world.Plan {
 
 // Checks the Torn receipt of `hit` against the cut's mode. Returns whether
 // the cut kept every candidate sector.
-fn st_check_torn(torn: List[std.sim.world.Receipt], hit: StHit, mode: u64, wide: bool) -> Result[
-    bool, String] {
+fn st_check_torn(
+    torn: List[std.sim.world.Receipt],
+    hit: StHit,
+    mode: u64,
+    wide: bool,
+) -> Result[bool, String] {
     if list.len(torn) != 1 {
         return Error("sector tear: the cut did not tear exactly the one pending write")
     }
     let t = torn[0]
-    if t.mount != hit.receipt.mount || t.site != hit.site || t.node != hit.receipt.node || t.at !=
-        hit.receipt.at || t.len != hit.receipt.len {
+    if t.mount != hit.receipt.mount
+        || t.site != hit.site
+        || t.node != hit.receipt.node
+        || t.at != hit.receipt.at
+        || t.len != hit.receipt.len {
         return Error("sector tear: the Torn receipt names another write than the refused one")
     }
     let Torn(tear) = t.outcome else {
@@ -265,7 +310,8 @@ fn st_check_torn(torn: List[std.sim.world.Receipt], hit: StHit, mode: u64, wide:
     }
     if wide && list.len(candidates) < 3 {
         return Error(
-            "sector tear: the write has fewer than three candidate sectors, so no subset is noncontiguous")
+            "sector tear: the write has fewer than three candidate sectors, so no subset is noncontiguous",
+        )
     }
     let mut want: List[u64] = list.new()
     for i in 0u64 .. list.len(candidates) {
@@ -282,8 +328,12 @@ fn st_check_torn(torn: List[std.sim.world.Receipt], hit: StHit, mode: u64, wide:
     Ok(list.len(kept) == list.len(candidates))
 }
 
-fn st_observe(db: Db, rows: Table[u64, Bytes], want: CsimWorld, what: String) -> Result[(),
-    String] waits {
+fn st_observe(
+    db: Db,
+    rows: Table[u64, Bytes],
+    want: CsimWorld,
+    what: String,
+) -> Result[(), String] waits {
     let seen = match csim_observe(db, rows) {
         Ok(take w) => take w,
         Error(Wrong(k)) => {
@@ -309,23 +359,31 @@ fn st_observe(db: Db, rows: Table[u64, Bytes], want: CsimWorld, what: String) ->
 
 // Opens the store on the image a cut left, expects `want`, and checks that a
 // commit made after the recovery survives the next open.
-fn st_recover(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, take crashed: std.sim.fs.Fs,
-    rows: Table[u64, Bytes], take expected: CsimWorld, head: String) -> Result[(), String] waits {
+fn st_recover(
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    options: OpenPlan,
+    take crashed: std.sim.fs.Fs,
+    rows: Table[u64, Bytes],
+    take expected: CsimWorld,
+    head: String,
+) -> Result[(), String] waits {
     let mut want = take expected
     let (d, server) = sim_disk_mount(tasks, c, take crashed, std.sim.world.plan(3), CSIM_ROOM)
     let dir = host.open_dir(d, "s") ?=> |_| "sector tear: the store directory is gone after the cut"
-    let mut db = open_funded(tasks, dir, c, r, clone(options)) ?=> |e| st_text("open after the cut",
-        e)
+    let mut db = open_funded(tasks, dir, c, r, clone(options))
+        ?=> |e| st_text("open after the cut", e)
     st_observe(db, rows, want, "recovery")?
     let mut later: List[(u64, Option[u8])] = list.new()
     list.push(mut later, (23u64, Some(16u8)))
     st_durable(mut db, head, rows, later) ?=> |e| st_text("a commit after the recovery", e)
     st_apply(mut want, head, later)
     close(take db) ?=> |e| st_text("close after the recovery", e)
-    let dir2 = host.open_dir(d,
-        "s") ?=> |_| "sector tear: the store directory is gone after the recovery"
-    let db2 = open_funded(tasks, dir2, c, r, clone(options)) ?=> |e| st_text(
-        "the second open after the cut", e)
+    let dir2 = host.open_dir(d, "s")
+        ?=> |_| "sector tear: the store directory is gone after the recovery"
+    let db2 = open_funded(tasks, dir2, c, r, clone(options))
+        ?=> |e| st_text("the second open after the cut", e)
     st_observe(db2, rows, want, "the second open")?
     close(take db2) ?=> |e| st_text("the second close", e)
     let _ = sim_disk_unmount(take d, take server)
@@ -334,11 +392,25 @@ fn st_recover(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, take crashed
 
 // Refuses the journal write at `hit`, cuts power with `mode`, and checks
 // the recovery. `final`: the write is the commit's last journal write.
-fn st_cut_case(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, image: std.sim.fs.Fs,
-    rows: Table[u64, Bytes], before: CsimWorld, shape: u64, edits: List[(u64, Option[u8])],
-    hit: StHit, final: bool, mode: u64, wide: bool) -> Result[(), String] waits {
-    let Hit(refused, take stopped) = st_trial(tasks, c, r, options, clone(image), rows, shape,
-        edits, hit.site) else {
+fn st_cut_case(
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    options: OpenPlan,
+    image: std.sim.fs.Fs,
+    rows: Table[u64, Bytes],
+    before: CsimWorld,
+    shape: u64,
+    edits: List[(u64, Option[u8])],
+    hit: StHit,
+    final: bool,
+    mode: u64,
+    wide: bool,
+) -> Result[(), String] waits {
+    let Hit(
+        refused,
+        take stopped,
+    ) = st_trial(tasks, c, r, options, clone(image), rows, shape, edits, hit.site) else {
         return Error("sector tear: the refused journal write did not repeat")
     }
     let mut crashed = take stopped
@@ -357,10 +429,14 @@ fn st_cut_case(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, image: std.
     ev.seen = clone(torn)
     if csim_rollback_allowed(ev, 0, 1) {
         return Error(
-            "sector tear: a refused or torn journal write excused a rollback below an acknowledged durable point")
+            "sector tear: a refused or torn journal write excused a rollback below an acknowledged durable point",
+        )
     }
-    if csim_excused(ev, Io(Other(5))) || csim_excused(ev, Corrupt(Fault(file: csim_leaf(
-        refused.path), offset: 0, why: Checksum))) {
+    if csim_excused(ev, Io(Other(5)))
+        || csim_excused(
+            ev,
+            Corrupt(Fault(file: csim_leaf(refused.path), offset: 0, why: Checksum)),
+        ) {
         return Error("sector tear: a Torn receipt excused an error on the recovering mount")
     }
     let mut want: CsimWorld = clone(before)
@@ -373,8 +449,14 @@ fn st_cut_case(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, image: std.
 // A commit of `width` 808-byte rows under `group_bytes`, torn at its first
 // and at its last journal write. `pieces`: whether the frame must take more
 // than one write (an oversized frame), or exactly one (a group).
-fn st_law(tasks: Tasks, c: Clock, shape: u64, group_bytes: Option[u64], width: u64, pieces: bool) ->
-    Result[(), String] waits {
+fn st_law(
+    tasks: Tasks,
+    c: Clock,
+    shape: u64,
+    group_bytes: Option[u64],
+    width: u64,
+    pieces: bool,
+) -> Result[(), String] waits {
     let r = provide.random(1)
     let options = st_options(group_bytes)
     let (image, rows, closed) = st_prefix(tasks, c, r, options, shape)?
@@ -390,11 +472,37 @@ fn st_law(tasks: Tasks, c: Clock, shape: u64, group_bytes: Option[u64], width: u
         return Error(take text)
     }
     for mode in 0u64 .. 3 {
-        st_cut_case(tasks, c, r, options, image, rows, before, shape, edits, hits[0], n == 1, mode,
-            true)?
+        st_cut_case(
+            tasks,
+            c,
+            r,
+            options,
+            image,
+            rows,
+            before,
+            shape,
+            edits,
+            hits[0],
+            n == 1,
+            mode,
+            true,
+        )?
         if n > 1 {
-            st_cut_case(tasks, c, r, options, image, rows, before, shape, edits, hits[n - 1], true,
-                mode, false)?
+            st_cut_case(
+                tasks,
+                c,
+                r,
+                options,
+                image,
+                rows,
+                before,
+                shape,
+                edits,
+                hits[n - 1],
+                true,
+                mode,
+                false,
+            )?
         }
     }
     Ok(())
@@ -468,11 +576,14 @@ fn nc_cut(only: Option[u64], total: u64) -> std.sim.world.Plan {
         Some(kept) => {
             list.push(mut words, top)
             for i in 0u64 .. total {
-                list.push(mut words, if i == kept {
-                    top
-                } else {
-                    0u64
-                })
+                list.push(
+                    mut words,
+                    if i == kept {
+                        top
+                    } else {
+                        0u64
+                    },
+                )
             }
         },
     }
@@ -483,14 +594,24 @@ fn nc_cut(only: Option[u64], total: u64) -> std.sim.world.Plan {
 
 // One mount of `image` with EIO scripted at `site`: open, then a checkpoint.
 // A Hit is a refused sync_dir, with the image the dropped Db left.
-fn nc_trial(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, take image: std.sim.fs.Fs,
-    site: u64) -> StTrial waits {
-    let (tx, rx): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(
-        CSIM_TAP)
+fn nc_trial(
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    options: OpenPlan,
+    take image: std.sim.fs.Fs,
+    site: u64,
+) -> StTrial waits {
+    let (
+        tx,
+        rx,
+    ): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(CSIM_TAP)
     let mut plan = std.sim.world.plan(2)
     std.sim.world.script(mut plan, site, Eio)
-    let (d, server) = sim_disk_mount_tapped(tasks, c, take image, take plan, CSIM_ROOM, Some(
-        take tx))
+    let (
+        d,
+        server,
+    ) = sim_disk_mount_tapped(tasks, c, take image, take plan, CSIM_ROOM, Some(take tx))
     let opened = match host.open_dir(d, "s") {
         Ok(dir) => open_funded(tasks, dir, c, r, clone(options)),
         Error(e) => Error(Io(e)),
@@ -603,7 +724,8 @@ fn test_store_name_subset_checkpoint(tasks: Tasks, c: Clock) -> Result[(), Strin
     }
     if cases == 0 {
         return Error(
-            "name subset: no refused sync_dir had a create pending after a rename, so the law checks nothing")
+            "name subset: no refused sync_dir had a create pending after a rename, so the law checks nothing",
+        )
     }
     Ok(())
 }

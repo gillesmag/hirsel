@@ -104,8 +104,11 @@ fn cold_law_closed(take job: (ReadHalf, Clock, u64, Sender[Option[u64]])) waits 
 // bound fixed by the Front's queues, not by the hot backlog, and the close wait
 // of a client that never answers ends on time.
 @test
-fn front_hot_session_starves_neither_a_cold_one_nor_a_deadline(n: Net, c: Clock, tasks: Tasks) ->
-    Result[(), u64] waits {
+fn front_hot_session_starves_neither_a_cold_one_nor_a_deadline(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), u64] waits {
     let mut law = framed_law(n, c, tasks)
     let (hot, _, take hot_sink) = framed_law_client(mut law, n)
     let (cold, _, take cold_sink) = framed_law_client(mut law, n)
@@ -119,8 +122,12 @@ fn front_hot_session_starves_neither_a_cold_one_nor_a_deadline(n: Net, c: Clock,
         }
     }
     let (seen_to, seen): (Sender[ColdLawSeen], Receiver[ColdLawSeen]) = channel.new(64u64)
-    let place = task.spawn(tasks, bytes 131072u64, (take input, hot, cold, take seen_to),
-        cold_law_place)
+    let place = task.spawn(
+        tasks,
+        bytes 131072u64,
+        (take input, hot, cold, take seen_to),
+        cold_law_place,
+    )
     place_send(mut sink, Credit(hot, 1099511627776u64))
     let (stop_to, stop): (Sender[()], Receiver[()]) = channel.new(1u64)
     let flood = task.spawn(tasks, bytes 65536u64, (take hot_sink, take stop), cold_law_flood)
@@ -135,13 +142,22 @@ fn front_hot_session_starves_neither_a_cold_one_nor_a_deadline(n: Net, c: Clock,
         }
     }
     let (done_to, done): (Sender[Option[u64]], Receiver[Option[u64]]) = channel.new(1u64)
-    let watch = task.spawn(tasks, bytes 65536u64, (take closed_source, c, host.mono_ns(c),
-        take done_to), cold_law_closed)
+    let watch = task.spawn(
+        tasks,
+        bytes 65536u64,
+        (take closed_source, c, host.mono_ns(c), take done_to),
+        cold_law_closed,
+    )
     place_send(mut sink, Close(closed, 4000u16))
     place_send(mut sink, Credit(cold, 1u64))
     let mut cold_writer = take cold_sink
-    result.unwrap(host.send_pair(mut cold_writer, framed_law_frame(130u8, b"\x02\x00\x00\x00cold"),
-        b"", Never))
+    result
+        .unwrap(host.send_pair(
+        mut cold_writer,
+        framed_law_frame(130u8, b"\x02\x00\x00\x00cold"),
+        b"",
+        Never,
+    ))
     let sent_at = hot_seen
     let mut cold_at: Option[u64] = None
     let mut closed_after: Option[Option[u64]] = None
@@ -222,12 +238,29 @@ fn front_mux_active_gzip_and_swap_remove_invariants() -> Result[(), String] {
     let Ok(take engine) = h2.engine.new(Server, limits, pool) else {
         return Error("could not create h2 engine")
     }
-    let mut conn = H2FrontConn(edge: None, c: take engine, out: list.new(), out_written: 0u64,
-        plain_writer: false, write_blocked: false, queued: false, receipts: deque.new(),
-        streams: map.new(), stream_order: list.new(), next_serial: 0u64, connection_id: 1u64,
-        peer: std.net.localhost(0u16), tick_at: H2_NEVER_NS, settings_at: H2_NEVER_NS,
-        idle_at: H2_NEVER_NS, acked: false, scan: h2_head_scan_new(), stop_phase: NotStopping,
-        eof: false, active_gzip: 0u32)
+    let mut conn = H2FrontConn(
+        edge: None,
+        c: take engine,
+        out: list.new(),
+        out_written: 0u64,
+        plain_writer: false,
+        write_blocked: false,
+        queued: false,
+        receipts: deque.new(),
+        streams: map.new(),
+        stream_order: list.new(),
+        next_serial: 0u64,
+        connection_id: 1u64,
+        peer: std.net.localhost(0u16),
+        tick_at: H2_NEVER_NS,
+        settings_at: H2_NEVER_NS,
+        idle_at: H2_NEVER_NS,
+        acked: false,
+        scan: h2_head_scan_new(),
+        stop_phase: NotStopping,
+        eof: false,
+        active_gzip: 0u32,
+    )
     h2.engine.start(mut conn.c, mut conn.out)
     // Open 8 streams through the engine so state transitions are real.
     let mut flight: Bytes = clone(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
@@ -247,8 +280,20 @@ fn front_mux_active_gzip_and_swap_remove_invariants() -> Result[(), String] {
     let (ev_tx, _ev_rx): (Sender[FrontEvent], Receiver[FrontEvent]) = channel.new(16u64)
     for i in 0u64 .. 8u64 {
         let sid: u32 = int.narrow(i * 2u64 + 1u64)
-        let s = h2_new_stream(None, sid, StreamActive, false, false, true, list.new(), (0u64, 1u64,
-            i + 1u64), Some(channel.sender(ev_tx)), None, true, false)
+        let s = h2_new_stream(
+            None,
+            sid,
+            StreamActive,
+            false,
+            false,
+            true,
+            list.new(),
+            (0u64, 1u64, i + 1u64),
+            Some(channel.sender(ev_tx)),
+            None,
+            true,
+            false,
+        )
         h2_insert_stream(mut conn, take s)
         mux_law_check_h2_order(conn)?
     }
@@ -258,8 +303,8 @@ fn front_mux_active_gzip_and_swap_remove_invariants() -> Result[(), String] {
         return Error("missing stream 1")
     }
     let mut s1 = box.unbox(take s1_box)
-    if option.is_some(h2_consume_place_response(mut conn, mut pool, mut scratch, mut s1,
-        head_1024)) {
+    if option
+        .is_some(h2_consume_place_response(mut conn, mut pool, mut scratch, mut s1, head_1024)) {
         return Error("stream 1 header consume failed")
     }
     map.insert(mut conn.streams, 1u32, box.new(take s1))
@@ -271,8 +316,8 @@ fn front_mux_active_gzip_and_swap_remove_invariants() -> Result[(), String] {
         return Error("missing stream 3")
     }
     let mut s3 = box.unbox(take s3_box)
-    if option.is_some(h2_consume_place_response(mut conn, mut pool, mut scratch, mut s3,
-        head_1024)) {
+    if option
+        .is_some(h2_consume_place_response(mut conn, mut pool, mut scratch, mut s3, head_1024)) {
         return Error("stream 3 header consume failed")
     }
     let s3_has_gz = match view s3.out {
@@ -293,8 +338,8 @@ fn front_mux_active_gzip_and_swap_remove_invariants() -> Result[(), String] {
         return Error("missing stream 5")
     }
     let mut s5 = box.unbox(take s5_box)
-    if option.is_some(h2_consume_place_response(mut conn, mut pool, mut scratch, mut s5,
-        head_1024)) {
+    if option
+        .is_some(h2_consume_place_response(mut conn, mut pool, mut scratch, mut s5, head_1024)) {
         return Error("stream 5 header consume failed")
     }
     if conn.active_gzip != 1u32 {
@@ -302,8 +347,8 @@ fn front_mux_active_gzip_and_swap_remove_invariants() -> Result[(), String] {
     }
     let mut body_1024: Bytes = list.with_capacity(1024u64)
     list.fill(mut body_1024, 1024u64, b'a')
-    if option.is_some(h2_consume_place_response(mut conn, mut pool, mut scratch, mut s5,
-        body_1024)) {
+    if option
+        .is_some(h2_consume_place_response(mut conn, mut pool, mut scratch, mut s5, body_1024)) {
         return Error("stream 5 body consume failed")
     }
     map.insert(mut conn.streams, 5u32, box.new(take s5))
@@ -320,12 +365,24 @@ fn front_mux_active_gzip_and_swap_remove_invariants() -> Result[(), String] {
     let mut err_gz: Option[Box[FrontGzip]] = None
     let mut err_active = 0u32
     let mut err_send: Bytes = list.new()
-    let fail_res = front_mux_consume_response(mut err_head_done, mut err_headers_sent,
-        mut err_body_done, false, true, None, mut err_buf, mut err_head, mut err_dec, mut err_gz,
-        mut err_active, mut err_send, head_1024, scoped fn(raw: Bytes, head: std.http1.Head,
-        mode: FrontEncoding, empty: bool) -> bool {
-        false
-    })
+    let fail_res = front_mux_consume_response(
+        mut err_head_done,
+        mut err_headers_sent,
+        mut err_body_done,
+        false,
+        true,
+        None,
+        mut err_buf,
+        mut err_head,
+        mut err_dec,
+        mut err_gz,
+        mut err_active,
+        mut err_send,
+        head_1024,
+        scoped fn(raw: Bytes, head: std.http1.Head, mode: FrontEncoding, empty: bool) -> bool {
+            false
+        },
+    )
     if fail_res != MuxRespError || err_active != 0u32 || option.is_some(err_gz) {
         return Error("active_gzip leaked on send_headers failure")
     }
@@ -339,12 +396,24 @@ fn front_mux_active_gzip_and_swap_remove_invariants() -> Result[(), String] {
     let mut eof_head: Option[Box[MuxRespHead]] = None
     let mut eof_dec: Option[Box[std.http.Decoder]] = None
     let mut eof_send: Bytes = list.new()
-    let ok_res = front_mux_consume_response(mut eof_head_done, mut eof_headers_sent,
-        mut eof_body_done, false, true, None, mut eof_buf, mut eof_head, mut eof_dec, mut eof_gz,
-        mut eof_active, mut eof_send, head_1024, scoped fn(raw: Bytes, head: std.http1.Head,
-        mode: FrontEncoding, empty: bool) -> bool {
-        true
-    })
+    let ok_res = front_mux_consume_response(
+        mut eof_head_done,
+        mut eof_headers_sent,
+        mut eof_body_done,
+        false,
+        true,
+        None,
+        mut eof_buf,
+        mut eof_head,
+        mut eof_dec,
+        mut eof_gz,
+        mut eof_active,
+        mut eof_send,
+        head_1024,
+        scoped fn(raw: Bytes, head: std.http1.Head, mode: FrontEncoding, empty: bool) -> bool {
+            true
+        },
+    )
     if ok_res != MuxRespOk || eof_active != 1u32 {
         return Error("expected active_gzip == 1 before truncated EOF")
     }
@@ -374,13 +443,26 @@ const H2_CLOCK_LAW_MS: u64 = 1000000u64
 
 // Accepts one connection, hands it to the group, and completes the SETTINGS exchange. A
 // refused handoff (a full group) shows as EOF in place of the server SETTINGS.
-fn h2_clock_law_conn(n: Net, mut listen: Listener, addr: Addr, control: FrontControl,
-    clock: Clock) -> Result[(ReadHalf, WriteHalf), String] waits {
+fn h2_clock_law_conn(
+    n: Net,
+    mut listen: Listener,
+    addr: Addr,
+    control: FrontControl,
+    clock: Clock,
+) -> Result[(ReadHalf, WriteHalf), String] waits {
     let client = result.unwrap(host.connect(n, addr, Never))
     let (take server, peer) = result.unwrap(host.accept(mut listen, Never))
     let (take srv_r, take srv_w) = net.split(take server)
-    if !hand_front_h2_client(control, take srv_r, take srv_w, peer, host.mono_ns(clock), None, None,
-        None) {
+    if !hand_front_h2_client(
+        control,
+        take srv_r,
+        take srv_w,
+        peer,
+        host.mono_ns(clock),
+        None,
+        None,
+        None,
+    ) {
         return Error("h2 handoff refused")
     }
     let (take cli_r, take cli_w) = net.split(take client)
@@ -426,8 +508,12 @@ fn h2_clock_law_ping(mut r: ReadHalf, mut w: WriteHalf, clock: Clock) -> Result[
 }
 
 // One complete GET of /honest on `stream`, answered 200 "ok"; returns when its DATA ends.
-fn h2_clock_law_get(mut r: ReadHalf, mut w: WriteHalf, clock: Clock, stream: u32) -> Result[(),
-    String] waits {
+fn h2_clock_law_get(
+    mut r: ReadHalf,
+    mut w: WriteHalf,
+    clock: Clock,
+    stream: u32,
+) -> Result[(), String] waits {
     let mut out: Bytes = list.new()
     let mut block: Bytes = clone(b"\x20")
     list.append(mut block, h2_law_block(b"/honest", b"localhost"))
@@ -448,8 +534,12 @@ fn h2_clock_law_get(mut r: ReadHalf, mut w: WriteHalf, clock: Clock, stream: u32
 }
 
 // GOAWAY with `code`, then EOF; returns when the GOAWAY arrived.
-fn h2_clock_law_goaway(mut r: ReadHalf, clock: Clock, code: u32, until: Until) -> Result[u64,
-    String] waits {
+fn h2_clock_law_goaway(
+    mut r: ReadHalf,
+    clock: Clock,
+    code: u32,
+    until: Until,
+) -> Result[u64, String] waits {
     let f = h2_clock_law_next(mut r, until)?
     if f.kind != 7u8 || list.len(f.payload) < 8u64 || h2_law_get_u32(f.payload, 4u64) != code {
         return Error(h2_law_why("expected GOAWAY with the error code", 0u64, int.widen(code)))
@@ -477,20 +567,47 @@ fn front_h2_head_and_idle_clocks_reclaim_and_serve(tasks: Tasks) -> Result[(), S
     let (take host_link, take place_link) = local_front_link()
     let (take place_in, take place_out) = split_front_link(take place_link)
     let (take control, take commands) = front_group_control(64u64)
-    let place = task.spawn(tasks, bytes 2097152u64, A4PlaceJob(input: take place_in,
-        output: take place_out, clock: world.clock, tasks, seed: 30286u64, cap: 4u64),
-        run_a4_mock_place)
-    let group = task.spawn(tasks, bytes 4194304u64, (take host_link, take commands, tasks,
-        world.clock), fn(take job) -> Result[(), NetError] waits {
-        let (take link, take inbox, t, c) = take job
-        let mut cfg = std.http.defaults()
-        cfg.sockets_max = 2u64
-        cfg.head_ms = H2_CLOCK_LAW_HEAD_MS
-        cfg.idle_ms = H2_CLOCK_LAW_IDLE_MS
-        run_front_group(RoutedOnly, take link, t, c, take cfg, GroupLimits(generation: 1u64,
-            frame: 16384u64, reader_bytes: 262144u64, writer_bytes: 131072u64, scratch: 16384u64),
-            Some(take inbox), None)
-    })
+    let place = task.spawn(
+        tasks,
+        bytes 2097152u64,
+        A4PlaceJob(
+            input: take place_in,
+            output: take place_out,
+            clock: world.clock,
+            tasks,
+            seed: 30286u64,
+            cap: 4u64,
+        ),
+        run_a4_mock_place,
+    )
+    let group = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        (take host_link, take commands, tasks, world.clock),
+        fn(take job) -> Result[(), NetError] waits {
+            let (take link, take inbox, t, c) = take job
+            let mut cfg = std.http.defaults()
+            cfg.sockets_max = 2u64
+            cfg.head_ms = H2_CLOCK_LAW_HEAD_MS
+            cfg.idle_ms = H2_CLOCK_LAW_IDLE_MS
+            run_front_group(
+                RoutedOnly,
+                take link,
+                t,
+                c,
+                take cfg,
+                GroupLimits(
+                    generation: 1u64,
+                    frame: 16384u64,
+                    reader_bytes: 262144u64,
+                    writer_bytes: 131072u64,
+                    scratch: 16384u64,
+                ),
+                Some(take inbox),
+                None,
+            )
+        },
+    )
     let (take listener, addr) = result.unwrap(host.listen(world.net, std.net.localhost(0u16), 4u16))
     let mut listen = take listener
     let (take x_r, take x_w) = h2_clock_law_conn(world.net, mut listen, addr, control, world.clock)?
@@ -506,18 +623,27 @@ fn front_h2_head_and_idle_clocks_reclaim_and_serve(tasks: Tasks) -> Result[(), S
     if !h2_law_send(mut xw, h2_law_raw_frame(1u8, 0u8, 1u32, list.slice(block, 0u64, 2u64))) {
         return Error("could not send the opening HEADERS")
     }
-    host.sleep_until(world.clock, int.saturating_add(opened, H2_CLOCK_LAW_HEAD_MS *
-        H2_CLOCK_LAW_MS / 2u64))
+    host.sleep_until(
+        world.clock,
+        int.saturating_add(opened, H2_CLOCK_LAW_HEAD_MS * H2_CLOCK_LAW_MS / 2u64),
+    )
     if !h2_law_send(mut xw, h2_law_raw_frame(9u8, 0u8, 1u32, list.slice(block, 2u64, 11u64))) {
         return Error("could not send the CONTINUATION")
     }
     h2_clock_law_get(mut yr, mut yw, world.clock, 1u32)?
     let head_end = int.saturating_add(opened, H2_CLOCK_LAW_HEAD_MS * H2_CLOCK_LAW_MS)
-    let failed = h2_clock_law_goaway(mut xr, world.clock, 1u32,
-        At(world.clock, int.saturating_add(head_end, 1000u64 * H2_CLOCK_LAW_MS)))?
+    let failed = h2_clock_law_goaway(
+        mut xr,
+        world.clock,
+        1u32,
+        At(world.clock, int.saturating_add(head_end, 1000u64 * H2_CLOCK_LAW_MS)),
+    )?
     if failed < head_end || failed >= int.saturating_add(head_end, 1000u64 * H2_CLOCK_LAW_MS) {
-        return Error(h2_law_why("open header block expired off its absolute deadline (ns)", 0u64,
-            failed - opened))
+        return Error(h2_law_why(
+            "open header block expired off its absolute deadline (ns)",
+            0u64,
+            failed - opened,
+        ))
     }
     let (take z_r, take z_w) = h2_clock_law_conn(world.net, mut listen, addr, control, world.clock)?
     let mut zr = take z_r
@@ -530,13 +656,20 @@ fn front_h2_head_and_idle_clocks_reclaim_and_serve(tasks: Tasks) -> Result[(), S
         host.sleep_until(world.clock, int.saturating_add(served, at_ms * H2_CLOCK_LAW_MS))
         h2_clock_law_ping(mut yr, mut yw, world.clock)?
     }
-    let idled = h2_clock_law_goaway(mut yr, world.clock, 0u32,
-        At(world.clock, int.saturating_add(idle_end, 1000u64 * H2_CLOCK_LAW_MS)))?
+    let idled = h2_clock_law_goaway(
+        mut yr,
+        world.clock,
+        0u32,
+        At(world.clock, int.saturating_add(idle_end, 1000u64 * H2_CLOCK_LAW_MS)),
+    )?
     // The idle period starts when the stream retires, at or just before its last DATA arrived.
-    if idled + 100u64 * H2_CLOCK_LAW_MS < idle_end || idled >= int.saturating_add(idle_end,
-        1000u64 * H2_CLOCK_LAW_MS) {
-        return Error(h2_law_why("idle connection closed off its deadline (ns after response)", 0u64,
-            idled - served))
+    if idled + 100u64 * H2_CLOCK_LAW_MS < idle_end
+        || idled >= int.saturating_add(idle_end, 1000u64 * H2_CLOCK_LAW_MS) {
+        return Error(h2_law_why(
+            "idle connection closed off its deadline (ns after response)",
+            0u64,
+            idled - served,
+        ))
     }
     let _ = task.cancel_join(take group)
     let _ = task.cancel_join(take place)

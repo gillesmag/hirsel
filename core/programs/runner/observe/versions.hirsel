@@ -8,8 +8,13 @@ pub type State {
 }
 
 pub fn state() -> State {
-    State(last: map.new(), ran: map.new(), frames: list.new(), v: observe.count("V", Safety, false,
-        false, false), index: 0u64)
+    State(
+        last: map.new(),
+        ran: map.new(),
+        frames: list.new(),
+        v: observe.count("V", Safety, false, false, false),
+        index: 0u64,
+    )
 }
 
 fn version(mut s: State, conn: u64, value: u64) {
@@ -55,8 +60,12 @@ pub fn finish(s: State, h: observe.Header) -> List[observe.Verdict] {
             if replied {
                 if let Some(ran_at) = map.get(s.ran, observe.key(0u64, a.stream, a.p)) {
                     if a.version < ran_at {
-                        v = Failed(observe.Failure(clause: "V", key: observe.key(a.conn, a.stream,
-                            a.p), from: 0u64, to: s.index - 1u64))
+                        v = Failed(observe.Failure(
+                            clause: "V",
+                            key: observe.key(a.conn, a.stream, a.p),
+                            from: 0u64,
+                            to: s.index - 1u64,
+                        ))
                         break
                     }
                 }

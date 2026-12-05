@@ -10,28 +10,53 @@ pub opaque type EventEntry[K, R, P]: shareable + send {
     row_checks: List[runner.RowCheck]
 }
 
-pub fn event_entry[H: send, K: codec, R: codec, P](feed: runner.Feed[H, K, R, P],
-    slots: runner.Slots[H]) -> Result[EventEntry[K, R, P], std.codec.EncodeError] {
+pub fn event_entry[H: send, K: codec, R: codec, P](
+    feed: runner.Feed[H, K, R, P],
+    slots: runner.Slots[H],
+) -> Result[EventEntry[K, R, P], std.codec.EncodeError] {
     let key = runner.feed_key(feed, slots)?
-    Ok(EventEntry(callee: Callee(key: take key, kind: Event, local: false, args: std.codec.of(),
-        reply: std.codec.of()), payload: runner.feed_payload(feed),
-        row_checks: runner.row_checks(slots)))
+    Ok(EventEntry(
+        callee: Callee(
+            key: take key,
+            kind: Event,
+            local: false,
+            args: std.codec.of(),
+            reply: std.codec.of(),
+        ),
+        payload: runner.feed_payload(feed),
+        row_checks: runner.row_checks(slots),
+    ))
 }
 
 pub fn event_entry_key[K, R, P](entry: EventEntry[K, R, P]) -> Bytes {
     entry_key(entry.callee)
 }
 
-pub fn subscribe_event[K: codec, R, P](mut c: Client, entry: EventEntry[K, R, P], take topic: K,
-    within_ms: u64) -> Result[Subscription[R], CallError] waits {
+pub fn subscribe_event[K: codec, R, P](
+    mut c: Client,
+    entry: EventEntry[K, R, P],
+    take topic: K,
+    within_ms: u64,
+) -> Result[Subscription[R], CallError] waits {
     subscribe_event_visiting(mut c, entry, take topic, within_ms, ignore_event)
 }
 
-pub fn subscribe_event_visiting[K: codec, R, P](mut c: Client, entry: EventEntry[K, R, P],
-    take topic: K, within_ms: u64, visit: EventVisitor) -> Result[Subscription[R],
-    CallError] waits {
-    subscribe_visiting(mut c, entry.callee, take topic, entry.row_checks,
-        Some(validator(entry.payload)), within_ms, visit)
+pub fn subscribe_event_visiting[K: codec, R, P](
+    mut c: Client,
+    entry: EventEntry[K, R, P],
+    take topic: K,
+    within_ms: u64,
+    visit: EventVisitor,
+) -> Result[Subscription[R], CallError] waits {
+    subscribe_visiting(
+        mut c,
+        entry.callee,
+        take topic,
+        entry.row_checks,
+        Some(validator(entry.payload)),
+        within_ms,
+        visit,
+    )
 }
 
 pub fn event_payload[K, R, P](entry: EventEntry[K, R, P], payload: Bytes) -> Result[P, CallError] {

@@ -171,11 +171,15 @@ pub fn attr_text(mut w: Writer, field: u64, key: String, data: Bytes, from: u64,
 
 pub fn attr_bool(mut w: Writer, field: u64, key: String, x: bool) {
     let marks = key_value(mut w, field, key)
-    uint(mut w, 2, if x {
-        1
-    } else {
-        0
-    })
+    uint(
+        mut w,
+        2,
+        if x {
+            1
+        } else {
+            0
+        },
+    )
     end_pair(mut w, marks)
 }
 
@@ -327,11 +331,14 @@ fn point_head(mut w: Writer, p: Point) {
 pub fn number(mut w: Writer, name: String, p: Point, value: u64, class: String, gauge: bool) {
     let m = open(mut w, 2)
     text(mut w, 1, name)
-    let data = open(mut w, if gauge {
-        5
-    } else {
-        7
-    })
+    let data = open(
+        mut w,
+        if gauge {
+            5
+        } else {
+            7
+        },
+    )
     let point = open(mut w, 1)
     point_head(mut w, p)
     fixed64(mut w, 6, value)

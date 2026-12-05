@@ -76,11 +76,12 @@ fn sv16_key_and_signature_bounds() -> bool {
     list.push(mut oversized, 1u8)
     list.fill(mut oversized, 1023, 0u8)
     list.push(mut oversized, 1u8)
-    !rsa.verify_pkcs1_sha256(n, b"\x01\x00\x00", msg, sig) && !rsa.verify_pkcs1_sha256(n, b"\x01",
-        msg, sig) && !rsa.verify_pkcs1_sha256(n, b"\x01\x00\x00\x00\x00\x00\x00\x00\x01", msg,
-        sig) && !rsa.verify_pkcs1_sha256(n, e, msg, list.slice(sig, 0, 255)) &&
-        !rsa.verify_pkcs1_sha256(even, e, msg, sig) && !rsa.verify_pkcs1_sha256(oversized, e, msg,
-        sig)
+    !rsa.verify_pkcs1_sha256(n, b"\x01\x00\x00", msg, sig)
+        && !rsa.verify_pkcs1_sha256(n, b"\x01", msg, sig)
+        && !rsa.verify_pkcs1_sha256(n, b"\x01\x00\x00\x00\x00\x00\x00\x00\x01", msg, sig)
+        && !rsa.verify_pkcs1_sha256(n, e, msg, list.slice(sig, 0, 255))
+        && !rsa.verify_pkcs1_sha256(even, e, msg, sig)
+        && !rsa.verify_pkcs1_sha256(oversized, e, msg, sig)
 }
 
 // SV17. Weight 2048 and no bulk step for the empty message of tcId 1 of each RSA corpus.

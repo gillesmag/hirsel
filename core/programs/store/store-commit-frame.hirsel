@@ -1,24 +1,78 @@
-fn encode_staged(ci: CallInfo, base: Option[View[pages.PageTree]], prior_stamp: Option[u64],
-    tiered: Option[View[List[Option[format.TieredDataDelta]]]], mut ops: pages.DataRows,
-    order: format.DataOrder, tail: u64, streams: pages.DataRows, keyed: Option[format.KeyedDraft],
-    seq: u64, offset: u64, frame_limit: u64) -> Result[Bytes, Capacity] {
+fn encode_staged(
+    ci: CallInfo,
+    base: Option[View[pages.PageTree]],
+    prior_stamp: Option[u64],
+    tiered: Option[View[List[Option[format.TieredDataDelta]]]],
+    mut ops: pages.DataRows,
+    order: format.DataOrder,
+    tail: u64,
+    streams: pages.DataRows,
+    keyed: Option[format.KeyedDraft],
+    seq: u64,
+    offset: u64,
+    frame_limit: u64,
+) -> Result[Bytes, Capacity] {
     let mut empty: Bytes = list.new()
-    let encoded = encode_staged_at(mut empty, 0, ci, base, prior_stamp, tiered, mut ops, order,
-        tail, streams, keyed, seq, offset, frame_limit, None)?
+    let encoded = encode_staged_at(
+        mut empty,
+        0,
+        ci,
+        base,
+        prior_stamp,
+        tiered,
+        mut ops,
+        order,
+        tail,
+        streams,
+        keyed,
+        seq,
+        offset,
+        frame_limit,
+        None,
+    )?
     match take encoded {
         Detached(take raw) => Ok(take raw),
         InGroup(_) => fail("store: detached encoder has no group space"),
     }
 }
 
-fn encode_staged_at(mut active: Bytes, available: u64, ci: CallInfo, base: Option[View[
-    pages.PageTree]], prior_stamp: Option[u64], tiered: Option[View[List[Option[
-    format.TieredDataDelta]]]], mut ops: pages.DataRows, order: format.DataOrder, tail: u64,
-    streams: pages.DataRows, keyed: Option[format.KeyedDraft], seq: u64, offset: u64,
-    frame_limit: u64, seal_over: Option[u64]) -> Result[format.DraftFrame, Capacity] {
-    pager.encode_frame(mut active, available, store_key_to_rep(ci.id.store), ci.id.branch,
-        ci.id.version, ci.at, base, prior_stamp, tiered, mut ops, order, tail, streams, keyed, seq,
-        offset, frame_limit, seal_over)
+fn encode_staged_at(
+    mut active: Bytes,
+    available: u64,
+    ci: CallInfo,
+    base: Option[View[pages.PageTree]],
+    prior_stamp: Option[u64],
+    tiered: Option[View[List[Option[format.TieredDataDelta]]]],
+    mut ops: pages.DataRows,
+    order: format.DataOrder,
+    tail: u64,
+    streams: pages.DataRows,
+    keyed: Option[format.KeyedDraft],
+    seq: u64,
+    offset: u64,
+    frame_limit: u64,
+    seal_over: Option[u64],
+) -> Result[format.DraftFrame, Capacity] {
+    pager.encode_frame(
+        mut active,
+        available,
+        store_key_to_rep(ci.id.store),
+        ci.id.branch,
+        ci.id.version,
+        ci.at,
+        base,
+        prior_stamp,
+        tiered,
+        mut ops,
+        order,
+        tail,
+        streams,
+        keyed,
+        seq,
+        offset,
+        frame_limit,
+        seal_over,
+    )
 }
 
 type GroupDraft {
@@ -39,8 +93,10 @@ type GroupDraft {
     group_limit: u64
 }
 
-fn write_group_draft(mut active: Bytes, take input: GroupDraft) -> Result[(GroupDraft,
-    format.DraftFrame), Capacity] {
+fn write_group_draft(
+    mut active: Bytes,
+    take input: GroupDraft,
+) -> Result[(GroupDraft, format.DraftFrame), Capacity] {
     let mut draft = take input
     list.truncate(mut active, draft.start)
     let encoded = {
@@ -48,15 +104,34 @@ fn write_group_draft(mut active: Bytes, take input: GroupDraft) -> Result[(Group
             Some(rows) => Some(view rows),
             None => None,
         }
-        encode_staged_at(mut active, draft.available, draft.ci, Some(view draft.base),
-            Some(draft.stamp), deltas, mut draft.ops, draft.order, draft.tail, draft.streams,
-            draft.keyed, draft.seq, draft.offset, draft.frame_limit, Some(draft.group_limit))?
+        encode_staged_at(
+            mut active,
+            draft.available,
+            draft.ci,
+            Some(view draft.base),
+            Some(draft.stamp),
+            deltas,
+            mut draft.ops,
+            draft.order,
+            draft.tail,
+            draft.streams,
+            draft.keyed,
+            draft.seq,
+            draft.offset,
+            draft.frame_limit,
+            Some(draft.group_limit),
+        )?
     }
     Ok((take draft, take encoded))
 }
 
-fn frame_draft(db: Db, base: pages.PageTree, ci: CallInfo, force_frame: bool,
-    mut prepared: txn.Prepared) -> Result[(), Capacity] {
+fn frame_draft(
+    db: Db,
+    base: pages.PageTree,
+    ci: CallInfo,
+    force_frame: bool,
+    mut prepared: txn.Prepared,
+) -> Result[(), Capacity] {
     let skipped = draft_is_empty(db, force_frame, prepared)
     prepared.skipped = skipped
     if !skipped && is_disk(db) {
@@ -68,17 +143,35 @@ fn frame_draft(db: Db, base: pages.PageTree, ci: CallInfo, force_frame: bool,
                 Some(mut plan) => Some(replace(mut plan.deltas, list.new())),
                 None => None,
             }
-            let input = GroupDraft(ci: ci, base: pages.share_page_tree(base),
-                stamp: prepared.base_stamp, deltas: take deltas,
+            let input = GroupDraft(
+                ci: ci,
+                base: pages.share_page_tree(base),
+                stamp: prepared.base_stamp,
+                deltas: take deltas,
                 ops: replace(mut prepared.ops, pages.new_data_rows()),
-                order: replace(mut prepared.order, InOrder), tail: prepared.frame_tail,
+                order: replace(mut prepared.order, InOrder),
+                tail: prepared.frame_tail,
                 streams: replace(mut prepared.stream_ops, pages.new_data_rows()),
-                keyed: replace(mut prepared.keyed, None), seq: file_seq(db), offset: file_end(db),
-                frame_limit: db.limits.frame, start, available, group_limit)
-            let (take encoded, take frame) = cell.with(journal.group_buffer(group), take input,
-                write_group_draft)?
-            let GroupDraft(ops: take ops, streams: take streams, order: take order,
-                deltas: take restored, keyed: take keyed, ..) = take encoded
+                keyed: replace(mut prepared.keyed, None),
+                seq: file_seq(db),
+                offset: file_end(db),
+                frame_limit: db.limits.frame,
+                start,
+                available,
+                group_limit,
+            )
+            let (
+                take encoded,
+                take frame,
+            ) = cell.with(journal.group_buffer(group), take input, write_group_draft)?
+            let GroupDraft(
+                ops: take ops,
+                streams: take streams,
+                order: take order,
+                deltas: take restored,
+                keyed: take keyed,
+                ..,
+            ) = take encoded
             prepared.ops = take ops
             prepared.stream_ops = take streams
             prepared.order = take order
@@ -92,10 +185,23 @@ fn frame_draft(db: Db, base: pages.PageTree, ci: CallInfo, force_frame: bool,
                 Some(plan) => Some(view plan.deltas),
                 None => None,
             }
-            prepared.frame = Some(Detached(encode_staged(ci, Some(view base),
-                Some(prepared.base_stamp), deltas, mut prepared.ops, prepared.order,
-                prepared.frame_tail, prepared.stream_ops, prepared.keyed, file_seq(db), file_end(
-                db), db.limits.frame)?))
+            prepared
+                .frame = Some(Detached(
+                encode_staged(
+                    ci,
+                    Some(view base),
+                    Some(prepared.base_stamp),
+                    deltas,
+                    mut prepared.ops,
+                    prepared.order,
+                    prepared.frame_tail,
+                    prepared.stream_ops,
+                    prepared.keyed,
+                    file_seq(db),
+                    file_end(db),
+                    db.limits.frame,
+                )?,
+            ))
         }
     }
     Ok(())

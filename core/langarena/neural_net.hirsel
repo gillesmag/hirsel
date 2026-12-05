@@ -31,14 +31,27 @@ fn neurons(n: u64, mut g: helper.Lcg) -> Result[List[Neuron], helper.Error] {
     let mut ns: List[Neuron] = list.with_capacity(n)
     for _ in 0 .. n {
         let t = helper.next_float(mut g, 1.0) * 2.0 - 1.0
-        push(mut ns, Neuron(threshold: t, prev_threshold: t, output: 0.0, error: 0.0,
-            incoming: list.new(), outgoing: list.new()))?
+        push(
+            mut ns,
+            Neuron(
+                threshold: t,
+                prev_threshold: t,
+                output: 0.0,
+                error: 0.0,
+                incoming: list.new(),
+                outgoing: list.new(),
+            ),
+        )?
     }
     Ok(take ns)
 }
 
-fn connect(mut sources: List[Neuron], mut dests: List[Neuron], mut ss: List[Synapse],
-    mut g: helper.Lcg) -> Result[(), helper.Error] {
+fn connect(
+    mut sources: List[Neuron],
+    mut dests: List[Neuron],
+    mut ss: List[Synapse],
+    mut g: helper.Lcg,
+) -> Result[(), helper.Error] {
     for i in 0 .. list.len(sources) {
         for j in 0 .. list.len(dests) {
             let at = list.len(ss)
@@ -73,13 +86,15 @@ fn update(mut layer: List[Neuron], i: u64, sources: List[Neuron], mut ss: List[S
     for at in layer[i].incoming {
         let source_output = sources[ss[at].source].output
         let previous = ss[at].weight
-        ss[at].weight += (0.3 * 1.0 * layer[i].error * source_output) + (0.3 * (ss[at].weight -
-            ss[at].prev_weight))
+        ss[at]
+            .weight += (0.3 * 1.0 * layer[i].error * source_output)
+            + (0.3 * (ss[at].weight - ss[at].prev_weight))
         ss[at].prev_weight = previous
     }
     let previous = layer[i].threshold
-    layer[i].threshold += (0.3 * 1.0 * layer[i].error * -1.0) + (0.3 * (layer[i].threshold -
-        layer[i].prev_threshold))
+    layer[i]
+        .threshold += (0.3 * 1.0 * layer[i].error * -1.0)
+        + (0.3 * (layer[i].threshold - layer[i].prev_threshold))
     layer[i].prev_threshold = previous
 }
 
@@ -101,14 +116,22 @@ fn train(mut n: Network, a: f64, b: f64, target: f64) {
     }
 }
 
-pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: u64) -> Result[u32,
-    helper.Error] {
+pub fn dispatch(
+    config: helper.Settings,
+    name: String,
+    warmup: u64,
+    iterations: u64,
+) -> Result[u32, helper.Error] {
     if name != "Etc::NeuralNet" {
         return Error(UnknownTask)
     }
     let mut g = helper.lcg()
-    let mut n = Network(input: neurons(2, mut g)?, hidden: neurons(10, mut g)?, output: neurons(1,
-        mut g)?, synapses: list.new())
+    let mut n = Network(
+        input: neurons(2, mut g)?,
+        hidden: neurons(10, mut g)?,
+        output: neurons(1, mut g)?,
+        synapses: list.new(),
+    )
     connect(mut n.input, mut n.hidden, mut n.synapses, mut g)?
     connect(mut n.hidden, mut n.output, mut n.synapses, mut g)?
     for _ in 0 .. warmup + iterations {
@@ -138,8 +161,12 @@ pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: 
 }
 
 pub fn main(out: Stdout, d: Dir, argv: Args) -> Result[(), Exit] waits {
-    harness.main(out, d, argv, fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32,
-        helper.Error] {
-        dispatch(c, n, w, i)
-    })
+    harness.main(
+        out,
+        d,
+        argv,
+        fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32, helper.Error] {
+            dispatch(c, n, w, i)
+        },
+    )
 }

@@ -12,8 +12,12 @@ pub type RunResult: send {
 /// sends group SIGTERM and requests group SIGKILL at the saturated sum of
 /// deadline_ns and grace_ns. The sweep still runs if the leader exits during
 /// grace. The last wait has no deadline. The caller retains the Proc.
-pub fn run_until(mut p: Proc, c: Clock, deadline_ns: u64, grace_ns: u64) -> Result[RunResult,
-    ExecError] waits {
+pub fn run_until(
+    mut p: Proc,
+    c: Clock,
+    deadline_ns: u64,
+    grace_ns: u64,
+) -> Result[RunResult, ExecError] waits {
     match exec.wait(mut p, At(c, deadline_ns)) {
         Ok(status) => return Ok(RunResult(termination: status, stage: Exited, final_sweep: None)),
         Error(TimedOut) => (),
@@ -82,31 +86,43 @@ fn collect_pipe(take work: ReadPipe) -> Result[Capture, NetError] waits {
     Ok(Capture(data: take data, truncated: truncated))
 }
 
-fn reader(tasks: Tasks, take pipe: Option[ReadHalf], keep: u64, until: Until) -> Option[Task[Result[
-    Capture, NetError]]] {
+fn reader(
+    tasks: Tasks,
+    take pipe: Option[ReadHalf],
+    keep: u64,
+    until: Until,
+) -> Option[Task[Result[Capture, NetError]]] {
     match take pipe {
         None => None,
         Some(take half) => {
             let rounded = int.saturating_add(keep, 7) / 8 * 8
             let room = int.saturating_add(rounded, SCRATCH)
-            Some(task.spawn(tasks, bytes room, ReadPipe(pipe: take half, keep: keep, until: until),
-                collect_pipe))
+            Some(task.spawn(
+                tasks,
+                bytes room,
+                ReadPipe(pipe: take half, keep: keep, until: until),
+                collect_pipe,
+            ))
         }
     }
 }
 
-fn collect(take handle: Option[Task[Result[Capture, NetError]]], stdout: bool) -> Result[Capture,
-    OutputError] waits {
+fn collect(
+    take handle: Option[Task[Result[Capture, NetError]]],
+    stdout: bool,
+) -> Result[Capture, OutputError] waits {
     match take handle {
         None => Ok(Capture(data: list.new(), truncated: false)),
         Some(take worker) => {
             match task.join(take worker) {
                 Ok(Ok(take capture)) => Ok(take capture),
-                Ok(Error(e)) => Error(if stdout {
-                    Stdout(e)
-                } else {
-                    Stderr(e)
-                }),
+                Ok(Error(e)) => Error(
+                    if stdout {
+                        Stdout(e)
+                    } else {
+                        Stderr(e)
+                    },
+                ),
                 Error(take e) => Error(Worker(take e)),
             }
         },
@@ -121,8 +137,14 @@ fn close_input(take input: Option[WriteHalf]) noalloc {}
 /// Releases the group after observing termination and before joining the readers.
 /// Alloc: each piped stream gets a task, its rounded capture limit and
 /// 4096 bytes of scratch. The returned captures retain their own storage.
-pub fn output(tasks: Tasks, e: Exec, l: Launch, bytes stdout_max: u64, bytes stderr_max: u64,
-    until: Until) -> Result[Output, OutputError] waits {
+pub fn output(
+    tasks: Tasks,
+    e: Exec,
+    l: Launch,
+    bytes stdout_max: u64,
+    bytes stderr_max: u64,
+    until: Until,
+) -> Result[Output, OutputError] waits {
     let spawned = match exec.spawn(e, l) {
         Ok(take child) => take child,
         Error(error) => return Error(Process(error)),

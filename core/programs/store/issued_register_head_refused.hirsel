@@ -1,4 +1,6 @@
-fn forge(head: store.history.HistoryHead, take pending: s3.PendingStore) ->
-    store.history.IssuedRegisterHead {
+fn forge(
+    head: store.history.HistoryHead,
+    take pending: s3.PendingStore,
+) -> store.history.IssuedRegisterHead {
     store.history.IssuedRegisterHead(head, attach: None, pending: take pending)
 }

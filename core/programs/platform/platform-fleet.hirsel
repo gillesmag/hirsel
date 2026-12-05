@@ -80,10 +80,10 @@ pub type Assignment: send {
 }
 
 fn catalog_signing_key(h: Host, mut public: Bytes) -> Result[Secret, Refused] {
-    let sealed = secret.seal(clone(h.attestation_seed), "seed(ed25519)") ?=> |_| Missing(
-        "catalog attestation seed")
-    let key = secret.sign_key_from_seed(Ed25519, sealed, "sign(ed25519)",
-        mut public) ?=> |_| Missing("catalog attestation key")
+    let sealed = secret.seal(clone(h.attestation_seed), "seed(ed25519)")
+        ?=> |_| Missing("catalog attestation seed")
+    let key = secret.sign_key_from_seed(Ed25519, sealed, "sign(ed25519)", mut public)
+        ?=> |_| Missing("catalog attestation key")
     Ok(take key)
 }
 
@@ -93,13 +93,22 @@ fn catalog_public_key(h: Host) -> Result[Bytes, Refused] {
     Ok(take public)
 }
 
-fn signed_enrollment(h: Host, node: u64, seed: operator.Seed, pin: Bytes, signature: Bytes) ->
-    bool {
+fn signed_enrollment(
+    h: Host,
+    node: u64,
+    seed: operator.Seed,
+    pin: Bytes,
+    signature: Bytes,
+) -> bool {
     let Ok(key) = catalog_public_key(h) else {
         return false
     }
-    list.len(pin) == 32 && ed25519.verify(seed.fleet_key,
-        operator.enrollment_message(node, pin, operator.seed_digest(seed), key), signature)
+    list.len(pin) == 32
+        && ed25519.verify(
+            seed.fleet_key,
+            operator.enrollment_message(node, pin, operator.seed_digest(seed), key),
+            signature,
+        )
 }
 
 // Opens this process's incarnation of the node (§14.12.1) inside the open's own transaction,
@@ -167,15 +176,21 @@ fn enroll_turn(mut h: Host, node: u64, seed: operator.Seed) -> Result[(), Refuse
         }
         return Ok(())
     }
-    let row = NodeRow(enrolled: Some(Enrollment(node: node, seed: clone(seed))),
-        incarnation: h.node.incarnation)
+    let row = NodeRow(
+        enrolled: Some(Enrollment(node: node, seed: clone(seed))),
+        incarnation: h.node.incarnation,
+    )
     let r = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(row), store.copy_env(t)), fn(mut tx, call_env) ->
-            Result[(), Refused] {
-            st(store.put(mut tx, call_env.1.node, 0u64, clone(call_env.0)))?
-            Ok(())
-        })
+        store.run(
+            mut h.db,
+            None,
+            (store.copy_env(row), store.copy_env(t)),
+            fn(mut tx, call_env) -> Result[(), Refused] {
+                st(store.put(mut tx, call_env.1.node, 0u64, clone(call_env.0)))?
+                Ok(())
+            },
+        )
     }
     let done = decided(mut h, take r)
     if let Ok(()) = done {
@@ -186,14 +201,20 @@ fn enroll_turn(mut h: Host, node: u64, seed: operator.Seed) -> Result[(), Refuse
 
 // The signed grant can attach a previously unseated worker once. Its coordinates
 // become authoritative only after its launcher has opened the BB-6 envelope.
-fn receive_worker_bucket(mut h: Host, conn: u64, grant: operator.WorkerBucket, sig: Bytes,
-    mut out: List[launcher.Request]) waits {
+fn receive_worker_bucket(
+    mut h: Host,
+    conn: u64,
+    grant: operator.WorkerBucket,
+    sig: Bytes,
+    mut out: List[launcher.Request],
+) waits {
     let Ok(key) = catalog_public_key(h) else {
         refuse(mut h, conn, StoreClass, "cannot read Catalog attestation")
         return
     }
-    if enrolled(h) != Some(grant.node) || key != grant.catalog || !fleet_signed(h,
-        operator.worker_bucket_message(grant), sig) {
+    if enrolled(h) != Some(grant.node)
+        || key != grant.catalog
+        || !fleet_signed(h, operator.worker_bucket_message(grant), sig) {
         refuse(mut h, conn, DeniedClass, "wrong Fleet worker grant")
         return
     }
@@ -229,11 +250,14 @@ fn worker_bucket_installed(mut h: Host, conn: u64, opened: bool) waits {
         refuse(mut h, conn, DeniedClass, "launcher refused the worker envelope")
         return
     }
-    let r = store.run(mut h.db, None,
-        (store.copy_env(h.t.worker_bucket), store.copy_env(coordinates)), fn(mut tx, e) -> Result[
-        (), Refused] {
-        st(store.cell_set(mut tx, e.0, clone(e.1)))
-    })
+    let r = store.run(
+        mut h.db,
+        None,
+        (store.copy_env(h.t.worker_bucket), store.copy_env(coordinates)),
+        fn(mut tx, e) -> Result[(), Refused] {
+            st(store.cell_set(mut tx, e.0, clone(e.1)))
+        },
+    )
     let observed = match decided(mut h, take r) {
         Ok(()) => {
             h.attached_bucket = Some(take coordinates)
@@ -333,20 +357,40 @@ fn node_view(h: Host) -> Result[operator.Answer, Refused] waits {
     let mut held = st(store.scan(reader, snap, h.t.reservations, take from, Unbounded))?
     while let Some((name, r)) = st(store.next(reader, mut held))? {
         slots = int.saturating_add(slots, r.capacity)
-        list.push(mut reservations, operator.NodeReservation(group: string.from(name),
-            generation: r.generation, capacity: r.capacity))
+        list.push(
+            mut reservations,
+            operator.NodeReservation(
+                group: string.from(name),
+                generation: r.generation,
+                capacity: r.capacity,
+            ),
+        )
     }
     let mut assignments: List[operator.NodeAssignment] = list.new()
     let first: store.Bound[String] = Unbounded
     let mut made = st(store.scan(reader, snap, h.t.assignments, take first, Unbounded))?
     while let Some((name, a)) = st(store.next(reader, mut made))? {
-        list.push(mut assignments, operator.NodeAssignment(group: string.from(name), place: a.place,
-            incarnation: a.incarnation, generation: a.generation))
+        list.push(
+            mut assignments,
+            operator.NodeAssignment(
+                group: string.from(name),
+                place: a.place,
+                incarnation: a.incarnation,
+                generation: a.generation,
+            ),
+        )
     }
-    Ok(NodeAnswer(operator.Node(enrolled: enrolled(h), incarnation: h.node.incarnation,
-        max_places: c.max_places, places: meta.dirty, reserved: slots,
-        reservations: take reservations, assignments: take assignments, seed: pinned_seed(h),
-        link_identity_missing: h.link.missing && !h.link.running)))
+    Ok(NodeAnswer(operator.Node(
+        enrolled: enrolled(h),
+        incarnation: h.node.incarnation,
+        max_places: c.max_places,
+        places: meta.dirty,
+        reserved: slots,
+        reservations: take reservations,
+        assignments: take assignments,
+        seed: pinned_seed(h),
+        link_identity_missing: h.link.missing && !h.link.running,
+    )))
 }
 
 const ASSIGNMENT_CONTEXT: String = "hirsel platform assignment v2"
@@ -381,14 +425,20 @@ pub fn assignment_message(a: Assignment) -> Bytes {
 // generation. The assignment row and the group's turn to `Dirty` commit together, so a
 // restart finds the place `Dirty` and probes it (§14.5); a full host commits neither. The
 // same generation again is a no-op.
-pub fn assign(mut h: Host, a: Assignment, sig: Bytes) -> Result[List[launcher.Request],
-    Refused] waits {
+pub fn assign(
+    mut h: Host,
+    a: Assignment,
+    sig: Bytes,
+) -> Result[List[launcher.Request], Refused] waits {
     let r = assign_turn(mut h, a, sig)
     turned_result(mut h, take r)
 }
 
-fn assign_turn(mut h: Host, a: Assignment, sig: Bytes) -> Result[List[launcher.Request],
-    Refused] waits {
+fn assign_turn(
+    mut h: Host,
+    a: Assignment,
+    sig: Bytes,
+) -> Result[List[launcher.Request], Refused] waits {
     if !fleet_signed(h, assignment_message(a), sig) {
         return Error(Denied("assignment signature"))
     }
@@ -470,8 +520,12 @@ fn row_claim(g: GroupRow) -> Option[store.ClaimAuth] {
     let Some((_, (epoch, take holder))) = take recorded else {
         return None
     }
-    Some(store.ClaimAuth(expect: Some(store.Claim(epoch, holder: take holder)),
-        expect_progress: None, attempt: clone(g.claim_attempt), class: Continue))
+    Some(store.ClaimAuth(
+        expect: Some(store.Claim(epoch, holder: take holder)),
+        expect_progress: None,
+        attempt: clone(g.claim_attempt),
+        class: Continue,
+    ))
 }
 
 // The move envelope of every serving start of `g`: the row's claim, so all starts over one
@@ -505,8 +559,9 @@ fn own_claim(g: GroupRow, origin: Option[store.Origin]) -> bool {
         return false
     }
     match origin {
-        Some(o) => list.len(auth.attempt) == 16u64 && o.class == auth.class && o.attempt ==
-            auth.attempt,
+        Some(
+            o,
+        ) => list.len(auth.attempt) == 16u64 && o.class == auth.class && o.attempt == auth.attempt,
         None => false,
     }
 }
@@ -517,8 +572,11 @@ fn own_claim(g: GroupRow, origin: Option[store.Origin]) -> bool {
 // names the group's own claim, and the group's next start adopts it by `own_claim`. `None`
 // drops the ask: the row holds a `Permit`, no pair, or a pair the head has left, and the
 // group's next start settles that by the own-claim rule.
-pub fn janitor_attempt(h: Host, name: String, pair: store.Claim) -> Result[Option[Bytes],
-    Refused] waits {
+pub fn janitor_attempt(
+    h: Host,
+    name: String,
+    pair: store.Claim,
+) -> Result[Option[Bytes], Refused] waits {
     let reader = st(store.reader(h.db, 0u64))?
     let Some(g) = st(store.get(reader, store.snapshot(h.db), h.t.groups, name))? else {
         return Ok(None)
@@ -541,38 +599,56 @@ pub fn janitor_attempt(h: Host, name: String, pair: store.Claim) -> Result[Optio
 // the one the head names, then records `(epoch, holder)` as the pair of the reporting start
 // `gen`, draws a fresh attempt for it and clears a permit the pair is past. It writes
 // nothing to the bucket. False leaves the row as it was.
-fn adopt_own_claim(mut h: Host, name: String, incarnation: u64, gen: u64, epoch: u64, holder: Bytes,
-    origin: Option[store.Origin]) -> bool waits {
+fn adopt_own_claim(
+    mut h: Host,
+    name: String,
+    incarnation: u64,
+    gen: u64,
+    epoch: u64,
+    holder: Bytes,
+    origin: Option[store.Origin],
+) -> bool waits {
     if option.is_none(origin) {
         return false
     }
     let fresh = fresh_claim_attempt(h)
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(incarnation), store.copy_env(name),
-            store.copy_env(gen), store.copy_env(epoch), store.copy_env(holder), store.copy_env(
-            origin), store.copy_env(fresh), store.copy_env(t)), fn(mut tx, call_env) -> Result[bool,
-            Refused] {
-            let Some(found) = st(store.fetch(tx, call_env.7.groups, call_env.1))? else {
-                return Ok(false)
-            }
-            if found.incarnation != call_env.0 || !own_claim(found, call_env.5) {
-                return Ok(false)
-            }
-            if let Some(_) = found.retiring {
-                return Ok(false)
-            }
-            let mut g = found
-            g.store_claim = Some((call_env.2, (call_env.3, clone(call_env.4))))
-            g.claim_attempt = clone(call_env.6)
-            if let Some(expected) = permit_epoch(g.moved) {
-                if call_env.3 > expected {
-                    g.moved = list.new()
+        store.run(
+            mut h.db,
+            None,
+            (
+                store.copy_env(incarnation),
+                store.copy_env(name),
+                store.copy_env(gen),
+                store.copy_env(epoch),
+                store.copy_env(holder),
+                store.copy_env(origin),
+                store.copy_env(fresh),
+                store.copy_env(t),
+            ),
+            fn(mut tx, call_env) -> Result[bool, Refused] {
+                let Some(found) = st(store.fetch(tx, call_env.7.groups, call_env.1))? else {
+                    return Ok(false)
                 }
-            }
-            st(store.put(mut tx, call_env.7.groups, call_env.1, g))?
-            Ok(true)
-        })
+                if found.incarnation != call_env.0 || !own_claim(found, call_env.5) {
+                    return Ok(false)
+                }
+                if let Some(_) = found.retiring {
+                    return Ok(false)
+                }
+                let mut g = found
+                g.store_claim = Some((call_env.2, (call_env.3, clone(call_env.4))))
+                g.claim_attempt = clone(call_env.6)
+                if let Some(expected) = permit_epoch(g.moved) {
+                    if call_env.3 > expected {
+                        g.moved = list.new()
+                    }
+                }
+                st(store.put(mut tx, call_env.7.groups, call_env.1, g))?
+                Ok(true)
+            },
+        )
     }
     match decided(mut h, take made) {
         Ok(true) => true,
@@ -586,14 +662,22 @@ fn adopt_own_claim(mut h: Host, name: String, incarnation: u64, gen: u64, epoch:
 // row with the wake, and the serving launch it starts, or any launch that recovers that
 // start, carries it as the move envelope. A claim that is not a `Permit` over a named pair
 // is `Missing("claim_auth")`.
-pub fn assign_move(mut h: Host, a: Assignment, claim: Bytes, sig: Bytes) -> Result[List[
-    launcher.Request], Refused] waits {
+pub fn assign_move(
+    mut h: Host,
+    a: Assignment,
+    claim: Bytes,
+    sig: Bytes,
+) -> Result[List[launcher.Request], Refused] waits {
     let r = move_turn(mut h, a, claim, sig)
     turned_result(mut h, take r)
 }
 
-fn move_turn(mut h: Host, a: Assignment, claim: Bytes, sig: Bytes) -> Result[List[launcher.Request],
-    Refused] waits {
+fn move_turn(
+    mut h: Host,
+    a: Assignment,
+    claim: Bytes,
+    sig: Bytes,
+) -> Result[List[launcher.Request], Refused] waits {
     if !fleet_signed(h, move_message(a, claim), sig) {
         return Error(Denied("move signature"))
     }
@@ -642,8 +726,13 @@ pub fn fleet_place_bucket(root: s3.Bucket, place: u64) -> s3.Bucket {
     string.push(mut prefix, "place/")
     string.push_u64(mut prefix, place)
     string.push(mut prefix, "/")
-    s3.Bucket(endpoint: clone(root.endpoint), aws_region: clone(root.aws_region),
-        bucket: clone(root.bucket), prefix: take prefix, style: root.style)
+    s3.Bucket(
+        endpoint: clone(root.endpoint),
+        aws_region: clone(root.aws_region),
+        bucket: clone(root.bucket),
+        prefix: take prefix,
+        style: root.style,
+    )
 }
 
 /// The controller signs a fence for one recipient and removal generation.
@@ -667,23 +756,36 @@ pub fn remove_receipt_message(a: Assignment, claim: Bytes) -> Bytes {
     fleet_claim_message("hirsel fleet remove receipt v2", a, claim)
 }
 
-fn fence_genesis(mut h: Host, place: u64, node: u64, incarnation: u64, generation: u64,
-    sig: Bytes) -> Result[operator.Answer, Refused] waits {
-    if place == 0u64 || generation == 0u64 || incarnation == 0u64 || incarnation >
-        h.node.incarnation || enrolled(h) != Some(node) || !fleet_signed(h,
-        genesis_fence_message(place, node, incarnation, generation), sig) {
+fn fence_genesis(
+    mut h: Host,
+    place: u64,
+    node: u64,
+    incarnation: u64,
+    generation: u64,
+    sig: Bytes,
+) -> Result[operator.Answer, Refused] waits {
+    if place == 0u64
+        || generation == 0u64
+        || incarnation == 0u64
+        || incarnation > h.node.incarnation
+        || enrolled(h) != Some(node)
+        || !fleet_signed(h, genesis_fence_message(place, node, incarnation, generation), sig) {
         return Error(Denied("invalid genesis fence"))
     }
     let table = store.copy_env(h.t.genesis_floors)
-    let written = store.run(mut h.db, None, (take table, place, generation), fn(mut tx, env) ->
-        Result[(), Refused] {
-        if let Some(prior) = st(store.fetch(tx, env.0, env.1))? {
-            if prior >= env.2 {
-                return Ok(())
+    let written = store.run(
+        mut h.db,
+        None,
+        (take table, place, generation),
+        fn(mut tx, env) -> Result[(), Refused] {
+            if let Some(prior) = st(store.fetch(tx, env.0, env.1))? {
+                if prior >= env.2 {
+                    return Ok(())
+                }
             }
-        }
-        st(store.put(mut tx, env.0, env.1, env.2))
-    })
+            st(store.put(mut tx, env.0, env.1, env.2))
+        },
+    )
     decided(mut h, take written)?
     synced(mut h)?
     let Some(starts) = view h.t.genesis_starts else {
@@ -697,8 +799,8 @@ fn fence_genesis(mut h: Host, place: u64, node: u64, incarnation: u64, generatio
     let key = catalog_signing_key(h, mut public)?
     let message = fence_receipt_message(place, node, incarnation, generation)
     let mut receipt: Bytes = list.with_capacity(64)
-    let width = secret.sign(key, Ed25519, h.random, message, mut receipt) ?=> |_| Missing(
-        "catalog signature")
+    let width = secret.sign(key, Ed25519, h.random, message, mut receipt)
+        ?=> |_| Missing("catalog signature")
     if width != 64u64 {
         return Error(Missing("catalog signature"))
     }
@@ -739,11 +841,14 @@ fn stream_need(h: Host, after: u64) -> Result[operator.Answer, Refused] waits {
             }
         }
         if let Some((prior, amount)) = map.get(h.journal.predecessor_needs, a.place) {
-            if amount == a.generation && prior.node == node && prior.incarnation == a.incarnation &&
-                prior.root == root {
+            if amount == a.generation
+                && prior.node == node
+                && prior.incarnation == a.incarnation
+                && prior.root == root {
                 let covered = match st(store.get(reader, snap, h.t.stream_grants, clone(prior)))? {
-                    Some(grant) => root_authorized_stream(seed.fleet_key, grant, prior,
-                        a.generation),
+                    Some(
+                        grant,
+                    ) => root_authorized_stream(seed.fleet_key, grant, prior, a.generation),
                     None => false,
                 }
                 if !covered {
@@ -752,8 +857,14 @@ fn stream_need(h: Host, after: u64) -> Result[operator.Answer, Refused] waits {
                 }
             }
         }
-        let entry = operator.StreamEntry(place: a.place, node, incarnation: a.incarnation,
-            root: string.from(root), stream_hi: hi, stream_lo: lo)
+        let entry = operator.StreamEntry(
+            place: a.place,
+            node,
+            incarnation: a.incarnation,
+            root: string.from(root),
+            stream_hi: hi,
+            stream_lo: lo,
+        )
         if let Some(row) = st(store.get(reader, snap, h.t.stream_grants, clone(entry)))? {
             if root_authorized_stream(seed.fleet_key, row, entry, a.generation) {
                 continue
@@ -768,47 +879,76 @@ fn stream_need(h: Host, after: u64) -> Result[operator.Answer, Refused] waits {
     let key = catalog_signing_key(h, mut public)?
     let message = operator.stream_request_message(entry, generation)
     let mut signature: Bytes = list.with_capacity(64)
-    let width = secret.sign(key, Ed25519, h.random, message, mut signature) ?=> |_| Missing(
-        "catalog signature")
+    let width = secret.sign(key, Ed25519, h.random, message, mut signature)
+        ?=> |_| Missing("catalog signature")
     if width != 64u64 {
         return Error(Missing("catalog signature"))
     }
-    Ok(StreamNeedAnswer(
-        Some(operator.StreamGrant(entry: take entry, generation, signature: take signature))))
+    Ok(StreamNeedAnswer(Some(operator.StreamGrant(
+        entry: take entry,
+        generation,
+        signature: take signature,
+    ))))
 }
 
 // Older signatures preserve historical first use but do not establish that the
 // controller checked complete, single-root history for the current grant.
-fn root_authorized_stream(key: Bytes, row: StreamGrantRow, entry: operator.StreamEntry,
-    generation: u64) -> bool {
-    row.generation == generation && ed25519.verify(key,
-        operator.stream_grant_message(entry, generation), row.signature)
+fn root_authorized_stream(
+    key: Bytes,
+    row: StreamGrantRow,
+    entry: operator.StreamEntry,
+    generation: u64,
+) -> bool {
+    row.generation == generation
+        && ed25519.verify(key, operator.stream_grant_message(entry, generation), row.signature)
 }
 
 // Record the controller's signed grant for one of this catalog's stream entries. The row
 // keeps the highest generation granted, and a recorded first use stays recorded.
-fn stream_granted(mut h: Host, grant: operator.StreamGrant) -> Result[operator.Answer,
-    Refused] waits {
-    if grant.entry.place == 0u64 || grant.generation == 0u64 || grant.entry.incarnation == 0u64 ||
-        grant.entry.incarnation > h.node.incarnation || enrolled(h) != Some(grant.entry.node) ||
-        !fleet_signed(h, operator.stream_grant_message(grant.entry, grant.generation),
-        grant.signature) {
+fn stream_granted(
+    mut h: Host,
+    grant: operator.StreamGrant,
+) -> Result[operator.Answer, Refused] waits {
+    if grant.entry.place == 0u64
+        || grant.generation == 0u64
+        || grant.entry.incarnation == 0u64
+        || grant.entry.incarnation > h.node.incarnation
+        || enrolled(h) != Some(grant.entry.node)
+        || !fleet_signed(
+            h,
+            operator.stream_grant_message(grant.entry, grant.generation),
+            grant.signature,
+        ) {
         return Error(Denied("invalid stream grant"))
     }
     let table = store.copy_env(h.t.stream_grants)
-    let written = store.run(mut h.db, None, (take table, (clone(grant) : operator.StreamGrant)), fn(
-        mut tx, env) -> Result[(), Refused] {
-        let mut used = false
-        if let Some(prior) = st(store.fetch(tx, env.0, clone(env.1.entry)))? {
-            if prior.generation > env.1.generation || (prior.generation == env.1.generation &&
-                prior.signature == env.1.signature) {
-                return Ok(())
+    let written = store.run(
+        mut h.db,
+        None,
+        (take table, (clone(grant) : operator.StreamGrant)),
+        fn(mut tx, env) -> Result[(), Refused] {
+            let mut used = false
+            if let Some(prior) = st(store.fetch(tx, env.0, clone(env.1.entry)))? {
+                if prior.generation > env.1.generation
+                    || (
+                        prior.generation == env.1.generation && prior.signature == env.1.signature
+                    ) {
+                    return Ok(())
+                }
+                used = prior.used
             }
-            used = prior.used
-        }
-        st(store.put(mut tx, env.0, clone(env.1.entry),
-            StreamGrantRow(generation: env.1.generation, signature: clone(env.1.signature), used)))
-    })
+            st(store.put(
+                mut tx,
+                env.0,
+                clone(env.1.entry),
+                StreamGrantRow(
+                    generation: env.1.generation,
+                    signature: clone(env.1.signature),
+                    used,
+                ),
+            ))
+        },
+    )
     decided(mut h, take written)?
     synced(mut h)?
     Ok(StreamNeedAnswer(None))
@@ -816,43 +956,62 @@ fn stream_granted(mut h: Host, grant: operator.StreamGrant) -> Result[operator.A
 
 // Record the removal floor in the same transaction that checks the catalog's first-use
 // ledger. A delayed grant or a restarted journal cannot use the covered generations.
-fn stream_nonuse(mut h: Host, coverage: operator.StreamCoverage, sig: Bytes) -> Result[
-    operator.Answer, Refused] waits {
+fn stream_nonuse(
+    mut h: Host,
+    coverage: operator.StreamCoverage,
+    sig: Bytes,
+) -> Result[operator.Answer, Refused] waits {
     let Some(seed) = pinned_seed(h) else {
         return Error(Denied("catalog is not enrolled"))
     }
     let entry = view coverage.entry
-    if coverage.fleet != seed.fleet_key || entry.place == 0 || enrolled(h) != Some(entry.node) ||
-        entry.incarnation == 0 || entry.incarnation > h.node.incarnation || coverage.through == 0 ||
-        coverage.through >= coverage.removal || !fleet_signed(h,
-        operator.stream_nonuse_message(coverage, false), sig) {
+    if coverage.fleet != seed.fleet_key
+        || entry.place == 0
+        || enrolled(h) != Some(entry.node)
+        || entry.incarnation == 0
+        || entry.incarnation > h.node.incarnation
+        || coverage.through == 0
+        || coverage.through >= coverage.removal
+        || !fleet_signed(h, operator.stream_nonuse_message(coverage, false), sig) {
         return Error(Denied("invalid stream non-use request"))
     }
-    let written = store.run(mut h.db, None, (store.copy_env(h.t.genesis_floors), store.copy_env(
-        h.t.stream_grants), (clone(coverage) : operator.StreamCoverage), store.copy_env(
-        h.t.unrestricted_stream_roots)), fn(mut tx, e) -> Result[bool, Refused] {
-        let place = e.2.entry.place
-        let prior = st(store.fetch(tx, e.0, place))?
-        if (match prior {
-            Some(value) => value,
-            None => 0u64
-        }) < e.2.removal {
-            st(store.put(mut tx, e.0, place, e.2.removal))?
-        }
-        let Some(roots) = view e.3 else {
-            return Ok(false)
-        }
-        // An unrestricted slot on this deployment root could have touched this SID
-        // while claiming a different destination. Only a checked slot can narrow that proof.
-        if let Some(_) = st(
-            store.fetch(tx, roots, store.host_stream.stream_root_dir(e.2.entry.root)))? {
-            return Ok(false)
-        }
-        match st(store.fetch(tx, e.1, clone(e.2.entry)))? {
-            Some(row) => Ok(!row.used && row.generation <= e.2.through),
-            None => Ok(true),
-        }
-    })
+    let written = store.run(
+        mut h.db,
+        None,
+        (
+            store.copy_env(h.t.genesis_floors),
+            store.copy_env(h.t.stream_grants),
+            (clone(coverage) : operator.StreamCoverage),
+            store.copy_env(h.t.unrestricted_stream_roots),
+        ),
+        fn(mut tx, e) -> Result[bool, Refused] {
+            let place = e.2.entry.place
+            let prior = st(store.fetch(tx, e.0, place))?
+            if (
+                match prior {
+                    Some(value) => value,
+                    None => 0u64
+                }
+            )
+                < e.2.removal {
+                st(store.put(mut tx, e.0, place, e.2.removal))?
+            }
+            let Some(roots) = view e.3 else {
+                return Ok(false)
+            }
+            // An unrestricted slot on this deployment root could have touched this SID
+            // while claiming a different destination. Only a checked slot can narrow that proof.
+            if let Some(
+                _,
+            ) = st(store.fetch(tx, roots, store.host_stream.stream_root_dir(e.2.entry.root)))? {
+                return Ok(false)
+            }
+            match st(store.fetch(tx, e.1, clone(e.2.entry)))? {
+                Some(row) => Ok(!row.used && row.generation <= e.2.through),
+                None => Ok(true),
+            }
+        },
+    )
     let unused = decided(mut h, take written)?
     synced(mut h)?
     if !unused {
@@ -861,8 +1020,14 @@ fn stream_nonuse(mut h: Host, coverage: operator.StreamCoverage, sig: Bytes) -> 
     let mut public: Bytes = list.with_capacity(32)
     let key = catalog_signing_key(h, mut public)?
     let mut receipt: Bytes = list.with_capacity(64)
-    let width = secret.sign(key, Ed25519, h.random, operator.stream_nonuse_message(coverage, true),
-        mut receipt) ?=> |_| Missing("catalog signature")
+    let width = secret.sign(
+        key,
+        Ed25519,
+        h.random,
+        operator.stream_nonuse_message(coverage, true),
+        mut receipt,
+    )
+        ?=> |_| Missing("catalog signature")
     if width != 64u64 {
         return Error(Missing("catalog signature"))
     }
@@ -899,35 +1064,69 @@ fn group_seat(h: Host, name: String) -> Result[Option[launcher.Seat], Refused] w
             return Error(Stale(floor))
         }
     }
-    let bucket = fleet_place_bucket(s3.Bucket(endpoint: clone(coords.endpoint),
-        aws_region: clone(coords.aws_region), bucket: clone(coords.name),
-        prefix: clone(coords.prefix), style: Path), place)
-    Ok(Some(launcher.Seat(endpoint: clone(bucket.endpoint), aws_region: clone(bucket.aws_region),
-        bucket: clone(bucket.bucket), prefix: clone(bucket.prefix))))
+    let bucket = fleet_place_bucket(
+        s3.Bucket(
+            endpoint: clone(coords.endpoint),
+            aws_region: clone(coords.aws_region),
+            bucket: clone(coords.name),
+            prefix: clone(coords.prefix),
+            style: Path,
+        ),
+        place,
+    )
+    Ok(Some(launcher.Seat(
+        endpoint: clone(bucket.endpoint),
+        aws_region: clone(bucket.aws_region),
+        bucket: clone(bucket.bucket),
+        prefix: clone(bucket.prefix),
+    )))
 }
 
-fn serving_seat(h: Host, name: String, incarnation: u64) -> Result[(Option[launcher.Seat], bool),
-    Refused] waits {
+fn serving_seat(
+    h: Host,
+    name: String,
+    incarnation: u64,
+) -> Result[(Option[launcher.Seat], bool), Refused] waits {
     let reader = st(store.reader(h.db, 0u64))?
-    if let Some(bucket) = st(
-        store.get(reader, store.snapshot(h.db), h.t.standalone_buckets, incarnation))? {
+    if let Some(
+        bucket,
+    ) = st(store.get(reader, store.snapshot(h.db), h.t.standalone_buckets, incarnation))? {
         return Ok((Some(clone(bucket)), true))
     }
     Ok((group_seat(h, name)?, false))
 }
 
-fn serving_launch(name: String, g: GroupRow, gen: u64, activation: u64, assembly: Bytes, idle: u64,
-    candidate: Option[u64], witness: Option[u64], take backing: (Option[launcher.Seat], bool)) ->
-    launcher.Request {
+fn serving_launch(
+    name: String,
+    g: GroupRow,
+    gen: u64,
+    activation: u64,
+    assembly: Bytes,
+    idle: u64,
+    candidate: Option[u64],
+    witness: Option[u64],
+    take backing: (Option[launcher.Seat], bool),
+) -> launcher.Request {
     let (take seat, standalone) = take backing
     let store_id = if standalone || option.is_none(seat) {
         g.store_id
     } else {
         None
     }
-    let mode: launcher.Mode = ServingMode(gen, launcher.Serve(activation: activation, idle: idle,
-        candidate: candidate, store_id: store_id, witness: witness, move_envelope: start_claim(g),
-        packed_only: option.is_some(g.class_template), seat: take seat, archive: None))
+    let mode: launcher.Mode = ServingMode(
+        gen,
+        launcher.Serve(
+            activation: activation,
+            idle: idle,
+            candidate: candidate,
+            store_id: store_id,
+            witness: witness,
+            move_envelope: start_claim(g),
+            packed_only: option.is_some(g.class_template),
+            seat: take seat,
+            archive: None,
+        ),
+    )
     let recording: Option[launcher.Recording] = match g.record {
         Some(r) => {
             let id = recording_id(g.incarnation, gen)
@@ -939,28 +1138,46 @@ fn serving_launch(name: String, g: GroupRow, gen: u64, activation: u64, assembly
         },
         None => None,
     }
-    Start(launcher.Launch(group: group_of(name, g.incarnation), assembly: clone(assembly),
-        workdir: string.from(g.workdir), args: clone(g.args), mode: mode,
-        recording: take recording))
+    Start(launcher.Launch(
+        group: group_of(name, g.incarnation),
+        assembly: clone(assembly),
+        workdir: string.from(g.workdir),
+        args: clone(g.args),
+        mode: mode,
+        recording: take recording,
+    ))
 }
 
 // A verified assignment. `claim` is the move's claim, or empty when the group was not
 // moved: the launch this assignment starts opens under exactly that.
-fn accept_restored(mut h: Host, order: operator.RestoredAssignment, signature: Bytes) -> Result[
-    List[launcher.Request], Refused] waits {
+fn accept_restored(
+    mut h: Host,
+    order: operator.RestoredAssignment,
+    signature: Bytes,
+) -> Result[List[launcher.Request], Refused] waits {
     if !fleet_signed(h, operator.restored_assignment_message(order), signature) {
         return Error(Denied("restored assignment signature"))
     }
     if option.is_none(fleet_bucket(h)) {
         return Error(Denied("a restored assignment needs a pinned Bucket"))
     }
-    let a = Assignment(group: clone(order.group), place: order.place, node: order.node,
-        incarnation: order.incarnation, generation: order.generation)
+    let a = Assignment(
+        group: clone(order.group),
+        place: order.place,
+        node: order.node,
+        incarnation: order.incarnation,
+        generation: order.generation,
+    )
     accept(mut h, a, list.new(), Some(clone(order.seat)), None)
 }
 
-fn accept(mut h: Host, a: Assignment, claim: Bytes, restored: Option[operator.RestoredSeat],
-    genesis_signature: Option[Bytes]) -> Result[List[launcher.Request], Refused] waits {
+fn accept(
+    mut h: Host,
+    a: Assignment,
+    claim: Bytes,
+    restored: Option[operator.RestoredSeat],
+    genesis_signature: Option[Bytes],
+) -> Result[List[launcher.Request], Refused] waits {
     if enrolled(h) != Some(a.node) {
         return Error(Denied("assignment for another node"))
     }
@@ -974,154 +1191,215 @@ fn accept(mut h: Host, a: Assignment, claim: Bytes, restored: Option[operator.Re
     let now_s = h.clock_s
     let bucket_host = option.is_some(fleet_bucket(h))
     let credentials = h.policy.bucket_credential != None
-    let row = AssignmentRow(place: a.place, incarnation: a.incarnation, generation: a.generation,
-        group_incarnation: 0u64, class_seat: None, class_removal_owed: false, journal_store: None,
-        restored: clone(restored))
+    let row = AssignmentRow(
+        place: a.place,
+        incarnation: a.incarnation,
+        generation: a.generation,
+        group_incarnation: 0u64,
+        class_seat: None,
+        class_removal_owed: false,
+        journal_store: None,
+        restored: clone(restored),
+    )
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(a.group), store.copy_env(row), store.copy_env(
-            now_s), store.copy_env(t), store.copy_env(claim), bucket_host, credentials, a.node,
-            store.copy_env(genesis_signature)), fn(mut tx, call_env) -> Result[Option[(GroupRow,
-            u64)], Refused] {
-            if let Some(floor) = st(store.fetch(tx, call_env.3.genesis_floors, call_env.1.place))? {
-                if call_env.1.generation < floor {
-                    return Error(Stale(floor))
+        store.run(
+            mut h.db,
+            None,
+            (
+                store.copy_env(a.group),
+                store.copy_env(row),
+                store.copy_env(now_s),
+                store.copy_env(t),
+                store.copy_env(claim),
+                bucket_host,
+                credentials,
+                a.node,
+                store.copy_env(genesis_signature),
+            ),
+            fn(mut tx, call_env) -> Result[Option[(GroupRow, u64)], Refused] {
+                if let Some(
+                    floor,
+                ) = st(store.fetch(tx, call_env.3.genesis_floors, call_env.1.place))? {
+                    if call_env.1.generation < floor {
+                        return Error(Stale(floor))
+                    }
                 }
-            }
-            let found = st(store.fetch(tx, call_env.3.groups, call_env.0))? ?=> |_| Unknown
-            if let Some(_) = found.retiring {
-                return Error(Retiring)
-            }
-            if let Some(_) = st(store.fetch(tx, call_env.3.standalone_buckets,
-                found.incarnation))? {
-                return Error(Denied("a standalone Bucket cannot become a Fleet seat"))
-            }
-            if call_env.5 && !call_env.6 {
-                return Error(NoCredentials)
-            }
-            // One Place per group, one group per Place: checked before the generation floor,
-            // so a refused order consumes no generation.
-            let recorded = st(store.fetch(tx, call_env.3.assignments, call_env.0))?
-            if let Some(prior) = recorded {
-                if prior.class_removal_owed {
+                let found = st(store.fetch(tx, call_env.3.groups, call_env.0))? ?=> |_| Unknown
+                if let Some(_) = found.retiring {
                     return Error(Retiring)
                 }
-                if prior.place != call_env.1.place {
-                    return Error(Place(prior.place))
+                if let Some(
+                    _,
+                ) = st(store.fetch(tx, call_env.3.standalone_buckets, found.incarnation))? {
+                    return Error(Denied("a standalone Bucket cannot become a Fleet seat"))
                 }
-            }
-            if place_taken(tx, call_env.3, call_env.0, call_env.1.place)? {
-                return Error(Place(call_env.1.place))
-            }
-            if let Some(prior) = recorded {
-                if prior.generation > call_env.1.generation {
-                    return Error(Stale(prior.generation))
+                if call_env.5 && !call_env.6 {
+                    return Error(NoCredentials)
                 }
-                if prior.generation == call_env.1.generation {
-                    if prior.restored != call_env.1.restored {
-                        return Error(Denied("conflicting restored assignment"))
-                    }
-                    return Ok(None)
-                }
-            }
-            // Checked before anything is written: a move's `Permit` launches the group, which
-            // a `Dirty` row cannot do now, so the move is `Busy` and commits nothing, and the
-            // relay's retry after the row is `Clean` takes it whole. A plain assignment to a
-            // running group only records its generation.
-            let w = st(store.fetch(tx, call_env.3.wake, call_env.0))? ?=> |_| Unknown
-            if let Some(seat) = view call_env.1.restored {
-                let expected = st(store.fetch(tx, call_env.3.bucket_places, found.incarnation))?
-                if expected != Some(call_env.1.place) || found.store_id != Some((seat.hi,
-                    seat.lo)) || found.store_claim != Some(
-                    (w.gen, (seat.epoch, clone(seat.holder)))) || option.is_none(
-                    st(store.fetch(tx, call_env.3.restored_groups, found.incarnation))?) {
-                    return Error(
-                        Denied("restored assignment does not match the verified Bucket child"))
-                }
-            } else if call_env.5 && option.is_none(recorded) && (w.gen != 0u64 || option.is_some(
-                found.store_id)) {
-                return Error(Denied("a Fleet seat requires a group registered without a Store"))
-            }
-            let clean = match w.wake {
-                Clean(_) => true,
-                Dirty(_) => false,
-            }
-            if !clean && list.len(call_env.4) > 0u64 {
-                return Error(Busy(w.gen))
-            }
-            let mut assignment: AssignmentRow = clone(call_env.1)
-            assignment.group_incarnation = found.incarnation
-            if let Some(seat) = view assignment.restored {
-                assignment.journal_store = Some(store.StoreId(hi: seat.hi, lo: seat.lo))
-            } else if let Some(prior) = recorded {
-                assignment.journal_store = prior.journal_store
-                if prior.group_incarnation == found.incarnation {
-                    assignment.class_seat = clone(prior.class_seat)
-                }
-            }
-            if call_env.5 && option.is_none(assignment.class_seat) {
-                if let (Some(class), Some(sig)) = (view found.class, view call_env.8) {
-                    let approved = st(store.fetch(tx, call_env.3.classes, class))? ?=> |_| Unknown
-                    if option.is_some(approved.ending) {
+                // One Place per group, one group per Place: checked before the generation floor,
+                // so a refused order consumes no generation.
+                let recorded = st(store.fetch(tx, call_env.3.assignments, call_env.0))?
+                if let Some(prior) = recorded {
+                    if prior.class_removal_owed {
                         return Error(Retiring)
                     }
-                    let captured = operator.ClassSeatBinding(place: assignment.place,
-                        catalog: call_env.7, incarnation: assignment.incarnation,
-                        generation: assignment.generation, hub: string.from(class.hub),
-                        param: string.from(class.param), child: string.from(call_env.0),
-                        group_incarnation: found.incarnation, revision: 0, delete: false)
-                    assignment.class_seat = Some(
-                        (class_seat_revision(captured, approved), clone(sig)))
+                    if prior.place != call_env.1.place {
+                        return Error(Place(prior.place))
+                    }
                 }
-            }
-            // An unclaimed signed assignment authorizes a genesis seat. Record the
-            // possibility of its conditional PUT in the same commit, before any Start
-            // leaves the catalog. Keep it even if the group disappears or a head binds.
-            if call_env.5 && option.is_none(assignment.restored) && list.len(call_env.4) == 0u64 {
-                if let Some(starts) = call_env.3.genesis_starts {
-                    st(store.put(mut tx, starts, assignment.place, 1u8))?
+                if place_taken(tx, call_env.3, call_env.0, call_env.1.place)? {
+                    return Error(Place(call_env.1.place))
                 }
-            }
-            st(store.put(mut tx, call_env.3.assignments, call_env.0, take assignment))?
-            // The move this generation completes no longer needs its reservation.
-            if let Some(held) = st(store.fetch(tx, call_env.3.reservations, call_env.0))? {
-                if held.generation <= call_env.1.generation {
-                    let _ = st(store.delete(mut tx, call_env.3.reservations, call_env.0))?
+                if let Some(prior) = recorded {
+                    if prior.generation > call_env.1.generation {
+                        return Error(Stale(prior.generation))
+                    }
+                    if prior.generation == call_env.1.generation {
+                        if prior.restored != call_env.1.restored {
+                            return Error(Denied("conflicting restored assignment"))
+                        }
+                        return Ok(None)
+                    }
                 }
-            }
-            if !clean {
-                return Ok(None)
-            }
-            if let Some(recipe) = view found.class_template {
-                let Some(class) = view found.class else {
-                    return Error(Denied("the child has no class"))
+                // Checked before anything is written: a move's `Permit` launches the group, which
+                // a `Dirty` row cannot do now, so the move is `Busy` and commits nothing, and the
+                // relay's retry after the row is `Clean` takes it whole. A plain assignment to a
+                // running group only records its generation.
+                let w = st(store.fetch(tx, call_env.3.wake, call_env.0))? ?=> |_| Unknown
+                if let Some(seat) = view call_env.1.restored {
+                    let expected = st(store.fetch(tx, call_env.3.bucket_places, found.incarnation))?
+                    if expected != Some(call_env.1.place)
+                        || found.store_id != Some((seat.hi, seat.lo))
+                        || found.store_claim != Some((w.gen, (seat.epoch, clone(seat.holder))))
+                        || option.is_none(
+                            st(store.fetch(tx, call_env.3.restored_groups, found.incarnation))?,
+                        ) {
+                        return Error(Denied(
+                            "restored assignment does not match the verified Bucket child",
+                        ))
+                    }
+                } else if call_env.5
+                    && option.is_none(recorded)
+                    && (w.gen != 0u64 || option.is_some(found.store_id)) {
+                    return Error(Denied("a Fleet seat requires a group registered without a Store"))
                 }
-                if !class_holds(st(store.fetch(tx, call_env.3.classes, class))?, recipe) {
-                    return Error(Denied("the class no longer holds the child's template"))
+                let clean = match w.wake {
+                    Clean(_) => true,
+                    Dirty(_) => false,
                 }
-            }
-            let (marked, gen) = mark_dirty(mut tx, call_env.3, call_env.0)?
-            let mut g = fleet_class_start(mut tx, call_env.3, call_env.0, take marked, gen == 1u64)?
-            if list.compare_bytes(g.moved, call_env.4) != Equal {
-                g.moved = clone(call_env.4)
-                st(store.put(mut tx, call_env.3.groups, call_env.0, clone(g)))?
-            }
-            pin_start(mut tx, call_env.3, g, gen, g.assembly, call_env.2)?
-            Ok(Some((g, gen)))
-        })
+                if !clean && list.len(call_env.4) > 0u64 {
+                    return Error(Busy(w.gen))
+                }
+                let mut assignment: AssignmentRow = clone(call_env.1)
+                assignment.group_incarnation = found.incarnation
+                if let Some(seat) = view assignment.restored {
+                    assignment.journal_store = Some(store.StoreId(hi: seat.hi, lo: seat.lo))
+                } else if let Some(prior) = recorded {
+                    assignment.journal_store = prior.journal_store
+                    if prior.group_incarnation == found.incarnation {
+                        assignment.class_seat = clone(prior.class_seat)
+                    }
+                }
+                if call_env.5 && option.is_none(assignment.class_seat) {
+                    if let (Some(class), Some(sig)) = (view found.class, view call_env.8) {
+                        let approved = st(store.fetch(tx, call_env.3.classes, class))?
+                            ?=> |_| Unknown
+                        if option.is_some(approved.ending) {
+                            return Error(Retiring)
+                        }
+                        let captured = operator.ClassSeatBinding(
+                            place: assignment.place,
+                            catalog: call_env.7,
+                            incarnation: assignment.incarnation,
+                            generation: assignment.generation,
+                            hub: string.from(class.hub),
+                            param: string.from(class.param),
+                            child: string.from(call_env.0),
+                            group_incarnation: found.incarnation,
+                            revision: 0,
+                            delete: false,
+                        )
+                        assignment
+                            .class_seat = Some((
+                            class_seat_revision(captured, approved),
+                            clone(sig),
+                        ))
+                    }
+                }
+                // An unclaimed signed assignment authorizes a genesis seat. Record the
+                // possibility of its conditional PUT in the same commit, before any Start
+                // leaves the catalog. Keep it even if the group disappears or a head binds.
+                if call_env.5
+                    && option.is_none(assignment.restored)
+                    && list.len(call_env.4) == 0u64 {
+                    if let Some(starts) = call_env.3.genesis_starts {
+                        st(store.put(mut tx, starts, assignment.place, 1u8))?
+                    }
+                }
+                st(store.put(mut tx, call_env.3.assignments, call_env.0, take assignment))?
+                // The move this generation completes no longer needs its reservation.
+                if let Some(held) = st(store.fetch(tx, call_env.3.reservations, call_env.0))? {
+                    if held.generation <= call_env.1.generation {
+                        let _ = st(store.delete(mut tx, call_env.3.reservations, call_env.0))?
+                    }
+                }
+                if !clean {
+                    return Ok(None)
+                }
+                if let Some(recipe) = view found.class_template {
+                    let Some(class) = view found.class else {
+                        return Error(Denied("the child has no class"))
+                    }
+                    if !class_holds(st(store.fetch(tx, call_env.3.classes, class))?, recipe) {
+                        return Error(Denied("the class no longer holds the child's template"))
+                    }
+                }
+                let (marked, gen) = mark_dirty(mut tx, call_env.3, call_env.0)?
+                let mut g = fleet_class_start(
+                    mut tx,
+                    call_env.3,
+                    call_env.0,
+                    take marked,
+                    gen == 1u64,
+                )?
+                if list.compare_bytes(g.moved, call_env.4) != Equal {
+                    g.moved = clone(call_env.4)
+                    st(store.put(mut tx, call_env.3.groups, call_env.0, clone(g)))?
+                }
+                pin_start(mut tx, call_env.3, g, gen, g.assembly, call_env.2)?
+                Ok(Some((g, gen)))
+            },
+        )
     }
     let Some((g, gen)) = decided(mut h, take made)? else {
         return Ok(take out)
     }
     let c = host_config(h)?
     let seat = group_seat(h, a.group)?
-    let req = serving_launch(a.group, g, gen, g.activation, g.assembly, c.idle_ms, None, None, (
-        take seat, false))
+    let req = serving_launch(
+        a.group,
+        g,
+        gen,
+        g.activation,
+        g.assembly,
+        c.idle_ms,
+        None,
+        None,
+        (take seat, false),
+    )
     if let Some(take selected) = archive_start(mut h, a.group, gen, g, take req)? {
         list.push(mut out, take selected)
     }
-    set_run(mut h, a.group, Some(Run(gen: gen, phase: Requested,
-        selected: launcher.Selection(activation: g.activation, assembly: clone(g.assembly)))))
+    set_run(
+        mut h,
+        a.group,
+        Some(Run(
+            gen: gen,
+            phase: Requested,
+            selected: launcher.Selection(activation: g.activation, assembly: clone(g.assembly)),
+        )),
+    )
     dequeue(mut h, a.group)
     Ok(take out)
 }
@@ -1190,34 +1468,41 @@ fn reserve_turn(mut h: Host, r: Reservation, sig: Bytes) -> Result[(), Refused] 
     if r.incarnation != h.node.incarnation {
         return Error(WrongIncarnation(h.node.incarnation))
     }
-    let row = ReservationRow(incarnation: r.incarnation, generation: r.generation,
-        capacity: r.capacity)
+    let row = ReservationRow(
+        incarnation: r.incarnation,
+        generation: r.generation,
+        capacity: r.capacity,
+    )
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(r.group), store.copy_env(row), store.copy_env(t)),
+        store.run(
+            mut h.db,
+            None,
+            (store.copy_env(r.group), store.copy_env(row), store.copy_env(t)),
             fn(mut tx, call_env) -> Result[(), Refused] {
-            if let Some(done) = st(store.fetch(tx, call_env.2.assignments, call_env.0))? {
-                if done.generation >= call_env.1.generation {
-                    return Error(Stale(done.generation))
+                if let Some(done) = st(store.fetch(tx, call_env.2.assignments, call_env.0))? {
+                    if done.generation >= call_env.1.generation {
+                        return Error(Stale(done.generation))
+                    }
                 }
-            }
-            if let Some(held) = st(store.fetch(tx, call_env.2.reservations, call_env.0))? {
-                if held.generation > call_env.1.generation {
-                    return Error(Stale(held.generation))
+                if let Some(held) = st(store.fetch(tx, call_env.2.reservations, call_env.0))? {
+                    if held.generation > call_env.1.generation {
+                        return Error(Stale(held.generation))
+                    }
+                    if held.generation == call_env.1.generation {
+                        return Ok(())
+                    }
                 }
-                if held.generation == call_env.1.generation {
-                    return Ok(())
+                let meta = meta_of(tx, call_env.2)?
+                let c = config_of(tx, call_env.2)?
+                let others = reserved_except(tx, call_env.2, call_env.0)?
+                if int.saturating_add(meta.dirty + others, call_env.1.capacity) > c.max_places {
+                    return Error(Full(Count(c.max_places)))
                 }
-            }
-            let meta = meta_of(tx, call_env.2)?
-            let c = config_of(tx, call_env.2)?
-            let others = reserved_except(tx, call_env.2, call_env.0)?
-            if int.saturating_add(meta.dirty + others, call_env.1.capacity) > c.max_places {
-                return Error(Full(Count(c.max_places)))
-            }
-            st(store.put(mut tx, call_env.2.reservations, call_env.0, call_env.1))?
-            Ok(())
-        })
+                st(store.put(mut tx, call_env.2.reservations, call_env.0, call_env.1))?
+                Ok(())
+            },
+        )
     }
     decided(mut h, take made)
 }
@@ -1229,9 +1514,12 @@ fn seat_preview(h: Host, name: String, grants: launcher.Grants) -> launcher.Gran
             return take shown
         }
         list.push(mut shown.added, string.from(source))
-        list.sort(mut shown.added, fn(a: String, b: String) -> Order {
-            order.compare(a, b)
-        })
+        list.sort(
+            mut shown.added,
+            fn(a: String, b: String) -> Order {
+                order.compare(a, b)
+            },
+        )
     }
     take shown
 }

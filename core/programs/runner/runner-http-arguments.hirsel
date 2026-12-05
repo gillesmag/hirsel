@@ -9,15 +9,23 @@ type HttpAssemblyError =
     | BadArgument(u32)
     | ArgumentCapacity
 
-fn http_assemble(req: std.http.Request, mut resp: std.http.Responder, plan: std.json.JsonPlan,
-    binding: HttpBinding, alias: bool) -> Result[Bytes, HttpAssemblyError] waits {
+fn http_assemble(
+    req: std.http.Request,
+    mut resp: std.http.Responder,
+    plan: std.json.JsonPlan,
+    binding: HttpBinding,
+    alias: bool,
+) -> Result[Bytes, HttpAssemblyError] waits {
     let (take arguments, has_body) = http_argument_sources(plan, binding, alias)
     let body = http_request_body(req, mut resp, has_body)?
     http_assemble_fields(req, plan, binding, take arguments, body, has_body)
 }
 
-fn http_argument_sources(plan: std.json.JsonPlan, binding: HttpBinding, alias: bool) -> (Map[String,
-    HttpArgument], bool) {
+fn http_argument_sources(
+    plan: std.json.JsonPlan,
+    binding: HttpBinding,
+    alias: bool,
+) -> (Map[String, HttpArgument], bool) {
     let root = plan.facts[plan.root].form
     let mut arguments: Map[String, HttpArgument] = map.new()
     let mut has_body = false
@@ -30,16 +38,24 @@ fn http_argument_sources(plan: std.json.JsonPlan, binding: HttpBinding, alias: b
             if source == Body {
                 has_body = true
             }
-            map.insert(mut arguments, string.from(field.name), HttpArgument(source: source,
-                shape: field.shape))
+            map.insert(
+                mut arguments,
+                string.from(field.name),
+                HttpArgument(source: source, shape: field.shape),
+            )
         }
     }
     (take arguments, has_body)
 }
 
-fn http_assemble_fields(req: std.http.Request, plan: std.json.JsonPlan, binding: HttpBinding,
-    take arguments: Map[String, HttpArgument], body: String, has_body: bool) -> Result[Bytes,
-    HttpAssemblyError] {
+fn http_assemble_fields(
+    req: std.http.Request,
+    plan: std.json.JsonPlan,
+    binding: HttpBinding,
+    take arguments: Map[String, HttpArgument],
+    body: String,
+    has_body: bool,
+) -> Result[Bytes, HttpAssemblyError] {
     let assembled = bound bytes binding.arg_max {
         let assembled_field = bound steps binding.steps {
             http_argument_bytes(req, plan, arguments, body, has_body)
@@ -63,8 +79,11 @@ fn http_argument_source(source: Source, alias: bool) -> Source noalloc {
     }
 }
 
-fn http_request_body(req: std.http.Request, mut resp: std.http.Responder, has_body: bool) -> Result[
-    String, HttpAssemblyError] waits {
+fn http_request_body(
+    req: std.http.Request,
+    mut resp: std.http.Responder,
+    has_body: bool,
+) -> Result[String, HttpAssemblyError] waits {
     if has_body && !http_json_content_type(req) {
         return Error(MediaType)
     }
@@ -72,8 +91,10 @@ fn http_request_body(req: std.http.Request, mut resp: std.http.Responder, has_bo
     Ok(string.from_utf8(take body) ?=> |_| BadArgument(2u32))
 }
 
-fn http_request_body_bytes(mut resp: std.http.Responder, allow_body: bool) -> Result[Bytes,
-    HttpAssemblyError] waits {
+fn http_request_body_bytes(
+    mut resp: std.http.Responder,
+    allow_body: bool,
+) -> Result[Bytes, HttpAssemblyError] waits {
     if allow_body {
         let mut body: Bytes = list.new()
         std.http.read_body(mut resp, mut body) ?=> RequestBody
@@ -98,8 +119,8 @@ fn http_json_content_type(req: std.http.Request) -> bool noalloc {
         return false
     }
     if let Some((kind, attr)) = string.split_once(media, ";") {
-        return http_ascii_eq(string.trim_ascii(kind), string.as_bytes("application/json")) &&
-            http_utf8_charset(string.trim_ascii(attr))
+        return http_ascii_eq(string.trim_ascii(kind), string.as_bytes("application/json"))
+            && http_utf8_charset(string.trim_ascii(attr))
     }
     http_ascii_eq(string.trim_ascii(media), string.as_bytes("application/json"))
 }
@@ -113,12 +134,20 @@ fn http_utf8_charset(attr: String) -> bool noalloc {
         return false
     }
     let text = string.trim_ascii(value)
-    http_ascii_eq(string.trim_ascii(name), string.as_bytes("charset")) && (http_ascii_eq(text,
-        string.as_bytes("utf-8")) || http_ascii_eq(text, string.as_bytes("\"utf-8\"")))
+    http_ascii_eq(string.trim_ascii(name), string.as_bytes("charset"))
+        && (
+            http_ascii_eq(text, string.as_bytes("utf-8"))
+                || http_ascii_eq(text, string.as_bytes("\"utf-8\""))
+        )
 }
 
-fn http_argument_bytes(req: std.http.Request, plan: std.json.JsonPlan, args: Map[String,
-    HttpArgument], body: String, has_body: bool) -> Result[Bytes, HttpAssemblyError] {
+fn http_argument_bytes(
+    req: std.http.Request,
+    plan: std.json.JsonPlan,
+    args: Map[String, HttpArgument],
+    body: String,
+    has_body: bool,
+) -> Result[Bytes, HttpAssemblyError] {
     let parameters = http_query_fields(req, args)?
     let mut fields = if has_body {
         http_body_fields(body, args)?
@@ -134,18 +163,21 @@ fn http_argument_bytes(req: std.http.Request, plan: std.json.JsonPlan, args: Map
                 let assembled_field = http_scalar_text(plan, argument.shape, value)?
                 map.insert(mut fields, string.from(name), take assembled_field)
             },
-            Query => if let Some(take value) = http_query_text(plan, argument.shape, map.get(
-                parameters, name))? {
+            Query => if let Some(
+                take value,
+            ) = http_query_text(plan, argument.shape, map.get(parameters, name))? {
                 map.insert(mut fields, string.from(name), take value)
             },
             Body => (),
         }
     }
-    let mut object = string.from(if let Atom(0u8) = plan.shapes[plan.facts[plan.root].form] {
-        "null"
-    } else {
-        "{"
-    })
+    let mut object = string.from(
+        if let Atom(0u8) = plan.shapes[plan.facts[plan.root].form] {
+            "null"
+        } else {
+            "{"
+        },
+    )
     if object == "{" {
         let mut first = true
         for (name, raw) in fields {
@@ -164,35 +196,55 @@ fn http_argument_bytes(req: std.http.Request, plan: std.json.JsonPlan, args: Map
     Ok(take binary)
 }
 
-fn http_body_fields(body: String, args: Map[String, HttpArgument]) -> Result[Map[String, String],
-    HttpAssemblyError] {
-    let parsed = std.json.decode(body, scoped fn(document: String,
-        mut root_cursor: std.json.Cursor) -> Result[Map[String, String], std.json.Error] {
-        std.json.record_of(document, mut root_cursor, map.new(), scoped fn(name: String,
-            text: String, mut cursor: std.json.Cursor, mut fields: Map[String, String]) -> Result[
-            (), std.json.Error] {
-            let Some(field) = map.get(args, name) else {
-                return Error(WrongKind(0u64))
-            }
-            if field.source != Body {
-                return Error(WrongKind(0u64))
-            }
-            if map.contains(fields, name) {
-                return Error(IntegerRange(0u64))
-            }
-            let raw = std.json.read_raw(text, mut cursor)?
-            map.insert(mut fields, string.from(name), string.from(raw))
-            Ok(())
-        })
-    })
-    Ok(parsed ?=> |e| match e {
-        IntegerRange(_) => BadArgument(3u32),
-        _ => BadArgument(1u32)
-    })
+fn http_body_fields(
+    body: String,
+    args: Map[String, HttpArgument],
+) -> Result[Map[String, String], HttpAssemblyError] {
+    let parsed = std.json.decode(
+        body,
+        scoped fn(
+            document: String,
+            mut root_cursor: std.json.Cursor,
+        ) -> Result[Map[String, String], std.json.Error] {
+            std.json.record_of(
+                document,
+                mut root_cursor,
+                map.new(),
+                scoped fn(
+                    name: String,
+                    text: String,
+                    mut cursor: std.json.Cursor,
+                    mut fields: Map[String, String],
+                ) -> Result[(), std.json.Error] {
+                    let Some(field) = map.get(args, name) else {
+                        return Error(WrongKind(0u64))
+                    }
+                    if field.source != Body {
+                        return Error(WrongKind(0u64))
+                    }
+                    if map.contains(fields, name) {
+                        return Error(IntegerRange(0u64))
+                    }
+                    let raw = std.json.read_raw(text, mut cursor)?
+                    map.insert(mut fields, string.from(name), string.from(raw))
+                    Ok(())
+                },
+            )
+        },
+    )
+    Ok(
+        parsed
+            ?=> |e| match e {
+                IntegerRange(_) => BadArgument(3u32),
+                _ => BadArgument(1u32)
+            },
+    )
 }
 
-fn http_query_fields(req: std.http.Request, args: Map[String, HttpArgument]) -> Result[Map[String,
-    List[String]], HttpAssemblyError] {
+fn http_query_fields(
+    req: std.http.Request,
+    args: Map[String, HttpArgument],
+) -> Result[Map[String, List[String]], HttpAssemblyError] {
     let raw = std.http.query(req)
     let mut at = 0u64
     let mut found: Map[String, List[String]] = map.new()
@@ -218,8 +270,11 @@ fn http_query_fields(req: std.http.Request, args: Map[String, HttpArgument]) -> 
     Ok(take found)
 }
 
-fn http_query_text(plan: std.json.JsonPlan, shape: u64, input: Option[View[List[String]]]) ->
-    Result[Option[String], HttpAssemblyError] {
+fn http_query_text(
+    plan: std.json.JsonPlan,
+    shape: u64,
+    input: Option[View[List[String]]],
+) -> Result[Option[String], HttpAssemblyError] {
     match plan.shapes[plan.facts[shape].form] {
         Array(item) => {
             let mut text = string.from("[")
@@ -248,8 +303,11 @@ fn http_query_text(plan: std.json.JsonPlan, shape: u64, input: Option[View[List[
     }
 }
 
-fn http_query_scalar(plan: std.json.JsonPlan, shape: u64, values: List[String]) -> Result[Option[
-    String], HttpAssemblyError] {
+fn http_query_scalar(
+    plan: std.json.JsonPlan,
+    shape: u64,
+    values: List[String],
+) -> Result[Option[String], HttpAssemblyError] {
     if list.len(values) != 1u64 {
         return Error(BadArgument(1u32))
     }
@@ -257,8 +315,11 @@ fn http_query_scalar(plan: std.json.JsonPlan, shape: u64, values: List[String]) 
     Ok(Some(take assembled_field))
 }
 
-fn http_scalar_text(plan: std.json.JsonPlan, shape: u64, value: String) -> Result[String,
-    HttpAssemblyError] {
+fn http_scalar_text(
+    plan: std.json.JsonPlan,
+    shape: u64,
+    value: String,
+) -> Result[String, HttpAssemblyError] {
     let Atom(op) = plan.shapes[plan.facts[shape].form] else {
         fail("HTTP scalar field has a scalar schema")
     }

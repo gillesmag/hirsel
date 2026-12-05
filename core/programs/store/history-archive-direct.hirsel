@@ -10,8 +10,13 @@ pub fn archive_direct_rel(objects: bool, d: format.DirectBlob) -> Result[String,
     }
 }
 
-pub fn verify_direct_pack(objects: bool, path: String, id: types.StoreKey, d: format.DirectBlob,
-    raw: Bytes) -> Result[format.DiskFrame, types.Failure] {
+pub fn verify_direct_pack(
+    objects: bool,
+    path: String,
+    id: types.StoreKey,
+    d: format.DirectBlob,
+    raw: Bytes,
+) -> Result[format.DiskFrame, types.Failure] {
     if !objects {
         return manifest.directory_direct_frame(path, id, d, raw)
     }
@@ -22,8 +27,14 @@ pub fn verify_direct_pack(objects: bool, path: String, id: types.StoreKey, d: fo
     manifest.direct_pack_frame(path, ctx, d, raw)
 }
 
-pub fn verify_group_pack(path: String, id: types.StoreKey, place: format.DirectBlob, raw: Bytes,
-    authority: u8, group_epoch: u64) -> Result[format.DiskFrame, types.Failure] {
+pub fn verify_group_pack(
+    path: String,
+    id: types.StoreKey,
+    place: format.DirectBlob,
+    raw: Bytes,
+    authority: u8,
+    group_epoch: u64,
+) -> Result[format.DiskFrame, types.Failure] {
     let frame = verify_direct_pack(true, path, id, place, raw)?
     if place.epoch > group_epoch || raw[29] != authority {
         return Error(format.disk_fault(path, 0, Header))
@@ -31,8 +42,14 @@ pub fn verify_group_pack(path: String, id: types.StoreKey, place: format.DirectB
     Ok(frame)
 }
 
-fn verify_unit_pack(objects: bool, path: String, id: types.StoreKey, place: format.DirectBlob,
-    packed: Bytes, unit: Bytes) -> Result[format.DiskFrame, types.Failure] {
+fn verify_unit_pack(
+    objects: bool,
+    path: String,
+    id: types.StoreKey,
+    place: format.DirectBlob,
+    packed: Bytes,
+    unit: Bytes,
+) -> Result[format.DiskFrame, types.Failure] {
     if objects {
         return verify_group_pack(path, id, place, packed, unit[29], format.read_le(unit, 48, 8))
     }
@@ -41,8 +58,11 @@ fn verify_unit_pack(objects: bool, path: String, id: types.StoreKey, place: form
 
 // The caller verified the frame boundaries and seals. 'start' skips the
 // Directory HEADER or the Bucket HEADER/PREV in the selected immutable unit.
-fn archive_unit_direct(path: String, raw: Bytes, start: u64) -> Result[List[Arc[format.DirectBlob]],
-    types.Failure] {
+fn archive_unit_direct(
+    path: String,
+    raw: Bytes,
+    start: u64,
+) -> Result[List[Arc[format.DirectBlob]], types.Failure] {
     let mut refs: List[Arc[format.DirectBlob]] = list.new()
     let mut at = start
     while at < list.len(raw) limit list.len(raw) {
@@ -64,9 +84,15 @@ fn archive_unit_direct(path: String, raw: Bytes, start: u64) -> Result[List[Arc[
 
 scoped type ArchivePackSource = DirectoryPacks(Dir) | ObjectPacks(View[ArchiveObjectReader], u64)
 
-fn archive_secure_direct(source: ArchivePackSource, mut sink: s3.Client,
-    head: format.ArchiveHeadRep, path: String, raw: Bytes, start: u64, deadline: u64) -> Result[(),
-    types.Failure] waits {
+fn archive_secure_direct(
+    source: ArchivePackSource,
+    mut sink: s3.Client,
+    head: format.ArchiveHeadRep,
+    path: String,
+    raw: Bytes,
+    start: u64,
+    deadline: u64,
+) -> Result[(), types.Failure] waits {
     let refs = archive_unit_direct(path, raw, start)?
     if list.len(refs) == 0 {
         return Ok(())
@@ -74,8 +100,10 @@ fn archive_secure_direct(source: ArchivePackSource, mut sink: s3.Client,
     let Some(index) = head.index_tail else {
         return Error(format.disk_fault("archive-head", 0, Malformed))
     }
-    let (take base, take listed) = archive_load_latest_base(mut sink, head.store, head.incarnation,
-        index, deadline)?
+    let (
+        take base,
+        take listed,
+    ) = archive_load_latest_base(mut sink, head.store, head.incarnation, index, deadline)?
     let objects = head.source_kind == format.ARCHIVE_SOURCE_OBJECTS
     for d in refs {
         if d.pack < base.frontier.next_pack {
@@ -101,8 +129,17 @@ fn archive_secure_direct(source: ArchivePackSource, mut sink: s3.Client,
                     Error(take problem) => return Error(take problem),
                 }
             },
-            ObjectPacks(reader, seq) => opener_fetch_object(reader, mut sink, rel,
-                direct_history_ref(d), JournalEntry(seq), deadline)?,
+            ObjectPacks(
+                reader,
+                seq,
+            ) => opener_fetch_object(
+                reader,
+                mut sink,
+                rel,
+                direct_history_ref(d),
+                JournalEntry(seq),
+                deadline,
+            )?,
         }
         let _ = verify_unit_pack(objects, rel, head.store, d, bytes_in, raw)?
         match archive_put_immutable(mut sink, dst, take bytes_in, deadline)? {
@@ -115,9 +152,15 @@ fn archive_secure_direct(source: ArchivePackSource, mut sink: s3.Client,
 
 // Walk the predecessor bindings back to the selected MARK. Include GROUPs
 // overwritten later in the interval, and count shared names only once.
-pub fn retained_entry_names(mut client: s3.Client, id: types.StoreKey, newest: pages.HistoryRef,
-    mark: pages.HistoryRef, live: Map[String, ()], mut seen: Map[String, ()], deadline: u64) ->
-    Result[Option[u64], types.Failure] waits {
+pub fn retained_entry_names(
+    mut client: s3.Client,
+    id: types.StoreKey,
+    newest: pages.HistoryRef,
+    mark: pages.HistoryRef,
+    live: Map[String, ()],
+    mut seen: Map[String, ()],
+    deadline: u64,
+) -> Result[Option[u64], types.Failure] waits {
     let mut entry = newest
     let mut added = Some(0u64)
     while entry.seq > mark.seq limit int.saturating_sub(entry.seq, mark.seq) {
@@ -130,12 +173,19 @@ pub fn retained_entry_names(mut client: s3.Client, id: types.StoreKey, newest: p
             let frame = manifest.disk_frame_bytes(key, ctx, raw, at)?
             if frame.kind == 0x0011 {
                 let mut refs: List[Arc[format.DirectBlob]] = list.new()
-                manifest.commit_direct_blobs(key, list.slice(raw, frame.payload, frame.end),
-                    mut refs)?
+                manifest.commit_direct_blobs(
+                    key,
+                    list.slice(raw, frame.payload, frame.end),
+                    mut refs,
+                )?
                 for place in refs {
                     let name = history_read_key("p-", direct_history_ref(place))?
-                    let packed = history_read_object(mut client, name, direct_history_ref(place),
-                        deadline)?
+                    let packed = history_read_object(
+                        mut client,
+                        name,
+                        direct_history_ref(place),
+                        deadline,
+                    )?
                     let _ = verify_group_pack(name, id, place, packed, raw[29], entry.epoch)?
                     if !map.contains(live, name) && !map.contains(seen, name) {
                         types.capacity(map.try_reserve(mut seen, 1))?
@@ -159,10 +209,16 @@ pub fn retained_entry_names(mut client: s3.Client, id: types.StoreKey, newest: p
     Ok(added)
 }
 
-fn archive_read_staged(mut sink: s3.Client, path: String, limit: u64, deadline: u64) -> Result[
-    Bytes, types.Failure] waits {
-    let (take found, _) = s3.fetch_range(mut sink, path, 0, 1, manifest.disk_read_buffer(1)?,
-        deadline)
+fn archive_read_staged(
+    mut sink: s3.Client,
+    path: String,
+    limit: u64,
+    deadline: u64,
+) -> Result[Bytes, types.Failure] waits {
+    let (
+        take found,
+        _,
+    ) = s3.fetch_range(mut sink, path, 0, 1, manifest.disk_read_buffer(1)?, deadline)
     let meta = (take found) ?=> Remote
     if meta.size == 0 || meta.size > limit {
         return Error(format.disk_fault(path, 0, Truncated))
@@ -175,12 +231,21 @@ fn archive_read_staged(mut sink: s3.Client, path: String, limit: u64, deadline: 
     Ok(take raw)
 }
 
-fn archive_check_unit_packs(mut sink: s3.Client, head: format.ArchiveHeadRep, key: String,
-    raw: Bytes, start: u64, deadline: u64) -> Result[(), types.Failure] waits {
+fn archive_check_unit_packs(
+    mut sink: s3.Client,
+    head: format.ArchiveHeadRep,
+    key: String,
+    raw: Bytes,
+    start: u64,
+    deadline: u64,
+) -> Result[(), types.Failure] waits {
     let objects = head.source_kind == format.ARCHIVE_SOURCE_OBJECTS
     for place in archive_unit_direct(key, raw, start)? {
-        let pack_key = format.archive_key(head.store, head.incarnation,
-            archive_direct_rel(objects, place)?)
+        let pack_key = format.archive_key(
+            head.store,
+            head.incarnation,
+            archive_direct_rel(objects, place)?,
+        )
         let mut packed = manifest.disk_read_buffer(place.pack_len)?
         let _ = history_fetch(mut sink, pack_key, mut packed, deadline)?
         let _ = verify_unit_pack(objects, pack_key, head.store, place, packed, raw)?
@@ -188,8 +253,12 @@ fn archive_check_unit_packs(mut sink: s3.Client, head: format.ArchiveHeadRep, ke
     Ok(())
 }
 
-fn archive_check_log_interval(mut sink: s3.Client, head: format.ArchiveHeadRep,
-    iv: format.ArchiveIntervalRep, deadline: u64) -> Result[(), types.Failure] waits {
+fn archive_check_log_interval(
+    mut sink: s3.Client,
+    head: format.ArchiveHeadRep,
+    iv: format.ArchiveIntervalRep,
+    deadline: u64,
+) -> Result[(), types.Failure] waits {
     let mut seq = iv.through.ordinal
     let mut limit = iv.through.sub
     // Unbounded: walks archived segments back to the interval's first base.
@@ -200,32 +269,47 @@ fn archive_check_log_interval(mut sink: s3.Client, head: format.ArchiveHeadRep,
         let mut from = 0u64
         let mut previous = 0u64
         while from < limit limit limit {
-            let path = format.archive_key(head.store, head.incarnation,
-                format.archive_log_journal_rel(seq, from))
+            let path = format.archive_key(
+                head.store,
+                head.incarnation,
+                format.archive_log_journal_rel(seq, from),
+            )
             let raw = archive_read_staged(mut sink, path, limit - from, deadline)?
             let _ = archive_verify_journal_chunk(path, head.store, seq, from, raw, 0, 0)?
             if from == 0 {
-                previous = manifest.disk_read_header(path, raw, 2, Some(seq), Some(
-                    head.store))?.prev_end
+                previous = manifest.disk_read_header(path, raw, 2, Some(seq), Some(head.store))?
+                    .prev_end
             }
-            archive_check_unit_packs(mut sink, head, path, raw, if from == 0 {
-                72u64
-            } else {
-                0u64
-            }, deadline)?
+            archive_check_unit_packs(
+                mut sink,
+                head,
+                path,
+                raw,
+                if from == 0 {
+                    72u64
+                } else {
+                    0u64
+                },
+                deadline,
+            )?
             from += list.len(raw)
         }
         if seq == iv.first_base.first_unit {
             return Ok(())
         }
         if limit == 0 {
-            let path = format.archive_key(head.store, head.incarnation,
-                format.archive_log_journal_rel(seq, 0))
-            let (take found, take header) = s3.fetch_range(mut sink, path, 0, 72,
-                manifest.disk_read_buffer(72)?, deadline)
+            let path = format.archive_key(
+                head.store,
+                head.incarnation,
+                format.archive_log_journal_rel(seq, 0),
+            )
+            let (
+                take found,
+                take header,
+            ) = s3.fetch_range(mut sink, path, 0, 72, manifest.disk_read_buffer(72)?, deadline)
             let _ = (take found) ?=> Remote
-            previous = manifest.disk_read_header(path, header, 2, Some(seq), Some(
-                head.store))?.prev_end
+            previous = manifest.disk_read_header(path, header, 2, Some(seq), Some(head.store))?
+                .prev_end
         }
         if previous < 72 {
             return Error(format.disk_fault("archive-head", 0, Order))
@@ -235,19 +319,31 @@ fn archive_check_log_interval(mut sink: s3.Client, head: format.ArchiveHeadRep,
     }
 }
 
-fn archive_check_promised_direct(mut sink: s3.Client, head: format.ArchiveHeadRep, deadline: u64) ->
-    Result[(), types.Failure] waits {
+fn archive_check_promised_direct(
+    mut sink: s3.Client,
+    head: format.ArchiveHeadRep,
+    deadline: u64,
+) -> Result[(), types.Failure] waits {
     let index = archive_restore_index(mut sink, head, StepUntil(deadline))?
     for iv in index.intervals {
         if head.source_kind == format.ARCHIVE_SOURCE_LOG {
             archive_check_log_interval(mut sink, head, iv, deadline)?
         } else {
-            let mut entry = pages.HistoryRef(seq: iv.through.ordinal, epoch: iv.through.sub,
-                len: iv.through.len, digest: iv.through.digest)
-            while entry.seq > iv.first_base.base_ordinal limit int.saturating_sub(entry.seq,
-                iv.first_base.base_ordinal) {
-                let key = format.archive_key(head.store, head.incarnation,
-                    history_read_key("e-", entry)?)
+            let mut entry = pages.HistoryRef(
+                seq: iv.through.ordinal,
+                epoch: iv.through.sub,
+                len: iv.through.len,
+                digest: iv.through.digest,
+            )
+            while entry.seq
+                > iv
+                    .first_base
+                    .base_ordinal limit int.saturating_sub(entry.seq, iv.first_base.base_ordinal) {
+                let key = format.archive_key(
+                    head.store,
+                    head.incarnation,
+                    history_read_key("e-", entry)?,
+                )
                 let mut raw = manifest.disk_read_buffer(entry.len)?
                 let _ = history_fetch(mut sink, key, mut raw, deadline)?
                 history_object_digest(key, entry, raw)?
@@ -255,8 +351,10 @@ fn archive_check_promised_direct(mut sink: s3.Client, head: format.ArchiveHeadRe
                 archive_check_unit_packs(mut sink, head, key, raw, 112, deadline)?
                 entry = history_length(parent, entry.seq - 1)
             }
-            if entry.seq != iv.first_base.base_ordinal || entry.digest != iv.first_base.digest ||
-                entry.epoch != iv.first_base.epoch || entry.len != iv.first_base.len {
+            if entry.seq != iv.first_base.base_ordinal
+                || entry.digest != iv.first_base.digest
+                || entry.epoch != iv.first_base.epoch
+                || entry.len != iv.first_base.len {
                 return Error(format.disk_fault("archive-head", 0, Order))
             }
         }

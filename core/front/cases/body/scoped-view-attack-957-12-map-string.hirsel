@@ -1,7 +1,9 @@
 fn run(mut xs: List[String], s: String) -> Result[Result[u64, Causes], Capacity] {
-    isolate(fn() -> u64 {
-        list.len(xs) + string.byte_len(s)
-    })
+    isolate(
+        fn() -> u64 {
+            list.len(xs) + string.byte_len(s)
+        },
+    )
 }
 
 pub fn main() -> Result[(), ()] {

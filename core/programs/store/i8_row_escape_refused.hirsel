@@ -10,8 +10,10 @@ fn lent_bytes(row: store.I8Code) -> Option[View[Bytes]] in row {
 }
 
 pub fn rejected(row: store.I8Code) -> bool {
-    let _ = visit_in_scope(fn() -> Option[View[Bytes]] in row {
-        lent_bytes(row)
-    })
+    let _ = visit_in_scope(
+        fn() -> Option[View[Bytes]] in row {
+            lent_bytes(row)
+        },
+    )
     false
 }

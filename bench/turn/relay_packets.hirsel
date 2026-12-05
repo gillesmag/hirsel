@@ -61,8 +61,10 @@ fn rounds(mut cl: turn.Client, mut rl: turn.Relay, rnd: Random, o: turn.Origin) 
         }
         let mut packet = copy_of(list.slice(out, 0, n))
         let mut reply = zeros(0)
-        let Reply(_, k) = result.unwrap(turn.from_client(mut rl, NOW, rnd, o, mut packet,
-            mut reply)) else {
+        let Reply(
+            _,
+            k,
+        ) = result.unwrap(turn.from_client(mut rl, NOW, rnd, o, mut packet, mut reply)) else {
             fail("the relay did not answer a request")
         }
         let mut answer = copy_of(list.slice(reply, 0, k))
@@ -79,8 +81,13 @@ fn established(mut rl: turn.Relay, rnd: Random, i: u64) -> Bytes {
     let mut password: Bytes = list.new()
     result.unwrap(turn.mint(master, UNIX + 3600, string.as_bytes(subject), mut name, mut password))
     let o = turn.Origin(ingress: Udp(SERVER), client: client_addr(i))
-    let mut cl = result.unwrap(turn.client(turn.client_defaults(), SERVER, take name, result.unwrap(
-        secret.seal(take password, "digest"))))
+    let mut cl = result
+        .unwrap(turn.client(
+        turn.client_defaults(),
+        SERVER,
+        take name,
+        result.unwrap(secret.seal(take password, "digest")),
+    ))
     rounds(mut cl, mut rl, rnd, o)
     let Allocated(_) = turn.client_state(cl) else {
         fail("no allocation")
@@ -90,8 +97,8 @@ fn established(mut rl: turn.Relay, rnd: Random, i: u64) -> Bytes {
     rounds(mut cl, mut rl, rnd, o)
     let mut slot = zeros(turn.HEADROOM + SIZE + 3)
     list.fill_slice(mut slot, turn.HEADROOM, SIZE, 0x5a)
-    let range = result.unwrap(turn.send_to(mut cl, PEER, mut slot, turn.HEADROOM, turn.HEADROOM +
-        SIZE))
+    let range = result
+        .unwrap(turn.send_to(mut cl, PEER, mut slot, turn.HEADROOM, turn.HEADROOM + SIZE))
     if range.lo != turn.HEADROOM - 4 || range.hi != turn.HEADROOM + SIZE {
         fail("the channel was not confirmed")
     }
@@ -110,8 +117,14 @@ pub fn main(out: Stdout, argv: Args, rnd: Random) -> Result[(), Exit] waits {
     c.challenge_per_s = 65535
     c.derive_per_source_s = 65535
     let mut allow: List[turn.Allow] = list.new()
-    list.push(mut allow, turn.Allow(prefix: turn.Prefix(ip: V4(198, 51, 100, 0), bits: 24),
-        ports_lo: 1, ports_hi: 65535))
+    list.push(
+        mut allow,
+        turn.Allow(
+            prefix: turn.Prefix(ip: V4(198, 51, 100, 0), bits: 24),
+            ports_lo: 1,
+            ports_hi: 65535,
+        ),
+    )
     c.policy.allow = take allow
     let mut pool: List[Addr] = list.with_capacity(allocations)
     for i in 0u64 .. allocations {
@@ -146,16 +159,22 @@ pub fn main(out: Stdout, argv: Args, rnd: Random) -> Result[(), Exit] waits {
     result.unwrap(stdout.write(out, "READY\n"))
     for _ in 0u64 .. packets {
         if op == 0 {
-            let ToPeer(r, to, range) = result.unwrap(turn.from_client(mut rl, NOW, rnd, o,
-                mut packet, mut reply)) else {
+            let ToPeer(
+                r,
+                to,
+                range,
+            ) = result.unwrap(turn.from_client(mut rl, NOW, rnd, o, mut packet, mut reply)) else {
                 fail("ChannelData was not relayed")
             }
             if r != relayed || to != PEER || range.lo != 4 || range.hi != 4 + SIZE {
                 fail("ChannelData relayed wrong")
             }
         } else {
-            let ToClient(back, range) = result.unwrap(turn.from_peer(mut rl, NOW, relayed, PEER,
-                mut slot, lo, lo + SIZE)) else {
+            let ToClient(
+                back,
+                range,
+            ) = result
+                .unwrap(turn.from_peer(mut rl, NOW, relayed, PEER, mut slot, lo, lo + SIZE)) else {
                 fail("the peer's datagram was not relayed")
             }
             if back != o || range.lo != lo - 4 || range.hi != lo + SIZE {
@@ -164,9 +183,18 @@ pub fn main(out: Stdout, argv: Args, rnd: Random) -> Result[(), Exit] waits {
         }
     }
     let d = turn.relay_discards(rl)
-    if d.malformed + d.no_allocation + d.no_permission + d.policy + d.unbound_channel +
-        d.reserved_channel + d.throttled + d.challenged + d.oversize + d.unknown_stream +
-        d.idle_stream != 0 {
+    if d.malformed
+        + d.no_allocation
+        + d.no_permission
+        + d.policy
+        + d.unbound_channel
+        + d.reserved_channel
+        + d.throttled
+        + d.challenged
+        + d.oversize
+        + d.unknown_stream
+        + d.idle_stream
+        != 0 {
         fail("the relay discarded a packet")
     }
     result.unwrap(stdout.write(out, done))

@@ -38,8 +38,12 @@ const LATER: u64 = 10000000000u64
 const N_PLACE: u64 = 1048576u64
 
 fn place(mut r: Reg) -> Result[(), runner.RegisterError] {
-    runner.transact_recovered(mut r, code.describe(observe_fixture.record), 65536u64,
-        runner.DEFAULT_STEPS)
+    runner.transact_recovered(
+        mut r,
+        code.describe(observe_fixture.record),
+        65536u64,
+        runner.DEFAULT_STEPS,
+    )
 }
 
 fn entry() -> Bytes {
@@ -63,8 +67,10 @@ fn delay(seed: u64, salt: u64) -> u64 {
     // Goose test/stdlib/stdlib_slice_pool_equivalence.goose:3,16, and
     // core/std/tests/omap.hirsel:137. Explicit wrapping; sample the high word.
     let state = int.wrapping_add(seed, salt)
-    let x = int.wrapping_add(int.wrapping_mul(state, 6364136223846793005u64),
-        1442695040888963407u64)
+    let x = int.wrapping_add(
+        int.wrapping_mul(state, 6364136223846793005u64),
+        1442695040888963407u64,
+    )
     2000000u64 + ((x >> 32) % 4000000u64)
 }
 
@@ -76,12 +82,31 @@ fn emit(out: Stdout, trace: Log[observe.Obs], take e: observe.Obs) -> () waits {
     log.append(trace, take e)
 }
 
-fn drive_input(take head: Sender[runner.HeadInput], take post: runner.PublisherPost, clock: Clock,
-    random: Random, tasks: Tasks, net: Net, out: Stdout, err: Stderr, seed: u64, mix: Mix) ->
-    Drive {
-    let d = Drive(head: take head, post: take post, clock: clock, tasks: tasks, net: net,
-        random: random, token: ingress_fixture.credential(random), out: out, err: err, seed: seed,
-        mix: mix)
+fn drive_input(
+    take head: Sender[runner.HeadInput],
+    take post: runner.PublisherPost,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    out: Stdout,
+    err: Stderr,
+    seed: u64,
+    mix: Mix,
+) -> Drive {
+    let d = Drive(
+        head: take head,
+        post: take post,
+        clock: clock,
+        tasks: tasks,
+        net: net,
+        random: random,
+        token: ingress_fixture.credential(random),
+        out: out,
+        err: err,
+        seed: seed,
+        mix: mix,
+    )
     take d
 }
 
@@ -98,25 +123,61 @@ fn connect(d: Drive, id: u64) -> Conn waits {
 }
 
 fn connect_in(d: Drive, id: u64, q: u64) -> Conn waits {
-    let (take wire, take session) = result.unwrap(ingress_fixture.pair(d.tasks, d.net,
-        ProvidedSockets, d.clock, d.random, d.head, d.post, code.describe(place), keys(),
-        Some(clone(d.token)), q, 2097152u64))
+    let (
+        take wire,
+        take session,
+    ) = result
+        .unwrap(ingress_fixture.pair(
+        d.tasks,
+        d.net,
+        ProvidedSockets,
+        d.clock,
+        d.random,
+        d.head,
+        d.post,
+        code.describe(place),
+        keys(),
+        Some(clone(d.token)),
+        q,
+        2097152u64,
+    ))
     Conn(id: id, clock: d.clock, out: d.out, wire: take wire, task: take session)
 }
 
-fn ask(c: Conn, trace: Log[observe.Obs], a: observe_fixture.Request, key: Bytes, after: u64) ->
-    () waits {
+fn ask(
+    c: Conn,
+    trace: Log[observe.Obs],
+    a: observe_fixture.Request,
+    key: Bytes,
+    after: u64,
+) -> () waits {
     let raw = observe_fixture.encoded(a)
     let at = host.mono_ns(c.clock)
     let ms: u32 = int.narrow((after + 999999u64) / 1000000u64)
     let duration: u64 = int.widen(ms)
     let deadline = at + duration * 1000000u64
-    emit(c.out, trace, Sent(observe.Send(conn: c.id, stream: observe.own(a.stream), p: a.p,
-        digest: observe_fixture.digest(key, raw), deadline: deadline, at: at)))
+    emit(
+        c.out,
+        trace,
+        Sent(observe.Send(
+            conn: c.id,
+            stream: observe.own(a.stream),
+            p: a.p,
+            digest: observe_fixture.digest(key, raw),
+            deadline: deadline,
+            at: at,
+        )),
+    )
     let mut offset = 0u64
     let stream_number: u32 = int.narrow(result.unwrap(std.codec.take_u64(a.stream, mut offset)))
-    wire_client.send_call(c.wire, store.StreamId(t: 0u64, n: int.widen(stream_number)), a.p,
-        wire_client.slot(keys(), key), ms, take raw)
+    wire_client.send_call(
+        c.wire,
+        store.StreamId(t: 0u64, n: int.widen(stream_number)),
+        a.p,
+        wire_client.slot(keys(), key),
+        ms,
+        take raw,
+    )
 }
 
 type Got {
@@ -163,12 +224,30 @@ fn record_reply(c: Conn, trace: Log[observe.Obs], take f: Got) -> Got waits {
         let mut at = 0u64
         if let Ok(Ok(r)) = std.codec.take_result(b, mut at, cr, std.codec.of_u32()) {
             let raw = observe_fixture.encoded(r.request)
-            emit(c.out, trace, Ran(observe.Run(stream: observe.own(r.request.stream),
-                p: r.request.p, digest: observe_fixture.digest(entry(), raw), version: r.version)))
+            emit(
+                c.out,
+                trace,
+                Ran(observe.Run(
+                    stream: observe.own(r.request.stream),
+                    p: r.request.p,
+                    digest: observe_fixture.digest(entry(), raw),
+                    version: r.version,
+                )),
+            )
         }
     }
-    emit(c.out, trace, Got(observe.Reply(conn: c.id, stream: observe.own(f.stream), p: f.p,
-        version: f.version, outcome: observe.from_runner(f.outcome), at: host.mono_ns(c.clock))))
+    emit(
+        c.out,
+        trace,
+        Got(observe.Reply(
+            conn: c.id,
+            stream: observe.own(f.stream),
+            p: f.p,
+            version: f.version,
+            outcome: observe.from_runner(f.outcome),
+            at: host.mono_ns(c.clock),
+        )),
+    )
     f
 }
 
@@ -249,22 +328,53 @@ fn drive(take d: Drive) -> () waits {
     publish(d.err, log.finish(take trace))
 }
 
-pub fn run(out: Stdout, err: Stderr, clock: Clock, random: Random, tasks: Tasks, net: Net,
-    seed: u64, mix: Mix, trace_sink: Telemetry) -> bool waits {
-    let mut db = result.unwrap(store.memory(clock, random,
-        store.writer_opening(Memory, 1074790400u64, store.default_settings())))
+pub fn run(
+    out: Stdout,
+    err: Stderr,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    seed: u64,
+    mix: Mix,
+    trace_sink: Telemetry,
+) -> bool waits {
+    let mut db = result
+        .unwrap(store.memory(
+        clock,
+        random,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+    ))
     let mut declaration = result.unwrap(store.declare(db, Migrate))
     let _ = result.unwrap(observe_fixture.schema(mut declaration))
     let _ = result.unwrap(store.seal(mut db, take declaration))
     let (head, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(64u64)
     let mail = result.unwrap(runner.mailbox(4u64, RowsOnly))
-    let input = drive_input(take head, runner.post(mail), clock, random, tasks, net, out, err, seed,
-        mix)
+    let input = drive_input(
+        take head,
+        runner.post(mail),
+        clock,
+        random,
+        tasks,
+        net,
+        out,
+        err,
+        seed,
+        mix,
+    )
     let body = task.spawn(tasks, bytes 33554432u64, take input, drive)
     host.sleep_until(clock, host.mono_ns(clock) + 20000000u64)
-    let opened = runner.place_head(take db, code.describe(place), N_PLACE,
-        code.describe(observe_fixture.schema), take inbox, take mail, tasks, 1048576u64,
-        runner.head_telemetry(trace_sink, random, 1000000))
+    let opened = runner.place_head(
+        take db,
+        code.describe(place),
+        N_PLACE,
+        code.describe(observe_fixture.schema),
+        take inbox,
+        take mail,
+        tasks,
+        1048576u64,
+        runner.head_telemetry(trace_sink, random, 1000000),
+    )
     let driven = task.join(take body)
     match opened {
         Ok(()) => (),
@@ -294,10 +404,20 @@ fn answer_head_time(take seed: HeadTime) -> () waits {
     while let Ok(take input) = channel.receive(seed.from) {
         match take input {
             ReadStreamTime(take to, _) => {
-                let _ = channel.try_send(to, runner.StreamTime(now_ms: host.wall_ms(seed.clock),
-                    retention_ms: store.STREAM_RETENTION_MS, stream_max: 4096u64,
-                    caller_max: 256u64, position: store.Position(
-                    store: store.StoreId(hi: 0u64, lo: 0u64), branch: 0u32, version: 0u64)))
+                let _ = channel.try_send(
+                    to,
+                    runner.StreamTime(
+                        now_ms: host.wall_ms(seed.clock),
+                        retention_ms: store.STREAM_RETENTION_MS,
+                        stream_max: 4096u64,
+                        caller_max: 256u64,
+                        position: store.Position(
+                            store: store.StoreId(hi: 0u64, lo: 0u64),
+                            branch: 0u32,
+                            version: 0u64,
+                        ),
+                    ),
+                )
             },
             take request => {
                 let _ = channel.send(seed.forward, take request)
@@ -308,16 +428,38 @@ fn answer_head_time(take seed: HeadTime) -> () waits {
 
 // The original early-then-late observer case retains its 1000 ns timing oracle
 // on the evaluator's virtual Clock. Wire ordering is checked separately.
-pub fn deadline_join(out: Stdout, err: Stderr, clock: Clock, random: Random, tasks: Tasks,
-    net: Net) -> bool waits {
+pub fn deadline_join(
+    out: Stdout,
+    err: Stderr,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+) -> bool waits {
     let (head, from): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(64u64)
-    let (forward, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(
-        64u64)
-    let mut holder = task.spawn(tasks, bytes 65536u64,
-        HeadTime(from: take from, forward: take forward, clock: clock), answer_head_time)
+    let (
+        forward,
+        inbox,
+    ): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(64u64)
+    let mut holder = task.spawn(
+        tasks,
+        bytes 65536u64,
+        HeadTime(from: take from, forward: take forward, clock: clock),
+        answer_head_time,
+    )
     let mail = result.unwrap(runner.mailbox(64u64, RowsOnly))
-    let d = drive_input(take head, runner.post(mail), clock, random, tasks, net, out, err, 0u64,
-        Correct)
+    let d = drive_input(
+        take head,
+        runner.post(mail),
+        clock,
+        random,
+        tasks,
+        net,
+        out,
+        err,
+        0u64,
+        Correct,
+    )
     let trace: Log[observe.Obs] = log.new()
     let cn = connect_in(d, 99u64, 1u64)
     let a = args(0u64, 0u64, 0u64, 0u64)
@@ -359,8 +501,11 @@ fn mismatch_result(take c: Conn, trace: Log[observe.Obs]) -> () waits {
                 Ok(Ok(())) => (),
                 _ => fail("observe join: session did not end cleanly")
             }
-            emit(out, trace,
-                Closed(observe.Close(conn: id, code: 1008u64, at: host.mono_ns(clock))))
+            emit(
+                out,
+                trace,
+                Closed(observe.Close(conn: id, code: 1008u64, at: host.mono_ns(clock))),
+            )
         },
     }
 }
@@ -403,27 +548,63 @@ fn drive_join(take input: JoinDrive) -> () waits {
     join_verdicts(d.err, log.finish(take trace))
 }
 
-pub fn run_join(out: Stdout, err: Stderr, clock: Clock, random: Random, tasks: Tasks, net: Net,
-    scenario: JoinCase, trace_sink: Telemetry) -> bool waits {
-    let mut db = result.unwrap(store.memory(clock, random,
-        store.writer_opening(Memory, 1074790400u64, store.default_settings())))
+pub fn run_join(
+    out: Stdout,
+    err: Stderr,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    scenario: JoinCase,
+    trace_sink: Telemetry,
+) -> bool waits {
+    let mut db = result
+        .unwrap(store.memory(
+        clock,
+        random,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+    ))
     let mut declaration = result.unwrap(store.declare(db, Migrate))
     let _ = result.unwrap(observe_fixture.schema(mut declaration))
     let _ = result.unwrap(store.seal(mut db, take declaration))
     let (head, from): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(64u64)
-    let (forward, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(
-        64u64)
-    let mut holder = task.spawn(tasks, bytes 65536u64,
-        HeadTime(from: take from, forward: take forward, clock: clock), answer_head_time)
+    let (
+        forward,
+        inbox,
+    ): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(64u64)
+    let mut holder = task.spawn(
+        tasks,
+        bytes 65536u64,
+        HeadTime(from: take from, forward: take forward, clock: clock),
+        answer_head_time,
+    )
     let mail = result.unwrap(runner.mailbox(4u64, RowsOnly))
-    let d = drive_input(take head, runner.post(mail), clock, random, tasks, net, out, err, 0u64,
-        Correct)
+    let d = drive_input(
+        take head,
+        runner.post(mail),
+        clock,
+        random,
+        tasks,
+        net,
+        out,
+        err,
+        0u64,
+        Correct,
+    )
     let input = JoinDrive(drive: take d, scenario: scenario)
     let body = task.spawn(tasks, bytes 33554432u64, take input, drive_join)
     host.sleep_until(clock, host.mono_ns(clock) + 20000000u64)
-    let opened = runner.place_head(take db, code.describe(place), N_PLACE,
-        code.describe(observe_fixture.schema), take inbox, take mail, tasks, 1048576u64,
-        runner.head_telemetry(trace_sink, random, 1000000))
+    let opened = runner.place_head(
+        take db,
+        code.describe(place),
+        N_PLACE,
+        code.describe(observe_fixture.schema),
+        take inbox,
+        take mail,
+        tasks,
+        1048576u64,
+        runner.head_telemetry(trace_sink, random, 1000000),
+    )
     let driven = task.join(take body)
     task.cancel(mut holder)
     let _ = task.join(take holder)

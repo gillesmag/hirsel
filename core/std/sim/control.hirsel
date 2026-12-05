@@ -71,8 +71,14 @@ pkg fn push_ip(mut text: String, ip: Ip) {
     }
 }
 
-pkg fn send_change(n: Net, link_path: String, kind: String, from: Ip, to: Ip, extra: List[u64]) ->
-    Result[(), NetError] waits {
+pkg fn send_change(
+    n: Net,
+    link_path: String,
+    kind: String,
+    from: Ip,
+    to: Ip,
+    extra: List[u64],
+) -> Result[(), NetError] waits {
     let mut text: String = clone(kind)
     push_ip(mut text, from)
     push_ip(mut text, to)
@@ -104,11 +110,25 @@ fn ring(take a: Alarm) waits {
     let _ = host.connect_unix(a.network, text, a.alarm_path, Never)
 }
 
-pkg fn arm_alarm(tasks: Tasks, mut timers: Map[u64, Task[()]], network: Net, clock: Clock, at: u64,
-    alarm_path: String) {
+pkg fn arm_alarm(
+    tasks: Tasks,
+    mut timers: Map[u64, Task[()]],
+    network: Net,
+    clock: Clock,
+    at: u64,
+    alarm_path: String,
+) {
     if !map.contains(timers, at) {
-        map.insert(mut timers, at, task.spawn(tasks, bytes 4096,
-            Alarm(network, clock, at, alarm_path: clone(alarm_path)), ring))
+        map.insert(
+            mut timers,
+            at,
+            task.spawn(
+                tasks,
+                bytes 4096,
+                Alarm(network, clock, at, alarm_path: clone(alarm_path)),
+                ring,
+            ),
+        )
     }
 }
 
@@ -119,9 +139,15 @@ pkg type LinkChange {
     words: List[u64]
 }
 
-pkg fn decode_control(mut timers: Map[u64, Task[()]], mut port: Served[NetOp], take call: Call[
-    NetOp], root: u64, path: u64, alarm_path: String, link_path: String) -> Option[(LinkChange,
-    Call[NetOp])] waits {
+pkg fn decode_control(
+    mut timers: Map[u64, Task[()]],
+    mut port: Served[NetOp],
+    take call: Call[NetOp],
+    root: u64,
+    path: u64,
+    alarm_path: String,
+    link_path: String,
+) -> Option[(LinkChange, Call[NetOp])] waits {
     let c = take call
     let (Some(text), Some(place)) = (read_text(c, 0, root), read_text(c, 1, path)) else {
         let _ = answer(mut port, take c, Failed(Denied))

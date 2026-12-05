@@ -1,23 +1,37 @@
-pub fn check_table_read[Event: inert + shareable + send](tx: TxState[Event],
-    store_key: types.StoreKey, key: Bytes, page: Bytes, id: u32) -> Result[(), types.Failure] {
+pub fn check_table_read[Event: inert + shareable + send](
+    tx: TxState[Event],
+    store_key: types.StoreKey,
+    key: Bytes,
+    page: Bytes,
+    id: u32,
+) -> Result[(), types.Failure] {
     if tx.store != store_key {
         return Error(Foreign)
     }
     catalog.readable(tx_roots(tx), key, page, id)
 }
 
-pub fn check_index_read[Event: inert + shareable + send](tx: TxState[Event],
-    store_key: types.StoreKey, key: Bytes, page: Bytes, id: u32, visible: bool) -> Result[(),
-    types.Failure] {
+pub fn check_index_read[Event: inert + shareable + send](
+    tx: TxState[Event],
+    store_key: types.StoreKey,
+    key: Bytes,
+    page: Bytes,
+    id: u32,
+    visible: bool,
+) -> Result[(), types.Failure] {
     if tx.store != store_key {
         return Error(Foreign)
     }
     catalog.index_readable(tx_roots(tx), key, page, id, visible)
 }
 
-pub fn open_range_bounds[Event: inert + shareable + send](tx: TxState[Event], id: u32, low: Bytes,
-    high: Bytes, reverse: bool) -> Result[(Option[pages.CollectionCursor], Option[TxTieredRows]),
-    types.Failure] {
+pub fn open_range_bounds[Event: inert + shareable + send](
+    tx: TxState[Event],
+    id: u32,
+    low: Bytes,
+    high: Bytes,
+    reverse: bool,
+) -> Result[(Option[pages.CollectionCursor], Option[TxTieredRows]), types.Failure] {
     let tree = transaction_collection_pages(tx)?
     let tiered = tx_tiered_rows(tx, id, low, high, true)?
     let cursor: Option[pages.CollectionCursor] = if let Some(_) = tiered {
@@ -35,53 +49,87 @@ pub scoped type IndexRange {
     tiered: Option[IndexTiered],
 }
 
-pub fn open_lookup[Event: inert + shareable + send](tx: TxState[Event], id: u32, low: Bytes,
-    high: Bytes) -> Result[IndexRange, types.Failure] in tx {
+pub fn open_lookup[Event: inert + shareable + send](
+    tx: TxState[Event],
+    id: u32,
+    low: Bytes,
+    high: Bytes,
+) -> Result[IndexRange, types.Failure] in tx {
     let tree = transaction_collection_pages(tx)?
     let (take cursor, cold) = read.open_index_cursor(tree, id, low, high)?
     let tiered = tx_index_tiered(tx)?
     Ok(IndexRange(tree: take tree, cursor: take cursor, cold: cold, tiered: take tiered))
 }
 
-pub fn next_index_page[K, V, R: shareable + send](mut walk: page_layout.Cursor, leading: Bytes,
-    decoder: read.RowDecoder[K, R], data: pages.PageTree, tiered: Option[IndexTieredView],
-    low: Bytes, high: Bytes, decode: fn(R, u32, Bytes) -> Result[V, types.Failure],
-    record_span: scoped[view] fn(take Bytes, take Bytes), record_point: scoped[view] fn(
-    take Bytes)) -> Option[Result[(Bytes, Result[Option[(K, V)], types.Failure]), types.Failure]] {
-    let stepped = page_layout.cursor_read(mut walk, scoped fn(suffix: Bytes, raw: Bytes) -> Result[(
-        Bytes, Result[Option[(K, V)], types.Failure]), types.Failure] {
-        let key = pages.collection_row_key(leading, suffix)
-        let mut boundary: Bytes = clone(low)
-        read.note_index_step(record_span, mut boundary, high, Some(view key))?
-        let seen: scoped[view] fn(Bytes) -> Result[(), types.Failure] = scoped fn(
-            observed: Bytes) -> Result[(), types.Failure] {
-            record_point(types.copied(observed)?)
-            Ok(())
-        }
-        let row = match tiered {
-            Some(attempt) => tx_tiered_index_row(attempt, decoder, data, key, raw, decode, seen),
-            None => read.advance_rows(decoder, data, key, raw, None, decode, seen),
-        }
-        let value: Result[Option[(K, V)], types.Failure] = match take row {
-            Ok(Some((take found, _))) => Ok(Some(take found)),
-            Ok(None) => Ok(None),
-            Error(take problem) => Error(take problem),
-        }
-        Ok((take boundary, take value))
-    })
+pub fn next_index_page[K, V, R: shareable + send](
+    mut walk: page_layout.Cursor,
+    leading: Bytes,
+    decoder: read.RowDecoder[K, R],
+    data: pages.PageTree,
+    tiered: Option[IndexTieredView],
+    low: Bytes,
+    high: Bytes,
+    decode: fn(R, u32, Bytes) -> Result[V, types.Failure],
+    record_span: scoped[view] fn(take Bytes, take Bytes),
+    record_point: scoped[view] fn(take Bytes),
+) -> Option[Result[(Bytes, Result[Option[(K, V)], types.Failure]), types.Failure]] {
+    let stepped = page_layout.cursor_read(
+        mut walk,
+        scoped fn(
+            suffix: Bytes,
+            raw: Bytes,
+        ) -> Result[(Bytes, Result[Option[(K, V)], types.Failure]), types.Failure] {
+            let key = pages.collection_row_key(leading, suffix)
+            let mut boundary: Bytes = clone(low)
+            read.note_index_step(record_span, mut boundary, high, Some(view key))?
+            let seen: scoped[view] fn(
+                Bytes,
+            ) -> Result[
+                (),
+                types.Failure,
+            ] = scoped fn(observed: Bytes) -> Result[(), types.Failure] {
+                record_point(types.copied(observed)?)
+                Ok(())
+            }
+            let row = match tiered {
+                Some(
+                    attempt,
+                ) => tx_tiered_index_row(attempt, decoder, data, key, raw, decode, seen),
+                None => read.advance_rows(decoder, data, key, raw, None, decode, seen),
+            }
+            let value: Result[Option[(K, V)], types.Failure] = match take row {
+                Ok(Some((take found, _))) => Ok(Some(take found)),
+                Ok(None) => Ok(None),
+                Error(take problem) => Error(take problem),
+            }
+            Ok((take boundary, take value))
+        },
+    )
     // A missed Cold primary demands the rest of the leaf's and its window's
     // primaries with it (§13.3 "Batched index primaries").
     if let Some(Ok((_, Error(Missed)))) = view stepped {
         if let Some(attempt) = tiered {
-            gather_index_page(mut walk, leading, decoder.table, decoder.unique, decoder.skip, data,
-                attempt)
+            gather_index_page(
+                mut walk,
+                leading,
+                decoder.table,
+                decoder.unique,
+                decoder.skip,
+                data,
+                attempt,
+            )
         }
     }
     stepped
 }
 
-pub fn publish_row[V](id: u32, codec: std.codec.Codec[V], current: u16, older: List[Option[
-    std.codec.Reader[V]]], value: Option[Arc[Bytes]]) -> Result[Option[Bytes], types.Failure] {
+pub fn publish_row[V](
+    id: u32,
+    codec: std.codec.Codec[V],
+    current: u16,
+    older: List[Option[std.codec.Reader[V]]],
+    value: Option[Arc[Bytes]],
+) -> Result[Option[Bytes], types.Failure] {
     let raw = match value {
         Some(v) => v,
         None => return Ok(None)

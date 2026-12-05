@@ -59,10 +59,19 @@ fn fire_wall_alarm[M: send](take job: WallAlarm[M]) waits {
 /// Waits for room in the channel and ends cleanly if the receiver is closed.
 /// Dropping the task before then cancels the alarm without sending.
 /// Alloc: a task with a 4096-byte child limit and a copy of the sender handle.
-pub fn wall_alarm[M: send](tasks: Tasks, c: Clock, at_ms: u64, to: Sender[M], take m: M) -> Task[
-    ()] {
-    task.spawn(tasks, bytes 4096, WallAlarm(c, at_ms, to: channel.sender(to), m: take m),
-        fire_wall_alarm)
+pub fn wall_alarm[M: send](
+    tasks: Tasks,
+    c: Clock,
+    at_ms: u64,
+    to: Sender[M],
+    take m: M,
+) -> Task[()] {
+    task.spawn(
+        tasks,
+        bytes 4096,
+        WallAlarm(c, at_ms, to: channel.sender(to), m: take m),
+        fire_wall_alarm,
+    )
 }
 
 /// Sends m once at or after the absolute monotonic deadline at. Waits for room

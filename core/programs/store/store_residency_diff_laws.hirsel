@@ -17,21 +17,31 @@ fn residency_diff_schema(mut db: Db, mode: Mode) -> Result[ResidencyDiffFixture,
 
 // Rows {1: 10, 2: 20, 3: 30} and events [10, 11, 12], both made Tiered, and
 // the store reopened so both are Cold.
-fn residency_diff_open(directory: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(Db,
-    ResidencyDiffFixture), Error] waits {
+fn residency_diff_open(
+    directory: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(Db, ResidencyDiffFixture), Error] waits {
     let options = l70_open_options(300000000)?
     let mut db = open_funded(tasks, directory, c, r, l70_source_plan(options, 2048))?
     let fixture = residency_diff_schema(mut db, Migrate)?
-    let Committed(_) = run(mut db, Some(1048576u64), copy_env(fixture), fn(mut tx: Tx,
-        f: ResidencyDiffFixture) -> Result[(), Error] {
-        for k in 1u64 .. 4u64 {
-            put(mut tx, f.rows, k, int.narrow(k * 10u64))?
-        }
-        for value in 10u32 .. 13u32 {
-            let _ = append(mut tx, f.events, value)?
-        }
-        Ok(())
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        Some(1048576u64),
+        copy_env(fixture),
+        fn(mut tx: Tx, f: ResidencyDiffFixture) -> Result[(), Error] {
+            for k in 1u64 .. 4u64 {
+                put(mut tx, f.rows, k, int.narrow(k * 10u64))?
+            }
+            for value in 10u32 .. 13u32 {
+                let _ = append(mut tx, f.events, value)?
+            }
+            Ok(())
+        },
+    )? else {
         fail("L109: the fixture rows commit")
     }
     set_residency(mut db, fixture.rows.id, Tiered)?
@@ -48,8 +58,12 @@ fn residency_key(t: Table[u64, u32], k: u64) -> Result[Bytes, Error] {
 
 // `seen` must be exactly `expected`, in key order; None is a deletion.
 // Rows of other collections (the Log's append) are skipped.
-fn residency_rows_are(all: List[Change], t: Table[u64, u32], expected: List[(u64, Option[u32])],
-    why: String) -> Result[(), Error] {
+fn residency_rows_are(
+    all: List[Change],
+    t: Table[u64, u32],
+    expected: List[(u64, Option[u32])],
+    why: String,
+) -> Result[(), Error] {
     let prefix = failure_result_from_rep(catalog.prefix(t.id))?
     let mut seen: List[Change] = list.new()
     for change in all {
@@ -77,15 +91,23 @@ fn residency_rows_are(all: List[Change], t: Table[u64, u32], expected: List[(u64
 
 // The table's changes from `a` to `b` in pages under `limits`, each resumed
 // where the last one stopped.
-fn residency_pages(r: Reader, a: Snapshot, b: Snapshot, t: Table[u64, u32], limits: Limits) ->
-    Result[List[Change], Error] waits {
+fn residency_pages(
+    r: Reader,
+    a: Snapshot,
+    b: Snapshot,
+    t: Table[u64, u32],
+    limits: Limits,
+) -> Result[List[Change], Error] waits {
     let mut low = failure_result_from_rep(catalog.prefix(t.id))?
     let hi = failure_result_from_rep(catalog.prefix(t.id + 1u32))?
     let mut all: List[Change] = list.new()
     // Unbounded: ends at a break when the law has walked every row or step.
     loop forever {
-        let ChangePage(changes: take rows, next: take resume, ..) = changes_page(r, Some(clone(a)),
-            b, low, hi, limits)?
+        let ChangePage(
+            changes: take rows,
+            next: take resume,
+            ..,
+        ) = changes_page(r, Some(clone(a)), b, low, hi, limits)?
         for take change in take rows {
             list.push(mut all, take change)
         }
@@ -98,8 +120,12 @@ fn residency_pages(r: Reader, a: Snapshot, b: Snapshot, t: Table[u64, u32], limi
 
 // A retained Tiered Snapshot `a` ({1: 10, 2: 20, 3: 30}) against a Memory one
 // `b` ({1: 10, 2: 21}), both orders, whole and in one-row pages.
-fn residency_snapshot_diffs(r: Reader, a: Snapshot, b: Snapshot, t: Table[u64, u32]) -> Result[(),
-    Error] waits {
+fn residency_snapshot_diffs(
+    r: Reader,
+    a: Snapshot,
+    b: Snapshot,
+    t: Table[u64, u32],
+) -> Result[(), Error] waits {
     let mut forward: List[(u64, Option[u32])] = list.new()
     list.push(mut forward, (2u64, Some(21u32)))
     list.push(mut forward, (3u64, None))
@@ -111,44 +137,81 @@ fn residency_snapshot_diffs(r: Reader, a: Snapshot, b: Snapshot, t: Table[u64, u
     let Changes(rows: take ba, ..) = changes(r, b, a)?
     residency_rows_are(ba, t, backward, "L109: changes from a Memory Snapshot to a Tiered one")?
     let single = Limits(rows: 1, byte_limit: VALUE_LIMIT + 1048576)
-    residency_rows_are(residency_pages(r, a, b, t, single)?, t, forward,
-        "L109: changes_page pages from a Tiered Snapshot to a Memory one")?
-    residency_rows_are(residency_pages(r, b, a, t, single)?, t, backward,
-        "L109: changes_page pages from a Memory Snapshot to a Tiered one")
+    residency_rows_are(
+        residency_pages(r, a, b, t, single)?,
+        t,
+        forward,
+        "L109: changes_page pages from a Tiered Snapshot to a Memory one",
+    )?
+    residency_rows_are(
+        residency_pages(r, b, a, t, single)?,
+        t,
+        backward,
+        "L109: changes_page pages from a Memory Snapshot to a Tiered one",
+    )
 }
 
 // The child's deferred-diff entry, with a present Memory side that has no
 // inventory before a present Tiered side that has one.
-fn residency_catch_up(db: Db, directory: Dir, demoted: Snapshot, tiered: Snapshot, t: Table[u64,
-    u32]) -> Result[(), Error] waits {
+fn residency_catch_up(
+    db: Db,
+    directory: Dir,
+    demoted: Snapshot,
+    tiered: Snapshot,
+    t: Table[u64, u32],
+) -> Result[(), Error] waits {
     // A Memory side needs no inventory (§13.10a), so the child's view of it
     // carries none.
-    let mut bare = Snapshot(domain: 0, clock: None, lease: None, store: demoted.store,
-        open: demoted.open, branch: demoted.branch, head: demoted.head, roots: pages.share_roots(
-        demoted.roots), watermark: demoted.watermark, bases: pages.no_tail_bases())
+    let mut bare = Snapshot(
+        domain: 0,
+        clock: None,
+        lease: None,
+        store: demoted.store,
+        open: demoted.open,
+        branch: demoted.branch,
+        head: demoted.head,
+        roots: pages.share_roots(demoted.roots),
+        watermark: demoted.watermark,
+        bases: pages.no_tail_bases(),
+    )
     bare.roots.collections.paging = None
     if !snapshot_paged(tiered) {
         fail("L109: the Tiered side has an inventory")
     }
     let mut deferred: List[pager.TieredRowDiff] = list.new()
-    list.push(mut deferred, pager.TieredRowDiff(id: t.id, start: None, stop: None, before: true,
-        after: true))
+    list.push(
+        mut deferred,
+        pager.TieredRowDiff(id: t.id, start: None, stop: None, before: true, after: true),
+    )
     let mut visited = 0u64
-    let finished = catch_up_tiered_diffs(directory, db.store, pager.pin_partition(db.pager), bare,
-        tiered, deferred, mut visited)
+    let finished = catch_up_tiered_diffs(
+        directory,
+        db.store,
+        pager.pin_partition(db.pager),
+        bare,
+        tiered,
+        deferred,
+        mut visited,
+    )
     let Ok(take found) = take finished else {
         fail("L109: a present Memory side finishes the deferred diff without Drift")
     }
-    if list.len(found) != 2 || found[0u64].tree_key != residency_key(t, 2)? ||
-        found[1u64].tree_key != residency_key(t, 3)? || found[1u64].before != None {
+    if list.len(found) != 2
+        || found[0u64].tree_key != residency_key(t, 2)?
+        || found[1u64].tree_key != residency_key(t, 3)?
+        || found[1u64].before != None {
         fail("L109: the deferred diff is the literal difference")
     }
-    let (Some(before_two), Some(after_two), Some(after_three)) = (view found[0u64].before,
-        view found[0u64].after, view found[1u64].after) else {
+    let (
+        Some(before_two),
+        Some(after_two),
+        Some(after_three),
+    ) = (view found[0u64].before, view found[0u64].after, view found[1u64].after) else {
         fail("L109: the deferred diff is the literal difference")
     }
-    if row_value(t.readers, t.id, before_two)? != 21u32 || row_value(t.readers, t.id, after_two)? !=
-        20u32 || row_value(t.readers, t.id, after_three)? != 30u32 {
+    if row_value(t.readers, t.id, before_two)? != 21u32
+        || row_value(t.readers, t.id, after_two)? != 20u32
+        || row_value(t.readers, t.id, after_three)? != 30u32 {
         fail("L109: the deferred diff is the literal difference")
     }
     Ok(())
@@ -157,15 +220,21 @@ fn residency_catch_up(db: Db, directory: Dir, demoted: Snapshot, tiered: Snapsho
 fn residency_event(change: Change, events: Log[u32], seq: u64, value: u32) -> Result[bool, Error] {
     let mut expected: Bytes = list.new()
     list.put_word_le(mut expected, value)
-    Ok(change.tree_key == failure_result_from_rep(pager.log_key(events.binding.id, seq))? &&
-        published_log(events, change)? == Some(take expected))
+    Ok(
+        change.tree_key == failure_result_from_rep(pager.log_key(events.binding.id, seq))?
+            && published_log(events, change)? == Some(take expected),
+    )
 }
 
 /// bug: the child guard returns Drift for a present Memory side, a differing Cold Log root is descended by collection_child and fails in hot_child, an inventory read from the wrong side, or lost supersede semantics.
 /// oracle: the literal map differences {1: 10, 2: 20, 3: 30} against {1: 10, 2: 21} in both orders, and the Log windows [2, 4) holding 12 then 13 on main and 12 then 99 on the branch.
 @test
-fn test_l109_differences_across_residency(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l109_differences_across_residency(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let directory = disk_test_directory(d)
     let (opened, fixture) = residency_diff_open(directory, c, r, tasks)?
     let mut db = take opened
@@ -174,20 +243,33 @@ fn test_l109_differences_across_residency(d: Dir, c: Clock, r: Random, tasks: Ta
     let (side, _) = fork(mut db, "side", tiered)?
     set_residency(mut db, fixture.rows.id, Memory)?
     set_residency(mut db, fixture.events.binding.id, Memory)?
-    let Committed(_) = run(mut db, Some(1048576u64), copy_env(fixture), fn(mut tx: Tx,
-        f: ResidencyDiffFixture) -> Result[(), Error] {
-        put(mut tx, f.rows, 2u64, 21u32)?
-        let _ = delete(mut tx, f.rows, 3u64)?
-        let _ = append(mut tx, f.events, 13u32)?
-        Ok(())
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        Some(1048576u64),
+        copy_env(fixture),
+        fn(mut tx: Tx, f: ResidencyDiffFixture) -> Result[(), Error] {
+            put(mut tx, f.rows, 2u64, 21u32)?
+            let _ = delete(mut tx, f.rows, 3u64)?
+            let _ = append(mut tx, f.events, 13u32)?
+            Ok(())
+        },
+    )? else {
         fail("L109: main's writes commit")
     }
-    let Committed(_) = run_on(mut db, side, Some(1048576u64), copy_env(fixture), fn(mut tx: Tx,
-        f: ResidencyDiffFixture) -> Result[(), Error] {
-        let _ = append(mut tx, f.events, 99u32)?
-        Ok(())
-    })? else {
+    let Committed(
+        _,
+    ) = run_on(
+        mut db,
+        side,
+        Some(1048576u64),
+        copy_env(fixture),
+        fn(mut tx: Tx, f: ResidencyDiffFixture) -> Result[(), Error] {
+            let _ = append(mut tx, f.events, 99u32)?
+            Ok(())
+        },
+    )? else {
         fail("L109: the branch's append commits")
     }
     // The cut seals the branch's Log, so its root is Cold.
@@ -201,8 +283,10 @@ fn test_l109_differences_across_residency(d: Dir, c: Clock, r: Random, tasks: Ta
     // 99 on the branch, whose Log root is Tiered.
     let to_branch = window_changes(read_handle, demoted, forked, fixture.events, 2)?
     let to_main = window_changes(read_handle, forked, demoted, fixture.events, 2)?
-    if list.len(to_branch) != 1 || !residency_event(to_branch[0u64], fixture.events, 3, 99u32)? ||
-        list.len(to_main) != 1 || !residency_event(to_main[0u64], fixture.events, 3, 13u32)? {
+    if list.len(to_branch) != 1
+        || !residency_event(to_branch[0u64], fixture.events, 3, 99u32)?
+        || list.len(to_main) != 1
+        || !residency_event(to_main[0u64], fixture.events, 3, 13u32)? {
         fail("L109: a cross-branch window over a Cold Log root is the literal difference")
     }
     close(take db)

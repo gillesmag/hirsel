@@ -53,8 +53,12 @@ pub type Error: codec + key + send = InvalidTerms | Conflict | NotPrepared | Inv
 pub type Change: codec + key + send = Apply(Account, Row, Receipt) | Replay(Receipt)
 
 pub fn valid(terms: Terms) -> bool {
-    list.len(terms.id.coordinator) > 0 && terms.id.order_id > 0 && list.len(terms.participant) >
-        0 && list.len(terms.resource_key) > 0 && list.len(terms.unit) > 0 && terms.amount > 0
+    list.len(terms.id.coordinator) > 0
+        && terms.id.order_id > 0
+        && list.len(terms.participant) > 0
+        && list.len(terms.resource_key) > 0
+        && list.len(terms.unit) > 0
+        && terms.amount > 0
 }
 
 pub fn headroom(account: Account) -> Result[u64, Error] {
@@ -118,8 +122,13 @@ fn settle(mut account: Account, terms: Terms, commit: bool) -> Result[(), Error]
     Ok(())
 }
 
-pub fn transition(account: Account, previous: Option[Row], terms: Terms, phase: Phase,
-    now_ms: u64) -> Result[Change, Error] {
+pub fn transition(
+    account: Account,
+    previous: Option[Row],
+    terms: Terms,
+    phase: Phase,
+    now_ms: u64,
+) -> Result[Change, Error] {
     if !valid(terms) {
         return Error(InvalidTerms)
     }
@@ -142,8 +151,12 @@ pub fn transition(account: Account, previous: Option[Row], terms: Terms, phase: 
             }
             clone(prior)
         },
-        None => Row(terms: clone(terms), state: Rejected, reserve_receipt: None,
-            terminal_receipt: None),
+        None => Row(
+            terms: clone(terms),
+            state: Rejected,
+            reserve_receipt: None,
+            terminal_receipt: None,
+        ),
     }
     let outcome: Outcome = match phase {
         Reserve => {

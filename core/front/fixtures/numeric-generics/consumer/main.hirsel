@@ -5,10 +5,16 @@ fn doubled[I: integer](x: I) -> I {
 pub fn accepts() -> bool {
     let a: f32 = numbers.numbers.unit()
     let b: f64 = numbers.numbers.unit()
-    float.eq(numbers.numbers.root(a), 1.0) && float.eq(numbers.numbers.root(b), 1.0) && doubled(
-        1i8) == 2i8 && doubled(1i16) == 2i16 && doubled(1i32) == 2i32 && doubled(1i64) == 2i64 &&
-        doubled(1u8) == 2u8 && doubled(1u16) == 2u16 && doubled(1u32) == 2u32 && doubled(1u64) ==
-        2u64
+    float.eq(numbers.numbers.root(a), 1.0)
+        && float.eq(numbers.numbers.root(b), 1.0)
+        && doubled(1i8) == 2i8
+        && doubled(1i16) == 2i16
+        && doubled(1i32) == 2i32
+        && doubled(1i64) == 2i64
+        && doubled(1u8) == 2u8
+        && doubled(1u16) == 2u16
+        && doubled(1u32) == 2u32
+        && doubled(1u64) == 2u64
 }
 
 pub fn stamp(c: Clock) -> u8 {

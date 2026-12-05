@@ -2,8 +2,13 @@
 // These laws parse request heads only. Go's body, URL and transfer-framing
 // checks belonged to the deleted HTTP adapter, not httparse's head parser.
 fn same_head(a: http1.Head, b: http1.Head) -> bool {
-    if a.method != b.method || a.target != b.target || a.version != b.version || a.status !=
-        b.status || a.reason != b.reason || a.count != b.count || a.end != b.end {
+    if a.method != b.method
+        || a.target != b.target
+        || a.version != b.version
+        || a.status != b.status
+        || a.reason != b.reason
+        || a.count != b.count
+        || a.end != b.end {
         return false
     }
     for i in 0u64 .. 64u64 {
@@ -67,8 +72,16 @@ fn resume_parity(raw: Bytes, complete_at: Option[u64]) -> bool {
     got == expected && same_head(h, whole) && cur.examined <= head_len
 }
 
-fn request_case(raw: Bytes, expected: http1.Progress, end: u64, method: Option[Bytes],
-    target: Option[Bytes], version: Option[u8], names: List[Bytes], values: List[Bytes]) -> bool {
+fn request_case(
+    raw: Bytes,
+    expected: http1.Progress,
+    end: u64,
+    method: Option[Bytes],
+    target: Option[Bytes],
+    version: Option[u8],
+    names: List[Bytes],
+    values: List[Bytes],
+) -> bool {
     let complete_at = if expected == Complete {
         Some(end)
     } else {
@@ -107,8 +120,8 @@ fn request_case(raw: Bytes, expected: http1.Progress, end: u64, method: Option[B
     }
     for i in 0u64 .. h.count {
         let f = h.fields[i]
-        if list.slice(raw, f.name.start, f.name.end) != names[i] || list.slice(raw, f.value.start,
-            f.value.end) != values[i] {
+        if list.slice(raw, f.name.start, f.name.end) != names[i]
+            || list.slice(raw, f.value.start, f.value.end) != values[i] {
             return false
         }
     }
@@ -119,24 +132,48 @@ fn request_case(raw: Bytes, expected: http1.Progress, end: u64, method: Option[B
 // Mutant: skip_head_token_check
 // expect: run httparse_00() = true
 fn httparse_00() -> bool {
-    request_case(b"GET / HTTP/1.1\r\n\r\n", Complete, 18, Some(b"GET"), Some(b"/"), Some(1),
-        list.new(), list.new())
+    request_case(
+        b"GET / HTTP/1.1\r\n\r\n",
+        Complete,
+        18,
+        Some(b"GET"),
+        Some(b"/"),
+        Some(1),
+        list.new(),
+        list.new(),
+    )
 }
 
 // src/lib.rs:1363 test_request_simple_with_query_params
 // Mutant: skip_head_token_check
 // expect: run httparse_01() = true
 fn httparse_01() -> bool {
-    request_case(b"GET /thing?data=a HTTP/1.1\r\n\r\n", Complete, 30, Some(b"GET"),
-        Some(b"/thing?data=a"), Some(1), list.new(), list.new())
+    request_case(
+        b"GET /thing?data=a HTTP/1.1\r\n\r\n",
+        Complete,
+        30,
+        Some(b"GET"),
+        Some(b"/thing?data=a"),
+        Some(1),
+        list.new(),
+        list.new(),
+    )
 }
 
 // src/lib.rs:1374 test_request_simple_with_whatwg_query_params
 // Mutant: skip_head_token_check
 // expect: run httparse_02() = true
 fn httparse_02() -> bool {
-    request_case(b"GET /thing?data=a^ HTTP/1.1\r\n\r\n", Complete, 31, Some(b"GET"),
-        Some(b"/thing?data=a^"), Some(1), list.new(), list.new())
+    request_case(
+        b"GET /thing?data=a^ HTTP/1.1\r\n\r\n",
+        Complete,
+        31,
+        Some(b"GET"),
+        Some(b"/thing?data=a^"),
+        Some(1),
+        list.new(),
+        list.new(),
+    )
 }
 
 // src/lib.rs:1385 test_request_headers
@@ -149,8 +186,16 @@ fn httparse_03() -> bool {
     let mut values: List[Bytes] = list.new()
     list.push(mut values, b"foo.com")
     list.push(mut values, b"")
-    request_case(b"GET / HTTP/1.1\r\nHost: foo.com\r\nCookie: \r\n\r\n", Complete, 43, Some(b"GET"),
-        Some(b"/"), Some(1), names, values)
+    request_case(
+        b"GET / HTTP/1.1\r\nHost: foo.com\r\nCookie: \r\n\r\n",
+        Complete,
+        43,
+        Some(b"GET"),
+        Some(b"/"),
+        Some(1),
+        names,
+        values,
+    )
 }
 
 // src/lib.rs:1400 test_request_headers_optional_whitespace
@@ -163,8 +208,16 @@ fn httparse_04() -> bool {
     let mut values: List[Bytes] = list.new()
     list.push(mut values, b"foo.com")
     list.push(mut values, b"")
-    request_case(b"GET / HTTP/1.1\r\nHost: \tfoo.com\t \r\nCookie: \t \r\n\r\n", Complete, 48,
-        Some(b"GET"), Some(b"/"), Some(1), names, values)
+    request_case(
+        b"GET / HTTP/1.1\r\nHost: \tfoo.com\t \r\nCookie: \t \r\n\r\n",
+        Complete,
+        48,
+        Some(b"GET"),
+        Some(b"/"),
+        Some(1),
+        names,
+        values,
+    )
 }
 
 // src/lib.rs:1415 test_request_header_value_htab_short
@@ -175,8 +228,16 @@ fn httparse_05() -> bool {
     list.push(mut names, b"User-Agent")
     let mut values: List[Bytes] = list.new()
     list.push(mut values, b"some\tagent")
-    request_case(b"GET / HTTP/1.1\r\nUser-Agent: some\tagent\r\n\r\n", Complete, 42, Some(b"GET"),
-        Some(b"/"), Some(1), names, values)
+    request_case(
+        b"GET / HTTP/1.1\r\nUser-Agent: some\tagent\r\n\r\n",
+        Complete,
+        42,
+        Some(b"GET"),
+        Some(b"/"),
+        Some(1),
+        names,
+        values,
+    )
 }
 
 // src/lib.rs:1429 test_request_header_value_htab_med
@@ -187,8 +248,16 @@ fn httparse_06() -> bool {
     list.push(mut names, b"User-Agent")
     let mut values: List[Bytes] = list.new()
     list.push(mut values, b"1234567890some\tagent")
-    request_case(b"GET / HTTP/1.1\r\nUser-Agent: 1234567890some\tagent\r\n\r\n", Complete, 52,
-        Some(b"GET"), Some(b"/"), Some(1), names, values)
+    request_case(
+        b"GET / HTTP/1.1\r\nUser-Agent: 1234567890some\tagent\r\n\r\n",
+        Complete,
+        52,
+        Some(b"GET"),
+        Some(b"/"),
+        Some(1),
+        names,
+        values,
+    )
 }
 
 // src/lib.rs:1443 test_request_header_value_htab_long
@@ -199,8 +268,16 @@ fn httparse_07() -> bool {
     list.push(mut names, b"User-Agent")
     let mut values: List[Bytes] = list.new()
     list.push(mut values, b"1234567890some\t1234567890agent1234567890")
-    request_case(b"GET / HTTP/1.1\r\nUser-Agent: 1234567890some\t1234567890agent1234567890\r\n\r\n",
-        Complete, 72, Some(b"GET"), Some(b"/"), Some(1), names, values)
+    request_case(
+        b"GET / HTTP/1.1\r\nUser-Agent: 1234567890some\t1234567890agent1234567890\r\n\r\n",
+        Complete,
+        72,
+        Some(b"GET"),
+        Some(b"/"),
+        Some(1),
+        names,
+        values,
+    )
 }
 
 // src/lib.rs:1457 test_request_header_no_space_after_colon
@@ -213,7 +290,14 @@ fn httparse_08() -> bool {
     list.push(mut values, b"omg-no-space1234567890some1234567890agent1234567890")
     request_case(
         b"GET / HTTP/1.1\r\nUser-Agent:omg-no-space1234567890some1234567890agent1234567890\r\n\r\n",
-        Complete, 82, Some(b"GET"), Some(b"/"), Some(1), names, values)
+        Complete,
+        82,
+        Some(b"GET"),
+        Some(b"/"),
+        Some(1),
+        names,
+        values,
+    )
 }
 
 // src/lib.rs:1471 test_request_headers_max
@@ -230,8 +314,16 @@ fn httparse_09() -> bool {
     list.push(mut values, b"B")
     list.push(mut values, b"C")
     list.push(mut values, b"D")
-    request_case(b"GET / HTTP/1.1\r\nA: A\r\nB: B\r\nC: C\r\nD: D\r\n\r\n", Complete, 42, None,
-        None, None, names, values)
+    request_case(
+        b"GET / HTTP/1.1\r\nA: A\r\nB: B\r\nC: C\r\nD: D\r\n\r\n",
+        Complete,
+        42,
+        None,
+        None,
+        None,
+        names,
+        values,
+    )
 }
 
 // src/lib.rs:1479 test_request_multibyte
@@ -244,8 +336,16 @@ fn httparse_10() -> bool {
     let mut values: List[Bytes] = list.new()
     list.push(mut values, b"foo.com")
     list.push(mut values, b"\xe3\x81\xb2\xe3/1.0")
-    request_case(b"GET / HTTP/1.1\r\nHost: foo.com\r\nUser-Agent: \xe3\x81\xb2\xe3/1.0\r\n\r\n",
-        Complete, 55, Some(b"GET"), Some(b"/"), Some(1), names, values)
+    request_case(
+        b"GET / HTTP/1.1\r\nHost: foo.com\r\nUser-Agent: \xe3\x81\xb2\xe3/1.0\r\n\r\n",
+        Complete,
+        55,
+        Some(b"GET"),
+        Some(b"/"),
+        Some(1),
+        names,
+        values,
+    )
 }
 
 // src/lib.rs:1495 test_request_one_byte_method
@@ -312,8 +412,16 @@ fn httparse_19() -> bool {
     list.push(mut names, b"Host")
     let mut values: List[Bytes] = list.new()
     list.push(mut values, b"yolo")
-    request_case(b"GET / HTTP/1.1\r\nHost: yolo\r\n", Partial, 0, Some(b"GET"), Some(b"/"), Some(1),
-        names, values)
+    request_case(
+        b"GET / HTTP/1.1\r\nHost: yolo\r\n",
+        Partial,
+        0,
+        Some(b"GET"),
+        Some(b"/"),
+        Some(1),
+        names,
+        values,
+    )
 }
 
 // src/lib.rs:1561 test_request_newlines
@@ -324,40 +432,80 @@ fn httparse_20() -> bool {
     list.push(mut names, b"Host")
     let mut values: List[Bytes] = list.new()
     list.push(mut values, b"foo.bar")
-    request_case(b"GET / HTTP/1.1\nHost: foo.bar\n\n", Complete, 30, None, None, None, names,
-        values)
+    request_case(
+        b"GET / HTTP/1.1\nHost: foo.bar\n\n",
+        Complete,
+        30,
+        None,
+        None,
+        None,
+        names,
+        values,
+    )
 }
 
 // src/lib.rs:1567 test_request_empty_lines_prefix
 // Mutant: skip_head_token_check
 // expect: run httparse_21() = true
 fn httparse_21() -> bool {
-    request_case(b"\r\n\r\nGET / HTTP/1.1\r\n\r\n", Complete, 22, Some(b"GET"), Some(b"/"), Some(1),
-        list.new(), list.new())
+    request_case(
+        b"\r\n\r\nGET / HTTP/1.1\r\n\r\n",
+        Complete,
+        22,
+        Some(b"GET"),
+        Some(b"/"),
+        Some(1),
+        list.new(),
+        list.new(),
+    )
 }
 
 // src/lib.rs:1578 test_request_empty_lines_prefix_lf_only
 // Mutant: lf_only_rejected
 // expect: run httparse_22() = true
 fn httparse_22() -> bool {
-    request_case(b"\n\nGET / HTTP/1.1\n\n", Complete, 18, Some(b"GET"), Some(b"/"), Some(1),
-        list.new(), list.new())
+    request_case(
+        b"\n\nGET / HTTP/1.1\n\n",
+        Complete,
+        18,
+        Some(b"GET"),
+        Some(b"/"),
+        Some(1),
+        list.new(),
+        list.new(),
+    )
 }
 
 // src/lib.rs:1589 test_request_path_backslash
 // Mutant: skip_head_token_check
 // expect: run httparse_23() = true
 fn httparse_23() -> bool {
-    request_case(b"\n\nGET /\\?wayne\\=5 HTTP/1.1\n\n", Complete, 28, Some(b"GET"),
-        Some(b"/\\?wayne\\=5"), Some(1), list.new(), list.new())
+    request_case(
+        b"\n\nGET /\\?wayne\\=5 HTTP/1.1\n\n",
+        Complete,
+        28,
+        Some(b"GET"),
+        Some(b"/\\?wayne\\=5"),
+        Some(1),
+        list.new(),
+        list.new(),
+    )
 }
 
 // src/lib.rs:1600 test_request_with_invalid_token_delimiter
 // Mutant: skip_head_token_check
 // expect: run httparse_24() = true
 fn httparse_24() -> bool {
-    request_case(b"GET\n/ HTTP/1.1\r\nHost: foo.bar\r\n\r\n", Bad, 0, None, None, None, list.new(),
-        list.new())
+    request_case(
+        b"GET\n/ HTTP/1.1\r\nHost: foo.bar\r\n\r\n",
+        Bad,
+        0,
+        None,
+        None,
+        None,
+        list.new(),
+        list.new(),
+    )
 }
 
 // src/lib.rs:1608 test_request_with_invalid_but_short_version
@@ -421,7 +569,14 @@ fn go_head_00() -> bool {
     list.push(mut values, b"keep-alive")
     request_case(
         b"GET http://www.techcrunch.com/ HTTP/1.1\r\nHost: www.techcrunch.com\r\nUser-Agent: Fake\r\nAccept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language: en-us,en;q=0.5\r\nAccept-Encoding: gzip,deflate\r\nAccept-Charset: ISO-8859-1,utf-8;q=0.7,*;q=0.7\r\nKeep-Alive: 300\r\nContent-Length: 7\r\nProxy-Connection: keep-alive\r\n\r\nabcdef\n???",
-        Complete, 338, Some(b"GET"), Some(b"http://www.techcrunch.com/"), Some(1), names, values)
+        Complete,
+        338,
+        Some(b"GET"),
+        Some(b"http://www.techcrunch.com/"),
+        Some(1),
+        names,
+        values,
+    )
 }
 
 // Go ebe2feefc400 readrequest_test.go:79, reqTests[1]; head only.
@@ -432,8 +587,16 @@ fn go_head_01() -> bool {
     list.push(mut names, b"Host")
     let mut values: List[Bytes] = list.new()
     list.push(mut values, b"foo.com")
-    request_case(b"GET / HTTP/1.1\r\nHost: foo.com\r\n\r\n", Complete, 33, Some(b"GET"), Some(b"/"),
-        Some(1), names, values)
+    request_case(
+        b"GET / HTTP/1.1\r\nHost: foo.com\r\n\r\n",
+        Complete,
+        33,
+        Some(b"GET"),
+        Some(b"/"),
+        Some(1),
+        names,
+        values,
+    )
 }
 
 // Go ebe2feefc400 readrequest_test.go:105, reqTests[2]; head only.
@@ -444,8 +607,16 @@ fn go_head_02() -> bool {
     list.push(mut names, b"Host")
     let mut values: List[Bytes] = list.new()
     list.push(mut values, b"test")
-    request_case(b"GET //user@host/is/actually/a/path/ HTTP/1.1\r\nHost: test\r\n\r\n", Complete,
-        60, Some(b"GET"), Some(b"//user@host/is/actually/a/path/"), Some(1), names, values)
+    request_case(
+        b"GET //user@host/is/actually/a/path/ HTTP/1.1\r\nHost: test\r\n\r\n",
+        Complete,
+        60,
+        Some(b"GET"),
+        Some(b"//user@host/is/actually/a/path/"),
+        Some(1),
+        names,
+        values,
+    )
 }
 
 // Go ebe2feefc400 readrequest_test.go:150, reqTests[5]; head only.
@@ -460,31 +631,62 @@ fn go_head_03() -> bool {
     list.push(mut values, b"chunked")
     request_case(
         b"POST / HTTP/1.1\r\nHost: foo.com\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nfoo\r\n3\r\nbar\r\n0\r\nTrailer-Key: Trailer-Value\r\n\r\n",
-        Complete, 62, Some(b"POST"), Some(b"/"), Some(1), names, values)
+        Complete,
+        62,
+        Some(b"POST"),
+        Some(b"/"),
+        Some(1),
+        names,
+        values,
+    )
 }
 
 // Go ebe2feefc400 readrequest_test.go:229, reqTests[8]; head only.
 // Mutant: drop_head_field.
 // expect: run go_head_04() = true
 fn go_head_04() -> bool {
-    request_case(b"CONNECT www.google.com:443 HTTP/1.1\r\n\r\n", Complete, 39, Some(b"CONNECT"),
-        Some(b"www.google.com:443"), Some(1), list.new(), list.new())
+    request_case(
+        b"CONNECT www.google.com:443 HTTP/1.1\r\n\r\n",
+        Complete,
+        39,
+        Some(b"CONNECT"),
+        Some(b"www.google.com:443"),
+        Some(1),
+        list.new(),
+        list.new(),
+    )
 }
 
 // Go ebe2feefc400 readrequest_test.go:253, reqTests[9]; head only.
 // Mutant: drop_head_field.
 // expect: run go_head_05() = true
 fn go_head_05() -> bool {
-    request_case(b"CONNECT 127.0.0.1:6060 HTTP/1.1\r\n\r\n", Complete, 35, Some(b"CONNECT"),
-        Some(b"127.0.0.1:6060"), Some(1), list.new(), list.new())
+    request_case(
+        b"CONNECT 127.0.0.1:6060 HTTP/1.1\r\n\r\n",
+        Complete,
+        35,
+        Some(b"CONNECT"),
+        Some(b"127.0.0.1:6060"),
+        Some(1),
+        list.new(),
+        list.new(),
+    )
 }
 
 // Go ebe2feefc400 readrequest_test.go:277, reqTests[10]; head only.
 // Mutant: drop_head_field.
 // expect: run go_head_06() = true
 fn go_head_06() -> bool {
-    request_case(b"CONNECT /_goRPC_ HTTP/1.1\r\n\r\n", Complete, 29, Some(b"CONNECT"),
-        Some(b"/_goRPC_"), Some(1), list.new(), list.new())
+    request_case(
+        b"CONNECT /_goRPC_ HTTP/1.1\r\n\r\n",
+        Complete,
+        29,
+        Some(b"CONNECT"),
+        Some(b"/_goRPC_"),
+        Some(1),
+        list.new(),
+        list.new(),
+    )
 }
 
 // Go ebe2feefc400 readrequest_test.go:301, reqTests[11]; head only.
@@ -495,8 +697,16 @@ fn go_head_07() -> bool {
     list.push(mut names, b"Server")
     let mut values: List[Bytes] = list.new()
     list.push(mut values, b"foo")
-    request_case(b"NOTIFY * HTTP/1.1\r\nServer: foo\r\n\r\n", Complete, 34, Some(b"NOTIFY"),
-        Some(b"*"), Some(1), names, values)
+    request_case(
+        b"NOTIFY * HTTP/1.1\r\nServer: foo\r\n\r\n",
+        Complete,
+        34,
+        Some(b"NOTIFY"),
+        Some(b"*"),
+        Some(1),
+        names,
+        values,
+    )
 }
 
 // Go ebe2feefc400 readrequest_test.go:325, reqTests[12]; head only.
@@ -507,8 +717,16 @@ fn go_head_08() -> bool {
     list.push(mut names, b"Server")
     let mut values: List[Bytes] = list.new()
     list.push(mut values, b"foo")
-    request_case(b"OPTIONS * HTTP/1.1\r\nServer: foo\r\n\r\n", Complete, 35, Some(b"OPTIONS"),
-        Some(b"*"), Some(1), names, values)
+    request_case(
+        b"OPTIONS * HTTP/1.1\r\nServer: foo\r\n\r\n",
+        Complete,
+        35,
+        Some(b"OPTIONS"),
+        Some(b"*"),
+        Some(1),
+        names,
+        values,
+    )
 }
 
 // Go ebe2feefc400 readrequest_test.go:349, reqTests[13]; head only.
@@ -521,8 +739,16 @@ fn go_head_09() -> bool {
     let mut values: List[Bytes] = list.new()
     list.push(mut values, b"issue8261.com")
     list.push(mut values, b"close")
-    request_case(b"GET / HTTP/1.1\r\nHost: issue8261.com\r\nConnection: close\r\n\r\n", Complete,
-        58, Some(b"GET"), Some(b"/"), Some(1), names, values)
+    request_case(
+        b"GET / HTTP/1.1\r\nHost: issue8261.com\r\nConnection: close\r\n\r\n",
+        Complete,
+        58,
+        Some(b"GET"),
+        Some(b"/"),
+        Some(1),
+        names,
+        values,
+    )
 }
 
 // Go ebe2feefc400 readrequest_test.go:377, reqTests[14]; head only.
@@ -539,23 +765,46 @@ fn go_head_10() -> bool {
     list.push(mut values, b"0")
     request_case(
         b"HEAD / HTTP/1.1\r\nHost: issue8261.com\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
-        Complete, 78, Some(b"HEAD"), Some(b"/"), Some(1), names, values)
+        Complete,
+        78,
+        Some(b"HEAD"),
+        Some(b"/"),
+        Some(1),
+        names,
+        values,
+    )
 }
 
 // Historical 64d4d617 target-boundary control 0; head only.
 // Mutant: drop_head_field.
 // expect: run go_head_11() = true
 fn go_head_11() -> bool {
-    request_case(b"GET /ok%20path?q=%xx HTTP/1.1\r\n\r\n", Complete, 33, Some(b"GET"),
-        Some(b"/ok%20path?q=%xx"), Some(1), list.new(), list.new())
+    request_case(
+        b"GET /ok%20path?q=%xx HTTP/1.1\r\n\r\n",
+        Complete,
+        33,
+        Some(b"GET"),
+        Some(b"/ok%20path?q=%xx"),
+        Some(1),
+        list.new(),
+        list.new(),
+    )
 }
 
 // Historical 64d4d617 target-boundary control 1; head only.
 // Mutant: drop_head_field.
 // expect: run go_head_12() = true
 fn go_head_12() -> bool {
-    request_case(b"CONNECT [::1]:443 HTTP/1.1\r\n\r\n", Complete, 30, Some(b"CONNECT"),
-        Some(b"[::1]:443"), Some(1), list.new(), list.new())
+    request_case(
+        b"CONNECT [::1]:443 HTTP/1.1\r\n\r\n",
+        Complete,
+        30,
+        Some(b"CONNECT"),
+        Some(b"[::1]:443"),
+        Some(1),
+        list.new(),
+        list.new(),
+    )
 }
 
 // Historical 64d4d617 target-boundary control 2; head only.
@@ -572,41 +821,89 @@ fn go_head_13() -> bool {
     list.push(mut values, b"keep-alive")
     request_case(
         b"POST / HTTP/1.0\r\nTransfer-Encoding: bogus\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok",
-        Complete, 88, Some(b"POST"), Some(b"/"), Some(0), names, values)
+        Complete,
+        88,
+        Some(b"POST"),
+        Some(b"/"),
+        Some(0),
+        names,
+        values,
+    )
 }
 
 // Go ebe2feefc400 readrequest_test.go:402, invalid-head vector.
 // Mutant: permit_leading_header_space.
 // expect: run go_bad_head_04() = true
 fn go_bad_head_04() -> bool {
-    request_case(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n", Bad, 0, None, None, None, list.new(),
-        list.new())
+    request_case(
+        b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n",
+        Bad,
+        0,
+        None,
+        None,
+        None,
+        list.new(),
+        list.new(),
+    )
 }
 
 // Go ebe2feefc400 readrequest_test.go:478, invalid-head vector.
 // Mutant: permit_leading_header_space.
 // expect: run go_bad_head_08() = true
 fn go_bad_head_08() -> bool {
-    request_case(b"GET / HTTP/1.1\r\n Host: foo\r\n\r\n", Bad, 0, None, None, None, list.new(),
-        list.new())
+    request_case(
+        b"GET / HTTP/1.1\r\n Host: foo\r\n\r\n",
+        Bad,
+        0,
+        None,
+        None,
+        None,
+        list.new(),
+        list.new(),
+    )
 }
 
 // Go ebe2feefc400 readrequest_test.go:480, invalid-head vector.
 // Mutant: permit_leading_header_space.
 // expect: run go_bad_head_09() = true
 fn go_bad_head_09() -> bool {
-    request_case(b"GET / HTTP/1.1\r\n\tHost: foo\r\n\r\n", Bad, 0, None, None, None, list.new(),
-        list.new())
+    request_case(
+        b"GET / HTTP/1.1\r\n\tHost: foo\r\n\r\n",
+        Bad,
+        0,
+        None,
+        None,
+        None,
+        list.new(),
+        list.new(),
+    )
 }
 
 // httparse parse_uri accepts Unicode only as well-formed UTF-8.
 // Mutant: accept_opaque_uri, reject_unicode_uri.
 // expect: run uri_utf8() = true
 fn uri_utf8() -> bool {
-    request_case(b"GET /\xc3\xa9 HTTP/1.1\r\n\r\n", Complete, 20, Some(b"GET"), Some(b"/\xc3\xa9"),
-        Some(1), list.new(), list.new()) && request_case(b"GET /\xc3", Partial, 0, Some(b"GET"),
-        None, None, list.new(), list.new()) && request_case(b"GET /\xff HTTP/1.1\r\n\r\n", Bad, 0,
-        None, None, None, list.new(), list.new())
+    request_case(
+        b"GET /\xc3\xa9 HTTP/1.1\r\n\r\n",
+        Complete,
+        20,
+        Some(b"GET"),
+        Some(b"/\xc3\xa9"),
+        Some(1),
+        list.new(),
+        list.new(),
+    )
+        && request_case(b"GET /\xc3", Partial, 0, Some(b"GET"), None, None, list.new(), list.new())
+        && request_case(
+            b"GET /\xff HTTP/1.1\r\n\r\n",
+            Bad,
+            0,
+            None,
+            None,
+            None,
+            list.new(),
+            list.new(),
+        )
 }
 
 // Go ebe2feefc400 readrequest_test.go:130; rejected by the old adapter, valid head.
@@ -617,8 +914,16 @@ fn go_adapter_boundary_00() -> bool {
     list.push(mut names, b"Host")
     let mut values: List[Bytes] = list.new()
     list.push(mut values, b"test")
-    request_case(b"GET ../../../../etc/passwd HTTP/1.1\r\nHost: test\r\n\r\n", Complete, 51,
-        Some(b"GET"), Some(b"../../../../etc/passwd"), Some(1), names, values)
+    request_case(
+        b"GET ../../../../etc/passwd HTTP/1.1\r\nHost: test\r\n\r\n",
+        Complete,
+        51,
+        Some(b"GET"),
+        Some(b"../../../../etc/passwd"),
+        Some(1),
+        names,
+        values,
+    )
 }
 
 // Go ebe2feefc400 readrequest_test.go:182; rejected by the old adapter, valid head.
@@ -635,7 +940,14 @@ fn go_adapter_boundary_02() -> bool {
     list.push(mut values, b"9999")
     request_case(
         b"POST / HTTP/1.1\r\nHost: foo.com\r\nTransfer-Encoding: chunked\r\nContent-Length: 9999\r\n\r\n3\r\nfoo\r\n3\r\nbar\r\n0\r\n\r\n",
-        Complete, 84, Some(b"POST"), Some(b"/"), Some(1), names, values)
+        Complete,
+        84,
+        Some(b"POST"),
+        Some(b"/"),
+        Some(1),
+        names,
+        values,
+    )
 }
 
 // Go ebe2feefc400 readrequest_test.go:213; rejected by the old adapter, valid head.
@@ -652,7 +964,14 @@ fn go_adapter_boundary_03() -> bool {
     list.push(mut values, b"notdigits")
     request_case(
         b"POST / HTTP/1.1\r\nHost: foo.com\r\nTransfer-Encoding: chunked\r\nContent-Length: notdigits\r\n\r\n3\r\nfoo\r\n3\r\nbar\r\n0\r\n\r\n",
-        Complete, 89, Some(b"POST"), Some(b"/"), Some(1), names, values)
+        Complete,
+        89,
+        Some(b"POST"),
+        Some(b"/"),
+        Some(1),
+        names,
+        values,
+    )
 }
 
 // Go ebe2feefc400 readrequest_test.go:464; rejected by the old adapter, valid head.
@@ -663,9 +982,14 @@ fn go_adapter_boundary_05() -> bool {
     let mut values: List[Bytes] = list.new()
     request_case(
         b"CONNECT []%20%48%54%54%50%2f%31%2e%31%0a%4d%79%48%65%61%64%65%72%3a%20%31%32%33%0a%0a HTTP/1.0\r\n\r\n",
-        Complete, 98, Some(b"CONNECT"),
+        Complete,
+        98,
+        Some(b"CONNECT"),
         Some(b"[]%20%48%54%54%50%2f%31%2e%31%0a%4d%79%48%65%61%64%65%72%3a%20%31%32%33%0a%0a"),
-        Some(0), names, values)
+        Some(0),
+        names,
+        values,
+    )
 }
 
 // Go ebe2feefc400 readrequest_test.go:465; rejected by the old adapter, valid head.
@@ -678,8 +1002,16 @@ fn go_adapter_boundary_06() -> bool {
     let mut values: List[Bytes] = list.new()
     list.push(mut values, b"3")
     list.push(mut values, b"4")
-    request_case(b"POST / HTTP/1.1\r\nContent-Length: 3\r\nContent-Length: 4\r\n\r\nabc\r\n\r\n",
-        Complete, 57, Some(b"POST"), Some(b"/"), Some(1), names, values)
+    request_case(
+        b"POST / HTTP/1.1\r\nContent-Length: 3\r\nContent-Length: 4\r\n\r\nabc\r\n\r\n",
+        Complete,
+        57,
+        Some(b"POST"),
+        Some(b"/"),
+        Some(1),
+        names,
+        values,
+    )
 }
 
 // Go ebe2feefc400 readrequest_test.go:470; rejected by the old adapter, valid head.
@@ -696,7 +1028,14 @@ fn go_adapter_boundary_07() -> bool {
     list.push(mut values, b"5")
     request_case(
         b"HEAD / HTTP/1.1\r\nHost: foo\r\nContent-Length: 4\r\nContent-Length: 5\r\n\r\n1234\r\n\r\n",
-        Complete, 68, Some(b"HEAD"), Some(b"/"), Some(1), names, values)
+        Complete,
+        68,
+        Some(b"HEAD"),
+        Some(b"/"),
+        Some(1),
+        names,
+        values,
+    )
 }
 
 // Go readrequest_test.go raw rejected adapter vector 10; its head is valid.
@@ -705,8 +1044,16 @@ fn go_adapter_boundary_07() -> bool {
 fn go_adapter_boundary_10() -> bool {
     let mut names: List[Bytes] = list.new()
     let mut values: List[Bytes] = list.new()
-    request_case(b"GET /bad% HTTP/1.1\r\n\r\n", Complete, 22, Some(b"GET"), Some(b"/bad%"), Some(1),
-        names, values)
+    request_case(
+        b"GET /bad% HTTP/1.1\r\n\r\n",
+        Complete,
+        22,
+        Some(b"GET"),
+        Some(b"/bad%"),
+        Some(1),
+        names,
+        values,
+    )
 }
 
 // Go readrequest_test.go raw rejected adapter vector 11; its head is valid.
@@ -715,8 +1062,16 @@ fn go_adapter_boundary_10() -> bool {
 fn go_adapter_boundary_11() -> bool {
     let mut names: List[Bytes] = list.new()
     let mut values: List[Bytes] = list.new()
-    request_case(b"GET /bad%xx HTTP/1.1\r\n\r\n", Complete, 24, Some(b"GET"), Some(b"/bad%xx"),
-        Some(1), names, values)
+    request_case(
+        b"GET /bad%xx HTTP/1.1\r\n\r\n",
+        Complete,
+        24,
+        Some(b"GET"),
+        Some(b"/bad%xx"),
+        Some(1),
+        names,
+        values,
+    )
 }
 
 // Go readrequest_test.go raw rejected adapter vector 12; its head is valid.
@@ -725,8 +1080,16 @@ fn go_adapter_boundary_11() -> bool {
 fn go_adapter_boundary_12() -> bool {
     let mut names: List[Bytes] = list.new()
     let mut values: List[Bytes] = list.new()
-    request_case(b"CONNECT [::1]garbage HTTP/1.1\r\n\r\n", Complete, 33, Some(b"CONNECT"),
-        Some(b"[::1]garbage"), Some(1), names, values)
+    request_case(
+        b"CONNECT [::1]garbage HTTP/1.1\r\n\r\n",
+        Complete,
+        33,
+        Some(b"CONNECT"),
+        Some(b"[::1]garbage"),
+        Some(1),
+        names,
+        values,
+    )
 }
 
 // UTF-8 scalars and CRLF may split at any byte. RFC 3629 excludes overlongs,
@@ -734,10 +1097,14 @@ fn go_adapter_boundary_12() -> bool {
 // restart_cursor_loses_field.
 // expect: run resume_utf8() = true
 fn resume_utf8() -> bool {
-    resume_parity(b"GET /\xc2\xa2\xe2\x82\xac\xf0\x90\x80\x80 HTTP/1.1\r\nA: x\r\nB: y\r\n\r\nTAIL",
-        Some(39)) && resume_parity(b"GET /\xe0\x80 HTTP/1.1\r\n\r\n", None) && resume_parity(
-        b"GET /\xed\xa0 HTTP/1.1\r\n\r\n", None) && resume_parity(b"GET /\xf4\x90 HTTP/1.1\r\n\r\n",
-        None) && resume_parity(b"GET /\xe2\x82", None)
+    resume_parity(
+        b"GET /\xc2\xa2\xe2\x82\xac\xf0\x90\x80\x80 HTTP/1.1\r\nA: x\r\nB: y\r\n\r\nTAIL",
+        Some(39),
+    )
+        && resume_parity(b"GET /\xe0\x80 HTTP/1.1\r\n\r\n", None)
+        && resume_parity(b"GET /\xed\xa0 HTTP/1.1\r\n\r\n", None)
+        && resume_parity(b"GET /\xf4\x90 HTTP/1.1\r\n\r\n", None)
+        && resume_parity(b"GET /\xe2\x82", None)
 }
 
 // HTTP-3 bound: exactly HEAD_MAX (32768) bytes succeeds; needing byte 32769
@@ -752,22 +1119,26 @@ fn resume_limits() -> bool {
     list.append(mut raw, b"\r\n\r\n")
     let mut h = http1.head()
     let mut cur = http1.cursor()
-    if http1.resume(list.slice(raw, 0, 32767), mut h, mut cur) != Partial || http1.resume(raw,
-        mut h, mut cur) != Complete || h.end != 32768 || cur.examined != 32768 || cur.line_end !=
-        16 {
+    if http1.resume(list.slice(raw, 0, 32767), mut h, mut cur) != Partial
+        || http1.resume(raw, mut h, mut cur) != Complete
+        || h.end != 32768
+        || cur.examined != 32768
+        || cur.line_end != 16 {
         return false
     }
     let before = h
-    if http1.resume(raw, mut h, mut cur) != Complete || !same_head(h, before) || cur.examined !=
-        32768 {
+    if http1.resume(raw, mut h, mut cur) != Complete
+        || !same_head(h, before)
+        || cur.examined != 32768 {
         return false
     }
     raw[32766] = b'a'
     raw[32767] = b'a'
     h = http1.head()
     cur = http1.cursor()
-    http1.resume(raw, mut h, mut cur) == TooLarge && cur.examined == 32768 &&
-        reviewed_fragmentation(raw, envelope_partition(32768, 257), TooLarge, 0, 32768)
+    http1.resume(raw, mut h, mut cur) == TooLarge
+        && cur.examined == 32768
+        && reviewed_fragmentation(raw, envelope_partition(32768, 257), TooLarge, 0, 32768)
 }
 
 // HTTP-3 counts initialized fields, including empty values and duplicates.
@@ -786,8 +1157,15 @@ fn resume_field_limit() -> bool {
         return false
     }
     raw[list.len(raw) - 2] = b'X'
-    http1.request(raw, mut h) == TooLarge && resume_parity(raw, None) && reviewed_fragmentation(raw,
-        envelope_partition(list.len(raw), 1), TooLarge, 0, list.len(raw) - 1)
+    http1.request(raw, mut h) == TooLarge
+        && resume_parity(raw, None)
+        && reviewed_fragmentation(
+            raw,
+            envelope_partition(list.len(raw), 1),
+            TooLarge,
+            0,
+            list.len(raw) - 1,
+        )
 }
 
 // A request-line overflow maps to 414 rather than the field limit's 431.
@@ -799,8 +1177,10 @@ fn resume_request_line_limit() -> bool {
     }
     let mut h = http1.head()
     let mut cur = http1.cursor()
-    http1.resume(raw, mut h, mut cur) == TooLarge && cur.line_end == 0 && cur.examined == 32768 &&
-        http1.request(raw, mut h) == TooLarge
+    http1.resume(raw, mut h, mut cur) == TooLarge
+        && cur.line_end == 0
+        && cur.examined == 32768
+        && http1.request(raw, mut h) == TooLarge
 }
 
 // HTTP-3's 414 applies only when the request line alone overflows. A prefix
@@ -813,8 +1193,10 @@ fn resume_prefixed_limit() -> bool {
     }
     let mut h = http1.head()
     let mut cur = http1.cursor()
-    if http1.resume(raw, mut h, mut cur) != TooLarge || cur.line_start != 2 || cur.line_end != 0 ||
-        cur.examined != 32768 {
+    if http1.resume(raw, mut h, mut cur) != TooLarge
+        || cur.line_start != 2
+        || cur.line_end != 0
+        || cur.examined != 32768 {
         return false
     }
     for i in 0u64 .. 32768u64 {
@@ -822,8 +1204,10 @@ fn resume_prefixed_limit() -> bool {
     }
     h = http1.head()
     cur = http1.cursor()
-    http1.resume(raw, mut h, mut cur) == TooLarge && cur.line_start == 32768 && cur.line_end == 0 &&
-        cur.examined == 32768
+    http1.resume(raw, mut h, mut cur) == TooLarge
+        && cur.line_start == 32768
+        && cur.line_end == 0
+        && cur.examined == 32768
 }
 
 // The request head ends at byte 27. The body is already in the buffer on
@@ -844,21 +1228,31 @@ fn resume_exact_prefix_progress() -> bool {
 // second question mark, absolute authority, vertical bar, or fragment.
 // expect: run llhttp_request_targets() = true
 fn llhttp_request_targets() -> bool {
-    for (input, target, end) in [
+    for (
+        input,
+        target,
+        end,
+    ) in [
         ("GET /test.cgi?foo=bar?baz HTTP/1.1\r\n\r\n", "/test.cgi?foo=bar?baz", 38u64),
-        ("GET http://hypnotoad.org:1234?hail=all HTTP/1.1\r\n\r\n",
-            "http://hypnotoad.org:1234?hail=all", 51u64),
+        (
+            "GET http://hypnotoad.org:1234?hail=all HTTP/1.1\r\n\r\n",
+            "http://hypnotoad.org:1234?hail=all",
+            51u64,
+        ),
         ("GET /test.cgi?query=| HTTP/1.1\r\n\r\n", "/test.cgi?query=|", 34u64),
-        ("GET /forums/1/topics/2375?page=1#posts-17408 HTTP/1.1\r\n\r\n",
-            "/forums/1/topics/2375?page=1#posts-17408", 57u64),
+        (
+            "GET /forums/1/topics/2375?page=1#posts-17408 HTTP/1.1\r\n\r\n",
+            "/forums/1/topics/2375?page=1#posts-17408",
+            57u64,
+        ),
     ] {
         let b = string.as_bytes(input)
         let mut h = http1.head()
         if http1.request(b, mut h) != Complete || h.end != end || h.version != 1 || h.count != 0 {
             return false
         }
-        if string.slice(input, h.method.start, h.method.end) != "GET" || string.slice(input,
-            h.target.start, h.target.end) != target {
+        if string.slice(input, h.method.start, h.method.end) != "GET"
+            || string.slice(input, h.target.start, h.target.end) != target {
             return false
         }
     }
@@ -872,37 +1266,72 @@ fn llhttp_request_targets() -> bool {
 // Missing reasons, LF-only heads, and partial heads retain committed fields.
 // expect: run upstream_response_heads() = true
 fn upstream_response_heads() -> bool {
-    let cases: Inline[(String, http1.Progress, u64, u8, u16, String, u64, Inline[(String, String),
-        3]), 4] = [
+    let cases: Inline[
+        (String, http1.Progress, u64, u8, u16, String, u64, Inline[(String, String), 3]),
+        4,
+    ] = [
         // llhttp simple response.
-        ("HTTP/1.1 200 OK\r\nHeader1: Value1\r\nHeader2:\t Value2\r\nContent-Length: 0\r\n\r\n",
-            Complete, 73u64, 1u8, 200u16, "OK", 3u64, [("Header1", "Value1"), ("Header2", "Value2"),
-            ("Content-Length", "0")]),
+        (
+            "HTTP/1.1 200 OK\r\nHeader1: Value1\r\nHeader2:\t Value2\r\nContent-Length: 0\r\n\r\n",
+            Complete,
+            73u64,
+            1u8,
+            200u16,
+            "OK",
+            3u64,
+            [("Header1", "Value1"), ("Header2", "Value2"), ("Content-Length", "0")],
+        ),
         // httparse test_response_reason_missing_no_space_with_headers and test_response_no_cr.
-        ("HTTP/1.1 200\r\nFoo: bar\r\n\r\n", Complete, 26u64, 1u8, 200u16, "", 1u64, [("Foo",
-            "bar"), ("", ""), ("", "")]),
-        ("HTTP/1.0 200\nContent-type: text/html\n\n", Complete, 38u64, 0u8, 200u16, "", 1u64, [(
-            "Content-type", "text/html"), ("", ""), ("", "")]),
+        (
+            "HTTP/1.1 200\r\nFoo: bar\r\n\r\n",
+            Complete,
+            26u64,
+            1u8,
+            200u16,
+            "",
+            1u64,
+            [("Foo", "bar"), ("", ""), ("", "")],
+        ),
+        (
+            "HTTP/1.0 200\nContent-type: text/html\n\n",
+            Complete,
+            38u64,
+            0u8,
+            200u16,
+            "",
+            1u64,
+            [("Content-type", "text/html"), ("", ""), ("", "")],
+        ),
         // httparse test_response_partial_parses_headers_as_much_as_it_can.
-        ("HTTP/1.1 200 OK\r\nServer: yolo\r\n", Partial, 0u64, 1u8, 200u16, "OK", 1u64, [("Server",
-            "yolo"), ("", ""), ("", "")]),
+        (
+            "HTTP/1.1 200 OK\r\nServer: yolo\r\n",
+            Partial,
+            0u64,
+            1u8,
+            200u16,
+            "OK",
+            1u64,
+            [("Server", "yolo"), ("", ""), ("", "")],
+        ),
     ]
     for (input, progress, end, version, status, reason, count, fields) in cases {
         let b = string.as_bytes(input)
         let mut h = http1.head()
-        if http1.response(b, mut h) != progress || h.version != version || h.status != status ||
-            h.count != count {
+        if http1.response(b, mut h) != progress
+            || h.version != version
+            || h.status != status
+            || h.count != count {
             return false
         }
-        if (progress == Complete && h.end != end) || string.slice(input, h.reason.start,
-            h.reason.end) != reason {
+        if (progress == Complete && h.end != end)
+            || string.slice(input, h.reason.start, h.reason.end) != reason {
             return false
         }
         for i in 0u64 .. h.count {
             let f = h.fields[i]
             let (name, value) = fields[i]
-            if string.slice(input, f.name.start, f.name.end) != name || string.slice(input,
-                f.value.start, f.value.end) != value {
+            if string.slice(input, f.name.start, f.name.end) != name
+                || string.slice(input, f.value.start, f.value.end) != value {
                 return false
             }
         }
@@ -932,8 +1361,13 @@ fn httparse_rejects_malformed_response_heads() -> bool {
 }
 
 // expect: run reviewed_fragmentation(reviewed) = true
-fn reviewed_fragmentation(raw: Bytes, ends: List[u64], expected: http1.Progress, end: u64,
-    consumed: u64) -> bool {
+fn reviewed_fragmentation(
+    raw: Bytes,
+    ends: List[u64],
+    expected: http1.Progress,
+    end: u64,
+    consumed: u64,
+) -> bool {
     let mut whole = http1.head()
     if http1.request(raw, mut whole) != expected {
         return false
@@ -957,8 +1391,12 @@ fn head_steps(n: u64, fields: u64, fragments: u64) -> u64 {
     16 + 6 * n + fields + 6 * fragments
 }
 
-fn scheduled_head(raw: Bytes, ends: List[u64], expected: http1.Progress, consumed: u64) -> Option[
-    http1.Head] {
+fn scheduled_head(
+    raw: Bytes,
+    ends: List[u64],
+    expected: http1.Progress,
+    consumed: u64,
+) -> Option[http1.Head] {
     let mut h = http1.head()
     let mut cur = http1.cursor()
     let mut progress: http1.Progress = Partial
@@ -1009,9 +1447,12 @@ fn request_resource_envelope() -> bool {
         let raw = envelope_request(fields)
         let n = 64 * fields
         let mut h = http1.head()
-        if http1.request(raw, mut h) != Complete || h.count != fields || h.end != n || h.version !=
-            1 || h.method != http1.Span(start: 0, end: 3) || h.target != http1.Span(start: 4,
-            end: 5) {
+        if http1.request(raw, mut h) != Complete
+            || h.count != fields
+            || h.end != n
+            || h.version != 1
+            || h.method != http1.Span(start: 0, end: 3)
+            || h.target != http1.Span(start: 4, end: 5) {
             return false
         }
         for i in 0u64 .. fields {
@@ -1021,8 +1462,8 @@ fn request_resource_envelope() -> bool {
                 64 * i - 2
             }
             let field = h.fields[i]
-            if field.name != http1.Span(start, end: start + 1) || field.value != http1.Span(
-                start: start + 3, end: 64 * (i + 1) - 4) {
+            if field.name != http1.Span(start, end: start + 1)
+                || field.value != http1.Span(start: start + 3, end: 64 * (i + 1) - 4) {
                 return false
             }
         }

@@ -86,13 +86,22 @@ fn read_scrub_history(d: Dir, id: StoreId) -> Result[Option[ScrubHistory], Error
     }
     let raw = failure_result_from_rep(manifest.read_disk_bytes(mut file, "SCRUB", 0u64, size))?
     let _ = host.close(take file)
-    let header = failure_result_from_rep(manifest.disk_read_header("SCRUB", raw,
-        manifest.SCRUB_HISTORY_ROLE, None, optional_store_key_to_rep(Some(id))))?
+    let header = failure_result_from_rep(manifest.disk_read_header(
+        "SCRUB",
+        raw,
+        manifest.SCRUB_HISTORY_ROLE,
+        None,
+        optional_store_key_to_rep(Some(id)),
+    ))?
     if 72u64 >= list.len(raw) {
         return Error(failure_from_rep(format.disk_fault("SCRUB", 72u64, Truncated)))
     }
-    let frame = failure_result_from_rep(
-        manifest.disk_frame_bytes("SCRUB", header.context, raw, 72u64))?
+    let frame = failure_result_from_rep(manifest.disk_frame_bytes(
+        "SCRUB",
+        header.context,
+        raw,
+        72u64,
+    ))?
     if frame.flags != 1u16 || frame.end != list.len(raw) {
         return Error(failure_from_rep(format.disk_fault("SCRUB", 72u64, Malformed)))
     }
@@ -109,28 +118,44 @@ fn read_scrub_history(d: Dir, id: StoreId) -> Result[Option[ScrubHistory], Error
     }
     let body = list.slice(payload, 2u64, list.len(payload))
     let codec: std.codec.Codec[ScrubHistory] = std.codec.of()
-    let parsed = std.codec.decode(codec, body) ?=> |_| failure_from_rep(
-        format.disk_fault("SCRUB", 72u64, Malformed))
+    let parsed = std.codec.decode(codec, body)
+        ?=> |_| failure_from_rep(format.disk_fault("SCRUB", 72u64, Malformed))
     Ok(Some(take parsed))
 }
 
 fn write_scrub_history(d: Dir, id: StoreId, history: ScrubHistory) -> Result[(), Error] waits {
-    let payload = disk_allocation(scoped fn() -> Result[Bytes, Error] {
-        let codec: std.codec.Codec[ScrubHistory] = std.codec.of()
-        let mut out: Bytes = list.new()
-        list.put_word_le(mut out, manifest.SCRUB_HISTORY_VERSION)
-        std.codec.encode(codec, mut out, history) ?=> |_| Limit(Value)
-        Ok(take out)
-    })?
-    let ctx = format.DiskContext(store: store_key_to_rep(id), role: manifest.SCRUB_HISTORY_ROLE,
-        seq: history.next_round)
-    let raw = disk_allocation(scoped fn() -> Result[Bytes, Error] {
-        let mut out = failure_result_from_rep(
-            types.capacity(format.disk_header_bytes(ctx, 0u64, 0u8)))?
-        list.append(mut out, failure_result_from_rep(types.capacity(
-            format.disk_seal(ctx, 72u64, manifest.SCRUB_HISTORY_KIND, 1u16, payload)))?)
-        Ok(take out)
-    })?
+    let payload = disk_allocation(
+        scoped fn() -> Result[Bytes, Error] {
+            let codec: std.codec.Codec[ScrubHistory] = std.codec.of()
+            let mut out: Bytes = list.new()
+            list.put_word_le(mut out, manifest.SCRUB_HISTORY_VERSION)
+            std.codec.encode(codec, mut out, history) ?=> |_| Limit(Value)
+            Ok(take out)
+        },
+    )?
+    let ctx = format.DiskContext(
+        store: store_key_to_rep(id),
+        role: manifest.SCRUB_HISTORY_ROLE,
+        seq: history.next_round,
+    )
+    let raw = disk_allocation(
+        scoped fn() -> Result[Bytes, Error] {
+            let mut out = failure_result_from_rep(types
+                .capacity(format.disk_header_bytes(ctx, 0u64, 0u8)))?
+            list.append(
+                mut out,
+                failure_result_from_rep(types
+                    .capacity(format.disk_seal(
+                    ctx,
+                    72u64,
+                    manifest.SCRUB_HISTORY_KIND,
+                    1u16,
+                    payload,
+                )))?,
+            )
+            Ok(take out)
+        },
+    )?
     if list.len(raw) > manifest.SCRUB_HISTORY_FILE_LIMIT {
         return Error(Limit(Value))
     }
@@ -160,9 +185,18 @@ pub fn last_complete_scrub_round(history: ScrubHistory) -> Option[ScrubRound] {
 
 // Appends one scrub round to `SCRUB` atomically. Only a complete round with
 // zero faults refreshes `last_clean_ms` and `last_clean_round`.
-pub fn record_scrub_round(db: Db, generation: u64, start_version: u64, end_version: u64,
-    started_ms: u64, ended_ms: u64, examined: u64, faults: u64, complete: bool, provenance: Option[
-    ScrubRead]) -> Result[ScrubRound, Error] waits {
+pub fn record_scrub_round(
+    db: Db,
+    generation: u64,
+    start_version: u64,
+    end_version: u64,
+    started_ms: u64,
+    ended_ms: u64,
+    examined: u64,
+    faults: u64,
+    complete: bool,
+    provenance: Option[ScrubRead],
+) -> Result[ScrubRound, Error] waits {
     healthy(db)?
     if !is_disk(db) {
         return Error(NotFound)
@@ -178,9 +212,18 @@ pub fn record_scrub_round(db: Db, generation: u64, start_version: u64, end_versi
         history.next_round
     }
     history.next_round = int.saturating_add(seq, 1u64)
-    let scrub_row = ScrubRound(round: seq, generation: generation, start_version: start_version,
-        end_version: end_version, started_ms: started_ms, ended_ms: ended_ms, examined: examined,
-        faults: faults, complete: complete, provenance: provenance)
+    let scrub_row = ScrubRound(
+        round: seq,
+        generation: generation,
+        start_version: start_version,
+        end_version: end_version,
+        started_ms: started_ms,
+        ended_ms: ended_ms,
+        examined: examined,
+        faults: faults,
+        complete: complete,
+        provenance: provenance,
+    )
     if complete && faults == 0u64 {
         history.last_clean_ms = Some(ended_ms)
         history.last_clean_round = Some(clone(scrub_row))
@@ -203,8 +246,10 @@ pub fn record_scrub_round(db: Db, generation: u64, start_version: u64, end_versi
 fn scrub_pack_estimated_bytes(tour: Scrub) -> u64 {
     let mut total = 0u64
     for pack in tour.packs {
-        total = int.saturating_add(total,
-            pages.sealed_pack_bytes(pack.class, pack.frames, pack.payload_bytes))
+        total = int.saturating_add(
+            total,
+            pages.sealed_pack_bytes(pack.class, pack.frames, pack.payload_bytes),
+        )
     }
     total
 }
@@ -223,8 +268,11 @@ pub fn begin_maintenance_scrub(mut db: Db, started_ms: u64) -> Result[Scrub, Err
     begin_maintenance_scrub_with_mode(mut db, started_ms, Device)
 }
 
-pub fn begin_maintenance_scrub_with_mode(mut db: Db, started_ms: u64, mode: ScrubMode) -> Result[
-    Scrub, Error] {
+pub fn begin_maintenance_scrub_with_mode(
+    mut db: Db,
+    started_ms: u64,
+    mode: ScrubMode,
+) -> Result[Scrub, Error] {
     let mut tour = begin_scrub_with_mode(mut db, mode)?
     let total = scrub_pack_estimated_bytes(tour)
     if total > 0 {
@@ -261,11 +309,25 @@ pub fn begin_scrub_pacer(db: Db, now_ms: u64) -> Result[ScrubPacer, Error] waits
         Some(history) => history.last_clean_ms,
         None => None,
     }
-    Ok(ScrubPacer(config: config, created_ms: now_ms, next_due_ms: now_ms, tour: None,
-        tour_start_version: 0u64, tour_started_ms: now_ms, tour_estimated_bytes: 0u64,
-        tour_checked: 0u64, tour_faults: 0u64, rate_bps: config.min_rate_bps, last_generation: None,
-        last_checked: 0u64, last_faults: 0u64, total_faults: 0u64, tours_completed: 0u64,
-        last_clean_ms: last_clean, stopped: false))
+    Ok(ScrubPacer(
+        config: config,
+        created_ms: now_ms,
+        next_due_ms: now_ms,
+        tour: None,
+        tour_start_version: 0u64,
+        tour_started_ms: now_ms,
+        tour_estimated_bytes: 0u64,
+        tour_checked: 0u64,
+        tour_faults: 0u64,
+        rate_bps: config.min_rate_bps,
+        last_generation: None,
+        last_checked: 0u64,
+        last_faults: 0u64,
+        total_faults: 0u64,
+        tours_completed: 0u64,
+        last_clean_ms: last_clean,
+        stopped: false,
+    ))
 }
 
 pub fn scrub_pacer_status(pacer: ScrubPacer, now_ms: u64) -> ScrubStatus {
@@ -285,23 +347,39 @@ pub fn scrub_pacer_status(pacer: ScrubPacer, now_ms: u64) -> ScrubStatus {
         },
         None => (None, int.saturating_sub(now_ms, pacer.created_ms) > pacer.config.target_ms),
     }
-    ScrubStatus(active: active, generation: pacer.last_generation, checked: checked,
-        estimated_bytes: estimated_bytes, rate_bps: pacer.rate_bps, faults: faults,
-        total_faults: pacer.total_faults, tours_completed: pacer.tours_completed,
-        last_clean_ms: pacer.last_clean_ms, clean_age_ms: clean_age_ms, overdue: overdue,
-        next_due_ms: pacer.next_due_ms)
+    ScrubStatus(
+        active: active,
+        generation: pacer.last_generation,
+        checked: checked,
+        estimated_bytes: estimated_bytes,
+        rate_bps: pacer.rate_bps,
+        faults: faults,
+        total_faults: pacer.total_faults,
+        tours_completed: pacer.tours_completed,
+        last_clean_ms: pacer.last_clean_ms,
+        clean_age_ms: clean_age_ms,
+        overdue: overdue,
+        next_due_ms: pacer.next_due_ms,
+    )
 }
 
 // Advances the paced scrubber by at most one bounded slice when `now_ms >=
 // pacer.next_due_ms`. Actual examined bytes (including faulted units and
 // single-unit overshoot) are debited against the derived rate to compute the
 // next due time.
-pub fn scrub_pacer_step(mut pacer: ScrubPacer, mut db: Db, now_ms: u64) -> Result[ScrubStepResult,
-    Error] waits {
+pub fn scrub_pacer_step(
+    mut pacer: ScrubPacer,
+    mut db: Db,
+    now_ms: u64,
+) -> Result[ScrubStepResult, Error] waits {
     healthy(db)?
     if pacer.stopped || now_ms < pacer.next_due_ms {
-        return Ok(ScrubStepResult(stepped: false, completed: None, faults: list.new(),
-            status: scrub_pacer_status(pacer, now_ms)))
+        return Ok(ScrubStepResult(
+            stepped: false,
+            completed: None,
+            faults: list.new(),
+            status: scrub_pacer_status(pacer, now_ms),
+        ))
     }
     let mut tour = match replace(mut pacer.tour, None) {
         Some(take running) => take running,
@@ -318,9 +396,13 @@ pub fn scrub_pacer_step(mut pacer: ScrubPacer, mut db: Db, now_ms: u64) -> Resul
             take started
         },
     }
-    let ScrubReport(generation: report_gen, checked: report_checked, next: report_next,
-        provenance: report_provenance, faults: take report_faults) = match scrub_step(mut tour,
-        pacer.config.slice_bytes) {
+    let ScrubReport(
+        generation: report_gen,
+        checked: report_checked,
+        next: report_next,
+        provenance: report_provenance,
+        faults: take report_faults,
+    ) = match scrub_step(mut tour, pacer.config.slice_bytes) {
         Ok(take r) => take r,
         Error(take problem) => {
             pacer.tour = Some(take tour)
@@ -340,8 +422,12 @@ pub fn scrub_pacer_step(mut pacer: ScrubPacer, mut db: Db, now_ms: u64) -> Resul
         if found != 0 {
             let _ = scrub_repair(mut db)?
         }
-        return Ok(ScrubStepResult(stepped: true, completed: None, faults: take report_faults,
-            status: scrub_pacer_status(pacer, now_ms)))
+        return Ok(ScrubStepResult(
+            stepped: true,
+            completed: None,
+            faults: take report_faults,
+            status: scrub_pacer_status(pacer, now_ms),
+        ))
     }
     // Tour finished: drop the tour immediately to release its ScrubLease.
     let _ = take tour
@@ -349,9 +435,18 @@ pub fn scrub_pacer_step(mut pacer: ScrubPacer, mut db: Db, now_ms: u64) -> Resul
     pacer.last_checked = pacer.tour_checked
     pacer.last_faults = pacer.tour_faults
     let end_ver = version(snapshot(db))
-    let round = record_scrub_round(db, report_gen, pacer.tour_start_version, end_ver,
-        pacer.tour_started_ms, now_ms, pacer.tour_checked, pacer.tour_faults, true,
-        report_provenance)?
+    let round = record_scrub_round(
+        db,
+        report_gen,
+        pacer.tour_start_version,
+        end_ver,
+        pacer.tour_started_ms,
+        now_ms,
+        pacer.tour_checked,
+        pacer.tour_faults,
+        true,
+        report_provenance,
+    )?
     if pacer.tour_faults == 0u64 {
         pacer.last_clean_ms = Some(now_ms)
     }
@@ -361,14 +456,21 @@ pub fn scrub_pacer_step(mut pacer: ScrubPacer, mut db: Db, now_ms: u64) -> Resul
     if found != 0 {
         let _ = scrub_repair(mut db)?
     }
-    Ok(ScrubStepResult(stepped: true, completed: Some(round), faults: take report_faults,
-        status: scrub_pacer_status(pacer, now_ms)))
+    Ok(ScrubStepResult(
+        stepped: true,
+        completed: Some(round),
+        faults: take report_faults,
+        status: scrub_pacer_status(pacer, now_ms),
+    ))
 }
 
 // Stops the pacer, drops any active tour (releasing its ScrubLease), and
 // persists an incomplete round without advancing `last_clean_ms`.
-pub fn scrub_pacer_stop(mut pacer: ScrubPacer, db: Db, now_ms: u64) -> Result[Option[ScrubRound],
-    Error] waits {
+pub fn scrub_pacer_stop(
+    mut pacer: ScrubPacer,
+    db: Db,
+    now_ms: u64,
+) -> Result[Option[ScrubRound], Error] waits {
     pacer.stopped = true
     let Some(take tour) = replace(mut pacer.tour, None) else {
         return Ok(None)
@@ -378,7 +480,17 @@ pub fn scrub_pacer_stop(mut pacer: ScrubPacer, db: Db, now_ms: u64) -> Result[Op
     let _ = take tour
     pacer.last_checked = pacer.tour_checked
     pacer.last_faults = pacer.tour_faults
-    let round = record_scrub_round(db, generation, pacer.tour_start_version, version(snapshot(db)),
-        pacer.tour_started_ms, now_ms, pacer.tour_checked, pacer.tour_faults, false, provenance)?
+    let round = record_scrub_round(
+        db,
+        generation,
+        pacer.tour_start_version,
+        version(snapshot(db)),
+        pacer.tour_started_ms,
+        now_ms,
+        pacer.tour_checked,
+        pacer.tour_faults,
+        false,
+        provenance,
+    )?
     Ok(Some(round))
 }

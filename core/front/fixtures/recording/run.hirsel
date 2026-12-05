@@ -15,7 +15,11 @@ pub fn main(c: Clock, out: Stdout, a: Args) -> Result[(), Exit] {
         i = i + 1u64
     }
     match args.get(a, 0) {
-        Some(v) => if v == "x" { Error(Exit(status: 1)) } else { Ok(()) },
+        Some(v) => if v == "x" {
+            Error(Exit(status: 1))
+        } else {
+            Ok(())
+        },
         None => Ok(()),
     }
 }

@@ -31,34 +31,70 @@ fn preparing() -> Child {
 }
 
 fn archive_binding() -> store.ArchiveBinding {
-    store.ArchiveBinding(id: 9,
+    store.ArchiveBinding(
+        id: 9,
         fleet: hex_bytes(b"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"),
-        group_incarnation: 3, attachment_epoch: 7, sink: store.ArchiveSink(
-        endpoint: "https://s3.test", aws_region: "us-east-1", bucket: "drill",
-        prefix: "fleet/archive/"), target: Existing(store.StoreId(hi: 1, lo: 2)))
+        group_incarnation: 3,
+        attachment_epoch: 7,
+        sink: store.ArchiveSink(
+            endpoint: "https://s3.test",
+            aws_region: "us-east-1",
+            bucket: "drill",
+            prefix: "fleet/archive/",
+        ),
+        target: Existing(store.StoreId(hi: 1, lo: 2)),
+    )
 }
 
 fn archive_open() -> store.ArchiveOpen {
     let recipient = hex_bytes(b"0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b")
-    store.ArchiveOpen(binding: archive_binding(),
+    store.ArchiveOpen(
+        binding: archive_binding(),
         policy: store.ArchiveRetentionPolicy(revision: 12, pitr_days: Some(30u32)),
         read: store.ArchiveGrantHandle(recipient: clone(recipient), generation: 2),
-        write: store.ArchiveGrantHandle(recipient: take recipient, generation: 3), op_ms: 250)
+        write: store.ArchiveGrantHandle(recipient: take recipient, generation: 3),
+        op_ms: 250,
+    )
 }
 
 fn starting(take mode: Mode) -> Launch {
-    Launch(group: group(),
+    Launch(
+        group: group(),
         assembly: hex_bytes(b"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"),
-        workdir: "/w", args: one("a"), mode: take mode, recording: None)
+        workdir: "/w",
+        args: one("a"),
+        mode: take mode,
+        recording: None,
+    )
 }
 
 fn inventory_children() -> List[ChildState] {
     let mut xs: List[ChildState] = list.new()
-    list.push(mut xs, ChildState(child: serving(), phase: Started, selection: None, answer: None,
-        store_accepted: true))
-    list.push(mut xs, ChildState(child: preparing(),
-        phase: Exited(End(status: Signal(9i32), report: None, readable: false, oom_kills: None)),
-        selection: None, answer: None, store_accepted: false))
+    list.push(
+        mut xs,
+        ChildState(
+            child: serving(),
+            phase: Started,
+            selection: None,
+            answer: None,
+            store_accepted: true,
+        ),
+    )
+    list.push(
+        mut xs,
+        ChildState(
+            child: preparing(),
+            phase: Exited(End(
+                status: Signal(9i32),
+                report: None,
+                readable: false,
+                oom_kills: None,
+            )),
+            selection: None,
+            answer: None,
+            store_accepted: false,
+        ),
+    )
     xs
 }
 
@@ -107,8 +143,10 @@ fn vector_request(take value: Request, expected: String) -> bool {
 // Start, group, assembly, workdir, args, install tag, gen 1, genesis tag.
 fn install_envelope_size(n: u64) -> Result[Request, RequestDecodeError] {
     let mut frame: Bytes = list.new()
-    assert(std.hex.decode(mut frame,
-        b"030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f020000002f7701000000010000006100000000010000000000000000000000"))
+    assert(std.hex.decode(
+        mut frame,
+        b"030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f020000002f7701000000010000006100000000010000000000000000000000",
+    ))
     std.codec.put_u32(mut frame, int.narrow(n))
     for _ in 0u64 .. n {
         list.push(mut frame, 0xffu8)
@@ -172,250 +210,586 @@ fn vector_manifest(take value: Manifest, expected: String) -> bool {
 fn session_vectors() -> Result[(), ()] {
     let mut ok = true
     ok = vector_request(Hello, "00000000") && ok
-    ok = vector_request(Bind(group(), "127.0.0.1:9"),
-        "01000000010000006703000000000000000b0000003132372e302e302e313a39") && ok
+    ok = vector_request(
+        Bind(group(), "127.0.0.1:9"),
+        "01000000010000006703000000000000000b0000003132372e302e302e313a39",
+    )
+        && ok
     ok = vector_request(Close(group()), "0200000001000000670300000000000000") && ok
-    ok = vector_request(Start(starting(InstallMode(1u64, Genesis, list.new()))),
-        "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f020000002f77010000000100000061000000000100000000000000000000000000000000000000") &&
-        ok
-    ok = vector_request(Start(starting(InstallMode(1u64, Standalone(3u64), hex_bytes(b"00ff")))),
-        "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f020000002f770100000001000000610000000001000000000000000100000003000000000000000200000000ff00000000") &&
-        ok
-    ok = vector_request(Start(starting(InstallMode(1u64, ClassInstall(3u64, 11u64, 12u64,
-        hex_bytes(b"0707070707070707070707070707070707070707070707070707070707070707"),
-        hex_bytes(b"0808080808080808080808080808080808080808080808080808080808080808")),
-        list.new()))),
-        "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f020000002f770100000001000000610000000001000000000000000200000003000000000000000b000000000000000c000000000000002000000007070707070707070707070707070707070707070707070707070707070707072000000008080808080808080808080808080808080808080808080808080808080808080000000000000000") &&
-        ok
-    ok = vector_request(Start(starting(ServingMode(7u64, Serve(activation: 5u64, idle: 250u64,
-        candidate: Some(6u64), store_id: Some((1u64, 2u64)), witness: None,
-        move_envelope: hex_bytes(b"ff0080"), packed_only: false, seat: Some(Seat(
-        endpoint: "http://127.0.0.1:42", aws_region: "us-east-1", bucket: "drill",
-        prefix: "fleet/place/173/")), archive: Some(archive_open()))))),
-        "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f020000002f770100000001000000610100000007000000000000000500000000000000fa0000000000000001000000060000000000000001000000010000000000000002000000000000000000000003000000ff0080000100000013000000687474703a2f2f3132372e302e302e313a34320900000075732d656173742d31050000006472696c6c10000000666c6565742f706c6163652f3137332f010000000900000000000000200000000a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a030000000000000007000000000000000f00000068747470733a2f2f73332e746573740900000075732d656173742d31050000006472696c6c0e000000666c6565742f617263686976652f01000000010000000000000002000000000000000c00000000000000010000001e000000200000000b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0200000000000000200000000b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0300000000000000fa0000000000000000000000") &&
-        ok
-    ok = vector_request(Start(starting(DescribeMode(attempt()))),
-        "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f020000002f77010000000100000061020000000807060504030201181716151413121100000000") &&
-        ok
-    ok = vector_request(Start(starting(PreviewMode(attempt(), hex_bytes(b"01")))),
-        "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f020000002f770100000001000000610300000008070605040302011817161514131211010000000100000000") &&
-        ok
-    ok = vector_request(Start(starting(PrepareMode(attempt(), "x", hex_bytes(b"f0")))),
-        "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f020000002f770100000001000000610400000008070605040302011817161514131211010000007801000000f000000000") &&
-        ok
-    ok = vector_request(Start(starting(StoreControlMode(7u64, runner.StoreControl(activation: 5u64,
-        store_id: (1u64, 2u64),
-        binding: hex_bytes(b"0404040404040404040404040404040404040404040404040404040404040404"),
-        allowance: 33554432u64, n_place: 1048576u64, witness: Some(6u64))))),
-        "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f020000002f770100000001000000610500000007000000000000000500000000000000010000000000000002000000000000002000000004040404040404040404040404040404040404040404040404040404040404040000000200000000000010000000000001000000060000000000000000000000") &&
-        ok
-    ok = vector_request(Stop(Child(group: group(), role: StoreControl(7u64))),
-        "0400000001000000670300000000000000050000000700000000000000") && ok
-    ok = vector_request(Stop(serving()),
-        "0400000001000000670300000000000000010000000700000000000000") && ok
-    ok = vector_request(Kill(preparing()),
-        "05000000010000006703000000000000000400000008070605040302011817161514131211") && ok
-    ok = vector_request(Acknowledge(serving()),
-        "0600000001000000670300000000000000010000000700000000000000") && ok
+    ok = vector_request(
+        Start(starting(InstallMode(1u64, Genesis, list.new()))),
+        "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f020000002f77010000000100000061000000000100000000000000000000000000000000000000",
+    )
+        && ok
+    ok = vector_request(
+        Start(starting(InstallMode(1u64, Standalone(3u64), hex_bytes(b"00ff")))),
+        "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f020000002f770100000001000000610000000001000000000000000100000003000000000000000200000000ff00000000",
+    )
+        && ok
+    ok = vector_request(
+        Start(starting(InstallMode(
+            1u64,
+            ClassInstall(
+                3u64,
+                11u64,
+                12u64,
+                hex_bytes(b"0707070707070707070707070707070707070707070707070707070707070707"),
+                hex_bytes(b"0808080808080808080808080808080808080808080808080808080808080808"),
+            ),
+            list.new(),
+        ))),
+        "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f020000002f770100000001000000610000000001000000000000000200000003000000000000000b000000000000000c000000000000002000000007070707070707070707070707070707070707070707070707070707070707072000000008080808080808080808080808080808080808080808080808080808080808080000000000000000",
+    )
+        && ok
+    ok = vector_request(
+        Start(starting(ServingMode(
+            7u64,
+            Serve(
+                activation: 5u64,
+                idle: 250u64,
+                candidate: Some(6u64),
+                store_id: Some((1u64, 2u64)),
+                witness: None,
+                move_envelope: hex_bytes(b"ff0080"),
+                packed_only: false,
+                seat: Some(Seat(
+                    endpoint: "http://127.0.0.1:42",
+                    aws_region: "us-east-1",
+                    bucket: "drill",
+                    prefix: "fleet/place/173/",
+                )),
+                archive: Some(archive_open()),
+            ),
+        ))),
+        "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f020000002f770100000001000000610100000007000000000000000500000000000000fa0000000000000001000000060000000000000001000000010000000000000002000000000000000000000003000000ff0080000100000013000000687474703a2f2f3132372e302e302e313a34320900000075732d656173742d31050000006472696c6c10000000666c6565742f706c6163652f3137332f010000000900000000000000200000000a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a030000000000000007000000000000000f00000068747470733a2f2f73332e746573740900000075732d656173742d31050000006472696c6c0e000000666c6565742f617263686976652f01000000010000000000000002000000000000000c00000000000000010000001e000000200000000b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0200000000000000200000000b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0300000000000000fa0000000000000000000000",
+    )
+        && ok
+    ok = vector_request(
+        Start(starting(DescribeMode(attempt()))),
+        "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f020000002f77010000000100000061020000000807060504030201181716151413121100000000",
+    )
+        && ok
+    ok = vector_request(
+        Start(starting(PreviewMode(attempt(), hex_bytes(b"01")))),
+        "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f020000002f770100000001000000610300000008070605040302011817161514131211010000000100000000",
+    )
+        && ok
+    ok = vector_request(
+        Start(starting(PrepareMode(attempt(), "x", hex_bytes(b"f0")))),
+        "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f020000002f770100000001000000610400000008070605040302011817161514131211010000007801000000f000000000",
+    )
+        && ok
+    ok = vector_request(
+        Start(starting(StoreControlMode(
+            7u64,
+            runner.StoreControl(
+                activation: 5u64,
+                store_id: (1u64, 2u64),
+                binding: hex_bytes(
+                    b"0404040404040404040404040404040404040404040404040404040404040404",
+                ),
+                allowance: 33554432u64,
+                n_place: 1048576u64,
+                witness: Some(6u64),
+            ),
+        ))),
+        "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f020000002f770100000001000000610500000007000000000000000500000000000000010000000000000002000000000000002000000004040404040404040404040404040404040404040404040404040404040404040000000200000000000010000000000001000000060000000000000000000000",
+    )
+        && ok
+    ok = vector_request(
+        Stop(Child(group: group(), role: StoreControl(7u64))),
+        "0400000001000000670300000000000000050000000700000000000000",
+    )
+        && ok
+    ok = vector_request(
+        Stop(serving()),
+        "0400000001000000670300000000000000010000000700000000000000",
+    )
+        && ok
+    ok = vector_request(
+        Kill(preparing()),
+        "05000000010000006703000000000000000400000008070605040302011817161514131211",
+    )
+        && ok
+    ok = vector_request(
+        Acknowledge(serving()),
+        "0600000001000000670300000000000000010000000700000000000000",
+    )
+        && ok
     ok = vector_request(
         Command(serving(), HostCutover(hex_bytes(b"aa"), hex_bytes(b"bb"), 2000u64, false)),
-        "07000000010000006703000000000000000100000007000000000000000200000001000000aa01000000bbd00700000000000000") &&
-        ok
-    ok = vector_request(Command(serving(), HostAbort(hex_bytes(b"aa"), Some(hex_bytes(b"bb")))),
-        "07000000010000006703000000000000000100000007000000000000000300000001000000aa0100000001000000bb") &&
-        ok
-    ok = vector_request(Command(serving(),
-        HostImport(hex_bytes(b"aa"), hex_bytes(b"bb"), hex_bytes(b"cc"), hex_bytes(b"dd"))),
-        "07000000010000006703000000000000000100000007000000000000000100000001000000aa01000000bb01000000cc01000000dd") &&
-        ok
-    ok = vector_request(Command(serving(), HostStoreAccepted),
-        "070000000100000067030000000000000001000000070000000000000004000000") && ok
-    ok = vector_request(Command(serving(), HostBackup(hex_bytes(b"aa"))),
-        "07000000010000006703000000000000000100000007000000000000000500000001000000aa") && ok
-    ok = vector_request(Command(serving(), HostStage(hex_bytes(b"aa"), hex_bytes(b"bb"), "t", 1u64,
-        2u64, 3u64, hex_bytes(b"cc"), 2000u64)),
-        "07000000010000006703000000000000000100000007000000000000000600000001000000aa01000000bb010000007401000000000000000200000000000000030000000000000001000000ccd007000000000000") &&
-        ok
-    ok = vector_request(Command(serving(), HostPublished),
-        "070000000100000067030000000000000001000000070000000000000007000000") && ok
+        "07000000010000006703000000000000000100000007000000000000000200000001000000aa01000000bbd00700000000000000",
+    )
+        && ok
+    ok = vector_request(
+        Command(serving(), HostAbort(hex_bytes(b"aa"), Some(hex_bytes(b"bb")))),
+        "07000000010000006703000000000000000100000007000000000000000300000001000000aa0100000001000000bb",
+    )
+        && ok
+    ok = vector_request(
+        Command(
+            serving(),
+            HostImport(hex_bytes(b"aa"), hex_bytes(b"bb"), hex_bytes(b"cc"), hex_bytes(b"dd")),
+        ),
+        "07000000010000006703000000000000000100000007000000000000000100000001000000aa01000000bb01000000cc01000000dd",
+    )
+        && ok
+    ok = vector_request(
+        Command(serving(), HostStoreAccepted),
+        "070000000100000067030000000000000001000000070000000000000004000000",
+    )
+        && ok
+    ok = vector_request(
+        Command(serving(), HostBackup(hex_bytes(b"aa"))),
+        "07000000010000006703000000000000000100000007000000000000000500000001000000aa",
+    )
+        && ok
+    ok = vector_request(
+        Command(
+            serving(),
+            HostStage(
+                hex_bytes(b"aa"),
+                hex_bytes(b"bb"),
+                "t",
+                1u64,
+                2u64,
+                3u64,
+                hex_bytes(b"cc"),
+                2000u64,
+            ),
+        ),
+        "07000000010000006703000000000000000100000007000000000000000600000001000000aa01000000bb010000007401000000000000000200000000000000030000000000000001000000ccd007000000000000",
+    )
+        && ok
+    ok = vector_request(
+        Command(serving(), HostPublished),
+        "070000000100000067030000000000000001000000070000000000000007000000",
+    )
+        && ok
     ok = vector_request(Retire(group()), "0800000001000000670300000000000000") && ok
     ok = vector_request(Release(attempt()), "0900000008070605040302011817161514131211") && ok
     ok = vector_request(CollectBegin, "0a000000") && ok
     ok = vector_request(Collect(one(hex_bytes(b"0102"))), "0b00000001000000020000000102") && ok
-    ok = vector_event(Inventory(inventory_children(), one(group()),
-        one(CutoverKey(old: serving(), attempt: attempt()))),
-        "000000000200000001000000670300000000000000010000000700000000000000000000000000000000000000010100000067030000000000000004000000080706050403020118171615141312110100000001000000090000000000000000000000000000000000000000000100000001000000670300000000000000010000000100000067030000000000000001000000070000000000000008070605040302011817161514131211") &&
-        ok
-    ok = vector_event(Launched(serving(), Started),
-        "010000000100000067030000000000000001000000070000000000000000000000") && ok
-    ok = vector_event(Refused(serving(), Held),
-        "020000000100000067030000000000000001000000070000000000000000000000") && ok
-    ok = vector_event(Refused(preparing(), Spawn("e")),
-        "02000000010000006703000000000000000400000008070605040302011817161514131211050000000100000065") &&
-        ok
-    ok = vector_event(Ended(serving(),
-        End(status: Code(0i32), report: Some(Some(2000u64)), readable: true, oom_kills: Some(
-        3u64))),
-        "030000000100000067030000000000000001000000070000000000000000000000000000000100000001000000d00700000000000001010000000300000000000000") &&
-        ok
+    ok = vector_event(
+        Inventory(
+            inventory_children(),
+            one(group()),
+            one(CutoverKey(old: serving(), attempt: attempt())),
+        ),
+        "000000000200000001000000670300000000000000010000000700000000000000000000000000000000000000010100000067030000000000000004000000080706050403020118171615141312110100000001000000090000000000000000000000000000000000000000000100000001000000670300000000000000010000000100000067030000000000000001000000070000000000000008070605040302011817161514131211",
+    )
+        && ok
+    ok = vector_event(
+        Launched(serving(), Started),
+        "010000000100000067030000000000000001000000070000000000000000000000",
+    )
+        && ok
+    ok = vector_event(
+        Refused(serving(), Held),
+        "020000000100000067030000000000000001000000070000000000000000000000",
+    )
+        && ok
+    ok = vector_event(
+        Refused(preparing(), Spawn("e")),
+        "02000000010000006703000000000000000400000008070605040302011817161514131211050000000100000065",
+    )
+        && ok
+    ok = vector_event(
+        Ended(
+            serving(),
+            End(
+                status: Code(0i32),
+                report: Some(Some(2000u64)),
+                readable: true,
+                oom_kills: Some(3u64),
+            ),
+        ),
+        "030000000100000067030000000000000001000000070000000000000000000000000000000100000001000000d00700000000000001010000000300000000000000",
+    )
+        && ok
     ok = vector_event(Arrived(group()), "0400000001000000670300000000000000") && ok
     ok = vector_event(Bound(group(), "ip"), "0500000001000000670300000000000000020000006970") && ok
-    ok = vector_event(BindFailed(group(), "in use"),
-        "060000000100000067030000000000000006000000696e20757365") && ok
+    ok = vector_event(
+        BindFailed(group(), "in use"),
+        "060000000100000067030000000000000006000000696e20757365",
+    )
+        && ok
     ok = vector_event(Closed(group()), "0700000001000000670300000000000000") && ok
     ok = vector_event(Retired(group()), "0800000001000000670300000000000000") && ok
-    ok = vector_event(Placed(serving(), PlaceInstalled(4u64, true)),
-        "090000000100000067030000000000000001000000070000000000000005000000040000000000000001") &&
-        ok
-    ok = vector_event(Placed(serving(), PlaceStaged(4u64, hex_bytes(b"06"))),
-        "09000000010000006703000000000000000100000007000000000000001100000004000000000000000100000006") &&
-        ok
-    ok = vector_event(Placed(serving(), PlaceOpened(runner.PlaceReady(version: 4u64, store_hi: 1u64,
-        store_lo: 2u64, release: hex_bytes(b"05"), ready_ns: 99u64, ingress_sockets: 260u64,
-        read: list.new(), describe: list.new(), archive: Some(store.ArchiveActivationReceipt(
-        binding: archive_binding(), store_id: store.StoreId(hi: 1, lo: 2), base_ordinal: 8,
-        base_digest: 19))))),
-        "0900000001000000670300000000000000010000000700000000000000000000000400000000000000010000000000000002000000000000000100000005630000000000000004010000000000000000000000000000010000000900000000000000200000000a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a030000000000000007000000000000000f00000068747470733a2f2f73332e746573740900000075732d656173742d31050000006472696c6c0e000000666c6565742f617263686976652f01000000010000000000000002000000000000000100000000000000020000000000000008000000000000001300000000000000") &&
-        ok
-    ok = vector_event(Placed(serving(), PlaceImported(hex_bytes(b"aa"), runner.ImportedMigration(
-        digest: hex_bytes(b"bb"), changes: one(hex_bytes(b"74")), plan_digest: hex_bytes(b"dd")))),
-        "09000000010000006703000000000000000100000007000000000000000400000001000000aa01000000bb01000000010000007401000000dd") &&
-        ok
-    ok = vector_event(Placed(serving(), PlaceStoreMismatch(1u64, 2u64, 3u64, 4u64)),
-        "09000000010000006703000000000000000100000007000000000000000a0000000100000000000000020000000000000003000000000000000400000000000000") &&
-        ok
-    ok = vector_event(Placed(Child(group: group(), role: Install(1u64)),
-        PlaceInstallRefused(InstallWrongVersion(2u64))),
-        "09000000010000006703000000000000000000000001000000000000000b000000080000000200000000000000") &&
-        ok
-    ok = vector_event(Placed(serving(), PlaceBackedUp(1u64, 2u64, 9u64, "b")),
-        "09000000010000006703000000000000000100000007000000000000000c0000000100000000000000020000000000000009000000000000000100000062") &&
-        ok
-    ok = vector_event(Placed(serving(), PlaceDeposed(5u64, hex_bytes(b"aabb"), Some(store.Origin(
-        epoch: 5u64, attempt: hex_bytes(b"01"), class: Continue, permit_epoch: 2u64,
-        permit_attempt: hex_bytes(b"02"))))),
-        "09000000010000006703000000000000000100000007000000000000000d000000050000000000000002000000aabb01000000050000000000000001000000010100000002000000000000000100000002") &&
-        ok
-    ok = vector_event(Answered(preparing(), hex_bytes(b"0102")),
-        "0c000000010000006703000000000000000400000008070605040302011817161514131211020000000102") &&
-        ok
+    ok = vector_event(
+        Placed(serving(), PlaceInstalled(4u64, true)),
+        "090000000100000067030000000000000001000000070000000000000005000000040000000000000001",
+    )
+        && ok
+    ok = vector_event(
+        Placed(serving(), PlaceStaged(4u64, hex_bytes(b"06"))),
+        "09000000010000006703000000000000000100000007000000000000001100000004000000000000000100000006",
+    )
+        && ok
+    ok = vector_event(
+        Placed(
+            serving(),
+            PlaceOpened(runner.PlaceReady(
+                version: 4u64,
+                store_hi: 1u64,
+                store_lo: 2u64,
+                release: hex_bytes(b"05"),
+                ready_ns: 99u64,
+                ingress_sockets: 260u64,
+                read: list.new(),
+                describe: list.new(),
+                archive: Some(store.ArchiveActivationReceipt(
+                    binding: archive_binding(),
+                    store_id: store.StoreId(hi: 1, lo: 2),
+                    base_ordinal: 8,
+                    base_digest: 19,
+                )),
+            )),
+        ),
+        "0900000001000000670300000000000000010000000700000000000000000000000400000000000000010000000000000002000000000000000100000005630000000000000004010000000000000000000000000000010000000900000000000000200000000a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a030000000000000007000000000000000f00000068747470733a2f2f73332e746573740900000075732d656173742d31050000006472696c6c0e000000666c6565742f617263686976652f01000000010000000000000002000000000000000100000000000000020000000000000008000000000000001300000000000000",
+    )
+        && ok
+    ok = vector_event(
+        Placed(
+            serving(),
+            PlaceImported(
+                hex_bytes(b"aa"),
+                runner.ImportedMigration(
+                    digest: hex_bytes(b"bb"),
+                    changes: one(hex_bytes(b"74")),
+                    plan_digest: hex_bytes(b"dd"),
+                ),
+            ),
+        ),
+        "09000000010000006703000000000000000100000007000000000000000400000001000000aa01000000bb01000000010000007401000000dd",
+    )
+        && ok
+    ok = vector_event(
+        Placed(serving(), PlaceStoreMismatch(1u64, 2u64, 3u64, 4u64)),
+        "09000000010000006703000000000000000100000007000000000000000a0000000100000000000000020000000000000003000000000000000400000000000000",
+    )
+        && ok
+    ok = vector_event(
+        Placed(
+            Child(group: group(), role: Install(1u64)),
+            PlaceInstallRefused(InstallWrongVersion(2u64)),
+        ),
+        "09000000010000006703000000000000000000000001000000000000000b000000080000000200000000000000",
+    )
+        && ok
+    ok = vector_event(
+        Placed(serving(), PlaceBackedUp(1u64, 2u64, 9u64, "b")),
+        "09000000010000006703000000000000000100000007000000000000000c0000000100000000000000020000000000000009000000000000000100000062",
+    )
+        && ok
+    ok = vector_event(
+        Placed(
+            serving(),
+            PlaceDeposed(
+                5u64,
+                hex_bytes(b"aabb"),
+                Some(store.Origin(
+                    epoch: 5u64,
+                    attempt: hex_bytes(b"01"),
+                    class: Continue,
+                    permit_epoch: 2u64,
+                    permit_attempt: hex_bytes(b"02"),
+                )),
+            ),
+        ),
+        "09000000010000006703000000000000000100000007000000000000000d000000050000000000000002000000aabb01000000050000000000000001000000010100000002000000000000000100000002",
+    )
+        && ok
+    ok = vector_event(
+        Answered(preparing(), hex_bytes(b"0102")),
+        "0c000000010000006703000000000000000400000008070605040302011817161514131211020000000102",
+    )
+        && ok
     ok = vector_event(Fenced, "0a000000") && ok
     ok = vector_event(Collected(3u64), "0b0000000300000000000000") && ok
-    ok = vector_request(Start(Launch(group: group(),
-        assembly: hex_bytes(b"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"),
-        workdir: "/w", args: one("a"), mode: ServingMode(7u64, Serve(activation: 5u64, idle: 250u64,
-        candidate: None, store_id: None, witness: None, move_envelope: list.new(),
-        packed_only: false, seat: None, archive: None)), recording: Some(
-        Recording(id: hex_bytes(b"21212121212121212121212121212121"), destination: "/rec")))),
-        "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f020000002f770100000001000000610100000007000000000000000500000000000000fa0000000000000000000000000000000000000000000000000000000000000000010000001000000021212121212121212121212121212121040000002f726563") &&
-        ok
-    ok = vector_request(Admit(group(), attempt(), Attested(
-        hex_bytes(b"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"), b"idx"),
-        Approvals(recording: true, foreign: one("f"), exec: one("e"), workdir: "/w",
-        old: Some(hex_bytes(b"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")),
-        packages: one(
-        hex_bytes(b"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd")),
-        publish: None), 72623859790382856u64),
-        "0c00000001000000670300000000000000080706050403020118171615141312110000000020000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc0300000069647801010000000100000066010000000100000065020000002f770100000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0100000020000000dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd000000000807060504030201") &&
-        ok
-    ok = vector_request(Admit(group(), attempt(), Publication(hex_bytes(b"01")), Approvals(
-        recording: false, foreign: list.new(), exec: list.new(), workdir: "/w", old: None,
-        packages: list.new(), publish: None), 72623859790382856u64),
-        "0c0000000100000067030000000000000008070605040302011817161514131211010000000100000001000000000000000000020000002f770000000000000000000000000807060504030201") &&
-        ok
-    ok = vector_request(Admit(group(), attempt(), Source(hex_bytes(b"01"), true), Approvals(
-        recording: false, foreign: list.new(), exec: list.new(), workdir: "/w", old: None,
-        packages: list.new(),
-        publish: Some(PublishLimits(cpu_seconds: 5u64, memory_bytes: 1024u64, wall_ms: 2000u64))),
-        72623859790382856u64),
-        "0c000000010000006703000000000000000807060504030201181716151413121102000000010000000101000000000000000000020000002f7700000000000000000100000005000000000000000004000000000000d0070000000000000807060504030201") &&
-        ok
-    ok = vector_request(AdmitData(attempt(), hex_bytes(b"0102")),
-        "0d00000008070605040302011817161514131211020000000102") && ok
+    ok = vector_request(
+        Start(Launch(
+            group: group(),
+            assembly: hex_bytes(
+                b"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+            ),
+            workdir: "/w",
+            args: one("a"),
+            mode: ServingMode(
+                7u64,
+                Serve(
+                    activation: 5u64,
+                    idle: 250u64,
+                    candidate: None,
+                    store_id: None,
+                    witness: None,
+                    move_envelope: list.new(),
+                    packed_only: false,
+                    seat: None,
+                    archive: None,
+                ),
+            ),
+            recording: Some(Recording(
+                id: hex_bytes(b"21212121212121212121212121212121"),
+                destination: "/rec",
+            )),
+        )),
+        "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f020000002f770100000001000000610100000007000000000000000500000000000000fa0000000000000000000000000000000000000000000000000000000000000000010000001000000021212121212121212121212121212121040000002f726563",
+    )
+        && ok
+    ok = vector_request(
+        Admit(
+            group(),
+            attempt(),
+            Attested(
+                hex_bytes(b"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"),
+                b"idx",
+            ),
+            Approvals(
+                recording: true,
+                foreign: one("f"),
+                exec: one("e"),
+                workdir: "/w",
+                old: Some(hex_bytes(
+                    b"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+                )),
+                packages: one(hex_bytes(
+                    b"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+                )),
+                publish: None,
+            ),
+            72623859790382856u64,
+        ),
+        "0c00000001000000670300000000000000080706050403020118171615141312110000000020000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc0300000069647801010000000100000066010000000100000065020000002f770100000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0100000020000000dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd000000000807060504030201",
+    )
+        && ok
+    ok = vector_request(
+        Admit(
+            group(),
+            attempt(),
+            Publication(hex_bytes(b"01")),
+            Approvals(
+                recording: false,
+                foreign: list.new(),
+                exec: list.new(),
+                workdir: "/w",
+                old: None,
+                packages: list.new(),
+                publish: None,
+            ),
+            72623859790382856u64,
+        ),
+        "0c0000000100000067030000000000000008070605040302011817161514131211010000000100000001000000000000000000020000002f770000000000000000000000000807060504030201",
+    )
+        && ok
+    ok = vector_request(
+        Admit(
+            group(),
+            attempt(),
+            Source(hex_bytes(b"01"), true),
+            Approvals(
+                recording: false,
+                foreign: list.new(),
+                exec: list.new(),
+                workdir: "/w",
+                old: None,
+                packages: list.new(),
+                publish: Some(PublishLimits(
+                    cpu_seconds: 5u64,
+                    memory_bytes: 1024u64,
+                    wall_ms: 2000u64,
+                )),
+            ),
+            72623859790382856u64,
+        ),
+        "0c000000010000006703000000000000000807060504030201181716151413121102000000010000000101000000000000000000020000002f7700000000000000000100000005000000000000000004000000000000d0070000000000000807060504030201",
+    )
+        && ok
+    ok = vector_request(
+        AdmitData(attempt(), hex_bytes(b"0102")),
+        "0d00000008070605040302011817161514131211020000000102",
+    )
+        && ok
     ok = vector_request(AdmitEnd(attempt()), "0e00000008070605040302011817161514131211") && ok
     ok = vector_request(Assemble(attempt()), "0f00000008070605040302011817161514131211") && ok
-    ok = vector_request(CutoverAck(serving(), attempt()),
-        "100000000100000067030000000000000001000000070000000000000008070605040302011817161514131211") &&
-        ok
+    ok = vector_request(
+        CutoverAck(serving(), attempt()),
+        "100000000100000067030000000000000001000000070000000000000008070605040302011817161514131211",
+    )
+        && ok
     ok = vector_request(CollectAbort, "11000000") && ok
-    ok = vector_request(SelectServing(serving(), 7u64),
-        "12000000010000006703000000000000000100000007000000000000000700000000000000") && ok
+    ok = vector_request(
+        SelectServing(serving(), 7u64),
+        "12000000010000006703000000000000000100000007000000000000000700000000000000",
+    )
+        && ok
     ok = vector_request(DeleteStore("g", "/s"), "130000000100000067020000002f73") && ok
-    ok = vector_request(PlacesAnswered(serving(), 2u64, hex_bytes(b"00")),
-        "140000000100000067030000000000000001000000070000000000000002000000000000000100000000") &&
-        ok
+    ok = vector_request(
+        PlacesAnswered(serving(), 2u64, hex_bytes(b"00")),
+        "140000000100000067030000000000000001000000070000000000000002000000000000000100000000",
+    )
+        && ok
     ok = vector_request(PlaceFound("g", Waking), "15000000010000006702000000") && ok
-    ok = vector_request(StartLink("a", 2u64, 3u64, hex_bytes(b"aa")),
-        "1600000001000000610200000000000000030000000000000001000000aa") && ok
+    ok = vector_request(
+        StartLink("a", 2u64, 3u64, hex_bytes(b"aa")),
+        "1600000001000000610200000000000000030000000000000001000000aa",
+    )
+        && ok
     ok = vector_request(EdgeRoutes(hex_bytes(b"0102")), "17000000020000000102") && ok
     let mut wanted: List[Wanted] = list.new()
-    list.push(mut wanted,
-        GroupKey(hex_bytes(b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")))
-    list.push(mut wanted,
-        ArchiveKey(hex_bytes(b"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")))
-    ok = vector_event(Need(attempt(), take wanted, true),
-        "0d00000008070605040302011817161514131211020000000000000020000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0300000020000000bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb01") &&
-        ok
-    ok = vector_event(Admitted(attempt(),
-        hex_bytes(b"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"), Summary(
-        root_limit: 1024u64, old_root_limit: 2048u64,
-        grants: Grants(added: one("Clock"), dropped: one("Dir=a")), bindings: one(
-        Binding(kind: Clock, slot: 3u32, param: "clock", values: one("Clock"), policy: None)),
-        target: "t", n_place: 3u64, gate: None, sizing: None), "l"),
-        "0e0000000807060504030201181716151413121120000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc000400000000000000080000000000000100000005000000436c6f636b01000000050000004469723d6101000000020000000300000005000000636c6f636b0100000005000000436c6f636b00000000010000007403000000000000000000000000000000010000006c") &&
-        ok
-    ok = vector_event(Admitted(attempt(),
-        hex_bytes(b"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"), Summary(
-        root_limit: 1024u64, old_root_limit: 2048u64,
-        grants: Grants(added: one("Clock"), dropped: one("Dir=a")), bindings: one(
-        Binding(kind: Clock, slot: 3u32, param: "clock", values: one("Clock"), policy: None)),
-        target: "t", n_place: 3u64, gate: Some(
-        Green(tree: hex_bytes(b"aa"), root: hex_bytes(b"bb"), toolchain: hex_bytes(b"cc"))),
-        sizing: None), "l"),
-        "0e0000000807060504030201181716151413121120000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc000400000000000000080000000000000100000005000000436c6f636b01000000050000004469723d6101000000020000000300000005000000636c6f636b0100000005000000436c6f636b00000000010000007403000000000000000100000001000000aa01000000bb01000000cc00000000010000006c") &&
-        ok
-    ok = vector_event(Assembled(attempt(),
-        hex_bytes(b"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"),
-        hex_bytes(b"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"), 5u64, 6u64),
-        "0f0000000807060504030201181716151413121120000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20000000dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd05000000000000000600000000000000") &&
-        ok
-    ok = vector_event(AdmissionFailed(attempt(), Denied("no")),
-        "100000000807060504030201181716151413121100000000020000006e6f") && ok
-    ok = vector_event(AdmissionFailed(attempt(), Uncompiled("no")),
-        "100000000807060504030201181716151413121103000000020000006e6f") && ok
-    ok = vector_event(AdmissionFailed(attempt(), Limited(BuildChild, MemoryLimit(1024u64), "om")),
-        "10000000080706050403020118171615141312110400000000000000010000000004000000000000020000006f6d") &&
-        ok
-    ok = vector_event(AdmissionFailed(attempt(), Red(pair("a", "b"))),
-        "1000000008070605040302011817161514131211050000000200000001000000610100000062") && ok
-    ok = vector_event(AdmissionFailed(attempt(), GateLost("x")),
-        "1000000008070605040302011817161514131211060000000100000078") && ok
-    ok = vector_event(AdmissionFailed(attempt(), Pack7(7u32, "sym", "launch")),
-        "100000000807060504030201181716151413121107000000070000000300000073796d060000006c61756e6368") &&
-        ok
-    ok = vector_tree(Tree(package: ".", grants: one("G"), dirs: one("d"),
-        files: one(places.TreeFile(path: "a", content: hex_bytes(b"0102"))),
-        required_entries: one(RequiredEntry(kind: Query, key: hex_bytes(b"aabb")))),
-        "010000002e010000000100000047010000000100000064010000000100000061020000000102010000000200000002000000aabb") &&
-        ok
-    ok = vector_manifest(Manifest(package: ".", grants: one("G"), dirs: one("d"),
-        required_entries: one(RequiredEntry(kind: Query, key: hex_bytes(b"aabb"))), files: one(
-        ManifestFile(path: "a",
-        digest: hex_bytes(b"a12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f63222"),
-        len: 2u64))),
-        "010000002e010000000100000047010000000100000064010000000200000002000000aabb01000000010000006120000000a12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f632220200000000000000") &&
-        ok
-    ok = vector_event(CutoverResult(serving(), attempt(), PlaceInstalled(4u64, true)),
-        "11000000010000006703000000000000000100000007000000000000000807060504030201181716151413121105000000040000000000000001") &&
-        ok
+    list.push(
+        mut wanted,
+        GroupKey(hex_bytes(b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")),
+    )
+    list.push(
+        mut wanted,
+        ArchiveKey(hex_bytes(b"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")),
+    )
+    ok = vector_event(
+        Need(attempt(), take wanted, true),
+        "0d00000008070605040302011817161514131211020000000000000020000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0300000020000000bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb01",
+    )
+        && ok
+    ok = vector_event(
+        Admitted(
+            attempt(),
+            hex_bytes(b"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"),
+            Summary(
+                root_limit: 1024u64,
+                old_root_limit: 2048u64,
+                grants: Grants(added: one("Clock"), dropped: one("Dir=a")),
+                bindings: one(Binding(
+                    kind: Clock,
+                    slot: 3u32,
+                    param: "clock",
+                    values: one("Clock"),
+                    policy: None,
+                )),
+                target: "t",
+                n_place: 3u64,
+                gate: None,
+                sizing: None,
+            ),
+            "l",
+        ),
+        "0e0000000807060504030201181716151413121120000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc000400000000000000080000000000000100000005000000436c6f636b01000000050000004469723d6101000000020000000300000005000000636c6f636b0100000005000000436c6f636b00000000010000007403000000000000000000000000000000010000006c",
+    )
+        && ok
+    ok = vector_event(
+        Admitted(
+            attempt(),
+            hex_bytes(b"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"),
+            Summary(
+                root_limit: 1024u64,
+                old_root_limit: 2048u64,
+                grants: Grants(added: one("Clock"), dropped: one("Dir=a")),
+                bindings: one(Binding(
+                    kind: Clock,
+                    slot: 3u32,
+                    param: "clock",
+                    values: one("Clock"),
+                    policy: None,
+                )),
+                target: "t",
+                n_place: 3u64,
+                gate: Some(Green(
+                    tree: hex_bytes(b"aa"),
+                    root: hex_bytes(b"bb"),
+                    toolchain: hex_bytes(b"cc"),
+                )),
+                sizing: None,
+            ),
+            "l",
+        ),
+        "0e0000000807060504030201181716151413121120000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc000400000000000000080000000000000100000005000000436c6f636b01000000050000004469723d6101000000020000000300000005000000636c6f636b0100000005000000436c6f636b00000000010000007403000000000000000100000001000000aa01000000bb01000000cc00000000010000006c",
+    )
+        && ok
+    ok = vector_event(
+        Assembled(
+            attempt(),
+            hex_bytes(b"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"),
+            hex_bytes(b"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"),
+            5u64,
+            6u64,
+        ),
+        "0f0000000807060504030201181716151413121120000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20000000dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd05000000000000000600000000000000",
+    )
+        && ok
+    ok = vector_event(
+        AdmissionFailed(attempt(), Denied("no")),
+        "100000000807060504030201181716151413121100000000020000006e6f",
+    )
+        && ok
+    ok = vector_event(
+        AdmissionFailed(attempt(), Uncompiled("no")),
+        "100000000807060504030201181716151413121103000000020000006e6f",
+    )
+        && ok
+    ok = vector_event(
+        AdmissionFailed(attempt(), Limited(BuildChild, MemoryLimit(1024u64), "om")),
+        "10000000080706050403020118171615141312110400000000000000010000000004000000000000020000006f6d",
+    )
+        && ok
+    ok = vector_event(
+        AdmissionFailed(attempt(), Red(pair("a", "b"))),
+        "1000000008070605040302011817161514131211050000000200000001000000610100000062",
+    )
+        && ok
+    ok = vector_event(
+        AdmissionFailed(attempt(), GateLost("x")),
+        "1000000008070605040302011817161514131211060000000100000078",
+    )
+        && ok
+    ok = vector_event(
+        AdmissionFailed(attempt(), Pack7(7u32, "sym", "launch")),
+        "100000000807060504030201181716151413121107000000070000000300000073796d060000006c61756e6368",
+    )
+        && ok
+    ok = vector_tree(
+        Tree(
+            package: ".",
+            grants: one("G"),
+            dirs: one("d"),
+            files: one(places.TreeFile(path: "a", content: hex_bytes(b"0102"))),
+            required_entries: one(RequiredEntry(kind: Query, key: hex_bytes(b"aabb"))),
+        ),
+        "010000002e010000000100000047010000000100000064010000000100000061020000000102010000000200000002000000aabb",
+    )
+        && ok
+    ok = vector_manifest(
+        Manifest(
+            package: ".",
+            grants: one("G"),
+            dirs: one("d"),
+            required_entries: one(RequiredEntry(kind: Query, key: hex_bytes(b"aabb"))),
+            files: one(ManifestFile(
+                path: "a",
+                digest: hex_bytes(
+                    b"a12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f63222",
+                ),
+                len: 2u64,
+            )),
+        ),
+        "010000002e010000000100000047010000000100000064010000000200000002000000aabb01000000010000006120000000a12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f632220200000000000000",
+    )
+        && ok
+    ok = vector_event(
+        CutoverResult(serving(), attempt(), PlaceInstalled(4u64, true)),
+        "11000000010000006703000000000000000100000007000000000000000807060504030201181716151413121105000000040000000000000001",
+    )
+        && ok
     ok = vector_event(StoreDeleted("g"), "130000000100000067") && ok
-    ok = vector_event(PlacesAsked(serving(), 2u64, "p", hex_bytes(b"02aa")),
-        "1400000001000000670300000000000000010000000700000000000000020000000000000001000000700200000002aa") &&
-        ok
+    ok = vector_event(
+        PlacesAsked(serving(), 2u64, "p", hex_bytes(b"02aa")),
+        "1400000001000000670300000000000000010000000700000000000000020000000000000001000000700200000002aa",
+    )
+        && ok
     ok = vector_event(PlaceSought("g"), "150000000100000067") && ok
     ok = vector_event(
         LinkEnded(3u64, End(status: Code(66i32), report: None, readable: false, oom_kills: None)),
-        "1600000003000000000000000000000042000000000000000000000000") && ok
+        "1600000003000000000000000000000042000000000000000000000000",
+    )
+        && ok
     let Ok(Start(_)) = install_envelope_size(MAX_MOVE_ENVELOPE) else {
         return Error(())
     }

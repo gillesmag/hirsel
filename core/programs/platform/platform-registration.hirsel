@@ -1,7 +1,9 @@
 // Group generation keys survive retirement. A class name also survives withdrawal,
 // so a relay that missed the change can still export it on its next inventory pass.
-fn next_registration(h: Host, cursor: Option[operator.RegistrationKey]) -> Result[operator.Answer,
-    Refused] waits {
+fn next_registration(
+    h: Host,
+    cursor: Option[operator.RegistrationKey],
+) -> Result[operator.Answer, Refused] waits {
     let reader = st(store.reader(h.db, 0u64))?
     let snap = store.snapshot(h.db)
     let version = store.version(snap)
@@ -20,15 +22,24 @@ fn next_registration(h: Host, cursor: Option[operator.RegistrationKey]) -> Resul
             None => (),
         }
         if with_groups {
-            let mut rows = st(
-                store.scan(reader, snap, h.t.name_generations, take groups, Unbounded))?
+            let mut rows = st(store.scan(
+                reader,
+                snap,
+                h.t.name_generations,
+                take groups,
+                Unbounded,
+            ))?
             if let Some((name, _)) = st(store.next(reader, mut rows))? {
                 let mut facts: Option[operator.RegistrationFacts] = None
                 if let Some(g) = st(store.get(reader, snap, h.t.groups, name))? {
                     if option.is_none(g.retiring) {
                         let parent = match g.class {
-                            Some(class) => Some(operator.RegisteredParent(
-                                hub: string.from(class.hub), param: string.from(class.param))),
+                            Some(
+                                class,
+                            ) => Some(operator.RegisteredParent(
+                                hub: string.from(class.hub),
+                                param: string.from(class.param),
+                            )),
                             None => None,
                         }
                         facts = Some(RegisteredGroup(g.incarnation, take parent))
@@ -36,8 +47,11 @@ fn next_registration(h: Host, cursor: Option[operator.RegistrationKey]) -> Resul
                 }
                 let seat = class_seat_offer(h, reader, snap, name)?
                 return Ok(RegistrationAnswer(Some(operator.RegistrationRow(
-                    at: GroupRegistration(string.from(name)), version, facts: take facts,
-                    class_seat: take seat))))
+                    at: GroupRegistration(string.from(name)),
+                    version,
+                    facts: take facts,
+                    class_seat: take seat,
+                ))))
             }
         }
         let mut rows = st(store.scan(reader, snap, h.t.class_names, take classes, Unbounded))?
@@ -46,24 +60,35 @@ fn next_registration(h: Host, cursor: Option[operator.RegistrationKey]) -> Resul
             if let Some(c) = st(store.get(reader, snap, h.t.classes, id))? {
                 if option.is_none(c.ending) {
                     let (template, approved): (Option[Bytes], Bytes) = match c.template {
-                        FixedTemplate(line) => (Some(clone(line.recipe)), plan_bytes(
-                            line.bindings)),
+                        FixedTemplate(
+                            line,
+                        ) => (Some(clone(line.recipe)), plan_bytes(line.bindings)),
                         OpenTemplate(line) => (None, plan_bytes(line.kinds)),
                     }
-                    facts = Some(RegisteredClass(take template,
-                        inline_head(sha256.hash(approved), 32u64), c.children))
+                    facts = Some(RegisteredClass(
+                        take template,
+                        inline_head(sha256.hash(approved), 32u64),
+                        c.children,
+                    ))
                 }
             }
             return Ok(RegistrationAnswer(Some(operator.RegistrationRow(
-                at: ClassRegistration(string.from(id.hub), string.from(id.param)), version,
-                facts: take facts, class_seat: None))))
+                at: ClassRegistration(string.from(id.hub), string.from(id.param)),
+                version,
+                facts: take facts,
+                class_seat: None,
+            ))))
         }
     }
     Ok(RegistrationAnswer(None))
 }
 
-fn class_seat_offer(h: Host, reader: store.Reader, snap: store.Snapshot, name: String) -> Result[
-    Option[operator.SignedClassSeat], Refused] waits {
+fn class_seat_offer(
+    h: Host,
+    reader: store.Reader,
+    snap: store.Snapshot,
+    name: String,
+) -> Result[Option[operator.SignedClassSeat], Refused] waits {
     let Some(assignment) = st(store.get(reader, snap, h.t.assignments, name))? else {
         return Ok(None)
     }
@@ -87,15 +112,18 @@ fn class_seat_offer(h: Host, reader: store.Reader, snap: store.Snapshot, name: S
     } else {
         None
     }
-    Ok(Some(operator.SignedClassSeat(binding: take binding,
-        assignment_signature: clone(orig_signature), signature: take signature,
-        retirement: take retirement)))
+    Ok(Some(operator.SignedClassSeat(
+        binding: take binding,
+        assignment_signature: clone(orig_signature),
+        signature: take signature,
+        retirement: take retirement,
+    )))
 }
 
 fn catalog_class_signature(h: Host, key: Secret, message: Bytes) -> Result[Bytes, Refused] {
     let mut signature: Bytes = list.with_capacity(64)
-    let width = secret.sign(key, Ed25519, h.random, message, mut signature) ?=> |_| Missing(
-        "catalog signature")
+    let width = secret.sign(key, Ed25519, h.random, message, mut signature)
+        ?=> |_| Missing("catalog signature")
     if width != 64u64 {
         return Error(Missing("catalog signature"))
     }

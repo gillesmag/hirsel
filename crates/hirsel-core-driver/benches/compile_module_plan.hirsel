@@ -80,14 +80,29 @@ fn matches(path: String, pattern: String) -> bool {
     path == pattern
 }
 
-fn job(take name: String, take needs: List[String], take paths: List[String],
-    take commands: List[String], take oses: List[String], take versions: List[String]) -> Job {
+fn job(
+    take name: String,
+    take needs: List[String],
+    take paths: List[String],
+    take commands: List[String],
+    take oses: List[String],
+    take versions: List[String],
+) -> Job {
     let mut branches: List[String] = list.new()
     list.push(mut branches, "main")
     list.push(mut branches, "release/")
-    Job(name: name, needs: needs, paths: paths, branches: branches, on_pull: true,
-        on_tag: false, image: "ghcr.io/hirsel/ci:2026.11", commands: commands, oses: oses,
-        versions: versions)
+    Job(
+        name: name,
+        needs: needs,
+        paths: paths,
+        branches: branches,
+        on_pull: true,
+        on_tag: false,
+        image: "ghcr.io/hirsel/ci:2026.11",
+        commands: commands,
+        oses: oses,
+        versions: versions,
+    )
 }
 
 fn words(take a: String, take b: String, take c: String) -> List[String] {
@@ -103,24 +118,69 @@ fn words(take a: String, take b: String, take c: String) -> List[String] {
 fn pipeline() -> List[Job] {
     let none: List[String] = list.new()
     let mut jobs: List[Job] = list.new()
-    list.push(mut jobs, job("lint", clone(none), words("src/**", "*.toml", ""),
-        words("cargo fmt --check", "cargo clippy -D warnings", "taplo check"),
-        words("linux", "", ""), words("stable", "", "")))
-    list.push(mut jobs, job("build", words("lint", "", ""), words("src/**", "crates/**",
-        "Cargo.lock"), words("cargo build --locked", "cargo doc --no-deps", ""),
-        words("linux", "macos", "windows"), words("stable", "beta", "1.92")))
-    list.push(mut jobs, job("test", words("build", "", ""), words("src/**", "crates/**",
-        "tests/**"), words("cargo test --locked", "cargo test --doc", ""),
-        words("linux", "macos", "windows"), words("stable", "beta", "")))
-    list.push(mut jobs, job("docs", words("build", "", ""), words("docs/**", "*.md", ""),
-        words("mdbook build docs", "lychee docs", ""), words("linux", "", ""),
-        words("stable", "", "")))
-    list.push(mut jobs, job("bench", words("test", "", ""), words("benches/**",
-        "crates/**", ""), words("cargo bench --no-run", "", ""), words("linux", "", ""),
-        words("stable", "", "")))
-    let mut release = job("release", words("test", "docs", ""), clone(none),
+    list.push(
+        mut jobs,
+        job(
+            "lint",
+            clone(none),
+            words("src/**", "*.toml", ""),
+            words("cargo fmt --check", "cargo clippy -D warnings", "taplo check"),
+            words("linux", "", ""),
+            words("stable", "", ""),
+        ),
+    )
+    list.push(
+        mut jobs,
+        job(
+            "build",
+            words("lint", "", ""),
+            words("src/**", "crates/**", "Cargo.lock"),
+            words("cargo build --locked", "cargo doc --no-deps", ""),
+            words("linux", "macos", "windows"),
+            words("stable", "beta", "1.92"),
+        ),
+    )
+    list.push(
+        mut jobs,
+        job(
+            "test",
+            words("build", "", ""),
+            words("src/**", "crates/**", "tests/**"),
+            words("cargo test --locked", "cargo test --doc", ""),
+            words("linux", "macos", "windows"),
+            words("stable", "beta", ""),
+        ),
+    )
+    list.push(
+        mut jobs,
+        job(
+            "docs",
+            words("build", "", ""),
+            words("docs/**", "*.md", ""),
+            words("mdbook build docs", "lychee docs", ""),
+            words("linux", "", ""),
+            words("stable", "", ""),
+        ),
+    )
+    list.push(
+        mut jobs,
+        job(
+            "bench",
+            words("test", "", ""),
+            words("benches/**", "crates/**", ""),
+            words("cargo bench --no-run", "", ""),
+            words("linux", "", ""),
+            words("stable", "", ""),
+        ),
+    )
+    let mut release = job(
+        "release",
+        words("test", "docs", ""),
+        clone(none),
         words("cargo package", "cargo publish --dry-run", "gh release create"),
-        words("linux", "", ""), words("stable", "", ""))
+        words("linux", "", ""),
+        words("stable", "", ""),
+    )
     release.on_pull = false
     release.on_tag = true
     list.push(mut jobs, take release)
@@ -134,8 +194,10 @@ fn selected(j: Job, e: Event) -> bool {
         Push => {
             let mut hit = false
             for b in j.branches {
-                if e.branch == b || string.byte_len(b) > 0 && starts(e.branch, b)
-                    && string.as_bytes(b)[string.byte_len(b) - 1] == b'/' {
+                if e.branch == b
+                    || string.byte_len(b) > 0
+                        && starts(e.branch, b)
+                        && string.as_bytes(b)[string.byte_len(b) - 1] == b'/' {
                     hit = true
                 }
             }
@@ -202,10 +264,20 @@ fn plan(e: Event) -> List[Step] {
             for version in jobs[i].versions {
                 let mut argv: List[String] = list.new()
                 for c in jobs[i].commands {
-                    list.push(mut argv, "docker run \(jobs[i].image) --os \(os) --toolchain \(version) -- \(c)")
+                    list.push(
+                        mut argv, "docker run \(jobs[i].image) --os \(os) --toolchain \(version) -- \(c)",
+                    )
                 }
-                list.push(mut steps, Step(job: clone(jobs[i].name), os: clone(os),
-                    version: clone(version), argv: argv, level: l))
+                list.push(
+                    mut steps,
+                    Step(
+                        job: clone(jobs[i].name),
+                        os: clone(os),
+                        version: clone(version),
+                        argv: argv,
+                        level: l,
+                    ),
+                )
             }
         }
     }

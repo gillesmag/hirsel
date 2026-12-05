@@ -3,7 +3,7 @@
 const VALUES: Inline[u8, 256] = alphabet_values()
 
 fn alphabet_values() -> Inline[u8, 256] noalloc {
-    let mut values: Inline[u8, 256] =[255; 256]
+    let mut values: Inline[u8, 256] = [255; 256]
     for i in 0u8 .. 26 {
         values[b'A' + i] = i
         values[b'a' + i] = 26 + i
@@ -22,7 +22,8 @@ fn value(x: u8) -> u8 noalloc {
 
 pkg fn encode_group(b: Bytes, offset: u64) -> (u8, u8, u8, u8) noalloc {
     let alphabet = string.as_bytes(
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/",
+    )
     let a: u64 = int.widen(b[offset])
     let more = list.len(b) - offset
     let mid: u64 = if more >= 2 {
@@ -35,15 +36,20 @@ pkg fn encode_group(b: Bytes, offset: u64) -> (u8, u8, u8, u8) noalloc {
     } else {
         0u64
     }
-    (alphabet[a >> 2], alphabet[((a & 3) << 4) | (mid >> 4)], if more >= 2 {
-        alphabet[((mid & 15) << 2) | (low >> 6)]
-    } else {
-        b'='
-    }, if more >= 3 {
-        alphabet[low & 63]
-    } else {
-        b'='
-    })
+    (
+        alphabet[a >> 2],
+        alphabet[((a & 3) << 4) | (mid >> 4)],
+        if more >= 2 {
+            alphabet[((mid & 15) << 2) | (low >> 6)]
+        } else {
+            b'='
+        },
+        if more >= 3 {
+            alphabet[low & 63]
+        } else {
+            b'='
+        },
+    )
 }
 
 /// Appends RFC 4648's standard alphabet with '=' padding, 4 * ceil(len(b) / 3) bytes. Fails:
@@ -60,10 +66,75 @@ pub fn encode_bytes(mut out: Bytes, b: Bytes) {
 }
 
 // RFC 4648 section 5's alphabet in value order.
-const URL: Inline[char, 64] =['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N',
-    'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', 'a', 'b', 'c', 'd', 'e', 'f', 'g',
-    'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
-    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '-', '_']
+const URL: Inline[
+    char,
+    64,
+] = [
+    'A',
+    'B',
+    'C',
+    'D',
+    'E',
+    'F',
+    'G',
+    'H',
+    'I',
+    'J',
+    'K',
+    'L',
+    'M',
+    'N',
+    'O',
+    'P',
+    'Q',
+    'R',
+    'S',
+    'T',
+    'U',
+    'V',
+    'W',
+    'X',
+    'Y',
+    'Z',
+    'a',
+    'b',
+    'c',
+    'd',
+    'e',
+    'f',
+    'g',
+    'h',
+    'i',
+    'j',
+    'k',
+    'l',
+    'm',
+    'n',
+    'o',
+    'p',
+    'q',
+    'r',
+    's',
+    't',
+    'u',
+    'v',
+    'w',
+    'x',
+    'y',
+    'z',
+    '0',
+    '1',
+    '2',
+    '3',
+    '4',
+    '5',
+    '6',
+    '7',
+    '8',
+    '9',
+    '-',
+    '_',
+]
 
 fn push_url(mut out: String, bits: u64) {
     string.push_char(mut out, URL[bits & 63])
@@ -76,13 +147,14 @@ pub fn encode_url(mut out: String, b: Bytes, padded: bool) {
     let n = list.len(b)
     let tail = n % 3
     let full = n - tail
-    let size = full / 3 * 4 + if tail == 0 {
-        0
-    } else if padded {
-        4
-    } else {
-        tail + 1
-    }
+    let size = full / 3 * 4
+        + if tail == 0 {
+            0
+        } else if padded {
+            4
+        } else {
+            tail + 1
+        }
     string.reserve(mut out, size)
     let mut at: u64 = 0
     while at < full {
@@ -130,19 +202,56 @@ fn decode_value(b: u8, url: bool) -> u8 noalloc {
 }
 
 // Added (mod 256) to a digit by its high nibble; '/' (0x2f) takes entry 1.
-const ROLL: Inline[u8, 16] =[0, 16, 19, 4, 191, 191, 185, 185, 0, 0, 0, 0, 0, 0, 0, 0]
+const ROLL: Inline[u8, 16] = [0, 16, 19, 4, 191, 191, 185, 185, 0, 0, 0, 0, 0, 0, 0, 0]
 
 // Each u32 lane holds 24 output bits in its low three bytes, high byte first.
-const PACK: Inline[u8, 32] =[2, 1, 0, 6, 5, 4, 10, 9, 8, 14, 13, 12, 18, 17, 16, 22, 21, 20, 26, 25,
-    24, 30, 29, 28, 255, 255, 255, 255, 255, 255, 255, 255]
+const PACK: Inline[
+    u8,
+    32,
+] = [
+    2,
+    1,
+    0,
+    6,
+    5,
+    4,
+    10,
+    9,
+    8,
+    14,
+    13,
+    12,
+    18,
+    17,
+    16,
+    22,
+    21,
+    20,
+    26,
+    25,
+    24,
+    30,
+    29,
+    28,
+    255,
+    255,
+    255,
+    255,
+    255,
+    255,
+    255,
+    255,
+]
 
 // Intersect the class of the high nibble with the forbidden low-nibble
 // classes. Bits 0..3 represent +/, 0..9, A..O/a..o and P..Z/p..z.
 // Bit 4 covers all other high nibbles.
-const HIGH_CLASS: Inline[u8, 16] =[16, 16, 1, 2, 4, 8, 4, 8, 16, 16, 16, 16, 16, 16, 16, 16]
+const HIGH_CLASS: Inline[u8, 16] = [16, 16, 1, 2, 4, 8, 4, 8, 16, 16, 16, 16, 16, 16, 16, 16]
 
-const LOW_FORBIDDEN: Inline[u8, 16] =[21, 17, 17, 17, 17, 17, 17, 17, 17, 17, 19, 26, 27, 27, 27,
-    26]
+const LOW_FORBIDDEN: Inline[
+    u8,
+    16,
+] = [21, 17, 17, 17, 17, 17, 17, 17, 17, 17, 19, 26, 27, 27, 27, 26]
 
 fn decode_blocks(b: Bytes, end: u64, mut out: Bytes, start: u64) -> bool noalloc {
     let mut src: u64 = 0

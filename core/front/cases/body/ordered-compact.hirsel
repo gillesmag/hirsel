@@ -37,17 +37,28 @@ type Doc: key + ordered {
 type Tag: ordered = Low(u64) | High(u8)
 
 fn write_doc[in r](take w: Writer[Doc, in r], s: String) -> Result[Child[Doc], BuildError] {
-    emit(take w, Doc(text: emit(fn(take t: Writer[Text, in r]) -> Result[Child[Text], BuildError] {
-        writer.push(mut t, s)?
-        writer.close(take t)
-    })))
+    emit(
+        take w,
+        Doc(
+            text: emit(
+                fn(take t: Writer[Text, in r]) -> Result[Child[Text], BuildError] {
+                    writer.push(mut t, s)?
+                    writer.close(take t)
+                },
+            ),
+        ),
+    )
 }
 
 fn make_doc(r: Region, s: String) -> Doc in r {
-    let b = result.unwrap(build_stream_in(r, bytes 128, fn(take w: Writer[Doc, in r]) -> Result[
-        Child[Doc], BuildError] {
-        write_doc(take w, s)
-    }))
+    let b = result
+        .unwrap(build_stream_in(
+        r,
+        bytes 128,
+        fn(take w: Writer[Doc, in r]) -> Result[Child[Doc], BuildError] {
+            write_doc(take w, s)
+        },
+    ))
     finish(take b)
 }
 
@@ -60,10 +71,14 @@ fn write_tag[in r](take w: Writer[Tag, in r], high: bool, x: u8) -> Result[Child
 }
 
 fn make_tag(r: Region, high: bool, x: u8) -> Tag in r {
-    let b = result.unwrap(build_stream_in(r, bytes 64, fn(take w: Writer[Tag, in r]) -> Result[
-        Child[Tag], BuildError] {
-        write_tag(take w, high, x)
-    }))
+    let b = result
+        .unwrap(build_stream_in(
+        r,
+        bytes 64,
+        fn(take w: Writer[Tag, in r]) -> Result[Child[Tag], BuildError] {
+            write_tag(take w, high, x)
+        },
+    ))
     finish(take b)
 }
 

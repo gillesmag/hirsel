@@ -42,7 +42,7 @@ fn count(xs: Inline[u8, WIDE]) -> u64 {
 fn go() -> u64 {
     let key = Key(data: narrow(widen([1; 32])))
     let halves = Halves(low: [2; 16], high: [3; 16])
-    let wide: Inline[u8, 48] =[0; 48]
+    let wide: Inline[u8, 48] = [0; 48]
     let a: u64 = int.widen(key.data[31])
     let b: u64 = int.widen(halves.low[15])
     count(wide) + a + b - 3

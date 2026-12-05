@@ -47,13 +47,21 @@ const READY_SLOT: String = "ready"
 
 /// A queue family. `on_expiry` is the transact entry that runs when an item's lease
 /// expires on its `max_attempts`-th hand-out. `max_attempts` 0 is `AttemptLimit`.
-pub fn family[A: codec](name: Bytes, lease_ms: u64, max_attempts: u64, take on_expiry: Entry[
-    Released[A]]) -> Result[Family[A], Error] {
+pub fn family[A: codec](
+    name: Bytes,
+    lease_ms: u64,
+    max_attempts: u64,
+    take on_expiry: Entry[Released[A]],
+) -> Result[Family[A], Error] {
     if max_attempts == 0u64 {
         return Error(AttemptLimit)
     }
-    Ok(Family(name: clone(name), lease_ms: lease_ms, max_attempts: max_attempts,
-        release: take on_expiry))
+    Ok(Family(
+        name: clone(name),
+        lease_ms: lease_ms,
+        max_attempts: max_attempts,
+        release: take on_expiry,
+    ))
 }
 
 pub fn ready_table(t: Tables) -> store.Table[Slot, ()] {
@@ -91,17 +99,34 @@ fn slot_at(lease: Lease, id: Id) -> Slot {
 }
 
 fn queue_bounds(name: Bytes, key: Bytes) -> (Slot, Slot) {
-    let low = Slot(family: clone(name), key: clone(key), order: 0u64, id: Id(store_hi: 0u64,
-        store_lo: 0u64, branch: 0u32, version: 0u64, index: 0u64))
-    let high = Slot(family: clone(name), key: clone(key), order: 18446744073709551615u64, id: Id(
-        store_hi: 18446744073709551615u64, store_lo: 18446744073709551615u64, branch: 4294967295u32,
-        version: 18446744073709551615u64, index: 18446744073709551615u64))
+    let low = Slot(
+        family: clone(name),
+        key: clone(key),
+        order: 0u64,
+        id: Id(store_hi: 0u64, store_lo: 0u64, branch: 0u32, version: 0u64, index: 0u64),
+    )
+    let high = Slot(
+        family: clone(name),
+        key: clone(key),
+        order: 18446744073709551615u64,
+        id: Id(
+            store_hi: 18446744073709551615u64,
+            store_lo: 18446744073709551615u64,
+            branch: 4294967295u32,
+            version: 18446744073709551615u64,
+            index: 18446744073709551615u64,
+        ),
+    )
     (take low, take high)
 }
 
 // The queue's marker is its low bound: no item has a zero Id, so no slot has this key.
-fn first_slot(tx: store.Tx, t: Tables, name: Bytes, key: Bytes) -> Result[Option[Slot],
-    store.Error] {
+fn first_slot(
+    tx: store.Tx,
+    t: Tables,
+    name: Bytes,
+    key: Bytes,
+) -> Result[Option[Slot], store.Error] {
     let (take marker, take high) = queue_bounds(name, key)
     let mut slots = store.range(tx, t.ready, Excluded(take marker), Included(take high))?
     match store.next_in(tx, mut slots)? {
@@ -130,20 +155,33 @@ fn settle_marker(mut tx: store.Tx, t: Tables, name: Bytes, key: Bytes) -> Result
 
 /// Writes one item to the family's queue `key`. Due now, a client may claim it once
 /// this transaction commits; due later, the head makes it claimable at its due time.
-pub fn enqueue[A: codec](mut tx: store.Tx, t: Tables, entries: Entries, f: Family[A], key: Bytes,
-    take arg: A, when: Due) -> Result[Id, Error] {
+pub fn enqueue[A: codec](
+    mut tx: store.Tx,
+    t: Tables,
+    entries: Entries,
+    f: Family[A],
+    key: Bytes,
+    take arg: A,
+    when: Due,
+) -> Result[Id, Error] {
     let (id, at) = allocate_id(mut tx, t, entries, f.release)?
     let due = match when {
         AfterCommit => at,
         At(due) => due
     }
     let ready = due <= at
-    let lease = Lease(family: copy_bytes(f.name)?, key: copy_bytes(key)?, lease_ms: f.lease_ms,
-        max_attempts: f.max_attempts, order: due, phase: if ready {
-        Ready
-    } else {
-        Scheduled
-    })
+    let lease = Lease(
+        family: copy_bytes(f.name)?,
+        key: copy_bytes(key)?,
+        lease_ms: f.lease_ms,
+        max_attempts: f.max_attempts,
+        order: due,
+        phase: if ready {
+            Ready
+        } else {
+            Scheduled
+        },
+    )
     let slot = slot_at(lease, id)
     let item = Released(id: id, arg: take arg)
     write_at(mut tx, t, f.release, id, item, when, at, Queued(take lease))?
@@ -159,8 +197,13 @@ const INHERITED_SWEEP: u64 = 32u64
 /// the queue has no ready item. The fence is the item's hand-out count. A slot a fork
 /// inherited names an inert trigger: a claim deletes up to 32 of them and then answers
 /// None. The marker goes with the queue's last slot.
-pub fn claim[A: codec](mut tx: store.Tx, t: Tables, f: Family[A], key: Bytes, who: store.Caller) ->
-    Result[Option[Claimed[A]], Error] {
+pub fn claim[A: codec](
+    mut tx: store.Tx,
+    t: Tables,
+    f: Family[A],
+    key: Bytes,
+    who: store.Caller,
+) -> Result[Option[Claimed[A]], Error] {
     let info = store.info(mut tx)
     let mut swept = 0u64
     while swept < INHERITED_SWEEP {
@@ -168,8 +211,9 @@ pub fn claim[A: codec](mut tx: store.Tx, t: Tables, f: Family[A], key: Bytes, wh
             settle_marker(mut tx, t, f.name, key)?
             return Ok(None)
         }
-        if slot.id.store_hi == info.id.store.hi && slot.id.store_lo == info.id.store.lo &&
-            slot.id.branch == info.id.branch {
+        if slot.id.store_hi == info.id.store.hi
+            && slot.id.store_lo == info.id.store.lo
+            && slot.id.branch == info.id.branch {
             return hand_out(mut tx, t, f, take slot, who, info.at)
         }
         let _ = stored(store.delete(mut tx, t.ready, slot))?
@@ -178,8 +222,14 @@ pub fn claim[A: codec](mut tx: store.Tx, t: Tables, f: Family[A], key: Bytes, wh
     Ok(None)
 }
 
-fn hand_out[A: codec](mut tx: store.Tx, t: Tables, f: Family[A], take slot: Slot, who: store.Caller,
-    at: u64) -> Result[Option[Claimed[A]], Error] {
+fn hand_out[A: codec](
+    mut tx: store.Tx,
+    t: Tables,
+    f: Family[A],
+    take slot: Slot,
+    who: store.Caller,
+    at: u64,
+) -> Result[Option[Claimed[A]], Error] {
     let mut row = read(mut tx, t, slot.id)?
     let Some(take lease) = lease_of(row) else {
         return Error(StaleAttempt)
@@ -219,8 +269,13 @@ fn leased_to(row: SubRow, stamp: u64, who: store.Caller) -> bool {
 /// Extends the lease `who` holds under fence `stamp` by the family's `lease_ms` from now.
 /// `Cancelled` when a cancel was requested: the lease is not extended. A fence or
 /// holder that is no longer current is `StaleAttempt`.
-pub fn renew(mut tx: store.Tx, t: Tables, id: Id, stamp: u64, who: store.Caller) -> Result[Renewed,
-    Error] {
+pub fn renew(
+    mut tx: store.Tx,
+    t: Tables,
+    id: Id,
+    stamp: u64,
+    who: store.Caller,
+) -> Result[Renewed, Error] {
     let at = store.info(mut tx).at
     let mut row = read(mut tx, t, id)?
     if !leased_to(row, stamp, who) {
@@ -242,8 +297,13 @@ pub fn renew(mut tx: store.Tx, t: Tables, id: Id, stamp: u64, who: store.Caller)
 
 /// Consumes the item `who` holds under fence `stamp`, in the caller's transaction. A stale
 /// fence or holder is `StaleAttempt`; a requested cancel is `CancelRequested`.
-pub fn complete(mut tx: store.Tx, t: Tables, id: Id, stamp: u64, who: store.Caller) -> Result[(),
-    Error] {
+pub fn complete(
+    mut tx: store.Tx,
+    t: Tables,
+    id: Id,
+    stamp: u64,
+    who: store.Caller,
+) -> Result[(), Error] {
     let row = read(mut tx, t, id)?
     if !leased_to(row, stamp, who) {
         return Error(StaleAttempt)
@@ -256,8 +316,11 @@ pub fn complete(mut tx: store.Tx, t: Tables, id: Id, stamp: u64, who: store.Call
 
 /// The answer of a family's ready view for queue `key`. It covers the queue's marker
 /// row alone and reads nothing, so a change to the queue never re-runs the view.
-pub fn ready_answer[A: codec](t: Tables, f: Family[A], key: Bytes) -> Result[runner.Answer[()],
-    Capacity] {
+pub fn ready_answer[A: codec](
+    t: Tables,
+    f: Family[A],
+    key: Bytes,
+) -> Result[runner.Answer[()], Capacity] {
     let (take marker, _) = queue_bounds(f.name, key)
     let only: Slot = clone(marker)
     runner.table_answer(READY_SLOT, t.ready, Included(take marker), Included(take only))

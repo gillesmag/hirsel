@@ -3,10 +3,13 @@
 pub const PROJECTOR_READ_PINS: u64 = types.VALUE_LIMIT + 1048576
 
 pub fn roots_match_head(at_version: u64, roots: pages.Roots, head: pages.Head) -> bool {
-    if !(head.head == at_version && pages.tree_stamp(head.roots.collections) == pages.tree_stamp(
-        roots.collections) && pages.tree_stamp(head.roots.streams) == pages.tree_stamp(
-        roots.streams) && pages.tree_stamp(head.roots.catalog) == pages.tree_stamp(roots.catalog) &&
-        list.len(head.roots.keyed) == list.len(roots.keyed)) {
+    if !(
+        head.head == at_version
+            && pages.tree_stamp(head.roots.collections) == pages.tree_stamp(roots.collections)
+            && pages.tree_stamp(head.roots.streams) == pages.tree_stamp(roots.streams)
+            && pages.tree_stamp(head.roots.catalog) == pages.tree_stamp(roots.catalog)
+            && list.len(head.roots.keyed) == list.len(roots.keyed)
+    ) {
         return false
     }
     for slot in 0u64 .. list.len(head.roots.keyed) {
@@ -30,14 +33,24 @@ pub fn without_generation(retiring: List[u32], generation: u32) -> List[u32] {
     take kept
 }
 
-pub fn same_project_snapshot(store: types.StoreKey, branch: u32, version: u64,
-    expected_store: types.StoreKey, expected_branch: u32, expected_version: u64) -> bool {
-    types.same(store.hi, store.lo, expected_store.hi, expected_store.lo) && branch ==
-        expected_branch && version == expected_version
+pub fn same_project_snapshot(
+    store: types.StoreKey,
+    branch: u32,
+    version: u64,
+    expected_store: types.StoreKey,
+    expected_branch: u32,
+    expected_version: u64,
+) -> bool {
+    types.same(store.hi, store.lo, expected_store.hi, expected_store.lo)
+        && branch == expected_branch
+        && version == expected_version
 }
 
-pub fn generations_contiguous(count: u64, position: Option[u64], bounds: scoped[view] fn(u64) -> (
-    u64, u64)) -> bool {
+pub fn generations_contiguous(
+    count: u64,
+    position: Option[u64],
+    bounds: scoped[view] fn(u64) -> (u64, u64),
+) -> bool {
     let Some(end) = position else {
         return count == 0
     }

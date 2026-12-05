@@ -41,9 +41,11 @@ fn copy_read() -> u64 {
         Ok(c) => c,
         Error(_) => return 4
     }
-    match isolate(fn() -> u64 {
-        host.mono_ns(c)
-    }) {
+    match isolate(
+        fn() -> u64 {
+            host.mono_ns(c)
+        },
+    ) {
         Ok(Error(causes)) => bounds(causes),
         _ => 5
     }
@@ -100,22 +102,28 @@ fn parked_wait(tasks: Tasks) -> u64 waits {
 pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
     // Each tick's bound fits its parent only while earlier ticks gave all
     // their bytes back; one tick's 40 cells leaked would refuse the next.
-    let admitted = match (bound bytes 66560 {
-        let mut n = 0u64
-        for _ in 0u64 .. 40 {
-            match (bound bytes 65536 {
-                isolate(fn() -> u64 {
-                    faulting_tick()
-                })
-            }) {
-                Ok(_) => {
-                    n = n + 1
-                },
-                Error(_) => {}
+    let admitted = match (
+        bound bytes 66560 {
+            let mut n = 0u64
+            for _ in 0u64 .. 40 {
+                match (
+                    bound bytes 65536 {
+                        isolate(
+                            fn() -> u64 {
+                                faulting_tick()
+                            },
+                        )
+                    }
+                ) {
+                    Ok(_) => {
+                        n = n + 1
+                    },
+                    Error(_) => {}
+                }
             }
+            n
         }
-        n
-    }) {
+    ) {
         Ok(n) => n,
         Error(_) => 0
     }

@@ -1,20 +1,46 @@
-fn settle_cut_lineage(db: Db, delta: HolderDelta, branches: List[u32],
-    mut staged: pager.TieredCutStage, mut locations: manifest.PageLocations) -> Result[
-    manifest.Lineage, Error] {
+fn settle_cut_lineage(
+    db: Db,
+    delta: HolderDelta,
+    branches: List[u32],
+    mut staged: pager.TieredCutStage,
+    mut locations: manifest.PageLocations,
+) -> Result[manifest.Lineage, Error] {
     let state = disk_state(db)
     let input = cut_input(db, delta)
-    let lineage = failure_result_from_rep(manifest.cut_lineage_rows(state.packs, input, branches,
-        staged.queue.added))?
-    failure_result_from_rep(manifest.resident_direct_kills(state.packs, locations, input,
-        staged.promoted_direct, staged.journal_holders, lineage, mut staged.queue))?
-    failure_result_from_rep(manifest.settle_lineage_kills(take lineage, input, pager.dirty_cut(
-        state.tiered).replaced, staged.queue, mut locations.packs))
+    let lineage = failure_result_from_rep(manifest.cut_lineage_rows(
+        state.packs,
+        input,
+        branches,
+        staged.queue.added,
+    ))?
+    failure_result_from_rep(manifest.resident_direct_kills(
+        state.packs,
+        locations,
+        input,
+        staged.promoted_direct,
+        staged.journal_holders,
+        lineage,
+        mut staged.queue,
+    ))?
+    failure_result_from_rep(manifest.settle_lineage_kills(
+        take lineage,
+        input,
+        pager.dirty_cut(state.tiered).replaced,
+        staged.queue,
+        mut locations.packs,
+    ))
 }
 
-fn note_fork_row(mut db: Db, fork_row: manifest.LineageFork, take reserved: Option[List[
-    manifest.LineageFork]]) {
-    write_disk(mut db.disk, take reserved, scoped fn(mut state: DiskState, take rows: Option[List[
-        manifest.LineageFork]]) {
-        manifest.append_pack_fork(mut state.packs, fork_row, take rows)
-    })
+fn note_fork_row(
+    mut db: Db,
+    fork_row: manifest.LineageFork,
+    take reserved: Option[List[manifest.LineageFork]],
+) {
+    write_disk(
+        mut db.disk,
+        take reserved,
+        scoped fn(mut state: DiskState, take rows: Option[List[manifest.LineageFork]]) {
+            manifest.append_pack_fork(mut state.packs, fork_row, take rows)
+        },
+    )
 }

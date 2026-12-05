@@ -1,7 +1,14 @@
-fn open_reader(id: StoreId, opened: u64, pager_sender: Option[Sender[pager.TieredPagerMessage]],
-    pin_bytes: u64) -> Result[Reader, Error] waits {
-    let input = read.ReaderInput(store: types.StoreKey(hi: id.hi, lo: id.lo), opened: opened,
-        pin_bytes: pin_bytes)
+fn open_reader(
+    id: StoreId,
+    opened: u64,
+    pager_sender: Option[Sender[pager.TieredPagerMessage]],
+    pin_bytes: u64,
+) -> Result[Reader, Error] waits {
+    let input = read.ReaderInput(
+        store: types.StoreKey(hi: id.hi, lo: id.lo),
+        opened: opened,
+        pin_bytes: pin_bytes,
+    )
     wrap_reader(failure_result_from_rep(read.open_reader(input, pager_sender))?)
 }
 
@@ -16,11 +23,27 @@ fn wrap_reader(take inner: read.ReaderState) -> Result[Reader, Error] {
     }
 }
 
-fn snapshot_pager(r: Reader, s: Snapshot, inventory: pages.TieredReadInventory) -> Result[(
-    pager.TieredPageSource, Option[read.ColdWitness], Arc[pager.TieredReaderGrant],
-    pager.TieredPinRoot), Error] {
-    failure_result_from_rep(read.snapshot_pager(r.inner, s.lease, inventory, s.open, s.branch,
-        pages.tree_stamp(s.roots.collections)))
+fn snapshot_pager(
+    r: Reader,
+    s: Snapshot,
+    inventory: pages.TieredReadInventory,
+) -> Result[
+    (
+        pager.TieredPageSource,
+        Option[read.ColdWitness],
+        Arc[pager.TieredReaderGrant],
+        pager.TieredPinRoot,
+    ),
+    Error,
+] {
+    failure_result_from_rep(read.snapshot_pager(
+        r.inner,
+        s.lease,
+        inventory,
+        s.open,
+        s.branch,
+        pages.tree_stamp(s.roots.collections),
+    ))
 }
 
 fn read_byte_bound(take limit: Bound[Bytes]) -> std.omap.Bound[Bytes] {
@@ -40,28 +63,49 @@ fn lower_bytes(id: u32, limit: Bound[Bytes], high: bool) -> Result[Bytes, Error]
     failure_result_from_rep(read.lower_bytes(id, lowered, high))
 }
 
-fn byte_cursor(data: pages.PageTree, take low: Bound[Bytes], high: Bytes) -> Result[pages.PageRange,
-    Error] {
+fn byte_cursor(
+    data: pages.PageTree,
+    take low: Bound[Bytes],
+    high: Bytes,
+) -> Result[pages.PageRange, Error] {
     failure_result_from_rep(read.byte_cursor(data, read_byte_bound(take low), high))
 }
 
-fn memory_span_step(mut cursor: Option[pages.PageRange], tree: pages.PageTree, low: Bytes,
-    high: Bytes, previous: Option[Bytes]) -> Result[Option[(Bytes, Arc[Bytes], Bytes)], Error] {
+fn memory_span_step(
+    mut cursor: Option[pages.PageRange],
+    tree: pages.PageTree,
+    low: Bytes,
+    high: Bytes,
+    previous: Option[Bytes],
+) -> Result[Option[(Bytes, Arc[Bytes], Bytes)], Error] {
     failure_result_from_rep(read.memory_span_step(mut cursor, tree, low, high, previous))
 }
 
-fn resume_data(data: pages.PageTree, low: Bytes, high: Bytes, final_item: Option[Bytes],
-    reverse: bool) -> Result[pages.PageRange, Error] {
+fn resume_data(
+    data: pages.PageTree,
+    low: Bytes,
+    high: Bytes,
+    final_item: Option[Bytes],
+    reverse: bool,
+) -> Result[pages.PageRange, Error] {
     failure_result_from_rep(read.resume_data(data, low, high, final_item, reverse))
 }
 
-fn open_index_cursor(tree: pages.PageTree, id: u32, low: Bytes, high: Bytes) -> Result[(Option[
-    pages.CollectionCursor], bool), Error] {
+fn open_index_cursor(
+    tree: pages.PageTree,
+    id: u32,
+    low: Bytes,
+    high: Bytes,
+) -> Result[(Option[pages.CollectionCursor], bool), Error] {
     failure_result_from_rep(read.open_index_cursor(tree, id, low, high))
 }
 
-fn prefix_limits[K, Q](id: u32, full: std.codec.Key[K], leading: std.codec.Key[Q], q: Q) -> Result[(
-    Bytes, Bytes), Error] {
+fn prefix_limits[K, Q](
+    id: u32,
+    full: std.codec.Key[K],
+    leading: std.codec.Key[Q],
+    q: Q,
+) -> Result[(Bytes, Bytes), Error] {
     failure_result_from_rep(read.prefix_limits(id, full, leading, q))
 }
 
@@ -69,12 +113,26 @@ fn tx_tiered_stopped(attempt: core.Cell[pager.TieredTouchSet]) -> Result[(), Err
     failure_result_from_rep(read.tx_tiered_stopped(attempt))
 }
 
-fn next_tiered_in(tree: pages.PageTree, attempt_record: Option[core.Cell[pager.TieredTouchSet]],
-    pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]], collection: u32,
-    staged: std.omap.OMap[Bytes, Option[Arc[Bytes]]], mut from: Bytes, mut to: Bytes,
-    reverse: bool) -> Result[Option[(Bytes, Arc[Bytes])], Error] {
-    failure_result_from_rep(read.next_tiered_in(tree, attempt_record, pins, collection, staged,
-        mut from, mut to, reverse))
+fn next_tiered_in(
+    tree: pages.PageTree,
+    attempt_record: Option[core.Cell[pager.TieredTouchSet]],
+    pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+    collection: u32,
+    staged: std.omap.OMap[Bytes, Option[Arc[Bytes]]],
+    mut from: Bytes,
+    mut to: Bytes,
+    reverse: bool,
+) -> Result[Option[(Bytes, Arc[Bytes])], Error] {
+    failure_result_from_rep(read.next_tiered_in(
+        tree,
+        attempt_record,
+        pins,
+        collection,
+        staged,
+        mut from,
+        mut to,
+        reverse,
+    ))
 }
 
 pub fn table_identity[K, V](t: Table[K, V]) -> (StoreId, u32) {
@@ -133,8 +191,12 @@ pub fn read_only_reader(source: ReadOnly, pin_bytes: u64) -> Result[Reader, Erro
 
 /// The Reader of a capture opened by `open_read_only_preview`. `archive` is
 /// the same read capability: a Cold page of a parent pack is one range GET.
-pub fn read_only_preview_reader(source: ReadOnly, archive: s3.Opener, op_ms: u64, pin_bytes: u64) ->
-    Result[Reader, Error] waits {
+pub fn read_only_preview_reader(
+    source: ReadOnly,
+    archive: s3.Opener,
+    op_ms: u64,
+    pin_bytes: u64,
+) -> Result[Reader, Error] waits {
     let Some(origin) = read.read_only_preview(source.inner) else {
         return Error(Foreign)
     }
@@ -143,12 +205,21 @@ pub fn read_only_preview_reader(source: ReadOnly, archive: s3.Opener, op_ms: u64
     capture_reader(source, Some(view held), pin_bytes)
 }
 
-fn capture_reader(source: ReadOnly, preview: Option[View[pager.PreviewRead]], pin_bytes: u64) ->
-    Result[Reader, Error] {
+fn capture_reader(
+    source: ReadOnly,
+    preview: Option[View[pager.PreviewRead]],
+    pin_bytes: u64,
+) -> Result[Reader, Error] {
     let (id, _, _) = read.read_only_identity(source.inner)
     let input = read.ReaderInput(store: id, opened: 0, pin_bytes: pin_bytes)
-    wrap_reader(failure_result_from_rep(read.open_direct_reader(input,
-        read.read_only_directory(source.inner), preview, read.read_only_tiered(source.inner)))?)
+    wrap_reader(
+        failure_result_from_rep(read.open_direct_reader(
+            input,
+            read.read_only_directory(source.inner),
+            preview,
+            read.read_only_tiered(source.inner),
+        ))?,
+    )
 }
 
 pub fn staged_reader(source: Preparation, pin_bytes: u64) -> Result[Reader, Error] waits {
@@ -156,8 +227,11 @@ pub fn staged_reader(source: Preparation, pin_bytes: u64) -> Result[Reader, Erro
 }
 
 fn read_access(r: Reader, s: Snapshot) -> Result[(), Error] waits {
-    failure_result_from_rep(
-        read.read_access(r.inner, types.StoreKey(hi: s.store.hi, lo: s.store.lo), s.open))
+    failure_result_from_rep(read.read_access(
+        r.inner,
+        types.StoreKey(hi: s.store.hi, lo: s.store.lo),
+        s.open,
+    ))
 }
 
 pub fn copy_env[E: inert](env: E) -> E {
@@ -173,15 +247,26 @@ pub opaque type SpanRows: send {
     done: bool
 }
 
-pub fn open_span_changes(r: Reader, s: Snapshot, lo: Bytes, hi: Bytes) -> Result[SpanRows,
-    Error] waits {
+pub fn open_span_changes(
+    r: Reader,
+    s: Snapshot,
+    lo: Bytes,
+    hi: Bytes,
+) -> Result[SpanRows, Error] waits {
     read_access(r, s)?
-    disk_allocation(scoped fn() -> Result[SpanRows, Error] {
-        let captured: Snapshot = clone(s)
-        Ok(SpanRows(capture: take captured, low: failure_result_from_rep(types.copied(lo))?,
-            high: failure_result_from_rep(types.copied(hi))?, cursor: None, last: None, done: hi <=
-            lo))
-    })
+    disk_allocation(
+        scoped fn() -> Result[SpanRows, Error] {
+            let captured: Snapshot = clone(s)
+            Ok(SpanRows(
+                capture: take captured,
+                low: failure_result_from_rep(types.copied(lo))?,
+                high: failure_result_from_rep(types.copied(hi))?,
+                cursor: None,
+                last: None,
+                done: hi <= lo,
+            ))
+        },
+    )
 }
 
 pub fn next_span_change(r: Reader, mut rows: SpanRows) -> Result[Option[Change], Error] waits {
@@ -192,8 +277,13 @@ pub fn next_span_change(r: Reader, mut rows: SpanRows) -> Result[Option[Change],
     let selected = if let Some(inventory) = view rows.capture.roots.collections.paging {
         snapshot_tiered_span_step(r, rows.capture, inventory, rows.low, rows.high, rows.last)?
     } else {
-        memory_span_step(mut rows.cursor, rows.capture.roots.collections, rows.low, rows.high,
-            rows.last)?
+        memory_span_step(
+            mut rows.cursor,
+            rows.capture.roots.collections,
+            rows.low,
+            rows.high,
+            rows.last,
+        )?
     }
     match take selected {
         Some((take key, take value, take resume)) => {
@@ -207,8 +297,12 @@ pub fn next_span_change(r: Reader, mut rows: SpanRows) -> Result[Option[Change],
     }
 }
 
-pub fn span_changes(r: Reader, s: Snapshot, lo: Bytes, hi: Bytes) -> Result[List[Change],
-    Error] waits {
+pub fn span_changes(
+    r: Reader,
+    s: Snapshot,
+    lo: Bytes,
+    hi: Bytes,
+) -> Result[List[Change], Error] waits {
     read_access(r, s)?
     let mut out: List[Change] = list.new()
     if hi <= lo {
@@ -217,11 +311,15 @@ pub fn span_changes(r: Reader, s: Snapshot, lo: Bytes, hi: Bytes) -> Result[List
     if let Some(inventory) = view s.roots.collections.paging {
         return snapshot_tiered_span(r, s, inventory, lo, hi)
     }
-    let mut cursor = byte_cursor(s.roots.collections,
-        Included(failure_result_from_rep(types.copied(lo))?), hi)?
+    let mut cursor = byte_cursor(
+        s.roots.collections,
+        Included(failure_result_from_rep(types.copied(lo))?),
+        hi,
+    )?
     // Unbounded: walks a cursor until its rows run out.
-    while let Some((take key, take value)) = failure_result_from_rep(catalog.next_bytes(
-        mut cursor))? forever {
+    while let Some(
+        (take key, take value),
+    ) = failure_result_from_rep(catalog.next_bytes(mut cursor))? forever {
         list.push(mut out, Change(tree_key: take key, value: Some(take value)))
     }
     Ok(take out)
@@ -234,23 +332,38 @@ pub opaque type Rows[K, V]: send {
 }
 
 fn table_decoder[K, V](t: Table[K, V]) -> RowDecoder[K, V] {
-    read.RowDecoder(table: t.id, key: t.key, readers: arc.share(t.readers), unique: false,
-        skip: None)
+    read.RowDecoder(
+        table: t.id,
+        key: t.key,
+        readers: arc.share(t.readers),
+        unique: false,
+        skip: None,
+    )
 }
 
 pub fn get[K, V](r: Reader, s: Snapshot, t: Table[K, V], k: K) -> Result[Option[V], Error] waits {
     let mut key = prepare_snapshot_point_key(r, s, t.store, t.id, t.catalog_key, t.catalog_page)?
     std.codec.encode_key(t.key, mut key, k)
-    snapshot_point(r, s, key, scoped fn(stored: Option[View[Bytes]]) -> Result[Option[V], Error] {
-        match stored {
-            Some(raw) => Ok(Some(row_value(t.readers, t.id, raw)?)),
-            None => Ok(None),
-        }
-    })
+    snapshot_point(
+        r,
+        s,
+        key,
+        scoped fn(stored: Option[View[Bytes]]) -> Result[Option[V], Error] {
+            match stored {
+                Some(raw) => Ok(Some(row_value(t.readers, t.id, raw)?)),
+                None => Ok(None),
+            }
+        },
+    )
 }
 
-pub fn count_at[K, V](r: Reader, s: Snapshot, t: Table[K, V], lo: Bound[K], hi: Bound[K]) -> Result[
-    u64, Error] waits {
+pub fn count_at[K, V](
+    r: Reader,
+    s: Snapshot,
+    t: Table[K, V],
+    lo: Bound[K],
+    hi: Bound[K],
+) -> Result[u64, Error] waits {
     check_snapshot_table_read(r, s, t.store, t.id, t.catalog_key, t.catalog_page)?
     let low = lower_bytes(t.id, typed_bound(t.key, lo)?, false)?
     let high = lower_bytes(t.id, typed_bound(t.key, hi)?, true)?
@@ -258,8 +371,13 @@ pub fn count_at[K, V](r: Reader, s: Snapshot, t: Table[K, V], lo: Bound[K], hi: 
 }
 
 // The rows of collection `collection` whose logical keys lie in [low, high).
-fn count_span(r: Reader, s: Snapshot, collection: u32, low: Bytes, high: Bytes) -> Result[u64,
-    Error] waits {
+fn count_span(
+    r: Reader,
+    s: Snapshot,
+    collection: u32,
+    low: Bytes,
+    high: Bytes,
+) -> Result[u64, Error] waits {
     let tree = view s.roots.collections
     if let Some(inventory) = view tree.paging {
         let id = failure_result_from_rep(catalog.prefix(collection))?
@@ -273,52 +391,116 @@ fn count_span(r: Reader, s: Snapshot, collection: u32, low: Bytes, high: Bytes) 
                     return Ok(fields.rows)
                 }
                 let (take source, take witness, take grant, root) = snapshot_pager(r, s, inventory)?
-                return read_tiered_count(source, witness, grant, root, tree, edge, descriptor, id,
-                    low, high)
+                return read_tiered_count(
+                    source,
+                    witness,
+                    grant,
+                    root,
+                    tree,
+                    edge,
+                    descriptor,
+                    id,
+                    low,
+                    high,
+                )
             }
         }
     }
     failure_result_from_rep(catalog.count_page_rows(s.roots.collections, collection, low, high))
 }
 
-fn open_scan[K, V](r: Reader, s: Snapshot, t: Table[K, V], lo: Bound[K], hi: Bound[K],
-    reverse: bool) -> Result[Rows[K, V], Error] waits {
+fn open_scan[K, V](
+    r: Reader,
+    s: Snapshot,
+    t: Table[K, V],
+    lo: Bound[K],
+    hi: Bound[K],
+    reverse: bool,
+) -> Result[Rows[K, V], Error] waits {
     check_snapshot_table_read(r, s, t.store, t.id, t.catalog_key, t.catalog_page)?
     let low = lower_bytes(t.id, typed_bound(t.key, lo)?, false)?
     let high = lower_bytes(t.id, typed_bound(t.key, hi)?, true)?
     open_snapshot_rows(s, t.id, take low, take high, reverse, table_decoder(t))
 }
 
-pub fn scan[K, V](r: Reader, s: Snapshot, t: Table[K, V], lo: Bound[K], hi: Bound[K]) -> Result[
-    Rows[K, V], Error] waits {
+pub fn scan[K, V](
+    r: Reader,
+    s: Snapshot,
+    t: Table[K, V],
+    lo: Bound[K],
+    hi: Bound[K],
+) -> Result[Rows[K, V], Error] waits {
     open_scan(r, s, t, lo, hi, false)
 }
 
-pub fn scan_reverse[K, V](r: Reader, s: Snapshot, t: Table[K, V], lo: Bound[K], hi: Bound[K]) ->
-    Result[Rows[K, V], Error] waits {
+pub fn scan_reverse[K, V](
+    r: Reader,
+    s: Snapshot,
+    t: Table[K, V],
+    lo: Bound[K],
+    hi: Bound[K],
+) -> Result[Rows[K, V], Error] waits {
     open_scan(r, s, t, lo, hi, true)
 }
 
-pub fn find[J, K, V, P](r: Reader, s: Snapshot, ix: Index[J, K, V, P], lo: Bound[J], hi: Bound[
-    J]) -> Result[Rows[K, V], Error] waits {
+pub fn find[J, K, V, P](
+    r: Reader,
+    s: Snapshot,
+    ix: Index[J, K, V, P],
+    lo: Bound[J],
+    hi: Bound[J],
+) -> Result[Rows[K, V], Error] waits {
     check_snapshot_index_read(r, s, ix.store, ix.id, ix.catalog_key, ix.catalog_page, ix.public)?
     let low = index_bound(ix.id, ix.key, lo, false)?
     let high = index_bound(ix.id, ix.key, hi, true)?
     open_snapshot_rows(s, ix.id, take low, take high, false, index_decoder(ix))
 }
 
-fn snapshot_scan_step[K, V](r: Reader, rows: Rows[K, V], tree: pages.PageTree,
-    inventory: pages.TieredReadInventory, edge: page_layout.Slot, descriptor: Bytes) -> Result[
-    Option[(Bytes, (K, V))], Error] waits {
-    failure_result_from_rep(read.snapshot_scan_step(r.inner, rows.capture.lease, tree, inventory,
-        rows.capture.open, rows.capture.branch, edge, descriptor, rows.raw.source, rows.raw.low,
-        rows.raw.high, rows.raw.last, rows.raw.reverse, rows.decoder, read_row_value))
+fn snapshot_scan_step[K, V](
+    r: Reader,
+    rows: Rows[K, V],
+    tree: pages.PageTree,
+    inventory: pages.TieredReadInventory,
+    edge: page_layout.Slot,
+    descriptor: Bytes,
+) -> Result[Option[(Bytes, (K, V))], Error] waits {
+    failure_result_from_rep(read.snapshot_scan_step(
+        r.inner,
+        rows.capture.lease,
+        tree,
+        inventory,
+        rows.capture.open,
+        rows.capture.branch,
+        edge,
+        descriptor,
+        rows.raw.source,
+        rows.raw.low,
+        rows.raw.high,
+        rows.raw.last,
+        rows.raw.reverse,
+        rows.decoder,
+        read_row_value,
+    ))
 }
 
-fn decode_snapshot_next[K, V](r: Reader, s: Snapshot, decoder: RowDecoder[K, V], key: Bytes,
-    raw: Bytes) -> Result[(K, V), Error] waits {
-    failure_result_from_rep(read.decode_snapshot_next(r.inner, s.lease, s.roots.collections, s.open,
-        s.branch, decoder, key, raw, read_row_value))
+fn decode_snapshot_next[K, V](
+    r: Reader,
+    s: Snapshot,
+    decoder: RowDecoder[K, V],
+    key: Bytes,
+    raw: Bytes,
+) -> Result[(K, V), Error] waits {
+    failure_result_from_rep(read.decode_snapshot_next(
+        r.inner,
+        s.lease,
+        s.roots.collections,
+        s.open,
+        s.branch,
+        decoder,
+        key,
+        raw,
+        read_row_value,
+    ))
 }
 
 pub fn next[K, V](r: Reader, mut rows: Rows[K, V]) -> Result[Option[(K, V)], Error] waits {
@@ -326,8 +508,12 @@ pub fn next[K, V](r: Reader, mut rows: Rows[K, V]) -> Result[Option[(K, V)], Err
         return Ok(None)
     }
     if let Some(mut cursor) = rows.raw.cursor {
-        let found = next_memory_snapshot(mut cursor.walk, cursor.leading, rows.decoder,
-            rows.capture.roots.collections)
+        let found = next_memory_snapshot(
+            mut cursor.walk,
+            cursor.leading,
+            rows.decoder,
+            rows.capture.roots.collections,
+        )
         return match take found {
             Some(Ok(take row)) => Ok(Some(take row)),
             Some(Error(take problem)) => {
@@ -342,8 +528,16 @@ pub fn next[K, V](r: Reader, mut rows: Rows[K, V]) -> Result[Option[(K, V)], Err
         }
     }
     if let Some((inventory, edge, descriptor)) = rows_tiered_slot(rows.capture, rows.raw.source)? {
-        let Some((take key, take result)) = snapshot_scan_step(r, rows,
-            rows.capture.roots.collections, inventory, edge, descriptor)? else {
+        let Some(
+            (take key, take result),
+        ) = snapshot_scan_step(
+            r,
+            rows,
+            rows.capture.roots.collections,
+            inventory,
+            edge,
+            descriptor,
+        )? else {
             rows.raw.done = true
             return Ok(None)
         }
@@ -358,19 +552,34 @@ pub fn next[K, V](r: Reader, mut rows: Rows[K, V]) -> Result[Option[(K, V)], Err
     Ok(Some(take result))
 }
 
-fn scan_raw(s: Snapshot, id: u32, lo: Bound[Bytes], hi: Bound[Bytes]) -> Result[pages.PageRange,
-    Error] {
-    byte_cursor(s.roots.collections, Included(lower_bytes(id, lo, false)?),
-        lower_bytes(id, hi, true)?)
+fn scan_raw(
+    s: Snapshot,
+    id: u32,
+    lo: Bound[Bytes],
+    hi: Bound[Bytes],
+) -> Result[pages.PageRange, Error] {
+    byte_cursor(
+        s.roots.collections,
+        Included(lower_bytes(id, lo, false)?),
+        lower_bytes(id, hi, true)?,
+    )
 }
 
-pub fn range[K, V](tx: Tx, t: Table[K, V], lo: Bound[K], hi: Bound[K]) -> Result[TxRows[K, V],
-    Error] in tx {
+pub fn range[K, V](
+    tx: Tx,
+    t: Table[K, V],
+    lo: Bound[K],
+    hi: Bound[K],
+) -> Result[TxRows[K, V], Error] in tx {
     open_range(tx, t, lo, hi, false)
 }
 
-pub fn range_reverse[K, V](tx: Tx, t: Table[K, V], lo: Bound[K], hi: Bound[K]) -> Result[TxRows[K,
-    V], Error] in tx {
+pub fn range_reverse[K, V](
+    tx: Tx,
+    t: Table[K, V],
+    lo: Bound[K],
+    hi: Bound[K],
+) -> Result[TxRows[K, V], Error] in tx {
     open_range(tx, t, lo, hi, true)
 }
 
@@ -378,16 +587,25 @@ fn check_table_read[K, V](tx: Tx, t: Table[K, V]) -> Result[(), Error] {
     check_table_read_bytes(tx, t.store, t.id, t.catalog_key, t.catalog_page)
 }
 
-fn open_range[K, V](tx: Tx, t: Table[K, V], lo: Bound[K], hi: Bound[K], reverse: bool) -> Result[
-    TxRows[K, V], Error] in tx {
+fn open_range[K, V](
+    tx: Tx,
+    t: Table[K, V],
+    lo: Bound[K],
+    hi: Bound[K],
+    reverse: bool,
+) -> Result[TxRows[K, V], Error] in tx {
     check_table_read_bytes(tx, t.store, t.id, t.catalog_key, t.catalog_page)?
     let low = lower_bytes(t.id, typed_bound(t.key, lo)?, false)?
     let high = lower_bytes(t.id, typed_bound(t.key, hi)?, true)?
     open_range_bounds(tx, t, take low, take high, reverse)
 }
 
-pub fn range_prefix[K, V, Q](tx: Tx, t: Table[K, V], q: Q, take key: std.codec.Key[Q]) -> Result[
-    TxRows[K, V], Error] in tx {
+pub fn range_prefix[K, V, Q](
+    tx: Tx,
+    t: Table[K, V],
+    q: Q,
+    take key: std.codec.Key[Q],
+) -> Result[TxRows[K, V], Error] in tx {
     check_table_read_bytes(tx, t.store, t.id, t.catalog_key, t.catalog_page)?
     let (take low, take high) = prefix_limits(t.id, t.key, key, q)?
     open_range_bounds(tx, t, take low, take high, false)
@@ -400,14 +618,32 @@ pub fn count[K, V](tx: Tx, t: Table[K, V], lo: Bound[K], hi: Bound[K]) -> Result
     table_count_bytes(tx, t.id, take low, take high)
 }
 
-fn open_range_bounds[K, V](tx: Tx, t: Table[K, V], take low: Bytes, take high: Bytes,
-    reverse: bool) -> Result[TxRows[K, V], Error] in tx {
-    let (take cursor, take tiered) = failure_result_from_rep(
-        txn.open_range_bounds(tx.inner, t.id, low, high, reverse))?
-    let walk = TxWalk(cursor: take cursor, low: take low, high: take high, reverse: reverse,
-        log_tail: None, tiered: take tiered)
-    Ok(TxRows(walk: take walk, decoder: table_decoder(t), owner: tx.info.id,
-        depth: txn.tx_own(tx.inner), reads: txn.tx_reads(tx.inner)))
+fn open_range_bounds[K, V](
+    tx: Tx,
+    t: Table[K, V],
+    take low: Bytes,
+    take high: Bytes,
+    reverse: bool,
+) -> Result[TxRows[K, V], Error] in tx {
+    let (
+        take cursor,
+        take tiered,
+    ) = failure_result_from_rep(txn.open_range_bounds(tx.inner, t.id, low, high, reverse))?
+    let walk = TxWalk(
+        cursor: take cursor,
+        low: take low,
+        high: take high,
+        reverse: reverse,
+        log_tail: None,
+        tiered: take tiered,
+    )
+    Ok(TxRows(
+        walk: take walk,
+        decoder: table_decoder(t),
+        owner: tx.info.id,
+        depth: txn.tx_own(tx.inner),
+        reads: txn.tx_reads(tx.inner),
+    ))
 }
 
 pub opaque scoped type TxRows[K, V] {
@@ -434,8 +670,12 @@ pub fn next_in[K, V](tx: Tx, mut r: TxRows[K, V]) -> Result[Option[(K, V)], Erro
     step_tx_walk(tx, r.reads, r.decoder, mut r.walk)
 }
 
-fn step_tx_walk[K, V](tx: Tx, reads: Option[View[core.Log[Read]]], decoder: RowDecoder[K, V],
-    mut r: TxWalk) -> Result[Option[(K, V)], Error] {
+fn step_tx_walk[K, V](
+    tx: Tx,
+    reads: Option[View[core.Log[Read]]],
+    decoder: RowDecoder[K, V],
+    mut r: TxWalk,
+) -> Result[Option[(K, V)], Error] {
     let stepped = if let Some(mut cursor) = r.cursor {
         next_tx_page(mut cursor.walk, cursor.leading, decoder, reads, r.low, r.high, r.reverse)
     } else {
@@ -446,24 +686,38 @@ fn step_tx_walk[K, V](tx: Tx, reads: Option[View[core.Log[Read]]], decoder: RowD
         return Ok(Some(decoded_row?))
     }
     match step_tx_walk_fallback(tx, reads, mut r)? {
-        Some((key, raw)) => Ok(
-            Some(decode_table_row(decoder, list.slice(key, 4, list.len(key)), raw)?)),
+        Some(
+            (key, raw),
+        ) => Ok(Some(decode_table_row(decoder, list.slice(key, 4, list.len(key)), raw)?)),
         None => Ok(None),
     }
 }
 
-fn next_tx_page[K, V](mut walk: page_layout.Cursor, leading: Bytes, decoder: RowDecoder[K, V],
-    reads: Option[View[core.Log[Read]]], low: Bytes, high: Bytes, reverse: bool) -> Option[(Option[
-    Bytes], Result[(K, V), Error])] {
-    page_layout.cursor_read(mut walk, scoped fn(suffix: Bytes, raw: Bytes) -> (Option[Bytes],
-        Result[(K, V), Error]) {
-        let boundary = note_tx_page_step(reads, leading, suffix, low, high, reverse)
-        (take boundary, decode_table_row(decoder, suffix, raw))
-    })
+fn next_tx_page[K, V](
+    mut walk: page_layout.Cursor,
+    leading: Bytes,
+    decoder: RowDecoder[K, V],
+    reads: Option[View[core.Log[Read]]],
+    low: Bytes,
+    high: Bytes,
+    reverse: bool,
+) -> Option[(Option[Bytes], Result[(K, V), Error])] {
+    page_layout.cursor_read(
+        mut walk,
+        scoped fn(suffix: Bytes, raw: Bytes) -> (Option[Bytes], Result[(K, V), Error]) {
+            let boundary = note_tx_page_step(reads, leading, suffix, low, high, reverse)
+            (take boundary, decode_table_row(decoder, suffix, raw))
+        },
+    )
 }
 
-fn note_tx_row(reads: core.Log[Read], mut low: Bytes, mut high: Bytes, reverse: bool, key: Bytes) ->
-    Result[(), Error] {
+fn note_tx_row(
+    reads: core.Log[Read],
+    mut low: Bytes,
+    mut high: Bytes,
+    reverse: bool,
+    key: Bytes,
+) -> Result[(), Error] {
     if reverse {
         let new_high = failure_result_from_rep(types.copied(key))?
         let end = replace(mut high, take new_high)
@@ -494,41 +748,68 @@ pub fn primary_key[J, K, V, P](ix: Index[J, K, V, P]) -> std.codec.Key[K] {
 }
 
 fn check_index_read[J, K, V, P](tx: Tx, ix: Index[J, K, V, P]) -> Result[(), Error] {
-    failure_result_from_rep(txn.check_index_read(tx.inner,
-        types.StoreKey(hi: ix.store.hi, lo: ix.store.lo), ix.catalog_key, ix.catalog_page, ix.id,
-        ix.public))
+    failure_result_from_rep(txn.check_index_read(
+        tx.inner,
+        types.StoreKey(hi: ix.store.hi, lo: ix.store.lo),
+        ix.catalog_key,
+        ix.catalog_page,
+        ix.id,
+        ix.public,
+    ))
 }
 
-pub fn lookup[J, K, V, P](tx: Tx, ix: Index[J, K, V, P], lo: Bound[J], hi: Bound[J]) -> Result[
-    IndexRows[K, V], Error] in tx {
+pub fn lookup[J, K, V, P](
+    tx: Tx,
+    ix: Index[J, K, V, P],
+    lo: Bound[J],
+    hi: Bound[J],
+) -> Result[IndexRows[K, V], Error] in tx {
     check_index_read(tx, ix)?
     let low = index_bound(ix.id, ix.key, lo, false)?
     let high = index_bound(ix.id, ix.key, hi, true)?
     open_lookup(tx, ix, take low, take high)
 }
 
-pub fn lookup_prefix[J, K, V, P, Q](tx: Tx, ix: Index[J, K, V, P], q: Q, take key: std.codec.Key[
-    Q]) -> Result[IndexRows[K, V], Error] in tx {
+pub fn lookup_prefix[J, K, V, P, Q](
+    tx: Tx,
+    ix: Index[J, K, V, P],
+    q: Q,
+    take key: std.codec.Key[Q],
+) -> Result[IndexRows[K, V], Error] in tx {
     check_index_read(tx, ix)?
     let (take low, take high) = prefix_limits(ix.id, ix.key, key, q)?
     open_lookup(tx, ix, take low, take high)
 }
 
-fn open_lookup[J, K, V, P](tx: Tx, ix: Index[J, K, V, P], take low: Bytes, take high: Bytes) ->
-    Result[IndexRows[K, V], Error] in tx {
-    let txn.IndexRange(tree: take tree, cursor: take cursor, tiered: take tiered, cold: cold) =
-        txn.open_lookup(tx.inner, ix.id, low, high) ?=> failure_from_rep
+fn open_lookup[J, K, V, P](
+    tx: Tx,
+    ix: Index[J, K, V, P],
+    take low: Bytes,
+    take high: Bytes,
+) -> Result[IndexRows[K, V], Error] in tx {
+    let txn.IndexRange(
+        tree: take tree,
+        cursor: take cursor,
+        tiered: take tiered,
+        cold: cold,
+    ) = txn.open_lookup(tx.inner, ix.id, low, high) ?=> failure_from_rep
     let rows = PageRows(cursor: take cursor, data: take tree, decoder: index_decoder(ix))
     let context = match take tiered {
         Some(take state) => Some(TxIndexTiered(inner: take state)),
         None => None,
     }
-    Ok(IndexRows(rows: take rows, reads: txn.tx_reads(tx.inner), low: take low, high: take high,
-        tiered: take context, tiered_index: if cold {
-        Some(ix.id)
-    } else {
-        None
-    }))
+    Ok(IndexRows(
+        rows: take rows,
+        reads: txn.tx_reads(tx.inner),
+        low: take low,
+        high: take high,
+        tiered: take context,
+        tiered_index: if cold {
+            Some(ix.id)
+        } else {
+            None
+        },
+    ))
 }
 
 pub opaque scoped type IndexEntries[J, K, P] {
@@ -550,67 +831,152 @@ pub opaque scoped type IndexEntries[J, K, P] {
 /// holds the current schema's built-in `List[i8]` encoding, decoded otherwise.
 pub scoped type I8Code = Lent(View[Bytes]) | Owned(List[i8])
 
-pub fn entries[J, K, V, P](tx: Tx, ix: Index[J, K, V, P], lo: Bound[J], hi: Bound[J]) -> Result[
-    IndexEntries[J, K, P], Error] in tx {
+pub fn entries[J, K, V, P](
+    tx: Tx,
+    ix: Index[J, K, V, P],
+    lo: Bound[J],
+    hi: Bound[J],
+) -> Result[IndexEntries[J, K, P], Error] in tx {
     check_index_read(tx, ix)?
     let low = index_bound(ix.id, ix.key, lo, false)?
     let high = index_bound(ix.id, ix.key, hi, true)?
     let tree = failure_result_from_rep(txn.transaction_collection_pages(tx.inner))?
-    let input = read.TieredReadInput(attempt: txn.tx_attempt(tx.inner), pins: txn.tx_pins(tx.inner),
-        below: txn.tx_below(tx.inner), ops: txn.tx_ops(tx.inner))
-    Ok(IndexEntries(cursor: read.entry_cursor(take tree), read: take input,
-        reads: txn.tx_reads(tx.inner), low: take low, high: take high, id: ix.id, kind: ix.kind,
-        key: ix.key, primary: ix.primary, payload: clone(ix.payload),
-        payload_codec: ix.payload_codec, lendable: ix.lendable))
+    let input = read.TieredReadInput(
+        attempt: txn.tx_attempt(tx.inner),
+        pins: txn.tx_pins(tx.inner),
+        below: txn.tx_below(tx.inner),
+        ops: txn.tx_ops(tx.inner),
+    )
+    Ok(IndexEntries(
+        cursor: read.entry_cursor(take tree),
+        read: take input,
+        reads: txn.tx_reads(tx.inner),
+        low: take low,
+        high: take high,
+        id: ix.id,
+        kind: ix.kind,
+        key: ix.key,
+        primary: ix.primary,
+        payload: clone(ix.payload),
+        payload_codec: ix.payload_codec,
+        lendable: ix.lendable,
+    ))
 }
 
 pub fn next_entry[J, K, P](mut r: IndexEntries[J, K, P]) -> Result[Option[(J, K, P)], Error] {
-    let (id, kind, index_key, primary, payload_codec) = (r.id, r.kind, r.key, r.primary,
-        r.payload_codec)
-    step_entry(mut r.cursor, r.read, r.reads, mut r.low, r.high, id, r.payload, scoped fn(
-        key: Bytes, raw: Bytes, row_readers: Option[Arc[Readers[P]]]) -> Result[(J, K, P), Error] {
-        let (take j, take k, start) = failure_result_from_rep(
-            read.entry_parts(kind == Unique, index_key, primary, key, raw))?
-        let payload = list.slice(raw, start, list.len(raw))
-        let value = match row_readers {
-            Some(registered) => row_value(registered, id, payload)?,
-            None => failure_result_from_rep(
-                catalog.decoded(std.codec.decode(payload_codec, payload)))?,
-        }
-        Ok((take j, take k, take value))
-    })
+    let (
+        id,
+        kind,
+        index_key,
+        primary,
+        payload_codec,
+    ) = (r.id, r.kind, r.key, r.primary, r.payload_codec)
+    step_entry(
+        mut r.cursor,
+        r.read,
+        r.reads,
+        mut r.low,
+        r.high,
+        id,
+        r.payload,
+        scoped fn(
+            key: Bytes,
+            raw: Bytes,
+            row_readers: Option[Arc[Readers[P]]],
+        ) -> Result[(J, K, P), Error] {
+            let (
+                take j,
+                take k,
+                start,
+            ) = failure_result_from_rep(read.entry_parts(
+                kind == Unique,
+                index_key,
+                primary,
+                key,
+                raw,
+            ))?
+            let payload = list.slice(raw, start, list.len(raw))
+            let value = match row_readers {
+                Some(registered) => row_value(registered, id, payload)?,
+                None => failure_result_from_rep(catalog
+                    .decoded(std.codec.decode(payload_codec, payload)))?,
+            }
+            Ok((take j, take k, take value))
+        },
+    )
 }
 
 /// The next entry of an index whose payload is `List[i8]`, passed to `visit` with its
 /// primary key. Records, refuses and orders exactly as `next_entry`; a current-schema row
 /// of the built-in `List[i8]` codec is lent from the page instead of copied.
-pub fn next_i8_entry[K, T](mut r: IndexEntries[(), K, List[i8]], visit: scoped[view] fn(take K,
-    I8Code) -> T) -> Result[Option[T], Error] {
-    let (id, kind, index_key, primary, payload_codec, lendable) = (r.id, r.kind, r.key, r.primary,
-        r.payload_codec, r.lendable)
-    step_entry(mut r.cursor, r.read, r.reads, mut r.low, r.high, id, r.payload, scoped fn(
-        key: Bytes, raw: Bytes, row_readers: Option[Arc[Readers[List[i8]]]]) -> Result[T, Error] {
-        let (_, take k, start) = failure_result_from_rep(
-            read.entry_parts(kind == Unique, index_key, primary, key, raw))?
-        let payload = list.slice(raw, start, list.len(raw))
-        match row_readers {
-            Some(registered) => {
-                if lendable && read.lends_codes(registered.current, payload) {
-                    return Ok(visit(take k, Lent(list.slice(payload, 6, list.len(payload)))))
-                }
-                Ok(visit(take k, Owned(row_value(registered, id, payload)?)))
-            },
-            None => Ok(visit(take k, Owned(
-                failure_result_from_rep(catalog.decoded(std.codec.decode(payload_codec,
-                payload)))?))),
-        }
-    })
+pub fn next_i8_entry[K, T](
+    mut r: IndexEntries[(), K, List[i8]],
+    visit: scoped[view] fn(take K, I8Code) -> T,
+) -> Result[Option[T], Error] {
+    let (
+        id,
+        kind,
+        index_key,
+        primary,
+        payload_codec,
+        lendable,
+    ) = (r.id, r.kind, r.key, r.primary, r.payload_codec, r.lendable)
+    step_entry(
+        mut r.cursor,
+        r.read,
+        r.reads,
+        mut r.low,
+        r.high,
+        id,
+        r.payload,
+        scoped fn(
+            key: Bytes,
+            raw: Bytes,
+            row_readers: Option[Arc[Readers[List[i8]]]],
+        ) -> Result[T, Error] {
+            let (
+                _,
+                take k,
+                start,
+            ) = failure_result_from_rep(read.entry_parts(
+                kind == Unique,
+                index_key,
+                primary,
+                key,
+                raw,
+            ))?
+            let payload = list.slice(raw, start, list.len(raw))
+            match row_readers {
+                Some(registered) => {
+                    if lendable && read.lends_codes(registered.current, payload) {
+                        return Ok(visit(take k, Lent(list.slice(payload, 6, list.len(payload)))))
+                    }
+                    Ok(visit(take k, Owned(row_value(registered, id, payload)?)))
+                },
+                None => Ok(visit(
+                    take k,
+                    Owned(
+                        failure_result_from_rep(catalog
+                            .decoded(std.codec.decode(payload_codec, payload)))?,
+                    ),
+                )),
+            }
+        },
+    )
 }
 
 pub fn next_indexed[K, V](mut r: IndexRows[K, V]) -> Result[Option[(K, V)], Error] {
     if let Some(mut cursor) = r.rows.cursor {
-        let stepped = next_index_page(mut cursor.walk, cursor.leading, r.rows.decoder, r.rows.data,
-            r.tiered, r.reads, r.low, r.high)
+        let stepped = next_index_page(
+            mut cursor.walk,
+            cursor.leading,
+            r.rows.decoder,
+            r.rows.data,
+            r.tiered,
+            r.reads,
+            r.low,
+            r.high,
+        )
         if let Some(take step) = take stepped {
             let (take boundary, take value) = step?
             r.low = take boundary
@@ -622,26 +988,51 @@ pub fn next_indexed[K, V](mut r: IndexRows[K, V]) -> Result[Option[(K, V)], Erro
             let Some(context) = view r.tiered else {
                 fail("store: a Tiered index read without an attempt")
             }
-            if let Some((key, raw)) = failure_result_from_rep(
-                txn.next_index_tiered_row(r.rows.data, context.inner, index_id, r.low, r.high))? {
+            if let Some(
+                (key, raw),
+            ) = failure_result_from_rep(txn.next_index_tiered_row(
+                r.rows.data,
+                context.inner,
+                index_id,
+                r.low,
+                r.high,
+            ))? {
                 let mut boundary = failure_result_from_rep(types.copied(r.low))?
                 note_index_step(r.reads, mut boundary, r.high, Some(view key))?
-                let seen: scoped[view] fn(Bytes) -> Result[(), types.Failure] = scoped fn(
-                    observed: Bytes) -> Result[(), types.Failure] {
+                let seen: scoped[view] fn(
+                    Bytes,
+                ) -> Result[
+                    (),
+                    types.Failure,
+                ] = scoped fn(observed: Bytes) -> Result[(), types.Failure] {
                     if let Some(logged) = r.reads {
                         log.append(logged, Point(types.copied(observed)?))
                     }
                     Ok(())
                 }
-                let resolved = txn.tx_tiered_index_row(txn.index_tiered_view(context.inner),
-                    r.rows.decoder, r.rows.data, key, raw, read_row_value, seen)
+                let resolved = txn.tx_tiered_index_row(
+                    txn.index_tiered_view(context.inner),
+                    r.rows.decoder,
+                    r.rows.data,
+                    key,
+                    raw,
+                    read_row_value,
+                    seen,
+                )
                 // A missed Cold primary demands the primaries of the index
                 // rows the attempt holds with it (§13.3 "Batched index
                 // primaries").
                 if let Error(Missed) = view resolved {
-                    failure_result_from_rep(txn.gather_index_tiered(r.rows.data, context.inner,
-                        index_id, key, r.high, r.rows.decoder.table, r.rows.decoder.unique,
-                        r.rows.decoder.skip))?
+                    failure_result_from_rep(txn.gather_index_tiered(
+                        r.rows.data,
+                        context.inner,
+                        index_id,
+                        key,
+                        r.high,
+                        r.rows.decoder.table,
+                        r.rows.decoder.unique,
+                        r.rows.decoder.skip,
+                    ))?
                 }
                 let row = failure_result_from_rep(take resolved)
                 Some((take boundary, take row))
@@ -651,10 +1042,12 @@ pub fn next_indexed[K, V](mut r: IndexRows[K, V]) -> Result[Option[(K, V)], Erro
         }
         if let Some((take boundary, take row)) = take stepped {
             r.low = take boundary
-            return Ok(match row? {
-                Some((take value, _)) => Some(take value),
-                None => None,
-            })
+            return Ok(
+                match row? {
+                    Some((take value, _)) => Some(take value),
+                    None => None,
+                },
+            )
         }
         r.tiered_index = None
     }
@@ -662,15 +1055,24 @@ pub fn next_indexed[K, V](mut r: IndexRows[K, V]) -> Result[Option[(K, V)], Erro
     Ok(None)
 }
 
-fn next_index_page[K, V](mut walk: page_layout.Cursor, leading: Bytes, decoder: RowDecoder[K, V],
-    data: pages.PageTree, tiered: Option[TxIndexTiered], reads: Option[View[core.Log[Read]]],
-    low: Bytes, high: Bytes) -> Option[Result[(Bytes, Result[Option[(K, V)], Error]), Error]] {
+fn next_index_page[K, V](
+    mut walk: page_layout.Cursor,
+    leading: Bytes,
+    decoder: RowDecoder[K, V],
+    data: pages.PageTree,
+    tiered: Option[TxIndexTiered],
+    reads: Option[View[core.Log[Read]]],
+    low: Bytes,
+    high: Bytes,
+) -> Option[Result[(Bytes, Result[Option[(K, V)], Error]), Error]] {
     let context = match tiered {
         Some(held) => Some(txn.index_tiered_view(held.inner)),
         None => None,
     }
-    let record_span: scoped[view] fn(take Bytes, take Bytes) = scoped fn(take start: Bytes,
-        take end: Bytes) {
+    let record_span: scoped[view] fn(
+        take Bytes,
+        take Bytes,
+    ) = scoped fn(take start: Bytes, take end: Bytes) {
         if let Some(logged) = reads {
             log.append(logged, Span(take start, take end))
         }
@@ -680,11 +1082,22 @@ fn next_index_page[K, V](mut walk: page_layout.Cursor, leading: Bytes, decoder: 
             log.append(logged, Point(take key))
         }
     }
-    let stepped = txn.next_index_page(mut walk, leading, decoder, data, context, low, high,
-        read_row_value, record_span, record_point)
+    let stepped = txn.next_index_page(
+        mut walk,
+        leading,
+        decoder,
+        data,
+        context,
+        low,
+        high,
+        read_row_value,
+        record_span,
+        record_point,
+    )
     match take stepped {
-        Some(Ok((take boundary, take value))) => Some(
-            Ok((take boundary, failure_result_from_rep(take value)))),
+        Some(
+            Ok((take boundary, take value)),
+        ) => Some(Ok((take boundary, failure_result_from_rep(take value)))),
         Some(Error(take problem)) => Some(Error(failure_from_rep(take problem))),
         None => None,
     }
@@ -695,17 +1108,29 @@ pub opaque type ReadOnly: shareable + send {
     inner: read.ReadOnlyState
 }
 
-pub fn read_only_table[K, V](read_source: ReadOnly, take name: String, take key: std.codec.Key[K],
-    take value: std.codec.Codec[V]) -> Result[Table[K, V], Error] {
+pub fn read_only_table[K, V](
+    read_source: ReadOnly,
+    take name: String,
+    take key: std.codec.Key[K],
+    take value: std.codec.Codec[V],
+) -> Result[Table[K, V], Error] {
     let (id, _, _) = read.read_only_identity(read_source.inner)
     let roots = read.read_only_roots(read_source.inner)
-    let handle = catalog_handle(store_key_from_rep(id), roots.catalog, take name, take key,
-        take value)?
+    let handle = catalog_handle(
+        store_key_from_rep(id),
+        roots.catalog,
+        take name,
+        take key,
+        take value,
+    )?
     Ok(clone(handle))
 }
 
-pub fn read_only_get[K, V](read_source: ReadOnly, t: Table[K, V], key: K) -> Result[Option[V],
-    Error] waits {
+pub fn read_only_get[K, V](
+    read_source: ReadOnly,
+    t: Table[K, V],
+    key: K,
+) -> Result[Option[V], Error] waits {
     let pin_bytes = if read.read_only_tiered(read_source.inner) {
         READER_PIN_MIN
     } else {
@@ -716,37 +1141,67 @@ pub fn read_only_get[K, V](read_source: ReadOnly, t: Table[K, V], key: K) -> Res
 
 pub fn read_only_snapshot(read_source: ReadOnly) -> Snapshot {
     let (id, head, watermark) = read.read_only_identity(read_source.inner)
-    Snapshot(domain: 0, clock: None, lease: None, store: store_key_from_rep(id), open: 0,
-        branch: read.read_only_branch(read_source.inner), head: head,
-        roots: pages.share_roots(read.read_only_roots(read_source.inner)), watermark: watermark,
-        bases: pages.share_tail_bases(read.read_only_bases(read_source.inner)))
+    Snapshot(
+        domain: 0,
+        clock: None,
+        lease: None,
+        store: store_key_from_rep(id),
+        open: 0,
+        branch: read.read_only_branch(read_source.inner),
+        head: head,
+        roots: pages.share_roots(read.read_only_roots(read_source.inner)),
+        watermark: watermark,
+        bases: pages.share_tail_bases(read.read_only_bases(read_source.inner)),
+    )
 }
 
-fn step_entry[P, T](mut cursor: read.EntryCursor, input: read.TieredReadInput, reads: Option[View[
-    core.Log[Read]]], mut low: Bytes, high: Bytes, id: u32, payload: Option[Arc[Readers[P]]],
-    visit: scoped[view] fn(Bytes, Bytes, Option[Arc[Readers[P]]]) -> Result[T, Error]) -> Result[
-    Option[T], Error] {
-    let row = failure_result_from_rep(read.step_entry(mut cursor, input, scoped fn(
-        take start: Bytes, take end: Bytes) {
-        if let Some(logged) = reads {
-            log.append(logged, Span(take start, take end))
-        }
-    }, mut low, high, id, scoped fn(key: Bytes, raw: Bytes) -> Result[T, Error] {
-        visit(key, raw, payload)
-    }))?
+fn step_entry[P, T](
+    mut cursor: read.EntryCursor,
+    input: read.TieredReadInput,
+    reads: Option[View[core.Log[Read]]],
+    mut low: Bytes,
+    high: Bytes,
+    id: u32,
+    payload: Option[Arc[Readers[P]]],
+    visit: scoped[view] fn(Bytes, Bytes, Option[Arc[Readers[P]]]) -> Result[T, Error],
+) -> Result[Option[T], Error] {
+    let row = failure_result_from_rep(read.step_entry(
+        mut cursor,
+        input,
+        scoped fn(take start: Bytes, take end: Bytes) {
+            if let Some(logged) = reads {
+                log.append(logged, Span(take start, take end))
+            }
+        },
+        mut low,
+        high,
+        id,
+        scoped fn(key: Bytes, raw: Bytes) -> Result[T, Error] {
+            visit(key, raw, payload)
+        },
+    ))?
     match take row {
         Some(take result) => Ok(Some((take result)?)),
         None => Ok(None),
     }
 }
 
-fn note_index_step(reads: Option[View[core.Log[Read]]], mut low: Bytes, high: Bytes,
-    last_key: Option[View[Bytes]]) -> Result[(), Error] {
-    failure_result_from_rep(read.note_index_step(scoped fn(take start: Bytes, take end: Bytes) {
-        if let Some(logged) = reads {
-            log.append(logged, Span(take start, take end))
-        }
-    }, mut low, high, last_key))
+fn note_index_step(
+    reads: Option[View[core.Log[Read]]],
+    mut low: Bytes,
+    high: Bytes,
+    last_key: Option[View[Bytes]],
+) -> Result[(), Error] {
+    failure_result_from_rep(read.note_index_step(
+        scoped fn(take start: Bytes, take end: Bytes) {
+            if let Some(logged) = reads {
+                log.append(logged, Span(take start, take end))
+            }
+        },
+        mut low,
+        high,
+        last_key,
+    ))
 }
 
 fn lends_i8_rows[P](payload: Option[Arc[Readers[P]]]) -> bool {
@@ -787,31 +1242,62 @@ fn row_value[V](r: Readers[V], id: u32, raw: Bytes) -> Result[V, Error] {
     failure_result_from_rep(read_row_value(r, id, raw))
 }
 
-fn decode_row_key[K, V](r: RowDecoder[K, V], row_key: Bytes, raw: Bytes) -> Result[(K, Option[
-    Bytes]), Error] {
+fn decode_row_key[K, V](
+    r: RowDecoder[K, V],
+    row_key: Bytes,
+    raw: Bytes,
+) -> Result[(K, Option[Bytes]), Error] {
     failure_result_from_rep(read.decode_row_key(r, row_key, raw))
 }
 
-fn advance_rows[K, V](r: RowDecoder[K, V], data: pages.PageTree, row_key: Bytes, raw: Bytes,
-    remaining: Option[u64], seen: scoped[view] fn(Bytes) -> Result[(), Error]) -> Result[Option[((K,
-    V), u64)], Error] {
-    failure_result_from_rep(read.advance_rows(r, data, row_key, raw, remaining, read_row_value,
+fn advance_rows[K, V](
+    r: RowDecoder[K, V],
+    data: pages.PageTree,
+    row_key: Bytes,
+    raw: Bytes,
+    remaining: Option[u64],
+    seen: scoped[view] fn(Bytes) -> Result[(), Error],
+) -> Result[Option[((K, V), u64)], Error] {
+    failure_result_from_rep(read.advance_rows(
+        r,
+        data,
+        row_key,
+        raw,
+        remaining,
+        read_row_value,
         scoped fn(observed: Bytes) -> Result[(), types.Failure] {
-        failure_result_to_rep(seen(observed))
-    }))
+            failure_result_to_rep(seen(observed))
+        },
+    ))
 }
 
-fn finish_row[K, V](r: RowDecoder[K, V], take key: K, row_key: Bytes, raw: Bytes, remaining: Option[
-    u64], seen: scoped[view] fn(Bytes) -> Result[(), Error]) -> Result[Option[((K, V), u64)],
-    Error] {
-    failure_result_from_rep(read.finish_row(r, take key, row_key, raw, remaining, read_row_value,
+fn finish_row[K, V](
+    r: RowDecoder[K, V],
+    take key: K,
+    row_key: Bytes,
+    raw: Bytes,
+    remaining: Option[u64],
+    seen: scoped[view] fn(Bytes) -> Result[(), Error],
+) -> Result[Option[((K, V), u64)], Error] {
+    failure_result_from_rep(read.finish_row(
+        r,
+        take key,
+        row_key,
+        raw,
+        remaining,
+        read_row_value,
         scoped fn(observed: Bytes) -> Result[(), types.Failure] {
-        failure_result_to_rep(seen(observed))
-    }))
+            failure_result_to_rep(seen(observed))
+        },
+    ))
 }
 
-fn next_memory_snapshot[K, V](mut walk: page_layout.Cursor, leading: Bytes, decoder: RowDecoder[K,
-    V], data: pages.PageTree) -> Option[Result[(K, V), Error]] {
+fn next_memory_snapshot[K, V](
+    mut walk: page_layout.Cursor,
+    leading: Bytes,
+    decoder: RowDecoder[K, V],
+    data: pages.PageTree,
+) -> Option[Result[(K, V), Error]] {
     let selected = read.next_memory_snapshot(mut walk, leading, decoder, data, read_row_value)
     match take selected {
         Some(take row) => Some(failure_result_from_rep(take row)),
@@ -819,22 +1305,44 @@ fn next_memory_snapshot[K, V](mut walk: page_layout.Cursor, leading: Bytes, deco
     }
 }
 
-fn decode_table_row[K, V](decoder: RowDecoder[K, V], suffix: Bytes, raw: Bytes) -> Result[(K, V),
-    Error] {
+fn decode_table_row[K, V](
+    decoder: RowDecoder[K, V],
+    suffix: Bytes,
+    raw: Bytes,
+) -> Result[(K, V), Error] {
     failure_result_from_rep(read.decode_table_row(decoder, suffix, raw, read_row_value))
 }
 
-fn snapshot_point[R](r: Reader, s: Snapshot, logical: Bytes, decode_row: scoped[view] fn(Option[
-    View[Bytes]]) -> Result[R, Error]) -> Result[R, Error] waits {
-    failure_result_from_rep(read.snapshot_point(r.inner, s.lease, s.roots.collections, s.open,
-        s.branch, logical, scoped fn(row: Option[View[Bytes]]) -> Result[R, types.Failure] {
-        failure_result_to_rep(decode_row(row))
-    }))
+fn snapshot_point[R](
+    r: Reader,
+    s: Snapshot,
+    logical: Bytes,
+    decode_row: scoped[view] fn(Option[View[Bytes]]) -> Result[R, Error],
+) -> Result[R, Error] waits {
+    failure_result_from_rep(read.snapshot_point(
+        r.inner,
+        s.lease,
+        s.roots.collections,
+        s.open,
+        s.branch,
+        logical,
+        scoped fn(row: Option[View[Bytes]]) -> Result[R, types.Failure] {
+            failure_result_to_rep(decode_row(row))
+        },
+    ))
 }
 
-fn open_snapshot_rows[K, V](s: Snapshot, source: u32, take low: Bytes, take high: Bytes,
-    reverse: bool, take decoder: RowDecoder[K, V]) -> Result[Rows[K, V], Error] {
-    let (take capture, take raw) = open_snapshot_rows_raw(s, source, decoder.table, take low,
-        take high, reverse)?
+fn open_snapshot_rows[K, V](
+    s: Snapshot,
+    source: u32,
+    take low: Bytes,
+    take high: Bytes,
+    reverse: bool,
+    take decoder: RowDecoder[K, V],
+) -> Result[Rows[K, V], Error] {
+    let (
+        take capture,
+        take raw,
+    ) = open_snapshot_rows_raw(s, source, decoder.table, take low, take high, reverse)?
     Ok(Rows(capture: take capture, raw: take raw, decoder: take decoder))
 }

@@ -22,16 +22,23 @@ pub fn link_asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launche
     turned(mut h, take out)
 }
 
-fn fleet_operator(mut h: Host, conn: u64, ask: operator.Ask, now: Now, mut out: List[
-    launcher.Request]) waits {
+fn fleet_operator(
+    mut h: Host,
+    conn: u64,
+    ask: operator.Ask,
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
     match ask {
         RemoveAsk(group, place, node, incarnation, generation, raw, sig) => {
             let assignment = Assignment(group: clone(group), place, node, incarnation, generation)
             let observed = remove_assignment(mut h, assignment, raw, sig, mut out)
             answer_observation(mut h, conn, take observed)
         },
-        WorkerBucketAsk(grant, signature) => receive_worker_bucket(mut h, conn, grant, signature,
-            mut out),
+        WorkerBucketAsk(
+            grant,
+            signature,
+        ) => receive_worker_bucket(mut h, conn, grant, signature, mut out),
         FenceGenesisAsk(place, node, incarnation, generation, sig) => {
             let observed = fence_genesis(mut h, place, node, incarnation, generation, sig)
             answer_observation(mut h, conn, take observed)
@@ -57,8 +64,16 @@ fn fleet_operator(mut h: Host, conn: u64, ask: operator.Ask, now: Now, mut out: 
             answer_observation(mut h, conn, take observed)
         },
         // An assignment launches, so it waits for the reconciled inventory as a deploy does.
-        AssignRestoredAsk(_, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
-            "the host is reconciling with the launcher"),
+        AssignRestoredAsk(
+            _,
+            _,
+        ) if !h
+            .binds_sent => refuse(
+            mut h,
+            conn,
+            BusyClass,
+            "the host is reconciling with the launcher",
+        ),
         AssignRestoredAsk(order, signature) => {
             let observed = match accept_restored(mut h, order, signature) {
                 Ok(assigned_launches) => {
@@ -71,11 +86,26 @@ fn fleet_operator(mut h: Host, conn: u64, ask: operator.Ask, now: Now, mut out: 
             }
             answer_observation(mut h, conn, take observed)
         },
-        AssignAsk(_, _, _, _, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
-            "the host is reconciling with the launcher"),
+        AssignAsk(
+            _,
+            _,
+            _,
+            _,
+            _,
+            _,
+        ) if !h
+            .binds_sent => refuse(
+            mut h,
+            conn,
+            BusyClass,
+            "the host is reconciling with the launcher",
+        ),
         AssignAsk(group, place, node, incarnation, generation, sig) => {
-            let observed = match assign_turn(mut h,
-                Assignment(group: clone(group), place, node, incarnation, generation), sig) {
+            let observed = match assign_turn(
+                mut h,
+                Assignment(group: clone(group), place, node, incarnation, generation),
+                sig,
+            ) {
                 Ok(take assigned_launches) => {
                     for launch in assigned_launches {
                         list.push(mut out, clone(launch))
@@ -86,11 +116,28 @@ fn fleet_operator(mut h: Host, conn: u64, ask: operator.Ask, now: Now, mut out: 
             }
             answer_observation(mut h, conn, take observed)
         },
-        MoveAsk(_, _, _, _, _, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
-            "the host is reconciling with the launcher"),
+        MoveAsk(
+            _,
+            _,
+            _,
+            _,
+            _,
+            _,
+            _,
+        ) if !h
+            .binds_sent => refuse(
+            mut h,
+            conn,
+            BusyClass,
+            "the host is reconciling with the launcher",
+        ),
         MoveAsk(group, place, node, incarnation, generation, claim, sig) => {
-            let observed = match move_turn(mut h,
-                Assignment(group: clone(group), place, node, incarnation, generation), claim, sig) {
+            let observed = match move_turn(
+                mut h,
+                Assignment(group: clone(group), place, node, incarnation, generation),
+                claim,
+                sig,
+            ) {
                 Ok(take moved_launches) => {
                     for launch in moved_launches {
                         list.push(mut out, clone(launch))
@@ -111,8 +158,13 @@ pub fn set_operator_bounds(mut h: Host, take bounds: operator.Bounds) {
 
 // One frame from operator connection `conn` (launch.md "The operator socket"). Answers
 // go out through `answers`; a malformed or out-of-phase frame ends only this exchange.
-pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, now: Now) -> List[
-    launcher.Request] waits {
+pub fn asked(
+    mut h: Host,
+    conn: u64,
+    principal: OperatorIdentity,
+    body: Bytes,
+    now: Now,
+) -> List[launcher.Request] waits {
     h.clock_s = now.wall_ms / 1000u64
     h.observed_ms = now.wall_ms
     h.observed_mono_ns = now.mono_ns
@@ -165,8 +217,14 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
                     let reply = set_operator_key(mut h, key, enabled)
                     say(mut h, conn, take reply, true)
                 },
-                Key(_) => refuse(mut h, conn, DeniedClass,
-                    "operator key changes require the local operator"),
+                Key(
+                    _,
+                ) => refuse(
+                    mut h,
+                    conn,
+                    DeniedClass,
+                    "operator key changes require the local operator",
+                ),
             }
         },
         OperatorKeysAsk => {
@@ -175,8 +233,14 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
                     let observed = operator_keys(h)
                     answer_observation(mut h, conn, take observed)
                 },
-                Key(_) => refuse(mut h, conn, DeniedClass,
-                    "operator key inventory requires the local operator"),
+                Key(
+                    _,
+                ) => refuse(
+                    mut h,
+                    conn,
+                    DeniedClass,
+                    "operator key inventory requires the local operator",
+                ),
             }
         },
         BoundsAsk => {
@@ -193,22 +257,67 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
         RestoreDecideAsk(_, _, _) => forward_restore(mut h, conn, ask, pinned, mut out),
         // A deploy waits for the session's inventory to be reconciled, so it can neither
         // race the adoption of a pending deploy nor bind a group twice.
-        BeginAsk(_, _, _, _, _, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
-            "the host is reconciling with the launcher"),
+        BeginAsk(
+            _,
+            _,
+            _,
+            _,
+            _,
+            _,
+            _,
+        ) if !h
+            .binds_sent => refuse(
+            mut h,
+            conn,
+            BusyClass,
+            "the host is reconciling with the launcher",
+        ),
         BeginAsk(d, target, input, foreign, exec, spec, _) => {
             let allowed = stack_allow(h, d, Some(operator.ask_bytes(ask)), false)
             let since = list.len(h.outbox)
             match take allowed {
-                Ok(Some(review)) => decide(mut h, conn, d, review.digest,
-                    Approve(clone(review.fates)), now, mut out),
-                Ok(None) => begin(mut h, conn, principal, ask, d, target, input, foreign, exec,
-                    spec, now, mut out),
+                Ok(
+                    Some(review),
+                ) => decide(
+                    mut h,
+                    conn,
+                    d,
+                    review.digest,
+                    Approve(clone(review.fates)),
+                    now,
+                    mut out,
+                ),
+                Ok(
+                    None,
+                ) => begin(
+                    mut h,
+                    conn,
+                    principal,
+                    ask,
+                    d,
+                    target,
+                    input,
+                    foreign,
+                    exec,
+                    spec,
+                    now,
+                    mut out,
+                ),
                 Error(e) => stack_refuse(mut h, conn, e),
             }
             stack_dispatch_result(mut h, d, since)
         },
-        DecideAsk(_, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
-            "the host is reconciling with the launcher"),
+        DecideAsk(
+            _,
+            _,
+            _,
+        ) if !h
+            .binds_sent => refuse(
+            mut h,
+            conn,
+            BusyClass,
+            "the host is reconciling with the launcher",
+        ),
         DecideAsk(d, decision, verdict) => match verdict {
             Refuse => decide(mut h, conn, d, decision, verdict, now, mut out),
             Approve(_) => match stack_allow(h, d, None, true) {
@@ -217,20 +326,30 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
             },
         },
         DataAsk(d, a, chunk) => match upload_of(h, conn, d, a) {
-            Some(name) if list.len(chunk) > 0u64 && receiving(h, name) => received(mut h, name, d,
-                chunk),
-            Some(name) if list.len(chunk) > 0u64 && receiving_template(h, name) =>
-                received_template(mut h, name, d, chunk),
-            Some(name) if list.len(chunk) > 0u64 && staging_assets(h, name) => list.push(mut out,
-                StageAssetsData(a, clone(chunk))),
+            Some(
+                name,
+            ) if list.len(chunk) > 0u64 && receiving(h, name) => received(mut h, name, d, chunk),
+            Some(
+                name,
+            ) if list.len(chunk) > 0u64
+                && receiving_template(h, name) => received_template(mut h, name, d, chunk),
+            Some(
+                name,
+            ) if list.len(chunk) > 0u64
+                && staging_assets(h, name) => list.push(mut out, StageAssetsData(a, clone(chunk))),
             Some(_) if list.len(chunk) > 0u64 => list.push(mut out, AdmitData(a, clone(chunk))),
-            _ => refuse(mut h, conn, ProtocolClass,
-                "no open upload of this request and attempt on this connection"),
+            _ => refuse(
+                mut h,
+                conn,
+                ProtocolClass,
+                "no open upload of this request and attempt on this connection",
+            ),
         },
         EndAsk(d, a) => match upload_of(h, conn, d, a) {
             Some(name) if receiving(h, name) => end_received(mut h, name, d, now, mut out),
-            Some(name) if receiving_template(h, name) => end_received_template(mut h, name, d, now,
-                mut out),
+            Some(
+                name,
+            ) if receiving_template(h, name) => end_received_template(mut h, name, d, now, mut out),
             Some(name) if staging_assets(h, name) => {
                 let mut v = vol_read(h, name)
                 if let Some(take adm) = replace(mut v.admit, None) {
@@ -251,8 +370,12 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
                 vol_put(mut h, name, take v)
                 list.push(mut out, AdmitEnd(a))
             },
-            None => refuse(mut h, conn, ProtocolClass,
-                "no open upload of this request and attempt on this connection"),
+            None => refuse(
+                mut h,
+                conn,
+                ProtocolClass,
+                "no open upload of this request and attempt on this connection",
+            ),
         },
         ConfirmAsk(d, a, hash) => confirm(mut h, conn, d, a, hash, mut out),
         StatusAsk(d) => match request_row(h, d) {
@@ -272,22 +395,62 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
             }
         },
         LookupAsk(name) => match group_row(h, name) {
-            Ok(Some(_)) if registering(h, name) => refuse(mut h, conn, UnknownGroupClass,
-                "the group is still registering"),
+            Ok(
+                Some(_),
+            ) if registering(
+                h,
+                name,
+            ) => refuse(mut h, conn, UnknownGroupClass, "the group is still registering"),
             Ok(Some(g)) => say(mut h, conn, GroupAnswer(group_of(name, g.incarnation)), true),
             Ok(None) => refuse(mut h, conn, UnknownGroupClass, "no group has this name"),
             Error(_) => refuse(mut h, conn, StoreClass, "the catalog could not be read"),
         },
-        RegisterAsk(_, _, _, _, _, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
-            "the host is reconciling with the launcher"),
+        RegisterAsk(
+            _,
+            _,
+            _,
+            _,
+            _,
+            _,
+            _,
+        ) if !h
+            .binds_sent => refuse(
+            mut h,
+            conn,
+            BusyClass,
+            "the host is reconciling with the launcher",
+        ),
         RegisterAsk(d, spec, input, foreign, exec, target, _) => {
             let allowed = stack_allow(h, d, Some(operator.ask_bytes(ask)), false)
             let since = list.len(h.outbox)
             match take allowed {
-                Ok(Some(review)) => decide(mut h, conn, d, review.digest,
-                    Approve(clone(review.fates)), now, mut out),
-                Ok(None) => register(mut h, conn, principal, ask, d, spec, input, foreign, exec,
-                    target, now, mut out),
+                Ok(
+                    Some(review),
+                ) => decide(
+                    mut h,
+                    conn,
+                    d,
+                    review.digest,
+                    Approve(clone(review.fates)),
+                    now,
+                    mut out,
+                ),
+                Ok(
+                    None,
+                ) => register(
+                    mut h,
+                    conn,
+                    principal,
+                    ask,
+                    d,
+                    spec,
+                    input,
+                    foreign,
+                    exec,
+                    target,
+                    now,
+                    mut out,
+                ),
                 Error(e) => stack_refuse(mut h, conn, e),
             }
             stack_dispatch_result(mut h, d, since)
@@ -356,15 +519,23 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
             let observed = accept_archive_authority(mut h, authority, signature)
             answer_observation(mut h, conn, take observed)
         },
-        ArchiveSignAsk(_) | ArchiveSelectAsk(_) => refuse(mut h, conn, DeniedClass,
-            "archive signing is a Fleet operation"),
+            ArchiveSignAsk(_)
+            | ArchiveSelectAsk(
+                _,
+            ) => refuse(mut h, conn, DeniedClass, "archive signing is a Fleet operation"),
         ArchiveSelectionReadAsk(request, challenge) => match principal {
             Uid(_) => {
                 let observed = archive_selection_read(h, request, challenge)
                 answer_observation(mut h, conn, take observed)
             },
-            Key(_) => refuse(mut h, conn, DeniedClass,
-                "archive selection requires the local Fleet controller"),
+            Key(
+                _,
+            ) => refuse(
+                mut h,
+                conn,
+                DeniedClass,
+                "archive selection requires the local Fleet controller",
+            ),
         },
         ArchiveSelectionSignedAsk(request, signature) => {
             let observed = archive_selection_signed(mut h, request, signature, mut out)
@@ -379,16 +550,28 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
                 let observed = archive_decision(h, request, challenge)
                 answer_observation(mut h, conn, take observed)
             },
-            Key(_) => refuse(mut h, conn, DeniedClass,
-                "archive decision requires the local Fleet controller"),
+            Key(
+                _,
+            ) => refuse(
+                mut h,
+                conn,
+                DeniedClass,
+                "archive decision requires the local Fleet controller",
+            ),
         },
         ArchiveAttachmentAsk(challenge) => match principal {
             Uid(_) => {
                 let observed = archive_attachment(h, challenge)
                 answer_observation(mut h, conn, take observed)
             },
-            Key(_) => refuse(mut h, conn, DeniedClass,
-                "archive attachment requires the local Fleet controller"),
+            Key(
+                _,
+            ) => refuse(
+                mut h,
+                conn,
+                DeniedClass,
+                "archive attachment requires the local Fleet controller",
+            ),
         },
         CatalogAttestationAsk => {
             let observed: Result[operator.Answer, Refused] = match catalog_public_key(h) {
@@ -397,8 +580,18 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
             }
             answer_observation(mut h, conn, take observed)
         },
-        EnrollAsk(node, seed, pin, signature) if !signed_enrollment(h, node, seed, pin,
-            signature) => refuse(mut h, conn, DeniedClass, "invalid Fleet enrollment signature"),
+        EnrollAsk(
+            node,
+            seed,
+            pin,
+            signature,
+        ) if !signed_enrollment(
+            h,
+            node,
+            seed,
+            pin,
+            signature,
+        ) => refuse(mut h, conn, DeniedClass, "invalid Fleet enrollment signature"),
         EnrollAsk(node, seed, _, _) => {
             let observed = match enroll_turn(mut h, node, seed) {
                 Ok(()) => {
@@ -409,8 +602,17 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
             }
             answer_observation(mut h, conn, take observed)
         },
-        RetireAsk(_, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
-            "the host is reconciling with the launcher"),
+        RetireAsk(
+            _,
+            _,
+            _,
+        ) if !h
+            .binds_sent => refuse(
+            mut h,
+            conn,
+            BusyClass,
+            "the host is reconciling with the launcher",
+        ),
         RetireAsk(d, subject, disposal) => {
             let allowed = stack_allow(h, d, Some(operator.ask_bytes(ask)), false)
             match take allowed {
@@ -418,14 +620,35 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
                 Error(e) => stack_refuse(mut h, conn, e),
             }
         },
-        BackupAsk(_) if !h.binds_sent => refuse(mut h, conn, BusyClass,
-            "the host is reconciling with the launcher"),
+        BackupAsk(
+            _,
+        ) if !h
+            .binds_sent => refuse(
+            mut h,
+            conn,
+            BusyClass,
+            "the host is reconciling with the launcher",
+        ),
         BackupAsk(name) => backup_ask(mut h, conn, name, false, mut out),
-        SnapshotAsk(_) if !h.binds_sent => refuse(mut h, conn, BusyClass,
-            "the host is reconciling with the launcher"),
+        SnapshotAsk(
+            _,
+        ) if !h
+            .binds_sent => refuse(
+            mut h,
+            conn,
+            BusyClass,
+            "the host is reconciling with the launcher",
+        ),
         SnapshotAsk(name) => backup_ask(mut h, conn, name, true, mut out),
-        StackSaveAsk(_) if !h.binds_sent => refuse(mut h, conn, BusyClass,
-            "the host is reconciling with the launcher"),
+        StackSaveAsk(
+            _,
+        ) if !h
+            .binds_sent => refuse(
+            mut h,
+            conn,
+            BusyClass,
+            "the host is reconciling with the launcher",
+        ),
         StackSaveAsk(plan) => {
             let saved = stack_save(mut h, plan)
             match take saved {
@@ -437,8 +660,16 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
             let seen = stack_status(h, digest)
             stack_answer(mut h, conn, take seen)
         },
-        StackDecideAsk(_, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
-            "the host is reconciling with the launcher"),
+        StackDecideAsk(
+            _,
+            _,
+        ) if !h
+            .binds_sent => refuse(
+            mut h,
+            conn,
+            BusyClass,
+            "the host is reconciling with the launcher",
+        ),
         StackDecideAsk(digest, approvals) => {
             let seen = match stack_decide(mut h, digest, approvals) {
                 Ok(()) => stack_status(h, digest),
@@ -446,8 +677,18 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
             }
             stack_answer(mut h, conn, take seen)
         },
-        StackJobResultAsk(_, _, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
-            "the host is reconciling with the launcher"),
+        StackJobResultAsk(
+            _,
+            _,
+            _,
+            _,
+        ) if !h
+            .binds_sent => refuse(
+            mut h,
+            conn,
+            BusyClass,
+            "the host is reconciling with the launcher",
+        ),
         StackJobResultAsk(digest, id, selection, proof) => {
             let seen = match stack_record_job(mut h, digest, id, selection, proof) {
                 Ok(()) => stack_status(h, digest),
@@ -459,20 +700,53 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
             let seen = stack_rollback(h, digest)
             stack_answer(mut h, conn, take seen)
         },
-        DeskAsk(_, _, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
-            "the host is reconciling with the launcher"),
-        DeskAsk(name, incarnation, pin, read) => desk_ask(mut h, conn, name, incarnation, pin, read,
-            mut out),
-        TapeCaptureAsk(_, _, 0u64) => refuse(mut h, conn, InvalidClass,
-            "tape capture requires a positive duration"),
-        TapeCaptureAsk(name, _, _) if name == "" => refuse(mut h, conn, InvalidClass,
-            "tape capture requires a group name"),
-        TapeCaptureAsk(_, _, _) if !pinned => refuse(mut h, conn, DeniedClass,
-            "tape capture requires a pinned catalog"),
-        TapeCaptureAsk(name, incarnation, ms) => capture_ask(mut h, conn, name, incarnation, ms,
-            now, mut out),
-        TapeNextAsk(_, _) if !pinned => refuse(mut h, conn, DeniedClass,
-            "tape continuation requires a pinned catalog"),
+        DeskAsk(
+            _,
+            _,
+            _,
+            _,
+        ) if !h
+            .binds_sent => refuse(
+            mut h,
+            conn,
+            BusyClass,
+            "the host is reconciling with the launcher",
+        ),
+        DeskAsk(
+            name,
+            incarnation,
+            pin,
+            read,
+        ) => desk_ask(mut h, conn, name, incarnation, pin, read, mut out),
+        TapeCaptureAsk(
+            _,
+            _,
+            0u64,
+        ) => refuse(mut h, conn, InvalidClass, "tape capture requires a positive duration"),
+        TapeCaptureAsk(
+            name,
+            _,
+            _,
+        ) if name == "" => refuse(mut h, conn, InvalidClass, "tape capture requires a group name"),
+        TapeCaptureAsk(
+            _,
+            _,
+            _,
+        ) if !pinned => refuse(mut h, conn, DeniedClass, "tape capture requires a pinned catalog"),
+        TapeCaptureAsk(
+            name,
+            incarnation,
+            ms,
+        ) => capture_ask(mut h, conn, name, incarnation, ms, now, mut out),
+        TapeNextAsk(
+            _,
+            _,
+        ) if !pinned => refuse(
+            mut h,
+            conn,
+            DeniedClass,
+            "tape continuation requires a pinned catalog",
+        ),
         TapeNextAsk(id, offset) => capture_next(mut h, conn, id, offset, mut out),
     }
     notify(mut h)
@@ -492,8 +766,13 @@ fn refuse(mut h: Host, conn: u64, class: operator.Class, why: String) {
     say(mut h, conn, ErrorAnswer(class, string.from(why)), true)
 }
 
-fn forward_restore(mut h: Host, conn: u64, ask: operator.Ask, pinned: bool, mut out: List[
-    launcher.Request]) {
+fn forward_restore(
+    mut h: Host,
+    conn: u64,
+    ask: operator.Ask,
+    pinned: bool,
+    mut out: List[launcher.Request],
+) {
     if !pinned {
         refuse(mut h, conn, ProtocolClass, "restore requires a Catalog pin")
     } else if !h.binds_sent {
@@ -518,13 +797,17 @@ fn restore_reply(mut h: Host, conn: u64, raw: Bytes) {
 }
 
 fn say(mut h: Host, conn: u64, take a: operator.Answer, is_last: bool) {
-    list.push(mut h.outbox,
-        Sent(conn: conn, answer: take a, close: is_last, observed_mono_ns: None))
+    list.push(
+        mut h.outbox,
+        Sent(conn: conn, answer: take a, close: is_last, observed_mono_ns: None),
+    )
 }
 
 fn say_observed(mut h: Host, conn: u64, take a: operator.Answer) {
-    list.push(mut h.outbox,
-        Sent(conn: conn, answer: take a, close: true, observed_mono_ns: Some(h.observed_mono_ns)))
+    list.push(
+        mut h.outbox,
+        Sent(conn: conn, answer: take a, close: true, observed_mono_ns: Some(h.observed_mono_ns)),
+    )
 }
 
 fn answer_observation(mut h: Host, conn: u64, take observed: Result[operator.Answer, Refused]) {
@@ -552,8 +835,12 @@ fn observed_phase(p: operator.Phase) -> operator.OperationPhase {
     }
 }
 
-fn workload_row(h: Host, snap: store.Snapshot, name: String, g: GroupRow) -> Result[
-    operator.Workload, Refused] waits {
+fn workload_row(
+    h: Host,
+    snap: store.Snapshot,
+    name: String,
+    g: GroupRow,
+) -> Result[operator.Workload, Refused] waits {
     let reader = result.unwrap(store.reader(h.db, 0u64))
     let v = vol_read(h, name)
     let observed_wake = st(store.get(reader, snap, h.t.wake, name))?
@@ -571,12 +858,17 @@ fn workload_row(h: Host, snap: store.Snapshot, name: String, g: GroupRow) -> Res
     } else {
         match v.run {
             Some(run) => match run.phase {
-                Ready(_) if run.selected.activation == g.activation && run.selected.assembly ==
-                    g.assembly && option.is_none(g.retiring) => ServingHealth,
+                Ready(
+                    _,
+                ) if run.selected.activation == g.activation
+                    && run.selected.assembly == g.assembly
+                    && option.is_none(g.retiring) => ServingHealth,
                 _ => StartingHealth,
             },
-            None if v.failing || (option.is_some(generation) && v.failed_before_ready ==
-                generation) => FailedHealth,
+            None if v.failing
+                || (
+                    option.is_some(generation) && v.failed_before_ready == generation
+                ) => FailedHealth,
             None => match observed_wake {
                 Some(w) => match w.wake {
                     Clean(_) => ColdHealth,
@@ -590,8 +882,10 @@ fn workload_row(h: Host, snap: store.Snapshot, name: String, g: GroupRow) -> Res
     if let Some(d) = st(store.get(reader, snap, h.t.active, name))? {
         if let Some(row) = st(store.get(reader, snap, h.t.requests, d))? {
             if row.group.incarnation == g.incarnation {
-                operation = Some(operator.OperationObservation(request: clone(d),
-                    phase: observed_phase(phase_of(h, d, row))))
+                operation = Some(operator.OperationObservation(
+                    request: clone(d),
+                    phase: observed_phase(phase_of(h, d, row)),
+                ))
             }
         }
     }
@@ -599,15 +893,28 @@ fn workload_row(h: Host, snap: store.Snapshot, name: String, g: GroupRow) -> Res
         Some((hi, lo)) => Some(operator.CatalogStore(hi: hi, lo: lo)),
         None => None,
     }
-    Ok(operator.Workload(group: group_of(name, g.incarnation), observed_at: h.observed_ms,
-        age_ms: 0u64, activation: g.activation, assembly: clone(g.assembly), generation: generation,
-        store_id: store_id, health: health, operation: take operation,
+    Ok(operator.Workload(
+        group: group_of(name, g.incarnation),
+        observed_at: h.observed_ms,
+        age_ms: 0u64,
+        activation: g.activation,
+        assembly: clone(g.assembly),
+        generation: generation,
+        store_id: store_id,
+        health: health,
+        operation: take operation,
         class_rollouts: class_rollouts(h, snap, name)?,
-        template_failure: template_failure(h, snap, name, g)?, rss: None, last_exit: v.last_exit))
+        template_failure: template_failure(h, snap, name, g)?,
+        rss: None,
+        last_exit: v.last_exit,
+    ))
 }
 
-fn selected_group(h: Host, name: String, incarnation: Option[u64]) -> Result[GroupRow,
-    Refused] waits {
+fn selected_group(
+    h: Host,
+    name: String,
+    incarnation: Option[u64],
+) -> Result[GroupRow, Refused] waits {
     let g = group_row(h, name)? ?=> |_| Unknown
     if registering(h, name) {
         return Error(Unknown)
@@ -620,8 +927,11 @@ fn selected_group(h: Host, name: String, incarnation: Option[u64]) -> Result[Gro
     Ok(take g)
 }
 
-fn workload(h: Host, name: String, incarnation: Option[u64]) -> Result[operator.Answer,
-    Refused] waits {
+fn workload(
+    h: Host,
+    name: String,
+    incarnation: Option[u64],
+) -> Result[operator.Answer, Refused] waits {
     let g = selected_group(h, name, incarnation)?
     Ok(WorkloadAnswer(workload_row(h, store.snapshot(h.db), name, g)?))
 }
@@ -652,15 +962,25 @@ fn workloads(h: Host, after: Option[String]) -> Result[operator.Answer, Refused]
     Ok(WorkloadsAnswer(take page, take next_page))
 }
 
-fn historical(h: Host, name: String, incarnation: Option[u64], activation: u64) -> Result[
-    operator.Answer, Refused] waits {
+fn historical(
+    h: Host,
+    name: String,
+    incarnation: Option[u64],
+    activation: u64,
+) -> Result[operator.Answer, Refused] waits {
     let g = selected_group(h, name, incarnation)?
     let reader = result.unwrap(store.reader(h.db, 0u64))
-    let root = match st(store.get(reader, store.snapshot(h.db), h.t.activations, (g.incarnation,
-        activation)))? {
+    let root = match st(store.get(
+        reader,
+        store.snapshot(h.db),
+        h.t.activations,
+        (g.incarnation, activation),
+    ))? {
         Some(root) if roots_release(g, root) => root,
-        _ => return Ok(
-            ErrorAnswer(UnknownActivationClass, "no retained release at this activation")),
+        _ => return Ok(ErrorAnswer(
+            UnknownActivationClass,
+            "no retained release at this activation",
+        )),
     }
     Ok(HistoricalAnswer(subject_of(h, name)?, take root))
 }
@@ -676,22 +996,37 @@ fn event_request_id(d: Bytes) -> Option[operator.RequestId] {
     Some(operator.RequestId(first: first, second: second))
 }
 
-fn record_event(mut h: Host, incarnation: u64, generation: Option[u64], activation: Option[u64],
-    request: Option[operator.RequestId], kind: operator.Lifecycle) {
+fn record_event(
+    mut h: Host,
+    incarnation: u64,
+    generation: Option[u64],
+    activation: Option[u64],
+    request: Option[operator.RequestId],
+    kind: operator.Lifecycle,
+) {
     h.event_sequence += 1u64
     let sequence = h.event_sequence
     let observed_at = h.observed_ms
-    let entry = operator.LifecycleEvent(sequence: sequence, incarnation: incarnation,
-        observed_at: observed_at, generation: generation, activation: activation, request: request,
-        kind: clone(kind))
+    let entry = operator.LifecycleEvent(
+        sequence: sequence,
+        incarnation: incarnation,
+        observed_at: observed_at,
+        generation: generation,
+        activation: activation,
+        request: request,
+        kind: clone(kind),
+    )
     if list.len(h.events) == h.policy.event_retention {
         let _ = list.remove(mut h.events, 0u64)
     }
     list.push(mut h.events, take entry)
 }
 
-fn lifecycle_page(h: Host, group: launcher.Group, after: Option[operator.EventPosition]) -> Result[
-    operator.Answer, Refused] waits {
+fn lifecycle_page(
+    h: Host,
+    group: launcher.Group,
+    after: Option[operator.EventPosition],
+) -> Result[operator.Answer, Refused] waits {
     let _ = selected_group(h, group.name, Some(group.incarnation))?
     let stream = h.node.incarnation
     let latest = h.event_sequence
@@ -721,15 +1056,23 @@ fn lifecycle_page(h: Host, group: launcher.Group, after: Option[operator.EventPo
             }
         }
     }
-    Ok(EventsAnswer(operator.EventPage(stream: stream, observed_at: h.observed_ms, oldest: oldest,
-        through: through, latest: latest, gap: gap, events: take events)))
+    Ok(EventsAnswer(operator.EventPage(
+        stream: stream,
+        observed_at: h.observed_ms,
+        oldest: oldest,
+        through: through,
+        latest: latest,
+        gap: gap,
+        events: take events,
+    )))
 }
 
 pub fn group_names(h: Host) -> List[String] waits {
     let read_handle = result.unwrap(store.reader(h.db, 0u64))
     let mut names: List[String] = list.new()
-    let Ok(take scanned) = store.scan(read_handle, store.snapshot(h.db), h.t.groups, Unbounded,
-        Unbounded) else {
+    let Ok(
+        take scanned,
+    ) = store.scan(read_handle, store.snapshot(h.db), h.t.groups, Unbounded, Unbounded) else {
         return names
     }
     let mut rows = take scanned
@@ -788,8 +1131,14 @@ fn notify(mut h: Host) waits {
         if let Ok(Some(g)) = group_row(h, r.group.name) {
             if g.incarnation == r.group.incarnation {
                 let generation = run_gen(h, r.group.name)
-                record_event(mut h, r.group.incarnation, generation, Some(g.activation),
-                    event_request_id(d), OperationLifecycle(observed_phase(p)))
+                record_event(
+                    mut h,
+                    r.group.incarnation,
+                    generation,
+                    Some(g.activation),
+                    event_request_id(d),
+                    OperationLifecycle(observed_phase(p)),
+                )
             }
         }
         say(mut h, conn, state_answer(d, r, p), done)
@@ -802,18 +1151,25 @@ fn notify(mut h: Host) waits {
     }
 }
 
-fn age_workload(take row: operator.Workload, observed_mono_ns: u64, mono_ns: u64) ->
-    operator.Workload {
+fn age_workload(
+    take row: operator.Workload,
+    observed_mono_ns: u64,
+    mono_ns: u64,
+) -> operator.Workload {
     let mut aged = take row
     aged.age_ms = int.saturating_sub(mono_ns, observed_mono_ns) / 1000000u64
     take aged
 }
 
-fn stamp_answer_age(take input: operator.Answer, observed_mono_ns: u64, mono_ns: u64) ->
-    operator.Answer {
+fn stamp_answer_age(
+    take input: operator.Answer,
+    observed_mono_ns: u64,
+    mono_ns: u64,
+) -> operator.Answer {
     match take input {
-        WorkloadAnswer(take row) => WorkloadAnswer(
-            age_workload(take row, observed_mono_ns, mono_ns)),
+        WorkloadAnswer(
+            take row,
+        ) => WorkloadAnswer(age_workload(take row, observed_mono_ns, mono_ns)),
         WorkloadsAnswer(take rows, take next) => {
             let mut aged: List[operator.Workload] = list.with_capacity(list.len(rows))
             for take row in rows {
@@ -834,14 +1190,20 @@ pub fn outgoing(mut h: Host, mono_ns: u64) -> List[Sent] {
     }
     let mut out: List[Sent] = list.with_capacity(list.len(sent))
     for take s in sent {
-        let Sent(conn: conn, answer: take input, close: terminal, observed_mono_ns: observed) =
-            take s
+        let Sent(
+            conn: conn,
+            answer: take input,
+            close: terminal,
+            observed_mono_ns: observed,
+        ) = take s
         let stamped = match observed {
             Some(at) => stamp_answer_age(take input, at, mono_ns),
             None => take input,
         }
-        list.push(mut out,
-            Sent(conn: conn, answer: take stamped, close: terminal, observed_mono_ns: observed))
+        list.push(
+            mut out,
+            Sent(conn: conn, answer: take stamped, close: terminal, observed_mono_ns: observed),
+        )
     }
     out
 }
@@ -861,8 +1223,12 @@ pub fn reconnect(h: Host) -> List[launcher.Request] {
 
 // Opens the host on its store: creates the catalog on first use, and returns the host
 // with the `Hello` that starts its control session.
-pub fn open_declared(take opened: store.Db, random: Random, take t: Tables, first: Policy) ->
-    Result[(Host, List[launcher.Request]), Refused] waits {
+pub fn open_declared(
+    take opened: store.Db,
+    random: Random,
+    take t: Tables,
+    first: Policy,
+) -> Result[(Host, List[launcher.Request]), Refused] waits {
     let events = reserve_events(first)?
     open_reserved(take opened, random, take t, first, take events)
 }
@@ -873,15 +1239,20 @@ pub fn event_reservation(first: Policy) -> Option[u64] {
 
 fn reserve_events(first: Policy) -> Result[List[operator.LifecycleEvent], Refused] {
     let mut events: List[operator.LifecycleEvent] = list.new()
-    list.try_reserve(mut events, first.event_retention) ?=> |_| Missing(
-        "host.operator.event_retention exceeds host memory")
+    list.try_reserve(mut events, first.event_retention)
+        ?=> |_| Missing("host.operator.event_retention exceeds host memory")
     Ok(take events)
 }
 
 fn operator_keys(h: Host) -> Result[operator.Answer, Refused] waits {
     let reader = st(store.reader(h.db, 0u64))?
-    let mut rows = st(
-        store.scan(reader, store.snapshot(h.db), h.t.operator_keys, Unbounded, Unbounded))?
+    let mut rows = st(store.scan(
+        reader,
+        store.snapshot(h.db),
+        h.t.operator_keys,
+        Unbounded,
+        Unbounded,
+    ))?
     let mut keys: List[Bytes] = list.new()
     while let Some((take key, enabled)) = st(store.next(reader, mut rows))? {
         if enabled {
@@ -899,15 +1270,19 @@ pub fn set_operator_key(mut h: Host, key: Bytes, enabled: bool) -> operator.Answ
     }
     let changed = {
         let keys = view h.t.operator_keys
-        store.run(mut h.db, None, (store.copy_env(keys), store.copy_env(key), enabled), fn(mut tx,
-            env) -> Result[(), Refused] {
-            if env.2 {
-                st(store.put(mut tx, env.0, env.1, true))
-            } else {
-                let _ = st(store.delete(mut tx, env.0, env.1))?
-                Ok(())
-            }
-        })
+        store.run(
+            mut h.db,
+            None,
+            (store.copy_env(keys), store.copy_env(key), enabled),
+            fn(mut tx, env) -> Result[(), Refused] {
+                if env.2 {
+                    st(store.put(mut tx, env.0, env.1, true))
+                } else {
+                    let _ = st(store.delete(mut tx, env.0, env.1))?
+                    Ok(())
+                }
+            },
+        )
     }
     if let Error(e) = decided(mut h, take changed) {
         return ErrorAnswer(class_of(e), refused_text(e))
@@ -920,9 +1295,20 @@ pub fn set_operator_key(mut h: Host, key: Bytes, enabled: bool) -> operator.Answ
 
 // A Begin (launch.md "The operator socket"): a known D with the same bytes attaches, other bytes
 // Conflict; a new D moving a class line holds for a decision, else is recorded and admitted.
-fn begin(mut h: Host, conn: u64, principal: OperatorIdentity, ask: operator.Ask, d: Bytes,
-    expected: operator.Precondition, input: operator.BeginInput, foreign: List[String], exec: List[
-    String], spec: operator.Registration, now: Now, mut out: List[launcher.Request]) waits {
+fn begin(
+    mut h: Host,
+    conn: u64,
+    principal: OperatorIdentity,
+    ask: operator.Ask,
+    d: Bytes,
+    expected: operator.Precondition,
+    input: operator.BeginInput,
+    foreign: List[String],
+    exec: List[String],
+    spec: operator.Registration,
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
     if list.len(d) != 16u64 {
         refuse(mut h, conn, ProtocolClass, "a request ID is 16 bytes")
         return
@@ -976,8 +1362,9 @@ fn begin(mut h: Host, conn: u64, principal: OperatorIdentity, ask: operator.Ask,
         refuse(mut h, conn, UnknownGroupClass, "the group is still registering")
         return
     }
-    if let Some((class, why)) = admission_refusal(h, g.name, row, d, requested, foreign, exec,
-        false) {
+    if let Some(
+        (class, why),
+    ) = admission_refusal(h, g.name, row, d, requested, foreign, exec, false) {
         refuse(mut h, conn, class, why)
         return
     }
@@ -988,8 +1375,9 @@ fn begin(mut h: Host, conn: u64, principal: OperatorIdentity, ask: operator.Ask,
     if class_hold(mut h, conn, principal, d, g, spec, requested, canonical) {
         return
     }
-    if let Some((recipe, desired_digest)) = group_already_at(h, g.name, row, input, foreign, exec,
-        spec) {
+    if let Some(
+        (recipe, desired_digest),
+    ) = group_already_at(h, g.name, row, input, foreign, exec, spec) {
         match stack_get(h, h.t.stack_members, d) {
             Ok(Some(member)) if !member.already_at => (),
             Ok(_) => {
@@ -1009,24 +1397,53 @@ fn begin(mut h: Host, conn: u64, principal: OperatorIdentity, ask: operator.Ask,
     let made = {
         let t = view h.t
         let name = view g.name
-        store.run(mut h.db, None, (store.copy_env(d), store.copy_env(g), store.copy_env(requested),
-            deadline, store.copy_env(canonical), store.copy_env(t), store.copy_env(name),
-            store.copy_env(principal)), fn(mut tx, call_env) -> Result[launcher.Attempt, Refused] {
-            if let Some(x) = st(store.fetch(tx, call_env.5.active, call_env.6))? {
-                if x != call_env.0 {
-                    return Error(Busy(0u64))
+        store.run(
+            mut h.db,
+            None,
+            (
+                store.copy_env(d),
+                store.copy_env(g),
+                store.copy_env(requested),
+                deadline,
+                store.copy_env(canonical),
+                store.copy_env(t),
+                store.copy_env(name),
+                store.copy_env(principal),
+            ),
+            fn(mut tx, call_env) -> Result[launcher.Attempt, Refused] {
+                if let Some(x) = st(store.fetch(tx, call_env.5.active, call_env.6))? {
+                    if x != call_env.0 {
+                        return Error(Busy(0u64))
+                    }
                 }
-            }
-            let a = fresh_attempt(mut tx, call_env.5)?
-            st(store.put(mut tx, call_env.5.requests, call_env.0, RequestRow(
-                principal: OperatorPrincipal(clone(call_env.7)), begin: clone(call_env.4),
-                group: clone(call_env.1), input: clone(call_env.2), attempt: a,
-                deadline_ms: call_env.3, status: Open, approved: launcher.no_grants(),
-                admission_plan: None, prepared_plan: None, entries: None, approved_entries: None,
-                fates: None, shown: list.new(), gate: None, assets_staged: false)))?
-            st(store.put(mut tx, call_env.5.active, call_env.6, call_env.0))?
-            Ok(a)
-        })
+                let a = fresh_attempt(mut tx, call_env.5)?
+                st(store.put(
+                    mut tx,
+                    call_env.5.requests,
+                    call_env.0,
+                    RequestRow(
+                        principal: OperatorPrincipal(clone(call_env.7)),
+                        begin: clone(call_env.4),
+                        group: clone(call_env.1),
+                        input: clone(call_env.2),
+                        attempt: a,
+                        deadline_ms: call_env.3,
+                        status: Open,
+                        approved: launcher.no_grants(),
+                        admission_plan: None,
+                        prepared_plan: None,
+                        entries: None,
+                        approved_entries: None,
+                        fates: None,
+                        shown: list.new(),
+                        gate: None,
+                        assets_staged: false,
+                    ),
+                ))?
+                st(store.put(mut tx, call_env.5.active, call_env.6, call_env.0))?
+                Ok(a)
+            },
+        )
     }
     let a = match decided(mut h, take made) {
         Ok(a) => a,
@@ -1036,6 +1453,19 @@ fn begin(mut h: Host, conn: u64, principal: OperatorIdentity, ask: operator.Ask,
         },
     }
     map.insert(mut h.owners, clone(d), conn)
-    open_input(mut h, g.name, row, d, a, requested, gate, foreign, exec, launcher.no_grants(),
-        deadline, now, mut out)
+    open_input(
+        mut h,
+        g.name,
+        row,
+        d,
+        a,
+        requested,
+        gate,
+        foreign,
+        exec,
+        launcher.no_grants(),
+        deadline,
+        now,
+        mut out,
+    )
 }

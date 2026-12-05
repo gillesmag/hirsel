@@ -35,8 +35,14 @@ fn q5_actor(take trial: Q5Actor) -> Q5Observation waits {
 }
 
 fn q5_open(trial: Q5Actor, create: bool) -> Result[u64, DeployError] waits {
-    let opened = deploy_result(
-        bucket_order_open(trial.tasks, trial.r, trial.clock, trial.endpoint, 21, create))?
+    let opened = deploy_result(bucket_order_open(
+        trial.tasks,
+        trial.r,
+        trial.clock,
+        trial.endpoint,
+        21,
+        create,
+    ))?
     let epoch = deploy_result(claim_of(opened))?.epoch
     deploy_result(close(take opened))?
     Ok(epoch)
@@ -58,8 +64,9 @@ fn q5_seed_activation(mut db: Db, tasks: Tasks, prior: Bytes) -> Result[(), Depl
     Ok(())
 }
 
-fn q5_prepared_activation(trial: Q5Actor) -> (Result[u64, DeployError], Option[Inline[u8,
-    32]]) waits {
+fn q5_prepared_activation(
+    trial: Q5Actor,
+) -> (Result[u64, DeployError], Option[Inline[u8, 32]]) waits {
     let starting = bucket_order_open(trial.tasks, trial.r, trial.clock, trial.endpoint, 21, true)
     let mut db = match take starting {
         Ok(take opened) => take opened,
@@ -70,17 +77,31 @@ fn q5_prepared_activation(trial: Q5Actor) -> (Result[u64, DeployError], Option[I
         return (Error(take problem), None)
     }
     let attempt = install_fixture_bytes(16, 2)
-    let staged = stage_object_preparation(mut db, trial.dir, trial.clock, trial.tasks, attempt,
-        2097152)
+    let staged = stage_object_preparation(
+        mut db,
+        trial.dir,
+        trial.clock,
+        trial.tasks,
+        attempt,
+        2097152,
+    )
     let digest = match take staged {
         Ok(ready_digest) => ready_digest,
         Error(take problem) => return (Error(take problem), None),
     }
     let request = Cutover(attempt: take attempt, digest, deadline: 0xffffffffffffffffu64)
-    let installed = perform_bound_cutover(mut db, request, 1, prior, std.codec.of_bytes(),
-        prepared_release_witness, [66; 32], fn() -> bool {
-        true
-    })
+    let installed = perform_bound_cutover(
+        mut db,
+        request,
+        1,
+        prior,
+        std.codec.of_bytes(),
+        prepared_release_witness,
+        [66; 32],
+        fn() -> bool {
+            true
+        },
+    )
     (take installed, Some(digest))
 }
 
@@ -124,22 +145,44 @@ fn q5_locate_site(operation: Q5Operation, report: s3.sim.Report) -> Q5Site {
     fail("L54-M: clean setup never attempted the target head write")
 }
 
-fn q5_incumbent(tasks: Tasks, r: Random, sim: s3.bucket.Bucket, operation: Q5Operation) -> Result[
-    (), DeployError] waits {
+fn q5_incumbent(
+    tasks: Tasks,
+    r: Random,
+    sim: s3.bucket.Bucket,
+    operation: Q5Operation,
+) -> Result[(), DeployError] waits {
     if let ClaimWrite = operation {
-        let incumbent = deploy_result(bucket_order_open(tasks, r, sim.time, sim.endpoint, 19,
-            true))?
+        let incumbent = deploy_result(bucket_order_open(
+            tasks,
+            r,
+            sim.time,
+            sim.endpoint,
+            19,
+            true,
+        ))?
         deploy_result(close(take incumbent))?
     }
     Ok(())
 }
 
-fn q5_clean_site(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, operation: Q5Operation) ->
-    Result[Q5Site, DeployError] waits {
+fn q5_clean_site(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    seed: u64,
+    operation: Q5Operation,
+) -> Result[Q5Site, DeployError] waits {
     let sim = s3.bucket.start(tasks, c, s3.bucket.spec(seed))
     q5_incumbent(tasks, r, sim, operation)?
-    let trial = Q5Actor(operation, dir: disk_test_directory(d), clock: sim.time, tasks, r,
-        endpoint: sim.endpoint)
+    let trial = Q5Actor(
+        operation,
+        dir: disk_test_directory(d),
+        clock: sim.time,
+        tasks,
+        r,
+        endpoint: sim.endpoint,
+    )
     let tested = q5_actor(take trial)
     let Q5Observation(outcome: take outcome, ..) = take tested
     outcome?
@@ -148,39 +191,69 @@ fn q5_clean_site(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, operation
     Ok(q5_locate_site(operation, report))
 }
 
-fn q5_fixture(c: Clock, tasks: Tasks, seed: u64, site: Q5Site, fault: Q5Fault) ->
-    s3.bucket.Bucket waits {
+fn q5_fixture(
+    c: Clock,
+    tasks: Tasks,
+    seed: u64,
+    site: Q5Site,
+    fault: Q5Fault,
+) -> s3.bucket.Bucket waits {
     let mut faults: List[s3.sim.Fault] = list.with_capacity(2)
     list.push(mut faults, Clean)
-    list.push(mut faults, match fault {
-        AfterBody => ResetAfterBody,
-        BeforeBody => ResetBeforeBody,
-        ExhaustBeforeBody => ResetBeforeBody,
-        Retry500 => InternalError,
-        _ => Clean,
-    })
+    list.push(
+        mut faults,
+        match fault {
+            AfterBody => ResetAfterBody,
+            BeforeBody => ResetBeforeBody,
+            ExhaustBeforeBody => ResetBeforeBody,
+            Retry500 => InternalError,
+            _ => Clean,
+        },
+    )
     let mut words: List[u64] = list.with_capacity(2 * (site.connection + 64))
     for i in 1u64 .. site.connection + 65 {
-        let inject = i == site.connection || (i >= site.connection && i - site.connection < 5 &&
-            q5_exhausts(fault))
-        list.push(mut words, if inject {
-            1u64 << 63
-        } else {
-            0u64
-        })
+        let inject = i == site.connection
+            || (i >= site.connection && i - site.connection < 5 && q5_exhausts(fault))
+        list.push(
+            mut words,
+            if inject {
+                1u64 << 63
+            } else {
+                0u64
+            },
+        )
         list.push(mut words, seed)
     }
     let mut streams: List[List[u64]] = list.with_capacity(1)
     list.push(mut streams, take words)
-    let plan = std.sim.world.plan_from(std.sim.world.Script(tail_seed: seed, streams: take streams),
-        0)
+    let plan = std.sim.world.plan_from(
+        std.sim.world.Script(tail_seed: seed, streams: take streams),
+        0,
+    )
     let mut holds: List[s3.sim.Hold] = list.with_capacity(1)
     match fault {
-        OvertakeDrop => list.push(mut holds, s3.sim.Hold(method: "PUT", key: "head", from: site.nth,
-            count: 1, until: Applied("PUT", "head", site.nth + 1), then: Drop)),
-        OvertakeApply => list.push(mut holds, s3.sim.Hold(method: "PUT", key: "head",
-            from: site.nth, count: 1, until: Requested("GET", "head", site.reads + 1),
-            then: ApplyLoseReply)),
+        OvertakeDrop => list.push(
+            mut holds,
+            s3.sim.Hold(
+                method: "PUT",
+                key: "head",
+                from: site.nth,
+                count: 1,
+                until: Applied("PUT", "head", site.nth + 1),
+                then: Drop,
+            ),
+        ),
+        OvertakeApply => list.push(
+            mut holds,
+            s3.sim.Hold(
+                method: "PUT",
+                key: "head",
+                from: site.nth,
+                count: 1,
+                until: Requested("GET", "head", site.reads + 1),
+                then: ApplyLoseReply,
+            ),
+        ),
         _ => (),
     }
     let mut spec = s3.bucket.spec(seed)
@@ -205,12 +278,21 @@ fn q5_races(fault: Q5Fault) -> bool {
     }
 }
 
-fn q5_reconcile(tasks: Tasks, sim: s3.bucket.Bucket, digest: Option[Inline[u8, 32]],
-    applied_during_claim: bool, plan: FollowerPlan) -> Result[(), DeployError] waits {
+fn q5_reconcile(
+    tasks: Tasks,
+    sim: s3.bucket.Bucket,
+    digest: Option[Inline[u8, 32]],
+    applied_during_claim: bool,
+    plan: FollowerPlan,
+) -> Result[(), DeployError] waits {
     let authority = deploy_result(bucket_law_authority(sim, tasks, "s3.test", 23))?
     let mut ids = followers()
-    let owner = bucket_law_start_followers(tasks, plan, 1,
-        "L54-M activation reconciliation service")
+    let owner = bucket_law_start_followers(
+        tasks,
+        plan,
+        1,
+        "L54-M activation reconciliation service",
+    )
     let handle = deploy_result(follower_owner(owner))?
     let slot = deploy_result(follower_slot(handle, plan))?
     let mirror = deploy_result(follower(mut ids, take slot, take authority, sim.time, None))?
@@ -219,23 +301,47 @@ fn q5_reconcile(tasks: Tasks, sim: s3.bucket.Bucket, digest: Option[Inline[u8, 3
     let read = deploy_result(follower_reader(mirror, 0))?
     let mut schema = declare_follower(mirror)
     let rows = deploy_result(declare_release_table(mut schema, std.codec.of_bytes()))?
-    let mut primary = deploy_result(
-        declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_u64()))?
+    let mut primary = deploy_result(declare_table(
+        mut schema,
+        "rows",
+        std.codec.key_u64(),
+        std.codec.of_u64(),
+    ))?
     if applied_during_claim {
-        let _ = deploy_result(index(mut schema, mut primary, "by_v", Many,
-            code.describe(crash_value), std.codec.key_u64()))?
+        let _ = deploy_result(index(
+            mut schema,
+            mut primary,
+            "by_v",
+            Many,
+            code.describe(crash_value),
+            std.codec.key_u64(),
+        ))?
     }
     let _ = deploy_result(finish(mut schema, take primary))?
-    let mut secondary = deploy_result(
-        declare_table(mut schema, "other", std.codec.key_u64(), std.codec.of_u64()))?
+    let mut secondary = deploy_result(declare_table(
+        mut schema,
+        "other",
+        std.codec.key_u64(),
+        std.codec.of_u64(),
+    ))?
     if applied_during_claim {
-        let _ = deploy_result(index(mut schema, mut secondary, "empty", Many,
-            code.describe(crash_value), std.codec.key_u64()))?
+        let _ = deploy_result(index(
+            mut schema,
+            mut secondary,
+            "empty",
+            Many,
+            code.describe(crash_value),
+            std.codec.key_u64(),
+        ))?
     }
     let _ = deploy_result(finish(mut schema, take secondary))?
     if applied_during_claim {
-        let added = deploy_result(
-            declare_table(mut schema, "added", std.codec.key_u64(), std.codec.of_u64()))?
+        let added = deploy_result(declare_table(
+            mut schema,
+            "added",
+            std.codec.key_u64(),
+            std.codec.of_u64(),
+        ))?
         let _ = deploy_result(finish(mut schema, take added))?
     }
     deploy_result(seal_follower(mirror, take schema))?
@@ -272,8 +378,11 @@ fn q5_fault_check(report: s3.sim.Report, site: Q5Site, fault: Q5Fault) {
         site.connection
     }
     for req in report.requests {
-        if req.request >= site.connection && req.request <= last_connection && req.key == "head" &&
-            req.method == "PUT" && req.status == expected {
+        if req.request >= site.connection
+            && req.request <= last_connection
+            && req.key == "head"
+            && req.method == "PUT"
+            && req.status == expected {
             injected += 1
         }
     }
@@ -282,8 +391,12 @@ fn q5_fault_check(report: s3.sim.Report, site: Q5Site, fault: Q5Fault) {
     }
 }
 
-fn q5_verify(operation: Q5Operation, fault: Q5Fault, observed: Q5Observation,
-    report: s3.sim.Report) -> Result[(), DeployError] {
+fn q5_verify(
+    operation: Q5Operation,
+    fault: Q5Fault,
+    observed: Q5Observation,
+    report: s3.sim.Report,
+) -> Result[(), DeployError] {
     if q5_races(fault) {
         match (operation, view observed.outcome) {
             (ActivationWrite, Error(Store(Fenced(1)))) => (),
@@ -291,8 +404,10 @@ fn q5_verify(operation: Q5Operation, fault: Q5Fault, observed: Q5Observation,
             // The other claimant is the same Store, a validated successor (§12.3).
             (ClaimWrite, Error(Store(Superseded(actual, _, _)))) => {
                 let final_write = report.head_writes[list.len(report.head_writes) - 1]
-                let won = result.unwrap(
-                    failure_result_from_rep(history.history_decode_head(final_write.data))).head.pair
+                let won = result
+                    .unwrap(failure_result_from_rep(history.history_decode_head(final_write.data)))
+                    .head
+                    .pair
                 if !history_claim_matches_pair(actual, won) {
                     fail("L54-M: Superseded did not name the claimant that won")
                 }
@@ -311,7 +426,8 @@ fn q5_verify(operation: Q5Operation, fault: Q5Fault, observed: Q5Observation,
         match observed.outcome {
             Error(Store(Remote(_))) if !recorded_target => return Ok(()),
             _ => fail(
-                "L54-M: exhausting only pre-body resets must leave the old head and return Remote"),
+                "L54-M: exhausting only pre-body resets must leave the old head and return Remote",
+            ),
         }
     }
     let expected = match operation {
@@ -325,12 +441,27 @@ fn q5_verify(operation: Q5Operation, fault: Q5Fault, observed: Q5Observation,
     }
 }
 
-fn q5_case(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, operation: Q5Operation,
-    site: Q5Site, fault: Q5Fault, plan: FollowerPlan) -> Result[(), DeployError] waits {
+fn q5_case(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    seed: u64,
+    operation: Q5Operation,
+    site: Q5Site,
+    fault: Q5Fault,
+    plan: FollowerPlan,
+) -> Result[(), DeployError] waits {
     let sim = q5_fixture(c, tasks, seed, site, fault)
     q5_incumbent(tasks, r, sim, operation)?
-    let trial = Q5Actor(operation, dir: disk_test_directory(d), clock: sim.time, tasks, r,
-        endpoint: sim.endpoint)
+    let trial = Q5Actor(
+        operation,
+        dir: disk_test_directory(d),
+        clock: sim.time,
+        tasks,
+        r,
+        endpoint: sim.endpoint,
+    )
     let running = task.spawn(tasks, bytes 50331648, take trial, q5_actor)
     let recovered: Option[Db] = if q5_races(fault) {
         result.unwrap(s3.sim.requested(sim.endpoint, "PUT", "head", site.nth))
@@ -364,42 +495,85 @@ fn q5_applies(fault: Q5Fault) -> bool {
 
 type GenesisPhase: send = AfterManifest | AfterCheckpoint | ConcurrentList
 
-fn genesis_debris_case(d: Dir, real: Clock, tasks: Tasks, seed: u64, phase: GenesisPhase) -> Result[
-    (), DeployError] waits {
+fn genesis_debris_case(
+    d: Dir,
+    real: Clock,
+    tasks: Tasks,
+    seed: u64,
+    phase: GenesisPhase,
+) -> Result[(), DeployError] waits {
     let first_seed = 1u64
     let second_seed = 2u64
     let predict = provide.random(first_seed)
     let _ = failure_result_from_rep(types.capacity(types.disk_identity(predict))) ?=> Store
-    let identity_bytes = failure_result_from_rep(types.capacity(types.disk_identity(
-        predict))) ?=> Store
+    let identity_bytes = failure_result_from_rep(types.capacity(types.disk_identity(predict)))
+        ?=> Store
     let mut manifest: Bytes = list.new()
     let manifest_ref = deploy_result(failure_result_from_rep(history.history_manifest_packet(
-        mut manifest, store_key_to_rep(store_key_from_rep(identity_bytes)), 1,
-        limits_to_rep(default_limits()), genesis_stream_limit(bucket_order_options(true)))))?
+        mut manifest,
+        store_key_to_rep(store_key_from_rep(identity_bytes)),
+        1,
+        limits_to_rep(default_limits()),
+        genesis_stream_limit(bucket_order_options(true)),
+    )))?
     let mut entry_bytes: Bytes = list.new()
     let no_packs = history.HistoryLocateRoot(depth: 0, rows: list.new())
     let checkpoint_ref = deploy_result(failure_result_from_rep(history.history_genesis_packet(
-        mut entry_bytes, store_key_to_rep(store_key_from_rep(identity_bytes)), 1, manifest_ref,
-        no_packs)))?
+        mut entry_bytes,
+        store_key_to_rep(store_key_from_rep(identity_bytes)),
+        1,
+        manifest_ref,
+        no_packs,
+    )))?
     let manifest_name = history.history_key("m-", manifest_ref)
     let entry_name = history.history_key("e-", checkpoint_ref)
     let mut holds: List[s3.sim.Hold] = list.with_capacity(1)
     let hold = match phase {
-        AfterManifest => s3.sim.Hold(method: "PUT", key: clone(entry_name), from: 1, count: 1,
-            until: Never, then: Drop),
-        AfterCheckpoint => s3.sim.Hold(method: "PUT", key: "head", from: 1, count: 1, until: Never,
-            then: Drop),
-        ConcurrentList => s3.sim.Hold(method: "LIST", key: "", from: 1, count: 1,
-            until: Applied("PUT", clone(entry_name), 1), then: Apply),
+        AfterManifest => s3.sim.Hold(
+            method: "PUT",
+            key: clone(entry_name),
+            from: 1,
+            count: 1,
+            until: Never,
+            then: Drop,
+        ),
+        AfterCheckpoint => s3.sim.Hold(
+            method: "PUT",
+            key: "head",
+            from: 1,
+            count: 1,
+            until: Never,
+            then: Drop,
+        ),
+        ConcurrentList => s3.sim.Hold(
+            method: "LIST",
+            key: "",
+            from: 1,
+            count: 1,
+            until: Applied("PUT", clone(entry_name), 1),
+            then: Apply,
+        ),
     }
     list.push(mut holds, take hold)
     let mut sim_spec = s3.bucket.spec(seed)
     sim_spec.holds = take holds
     let sim = s3.bucket.start(tasks, real, take sim_spec)
-    let first = Q5Actor(operation: GenesisWrite, dir: d, clock: sim.time, tasks,
-        r: provide.random(first_seed), endpoint: sim.endpoint)
-    let second = Q5Actor(operation: GenesisWrite, dir: d, clock: sim.time, tasks,
-        r: provide.random(second_seed), endpoint: sim.endpoint)
+    let first = Q5Actor(
+        operation: GenesisWrite,
+        dir: d,
+        clock: sim.time,
+        tasks,
+        r: provide.random(first_seed),
+        endpoint: sim.endpoint,
+    )
+    let second = Q5Actor(
+        operation: GenesisWrite,
+        dir: d,
+        clock: sim.time,
+        tasks,
+        r: provide.random(second_seed),
+        endpoint: sim.endpoint,
+    )
     match phase {
         ConcurrentList => {
             let queued = task.spawn(tasks, bytes 33554432, take second, q5_actor)
@@ -450,10 +624,12 @@ fn genesis_debris_case(d: Dir, real: Clock, tasks: Tasks, seed: u64, phase: Gene
     }
     match phase {
         AfterManifest if left_checkpoint => fail(
-            "L54-G: the first creator's checkpoint survived the cut"),
+            "L54-G: the first creator's checkpoint survived the cut",
+        ),
         AfterCheckpoint if !left_checkpoint => fail("L54-G: the test cut preceded the checkpoint"),
         ConcurrentList if !debris_listed => fail(
-            "L54-G: the second LIST did not observe both debris objects"),
+            "L54-G: the second LIST did not observe both debris objects",
+        ),
         _ => (),
     }
     Ok(())
@@ -471,8 +647,16 @@ type GenesisLimitCreator: send {
 }
 
 fn create_with_limits(take creator: GenesisLimitCreator) -> Result[StoreLimits, Error] waits {
-    let client = bucket_endpoint_client(creator.endpoint, s3.sim.endpoint_network(creator.endpoint),
-        creator.clock, creator.tasks, "s3.test", creator.seed, true, 0)?
+    let client = bucket_endpoint_client(
+        creator.endpoint,
+        s3.sim.endpoint_network(creator.endpoint),
+        creator.clock,
+        creator.tasks,
+        "s3.test",
+        creator.seed,
+        true,
+        0,
+    )?
     let mut supplied = default_settings()
     supplied.group_bytes = Some(65536)
     supplied.group_commits = Some(1)
@@ -481,29 +665,59 @@ fn create_with_limits(take creator: GenesisLimitCreator) -> Result[StoreLimits, 
     supplied.streams_max = creator.streams
     let mut options = writer_opening(Bucket(bucket_law_lanes(0)), 2147483648, supplied)
     options.claim_auth = Some(bucket_law_adopt_auth())
-    let db = open_authority(creator.tasks, object_authority(take client, "bucket",
-        BUCKET_LAW_OP_MS), creator.clock, provide.random(creator.seed), options) ?=> |Refusal(
-        error: take problem, ..)| take problem
+    let db = open_authority(
+        creator.tasks,
+        object_authority(take client, "bucket", BUCKET_LAW_OP_MS),
+        creator.clock,
+        provide.random(creator.seed),
+        options,
+    )
+        ?=> |Refusal(error: take problem, ..)| take problem
     let recorded = store_limits(db)
     close(take db)?
     Ok(recorded)
 }
 
-fn racing_genesis_case(c: Clock, tasks: Tasks, limits: Option[StoreLimits], streams: Option[u64]) ->
-    Result[(), Error] waits {
+fn racing_genesis_case(
+    c: Clock,
+    tasks: Tasks,
+    limits: Option[StoreLimits],
+    streams: Option[u64],
+) -> Result[(), Error] waits {
     let mut holds: List[s3.sim.Hold] = list.with_capacity(1)
-    list.push(mut holds, s3.sim.Hold(method: "PUT", key: "head", from: 1, count: 1,
-        until: Applied("PUT", "head", 2), then: Apply))
+    list.push(
+        mut holds,
+        s3.sim.Hold(
+            method: "PUT",
+            key: "head",
+            from: 1,
+            count: 1,
+            until: Applied("PUT", "head", 2),
+            then: Apply,
+        ),
+    )
     let mut sim_spec = s3.bucket.spec(3679)
     sim_spec.holds = take holds
     let sim = s3.bucket.start(tasks, c, take sim_spec)
-    let requested = GenesisLimitCreator(endpoint: sim.endpoint, clock: sim.time, tasks, seed: 21,
-        limits, streams)
+    let requested = GenesisLimitCreator(
+        endpoint: sim.endpoint,
+        clock: sim.time,
+        tasks,
+        seed: 21,
+        limits,
+        streams,
+    )
     let running = task.spawn(tasks, bytes 33554432, take requested, create_with_limits)
     result.unwrap(s3.sim.requested(sim.endpoint, "PUT", "head", 1))
     let smaller = small_place_limits()
-    let winner = create_with_limits(GenesisLimitCreator(endpoint: sim.endpoint, clock: sim.time,
-        tasks, seed: 22, limits: Some(smaller), streams: Some(7)))
+    let winner = create_with_limits(GenesisLimitCreator(
+        endpoint: sim.endpoint,
+        clock: sim.time,
+        tasks,
+        seed: 22,
+        limits: Some(smaller),
+        streams: Some(7),
+    ))
     let loser = result.unwrap(task.join(take running))
     let report = bucket_law_finish(take sim)
     let stored = winner?
@@ -511,8 +725,14 @@ fn racing_genesis_case(c: Clock, tasks: Tasks, limits: Option[StoreLimits], stre
         fail("genesis race did not publish the smaller base and its single CLAIM")
     }
     match (limits, streams, take loser) {
-        (Some(want), _, Error(LimitsDiffer(found))) if want.frame != smaller.frame && found.frame ==
-            smaller.frame && found.value == smaller.value && found.meta == smaller.meta => Ok(()),
+        (
+            Some(want),
+            _,
+            Error(LimitsDiffer(found)),
+        ) if want.frame != smaller.frame
+            && found.frame == smaller.frame
+            && found.value == smaller.value
+            && found.meta == smaller.meta => Ok(()),
         (None, Some(8), Error(Changed(key))) if key == "streams_max" => Ok(()),
         (Some(want), Some(7), Error(Lost)) if want.frame == smaller.frame => Ok(()),
         (None, None, Error(Lost)) => Ok(()),

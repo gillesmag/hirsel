@@ -1,5 +1,7 @@
-fn directory_test_caller(_grant: (), credential: Bytes) -> Result[runner.BindAnswer[
-    runner.BoundCaller], runner.BindRefusal] {
+fn directory_test_caller(
+    _grant: (),
+    credential: Bytes,
+) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
     let supplied = runner.fixture.presented(credential)
     if list.len(supplied) != 16u64 {
         return Error(Rejected)
@@ -9,12 +11,17 @@ fn directory_test_caller(_grant: (), credential: Bytes) -> Result[runner.BindAns
     for i in 0u64 .. 16u64 {
         list.push(mut subject, digest[i])
     }
-    Ok(Named(runner.BoundCaller(caller: store.Caller(issuer: 2u8, subject: take subject),
-        expires_at_ms: None)))
+    Ok(Named(runner.BoundCaller(
+        caller: store.Caller(issuer: 2u8, subject: take subject),
+        expires_at_ms: None,
+    )))
 }
 
-fn directory_test_bind_mint(_seed: (), _handles: lease_directory.DirectoryHandles[u64],
-    _input: ()) -> Result[(), Capacity] {
+fn directory_test_bind_mint(
+    _seed: (),
+    _handles: lease_directory.DirectoryHandles[u64],
+    _input: (),
+) -> Result[(), Capacity] {
     Ok(())
 }
 
@@ -34,8 +41,12 @@ type DirectoryServer: send {
 }
 
 fn directory_serve(take job: DirectoryServer) -> Result[runner.Ended, runner.StartError] waits {
-    let DirectoryServer(config: take p, stop: take stop, status: take status,
-        handoff: take handoff) = take job
+    let DirectoryServer(
+        config: take p,
+        stop: take stop,
+        status: take status,
+        handoff: take handoff,
+    ) = take job
     runner.operate(take p, take stop, status, Some(take handoff))
 }
 
@@ -46,13 +57,22 @@ type ServingDirectory {
 }
 
 // Serving once Ready, or how the Place ended before it served.
-fn directory_open(take backing: runner.Backing, clock: Clock, random: Random, tasks: Tasks,
-    net: Net, trace_sink: Telemetry) -> Result[ServingDirectory, Result[runner.Ended,
-    runner.StartError]] waits {
+fn directory_open(
+    take backing: runner.Backing,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[ServingDirectory, Result[runner.Ended, runner.StartError]] waits {
     let mut wire = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     wire.n_pool = 4194304
-    let bind = runner.Mint(seed: (), mint: directory_test_bind_mint, mint_bytes: 4096u64,
-        mint_steps: runner.DEFAULT_STEPS)
+    let bind = runner.Mint(
+        seed: (),
+        mint: directory_test_bind_mint,
+        mint_bytes: 4096u64,
+        mint_steps: runner.DEFAULT_STEPS,
+    )
     let mut sizes = store.default_settings()
     sizes.resident_limit = Some(1048576)
     match runner.backing_kind(backing) {
@@ -68,32 +88,57 @@ fn directory_open(take backing: runner.Backing, clock: Clock, random: Random, ta
     }
     sizes.group_bytes = Some(65536)
     sizes.group_commits = Some(1)
-    let cfg: DirectoryPlace = runner.PlaceConfig(startup: None, backing: take backing,
-        sizes: take sizes, selection: Reopen,
-        place: code.describe(directory.register_u64_directory_place), n_place: 1048576,
-        schema: code.describe(directory.directory_u64_schema), session: wire, max_sessions: 4,
-        proxies: list.new(), publisher_bytes: Some(1048576),
-        listen: Network(std.net.localhost(0u16)), net: net, tasks: tasks, clock: clock,
-        random: random, telemetry: trace_sink, stop: runner.Stop(lag_ms: 0, grace_ms: 1000),
+    let cfg: DirectoryPlace = runner.PlaceConfig(
+        startup: None,
+        backing: take backing,
+        sizes: take sizes,
+        selection: Reopen,
+        place: code.describe(directory.register_u64_directory_place),
+        n_place: 1048576,
+        schema: code.describe(directory.directory_u64_schema),
+        session: wire,
+        max_sessions: 4,
+        proxies: list.new(),
+        publisher_bytes: Some(1048576),
+        listen: Network(std.net.localhost(0u16)),
+        net: net,
+        tasks: tasks,
+        clock: clock,
+        random: random,
+        telemetry: trace_sink,
+        stop: runner.Stop(lag_ms: 0, grace_ms: 1000),
         wire: Some(runner.wire(code.describe(directory_test_caller), 4096u64, 65536u64)),
         grants: Some(runner.Grants(attempt: None, call: None, claim: None, bind: Some(bind))),
-        triggers: None, idle: None, http: None, members: None)
+        triggers: None,
+        idle: None,
+        http: None,
+        members: None,
+    )
     let (stop, stopped): (Sender[()], Receiver[()]) = channel.new(1)
-    let (handoff, hand): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) =
-        channel.new(1)
+    let (
+        handoff,
+        hand,
+    ): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) = channel.new(1)
     let status = result.unwrap(runner.status_root())
     let allowance = match runner.operate_task_bytes(cfg) {
         Ok(amount) => amount,
         Error(reason) => fail(runner.start_text(reason)),
     }
-    let job = DirectoryServer(config: take cfg, stop: take stopped, status: latest.handle(status),
-        handoff: take handoff)
+    let job = DirectoryServer(
+        config: take cfg,
+        stop: take stopped,
+        status: latest.handle(status),
+        handoff: take handoff,
+    )
     let running = task.spawn(tasks, bytes allowance, take job, directory_serve)
     if let Ok(take phases) = channel.receive(hand) {
         while let Ok(phase) = channel.receive(phases) {
             if let Ready = phase {
-                return Ok(ServingDirectory(running: take running, stop: take stop,
-                    address: option.unwrap(latest.read(status).addr)))
+                return Ok(ServingDirectory(
+                    running: take running,
+                    stop: take stop,
+                    address: option.unwrap(latest.read(status).addr),
+                ))
             }
         }
     }
@@ -103,8 +148,14 @@ fn directory_open(take backing: runner.Backing, clock: Clock, random: Random, ta
     }
 }
 
-fn directory_start(take backing: runner.Backing, clock: Clock, random: Random, tasks: Tasks,
-    net: Net, trace_sink: Telemetry) -> ServingDirectory waits {
+fn directory_start(
+    take backing: runner.Backing,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> ServingDirectory waits {
     match directory_open(take backing, clock, random, tasks, net, trace_sink) {
         Ok(take serving) => take serving,
         Error(Error(reason)) => fail(runner.start_text(reason)),
@@ -118,53 +169,97 @@ fn directory_stop(take server: ServingDirectory) waits {
     let _ = result.unwrap(result.unwrap(task.join(take running)))
 }
 
-fn directory_connect(tasks: Tasks, address: Addr, clock: Clock, random: Random, net: Net) ->
-    runner.client.Client waits {
-    let keys = result.unwrap(
-        runner.client.entry_keys(code.describe(directory.register_u64_directory_place)))
-    result.unwrap(runner.client.client_at(tasks, runner.client.worker_cost(SocketWithProvider), net,
-        clock, random, keys, std.wsock.defaults(std.http_origin.native_origin()), address,
-        string.as_bytes("127.0.0.1"), directory_test_source(random), None, 5000u64))
+fn directory_connect(
+    tasks: Tasks,
+    address: Addr,
+    clock: Clock,
+    random: Random,
+    net: Net,
+) -> runner.client.Client waits {
+    let keys = result
+        .unwrap(runner.client.entry_keys(code.describe(directory.register_u64_directory_place)))
+    result
+        .unwrap(runner.client.client_at(
+        tasks,
+        runner.client.worker_cost(SocketWithProvider),
+        net,
+        clock,
+        random,
+        keys,
+        std.wsock.defaults(std.http_origin.native_origin()),
+        address,
+        string.as_bytes("127.0.0.1"),
+        directory_test_source(random),
+        None,
+        5000u64,
+    ))
 }
 
-fn directory_claim_request(key: u64, node: u64, term: u64, clock: Clock) ->
-    lease_directory.ClaimReq[u64] {
-    lease_directory.ClaimReq(key: key, holder: directory_holder(node), expect_term: term,
-        holder_boot_ns: std.clock.boot_ns(clock), reported_drift_ppm: 1000, payload: b"")
+fn directory_claim_request(
+    key: u64,
+    node: u64,
+    term: u64,
+    clock: Clock,
+) -> lease_directory.ClaimReq[u64] {
+    lease_directory.ClaimReq(
+        key: key,
+        holder: directory_holder(node),
+        expect_term: term,
+        holder_boot_ns: std.clock.boot_ns(clock),
+        reported_drift_ppm: 1000,
+        payload: b"",
+    )
 }
 
 fn directory_holder(node: u64) -> lease_directory.HolderId {
     lease_directory.HolderId(node: node, incarnation: 1, session_key_digest: (0, 0, 0, 0))
 }
 
-fn directory_granted(take replied: Result[runner.client.Replied[Result[lease_directory.LeaseGrant,
-    lease_directory.DirError]], runner.client.CallError]) -> Result[lease_directory.LeaseGrant,
-    lease_directory.DirError] {
+fn directory_granted(
+    take replied: Result[
+        runner.client.Replied[Result[lease_directory.LeaseGrant, lease_directory.DirError]],
+        runner.client.CallError,
+    ],
+) -> Result[lease_directory.LeaseGrant, lease_directory.DirError] {
     let Ok(runner.client.Replied(answer: Returned(take outcome), ..)) = take replied else {
         fail("the directory Place did not return from its participating entry")
     }
     take outcome
 }
 
-fn directory_claim(mut client: runner.client.Client, take request: lease_directory.ClaimReq[u64]) ->
-    Result[lease_directory.LeaseGrant, lease_directory.DirError] waits {
-    directory_granted(runner.client.call(mut client,
+fn directory_claim(
+    mut client: runner.client.Client,
+    take request: lease_directory.ClaimReq[u64],
+) -> Result[lease_directory.LeaseGrant, lease_directory.DirError] waits {
+    directory_granted(runner.client.call(
+        mut client,
         runner.client.participating_entry(code.describe(directory.directory_u64_claim)),
-        take request, 5000u32))
+        take request,
+        5000u32,
+    ))
 }
 
-fn directory_renew(mut client: runner.client.Client, take request: lease_directory.RenewReq[u64]) ->
-    Result[lease_directory.LeaseGrant, lease_directory.DirError] waits {
-    directory_granted(runner.client.call(mut client,
+fn directory_renew(
+    mut client: runner.client.Client,
+    take request: lease_directory.RenewReq[u64],
+) -> Result[lease_directory.LeaseGrant, lease_directory.DirError] waits {
+    directory_granted(runner.client.call(
+        mut client,
         runner.client.participating_entry(code.describe(directory.directory_u64_renew)),
-        take request, 5000u32))
+        take request,
+        5000u32,
+    ))
 }
 
 /// bug: Let a caller's own boot origin or a supplied writer session determine lease eligibility.
 /// oracle: The wire replies use boot instant 500 s and the epoch created at the Place's first writer open.
 @test
-fn head_stamp_provenance(random: Random, tasks: Tasks, net: Net, trace_sink: Telemetry) -> Result[
-    (), ()] waits {
+fn head_stamp_provenance(
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     let (head, _head_hand) = provide.clock(500000000000u64, 0)
     let (a, _a_hand) = provide.clock(10000000000u64, 1000)
     let (b, _b_hand) = provide.clock(20000000000u64, 2000)
@@ -173,12 +268,15 @@ fn head_stamp_provenance(random: Random, tasks: Tasks, net: Net, trace_sink: Tel
     let mut two = directory_connect(tasks, serving.address, b, random, net)
     let first = result.unwrap(directory_claim(mut one, directory_claim_request(7, 1, 0, a)))
     let second = result.unwrap(directory_claim(mut two, directory_claim_request(8, 2, 0, b)))
-    if first.dir_boot_ns != 500000000000u64 || second.dir_boot_ns != first.dir_boot_ns ||
-        first.dir_epoch != 1 || second.dir_epoch != first.dir_epoch {
+    if first.dir_boot_ns != 500000000000u64
+        || second.dir_boot_ns != first.dir_boot_ns
+        || first.dir_epoch != 1
+        || second.dir_epoch != first.dir_epoch {
         fail("L77: a directory reply used a caller's boot origin or a different writer epoch")
     }
-    if let Error(Held(8000000000u64)) = directory_claim(mut two,
-        directory_claim_request(7, 2, 1, b)) {} else {
+    if let Error(
+        Held(8000000000u64),
+    ) = directory_claim(mut two, directory_claim_request(7, 2, 1, b)) {} else {
         fail("L77: the contender advanced the head's claim deadline")
     }
     runner.client.close(take one)
@@ -190,8 +288,13 @@ fn head_stamp_provenance(random: Random, tasks: Tasks, net: Net, trace_sink: Tel
 /// bug: Reopen without a durable takeover, or treat a previous writer's boot deadline as current.
 /// oracle: The new writer has epoch 2 and waits exactly ceil(24 s * 1_001_000 / 999_000).
 @test
-fn writer_open_quarantine(parent: Dir, random: Random, tasks: Tasks, net: Net,
-    trace_sink: Telemetry) -> Result[(), ()] waits {
+fn writer_open_quarantine(
+    parent: Dir,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
     let (old, _old_hand) = provide.clock(500000000000u64, 0)
@@ -199,23 +302,41 @@ fn writer_open_quarantine(parent: Dir, random: Random, tasks: Tasks, net: Net,
     let (caller, _caller_hand) = provide.clock(10000000000u64, 2000)
     let first = directory_start(runner.disk_backing(dir), old, random, tasks, net, trace_sink)
     let relay = result.unwrap(runner.fixture.relay(tasks, net, first.address, caller, random))
-    let mut incumbent = directory_connect(tasks, runner.fixture.relay_address(relay), caller,
-        random, net)
+    let mut incumbent = directory_connect(
+        tasks,
+        runner.fixture.relay_address(relay),
+        caller,
+        random,
+        net,
+    )
     let _ = result.unwrap(directory_claim(mut incumbent, directory_claim_request(7, 1, 0, caller)))
-    let renew = lease_directory.RenewReq(key: 7u64, holder: directory_holder(1), term: 1, seq: 1,
-        lease_ns: 24000000000u64, holder_boot_ns: std.clock.boot_ns(caller),
-        reported_drift_ppm: 1000, max_rtt_ns: 0)
+    let renew = lease_directory.RenewReq(
+        key: 7u64,
+        holder: directory_holder(1),
+        term: 1,
+        seq: 1,
+        lease_ns: 24000000000u64,
+        holder_boot_ns: std.clock.boot_ns(caller),
+        reported_drift_ppm: 1000,
+        max_rtt_ns: 0,
+    )
     // The Place releases the reply only once the renew is durable (H3). The relay loses it.
     runner.fixture.relay_cut(relay)
-    if let Error(LocallyUnknown) = runner.client.call(mut incumbent,
+    if let Error(
+        LocallyUnknown,
+    ) = runner.client.call(
+        mut incumbent,
         runner.client.participating_entry(code.describe(directory.directory_u64_renew)),
-        clone(renew), 5000u32) {} else {
+        clone(renew),
+        5000u32,
+    ) {} else {
         fail("L78: a lost renew reply was not reported LocallyUnknown")
     }
     // H3 released the lost renew outcome after commit. A contender still observes the lease.
     let mut witness = directory_connect(tasks, first.address, caller, random, net)
-    if let Error(Held(_)) = directory_claim(mut witness, directory_claim_request(7, 2, 1,
-        caller)) {} else {
+    if let Error(
+        Held(_),
+    ) = directory_claim(mut witness, directory_claim_request(7, 2, 1, caller)) {} else {
         fail("L78: the incumbent's lease did not exclude a contender before the crash")
     }
     runner.client.close(take witness)
@@ -230,8 +351,9 @@ fn writer_open_quarantine(parent: Dir, random: Random, tasks: Tasks, net: Net,
     }
     let mut ticks = take head_hand
     clock.advance_to(mut ticks, 29048048048u64)
-    if let Error(Quarantined(1)) = directory_claim(mut contender,
-        directory_claim_request(8, 2, 0, caller)) {} else {
+    if let Error(
+        Quarantined(1),
+    ) = directory_claim(mut contender, directory_claim_request(8, 2, 0, caller)) {} else {
         fail("L78: contender was not quarantined one tick before the takeover wait elapsed")
     }
     let mut fresh: lease_directory.RenewReq[u64] = clone(renew)
@@ -241,12 +363,13 @@ fn writer_open_quarantine(parent: Dir, random: Random, tasks: Tasks, net: Net,
         fail("L78: the incumbent could not renew in the replacement writer's quarantine")
     }
     clock.advance_to(mut ticks, 29048048049u64)
-    if let Error(Held(24048048048u64)) = directory_claim(mut contender,
-        directory_claim_request(7, 2, 1, caller)) {} else {
+    if let Error(
+        Held(24048048048u64),
+    ) = directory_claim(mut contender, directory_claim_request(7, 2, 1, caller)) {} else {
         fail("L78: takeover wait erased the incumbent's fresh exclusion")
     }
-    let next = result.unwrap(
-        directory_claim(mut contender, directory_claim_request(8, 2, 0, caller)))
+    let next = result
+        .unwrap(directory_claim(mut contender, directory_claim_request(8, 2, 0, caller)))
     if next.dir_epoch != 2 || next.term != 1 || next.dir_boot_ns != 29048048049u64 {
         fail("L78: an unheld key did not become eligible at the takeover deadline")
     }
@@ -254,13 +377,14 @@ fn writer_open_quarantine(parent: Dir, random: Random, tasks: Tasks, net: Net,
     // Claim only (D6): the claimant of key 8 is gone and never renews, and the writer stays open.
     let mut successor = directory_connect(tasks, second.address, caller, random, net)
     clock.advance_to(mut ticks, 37048048048u64)
-    if let Error(Held(1)) = directory_claim(mut successor, directory_claim_request(8, 3, 1,
-        caller)) {} else {
+    if let Error(
+        Held(1),
+    ) = directory_claim(mut successor, directory_claim_request(8, 3, 1, caller)) {} else {
         fail("L78: a successor claimed inside the claimant's first-renew window")
     }
     clock.advance_to(mut ticks, 37048048049u64)
-    let succeeded = result.unwrap(
-        directory_claim(mut successor, directory_claim_request(8, 3, 1, caller)))
+    let succeeded = result
+        .unwrap(directory_claim(mut successor, directory_claim_request(8, 3, 1, caller)))
     if succeeded.term != 2 || succeeded.dir_epoch != 2 {
         fail("L78: succession was refused after the first-renew window ended")
     }
@@ -285,59 +409,129 @@ fn move_bucket_serve(take job: MoveBucket) -> () waits {
 fn move_bucket_place(port: u16) -> s3.Bucket {
     let mut endpoint = string.from("http://127.0.0.1:")
     string.push_u64(mut endpoint, int.widen(port))
-    s3.Bucket(endpoint: take endpoint, aws_region: "us-east-1", bucket: "fleet-move", prefix: "p1/",
-        style: Path)
+    s3.Bucket(
+        endpoint: take endpoint,
+        aws_region: "us-east-1",
+        bucket: "fleet-move",
+        prefix: "p1/",
+        style: Path,
+    )
 }
 
-fn move_bucket_backing(net: Net, port: u16, key: Secret, take auth: Option[store.ClaimAuth]) ->
-    runner.Backing {
-    runner.bucket_backing(runner.BucketBacking(net: net, place: move_bucket_place(port),
+fn move_bucket_backing(
+    net: Net,
+    port: u16,
+    key: Secret,
+    take auth: Option[store.ClaimAuth],
+) -> runner.Backing {
+    runner
+        .bucket_backing(runner.BucketBacking(
+        net: net,
+        place: move_bucket_place(port),
         credentials: std.cred.from_secret("AKIAFLEETMOVE", secret.share(key), ""),
-        lanes: s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64), level: "bucket",
-        op_ms: 15000u64, cache: None, claim_auth: take auth))
+        lanes: s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
+        level: "bucket",
+        op_ms: 15000u64,
+        cache: None,
+        claim_auth: take auth,
+    ))
 }
 
 /// bug: A live move that installs the successor anywhere but the Place's `objects@1` head leaves the previous host able to acknowledge writes, or loses a write it acknowledged.
 /// oracle: FLT-2: the permit installs epoch 2 and settles Won from one head read; the lease host 1 acknowledged at sequence 1 renews on host 2 at term 1, sequence 2; host 1's next write is not acknowledged and its restart under its own pair ends Deposed naming the epoch 2 pair.
 @test
-fn moved_place_refuses_old_writer(clock: Clock, random: Random, tasks: Tasks, net: Net,
-    trace_sink: Telemetry) -> Result[(), ()] waits {
+fn moved_place_refuses_old_writer(
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     let (take listener, at) = result.unwrap(host.listen(net, std.net.localhost(0u16), 64u16))
-    let key = result.unwrap(
-        secret.seal(string.into_bytes(string.from("fleet-move-bucket-secret-key-0000")), "kdf"))
-    let service = s3.sim.Loopback(bucket: "fleet-move", access_key: "AKIAFLEETMOVE",
-        aws_region: "us-east-1", root: secret.share(key), exists_status: 412u16,
-        max_body: 16777216u64)
-    let bucket = task.spawn(tasks, bytes 16777216u64,
-        MoveBucket(listener: take listener, service: take service, clock: clock), move_bucket_serve)
+    let key = result
+        .unwrap(secret.seal(
+        string.into_bytes(string.from("fleet-move-bucket-secret-key-0000")),
+        "kdf",
+    ))
+    let service = s3.sim.Loopback(
+        bucket: "fleet-move",
+        access_key: "AKIAFLEETMOVE",
+        aws_region: "us-east-1",
+        root: secret.share(key),
+        exists_status: 412u16,
+        max_body: 16777216u64,
+    )
+    let bucket = task.spawn(
+        tasks,
+        bytes 16777216u64,
+        MoveBucket(listener: take listener, service: take service, clock: clock),
+        move_bucket_serve,
+    )
     // Host 1 creates the Place and acknowledges one write.
-    let first = directory_start(move_bucket_backing(net, at.port, key, None), clock, random, tasks,
-        net, trace_sink)
+    let first = directory_start(
+        move_bucket_backing(net, at.port, key, None),
+        clock,
+        random,
+        tasks,
+        net,
+        trace_sink,
+    )
     let mut one = directory_connect(tasks, first.address, clock, random, net)
     let _ = result.unwrap(directory_claim(mut one, directory_claim_request(7, 1, 0, clock)))
-    let _ = result.unwrap(directory_renew(mut one, lease_directory.RenewReq(key: 7u64,
-        holder: directory_holder(1), term: 1, seq: 1, lease_ns: 24000000000u64,
-        holder_boot_ns: std.clock.boot_ns(clock), reported_drift_ppm: 1000,
-        max_rtt_ns: 5000000000u64)))
+    let _ = result
+        .unwrap(directory_renew(
+        mut one,
+        lease_directory.RenewReq(
+            key: 7u64,
+            holder: directory_holder(1),
+            term: 1,
+            seq: 1,
+            lease_ns: 24000000000u64,
+            holder_boot_ns: std.clock.boot_ns(clock),
+            reported_drift_ppm: 1000,
+            max_rtt_ns: 5000000000u64,
+        ),
+    ))
     // The controller reads the head and authorizes the move to host 2.
-    let mut heads = result.unwrap(s3.start(net, tasks, move_bucket_place(at.port),
-        std.cred.from_secret("AKIAFLEETMOVE", secret.share(key), ""), None, System, clock, random,
+    let mut heads = result
+        .unwrap(s3.start(
+        net,
+        tasks,
+        move_bucket_place(at.port),
+        std.cred.from_secret("AKIAFLEETMOVE", secret.share(key), ""),
+        None,
+        System,
+        clock,
+        random,
         s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
-        std.clock.deadline_after_ms(host.mono_ns(clock), 15000u64)))
+        std.clock.deadline_after_ms(host.mono_ns(clock), 15000u64),
+    ))
     let (place, genesis) = result.unwrap(live.place_head(mut heads, None, 15000u64))
-    let (permitted, issued) = fleet_kernel.move_kernel.step(
-        fleet_kernel.move_kernel.init_state(1, 1, 1, 1, genesis), RequestMove(2, 1, 1, 0))
+    let (
+        permitted,
+        issued,
+    ) = fleet_kernel.move_kernel.step(
+        fleet_kernel.move_kernel.init_state(1, 1, 1, 1, genesis),
+        RequestMove(2, 1, 1, 0),
+    )
     let mut permit: Option[fleet_kernel.move_kernel.ClaimAuth] = None
     for action in issued {
-        if let EmitOutbox(fleet_kernel.move_kernel.OutboxEntry(cmd: IssueClaim(2, 1, 1, auth),
-            ..)) = action {
+        if let EmitOutbox(
+            fleet_kernel.move_kernel.OutboxEntry(cmd: IssueClaim(2, 1, 1, auth), ..),
+        ) = action {
             permit = Some(auth)
         }
     }
     let auth = option.unwrap(permit)
     // Host 2 opens the same Store under the permit while host 1 still serves.
-    let second = directory_start(move_bucket_backing(net, at.port, key, Some(live.head_auth(auth))),
-        clock, random, tasks, net, trace_sink)
+    let second = directory_start(
+        move_bucket_backing(net, at.port, key, Some(live.head_auth(auth))),
+        clock,
+        random,
+        tasks,
+        net,
+        trace_sink,
+    )
     let (_, moved) = result.unwrap(live.place_head(mut heads, Some(place), 15000u64))
     let (_, settled) = fleet_kernel.move_kernel.step(permitted, HeadRead(moved))
     let mut won = false
@@ -350,19 +544,33 @@ fn moved_place_refuses_old_writer(clock: Clock, random: Random, tasks: Tasks, ne
         fail("the permit did not settle Won at epoch 2 from the Place's head")
     }
     // The previous holder cannot acknowledge another write.
-    if let Ok(runner.client.Replied(answer: Returned(Ok(_)), ..)) = runner.client.call(mut one,
+    if let Ok(
+        runner.client.Replied(answer: Returned(Ok(_)), ..),
+    ) = runner.client.call(
+        mut one,
         runner.client.participating_entry(code.describe(directory.directory_u64_claim)),
-        directory_claim_request(9, 1, 0, clock), 5000u32) {
+        directory_claim_request(9, 1, 0, clock),
+        5000u32,
+    ) {
         fail("the deposed host acknowledged a write after the move settled")
     }
     runner.client.close(take one)
     let ServingDirectory(running: take deposed, ..) = take first
     let _ = task.cancel_join(take deposed)
     // Its local restart presents its own pair and ends Deposed with no write.
-    let retry = fleet_kernel.move_kernel.ClaimAuth(expect: Some(genesis.pair),
-        attempt: fleet_kernel.move_kernel.id16_from_u64(99), class: Continue)
-    match directory_open(move_bucket_backing(net, at.port, key, Some(live.head_auth(retry))), clock,
-        random, tasks, net, trace_sink) {
+    let retry = fleet_kernel.move_kernel.ClaimAuth(
+        expect: Some(genesis.pair),
+        attempt: fleet_kernel.move_kernel.id16_from_u64(99),
+        class: Continue,
+    )
+    match directory_open(
+        move_bucket_backing(net, at.port, key, Some(live.head_auth(retry))),
+        clock,
+        random,
+        tasks,
+        net,
+        trace_sink,
+    ) {
         Error(Ok(Deposed(actual, _))) => {
             if actual != live.head_claim(moved.pair) {
                 fail("Deposed did not name the pair the permit installed")
@@ -376,10 +584,20 @@ fn moved_place_refuses_old_writer(clock: Clock, random: Random, tasks: Tasks, ne
     }
     // The acknowledged write moved with the Place.
     let mut two = directory_connect(tasks, second.address, clock, random, net)
-    let kept = result.unwrap(directory_renew(mut two, lease_directory.RenewReq(key: 7u64,
-        holder: directory_holder(1), term: 1, seq: 2, lease_ns: 24000000000u64,
-        holder_boot_ns: std.clock.boot_ns(clock), reported_drift_ppm: 1000,
-        max_rtt_ns: 5000000000u64)))
+    let kept = result
+        .unwrap(directory_renew(
+        mut two,
+        lease_directory.RenewReq(
+            key: 7u64,
+            holder: directory_holder(1),
+            term: 1,
+            seq: 2,
+            lease_ns: 24000000000u64,
+            holder_boot_ns: std.clock.boot_ns(clock),
+            reported_drift_ppm: 1000,
+            max_rtt_ns: 5000000000u64,
+        ),
+    ))
     if kept.term != 1 || kept.seq != 2 || kept.dir_epoch != 2 {
         fail("the acknowledged write was not served by the new holder")
     }

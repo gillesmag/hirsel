@@ -24,13 +24,26 @@ fn awaits(p: Option[operator.Phase], added: String, removed: String) -> bool {
 // The operator decides request d's grant diff on a new connection: the decision the host
 // shows (an empty Admission-stage one when it shows none) with its grants replaced by `diff`,
 // under `verdict`. Gives the connection.
-fn decide_on(mut r: Rig, d: Bytes, take diff: launcher.Grants, take verdict: operator.Verdict) ->
-    u64 waits {
+fn decide_on(
+    mut r: Rig,
+    d: Bytes,
+    take diff: launcher.Grants,
+    take verdict: operator.Verdict,
+) -> u64 waits {
     let mut shown = match status_of(mut r, d) {
         Some(AwaitDecision(x)) => x,
-        _ => operator.Decision(gate_toolchain: None, tree: None, root: None, stage: AdmissionStage,
-            grants: launcher.no_grants(), approvals: None, migration: None,
-            triggers: operator.no_triggers(), classes: list.new(), sizing: None),
+        _ => operator.Decision(
+            gate_toolchain: None,
+            tree: None,
+            root: None,
+            stage: AdmissionStage,
+            grants: launcher.no_grants(),
+            approvals: None,
+            migration: None,
+            triggers: operator.no_triggers(),
+            classes: list.new(),
+            sizing: None,
+        ),
     }
     shown.grants = take diff
     decide_with(mut r, d, take shown, take verdict)
@@ -38,8 +51,12 @@ fn decide_on(mut r: Rig, d: Bytes, take diff: launcher.Grants, take verdict: ope
 
 // The operator sends Decide(d, decision, verdict) on a new connection; the rig's
 // attempt becomes any the host assigned. Gives the connection.
-fn decide_with(mut r: Rig, d: Bytes, take decision: operator.Decision,
-    take verdict: operator.Verdict) -> u64 waits {
+fn decide_with(
+    mut r: Rig,
+    d: Bytes,
+    take decision: operator.Decision,
+    take verdict: operator.Verdict,
+) -> u64 waits {
     r.conns += 1u64
     let conn = r.conns
     let hash = match request_row(r.h, d) {
@@ -60,12 +77,25 @@ fn decide_with(mut r: Rig, d: Bytes, take decision: operator.Decision,
 fn trigger_report_of(chosen: Option[places.HeldFate]) -> Bytes {
     let c: std.codec.Codec[runner.TriggerReport] = std.codec.of()
     let mut rows: List[runner.TriggerScanRow] = list.new()
-    list.push(mut rows, runner.TriggerScanRow(class: Held, kind: Transact, path: bytes_of(4u64,
-        7u8), schema: bytes_of(4u64, 8u8), hold: Some(Cut), fate: chosen, count: 2u64,
-        earliest_due: 9u64))
+    list.push(
+        mut rows,
+        runner.TriggerScanRow(
+            class: Held,
+            kind: Transact,
+            path: bytes_of(4u64, 7u8),
+            schema: bytes_of(4u64, 8u8),
+            hold: Some(Cut),
+            fate: chosen,
+            count: 2u64,
+            earliest_due: 9u64,
+        ),
+    )
     let mut out: Bytes = list.new()
-    let _ = std.codec.encode(c, mut out,
-        runner.TriggerReport(rows: take rows, unmatched: list.new()))
+    let _ = std.codec.encode(
+        c,
+        mut out,
+        runner.TriggerReport(rows: take rows, unmatched: list.new()),
+    )
     out
 }
 
@@ -112,28 +142,38 @@ fn unsettled_deploy(c: Clock, rnd: Random) waits {
     to_export(mut u, old, preview_answer(image_two(), release_two()))
     old_says(mut u, old, PlaceExported(1u64, "export-1"))
     let ua = u.a
-    helper_answers(mut u, helper_child(old, PrepareMode(ua, "export-1", list.new())),
-        trigger_report_of(None))
-    expect(asked_of(u, 3u64) == 1u64 && imports_of(u) == 0u64 && still_preparing(u),
-        "L54: an unsettled report did not abort OLD's export once before any import")
+    helper_answers(
+        mut u,
+        helper_child(old, PrepareMode(ua, "export-1", list.new())),
+        trigger_report_of(None),
+    )
+    expect(
+        asked_of(u, 3u64) == 1u64 && imports_of(u) == 0u64 && still_preparing(u),
+        "L54: an unsettled report did not abort OLD's export once before any import",
+    )
     old_says(mut u, old, PlaceAborted)
     let held = match status_of(mut u, held_d) {
         Some(AwaitDecision(x)) => Some(x),
         _ => None,
     }
     let Some(shown) = held else {
-        expect(false,
-            "L54: an unsettled report did not hold the deploy for the operator's decision")
+        expect(
+            false,
+            "L54: an unsettled report did not hold the deploy for the operator's decision",
+        )
         unplug(mut u)
         return
     }
     let report_ok = match shown.stage {
-        PreparedStage => list.len(shown.triggers.rows) == 1u64 && shown.triggers.rows[0u64].fate ==
-            None && operator.shows_held(shown),
+        PreparedStage => list.len(shown.triggers.rows) == 1u64
+            && shown.triggers.rows[0u64].fate == None
+            && operator.shows_held(shown),
         _ => false,
     }
-    expect(report_ok && asked_of(u, 3u64) == 1u64 && imports_of(u) == 0u64 && old_serves(u),
-        "L54: the held decision does not carry the trigger report, or OLD stopped serving")
+    expect(
+        report_ok && asked_of(u, 3u64) == 1u64 && imports_of(u) == 0u64 && old_serves(u),
+        "L54: the held decision does not carry the trigger report, or OLD stopped serving",
+    )
     let mut decision = take shown
     for round in 0u64 .. 2u64 {
         let mut release_all = runner.fate.none()
@@ -144,23 +184,33 @@ fn unsettled_deploy(c: Clock, rnd: Random) waits {
         let a = u.a
         helper_answers(mut u, helper_child(old, DescribeMode(a)), describe_answer())
         old_says(mut u, old, PlaceSnapshot(list.new()))
-        helper_answers(mut u, helper_child(old, PreviewMode(a, list.new())),
-            preview_answer(image_two(), release_two()))
+        helper_answers(
+            mut u,
+            helper_child(old, PreviewMode(a, list.new())),
+            preview_answer(image_two(), release_two()),
+        )
         old_says(mut u, old, PlaceExported(1u64, "export-2"))
         let offered = if round == 0u64 {
             trigger_report_of(Some(Cancel))
         } else {
             trigger_answer()
         }
-        helper_answers(mut u, helper_child(old, PrepareMode(a, "export-2", list.new())),
-            take offered)
+        helper_answers(
+            mut u,
+            helper_child(old, PrepareMode(a, "export-2", list.new())),
+            take offered,
+        )
         if round == 0u64 {
             old_says(mut u, old, PlaceAborted)
             let Some(AwaitDecision(next)) = status_of(mut u, held_d) else {
                 fail("a different held fate did not return a current plan")
             }
-            expect(next.triggers.rows[0u64].fate == Some(Cancel) && imports_of(u) == 0u64 &&
-                asked_of(u, 2u64) == 0u64, "a changed held fate reached OLD")
+            expect(
+                next.triggers.rows[0u64].fate == Some(Cancel)
+                    && imports_of(u) == 0u64
+                    && asked_of(u, 2u64) == 0u64,
+                "a changed held fate reached OLD",
+            )
             decision = clone(next)
         }
     }
@@ -171,12 +221,27 @@ fn unsettled_deploy(c: Clock, rnd: Random) waits {
         std.hex.encode(mut first, fates[0u64])
         std.hex.encode(mut second, fates[1u64])
     }
-    expect(list.len(fates) == 3u64 && first == "0000000000000000" && second ==
-        "010000000000000000000000" && fates[2u64] == fates[1u64],
-        "L54: the repeated prepare did not get the decision's fates")
-    let cut = apply(mut u, Got(Placed(clone(old), PlaceImported(image_two(),
-        runner.ImportedMigration(digest: digest_of(list.new()), changes: list.new(),
-        plan_digest: image_two())))))
+    expect(
+        list.len(fates) == 3u64
+            && first == "0000000000000000"
+            && second == "010000000000000000000000"
+            && fates[2u64] == fates[1u64],
+        "L54: the repeated prepare did not get the decision's fates",
+    )
+    let cut = apply(
+        mut u,
+        Got(Placed(
+            clone(old),
+            PlaceImported(
+                image_two(),
+                runner.ImportedMigration(
+                    digest: digest_of(list.new()),
+                    changes: list.new(),
+                    plan_digest: image_two(),
+                ),
+            ),
+        )),
+    )
     pump(mut u, take cut)
     answer(mut u, old, CutInstalled(2u64, true))
     expect(is_installed(status_of(mut u, held_d)), "L54: the decided deploy was not Installed")
@@ -185,18 +250,37 @@ fn unsettled_deploy(c: Clock, rnd: Random) waits {
 
 // One exported entry: Transact, `identity` and code revision `revision`.
 fn entry_of(identity: u8, revision: u8) -> runner.Exported {
-    let described = runner.Described(kind: Transact, identity: bytes_of(32u64, identity),
-        args: list.new(), result: list.new(), recovery: Some(Recovered),
-        reply_max: runner.DEFAULT_REPLY_MAX, reads: None)
-    runner.Exported(described: described, args_fp: 0u64, result_fp: 0u64,
-        revision: bytes_of(32u64, revision))
+    let described = runner.Described(
+        kind: Transact,
+        identity: bytes_of(32u64, identity),
+        args: list.new(),
+        result: list.new(),
+        recovery: Some(Recovered),
+        reply_max: runner.DEFAULT_REPLY_MAX,
+        reads: None,
+    )
+    runner.Exported(
+        described: described,
+        args_fp: 0u64,
+        result_fp: 0u64,
+        revision: bytes_of(32u64, revision),
+    )
 }
 
 // A Describe of image `digest` exporting `entries`.
 fn describing(digest: Bytes, take entries: List[runner.Exported]) -> runner.Describe {
-    runner.Describe(digest: clone(digest), target: "t", n_place: 1u64, revision: clone(digest),
-        exported: take entries, tables: list.new(), bindings: list.new(), hooks: list.new(),
-        bucket_cutover: false, sizing: None)
+    runner.Describe(
+        digest: clone(digest),
+        target: "t",
+        n_place: 1u64,
+        revision: clone(digest),
+        exported: take entries,
+        tables: list.new(),
+        bindings: list.new(),
+        hooks: list.new(),
+        bucket_cutover: false,
+        sizing: None,
+    )
 }
 
 // L54 `deploy_preview` (launch.md "Deploy preview"): the deploy's report shows what NEW
@@ -234,13 +318,20 @@ fn deploy_preview(c: Clock, rnd: Random) -> Result[(), ()] waits {
     for _ in 0u64 .. 3u64 {
         list.push(mut answers, Gone)
     }
-    let preview_bytes = result.unwrap(runner.encode_preview_value(runner.Preview(
-        describe: describing(image_two(), take now), release: release_two(),
-        answers: take answers)))
+    let preview_bytes = result
+        .unwrap(runner
+        .encode_preview_value(runner.Preview(
+        describe: describing(image_two(), take now),
+        release: release_two(),
+        answers: take answers,
+    )))
     helper_answers(mut r, helper_child(old, PreviewMode(a, list.new())), clone(preview_bytes))
     old_says(mut r, old, PlaceExported(1u64, "export-1"))
-    helper_answers(mut r, helper_child(old, PrepareMode(a, "export-1", list.new())),
-        trigger_answer())
+    helper_answers(
+        mut r,
+        helper_child(old, PrepareMode(a, "export-1", list.new())),
+        trigger_answer(),
+    )
     expect(imports_of(r) == 0u64, "a prepare child selected a fate without consent")
     old_says(mut r, old, PlaceAborted)
     let mut choices = runner.fate.none()
@@ -253,22 +344,44 @@ fn deploy_preview(c: Clock, rnd: Random) -> Result[(), ()] waits {
     old_says(mut r, old, PlaceSnapshot(list.new()))
     helper_answers(mut r, helper_child(old, PreviewMode(repeated, list.new())), take preview_bytes)
     old_says(mut r, old, PlaceExported(1u64, "export-2"))
-    helper_answers(mut r, helper_child(old, PrepareMode(repeated, "export-2", list.new())),
-        trigger_answer())
-    let cut = apply(mut r, Got(Placed(clone(old), PlaceImported(image_two(),
-        runner.ImportedMigration(digest: digest_of(list.new()), changes: list.new(),
-        plan_digest: image_two())))))
+    helper_answers(
+        mut r,
+        helper_child(old, PrepareMode(repeated, "export-2", list.new())),
+        trigger_answer(),
+    )
+    let cut = apply(
+        mut r,
+        Got(Placed(
+            clone(old),
+            PlaceImported(
+                image_two(),
+                runner.ImportedMigration(
+                    digest: digest_of(list.new()),
+                    changes: list.new(),
+                    plan_digest: image_two(),
+                ),
+            ),
+        )),
+    )
     pump(mut r, take cut)
     answer(mut r, old, CutInstalled(2u64, true))
     expect(committed_once(r), "L54: the proposed source did not install NEW once")
     let mut recovered = restart(take r, 4u64)
-    expect(is_installed(status_of(mut recovered, publication)),
-        "L54: restart lost the installed result")
+    expect(
+        is_installed(status_of(mut recovered, publication)),
+        "L54: restart lost the installed result",
+    )
     let _ = begin_with(mut recovered, publication, submitted)
-    expect(admits(recovered) == 0u64 && committed_once(recovered),
-        "L54: retry after install started another deploy")
-    let shown: operator.Preview = match store.get(result.unwrap(store.reader(recovered.h.db, 0u64)),
-        store.snapshot(recovered.h.db), recovered.h.t.deploys, "g") {
+    expect(
+        admits(recovered) == 0u64 && committed_once(recovered),
+        "L54: retry after install started another deploy",
+    )
+    let shown: operator.Preview = match store.get(
+        result.unwrap(store.reader(recovered.h.db, 0u64)),
+        store.snapshot(recovered.h.db),
+        recovered.h.t.deploys,
+        "g",
+    ) {
         Ok(Some(row)) => clone(row.preview),
         _ => operator.no_preview(),
     }
@@ -282,16 +395,21 @@ fn deploy_preview(c: Clock, rnd: Random) -> Result[(), ()] waits {
         for i in 0u64 .. 4u64 {
             let (id, change) = want[i]
             let line = shown.entries[i]
-            entries_ok = entries_ok && line.identity == bytes_of(32u64, id) && change_tag(
-                line.change) == change
+            entries_ok = entries_ok
+                && line.identity == bytes_of(32u64, id)
+                && change_tag(line.change) == change
         }
     }
-    expect(entries_ok,
-        "L54: the entry diff is not exactly 1 unchanged, 2 changed, 3 added, 4 removed")
+    expect(
+        entries_ok,
+        "L54: the entry diff is not exactly 1 unchanged, 2 changed, 3 added, 4 removed",
+    )
     let rows = view shown.triggers.rows
-    let triggers_ok = list.len(rows) == 1u64 && rows[0u64].count == 2u64 &&
-        rows[0u64].earliest_due == 9u64 && rows[0u64].path == bytes_of(4u64, 7u8) &&
-        rows[0u64].fate == Some(Release)
+    let triggers_ok = list.len(rows) == 1u64
+        && rows[0u64].count == 2u64
+        && rows[0u64].earliest_due == 9u64
+        && rows[0u64].path == bytes_of(4u64, 7u8)
+        && rows[0u64].fate == Some(Release)
     expect(triggers_ok, "L54: the report does not carry the prepare child's trigger report")
     // A prepare child that exits 0 without its report fails the deploy before OLD imports.
     let mut q = rig(c, rnd, 4u64)
@@ -302,11 +420,15 @@ fn deploy_preview(c: Clock, rnd: Random) -> Result[(), ()] waits {
     old_says(mut q, old2, PlaceExported(1u64, "export-1"))
     let qa = q.a
     finish(mut q, helper_child(old2, PrepareMode(qa, "export-1", list.new())), Code(0i32), None)
-    expect(asked_of(q, 3u64) == 1u64 && still_preparing(q),
-        "L54: a prepare without its trigger report did not abort OLD's export")
+    expect(
+        asked_of(q, 3u64) == 1u64 && still_preparing(q),
+        "L54: a prepare without its trigger report did not abort OLD's export",
+    )
     old_says(mut q, old2, PlaceAborted)
-    expect(failed_with(q, "prepare ended without its trigger report"),
-        "L54: a prepare without its trigger report went on to the import")
+    expect(
+        failed_with(q, "prepare ended without its trigger report"),
+        "L54: a prepare without its trigger report went on to the import",
+    )
     source_refusals(c, rnd)
     unsettled_deploy(c, rnd)
     Ok(())
@@ -332,8 +454,13 @@ fn release_source(grant: String, required_id: u8) -> operator.Input {
     if grant != "" {
         list.push(mut grants, string.from(grant))
     }
-    let m = launcher.Manifest(package: ".", grants: take grants, dirs: list.new(),
-        required_entries: take required, files: list.new())
+    let m = launcher.Manifest(
+        package: ".",
+        grants: take grants,
+        dirs: list.new(),
+        required_entries: take required,
+        files: list.new(),
+    )
     let codec: std.codec.Codec[launcher.Manifest] = std.codec.of()
     let mut out: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, mut out, m))
@@ -358,21 +485,35 @@ fn source_refusals(c: Clock, rnd: Random) waits {
     let granted = request_id(52u64)
     let _ = begin_with(mut r, granted, release_source("Clock", 2u8))
     source_admitted(mut r, grants_of("Clock", ""))
-    expect(awaits(status_of(mut r, granted), "Clock", "") && asked_of(r, 4u64) == 0u64 &&
-        old_serves(r), "L54: the grant widening neither held before assembly nor left OLD serving")
+    expect(
+        awaits(status_of(mut r, granted), "Clock", "")
+            && asked_of(r, 4u64) == 0u64
+            && old_serves(r),
+        "L54: the grant widening neither held before assembly nor left OLD serving",
+    )
     let _ = decide_on(mut r, granted, grants_of("Clock", ""), Refuse)
-    expect(phase_failed(status_of(mut r, granted), DeniedClass,
-        "the operator refused the decision") && old_serves(r),
-        "L54: refused grant diff did not end against OLD")
+    expect(
+        phase_failed(status_of(mut r, granted), DeniedClass, "the operator refused the decision")
+            && old_serves(r),
+        "L54: refused grant diff did not end against OLD",
+    )
     let ill_typed = request_id(53u64)
     let _ = begin_with(mut r, ill_typed, release_source("", 2u8))
     let mut events: List[launcher.Event] = list.new()
-    list.push(mut events,
-        AdmissionFailed(r.a, Uncompiled("main.hirsel:1:37-41: LANG-11 found `u64`")))
+    list.push(
+        mut events,
+        AdmissionFailed(r.a, Uncompiled("main.hirsel:1:37-41: LANG-11 found `u64`")),
+    )
     feed(mut r, take events)
-    expect(phase_failed(status_of(mut r, ill_typed), UncompiledClass,
-        "main.hirsel:1:37-41: LANG-11 found `u64`") && old_serves(r),
-        "L54: bad proposed source lost the checker refusal or replaced OLD")
+    expect(
+        phase_failed(
+            status_of(mut r, ill_typed),
+            UncompiledClass,
+            "main.hirsel:1:37-41: LANG-11 found `u64`",
+        )
+            && old_serves(r),
+        "L54: bad proposed source lost the checker refusal or replaced OLD",
+    )
     let missing = request_id(54u64)
     let _ = begin_with(mut r, missing, release_source("", 2u8))
     source_admitted(mut r, launcher.no_grants())
@@ -382,11 +523,21 @@ fn source_refusals(c: Clock, rnd: Random) waits {
     let a = r.a
     helper_answers(mut r, helper_child(old, DescribeMode(a)), describe_answer())
     old_says(mut r, old, PlaceSnapshot(list.new()))
-    helper_answers(mut r, helper_child(old, PreviewMode(a, list.new())),
-        preview_answer(image_two(), release_two()))
-    expect(phase_failed(status_of(mut r, missing), UncompiledClass,
-        "candidate removes or changes a required release entry") && old_serves(r) && asked_of(r,
-        1u64) == 0u64, "L54: a missing release entry reached export")
+    helper_answers(
+        mut r,
+        helper_child(old, PreviewMode(a, list.new())),
+        preview_answer(image_two(), release_two()),
+    )
+    expect(
+        phase_failed(
+            status_of(mut r, missing),
+            UncompiledClass,
+            "candidate removes or changes a required release entry",
+        )
+            && old_serves(r)
+            && asked_of(r, 1u64) == 0u64,
+        "L54: a missing release entry reached export",
+    )
     let breaking = request_id(55u64)
     let _ = begin_with(mut r, breaking, release_source("", 2u8))
     source_admitted(mut r, launcher.no_grants())
@@ -399,9 +550,13 @@ fn source_refusals(c: Clock, rnd: Random) waits {
     list.push(mut refusal_bytes, 1u8)
     result.unwrap(std.codec.encode(std.codec.of_string(), mut refusal_bytes, why))
     helper_answers(mut r, helper_child(old, PreviewMode(second, list.new())), take refusal_bytes)
-    expect(phase_failed(status_of(mut r, breaking), InvalidClass, why) && old_serves(r) && asked_of(
-        r, 1u64) == 0u64 && asked_of(r, 3u64) == 0u64,
-        "EV-7: refused evolution touched OLD's export state")
+    expect(
+        phase_failed(status_of(mut r, breaking), InvalidClass, why)
+            && old_serves(r)
+            && asked_of(r, 1u64) == 0u64
+            && asked_of(r, 3u64) == 0u64,
+        "EV-7: refused evolution touched OLD's export state",
+    )
     let mismatched = request_id(56u64)
     let _ = begin_with(mut r, mismatched, release_source("", 2u8))
     source_admitted(mut r, launcher.no_grants())
@@ -415,14 +570,19 @@ fn source_refusals(c: Clock, rnd: Random) waits {
     let third = r.a
     helper_answers(mut r, helper_child(old, DescribeMode(third)), take newer)
     let boundary = store.new_store_text(DescribeLayout(int.widen(layout), int.widen(supported)))
-    expect(phase_failed(status_of(mut r, mismatched), InvalidClass, boundary) && old_serves(r) &&
-        asked_of(r, 1u64) == 0u64 && asked_of(r, 3u64) == 0u64,
-        "EV-8: a different Describe layout reached export or hid the platform refusal")
+    expect(
+        phase_failed(status_of(mut r, mismatched), InvalidClass, boundary)
+            && old_serves(r)
+            && asked_of(r, 1u64) == 0u64
+            && asked_of(r, 3u64) == 0u64,
+        "EV-8: a different Describe layout reached export or hid the platform refusal",
+    )
     let reopened = restart(take r, 4u64)
     let refused_status = match request_row(reopened.h, granted) {
         Ok(Some(saved)) => match saved.status {
-            Done(FailedPhase(DeniedClass, detail, _)) => detail ==
-                "the operator refused the decision",
+            Done(
+                FailedPhase(DeniedClass, detail, _),
+            ) => detail == "the operator refused the decision",
             _ => false,
         },
         _ => false,
@@ -440,8 +600,11 @@ fn slice2_missing_fate(c: Clock, rnd: Random) -> Result[(), ()] waits {
     to_export(mut r, old, preview_answer(image_two(), release_two()))
     old_says(mut r, old, PlaceExported(1u64, "export-1"))
     let a = r.a
-    helper_answers(mut r, helper_child(old, PrepareMode(a, "export-1", list.new())),
-        trigger_report_of(None))
+    helper_answers(
+        mut r,
+        helper_child(old, PrepareMode(a, "export-1", list.new())),
+        trigger_report_of(None),
+    )
     old_says(mut r, old, PlaceAborted)
     let d: Bytes = clone(r.req)
     let mut b = restart(take r, 4u64)
@@ -453,10 +616,13 @@ fn slice2_missing_fate(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let count = admits(b)
     let _ = decide_with(mut b, d, take plan, Approve(runner.fate.none()))
     expect(admits(b) == count, "an incomplete decision reopened admission")
-    expect(match status_of(mut b, d) {
-        Some(AwaitDecision(_)) => true,
-        _ => false
-    }, "an incomplete decision cleared the hold")
+    expect(
+        match status_of(mut b, d) {
+            Some(AwaitDecision(_)) => true,
+            _ => false
+        },
+        "an incomplete decision cleared the hold",
+    )
     unplug(mut b)
     Ok(())
 }
@@ -476,15 +642,24 @@ fn slice2_recheck_at_commit(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let _ = begin_input(mut resumed, d, AttestedBegin(image_two(), b"recipe"), true)
     expect(!same_attempt(a, resumed.a), "restart reused an interrupted resumed attempt")
     let mut displayed: List[launcher.Event] = list.new()
-    list.push(mut displayed, Admitted(resumed.a, image_two(),
-        summary_of(1u64, 1u64, launcher.no_grants()), "foreign: a"))
+    list.push(
+        mut displayed,
+        Admitted(
+            resumed.a,
+            image_two(),
+            summary_of(1u64, 1u64, launcher.no_grants()),
+            "foreign: a",
+        ),
+    )
     feed(mut resumed, take displayed)
     let _ = decide_on(mut resumed, d, launcher.no_grants(), Approve(runner.fate.none()))
     let mut after = restart(take resumed, 4u64)
     let _ = begin_input(mut after, d, AttestedBegin(image_two(), b"recipe"), true)
     let mut changed: List[launcher.Event] = list.new()
-    list.push(mut changed,
-        Admitted(after.a, image_two(), summary_of(1u64, 1u64, launcher.no_grants()), "foreign: b"))
+    list.push(
+        mut changed,
+        Admitted(after.a, image_two(), summary_of(1u64, 1u64, launcher.no_grants()), "foreign: b"),
+    )
     feed(mut after, take changed)
     let Some(AwaitDecision(fresh)) = status_of(mut after, d) else {
         fail("changed display did not hold after restart")
@@ -492,8 +667,10 @@ fn slice2_recheck_at_commit(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let Some(content) = view fresh.approvals else {
         fail("changed display absent")
     }
-    expect(content.text == "foreign: b" && asked_of(after, 4u64) == 0u64,
-        "changed display passed a recovered approval")
+    expect(
+        content.text == "foreign: b" && asked_of(after, 4u64) == 0u64,
+        "changed display passed a recovered approval",
+    )
     unplug(mut after)
     let mut migration = rig(c, rnd, 4u64)
     add(mut migration, "g", "t")
@@ -509,20 +686,38 @@ fn slice2_recheck_at_commit(c: Clock, rnd: Random) -> Result[(), ()] waits {
             source_admitted(mut migration, launcher.no_grants())
             assembled_new(mut migration)
             let next_attempt = migration.a
-            helper_answers(mut migration, helper_child(old, DescribeMode(next_attempt)),
-                describe_answer())
+            helper_answers(
+                mut migration,
+                helper_child(old, DescribeMode(next_attempt)),
+                describe_answer(),
+            )
             old_says(mut migration, old, PlaceSnapshot(list.new()))
-            helper_answers(mut migration, helper_child(old, PreviewMode(next_attempt, list.new())),
-                preview_answer(image_two(), release_two()))
+            helper_answers(
+                mut migration,
+                helper_child(old, PreviewMode(next_attempt, list.new())),
+                preview_answer(image_two(), release_two()),
+            )
             inventory[0u64] = image_two()
         }
         old_says(mut migration, old, PlaceExported(1u64, "export-1"))
         let importing = migration.a
-        helper_answers(mut migration,
+        helper_answers(
+            mut migration,
             helper_child(old, PrepareMode(importing, "export-1", list.new())),
-            plan_bytes(operator.no_triggers()))
-        old_says(mut migration, old, PlaceImported(image_two(), runner.ImportedMigration(
-            digest: image_two(), changes: clone(inventory), plan_digest: image_two())))
+            plan_bytes(operator.no_triggers()),
+        )
+        old_says(
+            mut migration,
+            old,
+            PlaceImported(
+                image_two(),
+                runner.ImportedMigration(
+                    digest: image_two(),
+                    changes: clone(inventory),
+                    plan_digest: image_two(),
+                ),
+            ),
+        )
         old_says(mut migration, old, PlaceAborted)
         expect(asked_of(migration, 2u64) == 0u64, "unapproved migration reached cutover")
         let Some(AwaitDecision(plan)) = status_of(mut migration, id) else {
@@ -549,8 +744,13 @@ fn hub_with_class(name: String, take classes: List[operator.ClassLine]) -> opera
 }
 
 fn repos_class() -> operator.ClassLine {
-    operator.ClassLine(param: "repos", template: fixed_line(bytes_of(32u64, 13u8),
-        repos_bindings()), children: 5000u64, memory: Some(67108864u64), retire: KeepDisposal)
+    operator.ClassLine(
+        param: "repos",
+        template: fixed_line(bytes_of(32u64, 13u8), repos_bindings()),
+        children: 5000u64,
+        memory: Some(67108864u64),
+        retire: KeepDisposal,
+    )
 }
 
 // Sends a Register of `spec` under request `d` on a new connection. Gives the connection.
@@ -558,16 +758,33 @@ fn propose(mut r: Rig, d: Bytes, take spec: operator.Registration) -> u64 waits 
     r.conns += 1u64
     let conn = r.conns
     let target = original_subject(r, d, spec.name)
-    send(mut r, conn, RegisterAsk(clone(d), take spec, AttestedInput(image_two(), b"recipe"),
-        list.new(), list.new(), take target, false))
+    send(
+        mut r,
+        conn,
+        RegisterAsk(
+            clone(d),
+            take spec,
+            AttestedInput(image_two(), b"recipe"),
+            list.new(),
+            list.new(),
+            take target,
+            false,
+        ),
+    )
     conn
 }
 
 // The class rows of `hub`, in parameter order.
 fn class_rows(r: Rig, hub: String) -> List[(String, ClassRow)] waits {
     let reader = result.unwrap(store.reader(r.h.db, 0u64))
-    let mut rows = result.unwrap(store.scan(reader, store.snapshot(r.h.db), r.h.t.classes,
-        Included(ClassId(hub: string.from(hub), param: string.new())), Unbounded))
+    let mut rows = result
+        .unwrap(store.scan(
+        reader,
+        store.snapshot(r.h.db),
+        r.h.t.classes,
+        Included(ClassId(hub: string.from(hub), param: string.new())),
+        Unbounded,
+    ))
     let mut out: List[(String, ClassRow)] = list.new()
     while let Some((k, c)) = result.unwrap(store.next(reader, mut rows)) {
         if k.hub != hub {
@@ -586,16 +803,33 @@ fn redeploy(mut r: Rig, d: Bytes, take spec: operator.Registration) -> u64 waits
     let target = original_subject(r, d, spec.name)
     let mut candidate = fixture_policy(r, spec.name)
     candidate.classes = clone(spec.classes)
-    send(mut r, conn, BeginAsk(clone(d), take target, ungated(AttestedInput(image_two(),
-        b"recipe")), list.new(), list.new(), take candidate, false))
+    send(
+        mut r,
+        conn,
+        BeginAsk(
+            clone(d),
+            take target,
+            ungated(AttestedInput(image_two(), b"recipe")),
+            list.new(),
+            list.new(),
+            take candidate,
+            false,
+        ),
+    )
     conn
 }
 
 // Group `name`, serving, with the approved `repos_class` line recorded as its class row.
 fn live_hub(mut r: Rig, name: String) waits {
     add(mut r, name, "t")
-    let _ = must(class_approve(mut r.h, ClassId(hub: string.from(name), param: "repos"),
-        approved_line(repos_class(), name)), "class_approve")
+    let _ = must(
+        class_approve(
+            mut r.h,
+            ClassId(hub: string.from(name), param: "repos"),
+            approved_line(repos_class(), name),
+        ),
+        "class_approve",
+    )
 }
 
 // Whether `rows` is exactly the approved `repos_class` line of a Hub whose store is `store`.
@@ -605,9 +839,13 @@ fn holds_repos_line(rows: List[(String, ClassRow)], store_dir: String) -> bool {
     }
     let line = repos_class()
     let c = rows[0u64].1
-    rows[0u64].0 == "repos" && plan_bytes(c.template) == plan_bytes(line.template) && c.children ==
-        5000u32 && c.memory == line.memory && c.prefix == store_dir && list.len(c.secret) ==
-        32u64 && c.count == 0u32
+    rows[0u64].0 == "repos"
+        && plan_bytes(c.template) == plan_bytes(line.template)
+        && c.children == 5000u32
+        && c.memory == line.memory
+        && c.prefix == store_dir
+        && list.len(c.secret) == 32u64
+        && c.count == 0u32
 }
 
 // L2 `class_never_widens` (launch.md "Place classes", "The class line"; DESIGN §7), the
@@ -633,30 +871,45 @@ fn class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     // The spec's preview of the class (launch.md "The class line"), written out by hand.
     let line =
         "Places `repos`: up to 5000 Places of 0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d, charged to tenant `t`\n    each child holds: Clock, Tasks, Dir(own store)\n    each child holds no: Secret, Cred, Exec, Foreign, Net, Compiler, Loader\n    store: hub/<PlaceKey>/      memory: 67108864      retire: Keep"
-    expect(list.len(shown.grants.added) == 1u64 && shown.grants.added[0u64] == line && list.len(
-        shown.grants.dropped) == 0u64, "L2: the decision did not show the class line in full")
-    expect(option.is_none(must(group_row(r.h, "hub"), "row")) && admits(r) == 0u64,
-        "L2: a held class reserved its Hub before the decision")
+    expect(
+        list.len(shown.grants.added) == 1u64
+            && shown.grants.added[0u64] == line
+            && list.len(shown.grants.dropped) == 0u64,
+        "L2: the decision did not show the class line in full",
+    )
+    expect(
+        option.is_none(must(group_row(r.h, "hub"), "row")) && admits(r) == 0u64,
+        "L2: a held class reserved its Hub before the decision",
+    )
     let _ = decide_with(mut r, refused_d, clone(shown), Refuse)
-    expect(is_failed(status_of(mut r, refused_d), DeniedClass) && option.is_none(
-        must(group_row(r.h, "hub"), "row")), "L2: a refused class registered its Hub")
+    expect(
+        is_failed(status_of(mut r, refused_d), DeniedClass)
+            && option.is_none(must(group_row(r.h, "hub"), "row")),
+        "L2: a refused class registered its Hub",
+    )
     // An approval of a decision that hides the class line approves nothing.
     let hidden_d = request_id(32u64)
     let _ = propose(mut r, hidden_d, hub_with_class("hub", clone(approved)))
     let _ = decide_on(mut r, hidden_d, launcher.no_grants(), Approve(runner.fate.none()))
-    expect(option.is_none(must(group_row(r.h, "hub"), "row")) && admits(r) == 0u64,
-        "L2: an approval of a decision without the class line registered the Hub")
+    expect(
+        option.is_none(must(group_row(r.h, "hub"), "row")) && admits(r) == 0u64,
+        "L2: an approval of a decision without the class line registered the Hub",
+    )
     let Some(AwaitDecision(held)) = status_of(mut r, hidden_d) else {
         fail("L2: a mismatched approval ended the hold")
     }
     let _ = decide_with(mut r, hidden_d, take held, Approve(runner.fate.none()))
-    expect(option.is_some(must(group_row(r.h, "hub"), "row")),
-        "L2: an approval of the shown class line did not register the Hub")
+    expect(
+        option.is_some(must(group_row(r.h, "hub"), "row")),
+        "L2: an approval of the shown class line did not register the Hub",
+    )
     // The approval's commit records the line as the Hub's one class row, its prefix the Hub's
     // store (red when approval records no row).
     let hub_rows = class_rows(r, "hub")
-    expect(holds_repos_line(hub_rows, "hub"),
-        "L2: an approved creation did not leave exactly its class line's row")
+    expect(
+        holds_repos_line(hub_rows, "hub"),
+        "L2: an approved creation did not leave exactly its class line's row",
+    )
     // A second Hub approving the same line draws its own secret (red when approval passes a
     // constant secret).
     let other_d = request_id(35u64)
@@ -666,8 +919,11 @@ fn class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     }
     let _ = decide_with(mut r, other_d, take other, Approve(runner.fate.none()))
     let other_rows = class_rows(r, "hub2")
-    expect(holds_repos_line(other_rows, "hub2") && other_rows[0u64].1.secret !=
-        hub_rows[0u64].1.secret, "L2: two approvals of one class line shared a secret")
+    expect(
+        holds_repos_line(other_rows, "hub2")
+            && other_rows[0u64].1.secret != hub_rows[0u64].1.secret,
+        "L2: two approvals of one class line shared a secret",
+    )
     // Malformed class lines are refused before any decision.
     let mut twice: List[operator.ClassLine] = clone(approved)
     list.push(mut twice, repos_class())
@@ -677,9 +933,12 @@ fn class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut nameless: List[operator.ClassLine] = list.new()
     list.push(mut nameless, take unnamed)
     let blank = propose(mut r, request_id(34u64), hub_with_class("blank", take nameless))
-    expect(errored(r, dup, InvalidClass) && errored(r, blank, InvalidClass) && option.is_none(
-        must(request_row(r.h, request_id(33u64)), "row")),
-        "L2: a duplicate or unnamed class line was not refused before a decision")
+    expect(
+        errored(r, dup, InvalidClass)
+            && errored(r, blank, InvalidClass)
+            && option.is_none(must(request_row(r.h, request_id(33u64)), "row")),
+        "L2: a duplicate or unnamed class line was not refused before a decision",
+    )
     // A bound wider than a class row's u32 is refused before anything is reserved (red when
     // the bound is first narrowed at approval).
     let mut wide = repos_class()
@@ -687,17 +946,21 @@ fn class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut wides: List[operator.ClassLine] = list.new()
     list.push(mut wides, take wide)
     let too_many = propose(mut r, request_id(36u64), hub_with_class("wide", take wides))
-    expect(errored(r, too_many, InvalidClass) && option.is_none(
-        must(request_row(r.h, request_id(36u64)), "row")) && option.is_none(
-        must(group_row(r.h, "wide"), "row")),
-        "L2: a class bound above u32::MAX was not refused before reservation")
+    expect(
+        errored(r, too_many, InvalidClass)
+            && option.is_none(must(request_row(r.h, request_id(36u64)), "row"))
+            && option.is_none(must(group_row(r.h, "wide"), "row")),
+        "L2: a class bound above u32::MAX was not refused before reservation",
+    )
     // A redeploy whose document repeats the recorded line needs no decision for it (red when
     // every carried line holds).
     live_hub(mut r, "same")
     let before_same = admits(r)
     let same_conn = redeploy(mut r, request_id(37u64), hub_with_class("same", clone(approved)))
-    expect(option.is_none(error_on(r, same_conn)) && admits(r) == before_same + 1u64,
-        "L2: a redeploy with an unchanged class line did not proceed to admission")
+    expect(
+        option.is_none(error_on(r, same_conn)) && admits(r) == before_same + 1u64,
+        "L2: a redeploy with an unchanged class line did not proceed to admission",
+    )
     // A redeploy that changes one class line holds at a class decision that shows the new line
     // and the line it replaces, and admits nothing until approval (red when Begin's document
     // is not compared with the class rows).
@@ -724,18 +987,29 @@ fn class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
         ClassStage => true,
         _ => false,
     }
-    expect(class_stage && list.len(moved.grants.added) == 1u64 && moved.grants.added[0u64] ==
-        wider_line && list.len(moved.grants.dropped) == 1u64 && moved.grants.dropped[0u64] ==
-        moved_line && list.len(moved.classes) == 0u64,
-        "L2: the class decision did not show the changed line")
+    expect(
+        class_stage
+            && list.len(moved.grants.added) == 1u64
+            && moved.grants.added[0u64] == wider_line
+            && list.len(moved.grants.dropped) == 1u64
+            && moved.grants.dropped[0u64] == moved_line
+            && list.len(moved.classes) == 0u64,
+        "L2: the class decision did not show the changed line",
+    )
     let unmoved = class_rows(r, "moved")
-    expect(admits(r) == held_before && unmoved[0u64].1.children == 5000u32,
-        "L2: a held class change admitted or recorded before its decision")
+    expect(
+        admits(r) == held_before && unmoved[0u64].1.children == 5000u32,
+        "L2: a held class change admitted or recorded before its decision",
+    )
     let _ = decide_with(mut r, moved_d, take moved, Approve(runner.fate.none()))
     let changed = class_rows(r, "moved")
-    expect(list.len(changed) == 1u64 && changed[0u64].1.children == 6000u32 &&
-        changed[0u64].1.secret == recorded[0u64].1.secret && admits(r) == held_before + 1u64,
-        "L2: an approved class change did not record the line under its secret and admit")
+    expect(
+        list.len(changed) == 1u64
+            && changed[0u64].1.children == 6000u32
+            && changed[0u64].1.secret == recorded[0u64].1.secret
+            && admits(r) == held_before + 1u64,
+        "L2: an approved class change did not record the line under its secret and admit",
+    )
     unplug(mut r)
     Ok(())
 }
@@ -752,12 +1026,15 @@ fn last_admit(r: Rig) -> Option[(launcher.Attempt, launcher.Input)] {
 }
 
 fn asked_assemble(r: Rig, a: launcher.Attempt) -> bool {
-    list.any(r.asked, fn(q: launcher.Request) -> bool {
-        match q {
-            Assemble(x) => same_attempt(x, a),
-            _ => false,
-        }
-    })
+    list.any(
+        r.asked,
+        fn(q: launcher.Request) -> bool {
+            match q {
+                Assemble(x) => same_attempt(x, a),
+                _ => false,
+            }
+        },
+    )
 }
 
 // Registers Hub `name` under request d with the `repos` class of template `template` and
@@ -769,8 +1046,13 @@ fn approve_hub(mut r: Rig, d: Bytes, name: String, template: Bytes) -> launcher.
     approve_class_hub(mut r, d, name, template, take line)
 }
 
-fn approve_class_hub(mut r: Rig, d: Bytes, name: String, template: Bytes,
-    take line: operator.ClassLine) -> launcher.Attempt waits {
+fn approve_class_hub(
+    mut r: Rig,
+    d: Bytes,
+    name: String,
+    template: Bytes,
+    take line: operator.ClassLine,
+) -> launcher.Attempt waits {
     let mut lines: List[operator.ClassLine] = list.new()
     list.push(mut lines, take line)
     let _ = propose(mut r, d, hub_with_class(name, take lines))
@@ -785,8 +1067,12 @@ fn approve_class_hub(mut r: Rig, d: Bytes, name: String, template: Bytes,
 }
 
 // The verifier admits template admission `a` with the template's own verified `bindings`.
-fn template_grants(mut r: Rig, a: launcher.Attempt, template: Bytes, take bindings: List[
-    launcher.Binding]) waits {
+fn template_grants(
+    mut r: Rig,
+    a: launcher.Attempt,
+    template: Bytes,
+    take bindings: List[launcher.Binding],
+) waits {
     let mut summary = summary_of(1u64, 0u64, launcher.no_grants())
     summary.bindings = take bindings
     let mut events: List[launcher.Event] = list.new()
@@ -832,10 +1118,11 @@ fn class_image_is(r: Rig, hub: String, key: Bytes, dedicated: String) -> bool wa
         return false
     }
     match rows[0u64].1.image {
-        Some(built) => built.assembly == key && match built.executor {
-            Packed => dedicated == "",
-            Dedicated(kind) => kind == dedicated,
-        },
+        Some(built) => built.assembly == key
+            && match built.executor {
+                Packed => dedicated == "",
+                Dedicated(kind) => kind == dedicated,
+            },
         None => false,
     }
 }
@@ -857,26 +1144,37 @@ fn class_template_admitted(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(asked_assemble(r, packed_a), "L2: an admitted class template was not assembled")
     let before = admits(r)
     template_built(mut r, packed_a, bytes_of(32u64, 22u8))
-    expect(class_image_is(r, "packed", bytes_of(32u64, 22u8), ""),
-        "L2: a template reaching no secret did not record a packed image")
+    expect(
+        class_image_is(r, "packed", bytes_of(32u64, 22u8), ""),
+        "L2: a template reaching no secret did not record a packed image",
+    )
     let hub_admit = match last_admit(r) {
         Some((a, Attested(_, _))) => !same_attempt(a, packed_a),
         _ => false,
     }
-    expect(hub_admit && admits(r) == before + 1u64,
-        "L2: the Hub's own admission did not follow its template's assembly")
+    expect(
+        hub_admit && admits(r) == before + 1u64,
+        "L2: the Hub's own admission did not follow its template's assembly",
+    )
     // Dedicated: a template binding a Secret (red when the executor is constant Packed).
     let secret_t = bytes_of(32u64, 23u8)
     let mut sealed = repos_bindings()
     list.push(mut sealed, bound(Secret, 2u32, "token", ["TOKEN", "read"], None))
     let mut vault_line = repos_class()
     vault_line.template = fixed_line(clone(secret_t), clone(sealed))
-    let secret_a = approve_class_hub(mut r, request_id(42u64), "vault", clone(secret_t),
-        take vault_line)
+    let secret_a = approve_class_hub(
+        mut r,
+        request_id(42u64),
+        "vault",
+        clone(secret_t),
+        take vault_line,
+    )
     template_grants(mut r, secret_a, clone(secret_t), take sealed)
     template_built(mut r, secret_a, bytes_of(32u64, 24u8))
-    expect(class_image_is(r, "vault", bytes_of(32u64, 24u8), "Secret"),
-        "L2: a template reaching Secret did not record a dedicated image")
+    expect(
+        class_image_is(r, "vault", bytes_of(32u64, 24u8), "Secret"),
+        "L2: a template reaching Secret did not record a dedicated image",
+    )
     // Nesting: a template declaring its own `Places` parameter (red when the template's grants
     // are not checked for Places).
     let nest_t = bytes_of(32u64, 25u8)
@@ -886,13 +1184,19 @@ fn class_template_admitted(c: Clock, rnd: Random) -> Result[(), ()] waits {
     list.push(mut nested, bound_kind(Places, 2u32, "kids"))
     template_grants(mut r, nest_a, clone(nest_t), take nested)
     let nest_refused = match status_of(mut r, nest_d) {
-        Some(FailedPhase(class, why, _)) => class_bytes(class) == class_bytes(InvalidClass) &&
-            why == "the template of Places `repos` itself declares a Places parameter",
+        Some(
+            FailedPhase(class, why, _),
+        ) => class_bytes(class) == class_bytes(InvalidClass)
+            && why == "the template of Places `repos` itself declares a Places parameter",
         _ => false,
     }
-    expect(nest_refused && !asked_assemble(r, nest_a) && option.is_none(
-        must(group_row(r.h, "nest"), "row")) && list.len(class_rows(r, "nest")) == 0u64,
-        "L2: a template declaring Places was not refused as Invalid naming its parameter")
+    expect(
+        nest_refused
+            && !asked_assemble(r, nest_a)
+            && option.is_none(must(group_row(r.h, "nest"), "row"))
+            && list.len(class_rows(r, "nest")) == 0u64,
+        "L2: a template declaring Places was not refused as Invalid naming its parameter",
+    )
     unplug(mut r)
     Ok(())
 }
@@ -906,22 +1210,38 @@ fn open_class(templates: u32) -> operator.ClassLine {
     list.push(mut kinds, Tasks)
     let mut roots: List[Bytes] = list.new()
     list.push(mut roots, bytes_of(32u64, 14u8))
-    operator.ClassLine(param: "repos", template: OpenTemplate(
-        operator.OpenLine(package_roots: take roots, templates: templates, kinds: take kinds)),
-        children: 50000u64, memory: Some(67108864u64), retire: KeepDisposal)
+    operator.ClassLine(
+        param: "repos",
+        template: OpenTemplate(operator.OpenLine(
+            package_roots: take roots,
+            templates: templates,
+            kinds: take kinds,
+        )),
+        children: 50000u64,
+        memory: Some(67108864u64),
+        retire: KeepDisposal,
+    )
 }
 
 // Group `name`, serving, with the approved `open_class(2000)` line recorded as its class row.
 fn live_open_hub(mut r: Rig, name: String) waits {
     add(mut r, name, "t")
-    let _ = must(class_approve(mut r.h, ClassId(hub: string.from(name), param: "repos"),
-        approved_line(open_class(2000u32), name)), "class_approve")
+    let _ = must(
+        class_approve(
+            mut r.h,
+            ClassId(hub: string.from(name), param: "repos"),
+            approved_line(open_class(2000u32), name),
+        ),
+        "class_approve",
+    )
 }
 
 fn open_publish_hub(mut r: Rig, slots: u32) -> launcher.Child waits {
     add(mut r, "hub", "t")
-    let _ = must(class_approve(mut r.h, repos(), approved_line(open_class(slots), "hub")),
-        "approve open class")
+    let _ = must(
+        class_approve(mut r.h, repos(), approved_line(open_class(slots), "hub")),
+        "approve open class",
+    )
     op_wake(mut r, "hub")
     last(r, "hub")
 }
@@ -972,8 +1292,11 @@ fn open_ensure_requires_template(c: Clock, rnd: Random) -> Result[(), ()] waits 
     let hub = open_publish_hub(mut r, 2u32)
     let before = catalog_version(r)
     open_place_ask(mut r, hub, 1u64, ensure_request("child", "seed", list.new()))
-    expect(open_place_answer(r, hub, 1u64) == Some(bytes_of(1u64, 4u8)) && catalog_version(r) ==
-        before, "ensure without a template must answer Denied")
+    expect(
+        open_place_answer(r, hub, 1u64) == Some(bytes_of(1u64, 4u8))
+            && catalog_version(r) == before,
+        "ensure without a template must answer Denied",
+    )
     Ok(())
 }
 
@@ -984,23 +1307,32 @@ fn open_publish_single_flight(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let before = admits(r)
     open_place_ask(mut r, hub, 1u64, open_publish_request("first"))
     open_place_ask(mut r, hub, 2u64, open_publish_request("same class"))
-    expect(admits(r) == before + 1u64 && option.is_none(open_place_answer(r, hub, 1u64)) &&
-        open_place_answer(r, hub, 2u64) == Some(bytes_of(1u64, 10u8)),
-        "a second tree in the same class must answer Busy while the first admits")
+    expect(
+        admits(r) == before + 1u64
+            && option.is_none(open_place_answer(r, hub, 1u64))
+            && open_place_answer(r, hub, 2u64) == Some(bytes_of(1u64, 10u8)),
+        "a second tree in the same class must answer Busy while the first admits",
+    )
     open_place_ask(mut r, hub, 3u64, open_publish_request("first"))
-    expect(admits(r) == before + 1u64 && option.is_none(open_place_answer(r, hub, 3u64)),
-        "concurrent calls for one tree must join its admission")
+    expect(
+        admits(r) == before + 1u64 && option.is_none(open_place_answer(r, hub, 3u64)),
+        "concurrent calls for one tree must join its admission",
+    )
     let mut store_grant = launcher.no_grants()
     list.push(mut store_grant.added, "Dir=.")
     let mut store_dir: List[launcher.Binding] = list.new()
     list.push(mut store_dir, bound(Dir, 0u32, "store", ["."], None))
     finish_open_publish_with(mut r, 80u8, 20u64, take store_grant, take store_dir, list.new())
     let first = open_place_answer(r, hub, 1u64)
-    expect(are_publish_bytes(first, 80u8) && open_place_answer(r, hub, 3u64) == first,
-        "both callers must receive the admitted template and describe")
+    expect(
+        are_publish_bytes(first, 80u8) && open_place_answer(r, hub, 3u64) == first,
+        "both callers must receive the admitted template and describe",
+    )
     open_place_ask(mut r, hub, 4u64, open_publish_request("first"))
-    expect(open_place_answer(r, hub, 4u64) == first && admits(r) == before + 1u64,
-        "a repeated tree must use the catalog without compiling")
+    expect(
+        open_place_answer(r, hub, 4u64) == first && admits(r) == before + 1u64,
+        "a repeated tree must use the catalog without compiling",
+    )
     Ok(())
 }
 
@@ -1018,36 +1350,59 @@ fn are_publish_bytes(reply: Option[Bytes], recipe: u8) -> bool {
 }
 
 fn finish_open_publish(mut r: Rig, recipe: u8, image_bytes: u64) waits {
-    finish_open_publish_with(mut r, recipe, image_bytes, launcher.no_grants(), list.new(),
-        list.new())
+    finish_open_publish_with(
+        mut r,
+        recipe,
+        image_bytes,
+        launcher.no_grants(),
+        list.new(),
+        list.new(),
+    )
 }
 
 // Answers the Hub's pending publish with a green verified recipe `recipe` whose summary holds
 // `grants` and `bindings` and links `roots`. Gives the publish attempt.
-fn open_publish_admitted(mut r: Rig, recipe: u8, take grants: launcher.Grants, take bindings: List[
-    launcher.Binding], take roots: List[Bytes]) -> launcher.Attempt waits {
+fn open_publish_admitted(
+    mut r: Rig,
+    recipe: u8,
+    take grants: launcher.Grants,
+    take bindings: List[launcher.Binding],
+    take roots: List[Bytes],
+) -> launcher.Attempt waits {
     let Some((a, HubSource(_, _))) = last_admit(r) else {
         fail("the launcher must receive the Hub's source")
     }
     let root = bytes_of(32u64, recipe)
     let mut summary = summary_of(1u64, 0u64, take grants)
     summary.bindings = take bindings
-    summary.gate = Some(
-        launcher.Green(tree: bytes_of(32u64, recipe), root: clone(root), toolchain: list.new()))
+    summary
+        .gate = Some(launcher.Green(
+        tree: bytes_of(32u64, recipe),
+        root: clone(root),
+        toolchain: list.new(),
+    ))
     let mut events: List[launcher.Event] = list.new()
     list.push(mut events, PublishAdmitted(a, clone(root), take summary, take roots))
     feed(mut r, take events)
     a
 }
 
-fn finish_open_publish_with(mut r: Rig, recipe: u8, image_bytes: u64, take grants: launcher.Grants,
-    take bindings: List[launcher.Binding], take roots: List[Bytes]) waits {
+fn finish_open_publish_with(
+    mut r: Rig,
+    recipe: u8,
+    image_bytes: u64,
+    take grants: launcher.Grants,
+    take bindings: List[launcher.Binding],
+    take roots: List[Bytes],
+) waits {
     let a = open_publish_admitted(mut r, recipe, take grants, take bindings, take roots)
     let root = bytes_of(32u64, recipe)
     expect(asked_assemble(r, a), "a green packed template must proceed to assembly")
     let mut built: List[launcher.Event] = list.new()
-    list.push(mut built,
-        PublishAssembled(a, clone(root), image_bytes - 1u64, 1u64, describe_answer()))
+    list.push(
+        mut built,
+        PublishAssembled(a, clone(root), image_bytes - 1u64, 1u64, describe_answer()),
+    )
     feed(mut r, take built)
 }
 
@@ -1075,30 +1430,50 @@ fn open_publish_templates_full(c: Clock, rnd: Random) -> Result[(), ()] waits {
     list.push(mut full, 1u8)
     list.push(mut full, 4u8)
     list.put_word_le(mut full, 0u64)
-    expect(open_place_answer(r, hub, 1u64) == Some(take full) && admits(r) == admissions &&
-        catalog_version(r) == before,
-        "a class with no template slots must answer Full(Templates(0))")
-    let _ = must(class_approve(mut r.h, repos(), approved_line(open_class(2u32), "hub")),
-        "two template slots")
-    let _ = must(set_quota(mut r.h, "t",
-        Quota(groups: 10u64, live: 4u64, template_bytes: Some(50u64), deploy_rate: None), r.now),
-        "tenant quota")
+    expect(
+        open_place_answer(r, hub, 1u64) == Some(take full)
+            && admits(r) == admissions
+            && catalog_version(r) == before,
+        "a class with no template slots must answer Full(Templates(0))",
+    )
+    let _ = must(
+        class_approve(mut r.h, repos(), approved_line(open_class(2u32), "hub")),
+        "two template slots",
+    )
+    let _ = must(
+        set_quota(
+            mut r.h,
+            "t",
+            Quota(groups: 10u64, live: 4u64, template_bytes: Some(50u64), deploy_rate: None),
+            r.now,
+        ),
+        "tenant quota",
+    )
     open_place_ask(mut r, hub, 2u64, open_publish_request("one"))
     finish_open_publish(mut r, 81u8, 20u64)
     open_place_ask(mut r, hub, 3u64, open_publish_request("two"))
     finish_open_publish(mut r, 82u8, 20u64)
-    expect(are_publish_bytes(open_place_answer(r, hub, 2u64), 81u8) && are_publish_bytes(
-        open_place_answer(r, hub, 3u64), 82u8), "two held templates use both of the class slots")
+    expect(
+        are_publish_bytes(open_place_answer(r, hub, 2u64), 81u8)
+            && are_publish_bytes(open_place_answer(r, hub, 3u64), 82u8),
+        "two held templates use both of the class slots",
+    )
     open_place_ask(mut r, hub, 4u64, open_publish_request("one"))
-    expect(are_publish_bytes(open_place_answer(r, hub, 4u64), 81u8),
-        "publishing one again must touch its cache entry")
+    expect(
+        are_publish_bytes(open_place_answer(r, hub, 4u64), 81u8),
+        "publishing one again must touch its cache entry",
+    )
     open_place_ask(mut r, hub, 5u64, open_publish_request("three"))
     finish_open_publish(mut r, 83u8, 25u64)
-    expect(are_publish_bytes(open_place_answer(r, hub, 5u64), 83u8),
-        "eviction must release the old image bytes before charging the new image")
+    expect(
+        are_publish_bytes(open_place_answer(r, hub, 5u64), 83u8),
+        "eviction must release the old image bytes before charging the new image",
+    )
     open_place_ask(mut r, hub, 6u64, open_on_request("evicted", 82u8))
-    expect(open_place_answer(r, hub, 6u64) == Some(bytes_of(1u64, 6u8)),
-        "publishing three must drop the least recently used template, two")
+    expect(
+        open_place_answer(r, hub, 6u64) == Some(bytes_of(1u64, 6u8)),
+        "publishing three must drop the least recently used template, two",
+    )
     let unchanged = catalog_version(r)
     open_place_ask(mut r, hub, 10u64, open_publish_request("too large for this tenant"))
     finish_open_publish(mut r, 85u8, 41u64)
@@ -1106,15 +1481,29 @@ fn open_publish_templates_full(c: Clock, rnd: Random) -> Result[(), ()] waits {
     list.push(mut over_quota, 1u8)
     list.push(mut over_quota, 9u8)
     list.put_word_le(mut over_quota, 50u64)
-    expect(open_place_answer(r, hub, 10u64) == Some(take over_quota) && catalog_version(r) ==
-        unchanged, "tenant byte refusal must preserve the cache and its charge")
+    expect(
+        open_place_answer(r, hub, 10u64) == Some(take over_quota)
+            && catalog_version(r) == unchanged,
+        "tenant byte refusal must preserve the cache and its charge",
+    )
     open_place_ask(mut r, hub, 7u64, open_on_request("first child", 81u8))
     open_place_ask(mut r, hub, 8u64, open_on_request("second child", 83u8))
-    expect(match (open_place_answer(r, hub, 7u64), open_place_answer(r, hub, 8u64)) {
-        (Some(a), Some(b)) => list.len(a) > 2u64 && list.len(b) > 2u64 && a[0u64] == 0u8 &&
-            a[1u64] == 1u8 && b[0u64] == 0u8 && b[1u64] == 1u8 && a != b,
-        _ => false,
-    }, "the children must register on both cached templates")
+    expect(
+        match (open_place_answer(r, hub, 7u64), open_place_answer(r, hub, 8u64)) {
+            (
+                Some(a),
+                Some(b),
+            ) => list.len(a) > 2u64
+                && list.len(b) > 2u64
+                && a[0u64] == 0u8
+                && a[1u64] == 1u8
+                && b[0u64] == 0u8
+                && b[1u64] == 1u8
+                && a != b,
+            _ => false,
+        },
+        "the children must register on both cached templates",
+    )
     let charged = catalog_version(r)
     open_place_ask(mut r, hub, 9u64, open_publish_request("four"))
     finish_open_publish(mut r, 84u8, 1u64)
@@ -1122,19 +1511,24 @@ fn open_publish_templates_full(c: Clock, rnd: Random) -> Result[(), ()] waits {
     list.push(mut occupied, 1u8)
     list.push(mut occupied, 4u8)
     list.put_word_le(mut occupied, 2u64)
-    expect(open_place_answer(r, hub, 9u64) == Some(take occupied) && catalog_version(r) == charged,
-        "a publish must preserve both children's templates when every slot is occupied")
+    expect(
+        open_place_answer(r, hub, 9u64) == Some(take occupied) && catalog_version(r) == charged,
+        "a publish must preserve both children's templates when every slot is occupied",
+    )
     Ok(())
 }
 
 // Whether connection `conn` was refused as Invalid with exactly `why`.
 fn invalid_with(r: Rig, conn: u64, why: String) -> bool {
-    list.any(got_on(r, conn), fn(x: operator.Answer) -> bool {
-        match x {
-            ErrorAnswer(c, text) => class_bytes(c) == class_bytes(InvalidClass) && text == why,
-            _ => false,
-        }
-    })
+    list.any(
+        got_on(r, conn),
+        fn(x: operator.Answer) -> bool {
+            match x {
+                ErrorAnswer(c, text) => class_bytes(c) == class_bytes(InvalidClass) && text == why,
+                _ => false,
+            }
+        },
+    )
 }
 
 // L2 `class_never_widens`, the open line arm (launch.md "Open classes", "The line"). The
@@ -1158,8 +1552,10 @@ fn open_class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     }
     let line =
         "Places `repos` (open): up to 50000 Places of up to 2000 templates the Hub publishes, charged to tenant `t`\n    each child holds at most: Clock, Random, Tasks, Dir(own store)        (packed)\n    each child holds no: Secret, Cred, Exec, Foreign, Net, Compiler, Loader, Places\n    templates link only: 0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\n    the Hub chooses each child's template and decides its migration and held runs\n    store: hub/<PlaceKey>/      memory: 67108864      retire: Keep"
-    expect(list.len(shown.grants.added) == 1u64 && shown.grants.added[0u64] == line,
-        "L2: the decision did not show the open class line in full")
+    expect(
+        list.len(shown.grants.added) == 1u64 && shown.grants.added[0u64] == line,
+        "L2: the decision did not show the open class line in full",
+    )
     // Approval records the open line and admits only the Hub's own release (red when approval
     // admits a template for an open class).
     let _ = decide_with(mut r, open_d, take shown, Approve(runner.fate.none()))
@@ -1169,8 +1565,13 @@ fn open_class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
         None => false,
     }
     let rows = class_rows(r, "hub")
-    expect(hub_admit && admits(r) == before + 1u64 && list.len(rows) == 1u64 && option.is_none(
-        rows[0u64].1.image), "L2: approving an open class admitted a template")
+    expect(
+        hub_admit
+            && admits(r) == before + 1u64
+            && list.len(rows) == 1u64
+            && option.is_none(rows[0u64].1.image),
+        "L2: approving an open class admitted a template",
+    )
     // A changed open line holds; an unchanged one proceeds (red when a changed fact is not
     // compared).
     live_open_hub(mut r, "open")
@@ -1178,8 +1579,10 @@ fn open_class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     list.push(mut same, open_class(2000u32))
     let unchanged = admits(r)
     let same_conn = redeploy(mut r, request_id(53u64), hub_with_class("open", take same))
-    expect(option.is_none(error_on(r, same_conn)) && admits(r) == unchanged + 1u64,
-        "L2: a redeploy with an unchanged open line did not proceed to admission")
+    expect(
+        option.is_none(error_on(r, same_conn)) && admits(r) == unchanged + 1u64,
+        "L2: a redeploy with an unchanged open line did not proceed to admission",
+    )
     let mut more: List[operator.ClassLine] = list.new()
     list.push(mut more, open_class(3000u32))
     let more_d = request_id(54u64)
@@ -1193,16 +1596,22 @@ fn open_class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
         },
         _ => false,
     }
-    expect(class_held && admits(r) == held_before,
-        "L2: a redeploy that changes an open line did not hold at a class decision")
+    expect(
+        class_held && admits(r) == held_before,
+        "L2: a redeploy that changes an open line did not hold at a class decision",
+    )
     let Some(AwaitDecision(open_update)) = status_of(mut r, more_d) else {
         fail("L2: no decision for the changed open class")
     }
     let _ = decide_with(mut r, more_d, take open_update, Approve(runner.fate.none()))
     let grown = class_rows(r, "grown")
-    expect(list.len(grown) == 1u64 && option.is_none(grown[0u64].1.pending) && plan_bytes(
-        grown[0u64].1.template) == plan_bytes(open_class(3000u32).template) && admits(r) ==
-        held_before + 1u64, "L2: the open class change waited for a fixed image")
+    expect(
+        list.len(grown) == 1u64
+            && option.is_none(grown[0u64].1.pending)
+            && plan_bytes(grown[0u64].1.template) == plan_bytes(open_class(3000u32).template)
+            && admits(r) == held_before + 1u64,
+        "L2: the open class change waited for a fixed image",
+    )
     // Recipe to Open and back (red when the reshape is shown as an ordinary change).
     live_hub(mut r, "fixed")
     live_open_hub(mut r, "unfixed")
@@ -1215,9 +1624,13 @@ fn open_class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let fixed = redeploy(mut r, request_id(56u64), hub_with_class("unfixed", take to_fixed))
     let why =
         "Place class `repos` changes between a recipe and Open: drop the class and declare it again"
-    expect(invalid_with(r, opened, why) && invalid_with(r, fixed, why) && admits(r) ==
-        reshape_before && option.is_none(status_of(mut r, request_id(55u64))),
-        "L2: a deploy that changes a line between a recipe and Open was not refused")
+    expect(
+        invalid_with(r, opened, why)
+            && invalid_with(r, fixed, why)
+            && admits(r) == reshape_before
+            && option.is_none(status_of(mut r, request_id(55u64))),
+        "L2: a deploy that changes a line between a recipe and Open was not refused",
+    )
     unplug(mut r)
     open_narrowing_law(c, rnd)
     Ok(())
@@ -1239,9 +1652,17 @@ fn open_upgrade_request(key: String, recipe: u8, all: u8) -> Bytes {
 }
 
 fn cold_law_opened(at: u64) -> runner.HostReply {
-    PlaceOpened(runner.PlaceReady(version: at, store_hi: 1u64, store_lo: 2u64,
-        release: release_at(at), ready_ns: 0u64, ingress_sockets: 0u64, read: cutover_read(at),
-        describe: describe_answer(), archive: None))
+    PlaceOpened(runner.PlaceReady(
+        version: at,
+        store_hi: 1u64,
+        store_lo: 2u64,
+        release: release_at(at),
+        ready_ns: 0u64,
+        ingress_sockets: 0u64,
+        read: cutover_read(at),
+        describe: describe_answer(),
+        archive: None,
+    ))
 }
 
 fn drain_open_child(mut r: Rig, name: String) waits {
@@ -1259,11 +1680,16 @@ fn cold_law_owner(r: Rig, name: String, witness: Option[u64]) -> launcher.Child 
             if l.group.name == name {
                 if let StoreControlMode(gen, selected) = l.mode {
                     if selected.witness == witness {
-                        expect(selected.store_id == (1u64, 2u64) && selected.activation == 1u64 &&
-                            selected.binding == result.unwrap(
-                            runner.identity_digest(describe_of(image()))) && selected.n_place ==
-                            1u64 && list.len(l.args) == 0u64 && option.is_none(l.recording),
-                            "control launch used the wrong Store, binding, or application rights")
+                        expect(
+                            selected.store_id == (1u64, 2u64)
+                                && selected.activation == 1u64
+                                && selected.binding
+                                    == result.unwrap(runner.identity_digest(describe_of(image())))
+                                && selected.n_place == 1u64
+                                && list.len(l.args) == 0u64
+                                && option.is_none(l.recording),
+                            "control launch used the wrong Store, binding, or application rights",
+                        )
                         found = Some(launcher.Child(group: clone(l.group), role: StoreControl(gen)))
                     }
                 }
@@ -1272,19 +1698,26 @@ fn cold_law_owner(r: Rig, name: String, witness: Option[u64]) -> launcher.Child 
     }
     let Some(take owner) = take found else {
         fail(
-            "cold upgrade did not start a Store-control owner at OLD's recorded StoreId and activation")
+            "cold upgrade did not start a Store-control owner at OLD's recorded StoreId and activation",
+        )
     }
     take owner
 }
 
 fn cold_law_export(mut r: Rig, owner: launcher.Child) -> launcher.Attempt waits {
     old_says(mut r, owner, cold_law_opened(1u64))
-    expect(list.any(r.asked, fn(q: launcher.Request) -> bool {
-        match q {
-            Command(c, HostSnapshot) => launcher.same_child(c, owner),
-            _ => false,
-        }
-    }), "catalog snapshot missed the control owner")
+    expect(
+        list.any(
+            r.asked,
+            fn(q: launcher.Request) -> bool {
+                match q {
+                    Command(c, HostSnapshot) => launcher.same_child(c, owner),
+                    _ => false,
+                }
+            },
+        ),
+        "catalog snapshot missed the control owner",
+    )
     old_says(mut r, owner, PlaceSnapshot(list.new()))
     let mut preview: Option[launcher.Attempt] = None
     for q in r.asked {
@@ -1301,23 +1734,38 @@ fn cold_law_export(mut r: Rig, owner: launcher.Child) -> launcher.Attempt waits 
         }
     }
     let a = option.unwrap(preview)
-    helper_answers(mut r, helper_child(owner, PreviewMode(a, list.new())),
-        preview_answer(image(), release_two()))
-    expect(list.any(r.asked, fn(q: launcher.Request) -> bool {
-        match q {
-            Command(c, HostExport(_, false)) => launcher.same_child(c, owner),
-            _ => false,
-        }
-    }), "export missed the control owner")
+    helper_answers(
+        mut r,
+        helper_child(owner, PreviewMode(a, list.new())),
+        preview_answer(image(), release_two()),
+    )
+    expect(
+        list.any(
+            r.asked,
+            fn(q: launcher.Request) -> bool {
+                match q {
+                    Command(c, HostExport(_, false)) => launcher.same_child(c, owner),
+                    _ => false,
+                }
+            },
+        ),
+        "export missed the control owner",
+    )
     old_says(mut r, owner, PlaceExported(1u64, "export-1"))
     a
 }
 
-fn cold_law_prepare(mut r: Rig, owner: launcher.Child, fate: Option[places.HeldFate]) ->
-    launcher.Attempt waits {
+fn cold_law_prepare(
+    mut r: Rig,
+    owner: launcher.Child,
+    fate: Option[places.HeldFate],
+) -> launcher.Attempt waits {
     let a = cold_law_export(mut r, owner)
-    helper_answers(mut r, helper_child(owner, PrepareMode(a, "export-1", list.new())),
-        trigger_report_of(fate))
+    helper_answers(
+        mut r,
+        helper_child(owner, PrepareMode(a, "export-1", list.new())),
+        trigger_report_of(fate),
+    )
     a
 }
 
@@ -1347,61 +1795,110 @@ fn cold_open_child_moves(c: Clock, rnd: Random) -> Result[(), ()] waits {
     open_place_ask(mut r, hub, 3u64, open_on_request("child", 81u8))
     let name = open_child_key(r, hub, 3u64)
     open_place_ask(mut r, hub, 6u64, open_upgrade_request("child", 82u8, 0u8))
-    expect(open_place_answer(r, hub, 6u64) == Some(bytes_of(1u64, 10u8)),
-        "pre-genesis upgrade did not refuse Busy")
+    expect(
+        open_place_answer(r, hub, 6u64) == Some(bytes_of(1u64, 10u8)),
+        "pre-genesis upgrade did not refuse Busy",
+    )
     drain_open_child(mut r, name)
     list.clear(mut r.asked)
     open_place_ask(mut r, hub, 4u64, open_upgrade_request("child", 82u8, 0u8))
     let first = cold_law_owner(r, name, None)
     let waiting = apply(mut r, Got(PlaceSought(string.from(name))))
-    expect(list.any(waiting, fn(q: launcher.Request) -> bool {
-        match q {
-            PlaceFound(_, Waking) => true,
-            _ => false,
-        }
-    }) && list.len(gens(r, name)) == 1u64 && option.is_none(open_place_answer(r, hub, 4u64)),
-        "arrival started OLD or lost the waiting Place route")
+    expect(
+        list.any(
+            waiting,
+            fn(q: launcher.Request) -> bool {
+                match q {
+                    PlaceFound(_, Waking) => true,
+                    _ => false,
+                }
+            },
+        )
+            && list.len(gens(r, name)) == 1u64
+            && option.is_none(open_place_answer(r, hub, 4u64)),
+        "arrival started OLD or lost the waiting Place route",
+    )
     let _ = cold_law_prepare(mut r, first, None)
     old_says(mut r, first, PlaceAborted)
     finish(mut r, first, Code(0i32), None)
-    expect(matches_cold_refusal(r, hub, 4u64) && matches_cold_due(r, name),
-        "unsettled upgrade lost the report or failed to restore OLD's due wake")
+    expect(
+        matches_cold_refusal(r, hub, 4u64) && matches_cold_due(r, name),
+        "unsettled upgrade lost the report or failed to restore OLD's due wake",
+    )
     drain_open_child(mut r, name)
     list.clear(mut r.asked)
     open_place_ask(mut r, hub, 5u64, open_upgrade_request("child", 82u8, 1u8))
     let owner = cold_law_owner(r, name, None)
     let a = cold_law_prepare(mut r, owner, Some(Release))
-    old_says(mut r, owner, PlaceImported(image_two(), runner.ImportedMigration(digest: image_two(),
-        changes: list.new(), plan_digest: image_two())))
-    expect(list.any(r.asked, fn(q: launcher.Request) -> bool {
-        match q {
-            Command(child, HostCutover(id, digest, _, _)) => launcher.same_child(child, owner) &&
-                id == attempt_bytes(a) && digest == image_two(),
-            _ => false,
-        }
-    }), "cutover did not name the control owner's PREPARED digest")
+    old_says(
+        mut r,
+        owner,
+        PlaceImported(
+            image_two(),
+            runner.ImportedMigration(
+                digest: image_two(),
+                changes: list.new(),
+                plan_digest: image_two(),
+            ),
+        ),
+    )
+    expect(
+        list.any(
+            r.asked,
+            fn(q: launcher.Request) -> bool {
+                match q {
+                    Command(
+                        child,
+                        HostCutover(id, digest, _, _),
+                    ) => launcher.same_child(child, owner)
+                        && id == attempt_bytes(a)
+                        && digest == image_two(),
+                    _ => false,
+                }
+            },
+        ),
+        "cutover did not name the control owner's PREPARED digest",
+    )
     let mut recovered = restart_bare(take r, 4u64)
     let probe = cold_law_owner(recovered, name, Some(2u64))
-    expect(list.len(gens(recovered, name)) == 0u64,
-        "an application ran to resolve the uncertain install")
+    expect(
+        list.len(gens(recovered, name)) == 0u64,
+        "an application ran to resolve the uncertain install",
+    )
     // Both releases use the same test Describe. Only this cut's prepared digest proves install.
     let mut read = option.unwrap(read_place(cutover_read(2u64)))
     read.binding = result.unwrap(runner.identity_digest(describe_of(image())))
     let mut wrong: runner.PlaceRead = clone(read)
     wrong.prepared = image()
     old_says(mut recovered, probe, PlaceCurrent(2u64, plan_bytes(wrong)))
-    expect(list.len(gens(recovered, name)) == 0u64 && option.unwrap(
-        must(group_row(recovered.h, name), "child survives mismatched witness")).activation == 1u64,
-        "an unrelated digest selected NEW")
+    expect(
+        list.len(gens(recovered, name)) == 0u64
+            && option
+                .unwrap(must(group_row(recovered.h, name), "child survives mismatched witness"))
+                .activation
+                == 1u64,
+        "an unrelated digest selected NEW",
+    )
     old_says(mut recovered, probe, PlaceCurrent(2u64, plan_bytes(read)))
     finish(mut recovered, probe, Code(0i32), None)
     let installed = option.unwrap(must(group_row(recovered.h, name), "child survives recovery"))
-    expect(installed.activation == 2u64 && installed.class_template == Some(bytes_of(32u64,
-        82u8)) && installed.assembly == bytes_of(32u64, 82u8), "the witness did not select NEW")
-    let indexed = result.unwrap(store.get(result.unwrap(store.reader(recovered.h.db, 0u64)),
-        store.snapshot(recovered.h.db), recovered.h.t.class_children, child_at(repos(), name)))
-    expect(option.unwrap(take indexed).template == installed.class_template,
-        "recovery left the child index on OLD")
+    expect(
+        installed.activation == 2u64
+            && installed.class_template == Some(bytes_of(32u64, 82u8))
+            && installed.assembly == bytes_of(32u64, 82u8),
+        "the witness did not select NEW",
+    )
+    let indexed = result
+        .unwrap(store.get(
+        result.unwrap(store.reader(recovered.h.db, 0u64)),
+        store.snapshot(recovered.h.db),
+        recovered.h.t.class_children,
+        child_at(repos(), name),
+    ))
+    expect(
+        option.unwrap(take indexed).template == installed.class_template,
+        "recovery left the child index on OLD",
+    )
     let new = last(recovered, name)
     old_says(mut recovered, new, cold_law_opened(2u64))
     expect(launcher.routes_to(recovered.f, new), "NEW did not get its serving route")
@@ -1414,20 +1911,26 @@ fn open_upgrade_settles_or_refuses(c: Clock, rnd: Random) -> Result[(), ()] wait
     let mut r = rig(c, rnd, 4u64)
     let hub = open_publish_hub(mut r, 3u32)
     open_place_ask(mut r, hub, 1u64, open_upgrade_request("missing", 81u8, 0u8))
-    expect(open_place_answer(r, hub, 1u64) == Some(bytes_of(1u64, 3u8)),
-        "upgrading an unregistered key must answer Gone before checking the template")
+    expect(
+        open_place_answer(r, hub, 1u64) == Some(bytes_of(1u64, 3u8)),
+        "upgrading an unregistered key must answer Gone before checking the template",
+    )
     open_place_ask(mut r, hub, 2u64, open_publish_request("old"))
     finish_open_publish(mut r, 81u8, 20u64)
     open_place_ask(mut r, hub, 3u64, open_on_request("child", 81u8))
     open_place_ask(mut r, hub, 4u64, open_upgrade_request("child", 82u8, 0u8))
-    expect(open_place_answer(r, hub, 4u64) == Some(bytes_of(1u64, 6u8)),
-        "an unheld target must answer Unpublished")
+    expect(
+        open_place_answer(r, hub, 4u64) == Some(bytes_of(1u64, 6u8)),
+        "an unheld target must answer Unpublished",
+    )
     open_place_ask(mut r, hub, 5u64, open_upgrade_request("child", 81u8, 0u8))
     let mut current_reply: Bytes = list.new()
     list.push(mut current_reply, 0u8)
     list.push(mut current_reply, 1u8)
-    expect(open_place_answer(r, hub, 5u64) == Some(take current_reply),
-        "the child's own held template must answer Current")
+    expect(
+        open_place_answer(r, hub, 5u64) == Some(take current_reply),
+        "the child's own held template must answer Current",
+    )
     let child = open_child_key(r, hub, 3u64)
     open_upgrade_move_law(mut r, hub, child)
     unplug(mut r)
@@ -1438,8 +1941,10 @@ fn open_child_key(r: Rig, hub: launcher.Child, reply: u64) -> String {
     let Some(body) = open_place_answer(r, hub, reply) else {
         fail("missing ensure reply")
     }
-    expect(list.len(body) >= 2u64 && body[0u64] == 0u8 && body[1u64] == 1u8,
-        "ensure must create the child")
+    expect(
+        list.len(body) >= 2u64 && body[0u64] == 0u8 && body[1u64] == 1u8,
+        "ensure must create the child",
+    )
     let mut at = 2u64
     let Some(field) = place_field(body, mut at) else {
         fail("ensure reply is missing its child key")
@@ -1468,8 +1973,11 @@ fn open_to_import(mut r: Rig, old: launcher.Child, take report: Bytes) -> launch
     let a = open_prep_attempt(r, old)
     helper_answers(mut r, helper_child(old, DescribeMode(a)), describe_answer())
     old_says(mut r, old, PlaceSnapshot(list.new()))
-    helper_answers(mut r, helper_child(old, PreviewMode(a, list.new())),
-        preview_answer(image(), release_two()))
+    helper_answers(
+        mut r,
+        helper_child(old, PreviewMode(a, list.new())),
+        preview_answer(image(), release_two()),
+    )
     old_says(mut r, old, PlaceExported(1u64, "export-1"))
     helper_answers(mut r, helper_child(old, PrepareMode(a, "export-1", list.new())), take report)
     a
@@ -1478,8 +1986,18 @@ fn open_to_import(mut r: Rig, old: launcher.Child, take report: Bytes) -> launch
 fn open_install(mut r: Rig, old: launcher.Child, a: launcher.Attempt) waits {
     let mut changes: List[Bytes] = list.new()
     list.push(mut changes, clone(string.as_bytes("a new table")))
-    old_says(mut r, old, PlaceImported(image_two(), runner.ImportedMigration(digest: image_two(),
-        changes: take changes, plan_digest: image_two())))
+    old_says(
+        mut r,
+        old,
+        PlaceImported(
+            image_two(),
+            runner.ImportedMigration(
+                digest: image_two(),
+                changes: take changes,
+                plan_digest: image_two(),
+            ),
+        ),
+    )
     let mut events: List[launcher.Event] = list.new()
     list.push(mut events, CutoverResult(clone(old), a, PlaceInstalled(2u64, false)))
     feed(mut r, take events)
@@ -1490,8 +2008,9 @@ fn open_trigger_choice(r: Rig) -> bool {
         if let Command(_, HostImport(_, _, _, raw)) = q {
             let codec: std.codec.Codec[runner.Settlement] = std.codec.of()
             if let Ok(chosen) = std.codec.decode(codec, raw) {
-                if chosen.choices.all == Some(Release) && list.len(chosen.rows) == 1u64 &&
-                    chosen.rows[0u64].fate == Some(Release) {
+                if chosen.choices.all == Some(Release)
+                    && list.len(chosen.rows) == 1u64
+                    && chosen.rows[0u64].fate == Some(Release) {
                     return true
                 }
             }
@@ -1511,67 +2030,113 @@ fn open_upgrade_move_law(mut r: Rig, hub: launcher.Child, child: String) waits {
     let admits_before = admits(r)
     open_place_ask(mut r, hub, 8u64, open_upgrade_request("child", 82u8, 0u8))
     open_place_ask(mut r, hub, 9u64, open_upgrade_request("child", 83u8, 0u8))
-    expect(open_place_answer(r, hub, 9u64) == Some(bytes_of(1u64, 10u8)),
-        "a different target must answer Busy while a move is preparing")
+    expect(
+        open_place_answer(r, hub, 9u64) == Some(bytes_of(1u64, 10u8)),
+        "a different target must answer Busy while a move is preparing",
+    )
     let report = trigger_report_of(None)
     let _ = open_to_import(mut r, old, clone(report))
-    expect(imports_of(r) == 0u64 && asked_of(r, 2u64) == 0u64 && option.is_none(
-        open_place_answer(r, hub, 8u64)), "a held run reached import without a fate")
+    expect(
+        imports_of(r) == 0u64
+            && asked_of(r, 2u64) == 0u64
+            && option.is_none(open_place_answer(r, hub, 8u64)),
+        "a held run reached import without a fate",
+    )
     old_says(mut r, old, PlaceAborted)
     let mut unsettled = bytes_of(1u64, 11u8)
     list.put_word_le(mut unsettled, list.len(report))
     list.append(mut unsettled, report)
     let old_row = option.unwrap(must(group_row(r.h, child), "OLD remains registered"))
-    expect(open_place_answer(r, hub, 8u64) == Some(take unsettled) && old_row.activation == 1u64 &&
-        old_row.class_template == Some(bytes_of(32u64, 81u8)),
-        "an unclear fate held, changed activation, or lost its trigger report")
+    expect(
+        open_place_answer(r, hub, 8u64) == Some(take unsettled)
+            && old_row.activation == 1u64
+            && old_row.class_template == Some(bytes_of(32u64, 81u8)),
+        "an unclear fate held, changed activation, or lost its trigger report",
+    )
     open_place_ask(mut r, hub, 10u64, open_upgrade_request("child", 82u8, 1u8))
     let preparing = open_prep_attempt(r, old)
     open_place_ask(mut r, hub, 11u64, open_upgrade_request("child", 82u8, 1u8))
-    expect(same_attempt(preparing, open_prep_attempt(r, old)) && option.is_none(
-        open_place_answer(r, hub, 11u64)), "a retry started a second attempt")
+    expect(
+        same_attempt(preparing, open_prep_attempt(r, old))
+            && option.is_none(open_place_answer(r, hub, 11u64)),
+        "a retry started a second attempt",
+    )
     let release = open_to_import(mut r, old, trigger_report_of(Some(Release)))
-    expect(imports_of(r) == 1u64 && open_trigger_choice(r),
-        "the Hub's fate did not reach OLD's exact settlement check")
+    expect(
+        imports_of(r) == 1u64 && open_trigger_choice(r),
+        "the Hub's fate did not reach OLD's exact settlement check",
+    )
     open_install(mut r, old, release)
-    expect(open_place_answer(r, hub, 10u64) == Some(bytes_of(2u64, 0u8)) && open_place_answer(r,
-        hub, 11u64) == Some(bytes_of(2u64, 0u8)) && asked_of(r, 2u64) == 1u64 && admits(r) ==
-        admits_before,
-        "migration must install once without an operator decision or a new admission")
+    expect(
+        open_place_answer(r, hub, 10u64) == Some(bytes_of(2u64, 0u8))
+            && open_place_answer(r, hub, 11u64) == Some(bytes_of(2u64, 0u8))
+            && asked_of(r, 2u64) == 1u64
+            && admits(r) == admits_before,
+        "migration must install once without an operator decision or a new admission",
+    )
     open_place_ask(mut r, hub, 12u64, open_upgrade_request("child", 82u8, 1u8))
     let mut current_reply = bytes_of(2u64, 0u8)
     current_reply[1u64] = 1u8
-    expect(open_place_answer(r, hub, 12u64) == Some(take current_reply),
-        "a lost installed answer must become Current")
+    expect(
+        open_place_answer(r, hub, 12u64) == Some(take current_reply),
+        "a lost installed answer must become Current",
+    )
     open_place_ask(mut r, hub, 13u64, open_on_request("cold", 81u8))
     let cold = open_child_key(r, hub, 13u64)
     open_place_ask(mut r, hub, 14u64, open_upgrade_request("cold", 82u8, 0u8))
-    expect(open_place_answer(r, hub, 14u64) == Some(bytes_of(1u64, 10u8)) && list.len(gens(r,
-        cold)) == 0u64, "an upgrade without an OLD control head must refuse before booting OLD")
-    let _ = must(set_quota(mut r.h, "t", Quota(groups: 10u64, live: 4u64, template_bytes: None,
-        deploy_rate: Some(DeployRate(calls: 1u64, window_ms: 1000u64))), r.now), "rate quota")
+    expect(
+        open_place_answer(r, hub, 14u64) == Some(bytes_of(1u64, 10u8))
+            && list.len(gens(r, cold)) == 0u64,
+        "an upgrade without an OLD control head must refuse before booting OLD",
+    )
+    let _ = must(
+        set_quota(
+            mut r.h,
+            "t",
+            Quota(
+                groups: 10u64,
+                live: 4u64,
+                template_bytes: None,
+                deploy_rate: Some(DeployRate(calls: 1u64, window_ms: 1000u64)),
+            ),
+            r.now,
+        ),
+        "rate quota",
+    )
     open_place_ask(mut r, hub, 15u64, open_upgrade_request("child", 82u8, 1u8))
     open_place_ask(mut r, hub, 16u64, open_upgrade_request("child", 82u8, 1u8))
     let mut full = bytes_of(1u64, 1u8)
     list.push(mut full, 12u8)
     list.put_word_le(mut full, 0u64)
-    expect(open_place_answer(r, hub, 16u64) == Some(take full),
-        "every upgrade, including Current, must count toward Full(Rate)")
+    expect(
+        open_place_answer(r, hub, 16u64) == Some(take full),
+        "every upgrade, including Current, must count toward Full(Rate)",
+    )
 }
 
 fn open_narrowed_route(mut r: Rig, name: String) waits {
     let n = list.len(gens(r, name))
     let asks = apply(mut r, Got(PlaceSought(string.from(name))))
-    expect(list.any(asks, fn(q: launcher.Request) -> bool {
-        match q {
-            PlaceFound(place, Unwakeable) => place == name,
+    expect(
+        list.any(
+            asks,
+            fn(q: launcher.Request) -> bool {
+                match q {
+                    PlaceFound(place, Unwakeable) => place == name,
+                    _ => false,
+                }
+            },
+        )
+            && list.len(gens(r, name)) == n,
+        "a revoked template started on a Place route",
+    )
+    expect(
+        match wake(mut r.h, name, r.now) {
+            Error(Denied(_)) => true,
             _ => false,
-        }
-    }) && list.len(gens(r, name)) == n, "a revoked template started on a Place route")
-    expect(match wake(mut r.h, name, r.now) {
-        Error(Denied(_)) => true,
-        _ => false,
-    }, "a revoked template started on an operator wake")
+        },
+        "a revoked template started on an operator wake",
+    )
 }
 
 fn open_narrowing_law(c: Clock, rnd: Random) waits {
@@ -1604,18 +2169,34 @@ fn open_narrowing_law(c: Clock, rnd: Random) waits {
     let cleared = last(r, cleared_name)
     open_place_ask(mut r, hub, 11u64, open_upgrade_request("cleared", 83u8, 0u8))
     let cut = open_to_import(mut r, cleared, plan_bytes(operator.no_triggers()))
-    old_says(mut r, cleared, PlaceImported(image_two(), runner.ImportedMigration(
-        digest: image_two(), changes: list.new(), plan_digest: image_two())))
+    old_says(
+        mut r,
+        cleared,
+        PlaceImported(
+            image_two(),
+            runner.ImportedMigration(
+                digest: image_two(),
+                changes: list.new(),
+                plan_digest: image_two(),
+            ),
+        ),
+    )
     op_wake(mut r, old_name)
     answer_opened(mut r, old_name, 1u64)
     let old = last(r, old_name)
     open_place_ask(mut r, hub, 7u64, open_upgrade_request("kept", 82u8, 0u8))
-    expect(option.is_none(open_place_answer(r, hub, 7u64)),
-        "the held destination must start Preparing before narrowing")
+    expect(
+        option.is_none(open_place_answer(r, hub, 7u64)),
+        "the held destination must start Preparing before narrowing",
+    )
     let _ = open_to_import(mut r, old, plan_bytes(operator.no_triggers()))
     let mut narrow = open_class(2000u32)
-    narrow.template = OpenTemplate(
-        operator.OpenLine(package_roots: list.new(), templates: 2000u32, kinds: [Clock]))
+    narrow
+        .template = OpenTemplate(operator.OpenLine(
+        package_roots: list.new(),
+        templates: 2000u32,
+        kinds: [Clock],
+    ))
     let mut lines: List[operator.ClassLine] = list.new()
     list.push(mut lines, take narrow)
     let d = request_id(57u64)
@@ -1623,9 +2204,15 @@ fn open_narrowing_law(c: Clock, rnd: Random) waits {
     let Some(AwaitDecision(shown)) = status_of(mut r, d) else {
         fail("the narrowed line must require approval")
     }
-    expect(list.any(shown.grants.added, fn(line: String) -> bool {
-        string.contains(line, "narrowing refuses 2 templates and 2 children")
-    }), "the decision omitted the exact number of revoked templates or children")
+    expect(
+        list.any(
+            shown.grants.added,
+            fn(line: String) -> bool {
+                string.contains(line, "narrowing refuses 2 templates and 2 children")
+            },
+        ),
+        "the decision omitted the exact number of revoked templates or children",
+    )
     let early = decide_with(mut r, d, clone(shown), Approve(runner.fate.none()))
     expect(errored(r, early, BusyClass), "narrowing revoked a candidate after its cutover cleared")
     let mut replies: List[launcher.Event] = list.new()
@@ -1633,67 +2220,108 @@ fn open_narrowing_law(c: Clock, rnd: Random) waits {
     feed(mut r, take replies)
     let failed = open_place_answer(r, hub, 11u64)
     let stored = option.unwrap(must(group_row(r.h, cleared_name), "refused child is registered"))
-    expect(failed == Some(publish_text(12u8, "install refused")) && stored.class_template == Some(
-        bytes_of(32u64, 81u8)) && stored.activation == 1u64,
-        "an install refusal changed OLD or lost the failure detail")
+    expect(
+        failed == Some(publish_text(12u8, "install refused"))
+            && stored.class_template == Some(bytes_of(32u64, 81u8))
+            && stored.activation == 1u64,
+        "an install refusal changed OLD or lost the failure detail",
+    )
     open_place_ask(mut r, hub, 12u64, open_on_request("late child", 83u8))
     let late = open_child_key(r, hub, 12u64)
     let stale = decide_with(mut r, d, take shown, Approve(runner.fate.none()))
-    expect(list.any(got_on(r, stale), fn(reply: operator.Answer) -> bool {
-        if let PlanAnswer(_, _) = reply {
-            return true
-        }
-        false
-    }), "approval used refusal counts from before another child registered")
+    expect(
+        list.any(
+            got_on(r, stale),
+            fn(reply: operator.Answer) -> bool {
+                if let PlanAnswer(_, _) = reply {
+                    return true
+                }
+                false
+            },
+        ),
+        "approval used refusal counts from before another child registered",
+    )
     let Some(AwaitDecision(updated)) = status_of(mut r, d) else {
         fail("changed refusal counts must ask for the new plan's approval")
     }
-    expect(list.any(updated.grants.added, fn(line: String) -> bool {
-        string.contains(line, "narrowing refuses 2 templates and 3 children")
-    }), "the refreshed plan omitted the child registered after the first plan")
+    expect(
+        list.any(
+            updated.grants.added,
+            fn(line: String) -> bool {
+                string.contains(line, "narrowing refuses 2 templates and 3 children")
+            },
+        ),
+        "the refreshed plan omitted the child registered after the first plan",
+    )
     let _ = decide_with(mut r, d, take updated, Approve(runner.fate.none()))
     open_narrowed_route(mut r, late)
     open_narrowed_route(mut r, grant_name)
     open_narrowed_route(mut r, root_name)
     open_place_ask(mut r, hub, 20u64, open_upgrade_request("root", 81u8, 0u8))
-    expect(open_place_answer(r, hub, 20u64) == Some(bytes_of(1u64, 4u8)),
-        "a revoked pre-genesis child has no Store to open")
+    expect(
+        open_place_answer(r, hub, 20u64) == Some(bytes_of(1u64, 4u8)),
+        "a revoked pre-genesis child has no Store to open",
+    )
     open_place_ask(mut r, hub, 9u64, open_upgrade_request("grant", 81u8, 0u8))
     let owner = cold_law_owner(r, grant_name, None)
     let _ = cold_law_prepare(mut r, owner, None)
     old_says(mut r, owner, PlaceAborted)
     finish(mut r, owner, Code(0i32), None)
     open_narrowed_route(mut r, grant_name)
-    expect(matches_cold_refusal(r, hub, 9u64) && matches_cold_due(r, grant_name),
-        "revoked refusal lost its trigger report or due wake")
+    expect(
+        matches_cold_refusal(r, hub, 9u64) && matches_cold_due(r, grant_name),
+        "revoked refusal lost its trigger report or due wake",
+    )
     open_place_ask(mut r, hub, 19u64, open_upgrade_request("grant", 81u8, 2u8))
     let again = cold_law_owner(r, grant_name, None)
     let cold_cut = cold_law_prepare(mut r, again, Some(Cancel))
     open_install(mut r, again, cold_cut)
-    expect(open_place_answer(r, hub, 19u64) == Some(bytes_of(2u64, 0u8)),
-        "a revoked cold OLD could not move onto a held target")
+    expect(
+        open_place_answer(r, hub, 19u64) == Some(bytes_of(2u64, 0u8)),
+        "a revoked cold OLD could not move onto a held target",
+    )
     open_place_ask(mut r, hub, 8u64, open_upgrade_request("kept", 82u8, 0u8))
-    expect(open_place_answer(r, hub, 8u64) == Some(bytes_of(1u64, 6u8)),
-        "new moves must refuse an unpublished target after approval")
-    old_says(mut r, old, PlaceImported(image_two(), runner.ImportedMigration(digest: image_two(),
-        changes: list.new(), plan_digest: image_two())))
+    expect(
+        open_place_answer(r, hub, 8u64) == Some(bytes_of(1u64, 6u8)),
+        "new moves must refuse an unpublished target after approval",
+    )
+    old_says(
+        mut r,
+        old,
+        PlaceImported(
+            image_two(),
+            runner.ImportedMigration(
+                digest: image_two(),
+                changes: list.new(),
+                plan_digest: image_two(),
+            ),
+        ),
+    )
     old_says(mut r, old, PlaceAborted)
     let old_row = option.unwrap(must(group_row(r.h, old_name), "OLD remains registered"))
-    expect(open_place_answer(r, hub, 7u64) == Some(bytes_of(1u64, 4u8)) && asked_of(r, 2u64) ==
-        2u64 && old_row.activation == 1u64 && old_row.class_template == Some(bytes_of(32u64, 81u8)),
-        "a formerly allowed target cleared after its template and grant were revoked")
+    expect(
+        open_place_answer(r, hub, 7u64) == Some(bytes_of(1u64, 4u8))
+            && asked_of(r, 2u64) == 2u64
+            && old_row.activation == 1u64
+            && old_row.class_template == Some(bytes_of(32u64, 81u8)),
+        "a formerly allowed target cleared after its template and grant were revoked",
+    )
 }
 
 fn rollout_child(mut r: Rig, hub: launcher.Child, n: u64, key: String) -> String waits {
     let mut events: List[launcher.Event] = list.new()
-    list.push(mut events,
-        PlacesAsked(clone(hub), n, "repos", ensure_request(key, "seed", list.new())))
+    list.push(
+        mut events,
+        PlacesAsked(clone(hub), n, "repos", ensure_request(key, "seed", list.new())),
+    )
     feed(mut r, take events)
     for q in r.asked {
         if let PlacesAnswered(c, id, reply) = q {
             if id == n && launcher.same_child(c, hub) {
-                expect(list.len(reply) > 43u64 && reply[0u64] == 0u8 && reply[1u64] == 1u8,
-                    "R4: the Hub's ensure did not create its child")
+                expect(
+                    list.len(reply) > 43u64 && reply[0u64] == 0u8 && reply[1u64] == 1u8,
+                    "R4: the Hub's ensure did not create its child",
+                )
                 return result.unwrap(string.from_utf8(clone(list.slice(reply, 10u64, 43u64))))
             }
         }
@@ -1717,9 +2345,14 @@ fn expect_progress(mut r: Rig, assembly: Bytes, moved: u32, pending: u32, failed
     let hub = observe_workload(mut r, "hub")
     expect(list.len(hub.class_rollouts) == 1u64, "R4: no fixed class rollout status")
     let rollout = view hub.class_rollouts[0u64]
-    expect(rollout.param == "repos" && rollout.assembly == Some(clone(assembly)) && rollout.moved ==
-        moved && rollout.pending == pending && rollout.failed == failed,
-        "R4: incorrect class progress")
+    expect(
+        rollout.param == "repos"
+            && rollout.assembly == Some(clone(assembly))
+            && rollout.moved == moved
+            && rollout.pending == pending
+            && rollout.failed == failed,
+        "R4: incorrect class progress",
+    )
 }
 
 fn child_prepare(mut r: Rig, old: launcher.Child, assembly: Bytes) waits {
@@ -1736,13 +2369,29 @@ fn child_prepare(mut r: Rig, old: launcher.Child, assembly: Bytes) waits {
     }
     helper_answers(mut r, helper_child(old, DescribeMode(a)), describe_answer())
     old_says(mut r, old, PlaceSnapshot(list.new()))
-    helper_answers(mut r, helper_child(old, PreviewMode(a, list.new())),
-        preview_answer(assembly, release_two()))
+    helper_answers(
+        mut r,
+        helper_child(old, PreviewMode(a, list.new())),
+        preview_answer(assembly, release_two()),
+    )
     old_says(mut r, old, PlaceExported(1u64, "export-1"))
-    helper_answers(mut r, helper_child(old, PrepareMode(a, "export-1", list.new())),
-        plan_bytes(operator.no_triggers()))
-    old_says(mut r, old, PlaceImported(clone(assembly), runner.ImportedMigration(
-        digest: digest_of(list.new()), changes: list.new(), plan_digest: image_two())))
+    helper_answers(
+        mut r,
+        helper_child(old, PrepareMode(a, "export-1", list.new())),
+        plan_bytes(operator.no_triggers()),
+    )
+    old_says(
+        mut r,
+        old,
+        PlaceImported(
+            clone(assembly),
+            runner.ImportedMigration(
+                digest: digest_of(list.new()),
+                changes: list.new(),
+                plan_digest: image_two(),
+            ),
+        ),
+    )
 }
 
 fn selected_for_serving(r: Rig, c: launcher.Child) -> bool {
@@ -1776,8 +2425,12 @@ fn started_under(r: Rig, group: String, assembly: Bytes) -> bool {
 
 // L2's rollout arm observes the operator decision, launcher Starts and Front wake.
 @test
-fn class_rollout_approved_template(d: Dir, c: Clock, rnd: Random, tasks: Tasks) -> Result[(),
-    ()] waits {
+fn class_rollout_approved_template(
+    d: Dir,
+    c: Clock,
+    rnd: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
     let mut prefix = string.with_capacity(64u64)
     string.push(mut prefix, "platform-class-rollout-")
     let directory = result.unwrap(host.mkdtemp(d, mut prefix))
@@ -1818,8 +2471,12 @@ fn class_rollout_approved_template(d: Dir, c: Clock, rnd: Random, tasks: Tasks) 
         fail("L2: a changed template did not hold")
     }
     let _ = decide_with(mut r, rejected_d, take rejected_show, Refuse)
-    expect(is_failed(status_of(mut r, rejected_d), DeniedClass) && class_image_is(r, "hub",
-        old_image, "") && is_clean(r, cold), "L2: a refused template changed a child or the class")
+    expect(
+        is_failed(status_of(mut r, rejected_d), DeniedClass)
+            && class_image_is(r, "hub", old_image, "")
+            && is_clean(r, cold),
+        "L2: a refused template changed a child or the class",
+    )
     let wrong_grants = request_id(82u64)
     let _ = redeploy(mut r, wrong_grants, clone(changed))
     let Some(AwaitDecision(grants_show)) = status_of(mut r, wrong_grants) else {
@@ -1832,9 +2489,12 @@ fn class_rollout_approved_template(d: Dir, c: Clock, rnd: Random, tasks: Tasks) 
     let mut unapproved: List[launcher.Binding] = clone(bindings)
     list.push(mut unapproved, bound(Env, 3u32, "token", ["TOKEN"], None))
     template_grants(mut r, rejected_attempt, recipe, take unapproved)
-    expect(is_failed(status_of(mut r, wrong_grants), InvalidClass) && !asked_assemble(r,
-        rejected_attempt) && class_image_is(r, "hub", old_image, ""),
-        "L2: an unapproved grant reached assembly or replaced the class")
+    expect(
+        is_failed(status_of(mut r, wrong_grants), InvalidClass)
+            && !asked_assemble(r, rejected_attempt)
+            && class_image_is(r, "hub", old_image, ""),
+        "L2: an unapproved grant reached assembly or replaced the class",
+    )
     let approved = request_id(81u64)
     let _ = redeploy(mut r, approved, take changed)
     let Some(AwaitDecision(shown)) = status_of(mut r, approved) else {
@@ -1846,15 +2506,23 @@ fn class_rollout_approved_template(d: Dir, c: Clock, rnd: Random, tasks: Tasks) 
     }
     expect(wanted == recipe, "L2: approval admitted another recipe")
     let building = observe_workload(mut r, "hub")
-    expect(list.len(building.class_rollouts) == 1u64 && building.class_rollouts[0u64].recipe ==
-        recipe && option.is_none(building.class_rollouts[0u64].assembly) &&
-        building.class_rollouts[0u64].pending == 4u32,
-        "R4: assembly status reported the old target")
+    expect(
+        list.len(building.class_rollouts) == 1u64
+            && building.class_rollouts[0u64].recipe == recipe
+            && option.is_none(building.class_rollouts[0u64].assembly)
+            && building.class_rollouts[0u64].pending == 4u32,
+        "R4: assembly status reported the old target",
+    )
     template_grants(mut r, a, recipe, take bindings)
     let new_image = bytes_of(32u64, 22u8)
     template_built(mut r, a, new_image)
-    expect(is_clean(r, cold) && list.len(gens(r, cold)) == 0u64 && is_clean(r, sleeping) &&
-        list.len(gens(r, sleeping)) == 1u64, "R4: rollout woke a cold child")
+    expect(
+        is_clean(r, cold)
+            && list.len(gens(r, cold)) == 0u64
+            && is_clean(r, sleeping)
+            && list.len(gens(r, sleeping)) == 1u64,
+        "R4: rollout woke a cold child",
+    )
     expect_progress(mut r, new_image, 0u32, 4u32, 0u32)
     let old_live = last(r, live)
     let old_sibling = last(r, sibling)
@@ -1863,19 +2531,28 @@ fn class_rollout_approved_template(d: Dir, c: Clock, rnd: Random, tasks: Tasks) 
     let failed = observe_workload(mut r, sibling)
     expect(failed.assembly == old_image, "R4: failed child left its old assembly")
     expect(failed.template_failure == Some("ExportMismatch"), "R4: the refusal was not recorded")
-    expect(match failed.health {
-        ServingHealth => true,
-        _ => false
-    }, "R4: failed child did not keep serving its old assembly")
+    expect(
+        match failed.health {
+            ServingHealth => true,
+            _ => false
+        },
+        "R4: failed child did not keep serving its old assembly",
+    )
     child_prepare(mut r, old_live, new_image)
     answer(mut r, old_live, CutInstalled(2u64, true))
     answer_opened(mut r, live, 2u64)
     let now_live = observe_workload(mut r, live)
-    expect(now_live.assembly == new_image && selected_for_serving(r, last(r, live)),
-        "R4: the other live child did not finish its deploy")
+    expect(
+        now_live.assembly == new_image && selected_for_serving(r, last(r, live)),
+        "R4: the other live child did not finish its deploy",
+    )
     expect_progress(mut r, new_image, 1u32, 2u32, 1u32)
-    expect(found_waking(sought_as(mut r, cold)) && started_under(r, cold, new_image) &&
-        !started_under(r, cold, old_image), "L2: a cold wake started the superseded template")
+    expect(
+        found_waking(sought_as(mut r, cold))
+            && started_under(r, cold, new_image)
+            && !started_under(r, cold, old_image),
+        "L2: a cold wake started the superseded template",
+    )
     expect_progress(mut r, new_image, 2u32, 1u32, 1u32)
     let mut again = reopen_rollout_catalog(take r, directory, c, tasks)
     expect_progress(mut again, new_image, 2u32, 1u32, 1u32)
@@ -1885,9 +2562,13 @@ fn class_rollout_approved_template(d: Dir, c: Clock, rnd: Random, tasks: Tasks) 
         if l.group.name == sleeping {
             match l.mode {
                 InstallMode(gen, ClassInstall(1u64, 1u64, 2u64, binding, candidate), _) => {
-                    expect(l.assembly == new_image && binding == old_image && candidate ==
-                        result.unwrap(runner.identity_digest(describe_of(new_image))),
-                        "L2: the cold install did not bind the approved assembly and predecessor")
+                    expect(
+                        l.assembly == new_image
+                            && binding == old_image
+                            && candidate
+                                == result.unwrap(runner.identity_digest(describe_of(new_image))),
+                        "L2: the cold install did not bind the approved assembly and predecessor",
+                    )
                     installed = Some(launcher.Child(group: clone(l.group), role: Install(gen)))
                 },
                 ServingMode(_, _) => fail("L2: a cold child served before the approved install"),
@@ -1900,13 +2581,20 @@ fn class_rollout_approved_template(d: Dir, c: Clock, rnd: Random, tasks: Tasks) 
     }
     let mut handed = reopen_rollout_catalog(take again, directory, c, tasks)
     expect_progress(mut handed, new_image, 2u32, 1u32, 1u32)
-    let stale = launcher.Child(group: launcher.Group(name: string.from(installer.group.name),
-        incarnation: installer.group.incarnation - 1u64), role: installer.role)
+    let stale = launcher.Child(
+        group: launcher.Group(
+            name: string.from(installer.group.name),
+            incarnation: installer.group.incarnation - 1u64,
+        ),
+        role: installer.role,
+    )
     let ignored = apply(mut handed, Got(Placed(take stale, PlaceInstalled(99u64, false))))
     pump(mut handed, take ignored)
     expect_progress(mut handed, new_image, 2u32, 1u32, 1u32)
-    expect(!started_under(handed, sleeping, new_image),
-        "R4: an install reply from another incarnation published the new assembly")
+    expect(
+        !started_under(handed, sleeping, new_image),
+        "R4: an install reply from another incarnation published the new assembly",
+    )
     let mut installed_events: List[launcher.Event] = list.new()
     list.push(mut installed_events, Placed(clone(installer), PlaceInstalled(2u64, false)))
     for e in launcher.end(mut handed.f, installer, Code(0i32), None) {
@@ -1915,8 +2603,10 @@ fn class_rollout_approved_template(d: Dir, c: Clock, rnd: Random, tasks: Tasks) 
     feed(mut handed, take installed_events)
     let repeated = apply(mut handed, Got(Placed(clone(installer), PlaceInstalled(99u64, false))))
     pump(mut handed, take repeated)
-    expect(started_under(handed, sleeping, new_image) && !started_under(handed, sleeping,
-        old_image), "R4: the persisted cold install did not serve only the approved assembly")
+    expect(
+        started_under(handed, sleeping, new_image) && !started_under(handed, sleeping, old_image),
+        "R4: the persisted cold install did not serve only the approved assembly",
+    )
     answer_opened(mut handed, sleeping, 2u64)
     expect_progress(mut handed, new_image, 3u32, 0u32, 1u32)
     idle_stop(mut handed, sleeping, None)
@@ -1924,8 +2614,11 @@ fn class_rollout_approved_template(d: Dir, c: Clock, rnd: Random, tasks: Tasks) 
     let next = last(handed, sleeping)
     let mut last_assembly: Bytes = list.new()
     for l in handed.sent {
-        if l.group.name == sleeping && launcher.same_child(next,
-            launcher.Child(group: clone(l.group), role: launcher.role_of(l.mode))) {
+        if l.group.name == sleeping
+            && launcher.same_child(
+                next,
+                launcher.Child(group: clone(l.group), role: launcher.role_of(l.mode)),
+            ) {
             last_assembly = clone(l.assembly)
         }
     }
@@ -1935,8 +2628,10 @@ fn class_rollout_approved_template(d: Dir, c: Clock, rnd: Random, tasks: Tasks) 
     finish(mut handed, old_sibling, Code(0i32), Some(Some(due)))
     expect(timers(handed.h).wall_ms != Some(due), "R4: the wake timer rearmed on a failed rollout")
     at_wall(mut handed, due)
-    expect(is_clean(handed, sibling) && list.len(gens(handed, sibling)) == before_due,
-        "L2: a due wake restarted a child whose approved template failed")
+    expect(
+        is_clean(handed, sibling) && list.len(gens(handed, sibling)) == before_due,
+        "L2: a due wake restarted a child whose approved template failed",
+    )
     let Rig(h: take final_host, ..) = take handed
     result.unwrap(store.close(close(take final_host)))
     result.unwrap(host.remove_tree(d, prefix))
@@ -1959,23 +2654,40 @@ fn class_drop_drains_before_hub_deploy(c: Clock, rnd: Random) -> Result[(), ()] 
     let Some(AwaitDecision(shown)) = status_of(mut r, request) else {
         fail("R3: dropping a class did not hold")
     }
-    expect(list.len(shown.classes) == 1u64 && shown.classes[0u64].param == "repos" &&
-        shown.classes[0u64].children == 2u32 && has_group(r, cold) && has_group(r, alive),
-        "R3: the hold did not report both children or changed them")
+    expect(
+        list.len(shown.classes) == 1u64
+            && shown.classes[0u64].param == "repos"
+            && shown.classes[0u64].children == 2u32
+            && has_group(r, cold)
+            && has_group(r, alive),
+        "R3: the hold did not report both children or changed them",
+    )
     let added = rollout_child(mut r, hub, 3u64, "new")
     let _ = decide_with(mut r, request, take shown, Approve(runner.fate.none()))
     let Some(AwaitDecision(updated)) = status_of(mut r, request) else {
         fail("R3: approval removed a class after its child count changed")
     }
-    expect(list.len(updated.classes) == 1u64 && updated.classes[0u64].children == 3u32 && has_group(
-        r, added), "R3: the renewed decision did not report the new child")
+    expect(
+        list.len(updated.classes) == 1u64
+            && updated.classes[0u64].children == 3u32
+            && has_group(r, added),
+        "R3: the renewed decision did not report the new child",
+    )
     let _ = decide_with(mut r, request, take updated, Approve(runner.fate.none()))
-    expect(admits(r) == before && has_group(r, alive) && !has_group(r, cold) && found_unregistered(
-        sought_as(mut r, alive)),
-        "R3: the Hub deploy began before the old class's children drained")
+    expect(
+        admits(r) == before
+            && has_group(r, alive)
+            && !has_group(r, cold)
+            && found_unregistered(sought_as(mut r, alive)),
+        "R3: the Hub deploy began before the old class's children drained",
+    )
     finish(mut r, child, Code(0i32), None)
-    expect(!has_group(r, alive) && list.len(class_rows(r, "hub")) == 0u64 && admits(r) == before +
-        1u64 && has_group(r, "hub"),
-        "R3: the Hub's deploy did not follow the child and class retirement")
+    expect(
+        !has_group(r, alive)
+            && list.len(class_rows(r, "hub")) == 0u64
+            && admits(r) == before + 1u64
+            && has_group(r, "hub"),
+        "R3: the Hub's deploy did not follow the child and class retirement",
+    )
     Ok(())
 }

@@ -23,13 +23,13 @@ fn moved() -> u64 {
 }
 
 fn element() -> u64 {
-    let mut a: Inline[String, 2] =["x", "y"]
+    let mut a: Inline[String, 2] = ["x", "y"]
     let _ = string.push(mut a[0], "z")
     string.byte_len(a[0])
 }
 
 fn kept() -> u64 {
-    let a: Inline[String, 3] =["bot", "crawl", "x"]
+    let a: Inline[String, 3] = ["bot", "crawl", "x"]
     let mut n = 0u64
     for s in a {
         n += 1
@@ -38,7 +38,7 @@ fn kept() -> u64 {
 }
 
 fn lengths() -> u64 {
-    let a: Inline[String, 3] =["bot", "crawl", "x"]
+    let a: Inline[String, 3] = ["bot", "crawl", "x"]
     let mut n = 0u64
     for s in a {
         n += string.byte_len(s)

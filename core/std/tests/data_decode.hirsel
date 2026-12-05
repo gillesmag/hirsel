@@ -1,8 +1,16 @@
 // test-vectors
 fn limits() -> data.Limits {
-    data.Limits(input_bytes: 1048576, depth: 64, nodes: 131072, collection: 65536,
-        decoded_bytes: 4194304, comparison_bytes: 16777216, diagnostics: 1,
-        validation_steps: 4194304, validation_bytes: 4194304)
+    data.Limits(
+        input_bytes: 1048576,
+        depth: 64,
+        nodes: 131072,
+        collection: 65536,
+        decoded_bytes: 4194304,
+        comparison_bytes: 16777216,
+        diagnostics: 1,
+        validation_steps: 4194304,
+        validation_bytes: 4194304,
+    )
 }
 
 // expect: run proposal_roots() = true
@@ -34,21 +42,39 @@ fn proposal_roots() -> bool {
         return false
     }
     let path_ok = match dep {
-        Path(package: package, major: 1, path: path, authority: authority) => package ==
-            "local/ffi_laws" && path == "../ffi_laws" && list.len(authority) == 0,
+        Path(
+            package: package,
+            major: 1,
+            path: path,
+            authority: authority,
+        ) => package == "local/ffi_laws" && path == "../ffi_laws" && list.len(authority) == 0,
         _ => false,
     }
-    let package_ok = p.name == "local/app" && p.version == "1.0.0" && match p.charge {
-        ChargeV1 => true,
-        _ => false
-    } && map.len(p.sources) == 1 && main == "main" && map.len(p.dependencies) == 1 && path_ok &&
-        option.is_none(p.program) && option.is_none(p.tests) && option.is_none(p.foreign) &&
-        option.is_none(p.selections)
-    let workspace_ok = list.len(w.members) == 2 && w.members[0] == "app" && w.members[1] ==
-        "ffi_laws" && option.is_none(w.charge) && option.is_none(w.dependencies) && option.is_none(
-        w.root_package) && option.is_none(w.selections)
-    let config_ok = list.len(c.routes) == 0 && option.is_none(c.host) && option.is_none(c.cache) &&
-        option.is_none(c.foreign)
+    let package_ok = p.name == "local/app"
+        && p.version == "1.0.0"
+        && match p.charge {
+            ChargeV1 => true,
+            _ => false
+        }
+        && map.len(p.sources) == 1
+        && main == "main"
+        && map.len(p.dependencies) == 1
+        && path_ok
+        && option.is_none(p.program)
+        && option.is_none(p.tests)
+        && option.is_none(p.foreign)
+        && option.is_none(p.selections)
+    let workspace_ok = list.len(w.members) == 2
+        && w.members[0] == "app"
+        && w.members[1] == "ffi_laws"
+        && option.is_none(w.charge)
+        && option.is_none(w.dependencies)
+        && option.is_none(w.root_package)
+        && option.is_none(w.selections)
+    let config_ok = list.len(c.routes) == 0
+        && option.is_none(c.host)
+        && option.is_none(c.cache)
+        && option.is_none(c.foreign)
     let Some(member) = map.get(g.members, "orders") else {
         return false
     }
@@ -76,17 +102,25 @@ fn proposal_roots() -> bool {
         Some(Keep(recordings_days: Some(30), ..)) => true,
         _ => false,
     }
-    let group_ok = member.role == Root && member.package.name == "local/orders" && d.memory_bytes ==
-        Some(268435456u64) && list.len(grants) == 1 && clock && list.len(d.places) == 0 &&
-        front_ok && keep_ok
+    let group_ok = member.role == Root
+        && member.package.name == "local/orders"
+        && d.memory_bytes == Some(268435456u64)
+        && list.len(grants) == 1
+        && clock
+        && list.len(d.places) == 0
+        && front_ok
+        && keep_ok
     let mut keys: List[String] = list.new()
     let mut values: List[String] = list.new()
     for (key, value) in s.labels {
         list.push(mut keys, clone(key));
         list.push(mut values, clone(value))
     }
-    let labels_ok = list.len(keys) == 2 && keys[0] == "region" && values[0] == "eu" && keys[1] ==
-        "role" && values[1] == "writer"
+    let labels_ok = list.len(keys) == 2
+        && keys[0] == "region"
+        && values[0] == "eu"
+        && keys[1] == "role"
+        && values[1] == "writer"
     let credential_ok = match s.credential {
         Some(Binding(label)) => label == "orders_api",
         _ => false
@@ -105,8 +139,15 @@ fn proposal_roots() -> bool {
     let timeout = match s.timeout {
         Sec(n) => n == 2
     }
-    let site_ok = s.banner == "orders ready" && timeout && tier && list.len(s.grants) == 2 && dir &&
-        site_clock && labels_ok && credential_ok && s.retries == 3
+    let site_ok = s.banner == "orders ready"
+        && timeout
+        && tier
+        && list.len(s.grants) == 2
+        && dir
+        && site_clock
+        && labels_ok
+        && credential_ok
+        && s.retries == 3
     package_ok && workspace_ok && config_ok && group_ok && site_ok
 }
 
@@ -117,8 +158,9 @@ type Keys {
 // expect: run duplicate_spans() = true
 fn duplicate_spans() -> bool {
     let w: data.Witness[Keys] = data.witness("app")
-    let Error(e) = data.decode(w, b"app.Keys(labels: [(\"a\", 1), (\"\\u{61}\", 2)])",
-        limits()) else {
+    let Error(
+        e,
+    ) = data.decode(w, b"app.Keys(labels: [(\"a\", 1), (\"\\u{61}\", 2)])", limits()) else {
         return false
     }
     let invalid = match e.outcome {
@@ -128,9 +170,14 @@ fn duplicate_spans() -> bool {
     let Some(first) = e.issues[0].related else {
         return false
     }
-    invalid && e.issues[0].code == "data.duplicate_key" && list.len(e.issues[0].path) == 1 &&
-        e.issues[0].path[0] == "labels" && e.issues[0].primary.span.start == 29 &&
-        e.issues[0].primary.span.end == 37 && first.span.start == 19 && first.span.end == 22
+    invalid
+        && e.issues[0].code == "data.duplicate_key"
+        && list.len(e.issues[0].path) == 1
+        && e.issues[0].path[0] == "labels"
+        && e.issues[0].primary.span.start == 29
+        && e.issues[0].primary.span.end == 37
+        && first.span.start == 19
+        && first.span.end == 22
 }
 
 fn refused(w: data.Witness[Keys], input: Bytes, l: data.Limits, why: String) -> bool {
@@ -164,12 +211,14 @@ fn explicit_limits() -> bool {
 fn wrong_root[T](w: data.Witness[T], source: Bytes, end: u64) -> bool {
     match data.decode(w, source, limits()) {
         Error(e) => match e.outcome {
-            Invalid => e.issues[0].message == "wrong nominal root" &&
-                e.issues[0].primary.span.start == 0 && e.issues[0].primary.span.end == end &&
-                list.len(e.issues[0].path) == 0 && match e.issues[0].related {
-                None => true,
-                _ => false
-            },
+            Invalid => e.issues[0].message == "wrong nominal root"
+                && e.issues[0].primary.span.start == 0
+                && e.issues[0].primary.span.end == end
+                && list.len(e.issues[0].path) == 0
+                && match e.issues[0].related {
+                    None => true,
+                    _ => false
+                },
             _ => false,
         },
         Ok(_) => false,
@@ -183,20 +232,24 @@ fn fixture_errors() -> bool {
     let user: data.Witness[Config] = data.witness("user_v1")
     let stack: data.Witness[Stack] = data.witness("pkg_v1")
     let app: data.Witness[Site] = data.witness("orders_v1")
-    wrong_root(ws, package_bytes(), 14) && wrong_root(user, workspace_bytes(), 16) && wrong_root(
-        stack, config_bytes(), 14) && wrong_root(app, stack_bytes(), 12) && wrong_root(pkg,
-        site_bytes(), 14)
+    wrong_root(ws, package_bytes(), 14)
+        && wrong_root(user, workspace_bytes(), 16)
+        && wrong_root(stack, config_bytes(), 14)
+        && wrong_root(app, stack_bytes(), 12)
+        && wrong_root(pkg, site_bytes(), 14)
 }
 
 fn fits(w: data.Witness[Keys], source: Bytes, room: u64) -> bool {
-    let attempt = isolate(fn() -> Result[bool, Capacity] {
-        bound bytes room {
-            match data.decode(w, source, limits()) {
-                Ok(_) => true,
-                _ => false
+    let attempt = isolate(
+        fn() -> Result[bool, Capacity] {
+            bound bytes room {
+                match data.decode(w, source, limits()) {
+                    Ok(_) => true,
+                    _ => false
+                }
             }
-        }
-    })
+        },
+    )
     match attempt {
         Ok(Ok(Ok(answer))) => answer,
         _ => false
@@ -204,14 +257,16 @@ fn fits(w: data.Witness[Keys], source: Bytes, room: u64) -> bool {
 }
 
 fn capacity_refused(w: data.Witness[Keys], source: Bytes, room: u64) -> bool {
-    let last = isolate(fn() -> Result[bool, Capacity] {
-        bound bytes room {
-            match data.decode(w, source, limits()) {
-                Ok(_) => true,
-                _ => false
+    let last = isolate(
+        fn() -> Result[bool, Capacity] {
+            bound bytes room {
+                match data.decode(w, source, limits()) {
+                    Ok(_) => true,
+                    _ => false
+                }
             }
-        }
-    })
+        },
+    )
     match last {
         Ok(Error(causes)) => {
             let mut found = false
@@ -231,48 +286,56 @@ fn capacity_refused(w: data.Witness[Keys], source: Bytes, room: u64) -> bool {
 fn guest_refunds() -> bool {
     let w: data.Witness[Keys] = data.witness("app")
     let source = b"app.Keys(labels: [(\"first\", 1), (\"second\", 2)])"
-    result.unwrap(bound bytes 131072 {
-        // A caught failure replaces the task's primary cause cell from this
-        // limit. Fund it before measuring the decoder's allocations.
-        let _ = isolate(fn() -> bool {
-            fail("prime cause cell")
-        })
-        let available = match (bound bytes 131073 {
-            true
-        }) {
-            Error(c) => c.available,
-            Ok(_) => 0u64,
-        }
-        let mut lo: u64 = 0
-        let mut hi: u64 = 65536
-        while lo + 1 < hi {
-            let mid = lo + (hi - lo) / 2
-            if fits(w, source, mid) {
-                hi = mid
-            } else {
-                lo = mid
+    result.unwrap(
+        bound bytes 131072 {
+            // A caught failure replaces the task's primary cause cell from this
+            // limit. Fund it before measuring the decoder's allocations.
+            let _ = isolate(
+                fn() -> bool {
+                    fail("prime cause cell")
+                },
+            )
+            let available = match (
+                bound bytes 131073 {
+                    true
+                }
+            ) {
+                Error(c) => c.available,
+                Ok(_) => 0u64,
             }
-        }
-        let capacity = capacity_refused(w, source, lo)
-        let timed = bound steps 12 {
-            match data.decode(w, source, limits()) {
-                Ok(_) => true,
+            let mut lo: u64 = 0
+            let mut hi: u64 = 65536
+            while lo + 1 < hi {
+                let mid = lo + (hi - lo) / 2
+                if fits(w, source, mid) {
+                    hi = mid
+                } else {
+                    lo = mid
+                }
+            }
+            let capacity = capacity_refused(w, source, lo)
+            let timed = bound steps 12 {
+                match data.decode(w, source, limits()) {
+                    Ok(_) => true,
+                    _ => false
+                }
+            }
+            let short = match timed {
+                Error(t) => t.steps == 12,
                 _ => false
             }
-        }
-        let short = match timed {
-            Error(t) => t.steps == 12,
-            _ => false
-        }
-        let success = fits(w, source, hi)
-        let full = match (bound bytes available {
-            true
-        }) {
-            Ok(true) => true,
-            _ => false
-        }
-        capacity && short && success && full
-    })
+            let success = fits(w, source, hi)
+            let full = match (
+                bound bytes available {
+                    true
+                }
+            ) {
+                Ok(true) => true,
+                _ => false
+            }
+            capacity && short && success && full
+        },
+    )
 }
 
 type Units {

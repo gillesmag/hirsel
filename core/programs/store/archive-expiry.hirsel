@@ -12,8 +12,10 @@ pub type ExpiryResult: send {
     deleted: u64
 }
 
-fn expiry_select(rows: List[format.ArchiveBaseRowRep], ordinal: u64) -> Result[
-    format.ArchiveBaseRowRep, Error] {
+fn expiry_select(
+    rows: List[format.ArchiveBaseRowRep],
+    ordinal: u64,
+) -> Result[format.ArchiveBaseRowRep, Error] {
     let mut selected: Option[format.ArchiveBaseRowRep] = None
     for row in rows {
         if row.base_ordinal <= ordinal {
@@ -26,8 +28,10 @@ fn expiry_select(rows: List[format.ArchiveBaseRowRep], ordinal: u64) -> Result[
     Ok(take floor)
 }
 
-fn expiry_candidate(head: format.ArchiveHeadRep, floor: format.ArchiveBaseRowRep) -> Result[
-    format.ArchiveHeadRep, Error] {
+fn expiry_candidate(
+    head: format.ArchiveHeadRep,
+    floor: format.ArchiveBaseRowRep,
+) -> Result[format.ArchiveHeadRep, Error] {
     let mut surviving: List[format.ArchiveIntervalRep] = list.new()
     for iv in head.intervals {
         if iv.through.gen >= floor.base_ordinal {
@@ -42,12 +46,21 @@ fn expiry_candidate(head: format.ArchiveHeadRep, floor: format.ArchiveBaseRowRep
     let Some(revision) = int.checked_add(head.rev, 1u64) else {
         return Error(Limit(Manifest))
     }
-    Ok(format.ArchiveHeadRep(store: head.store, source_kind: head.source_kind,
-        binding_id: head.binding_id, holder_epoch: head.holder_epoch, rev: revision,
-        open_gap: head.open_gap, through: head.through,
-        floor_base: Some(format.archive_base_summary(floor)), index_tail: head.index_tail,
-        intervals: take surviving, incarnation: head.incarnation, holds: clone(head.holds),
-        protection: clone(head.protection)))
+    Ok(format.ArchiveHeadRep(
+        store: head.store,
+        source_kind: head.source_kind,
+        binding_id: head.binding_id,
+        holder_epoch: head.holder_epoch,
+        rev: revision,
+        open_gap: head.open_gap,
+        through: head.through,
+        floor_base: Some(format.archive_base_summary(floor)),
+        index_tail: head.index_tail,
+        intervals: take surviving,
+        incarnation: head.incarnation,
+        holds: clone(head.holds),
+        protection: clone(head.protection),
+    ))
 }
 
 fn expiry_digest_name(raw: Bytes, offset: u64) -> bool {
@@ -105,8 +118,8 @@ fn expiry_below(name: String, kind: u8, floor: format.ArchiveBaseRowRep) -> bool
         let Ok(offset) = int.parse_decimal_span(raw, 23, 43, 18446744073709551615u64) else {
             return false
         }
-        return seq < frontier.next_unit || (seq == frontier.next_unit && offset <
-            frontier.next_offset)
+        return seq < frontier.next_unit
+            || (seq == frontier.next_unit && offset < frontier.next_offset)
     }
     if !expiry_digest_name(raw, 23) {
         return false
@@ -121,16 +134,28 @@ fn expiry_push_namespace(mut src: s3.Client, id: types.StoreKey, inc: Inline[u8,
     s3.set_prefix(mut src, take prefix)
 }
 
-fn expiry_erase(mut src: s3.Client, kind: u8, floor: format.ArchiveBaseRowRep, held: Map[String,
-    ()], op_ms: u64) -> Result[u64, Error] waits {
+fn expiry_erase(
+    mut src: s3.Client,
+    kind: u8,
+    floor: format.ArchiveBaseRowRep,
+    held: Map[String, ()],
+    op_ms: u64,
+) -> Result[u64, Error] waits {
     let mut batch: List[s3.Entry] = list.with_capacity(int.widen(s3.LIST_PAGE_MAX))
     let mut after = string.new()
     let mut removed = 0u64
     // Unbounded: object listing pages until the bucket reports no more.
     loop forever {
         list.clear(mut batch)
-        let page = s3.list(mut src, mut batch, "", after, s3.LIST_PAGE_MAX,
-            s3.deadline_after_ms(src, op_ms)) ?=> Remote
+        let page = s3.list(
+            mut src,
+            mut batch,
+            "",
+            after,
+            s3.LIST_PAGE_MAX,
+            s3.deadline_after_ms(src, op_ms),
+        )
+            ?=> Remote
         for entry in batch {
             let mut key = string.new()
             s3.push_key(mut key, entry.key)
@@ -151,33 +176,60 @@ fn expiry_erase(mut src: s3.Client, kind: u8, floor: format.ArchiveBaseRowRep, h
     }
 }
 
-pub fn archive_expire(mut src: s3.Client, parent: StoreId, settings: ArchiveExpirySettings,
-    approved: Option[ExpiryPlan], scratch: Dir, op_ms: u64) -> Result[ExpiryResult, Error] waits {
+pub fn archive_expire(
+    mut src: s3.Client,
+    parent: StoreId,
+    settings: ArchiveExpirySettings,
+    approved: Option[ExpiryPlan],
+    scratch: Dir,
+    op_ms: u64,
+) -> Result[ExpiryResult, Error] waits {
     expire_archive_head(mut src, parent, Some(settings.keep_from), approved, scratch, op_ms)
 }
 
 // The maintenance owner reads its live claim before requesting a fresh plan.
 // Apply takes the exact ETag and boundaries it approved under that claim.
-pub fn managed_archive_expire(mut src: s3.Client, parent: StoreId, approved: Option[ExpiryPlan],
-    scratch: Dir, op_ms: u64) -> Result[ExpiryResult, Error] waits {
+pub fn managed_archive_expire(
+    mut src: s3.Client,
+    parent: StoreId,
+    approved: Option[ExpiryPlan],
+    scratch: Dir,
+    op_ms: u64,
+) -> Result[ExpiryResult, Error] waits {
     expire_archive_head(mut src, parent, None, approved, scratch, op_ms)
 }
 
-fn expire_archive_head(mut src: s3.Client, parent: StoreId, manual: Option[ExpiryCutoff],
-    approved: Option[ExpiryPlan], scratch: Dir, op_ms: u64) -> Result[ExpiryResult, Error] waits {
+fn expire_archive_head(
+    mut src: s3.Client,
+    parent: StoreId,
+    manual: Option[ExpiryCutoff],
+    approved: Option[ExpiryPlan],
+    scratch: Dir,
+    op_ms: u64,
+) -> Result[ExpiryResult, Error] waits {
     let id = store_key_to_rep(parent)
-    let Some((take head, tag)) = failure_result_from_rep(
-        history.archive_head_fetch(mut src, id, s3.deadline_after_ms(src, op_ms)))? else {
+    let Some(
+        (take head, tag),
+    ) = failure_result_from_rep(history.archive_head_fetch(
+        mut src,
+        id,
+        s3.deadline_after_ms(src, op_ms),
+    ))? else {
         return Error(NotFound)
     }
-    let idx = failure_result_from_rep(
-        history.archive_restore_index(mut src, head, EachRequest(op_ms)))?
+    let idx = failure_result_from_rep(history.archive_restore_index(
+        mut src,
+        head,
+        EachRequest(op_ms),
+    ))?
     let rows = restore_base_rows(mut src, head, idx, op_ms)?
     let protection = managed_floor(head, src)?
     let cutoff = match manual {
         Some(wanted) => wanted,
         None => {
-            if option.is_none(head.protection) { return Error(Foreign) }
+            if option.is_none(head.protection) {
+                return Error(Foreign)
+            }
             match protection {
                 KeepFloor => return Error(PitrWindowConflict),
                 KeepWindow(t) => KeepFromTime(t),
@@ -187,8 +239,9 @@ fn expire_archive_head(mut src: s3.Client, parent: StoreId, manual: Option[Expir
     }
     let requested = match cutoff {
         KeepFromBase(v) => expiry_select(rows, v)?,
-        KeepFromTime(t) => expiry_window_floor(mut src, head, rows, t, 18446744073709551615,
-            op_ms)?,
+        KeepFromTime(
+            t,
+        ) => expiry_window_floor(mut src, head, rows, t, 18446744073709551615, op_ms)?,
     }
     if let KeepFloor = protection {
         if requested.base_ordinal != rows[0u64].base_ordinal {
@@ -201,10 +254,22 @@ fn expire_archive_head(mut src: s3.Client, parent: StoreId, manual: Option[Expir
                 return Error(PitrWindowConflict)
             }
         }
-        let exact_cutoff = match cutoff { KeepFromTime(wanted) => wanted == t, _ => false }
+        let exact_cutoff = match cutoff {
+            KeepFromTime(wanted) => wanted == t,
+            _ => false
+        }
         if !exact_cutoff {
-            let protected = expiry_window_floor(mut src, head, rows, t, requested.base_ordinal, op_ms)?
-            if requested.base_ordinal > protected.base_ordinal { return Error(PitrWindowConflict) }
+            let protected = expiry_window_floor(
+                mut src,
+                head,
+                rows,
+                t,
+                requested.base_ordinal,
+                op_ms,
+            )?
+            if requested.base_ordinal > protected.base_ordinal {
+                return Error(PitrWindowConflict)
+            }
         }
     }
     let kept = failure_result_from_rep(history.kept_preview_holds(head, src))?
@@ -251,20 +316,34 @@ fn expire_archive_head(mut src: s3.Client, parent: StoreId, manual: Option[Expir
     let mut removed = 0u64
     if let Some(_) = approved {
         let encoded = failure_result_from_rep(format.encode_archive_head(candidate))?
-        let (take reply, _) = s3.store_if(mut src, format.archive_head_key(id), Match(tag),
-            take encoded, s3.deadline_after_ms(src, op_ms))
+        let (
+            take reply,
+            _,
+        ) = s3.store_if(
+            mut src,
+            format.archive_head_key(id),
+            Match(tag),
+            take encoded,
+            s3.deadline_after_ms(src, op_ms),
+        )
         let applied_tag = match take reply {
             Ok(Applied(meta)) => meta.etag,
             Ok(Mismatch) => return Error(Conflict("expiry plan changed")),
             Error(Uncertain(_)) => return Error(Undecided),
             Error(take error) => return Error(Remote(take error)),
         }
-        let Some((take committed, observed_tag)) = failure_result_from_rep(
-            history.archive_head_fetch(mut src, id, s3.deadline_after_ms(src, op_ms)))? else {
+        let Some(
+            (take committed, observed_tag),
+        ) = failure_result_from_rep(history.archive_head_fetch(
+            mut src,
+            id,
+            s3.deadline_after_ms(src, op_ms),
+        ))? else {
             return Error(Undecided)
         }
-        if applied_tag != observed_tag || committed.incarnation != head.incarnation ||
-            committed.rev != candidate.rev {
+        if applied_tag != observed_tag
+            || committed.incarnation != head.incarnation
+            || committed.rev != candidate.rev {
             return Error(Conflict("expiry plan changed"))
         }
         let Some(installed_floor) = view committed.floor_base else {

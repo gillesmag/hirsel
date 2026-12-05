@@ -3,8 +3,13 @@ fn child(take n: u32) -> u32 {
     n + 1
 }
 
-fn dispatch(tasks: Tasks, config: helper.Settings, name: String, warmup: u64, iterations: u64) ->
-    Result[u32, helper.Error] waits {
+fn dispatch(
+    tasks: Tasks,
+    config: helper.Settings,
+    name: String,
+    warmup: u64,
+    iterations: u64,
+) -> Result[u32, helper.Error] waits {
     if name != "Task::Join" {
         return Error(UnknownTask)
     }
@@ -17,8 +22,12 @@ fn dispatch(tasks: Tasks, config: helper.Settings, name: String, warmup: u64, it
 }
 
 pub fn main(tasks: Tasks, out: Stdout, d: Dir, argv: Args) -> Result[(), Exit] waits {
-    harness.main_wait(out, d, argv, fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32,
-        helper.Error] waits {
-        dispatch(tasks, c, n, w, i)
-    })
+    harness.main_wait(
+        out,
+        d,
+        argv,
+        fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32, helper.Error] waits {
+            dispatch(tasks, c, n, w, i)
+        },
+    )
 }

@@ -37,11 +37,13 @@ pub fn parse64(s: String) -> Result[f64, ParseError] noalloc {
             let k: u64 = int.narrow(n.exponent)
             v = v * POW10_64[k]
         }
-        return Ok(if n.negative {
-            -v
-        } else {
-            v
-        })
+        return Ok(
+            if n.negative {
+                -v
+            } else {
+                v
+            },
+        )
     }
     let fmt = format64()
     let (m, e) = decide(fmt, s, n)
@@ -69,11 +71,13 @@ pub fn parse32(s: String) -> Result[f32, ParseError] noalloc {
             let k: u64 = int.narrow(n.exponent)
             v = v * POW10_32[k]
         }
-        return Ok(if n.negative {
-            -v
-        } else {
-            v
-        })
+        return Ok(
+            if n.negative {
+                -v
+            } else {
+                v
+            },
+        )
     }
     let fmt = format32()
     let (m, e) = decide(fmt, s, n)
@@ -110,13 +114,27 @@ type Format {
 }
 
 fn format64() -> Format noalloc {
-    Format(bits: 52, min_exp: -1023, inf: 2047, smallest10: -342, largest10: 308, even_lo: -4,
-        even_hi: 23)
+    Format(
+        bits: 52,
+        min_exp: -1023,
+        inf: 2047,
+        smallest10: -342,
+        largest10: 308,
+        even_lo: -4,
+        even_hi: 23,
+    )
 }
 
 fn format32() -> Format noalloc {
-    Format(bits: 23, min_exp: -127, inf: 255, smallest10: -65, largest10: 38, even_lo: -17,
-        even_hi: 10)
+    Format(
+        bits: 23,
+        min_exp: -127,
+        inf: 255,
+        smallest10: -65,
+        largest10: 38,
+        even_lo: -17,
+        even_hi: 10,
+    )
 }
 
 /// The number as scanned: its first 19 significant digits and a decimal exponent, so the
@@ -144,11 +162,13 @@ fn add_written(point: i64, written: WrittenExponent) -> i64 noalloc {
         return point
     }
     let mut negative = point < 0
-    let magnitude: u64 = int.narrow(if negative {
-        -point
-    } else {
-        point
-    })
+    let magnitude: u64 = int.narrow(
+        if negative {
+            -point
+        } else {
+            point
+        },
+    )
     let combined = if negative == written.negative {
         int.saturating_add(magnitude, written.magnitude)
     } else if magnitude < written.magnitude {
@@ -255,8 +275,14 @@ fn scan(s: String) -> Result[Scanned, ParseError] noalloc {
             return Ok(long(b, negative, at, written))
         }
     }
-    Ok(Scanned(negative, mantissa, exponent: add_written(exponent, written), many: false, at,
-        written))
+    Ok(Scanned(
+        negative,
+        mantissa,
+        exponent: add_written(exponent, written),
+        many: false,
+        at,
+        written,
+    ))
 }
 
 /// The digits of b from i accumulated onto x, wrapping (the caller rescans past 19
@@ -267,8 +293,9 @@ fn accumulate(b: Bytes, i: u64, from: u64) -> (u64, u64) noalloc {
     let mut k = i
     while k + 8 <= n {
         let w = list.word_le(b, k)
-        if (int.wrapping_add(w, 0x4646464646464646) | int.wrapping_sub(w, 0x3030303030303030)) &
-            0x8080808080808080 != 0 {
+        if (int.wrapping_add(w, 0x4646464646464646) | int.wrapping_sub(w, 0x3030303030303030))
+            & 0x8080808080808080
+            != 0 {
             break
         }
         x = int.wrapping_add(int.wrapping_mul(x, 100000000), eight(w))
@@ -328,8 +355,14 @@ fn long(b: Bytes, negative: bool, at: u64, written: WrittenExponent) -> Scanned 
         let places: i64 = int.narrow(i - first)
         exponent = -places
     }
-    Scanned(negative, mantissa: x, exponent: add_written(exponent, written), many: true, at,
-        written)
+    Scanned(
+        negative,
+        mantissa: x,
+        exponent: add_written(exponent, written),
+        many: true,
+        at,
+        written,
+    )
 }
 
 /// The rounded (mantissa, biased exponent) of a scanned number that missed the exact fast
@@ -658,22 +691,28 @@ pub fn push_json_f64(mut s: String, x: f64) {
 fn push_shortest(mut s: String, x: f64, json: bool) {
     let bits = float.to_bits64(x)
     if !is_finite(x) {
-        return string.push(mut s, if json {
-            "null"
-        } else {
-            special(bits)
-        })
+        return string.push(
+            mut s,
+            if json {
+                "null"
+            } else {
+                special(bits)
+            },
+        )
     }
     if bits >> 63 != 0 {
         string.push(mut s, "-")
     }
     let (c, p) = shortest64(x)
     if c == 0 {
-        return string.push(mut s, if json {
-            "0.0"
-        } else {
-            "0"
-        })
+        return string.push(
+            mut s,
+            if json {
+                "0.0"
+            } else {
+                "0"
+            },
+        )
     }
     let layout = shortest_layout(c, p, json)
     if layout.whole != 0 {
@@ -696,8 +735,12 @@ fn push_shortest(mut s: String, x: f64, json: bool) {
 }
 
 /// Writes the JSON number using callbacks for literal text and unpadded decimal digits.
-pub fn write_json_f64[T](mut out: T, x: f64, text: scoped fn(mut T, String), digits: scoped fn(
-    mut T, u64)) {
+pub fn write_json_f64[T](
+    mut out: T,
+    x: f64,
+    text: scoped fn(mut T, String),
+    digits: scoped fn(mut T, u64),
+) {
     let bits = float.to_bits64(x)
     if !is_finite(x) {
         return text(mut out, "null")

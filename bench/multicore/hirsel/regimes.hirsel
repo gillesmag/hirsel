@@ -33,8 +33,10 @@ fn independent(tasks: Tasks, lanes: u64, waves: u64, grain: u64) -> u64 waits {
         let mut jobs: List[Task[u64]] = list.with_capacity(lanes)
         for lane in 0 .. lanes {
             let job = Work(start: 1 + wave * lanes + lane, count: 1, grain: grain)
-            list.push(mut jobs, result.unwrap(task.spawn_unit(tasks, bytes TASK_BYTES, job,
-                compute)))
+            list.push(
+                mut jobs,
+                result.unwrap(task.spawn_unit(tasks, bytes TASK_BYTES, job, compute)),
+            )
         }
         while let Some(take h) = list.pop(mut jobs) {
             sum = int.wrapping_add(sum, result.unwrap(task.join(take h)))
@@ -66,11 +68,18 @@ fn stage(take job: Stage) -> () waits {
 }
 
 fn pair(take job: Pair) -> u64 waits {
-    let (ready, senders): (Client[Client[u64]], Inbox[Client[u64]]) = result.unwrap(conn.new(1,
-        bytes 0))
+    let (
+        ready,
+        senders,
+    ): (Client[Client[u64]], Inbox[Client[u64]]) = result.unwrap(conn.new(1, bytes 0))
     let (out, reply): (Client[u64], Inbox[u64]) = result.unwrap(conn.new(1, bytes 0))
-    let child = Stage(ready: take ready, output: take out, count: job.work.count,
-        grain: job.work.grain, cap: 1)
+    let child = Stage(
+        ready: take ready,
+        output: take out,
+        count: job.work.count,
+        grain: job.work.grain,
+        cap: 1,
+    )
     let h = result.unwrap(task.spawn_unit(job.tasks, bytes TASK_BYTES, take child, stage))
     let tx = result.unwrap(conn.receive(senders))
     let mut sum = 0u64
@@ -92,12 +101,18 @@ fn chain(take job: Pair) -> u64 waits {
     sum
 }
 
-fn parallel_pairs(tasks: Tasks, count: u64, grain: u64, f: fn(take Pair) -> u64 waits) ->
-    u64 waits {
+fn parallel_pairs(
+    tasks: Tasks,
+    count: u64,
+    grain: u64,
+    f: fn(take Pair) -> u64 waits,
+) -> u64 waits {
     let mut jobs: List[Task[u64]] = list.new()
     for lane in 0 .. LANES {
-        let job = Pair(tasks: tasks, work: Work(start: lane * count + 1, count: count,
-            grain: grain))
+        let job = Pair(
+            tasks: tasks,
+            work: Work(start: lane * count + 1, count: count, grain: grain),
+        )
         list.push(mut jobs, result.unwrap(task.spawn_unit(tasks, bytes 131072, job, f)))
     }
     let mut sum = 0u64
@@ -137,10 +152,14 @@ fn fan_in(tasks: Tasks, count: u64, grain: u64) -> u64 waits {
     let (out, input): (Client[u64], Inbox[u64]) = result.unwrap(conn.new(64, bytes 0))
     let mut jobs: List[Task[()]] = list.new()
     for lane in 0 .. LANES {
-        let job = Producer(output: conn.client(out), work: Work(start: lane * count + 1,
-            count: count, grain: grain))
-        list.push(mut jobs, result.unwrap(task.spawn_unit(tasks, bytes TASK_BYTES, take job,
-            produce)))
+        let job = Producer(
+            output: conn.client(out),
+            work: Work(start: lane * count + 1, count: count, grain: grain),
+        )
+        list.push(
+            mut jobs,
+            result.unwrap(task.spawn_unit(tasks, bytes TASK_BYTES, take job, produce)),
+        )
     }
     let sum = collect(input, LANES * count)
     join_all(take jobs)
@@ -153,8 +172,10 @@ type Dispatch: cross {
 }
 
 fn dispatch(take job: Dispatch) -> () waits {
-    let (wiring, incoming): (Client[Client[u64]], Inbox[Client[u64]]) = result.unwrap(conn.new(
-        LANES, bytes 0))
+    let (
+        wiring,
+        incoming,
+    ): (Client[Client[u64]], Inbox[Client[u64]]) = result.unwrap(conn.new(LANES, bytes 0))
     result.unwrap(conn.send(job.ready, take wiring))
     let mut outputs: List[Client[u64]] = list.with_capacity(LANES)
     for _ in 0 .. LANES {
@@ -169,19 +190,33 @@ fn dispatch(take job: Dispatch) -> () waits {
 
 fn fan_out(tasks: Tasks, count: u64, grain: u64) -> u64 waits {
     let (out, input): (Client[u64], Inbox[u64]) = result.unwrap(conn.new(64, bytes 0))
-    let (ready, senders): (Client[Client[u64]], Inbox[Client[u64]]) = result.unwrap(conn.new(1,
-        bytes 0))
-    let (dispatch_ready, dispatcher): (Client[Client[Client[u64]]], Inbox[Client[Client[u64]]]) =
-        result.unwrap(conn.new(1, bytes 0))
+    let (
+        ready,
+        senders,
+    ): (Client[Client[u64]], Inbox[Client[u64]]) = result.unwrap(conn.new(1, bytes 0))
+    let (
+        dispatch_ready,
+        dispatcher,
+    ): (
+        Client[Client[Client[u64]]],
+        Inbox[Client[Client[u64]]],
+    ) = result.unwrap(conn.new(1, bytes 0))
     let mut jobs: List[Task[()]] = list.new()
     let job = Dispatch(ready: take dispatch_ready, count: count)
     list.push(mut jobs, result.unwrap(task.spawn_unit(tasks, bytes TASK_BYTES, take job, dispatch)))
     let wiring = result.unwrap(conn.receive(dispatcher))
     for _ in 0 .. LANES {
-        let stage_job = Stage(ready: conn.client(ready), output: conn.client(out), count: count,
-            grain: grain, cap: 64)
-        list.push(mut jobs, result.unwrap(task.spawn_unit(tasks, bytes TASK_BYTES, take stage_job,
-            stage)))
+        let stage_job = Stage(
+            ready: conn.client(ready),
+            output: conn.client(out),
+            count: count,
+            grain: grain,
+            cap: 64,
+        )
+        list.push(
+            mut jobs,
+            result.unwrap(task.spawn_unit(tasks, bytes TASK_BYTES, take stage_job, stage)),
+        )
         result.unwrap(conn.send(wiring, result.unwrap(conn.receive(senders))))
     }
     let sum = collect(input, LANES * count)
@@ -191,20 +226,31 @@ fn fan_out(tasks: Tasks, count: u64, grain: u64) -> u64 waits {
 
 fn pipeline(tasks: Tasks, count: u64, grain: u64) -> u64 waits {
     let (out, input): (Client[u64], Inbox[u64]) = result.unwrap(conn.new(64, bytes 0))
-    let (ready, senders): (Client[Client[u64]], Inbox[Client[u64]]) = result.unwrap(conn.new(1,
-        bytes 0))
+    let (
+        ready,
+        senders,
+    ): (Client[Client[u64]], Inbox[Client[u64]]) = result.unwrap(conn.new(1, bytes 0))
     let mut next = take out
     let mut jobs: List[Task[()]] = list.new()
     for _ in 0 .. 8u64 {
-        let job = Stage(ready: conn.client(ready), output: take next, count: count, grain: grain,
-            cap: 64)
-        list.push(mut jobs, result.unwrap(task.spawn_unit(tasks, bytes TASK_BYTES, take job,
-            stage)))
+        let job = Stage(
+            ready: conn.client(ready),
+            output: take next,
+            count: count,
+            grain: grain,
+            cap: 64,
+        )
+        list.push(
+            mut jobs,
+            result.unwrap(task.spawn_unit(tasks, bytes TASK_BYTES, take job, stage)),
+        )
         next = result.unwrap(conn.receive(senders))
     }
     let source = Producer(output: take next, work: Work(start: 1, count: count, grain: 0))
-    list.push(mut jobs, result.unwrap(task.spawn_unit(tasks, bytes TASK_BYTES, take source,
-        produce)))
+    list.push(
+        mut jobs,
+        result.unwrap(task.spawn_unit(tasks, bytes TASK_BYTES, take source, produce)),
+    )
     let sum = collect(input, count)
     join_all(take jobs)
     sum
@@ -233,8 +279,10 @@ fn tree(take job: Branch) -> u64 waits {
 fn forest(tasks: Tasks, waves: u64, grain: u64) -> u64 waits {
     let mut sum = 0u64
     for wave in 0 .. waves {
-        sum = int.wrapping_add(sum, tree(Branch(tasks: tasks, start: wave * 64 + 1, leaves: 64,
-            grain: grain)))
+        sum = int.wrapping_add(
+            sum,
+            tree(Branch(tasks: tasks, start: wave * 64 + 1, leaves: 64, grain: grain)),
+        )
     }
     sum
 }
@@ -246,8 +294,10 @@ type Hub: cross {
 }
 
 fn broker(take job: Hub) -> () waits {
-    let (request, input): (Client[Client[()]], Inbox[Client[()]]) = result.unwrap(conn.new(1,
-        bytes 0))
+    let (
+        request,
+        input,
+    ): (Client[Client[()]], Inbox[Client[()]]) = result.unwrap(conn.new(1, bytes 0))
     let (release, released): (Client[()], Inbox[()]) = result.unwrap(conn.new(1, bytes 0))
     result.unwrap(conn.send(job.requests, take request))
     result.unwrap(conn.send(job.releases, take release))
@@ -278,20 +328,29 @@ fn touch(take job: HubClient) -> u64 waits {
 }
 
 fn hub(tasks: Tasks, count: u64, grain: u64) -> u64 waits {
-    let (ready, requests): (Client[Client[Client[()]]], Inbox[Client[Client[()]]]) = result.unwrap(
-        conn.new(1, bytes 0))
-    let (ready_release, releases): (Client[Client[()]], Inbox[Client[()]]) = result.unwrap(conn.new(
-        1, bytes 0))
+    let (
+        ready,
+        requests,
+    ): (Client[Client[Client[()]]], Inbox[Client[Client[()]]]) = result.unwrap(conn.new(1, bytes 0))
+    let (
+        ready_release,
+        releases,
+    ): (Client[Client[()]], Inbox[Client[()]]) = result.unwrap(conn.new(1, bytes 0))
     let job = Hub(requests: take ready, releases: take ready_release, count: LANES * count)
     let owner = result.unwrap(task.spawn_unit(tasks, bytes TASK_BYTES, take job, broker))
     let request = result.unwrap(conn.receive(requests))
     let release = result.unwrap(conn.receive(releases))
     let mut clients: List[Task[u64]] = list.new()
     for lane in 0 .. LANES {
-        let client = HubClient(request: conn.client(request), release: conn.client(release),
-            work: Work(start: lane * count + 1, count: count, grain: grain))
-        list.push(mut clients, result.unwrap(task.spawn_unit(tasks, bytes TASK_BYTES, take client,
-            touch)))
+        let client = HubClient(
+            request: conn.client(request),
+            release: conn.client(release),
+            work: Work(start: lane * count + 1, count: count, grain: grain),
+        )
+        list.push(
+            mut clients,
+            result.unwrap(task.spawn_unit(tasks, bytes TASK_BYTES, take client, touch)),
+        )
     }
     let mut sum = 0u64
     while let Some(take h) = list.pop(mut clients) {
@@ -327,8 +386,10 @@ fn arc_hub(take seed: Pair) -> u64 waits {
     let shared = arc.new(Shared(value: 1))
     let mut jobs: List[Task[u64]] = list.new()
     for lane in 0 .. LANES {
-        let job = ArcJob(shared: arc.share(shared), work: Work(start: lane * count + 1,
-            count: count, grain: grain))
+        let job = ArcJob(
+            shared: arc.share(shared),
+            work: Work(start: lane * count + 1, count: count, grain: grain),
+        )
         list.push(mut jobs, task.spawn(tasks, bytes TASK_BYTES, take job, arc_worker))
     }
     let mut sum = 0u64
@@ -378,11 +439,16 @@ fn timers(tasks: Tasks, clock: Clock, err: Stderr, count: u64, grain: u64, hot: 
         list.push(mut hot_tasks, result.unwrap(task.spawn_unit(tasks, bytes 131072, job, hot_pair)))
     }
     for i in 0 .. count {
-        let job = Sleeper(clock: clock, id: i + 1, grain: if hot == 0 {
-            grain
-        } else {
-            0
-        }, delay: 2000000 + i * 1000)
+        let job = Sleeper(
+            clock: clock,
+            id: i + 1,
+            grain: if hot == 0 {
+                grain
+            } else {
+                0
+            },
+            delay: 2000000 + i * 1000,
+        )
         list.push(mut jobs, result.unwrap(task.spawn_unit(tasks, bytes 8192, job, sleeper)))
     }
     let mut sum = 0u64
@@ -408,8 +474,14 @@ fn timers(tasks: Tasks, clock: Clock, err: Stderr, count: u64, grain: u64, hot: 
     sum
 }
 
-fn run(tasks: Tasks, clock: Clock, err: Stderr, name: String, count: u64, grain: u64) -> (u64,
-    u64) waits {
+fn run(
+    tasks: Tasks,
+    clock: Clock,
+    err: Stderr,
+    name: String,
+    count: u64,
+    grain: u64,
+) -> (u64, u64) waits {
     let first = Work(start: 1, count: count, grain: grain)
     let job = Pair(tasks: tasks, work: first)
     if name == "independent16" {
@@ -435,8 +507,8 @@ fn run(tasks: Tasks, clock: Clock, err: Stderr, name: String, count: u64, grain:
     } else if name == "channel_hub" {
         (count * LANES, hub(tasks, count, grain))
     } else if name == "arc_hub" {
-        let shared = result.unwrap(task.spawn_unit(tasks, bytes (LANES + 1) * TASK_BYTES, job,
-            arc_hub))
+        let shared = result
+            .unwrap(task.spawn_unit(tasks, bytes (LANES + 1) * TASK_BYTES, job, arc_hub))
         (count * LANES, result.unwrap(task.join(take shared)))
     } else if name == "skew" {
         (count + 1000, timers(tasks, clock, err, 1000, grain, count))
@@ -488,8 +560,13 @@ fn serve(take job: Connection) -> u64 waits {
         }
         let mut sent = 0u64
         while sent < 8 {
-            let written = result.unwrap(host.send_pair(mut output, list.slice(buffer, sent, 8),
-                string.as_bytes(""), Never))
+            let written = result
+                .unwrap(host.send_pair(
+                mut output,
+                list.slice(buffer, sent, 8),
+                string.as_bytes(""),
+                Never,
+            ))
             if written == 0 {
                 fail("socket closed during reply")
             }
@@ -499,8 +576,15 @@ fn serve(take job: Connection) -> u64 waits {
     sum
 }
 
-fn sockets(tasks: Tasks, net: Net, err: Stderr, port: u16, connections: u64, count: u64,
-    grain: u64) -> u64 waits {
+fn sockets(
+    tasks: Tasks,
+    net: Net,
+    err: Stderr,
+    port: u16,
+    connections: u64,
+    count: u64,
+    grain: u64,
+) -> u64 waits {
     let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(port), 128))
     let mut line = string.new()
     append(mut line, "listening=", int.widen(address.port))
@@ -515,8 +599,10 @@ fn sockets(tasks: Tasks, net: Net, err: Stderr, port: u16, connections: u64, cou
         }
         if expected {
             let job = Connection(socket: take socket, count: count, grain: grain)
-            list.push(mut jobs, result.unwrap(task.spawn_unit(tasks, bytes TASK_BYTES, take job,
-                serve)))
+            list.push(
+                mut jobs,
+                result.unwrap(task.spawn_unit(tasks, bytes TASK_BYTES, take job, serve)),
+            )
         } else {
             let _ = take socket
             result.unwrap(stderr.write(err, "skipped unexpected loopback connection\n"))
@@ -538,8 +624,15 @@ fn receipt(completed: u64, sum: u64) -> String {
     line
 }
 
-pub fn main(tasks: Tasks, net: Net, clock: Clock, dir: Dir, out: Stdout, err: Stderr, argv: Args) ->
-    Result[(), Exit] waits {
+pub fn main(
+    tasks: Tasks,
+    net: Net,
+    clock: Clock,
+    dir: Dir,
+    out: Stdout,
+    err: Stderr,
+    argv: Args,
+) -> Result[(), Exit] waits {
     let Some(name) = args.get(argv, 0) else {
         return Error(Exit(status: 2))
     }
@@ -559,8 +652,15 @@ pub fn main(tasks: Tasks, net: Net, clock: Clock, dir: Dir, out: Stdout, err: St
             return Error(Exit(status: 2))
         }
         let connections: u64 = result.unwrap(int.parse(clients))
-        let sum = sockets(tasks, net, err, result.unwrap(int.parse(port)), connections, count,
-            grain)
+        let sum = sockets(
+            tasks,
+            net,
+            err,
+            result.unwrap(int.parse(port)),
+            connections,
+            count,
+            grain,
+        )
         result.unwrap(stdout.write(out, receipt(connections * count, sum)))
         return Ok(())
     }

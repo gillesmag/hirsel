@@ -25,20 +25,30 @@ pub type TailBuffers {
 }
 
 pub fn stream_tail_buffers() -> Result[TailBuffers, types.Failure] {
-    let probe: Bytes = types.capacity(bound bytes (format.STREAM_INDEX_PROBE + 64) {
-        list.with_capacity(format.STREAM_INDEX_PROBE)
-    })?
+    let probe: Bytes = types.capacity(
+        bound bytes (format.STREAM_INDEX_PROBE + 64) {
+            list.with_capacity(format.STREAM_INDEX_PROBE)
+        },
+    )?
     Ok(TailBuffers(index: take probe, slice: list.new(), moved_head: None, place: None))
 }
 
 // One range GET of `key` into `into`, its bytes [lo, hi) charged before the
 // request. `None` is a 404: the batch is not yet created (§12.11.8).
-pub fn stream_tail_range(mut client: s3.Client, key: String, lo: u64, hi: u64, mut into: Bytes,
-    deadline: u64) -> Result[Option[()], types.Failure] waits {
+pub fn stream_tail_range(
+    mut client: s3.Client,
+    key: String,
+    lo: u64,
+    hi: u64,
+    mut into: Bytes,
+    deadline: u64,
+) -> Result[Option[()], types.Failure] waits {
     list.clear(mut into)
     types.capacity(list.try_reserve(mut into, hi - lo))?
-    let (take outcome, take buffer) = s3.fetch_range(mut client, key, lo, hi,
-        replace(mut into, list.new()), deadline)
+    let (
+        take outcome,
+        take buffer,
+    ) = s3.fetch_range(mut client, key, lo, hi, replace(mut into, list.new()), deadline)
     into = take buffer
     match take outcome {
         Ok(_) => Ok(Some(())),
@@ -50,10 +60,19 @@ pub fn stream_tail_range(mut client: s3.Client, key: String, lo: u64, hi: u64, m
 // §12.11.8 404 table: a 404 on `(inc, seq)` is never an end of stream by
 // itself. Issues GET `reg` then GET X's `head`, both after the 404, and decides
 // retired-skip, head-moved restart, single re-GET, or not-yet-created stop.
-pub fn stream_resolve_404(mut client: s3.Client, mut lane: StreamLane, mut buffers: TailBuffers,
-    place_prefix: String, head_witness: Bytes, key: String, inc: u64, seq: u64,
-    in_sealed_range: bool, seen_higher_batch: bool, deadline: u64) -> Result[Option[TailBatch],
-    types.Failure] waits {
+pub fn stream_resolve_404(
+    mut client: s3.Client,
+    mut lane: StreamLane,
+    mut buffers: TailBuffers,
+    place_prefix: String,
+    head_witness: Bytes,
+    key: String,
+    inc: u64,
+    seq: u64,
+    in_sealed_range: bool,
+    seen_higher_batch: bool,
+    deadline: u64,
+) -> Result[Option[TailBatch], types.Failure] waits {
     stream_reg_read(mut lane, mut client, deadline)?
     let mut head_scratch: Bytes = list.new()
     types.capacity(list.try_reserve(mut head_scratch, order.max(65776u64, list.len(head_witness))))?
@@ -73,8 +92,16 @@ pub fn stream_resolve_404(mut client: s3.Client, mut lane: StreamLane, mut buffe
         None => false,
     }
     if in_sealed_range || seen_higher_batch || below_covers {
-        if let Some(()) = stream_tail_range(mut client, key, 0, format.STREAM_INDEX_PROBE,
-            mut buffers.index, deadline)? {
+        if let Some(
+            (),
+        ) = stream_tail_range(
+            mut client,
+            key,
+            0,
+            format.STREAM_INDEX_PROBE,
+            mut buffers.index,
+            deadline,
+        )? {
             return Ok(None)
         }
         return Error(format.disk_fault(key, 0, Absent))
@@ -99,8 +126,10 @@ pub type ClaimStream {
 
 // Runs `body` with the client's prefix at the bucket's top, where the stream
 // root is named from (§12.11.1), and puts the Place's prefix back.
-pub fn stream_at_root[R, E](mut client: s3.Client, body: scoped fn(mut s3.Client) -> Result[R,
-    E] waits) -> Result[R, E] waits {
+pub fn stream_at_root[R, E](
+    mut client: s3.Client,
+    body: scoped fn(mut s3.Client) -> Result[R, E] waits,
+) -> Result[R, E] waits {
     let place = s3.set_prefix(mut client, string.new())
     let result = body(mut client)
     let _ = s3.set_prefix(mut client, take place)
@@ -109,14 +138,21 @@ pub fn stream_at_root[R, E](mut client: s3.Client, body: scoped fn(mut s3.Client
 
 // A removal has distinct Place and stream credentials. Ordinary claims use their
 // existing client, already positioned at the bucket root during a scan.
-pkg fn tail_head_read(mut client: s3.Client, mut place: Option[s3.Client], prefix: String,
-    mut raw: Bytes, deadline: u64) -> Result[(), types.Failure] waits {
+pkg fn tail_head_read(
+    mut client: s3.Client,
+    mut place: Option[s3.Client],
+    prefix: String,
+    mut raw: Bytes,
+    deadline: u64,
+) -> Result[(), types.Failure] waits {
     if let Some(mut scoped_place) = place {
         let _ = history.history_fetch(mut scoped_place, "head", mut raw, deadline)?
     } else {
-        let key = types.capacity(bound bytes format.round8(string.byte_len(prefix) + 4) {
-            stream_key(prefix, "head")
-        })?
+        let key = types.capacity(
+            bound bytes format.round8(string.byte_len(prefix) + 4) {
+                stream_key(prefix, "head")
+            },
+        )?
         let _ = history.history_fetch(mut client, key, mut raw, deadline)?
     }
     Ok(())

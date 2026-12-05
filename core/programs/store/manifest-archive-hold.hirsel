@@ -21,18 +21,38 @@ pub type DirArchiveHold: send {
 }
 
 pub fn unbound_archive_hold() -> DirArchiveHold {
-    DirArchiveHold(binding_id: 0, hold_bytes: 0, receipts: list.new(), prev_first: 1, acked_gen: 0,
-        acked_digest: 0, acked_seg: 0, released_gap: false)
+    DirArchiveHold(
+        binding_id: 0,
+        hold_bytes: 0,
+        receipts: list.new(),
+        prev_first: 1,
+        acked_gen: 0,
+        acked_digest: 0,
+        acked_seg: 0,
+        released_gap: false,
+    )
 }
 
-pub fn recovered_archive_hold(binding_id: u64, hold_bytes: Option[u64], prev_first: u64,
-    take receipts: List[HeldReceipt]) -> DirArchiveHold {
+pub fn recovered_archive_hold(
+    binding_id: u64,
+    hold_bytes: Option[u64],
+    prev_first: u64,
+    take receipts: List[HeldReceipt],
+) -> DirArchiveHold {
     let budget = match hold_bytes {
         Some(limit) => limit,
         None => 0u64,
     }
-    DirArchiveHold(binding_id, hold_bytes: budget, receipts: take receipts, prev_first,
-        acked_gen: 0, acked_digest: 0, acked_seg: 0, released_gap: false)
+    DirArchiveHold(
+        binding_id,
+        hold_bytes: budget,
+        receipts: take receipts,
+        prev_first,
+        acked_gen: 0,
+        acked_digest: 0,
+        acked_seg: 0,
+        released_gap: false,
+    )
 }
 
 pub type DirArchiveCutPlan {
@@ -48,12 +68,23 @@ pub type DirArchiveCutPlan {
     effective_hold_bytes: u64
 }
 
-pub fn empty_archive_cut_plan(binding_id: u64, prev_first: u64, hold_bytes: u64) ->
-    DirArchiveCutPlan {
-    DirArchiveCutPlan(new_binding: binding_id, new_prev_first: prev_first, archive_seg_first: None,
-        save_current_receipt: None, unlink_before_sync: list.new(), unlink_after_sync: list.new(),
-        kept_receipts: list.new(), protected_packs: map.new(), released_unarchived: false,
-        effective_hold_bytes: hold_bytes)
+pub fn empty_archive_cut_plan(
+    binding_id: u64,
+    prev_first: u64,
+    hold_bytes: u64,
+) -> DirArchiveCutPlan {
+    DirArchiveCutPlan(
+        new_binding: binding_id,
+        new_prev_first: prev_first,
+        archive_seg_first: None,
+        save_current_receipt: None,
+        unlink_before_sync: list.new(),
+        unlink_after_sync: list.new(),
+        kept_receipts: list.new(),
+        protected_packs: map.new(),
+        released_unarchived: false,
+        effective_hold_bytes: hold_bytes,
+    )
 }
 
 fn parse_canonical_u64(raw: Bytes, from: u64, end: u64) -> Option[u64] {
@@ -87,8 +118,11 @@ pub fn parse_archive_manifest_filename(raw: Bytes, from: u64, end: u64) -> Optio
     if total < 3 || raw[from] != b'm' || raw[from + 1] != b'-' {
         return None
     }
-    let temporary = total >= 7 && raw[end - 4] == b'.' && raw[end - 3] == b't' && raw[end - 2] ==
-        b'm' && raw[end - 1] == b'p'
+    let temporary = total >= 7
+        && raw[end - 4] == b'.'
+        && raw[end - 3] == b't'
+        && raw[end - 2] == b'm'
+        && raw[end - 1] == b'p'
     let digits_end = if temporary {
         end - 4
     } else {
@@ -103,8 +137,11 @@ pub fn parse_journal_filename(raw: Bytes, from: u64, end: u64) -> Option[(u64, b
     if total < 3 || raw[from] != b'j' || raw[from + 1] != b'-' {
         return None
     }
-    let is_end = total >= 7 && raw[end - 4] == b'.' && raw[end - 3] == b'e' && raw[end - 2] ==
-        b'n' && raw[end - 1] == b'd'
+    let is_end = total >= 7
+        && raw[end - 4] == b'.'
+        && raw[end - 3] == b'e'
+        && raw[end - 2] == b'n'
+        && raw[end - 1] == b'd'
     let digits_end = if is_end {
         end - 4
     } else {
@@ -115,13 +152,18 @@ pub fn parse_journal_filename(raw: Bytes, from: u64, end: u64) -> Option[(u64, b
 }
 
 pub fn archive_manifest_path(gen: u64, suffix: String) -> Result[String, types.Failure] {
-    disk_allocation(scoped fn() -> Result[String, types.Failure] {
-        types.capacity(disk_path("m-", gen, suffix))
-    })
+    disk_allocation(
+        scoped fn() -> Result[String, types.Failure] {
+            types.capacity(disk_path("m-", gen, suffix))
+        },
+    )
 }
 
-fn check_pack_header_present(d: Dir, id: types.StoreKey, seq: u64) -> Result[(),
-    types.Failure] waits {
+fn check_pack_header_present(
+    d: Dir,
+    id: types.StoreKey,
+    seq: u64,
+) -> Result[(), types.Failure] waits {
     let path = paged_pack_path(seq)?
     let mut file = match host.open(d, path, Read) {
         Ok(take opened) => take opened,
@@ -141,20 +183,51 @@ fn check_pack_header_present(d: Dir, id: types.StoreKey, seq: u64) -> Result[(),
 
 // Walks the three class-2 list roots of a matching `m-<g>` receipt, checks
 // disjointness and presence/header validity of every pack in its closure L ∪ C.
-pub fn validate_receipt_packs(d: Dir, id: types.StoreKey, path: String,
-    page_record: PageManifest) -> Result[List[u64], types.Failure] waits {
+pub fn validate_receipt_packs(
+    d: Dir,
+    id: types.StoreKey,
+    path: String,
+    page_record: PageManifest,
+) -> Result[List[u64], types.Failure] waits {
     let graph = PageGraph(stamps: map.new(), frames: map.new(), postorder: list.new())
     let mut lists = empty_listed_pages(true, take graph)
     let mut final_item: Option[u64] = None
     let mut directory = d
-    read_page_list(mut directory, id, page_record, page_record.pack_root, None, PackList,
-        mut final_item, mut lists, read_list_page)?
+    read_page_list(
+        mut directory,
+        id,
+        page_record,
+        page_record.pack_root,
+        None,
+        PackList,
+        mut final_item,
+        mut lists,
+        read_list_page,
+    )?
     final_item = None
-    read_page_list(mut directory, id, page_record, page_record.deferred_frees, None, DeferredList,
-        mut final_item, mut lists, read_list_page)?
+    read_page_list(
+        mut directory,
+        id,
+        page_record,
+        page_record.deferred_frees,
+        None,
+        DeferredList,
+        mut final_item,
+        mut lists,
+        read_list_page,
+    )?
     final_item = None
-    read_page_list(mut directory, id, page_record, page_record.lineage, None, LineageList,
-        mut final_item, mut lists, read_list_page)?
+    read_page_list(
+        mut directory,
+        id,
+        page_record,
+        page_record.lineage,
+        None,
+        LineageList,
+        mut final_item,
+        mut lists,
+        read_list_page,
+    )?
     validate_lineage_forks(path, page_record, lists.lineage.forks)?
     for (seq, _) in lists.class_two {
         if map.contains(lists.packs, seq) {
@@ -180,10 +253,14 @@ pub fn validate_receipt_packs(d: Dir, id: types.StoreKey, path: String,
 }
 
 fn scan_archive_manifest_entries(d: Dir) -> Result[List[(u64, bool)], types.Failure] waits {
-    let (take buf_init, take out_init) = disk_allocation(fn() -> Result[(Bytes, List[(u64, bool)]),
-        types.Failure] {
-        Ok((list.with_capacity(1024), list.new()))
-    })?
+    let (
+        take buf_init,
+        take out_init,
+    ) = disk_allocation(
+        fn() -> Result[(Bytes, List[(u64, bool)]), types.Failure] {
+            Ok((list.with_capacity(1024), list.new()))
+        },
+    )?
     let mut buf = take buf_init
     let mut out = take out_init
     let mut listing = disk_io(host.entries(d, None))?
@@ -210,12 +287,15 @@ fn scan_archive_manifest_entries(d: Dir) -> Result[List[(u64, bool)], types.Fail
         }
     }
     drop(take listing)
-    list.sort(mut out, fn(a: (u64, bool), b: (u64, bool)) -> Order {
-        match order.compare(a.0, b.0) {
-            Equal => order.compare(a.1, b.1),
-            other => other,
-        }
-    })
+    list.sort(
+        mut out,
+        fn(a: (u64, bool), b: (u64, bool)) -> Order {
+            match order.compare(a.0, b.0) {
+                Equal => order.compare(a.1, b.1),
+                other => other,
+            }
+        },
+    )
     Ok(take out)
 }
 
@@ -225,8 +305,11 @@ pub type CollectedArchiveHolds {
     stale_files: List[(u64, bool)]
 }
 
-fn collect_directory_archive_holds(d: Dir, id: types.StoreKey, current: PageManifest) -> Result[
-    CollectedArchiveHolds, types.Failure] waits {
+fn collect_directory_archive_holds(
+    d: Dir,
+    id: types.StoreKey,
+    current: PageManifest,
+) -> Result[CollectedArchiveHolds, types.Failure] waits {
     let found = scan_archive_manifest_entries(d)?
     let mut kept_receipts: List[HeldReceipt] = list.new()
     let mut protected_packs: Map[u64, ()] = map.new()
@@ -239,10 +322,14 @@ fn collect_directory_archive_holds(d: Dir, id: types.StoreKey, current: PageMani
         }
         let path = archive_manifest_path(gen, "")?
         let raw = disk_read_file(d, path, PAGE_MANIFEST_FILE_LIMIT)?
-        let (owner, take parsed) = disk_allocation(scoped fn() -> Result[(types.StoreKey,
-            PageManifest), types.Failure] {
-            disk_read_page_manifest(path, raw)
-        })?
+        let (
+            owner,
+            take parsed,
+        ) = disk_allocation(
+            scoped fn() -> Result[(types.StoreKey, PageManifest), types.Failure] {
+                disk_read_page_manifest(path, raw)
+            },
+        )?
         if !types.same(owner.hi, owner.lo, id.hi, id.lo) || parsed.generation != gen {
             return Error(format.disk_fault(path, 0, Header))
         }
@@ -258,9 +345,18 @@ fn collect_directory_archive_holds(d: Dir, id: types.StoreKey, current: PageMani
         }
         let digest = std.check.xxh3(raw, 0, list.len(raw))
         types.capacity(list.try_reserve(mut kept_receipts, 1))?
-        list.push(mut kept_receipts, HeldReceipt(generation: gen, binding_id: parsed.binding_id,
-            first_live: parsed.first_live, prev_first: parsed.prev_first,
-            manifest_bytes: list.len(raw), digest, packs: take packs))
+        list.push(
+            mut kept_receipts,
+            HeldReceipt(
+                generation: gen,
+                binding_id: parsed.binding_id,
+                first_live: parsed.first_live,
+                prev_first: parsed.prev_first,
+                manifest_bytes: list.len(raw),
+                digest,
+                packs: take packs,
+            ),
+        )
     }
     if current.binding_id != 0 {
         for (_, place) in retained_segment_packs(d, id, current.prev_first, current.first_live)? {
@@ -268,20 +364,30 @@ fn collect_directory_archive_holds(d: Dir, id: types.StoreKey, current: PageMani
             map.insert(mut protected_packs, place.pack, ())
         }
     }
-    Ok(CollectedArchiveHolds(kept_receipts: take kept_receipts,
-        protected_packs: take protected_packs, stale_files: take stale_files))
+    Ok(CollectedArchiveHolds(
+        kept_receipts: take kept_receipts,
+        protected_packs: take protected_packs,
+        stale_files: take stale_files,
+    ))
 }
 
 // Removes canonical `j-<seq>` and `j-<seq>.end` with `seq < prev_first` in O(1) memory.
-fn cleanup_segments_below(d: Dir, prev_first: u64, mut name: String) -> Result[(),
-    types.Failure] waits {
+fn cleanup_segments_below(
+    d: Dir,
+    prev_first: u64,
+    mut name: String,
+) -> Result[(), types.Failure] waits {
     if prev_first <= 1 {
         return Ok(())
     }
-    let (take buf_init, take batch_init) = disk_allocation(fn() -> Result[(Bytes, List[(u64,
-        bool)]), types.Failure] {
-        Ok((list.with_capacity(1024), list.with_capacity(64)))
-    })?
+    let (
+        take buf_init,
+        take batch_init,
+    ) = disk_allocation(
+        fn() -> Result[(Bytes, List[(u64, bool)]), types.Failure] {
+            Ok((list.with_capacity(1024), list.with_capacity(64)))
+        },
+    )?
     let mut buf = take buf_init
     let mut batch = take batch_init
     // Unbounded: batched directory rescans until a pass fits.
@@ -323,12 +429,15 @@ fn cleanup_segments_below(d: Dir, prev_first: u64, mut name: String) -> Result[(
         if list.len(batch) == 0 {
             break
         }
-        list.sort(mut batch, fn(a: (u64, bool), b: (u64, bool)) -> Order {
-            match order.compare(a.0, b.0) {
-                Equal => order.compare(a.1, b.1),
-                other => other,
-            }
-        })
+        list.sort(
+            mut batch,
+            fn(a: (u64, bool), b: (u64, bool)) -> Order {
+                match order.compare(a.0, b.0) {
+                    Equal => order.compare(a.1, b.1),
+                    other => other,
+                }
+            },
+        )
         let mut removed_any = false
         for (seq, is_end) in batch {
             string.truncate(mut name, 0)
@@ -351,12 +460,18 @@ fn cleanup_segments_below(d: Dir, prev_first: u64, mut name: String) -> Result[(
 // matching older `m-<g>` receipts BEFORE any erasure, protect their union of
 // pack closures and `[prev_first, first_live)` segments when bound, and remove
 // stale/future receipts, dead packs and obsolete segments.
-pub fn directory_cleanup_plan(d: Dir, id: types.StoreKey, validated: ValidatedPageManifest,
-    introduced: List[Arc[format.DirectBlob]]) -> Result[CollectedArchiveHolds,
-    types.Failure] waits {
+pub fn directory_cleanup_plan(
+    d: Dir,
+    id: types.StoreKey,
+    validated: ValidatedPageManifest,
+    introduced: List[Arc[format.DirectBlob]],
+) -> Result[CollectedArchiveHolds, types.Failure] waits {
     let mut holds = collect_directory_archive_holds(d, id, validated.manifest)?
-    types.capacity(map.try_reserve(mut holds.protected_packs, map.len(validated.inventory) +
-        list.len(introduced)))?
+    types
+        .capacity(map.try_reserve(
+        mut holds.protected_packs,
+        map.len(validated.inventory) + list.len(introduced),
+    ))?
     for (seq, row) in validated.inventory {
         if row.foreign != None {
             continue
@@ -367,8 +482,8 @@ pub fn directory_cleanup_plan(d: Dir, id: types.StoreKey, validated: ValidatedPa
         if place.len > validated.manifest.limits.value {
             return Error(format.disk_fault("MANIFEST", 72, Malformed))
         }
-        if place.pack < validated.manifest.next_pack || place.stamp <
-            validated.manifest.next_stamp {
+        if place.pack < validated.manifest.next_pack
+            || place.stamp < validated.manifest.next_stamp {
             return Error(format.disk_fault("MANIFEST", 72, Order))
         }
         map.insert(mut holds.protected_packs, place.pack, ())
@@ -378,8 +493,10 @@ pub fn directory_cleanup_plan(d: Dir, id: types.StoreKey, validated: ValidatedPa
 
 // Journal-only packs below the installed frontier belong to old receipts.
 // Feed their names to the next cut's ordinary lease-aware retirement.
-pub fn carry_historical_packs(mut state: PackDiskState, kept: Map[u64, ()]) -> Result[(),
-    types.Failure] {
+pub fn carry_historical_packs(
+    mut state: PackDiskState,
+    kept: Map[u64, ()],
+) -> Result[(), types.Failure] {
     for (seq, _) in kept {
         if seq >= state.next_pack {
             continue
@@ -392,26 +509,39 @@ pub fn carry_historical_packs(mut state: PackDiskState, kept: Map[u64, ()]) -> R
     Ok(())
 }
 
-pub fn cleanup_page_manifest_with_holds(d: Dir, current: PageManifest,
-    take holds: CollectedArchiveHolds, take mirror: Option[ManifestMirror]) -> Result[List[
-    HeldReceipt], types.Failure] waits {
-    let (take kept, _) = cleanup_page_manifest_with_holds_counted(d, current, take holds,
-        take mirror)?
+pub fn cleanup_page_manifest_with_holds(
+    d: Dir,
+    current: PageManifest,
+    take holds: CollectedArchiveHolds,
+    take mirror: Option[ManifestMirror],
+) -> Result[List[HeldReceipt], types.Failure] waits {
+    let (
+        take kept,
+        _,
+    ) = cleanup_page_manifest_with_holds_counted(d, current, take holds, take mirror)?
     Ok(take kept)
 }
 
 // The shared counted cleanup of every writable Directory recovery. The
 // selected MANIFEST occupies both physical slots durably before the first
 // unlink (§3.2 open row): an O1 or mirror error returns before any removal.
-pub fn cleanup_page_manifest_with_holds_counted(d: Dir, current: PageManifest,
-    take holds: CollectedArchiveHolds, take mirror: Option[ManifestMirror]) -> Result[(List[
-    HeldReceipt], u64), types.Failure] waits {
+pub fn cleanup_page_manifest_with_holds_counted(
+    d: Dir,
+    current: PageManifest,
+    take holds: CollectedArchiveHolds,
+    take mirror: Option[ManifestMirror],
+) -> Result[(List[HeldReceipt], u64), types.Failure] waits {
     complete_manifest_mirror(d, take mirror)?
-    let CollectedArchiveHolds(kept_receipts: take kept_receipts,
-        protected_packs: take protected_packs, stale_files: take stale_files) = take holds
-    let mut name = disk_allocation(scoped fn() -> Result[String, types.Failure] {
-        Ok(string.with_capacity(32))
-    })?
+    let CollectedArchiveHolds(
+        kept_receipts: take kept_receipts,
+        protected_packs: take protected_packs,
+        stale_files: take stale_files,
+    ) = take holds
+    let mut name = disk_allocation(
+        scoped fn() -> Result[String, types.Failure] {
+            Ok(string.with_capacity(32))
+        },
+    )?
     let mut sweep_entries = 0u64
     let _ = disk_remove_optional(d, "MANIFEST.tmp")?
     for (gen, temporary) in stale_files {
@@ -423,8 +553,12 @@ pub fn cleanup_page_manifest_with_holds_counted(d: Dir, current: PageManifest,
         }
         let _ = disk_remove_optional(d, name)?
     }
-    sweep_entries += cleanup_dead_packs_keeping_counted(d, map.new(), Some(view protected_packs),
-        mut name)?
+    sweep_entries += cleanup_dead_packs_keeping_counted(
+        d,
+        map.new(),
+        Some(view protected_packs),
+        mut name,
+    )?
     if current.binding_id == 0 {
         for old in current.prev_first .. current.first_live {
             sweep_entries += 1u64
@@ -449,9 +583,16 @@ fn optional_file_size(d: Dir, path: String) -> Result[u64, types.Failure] waits 
     }
 }
 
-fn compute_extra_hold_bytes(d: Dir, journal_packs: List[(u64, Arc[format.DirectBlob])],
-    candidates: List[HeldReceipt], start_idx: u64, live_packs_next: Map[u64, ()], seg_from: u64,
-    seg_end: u64, ordinary_prev_first: u64) -> Result[Option[u64], types.Failure] waits {
+fn compute_extra_hold_bytes(
+    d: Dir,
+    journal_packs: List[(u64, Arc[format.DirectBlob])],
+    candidates: List[HeldReceipt],
+    start_idx: u64,
+    live_packs_next: Map[u64, ()],
+    seg_from: u64,
+    seg_end: u64,
+    ordinary_prev_first: u64,
+) -> Result[Option[u64], types.Failure] waits {
     let mut total = Some(0u64)
     let mut seen_packs: Map[u64, ()] = map.new()
     for i in start_idx .. list.len(candidates) {
@@ -467,8 +608,9 @@ fn compute_extra_hold_bytes(d: Dir, journal_packs: List[(u64, Arc[format.DirectB
         }
     }
     for (segment, place) in journal_packs {
-        if segment >= seg_from && !map.contains(live_packs_next, place.pack) && !map.contains(
-            seen_packs, place.pack) {
+        if segment >= seg_from
+            && !map.contains(live_packs_next, place.pack)
+            && !map.contains(seen_packs, place.pack) {
             types.capacity(map.try_reserve(mut seen_packs, 1))?
             map.insert(mut seen_packs, place.pack, ())
             total = format.archive_sum(total, place.pack_len)
@@ -484,10 +626,19 @@ fn compute_extra_hold_bytes(d: Dir, journal_packs: List[(u64, Arc[format.DirectB
     Ok(total)
 }
 
-pub fn plan_directory_archive_cut(d: Dir, id: types.StoreKey, hold: DirArchiveHold,
-    target_binding: Option[u64], current_gen: u64, old_first_live: u64, new_first_live: u64,
-    ordinary_prev_first: u64, export_lease_first: Option[u64], live_packs_old: List[u64],
-    live_packs_next: Map[u64, ()]) -> Result[DirArchiveCutPlan, types.Failure] waits {
+pub fn plan_directory_archive_cut(
+    d: Dir,
+    id: types.StoreKey,
+    hold: DirArchiveHold,
+    target_binding: Option[u64],
+    current_gen: u64,
+    old_first_live: u64,
+    new_first_live: u64,
+    ordinary_prev_first: u64,
+    export_lease_first: Option[u64],
+    live_packs_old: List[u64],
+    live_packs_next: Map[u64, ()],
+) -> Result[DirArchiveCutPlan, types.Failure] waits {
     let new_binding = match target_binding {
         Some(b) => b,
         None => hold.binding_id,
@@ -523,12 +674,18 @@ pub fn plan_directory_archive_cut(d: Dir, id: types.StoreKey, hold: DirArchiveHo
         for r in hold.receipts {
             list.push(mut after, r.generation)
         }
-        return Ok(DirArchiveCutPlan(new_binding: 0,
+        return Ok(DirArchiveCutPlan(
+            new_binding: 0,
             new_prev_first: order.min(ordinary_prev_first, hold.prev_first),
-            archive_seg_first: None, save_current_receipt: None, unlink_before_sync: list.new(),
-            unlink_after_sync: take after, kept_receipts: list.new(),
-            protected_packs: take protected_packs, released_unarchived: false,
-            effective_hold_bytes: 0))
+            archive_seg_first: None,
+            save_current_receipt: None,
+            unlink_before_sync: list.new(),
+            unlink_after_sync: take after,
+            kept_receipts: list.new(),
+            protected_packs: take protected_packs,
+            released_unarchived: false,
+            effective_hold_bytes: 0,
+        ))
     }
     let effective_budget = hold.hold_bytes
     // Bind cut (Unbound -> Bound, or rebind to a new binding_id): fresh start at generation g+1.
@@ -538,11 +695,18 @@ pub fn plan_directory_archive_cut(d: Dir, id: types.StoreKey, hold: DirArchiveHo
         for r in hold.receipts {
             list.push(mut after, r.generation)
         }
-        return Ok(DirArchiveCutPlan(new_binding, new_prev_first: bound_lease_floor,
-            archive_seg_first: None, save_current_receipt: None, unlink_before_sync: list.new(),
-            unlink_after_sync: take after, kept_receipts: list.new(),
-            protected_packs: take protected_packs, released_unarchived: false,
-            effective_hold_bytes: effective_budget))
+        return Ok(DirArchiveCutPlan(
+            new_binding,
+            new_prev_first: bound_lease_floor,
+            archive_seg_first: None,
+            save_current_receipt: None,
+            unlink_before_sync: list.new(),
+            unlink_after_sync: take after,
+            kept_receipts: list.new(),
+            protected_packs: take protected_packs,
+            released_unarchived: false,
+            effective_hold_bytes: effective_budget,
+        ))
     }
     // Bound -> Bound cut: preserve unarchived receipts and segments within `hold_bytes`.
     let mut ordinary_packs: Map[u64, ()] = clone(live_packs_next)
@@ -552,8 +716,10 @@ pub fn plan_directory_archive_cut(d: Dir, id: types.StoreKey, hold: DirArchiveHo
     }
     let current_raw = read_page_manifest_bytes(d)?
     let current_digest = std.check.xxh3(current_raw, 0, list.len(current_raw))
-    let need_current = !(hold.acked_gen > current_gen || (hold.acked_gen == current_gen &&
-        hold.acked_digest == current_digest))
+    let need_current = !(
+        hold.acked_gen > current_gen
+            || (hold.acked_gen == current_gen && hold.acked_digest == current_digest)
+    )
     let mut candidates: List[HeldReceipt] = list.new()
     let mut unlink_after: List[u64] = list.new()
     for r in hold.receipts {
@@ -567,10 +733,18 @@ pub fn plan_directory_archive_cut(d: Dir, id: types.StoreKey, hold: DirArchiveHo
     }
     if need_current {
         types.capacity(list.try_reserve(mut candidates, 1))?
-        list.push(mut candidates, HeldReceipt(generation: current_gen, binding_id: new_binding,
-            first_live: old_first_live, prev_first: hold.prev_first,
-            manifest_bytes: list.len(current_raw), digest: current_digest,
-            packs: clone(live_packs_old)))
+        list.push(
+            mut candidates,
+            HeldReceipt(
+                generation: current_gen,
+                binding_id: new_binding,
+                first_live: old_first_live,
+                prev_first: hold.prev_first,
+                manifest_bytes: list.len(current_raw),
+                digest: current_digest,
+                packs: clone(live_packs_old),
+            ),
+        )
     }
     let n = list.len(candidates)
     let mut chosen = n
@@ -587,8 +761,16 @@ pub fn plan_directory_archive_cut(d: Dir, id: types.StoreKey, hold: DirArchiveHo
         } else {
             candidates[start_idx].first_live
         }
-        let extra = compute_extra_hold_bytes(d, journal_packs, candidates, start_idx,
-            ordinary_packs, seg_from, new_first_live, bound_lease_floor)?
+        let extra = compute_extra_hold_bytes(
+            d,
+            journal_packs,
+            candidates,
+            start_idx,
+            ordinary_packs,
+            seg_from,
+            new_first_live,
+            bound_lease_floor,
+        )?
         if format.archive_fits(extra, effective_budget) {
             chosen = start_idx
             chosen_seg_from = seg_from
@@ -607,8 +789,16 @@ pub fn plan_directory_archive_cut(d: Dir, id: types.StoreKey, hold: DirArchiveHo
                 old_first_live
             }
             if unacked_seg < new_first_live {
-                let extra = compute_extra_hold_bytes(d, journal_packs, candidates, n,
-                    ordinary_packs, unacked_seg, new_first_live, bound_lease_floor)?
+                let extra = compute_extra_hold_bytes(
+                    d,
+                    journal_packs,
+                    candidates,
+                    n,
+                    ordinary_packs,
+                    unacked_seg,
+                    new_first_live,
+                    bound_lease_floor,
+                )?
                 if format.archive_fits(extra, effective_budget) {
                     chosen_seg_from = unacked_seg
                 } else {
@@ -659,11 +849,18 @@ pub fn plan_directory_archive_cut(d: Dir, id: types.StoreKey, hold: DirArchiveHo
         None
     }
     let new_prev_first = order.min(bound_lease_floor, chosen_seg_from)
-    Ok(DirArchiveCutPlan(new_binding, new_prev_first, archive_seg_first,
-        save_current_receipt: take save_current_receipt, unlink_before_sync: take unlink_before,
-        unlink_after_sync: take unlink_after, kept_receipts: take kept_receipts,
-        protected_packs: take protected_packs, released_unarchived,
-        effective_hold_bytes: effective_budget))
+    Ok(DirArchiveCutPlan(
+        new_binding,
+        new_prev_first,
+        archive_seg_first,
+        save_current_receipt: take save_current_receipt,
+        unlink_before_sync: take unlink_before,
+        unlink_after_sync: take unlink_after,
+        kept_receipts: take kept_receipts,
+        protected_packs: take protected_packs,
+        released_unarchived,
+        effective_hold_bytes: effective_budget,
+    ))
 }
 
 // Publishes a Directory cut MANIFEST with §15.7 exact crash ordering:
@@ -672,8 +869,11 @@ pub fn plan_directory_archive_cut(d: Dir, id: types.StoreKey, hold: DirArchiveHo
 // 3. First `sync_dir` (barriers new packs, released unlinks, and `m-<g>` rename).
 // 4. Write, sync, and rename `MANIFEST.tmp` -> `MANIFEST`.
 // 5. Second `sync_dir`.
-pub fn publish_directory_cut_manifest(d: Dir, raw: Bytes, plan: DirArchiveCutPlan) -> Result[(),
-    types.Failure] waits {
+pub fn publish_directory_cut_manifest(
+    d: Dir,
+    raw: Bytes,
+    plan: DirArchiveCutPlan,
+) -> Result[(), types.Failure] waits {
     for gen in plan.unlink_before_sync {
         let path = archive_manifest_path(gen, "")?
         let _ = disk_remove_optional(d, path)?

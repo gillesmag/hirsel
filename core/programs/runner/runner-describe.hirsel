@@ -9,8 +9,10 @@ pub type Described: codec + shareable + send {
 }
 
 // The export list in registration order: the codec of List[Described].
-pub fn describe[G: send, H: shareable + inert + send](r: Registry[G, H], mut out: Bytes) -> Result[
-    (), std.codec.EncodeError] {
+pub fn describe[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    mut out: Bytes,
+) -> Result[(), std.codec.EncodeError] {
     let c: std.codec.Codec[Described] = std.codec.of()
     let count = list.len(r.t.exported)
     if count > 0xffffffffu64 {
@@ -69,8 +71,10 @@ pub type Describe: send {
     sizing: Option[SizingDeclaration],
 }
 
-fn http_release_digest(exported: List[Exported], bindings: List[HttpDescribe]) -> Result[Bytes,
-    std.codec.EncodeError] {
+fn http_release_digest(
+    exported: List[Exported],
+    bindings: List[HttpDescribe],
+) -> Result[Bytes, std.codec.EncodeError] {
     let entries = release_digest(exported)?
     if list.len(bindings) == 0u64 {
         return Ok(take entries)
@@ -92,8 +96,11 @@ fn http_release_digest(exported: List[Exported], bindings: List[HttpDescribe]) -
     Ok(take out)
 }
 
-fn contract_release(exported: List[Exported], bindings: List[HttpDescribe], hooks: List[
-    HookContract]) -> Result[Bytes, std.codec.EncodeError] {
+fn contract_release(
+    exported: List[Exported],
+    bindings: List[HttpDescribe],
+    hooks: List[HookContract],
+) -> Result[Bytes, std.codec.EncodeError] {
     let base = http_release_digest(exported, bindings)?
     if list.len(hooks) == 0u64 {
         return Ok(take base)
@@ -136,21 +143,29 @@ fn preview_old_entries(payload: Bytes) -> Result[List[Exported], RegisterError] 
     }
 }
 
-fn preview_answers[G: send, H: shareable + inert + send](r: Registry[G, H], previous: Bytes) ->
-    Result[List[Entry], RegisterError] {
+fn preview_answers[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    previous: Bytes,
+) -> Result[List[Entry], RegisterError] {
     let old = preview_old_entries(previous)?
     let mut answers: List[Entry] = list.with_capacity(list.len(old))
     for i in 0u64 .. list.len(old) {
         let row = view old[i]
-        let key = entry_key(view row.described.identity, row.args_fp, row.result_fp,
-            row.described.recovery)
+        let key = entry_key(
+            view row.described.identity,
+            row.args_fp,
+            row.result_fp,
+            row.described.recovery,
+        )
         list.push(mut answers, answer_want(r, key, int.narrow(i)))
     }
     Ok(take answers)
 }
 
-fn encode_preview(take description: Describe, take answers: List[Entry]) -> Result[Bytes,
-    RegisterError] {
+fn encode_preview(
+    take description: Describe,
+    take answers: List[Entry],
+) -> Result[Bytes, RegisterError] {
     let release = described_release(description) ?=> |_| Bounds
     let preview = Preview(describe: take description, release: take release, answers: take answers)
     Ok(encode_preview_value(preview) ?=> |_| Bounds)
@@ -189,8 +204,8 @@ pub fn decode_preview(raw: Bytes) -> Result[Preview, store.Error] {
     let mut at = 1u64
     let description = take_description(raw, mut at)?
     let release = std.codec.take_bytes(raw, mut at) ?=> Decode
-    let answers = std.codec.take_list(raw, mut at, (std.codec.of() : std.codec.Codec[
-        Entry])) ?=> Decode
+    let answers = std.codec.take_list(raw, mut at, (std.codec.of() : std.codec.Codec[Entry]))
+        ?=> Decode
     if at != list.len(raw) {
         return Error(Decode(Trailing(at)))
     }
@@ -219,36 +234,63 @@ pub fn encode_describe(description: Describe) -> Result[Bytes, std.codec.EncodeE
     std.codec.encode(std.codec.of_string(), mut out, description.target)?
     std.codec.put_u64(mut out, description.n_place)
     std.codec.encode(std.codec.of_bytes(), mut out, description.revision)?
-    std.codec.encode((std.codec.of() : std.codec.Codec[List[Exported]]), mut out,
-        description.exported)?
-    std.codec.encode((std.codec.of() : std.codec.Codec[List[store.DeclaredCollection]]), mut out,
-        description.tables)?
-    std.codec.encode((std.codec.of() : std.codec.Codec[List[HttpDescribe]]), mut out,
-        description.bindings)?
-    std.codec.encode((std.codec.of() : std.codec.Codec[List[HookContract]]), mut out,
-        description.hooks)?
+    std.codec.encode(
+        (std.codec.of() : std.codec.Codec[List[Exported]]),
+        mut out,
+        description.exported,
+    )?
+    std.codec.encode(
+        (std.codec.of() : std.codec.Codec[List[store.DeclaredCollection]]),
+        mut out,
+        description.tables,
+    )?
+    std.codec.encode(
+        (std.codec.of() : std.codec.Codec[List[HttpDescribe]]),
+        mut out,
+        description.bindings,
+    )?
+    std.codec.encode(
+        (std.codec.of() : std.codec.Codec[List[HookContract]]),
+        mut out,
+        description.hooks,
+    )?
     std.codec.put_bool(mut out, description.bucket_cutover)
     put_sizing_declaration(mut out, description.sizing)?
     Ok(take out)
 }
 
-fn describe_registered[G: send, H: shareable + inert + send](take image: ReleaseImage, n_place: u64,
-    take r: Registry[G, H], take tables: List[store.DeclaredCollection], take preview: Option[List[
-    Entry]]) -> Result[Bytes, RegisterError] {
+fn describe_registered[G: send, H: shareable + inert + send](
+    take image: ReleaseImage,
+    n_place: u64,
+    take r: Registry[G, H],
+    take tables: List[store.DeclaredCollection],
+    take preview: Option[List[Entry]],
+) -> Result[Bytes, RegisterError] {
     let hooks = session_contracts(r)
     let ReleaseImage(digest: take digest, target: take target, revision: take revision) = take image
-    let description = Describe(digest: take digest, target: take target, n_place,
-        revision: take revision, exported: clone(r.t.exported), tables: take tables,
-        bindings: clone(r.t.bindings), hooks: take hooks, bucket_cutover: r.bucket_cutover,
-        sizing: clone(r.sizing))
+    let description = Describe(
+        digest: take digest,
+        target: take target,
+        n_place,
+        revision: take revision,
+        exported: clone(r.t.exported),
+        tables: take tables,
+        bindings: clone(r.t.bindings),
+        hooks: take hooks,
+        bucket_cutover: r.bucket_cutover,
+        sizing: clone(r.sizing),
+    )
     if let Some(take answers) = take preview {
         return encode_preview(take description, take answers)
     }
     Ok(encode_describe(description) ?=> |_| Bounds)
 }
 
-fn preview_schema[H](clock: Clock, raw: Bytes, schema: StaticFn[fn(mut store.Declare) -> Result[H,
-    store.Error]]) -> Result[Option[String], store.Error] {
+fn preview_schema[H](
+    clock: Clock,
+    raw: Bytes,
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+) -> Result[Option[String], store.Error] {
     let snapshot = match store.decode_catalog_snapshot(raw, describe_version()) {
         Ok(take captured) => take captured,
         Error(NewStore(found)) => return Ok(Some(store.new_store_text(found))),
@@ -274,63 +316,73 @@ fn preview_schema[H](clock: Clock, raw: Bytes, schema: StaticFn[fn(mut store.Dec
 
 type DescribeSource = FromLaunch(LaunchEnv) | FromImage(ReleaseImage, Option[Bytes])
 
-fn describe_response[G: send, H: shareable + inert + send](input: DescribeSource, n_place: u64,
-    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]], clock: Clock,
-    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]]) -> Result[Result[Bytes,
-    RegisterError], store.Error] {
+fn describe_response[G: send, H: shareable + inert + send](
+    input: DescribeSource,
+    n_place: u64,
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    clock: Clock,
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+) -> Result[Result[Bytes, RegisterError], store.Error] {
     let run = code.callable(place)
     // The isolate's cause cell belongs to the parent, outside n_place.
-    let ran = isolate(scoped fn() -> Result[Result[Result[Bytes, RegisterError], store.Error],
-        Capacity] {
-        bound bytes n_place {
-            let mut r: Registry[G, H] = registry()
-            let payload: Option[Bytes] = match input {
-                FromLaunch(launch) => match launch.preview {
-                    Some(span) => Some(launch_bytes(span)),
-                    None => None,
-                },
-                FromImage(_, preview) => clone(preview),
-            }
-            let preview = if let Some(raw) = payload {
-                let codec: std.codec.Codec[(Bytes, Bytes)] = std.codec.of()
-                let Ok((take entries, take snapshot)) = std.codec.decode(codec, raw) else {
-                    return Ok(Ok(Error(Bounds)))
-                }
-                match preview_schema(clock, snapshot, schema) {
-                    Ok(Some(take why)) => return Ok(Ok(encode_preview_refusal(why))),
-                    Ok(None) => (),
-                    Error(take problem) => return Ok(Error(take problem)),
-                }
-                Some(take entries)
-            } else {
-                None
-            }
-            match run(mut r) {
-                Ok(()) => match store.describe_declarations(clock, schema) {
-                    Ok(take tables) => {
-                        let answers = match preview {
-                            Some(entries) => match preview_answers(r, entries) {
-                                Ok(take made) => Some(take made),
-                                Error(take problem) => return Ok(Ok(Error(take problem))),
-                            },
-                            None => None,
-                        }
-                        let image: ReleaseImage = match input {
-                            FromLaunch(words) => installed_release_image(words),
-                            FromImage(identity, _) => clone(identity),
-                        }
-                        Ok(describe_registered(take image, n_place, take r, take tables,
-                            take answers))
+    let ran = isolate(
+        scoped fn() -> Result[Result[Result[Bytes, RegisterError], store.Error], Capacity] {
+            bound bytes n_place {
+                let mut r: Registry[G, H] = registry()
+                let payload: Option[Bytes] = match input {
+                    FromLaunch(launch) => match launch.preview {
+                        Some(span) => Some(launch_bytes(span)),
+                        None => None,
                     },
-                    Error(take problem) => Error(take problem),
-                },
-                Error(take e) => Ok(Error(take e)),
+                    FromImage(_, preview) => clone(preview),
+                }
+                let preview = if let Some(raw) = payload {
+                    let codec: std.codec.Codec[(Bytes, Bytes)] = std.codec.of()
+                    let Ok((take entries, take snapshot)) = std.codec.decode(codec, raw) else {
+                        return Ok(Ok(Error(Bounds)))
+                    }
+                    match preview_schema(clock, snapshot, schema) {
+                        Ok(Some(take why)) => return Ok(Ok(encode_preview_refusal(why))),
+                        Ok(None) => (),
+                        Error(take problem) => return Ok(Error(take problem)),
+                    }
+                    Some(take entries)
+                } else {
+                    None
+                }
+                match run(mut r) {
+                    Ok(()) => match store.describe_declarations(clock, schema) {
+                        Ok(take tables) => {
+                            let answers = match preview {
+                                Some(entries) => match preview_answers(r, entries) {
+                                    Ok(take made) => Some(take made),
+                                    Error(take problem) => return Ok(Ok(Error(take problem))),
+                                },
+                                None => None,
+                            }
+                            let image: ReleaseImage = match input {
+                                FromLaunch(words) => installed_release_image(words),
+                                FromImage(identity, _) => clone(identity),
+                            }
+                            Ok(describe_registered(
+                                take image,
+                                n_place,
+                                take r,
+                                take tables,
+                                take answers,
+                            ))
+                        },
+                        Error(take problem) => Error(take problem),
+                    },
+                    Error(take e) => Ok(Error(take e)),
+                }
             }
-        }
-    })
+        },
+    )
     match take ran {
-        Ok(Ok(Ok(Ok(Error(Full(c)))))) => Ok(
-            Error(GrantFull(grant_shortage(PlaceRegistration, n_place, c)))),
+        Ok(
+            Ok(Ok(Ok(Error(Full(c))))),
+        ) => Ok(Error(GrantFull(grant_shortage(PlaceRegistration, n_place, c)))),
         Ok(Ok(Ok(take answer))) => take answer,
         Ok(Ok(Error(c))) => Ok(Error(GrantFull(hosting_grant(c)))),
         Ok(Error(causes)) => {
@@ -348,9 +400,12 @@ fn describe_response[G: send, H: shareable + inert + send](input: DescribeSource
 
 // The checked Serve entry supplies three named, closed functions. A describe
 // launch finishes before the package factory receives its grants.
-pub fn launch_factory[G: send, H: shareable + inert + send, F](clock: Clock, place: StaticFn[fn(
-    mut Registry[G, H]) -> Result[(), RegisterError]], schema: StaticFn[fn(mut store.Declare) ->
-    Result[H, store.Error]], factory: StaticFn[F]) -> Result[Option[StaticFn[F]], Exit] {
+pub fn launch_factory[G: send, H: shareable + inert + send, F](
+    clock: Clock,
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+    factory: StaticFn[F],
+) -> Result[Option[StaticFn[F]], Exit] {
     if prepare_projection() {
         return Ok(Some(factory))
     }
@@ -365,11 +420,19 @@ pub fn launch_factory[G: send, H: shareable + inert + send, F](clock: Clock, pla
     Ok(Some(factory))
 }
 
-fn describe_launch[G: send, H: shareable + inert + send](launch: LaunchEnv, place: StaticFn[fn(
-    mut Registry[G, H]) -> Result[(), RegisterError]], clock: Clock, schema: StaticFn[fn(
-    mut store.Declare) -> Result[H, store.Error]]) -> Result[(), Exit] {
-    let error: DescribeError = match describe_response(FromLaunch(launch), launch.n_place, place,
-        clock, schema) {
+fn describe_launch[G: send, H: shareable + inert + send](
+    launch: LaunchEnv,
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    clock: Clock,
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+) -> Result[(), Exit] {
+    let error: DescribeError = match describe_response(
+        FromLaunch(launch),
+        launch.n_place,
+        place,
+        clock,
+        schema,
+    ) {
         Ok(Ok(take payload)) => return if launch_emit(payload) {
             Ok(())
         } else {
@@ -421,8 +484,12 @@ fn wait_for_host_stop(take stop: HostStop) -> () waits {
     let _ = channel.send(to, ())
 }
 
-pub fn serve_main(process: Process, errors: Stderr, tasks: Tasks, start_server: scoped fn(
-    take Receiver[()]) -> Result[Ended, MainError] waits) -> Result[(), Exit] waits {
+pub fn serve_main(
+    process: Process,
+    errors: Stderr,
+    tasks: Tasks,
+    start_server: scoped fn(take Receiver[()]) -> Result[Ended, MainError] waits,
+) -> Result[(), Exit] waits {
     let (take waiting, take stop) = host_stop(process, tasks)
     let ended = start_server(take stop)
     finish_hosted(take waiting, take ended, errors)

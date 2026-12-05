@@ -42,7 +42,10 @@ pub type Refusal: codec + key + send =
     | Denied
     | BoundExhausted
 
-pub type Consumption[H: key + shareable, R: key + shareable]: codec + send =
+pub type Consumption[
+    H: key + shareable,
+    R: key + shareable,
+]: codec + send =
     Admitted(Checkout[H, R], RetryClass)
     | Replayed(Checkout[H, R])
     | Pending

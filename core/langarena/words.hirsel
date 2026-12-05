@@ -9,9 +9,13 @@ fn tally(source: String) -> Result[u32, helper.Error] {
         if string.byte_len(word) == 0 {
             continue
         }
-        let present = map.update(mut frequencies, word, fn(mut count: u32) {
-            count += 1
-        })
+        let present = map.update(
+            mut frequencies,
+            word,
+            fn(mut count: u32) {
+                count += 1
+            },
+        )
         if present == None {
             let key = string.from(word)
             map.insert(mut frequencies, take key, 1u32)
@@ -29,8 +33,12 @@ fn tally(source: String) -> Result[u32, helper.Error] {
     Ok(int.wrapping_add(a, int.narrow(map.len(frequencies))))
 }
 
-pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: u64) -> Result[u32,
-    helper.Error] {
+pub fn dispatch(
+    config: helper.Settings,
+    name: String,
+    warmup: u64,
+    iterations: u64,
+) -> Result[u32, helper.Error] {
     if name != "Etc::Words" {
         return Error(UnknownTask)
     }
@@ -60,8 +68,12 @@ pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: 
 }
 
 pub fn main(out: Stdout, d: Dir, argv: Args) -> Result[(), Exit] waits {
-    harness.main(out, d, argv, fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32,
-        helper.Error] {
-        dispatch(c, n, w, i)
-    })
+    harness.main(
+        out,
+        d,
+        argv,
+        fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32, helper.Error] {
+            dispatch(c, n, w, i)
+        },
+    )
 }

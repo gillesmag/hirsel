@@ -24,11 +24,21 @@ pub type ArchiveReview: send {
 
 pub type ArchiveCheck = DescribeArchive | VerifyReferences | VerifyGraphs
 
-pub fn review_archive(mut src: s3.Client, parent: StoreId, check: ArchiveCheck, scratch: Dir,
-    op_ms: u64) -> Result[ArchiveReview, Error] waits {
+pub fn review_archive(
+    mut src: s3.Client,
+    parent: StoreId,
+    check: ArchiveCheck,
+    scratch: Dir,
+    op_ms: u64,
+) -> Result[ArchiveReview, Error] waits {
     let key = store_key_to_rep(parent)
-    let Some((take head, tag)) = failure_result_from_rep(
-        history.archive_head_fetch(mut src, key, s3.deadline_after_ms(src, op_ms)))? else {
+    let Some(
+        (take head, tag),
+    ) = failure_result_from_rep(history.archive_head_fetch(
+        mut src,
+        key,
+        s3.deadline_after_ms(src, op_ms),
+    ))? else {
         return Error(NotFound)
     }
     let mut verified: Option[List[VerifiedArchiveInterval]] = match check {
@@ -39,12 +49,22 @@ pub fn review_archive(mut src: s3.Client, parent: StoreId, check: ArchiveCheck, 
     match take result {
         Ok(take intervals) => {
             let recovery_window = review_recovery_window(mut src, head, check, op_ms)?
-            Ok(ArchiveReview(head: take head, intervals: take intervals, tag,
-                verified_intervals: take verified, recovery_window: take recovery_window))
+            Ok(ArchiveReview(
+                head: take head,
+                intervals: take intervals,
+                tag,
+                verified_intervals: take verified,
+                recovery_window: take recovery_window,
+            ))
         },
         Error(Remote(NotFound)) => {
-            let Some((take latest_head, latest_tag)) = failure_result_from_rep(
-                history.archive_head_fetch(mut src, key, s3.deadline_after_ms(src, op_ms)))? else {
+            let Some(
+                (take latest_head, latest_tag),
+            ) = failure_result_from_rep(history.archive_head_fetch(
+                mut src,
+                key,
+                s3.deadline_after_ms(src, op_ms),
+            ))? else {
                 return Error(Lost)
             }
             if latest_head.binding_id != head.binding_id {
@@ -59,8 +79,12 @@ pub fn review_archive(mut src: s3.Client, parent: StoreId, check: ArchiveCheck, 
     }
 }
 
-fn review_recovery_window(mut src: s3.Client, head: format.ArchiveHeadRep, check: ArchiveCheck,
-    op_ms: u64) -> Result[Option[ArchiveWindowReview], Error] waits {
+fn review_recovery_window(
+    mut src: s3.Client,
+    head: format.ArchiveHeadRep,
+    check: ArchiveCheck,
+    op_ms: u64,
+) -> Result[Option[ArchiveWindowReview], Error] waits {
     let Some(record) = view head.protection else {
         return Ok(None)
     }
@@ -69,9 +93,13 @@ fn review_recovery_window(mut src: s3.Client, head: format.ArchiveHeadRep, check
     }
     let enrolled = policy_binding(head, record, src)?
     let decision = policy_proof(raw, enrolled, store_key_from_rep(head.store))?
-    let mut review = ArchiveWindowReview(revision: decision.policy.revision,
-        days: decision.policy.pitr_days, required_from_ms: None, building_window: None,
-        in_gap: None)
+    let mut review = ArchiveWindowReview(
+        revision: decision.policy.revision,
+        days: decision.policy.pitr_days,
+        required_from_ms: None,
+        building_window: None,
+        in_gap: None,
+    )
     if let Some(days) = review.days {
         if let Some(now) = format.managed_time(record) {
             let cutoff = window_start(now, days)
@@ -79,12 +107,23 @@ fn review_recovery_window(mut src: s3.Client, head: format.ArchiveHeadRep, check
             if let DescribeArchive = check {
                 return Ok(Some(take review))
             }
-            let mut queries = Some(
-                WindowQueries(cutoff, earliest_transition: 18446744073709551615, points: map.new()))
+            let mut queries = Some(WindowQueries(
+                cutoff,
+                earliest_transition: 18446744073709551615,
+                points: map.new(),
+            ))
             let mut retained: Map[String, ()] = map.new()
             let mut verified: Option[List[VerifiedArchiveInterval]] = None
-            let _ = scan_archive_window(mut src, head, Latest, op_ms, false, mut retained,
-                mut queries, mut verified)?
+            let _ = scan_archive_window(
+                mut src,
+                head,
+                Latest,
+                op_ms,
+                false,
+                mut retained,
+                mut queries,
+                mut verified,
+            )?
             let mut building = match view head.floor_base {
                 None => true,
                 Some(base) => base.main_at > cutoff,
@@ -113,16 +152,32 @@ fn review_recovery_window(mut src: s3.Client, head: format.ArchiveHeadRep, check
     Ok(Some(take review))
 }
 
-fn review_archive_head(mut src: s3.Client, parent: StoreId, head: format.ArchiveHeadRep,
-    check: ArchiveCheck, scratch: Dir, op_ms: u64, mut verified: Option[List[
-    VerifiedArchiveInterval]]) -> Result[List[format.ArchiveIntervalRep], Error] waits {
-    let idx = failure_result_from_rep(
-        history.archive_restore_index(mut src, head, EachRequest(op_ms)))?
+fn review_archive_head(
+    mut src: s3.Client,
+    parent: StoreId,
+    head: format.ArchiveHeadRep,
+    check: ArchiveCheck,
+    scratch: Dir,
+    op_ms: u64,
+    mut verified: Option[List[VerifiedArchiveInterval]],
+) -> Result[List[format.ArchiveIntervalRep], Error] waits {
+    let idx = failure_result_from_rep(history.archive_restore_index(
+        mut src,
+        head,
+        EachRequest(op_ms),
+    ))?
     match check {
         DescribeArchive => (),
         VerifyReferences => {
-            let _ = verify_archive_bases(mut src, head, parent, scratch, false, op_ms,
-                mut verified)?
+            let _ = verify_archive_bases(
+                mut src,
+                head,
+                parent,
+                scratch,
+                false,
+                op_ms,
+                mut verified,
+            )?
         },
         VerifyGraphs => {
             let _ = verify_archive_bases(mut src, head, parent, scratch, true, op_ms, mut verified)?
@@ -141,10 +196,18 @@ pub opaque type PreviewHold: shareable + send {
     record: format.PreviewHoldRep
 }
 
-fn preview_head(mut src: s3.Client, parent: StoreId, due: u64) -> Result[(format.ArchiveHeadRep,
-    s3.ETag), Error] waits {
-    let Some(take found) = failure_result_from_rep(
-        history.archive_head_fetch(mut src, store_key_to_rep(parent), due))? else {
+fn preview_head(
+    mut src: s3.Client,
+    parent: StoreId,
+    due: u64,
+) -> Result[(format.ArchiveHeadRep, s3.ETag), Error] waits {
+    let Some(
+        take found,
+    ) = failure_result_from_rep(history.archive_head_fetch(
+        mut src,
+        store_key_to_rep(parent),
+        due,
+    ))? else {
         return Error(NotFound)
     }
     Ok(take found)
@@ -162,14 +225,21 @@ fn preview_position(head: format.ArchiveHeadRep, child: types.StoreKey) -> u64 {
     i
 }
 
-pub fn preview_admit(mut src: s3.Client, child: StoreId, token: RestoreToken,
-    settings: PreviewSettings, op_ms: u64) -> Result[PreviewHold, PreviewError] waits {
+pub fn preview_admit(
+    mut src: s3.Client,
+    child: StoreId,
+    token: RestoreToken,
+    settings: PreviewSettings,
+    op_ms: u64,
+) -> Result[PreviewHold, PreviewError] waits {
     let id = store_key_to_rep(child)
     let mut stamped: Option[(Inline[u8, 16], format.PreviewHoldRep)] = None
     // Unbounded: runs until an exit inside the body.
     loop forever {
-        let (take observed, tag) = preview_head(mut src, token.parent,
-            s3.deadline_after_ms(src, op_ms)) ?=> Store
+        let (
+            take observed,
+            tag,
+        ) = preview_head(mut src, token.parent, s3.deadline_after_ms(src, op_ms)) ?=> Store
         if let Some((id_before, _)) = stamped {
             if id_before != observed.incarnation {
                 stamped = None
@@ -179,10 +249,15 @@ pub fn preview_admit(mut src: s3.Client, child: StoreId, token: RestoreToken,
         if at < list.len(observed.holds) && observed.holds[at].child == id {
             let h = observed.holds[at]
             if let Some((_, prior)) = stamped {
-                if h.stamp == prior.stamp && h.binding_id == prior.binding_id && h.boundary ==
-                    prior.boundary && h.until_ms >= prior.until_ms {
-                    return Ok(PreviewHold(parent: token.parent, incarnation: observed.incarnation,
-                        record: h))
+                if h.stamp == prior.stamp
+                    && h.binding_id == prior.binding_id
+                    && h.boundary == prior.boundary
+                    && h.until_ms >= prior.until_ms {
+                    return Ok(PreviewHold(
+                        parent: token.parent,
+                        incarnation: observed.incarnation,
+                        record: h,
+                    ))
                 }
             }
             return Error(Store(Conflict("Preview child already held")))
@@ -190,8 +265,9 @@ pub fn preview_admit(mut src: s3.Client, child: StoreId, token: RestoreToken,
         if list.len(observed.holds) >= format.PREVIEW_HOLDS_MAX {
             return Error(PreviewHoldsFull)
         }
-        if child == token.parent || token.binding_id != observed.binding_id ||
-            token.capture_attempt != [0u8; 16] {
+        if child == token.parent
+            || token.binding_id != observed.binding_id
+            || token.capture_attempt != [0u8; 16] {
             return Error(Store(Foreign))
         }
         let resolved = restore_archive_scan(mut src, observed, Boundary(token), op_ms) ?=> Store
@@ -203,8 +279,13 @@ pub fn preview_admit(mut src: s3.Client, child: StoreId, token: RestoreToken,
         }
         let mut candidate = take observed
         candidate.rev = failure_result_from_rep(history.history_next_id(candidate.rev)) ?=> Store
-        let h = format.PreviewHoldRep(child: id, binding_id: token.binding_id,
-            boundary: token.boundary, until_ms: settings.until_ms, stamp: candidate.rev)
+        let h = format.PreviewHoldRep(
+            child: id,
+            binding_id: token.binding_id,
+            boundary: token.boundary,
+            until_ms: settings.until_ms,
+            stamp: candidate.rev,
+        )
         stamped = Some((candidate.incarnation, h))
         failure_result_from_rep(types.capacity(list.try_reserve(mut candidate.holds, 1))) ?=> Store
         list.push(mut candidate.holds, h)
@@ -214,18 +295,32 @@ pub fn preview_admit(mut src: s3.Client, child: StoreId, token: RestoreToken,
             i -= 1
         }
         candidate.holds[at] = h
-        let _ = failure_result_from_rep(history.archive_head_cas(mut src, candidate.store,
-            Match(tag), candidate, s3.deadline_after_ms(src, op_ms))) ?=> Store
+        let _ = failure_result_from_rep(history.archive_head_cas(
+            mut src,
+            candidate.store,
+            Match(tag),
+            candidate,
+            s3.deadline_after_ms(src, op_ms),
+        ))
+            ?=> Store
     }
 }
 
-fn change_preview_hold(mut src: s3.Client, hold: PreviewHold, extend_to: Option[u64], op_ms: u64) ->
-    Result[(), PreviewError] waits {
+fn change_preview_hold(
+    mut src: s3.Client,
+    hold: PreviewHold,
+    extend_to: Option[u64],
+    op_ms: u64,
+) -> Result[(), PreviewError] waits {
     let due = s3.deadline_after_ms(src, op_ms)
     // Unbounded: conditional-write retry on the archive head until it applies.
     loop forever {
-        let observed = failure_result_from_rep(
-            history.archive_head_fetch(mut src, store_key_to_rep(hold.parent), due)) ?=> Store
+        let observed = failure_result_from_rep(history.archive_head_fetch(
+            mut src,
+            store_key_to_rep(hold.parent),
+            due,
+        ))
+            ?=> Store
         let Some((take head, tag)) = take observed else {
             return match extend_to {
                 None => Ok(()),
@@ -233,8 +328,10 @@ fn change_preview_hold(mut src: s3.Client, hold: PreviewHold, extend_to: Option[
             }
         }
         let at = preview_position(head, hold.record.child)
-        if head.incarnation != hold.incarnation || at == list.len(head.holds) ||
-            head.holds[at].child != hold.record.child || head.holds[at].stamp != hold.record.stamp {
+        if head.incarnation != hold.incarnation
+            || at == list.len(head.holds)
+            || head.holds[at].child != hold.record.child
+            || head.holds[at].stamp != hold.record.stamp {
             return match extend_to {
                 None => Ok(()),
                 Some(_) => Error(PreviewExpired),
@@ -253,22 +350,34 @@ fn change_preview_hold(mut src: s3.Client, hold: PreviewHold, extend_to: Option[
             let _ = list.pop(mut candidate.holds)
         }
         candidate.rev = failure_result_from_rep(history.history_next_id(candidate.rev)) ?=> Store
-        let written = failure_result_from_rep(
-            history.archive_head_cas(mut src, candidate.store, Match(tag), candidate,
-            due)) ?=> Store
+        let written = failure_result_from_rep(history.archive_head_cas(
+            mut src,
+            candidate.store,
+            Match(tag),
+            candidate,
+            due,
+        ))
+            ?=> Store
         if let ArchiveCasApplied(_) = take written {
             return Ok(())
         }
     }
 }
 
-pub fn preview_extend(mut src: s3.Client, hold: PreviewHold, settings: PreviewSettings,
-    op_ms: u64) -> Result[(), PreviewError] waits {
+pub fn preview_extend(
+    mut src: s3.Client,
+    hold: PreviewHold,
+    settings: PreviewSettings,
+    op_ms: u64,
+) -> Result[(), PreviewError] waits {
     change_preview_hold(mut src, hold, Some(settings.until_ms), op_ms)
 }
 
-pub fn preview_release(mut src: s3.Client, hold: PreviewHold, op_ms: u64) -> Result[(),
-    PreviewError] waits {
+pub fn preview_release(
+    mut src: s3.Client,
+    hold: PreviewHold,
+    op_ms: u64,
+) -> Result[(), PreviewError] waits {
     change_preview_hold(mut src, hold, None, op_ms)
 }
 
@@ -278,15 +387,27 @@ pub fn preview_identity(hold: PreviewHold) -> (Inline[u8, 16], u64) {
     (hold.incarnation, hold.record.stamp)
 }
 
-pub fn resume_preview(child: StoreId, token: RestoreToken, incarnation: Inline[u8, 16],
-    stamp: u64) -> PreviewHold {
-    let record = format.PreviewHoldRep(child: store_key_to_rep(child), binding_id: token.binding_id,
-        boundary: token.boundary, until_ms: 0, stamp)
+pub fn resume_preview(
+    child: StoreId,
+    token: RestoreToken,
+    incarnation: Inline[u8, 16],
+    stamp: u64,
+) -> PreviewHold {
+    let record = format.PreviewHoldRep(
+        child: store_key_to_rep(child),
+        binding_id: token.binding_id,
+        boundary: token.boundary,
+        until_ms: 0,
+        stamp,
+    )
     PreviewHold(parent: token.parent, incarnation, record)
 }
 
-pub fn preview_until(src: s3.Opener, hold: PreviewHold, op_ms: u64) -> Result[u64,
-    PreviewError] waits {
+pub fn preview_until(
+    src: s3.Opener,
+    hold: PreviewHold,
+    op_ms: u64,
+) -> Result[u64, PreviewError] waits {
     let parent = store_key_to_rep(hold.parent)
     let due = s3.opener_deadline_ms(src, op_ms)
     match pager.held_preview_head(src, parent, hold.incarnation, hold.record, due) {
@@ -296,14 +417,21 @@ pub fn preview_until(src: s3.Opener, hold: PreviewHold, op_ms: u64) -> Result[u6
     }
 }
 
-pub fn preview_check(src: s3.Opener, hold: PreviewHold, op_ms: u64) -> Result[(),
-    PreviewError] waits {
+pub fn preview_check(
+    src: s3.Opener,
+    hold: PreviewHold,
+    op_ms: u64,
+) -> Result[(), PreviewError] waits {
     let _ = preview_until(src, hold, op_ms)?
     Ok(())
 }
 
-fn bucket_pager(take opener: s3.Opener, op_ms: u64, cache: Option[pager.ObjectsCache],
-    preview: Option[pager.PreviewRead]) -> pager.TieredPagerSource {
+fn bucket_pager(
+    take opener: s3.Opener,
+    op_ms: u64,
+    cache: Option[pager.ObjectsCache],
+    preview: Option[pager.PreviewRead],
+) -> pager.TieredPagerSource {
     match preview {
         Some(source) => PreviewBucket(take opener, op_ms, cache, pager.share_preview(source)),
         None => PagerBucket(take opener, op_ms, cache),
@@ -317,26 +445,49 @@ fn directory_pager(d: Dir, preview: Option[pager.PreviewRead]) -> pager.TieredPa
     }
 }
 
-pub fn open_preview_directory(tasks: Tasks, d: Dir, c: Clock, r: Random, input: Opening,
-    archive: s3.Opener, op_ms: u64) -> Result[Db, Error] waits {
+pub fn open_preview_directory(
+    tasks: Tasks,
+    d: Dir,
+    c: Clock,
+    r: Random,
+    input: Opening,
+    archive: s3.Opener,
+    op_ms: u64,
+) -> Result[Db, Error] waits {
     let source = directory_preview_source(d, archive, op_ms)?
     let mut request: Opening = clone(input)
     request.settings.create = Some(false)
     open_directory_settings(tasks, d, c, r, request, ServingPreview(take source), list.new())
 }
 
-fn open_preview_directory_funded(tasks: Tasks, d: Dir, c: Clock, r: Random, options: OpenPlan,
-    archive: s3.Opener, op_ms: u64) -> Result[Db, Error] waits {
+fn open_preview_directory_funded(
+    tasks: Tasks,
+    d: Dir,
+    c: Clock,
+    r: Random,
+    options: OpenPlan,
+    archive: s3.Opener,
+    op_ms: u64,
+) -> Result[Db, Error] waits {
     let source = directory_preview_source(d, archive, op_ms)?
     let mut opts: OpenPlan = clone(options)
     opts.create = false
-    open_directory_with_mode(tasks, d, c, r, opts,
+    open_directory_with_mode(
+        tasks,
+        d,
+        c,
+        r,
+        opts,
         journal.directory_cadence(opts.bulk_bytes, opts.small_groups, opts.group_commits),
-        ServingPreview(take source))
+        ServingPreview(take source),
+    )
 }
 
-fn directory_preview_source(d: Dir, archive: s3.Opener, op_ms: u64) -> Result[pager.PreviewRead,
-    Error] waits {
+fn directory_preview_source(
+    d: Dir,
+    archive: s3.Opener,
+    op_ms: u64,
+) -> Result[pager.PreviewRead, Error] waits {
     let (id, take image) = read_page_manifest_file(d)?
     let Some(origin) = image.origin else {
         return Error(Foreign)

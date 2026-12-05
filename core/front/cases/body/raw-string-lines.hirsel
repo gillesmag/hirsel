@@ -13,29 +13,39 @@ const SLICE: String =
 fn registry_slice() -> bool {
     // Dropping the final marked line or copying source indentation changes the served CSS.
     let mut expected = string.from(".find .dep{flex:1 1 200px;min-width:0}\n")
-    string.push(mut expected,
-        ".find .help{flex:1 1 100%;margin:0;font-size:13px;color:var(--mute)}\n")
+    string.push(
+        mut expected,
+        ".find .help{flex:1 1 100%;margin:0;font-size:13px;color:var(--mute)}\n",
+    )
     string.push(mut expected, ".hits{list-style:none;margin:0;padding:0}\n")
     string.push(mut expected, ".hit{padding:16px 0;border-bottom:1px solid var(--rule)}\n")
     string.push(mut expected, ".hit:last-child{border-bottom:0}\n")
-    string.push(mut expected,
-        ".hit-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px;font-size:14px;color:var(--mute)}\n")
+    string.push(
+        mut expected,
+        ".hit-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px;font-size:14px;color:var(--mute)}\n",
+    )
     SLICE == expected
 }
 
 fn raw_line_boundaries() -> bool {
     // A raw value must fit a zero-byte budget and leave punctuation and spaces verbatim.
-    let raw = result.unwrap(bound bytes 0 {
-        #|  é // "{}" \(untouched)
-        #|
-        #|  inside
-    })
-    raw == "  é // \"{}\" \\(untouched)\n\n  inside" && split_by_blank() == "last" &&
-        split_by_comment() == "last" && continued_argument(
-        #|first
-    ,
-        #|last
-    ) == "last"
+    let raw = result.unwrap(
+        bound bytes 0 {
+            #|  é // "{}" \(untouched)
+            #|
+            #|  inside
+        },
+    )
+    raw == "  é // \"{}\" \\(untouched)\n\n  inside"
+        && split_by_blank() == "last"
+        && split_by_comment() == "last"
+        && continued_argument(
+            #|first
+            ,
+            #|last
+            ,
+        )
+            == "last"
 }
 
 fn split_by_blank() -> String {

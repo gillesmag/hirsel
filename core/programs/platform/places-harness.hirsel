@@ -65,8 +65,12 @@ fn write_frame(mut output: WriteHalf, body: Bytes) -> bool waits {
     let total = 8u64 + list.len(body)
     let mut offset = 0u64
     while offset < total {
-        match host.send_pair(mut output, list.slice(header, std.order.min(offset, 8u64), 8u64),
-            list.slice(body, int.saturating_sub(offset, 8u64), list.len(body)), Never) {
+        match host.send_pair(
+            mut output,
+            list.slice(header, std.order.min(offset, 8u64), 8u64),
+            list.slice(body, int.saturating_sub(offset, 8u64), list.len(body)),
+            Never,
+        ) {
             Ok(n) if n > 0u64 => {
                 offset += n
             },
@@ -121,7 +125,11 @@ fn image() -> Bytes {
 fn harness_line() -> platform.ClassLine {
     platform.ClassLine(
         template: FixedTemplate(operator.FixedLine(recipe: image(), bindings: list.new())),
-        children: 4294967295u32, memory: None, retire: Keep, prefix: "places")
+        children: 4294967295u32,
+        memory: None,
+        retire: Keep,
+        prefix: "places",
+    )
 }
 
 // An open class the harness approves: the open-class grant ceiling and up to 2000 templates.
@@ -130,9 +138,17 @@ fn harness_open_line() -> platform.ClassLine {
     list.push(mut kinds, Clock)
     list.push(mut kinds, Random)
     list.push(mut kinds, Tasks)
-    platform.ClassLine(template: OpenTemplate(
-        operator.OpenLine(package_roots: list.new(), templates: 2000u32, kinds: take kinds)),
-        children: 4294967295u32, memory: None, retire: Keep, prefix: "places")
+    platform.ClassLine(
+        template: OpenTemplate(operator.OpenLine(
+            package_roots: list.new(),
+            templates: 2000u32,
+            kinds: take kinds,
+        )),
+        children: 4294967295u32,
+        memory: None,
+        retire: Keep,
+        prefix: "places",
+    )
 }
 
 // The class whose child a run with a `places.Seed` is. No `Places` parameter's position is
@@ -142,8 +158,12 @@ fn seed_class() -> platform.ClassId {
 }
 
 // The class of the Hub's `Places` parameter at `param`, approved at its first request.
-fn class_at(mut h: platform.Host, mut approved: List[u64], open_params: List[u64], param: u64) ->
-    Option[platform.ClassId] waits {
+fn class_at(
+    mut h: platform.Host,
+    mut approved: List[u64],
+    open_params: List[u64],
+    param: u64,
+) -> Option[platform.ClassId] waits {
     let class = platform.ClassId(hub: HUB, param: "\(param)")
     for p in approved {
         if p == param {
@@ -170,48 +190,79 @@ fn class_at(mut h: platform.Host, mut approved: List[u64], open_params: List[u64
 
 // The answer to one request frame. The harness registers children and starts none, so it
 // carries out no launcher request the catalog decides.
-fn answer(mut h: platform.Host, mut approved: List[u64], open_params: List[u64], seed: (Bytes,
-    Bytes), take frame: Bytes) -> Bytes waits {
+fn answer(
+    mut h: platform.Host,
+    mut approved: List[u64],
+    open_params: List[u64],
+    seed: (Bytes, Bytes),
+    take frame: Bytes,
+) -> Bytes waits {
     let Some(take f) = platform.place_frame(take frame) else {
         return platform.place_unavailable()
     }
     if platform.place_frame_is_seed(f) {
         return platform.harness_seed(mut h, seed_class(), seed.0, seed.1)
     }
-    let Some(class) = class_at(mut h, mut approved, open_params, platform.place_frame_param(
-        f)) else {
+    let Some(
+        class,
+    ) = class_at(mut h, mut approved, open_params, platform.place_frame_param(f)) else {
         return platform.place_unavailable()
     }
     platform.harness_serve(mut h, class, f)
 }
 
-pub fn main(c: Clock, rnd: Random, tasks: Tasks, n: Net, input: Stdin, out: Stdout) -> Result[(),
-    Exit] waits {
+pub fn main(
+    c: Clock,
+    rnd: Random,
+    tasks: Tasks,
+    n: Net,
+    input: Stdin,
+    out: Stdout,
+) -> Result[(), Exit] waits {
     let mut bytes_in: Bytes = list.new()
     if let Error(_) = std.io.read_all(input, mut bytes_in) {
         return Error(Exit(status: 74u8))
     }
     let codec: std.codec.Codec[(Bytes, Bytes, List[u64])] = std.codec.of()
-    let (take seed_key, take seed_body, take open_params) = match std.codec.decode(codec,
-        bytes_in) {
+    let (
+        take seed_key,
+        take seed_body,
+        take open_params,
+    ) = match std.codec.decode(codec, bytes_in) {
         Ok(take config) => take config,
         Error(_) => return Error(Exit(status: 65u8)),
     }
     let seed: (Bytes, Bytes) = (take seed_key, take seed_body)
-    let db = match store.memory(c, rnd,
-        store.writer_opening(Memory, 1074790400u64, store.default_settings())) {
+    let db = match store.memory(
+        c,
+        rnd,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+    ) {
         Ok(take db) => take db,
         Error(_) => return Error(Exit(status: 74u8))
     }
-    let (take opened, _) = match platform.open(take db, rnd,
-        platform.settings(Some(1u64), Some(1000u64))) {
+    let (
+        take opened,
+        _,
+    ) = match platform.open(take db, rnd, platform.settings(Some(1u64), Some(1000u64))) {
         Ok(take opened) => take opened,
         Error(_) => return Error(Exit(status: 74u8))
     }
     let mut h = take opened
-    let hub = platform.NewGroup(name: HUB, tenant: "harness", workdir: HUB, author: Trusted,
-        listen: string.new(), fronts: list.new(), store: string.new(), memory: None,
-        assembly: image(), activation: 1u64, args: list.new(), record: None)
+    let hub = platform.NewGroup(
+        name: HUB,
+        tenant: "harness",
+        workdir: HUB,
+        author: Trusted,
+        listen: string.new(),
+        fronts: list.new(),
+        store: string.new(),
+        memory: None,
+        assembly: image(),
+        activation: 1u64,
+        args: list.new(),
+        record: None,
+    )
     if let Error(_) = platform.add_group(mut h, hub) {
         return Error(Exit(status: 74u8))
     }
@@ -226,22 +277,34 @@ pub fn main(c: Clock, rnd: Random, tasks: Tasks, n: Net, input: Stdin, out: Stdo
         return Error(Exit(status: 74u8))
     }
     let (to, from): (Sender[Input], Receiver[Input]) = channel.new(64u64)
-    let accepting = task.spawn(tasks, bytes 1048576u64,
-        Accepter(listener: take listener, to: channel.sender(to)), accept)
+    let accepting = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        Accepter(listener: take listener, to: channel.sender(to)),
+        accept,
+    )
     let mut approved: List[u64] = list.new()
     let mut conns: List[Task[()]] = list.new()
     while let Ok(take next) = channel.receive(from) {
         match take next {
             Joined(take s) => {
                 // A harness without room for one more connection closes it.
-                if let Ok(take t) = task.try_spawn(tasks, bytes FRAME_BYTES + 1048576u64,
-                    Conn(socket: take s, to: channel.sender(to)), serve) {
+                if let Ok(
+                    take t,
+                ) = task.try_spawn(
+                    tasks,
+                    bytes FRAME_BYTES + 1048576u64,
+                    Conn(socket: take s, to: channel.sender(to)),
+                    serve,
+                ) {
                     list.push(mut conns, take t)
                 }
             },
             Asked(take frame, take reply) => {
-                let _ = channel.send(reply,
-                    answer(mut h, mut approved, open_params, seed, take frame))
+                let _ = channel.send(
+                    reply,
+                    answer(mut h, mut approved, open_params, seed, take frame),
+                )
             },
         }
     }

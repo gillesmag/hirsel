@@ -22,13 +22,20 @@ type PublisherInbox: send =
 fn publisher_channel(n: u64, mode: PublicationMode) -> (PublisherPost, PublisherInbox) {
     match mode {
         RowsOnly => {
-            let (to, from): (Sender[PublisherMessage[Never]], Receiver[PublisherMessage[Never]]) =
-                channel.new(n)
+            let (
+                to,
+                from,
+            ): (Sender[PublisherMessage[Never]], Receiver[PublisherMessage[Never]]) = channel.new(n)
             (PlainPost(take to), PlainInbox(take from))
         },
         WithEvents => {
-            let (to, from): (Sender[PublisherMessage[Box[EventBoundary]]], Receiver[
-                PublisherMessage[Box[EventBoundary]]]) = channel.new(n)
+            let (
+                to,
+                from,
+            ): (
+                Sender[PublisherMessage[Box[EventBoundary]]],
+                Receiver[PublisherMessage[Box[EventBoundary]]],
+            ) = channel.new(n)
             (EventPost(take to), EventInbox(take from))
         },
     }
@@ -64,8 +71,10 @@ fn post_error[E: send](take problem: SendError[PublisherMessage[E]]) -> SendErro
     }
 }
 
-fn send_boundary(address: PublisherPost, take boundary: Box[EventBoundary]) -> Result[(),
-    ()] waits {
+fn send_boundary(
+    address: PublisherPost,
+    take boundary: Box[EventBoundary],
+) -> Result[(), ()] waits {
     let EventPost(to) = view address else {
         fail("runner: event boundary requires an event mailbox")
     }

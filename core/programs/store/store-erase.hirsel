@@ -8,8 +8,15 @@ fn erase_store_objects(mut client: s3.Client, op_ms: u64) -> Result[(bool, bool)
     let mut changed = false
     loop forever {
         list.clear(mut objects)
-        let page = s3.list(mut client, mut objects, "", after, s3.LIST_PAGE_MAX,
-            s3.deadline_after_ms(client, op_ms)) ?=> Remote
+        let page = s3.list(
+            mut client,
+            mut objects,
+            "",
+            after,
+            s3.LIST_PAGE_MAX,
+            s3.deadline_after_ms(client, op_ms),
+        )
+            ?=> Remote
         let mut erased = false
         for item in objects {
             string.clear(mut name)
@@ -52,8 +59,13 @@ pub fn store_erase(mut client: s3.Client, op_ms: u64) -> Result[(), Error] waits
 
 // Install the removal ORIGIN before waiting for implicated streams to release their
 // Held rows and pins. The signed order and the single eraser are the controller's.
-pub fn prepare_erase(mut client: s3.Client, r: Random, id: Option[StoreId], auth: ClaimAuth,
-    op_ms: u64) -> Result[(), Error] waits {
+pub fn prepare_erase(
+    mut client: s3.Client,
+    r: Random,
+    id: Option[StoreId],
+    auth: ClaimAuth,
+    op_ms: u64,
+) -> Result[(), Error] waits {
     let _ = erase_head(mut client, Some(r), id, auth, op_ms)?
     Ok(())
 }
@@ -61,8 +73,12 @@ pub fn prepare_erase(mut client: s3.Client, r: Random, id: Option[StoreId], auth
 // The controller has authorized final erase after all stream and genesis fences.
 // Read the head again on this delivery. Only the exact installed removal ORIGIN
 // or an absent head permits deletion. A superseding claim leaves every object intact.
-pub fn finish_erase(mut client: s3.Client, id: Option[StoreId], auth: ClaimAuth, op_ms: u64) ->
-    Result[(), Error] waits {
+pub fn finish_erase(
+    mut client: s3.Client,
+    id: Option[StoreId],
+    auth: ClaimAuth,
+    op_ms: u64,
+) -> Result[(), Error] waits {
     if erase_head(mut client, None, id, auth, op_ms)? {
         return store_erase(mut client, op_ms)
     }
@@ -73,10 +89,17 @@ pub fn finish_erase(mut client: s3.Client, id: Option[StoreId], auth: ClaimAuth,
     Ok(())
 }
 
-fn erase_head(mut client: s3.Client, install: Option[Random], id: Option[StoreId], auth: ClaimAuth,
-    op_ms: u64) -> Result[bool, Error] waits {
-    if auth.expect_progress != None || auth.class != Permit || list.len(auth.attempt) != 16 ||
-        (auth.expect == None) != (id == None) {
+fn erase_head(
+    mut client: s3.Client,
+    install: Option[Random],
+    id: Option[StoreId],
+    auth: ClaimAuth,
+    op_ms: u64,
+) -> Result[bool, Error] waits {
+    if auth.expect_progress != None
+        || auth.class != Permit
+        || list.len(auth.attempt) != 16
+        || (auth.expect == None) != (id == None) {
         return Error(Missing("removal permit"))
     }
     let deadline = s3.deadline_after_ms(client, op_ms)
@@ -87,8 +110,10 @@ fn erase_head(mut client: s3.Client, install: Option[Random], id: Option[StoreId
         Error(take problem) => return Error(Remote(take problem)),
     }
     let (capture, attach) = failure_result_from_rep(history.history_decode_head_attach(raw))?
-    failure_result_from_rep(
-        manifest.check_expected_store(optional_store_key_to_rep(id), capture.head.store))?
+    failure_result_from_rep(manifest.check_expected_store(
+        optional_store_key_to_rep(id),
+        capture.head.store,
+    ))?
     failure_result_from_rep(history.history_check_namespace(capture, client))?
     let Some(pair) = view auth.expect else {
         return Error(history_superseded_head(capture.head)?)
@@ -113,10 +138,20 @@ fn erase_head(mut client: s3.Client, install: Option[Random], id: Option[StoreId
     let candidate = history_claim_head(capture.head, store_key_from_rep(holder), auth)?
     let authority_end = failure_result_from_rep(history.history_authority_end(raw))?
     let mut body: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
-    let prepared = failure_result_from_rep(history.prepare_register_head(mut body, candidate,
-        list.slice(raw, 240, authority_end), None))?
-    match history.write_prepared_register(mut client, Match(tag), take prepared, mut body, mut raw,
-        deadline) {
+    let prepared = failure_result_from_rep(history.prepare_register_head(
+        mut body,
+        candidate,
+        list.slice(raw, 240, authority_end),
+        None,
+    ))?
+    match history.write_prepared_register(
+        mut client,
+        Match(tag),
+        take prepared,
+        mut body,
+        mut raw,
+        deadline,
+    ) {
         RegisterClaimApplied(_) => Ok(true),
         RegisterClaimConflict => Error(Lost),
         RegisterClaimUndecided => Error(Undecided),
@@ -128,8 +163,11 @@ fn erase_head(mut client: s3.Client, install: Option[Random], id: Option[StoreId
 // predecessor's epoch plus one, this permit's ORIGIN, and no stream attachment. A writer
 // that opened through a stream under the same permit holds a head with ATTACH, which is
 // never the detached removal head.
-fn removal_head(current: history.HistoryHead, attached: bool, auth: ClaimAuth) -> Result[Option[
-    Claim], Error] {
+fn removal_head(
+    current: history.HistoryHead,
+    attached: bool,
+    auth: ClaimAuth,
+) -> Result[Option[Claim], Error] {
     let Some(pair) = view auth.expect else {
         return Ok(None)
     }
@@ -137,8 +175,11 @@ fn removal_head(current: history.HistoryHead, attached: bool, auth: ClaimAuth) -
     let Some(o) = view v.origin else {
         return Ok(None)
     }
-    if attached || Some(v.claim.epoch) != int.checked_add(pair.epoch, 1u64) || o.epoch !=
-        v.claim.epoch || o.class != Permit || o.attempt != auth.attempt {
+    if attached
+        || Some(v.claim.epoch) != int.checked_add(pair.epoch, 1u64)
+        || o.epoch != v.claim.epoch
+        || o.class != Permit
+        || o.attempt != auth.attempt {
         return Ok(None)
     }
     Ok(Some(clone(v.claim)))
@@ -147,10 +188,16 @@ fn removal_head(current: history.HistoryHead, attached: bool, auth: ClaimAuth) -
 /// One read of `id`'s head for the Fleet controller's removal barrier. Returns the
 /// successor pair when the head is the detached removal head `auth` installed, and `None`
 /// for any other head of that Store. An absent head is `NotFound`. Performs zero writes.
-pub fn removal_head_view(mut client: s3.Client, id: StoreId, auth: ClaimAuth, op_ms: u64) -> Result[
-    Option[Claim], Error] waits {
-    if auth.expect_progress != None || auth.class != Permit || list.len(auth.attempt) != 16 ||
-        auth.expect == None {
+pub fn removal_head_view(
+    mut client: s3.Client,
+    id: StoreId,
+    auth: ClaimAuth,
+    op_ms: u64,
+) -> Result[Option[Claim], Error] waits {
+    if auth.expect_progress != None
+        || auth.class != Permit
+        || list.len(auth.attempt) != 16
+        || auth.expect == None {
         return Error(Missing("removal permit"))
     }
     let deadline = s3.deadline_after_ms(client, op_ms)
@@ -161,8 +208,10 @@ pub fn removal_head_view(mut client: s3.Client, id: StoreId, auth: ClaimAuth, op
         Error(take problem) => return Error(Remote(take problem)),
     }
     let (capture, attach) = failure_result_from_rep(history.history_decode_head_attach(raw))?
-    failure_result_from_rep(
-        manifest.check_expected_store(optional_store_key_to_rep(Some(id)), capture.head.store))?
+    failure_result_from_rep(manifest.check_expected_store(
+        optional_store_key_to_rep(Some(id)),
+        capture.head.store,
+    ))?
     failure_result_from_rep(history.history_check_namespace(capture, client))?
     let attached = match attach {
         Some(_) => true,
@@ -183,11 +232,15 @@ pub type TerminalRemoval: send {
 pub type TerminalInstall: send = TerminalInstalled(Claim) | ServingWinner(StoreId, Claim)
 
 fn terminal_removal_epoch(client: s3.Client, removal: TerminalRemoval) -> Result[u64, Error] {
-    let place = disk_allocation(scoped fn() -> Result[s3.Bucket, Error] {
-        Ok(s3.bucket_config(client))
-    })?
-    if place.endpoint != removal.place.endpoint || place.aws_region != removal.place.aws_region ||
-        place.bucket != removal.place.bucket || place.prefix != removal.place.prefix {
+    let place = disk_allocation(
+        scoped fn() -> Result[s3.Bucket, Error] {
+            Ok(s3.bucket_config(client))
+        },
+    )?
+    if place.endpoint != removal.place.endpoint
+        || place.aws_region != removal.place.aws_region
+        || place.bucket != removal.place.bucket
+        || place.prefix != removal.place.prefix {
         return Error(Foreign)
     }
     if removal.authority_kind != 1 && removal.authority_kind != 2 {
@@ -197,8 +250,10 @@ fn terminal_removal_epoch(client: s3.Client, removal: TerminalRemoval) -> Result
         return Error(Endpoint(NotSimulator))
     }
     let permit = view removal.permit
-    if permit.expect_progress != None || permit.class != Permit || list.len(permit.attempt) != 16 ||
-        (permit.expect == None) != (removal.id == None) {
+    if permit.expect_progress != None
+        || permit.class != Permit
+        || list.len(permit.attempt) != 16
+        || (permit.expect == None) != (removal.id == None) {
         return Error(Missing("removal permit"))
     }
     let epoch = if let Some(pair) = view permit.expect {
@@ -217,8 +272,11 @@ fn terminal_removal_epoch(client: s3.Client, removal: TerminalRemoval) -> Result
     Ok(epoch)
 }
 
-fn check_terminal_removal(removed: history.PlaceTombstone, removal: TerminalRemoval, epoch: u64) ->
-    Result[Claim, Error] {
+fn check_terminal_removal(
+    removed: history.PlaceTombstone,
+    removal: TerminalRemoval,
+    epoch: u64,
+) -> Result[Claim, Error] {
     let expected_store = match removal.id {
         Some(id) => store_key_to_rep(id),
         None => types.StoreKey(hi: 0, lo: 0),
@@ -242,13 +300,20 @@ fn check_terminal_removal(removed: history.PlaceTombstone, removal: TerminalRemo
     claim_from_pair(removed.pair)
 }
 
-fn removal_serving_head(raw: Bytes, client: s3.Client, removal: TerminalRemoval) -> Result[(
-    history.HistoryCapture, Option[format.Attach]), Error] {
-    let (take captured, take attachment) = failure_result_from_rep(
-        history.history_decode_head_attach(raw))?
+fn removal_serving_head(
+    raw: Bytes,
+    client: s3.Client,
+    removal: TerminalRemoval,
+) -> Result[(history.HistoryCapture, Option[format.Attach]), Error] {
+    let (
+        take captured,
+        take attachment,
+    ) = failure_result_from_rep(history.history_decode_head_attach(raw))?
     failure_result_from_rep(history.history_check_namespace(captured, client))?
-    failure_result_from_rep(
-        manifest.check_expected_store(optional_store_key_to_rep(removal.id), captured.head.store))?
+    failure_result_from_rep(manifest.check_expected_store(
+        optional_store_key_to_rep(removal.id),
+        captured.head.store,
+    ))?
     if captured.head.authority_kind != removal.authority_kind {
         return Error(Foreign)
     }
@@ -257,8 +322,13 @@ fn removal_serving_head(raw: Bytes, client: s3.Client, removal: TerminalRemoval)
 
 /// Install or recover this Permit's winning terminal pair. An unbound order observing
 /// a serving Store returns its identity and pair for the issuer to authorize a new Permit.
-pub fn prepare_place_tombstone(take client: s3.Client, random: Random, removal: TerminalRemoval,
-    grant_levels: List[String], op_ms: u64) -> Result[TerminalInstall, Error] waits {
+pub fn prepare_place_tombstone(
+    take client: s3.Client,
+    random: Random,
+    removal: TerminalRemoval,
+    grant_levels: List[String],
+    op_ms: u64,
+) -> Result[TerminalInstall, Error] waits {
     terminal_install(take client, None, random, removal, None, grant_levels, op_ms)
 }
 
@@ -267,16 +337,35 @@ pub type TerminalRecovery: send {
     predecessor: host_stream.StreamPredecessor
 }
 
-pub fn prepare_place_tombstone_recover(take client: s3.Client, take stream_client: Option[
-    s3.Client], random: Random, removal: TerminalRemoval, recovery: TerminalRecovery,
-    grant_levels: List[String], op_ms: u64) -> Result[TerminalInstall, Error] waits {
-    terminal_install(take client, take stream_client, random, removal, Some(clone(recovery)),
-        grant_levels, op_ms)
+pub fn prepare_place_tombstone_recover(
+    take client: s3.Client,
+    take stream_client: Option[s3.Client],
+    random: Random,
+    removal: TerminalRemoval,
+    recovery: TerminalRecovery,
+    grant_levels: List[String],
+    op_ms: u64,
+) -> Result[TerminalInstall, Error] waits {
+    terminal_install(
+        take client,
+        take stream_client,
+        random,
+        removal,
+        Some(clone(recovery)),
+        grant_levels,
+        op_ms,
+    )
 }
 
-fn terminal_install(take client: s3.Client, take stream_client: Option[s3.Client], random: Random,
-    removal: TerminalRemoval, recovery: Option[TerminalRecovery], grant_levels: List[String],
-    op_ms: u64) -> Result[TerminalInstall, Error] waits {
+fn terminal_install(
+    take client: s3.Client,
+    take stream_client: Option[s3.Client],
+    random: Random,
+    removal: TerminalRemoval,
+    recovery: Option[TerminalRecovery],
+    grant_levels: List[String],
+    op_ms: u64,
+) -> Result[TerminalInstall, Error] waits {
     let epoch = terminal_removal_epoch(client, removal)?
     let authority_kind = removal.authority_kind
     if authority_kind == 1 && list.len(grant_levels) != 1 {
@@ -290,10 +379,12 @@ fn terminal_install(take client: s3.Client, take stream_client: Option[s3.Client
     let mut source = history.history_reader(take client, deadline)
     source.authority_kind = authority_kind
     failure_result_from_rep(history.history_check_endpoint(mut source.client, deadline))?
-    let mut observed = failure_result_from_rep(
-        manifest.disk_read_buffer(history.HISTORY_HEAD_LIMIT))?
-    let mut final_head = failure_result_from_rep(
-        manifest.disk_read_buffer(history.HISTORY_HEAD_LIMIT))?
+    let mut observed = failure_result_from_rep(manifest.disk_read_buffer(
+        history.HISTORY_HEAD_LIMIT,
+    ))?
+    let mut final_head = failure_result_from_rep(manifest.disk_read_buffer(
+        history.HISTORY_HEAD_LIMIT,
+    ))?
     let mut body = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_LIMIT))?
     let mut exists = match history.history_fetch_head(mut source.client, mut observed, deadline) {
         Ok(_) => true,
@@ -305,49 +396,71 @@ fn terminal_install(take client: s3.Client, take stream_client: Option[s3.Client
         if s3.deadline_after_ms(source.client, 0) >= deadline {
             return Error(Undecided)
         }
-        let mut live_tail: Option[(history.HistoryHead, format.StreamRef, pager.JournalReplay)] =
-            None
+        let mut live_tail: Option[
+            (history.HistoryHead, format.StreamRef, pager.JournalReplay),
+        ] = None
         let (store, take declaration) = if !exists {
             if removal.id != None || removal.pinned != None {
                 return Error(NotFound)
             }
             check_terminal_predecessor(recovery, None)?
-            let config = history.HistoryConfig(place: s3.bucket_config(source.client),
-                levels: clone(grant_levels))
-            (types.StoreKey(hi: 0, lo: 0), failure_result_from_rep(
-                history.history_config_bytes(config))?)
+            let config = history.HistoryConfig(
+                place: s3.bucket_config(source.client),
+                levels: clone(grant_levels),
+            )
+            (
+                types.StoreKey(hi: 0, lo: 0),
+                failure_result_from_rep(history.history_config_bytes(config))?,
+            )
         } else {
-            if let Some(removed) = failure_result_from_rep(
-                history.history_decode_place_tombstone(observed, source.client))? {
+            if let Some(
+                removed,
+            ) = failure_result_from_rep(history.history_decode_place_tombstone(
+                observed,
+                source.client,
+            ))? {
                 return Ok(TerminalInstalled(check_terminal_removal(removed, removal, epoch)?))
             }
-            let (take captured, take attachment) = removal_serving_head(observed, source.client,
-                removal)?
+            let (
+                take captured,
+                take attachment,
+            ) = removal_serving_head(observed, source.client, removal)?
             let head = captured.head
             if removal.pinned != None {
                 return Error(Lost)
             }
             let Some(predecessor) = view removal.permit.expect else {
-                return Ok(
-                    ServingWinner(store_key_from_rep(head.store), claim_from_pair(head.pair)?))
+                return Ok(ServingWinner(
+                    store_key_from_rep(head.store),
+                    claim_from_pair(head.pair)?,
+                ))
             }
             if !history_claim_matches_pair(predecessor, head.pair) {
                 return Error(history_superseded_head(head)?)
             }
             if option.is_none(recovery) {
                 if let Some(attached) = view attachment {
-                    return Error(Attached(
-                        optional_host_stream_id_from_rep(format.stream_attached_sid(attached))))
+                    return Error(Attached(optional_host_stream_id_from_rep(
+                        format.stream_attached_sid(attached),
+                    )))
                 }
             }
             if captured.config.levels != grant_levels {
-                return Error(Declared(
-                    string.from(captured.config.levels[list.len(captured.config.levels) - 1])))
+                return Error(Declared(string.from(
+                    captured.config.levels[list.len(captured.config.levels) - 1],
+                )))
             }
             check_terminal_predecessor(recovery, format.attach_live_sid(attachment))?
             let reserved = cell.get(source.direct_floor)
-            let recovered = terminal_load(mut source, head, attachment, recovery, mut streams,
-                observed, mut final_head)
+            let recovered = terminal_load(
+                mut source,
+                head,
+                attachment,
+                recovery,
+                mut streams,
+                observed,
+                mut final_head,
+            )
             match take recovered {
                 Ok(TerminalSettled) => (),
                 Ok(TerminalTail(tail, take replay)) => {
@@ -359,8 +472,8 @@ fn terminal_install(take client: s3.Client, take stream_client: Option[s3.Client
                 },
                 Error(Changed(_)) if cell.get(source.direct_floor) > reserved => continue,
                 Error(HistoryMissing(take path, _)) => {
-                    let _ = history.history_fetch_head(mut source.client, mut final_head,
-                        deadline) ?=> Remote
+                    let _ = history.history_fetch_head(mut source.client, mut final_head, deadline)
+                        ?=> Remote
                     if observed == final_head {
                         return Error(failure_from_rep(format.disk_fault(path, 0, Absent)))
                     }
@@ -370,8 +483,8 @@ fn terminal_install(take client: s3.Client, take stream_client: Option[s3.Client
                 Error(take why) => return Error(take why),
             }
             let authority_end = failure_result_from_rep(history.history_authority_end(observed))?
-            let payload = failure_result_from_rep(
-                types.copied(list.slice(observed, 240, authority_end)))?
+            let payload = failure_result_from_rep(types
+                .copied(list.slice(observed, 240, authority_end)))?
             (head.store, take payload)
         }
         let mut attempt: Inline[u8, 16] = [0; 16]
@@ -382,17 +495,36 @@ fn terminal_install(take client: s3.Client, take stream_client: Option[s3.Client
         let pair = history.HistoryPair(epoch, holder)
         let terminal = history.PlaceTombstone(store, authority_kind, pair, attempt)
         let claim = claim_from_pair(pair)?
-        failure_result_from_rep(
-            history.history_encode_place_tombstone(mut body, terminal, declaration))?
+        failure_result_from_rep(history.history_encode_place_tombstone(
+            mut body,
+            terminal,
+            declaration,
+        ))?
         if let Some((head, tail, take replay)) = take live_tail {
             let Some(take stream) = replace(mut streams, None) else {
                 fail("live recovery requires a scoped stream client")
             }
             let domain = cell.new(cell.get(source.direct_floor))
             let history.ObjectPackRead(client: take place, ..) = take source
-            let (take restored, take stream_back, completed) = terminal_live_attempt(take place,
-                take stream, domain, head, tail, take replay, random, holder, op_ms, observed,
-                mut final_head, mut body, deadline)?
+            let (
+                take restored,
+                take stream_back,
+                completed,
+            ) = terminal_live_attempt(
+                take place,
+                take stream,
+                domain,
+                head,
+                tail,
+                take replay,
+                random,
+                holder,
+                op_ms,
+                observed,
+                mut final_head,
+                mut body,
+                deadline,
+            )?
             if completed {
                 return Ok(TerminalInstalled(take claim))
             }
@@ -404,8 +536,8 @@ fn terminal_install(take client: s3.Client, take stream_client: Option[s3.Client
             continue
         }
         let precondition: s3.Precondition = if exists {
-            let tag = history.history_fetch_head(mut source.client, mut final_head,
-                deadline) ?=> Remote
+            let tag = history.history_fetch_head(mut source.client, mut final_head, deadline)
+                ?=> Remote
             if observed != final_head {
                 let previous = replace(mut observed, list.new())
                 observed = replace(mut final_head, take previous)
@@ -415,14 +547,23 @@ fn terminal_install(take client: s3.Client, take stream_client: Option[s3.Client
         } else {
             Absent
         }
-        let (take written, take encoded) = s3.store_if_retry(mut source.client, "head",
-            precondition, replace(mut body, list.new()), deadline)
+        let (
+            take written,
+            take encoded,
+        ) = s3.store_if_retry(
+            mut source.client,
+            "head",
+            precondition,
+            replace(mut body, list.new()),
+            deadline,
+        )
         body = take encoded
         match take written {
             Ok(Applied(_)) => return Ok(TerminalInstalled(take claim)),
             Ok(Mismatch) => {
-                let Ok(_) = history.history_fetch_head(mut source.client, mut observed,
-                    deadline) else {
+                let Ok(
+                    _,
+                ) = history.history_fetch_head(mut source.client, mut observed, deadline) else {
                     return Error(Undecided)
                 }
                 if observed == body {
@@ -430,15 +571,18 @@ fn terminal_install(take client: s3.Client, take stream_client: Option[s3.Client
                 }
                 exists = true
             },
-            Error(Uncertain(_)) | Error(Retriable(Status(409, _))) => return Error(Undecided),
+                Error(Uncertain(_)) | Error(Retriable(Status(409, _))) => return Error(Undecided),
             Error(take why) => return Error(Remote(take why)),
         }
     }
 }
 
 /// Read the terminal pair for an initial pin or recheck. A serving head gives no proof.
-pub fn read_place_tombstone(mut client: s3.Client, removal: TerminalRemoval, op_ms: u64) -> Result[
-    Claim, Error] waits {
+pub fn read_place_tombstone(
+    mut client: s3.Client,
+    removal: TerminalRemoval,
+    op_ms: u64,
+) -> Result[Claim, Error] waits {
     let epoch = terminal_removal_epoch(client, removal)?
     let mut raw = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_LIMIT))?
     let deadline = s3.deadline_after_ms(client, op_ms)
@@ -448,8 +592,9 @@ pub fn read_place_tombstone(mut client: s3.Client, removal: TerminalRemoval, op_
         Error(NotFound) => return Error(NotFound),
         Error(take why) => return Error(Remote(take why)),
     }
-    let Some(removed) = failure_result_from_rep(history.history_decode_place_tombstone(raw,
-        client))? else {
+    let Some(
+        removed,
+    ) = failure_result_from_rep(history.history_decode_place_tombstone(raw, client))? else {
         let _ = removal_serving_head(raw, client, removal)?
         return Error(Lost)
     }
@@ -458,8 +603,11 @@ pub fn read_place_tombstone(mut client: s3.Client, removal: TerminalRemoval, op_
 
 /// Under the caller's final sweep authority, recheck the pinned terminal head and
 /// erase its non-head objects. Returns true if this pass erased anything.
-pub fn sweep_place_tombstone(mut client: s3.Client, removal: TerminalRemoval, op_ms: u64) -> Result[
-    bool, Error] waits {
+pub fn sweep_place_tombstone(
+    mut client: s3.Client,
+    removal: TerminalRemoval,
+    op_ms: u64,
+) -> Result[bool, Error] waits {
     if removal.pinned == None {
         return Error(Missing("removal pair"))
     }

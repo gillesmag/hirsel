@@ -1,7 +1,12 @@
 // The child frame checksums already bind the new identity and offsets. Only
 // the fixed-size native HEADER differs between a Directory and object pack.
-fn restore_pack_part(mut file: HostFile, path: String, offset: u64, width: u64, header: Bytes) ->
-    Result[Bytes, Error] waits {
+fn restore_pack_part(
+    mut file: HostFile,
+    path: String,
+    offset: u64,
+    width: u64,
+    header: Bytes,
+) -> Result[Bytes, Error] waits {
     let mut part = failure_result_from_rep(manifest.read_disk_bytes(mut file, path, offset, width))?
     if offset == 0 {
         for i in 0u64 .. 72 {
@@ -11,8 +16,16 @@ fn restore_pack_part(mut file: HostFile, path: String, offset: u64, width: u64, 
     Ok(take part)
 }
 
-fn restore_upload_parts(mut dst: s3.Client, mut upload: s3.Upload, mut file: HostFile, path: String,
-    size: u64, width: u64, hdr: Bytes, op_ms: u64) -> Result[(), Error] waits {
+fn restore_upload_parts(
+    mut dst: s3.Client,
+    mut upload: s3.Upload,
+    mut file: HostFile,
+    path: String,
+    size: u64,
+    width: u64,
+    hdr: Bytes,
+    op_ms: u64,
+) -> Result[(), Error] waits {
     let mut pos = 0u64
     while pos < size limit size {
         let part_length = order.min(width, size - pos)
@@ -29,8 +42,13 @@ fn restore_upload_parts(mut dst: s3.Client, mut upload: s3.Upload, mut file: Hos
 
 // Every request starts its own `op_ms` deadline: a pack upload and its
 // readback grow with the pack, so the budget bounds one request only.
-fn restore_upload_pack(mut dst: s3.Client, d: Dir, id: types.StoreKey, seq: u64, op_ms: u64) ->
-    Result[pages.HistoryRef, Error] waits {
+fn restore_upload_pack(
+    mut dst: s3.Client,
+    d: Dir,
+    id: types.StoreKey,
+    seq: u64,
+    op_ms: u64,
+) -> Result[pages.HistoryRef, Error] waits {
     let path = failure_result_from_rep(manifest.paged_pack_path(seq))?
     let mut file = failure_result_from_rep(manifest.disk_io(host.open(d, path, Read)))?
     let size = (failure_result_from_rep(manifest.disk_io(host.stat_file(mut file)))?).size
@@ -38,8 +56,13 @@ fn restore_upload_pack(mut dst: s3.Client, d: Dir, id: types.StoreKey, seq: u64,
         return Error(failure_from_rep(format.disk_fault(path, 0, Truncated)))
     }
     let mut hdr: Bytes = list.with_capacity(72)
-    failure_result_from_rep(types.capacity(format.history_append_header(mut hdr, format.DiskContext(
-        store: id, role: 3, seq), 1, 1)))?
+    failure_result_from_rep(types
+        .capacity(format.history_append_header(
+        mut hdr,
+        format.DiskContext(store: id, role: 3, seq),
+        1,
+        1,
+    )))?
     let mut digest = std.check.start()
     let mut pos = 0u64
     while pos < size limit size {
@@ -63,8 +86,9 @@ fn restore_upload_pack(mut dst: s3.Client, d: Dir, id: types.StoreKey, seq: u64,
     } else {
         let opened = s3.deadline_after_ms(dst, op_ms)
         let mut upload = s3.upload(mut dst, name, NoClobber, opened) ?=> Remote
-        if let Error(take problem) = restore_upload_parts(mut dst, mut upload, mut file, path, size,
-            part_size, hdr, op_ms) {
+        if let Error(
+            take problem,
+        ) = restore_upload_parts(mut dst, mut upload, mut file, path, size, part_size, hdr, op_ms) {
             let due = s3.deadline_after_ms(dst, op_ms)
             let _ = s3.abort(mut dst, take upload, due)
             return Error(take problem)

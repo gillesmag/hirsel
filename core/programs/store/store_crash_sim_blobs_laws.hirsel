@@ -7,21 +7,31 @@ fn test_direct_blob_idle_cancel_and_power_cut(tasks: Tasks) -> Result[(), Error]
     csim_pack_barrier_refusal(tasks, time, 7, "sync_dir")?
     let rng = provide.random(731)
     let opts = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
-    let (root, worker) = sim_disk_mount(tasks, time, std.sim.fs.new(), std.sim.world.plan(731),
-        8388608)
+    let (
+        root,
+        worker,
+    ) = sim_disk_mount(tasks, time, std.sim.fs.new(), std.sim.world.plan(731), 8388608)
     host.mkdir(root, "store") ?=> Io
     host.sync_dir(root) ?=> Io
     let dir = host.open_dir(root, "store") ?=> Io
     let mut db = open_funded(tasks, dir, time, rng, opts)?
     let mut schema = declare(db, Migrate)?
-    let chunks = declare_blobs(mut schema, "parts", std.codec.key_u64(), BlobLimits(chunk: 1024,
-        max: 4096))?
+    let chunks = declare_blobs(
+        mut schema,
+        "parts",
+        std.codec.key_u64(),
+        BlobLimits(chunk: 1024, max: 4096),
+    )?
     let _ = seal(mut db, take schema)?
     let upload = blob_law_begin(mut db, chunks)?
-    let attempt = run(mut db, Some(BLOB_LAW_STEPS), (copy_env(chunks), upload), fn(mut tx: Tx,
-        env: (Blobs[u64], BlobUpload)) -> Result[BlobInfo, Error] {
-        blob_append(mut tx, env.0, env.1, csim_upload_chunk(0))
-    })?
+    let attempt = run(
+        mut db,
+        Some(BLOB_LAW_STEPS),
+        (copy_env(chunks), upload),
+        fn(mut tx: Tx, env: (Blobs[u64], BlobUpload)) -> Result[BlobInfo, Error] {
+            blob_append(mut tx, env.0, env.1, csim_upload_chunk(0))
+        },
+    )?
     let Committed(Done(ticket: ack, ..)) = attempt else {
         return Error(Missing("initial chunk"))
     }
@@ -38,20 +48,25 @@ fn test_direct_blob_idle_cancel_and_power_cut(tasks: Tasks) -> Result[(), Error]
     if let Ok(_) = refused {
         return Error(Missing("collision accepted"))
     }
-    if version(snapshot(db)) != floor || archive_hold_exists(dir, first)? ||
-        failure_result_from_rep(manifest.disk_read_file(dir, collision, 64))? != b"private name" {
+    if version(snapshot(db)) != floor
+        || archive_hold_exists(dir, first)?
+        || failure_result_from_rep(manifest.disk_read_file(dir, collision, 64))?
+            != b"private name" {
         return Error(Missing("partial append changed ownership"))
     }
     drop(take db)
     let mut image = sim_disk_unmount(take root, take worker)
     let mut power_cut = std.sim.world.plan(732)
     std.sim.fs.crash(mut image, mut power_cut)
-    let (after, restarted) = sim_disk_mount(tasks, time, take image, std.sim.world.plan(733),
-        8388608)
+    let (
+        after,
+        restarted,
+    ) = sim_disk_mount(tasks, time, take image, std.sim.world.plan(733), 8388608)
     let recovered = host.open_dir(after, "store") ?=> Io
     let mut reopened = open_funded(tasks, recovered, time, rng, opts)?
-    if version(snapshot(reopened)) != floor || archive_hold_exists(recovered, collision)? ||
-        archive_hold_exists(recovered, orphan)? {
+    if version(snapshot(reopened)) != floor
+        || archive_hold_exists(recovered, collision)?
+        || archive_hold_exists(recovered, orphan)? {
         return Error(Missing("recovery did not select the acknowledged prefix"))
     }
     let accepted = blob_law_attach(mut reopened, chunks, 37u64, upload)?
@@ -75,17 +90,32 @@ fn test_direct_blob_idle_cancel_and_power_cut(tasks: Tasks) -> Result[(), Error]
 
 // A direct pack uses two durability barriers before its introducing frame.
 // Exercise both uncertain outcomes at each site on the real pack installer.
-fn csim_pack_barrier_refusal(tasks: Tasks, c: Clock, site: u64, op: String) -> Result[(),
-    Error] waits {
+fn csim_pack_barrier_refusal(
+    tasks: Tasks,
+    c: Clock,
+    site: u64,
+    op: String,
+) -> Result[(), Error] waits {
     let mut saw_advanced = false
     let mut saw_refused = false
     for seed in 0u64 .. 8 {
         let mut decisions = std.sim.world.plan(seed)
         std.sim.world.script(mut decisions, site, SyncUnknown)
-        let (tx, rx): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) =
-            channel.new(4)
-        let (d, server) = sim_disk_mount_tapped(tasks, c, std.sim.fs.new(), take decisions, 1048576,
-            Some(take tx))
+        let (
+            tx,
+            rx,
+        ): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(4)
+        let (
+            d,
+            server,
+        ) = sim_disk_mount_tapped(
+            tasks,
+            c,
+            std.sim.fs.new(),
+            take decisions,
+            1048576,
+            Some(take tx),
+        )
         if let Ok(()) = manifest.install_direct_pack(d, 17, b"prepared") {
             return Error(Missing("installer accepted an uncertain pack barrier"))
         }
@@ -96,8 +126,10 @@ fn csim_pack_barrier_refusal(tasks: Tasks, c: Clock, site: u64, op: String) -> R
             Barrier(advanced) => advanced,
             _ => return Error(Missing("fault missed the pack barrier")),
         }
-        if receipt.op != op || receipt.site != site || archive_hold_exists(d, "p-17")? ||
-            archive_hold_exists(d, "p-17.tmp")? {
+        if receipt.op != op
+            || receipt.site != site
+            || archive_hold_exists(d, "p-17")?
+            || archive_hold_exists(d, "p-17.tmp")? {
             return Error(Missing("failed pack remained eligible for introduction"))
         }
         saw_advanced = saw_advanced || advanced
@@ -118,11 +150,21 @@ fn test_direct_blob_bucket_idle_retirement(c: Clock, tasks: Tasks) -> Result[(),
     for round in 0u64 .. 2 {
         let sim = s3.bucket.start(tasks, c, s3.bucket.spec(2357))
         let r = provide.random(1339)
-        let mut db = open_authority_funded(tasks, bucket_law_authority(sim, tasks, "s3.test", 241)?,
-            sim.time, r, bucket_law_options(true)) ?=> |denied| clone(denied.error)
+        let mut db = open_authority_funded(
+            tasks,
+            bucket_law_authority(sim, tasks, "s3.test", 241)?,
+            sim.time,
+            r,
+            bucket_law_options(true),
+        )
+            ?=> |denied| clone(denied.error)
         let mut schema = declare(db, Migrate)?
-        let parts = declare_blobs(mut schema, "parts", std.codec.key_u64(), BlobLimits(chunk: 1024,
-            max: 4096))?
+        let parts = declare_blobs(
+            mut schema,
+            "parts",
+            std.codec.key_u64(),
+            BlobLimits(chunk: 1024, max: 4096),
+        )?
         let _ = seal(mut db, take schema)?
         let upload = blob_law_begin(mut db, parts)?
         let floor = version(snapshot(db))
@@ -136,8 +178,12 @@ fn test_direct_blob_bucket_idle_retirement(c: Clock, tasks: Tasks) -> Result[(),
         if round == 0 {
             let _ = appended?
             for n in first .. first + 2 {
-                let Some(row) = manifest.disk_index_get(manifest.direct_packs(disk_state(
-                    db).packs).rows, n) else {
+                let Some(
+                    row,
+                ) = manifest.disk_index_get(
+                    manifest.direct_packs(disk_state(db).packs).rows,
+                    n,
+                ) else {
                     return Error(Missing("successful append did not introduce its pack"))
                 }
                 list.push(mut keys, history.history_key("p-", option.unwrap(row.pack.object)))

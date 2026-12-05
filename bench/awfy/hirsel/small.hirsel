@@ -40,7 +40,7 @@ fn step(mut ball: Ball) -> bool {
 
 pub fn bounce(steps: u64) -> u32 {
     let mut seed = 74755u32
-    let mut balls: Inline[Ball, 100] =[Ball(x: 0, y: 0, vx: 0, vy: 0); 100]
+    let mut balls: Inline[Ball, 100] = [Ball(x: 0, y: 0, vx: 0, vy: 0); 100]
     for i in 0u64 .. 100 {
         let x: i32 = int.narrow(next_random(mut seed) % 500)
         let y: i32 = int.narrow(next_random(mut seed) % 500)
@@ -157,7 +157,7 @@ pub fn queens(inner: u64, sizes: Bytes) -> bool {
 }
 
 pub fn sieve(size: u64) -> u32 {
-    let mut flags: Inline[bool, 5000] =[true; 5000]
+    let mut flags: Inline[bool, 5000] = [true; 5000]
     let mut count = 0u32
     for i in 2 .. size + 1 {
         if flags[i - 1] {

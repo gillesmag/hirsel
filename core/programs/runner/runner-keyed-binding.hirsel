@@ -76,21 +76,38 @@ fn check_claim_headers[G: send](claim: Claim[G]) -> Result[(), BindCheck] {
     Ok(())
 }
 
-fn check_routes_against_keyed[G: send](t: Template[G], name: String, method: Method, route: String,
-    alias: bool) -> Result[(), BindCheck] {
+fn check_routes_against_keyed[G: send](
+    t: Template[G],
+    name: String,
+    method: Method,
+    route: String,
+    alias: bool,
+) -> Result[(), BindCheck] {
     if map.contains(t.keyed, string.as_bytes(name)) {
         return Error(DuplicateOp)
     }
     for (raw_op, prior) in t.keyed {
         let prior_op = result.unwrap(string.from_utf8(clone(raw_op)))
-        check_http_route_pair(name, method, route, alias, prior_op, prior.method, prior.route,
-            true)?
+        check_http_route_pair(
+            name,
+            method,
+            route,
+            alias,
+            prior_op,
+            prior.method,
+            prior.route,
+            true,
+        )?
     }
     Ok(())
 }
 
-fn keyed_route_conflicts[G: send, H: shareable + inert + send](reg: Registry[G, H], name: String,
-    method: Method, route: String) -> Result[(), BindCheck] {
+fn keyed_route_conflicts[G: send, H: shareable + inert + send](
+    reg: Registry[G, H],
+    name: String,
+    method: Method,
+    route: String,
+) -> Result[(), BindCheck] {
     if !valid_op(name) {
         return Error(Op)
     }
@@ -111,30 +128,48 @@ fn keyed_route_conflicts[G: send, H: shareable + inert + send](reg: Registry[G, 
         if prior.op == name {
             return Error(DuplicateOp)
         }
-        check_http_route_pair(name, method, route, true, prior.op, prior.method, prior.path,
-            prior.mode == Stream)?
+        check_http_route_pair(
+            name,
+            method,
+            route,
+            true,
+            prior.op,
+            prior.method,
+            prior.path,
+            prior.mode == Stream,
+        )?
     }
     Ok(())
 }
 
-pub fn bind_keyed[G: send, H: shareable + inert + send](mut reg: Registry[G, H],
-    take binding: HttpBinding, take rule: KeyedRule[G]) -> Result[(), RegisterError] {
+pub fn bind_keyed[G: send, H: shareable + inert + send](
+    mut reg: Registry[G, H],
+    take binding: HttpBinding,
+    take rule: KeyedRule[G],
+) -> Result[(), RegisterError] {
     if binding.mode != Keyed {
         return Error(keyed_registration_error(binding.op, Mode))
     }
-    let KeyedRule(claim: take claim, retention_ms: retention_ms, keys_max: keys_max,
-        principal_keys_max: principal_keys_max) = take rule
-    if retention_ms == 0 || retention_ms > 9007199254740992 || retention_ms <=
-        binding.deadline_ms || principal_keys_max == 0 || principal_keys_max > keys_max {
+    let KeyedRule(
+        claim: take claim,
+        retention_ms: retention_ms,
+        keys_max: keys_max,
+        principal_keys_max: principal_keys_max,
+    ) = take rule
+    if retention_ms == 0
+        || retention_ms > 9007199254740992
+        || retention_ms <= binding.deadline_ms
+        || principal_keys_max == 0
+        || principal_keys_max > keys_max {
         return Error(keyed_registration_error(binding.op, MetadataBytes))
     }
-    keyed_route_conflicts(reg, binding.op, binding.method,
-        binding.path) ?=> |take problem| keyed_registration_error(binding.op, take problem)
+    keyed_route_conflicts(reg, binding.op, binding.method, binding.path)
+        ?=> |take problem| keyed_registration_error(binding.op, take problem)
     check_claim_headers(claim) ?=> |take problem| keyed_registration_error(binding.op, take problem)
-    let defaults = check_http_binding(reg, binding) ?=> |take problem| keyed_registration_error(
-        binding.op, take problem)
-    let index = find_binding_entry(reg.t.exported, binding.entry) ?=> |_| keyed_registration_error(
-        binding.op, NoEntry)
+    let defaults = check_http_binding(reg, binding)
+        ?=> |take problem| keyed_registration_error(binding.op, take problem)
+    let index = find_binding_entry(reg.t.exported, binding.entry)
+        ?=> |_| keyed_registration_error(binding.op, NoEntry)
     let (n_e, s_e) = match registered_entry(reg, binding.entry) {
         Some(Checked(Transact(n, steps, _, _))) => (n, steps),
         Some(WriterOwned(Emitting(n, steps, writer))) if writer.recovery == Recovered => (n, steps),
@@ -142,80 +177,130 @@ pub fn bind_keyed[G: send, H: shareable + inert + send](mut reg: Registry[G, H],
     }
     let entry_args: Bytes = clone(reg.t.exported[index].described.args)
     let entry_result: Bytes = clone(reg.t.exported[index].described.result)
-    let activation = KeyedEntryRecord(deadline_ms: binding.deadline_ms, n_e: n_e, s_e: s_e,
-        args: take entry_args, output: take entry_result, defaults: take defaults,
-        fields: clone(binding.fields), method: binding.method, ok_status: binding.ok_status,
-        error_status: binding.error_status, body_max: binding.body_max,
-        claim_identity: clone(code.identity(claim.f)), headers: clone(claim.headers))
+    let activation = KeyedEntryRecord(
+        deadline_ms: binding.deadline_ms,
+        n_e: n_e,
+        s_e: s_e,
+        args: take entry_args,
+        output: take entry_result,
+        defaults: take defaults,
+        fields: clone(binding.fields),
+        method: binding.method,
+        ok_status: binding.ok_status,
+        error_status: binding.error_status,
+        body_max: binding.body_max,
+        claim_identity: clone(code.identity(claim.f)),
+        headers: clone(claim.headers),
+    )
     let codec: std.codec.Codec[KeyedEntryRecord] = std.codec.of()
     let mut record_bytes: Bytes = list.new()
-    std.codec.encode(codec, mut record_bytes, activation) ?=> |_| keyed_registration_error(
-        binding.op, MetadataBytes)
-    let policy = store.KeyedPolicy(retention_ms: retention_ms, keys_max: keys_max,
-        principal_keys_max: principal_keys_max, arg_max: binding.arg_max,
-        entry: clone(binding.entry), record: take record_bytes,
-        reply_max: entry_reply_max(reg, binding.entry) - DONE_POSITION_BYTES)
+    std.codec.encode(codec, mut record_bytes, activation)
+        ?=> |_| keyed_registration_error(binding.op, MetadataBytes)
+    let policy = store.KeyedPolicy(
+        retention_ms: retention_ms,
+        keys_max: keys_max,
+        principal_keys_max: principal_keys_max,
+        arg_max: binding.arg_max,
+        entry: clone(binding.entry),
+        record: take record_bytes,
+        reply_max: entry_reply_max(reg, binding.entry) - DONE_POSITION_BYTES,
+    )
     store.check_keyed_policy(policy) ?=> |_| keyed_registration_error(binding.op, MetadataBytes)
-    keep_keyed(mut reg.t, clone(string.as_bytes(binding.op)), KeyedRegistration(claim: take claim,
-        route: string.from(binding.path), method: binding.method, keys_max: keys_max,
-        policy: Some(take policy)))
+    keep_keyed(
+        mut reg.t,
+        clone(string.as_bytes(binding.op)),
+        KeyedRegistration(
+            claim: take claim,
+            route: string.from(binding.path),
+            method: binding.method,
+            keys_max: keys_max,
+            policy: Some(take policy),
+        ),
+    )
     Ok(())
 }
 
-pub fn bind_retired[G: send, H: shareable + inert + send](mut reg: Registry[G, H], name: String,
-    method: Method, route: String, take retired: Retirement[G]) -> Result[(), RegisterError] {
+pub fn bind_retired[G: send, H: shareable + inert + send](
+    mut reg: Registry[G, H],
+    name: String,
+    method: Method,
+    route: String,
+    take retired: Retirement[G],
+) -> Result[(), RegisterError] {
     let Retirement(claim: take claim, keys_max: keys_max) = take retired
     if keys_max == 0 {
         return Error(keyed_registration_error(name, MetadataBytes))
     }
-    keyed_route_conflicts(reg, name, method, route) ?=> |take problem| keyed_registration_error(
-        name, take problem)
+    keyed_route_conflicts(reg, name, method, route)
+        ?=> |take problem| keyed_registration_error(name, take problem)
     check_claim_headers(claim) ?=> |take problem| keyed_registration_error(name, take problem)
-    keep_keyed(mut reg.t, clone(string.as_bytes(name)), KeyedRegistration(claim: take claim,
-        route: string.from(route), method: method, keys_max: keys_max, policy: None))
+    keep_keyed(
+        mut reg.t,
+        clone(string.as_bytes(name)),
+        KeyedRegistration(
+            claim: take claim,
+            route: string.from(route),
+            method: method,
+            keys_max: keys_max,
+            policy: None,
+        ),
+    )
     Ok(())
 }
 
-fn keep_keyed[G: send](mut t: Arc[Template[G]], take name: Bytes,
-    take registration: KeyedRegistration[G]) {
+fn keep_keyed[G: send](
+    mut t: Arc[Template[G]],
+    take name: Bytes,
+    take registration: KeyedRegistration[G],
+) {
     let mut carried: Option[(Bytes, KeyedRegistration[G])] = Some((take name, take registration))
-    arc.update(mut t, scoped fn(mut shown: Template[G]) {
-        if let Some(take kept) = replace(mut carried, None) {
-            let (take k, take v) = take kept
-            map.insert(mut shown.keyed, take k, take v)
-        }
-    })
+    arc.update(
+        mut t,
+        scoped fn(mut shown: Template[G]) {
+            if let Some(take kept) = replace(mut carried, None) {
+                let (take k, take v) = take kept
+                map.insert(mut shown.keyed, take k, take v)
+            }
+        },
+    )
 }
 
-fn check_keyed_registrations[G: send, H: shareable + inert + send](db: store.Db, reg: Registry[G,
-    H]) -> Result[(), OpenError] {
+fn check_keyed_registrations[G: send, H: shareable + inert + send](
+    db: store.Db,
+    reg: Registry[G, H],
+) -> Result[(), OpenError] {
     for (name, registration) in reg.t.keyed {
-        let Some(saved) = store.keyed_policy(db, claim_operation(claim_origin(db),
-            name)) ?=> Store else {
+        let Some(
+            saved,
+        ) = store.keyed_policy(db, claim_operation(claim_origin(db), name)) ?=> Store else {
             continue
         }
         if registration.keys_max != saved.keys_max {
             return Error(KeyedOpQuotaChanged(clone(name), registration.keys_max, saved.keys_max))
         }
         if let Some(live) = registration.policy {
-            if live.entry != saved.entry || live.record != saved.record || live.retention_ms !=
-                saved.retention_ms || live.principal_keys_max != saved.principal_keys_max ||
-                live.arg_max != saved.arg_max {
+            if live.entry != saved.entry
+                || live.record != saved.record
+                || live.retention_ms != saved.retention_ms
+                || live.principal_keys_max != saved.principal_keys_max
+                || live.arg_max != saved.arg_max {
                 return Error(KeyedOpChanged(clone(name), "policy"))
             }
         } else {
             let codec: std.codec.Codec[KeyedEntryRecord] = std.codec.of()
-            let entry_record = std.codec.decode(codec, saved.record) ?=> |take problem| Store(
-                Decode(take problem))
+            let entry_record = std.codec.decode(codec, saved.record)
+                ?=> |take problem| Store(Decode(take problem))
             if registration.method != entry_record.method {
                 return Error(KeyedOpChanged(clone(name), "method"))
             }
-            if code.identity(registration.claim.f) != entry_record.claim_identity ||
-                registration.claim.headers != entry_record.headers {
+            if code.identity(registration.claim.f) != entry_record.claim_identity
+                || registration.claim.headers != entry_record.headers {
                 return Error(KeyedOpChanged(clone(name), "claim"))
             }
-            let (take captures, _) = std.router.captures(registration.route) ?=> |_| KeyedOpChanged(
-                clone(name), "path")
+            let (
+                take captures,
+                _,
+            ) = std.router.captures(registration.route) ?=> |_| KeyedOpChanged(clone(name), "path")
             let mut paths = 0u64
             for placement in entry_record.fields {
                 if placement.source == Path {
@@ -246,8 +331,10 @@ fn keyed_template_count[G: send](t: Template[G]) -> Option[u64] {
 }
 
 // A keyed claim runs with a G from the place's claim mint (http.md K-2).
-fn check_keyed_grants[G: send, H: shareable + inert + send, S: send](made: Shape[G],
-    supplied: Option[Grants[G, H, S]]) -> Option[OpenError] {
+fn check_keyed_grants[G: send, H: shareable + inert + send, S: send](
+    made: Shape[G],
+    supplied: Option[Grants[G, H, S]],
+) -> Option[OpenError] {
     if let Some(given) = supplied {
         if option.is_some(given.claim) {
             return None

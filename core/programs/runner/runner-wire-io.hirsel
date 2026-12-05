@@ -44,29 +44,47 @@ pub type WireConfig: send {
 }
 
 pub fn wire_defaults(n_service: u64, take origin: std.http_origin.OriginPolicy) -> WireConfig {
-    WireConfig(n_pool: WIRE_POOL_BYTES, n_granted: 0u64, max_subs: 128u64,
-        socket: std.wsock.defaults(take origin), budget: 1048576, n_service: n_service,
-        n_relay: 0u64, room_policy: result.unwrap(
-        room_policy(RoomRelaySettings(room_msg_blocks: None, room_ring_bytes: None))), site: None,
-        local_members: 0u64)
+    WireConfig(
+        n_pool: WIRE_POOL_BYTES,
+        n_granted: 0u64,
+        max_subs: 128u64,
+        socket: std.wsock.defaults(take origin),
+        budget: 1048576,
+        n_service: n_service,
+        n_relay: 0u64,
+        room_policy: result
+            .unwrap(room_policy(RoomRelaySettings(room_msg_blocks: None, room_ring_bytes: None))),
+        site: None,
+        local_members: 0u64,
+    )
 }
 
 /// Exact minimum `WireConfig.n_pool` that funds the serving frame and `window` credit floors for
 /// `max_sessions` sessions under `c`, or an error when the settings or window cannot fit within
 /// `WIRE_POOL_BYTES`.
-pub fn wire_pool_floor(c: WireConfig, max_sessions: u64, window: operator.Window) -> Result[u64,
-    StartError] {
+pub fn wire_pool_floor(
+    c: WireConfig,
+    max_sessions: u64,
+    window: operator.Window,
+) -> Result[u64, StartError] {
     wire_pool_floor_for_target(c, max_sessions, window, launch_target_bytes().size)
 }
 
-fn wire_pool_floor_for_target(c: WireConfig, max_sessions: u64, window: operator.Window,
-    target_bytes: u64) -> Result[u64, StartError] {
+fn wire_pool_floor_for_target(
+    c: WireConfig,
+    max_sessions: u64,
+    window: operator.Window,
+    target_bytes: u64,
+) -> Result[u64, StartError] {
     if max_sessions == 0u64 {
         return Error(Missing("max_sessions"))
     }
     if max_sessions > WIRE_OWNER_LIMIT {
-        return Error(
-            Exceeds(Bound(name: "max_sessions", value: max_sessions, limit: WIRE_OWNER_LIMIT)))
+        return Error(Exceeds(Bound(
+            name: "max_sessions",
+            value: max_sessions,
+            limit: WIRE_OWNER_LIMIT,
+        )))
     }
     let mut probe: WireConfig = clone(c)
     probe.n_pool = WIRE_POOL_BYTES
@@ -77,8 +95,12 @@ fn wire_pool_floor_for_target(c: WireConfig, max_sessions: u64, window: operator
     while let Some(shortage) = wire_credit_budget(probe, floor, max_sessions, window) {
         let next = window_budget_capacity(shortage).requested
         if next > WIRE_POOL_BYTES {
-            let final_shortage = match wire_credit_budget(probe, WIRE_POOL_BYTES, max_sessions,
-                window) {
+            let final_shortage = match wire_credit_budget(
+                probe,
+                WIRE_POOL_BYTES,
+                max_sessions,
+                window,
+            ) {
                 Some(s) => s,
                 None => shortage,
             }
@@ -90,8 +112,14 @@ fn wire_pool_floor_for_target(c: WireConfig, max_sessions: u64, window: operator
 }
 
 // Adjusts a candidate pool in `[pool_floor, max_pool]` past any return-channel step boundary.
-fn wire_settle_pool(c: WireConfig, max_sessions: u64, window: operator.Window, pool_floor: u64,
-    max_pool: u64, target: u64) -> u64 {
+fn wire_settle_pool(
+    c: WireConfig,
+    max_sessions: u64,
+    window: operator.Window,
+    pool_floor: u64,
+    max_pool: u64,
+    target: u64,
+) -> u64 {
     let mut candidate = order.min(max_pool, order.max(pool_floor, target))
     while let Some(shortage) = wire_credit_budget(c, candidate, max_sessions, window) {
         let next = window_budget_capacity(shortage).requested
@@ -108,8 +136,12 @@ fn wire_settle_pool(c: WireConfig, max_sessions: u64, window: operator.Window, p
 /// (1536 MiB) with sufficient spare headroom it preserves the full `WIRE_POOL_BYTES` pool; when
 /// `root_limit` cannot fund the wire base plus `wire_pool_floor`, it returns an `ExecutableRoot`
 /// shortage naming the exact minimum required bytes.
-pub fn wire_for_root(root_limit: u64, max_sessions: u64, n_service: u64,
-    take origin: std.http_origin.OriginPolicy) -> Result[WireConfig, StartError] {
+pub fn wire_for_root(
+    root_limit: u64,
+    max_sessions: u64,
+    n_service: u64,
+    take origin: std.http_origin.OriginPolicy,
+) -> Result[WireConfig, StartError] {
     let mut c = wire_defaults(n_service, take origin)
     let window = operator.call_window(operator.defaults())
     let pool_floor = wire_pool_floor(c, max_sessions, window)?
@@ -119,8 +151,12 @@ pub fn wire_for_root(root_limit: u64, max_sessions: u64, n_service: u64,
     let wire_base = add_place_bytes(serving_base, front_base) ?=> hosting_shortage
     let minimum = add_place_bytes(wire_base, pool_floor) ?=> hosting_shortage
     if root_limit < minimum {
-        return Error(Full(StartCapacity(grant: ExecutableRoot, requested: minimum,
-            available: root_limit, minimum: minimum)))
+        return Error(Full(StartCapacity(
+            grant: ExecutableRoot,
+            requested: minimum,
+            available: root_limit,
+            minimum: minimum,
+        )))
     }
     let spare = root_limit - wire_base
     let max_pool = order.min(WIRE_POOL_BYTES, spare)
@@ -161,8 +197,10 @@ pub fn returned_room(reply_max: u64) -> u64 noalloc {
 // A `length`-byte result over the returned room `available`, counted against the
 // entry's reply_max (returned_room's inverse).
 fn reply_over(available: u64, length: u64) -> ReplyOver noalloc {
-    ReplyOver(reply_max: available + DONE_POSITION_BYTES + RETURNED_OUTCOME_PREFIX_BYTES,
-        size: length + DONE_POSITION_BYTES + RETURNED_OUTCOME_PREFIX_BYTES)
+    ReplyOver(
+        reply_max: available + DONE_POSITION_BYTES + RETURNED_OUTCOME_PREFIX_BYTES,
+        size: length + DONE_POSITION_BYTES + RETURNED_OUTCOME_PREFIX_BYTES,
+    )
 }
 
 // The store's ReplyMax counts the encoded outcome against Plan.reply_max,
@@ -460,11 +498,20 @@ fn copy_session_pool[C: send](pool: SessionPool[C]) -> SessionPool[C] {
 // sends end. The session task releases `retired` once the last session bound to it
 // has ended; a session task that is gone holds none, so the generation is released
 // here.
-fn regenerate_sessions[C: send](pool: SessionPool[C], take allocate: own[send] fn(mut C,
-    take ServiceAllocation) -> Result[ServicePlan, u16], generation: u64, retired: u64,
-    site_lookup: Option[AssetLookup], take applied: Option[Sender[()]]) waits {
-    if let Ok(()) = channel.send(pool.to,
-        SessionAllocator(allocate: take allocate, generation, retired, site_lookup)) {
+fn regenerate_sessions[C: send](
+    pool: SessionPool[C],
+    take allocate: own[send] fn(mut C, take ServiceAllocation) -> Result[ServicePlan, u16],
+    generation: u64,
+    retired: u64,
+    site_lookup: Option[AssetLookup],
+    take applied: Option[Sender[()]],
+) waits {
+    if let Ok(
+        (),
+    ) = channel.send(
+        pool.to,
+        SessionAllocator(allocate: take allocate, generation, retired, site_lookup),
+    ) {
         if let Ok(()) = channel.send(pool.wake, Regenerated(take applied)) {
             return
         }
@@ -474,10 +521,13 @@ fn regenerate_sessions[C: send](pool: SessionPool[C], take allocate: own[send] f
 
 // Takes the activated generation's allocator. Returns its stamp and the handle of
 // the generation it replaced.
-fn shared_regenerate[C: send](mut shared: WireShared[C], from: Receiver[SessionAllocator[C]]) ->
-    Option[(u64, u64, Option[AssetLookup])] {
-    let Ok(SessionAllocator(allocate: take next, generation, retired, site_lookup)) =
-        channel.try_receive(from) else {
+fn shared_regenerate[C: send](
+    mut shared: WireShared[C],
+    from: Receiver[SessionAllocator[C]],
+) -> Option[(u64, u64, Option[AssetLookup])] {
+    let Ok(
+        SessionAllocator(allocate: take next, generation, retired, site_lookup),
+    ) = channel.try_receive(from) else {
         return None
     }
     shared.allocate = take next
@@ -532,8 +582,10 @@ type AppliedCall[C: send] {
     ready: bool,
 }
 
-fn wire_apply_call[C: send](take job: WireCallJob[C], allocate: own[send] fn(mut C,
-    take ServiceAllocation) -> Result[ServicePlan, u16]) -> AppliedCall[C] {
+fn wire_apply_call[C: send](
+    take job: WireCallJob[C],
+    allocate: own[send] fn(mut C, take ServiceAllocation) -> Result[ServicePlan, u16],
+) -> AppliedCall[C] {
     let WireCallJob(service: take initial, work: take carried, input: take input) = take job
     let mut service = take initial
     let mut work = wire_work_of(take carried)
@@ -542,9 +594,12 @@ fn wire_apply_call[C: send](take job: WireCallJob[C], allocate: own[send] fn(mut
     AppliedCall(service: take service, work: take work, status: take status, ready)
 }
 
-fn wire_apply_call_input[C: send](mut service: Box[Service[C]], mut work: WireWork,
-    take input: WireCallInput, allocate: own[send] fn(mut C, take ServiceAllocation) -> Result[
-    ServicePlan, u16]) -> Result[(Option[Frame], Deque[ServicePlan]), u16] {
+fn wire_apply_call_input[C: send](
+    mut service: Box[Service[C]],
+    mut work: WireWork,
+    take input: WireCallInput,
+    allocate: own[send] fn(mut C, take ServiceAllocation) -> Result[ServicePlan, u16],
+) -> Result[(Option[Frame], Deque[ServicePlan]), u16] {
     let apply_input = service.step
     let plan = match take input {
         BatchInput(take frame, at, take parts) => {
@@ -562,11 +617,13 @@ fn wire_apply_call_input[C: send](mut service: Box[Service[C]], mut work: WireWo
         PlannedCalls(take pending, true) => {
             let mut remaining = take pending
             let mut prefix: Deque[ServicePlan] = deque.new()
-            while (match deque.front(remaining) {
-                Some(PlannedCall(_, _, _, Launched, _)) => false,
-                None => false,
-                Some(_) => true,
-            }) {
+            while (
+                match deque.front(remaining) {
+                    Some(PlannedCall(_, _, _, Launched, _)) => false,
+                    None => false,
+                    Some(_) => true,
+                }
+            ) {
                 deque.push_back(mut prefix, option.unwrap(deque.pop_front(mut remaining)))
             }
             (PlannedCalls(take prefix, false), take remaining)
@@ -577,8 +634,10 @@ fn wire_apply_call_input[C: send](mut service: Box[Service[C]], mut work: WireWo
     Ok((take output, take owner))
 }
 
-fn wire_allocate_job[C: send](take job: ServiceAllocationJob[C], allocate: own[send] fn(mut C,
-    take ServiceAllocation) -> Result[ServicePlan, u16]) -> AllocatedState[C] {
+fn wire_allocate_job[C: send](
+    take job: ServiceAllocationJob[C],
+    allocate: own[send] fn(mut C, take ServiceAllocation) -> Result[ServicePlan, u16],
+) -> AllocatedState[C] {
     let ServiceAllocationJob(service: take owned, plan: take plan) = take job
     let mut session = take owned
     let status: Result[Box[ServicePlan], u16] = match allocate(mut session.context, take plan) {
@@ -589,8 +648,14 @@ fn wire_allocate_job[C: send](take job: ServiceAllocationJob[C], allocate: own[s
     AllocatedState(service: take session, status: status, ready)
 }
 
-fn wire_preflight(prefix: u64, have: u64, total: u64, text: bool, remaining: CreditAmount,
-    non_call: u64) -> Result[u64, u16] noalloc {
+fn wire_preflight(
+    prefix: u64,
+    have: u64,
+    total: u64,
+    text: bool,
+    remaining: CreditAmount,
+    non_call: u64,
+) -> Result[u64, u16] noalloc {
     if text {
         return Error(1003u16)
     }
@@ -599,8 +664,12 @@ fn wire_preflight(prefix: u64, have: u64, total: u64, text: bool, remaining: Cre
     }
     let tag: u32 = int.truncate(prefix)
     if tag != 1u32 {
-        if tag > 3u32 && tag != 9u32 && tag != 10u32 && tag != 12u32 && tag != 17u32 && tag !=
-            19u32 {
+        if tag > 3u32
+            && tag != 9u32
+            && tag != 10u32
+            && tag != 12u32
+            && tag != 17u32
+            && tag != 19u32 {
             return Error(1007u16)
         }
         return Ok(non_call)
@@ -621,16 +690,24 @@ fn wire_preflight(prefix: u64, have: u64, total: u64, text: bool, remaining: Cre
 
 // One whole message: its frame, the credit halves of a Call's items, and the scratch
 // claim that backed it.
-fn wire_message(payload: Bytes, at: u64, clock: Clock, epoch: u64, return_to: Sender[CreditRelease],
-    take scratch: Option[WireScratch], mut ledger: PlaceCredit) -> Result[Option[WirePacket],
-    std.wsock.Error] {
+fn wire_message(
+    payload: Bytes,
+    at: u64,
+    clock: Clock,
+    epoch: u64,
+    return_to: Sender[CreditRelease],
+    take scratch: Option[WireScratch],
+    mut ledger: PlaceCredit,
+) -> Result[Option[WirePacket], std.wsock.Error] {
     let remaining = credit_available(ledger, epoch)
     match wire_decode(payload, remaining) {
         Ok((take frame, charge)) => {
             let mut parts: Deque[CreditParts] = deque.new()
             if let Some(cost) = charge {
-                let mut sequence = option.unwrap(seat_value(ledger.peers,
-                    epoch)).window.arrived.calls
+                let mut sequence = option.unwrap(seat_value(ledger.peers, epoch))
+                    .window
+                    .arrived
+                    .calls
                 if !credit_arrived(mut ledger, epoch, cost) {
                     return Error(Protocol(1008u16))
                 }
@@ -638,15 +715,31 @@ fn wire_message(payload: Bytes, at: u64, clock: Clock, epoch: u64, return_to: Se
                     fail("charged payload is not a Call")
                 }
                 for item in calls {
-                    deque.push_back(mut parts, credit_parts(return_to, epoch, sequence,
-                        CALL_ITEM_HEADER_BYTES + list.len(item.arg) + trace_payload(item.trace),
-                        credit_price_slot(mut ledger, epoch, item.slot)))
+                    deque.push_back(
+                        mut parts,
+                        credit_parts(
+                            return_to,
+                            epoch,
+                            sequence,
+                            CALL_ITEM_HEADER_BYTES + list.len(item.arg) + trace_payload(item.trace),
+                            credit_price_slot(mut ledger, epoch, item.slot),
+                        ),
+                    )
                     sequence += 1u64
                 }
                 for item in local {
-                    deque.push_back(mut parts, credit_parts(return_to, epoch, sequence,
-                        LOCAL_ITEM_HEADER_BYTES + list.len(item.arg) + trace_payload(item.trace),
-                        credit_price_slot(mut ledger, epoch, item.slot)))
+                    deque.push_back(
+                        mut parts,
+                        credit_parts(
+                            return_to,
+                            epoch,
+                            sequence,
+                            LOCAL_ITEM_HEADER_BYTES
+                                + list.len(item.arg)
+                                + trace_payload(item.trace),
+                            credit_price_slot(mut ledger, epoch, item.slot),
+                        ),
+                    )
                     sequence += 1u64
                 }
             }
@@ -662,8 +755,13 @@ fn wire_message(payload: Bytes, at: u64, clock: Clock, epoch: u64, return_to: Se
 
 // The Front held a framed non-Call message over the fixed loan against its own
 // scratch. Here it is charged to the Place's ledger until its frame is handled.
-fn wire_message_scratch(payload: Bytes, epoch: u64, frame_max: u64, return_to: Sender[
-    CreditRelease], mut ledger: PlaceCredit) -> Result[Option[WireScratch], std.wsock.Error] {
+fn wire_message_scratch(
+    payload: Bytes,
+    epoch: u64,
+    frame_max: u64,
+    return_to: Sender[CreditRelease],
+    mut ledger: PlaceCredit,
+) -> Result[Option[WireScratch], std.wsock.Error] {
     if list.len(payload) <= order.min(frame_max, std.wsock.RECEIVE_LOAN_BYTES) {
         return Ok(None)
     }
@@ -675,34 +773,61 @@ fn wire_message_scratch(payload: Bytes, epoch: u64, frame_max: u64, return_to: S
     if wire_scratch_room(ledger, epoch) < reserved {
         return Error(Protocol(1013u16))
     }
-    let claim = WireScratch(to: channel.sender(return_to), epoch: epoch,
-        byte_count: reserved) ?=> |_| Protocol(1013u16)
+    let claim = WireScratch(to: channel.sender(return_to), epoch: epoch, byte_count: reserved)
+        ?=> |_| Protocol(1013u16)
     wire_scratch_add(mut ledger, epoch, reserved)
     Ok(Some(take claim))
 }
 
 // A whole message of the session at `epoch`: charged against the ledger and decoded.
 // Ok(Some(Fragment)) is a Window message the ledger took.
-fn shared_message[C: send](mut shared: WireShared[C], payload: Bytes, at: u64, epoch: u64) ->
-    Result[Option[WirePacket], std.wsock.Error] {
-    let parsed = match wire_message_scratch(payload, epoch, shared.frame_max, shared.releases,
-        mut shared.ledger) {
-        Ok(take scratch) => wire_message(payload, at, shared.clock, epoch, shared.releases,
-            take scratch, mut shared.ledger),
+fn shared_message[C: send](
+    mut shared: WireShared[C],
+    payload: Bytes,
+    at: u64,
+    epoch: u64,
+) -> Result[Option[WirePacket], std.wsock.Error] {
+    let parsed = match wire_message_scratch(
+        payload,
+        epoch,
+        shared.frame_max,
+        shared.releases,
+        mut shared.ledger,
+    ) {
+        Ok(
+            take scratch,
+        ) => wire_message(
+            payload,
+            at,
+            shared.clock,
+            epoch,
+            shared.releases,
+            take scratch,
+            mut shared.ledger,
+        ),
         Error(e) => Error(e),
     }
     wire_apply_window(mut shared.ledger, shared.owners, epoch, shared.maximum, take parsed)
 }
 
 // A session joins the ledger at its Hello. Error(1013) past the Place's session cap.
-fn shared_join[C: send](mut shared: WireShared[C], take owner: CreditOwner, caller: Caller,
-    want: WindowWant, take reply_bounds: List[u64], sample: StreamTime) -> Result[CreditEpoch,
-    u16] {
+fn shared_join[C: send](
+    mut shared: WireShared[C],
+    take owner: CreditOwner,
+    caller: Caller,
+    want: WindowWant,
+    take reply_bounds: List[u64],
+    sample: StreamTime,
+) -> Result[CreditEpoch, u16] {
     if shared.ledger.live_count >= shared.sessions {
         return Error(1013u16)
     }
-    let Ok(take lease) = CreditEpoch(epoch: shared.ledger.next_epoch + 1u64,
-        releases: channel.sender(shared.releases)) else {
+    let Ok(
+        take lease,
+    ) = CreditEpoch(
+        epoch: shared.ledger.next_epoch + 1u64,
+        releases: channel.sender(shared.releases),
+    ) else {
         return Error(1013u16)
     }
     if shared.ledger.next_epoch == 0u64 {
@@ -728,9 +853,12 @@ fn shared_released[C: send](mut shared: WireShared[C], take filled: List[CreditR
             CallReleased(released) => {
                 let item = (released.epoch, released.sequence)
                 if let Some(_) = map.remove(mut shared.settling, item) {
-                    credit_finished(mut shared.ledger, released.epoch,
+                    credit_finished(
+                        mut shared.ledger,
+                        released.epoch,
                         CreditAmount(calls: 1u64, byte_count: int.widen(released.byte_count)),
-                        int.widen(released.reply_max))
+                        int.widen(released.reply_max),
+                    )
                     let _ = credit_publish_raises(mut shared.ledger, shared.owners, false)
                 } else {
                     map.insert(mut shared.settling, item, ())
@@ -762,8 +890,12 @@ fn shared_observed[C: send](shared: WireShared[C], epoch: u64) -> CreditAmount n
 }
 
 // One encoded frame. An encoding the Place cannot fund refuses its session (1013).
-fn shared_pack[C: send](shared: WireShared[C], take frame: Frame, take tapes: List[OwedGroup],
-    take rows: List[EncodedDone]) -> Result[Bytes, std.wsock.Error] {
+fn shared_pack[C: send](
+    shared: WireShared[C],
+    take frame: Frame,
+    take tapes: List[OwedGroup],
+    take rows: List[EncodedDone],
+) -> Result[Bytes, std.wsock.Error] {
     match encode_delivery_frame(shared.encoder, frame, tapes, rows) {
         Error(Allocation(_)) => Error(Protocol(1013u16)),
         take other => take other,
@@ -772,19 +904,28 @@ fn shared_pack[C: send](shared: WireShared[C], take frame: Frame, take tapes: Li
 
 // A bounded, isolated step: its body takes the job from a slot charged to the bound, so
 // a failure drops the session (None).
-fn shared_allocate[C: send](shared: WireShared[C], take owned: Box[Service[C]],
-    take plan: ServiceAllocation) -> Option[AllocatedState[C]] {
+fn shared_allocate[C: send](
+    shared: WireShared[C],
+    take owned: Box[Service[C]],
+    take plan: ServiceAllocation,
+) -> Option[AllocatedState[C]] {
     let ran = bound bytes shared.service_bytes {
-        let (wire_slot, job): (Sender[ServiceAllocationJob[C]], Receiver[ServiceAllocationJob[C]]) =
-            channel.new(1u64)
-        let _ = channel.try_send(wire_slot,
-            ServiceAllocationJob(service: take owned, plan: take plan))
-        isolate(scoped fn() -> Option[AllocatedState[C]] {
-            match channel.try_receive(job) {
-                Ok(take next) => Some(wire_allocate_job(take next, shared.allocate)),
-                _ => None
-            }
-        })
+        let (
+            wire_slot,
+            job,
+        ): (Sender[ServiceAllocationJob[C]], Receiver[ServiceAllocationJob[C]]) = channel.new(1u64)
+        let _ = channel.try_send(
+            wire_slot,
+            ServiceAllocationJob(service: take owned, plan: take plan),
+        )
+        isolate(
+            scoped fn() -> Option[AllocatedState[C]] {
+                match channel.try_receive(job) {
+                    Ok(take next) => Some(wire_allocate_job(take next, shared.allocate)),
+                    _ => None
+                }
+            },
+        )
     }
     match take ran {
         Ok(Ok(Ok(take completed))) => take completed,
@@ -794,18 +935,24 @@ fn shared_allocate[C: send](shared: WireShared[C], take owned: Box[Service[C]],
 
 // A call's application in its bounded isolate, as shared_allocate: None when it failed and
 // took the service.
-fn shared_apply_call[C: send](shared: WireShared[C], take job: WireCallJob[C]) -> Option[
-    AppliedCall[C]] {
+fn shared_apply_call[C: send](
+    shared: WireShared[C],
+    take job: WireCallJob[C],
+) -> Option[AppliedCall[C]] {
     let ran = bound bytes shared.service_bytes {
-        let (wire_slot, held): (Sender[WireCallJob[C]], Receiver[WireCallJob[C]]) = channel.new(
-            1u64)
+        let (
+            wire_slot,
+            held,
+        ): (Sender[WireCallJob[C]], Receiver[WireCallJob[C]]) = channel.new(1u64)
         let _ = channel.try_send(wire_slot, take job)
-        isolate(scoped fn() -> Option[AppliedCall[C]] {
-            match channel.try_receive(held) {
-                Ok(take next) => Some(wire_apply_call(take next, shared.allocate)),
-                _ => None
-            }
-        })
+        isolate(
+            scoped fn() -> Option[AppliedCall[C]] {
+                match channel.try_receive(held) {
+                    Ok(take next) => Some(wire_apply_call(take next, shared.allocate)),
+                    _ => None
+                }
+            },
+        )
     }
     match take ran {
         Ok(Ok(Ok(take completed))) => take completed,
@@ -817,32 +964,54 @@ fn credit_item_maximum(ledger: PlaceCredit, maximum: u64, reply_max: u64) -> u64
     if ledger.limit.calls == 0u64 || ledger.caller_max == 0u64 {
         return 0u64
     }
-    order.min(maximum, int.saturating_sub(order.min(ledger.backing_max, ledger.session_max),
-        CREDIT_ITEM_FIXED + reply_max) / 2u64)
+    order.min(
+        maximum,
+        int.saturating_sub(
+            order.min(ledger.backing_max, ledger.session_max),
+            CREDIT_ITEM_FIXED + reply_max,
+        )
+            / 2u64,
+    )
 }
 
 fn bounded_window_want(want: WindowWant, maximum: u64) -> (WindowWant, Option[(u32, u32)]) noalloc {
     let head: u64 = int.widen(want.head_bytes)
     if head > maximum {
-        return (WindowWant(calls: 0u32, byte_count: 0u64, head_bytes: 0u32), Some((want.head_bytes,
-            int.narrow(maximum))))
+        return (
+            WindowWant(calls: 0u32, byte_count: 0u64, head_bytes: 0u32),
+            Some((want.head_bytes, int.narrow(maximum))),
+        )
     }
     (want, None)
 }
 
-fn wire_apply_window(mut ledger: PlaceCredit, owners: SeatTable[u64, CreditOwner], epoch: u64,
-    maximum: u64, take packet: Result[Option[WirePacket], std.wsock.Error]) -> Result[Option[
-    WirePacket], std.wsock.Error] {
+fn wire_apply_window(
+    mut ledger: PlaceCredit,
+    owners: SeatTable[u64, CreditOwner],
+    epoch: u64,
+    maximum: u64,
+    take packet: Result[Option[WirePacket], std.wsock.Error],
+) -> Result[Option[WirePacket], std.wsock.Error] {
     let (message_epoch, want, calls, spent_bytes) = match take packet {
-        Ok(Some(Decoded(Window(epoch_in, want, calls, spent_bytes), _, _, _))) => (epoch_in, want,
-            calls, spent_bytes),
+        Ok(
+            Some(Decoded(Window(epoch_in, want, calls, spent_bytes), _, _, _)),
+        ) => (epoch_in, want, calls, spent_bytes),
         take other => return take other,
     }
     if message_epoch != epoch || !valid_window_want(want) {
         return Error(Protocol(1008u16))
     }
-    let (actual, refusal) = bounded_window_want(want, credit_item_maximum(ledger, maximum,
-        option.unwrap(seat_value(ledger.peers, epoch)).maximum))
+    let (
+        actual,
+        refusal,
+    ) = bounded_window_want(
+        want,
+        credit_item_maximum(
+            ledger,
+            maximum,
+            option.unwrap(seat_value(ledger.peers, epoch)).maximum,
+        ),
+    )
     let spent = CreditAmount(calls, byte_count: spent_bytes)
     let updated = credit_window_update(mut ledger, epoch, spent, actual)
     if updated == InvalidWindow {
@@ -898,8 +1067,10 @@ fn wire_credit_return_loop(take relay: CreditReturnRelay) -> () waits {
 }
 
 fn wire_return_capacity(c: WireConfig, pool_bytes: u64, sessions: u64, calls: u64) -> u64 {
-    sessions + 1u64 + 2u64 * order.min(calls, pool_bytes / (CREDIT_ITEM_FIXED +
-        REFUSAL_ROW_BYTES)) + pool_bytes / (2u64 * c.socket.max_frame)
+    sessions
+        + 1u64
+        + 2u64 * order.min(calls, pool_bytes / (CREDIT_ITEM_FIXED + REFUSAL_ROW_BYTES))
+        + pool_bytes / (2u64 * c.socket.max_frame)
 }
 
 fn credit_return_batch_bytes() -> u64 {
@@ -907,9 +1078,9 @@ fn credit_return_batch_bytes() -> u64 {
 }
 
 fn wire_return_fixed(capacity: u64) -> u64 {
-    option.unwrap(charge.channel(bytes[CreditRelease], capacity)) + option.unwrap(
-        charge.channel(bytes[List[CreditRelease]], 1u64)) + option.unwrap(
-        charge.task(bytes[()], credit_return_batch_bytes()))
+    option.unwrap(charge.channel(bytes[CreditRelease], capacity))
+        + option.unwrap(charge.channel(bytes[List[CreditRelease]], 1u64))
+        + option.unwrap(charge.task(bytes[()], credit_return_batch_bytes()))
 }
 
 pub type WindowBudget: shareable + cross {
@@ -921,8 +1092,13 @@ pub type WindowBudget: shareable + cross {
 }
 
 fn window_budget_capacity(budget: WindowBudget) -> Capacity noalloc {
-    Capacity(requested: budget.service_job + budget.credit_returns + budget.call_record +
-        budget.item_buffers, available: budget.pool_bytes)
+    Capacity(
+        requested: budget.service_job
+            + budget.credit_returns
+            + budget.call_record
+            + budget.item_buffers,
+        available: budget.pool_bytes,
+    )
 }
 
 fn wire_window_item(frame_max: u64, byte_count: u64) -> u64 {
@@ -933,52 +1109,98 @@ fn wire_window_buffers(window: operator.Window) -> u64 {
     2u64 * wire_window_item(WIRE_FRAME_MAX, window.byte_count)
 }
 
-fn wire_credit_budget(c: WireConfig, pool_bytes: u64, sessions: u64, window: operator.Window) ->
-    Option[WindowBudget] {
+fn wire_credit_budget(
+    c: WireConfig,
+    pool_bytes: u64,
+    sessions: u64,
+    window: operator.Window,
+) -> Option[WindowBudget] {
     let service_job = wire_service_job_bytes(c)
-    let credit_returns = wire_return_fixed(
-        wire_return_capacity(c, pool_bytes, sessions, window.calls))
+    let credit_returns = wire_return_fixed(wire_return_capacity(
+        c,
+        pool_bytes,
+        sessions,
+        window.calls,
+    ))
     let item_buffers = wire_window_buffers(window)
-    if pool_bytes < service_job + credit_returns + (CREDIT_ITEM_FIXED + REPLY_CEILING) +
-        item_buffers {
-        return Some(WindowBudget(service_job, credit_returns, call_record: (CREDIT_ITEM_FIXED +
-            REPLY_CEILING), item_buffers, pool_bytes))
+    if pool_bytes
+        < service_job + credit_returns + (CREDIT_ITEM_FIXED + REPLY_CEILING) + item_buffers {
+        return Some(WindowBudget(
+            service_job,
+            credit_returns,
+            call_record: (CREDIT_ITEM_FIXED + REPLY_CEILING),
+            item_buffers,
+            pool_bytes,
+        ))
     }
     None
 }
 
 // The ledger of a Place with `n` pooled bytes and `sessions` sessions, and the relay that
 // brings freed credit halves back to the session task reading `to`.
-fn wire_shared[C: send](tasks: Tasks, c: WireConfig, clock: Clock, n: u64, sessions: u64,
-    window: operator.Window, to: Sender[ServeInput], take allocate: own[send] fn(mut C,
-    take ServiceAllocation) -> Result[ServicePlan, u16]) -> Result[WireShared[C], std.wsock.Error] {
+fn wire_shared[C: send](
+    tasks: Tasks,
+    c: WireConfig,
+    clock: Clock,
+    n: u64,
+    sessions: u64,
+    window: operator.Window,
+    to: Sender[ServeInput],
+    take allocate: own[send] fn(mut C, take ServiceAllocation) -> Result[ServicePlan, u16],
+) -> Result[WireShared[C], std.wsock.Error] {
     let return_capacity = wire_return_capacity(c, n, sessions, window.calls)
     let fixed = wire_return_fixed(return_capacity)
     if fixed > n {
         return Error(Allocation(Capacity(requested: fixed, available: n)))
     }
-    let (releases, returned): (Sender[CreditRelease], Receiver[CreditRelease]) = channel.new(
-        return_capacity)
-    let (reuse, recycled): (Sender[List[CreditRelease]], Receiver[List[CreditRelease]]) =
-        channel.new(1u64)
-    let relay = task.spawn(tasks, bytes credit_return_batch_bytes(),
+    let (
+        releases,
+        returned,
+    ): (Sender[CreditRelease], Receiver[CreditRelease]) = channel.new(return_capacity)
+    let (
+        reuse,
+        recycled,
+    ): (Sender[List[CreditRelease]], Receiver[List[CreditRelease]]) = channel.new(1u64)
+    let relay = task.spawn(
+        tasks,
+        bytes credit_return_batch_bytes(),
         CreditReturnRelay(from: take returned, to: channel.sender(to), recycled: take recycled),
-        wire_credit_return_loop)
+        wire_credit_return_loop,
+    )
     let backing = int.saturating_sub(n, wire_service_job_bytes(c) + fixed)
-    let session_backing = int.saturating_sub(WIRE_SESSION_CEILING, wire_fixed_pool_bytes(c) +
-        c.n_granted)
+    let session_backing = int.saturating_sub(
+        WIRE_SESSION_CEILING,
+        wire_fixed_pool_bytes(c) + c.n_granted,
+    )
     let initial = CreditAmount(calls: 0u64, byte_count: window.byte_count)
     let encoder = std.wsock.outbound(Server, c.socket, None)?
     let (step_to, step_from): (Sender[WireStepJob[C]], Receiver[WireStepJob[C]]) = channel.new(1u64)
-    let limits = arc.new(WireLoopLimits(max_frame: c.socket.max_frame, idle_ms: c.socket.idle_ms,
-        close_ms: c.socket.close_ms, budget: c.budget, service_bytes: wire_service_job_bytes(c)))
-    Ok(WireShared(steps: Some(WireStepChannel(to: take step_to, from: take step_from)),
-        limits: take limits, ledger: place_credit(initial, 0u64, backing, session_backing),
-        owners: seat_table(), settling: map.new(), encoder: encoder, sessions,
+    let limits = arc
+        .new(WireLoopLimits(
+        max_frame: c.socket.max_frame,
+        idle_ms: c.socket.idle_ms,
+        close_ms: c.socket.close_ms,
+        budget: c.budget,
+        service_bytes: wire_service_job_bytes(c),
+    ))
+    Ok(WireShared(
+        steps: Some(WireStepChannel(to: take step_to, from: take step_from)),
+        limits: take limits,
+        ledger: place_credit(initial, 0u64, backing, session_backing),
+        owners: seat_table(),
+        settling: map.new(),
+        encoder: encoder,
+        sessions,
         maximum: wire_window_item(c.socket.max_frame, window.byte_count),
-        frame_max: c.socket.max_frame, clock: clock, service_bytes: wire_service_job_bytes(c),
-        window, releases: take releases, reuse: take reuse, relay: take relay,
-        allocate: take allocate))
+        frame_max: c.socket.max_frame,
+        clock: clock,
+        service_bytes: wire_service_job_bytes(c),
+        window,
+        releases: take releases,
+        reuse: take reuse,
+        relay: take relay,
+        allocate: take allocate,
+    ))
 }
 
 // What the session has at the Front until its Sent: a whole frame, with the
@@ -1012,13 +1234,22 @@ type WireCheck: send {
 
 // A content unit is built only with both handles; the owner has them from the join that let
 // the content in, so a missing one is a broken invariant and ends the session, unwritten.
-fn wire_unit(work: WireWork, take frame: Bytes, check: Option[u64], report_writes: bool) ->
-    WireUnit {
+fn wire_unit(
+    work: WireWork,
+    take frame: Bytes,
+    check: Option[u64],
+    report_writes: bool,
+) -> WireUnit {
     let checked = match check {
         Some(version) => match work.state.retained.round {
             Some(register) => match work.state.retained.fence {
-                Some(fence) => Some(WireCheck(version: version, round: latest.handle(register),
-                    fence: latest.handle(fence))),
+                Some(
+                    fence,
+                ) => Some(WireCheck(
+                    version: version,
+                    round: latest.handle(register),
+                    fence: latest.handle(fence),
+                )),
                 None => fail("runner: a content unit without its fence"),
             },
             None => fail("runner: a content unit without the round register"),

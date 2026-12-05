@@ -32,8 +32,14 @@ pub fn direct_history_ref(p: format.DirectBlob) -> pages.HistoryRef {
 }
 
 pub fn direct_pack_row(p: format.DirectBlob) -> pages.TieredPagerPack {
-    let row = pages.PagePack(foreign: None, class: 4, frames: 1, live: 8 + p.len,
-        payload_bytes: p.pack_len, index: p.offset + 24 + p.len)
+    let row = pages.PagePack(
+        foreign: None,
+        class: 4,
+        frames: 1,
+        live: 8 + p.len,
+        payload_bytes: p.pack_len,
+        index: p.offset + 24 + p.len,
+    )
     let object: Option[pages.HistoryRef] = if p.epoch == 0 {
         None
     } else {
@@ -54,19 +60,28 @@ fn direct_stamp_charge(_place: Arc[format.DirectBlob]) -> u64 {
     0
 }
 
-pub fn candidate_direct_packs(state: PackDiskState, introduced: List[Arc[format.DirectBlob]]) ->
-    Result[DirectPacks, types.Failure] {
-    candidate_direct_rows(state, introduced, scoped fn(_place: format.DirectBlob) -> Result[Option[
-        pages.ForeignPack], types.Failure] {
-        Ok(None)
-    })
+pub fn candidate_direct_packs(
+    state: PackDiskState,
+    introduced: List[Arc[format.DirectBlob]],
+) -> Result[DirectPacks, types.Failure] {
+    candidate_direct_rows(
+        state,
+        introduced,
+        scoped fn(_place: format.DirectBlob) -> Result[Option[pages.ForeignPack], types.Failure] {
+            Ok(None)
+        },
+    )
 }
 
-pub fn candidate_direct_rows(state: PackDiskState, introduced: List[Arc[format.DirectBlob]],
-    foreign: scoped fn(format.DirectBlob) -> Result[Option[pages.ForeignPack], types.Failure]) ->
-    Result[DirectPacks, types.Failure] {
-    let mut candidate = DirectPacks(stamps: disk_index_share(state.direct.stamps),
-        rows: disk_index_share(state.direct.rows))
+pub fn candidate_direct_rows(
+    state: PackDiskState,
+    introduced: List[Arc[format.DirectBlob]],
+    foreign: scoped fn(format.DirectBlob) -> Result[Option[pages.ForeignPack], types.Failure],
+) -> Result[DirectPacks, types.Failure] {
+    let mut candidate = DirectPacks(
+        stamps: disk_index_share(state.direct.stamps),
+        rows: disk_index_share(state.direct.rows),
+    )
     for p in introduced {
         let imported = foreign(p)?
         if imported == None && p.pack < state.next_pack {
@@ -84,18 +99,30 @@ pub fn candidate_direct_rows(state: PackDiskState, introduced: List[Arc[format.D
             row.object = None
         }
         if let Some(before) = disk_index_get(candidate.rows, p.pack) {
-            if before.pack.inventory.foreign != imported || before.pack.inventory.payload_bytes !=
-                p.pack_len || before.digest != p.digest || before.epoch != p.epoch {
+            if before.pack.inventory.foreign != imported
+                || before.pack.inventory.payload_bytes != p.pack_len
+                || before.digest != p.digest
+                || before.epoch != p.epoch {
                 return Error(format.disk_fault("direct BLOB", p.offset, Order))
             }
             row.inventory.frames += before.pack.inventory.frames
             row.inventory.live += before.pack.inventory.live
             row.inventory.index = order.max(row.inventory.index, before.pack.inventory.index)
         }
-        types.capacity(disk_index_put(mut candidate.stamps, p.stamp, arc.share(p),
-            direct_stamp_charge))?
-        types.capacity(disk_index_put(mut candidate.rows, p.pack, DirectPackRow(pack: take row,
-            epoch: p.epoch, digest: p.digest), direct_row_charge))?
+        types
+            .capacity(disk_index_put(
+            mut candidate.stamps,
+            p.stamp,
+            arc.share(p),
+            direct_stamp_charge,
+        ))?
+        types
+            .capacity(disk_index_put(
+            mut candidate.rows,
+            p.pack,
+            DirectPackRow(pack: take row, epoch: p.epoch, digest: p.digest),
+            direct_row_charge,
+        ))?
     }
     Ok(take candidate)
 }
@@ -104,17 +131,24 @@ pub fn install_direct_packs(mut state: PackDiskState, take candidate: DirectPack
     state.direct = take candidate
 }
 
-pub fn seed_direct_packs(mut state: PackDiskState, introduced: List[Arc[format.DirectBlob]]) ->
-    Result[(), types.Failure] {
-    seed_direct_rows(mut state, introduced, scoped fn(_place: format.DirectBlob) -> Result[Option[
-        pages.ForeignPack], types.Failure] {
-        Ok(None)
-    })
+pub fn seed_direct_packs(
+    mut state: PackDiskState,
+    introduced: List[Arc[format.DirectBlob]],
+) -> Result[(), types.Failure] {
+    seed_direct_rows(
+        mut state,
+        introduced,
+        scoped fn(_place: format.DirectBlob) -> Result[Option[pages.ForeignPack], types.Failure] {
+            Ok(None)
+        },
+    )
 }
 
-pub fn seed_direct_rows(mut state: PackDiskState, introduced: List[Arc[format.DirectBlob]],
-    foreign: scoped fn(format.DirectBlob) -> Result[Option[pages.ForeignPack], types.Failure]) ->
-    Result[(), types.Failure] {
+pub fn seed_direct_rows(
+    mut state: PackDiskState,
+    introduced: List[Arc[format.DirectBlob]],
+    foreign: scoped fn(format.DirectBlob) -> Result[Option[pages.ForeignPack], types.Failure],
+) -> Result[(), types.Failure] {
     let candidate = candidate_direct_rows(state, introduced, foreign)?
     let mut next = pack_allocation_next(state)
     for p in introduced {
@@ -127,9 +161,12 @@ pub fn seed_direct_rows(mut state: PackDiskState, introduced: List[Arc[format.Di
 
 // Unpublished direct rows let the resident walk recognise their existing
 // locations. Discard every row still unreferenced after both walks.
-pub fn direct_page_retry_base(state: PackDiskState, holders: List[HeldPage], roots: List[
-    pages.PageRoots], resident_packs: Map[u64, pages.PagePack]) -> Result[PageRetryBase,
-    types.Failure] {
+pub fn direct_page_retry_base(
+    state: PackDiskState,
+    holders: List[HeldPage],
+    roots: List[pages.PageRoots],
+    resident_packs: Map[u64, pages.PagePack],
+) -> Result[PageRetryBase, types.Failure] {
     if std.omap.len(state.direct.rows.values) == 0 && map.len(resident_packs) == 0 {
         return page_retry_base(state.locations, state.owners, holders, roots)
     }
@@ -149,17 +186,25 @@ pub fn direct_page_retry_base(state: PackDiskState, holders: List[HeldPage], roo
     page_retry_base(known, state.owners, holders, roots)
 }
 
-pub fn adopt_direct_packs(mut known: PageLocations, installed: PackDiskState, cold: Map[u64, ()]) ->
-    Result[(), types.Failure] {
+pub fn adopt_direct_packs(
+    mut known: PageLocations,
+    installed: PackDiskState,
+    cold: Map[u64, ()],
+) -> Result[(), types.Failure] {
     let journal = direct_packs(installed)
     let mut stamps = std.omap.range(journal.stamps.values, Unbounded, Unbounded)
     // Unbounded: walks a cursor until its rows run out.
     while let Some((stamp, chunk)) = std.omap.next(mut stamps) forever {
         if map_has_location(known, stamp) || map.contains(cold, stamp) {
-            let _ = types.capacity(disk_index_update(mut known.packs, chunk.pack, pack_edge_charge,
+            let _ = types
+                .capacity(disk_index_update(
+                mut known.packs,
+                chunk.pack,
+                pack_edge_charge,
                 fn(mut pack: pages.PagePack) {
-                pack.live += 8 + chunk.len
-            }))?
+                    pack.live += 8 + chunk.len
+                },
+            ))?
         }
     }
     let mut rows = std.omap.range(journal.rows.values, Unbounded, Unbounded)
@@ -192,9 +237,16 @@ fn branch_reaches(known: PageLocations, stamp: u64, owner: IncomingEdge) -> bool
     false
 }
 
-fn released_direct_edges(before: PageLocations, after: PageLocations, stamp: u64,
-    owner: IncomingEdge, branch: u32, origin: u64, promoted: Map[u64, ()], mut kills: List[
-    TieredDrainKill]) -> Result[(), types.Failure] {
+fn released_direct_edges(
+    before: PageLocations,
+    after: PageLocations,
+    stamp: u64,
+    owner: IncomingEdge,
+    branch: u32,
+    origin: u64,
+    promoted: Map[u64, ()],
+    mut kills: List[TieredDrainKill],
+) -> Result[(), types.Failure] {
     if stamp == 0 || branch_reaches(after, stamp, owner) {
         return Ok(())
     }
@@ -204,8 +256,10 @@ fn released_direct_edges(before: PageLocations, after: PageLocations, stamp: u64
     if frame.class == 4 {
         if stamp >= origin && (branch != 0 || !map.contains(promoted, stamp)) {
             types.capacity(list.try_reserve(mut kills, 1))?
-            list.push(mut kills, TieredDrainKill(branch_id: branch, frame: replaced_page(
-                frame.place)))
+            list.push(
+                mut kills,
+                TieredDrainKill(branch_id: branch, frame: replaced_page(frame.place)),
+            )
         }
     } else {
         for child in frame.outgoing {
@@ -219,9 +273,15 @@ fn released_direct_edges(before: PageLocations, after: PageLocations, stamp: u64
 // Its parent-side watermark protects inherited chunks. At adopt, compare
 // main directly with the adopted Memory tree and file each lost edge on
 // main. A branch's own chunks use its own lineage until adoption.
-pub fn resident_direct_kills[in installed, in proposed](state: PackDiskState, after: PageLocations,
-    input: CutInput[in installed, in proposed], promoted: Map[u64, ()], journal_holders: Map[u64,
-    u32], lineage: Lineage, mut queue: CutQueue) -> Result[(), types.Failure] {
+pub fn resident_direct_kills[in installed, in proposed](
+    state: PackDiskState,
+    after: PageLocations,
+    input: CutInput[in installed, in proposed],
+    promoted: Map[u64, ()],
+    journal_holders: Map[u64, u32],
+    lineage: Lineage,
+    mut queue: CutQueue,
+) -> Result[(), types.Failure] {
     for (owner, stamp) in state.owners {
         let HolderSource(0, branch, 0) = owner else {
             continue
@@ -236,8 +296,16 @@ pub fn resident_direct_kills[in installed, in proposed](state: PackDiskState, af
                 destination = HolderSource(0, 0, 0)
             }
         }
-        released_direct_edges(state.locations, after, stamp, destination, int.truncate(branch),
-            origin, promoted, mut queue.folded)?
+        released_direct_edges(
+            state.locations,
+            after,
+            stamp,
+            destination,
+            int.truncate(branch),
+            origin,
+            promoted,
+            mut queue.folded,
+        )?
     }
     for (stamp, held_on) in journal_holders {
         let mut birth: u32 = held_on
@@ -249,12 +317,14 @@ pub fn resident_direct_kills[in installed, in proposed](state: PackDiskState, af
             birth = fork_row.parent
         }
         let owner = lineage_chain(lineage.forks, birth)
-        if !(owner == 0 && map.contains(promoted, stamp)) && !branch_reaches(after, stamp,
-            HolderSource(0, int.widen(owner), 0)) {
+        if !(owner == 0 && map.contains(promoted, stamp))
+            && !branch_reaches(after, stamp, HolderSource(0, int.widen(owner), 0)) {
             let frame = option.unwrap(disk_index_get(after.frames, stamp))
             types.capacity(list.try_reserve(mut queue.folded, 1))?
-            list.push(mut queue.folded, TieredDrainKill(branch_id: birth, frame: replaced_page(
-                frame.place)))
+            list.push(
+                mut queue.folded,
+                TieredDrainKill(branch_id: birth, frame: replaced_page(frame.place)),
+            )
         }
     }
     Ok(())

@@ -8,8 +8,14 @@ fn folded(s: String) -> String {
 // expect: run unicode_full_fold_cases() = true
 fn unicode_full_fold_cases() -> bool {
     let dotted = "i\u{307}"
-    folded("Straße ẞ") == "strasse ss" && folded("Σςσ") == "σσσ" && folded("İ") == dotted && folded(
-        "Iı") == "iı" && folded("Ꭰꭰ") == "ᎠᎠ" && folded("\u{1df95}") == "ss" &&
-        string.eq_ignore_case("Straße", "STRASSE") && string.eq_ignore_case("İ", dotted) &&
-        !string.eq_ignore_case("İ", "i") && !string.eq_ignore_case("I", "ı")
+    folded("Straße ẞ") == "strasse ss"
+        && folded("Σςσ") == "σσσ"
+        && folded("İ") == dotted
+        && folded("Iı") == "iı"
+        && folded("Ꭰꭰ") == "ᎠᎠ"
+        && folded("\u{1df95}") == "ss"
+        && string.eq_ignore_case("Straße", "STRASSE")
+        && string.eq_ignore_case("İ", dotted)
+        && !string.eq_ignore_case("İ", "i")
+        && !string.eq_ignore_case("I", "ı")
 }

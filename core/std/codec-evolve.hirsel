@@ -56,10 +56,24 @@ fn entry_place(p: Plan, name_at: u64) -> String {
     take out
 }
 
-fn fault(mut p: Plan, at: u64, take path: String, kind: MismatchKind, take stored: String,
-    take declared: String) {
-    list.push(mut p.faults, codec_mismatch.Mismatch(at, path: take path, kind, stored: take stored,
-        declared: take declared))
+fn fault(
+    mut p: Plan,
+    at: u64,
+    take path: String,
+    kind: MismatchKind,
+    take stored: String,
+    take declared: String,
+) {
+    list.push(
+        mut p.faults,
+        codec_mismatch.Mismatch(
+            at,
+            path: take path,
+            kind,
+            stored: take stored,
+            declared: take declared,
+        ),
+    )
 }
 
 const SKIP: u64 = 0xffffffffffffffff
@@ -346,37 +360,67 @@ fn type_node(mut p: Plan, w: u64, r: u64) -> u64 {
         emit(mut p, 0)
         emit(mut p, int.widen(x))
     } else if x == 14 || x == 16 {
-        emit(mut p, if x == 14 {
-            1
-        } else {
-            3
-        })
+        emit(
+            mut p,
+            if x == 14 {
+                1
+            } else {
+                3
+            },
+        )
         emit(mut p, 0)
-        task(mut p, w + 1, r + 1, index + 1, if x == 14 {
-            1
-        } else {
-            4
-        }, 0, 0)
+        task(
+            mut p,
+            w + 1,
+            r + 1,
+            index + 1,
+            if x == 14 {
+                1
+            } else {
+                4
+            },
+            0,
+            0,
+        )
     } else if x == 15 || x == 17 {
-        emit(mut p, if x == 15 {
-            2
-        } else {
-            4
-        })
+        emit(
+            mut p,
+            if x == 15 {
+                2
+            } else {
+                4
+            },
+        )
         emit(mut p, 0)
         emit(mut p, 0)
-        task(mut p, w + 1, r + 1, index + 1, if x == 15 {
-            2
-        } else {
-            5
-        }, 0, 0)
+        task(
+            mut p,
+            w + 1,
+            r + 1,
+            index + 1,
+            if x == 15 {
+                2
+            } else {
+                5
+            },
+            0,
+            0,
+        )
         let w2 = skip(p.all, w + 1)
         let r2 = skip(p.all, r + 1)
-        task(mut p, w2, r2, index + 2, if x == 15 {
-            3
-        } else {
-            6
-        }, 0, 0)
+        task(
+            mut p,
+            w2,
+            r2,
+            index + 2,
+            if x == 15 {
+                3
+            } else {
+                6
+            },
+            0,
+            0,
+        )
     } else if x == 18 {
         let n = count_at(p.all, w + 1)
         if n != count_at(p.all, r + 1) {
@@ -462,8 +506,13 @@ fn definition(mut p: Plan, wd: u64, rd: u64) -> u64 {
 // the record's fields are relinked in the reader's order when it ends. A writer's field
 // whose name the reader lacks matches the reader's entry that declares the name `was`,
 // when the writer has no live field of that entry's name and no other field claims it.
-fn record_node(mut p: Plan, wd: u64, reader_def: u64, ws: List[(bool, u64, u64)], rs: List[(bool,
-    u64, u64)]) -> u64 {
+fn record_node(
+    mut p: Plan,
+    wd: u64,
+    reader_def: u64,
+    ws: List[(bool, u64, u64)],
+    rs: List[(bool, u64, u64)],
+) -> u64 {
     let index = list.len(p.ops)
     let mut wn: u64 = 0
     for (live, _, _) in ws {
@@ -552,11 +601,15 @@ fn record_node(mut p: Plan, wd: u64, reader_def: u64, ws: List[(bool, u64, u64)]
             emit(mut p, DEFAULT + d)
         }
     }
-    let _ = list.set(mut p.ops, index + 1, if identity {
-        1
-    } else {
-        0
-    })
+    let _ = list.set(
+        mut p.ops,
+        index + 1,
+        if identity {
+            1
+        } else {
+            0
+        },
+    )
     index
 }
 
@@ -600,8 +653,13 @@ fn default_of(p: Plan, def: u64, name_at: u64) -> u64 noalloc {
 // removed resolves, and a value holding it is Schema at the writer's entry for it; a
 // variant the writer removed resolves whatever the reader has, and a value holding it is
 // Invalid at its tag. The reader may append variants.
-fn sum_node(mut p: Plan, wk: u64, reader_def: u64, ws: List[(bool, u64, u64)], rs: List[(bool, u64,
-    u64)]) -> u64 {
+fn sum_node(
+    mut p: Plan,
+    wk: u64,
+    reader_def: u64,
+    ws: List[(bool, u64, u64)],
+    rs: List[(bool, u64, u64)],
+) -> u64 {
     let wn = list.len(ws)
     let rn = list.len(rs)
     let mut extra = rn
@@ -710,8 +768,10 @@ fn mark_empty(mut ops: List[u64]) noalloc {
                 1 => (node + 2, false),
                 3 => (node + 2, false),
                 2 => (node + 3, false),
-                4 => (node + 3, ops[ops[node + 1]] >= EMPTY_NODE && ops[ops[node + 2]] >=
-                    EMPTY_NODE),
+                4 => (
+                    node + 3,
+                    ops[ops[node + 1]] >= EMPTY_NODE && ops[ops[node + 2]] >= EMPTY_NODE,
+                ),
                 5 => {
                     let n = ops[node + 1]
                     (node + 2 + n, empty_fields(ops, node + 2, n, 1))
@@ -729,11 +789,12 @@ fn mark_empty(mut ops: List[u64]) noalloc {
                         let v = ops[node + 2 + i]
                         let state = ops[v]
                         let live = state & (EMPTY_NODE - 1)
-                        let n_at = v + if live == 1 {
-                            2u64
-                        } else {
-                            1u64
-                        }
+                        let n_at = v
+                            + if live == 1 {
+                                2u64
+                            } else {
+                                1u64
+                            }
                         let n = ops[n_at]
                         tail = n_at + 1 + n
                         if state < EMPTY_NODE && live != 2 {
@@ -769,14 +830,26 @@ fn empty_fields(ops: List[u64], start: u64, count: u64, stride: u64) -> bool noa
 
 fn malformed(at: u64) -> List[Mismatch] {
     let mut found: List[Mismatch] = list.new()
-    list.push(mut found, codec_mismatch.Mismatch(at, path: string.new(), kind: Malformed,
-        stored: string.new(), declared: string.new()))
+    list.push(
+        mut found,
+        codec_mismatch.Mismatch(
+            at,
+            path: string.new(),
+            kind: Malformed,
+            stored: string.new(),
+            declared: string.new(),
+        ),
+    )
     take found
 }
 
 // The plan that reads the writer's schema as `mine`, or every part that does not resolve.
-fn planned(writer: Bytes, mine: Bytes, take defaults: List[SchemaDefault], take aliases: List[
-    SchemaAlias]) -> Result[Plan, List[Mismatch]] {
+fn planned(
+    writer: Bytes,
+    mine: Bytes,
+    take defaults: List[SchemaDefault],
+    take aliases: List[SchemaAlias],
+) -> Result[Plan, List[Mismatch]] {
     let wlen = list.len(writer)
     let mut all: Bytes = list.with_capacity(wlen + list.len(mine))
     list.append(mut all, writer)
@@ -791,9 +864,22 @@ fn planned(writer: Bytes, mine: Bytes, take defaults: List[SchemaDefault], take 
         Ok(root) => root,
         Error(e) => return Error(malformed(e))
     }
-    let mut p = Plan(all: take all, wlen, wdefs: take wdefs, rdefs: take rdefs, ops: list.new(),
-        memo: map.new(), tasks: list.new(), steps: list.new(), at_task: SKIP, root: wroot,
-        faults: list.new(), defaults: take defaults, aliases: take aliases, has_never: false)
+    let mut p = Plan(
+        all: take all,
+        wlen,
+        wdefs: take wdefs,
+        rdefs: take rdefs,
+        ops: list.new(),
+        memo: map.new(),
+        tasks: list.new(),
+        steps: list.new(),
+        at_task: SKIP,
+        root: wroot,
+        faults: list.new(),
+        defaults: take defaults,
+        aliases: take aliases,
+        has_never: false,
+    )
     compile(mut p, wroot, rroot)
     if list.len(p.faults) != 0 {
         return Error(replace(mut p.faults, list.new()))
@@ -966,8 +1052,14 @@ fn tag_word(mut o: Out, x: u32) {
 
 // Checks the writer's bytes by the plan and writes the reader's layout into o; the
 // offset where the value ends. marks: (offset in o.raw, offset in b) of each via value.
-fn transcode(ops: List[u64], defaults: List[SchemaDefault], b: Bytes, start: u64, mut o: Out,
-    mut marks: List[(u64, u64)]) -> Result[u64, DecodeError] {
+fn transcode(
+    ops: List[u64],
+    defaults: List[SchemaDefault],
+    b: Bytes,
+    start: u64,
+    mut o: Out,
+    mut marks: List[(u64, u64)],
+) -> Result[u64, DecodeError] {
     let mut stack: List[Frame] = list.new()
     let mut at = start
     let mut next: u64 = 0
@@ -988,22 +1080,34 @@ fn transcode(ops: List[u64], defaults: List[SchemaDefault], b: Bytes, start: u64
                 let n: u64 = int.widen(take_u32(b, mut at)?)
                 word(mut o, n, at)?
                 if n > 0 {
-                    push_frame(mut stack, frame(k, next, n, if k == 1 {
-                        list_at
-                    } else {
-                        0
-                    }))
+                    push_frame(
+                        mut stack,
+                        frame(
+                            k,
+                            next,
+                            n,
+                            if k == 1 {
+                                list_at
+                            } else {
+                                0
+                            },
+                        ),
+                    )
                 }
             } else if k == 3 || k == 4 {
                 let tag_at = at
                 let small = take_tag(b, mut at, 2)?
                 let tag: u64 = int.widen(small)
                 if k == 4 || tag == 1 {
-                    next = ops[next + 1 + if k == 4 {
-                        tag
-                    } else {
-                        0
-                    }]
+                    next = ops[
+                        next
+                            + 1
+                            + if k == 4 {
+                                tag
+                            } else {
+                                0
+                            }
+                    ]
                     if ops[next] >= EMPTY_NODE {
                         return Error(Invalid(tag_at))
                     }
@@ -1119,8 +1223,14 @@ fn transcode(ops: List[u64], defaults: List[SchemaDefault], b: Bytes, start: u64
 
 // The record's runs in the reader's order after `before`, each reader field the writer's
 // run or a default's new chunk; a removed field's run is left out.
-fn relink(ops: List[u64], node: u64, before: u64, runs: List[u64], defaults: List[SchemaDefault],
-    mut o: Out) {
+fn relink(
+    ops: List[u64],
+    node: u64,
+    before: u64,
+    runs: List[u64],
+    defaults: List[SchemaDefault],
+    mut o: Out,
+) {
     let wn = ops[node + 2]
     let rn = ops[node + 3 + 2 * wn]
     o.last = before

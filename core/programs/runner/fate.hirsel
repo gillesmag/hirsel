@@ -110,11 +110,24 @@ pub fn held_by(p: triggers.Pending, image: Bytes) -> HeldBy {
 /// "One commit"). `registered` lists the entry paths OLD and NEW register.
 /// Returns the report, and stages nothing, when a held row has no fate or an
 /// `entries` element is unmatched.
-pub fn settle(db: store.Db, mut staged: store.StagedMigration, t: triggers.Tables, image: Bytes,
-    registered: List[Bytes], f: places.Fates) -> Result[Option[HeldReport], store.Error] waits {
+pub fn settle(
+    db: store.Db,
+    mut staged: store.StagedMigration,
+    t: triggers.Tables,
+    image: Bytes,
+    registered: List[Bytes],
+    f: places.Fates,
+) -> Result[Option[HeldReport], store.Error] waits {
     let snap = store.staged_install_snapshot(db, staged)
-    let report = settle_read(store.reader(db, store.READER_PIN_MIN)?, snap, mut staged, t, image,
-        registered, f)?
+    let report = settle_read(
+        store.reader(db, store.READER_PIN_MIN)?,
+        snap,
+        mut staged,
+        t,
+        image,
+        registered,
+        f,
+    )?
     store.check_current_rewrites(db, staged)?
     Ok(take report)
 }
@@ -122,9 +135,15 @@ pub fn settle(db: store.Db, mut staged: store.StagedMigration, t: triggers.Table
 /// `settle` over a reader and snapshot of the staged store, which the prepare
 /// child reads through `store.staged_reader` (launch.md "Preparing the pending
 /// trigger report").
-pub fn settle_read(read_handle: store.Reader, snap: store.Snapshot,
-    mut staged: store.StagedMigration, t: triggers.Tables, image: Bytes, registered: List[Bytes],
-    f: places.Fates) -> Result[Option[HeldReport], store.Error] waits {
+pub fn settle_read(
+    read_handle: store.Reader,
+    snap: store.Snapshot,
+    mut staged: store.StagedMigration,
+    t: triggers.Tables,
+    image: Bytes,
+    registered: List[Bytes],
+    f: places.Fates,
+) -> Result[Option[HeldReport], store.Error] waits {
     let mut cursor = triggers.scan_pending(read_handle, snap, t)?
     let mut seen: List[bool] = list.new()
     for _ in f.entries {
@@ -149,9 +168,14 @@ pub fn settle_read(read_handle: store.Reader, snap: store.Snapshot,
         let due = triggers.due_time(pending)
         let schema: Bytes = clone(triggers.argument_schema(pending))
         let key = (take path, take schema, held_by(pending, image))
-        map.update_or_insert(mut groups, take key, (0u64, due), scoped fn(mut totals: (u64, u64)) {
-            totals = (totals.0 + 1u64, std.order.min(totals.1, due))
-        })
+        map.update_or_insert(
+            mut groups,
+            take key,
+            (0u64, due),
+            scoped fn(mut totals: (u64, u64)) {
+                totals = (totals.0 + 1u64, std.order.min(totals.1, due))
+            },
+        )
         list.push(mut held, take pending)
     }
     let mut unmatched: List[Bytes] = list.new()
@@ -173,8 +197,17 @@ pub fn settle_read(read_handle: store.Reader, snap: store.Snapshot,
         let mut report: List[HeldGroup] = list.new()
         for take ((take path, take schema, hold), (count, earliest)) in take groups {
             let chosen = resolve(f, path)
-            list.push(mut report, HeldGroup(path: take path, schema: take schema, hold: hold,
-                fate: chosen, count: count, earliest_due: earliest))
+            list.push(
+                mut report,
+                HeldGroup(
+                    path: take path,
+                    schema: take schema,
+                    hold: hold,
+                    fate: chosen,
+                    count: count,
+                    earliest_due: earliest,
+                ),
+            )
         }
         return Ok(Some(HeldReport(held: take report, unmatched: take unmatched)))
     }
@@ -192,9 +225,12 @@ pub fn settle_read(read_handle: store.Reader, snap: store.Snapshot,
 /// for each stored row of OLD's pending table at the exported base, in key order, its key,
 /// the value it must hold after the import, and whether `settle` changes it. None when a row
 /// does not decode, or a held row has no fate in `f`.
-pub fn expected_settlement(origin: store.StoreId, base: List[(Bytes, Bytes)], image: Bytes,
-    shown: Map[(bool, Bytes, Bytes, HeldBy), (places.HeldFate, u64, u64)]) -> Option[List[(Bytes,
-    Bytes, bool)]] {
+pub fn expected_settlement(
+    origin: store.StoreId,
+    base: List[(Bytes, Bytes)],
+    image: Bytes,
+    shown: Map[(bool, Bytes, Bytes, HeldBy), (places.HeldFate, u64, u64)],
+) -> Option[List[(Bytes, Bytes, bool)]] {
     let mut out: List[(Bytes, Bytes, bool)] = list.new()
     let mut actual: Map[(bool, Bytes, Bytes, HeldBy), (u64, u64)] = map.new()
     for (key, value) in base {
@@ -205,17 +241,30 @@ pub fn expected_settlement(origin: store.StoreId, base: List[(Bytes, Bytes)], im
             list.push(mut out, (clone(key), clone(value), false))
             continue
         }
-        let group_key: (bool, Bytes, Bytes, HeldBy) = (triggers.is_granted(p), clone(
-            triggers.entry_path(p)), clone(triggers.argument_schema(p)), held_by(p, image))
+        let group_key: (
+            bool,
+            Bytes,
+            Bytes,
+            HeldBy,
+        ) = (
+            triggers.is_granted(p),
+            clone(triggers.entry_path(p)),
+            clone(triggers.argument_schema(p)),
+            held_by(p, image),
+        )
         let Some((chosen, _, _)) = map.get(shown, group_key) else {
             return None
         }
         let release = chosen == Release
         let due = triggers.due_time(p)
-        map.update_or_insert(mut actual, take group_key, (0u64, due), scoped fn(mut totals: (u64,
-            u64)) {
-            totals = (totals.0 + 1u64, std.order.min(totals.1, due))
-        })
+        map.update_or_insert(
+            mut actual,
+            take group_key,
+            (0u64, due),
+            scoped fn(mut totals: (u64, u64)) {
+                totals = (totals.0 + 1u64, std.order.min(totals.1, due))
+            },
+        )
         let Some(settled) = triggers.settled_value(p, value, release, image) else {
             return None
         }
@@ -240,32 +289,40 @@ fn push_path(mut line: String, path: Bytes) {
 }
 
 fn fate_name(chosen: Option[places.HeldFate]) -> String {
-    string.from(match chosen {
-        Some(Release) => "release",
-        Some(Cancel) => "cancel",
-        None => "none"
-    })
+    string.from(
+        match chosen {
+            Some(Release) => "release",
+            Some(Cancel) => "cancel",
+            None => "none"
+        },
+    )
 }
 
 /// The `Unsettled` refusal of a standalone install: one line per held group and
 /// per unmatched `--hirsel-held-entry` path, after the reason.
 pub fn push_report(mut line: String, report: HeldReport) {
-    string.push(mut line,
-        "Unsettled: the install holds runs; give each a fate with --hirsel-held=release|cancel or --hirsel-held-entry=PATH=release|cancel")
+    string.push(
+        mut line,
+        "Unsettled: the install holds runs; give each a fate with --hirsel-held=release|cancel or --hirsel-held-entry=PATH=release|cancel",
+    )
     for g in report.held {
         string.push(mut line, "\nheld ")
         push_path(mut line, g.path)
-        string.push(mut line, match g.hold {
-            Cut => " hold=cut",
-            Revision(true) => " hold=revision(same_code)",
-            Revision(false) => " hold=revision",
-            InDoubt(true) => " hold=in_doubt(same_code)",
-            InDoubt(false) => " hold=in_doubt",
-            Request(true) => " hold=request(same_code)",
-            Request(false) => " hold=request",
-        })
-        string.push(mut line,
-            " fate=\(fate_name(g.fate)) count=\(g.count) earliest_due=\(g.earliest_due)")
+        string.push(
+            mut line,
+            match g.hold {
+                Cut => " hold=cut",
+                Revision(true) => " hold=revision(same_code)",
+                Revision(false) => " hold=revision",
+                InDoubt(true) => " hold=in_doubt(same_code)",
+                InDoubt(false) => " hold=in_doubt",
+                Request(true) => " hold=request(same_code)",
+                Request(false) => " hold=request",
+            },
+        )
+        string.push(
+            mut line, " fate=\(fate_name(g.fate)) count=\(g.count) earliest_due=\(g.earliest_due)",
+        )
     }
     for path in report.unmatched {
         string.push(mut line, "\nunmatched ")

@@ -5,8 +5,12 @@ type ObjectExportLease: send {
     lifetime: Receiver[()]
 }
 
-fn object_export_read(mut lane: ObjectJournalSession, key: String, reference: pages.HistoryRef,
-    take buffer: Bytes) -> Result[Bytes, types.Failure] waits {
+fn object_export_read(
+    mut lane: ObjectJournalSession,
+    key: String,
+    reference: pages.HistoryRef,
+    take buffer: Bytes,
+) -> Result[Bytes, types.Failure] waits {
     let mut raw = take buffer
     let due = s3.deadline_after_ms(lane.client, lane.op_ms)
     match history.history_range(mut lane.client, key, reference, 0, reference.len, mut raw, due) {
@@ -19,27 +23,46 @@ fn object_export_read(mut lane: ObjectJournalSession, key: String, reference: pa
     }
 }
 
-pub fn read_export_suffix(mut lane: ObjectJournalSession, head: history.HistoryHead,
-    deadline: u64) -> Result[List[history.HistoryLink], types.Failure] waits {
+pub fn read_export_suffix(
+    mut lane: ObjectJournalSession,
+    head: history.HistoryHead,
+    deadline: u64,
+) -> Result[List[history.HistoryLink], types.Failure] waits {
     history.history_suffix(mut lane.client, head, head.checkpoint, deadline)
 }
 
-pub fn read_export_tail_suffix(mut lane: ObjectJournalSession, head: history.HistoryHead,
-    from: pages.HistoryRef, deadline: u64) -> Result[List[history.HistoryLink],
-    types.Failure] waits {
+pub fn read_export_tail_suffix(
+    mut lane: ObjectJournalSession,
+    head: history.HistoryHead,
+    from: pages.HistoryRef,
+    deadline: u64,
+) -> Result[List[history.HistoryLink], types.Failure] waits {
     history.history_suffix(mut lane.client, head, from, deadline)
 }
 
-pub fn read_export_frame(mut lane: ObjectJournalSession, key: String, item: pages.HistoryRef,
-    deadline: u64) -> Result[format.DiskFrameHead, types.Failure] waits {
+pub fn read_export_frame(
+    mut lane: ObjectJournalSession,
+    key: String,
+    item: pages.HistoryRef,
+    deadline: u64,
+) -> Result[format.DiskFrameHead, types.Failure] waits {
     history.history_range(mut lane.client, key, item, 112, 128, mut lane.buffers.compare, deadline)?
     manifest.disk_read_frame_head(key, lane.buffers.compare, 112)
 }
 
-pub fn hold_export(mut lane: ObjectJournalSession, take names: Map[String, ()],
-    tail_from: pages.HistoryRef, take lifetime: Receiver[()]) {
-    lane.export_lease = Some(ObjectExportLease(names: take names, tail_floor: tail_from,
-        tail_cursor: tail_from, lifetime: take lifetime))
+pub fn hold_export(
+    mut lane: ObjectJournalSession,
+    take names: Map[String, ()],
+    tail_from: pages.HistoryRef,
+    take lifetime: Receiver[()],
+) {
+    lane
+        .export_lease = Some(ObjectExportLease(
+        names: take names,
+        tail_floor: tail_from,
+        tail_cursor: tail_from,
+        lifetime: take lifetime,
+    ))
 }
 
 pub fn export_tail_cursor(lane: ObjectJournalSession) -> Option[pages.HistoryRef] {

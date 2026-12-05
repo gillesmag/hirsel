@@ -7,8 +7,13 @@ fn restore_pack_write(mut file: HostFile, raw: Bytes) -> Result[(), types.Failur
     }
 }
 
-pub fn reseal_restore_pack(from: Dir, to: Dir, parent: types.StoreKey, child: types.StoreKey,
-    seq: u64) -> Result[(), types.Failure] waits {
+pub fn reseal_restore_pack(
+    from: Dir,
+    to: Dir,
+    parent: types.StoreKey,
+    child: types.StoreKey,
+    seq: u64,
+) -> Result[(), types.Failure] waits {
     let path = paged_pack_path(seq)?
     let mut input = disk_io(host.open(from, path, Read))?
     let size = disk_io(host.stat_file(mut input))?.size

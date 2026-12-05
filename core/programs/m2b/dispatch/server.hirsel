@@ -104,8 +104,12 @@ fn line(out: Stdout, v: u64) -> Result[(), Exit] waits {
     }
 }
 
-fn serve(d: Dir, c: Clock, count: u64, mut s: m2b.spool.Stats) -> Result[u64,
-    m2b.spool.Failure] waits {
+fn serve(
+    d: Dir,
+    c: Clock,
+    count: u64,
+    mut s: m2b.spool.Stats,
+) -> Result[u64, m2b.spool.Failure] waits {
     m2b.spool.serve(d, c, handlers()?, 0, count, PERIOD_NS, BUDGET_MS, mut s)
 }
 

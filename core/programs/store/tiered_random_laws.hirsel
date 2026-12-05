@@ -114,8 +114,13 @@ fn random_bound(mut g: std.rand.Pcg, n: u64) -> Bound[u64] {
     }
 }
 
-fn random_reads(read_handle: Reader, s: Snapshot, rows: Table[u64, Bytes], model: Map[u64, u8],
-    n: u64) -> Result[(), Error] waits {
+fn random_reads(
+    read_handle: Reader,
+    s: Snapshot,
+    rows: Table[u64, Bytes],
+    model: Map[u64, u8],
+    n: u64,
+) -> Result[(), Error] waits {
     for key in 0u64 .. n {
         if get(read_handle, s, rows, key)? != random_expected(model, key) {
             fail("L69 random: every head and pin reads what its commits wrote")
@@ -123,9 +128,9 @@ fn random_reads(read_handle: Reader, s: Snapshot, rows: Table[u64, Bytes], model
     }
     random_scan(read_handle, s, rows, model, n, Unbounded, Unbounded, false)?
     random_scan(read_handle, s, rows, model, n, Unbounded, Unbounded, true)?
-    if count_at(read_handle, s, rows, Unbounded, Unbounded)? != map.len(model) || count_at(
-        read_handle, s, rows, Included(40u64), Excluded(120u64))? != random_window(model, n,
-        Included(40u64), Excluded(120u64)) {
+    if count_at(read_handle, s, rows, Unbounded, Unbounded)? != map.len(model)
+        || count_at(read_handle, s, rows, Included(40u64), Excluded(120u64))?
+            != random_window(model, n, Included(40u64), Excluded(120u64)) {
         fail("L69 random: every head and pin counts the rows its commits wrote")
     }
     Ok(())
@@ -133,8 +138,16 @@ fn random_reads(read_handle: Reader, s: Snapshot, rows: Table[u64, Bytes], model
 
 // A scan over [lo, hi], forward or reverse, yields exactly the model's rows
 // there in key order.
-fn random_scan(read_handle: Reader, s: Snapshot, rows: Table[u64, Bytes], model: Map[u64, u8],
-    n: u64, lo: Bound[u64], hi: Bound[u64], reverse: bool) -> Result[(), Error] waits {
+fn random_scan(
+    read_handle: Reader,
+    s: Snapshot,
+    rows: Table[u64, Bytes],
+    model: Map[u64, u8],
+    n: u64,
+    lo: Bound[u64],
+    hi: Bound[u64],
+    reverse: bool,
+) -> Result[(), Error] waits {
     let mut scanned = if reverse {
         scan_reverse(read_handle, s, rows, lo, hi)?
     } else {
@@ -150,10 +163,11 @@ fn random_scan(read_handle: Reader, s: Snapshot, rows: Table[u64, Bytes], model:
             continue
         }
         if let Some(edit) = map.get(model, key) {
-            if next(read_handle, mut scanned)? != Some(
-                (key, compact_value_of(key, edit, random_width(edit)))) {
+            if next(read_handle, mut scanned)?
+                != Some((key, compact_value_of(key, edit, random_width(edit)))) {
                 fail(
-                    "L69 random: a scan of every head and pin yields its commits' rows in key order")
+                    "L69 random: a scan of every head and pin yields its commits' rows in key order",
+                )
             }
         }
     }
@@ -164,8 +178,13 @@ fn random_scan(read_handle: Reader, s: Snapshot, rows: Table[u64, Bytes], model:
 }
 
 // Both tables of one head or pin, read whole.
-fn random_reads_both(read_handle: Reader, s: Snapshot, rows: Table[u64, Bytes], marks: Option[Table[
-    u64, Bytes]], model: Map[u64, u8]) -> Result[(), Error] waits {
+fn random_reads_both(
+    read_handle: Reader,
+    s: Snapshot,
+    rows: Table[u64, Bytes],
+    marks: Option[Table[u64, Bytes]],
+    model: Map[u64, u8],
+) -> Result[(), Error] waits {
     random_reads(read_handle, s, rows, random_part(model, false), RANDOM_ROWS)?
     if let Some(second) = marks {
         random_reads(read_handle, s, second, random_part(model, true), MARK_ROWS)?
@@ -173,18 +192,30 @@ fn random_reads_both(read_handle: Reader, s: Snapshot, rows: Table[u64, Bytes], 
     Ok(())
 }
 
-fn random_walk_root(d: Dir, db: Db, s: Snapshot, rows: Table[u64, Bytes], mut walk: CompactWalk) ->
-    Result[(), Error] waits {
-    match page_layout.collection_slot(s.roots.collections.root,
-        failure_result_from_rep(catalog.prefix(rows.id))?) {
+fn random_walk_root(
+    d: Dir,
+    db: Db,
+    s: Snapshot,
+    rows: Table[u64, Bytes],
+    mut walk: CompactWalk,
+) -> Result[(), Error] waits {
+    match page_layout.collection_slot(
+        s.roots.collections.root,
+        failure_result_from_rep(catalog.prefix(rows.id))?,
+    ) {
         Some((ColdPage(root), _)) => compact_walk_frame(d, db, root, mut walk),
         _ => fail("L69 random: a cut leaves every published root Cold"),
     }
 }
 
 // Runs after a cut, so every head's and pin's root is published.
-fn random_check(d: Dir, db: Db, rows: Table[u64, Bytes], marks: Option[Table[u64, Bytes]],
-    model: RandomModel) -> Result[(), Error] waits {
+fn random_check(
+    d: Dir,
+    db: Db,
+    rows: Table[u64, Bytes],
+    marks: Option[Table[u64, Bytes]],
+    model: RandomModel,
+) -> Result[(), Error] waits {
     if list.len(pages.holder_heads(db.holders)) != map.len(model.heads) {
         fail("L69 random: the store keeps exactly the model's branches")
     }
@@ -194,8 +225,10 @@ fn random_check(d: Dir, db: Db, rows: Table[u64, Bytes], marks: Option[Table[u64
         let Some(expected) = map.get(model.heads, pages.holder_heads(db.holders)[slot].id) else {
             fail("L69 random: every branch is one the model forked")
         }
-        let s = snapshot_of(db,
-            Branch(store: db.store, id: pages.holder_heads(db.holders)[slot].id))?
+        let s = snapshot_of(
+            db,
+            Branch(store: db.store, id: pages.holder_heads(db.holders)[slot].id),
+        )?
         random_walk_root(d, db, s, rows, mut walk)?
         random_reads_both(read_handle, s, rows, marks, expected)?
         drop(take s)
@@ -210,28 +243,41 @@ fn random_check(d: Dir, db: Db, rows: Table[u64, Bytes], marks: Option[Table[u64
     }
     drop(take read_handle)
     for (seq, _) in walk.live {
-        if !compact_listed(db, seq) || !failure_result_from_rep(
-            journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(seq))?))? {
+        if !compact_listed(db, seq)
+            || !failure_result_from_rep(journal.disk_exists(
+                d,
+                failure_result_from_rep(manifest.paged_pack_path(seq))?,
+            ))? {
             fail("L69 random: every reached frame sits in a listed pack on disk")
         }
     }
     Ok(())
 }
 
-fn random_edit(mut db: Db, rows: Table[u64, Bytes], id: u32, key: u64, edit: Option[u8]) -> Result[
-    (), Error] waits {
+fn random_edit(
+    mut db: Db,
+    rows: Table[u64, Bytes],
+    id: u32,
+    key: u64,
+    edit: Option[u8],
+) -> Result[(), Error] waits {
     let fixture: Table[u64, Bytes] = clone(rows)
     let target = Branch(store: db.store, id)
-    let outcome = run_on(mut db, target, Some(RANDOM_TX_STEPS), copy_env((fixture, key, edit)), fn(
-        mut tx: Tx, env: (Table[u64, Bytes], u64, Option[u8])) -> Result[(), Error] {
-        match env.2 {
-            Some(e) => put(mut tx, env.0, env.1, compact_value_of(env.1, e, random_width(e))),
-            None => {
-                let _ = delete(mut tx, env.0, env.1)?
-                Ok(())
-            },
-        }
-    })?
+    let outcome = run_on(
+        mut db,
+        target,
+        Some(RANDOM_TX_STEPS),
+        copy_env((fixture, key, edit)),
+        fn(mut tx: Tx, env: (Table[u64, Bytes], u64, Option[u8])) -> Result[(), Error] {
+            match env.2 {
+                Some(e) => put(mut tx, env.0, env.1, compact_value_of(env.1, e, random_width(e))),
+                None => {
+                    let _ = delete(mut tx, env.0, env.1)?
+                    Ok(())
+                },
+            }
+        },
+    )?
     match take outcome {
         Committed(_) => Ok(()),
         Aborted(Undone(value: take problem, ..)) => Error(take problem),
@@ -244,8 +290,11 @@ fn random_edit(mut db: Db, rows: Table[u64, Bytes], id: u32, key: u64, edit: Opt
 // reads its model, and back to Tiered, so the next cut finds every root Cold
 // as before. Forks and pins keep reaching the frames main's old Tiered tree
 // shared with them while the move releases that tree.
-fn random_residency_round_trip(mut db: Db, rows: Table[u64, Bytes], model: RandomModel) -> Result[
-    (), Error] waits {
+fn random_residency_round_trip(
+    mut db: Db,
+    rows: Table[u64, Bytes],
+    model: RandomModel,
+) -> Result[(), Error] waits {
     set_residency(mut db, rows.id, Memory)?
     let branch_id: u32 = pages.holder_heads(db.holders)[0u64].id
     let Some(expected) = map.get(model.heads, branch_id) else {
@@ -262,22 +311,43 @@ fn random_residency_round_trip(mut db: Db, rows: Table[u64, Bytes], model: Rando
 // L69's two tables: `rows`, a Tiered table of RANDOM_ROWS rows emitted Cold
 // into one pack as compact_cold_table_of builds it, and `marks`, a Memory
 // table of MARK_ROWS rows. Both are declared before `rows` turns Tiered.
-fn random_tables(d: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan) -> Result[(Table[u64,
-    Bytes], Table[u64, Bytes]), Error] waits {
+fn random_tables(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    options: OpenPlan,
+) -> Result[(Table[u64, Bytes], Table[u64, Bytes]), Error] waits {
     let mut db = open_funded(tasks, d, c, r, clone(options))?
-    let (take rows, take marks) = law_pair(mut db, "rows", std.codec.key_u64(),
-        std.codec.of_bytes(), "marks", std.codec.key_u64(), std.codec.of_bytes())?
+    let (
+        take rows,
+        take marks,
+    ) = law_pair(
+        mut db,
+        "rows",
+        std.codec.key_u64(),
+        std.codec.of_bytes(),
+        "marks",
+        std.codec.key_u64(),
+        std.codec.of_bytes(),
+    )?
     let fixture: (Table[u64, Bytes], Table[u64, Bytes]) = (clone(rows), clone(marks))
-    let Committed(_) = run(mut db, None, copy_env(fixture), fn(mut tx: Tx, env: (Table[u64, Bytes],
-        Table[u64, Bytes])) -> Result[(), Error] {
-        for key in 0u64 .. RANDOM_ROWS {
-            put(mut tx, env.0, key, compact_value_of(key, 0, RANDOM_WIDTH))?
-        }
-        for key in 0u64 .. MARK_ROWS {
-            put(mut tx, env.1, key, compact_value_of(key, 0, RANDOM_WIDTH))?
-        }
-        Ok(())
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        None,
+        copy_env(fixture),
+        fn(mut tx: Tx, env: (Table[u64, Bytes], Table[u64, Bytes])) -> Result[(), Error] {
+            for key in 0u64 .. RANDOM_ROWS {
+                put(mut tx, env.0, key, compact_value_of(key, 0, RANDOM_WIDTH))?
+            }
+            for key in 0u64 .. MARK_ROWS {
+                put(mut tx, env.1, key, compact_value_of(key, 0, RANDOM_WIDTH))?
+            }
+            Ok(())
+        },
+    )? else {
         fail("L69 random: the fixture puts commit")
     }
     let id = failure_result_from_rep(catalog.prefix(rows.id))?
@@ -286,18 +356,37 @@ fn random_tables(d: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan) -
         let Some((here, before)) = page_layout.collection_entry(tree.root, id) else {
             fail("L69 random: the fixture has no rows table")
         }
-        (arc.share(here), failure_result_from_rep(
-            pages.rooted_collection_record(here, before[52u64], ResidentTiered))?)
+        (
+            arc.share(here),
+            failure_result_from_rep(pages.rooted_collection_record(
+                here,
+                before[52u64],
+                ResidentTiered,
+            ))?,
+        )
     }
     if page_layout.level(page_layout.image_of(root)) == 0 {
         fail("L69 random: the rows table spans more than one leaf")
     }
     let mut draw = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?
     let first = draw
-    failure_result_from_rep(pages.page_result(page_layout.insert(mut tree.root, id, descriptor,
-        Some(arc.share(root)), tree.inline, first, mut draw)))?
-    failure_result_from_rep(pages.page_result(
-        page_layout.install_tiered_root(mut tree.root, id, HotPage(take root), mut draw)))?
+    failure_result_from_rep(pages
+        .page_result(page_layout.insert(
+        mut tree.root,
+        id,
+        descriptor,
+        Some(arc.share(root)),
+        tree.inline,
+        first,
+        mut draw,
+    )))?
+    failure_result_from_rep(pages
+        .page_result(page_layout.install_tiered_root(
+        mut tree.root,
+        id,
+        HotPage(take root),
+        mut draw,
+    )))?
     pages.set_head_collection(mut db.holders, 0u64, take tree)
     pages.set_next_node(mut db.holders, draw - 1)
     let _ = checkpoint(mut db)?
@@ -334,8 +423,8 @@ fn random_tx_range(tx: Tx, env: RandomTxEnv, reverse: bool) -> Result[bool, Erro
             continue
         }
         if let Some(edit) = map.get(env.expected, key) {
-            if next_in(tx, mut rows)? != Some(
-                (key, compact_value_of(key, edit, random_width(edit)))) {
+            if next_in(tx, mut rows)?
+                != Some((key, compact_value_of(key, edit, random_width(edit)))) {
                 return Ok(false)
             }
         }
@@ -363,8 +452,8 @@ fn random_tx_body(mut tx: Tx, env: RandomTxEnv) -> Result[bool, Error] {
             return Ok(false)
         }
     }
-    if count(tx, env.table, clone(env.lo), clone(env.hi))? != random_window(env.expected, env.n,
-        env.lo, env.hi) {
+    if count(tx, env.table, clone(env.lo), clone(env.hi))?
+        != random_window(env.expected, env.n, env.lo, env.hi) {
         return Ok(false)
     }
     Ok(random_tx_range(tx, env, false)? && random_tx_range(tx, env, true)?)
@@ -414,8 +503,13 @@ fn random_side(db: Db, model: RandomModel, pick: u64) -> Result[(Snapshot, Map[u
 
 // The diff from `a` to `b` of one table, in key order: each key whose value
 // differs, with b's value (§1.5: no row equal on both sides).
-fn random_expected_diff(t: Table[u64, Bytes], a: Map[u64, u8], b: Map[u64, u8], n: u64,
-    mut out: List[(Bytes, Option[Bytes])]) -> Result[(), Error] {
+fn random_expected_diff(
+    t: Table[u64, Bytes],
+    a: Map[u64, u8],
+    b: Map[u64, u8],
+    n: u64,
+    mut out: List[(Bytes, Option[Bytes])],
+) -> Result[(), Error] {
     for key in 0u64 .. n {
         let after = random_expected(b, key)
         if random_expected(a, key) != after {
@@ -425,8 +519,12 @@ fn random_expected_diff(t: Table[u64, Bytes], a: Map[u64, u8], b: Map[u64, u8], 
     Ok(())
 }
 
-fn random_check_diff(seen: List[Change], rows: Table[u64, Bytes], marks: Table[u64, Bytes],
-    wanted: List[(Bytes, Option[Bytes])]) -> Result[(), Error] {
+fn random_check_diff(
+    seen: List[Change],
+    rows: Table[u64, Bytes],
+    marks: Table[u64, Bytes],
+    wanted: List[(Bytes, Option[Bytes])],
+) -> Result[(), Error] {
     if list.len(seen) != list.len(wanted) {
         fail("L69 random: the diff of two heads or pins is exactly the rows their models differ in")
     }
@@ -445,7 +543,8 @@ fn random_check_diff(seen: List[Change], rows: Table[u64, Bytes], marks: Table[u
         }
         if seen[at].tree_key != wanted[at].0 || value != wanted[at].1 {
             fail(
-                "L69 random: the diff of two heads or pins is exactly the rows their models differ in")
+                "L69 random: the diff of two heads or pins is exactly the rows their models differ in",
+            )
         }
     }
     Ok(())
@@ -453,16 +552,26 @@ fn random_check_diff(seen: List[Change], rows: Table[u64, Bytes], marks: Table[u
 
 // Every change from `a` (None: from nothing) to `b`, `per_page` rows a
 // page, each page resumed where the last one stopped.
-fn random_paged(read_handle: Reader, a: Option[Snapshot], b: Snapshot, per_page: u64) -> Result[
-    List[Change], Error] waits {
+fn random_paged(
+    read_handle: Reader,
+    a: Option[Snapshot],
+    b: Snapshot,
+    per_page: u64,
+) -> Result[List[Change], Error] waits {
     let mut low: Bytes = list.new()
     let mut hi: Bytes = list.new()
     list.push(mut hi, 255u8)
     let mut paged: List[Change] = list.new()
     // Unbounded: ends at a break when the law has walked every row or step.
     loop forever {
-        let page = changes_page(read_handle, clone(a), b, low, hi,
-            Limits(rows: per_page, byte_limit: VALUE_LIMIT + 1048576))?
+        let page = changes_page(
+            read_handle,
+            clone(a),
+            b,
+            low,
+            hi,
+            Limits(rows: per_page, byte_limit: VALUE_LIMIT + 1048576),
+        )?
         if list.len(page.trimmed) != 0 || list.len(page.bounds) != 0 {
             fail("L69 random: a diff of tables has no trims or bounds")
         }
@@ -479,28 +588,59 @@ fn random_paged(read_handle: Reader, a: Option[Snapshot], b: Snapshot, per_page:
 }
 
 // The two tables' diffs from model `a` to model `b`, in tree-key order.
-fn random_wanted(rows: Table[u64, Bytes], marks: Table[u64, Bytes], a: Map[u64, u8], b: Map[u64,
-    u8]) -> Result[List[(Bytes, Option[Bytes])], Error] {
+fn random_wanted(
+    rows: Table[u64, Bytes],
+    marks: Table[u64, Bytes],
+    a: Map[u64, u8],
+    b: Map[u64, u8],
+) -> Result[List[(Bytes, Option[Bytes])], Error] {
     let mut wanted: List[(Bytes, Option[Bytes])] = list.new()
     if rows.id < marks.id {
-        random_expected_diff(rows, random_part(a, false), random_part(b, false), RANDOM_ROWS,
-            mut wanted)?
-        random_expected_diff(marks, random_part(a, true), random_part(b, true), MARK_ROWS,
-            mut wanted)?
+        random_expected_diff(
+            rows,
+            random_part(a, false),
+            random_part(b, false),
+            RANDOM_ROWS,
+            mut wanted,
+        )?
+        random_expected_diff(
+            marks,
+            random_part(a, true),
+            random_part(b, true),
+            MARK_ROWS,
+            mut wanted,
+        )?
     } else {
-        random_expected_diff(marks, random_part(a, true), random_part(b, true), MARK_ROWS,
-            mut wanted)?
-        random_expected_diff(rows, random_part(a, false), random_part(b, false), RANDOM_ROWS,
-            mut wanted)?
+        random_expected_diff(
+            marks,
+            random_part(a, true),
+            random_part(b, true),
+            MARK_ROWS,
+            mut wanted,
+        )?
+        random_expected_diff(
+            rows,
+            random_part(a, false),
+            random_part(b, false),
+            RANDOM_ROWS,
+            mut wanted,
+        )?
     }
     Ok(take wanted)
 }
 
 // changes(a, b) whole, changes_page from a to b resumed `per_page` rows at a
 // time, and b's initial changes from nothing, against the models.
-fn random_diff(read_handle: Reader, a: Snapshot, b: Snapshot, a_model: Map[u64, u8], b_model: Map[
-    u64, u8], rows: Table[u64, Bytes], marks: Table[u64, Bytes], per_page: u64) -> Result[(),
-    Error] waits {
+fn random_diff(
+    read_handle: Reader,
+    a: Snapshot,
+    b: Snapshot,
+    a_model: Map[u64, u8],
+    b_model: Map[u64, u8],
+    rows: Table[u64, Bytes],
+    marks: Table[u64, Bytes],
+    per_page: u64,
+) -> Result[(), Error] waits {
     let wanted = random_wanted(rows, marks, a_model, b_model)?
     let whole = changes(read_handle, a, b)?
     if list.len(whole.trimmed) != 0 || list.len(whole.bounds) != 0 {
@@ -509,18 +649,30 @@ fn random_diff(read_handle: Reader, a: Snapshot, b: Snapshot, a_model: Map[u64, 
     random_check_diff(whole.rows, rows, marks, wanted)?
     random_check_diff(random_paged(read_handle, Some(clone(a)), b, per_page)?, rows, marks, wanted)?
     let nothing: Map[u64, u8] = map.new()
-    random_check_diff(random_paged(read_handle, None, b, per_page)?, rows, marks,
-        random_wanted(rows, marks, nothing, b_model)?)
+    random_check_diff(
+        random_paged(read_handle, None, b, per_page)?,
+        rows,
+        marks,
+        random_wanted(rows, marks, nothing, b_model)?,
+    )
 }
 
 // span_changes of [lo, hi) of one table, whole and stepped, against the model.
-fn random_span(read_handle: Reader, s: Snapshot, t: Table[u64, Bytes], model: Map[u64, u8], lo: u64,
-    hi: u64) -> Result[(), Error] waits {
+fn random_span(
+    read_handle: Reader,
+    s: Snapshot,
+    t: Table[u64, Bytes],
+    model: Map[u64, u8],
+    lo: u64,
+    hi: u64,
+) -> Result[(), Error] waits {
     let mut wanted: List[(Bytes, Option[Bytes])] = list.new()
     for key in lo .. hi {
         if map.contains(model, key) {
-            list.push(mut wanted, (failure_result_from_rep(pager.log_key(t.id, key))?,
-                random_expected(model, key)))
+            list.push(
+                mut wanted,
+                (failure_result_from_rep(pager.log_key(t.id, key))?, random_expected(model, key)),
+            )
         }
     }
     let low = failure_result_from_rep(pager.log_key(t.id, lo))?
@@ -543,7 +695,8 @@ fn random_span(read_handle: Reader, s: Snapshot, t: Table[u64, Bytes], model: Ma
             }
             if seen[at].tree_key != wanted[at].0 || value != wanted[at].1 {
                 fail(
-                    "L69 random: a span of every head and pin yields its commits' rows in key order")
+                    "L69 random: a span of every head and pin yields its commits' rows in key order",
+                )
             }
         }
     }
@@ -555,15 +708,20 @@ fn random_span(read_handle: Reader, s: Snapshot, t: Table[u64, Bytes], model: Ma
 // seal more than once; the crash lands after the last attempt's packs.
 fn random_refused_cut(mut db: Db) -> Result[Bytes, Error] waits {
     let sealed: core.Log[Bytes] = log.new()
-    match disk_cut_state(mut db, NoHolderChange, scoped fn(mut raw: Bytes,
-        context: format.DiskContext, fence: u32) -> Result[(), Error] {
-        let mut whole: Bytes = clone(raw)
-        seal_page_manifest_file(mut whole, context, fence)?
-        log.append(sealed, take whole)
-        failure_result_from_rep(types.capacity(bound bytes 0 {
-            seal_page_manifest_file(mut raw, context, fence)
-        }))?
-    }) {
+    match disk_cut_state(
+        mut db,
+        NoHolderChange,
+        scoped fn(mut raw: Bytes, context: format.DiskContext, fence: u32) -> Result[(), Error] {
+            let mut whole: Bytes = clone(raw)
+            seal_page_manifest_file(mut whole, context, fence)?
+            log.append(sealed, take whole)
+            failure_result_from_rep(types.capacity(
+                bound bytes 0 {
+                    seal_page_manifest_file(mut raw, context, fence)
+                },
+            ))?
+        },
+    ) {
         Error(Full(Allocation(_))) => (),
         Error(take problem) => return Error(take problem),
         Ok(_) => fail("L69 random: the refused seal fails the cut before its rename"),
@@ -576,8 +734,15 @@ fn random_refused_cut(mut db: Db) -> Result[Bytes, Error] waits {
     Ok(list.remove(mut published, final_seal))
 }
 
-fn random_crash(d: Dir, c: Clock, r: Random, tasks: Tasks, take db: Db, relabelled: bool,
-    options: OpenPlan) -> Result[Db, Error] waits {
+fn random_crash(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    take db: Db,
+    relabelled: bool,
+    options: OpenPlan,
+) -> Result[Db, Error] waits {
     let mut crashing = take db
     let sealed = random_refused_cut(mut crashing)?
     close(take crashing)?
@@ -612,8 +777,15 @@ type RandomTwin {
 }
 
 fn random_twin(seed: u64, watch: bool, beside: bool) -> RandomTwin {
-    RandomTwin(g: std.rand.new(seed, 3911), watch, beside, held: list.new(), feeds: list.new(),
-        lines: list.new(), met: 0)
+    RandomTwin(
+        g: std.rand.new(seed, 3911),
+        watch,
+        beside,
+        held: list.new(),
+        feeds: list.new(),
+        lines: list.new(),
+        met: 0,
+    )
 }
 
 // One seeded nemesis move before a workload step.
@@ -684,8 +856,9 @@ fn random_twin_note(mut twin: RandomTwin, db: Db, iteration: u64, op: u64) {
     }
     let a = accounts(db)
     let mut line = string.from("step ")
-    string.push(mut line,
-        "\(iteration) op=\(op) stamps=\(pages.holder_next_node(db.holders)) logical=\(a.logical) journal=\(a.journal) directory=\(a.directory_used)")
+    string.push(
+        mut line, "\(iteration) op=\(op) stamps=\(pages.holder_next_node(db.holders)) logical=\(a.logical) journal=\(a.journal) directory=\(a.directory_used)",
+    )
     string.push(mut line, " heads=")
     for h in pages.holder_heads(db.holders) {
         string.push_u64(mut line, int.widen(h.id))
@@ -696,8 +869,16 @@ fn random_twin_note(mut twin: RandomTwin, db: Db, iteration: u64, op: u64) {
     list.push(mut twin.lines, take line)
 }
 
-fn random_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, take tables: (Table[u64, Bytes],
-    Table[u64, Bytes]), swarm: StoreSwarm, mut twin: RandomTwin) -> Result[(), Error] waits {
+fn random_arm(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    seed: u64,
+    take tables: (Table[u64, Bytes], Table[u64, Bytes]),
+    swarm: StoreSwarm,
+    mut twin: RandomTwin,
+) -> Result[(), Error] waits {
     let (take rows, take marks) = take tables
     let options = view swarm.options
     let mut db = open_funded(tasks, d, c, r, clone(options))?
@@ -721,9 +902,12 @@ fn random_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, take tables:
     let mut marks_tiered = false
     for iteration in 0u64 .. RANDOM_ARM_OPS {
         if iteration % swarm.ttl_every == 0 {
-            sweep_streams(mut db, fn(StreamKey) -> bool {
-                false
-            })?
+            sweep_streams(
+                mut db,
+                fn(StreamKey) -> bool {
+                    false
+                },
+            )?
         }
         let op = if iteration + 1 == RANDOM_ARM_OPS && crashes == 0 {
             SWARM_CRASH_BEFORE
@@ -736,11 +920,14 @@ fn random_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, take tables:
             let id = pages.holder_heads(db.holders)[slot].id
             random_twin_meets(mut twin, db, slot)
             let on_marks = std.rand.below(mut g, 4) == 0
-            let key = std.rand.below(mut g, if on_marks {
-                MARK_ROWS
-            } else {
-                RANDOM_ROWS
-            })
+            let key = std.rand.below(
+                mut g,
+                if on_marks {
+                    MARK_ROWS
+                } else {
+                    RANDOM_ROWS
+                },
+            )
             let edit: Option[u8] = if op == SWARM_DELETE {
                 None
             } else {
@@ -773,11 +960,14 @@ fn random_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, take tables:
             map.insert(mut model.heads, id, take changed)
         } else if op == SWARM_FORK && list.len(pages.holder_heads(db.holders)) < 4 {
             let slot = std.rand.below(mut g, list.len(pages.holder_heads(db.holders)))
-            let from = snapshot_of(db,
-                Branch(store: db.store, id: pages.holder_heads(db.holders)[slot].id))?
+            let from = snapshot_of(
+                db,
+                Branch(store: db.store, id: pages.holder_heads(db.holders)[slot].id),
+            )?
             let snap_model: Map[u64, u8] = {
-                let Some(parent) = map.get(model.heads, pages.holder_heads(
-                    db.holders)[slot].id) else {
+                let Some(
+                    parent,
+                ) = map.get(model.heads, pages.holder_heads(db.holders)[slot].id) else {
                     fail("L69 random: the forked branch is in the model")
                 }
                 clone(parent)
@@ -791,11 +981,14 @@ fn random_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, take tables:
             let name = random_pin_name(model.pinned_count)
             if !map.contains(model.pins, name) {
                 let slot = std.rand.below(mut g, list.len(pages.holder_heads(db.holders)))
-                let s = snapshot_of(db,
-                    Branch(store: db.store, id: pages.holder_heads(db.holders)[slot].id))?
+                let s = snapshot_of(
+                    db,
+                    Branch(store: db.store, id: pages.holder_heads(db.holders)[slot].id),
+                )?
                 let snap_model: Map[u64, u8] = {
-                    let Some(held) = map.get(model.heads, pages.holder_heads(
-                        db.holders)[slot].id) else {
+                    let Some(
+                        held,
+                    ) = map.get(model.heads, pages.holder_heads(db.holders)[slot].id) else {
                         fail("L69 random: the pinned branch is in the model")
                     }
                     clone(held)
@@ -812,8 +1005,9 @@ fn random_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, take tables:
             match take history {
                 None => {
                     let snap_model: Map[u64, u8] = {
-                        let Some(main_model) = map.get(model.heads,
-                            pages.holder_heads(db.holders)[0u64].id) else {
+                        let Some(
+                            main_model,
+                        ) = map.get(model.heads, pages.holder_heads(db.holders)[0u64].id) else {
                             fail("L69 random: main is in the model")
                         }
                         clone(main_model)
@@ -913,12 +1107,19 @@ fn random_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, take tables:
             }
             let lo = random_bound(mut g, n)
             let hi = random_bound(mut g, n)
-            let env = RandomTxEnv(table: if on_marks {
-                clone(marks)
-            } else {
-                clone(rows)
-            }, edits: take edits, expected: random_part(changed, on_marks), n, probes: take probes,
-                lo, hi)
+            let env = RandomTxEnv(
+                table: if on_marks {
+                    clone(marks)
+                } else {
+                    clone(rows)
+                },
+                edits: take edits,
+                expected: random_part(changed, on_marks),
+                n,
+                probes: take probes,
+                lo,
+                hi,
+            )
             random_tx_reads(mut db, id, take env)?
             map.insert(mut model.heads, id, take changed)
             // vopr probe
@@ -928,8 +1129,16 @@ fn random_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, take tables:
             let (take a, take a_model) = random_side(db, model, std.rand.below(mut g, sides))?
             let (take b, take b_model) = random_side(db, model, std.rand.below(mut g, sides))?
             let read_handle = reader(db, VALUE_LIMIT + 1048576)?
-            random_diff(read_handle, a, b, a_model, b_model, rows, marks,
-                1 + std.rand.below(mut g, 8))?
+            random_diff(
+                read_handle,
+                a,
+                b,
+                a_model,
+                b_model,
+                rows,
+                marks,
+                1 + std.rand.below(mut g, 8),
+            )?
             drop(take a)
             drop(take b)
             drop(take read_handle)
@@ -980,11 +1189,15 @@ fn random_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, take tables:
             // below), and main reads its model.
             let to_memory = marks_tiered
             marks_tiered = !marks_tiered
-            set_residency(mut db, marks.id, if to_memory {
-                Memory
-            } else {
-                Tiered
-            })?
+            set_residency(
+                mut db,
+                marks.id,
+                if to_memory {
+                    Memory
+                } else {
+                    Tiered
+                },
+            )?
             let _ = checkpoint(mut db)?
             let branch_id: u32 = pages.holder_heads(db.holders)[0u64].id
             let Some(expected) = map.get(model.heads, branch_id) else {
@@ -1064,8 +1277,12 @@ fn test_l69_random_arm(tasks: Tasks, seed_grant: Env) -> Result[(), ()] waits {
 // read the model, and the walker finds every reached frame listed, before
 // and after reopen.
 @test
-fn test_l69_pin_after_its_pack_retires(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l69_pin_after_its_pack_retires(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let rows = compact_cold_table_of(d, c, r, tasks, floor, RANDOM_ROWS, RANDOM_WIDTH)?
     let mut options = compact_crash_options(floor)?
@@ -1083,8 +1300,10 @@ fn test_l69_pin_after_its_pack_retires(d: Dir, c: Clock, r: Random, tasks: Tasks
         }
     }
     let _ = checkpoint(mut db)?
-    if !failure_result_from_rep(
-        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(probed))?))? {
+    if !failure_result_from_rep(journal.disk_exists(
+        d,
+        failure_result_from_rep(manifest.paged_pack_path(probed))?,
+    ))? {
         fail("L69 random: the Snapshot's lease keeps the retired pack's file")
     }
     let mut initial: Map[u64, u8] = map.new()
@@ -1190,7 +1409,10 @@ fn swarm_draw(mut src: std.prop.Source) -> StoreSwarm {
 
 fn swarm_show(s: StoreSwarm, mut out: String) {
     let o = view s.options
-    let settings: Inline[(String, u64), 11] = [
+    let settings: Inline[
+        (String, u64),
+        11,
+    ] = [
         ("group_commits", int.widen(o.group_commits)),
         ("group_bytes", int.widen(o.group_bytes)),
         ("pack_bytes", o.pack_bytes),
@@ -1209,8 +1431,27 @@ fn swarm_show(s: StoreSwarm, mut out: String) {
         string.push_u64(mut out, value)
         string.push(mut out, " ")
     }
-    let names: Inline[String, 16] = ["put", "delete", "fork", "pin", "history", "unpin", "drop",
-        "cut", "crash_before", "crash_after", "residency", "tx", "diff", "span", "scan", "marks"]
+    let names: Inline[
+        String,
+        16,
+    ] = [
+        "put",
+        "delete",
+        "fork",
+        "pin",
+        "history",
+        "unpin",
+        "drop",
+        "cut",
+        "crash_before",
+        "crash_after",
+        "residency",
+        "tx",
+        "diff",
+        "span",
+        "scan",
+        "marks",
+    ]
     std.sim.world.show_swarm(s.faults, mut out)
     string.push(mut out, " weights[")
     for i in 0u64 .. 16 {
@@ -1242,25 +1483,41 @@ fn swarm_pick(s: StoreSwarm, mut rng: std.rand.Pcg) -> u64 {
 
 // One comparison arm of the swarm case: the drawn workload on its own
 // fault-free disk, alone or beside the sharing nemesis (`RandomTwin`).
-fn swarm_twin_arm(tasks: Tasks, world_seed: u64, swarm: StoreSwarm, beside: bool) -> Result[(
-    TwinTrace, u64), String] waits {
+fn swarm_twin_arm(
+    tasks: Tasks,
+    world_seed: u64,
+    swarm: StoreSwarm,
+    beside: bool,
+) -> Result[(TwinTrace, u64), String] waits {
     let (c, _hand) = provide.clock(0, 0)
     let r = provide.random(world_seed)
-    let (clean, init_server) = sim_disk_mount(tasks, c, std.sim.fs.new(),
-        std.sim.world.plan(world_seed), 33554432)
-    let fixture = random_tables(clean, c, r, tasks,
-        swarm.options) ?=> |_| "L69 swarm: comparison setup failed"
+    let (
+        clean,
+        init_server,
+    ) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(world_seed), 33554432)
+    let fixture = random_tables(clean, c, r, tasks, swarm.options)
+        ?=> |_| "L69 swarm: comparison setup failed"
     let image = sim_disk_unmount(take clean, take init_server)
-    let (disk, server) = sim_disk_mount(tasks, c, take image,
-        std.sim.world.plan(std.prop.world_seed(world_seed, 2)), 33554432)
+    let (
+        disk,
+        server,
+    ) = sim_disk_mount(
+        tasks,
+        c,
+        take image,
+        std.sim.world.plan(std.prop.world_seed(world_seed, 2)),
+        33554432,
+    )
     let mut twin = random_twin(world_seed, true, beside)
     match random_arm(disk, c, r, tasks, world_seed, take fixture, swarm, mut twin) {
         Ok(()) => (),
-        Error(_) => return Error(if beside {
-            "L69 swarm: the workload failed beside the sharing nemesis on a fault-free disk"
-        } else {
-            "L69 swarm: the workload failed on a fault-free disk"
-        }),
+        Error(_) => return Error(
+            if beside {
+                "L69 swarm: the workload failed beside the sharing nemesis on a fault-free disk"
+            } else {
+                "L69 swarm: the workload failed on a fault-free disk"
+            },
+        ),
     }
     let mut files = twin_files(disk)?
     let _ = sim_disk_unmount(take disk, take server)
@@ -1277,24 +1534,36 @@ fn swarm_twin_arm(tasks: Tasks, world_seed: u64, swarm: StoreSwarm, beside: bool
     list.push(mut disks, take files)
     let met = twin.met
     let lines = replace(mut twin.lines, list.new())
-    Ok((TwinTrace(lines: take lines, disks: take disks, reach: [0u64, 0u64, 0u64, 0u64, 0u64,
-        0u64]), met))
+    Ok((
+        TwinTrace(
+            lines: take lines,
+            disks: take disks,
+            reach: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        ),
+        met,
+    ))
 }
 
 fn swarm_case(take case: std.prop.Case[StoreSwarm]) -> Result[(), String] waits {
     let std.prop.Case(value: take swarm, world_seed, tasks, ..) = take case
     let (c, _hand) = provide.clock(0, 0)
     let r = provide.random(world_seed)
-    let (clean, init_server) = sim_disk_mount(tasks, c, std.sim.fs.new(),
-        std.sim.world.plan(world_seed), 33554432)
-    let fixture = random_tables(clean, c, r, tasks,
-        swarm.options) ?=> |_| "L69 swarm: clean setup failed"
+    let (
+        clean,
+        init_server,
+    ) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(world_seed), 33554432)
+    let fixture = random_tables(clean, c, r, tasks, swarm.options)
+        ?=> |_| "L69 swarm: clean setup failed"
     let image = sim_disk_unmount(take clean, take init_server)
     let faults = std.sim.world.swarm_plan(swarm.faults, std.prop.world_seed(world_seed, 1), 0)
-    let (tx, rx): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(
-        SWARM_TAP)
-    let (disk, fault_server) = sim_disk_mount_tapped(tasks, c, take image, take faults, 33554432,
-        Some(take tx))
+    let (
+        tx,
+        rx,
+    ): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(SWARM_TAP)
+    let (
+        disk,
+        fault_server,
+    ) = sim_disk_mount_tapped(tasks, c, take image, take faults, 33554432, Some(take tx))
     let mut unwatched = random_twin(world_seed, false, false)
     let verdict = random_arm(disk, c, r, tasks, world_seed, take fixture, swarm, mut unwatched)
     let final_image = sim_disk_unmount(take disk, take fault_server)
@@ -1307,7 +1576,8 @@ fn swarm_case(take case: std.prop.Case[StoreSwarm]) -> Result[(), String] waits 
     }
     if std.sim.fs.receipts_dropped(final_image) != 0 {
         return Error(
-            "L69 swarm: the disk's receipt tap overflowed, so the fault evidence is incomplete")
+            "L69 swarm: the disk's receipt tap overflowed, so the fault evidence is incomplete",
+        )
     }
     let (alone, _) = swarm_twin_arm(tasks, world_seed, swarm, false)?
     let (beside, met) = swarm_twin_arm(tasks, world_seed, swarm, true)?
@@ -1316,8 +1586,10 @@ fn swarm_case(take case: std.prop.Case[StoreSwarm]) -> Result[(), String] waits 
     let _ = std.prop.sometimes("a commit on a head the nemesis shares", met != 0)
     match take verdict {
         Ok(()) => Ok(()),
-        Error(take problem) if csim_damage_excused(ev, problem) && trust_expected_reopen_fault(
-            "L69/seeded-write", clone(problem)) => {
+        Error(
+            take problem,
+        ) if csim_damage_excused(ev, problem)
+            && trust_expected_reopen_fault("L69/seeded-write", clone(problem)) => {
             let _ = std.prop.sometimes("disk fault detected", true)
             Ok(())
         },

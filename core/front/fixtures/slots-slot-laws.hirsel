@@ -24,15 +24,20 @@ fn slots_owned_law() -> bool {
 
 // expect: run slots_capacity_law() = 32 used 32
 fn slots_capacity_law() -> u64 {
-    let r = isolate(fn() -> Result[Slots[u64], Capacity] {
-        bound bytes 0 {
-            slots_new(4)
-        }
-    })
+    let r = isolate(
+        fn() -> Result[Slots[u64], Capacity] {
+            bound bytes 0 {
+                slots_new(4)
+            }
+        },
+    )
     match take r {
         Ok(Error(take causes)) => {
             for cause in causes {
-                return match cause.kind { Capacity(c) => c.requested, _ => 99 }
+                return match cause.kind {
+                    Capacity(c) => c.requested,
+                    _ => 99
+                }
             }
             99
         },
@@ -108,6 +113,7 @@ fn slots_cross_block_law() -> u64 {
     slots_free(take b)
     answer
 }
+
 // expect: run slots_forget_ring_law() = true
 fn slots_forget_ring_law() -> bool {
     let mut s: Slots[u64] = slots_new(4)
@@ -118,4 +124,3 @@ fn slots_forget_ring_law() -> bool {
     slots_free(take s)
     empty
 }
-

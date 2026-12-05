@@ -1,14 +1,22 @@
 // The collection map is Memory metadata. The span's single attempt
 // crosses those entries and charges the Tiered data reached beneath them.
-pub fn tiered_span_row(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[
-    format.TieredFrame]], data: pages.PageTree, low: Bytes, high: Bytes) -> Result[Option[(Bytes,
-    Arc[Bytes])], types.Failure] {
+pub fn tiered_span_row(
+    attempt: core.Cell[TieredTouchSet],
+    visible: Map[TieredCacheKey, Arc[format.TieredFrame]],
+    data: pages.PageTree,
+    low: Bytes,
+    high: Bytes,
+) -> Result[Option[(Bytes, Arc[Bytes])], types.Failure] {
     if high <= low {
         return Ok(None)
     }
     let beginning = list.slice(low, 0, order.min(4, list.len(low)))
-    let mut collections = page_layout.cursor_open(data.root, Some(types.copied(beginning)?), true,
-        false)
+    let mut collections = page_layout.cursor_open(
+        data.root,
+        Some(types.copied(beginning)?),
+        true,
+        false,
+    )
     let no_prefix: Bytes = list.new()
     let mut id: Bytes = list.new()
     // Unbounded: runs until an exit inside the body.
@@ -33,28 +41,51 @@ pub fn tiered_span_row(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCa
             view collection_end
         }
         let (edge, descriptor) = option.unwrap(page_layout.collection_slot(data.root, id))
-        if let Some(take row) = tiered_span_collection(attempt, visible, data, edge, descriptor,
-            collection, from, until)? {
+        if let Some(
+            take row,
+        ) = tiered_span_collection(
+            attempt,
+            visible,
+            data,
+            edge,
+            descriptor,
+            collection,
+            from,
+            until,
+        )? {
             return Ok(Some(take row))
         }
     }
     Ok(None)
 }
 
-pub fn tiered_span_collection(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[
-    format.TieredFrame]], data: pages.PageTree, edge: page_layout.Slot, descriptor: Bytes,
-    collection: u32, low: Bytes, high: Bytes) -> Result[Option[(Bytes, Arc[Bytes])],
-    types.Failure] {
+pub fn tiered_span_collection(
+    attempt: core.Cell[TieredTouchSet],
+    visible: Map[TieredCacheKey, Arc[format.TieredFrame]],
+    data: pages.PageTree,
+    edge: page_layout.Slot,
+    descriptor: Bytes,
+    collection: u32,
+    low: Bytes,
+    high: Bytes,
+) -> Result[Option[(Bytes, Arc[Bytes])], types.Failure] {
     if low >= high {
         return Ok(None)
     }
     if pages.collection_descriptor(descriptor).residency == ResidentMemory {
-        let mut cursor = pages.open_page_range(data, Some(types.copied(low)?), true, false, Some(
-            types.copied(high)?))?
+        let mut cursor = pages.open_page_range(
+            data,
+            Some(types.copied(low)?),
+            true,
+            false,
+            Some(types.copied(high)?),
+        )?
         return catalog.next_bytes(mut cursor)
     }
-    let (take start, take stop) = tiered_scan_bounds(descriptor, collection, types.copied(low)?,
-        types.copied(high)?)?
+    let (
+        take start,
+        take stop,
+    ) = tiered_scan_bounds(descriptor, collection, types.copied(low)?, types.copied(high)?)?
     if start >= stop {
         return Ok(None)
     }

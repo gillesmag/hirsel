@@ -9,30 +9,50 @@ fn shared_law_place(mut r: Registry[(), Qh]) -> Result[(), RegisterError] {
 }
 
 fn shared_input(key: Bytes, limit: u64, issuer: u8) -> SubscriptionInput {
-    let lease = SubscriptionLease(debit: arc.new(64u64), ledger: limit, frame_limit: 262144u64,
-        json_keys: false)
-    SubscriptionInput(required: None, grants: None, room: Some(take lease), key: arc.new(clone(
-        key)), arg: no_arg(), caller: arc.new(store.Caller(issuer: issuer, subject: list.new())))
+    let lease = SubscriptionLease(
+        debit: arc.new(64u64),
+        ledger: limit,
+        frame_limit: 262144u64,
+        json_keys: false,
+    )
+    SubscriptionInput(
+        required: None,
+        grants: None,
+        room: Some(take lease),
+        key: arc.new(clone(key)),
+        arg: no_arg(),
+        caller: arc.new(store.Caller(issuer: issuer, subject: list.new())),
+    )
 }
 
 fn shared_view_once(clock: Clock, random: Random) -> Result[(), String] waits {
-    let mut db = result.unwrap(store.memory(clock, random,
-        store.writer_opening(Memory, 67108864u64, store.default_settings())))
+    let mut db = result
+        .unwrap(store.memory(
+        clock,
+        random,
+        store.writer_opening(Memory, 67108864u64, store.default_settings()),
+    ))
     let h = result.unwrap(install_subs_data(mut db))
     set(mut db, h.t, 0u64, 0u64)
     set(mut db, h.t, 1u64, 9u64)
     let key = query_key(code.describe(shared_count_query))
     let mut registered = result.unwrap(placed(code.describe(shared_law_place), 1048576u64))
     result.unwrap(bind_query_slots(mut registered, h))
-    let mut b = Board(r: take registered, h: arc.new(clone(h)),
-        read_handle: result.unwrap(store.reader(db, 0u64)), reads: publisher_reads(),
-        base: RowsAt(store.snapshot(db)), newest: None, subs: subscriptions())
+    let mut b = Board(
+        r: take registered,
+        h: arc.new(clone(h)),
+        read_handle: result.unwrap(store.reader(db, 0u64)),
+        reads: publisher_reads(),
+        base: RowsAt(store.snapshot(db)),
+        newest: None,
+        subs: subscriptions(),
+    )
     // The tight ledger holds exactly the first image (72 B). RUNNER-SPEC §3 "The HTTP ledger":
     // the ledger charges the view bytes alone; the lease's 64 B input charge is the room's.
     let first = at_base_generation(mut b, 1u64, 10u32, 1u64, shared_input(key, 72u64, 1u8))
     let joined = at_base_generation(mut b, 2u64, 20u32, 1u64, shared_input(key, 65536u64, 2u8))
-    if list.len(owe_completes(owe_content_view(first))) != 1u64 || list.len(
-        owe_completes(owe_content_view(joined))) != 1u64 {
+    if list.len(owe_completes(owe_content_view(first))) != 1u64
+        || list.len(owe_completes(owe_content_view(joined))) != 1u64 {
         return Error("joining a plain view did not complete")
     }
     if list.len(b.subs.indexed.rows) != 1u64 {
@@ -78,8 +98,8 @@ fn shared_view_once(clock: Clock, random: Random) -> Result[(), String] waits {
         return Error("a larger read image did not charge the subscriber")
     }
     let current = at_base_generation(mut b, 3u64, 30u32, 1u64, shared_input(key, 65536u64, 3u8))
-    if list.len(owe_completes(owe_content_view(current))) != 1u64 || list.len(
-        owe_content_view(current).rows) != 1u64 {
+    if list.len(owe_completes(owe_content_view(current))) != 1u64
+        || list.len(owe_content_view(current).rows) != 1u64 {
         return Error("join did not get the refreshed image")
     }
     Ok(())
@@ -97,8 +117,12 @@ pub fn law_shared_view_once(clock: Clock, random: Random) -> bool waits {
     }
 }
 
-fn caller_cover(tx: store.Tx, h: ImageLawHandles, caller: Caller, take topic: u8) -> Result[Access[
-    ()], Capacity] {
+fn caller_cover(
+    tx: store.Tx,
+    h: ImageLawHandles,
+    caller: Caller,
+    take topic: u8,
+) -> Result[Access[()], Capacity] {
     let allowed = result.unwrap(store.fetch(tx, h.rows, 0u64))
     if allowed == Some(0u64) && caller == law_caller(2u64) {
         return Ok(Deny)
@@ -142,8 +166,13 @@ fn caller_cover_slots() -> Result[Slots[ImageLawHandles], RegisterError] {
 }
 
 fn caller_cover_place(mut r: Registry[(), ImageLawHandles]) -> Result[(), RegisterError] {
-    event(mut r, feed(code.describe(caller_cover), std.codec.of_u8()), caller_cover_slots()?,
-        131072u64, DEFAULT_STEPS)
+    event(
+        mut r,
+        feed(code.describe(caller_cover), std.codec.of_u8()),
+        caller_cover_slots()?,
+        131072u64,
+        DEFAULT_STEPS,
+    )
 }
 
 @test
@@ -158,9 +187,15 @@ fn test_caller_cover_projection(c: Clock, r: Random) -> Result[(), String] waits
         entry_key(row.described.identity, row.args_fp, row.result_fp, None)
     }
     let mut topics = publication_topics(reg, 1048576u64)
-    let mut b = Board(r: take reg, h: arc.new(clone(h)),
-        read_handle: result.unwrap(store.reader(db, 0u64)), reads: publisher_reads(),
-        base: RowsAt(store.snapshot(db)), newest: None, subs: subscriptions())
+    let mut b = Board(
+        r: take reg,
+        h: arc.new(clone(h)),
+        read_handle: result.unwrap(store.reader(db, 0u64)),
+        reads: publisher_reads(),
+        base: RowsAt(store.snapshot(db)),
+        newest: None,
+        subs: subscriptions(),
+    )
     for who in 1u64 .. 4u64 {
         let _ = event_law_at_base(mut topics, mut b, who, 1u32, 1u64, gap_law_input(key, who, 7u8))
     }
@@ -189,14 +224,21 @@ fn test_caller_cover_projection(c: Clock, r: Random) -> Result[(), String] waits
                 return Error("unexpected reset")
             }
             let OweContent(rows: take rows, groups: take payloads, ..) = take content
-            let expected = version * (if who == 3u64 {
-                20u64
-            } else {
-                10u64
-            })
-            if list.len(rows) != 1u64 || result.unwrap(
-                std.codec.decode(std.codec.of_u64(), option.unwrap(clone(rows[0u64].value)))) !=
-                expected {
+            let expected = version
+                * (
+                    if who == 3u64 {
+                        20u64
+                    } else {
+                        10u64
+                    }
+                )
+            if list.len(rows) != 1u64
+                || result
+                    .unwrap(std.codec.decode(
+                    std.codec.of_u64(),
+                    option.unwrap(clone(rows[0u64].value)),
+                ))
+                    != expected {
                 return Error("projection crossed caller covers or commit versions")
             }
             let mut groups = take payloads
@@ -213,15 +255,24 @@ fn test_caller_cover_projection(c: Clock, r: Random) -> Result[(), String] waits
     Ok(())
 }
 
-fn alternate_cover(tx: store.Tx, h: ImageLawHandles, caller: Caller, take topic: u8) -> Result[
-    Access[()], Capacity] {
+fn alternate_cover(
+    tx: store.Tx,
+    h: ImageLawHandles,
+    caller: Caller,
+    take topic: u8,
+) -> Result[Access[()], Capacity] {
     caller_cover(tx, h, caller, topic)
 }
 
 fn generated_cover_place(mut r: Registry[(), ImageLawHandles]) -> Result[(), RegisterError] {
     caller_cover_place(mut r)?
-    event(mut r, feed(code.describe(alternate_cover), std.codec.of_u8()), caller_cover_slots()?,
-        131072u64, DEFAULT_STEPS)
+    event(
+        mut r,
+        feed(code.describe(alternate_cover), std.codec.of_u8()),
+        caller_cover_slots()?,
+        131072u64,
+        DEFAULT_STEPS,
+    )
 }
 
 fn alternate_row(change: store.Change) -> Result[Option[Bytes], store.Error] {
@@ -242,24 +293,47 @@ fn projection_frames(mut peer: ProjectionPeer, outbound: std.wsock.Outbound) -> 
     let mut frames: List[Bytes] = list.new()
     while let Ok(WireEvent(e: FromRunner(take message))) = channel.try_receive(peer.notices.from) {
         let _ = result.unwrap(wire_event_step(mut peer.wire, mut peer.work, WRunner(take message)))
-        while let Some(take frame) = result.unwrap(
-            wire_event_step(mut peer.wire, mut peer.work, WPoll(true))) {
-            list.push(mut frames, result.unwrap(
-                encode_published_frame(outbound, frame, peer.work.state.writes.packing)))
+        while let Some(
+            take frame,
+        ) = result.unwrap(wire_event_step(mut peer.wire, mut peer.work, WPoll(true))) {
+            list.push(
+                mut frames,
+                result
+                    .unwrap(encode_published_frame(
+                    outbound,
+                    frame,
+                    peer.work.state.writes.packing,
+                )),
+            )
             let _ = result.unwrap(wire_event_step(mut peer.wire, mut peer.work, WSent))
         }
     }
     take frames
 }
 
-fn projection_transcript(db: store.Db, h: ImageLawHandles, images: List[store.Snapshot], seed: u64,
-    first: u64, end: u64, c: Clock, r: Random, tasks: Tasks) -> Map[(u64, u64), List[Bytes]] waits {
+fn projection_transcript(
+    db: store.Db,
+    h: ImageLawHandles,
+    images: List[store.Snapshot],
+    seed: u64,
+    first: u64,
+    end: u64,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Map[(u64, u64), List[Bytes]] waits {
     let mut reg = result.unwrap(placed(code.describe(generated_cover_place), 1048576u64))
     result.unwrap(bind_query_slots(mut reg, h))
-    let alt = result.unwrap(feed_key(feed(code.describe(alternate_cover), std.codec.of_u8()),
-        result.unwrap(caller_cover_slots())))
-    let base_key = result.unwrap(feed_key(feed(code.describe(caller_cover), std.codec.of_u8()),
-        result.unwrap(caller_cover_slots())))
+    let alt = result
+        .unwrap(feed_key(
+        feed(code.describe(alternate_cover), std.codec.of_u8()),
+        result.unwrap(caller_cover_slots()),
+    ))
+    let base_key = result
+        .unwrap(feed_key(
+        feed(code.describe(caller_cover), std.codec.of_u8()),
+        result.unwrap(caller_cover_slots()),
+    ))
     // Two registered adapters can project the same collection bytes differently.
     let ordinal = option.unwrap(registered_ordinal(reg, alt))
     let CheckedSlot(position) = reg.t.rows[ordinal].index else {
@@ -273,9 +347,15 @@ fn projection_transcript(db: store.Db, h: ImageLawHandles, images: List[store.Sn
         }
     }
     let mut topics = publication_topics(reg, 1048576u64)
-    let mut b = Board(r: take reg, h: arc.new(clone(h)),
-        read_handle: result.unwrap(store.reader(db, 0u64)), reads: publisher_reads(),
-        base: RowsAt(clone(images[0u64])), newest: None, subs: subscriptions())
+    let mut b = Board(
+        r: take reg,
+        h: arc.new(clone(h)),
+        read_handle: result.unwrap(store.reader(db, 0u64)),
+        reads: publisher_reads(),
+        base: RowsAt(clone(images[0u64])),
+        newest: None,
+        subs: subscriptions(),
+    )
     let Mailbox(rounds: take funded, ..) = result.unwrap(mailbox(8u64, WithEvents))
     let mut rounds = take funded
     let mut joined: List[Joiner] = list.new()
@@ -307,11 +387,26 @@ fn projection_transcript(db: store.Db, h: ImageLawHandles, images: List[store.Sn
             clone(alt)
         }
         let notices = failed_read_owner(mut joined, mut rounds, who)
-        let _ = event_law_at_base(mut topics, mut b, who, 1u32, 1u64,
-            gap_law_input(key, caller, topic))
+        let _ = event_law_at_base(
+            mut topics,
+            mut b,
+            who,
+            1u32,
+            1u64,
+            gap_law_input(key, caller, topic),
+        )
         let (head, _requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
-        let mut service: Service[WireSession[()]] = wire_service_seed(r, no_wire(), head, c, tasks,
-            wire_defaults(1048576u64, std.http_origin.native_origin()), string.new())
+        let mut service: Service[
+            WireSession[()],
+        ] = wire_service_seed(
+            r,
+            no_wire(),
+            head,
+            c,
+            tasks,
+            wire_defaults(1048576u64, std.http_origin.native_origin()),
+            string.new(),
+        )
         enable_event_wire(mut service)
         let Service(context: take fresh, ..) = take service
         let mut connection = take fresh
@@ -319,17 +414,34 @@ fn projection_transcript(db: store.Db, h: ImageLawHandles, images: List[store.Sn
         list.push(mut connection.seat.subs, (1u32, 1u64))
         let mut work = wire_work()
         work.state.retained.splice = true
-        list.push(mut peers,
-            ProjectionPeer(who, notices: take notices, wire: take connection, work: take work))
+        list.push(
+            mut peers,
+            ProjectionPeer(who, notices: take notices, wire: take connection, work: take work),
+        )
     }
-    let outbound = result.unwrap(
-        std.wsock.outbound(Server, std.wsock.defaults(std.http_origin.native_origin()), None))
+    let outbound = result
+        .unwrap(std.wsock.outbound(
+        Server,
+        std.wsock.defaults(std.http_origin.native_origin()),
+        None,
+    ))
     let mut packets: Map[(u64, u64), List[Bytes]] = map.new()
     for turn in 1u64 .. list.len(images) {
-        let boundary = EventBoundary(image: clone(images[turn]),
-            tail: gap_law_tail(int.narrow(turn)), owed: no_owed())
-        let _ = publish_event_boundary(mut topics, mut b, mut joined, mut waiting, mut relays,
-            mut rounds, box.new(take boundary), 1048576u64)
+        let boundary = EventBoundary(
+            image: clone(images[turn]),
+            tail: gap_law_tail(int.narrow(turn)),
+            owed: no_owed(),
+        )
+        let _ = publish_event_boundary(
+            mut topics,
+            mut b,
+            mut joined,
+            mut waiting,
+            mut relays,
+            mut rounds,
+            box.new(take boundary),
+            1048576u64,
+        )
         for i in 0u64 .. list.len(peers) {
             let recipient = peers[i].who
             let frames = projection_frames(mut peers[i], outbound)
@@ -340,8 +452,11 @@ fn projection_transcript(db: store.Db, h: ImageLawHandles, images: List[store.Sn
 }
 
 @test
-fn test_caller_cover_projection_differential(c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    String] waits {
+fn test_caller_cover_projection_differential(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), String] waits {
     let (take opened, h) = image_law_db(c, r)
     let mut db = take opened
     set(mut db, h.rows, 0u64, 1u64)
@@ -407,8 +522,9 @@ fn reset_owes_each_session_with_one_lookup() -> Result[(), u64] {
         return Error(3u64)
     }
     let k = owe(mut owes, 300u64, 9u64)
-    if owes.rows[k].session != 300u64 || owes.rows[k].version != 7u64 || list.len(owes.rows) !=
-        sessions {
+    if owes.rows[k].session != 300u64
+        || owes.rows[k].version != 7u64
+        || list.len(owes.rows) != sessions {
         return Error(4u64)
     }
     Ok(())

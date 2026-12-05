@@ -32,27 +32,67 @@ pub type PlaceSetup[G: send, H: shareable + inert + send, A: send]: send {
 }
 
 // The serving config of `setup` with its binding and mints, as a factory's `serve` builds it.
-pub fn place_config[G: send, H: shareable + inert + send, S: send, A: send](take setup: PlaceSetup[
-    G, H, A], take served_wire: Option[Wire[G]], take served_grants: Option[Grants[G, H, S]]) ->
-    PlaceConfig[G, H, S, A] {
-    let PlaceSetup(startup: take startup, backing: take backing, sizes: take sizes,
-        selection: take selection, place: place, n_place: n_place, schema: schema,
-        session: take session, max_sessions: max_sessions, proxies: take proxies,
-        publisher_bytes: publisher_bytes, listen: take listen, net: net, tasks: tasks, clock: clock,
-        random: random, telemetry: telemetry, stop: stop, triggers: take triggers, idle: idle,
-        http: take http, members: take members) = take setup
-    PlaceConfig(startup: take startup, backing: take backing, sizes: take sizes,
-        selection: take selection, place: place, n_place: n_place, schema: schema,
-        session: take session, max_sessions: max_sessions, proxies: take proxies,
-        publisher_bytes: publisher_bytes, listen: take listen, net: net, tasks: tasks, clock: clock,
-        random: random, telemetry: telemetry, stop: stop, wire: take served_wire,
-        grants: take served_grants, triggers: take triggers, idle: idle, http: take http,
-        members: take members)
+pub fn place_config[G: send, H: shareable + inert + send, S: send, A: send](
+    take setup: PlaceSetup[G, H, A],
+    take served_wire: Option[Wire[G]],
+    take served_grants: Option[Grants[G, H, S]],
+) -> PlaceConfig[G, H, S, A] {
+    let PlaceSetup(
+        startup: take startup,
+        backing: take backing,
+        sizes: take sizes,
+        selection: take selection,
+        place: place,
+        n_place: n_place,
+        schema: schema,
+        session: take session,
+        max_sessions: max_sessions,
+        proxies: take proxies,
+        publisher_bytes: publisher_bytes,
+        listen: take listen,
+        net: net,
+        tasks: tasks,
+        clock: clock,
+        random: random,
+        telemetry: telemetry,
+        stop: stop,
+        triggers: take triggers,
+        idle: idle,
+        http: take http,
+        members: take members,
+    ) = take setup
+    PlaceConfig(
+        startup: take startup,
+        backing: take backing,
+        sizes: take sizes,
+        selection: take selection,
+        place: place,
+        n_place: n_place,
+        schema: schema,
+        session: take session,
+        max_sessions: max_sessions,
+        proxies: take proxies,
+        publisher_bytes: publisher_bytes,
+        listen: take listen,
+        net: net,
+        tasks: tasks,
+        clock: clock,
+        random: random,
+        telemetry: telemetry,
+        stop: stop,
+        wire: take served_wire,
+        grants: take served_grants,
+        triggers: take triggers,
+        idle: idle,
+        http: take http,
+        members: take members,
+    )
 }
 
 // A launch that only works on the store: it binds no session and mints nothing.
-fn store_config[G: send, H: shareable + inert + send, A: send](take setup: PlaceSetup[G, H, A]) ->
-    PlaceConfig[G, H, (), A] {
+fn store_config[G: send, H: shareable + inert + send, A: send](
+    take setup: PlaceSetup[G, H, A],
+) -> PlaceConfig[G, H, (), A] {
     place_config(take setup, None, None)
 }
 
@@ -119,33 +159,116 @@ type PlaceRun[G: send, H: shareable + inert + send, S: send, A: send]: send {
     members: Option[LocalMembers[G, H]],
 }
 
-fn local_place_run[G: send, H: shareable + inert + send, S: send, A: send](take config: PlaceConfig[
-    G, H, S, A]) -> PlaceRun[G, H, S, A] {
-    let PlaceConfig(startup: take startup, backing: take backing, sizes: take sizes,
-        selection: take selection, place, n_place, schema, session: take session, max_sessions,
-        proxies: take proxies, publisher_bytes, listen: take listen, net, tasks, clock, random,
-        telemetry, stop, wire: take served_wire, grants: take grants, triggers: take triggers, idle,
-        http: take http, members: take members) = take config
+fn local_place_run[G: send, H: shareable + inert + send, S: send, A: send](
+    take config: PlaceConfig[G, H, S, A],
+) -> PlaceRun[G, H, S, A] {
+    let PlaceConfig(
+        startup: take startup,
+        backing: take backing,
+        sizes: take sizes,
+        selection: take selection,
+        place,
+        n_place,
+        schema,
+        session: take session,
+        max_sessions,
+        proxies: take proxies,
+        publisher_bytes,
+        listen: take listen,
+        net,
+        tasks,
+        clock,
+        random,
+        telemetry,
+        stop,
+        wire: take served_wire,
+        grants: take grants,
+        triggers: take triggers,
+        idle,
+        http: take http,
+        members: take members,
+    ) = take config
     let run_startup = match take startup {
         Some(take attached) => InstalledStartup(take attached),
         None => LocalStartup(None),
     }
-    PlaceRun(startup: take run_startup, backing: take backing, sizes: take sizes,
-        selection: take selection, place, n_place, schema, session: take session, max_sessions,
-        proxies: take proxies, publisher_bytes, listen: Configured(take listen), net: Some(net),
-        tasks, clock, random, telemetry: Some(telemetry), stop, wire: take served_wire,
-        grants: take grants, triggers: take triggers, idle, http: take http, members: take members)
+    PlaceRun(
+        startup: take run_startup,
+        backing: take backing,
+        sizes: take sizes,
+        selection: take selection,
+        place,
+        n_place,
+        schema,
+        session: take session,
+        max_sessions,
+        proxies: take proxies,
+        publisher_bytes,
+        listen: Configured(take listen),
+        net: Some(net),
+        tasks,
+        clock,
+        random,
+        telemetry: Some(telemetry),
+        stop,
+        wire: take served_wire,
+        grants: take grants,
+        triggers: take triggers,
+        idle,
+        http: take http,
+        members: take members,
+    )
 }
 
 fn hosted_place_run[G: send, H: shareable + inert + send, S: send, A: send](
-    take config: HostedConfig[G, H, S, A]) -> PlaceRun[G, H, S, A] {
-    let HostedConfig(directory: directory, sizes: take sizes, selection: take selection, place,
-        n_place, schema, session: take session, max_sessions, proxies: take proxies,
-        publisher_bytes, tasks, clock, random, stop, wire: take served_wire, grants: take grants,
-        triggers: take triggers, idle, http: take http, members: take members) = take config
-    PlaceRun(startup: LocalStartup(None), backing: disk_backing(directory), sizes: take sizes,
-        selection: take selection, place, n_place, schema, session: take session, max_sessions,
-        proxies: take proxies, publisher_bytes, listen: Attached, net: None, tasks, clock, random,
-        telemetry: None, stop, wire: take served_wire, grants: take grants, triggers: take triggers,
-        idle, http: take http, members: take members)
+    take config: HostedConfig[G, H, S, A],
+) -> PlaceRun[G, H, S, A] {
+    let HostedConfig(
+        directory: directory,
+        sizes: take sizes,
+        selection: take selection,
+        place,
+        n_place,
+        schema,
+        session: take session,
+        max_sessions,
+        proxies: take proxies,
+        publisher_bytes,
+        tasks,
+        clock,
+        random,
+        stop,
+        wire: take served_wire,
+        grants: take grants,
+        triggers: take triggers,
+        idle,
+        http: take http,
+        members: take members,
+    ) = take config
+    PlaceRun(
+        startup: LocalStartup(None),
+        backing: disk_backing(directory),
+        sizes: take sizes,
+        selection: take selection,
+        place,
+        n_place,
+        schema,
+        session: take session,
+        max_sessions,
+        proxies: take proxies,
+        publisher_bytes,
+        listen: Attached,
+        net: None,
+        tasks,
+        clock,
+        random,
+        telemetry: None,
+        stop,
+        wire: take served_wire,
+        grants: take grants,
+        triggers: take triggers,
+        idle,
+        http: take http,
+        members: take members,
+    )
 }

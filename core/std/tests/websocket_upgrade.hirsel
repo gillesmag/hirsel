@@ -24,8 +24,14 @@ fn status(b: Bytes) -> u16 {
 }
 
 fn sample_offer(take protocols: List[String]) -> websocket.Offer {
-    result.unwrap(
-        websocket.offer("example.com", "/hirsel", take protocols, list.new(), b"the sample nonce"))
+    result
+        .unwrap(websocket.offer(
+        "example.com",
+        "/hirsel",
+        take protocols,
+        list.new(),
+        b"the sample nonce",
+    ))
 }
 
 fn client_status(b: Bytes) -> u16 {
@@ -38,8 +44,15 @@ fn client_status(b: Bytes) -> u16 {
     }
 }
 
-fn request_with(method: String, path: String, connection: String, upgrade: String, version: String,
-    key: String, extra: String) -> Bytes {
+fn request_with(
+    method: String,
+    path: String,
+    connection: String,
+    upgrade: String,
+    version: String,
+    key: String,
+    extra: String,
+) -> Bytes {
     let mut b: Bytes = list.new()
     list.append(mut b, string.as_bytes(method))
     list.append(mut b, string.as_bytes(" "))
@@ -81,37 +94,113 @@ fn server_response() -> bool {
 // Mutants: skip_method, skip_upgrade, accept_wrong_version, accept_bad_key.
 // expect: run upgrade_checks() = true
 fn upgrade_checks() -> bool {
-    status(request_with("POST", "/hirsel", "upgrade", "websocket", "13", "dGhlIHNhbXBsZSBub25jZQ==",
-        "")) == 400 && status(
-        request_with("GET", "/else", "upgrade", "websocket", "13", "dGhlIHNhbXBsZSBub25jZQ==",
-        "")) == 404 && status(request_with("GET", "/hirsel", "notupgrade", "websocket", "13",
-        "dGhlIHNhbXBsZSBub25jZQ==", "")) == 400 && status(
-        request_with("GET", "/hirsel", "Upgrade", "wrong", "13", "dGhlIHNhbXBsZSBub25jZQ==", "")) ==
-        400 && status(request_with("GET", "/hirsel", "upgrade", "websocket", "12",
-        "dGhlIHNhbXBsZSBub25jZQ==", "")) == 426 && status(
-        request_with("GET", "/hirsel", "upgrade", "websocket", "13", "Zg==", "")) == 400 && status(
-        request_with("GET", "/hirsel", "upgrade", "websocket", "13", "dGhlIHNhbXBsZSBub25jZR==",
-        "")) == 400
+    status(request_with(
+        "POST",
+        "/hirsel",
+        "upgrade",
+        "websocket",
+        "13",
+        "dGhlIHNhbXBsZSBub25jZQ==",
+        "",
+    ))
+        == 400
+        && status(request_with(
+            "GET",
+            "/else",
+            "upgrade",
+            "websocket",
+            "13",
+            "dGhlIHNhbXBsZSBub25jZQ==",
+            "",
+        ))
+            == 404
+        && status(request_with(
+            "GET",
+            "/hirsel",
+            "notupgrade",
+            "websocket",
+            "13",
+            "dGhlIHNhbXBsZSBub25jZQ==",
+            "",
+        ))
+            == 400
+        && status(request_with(
+            "GET",
+            "/hirsel",
+            "Upgrade",
+            "wrong",
+            "13",
+            "dGhlIHNhbXBsZSBub25jZQ==",
+            "",
+        ))
+            == 400
+        && status(request_with(
+            "GET",
+            "/hirsel",
+            "upgrade",
+            "websocket",
+            "12",
+            "dGhlIHNhbXBsZSBub25jZQ==",
+            "",
+        ))
+            == 426
+        && status(request_with("GET", "/hirsel", "upgrade", "websocket", "13", "Zg==", "")) == 400
+        && status(request_with(
+            "GET",
+            "/hirsel",
+            "upgrade",
+            "websocket",
+            "13",
+            "dGhlIHNhbXBsZSBub25jZR==",
+            "",
+        ))
+            == 400
 }
 
 // Mutant: protocol_case_fold, accept_duplicate_key, interpret_body_as_frames.
 // expect: run protocol_and_ambiguity() = true
 fn protocol_and_ambiguity() -> bool {
-    for refused in ["Sec-WebSocket-Protocol: hirsel.1\r\n", "Sec-WebSocket-Protocol: HIRSEL.7\r\n",
+    for refused in [
+        "Sec-WebSocket-Protocol: hirsel.1\r\n",
+        "Sec-WebSocket-Protocol: HIRSEL.7\r\n",
         "Sec-WebSocket-Protocol: hirsel.11\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n",
-        "Sec-WebSocket-Protocol: hirsel.11\r\nContent-Length: 3\r\n"] {
-        if status(request_with("GET", "/hirsel", "upgrade", "websocket", "13",
-            "dGhlIHNhbXBsZSBub25jZQ==", refused)) != 400 {
+        "Sec-WebSocket-Protocol: hirsel.11\r\nContent-Length: 3\r\n",
+    ] {
+        if status(request_with(
+            "GET",
+            "/hirsel",
+            "upgrade",
+            "websocket",
+            "13",
+            "dGhlIHNhbXBsZSBub25jZQ==",
+            refused,
+        ))
+            != 400 {
             return false
         }
     }
-    status(request_with("GET", "/hirsel", "UpGrAdE", "WeBsOcKeT", "13", "dGhlIHNhbXBsZSBub25jZQ==",
-        "Sec-WebSocket-Protocol: other, hirsel.11\r\n")) == 101
+    status(request_with(
+        "GET",
+        "/hirsel",
+        "UpGrAdE",
+        "WeBsOcKeT",
+        "13",
+        "dGhlIHNhbXBsZSBub25jZQ==",
+        "Sec-WebSocket-Protocol: other, hirsel.11\r\n",
+    ))
+        == 101
 }
 
 fn credential_of(extra: String) -> Option[Bytes] {
-    let b = request_with("GET", "/hirsel", "upgrade", "websocket", "13", "dGhlIHNhbXBsZSBub25jZQ==",
-        extra)
+    let b = request_with(
+        "GET",
+        "/hirsel",
+        "upgrade",
+        "websocket",
+        "13",
+        "dGhlIHNhbXBsZSBub25jZQ==",
+        extra,
+    )
     let mut h = http1.head()
     let Complete = http1.request(b, mut h) else {
         return None
@@ -133,21 +222,38 @@ fn credential_spellings() -> bool {
         "Sec-WebSocket-Protocol: hirsel.11, hirsel.bearer.__4, hirsel.bearer.__4\r\n",
         "Sec-WebSocket-Protocol: hirsel.11, hirsel.bearer.__4=\r\n",
         "Sec-WebSocket-Protocol: hirsel.11, hirsel.bearer.++4\r\n",
-        "Sec-WebSocket-Protocol: hirsel.11, hirsel.bearer.\r\n"] {
-        if status(request_with("GET", "/hirsel", "upgrade", "websocket", "13",
-            "dGhlIHNhbXBsZSBub25jZQ==", refused)) != 400 {
+        "Sec-WebSocket-Protocol: hirsel.11, hirsel.bearer.\r\n",
+    ] {
+        if status(request_with(
+            "GET",
+            "/hirsel",
+            "upgrade",
+            "websocket",
+            "13",
+            "dGhlIHNhbXBsZSBub25jZQ==",
+            refused,
+        ))
+            != 400 {
             return false
         }
     }
     let mut page: Bytes = clone(b"Bearer ")
     list.push(mut page, 0xffu8)
     list.push(mut page, 0xfeu8)
-    credential_of("Sec-WebSocket-Protocol: hirsel.11, hirsel.bearer.__4\r\n") == Some(take page) &&
-        credential_of("Sec-WebSocket-Protocol: hirsel.11\r\nAuthorization: Bearer abc\r\n") == Some(
-        clone(b"Bearer abc")) && credential_of("Sec-WebSocket-Protocol: hirsel.11\r\n") == None &&
-        status(request_with("GET", "/hirsel", "upgrade", "websocket", "13",
-        "dGhlIHNhbXBsZSBub25jZQ==", "Sec-WebSocket-Protocol: hirsel.11, hirsel.bearer.__4\r\n")) ==
-        101
+    credential_of("Sec-WebSocket-Protocol: hirsel.11, hirsel.bearer.__4\r\n") == Some(take page)
+        && credential_of("Sec-WebSocket-Protocol: hirsel.11\r\nAuthorization: Bearer abc\r\n")
+            == Some(clone(b"Bearer abc"))
+        && credential_of("Sec-WebSocket-Protocol: hirsel.11\r\n") == None
+        && status(request_with(
+            "GET",
+            "/hirsel",
+            "upgrade",
+            "websocket",
+            "13",
+            "dGhlIHNhbXBsZSBub25jZQ==",
+            "Sec-WebSocket-Protocol: hirsel.11, hirsel.bearer.__4\r\n",
+        ))
+            == 101
 }
 
 // Mutant: drop_tail. The masked binary frame is hand-derived with zero mask.
@@ -169,17 +275,27 @@ fn upgrade_tail_kept() -> bool {
 // Mutants: status_only, skip_accept.
 // expect: run client_checks() = true
 fn client_checks() -> bool {
-    client_status(response_bytes()) == 101 && client_status(
-        b"HTTP/1.1 101 Switching Protocols\t\r\nUpgrade: WebSocket\r\nConnection: keep-alive, upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n") ==
-        101 && client_status(
-        b"HTTP/1.1 101 Switching Protocols\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n") ==
-        400 && client_status(
-        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: upgrade\r\nSec-WebSocket-Accept: wrong\r\n\r\n") ==
-        400 && client_status(
-        b"HTTP/1.1 200 OK\r\nUpgrade: websocket\r\nConnection: upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n") ==
-        200 && client_status(
-        b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n") ==
-        503
+    client_status(response_bytes()) == 101
+        && client_status(
+            b"HTTP/1.1 101 Switching Protocols\t\r\nUpgrade: WebSocket\r\nConnection: keep-alive, upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n",
+        )
+            == 101
+        && client_status(
+            b"HTTP/1.1 101 Switching Protocols\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n",
+        )
+            == 400
+        && client_status(
+            b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: upgrade\r\nSec-WebSocket-Accept: wrong\r\n\r\n",
+        )
+            == 400
+        && client_status(
+            b"HTTP/1.1 200 OK\r\nUpgrade: websocket\r\nConnection: upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n",
+        )
+            == 200
+        && client_status(
+            b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+        )
+            == 503
 }
 
 fn protocol_list(first: String, second: Option[String]) -> List[String] {
@@ -195,8 +311,14 @@ fn opening(take protocols: List[String]) -> websocket.Offer {
     let endpoint = result.unwrap(websocket.endpoint("ws://example.com/chat?feed=a%20b"))
     let mut headers: List[websocket.Header] = list.new()
     list.push(mut headers, websocket.Header(name: "X-Feed", value: b"news"))
-    result.unwrap(websocket.offer(endpoint.authority, endpoint.target, take protocols, headers,
-        b"the sample nonce"))
+    result
+        .unwrap(websocket.offer(
+        endpoint.authority,
+        endpoint.target,
+        take protocols,
+        headers,
+        b"the sample nonce",
+    ))
 }
 
 fn ok_head() -> Bytes {
@@ -216,8 +338,8 @@ fn response_with(suffix: Bytes) -> Bytes {
 // expect: run rfc_opening_and_read_ahead() = true
 fn rfc_opening_and_read_ahead() -> bool {
     let mut o = opening(protocol_list("chat", Some("feed")))
-    if websocket.request(o) !=
-        b"GET /chat?feed=a%20b HTTP/1.1\r\nHost: example.com\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: chat, feed\r\nX-Feed: news\r\n\r\n" {
+    if websocket.request(o)
+        != b"GET /chat?feed=a%20b HTTP/1.1\r\nHost: example.com\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: chat, feed\r\nX-Feed: news\r\n\r\n" {
         return false
     }
     let mut b = response_with(b"Sec-WebSocket-Protocol: feed\r\n")
@@ -245,36 +367,51 @@ fn rfc_opening_and_read_ahead() -> bool {
 // expect: run refuses_unoffered_or_invalid_response() = true
 fn refuses_unoffered_or_invalid_response() -> bool {
     let mut o = opening(protocol_list("chat", None))
-    let Refused(UnexpectedProtocol) = websocket.response(mut o,
-        response_with(b"Sec-WebSocket-Protocol: Chat\r\n")) else {
+    let Refused(
+        UnexpectedProtocol,
+    ) = websocket.response(mut o, response_with(b"Sec-WebSocket-Protocol: Chat\r\n")) else {
         return false
     }
     o = opening(list.new())
-    let Refused(UnexpectedProtocol) = websocket.response(mut o,
-        response_with(b"Sec-WebSocket-Protocol: chat\r\n")) else {
+    let Refused(
+        UnexpectedProtocol,
+    ) = websocket.response(mut o, response_with(b"Sec-WebSocket-Protocol: chat\r\n")) else {
         return false
     }
     o = opening(list.new())
-    let Refused(UnexpectedExtension(value)) = websocket.response(mut o,
-        response_with(b"Sec-WebSocket-Extensions: permessage-deflate\r\n")) else {
+    let Refused(
+        UnexpectedExtension(value),
+    ) = websocket.response(
+        mut o,
+        response_with(b"Sec-WebSocket-Extensions: permessage-deflate\r\n"),
+    ) else {
         return false
     }
     if value != b"permessage-deflate" {
         return false
     }
     o = opening(list.new())
-    let Refused(HttpStatus(403)) = websocket.response(mut o,
-        b"HTTP/1.1 403 Forbidden\r\n\r\n") else {
+    let Refused(
+        HttpStatus(403),
+    ) = websocket.response(mut o, b"HTTP/1.1 403 Forbidden\r\n\r\n") else {
         return false
     }
     o = opening(list.new())
-    let Refused(BadResponse) = websocket.response(mut o,
-        b"HTTP/1.1 101 Switching Protocols\r\nConnection: close Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n") else {
+    let Refused(
+        BadResponse,
+    ) = websocket.response(
+        mut o,
+        b"HTTP/1.1 101 Switching Protocols\r\nConnection: close Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n",
+    ) else {
         return false
     }
     o = opening(list.new())
-    let Refused(BadResponse) = websocket.response(mut o,
-        b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: h2 websocket\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n") else {
+    let Refused(
+        BadResponse,
+    ) = websocket.response(
+        mut o,
+        b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: h2 websocket\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n",
+    ) else {
         return false
     }
     o = opening(protocol_list("chat", None))
@@ -332,16 +469,24 @@ fn head_bounds() -> bool {
     let excess = http1.request(fields, mut h) == TooLarge
     let partial = b"HTTP/1.1 200 OK\r\nX: \tval \t\r\nY"
     let response_progress = http1.response(partial, mut h)
-    exact && long && sixty_four && excess && response_progress == Partial && h.status == 200 &&
-        h.reason == http1.Span(start: 13, end: 15) && h.count == 1 && h.fields[0].name ==
-        http1.Span(start: 17, end: 18) && h.fields[0].value == http1.Span(start: 21, end: 24)
+    exact
+        && long
+        && sixty_four
+        && excess
+        && response_progress == Partial
+        && h.status == 200
+        && h.reason == http1.Span(start: 13, end: 15)
+        && h.count == 1
+        && h.fields[0].name == http1.Span(start: 17, end: 18)
+        && h.fields[0].value == http1.Span(start: 21, end: 24)
 }
 
 // Mutant: status_only_check.
 // expect: run client_missing_connection() = 400
 fn client_missing_connection() -> u16 {
     client_status(
-        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n")
+        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n",
+    )
 }
 
 type ServedReader: send {
@@ -355,14 +500,20 @@ fn served_upgraded(take a: ServedReader) -> wsock.Upgraded waits {
     let pool = result.unwrap(wsock.pending(config))
     let slot = option.unwrap(result.unwrap(wsock.acquire(pool)))
     let socket = result.unwrap(host.connect(n, net.localhost(80), Never))
-    result.unwrap(
-        wsock.server(take socket, take slot, net.LOCALHOST_V4, config, c, host.mono_ns(c)))
+    result
+        .unwrap(wsock.server(take socket, take slot, net.LOCALHOST_V4, config, c, host.mono_ns(c)))
 }
 
 fn served_reader(take a: ServedReader) -> bool waits {
     let upgraded = served_upgraded(take a)
-    let wsock.Upgraded(reader: take input, writer: take writer, source: _, timers: _,
-        pending: take lease, ..) = take upgraded
+    let wsock.Upgraded(
+        reader: take input,
+        writer: take writer,
+        source: _,
+        timers: _,
+        pending: take lease,
+        ..,
+    ) = take upgraded
     let mut r = take input
     let got = match wsock.read(mut r, Never) {
         Ok(Message(take payload)) => payload == string.as_bytes("hi"),
@@ -486,8 +637,16 @@ fn served_origin(take job: (Net, Clock, bool)) -> u16 waits {
 // RFC 6455 §10.2. A refused Origin sends 403 and yields no Upgraded socket.
 // expect: run socket_origin_admission(tasks) = true
 fn socket_origin_admission(tasks: Tasks) -> bool waits {
-    for (required, header, allowed) in [(true, "Origin: https://evil.example\r\n", false), (true,
-        "Origin: https://GAME.example\r\n", true), (true, "", false), (false, "", true)] {
+    for (
+        required,
+        header,
+        allowed,
+    ) in [
+        (true, "Origin: https://evil.example\r\n", false),
+        (true, "Origin: https://GAME.example\r\n", true),
+        (true, "", false),
+        (false, "", true),
+    ] {
         let (c, hand) = provide.clock(0, 0)
         let (n, served) = provide.net(bytes 256)
         let mut s = take served
@@ -507,11 +666,16 @@ fn socket_origin_admission(tasks: Tasks) -> bool waits {
         let drained = served_drain(mut s)
         let result_code = result.unwrap(task.join(take child))
         let _ = take hand
-        if !replied || !drained || result_code != (if allowed {
-            101u16
-        } else {
-            403u16
-        }) {
+        if !replied
+            || !drained
+            || result_code
+                != (
+                    if allowed {
+                        101u16
+                    } else {
+                        403u16
+                    }
+                ) {
             return false
         }
     }
@@ -553,8 +717,8 @@ fn large_cookie_upgrade(tasks: Tasks) -> bool waits {
     list.fill(mut head, 20480, b'a')
     list.append(mut head, b"\r\n\r\n")
     let upgraded = served_upgrade_of(mut s, head)
-    let framed = served_ready(mut s, Done) && served_recv(mut s, b"\x82\x82\x00\x00\x00\x00hi",
-        Count(8))
+    let framed = served_ready(mut s, Done)
+        && served_recv(mut s, b"\x82\x82\x00\x00\x00\x00hi", Count(8))
     let drained = served_drain(mut s)
     let read = result.unwrap(task.join(take child))
     let _ = take hand
@@ -572,8 +736,8 @@ fn stale_readiness_waits_again(tasks: Tasks) -> bool waits {
     let child = task.spawn(tasks, bytes 65536, ServedReader(n: n, c: c), served_reader)
     let upgraded = served_upgrade(mut s)
     let stale = served_ready(mut s, Done) && served_recv(mut s, b"", Failed(TimedOut))
-    let fresh = served_ready(mut s, Done) && served_recv(mut s, b"\x82\x82\x00\x00\x00\x00hi",
-        Count(8))
+    let fresh = served_ready(mut s, Done)
+        && served_recv(mut s, b"\x82\x82\x00\x00\x00\x00hi", Count(8))
     let drained = served_drain(mut s)
     let read = result.unwrap(task.join(take child))
     let _ = take hand
@@ -606,20 +770,34 @@ pub fn idle_reader_stacks(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
         let upgrading = task.spawn(tasks, bytes 65536, ServedReader(n: n, c: c), served_upgraded)
         assert(served_upgrade(mut port))
         let upgraded = result.unwrap(task.join(take upgrading))
-        let wsock.Upgraded(reader: take input, writer: take writer, source: _, timers: _,
-            pending: take lease, ..) = take upgraded
+        let wsock.Upgraded(
+            reader: take input,
+            writer: take writer,
+            source: _,
+            timers: _,
+            pending: take lease,
+            ..,
+        ) = take upgraded
         wsock.hello_accepted(take lease)
         let reader = task.spawn(tasks, bytes 65536, take input, refill_reader)
         let Some(take ready) = provide.next(mut port) else {
             fail("reader did not wait for readiness")
         }
         assert(matches_ready(ready))
-        list.push(mut sessions, IdleSession(port: take port, ready: take ready, reader: take reader,
-            writer: take writer))
+        list.push(
+            mut sessions,
+            IdleSession(
+                port: take port,
+                ready: take ready,
+                reader: take reader,
+                writer: take writer,
+            ),
+        )
     }
     result.unwrap(stdout.write(out, "idle\n"));
-    while let Some(IdleSession(port: take served, ready: take ready, reader: take reader,
-        writer: take writer)) = list.pop(mut sessions) {
+    while let Some(
+        IdleSession(port: take served, ready: take ready, reader: take reader, writer: take writer),
+    ) = list.pop(mut sessions) {
         let mut port = take served
         assert(answered(mut port, take ready, Done))
         assert(served_recv(mut port, b"\x82\x82\x00\x00\x00\x00hi", Count(8)))
@@ -648,20 +826,30 @@ fn world_session(take handover: upgrade.Taken, take world: Sender[Sender[Bytes]]
     result.unwrap(websocket.encode_server(mut encoder, mut frame, true, 2, payload))
     let mut sent = 0u64
     while sent < list.len(frame) {
-        let n = result.unwrap(
-            upgrade.write(mut session.socket, list.slice(frame, sent, list.len(frame)), Never))
+        let n = result
+            .unwrap(upgrade.write(
+            mut session.socket,
+            list.slice(frame, sent, list.len(frame)),
+            Never,
+        ))
         assert(n != 0)
         sent += n
     }
 }
 
-fn world_route(req: http.Request, scratch: Region, mut out: http.Responder, _state: ()) -> Result[
-    http.Outcome, http.HandlerError] {
+fn world_route(
+    req: http.Request,
+    scratch: Region,
+    mut out: http.Responder,
+    _state: (),
+) -> Result[http.Outcome, http.HandlerError] {
     http.websocket_upgrade(req, http_origin.native_origin(), Some("hirsel.11"), 4096, Context(7u64))
 }
 
-fn world_context(key: u64, connection: Option[Sender[Sender[Bytes]]]) -> Option[upgrade.Session[
-    Sender[Sender[Bytes]]]] {
+fn world_context(
+    key: u64,
+    connection: Option[Sender[Sender[Bytes]]],
+) -> Option[upgrade.Session[Sender[Sender[Bytes]]]] {
     let Some(world) = view connection else {
         return None
     }
@@ -678,21 +866,47 @@ fn world_listener(take job: (Listener, Clock, Tasks, Sender[Sender[Bytes]])) wai
     let mut listeners: List[Listener] = list.new()
     list.push(mut listeners, take listener)
     let mut routes: router.Builder[()] = router.builder()
-    result.unwrap(router.add(mut routes, "GET", "/hirsel", router.Route(handler: world_route,
-        body_max: None, upgrade_bytes: Some(4096), stream_bytes: None, steps: None)))
-    let plan: scoped[view] fn() -> http.ConnectionPlan[(), Sender[Sender[Bytes]]] = fn() ->
-        http.ConnectionPlan[(), Sender[Sender[Bytes]]] {
+    result
+        .unwrap(router.add(
+        mut routes,
+        "GET",
+        "/hirsel",
+        router.Route(
+            handler: world_route,
+            body_max: None,
+            upgrade_bytes: Some(4096),
+            stream_bytes: None,
+            steps: None,
+        ),
+    ))
+    let plan: scoped[view] fn() -> http.ConnectionPlan[
+        (),
+        Sender[Sender[Bytes]],
+    ] = fn() -> http.ConnectionPlan[(), Sender[Sender[Bytes]]] {
         http.ConnectionPlan(state: (), retire: Some(channel.sender(world)))
     }
     let mut cfg = http.defaults()
     cfg.http_max = 1
     cfg.upgrades_max = 1
     cfg.refuse_max = 0
-    result.unwrap(http.serve_with_connection_plan(take listeners, c, tasks, budget_log, take cfg,
-        result.unwrap(router.build(take routes)), 0, plan, fn(_state: (), _end: http.RequestEnd) {},
+    result
+        .unwrap(http.serve_with_connection_plan(
+        take listeners,
+        c,
+        tasks,
+        budget_log,
+        take cfg,
+        result.unwrap(router.build(take routes)),
+        0,
+        plan,
+        fn(_state: (), _end: http.RequestEnd) {},
         fn(_held: Sender[Sender[Bytes]]) -> bool {
-        false
-    }, fn(take _held: Sender[Sender[Bytes]]) {}, world_context, None))
+            false
+        },
+        fn(take _held: Sender[Sender[Bytes]]) {},
+        world_context,
+        None,
+    ))
 }
 
 // HTTP-10, CONC-3. The promoted task gets the originating connection's world sender.
@@ -701,15 +915,28 @@ pub fn websocket_world_reply(n: Net, c: Clock, tasks: Tasks) -> Result[(), Exit]
     let (world, requests): (Sender[Sender[Bytes]], Receiver[Sender[Bytes]]) = channel.new(1)
     let owner = task.spawn(tasks, bytes 512, take requests, world_reply)
     let (listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
-    let _server = task.spawn(tasks, bytes 1048576, (take listener, c, tasks, take world),
-        world_listener)
+    let _server = task.spawn(
+        tasks,
+        bytes 1048576,
+        (take listener, c, tasks, take world),
+        world_listener,
+    )
     let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))
     let socket = result.unwrap(host.connect(n, addr, until))
     let (take input, take output) = net.split(take socket)
     let mut cfg = wsock.defaults(http_origin.native_origin())
     cfg.max_frame = 64
-    let mut client = result.unwrap(wsock.client(take input, take output, b"localhost", "/hirsel",
-        cfg, c, provide.random(1), None))
+    let mut client = result
+        .unwrap(wsock.client(
+        take input,
+        take output,
+        b"localhost",
+        "/hirsel",
+        cfg,
+        c,
+        provide.random(1),
+        None,
+    ))
     let Ok(Message(reply)) = wsock.read(mut client.reader, until) else {
         return Error(Exit(status: 1))
     }
@@ -734,12 +961,23 @@ fn wss_client(take job: WssClient) -> Result[Bytes, wsock.Error] waits {
     let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))
     let socket = host.connect(n, address, until) ?=> Network
     let none: List[String] = list.new()
-    let (take input, take output, _) = tls.connect(n, take socket, "ws.test", Roots(take roots),
-        none, until) ?=> Network
+    let (
+        take input,
+        take output,
+        _,
+    ) = tls.connect(n, take socket, "ws.test", Roots(take roots), none, until) ?=> Network
     let mut cfg = wsock.defaults(http_origin.native_origin())
     cfg.max_frame = 64
-    let mut client = wsock.client(take input, take output, b"ws.test", "/hirsel", cfg, c,
-        provide.random(1), None)?
+    let mut client = wsock.client(
+        take input,
+        take output,
+        b"ws.test",
+        "/hirsel",
+        cfg,
+        c,
+        provide.random(1),
+        None,
+    )?
     let mut frame: Bytes = list.new()
     wsock.encode(mut client.outgoing, mut frame, true, 2, b"harbour")?
     let _ = wsock.stage(mut client.writer, take frame)
@@ -766,11 +1004,21 @@ pub fn websocket_over_tls(n: Net, c: Clock, tasks: Tasks) -> Result[(), Exit] wa
     let v = provide.random(6455)
     let mut ca_public: Bytes = list.with_capacity(65)
     let ca_key = result.unwrap(secret.sign_key(P256, v, "sign(p256)", mut ca_public))
-    let issuer = x509_build.Issuer(key: take ca_key, public: take ca_public,
-        common_name: string.from("wss law CA"))
+    let issuer = x509_build.Issuer(
+        key: take ca_key,
+        public: take ca_public,
+        common_name: string.from("wss law CA"),
+    )
     let mut ca: Bytes = list.new()
-    result.unwrap(x509_build.ca_p256(mut ca, issuer, v, 1, option.unwrap(time.from_unix_ms(0)),
-        option.unwrap(time.from_unix_ms(4102444800000))))
+    result
+        .unwrap(x509_build.ca_p256(
+        mut ca,
+        issuer,
+        v,
+        1,
+        option.unwrap(time.from_unix_ms(0)),
+        option.unwrap(time.from_unix_ms(4102444800000)),
+    ))
     let mut roots: Bytes = list.new()
     result.unwrap(pem.write(mut roots, Certificate, ca, 65536))
     let mut public: Bytes = list.with_capacity(65)
@@ -778,14 +1026,28 @@ pub fn websocket_over_tls(n: Net, c: Clock, tasks: Tasks) -> Result[(), Exit] wa
     let mut sans: List[x509_build.San] = list.new()
     list.push(mut sans, Dns(string.from("ws.test")))
     let mut leaf: Bytes = list.new()
-    result.unwrap(x509_build.leaf_p256(mut leaf, issuer, v, public, 2, string.from("ws.test"), sans,
-        option.unwrap(time.from_unix_ms(0)), option.unwrap(time.from_unix_ms(4102444800000))))
+    result
+        .unwrap(x509_build.leaf_p256(
+        mut leaf,
+        issuer,
+        v,
+        public,
+        2,
+        string.from("ws.test"),
+        sans,
+        option.unwrap(time.from_unix_ms(0)),
+        option.unwrap(time.from_unix_ms(4102444800000)),
+    ))
     let mut chain: List[Bytes] = list.new()
     list.push(mut chain, take leaf)
     let (take listener, address) = result.unwrap(host.listen(n, net.localhost(0), 1))
     let mut listening = take listener
-    let client = task.spawn(tasks, bytes 1048576, WssClient(n, address, roots: take roots, c),
-        wss_client)
+    let client = task.spawn(
+        tasks,
+        bytes 1048576,
+        WssClient(n, address, roots: take roots, c),
+        wss_client,
+    )
     let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))
     let (socket, _) = result.unwrap(host.accept(mut listening, Never))
     let hello = result.unwrap(tls.hello(take socket, Never))
@@ -821,8 +1083,12 @@ pub fn websocket_over_tls(n: Net, c: Clock, tasks: Tasks) -> Result[(), Exit] wa
     cfg.max_frame = 64
     let pool = result.unwrap(wsock.pending(cfg))
     let slot = option.unwrap(result.unwrap(wsock.acquire(pool)))
-    let wsock.Upgraded(reader: take sr, writer: take sw, pending: take lease, ..) =
-        wsock.local_upgrade(Stream(take reader), Stream(take writer), take slot, cfg, c, None)
+    let wsock.Upgraded(
+        reader: take sr,
+        writer: take sw,
+        pending: take lease,
+        ..,
+    ) = wsock.local_upgrade(Stream(take reader), Stream(take writer), take slot, cfg, c, None)
     wsock.hello_accepted(take lease)
     let mut server_reader = take sr
     let mut server_writer = take sw

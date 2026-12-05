@@ -24,11 +24,15 @@ fn last(n: N) -> u64 {
 }
 
 fn list(r: Region) -> Result[N in r, BuildError] {
-    let b = build_in(r, bytes 64, fn(mut d: Dest[N]) -> Result[Child[N], BuildError] {
-        let c = dest.put(mut d, N(v: 3, next: None))?
-        let b = dest.put(mut d, N(v: 2, next: Some(c)))?
-        dest.put(mut d, N(v: 1, next: Some(b)))
-    })?
+    let b = build_in(
+        r,
+        bytes 64,
+        fn(mut d: Dest[N]) -> Result[Child[N], BuildError] {
+            let c = dest.put(mut d, N(v: 3, next: None))?
+            let b = dest.put(mut d, N(v: 2, next: Some(c)))?
+            dest.put(mut d, N(v: 1, next: Some(b)))
+        },
+    )?
     Ok(finish(take b))
 }
 

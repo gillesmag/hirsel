@@ -20,8 +20,12 @@ fn push_base64(mut out: String, input: Bytes) {
 
 /// Appends the Argon2id PHC string of a 32-byte tag over password and a caller-supplied salt.
 /// An error leaves out unchanged: the tag is computed before the first write.
-pub fn hash(mut out: String, password: Bytes, salt: Bytes, cost: Argon2Cost) -> Result[(),
-    PhcError] {
+pub fn hash(
+    mut out: String,
+    password: Bytes,
+    salt: Bytes,
+    cost: Argon2Cost,
+) -> Result[(), PhcError] {
     let digest = tag(password, salt, cost, 32)?
     string.push(mut out, "$argon2id$v=19$m=\(cost.memory_kib),t=\(cost.passes),p=\(cost.lanes)$")
     push_base64(mut out, salt)

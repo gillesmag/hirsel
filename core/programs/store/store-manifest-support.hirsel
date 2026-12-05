@@ -1,7 +1,9 @@
 pub fn capture_tail_bases(pins: List[pages.Pin]) -> Result[pages.TailBases, types.Failure] {
-    disk_allocation(scoped fn() -> Result[pages.TailBases, types.Failure] {
-        Ok(pages.tail_bases(pins))
-    })
+    disk_allocation(
+        scoped fn() -> Result[pages.TailBases, types.Failure] {
+            Ok(pages.tail_bases(pins))
+        },
+    )
 }
 
 pub fn resident_images(roots: List[pages.PageRoots], lists: Option[View[PagedLists]]) -> u64 {
@@ -24,17 +26,25 @@ pub fn resident_images(roots: List[pages.PageRoots], lists: Option[View[PagedLis
 }
 
 // Checks HEADER of a stream object read from `key`, with the expected role.
-pub fn stream_read_header(key: String, raw: Bytes, sid: types.HostStreamIdRep, role: u8) -> Result[
-    format.StreamObjectHead, types.Failure] {
+pub fn stream_read_header(
+    key: String,
+    raw: Bytes,
+    sid: types.HostStreamIdRep,
+    role: u8,
+) -> Result[format.StreamObjectHead, types.Failure] {
     if list.len(raw) < 72 {
         return Error(format.disk_fault(key, 0, Truncated))
     }
     let ctx = format.DiskContext(
         store: types.StoreKey(hi: format.read_le(raw, 32, 8), lo: format.read_le(raw, 40, 8)),
-        role: raw[28], seq: format.read_le(raw, 56, 8))
+        role: raw[28],
+        seq: format.read_le(raw, 56, 8),
+    )
     let header = history_frame(key, ctx, raw, 0, 0x0001)?
-    if header.end != 72 || list.slice(raw, 16, 24) != string.as_bytes("HIRSTORE") || format.read_le(
-        raw, 30, 2) != 0 || format.read_le(raw, 64, 8) != 0 {
+    if header.end != 72
+        || list.slice(raw, 16, 24) != string.as_bytes("HIRSTORE")
+        || format.read_le(raw, 30, 2) != 0
+        || format.read_le(raw, 64, 8) != 0 {
         return Error(format.disk_fault(key, 0, Header))
     }
     let disk_version = format.read_le(raw, 24, 4)
@@ -52,14 +62,21 @@ pub fn stream_read_header(key: String, raw: Bytes, sid: types.HostStreamIdRep, r
 
 // Decodes `reg`. `seen_rev` is the highest rev this reader has seen: a lower
 // one is an old body seen again (§12.11.3 rule 1).
-pub fn stream_register_decode(raw: Bytes, sid: types.HostStreamIdRep, seen_rev: u64) -> Result[
-    format.StreamRegister, types.Failure] {
+pub fn stream_register_decode(
+    raw: Bytes,
+    sid: types.HostStreamIdRep,
+    seen_rev: u64,
+) -> Result[format.StreamRegister, types.Failure] {
     let mut rows: List[format.RegRow] = list.new()
     stream_register_decode_reuse(raw, sid, seen_rev, mut rows)
 }
 
-pub fn stream_register_decode_reuse(raw: Bytes, sid: types.HostStreamIdRep, seen_rev: u64,
-    mut rows: List[format.RegRow]) -> Result[format.StreamRegister, types.Failure] {
+pub fn stream_register_decode_reuse(
+    raw: Bytes,
+    sid: types.HostStreamIdRep,
+    seen_rev: u64,
+    mut rows: List[format.RegRow],
+) -> Result[format.StreamRegister, types.Failure] {
     let head = stream_read_header("reg", raw, sid, format.ROLE_REGISTER)?
     if head.ctx.seq != 0 {
         return Error(format.disk_fault("reg", 0, Header))
@@ -70,8 +87,8 @@ pub fn stream_register_decode_reuse(raw: Bytes, sid: types.HostStreamIdRep, seen
     }
     let p = list.slice(raw, frame.payload, frame.end)
     let size = list.len(p)
-    if size < format.REG_FIXED_BYTES || (size - format.REG_FIXED_BYTES) % format.REG_ROW_BYTES !=
-        0 {
+    if size < format.REG_FIXED_BYTES
+        || (size - format.REG_FIXED_BYTES) % format.REG_ROW_BYTES != 0 {
         return Error(format.disk_fault("reg", 72, Malformed))
     }
     let n = format.read_le(p, 106, 4)
@@ -88,9 +105,13 @@ pub fn stream_register_decode_reuse(raw: Bytes, sid: types.HostStreamIdRep, seen
         return Error(format.disk_fault("reg", 0, Regressed))
     }
     let reg_index = if p[65] == 1 {
-        Some(format.RegIndex(k: format.read_le(p, 66, 8), len: format.read_le(p, 74, 8),
-            digest: format.read_le(p, 82, 8), covers_inc: format.read_le(p, 90, 8),
-            covers_seq: format.read_le(p, 98, 8)))
+        Some(format.RegIndex(
+            k: format.read_le(p, 66, 8),
+            len: format.read_le(p, 74, 8),
+            digest: format.read_le(p, 82, 8),
+            covers_inc: format.read_le(p, 90, 8),
+            covers_seq: format.read_le(p, 98, 8),
+        ))
     } else {
         for i in 66u64 .. 106 {
             if p[i] != 0 {
@@ -101,9 +122,11 @@ pub fn stream_register_decode_reuse(raw: Bytes, sid: types.HostStreamIdRep, seen
     }
     list.clear(mut rows)
     if list.capacity(rows) < n {
-        rows = types.capacity(bound bytes (bytes[format.RegRow] * n + 64) {
-            list.with_capacity(n)
-        })?
+        rows = types.capacity(
+            bound bytes (bytes[format.RegRow] * n + 64) {
+                list.with_capacity(n)
+            },
+        )?
     }
     let mut cursor = format.REG_FIXED_BYTES
     for _ in 0u64 .. n {
@@ -111,24 +134,47 @@ pub fn stream_register_decode_reuse(raw: Bytes, sid: types.HostStreamIdRep, seen
         if state > 1 {
             return Error(format.disk_fault("reg", 72, Malformed))
         }
-        list.push(mut rows, format.RegRow(store: types.StoreKey(hi: format.read_le(p, cursor, 8),
-            lo: format.read_le(p, cursor + 8, 8)), epoch: format.read_le(p, cursor + 16, 8),
-            token: types.StoreKey(hi: format.read_le(p, cursor + 24, 8),
-            lo: format.read_le(p, cursor + 32, 8)), rev_hold: format.read_le(p, cursor + 40, 8),
-            abandoned: state == 1))
+        list.push(
+            mut rows,
+            format.RegRow(
+                store: types.StoreKey(
+                    hi: format.read_le(p, cursor, 8),
+                    lo: format.read_le(p, cursor + 8, 8),
+                ),
+                epoch: format.read_le(p, cursor + 16, 8),
+                token: types.StoreKey(
+                    hi: format.read_le(p, cursor + 24, 8),
+                    lo: format.read_le(p, cursor + 32, 8),
+                ),
+                rev_hold: format.read_le(p, cursor + 40, 8),
+                abandoned: state == 1,
+            ),
+        )
         cursor += format.REG_ROW_BYTES
     }
-    Ok(format.StreamRegister(rev, sid: reg_sid, inc,
+    Ok(format.StreamRegister(
+        rev,
+        sid: reg_sid,
+        inc,
         holder: types.StoreKey(hi: format.read_le(p, 32, 8), lo: format.read_le(p, 40, 8)),
-        collecting: p[48] == 1, low_inc: format.read_le(p, 49, 8), low_seq: format.read_le(p, 57,
-        8), index: reg_index, rows: replace(mut rows, list.new())))
+        collecting: p[48] == 1,
+        low_inc: format.read_le(p, 49, 8),
+        low_seq: format.read_le(p, 57, 8),
+        index: reg_index,
+        rows: replace(mut rows, list.new()),
+    ))
 }
 
 // Decodes what a batch key holds from its first bytes: INDEX (which needs
 // `byte_len` bytes; a shorter `raw` returns `Rows` with no rows read and the
 // caller reads up to `byte_len`) or TERM.
-pub fn stream_batch_head(key: String, raw: Bytes, sid: types.HostStreamIdRep, inc: u64, seq: u64) ->
-    Result[format.BatchBody, types.Failure] {
+pub fn stream_batch_head(
+    key: String,
+    raw: Bytes,
+    sid: types.HostStreamIdRep,
+    inc: u64,
+    seq: u64,
+) -> Result[format.BatchBody, types.Failure] {
     let head = stream_read_header(key, raw, sid, format.ROLE_BATCH)?
     if head.inc != inc || head.ctx.seq != seq {
         return Error(format.disk_fault(key, 0, Header))
@@ -140,9 +186,12 @@ pub fn stream_batch_head(key: String, raw: Bytes, sid: types.HostStreamIdRep, in
     if kind == 0x0102 {
         let frame = history_frame(key, head.ctx, raw, 72, 0x0102)?
         let p = list.slice(raw, frame.payload, frame.end)
-        if frame.end != list.len(raw) || list.len(p) != format.STREAM_TERM_BYTES || format.read_le(
-            p, 0, 8) != sid.hi || format.read_le(p, 8, 8) != sid.lo || format.read_le(p, 16, 8) !=
-            inc || format.read_le(p, 24, 8) != seq {
+        if frame.end != list.len(raw)
+            || list.len(p) != format.STREAM_TERM_BYTES
+            || format.read_le(p, 0, 8) != sid.hi
+            || format.read_le(p, 8, 8) != sid.lo
+            || format.read_le(p, 16, 8) != inc
+            || format.read_le(p, 24, 8) != seq {
             return Error(format.disk_fault(key, 72, Malformed))
         }
         return Ok(Term(inc, seq))
@@ -155,24 +204,31 @@ pub fn stream_batch_head(key: String, raw: Bytes, sid: types.HostStreamIdRep, in
     }
     let byte_len = format.read_le(raw, 88, 4)
     let n = format.read_le(raw, 100, 4)
-    if byte_len != format.STREAM_INDEX_PREFIX + format.STREAM_INDEX_ROW_BYTES * n || n >
-        format.STREAM_MAX_SLOTS {
+    if byte_len != format.STREAM_INDEX_PREFIX + format.STREAM_INDEX_ROW_BYTES * n
+        || n > format.STREAM_MAX_SLOTS {
         return Error(format.disk_fault(key, 72, Malformed))
     }
     if list.len(raw) < byte_len {
-        return Ok(Rows(
-            format.BatchIndex(byte_len, seen_rev: format.read_le(raw, 92, 8), rows: list.new())))
+        return Ok(Rows(format.BatchIndex(
+            byte_len,
+            seen_rev: format.read_le(raw, 92, 8),
+            rows: list.new(),
+        )))
     }
     let frame = history_frame(key, head.ctx, list.slice(raw, 0, byte_len), 72, 0x0101)?
     let p = list.slice(raw, frame.payload, frame.end)
-    let mut rows: List[format.BatchRow] = types.capacity(bound bytes (88 * n + 64) {
-        list.with_capacity(n)
-    })?
+    let mut rows: List[format.BatchRow] = types.capacity(
+        bound bytes (88 * n + 64) {
+            list.with_capacity(n)
+        },
+    )?
     let mut cursor = 16u64
     let mut slice_at = byte_len
     for i in 0u64 .. n {
-        let store = types.StoreKey(hi: format.read_le(p, cursor, 8), lo: format.read_le(p, cursor +
-            8, 8))
+        let store = types.StoreKey(
+            hi: format.read_le(p, cursor, 8),
+            lo: format.read_le(p, cursor + 8, 8),
+        )
         let offset = format.read_le(p, cursor + 24, 4)
         let len = format.read_le(p, cursor + 28, 4)
         if offset != slice_at || (i > 0 && !format.stream_store_below(rows[i - 1].store, store)) {
@@ -182,8 +238,17 @@ pub fn stream_batch_head(key: String, raw: Bytes, sid: types.HostStreamIdRep, in
         for j in 0u64 .. 32 {
             digest[j] = p[cursor + 36 + j]
         }
-        list.push(mut rows, format.BatchRow(store: store, epoch: format.read_le(p, cursor + 16, 8),
-            offset, len, frames: format.read_le(p, cursor + 32, 4), digest))
+        list.push(
+            mut rows,
+            format.BatchRow(
+                store: store,
+                epoch: format.read_le(p, cursor + 16, 8),
+                offset,
+                len,
+                frames: format.read_le(p, cursor + 32, 4),
+                digest,
+            ),
+        )
         slice_at = offset + len
         cursor += format.STREAM_INDEX_ROW_BYTES
     }
@@ -191,8 +256,13 @@ pub fn stream_batch_head(key: String, raw: Bytes, sid: types.HostStreamIdRep, in
 }
 
 // A full read checks FOOTER's body digest over HEADER through the last slice.
-pub fn stream_batch_check(key: String, raw: Bytes, sid: types.HostStreamIdRep, inc: u64,
-    seq: u64) -> Result[format.BatchIndex, types.Failure] {
+pub fn stream_batch_check(
+    key: String,
+    raw: Bytes,
+    sid: types.HostStreamIdRep,
+    inc: u64,
+    seq: u64,
+) -> Result[format.BatchIndex, types.Failure] {
     let Rows(take found) = stream_batch_head(key, raw, sid, inc, seq)? else {
         return Error(format.disk_fault(key, 72, Malformed))
     }
@@ -219,12 +289,20 @@ pub fn stream_batch_check(key: String, raw: Bytes, sid: types.HostStreamIdRep, i
 
 // `raw` may hold several frames. The offset in the authenticity check
 // remains absolute within the pack even when a range starts there.
-pub fn read_tiered_frame(path: String, id: types.StoreKey, target: format.TieredTarget, raw: Bytes,
-    start: u64, next_stamp: u64) -> Result[Arc[format.TieredFrame], types.Failure] {
+pub fn read_tiered_frame(
+    path: String,
+    id: types.StoreKey,
+    target: format.TieredTarget,
+    raw: Bytes,
+    start: u64,
+    next_stamp: u64,
+) -> Result[Arc[format.TieredFrame], types.Failure] {
     let expected = format.tiered_frame_id(target)
     let offset = expected.offset
-    if offset < 72 || start > offset || offset - start > list.len(raw) || list.len(raw) - (offset -
-        start) < 16 {
+    if offset < 72
+        || start > offset
+        || offset - start > list.len(raw)
+        || list.len(raw) - (offset - start) < 16 {
         return Error(format.disk_fault(path, offset, Dangling(expected.stamp)))
     }
     let at = offset - start
@@ -240,8 +318,11 @@ pub fn read_tiered_frame(path: String, id: types.StoreKey, target: format.Tiered
     } else {
         8u64
     }
-    if kind != expected.kind || size != expected.len || size < minimum || size > maximum || size >
-        list.len(raw) - at - 16 {
+    if kind != expected.kind
+        || size != expected.len
+        || size < minimum
+        || size > maximum
+        || size > list.len(raw) - at - 16 {
         return Error(format.disk_fault(path, offset, Checksum))
     }
     if flags & 65534 != 0 {
@@ -267,8 +348,14 @@ pub fn read_tiered_frame(path: String, id: types.StoreKey, target: format.Tiered
         8u64
     }
     let digest = std.check.xxh3(body_bytes, value_start, size)
-    let found = format.TieredFrameId(pack: expected.pack, offset: offset, kind: kind, len: size,
-        checksum: digest, stamp: stamp)
+    let found = format.TieredFrameId(
+        pack: expected.pack,
+        offset: offset,
+        kind: kind,
+        len: size,
+        checksum: digest,
+        stamp: stamp,
+    )
     format.verify_tiered_edge(path, target, found)?
     if stamp == 0 || stamp >= next_stamp {
         return Error(format.disk_fault(path, offset, Malformed))
@@ -281,8 +368,10 @@ pub fn read_tiered_frame(path: String, id: types.StoreKey, target: format.Tiered
                     format.page_edge_order(path, ptr, child_ptr)?
                 }
             }
-            TieredImage(page_layout.attach_cold(take image) ?=> |_| format.disk_fault(path, offset,
-                Malformed))
+            TieredImage(
+                page_layout.attach_cold(take image)
+                    ?=> |_| format.disk_fault(path, offset, Malformed),
+            )
         },
         TieredBlob(_) => TieredValue(arc.new(types.copied(list.slice(body_bytes, 8, size))?)),
     }
@@ -325,8 +414,11 @@ pub fn disk_kind_limit(kind: u16) -> Option[u64] noalloc {
     }
 }
 
-pub fn disk_read_frame_head(file: String, raw: Bytes, at: u64) -> Result[format.DiskFrameHead,
-    types.Failure] {
+pub fn disk_read_frame_head(
+    file: String,
+    raw: Bytes,
+    at: u64,
+) -> Result[format.DiskFrameHead, types.Failure] {
     Ok(decode_frame_head(raw) ?=> |why| format.disk_fault(file, at, why))
 }
 
@@ -351,11 +443,16 @@ fn decode_frame_head(raw: Bytes) -> Result[format.DiskFrameHead, types.WhyRep] n
     Ok(format.DiskFrameHead(kind: kind, flags: flags, size: size, checksum: list.word_le(raw, 8)))
 }
 
-pub fn disk_check_frame_kind(file: String, ctx: format.DiskContext, kind: u16, flags: u16,
-    at: u64) -> Result[(), types.Failure] {
-    if ((kind == 0x0040 || kind == 0x0070 || kind == 0x0071) && ctx.role != 1) || (kind == 0x0080 &&
-        ctx.role != 5) || (((kind >= 0x0081 && kind <= 0x0085) || kind == 0x008B) && ctx.role !=
-        6) {
+pub fn disk_check_frame_kind(
+    file: String,
+    ctx: format.DiskContext,
+    kind: u16,
+    flags: u16,
+    at: u64,
+) -> Result[(), types.Failure] {
+    if ((kind == 0x0040 || kind == 0x0070 || kind == 0x0071) && ctx.role != 1)
+        || (kind == 0x0080 && ctx.role != 5)
+        || (((kind >= 0x0081 && kind <= 0x0085) || kind == 0x008B) && ctx.role != 6) {
         return Error(format.disk_fault(file, at, Malformed))
     }
     if let None = disk_kind_limit(kind) {
@@ -366,10 +463,13 @@ pub fn disk_check_frame_kind(file: String, ctx: format.DiskContext, kind: u16, f
     if kind == 0x0001 && at != 0 {
         return Error(format.disk_fault(file, at, Header))
     }
-    if kind == format.TOMBSTONE_KIND || kind == 0x00E0 || (kind >= 0x0100 && kind <= 0x0105) ||
-        ((kind == 0x0011 || kind == 0x0013) && ctx.role != 2) || (kind == 0x0012 && ctx.role !=
-        4) || ((kind >= 0x0021 && kind <= 0x0023) && ctx.role != 3) || (kind == 0x0031 &&
-        ctx.role != 1) {
+    if kind == format.TOMBSTONE_KIND
+        || kind == 0x00E0
+        || (kind >= 0x0100 && kind <= 0x0105)
+        || ((kind == 0x0011 || kind == 0x0013) && ctx.role != 2)
+        || (kind == 0x0012 && ctx.role != 4)
+        || ((kind >= 0x0021 && kind <= 0x0023) && ctx.role != 3)
+        || (kind == 0x0031 && ctx.role != 1) {
         return Error(format.disk_fault(file, at, Kind(int.widen(kind))))
     }
     if (kind == 0x0013 || kind == 0x0023) && flags != 1 {
@@ -378,15 +478,23 @@ pub fn disk_check_frame_kind(file: String, ctx: format.DiskContext, kind: u16, f
     Ok(())
 }
 
-pub fn disk_read_frame(file: String, ctx: format.DiskContext, raw: Bytes, at: u64) -> Result[
-    format.DiskFrame, types.Failure] {
+pub fn disk_read_frame(
+    file: String,
+    ctx: format.DiskContext,
+    raw: Bytes,
+    at: u64,
+) -> Result[format.DiskFrame, types.Failure] {
     let frame = disk_frame_bytes(file, ctx, raw, at)?
     disk_check_frame_kind(file, ctx, frame.kind, frame.flags, at)?
     Ok(frame)
 }
 
-pub fn disk_frame_bytes(file: String, ctx: format.DiskContext, raw: Bytes, at: u64) -> Result[
-    format.DiskFrame, types.Failure] {
+pub fn disk_frame_bytes(
+    file: String,
+    ctx: format.DiskContext,
+    raw: Bytes,
+    at: u64,
+) -> Result[format.DiskFrame, types.Failure] {
     if at > list.len(raw) || list.len(raw) - at < 16 {
         return Error(format.disk_fault(file, at, Truncated))
     }
@@ -404,14 +512,21 @@ pub fn disk_frame_bytes(file: String, ctx: format.DiskContext, raw: Bytes, at: u
     Ok(format.DiskFrame(kind: frame.kind, flags: frame.flags, payload: at + 16, end: end))
 }
 
-pub fn disk_read_header(file: String, raw: Bytes, role: u8, seq: Option[u64], expected_id: Option[
-    types.StoreKey]) -> Result[format.DiskHeader, types.Failure] {
+pub fn disk_read_header(
+    file: String,
+    raw: Bytes,
+    role: u8,
+    seq: Option[u64],
+    expected_id: Option[types.StoreKey],
+) -> Result[format.DiskHeader, types.Failure] {
     if list.len(raw) < 72 {
         return Error(format.disk_fault(file, 0, Truncated))
     }
     let ctx = format.DiskContext(
         store: types.StoreKey(hi: format.read_le(raw, 32, 8), lo: format.read_le(raw, 40, 8)),
-        role: role, seq: format.read_le(raw, 56, 8))
+        role: role,
+        seq: format.read_le(raw, 56, 8),
+    )
     let frame = disk_read_frame(file, ctx, raw, 0)?
     if frame.kind != 1 || frame.end != 72 {
         return Error(format.disk_fault(file, 0, Header))
@@ -458,7 +573,8 @@ pub fn disk_io[T](take r: Result[T, IoError]) -> Result[T, types.Failure] {
 pub fn require_writable_directory(d: Dir, target: String) -> Result[(), types.Failure] waits {
     if disk_io(host.dir_windows_backed(d))? {
         return Error(WindowsBacked(
-            "Cannot write \(target) on a Windows-backed WSL mount. Use a directory under ~/src on the distro filesystem."))
+            "Cannot write \(target) on a Windows-backed WSL mount. Use a directory under ~/src on the distro filesystem.",
+        ))
     }
     Ok(())
 }
@@ -497,11 +613,16 @@ pub type DiskLoaded: send {
     locations: PageLocations
 }
 
-pub fn disk_publish_manifest(d: Dir, id: types.StoreKey, m: PageManifest) -> Result[(),
-    types.Failure] waits {
-    let raw = disk_allocation(scoped fn() -> Result[Bytes, types.Failure] {
-        disk_page_manifest_bytes(id, m)
-    })?
+pub fn disk_publish_manifest(
+    d: Dir,
+    id: types.StoreKey,
+    m: PageManifest,
+) -> Result[(), types.Failure] waits {
+    let raw = disk_allocation(
+        scoped fn() -> Result[Bytes, types.Failure] {
+            disk_page_manifest_bytes(id, m)
+        },
+    )?
     publish_manifest_slots(d, raw)
 }
 
@@ -516,8 +637,13 @@ pub fn pack_leased(lease: Option[Arc[ExportLease]], seq: u64) -> bool {
     false
 }
 
-pub fn remove_numbered(d: Dir, prefix_name: String, seq: u64, both: bool, mut name: String) ->
-    Result[(), types.Failure] waits {
+pub fn remove_numbered(
+    d: Dir,
+    prefix_name: String,
+    seq: u64,
+    both: bool,
+    mut name: String,
+) -> Result[(), types.Failure] waits {
     string.truncate(mut name, 0)
     string.push(mut name, "\(prefix_name)\(seq)")
     let _ = disk_remove_optional(d, name)?
@@ -563,25 +689,64 @@ pub type RepairAccount: send {
 }
 
 pub fn genesis_pack_disk() -> PackDiskState {
-    PackDiskState(origin: None, next_pack: 1, allocation_next: 1, direct: empty_direct_packs(),
-        locations: new_page_locations(), lists: empty_paged_lists(), owners: map.new(),
-        carried: list.new(), deferred: None, forked: list.new(), scrubs: list.new(),
-        feeds: list.new(), damaged: map.new(), damaged_segments: map.new(), repaired: 0,
-        left_bytes: 0, left_ops: 0, left_ms: 0)
+    PackDiskState(
+        origin: None,
+        next_pack: 1,
+        allocation_next: 1,
+        direct: empty_direct_packs(),
+        locations: new_page_locations(),
+        lists: empty_paged_lists(),
+        owners: map.new(),
+        carried: list.new(),
+        deferred: None,
+        forked: list.new(),
+        scrubs: list.new(),
+        feeds: list.new(),
+        damaged: map.new(),
+        damaged_segments: map.new(),
+        repaired: 0,
+        left_bytes: 0,
+        left_ops: 0,
+        left_ms: 0,
+    )
 }
 
-pub fn recovered_pack_disk(m: PageManifest, take locations: PageLocations, take lists: PagedLists,
-    take owners: Map[IncomingEdge, u64], take forked: List[LineageFork]) -> PackDiskState {
-    PackDiskState(origin: m.origin, next_pack: m.next_pack, allocation_next: m.next_pack,
-        direct: empty_direct_packs(), locations: take locations, lists: take lists,
-        owners: take owners, carried: list.new(), deferred: None, forked: take forked,
-        scrubs: list.new(), feeds: list.new(), damaged: map.new(), damaged_segments: map.new(),
-        repaired: 0, left_bytes: 0, left_ops: 0, left_ms: 0)
+pub fn recovered_pack_disk(
+    m: PageManifest,
+    take locations: PageLocations,
+    take lists: PagedLists,
+    take owners: Map[IncomingEdge, u64],
+    take forked: List[LineageFork],
+) -> PackDiskState {
+    PackDiskState(
+        origin: m.origin,
+        next_pack: m.next_pack,
+        allocation_next: m.next_pack,
+        direct: empty_direct_packs(),
+        locations: take locations,
+        lists: take lists,
+        owners: take owners,
+        carried: list.new(),
+        deferred: None,
+        forked: take forked,
+        scrubs: list.new(),
+        feeds: list.new(),
+        damaged: map.new(),
+        damaged_segments: map.new(),
+        repaired: 0,
+        left_bytes: 0,
+        left_ops: 0,
+        left_ms: 0,
+    )
 }
 
-pub fn retired_pack_disk(layout: PagedCutLayout, holders: List[HeldPage],
-    take locations: PageLocations, take carried: List[u64], deferred: Option[u64]) ->
-    PackDiskState {
+pub fn retired_pack_disk(
+    layout: PagedCutLayout,
+    holders: List[HeldPage],
+    take locations: PageLocations,
+    take carried: List[u64],
+    deferred: Option[u64],
+) -> PackDiskState {
     let mut owners: Map[IncomingEdge, u64] = map.new()
     for held in holders {
         let stamp = page_layout.stamp(page_layout.image_of(held.root))
@@ -590,20 +755,37 @@ pub fn retired_pack_disk(layout: PagedCutLayout, holders: List[HeldPage],
         }
     }
     let installed_lists: PagedLists = clone(layout.lists.roots)
-    PackDiskState(origin: None, next_pack: layout.lists.run_packs.next_pack,
-        allocation_next: layout.lists.run_packs.next_pack, direct: empty_direct_packs(),
-        locations: take locations, lists: take installed_lists, owners: take owners,
-        carried: take carried, deferred: deferred, forked: list.new(), scrubs: list.new(),
-        feeds: list.new(), damaged: map.new(), damaged_segments: map.new(), repaired: 0,
-        left_bytes: 0, left_ops: 0, left_ms: 0)
+    PackDiskState(
+        origin: None,
+        next_pack: layout.lists.run_packs.next_pack,
+        allocation_next: layout.lists.run_packs.next_pack,
+        direct: empty_direct_packs(),
+        locations: take locations,
+        lists: take installed_lists,
+        owners: take owners,
+        carried: take carried,
+        deferred: deferred,
+        forked: list.new(),
+        scrubs: list.new(),
+        feeds: list.new(),
+        damaged: map.new(),
+        damaged_segments: map.new(),
+        repaired: 0,
+        left_bytes: 0,
+        left_ops: 0,
+        left_ms: 0,
+    )
 }
 
 pub fn install_pack_cut(mut previous: PackDiskState, take candidate: PackDiskState) {
     install_pack_cut_with_live(mut previous, take candidate, 0u64)
 }
 
-pub fn install_pack_cut_with_live(mut previous: PackDiskState, take candidate: PackDiskState,
-    first_live: u64) {
+pub fn install_pack_cut_with_live(
+    mut previous: PackDiskState,
+    take candidate: PackDiskState,
+    first_live: u64,
+) {
     let mut installing = take candidate
     installing.origin = previous.origin
     installing.scrubs = replace(mut previous.scrubs, list.new())
@@ -682,23 +864,31 @@ pub fn prepare_pack_fork(state: PackDiskState) -> Result[Option[List[LineageFork
     if n < list.capacity(state.forked) {
         return Ok(None)
     }
-    disk_allocation(scoped fn() -> Result[Option[List[LineageFork]], types.Failure] {
-        let mut rows: List[LineageFork] = list.with_capacity(order.max(4u64, 2 * n))
-        list.append(mut rows, state.forked)
-        Ok(Some(take rows))
-    })
+    disk_allocation(
+        scoped fn() -> Result[Option[List[LineageFork]], types.Failure] {
+            let mut rows: List[LineageFork] = list.with_capacity(order.max(4u64, 2 * n))
+            list.append(mut rows, state.forked)
+            Ok(Some(take rows))
+        },
+    )
 }
 
-pub fn append_pack_fork(mut state: PackDiskState, fork_row: LineageFork, take reserved: Option[List[
-    LineageFork]]) {
+pub fn append_pack_fork(
+    mut state: PackDiskState,
+    fork_row: LineageFork,
+    take reserved: Option[List[LineageFork]],
+) {
     if let Some(take rows) = take reserved {
         state.forked = take rows
     }
     list.push(mut state.forked, fork_row)
 }
 
-pub fn add_pack_scrub(mut state: PackDiskState, take lease: Arc[ScrubLease], take feed: Receiver[
-    ScrubDamage]) -> Result[(), types.Failure] {
+pub fn add_pack_scrub(
+    mut state: PackDiskState,
+    take lease: Arc[ScrubLease],
+    take feed: Receiver[ScrubDamage],
+) -> Result[(), types.Failure] {
     types.capacity(list.try_reserve(mut state.scrubs, 1))?
     types.capacity(list.try_reserve(mut state.feeds, 1))?
     list.push(mut state.scrubs, take lease)
@@ -788,8 +978,12 @@ pub fn pack_scrubs(state: PackDiskState) -> View[List[Arc[ScrubLease]]] in state
     view state.scrubs
 }
 
-fn remember_roots(mut owners: Map[IncomingEdge, u64], kind: u8, owner: u64,
-    roots: pages.LocatedRoots) {
+fn remember_roots(
+    mut owners: Map[IncomingEdge, u64],
+    kind: u8,
+    owner: u64,
+    roots: pages.LocatedRoots,
+) {
     if roots.collections.stamp != 0 {
         map.insert(mut owners, HolderSource(kind, owner, 0), roots.collections.stamp)
     }
@@ -823,24 +1017,49 @@ pub fn manifest_state(m: PageManifest, all: List[pages.Roots]) -> Result[pages.S
     let mut tips: List[pages.Tip] = list.with_capacity(list.len(m.branches))
     let mut k = 0u64
     for b in m.branches {
-        list.push(mut tips, pages.Tip(id: b.id, name: string.from(b.name), parent: b.parent,
-            forked_at: b.forked_at, roots: pages.share_roots(all[k]), head: b.version, at: b.at))
+        list.push(
+            mut tips,
+            pages.Tip(
+                id: b.id,
+                name: string.from(b.name),
+                parent: b.parent,
+                forked_at: b.forked_at,
+                roots: pages.share_roots(all[k]),
+                head: b.version,
+                at: b.at,
+            ),
+        )
         k += 1
     }
     let mut pins: List[pages.Pin] = list.with_capacity(list.len(m.pins))
     for held in m.pins {
         let serial = list.len(pins)
-        list.push(mut pins, pages.Pin(owner: held.owner, name: string.from(held.name),
-            branch: held.branch, version: held.version, serial: serial,
-            roots: pages.share_roots(all[k]), watermark: held.watermark))
+        list.push(
+            mut pins,
+            pages.Pin(
+                owner: held.owner,
+                name: string.from(held.name),
+                branch: held.branch,
+                version: held.version,
+                serial: serial,
+                roots: pages.share_roots(all[k]),
+                watermark: held.watermark,
+            ),
+        )
         k += 1
     }
-    Ok(pages.State(tips: take tips, pins: take pins, next_branch: m.next_branch,
-        next_table: m.next_table))
+    Ok(pages.State(
+        tips: take tips,
+        pins: take pins,
+        next_branch: m.next_branch,
+        next_table: m.next_table,
+    ))
 }
 
-pub fn check_expected_store(expected: Option[types.StoreKey], found: types.StoreKey) -> Result[(),
-    types.Failure] noalloc {
+pub fn check_expected_store(
+    expected: Option[types.StoreKey],
+    found: types.StoreKey,
+) -> Result[(), types.Failure] noalloc {
     if let Some(wanted) = expected {
         if !types.same(wanted.hi, wanted.lo, found.hi, found.lo) {
             return Error(Foreign)
@@ -849,70 +1068,115 @@ pub fn check_expected_store(expected: Option[types.StoreKey], found: types.Store
     Ok(())
 }
 
-pub fn journal_prefix(mut input: format.JournalInput, path: String, offset: u64, width: u64) ->
-    Result[Bytes, types.Failure] waits {
-    if offset > format.journal_input_size(input) || width > format.journal_input_size(input) -
-        offset {
+pub fn journal_prefix(
+    mut input: format.JournalInput,
+    path: String,
+    offset: u64,
+    width: u64,
+) -> Result[Bytes, types.Failure] waits {
+    if offset > format.journal_input_size(input)
+        || width > format.journal_input_size(input) - offset {
         return Error(format.disk_fault(path, offset, Truncated))
     }
     let mut spent = 0u64
     journal_read_prefix(mut input, path, offset, width, mut spent)
 }
 
-fn journal_read_prefix(mut input: format.JournalInput, path: String, offset: u64, width: u64,
-    mut spent: u64) -> Result[Bytes, types.Failure] waits {
-    let mut raw = disk_allocation(scoped fn() -> Result[Bytes, types.Failure] {
-        Ok(list.with_capacity(width))
-    })?
+fn journal_read_prefix(
+    mut input: format.JournalInput,
+    path: String,
+    offset: u64,
+    width: u64,
+    mut spent: u64,
+) -> Result[Bytes, types.Failure] waits {
+    let mut raw = disk_allocation(
+        scoped fn() -> Result[Bytes, types.Failure] {
+            Ok(list.with_capacity(width))
+        },
+    )?
     while list.len(raw) < width limit width {
         let start = journal_chunk(mut input, path, offset + list.len(raw))?
-        let part = order.min(width - list.len(raw), list.len(format.journal_input_chunk(input)) -
-            start)
+        let part = order.min(
+            width - list.len(raw),
+            list.len(format.journal_input_chunk(input)) - start,
+        )
         list.append(mut raw, list.slice(format.journal_input_chunk(input), start, start + part))
         spent = int.saturating_add(spent, part)
     }
     Ok(take raw)
 }
 
-pub fn journal_read_frame(mut input: format.JournalInput, path: String, context: format.DiskContext,
-    offset: u64) -> Result[format.JournalFrame, types.Failure] waits {
+pub fn journal_read_frame(
+    mut input: format.JournalInput,
+    path: String,
+    context: format.DiskContext,
+    offset: u64,
+) -> Result[format.JournalFrame, types.Failure] waits {
     let head = journal_prefix(mut input, path, offset, 16)?
     let frame = disk_read_frame_head(path, head, offset)?
     let keep = format.journal_event_kind(frame.kind)
-    let payload = disk_stream_payload(mut input, path, context, offset, head, frame, if keep {
-        frame.size
-    } else {
-        0
-    })?
+    let payload = disk_stream_payload(
+        mut input,
+        path,
+        context,
+        offset,
+        head,
+        frame,
+        if keep {
+            frame.size
+        } else {
+            0
+        },
+    )?
     disk_check_frame_kind(path, context, frame.kind, frame.flags, offset)?
     let event_payload: Option[Bytes] = if keep {
         Some(take payload)
     } else {
         None
     }
-    Ok(format.JournalFrame(end: offset + 16 + frame.size, kind: frame.kind,
-        payload: take event_payload))
+    Ok(format.JournalFrame(
+        end: offset + 16 + frame.size,
+        kind: frame.kind,
+        payload: take event_payload,
+    ))
 }
 
-fn disk_stream_payload(mut input: format.JournalInput, path: String, context: format.DiskContext,
-    offset: u64, head: Bytes, frame: format.DiskFrameHead, keep: u64) -> Result[Bytes,
-    types.Failure] waits {
+fn disk_stream_payload(
+    mut input: format.JournalInput,
+    path: String,
+    context: format.DiskContext,
+    offset: u64,
+    head: Bytes,
+    frame: format.DiskFrameHead,
+    keep: u64,
+) -> Result[Bytes, types.Failure] waits {
     let mut spent = 0u64
     disk_stream_payload_counted(mut input, path, context, offset, head, frame, keep, mut spent)
 }
 
-fn disk_stream_payload_counted(mut input: format.JournalInput, path: String,
-    context: format.DiskContext, offset: u64, head: Bytes, frame: format.DiskFrameHead, keep: u64,
-    mut spent: u64) -> Result[Bytes, types.Failure] waits {
+fn disk_stream_payload_counted(
+    mut input: format.JournalInput,
+    path: String,
+    context: format.DiskContext,
+    offset: u64,
+    head: Bytes,
+    frame: format.DiskFrameHead,
+    keep: u64,
+    mut spent: u64,
+) -> Result[Bytes, types.Failure] waits {
     if frame.size > format.journal_input_size(input) - offset - 16 {
         return Error(format.disk_fault(path, offset, Truncated))
     }
-    let mut check = disk_allocation(scoped fn() -> Result[std.check.Xxh3, types.Failure] {
-        types.capacity(format.disk_check_start(context, offset, head))
-    })?
-    let mut payload = disk_allocation(scoped fn() -> Result[Bytes, types.Failure] {
-        Ok(list.with_capacity(keep))
-    })?
+    let mut check = disk_allocation(
+        scoped fn() -> Result[std.check.Xxh3, types.Failure] {
+            types.capacity(format.disk_check_start(context, offset, head))
+        },
+    )?
+    let mut payload = disk_allocation(
+        scoped fn() -> Result[Bytes, types.Failure] {
+            Ok(list.with_capacity(keep))
+        },
+    )?
     let end = offset + 16 + frame.size
     let mut at = offset + 16
     while at < end limit end {
@@ -921,8 +1185,10 @@ fn disk_stream_payload_counted(mut input: format.JournalInput, path: String,
         std.check.add(mut check, format.journal_input_chunk(input), start, start + part)
         if list.len(payload) < keep {
             let capture = order.min(part, keep - list.len(payload))
-            list.append(mut payload, list.slice(format.journal_input_chunk(input), start, start +
-                capture))
+            list.append(
+                mut payload,
+                list.slice(format.journal_input_chunk(input), start, start + capture),
+            )
         }
         at += part
         spent = int.saturating_add(spent, part)
@@ -945,13 +1211,19 @@ pub fn raised_capacity(causes: Causes) -> Option[Capacity] {
     None
 }
 
-fn journal_chunk(mut input: format.JournalInput, path: String, offset: u64) -> Result[u64,
-    types.Failure] waits {
+fn journal_chunk(
+    mut input: format.JournalInput,
+    path: String,
+    offset: u64,
+) -> Result[u64, types.Failure] waits {
     format.refill_journal_chunk(mut input, path, offset)
 }
 
-pub fn journal_wait_shared(mut file: HostFile, c: Clock, poll_ns: u64) -> Result[(),
-    types.Failure] waits {
+pub fn journal_wait_shared(
+    mut file: HostFile,
+    c: Clock,
+    poll_ns: u64,
+) -> Result[(), types.Failure] waits {
     // Unbounded: waits until the lock is free.
     while !disk_io(host.try_lock_shared(mut file))? forever {
         std.clock.sleep_ns(c, poll_ns)
@@ -970,8 +1242,11 @@ pub fn replaced_page(ptr: page_layout.PagePtr) -> ReplacedFrame {
 }
 
 pub fn replaced_blob(reference: page_layout.BlobRef) -> ReplacedFrame {
-    ReplacedFrame(pack: reference.pack, len: int.truncate(8 + reference.len),
-        stamp: reference.stamp)
+    ReplacedFrame(
+        pack: reference.pack,
+        len: int.truncate(8 + reference.len),
+        stamp: reference.stamp,
+    )
 }
 
 pub fn fold_page(frame: format.TieredFrame) -> View[Arc[page_layout.Page]] in frame {
@@ -992,8 +1267,13 @@ pub fn tiered_leased(held: List[Arc[pages.TieredReadInventory]], seq: u64) -> bo
 
 pub const ORIGIN_PAYLOAD_BYTES: u64 = 49
 
-pub fn history_frame(path: String, ctx: format.DiskContext, raw: Bytes, at: u64, kind: u16) ->
-    Result[format.DiskFrame, types.Failure] {
+pub fn history_frame(
+    path: String,
+    ctx: format.DiskContext,
+    raw: Bytes,
+    at: u64,
+    kind: u16,
+) -> Result[format.DiskFrame, types.Failure] {
     let frame = disk_frame_bytes(path, ctx, raw, at)?
     if frame.kind != kind {
         if frame.flags == 1 && disk_kind_limit(frame.kind) == None {
@@ -1021,8 +1301,12 @@ fn history_kind_limit(kind: u16) -> Option[u64] noalloc {
     format.stream_kind_limit(kind)
 }
 
-pub fn stream_xindex_decode(key: String, raw: Bytes, sid: types.HostStreamIdRep,
-    meta: format.RegIndex) -> Result[format.XIndex, types.Failure] {
+pub fn stream_xindex_decode(
+    key: String,
+    raw: Bytes,
+    sid: types.HostStreamIdRep,
+    meta: format.RegIndex,
+) -> Result[format.XIndex, types.Failure] {
     if list.len(raw) != meta.len {
         return Error(format.disk_fault(key, 0, Truncated))
     }
@@ -1057,8 +1341,10 @@ pub fn stream_xindex_decode(key: String, raw: Bytes, sid: types.HostStreamIdRep,
         if size - cursor < 28 {
             return Error(format.disk_fault(key, 72, Malformed))
         }
-        let store = types.StoreKey(hi: format.read_le(p, cursor, 8), lo: format.read_le(p, cursor +
-            8, 8))
+        let store = types.StoreKey(
+            hi: format.read_le(p, cursor, 8),
+            lo: format.read_le(p, cursor + 8, 8),
+        )
         let epoch = format.read_le(p, cursor + 16, 8)
         let bc = format.read_le(p, cursor + 24, 4)
         cursor += 28
@@ -1086,8 +1372,10 @@ pub fn stream_xindex_decode(key: String, raw: Bytes, sid: types.HostStreamIdRep,
         if size - cursor < 36 {
             return Error(format.disk_fault(key, 72, Malformed))
         }
-        let store = types.StoreKey(hi: format.read_le(p, cursor, 8), lo: format.read_le(p, cursor +
-            8, 8))
+        let store = types.StoreKey(
+            hi: format.read_le(p, cursor, 8),
+            lo: format.read_le(p, cursor + 8, 8),
+        )
         let pin_inc = format.read_le(p, cursor + 16, 8)
         let pin_seq = format.read_le(p, cursor + 24, 8)
         let plen = format.read_le(p, cursor + 32, 4)
@@ -1100,14 +1388,23 @@ pub fn stream_xindex_decode(key: String, raw: Bytes, sid: types.HostStreamIdRep,
             return Error(format.disk_fault(key, 72, Malformed))
         }
         cursor += plen
-        list.push(mut pins,
-            format.StreamPin(store: store, pin_inc, pin_seq, prefix: take pfx, first_pinned_ns: 0))
+        list.push(
+            mut pins,
+            format.StreamPin(store: store, pin_inc, pin_seq, prefix: take pfx, first_pinned_ns: 0),
+        )
     }
     if cursor != size {
         return Error(format.disk_fault(key, 72, Malformed))
     }
-    Ok(format.XIndex(k: meta.k, low_inc, low_seq, covers_inc, covers_seq, entries: take x_entries,
-        pins: take pins))
+    Ok(format.XIndex(
+        k: meta.k,
+        low_inc,
+        low_seq,
+        covers_inc,
+        covers_seq,
+        entries: take x_entries,
+        pins: take pins,
+    ))
 }
 
 pub type ExportLease: shareable + send {
@@ -1155,20 +1452,29 @@ pub type BranchReplacements: send {
     frames: List[ReplacedFrame]
 }
 
-pub fn history_object_context(path: String, id: types.StoreKey, role: u8,
-    reference: pages.HistoryRef, raw: Bytes) -> Result[format.DiskContext, types.Failure] {
+pub fn history_object_context(
+    path: String,
+    id: types.StoreKey,
+    role: u8,
+    reference: pages.HistoryRef,
+    raw: Bytes,
+) -> Result[format.DiskContext, types.Failure] {
     if list.len(raw) < 72 {
         return Error(format.disk_fault(path, 0, Truncated))
     }
     let stored_id = types.StoreKey(hi: format.read_le(raw, 32, 8), lo: format.read_le(raw, 40, 8))
-    if raw[28] != role || format.read_le(raw, 48, 8) != reference.epoch || format.read_le(raw, 56,
-        8) != reference.seq || !types.same(stored_id.hi, stored_id.lo, id.hi, id.lo) {
+    if raw[28] != role
+        || format.read_le(raw, 48, 8) != reference.epoch
+        || format.read_le(raw, 56, 8) != reference.seq
+        || !types.same(stored_id.hi, stored_id.lo, id.hi, id.lo) {
         return Error(format.disk_fault(path, 0, Header))
     }
     let ctx = format.DiskContext(store: id, role, seq: reference.seq)
     let header = history_frame(path, ctx, raw, 0, 0x0001)?
-    if header.end != 72 || list.slice(raw, 16, 24) != string.as_bytes("HIRSTORE") || format.read_le(
-        raw, 30, 2) != 0 || format.read_le(raw, 64, 8) != 0 {
+    if header.end != 72
+        || list.slice(raw, 16, 24) != string.as_bytes("HIRSTORE")
+        || format.read_le(raw, 30, 2) != 0
+        || format.read_le(raw, 64, 8) != 0 {
         return Error(format.disk_fault(path, 0, Header))
     }
     let disk_version = format.read_le(raw, 24, 4)

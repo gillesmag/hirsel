@@ -25,8 +25,13 @@ pub fn catalog_page(catalog: pages.PageTree) -> Result[Arc[Bytes], types.Failure
 // lists the handle's id under its key and the lookup is skipped.
 // An index read also needs its record Public (§1.2). On the fast path the
 // record is the one the handle saw, so the handle's flag answers.
-pub fn index_readable(roots: pages.Roots, key: Bytes, page: Bytes, id: u32, public: bool) -> Result[
-    (), types.Failure] {
+pub fn index_readable(
+    roots: pages.Roots,
+    key: Bytes,
+    page: Bytes,
+    id: u32,
+    public: bool,
+) -> Result[(), types.Failure] {
     if page_layout.payload(page_layout.image_of(roots.catalog.root)) == page {
         if public {
             return Ok(())

@@ -25,35 +25,80 @@ pub fn main(
 ) -> Result[(), Exit] waits {
     let reg = code.describe(register)
     let shape = code.describe(schema)
-    runner.launch_server(args, clock, reg, shape, scoped fn() -> Result[(), Exit] waits {
-        let configure = scoped fn() -> Result[runner.PlaceSetup[(), PlaceTables, ()],
-            runner.MainError] waits {
-            let _ = native.touch(foreign)
-            let peer = Addr(ip: V4(127, 0, 0, 1), port: 443u16)
-            let socket = result.unwrap(host.connect(net, peer, Never))
-            let _ = tls.connect(net, take socket, "localhost", System, list.new(), Never)
-            let cfg: runner.PlaceSetup[(), PlaceTables, ()] = runner.PlaceSetup(startup: None,
-                backing: runner.disk_backing(storage), sizes: store.default_settings(),
-                selection: runner.launch_selection(args) ?=> Usage, place: reg,
-                n_place: 16777216u64, schema: shape, session: runner.wire_defaults(131072u64,
-                std.http_origin.native_origin()), max_sessions: 4u64, proxies: list.new(),
-                publisher_bytes: Some(8388608u64), listen: Network(Addr(ip: V4(127, 0, 0, 1),
-                port: 0u16)), net: net, tasks: tasks, clock: clock, random: random,
-                telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
-                triggers: None, idle: None, http: None, members: None)
-            Ok(take cfg)
-        }
-        let serve = scoped fn(take cfg: runner.PlaceSetup[(), PlaceTables, ()], take stop: Receiver[
-            ()]) -> Result[runner.Ended, runner.MainError] waits {
-            let served: runner.PlaceConfig[(), PlaceTables, (), ()] = runner.place_config(take cfg,
-                None, None)
-            Ok(runner.operate_report(take served, take stop, result.unwrap(runner.status_root()),
-                None, errors) ?=> Start)
-        }
-        runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
-            runner.Ended, runner.MainError] waits {
-            let configured = configure()?
-            serve(take configured, take stop)
-        })
-    })
+    runner.launch_server(
+        args,
+        clock,
+        reg,
+        shape,
+        scoped fn() -> Result[(), Exit] waits {
+            let configure = scoped fn() -> Result[
+                runner.PlaceSetup[(), PlaceTables, ()],
+                runner.MainError,
+            ] waits {
+                let _ = native.touch(foreign)
+                let peer = Addr(ip: V4(127, 0, 0, 1), port: 443u16)
+                let socket = result.unwrap(host.connect(net, peer, Never))
+                let _ = tls.connect(net, take socket, "localhost", System, list.new(), Never)
+                let cfg: runner.PlaceSetup[
+                    (),
+                    PlaceTables,
+                    (),
+                ] = runner.PlaceSetup(
+                    startup: None,
+                    backing: runner.disk_backing(storage),
+                    sizes: store.default_settings(),
+                    selection: runner.launch_selection(args) ?=> Usage,
+                    place: reg,
+                    n_place: 16777216u64,
+                    schema: shape,
+                    session: runner.wire_defaults(131072u64, std.http_origin.native_origin()),
+                    max_sessions: 4u64,
+                    proxies: list.new(),
+                    publisher_bytes: Some(8388608u64),
+                    listen: Network(Addr(ip: V4(127, 0, 0, 1), port: 0u16)),
+                    net: net,
+                    tasks: tasks,
+                    clock: clock,
+                    random: random,
+                    telemetry: trace_sink,
+                    stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+                    triggers: None,
+                    idle: None,
+                    http: None,
+                    members: None,
+                )
+                Ok(take cfg)
+            }
+            let serve = scoped fn(
+                take cfg: runner.PlaceSetup[(), PlaceTables, ()],
+                take stop: Receiver[()],
+            ) -> Result[runner.Ended, runner.MainError] waits {
+                let served: runner.PlaceConfig[
+                    (),
+                    PlaceTables,
+                    (),
+                    (),
+                ] = runner.place_config(take cfg, None, None)
+                Ok(
+                    runner.operate_report(
+                        take served,
+                        take stop,
+                        result.unwrap(runner.status_root()),
+                        None,
+                        errors,
+                    )
+                        ?=> Start,
+                )
+            }
+            runner.serve_main(
+                process,
+                errors,
+                tasks,
+                scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+                    let configured = configure()?
+                    serve(take configured, take stop)
+                },
+            )
+        },
+    )
 }

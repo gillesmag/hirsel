@@ -16,8 +16,10 @@ fn conn_peer(take job: ConnJob) -> u64 waits {
 }
 
 fn unit_connection_round_trip(tasks: Tasks) -> u64 waits {
-    let (ready, ready_in): (Client[Client[u64]], Inbox[Client[u64]]) = result.unwrap(conn.new(1,
-        bytes 0))
+    let (
+        ready,
+        ready_in,
+    ): (Client[Client[u64]], Inbox[Client[u64]]) = result.unwrap(conn.new(1, bytes 0))
     let (done, done_in): (Client[u64], Inbox[u64]) = result.unwrap(conn.new(1, bytes 0))
     let job = ConnJob(ready: take ready, done: take done)
     let peer = result.unwrap(task.spawn_unit(tasks, bytes 4096, take job, conn_peer))

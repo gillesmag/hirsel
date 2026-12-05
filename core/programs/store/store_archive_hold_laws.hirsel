@@ -21,15 +21,31 @@ fn archive_hold_options(create: bool) -> OpenPlan {
     result.unwrap(bind_settings(Directory, 67108864u64, archive_hold_settings(create)))
 }
 
-fn archive_budget_writer(tasks: Tasks, directory: Dir, c: Clock, r: Random, sim: s3.bucket.Bucket,
-    limit: u64, seed: u64) -> Result[Db, Error] waits {
+fn archive_budget_writer(
+    tasks: Tasks,
+    directory: Dir,
+    c: Clock,
+    r: Random,
+    sim: s3.bucket.Bucket,
+    limit: u64,
+    seed: u64,
+) -> Result[Db, Error] waits {
     let sink = arch_law_sink_client(sim, tasks, seed, "la2-budget/")?
     let mut settings = archive_hold_settings(false)
-    settings.archive = Some(ArchiveSettings(probe_deadline_ns: None, binding: Some(42u64),
-        op_ms: Some(DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(limit), task_bytes: None))
+    settings
+        .archive = Some(ArchiveSettings(
+        probe_deadline_ns: None,
+        binding: Some(42u64),
+        op_ms: Some(DF_OP_MS),
+        tick_ms: Some(60000u64),
+        hold_bytes: Some(limit),
+        task_bytes: None,
+    ))
     let request = writer_opening(Directory, directory_writer_need(settings), settings)
-    Ok(open_authority(tasks, archived(log_authority(directory), take sink, 42)?, c, r,
-        request) ?=> |refusal| clone(refusal.error))
+    Ok(
+        open_authority(tasks, archived(log_authority(directory), take sink, 42)?, c, r, request)
+            ?=> |refusal| clone(refusal.error),
+    )
 }
 
 fn archive_hold_table(mut db: Db) -> Result[Table[u64, Bytes], Error] waits {
@@ -41,16 +57,25 @@ fn archive_hold_table(mut db: Db) -> Result[Table[u64, Bytes], Error] waits {
     Ok(take t)
 }
 
-fn archive_hold_put(mut db: Db, t: Table[u64, Bytes], key: u64, fill: u8, width: u64) -> Result[
-    Ticket, Error] waits {
+fn archive_hold_put(
+    mut db: Db,
+    t: Table[u64, Bytes],
+    key: u64,
+    fill: u8,
+    width: u64,
+) -> Result[Ticket, Error] waits {
     let mut payload: Bytes = list.with_capacity(width)
     list.fill(mut payload, width, fill)
     let tbl: Table[u64, Bytes] = clone(t)
-    match run(mut db, None, (take tbl, key, take payload), fn(mut tx: Tx, args: (Table[u64, Bytes],
-        u64, Bytes)) -> Result[(), ()] {
-        let _ = put(mut tx, args.0, args.1, args.2)
-        Ok(())
-    })? {
+    match run(
+        mut db,
+        None,
+        (take tbl, key, take payload),
+        fn(mut tx: Tx, args: (Table[u64, Bytes], u64, Bytes)) -> Result[(), ()] {
+            let _ = put(mut tx, args.0, args.1, args.2)
+            Ok(())
+        },
+    )? {
         Committed(done) => {
             durable(mut db, done.ticket)?
             Ok(done.ticket)
@@ -94,24 +119,40 @@ fn archive_hold_exists(d: Dir, path: String) -> Result[bool, Error] waits {
     failure_result_from_rep(journal.disk_exists(d, path))
 }
 
-fn archive_hold_receipt_packs(d: Dir, id: StoreId, path: String) -> Result[(manifest.PageManifest,
-    List[u64]), Error] waits {
-    let raw = failure_result_from_rep(
-        manifest.disk_read_file(d, path, manifest.PAGE_MANIFEST_FILE_LIMIT))?
+fn archive_hold_receipt_packs(
+    d: Dir,
+    id: StoreId,
+    path: String,
+) -> Result[(manifest.PageManifest, List[u64]), Error] waits {
+    let raw = failure_result_from_rep(manifest.disk_read_file(
+        d,
+        path,
+        manifest.PAGE_MANIFEST_FILE_LIMIT,
+    ))?
     let (_, take parsed) = disk_read_page_manifest(path, raw)?
-    let packs = failure_result_from_rep(
-        manifest.validate_receipt_packs(d, store_key_to_rep(id), path, parsed))?
+    let packs = failure_result_from_rep(manifest.validate_receipt_packs(
+        d,
+        store_key_to_rep(id),
+        path,
+        parsed,
+    ))?
     Ok((take parsed, take packs))
 }
 
-fn archive_hold_check_all_present(d: Dir, id: StoreId) -> Result[(manifest.PageManifest, List[u64]),
-    Error] waits {
+fn archive_hold_check_all_present(
+    d: Dir,
+    id: StoreId,
+) -> Result[(manifest.PageManifest, List[u64]), Error] waits {
     let (manifest_id, take cur) = read_page_manifest_file(d)?
     if !types.same(manifest_id.hi, manifest_id.lo, id.hi, id.lo) {
         fail("store id mismatch")
     }
-    let cur_packs = failure_result_from_rep(
-        manifest.validate_receipt_packs(d, store_key_to_rep(id), "MANIFEST", cur))?
+    let cur_packs = failure_result_from_rep(manifest.validate_receipt_packs(
+        d,
+        store_key_to_rep(id),
+        "MANIFEST",
+        cur,
+    ))?
     let mut items: List[std.dir.Entry] = list.new()
     if let Error(_) = std.dir.list(d, mut items, None) {
         fail("archive_hold_check_all_present: list failed")
@@ -120,8 +161,9 @@ fn archive_hold_check_all_present(d: Dir, id: StoreId) -> Result[(manifest.PageM
         if let Some(rest) = string.strip_prefix(e.name, "m-") {
             if let Ok(gen) = int.parse_uint(string.from(rest), 10) {
                 let (take rec, take rec_packs) = archive_hold_receipt_packs(d, id, e.name)?
-                if rec.generation != gen || rec.binding_id != cur.binding_id || gen >=
-                    cur.generation {
+                if rec.generation != gen
+                    || rec.binding_id != cur.binding_id
+                    || gen >= cur.generation {
                     fail("unexpected receipt survived unified cleanup")
                 }
                 for seq in rec_packs {
@@ -149,8 +191,12 @@ fn archive_hold_check_all_present(d: Dir, id: StoreId) -> Result[(manifest.PageM
 // - At 1 byte over (`hold_bytes == exact - 1`), oldest additional hold is
 //   released, shared packs stay intact, and primary writes + backups continue.
 @test
-fn test_la2_directory_durable_hold_and_budget(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
-    (), Error] waits {
+fn test_la2_directory_durable_hold_and_budget(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let dir = disk_test_directory(d)
     let mut db = open_funded(tasks, dir, c, r, archive_hold_options(true))?
     let id = db.store
@@ -175,8 +221,10 @@ fn test_la2_directory_durable_hold_and_budget(d: Dir, c: Clock, r: Random, tasks
     // 1. Seed stray debris (`MANIFEST.tmp`, `m-<gen_after>`, `m-999.tmp`, stale binding `m-1`, dead pack `p-999`).
     let mut stale = manifest.page_manifest_empty(limits_to_rep(default_limits()), 0)
     stale.binding_id = 77u64
-    let stale_raw = failure_result_from_rep(
-        manifest.disk_page_manifest_bytes(store_key_to_rep(id), stale))?
+    let stale_raw = failure_result_from_rep(manifest.disk_page_manifest_bytes(
+        store_key_to_rep(id),
+        stale,
+    ))?
     failure_result_from_rep(manifest.disk_write_synced(dir, "m-1", stale_raw))?
     failure_result_from_rep(manifest.disk_write_synced(dir, "m-999.tmp", b"tmp"))?
     failure_result_from_rep(manifest.disk_write_synced(dir, "MANIFEST.tmp", b"tmp"))?
@@ -187,16 +235,25 @@ fn test_la2_directory_durable_hold_and_budget(d: Dir, c: Clock, r: Random, tasks
         Ok(_) => fail("L-A2: unconfigured serving open succeeded on bound store"),
         Error(_) => fail("L-A2: unexpected error on unconfigured serving open"),
     }
-    if archive_hold_exists(dir, "m-1")? || archive_hold_exists(dir, "m-999.tmp")? ||
-        archive_hold_exists(dir, "p-999")? || archive_hold_exists(dir, "MANIFEST.tmp")? {
+    if archive_hold_exists(dir, "m-1")?
+        || archive_hold_exists(dir, "m-999.tmp")?
+        || archive_hold_exists(dir, "p-999")?
+        || archive_hold_exists(dir, "MANIFEST.tmp")? {
         fail("L-A2: unconfigured reopen failed to run unified cleanup")
     }
     if !archive_hold_exists(dir, receipt_name)? {
         fail("L-A2: unconfigured reopen released valid archive receipt")
     }
     // 3. Wrong binding serving reopen MUST refuse with Conflict without releasing holds.
-    match open_directory_bound_funded(tasks, dir, c, r, archive_hold_options(false), 99u64,
-        Some(1048576u64)) {
+    match open_directory_bound_funded(
+        tasks,
+        dir,
+        c,
+        r,
+        archive_hold_options(false),
+        99u64,
+        Some(1048576u64),
+    ) {
         Error(Conflict(_)) => (),
         Ok(_) => fail("L-A2: wrong binding open succeeded"),
         Error(_) => fail("L-A2: unexpected error on wrong binding open"),
@@ -236,15 +293,21 @@ fn test_la2_directory_durable_hold_and_budget(d: Dir, c: Clock, r: Random, tasks
     for seq in rec_packs {
         if !map.contains(cur_pack_set, seq) && !map.contains(seen_extra, seq) {
             map.insert(mut seen_extra, seq, ())
-            exact_extra += archive_hold_file_size(dir,
-                failure_result_from_rep(manifest.paged_pack_path(seq))?)?
+            exact_extra += archive_hold_file_size(
+                dir,
+                failure_result_from_rep(manifest.paged_pack_path(seq))?,
+            )?
         }
     }
     for seq in m_cur.prev_first .. m_cur.first_live {
-        exact_extra += archive_hold_file_size(dir,
-            failure_result_from_rep(manifest.journal_path(seq, ""))?)?
-        exact_extra += archive_hold_file_size(dir,
-            failure_result_from_rep(manifest.journal_path(seq, ".end"))?)?
+        exact_extra += archive_hold_file_size(
+            dir,
+            failure_result_from_rep(manifest.journal_path(seq, ""))?,
+        )?
+        exact_extra += archive_hold_file_size(
+            dir,
+            failure_result_from_rep(manifest.journal_path(seq, ".end"))?,
+        )?
     }
     // Add the exact bytes of gen_after's own MANIFEST + active segment that the next cut will hold.
     let copy_eq = disk_test_directory(d)
@@ -254,8 +317,15 @@ fn test_la2_directory_durable_hold_and_budget(d: Dir, c: Clock, r: Random, tasks
     // First run a probe cut on a scratch copy with huge budget to measure exact extra bytes after cut!
     let copy_probe = disk_test_directory(d)
     archive_hold_copy_dir(dir, copy_probe)?
-    let mut probe_db = open_directory_bound_funded(tasks, copy_probe, c, r,
-        archive_hold_options(false), 42u64, Some(1048576u64))?
+    let mut probe_db = open_directory_bound_funded(
+        tasks,
+        copy_probe,
+        c,
+        r,
+        archive_hold_options(false),
+        42u64,
+        Some(1048576u64),
+    )?
     let pt = table(mut probe_db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let _ = archive_hold_put(mut probe_db, pt, 3u64, 0x44u8, 256)?
     let _ = checkpoint(mut probe_db)?
@@ -267,35 +337,48 @@ fn test_la2_directory_durable_hold_and_budget(d: Dir, c: Clock, r: Random, tasks
     let receipt_after_name = failure_result_from_rep(manifest.archive_manifest_path(gen_after, ""))?
     let (_, take r1_packs) = archive_hold_receipt_packs(copy_probe, id, receipt_name)?
     let (_, take r2_packs) = archive_hold_receipt_packs(copy_probe, id, receipt_after_name)?
-    let mut need_both = archive_hold_file_size(copy_probe, receipt_name)? + archive_hold_file_size(
-        copy_probe, receipt_after_name)?
+    let mut need_both = archive_hold_file_size(copy_probe, receipt_name)?
+        + archive_hold_file_size(copy_probe, receipt_after_name)?
     let mut dedup: Map[u64, ()] = map.new()
     for seq in r1_packs {
         if !map.contains(probe_live_set, seq) && !map.contains(dedup, seq) {
             map.insert(mut dedup, seq, ())
-            need_both += archive_hold_file_size(copy_probe,
-                failure_result_from_rep(manifest.paged_pack_path(seq))?)?
+            need_both += archive_hold_file_size(
+                copy_probe,
+                failure_result_from_rep(manifest.paged_pack_path(seq))?,
+            )?
         }
     }
     for seq in r2_packs {
         if !map.contains(probe_live_set, seq) && !map.contains(dedup, seq) {
             map.insert(mut dedup, seq, ())
-            need_both += archive_hold_file_size(copy_probe,
-                failure_result_from_rep(manifest.paged_pack_path(seq))?)?
+            need_both += archive_hold_file_size(
+                copy_probe,
+                failure_result_from_rep(manifest.paged_pack_path(seq))?,
+            )?
         }
     }
     for seq in m_probe.prev_first .. m_probe.first_live {
-        need_both += archive_hold_file_size(copy_probe,
-            failure_result_from_rep(manifest.journal_path(seq, ""))?)?
-        need_both += archive_hold_file_size(copy_probe,
-            failure_result_from_rep(manifest.journal_path(seq, ".end"))?)?
+        need_both += archive_hold_file_size(
+            copy_probe,
+            failure_result_from_rep(manifest.journal_path(seq, ""))?,
+        )?
+        need_both += archive_hold_file_size(
+            copy_probe,
+            failure_result_from_rep(manifest.journal_path(seq, ".end"))?,
+        )?
     }
     // Let the background worker archive this cut before a foreground step polls it.
     let sim = df_complete_expired_sim(tasks, c, 3740)
     let sink = arch_law_sink_client(sim, tasks, 1, string.from("la2-reclaim/"))?
-    let config = ArchiveSettings(probe_deadline_ns: None, binding: Some(42u64),
-        op_ms: Some(DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(need_both),
-        task_bytes: None)
+    let config = ArchiveSettings(
+        probe_deadline_ns: None,
+        binding: Some(42u64),
+        op_ms: Some(DF_OP_MS),
+        tick_ms: Some(60000u64),
+        hold_bytes: Some(need_both),
+        task_bytes: None,
+    )
     let (policy, take grant) = prepare_granted_archive(tasks, Some(config), 42)?
     start_archive_lane(mut probe_db, take sink, policy, take grant, ArchiveResume)
     let control = archive_control_sender(probe_db)?
@@ -310,8 +393,10 @@ fn test_la2_directory_durable_hold_and_budget(d: Dir, c: Clock, r: Random, tasks
     let mut checked = 0u64
     for seq in r2_packs {
         if !map.contains(probe_live_set, seq) {
-            if archive_hold_exists(copy_probe,
-                failure_result_from_rep(manifest.paged_pack_path(seq))?)? {
+            if archive_hold_exists(
+                copy_probe,
+                failure_result_from_rep(manifest.paged_pack_path(seq))?,
+            )? {
                 fail("L-A2: next cut kept a retired pack after background archive acknowledgement")
             }
             checked += 1
@@ -326,8 +411,8 @@ fn test_la2_directory_durable_hold_and_budget(d: Dir, c: Clock, r: Random, tasks
     let eqt = table(mut eq_db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let _ = archive_hold_put(mut eq_db, eqt, 3u64, 0x44u8, 256)?
     let _ = checkpoint(mut eq_db)?
-    if !archive_hold_exists(copy_eq, receipt_name)? || !archive_hold_exists(copy_eq,
-        receipt_after_name)? {
+    if !archive_hold_exists(copy_eq, receipt_name)?
+        || !archive_hold_exists(copy_eq, receipt_after_name)? {
         fail("L-A2: exact equality dropped a held receipt")
     }
     close(take eq_db)?
@@ -367,8 +452,12 @@ fn test_la2_directory_durable_hold_and_budget(d: Dir, c: Clock, r: Random, tasks
 
 // L-A10: All 13 Directory handoff cut crash interleavings.
 @test
-fn test_la10_directory_thirteen_handoff_cuts(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
-    (), Error] waits {
+fn test_la10_directory_thirteen_handoff_cuts(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     // Prepare a bound Directory store with generation g = 2 (after bind cut) and
     // run two cuts while disconnected to capture exact real files for interleavings.
     let base_dir = disk_test_directory(d)
@@ -389,8 +478,15 @@ fn test_la10_directory_thirteen_handoff_cuts(d: Dir, c: Clock, r: Random, tasks:
     // Run cut g -> g+1 on a copy to capture exact post-cut files.
     let post_cut = disk_test_directory(d)
     archive_hold_copy_dir(pre_cut, post_cut)?
-    let mut db1 = open_directory_bound_funded(tasks, post_cut, c, r, archive_hold_options(false),
-        7u64, Some(1048576u64))?
+    let mut db1 = open_directory_bound_funded(
+        tasks,
+        post_cut,
+        c,
+        r,
+        archive_hold_options(false),
+        7u64,
+        Some(1048576u64),
+    )?
     let _ = checkpoint(mut db1)?
     let gen_g1 = db1.accounting.checkpointed
     close(take db1)?
@@ -454,8 +550,9 @@ fn test_la10_directory_thirteen_handoff_cuts(d: Dir, c: Clock, r: Random, tasks:
     failure_result_from_rep(manifest.disk_write_synced(c5, "p-777", b"dead1"))?
     failure_result_from_rep(manifest.disk_write_synced(c5, "p-778", b"dead2"))?
     cleanup_directory(c5, c, archive_hold_settings(false), None)?
-    if archive_hold_exists(c5, "p-777")? || archive_hold_exists(c5, "p-778")? ||
-        !archive_hold_exists(c5, m_g_name)? {
+    if archive_hold_exists(c5, "p-777")?
+        || archive_hold_exists(c5, "p-778")?
+        || !archive_hold_exists(c5, m_g_name)? {
         fail("L-A10(5): post-sync cleanup mismatch")
     }
     let c6 = disk_test_directory(d)
@@ -468,16 +565,30 @@ fn test_la10_directory_thirteen_handoff_cuts(d: Dir, c: Clock, r: Random, tasks:
     // --- Interleaving (7), (8), (9): upload before CAS, applied CAS with lost reply, ack before unlink ---
     let c789 = disk_test_directory(d)
     archive_hold_copy_dir(post_cut, c789)?
-    let mut db9 = open_directory_bound_funded(tasks, c789, c, r, archive_hold_options(false), 7u64,
-        Some(1048576u64))?
+    let mut db9 = open_directory_bound_funded(
+        tasks,
+        c789,
+        c,
+        r,
+        archive_hold_options(false),
+        7u64,
+        Some(1048576u64),
+    )?
     // (7) & (8): no ack recorded yet -> receipt stays on disk across reopen.
     close(take db9)?
     if !archive_hold_exists(c789, m_g_name)? {
         fail("L-A10(7/8): unacked receipt dropped prematurely")
     }
     // (9): ack witnessed -> receipt unlinked and next cut advances prev_first!
-    let mut db9b = open_directory_bound_funded(tasks, c789, c, r, archive_hold_options(false), 7u64,
-        Some(1048576u64))?
+    let mut db9b = open_directory_bound_funded(
+        tasks,
+        c789,
+        c,
+        r,
+        archive_hold_options(false),
+        7u64,
+        Some(1048576u64),
+    )?
     let g_digest = std.check.xxh3(g_manifest_raw, 0, list.len(g_manifest_raw))
     note_directory_archive_ack(mut db9b, gen_g, g_digest, 100u64)?
     if archive_hold_exists(c789, m_g_name)? {
@@ -487,8 +598,15 @@ fn test_la10_directory_thirteen_handoff_cuts(d: Dir, c: Clock, r: Random, tasks:
     // --- Interleaving (10): two cuts while disconnected ---
     let c10 = disk_test_directory(d)
     archive_hold_copy_dir(post_cut, c10)?
-    let mut db10 = open_directory_bound_funded(tasks, c10, c, r, archive_hold_options(false), 7u64,
-        Some(1048576u64))?
+    let mut db10 = open_directory_bound_funded(
+        tasks,
+        c10,
+        c,
+        r,
+        archive_hold_options(false),
+        7u64,
+        Some(1048576u64),
+    )?
     let t10 = table(mut db10, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let _ = archive_hold_put(mut db10, t10, 1u64, 0x30u8, 2500)?
     let _ = checkpoint(mut db10)?
@@ -512,8 +630,15 @@ fn test_la10_directory_thirteen_handoff_cuts(d: Dir, c: Clock, r: Random, tasks:
     // (12): cut with tiny budget (1 byte) publishes advanced prev_first and releases all old receipts.
     let c12 = disk_test_directory(d)
     archive_hold_copy_dir(c10, c12)?
-    let mut db12 = open_directory_bound_funded(tasks, c12, c, r, archive_hold_options(false), 7u64,
-        Some(1u64))?
+    let mut db12 = open_directory_bound_funded(
+        tasks,
+        c12,
+        c,
+        r,
+        archive_hold_options(false),
+        7u64,
+        Some(1u64),
+    )?
     let _ = checkpoint(mut db12)?
     close(take db12)?
     cleanup_directory(c12, c, archive_hold_settings(false), None)?
@@ -541,15 +666,24 @@ fn test_la10_directory_thirteen_handoff_cuts(d: Dir, c: Clock, r: Random, tasks:
         Error(Missing(_)) => (),
         _ => fail("L-A10(13): rebound store did not require archive config"),
     }
-    let mut db13b = open_directory_bound_funded(tasks, c13, c, r, archive_hold_options(false),
-        88u64, Some(1048576u64))?
+    let mut db13b = open_directory_bound_funded(
+        tasks,
+        c13,
+        c,
+        r,
+        archive_hold_options(false),
+        88u64,
+        Some(1048576u64),
+    )?
     if archive_binding_id(db13b) != 88u64 {
         fail("L-A10(13): rebind binding_id lost on reopen")
     }
     close(take db13b)?
     // Also exercise real `std.sim.fs` power cuts across a bound cut!
-    let (sim_dir, sim_server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(1013),
-        1048576)
+    let (
+        sim_dir,
+        sim_server,
+    ) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(1013), 1048576)
     let mut sim_db = open_funded(tasks, sim_dir, c, r, archive_hold_options(true))?
     let sim_id = sim_db.store
     let sim_t = archive_hold_table(mut sim_db)?
@@ -561,20 +695,33 @@ fn test_la10_directory_thirteen_handoff_cuts(d: Dir, c: Clock, r: Random, tasks:
     let mut sim_img = sim_disk_unmount(take sim_dir, take sim_server)
     let mut crash_rng = std.sim.world.plan(4242)
     std.sim.fs.crash(mut sim_img, mut crash_rng)
-    let (re_dir, re_server) = sim_disk_mount(tasks, c, take sim_img, std.sim.world.plan(1014),
-        1048576)
+    let (
+        re_dir,
+        re_server,
+    ) = sim_disk_mount(tasks, c, take sim_img, std.sim.world.plan(1014), 1048576)
     cleanup_directory(re_dir, c, archive_hold_settings(false), None)?
     let _ = archive_hold_check_all_present(re_dir, sim_id)?
-    let mut re_db = open_directory_bound_funded(tasks, re_dir, c, r, archive_hold_options(false),
-        55u64, Some(1048576u64))?
+    let mut re_db = open_directory_bound_funded(
+        tasks,
+        re_dir,
+        c,
+        r,
+        archive_hold_options(false),
+        55u64,
+        Some(1048576u64),
+    )?
     close(take re_db)?
     let _ = sim_disk_unmount(take re_dir, take re_server)
     Ok(())
 }
 
 @test
-fn test_la4_idle_adoption_cut(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_la4_idle_adoption_cut(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let a = disk_test_directory(d)
     let b = disk_test_directory(d)
     let mut src = open_funded(tasks, a, c, r, archive_hold_options(true))?
@@ -594,9 +741,10 @@ fn test_la4_idle_adoption_cut(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     durable(mut right, tb)?
     let (_, left_manifest) = read_page_manifest_file(a)?
     let (_, right_manifest) = read_page_manifest_file(b)?
-    if !left_manifest.main_transition || right_manifest.main_transition ||
-        left_manifest.branches[0u64].version != right_manifest.branches[0u64].version ||
-        left_manifest.branches[0u64].at != right_manifest.branches[0u64].at {
+    if !left_manifest.main_transition
+        || right_manifest.main_transition
+        || left_manifest.branches[0u64].version != right_manifest.branches[0u64].version
+        || left_manifest.branches[0u64].at != right_manifest.branches[0u64].at {
         fail("idle adoption and deletion must be distinguishable at the same main version and time")
     }
     close(take left)?
@@ -604,8 +752,15 @@ fn test_la4_idle_adoption_cut(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
 }
 
 // An intact journal frame is the durable reference even after another put to the key.
-fn ap21_direct_fixture(d: Dir, id: types.StoreKey, seq: u64, base: u64, key: Bytes,
-    direct: format.DirectBlob, through: u64) -> Result[u64, Error] waits {
+fn ap21_direct_fixture(
+    d: Dir,
+    id: types.StoreKey,
+    seq: u64,
+    base: u64,
+    key: Bytes,
+    direct: format.DirectBlob,
+    through: u64,
+) -> Result[u64, Error] waits {
     let ctx = format.DiskContext(store: id, role: 2, seq)
     let path = failure_result_from_rep(manifest.journal_path(seq, ""))?
     let mut wire = if failure_result_from_rep(journal.disk_exists(d, path))? {
@@ -643,8 +798,16 @@ fn ap21_missing_dependency_before_sweep(d: Dir, c: Clock) -> Result[(), Error] w
     let id = types.StoreKey(hi: 1, lo: 2)
     let base = manifest.page_manifest_empty(limits_to_rep(small_place_limits()), 0)
     failure_result_from_rep(manifest.disk_publish_manifest(dir, id, base))?
-    let direct = format.DirectBlob(stamp: 31, len: 8, checksum: 0, pack: 7, offset: 72, epoch: 0,
-        pack_len: 192, digest: 0)
+    let direct = format.DirectBlob(
+        stamp: 31,
+        len: 8,
+        checksum: 0,
+        pack: 7,
+        offset: 72,
+        epoch: 0,
+        pack_len: 192,
+        digest: 0,
+    )
     let _ = ap21_direct_fixture(dir, id, 1, 0, blob_chunk_key(1, 1, 0, false)?, direct, 4096)?
     failure_result_from_rep(manifest.disk_write_synced(dir, "p-101", string.as_bytes("orphan")))?
     match cleanup_directory(dir, c, archive_hold_settings(false), None) {
@@ -664,21 +827,29 @@ fn ap21_missing_dependency_before_sweep(d: Dir, c: Clock) -> Result[(), Error] w
     }
     let _ = ap21_direct_fixture(dir, id, 1, 0, blob_chunk_key(1, 1, 0, false)?, direct, 93)?
     cleanup_directory(dir, c, archive_hold_settings(false), None)?
-    if failure_result_from_rep(journal.disk_exists(dir, "p-7"))? || failure_result_from_rep(
-        journal.disk_exists(dir, "p-101"))? {
+    if failure_result_from_rep(journal.disk_exists(dir, "p-7"))?
+        || failure_result_from_rep(journal.disk_exists(dir, "p-101"))? {
         return Error(Foreign)
     }
     Ok(())
 }
 
 @test
-fn ap21_reopens_overwritten_direct_pack(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn ap21_reopens_overwritten_direct_pack(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let dir = disk_test_directory(d)
     let mut db = open_funded(tasks, dir, c, r, archive_hold_options(true))?
     let mut schema = declare(db, Migrate)?
-    let blobs = declare_blobs(mut schema, "chunks", std.codec.key_u64(),
-        BlobLimits(chunk: 128, max: 512))?
+    let blobs = declare_blobs(
+        mut schema,
+        "chunks",
+        std.codec.key_u64(),
+        BlobLimits(chunk: 128, max: 512),
+    )?
     let _ = seal(mut db, take schema)?
     let (_, collection) = blobs_identity(blobs)
     let _ = checkpoint(mut db)?
@@ -689,11 +860,28 @@ fn ap21_reopens_overwritten_direct_pack(d: Dir, c: Clock, r: Random, tasks: Task
     assert(std.hex.decode(mut expected, b"010003000000616263"))
     let seq = base.next_pack + 7
     let fixed = base.next_stamp + 31
-    let (direct, take packed) = failure_result_from_rep(pager.seal_direct_chunk(store_key_to_rep(
-        id), seq, fixed, 0, 0, key, arc.new(clone(expected))))?
+    let (
+        direct,
+        take packed,
+    ) = failure_result_from_rep(pager.seal_direct_chunk(
+        store_key_to_rep(id),
+        seq,
+        fixed,
+        0,
+        0,
+        key,
+        arc.new(clone(expected)),
+    ))?
     failure_result_from_rep(manifest.install_direct_pack(dir, seq, packed.wire))?
-    let _ = ap21_direct_fixture(dir, store_key_to_rep(id), base.first_live,
-        base.branches[0u64].version, key, direct, 4096)?
+    let _ = ap21_direct_fixture(
+        dir,
+        store_key_to_rep(id),
+        base.first_live,
+        base.branches[0u64].version,
+        key,
+        direct,
+        4096,
+    )?
     failure_result_from_rep(manifest.disk_write_synced(dir, "p-10001", b"uncommitted"))?
     let mut reopened = open_funded(tasks, dir, c, r, archive_hold_options(false))?
     let path = failure_result_from_rep(manifest.paged_pack_path(seq))?
@@ -702,15 +890,16 @@ fn ap21_reopens_overwritten_direct_pack(d: Dir, c: Clock, r: Random, tasks: Task
     }
     {
         let state = disk_state(reopened).packs
-        if manifest.pack_next(state) != base.next_pack || manifest.pack_allocation_next(state) !=
-            seq + 1 || pages.holder_next_node(reopened.holders) <= fixed {
+        if manifest.pack_next(state) != base.next_pack
+            || manifest.pack_allocation_next(state) != seq + 1
+            || pages.holder_next_node(reopened.holders) <= fixed {
             return Error(Missing("recovered allocation frontiers"))
         }
         let Some(place) = manifest.disk_index_get(manifest.direct_packs(state).stamps, fixed) else {
             return Error(Missing("overwritten introduction"))
         }
-        if place.pack != seq || pages.blob_row_prior(snapshot(reopened).roots.collections, key) !=
-            0 {
+        if place.pack != seq
+            || pages.blob_row_prior(snapshot(reopened).roots.collections, key) != 0 {
             return Error(Missing("overwritten chunk row"))
         }
     }
@@ -728,12 +917,20 @@ fn ap21_shared_segment(d: Dir, id: types.StoreKey) -> Result[u64, Error] waits {
     assert(std.hex.decode(mut stored, b"010003000000616263"))
     let mut offsets: List[u64] = list.new()
     for i in 0u64 .. 2 {
-        let frame = manifest.PackFrame(stamp: 31 + i, size: 8 + list.len(stored),
-            body: BlobBody(arc.new(clone(stored))))
-        let ptr = failure_result_from_rep(pager.add_tiered_pack_frame(mut draft, frame, 1,
-            blob_chunk_key(1, 1, i, false)?, fn(_stamp: u64) -> page_layout.PagePtr {
-            fail("BLOB has no child")
-        }))?
+        let frame = manifest.PackFrame(
+            stamp: 31 + i,
+            size: 8 + list.len(stored),
+            body: BlobBody(arc.new(clone(stored))),
+        )
+        let ptr = failure_result_from_rep(pager.add_tiered_pack_frame(
+            mut draft,
+            frame,
+            1,
+            blob_chunk_key(1, 1, i, false)?,
+            fn(_stamp: u64) -> page_layout.PagePtr {
+                fail("BLOB has no child")
+            },
+        ))?
         list.push(mut offsets, option.unwrap(ptr).offset)
     }
     let (take packed, _) = failure_result_from_rep(pager.finish_tiered_pack(take draft))?
@@ -746,10 +943,16 @@ fn ap21_shared_segment(d: Dir, id: types.StoreKey) -> Result[u64, Error] waits {
     result.unwrap(format.le(mut body, 0, 1))
     result.unwrap(format.le(mut body, 2, 4))
     for i in 0u64 .. 2 {
-        let place = format.DirectBlob(stamp: 31 + i, len: list.len(stored),
-            checksum: std.check.xxh3(stored, 0, list.len(stored)), pack: 7, offset: offsets[i],
-            epoch: 0, pack_len: list.len(packed),
-            digest: std.check.xxh3(packed, 0, list.len(packed)))
+        let place = format.DirectBlob(
+            stamp: 31 + i,
+            len: list.len(stored),
+            checksum: std.check.xxh3(stored, 0, list.len(stored)),
+            pack: 7,
+            offset: offsets[i],
+            epoch: 0,
+            pack_len: list.len(packed),
+            digest: std.check.xxh3(packed, 0, list.len(packed)),
+        )
         result.unwrap(format.encode_direct_op(mut body, blob_chunk_key(1, 1, i, false)?, 0, place))
     }
     let ctx = format.DiskContext(store: id, role: 2, seq: 1)
@@ -757,8 +960,11 @@ fn ap21_shared_segment(d: Dir, id: types.StoreKey) -> Result[u64, Error] waits {
     list.append(mut segment, result.unwrap(format.disk_seal(ctx, 72, 0x0011, 1, body)))
     failure_result_from_rep(manifest.disk_write_synced(d, "j-1", segment))?
     let successor = format.DiskContext(store: id, role: 2, seq: 2)
-    failure_result_from_rep(manifest.disk_write_synced(d, "j-2",
-        result.unwrap(format.disk_header_bytes(successor, list.len(segment), 0))))?
+    failure_result_from_rep(manifest.disk_write_synced(
+        d,
+        "j-2",
+        result.unwrap(format.disk_header_bytes(successor, list.len(segment), 0)),
+    ))?
     Ok(list.len(segment) + list.len(packed))
 }
 
@@ -774,18 +980,51 @@ fn ap21_historical_pack_budget(d: Dir, c: Clock) -> Result[(), Error] waits {
         let budget = units + archive_hold_file_size(dir, manifest.MANIFEST_A)? - discount
         let hold = manifest.recovered_archive_hold(42, Some(budget), 1, list.new())
         // An active catch-up lease independently owns the same segment and pack.
-        let leased = failure_result_from_rep(manifest.plan_directory_archive_cut(dir, id, hold,
-            None, 1, 1, 2, 1, Some(1), list.new(), map.new()))?
+        let leased = failure_result_from_rep(manifest.plan_directory_archive_cut(
+            dir,
+            id,
+            hold,
+            None,
+            1,
+            1,
+            2,
+            1,
+            Some(1),
+            list.new(),
+            map.new(),
+        ))?
         if !map.contains(leased.protected_packs, 7u64) || list.len(leased.kept_receipts) != 1 {
             return Error(Missing("charged an export dependency twice"))
         }
-        let detached = failure_result_from_rep(manifest.plan_directory_archive_cut(dir, id, hold,
-            Some(0), 1, 1, 2, 1, Some(1), list.new(), map.new()))?
+        let detached = failure_result_from_rep(manifest.plan_directory_archive_cut(
+            dir,
+            id,
+            hold,
+            Some(0),
+            1,
+            1,
+            2,
+            1,
+            Some(1),
+            list.new(),
+            map.new(),
+        ))?
         if !map.contains(detached.protected_packs, 7u64) {
             return Error(Missing("detach released an export dependency"))
         }
-        let plan = failure_result_from_rep(manifest.plan_directory_archive_cut(dir, id, hold, None,
-            1, 1, 2, 1, None, list.new(), map.new()))?
+        let plan = failure_result_from_rep(manifest.plan_directory_archive_cut(
+            dir,
+            id,
+            hold,
+            None,
+            1,
+            1,
+            2,
+            1,
+            None,
+            list.new(),
+            map.new(),
+        ))?
         if map.contains(plan.protected_packs, 7u64) != (discount == 0) {
             return Error(Missing("historical pack budget"))
         }
@@ -797,8 +1036,8 @@ fn ap21_historical_pack_budget(d: Dir, c: Clock) -> Result[(), Error] waits {
         let raw = failure_result_from_rep(manifest.disk_page_manifest_bytes(id, base))?
         failure_result_from_rep(manifest.publish_directory_cut_manifest(dir, raw, plan))?
         cleanup_directory(dir, c, archive_hold_settings(false), None)?
-        if archive_hold_exists(dir, "p-7")? != (discount == 0) || archive_hold_exists(dir,
-            "m-1")? != (discount == 0) {
+        if archive_hold_exists(dir, "p-7")? != (discount == 0)
+            || archive_hold_exists(dir, "m-1")? != (discount == 0) {
             return Error(Missing("released or retained direct pack"))
         }
         if discount == 0 {
@@ -821,18 +1060,36 @@ fn ap21_historical_pack_budget(d: Dir, c: Clock) -> Result[(), Error] waits {
 @test
 fn archive_decision_survives_genesis_reopen() -> Result[(), ()] {
     let mut fleet: Bytes = list.new()
-    assert(std.hex.decode(mut fleet,
-        b"03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8"))
+    assert(std.hex.decode(
+        mut fleet,
+        b"03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+    ))
     let mut signature: Bytes = list.new()
-    assert(std.hex.decode(mut signature,
-        b"ee2bae2c2f50af5769772ff65a301d5421bc46a5a80ccd9d849c3b4d64cd06855bd7a8081d0721987c70f656b31f0dadc9a49f82c1e2d60913d1cb998d050402"))
+    assert(std.hex.decode(
+        mut signature,
+        b"ee2bae2c2f50af5769772ff65a301d5421bc46a5a80ccd9d849c3b4d64cd06855bd7a8081d0721987c70f656b31f0dadc9a49f82c1e2d60913d1cb998d050402",
+    ))
     let actual = StoreId(hi: 2, lo: 7)
-    let genesis = ArchiveBinding(id: 9, fleet: clone(fleet), group_incarnation: 3,
-        attachment_epoch: 7, sink: ArchiveSink(endpoint: "https://s3.test", aws_region: "us-east-1",
-        bucket: "drill", prefix: "fleet/archive/"), target: Genesis)
-    let decision = ArchivePolicyDecision(request: b"abcdefghijklmnop", binding: clone(genesis),
-        store_id: actual, policy: ArchiveRetentionPolicy(revision: 12, pitr_days: Some(30u32)),
-        committed_at_ms: 1700000000123)
+    let genesis = ArchiveBinding(
+        id: 9,
+        fleet: clone(fleet),
+        group_incarnation: 3,
+        attachment_epoch: 7,
+        sink: ArchiveSink(
+            endpoint: "https://s3.test",
+            aws_region: "us-east-1",
+            bucket: "drill",
+            prefix: "fleet/archive/",
+        ),
+        target: Genesis,
+    )
+    let decision = ArchivePolicyDecision(
+        request: b"abcdefghijklmnop",
+        binding: clone(genesis),
+        store_id: actual,
+        policy: ArchiveRetentionPolicy(revision: 12, pitr_days: Some(30u32)),
+        committed_at_ms: 1700000000123,
+    )
     let proof = ArchivePolicyDecisionProof(decision: clone(decision), signature: take signature)
     assert(authenticated_archive_decision(proof, fleet, genesis, actual) == Some(clone(decision)))
     let mut expected: ArchiveBinding = clone(genesis)

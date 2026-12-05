@@ -12,8 +12,9 @@ pub type ArchiveInventoryRow: codec + send {
     proof: store.ArchivePolicyDecisionProof
 }
 
-fn archive_inventory_declare(mut d: store.Declare) -> Result[store.Table[ArchiveInventoryKey,
-    ArchiveInventoryRow], store.Error] {
+fn archive_inventory_declare(
+    mut d: store.Declare,
+) -> Result[store.Table[ArchiveInventoryKey, ArchiveInventoryRow], store.Error] {
     let key: std.codec.Key[ArchiveInventoryKey] = std.codec.key_of()
     let value: std.codec.Codec[ArchiveInventoryRow] = std.codec.of()
     let table = store.declare_table(mut d, "fleet.archive_lineages", take key, take value)?
@@ -32,8 +33,13 @@ pub fn archive_schedule() -> ArchiveSchedule {
 // Walk the independent inventory, including rows whose Place has been removed.
 // Dispatch one child. Busy retains the cursor so the same row is retried.
 // A refused launch is retried on the next pass and never starves later rows.
-pub fn archive_pump(mut schedule: ArchiveSchedule, d: Deliveries, db: store.Db,
-    claim: MaintenanceClaim, clock: Clock) -> Result[(), MoveError] waits {
+pub fn archive_pump(
+    mut schedule: ArchiveSchedule,
+    d: Deliveries,
+    db: store.Db,
+    claim: MaintenanceClaim,
+    clock: Clock,
+) -> Result[(), MoveError] waits {
     let now = host.mono_ns(clock)
     if now < schedule.due_ns {
         return Ok(())
@@ -47,8 +53,14 @@ pub fn archive_pump(mut schedule: ArchiveSchedule, d: Deliveries, db: store.Db,
         None => Unbounded,
         Some(last) => Excluded(clone(last)),
     }
-    let mut scan = store.scan(reader, store.snapshot(db), d.tables.archive_lineages, take from,
-        Unbounded) ?=> |_| Storage
+    let mut scan = store.scan(
+        reader,
+        store.snapshot(db),
+        d.tables.archive_lineages,
+        take from,
+        Unbounded,
+    )
+        ?=> |_| Storage
     let Some((take key, take row)) = store.next(reader, mut scan) ?=> |_| Storage else {
         schedule.after = None
         schedule.due_ns = std.clock.deadline_after_ms(now, 60000)
@@ -56,18 +68,29 @@ pub fn archive_pump(mut schedule: ArchiveSchedule, d: Deliveries, db: store.Db,
     }
     let decision = view row.proof.decision
     let binding = view decision.binding
-    if key.binding != binding.id || key.epoch != binding.attachment_epoch ||
-        !store.fleet_signed_archive_decision(row.proof, d.signer.public) || row.op_ms == 0 ||
-        int.checked_mul(row.op_ms, 1000000u64) == None || row.expire.generation == 0 || list.len(
-        row.expire.recipient) != 32 {
+    if key.binding != binding.id
+        || key.epoch != binding.attachment_epoch
+        || !store.fleet_signed_archive_decision(row.proof, d.signer.public)
+        || row.op_ms == 0
+        || int.checked_mul(row.op_ms, 1000000u64) == None
+        || row.expire.generation == 0
+        || list.len(row.expire.recipient) != 32 {
         return Error(Storage)
     }
     let job = platform.operator.ArchiveExpiryLaunch(
         control: platform.operator.CatalogStore(hi: claim.control.hi, lo: claim.control.lo),
-        node: claim.node, incarnation: claim.incarnation,
-        lineage: platform.operator.ArchiveMaintenanceLineage(binding: clone(binding),
-        store_id: platform.operator.CatalogStore(hi: decision.store_id.hi,
-        lo: decision.store_id.lo), expire: clone(row.expire), op_ms: row.op_ms))
+        node: claim.node,
+        incarnation: claim.incarnation,
+        lineage: platform.operator.ArchiveMaintenanceLineage(
+            binding: clone(binding),
+            store_id: platform.operator.CatalogStore(
+                hi: decision.store_id.hi,
+                lo: decision.store_id.lo,
+            ),
+            expire: clone(row.expire),
+            op_ms: row.op_ms,
+        ),
+    )
     let co: std.codec.Codec[platform.operator.ArchiveExpiryLaunch] = std.codec.of()
     let mut body: Bytes = clone(b"hirsel archive expiry v1\x00")
     std.codec.encode(co, mut body, job) ?=> |_| Storage

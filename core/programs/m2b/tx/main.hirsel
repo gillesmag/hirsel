@@ -57,8 +57,12 @@ fn seen(tx: m2b.tx.Tx[m2b.table.Account], k: u64) -> Result[i64, m2b.tx.Abort] {
 }
 
 // Moves `amount` from one account to another; returns the payer's new balance.
-fn transfer(mut tx: m2b.tx.Tx[m2b.table.Account], from: u64, to: u64, amount: i64) -> Result[u64,
-    m2b.tx.Abort] {
+fn transfer(
+    mut tx: m2b.tx.Tx[m2b.table.Account],
+    from: u64,
+    to: u64,
+    amount: i64,
+) -> Result[u64, m2b.tx.Abort] {
     let paid = seen(tx, from)?
     let got = seen(tx, to)?
     if paid < amount {
@@ -147,10 +151,13 @@ fn digits[R](o: m2b.tx.Outcome[R], take reads: Log[u64]) -> u64 {
 // leaving 2 with `paid`.
 fn continues(mut t: m2b.table.Table[m2b.table.Account], paid: u64) -> Result[u64, Capacity] {
     let reads: Log[u64] = log.new()
-    match m2b.tx.run(mut t, reads, fn(mut tx: m2b.tx.Tx[m2b.table.Account]) -> Result[u64,
-        m2b.tx.Abort] {
-        transfer(mut tx, 2, 1, 1)
-    })? {
+    match m2b.tx.run(
+        mut t,
+        reads,
+        fn(mut tx: m2b.tx.Tx[m2b.table.Account]) -> Result[u64, m2b.tx.Abort] {
+            transfer(mut tx, 2, 1, 1)
+        },
+    )? {
         Committed(r) => if r == paid {
             Ok(1)
         } else {
@@ -161,8 +168,12 @@ fn continues(mut t: m2b.table.Table[m2b.table.Account], paid: u64) -> Result[u64
 }
 
 // Runs body on t: the outcome's digits, then whether the table was left as b1/b2.
-fn case_of(mut t: m2b.table.Table[m2b.table.Account], body: scoped[view] fn(mut m2b.tx.Tx[
-    m2b.table.Account]) -> Result[u64, m2b.tx.Abort], b1: i64, b2: i64) -> Result[u64, Capacity] {
+fn case_of(
+    mut t: m2b.table.Table[m2b.table.Account],
+    body: scoped[view] fn(mut m2b.tx.Tx[m2b.table.Account]) -> Result[u64, m2b.tx.Abort],
+    b1: i64,
+    b2: i64,
+) -> Result[u64, Capacity] {
     let reads: Log[u64] = log.new()
     let o = m2b.tx.run(mut t, reads, body)?
     let v = digits(o, take reads)
@@ -171,57 +182,92 @@ fn case_of(mut t: m2b.table.Table[m2b.table.Account], body: scoped[view] fn(mut 
 
 pub fn commit() -> Result[u64, Capacity] {
     let mut t = bank()?
-    let v = case_of(mut t, fn(mut tx: m2b.tx.Tx[m2b.table.Account]) -> Result[u64, m2b.tx.Abort] {
-        transfer(mut tx, 1, 2, 5)
-    }, 5, 25)?
+    let v = case_of(
+        mut t,
+        fn(mut tx: m2b.tx.Tx[m2b.table.Account]) -> Result[u64, m2b.tx.Abort] {
+            transfer(mut tx, 1, 2, 5)
+        },
+        5,
+        25,
+    )?
     Ok(v * 10 + continues(mut t, 24)?)
 }
 
 pub fn insufficient() -> Result[u64, Capacity] {
     let mut t = bank()?
-    let v = case_of(mut t, fn(mut tx: m2b.tx.Tx[m2b.table.Account]) -> Result[u64, m2b.tx.Abort] {
-        transfer(mut tx, 1, 2, 50)
-    }, 10, 20)?
+    let v = case_of(
+        mut t,
+        fn(mut tx: m2b.tx.Tx[m2b.table.Account]) -> Result[u64, m2b.tx.Abort] {
+            transfer(mut tx, 1, 2, 50)
+        },
+        10,
+        20,
+    )?
     Ok(v * 10 + continues(mut t, 19)?)
 }
 
 pub fn overflow() -> Result[u64, Capacity] {
     let mut t = bank()?
-    let v = case_of(mut t, fn(mut tx: m2b.tx.Tx[m2b.table.Account]) -> Result[u64, m2b.tx.Abort] {
-        transfer(mut tx, 1, 3, 5)
-    }, 10, 20)?
+    let v = case_of(
+        mut t,
+        fn(mut tx: m2b.tx.Tx[m2b.table.Account]) -> Result[u64, m2b.tx.Abort] {
+            transfer(mut tx, 1, 3, 5)
+        },
+        10,
+        20,
+    )?
     Ok(v * 10 + continues(mut t, 19)?)
 }
 
 pub fn bounds() -> Result[u64, Capacity] {
     let mut t = bank()?
-    let v = case_of(mut t, fn(mut tx: m2b.tx.Tx[m2b.table.Account]) -> Result[u64, m2b.tx.Abort] {
-        out_of_bounds(mut tx, 0)
-    }, 10, 20)?
+    let v = case_of(
+        mut t,
+        fn(mut tx: m2b.tx.Tx[m2b.table.Account]) -> Result[u64, m2b.tx.Abort] {
+            out_of_bounds(mut tx, 0)
+        },
+        10,
+        20,
+    )?
     Ok(v * 10 + continues(mut t, 19)?)
 }
 
 pub fn unwrap() -> Result[u64, Capacity] {
     let mut t = bank()?
-    let v = case_of(mut t, fn(mut tx: m2b.tx.Tx[m2b.table.Account]) -> Result[u64, m2b.tx.Abort] {
-        unwrap_absent(mut tx, 9)
-    }, 10, 20)?
+    let v = case_of(
+        mut t,
+        fn(mut tx: m2b.tx.Tx[m2b.table.Account]) -> Result[u64, m2b.tx.Abort] {
+            unwrap_absent(mut tx, 9)
+        },
+        10,
+        20,
+    )?
     Ok(v * 10 + continues(mut t, 19)?)
 }
 
 pub fn explicit_fail() -> Result[u64, Capacity] {
     let mut t = bank()?
-    let v = case_of(mut t, fn(mut tx: m2b.tx.Tx[m2b.table.Account]) -> Result[u64, m2b.tx.Abort] {
-        explicit(mut tx, 7)
-    }, 10, 20)?
+    let v = case_of(
+        mut t,
+        fn(mut tx: m2b.tx.Tx[m2b.table.Account]) -> Result[u64, m2b.tx.Abort] {
+            explicit(mut tx, 7)
+        },
+        10,
+        20,
+    )?
     Ok(v * 10 + continues(mut t, 19)?)
 }
 
 pub fn refused_alloc() -> Result[u64, Capacity] {
     let mut t = bank()?
-    let v = case_of(mut t, fn(mut tx: m2b.tx.Tx[m2b.table.Account]) -> Result[u64, m2b.tx.Abort] {
-        starved(mut tx, 8)
-    }, 10, 20)?
+    let v = case_of(
+        mut t,
+        fn(mut tx: m2b.tx.Tx[m2b.table.Account]) -> Result[u64, m2b.tx.Abort] {
+            starved(mut tx, 8)
+        },
+        10,
+        20,
+    )?
     Ok(v * 10 + continues(mut t, 19)?)
 }
 
@@ -230,10 +276,13 @@ pub fn refused_alloc() -> Result[u64, Capacity] {
 fn full_in_bound() -> Result[u64, Capacity] {
     let mut t = bank()?
     let reads: Log[u64] = log.new()
-    let o = m2b.tx.run(mut t, reads, fn(mut tx: m2b.tx.Tx[m2b.table.Account]) -> Result[u64,
-        m2b.tx.Abort] {
-        open(mut tx, 5)
-    })?
+    let o = m2b.tx.run(
+        mut t,
+        reads,
+        fn(mut tx: m2b.tx.Tx[m2b.table.Account]) -> Result[u64, m2b.tx.Abort] {
+            open(mut tx, 5)
+        },
+    )?
     let c = match o {
         Refused(c) => c,
         _ => return Ok(1),
@@ -247,9 +296,11 @@ fn full_in_bound() -> Result[u64, Capacity] {
 }
 
 pub fn full() -> Result[u64, Capacity] {
-    match (bound bytes 640 {
-        full_in_bound()
-    }) {
+    match (
+        bound bytes 640 {
+            full_in_bound()
+        }
+    ) {
         Ok(Ok(v)) => Ok(v),
         Ok(Error(_)) => Ok(3),
         Error(_) => Ok(4),
@@ -257,8 +308,12 @@ pub fn full() -> Result[u64, Capacity] {
 }
 
 // Reads both accounts, then overflows: the bench's failing body.
-fn poison(mut tx: m2b.tx.Tx[m2b.table.Account], from: u64, to: u64, amount: i64) -> Result[u64,
-    m2b.tx.Abort] {
+fn poison(
+    mut tx: m2b.tx.Tx[m2b.table.Account],
+    from: u64,
+    to: u64,
+    amount: i64,
+) -> Result[u64, m2b.tx.Abort] {
     let paid = seen(tx, from)?
     let got = seen(tx, to)?
     Ok(int.truncate(paid + got + amount + 9223372036854775807))
@@ -280,15 +335,21 @@ pub fn bench(n: u64) -> Result[u64, Capacity] {
         let to = (i * 7 + 3) % 1000 + 1
         let reads: Log[u64] = log.new()
         let o = if i % 10 == 9 {
-            m2b.tx.run(mut t, reads, fn(mut tx: m2b.tx.Tx[m2b.table.Account]) -> Result[u64,
-                m2b.tx.Abort] {
-                poison(mut tx, from, to, 1)
-            })?
+            m2b.tx.run(
+                mut t,
+                reads,
+                fn(mut tx: m2b.tx.Tx[m2b.table.Account]) -> Result[u64, m2b.tx.Abort] {
+                    poison(mut tx, from, to, 1)
+                },
+            )?
         } else {
-            m2b.tx.run(mut t, reads, fn(mut tx: m2b.tx.Tx[m2b.table.Account]) -> Result[u64,
-                m2b.tx.Abort] {
-                transfer(mut tx, from, to, 1)
-            })?
+            m2b.tx.run(
+                mut t,
+                reads,
+                fn(mut tx: m2b.tx.Tx[m2b.table.Account]) -> Result[u64, m2b.tx.Abort] {
+                    transfer(mut tx, from, to, 1)
+                },
+            )?
         }
         match o {
             Committed(r) => {

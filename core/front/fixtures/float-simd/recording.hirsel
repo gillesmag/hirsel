@@ -1,15 +1,22 @@
 cold fn packet(a: Simd[f64, 4], b: Simd[f64, 4], c: Simd[f64, 4]) -> Simd[f64, 4] {
     simd.mul_add(a, b, c)
 }
+
 cold fn fused(word: u64) -> u64 {
     let a: Simd[f64, 4] = simd.splat(float.from_bits64(word))
     let b: Simd[f64, 4] = simd.splat(float.from_bits64(0x3feffffffffffffeu64))
     let c: Simd[f64, 4] = simd.splat(-1.0f64)
     float.to_bits64(simd.extract(packet(a, b, c), 3))
 }
-cold fn invoke(f: fn(u64) -> u64, word: u64) -> u64 { f(word) }
+
+cold fn invoke(f: fn(u64) -> u64, word: u64) -> u64 {
+    f(word)
+}
+
 pub fn main(output: Stdout) -> Result[(), Exit] waits {
-    if swizzle_32_32(255) != 6182210682794503310 { return Error(Exit(status: 6)) }
+    if swizzle_32_32(255) != 6182210682794503310 {
+        return Error(Exit(status: 6))
+    }
     if invoke(fused, 0x3ff0000000000001u64) != 0xb970000000000000u64 {
         return Error(Exit(status: 7))
     }

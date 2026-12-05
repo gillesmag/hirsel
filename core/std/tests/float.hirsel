@@ -211,14 +211,19 @@ fn parsed(s: String) -> u64 {
 // '.', 'e', ':' (one above '9') or '/' (one below '0').
 // expect: run digit_words() = true
 fn digit_words() -> bool {
-    parsed("12345678") == 0x41678C29C0000000 && parsed("123456789") == 0x419D6F3454000000 && parsed(
-        "0.1234567") == 0x3FBF9ADBB8F8DA72 && parsed("0.12345678") == 0x3FBF9ADD1091C895 && parsed(
-        "0.123456789") == 0x3FBF9ADD3739635F && parsed("0.1234567890123456") ==
-        0x3FBF9ADD3746F659 && parsed("0.12345678901234567") == 0x3FBF9ADD3746F65E && parsed(
-        "1.1234567e5") == 0x40FB6D9AB851EB85 && parsed("1234567.5") == 0x4132D68780000000 && parsed(
-        "12345678.12345678") == 0x41678C29C3F35BA2 && parsed("98765432109876543.5e-3") ==
-        0x42D674E79FCECD23 && error64(float.parse64("1.1234567:")) == 109 && error64(float.parse64(
-        "1.1234567/")) == 109
+    parsed("12345678") == 0x41678C29C0000000
+        && parsed("123456789") == 0x419D6F3454000000
+        && parsed("0.1234567") == 0x3FBF9ADBB8F8DA72
+        && parsed("0.12345678") == 0x3FBF9ADD1091C895
+        && parsed("0.123456789") == 0x3FBF9ADD3739635F
+        && parsed("0.1234567890123456") == 0x3FBF9ADD3746F659
+        && parsed("0.12345678901234567") == 0x3FBF9ADD3746F65E
+        && parsed("1.1234567e5") == 0x40FB6D9AB851EB85
+        && parsed("1234567.5") == 0x4132D68780000000
+        && parsed("12345678.12345678") == 0x41678C29C3F35BA2
+        && parsed("98765432109876543.5e-3") == 0x42D674E79FCECD23
+        && error64(float.parse64("1.1234567:")) == 109
+        && error64(float.parse64("1.1234567/")) == 109
 }
 
 // 19 significant digits fit the mantissa exactly; a 20th, zero or not, is past it (2^64
@@ -226,14 +231,16 @@ fn digit_words() -> bool {
 // however many there are.
 // expect: run significant_digits() = true
 fn significant_digits() -> bool {
-    parsed("1234567890123456789") == 0x43B12210F47DE981 && parsed("12345678901234567890") ==
-        0x43E56A95319D63E1 && parsed("12345678901234567891") == 0x43E56A95319D63E1 && parsed(
-        "18446744073709551616") == 0x43F0000000000000 && parsed("99999999999999999999") ==
-        0x4415AF1D78B58C40 && parsed("123456789012345678901234") == 0x44BA249B1F10A06D && parsed(
-        "0.0000000000000000000001234567890123456789") == 0x3B62A800D163332F && parsed(
-        "0.00000000000000000000012345678901234567891") == 0x3B62A800D163332F && parsed(
-        "1000000000000000000000000.0000000000001") == 0x44EA784379D99DB4 && parsed(
-        "0.30000000000000000000000000000001") == 0x3FD3333333333333
+    parsed("1234567890123456789") == 0x43B12210F47DE981
+        && parsed("12345678901234567890") == 0x43E56A95319D63E1
+        && parsed("12345678901234567891") == 0x43E56A95319D63E1
+        && parsed("18446744073709551616") == 0x43F0000000000000
+        && parsed("99999999999999999999") == 0x4415AF1D78B58C40
+        && parsed("123456789012345678901234") == 0x44BA249B1F10A06D
+        && parsed("0.0000000000000000000001234567890123456789") == 0x3B62A800D163332F
+        && parsed("0.00000000000000000000012345678901234567891") == 0x3B62A800D163332F
+        && parsed("1000000000000000000000000.0000000000001") == 0x44EA784379D99DB4
+        && parsed("0.30000000000000000000000000000001") == 0x3FD3333333333333
 }
 
 // Exact halfway points, written out in full: 1 + 2^-53 ties down to 1 and 1 + 3 x 2^-53
@@ -242,19 +249,27 @@ fn significant_digits() -> bool {
 // largest finite and 2^1024 ties to the infinity, one less is the largest finite.
 // expect: run exact_halfways() = true
 fn exact_halfways() -> bool {
-    parsed("1.00000000000000011102230246251565404236316680908203125") == 0x3FF0000000000000 &&
-        parsed("1.00000000000000011102230246251565404236316680908203126") == 0x3FF0000000000001 &&
-        parsed("1.00000000000000033306690738754696212708950042724609375") == 0x3FF0000000000002 &&
-        parsed(
-        "2.4703282292062327208828439643411068618252990130716238221279284125033775363e-324") == 0 &&
-        parsed(
-        "2.4703282292062327208828439643411068618252990130716238221279284125033775364e-324") == 1 &&
-        parsed("2.2250738585072014e-308") == 0x0010000000000000 && parsed("123456789e-330") ==
-        0x19 && error64(float.parse64(
-        "179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017977587207096330286416692887910946555547851940402630657488671505820681908902000708383676273854845817711531764475730270069855571366959622842914819860834936475292719074168444365510704342711559699508093042880177904174497792")) ==
-        3 && parsed(
-        "179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017977587207096330286416692887910946555547851940402630657488671505820681908902000708383676273854845817711531764475730270069855571366959622842914819860834936475292719074168444365510704342711559699508093042880177904174497791") ==
-        0x7FEFFFFFFFFFFFFF
+    parsed("1.00000000000000011102230246251565404236316680908203125") == 0x3FF0000000000000
+        && parsed("1.00000000000000011102230246251565404236316680908203126") == 0x3FF0000000000001
+        && parsed("1.00000000000000033306690738754696212708950042724609375") == 0x3FF0000000000002
+        && parsed(
+            "2.4703282292062327208828439643411068618252990130716238221279284125033775363e-324",
+        )
+            == 0
+        && parsed(
+            "2.4703282292062327208828439643411068618252990130716238221279284125033775364e-324",
+        )
+            == 1
+        && parsed("2.2250738585072014e-308") == 0x0010000000000000
+        && parsed("123456789e-330") == 0x19
+        && error64(float.parse64(
+            "179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017977587207096330286416692887910946555547851940402630657488671505820681908902000708383676273854845817711531764475730270069855571366959622842914819860834936475292719074168444365510704342711559699508093042880177904174497792",
+        ))
+            == 3
+        && parsed(
+            "179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017977587207096330286416692887910946555547851940402630657488671505820681908902000708383676273854845817711531764475730270069855571366959622842914819860834936475292719074168444365510704342711559699508093042880177904174497791",
+        )
+            == 0x7FEFFFFFFFFFFFFF
 }
 
 // 0x3F800000.
@@ -307,8 +322,9 @@ const ABOVE_F32_MIDPOINT: f32 = 1.000000059604644775390625000001 + 0.0
 fn literal_binary32_rounding() -> u32 {
     let direct: f32 = 1.000000059604644775390625000001
     let sequential: f32 = (1.0 + 0.000000059604644775390625) - 1.0
-    if float.to_bits32(direct) != 0x3f800001 || float.to_bits32(ABOVE_F32_MIDPOINT) != 0x3f800001 ||
-        float.to_bits32(sequential) != 0 {
+    if float.to_bits32(direct) != 0x3f800001
+        || float.to_bits32(ABOVE_F32_MIDPOINT) != 0x3f800001
+        || float.to_bits32(sequential) != 0 {
         return 0
     }
     let folded: f32 = 1.000000059604644775390625000001 + 0.0
@@ -354,49 +370,59 @@ fn shown(x: f64) -> String {
 // 0.5 -> 0.
 // expect: run fixed_ties_to_even() = true
 fn fixed_ties_to_even() -> bool {
-    fixed(0.125, 2) == "0.12" && fixed(0.375, 2) == "0.38" && fixed(2.5, 0) == "2" && fixed(3.5,
-        0) == "4" && fixed(0.5, 0) == "0"
+    fixed(0.125, 2) == "0.12"
+        && fixed(0.375, 2) == "0.38"
+        && fixed(2.5, 0) == "2"
+        && fixed(3.5, 0) == "4"
+        && fixed(0.5, 0) == "0"
 }
 
 // A carry through every digit adds one in front: 9.5 -> 10, 99.5 -> 100, 9.875 -> 9.88,
 // 9.996 (above 9.995) -> 10.00.
 // expect: run fixed_carry() = true
 fn fixed_carry() -> bool {
-    fixed(9.5, 0) == "10" && fixed(99.5, 0) == "100" && fixed(9.875, 2) == "9.88" && fixed(9.996,
-        2) == "10.00"
+    fixed(9.5, 0) == "10"
+        && fixed(99.5, 0) == "100"
+        && fixed(9.875, 2) == "9.88"
+        && fixed(9.996, 2) == "10.00"
 }
 
 // 0.1 is 0.1000000000000000055511151231257827...: places 18 to 20 are 555, then 1.
 // expect: run fixed_exact_digits() = true
 fn fixed_exact_digits() -> bool {
-    fixed(0.1, 1) == "0.1" && fixed(0.1, 20) == "0.10000000000000000555" && fixed(0.3, 7) ==
-        "0.3000000" && fixed(123456.789, 7) == "123456.7890000"
+    fixed(0.1, 1) == "0.1"
+        && fixed(0.1, 20) == "0.10000000000000000555"
+        && fixed(0.3, 7) == "0.3000000"
+        && fixed(123456.789, 7) == "123456.7890000"
 }
 
 // 2^-30 = 0.000000000931322574615478515625 exactly, padded to 40 places; 1e22 is exact.
 // expect: run fixed_wide() = true
 fn fixed_wide() -> bool {
-    fixed(float.from_bits64(0x3E10000000000000), 40) ==
-        "0.0000000009313225746154785156250000000000" && fixed(1e22, 1) ==
-        "10000000000000000000000.0"
+    fixed(float.from_bits64(0x3E10000000000000), 40) == "0.0000000009313225746154785156250000000000"
+        && fixed(1e22, 1) == "10000000000000000000000.0"
 }
 
 // The sign bit always prints, also when the value rounds to zero; zero has one whole
 // digit; NaN has no sign.
 // expect: run fixed_signs_and_specials() = true
 fn fixed_signs_and_specials() -> bool {
-    fixed(-0.0, 1) == "-0.0" && fixed(-0.00000001, 7) == "-0.0000000" && fixed(0.0, 0) == "0" &&
-        fixed(-2.25, 1) == "-2.2" && fixed(float.from_bits64(0x7FF0000000000000), 3) == "inf" &&
-        fixed(float.from_bits64(0xFFF0000000000000), 3) == "-inf" && fixed(float.from_bits64(
-        0xFFF8000000000000), 3) == "NaN"
+    fixed(-0.0, 1) == "-0.0"
+        && fixed(-0.00000001, 7) == "-0.0000000"
+        && fixed(0.0, 0) == "0"
+        && fixed(-2.25, 1) == "-2.2"
+        && fixed(float.from_bits64(0x7FF0000000000000), 3) == "inf"
+        && fixed(float.from_bits64(0xFFF0000000000000), 3) == "-inf"
+        && fixed(float.from_bits64(0xFFF8000000000000), 3) == "NaN"
 }
 
 // 1e300's exact value has 301 whole digits, beginning 1000000000000000052504760255204420.
 // expect: run fixed_huge() = true
 fn fixed_huge() -> bool {
     let s = fixed(1e300, 7)
-    string.byte_len(s) == 309 && string.starts_with(s, "1000000000000000052504760255204420") &&
-        string.ends_with(s, "6865459400540160.0000000")
+    string.byte_len(s) == 309
+        && string.starts_with(s, "1000000000000000052504760255204420")
+        && string.ends_with(s, "6865459400540160.0000000")
 }
 
 fn shown_json(x: f64) -> String {
@@ -409,12 +435,22 @@ fn shown_json(x: f64) -> String {
 // stays in both layouts (1.05, 1.05e-7; Python repr and serde_json).
 // expect: run shown_plain() = true
 fn shown_plain() -> bool {
-    shown(0.1) == "0.1" && shown(1.0) == "1" && shown(-0.0) == "-0" && shown(0.0) == "0" && shown(
-        123.456) == "123.456" && shown(1e21) == "1000000000000000000000" && shown(1e-7) ==
-        "0.0000001" && shown(0.1 + 0.2) == "0.30000000000000004" && shown(1.05) == "1.05" &&
-        shown_json(1.05e-7) == "1.05e-7" && shown_json(1.0) == "1.0" && shown_json(-0.0) ==
-        "-0.0" && shown_json(1e-5) == "0.00001" && shown_json(1e-6) == "1e-6" && shown_json(1e16) ==
-        "1e+16" && shown_json(float.from_bits64(0x7ff0000000000000)) == "null"
+    shown(0.1) == "0.1"
+        && shown(1.0) == "1"
+        && shown(-0.0) == "-0"
+        && shown(0.0) == "0"
+        && shown(123.456) == "123.456"
+        && shown(1e21) == "1000000000000000000000"
+        && shown(1e-7) == "0.0000001"
+        && shown(0.1 + 0.2) == "0.30000000000000004"
+        && shown(1.05) == "1.05"
+        && shown_json(1.05e-7) == "1.05e-7"
+        && shown_json(1.0) == "1.0"
+        && shown_json(-0.0) == "-0.0"
+        && shown_json(1e-5) == "0.00001"
+        && shown_json(1e-6) == "1e-6"
+        && shown_json(1e16) == "1e+16"
+        && shown_json(float.from_bits64(0x7ff0000000000000)) == "null"
 }
 
 // Powers of two: below 2^64 the gap is half the gap above, which makes the shortest
@@ -422,9 +458,9 @@ fn shown_plain() -> bool {
 // likewise 2^-44 is 5.684341886080802e-14, and 2^60 is 1.152921504606847e18.
 // expect: run shown_powers_of_two() = true
 fn shown_powers_of_two() -> bool {
-    shown(float.from_bits64(0x43F0000000000000)) == "18446744073709552000" && shown(
-        float.from_bits64(0x3D30000000000000)) == "0.00000000000005684341886080802" && shown(
-        float.from_bits64(0x43B0000000000000)) == "1152921504606847000"
+    shown(float.from_bits64(0x43F0000000000000)) == "18446744073709552000"
+        && shown(float.from_bits64(0x3D30000000000000)) == "0.00000000000005684341886080802"
+        && shown(float.from_bits64(0x43B0000000000000)) == "1152921504606847000"
 }
 
 // The extremes: 5e-324 is "0." then 323 zeros then 5; the largest finite is
@@ -434,14 +470,20 @@ fn shown_extremes() -> bool {
     let tiny = shown(float.from_bits64(1))
     let big = shown(float.from_bits64(0x7FEFFFFFFFFFFFFF))
     let normal = shown(float.from_bits64(0x0010000000000000))
-    string.byte_len(tiny) == 326 && string.ends_with(tiny, "05") && string.starts_with(tiny,
-        "0.000") && string.byte_len(big) == 309 && string.starts_with(big, "179769313486231570") &&
-        string.ends_with(big, "000") && string.byte_len(normal) == 326 && string.ends_with(normal,
-        "22250738585072014") && shown_json(float.from_bits64(1)) == "5e-324" && shown_json(
-        float.from_bits64(2)) == "1e-323" && shown_json(float.from_bits64(0x0010000000000000)) ==
-        "2.2250738585072014e-308" && shown_json(float.from_bits64(0x7FEFFFFFFFFFFFFF)) ==
-        "1.7976931348623157e+308" && shown_json(float.from_bits64(0x44b52d02c7e14af6)) == "1e+23" &&
-        shown_json(float.from_bits64(0x44b52d02c7e14af7)) == "1.0000000000000001e+23"
+    string.byte_len(tiny) == 326
+        && string.ends_with(tiny, "05")
+        && string.starts_with(tiny, "0.000")
+        && string.byte_len(big) == 309
+        && string.starts_with(big, "179769313486231570")
+        && string.ends_with(big, "000")
+        && string.byte_len(normal) == 326
+        && string.ends_with(normal, "22250738585072014")
+        && shown_json(float.from_bits64(1)) == "5e-324"
+        && shown_json(float.from_bits64(2)) == "1e-323"
+        && shown_json(float.from_bits64(0x0010000000000000)) == "2.2250738585072014e-308"
+        && shown_json(float.from_bits64(0x7FEFFFFFFFFFFFFF)) == "1.7976931348623157e+308"
+        && shown_json(float.from_bits64(0x44b52d02c7e14af6)) == "1e+23"
+        && shown_json(float.from_bits64(0x44b52d02c7e14af7)) == "1.0000000000000001e+23"
 }
 
 // expect: run shortest_pairs() = true
@@ -465,26 +507,31 @@ fn ulps(x: f64, want: u64) -> u64 {
 
 // expect: run exp_ordinary() = true
 fn exp_ordinary() -> bool {
-    ulps(1.0, 0x4005bf0a8b145769) <= 1 && ulps(-1.0, 0x3fd78b56362cef38) <= 1 && ulps(0.5,
-        0x3ffa61298e1e069c) <= 1 && ulps(0.3, 0x3ff599058c8c1a96) <= 1 && ulps(10.0,
-        0x40d5829dcf950560) <= 1 && ulps(-20.0, 0x3e21b48655f37267) <= 1 && ulps(100.0,
-        0x48f3494a9b171bf5) <= 1
+    ulps(1.0, 0x4005bf0a8b145769) <= 1
+        && ulps(-1.0, 0x3fd78b56362cef38) <= 1
+        && ulps(0.5, 0x3ffa61298e1e069c) <= 1
+        && ulps(0.3, 0x3ff599058c8c1a96) <= 1
+        && ulps(10.0, 0x40d5829dcf950560) <= 1
+        && ulps(-20.0, 0x3e21b48655f37267) <= 1
+        && ulps(100.0, 0x48f3494a9b171bf5) <= 1
 }
 
 // Both reduction branches meet near 0.5 ln2 and 1.5 ln2: e^(0.5 ln2) = sqrt 2,
 // e^(1.5 ln2) = 2 sqrt 2.
 // expect: run exp_reduction_edges() = true
 fn exp_reduction_edges() -> bool {
-    ulps(0.34657359027997264, 0x3ff6a09e667f3bcc) <= 1 && ulps(1.0397207708399179,
-        0x4006a09e667f3bcc) <= 1
+    ulps(0.34657359027997264, 0x3ff6a09e667f3bcc) <= 1
+        && ulps(1.0397207708399179, 0x4006a09e667f3bcc) <= 1
 }
 
 // Near overflow, deep in the subnormals (the k < -1021 path), and the tiny-x path.
 // expect: run exp_range_ends() = true
 fn exp_range_ends() -> bool {
-    ulps(709.7, 0x7fed75ae7a50ee14) <= 1 && ulps(-708.5, 0x000e6cf6d08897ac) <= 1 && ulps(-740.0,
-        0x55) <= 1 && ulps(-745.1, 0x1) <= 1 && ulps(float.from_bits64(0x3E10000000000000),
-        0x3ff0000000400000) <= 1
+    ulps(709.7, 0x7fed75ae7a50ee14) <= 1
+        && ulps(-708.5, 0x000e6cf6d08897ac) <= 1
+        && ulps(-740.0, 0x55) <= 1
+        && ulps(-745.1, 0x1) <= 1
+        && ulps(float.from_bits64(0x3E10000000000000), 0x3ff0000000400000) <= 1
 }
 
 fn e(x: u64) -> u64 {
@@ -495,10 +542,13 @@ fn e(x: u64) -> u64 {
 // exp(NaN) is NaN.
 // expect: run exp_specials() = true
 fn exp_specials() -> bool {
-    e(0) == 0x3ff0000000000000 && e(0x8000000000000000) == 0x3ff0000000000000 && float.to_bits64(
-        float.exp(709.8)) == 0x7ff0000000000000 && float.to_bits64(float.exp(-745.2)) == 0 && e(
-        0xfff0000000000000) == 0 && e(0x7ff0000000000000) == 0x7ff0000000000000 && !float.is_finite(
-        float.exp(float.from_bits64(0x7ff8000000000000)))
+    e(0) == 0x3ff0000000000000
+        && e(0x8000000000000000) == 0x3ff0000000000000
+        && float.to_bits64(float.exp(709.8)) == 0x7ff0000000000000
+        && float.to_bits64(float.exp(-745.2)) == 0
+        && e(0xfff0000000000000) == 0
+        && e(0x7ff0000000000000) == 0x7ff0000000000000
+        && !float.is_finite(float.exp(float.from_bits64(0x7ff8000000000000)))
 }
 
 // FORM #97: a NaN that a library body returns reaches to_bits64 as the canonical NaN.
@@ -508,8 +558,8 @@ fn exp_specials() -> bool {
 fn exp_nan(b: u64) -> bool {
     let inf = float.from_bits64(b)
     let n = inf - inf
-    float.to_bits64(float.exp(n)) == 0x7ff8000000000000 && float.to_bits64(float.exp(-n)) ==
-        0x7ff8000000000000
+    float.to_bits64(float.exp(n)) == 0x7ff8000000000000
+        && float.to_bits64(float.exp(-n)) == 0x7ff8000000000000
 }
 
 // Source: Nigel Tao's parse-number-fxx-test-data, data/more-test-cases.txt,
@@ -520,8 +570,8 @@ fn nigel_parse_numbers() -> bool {
     let mut at: u64 = 0
     while at < string.byte_len(data) {
         let end = option.unwrap(string.find(data, at, "\n"))
-        let want32: u32 = int.narrow(result.unwrap(int.parse_uint(string.slice(data, at + 5, at +
-            13), 16)))
+        let want32: u32 = int
+            .narrow(result.unwrap(int.parse_uint(string.slice(data, at + 5, at + 13), 16)))
         let want64 = result.unwrap(int.parse_uint(string.slice(data, at + 14, at + 30), 16))
         let input = string.slice(data, at + 31, end)
         let pass32 = match float.parse32(input) {
@@ -546,7 +596,10 @@ fn nigel_parse_numbers() -> bool {
 // Apache-2.0. Convert the expected spelling to coefficient and power of ten.
 // expect: run ryu_shortest64() = true
 fn ryu_shortest64() -> bool {
-    let cases: Inline[(u64, u64, i64), 19] =[
+    let cases: Inline[
+        (u64, u64, i64),
+        19,
+    ] = [
         (0x431189440e9c8000, 1234, 12),
         (0x4345eb951243a000, 1234, 13),
         (0x5a8450037881b9b7, 11, 127),
@@ -579,7 +632,7 @@ fn ryu_shortest64() -> bool {
 // Expected coefficients and exponents from Ryū 1.0.23.
 // expect: run shortest64_boundaries() = 0
 fn shortest64_boundaries() -> u64 {
-    let cases: Inline[(u64, u64, i64), 19] =[
+    let cases: Inline[(u64, u64, i64), 19] = [
         // Smallest subnormals and the transition to normal values.
         (0x0000000000000001, 5, -324),
         (0x0000000000000002, 1, -323),
@@ -624,7 +677,7 @@ fn shortest64_boundaries() -> u64 {
 // and exact decimal ties from tests/f2s_test.rs.
 // expect: run ryu_shortest32_boundaries() = 0
 fn ryu_shortest32_boundaries() -> u64 {
-    let cases: Inline[(u32, u64, i64), 180] =[
+    let cases: Inline[(u32, u64, i64), 180] = [
         // 10^-45
         (0x00000000, 0, 0),
         (0x00000001, 1, -45),
@@ -904,39 +957,122 @@ fn ryu_shortest32_boundaries() -> u64 {
 
 // Binary64 results from Rust libm 0.2.16. The inputs exercise signed zero,
 // subnormals, cancellation near quadrants, large reduction and nonfinite values.
-const TRIG_CASES: Inline[(u64, u64, u64, u64, u64), 16] =[
-    (0x0000000000000000, 0x0000000000000000, 0x3ff0000000000000, 0x0000000000000000,
-        0x3ff0000000000000),
-    (0x8000000000000000, 0x8000000000000000, 0x3ff0000000000000, 0x8000000000000000,
-        0x3ff0000000000000),
-    (0x0000000000000001, 0x0000000000000001, 0x3ff0000000000000, 0x0000000000000001,
-        0x3ff0000000000000),
-    (0x3e47000000000000, 0x3e47000000000000, 0x3fefffffffffffff, 0x3e47000000000000,
-        0x3fefffffffffffff),
-    (0x400921fb000fd5dd, 0x3ea50d15ced1a4a2, 0xbfeffffffffff913, 0x3ea50d15ced1a4a2,
-        0xbfeffffffffff913),
-    (0x413921fb00000000, 0xbfd4b02e5be91e9e, 0x3fee4831257a62da, 0xbfd4b02e5be91e9e,
-        0x3fee4831257a62da),
-    (0x5fe123456789abcd, 0xbfb2f494fd40206e, 0x3fefe9832f3da6ff, 0xbfb2f494fd40206e,
-        0x3fefe9832f3da6ff),
-    (0x7fefffffffffffff, 0x3f7452fc98b34e97, 0xbfefffe62ecfab75, 0x3f7452fc98b34e97,
-        0xbfefffe62ecfab75),
-    (0xffefffffffffffff, 0xbf7452fc98b34e97, 0xbfefffe62ecfab75, 0xbf7452fc98b34e97,
-        0xbfefffe62ecfab75),
-    (0x7ff0000000000000, 0x7ff8000000000000, 0x7ff8000000000000, 0x7ff8000000000000,
-        0x7ff8000000000000),
-    (0xfff0000000000000, 0x7ff8000000000000, 0x7ff8000000000000, 0x7ff8000000000000,
-        0x7ff8000000000000),
-    (0x7ff8000000000000, 0x7ff8000000000000, 0x7ff8000000000000, 0x7ff8000000000000,
-        0x7ff8000000000000),
-    (0xb87fcfc4114cc3af, 0xb87fcfc4114cc3af, 0x3ff0000000000000, 0xb87fcfc4114cc3af,
-        0x3ff0000000000000),
-    (0x7cc7b935f9787110, 0xbfe9f127718fd9f8, 0x3fe2bc3dee4e575f, 0xbfe9f127718fd9f8,
-        0x3fe2bc3dee4e575f),
-    (0x63330c9e7dd6fcaa, 0xbfb553aa39230037, 0x3fefe38600045430, 0xbfb553aa39230037,
-        0x3fefe38600045430),
-    (0xdfd08564f85c148f, 0xbfe458decf466e69, 0xbfe8b2b32ad3521a, 0xbfe458decf466e69,
-        0xbfe8b2b32ad3521a),
+const TRIG_CASES: Inline[
+    (u64, u64, u64, u64, u64),
+    16,
+] = [
+    (
+        0x0000000000000000,
+        0x0000000000000000,
+        0x3ff0000000000000,
+        0x0000000000000000,
+        0x3ff0000000000000,
+    ),
+    (
+        0x8000000000000000,
+        0x8000000000000000,
+        0x3ff0000000000000,
+        0x8000000000000000,
+        0x3ff0000000000000,
+    ),
+    (
+        0x0000000000000001,
+        0x0000000000000001,
+        0x3ff0000000000000,
+        0x0000000000000001,
+        0x3ff0000000000000,
+    ),
+    (
+        0x3e47000000000000,
+        0x3e47000000000000,
+        0x3fefffffffffffff,
+        0x3e47000000000000,
+        0x3fefffffffffffff,
+    ),
+    (
+        0x400921fb000fd5dd,
+        0x3ea50d15ced1a4a2,
+        0xbfeffffffffff913,
+        0x3ea50d15ced1a4a2,
+        0xbfeffffffffff913,
+    ),
+    (
+        0x413921fb00000000,
+        0xbfd4b02e5be91e9e,
+        0x3fee4831257a62da,
+        0xbfd4b02e5be91e9e,
+        0x3fee4831257a62da,
+    ),
+    (
+        0x5fe123456789abcd,
+        0xbfb2f494fd40206e,
+        0x3fefe9832f3da6ff,
+        0xbfb2f494fd40206e,
+        0x3fefe9832f3da6ff,
+    ),
+    (
+        0x7fefffffffffffff,
+        0x3f7452fc98b34e97,
+        0xbfefffe62ecfab75,
+        0x3f7452fc98b34e97,
+        0xbfefffe62ecfab75,
+    ),
+    (
+        0xffefffffffffffff,
+        0xbf7452fc98b34e97,
+        0xbfefffe62ecfab75,
+        0xbf7452fc98b34e97,
+        0xbfefffe62ecfab75,
+    ),
+    (
+        0x7ff0000000000000,
+        0x7ff8000000000000,
+        0x7ff8000000000000,
+        0x7ff8000000000000,
+        0x7ff8000000000000,
+    ),
+    (
+        0xfff0000000000000,
+        0x7ff8000000000000,
+        0x7ff8000000000000,
+        0x7ff8000000000000,
+        0x7ff8000000000000,
+    ),
+    (
+        0x7ff8000000000000,
+        0x7ff8000000000000,
+        0x7ff8000000000000,
+        0x7ff8000000000000,
+        0x7ff8000000000000,
+    ),
+    (
+        0xb87fcfc4114cc3af,
+        0xb87fcfc4114cc3af,
+        0x3ff0000000000000,
+        0xb87fcfc4114cc3af,
+        0x3ff0000000000000,
+    ),
+    (
+        0x7cc7b935f9787110,
+        0xbfe9f127718fd9f8,
+        0x3fe2bc3dee4e575f,
+        0xbfe9f127718fd9f8,
+        0x3fe2bc3dee4e575f,
+    ),
+    (
+        0x63330c9e7dd6fcaa,
+        0xbfb553aa39230037,
+        0x3fefe38600045430,
+        0xbfb553aa39230037,
+        0x3fefe38600045430,
+    ),
+    (
+        0xdfd08564f85c148f,
+        0xbfe458decf466e69,
+        0xbfe8b2b32ad3521a,
+        0xbfe458decf466e69,
+        0xbfe8b2b32ad3521a,
+    ),
 ]
 
 // expect: run trig_libm_bits() = 0
@@ -945,8 +1081,10 @@ fn trig_libm_bits() -> u64 {
         let (input, sin_bits, cos_bits, pair_sin_bits, pair_cos_bits) = TRIG_CASES[i]
         let x = float.from_bits64(input)
         let (s, c) = float.sin_cos(x)
-        if float.to_bits64(float.sin(x)) != sin_bits || float.to_bits64(float.cos(x)) != cos_bits ||
-            float.to_bits64(s) != pair_sin_bits || float.to_bits64(c) != pair_cos_bits {
+        if float.to_bits64(float.sin(x)) != sin_bits
+            || float.to_bits64(float.cos(x)) != cos_bits
+            || float.to_bits64(s) != pair_sin_bits
+            || float.to_bits64(c) != pair_cos_bits {
             return i + 1
         }
     }
@@ -966,28 +1104,71 @@ fn ln_pow_specials() -> bool {
     let two: u64 = 0x4000000000000000
     let three: u64 = 0x4008000000000000
     let half: u64 = 0x3fe0000000000000
-    let logs: Inline[(u64, u64), 7] =[(unity, 0), (0, sign | inf), (sign, sign | inf), (sign |
-        unity, nan), (inf, inf), (sign | inf, nan), (nan, nan)]
+    let logs: Inline[
+        (u64, u64),
+        7,
+    ] = [
+        (unity, 0),
+        (0, sign | inf),
+        (sign, sign | inf),
+        (sign | unity, nan),
+        (inf, inf),
+        (sign | inf, nan),
+        (nan, nan),
+    ]
     for row in logs {
         let (x, want) = row
         if float.to_bits64(float.ln(float.from_bits64(x))) != want {
             return false
         }
     }
-    let powers: Inline[(u64, u64, u64), 42] =[(nan, 0, unity), (nan, sign, unity), (unity, nan,
-        unity), (nan, unity, nan), (two, nan, nan), (sign | unity, nan, nan), (sign | unity, inf,
-        unity), (sign | unity, sign | inf, unity), (two, inf, inf), (two, sign | inf, 0), (sign |
-        half, inf, 0), (sign | half, sign | inf, inf), (0, half, 0), (0, sign | half, inf), (sign,
-        three, sign), (sign, two, 0), (sign, sign | three, sign | inf), (sign, sign | two, inf), (
-        sign, half, 0), (inf, three, inf), (inf, sign | three, 0), (sign | inf, three, sign | inf),
-        (sign | inf, two, inf), (sign | inf, half, inf), (sign | inf, sign | three, sign), (sign |
-        inf, sign | half, 0), (sign | two, half, nan), (sign | two, sign | half, nan), (sign |
-        unity, 0x433fffffffffffff, sign | unity), (sign | unity, 0x4340000000000000, unity), (sign |
-        unity, 0x4330000000000001, sign | unity), (sign | unity, 0x432fffffffffffff, nan), (two,
-        0x7fefffffffffffff, inf), (two, 0xffefffffffffffff, 0), (half, 0x7fefffffffffffff, 0), (
-        half, 0xffefffffffffffff, inf), (two, 1, unity), (sign | two, 1, nan), (sign | two,
-        0x4090040000000000, sign | inf), (sign | two, 0xc090cc0000000000, sign), (two,
-        0xc090cc0000000000, 0), (sign | two, 0x4007ffffffffffff, nan)]
+    let powers: Inline[
+        (u64, u64, u64),
+        42,
+    ] = [
+        (nan, 0, unity),
+        (nan, sign, unity),
+        (unity, nan, unity),
+        (nan, unity, nan),
+        (two, nan, nan),
+        (sign | unity, nan, nan),
+        (sign | unity, inf, unity),
+        (sign | unity, sign | inf, unity),
+        (two, inf, inf),
+        (two, sign | inf, 0),
+        (sign | half, inf, 0),
+        (sign | half, sign | inf, inf),
+        (0, half, 0),
+        (0, sign | half, inf),
+        (sign, three, sign),
+        (sign, two, 0),
+        (sign, sign | three, sign | inf),
+        (sign, sign | two, inf),
+        (sign, half, 0),
+        (inf, three, inf),
+        (inf, sign | three, 0),
+        (sign | inf, three, sign | inf),
+        (sign | inf, two, inf),
+        (sign | inf, half, inf),
+        (sign | inf, sign | three, sign),
+        (sign | inf, sign | half, 0),
+        (sign | two, half, nan),
+        (sign | two, sign | half, nan),
+        (sign | unity, 0x433fffffffffffff, sign | unity),
+        (sign | unity, 0x4340000000000000, unity),
+        (sign | unity, 0x4330000000000001, sign | unity),
+        (sign | unity, 0x432fffffffffffff, nan),
+        (two, 0x7fefffffffffffff, inf),
+        (two, 0xffefffffffffffff, 0),
+        (half, 0x7fefffffffffffff, 0),
+        (half, 0xffefffffffffffff, inf),
+        (two, 1, unity),
+        (sign | two, 1, nan),
+        (sign | two, 0x4090040000000000, sign | inf),
+        (sign | two, 0xc090cc0000000000, sign),
+        (two, 0xc090cc0000000000, 0),
+        (sign | two, 0x4007ffffffffffff, nan),
+    ]
     for row in powers {
         let (x, y, want) = row
         if float.to_bits64(float.pow(float.from_bits64(x), float.from_bits64(y))) != want {
@@ -1000,8 +1181,9 @@ fn ln_pow_specials() -> bool {
 // The fixture stores RN(exact), its ulp at the exact magnitude, and
 // (exact - RN(exact)) / ulp. Subtracting the rounded value first retains the residual.
 fn worst_error(worst: f64, got: f64, nearest: u64, unit: u64, residual: u64) -> f64 {
-    let error = float.abs((got - float.from_bits64(nearest)) / float.from_bits64(unit) -
-        float.from_bits64(residual))
+    let error = float.abs(
+        (got - float.from_bits64(nearest)) / float.from_bits64(unit) - float.from_bits64(residual),
+    )
     if !float.is_finite(error) {
         return float.from_bits64(0x7ff0000000000000)
     }
@@ -1025,8 +1207,13 @@ fn pow_max_error() -> f64 {
     let mut worst: f64 = 0.0
     for row in pow_vectors() {
         let (x, y, nearest, unit, residual) = row
-        worst = worst_error(worst, float.pow(float.from_bits64(x), float.from_bits64(y)), nearest,
-            unit, residual)
+        worst = worst_error(
+            worst,
+            float.pow(float.from_bits64(x), float.from_bits64(y)),
+            nearest,
+            unit,
+            residual,
+        )
     }
     worst
 }
@@ -1043,8 +1230,9 @@ fn ieee64() -> u64 {
 
 fn ieee_mismatch(row: u64, field: u64, got: u64, want: u64) {
     let mut message = string.new()
-    string.push(mut message,
-        "scalar row \(row) output \(field) got 0x\(got:x) expected 0x\(want:x)")
+    string.push(
+        mut message, "scalar row \(row) output \(field) got 0x\(got:x) expected 0x\(want:x)",
+    )
     fail(take message)
 }
 

@@ -19,16 +19,24 @@ fn unlink(mut c: Cache, h: std.pool.Id[Entry]) {
         (e.prev, e.next)
     }
     if let Some(p) = prev {
-        let _ = std.pool.update(mut c.slots, p, fn(mut e: Entry) {
-            e.next = next
-        })
+        let _ = std.pool.update(
+            mut c.slots,
+            p,
+            fn(mut e: Entry) {
+                e.next = next
+            },
+        )
     } else {
         c.head = next
     }
     if let Some(n) = next {
-        let _ = std.pool.update(mut c.slots, n, fn(mut e: Entry) {
-            e.prev = prev
-        })
+        let _ = std.pool.update(
+            mut c.slots,
+            n,
+            fn(mut e: Entry) {
+                e.prev = prev
+            },
+        )
     } else {
         c.tail = prev
     }
@@ -36,14 +44,22 @@ fn unlink(mut c: Cache, h: std.pool.Id[Entry]) {
 
 fn front(mut c: Cache, h: std.pool.Id[Entry]) {
     let old = c.head
-    let _ = std.pool.update(mut c.slots, h, fn(mut e: Entry) {
-        e.prev = None;
-        e.next = old
-    })
+    let _ = std.pool.update(
+        mut c.slots,
+        h,
+        fn(mut e: Entry) {
+            e.prev = None;
+            e.next = old
+        },
+    )
     if let Some(p) = old {
-        let _ = std.pool.update(mut c.slots, p, fn(mut e: Entry) {
-            e.prev = Some(h)
-        })
+        let _ = std.pool.update(
+            mut c.slots,
+            p,
+            fn(mut e: Entry) {
+                e.prev = Some(h)
+            },
+        )
     }
     c.head = Some(h)
     if let None = c.tail {
@@ -65,9 +81,13 @@ fn put(mut c: Cache, key: String, value: String) -> Result[bool, m1.support.Erro
         None => None
     }
     if let Some(h) = existing {
-        let _ = std.pool.update(mut c.slots, h, fn(mut e: Entry) {
-            let _ = replace(mut e.payload, replace(mut staged, string.new()))
-        })
+        let _ = std.pool.update(
+            mut c.slots,
+            h,
+            fn(mut e: Entry) {
+                let _ = replace(mut e.payload, replace(mut staged, string.new()))
+            },
+        )
         touch(mut c, h)
         return Ok(false)
     }
@@ -94,8 +114,14 @@ fn put(mut c: Cache, key: String, value: String) -> Result[bool, m1.support.Erro
     Ok(evicted)
 }
 
-fn operations(mut c: Cache, input: String, variant: String, mut hits: u64, mut checksum: u64,
-    mut evictions: u64) -> Result[(), m1.support.Error] {
+fn operations(
+    mut c: Cache,
+    input: String,
+    variant: String,
+    mut hits: u64,
+    mut checksum: u64,
+    mut evictions: u64,
+) -> Result[(), m1.support.Error] {
     let mut at: u64 = 0
     let mut puts: u64 = 0
     while at < string.byte_len(input) {
@@ -105,8 +131,11 @@ fn operations(mut c: Cache, input: String, variant: String, mut hits: u64, mut c
                 return Error(m1.support.error("Parse@cache-op"))
             }
             puts += 1
-            m1.support.admission(variant, m1.support.name("put", puts, ".payload"),
-                string.byte_len(value))?
+            m1.support.admission(
+                variant,
+                m1.support.name("put", puts, ".payload"),
+                string.byte_len(value),
+            )?
             if put(mut c, key, value)? {
                 evictions += 1
             }
@@ -137,11 +166,20 @@ fn operations(mut c: Cache, input: String, variant: String, mut hits: u64, mut c
     Ok(())
 }
 
-fn run(out: Stdout, input: String, variant: String, take tx: Sender[String]) -> Result[(),
-    m1.support.Error] waits {
+fn run(
+    out: Stdout,
+    input: String,
+    variant: String,
+    take tx: Sender[String],
+) -> Result[(), m1.support.Error] waits {
     let owner = m1.support.marker(tx, "cache")?
-    let mut c = Cache(slots: std.pool.with_capacity(64), index: map.new(), head: None, tail: None,
-        first: None)
+    let mut c = Cache(
+        slots: std.pool.with_capacity(64),
+        index: map.new(),
+        head: None,
+        tail: None,
+        first: None,
+    )
     let mut hits: u64 = 0
     let mut checksum: u64 = 0
     let mut evictions: u64 = 0

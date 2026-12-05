@@ -37,8 +37,14 @@ fn storage_document(input: String, mut at: u64) -> Result[u64, Capacity] {
     trees_pool.benchmark(depth)
 }
 
-fn run_pool(out: Stdout, workload: Pool, expected: u64, outer: u64, inner: u64, input: String) ->
-    Result[(), Exit] waits {
+fn run_pool(
+    out: Stdout,
+    workload: Pool,
+    expected: u64,
+    outer: u64,
+    inner: u64,
+    input: String,
+) -> Result[(), Exit] waits {
     for _ in 0 .. outer {
         let mut checksum = 0u64
         let mut at = 0u64

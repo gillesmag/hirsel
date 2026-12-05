@@ -127,10 +127,11 @@ pub fn parse[T: integer](s: String) -> Result[T, ParseError] noalloc {
     }
     // T is signed exactly when it holds -1.
     let minus_one: Option[T] = int.try_narrow(-1i8)
-    let negative = b[0] == b'-' && match minus_one {
-        Some(_) => true,
-        None => false,
-    }
+    let negative = b[0] == b'-'
+        && match minus_one {
+            Some(_) => true,
+            None => false,
+        }
     let start: u64 = if negative {
         1
     } else {
@@ -273,8 +274,8 @@ fn decimal_eight(chunk: u64, mut digits: Inline[u8, 64], at: u64) noalloc {
     let upper = (int.wrapping_mul(halves, 10486) >> 20) & 0x0000007F0000007F
     let pairs = upper | int.wrapping_sub(halves, int.wrapping_mul(upper, 100)) << 16
     let tens = (int.wrapping_mul(pairs, 103) >> 10) & 0x000F000F000F000F
-    let word = (tens | int.wrapping_sub(pairs, int.wrapping_mul(tens, 10)) << 8) |
-        0x3030303030303030
+    let word = (tens | int.wrapping_sub(pairs, int.wrapping_mul(tens, 10)) << 8)
+        | 0x3030303030303030
     digits[at] = int.truncate(word)
     digits[at + 1] = int.truncate(word >> 8)
     digits[at + 2] = int.truncate(word >> 16)

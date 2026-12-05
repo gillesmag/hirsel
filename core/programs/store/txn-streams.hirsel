@@ -4,8 +4,10 @@ pub type StreamControl {
     expiry_floor: Option[u64]
 }
 
-pub fn check_stream_quota(tree: pages.PageTree, declared: Option[u64]) -> Result[(),
-    types.Failure] {
+pub fn check_stream_quota(
+    tree: pages.PageTree,
+    declared: Option[u64],
+) -> Result[(), types.Failure] {
     let Some(expected) = declared else {
         return Ok(())
     }
@@ -50,10 +52,12 @@ pub fn stream_at_or_below(t: u64, floor: Option[u64]) -> bool {
 }
 
 pub fn raise_expiry(mut control: txn.StreamControl, t: u64) {
-    control.expiry_floor = Some(match control.expiry_floor {
-        Some(old) => order.max(t, old),
-        None => t
-    })
+    control.expiry_floor = Some(
+        match control.expiry_floor {
+            Some(old) => order.max(t, old),
+            None => t
+        },
+    )
 }
 
 pub fn stream_prefix_end(caller_prefix: Bytes) -> Option[Bytes] {
@@ -67,8 +71,10 @@ pub fn stream_prefix_end(caller_prefix: Bytes) -> Option[Bytes] {
     None
 }
 
-fn transaction_stream[Event: inert + shareable + send](tx: TxState[Event], key: Bytes) -> Option[
-    View[Bytes]] in tx {
+fn transaction_stream[Event: inert + shareable + send](
+    tx: TxState[Event],
+    key: Bytes,
+) -> Option[View[Bytes]] in tx {
     if let Some(slot) = pages.op_slot(tx.stream_ops, key) {
         return match pages.data_row(tx.stream_ops.rows, slot).value {
             Some(raw) => Some(format.staged_bytes(raw)),
@@ -88,13 +94,21 @@ fn transaction_stream[Event: inert + shareable + send](tx: TxState[Event], key: 
 }
 
 // One write to the streams tree, charged and sized like a data write.
-pub fn stream_write[Event: inert + shareable + send](mut tx: TxState[Event], take key: Bytes,
-    take value: Bytes, call_size: u64) -> Result[(), types.Failure] {
+pub fn stream_write[Event: inert + shareable + send](
+    mut tx: TxState[Event],
+    take key: Bytes,
+    take value: Bytes,
+    call_size: u64,
+) -> Result[(), types.Failure] {
     stream_edit(mut tx, take key, Some(take value), call_size)
 }
 
-pub fn stream_edit[Event: inert + shareable + send](mut tx: TxState[Event], take key: Bytes,
-    take value: Option[Bytes], call_size: u64) -> Result[(), types.Failure] {
+pub fn stream_edit[Event: inert + shareable + send](
+    mut tx: TxState[Event],
+    take key: Bytes,
+    take value: Option[Bytes],
+    call_size: u64,
+) -> Result[(), types.Failure] {
     if list.len(key) > 4096 {
         return Error(Limit(Key))
     }
@@ -125,10 +139,12 @@ pub fn stream_edit[Event: inert + shareable + send](mut tx: TxState[Event], take
         } else {
             0u64
         }
-        extra = int.saturating_add(tx.extra_bytes - pages.old_data_op_size(tx.stream_ops, tx.below,
-            true, key), head + 5 + list.len(key) + payload + call_size)
-        if int.saturating_add(frame_bytes, extra) - data_head - 16 > types.transaction_limit(
-            tx.limits) {
+        extra = int.saturating_add(
+            tx.extra_bytes - pages.old_data_op_size(tx.stream_ops, tx.below, true, key),
+            head + 5 + list.len(key) + payload + call_size,
+        )
+        if int.saturating_add(frame_bytes, extra) - data_head - 16
+            > types.transaction_limit(tx.limits) {
             return Error(Limit(Transaction))
         }
     }
@@ -148,8 +164,15 @@ pub fn stream_edit[Event: inert + shareable + send](mut tx: TxState[Event], take
         Some(take encoded) => Some(pages.stage_value(take encoded, tx_roots(tx).streams.inline)),
         None => None,
     }
-    let _ = save_data_op(mut tx.stream_ops, tx.below, true, mut tx.streams, take key, take raw,
-        None)
+    let _ = save_data_op(
+        mut tx.stream_ops,
+        tx.below,
+        true,
+        mut tx.streams,
+        take key,
+        take raw,
+        None,
+    )
     tx.resident = int.saturating_add(int.saturating_sub(tx.resident, old_charge), charge)
     tx.extra_bytes = extra
     tx.wrote = true
@@ -161,14 +184,21 @@ pub fn stream_edit[Event: inert + shareable + send](mut tx: TxState[Event], take
 /// entry ‖ reply`; `stream_edit` fixes its resident charge and streams put here from S, K
 /// and R alone, before the resident bound (STORE-SPEC §1.11 "When a terminal stream row is
 /// charged").
-pub fn stage_reply[Event: inert + shareable + send](mut tx: TxState[Event], stream: Bytes, p: u64,
-    digest: Inline[u8, 32], entry_key: Bytes, reply_max: u64, output: Bytes) -> Result[(),
-    types.Failure] {
+pub fn stage_reply[Event: inert + shareable + send](
+    mut tx: TxState[Event],
+    stream: Bytes,
+    p: u64,
+    digest: Inline[u8, 32],
+    entry_key: Bytes,
+    reply_max: u64,
+    output: Bytes,
+) -> Result[(), types.Failure] {
     if list.len(output) > reply_max || list.len(entry_key) > 0xffffffffu64 {
         return Error(Limit(Value))
     }
-    let mut value: Bytes = list.with_capacity(format.STREAM_REPLY_HEADER + list.len(entry_key) +
-        list.len(output))
+    let mut value: Bytes = list.with_capacity(
+        format.STREAM_REPLY_HEADER + list.len(entry_key) + list.len(output),
+    )
     types.capacity(format.le(mut value, p, 8))?
     let _ = bytebuf.append_inline(mut value, digest, 0, 32)
     list.put_word_le(mut value, reply_max)
@@ -180,8 +210,12 @@ pub fn stage_reply[Event: inert + shareable + send](mut tx: TxState[Event], stre
 
 // Codec-independent S1 law fixtures. Byte keys are fixed-width big endian.
 // F2: the account after only the reply writes `ops`, against the base `streams` tree.
-fn stream_live(resident: u64, retained: bool, streams: pages.PageTree, ops: pages.DataOps) ->
-    Result[u64, Capacity] {
+fn stream_live(
+    resident: u64,
+    retained: bool,
+    streams: pages.PageTree,
+    ops: pages.DataOps,
+) -> Result[u64, Capacity] {
     let mut live_bytes = resident
     for slot in 0u64 .. pages.data_row_count(ops.rows) {
         let operation = pages.data_row(ops.rows, slot)
@@ -225,12 +259,18 @@ pub type StreamSweepEdit {
 
 pub fn stored_reply(raw: Bytes) -> Result[Bytes, types.Failure] {
     let _ = stream_position(raw)?
-    types.copied(list.slice(raw, format.STREAM_REPLY_HEADER + format.read_le(raw, 48, 4), list.len(
-        raw)))
+    types
+        .copied(list.slice(
+        raw,
+        format.STREAM_REPLY_HEADER + format.read_le(raw, 48, 4),
+        list.len(raw),
+    ))
 }
 
-pub fn caller_streams(tree: pages.PageTree, caller_prefix: Bytes) -> Result[CallerStreams,
-    types.Failure] {
+pub fn caller_streams(
+    tree: pages.PageTree,
+    caller_prefix: Bytes,
+) -> Result[CallerStreams, types.Failure] {
     let Some(raw) = pages.get_page_row(tree, caller_prefix) else {
         return Ok(CallerStreams(count: 0u64, floor: None))
     }
@@ -256,8 +296,10 @@ fn decode_caller_streams(raw: Bytes) -> Result[CallerStreams, types.Failure] {
     Ok(CallerStreams(count: saved_count, floor: floor))
 }
 
-pub fn write_stream_control[Event: inert + shareable + send](mut tx: TxState[Event],
-    control: StreamControl) -> Result[(), types.Failure] {
+pub fn write_stream_control[Event: inert + shareable + send](
+    mut tx: TxState[Event],
+    control: StreamControl,
+) -> Result[(), types.Failure] {
     stream_write(mut tx, list.new(), encode_stream_control(control), 0u64)
 }
 
@@ -275,8 +317,11 @@ pub fn encode_stream_control(control: StreamControl) -> Bytes {
     take raw
 }
 
-pub fn write_caller_streams[Event: inert + shareable + send](mut tx: TxState[Event],
-    take caller_prefix: Bytes, streams: CallerStreams) -> Result[(), types.Failure] {
+pub fn write_caller_streams[Event: inert + shareable + send](
+    mut tx: TxState[Event],
+    take caller_prefix: Bytes,
+    streams: CallerStreams,
+) -> Result[(), types.Failure] {
     let mut raw: Bytes = list.with_capacity(25u64)
     std.codec.put_u64(mut raw, streams.count)
     match streams.floor {
@@ -290,8 +335,10 @@ pub fn write_caller_streams[Event: inert + shareable + send](mut tx: TxState[Eve
     stream_write(mut tx, take caller_prefix, take raw, 0u64)
 }
 
-pub fn write_stream_changes[Event: inert + shareable + send](mut tx: TxState[Event],
-    edits: StreamChanges) -> Result[(), types.Failure] {
+pub fn write_stream_changes[Event: inert + shareable + send](
+    mut tx: TxState[Event],
+    edits: StreamChanges,
+) -> Result[(), types.Failure] {
     for key in edits.deletes {
         stream_edit(mut tx, types.copied(key)?, None, 0u64)?
     }
@@ -301,8 +348,11 @@ pub fn write_stream_changes[Event: inert + shareable + send](mut tx: TxState[Eve
 
 // The slot and victim keys were reserved in the live open. Read the counts
 // from the current draft base, so independent parked reservations commute.
-pub fn write_reserved_stream_changes[Event: inert + shareable + send](mut tx: TxState[Event],
-    active: StreamInsert, streams_max: u64) -> Result[(), types.Failure] {
+pub fn write_reserved_stream_changes[Event: inert + shareable + send](
+    mut tx: TxState[Event],
+    active: StreamInsert,
+    streams_max: u64,
+) -> Result[(), types.Failure] {
     let mut control = match transaction_stream(tx, b"") {
         Some(raw) => decode_stream_control(raw)?,
         None => StreamControl(max: streams_max, count: 0u64, expiry_floor: None),

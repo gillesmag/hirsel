@@ -14,14 +14,16 @@ pub fn main(source: Stdin, sink: Stdout) -> Result[(), Exit] waits {
         at = at + length
         list.clear(mut header)
         let ran = bound bytes byte_limit {
-            isolate(scoped fn() -> Result[(u32, u64, Bytes), OutOfTime] {
-                bound steps step_limit {
-                    let mut output: Bytes = list.new()
-                    let mut detail = 0u64
-                    let kind = rest(id, frame, max, mut output, mut detail)
-                    (kind, detail, take output)
-                }
-            })
+            isolate(
+                scoped fn() -> Result[(u32, u64, Bytes), OutOfTime] {
+                    bound steps step_limit {
+                        let mut output: Bytes = list.new()
+                        let mut detail = 0u64
+                        let kind = rest(id, frame, max, mut output, mut detail)
+                        (kind, detail, take output)
+                    }
+                },
+            )
         }
         match take ran {
             Ok(Ok(Ok(Ok((kind, detail, take output))))) => {

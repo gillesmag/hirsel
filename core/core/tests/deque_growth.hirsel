@@ -48,37 +48,42 @@ fn growth_every_head() -> bool {
 }
 
 fn label(i: u64) -> String {
-    string.from(match i {
-        0 => "a",
-        1 => "b",
-        2 => "c",
-        3 => "d",
-        4 => "e",
-        5 => "f",
-        6 => "g",
-        _ => "h"
-    })
+    string.from(
+        match i {
+            0 => "a",
+            1 => "b",
+            2 => "c",
+            3 => "d",
+            4 => "e",
+            5 => "f",
+            6 => "g",
+            _ => "h"
+        },
+    )
 }
 
 fn refuse_at_head(cap: u64, head: u64, front: bool) -> bool {
-    refused_request(isolate(fn() -> Result[(), Capacity] {
-        let mut d: Deque[String] = deque.new()
-        for i in 0u64 .. cap {
-            deque.push_back(mut d, label(i))
-        }
-        for _ in 0u64 .. head {
-            let x = option.unwrap(deque.pop_front(mut d))
-            deque.push_back(mut d, take x)
-        }
-        let x = string.from("refused")
-        bound bytes 0 {
-            if front {
-                deque.push_front(mut d, take x)
-            } else {
+    refused_request(isolate(
+        fn() -> Result[(), Capacity] {
+            let mut d: Deque[String] = deque.new()
+            for i in 0u64 .. cap {
+                deque.push_back(mut d, label(i))
+            }
+            for _ in 0u64 .. head {
+                let x = option.unwrap(deque.pop_front(mut d))
                 deque.push_back(mut d, take x)
             }
-        }
-    })) == cap * 2 * 24
+            let x = string.from("refused")
+            bound bytes 0 {
+                if front {
+                    deque.push_front(mut d, take x)
+                } else {
+                    deque.push_back(mut d, take x)
+                }
+            }
+        },
+    ))
+        == cap * 2 * 24
 }
 
 // Growth at every head asks for the doubled ring and raises when refused.

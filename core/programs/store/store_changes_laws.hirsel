@@ -27,9 +27,14 @@ pub fn law_drop_recreate(c: Clock, tasks: Tasks) -> bool waits {
         Error(Stale(1)) => {},
         _ => return false
     }
-    let stale = run(mut db, None, saved, fn(mut tx, call_env) -> Result[(), Error] {
-        put(mut tx, call_env, 1, 99)
-    })
+    let stale = run(
+        mut db,
+        None,
+        saved,
+        fn(mut tx, call_env) -> Result[(), Error] {
+            put(mut tx, call_env, 1, 99)
+        },
+    )
     match take stale {
         Ok(Aborted(Undone(value: Stale(1), ticket: None))) => {},
         _ => return false
@@ -53,9 +58,14 @@ pub fn law_drop_recreate(c: Clock, tasks: Tasks) -> bool waits {
         Error(Stale(2)) => {},
         _ => return false
     }
-    let stale_second = run(mut db, None, second_saved, fn(mut tx, call_env) -> Result[(), Error] {
-        put(mut tx, call_env, 1, 99)
-    })
+    let stale_second = run(
+        mut db,
+        None,
+        second_saved,
+        fn(mut tx, call_env) -> Result[(), Error] {
+            put(mut tx, call_env, 1, 99)
+        },
+    )
     match take stale_second {
         Ok(Aborted(Undone(value: Stale(2), ticket: None))) => {},
         _ => return false
@@ -86,18 +96,28 @@ pub fn law_typed_resident(c: Clock) -> bool waits {
     if !typed_put(mut db, t, 1, 10) || db.accounting.resident != 354 {
         return false
     }
-    let out = run(mut db, None, t, fn(mut tx, call_env) -> Result[(), Error] {
-        put(mut tx, call_env, 2, 20)
-    })
+    let out = run(
+        mut db,
+        None,
+        t,
+        fn(mut tx, call_env) -> Result[(), Error] {
+            put(mut tx, call_env, 2, 20)
+        },
+    )
     match take out {
         Ok(Refused(Resident(f))) => if f.requested != 448 || f.available != 354 {
             return false
         },
         _ => return false
     }
-    let removed = run(mut db, None, t, fn(mut tx, call_env) -> Result[bool, Error] {
-        delete(mut tx, call_env, 1)
-    })
+    let removed = run(
+        mut db,
+        None,
+        t,
+        fn(mut tx, call_env) -> Result[bool, Error] {
+            delete(mut tx, call_env, 1)
+        },
+    )
     match take removed {
         Ok(Committed(done)) => if !done.value {
             return false
@@ -145,25 +165,30 @@ fn law_view_geometry(c: Clock, seed: u64) -> bool waits {
     let first: Bytes = clone(string.as_bytes("prefix/a"))
     let second: Bytes = clone(string.as_bytes("prefix/b"))
     let third: Bytes = clone(string.as_bytes("prefix/c"))
-    let keys =[take first, take second, take third, take large_key]
-    let lengths =[31u64, 1018u64, 1019u64, 1018u64]
-    let written = result.unwrap(run(mut db, None, (copy_env(seed), copy_env(t), copy_env(sh),
-        copy_env(keys), copy_env(lengths)), fn(mut tx, call_env) -> Result[bool, Error] {
-        for i in 0u64 .. 4 {
-            let payload = view_law_payload(call_env.4[i], call_env.0 + i)
-            put(mut tx, call_env.1, call_env.3[i], payload)?
-            let Some(raw) = fetch_bytes(tx, call_env.2, call_env.3[i])? else {
-                return Ok(false)
+    let keys = [take first, take second, take third, take large_key]
+    let lengths = [31u64, 1018u64, 1019u64, 1018u64]
+    let written = result
+        .unwrap(run(
+        mut db,
+        None,
+        (copy_env(seed), copy_env(t), copy_env(sh), copy_env(keys), copy_env(lengths)),
+        fn(mut tx, call_env) -> Result[bool, Error] {
+            for i in 0u64 .. 4 {
+                let payload = view_law_payload(call_env.4[i], call_env.0 + i)
+                put(mut tx, call_env.1, call_env.3[i], payload)?
+                let Some(raw) = fetch_bytes(tx, call_env.2, call_env.3[i])? else {
+                    return Ok(false)
+                }
+                let Some(owned) = fetch(tx, call_env.2, call_env.3[i])? else {
+                    return Ok(false)
+                }
+                if raw != view_law_stored(payload) || owned != payload {
+                    return Ok(false)
+                }
             }
-            let Some(owned) = fetch(tx, call_env.2, call_env.3[i])? else {
-                return Ok(false)
-            }
-            if raw != view_law_stored(payload) || owned != payload {
-                return Ok(false)
-            }
-        }
-        Ok(true)
-    }))
+            Ok(true)
+        },
+    ))
     match take written {
         Committed(done) => if !done.value {
             return false
@@ -175,33 +200,40 @@ fn law_view_geometry(c: Clock, seed: u64) -> bool waits {
     let mut typed = result.unwrap(scan(read_handle, held, sh, Unbounded, Unbounded))
     for i in 0u64 .. 4 {
         let payload = view_law_payload(lengths[i], seed + i)
-        if result.unwrap(get(read_handle, held, sh, keys[i])) != Some(clone(payload)) ||
-            result.unwrap(next(read_handle, mut typed)) != Some((clone(keys[i]), take payload)) {
+        if result.unwrap(get(read_handle, held, sh, keys[i])) != Some(clone(payload))
+            || result.unwrap(next(read_handle, mut typed)) != Some((clone(keys[i]), take payload)) {
             return false
         }
     }
-    let reads = result.unwrap(look(result.unwrap(reader(db, 0u64)), held, None, (copy_env(seed),
-        copy_env(sh), copy_env(keys), copy_env(lengths)), fn(tx, call_env) -> Result[bool, Error] {
-        for i in 0u64 .. 4 {
-            let Some(raw) = fetch_bytes(tx, call_env.1, call_env.2[i])? else {
-                return Ok(false)
+    let reads = result
+        .unwrap(look(
+        result.unwrap(reader(db, 0u64)),
+        held,
+        None,
+        (copy_env(seed), copy_env(sh), copy_env(keys), copy_env(lengths)),
+        fn(tx, call_env) -> Result[bool, Error] {
+            for i in 0u64 .. 4 {
+                let Some(raw) = fetch_bytes(tx, call_env.1, call_env.2[i])? else {
+                    return Ok(false)
+                }
+                if raw != view_law_stored(view_law_payload(call_env.3[i], call_env.0 + i)) {
+                    return Ok(false)
+                }
             }
-            if raw != view_law_stored(view_law_payload(call_env.3[i], call_env.0 + i)) {
-                return Ok(false)
-            }
-        }
-        Ok(true)
-    }))
+            Ok(true)
+        },
+    ))
     match take reads {
         Seen(Seen(value: Ok(true), ..)) => {},
         _ => return false
     }
-    let mut bounded = result.unwrap(scan(read_handle, held, sh, Excluded(clone(keys[0])), Included(
-        clone(keys[1]))))
-    result.unwrap(next(read_handle, mut bounded)) == Some((clone(keys[1]), view_law_payload(
-        lengths[1], seed + 1))) && result.unwrap(next(read_handle, mut bounded)) == None &&
-        result.unwrap(next(read_handle, mut bounded)) == None && result.unwrap(next(read_handle,
-        mut typed)) == None
+    let mut bounded = result
+        .unwrap(scan(read_handle, held, sh, Excluded(clone(keys[0])), Included(clone(keys[1]))))
+    result.unwrap(next(read_handle, mut bounded))
+        == Some((clone(keys[1]), view_law_payload(lengths[1], seed + 1)))
+        && result.unwrap(next(read_handle, mut bounded)) == None
+        && result.unwrap(next(read_handle, mut bounded)) == None
+        && result.unwrap(next(read_handle, mut typed)) == None
 }
 
 pub fn law_typed_model(c: Clock) -> bool waits {
@@ -212,8 +244,19 @@ pub fn law_typed_model(c: Clock) -> bool waits {
         let mut db = test_db(c, 1073741824)
         result.unwrap(law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))
         let mut t = result.unwrap(table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))
-        let (_, ix) = result.unwrap(law_indexed(mut db, "rows", std.codec.key_u64(),
-            std.codec.of_u64(), "bucket", code.describe(bucket), std.codec.key_u64()))
+        let (
+            _,
+            ix,
+        ) = result
+            .unwrap(law_indexed(
+            mut db,
+            "rows",
+            std.codec.key_u64(),
+            std.codec.of_u64(),
+            "bucket",
+            code.describe(bucket),
+            std.codec.key_u64(),
+        ))
         let sh = view t
         let mut model: List[u64] = list.with_capacity(24)
         list.fill(mut model, 24, 0u64)
@@ -222,49 +265,59 @@ pub fn law_typed_model(c: Clock) -> bool waits {
             let model_state = splitmix64(wall)
             let k = model_state % 24
             let choice = (model_state >> 8) % 5
-            let out = execute(mut db, 0, wall, None, fn(mut tx: Tx) -> Result[(u64, u64), Error] {
-                let at = info(mut tx).at
-                let state = splitmix64(at)
-                let key = state % 24
-                let action = (state >> 8) % 5
-                if action == 0 {
-                    let _ = delete(mut tx, t, key)?
-                } else {
-                    put(mut tx, t, key, at + 1)?
-                    if option.unwrap(fetch(tx, t, key)?) != at + 1 {
-                        return Error(Missing("law"))
+            let out = execute(
+                mut db,
+                0,
+                wall,
+                None,
+                fn(mut tx: Tx) -> Result[(u64, u64), Error] {
+                    let at = info(mut tx).at
+                    let state = splitmix64(at)
+                    let key = state % 24
+                    let action = (state >> 8) % 5
+                    if action == 0 {
+                        let _ = delete(mut tx, t, key)?
+                    } else {
+                        put(mut tx, t, key, at + 1)?
+                        if option.unwrap(fetch(tx, t, key)?) != at + 1 {
+                            return Error(Missing("law"))
+                        }
                     }
-                }
-                let mut bucket_rows = range(tx, t, Excluded(4), Included(17))?
-                let mut a: u64 = 0
-                // Unbounded: walks a cursor until its rows run out.
-                while let Some((_, v)) = next_in(tx, mut bucket_rows)? forever {
-                    a += v
-                }
-                let mut matches = lookup(tx, ix, Included(2), Included(2))?
-                let mut b: u64 = 0
-                // Unbounded: walks a cursor until its rows run out.
-                while let Some((_, v)) = next_indexed(mut matches)? forever {
-                    b += v
-                }
-                if action == 3 {
-                    return Error(Foreign)
-                }
-                if action == 4 {
-                    fail("typed model fault")
-                }
-                Ok((a, b))
-            })
+                    let mut bucket_rows = range(tx, t, Excluded(4), Included(17))?
+                    let mut a: u64 = 0
+                    // Unbounded: walks a cursor until its rows run out.
+                    while let Some((_, v)) = next_in(tx, mut bucket_rows)? forever {
+                        a += v
+                    }
+                    let mut matches = lookup(tx, ix, Included(2), Included(2))?
+                    let mut b: u64 = 0
+                    // Unbounded: walks a cursor until its rows run out.
+                    while let Some((_, v)) = next_indexed(mut matches)? forever {
+                        b += v
+                    }
+                    if action == 3 {
+                        return Error(Foreign)
+                    }
+                    if action == 4 {
+                        fail("typed model fault")
+                    }
+                    Ok((a, b))
+                },
+            )
             match take out {
                 Ok(Committed(done)) => {
                     if choice >= 3 {
                         return false
                     }
-                    let _ = list.set(mut model, k, if choice == 0 {
-                        0u64
-                    } else {
-                        wall + 1
-                    })
+                    let _ = list.set(
+                        mut model,
+                        k,
+                        if choice == 0 {
+                            0u64
+                        } else {
+                            wall + 1
+                        },
+                    )
                     let mut a: u64 = 0
                     let mut b: u64 = 0
                     for i in 0u64 .. 24 {
@@ -323,34 +376,47 @@ fn test_typed_snapshot_task(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
             return Error(())
         }
     }
-    let payload = TypedReader(read_handle: result.unwrap(reader(db, 0)), held: snapshot(db),
-        sh: clone(t))
-    let read_source = task.spawn(tasks, bytes 1048576, take payload, fn(take p: TypedReader) ->
-        bool waits {
-        let mut rows = result.unwrap(scan(p.read_handle, p.held, p.sh, Unbounded, Unbounded))
-        for k in 0u64 .. 24 {
-            if typed_value(p.held, p.sh, k) != k + 1 {
-                return false
-            }
-            let viewed = result.unwrap(look(p.read_handle, p.held, None, (copy_env(p.sh), k), fn(tx,
-                call_env) -> Result[bool, Error] {
-                match fetch_bytes(tx, call_env.0, call_env.1)? {
-                    Some(raw) => Ok(raw == schema_zero_bytes(call_env.1 + 1)),
-                    None => Ok(false),
-                }
-            }))
-            if let Seen(Seen(value: Ok(true), ..)) = viewed {} else {
-                return false
-            }
-            match result.unwrap(next(p.read_handle, mut rows)) {
-                Some((key, value)) => if key != k || value != k + 1 {
+    let payload = TypedReader(
+        read_handle: result.unwrap(reader(db, 0)),
+        held: snapshot(db),
+        sh: clone(t),
+    )
+    let read_source = task.spawn(
+        tasks,
+        bytes 1048576,
+        take payload,
+        fn(take p: TypedReader) -> bool waits {
+            let mut rows = result.unwrap(scan(p.read_handle, p.held, p.sh, Unbounded, Unbounded))
+            for k in 0u64 .. 24 {
+                if typed_value(p.held, p.sh, k) != k + 1 {
                     return false
-                },
-                None => return false
+                }
+                let viewed = result
+                    .unwrap(look(
+                    p.read_handle,
+                    p.held,
+                    None,
+                    (copy_env(p.sh), k),
+                    fn(tx, call_env) -> Result[bool, Error] {
+                        match fetch_bytes(tx, call_env.0, call_env.1)? {
+                            Some(raw) => Ok(raw == schema_zero_bytes(call_env.1 + 1)),
+                            None => Ok(false),
+                        }
+                    },
+                ))
+                if let Seen(Seen(value: Ok(true), ..)) = viewed {} else {
+                    return false
+                }
+                match result.unwrap(next(p.read_handle, mut rows)) {
+                    Some((key, value)) => if key != k || value != k + 1 {
+                        return false
+                    },
+                    None => return false
+                }
             }
-        }
-        result.unwrap(next(p.read_handle, mut rows)) == None
-    })
+            result.unwrap(next(p.read_handle, mut rows)) == None
+        },
+    )
     for k in 0u64 .. 1000 {
         if !typed_put(mut db, t, k % 24, k + 10000) {
             return Error(())
@@ -396,15 +462,23 @@ const LAW_EMPTY_DRAFT_BYTES: u64 = LAW_ISOLATE_ENTRY_BYTES + 136
 // L2: an aborted body needs no COMMIT allocation once its draft fits.
 pub fn law_abort_budget(c: Clock) -> bool {
     let mut db = test_db(c, 1073741824)
-    let values: Inline[u64, 2] =[7, 19]
+    let values: Inline[u64, 2] = [7, 19]
     for i in 0u64 .. 2 {
         let value = values[i]
-        let outcome = result.unwrap(bound bytes LAW_EMPTY_DRAFT_BYTES {
-            execute(mut db, 0, 1, None, fn(mut tx: Tx) -> Result[(), u64] {
-                let _ = info(mut tx)
-                Error(value)
-            })
-        })
+        let outcome = result.unwrap(
+            bound bytes LAW_EMPTY_DRAFT_BYTES {
+                execute(
+                    mut db,
+                    0,
+                    1,
+                    None,
+                    fn(mut tx: Tx) -> Result[(), u64] {
+                        let _ = info(mut tx)
+                        Error(value)
+                    },
+                )
+            },
+        )
         match take outcome {
             Ok(Aborted(Undone(value: actual, ticket: None))) => if actual != value {
                 return false
@@ -455,18 +529,35 @@ pub fn law_look(c: Clock) -> bool waits {
             return false
         }
     }
-    let (_, ix) = result.unwrap(law_indexed(mut db, "look", std.codec.key_u64(), std.codec.of_u64(),
-        "bucket", code.describe(bucket), std.codec.key_u64()))
+    let (
+        _,
+        ix,
+    ) = result
+        .unwrap(law_indexed(
+        mut db,
+        "look",
+        std.codec.key_u64(),
+        std.codec.of_u64(),
+        "bucket",
+        code.describe(bucket),
+        std.codec.key_u64(),
+    ))
     let sh = view t
     let s = snapshot(db)
     let head = pages.holder_heads(db.holders)[0].head
     let live_bytes = db.accounting.resident
     let high_water = pages.holder_next_node(db.holders)
     let end = file_end(db)
-    let observed = result.unwrap(look(result.unwrap(reader(db, 0u64)), s, None, (copy_env(ix),
-        copy_env(sh)), fn(tx, call_env) -> Result[u64, Error] {
-        look_query(tx, call_env.1, call_env.0)
-    }))
+    let observed = result
+        .unwrap(look(
+        result.unwrap(reader(db, 0u64)),
+        s,
+        None,
+        (copy_env(ix), copy_env(sh)),
+        fn(tx, call_env) -> Result[u64, Error] {
+            look_query(tx, call_env.1, call_env.0)
+        },
+    ))
     let got = match take observed {
         Seen(take x) => take x,
         _ => return false
@@ -475,9 +566,11 @@ pub fn law_look(c: Clock) -> bool waits {
         Ok(100) => {},
         _ => return false
     }
-    if got.version != head || pages.holder_heads(db.holders)[0].head != head ||
-        db.accounting.resident != live_bytes || pages.holder_next_node(db.holders) != high_water ||
-        file_end(db) != end {
+    if got.version != head
+        || pages.holder_heads(db.holders)[0].head != head
+        || db.accounting.resident != live_bytes
+        || pages.holder_next_node(db.holders) != high_water
+        || file_end(db) != end {
         return false
     }
     let mut expected: List[Read] = list.new()
@@ -499,10 +592,14 @@ pub fn law_look(c: Clock) -> bool waits {
     if !equal_reads(got.reads, expected) {
         return false
     }
-    let run_result = run(mut db, None, (copy_env(ix), copy_env(sh)), fn(mut tx, call_env) -> Result[
-        u64, Error] {
-        look_query(tx, call_env.1, call_env.0)
-    })
+    let run_result = run(
+        mut db,
+        None,
+        (copy_env(ix), copy_env(sh)),
+        fn(mut tx, call_env) -> Result[u64, Error] {
+            look_query(tx, call_env.1, call_env.0)
+        },
+    )
     match take run_result {
         Ok(Committed(done)) => if done.value != 100 || !equal_reads(done.reads, got.reads) {
             return false
@@ -512,18 +609,24 @@ pub fn law_look(c: Clock) -> bool waits {
     if !typed_put(mut db, t, 1, 14) {
         return false
     }
-    let second = result.unwrap(look(result.unwrap(reader(db, 0u64)), snapshot(db), None, (copy_env(
-        ix), copy_env(sh)), fn(tx, call_env) -> Result[u64, Error] {
-        look_query(tx, call_env.1, call_env.0)
-    }))
+    let second = result
+        .unwrap(look(
+        result.unwrap(reader(db, 0u64)),
+        snapshot(db),
+        None,
+        (copy_env(ix), copy_env(sh)),
+        fn(tx, call_env) -> Result[u64, Error] {
+            look_query(tx, call_env.1, call_env.0)
+        },
+    ))
     let Seen(value) = second else {
         return false
     }
     let Ok(108) = view value.value else {
         return false
     }
-    if value.version != pages.holder_heads(db.holders)[0].head || !equal_reads(value.reads,
-        expected) {
+    if value.version != pages.holder_heads(db.holders)[0].head
+        || !equal_reads(value.reads, expected) {
         return false
     }
     law_lookup_top_one(mut db, t, ix)
@@ -551,9 +654,15 @@ pub fn law_look_faults(c: Clock) -> bool waits {
         } else {
             "another query fault"
         }
-        let failed = result.unwrap(look(read, s, None, message, fn(tx, call_env) -> u64 {
-            fail(string.from(call_env))
-        }))
+        let failed = result.unwrap(look(
+            read,
+            s,
+            None,
+            message,
+            fn(tx, call_env) -> u64 {
+                fail(string.from(call_env))
+            },
+        ))
         match take failed {
             Failed(take cs, reads) => if list.len(reads) != 0 || !has_failure(cs, message) {
                 return false
@@ -565,29 +674,50 @@ pub fn law_look_faults(c: Clock) -> bool waits {
         } else {
             19u64
         }
-        let observed = result.unwrap(result.unwrap(bound bytes LAW_EMPTY_DRAFT_BYTES {
-            look(read, s, None, expected, fn(tx, call_env) -> u64 {
-                call_env
-            })
-        }))
+        let observed = result.unwrap(result.unwrap(
+            bound bytes LAW_EMPTY_DRAFT_BYTES {
+                look(
+                    read,
+                    s,
+                    None,
+                    expected,
+                    fn(tx, call_env) -> u64 {
+                        call_env
+                    },
+                )
+            },
+        ))
         match take observed {
-            Seen(value) => if value.value != expected || value.version != 0 || list.len(
-                value.reads) != 0 {
+            Seen(
+                value,
+            ) => if value.value != expected || value.version != 0 || list.len(value.reads) != 0 {
                 return false
             },
             _ => return false
         }
     }
     // One byte below the isolate's entry cost refuses its cause cell.
-    let refused_query = result.unwrap(bound bytes (LAW_ISOLATE_ENTRY_BYTES - 1) {
-        look(read, s, None, (), fn(tx, unused_env) -> u64 {
-            7u64
-        })
-    })
+    let refused_query = result.unwrap(
+        bound bytes (LAW_ISOLATE_ENTRY_BYTES - 1) {
+            look(
+                read,
+                s,
+                None,
+                (),
+                fn(tx, unused_env) -> u64 {
+                    7u64
+                },
+            )
+        },
+    )
     match take refused_query {
-        Ok(Refused(Allocation(cap), reads)) => list.len(reads) == 0 && cap.requested == 32 &&
-            cap.available == 31 && pages.holder_heads(db.holders)[0].head == 0 &&
-            db.accounting.resident == 0,
+        Ok(
+            Refused(Allocation(cap), reads),
+        ) => list.len(reads) == 0
+            && cap.requested == 32
+            && cap.available == 31
+            && pages.holder_heads(db.holders)[0].head == 0
+            && db.accounting.resident == 0,
         _ => false
     }
 }
@@ -600,14 +730,16 @@ fn check_delta(a: Snapshot, b: Snapshot, before: List[u64], after: List[u64]) ->
             if at == list.len(delta) {
                 return false
             }
-            if delta[at].tree_key != result.unwrap(failure_result_from_rep(catalog.logical_key(1,
-                types.key_word(k)))) {
+            if delta[at].tree_key
+                != result
+                    .unwrap(failure_result_from_rep(catalog.logical_key(1, types.key_word(k)))) {
                 return false
             }
             let good = match delta[at].value {
                 None => after[k] == 0,
-                Some(raw) => list.slice(raw, 0, list.len(raw)) == types.key_word(after[k]) &&
-                    after[k] != 0
+                Some(
+                    raw,
+                ) => list.slice(raw, 0, list.len(raw)) == types.key_word(after[k]) && after[k] != 0
             }
             if !good {
                 return false
@@ -644,14 +776,20 @@ pub fn law_changes(c: Clock) -> bool waits {
         } else {
             operation + 1000
         }
-        let outcome = execute(mut db, 0, operation, None, fn(mut tx: Tx) -> Result[(), Error] {
-            if v == 0 {
-                let _ = delete_bytes(mut tx, 1, types.key_word(k))?
-            } else {
-                put_bytes(mut tx, 1, types.key_word(k), types.key_word(v))?
-            }
-            Ok(())
-        })
+        let outcome = execute(
+            mut db,
+            0,
+            operation,
+            None,
+            fn(mut tx: Tx) -> Result[(), Error] {
+                if v == 0 {
+                    let _ = delete_bytes(mut tx, 1, types.key_word(k))?
+                } else {
+                    put_bytes(mut tx, 1, types.key_word(k), types.key_word(v))?
+                }
+                Ok(())
+            },
+        )
         match take outcome {
             Ok(Committed(_)) => {},
             _ => return false
@@ -659,47 +797,79 @@ pub fn law_changes(c: Clock) -> bool waits {
         let _ = list.set(mut after, k, v)
     }
     let b = snapshot(db)
-    if !check_delta(empty, a, zeros, before) || !check_delta(a, empty, before, zeros) ||
-        !check_delta(a, b, before, after) || !check_delta(b, a, after, before) {
+    if !check_delta(empty, a, zeros, before)
+        || !check_delta(a, empty, before, zeros)
+        || !check_delta(a, b, before, after)
+        || !check_delta(b, a, after, before) {
         return false
     }
     let read = result.unwrap(reader(db, 0u64))
-    let same_root = result.unwrap(bound bytes 0 {
-        changes(read, b, b)
-    })
+    let same_root = result.unwrap(
+        bound bytes 0 {
+            changes(read, b, b)
+        },
+    )
     match take same_root {
         Ok(delta) => if list.len(delta.rows) != 0 {
             return false
         },
         _ => return false
     }
-    let other_branch = Snapshot(domain: 0, clock: None, lease: None, store: b.store, open: b.open,
-        branch: 9, head: b.head, roots: pages.share_roots(b.roots), watermark: 1,
-        bases: pages.no_tail_bases())
+    let other_branch = Snapshot(
+        domain: 0,
+        clock: None,
+        lease: None,
+        store: b.store,
+        open: b.open,
+        branch: 9,
+        head: b.head,
+        roots: pages.share_roots(b.roots),
+        watermark: 1,
+        bases: pages.no_tail_bases(),
+    )
     if !check_delta(a, other_branch, before, after) {
         return false
     }
-    let other_open = Snapshot(domain: 0, clock: None, lease: None, store: b.store, open: 1,
-        branch: 0, head: b.head, roots: pages.share_roots(b.roots), watermark: 1,
-        bases: pages.no_tail_bases())
+    let other_open = Snapshot(
+        domain: 0,
+        clock: None,
+        lease: None,
+        store: b.store,
+        open: 1,
+        branch: 0,
+        head: b.head,
+        roots: pages.share_roots(b.roots),
+        watermark: 1,
+        bases: pages.no_tail_bases(),
+    )
     if !is_foreign(changes(law_reader(a), a, other_open)) {
         return false
     }
     let foreign = raw_test_db(c, 1073741824)
-    let other_store = Snapshot(domain: 0, clock: None, lease: None, store: StoreId(hi: 9, lo: 9),
-        open: 0, branch: 0, head: pages.holder_heads(foreign.holders)[0].head,
-        roots: pages.share_roots(pages.holder_heads(foreign.holders)[0].roots), watermark: 1,
-        bases: pages.no_tail_bases())
+    let other_store = Snapshot(
+        domain: 0,
+        clock: None,
+        lease: None,
+        store: StoreId(hi: 9, lo: 9),
+        open: 0,
+        branch: 0,
+        head: pages.holder_heads(foreign.holders)[0].head,
+        roots: pages.share_roots(pages.holder_heads(foreign.holders)[0].roots),
+        watermark: 1,
+        bases: pages.no_tail_bases(),
+    )
     if !is_foreign(changes(law_reader(a), a, other_store)) {
         return false
     }
     // R1: the diff's own allocation is refused under a zero bound and raises
     // Capacity; changes has no refusal value of its own.
-    let no_room = isolate(fn() -> Result[Result[Changes, Error], Capacity] {
-        bound bytes 0 {
-            compare_page_collections(a.roots.collections, b.roots.collections)
-        }
-    })
+    let no_room = isolate(
+        fn() -> Result[Result[Changes, Error], Capacity] {
+            bound bytes 0 {
+                compare_page_collections(a.roots.collections, b.roots.collections)
+            }
+        },
+    )
     match take no_room {
         Ok(Error(causes)) => match manifest.raised_capacity(causes) {
             Some(_) => true,
@@ -713,23 +883,34 @@ pub fn law_changes(c: Clock) -> bool waits {
 pub fn law_shared_changes(c: Clock) -> bool waits {
     let mut db = raw_test_db(c, 1073741824)
     let before = snapshot(db)
-    let outcome = execute(mut db, 0, 1, None, fn(mut tx: Tx) -> Result[(), Error] {
-        let mut payload: Bytes = list.with_capacity(8192)
-        list.fill(mut payload, 8192, 51u8)
-        put_bytes(mut tx, 1, types.key_word(7), payload)
-    })
+    let outcome = execute(
+        mut db,
+        0,
+        1,
+        None,
+        fn(mut tx: Tx) -> Result[(), Error] {
+            let mut payload: Bytes = list.with_capacity(8192)
+            list.fill(mut payload, 8192, 51u8)
+            put_bytes(mut tx, 1, types.key_word(7), payload)
+        },
+    )
     if let Ok(Committed(_)) = outcome {} else {
         return false
     }
     let after = snapshot(db)
     let low = result.unwrap(failure_result_from_rep(catalog.prefix(1)))
     let high = result.unwrap(failure_result_from_rep(catalog.prefix(2)))
-    let delta = result.unwrap(result.unwrap(bound bytes 4096 {
-        changes(result.unwrap(reader(db, 0u64)), before, after)
-    })).rows
-    let rows = result.unwrap(result.unwrap(bound bytes 4096 {
-        span_changes(result.unwrap(reader(db, 0u64)), after, low, high)
-    }))
+    let delta = result.unwrap(result.unwrap(
+        bound bytes 4096 {
+            changes(result.unwrap(reader(db, 0u64)), before, after)
+        },
+    ))
+        .rows
+    let rows = result.unwrap(result.unwrap(
+        bound bytes 4096 {
+            span_changes(result.unwrap(reader(db, 0u64)), after, low, high)
+        },
+    ))
     if !same_rows(rows, delta, 0, 1) || list.len(delta) != 1 {
         return false
     }
@@ -783,22 +964,35 @@ fn test_look_task(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
     if !typed_put(mut db, t, 1, 41) {
         return Error(())
     }
-    let payload = TypedReader(read_handle: result.unwrap(reader(db, 0)), held: snapshot(db),
-        sh: clone(t))
-    let read_source = task.spawn(tasks, bytes 1048576, take payload, fn(take p: TypedReader) ->
-        bool waits {
-        let seen = result.unwrap(look(p.read_handle, p.held, None, p.sh, fn(tx, call_env) -> Result[
-            Option[u64], Error] {
-            fetch(tx, call_env, 1)
-        }))
-        match take seen {
-            Seen(x) => match x.value {
-                Ok(Some(41)) => list.len(x.reads) == 1 && x.version == version(p.held),
+    let payload = TypedReader(
+        read_handle: result.unwrap(reader(db, 0)),
+        held: snapshot(db),
+        sh: clone(t),
+    )
+    let read_source = task.spawn(
+        tasks,
+        bytes 1048576,
+        take payload,
+        fn(take p: TypedReader) -> bool waits {
+            let seen = result
+                .unwrap(look(
+                p.read_handle,
+                p.held,
+                None,
+                p.sh,
+                fn(tx, call_env) -> Result[Option[u64], Error] {
+                    fetch(tx, call_env, 1)
+                },
+            ))
+            match take seen {
+                Seen(x) => match x.value {
+                    Ok(Some(41)) => list.len(x.reads) == 1 && x.version == version(p.held),
+                    _ => false
+                },
                 _ => false
-            },
-            _ => false
-        }
-    })
+            }
+        },
+    )
     if !typed_put(mut db, t, 1, 42) {
         return Error(())
     }
@@ -815,15 +1009,44 @@ fn test_look_task(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
 pub fn law_changes_identity(c: Clock) -> bool waits {
     let db = test_db(c, 1073741824)
     let a = snapshot(db)
-    let other_open = Snapshot(domain: 0, clock: None, lease: None, store: a.store, open: 1,
-        branch: 0, head: 0, roots: pages.empty_roots(), watermark: 1, bases: pages.no_tail_bases())
-    let other_store = Snapshot(domain: 0, clock: None, lease: None, store: StoreId(hi: 9, lo: 9),
-        open: 0, branch: 0, head: 0, roots: pages.empty_roots(), watermark: 1,
-        bases: pages.no_tail_bases())
-    let br = Snapshot(domain: 0, clock: None, lease: None, store: a.store, open: a.open, branch: 9,
-        head: 0, roots: pages.empty_roots(), watermark: 1, bases: pages.no_tail_bases())
-    if !is_foreign(changes(law_reader(a), a, other_open)) || !is_foreign(changes(law_reader(a), a,
-        other_store)) {
+    let other_open = Snapshot(
+        domain: 0,
+        clock: None,
+        lease: None,
+        store: a.store,
+        open: 1,
+        branch: 0,
+        head: 0,
+        roots: pages.empty_roots(),
+        watermark: 1,
+        bases: pages.no_tail_bases(),
+    )
+    let other_store = Snapshot(
+        domain: 0,
+        clock: None,
+        lease: None,
+        store: StoreId(hi: 9, lo: 9),
+        open: 0,
+        branch: 0,
+        head: 0,
+        roots: pages.empty_roots(),
+        watermark: 1,
+        bases: pages.no_tail_bases(),
+    )
+    let br = Snapshot(
+        domain: 0,
+        clock: None,
+        lease: None,
+        store: a.store,
+        open: a.open,
+        branch: 9,
+        head: 0,
+        roots: pages.empty_roots(),
+        watermark: 1,
+        bases: pages.no_tail_bases(),
+    )
+    if !is_foreign(changes(law_reader(a), a, other_open))
+        || !is_foreign(changes(law_reader(a), a, other_store)) {
         return false
     }
     list.len(result.unwrap(changes(law_reader(a), a, br)).rows) == 0
@@ -847,12 +1070,17 @@ pub fn law_info_mut(c: Clock) -> bool waits {
     let mut db = test_db(c, 1073741824)
     for _ in 0u64 .. 2 {
         let expected = pages.holder_heads(db.holders)[0].head + 1
-        let outcome = result.unwrap(run(mut db, None, expected, fn(mut tx, call_env) -> Result[bool,
-            ()] {
-            let direct = info(mut tx).id.version
-            let indirect = info_helper(mut tx)
-            Ok(direct == call_env && indirect == call_env)
-        }))
+        let outcome = result
+            .unwrap(run(
+            mut db,
+            None,
+            expected,
+            fn(mut tx, call_env) -> Result[bool, ()] {
+                let direct = info(mut tx).id.version
+                let indirect = info_helper(mut tx)
+                Ok(direct == call_env && indirect == call_env)
+            },
+        ))
         match take outcome {
             Committed(done) => if !done.value {
                 return false
@@ -879,18 +1107,28 @@ fn test_info_mut(c: Clock) -> Result[(), ()] waits {
 // into the expected difference by key; it never reads the store.
 type TailRows = List[(u64, Option[u64])]
 
-fn tail_model_write(mut db: Db, mut model: Map[u64, u64], t: Table[u64, u64], k: u64, v: Option[
-    u64]) -> Result[(), Error] waits {
+fn tail_model_write(
+    mut db: Db,
+    mut model: Map[u64, u64],
+    t: Table[u64, u64],
+    k: u64,
+    v: Option[u64],
+) -> Result[(), Error] waits {
     let input: (Table[u64, u64], u64, Option[u64]) = (clone(t), k, v)
-    let ran = run(mut db, Some(PROJECTOR_LAW_STEPS), input, fn(mut tx, env) -> Result[(), Error] {
-        match env.2 {
-            Some(value) => put(mut tx, env.0, env.1, value),
-            None => {
-                let _ = delete(mut tx, env.0, env.1)?
-                Ok(())
-            },
-        }
-    })?
+    let ran = run(
+        mut db,
+        Some(PROJECTOR_LAW_STEPS),
+        input,
+        fn(mut tx, env) -> Result[(), Error] {
+            match env.2 {
+                Some(value) => put(mut tx, env.0, env.1, value),
+                None => {
+                    let _ = delete(mut tx, env.0, env.1)?
+                    Ok(())
+                },
+            }
+        },
+    )?
     let Committed(_) = ran else {
         return Error(MigrationFault)
     }
@@ -922,8 +1160,9 @@ fn tail_pages(tx: Tx, env: (ProjectionDecl, Table[u64, u64])) -> Result[Option[T
     let mut resume: Option[Bytes] = None
     // Unbounded: ends at a break when the law has walked every row or step.
     loop forever {
-        let Some(take page) = read_tail(tx, env.0, env.1, take resume, Limits(rows: 2,
-            byte_limit: 4096))? else {
+        let Some(
+            take page,
+        ) = read_tail(tx, env.0, env.1, take resume, Limits(rows: 2, byte_limit: 4096))? else {
             return Ok(None)
         }
         let Tail(rows: take found, next: take after) = take page
@@ -985,14 +1224,19 @@ fn law_tail(mut db: Db, fixture: ProjectorFixture, tiered: bool) -> Result[(), E
     // A run's tail holds its own writes: a new key, a delete of a base key,
     // and neither a key put back to its base row nor one added and deleted.
     let input: (ProjectionDecl, Table[u64, u64]) = (clone(fixture.decl), clone(t))
-    let ran = run(mut db, call_steps, input, fn(mut tx, env) -> Result[Option[TailRows], Error] {
-        put(mut tx, env.1, 21, 210)?
-        put(mut tx, env.1, 5, 50)?
-        let _ = delete(mut tx, env.1, 20)?
-        let _ = delete(mut tx, env.1, 8)?
-        put(mut tx, env.1, 3, 33)?
-        tail_pages(tx, env)
-    })?
+    let ran = run(
+        mut db,
+        call_steps,
+        input,
+        fn(mut tx, env) -> Result[Option[TailRows], Error] {
+            put(mut tx, env.1, 21, 210)?
+            put(mut tx, env.1, 5, 50)?
+            let _ = delete(mut tx, env.1, 20)?
+            let _ = delete(mut tx, env.1, 8)?
+            put(mut tx, env.1, 3, 33)?
+            tail_pages(tx, env)
+        },
+    )?
     let Committed(Done(value: Some(take own), ..)) = take ran else {
         fail("tail: the run read no tail")
     }
@@ -1015,8 +1259,13 @@ fn law_tail(mut db: Db, fixture: ProjectorFixture, tiered: bool) -> Result[(), E
     Ok(())
 }
 
-fn look_tail(r: Reader, s: Snapshot, fixture: ProjectorFixture, t: Table[u64, u64], steps: Option[
-    u64]) -> Result[Option[TailRows], Error] waits {
+fn look_tail(
+    r: Reader,
+    s: Snapshot,
+    fixture: ProjectorFixture,
+    t: Table[u64, u64],
+    steps: Option[u64],
+) -> Result[Option[TailRows], Error] waits {
     let input: (ProjectionDecl, Table[u64, u64]) = (clone(fixture.decl), clone(t))
     let Seen(Seen(value: take found, ..)) = look(r, s, steps, input, tail_pages)? else {
         return Error(MigrationFault)
@@ -1031,8 +1280,11 @@ fn test_tail(c: Clock) -> Result[(), Error] waits {
     law_tail(mut db, fixture, false)
 }
 
-fn follow_image(r: Reader, s: Snapshot, rows: Table[u64, Bytes]) -> Result[List[(u64, Bytes)],
-    Error] waits {
+fn follow_image(
+    r: Reader,
+    s: Snapshot,
+    rows: Table[u64, Bytes],
+) -> Result[List[(u64, Bytes)], Error] waits {
     let mut image: List[(u64, Bytes)] = list.new()
     let mut cursor = scan(r, s, rows, Unbounded, Unbounded)?
     // Unbounded: walks a cursor until its rows run out.
@@ -1042,27 +1294,41 @@ fn follow_image(r: Reader, s: Snapshot, rows: Table[u64, Bytes]) -> Result[List[
     Ok(take image)
 }
 
-fn follow_row(delta: Changes, at: u64, id: u32, k: u64, take want: Option[Bytes]) -> Result[bool,
-    Error] {
+fn follow_row(
+    delta: Changes,
+    at: u64,
+    id: u32,
+    k: u64,
+    take want: Option[Bytes],
+) -> Result[bool, Error] {
     if at >= list.len(delta.rows) {
         return Ok(false)
     }
-    if delta.rows[at].tree_key != failure_result_from_rep(catalog.logical_key(id, types.key_word(
-        k)))? {
+    if delta.rows[at].tree_key
+        != failure_result_from_rep(catalog.logical_key(id, types.key_word(k)))? {
         return Ok(false)
     }
-    Ok(match (delta.rows[at].value, take want) {
-        (None, None) => true,
-        (Some(raw), Some(value)) => list.len(raw) >= list.len(value) && list.slice(raw, list.len(
-            raw) - list.len(value), list.len(raw)) == value,
-        _ => false
-    })
+    Ok(
+        match (delta.rows[at].value, take want) {
+            (None, None) => true,
+            (
+                Some(raw),
+                Some(value),
+            ) => list.len(raw) >= list.len(value)
+                && list.slice(raw, list.len(raw) - list.len(value), list.len(raw)) == value,
+            _ => false
+        },
+    )
 }
 
 // One direction of a pair: `changes(a, b)` against the merge of the two full scans.
 // True when it answered and matched; false when the pair is `Foreign` (re-based).
-fn follow_delta(r: Reader, a: Snapshot, b: Snapshot, rows: Table[u64, Bytes]) -> Result[bool,
-    Error] waits {
+fn follow_delta(
+    r: Reader,
+    a: Snapshot,
+    b: Snapshot,
+    rows: Table[u64, Bytes],
+) -> Result[bool, Error] waits {
     let delta = match changes(r, a, b) {
         Error(Foreign) => return Ok(false),
         other => other?,
@@ -1108,8 +1374,12 @@ fn follow_delta(r: Reader, a: Snapshot, b: Snapshot, rows: Table[u64, Bytes]) ->
     Ok(true)
 }
 
-fn follow_pair(r: Reader, a: Snapshot, b: Snapshot, rows: Table[u64, Bytes]) -> Result[bool,
-    Error] waits {
+fn follow_pair(
+    r: Reader,
+    a: Snapshot,
+    b: Snapshot,
+    rows: Table[u64, Bytes],
+) -> Result[bool, Error] waits {
     let forward = follow_delta(r, a, b, rows)?
     let backward = follow_delta(r, b, a, rows)?
     if forward != backward {
@@ -1143,8 +1413,8 @@ fn follow_next(mut replica: Follower, sim: s3.bucket.Bucket) -> Result[Snapshot,
 // domain on a GROUP-only catch-up.
 fn law_changes_follower(tasks: Tasks, r: Random, sim: s3.bucket.Bucket) -> Result[(), Error] waits {
     let first = bucket_law_authority(sim, tasks, "s3.test", 3979)?
-    let mut writer = open_authority_funded(tasks, take first, sim.time, r, bucket_law_options(
-        true)) ?=> |Refusal(error: take problem, ..)| take problem
+    let mut writer = open_authority_funded(tasks, take first, sim.time, r, bucket_law_options(true))
+        ?=> |Refusal(error: take problem, ..)| take problem
     let rows = bucket_law_rows_table(mut writer)?
     for k in 0u64 .. 96 {
         l96_put_bytes(mut writer, rows, k, bucket_law_value(k))?
@@ -1154,8 +1424,13 @@ fn law_changes_follower(tasks: Tasks, r: Random, sim: s3.bucket.Bucket) -> Resul
     let service = follower_law_service(tasks, plan, 1)?
     let mut family = followers()
     let source = bucket_law_authority(sim, tasks, "s3.test", 3980)?
-    let mut replica = follower(mut family, follower_slot(follower_owner(service)?, plan)?,
-        take source, sim.time, None)?
+    let mut replica = follower(
+        mut family,
+        follower_slot(follower_owner(service)?, plan)?,
+        take source,
+        sim.time,
+        None,
+    )?
     let reading = follower_reader(replica, 0)?
     let s0 = snapshot_follower(replica, follower_main(replica))?
     let opened = follow_image(reading, s0, rows)?
@@ -1228,13 +1503,17 @@ fn test_seed_incarnation_changes(c: Clock) -> Result[(), Error] waits {
     if list.len(delta.rows) != 0 {
         fail("R7: changes published seeded rows individually")
     }
-    if list.len(delta.incarnations) != 1 || delta.incarnations[0].before != None ||
-        delta.incarnations[0].after != Some(owners.id) || delta.incarnations[0].table != "owners" {
+    if list.len(delta.incarnations) != 1
+        || delta.incarnations[0].before != None
+        || delta.incarnations[0].after != Some(owners.id)
+        || delta.incarnations[0].table != "owners" {
         fail("R7: seed must publish one incarnation")
     }
     let reverse = changes(rd, after, before)?
-    if list.len(reverse.rows) != 0 || list.len(reverse.incarnations) != 1 ||
-        reverse.incarnations[0].before != Some(owners.id) || reverse.incarnations[0].after != None {
+    if list.len(reverse.rows) != 0
+        || list.len(reverse.incarnations) != 1
+        || reverse.incarnations[0].before != Some(owners.id)
+        || reverse.incarnations[0].after != None {
         fail("R7: reverse diff must retire the seeded incarnation")
     }
     if get(rd, after, owners, 128)? != Some(1280u64) {
@@ -1252,23 +1531,35 @@ fn test_seed_incarnation_changes(c: Clock) -> Result[(), Error] waits {
         fail("the first page lost the seed marker")
     }
     let final_page = changes_page(rd, Some(clone(before)), latest, resume, hi, limit)?
-    if list.len(final_page.changes) != 0 || list.len(final_page.incarnations) != 1 ||
-        final_page.next != None {
+    if list.len(final_page.changes) != 0
+        || list.len(final_page.incarnations) != 1
+        || final_page.next != None {
         fail("pagination duplicated or skipped the seed marker")
     }
     Ok(())
 }
 
-fn check_rewrite_observers(rd: Reader, before: Snapshot, after: Snapshot, retired: u32,
-    created: u32) -> Result[(), Error] waits {
+fn check_rewrite_observers(
+    rd: Reader,
+    before: Snapshot,
+    after: Snapshot,
+    retired: u32,
+    created: u32,
+) -> Result[(), Error] waits {
     for id in retired .. created + 1 {
         if id != retired && id != created {
             continue
         }
         let lo = failure_result_from_rep(catalog.logical_key(id, types.key_word(1)))?
         let hi = failure_result_from_rep(catalog.prefix(id + 1))?
-        let page = changes_page(rd, Some(clone(before)), after, lo, hi, Limits(rows: 1,
-            byte_limit: 1))?
+        let page = changes_page(
+            rd,
+            Some(clone(before)),
+            after,
+            lo,
+            hi,
+            Limits(rows: 1, byte_limit: 1),
+        )?
         if list.len(page.changes) != 0 || page.next != None || list.len(page.incarnations) != 1 {
             fail("a subrange of either incarnation must yield one event")
         }
@@ -1306,9 +1597,10 @@ fn test_evolve_compact_incarnation_changes(c: Clock) -> Result[(), Error] waits 
         fail("a rename preserved its id but invalidated its observers")
     }
     let through_rename = changes(rd, before, renamed_head)?
-    if list.len(through_rename.rows) != 0 || list.len(through_rename.incarnations) != 1 ||
-        through_rename.incarnations[0].before != Some(old.id) ||
-        through_rename.incarnations[0].table != "renamed_rows" {
+    if list.len(through_rename.rows) != 0
+        || list.len(through_rename.incarnations) != 1
+        || through_rename.incarnations[0].before != Some(old.id)
+        || through_rename.incarnations[0].table != "renamed_rows" {
         fail("a rename hid the earlier rewrite")
     }
     let mut wide_db = test_db(c, 1073741824)

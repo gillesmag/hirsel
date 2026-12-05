@@ -71,8 +71,18 @@ pub fn occupied(cost: Vector) -> Vector noalloc {
 }
 
 pub fn zero() -> Vector noalloc {
-    Vector(memory_bytes: 0, address_space: 0, warm_stock: 0, mappings: 0, fds: 0, connections: 0,
-        starts: 0, stacks: 0, cpu: 0, disk_iops: 0)
+    Vector(
+        memory_bytes: 0,
+        address_space: 0,
+        warm_stock: 0,
+        mappings: 0,
+        fds: 0,
+        connections: 0,
+        starts: 0,
+        stacks: 0,
+        cpu: 0,
+        disk_iops: 0,
+    )
 }
 
 fn multiply(cost: Vector, n: u64) -> Vector noalloc {
@@ -91,8 +101,13 @@ fn multiply(cost: Vector, n: u64) -> Vector noalloc {
 }
 
 /// The incremental warm cost is componentwise no larger than the fresh cost.
-pub fn stock_capacity(available: Vector, fresh: Vector, increment: Vector, warm_slots: u64,
-    fresh_slots: u64) -> u64 {
+pub fn stock_capacity(
+    available: Vector,
+    fresh: Vector,
+    increment: Vector,
+    warm_slots: u64,
+    fresh_slots: u64,
+) -> u64 {
     let warm = order.min(warm_slots, capacity(available, increment))
     let unreserved = debit(available, multiply(increment, warm))
     warm + order.min(fresh_slots, capacity(unreserved, fresh))

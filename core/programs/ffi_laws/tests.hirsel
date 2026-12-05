@@ -67,7 +67,7 @@ fn fl5_stack_loan(f: Foreign[laws.Laws]) -> Result[(), ()] {
 @test
 fn fl5_typed_loans(f: Foreign[laws.Laws]) -> Result[(), ()] waits {
     let mut words: List[u32] = list.with_capacity(6)
-    for word in[11u32, 23u32, 101u32, 203u32, 307u32, 401u32] {
+    for word in [11u32, 23u32, 101u32, 203u32, 307u32, 401u32] {
         list.push(mut words, word)
     }
     assert(native.typed_loan_sum(f, list.slice(words, 2, 5)) == 611)

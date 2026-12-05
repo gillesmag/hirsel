@@ -64,8 +64,13 @@ fn host_denied(d: Dir) -> bool waits {
     host_row(d, mut scratch, long, "", "")
 }
 
-fn host_row(d: Dir, mut scratch: String, p: String, parent: String, grandparent: String) ->
-    bool waits {
+fn host_row(
+    d: Dir,
+    mut scratch: String,
+    p: String,
+    parent: String,
+    grandparent: String,
+) -> bool waits {
     string.clear(mut scratch)
     let sub = result.unwrap(dir.create_temp(d, mut scratch))
     if grandparent != "" {
@@ -88,7 +93,10 @@ fn host_row(d: Dir, mut scratch: String, p: String, parent: String, grandparent:
 // Kills an offset at the preceding slash, or counting scalars instead of bytes.
 // expect: run fault_offsets() = true
 fn fault_offsets() -> bool {
-    for (p, offset) in [
+    for (
+        p,
+        offset,
+    ) in [
         ("", 0u64),
         ("/a", 0u64),
         ("a//b", 2u64),
@@ -119,8 +127,14 @@ fn fault_offsets() -> bool {
 // Kills treating any valid multi-component path as a name, or treating a leading dot as invalid.
 // expect: run one_name() = true
 fn one_name() -> bool {
-    path.is_name("...") && path.is_name(".é") && path.is_name("a\\b") && !path.is_name("") &&
-        !path.is_name(".") && !path.is_name("..") && !path.is_name("a/b") && !path.is_name("a\0b")
+    path.is_name("...")
+        && path.is_name(".é")
+        && path.is_name("a\\b")
+        && !path.is_name("")
+        && !path.is_name(".")
+        && !path.is_name("..")
+        && !path.is_name("a/b")
+        && !path.is_name("a\0b")
 }
 
 // P3. Join contract in core/std/api/path.md and core/std/path.hirsel.
@@ -145,13 +159,15 @@ resource type JoinAudit {
 // to 16 bytes, and on refusal the finalizer must still see the original path.
 // expect: run join_capacity_is_atomic() = true
 fn join_capacity_is_atomic() -> bool {
-    let refused = result.unwrap(isolate(fn() {
-        let mut audit = result.unwrap(JoinAudit(out: string.with_capacity(8)))
-        string.push(mut audit.out, "x")
-        let _ = bound bytes 15 {
-            path.join(mut audit.out, "1234567")
-        }
-    }))
+    let refused = result.unwrap(isolate(
+        fn() {
+            let mut audit = result.unwrap(JoinAudit(out: string.with_capacity(8)))
+            string.push(mut audit.out, "x")
+            let _ = bound bytes 15 {
+                path.join(mut audit.out, "1234567")
+            }
+        },
+    ))
     let Error(take causes) = take refused else {
         return false
     }
@@ -194,11 +210,14 @@ fn dot_row(p: String, stem: String, take extension: Option[String]) -> bool {
 // expect: run rust_dot_rules() = true
 fn rust_dot_rules() -> bool {
     dot_row("foo.rs", "foo", Some("rs"))
-    // Rust's file_prefix gives "foo". Hirsel's stem uses the last dot, like file_stem.
-        && dot_row("foo.tar.gz", "foo.tar", Some("gz")) && dot_row(".config", ".config", None) &&
-        dot_row(".config.toml", ".config", Some("toml")) && dot_row(".bashrc", ".bashrc", None) &&
-        dot_row("a.", "a", Some("")) && dot_row(".a.b", ".a", Some("b")) && dot_row("..a", ".",
-        Some("a"))
+        // Rust's file_prefix gives "foo". Hirsel's stem uses the last dot, like file_stem.
+        && dot_row("foo.tar.gz", "foo.tar", Some("gz"))
+        && dot_row(".config", ".config", None)
+        && dot_row(".config.toml", ".config", Some("toml"))
+        && dot_row(".bashrc", ".bashrc", None)
+        && dot_row("a.", "a", Some(""))
+        && dot_row(".a.b", ".a", Some("b"))
+        && dot_row("..a", ".", Some("a"))
 }
 
 fn split_row(p: String, take parent: Option[String], name: String) -> bool {
@@ -211,12 +230,14 @@ fn split_row(p: String, take parent: Option[String], name: String) -> bool {
 fn go_split_tables() -> bool {
     // Go Split gives "a/". Hirsel's parent excludes the last slash.
     split_row("a/b", Some("a"), "b")
-    // Go Split gives an empty directory. There is no parent of a single component.
+        // Go Split gives an empty directory. There is no parent of a single component.
         && split_row("a", None, "a")
-    // Go Dir gives ".". There is no parent of a single component.
-        && split_row("abc", None, "abc") && split_row("abc/def", Some("abc"), "def") && split_row(
-        "a/b/.x", Some("a/b"), ".x") && split_row("a/b/c.", Some("a/b"), "c.") && split_row(
-        "a/b/c.x", Some("a/b"), "c.x")
+        // Go Dir gives ".". There is no parent of a single component.
+        && split_row("abc", None, "abc")
+        && split_row("abc/def", Some("abc"), "def")
+        && split_row("a/b/.x", Some("a/b"), ".x")
+        && split_row("a/b/c.", Some("a/b"), "c.")
+        && split_row("a/b/c.x", Some("a/b"), "c.x")
 }
 
 // P4 and P5. Retired SEM-3-path-go-run.hir:85-89, from Go src/path/path_test.go:152-158.
@@ -225,11 +246,11 @@ fn go_split_tables() -> bool {
 fn go_extension_rows() -> bool {
     // Go Ext includes the leading dot. Hirsel returns only the bytes after it.
     optional_text(path.extension("path.go"), Some("go"))
-    // Go Ext includes the leading dot.
+        // Go Ext includes the leading dot.
         && optional_text(path.extension("path.pb.go"), Some("go"))
-    // Go Ext returns an empty string for an absent extension. Hirsel returns None.
+        // Go Ext returns an empty string for an absent extension. Hirsel returns None.
         && optional_text(path.extension("a.dir/b"), None)
-    // Go Ext includes the leading dot.
+        // Go Ext includes the leading dot.
         && optional_text(path.extension("a.dir/b.go"), Some("go"))
 }
 
@@ -237,10 +258,11 @@ fn go_extension_rows() -> bool {
 // Kills accepting a byte prefix that ends within a component or returning an empty rest on equality.
 // expect: run component_strip() = true
 fn component_strip() -> bool {
-    optional_text(path.strip_base("ab/c", "a"), None) && optional_text(path.strip_base("a/b",
-        "a/b"), None) && optional_text(path.strip_base("a/b/c", "a/b"), Some("c")) && optional_text(
-        path.strip_base("a/b/c", "a"), Some("b/c")) && optional_text(path.strip_base("é/子/文",
-        "é/子"), Some("文"))
+    optional_text(path.strip_base("ab/c", "a"), None)
+        && optional_text(path.strip_base("a/b", "a/b"), None)
+        && optional_text(path.strip_base("a/b/c", "a/b"), Some("c"))
+        && optional_text(path.strip_base("a/b/c", "a"), Some("b/c"))
+        && optional_text(path.strip_base("é/子/文", "é/子"), Some("文"))
 }
 
 // Rust library/std/tests/path.rs, 5f4effd579500175af844241eb179e756190f1e7.
@@ -248,7 +270,10 @@ fn component_strip() -> bool {
 // test_decompositions_unix, the basename may be hidden and have several dots.
 // expect: run rust_hidden_file_decomposition() = true
 fn rust_hidden_file_decomposition() -> bool {
-    let rows: Inline[(String, String, String, Option[String]), 3] = [
+    let rows: Inline[
+        (String, String, String, Option[String]),
+        3,
+    ] = [
         ("a/.foo", ".foo", ".foo", None),
         ("a/.rustfmt.toml", ".rustfmt.toml", ".rustfmt", Some("toml")),
         ("a/.x.y.z", ".x.y.z", ".x.y", Some("z")),

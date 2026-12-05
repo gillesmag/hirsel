@@ -8,8 +8,10 @@ type Entry[A, R] {
     f: StaticFn[fn(take A) -> Result[R, Capacity]]
 }
 
-fn register[A: codec, R: codec](mut registry: Registry, f: StaticFn[fn(take A) -> Result[R,
-    Capacity]]) -> Entry[A, R] {
+fn register[A: codec, R: codec](
+    mut registry: Registry,
+    f: StaticFn[fn(take A) -> Result[R, Capacity]],
+) -> Entry[A, R] {
     registry.count += 1u64
     registry.same = code.identity(f) == code.identity(f)
     Entry(f: f)
@@ -20,8 +22,10 @@ fn call[A: codec, R: codec](entry: Entry[A, R], take a: A) -> Result[R, Capacity
     invoke(take a)
 }
 
-fn identity[A: codec, R: codec](entry: Entry[A, R], candidate: StaticFn[fn(take A) -> Result[R,
-    Capacity]]) -> bool {
+fn identity[A: codec, R: codec](
+    entry: Entry[A, R],
+    candidate: StaticFn[fn(take A) -> Result[R, Capacity]],
+) -> bool {
     code.identity(entry.f) == code.identity(candidate) && entry.f == candidate
 }
 
@@ -63,8 +67,10 @@ pub fn identities() -> u64 {
     let a = register(mut registry, code.describe(number))
     let b = register(mut registry, code.describe(alternate))
     let c = register(mut registry, code.describe(repeat))
-    if identity(a, code.describe(number)) && !identity(b, code.describe(number)) && identity(c,
-        code.describe(repeat)) && code.identity(a.f) != code.identity(c.f) {
+    if identity(a, code.describe(number))
+        && !identity(b, code.describe(number))
+        && identity(c, code.describe(repeat))
+        && code.identity(a.f) != code.identity(c.f) {
         1u64
     } else {
         0u64

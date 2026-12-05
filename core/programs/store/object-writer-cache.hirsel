@@ -17,8 +17,11 @@ fn pack_cache_checkpoint_reserved(d: Dir) -> Result[u64, types.Failure] waits {
 
 // Under the mutation lock: brings the index up to date and evicts until
 // `width` more bytes fit beside `reserved` staged bytes.
-fn pack_cache_room(mut index: pager.PackCacheIndex, width: u64, reserved: u64) -> Result[bool,
-    types.Failure] waits {
+fn pack_cache_room(
+    mut index: pager.PackCacheIndex,
+    width: u64,
+    reserved: u64,
+) -> Result[bool, types.Failure] waits {
     // Only a cancelled or crashed writer can leave the short staging file here.
     match host.remove(index.cache.dir, pager.PACK_CACHE_INCOMING) {
         Ok(()) => (),
@@ -32,8 +35,9 @@ fn pack_cache_room(mut index: pager.PackCacheIndex, width: u64, reserved: u64) -
 
 // The owner's index over the narrowed objects-cache directory: one listing,
 // then eviction down to the capacity left beside a live checkpoint.
-pub fn pack_cache_open_index(directory: Option[pager.ObjectsCache]) -> Option[
-    pager.PackCacheIndex] waits {
+pub fn pack_cache_open_index(
+    directory: Option[pager.ObjectsCache],
+) -> Option[pager.PackCacheIndex] waits {
     let Some(local) = directory else {
         return None
     }
@@ -41,8 +45,8 @@ pub fn pack_cache_open_index(directory: Option[pager.ObjectsCache]) -> Option[
     if let Some(take locked) = history.pack_cache_lock(local.dir) {
         if let Ok(reserved) = pack_cache_checkpoint_reserved(local.dir) {
             if let Ok(()) = pager.pack_cache_sync(mut index) {
-                if pager.pack_cache_used(index) > local.capacity_bytes - order.min(reserved,
-                    local.capacity_bytes) {
+                if pager.pack_cache_used(index)
+                    > local.capacity_bytes - order.min(reserved, local.capacity_bytes) {
                     if let Ok(()) = pager.pack_cache_bump(mut index) {
                         let _ = pager.pack_cache_make_room(mut index, 0, reserved)
                     }
@@ -65,8 +69,12 @@ fn pack_cache_publish(d: Dir, staging: String, path: String, take file: HostFile
 }
 
 // Publishes `raw` (and its xxh3 trailer for a span) as the file for `key`.
-pub fn pack_cache_write(mut index: pager.PackCacheIndex, key: pager.PackCacheKey, raw: Bytes,
-    with_trailer: bool) waits {
+pub fn pack_cache_write(
+    mut index: pager.PackCacheIndex,
+    key: pager.PackCacheKey,
+    raw: Bytes,
+    with_trailer: bool,
+) waits {
     let trailer = if with_trailer {
         8u64
     } else {
@@ -78,8 +86,9 @@ pub fn pack_cache_write(mut index: pager.PackCacheIndex, key: pager.PackCacheKey
     let Ok(path) = pager.pack_cache_name(key) else {
         return
     }
-    let Some((take locked, take staging)) = pack_cache_stage(mut index, pager.PACK_CACHE_INCOMING,
-        width) else {
+    let Some(
+        (take locked, take staging),
+    ) = pack_cache_stage(mut index, pager.PACK_CACHE_INCOMING, width) else {
         return
     }
     let mut file = take staging
@@ -94,8 +103,11 @@ pub fn pack_cache_write(mut index: pager.PackCacheIndex, key: pager.PackCacheKey
     drop(take locked)
 }
 
-fn pack_cache_stage(mut index: pager.PackCacheIndex, staging: String, width: u64) -> Option[(
-    std.file.Lock, HostFile)] waits {
+fn pack_cache_stage(
+    mut index: pager.PackCacheIndex,
+    staging: String,
+    width: u64,
+) -> Option[(std.file.Lock, HostFile)] waits {
     if width > index.cache.capacity_bytes {
         return None
     }
@@ -117,10 +129,13 @@ fn pack_cache_stage(mut index: pager.PackCacheIndex, staging: String, width: u64
     Some((take locked, take file))
 }
 
-fn pack_cache_stage_checkpoint(mut index: pager.PackCacheIndex, width: u64) -> Option[
-    HostFile] waits {
-    let Some((take locked, take staging)) = pack_cache_stage(mut index, pager.PACK_CACHE_CHECKPOINT,
-        width) else {
+fn pack_cache_stage_checkpoint(
+    mut index: pager.PackCacheIndex,
+    width: u64,
+) -> Option[HostFile] waits {
+    let Some(
+        (take locked, take staging),
+    ) = pack_cache_stage(mut index, pager.PACK_CACHE_CHECKPOINT, width) else {
         return None
     }
     let mut file = take staging
@@ -137,14 +152,23 @@ fn pack_cache_stage_checkpoint(mut index: pager.PackCacheIndex, width: u64) -> O
     None
 }
 
-fn pack_cache_finish_checkpoint(mut index: pager.PackCacheIndex, item: pages.HistoryRef,
-    path: String, take file: HostFile, verified: bool) waits {
+fn pack_cache_finish_checkpoint(
+    mut index: pager.PackCacheIndex,
+    item: pages.HistoryRef,
+    path: String,
+    take file: HostFile,
+    verified: bool,
+) waits {
     if let Some(take locked) = history.pack_cache_lock(index.cache.dir) {
         if verified {
             if let Ok(()) = pager.pack_cache_sync(mut index) {
                 if let Ok(()) = pager.pack_cache_bump(mut index) {
-                    if pack_cache_publish(index.cache.dir, pager.PACK_CACHE_CHECKPOINT, path,
-                        take file) {
+                    if pack_cache_publish(
+                        index.cache.dir,
+                        pager.PACK_CACHE_CHECKPOINT,
+                        path,
+                        take file,
+                    ) {
                         let key = pager.pack_cache_key(item, 0, item.len)
                         if let Error(_) = pager.pack_cache_published(mut index, key, item.len) {
                             let _ = host.remove(index.cache.dir, path)
@@ -158,9 +182,14 @@ fn pack_cache_finish_checkpoint(mut index: pager.PackCacheIndex, item: pages.His
     }
 }
 
-fn history_read_pack(mut client: s3.Client, path: String, reference: pages.HistoryRef,
-    mut index: pager.PackCacheIndex, mut raw: Bytes, deadline: u64) -> Result[(),
-    types.Failure] waits {
+fn history_read_pack(
+    mut client: s3.Client,
+    path: String,
+    reference: pages.HistoryRef,
+    mut index: pager.PackCacheIndex,
+    mut raw: Bytes,
+    deadline: u64,
+) -> Result[(), types.Failure] waits {
     let key = pager.pack_cache_key(reference, 0, reference.len)
     if history.pack_cache_read(index.cache, path, reference.len, Some(reference.digest), mut raw) {
         pager.pack_cache_touch(mut index, key)

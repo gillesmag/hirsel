@@ -1,5 +1,7 @@
-pub fn attach_page_graph(mut graph: PageGraph, empty_collection: Arc[page_layout.Page]) -> Result[
-    Map[u64, Arc[page_layout.Page]], types.Failure] {
+pub fn attach_page_graph(
+    mut graph: PageGraph,
+    empty_collection: Arc[page_layout.Page],
+) -> Result[Map[u64, Arc[page_layout.Page]], types.Failure] {
     let mut page_nodes: Map[u64, Arc[page_layout.Page]] = map.new()
     let mut bodies: Map[u64, Arc[Bytes]] = map.new()
     let stamps = replace(mut graph.postorder, list.new())
@@ -8,13 +10,18 @@ pub fn attach_page_graph(mut graph: PageGraph, empty_collection: Arc[page_layout
         match take frame {
             ReadBlob(take raw) => {
                 let mut moved: Option[Bytes] = Some(take raw)
-                let mut counted = disk_allocation(fn() -> Result[Arc[Bytes], types.Failure] {
-                    let empty: Bytes = list.new()
-                    Ok(arc.new(take empty))
-                })?
-                let attached = arc.with_unique(mut counted, scoped fn(mut body: Bytes) {
-                    body = option.unwrap(replace(mut moved, None))
-                })
+                let mut counted = disk_allocation(
+                    fn() -> Result[Arc[Bytes], types.Failure] {
+                        let empty: Bytes = list.new()
+                        Ok(arc.new(take empty))
+                    },
+                )?
+                let attached = arc.with_unique(
+                    mut counted,
+                    scoped fn(mut body: Bytes) {
+                        body = option.unwrap(replace(mut moved, None))
+                    },
+                )
                 let _ = option.unwrap(attached)
                 types.capacity(map.try_reserve(mut bodies, 1))?
                 map.insert(mut bodies, stamp, take counted)
@@ -44,8 +51,9 @@ pub fn attach_page_graph(mut graph: PageGraph, empty_collection: Arc[page_layout
                     }
                     list.push(mut blobs, HotBlob(arc.share(value)))
                 }
-                let page = pages.page_result(types.capacity(page_layout.attach_fallible(take image,
-                    take kids, take blobs))?)?
+                let page = pages.page_result(
+                    types.capacity(page_layout.attach_fallible(take image, take kids, take blobs))?,
+                )?
                 types.capacity(map.try_reserve(mut page_nodes, 1))?
                 map.insert(mut page_nodes, stamp, take page)
             },
@@ -61,36 +69,60 @@ pub type LoadedPageStore: send {
     locations: PageLocations
 }
 
-pub fn attach_manifest_holders(manifest: PageManifest, page_nodes: Map[u64, Arc[page_layout.Page]],
-    empty_collection: Arc[page_layout.Page]) -> List[pages.PageRoots] {
-    let mut all: List[pages.PageRoots] = list.with_capacity(list.len(manifest.branches) + list.len(
-        manifest.pins))
+pub fn attach_manifest_holders(
+    manifest: PageManifest,
+    page_nodes: Map[u64, Arc[page_layout.Page]],
+    empty_collection: Arc[page_layout.Page],
+) -> List[pages.PageRoots] {
+    let mut all: List[
+        pages.PageRoots,
+    ] = list.with_capacity(list.len(manifest.branches) + list.len(manifest.pins))
     for item in manifest.branches {
-        list.push(mut all, pages.attach_page_roots(page_nodes, item.roots, manifest.inline,
-            empty_collection))
+        list.push(
+            mut all,
+            pages.attach_page_roots(page_nodes, item.roots, manifest.inline, empty_collection),
+        )
     }
     for held in manifest.pins {
-        list.push(mut all, pages.attach_page_roots(page_nodes, held.roots, manifest.inline,
-            empty_collection))
+        list.push(
+            mut all,
+            pages.attach_page_roots(page_nodes, held.roots, manifest.inline, empty_collection),
+        )
     }
     take all
 }
 
-pub fn manifest_tiered_inventory(directory: Option[(types.StoreKey, Inline[u8, 32])],
-    inventory: Map[u64, pages.PagePack], generation: u64, next_stamp: u64) -> Result[Arc[
-    pages.TieredReadInventory], types.Failure] {
+pub fn manifest_tiered_inventory(
+    directory: Option[(types.StoreKey, Inline[u8, 32])],
+    inventory: Map[u64, pages.PagePack],
+    generation: u64,
+    next_stamp: u64,
+) -> Result[Arc[pages.TieredReadInventory], types.Failure] {
     let mut packs: std.omap.OMap[u64, pages.TieredPagerPack] = std.omap.new()
     let mut ids = 0u64
     for (seq, pack) in inventory {
         if pack.class < 3 {
             continue
         }
-        let (take revised, _) = std.omap.insert_owned(mut ids, take packs, seq,
-            pages.TieredPagerPack(inventory: clone(pack), object: None))
+        let (
+            take revised,
+            _,
+        ) = std.omap.insert_owned(
+            mut ids,
+            take packs,
+            seq,
+            pages.TieredPagerPack(inventory: clone(pack), object: None),
+        )
         packs = take revised
     }
-    Ok(arc.new(pages.TieredReadInventory(checkpoint: None, directory, packs: take packs,
-        generation: generation, next_stamp: next_stamp)))
+    Ok(arc
+        .new(pages.TieredReadInventory(
+        checkpoint: None,
+        directory,
+        packs: take packs,
+        generation: generation,
+        next_stamp: next_stamp,
+    )))
 }
 
 pub type PackObjectRef = pages.HistoryRef
@@ -101,8 +133,12 @@ pub type LoadedPackInventory: send {
     next_stamp: u64
 }
 
-pub fn recovered_pack_inventory(locations: PageLocations, locator: Option[View[Map[u64,
-    PackObjectRef]]], generation: u64, next_stamp: u64) -> LoadedPackInventory {
+pub fn recovered_pack_inventory(
+    locations: PageLocations,
+    locator: Option[View[Map[u64, PackObjectRef]]],
+    generation: u64,
+    next_stamp: u64,
+) -> LoadedPackInventory {
     let mut packs: std.omap.OMap[u64, pages.TieredPagerPack] = std.omap.new()
     let mut ids = 0u64
     let mut rows = std.omap.range(locations.packs.values, Unbounded, Unbounded)
@@ -121,8 +157,15 @@ pub fn recovered_pack_inventory(locations: PageLocations, locator: Option[View[M
             },
             None => None,
         }
-        let (take revised, _) = std.omap.insert_owned(mut ids, take packs, seq,
-            pages.TieredPagerPack(inventory: clone(inventory), object: object))
+        let (
+            take revised,
+            _,
+        ) = std.omap.insert_owned(
+            mut ids,
+            take packs,
+            seq,
+            pages.TieredPagerPack(inventory: clone(inventory), object: object),
+        )
         packs = take revised
     }
     LoadedPackInventory(packs: take packs, generation: generation, next_stamp: next_stamp)

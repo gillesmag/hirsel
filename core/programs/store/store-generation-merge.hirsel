@@ -6,10 +6,15 @@ type GenerationWalk[V] {
     value: Option[V]
 }
 
-fn generation_head[V](tx: Tx, decoder: RowDecoder[(u32, Bytes), V], mut source: GenerationWalk[V],
-    slot: u64) -> Result[Option[u64], Error] {
-    let Some(((_, take key), take value)) = step_tx_walk(tx, txn.tx_reads(tx.inner), decoder,
-        mut source.walk)? else {
+fn generation_head[V](
+    tx: Tx,
+    decoder: RowDecoder[(u32, Bytes), V],
+    mut source: GenerationWalk[V],
+    slot: u64,
+) -> Result[Option[u64], Error] {
+    let Some(
+        ((_, take key), take value),
+    ) = step_tx_walk(tx, txn.tx_reads(tx.inner), decoder, mut source.walk)? else {
         source.value = None
         return Ok(None)
     }
@@ -20,8 +25,11 @@ fn generation_head[V](tx: Tx, decoder: RowDecoder[(u32, Bytes), V], mut source: 
 
 // An internal node names the input with the least head key. Equal keys
 // choose the newest input slot, irrespective of the tree's leaf order.
-fn generation_winner[V](runs: List[GenerationWalk[V]], left: Option[u64], right: Option[u64]) ->
-    Option[u64] {
+fn generation_winner[V](
+    runs: List[GenerationWalk[V]],
+    left: Option[u64],
+    right: Option[u64],
+) -> Option[u64] {
     let Some(a) = left else {
         return right
     }
@@ -38,9 +46,14 @@ fn generation_winner[V](runs: List[GenerationWalk[V]], left: Option[u64], right:
 // Only descend into subtrees whose old winner matches the consumed key.
 // A single matching leaf costs one path. Even when every leaf matches,
 // each tree node is visited at most once for this output.
-fn advance_generation_group[V](tx: Tx, decoder: RowDecoder[(u32, Bytes), V], mut runs: List[
-    GenerationWalk[V]], mut winners: List[Option[u64]], node: u64, key: Bytes) -> Result[(),
-    Error] {
+fn advance_generation_group[V](
+    tx: Tx,
+    decoder: RowDecoder[(u32, Bytes), V],
+    mut runs: List[GenerationWalk[V]],
+    mut winners: List[Option[u64]],
+    node: u64,
+    key: Bytes,
+) -> Result[(), Error] {
     let Some(slot) = winners[node] else {
         return Ok(())
     }
@@ -62,8 +75,12 @@ type GenerationView =
     ResidentRuns(pages.PageTree)
     | TieredRuns(std.omap.OMap[Bytes, Option[Arc[Bytes]]])
 
-fn generation_walk[V](t: Table[(u32, Bytes), V], data: GenerationView, generation: u32,
-    start: Bound[Bytes]) -> Result[GenerationWalk[V], Error] {
+fn generation_walk[V](
+    t: Table[(u32, Bytes), V],
+    data: GenerationView,
+    generation: u32,
+    start: Bound[Bytes],
+) -> Result[GenerationWalk[V], Error] {
     let lo: Bound[(u32, Bytes)] = match start {
         Included(key) => Included((generation, clone(key))),
         Excluded(key) => Excluded((generation, clone(key))),
@@ -76,14 +93,33 @@ fn generation_walk[V](t: Table[(u32, Bytes), V], data: GenerationView, generatio
     let low = lower_bytes(t.id, typed_bound(t.key, lo)?, false)?
     let high = lower_bytes(t.id, typed_bound(t.key, hi)?, true)?
     let pair: (Option[pages.CollectionCursor], Option[txn.TxTieredRows]) = match data {
-        TieredRuns(overlay) => (None, Some(txn.TxTieredRows(collection: t.id,
-            staged: std.omap.snapshot(overlay), from: clone(low), to: clone(high)))),
-        ResidentRuns(tree) => (failure_result_from_rep(catalog.collection_cursor(tree, t.id, low,
-            high, false))?, None),
+        TieredRuns(
+            overlay,
+        ) => (
+            None,
+            Some(txn.TxTieredRows(
+                collection: t.id,
+                staged: std.omap.snapshot(overlay),
+                from: clone(low),
+                to: clone(high),
+            )),
+        ),
+        ResidentRuns(
+            tree,
+        ) => (
+            failure_result_from_rep(catalog.collection_cursor(tree, t.id, low, high, false))?,
+            None,
+        ),
     }
     let (take cursor, take tiered) = take pair
-    let walk = TxWalk(cursor: take cursor, low: take low, high: take high, reverse: false,
-        log_tail: None, tiered: take tiered)
+    let walk = TxWalk(
+        cursor: take cursor,
+        low: take low,
+        high: take high,
+        reverse: false,
+        log_tail: None,
+        tiered: take tiered,
+    )
     Ok(GenerationWalk(walk: take walk, key: b"", value: None))
 }
 
@@ -91,9 +127,14 @@ fn generation_walk[V](t: Table[(u32, Bytes), V], data: GenerationView, generatio
 /// table using the canonical (u32, Bytes) key codec. Inputs are oldest first.
 /// The walks see writes staged before entry. The callback may stage output.
 /// A full page returns its last visited key, even if that key ends the input.
-pub fn merge_generations[V](mut tx: Tx, t: Table[(u32, Bytes), V], inputs: List[u32], start: Bound[
-    Bytes], rows: u64, visit: scoped[view] fn(mut Tx, Bytes, take V) -> Result[(), Error]) ->
-    Result[Option[Bytes], Error] {
+pub fn merge_generations[V](
+    mut tx: Tx,
+    t: Table[(u32, Bytes), V],
+    inputs: List[u32],
+    start: Bound[Bytes],
+    rows: u64,
+    visit: scoped[view] fn(mut Tx, Bytes, take V) -> Result[(), Error],
+) -> Result[Option[Bytes], Error] {
     check_table_read(tx, t)?
     if rows == 0 || list.len(inputs) == 0 {
         return Ok(None)

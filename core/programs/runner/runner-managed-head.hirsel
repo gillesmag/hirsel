@@ -31,38 +31,83 @@ type OpenedBacking = Result[(store.Db, Option[BackingGuard]), BackingOpenError]
 
 type OpenStore = Result[store.Db, BackingOpenError]
 
-type ArchiveConnect = fn(take store.ServingArchiveGrant, Dir, mut store.Opening, Tasks, Clock,
-    Random) -> Result[(ArchiveWriterGrant, ArchiveVerifier), StartError] waits
+type ArchiveConnect = fn(
+    take store.ServingArchiveGrant,
+    Dir,
+    mut store.Opening,
+    Tasks,
+    Clock,
+    Random,
+) -> Result[(ArchiveWriterGrant, ArchiveVerifier), StartError] waits
 
 type ArchiveWriterGrant {
     grant: store.ServingArchiveGrant,
     sink: s3.Client,
-    open_dir: fn(Dir, take s3.Client, store.ServingArchiveGrant, store.Opening, Tasks, Clock,
-        Random) -> OpenStore waits,
+    open_dir: fn(
+        Dir,
+        take s3.Client,
+        store.ServingArchiveGrant,
+        store.Opening,
+        Tasks,
+        Clock,
+        Random,
+    ) -> OpenStore waits,
 }
 
-type ArchivePolicyInstaller = fn(mut store.Db, store.ArchivePolicyDecisionProof) -> Result[
-    store.ArchivePolicyReceipt, store.Error] waits
+type ArchivePolicyInstaller = fn(
+    mut store.Db,
+    store.ArchivePolicyDecisionProof,
+) -> Result[store.ArchivePolicyReceipt, store.Error] waits
 
 type ArchiveVerifier {
     requested: store.ArchiveOpen,
     reader: s3.Client,
     scratch: Dir,
-    verify: fn(mut store.Db, mut s3.Client, store.ArchiveOpen, Dir) -> Result[
-        store.ArchiveActivationReceipt, store.Error] waits,
+    verify: fn(
+        mut store.Db,
+        mut s3.Client,
+        store.ArchiveOpen,
+        Dir,
+    ) -> Result[store.ArchiveActivationReceipt, store.Error] waits,
     install_policy: ArchivePolicyInstaller,
 }
 
-type OpenWith[B] = fn(take B, store.Opening, Tasks, Clock, Random, bool, take Option[
-    ArchiveWriterGrant]) -> OpenStore waits
+type OpenWith[
+    B,
+] = fn(
+    take B,
+    store.Opening,
+    Tasks,
+    Clock,
+    Random,
+    bool,
+    take Option[ArchiveWriterGrant],
+) -> OpenStore waits
 
-type OpenSeat = fn(take SeatTuning, store.Opening, Tasks, Clock, Random, bool, take Option[
-    ArchiveWriterGrant]) -> OpenedBacking waits
+type OpenSeat = fn(
+    take SeatTuning,
+    store.Opening,
+    Tasks,
+    Clock,
+    Random,
+    bool,
+    take Option[ArchiveWriterGrant],
+) -> OpenedBacking waits
 
 type SeatOpener: send =
     Inherited(OpenSeat)
-    | SimulatedSeat(Box[ServedSeat], fn(take ServedSeat, take SeatTuning, store.Opening, Tasks,
-        Clock, Random, take Option[ArchiveWriterGrant]) -> OpenedBacking waits)
+    | SimulatedSeat(
+        Box[ServedSeat],
+        fn(
+            take ServedSeat,
+            take SeatTuning,
+            store.Opening,
+            Tasks,
+            Clock,
+            Random,
+            take Option[ArchiveWriterGrant],
+        ) -> OpenedBacking waits,
+    )
 
 pub opaque type Backing: send {
     source: BackingSource,
@@ -73,8 +118,12 @@ pub opaque type Backing: send {
 
 type BackingSource: send =
     Memory(fn(Clock, Random, store.Opening) -> Result[store.Db, store.Error])
-    | Disk(Dir, fn(Tasks, Dir, Clock, Random, store.Opening) -> Result[store.Db, store.Error] waits,
-        fn(Dir, Clock, store.Settings) -> Result[u64, store.Error] waits, bool)
+    | Disk(
+        Dir,
+        fn(Tasks, Dir, Clock, Random, store.Opening) -> Result[store.Db, store.Error] waits,
+        fn(Dir, Clock, store.Settings) -> Result[u64, store.Error] waits,
+        bool,
+    )
     | Temp(Dir, fn(Dir, mut String, store.Opening, Tasks, Clock, Random) -> OpenStore waits)
     | Bucket(BucketBacking, OpenWith[BucketBacking])
     | StreamedBucket(BucketBacking, store.JournalSlot, OpenWith[(BucketBacking, store.JournalSlot)])
@@ -86,8 +135,12 @@ pub fn memory_backing() -> Backing {
 }
 
 pub fn disk_backing(dir: Dir) -> Backing {
-    Backing(source: Disk(dir, store.open, store.directory_place_need, false), share: None,
-        connect_archive: None, archive: None)
+    Backing(
+        source: Disk(dir, store.open, store.directory_place_need, false),
+        share: None,
+        connect_archive: None,
+        archive: None,
+    )
 }
 
 pub fn temp_backing(parent: Dir) -> Backing {
@@ -95,19 +148,33 @@ pub fn temp_backing(parent: Dir) -> Backing {
 }
 
 pub fn bucket_backing(take bucket: BucketBacking) -> Backing {
-    Backing(source: Bucket(take bucket, open_bucket), share: None,
-        connect_archive: Some(connect_serving_archive), archive: None)
+    Backing(
+        source: Bucket(take bucket, open_bucket),
+        share: None,
+        connect_archive: Some(connect_serving_archive),
+        archive: None,
+    )
 }
 
-pub fn streamed_bucket_backing(take bucket: BucketBacking, take journal_slot: store.JournalSlot) ->
-    Backing {
-    Backing(source: StreamedBucket(take bucket, take journal_slot, open_streamed_bucket),
-        share: None, connect_archive: Some(connect_serving_archive), archive: None)
+pub fn streamed_bucket_backing(
+    take bucket: BucketBacking,
+    take journal_slot: store.JournalSlot,
+) -> Backing {
+    Backing(
+        source: StreamedBucket(take bucket, take journal_slot, open_streamed_bucket),
+        share: None,
+        connect_archive: Some(connect_serving_archive),
+        archive: None,
+    )
 }
 
 pub fn seat(take tuning: SeatTuning) -> Backing {
-    Backing(source: Seat(take tuning, Inherited(open_seat), false), share: None,
-        connect_archive: Some(connect_serving_archive), archive: None)
+    Backing(
+        source: Seat(take tuning, Inherited(open_seat), false),
+        share: None,
+        connect_archive: Some(connect_serving_archive),
+        archive: None,
+    )
 }
 
 /// The history level published by Fleet cutover and opened by its managed Places.
@@ -120,8 +187,11 @@ pub type ManagedSeatTuning: send {
 }
 
 pub fn managed_seat_defaults() -> ManagedSeatTuning {
-    ManagedSeatTuning(lanes: s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
-        op_ms: 30000u64, cache: None)
+    ManagedSeatTuning(
+        lanes: s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
+        op_ms: 30000u64,
+        cache: None,
+    )
 }
 
 /// Use the Directory until the host supplies a verified Fleet seat.
@@ -130,11 +200,18 @@ pub fn managed_backing(directory: Dir, take tuning: ManagedSeatTuning) -> Backin
         Disk(directory, store.open, store.directory_place_need, true)
     } else {
         let ManagedSeatTuning(lanes, op_ms, cache: take cache) = take tuning
-        Seat(SeatTuning(lanes, level: FLEET_BUCKET_LEVEL, op_ms, cache: take cache),
-            Inherited(open_seat), true)
+        Seat(
+            SeatTuning(lanes, level: FLEET_BUCKET_LEVEL, op_ms, cache: take cache),
+            Inherited(open_seat),
+            true,
+        )
     }
-    Backing(source: take source, share: None, connect_archive: Some(connect_serving_archive),
-        archive: None)
+    Backing(
+        source: take source,
+        share: None,
+        connect_archive: Some(connect_serving_archive),
+        archive: None,
+    )
 }
 
 pub fn sim_backing(take sim: SimBacking) -> Backing {
@@ -210,8 +287,11 @@ type ManagedHead[G: send, H: shareable + inert + send, S: send, A: send]: send {
     http: Option[HeadHttp[G, H, A]],
 }
 
-fn head_advance(to: Sender[LifeEvent], inbox: Receiver[HeadInput], take progress: LifeEvent) ->
-    bool waits {
+fn head_advance(
+    to: Sender[LifeEvent],
+    inbox: Receiver[HeadInput],
+    take progress: LifeEvent,
+) -> bool waits {
     if let Error(_) = channel.send(to, take progress) {
         return false
     }
@@ -221,9 +301,13 @@ fn head_advance(to: Sender[LifeEvent], inbox: Receiver[HeadInput], take progress
     }
 }
 
-fn head_await_store_acceptance(mut db: store.Db, inbox: Receiver[HeadInput], to: Sender[LifeEvent],
-    take activated: LifeEvent, archive: Option[(store.ArchiveBinding, ArchivePolicyInstaller)]) ->
-    bool waits {
+fn head_await_store_acceptance(
+    mut db: store.Db,
+    inbox: Receiver[HeadInput],
+    to: Sender[LifeEvent],
+    take activated: LifeEvent,
+    archive: Option[(store.ArchiveBinding, ArchivePolicyInstaller)],
+) -> bool waits {
     if let Error(_) = channel.send(to, take activated) {
         return false
     }
@@ -239,22 +323,25 @@ fn head_await_store_acceptance(mut db: store.Db, inbox: Receiver[HeadInput], to:
     }
 }
 
-fn install_open_archive_policy(mut db: store.Db, archive: Option[(store.ArchiveBinding,
-    ArchivePolicyInstaller)], proof: store.ArchivePolicyDecisionProof) -> Result[
-    store.ArchivePolicyReceipt, String] waits {
+fn install_open_archive_policy(
+    mut db: store.Db,
+    archive: Option[(store.ArchiveBinding, ArchivePolicyInstaller)],
+    proof: store.ArchivePolicyDecisionProof,
+) -> Result[store.ArchivePolicyReceipt, String] waits {
     let Some((binding, install)) = archive else {
         return Error("Store has no managed archive open")
     }
     let actual = store.identity(db)
-    if proof.decision.store_id != actual || !store.same_archive_lineage(binding,
-        proof.decision.binding, actual) {
+    if proof.decision.store_id != actual
+        || !store.same_archive_lineage(binding, proof.decision.binding, actual) {
         return Error("Archive policy does not match the open Store")
     }
     Ok(install(mut db, proof) ?=> |take why| store.refusal_name(why))
 }
 
-fn head_ended[G: send, H: shareable + inert + send, S: send, A: send](take job: ManagedHead[G, H, S,
-    A]) -> () waits {
+fn head_ended[G: send, H: shareable + inert + send, S: send, A: send](
+    take job: ManagedHead[G, H, S, A],
+) -> () waits {
     let to = channel.sender(job.to)
     let mut owned = take job
     let generations = replace(mut owned.generations, None)
@@ -262,8 +349,19 @@ fn head_ended[G: send, H: shareable + inert + send, S: send, A: send](take job: 
     let ended: Result[Option[u64], StartError] = match open_managed_head(take owned) {
         Error(take problem) => Error(take problem),
         Ok(None) => Ok(None),
-        Ok(Some(ServingHead(head: take hd, publishing: take publishing, inbox: take inbox,
-            drain: take drain, tasks: tasks, grants: take grants, temporary: take temporary))) => {
+        Ok(
+            Some(
+                ServingHead(
+                    head: take hd,
+                    publishing: take publishing,
+                    inbox: take inbox,
+                    drain: take drain,
+                    tasks: tasks,
+                    grants: take grants,
+                    temporary: take temporary,
+                ),
+            ),
+        ) => {
             let mut head = take hd
             head.ports.recorder = take recorder
             let exit = drive_started_head(mut head, take inbox, tasks, take drain, take generations)
@@ -281,17 +379,46 @@ fn head_ended[G: send, H: shareable + inert + send, S: send, A: send](take job: 
 
 // Serves the Place, then writes its `place.end` record.
 fn serve_managed_place[G: send, H: shareable + inert + send, S: send, A: send](
-    take registries: ServingRegistries[G, H], settings: operator.BoundPlace, take p: PlaceRun[G, H,
-    S, A], take stop: Option[StopInput], status: Latest[Status], take watching: Option[Sender[
-    Receiver[Phase]]], take observer: Option[StatusObserver], report: Option[Stderr],
-    take probe: Option[Sender[PlaceChargeProbe]], n_place: u64, take fields: ServingFields,
-    take options: store.Opening, store_bytes: u64, take follower_plan: Option[store.FollowerPlan],
-    claims: u64, rooms: RoomPlan, flight: Option[FlightConfig], on_ready: scoped fn(u64)) -> Result[
-    Ended, StartError] waits {
+    take registries: ServingRegistries[G, H],
+    settings: operator.BoundPlace,
+    take p: PlaceRun[G, H, S, A],
+    take stop: Option[StopInput],
+    status: Latest[Status],
+    take watching: Option[Sender[Receiver[Phase]]],
+    take observer: Option[StatusObserver],
+    report: Option[Stderr],
+    take probe: Option[Sender[PlaceChargeProbe]],
+    n_place: u64,
+    take fields: ServingFields,
+    take options: store.Opening,
+    store_bytes: u64,
+    take follower_plan: Option[store.FollowerPlan],
+    claims: u64,
+    rooms: RoomPlan,
+    flight: Option[FlightConfig],
+    on_ready: scoped fn(u64),
+) -> Result[Ended, StartError] waits {
     let t = p.telemetry
-    let ended = serve_place_until_end(take registries, settings, take p, take stop, status,
-        take watching, take observer, report, take probe, n_place, take fields, take options,
-        store_bytes, take follower_plan, claims, rooms, flight, on_ready)
+    let ended = serve_place_until_end(
+        take registries,
+        settings,
+        take p,
+        take stop,
+        status,
+        take watching,
+        take observer,
+        report,
+        take probe,
+        n_place,
+        take fields,
+        take options,
+        store_bytes,
+        take follower_plan,
+        claims,
+        rooms,
+        flight,
+        on_ready,
+    )
     note_place_end(t, ended)
     take ended
 }
@@ -307,19 +434,37 @@ fn backing_start_error(take failure: BackingOpenError) -> StartError {
     }
 }
 
-fn open_selected(take backing: Backing, options: store.Opening, tasks: Tasks, clock: Clock,
-    random: Random) -> OpenedBacking waits {
+fn open_selected(
+    take backing: Backing,
+    options: store.Opening,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+) -> OpenedBacking waits {
     if class_install_projection() {
         return open_selected_for(take backing, options, tasks, clock, random, true, None)
     }
     let env = launch_env()
-    open_selected_for(take backing, options, tasks, clock, random, env.wake || env.install != None,
-        None)
+    open_selected_for(
+        take backing,
+        options,
+        tasks,
+        clock,
+        random,
+        env.wake || env.install != None,
+        None,
+    )
 }
 
-fn archive_role_client(take net: Option[Net], take right: Option[Cred], role: String,
-    requested: store.ArchiveOpen, tasks: Tasks, c: Clock, r: Random) -> Result[s3.Client,
-    StartError] waits {
+fn archive_role_client(
+    take net: Option[Net],
+    take right: Option[Cred],
+    role: String,
+    requested: store.ArchiveOpen,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+) -> Result[s3.Client, StartError] waits {
     let Some(network) = take net else {
         return Error(MissingArchiveGrant(string.from(role)))
     }
@@ -327,17 +472,36 @@ fn archive_role_client(take net: Option[Net], take right: Option[Cred], role: St
         return Error(MissingArchiveGrant(string.from(role)))
     }
     let due = std.clock.deadline_after_ms(host.mono_ns(c), requested.op_ms)
-    let credentials = std.cred.credentials(credential, At(c, due)) ?=> |_| MissingArchiveGrant(
-        string.from(role))
+    let credentials = std.cred.credentials(credential, At(c, due))
+        ?=> |_| MissingArchiveGrant(string.from(role))
     let sink = view requested.binding.sink
-    let bucket = s3.Bucket(endpoint: clone(sink.endpoint), aws_region: clone(sink.aws_region),
-        bucket: clone(sink.bucket), prefix: clone(sink.prefix), style: Path)
-    Ok(s3.start(network, tasks, take bucket, take credentials, None, System, c, r,
-        managed_seat_defaults().lanes, due) ?=> |problem| Open(Store(Remote(take problem))))
+    let bucket = s3.Bucket(
+        endpoint: clone(sink.endpoint),
+        aws_region: clone(sink.aws_region),
+        bucket: clone(sink.bucket),
+        prefix: clone(sink.prefix),
+        style: Path,
+    )
+    Ok(
+        s3.start(
+            network,
+            tasks,
+            take bucket,
+            take credentials,
+            None,
+            System,
+            c,
+            r,
+            managed_seat_defaults().lanes,
+            due,
+        )
+            ?=> |problem| Open(Store(Remote(take problem))),
+    )
 }
 
-fn select_serving_archive[G: send, H: shareable + inert + send, S: send, A: send](mut p: PlaceRun[G,
-    H, S, A]) -> Result[(), StartError] {
+fn select_serving_archive[G: send, H: shareable + inert + send, S: send, A: send](
+    mut p: PlaceRun[G, H, S, A],
+) -> Result[(), StartError] {
     let selected = fleet_archive_grant() ?=> |_| Open(Store(Foreign))
     let Some(take grant) = take selected else {
         return Ok(())
@@ -353,8 +517,11 @@ fn select_serving_archive[G: send, H: shareable + inert + send, S: send, A: send
     Ok(())
 }
 
-fn apply_archive_settings(backing: Backing, mut sizes: store.Settings,
-    requested: store.ArchiveOpen) -> Result[(), StartError] {
+fn apply_archive_settings(
+    backing: Backing,
+    mut sizes: store.Settings,
+    requested: store.ArchiveOpen,
+) -> Result[(), StartError] {
     if option.is_none(backing.connect_archive) {
         return Error(Open(Store(UnsupportedArchiveBacking)))
     }
@@ -363,8 +530,14 @@ fn apply_archive_settings(backing: Backing, mut sizes: store.Settings,
     }
     let mut settings: store.ArchiveSettings = match view sizes.archive {
         Some(configured) => clone(configured),
-        None => store.ArchiveSettings(probe_deadline_ns: None, binding: None, op_ms: None,
-            tick_ms: None, hold_bytes: None, task_bytes: None),
+        None => store.ArchiveSettings(
+            probe_deadline_ns: None,
+            binding: None,
+            op_ms: None,
+            tick_ms: None,
+            hold_bytes: None,
+            task_bytes: None,
+        ),
     }
     if let Some(binding_id) = settings.binding {
         if binding_id != requested.binding.id {
@@ -377,9 +550,14 @@ fn apply_archive_settings(backing: Backing, mut sizes: store.Settings,
     Ok(())
 }
 
-fn connect_serving_archive(take grant: store.ServingArchiveGrant, scratch: Dir,
-    mut options: store.Opening, tasks: Tasks, c: Clock, r: Random) -> Result[(ArchiveWriterGrant,
-    ArchiveVerifier), StartError] waits {
+fn connect_serving_archive(
+    take grant: store.ServingArchiveGrant,
+    scratch: Dir,
+    mut options: store.Opening,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+) -> Result[(ArchiveWriterGrant, ArchiveVerifier), StartError] waits {
     let requested = store.serving_archive_open(grant)
     if let Existing(id) = requested.binding.target {
         if let Some(expected) = options.expect {
@@ -389,41 +567,81 @@ fn connect_serving_archive(take grant: store.ServingArchiveGrant, scratch: Dir,
         }
         options.expect = Some(id)
     }
-    let reader = archive_role_client(fleet_archive_read_net(), fleet_archive_read_cred(),
-        "fleet_archive_read", requested, tasks, c, r)?
-    let writer = archive_role_client(fleet_archive_write_net(), fleet_archive_write_cred(),
-        "fleet_archive_write", requested, tasks, c, r)?
-    Ok((ArchiveWriterGrant(grant: take grant, sink: take writer, open_dir: open_archived_directory),
-        ArchiveVerifier(requested: take requested, reader: take reader, scratch,
-        verify: store.verify_serving_archive,
-        install_policy: store.install_serving_archive_policy)))
+    let reader = archive_role_client(
+        fleet_archive_read_net(),
+        fleet_archive_read_cred(),
+        "fleet_archive_read",
+        requested,
+        tasks,
+        c,
+        r,
+    )?
+    let writer = archive_role_client(
+        fleet_archive_write_net(),
+        fleet_archive_write_cred(),
+        "fleet_archive_write",
+        requested,
+        tasks,
+        c,
+        r,
+    )?
+    Ok((
+        ArchiveWriterGrant(grant: take grant, sink: take writer, open_dir: open_archived_directory),
+        ArchiveVerifier(
+            requested: take requested,
+            reader: take reader,
+            scratch,
+            verify: store.verify_serving_archive,
+            install_policy: store.install_serving_archive_policy,
+        ),
+    ))
 }
 
-fn open_archived_directory(dir: Dir, take client: s3.Client, proof: store.ServingArchiveGrant,
-    options: store.Opening, tasks: Tasks, clock: Clock, random: Random) -> OpenStore waits {
-    let authority = store.managed_archived(store.log_authority(dir), take client,
-        proof) ?=> backing_store_error
-    Ok(store.open_authority(tasks, take authority, clock, random,
-        options) ?=> |refusal| backing_store_error(clone(refusal.error)))
+fn open_archived_directory(
+    dir: Dir,
+    take client: s3.Client,
+    proof: store.ServingArchiveGrant,
+    options: store.Opening,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+) -> OpenStore waits {
+    let authority = store.managed_archived(store.log_authority(dir), take client, proof)
+        ?=> backing_store_error
+    Ok(
+        store.open_authority(tasks, take authority, clock, random, options)
+            ?=> |refusal| backing_store_error(clone(refusal.error)),
+    )
 }
 
-fn open_selected_for(take backing: Backing, options: store.Opening, tasks: Tasks, clock: Clock,
-    random: Random, managed_auth: bool, take archive: Option[ArchiveWriterGrant]) ->
-    OpenedBacking waits {
+fn open_selected_for(
+    take backing: Backing,
+    options: store.Opening,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    managed_auth: bool,
+    take archive: Option[ArchiveWriterGrant],
+) -> OpenedBacking waits {
     let Backing(source: take source, ..) = take backing
     let db = match take source {
         Memory(open) => open(clock, random, options) ?=> backing_store_error,
         Disk(dir, open, ..) => match take archive {
             Some(take attachment) => {
-                let ArchiveWriterGrant(grant: take proof, sink: take client, open_dir) =
-                    take attachment
+                let ArchiveWriterGrant(
+                    grant: take proof,
+                    sink: take client,
+                    open_dir,
+                ) = take attachment
                 open_dir(dir, take client, proof, options, tasks, clock, random)?
             },
             None => open(tasks, dir, clock, random, options) ?=> backing_store_error,
         },
         Temp(parent, open) => {
-            let mut cleanup = match TemporaryBacking(dir: parent, name: string.with_capacity(
-                32u64)) {
+            let mut cleanup = match TemporaryBacking(
+                dir: parent,
+                name: string.with_capacity(32u64),
+            ) {
                 Ok(take guard) => take guard,
                 Error((cap, _)) => return Error(Start(hosting_shortage(cap)))
             }
@@ -431,17 +649,43 @@ fn open_selected_for(take backing: Backing, options: store.Opening, tasks: Tasks
             return Ok((take db, Some(TempGuard(take cleanup))))
         },
         Seat(take tuning, take opener, _) => return match take opener {
-            Inherited(open) => open(take tuning, options, tasks, clock, random, managed_auth,
-                take archive),
-            SimulatedSeat(take simulated, open) => open(box.unbox(take simulated), take tuning,
-                options, tasks, clock, random, take archive),
+            Inherited(
+                open,
+            ) => open(take tuning, options, tasks, clock, random, managed_auth, take archive),
+            SimulatedSeat(
+                take simulated,
+                open,
+            ) => open(
+                box.unbox(take simulated),
+                take tuning,
+                options,
+                tasks,
+                clock,
+                random,
+                take archive,
+            ),
         },
-        Sim(take sim, open) => open(take sim, options, tasks, clock, random, managed_auth,
-            take archive)?,
-        Bucket(take bucket, open) => open(take bucket, options, tasks, clock, random, managed_auth,
-            take archive)?,
-        StreamedBucket(take bucket, take journal_slot, open) => open((take bucket,
-            take journal_slot), options, tasks, clock, random, managed_auth, take archive)?,
+        Sim(
+            take sim,
+            open,
+        ) => open(take sim, options, tasks, clock, random, managed_auth, take archive)?,
+        Bucket(
+            take bucket,
+            open,
+        ) => open(take bucket, options, tasks, clock, random, managed_auth, take archive)?,
+        StreamedBucket(
+            take bucket,
+            take journal_slot,
+            open,
+        ) => open(
+            (take bucket, take journal_slot),
+            options,
+            tasks,
+            clock,
+            random,
+            managed_auth,
+            take archive,
+        )?,
     }
     Ok((take db, None))
 }
@@ -450,111 +694,230 @@ fn backing_store_error(take problem: store.Error) -> BackingOpenError {
     Start(Open(Store(take problem)))
 }
 
-fn open_temp(parent: Dir, mut name: String, options: store.Opening, tasks: Tasks, clock: Clock,
-    random: Random) -> OpenStore waits {
+fn open_temp(
+    parent: Dir,
+    mut name: String,
+    options: store.Opening,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+) -> OpenStore waits {
     let dir = std.dir.create_temp(parent, mut name) ?=> |problem| Start(Open(Store(Io(problem))))
     Ok(store.open(tasks, dir, clock, random, options) ?=> backing_store_error)
 }
 
-fn open_sim(take sim: SimBacking, options: store.Opening, tasks: Tasks, clock: Clock,
-    random: Random, managed_auth: bool, take archive: Option[ArchiveWriterGrant]) ->
-    OpenStore waits {
-    let SimBacking(requests: take requests, declaration: take declaration, sync: take sync, op_ms,
-        claim_auth: take auth) = take sim
+fn open_sim(
+    take sim: SimBacking,
+    options: store.Opening,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    managed_auth: bool,
+    take archive: Option[ArchiveWriterGrant],
+) -> OpenStore waits {
+    let SimBacking(
+        requests: take requests,
+        declaration: take declaration,
+        sync: take sync,
+        op_ms,
+        claim_auth: take auth,
+    ) = take sim
     let opening = backing_open_options(options, take auth, managed_auth)
     let client = s3.attach(take requests, None)
     let authority = store.sim_authority(take client, declaration, take sync, op_ms)
     open_remote(take authority, opening, tasks, clock, random, op_ms, take archive)
 }
 
-fn open_remote(take authority: store.Authority, options: store.Opening, tasks: Tasks, clock: Clock,
-    random: Random, op_ms: u64, take archive: Option[ArchiveWriterGrant]) -> OpenStore waits {
+fn open_remote(
+    take authority: store.Authority,
+    options: store.Opening,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    op_ms: u64,
+    take archive: Option[ArchiveWriterGrant],
+) -> OpenStore waits {
     let attached = match take archive {
         None => take authority,
-        Some(ArchiveWriterGrant(grant: take proof, sink: take client, ..)) =>
-            store.managed_archived(take authority, take client, proof) ?=> backing_store_error,
+        Some(
+            ArchiveWriterGrant(grant: take proof, sink: take client, ..),
+        ) => store.managed_archived(take authority, take client, proof) ?=> backing_store_error,
     }
-    Ok(store.open_authority(tasks, take attached, clock, random, options) ?=> |refusal| BucketOpen(
-        take refusal, op_ms))
+    Ok(
+        store.open_authority(tasks, take attached, clock, random, options)
+            ?=> |refusal| BucketOpen(take refusal, op_ms),
+    )
 }
 
-fn bucket_authority(take bucket: BucketBacking, options: store.Opening, tasks: Tasks, clock: Clock,
-    random: Random, managed_auth: bool) -> Result[(store.Authority, store.Opening),
-    BackingOpenError] waits {
-    let BucketBacking(net, place: take place, credentials: take credentials, lanes,
-        level: take level, op_ms, cache, claim_auth: take auth) = take bucket
+fn bucket_authority(
+    take bucket: BucketBacking,
+    options: store.Opening,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    managed_auth: bool,
+) -> Result[(store.Authority, store.Opening), BackingOpenError] waits {
+    let BucketBacking(
+        net,
+        place: take place,
+        credentials: take credentials,
+        lanes,
+        level: take level,
+        op_ms,
+        cache,
+        claim_auth: take auth,
+    ) = take bucket
     let opening = backing_open_options(options, take auth, managed_auth)
     let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), op_ms)
-    let client = s3.start(net, tasks, take place, take credentials, None, System, clock, random,
-        lanes, deadline) ?=> |problem| Start(Open(Store(Remote(take problem))))
+    let client = s3.start(
+        net,
+        tasks,
+        take place,
+        take credentials,
+        None,
+        System,
+        clock,
+        random,
+        lanes,
+        deadline,
+    )
+        ?=> |problem| Start(Open(Store(Remote(take problem))))
     Ok((seat_authority(take client, level, op_ms, cache), take opening))
 }
 
-fn seat_authority(take client: s3.Client, level: String, op_ms: u64, cache: Option[(Dir, u64,
-    u64)]) -> store.Authority {
+fn seat_authority(
+    take client: s3.Client,
+    level: String,
+    op_ms: u64,
+    cache: Option[(Dir, u64, u64)],
+) -> store.Authority {
     let authority = store.object_authority(take client, level, op_ms)
     match cache {
-        Some((dir, cache_bytes, warmup_bytes)) => store.objects_cache(take authority, dir,
-            cache_bytes, warmup_bytes),
+        Some(
+            (dir, cache_bytes, warmup_bytes),
+        ) => store.objects_cache(take authority, dir, cache_bytes, warmup_bytes),
         None => take authority,
     }
 }
 
-fn open_bucket(take bucket: BucketBacking, options: store.Opening, tasks: Tasks, clock: Clock,
-    random: Random, managed_auth: bool, take archive: Option[ArchiveWriterGrant]) ->
-    OpenStore waits {
+fn open_bucket(
+    take bucket: BucketBacking,
+    options: store.Opening,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    managed_auth: bool,
+    take archive: Option[ArchiveWriterGrant],
+) -> OpenStore waits {
     let op_ms = bucket.op_ms
-    let (take authority, take opening) = bucket_authority(take bucket, options, tasks, clock,
-        random, managed_auth)?
+    let (
+        take authority,
+        take opening,
+    ) = bucket_authority(take bucket, options, tasks, clock, random, managed_auth)?
     open_remote(take authority, opening, tasks, clock, random, op_ms, take archive)
 }
 
-fn open_seat(take tuning: SeatTuning, options: store.Opening, tasks: Tasks, clock: Clock,
-    random: Random, _managed_auth: bool, take archive: Option[ArchiveWriterGrant]) ->
-    OpenedBacking waits {
+fn open_seat(
+    take tuning: SeatTuning,
+    options: store.Opening,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    _managed_auth: bool,
+    take archive: Option[ArchiveWriterGrant],
+) -> OpenedBacking waits {
     let SeatTuning(lanes, level: take level, op_ms, cache) = take tuning
     let (net, take place, take credentials) = seat_connection(clock, op_ms)?
-    let bucket = BucketBacking(net, place: take place, credentials: take credentials, lanes,
-        level: take level, op_ms, cache, claim_auth: None)
+    let bucket = BucketBacking(
+        net,
+        place: take place,
+        credentials: take credentials,
+        lanes,
+        level: take level,
+        op_ms,
+        cache,
+        claim_auth: None,
+    )
     match (seat_journal_frames(), seat_journal_control()) {
         (Some(take frames), Some(take control)) => {
-            let (take journal_slot, take relay) = import_journal_slot(tasks, take frames,
-                take control) ?=> backing_store_error
-            let db = open_streamed_bucket((take bucket, take journal_slot), options, tasks, clock,
-                random, true, take archive)?
+            let (
+                take journal_slot,
+                take relay,
+            ) = import_journal_slot(tasks, take frames, take control) ?=> backing_store_error
+            let db = open_streamed_bucket(
+                (take bucket, take journal_slot),
+                options,
+                tasks,
+                clock,
+                random,
+                true,
+                take archive,
+            )?
             Ok((take db, Some(JournalGuard(take relay))))
         },
-        (None, None) => Ok(
-            (open_bucket(take bucket, options, tasks, clock, random, true, take archive)?, None)),
+        (
+            None,
+            None,
+        ) => Ok((
+            open_bucket(take bucket, options, tasks, clock, random, true, take archive)?,
+            None,
+        )),
         _ => Error(Start(NoSeat)),
     }
 }
 
 // A serving Place and the standalone eraser receive the same private Bucket seat.
-fn seat_connection(clock: Clock, op_ms: u64) -> Result[(Net, s3.Bucket, std.cred.Credentials),
-    BackingOpenError] waits {
+fn seat_connection(
+    clock: Clock,
+    op_ms: u64,
+) -> Result[(Net, s3.Bucket, std.cred.Credentials), BackingOpenError] waits {
     let Some(net) = seat_net() else {
         return Error(Start(NoSeat))
     }
-    let place = s3.Bucket(endpoint: seat_text(0), aws_region: seat_text(1), bucket: seat_text(2),
-        prefix: seat_text(3), style: Path)
+    let place = s3.Bucket(
+        endpoint: seat_text(0),
+        aws_region: seat_text(1),
+        bucket: seat_text(2),
+        prefix: seat_text(3),
+        style: Path,
+    )
     let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), op_ms)
     let Some(cred) = seat_cred() else {
         return Error(Start(Missing("host.bucket.cred")))
     }
-    let credentials = std.cred.credentials(cred, At(clock, deadline)) ?=> |_| Start(
-        Missing("host.bucket.cred"))
+    let credentials = std.cred.credentials(cred, At(clock, deadline))
+        ?=> |_| Start(Missing("host.bucket.cred"))
     Ok((net, take place, take credentials))
 }
 
-pub fn erase_seat(tasks: Tasks, clock: Clock, random: Random, id: Option[store.StoreId],
-    auth: store.ClaimAuth, final_erase: bool) -> Result[(), store.Error] waits {
-    let (net, take place, take credentials) = seat_connection(clock, 5000) ?=> |_| Missing(
-        "Fleet seat")
+pub fn erase_seat(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    id: Option[store.StoreId],
+    auth: store.ClaimAuth,
+    final_erase: bool,
+) -> Result[(), store.Error] waits {
+    let (
+        net,
+        take place,
+        take credentials,
+    ) = seat_connection(clock, 5000) ?=> |_| Missing("Fleet seat")
     let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
     let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), 5000)
-    let mut client = s3.start(net, tasks, take place, take credentials, None, System, clock, random,
-        lanes, deadline) ?=> Remote
+    let mut client = s3.start(
+        net,
+        tasks,
+        take place,
+        take credentials,
+        None,
+        System,
+        clock,
+        random,
+        lanes,
+        deadline,
+    )
+        ?=> Remote
     if final_erase {
         store.finish_erase(mut client, id, auth, 5000)
     } else {
@@ -562,21 +925,32 @@ pub fn erase_seat(tasks: Tasks, clock: Clock, random: Random, id: Option[store.S
     }
 }
 
-fn open_streamed_bucket(take source: (BucketBacking, store.JournalSlot), options: store.Opening,
-    tasks: Tasks, clock: Clock, random: Random, managed_auth: bool, take archive: Option[
-    ArchiveWriterGrant]) -> OpenStore waits {
+fn open_streamed_bucket(
+    take source: (BucketBacking, store.JournalSlot),
+    options: store.Opening,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    managed_auth: bool,
+    take archive: Option[ArchiveWriterGrant],
+) -> OpenStore waits {
     let (take bucket, take journal_slot) = take source
     let op_ms = bucket.op_ms
-    let (take authority, take opening) = bucket_authority(take bucket, options, tasks, clock,
-        random, managed_auth)?
+    let (
+        take authority,
+        take opening,
+    ) = bucket_authority(take bucket, options, tasks, clock, random, managed_auth)?
     let attached = store.streamed(take authority, take journal_slot) ?=> backing_store_error
     open_remote(take attached, opening, tasks, clock, random, op_ms, take archive)
 }
 
 // Auth on the backing is an embedding's own. A managed launch drops it:
 // launch_open_auth has already set the envelope's auth, or None, as the only source.
-fn backing_open_options(options: store.Opening, take backing_auth: Option[store.ClaimAuth],
-    managed_auth: bool) -> store.Opening {
+fn backing_open_options(
+    options: store.Opening,
+    take backing_auth: Option[store.ClaimAuth],
+    managed_auth: bool,
+) -> store.Opening {
     let mut open_opts: store.Opening = clone(options)
     if !managed_auth {
         if let None = open_opts.claim_auth {
@@ -603,16 +977,39 @@ fn managed_head_error(take problem: OpenError) -> StartError {
     }
 }
 
-fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](take job: ManagedHead[
-    G, H, S, A]) -> Result[Option[ServingHead[G, H]], StartError] waits {
-    let ManagedHead(backing: take backing, options: take options, follower_plan: take follower_plan,
-        selection: requested, tasks: tasks, clock: clock, random: random, telemetry: telemetry,
-        head_registry: take head_registry, publisher_registry: take publisher_registry,
-        settings: take settings, schema: schema, n_place: n_place, n_publisher: n_publisher,
-        inbox: take inbox, finish_from: take finish_from, to: take to, drain: take drain,
-        head_to: take head_to, cut: take cut, triggering: take triggering, granting: take granting,
-        idle: idle, fields: take fields, hosted: hosted, publishing: take reads,
-        http: take app_http, ..) = take job
+fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
+    take job: ManagedHead[G, H, S, A],
+) -> Result[Option[ServingHead[G, H]], StartError] waits {
+    let ManagedHead(
+        backing: take backing,
+        options: take options,
+        follower_plan: take follower_plan,
+        selection: requested,
+        tasks: tasks,
+        clock: clock,
+        random: random,
+        telemetry: telemetry,
+        head_registry: take head_registry,
+        publisher_registry: take publisher_registry,
+        settings: take settings,
+        schema: schema,
+        n_place: n_place,
+        n_publisher: n_publisher,
+        inbox: take inbox,
+        finish_from: take finish_from,
+        to: take to,
+        drain: take drain,
+        head_to: take head_to,
+        cut: take cut,
+        triggering: take triggering,
+        granting: take granting,
+        idle: idle,
+        fields: take fields,
+        hosted: hosted,
+        publishing: take reads,
+        http: take app_http,
+        ..,
+    ) = take job
     match backing.source {
         Seat(..) if !fields.seated => return Error(NoSeat),
         Seat(..) => (),
@@ -625,8 +1022,9 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](tak
         _ => false,
     }
     if head_registry.bucket_cutover != managed {
-        return Error(
-            InapplicableSetting("managed Store backing disagrees with the release declaration"))
+        return Error(InapplicableSetting(
+            "managed Store backing disagrees with the release declaration",
+        ))
     }
     let mut tel = place_telemetry(telemetry, random, operator.sample_ppm(settings))
     let wake = open_wake(mut tel, fields.wake)
@@ -659,8 +1057,9 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](tak
         if seated {
             opening.settings.create = Some(list.len(fields.move_envelope) == 0u64)
         }
-        opening.claim_auth = decode_claim_auth(fields.move_envelope) ?=> |problem| Open(
-            Store(take problem))
+        opening
+            .claim_auth = decode_claim_auth(fields.move_envelope)
+            ?=> |problem| Open(Store(take problem))
     }
     if !fields.wake {
         if let Some((hi, lo)) = expected_store {
@@ -678,8 +1077,11 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](tak
             return Error(Open(IdentityUnknown))
         }
         let reg = option.unwrap(replace(mut head_source, None))
-        let (take description, take record) = activation_of(reg, n_place, list.new(),
-            release_image(fields)) ?=> |problem| Open(Place(take problem))
+        let (
+            take description,
+            take record,
+        ) = activation_of(reg, n_place, list.new(), release_image(fields))
+            ?=> |problem| Open(Place(take problem))
         opening.binding = Some(clone(record.binding))
         registration = Some((take reg, take description, take record))
     }
@@ -687,42 +1089,72 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](tak
         note_wake_phase(sink, DIAG_PHASE_STORE_OPEN_START)
     }
     let mut selected_backing = take backing
-    let (take archive_writer, take archive_reader): (Option[ArchiveWriterGrant], Option[
-        ArchiveVerifier]) = match replace(mut selected_backing.archive, None) {
+    let (
+        take archive_writer,
+        take archive_reader,
+    ): (
+        Option[ArchiveWriterGrant],
+        Option[ArchiveVerifier],
+    ) = match replace(mut selected_backing.archive, None) {
         None => (None, None),
         Some((take grant, scratch)) => {
             let Some(connect) = selected_backing.connect_archive else {
                 return Error(Open(Store(UnsupportedArchiveBacking)))
             }
-            let (take writer, take reader) = connect(take grant, scratch, mut opening, tasks, clock,
-                random)?
+            let (
+                take writer,
+                take reader,
+            ) = connect(take grant, scratch, mut opening, tasks, clock, random)?
             (Some(take writer), Some(take reader))
         },
     }
-    let (take opened, take temporary) = match open_selected_for(take selected_backing, opening,
-        tasks, clock, random, fields.wake, take archive_writer) {
+    let (
+        take opened,
+        take temporary,
+    ) = match open_selected_for(
+        take selected_backing,
+        opening,
+        tasks,
+        clock,
+        random,
+        fields.wake,
+        take archive_writer,
+    ) {
         Ok(take opened) => take opened,
-        Error(BucketOpen(store.Refusal(error: NotCurrent(version), authority: take authority),
-            op_ms)) => {
+        Error(
+            BucketOpen(store.Refusal(error: NotCurrent(version), authority: take authority), op_ms),
+        ) => {
             let _ = take registration
             let mut returned = take authority
             let plan = match take follower_plan {
                 Some(take fixed) => take fixed,
                 None => match store.selected_follower_plan(mut returned, opening) {
                     Ok(take selected) => take selected,
-                    Error(_) => return Error(
-                        Open(NotCurrent(Active(version, list.new(), list.new())))),
+                    Error(
+                        _,
+                    ) => return Error(Open(NotCurrent(Active(version, list.new(), list.new())))),
                 },
             }
-            return Error(Open(bucket_not_current(take returned, plan, tasks, clock, opening.expect,
-                version, fields.witness, op_ms)))
+            return Error(Open(bucket_not_current(
+                take returned,
+                plan,
+                tasks,
+                clock,
+                opening.expect,
+                version,
+                fields.witness,
+                op_ms,
+            )))
         },
-        Error(BucketOpen(store.Refusal(error: NotFound, ..), _)) if opening.activation != None =>
-            return Error(Open(NotCurrent(Empty))),
-        Error(Start(Open(Store(PreviewSource)))) if option.is_some(archive_reader) => return Error(
-            Open(Store(UnsupportedArchiveBacking))),
-        Error(BucketOpen(store.Refusal(error: PreviewSource, ..), _)) if option.is_some(
-            archive_reader) => return Error(Open(Store(UnsupportedArchiveBacking))),
+        Error(
+            BucketOpen(store.Refusal(error: NotFound, ..), _),
+        ) if opening.activation != None => return Error(Open(NotCurrent(Empty))),
+        Error(
+            Start(Open(Store(PreviewSource))),
+        ) if option.is_some(archive_reader) => return Error(Open(Store(UnsupportedArchiveBacking))),
+        Error(
+            BucketOpen(store.Refusal(error: PreviewSource, ..), _),
+        ) if option.is_some(archive_reader) => return Error(Open(Store(UnsupportedArchiveBacking))),
         Error(take problem) => return Error(backing_start_error(take problem)),
     }
     let mut db = take opened
@@ -733,15 +1165,28 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](tak
             return Error(Open(StoreMismatch(expected, actual)))
         }
     }
-    let (take archive_receipt, take archive_policy): (Option[store.ArchiveActivationReceipt],
-        Option[(store.ArchiveBinding, ArchivePolicyInstaller)]) = match take archive_reader {
+    let (
+        take archive_receipt,
+        take archive_policy,
+    ): (
+        Option[store.ArchiveActivationReceipt],
+        Option[(store.ArchiveBinding, ArchivePolicyInstaller)],
+    ) = match take archive_reader {
         None => (None, None),
-        Some(ArchiveVerifier(requested: take requested_open, reader: take client, scratch, verify,
-            install_policy)) => {
+        Some(
+            ArchiveVerifier(
+                requested: take requested_open,
+                reader: take client,
+                scratch,
+                verify,
+                install_policy,
+            ),
+        ) => {
             let mut reader = take client
             match verify(mut db, mut reader, requested_open, scratch) {
-                Ok(take receipt) => (Some(take receipt), Some((clone(requested_open.binding),
-                    install_policy))),
+                Ok(
+                    take receipt,
+                ) => (Some(take receipt), Some((clone(requested_open.binding), install_policy))),
                 Error(take why) => {
                     let _ = close_store(take db)
                     return Error(Open(Store(take why)))
@@ -756,11 +1201,34 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](tak
         return Ok(None)
     }
     let prepared = match take registration {
-        Some((take reg, take description, take record)) => head_prepare_for(mut db, selection,
-            persistent, Ok(take reg), schema, n_place, tasks, Some((take description, take record)),
-            fields, None, mut migrated),
-        None => head_prepare_for(mut db, selection, persistent, Ok(option.unwrap(take head_source)),
-            schema, n_place, tasks, None, fields, None, mut migrated),
+        Some(
+            (take reg, take description, take record),
+        ) => head_prepare_for(
+            mut db,
+            selection,
+            persistent,
+            Ok(take reg),
+            schema,
+            n_place,
+            tasks,
+            Some((take description, take record)),
+            fields,
+            None,
+            mut migrated,
+        ),
+        None => head_prepare_for(
+            mut db,
+            selection,
+            persistent,
+            Ok(option.unwrap(take head_source)),
+            schema,
+            n_place,
+            tasks,
+            None,
+            fields,
+            None,
+            mut migrated,
+        ),
     }
     let (take prepared_reg, local, release) = match take prepared {
         Ok(take values) => take values,
@@ -805,8 +1273,14 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](tak
     } else {
         list.new()
     }
-    let activated = Activated(clone(release), version, store.identity_words(db), take read,
-        take reported, take archive_receipt)
+    let activated = Activated(
+        clone(release),
+        version,
+        store.identity_words(db),
+        take read,
+        take reported,
+        take archive_receipt,
+    )
     if !head_await_store_acceptance(mut db, inbox, to, take activated, archive_policy) {
         close_store(take db) ?=> Open
         end_wake(take wake, migrated, false)
@@ -830,8 +1304,9 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](tak
             Some(running) => grant_claims_of(running),
             None => None
         }
-        if let Error(take problem) = prepare_place_http(db, mut reg, take routes, settings,
-            take claim_grants) {
+        if let Error(
+            take problem,
+        ) = prepare_place_http(db, mut reg, take routes, settings, take claim_grants) {
             stop_grants(take running_grants)
             let _ = close_store(take db)
             return Error(take problem)
@@ -841,8 +1316,18 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](tak
         Some(running) => grant_attempts_of(running),
         None => None
     }
-    let trigger_drive = match open_trigger_drive(db, local, reg, clock, tasks,
-        channel.sender(head_to), n_place, fields.revision, take triggering, take attempt_grants) {
+    let trigger_drive = match open_trigger_drive(
+        db,
+        local,
+        reg,
+        clock,
+        tasks,
+        channel.sender(head_to),
+        n_place,
+        fields.revision,
+        take triggering,
+        take attempt_grants,
+    ) {
         Ok(take drive) => take drive,
         Error(take problem) => {
             stop_grants(take running_grants);
@@ -858,16 +1343,45 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](tak
             return Error(hosting_shortage(cap))
         },
     }
-    let closing = Some(HeadDrain(finish: take finish_from, events: take to, window: take drain,
-        clock: clock, tasks: tasks, head_to: take head_to, n_place: n_place, cut: take cut,
-        idle: idle, fields: take fields))
-    match publish_head(take db, take reg, take local, take publisher_registry, settings, n_place,
-        inbox, take mail, tasks, n_publisher, closing, take trigger_drive, take reads, take tel) {
+    let closing = Some(HeadDrain(
+        finish: take finish_from,
+        events: take to,
+        window: take drain,
+        clock: clock,
+        tasks: tasks,
+        head_to: take head_to,
+        n_place: n_place,
+        cut: take cut,
+        idle: idle,
+        fields: take fields,
+    ))
+    match publish_head(
+        take db,
+        take reg,
+        take local,
+        take publisher_registry,
+        settings,
+        n_place,
+        inbox,
+        take mail,
+        tasks,
+        n_publisher,
+        closing,
+        take trigger_drive,
+        take reads,
+        take tel,
+    ) {
         Ok(Some((take hd, take publishing))) => {
             end_wake(take wake, migrated, true)
-            Ok(Some(ServingHead(head: take hd, publishing: take publishing, inbox: take inbox,
-                drain: take closing, tasks: tasks, grants: take running_grants,
-                temporary: take temporary)))
+            Ok(Some(ServingHead(
+                head: take hd,
+                publishing: take publishing,
+                inbox: take inbox,
+                drain: take closing,
+                tasks: tasks,
+                grants: take running_grants,
+                temporary: take temporary,
+            )))
         },
         Ok(None) => {
             stop_grants(take running_grants)
@@ -881,36 +1395,87 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](tak
     }
 }
 
-fn run_head[G: send, H: shareable + inert + send](take db: store.Db, take r: Registry[G, H],
-    take h: H, take publisher_registry: Registry[G, H], settings: operator.BoundPlace, n_place: u64,
-    take inbox: Receiver[HeadInput], take mail: Mailbox, tasks: Tasks, n_publisher: u64,
-    take drain: Option[HeadDrain], take trigger_drive: Option[Box[TriggerDrive[G]]],
-    take tel: HeadTelemetry) -> Result[Option[u64], OpenError] waits {
-    match publish_head(take db, take r, take h, take publisher_registry, settings, n_place, inbox,
-        take mail, tasks, n_publisher, drain, take trigger_drive, None, take tel)? {
-        Some((take hd, take publisher_task)) => serve_started_head(take hd, take publisher_task,
-            take inbox, tasks, take drain),
+fn run_head[G: send, H: shareable + inert + send](
+    take db: store.Db,
+    take r: Registry[G, H],
+    take h: H,
+    take publisher_registry: Registry[G, H],
+    settings: operator.BoundPlace,
+    n_place: u64,
+    take inbox: Receiver[HeadInput],
+    take mail: Mailbox,
+    tasks: Tasks,
+    n_publisher: u64,
+    take drain: Option[HeadDrain],
+    take trigger_drive: Option[Box[TriggerDrive[G]]],
+    take tel: HeadTelemetry,
+) -> Result[Option[u64], OpenError] waits {
+    match publish_head(
+        take db,
+        take r,
+        take h,
+        take publisher_registry,
+        settings,
+        n_place,
+        inbox,
+        take mail,
+        tasks,
+        n_publisher,
+        drain,
+        take trigger_drive,
+        None,
+        take tel,
+    )? {
+        Some(
+            (take hd, take publisher_task),
+        ) => serve_started_head(take hd, take publisher_task, take inbox, tasks, take drain),
         None => Ok(None),
     }
 }
 
-fn publish_head[G: send, H: shareable + inert + send](take db: store.Db, take r: Registry[G, H],
-    take h: H, take publisher_registry: Registry[G, H], settings: operator.BoundPlace, n_place: u64,
-    inbox: Receiver[HeadInput], take mail: Mailbox, tasks: Tasks, n_publisher: u64, drain: Option[
-    HeadDrain], take trigger_drive: Option[Box[TriggerDrive[G]]], take generations: Option[
-    PublisherGenerations[G, H]], take tel: HeadTelemetry) -> Result[Option[(Head[G, H], Task[()])],
-    OpenError] waits {
+fn publish_head[G: send, H: shareable + inert + send](
+    take db: store.Db,
+    take r: Registry[G, H],
+    take h: H,
+    take publisher_registry: Registry[G, H],
+    settings: operator.BoundPlace,
+    n_place: u64,
+    inbox: Receiver[HeadInput],
+    take mail: Mailbox,
+    tasks: Tasks,
+    n_publisher: u64,
+    drain: Option[HeadDrain],
+    take trigger_drive: Option[Box[TriggerDrive[G]]],
+    take generations: Option[PublisherGenerations[G, H]],
+    take tel: HeadTelemetry,
+) -> Result[Option[(Head[G, H], Task[()])], OpenError] waits {
     let wake_to = match drain {
         Some(control) => Some(channel.sender(control.head_to)),
         None => None,
     }
-    let (take started, take publisher_task) = start_head(take db, take r, take h,
-        take publisher_registry, settings, n_place, take mail, tasks, n_publisher,
-        take trigger_drive, take generations, take wake_to, take tel)?
+    let (
+        take started,
+        take publisher_task,
+    ) = start_head(
+        take db,
+        take r,
+        take h,
+        take publisher_registry,
+        settings,
+        n_place,
+        take mail,
+        tasks,
+        n_publisher,
+        take trigger_drive,
+        take generations,
+        take wake_to,
+        take tel,
+    )?
     let mut hd = take started
     if let Some(control) = drain {
-        let continuing = if let Ok(()) = channel.send(control.events, Published(share_post(
-            hd.out))) {
+        let continuing = if let Ok(
+            (),
+        ) = channel.send(control.events, Published(share_post(hd.out))) {
             match channel.receive(inbox) {
                 Ok(HintFront(take front, generation, send_hints)) => {
                     send_front_watermark(front, generation, store.main_commit_version(hd.db))
@@ -933,11 +1498,21 @@ fn publish_head[G: send, H: shareable + inert + send](take db: store.Db, take r:
     Ok(Some((take hd, take publisher_task)))
 }
 
-fn start_head[G: send, H: shareable + inert + send](take db: store.Db, take r: Registry[G, H],
-    take h: H, take publisher_registry: Registry[G, H], settings: operator.BoundPlace, n_place: u64,
-    take mail: Mailbox, tasks: Tasks, n_publisher: u64, take trigger_drive: Option[Box[TriggerDrive[
-    G]]], take generations: Option[PublisherGenerations[G, H]], take wake_to: Option[Sender[
-    HeadInput]], take tel: HeadTelemetry) -> Result[(Head[G, H], Task[()]), OpenError] waits {
+fn start_head[G: send, H: shareable + inert + send](
+    take db: store.Db,
+    take r: Registry[G, H],
+    take h: H,
+    take publisher_registry: Registry[G, H],
+    settings: operator.BoundPlace,
+    n_place: u64,
+    take mail: Mailbox,
+    tasks: Tasks,
+    n_publisher: u64,
+    take trigger_drive: Option[Box[TriggerDrive[G]]],
+    take generations: Option[PublisherGenerations[G, H]],
+    take wake_to: Option[Sender[HeadInput]],
+    take tel: HeadTelemetry,
+) -> Result[(Head[G, H], Task[()]), OpenError] waits {
     let mut owned = take db
     let recovery = match startup_claims(mut owned, r, settings) {
         Ok(take prepared) => take prepared,
@@ -960,14 +1535,24 @@ fn start_head[G: send, H: shareable + inert + send](take db: store.Db, take r: R
     }
     let mut images = false
     for row in r.t.exported {
-        if row.described.kind == Query || row.described.kind == Event || row.described.kind ==
-            Room {
+        if row.described.kind == Query
+            || row.described.kind == Event
+            || row.described.kind == Room {
             images = true;
             break
         }
     }
-    let publishing = start_publisher(owned, images, take publisher_registry, arc.share(shared),
-        take mail, tasks, n_publisher, take generations, take wake_to)
+    let publishing = start_publisher(
+        owned,
+        images,
+        take publisher_registry,
+        arc.share(shared),
+        take mail,
+        tasks,
+        n_publisher,
+        take generations,
+        take wake_to,
+    )
     let (out, publisher_task) = match take publishing {
         Ok(take started) => take started,
         Error(take problem) => {
@@ -983,19 +1568,41 @@ fn start_head[G: send, H: shareable + inert + send](take db: store.Db, take r: R
         return Error(Store(Full(Allocation(cap))))
     }
     let desk = head_desk_of(operator.desk_policy(settings), owned)
-    let hd = Head(publisher_funded: store.reader_pins_active(owned), db: take owned,
-        publish_images: images, anonymous: anonymous_streams(), r: take reg, h: take shared,
-        out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
-        held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
-        trigger_drive: take trigger_drive, parked: list.new(), recovery: take recovery,
-        session: take session, desk: take desk, upkeep: upkeep(operator.upkeep_policy(settings)),
-        tel: take tel)
+    let hd = Head(
+        publisher_funded: store.reader_pins_active(owned),
+        db: take owned,
+        publish_images: images,
+        anonymous: anonymous_streams(),
+        r: take reg,
+        h: take shared,
+        out: take out,
+        busy: map.new(),
+        waiting: list.new(),
+        group: list.new(),
+        last: None,
+        held: list.new(),
+        wakes: false,
+        minted: 0u64,
+        ports: head_ports(),
+        cut: false,
+        trigger_drive: take trigger_drive,
+        parked: list.new(),
+        recovery: take recovery,
+        session: take session,
+        desk: take desk,
+        upkeep: upkeep(operator.upkeep_policy(settings)),
+        tel: take tel,
+    )
     Ok((take hd, take publisher_task))
 }
 
-fn serve_started_head[G: send, H: shareable + inert + send](take head: Head[G, H],
-    take publisher_task: Task[()], take inbox: Receiver[HeadInput], tasks: Tasks,
-    take drain: Option[HeadDrain]) -> Result[Option[u64], OpenError] waits {
+fn serve_started_head[G: send, H: shareable + inert + send](
+    take head: Head[G, H],
+    take publisher_task: Task[()],
+    take inbox: Receiver[HeadInput],
+    tasks: Tasks,
+    take drain: Option[HeadDrain],
+) -> Result[Option[u64], OpenError] waits {
     let mut hd = take head
     let exit = drive_started_head(mut hd, take inbox, tasks, take drain, None)
     finish_started_head(take hd, take publisher_task, take exit)
@@ -1007,15 +1614,27 @@ type HeadExit {
     failed_cleanup: Option[(SessionId, CloseCause)],
 }
 
-fn drive_started_head[G: send, H: shareable + inert + send](mut hd: Head[G, H],
-    take inbox: Receiver[HeadInput], tasks: Tasks, take drain: Option[HeadDrain],
-    take generations: Option[Generations[G, H]]) -> HeadExit waits {
+fn drive_started_head[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    take inbox: Receiver[HeadInput],
+    tasks: Tasks,
+    take drain: Option[HeadDrain],
+    take generations: Option[Generations[G, H]],
+) -> HeadExit waits {
     let mut tables: Option[triggers.Tables] = None
     let (take woken, take helpers, take health_setup) = head_wakes(mut hd, take inbox, drain, tasks)
     let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
     let served = match take health_setup {
-        Ok(()) => serve_generations(mut hd, take woken, take drain, mut tables, mut failed_cleanup,
-            take generations),
+        Ok(
+            (),
+        ) => serve_generations(
+            mut hd,
+            take woken,
+            take drain,
+            mut tables,
+            mut failed_cleanup,
+            take generations,
+        ),
         Error(take problem) => Error(take problem),
     }
     if let Error(_) = served {
@@ -1031,23 +1650,39 @@ fn drive_started_head[G: send, H: shareable + inert + send](mut hd: Head[G, H],
     HeadExit(served: take served, tables: take tables, failed_cleanup: take failed_cleanup)
 }
 
-fn finish_started_head[G: send, H: shareable + inert + send](take hd: Head[G, H],
-    take publisher_task: Task[()], take exit: HeadExit) -> Result[Option[u64], OpenError] waits {
-    let HeadExit(served: take served, tables: take tables, failed_cleanup: take failed_cleanup) =
-        take exit
+fn finish_started_head[G: send, H: shareable + inert + send](
+    take hd: Head[G, H],
+    take publisher_task: Task[()],
+    take exit: HeadExit,
+) -> Result[Option[u64], OpenError] waits {
+    let HeadExit(
+        served: take served,
+        tables: take tables,
+        failed_cleanup: take failed_cleanup,
+    ) = take exit
     let finished = finish_head(take hd, take publisher_task, take served, take tables)
     match (failed_cleanup, take finished) {
-        (Some((id, cause)), Error(Store(take problem))) => Error(
-            SessionCleanup(id, cause, take problem)),
+        (
+            Some((id, cause)),
+            Error(Store(take problem)),
+        ) => Error(SessionCleanup(id, cause, take problem)),
         (_, take result) => take result,
     }
 }
 
-fn finish_head[G: send, H: shareable + inert + send](take head: Head[G, H], take publishing: Task[
-    ()], take served: Result[bool, store.Error], take drained_tables: Option[triggers.Tables]) ->
-    Result[Option[u64], OpenError] waits {
-    let Head(db: take kept, out: take last_word, cut: cut, trigger_drive: take drive, ..) =
-        take head
+fn finish_head[G: send, H: shareable + inert + send](
+    take head: Head[G, H],
+    take publishing: Task[()],
+    take served: Result[bool, store.Error],
+    take drained_tables: Option[triggers.Tables],
+) -> Result[Option[u64], OpenError] waits {
+    let Head(
+        db: take kept,
+        out: take last_word,
+        cut: cut,
+        trigger_drive: take drive,
+        ..,
+    ) = take head
     let tables = match take drive {
         Some(take scheduled) => Some(stop_triggers(take scheduled)),
         None => take drained_tables,
@@ -1086,40 +1721,88 @@ fn finish_head[G: send, H: shareable + inert + send](take head: Head[G, H], take
 }
 
 // The head selects the release under the store's LOCK before opening handles.
-pub fn place_head[G: send, H: shareable + inert + send](take db: store.Db, place: StaticFn[fn(
-    mut Registry[G, H]) -> Result[(), RegisterError]], n_place: u64, schema: StaticFn[fn(
-    mut store.Declare) -> Result[H, store.Error]], take inbox: Receiver[HeadInput],
-    take mail: Mailbox, tasks: Tasks, n_publisher: u64, take tel: HeadTelemetry) -> Result[(),
-    OpenError] waits {
-    place_head_selected(take db, Current(0u64), place, n_place, schema, take inbox, take mail,
-        tasks, n_publisher, take tel)
+pub fn place_head[G: send, H: shareable + inert + send](
+    take db: store.Db,
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    n_place: u64,
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+    take inbox: Receiver[HeadInput],
+    take mail: Mailbox,
+    tasks: Tasks,
+    n_publisher: u64,
+    take tel: HeadTelemetry,
+) -> Result[(), OpenError] waits {
+    place_head_selected(
+        take db,
+        Current(0u64),
+        place,
+        n_place,
+        schema,
+        take inbox,
+        take mail,
+        tasks,
+        n_publisher,
+        take tel,
+    )
 }
 
-pub fn place_head_selected[G: send, H: shareable + inert + send](take db: store.Db,
-    selection: Selection, place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
-    n_place: u64, schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
-    take inbox: Receiver[HeadInput], take mail: Mailbox, tasks: Tasks, n_publisher: u64,
-    take tel: HeadTelemetry) -> Result[(), OpenError] waits {
+pub fn place_head_selected[G: send, H: shareable + inert + send](
+    take db: store.Db,
+    selection: Selection,
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    n_place: u64,
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+    take inbox: Receiver[HeadInput],
+    take mail: Mailbox,
+    tasks: Tasks,
+    n_publisher: u64,
+    take tel: HeadTelemetry,
+) -> Result[(), OpenError] waits {
     let mut owned = take db
     let persistent = store.is_disk(owned)
     let mut made = activate_place(place, n_place)
-    let ended = place_head_on(take owned, selection, persistent, activation_owners(mut made),
-        schema, n_place, take inbox, take mail, tasks, n_publisher, take tel)
+    let ended = place_head_on(
+        take owned,
+        selection,
+        persistent,
+        activation_owners(mut made),
+        schema,
+        n_place,
+        take inbox,
+        take mail,
+        tasks,
+        n_publisher,
+        take tel,
+    )
     release_activation(take made)
     take ended
 }
 
 // The head on the owners of the activation its caller made and releases after it.
-fn place_head_on[G: send, H: shareable + inert + send](take db: store.Db, selection: Selection,
-    persistent: bool, take owners: Result[ServingActivation[G, H], RegisterError], schema: StaticFn[
-    fn(mut store.Declare) -> Result[H, store.Error]], n_place: u64, take inbox: Receiver[HeadInput],
-    take mail: Mailbox, tasks: Tasks, n_publisher: u64, take tel: HeadTelemetry) -> Result[(),
-    OpenError] waits {
+fn place_head_on[G: send, H: shareable + inert + send](
+    take db: store.Db,
+    selection: Selection,
+    persistent: bool,
+    take owners: Result[ServingActivation[G, H], RegisterError],
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+    n_place: u64,
+    take inbox: Receiver[HeadInput],
+    take mail: Mailbox,
+    tasks: Tasks,
+    n_publisher: u64,
+    take tel: HeadTelemetry,
+) -> Result[(), OpenError] waits {
     let mut owned = take db
-    let (take registered, take reads): (Result[Registry[G, H], RegisterError], Option[Registry[G,
-        H]]) = match take owners {
-        Ok(ServingActivation(registries: ServingRegistries(head: take head, publisher: take reading,
-            ..), ..)) => (Ok(take head), Some(take reading)),
+    let (
+        take registered,
+        take reads,
+    ): (Result[Registry[G, H], RegisterError], Option[Registry[G, H]]) = match take owners {
+        Ok(
+            ServingActivation(
+                registries: ServingRegistries(head: take head, publisher: take reading, ..),
+                ..,
+            ),
+        ) => (Ok(take head), Some(take reading)),
         Error(take problem) => (Error(take problem), None),
     }
     if let Ok(reg) = view registered {
@@ -1132,8 +1815,16 @@ fn place_head_on[G: send, H: shareable + inert + send](take db: store.Db, select
             return Error(MailboxModeMismatch)
         }
     }
-    let prepared = head_prepare_registered(mut owned, selection, persistent, take registered,
-        schema, n_place, tasks, None)
+    let prepared = head_prepare_registered(
+        mut owned,
+        selection,
+        persistent,
+        take registered,
+        schema,
+        n_place,
+        tasks,
+        None,
+    )
     let (r, h, _) = match take prepared {
         Ok(take ready) => take ready,
         Error(take problem) => {
@@ -1141,25 +1832,50 @@ fn place_head_on[G: send, H: shareable + inert + send](take db: store.Db, select
             return Error(take problem)
         },
     }
-    let _ = run_head(take owned, take r, take h, option.unwrap(take reads), operator.defaults(),
-        n_place, take inbox, take mail, tasks, n_publisher, None, None, take tel)?
+    let _ = run_head(
+        take owned,
+        take r,
+        take h,
+        option.unwrap(take reads),
+        operator.defaults(),
+        n_place,
+        take inbox,
+        take mail,
+        tasks,
+        n_publisher,
+        None,
+        None,
+        take tel,
+    )?
     Ok(())
 }
 
-fn next_trigger_due(db: store.Db, tables: triggers.Tables) -> Result[Option[u64],
-    store.Error] waits {
-    let next = triggers.next_pending(store.reader(db, store.READER_PIN_MIN)?, store.snapshot(db),
-        tables, fn(id: triggers.Id) -> bool {
-        false
-    })?
-    Ok(match next {
-        Some(pending) => Some(triggers.due_time(pending)),
-        None => None
-    })
+fn next_trigger_due(
+    db: store.Db,
+    tables: triggers.Tables,
+) -> Result[Option[u64], store.Error] waits {
+    let next = triggers.next_pending(
+        store.reader(db, store.READER_PIN_MIN)?,
+        store.snapshot(db),
+        tables,
+        fn(id: triggers.Id) -> bool {
+            false
+        },
+    )?
+    Ok(
+        match next {
+            Some(pending) => Some(triggers.due_time(pending)),
+            None => None
+        },
+    )
 }
 
-fn cutover_bound_store(mut db: store.Db, request: store.Cutover, binding: Bytes,
-    before_cut: scoped fn() -> bool) -> Result[u64, store.DeployError] waits {
+fn cutover_bound_store(
+    mut db: store.Db,
+    request: store.Cutover,
+    binding: Bytes,
+    before_cut: scoped fn() -> bool,
+) -> Result[u64, store.DeployError] waits {
     let selected = current_description(db)
     let description = match take selected {
         Ok(Some(take known)) => take known,
@@ -1213,12 +1929,19 @@ type ControlHead {
     pause: Option[(Bytes, u64)]
 }
 
-fn control_ready(db: store.Db, selected: StoreControl, clock: Clock) -> Result[HostReply,
-    store.Error] waits {
+fn control_ready(
+    db: store.Db,
+    selected: StoreControl,
+    clock: Clock,
+) -> Result[HostReply, store.Error] waits {
     let identity = store.identity_words(db)
     if identity != selected.store_id {
-        return Ok(
-            PlaceStoreMismatch(selected.store_id.0, selected.store_id.1, identity.0, identity.1))
+        return Ok(PlaceStoreMismatch(
+            selected.store_id.0,
+            selected.store_id.1,
+            identity.0,
+            identity.1,
+        ))
     }
     let version = activation_version(db)?
     let witness = match selected.witness {
@@ -1235,18 +1958,33 @@ fn control_ready(db: store.Db, selected: StoreControl, clock: Clock) -> Result[H
     let Ok(binding) = identity_digest(description) else {
         return Ok(PlaceRefused("IdentityUnknown"))
     }
-    if binding != selected.binding || binding != record.binding || description.n_place !=
-        record.n_place || record.n_place != selected.n_place || description.digest !=
-        record.digest {
+    if binding != selected.binding
+        || binding != record.binding
+        || description.n_place != record.n_place
+        || record.n_place != selected.n_place
+        || description.digest != record.digest {
         return Ok(PlaceRefused("ReleaseMismatch"))
     }
-    Ok(PlaceOpened(PlaceReady(version: version, store_hi: identity.0, store_lo: identity.1,
-        release: clone(record.release), ready_ns: host.mono_ns(clock), ingress_sockets: 0u64,
-        read: take read, describe: take raw, archive: None)))
+    Ok(PlaceOpened(PlaceReady(
+        version: version,
+        store_hi: identity.0,
+        store_lo: identity.1,
+        release: clone(record.release),
+        ready_ns: host.mono_ns(clock),
+        ingress_sockets: 0u64,
+        read: take read,
+        describe: take raw,
+        archive: None,
+    )))
 }
 
-fn control_export(mut head: ControlHead, scratch: Dir, attempt: Bytes, retry: bool, now: u64) ->
-    Result[store.Exported, store.DeployError] waits {
+fn control_export(
+    mut head: ControlHead,
+    scratch: Dir,
+    attempt: Bytes,
+    retry: bool,
+    now: u64,
+) -> Result[store.Exported, store.DeployError] waits {
     if retry {
         if head.row_pause {
             return Error(AttemptBusy)
@@ -1272,13 +2010,22 @@ fn control_export(mut head: ControlHead, scratch: Dir, attempt: Bytes, retry: bo
     }
 }
 
-fn control_import(mut head: ControlHead, description: Bytes, release: Bytes, digest: Bytes,
-    fates: Bytes) -> Result[(Bytes, ImportedMigration), store.DeployError] waits {
+fn control_import(
+    mut head: ControlHead,
+    description: Bytes,
+    release: Bytes,
+    digest: Bytes,
+    fates: Bytes,
+) -> Result[(Bytes, ImportedMigration), store.DeployError] waits {
     let Some(exported) = view head.exported else {
         return Error(ExportMismatch)
     }
-    let (take checked, take image, take approved, take migration) = checked_host_import(exported,
-        description, release, digest, fates)?
+    let (
+        take checked,
+        take image,
+        take approved,
+        take migration,
+    ) = checked_host_import(exported, description, release, digest, fates)?
     let reserved = reserve_host_import(mut head.db, take checked, image, approved)?
     let built = store.import_trees(take reserved)?
     let hash = keep_host_import(mut head.db, take built)?
@@ -1286,8 +2033,12 @@ fn control_import(mut head: ControlHead, description: Bytes, release: Bytes, dig
     Ok((import_hash(hash), take migration))
 }
 
-fn control_rows(mut head: ControlHead, scratch: Dir, clock: Clock, body: Bytes) -> Result[HostReply,
-    store.DeployError] waits {
+fn control_rows(
+    mut head: ControlHead,
+    scratch: Dir,
+    clock: Clock,
+    body: Bytes,
+) -> Result[HostReply, store.DeployError] waits {
     if let Some(mut found) = head.exported {
         match decode_row_command(body) {
             Some(AdvanceRows(ms)) if option.is_none(head.pause) => {
@@ -1295,8 +2046,11 @@ fn control_rows(mut head: ControlHead, scratch: Dir, clock: Clock, body: Bytes) 
                 if let Some(limit_ms) = ms {
                     if let Tail(_) = advanced {
                         head.row_pause = true
-                        head.pause = Some((clone(found.stamp.attempt), std.clock.deadline_after_ms(
-                            host.mono_ns(clock), limit_ms)))
+                        head
+                            .pause = Some((
+                            clone(found.stamp.attempt),
+                            std.clock.deadline_after_ms(host.mono_ns(clock), limit_ms),
+                        ))
                     }
                 }
                 copy_row_advance(mut found, take advanced)
@@ -1305,8 +2059,13 @@ fn control_rows(mut head: ControlHead, scratch: Dir, clock: Clock, body: Bytes) 
                 let Some((image, approved)) = view head.approval else {
                     return Error(ExportMismatch)
                 }
-                apply_row_round(mut head.db, found.stamp.attempt, store.validate_round(found.dir)?,
-                    image, approved)?
+                apply_row_round(
+                    mut head.db,
+                    found.stamp.attempt,
+                    store.validate_round(found.dir)?,
+                    image,
+                    approved,
+                )?
                 Ok(row_reply(RowsApplied))
             },
             Some(ResumeRows) if head.row_pause => {
@@ -1327,8 +2086,13 @@ fn control_rows(mut head: ControlHead, scratch: Dir, clock: Clock, body: Bytes) 
     }
 }
 
-fn control_cut(mut head: ControlHead, attempt: Bytes, digest: Bytes, deadline: u64, retry: bool) ->
-    Result[(u64, bool), store.DeployError] waits {
+fn control_cut(
+    mut head: ControlHead,
+    attempt: Bytes,
+    digest: Bytes,
+    deadline: u64,
+    retry: bool,
+) -> Result[(u64, bool), store.DeployError] waits {
     let until = match view head.pause {
         Some((active, original)) if retry && active == attempt => original,
         None if !retry => deadline,
@@ -1339,9 +2103,14 @@ fn control_cut(mut head: ControlHead, attempt: Bytes, digest: Bytes, deadline: u
     }
     let _ = replace(mut head.exported, None)
     head.pause = Some((clone(attempt), until))
-    let committed = cutover_bound_store(mut head.db, request, head.binding, scoped fn() -> bool {
-        true
-    })
+    let committed = cutover_bound_store(
+        mut head.db,
+        request,
+        head.binding,
+        scoped fn() -> bool {
+            true
+        },
+    )
     if let Error(Drift) = committed {
         if head.row_pause {
             head.row_pause = false
@@ -1355,9 +2124,16 @@ fn control_cut(mut head: ControlHead, attempt: Bytes, digest: Bytes, deadline: u
 
 // The owner holds the Store lock until it closes. Its entry has no application registry
 // or Front. The sole reader of the lifecycle stream owns all transfer state.
-pub fn serve_store_control(tasks: Tasks, d: Dir, scratch: Dir, clock: Clock, random: Random,
-    selected: StoreControl, read: scoped fn() -> Option[HostCommand] waits, send: scoped fn(
-    HostReply) -> bool waits) -> Result[(), store.Error] waits {
+pub fn serve_store_control(
+    tasks: Tasks,
+    d: Dir,
+    scratch: Dir,
+    clock: Clock,
+    random: Random,
+    selected: StoreControl,
+    read: scoped fn() -> Option[HostCommand] waits,
+    send: scoped fn(HostReply) -> bool waits,
+) -> Result[(), store.Error] waits {
     let mut opening = store.writer_opening(Directory, selected.allowance, store.default_settings())
     opening.settings.create = Some(false)
     opening.expect = Some(store.StoreId(hi: selected.store_id.0, lo: selected.store_id.1))
@@ -1382,16 +2158,24 @@ pub fn serve_store_control(tasks: Tasks, d: Dir, scratch: Dir, clock: Clock, ran
         let _ = send(opened)
         return Ok(())
     }
-    let mut head = ControlHead(db: take db, activation: selected.activation,
-        binding: clone(selected.binding), exported: None, approval: None, row_pause: false,
-        pause: None)
+    let mut head = ControlHead(
+        db: take db,
+        activation: selected.activation,
+        binding: clone(selected.binding),
+        exported: None,
+        approval: None,
+        row_pause: false,
+        pause: None,
+    )
     if send(opened) {
         while let Some(take command) = read() {
             let reply: HostReply = match take command {
                 HostSnapshot => snapshot_reply(head_snapshot(head.db)),
                 HostRows(body) => row_outcome(control_rows(mut head, scratch, clock, body)),
-                HostExport(attempt, retry) => match control_export(mut head, scratch, attempt,
-                    retry, host.mono_ns(clock)) {
+                HostExport(
+                    attempt,
+                    retry,
+                ) => match control_export(mut head, scratch, attempt, retry, host.mono_ns(clock)) {
                     Ok(take found) => {
                         let stamp = found.stamp.head
                         let name = string.from(found.name)
@@ -1400,14 +2184,30 @@ pub fn serve_store_control(tasks: Tasks, d: Dir, scratch: Dir, clock: Clock, ran
                     },
                     Error(why) => PlaceRefused(host_refusal(why)),
                 },
-                HostImport(description, release, digest, fates) => match control_import(mut head,
-                    description, release, digest, fates) {
+                HostImport(
+                    description,
+                    release,
+                    digest,
+                    fates,
+                ) => match control_import(mut head, description, release, digest, fates) {
                     Ok((take hash, take migration)) => PlaceImported(take hash, take migration),
                     Error(why) => PlaceRefused(host_refusal(why)),
                 },
-                HostCutover(attempt, digest, max_pause_ms, retry) => cutover_reply(attempt, Some(
-                    control_cut(mut head, attempt, digest,
-                    std.clock.deadline_after_ms(host.mono_ns(clock), max_pause_ms), retry))),
+                HostCutover(
+                    attempt,
+                    digest,
+                    max_pause_ms,
+                    retry,
+                ) => cutover_reply(
+                    attempt,
+                    Some(control_cut(
+                        mut head,
+                        attempt,
+                        digest,
+                        std.clock.deadline_after_ms(host.mono_ns(clock), max_pause_ms),
+                        retry,
+                    )),
+                ),
                 HostAbort(attempt, prior) => {
                     let matched = match view head.exported {
                         Some(held) => abort_matches(held.stamp.attempt, attempt, prior),

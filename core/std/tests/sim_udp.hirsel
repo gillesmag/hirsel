@@ -14,12 +14,23 @@ fn gro_packet(packet: UdpPacket, source: Addr) -> bool {
     peer == source && at == 0 && len == 600 && !truncated && ecn == 3
 }
 
-fn start(tasks: Tasks, config: sim.udp.Config, seed: u64, take captures: List[sim.udp.Record]) -> (
-    Net, Clock, Task[()]) {
+fn start(
+    tasks: Tasks,
+    config: sim.udp.Config,
+    seed: u64,
+    take captures: List[sim.udp.Record],
+) -> (Net, Clock, Task[()]) {
     let (network, take port) = provide.net(bytes 1048576)
     let (take world, clock) = sim.world.new(seed, 0, 0)
-    let server = sim.udp.Server(config, plan: sim.world.plan(seed), world: take world, clock, tasks,
-        port: take port, captures: take captures)
+    let server = sim.udp.Server(
+        config,
+        plan: sim.world.plan(seed),
+        world: take world,
+        clock,
+        tasks,
+        port: take port,
+        captures: take captures,
+    )
     (network, clock, task.spawn(tasks, bytes 8388608, take server, sim.udp.serve))
 }
 
@@ -27,12 +38,24 @@ fn start(tasks: Tasks, config: sim.udp.Config, seed: u64, take captures: List[si
 fn udp_bind_slot_size(tasks: Tasks) -> bool waits {
     let (network, _, take server) = start(tasks, sim.udp.defaults(), 1, list.new())
     let endpoint = Addr(ip: loopback, port: 4000)
-    let Error(Other(22)) = host.udp_bind(network, endpoint, UdpOptions(slots: 1, slot_bytes: 1535,
-        recv_bytes: 0, send_bytes: 0)) else {
+    let Error(
+        Other(22),
+    ) = host.udp_bind(
+        network,
+        endpoint,
+        UdpOptions(slots: 1, slot_bytes: 1535, recv_bytes: 0, send_bytes: 0),
+    ) else {
         fail("1535-byte UDP slot must return EINVAL")
     }
-    let (take socket, _) = result.unwrap(host.udp_bind(network, endpoint, UdpOptions(slots: 1,
-        slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)))
+    let (
+        take socket,
+        _,
+    ) = result
+        .unwrap(host.udp_bind(
+        network,
+        endpoint,
+        UdpOptions(slots: 1, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0),
+    ))
     let _ = take socket
     result.unwrap(task.join(take server))
     true
@@ -63,8 +86,10 @@ fn trace(tasks: Tasks, seed: u64) -> Bytes waits {
     config.duplicate = 1000000
     config.rebind = 1000000
     let (network, clock, take server) = start(tasks, config, seed, list.new())
-    let (take socket, to) = result.unwrap(host.udp_bind(network, Addr(ip: loopback, port: 4000),
-        normal))
+    let (
+        take socket,
+        to,
+    ) = result.unwrap(host.udp_bind(network, Addr(ip: loopback, port: 4000), normal))
     let mut receiver = take socket
     let mut sender = result.unwrap(host.udp_open(network, false, normal))
     batch(mut sender, to, 12)
@@ -80,8 +105,8 @@ fn trace(tasks: Tasks, seed: u64) -> Bytes waits {
     let mut earliest = 1000u64
     let mut latest = 0u64
     for _ in 0u64 .. 24 {
-        let count = result.unwrap(host.udp_recv(mut receiver, mut data, mut packets, At(clock,
-            1000)))
+        let count = result
+            .unwrap(host.udp_recv(mut receiver, mut data, mut packets, At(clock, 1000)))
         assert(count == 1u64)
         let UdpPacket(peer, ecn, ..) = packets[0]
         let i: u64 = int.widen(data[0])
@@ -124,12 +149,19 @@ fn trace(tasks: Tasks, seed: u64) -> Bytes waits {
 
 fn loss_rate(tasks: Tasks) waits {
     let mut config = sim.udp.defaults()
-    config.loss = sim.udp.Loss(good_to_bad: 250000, bad_to_good: 750000, good_loss: 125000,
-        bad_loss: 625000)
+    config
+        .loss = sim.udp.Loss(
+        good_to_bad: 250000,
+        bad_to_good: 750000,
+        good_loss: 125000,
+        bad_loss: 625000,
+    )
     let (network, clock, take server) = start(tasks, config, 67021, list.new())
     let opts = UdpOptions(slots: 4096, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)
-    let (take socket, to) = result.unwrap(host.udp_bind(network, Addr(ip: loopback, port: 4001),
-        opts))
+    let (
+        take socket,
+        to,
+    ) = result.unwrap(host.udp_bind(network, Addr(ip: loopback, port: 4001), opts))
     let mut receiver = take socket
     let mut sender = result.unwrap(host.udp_open(network, false, normal))
     batch(mut sender, to, 4096)
@@ -155,8 +187,10 @@ fn loss_rate(tasks: Tasks) waits {
 // try-receive dropped, duplicated or reordered queued datagrams instead of draining them.
 fn try_receive(tasks: Tasks) waits {
     let (network, clock, take server) = start(tasks, sim.udp.defaults(), 9107, list.new())
-    let (take socket, to) = result.unwrap(host.udp_bind(network, Addr(ip: loopback, port: 4002),
-        normal))
+    let (
+        take socket,
+        to,
+    ) = result.unwrap(host.udp_bind(network, Addr(ip: loopback, port: 4002), normal))
     let mut receiver = take socket
     let mut sender = result.unwrap(host.udp_open(network, false, normal))
     let mut data: Bytes = list.with_capacity(8)
@@ -164,8 +198,9 @@ fn try_receive(tasks: Tasks) waits {
     assert(result.unwrap(host.udp_try_recv(mut receiver, mut data, mut packets)) == 0u64)
     assert(list.len(packets) == 0)
     batch(mut sender, to, 3)
-    assert(result.unwrap(host.udp_recv(mut receiver, mut data, mut packets, At(clock, 100))) ==
-        1u64)
+    assert(
+        result.unwrap(host.udp_recv(mut receiver, mut data, mut packets, At(clock, 100))) == 1u64,
+    )
     assert(data[0] == 0u8)
     let mut rest: Bytes = list.with_capacity(8)
     let mut more: List[UdpPacket] = list.with_capacity(4)
@@ -188,10 +223,28 @@ fn ingress_grant(tasks: Tasks) waits {
     let (take second, _) = result.unwrap(host.udp_bind(network, b, normal))
     let mut allowed_a = take first
     let mut allowed_b = take second
-    let only_a = result.unwrap(net.narrow(network, one_rule(Rule(dir: UdpSend, prefix: loopback,
-        bits: 32, ports: (a.port, a.port), reach: Any))))
-    let both = result.unwrap(net.narrow(network, one_rule(Rule(dir: UdpSend, prefix: loopback,
-        bits: 32, ports: (a.port, b.port), reach: Any))))
+    let only_a = result
+        .unwrap(net.narrow(
+        network,
+        one_rule(Rule(
+            dir: UdpSend,
+            prefix: loopback,
+            bits: 32,
+            ports: (a.port, a.port),
+            reach: Any,
+        )),
+    ))
+    let both = result
+        .unwrap(net.narrow(
+        network,
+        one_rule(Rule(
+            dir: UdpSend,
+            prefix: loopback,
+            bits: 32,
+            ports: (a.port, b.port),
+            reach: Any,
+        )),
+    ))
     let mut narrow = result.unwrap(host.udp_open(only_a, false, normal))
     let mut broad = result.unwrap(host.udp_open(both, false, normal))
     send_one(mut narrow, a, string.as_bytes("x"), 0)
@@ -276,14 +329,50 @@ fn capture_law(tasks: Tasks) waits {
     list.fill(mut payload, 600, 66u8)
     list.fill(mut payload, 600, 67u8)
     let mut captures: List[sim.udp.Record] = list.with_capacity(4)
-    list.push(mut captures, sim.udp.Record(at: 1, source, destination, payload: clone(payload),
-        ecn: 3, capture: Gro(stride: 600, captured: 1300)))
-    list.push(mut captures, sim.udp.Record(at: 1, source, destination, payload: clone(payload),
-        ecn: 2, capture: UnknownBoundaries))
-    list.push(mut captures, sim.udp.Record(at: 1, source, destination, payload: clone(payload),
-        ecn: 1, capture: Ordinary))
-    list.push(mut captures, sim.udp.Record(at: 10, source: Addr(ip: V4(198, 51, 100, 7),
-        port: 50000), destination, payload: clone(payload), ecn: 1, capture: Ordinary))
+    list.push(
+        mut captures,
+        sim.udp.Record(
+            at: 1,
+            source,
+            destination,
+            payload: clone(payload),
+            ecn: 3,
+            capture: Gro(stride: 600, captured: 1300),
+        ),
+    )
+    list.push(
+        mut captures,
+        sim.udp.Record(
+            at: 1,
+            source,
+            destination,
+            payload: clone(payload),
+            ecn: 2,
+            capture: UnknownBoundaries,
+        ),
+    )
+    list.push(
+        mut captures,
+        sim.udp.Record(
+            at: 1,
+            source,
+            destination,
+            payload: clone(payload),
+            ecn: 1,
+            capture: Ordinary,
+        ),
+    )
+    list.push(
+        mut captures,
+        sim.udp.Record(
+            at: 10,
+            source: Addr(ip: V4(198, 51, 100, 7), port: 50000),
+            destination,
+            payload: clone(payload),
+            ecn: 1,
+            capture: Ordinary,
+        ),
+    )
     let (network, clock, take server) = start(tasks, sim.udp.defaults(), 55, take captures)
     let mut members: List[UdpSocket] = list.with_capacity(8)
     let opts = UdpOptions(slots: 2, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)
@@ -354,8 +443,14 @@ type Heal: send {
 
 fn heal_at_20us(take h: Heal) -> bool waits {
     host.sleep_until(h.clock, 20000)
-    let slow = sim.udp.Impairment(loss: 0, delay_ns: 5000, jitter_ns: 0, reorder: 0, reorder_ns: 0,
-        duplicate: 0)
+    let slow = sim.udp.Impairment(
+        loss: 0,
+        delay_ns: 5000,
+        jitter_ns: 0,
+        reorder: 0,
+        reorder_ns: 0,
+        duplicate: 0,
+    )
     applied(sim.udp.restore(h.n, h.a, h.b)) && applied(sim.udp.link(h.n, h.b, h.a, Impaired(slow)))
 }
 
@@ -393,8 +488,10 @@ fn udp_directed_link_changes_mid_run(tasks: Tasks) -> bool waits {
     let clocks = sim.world.clocks(mut world)
     let mut config = sim.udp.defaults()
     config.delay_ns = 1000
-    let (n, take server) = sim.udp.start(tasks, config, sim.world.plan(7), take world, base,
-        list.new(), 1048576)
+    let (
+        n,
+        take server,
+    ) = sim.udp.start(tasks, config, sim.world.plan(7), take world, base, list.new(), 1048576)
     let driver = task.spawn(tasks, bytes 65536, Drive(clocks: take clocks, tasks), drive_clocks)
     let a = V4(10, 0, 0, 1)
     let b = V4(10, 0, 0, 2)
@@ -420,6 +517,10 @@ fn udp_directed_link_changes_mid_run(tasks: Tasks) -> bool waits {
     let _ = take at_b
     result.unwrap(task.join(take server))
     result.unwrap(task.join(take driver))
-    cut && healed && first_a == Some((1000, 2u8)) && first_b == None && second_b == Some((31000,
-        3u8)) && second_a == Some((35000, 4u8))
+    cut
+        && healed
+        && first_a == Some((1000, 2u8))
+        && first_b == None
+        && second_b == Some((31000, 3u8))
+        && second_a == Some((35000, 4u8))
 }

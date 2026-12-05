@@ -29,7 +29,7 @@ pub type UpkeepPolicy: shareable + send {
 const JOBS_KEY: String = "place.upkeep.jobs"
 
 fn default_jobs() -> List[UpkeepJob] {
-    let order: Inline[UpkeepJob, 6] =[Build, Sweep, Retention, Project, Scrub, Verify]
+    let order: Inline[UpkeepJob, 6] = [Build, Sweep, Retention, Project, Scrub, Verify]
     let mut jobs: List[UpkeepJob] = list.with_capacity(6)
     for job in order {
         list.push(mut jobs, job)
@@ -51,8 +51,10 @@ fn job_name(job: UpkeepJob) -> String {
 fn upkeep_jobs_reference(mut output: String) {
     string.push(mut output, "\n<a id=\"place-upkeep-jobs\"></a>\n\n## `")
     string.push(mut output, JOBS_KEY)
-    string.push(mut output,
-        "`\n\nRunner binds this ordered list of jobs at Place activation. The default order is ")
+    string.push(
+        mut output,
+        "`\n\nRunner binds this ordered list of jobs at Place activation. The default order is ",
+    )
     let jobs = default_jobs()
     for i in 0u64 .. list.len(jobs) {
         if i != 0 {
@@ -60,60 +62,106 @@ fn upkeep_jobs_reference(mut output: String) {
         }
         string.push(mut output, job_name(jobs[i]))
     }
-    string.push(mut output,
-        ". Only listed jobs run. An empty list disables all upkeep. Unknown or duplicate jobs refuse. Manual Store operations remain available.\n")
+    string.push(
+        mut output,
+        ". Only listed jobs run. An empty list disables all upkeep. Unknown or duplicate jobs refuse. Manual Store operations remain available.\n",
+    )
 }
 
 fn upkeep_rows() -> Setting {
-    Setting(key: "place.upkeep.rows", anchor: "place-upkeep-rows", value_type: "u64", unit: "rows",
-        default_value: 1024, min: 1, max: 18446744073709551615u64,
+    Setting(
+        key: "place.upkeep.rows",
+        anchor: "place-upkeep-rows",
+        value_type: "u64",
+        unit: "rows",
+        default_value: 1024,
+        min: 1,
+        max: 18446744073709551615u64,
         effect: "Limits rows in each index build, expiry sweep, retention sweep, projector step and index walk.",
-        refusal: "Refuses zero and values outside the input type.")
+        refusal: "Refuses zero and values outside the input type.",
+    )
 }
 
 fn upkeep_sweep_bytes() -> Setting {
-    Setting(key: "place.upkeep.sweep_bytes", anchor: "place-upkeep-sweep-bytes", value_type: "u64",
-        unit: "row bytes", default_value: 1048576, min: 1, max: 18446744073709551615u64,
+    Setting(
+        key: "place.upkeep.sweep_bytes",
+        anchor: "place-upkeep-sweep-bytes",
+        value_type: "u64",
+        unit: "row bytes",
+        default_value: 1048576,
+        min: 1,
+        max: 18446744073709551615u64,
         effect: "Limits row bytes in an expiry sweep. A first oversized row still progresses.",
-        refusal: "Refuses zero and values outside the input type.")
+        refusal: "Refuses zero and values outside the input type.",
+    )
 }
 
 fn upkeep_projector_bytes() -> Setting {
-    Setting(key: "place.upkeep.projector_bytes", anchor: "place-upkeep-projector-bytes",
-        value_type: "u64", unit: "bytes", default_value: 1048576, min: 1,
+    Setting(
+        key: "place.upkeep.projector_bytes",
+        anchor: "place-upkeep-projector-bytes",
+        value_type: "u64",
+        unit: "bytes",
+        default_value: 1048576,
+        min: 1,
         max: 18446744073709551615u64,
         effect: "Sets the byte budget of each projector step. A first oversized unit still progresses where the Store permits it.",
-        refusal: "Refuses zero and values outside the input type.")
+        refusal: "Refuses zero and values outside the input type.",
+    )
 }
 
 fn upkeep_scrub_bytes() -> Setting {
-    Setting(key: "place.upkeep.scrub_bytes", anchor: "place-upkeep-scrub-bytes", value_type: "u64",
-        unit: "examined bytes", default_value: 1048576, min: 1, max: 18446744073709551615u64,
+    Setting(
+        key: "place.upkeep.scrub_bytes",
+        anchor: "place-upkeep-scrub-bytes",
+        value_type: "u64",
+        unit: "examined bytes",
+        default_value: 1048576,
+        min: 1,
+        max: 18446744073709551615u64,
         effect: "Sets the byte budget of an idle scrub step. The last indivisible unit may exceed it.",
-        refusal: "Refuses zero and values outside the input type.")
+        refusal: "Refuses zero and values outside the input type.",
+    )
 }
 
 fn upkeep_rest_ms() -> Setting {
-    Setting(key: "place.upkeep.rest_ms", anchor: "place-upkeep-rest-ms", value_type: "u64",
-        unit: "milliseconds", default_value: 3600000, min: 1, max: 18446744073709551615u64,
+    Setting(
+        key: "place.upkeep.rest_ms",
+        anchor: "place-upkeep-rest-ms",
+        value_type: "u64",
+        unit: "milliseconds",
+        default_value: 3600000,
+        min: 1,
+        max: 18446744073709551615u64,
         effect: "Sets the rest after a completed scrub or index walk. A next start outside the Store clock range ends that job for this open.",
-        refusal: "Refuses zero and values outside the input type.")
+        refusal: "Refuses zero and values outside the input type.",
+    )
 }
 
 fn upkeep_project_commits() -> Setting {
-    Setting(key: "place.upkeep.project_commits", anchor: "place-upkeep-project-commits",
-        value_type: "u64", unit: "main-branch commits", default_value: 32, min: 1,
+    Setting(
+        key: "place.upkeep.project_commits",
+        anchor: "place-upkeep-project-commits",
+        value_type: "u64",
+        unit: "main-branch commits",
+        default_value: 32,
+        min: 1,
         max: 18446744073709551615u64,
         effect: "Schedules one enabled projector turn between calls after this many commits.",
-        refusal: "Refuses zero and values outside the input type.")
+        refusal: "Refuses zero and values outside the input type.",
+    )
 }
 
 pub fn upkeep_defaults() -> UpkeepPolicy {
-    UpkeepPolicy(jobs: default_jobs(), rows: upkeep_rows().default_value,
+    UpkeepPolicy(
+        jobs: default_jobs(),
+        rows: upkeep_rows().default_value,
         sweep_bytes: upkeep_sweep_bytes().default_value,
         projector_bytes: upkeep_projector_bytes().default_value,
-        scrub_bytes: upkeep_scrub_bytes().default_value, rest_ms: upkeep_rest_ms().default_value,
-        project_commits: upkeep_project_commits().default_value)
+        scrub_bytes: upkeep_scrub_bytes().default_value,
+        rest_ms: upkeep_rest_ms().default_value,
+        project_commits: upkeep_project_commits().default_value,
+    )
 }
 
 pub fn upkeep_policy(settings: BoundPlace) -> UpkeepPolicy {
@@ -123,13 +171,25 @@ pub fn upkeep_policy(settings: BoundPlace) -> UpkeepPolicy {
 fn upkeep_fields(input: Option[Upkeep]) -> Upkeep {
     match input {
         Some(s) => clone(s),
-        None => Upkeep(jobs: None, rows: None, sweep_bytes: None, projector_bytes: None,
-            scrub_bytes: None, rest_ms: None, project_commits: None),
+        None => Upkeep(
+            jobs: None,
+            rows: None,
+            sweep_bytes: None,
+            projector_bytes: None,
+            scrub_bytes: None,
+            rest_ms: None,
+            project_commits: None,
+        ),
     }
 }
 
-fn quantum(own: Option[u64], inherited: Option[u64], setting: Setting, document: String,
-    place: String) -> Result[u64, Refusal] {
+fn quantum(
+    own: Option[u64],
+    inherited: Option[u64],
+    setting: Setting,
+    document: String,
+    place: String,
+) -> Result[u64, Refusal] {
     let (value, source) = selected(own, inherited, setting.default_value)
     if value < setting.min || value > setting.max {
         return Error(range(setting, value, source, document, place))
@@ -137,8 +197,12 @@ fn quantum(own: Option[u64], inherited: Option[u64], setting: Setting, document:
     Ok(value)
 }
 
-fn resolve_upkeep(instance: Option[Upkeep], template: Option[Upkeep], document: String,
-    place: String) -> Result[UpkeepPolicy, Refusal] {
+fn resolve_upkeep(
+    instance: Option[Upkeep],
+    template: Option[Upkeep],
+    document: String,
+    place: String,
+) -> Result[UpkeepPolicy, Refusal] {
     let own = upkeep_fields(instance)
     let inherited = upkeep_fields(template)
     let (jobs, source): (List[UpkeepJob], Source) = match own.jobs {
@@ -151,17 +215,47 @@ fn resolve_upkeep(instance: Option[Upkeep], template: Option[Upkeep], document: 
     for i in 0u64 .. list.len(jobs) {
         for j in 0u64 .. i {
             if jobs[i] == jobs[j] {
-                return Error(DuplicateJob(document: clone(document), place: clone(place), source,
-                    key: JOBS_KEY, job: jobs[i]))
+                return Error(DuplicateJob(
+                    document: clone(document),
+                    place: clone(place),
+                    source,
+                    key: JOBS_KEY,
+                    job: jobs[i],
+                ))
             }
         }
     }
-    Ok(UpkeepPolicy(jobs: take jobs, rows: quantum(own.rows, inherited.rows, upkeep_rows(),
-        document, place)?, sweep_bytes: quantum(own.sweep_bytes, inherited.sweep_bytes,
-        upkeep_sweep_bytes(), document, place)?, projector_bytes: quantum(own.projector_bytes,
-        inherited.projector_bytes, upkeep_projector_bytes(), document, place)?,
-        scrub_bytes: quantum(own.scrub_bytes, inherited.scrub_bytes, upkeep_scrub_bytes(), document,
-        place)?, rest_ms: quantum(own.rest_ms, inherited.rest_ms, upkeep_rest_ms(), document,
-        place)?, project_commits: quantum(own.project_commits, inherited.project_commits,
-        upkeep_project_commits(), document, place)?))
+    Ok(UpkeepPolicy(
+        jobs: take jobs,
+        rows: quantum(own.rows, inherited.rows, upkeep_rows(), document, place)?,
+        sweep_bytes: quantum(
+            own.sweep_bytes,
+            inherited.sweep_bytes,
+            upkeep_sweep_bytes(),
+            document,
+            place,
+        )?,
+        projector_bytes: quantum(
+            own.projector_bytes,
+            inherited.projector_bytes,
+            upkeep_projector_bytes(),
+            document,
+            place,
+        )?,
+        scrub_bytes: quantum(
+            own.scrub_bytes,
+            inherited.scrub_bytes,
+            upkeep_scrub_bytes(),
+            document,
+            place,
+        )?,
+        rest_ms: quantum(own.rest_ms, inherited.rest_ms, upkeep_rest_ms(), document, place)?,
+        project_commits: quantum(
+            own.project_commits,
+            inherited.project_commits,
+            upkeep_project_commits(),
+            document,
+            place,
+        )?,
+    ))
 }

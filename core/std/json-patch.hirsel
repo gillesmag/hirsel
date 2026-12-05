@@ -40,9 +40,13 @@ pub fn patch(r: Region, input: Json, operations: Json) -> Result[Option[Json in 
         return Ok(None)
     }
     let mut encoded = string.new()
-    write(mut encoded, false, scoped fn(w: json.Writer, mut w_out: String) {
-        patch_write(w, mut w_out, node, 0)
-    })
+    write(
+        mut encoded,
+        false,
+        scoped fn(w: json.Writer, mut w_out: String) {
+            patch_write(w, mut w_out, node, 0)
+        },
+    )
     match parse(r, encoded) {
         Ok(take result) => Ok(Some(take result)),
         Error(take e) => Error(PatchResult(take e)),
@@ -66,8 +70,10 @@ fn patch_node(j: Json) -> PatchNode {
         Obj(xs) => {
             let mut fields: List[PatchMember] = list.with_capacity(seq.len(xs))
             for m in xs {
-                list.push(mut fields,
-                    PatchMember(key: string.from(text.as_string(m.key)), node: patch_node(m.value)))
+                list.push(
+                    mut fields,
+                    PatchMember(key: string.from(text.as_string(m.key)), node: patch_node(m.value)),
+                )
             }
             PObj(take fields)
         },
@@ -91,8 +97,10 @@ fn patch_copy(j: PatchNode) -> PatchNode {
         PObj(xs) => {
             let mut fields: List[PatchMember] = list.with_capacity(list.len(xs))
             for m in xs {
-                list.push(mut fields,
-                    PatchMember(key: string.from(m.key), node: patch_copy(m.node)))
+                list.push(
+                    mut fields,
+                    PatchMember(key: string.from(m.key), node: patch_copy(m.node)),
+                )
             }
             PObj(take fields)
         },
@@ -106,20 +114,32 @@ fn patch_write(w: json.Writer, mut out: String, j: PatchNode, depth: u64) {
         PTrue => write_bool(w, mut out, true),
         PNum(s) => write_number_spelling(w, mut out, s),
         PStr(s) => write_string_value(w, mut out, s),
-        PArr(xs) => array(w, mut out, depth, scoped fn(child: json.Writer, mut child_out: String,
-            mut items: Items) {
-            for x in xs {
-                element(child, mut child_out, mut items)
-                patch_write(child, mut child_out, x, items.depth)
-            }
-        }),
-        PObj(xs) => object(w, mut out, depth, scoped fn(child: json.Writer, mut child_out: String,
-            mut items: Items) {
-            for m in xs {
-                write_member(child, mut child_out, mut items, m.key)
-                patch_write(child, mut child_out, m.node, items.depth)
-            }
-        }),
+        PArr(
+            xs,
+        ) => array(
+            w,
+            mut out,
+            depth,
+            scoped fn(child: json.Writer, mut child_out: String, mut items: Items) {
+                for x in xs {
+                    element(child, mut child_out, mut items)
+                    patch_write(child, mut child_out, x, items.depth)
+                }
+            },
+        ),
+        PObj(
+            xs,
+        ) => object(
+            w,
+            mut out,
+            depth,
+            scoped fn(child: json.Writer, mut child_out: String, mut items: Items) {
+                for m in xs {
+                    write_member(child, mut child_out, mut items, m.key)
+                    patch_write(child, mut child_out, m.node, items.depth)
+                }
+            },
+        ),
     }
 }
 
@@ -149,24 +169,33 @@ fn patch_tokens(s: String, op: u64) -> Result[List[String], PatchError] {
     }
 }
 
-fn patch_required[in a](ms: IndexedSpan[Member] in a, key: String, op: u64) -> Result[View[Json],
-    PatchError] in ms noalloc {
+fn patch_required[in a](
+    ms: IndexedSpan[Member] in a,
+    key: String,
+    op: u64,
+) -> Result[View[Json], PatchError] in ms noalloc {
     match pointer_member(ms, key) {
         Some(value) => Ok(value),
         None => Error(InvalidOperation(op)),
     }
 }
 
-fn patch_path[in a](ms: IndexedSpan[Member] in a, key: String, op: u64) -> Result[List[String],
-    PatchError] {
+fn patch_path[in a](
+    ms: IndexedSpan[Member] in a,
+    key: String,
+    op: u64,
+) -> Result[List[String], PatchError] {
     let Str(s) = patch_required(ms, key, op)? else {
         return Error(InvalidOperation(op))
     }
     patch_tokens(text.as_string(s), op)
 }
 
-fn patch_step(take current: Option[PatchNode], spec: Json, op: u64) -> Result[Option[PatchNode],
-    PatchError] {
+fn patch_step(
+    take current: Option[PatchNode],
+    spec: Json,
+    op: u64,
+) -> Result[Option[PatchNode], PatchError] {
     let Obj(ms) = spec else {
         return Error(InvalidOperation(op))
     }
@@ -194,8 +223,13 @@ fn patch_step(take current: Option[PatchNode], spec: Json, op: u64) -> Result[Op
     Ok(Some(take next))
 }
 
-fn patch_apply[in a](take tree: PatchNode, action: String, ms: IndexedSpan[Member] in a, path: List[
-    String], op: u64) -> Result[PatchNode, PatchError] {
+fn patch_apply[in a](
+    take tree: PatchNode,
+    action: String,
+    ms: IndexedSpan[Member] in a,
+    path: List[String],
+    op: u64,
+) -> Result[PatchNode, PatchError] {
     if action == "add" || action == "replace" {
         let value = patch_required(ms, "value", op)?
         return patch_put(take tree, path, patch_node(value), action == "add", op)
@@ -242,26 +276,40 @@ fn patch_prefix(from: List[String], path: List[String]) -> bool noalloc {
     true
 }
 
-fn patch_test(tree: PatchNode, path: List[String], expected: Json, op: u64) -> Result[bool,
-    PatchError] {
+fn patch_test(
+    tree: PatchNode,
+    path: List[String],
+    expected: Json,
+    op: u64,
+) -> Result[bool, PatchError] {
     let value = patch_lookup(tree, path, 0, op)?
     Ok(patch_equal(value, expected))
 }
 
-fn patch_require_target(tree: PatchNode, path: List[String], op: u64) -> Result[(),
-    PatchError] noalloc {
+fn patch_require_target(
+    tree: PatchNode,
+    path: List[String],
+    op: u64,
+) -> Result[(), PatchError] noalloc {
     let _ = patch_lookup(tree, path, 0, op)?
     Ok(())
 }
 
-fn patch_select_copy(tree: PatchNode, path: List[String], op: u64) -> Result[PatchNode,
-    PatchError] {
+fn patch_select_copy(
+    tree: PatchNode,
+    path: List[String],
+    op: u64,
+) -> Result[PatchNode, PatchError] {
     let value = patch_lookup(tree, path, 0, op)?
     Ok(patch_copy(value))
 }
 
-fn patch_lookup(j: PatchNode, path: List[String], depth: u64, op: u64) -> Result[View[PatchNode],
-    PatchError] in j noalloc {
+fn patch_lookup(
+    j: PatchNode,
+    path: List[String],
+    depth: u64,
+    op: u64,
+) -> Result[View[PatchNode], PatchError] in j noalloc {
     if depth == list.len(path) {
         return Ok(view j)
     }
@@ -279,8 +327,11 @@ fn patch_lookup(j: PatchNode, path: List[String], depth: u64, op: u64) -> Result
     }
 }
 
-fn patch_member(xs: List[PatchMember], key: String, op: u64) -> Result[Option[u64],
-    PatchError] noalloc {
+fn patch_member(
+    xs: List[PatchMember],
+    key: String,
+    op: u64,
+) -> Result[Option[u64], PatchError] noalloc {
     let mut found: Option[u64] = None
     for i in 0 .. list.len(xs) {
         if xs[i].key == key {
@@ -310,8 +361,13 @@ fn patch_index(token: String, n: u64, adding: bool, op: u64) -> Result[u64, Patc
     Ok(i)
 }
 
-fn patch_put(take tree: PatchNode, path: List[String], take value: PatchNode, add: bool, op: u64) ->
-    Result[PatchNode, PatchError] {
+fn patch_put(
+    take tree: PatchNode,
+    path: List[String],
+    take value: PatchNode,
+    add: bool,
+    op: u64,
+) -> Result[PatchNode, PatchError] {
     patch_depth(value, list.len(path))?
     patch_edit(take tree, path, 0, Some(take value), add, op)
 }
@@ -339,8 +395,14 @@ fn patch_depth(j: PatchNode, depth: u64) -> Result[(), PatchError] noalloc {
     Ok(())
 }
 
-fn patch_edit(take j: PatchNode, path: List[String], depth: u64, take value: Option[PatchNode],
-    add: bool, op: u64) -> Result[PatchNode, PatchError] {
+fn patch_edit(
+    take j: PatchNode,
+    path: List[String],
+    depth: u64,
+    take value: Option[PatchNode],
+    add: bool,
+    op: u64,
+) -> Result[PatchNode, PatchError] {
     if depth == list.len(path) {
         return match take value {
             Some(take node) => Ok(take node),
@@ -357,8 +419,11 @@ fn patch_edit(take j: PatchNode, path: List[String], depth: u64, take value: Opt
                     if leaf {
                         match take value {
                             Some(take node) => {
-                                let _ = list.set(mut xs, i,
-                                    PatchMember(key: string.from(token), node: take node))
+                                let _ = list.set(
+                                    mut xs,
+                                    i,
+                                    PatchMember(key: string.from(token), node: take node),
+                                )
                             },
                             None => {
                                 let _ = list.remove(mut xs, i)

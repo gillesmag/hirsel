@@ -1,42 +1,75 @@
-fn reader_relay_law_group(c: Clock, tasks: Tasks, directory: FrontDirectory,
-    take intake: FrontIntake, peer: u64, role: RouteRole, frame: u64) -> (FrontLink, Task[Result[(),
-    NetError]]) {
+fn reader_relay_law_group(
+    c: Clock,
+    tasks: Tasks,
+    directory: FrontDirectory,
+    take intake: FrontIntake,
+    peer: u64,
+    role: RouteRole,
+    frame: u64,
+) -> (FrontLink, Task[Result[(), NetError]]) {
     let routing = option.unwrap(front_routing(directory, peer, Some(clone(b"reader-relay")), role))
     let (take host_side, take place_side) = local_front_link()
-    let running = task.spawn(tasks, bytes 16777216u64, (take intake, take host_side, tasks, c,
-        take routing, frame), fn(take job) -> Result[(), NetError] waits {
-        let (take clients, take link, workers, time, take routes, maximum) = take job
-        let mut cfg = std.http.defaults()
-        cfg.sockets_max = 8u64
-        cfg.inbox_cap = 16u64
-        run_front_group(take clients, take link, workers, time, take cfg, GroupLimits(
-            generation: 1u64, frame: maximum, reader_bytes: 1048576u64, writer_bytes: 1048576u64,
-            scratch: maximum), None, Some(take routes))
-    })
+    let running = task.spawn(
+        tasks,
+        bytes 16777216u64,
+        (take intake, take host_side, tasks, c, take routing, frame),
+        fn(take job) -> Result[(), NetError] waits {
+            let (take clients, take link, workers, time, take routes, maximum) = take job
+            let mut cfg = std.http.defaults()
+            cfg.sockets_max = 8u64
+            cfg.inbox_cap = 16u64
+            run_front_group(
+                take clients,
+                take link,
+                workers,
+                time,
+                take cfg,
+                GroupLimits(
+                    generation: 1u64,
+                    frame: maximum,
+                    reader_bytes: 1048576u64,
+                    writer_bytes: 1048576u64,
+                    scratch: maximum,
+                ),
+                None,
+                Some(take routes),
+            )
+        },
+    )
     (take place_side, take running)
 }
 
-fn relay_law_bind_alice(_seed: (), supplied: Bytes) -> Result[BindAnswer[BoundCaller],
-    BindRefusal] {
+fn relay_law_bind_alice(
+    _seed: (),
+    supplied: Bytes,
+) -> Result[BindAnswer[BoundCaller], BindRefusal] {
     if supplied == b"Bearer anon" {
         return Ok(Anonymous)
     }
     if supplied == b"Bearer alice" {
-        return Ok(Named(
-            BoundCaller(caller: store.Caller(issuer: 9u8, subject: b"alice"), expires_at_ms: None)))
+        return Ok(Named(BoundCaller(
+            caller: store.Caller(issuer: 9u8, subject: b"alice"),
+            expires_at_ms: None,
+        )))
     }
     if supplied == b"Bearer bob" {
-        return Ok(Named(
-            BoundCaller(caller: store.Caller(issuer: 9u8, subject: b"bob"), expires_at_ms: None)))
+        return Ok(Named(BoundCaller(
+            caller: store.Caller(issuer: 9u8, subject: b"bob"),
+            expires_at_ms: None,
+        )))
     }
     Error(Rejected)
 }
 
-fn relay_law_bind_mismatch(_seed: (), supplied: Bytes) -> Result[BindAnswer[BoundCaller],
-    BindRefusal] {
+fn relay_law_bind_mismatch(
+    _seed: (),
+    supplied: Bytes,
+) -> Result[BindAnswer[BoundCaller], BindRefusal] {
     if supplied == b"Bearer alice" {
-        return Ok(Named(
-            BoundCaller(caller: store.Caller(issuer: 9u8, subject: b"bob"), expires_at_ms: None)))
+        return Ok(Named(BoundCaller(
+            caller: store.Caller(issuer: 9u8, subject: b"bob"),
+            expires_at_ms: None,
+        )))
     }
     Error(Rejected)
 }
@@ -45,11 +78,21 @@ fn relay_law_unit_grant(_seed: (), _handles: (), _input: ()) -> Result[(), Capac
     Ok(())
 }
 
-fn relay_law_bind_grant(tasks: Tasks, binder: StaticFn[fn((), Bytes) -> Result[BindAnswer[
-    BoundCaller], BindRefusal] waits]) -> (PlaceGrants[()], Option[BindGrant[()]]) {
+fn relay_law_bind_grant(
+    tasks: Tasks,
+    binder: StaticFn[fn((), Bytes) -> Result[BindAnswer[BoundCaller], BindRefusal] waits],
+) -> (PlaceGrants[()], Option[BindGrant[()]]) {
     let mint: fn((), (), ()) -> Result[(), Capacity] = relay_law_unit_grant
-    let grants: Grants[(), (), ()] = Grants(attempt: None, call: None, claim: None,
-        bind: Some(Mint(seed: (), mint, mint_bytes: 4096u64, mint_steps: DEFAULT_STEPS)))
+    let grants: Grants[
+        (),
+        (),
+        (),
+    ] = Grants(
+        attempt: None,
+        call: None,
+        claim: None,
+        bind: Some(Mint(seed: (), mint, mint_bytes: 4096u64, mint_steps: DEFAULT_STEPS)),
+    )
     let running = grant_task(tasks, (), take grants)
     let binding_grant = grant_binds_of(running, wire(binder, 4096u64, 65536u64))
     (take running, take binding_grant)
@@ -59,8 +102,12 @@ fn relay_law_primary_range(tx: store.Tx, h: Qh, take _arg: u32) -> Result[Answer
     table_answer("data", h.t, Included(1u64), Included(16u64))
 }
 
-fn relay_law_put_counted(mut tx: store.Tx, h: Qh, _author: Caller, take k: u64) -> Result[u64,
-    u64] {
+fn relay_law_put_counted(
+    mut tx: store.Tx,
+    h: Qh,
+    _author: Caller,
+    take k: u64,
+) -> Result[u64, u64] {
     let next = match result.unwrap(store.fetch(tx, h.t, 16u64)) {
         Some(n) => n + 1u64,
         None => 1u64,
@@ -71,10 +118,21 @@ fn relay_law_put_counted(mut tx: store.Tx, h: Qh, _author: Caller, take k: u64) 
 }
 
 fn relay_law_full_place(mut r: Registry[(), Qh]) -> Result[(), RegisterError] {
-    query_with_reads(mut r, code.describe(reader_law_range), law_query_slots()?, Follower(60000u64),
-        65536u64, DEFAULT_STEPS)?;
-    query(mut r, code.describe(relay_law_primary_range), law_query_slots()?, 65536u64,
-        DEFAULT_STEPS)?;
+    query_with_reads(
+        mut r,
+        code.describe(reader_law_range),
+        law_query_slots()?,
+        Follower(60000u64),
+        65536u64,
+        DEFAULT_STEPS,
+    )?;
+    query(
+        mut r,
+        code.describe(relay_law_primary_range),
+        law_query_slots()?,
+        65536u64,
+        DEFAULT_STEPS,
+    )?;
     transact_recovered(mut r, code.describe(relay_law_put_counted), 65536u64, DEFAULT_STEPS)
 }
 
@@ -87,57 +145,111 @@ fn relay_law_full_keys() -> List[Bytes] {
     take keys
 }
 
-fn relay_law_start_reader(s: s3.bucket.Bucket, rnd: Random, tasks: Tasks, poll_ms: u64,
-    op_ms: u64) -> ReaderLawReader {
+fn relay_law_start_reader(
+    s: s3.bucket.Bucket,
+    rnd: Random,
+    tasks: Tasks,
+    poll_ms: u64,
+    op_ms: u64,
+) -> ReaderLawReader {
     let (to, inbox): (Sender[TailInput], Receiver[TailInput]) = channel.new(16u64)
     let mail = result.unwrap(mailbox(8u64, RowsOnly))
     let outlet = post(mail)
-    let running = task.spawn(tasks, bytes reader_law_room() + 134217728u64, (s.endpoint, s.time,
-        rnd, tasks, take inbox, take mail, ReaderConfig(poll_ms, wait_ms: 25u64, op_ms)), fn(
-        take job: (s3.sim.Endpoint, Clock, Random, Tasks, Receiver[TailInput], Mailbox,
-        ReaderConfig)) -> bool waits {
-        let (endpoint, time, random, workers, take from, take mb, cfg) = take job
-        let client = result.unwrap(
-            fate_bucket_client(endpoint, time, workers, random, "spare.test"))
-        let authority = store.object_authority(take client, "bucket", 30000u64)
-        let plan = reader_law_plan()
-        let service = result.unwrap(store.follower_service(workers, reader_law_room()))
-        let reserved = result.unwrap(
-            store.follower_slot(result.unwrap(store.follower_owner(service)), plan))
-        let mut family = store.followers()
-        let f = result.unwrap(store.follower(mut family, take reserved, take authority, time, None))
-        let ended = run_reader(take f, code.describe(relay_law_full_place), 1048576u64,
-            code.describe(subs_data), take from, take mb, time, workers, 4194304u64, cfg)
-        result.unwrap(store.close_follower_service(take service))
-        match ended {
-            Ok(()) => true,
-            Error(_) => false,
-        }
-    })
+    let running = task.spawn(
+        tasks,
+        bytes reader_law_room() + 134217728u64,
+        (
+            s.endpoint,
+            s.time,
+            rnd,
+            tasks,
+            take inbox,
+            take mail,
+            ReaderConfig(poll_ms, wait_ms: 25u64, op_ms),
+        ),
+        fn(
+            take job: (
+                s3.sim.Endpoint,
+                Clock,
+                Random,
+                Tasks,
+                Receiver[TailInput],
+                Mailbox,
+                ReaderConfig,
+            ),
+        ) -> bool waits {
+            let (endpoint, time, random, workers, take from, take mb, cfg) = take job
+            let client = result
+                .unwrap(fate_bucket_client(endpoint, time, workers, random, "spare.test"))
+            let authority = store.object_authority(take client, "bucket", 30000u64)
+            let plan = reader_law_plan()
+            let service = result.unwrap(store.follower_service(workers, reader_law_room()))
+            let reserved = result
+                .unwrap(store.follower_slot(result.unwrap(store.follower_owner(service)), plan))
+            let mut family = store.followers()
+            let f = result
+                .unwrap(store.follower(mut family, take reserved, take authority, time, None))
+            let ended = run_reader(
+                take f,
+                code.describe(relay_law_full_place),
+                1048576u64,
+                code.describe(subs_data),
+                take from,
+                take mb,
+                time,
+                workers,
+                4194304u64,
+                cfg,
+            )
+            result.unwrap(store.close_follower_service(take service))
+            match ended {
+                Ok(()) => true,
+                Error(_) => false,
+            }
+        },
+    )
     ReaderLawReader(to: take to, outlet: take outlet, running: take running)
 }
 
-fn relay_law_send_frame(mut writer: std.wsock.Writer, mut out: std.wsock.Outbound, time: Clock,
-    frame: Frame) waits {
+fn relay_law_send_frame(
+    mut writer: std.wsock.Writer,
+    mut out: std.wsock.Outbound,
+    time: Clock,
+    frame: Frame,
+) waits {
     let mut payload: Bytes = list.new()
     result.unwrap(std.codec.encode(std.codec.of(), mut payload, frame))
     result.unwrap(wire_client.send(mut writer, mut out, 2u8, payload, time))
 }
 
-fn relay_law_send_call(mut input: std.wsock.Reader, mut writer: std.wsock.Writer,
-    mut out: std.wsock.Outbound, mut win: wire_client.ClientWindow, time: Clock, due: u64,
-    stream: store.StreamId, p: u64, wire_slot: u32, deadline_ms: u32, val: u64) -> List[
-    Frame] waits {
+fn relay_law_send_call(
+    mut input: std.wsock.Reader,
+    mut writer: std.wsock.Writer,
+    mut out: std.wsock.Outbound,
+    mut win: wire_client.ClientWindow,
+    time: Clock,
+    due: u64,
+    stream: store.StreamId,
+    p: u64,
+    wire_slot: u32,
+    deadline_ms: u32,
+    val: u64,
+) -> List[Frame] waits {
     let mut arg: Bytes = list.new()
     result.unwrap(std.codec.encode(std.codec.of_u64(), mut arg, val))
     let amount = CALL_ITEM_HEADER_BYTES + list.len(arg)
     let mut seen: List[Frame] = list.new()
     while !wire_client.can_send(win, amount) {
         let want = wire_client.one_call(amount)
-        relay_law_send_frame(mut writer, mut out, time,
-            wire_client.report_window(mut win, want, want))
-        let Ok(take next) = wire_client.receive(mut input, mut writer, mut out, time, At(time,
-            due)) else {
+        relay_law_send_frame(
+            mut writer,
+            mut out,
+            time,
+            wire_client.report_window(mut win, want, want),
+        )
+        let Ok(
+            take next,
+        ) = wire_client.receive(mut input, mut writer, mut out, time, At(time, due)) else {
             fail("relay law: closed while waiting for call credit")
         }
         match take next {
@@ -147,8 +259,12 @@ fn relay_law_send_call(mut input: std.wsock.Reader, mut writer: std.wsock.Writer
     }
     win.spent_calls += 1u64
     win.spent_bytes += amount
-    relay_law_send_frame(mut writer, mut out, time,
-        single_call(stream, p, wire_slot, deadline_ms, take arg))
+    relay_law_send_frame(
+        mut writer,
+        mut out,
+        time,
+        single_call(stream, p, wire_slot, deadline_ms, take arg),
+    )
     take seen
 }
 
@@ -178,8 +294,11 @@ fn relay_law_apply_groups(mut rows: Map[u64, u64], groups: List[Group], target_s
                 touched = true
                 rows = map.new()
                 for r in items {
-                    let k = result.unwrap(std.codec.decode_key(std.codec.key_u64(),
-                        list.slice(r.key, 4u64, list.len(r.key))))
+                    let k = result
+                        .unwrap(std.codec.decode_key(
+                        std.codec.key_u64(),
+                        list.slice(r.key, 4u64, list.len(r.key)),
+                    ))
                     if let Some(v) = r.value {
                         let val = result.unwrap(std.codec.decode(std.codec.of_u64(), v))
                         map.insert(mut rows, k, val)
@@ -189,8 +308,11 @@ fn relay_law_apply_groups(mut rows: Map[u64, u64], groups: List[Group], target_s
             Delta(sub, _, items, _) if sub == target_sub => {
                 touched = true
                 for r in items {
-                    let k = result.unwrap(std.codec.decode_key(std.codec.key_u64(),
-                        list.slice(r.key, 4u64, list.len(r.key))))
+                    let k = result
+                        .unwrap(std.codec.decode_key(
+                        std.codec.key_u64(),
+                        list.slice(r.key, 4u64, list.len(r.key)),
+                    ))
                     match r.value {
                         Some(v) => {
                             let val = result.unwrap(std.codec.decode(std.codec.of_u64(), v))
@@ -208,64 +330,160 @@ fn relay_law_apply_groups(mut rows: Map[u64, u64], groups: List[Group], target_s
     touched
 }
 
-fn reader_relay_law_holder(take job: (PlaceFront, Sender[HeadInput], PublisherPost, WireConfig,
-    Clock, Random, Tasks, operator.Window)) -> () waits {
+fn reader_relay_law_holder(
+    take job: (
+        PlaceFront,
+        Sender[HeadInput],
+        PublisherPost,
+        WireConfig,
+        Clock,
+        Random,
+        Tasks,
+        operator.Window,
+    ),
+) -> () waits {
     let (take intake, take head, take pub_to, take config, c, random, tasks, window) = take job
-    let (to, inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(
-        serve_inbox_capacity(4u64))
-    let transport = ServeTransport(listener: take intake, config: clone(config), window, tasks,
-        clock: c, limit: 4u64, room_owner_bytes: 0u64, bind_owner_bytes: 0u64, proxies: list.new(),
-        publisher: take pub_to, inbox: take inbox, to: take to, only: None)
-    let seed: scoped[view] fn(bool) -> Service[WireSession[()]] = fn(_ingress: bool) -> Service[
-        WireSession[()]] {
+    let (
+        to,
+        inbox,
+    ): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(serve_inbox_capacity(4u64))
+    let transport = ServeTransport(
+        listener: take intake,
+        config: clone(config),
+        window,
+        tasks,
+        clock: c,
+        limit: 4u64,
+        room_owner_bytes: 0u64,
+        bind_owner_bytes: 0u64,
+        proxies: list.new(),
+        publisher: take pub_to,
+        inbox: take inbox,
+        to: take to,
+        only: None,
+    )
+    let seed: scoped[view] fn(
+        bool,
+    ) -> Service[WireSession[()]] = fn(_ingress: bool) -> Service[WireSession[()]] {
         wire_service_seed(random, no_wire(), head, c, tasks, config, "holder")
     }
     let allocate = result.unwrap(wire_place_allocator(code.describe(hint_law_registry), 1048576u64))
     let _ = result.unwrap(serve_sockets(take transport, None, seed, take allocate, None, None))
 }
 
-fn relay_law_holder_bound(take job: (PlaceFront, Sender[HeadInput], PublisherPost, Option[BindGrant[
-    ()]], WireConfig, Clock, Random, Tasks, operator.Window)) -> () waits {
-    let (take intake, take head, take pub_to, take binding, take config, c, random, tasks, window) =
-        take job
-    let (to, inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(
-        serve_inbox_capacity(8u64))
-    let transport = ServeTransport(listener: take intake, config: clone(config), window, tasks,
-        clock: c, limit: 8u64, room_owner_bytes: 0u64, bind_owner_bytes: bind_owner_bytes(binding),
-        proxies: list.new(), publisher: take pub_to, inbox: take inbox, to: take to, only: None)
-    let seed: scoped[view] fn(bool) -> Service[WireSession[()]] = fn(_ingress: bool) -> Service[
-        WireSession[()]] {
+fn relay_law_holder_bound(
+    take job: (
+        PlaceFront,
+        Sender[HeadInput],
+        PublisherPost,
+        Option[BindGrant[()]],
+        WireConfig,
+        Clock,
+        Random,
+        Tasks,
+        operator.Window,
+    ),
+) -> () waits {
+    let (
+        take intake,
+        take head,
+        take pub_to,
+        take binding,
+        take config,
+        c,
+        random,
+        tasks,
+        window,
+    ) = take job
+    let (
+        to,
+        inbox,
+    ): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(serve_inbox_capacity(8u64))
+    let transport = ServeTransport(
+        listener: take intake,
+        config: clone(config),
+        window,
+        tasks,
+        clock: c,
+        limit: 8u64,
+        room_owner_bytes: 0u64,
+        bind_owner_bytes: bind_owner_bytes(binding),
+        proxies: list.new(),
+        publisher: take pub_to,
+        inbox: take inbox,
+        to: take to,
+        only: None,
+    )
+    let seed: scoped[view] fn(
+        bool,
+    ) -> Service[WireSession[()]] = fn(_ingress: bool) -> Service[WireSession[()]] {
         wire_service_seed(random, copy_bind_grant(binding), head, c, tasks, config, "holder")
     }
-    let allocate = result.unwrap(
-        wire_place_allocator(code.describe(relay_law_full_place), 1048576u64))
+    let allocate = result
+        .unwrap(wire_place_allocator(code.describe(relay_law_full_place), 1048576u64))
     let _ = result.unwrap(serve_sockets(take transport, None, seed, take allocate, None, None))
 }
 
 @test
-fn test_reader_wire_relays_anonymous_sessions(n: Net, real: Clock, rnd: Random, tasks: Tasks,
-    trace_sink: Telemetry) -> Result[(), ()] waits {
+fn test_reader_wire_relays_anonymous_sessions(
+    n: Net,
+    real: Clock,
+    rnd: Random,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     let mut spec = s3.bucket.spec(3017401u64)
-    spec.cut = Some(s3.sim.Cut(after: 0xffffffffffffffffu64, apply: false,
-        spare: Addr(ip: V4(127, 0, 0, 2), port: 8080u16)))
+    spec
+        .cut = Some(s3.sim.Cut(
+        after: 0xffffffffffffffffu64,
+        apply: false,
+        spare: Addr(ip: V4(127, 0, 0, 2), port: 8080u16),
+    ))
     let bucket = s3.bucket.start(tasks, real, take spec)
     let time = bucket.time
     let (head, intake): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(8u64)
     let mail = result.unwrap(mailbox(8u64, RowsOnly))
     let holder_publisher = post(mail)
-    let writer = task.spawn(tasks, bytes 134217728u64, (bucket.endpoint, time, rnd, take intake,
-        take mail, tasks, trace_sink), fn(take job) waits {
-        let (endpoint, time_used, random, take requests, take mailbox_in, workers, trace) = take job
-        let client = result.unwrap(
-            fate_bucket_client(endpoint, time_used, workers, random, "spare.test"))
-        let authority = store.object_authority(take client, "bucket", 30000u64)
-        let mut opened = result.unwrap(store.open_authority(workers, take authority, time_used,
-            random, fate_bucket_options(true)))
-        let _ = result.unwrap(install_subs_data(mut opened))
-        result.unwrap(place_head(take opened, code.describe(hint_law_registry), 1048576u64,
-            code.describe(subs_data), take requests, take mailbox_in, workers, 4194304u64,
-            HeadTelemetry(t: Some(trace), ids: trace_ids(1u64, 1u64, 1000000u64))))
-    })
+    let writer = task.spawn(
+        tasks,
+        bytes 134217728u64,
+        (bucket.endpoint, time, rnd, take intake, take mail, tasks, trace_sink),
+        fn(take job) waits {
+            let (
+                endpoint,
+                time_used,
+                random,
+                take requests,
+                take mailbox_in,
+                workers,
+                trace,
+            ) = take job
+            let client = result
+                .unwrap(fate_bucket_client(endpoint, time_used, workers, random, "spare.test"))
+            let authority = store.object_authority(take client, "bucket", 30000u64)
+            let mut opened = result
+                .unwrap(store.open_authority(
+                workers,
+                take authority,
+                time_used,
+                random,
+                fate_bucket_options(true),
+            ))
+            let _ = result.unwrap(install_subs_data(mut opened))
+            result
+                .unwrap(place_head(
+                take opened,
+                code.describe(hint_law_registry),
+                1048576u64,
+                code.describe(subs_data),
+                take requests,
+                take mailbox_in,
+                workers,
+                4194304u64,
+                HeadTelemetry(t: Some(trace), ids: trace_ids(1u64, 1u64, 1000000u64)),
+            ))
+        },
+    )
     let sample = option.unwrap(stream_time(head, None))
     let replica = reader_law_start(bucket, rnd, tasks, 60000u64)
     let (take directory, take routing) = result.unwrap(front_directory(tasks, None))
@@ -273,41 +491,170 @@ fn test_reader_wire_relays_anonymous_sessions(n: Net, real: Clock, rnd: Random, 
     config.socket.max_frame = 65536u64
     config.n_pool = 8388608u64
     let frame = 2u64 * config.socket.max_frame
-    let funding = FrontFunding(frame_limit: frame, row_bytes: frame - 28u64, group_bytes: 0u64,
-        reader_bytes: 1048576u64, writer_bytes: 1048576u64, service_bytes: 1048576u64)
+    let funding = FrontFunding(
+        frame_limit: frame,
+        row_bytes: frame - 28u64,
+        group_bytes: 0u64,
+        reader_bytes: 1048576u64,
+        writer_bytes: 1048576u64,
+        service_bytes: 1048576u64,
+    )
     let window = operator.Window(calls: 16u64, byte_count: 65536u64, reclaim_ns: 1000000000u64)
-    let (take holder_link, take holder_group) = reader_relay_law_group(time, tasks, directory,
-        RoutedOnly, 1u64, HolderRoute, frame)
-    let (take holder, take holder_front) = result.unwrap(
-        start_front_sessions(take holder_link, tasks, 1u64, 4u64, funding))
-    let holder_wire = task.spawn(tasks, bytes 33554432u64, (take holder, channel.sender(head),
-        take holder_publisher, clone(config), time, rnd, tasks, window), reader_relay_law_holder)
+    let (
+        take holder_link,
+        take holder_group,
+    ) = reader_relay_law_group(time, tasks, directory, RoutedOnly, 1u64, HolderRoute, frame)
+    let (
+        take holder,
+        take holder_front,
+    ) = result.unwrap(start_front_sessions(take holder_link, tasks, 1u64, 4u64, funding))
+    let holder_wire = task.spawn(
+        tasks,
+        bytes 33554432u64,
+        (
+            take holder,
+            channel.sender(head),
+            take holder_publisher,
+            clone(config),
+            time,
+            rnd,
+            tasks,
+            window,
+        ),
+        reader_relay_law_holder,
+    )
     let (take listener, address) = result.unwrap(host.listen(n, std.net.localhost(0u16), 4u16))
-    let (take reader_link, take reader_group) = reader_relay_law_group(time, tasks, directory,
-        NetworkListener(take listener), 2u64, ReaderRoute, frame)
-    let (take reader, take reader_front) = result.unwrap(start_reader_front(take reader_link, tasks,
-        1u64, 4u64, funding, channel.sender(replica.to)))
-    let reader_wire = task.spawn(tasks, bytes 33554432u64, (take reader, channel.sender(replica.to),
-        share_post(replica.outlet), take sample, clone(config), window, time, rnd, tasks), fn(
-        take job: (PlaceFront, Sender[TailInput], PublisherPost, StreamTime, WireConfig,
-        operator.Window, Clock, Random, Tasks)) waits {
-        let (take arrivals, take tail, take pub_to, stamp, take settings, credit, c, random,
-            workers) = take job
-        let entries = result.unwrap(placed(code.describe(reader_law_place), 1048576u64))
-        let _ = result.unwrap(serve_reader_wire(take arrivals, tail, pub_to, no_wire(),
-            take entries, 1048576u64, stamp, take settings, credit, 4u64, c, random, workers,
-            "reader"))
-    })
+    let (
+        take reader_link,
+        take reader_group,
+    ) = reader_relay_law_group(
+        time,
+        tasks,
+        directory,
+        NetworkListener(take listener),
+        2u64,
+        ReaderRoute,
+        frame,
+    )
+    let (
+        take reader,
+        take reader_front,
+    ) = result
+        .unwrap(start_reader_front(
+        take reader_link,
+        tasks,
+        1u64,
+        4u64,
+        funding,
+        channel.sender(replica.to),
+    ))
+    let reader_wire = task.spawn(
+        tasks,
+        bytes 33554432u64,
+        (
+            take reader,
+            channel.sender(replica.to),
+            share_post(replica.outlet),
+            take sample,
+            clone(config),
+            window,
+            time,
+            rnd,
+            tasks,
+        ),
+        fn(
+            take job: (
+                PlaceFront,
+                Sender[TailInput],
+                PublisherPost,
+                StreamTime,
+                WireConfig,
+                operator.Window,
+                Clock,
+                Random,
+                Tasks,
+            ),
+        ) waits {
+            let (
+                take arrivals,
+                take tail,
+                take pub_to,
+                stamp,
+                take settings,
+                credit,
+                c,
+                random,
+                workers,
+            ) = take job
+            let entries = result.unwrap(placed(code.describe(reader_law_place), 1048576u64))
+            let _ = result
+                .unwrap(serve_reader_wire(
+                take arrivals,
+                tail,
+                pub_to,
+                no_wire(),
+                take entries,
+                1048576u64,
+                stamp,
+                take settings,
+                credit,
+                4u64,
+                c,
+                random,
+                workers,
+                "reader",
+            ))
+        },
+    )
     let registry_in = result.unwrap(placed(code.describe(hint_law_registry), 1048576u64))
     let mut keys: List[Bytes] = list.with_capacity(1u64)
     list.push(mut keys, http_law_key(registry_in.t.exported[0u64]))
-    let (take first_read, take first_write, take first_out, first, _, _, line) = result.unwrap(
-        wire_client.open(n, address, b"localhost", time, rnd, keys, None, config.socket, 5000u64))
-    let (take second_read, take second_write, take second_out, second, _, _, second_line) =
-        result.unwrap(
-        wire_client.open(n, address, b"localhost", time, rnd, keys, None, config.socket, 5000u64))
-    if first.issuer != 1u8 || second.issuer != 1u8 || first.subject == second.subject || list.len(
-        first.subject) != 16u64 || list.len(second.subject) != 16u64 || line != second_line {
+    let (
+        take first_read,
+        take first_write,
+        take first_out,
+        first,
+        _,
+        _,
+        line,
+    ) = result
+        .unwrap(wire_client.open(
+        n,
+        address,
+        b"localhost",
+        time,
+        rnd,
+        keys,
+        None,
+        config.socket,
+        5000u64,
+    ))
+    let (
+        take second_read,
+        take second_write,
+        take second_out,
+        second,
+        _,
+        _,
+        second_line,
+    ) = result
+        .unwrap(wire_client.open(
+        n,
+        address,
+        b"localhost",
+        time,
+        rnd,
+        keys,
+        None,
+        config.socket,
+        5000u64,
+    ))
+    if first.issuer != 1u8
+        || second.issuer != 1u8
+        || first.subject == second.subject
+        || list.len(first.subject) != 16u64
+        || list.len(second.subject) != 16u64
+        || line != second_line {
         fail("reader relay: sessions did not receive independent holder Callers")
     }
     drop(take first_read)
@@ -333,8 +680,10 @@ fn test_reader_wire_relays_anonymous_sessions(n: Net, real: Clock, rnd: Random, 
 
 fn relay_law_net(take job: (Served[NetOp], Clock, Tasks, Net)) -> () waits {
     let (take port, clock, tasks, link) = take job
-    let network = std.sim.net.new(
-        std.sim.net.Config(queue_bytes: 65536u64, fragment_bytes: 65536u64, latency_ns: 0u64))
+    let network = std
+        .sim
+        .net
+        .new(std.sim.net.Config(queue_bytes: 65536u64, fragment_bytes: 65536u64, latency_ns: 0u64))
     let mut plan = std.sim.world.plan(3017499u64)
     let _ = std.sim.net.serve(tasks, link, network, mut plan, clock, take port)
 }
@@ -348,33 +697,72 @@ fn relay_law_net(take job: (Served[NetOp], Clock, Tasks, Net)) -> () waits {
 //    and closes 1000. Reconnecting with bookmark v serves >= v under R2, and a foreign-domain
 //    bookmark gets pre-Welcome Reset.
 @test
-fn test_reader_b_l2_outcome_with_its_state(real: Clock, rnd: Random, tasks: Tasks,
-    trace_sink: Telemetry) -> Result[(), ()] waits {
+fn test_reader_b_l2_outcome_with_its_state(
+    real: Clock,
+    rnd: Random,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     // Part 1: R4 one version line + Follower local query + Primary write-leg query.
     let mut spec = s3.bucket.spec(3017402u64)
-    spec.cut = Some(s3.sim.Cut(after: 0xffffffffffffffffu64, apply: false,
-        spare: Addr(ip: V4(127, 0, 0, 2), port: 8080u16)))
+    spec
+        .cut = Some(s3.sim.Cut(
+        after: 0xffffffffffffffffu64,
+        apply: false,
+        spare: Addr(ip: V4(127, 0, 0, 2), port: 8080u16),
+    ))
     let bucket = s3.bucket.start(tasks, real, take spec)
     let time = bucket.time
     let (n, take net_port) = provide.net(bytes 1048576u64)
-    let _sim_net = task.spawn(tasks, bytes 4194304u64, (take net_port, time, tasks, n),
-        relay_law_net)
+    let _sim_net = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        (take net_port, time, tasks, n),
+        relay_law_net,
+    )
     let (head, intake): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(8u64)
     let mail = result.unwrap(mailbox(8u64, RowsOnly))
     let holder_publisher = post(mail)
-    let writer = task.spawn(tasks, bytes 134217728u64, (bucket.endpoint, time, rnd, take intake,
-        take mail, tasks, trace_sink), fn(take job) waits {
-        let (endpoint, time_used, random, take requests, take mailbox_in, workers, trace) = take job
-        let client = result.unwrap(
-            fate_bucket_client(endpoint, time_used, workers, random, "spare.test"))
-        let authority = store.object_authority(take client, "bucket", 30000u64)
-        let mut opened = result.unwrap(store.open_authority(workers, take authority, time_used,
-            random, fate_bucket_options(true)))
-        let _ = result.unwrap(install_subs_data(mut opened))
-        result.unwrap(place_head(take opened, code.describe(relay_law_full_place), 1048576u64,
-            code.describe(subs_data), take requests, take mailbox_in, workers, 4194304u64,
-            HeadTelemetry(t: Some(trace), ids: trace_ids(1u64, 1u64, 1000000u64))))
-    })
+    let writer = task.spawn(
+        tasks,
+        bytes 134217728u64,
+        (bucket.endpoint, time, rnd, take intake, take mail, tasks, trace_sink),
+        fn(take job) waits {
+            let (
+                endpoint,
+                time_used,
+                random,
+                take requests,
+                take mailbox_in,
+                workers,
+                trace,
+            ) = take job
+            let client = result
+                .unwrap(fate_bucket_client(endpoint, time_used, workers, random, "spare.test"))
+            let authority = store.object_authority(take client, "bucket", 30000u64)
+            let mut opened = result
+                .unwrap(store.open_authority(
+                workers,
+                take authority,
+                time_used,
+                random,
+                fate_bucket_options(true),
+            ))
+            let _ = result.unwrap(install_subs_data(mut opened))
+            result
+                .unwrap(place_head(
+                take opened,
+                code.describe(relay_law_full_place),
+                1048576u64,
+                code.describe(subs_data),
+                take requests,
+                take mailbox_in,
+                workers,
+                4194304u64,
+                HeadTelemetry(t: Some(trace), ids: trace_ids(1u64, 1u64, 1000000u64)),
+            ))
+        },
+    )
     let sample = option.unwrap(stream_time(head, None))
     let replica = relay_law_start_reader(bucket, rnd, tasks, 60000u64, 30000u64)
     let (take directory, take routing) = result.unwrap(front_directory(tasks, None))
@@ -382,39 +770,153 @@ fn test_reader_b_l2_outcome_with_its_state(real: Clock, rnd: Random, tasks: Task
     config.socket.max_frame = 65536u64
     config.n_pool = 8388608u64
     let frame = 2u64 * config.socket.max_frame
-    let funding = FrontFunding(frame_limit: frame, row_bytes: frame - 28u64, group_bytes: 0u64,
-        reader_bytes: 1048576u64, writer_bytes: 1048576u64, service_bytes: 1048576u64)
+    let funding = FrontFunding(
+        frame_limit: frame,
+        row_bytes: frame - 28u64,
+        group_bytes: 0u64,
+        reader_bytes: 1048576u64,
+        writer_bytes: 1048576u64,
+        service_bytes: 1048576u64,
+    )
     let window = operator.Window(calls: 16u64, byte_count: 65536u64, reclaim_ns: 1000000000u64)
-    let (take grants, take bind_grant) = relay_law_bind_grant(tasks,
-        code.describe(relay_law_bind_alice))
-    let (take holder_link, take holder_group) = reader_relay_law_group(time, tasks, directory,
-        RoutedOnly, 1u64, HolderRoute, frame)
-    let (take holder, take holder_front) = result.unwrap(
-        start_front_sessions(take holder_link, tasks, 1u64, 8u64, funding))
-    let holder_wire = task.spawn(tasks, bytes 33554432u64, (take holder, channel.sender(head),
-        take holder_publisher, copy_bind_grant(bind_grant), clone(config), time, rnd, tasks,
-        window), relay_law_holder_bound)
-    let (take listener, address) = result.unwrap(
-        host.listen(n, Addr(ip: RECLAIM_LAW_SERVER, port: 0u16), 8u16))
-    let (take reader_link, take reader_group) = reader_relay_law_group(time, tasks, directory,
-        NetworkListener(take listener), 2u64, ReaderRoute, frame)
-    let (take reader, take reader_front) = result.unwrap(start_reader_front(take reader_link, tasks,
-        1u64, 8u64, funding, channel.sender(replica.to)))
-    let reader_wire = task.spawn(tasks, bytes 33554432u64, (take reader, channel.sender(replica.to),
-        share_post(replica.outlet), copy_bind_grant(bind_grant), take sample, clone(config), window,
-        time, rnd, tasks), fn(take job: (PlaceFront, Sender[TailInput], PublisherPost, Option[
-        BindGrant[()]], StreamTime, WireConfig, operator.Window, Clock, Random, Tasks)) waits {
-        let (take arrivals, take tail, take pub_to, take binding, stamp, take settings, credit, c,
-            random, workers) = take job
-        let entries = result.unwrap(placed(code.describe(relay_law_full_place), 1048576u64))
-        let _ = result.unwrap(serve_reader_wire(take arrivals, tail, pub_to, take binding,
-            take entries, 1048576u64, stamp, take settings, credit, 8u64, c, random, workers,
-            "reader"))
-    })
+    let (
+        take grants,
+        take bind_grant,
+    ) = relay_law_bind_grant(tasks, code.describe(relay_law_bind_alice))
+    let (
+        take holder_link,
+        take holder_group,
+    ) = reader_relay_law_group(time, tasks, directory, RoutedOnly, 1u64, HolderRoute, frame)
+    let (
+        take holder,
+        take holder_front,
+    ) = result.unwrap(start_front_sessions(take holder_link, tasks, 1u64, 8u64, funding))
+    let holder_wire = task.spawn(
+        tasks,
+        bytes 33554432u64,
+        (
+            take holder,
+            channel.sender(head),
+            take holder_publisher,
+            copy_bind_grant(bind_grant),
+            clone(config),
+            time,
+            rnd,
+            tasks,
+            window,
+        ),
+        relay_law_holder_bound,
+    )
+    let (
+        take listener,
+        address,
+    ) = result.unwrap(host.listen(n, Addr(ip: RECLAIM_LAW_SERVER, port: 0u16), 8u16))
+    let (
+        take reader_link,
+        take reader_group,
+    ) = reader_relay_law_group(
+        time,
+        tasks,
+        directory,
+        NetworkListener(take listener),
+        2u64,
+        ReaderRoute,
+        frame,
+    )
+    let (
+        take reader,
+        take reader_front,
+    ) = result
+        .unwrap(start_reader_front(
+        take reader_link,
+        tasks,
+        1u64,
+        8u64,
+        funding,
+        channel.sender(replica.to),
+    ))
+    let reader_wire = task.spawn(
+        tasks,
+        bytes 33554432u64,
+        (
+            take reader,
+            channel.sender(replica.to),
+            share_post(replica.outlet),
+            copy_bind_grant(bind_grant),
+            take sample,
+            clone(config),
+            window,
+            time,
+            rnd,
+            tasks,
+        ),
+        fn(
+            take job: (
+                PlaceFront,
+                Sender[TailInput],
+                PublisherPost,
+                Option[BindGrant[()]],
+                StreamTime,
+                WireConfig,
+                operator.Window,
+                Clock,
+                Random,
+                Tasks,
+            ),
+        ) waits {
+            let (
+                take arrivals,
+                take tail,
+                take pub_to,
+                take binding,
+                stamp,
+                take settings,
+                credit,
+                c,
+                random,
+                workers,
+            ) = take job
+            let entries = result.unwrap(placed(code.describe(relay_law_full_place), 1048576u64))
+            let _ = result
+                .unwrap(serve_reader_wire(
+                take arrivals,
+                tail,
+                pub_to,
+                take binding,
+                take entries,
+                1048576u64,
+                stamp,
+                take settings,
+                credit,
+                8u64,
+                c,
+                random,
+                workers,
+                "reader",
+            ))
+        },
+    )
     let keys = relay_law_full_keys()
-    let (take rx, take tx, take enc, who, stream, win0, (store_id, branch)) = result.unwrap(
-        wire_client.open(n, address, b"localhost", time, rnd, keys, Some(clone(b"alice")),
-        config.socket, 5000u64))
+    let (
+        take rx,
+        take tx,
+        take enc,
+        who,
+        stream,
+        win0,
+        (store_id, branch),
+    ) = result
+        .unwrap(wire_client.open(
+        n,
+        address,
+        b"localhost",
+        time,
+        rnd,
+        keys,
+        Some(clone(b"alice")),
+        config.socket,
+        5000u64,
+    ))
     let mut input = take rx
     let mut writer_s = take tx
     let mut out = take enc
@@ -424,22 +926,32 @@ fn test_reader_b_l2_outcome_with_its_state(real: Clock, rnd: Random, tasks: Task
     }
     let due = clock.deadline_after_ms(host.mono_ns(time), 10000u64)
     // Subscribe to local Follower query (slot 0, sub 1) and Primary query (slot 1, sub 2).
-    relay_law_send_frame(mut writer_s, mut out, time,
-        Subscribe(1u32, 0u32, no_arg(), None, None, None))
-    let Ok(Batch(v0, Reader, _, g0, _, _)) = wire_client.receive(mut input, mut writer_s, mut out,
-        time, At(time, due)) else {
+    relay_law_send_frame(
+        mut writer_s,
+        mut out,
+        time,
+        Subscribe(1u32, 0u32, no_arg(), None, None, None),
+    )
+    let Ok(
+        Batch(v0, Reader, _, g0, _, _),
+    ) = wire_client.receive(mut input, mut writer_s, mut out, time, At(time, due)) else {
         fail("B-L2: Follower query did not serve initial Complete from Reader")
     }
     let mut image: Map[u64, u64] = map.new()
     if !relay_law_apply_groups(mut image, g0, 1u32) || map.len(image) != 0u64 {
         fail("B-L2: initial Follower image was not empty")
     }
-    relay_law_send_frame(mut writer_s, mut out, time,
-        Subscribe(2u32, 1u32, no_arg(), None, None, None))
+    relay_law_send_frame(
+        mut writer_s,
+        mut out,
+        time,
+        Subscribe(2u32, 1u32, no_arg(), None, None, None),
+    )
     let mut primary_ready = false
     while !primary_ready {
-        let Ok(take f) = wire_client.receive(mut input, mut writer_s, mut out, time, At(time,
-            due)) else {
+        let Ok(
+            take f,
+        ) = wire_client.receive(mut input, mut writer_s, mut out, time, At(time, due)) else {
             fail("B-L2: Primary query never delivered Complete")
         }
         if let Batch(_, _, _, gs, _, _) = f {
@@ -451,8 +963,19 @@ fn test_reader_b_l2_outcome_with_its_state(real: Clock, rnd: Random, tasks: Task
         }
     }
     // Issue a recovered write call on the named reader session.
-    let pre = relay_law_send_call(mut input, mut writer_s, mut out, mut win, time, due, stream,
-        0u64, 2u32, 5000u32, 1u64)
+    let pre = relay_law_send_call(
+        mut input,
+        mut writer_s,
+        mut out,
+        mut win,
+        time,
+        due,
+        stream,
+        0u64,
+        2u32,
+        5000u32,
+        1u64,
+    )
     let mut saw_done = false
     let mut done_version = 0u64
     for take f in take pre {
@@ -466,8 +989,8 @@ fn test_reader_b_l2_outcome_with_its_state(real: Clock, rnd: Random, tasks: Task
                     if relay_law_decode_count(d.outcome) != 1u64 {
                         fail("B-L2: write call returned wrong count")
                     }
-                    if relay_law_row(image, 1u64) != Some(1u64) || relay_law_row(image, 16u64) !=
-                        Some(1u64) {
+                    if relay_law_row(image, 1u64) != Some(1u64)
+                        || relay_law_row(image, 16u64) != Some(1u64) {
                         fail("B-L2: R4 violated — Done arrived beside stale subscription image")
                     }
                     saw_done = true
@@ -477,8 +1000,9 @@ fn test_reader_b_l2_outcome_with_its_state(real: Clock, rnd: Random, tasks: Task
         }
     }
     while !saw_done {
-        let Ok(take f) = wire_client.receive(mut input, mut writer_s, mut out, time, At(time,
-            due)) else {
+        let Ok(
+            take f,
+        ) = wire_client.receive(mut input, mut writer_s, mut out, time, At(time, due)) else {
             fail("B-L2: closed before R4 Done arrived")
         }
         if let Batch(v, by, _, gs, ds, _) = take f {
@@ -491,8 +1015,8 @@ fn test_reader_b_l2_outcome_with_its_state(real: Clock, rnd: Random, tasks: Task
                     if relay_law_decode_count(d.outcome) != 1u64 {
                         fail("B-L2: write call returned wrong count")
                     }
-                    if relay_law_row(image, 1u64) != Some(1u64) || relay_law_row(image, 16u64) !=
-                        Some(1u64) {
+                    if relay_law_row(image, 1u64) != Some(1u64)
+                        || relay_law_row(image, 16u64) != Some(1u64) {
                         fail("B-L2: R4 violated — Done arrived beside stale subscription image")
                     }
                     saw_done = true
@@ -506,8 +1030,20 @@ fn test_reader_b_l2_outcome_with_its_state(real: Clock, rnd: Random, tasks: Task
     }
     // Foreign-domain bookmark gets pre-Welcome BookmarkReset.
     let bad_mark = store.Position(store: store_id, branch: branch + 1u32, version: done_version)
-    let Error(BookmarkReset) = wire_client.open_bookmarked(n, address, b"localhost", time, rnd,
-        keys, Some(clone(b"alice")), Some(bad_mark), config.socket, 5000u64) else {
+    let Error(
+        BookmarkReset,
+    ) = wire_client.open_bookmarked(
+        n,
+        address,
+        b"localhost",
+        time,
+        rnd,
+        keys,
+        Some(clone(b"alice")),
+        Some(bad_mark),
+        config.socket,
+        5000u64,
+    ) else {
         fail("B-L2: foreign-domain bookmark did not receive pre-Welcome Reset")
     }
     drop(take input)
@@ -530,79 +1066,250 @@ fn test_reader_b_l2_outcome_with_its_state(real: Clock, rnd: Random, tasks: Task
     // before deadline, reader cannot finish fresh before deadline, so reader sends terminal
     // Reset(v1, Reader, _, [Done], []) + Close 1000, and reconnect with bookmark v1 serves >= v1.
     let mut slow_spec = s3.bucket.spec(3017403u64)
-    slow_spec.cut = Some(s3.sim.Cut(after: 0xffffffffffffffffu64, apply: false,
-        spare: Addr(ip: V4(127, 0, 0, 2), port: 8080u16)))
+    slow_spec
+        .cut = Some(s3.sim.Cut(
+        after: 0xffffffffffffffffu64,
+        apply: false,
+        spare: Addr(ip: V4(127, 0, 0, 2), port: 8080u16),
+    ))
     slow_spec.latency_ns = 250000000u64
     let slow_bucket = s3.bucket.start(tasks, real, take slow_spec)
     let slow_time = slow_bucket.time
     let (sn, take s_net_port) = provide.net(bytes 1048576u64)
-    let _s_sim_net = task.spawn(tasks, bytes 4194304u64, (take s_net_port, slow_time, tasks, sn),
-        relay_law_net)
+    let _s_sim_net = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        (take s_net_port, slow_time, tasks, sn),
+        relay_law_net,
+    )
     let (s_head, s_intake): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(8u64)
     let s_mail = result.unwrap(mailbox(8u64, RowsOnly))
     let s_holder_pub = post(s_mail)
-    let s_writer = task.spawn(tasks, bytes 134217728u64, (slow_bucket.endpoint, slow_time, rnd,
-        take s_intake, take s_mail, tasks, trace_sink), fn(take job) waits {
-        let (endpoint, time_used, random, take requests, take mailbox_in, workers, trace) = take job
-        let client = result.unwrap(
-            fate_bucket_client(endpoint, time_used, workers, random, "spare.test"))
-        let authority = store.object_authority(take client, "bucket", 30000u64)
-        let mut opened = result.unwrap(store.open_authority(workers, take authority, time_used,
-            random, fate_bucket_options(true)))
-        let _ = result.unwrap(install_subs_data(mut opened))
-        result.unwrap(place_head(take opened, code.describe(relay_law_full_place), 1048576u64,
-            code.describe(subs_data), take requests, take mailbox_in, workers, 4194304u64,
-            HeadTelemetry(t: Some(trace), ids: trace_ids(1u64, 1u64, 1000000u64))))
-    })
+    let s_writer = task.spawn(
+        tasks,
+        bytes 134217728u64,
+        (slow_bucket.endpoint, slow_time, rnd, take s_intake, take s_mail, tasks, trace_sink),
+        fn(take job) waits {
+            let (
+                endpoint,
+                time_used,
+                random,
+                take requests,
+                take mailbox_in,
+                workers,
+                trace,
+            ) = take job
+            let client = result
+                .unwrap(fate_bucket_client(endpoint, time_used, workers, random, "spare.test"))
+            let authority = store.object_authority(take client, "bucket", 30000u64)
+            let mut opened = result
+                .unwrap(store.open_authority(
+                workers,
+                take authority,
+                time_used,
+                random,
+                fate_bucket_options(true),
+            ))
+            let _ = result.unwrap(install_subs_data(mut opened))
+            result
+                .unwrap(place_head(
+                take opened,
+                code.describe(relay_law_full_place),
+                1048576u64,
+                code.describe(subs_data),
+                take requests,
+                take mailbox_in,
+                workers,
+                4194304u64,
+                HeadTelemetry(t: Some(trace), ids: trace_ids(1u64, 1u64, 1000000u64)),
+            ))
+        },
+    )
     let s_sample = option.unwrap(stream_time(s_head, None))
     let s_replica = relay_law_start_reader(slow_bucket, rnd, tasks, 60000u64, 30000u64)
     let (take s_dir, take s_routing) = result.unwrap(front_directory(tasks, None))
-    let (take s_grants, take s_bind) = relay_law_bind_grant(tasks,
-        code.describe(relay_law_bind_alice))
-    let (take sh_link, take sh_group) = reader_relay_law_group(slow_time, tasks, s_dir, RoutedOnly,
-        1u64, HolderRoute, frame)
-    let (take sh, take sh_front) = result.unwrap(
-        start_front_sessions(take sh_link, tasks, 1u64, 8u64, funding))
-    let sh_wire = task.spawn(tasks, bytes 33554432u64, (take sh, channel.sender(s_head),
-        take s_holder_pub, copy_bind_grant(s_bind), clone(config), slow_time, rnd, tasks, window),
-        relay_law_holder_bound)
-    let (take s_lis, s_addr) = result.unwrap(
-        host.listen(sn, Addr(ip: RECLAIM_LAW_SERVER, port: 0u16), 8u16))
-    let (take sr_link, take sr_group) = reader_relay_law_group(slow_time, tasks, s_dir,
-        NetworkListener(take s_lis), 2u64, ReaderRoute, frame)
-    let (take sr, take sr_front) = result.unwrap(
-        start_reader_front(take sr_link, tasks, 1u64, 8u64, funding, channel.sender(s_replica.to)))
-    let sr_wire = task.spawn(tasks, bytes 33554432u64, (take sr, channel.sender(s_replica.to),
-        share_post(s_replica.outlet), copy_bind_grant(s_bind), take s_sample, clone(config), window,
-        slow_time, rnd, tasks), fn(take job: (PlaceFront, Sender[TailInput], PublisherPost, Option[
-        BindGrant[()]], StreamTime, WireConfig, operator.Window, Clock, Random, Tasks)) waits {
-        let (take arrivals, take tail, take pub_to, take binding, stamp, take settings, credit, c,
-            random, workers) = take job
-        let entries = result.unwrap(placed(code.describe(relay_law_full_place), 1048576u64))
-        let _ = result.unwrap(serve_reader_wire(take arrivals, tail, pub_to, take binding,
-            take entries, 1048576u64, stamp, take settings, credit, 8u64, c, random, workers,
-            "reader"))
-    })
-    let (take s_rx, take s_tx, take s_enc, _, s_stream, s_win0, (s_store, s_branch)) =
-        result.unwrap(wire_client.open(sn, s_addr, b"localhost", slow_time, rnd, keys,
-        Some(clone(b"alice")), config.socket, 10000u64))
+    let (
+        take s_grants,
+        take s_bind,
+    ) = relay_law_bind_grant(tasks, code.describe(relay_law_bind_alice))
+    let (
+        take sh_link,
+        take sh_group,
+    ) = reader_relay_law_group(slow_time, tasks, s_dir, RoutedOnly, 1u64, HolderRoute, frame)
+    let (
+        take sh,
+        take sh_front,
+    ) = result.unwrap(start_front_sessions(take sh_link, tasks, 1u64, 8u64, funding))
+    let sh_wire = task.spawn(
+        tasks,
+        bytes 33554432u64,
+        (
+            take sh,
+            channel.sender(s_head),
+            take s_holder_pub,
+            copy_bind_grant(s_bind),
+            clone(config),
+            slow_time,
+            rnd,
+            tasks,
+            window,
+        ),
+        relay_law_holder_bound,
+    )
+    let (
+        take s_lis,
+        s_addr,
+    ) = result.unwrap(host.listen(sn, Addr(ip: RECLAIM_LAW_SERVER, port: 0u16), 8u16))
+    let (
+        take sr_link,
+        take sr_group,
+    ) = reader_relay_law_group(
+        slow_time,
+        tasks,
+        s_dir,
+        NetworkListener(take s_lis),
+        2u64,
+        ReaderRoute,
+        frame,
+    )
+    let (
+        take sr,
+        take sr_front,
+    ) = result
+        .unwrap(start_reader_front(
+        take sr_link,
+        tasks,
+        1u64,
+        8u64,
+        funding,
+        channel.sender(s_replica.to),
+    ))
+    let sr_wire = task.spawn(
+        tasks,
+        bytes 33554432u64,
+        (
+            take sr,
+            channel.sender(s_replica.to),
+            share_post(s_replica.outlet),
+            copy_bind_grant(s_bind),
+            take s_sample,
+            clone(config),
+            window,
+            slow_time,
+            rnd,
+            tasks,
+        ),
+        fn(
+            take job: (
+                PlaceFront,
+                Sender[TailInput],
+                PublisherPost,
+                Option[BindGrant[()]],
+                StreamTime,
+                WireConfig,
+                operator.Window,
+                Clock,
+                Random,
+                Tasks,
+            ),
+        ) waits {
+            let (
+                take arrivals,
+                take tail,
+                take pub_to,
+                take binding,
+                stamp,
+                take settings,
+                credit,
+                c,
+                random,
+                workers,
+            ) = take job
+            let entries = result.unwrap(placed(code.describe(relay_law_full_place), 1048576u64))
+            let _ = result
+                .unwrap(serve_reader_wire(
+                take arrivals,
+                tail,
+                pub_to,
+                take binding,
+                take entries,
+                1048576u64,
+                stamp,
+                take settings,
+                credit,
+                8u64,
+                c,
+                random,
+                workers,
+                "reader",
+            ))
+        },
+    )
+    let (
+        take s_rx,
+        take s_tx,
+        take s_enc,
+        _,
+        s_stream,
+        s_win0,
+        (s_store, s_branch),
+    ) = result
+        .unwrap(wire_client.open(
+        sn,
+        s_addr,
+        b"localhost",
+        slow_time,
+        rnd,
+        keys,
+        Some(clone(b"alice")),
+        config.socket,
+        10000u64,
+    ))
     let mut s_in = take s_rx
     let mut s_out_w = take s_tx
     let mut s_pack = take s_enc
     let mut s_win = s_win0
     let s_due = clock.deadline_after_ms(host.mono_ns(slow_time), 30000u64)
-    relay_law_send_frame(mut s_out_w, mut s_pack, slow_time,
-        Subscribe(1u32, 0u32, no_arg(), None, None, None))
-    let Ok(Batch(sv0, Reader, _, _, _, _)) = wire_client.receive(mut s_in, mut s_out_w, mut s_pack,
-        slow_time, At(slow_time, s_due)) else {
+    relay_law_send_frame(
+        mut s_out_w,
+        mut s_pack,
+        slow_time,
+        Subscribe(1u32, 0u32, no_arg(), None, None, None),
+    )
+    let Ok(
+        Batch(sv0, Reader, _, _, _, _),
+    ) = wire_client.receive(
+        mut s_in,
+        mut s_out_w,
+        mut s_pack,
+        slow_time,
+        At(slow_time, s_due),
+    ) else {
         fail("B-L2 R5: initial Follower subscribe did not answer from Reader")
     }
     // Advance the holder by 6 commits on an anonymous session (no local Follower subs) and
     // measure one commit's exact virtual latency so s_in's deadline covers the holder's commit
     // with ~200 ms spare while leaving s_replica 7 commits (~1,750+ ms) behind to trigger R5.
-    let (take bg_rx, take bg_tx, take bg_enc, _, bg_stream, bg_win0, _) = result.unwrap(
-        wire_client.open(sn, s_addr, b"localhost", slow_time, rnd, keys, Some(clone(b"anon")),
-        config.socket, 10000u64))
+    let (
+        take bg_rx,
+        take bg_tx,
+        take bg_enc,
+        _,
+        bg_stream,
+        bg_win0,
+        _,
+    ) = result
+        .unwrap(wire_client.open(
+        sn,
+        s_addr,
+        b"localhost",
+        slow_time,
+        rnd,
+        keys,
+        Some(clone(b"anon")),
+        config.socket,
+        10000u64,
+    ))
     let mut bg_in = take bg_rx
     let mut bg_out = take bg_tx
     let mut bg_pack = take bg_enc
@@ -610,8 +1317,19 @@ fn test_reader_b_l2_outcome_with_its_state(real: Clock, rnd: Random, tasks: Task
     let mut commit_ms = 0u64
     for bg_p in 0u64 .. 6u64 {
         let t0 = host.mono_ns(slow_time)
-        let bg_pre = relay_law_send_call(mut bg_in, mut bg_out, mut bg_pack, mut bg_win, slow_time,
-            s_due, bg_stream, bg_p, 2u32, 10000u32, 10u64 + bg_p)
+        let bg_pre = relay_law_send_call(
+            mut bg_in,
+            mut bg_out,
+            mut bg_pack,
+            mut bg_win,
+            slow_time,
+            s_due,
+            bg_stream,
+            bg_p,
+            2u32,
+            10000u32,
+            10u64 + bg_p,
+        )
         let mut bg_done = false
         for take f in take bg_pre {
             if let Batch(_, _, _, _, ds, _) = take f {
@@ -624,8 +1342,15 @@ fn test_reader_b_l2_outcome_with_its_state(real: Clock, rnd: Random, tasks: Task
             }
         }
         while !bg_done {
-            let Ok(take f) = wire_client.receive(mut bg_in, mut bg_out, mut bg_pack, slow_time,
-                At(slow_time, s_due)) else {
+            let Ok(
+                take f,
+            ) = wire_client.receive(
+                mut bg_in,
+                mut bg_out,
+                mut bg_pack,
+                slow_time,
+                At(slow_time, s_due),
+            ) else {
                 fail("B-L2 R5: background write did not reply")
             }
             if let Batch(_, _, _, _, ds, _) = take f {
@@ -646,8 +1371,19 @@ fn test_reader_b_l2_outcome_with_its_state(real: Clock, rnd: Random, tasks: Task
     drop(take bg_out)
     drop(take bg_pack)
     let r5_deadline: u32 = int.narrow(commit_ms + 200u64)
-    let s_pre = relay_law_send_call(mut s_in, mut s_out_w, mut s_pack, mut s_win, slow_time, s_due,
-        s_stream, 0u64, 2u32, r5_deadline, 2u64)
+    let s_pre = relay_law_send_call(
+        mut s_in,
+        mut s_out_w,
+        mut s_pack,
+        mut s_win,
+        slow_time,
+        s_due,
+        s_stream,
+        0u64,
+        2u32,
+        r5_deadline,
+        2u64,
+    )
     let mut reset_v = 0u64
     let mut reset_outcomes = 0u64
     for take f in take s_pre {
@@ -656,8 +1392,9 @@ fn test_reader_b_l2_outcome_with_its_state(real: Clock, rnd: Random, tasks: Task
                 fail("B-L2 R5: unexpected LocalDone on Reset")
             }
             for d in ds {
-                if d.stream == s_stream && d.p == 0u64 && relay_law_decode_count(d.outcome) ==
-                    7u64 {
+                if d.stream == s_stream
+                    && d.p == 0u64
+                    && relay_law_decode_count(d.outcome) == 7u64 {
                     reset_outcomes += 1u64
                 }
             }
@@ -665,8 +1402,15 @@ fn test_reader_b_l2_outcome_with_its_state(real: Clock, rnd: Random, tasks: Task
         }
     }
     while reset_outcomes == 0u64 {
-        let Ok(take f) = wire_client.receive(mut s_in, mut s_out_w, mut s_pack, slow_time,
-            At(slow_time, s_due)) else {
+        let Ok(
+            take f,
+        ) = wire_client.receive(
+            mut s_in,
+            mut s_out_w,
+            mut s_pack,
+            slow_time,
+            At(slow_time, s_due),
+        ) else {
             fail("B-L2 R5: session closed without delivering R5 Reset + owed Outcome")
         }
         match take f {
@@ -675,8 +1419,9 @@ fn test_reader_b_l2_outcome_with_its_state(real: Clock, rnd: Random, tasks: Task
                     fail("B-L2 R5: unexpected LocalDone on Reset")
                 }
                 for d in ds {
-                    if d.stream == s_stream && d.p == 0u64 && relay_law_decode_count(d.outcome) ==
-                        7u64 {
+                    if d.stream == s_stream
+                        && d.p == 0u64
+                        && relay_law_decode_count(d.outcome) == 7u64 {
                         reset_outcomes += 1u64
                     }
                 }
@@ -691,7 +1436,8 @@ fn test_reader_b_l2_outcome_with_its_state(real: Clock, rnd: Random, tasks: Task
                     _ => "Other",
                 }
                 fail(
-                    "B-L2 R5: delivered \(kind) Outcome in Batch at v=\(bv) (sv0=\(sv0)) instead of R5 Reset")
+                    "B-L2 R5: delivered \(kind) Outcome in Batch at v=\(bv) (sv0=\(sv0)) instead of R5 Reset",
+                )
             },
             _ => (),
         }
@@ -699,8 +1445,15 @@ fn test_reader_b_l2_outcome_with_its_state(real: Clock, rnd: Random, tasks: Task
     if reset_outcomes != 1u64 || reset_v <= sv0 {
         fail("B-L2 R5: Reset did not carry the exact committed Outcome and version")
     }
-    let Error(Protocol(1000u16)) = wire_client.receive(mut s_in, mut s_out_w, mut s_pack, slow_time,
-        At(slow_time, s_due)) else {
+    let Error(
+        Protocol(1000u16),
+    ) = wire_client.receive(
+        mut s_in,
+        mut s_out_w,
+        mut s_pack,
+        slow_time,
+        At(slow_time, s_due),
+    ) else {
         fail("B-L2 R5: terminal Reset was not followed by Close 1000")
     }
     drop(take s_in)
@@ -708,22 +1461,52 @@ fn test_reader_b_l2_outcome_with_its_state(real: Clock, rnd: Random, tasks: Task
     drop(take s_pack)
     // Reconnect with bookmark reset_v under R2: client must never observe a state below reset_v.
     let mark = store.Position(store: s_store, branch: s_branch, version: reset_v)
-    let (take r_rx, take r_tx, take r_enc, _, _, _, _) = result.unwrap(wire_client.open_bookmarked(
-        sn, s_addr, b"localhost", slow_time, rnd, keys, Some(clone(b"alice")), Some(mark),
-        config.socket, 15000u64))
+    let (
+        take r_rx,
+        take r_tx,
+        take r_enc,
+        _,
+        _,
+        _,
+        _,
+    ) = result
+        .unwrap(wire_client.open_bookmarked(
+        sn,
+        s_addr,
+        b"localhost",
+        slow_time,
+        rnd,
+        keys,
+        Some(clone(b"alice")),
+        Some(mark),
+        config.socket,
+        15000u64,
+    ))
     let mut r_in = take r_rx
     let mut r_out_w = take r_tx
     let mut r_pack = take r_enc
     let r_due = clock.deadline_after_ms(host.mono_ns(slow_time), 15000u64)
-    relay_law_send_frame(mut r_out_w, mut r_pack, slow_time,
-        Subscribe(1u32, 0u32, no_arg(), None, None, None))
-    let Ok(Batch(rv_after, _, _, rg_after, _, _)) = wire_client.receive(mut r_in, mut r_out_w,
-        mut r_pack, slow_time, At(slow_time, r_due)) else {
+    relay_law_send_frame(
+        mut r_out_w,
+        mut r_pack,
+        slow_time,
+        Subscribe(1u32, 0u32, no_arg(), None, None, None),
+    )
+    let Ok(
+        Batch(rv_after, _, _, rg_after, _, _),
+    ) = wire_client.receive(
+        mut r_in,
+        mut r_out_w,
+        mut r_pack,
+        slow_time,
+        At(slow_time, r_due),
+    ) else {
         fail("B-L2 R2: bookmarked reconnect did not receive Complete")
     }
     let mut after_img: Map[u64, u64] = map.new()
-    if rv_after < reset_v || !relay_law_apply_groups(mut after_img, rg_after, 1u32) ||
-        relay_law_row(after_img, 2u64) != Some(2u64) {
+    if rv_after < reset_v
+        || !relay_law_apply_groups(mut after_img, rg_after, 1u32)
+        || relay_law_row(after_img, 2u64) != Some(2u64) {
         fail("B-L2 R2: bookmarked reconnect served below bookmark or missed committed row")
     }
     drop(take r_in)
@@ -748,32 +1531,71 @@ fn test_reader_b_l2_outcome_with_its_state(real: Clock, rnd: Random, tasks: Task
 // RUNNER-SPEC §16.7 B-L4 (forwarded writes, anonymous binding relay, leg drop dedup,
 // and named rebind mismatch dispatching zero calls on the second leg).
 @test
-fn test_reader_b_l4_write_leg_dedup_and_rebind(real: Clock, rnd: Random, tasks: Tasks,
-    trace_sink: Telemetry) -> Result[(), ()] waits {
+fn test_reader_b_l4_write_leg_dedup_and_rebind(
+    real: Clock,
+    rnd: Random,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     let mut spec = s3.bucket.spec(3017404u64)
-    spec.cut = Some(s3.sim.Cut(after: 0xffffffffffffffffu64, apply: false,
-        spare: Addr(ip: V4(127, 0, 0, 2), port: 8080u16)))
+    spec
+        .cut = Some(s3.sim.Cut(
+        after: 0xffffffffffffffffu64,
+        apply: false,
+        spare: Addr(ip: V4(127, 0, 0, 2), port: 8080u16),
+    ))
     let bucket = s3.bucket.start(tasks, real, take spec)
     let time = bucket.time
     let (n, take net_port) = provide.net(bytes 1048576u64)
-    let _sim_net = task.spawn(tasks, bytes 4194304u64, (take net_port, time, tasks, n),
-        relay_law_net)
+    let _sim_net = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        (take net_port, time, tasks, n),
+        relay_law_net,
+    )
     let (head, intake): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(8u64)
     let mail = result.unwrap(mailbox(8u64, RowsOnly))
     let holder_publisher = post(mail)
-    let writer = task.spawn(tasks, bytes 134217728u64, (bucket.endpoint, time, rnd, take intake,
-        take mail, tasks, trace_sink), fn(take job) waits {
-        let (endpoint, time_used, random, take requests, take mailbox_in, workers, trace) = take job
-        let client = result.unwrap(
-            fate_bucket_client(endpoint, time_used, workers, random, "spare.test"))
-        let authority = store.object_authority(take client, "bucket", 30000u64)
-        let mut opened = result.unwrap(store.open_authority(workers, take authority, time_used,
-            random, fate_bucket_options(true)))
-        let _ = result.unwrap(install_subs_data(mut opened))
-        result.unwrap(place_head(take opened, code.describe(relay_law_full_place), 1048576u64,
-            code.describe(subs_data), take requests, take mailbox_in, workers, 4194304u64,
-            HeadTelemetry(t: Some(trace), ids: trace_ids(1u64, 1u64, 1000000u64))))
-    })
+    let writer = task.spawn(
+        tasks,
+        bytes 134217728u64,
+        (bucket.endpoint, time, rnd, take intake, take mail, tasks, trace_sink),
+        fn(take job) waits {
+            let (
+                endpoint,
+                time_used,
+                random,
+                take requests,
+                take mailbox_in,
+                workers,
+                trace,
+            ) = take job
+            let client = result
+                .unwrap(fate_bucket_client(endpoint, time_used, workers, random, "spare.test"))
+            let authority = store.object_authority(take client, "bucket", 30000u64)
+            let mut opened = result
+                .unwrap(store.open_authority(
+                workers,
+                take authority,
+                time_used,
+                random,
+                fate_bucket_options(true),
+            ))
+            let _ = result.unwrap(install_subs_data(mut opened))
+            result
+                .unwrap(place_head(
+                take opened,
+                code.describe(relay_law_full_place),
+                1048576u64,
+                code.describe(subs_data),
+                take requests,
+                take mailbox_in,
+                workers,
+                4194304u64,
+                HeadTelemetry(t: Some(trace), ids: trace_ids(1u64, 1u64, 1000000u64)),
+            ))
+        },
+    )
     let sample = option.unwrap(stream_time(head, None))
     let replica = relay_law_start_reader(bucket, rnd, tasks, 60000u64, 30000u64)
     let (take directory, take routing) = result.unwrap(front_directory(tasks, None))
@@ -781,42 +1603,156 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(real: Clock, rnd: Random, tasks: 
     config.socket.max_frame = 65536u64
     config.n_pool = 8388608u64
     let frame = 2u64 * config.socket.max_frame
-    let funding = FrontFunding(frame_limit: frame, row_bytes: frame - 28u64, group_bytes: 0u64,
-        reader_bytes: 1048576u64, writer_bytes: 1048576u64, service_bytes: 1048576u64)
+    let funding = FrontFunding(
+        frame_limit: frame,
+        row_bytes: frame - 28u64,
+        group_bytes: 0u64,
+        reader_bytes: 1048576u64,
+        writer_bytes: 1048576u64,
+        service_bytes: 1048576u64,
+    )
     let window = operator.Window(calls: 16u64, byte_count: 65536u64, reclaim_ns: 1000000000u64)
-    let (take grants, take bind_grant) = relay_law_bind_grant(tasks,
-        code.describe(relay_law_bind_alice))
-    let (take holder_link, take holder_group) = reader_relay_law_group(time, tasks, directory,
-        RoutedOnly, 1u64, HolderRoute, frame)
-    let (take holder, take holder_front) = result.unwrap(
-        start_front_sessions(take holder_link, tasks, 1u64, 8u64, funding))
-    let holder_wire = task.spawn(tasks, bytes 33554432u64, (take holder, channel.sender(head),
-        share_post(holder_publisher), copy_bind_grant(bind_grant), clone(config), time, rnd, tasks,
-        window), relay_law_holder_bound)
-    let (take listener, address) = result.unwrap(
-        host.listen(n, Addr(ip: RECLAIM_LAW_SERVER, port: 0u16), 8u16))
-    let (take reader_link, take reader_group) = reader_relay_law_group(time, tasks, directory,
-        NetworkListener(take listener), 2u64, ReaderRoute, frame)
-    let (take reader, take reader_front) = result.unwrap(start_reader_front(take reader_link, tasks,
-        1u64, 8u64, funding, channel.sender(replica.to)))
-    let reader_wire = task.spawn(tasks, bytes 33554432u64, (take reader, channel.sender(replica.to),
-        share_post(replica.outlet), copy_bind_grant(bind_grant), take sample, clone(config), window,
-        time, rnd, tasks), fn(take job: (PlaceFront, Sender[TailInput], PublisherPost, Option[
-        BindGrant[()]], StreamTime, WireConfig, operator.Window, Clock, Random, Tasks)) waits {
-        let (take arrivals, take tail, take pub_to, take binding, stamp, take settings, credit, c,
-            random, workers) = take job
-        let entries = result.unwrap(placed(code.describe(relay_law_full_place), 1048576u64))
-        let _ = result.unwrap(serve_reader_wire(take arrivals, tail, pub_to, take binding,
-            take entries, 1048576u64, stamp, take settings, credit, 8u64, c, random, workers,
-            "reader"))
-    })
+    let (
+        take grants,
+        take bind_grant,
+    ) = relay_law_bind_grant(tasks, code.describe(relay_law_bind_alice))
+    let (
+        take holder_link,
+        take holder_group,
+    ) = reader_relay_law_group(time, tasks, directory, RoutedOnly, 1u64, HolderRoute, frame)
+    let (
+        take holder,
+        take holder_front,
+    ) = result.unwrap(start_front_sessions(take holder_link, tasks, 1u64, 8u64, funding))
+    let holder_wire = task.spawn(
+        tasks,
+        bytes 33554432u64,
+        (
+            take holder,
+            channel.sender(head),
+            share_post(holder_publisher),
+            copy_bind_grant(bind_grant),
+            clone(config),
+            time,
+            rnd,
+            tasks,
+            window,
+        ),
+        relay_law_holder_bound,
+    )
+    let (
+        take listener,
+        address,
+    ) = result.unwrap(host.listen(n, Addr(ip: RECLAIM_LAW_SERVER, port: 0u16), 8u16))
+    let (
+        take reader_link,
+        take reader_group,
+    ) = reader_relay_law_group(
+        time,
+        tasks,
+        directory,
+        NetworkListener(take listener),
+        2u64,
+        ReaderRoute,
+        frame,
+    )
+    let (
+        take reader,
+        take reader_front,
+    ) = result
+        .unwrap(start_reader_front(
+        take reader_link,
+        tasks,
+        1u64,
+        8u64,
+        funding,
+        channel.sender(replica.to),
+    ))
+    let reader_wire = task.spawn(
+        tasks,
+        bytes 33554432u64,
+        (
+            take reader,
+            channel.sender(replica.to),
+            share_post(replica.outlet),
+            copy_bind_grant(bind_grant),
+            take sample,
+            clone(config),
+            window,
+            time,
+            rnd,
+            tasks,
+        ),
+        fn(
+            take job: (
+                PlaceFront,
+                Sender[TailInput],
+                PublisherPost,
+                Option[BindGrant[()]],
+                StreamTime,
+                WireConfig,
+                operator.Window,
+                Clock,
+                Random,
+                Tasks,
+            ),
+        ) waits {
+            let (
+                take arrivals,
+                take tail,
+                take pub_to,
+                take binding,
+                stamp,
+                take settings,
+                credit,
+                c,
+                random,
+                workers,
+            ) = take job
+            let entries = result.unwrap(placed(code.describe(relay_law_full_place), 1048576u64))
+            let _ = result
+                .unwrap(serve_reader_wire(
+                take arrivals,
+                tail,
+                pub_to,
+                take binding,
+                take entries,
+                1048576u64,
+                stamp,
+                take settings,
+                credit,
+                8u64,
+                c,
+                random,
+                workers,
+                "reader",
+            ))
+        },
+    )
     let keys = relay_law_full_keys()
     let due = clock.deadline_after_ms(host.mono_ns(time), 15000u64)
     // Case 1: binding returns Anonymous for a present credential -> relayed whole-session to
     // holder, gets fresh 16-byte issuer-1 Caller, and a write call commits once.
-    let (take a_rx, take a_tx, take a_enc, a_who, a_stream, a_win0, _) = result.unwrap(
-        wire_client.open(n, address, b"localhost", time, rnd, keys, Some(clone(b"anon")),
-        config.socket, 5000u64))
+    let (
+        take a_rx,
+        take a_tx,
+        take a_enc,
+        a_who,
+        a_stream,
+        a_win0,
+        _,
+    ) = result
+        .unwrap(wire_client.open(
+        n,
+        address,
+        b"localhost",
+        time,
+        rnd,
+        keys,
+        Some(clone(b"anon")),
+        config.socket,
+        5000u64,
+    ))
     if a_who.issuer != 1u8 || list.len(a_who.subject) != 16u64 {
         fail("B-L4: Anonymous-bound credential did not receive holder anonymous Caller")
     }
@@ -824,8 +1760,19 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(real: Clock, rnd: Random, tasks: 
     let mut a_out = take a_tx
     let mut a_pack = take a_enc
     let mut a_win = a_win0
-    let a_pre = relay_law_send_call(mut a_in, mut a_out, mut a_pack, mut a_win, time, due, a_stream,
-        0u64, 2u32, 5000u32, 1u64)
+    let a_pre = relay_law_send_call(
+        mut a_in,
+        mut a_out,
+        mut a_pack,
+        mut a_win,
+        time,
+        due,
+        a_stream,
+        0u64,
+        2u32,
+        5000u32,
+        1u64,
+    )
     let mut a_count = 0u64
     for take f in take a_pre {
         if let Batch(_, _, _, _, ds, _) = take f {
@@ -837,8 +1784,9 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(real: Clock, rnd: Random, tasks: 
         }
     }
     while a_count == 0u64 {
-        let Ok(take f) = wire_client.receive(mut a_in, mut a_out, mut a_pack, time, At(time,
-            due)) else {
+        let Ok(
+            take f,
+        ) = wire_client.receive(mut a_in, mut a_out, mut a_pack, time, At(time, due)) else {
             fail("B-L4: anonymous relayed write call did not reply")
         }
         if let Batch(_, _, _, _, ds, _) = take f {
@@ -857,9 +1805,26 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(real: Clock, rnd: Random, tasks: 
     drop(take a_pack)
     // Case 2: named session writes on leg 1, leg 1 is cut by replacing Holder Front, and
     // recovered writes retry on leg 2 and deduplicate at (stream, p) with exact count.
-    let (take c_rx, take c_tx, take c_enc, c_who, c_stream, c_win0, _) = result.unwrap(
-        wire_client.open(n, address, b"localhost", time, rnd, keys, Some(clone(b"alice")),
-        config.socket, 5000u64))
+    let (
+        take c_rx,
+        take c_tx,
+        take c_enc,
+        c_who,
+        c_stream,
+        c_win0,
+        _,
+    ) = result
+        .unwrap(wire_client.open(
+        n,
+        address,
+        b"localhost",
+        time,
+        rnd,
+        keys,
+        Some(clone(b"alice")),
+        config.socket,
+        5000u64,
+    ))
     if c_who.issuer != 9u8 || c_who.subject != b"alice" {
         fail("B-L4: named session did not bind alice")
     }
@@ -867,8 +1832,19 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(real: Clock, rnd: Random, tasks: 
     let mut c_out = take c_tx
     let mut c_pack = take c_enc
     let mut c_win = c_win0
-    let c1_pre = relay_law_send_call(mut c_in, mut c_out, mut c_pack, mut c_win, time, due,
-        c_stream, 0u64, 2u32, 5000u32, 2u64)
+    let c1_pre = relay_law_send_call(
+        mut c_in,
+        mut c_out,
+        mut c_pack,
+        mut c_win,
+        time,
+        due,
+        c_stream,
+        0u64,
+        2u32,
+        5000u32,
+        2u64,
+    )
     let mut c1_count = 0u64
     for take f in take c1_pre {
         if let Batch(_, _, _, _, ds, _) = take f {
@@ -880,8 +1856,9 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(real: Clock, rnd: Random, tasks: 
         }
     }
     while c1_count == 0u64 {
-        let Ok(take f) = wire_client.receive(mut c_in, mut c_out, mut c_pack, time, At(time,
-            due)) else {
+        let Ok(
+            take f,
+        ) = wire_client.receive(mut c_in, mut c_out, mut c_pack, time, At(time, due)) else {
             fail("B-L4: first named write did not reply")
         }
         if let Batch(_, _, _, _, ds, _) = take f {
@@ -899,16 +1876,44 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(real: Clock, rnd: Random, tasks: 
     let _ = task.cancel_join(take holder_wire)
     finish_front_sessions(take holder_front)
     let _ = task.join(take holder_group)
-    let (take h2_link, take h2_group) = reader_relay_law_group(time, tasks, directory, RoutedOnly,
-        3u64, HolderRoute, frame)
-    let (take h2, take h2_front) = result.unwrap(
-        start_front_sessions(take h2_link, tasks, 2u64, 8u64, funding))
-    let h2_wire = task.spawn(tasks, bytes 33554432u64, (take h2, channel.sender(head), share_post(
-        holder_publisher), copy_bind_grant(bind_grant), clone(config), time, rnd, tasks, window),
-        relay_law_holder_bound)
+    let (
+        take h2_link,
+        take h2_group,
+    ) = reader_relay_law_group(time, tasks, directory, RoutedOnly, 3u64, HolderRoute, frame)
+    let (
+        take h2,
+        take h2_front,
+    ) = result.unwrap(start_front_sessions(take h2_link, tasks, 2u64, 8u64, funding))
+    let h2_wire = task.spawn(
+        tasks,
+        bytes 33554432u64,
+        (
+            take h2,
+            channel.sender(head),
+            share_post(holder_publisher),
+            copy_bind_grant(bind_grant),
+            clone(config),
+            time,
+            rnd,
+            tasks,
+            window,
+        ),
+        relay_law_holder_bound,
+    )
     // Re-send already-committed (c_stream, 0) across the new leg: holder deduplicates (count stays 2).
-    let dup_pre = relay_law_send_call(mut c_in, mut c_out, mut c_pack, mut c_win, time, due,
-        c_stream, 0u64, 2u32, 5000u32, 2u64)
+    let dup_pre = relay_law_send_call(
+        mut c_in,
+        mut c_out,
+        mut c_pack,
+        mut c_win,
+        time,
+        due,
+        c_stream,
+        0u64,
+        2u32,
+        5000u32,
+        2u64,
+    )
     let mut dup_count = 0u64
     for take f in take dup_pre {
         if let Batch(_, _, _, _, ds, _) = take f {
@@ -920,8 +1925,9 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(real: Clock, rnd: Random, tasks: 
         }
     }
     while dup_count == 0u64 {
-        let Ok(take f) = wire_client.receive(mut c_in, mut c_out, mut c_pack, time, At(time,
-            due)) else {
+        let Ok(
+            take f,
+        ) = wire_client.receive(mut c_in, mut c_out, mut c_pack, time, At(time, due)) else {
             fail("B-L4: retried write across fresh leg did not reply")
         }
         if let Batch(_, _, _, _, ds, _) = take f {
@@ -936,8 +1942,19 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(real: Clock, rnd: Random, tasks: 
         fail("B-L4: retried recovered call ran body twice across leg cut")
     }
     // Send next position (c_stream, 1) on leg 2 -> commits once (count == 3).
-    let c2_pre = relay_law_send_call(mut c_in, mut c_out, mut c_pack, mut c_win, time, due,
-        c_stream, 1u64, 2u32, 5000u32, 3u64)
+    let c2_pre = relay_law_send_call(
+        mut c_in,
+        mut c_out,
+        mut c_pack,
+        mut c_win,
+        time,
+        due,
+        c_stream,
+        1u64,
+        2u32,
+        5000u32,
+        3u64,
+    )
     let mut c2_count = 0u64
     for take f in take c2_pre {
         if let Batch(_, _, _, _, ds, _) = take f {
@@ -949,8 +1966,9 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(real: Clock, rnd: Random, tasks: 
         }
     }
     while c2_count == 0u64 {
-        let Ok(take f) = wire_client.receive(mut c_in, mut c_out, mut c_pack, time, At(time,
-            due)) else {
+        let Ok(
+            take f,
+        ) = wire_client.receive(mut c_in, mut c_out, mut c_pack, time, At(time, due)) else {
             fail("B-L4: second named write on leg 2 did not reply")
         }
         if let Batch(_, _, _, _, ds, _) = take f {
@@ -969,19 +1987,49 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(real: Clock, rnd: Random, tasks: 
     let _ = task.cancel_join(take h2_wire)
     finish_front_sessions(take h2_front)
     let _ = task.join(take h2_group)
-    let (take bad_grants, take bad_bind) = relay_law_bind_grant(tasks,
-        code.describe(relay_law_bind_mismatch))
-    let (take h3_link, take h3_group) = reader_relay_law_group(time, tasks, directory, RoutedOnly,
-        4u64, HolderRoute, frame)
-    let (take h3, take h3_front) = result.unwrap(
-        start_front_sessions(take h3_link, tasks, 3u64, 8u64, funding))
-    let h3_wire = task.spawn(tasks, bytes 33554432u64, (take h3, channel.sender(head), share_post(
-        holder_publisher), copy_bind_grant(bad_bind), clone(config), time, rnd, tasks, window),
-        relay_law_holder_bound)
+    let (
+        take bad_grants,
+        take bad_bind,
+    ) = relay_law_bind_grant(tasks, code.describe(relay_law_bind_mismatch))
+    let (
+        take h3_link,
+        take h3_group,
+    ) = reader_relay_law_group(time, tasks, directory, RoutedOnly, 4u64, HolderRoute, frame)
+    let (
+        take h3,
+        take h3_front,
+    ) = result.unwrap(start_front_sessions(take h3_link, tasks, 3u64, 8u64, funding))
+    let h3_wire = task.spawn(
+        tasks,
+        bytes 33554432u64,
+        (
+            take h3,
+            channel.sender(head),
+            share_post(holder_publisher),
+            copy_bind_grant(bad_bind),
+            clone(config),
+            time,
+            rnd,
+            tasks,
+            window,
+        ),
+        relay_law_holder_bound,
+    )
     // Client sends (c_stream, 2) -> Reader opens leg 3 -> Holder welcomes bob != alice ->
     // Reader closes client 1008 without dispatching (c_stream, 2)!
-    let _ = relay_law_send_call(mut c_in, mut c_out, mut c_pack, mut c_win, time, due, c_stream,
-        2u64, 2u32, 5000u32, 4u64)
+    let _ = relay_law_send_call(
+        mut c_in,
+        mut c_out,
+        mut c_pack,
+        mut c_win,
+        time,
+        due,
+        c_stream,
+        2u64,
+        2u32,
+        5000u32,
+        4u64,
+    )
     let mut got_1008 = false
     while !got_1008 {
         match wire_client.receive(mut c_in, mut c_out, mut c_pack, time, At(time, due)) {
@@ -1002,15 +2050,38 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(real: Clock, rnd: Random, tasks: 
     drop(take c_pack)
     // Verify directly on the reader's Follower query that counter is still 3 (zero calls ran on leg 3).
     result.unwrap(channel.send(replica.to, Observe))
-    let (take v_rx, take v_tx, take v_enc, _, _, _, _) = result.unwrap(wire_client.open(n, address,
-        b"localhost", time, rnd, keys, Some(clone(b"alice")), config.socket, 5000u64))
+    let (
+        take v_rx,
+        take v_tx,
+        take v_enc,
+        _,
+        _,
+        _,
+        _,
+    ) = result
+        .unwrap(wire_client.open(
+        n,
+        address,
+        b"localhost",
+        time,
+        rnd,
+        keys,
+        Some(clone(b"alice")),
+        config.socket,
+        5000u64,
+    ))
     let mut v_in = take v_rx
     let mut v_out = take v_tx
     let mut v_pack = take v_enc
-    relay_law_send_frame(mut v_out, mut v_pack, time,
-        Subscribe(1u32, 0u32, no_arg(), None, None, None))
-    let Ok(Batch(_, _, _, vg, _, _)) = wire_client.receive(mut v_in, mut v_out, mut v_pack, time,
-        At(time, due)) else {
+    relay_law_send_frame(
+        mut v_out,
+        mut v_pack,
+        time,
+        Subscribe(1u32, 0u32, no_arg(), None, None, None),
+    )
+    let Ok(
+        Batch(_, _, _, vg, _, _),
+    ) = wire_client.receive(mut v_in, mut v_out, mut v_pack, time, At(time, due)) else {
         fail("B-L4: verification query failed")
     }
     let mut v_img: Map[u64, u64] = map.new()

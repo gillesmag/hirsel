@@ -1,23 +1,42 @@
 // The caller holds LOCK. The export opener uses the reader and validator
 // directly, so it never selects or removes files in the captured directory.
-fn read_selected_page_manifest(d: Dir) -> Result[(StoreId, manifest.ValidatedPageManifest),
-    Error] waits {
+fn read_selected_page_manifest(
+    d: Dir,
+) -> Result[(StoreId, manifest.ValidatedPageManifest), Error] waits {
     let (id, take page_record, take mirror) = select_page_manifest_file(d)?
     let validated = validate_store_manifest(d, id, take page_record)?
-    let holds = failure_result_from_rep(
-        manifest.directory_cleanup_plan(d, store_key_to_rep(id), validated, list.new()))?
-    let _ = failure_result_from_rep(
-        manifest.cleanup_page_manifest_with_holds(d, validated.manifest, take holds, take mirror))?
+    let holds = failure_result_from_rep(manifest.directory_cleanup_plan(
+        d,
+        store_key_to_rep(id),
+        validated,
+        list.new(),
+    ))?
+    let _ = failure_result_from_rep(manifest.cleanup_page_manifest_with_holds(
+        d,
+        validated.manifest,
+        take holds,
+        take mirror,
+    ))?
     Ok((id, take validated))
 }
 
-fn publish_page_manifest(d: Dir, id: StoreId, m: manifest.PageManifest, target: Option[
-    manifest.TargetLimits], mut scratch: Bytes) -> Result[(), Error] waits {
+fn publish_page_manifest(
+    d: Dir,
+    id: StoreId,
+    m: manifest.PageManifest,
+    target: Option[manifest.TargetLimits],
+    mut scratch: Bytes,
+) -> Result[(), Error] waits {
     failure_result_from_rep(manifest.fill_page_manifest_file(mut scratch, store_key_to_rep(id), m))?
     if let Some(wanted) = target {
         let none = manifest.new_page_locations()
-        validate_new_page_manifest(d, id, scratch, wanted,
-            manifest.SettledPacks(below: 0, locations: view none))?
+        validate_new_page_manifest(
+            d,
+            id,
+            scratch,
+            wanted,
+            manifest.SettledPacks(below: 0, locations: view none),
+        )?
     }
     failure_result_from_rep(manifest.publish_page_manifest_bytes(d, scratch))
 }
@@ -28,7 +47,10 @@ fn page_manifest_vector() -> Bytes {
 }
 
 fn page_list_pack_vector() -> Bytes {
-    let expected: Inline[u8, 85] = [
+    let expected: Inline[
+        u8,
+        85,
+    ] = [
         33,
         0,
         1,
@@ -123,7 +145,10 @@ fn page_list_pack_vector() -> Bytes {
 }
 
 fn page_planted_pack_vector() -> Bytes {
-    let expected: Inline[u8, 101] = [
+    let expected: Inline[
+        u8,
+        101,
+    ] = [
         102,
         0,
         0,

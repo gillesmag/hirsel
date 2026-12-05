@@ -1,33 +1,56 @@
 fn window_body(mut tx: EventTx, h: Qh, _caller: Caller, take deny: bool) -> Result[u64, ()] {
-    let n = with_rows(mut tx, scoped fn(mut rows: store.Tx) -> u64 {
-        let value = option.unwrap(result.unwrap(store.fetch(rows, h.t, 1u64))) + 1u64
-        result.unwrap(store.put(mut rows, h.t, 1u64, value))
-        if deny {
-            result.unwrap(store.put(mut rows, h.t, 0u64, 0u64))
-        }
-        value
-    })
+    let n = with_rows(
+        mut tx,
+        scoped fn(mut rows: store.Tx) -> u64 {
+            let value = option.unwrap(result.unwrap(store.fetch(rows, h.t, 1u64))) + 1u64
+            result.unwrap(store.put(mut rows, h.t, 1u64, value))
+            if deny {
+                result.unwrap(store.put(mut rows, h.t, 0u64, 0u64))
+            }
+            value
+        },
+    )
     result.unwrap(emit(mut tx, board_feed(), 7u8, int.narrow(n)))
     Ok(n)
 }
 
 fn window_place(mut r: Registry[(), Qh]) -> Result[(), RegisterError] {
     event(mut r, board_feed(), law_query_slots()?, 131072u64, 2000000u64)?
-    transact_emitting_recovered(mut r, code.describe(window_body),
-        EventLimits(count: 1u32, byte_count: 4096u64), 131072u64, 2000000u64)?
-    room(mut r, code.describe(window_room), slots(), std.codec.of_u32(), std.codec.of_u32(),
-        RoomBounds(peers: 2u32, spokes: 0u32, state: 4u32, message: 4u32), 65536u64, 1024u64,
-        DEFAULT_STEPS)
+    transact_emitting_recovered(
+        mut r,
+        code.describe(window_body),
+        EventLimits(count: 1u32, byte_count: 4096u64),
+        131072u64,
+        2000000u64,
+    )?
+    room(
+        mut r,
+        code.describe(window_room),
+        slots(),
+        std.codec.of_u32(),
+        std.codec.of_u32(),
+        RoomBounds(peers: 2u32, spokes: 0u32, state: 4u32, message: 4u32),
+        65536u64,
+        1024u64,
+        DEFAULT_STEPS,
+    )
 }
 
-fn window_room(tx: store.Tx, h: Qh, _caller: Caller, take _arg: u32) -> Result[Answer[Grant],
-    Capacity] {
+fn window_room(
+    tx: store.Tx,
+    h: Qh,
+    _caller: Caller,
+    take _arg: u32,
+) -> Result[Answer[Grant], Capacity] {
     let allowed = result.unwrap(store.fetch(tx, h.t, 0u64)) == Some(1u64)
-    Ok(Answer(value: if allowed {
-        Join
-    } else {
-        Denied
-    }, covers: covers()))
+    Ok(Answer(
+        value: if allowed {
+            Join
+        } else {
+            Denied
+        },
+        covers: covers(),
+    ))
 }
 
 type WindowRegisters: send {
@@ -58,9 +81,15 @@ fn window_audience(db: store.Db, h: Qh) -> WindowAudience waits {
     let key: Bytes = clone(r.t.rows[0u64].key)
     let room_key: Bytes = clone(r.t.rows[2u64].key)
     let mut topics = publication_topics(r, 1048576u64)
-    let mut b = Board(r: take r, h: arc.new(store.copy_env(h)),
-        read_handle: result.unwrap(store.reader(db, 0u64)), reads: publisher_reads(),
-        base: RowsAt(store.snapshot(db)), newest: None, subs: subscriptions())
+    let mut b = Board(
+        r: take r,
+        h: arc.new(store.copy_env(h)),
+        read_handle: result.unwrap(store.reader(db, 0u64)),
+        reads: publisher_reads(),
+        base: RowsAt(store.snapshot(db)),
+        newest: None,
+        subs: subscriptions(),
+    )
     let Mailbox(rounds: take seed, ..) = result.unwrap(mailbox(8u64, WithEvents))
     let mut rounds = take seed
     let mut joined: List[Joiner] = list.new()
@@ -72,11 +101,17 @@ fn window_audience(db: store.Db, h: Qh) -> WindowAudience waits {
     }
     let _ = event_law_at_base(mut topics, mut b, 1u64, 2u32, 1u64, gap_law_input(key, 1u64, 7u8))
     let grant = latest.new(arc.new(empty_room_grants()))
-    joined[0u64].grants = Some(result.unwrap(
-        reserve_room_grants(RoomGrants(root: latest.handle(grant), hooks: room_hooks))))
-    let access = SubscriptionInput(required: None,
-        grants: Some(RoomGrants(root: latest.handle(grant), hooks: room_hooks)), room: None,
-        key: arc.new(take room_key), arg: no_arg(), caller: arc.new(law_caller(1u64)))
+    joined[0u64]
+        .grants = Some(result
+        .unwrap(reserve_room_grants(RoomGrants(root: latest.handle(grant), hooks: room_hooks))))
+    let access = SubscriptionInput(
+        required: None,
+        grants: Some(RoomGrants(root: latest.handle(grant), hooks: room_hooks)),
+        room: None,
+        key: arc.new(take room_key),
+        arg: no_arg(),
+        caller: arc.new(law_caller(1u64)),
+    )
     let _ = at_base_generation(mut b, 1u64, 3u32, 1u64, take access)
     let base = store.main_commit_version(db)
     stage_room_grants(b.subs, mut joined, base)
@@ -84,19 +119,45 @@ fn window_audience(db: store.Db, h: Qh) -> WindowAudience waits {
     if let Some(RoomGrant(grant: Join, ..)) = room_grant_at(rounds.round, grant, 3u32) {} else {
         fail("missing baseline room grant")
     }
-    let registers = WindowRegisters(round: latest.handle(rounds.round),
-        fast: latest.handle(fast.fence), slow: latest.handle(slow.fence),
-        grant: latest.handle(grant), grant_seq: latest.read(grant).seq,
-        fast_fence: latest.read(fast.fence).latest, slow_fence: latest.read(slow.fence).latest)
-    WindowAudience(board: take b, topics: take topics, rounds: take rounds, joined: take joined,
-        fast: take fast, slow: take slow, waiting: list.new(), relay: list.new(),
-        registers: take registers)
+    let registers = WindowRegisters(
+        round: latest.handle(rounds.round),
+        fast: latest.handle(fast.fence),
+        slow: latest.handle(slow.fence),
+        grant: latest.handle(grant),
+        grant_seq: latest.read(grant).seq,
+        fast_fence: latest.read(fast.fence).latest,
+        slow_fence: latest.read(slow.fence).latest,
+    )
+    WindowAudience(
+        board: take b,
+        topics: take topics,
+        rounds: take rounds,
+        joined: take joined,
+        fast: take fast,
+        slow: take slow,
+        waiting: list.new(),
+        relay: list.new(),
+        registers: take registers,
+    )
 }
 
-fn window_round(mut audience: WindowAudience, take boundary: Box[EventBoundary], base: u64, n: u64,
-    revoked: bool) -> Result[(), String] waits {
-    let at = publish_event_boundary(mut audience.topics, mut audience.board, mut audience.joined,
-        mut audience.waiting, mut audience.relay, mut audience.rounds, take boundary, 1048576u64)
+fn window_round(
+    mut audience: WindowAudience,
+    take boundary: Box[EventBoundary],
+    base: u64,
+    n: u64,
+    revoked: bool,
+) -> Result[(), String] waits {
+    let at = publish_event_boundary(
+        mut audience.topics,
+        mut audience.board,
+        mut audience.joined,
+        mut audience.waiting,
+        mut audience.relay,
+        mut audience.rounds,
+        take boundary,
+        1048576u64,
+    )
     if at != base + n || latest.read(audience.registers.round).at != at {
         return Error("one durable event must advance exactly one version")
     }
@@ -105,11 +166,14 @@ fn window_round(mut audience: WindowAudience, take boundary: Box[EventBoundary],
         Ok(WireEvent(e: FromRunner(Notice(e: Updated(take notice))))) => take notice,
         _ => return Error("fast owner missing its durable update")
     }
-    if list.len(delivered.outcomes) != (if n == 1u64 {
-        1u64
-    } else {
-        0u64
-    }) {
+    if list.len(delivered.outcomes)
+        != (
+            if n == 1u64 {
+                1u64
+            } else {
+                0u64
+            }
+        ) {
         return Error("fast owner received wrong call outcomes")
     }
     if delivered.version != at {
@@ -124,9 +188,9 @@ fn window_round(mut audience: WindowAudience, take boundary: Box[EventBoundary],
         if let Some(RoomGrant(grant: Denied, ..)) = grant {} else {
             return Error("live room grant survived revocation")
         }
-        if list.len(content.ended) != 2u64 || release_load(audience.registers.round,
-            audience.fast.fence, at - 1u64) || release_load(audience.registers.round,
-            audience.slow.fence, at - 1u64) {
+        if list.len(content.ended) != 2u64
+            || release_load(audience.registers.round, audience.fast.fence, at - 1u64)
+            || release_load(audience.registers.round, audience.slow.fence, at - 1u64) {
             return Error("an ended read advanced without its session fence")
         }
         for ending in content.ended {
@@ -139,9 +203,11 @@ fn window_round(mut audience: WindowAudience, take boundary: Box[EventBoundary],
         for row in content.groups {
             if let Delta(sub, _, rows, occurrences) = unpack_group(row) {
                 if sub == 1u32 || sub == 2u32 {
-                    if list.len(occurrences) != 1u64 || occurrences[0u64].order != 0u32 ||
-                        occurrences[0u64].payload != encoded_byte(n) || list.len(rows) != 1u64 ||
-                        rows[0u64].value != Some(encoded_u64(n)) {
+                    if list.len(occurrences) != 1u64
+                        || occurrences[0u64].order != 0u32
+                        || occurrences[0u64].payload != encoded_byte(n)
+                        || list.len(rows) != 1u64
+                        || rows[0u64].value != Some(encoded_u64(n)) {
                         return Error("wrong per-version image or shared ordinal")
                     }
                     matching += 1u64
@@ -161,12 +227,28 @@ fn encoded_byte(n: u64) -> Bytes {
     take data
 }
 
-fn window_request(mut hd: Head[(), Qh], key: Bytes, stream: StreamId, deny: bool, owner: Sender[
-    WireEvent]) -> Result[(), store.Error] waits {
+fn window_request(
+    mut hd: Head[(), Qh],
+    key: Bytes,
+    stream: StreamId,
+    deny: bool,
+    owner: Sender[WireEvent],
+) -> Result[(), store.Error] waits {
     let mut arg: Bytes = list.new()
     result.unwrap(std.codec.encode(std.codec.of_bool(), mut arg, deny))
-    head_batch(mut hd, head_request(law_caller(1u64), stream, 0u64, clone(key), take arg,
-        wire_port(channel.sender(owner))), false, false)
+    head_batch(
+        mut hd,
+        head_request(
+            law_caller(1u64),
+            stream,
+            0u64,
+            clone(key),
+            take arg,
+            wire_port(channel.sender(owner)),
+        ),
+        false,
+        false,
+    )
 }
 
 type WindowProbe: send {
@@ -180,11 +262,19 @@ type WindowProbe: send {
     visibility: WindowRegisters,
 }
 
-fn window_probe(take p: WindowProbe) -> (PublisherInbox, Receiver[WireEvent], bool, bool,
-    bool) waits {
-    let WindowProbe(submitted: take submitted, ack: take ack, staged: take witness,
-        messages: take messages, wire: take delivery, head: take head, expect,
-        visibility: take seen) = take p
+fn window_probe(
+    take p: WindowProbe,
+) -> (PublisherInbox, Receiver[WireEvent], bool, bool, bool) waits {
+    let WindowProbe(
+        submitted: take submitted,
+        ack: take ack,
+        staged: take witness,
+        messages: take messages,
+        wire: take delivery,
+        head: take head,
+        expect,
+        visibility: take seen,
+    ) = take p
     let _ = result.unwrap(channel.receive(submitted))
     let (_, take control) = provide.clock(0u64, 0u64)
     let mut ticks = take control
@@ -195,12 +285,18 @@ fn window_probe(take p: WindowProbe) -> (PublisherInbox, Receiver[WireEvent], bo
     }
     // Grants, fences, R, content, commit and call replies all cross this one FIFO.
     // Reject every message, including future kinds, and any direct owner delivery.
-    let silent = match (channel.try_receive(event_messages(messages)), channel.try_receive(
-        delivery)) {
-        (Error(Empty), Error(Empty)) => store.version(latest.read(head)) == expect - 2u64 &&
-            latest.read(seen.round).at == expect - 2u64 && latest.read(seen.fast).latest ==
-            seen.fast_fence && latest.read(seen.slow).latest == seen.slow_fence && latest.read(
-            seen.grant).seq == seen.grant_seq,
+    let silent = match (
+        channel.try_receive(event_messages(messages)),
+        channel.try_receive(delivery),
+    ) {
+        (
+            Error(Empty),
+            Error(Empty),
+        ) => store.version(latest.read(head)) == expect - 2u64
+            && latest.read(seen.round).at == expect - 2u64
+            && latest.read(seen.fast).latest == seen.fast_fence
+            && latest.read(seen.slow).latest == seen.slow_fence
+            && latest.read(seen.grant).seq == seen.grant_seq,
         _ => false
     }
     result.unwrap(channel.send(ack, ()))
@@ -209,8 +305,14 @@ fn window_probe(take p: WindowProbe) -> (PublisherInbox, Receiver[WireEvent], bo
 
 type WindowCase = Ordered | Revoked | FailedSync | CountWindow | ByteWindow
 
-fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase,
-    trace_sink: Telemetry) -> Result[(), String] waits {
+fn window_trial(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    mode: WindowCase,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
     let mut path = string.with_capacity(64u64)
     let dir = result.unwrap(std.dir.create_temp(d, mut path))
     let opening = store.writer_opening(Directory, 134217728u64, store.default_settings())
@@ -226,9 +328,11 @@ fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase,
     let width = match mode {
         ByteWindow => {
             let three = 131072u64 + 3u64 * event_reservation(4096u64, DEFAULT_REPLY_MAX)
-            result.unwrap(result.unwrap(bound bytes three {
-                prepare_event_writers(mut reg)
-            }))
+            result.unwrap(result.unwrap(
+                bound bytes three {
+                    prepare_event_writers(mut reg)
+                },
+            ))
             3u64
         },
         CountWindow => {
@@ -245,12 +349,31 @@ fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase,
     }
     let key: Bytes = clone(reg.t.rows[1u64].key)
     let (take publish_to, take inbox) = publisher_channel(8u64, WithEvents)
-    let mut hd = Head(publisher_funded: store.reader_pins_active(db), db: take db,
-        publish_images: true, anonymous: anonymous_streams(), r: take reg, h: arc.new(take h),
-        out: take publish_to, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
-        held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, session: None, desk: no_desk(),
-        upkeep: upkeep(operator.upkeep_defaults()), tel: head_telemetry(trace_sink, r, 1000000))
+    let mut hd = Head(
+        publisher_funded: store.reader_pins_active(db),
+        db: take db,
+        publish_images: true,
+        anonymous: anonymous_streams(),
+        r: take reg,
+        h: arc.new(take h),
+        out: take publish_to,
+        busy: map.new(),
+        waiting: list.new(),
+        group: list.new(),
+        last: None,
+        held: list.new(),
+        wakes: false,
+        minted: 0u64,
+        ports: head_ports(),
+        cut: false,
+        trigger_drive: None,
+        parked: list.new(),
+        recovery: None,
+        session: None,
+        desk: no_desk(),
+        upkeep: upkeep(operator.upkeep_defaults()),
+        tel: head_telemetry(trace_sink, r, 1000000),
+    )
     let first = store.StreamId(t: store.keyed_time(hd.db), n: 11u64)
     let second = store.StreamId(t: first.t, n: 12u64)
     let (to, calls_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(8u64)
@@ -314,8 +437,8 @@ fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase,
             return Error("poisoned close succeeded")
         }
         let mut reopened = result.unwrap(store.open(tasks, dir, c, r, opening))
-        let table = result.unwrap(
-            store.table(mut reopened, "data", std.codec.key_u64(), std.codec.of_u64()))
+        let table = result
+            .unwrap(store.table(mut reopened, "data", std.codec.key_u64(), std.codec.of_u64()))
         let reader = result.unwrap(store.reader(reopened, 0u64))
         if result.unwrap(store.get(reader, store.snapshot(reopened), table, 1u64)) != Some(1u64) {
             return Error("reopen did not recover exactly the submitted prefix")
@@ -335,13 +458,19 @@ fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase,
         }
         let mut restored = window_audience(reopened, Qh(t: clone(table)))
         let topic: Bytes = clone(restored.board.r.t.rows[0u64].key)
-        let fresh = event_law_at_base(mut restored.topics, mut restored.board, 3u64, 2u32, 1u64,
-            gap_law_input(topic, 1u64, 7u8))
+        let fresh = event_law_at_base(
+            mut restored.topics,
+            mut restored.board,
+            3u64,
+            2u32,
+            1u64,
+            gap_law_input(topic, 1u64, 7u8),
+        )
         let Some(content) = group_payload(fresh) else {
             return Error("reopen lost initial image")
         }
-        if list.len(content.events) != 0u64 || list.len(owe_completes(owe_content_view(fresh))) !=
-            1u64 {
+        if list.len(content.events) != 0u64
+            || list.len(owe_completes(owe_content_view(fresh))) != 1u64 {
             return Error("fresh subscription replayed the failed window")
         }
         result.unwrap(store.close(take reopened))
@@ -354,16 +483,35 @@ fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase,
     } else {
         false
     }
-    let store.FixtureSyncLatch(submitted: take submitted, release: take ack,
-        forwarder: take forward) = store.fixture_hold_group(mut hd.db, tasks)
+    let store.FixtureSyncLatch(
+        submitted: take submitted,
+        release: take ack,
+        forwarder: take forward,
+    ) = store.fixture_hold_group(mut hd.db, tasks)
     let (notice, staged): (Sender[(bool, bool)], Receiver[(bool, bool)]) = channel.new(1u64)
-    let probe = task.spawn(tasks, bytes 65536u64, WindowProbe(submitted: take submitted,
-        ack: take ack, staged: take staged, messages: take inbox, wire: take calls_from,
-        head: latest.handle(following), expect: initial + 2u64, visibility: WindowRegisters(
-        round: latest.handle(audience.rounds.round), fast: latest.handle(audience.fast.fence),
-        slow: latest.handle(audience.slow.fence), grant: latest.handle(audience.registers.grant),
-        grant_seq: audience.registers.grant_seq, fast_fence: audience.registers.fast_fence,
-        slow_fence: audience.registers.slow_fence)), window_probe)
+    let probe = task.spawn(
+        tasks,
+        bytes 65536u64,
+        WindowProbe(
+            submitted: take submitted,
+            ack: take ack,
+            staged: take staged,
+            messages: take inbox,
+            wire: take calls_from,
+            head: latest.handle(following),
+            expect: initial + 2u64,
+            visibility: WindowRegisters(
+                round: latest.handle(audience.rounds.round),
+                fast: latest.handle(audience.fast.fence),
+                slow: latest.handle(audience.slow.fence),
+                grant: latest.handle(audience.registers.grant),
+                grant_seq: audience.registers.grant_seq,
+                fast_fence: audience.registers.fast_fence,
+                slow_fence: audience.registers.slow_fence,
+            ),
+        ),
+        window_probe,
+    )
     result.unwrap(window_request(mut hd, key, first, false, to))
     result.unwrap(window_request(mut hd, key, second, revoked, to))
     result.unwrap(window_request(mut hd, key, first, false, to))
@@ -371,17 +519,19 @@ fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase,
         Some(w) => list.len(w.waiters) == 1u64,
         None => false
     }
-    let staged_window = held_events(hd.held) == 2u64 && store.main_commit_version(hd.db) ==
-        initial + 2u64
+    let staged_window = held_events(hd.held) == 2u64
+        && store.main_commit_version(hd.db) == initial + 2u64
     let _ = channel.try_send(notice, (staged_window, matched))
     result.unwrap(gate(mut hd))
     let (take received, take direct, sealed, retried, silent) = result.unwrap(task.join(take probe))
     if !sealed || !retried {
-        return Error(if revoked {
-            "revocation failed to seal behind the first held event"
-        } else {
-            "two dependent seals and one joined retry required before ack"
-        })
+        return Error(
+            if revoked {
+                "revocation failed to seal behind the first held event"
+            } else {
+                "two dependent seals and one joined retry required before ack"
+            },
+        )
     }
     if !silent {
         return Error("pre-durable visibility escaped the head")
@@ -392,30 +542,46 @@ fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase,
     let reader = result.unwrap(store.reader(hd.db, 0u64))
     let (head_in, _unused): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     let config = wire_defaults(1048576u64, std.http_origin.native_origin())
-    let mut service = box.new(
-        wire_service_seed(r, no_wire(), head_in, c, tasks, config, string.new()))
+    let mut service = box
+        .new(wire_service_seed(r, no_wire(), head_in, c, tasks, config, string.new()))
     let mut work = wire_work()
     service.context.seat.joined = Some(3u64)
     list.push(mut service.context.seat.subs, (1u32, 1u64))
     let mut owed: List[WireOwed] = list.new()
-    list.push(mut owed,
-        WireOwed(generation: 1u64, reply: list.with_capacity(DEFAULT_REPLY_MAX), credit: None))
-    map.insert(mut service.context.calls.held, slot_key(wire_stream(law_caller(1u64), first), 0u64),
-        WireHeld(stream: first, p: 0u64, digest: store.request_digest(key, b"\x00"),
-        forwarded: true, queued: 0u64, owed: take owed))
+    list.push(
+        mut owed,
+        WireOwed(generation: 1u64, reply: list.with_capacity(DEFAULT_REPLY_MAX), credit: None),
+    )
+    map.insert(
+        mut service.context.calls.held,
+        slot_key(wire_stream(law_caller(1u64), first), 0u64),
+        WireHeld(
+            stream: first,
+            p: 0u64,
+            digest: store.request_digest(key, b"\x00"),
+            forwarded: true,
+            queued: 0u64,
+            owed: take owed,
+        ),
+    )
     let mut stalled: Option[(WireCheck, List[(u32, u64)], Frame)] = None
     for n in 1u64 .. 3u64 {
         let Ok(EventReleased(take boundary)) = channel.try_receive(event_messages(received)) else {
             return Error("event version absent from the acknowledged FIFO")
         }
-        if store.version(boundary.image) != initial + n || result.unwrap(
-            store.get(reader, boundary.image, hd.h.t, 1u64)) != Some(n) || result.unwrap(
-            store.get(reader, boundary.image, hd.h.t, 0u64)) != Some(if revoked && n == 2u64 {
-            0u64
-        } else {
-            1u64
-        }) || list.len(boundary.tail.payload) != 1u64 || boundary.tail.payload[0u64] != int.narrow(
-            n) || owed_rows(boundary.owed) != 3u64 - n {
+        if store.version(boundary.image) != initial + n
+            || result.unwrap(store.get(reader, boundary.image, hd.h.t, 1u64)) != Some(n)
+            || result.unwrap(store.get(reader, boundary.image, hd.h.t, 0u64))
+                != Some(
+                    if revoked && n == 2u64 {
+                        0u64
+                    } else {
+                        1u64
+                    },
+                )
+            || list.len(boundary.tail.payload) != 1u64
+            || boundary.tail.payload[0u64] != int.narrow(n)
+            || owed_rows(boundary.owed) != 3u64 - n {
             return Error("wrong snapshot, emission, order or number of H1 outcomes")
         }
         window_round(mut audience, take boundary, initial, n, revoked)?
@@ -434,18 +600,21 @@ fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase,
             }
         }
         let slow = gap_law_receive(audience.slow.from)
-        if list.len(slow.outcomes) != (if n == 1u64 {
-            1u64
-        } else {
-            0u64
-        }) {
+        if list.len(slow.outcomes)
+            != (
+                if n == 1u64 {
+                    1u64
+                } else {
+                    0u64
+                }
+            ) {
             return Error("H1 retry did not receive exactly its original call")
         }
         if revoked {
             result.unwrap(wire_update(mut service.context, mut work, take slow))
             if n == 1u64 {
-                let frame = option.unwrap(
-                    result.unwrap(wire_take_output(service.context, mut work)))
+                let frame = option
+                    .unwrap(result.unwrap(wire_take_output(service.context, mut work)))
                 let v = {
                     let Batch(at, _, _, groups, done, _) = view frame else {
                         return Error("slow writer missing first batch")
@@ -455,20 +624,33 @@ fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase,
                     }
                     at
                 }
-                let check = WireCheck(version: v, round: latest.handle(audience.rounds.round),
-                    fence: latest.handle(audience.slow.fence))
+                let check = WireCheck(
+                    version: v,
+                    round: latest.handle(audience.rounds.round),
+                    fence: latest.handle(audience.slow.fence),
+                )
                 let mut stamps: List[(u32, u64)] = list.new()
                 list.push(mut stamps, (1u32, 1u64))
                 stalled = Some((take check, take stamps, take frame))
             } else {
                 let (take check, take stamps, take held) = option.unwrap(replace(mut stalled, None))
-                let reset = decide_held_packet(config, take check, take stamps, held, mut service,
-                    mut work, true)?
+                let reset = decide_held_packet(
+                    config,
+                    take check,
+                    take stamps,
+                    held,
+                    mut service,
+                    mut work,
+                    true,
+                )?
                 let Reset(v, _, _, done, local) = view reset else {
                     return Error("stalled writer sent revoked content")
                 }
-                if v != initial + n || list.len(done) != 1u64 || done[0u64].stream != first ||
-                    done[0u64].p != 0u64 || list.len(local) != 0u64 {
+                if v != initial + n
+                    || list.len(done) != 1u64
+                    || done[0u64].stream != first
+                    || done[0u64].p != 0u64
+                    || list.len(local) != 0u64 {
                     return Error("revocation reset lost or duplicated the joined outcome")
                 }
                 let Returned(raw) = view done[0u64].outcome else {
@@ -499,26 +681,46 @@ fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase,
 }
 
 @test
-fn event_window_ack_visibility(d: Dir, c: Clock, r: Random, tasks: Tasks, trace_sink: Telemetry) ->
-    Result[(), String] waits {
+fn event_window_ack_visibility(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
     window_trial(d, c, r, tasks, Ordered, trace_sink)
 }
 
 @test
-fn event_window_revoke(d: Dir, c: Clock, r: Random, tasks: Tasks, trace_sink: Telemetry) -> Result[
-    (), String] waits {
+fn event_window_revoke(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
     window_trial(d, c, r, tasks, Revoked, trace_sink)
 }
 
 @test
-fn event_window_failed_suffix(d: Dir, c: Clock, r: Random, tasks: Tasks, trace_sink: Telemetry) ->
-    Result[(), String] waits {
+fn event_window_failed_suffix(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
     window_trial(d, c, r, tasks, FailedSync, trace_sink)
 }
 
 @test
-fn event_window_backpressure(d: Dir, c: Clock, r: Random, tasks: Tasks, trace_sink: Telemetry) ->
-    Result[(), String] waits {
+fn event_window_backpressure(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
     window_trial(d, c, r, tasks, CountWindow, trace_sink)?
     window_trial(d, c, r, tasks, ByteWindow, trace_sink)
 }

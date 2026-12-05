@@ -7,15 +7,15 @@ pub fn main(argv: Args) -> Result[(), Exit] {
     if ops.fused32(k32 + 0x3f800001u32, 0x3f7ffffe, 0xbf800000) != 0xa8800000 {
         return Error(Exit(status: 2))
     }
-    if ops.fused64(k + 0x3ff0000000000001, 0x3feffffffffffffe, 0xbff0000000000000) !=
-        0xb970000000000000 {
+    if ops.fused64(k + 0x3ff0000000000001, 0x3feffffffffffffe, 0xbff0000000000000)
+        != 0xb970000000000000 {
         return Error(Exit(status: 3))
     }
     if ops.fused32(0x7f7fffff, 0x40000000, 0xff7fffff) != 0x7f7fffff {
         return Error(Exit(status: 4))
     }
-    if ops.fused64(0x8000000000000001, 0x3fe0000000000000, 0x8000000000000000) !=
-        0x8000000000000000 {
+    if ops.fused64(0x8000000000000001, 0x3fe0000000000000, 0x8000000000000000)
+        != 0x8000000000000000 {
         return Error(Exit(status: 5))
     }
     Ok(())
@@ -26,8 +26,8 @@ pub fn closed() -> Result[(), Exit] {
     if ops.fused32(0x3f800001, 0x3f7ffffe, 0xbf800000) != 0xa8800000 {
         return Error(Exit(status: 2))
     }
-    if ops.fused64(0x3ff0000000000001, 0x3feffffffffffffe, 0xbff0000000000000) !=
-        0xb970000000000000 {
+    if ops.fused64(0x3ff0000000000001, 0x3feffffffffffffe, 0xbff0000000000000)
+        != 0xb970000000000000 {
         return Error(Exit(status: 3))
     }
     Ok(())

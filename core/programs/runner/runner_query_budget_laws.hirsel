@@ -19,8 +19,15 @@ fn budget_view(tx: store.Tx, h: Qh, take input: BudgetQuery) -> Result[Answer[u6
     if input.rows == 0 {
         return Ok(Answer(value: value, covers: covers()))
     }
-    let Answer(covers: take selected, ..) = table_answer("data", h.t, Included(input.first),
-        Included(input.first + 8 * input.rows - 1))?
+    let Answer(
+        covers: take selected,
+        ..,
+    ) = table_answer(
+        "data",
+        h.t,
+        Included(input.first),
+        Included(input.first + 8 * input.rows - 1),
+    )?
     Ok(Answer(value: value, covers: take selected))
 }
 
@@ -31,27 +38,49 @@ fn budget_arguments(input: BudgetQuery) -> Bytes {
     take arg
 }
 
-fn budget_board(db: store.Db, h: Qh, base: store.Snapshot, bytes_limit: u64, steps: u64) -> (Board[
-    (), Qh], Bytes) waits {
+fn budget_board(
+    db: store.Db,
+    h: Qh,
+    base: store.Snapshot,
+    bytes_limit: u64,
+    steps: u64,
+) -> (Board[(), Qh], Bytes) waits {
     let mut registered: Registry[(), Qh] = registry()
     let declaration = result.unwrap(table_slot("data", code.describe(law_query_table)))
-    result.unwrap(query(mut registered, code.describe(budget_view), take declaration, bytes_limit,
-        steps))
+    result
+        .unwrap(query(
+        mut registered,
+        code.describe(budget_view),
+        take declaration,
+        bytes_limit,
+        steps,
+    ))
     result.unwrap(bind_query_slots(mut registered, h))
     let key = {
         let entry = view registered.t.exported[0u64]
-        entry_key(entry.described.identity, entry.args_fp, entry.result_fp,
-            entry.described.recovery)
+        entry_key(
+            entry.described.identity,
+            entry.args_fp,
+            entry.result_fp,
+            entry.described.recovery,
+        )
     }
-    let b = Board(r: take registered, h: arc.new(clone(h)), read_handle: result.unwrap(store.reader(
-        db, 0u64)), reads: publisher_reads(), base: RowsAt(clone(base)), newest: None,
-        subs: subscriptions())
+    let b = Board(
+        r: take registered,
+        h: arc.new(clone(h)),
+        read_handle: result.unwrap(store.reader(db, 0u64)),
+        reads: publisher_reads(),
+        base: RowsAt(clone(base)),
+        newest: None,
+        subs: subscriptions(),
+    )
     (take b, take key)
 }
 
 fn budget_complete(owing: Owe) -> bool {
-    !owe_is_reset(owing) && list.len(owe_completes(owe_content_view(owing))) == 1 && list.len(
-        owe_content_view(owing).ended) == 0
+    !owe_is_reset(owing)
+        && list.len(owe_completes(owe_content_view(owing))) == 1
+        && list.len(owe_content_view(owing).ended) == 0
 }
 
 fn budget_reader_allocation(db: store.Db, h: Qh) -> bool waits {
@@ -74,14 +103,22 @@ fn budget_reader_allocation(db: store.Db, h: Qh) -> bool waits {
         store.changes_page(read_handle, None, s, lo, hi, store.Limits(rows: 1, byte_limit: 1))
     }
     match (view opened, view selected, view page) {
-        (Ok(Error(Full(Allocation(_)))), Ok(Error(Full(Allocation(_)))), Ok(Error(Full(Allocation(
-            _))))) => true,
+        (
+            Ok(Error(Full(Allocation(_)))),
+            Ok(Error(Full(Allocation(_)))),
+            Ok(Error(Full(Allocation(_)))),
+        ) => true,
         _ => false,
     }
 }
 
-fn budget_probe(db: store.Db, h: Qh, input: BudgetQuery, bytes_limit: u64, steps: u64) ->
-    bool waits {
+fn budget_probe(
+    db: store.Db,
+    h: Qh,
+    input: BudgetQuery,
+    bytes_limit: u64,
+    steps: u64,
+) -> bool waits {
     let (take prepared, take key) = budget_board(db, h, store.snapshot(db), bytes_limit, steps)
     let mut b = take prepared
     budget_complete(at_base(mut b, 1, 7, take key, budget_arguments(input)))
@@ -116,8 +153,9 @@ fn budget_split_image(db: store.Db, h: Qh, input: BudgetQuery, steps: u64) -> bo
     let Some(image) = group_payload(first) else {
         return false
     }
-    if !budget_complete(first) || !group_number(image.value, input.work + 19) || list.len(
-        image.rows) != input.rows {
+    if !budget_complete(first)
+        || !group_number(image.value, input.work + 19)
+        || list.len(image.rows) != input.rows {
         return false
     }
     let (_, id) = store.table_identity(h.t)
@@ -141,8 +179,9 @@ fn budget_split_image(db: store.Db, h: Qh, input: BudgetQuery, steps: u64) -> bo
 }
 
 fn budget_ended(o: Owe, sub: u32, steps: u64, byte_limit: bool) -> bool {
-    if owe_is_reset(o) || list.len(owe_content_view(o).ended) != 1 || owe_content_view(
-        o).ended[0u64].sub != sub {
+    if owe_is_reset(o)
+        || list.len(owe_content_view(o).ended) != 1
+        || owe_content_view(o).ended[0u64].sub != sub {
         return false
     }
     match owe_content_view(o).ended[0u64].outcome {
@@ -153,9 +192,18 @@ fn budget_ended(o: Owe, sub: u32, steps: u64, byte_limit: bool) -> bool {
 }
 
 fn slow_budget_reader(steps: u64) -> PublisherReads {
-    let next_row: own[send] fn(store.Reader, mut store.SpanRows, bool) -> Result[Option[
-        store.Change], store.Error] waits = fn(reader: store.Reader, mut cursor: store.SpanRows,
-        first: bool) -> Result[Option[store.Change], store.Error] waits {
+    let next_row: own[send] fn(
+        store.Reader,
+        mut store.SpanRows,
+        bool,
+    ) -> Result[
+        Option[store.Change],
+        store.Error,
+    ] waits = fn(
+        reader: store.Reader,
+        mut cursor: store.SpanRows,
+        first: bool,
+    ) -> Result[Option[store.Change], store.Error] waits {
         let row = store.next_span_change(reader, mut cursor)?
         if first {
             let mut done = 0u64
@@ -173,12 +221,23 @@ fn slow_budget_reader(steps: u64) -> PublisherReads {
 
 // The membership-only commit must fence sub 7 after it ends. A later
 // cover-only commit must still reach sub 8 on the same session.
-fn budget_projection_stop(mut db: store.Db, h: Qh, input: BudgetQuery, steps: u64, bytes_limit: u64,
-    byte_limit: bool, inside_reader: bool) -> bool waits {
+fn budget_projection_stop(
+    mut db: store.Db,
+    h: Qh,
+    input: BudgetQuery,
+    steps: u64,
+    bytes_limit: u64,
+    byte_limit: bool,
+    inside_reader: bool,
+) -> bool waits {
     let (take prepared, take key) = budget_board(db, h, store.snapshot(db), bytes_limit, steps)
     let mut b = take prepared
-    let other = BudgetQuery(work: 0, first: budget_data_key(input.rows), rows: 1,
-        member: budget_data_key(input.rows + 1))
+    let other = BudgetQuery(
+        work: 0,
+        first: budget_data_key(input.rows),
+        rows: 1,
+        member: budget_data_key(input.rows + 1),
+    )
     let surviving = at_base(mut b, 1, 8, clone(key), budget_arguments(other))
     if !budget_complete(surviving) {
         return false
@@ -187,16 +246,17 @@ fn budget_projection_stop(mut db: store.Db, h: Qh, input: BudgetQuery, steps: u6
         b.reads = slow_budget_reader(steps)
     }
     let stopped = at_base(mut b, 1, 7, take key, budget_arguments(input))
-    if !budget_ended(stopped, 7, steps, byte_limit) || list.len(owe_content_view(stopped).rows) !=
-        0 || list.len(owe_completes(owe_content_view(stopped))) != 0 || !ended_entry(b.subs, SubId(
-        who: 1, sub: 7, serial: 0)) {
+    if !budget_ended(stopped, 7, steps, byte_limit)
+        || list.len(owe_content_view(stopped).rows) != 0
+        || list.len(owe_completes(owe_content_view(stopped))) != 0
+        || !ended_entry(b.subs, SubId(who: 1, sub: 7, serial: 0)) {
         return false
     }
     b.reads = publisher_reads()
-    let prior_member = option.unwrap(result.unwrap(store.get(b.read_handle, published_rows(b.base),
-        h.t, 0)))
-    let prior_other = option.unwrap(result.unwrap(store.get(b.read_handle, published_rows(b.base),
-        h.t, other.first)))
+    let prior_member = option
+        .unwrap(result.unwrap(store.get(b.read_handle, published_rows(b.base), h.t, 0)))
+    let prior_other = option
+        .unwrap(result.unwrap(store.get(b.read_handle, published_rows(b.base), h.t, other.first)))
     set(mut db, h.t, 0, prior_member + 1)
     b.newest = Some(store.snapshot(db))
     let mut fenced = Fenced(sessions: map.new())
@@ -210,16 +270,20 @@ fn budget_projection_stop(mut db: store.Db, h: Qh, input: BudgetQuery, steps: u6
         return false
     }
     let owed = view delta[0u64]
-    owed.session == 1 && !owe_is_reset(owed) && list.len(owe_content_view(owed).ended) == 0 &&
-        list.len(owe_content_view(owed).groups) == 1 && owe_content_view(owed).groups[0u64].sub == 8
+    owed.session == 1
+        && !owe_is_reset(owed)
+        && list.len(owe_content_view(owed).ended) == 0
+        && list.len(owe_content_view(owed).groups) == 1
+        && owe_content_view(owed).groups[0u64].sub == 8
 }
 
 fn budget_run_stop(mut db: store.Db, h: Qh, input: BudgetQuery, steps: u64) -> bool waits {
     let (take prepared, take key) = budget_board(db, h, store.snapshot(db), 1048576, steps)
     let mut b = take prepared
     let stopped = at_base(mut b, 1, 7, take key, budget_arguments(input))
-    if !budget_ended(stopped, 7, steps, false) || list.len(owe_content_view(stopped).rows) != 0 ||
-        list.len(owe_completes(owe_content_view(stopped))) != 0 {
+    if !budget_ended(stopped, 7, steps, false)
+        || list.len(owe_content_view(stopped).rows) != 0
+        || list.len(owe_completes(owe_content_view(stopped))) != 0 {
         return false
     }
     let mut fenced = Fenced(sessions: map.new())
@@ -233,12 +297,22 @@ fn budget_run_stop(mut db: store.Db, h: Qh, input: BudgetQuery, steps: u64) -> b
     list.len(owe_rows(round(mut b, mut fenced))) == 0 && map.contains(fenced.sessions, 1u64)
 }
 
-fn budget_cover_trial(db: store.Db, h: Qh, base: store.Snapshot, newest: store.Snapshot,
-    input: BudgetQuery, steps: u64) -> (Board[(), Qh], bool) waits {
+fn budget_cover_trial(
+    db: store.Db,
+    h: Qh,
+    base: store.Snapshot,
+    newest: store.Snapshot,
+    input: BudgetQuery,
+    steps: u64,
+) -> (Board[(), Qh], bool) waits {
     let (take prepared, take key) = budget_board(db, h, base, 1048576, steps)
     let mut b = take prepared
-    let other = BudgetQuery(work: 0, first: budget_data_key(input.rows), rows: 1,
-        member: budget_data_key(input.rows + 1))
+    let other = BudgetQuery(
+        work: 0,
+        first: budget_data_key(input.rows),
+        rows: 1,
+        member: budget_data_key(input.rows + 1),
+    )
     let first = at_base(mut b, 1, 7, clone(key), budget_arguments(input))
     let joined = at_base(mut b, 2, 7, clone(key), budget_arguments(input))
     let surviving = at_base(mut b, 1, 8, take key, budget_arguments(other))
@@ -304,8 +378,10 @@ fn budget_cover_stop(mut db: store.Db, h: Qh, input: BudgetQuery, steps: u64) ->
     let (_, too_few) = budget_cover_trial(db, h, base, versions[lo - 1], input, steps)
     let (take prepared, stopped) = budget_cover_trial(db, h, base, versions[lo], input, steps)
     let mut b = take prepared
-    if too_few || !stopped || !ended_entry(b.subs, SubId(who: 1, sub: 7, serial: 0)) ||
-        !ended_entry(b.subs, SubId(who: 2, sub: 7, serial: 0)) {
+    if too_few
+        || !stopped
+        || !ended_entry(b.subs, SubId(who: 1, sub: 7, serial: 0))
+        || !ended_entry(b.subs, SubId(who: 2, sub: 7, serial: 0)) {
         return false
     }
     if list.len(step(mut b, db)) != 0 {
@@ -320,8 +396,12 @@ fn budget_cover_stop(mut db: store.Db, h: Qh, input: BudgetQuery, steps: u64) ->
 }
 
 fn law_query_budget_split(c: Clock, r: Random) -> Result[(), String] waits {
-    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 67108864u64,
-        store.default_settings())))
+    let mut db = result
+        .unwrap(store.memory(
+        c,
+        r,
+        store.writer_opening(Memory, 67108864u64, store.default_settings()),
+    ))
     let h = result.unwrap(install_subs_data(mut db))
     let rows_count = 128u64
     set(mut db, h.t, 0, 19)
@@ -349,15 +429,29 @@ fn law_query_budget_split(c: Clock, r: Random) -> Result[(), String] waits {
     if minimum_bytes < 2 * least_query_budget(db, h, empty, false) {
         return Error("L8: the projection must require twice the empty query's byte budget")
     }
-    if !budget_projection_stop(mut db, h, projection_only, projection_steps - 1, 1048576, false,
-        false) {
+    if !budget_projection_stop(
+        mut db,
+        h,
+        projection_only,
+        projection_steps - 1,
+        1048576,
+        false,
+        false,
+    ) {
         return Error("L8: a projection step stop must retain the Point and spare the other view")
     }
     if !budget_projection_stop(mut db, h, projection_only, projection_steps, 1048576, false, true) {
         return Error("L8: a step stop inside a Reader call must spare the session")
     }
-    if !budget_projection_stop(mut db, h, projection_only, 1048576, minimum_bytes - 1, true,
-        false) {
+    if !budget_projection_stop(
+        mut db,
+        h,
+        projection_only,
+        1048576,
+        minimum_bytes - 1,
+        true,
+        false,
+    ) {
         return Error("L8: a projection byte overrun must preserve the affected read set")
     }
     if !budget_cover_stop(mut db, h, projection_only, projection_steps) {

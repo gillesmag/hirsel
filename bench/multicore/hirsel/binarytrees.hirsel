@@ -32,10 +32,14 @@ fn tree_bytes(depth: u64) -> u64 {
 }
 
 fn tree(r: Region, depth: u64) -> Node in r {
-    let builder = result.unwrap(build_in(r, bytes tree_bytes(depth), fn(mut dst: Dest[Node]) ->
-        Result[Child[Node], BuildError] {
-        build_tree(depth, mut dst)
-    }))
+    let builder = result
+        .unwrap(build_in(
+        r,
+        bytes tree_bytes(depth),
+        fn(mut dst: Dest[Node]) -> Result[Child[Node], BuildError] {
+            build_tree(depth, mut dst)
+        },
+    ))
     finish(take builder)
 }
 

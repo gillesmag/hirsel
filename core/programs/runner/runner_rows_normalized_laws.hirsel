@@ -23,8 +23,10 @@ fn old_take(b: Bytes, mut at: u64) -> Result[Old, std.codec.DecodeError] {
     Ok(Old(balance: std.codec.take_u64(b, mut at)?))
 }
 
-fn old_schema(mut s: std.codec.Schema, dictionary: std.codec.Codec[Old]) -> Result[(),
-    std.codec.EncodeError] {
+fn old_schema(
+    mut s: std.codec.Schema,
+    dictionary: std.codec.Codec[Old],
+) -> Result[(), std.codec.EncodeError] {
     std.codec.define(mut s, "runner.runner.New", 0)?
     if std.codec.record(mut s, 1)? {
         return Ok(())
@@ -47,8 +49,10 @@ fn new_take(b: Bytes, mut at: u64) -> Result[New, std.codec.DecodeError] {
     Ok(New(balance: balance, bonus: bonus))
 }
 
-fn new_schema(mut s: std.codec.Schema, dictionary: std.codec.Codec[New]) -> Result[(),
-    std.codec.EncodeError] {
+fn new_schema(
+    mut s: std.codec.Schema,
+    dictionary: std.codec.Codec[New],
+) -> Result[(), std.codec.EncodeError] {
     let derived: std.codec.Codec[New] = std.codec.of()
     std.codec.schema_of(mut s, derived)
 }
@@ -101,10 +105,12 @@ fn account_value(balance: u8, bonus: u8) -> Bytes {
 }
 
 fn row_is(r: SubRow, key: Bytes, value: Bytes) -> bool {
-    r.sub == 7u32 && r.key == key && match r.value {
-        Some(v) => v == value,
-        None => false,
-    }
+    r.sub == 7u32
+        && r.key == key
+        && match r.value {
+            Some(v) => v == value,
+            None => false,
+        }
 }
 
 // 257 pad tables, so accounts' table id takes two bytes, then accounts at schema 0.
@@ -119,21 +125,42 @@ fn padded_accounts(mut d: store.Declare) -> Result[store.Table[u64, Old], store.
 }
 
 fn old_accounts(mut d: store.Declare) -> Result[store.Table[u64, Old], store.Error] {
-    let oc: std.codec.Codec[Old] = std.codec.make(code.describe(old_put), code.describe(old_take),
-        code.describe(old_schema), 8u64)
+    let oc: std.codec.Codec[
+        Old,
+    ] = std.codec.make(
+        code.describe(old_put),
+        code.describe(old_take),
+        code.describe(old_schema),
+        8u64,
+    )
     let accounts = store.declare_table(mut d, "accounts", std.codec.key_u64(), oc)?
     store.finish(mut d, take accounts)
 }
 
 pub fn law_rows_normalized(c: Clock, r: Random) -> bool waits {
-    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
-        store.default_settings())))
+    let mut db = result
+        .unwrap(store.memory(
+        c,
+        r,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+    ))
     let old = result.unwrap(store.bind_declaration(mut db, Migrate, padded_accounts))
-    let nc: std.codec.Codec[New] = std.codec.make(code.describe(new_put), code.describe(new_take),
-        code.describe(new_schema), 16u64)
-    let first = store.run(mut db, None, old, fn(mut tx, call_env) -> Result[(), store.Error] {
-        store.put(mut tx, call_env, 1u64, Old(balance: 10u64))
-    })
+    let nc: std.codec.Codec[
+        New,
+    ] = std.codec.make(
+        code.describe(new_put),
+        code.describe(new_take),
+        code.describe(new_schema),
+        16u64,
+    )
+    let first = store.run(
+        mut db,
+        None,
+        old,
+        fn(mut tx, call_env) -> Result[(), store.Error] {
+            store.put(mut tx, call_env, 1u64, Old(balance: 10u64))
+        },
+    )
     match take first {
         Ok(Committed(_)) => (),
         _ => return false,
@@ -145,33 +172,55 @@ pub fn law_rows_normalized(c: Clock, r: Random) -> bool waits {
         Error(_) => return false,
     }
     let ca: std.codec.Codec[u32] = std.codec.of()
-    let result_schema = result.unwrap(query_result_schema(std.codec.of_unit(), result.unwrap(
-        account_slots())))
-    let (take key, _) = result.unwrap(described_result(code.identity(code.describe(accounts_q)),
-        None, Query, None, ca, take result_schema))
+    let result_schema = result
+        .unwrap(query_result_schema(std.codec.of_unit(), result.unwrap(account_slots())))
+    let (
+        take key,
+        _,
+    ) = result
+        .unwrap(described_result(
+        code.identity(code.describe(accounts_q)),
+        None,
+        Query,
+        None,
+        ca,
+        take result_schema,
+    ))
     let mut bound_registry = take reg
     result.unwrap(bind_query_slots(mut bound_registry, h))
-    let mut b = Board(r: take bound_registry, h: arc.new(take h), read_handle: result.unwrap(
-        store.reader(db, 0u64)), reads: publisher_reads(), base: RowsAt(store.snapshot(db)),
-        newest: None, subs: subscriptions())
+    let mut b = Board(
+        r: take bound_registry,
+        h: arc.new(take h),
+        read_handle: result.unwrap(store.reader(db, 0u64)),
+        reads: publisher_reads(),
+        base: RowsAt(store.snapshot(db)),
+        newest: None,
+        subs: subscriptions(),
+    )
     // G3: the initial result, from span_changes, holds row 1 normalized from schema 0.
     let initial = at_base(mut b, 0u64, 7u32, take key, no_arg())
-    if list.len(owe_completes(owe_content_view(initial))) != 1u64 || list.len(owe_content_view(
-        initial).rows) != 1u64 || !row_is(owe_content_view(initial).rows[0], account_key(1u8),
-        account_value(10u8, 7u8)) {
+    if list.len(owe_completes(owe_content_view(initial))) != 1u64
+        || list.len(owe_content_view(initial).rows) != 1u64
+        || !row_is(owe_content_view(initial).rows[0], account_key(1u8), account_value(10u8, 7u8)) {
         return false
     }
     // G2: row 2, put at schema 1, arrives from changes with the same normalization.
-    let second = store.run(mut db, None, current, fn(mut tx, call_env) -> Result[(), store.Error] {
-        store.put(mut tx, call_env, 2u64, New(balance: 20u64, bonus: 9u64))
-    })
+    let second = store.run(
+        mut db,
+        None,
+        current,
+        fn(mut tx, call_env) -> Result[(), store.Error] {
+            store.put(mut tx, call_env, 2u64, New(balance: 20u64, bonus: 9u64))
+        },
+    )
     match take second {
         Ok(Committed(_)) => (),
         _ => return false,
     }
     let owes = step(mut b, db)
-    list.len(owes) == 1u64 && list.len(owe_content_view(owes[0]).rows) == 1u64 && row_is(
-        owe_content_view(owes[0]).rows[0], account_key(2u8), account_value(20u8, 9u8))
+    list.len(owes) == 1u64
+        && list.len(owe_content_view(owes[0]).rows) == 1u64
+        && row_is(owe_content_view(owes[0]).rows[0], account_key(2u8), account_value(20u8, 9u8))
 }
 
 fn faulting_new_take(b: Bytes, mut at: u64) -> Result[New, std.codec.DecodeError] {
@@ -191,37 +240,71 @@ fn projection_place(mut r: Registry[(), Ah]) -> Result[(), RegisterError] {
 }
 
 fn faulting_projection(c: Clock, r: Random, balance: u64) -> bool waits {
-    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
-        store.default_settings())))
-    let nc: std.codec.Codec[New] = std.codec.make(code.describe(new_put), code.describe(
-        faulting_new_take), code.describe(new_schema), 16u64)
+    let mut db = result
+        .unwrap(store.memory(
+        c,
+        r,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+    ))
+    let nc: std.codec.Codec[
+        New,
+    ] = std.codec.make(
+        code.describe(new_put),
+        code.describe(faulting_new_take),
+        code.describe(new_schema),
+        16u64,
+    )
     let old = result.unwrap(store.bind_declaration(mut db, Migrate, old_accounts))
-    let _ = result.unwrap(store.run(mut db, None, (store.copy_env(balance), store.copy_env(old)),
+    let _ = result
+        .unwrap(store.run(
+        mut db,
+        None,
+        (store.copy_env(balance), store.copy_env(old)),
         fn(mut tx, call_env) -> Result[(), store.Error] {
-        store.put(mut tx, call_env.1, 1u64, Old(balance: call_env.0))
-    }))
+            store.put(mut tx, call_env.1, 1u64, Old(balance: call_env.0))
+        },
+    ))
     let current = result.unwrap(store.table(mut db, "accounts", std.codec.key_u64(), nc))
     let h = Ah(t: clone(current))
     let reg = result.unwrap(placed(code.describe(projection_place), 1048576u64))
     let ca: std.codec.Codec[u32] = std.codec.of()
-    let result_schema = result.unwrap(query_result_schema(std.codec.of_unit(), result.unwrap(
-        account_slots())))
-    let (take key, _) = result.unwrap(described_result(code.identity(code.describe(accounts_q)),
-        None, Query, None, ca, take result_schema))
+    let result_schema = result
+        .unwrap(query_result_schema(std.codec.of_unit(), result.unwrap(account_slots())))
+    let (
+        take key,
+        _,
+    ) = result
+        .unwrap(described_result(
+        code.identity(code.describe(accounts_q)),
+        None,
+        Query,
+        None,
+        ca,
+        take result_schema,
+    ))
     let mut bound_registry = take reg
     result.unwrap(bind_query_slots(mut bound_registry, h))
-    let mut b = Board(r: take bound_registry, h: arc.new(take h), read_handle: result.unwrap(
-        store.reader(db, 0u64)), reads: publisher_reads(), base: RowsAt(store.snapshot(db)),
-        newest: None, subs: subscriptions())
+    let mut b = Board(
+        r: take bound_registry,
+        h: arc.new(take h),
+        read_handle: result.unwrap(store.reader(db, 0u64)),
+        reads: publisher_reads(),
+        base: RowsAt(store.snapshot(db)),
+        newest: None,
+        subs: subscriptions(),
+    )
     let o = at_base(mut b, 1u64, 7u32, take key, no_arg())
-    !owe_is_reset(o) && list.len(owe_content_view(o).rows) == 0u64 && list.len(owe_completes(
-        owe_content_view(o))) == 0u64 && list.len(owe_content_view(o).ended) == 1u64 &&
-        owe_content_view(o).ended[0].sub == 7u32 && ended_entry(b.subs, SubId(who: 1u64, sub: 7u32,
-        serial: 0u64)) && match owe_content_view(o).ended[0].outcome {
-        Failed(Raised(5u32)) => balance == 10u64,
-        Failed(OutOfTime(4096u64)) => balance == 11u64,
-        _ => false,
-    }
+    !owe_is_reset(o)
+        && list.len(owe_content_view(o).rows) == 0u64
+        && list.len(owe_completes(owe_content_view(o))) == 0u64
+        && list.len(owe_content_view(o).ended) == 1u64
+        && owe_content_view(o).ended[0].sub == 7u32
+        && ended_entry(b.subs, SubId(who: 1u64, sub: 7u32, serial: 0u64))
+        && match owe_content_view(o).ended[0].outcome {
+            Failed(Raised(5u32)) => balance == 10u64,
+            Failed(OutOfTime(4096u64)) => balance == 11u64,
+            _ => false,
+        }
 }
 
 // The old stored layout takes the reader path and executes application code. The faulted

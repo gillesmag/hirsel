@@ -40,10 +40,12 @@ fn stalled(mut f: Flow, s: Sink[u64]) -> bool waits {
 
 fn failed(take f: Flow, stage: u32, k: u64) -> bool waits {
     match flow.finish(take f) {
-        Error(e) => e.stage == stage && e.key == k && match e.halt {
-            Failed => true,
-            _ => false
-        },
+        Error(e) => e.stage == stage
+            && e.key == k
+            && match e.halt {
+                Failed => true,
+                _ => false
+            },
         Ok(()) => false
     }
 }
@@ -107,14 +109,21 @@ fn equal_keys() -> u64 waits {
     let (s, out) = u64_sink(mut f)
     let a = result.unwrap(flow.port(mut f, out, 2))
     let b = result.unwrap(flow.port(mut f, out, 2))
-    if !(pushed(mut f, b, 5, 1) && pushed(mut f, a, 5, 2) && pushed(mut f, b, 6, 3) && pushed(mut f,
-        a, 6, 4)) {
+    if !(
+        pushed(mut f, b, 5, 1)
+            && pushed(mut f, a, 5, 2)
+            && pushed(mut f, b, 6, 3)
+            && pushed(mut f, a, 6, 4)
+    ) {
         return 1
     }
     flow.end(mut f, a)
     flow.end(mut f, b)
-    if saw_item(mut f, s, 5, 0, 2) && saw_item(mut f, s, 5, 1, 1) && saw_item(mut f, s, 6, 0, 4) &&
-        saw_item(mut f, s, 6, 1, 3) && ended(mut f, s) {
+    if saw_item(mut f, s, 5, 0, 2)
+        && saw_item(mut f, s, 5, 1, 1)
+        && saw_item(mut f, s, 6, 0, 4)
+        && saw_item(mut f, s, 6, 1, 3)
+        && ended(mut f, s) {
         42
     } else {
         2
@@ -144,8 +153,8 @@ fn frontier() -> u64 waits {
 fn failure_frontier(mark: bool) -> bool waits {
     let mut f = flow.new()
     let (s, out) = u64_sink(mut f)
-    let into = result.unwrap(flow.stage(mut f, out, 4, bytes 0, steps 1000, (), code.describe(
-        hide_and_fail)))
+    let into = result
+        .unwrap(flow.stage(mut f, out, 4, bytes 0, steps 1000, (), code.describe(hide_and_fail)))
     let a = result.unwrap(flow.port(mut f, into, 4))
     let b = result.unwrap(flow.port(mut f, out, 1))
     if !pushed(mut f, b, 10, 10) {
@@ -165,8 +174,11 @@ fn failure_frontier(mark: bool) -> bool waits {
         return false
     }
     flow.end(mut f, a)
-    saw_item(mut f, s, 10, 1, 10) && saw_item(mut f, s, 20, 0, 20) && dropped(mut f, s, 0, 25) &&
-        ended(mut f, s) && failed(take f, 0, 25)
+    saw_item(mut f, s, 10, 1, 10)
+        && saw_item(mut f, s, 20, 0, 20)
+        && dropped(mut f, s, 0, 25)
+        && ended(mut f, s)
+        && failed(take f, 0, 25)
 }
 
 fn failure_frontiers() -> u64 waits {
@@ -180,8 +192,8 @@ fn failure_frontiers() -> u64 waits {
 fn closed_timing() -> u64 waits {
     let mut f = flow.new()
     let (_, out) = u64_sink(mut f)
-    let into = result.unwrap(flow.stage(mut f, out, 4, bytes 0, steps 1000, (), code.describe(
-        fail_at_3)))
+    let into = result
+        .unwrap(flow.stage(mut f, out, 4, bytes 0, steps 1000, (), code.describe(fail_at_3)))
     let p = result.unwrap(flow.port(mut f, into, 2))
     let mut key: u64 = 1
     while key <= 5 {
@@ -199,10 +211,10 @@ fn closed_timing() -> u64 waits {
 fn dead_credit() -> u64 waits {
     let mut f = flow.new()
     let (s, out) = u64_sink(mut f)
-    let a = result.unwrap(flow.stage(mut f, out, 1, bytes 0, steps 1000, (), code.describe(
-        fail_first)))
-    let b = result.unwrap(flow.stage(mut f, a, 1, bytes 0, steps 1000, (), code.describe(
-        identity_stage)))
+    let a = result
+        .unwrap(flow.stage(mut f, out, 1, bytes 0, steps 1000, (), code.describe(fail_first)))
+    let b = result
+        .unwrap(flow.stage(mut f, a, 1, bytes 0, steps 1000, (), code.describe(identity_stage)))
     let p = result.unwrap(flow.port(mut f, b, 2))
     let mut key: u64 = 1
     while key <= 5 {
@@ -225,8 +237,8 @@ fn dead_credit() -> u64 waits {
 fn per_port_credit() -> u64 waits {
     let mut f = flow.new()
     let (s, out) = u64_sink(mut f)
-    let into = result.unwrap(flow.stage(mut f, out, 4, bytes 0, steps 1000, (), code.describe(
-        fail_at_2)))
+    let into = result
+        .unwrap(flow.stage(mut f, out, 4, bytes 0, steps 1000, (), code.describe(fail_at_2)))
     let a = result.unwrap(flow.port(mut f, into, 1))
     let b = result.unwrap(flow.port(mut f, into, 1))
     if !(pushed(mut f, b, 3, 3) && pushed(mut f, a, 1, 1) && pushed(mut f, a, 2, 2)) {
@@ -243,8 +255,10 @@ fn per_port_credit() -> u64 waits {
         Closed(6) => (),
         _ => return 4
     }
-    if saw_item(mut f, s, 1, 0, 1) && dropped(mut f, s, 0, 2) && ended(mut f, s) && failed(take f,
-        0, 2) {
+    if saw_item(mut f, s, 1, 0, 1)
+        && dropped(mut f, s, 0, 2)
+        && ended(mut f, s)
+        && failed(take f, 0, 2) {
         42
     } else {
         5
@@ -254,8 +268,8 @@ fn per_port_credit() -> u64 waits {
 fn error_priority() -> u64 waits {
     let mut f = flow.new()
     let (_, out) = u64_sink(mut f)
-    let into = result.unwrap(flow.stage(mut f, out, 1, bytes 0, steps 1000, (), code.describe(
-        fail_first)))
+    let into = result
+        .unwrap(flow.stage(mut f, out, 1, bytes 0, steps 1000, (), code.describe(fail_first)))
     let p = result.unwrap(flow.port(mut f, into, 1))
     if !pushed(mut f, p, 5, 5) {
         return 1
@@ -302,8 +316,8 @@ fn seal() -> u64 waits {
 fn finish_failure() -> u64 waits {
     let mut f = flow.new()
     let (_, out) = u64_sink(mut f)
-    let into = result.unwrap(flow.stage(mut f, out, 1, bytes 0, steps 1000, (), code.describe(
-        divide_stage)))
+    let into = result
+        .unwrap(flow.stage(mut f, out, 1, bytes 0, steps 1000, (), code.describe(divide_stage)))
     let p = result.unwrap(flow.port(mut f, into, 1))
     if !pushed(mut f, p, 7, 0) {
         return 1
@@ -319,8 +333,8 @@ fn finish_failure() -> u64 waits {
 fn last_mark() -> u64 waits {
     let mut f = flow.new()
     let (s, out) = u64_sink(mut f)
-    let into = result.unwrap(flow.stage(mut f, out, 1, bytes 0, steps 1000, (), code.describe(
-        none_stage)))
+    let into = result
+        .unwrap(flow.stage(mut f, out, 1, bytes 0, steps 1000, (), code.describe(none_stage)))
     let p = result.unwrap(flow.port(mut f, into, 1))
     if pushed(mut f, p, 1, 1) && stalled(mut f, s) {
         42
@@ -332,8 +346,8 @@ fn last_mark() -> u64 waits {
 fn empty_stage_case(end: bool) -> bool waits {
     let mut f = flow.new()
     let (s, out) = u64_sink(mut f)
-    let into = result.unwrap(flow.stage(mut f, out, 1, bytes 0, steps 1000, (), code.describe(
-        identity_stage)))
+    let into = result
+        .unwrap(flow.stage(mut f, out, 1, bytes 0, steps 1000, (), code.describe(identity_stage)))
     let a = result.unwrap(flow.port(mut f, into, 1))
     let b = result.unwrap(flow.port(mut f, out, 1))
     if !pushed(mut f, b, 3, 17) {
@@ -366,17 +380,19 @@ fn empty_stage() -> u64 waits {
 fn forwarded_failure() -> u64 waits {
     let mut f = flow.new()
     let (s, out) = u64_sink(mut f)
-    let a = result.unwrap(flow.stage(mut f, out, 4, bytes 0, steps 1000, (), code.describe(
-        increment_stage)))
-    let b = result.unwrap(flow.stage(mut f, a, 4, bytes 0, steps 1000, (), code.describe(
-        fail_at_7)))
+    let a = result
+        .unwrap(flow.stage(mut f, out, 4, bytes 0, steps 1000, (), code.describe(increment_stage)))
+    let b = result
+        .unwrap(flow.stage(mut f, a, 4, bytes 0, steps 1000, (), code.describe(fail_at_7)))
     let p = result.unwrap(flow.port(mut f, b, 4))
     if !(pushed(mut f, p, 5, 5) && pushed(mut f, p, 7, 7) && pushed(mut f, p, 9, 9)) {
         return 1
     }
     flow.end(mut f, p)
-    if saw_item(mut f, s, 5, 0, 6) && dropped(mut f, s, 0, 7) && ended(mut f, s) && failed(take f,
-        1, 7) {
+    if saw_item(mut f, s, 5, 0, 6)
+        && dropped(mut f, s, 0, 7)
+        && ended(mut f, s)
+        && failed(take f, 1, 7) {
         42
     } else {
         2
@@ -386,8 +402,8 @@ fn forwarded_failure() -> u64 waits {
 fn advance_through_stage() -> u64 waits {
     let mut f = flow.new()
     let (s, out) = u64_sink(mut f)
-    let into = result.unwrap(flow.stage(mut f, out, 1, bytes 0, steps 1000, (), code.describe(
-        identity_stage)))
+    let into = result
+        .unwrap(flow.stage(mut f, out, 1, bytes 0, steps 1000, (), code.describe(identity_stage)))
     let a = result.unwrap(flow.port(mut f, into, 1))
     let b = result.unwrap(flow.port(mut f, out, 2))
     flow.advance(mut f, a, 10)
@@ -428,8 +444,8 @@ fn copied_end() -> u64 waits {
 fn finish_drains_full_sink() -> u64 waits {
     let mut f = flow.new()
     let (_, out) = u64_sink(mut f)
-    let into = result.unwrap(flow.stage(mut f, out, 1, bytes 0, steps 1000, (), code.describe(
-        identity_stage)))
+    let into = result
+        .unwrap(flow.stage(mut f, out, 1, bytes 0, steps 1000, (), code.describe(identity_stage)))
     let p = result.unwrap(flow.port(mut f, into, 5))
     let mut key: u64 = 1
     while key <= 5 {

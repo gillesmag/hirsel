@@ -52,8 +52,10 @@ fn check_size[T](c: codec.Codec[T], x: T) -> bool {
     let Ok(Ok(())) = fit else {
         return false
     }
-    list.len(full) == n + 1 && list.capacity(full) == cap && full[0u64] == 0x5a && list.slice(full,
-        1, n + 1) == reference
+    list.len(full) == n + 1
+        && list.capacity(full) == cap
+        && full[0u64] == 0x5a
+        && list.slice(full, 1, n + 1) == reference
 }
 
 type Analytics: codec {
@@ -82,14 +84,19 @@ fn exact_bounded_encoding() -> bool {
     let mut payload: Bytes = list.new()
     for i in 0u64 .. 33 {
         let x = Analytics(id: i, name: string.from("λ"), payload: clone(payload))
-        if !check_size(analytics, x) || !check_size(codec.of_bytes(), payload) || !check_size(pair,
-            (i, clone(payload))) {
+        if !check_size(analytics, x)
+            || !check_size(codec.of_bytes(), payload)
+            || !check_size(pair, (i, clone(payload))) {
             return false
         }
         list.push(mut payload, int.truncate(i))
     }
-    let c = codec.make(code.describe(validation_encode), code.describe(codec.take_u64),
-        code.describe(describe_word), 8)
+    let c = codec.make(
+        code.describe(validation_encode),
+        code.describe(codec.take_u64),
+        code.describe(describe_word),
+        8,
+    )
     let mut target: Bytes = list.with_capacity(16)
     list.push(mut target, 0x5au8)
     let length = bound bytes 0 {
@@ -99,9 +106,14 @@ fn exact_bounded_encoding() -> bool {
         codec.encode_bounded(c, mut target, 999, 16)
     }
     match (length, refused) {
-        (Ok(Error(CountOverflow(4294967296))), Ok(Error(Unencodable(CountOverflow(4294967296))))) =>
-            check_size(codec.of_unit(), ()) && check_size(codec.of_string(), "") && check_size(c,
-            12) && target == b"Z" && list.capacity(target) == 16,
+        (
+            Ok(Error(CountOverflow(4294967296))),
+            Ok(Error(Unencodable(CountOverflow(4294967296)))),
+        ) => check_size(codec.of_unit(), ())
+            && check_size(codec.of_string(), "")
+            && check_size(c, 12)
+            && target == b"Z"
+            && list.capacity(target) == 16,
         _ => false
     }
 }
@@ -142,8 +154,10 @@ type InlineFields: codec + key {
 // expect: run derived_inline_fields() = true
 fn derived_inline_fields() -> bool {
     let c: codec.Codec[InlineFields] = codec.of()
-    let value = InlineFields(words: [0x01020304, 0x05060708, 0x090a0b0c], octets: [[0x11, 0x22],[
-        0x33, 0x44]])
+    let value = InlineFields(
+        words: [0x01020304, 0x05060708, 0x090a0b0c],
+        octets: [[0x11, 0x22], [0x33, 0x44]],
+    )
     let wire = b"\x04\x03\x02\x01\x08\x07\x06\x05\x0c\x0b\x0a\x09\x11\x22\x33\x44"
     let schema: codec.Codec[Inline[Inline[u8, 2], 2]] = codec.of()
     let expected_schema =
@@ -152,8 +166,15 @@ fn derived_inline_fields() -> bool {
     let empty: codec.Codec[Inline[u32, 0]] = codec.of()
     let mut written: Bytes = list.new()
     result.unwrap(codec.schema(schema, mut written))
-    fixed_round_trip(c, value, wire) && check_size(c, value) && codec.least(c) == 16 && written ==
-        expected_schema && fixed_round_trip(own,[string.from("a"), string.from("bc")],
-        b"\x01\x00\x00\x00a\x02\x00\x00\x00bc") && fixed_round_trip(empty,[], b"") && codec.least(
-        empty) == 0
+    fixed_round_trip(c, value, wire)
+        && check_size(c, value)
+        && codec.least(c) == 16
+        && written == expected_schema
+        && fixed_round_trip(
+            own,
+            [string.from("a"), string.from("bc")],
+            b"\x01\x00\x00\x00a\x02\x00\x00\x00bc",
+        )
+        && fixed_round_trip(empty, [], b"")
+        && codec.least(empty) == 0
 }

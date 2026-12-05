@@ -10,12 +10,17 @@ type TieredManifestRestore {
 }
 
 fn tiered_manifest_restore(page_record: manifest.PageManifest) -> TieredManifestRestore {
-    TieredManifestRestore(next_node: page_record.next_stamp - 1, limits: page_record.limits,
-        total: page_record.account_tiered)
+    TieredManifestRestore(
+        next_node: page_record.next_stamp - 1,
+        limits: page_record.limits,
+        total: page_record.account_tiered,
+    )
 }
 
-pub fn journal_replay_manifest(take state: pages.State, page_record: manifest.PageManifest) ->
-    Result[JournalReplay, types.Failure] {
+pub fn journal_replay_manifest(
+    take state: pages.State,
+    page_record: manifest.PageManifest,
+) -> Result[JournalReplay, types.Failure] {
     let restore = tiered_manifest_restore(page_record)
     let mut replay = journal_replay(take state, restore.next_node, restore.limits)?
     replay.streams_max = page_record.streams_max
@@ -29,8 +34,9 @@ pub type ReplayDescriptor {
     seq_bounds: Option[pages.LogBoundsRep]
 }
 
-pub fn journal_collection_descriptor(raw: Bytes) -> (page_descriptor.CollectionKind, Option[
-    ReplayDescriptor], u64) {
+pub fn journal_collection_descriptor(
+    raw: Bytes,
+) -> (page_descriptor.CollectionKind, Option[ReplayDescriptor], u64) {
     let descriptor = pages.collection_descriptor(raw)
     let counts = if descriptor.residency == ResidentTiered {
         Some(tiered_replay_descriptor(raw, descriptor))
@@ -57,8 +63,12 @@ pub fn prior_row_charge(key: Bytes, prior: u32) -> u64 {
     62 + format.round8(list.len(key)) + format.round8(width)
 }
 
-pub fn replay_charge(file: String, before: u64, removed: u64, added: u64) -> Result[u64,
-    types.Failure] {
+pub fn replay_charge(
+    file: String,
+    before: u64,
+    removed: u64,
+    added: u64,
+) -> Result[u64, types.Failure] {
     let Some(remaining) = int.checked_sub(before, removed) else {
         return Error(format.disk_fault(file, 0, Malformed))
     }

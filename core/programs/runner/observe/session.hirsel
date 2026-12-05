@@ -12,10 +12,17 @@ pub type State {
 }
 
 pub fn state() -> State {
-    State(versions: map.new(), live: map.new(), complete: map.new(), retired: map.new(),
-        issued: map.new(), w3: observe.count("W3", Safety, false, false, false), w4: observe.count(
-        "W4", Safety, false, false, false), w5: observe.count("W5", Safety, false, false, false),
-        index: 0u64)
+    State(
+        versions: map.new(),
+        live: map.new(),
+        complete: map.new(),
+        retired: map.new(),
+        issued: map.new(),
+        w3: observe.count("W3", Safety, false, false, false),
+        w4: observe.count("W4", Safety, false, false, false),
+        w5: observe.count("W5", Safety, false, false, false),
+        index: 0u64,
+    )
 }
 
 fn sub_key(conn: u64, id: u64) -> Bytes {
@@ -54,8 +61,14 @@ pub fn step(mut s: State, e: observe.Obs) {
             let tag = result.unwrap(std.codec.take_u32(w.frame, mut at))
             if tag == 6u32 {
                 let frames: std.codec.Codec[runner.Frame] = std.codec.of()
-                let Batch(at_version, _, _, groups, _, _) = result.unwrap(std.codec.decode(frames,
-                    w.frame)) else {
+                let Batch(
+                    at_version,
+                    _,
+                    _,
+                    groups,
+                    _,
+                    _,
+                ) = result.unwrap(std.codec.decode(frames, w.frame)) else {
                     fail("observe session: tag 6 is not a Batch")
                 }
                 version(mut s, w.conn, at_version)

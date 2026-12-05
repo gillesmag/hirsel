@@ -15,24 +15,37 @@ fn check_normalization_part(part: String) -> bool {
         let c3 = normalization_column(part, mut at)
         let c4 = normalization_column(part, mut at)
         let c5 = normalization_column(part, mut at)
-        if !check_normalization_forms(c1, c2, c3, c4, c5) || !check_normalization_forms(c2, c2, c3,
-            c4, c5) || !check_normalization_forms(c3, c2, c3, c4, c5) || !check_normalization_forms(
-            c4, c4, c5, c4, c5) || !check_normalization_forms(c5, c4, c5, c4, c5) {
+        if !check_normalization_forms(c1, c2, c3, c4, c5)
+            || !check_normalization_forms(c2, c2, c3, c4, c5)
+            || !check_normalization_forms(c3, c2, c3, c4, c5)
+            || !check_normalization_forms(c4, c4, c5, c4, c5)
+            || !check_normalization_forms(c5, c4, c5, c4, c5) {
             return false
         }
     }
     true
 }
 
-fn check_normalization_forms(s: String, nfc: String, nfd: String, nfkc: String, nfkd: String) ->
-    bool {
+fn check_normalization_forms(
+    s: String,
+    nfc: String,
+    nfd: String,
+    nfkc: String,
+    nfkd: String,
+) -> bool {
     let mut out = string.new()
-    normalizes_to(mut out, s, NFC, nfc) && normalizes_to(mut out, s, NFD, nfd) && normalizes_to(
-        mut out, s, NFKC, nfkc) && normalizes_to(mut out, s, NFKD, nfkd)
+    normalizes_to(mut out, s, NFC, nfc)
+        && normalizes_to(mut out, s, NFD, nfd)
+        && normalizes_to(mut out, s, NFKC, nfkc)
+        && normalizes_to(mut out, s, NFKD, nfkd)
 }
 
-fn normalizes_to(mut out: String, s: String, form: string.NormalizationForm, expected: String) ->
-    bool {
+fn normalizes_to(
+    mut out: String,
+    s: String,
+    form: string.NormalizationForm,
+    expected: String,
+) -> bool {
     string.clear(mut out)
     string.push_normalized(mut out, s, form)
     out == expected
@@ -152,7 +165,10 @@ fn unicode_normalization_conformance_part5() -> bool {
     check_normalization_part(PART5)
 }
 
-const PART1_OMITTED: Inline[(u32, u32), 899] =[
+const PART1_OMITTED: Inline[
+    (u32, u32),
+    899,
+] = [
     (0x0, 0xa0),
     (0xa1, 0xa8),
     (0xa9, 0xaa),

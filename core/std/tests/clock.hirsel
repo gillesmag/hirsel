@@ -93,11 +93,16 @@ fn suspended_node_boot_clock(tasks: Tasks) -> bool waits {
     let mut clocks = sim.world.clocks(mut world)
     let (index, node) = sim.world.drifting(mut clocks, 1000, 0, 250_000)
     sim.world.pause_at(mut clocks, index, 100, 301)
-    let driver = task.spawn(tasks, bytes 65536, BootDrive(clocks: take clocks, tasks),
-        drive_boot_clocks)
+    let driver = task.spawn(
+        tasks,
+        bytes 65536,
+        BootDrive(clocks: take clocks, tasks),
+        drive_boot_clocks,
+    )
     host.sleep_until(base, 150)
-    let during = host.mono_ns(node) == 1125 && clock.boot_ns(node) == 1187 && clock.boot_ns(base) ==
-        150
+    let during = host.mono_ns(node) == 1125
+        && clock.boot_ns(node) == 1187
+        && clock.boot_ns(base) == 150
     host.sleep_until(base, 352)
     let after = host.mono_ns(node) == 1188 && clock.boot_ns(node) == 1440
     host.sleep_until(base, 353)

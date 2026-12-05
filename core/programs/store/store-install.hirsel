@@ -3,17 +3,23 @@ fn accept_cutover(mut db: Db, request: Cutover) -> Result[KeptImport, DeployErro
     if !is_disk(db) {
         return Error(ExportMismatch)
     }
-    let final_item = Ticket(store: db.store, open: open_number(db), mark: Journal(db.frame_seq, 0,
-        0))
+    let final_item = Ticket(
+        store: db.store,
+        open: open_number(db),
+        mark: Journal(db.frame_seq, 0, 0),
+    )
     deploy_result(durable(mut db, final_item))?
     let Some(take staged) = take_kept_import(mut db) else {
         return Error(ExportMismatch)
     }
     let agrees = {
         let base = view staged.meta.base
-        staged.digest == request.digest && base.attempt == request.attempt && base.opened ==
-            open_number(db) && base.store_hi == db.store.hi && base.store_lo == db.store.lo &&
-            base.branch == 0
+        staged.digest == request.digest
+            && base.attempt == request.attempt
+            && base.opened == open_number(db)
+            && base.store_hi == db.store.hi
+            && base.store_lo == db.store.lo
+            && base.branch == 0
     }
     if !agrees {
         return Error(ExportMismatch)
@@ -32,17 +38,34 @@ pub fn cutover_settled(mut db: Db) -> Result[bool, Error] {
     Ok(covered(db, Journal(db.frame_seq, 0, 0)))
 }
 
-fn install_prepared[V](mut db: Db, request: Cutover, current_activation: u64, old_describe: Bytes,
-    release_codec: std.codec.Codec[V], release_from: fn(Db, PreparedTarget, Inline[u8, 32]) ->
-    Result[(V, ReplyExpiry), DeployError], target_binding: Option[Inline[u8, 32]],
-    before_cut: scoped fn() -> bool) -> Result[u64, DeployError] waits {
+fn install_prepared[V](
+    mut db: Db,
+    request: Cutover,
+    current_activation: u64,
+    old_describe: Bytes,
+    release_codec: std.codec.Codec[V],
+    release_from: fn(Db, PreparedTarget, Inline[u8, 32]) -> Result[(V, ReplyExpiry), DeployError],
+    target_binding: Option[Inline[u8, 32]],
+    before_cut: scoped fn() -> bool,
+) -> Result[u64, DeployError] waits {
     let KeptImport(inner: take staged) = accept_cutover(mut db, request)?
-    let transfer.KeptImportRep(meta: take kept_meta, tree: take tree, ranges: take kept,
-        delta: take delta, rewrites: take rewrites, ..) = take staged
-    let transfer.PreparedMeta(base: take base, target: take wanted_target, next_table, ..) =
-        take kept_meta
-    if pages.holder_heads(db.holders)[0].head != base.head || catalog.next_table_id(db.schema) !=
-        base.next_table || current_activation != base.activation {
+    let transfer.KeptImportRep(
+        meta: take kept_meta,
+        tree: take tree,
+        ranges: take kept,
+        delta: take delta,
+        rewrites: take rewrites,
+        ..,
+    ) = take staged
+    let transfer.PreparedMeta(
+        base: take base,
+        target: take wanted_target,
+        next_table,
+        ..,
+    ) = take kept_meta
+    if pages.holder_heads(db.holders)[0].head != base.head
+        || catalog.next_table_id(db.schema) != base.next_table
+        || current_activation != base.activation {
         return Error(Drift)
     }
     let target = prepared_target_from_rep(take wanted_target)
@@ -51,8 +74,9 @@ fn install_prepared[V](mut db: Db, request: Cutover, current_activation: u64, ol
             return Error(Store(LimitsDiffer(db.limits)))
         }
     }
-    if let Some(problem) = types.journal_floor(target.checkpoint_bytes, target.journal_limit,
-        db.limits.frame) {
+    if let Some(
+        problem,
+    ) = types.journal_floor(target.checkpoint_bytes, target.journal_limit, db.limits.frame) {
         return Error(FullNew(Journal(problem)))
     }
     let (take release, take expiry) = release_from(db, target, request.digest)?
@@ -71,15 +95,15 @@ fn install_prepared[V](mut db: Db, request: Cutover, current_activation: u64, ol
         if let CatalogSeqTable(counter) = view record.record {
             if record.id >= base.next_table {
                 let roots = view schema_change.schema.roots
-                if maintenance.collection_rows(roots.collections, record.id) != 0 ||
-                    maintenance.collection_rows(roots.collections, counter) != 0 {
+                if maintenance.collection_rows(roots.collections, record.id) != 0
+                    || maintenance.collection_rows(roots.collections, counter) != 0 {
                     return Error(ImportMalformed)
                 }
             }
         }
     }
-    let has_tiered = pages.tiered_collections(schema_change.schema.roots.collections.root) ||
-        store_has_tiered(db)
+    let has_tiered = pages.tiered_collections(schema_change.schema.roots.collections.root)
+        || store_has_tiered(db)
     let started_pager = if has_tiered {
         if pager.has_requests(db.pager) {
             false
@@ -97,8 +121,11 @@ fn install_prepared[V](mut db: Db, request: Cutover, current_activation: u64, ol
         return Error(take problem)
     }
     // STORE-SPEC §1.2: a release activates only over Public indexes.
-    if let Some(take name) = deploy_result(failure_result_from_rep(maintenance.unready_index(
-        schema_change.schema.roots.catalog)))? {
+    if let Some(
+        take name,
+    ) = deploy_result(failure_result_from_rep(maintenance.unready_index(
+        schema_change.schema.roots.catalog,
+    )))? {
         if started_pager {
             stop_residency_pager(mut db)
         }
@@ -106,8 +133,9 @@ fn install_prepared[V](mut db: Db, request: Cutover, current_activation: u64, ol
     }
     let tiered_reserve = tiered_plan_reserve(disk_state(db).options)
     schema_change.schema.next_table = next_table
-    schema_change.schema.live = install_account(db, schema_change.schema.roots, import_pin_slot(
-        db))?
+    schema_change
+        .schema
+        .live = install_account(db, schema_change.schema.roots, import_pin_slot(db))?
     let admitted_before = if has_tiered {
         int.saturating_add(schema_change.schema.live, tiered_reserve)
     } else {
@@ -128,10 +156,18 @@ fn install_prepared[V](mut db: Db, request: Cutover, current_activation: u64, ol
     }
     let prior = deploy_result(failure_result_from_rep(types.copied(old_describe)))?
     deploy_result(stage_reply_expiry(mut installation, expiry))?
-    deploy_result(stage_activation(mut installation, release_at, Some(take prior), target.describe,
-        release_codec, release))?
-    installation.plan.schema.live = install_account(db, installation.plan.schema.roots,
-        import_pin_slot(db))?
+    deploy_result(stage_activation(
+        mut installation,
+        release_at,
+        Some(take prior),
+        target.describe,
+        release_codec,
+        release,
+    ))?
+    installation
+        .plan
+        .schema
+        .live = install_account(db, installation.plan.schema.roots, import_pin_slot(db))?
     let admitted_after = if has_tiered {
         int.saturating_add(installation.plan.schema.live, tiered_reserve)
     } else {
@@ -145,20 +181,37 @@ fn install_prepared[V](mut db: Db, request: Cutover, current_activation: u64, ol
         return Error(Expired)
     }
     db.accounting.ceiling = disk_limit
-    let limits = manifest.TargetLimits(resident: target.resident_limit, pack: target.pack_bytes,
-        checkpoint: target.checkpoint_bytes, journal: target.journal_limit, frame: db.limits.frame,
-        tiered_reserve: tiered_reserve, has_tiered: has_tiered)
-    edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-        transfer.set_target(mut state.transfer, Some(limits))
-    })
+    let limits = manifest.TargetLimits(
+        resident: target.resident_limit,
+        pack: target.pack_bytes,
+        checkpoint: target.checkpoint_bytes,
+        journal: target.journal_limit,
+        frame: db.limits.frame,
+        tiered_reserve: tiered_reserve,
+        has_tiered: has_tiered,
+    )
+    edit_disk(
+        mut db.disk,
+        scoped fn(mut state: DiskState) {
+            transfer.set_target(mut state.transfer, Some(limits))
+        },
+    )
     let StagedMigration(plan: take ready, ..) = take installation
     // The same cut drops the import pin: the installed main now holds its pages.
     let import_slot = import_pin_slot(db)
-    let installed = publish_schema_plan_binding(mut db, take ready, activation_update, import_slot,
-        1)
-    edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-        transfer.set_target(mut state.transfer, None)
-    })
+    let installed = publish_schema_plan_binding(
+        mut db,
+        take ready,
+        activation_update,
+        import_slot,
+        1,
+    )
+    edit_disk(
+        mut db.disk,
+        scoped fn(mut state: DiskState) {
+            transfer.set_target(mut state.transfer, None)
+        },
+    )
     match take installed {
         Ok(_) => Ok(release_at),
         Error(Full(cause)) => {
@@ -177,29 +230,70 @@ fn install_prepared[V](mut db: Db, request: Cutover, current_activation: u64, ol
 }
 
 // The runner has paused admission and settled its workers before this call.
-pub fn perform_cutover[V](mut db: Db, request: Cutover, current_activation: u64,
-    old_describe: Bytes, release_codec: std.codec.Codec[V], release_from: fn(Db, PreparedTarget,
-    Inline[u8, 32]) -> Result[(V, ReplyExpiry), DeployError], before_cut: scoped fn() -> bool) ->
-    Result[u64, DeployError] waits {
-    perform_cutover_with(mut db, request, current_activation, old_describe, release_codec,
-        release_from, None, before_cut)
+pub fn perform_cutover[V](
+    mut db: Db,
+    request: Cutover,
+    current_activation: u64,
+    old_describe: Bytes,
+    release_codec: std.codec.Codec[V],
+    release_from: fn(Db, PreparedTarget, Inline[u8, 32]) -> Result[(V, ReplyExpiry), DeployError],
+    before_cut: scoped fn() -> bool,
+) -> Result[u64, DeployError] waits {
+    perform_cutover_with(
+        mut db,
+        request,
+        current_activation,
+        old_describe,
+        release_codec,
+        release_from,
+        None,
+        before_cut,
+    )
 }
 
 /// Installs a validated preparation and publishes the object store's release binding with it.
-pub fn perform_bound_cutover[V](mut db: Db, request: Cutover, current_activation: u64,
-    old_describe: Bytes, release_codec: std.codec.Codec[V], release_from: fn(Db, PreparedTarget,
-    Inline[u8, 32]) -> Result[(V, ReplyExpiry), DeployError], target_binding: Inline[u8, 32],
-    before_cut: scoped fn() -> bool) -> Result[u64, DeployError] waits {
-    perform_cutover_with(mut db, request, current_activation, old_describe, release_codec,
-        release_from, Some(target_binding), before_cut)
+pub fn perform_bound_cutover[V](
+    mut db: Db,
+    request: Cutover,
+    current_activation: u64,
+    old_describe: Bytes,
+    release_codec: std.codec.Codec[V],
+    release_from: fn(Db, PreparedTarget, Inline[u8, 32]) -> Result[(V, ReplyExpiry), DeployError],
+    target_binding: Inline[u8, 32],
+    before_cut: scoped fn() -> bool,
+) -> Result[u64, DeployError] waits {
+    perform_cutover_with(
+        mut db,
+        request,
+        current_activation,
+        old_describe,
+        release_codec,
+        release_from,
+        Some(target_binding),
+        before_cut,
+    )
 }
 
-fn perform_cutover_with[V](mut db: Db, request: Cutover, current_activation: u64,
-    old_describe: Bytes, release_codec: std.codec.Codec[V], release_from: fn(Db, PreparedTarget,
-    Inline[u8, 32]) -> Result[(V, ReplyExpiry), DeployError], target_binding: Option[Inline[u8,
-    32]], before_cut: scoped fn() -> bool) -> Result[u64, DeployError] waits {
-    let outcome = install_prepared(mut db, request, current_activation, old_describe, release_codec,
-        release_from, target_binding, before_cut)
+fn perform_cutover_with[V](
+    mut db: Db,
+    request: Cutover,
+    current_activation: u64,
+    old_describe: Bytes,
+    release_codec: std.codec.Codec[V],
+    release_from: fn(Db, PreparedTarget, Inline[u8, 32]) -> Result[(V, ReplyExpiry), DeployError],
+    target_binding: Option[Inline[u8, 32]],
+    before_cut: scoped fn() -> bool,
+) -> Result[u64, DeployError] waits {
+    let outcome = install_prepared(
+        mut db,
+        request,
+        current_activation,
+        old_describe,
+        release_codec,
+        release_from,
+        target_binding,
+        before_cut,
+    )
     if is_disk(db) {
         forget_import(mut db)
     }
@@ -207,11 +301,14 @@ fn perform_cutover_with[V](mut db: Db, request: Cutover, current_activation: u64
 }
 
 fn forget_import(mut db: Db) {
-    db.accounting.ceiling = edit_disk(mut db.disk, scoped fn(mut state: DiskState) -> u64 {
-        transfer.forget_import(mut state.transfer)
-        if let ObjectBackend(mut writer) = state.backend {
-            object_writer.set_export_lifetime(mut writer, None)
-        }
-        state.options.resident_limit
-    })
+    db.accounting.ceiling = edit_disk(
+        mut db.disk,
+        scoped fn(mut state: DiskState) -> u64 {
+            transfer.forget_import(mut state.transfer)
+            if let ObjectBackend(mut writer) = state.backend {
+                object_writer.set_export_lifetime(mut writer, None)
+            }
+            state.options.resident_limit
+        },
+    )
 }

@@ -2,9 +2,11 @@
 // expect: accept
 // hand-derived run: returned() = 7
 fn returned() -> u64 {
-    match isolate(fn() -> u64 {
-        7
-    }) {
+    match isolate(
+        fn() -> u64 {
+            7
+        },
+    ) {
         Ok(Ok(v)) => v,
         _ => 0,
     }
@@ -14,9 +16,11 @@ fn returned() -> u64 {
 // charged after the Causes value is discarded (the isolate law's 32-byte case).
 // hand-derived run: caught() = 1 | used 32
 fn caught() -> u64 {
-    match isolate(fn() -> u64 {
-        fail("x")
-    }) {
+    match isolate(
+        fn() -> u64 {
+            fail("x")
+        },
+    ) {
         Ok(Error(_)) => 1,
         _ => 0,
     }

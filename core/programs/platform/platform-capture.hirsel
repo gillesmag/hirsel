@@ -64,8 +64,13 @@ fn capture_stage(mut h: Host, name: String, take stage: CaptureStage) {
     }
 }
 
-fn capture_fail(mut h: Host, name: String, class: operator.Class, why: String, mut out: List[
-    launcher.Request]) {
+fn capture_fail(
+    mut h: Host,
+    name: String,
+    class: operator.Class,
+    why: String,
+    mut out: List[launcher.Request],
+) {
     if let Some(c) = map.remove(mut h.captures, name) {
         refuse(mut h, c.conn, class, why)
         list.push(mut out, Release(c.attempt))
@@ -73,8 +78,15 @@ fn capture_fail(mut h: Host, name: String, class: operator.Class, why: String, m
     }
 }
 
-fn capture_ask(mut h: Host, conn: u64, name: String, incarnation: Option[u64], ms: u64, now: Now,
-    mut out: List[launcher.Request]) waits {
+fn capture_ask(
+    mut h: Host,
+    conn: u64,
+    name: String,
+    incarnation: Option[u64],
+    ms: u64,
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
     let g = match selected_group(h, name, incarnation) {
         Ok(take row) => take row,
         Error(e) => {
@@ -91,9 +103,14 @@ fn capture_ask(mut h: Host, conn: u64, name: String, incarnation: Option[u64], m
         return
     }
     let v = vol_read(h, name)
-    if !h.binds_sent || map.contains(h.captures, name) || option.is_some(capture_owner(h, conn)) ||
-        option.is_some(g.capture_gen) || option.is_some(v.prep) || option.is_some(v.cut) ||
-        option.is_some(v.backup) || option.is_some(running_admission(v)) {
+    if !h.binds_sent
+        || map.contains(h.captures, name)
+        || option.is_some(capture_owner(h, conn))
+        || option.is_some(g.capture_gen)
+        || option.is_some(v.prep)
+        || option.is_some(v.cut)
+        || option.is_some(v.backup)
+        || option.is_some(running_admission(v)) {
         refuse(mut h, conn, BusyClass, "the group has an operation in progress")
         return
     }
@@ -105,8 +122,11 @@ fn capture_ask(mut h: Host, conn: u64, name: String, incarnation: Option[u64], m
         refuse(mut h, conn, ConflictClass, "the ordinary generation is not ready")
         return
     }
-    if option.is_some(g.retiring) || option.is_some(g.record) || selected.assembly != g.assembly ||
-        selected.activation != g.activation || option.is_some(g.recovery) {
+    if option.is_some(g.retiring)
+        || option.is_some(g.record)
+        || selected.assembly != g.assembly
+        || selected.activation != g.activation
+        || option.is_some(g.recovery) {
         refuse(mut h, conn, ConflictClass, "capture requires the installed ordinary generation")
         return
     }
@@ -131,13 +151,17 @@ fn capture_ask(mut h: Host, conn: u64, name: String, incarnation: Option[u64], m
     }
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(t), store.copy_env(name)), fn(mut tx, e) ->
-            Result[launcher.Attempt, Refused] {
-            if option.is_some(st(store.fetch(tx, e.0.active, e.1))?) {
-                return Error(Busy(0u64))
-            }
-            fresh_attempt(mut tx, e.0)
-        })
+        store.run(
+            mut h.db,
+            None,
+            (store.copy_env(t), store.copy_env(name)),
+            fn(mut tx, e) -> Result[launcher.Attempt, Refused] {
+                if option.is_some(st(store.fetch(tx, e.0.active, e.1))?) {
+                    return Error(Busy(0u64))
+                }
+                fresh_attempt(mut tx, e.0)
+            },
+        )
     }
     let a = match decided(mut h, take made) {
         Ok(a) => a,
@@ -147,16 +171,49 @@ fn capture_ask(mut h: Host, conn: u64, name: String, incarnation: Option[u64], m
         },
     }
     let group = group_of(name, g.incarnation)
-    save_capture(mut h, Capture(conn, group: clone(group), old: gen, activation: g.activation,
-        ordinary: clone(g.assembly), companion: list.new(), attempt: a, duration_ns, drained: false,
-        stage: Checking))
-    list.push(mut out, Admit(take group, a, RecordingOf(clone(g.assembly)), launcher.Approvals(
-        recording: true, foreign: list.new(), exec: list.new(), workdir: string.from(g.workdir),
-        old: Some(clone(g.assembly)), packages: clone(g.packages), publish: None), deadline))
+    save_capture(
+        mut h,
+        Capture(
+            conn,
+            group: clone(group),
+            old: gen,
+            activation: g.activation,
+            ordinary: clone(g.assembly),
+            companion: list.new(),
+            attempt: a,
+            duration_ns,
+            drained: false,
+            stage: Checking,
+        ),
+    )
+    list.push(
+        mut out,
+        Admit(
+            take group,
+            a,
+            RecordingOf(clone(g.assembly)),
+            launcher.Approvals(
+                recording: true,
+                foreign: list.new(),
+                exec: list.new(),
+                workdir: string.from(g.workdir),
+                old: Some(clone(g.assembly)),
+                packages: clone(g.packages),
+                publish: None,
+            ),
+            deadline,
+        ),
+    )
 }
 
-fn capture_admitted(mut h: Host, name: String, a: launcher.Attempt, summary: launcher.Summary,
-    display: String, mut out: List[launcher.Request]) waits {
+fn capture_admitted(
+    mut h: Host,
+    name: String,
+    a: launcher.Attempt,
+    summary: launcher.Summary,
+    display: String,
+    mut out: List[launcher.Request],
+) waits {
     let Some(c) = capture_of(h, name) else {
         return
     }
@@ -197,23 +254,41 @@ fn capture_built(mut h: Host, name: String, key: Bytes, mut out: List[launcher.R
     }
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(t), store.copy_env(name), store.copy_env(c.group),
-            store.copy_env(c.old), store.copy_env(c.ordinary), store.copy_env(c.activation),
-            store.copy_env(key)), fn(mut tx, e) -> Result[(), Refused] {
-            if option.is_some(st(store.fetch(tx, e.0.active, e.1))?) {
-                return Error(Busy(0u64))
-            }
-            let (found, gen) = remark(mut tx, e.0, e.1)?
-            if found.incarnation != e.2.incarnation || gen - 1 != e.3 || found.assembly != e.4 ||
-                found.activation != e.5 || option.is_some(found.record) {
-                return Error(Exists)
-            }
-            let mut g = found
-            g.capture_gen = Some(gen)
-            st(store.put(mut tx, e.0.groups, e.1, g))?
-            st(store.put(mut tx, e.0.pins, recording_id(g.incarnation, gen),
-                Pin(assembly: clone(e.6), expires: 18446744073709551615u64)))
-        })
+        store.run(
+            mut h.db,
+            None,
+            (
+                store.copy_env(t),
+                store.copy_env(name),
+                store.copy_env(c.group),
+                store.copy_env(c.old),
+                store.copy_env(c.ordinary),
+                store.copy_env(c.activation),
+                store.copy_env(key),
+            ),
+            fn(mut tx, e) -> Result[(), Refused] {
+                if option.is_some(st(store.fetch(tx, e.0.active, e.1))?) {
+                    return Error(Busy(0u64))
+                }
+                let (found, gen) = remark(mut tx, e.0, e.1)?
+                if found.incarnation != e.2.incarnation
+                    || gen - 1 != e.3
+                    || found.assembly != e.4
+                    || found.activation != e.5
+                    || option.is_some(found.record) {
+                    return Error(Exists)
+                }
+                let mut g = found
+                g.capture_gen = Some(gen)
+                st(store.put(mut tx, e.0.groups, e.1, g))?
+                st(store.put(
+                    mut tx,
+                    e.0.pins,
+                    recording_id(g.incarnation, gen),
+                    Pin(assembly: clone(e.6), expires: 18446744073709551615u64),
+                ))
+            },
+        )
     }
     list.push(mut out, Release(c.attempt))
     if let Error(e) = decided(mut h, take made) {
@@ -233,8 +308,14 @@ fn capture_restore(mut h: Host, name: String, mut out: List[launcher.Request]) w
     }
 }
 
-fn capture_ended(mut h: Host, g: GroupRow, child: launcher.Child, gen: u64, e: launcher.End,
-    mut out: List[launcher.Request]) -> bool waits {
+fn capture_ended(
+    mut h: Host,
+    g: GroupRow,
+    child: launcher.Child,
+    gen: u64,
+    e: launcher.End,
+    mut out: List[launcher.Request],
+) -> bool waits {
     let Some(fence) = g.capture_gen else {
         return false
     }
@@ -261,13 +342,33 @@ fn capture_ended(mut h: Host, g: GroupRow, child: launcher.Child, gen: u64, e: l
                 let ordinary: Bytes = clone(c.ordinary)
                 let a = c.attempt
                 // The explicit monotonic timer owns the stop. Disable idle unloading.
-                let Start(take launch) = serving_launch(name, g, fence, g.activation, recording,
-                    0u64, None, None, (None, false)) else {
+                let Start(
+                    take launch,
+                ) = serving_launch(
+                    name,
+                    g,
+                    fence,
+                    g.activation,
+                    recording,
+                    0u64,
+                    None,
+                    None,
+                    (None, false),
+                ) else {
                     fail("expected a serving launch")
                 }
-                set_run(mut h, name, Some(Run(gen: fence, phase: Requested,
-                    selected: launcher.Selection(activation: g.activation,
-                    assembly: clone(recording)))))
+                set_run(
+                    mut h,
+                    name,
+                    Some(Run(
+                        gen: fence,
+                        phase: Requested,
+                        selected: launcher.Selection(
+                            activation: g.activation,
+                            assembly: clone(recording),
+                        ),
+                    )),
+                )
                 let mut selected: Capture = clone(c)
                 selected.drained = false
                 selected.stage = StartingCapture
@@ -287,8 +388,12 @@ fn capture_ended(mut h: Host, g: GroupRow, child: launcher.Child, gen: u64, e: l
             return true
         }
     }
-    capture_fail(mut h, name, ConflictClass,
-        "generation \(gen) ended before capture completed: \(status_text(e.status))", mut out)
+    capture_fail(
+        mut h,
+        name,
+        ConflictClass, "generation \(gen) ended before capture completed: \(status_text(e.status))",
+        mut out,
+    )
     capture_restore(mut h, name, mut out)
     true
 }
@@ -315,10 +420,12 @@ fn capture_timer(h: Host, prior: Option[u64]) -> Option[u64] {
     let mut first = prior
     for (_, c) in h.captures {
         if let Timing(at) = c.stage {
-            first = Some(match first {
-                Some(t) => order.min(t, at),
-                None => at
-            })
+            first = Some(
+                match first {
+                    Some(t) => order.min(t, at),
+                    None => at
+                },
+            )
         }
     }
     first
@@ -329,8 +436,10 @@ fn capture_tick(mut h: Host, now: Now, mut out: List[launcher.Request]) {
     for (name, c) in h.captures {
         if let Timing(at) = c.stage {
             if at <= now.mono_ns {
-                list.push(mut out,
-                    Command(child_of(name, c.group.incarnation, c.old + 1), HostDrain))
+                list.push(
+                    mut out,
+                    Command(child_of(name, c.group.incarnation, c.old + 1), HostDrain),
+                )
                 list.push(mut due, string.from(name))
             }
         }

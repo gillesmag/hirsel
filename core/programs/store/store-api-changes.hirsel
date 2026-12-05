@@ -20,34 +20,70 @@ fn admit_change(mut out: ChangeOutput, key: Bytes, width: u64) -> Result[bool, E
     failure_result_from_rep(read.admit_change(mut out, key, width))
 }
 
-fn walk_page_changes(mut out: ChangeOutput, before: Option[View[pages.PageTree]],
-    after: pages.PageTree, low: Option[Bytes], high: Option[Bytes]) -> Result[(), Error] {
+fn walk_page_changes(
+    mut out: ChangeOutput,
+    before: Option[View[pages.PageTree]],
+    after: pages.PageTree,
+    low: Option[Bytes],
+    high: Option[Bytes],
+) -> Result[(), Error] {
     failure_result_from_rep(read.walk_page_changes(mut out, before, after, low, high, map.new()))
 }
 
-fn page_change_rows(mut out: ChangeOutput, id: u32, mut left: page_walk.Walk,
-    mut right: page_walk.Walk, high: Option[Bytes]) -> Result[bool, Error] {
+fn page_change_rows(
+    mut out: ChangeOutput,
+    id: u32,
+    mut left: page_walk.Walk,
+    mut right: page_walk.Walk,
+    high: Option[Bytes],
+) -> Result[bool, Error] {
     failure_result_from_rep(read.page_change_rows(mut out, id, mut left, mut right, high))
 }
 
 fn changes_from_output(take out: ChangeOutput) -> Changes {
-    let read.ChangeOutput(rows: take rows, trimmed: take trimmed, bounds: take changed_bounds,
-        incarnations: take incarnations, ..) = take out
-    Changes(rows: take rows, trimmed: take trimmed, bounds: take changed_bounds,
-        incarnations: take incarnations)
+    let read.ChangeOutput(
+        rows: take rows,
+        trimmed: take trimmed,
+        bounds: take changed_bounds,
+        incarnations: take incarnations,
+        ..,
+    ) = take out
+    Changes(
+        rows: take rows,
+        trimmed: take trimmed,
+        bounds: take changed_bounds,
+        incarnations: take incarnations,
+    )
 }
 
-fn compare_page_collections(before: pages.PageTree, after: pages.PageTree) -> Result[Changes,
-    Error] {
-    let out = failure_result_from_rep(read.compare_page_collections(before, after, change_row,
-        trimmed_span))?
+fn compare_page_collections(
+    before: pages.PageTree,
+    after: pages.PageTree,
+) -> Result[Changes, Error] {
+    let out = failure_result_from_rep(read.compare_page_collections(
+        before,
+        after,
+        change_row,
+        trimmed_span,
+    ))?
     Ok(changes_from_output(take out))
 }
 
-fn catch_up_compare_collections(before: pages.PageTree, after: pages.PageTree, skip_ids: List[
-    u32]) -> Result[(Changes, List[pager.TieredRowDiff]), Error] {
-    let (take out, take deferred) = failure_result_from_rep(read.catch_up_compare_collections(
-        before, after, skip_ids, change_row, trimmed_span))?
+fn catch_up_compare_collections(
+    before: pages.PageTree,
+    after: pages.PageTree,
+    skip_ids: List[u32],
+) -> Result[(Changes, List[pager.TieredRowDiff]), Error] {
+    let (
+        take out,
+        take deferred,
+    ) = failure_result_from_rep(read.catch_up_compare_collections(
+        before,
+        after,
+        skip_ids,
+        change_row,
+        trimmed_span,
+    ))?
     Ok((changes_from_output(take out), take deferred))
 }
 
@@ -73,51 +109,94 @@ pub type ChangePage {
     next: Option[Bytes]
 }
 
-pub fn changes_page(r: Reader, a: Option[Snapshot], b: Snapshot, lo: Bytes, hi: Bytes, l: Limits) ->
-    Result[ChangePage, Error] waits {
+pub fn changes_page(
+    r: Reader,
+    a: Option[Snapshot],
+    b: Snapshot,
+    lo: Bytes,
+    hi: Bytes,
+    l: Limits,
+) -> Result[ChangePage, Error] waits {
     read_access(r, b)?
     if let Some(before) = a {
         read_access(r, before)?
     }
     page_limits(l)?
     if let Some(base) = a {
-        if !types.same(base.store.hi, base.store.lo, b.store.hi, b.store.lo) || base.open !=
-            b.open || base.domain != b.domain {
+        if !types.same(base.store.hi, base.store.lo, b.store.hi, b.store.lo)
+            || base.open != b.open
+            || base.domain != b.domain {
             return Error(Foreign)
         }
         if snapshot_paged(base) || snapshot_paged(b) {
-            let out = tiered_changes(r, base, b, Some(clone(lo)), Some(clone(hi)), Some(l),
-                incarnation_ranges(base, b, Some(view hi))?)?
-            let read.ChangeOutput(rows: take rows, trimmed: take trimmed,
-                bounds: take changed_bounds, incarnations: take incarnations, next: take resume,
-                ..) = take out
-            return Ok(ChangePage(changes: take rows, trimmed: take trimmed,
-                bounds: take changed_bounds, incarnations: take incarnations, next: take resume))
+            let out = tiered_changes(
+                r,
+                base,
+                b,
+                Some(clone(lo)),
+                Some(clone(hi)),
+                Some(l),
+                incarnation_ranges(base, b, Some(view hi))?,
+            )?
+            let read.ChangeOutput(
+                rows: take rows,
+                trimmed: take trimmed,
+                bounds: take changed_bounds,
+                incarnations: take incarnations,
+                next: take resume,
+                ..,
+            ) = take out
+            return Ok(ChangePage(
+                changes: take rows,
+                trimmed: take trimmed,
+                bounds: take changed_bounds,
+                incarnations: take incarnations,
+                next: take resume,
+            ))
         }
     } else if lo < hi {
         if let Some(inventory) = view b.roots.collections.paging {
             return snapshot_tiered_initial_changes(r, b, inventory, lo, hi, l)
         }
     }
-    disk_allocation(scoped fn() -> Result[ChangePage, Error] {
-        let mut out = change_output(Some(l))
-        if lo < hi {
-            let low: Option[Bytes] = Some(clone(lo))
-            let high: Option[Bytes] = Some(clone(hi))
-            match a {
-                None => walk_page_changes(mut out, None, b.roots.collections, low, high)?,
-                Some(base) => {
-                    let resets = incarnation_ranges(base, b, Some(view hi))?
-                    failure_result_from_rep(read.walk_page_changes(mut out, Some(
-                        view base.roots.collections), b.roots.collections, low, high, resets))?
-                },
+    disk_allocation(
+        scoped fn() -> Result[ChangePage, Error] {
+            let mut out = change_output(Some(l))
+            if lo < hi {
+                let low: Option[Bytes] = Some(clone(lo))
+                let high: Option[Bytes] = Some(clone(hi))
+                match a {
+                    None => walk_page_changes(mut out, None, b.roots.collections, low, high)?,
+                    Some(base) => {
+                        let resets = incarnation_ranges(base, b, Some(view hi))?
+                        failure_result_from_rep(read.walk_page_changes(
+                            mut out,
+                            Some(view base.roots.collections),
+                            b.roots.collections,
+                            low,
+                            high,
+                            resets,
+                        ))?
+                    },
+                }
             }
-        }
-        let read.ChangeOutput(rows: take rows, trimmed: take trimmed, bounds: take changed_bounds,
-            incarnations: take incarnations, next: take resume, ..) = take out
-        Ok(ChangePage(changes: take rows, trimmed: take trimmed, bounds: take changed_bounds,
-            incarnations: take incarnations, next: take resume))
-    })
+            let read.ChangeOutput(
+                rows: take rows,
+                trimmed: take trimmed,
+                bounds: take changed_bounds,
+                incarnations: take incarnations,
+                next: take resume,
+                ..,
+            ) = take out
+            Ok(ChangePage(
+                changes: take rows,
+                trimmed: take trimmed,
+                bounds: take changed_bounds,
+                incarnations: take incarnations,
+                next: take resume,
+            ))
+        },
+    )
 }
 
 // A table and the indexes owned by this incarnation each occupy a disjoint
@@ -141,8 +220,9 @@ fn table_identities(s: Snapshot) -> Result[Map[u32, TableIdentity], Error] {
     let mut found: Map[u32, TableIdentity] = map.new()
     let mut rows = failure_result_from_rep(catalog.named_catalog(s.roots.catalog, NamedPrefix))?
     // Unbounded: the cursor advances to the end of the catalog.
-    while let Some((key, raw)) = failure_result_from_rep(catalog.next_page_range(
-        mut rows))? forever {
+    while let Some(
+        (key, raw),
+    ) = failure_result_from_rep(catalog.next_page_range(mut rows))? forever {
         let c = decode_catalog(raw)?
         if let CatalogTable = view c.record {
             let origin = indexes.table_origin(c)
@@ -153,18 +233,28 @@ fn table_identities(s: Snapshot) -> Result[Map[u32, TableIdentity], Error] {
             if map.contains(found, first) {
                 return Error(failure_from_rep(pages.malformed(0)))
             }
-            map.insert(mut found, first, TableIdentity(name: failure_result_from_rep(
-                catalog.catalog_collection_name(key))?, id: c.id, built: origin != None))
+            map.insert(
+                mut found,
+                first,
+                TableIdentity(
+                    name: failure_result_from_rep(catalog.catalog_collection_name(key))?,
+                    id: c.id,
+                    built: origin != None,
+                ),
+            )
         }
     }
     Ok(take found)
 }
 
-fn incarnation_ranges(a: Snapshot, b: Snapshot, hi: Option[View[Bytes]]) -> Result[Map[u32, Option[
-    Incarnation]], Error] {
+fn incarnation_ranges(
+    a: Snapshot,
+    b: Snapshot,
+    hi: Option[View[Bytes]],
+) -> Result[Map[u32, Option[Incarnation]], Error] {
     let mut ranges: Map[u32, Option[Incarnation]] = map.new()
-    if a.domain == b.domain && pages.tree_stamp(a.roots.catalog) == pages.tree_stamp(
-        b.roots.catalog) {
+    if a.domain == b.domain
+        && pages.tree_stamp(a.roots.catalog) == pages.tree_stamp(b.roots.catalog) {
         return Ok(take ranges)
     }
     let old = table_identities(a)?
@@ -215,14 +305,25 @@ fn incarnation_ranges(a: Snapshot, b: Snapshot, hi: Option[View[Bytes]]) -> Resu
                     continue
                 }
             }
-            anchor = Some(order.max(id, match anchor {
-                Some(value) => value,
-                None => 0u32
-            }))
+            anchor = Some(order.max(
+                id,
+                match anchor {
+                    Some(value) => value,
+                    None => 0u32
+                },
+            ))
         }
         if let Some(id) = anchor {
-            map.insert(mut ranges, id, Some(read.Incarnation(table: take name, before: before,
-                after: after, collections: take ids)))
+            map.insert(
+                mut ranges,
+                id,
+                Some(read.Incarnation(
+                    table: take name,
+                    before: before,
+                    after: after,
+                    collections: take ids,
+                )),
+            )
         }
     }
     Ok(take ranges)
@@ -231,8 +332,11 @@ fn incarnation_ranges(a: Snapshot, b: Snapshot, hi: Option[View[Bytes]]) -> Resu
 /// Tables replaced between two captures of one open. A follower can compare
 /// these catalog identities across a checkpoint, even when row stamps belong
 /// to different domains.
-pub fn changed_incarnations(r: Reader, a: Snapshot, b: Snapshot) -> Result[List[Incarnation],
-    Error] waits {
+pub fn changed_incarnations(
+    r: Reader,
+    a: Snapshot,
+    b: Snapshot,
+) -> Result[List[Incarnation], Error] waits {
     read_access(r, a)?
     read_access(r, b)?
     if !types.same(a.store.hi, a.store.lo, b.store.hi, b.store.lo) || a.open != b.open {
@@ -245,8 +349,11 @@ pub fn changed_incarnations(r: Reader, a: Snapshot, b: Snapshot) -> Result[List[
             list.push(mut events, take event)
         }
     }
-    list.sort(mut events, fn(x: Incarnation, y: Incarnation) -> Order {
-        list.compare_bytes(string.as_bytes(x.table), string.as_bytes(y.table))
-    })
+    list.sort(
+        mut events,
+        fn(x: Incarnation, y: Incarnation) -> Order {
+            list.compare_bytes(string.as_bytes(x.table), string.as_bytes(y.table))
+        },
+    )
     Ok(take events)
 }

@@ -10,10 +10,20 @@ fn cursor_law_rows(mut db: Db, t: Table[u64, u64], row_count: u64) -> Result[(),
     }
     let first = pages.holder_next_node(db.holders) + 1
     let mut ids = first
-    pages.edit_head_collection(mut db.holders, 0, scoped fn(mut tree: pages.PageTree) -> Result[(),
-        Error] {
-        failure_result_from_rep(catalog.bulk_collection(mut tree, t.id, 1, rows, first, mut ids))
-    })?
+    pages.edit_head_collection(
+        mut db.holders,
+        0,
+        scoped fn(mut tree: pages.PageTree) -> Result[(), Error] {
+            failure_result_from_rep(catalog.bulk_collection(
+                mut tree,
+                t.id,
+                1,
+                rows,
+                first,
+                mut ids,
+            ))
+        },
+    )?
     pages.set_next_node(mut db.holders, ids - 1)
     Ok(())
 }
@@ -55,8 +65,8 @@ fn cursor_tx_model(tx: Tx, t: Table[u64, u64]) -> Result[(), Error] {
     for i in 0u64 .. 491 {
         let up = 20 + 2 * i
         let down = 1000 - 2 * i
-        if next_in(tx, mut forward)? != Some((up, up + 1)) || next_in(tx, mut backward)? != Some((
-            down, down + 1)) {
+        if next_in(tx, mut forward)? != Some((up, up + 1))
+            || next_in(tx, mut backward)? != Some((down, down + 1)) {
             fail("transaction cursors must match the model in both directions")
         }
     }
@@ -104,19 +114,21 @@ fn test_scan_cursor_parity(d: Dir, c: Clock, tasks: Tasks) -> Result[(), Error] 
     let mut db = test_db(c, 1073741824)
     let _ = law_table(mut db, "cursor", std.codec.key_u64(), std.codec.of_u64())?
     let t = table(mut db, "cursor", std.codec.key_u64(), std.codec.of_u64())?
-    for row_count in[0u64, 1u64, 512u64] {
+    for row_count in [0u64, 1u64, 512u64] {
         cursor_law_rows(mut db, t, row_count)?
         let s = snapshot(db)
-        for reverse in[false, true] {
+        for reverse in [false, true] {
             if !scan_matches_rows(s, t, 0, 2 * row_count, Unbounded, reverse) {
                 fail(
-                    "snapshot cursors must match the same model on empty, single-leaf and split trees")
+                    "snapshot cursors must match the same model on empty, single-leaf and split trees",
+                )
             }
         }
     }
     let s = snapshot(db)
-    let Seen(Seen(value: Ok(()), ..)) = look(law_reader(s), s, None, copy_env(t),
-        cursor_tx_model)? else {
+    let Seen(
+        Seen(value: Ok(()), ..),
+    ) = look(law_reader(s), s, None, copy_env(t), cursor_tx_model)? else {
         fail("transaction model must finish successfully")
     }
     cursor_pages_model(s, t)?
@@ -139,22 +151,38 @@ fn test_cursor_carries_in_collection_bound(c: Clock) -> Result[(), Error] {
     if list.len(carried) != 3 {
         fail("fixture must carry across the collection id's low byte")
     }
-    for reverse in[false, true] {
-        let Some(take opened) = failure_result_from_rep(catalog.collection_cursor(tree, id, low,
-            carried, reverse))? else {
+    for reverse in [false, true] {
+        let Some(
+            take opened,
+        ) = failure_result_from_rep(catalog.collection_cursor(
+            tree,
+            id,
+            low,
+            carried,
+            reverse,
+        ))? else {
             fail("the shortened upper bound includes this collection")
         }
         let mut rows = take opened
-        let item = page_layout.cursor_read(mut rows.walk, scoped fn(suffix: Bytes, raw: Bytes) ->
-            bool {
-            suffix == b"\xff" && raw == b"row"
-        })
+        let item = page_layout.cursor_read(
+            mut rows.walk,
+            scoped fn(suffix: Bytes, raw: Bytes) -> bool {
+                suffix == b"\xff" && raw == b"row"
+            },
+        )
         if item != Some(true) {
             fail("the shortened upper bound must keep the collection's last key")
         }
     }
-    if let Some(_) = failure_result_from_rep(catalog.collection_cursor(tree, id, carried,
-        failure_result_from_rep(catalog.prefix(id + 1))?, false))? {
+    if let Some(
+        _,
+    ) = failure_result_from_rep(catalog.collection_cursor(
+        tree,
+        id,
+        carried,
+        failure_result_from_rep(catalog.prefix(id + 1))?,
+        false,
+    ))? {
         fail("the shortened lower bound must exclude the entire collection")
     }
     Ok(())
@@ -164,8 +192,12 @@ fn scan_span_budget(s: Snapshot, t: Table[u64, u64]) -> Result[(), Error] waits 
     let read_handle = law_reader(s)
     let start = 20000u64
     let row_count = 1000u64
-    let opened = open_span_changes(read_handle, s, failure_result_from_rep(pager.log_key(t.id,
-        start))?, failure_result_from_rep(pager.log_key(t.id, start + 2 * row_count))?)?
+    let opened = open_span_changes(
+        read_handle,
+        s,
+        failure_result_from_rep(pager.log_key(t.id, start))?,
+        failure_result_from_rep(pager.log_key(t.id, start + 2 * row_count))?,
+    )?
     let observed = bound steps(150 * row_count - 1) {
         let mut rows = take opened
         let mut matches = true
@@ -201,15 +233,31 @@ fn scan_span_budget(s: Snapshot, t: Table[u64, u64]) -> Result[(), Error] waits 
 
 fn cursor_index_model(c: Clock) -> Result[(), Error] waits {
     let mut db = test_db(c, 1073741824)
-    let (t, ix) = law_indexed(mut db, "indexed cursor", std.codec.key_u64(), std.codec.of_u64(),
-        "by bucket", code.describe(assembly_bucket), std.codec.key_u64())?
-    let Committed(_) = run(mut db, None, copy_env(t), fn(mut tx: Tx, handle: Table[u64, u64]) ->
-        Result[(), Error] {
-        for key in 0u64 .. 512 {
-            put(mut tx, handle, key, key)?
-        }
-        Ok(())
-    })? else {
+    let (
+        t,
+        ix,
+    ) = law_indexed(
+        mut db,
+        "indexed cursor",
+        std.codec.key_u64(),
+        std.codec.of_u64(),
+        "by bucket",
+        code.describe(assembly_bucket),
+        std.codec.key_u64(),
+    )?
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        None,
+        copy_env(t),
+        fn(mut tx: Tx, handle: Table[u64, u64]) -> Result[(), Error] {
+            for key in 0u64 .. 512 {
+                put(mut tx, handle, key, key)?
+            }
+            Ok(())
+        },
+    )? else {
         fail("indexed cursor fixture must commit")
     }
     let s = snapshot(db)
@@ -230,22 +278,31 @@ fn cursor_index_model(c: Clock) -> Result[(), Error] waits {
 }
 
 fn cursor_check_merge(mut db: Db, t: Table[u64, u64]) -> Result[(), Error] waits {
-    let Committed(_) = run(mut db, None, copy_env(t), fn(mut tx: Tx, handle: Table[u64, u64]) ->
-        Result[(), Error] {
-        for key in 1u64 .. 511 {
-            let _ = delete(mut tx, handle, key)?
-        }
-        Ok(())
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        None,
+        copy_env(t),
+        fn(mut tx: Tx, handle: Table[u64, u64]) -> Result[(), Error] {
+            for key in 1u64 .. 511 {
+                let _ = delete(mut tx, handle, key)?
+            }
+            Ok(())
+        },
+    )? else {
         fail("collection deletes must commit")
     }
     let s = snapshot(db)
     let r = law_reader(s)
     let mut forward = scan(r, s, t, Unbounded, Unbounded)?
     let mut backward = scan_reverse(r, s, t, Unbounded, Unbounded)?
-    if next(r, mut forward)? != Some((0u64, 0u64)) || next(r, mut forward)? != Some((511u64,
-        511u64)) || next(r, mut forward)? != None || next(r, mut backward)? != Some((511u64,
-        511u64)) || next(r, mut backward)? != Some((0u64, 0u64)) || next(r, mut backward)? != None {
+    if next(r, mut forward)? != Some((0u64, 0u64))
+        || next(r, mut forward)? != Some((511u64, 511u64))
+        || next(r, mut forward)? != None
+        || next(r, mut backward)? != Some((511u64, 511u64))
+        || next(r, mut backward)? != Some((0u64, 0u64))
+        || next(r, mut backward)? != None {
         fail("table cursors must return only the two surviving rows after the merge")
     }
     Ok(())
@@ -269,31 +326,41 @@ fn test_fetch_current_schema(c: Clock) -> Result[(), Error] waits {
     let mut db = test_db(c, 1073741824)
     let _ = law_table(mut db, "accounts", std.codec.key_u64(), old_codec())?
     let old = table(mut db, "accounts", std.codec.key_u64(), old_codec())?
-    let Committed(_) = run(mut db, None, old, fn(mut tx, t) -> Result[(), Error] {
-        put(mut tx, t, 1, OldAccount(balance: 10))
-    })? else {
+    let Committed(_) = run(
+        mut db,
+        None,
+        old,
+        fn(mut tx, t) -> Result[(), Error] {
+            put(mut tx, t, 1, OldAccount(balance: 10))
+        },
+    )? else {
         fail("the old row must commit")
     }
     let current = table(mut db, "accounts", std.codec.key_u64(), new_codec())?
-    let Committed(_) = run(mut db, None, current, fn(mut tx, t) -> Result[(), Error] {
-        if let Older = fetch_current(tx, t, 1)? {} else {
-            fail("the stored row still uses its old layout")
-        }
-        if let Absent = fetch_current(tx, t, 2)? {} else {
-            fail("an absent row has no writer schema")
-        }
-        let Some(account) = fetch(tx, t, 1)? else {
-            fail("the old row must decode")
-        }
-        if account.balance != 10 || account.bonus != 7 {
-            fail("the older reader supplies bonus")
-        }
-        put(mut tx, t, 1, account)?
-        match fetch_current(tx, t, 1)? {
-            Current(payload) if payload == two_words(10, 7) => Ok(()),
-            _ => fail("a staged rewrite lends the new payload without its schema number"),
-        }
-    })? else {
+    let Committed(_) = run(
+        mut db,
+        None,
+        current,
+        fn(mut tx, t) -> Result[(), Error] {
+            if let Older = fetch_current(tx, t, 1)? {} else {
+                fail("the stored row still uses its old layout")
+            }
+            if let Absent = fetch_current(tx, t, 2)? {} else {
+                fail("an absent row has no writer schema")
+            }
+            let Some(account) = fetch(tx, t, 1)? else {
+                fail("the old row must decode")
+            }
+            if account.balance != 10 || account.bonus != 7 {
+                fail("the older reader supplies bonus")
+            }
+            put(mut tx, t, 1, account)?
+            match fetch_current(tx, t, 1)? {
+                Current(payload) if payload == two_words(10, 7) => Ok(()),
+                _ => fail("a staged rewrite lends the new payload without its schema number"),
+            }
+        },
+    )? else {
         fail("the rewrite must commit")
     }
     Ok(())

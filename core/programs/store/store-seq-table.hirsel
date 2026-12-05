@@ -8,8 +8,11 @@ pub opaque type SeqTable[V]: shareable + send {
     counter: SeqCounter
 }
 
-pub fn declare_seq_table[V](mut d: Declare, name: String, take value: std.codec.Codec[V]) -> Result[
-    TableDecl[u64, V], Error] {
+pub fn declare_seq_table[V](
+    mut d: Declare,
+    name: String,
+    take value: std.codec.Codec[V],
+) -> Result[TableDecl[u64, V], Error] {
     failure_result_from_rep(catalog.declaration_name(name))?
     declare_named_table(mut d, name, std.codec.key_u64(), take value, SequencePrefix)
 }
@@ -36,8 +39,11 @@ pub fn seq_key_span[V](t: SeqTable[V], lo: Bound[u64], hi: Bound[u64]) -> Result
     key_span(t.rows, lo, hi)
 }
 
-fn check_other_table_name(tree: pages.PageTree, name: String, tag: catalog.CatalogPrefix) -> Result[
-    (), Error] {
+fn check_other_table_name(
+    tree: pages.PageTree,
+    name: String,
+    tag: catalog.CatalogPrefix,
+) -> Result[(), Error] {
     let other: catalog.CatalogPrefix = if tag == SequencePrefix {
         NamedPrefix
     } else {
@@ -63,15 +69,20 @@ pub fn put_next[V](mut tx: Tx, t: SeqTable[V], v: V) -> Result[u64, Error] {
     if let Some(_) = fetch_bytes(tx, t.rows, id)? {
         return Error(seq_malformed())
     }
-    rollback_writes_on_error(mut tx, scoped fn(mut draft: Tx) -> Result[u64, Error] {
-        stage_seq_row(mut draft, t.rows, id, v, indexes)?
-        set_seq_counter(mut draft, t.counter, advanced)?
-        Ok(id)
-    })
+    rollback_writes_on_error(
+        mut tx,
+        scoped fn(mut draft: Tx) -> Result[u64, Error] {
+            stage_seq_row(mut draft, t.rows, id, v, indexes)?
+            set_seq_counter(mut draft, t.counter, advanced)?
+            Ok(id)
+        },
+    )
 }
 
-fn seq_counter_value(roots: pages.Roots, key: Bytes) -> Result[Option[View[Bytes]],
-    Error] in roots {
+fn seq_counter_value(
+    roots: pages.Roots,
+    key: Bytes,
+) -> Result[Option[View[Bytes]], Error] in roots {
     let Some(desc) = page_layout.lookup(roots.collections.root, key) else {
         return Error(seq_malformed())
     }
@@ -113,8 +124,13 @@ fn decode_seq_counter(raw: Bytes) -> Result[u64, Error] {
     Ok(std.codec.decode_at(std.codec.of_u64(), raw, 2) ?=> |_| seq_malformed())
 }
 
-fn stage_seq_row[V](mut tx: Tx, row: Table[u64, V], id: u64, v: V, registered: List[(u64,
-    indexes.Catalog)]) -> Result[(), Error] {
+fn stage_seq_row[V](
+    mut tx: Tx,
+    row: Table[u64, V],
+    id: u64,
+    v: V,
+    registered: List[(u64, indexes.Catalog)],
+) -> Result[(), Error] {
     let tail = txn.tx_frame_tail(tx.inner) == pages.OPEN_FRAME_TAIL
     let mut key = failure_result_from_rep(catalog.prefixed(row.id, 8, tail))?
     std.codec.encode_key(row.key, mut key, id)
@@ -139,18 +155,31 @@ pub fn seq_fetch[V](tx: Tx, t: SeqTable[V], id: u64) -> Result[Option[V], Error]
     fetch(tx, t.rows, id)
 }
 
-pub fn seq_get[V](r: Reader, s: Snapshot, t: SeqTable[V], id: u64) -> Result[Option[V],
-    Error] waits {
+pub fn seq_get[V](
+    r: Reader,
+    s: Snapshot,
+    t: SeqTable[V],
+    id: u64,
+) -> Result[Option[V], Error] waits {
     get(r, s, t.rows, id)
 }
 
-pub fn seq_range[V](tx: Tx, t: SeqTable[V], lo: Bound[u64], hi: Bound[u64]) -> Result[TxRows[u64,
-    V], Error] in tx {
+pub fn seq_range[V](
+    tx: Tx,
+    t: SeqTable[V],
+    lo: Bound[u64],
+    hi: Bound[u64],
+) -> Result[TxRows[u64, V], Error] in tx {
     range(tx, t.rows, lo, hi)
 }
 
-pub fn seq_scan[V](r: Reader, s: Snapshot, t: SeqTable[V], lo: Bound[u64], hi: Bound[u64]) ->
-    Result[Rows[u64, V], Error] waits {
+pub fn seq_scan[V](
+    r: Reader,
+    s: Snapshot,
+    t: SeqTable[V],
+    lo: Bound[u64],
+    hi: Bound[u64],
+) -> Result[Rows[u64, V], Error] waits {
     scan(r, s, t.rows, lo, hi)
 }
 
@@ -162,8 +191,11 @@ pub fn published_seq_value[V](t: SeqTable[V], c: Change) -> Result[Option[Bytes]
     published_value(t.rows, c)
 }
 
-fn check_declaration_kind(d: Declare, name: String, tag: catalog.CatalogPrefix) -> Result[(),
-    Error] {
+fn check_declaration_kind(
+    d: Declare,
+    name: String,
+    tag: catalog.CatalogPrefix,
+) -> Result[(), Error] {
     match check_other_table_name(d.plan.schema.roots.catalog, name, tag) {
         Error(Exists(take other)) => if let Migrate = d.mode {
             Error(Exists(take other))
@@ -174,8 +206,13 @@ fn check_declaration_kind(d: Declare, name: String, tag: catalog.CatalogPrefix) 
     }
 }
 
-fn stage_create_named[K, V](mut plan: SchemaPlan, name: String, key: std.codec.Key[K],
-    value: std.codec.Codec[V], tag: catalog.CatalogPrefix) -> Result[(), Error] {
+fn stage_create_named[K, V](
+    mut plan: SchemaPlan,
+    name: String,
+    key: std.codec.Key[K],
+    value: std.codec.Codec[V],
+    tag: catalog.CatalogPrefix,
+) -> Result[(), Error] {
     let k = stage_create_named_check(plan, name, tag)?
     let mut schema: Bytes = list.new()
     std.codec.schema(value, mut schema) ?=> |_| Schema(0)

@@ -13,5 +13,9 @@ fn pong(n: u64) -> u64 {
 }
 
 pub fn attack(seed: u64) -> Bytes {
-    if ping(seed) == 0 { b"bottom" } else { b"returned" }
+    if ping(seed) == 0 {
+        b"bottom"
+    } else {
+        b"returned"
+    }
 }

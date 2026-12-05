@@ -13,15 +13,24 @@ fn w_text[in r](take t: Writer[Text, in r]) -> Result[Child[Text], BuildError] {
 }
 
 fn w_val[in r](take w: Writer[J, in r]) -> Result[Child[J], BuildError] {
-    emit(take w, Str(emit(fn(take t: Writer[Text, in r]) -> Result[Child[Text], BuildError] {
-        w_text(take t)
-    })))
+    emit(
+        take w,
+        Str(emit(
+            fn(take t: Writer[Text, in r]) -> Result[Child[Text], BuildError] {
+                w_text(take t)
+            },
+        )),
+    )
 }
 
 fn make(r: Region, n: u64) -> Result[J in r, BuildError] {
-    match build_stream_in(r, bytes n, fn(take w: Writer[J, in r]) -> Result[Child[J], BuildError] {
-        w_val(take w)
-    }) {
+    match build_stream_in(
+        r,
+        bytes n,
+        fn(take w: Writer[J, in r]) -> Result[Child[J], BuildError] {
+            w_val(take w)
+        },
+    ) {
         Ok(take b) => Ok(finish(take b)),
         Error(e) => Error(e),
     }

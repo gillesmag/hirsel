@@ -15,8 +15,8 @@ fn ar1_rfc9106() -> bool {
     let Ok(()) = argon2.id(password, salt, key, data, cost, 32, mut out) else {
         return false
     }
-    out ==
-        b"\x42\x0d\x64\x0d\xf5\x8d\x78\x76\x6c\x08\xc0\x37\xa3\x4a\x8b\x53\xc9\xd0\x1e\xf0\x45\x2d\x75\xb6\x5e\xb5\x25\x20\xe9\x6b\x01\xe6\x59"
+    out
+        == b"\x42\x0d\x64\x0d\xf5\x8d\x78\x76\x6c\x08\xc0\x37\xa3\x4a\x8b\x53\xc9\xd0\x1e\xf0\x45\x2d\x75\xb6\x5e\xb5\x25\x20\xe9\x6b\x01\xe6\x59"
 }
 
 fn params_refused(cost: Argon2Cost, salt: Bytes, data: Bytes, len: u64) -> bool {
@@ -41,12 +41,18 @@ fn params_refused(cost: Argon2Cost, salt: Bytes, data: Bytes, len: u64) -> bool 
 // expect: run ar3_params() = true
 fn ar3_params() -> bool {
     let cost = Argon2Cost(memory_kib: 256, passes: 2, lanes: 2)
-    params_refused(Argon2Cost(memory_kib: 15, passes: 2, lanes: 2), b"somesalt", b"", 32) &&
-        params_refused(Argon2Cost(memory_kib: 256, passes: 0, lanes: 2), b"somesalt", b"", 32) &&
-        params_refused(Argon2Cost(memory_kib: 256, passes: 2, lanes: 0), b"somesalt", b"", 32) &&
-        params_refused(Argon2Cost(memory_kib: 256, passes: 2, lanes: 16777216), b"somesalt", b"",
-        32) && params_refused(cost, b"toosmal", b"", 32) && params_refused(cost, b"somesalt", b"",
-        3) && params_refused(cost, b"somesalt", b"123456789012345678901234567890123", 32)
+    params_refused(Argon2Cost(memory_kib: 15, passes: 2, lanes: 2), b"somesalt", b"", 32)
+        && params_refused(Argon2Cost(memory_kib: 256, passes: 0, lanes: 2), b"somesalt", b"", 32)
+        && params_refused(Argon2Cost(memory_kib: 256, passes: 2, lanes: 0), b"somesalt", b"", 32)
+        && params_refused(
+            Argon2Cost(memory_kib: 256, passes: 2, lanes: 16777216),
+            b"somesalt",
+            b"",
+            32,
+        )
+        && params_refused(cost, b"toosmal", b"", 32)
+        && params_refused(cost, b"somesalt", b"", 3)
+        && params_refused(cost, b"somesalt", b"123456789012345678901234567890123", 32)
 }
 
 // A full output refuses before charging block steps or working memory.
@@ -67,8 +73,9 @@ fn ar3_spare_before_work() -> bool {
         }
     }
     match take checked {
-        Ok(Ok((Error(Capacity(c)), take tag))) => c.requested == 32 && c.available == 31 && tag ==
-            b"B",
+        Ok(
+            Ok((Error(Capacity(c)), take tag)),
+        ) => c.requested == 32 && c.available == 31 && tag == b"B",
         _ => false,
     }
 }

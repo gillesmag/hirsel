@@ -113,10 +113,12 @@ type ModelCall {
 fn model_apply(mut tx: store.Tx, call: ModelCall) -> Result[ModelActual, Error] {
     let entries = view call.entries
     match call.op {
-        Write => return Ok(Wrote(write(mut tx, entries.tables, entries.allowed, entries.entry, 0u64,
-            AfterCommit)?)),
-        WriteUnlisted => return Ok(Wrote(write(mut tx, entries.tables, empty_entries(),
-            entries.entry, 0u64, AfterCommit)?)),
+        Write => return Ok(Wrote(
+            write(mut tx, entries.tables, entries.allowed, entries.entry, 0u64, AfterCommit)?,
+        )),
+        WriteUnlisted => return Ok(Wrote(
+            write(mut tx, entries.tables, empty_entries(), entries.entry, 0u64, AfterCommit)?,
+        )),
         _ => (),
     }
     let Some(pending) = view call.pending else {
@@ -206,8 +208,8 @@ fn model_rows(law: ModelStore, snapshot: store.Snapshot) waits {
             }
         }
     }
-    let mut rows = result.unwrap(store.scan(law.reader, snapshot, law.entries.tables.rows,
-        Unbounded, Unbounded))
+    let mut rows = result
+        .unwrap(store.scan(law.reader, snapshot, law.entries.tables.rows, Unbounded, Unbounded))
     let mut actual_count = 0u64
     while let Some(_) = result.unwrap(store.next(law.reader, mut rows)) {
         actual_count += 1u64
@@ -221,16 +223,26 @@ fn model_check(mut law: ModelStore, i: u64, op: ModelOp) waits {
     let mut expected = law.slots[i].expected
     let want = model_step(mut expected, op)
     let before = store.version(store.snapshot(law.db))
-    let call = ModelCall(entries: store.copy_env(law.entries), pending: store.copy_env(
-        law.slots[i].pending), actor: law.slots[i].actor, op: op)
+    let call = ModelCall(
+        entries: store.copy_env(law.entries),
+        pending: store.copy_env(law.slots[i].pending),
+        actor: law.slots[i].actor,
+        op: op,
+    )
     let ran = store.run(mut law.db, None, take call, model_apply)
     law.slots[i].expected = expected
     match take ran {
         Ok(Committed(store.Done(value: take value, ticket: ticket, ..))) => {
             match (want, take value) {
                 (Written, Wrote(id)) => {
-                    let row = option.unwrap(result.unwrap(store.get(law.reader, store.snapshot(
-                        law.db), law.entries.tables.rows, id)))
+                    let row = option
+                        .unwrap(result
+                        .unwrap(store.get(
+                        law.reader,
+                        store.snapshot(law.db),
+                        law.entries.tables.rows,
+                        id,
+                    )))
                     law.slots[i].pending = Some(Pending(id: id, row: take row))
                 },
                 (StartedRun, Began(a)) => {
@@ -266,8 +278,12 @@ fn model_check(mut law: ModelStore, i: u64, op: ModelOp) waits {
 
 pub fn check_trigger_model(tasks: Tasks, seed: u64) waits {
     let (c, hand) = provide.clock(0u64, 0u64)
-    let mut db = result.unwrap(store.memory(c, provide.random(seed), store.writer_opening(Memory,
-        1074790400u64, store.default_settings())))
+    let mut db = result
+        .unwrap(store.memory(
+        c,
+        provide.random(seed),
+        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+    ))
     let model_tables = result.unwrap(store.bind_declaration(mut db, Migrate, declare_tables))
     let reader = result.unwrap(store.reader(db, store.VALUE_LIMIT + 1048576u64))
     let target: Entry[u64] = result.unwrap(granted(code.describe(sample_granted)))
@@ -279,12 +295,22 @@ pub fn check_trigger_model(tasks: Tasks, seed: u64) waits {
     }
     let mut slots: List[ModelSlot] = list.new()
     for _ in 0u64 .. 3u64 {
-        list.push(mut slots, ModelSlot(expected: ModelRow(phase: Empty, attempt: 0u64,
-            cancel: false), pending: None, actor: None))
+        list.push(
+            mut slots,
+            ModelSlot(
+                expected: ModelRow(phase: Empty, attempt: 0u64, cancel: false),
+                pending: None,
+                actor: None,
+            ),
+        )
     }
     let entries = ModelEntries(tables: take model_tables, allowed: take allowed, entry: take target)
-    let mut law = ModelStore(db: take db, reader: take reader, entries: take entries,
-        slots: take slots)
+    let mut law = ModelStore(
+        db: take db,
+        reader: take reader,
+        entries: take entries,
+        slots: take slots,
+    )
     // Reach all four refusal guards on every seed.
     model_check(mut law, 0u64, WriteUnlisted)
     model_check(mut law, 0u64, Write)

@@ -39,18 +39,19 @@ fn follower_startup_reply_bytes() -> u64 {
 }
 
 fn follower_provision_bytes() -> u64 {
-    option.unwrap(charge.boxed(bytes[FollowerProvision])) + option.unwrap(charge.channel(
-        bytes[Result[FollowerSlot, Error]], 1))
+    option.unwrap(charge.boxed(bytes[FollowerProvision]))
+        + option.unwrap(charge.channel(bytes[Result[FollowerSlot, Error]], 1))
 }
 
 fn follower_request_bytes() -> u64 {
-    option.unwrap(charge.boxed(bytes[object_writer.FollowerRequest])) + option.unwrap(
-        charge.channel(bytes[Result[FollowerResponse, Error]], 1))
+    option.unwrap(charge.boxed(bytes[object_writer.FollowerRequest]))
+        + option.unwrap(charge.channel(bytes[Result[FollowerResponse, Error]], 1))
 }
 
 fn follower_control_bytes() -> u64 {
-    option.unwrap(charge.boxed(bytes[object_writer.FollowerEntry])) + option.unwrap(charge.channel(
-        bytes[FollowerCommand], 1)) + option.unwrap(charge.channel(bytes[()], 1))
+    option.unwrap(charge.boxed(bytes[object_writer.FollowerEntry]))
+        + option.unwrap(charge.channel(bytes[FollowerCommand], 1))
+        + option.unwrap(charge.channel(bytes[()], 1))
 }
 
 fn follower_service_bytes() -> u64 {
@@ -58,11 +59,17 @@ fn follower_service_bytes() -> u64 {
 }
 
 pub fn follower_service(tasks: Tasks, budget: u64) -> Result[FollowerService, Error] waits {
-    let (ready, answer): (Sender[Result[FollowerOwner, Error]], Receiver[Result[FollowerOwner,
-        Error]]) = failure_result_from_rep(types.capacity(
+    let (
+        ready,
+        answer,
+    ): (
+        Sender[Result[FollowerOwner, Error]],
+        Receiver[Result[FollowerOwner, Error]],
+    ) = failure_result_from_rep(types.capacity(
         bound bytes follower_startup_reply_bytes() {
-        channel.new(1)
-    }))?
+            channel.new(1)
+        },
+    ))?
     let input = FollowerServiceStart(tasks, ready: take ready)
     let worker = match task.try_spawn(tasks, bytes budget, take input, follower_service_loop) {
         Ok(take started) => take started,
@@ -92,12 +99,21 @@ pub fn close_follower_service(take s: FollowerService) -> Result[(), Error] wait
 }
 
 pub fn follower_slot(owner: FollowerOwner, p: FollowerPlan) -> Result[FollowerSlot, Error] waits {
-    let (take work, take receive) = failure_result_from_rep(types.capacity(
+    let (
+        take work,
+        take receive,
+    ) = failure_result_from_rep(types.capacity(
         bound bytes follower_provision_bytes() {
-        let (outlet, inbox): (Sender[Result[FollowerSlot, Error]], Receiver[Result[FollowerSlot,
-            Error]]) = channel.new(1)
-        (box.new(FollowerProvision(plan: clone(p), reply: take outlet)), take inbox)
-    }))?
+            let (
+                outlet,
+                inbox,
+            ): (
+                Sender[Result[FollowerSlot, Error]],
+                Receiver[Result[FollowerSlot, Error]],
+            ) = channel.new(1)
+            (box.new(FollowerProvision(plan: clone(p), reply: take outlet)), take inbox)
+        },
+    ))?
     if let Error(_) = channel.send(owner.requests, Provision(take work)) {
         return Error(Retired)
     }
@@ -106,10 +122,14 @@ pub fn follower_slot(owner: FollowerOwner, p: FollowerPlan) -> Result[FollowerSl
 
 fn follower_service_loop(take initial: FollowerServiceStart) waits {
     let FollowerServiceStart(tasks, ready: take ready) = take initial
-    let port: Result[(Sender[FollowerServiceMessage], Receiver[FollowerServiceMessage]), Error] =
-        failure_result_from_rep(types.capacity(bound bytes follower_service_bytes() {
-        channel.new(1)
-    }))
+    let port: Result[
+        (Sender[FollowerServiceMessage], Receiver[FollowerServiceMessage]),
+        Error,
+    ] = failure_result_from_rep(types.capacity(
+        bound bytes follower_service_bytes() {
+            channel.new(1)
+        },
+    ))
     let (take wake, take inbox) = match take port {
         Ok((take to, take from)) => (take to, take from),
         Error(take problem) => {
@@ -133,25 +153,49 @@ fn follower_service_loop(take initial: FollowerServiceStart) waits {
     }
 }
 
-fn provision_follower(tasks: Tasks, wake: Sender[FollowerServiceMessage], plan: FollowerPlan,
-    mut registry: Option[object_writer.FollowerNode]) -> Result[FollowerSlot, Error] {
-    let admitted: Result[(FollowerSlot, Receiver[FollowerCommand], object_writer.FollowerNode),
-        Capacity] = bound bytes follower_control_bytes() {
+fn provision_follower(
+    tasks: Tasks,
+    wake: Sender[FollowerServiceMessage],
+    plan: FollowerPlan,
+    mut registry: Option[object_writer.FollowerNode],
+) -> Result[FollowerSlot, Error] {
+    let admitted: Result[
+        (FollowerSlot, Receiver[FollowerCommand], object_writer.FollowerNode),
+        Capacity,
+    ] = bound bytes follower_control_bytes() {
         let (to, from): (Sender[FollowerCommand], Receiver[FollowerCommand]) = channel.new(1)
         let (retiring, retired): (Sender[()], Receiver[()]) = channel.new(1)
-        let node = object_writer.FollowerNode(entry: box.new(object_writer.FollowerEntry(
-            worker: None, retired: take retired, next: None)))
-        (FollowerSlot(plan: clone(plan), commands: take to, retiring: take retiring), take from,
-            take node)
+        let node = object_writer.FollowerNode(
+            entry: box
+                .new(object_writer.FollowerEntry(worker: None, retired: take retired, next: None)),
+        )
+        (
+            FollowerSlot(plan: clone(plan), commands: take to, retiring: take retiring),
+            take from,
+            take node,
+        )
     }
-    let (take slot, take commands, take reserved) = failure_result_from_rep(types.capacity(
-        take admitted))?
+    let (
+        take slot,
+        take commands,
+        take reserved,
+    ) = failure_result_from_rep(types.capacity(take admitted))?
     let mut node = take reserved
-    let funding = pager.TieredPagerFunding(queue_slots: plan.options.pager_queue,
-        cache_bytes: plan.options.cache_bytes, writer_pin_bytes: 0,
-        pager_task_bytes: plan.options.pager_task_bytes, cut_pins: false)
-    let job = FollowerApplyStart(poll_ns: plan.options.lock_poll_ns, commands: take commands,
-        service: channel.sender(wake), ceiling: plan.options.resident_limit, tasks, funding)
+    let funding = pager.TieredPagerFunding(
+        queue_slots: plan.options.pager_queue,
+        cache_bytes: plan.options.cache_bytes,
+        writer_pin_bytes: 0,
+        pager_task_bytes: plan.options.pager_task_bytes,
+        cut_pins: false,
+    )
+    let job = FollowerApplyStart(
+        poll_ns: plan.options.lock_poll_ns,
+        commands: take commands,
+        service: channel.sender(wake),
+        ceiling: plan.options.resident_limit,
+        tasks,
+        funding,
+    )
     match task.try_spawn(tasks, bytes plan.root, take job, follower_apply_task) {
         Ok(take running) => {
             node.entry.worker = Some(take running)
@@ -164,8 +208,13 @@ fn provision_follower(tasks: Tasks, wake: Sender[FollowerServiceMessage], plan: 
 }
 
 fn follower_apply_task(take initial: FollowerApplyStart) waits {
-    follower_apply(initial.commands, initial.ceiling, initial.poll_ns, initial.tasks,
-        initial.funding)
+    follower_apply(
+        initial.commands,
+        initial.ceiling,
+        initial.poll_ns,
+        initial.tasks,
+        initial.funding,
+    )
     let _ = channel.try_send(initial.service, Sweep)
 }
 
@@ -197,10 +246,16 @@ fn follower_needs_pager(tree: pages.PageTree) -> bool {
     false
 }
 
-fn follower_reply(source: object_writer.FollowerSource, tasks: Tasks,
-    funding: pager.TieredPagerFunding, opened: u64, op_ms: u64, mut local: Option[(Sender[
-    pager.TieredPagerMessage], Task[()])], outlet: Sender[Result[FollowerResponse, Error]],
-    take candidate: Result[FollowerResponse, Error]) -> bool waits {
+fn follower_reply(
+    source: object_writer.FollowerSource,
+    tasks: Tasks,
+    funding: pager.TieredPagerFunding,
+    opened: u64,
+    op_ms: u64,
+    mut local: Option[(Sender[pager.TieredPagerMessage], Task[()])],
+    outlet: Sender[Result[FollowerResponse, Error]],
+    take candidate: Result[FollowerResponse, Error],
+) -> bool waits {
     let response = match take candidate {
         Ok(take ready) => take ready,
         Error(take problem) => {
@@ -210,24 +265,44 @@ fn follower_reply(source: object_writer.FollowerSource, tasks: Tasks,
     }
     if let None = local {
         if let Some(id) = follower_pager_store(response) {
-            let started: Result[(Sender[pager.TieredPagerMessage], Task[()]), Error] =
-                if funding.cache_bytes == 0 {
+            let started: Result[
+                (Sender[pager.TieredPagerMessage], Task[()]),
+                Error,
+            ] = if funding.cache_bytes == 0 {
                 Error(Missing("cache_bytes"))
             } else {
-                let authority = disk_allocation(scoped fn() -> Result[pager.TieredPagerSource,
-                    Error] {
-                    match source {
-                        DirectorySource(d, _, _) => Ok(PagerDirectory(d)),
-                        ObjectSource(remote) => match view remote.preview {
-                            Some(preview) => Ok(PreviewBucket(s3.opener(remote.client), op_ms,
-                                remote.cache, pager.share_preview(preview))),
-                            None => Ok(PagerBucket(s3.opener(remote.client), op_ms, remote.cache)),
-                        },
-                    }
-                })
+                let authority = disk_allocation(
+                    scoped fn() -> Result[pager.TieredPagerSource, Error] {
+                        match source {
+                            DirectorySource(d, _, _) => Ok(PagerDirectory(d)),
+                            ObjectSource(remote) => match view remote.preview {
+                                Some(
+                                    preview,
+                                ) => Ok(PreviewBucket(
+                                    s3.opener(remote.client),
+                                    op_ms,
+                                    remote.cache,
+                                    pager.share_preview(preview),
+                                )),
+                                None => Ok(PagerBucket(
+                                    s3.opener(remote.client),
+                                    op_ms,
+                                    remote.cache,
+                                )),
+                            },
+                        }
+                    },
+                )
                 match take authority {
-                    Ok(take prepared) => failure_result_from_rep(object_writer.start_tiered_pager(
-                        tasks, id, opened, take prepared, funding)),
+                    Ok(
+                        take prepared,
+                    ) => failure_result_from_rep(object_writer.start_tiered_pager(
+                        tasks,
+                        id,
+                        opened,
+                        take prepared,
+                        funding,
+                    )),
                     Error(take problem) => Error(take problem),
                 }
             }
@@ -252,8 +327,15 @@ fn follower_reply(source: object_writer.FollowerSource, tasks: Tasks,
             },
             DirectorySource(..) => None,
         }
-        if let Error(_) = channel.send(outlet, Ok(PagerReady(FollowerPager(requests: channel.sender(
-            pair.0), observed: take observed)))) {
+        if let Error(
+            _,
+        ) = channel.send(
+            outlet,
+            Ok(PagerReady(FollowerPager(
+                requests: channel.sender(pair.0),
+                observed: take observed,
+            ))),
+        ) {
             return false
         }
     }

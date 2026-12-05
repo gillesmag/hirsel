@@ -106,10 +106,13 @@ fn apply(mut h: Holder, body: scoped[view] fn(mut Wrap) -> u64) -> u64 {
 // The state leaves its holder, crosses a callable inside a wrapper and returns.
 fn through_callable() -> u64 {
     let mut h = Holder(state: Some(big(1, 2)), n: 40)
-    let got = apply(mut h, scoped fn(mut w: Wrap) -> u64 {
-        w.inner.a[4] = w.inner.a[4] + w.n
-        w.inner.b[0]
-    })
+    let got = apply(
+        mut h,
+        scoped fn(mut w: Wrap) -> u64 {
+            w.inner.a[4] = w.inner.a[4] + w.n
+            w.inner.b[0]
+        },
+    )
     match h.state {
         Some(state) => got + state.a[4] + state.a[0] * 1000,
         None => 0,

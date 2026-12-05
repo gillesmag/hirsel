@@ -34,8 +34,11 @@ pub fn bind[F](f: F) -> Code[F] {
     target.unsupported("PACK-14 typed entry binding is not built")
 }
 
-pub fn load[F](loader: Loader, key: Inline[u8, 32], entry_id: Inline[u8, 32]) -> Result[Code[F],
-    LoadError] {
+pub fn load[F](
+    loader: Loader,
+    key: Inline[u8, 32],
+    entry_id: Inline[u8, 32],
+) -> Result[Code[F], LoadError] {
     target.unsupported("PACK-14 admitted entry loading is not built")
 }
 
@@ -84,12 +87,17 @@ fn hold_send[T: send](take value: T) -> Held[send] {
 pub type CheckError = Load(LoadError) | Rejected | CheckCapacity(Capacity) | CheckFailed(Causes)
 
 /// Retain a loaded candidate for activation only if its check returns true.
-pub fn checked[F](take loaded: Result[Code[F], LoadError], check: scoped[view] fn(Code[F]) ->
-    bool) -> Result[Code[F], CheckError] {
+pub fn checked[F](
+    take loaded: Result[Code[F], LoadError],
+    check: scoped[view] fn(Code[F]) -> bool,
+) -> Result[Code[F], CheckError] {
     let candidate = (take loaded) ?=> Load
-    let run = isolate(fn() -> bool {
-        check(candidate)
-    }) ?=> CheckCapacity
+    let run = isolate(
+        fn() -> bool {
+            check(candidate)
+        },
+    )
+        ?=> CheckCapacity
     let accepted = (take run) ?=> CheckFailed
     if accepted {
         Ok(take candidate)
@@ -105,16 +113,23 @@ pub type StepError =
     | Failed(Causes)
 
 /// Only a successful call commits its proposed memory and releases its output.
-pub fn run_step[M: inert, I, O](live: CodeSlot[fn(M, I) -> (M, O)], mut memory: M, input: I,
-    byte_limit: u64, step_limit: u64) -> Result[O, StepError] {
+pub fn run_step[M: inert, I, O](
+    live: CodeSlot[fn(M, I) -> (M, O)],
+    mut memory: M,
+    input: I,
+    byte_limit: u64,
+    step_limit: u64,
+) -> Result[O, StepError] {
     let run = {
         let previous = view memory
         bound bytes byte_limit {
-            isolate(fn() -> Result[Result[(M, O), DispatchError], OutOfTime] {
-                bound steps step_limit {
-                    code.dispatch(live, previous, input)
-                }
-            })
+            isolate(
+                fn() -> Result[Result[(M, O), DispatchError], OutOfTime] {
+                    bound steps step_limit {
+                        code.dispatch(live, previous, input)
+                    }
+                },
+            )
         }
     }
     let reserved = (take run) ?=> Memory

@@ -91,13 +91,15 @@ fn propagate() -> u64 {
 fn isolated() -> u64 {
     let p = Pair(a: 3, b: 4)
     let f = scoped fn(x: u64) -> u64 {
-        match isolate(fn() -> u64 {
-            if x == 0 {
-                1
-            } else {
-                p.a + x
-            }
-        }) {
+        match isolate(
+            fn() -> u64 {
+                if x == 0 {
+                    1
+                } else {
+                    p.a + x
+                }
+            },
+        ) {
             Ok(Ok(n)) => n + p.b,
             _ => 99
         }
@@ -159,11 +161,20 @@ fn at[T](v: T, w: u64, size: scoped fn(T) -> u64) -> u64 {
 }
 
 fn generic() -> u64 {
-    at(5u64, 10, fn(x: u64) -> u64 {
-        x
-    }) + at(Pair(a: 3, b: 4), 10, fn(q: Pair) -> u64 {
-        q.a + q.b
-    })
+    at(
+        5u64,
+        10,
+        fn(x: u64) -> u64 {
+            x
+        },
+    )
+        + at(
+            Pair(a: 3, b: 4),
+            10,
+            fn(q: Pair) -> u64 {
+                q.a + q.b
+            },
+        )
 }
 
 scoped type Holder {
@@ -172,13 +183,15 @@ scoped type Holder {
 
 fn stored() -> u64 {
     let p = Pair(a: 3, b: 4)
-    let h = Holder(f: fn(x: u64) -> u64 {
-        if x == 0 {
-            p.a
-        } else {
-            p.b + x
-        }
-    })
+    let h = Holder(
+        f: fn(x: u64) -> u64 {
+            if x == 0 {
+                p.a
+            } else {
+                p.b + x
+            }
+        },
+    )
     let first = (h.f)(1)
     first + (h.f)(0)
 }
@@ -281,9 +294,14 @@ fn child(tasks: Tasks) -> u64 waits {
             b + x
         }
     }
-    let h = task.spawn(tasks, bytes 4096, take f, fn(take g: own[send] fn(u64) -> u64) -> u64 {
-        g(1) + g(0)
-    })
+    let h = task.spawn(
+        tasks,
+        bytes 4096,
+        take f,
+        fn(take g: own[send] fn(u64) -> u64) -> u64 {
+            g(1) + g(0)
+        },
+    )
     result.unwrap(task.join(take h))
 }
 
@@ -304,10 +322,21 @@ fn handle(tasks: Tasks) -> u64 waits {
 }
 
 pub fn main(tasks: Tasks) -> Result[(), Exit] waits {
-    if child(tasks) == 8 && handle(tasks) == 10 && guard() == 12 && nested_pattern() == 46 &&
-        propagate() == 109 && isolated() == 14 && finalized() == 9 && for_captured() == 18 &&
-        generic() == 34 && stored() == 8 && recursion() == 14 && string_capture() == 7 &&
-        arc_capture() == 9 && owned_arc_capture() == 10 && region_view() == 30 {
+    if child(tasks) == 8
+        && handle(tasks) == 10
+        && guard() == 12
+        && nested_pattern() == 46
+        && propagate() == 109
+        && isolated() == 14
+        && finalized() == 9
+        && for_captured() == 18
+        && generic() == 34
+        && stored() == 8
+        && recursion() == 14
+        && string_capture() == 7
+        && arc_capture() == 9
+        && owned_arc_capture() == 10
+        && region_view() == 30 {
         Ok(())
     } else {
         Error(Exit(status: 1))

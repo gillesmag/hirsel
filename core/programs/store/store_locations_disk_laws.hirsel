@@ -26,25 +26,47 @@ fn location_edge_charge(n: Arc[std.omap.Node[u64, FrameLocation]]) -> u64 {
 
 fn check_page_location_closure() -> Result[(), types.Failure] {
     let mut installed = new_page_locations()
-    types.capacity(disk_index_put(mut installed.packs, 1, pages.PagePack(foreign: None, class: 1,
-        frames: 1, live: 10, payload_bytes: 10, index: 0), pack_edge_charge))?
-    types.capacity(disk_index_put(mut installed.packs, 2, pages.PagePack(foreign: None, class: 0,
-        frames: 2, live: 66, payload_bytes: 66, index: 0), pack_edge_charge))?
-    add_location(mut installed, page_layout.PagePtr(pack: 1, offset: 72, len: 10, checksum: 1,
-        stamp: 1), 1, 0, list.new())?
+    types
+        .capacity(disk_index_put(
+        mut installed.packs,
+        1,
+        pages.PagePack(foreign: None, class: 1, frames: 1, live: 10, payload_bytes: 10, index: 0),
+        pack_edge_charge,
+    ))?
+    types
+        .capacity(disk_index_put(
+        mut installed.packs,
+        2,
+        pages.PagePack(foreign: None, class: 0, frames: 2, live: 66, payload_bytes: 66, index: 0),
+        pack_edge_charge,
+    ))?
+    add_location(
+        mut installed,
+        page_layout.PagePtr(pack: 1, offset: 72, len: 10, checksum: 1, stamp: 1),
+        1,
+        0,
+        list.new(),
+    )?
     for parent in 2u64 .. 4 {
         let mut outgoing: List[u64] = list.with_capacity(1)
         list.push(mut outgoing, 1)
-        let ptr = page_layout.PagePtr(pack: 2, offset: 72 + 49 * (parent - 2), len: 33,
-            checksum: parent, stamp: parent)
+        let ptr = page_layout.PagePtr(
+            pack: 2,
+            offset: 72 + 49 * (parent - 2),
+            len: 33,
+            checksum: parent,
+            stamp: parent,
+        )
         add_location(mut installed, ptr, 0, 0, take outgoing)?
         add_page_source(mut installed, parent, HolderSource(0, parent, 0))?
     }
     let mut moved: List[u64] = list.with_capacity(1)
     list.push(mut moved, 1)
     let marked = relocation_ancestors(installed, moved)
-    if map.len(marked) != 3 || !map.contains(marked, 1) || !map.contains(marked, 2) ||
-        !map.contains(marked, 3) {
+    if map.len(marked) != 3
+        || !map.contains(marked, 1)
+        || !map.contains(marked, 2)
+        || !map.contains(marked, 3) {
         return Error(Foreign)
     }
     let mut candidate = share_page_locations(installed)
@@ -72,8 +94,9 @@ fn check_page_location_closure() -> Result[(), types.Failure] {
     Ok(())
 }
 
-pub fn disk_index_len[K: ordered + shareable + send, T: shareable + send](table_index: DiskIndex[K,
-    T]) -> u64 {
+pub fn disk_index_len[K: ordered + shareable + send, T: shareable + send](
+    table_index: DiskIndex[K, T],
+) -> u64 {
     std.omap.len(table_index.values)
 }
 
@@ -93,7 +116,9 @@ pub fn set_pack_next(mut state: PackDiskState, next_pack: u64) {
     state.next_pack = next_pack
 }
 
-pub fn edit_pack_locations[T](mut state: PackDiskState, edit: scoped fn(mut PageLocations) -> T) ->
-    T {
+pub fn edit_pack_locations[T](
+    mut state: PackDiskState,
+    edit: scoped fn(mut PageLocations) -> T,
+) -> T {
     edit(mut state.locations)
 }

@@ -60,23 +60,34 @@ type PublisherGeneration[G: send, H: shareable + inert + send]: send {
     retire: GenerationRetire[G],
 }
 
-type PublisherGenerations[G: send, H: shareable + inert + send] = Receiver[Box[PublisherGeneration[
-    G, H]]]
+type PublisherGenerations[
+    G: send,
+    H: shareable + inert + send,
+] = Receiver[Box[PublisherGeneration[G, H]]]
 
 // Closes the replaced generation's sessions, which release it after the last one
 // ends; with no session pool it is released now.
 fn retire_generation[G: send](take retire: GenerationRetire[G]) waits {
     let GenerationRetire(handle, sessions: take serving, applied: take applied) = take retire
     match take serving {
-        Some(SessionGeneration(pool: take pool, allocate: take allocate, generation,
-            site_lookup)) => regenerate_sessions(pool, take allocate, generation, handle,
-            site_lookup, take applied),
+        Some(
+            SessionGeneration(pool: take pool, allocate: take allocate, generation, site_lookup),
+        ) => regenerate_sessions(
+            pool,
+            take allocate,
+            generation,
+            handle,
+            site_lookup,
+            take applied,
+        ),
         None => release_bindings(handle),
     }
 }
 
-fn refuse_generation[G: send, H: shareable + inert + send](take boxed: Box[StagedGeneration[G, H]],
-    take why: GenerationRefusal) {
+fn refuse_generation[G: send, H: shareable + inert + send](
+    take boxed: Box[StagedGeneration[G, H]],
+    take why: GenerationRefusal,
+) {
     let StagedGeneration(answer: take answer, ..) = box.unbox(take boxed)
     let _ = channel.try_send(answer, Error(take why))
 }
@@ -84,14 +95,20 @@ fn refuse_generation[G: send, H: shareable + inert + send](take boxed: Box[Stage
 // Takes the candidate a `StageGeneration` wake announced and fences new writes
 // until the candidate's deadline. A head that is closing, draining, paused for a
 // cutover or already holding a candidate refuses it.
-fn stage_generation[G: send, H: shareable + inert + send](mut head: Head[G, H], mut state: HeadLoop,
-    control: HeadDrain, from: Generations[G, H], mut staged: Option[Box[StagedGeneration[G, H]]]) ->
-    () waits {
+fn stage_generation[G: send, H: shareable + inert + send](
+    mut head: Head[G, H],
+    mut state: HeadLoop,
+    control: HeadDrain,
+    from: Generations[G, H],
+    mut staged: Option[Box[StagedGeneration[G, H]]],
+) -> () waits {
     let Ok(take boxed) = channel.try_receive(from.staged) else {
         return
     }
-    if state.closed || option.is_some(state.pause) || option.is_some(staged) || option.is_some(
-        drain_window(latest.read(control.window))) {
+    if state.closed
+        || option.is_some(state.pause)
+        || option.is_some(staged)
+        || option.is_some(drain_window(latest.read(control.window))) {
         refuse_generation(take boxed, GenerationBusy)
         return
     }
@@ -100,10 +117,21 @@ fn stage_generation[G: send, H: shareable + inert + send](mut head: Head[G, H], 
         refuse_generation(take boxed, GenerationExpired)
         return
     }
-    let timer = std.clock.alarm(control.tasks, control.clock, deadline, control.head_to,
-        PauseDeadline(deadline))
-    state.pause = Some(WritePause(rows: false, deadline: deadline, attempt: list.new(),
-        deadline_task: take timer, work: None))
+    let timer = std.clock.alarm(
+        control.tasks,
+        control.clock,
+        deadline,
+        control.head_to,
+        PauseDeadline(deadline),
+    )
+    state
+        .pause = Some(WritePause(
+        rows: false,
+        deadline: deadline,
+        attempt: list.new(),
+        deadline_task: take timer,
+        work: None,
+    ))
     let _ = channel.send(control.events, WritesPaused)
     state.held_write = list.len(head.waiting) != 0u64
     for i in 0u64 .. list.len(head.waiting) {
@@ -112,8 +140,11 @@ fn stage_generation[G: send, H: shareable + inert + send](mut head: Head[G, H], 
     staged = Some(take boxed)
 }
 
-fn resume_generation_writes[G: send, H: shareable + inert + send](mut head: Head[G, H],
-    mut state: HeadLoop, control: HeadDrain) -> () waits {
+fn resume_generation_writes[G: send, H: shareable + inert + send](
+    mut head: Head[G, H],
+    mut state: HeadLoop,
+    control: HeadDrain,
+) -> () waits {
     end_write_pause(mut head.db, mut state.pause, control, AttemptBusy)
     refresh_waiting(mut head, true)
     state.resuming = true
@@ -121,8 +152,10 @@ fn resume_generation_writes[G: send, H: shareable + inert + send](mut head: Head
 
 // Runs attempts of the new generation only: a run the old generation started
 // lost its row to the activation's fates, so its task is cancelled here.
-fn restamp_triggers[G: send, H: shareable + inert + send](mut head: Head[G, H],
-    take stamp: Bytes) -> () waits {
+fn restamp_triggers[G: send, H: shareable + inert + send](
+    mut head: Head[G, H],
+    take stamp: Bytes,
+) -> () waits {
     let Some(take selected) = replace(mut head.trigger_drive, None) else {
         return
     }
@@ -149,9 +182,13 @@ fn restamp_triggers[G: send, H: shareable + inert + send](mut head: Head[G, H],
 // and waits for the host's publication; a host that never publishes ends the head.
 // An uncertain commit also ends it, and the next open reads which activation is
 // durable.
-fn switch_generation[G: send, H: shareable + inert + send](mut head: Head[G, H],
-    mut state: HeadLoop, control: HeadDrain, ports: Generations[G, H], mut staged: Option[Box[
-    StagedGeneration[G, H]]]) -> Result[(), store.Error] waits {
+fn switch_generation[G: send, H: shareable + inert + send](
+    mut head: Head[G, H],
+    mut state: HeadLoop,
+    control: HeadDrain,
+    ports: Generations[G, H],
+    mut staged: Option[Box[StagedGeneration[G, H]]],
+) -> Result[(), store.Error] waits {
     let now = host.mono_ns(control.clock)
     if option.is_none(state.pause) {
         let ended = option.unwrap(replace(mut staged, None))
@@ -170,11 +207,22 @@ fn switch_generation[G: send, H: shareable + inert + send](mut head: Head[G, H],
     if unreleased(head) {
         gate(mut head)?
     }
-    let StagedGeneration(head: take reg, publisher: take reads, sessions: take serving,
-        handle: handle, expected: expected, activation: activation, predecessor: take predecessor,
-        fates: take fates, description: take description, record: take record, stamp: take stamp,
-        answer: take answer, published: take published, ..) = box.unbox(
-        option.unwrap(replace(mut staged, None)))
+    let StagedGeneration(
+        head: take reg,
+        publisher: take reads,
+        sessions: take serving,
+        handle: handle,
+        expected: expected,
+        activation: activation,
+        predecessor: take predecessor,
+        fates: take fates,
+        description: take description,
+        record: take record,
+        stamp: take stamp,
+        answer: take answer,
+        published: take published,
+        ..,
+    ) = box.unbox(option.unwrap(replace(mut staged, None)))
     let mut next = take reg
     if let Error(cap) = prepare_event_writers(mut next) {
         let _ = channel.try_send(answer, Error(GenerationRefused(Store(Full(Allocation(cap))))))
@@ -187,8 +235,18 @@ fn switch_generation[G: send, H: shareable + inert + send](mut head: Head[G, H],
         resume_generation_writes(mut head, mut state, control)
         return Ok(())
     }
-    let installed = install_resident(mut head.db, next, head.h, expected, activation, predecessor,
-        fates, description, record, control.fields.witness)
+    let installed = install_resident(
+        mut head.db,
+        next,
+        head.h,
+        expected,
+        activation,
+        predecessor,
+        fates,
+        description,
+        record,
+        control.fields.witness,
+    )
     match take installed {
         Ok(version) => {
             let _ = channel.try_send(answer, Ok(version))
@@ -202,10 +260,15 @@ fn switch_generation[G: send, H: shareable + inert + send](mut head: Head[G, H],
             // The head holds nothing of the replaced generation now. The publisher
             // takes the Registry before the wake that follows it, then the sessions
             // retire the replaced generation.
-            let retired = GenerationRetire(handle: replace(mut state.serving, handle),
-                sessions: take serving, applied: Some(take applied))
-            match channel.send(ports.publisher,
-                box.new(PublisherGeneration(registry: take queries, retire: take retired))) {
+            let retired = GenerationRetire(
+                handle: replace(mut state.serving, handle),
+                sessions: take serving,
+                applied: Some(take applied),
+            )
+            match channel.send(
+                ports.publisher,
+                box.new(PublisherGeneration(registry: take queries, retire: take retired)),
+            ) {
                 Ok(()) => {
                     let _ = send_input(head.out, Regenerate)
                 },
@@ -280,27 +343,48 @@ fn install_refusal(problem: OpenError) -> InstallRefusal {
 // names, hands it to the head with the session pool, and reports the head's
 // verdict. `PlaceStaged` means the activation is durable and the head now
 // waits for the host's publication; it carries the candidate's Describe.
-fn stage_candidate[G: send, H: shareable + inert + send](take activation: ServingActivation[G, H],
-    take image: ReleaseImage, expected: (u64, u64), version: u64, take predecessor: Bytes,
-    pause_ms: u64, take published: Receiver[Sender[()]], take ports: StagePorts[G, H]) ->
-    HostReply waits {
-    let ServingActivation(n_place: registered_under, handle: handle, registries: take registries,
-        ..) = take activation
-    let StagePorts(staged: take staged, head: take head, pool: take serving_pool, schema: schema,
-        clock: clock, n_place: n_place) = take ports
+fn stage_candidate[G: send, H: shareable + inert + send](
+    take activation: ServingActivation[G, H],
+    take image: ReleaseImage,
+    expected: (u64, u64),
+    version: u64,
+    take predecessor: Bytes,
+    pause_ms: u64,
+    take published: Receiver[Sender[()]],
+    take ports: StagePorts[G, H],
+) -> HostReply waits {
+    let ServingActivation(
+        n_place: registered_under,
+        handle: handle,
+        registries: take registries,
+        ..,
+    ) = take activation
+    let StagePorts(
+        staged: take staged,
+        head: take head,
+        pool: take serving_pool,
+        schema: schema,
+        clock: clock,
+        n_place: n_place,
+    ) = take ports
     if registered_under != n_place {
         return PlaceInstallRefused(InstallPlace)
     }
-    let ServingRegistries(head: take next, publisher: take reads, sessions: take serving, ..) =
-        take registries
+    let ServingRegistries(
+        head: take next,
+        publisher: take reads,
+        sessions: take serving,
+        ..,
+    ) = take registries
     let Ok(take tables) = store.describe_declarations(clock, schema) else {
         return PlaceInstallRefused(InstallMigration)
     }
     let revision: Bytes = clone(image.revision)
-    let launch = arc.new(
-        WireLaunch(target: clone(image.target), digest: arc.new(clone(image.digest))))
-    let Ok((take description, take record)) = activation_of(next, n_place, take tables,
-        take image) else {
+    let launch = arc
+        .new(WireLaunch(target: clone(image.target), digest: arc.new(clone(image.digest))))
+    let Ok(
+        (take description, take record),
+    ) = activation_of(next, n_place, take tables, take image) else {
         return PlaceInstallRefused(InstallPlace)
     }
     let Ok(take stamp) = generation_stamp(next, n_place, take revision) else {
@@ -311,17 +395,36 @@ fn stage_candidate[G: send, H: shareable + inert + send](take activation: Servin
     }
     // Activation versions only grow, so each switched generation gets its own stamp.
     let site_lookup = serving.site_lookup
-    let sessions = SessionGeneration(pool: take pool,
+    let sessions = SessionGeneration(
+        pool: take pool,
         allocate: wire_allocator_at(take serving, n_place, version + 1u64, Some(take launch)),
-        generation: version + 1u64, site_lookup)
-    let (answer, verdict): (Sender[Result[u64, GenerationRefusal]], Receiver[Result[u64,
-        GenerationRefusal]]) = channel.new(1u64)
+        generation: version + 1u64,
+        site_lookup,
+    )
+    let (
+        answer,
+        verdict,
+    ): (
+        Sender[Result[u64, GenerationRefusal]],
+        Receiver[Result[u64, GenerationRefusal]],
+    ) = channel.new(1u64)
     let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), pause_ms)
-    let candidate = StagedGeneration(head: take next, publisher: take reads,
-        sessions: Some(take sessions), handle: handle, expected: expected, activation: version,
-        predecessor: take predecessor, fates: places.Fates(all: Some(Release), entries: list.new()),
-        description: clone(description), record: take record, stamp: take stamp, deadline: deadline,
-        answer: take answer, published: take published)
+    let candidate = StagedGeneration(
+        head: take next,
+        publisher: take reads,
+        sessions: Some(take sessions),
+        handle: handle,
+        expected: expected,
+        activation: version,
+        predecessor: take predecessor,
+        fates: places.Fates(all: Some(Release), entries: list.new()),
+        description: clone(description),
+        record: take record,
+        stamp: take stamp,
+        deadline: deadline,
+        answer: take answer,
+        published: take published,
+    )
     if let Error(_) = channel.try_send(staged, box.new(take candidate)) {
         return PlaceRefused("StageBusy")
     }
@@ -342,11 +445,25 @@ fn stage_candidate[G: send, H: shareable + inert + send](take activation: Servin
 // that staged nothing fails this task, and the lifecycle reader answers for it.
 fn stage_installed[G: send, H: shareable + inert + send](take job: StageJob[G, H]) -> () waits {
     let StageJob(request: take asked, ports: take ports) = take job
-    let StageRequest(image: take image, store: expected, activation: version,
-        predecessor: take predecessor, pause_ms: pause_ms, published: take published,
-        answer: take answer) = box.unbox(take asked)
+    let StageRequest(
+        image: take image,
+        store: expected,
+        activation: version,
+        predecessor: take predecessor,
+        pause_ms: pause_ms,
+        published: take published,
+        answer: take answer,
+    ) = box.unbox(take asked)
     let activation: ServingActivation[G, H] = installed_activation()
-    let reply = stage_candidate(take activation, take image, expected, version, take predecessor,
-        pause_ms, take published, take ports)
+    let reply = stage_candidate(
+        take activation,
+        take image,
+        expected,
+        version,
+        take predecessor,
+        pause_ms,
+        take published,
+        take ports,
+    )
     let _ = channel.send(answer, take reply)
 }

@@ -53,8 +53,11 @@ type Record: codec + send {
 }
 
 const STATE_FILE: String = "committed.front"
+
 const RECORD_VERSION: u64 = 1
+
 const RECORD_MAX: u64 = 2 * front_plan.CONFIG_BYTES_MAX + 256
+
 const STAGE_BYTES: u64 = 33554432
 
 pub fn current[G: shareable + send](coord: Coordinator[G]) -> Arc[Generation[G]] noalloc {
@@ -71,17 +74,33 @@ pub fn plans[G: shareable + send](coord: Coordinator[G]) -> Plans[G] noalloc {
 }
 
 pub fn fixed[G: shareable + send](take value: Arc[G], digest: String) -> Plans[G] {
-    Plans(root: latest.new(arc.new(Generation(epoch: 1, digest: string.from(digest),
-        value: take value))))
+    Plans(
+        root: latest
+            .new(arc.new(Generation(epoch: 1, digest: string.from(digest), value: take value))),
+    )
 }
 
-pub fn serve[G: shareable + send, S: shareable + send, Q: send, U: send](take view_plans: Plans[G],
-    take ingress: std.http.Ingress, c: Clock, tasks: Tasks, err: Stderr, take cfg: std.http.Config,
-    serving: std.http.PlanServing[Generation[G], S, Q, U], take incoming: Receiver[u64]) -> Result[(),
-    std.http.ServeError] waits {
+pub fn serve[G: shareable + send, S: shareable + send, Q: send, U: send](
+    take view_plans: Plans[G],
+    take ingress: std.http.Ingress,
+    c: Clock,
+    tasks: Tasks,
+    err: Stderr,
+    take cfg: std.http.Config,
+    serving: std.http.PlanServing[Generation[G], S, Q, U],
+    take incoming: Receiver[u64],
+) -> Result[(), std.http.ServeError] waits {
     let Plans(root: take root) = take view_plans
-    std.http.serve_planned(take ingress, c, tasks, err, take cfg, take root, serving,
-        Some(take incoming))
+    std.http.serve_planned(
+        take ingress,
+        c,
+        tasks,
+        err,
+        take cfg,
+        take root,
+        serving,
+        Some(take incoming),
+    )
 }
 
 pub fn stop[G: shareable + send](mut coord: Coordinator[G]) noalloc {
@@ -121,20 +140,30 @@ fn read_bundle(state: Dir, digest: String) -> Result[Bundle, ReloadError] waits 
         return Error(BadDigest)
     }
     let mut snapshot: Bytes = list.new()
-    std.file.read_bounded(state, mut snapshot, "bundle-\(digest).hcfg",
-        front_plan.CONFIG_BYTES_MAX) ?=> |error| ReadFailure(error)
+    std.file.read_bounded(state, mut snapshot, "bundle-\(digest).hcfg", front_plan.CONFIG_BYTES_MAX)
+        ?=> |error| ReadFailure(error)
     Ok(Bundle(digest: string.from(digest), snapshot: take snapshot))
 }
 
-fn build[G: shareable + send](bundle: Bundle, epoch: u64,
-    stage: scoped[view] fn(take front_plan.Plan) -> Result[Arc[G], ReloadError] waits) -> Result[
-    Arc[Generation[G]], ReloadError] waits {
-    (bound bytes STAGE_BYTES {
-        verify(bundle)?
-        let plan = front_plan.compile(bundle.snapshot) ?=> invalid_config
-        let value = stage(take plan)?
-        Ok(arc.new(Generation(epoch: epoch, digest: string.from(bundle.digest), value: take value)))
-    }) ?=> |capacity| StageCapacity(capacity)
+fn build[G: shareable + send](
+    bundle: Bundle,
+    epoch: u64,
+    stage: scoped[view] fn(take front_plan.Plan) -> Result[Arc[G], ReloadError] waits,
+) -> Result[Arc[Generation[G]], ReloadError] waits {
+    (
+        bound bytes STAGE_BYTES {
+            verify(bundle)?
+            let plan = front_plan.compile(bundle.snapshot) ?=> invalid_config
+            let value = stage(take plan)?
+            Ok(arc
+                .new(Generation(
+                epoch: epoch,
+                digest: string.from(bundle.digest),
+                value: take value,
+            )))
+        }
+    )
+        ?=> |capacity| StageCapacity(capacity)
 }
 
 fn invalid_config(take report: std.data.Report) -> ReloadError {
@@ -166,8 +195,9 @@ fn read_record(state: Dir) -> Result[Option[Record], ReloadError] waits {
         Ok(()) => {},
     }
     let record: Record = std.codec.decode(std.codec.of(), raw) ?=> |_| BadRecord
-    if record.version != RECORD_VERSION || record.epoch == 0 ||
-        (record.epoch == 1) != option.is_none(record.previous) {
+    if record.version != RECORD_VERSION
+        || record.epoch == 0
+        || (record.epoch == 1) != option.is_none(record.previous) {
         return Error(BadRecord)
     }
     if let Some(previous) = view record.previous {
@@ -178,9 +208,11 @@ fn read_record(state: Dir) -> Result[Option[Record], ReloadError] waits {
 
 /// Recover the committed epoch, or bootstrap from a named bundle if no commit exists.
 /// Both routes validate the bundle under the caller's current grants before serving.
-pub fn open[G: shareable + send](state: Dir, initial: String,
-    stage: scoped[view] fn(take front_plan.Plan) -> Result[Arc[G], ReloadError] waits) -> Result[
-    Coordinator[G], ReloadError] waits {
+pub fn open[G: shareable + send](
+    state: Dir,
+    initial: String,
+    stage: scoped[view] fn(take front_plan.Plan) -> Result[Arc[G], ReloadError] waits,
+) -> Result[Coordinator[G], ReloadError] waits {
     let file = std.file.open(state, "publisher.lock", ReadWrite) ?=> |error| LockFailure(error)
     let lock = match std.file.try_lock(take file) {
         Ok(take held) => take held,
@@ -192,16 +224,27 @@ pub fn open[G: shareable + send](state: Dir, initial: String,
     let bootstrap = option.is_none(recovered)
     let record = match take recovered {
         Some(take existing) => take existing,
-        None => Record(version: RECORD_VERSION, epoch: 1, active: read_bundle(state, initial)?,
-            previous: None),
+        None => Record(
+            version: RECORD_VERSION,
+            epoch: 1,
+            active: read_bundle(state, initial)?,
+            previous: None,
+        ),
     }
     let generation = build(record.active, record.epoch, stage)?
     let published = latest.new(take generation)
     if bootstrap {
         persist(state, record)?
     }
-    Ok(Coordinator(state: state, lock: take lock, plans: take published, draining: None,
-        record: take record, fenced: false, stopped: false))
+    Ok(Coordinator(
+        state: state,
+        lock: take lock,
+        plans: take published,
+        draining: None,
+        record: take record,
+        fenced: false,
+        stopped: false,
+    ))
 }
 
 fn reclaim[G: shareable + send](mut coord: Coordinator[G]) -> Result[(), ReloadError] noalloc {
@@ -220,9 +263,12 @@ fn reclaim[G: shareable + send](mut coord: Coordinator[G]) -> Result[(), ReloadE
 
 /// Refuse before staging if the compare fails or the previous generation still has readers.
 /// The staged generation and the draining generation never overlap with each other.
-pub fn apply[G: shareable + send](mut coord: Coordinator[G], expected: u64, take change: Change,
-    stage: scoped[view] fn(take front_plan.Plan) -> Result[Arc[G], ReloadError] waits) -> Result[
-    u64, ReloadError] waits {
+pub fn apply[G: shareable + send](
+    mut coord: Coordinator[G],
+    expected: u64,
+    take change: Change,
+    stage: scoped[view] fn(take front_plan.Plan) -> Result[Arc[G], ReloadError] waits,
+) -> Result[u64, ReloadError] waits {
     if coord.stopped {
         return Error(Stopped)
     }
@@ -247,8 +293,12 @@ pub fn apply[G: shareable + send](mut coord: Coordinator[G], expected: u64, take
     }
     let epoch = expected + 1
     let candidate = build(bundle, epoch, stage)?
-    let record = Record(version: RECORD_VERSION, epoch: epoch, active: take bundle,
-        previous: Some(clone(coord.record.active)))
+    let record = Record(
+        version: RECORD_VERSION,
+        epoch: epoch,
+        active: take bundle,
+        previous: Some(clone(coord.record.active)),
+    )
     if let Error(error) = persist(coord.state, record) {
         if let DurabilityUnknown(_) = error {
             coord.fenced = true
@@ -271,12 +321,13 @@ type Manifest: codec {
 
 /// The wake carries no policy or pathname. The sender publishes this small manifest
 /// with atomic replacement before waking Front.
-pub fn wake[G: shareable + send](mut coord: Coordinator[G],
-    stage: scoped[view] fn(take front_plan.Plan) -> Result[Arc[G], ReloadError] waits) -> Result[
-    u64, ReloadError] waits {
+pub fn wake[G: shareable + send](
+    mut coord: Coordinator[G],
+    stage: scoped[view] fn(take front_plan.Plan) -> Result[Arc[G], ReloadError] waits,
+) -> Result[u64, ReloadError] waits {
     let mut raw = string.new()
-    std.file.read_string_bounded(coord.state, mut raw, "reload.json",
-        1024) ?=> |error| ReadFailure(error)
+    std.file.read_string_bounded(coord.state, mut raw, "reload.json", 1024)
+        ?=> |error| ReadFailure(error)
     let format: std.json.Format[Manifest] = std.json.typed() ?=> |_| BadManifest
     let manifest = std.json.from_string(format, raw, 16384) ?=> |_| BadManifest
     let Manifest(expected, digest: take digest, rollback) = take manifest
@@ -300,7 +351,7 @@ pub fn describe(error: ReloadError) -> String {
         BadManifest => "invalid reload manifest",
         BadDigest => "invalid digest",
         DigestMismatch => "bundle digest mismatch",
-        Invalid(note) | Binding(note) => string.from(note),
+            Invalid(note) | Binding(note) => string.from(note),
         StageCapacity(_) => "staging budget exhausted",
         WriteFailure(_) => "could not replace committed record",
         DurabilityUnknown(_) => "committed record durability unknown",

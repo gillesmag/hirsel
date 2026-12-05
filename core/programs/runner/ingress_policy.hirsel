@@ -3,30 +3,49 @@ pub type SourceHeader: send = ForwardedFor | FlyClientIp
 
 // Only a trusted peer can name a request's source. `pre_head_max` bounds trusted sockets
 // that have not yet sent their first head; None charges each such socket to its peer.
-pub fn policy(take prefixes: List[std.net.Prefix], header: SourceHeader, pre_head_max: Option[
-    u64]) -> Option[Arc[std.http.SourcePolicy]] {
+pub fn policy(
+    take prefixes: List[std.net.Prefix],
+    header: SourceHeader,
+    pre_head_max: Option[u64],
+) -> Option[Arc[std.http.SourcePolicy]] {
     if list.len(prefixes) == 0 {
         return None
     }
-    let resolve: fn(Bytes, std.http1.Head, std.http.TransportPeer, List[std.net.Prefix]) -> Result[
-        Ip, u16] noalloc = match header {
+    let resolve: fn(
+        Bytes,
+        std.http1.Head,
+        std.http.TransportPeer,
+        List[std.net.Prefix],
+    ) -> Result[Ip, u16] noalloc = match header {
         ForwardedFor => forwarded_for_head,
         FlyClientIp => fly_client_head,
     }
-    Some(arc.new(
-        std.http.SourcePolicy(prefixes: take prefixes, trusted_pre_head_max: pre_head_max, resolve)))
+    Some(arc
+        .new(std.http.SourcePolicy(
+        prefixes: take prefixes,
+        trusted_pre_head_max: pre_head_max,
+        resolve,
+    )))
 }
 
-fn forwarded_for_head(b: Bytes, h: std.http1.Head, peer: std.http.TransportPeer, ingress: List[
-    std.net.Prefix]) -> Result[Ip, u16] noalloc {
+fn forwarded_for_head(
+    b: Bytes,
+    h: std.http1.Head,
+    peer: std.http.TransportPeer,
+    ingress: List[std.net.Prefix],
+) -> Result[Ip, u16] noalloc {
     let IpPeer(ip) = peer else {
         return Error(400)
     }
     source_for_head(b, h, ip, ingress, ForwardedFor)
 }
 
-fn fly_client_head(b: Bytes, h: std.http1.Head, peer: std.http.TransportPeer, ingress: List[
-    std.net.Prefix]) -> Result[Ip, u16] noalloc {
+fn fly_client_head(
+    b: Bytes,
+    h: std.http1.Head,
+    peer: std.http.TransportPeer,
+    ingress: List[std.net.Prefix],
+) -> Result[Ip, u16] noalloc {
     let IpPeer(ip) = peer else {
         return Error(400)
     }
@@ -78,8 +97,13 @@ fn forwarded_source(b: Bytes, h: std.http1.Head, header: SourceHeader) -> Result
 }
 
 /// Source key from a head the caller has already parsed. Error is HTTP 400.
-pub fn source_for_head(b: Bytes, h: std.http1.Head, peer: Ip, ingress: List[std.net.Prefix],
-    header: SourceHeader) -> Result[Ip, u16] noalloc {
+pub fn source_for_head(
+    b: Bytes,
+    h: std.http1.Head,
+    peer: Ip,
+    ingress: List[std.net.Prefix],
+    header: SourceHeader,
+) -> Result[Ip, u16] noalloc {
     if trusted(peer, ingress) {
         forwarded_source(b, h, header)
     } else {
@@ -91,8 +115,12 @@ pub fn source_for_head(b: Bytes, h: std.http1.Head, peer: Ip, ingress: List[std.
 /// canonical literal in the selected field; other peers' fields are ignored. Error is HTTP 400.
 /// O(head + ingress prefixes), no allocation.
 /// Ex: `ingress_policy.source(b, peer, ingress, FlyClientIp)`.
-pub fn source(b: Bytes, peer: Ip, ingress: List[std.net.Prefix], header: SourceHeader) -> Result[Ip,
-    u16] noalloc {
+pub fn source(
+    b: Bytes,
+    peer: Ip,
+    ingress: List[std.net.Prefix],
+    header: SourceHeader,
+) -> Result[Ip, u16] noalloc {
     if !trusted(peer, ingress) {
         return Ok(std.net.unmap_v4(peer))
     }

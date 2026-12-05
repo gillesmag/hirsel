@@ -29,15 +29,24 @@ fn rows(tx: store.Tx, h: Handles, take _arg: ()) -> Result[runner.Answer[()], Ca
     runner.table_answer("counter", h.counter, Unbounded, Unbounded)
 }
 
-fn room(tx: store.Tx, h: Handles, _author: runner.Caller, take _arg: ()) -> Result[runner.Answer[
-    runner.Grant], Capacity] {
-    let runner.Answer(value: _, covers: take covers) = runner.table_answer("counter", h.counter,
-        Unbounded, Unbounded)?
+fn room(
+    tx: store.Tx,
+    h: Handles,
+    _author: runner.Caller,
+    take _arg: (),
+) -> Result[runner.Answer[runner.Grant], Capacity] {
+    let runner.Answer(
+        value: _,
+        covers: take covers,
+    ) = runner.table_answer("counter", h.counter, Unbounded, Unbounded)?
     Ok(runner.Answer(value: Join, covers: take covers))
 }
 
-fn handshake(n: Net, _author: runner.Caller, take args: (String, u16, Option[Bytes], bool)) ->
-    Result[u32, Capacity] waits {
+fn handshake(
+    n: Net,
+    _author: runner.Caller,
+    take args: (String, u16, Option[Bytes], bool),
+) -> Result[u32, Capacity] waits {
     let (name, port, take roots, lookup) = take args
     let addresses = if lookup {
         let mut found: List[Ip] = list.new()
@@ -58,25 +67,35 @@ fn handshake(n: Net, _author: runner.Caller, take args: (String, u16, Option[Byt
     Ok(9u32)
 }
 
-fn tls_status(n: Net, take socket: Socket, name: String, take roots: Option[Bytes]) -> Result[u32,
-    Capacity] waits {
+fn tls_status(
+    n: Net,
+    take socket: Socket,
+    name: String,
+    take roots: Option[Bytes],
+) -> Result[u32, Capacity] waits {
     let trust: Trust = match take roots {
         None => System,
         Some(take pem) => Roots(take pem),
     }
-    Ok(match tls.connect(n, take socket, name, take trust, list.new(), Never) {
-        Ok(_) => 0u32,
-        Error(Tls(Certificate(UnknownIssuer))) => 1u32,
-        Error(Tls(Certificate(NameMismatch))) => 2u32,
-        Error(Tls(Certificate(Expired))) => 3u32,
-        Error(Tls(Certificate(NotYetValid))) => 4u32,
-        Error(Denied) => 5u32,
-        Error(_) => 6u32,
-    })
+    Ok(
+        match tls.connect(n, take socket, name, take trust, list.new(), Never) {
+            Ok(_) => 0u32,
+            Error(Tls(Certificate(UnknownIssuer))) => 1u32,
+            Error(Tls(Certificate(NameMismatch))) => 2u32,
+            Error(Tls(Certificate(Expired))) => 3u32,
+            Error(Tls(Certificate(NotYetValid))) => 4u32,
+            Error(Denied) => 5u32,
+            Error(_) => 6u32,
+        },
+    )
 }
 
-fn swift_connect(mut _tx: store.Tx, _h: Handles, caller: runner.Caller, _id: runner.SessionId) ->
-    Result[(), runner.ConnectRefusal] {
+fn swift_connect(
+    mut _tx: store.Tx,
+    _h: Handles,
+    caller: runner.Caller,
+    _id: runner.SessionId,
+) -> Result[(), runner.ConnectRefusal] {
     if caller.subject == b"deny" {
         Error(Denied)
     } else {
@@ -84,8 +103,12 @@ fn swift_connect(mut _tx: store.Tx, _h: Handles, caller: runner.Caller, _id: run
     }
 }
 
-fn swift_events(_tx: store.Tx, h: Handles, caller: runner.Caller, take topic: u8) -> Result[
-    runner.Access[()], Capacity] {
+fn swift_events(
+    _tx: store.Tx,
+    h: Handles,
+    caller: runner.Caller,
+    take topic: u8,
+) -> Result[runner.Access[()], Capacity] {
     if caller.subject != b"allow" || topic != 7u8 {
         return Ok(Deny)
     }
@@ -96,11 +119,18 @@ fn swift_feed() -> runner.Feed[Handles, u8, (), u8] {
     runner.feed(code.describe(swift_events), std.codec.of_u8())
 }
 
-fn swift_emit(mut tx: runner.EventTx, h: Handles, _caller: runner.Caller, take value: u64) ->
-    Result[u64, ()] {
-    runner.with_rows(mut tx, scoped fn(mut writer: store.Tx) {
-        result.unwrap(store.put(mut writer, h.counter, 1u64, value))
-    })
+fn swift_emit(
+    mut tx: runner.EventTx,
+    h: Handles,
+    _caller: runner.Caller,
+    take value: u64,
+) -> Result[u64, ()] {
+    runner.with_rows(
+        mut tx,
+        scoped fn(mut writer: store.Tx) {
+            result.unwrap(store.put(mut writer, h.counter, 1u64, value))
+        },
+    )
     result.unwrap(runner.emit(mut tx, swift_feed(), 7u8, 65u8))
     result.unwrap(runner.emit(mut tx, swift_feed(), 7u8, 65u8))
     Ok(value)
@@ -109,16 +139,29 @@ fn swift_emit(mut tx: runner.EventTx, h: Handles, _caller: runner.Caller, take v
 fn place(mut registry: runner.Registry[Net, Handles]) -> Result[(), runner.RegisterError] {
     runner.on_connect(mut registry, code.describe(swift_connect), 65536u64, runner.DEFAULT_STEPS)?
     runner.event(mut registry, swift_feed(), slots()?, 131072u64, runner.DEFAULT_STEPS)?
-    runner.transact_emitting_recovered(mut registry, code.describe(swift_emit), runner.EventLimits(
-        count: 2u32, byte_count: 8192u64), 131072u64, runner.DEFAULT_STEPS)?
+    runner.transact_emitting_recovered(
+        mut registry,
+        code.describe(swift_emit),
+        runner.EventLimits(count: 2u32, byte_count: 8192u64),
+        131072u64,
+        runner.DEFAULT_STEPS,
+    )?
     runner.compute(mut registry, code.describe(answer), 1024u64, runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut registry, code.describe(write), 65536u64, runner.DEFAULT_STEPS)?
     runner.granted(mut registry, code.describe(handshake), 1048576u64, runner.DEFAULT_STEPS)?
     runner.query(mut registry, code.describe(rows), slots()?, 65536u64, runner.DEFAULT_STEPS)?
     let codec: std.codec.Codec[u64] = std.codec.of()
-    runner.room(mut registry, code.describe(room), slots()?, codec, codec, runner.RoomBounds(
-        peers: 2u32, spokes: 0u32, state: 8u32, message: 8u32), 65536u64, 1024u64,
-        runner.DEFAULT_STEPS)
+    runner.room(
+        mut registry,
+        code.describe(room),
+        slots()?,
+        codec,
+        codec,
+        runner.RoomBounds(peers: 2u32, spokes: 0u32, state: 8u32, message: 8u32),
+        65536u64,
+        1024u64,
+        runner.DEFAULT_STEPS,
+    )
 }
 
 fn mint_network(seed: Net, _handles: Handles, _input: ()) -> Result[Net, Capacity] {
@@ -127,59 +170,139 @@ fn mint_network(seed: Net, _handles: Handles, _input: ()) -> Result[Net, Capacit
 
 // The binding reads the upgrade's whole `Authorization` value; the host's token follows
 // the scheme.
-fn bind_caller(_net: Net, credential: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
-    runner.BindRefusal] {
+fn bind_caller(
+    _net: Net,
+    credential: Bytes,
+) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
     let n = list.len(credential)
     if n < 7u64 || list.slice(credential, 0u64, 7u64) != b"Bearer " {
         return Error(Rejected)
     }
     let offered = list.slice(credential, 7u64, n)
     if offered == b"allow" || offered == b"deny" || list.len(offered) > runner.SUBJECT_MAX {
-        return Ok(Named(runner.BoundCaller(caller: store.Caller(issuer: 2u8, subject: clone(
-            offered)), expires_at_ms: None)))
+        return Ok(Named(runner.BoundCaller(
+            caller: store.Caller(issuer: 2u8, subject: clone(offered)),
+            expires_at_ms: None,
+        )))
     }
     Ok(Named(ingress_fixture.named_caller(offered)?))
 }
 
-pub fn main(store_dir: Dir, args: Args, process: Process, errors: Stderr, clock: Clock,
-    random: Random, tasks: Tasks, net: Net, trace_sink: Telemetry) -> Result[(), Exit] waits {
+pub fn main(
+    store_dir: Dir,
+    args: Args,
+    process: Process,
+    errors: Stderr,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), Exit] waits {
     let register = code.describe(place)
     let declare = code.describe(schema)
-    runner.launch_server(args, clock, register, declare, scoped fn() -> Result[(), Exit] waits {
-        let configure = scoped fn() -> Result[runner.PlaceSetup[Net, Handles, ()],
-            runner.MainError] {
-            let mut session = runner.wire_defaults(131072u64, std.http_origin.native_origin())
-            session.n_relay = 262144u64
-            session.n_granted = 2097152u64
-            let config: runner.PlaceSetup[Net, Handles, ()] = runner.PlaceSetup(startup: None,
-                backing: runner.disk_backing(store_dir), sizes: store.default_settings(),
-                selection: runner.launch_selection(args) ?=> Usage, place: register,
-                n_place: 16777216u64, schema: declare, session: session, max_sessions: 4u64,
-                proxies: list.new(), publisher_bytes: Some(8388608u64), listen: Network(Addr(ip: V4(
-                127, 0, 0, 1), port: 0u16)), net: net, tasks: tasks, clock: clock, random: random,
-                telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
-                triggers: None, idle: None, http: None, members: None)
-            Ok(take config)
-        }
-        let serve = scoped fn(take config: runner.PlaceSetup[Net, Handles, ()], take stop: Receiver[
-            ()]) -> Result[runner.Ended, runner.MainError] waits {
-            let mut entries = runner.triggers.empty_entries()
-            result.unwrap(runner.triggers.allow(mut entries, result.unwrap(runner.triggers.granted(
-                code.describe(handshake)))))
-            let calls = runner.CallMint(mint: runner.Mint(seed: net, mint: mint_network,
-                mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS), entries: take entries)
-            let grants: runner.Grants[Net, Handles, Net] = runner.Grants(attempt: None, call: Some(
-                take calls), claim: None, bind: Some(runner.Mint(seed: net, mint: mint_network,
-                mint_bytes: 4096u64, mint_steps: runner.DEFAULT_STEPS)))
-            let served = runner.place_config(take config, Some(runner.wire(code.describe(
-                bind_caller), 4096u64, 65536u64)), Some(take grants))
-            Ok(runner.operate_report(take served, take stop, result.unwrap(runner.status_root()),
-                None, errors) ?=> Start)
-        }
-        runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
-            runner.Ended, runner.MainError] waits {
-            let configured = configure()?
-            serve(take configured, take stop)
-        })
-    })
+    runner.launch_server(
+        args,
+        clock,
+        register,
+        declare,
+        scoped fn() -> Result[(), Exit] waits {
+            let configure = scoped fn() -> Result[
+                runner.PlaceSetup[Net, Handles, ()],
+                runner.MainError,
+            ] {
+                let mut session = runner.wire_defaults(131072u64, std.http_origin.native_origin())
+                session.n_relay = 262144u64
+                session.n_granted = 2097152u64
+                let config: runner.PlaceSetup[
+                    Net,
+                    Handles,
+                    (),
+                ] = runner.PlaceSetup(
+                    startup: None,
+                    backing: runner.disk_backing(store_dir),
+                    sizes: store.default_settings(),
+                    selection: runner.launch_selection(args) ?=> Usage,
+                    place: register,
+                    n_place: 16777216u64,
+                    schema: declare,
+                    session: session,
+                    max_sessions: 4u64,
+                    proxies: list.new(),
+                    publisher_bytes: Some(8388608u64),
+                    listen: Network(Addr(ip: V4(127, 0, 0, 1), port: 0u16)),
+                    net: net,
+                    tasks: tasks,
+                    clock: clock,
+                    random: random,
+                    telemetry: trace_sink,
+                    stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+                    triggers: None,
+                    idle: None,
+                    http: None,
+                    members: None,
+                )
+                Ok(take config)
+            }
+            let serve = scoped fn(
+                take config: runner.PlaceSetup[Net, Handles, ()],
+                take stop: Receiver[()],
+            ) -> Result[runner.Ended, runner.MainError] waits {
+                let mut entries = runner.triggers.empty_entries()
+                result
+                    .unwrap(runner.triggers.allow(
+                    mut entries,
+                    result.unwrap(runner.triggers.granted(code.describe(handshake))),
+                ))
+                let calls = runner.CallMint(
+                    mint: runner.Mint(
+                        seed: net,
+                        mint: mint_network,
+                        mint_bytes: 65536u64,
+                        mint_steps: runner.DEFAULT_STEPS,
+                    ),
+                    entries: take entries,
+                )
+                let grants: runner.Grants[
+                    Net,
+                    Handles,
+                    Net,
+                ] = runner.Grants(
+                    attempt: None,
+                    call: Some(take calls),
+                    claim: None,
+                    bind: Some(runner.Mint(
+                        seed: net,
+                        mint: mint_network,
+                        mint_bytes: 4096u64,
+                        mint_steps: runner.DEFAULT_STEPS,
+                    )),
+                )
+                let served = runner.place_config(
+                    take config,
+                    Some(runner.wire(code.describe(bind_caller), 4096u64, 65536u64)),
+                    Some(take grants),
+                )
+                Ok(
+                    runner.operate_report(
+                        take served,
+                        take stop,
+                        result.unwrap(runner.status_root()),
+                        None,
+                        errors,
+                    )
+                        ?=> Start,
+                )
+            }
+            runner.serve_main(
+                process,
+                errors,
+                tasks,
+                scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+                    let configured = configure()?
+                    serve(take configured, take stop)
+                },
+            )
+        },
+    )
 }

@@ -12,8 +12,12 @@ pub type Proof[M] = scoped fn(M) -> Result[(), ProofError] waits
 /// expires_ns) is dropped with Expired and proof does not run. Otherwise proof runs once
 /// with next: Ok returns next, and an error drops next with Unproven. Reads no clock;
 /// expires_ns is u64 max for material that does not expire.
-pub fn admit[M: send](take next: M, proof: Proof[M], expires_ns: u64, now_ns: u64) -> Result[M,
-    Kept] waits {
+pub fn admit[M: send](
+    take next: M,
+    proof: Proof[M],
+    expires_ns: u64,
+    now_ns: u64,
+) -> Result[M, Kept] waits {
     if now_ns >= expires_ns {
         return Error(Expired)
     }

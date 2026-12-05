@@ -8,12 +8,23 @@ fn test_l62_slots() -> Result[(), ()] {
     list.push(mut hi, 2u8)
     let mut value: Bytes = list.with_capacity(1025)
     list.fill(mut value, 1025, 106u8)
-    let blob_location = page_layout.PagePtr(pack: 11, offset: 72, len: 1033, checksum: 101,
-        stamp: 1)
+    let blob_location = page_layout.PagePtr(
+        pack: 11,
+        offset: 72,
+        len: 1033,
+        checksum: 101,
+        stamp: 1,
+    )
     let left = page_layout.PagePtr(pack: 12, offset: 72, len: 72, checksum: 102, stamp: 2)
     let right = page_layout.PagePtr(pack: 12, offset: 160, len: 33, checksum: 103, stamp: 3)
-    let initial = page_layout.BlobRef(stamp: 1, len: 1025, checksum: 101, pack: 0, offset: 0,
-        body: 0)
+    let initial = page_layout.BlobRef(
+        stamp: 1,
+        len: 1025,
+        checksum: 101,
+        pack: 0,
+        offset: 0,
+        body: 0,
+    )
     let mut left_rows: List[page_layout.Entry] = list.new()
     list.push(mut left_rows, page_layout.Entry(key: clone(lo), cell: BlobValue(initial)))
     let left_image = result.unwrap(page_layout.encode(left_rows, 0, 2, Collection))
@@ -27,17 +38,28 @@ fn test_l62_slots() -> Result[(), ()] {
     let right_image = result.unwrap(page_layout.encode(right_rows, 0, 3, Collection))
     let high = result.unwrap(page_layout.attach(take right_image, list.new(), list.new()))
     let mut branch_rows: List[page_layout.Entry] = list.new()
-    list.push(mut branch_rows, page_layout.Entry(key: list.new(), cell: Child(page_layout.Branch(
-        child: page_layout.unlocated(2), rows: 1, charge: 1102))))
-    list.push(mut branch_rows, page_layout.Entry(key: clone(hi), cell: Child(page_layout.Branch(
-        child: page_layout.unlocated(3), rows: 1, charge: 78))))
+    list.push(
+        mut branch_rows,
+        page_layout.Entry(
+            key: list.new(),
+            cell: Child(page_layout.Branch(child: page_layout.unlocated(2), rows: 1, charge: 1102)),
+        ),
+    )
+    list.push(
+        mut branch_rows,
+        page_layout.Entry(
+            key: clone(hi),
+            cell: Child(page_layout.Branch(child: page_layout.unlocated(3), rows: 1, charge: 78)),
+        ),
+    )
     let root_image = result.unwrap(page_layout.encode(branch_rows, 1, 4, Collection))
     let mut kids: List[page_layout.Slot] = list.new()
     list.push(mut kids, HotPage(arc.share(low)))
     list.push(mut kids, HotPage(take high))
     let captured = result.unwrap(page_layout.attach(take root_image, take kids, list.new()))
-    let locate: scoped[view] fn(u64) -> page_layout.PagePtr = scoped fn(stamp: u64) ->
-        page_layout.PagePtr {
+    let locate: scoped[view] fn(
+        u64,
+    ) -> page_layout.PagePtr = scoped fn(stamp: u64) -> page_layout.PagePtr {
         match stamp {
             1 => blob_location,
             2 => left,
@@ -47,8 +69,14 @@ fn test_l62_slots() -> Result[(), ()] {
     }
     let cut = result.unwrap(failure_result_from_rep(pager.sealed_tiered_root(captured, locate)))
     let cut_leaf = result.unwrap(failure_result_from_rep(pager.sealed_tiered_root(low, locate)))
-    let expected = page_layout.BlobRef(stamp: 1, len: 1025, checksum: 101, pack: 11, offset: 72,
-        body: 0)
+    let expected = page_layout.BlobRef(
+        stamp: 1,
+        len: 1025,
+        checksum: 101,
+        pack: 11,
+        offset: 72,
+        body: 0,
+    )
     let Some(ColdPage(a)) = page_layout.child_slot(cut, 0) else {
         return Error(())
     }
@@ -70,8 +98,9 @@ fn test_l62_slots() -> Result[(), ()] {
     let Some(found) = page_layout.lookup(captured, lo) else {
         return Error(())
     }
-    if list.compare_bytes(retained, value) != Equal || found != value || page_layout.rank(captured,
-        hi, true) != 2 {
+    if list.compare_bytes(retained, value) != Equal
+        || found != value
+        || page_layout.rank(captured, hi, true) != 2 {
         return Error(())
     }
     Ok(())
@@ -143,11 +172,23 @@ fn l65_page_wire(child_pack: u64, bound_digest: u64) -> Bytes {
 }
 
 fn l65_check_page(owner: StoreId) -> Result[(), ()] {
-    let mut ptr = page_layout.PagePtr(pack: 8, offset: 72, len: 80, checksum: 0xc3a9635c753cb40c,
-        stamp: 40)
+    let mut ptr = page_layout.PagePtr(
+        pack: 8,
+        offset: 72,
+        len: 80,
+        checksum: 0xc3a9635c753cb40c,
+        stamp: 40,
+    )
     let raw = l65_page_wire(7, 0x37bed3f9c4f620ba)
-    let cached = result.unwrap(failure_result_from_rep(manifest.read_tiered_frame("p-8",
-        store_key_to_rep(owner), TieredPage(ptr), raw, 72, 42)))
+    let cached = result
+        .unwrap(failure_result_from_rep(manifest.read_tiered_frame(
+        "p-8",
+        store_key_to_rep(owner),
+        TieredPage(ptr),
+        raw,
+        72,
+        42,
+    )))
     let TieredImage(ready) = cached.payload else {
         return Error(())
     }
@@ -160,9 +201,16 @@ fn l65_check_page(owner: StoreId) -> Result[(), ()] {
     }
     ptr.checksum = 0xebf10455d6dc2bc3
     let self_edge = l65_page_wire(8, 0x36034793180eb3d0)
-    let Error(Corrupt(Fault(offset: 72, why: Order, ..))) = failure_result_from_rep(
-        manifest.read_tiered_frame("p-8", store_key_to_rep(owner), TieredPage(ptr), self_edge, 72,
-        42)) else {
+    let Error(
+        Corrupt(Fault(offset: 72, why: Order, ..)),
+    ) = failure_result_from_rep(manifest.read_tiered_frame(
+        "p-8",
+        store_key_to_rep(owner),
+        TieredPage(ptr),
+        self_edge,
+        72,
+        42,
+    )) else {
         return Error(())
     }
     Ok(())
@@ -171,8 +219,14 @@ fn l65_check_page(owner: StoreId) -> Result[(), ()] {
 @test
 fn test_l65_tiered_edges() -> Result[(), ()] {
     let owner = StoreId(hi: 3, lo: 4)
-    let reference = page_layout.BlobRef(stamp: 2, len: 1025, checksum: 0x8234157262b2bd3d, pack: 7,
-        offset: 72, body: 0)
+    let reference = page_layout.BlobRef(
+        stamp: 2,
+        len: 1025,
+        checksum: 0x8234157262b2bd3d,
+        pack: 7,
+        offset: 72,
+        body: 0,
+    )
     // A range starting at 64, followed by the AP8 blob vector at offset 72.
     // Both checksums are frozen from libxxhash over the §2.1 and AP8 bytes.
     let mut raw: Bytes = list.with_capacity(1057)
@@ -184,8 +238,15 @@ fn test_l65_tiered_edges() -> Result[(), ()] {
     list.put_word_le(mut raw, 2u64)
     list.fill(mut raw, 1025, 106u8)
     let valid: format.TieredTarget = TieredBlob(reference)
-    let cached = result.unwrap(failure_result_from_rep(manifest.read_tiered_frame("p-7",
-        store_key_to_rep(owner), valid, raw, 64, 3)))
+    let cached = result
+        .unwrap(failure_result_from_rep(manifest.read_tiered_frame(
+        "p-7",
+        store_key_to_rep(owner),
+        valid,
+        raw,
+        64,
+        3,
+    )))
     let TieredValue(value) = cached.payload else {
         return Error(())
     }
@@ -207,28 +268,53 @@ fn test_l65_tiered_edges() -> Result[(), ()] {
     if !l65_wrong_edge(TieredBlob(wrong), cached) {
         return Error(())
     }
-    let wrong_kind = page_layout.PagePtr(pack: 7, offset: 72, len: 1033,
-        checksum: reference.checksum, stamp: 2)
+    let wrong_kind = page_layout.PagePtr(
+        pack: 7,
+        offset: 72,
+        len: 1033,
+        checksum: reference.checksum,
+        stamp: 2,
+    )
     if !l65_wrong_edge(TieredPage(wrong_kind), cached) {
         return Error(())
     }
-    let _ = result.unwrap(failure_result_from_rep(format.verify_tiered_edge("p-7", valid,
-        cached.identity)))
+    let _ = result
+        .unwrap(failure_result_from_rep(format.verify_tiered_edge("p-7", valid, cached.identity)))
     raw[16u64] = 0
-    let Error(Corrupt(Fault(offset: 72, why: Checksum, ..))) = failure_result_from_rep(
-        manifest.read_tiered_frame("p-7", store_key_to_rep(owner), valid, raw, 64, 3)) else {
+    let Error(
+        Corrupt(Fault(offset: 72, why: Checksum, ..)),
+    ) = failure_result_from_rep(manifest.read_tiered_frame(
+        "p-7",
+        store_key_to_rep(owner),
+        valid,
+        raw,
+        64,
+        3,
+    )) else {
         return Error(())
     }
     l65_check_page(owner)
 }
 
 fn l84_page(offset: u64, direction: pager.TieredDirection) -> pager.TieredDemand {
-    pager.TieredDemand(target: TieredPage(page_layout.PagePtr(pack: 7, offset: offset, len: 72,
-        checksum: 1, stamp: 2)), direction: direction)
+    pager.TieredDemand(
+        target: TieredPage(page_layout.PagePtr(
+            pack: 7,
+            offset: offset,
+            len: 72,
+            checksum: 1,
+            stamp: 2,
+        )),
+        direction: direction,
+    )
 }
 
-fn l84_fetch_window(tasks: Tasks, model: s3.bucket.Bucket, item: pages.HistoryRef,
-    window: pager.TieredRange) -> Result[(), Error] waits {
+fn l84_fetch_window(
+    tasks: Tasks,
+    model: s3.bucket.Bucket,
+    item: pages.HistoryRef,
+    window: pager.TieredRange,
+) -> Result[(), Error] waits {
     let mut source = bucket_law_client_lanes(model, tasks, "s3.test", 9, true, 1)?
     let mut data: Bytes = list.with_capacity(500000)
     list.fill(mut data, 500000, 0u8)
@@ -237,8 +323,12 @@ fn l84_fetch_window(tasks: Tasks, model: s3.bucket.Bucket, item: pages.HistoryRe
     let until = s3.deadline_after_ms(source, BUCKET_LAW_OP_MS)
     let (take stored, _) = s3.store(mut source, history.history_key("p-", item), take data, until)
     let _ = stored ?=> |problem| Remote(problem)
-    let raw = failure_result_from_rep(history.read_tiered_bucket_window(s3.opener(source), item,
-        window, until))?
+    let raw = failure_result_from_rep(history.read_tiered_bucket_window(
+        s3.opener(source),
+        item,
+        window,
+        until,
+    ))?
     if list.len(raw) != 253782 || raw[0u64] != 17 || raw[253781u64] != 29 {
         fail("L84: provider did not return the expected merged byte range")
     }
@@ -252,24 +342,49 @@ fn test_l84_bucket_window(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     list.push(mut asked, l84_page(130000, TieredForward))
     list.push(mut asked, l84_page(7290, TieredPoint))
     let windows = failure_result_from_rep(pager.tiered_bucket_windows("p-7", item, asked))?
-    if list.len(windows) != 1 || windows[0u64].range != pager.TieredRange(lo: 7290, hi: 261072) ||
-        list.len(windows[0u64].demands) != 2 || windows[0u64].demands[0u64] != 1 ||
-        windows[0u64].demands[1u64] != 0 {
+    if list.len(windows) != 1
+        || windows[0u64].range != pager.TieredRange(lo: 7290, hi: 261072)
+        || list.len(windows[0u64].demands) != 2
+        || windows[0u64].demands[0u64] != 1
+        || windows[0u64].demands[1u64] != 0 {
         fail("L84: neighbouring GETs did not coalesce below the cap")
     }
-    let low = failure_result_from_rep(pager.tiered_bucket_range("p-7", l84_page(72,
-        TieredBackward).target, 500000, TieredBackward))?
-    let high = failure_result_from_rep(pager.tiered_bucket_range("p-7", l84_page(490000,
-        TieredForward).target, 500000, TieredForward))?
-    let whole = failure_result_from_rep(pager.tiered_bucket_range("p-7", l84_page(72,
-        TieredPoint).target, 50000, TieredPoint))?
-    let large_blob: format.TieredTarget = TieredBlob(page_layout.BlobRef(stamp: 1, len: 300000,
-        checksum: 1, pack: 7, offset: 720, body: 0))
-    let large = failure_result_from_rep(pager.tiered_bucket_range("p-7", large_blob, 500000,
-        TieredForward))?
-    if low != pager.TieredRange(lo: 0, hi: 131072) || high != pager.TieredRange(lo: 368928,
-        hi: 500000) || whole != pager.TieredRange(lo: 0, hi: 50000) || large != pager.TieredRange(
-        lo: 720, hi: 300744) {
+    let low = failure_result_from_rep(pager.tiered_bucket_range(
+        "p-7",
+        l84_page(72, TieredBackward).target,
+        500000,
+        TieredBackward,
+    ))?
+    let high = failure_result_from_rep(pager.tiered_bucket_range(
+        "p-7",
+        l84_page(490000, TieredForward).target,
+        500000,
+        TieredForward,
+    ))?
+    let whole = failure_result_from_rep(pager.tiered_bucket_range(
+        "p-7",
+        l84_page(72, TieredPoint).target,
+        50000,
+        TieredPoint,
+    ))?
+    let large_blob: format.TieredTarget = TieredBlob(page_layout.BlobRef(
+        stamp: 1,
+        len: 300000,
+        checksum: 1,
+        pack: 7,
+        offset: 720,
+        body: 0,
+    ))
+    let large = failure_result_from_rep(pager.tiered_bucket_range(
+        "p-7",
+        large_blob,
+        500000,
+        TieredForward,
+    ))?
+    if low != pager.TieredRange(lo: 0, hi: 131072)
+        || high != pager.TieredRange(lo: 368928, hi: 500000)
+        || whole != pager.TieredRange(lo: 0, hi: 50000)
+        || large != pager.TieredRange(lo: 720, hi: 300744) {
         fail("L84: boundary, small pack or large frame range")
     }
     let model = s3.bucket.start(tasks, c, s3.bucket.spec(8420))
@@ -282,40 +397,64 @@ fn test_l84_bucket_window(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
 }
 
 fn l70_cache_target(stamp: u64) -> format.TieredTarget {
-    TieredBlob(page_layout.BlobRef(stamp: stamp, len: 1025, checksum: 101, pack: 7, offset: 72 +
-        2048 * stamp, body: 0))
+    TieredBlob(page_layout.BlobRef(
+        stamp: stamp,
+        len: 1025,
+        checksum: 101,
+        pack: 7,
+        offset: 72 + 2048 * stamp,
+        body: 0,
+    ))
 }
 
 fn l70_cache_frame(stamp: u64) -> Arc[format.TieredFrame] {
     let mut bytes_value: Bytes = list.with_capacity(1025)
     list.fill(mut bytes_value, 1025, 19u8)
-    arc.new(format.TieredFrame(identity: format.tiered_frame_id(l70_cache_target(stamp)),
-        payload: TieredValue(arc.new(take bytes_value))))
+    arc
+        .new(format.TieredFrame(
+        identity: format.tiered_frame_id(l70_cache_target(stamp)),
+        payload: TieredValue(arc.new(take bytes_value)),
+    ))
 }
 
 @test
 fn test_l70_cache_overlap() -> Result[(), Error] {
     // One legal Reader and exactly two 1,049-byte BLOB frames.
     let mut private_cache = pager.new_tiered_cache(17762354)
-    let grant = failure_result_from_rep(pager.tiered_cache_reserve_reader(mut private_cache,
-        pager.TieredReaderGrant(store: store_key_to_rep(StoreId(hi: 0, lo: 0)), opened: 0,
-        pin_bytes: 17760256)))?
+    let grant = failure_result_from_rep(pager.tiered_cache_reserve_reader(
+        mut private_cache,
+        pager.TieredReaderGrant(
+            store: store_key_to_rep(StoreId(hi: 0, lo: 0)),
+            opened: 0,
+            pin_bytes: 17760256,
+        ),
+    ))?
     pager.tiered_cache_admit(mut private_cache, l70_cache_frame(1))
     pager.tiered_cache_admit(mut private_cache, l70_cache_frame(2))
     if private_cache.cached_bytes != 2098 || private_cache.reader_reserved != 17760256 {
         fail("L70: frame and Reader charges")
     }
     {
-        let Some(held_frame) = failure_result_from_rep(pager.tiered_cache_lookup(mut private_cache,
-            "p-7", l70_cache_target(1)))? else {
+        let Some(
+            held_frame,
+        ) = failure_result_from_rep(pager.tiered_cache_lookup(
+            mut private_cache,
+            "p-7",
+            l70_cache_target(1),
+        ))? else {
             fail("L70: cached frame disappeared")
         }
         pager.tiered_cache_admit(mut private_cache, l70_cache_frame(3))
         if private_cache.overlap_bytes != 1049 || private_cache.cached_bytes != 1049 {
             fail("L70: an evicted pin stopped counting against shared bytes")
         }
-        if let Some(_) = failure_result_from_rep(pager.tiered_cache_lookup(mut private_cache, "p-7",
-            l70_cache_target(2)))? {
+        if let Some(
+            _,
+        ) = failure_result_from_rep(pager.tiered_cache_lookup(
+            mut private_cache,
+            "p-7",
+            l70_cache_target(2),
+        ))? {
             fail("L70: inserting the third frame exceeded the shared partition")
         }
         if held_frame.identity.stamp != 1 {
@@ -346,33 +485,58 @@ fn test_l68_replay_overlay_table() -> Result[(), Error] {
     let mut larger = failure_result_from_rep(catalog.prefix(9))?
     list.push(mut larger, 6u8)
     let value = string.into_bytes(string.from("stored"))
-    failure_result_from_rep(pager.replay_overlay_edit(mut main_overlay, "j-1", 72, logical, 4,
-        ReplayPut(arc.new(take value))))?
+    failure_result_from_rep(pager.replay_overlay_edit(
+        mut main_overlay,
+        "j-1",
+        72,
+        logical,
+        4,
+        ReplayPut(arc.new(take value)),
+    ))?
     let fork_overlay = arc.share(main_overlay)
     if main_overlay.charged != 35 {
         fail("L68: key, value and 24-byte overlay entry")
     }
-    let Error(Corrupt(Fault(offset: 80, why: Malformed, ..))) = failure_result_from_rep(
-        pager.replay_overlay_edit(mut main_overlay, "j-1", 80, logical, 0, ReplayAbsent)) else {
+    let Error(
+        Corrupt(Fault(offset: 80, why: Malformed, ..)),
+    ) = failure_result_from_rep(pager.replay_overlay_edit(
+        mut main_overlay,
+        "j-1",
+        80,
+        logical,
+        0,
+        ReplayAbsent,
+    )) else {
         fail("L68: prior contradicted the already-replayed put")
     }
-    if main_overlay.charged != 35 || failure_result_from_rep(pager.replay_overlay_count(
-        main_overlay, logical, larger, 2))? != 2 {
+    if main_overlay.charged != 35
+        || failure_result_from_rep(pager.replay_overlay_count(main_overlay, logical, larger, 2))?
+            != 2 {
         fail("L68: a refused prior changed the overlay")
     }
-    failure_result_from_rep(pager.replay_overlay_edit(mut main_overlay, "j-1", 80, logical, 7,
-        ReplayAbsent))?
+    failure_result_from_rep(pager.replay_overlay_edit(
+        mut main_overlay,
+        "j-1",
+        80,
+        logical,
+        7,
+        ReplayAbsent,
+    ))?
     let Some(deleted) = pager.replay_overlay_at(main_overlay, logical) else {
         fail("L68: missing tombstone")
     }
-    let Some(pages.ReplayRow(base: 4, now: ReplayPut(fork_value), ..)) = pager.replay_overlay_at(
-        fork_overlay, logical) else {
+    let Some(
+        pages.ReplayRow(base: 4, now: ReplayPut(fork_value), ..),
+    ) = pager.replay_overlay_at(fork_overlay, logical) else {
         fail("L68: changing main changed the fork")
     }
-    if deleted.base != 4 || main_overlay.charged != 29 || list.compare_bytes(fork_value,
-        string.as_bytes("stored")) != Equal || failure_result_from_rep(pager.replay_overlay_count(
-        main_overlay, logical, larger, 2))? != 1 || failure_result_from_rep(
-        pager.replay_overlay_count(fork_overlay, logical, larger, 2))? != 2 {
+    if deleted.base != 4
+        || main_overlay.charged != 29
+        || list.compare_bytes(fork_value, string.as_bytes("stored")) != Equal
+        || failure_result_from_rep(pager.replay_overlay_count(main_overlay, logical, larger, 2))?
+            != 1
+        || failure_result_from_rep(pager.replay_overlay_count(fork_overlay, logical, larger, 2))?
+            != 2 {
         fail("L68: the first prior must survive a later edit in the branch")
     }
     Ok(())
@@ -386,18 +550,42 @@ fn test_l79_overlay_trim_evidence() -> Result[(), Error] {
     let first_key = failure_result_from_rep(pager.log_key(9, 3))?
     let last_key = failure_result_from_rep(pager.log_key(9, 4))?
     let value = arc.new(string.into_bytes(string.from("stored")))
-    failure_result_from_rep(pager.replay_overlay_edit(mut edited, "j-1", 72, first_key, 0,
-        ReplayPut(arc.share(value))))?
-    failure_result_from_rep(pager.replay_overlay_edit(mut edited, "j-1", 72, last_key, 0, ReplayPut(
-        take value)))?
+    failure_result_from_rep(pager.replay_overlay_edit(
+        mut edited,
+        "j-1",
+        72,
+        first_key,
+        0,
+        ReplayPut(arc.share(value)),
+    ))?
+    failure_result_from_rep(pager.replay_overlay_edit(
+        mut edited,
+        "j-1",
+        72,
+        last_key,
+        0,
+        ReplayPut(take value),
+    ))?
     let inherited = arc.share(edited)
     let initial = pager.ReplayLogHead(first: 0, next: 5, cold_next: 3, row_bytes: 430)
     // These have offsetting errors. Keep the separate Cold intervals
     // and charges so the fold can reject each one.
-    let trimmed = replay_overlay_trim(mut edited, "j-1", 88, 9, initial, format.JournalTrim(
-        floor: 2, dropped: 180))?
-    let retained = replay_overlay_trim(mut edited, "j-1", 104, 9, trimmed, format.JournalTrim(
-        floor: 4, dropped: 164))?
+    let trimmed = replay_overlay_trim(
+        mut edited,
+        "j-1",
+        88,
+        9,
+        initial,
+        format.JournalTrim(floor: 2, dropped: 180),
+    )?
+    let retained = replay_overlay_trim(
+        mut edited,
+        "j-1",
+        104,
+        9,
+        trimmed,
+        format.JournalTrim(floor: 4, dropped: 164),
+    )?
     {
         let Some(first_proof) = std.omap.get(edited.trims, 0u64) else {
             fail("L79: first trim evidence is missing")
@@ -412,17 +600,31 @@ fn test_l79_overlay_trim_evidence() -> Result[(), Error] {
             fail("L79: the Trim must subtract the masked suffix append's 86 bytes")
         }
     }
-    if retained.first != 4 || retained.next != 5 || retained.row_bytes != 86 || edited.floor !=
-        Some(4u64) || edited.charged != 90 {
+    if retained.first != 4
+        || retained.next != 5
+        || retained.row_bytes != 86
+        || edited.floor != Some(4u64)
+        || edited.charged != 90 {
         fail("L79: descriptor or overlay bytes changed by the wrong amount")
     }
-    match (pager.replay_overlay_at(edited, first_key), pager.replay_overlay_at(inherited,
-        first_key), pager.replay_overlay_at(edited, last_key)) {
+    match (
+        pager.replay_overlay_at(edited, first_key),
+        pager.replay_overlay_at(inherited, first_key),
+        pager.replay_overlay_at(edited, last_key),
+    ) {
         (None, Some(_), Some(_)) => (),
         _ => fail("L79: trim removed the wrong listed_entries or changed the fork source"),
     }
-    let Error(Corrupt(Fault(offset: 120, why: Malformed, ..))) = replay_overlay_trim(mut edited,
-        "j-1", 120, 9, retained, format.JournalTrim(floor: 5, dropped: 85)) else {
+    let Error(
+        Corrupt(Fault(offset: 120, why: Malformed, ..)),
+    ) = replay_overlay_trim(
+        mut edited,
+        "j-1",
+        120,
+        9,
+        retained,
+        format.JournalTrim(floor: 5, dropped: 85),
+    ) else {
         fail("L79: trim undercounting known suffix bytes must fail at replay")
     }
     if edited.floor != Some(4u64) || edited.charged != 90 {
@@ -434,23 +636,38 @@ fn test_l79_overlay_trim_evidence() -> Result[(), Error] {
     Ok(())
 }
 
-fn l65_ask_pager(requests: Sender[pager.TieredPagerMessage], demand: pager.TieredPagerTarget) ->
-    Result[Arc[format.TieredFrame], Error] waits {
-    let (answer, delivered): (Sender[Result[Arc[format.TieredFrame], types.Failure]], Receiver[
-        Result[Arc[format.TieredFrame], types.Failure]]) = channel.new(1u64)
+fn l65_ask_pager(
+    requests: Sender[pager.TieredPagerMessage],
+    demand: pager.TieredPagerTarget,
+) -> Result[Arc[format.TieredFrame], Error] waits {
+    let (
+        answer,
+        delivered,
+    ): (
+        Sender[Result[Arc[format.TieredFrame], types.Failure]],
+        Receiver[Result[Arc[format.TieredFrame], types.Failure]],
+    ) = channel.new(1u64)
     let _ = result.unwrap(channel.send(requests, PagerRead(clone(demand), take answer)))
     failure_result_from_rep(result.unwrap(channel.receive(delivered)))
 }
 
-fn l65_pager_exchange(requests: Sender[pager.TieredPagerMessage], ready: pager.TieredPagerTarget) ->
-    Result[(), Error] waits {
+fn l65_pager_exchange(
+    requests: Sender[pager.TieredPagerMessage],
+    ready: pager.TieredPagerTarget,
+) -> Result[(), Error] waits {
     let loaded = l65_ask_pager(requests, ready)?
     if loaded.identity.stamp != 40 {
         fail("L65: the pager read the wrong frame")
     }
     let mut misdirected: pager.TieredPagerTarget = clone(ready)
-    misdirected.edge = TieredPage(page_layout.PagePtr(pack: 8, offset: 72, len: 80, checksum: 1,
-        stamp: 40))
+    misdirected
+        .edge = TieredPage(page_layout.PagePtr(
+        pack: 8,
+        offset: 72,
+        len: 80,
+        checksum: 1,
+        stamp: 40,
+    ))
     match l65_ask_pager(requests, misdirected) {
         Error(Corrupt(Fault(offset: 72, why: Checksum, ..))) => (),
         _ => fail("L65: the pager accepted an incompatible cached edge"),
@@ -472,16 +689,45 @@ fn test_l65_pager_directory(d: Dir, tasks: Tasks) -> Result[(), Error] waits {
     list.fill(mut pack_bytes, 28, 0u8)
     failure_result_from_rep(manifest.disk_write_synced(fixtures, path, pack_bytes))?
     let owner = StoreId(hi: 3, lo: 4)
-    let inventory = pages.PagePack(foreign: None, class: 3, frames: 1, live: 80, payload_bytes: 196,
-        index: 168)
-    let ptr = page_layout.PagePtr(pack: 8, offset: 72, len: 80, checksum: 0xc3a9635c753cb40c,
-        stamp: 40)
-    let demand = pager.TieredPagerTarget(edge: TieredPage(ptr), direction: TieredPoint,
-        inventory: inventory, object: None, next_stamp: 42, deadline: 0)
-    let (requests, take worker) = failure_result_from_rep(object_writer.start_tiered_pager(tasks,
-        store_key_to_rep(owner), 0, PagerDirectory(fixtures), pager.TieredPagerFunding(
-        queue_slots: DEFAULT_PAGER_QUEUE, cache_bytes: 4096, writer_pin_bytes: 0,
-        pager_task_bytes: 1048576, cut_pins: false)))?
+    let inventory = pages.PagePack(
+        foreign: None,
+        class: 3,
+        frames: 1,
+        live: 80,
+        payload_bytes: 196,
+        index: 168,
+    )
+    let ptr = page_layout.PagePtr(
+        pack: 8,
+        offset: 72,
+        len: 80,
+        checksum: 0xc3a9635c753cb40c,
+        stamp: 40,
+    )
+    let demand = pager.TieredPagerTarget(
+        edge: TieredPage(ptr),
+        direction: TieredPoint,
+        inventory: inventory,
+        object: None,
+        next_stamp: 42,
+        deadline: 0,
+    )
+    let (
+        requests,
+        take worker,
+    ) = failure_result_from_rep(object_writer.start_tiered_pager(
+        tasks,
+        store_key_to_rep(owner),
+        0,
+        PagerDirectory(fixtures),
+        pager.TieredPagerFunding(
+            queue_slots: DEFAULT_PAGER_QUEUE,
+            cache_bytes: 4096,
+            writer_pin_bytes: 0,
+            pager_task_bytes: 1048576,
+            cut_pins: false,
+        ),
+    ))?
     let verified = l65_pager_exchange(requests, demand)
     let _ = take requests
     let _ = result.unwrap(task.join(take worker))
@@ -504,12 +750,23 @@ fn l84_parallel_read(tasks: Tasks, model: s3.bucket.Bucket) -> Result[(), Error]
     let mut requests: List[pager.TieredBucketGet] = list.new()
     let near = pager.TieredRange(lo: 72, hi: 131144)
     list.push(mut requests, pager.TieredBucketGet(pack_ref: item, window: near, deadline: until))
-    list.push(mut requests, pager.TieredBucketGet(pack_ref: missing_pack, window: near,
-        deadline: until))
-    list.push(mut requests, pager.TieredBucketGet(pack_ref: item, window: pager.TieredRange(
-        lo: 300000, hi: 431072), deadline: until))
-    let received = failure_result_from_rep(history.read_tiered_bucket_windows(s3.opener(source),
-        requests, 2))?
+    list.push(
+        mut requests,
+        pager.TieredBucketGet(pack_ref: missing_pack, window: near, deadline: until),
+    )
+    list.push(
+        mut requests,
+        pager.TieredBucketGet(
+            pack_ref: item,
+            window: pager.TieredRange(lo: 300000, hi: 431072),
+            deadline: until,
+        ),
+    )
+    let received = failure_result_from_rep(history.read_tiered_bucket_windows(
+        s3.opener(source),
+        requests,
+        2,
+    ))?
     if list.len(received) != 3 {
         fail("L84: a range response disappeared")
     }
@@ -522,8 +779,12 @@ fn l84_parallel_read(tasks: Tasks, model: s3.bucket.Bucket) -> Result[(), Error]
     let Ok(final_item) = received[2u64] else {
         fail("L84: last range failed")
     }
-    if list.len(first) != 131072 || first[0u64] != 3 || first[131071u64] != 4 || list.len(
-        final_item) != 131072 || final_item[0u64] != 5 || final_item[131071u64] != 6 {
+    if list.len(first) != 131072
+        || first[0u64] != 3
+        || first[131071u64] != 4
+        || list.len(final_item) != 131072
+        || final_item[0u64] != 5
+        || final_item[131071u64] != 6 {
         fail("L84: range jobs did not preserve their result order and sizes")
     }
     Ok(())
@@ -541,12 +802,14 @@ fn l62_refusal(pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]]) -> Resu
     let attempt = pager.tiered_attempt(2097, 0)
     let first_frame = l70_cache_target(1)
     let second_frame = l70_cache_target(2)
-    let _ = option.unwrap(pager.tiered_resolve_cold(attempt, pins,
-        first_frame) ?=> failure_from_rep)
-    let _ = option.unwrap(pager.tiered_resolve_cold(attempt, pins,
-        first_frame) ?=> failure_from_rep)
-    if tiered_attempt_state(attempt).touched_bytes != 1049 || map.len(tiered_attempt_state(
-        attempt).stamps) != 1 {
+    let _ = option.unwrap(
+        pager.tiered_resolve_cold(attempt, pins, first_frame) ?=> failure_from_rep,
+    )
+    let _ = option.unwrap(
+        pager.tiered_resolve_cold(attempt, pins, first_frame) ?=> failure_from_rep,
+    )
+    if tiered_attempt_state(attempt).touched_bytes != 1049
+        || map.len(tiered_attempt_state(attempt).stamps) != 1 {
         fail("L62: a repeated BLOB touch charged a second frame")
     }
     if let Some(_) = pager.tiered_resolve_cold(attempt, pins, second_frame) ?=> failure_from_rep {
@@ -575,8 +838,8 @@ fn test_l62_attempt_touch_order() -> Result[(), Error] {
     if demanded.stamp != 1 || tiered_attempt_state(refused).touched_bytes != 1049 {
         fail("L62: the first miss changed the first-touch charge")
     }
-    if pager.tiered_touch(refused, 3, 80, None) || tiered_attempt_state(refused).touched_bytes !=
-        1049 {
+    if pager.tiered_touch(refused, 3, 80, None)
+        || tiered_attempt_state(refused).touched_bytes != 1049 {
         fail("L62: a later operation ran after the miss latch")
     }
     l62_stop_sweep()?
@@ -588,31 +851,63 @@ fn test_l62_attempt_touch_order() -> Result[(), Error] {
 
 @test
 fn test_l62_root_scoped_pins() -> Result[(), Error] {
-    let old_root = pager.TieredPinRoot(domain: 1, branch: 0, generation: 1, root_stamp: 90,
-        tails: list.new())
-    let new_root = pager.TieredPinRoot(domain: 1, branch: 0, generation: 2, root_stamp: 90,
-        tails: list.new())
+    let old_root = pager.TieredPinRoot(
+        domain: 1,
+        branch: 0,
+        generation: 1,
+        root_stamp: 90,
+        tails: list.new(),
+    )
+    let new_root = pager.TieredPinRoot(
+        domain: 1,
+        branch: 0,
+        generation: 2,
+        root_stamp: 90,
+        tails: list.new(),
+    )
     let mut touched: Map[u64, ()] = map.new()
     map.insert(mut touched, 1, ())
     let mut pins = pager.empty_tiered_pins(old_root, 2098)
-    if !failure_result_from_rep(pager.tiered_install_pin(mut pins, old_root, touched,
-        l70_cache_frame(1)))? || !failure_result_from_rep(pager.tiered_install_pin(mut pins,
-        old_root, touched, l70_cache_frame(2)))? || !failure_result_from_rep(
-        pager.tiered_install_pin(mut pins, old_root, touched, l70_cache_frame(3)))? {
+    if !failure_result_from_rep(pager.tiered_install_pin(
+        mut pins,
+        old_root,
+        touched,
+        l70_cache_frame(1),
+    ))?
+        || !failure_result_from_rep(pager.tiered_install_pin(
+            mut pins,
+            old_root,
+            touched,
+            l70_cache_frame(2),
+        ))?
+        || !failure_result_from_rep(pager.tiered_install_pin(
+            mut pins,
+            old_root,
+            touched,
+            l70_cache_frame(3),
+        ))? {
         fail("L62: failed to admit the target after removing a hint")
     }
-    if list.len(pins.ordered) != 2 || pins.ordered[0u64] != (7u64, 2120u64) || pins.ordered[1u64] !=
-        (7u64, 6216u64) || pins.retained != 2098 {
+    if list.len(pins.ordered) != 2
+        || pins.ordered[0u64] != (7u64, 2120u64)
+        || pins.ordered[1u64] != (7u64, 6216u64)
+        || pins.retained != 2098 {
         fail("L62: newest untouched pin must go first")
     }
     map.insert(mut touched, 3, ())
-    if failure_result_from_rep(pager.tiered_install_pin(mut pins, old_root, touched,
-        l70_cache_frame(4)))? || pins.retained != 2098 {
+    if failure_result_from_rep(pager.tiered_install_pin(
+        mut pins,
+        old_root,
+        touched,
+        l70_cache_frame(4),
+    ))?
+        || pins.retained != 2098 {
         fail("L62: the full partition evicted touched pins")
     }
     let lost = page_layout.BlobRef(stamp: 4, len: 1025, checksum: 0, pack: 7, offset: 8264, body: 0)
-    let mut pending: Option[(format.TieredTarget, types.Failure)] = Some((TieredBlob(lost), Io(
-        Closed)))
+    let mut pending: Option[
+        (format.TieredTarget, types.Failure),
+    ] = Some((TieredBlob(lost), Io(Closed)))
     txn.refresh_call_pins(mut pins, mut pending, old_root)
     if let None = pending {
         fail("L62: the same head keeps its pending delivery result")
@@ -621,9 +916,15 @@ fn test_l62_root_scoped_pins() -> Result[(), Error] {
     if let Some(_) = pending {
         fail("L62: a moved head must discard the previous root's delivery error")
     }
-    if list.len(pins.ordered) != 0 || map.len(pins.frames) != 0 || pins.retained != 0 ||
-        failure_result_from_rep(pager.tiered_install_pin(mut pins, old_root, touched,
-        l70_cache_frame(4)))? {
+    if list.len(pins.ordered) != 0
+        || map.len(pins.frames) != 0
+        || pins.retained != 0
+        || failure_result_from_rep(pager.tiered_install_pin(
+            mut pins,
+            old_root,
+            touched,
+            l70_cache_frame(4),
+        ))? {
         fail("L62: a stale delivery installed a pin into the next root")
     }
     Ok(())
@@ -657,14 +958,19 @@ fn l68_collection_map_wire() -> Bytes {
 @test
 fn test_l68_lazy_collection_root() -> Result[(), Error] {
     let raw = l68_collection_map_wire()
-    let disk_image = failure_result_from_rep(pages.page_result(page_layout.decode(clone(raw),
-        CollectionMap)))?
-    let ptr = page_layout.PagePtr(pack: 8, offset: 72, len: 80, checksum: 0xc3a9635c753cb40c,
-        stamp: 40)
+    let disk_image = failure_result_from_rep(pages
+        .page_result(page_layout.decode(clone(raw), CollectionMap)))?
+    let ptr = page_layout.PagePtr(
+        pack: 8,
+        offset: 72,
+        len: 80,
+        checksum: 0xc3a9635c753cb40c,
+        stamp: 40,
+    )
     let mut slots: List[page_layout.Slot] = list.new()
     list.push(mut slots, ColdPage(ptr))
-    let root = failure_result_from_rep(pages.page_result(page_layout.attach(take disk_image,
-        take slots, list.new())))?
+    let root = failure_result_from_rep(pages
+        .page_result(page_layout.attach(take disk_image, take slots, list.new())))?
     let logical = failure_result_from_rep(catalog.prefix(9))?
     let Some((ColdPage(found), descriptor)) = page_layout.collection_slot(root, logical) else {
         fail("L68: lazy attach lost the table root's location")
@@ -674,46 +980,94 @@ fn test_l68_lazy_collection_root() -> Result[(), Error] {
     if found != ptr || descriptor[53u64] != 1 || rows != 1 || charged != 78 {
         fail("L68: lazy attach changed the table descriptor")
     }
-    let Error(Unsupported(0x0021)) = failure_result_from_rep(manifest.decode_located_page("p-9", 72,
-        take raw, CollectionMap)) else {
+    let Error(
+        Unsupported(0x0021),
+    ) = failure_result_from_rep(manifest.decode_located_page(
+        "p-9",
+        72,
+        take raw,
+        CollectionMap,
+    )) else {
         fail("L68: the eager opener accepted a Tiered descriptor")
     }
     Ok(())
 }
 
-fn l68_page_pack(owner: StoreId, seq: u64, stamp: u64, payload_bytes: Bytes) -> Result[(Bytes,
-    page_layout.PagePtr), Error] {
+fn l68_page_pack(
+    owner: StoreId,
+    seq: u64,
+    stamp: u64,
+    payload_bytes: Bytes,
+) -> Result[(Bytes, page_layout.PagePtr), Error] {
     let context = format.DiskContext(store: store_key_to_rep(owner), role: 3, seq: seq)
     let width: u32 = int.truncate(list.len(payload_bytes))
-    let frame = failure_result_from_rep(types.capacity(format.disk_seal(context, 72, 0x0021, 1,
-        payload_bytes)))?
-    let mut pack_bytes = failure_result_from_rep(types.capacity(format.disk_header_bytes(context, 0,
-        0)))?
+    let frame = failure_result_from_rep(types
+        .capacity(format.disk_seal(context, 72, 0x0021, 1, payload_bytes)))?
+    let mut pack_bytes = failure_result_from_rep(types
+        .capacity(format.disk_header_bytes(context, 0, 0)))?
     list.append(mut pack_bytes, frame)
-    Ok((take pack_bytes, page_layout.PagePtr(pack: seq, offset: 72, len: width,
-        checksum: std.check.xxh3(payload_bytes, 0, list.len(payload_bytes)), stamp: stamp)))
+    Ok((
+        take pack_bytes,
+        page_layout.PagePtr(
+            pack: seq,
+            offset: 72,
+            len: width,
+            checksum: std.check.xxh3(payload_bytes, 0, list.len(payload_bytes)),
+            stamp: stamp,
+        ),
+    ))
 }
 
-fn l68_write_page_pack(d: Dir, owner: StoreId, seq: u64, stamp: u64, payload_bytes: Bytes) ->
-    Result[page_layout.PagePtr, Error] waits {
+fn l68_write_page_pack(
+    d: Dir,
+    owner: StoreId,
+    seq: u64,
+    stamp: u64,
+    payload_bytes: Bytes,
+) -> Result[page_layout.PagePtr, Error] waits {
     let (take pack_bytes, pointer) = l68_page_pack(owner, seq, stamp, payload_bytes)?
-    failure_result_from_rep(manifest.disk_write_synced(d, failure_result_from_rep(
-        manifest.paged_pack_path(seq))?, pack_bytes))?
+    failure_result_from_rep(manifest.disk_write_synced(
+        d,
+        failure_result_from_rep(manifest.paged_pack_path(seq))?,
+        pack_bytes,
+    ))?
     Ok(pointer)
 }
 
 fn l68_inventory_wire(class_three_end: u64) -> Result[Bytes, Error] {
     let mut records: List[page_layout.Entry] = list.with_capacity(2)
-    let cold = pages.PagePack(foreign: None, class: 3, frames: 1, live: 80, payload_bytes: 220,
-        index: class_three_end)
-    let warm = pages.PagePack(foreign: None, class: 0, frames: 1, live: 91, payload_bytes: 91,
-        index: 0)
-    list.push(mut records, page_layout.Entry(key: types.key_word(8), cell: InlineValue(
-        manifest.encode_pack_row(cold))))
-    list.push(mut records, page_layout.Entry(key: types.key_word(9), cell: InlineValue(
-        manifest.encode_pack_row(warm))))
-    let image = failure_result_from_rep(pages.page_result(page_layout.encode(records, 0, 101,
-        Unprefixed)))?
+    let cold = pages.PagePack(
+        foreign: None,
+        class: 3,
+        frames: 1,
+        live: 80,
+        payload_bytes: 220,
+        index: class_three_end,
+    )
+    let warm = pages.PagePack(
+        foreign: None,
+        class: 0,
+        frames: 1,
+        live: 91,
+        payload_bytes: 91,
+        index: 0,
+    )
+    list.push(
+        mut records,
+        page_layout.Entry(
+            key: types.key_word(8),
+            cell: InlineValue(manifest.encode_pack_row(cold)),
+        ),
+    )
+    list.push(
+        mut records,
+        page_layout.Entry(
+            key: types.key_word(9),
+            cell: InlineValue(manifest.encode_pack_row(warm)),
+        ),
+    )
+    let image = failure_result_from_rep(pages
+        .page_result(page_layout.encode(records, 0, 101, Unprefixed)))?
     failure_result_from_rep(types.copied(page_layout.payload(image)))
 }
 
@@ -726,20 +1080,32 @@ fn test_l68_lazy_directory_inventory(d: Dir) -> Result[(), Error] waits {
     page_record.next_stamp = 102
     page_record.next_table = 10
     page_record.account_tiered = 78
-    page_record.branches[0u64].roots.collections = l68_write_page_pack(fixtures, owner, 9, 100,
-        l68_collection_map_wire())?
+    page_record.branches[0u64]
+        .roots
+        .collections = l68_write_page_pack(fixtures, owner, 9, 100, l68_collection_map_wire())?
     page_record.pack_root = l68_write_page_pack(fixtures, owner, 10, 101, l68_inventory_wire(168)?)?
     // There is no p-8 to read. The root and inventory must come only from
     // the Memory map and list pages.
     let verified = validate_directory_graph(fixtures, owner, clone(page_record), true)?
     let loaded = failure_result_from_rep(history.rebuild_page_store(take verified, None))?
-    let Some((ColdPage(ptr), row)) = page_layout.collection_slot(
-        loaded.holders[0u64].collections.root, failure_result_from_rep(catalog.prefix(9))?) else {
+    let Some(
+        (ColdPage(ptr), row),
+    ) = page_layout.collection_slot(
+        loaded.holders[0u64].collections.root,
+        failure_result_from_rep(catalog.prefix(9))?,
+    ) else {
         fail("L68: recovery forced or discarded the Cold root")
     }
     let rows: u64 = list.word_le(row, 36)
-    if ptr != page_layout.PagePtr(pack: 8, offset: 72, len: 80, checksum: 0xc3a9635c753cb40c,
-        stamp: 40) || rows != 1 {
+    if ptr
+        != page_layout.PagePtr(
+            pack: 8,
+            offset: 72,
+            len: 80,
+            checksum: 0xc3a9635c753cb40c,
+            stamp: 40,
+        )
+        || rows != 1 {
         fail("L68: recovery did not preserve the root pointer and row count")
     }
     let Some(cold) = manifest.disk_index_get(loaded.locations.packs, 8u64) else {
@@ -752,8 +1118,9 @@ fn test_l68_lazy_directory_inventory(d: Dir) -> Result[(), Error] waits {
         fail("L68: recovery indexed the Cold page in RAM")
     }
     page_record.pack_root = l68_write_page_pack(fixtures, owner, 10, 101, l68_inventory_wire(167)?)?
-    let Error(Corrupt(Fault(file: bad_pack, why: Malformed, ..))) = validate_directory_graph(
-        fixtures, owner, take page_record, true) else {
+    let Error(
+        Corrupt(Fault(file: bad_pack, why: Malformed, ..)),
+    ) = validate_directory_graph(fixtures, owner, take page_record, true) else {
         fail("L68: a root crossing the pack's index was accepted")
     }
     if bad_pack != "p-8" {
@@ -766,40 +1133,78 @@ fn l68_replay_base() -> Result[pager.JournalReplay, Error] {
     let mut raw = l68_collection_map_wire()
     list.set_word_le(mut raw, 69, 2u64)
     list.set_word_le(mut raw, 77, 172u64)
-    let image = failure_result_from_rep(pages.page_result(page_layout.decode(take raw,
-        CollectionMap)))?
+    let image = failure_result_from_rep(pages
+        .page_result(page_layout.decode(take raw, CollectionMap)))?
     let mut slots: List[page_layout.Slot] = list.new()
-    list.push(mut slots, ColdPage(page_layout.PagePtr(pack: 8, offset: 72, len: 80,
-        checksum: 0xc3a9635c753cb40c, stamp: 40)))
+    list.push(
+        mut slots,
+        ColdPage(page_layout.PagePtr(
+            pack: 8,
+            offset: 72,
+            len: 80,
+            checksum: 0xc3a9635c753cb40c,
+            stamp: 40,
+        )),
+    )
     let mut roots = pages.empty_roots()
-    roots.collections.root = failure_result_from_rep(pages.page_result(page_layout.attach(
-        take image, take slots, list.new())))?
+    roots
+        .collections
+        .root = failure_result_from_rep(pages
+        .page_result(page_layout.attach(take image, take slots, list.new())))?
     let mut page_record = manifest.page_manifest_empty(limits_to_rep(default_limits()), 0)
     page_record.account_tiered = 172
     page_record.next_stamp = 101
-    failure_result_from_rep(pager.journal_replay_manifest(failure_result_from_rep(types.capacity(
-        pages.main_state(take roots, 0, 0)))?, page_record))
+    failure_result_from_rep(pager.journal_replay_manifest(
+        failure_result_from_rep(types.capacity(pages.main_state(take roots, 0, 0)))?,
+        page_record,
+    ))
 }
 
-fn l68_replay_put(branch_id: u32, head: u64, prior: u32, value: String) -> Result[
-    format.JournalEvent, Error] {
+fn l68_replay_put(
+    branch_id: u32,
+    head: u64,
+    prior: u32,
+    value: String,
+) -> Result[format.JournalEvent, Error] {
     let mut ops: List[format.JournalOp] = list.new()
-    list.push(mut ops, format.JournalOp(key: failure_result_from_rep(pager.log_key(9, 2))?,
-        value: Some(string.into_bytes(string.from(value))), direct: None, prior: prior, trim: None))
-    Ok(Commit(format.JournalCommit(branch: branch_id, version: head, at: head, data: take ops,
-        streams: list.new(), keyed: list.new(), payload: 0)))
+    list.push(
+        mut ops,
+        format.JournalOp(
+            key: failure_result_from_rep(pager.log_key(9, 2))?,
+            value: Some(string.into_bytes(string.from(value))),
+            direct: None,
+            prior: prior,
+            trim: None,
+        ),
+    )
+    Ok(Commit(format.JournalCommit(
+        branch: branch_id,
+        version: head,
+        at: head,
+        data: take ops,
+        streams: list.new(),
+        keyed: list.new(),
+        payload: 0,
+    )))
 }
 
-fn l68_check_replay_root(tree: pages.PageTree, rows: u64, charge: u64, expected_value: String) ->
-    Result[(), Error] {
-    let Some((ColdPage(ptr), descriptor)) = page_layout.collection_slot(tree.root,
-        failure_result_from_rep(catalog.prefix(9))?) else {
+fn l68_check_replay_root(
+    tree: pages.PageTree,
+    rows: u64,
+    charge: u64,
+    expected_value: String,
+) -> Result[(), Error] {
+    let Some(
+        (ColdPage(ptr), descriptor),
+    ) = page_layout.collection_slot(tree.root, failure_result_from_rep(catalog.prefix(9))?) else {
         fail("L68: replay forced the base page")
     }
     let recorded_rows: u64 = list.word_le(descriptor, 36)
     let recorded_charge: u64 = list.word_le(descriptor, 44)
-    if ptr.stamp != 40 || recorded_rows != rows || recorded_charge != charge || pages.tree_stamp(
-        tree) <= 100 {
+    if ptr.stamp != 40
+        || recorded_rows != rows
+        || recorded_charge != charge
+        || pages.tree_stamp(tree) <= 100 {
         fail("L68: replay changed the base pointer or produced incorrect descriptor totals")
     }
     let Some(branch_overlay) = view tree.replay else {
@@ -808,12 +1213,16 @@ fn l68_check_replay_root(tree: pages.PageTree, rows: u64, charge: u64, expected_
     let Some(collection_overlay) = std.omap.get(branch_overlay.collections, 9u32) else {
         fail("L68: the branch's written collection has no replay overlay")
     }
-    let Some(pages.ReplayRow(now: ReplayPut(value), ..)) = pager.replay_overlay_at(
-        collection_overlay, failure_result_from_rep(pager.log_key(9, 2))?) else {
+    let Some(
+        pages.ReplayRow(now: ReplayPut(value), ..),
+    ) = pager.replay_overlay_at(
+        collection_overlay,
+        failure_result_from_rep(pager.log_key(9, 2))?,
+    ) else {
         fail("L68: replay lost the put")
     }
-    if list.compare_bytes(value, string.as_bytes(expected_value)) != Equal ||
-        branch_overlay.charged != 42 {
+    if list.compare_bytes(value, string.as_bytes(expected_value)) != Equal
+        || branch_overlay.charged != 42 {
         fail("L68: replay lost the value or charged the wrong overlay bytes")
     }
     Ok(())
@@ -833,8 +1242,11 @@ fn test_l68_replay_branch_accounts() -> Result[(), Error] {
     }
     l68_check_replay_root(p.state.tips[0u64].roots.collections, 2, 172, "stored")?
     l68_check_replay_root(q.state.tips[0u64].roots.collections, 3, 258, "stored")?
-    journal_apply("j-1", mut q, Fork(format.JournalFork(id: 1, parent: 0, forked_at: 1,
-        name: "beta", watermark: 102)))?
+    journal_apply(
+        "j-1",
+        mut q,
+        Fork(format.JournalFork(id: 1, parent: 0, forked_at: 1, name: "beta", watermark: 102)),
+    )?
     journal_apply("j-1", mut q, l68_replay_put(1, 2, 7, "second")?)?
     if q.tiered.total != 344 || q.tiered.exact {
         fail("L68: the fork did not make subsequent Tiered accounting conservative")
@@ -847,8 +1259,9 @@ fn test_l68_replay_branch_accounts() -> Result[(), Error] {
         fail("L87(d): replay lost the version of the overlay shared at FORK")
     }
     let inherited = option.unwrap(std.omap.get(forked, 9u32))
-    let Some(pages.ReplayRow(now: ReplayPut(value), ..)) = pager.replay_overlay_at(inherited,
-        failure_result_from_rep(pager.log_key(9, 2))?) else {
+    let Some(
+        pages.ReplayRow(now: ReplayPut(value), ..),
+    ) = pager.replay_overlay_at(inherited, failure_result_from_rep(pager.log_key(9, 2))?) else {
         fail("L87(d): replay lost the fork-time put")
     }
     if list.compare_bytes(value, string.as_bytes("stored")) != Equal {
@@ -861,8 +1274,11 @@ fn test_l68_replay_branch_accounts() -> Result[(), Error] {
 fn test_l87_replay_fork_raises_stamp_counter() -> Result[(), Error] {
     let mut replay = l68_replay_base()?
     replay.next_node = 299
-    journal_apply("j-1", mut replay, Fork(format.JournalFork(id: 1, parent: 0, forked_at: 0,
-        name: "beta", watermark: 500)))?
+    journal_apply(
+        "j-1",
+        mut replay,
+        Fork(format.JournalFork(id: 1, parent: 0, forked_at: 0, name: "beta", watermark: 500)),
+    )?
     if failure_result_from_rep(catalog.stamp_after(replay.next_node))? != 500 {
         fail("L87(e): replay did not reserve the stamps below the fork watermark")
     }
@@ -872,23 +1288,42 @@ fn test_l87_replay_fork_raises_stamp_counter() -> Result[(), Error] {
         fail("L87(e): the child drew an inherited stamp after the fork")
     }
     let counter = replay.next_node
-    journal_apply("j-1", mut replay, Fork(format.JournalFork(id: 2, parent: 0, forked_at: 0,
-        name: "gamma", watermark: 500)))?
+    journal_apply(
+        "j-1",
+        mut replay,
+        Fork(format.JournalFork(id: 2, parent: 0, forked_at: 0, name: "gamma", watermark: 500)),
+    )?
     if counter != replay.next_node {
         fail("L87(e): replay lowered an already advanced counter")
     }
     Ok(())
 }
 
-fn l68_object_pack(mut source: history.ObjectPackRead, owner: StoreId, seq: u64, stamp: u64,
-    payload_bytes: Bytes) -> Result[page_layout.PagePtr, Error] waits {
+fn l68_object_pack(
+    mut source: history.ObjectPackRead,
+    owner: StoreId,
+    seq: u64,
+    stamp: u64,
+    payload_bytes: Bytes,
+) -> Result[page_layout.PagePtr, Error] waits {
     let (take raw, ptr) = l68_page_pack(owner, seq, stamp, payload_bytes)?
     let mut object_bytes = take raw
-    failure_result_from_rep(history.history_copy_header(mut object_bytes, format.DiskContext(
-        store: store_key_to_rep(owner), role: 3, seq: seq), 1, 1))?
+    failure_result_from_rep(history.history_copy_header(
+        mut object_bytes,
+        format.DiskContext(store: store_key_to_rep(owner), role: 3, seq: seq),
+        1,
+        1,
+    ))?
     let item = history.history_new_ref(seq, 1, object_bytes)
-    let (take stored, _) = s3.store(mut source.client, history.history_key("p-", item),
-        take object_bytes, source.deadline)
+    let (
+        take stored,
+        _,
+    ) = s3.store(
+        mut source.client,
+        history.history_key("p-", item),
+        take object_bytes,
+        source.deadline,
+    )
     let _ = stored ?=> |problem| Remote(problem)
     history.fixture_set_pack(mut source.locator, item)
     Ok(ptr)
@@ -904,19 +1339,33 @@ fn l68_bucket_restore(tasks: Tasks, model: s3.bucket.Bucket) -> Result[(), Error
     page_record.next_stamp = 102
     page_record.next_table = 10
     page_record.account_tiered = 78
-    page_record.branches[0u64].roots.collections = l68_object_pack(mut source, owner, 9, 100,
-        l68_collection_map_wire())?
+    page_record.branches[0u64]
+        .roots
+        .collections = l68_object_pack(mut source, owner, 9, 100, l68_collection_map_wire())?
     page_record.pack_root = l68_object_pack(mut source, owner, 10, 101, l68_inventory_wire(168)?)?
     let cold = pages.HistoryRef(seq: 8, epoch: 1, len: 220, digest: 79)
     // The locator names the Tiered pack, but the test never uploads it.
     history.fixture_set_pack(mut source.locator, cold)
-    let verified = failure_result_from_rep(object_writer.validate_bucket_graph(mut source.client,
-        source.locator, StepUntil(source.deadline), store_key_to_rep(owner), "MANIFEST", clone(
-        page_record), true, None))?
-    let loaded = failure_result_from_rep(history.rebuild_page_store(take verified, Some(
-        view source.locator)))?
-    let Some((ColdPage(ptr), _)) = page_layout.collection_slot(loaded.holders[0].collections.root,
-        failure_result_from_rep(catalog.prefix(9))?) else {
+    let verified = failure_result_from_rep(object_writer.validate_bucket_graph(
+        mut source.client,
+        source.locator,
+        StepUntil(source.deadline),
+        store_key_to_rep(owner),
+        "MANIFEST",
+        clone(page_record),
+        true,
+        None,
+    ))?
+    let loaded = failure_result_from_rep(history.rebuild_page_store(
+        take verified,
+        Some(view source.locator),
+    ))?
+    let Some(
+        (ColdPage(ptr), _),
+    ) = page_layout.collection_slot(
+        loaded.holders[0].collections.root,
+        failure_result_from_rep(catalog.prefix(9))?,
+    ) else {
         fail("L68: Bucket recovery did not preserve the Cold slot")
     }
     if ptr.pack != 8 || ptr.offset != 72 || ptr.stamp != 40 {
@@ -931,17 +1380,30 @@ fn l68_bucket_restore(tasks: Tasks, model: s3.bucket.Bucket) -> Result[(), Error
     let Some(object) = pack.object else {
         fail("L68: a Bucket pack needs its immutable object name")
     }
-    if object.seq != 8 || object.epoch != 1 || object.len != 220 || object.digest != 79 ||
-        pack.inventory.index != 168 || paging.generation != 1 {
+    if object.seq != 8
+        || object.epoch != 1
+        || object.len != 220
+        || object.digest != 79
+        || pack.inventory.index != 168
+        || paging.generation != 1 {
         fail("L68: reopening changed the immutable name or pack extent")
     }
     let mut queued: manifest.PageManifest = clone(page_record)
     let mut missing = queued.pack_root
     missing.pack = 7
     queued.deferred_frees = missing
-    let Error(Corrupt(Fault(why: Dangling(stamp), ..))) = failure_result_from_rep(
-        object_writer.validate_bucket_graph(mut source.client, source.locator, StepUntil(
-        source.deadline), store_key_to_rep(owner), "MANIFEST", take queued, true, None)) else {
+    let Error(
+        Corrupt(Fault(why: Dangling(stamp), ..)),
+    ) = failure_result_from_rep(object_writer.validate_bucket_graph(
+        mut source.client,
+        source.locator,
+        StepUntil(source.deadline),
+        store_key_to_rep(owner),
+        "MANIFEST",
+        take queued,
+        true,
+        None,
+    )) else {
         fail("Bucket verifier accepted a missing deferred-free queue")
     }
     if stamp != missing.stamp {
@@ -950,9 +1412,18 @@ fn l68_bucket_restore(tasks: Tasks, model: s3.bucket.Bucket) -> Result[(), Error
     let mut truncated = cold
     truncated.len = 219
     history.fixture_set_pack(mut source.locator, truncated)
-    let Error(Corrupt(Fault(why: Malformed, ..))) = failure_result_from_rep(
-        object_writer.validate_bucket_graph(mut source.client, source.locator, StepUntil(
-        source.deadline), store_key_to_rep(owner), "MANIFEST", take page_record, true, None)) else {
+    let Error(
+        Corrupt(Fault(why: Malformed, ..)),
+    ) = failure_result_from_rep(object_writer.validate_bucket_graph(
+        mut source.client,
+        source.locator,
+        StepUntil(source.deadline),
+        store_key_to_rep(owner),
+        "MANIFEST",
+        take page_record,
+        true,
+        None,
+    )) else {
         fail("L68: a Tiered locator width differing from the pack row was accepted")
     }
     Ok(())
@@ -982,14 +1453,29 @@ fn k1_pack(mut client: s3.Client, seq: u64, len: u64) -> Result[pages.HistoryRef
     Ok(item)
 }
 
-fn k1_read(client: s3.Opener, mut cache: Option[pager.PackCacheIndex], item: pages.HistoryRef,
-    lo: u64, hi: u64) -> Result[(), Error] waits {
-    let request = pager.TieredBucketGet(pack_ref: item, window: pager.TieredRange(lo, hi),
-        deadline: s3.opener_deadline_ms(client, BUCKET_LAW_OP_MS))
-    let (take raw, _) = failure_result_from_rep(object_writer.read_checked_bucket_window(client,
-        mut cache, request, scoped fn(wire: Bytes) -> Result[(), types.Failure] {
-        Ok(())
-    }))?
+fn k1_read(
+    client: s3.Opener,
+    mut cache: Option[pager.PackCacheIndex],
+    item: pages.HistoryRef,
+    lo: u64,
+    hi: u64,
+) -> Result[(), Error] waits {
+    let request = pager.TieredBucketGet(
+        pack_ref: item,
+        window: pager.TieredRange(lo, hi),
+        deadline: s3.opener_deadline_ms(client, BUCKET_LAW_OP_MS),
+    )
+    let (
+        take raw,
+        _,
+    ) = failure_result_from_rep(object_writer.read_checked_bucket_window(
+        client,
+        mut cache,
+        request,
+        scoped fn(wire: Bytes) -> Result[(), types.Failure] {
+            Ok(())
+        },
+    ))?
     if list.len(raw) != hi - lo {
         fail("K1: the window has the wrong width")
     }
@@ -1012,15 +1498,22 @@ fn k1_gets(report: s3.sim.Report, item: pages.HistoryRef) -> u64 {
     gets
 }
 
-fn k1_covering_reads(d: Dir, tasks: Tasks, model: s3.bucket.Bucket) -> Result[(pages.HistoryRef,
-    pages.HistoryRef), Error] waits {
+fn k1_covering_reads(
+    d: Dir,
+    tasks: Tasks,
+    model: s3.bucket.Bucket,
+) -> Result[(pages.HistoryRef, pages.HistoryRef), Error] waits {
     let mut client = bucket_law_client_lanes(model, tasks, "s3.test", 5001, true, 1)?
     let whole = k1_pack(mut client, 7, 500000)?
     let ranged = k1_pack(mut client, 8, 600000)?
     let opener = s3.opener(client)
-    let mut cache = object_writer.pack_cache_open_index(history.pack_cache_directory(Some(
-        pager.ObjectsCache(dir: disk_test_directory(d), capacity_bytes: 4194304,
-        warmup_budget_bytes: 0))))
+    let mut cache = object_writer
+        .pack_cache_open_index(history
+        .pack_cache_directory(Some(pager.ObjectsCache(
+        dir: disk_test_directory(d),
+        capacity_bytes: 4194304,
+        warmup_budget_bytes: 0,
+    ))))
     k1_read(opener, mut cache, whole, 0, 500000)?
     k1_read(opener, mut cache, whole, 7290, 261072)?
     k1_read(opener, mut cache, whole, 100, 200)?
@@ -1049,17 +1542,24 @@ fn test_k1_covering_window(d: Dir, c: Clock, tasks: Tasks) -> Result[(), Error] 
     Ok(())
 }
 
-fn k1_resident_reads(d: Dir, tasks: Tasks, model: s3.bucket.Bucket) -> Result[(pages.HistoryRef,
-    pages.HistoryRef, u64), Error] waits {
+fn k1_resident_reads(
+    d: Dir,
+    tasks: Tasks,
+    model: s3.bucket.Bucket,
+) -> Result[(pages.HistoryRef, pages.HistoryRef, u64), Error] waits {
     let mut client = bucket_law_client_lanes(model, tasks, "s3.test", 5002, true, 1)?
     let window = 65536u64
     let hot = k1_pack(mut client, 9, 4 * window)?
     let cold = k1_pack(mut client, 10, 32 * window)?
     let opener = s3.opener(client)
     // Room for twice the hot set and one cold window; the scan streams 32.
-    let mut cache = object_writer.pack_cache_open_index(history.pack_cache_directory(Some(
-        pager.ObjectsCache(dir: disk_test_directory(d), capacity_bytes: 9 * (window + 8),
-        warmup_budget_bytes: 0))))
+    let mut cache = object_writer
+        .pack_cache_open_index(history
+        .pack_cache_directory(Some(pager.ObjectsCache(
+        dir: disk_test_directory(d),
+        capacity_bytes: 9 * (window + 8),
+        warmup_budget_bytes: 0,
+    ))))
     for at in 0u64 .. 12 {
         let lo = (at % 4) * window
         k1_read(opener, mut cache, hot, lo, lo + window)?
@@ -1102,31 +1602,56 @@ const K7_ROWS: u64 = 2000
 
 const K7_CACHE: u64 = 8388608
 
-fn k7_open(model: s3.bucket.Bucket, tasks: Tasks, r: Random, cache: Dir, budget: u64,
-    create: bool) -> Result[Db, Error] waits {
+fn k7_open(
+    model: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    cache: Dir,
+    budget: u64,
+    create: bool,
+) -> Result[Db, Error] waits {
     k7_open_at(model, tasks, r, cache, budget, create, "k7/")
 }
 
-fn k7_open_at(model: s3.bucket.Bucket, tasks: Tasks, r: Random, cache: Dir, budget: u64,
-    create: bool, prefix: String) -> Result[Db, Error] waits {
+fn k7_open_at(
+    model: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    cache: Dir,
+    budget: u64,
+    create: bool,
+    prefix: String,
+) -> Result[Db, Error] waits {
     let client = df_client_host(model.endpoint, model.time, tasks, "spare.test", 7001, prefix, 2)?
-    let auth = objects_cache(object_authority(take client, "bucket", DF_OP_MS), cache, K7_CACHE,
-        budget)
+    let auth = objects_cache(
+        object_authority(take client, "bucket", DF_OP_MS),
+        cache,
+        K7_CACHE,
+        budget,
+    )
     let mut options = exit_open_opts(create, 1)
     options.retain = 1
     options.probe_budget = 65536
     options.free_budget = 65536
     options.lease_generations = 32
-    Ok(open_authority_funded(tasks, take auth, model.time, r, options) ?=> |Refusal(error: take e,
-        ..)| take e)
+    Ok(
+        open_authority_funded(tasks, take auth, model.time, r, options)
+            ?=> |Refusal(error: take e, ..)| take e,
+    )
 }
 
 fn k7_touch(mut db: Db, rows: Table[u64, Bytes]) -> Result[(), Error] waits {
     let fixture: Table[u64, Bytes] = clone(rows)
-    let Committed(_) = run(mut db, Some(100000000u64), copy_env((fixture, 1u64)), fn(mut tx: Tx,
-        env: (Table[u64, Bytes], u64)) -> Result[(), Error] {
-        put(mut tx, env.0, env.1, residency_value(env.1))
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        Some(100000000u64),
+        copy_env((fixture, 1u64)),
+        fn(mut tx: Tx, env: (Table[u64, Bytes], u64)) -> Result[(), Error] {
+            put(mut tx, env.0, env.1, residency_value(env.1))
+        },
+    )? else {
         fail("K7: the touch did not commit")
     }
     let _ = checkpoint(mut db)?
@@ -1135,8 +1660,16 @@ fn k7_touch(mut db: Db, rows: Table[u64, Bytes]) -> Result[(), Error] waits {
 
 // One open on an empty cache directory: the warm-up, then the hot reads.
 // `cut` also commits and cuts after the reads, so the holder writes a hint.
-fn k7_reopen(d: Dir, model: s3.bucket.Bucket, tasks: Tasks, r: Random, rows: Table[u64, Bytes],
-    aux: Option[Table[u64, Bytes]], budget: u64, phase: String) -> Result[Warmup, Error] waits {
+fn k7_reopen(
+    d: Dir,
+    model: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    rows: Table[u64, Bytes],
+    aux: Option[Table[u64, Bytes]],
+    budget: u64,
+    phase: String,
+) -> Result[Warmup, Error] waits {
     df_marker(model, tasks, "spare.test", "\(phase)-open")?
     let mut db = k7_open(model, tasks, r, disk_test_directory(d), budget, false)?
     let report = warmed(db)
@@ -1201,8 +1734,12 @@ fn k7_pack_gets(report: s3.sim.Report, from: String, to: String) -> (u64, u64) {
     (gets, sizes)
 }
 
-fn k7_warm_case(d: Dir, model: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result[u64,
-    Error] waits {
+fn k7_warm_case(
+    d: Dir,
+    model: s3.bucket.Bucket,
+    r: Random,
+    tasks: Tasks,
+) -> Result[u64, Error] waits {
     let mut probe = df_client_host(model.endpoint, model.time, tasks, "spare.test", 7002, "k7/", 1)?
     // A hint that outlived an earlier history is all the prefix holds: genesis
     // still creates the store.
@@ -1210,17 +1747,33 @@ fn k7_warm_case(d: Dir, model: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Res
     list.fill(mut stale, 16, 7u8)
     k7_put_hint(mut probe, stale)?
     let mut db = k7_open(model, tasks, r, disk_test_directory(d), K7_CACHE, true)?
-    let (rows, aux) = law_pair(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes(), "aux",
-        std.codec.key_u64(), std.codec.of_bytes())?
+    let (
+        rows,
+        aux,
+    ) = law_pair(
+        mut db,
+        "rows",
+        std.codec.key_u64(),
+        std.codec.of_bytes(),
+        "aux",
+        std.codec.key_u64(),
+        std.codec.of_bytes(),
+    )?
     for batch in 0u64 .. K7_ROWS / 200 {
         let fixture: Table[u64, Bytes] = clone(rows)
-        let Committed(_) = run(mut db, None, copy_env((fixture, batch * 200)), fn(mut tx: Tx, env: (
-            Table[u64, Bytes], u64)) -> Result[(), Error] {
-            for key in env.1 .. env.1 + 200 {
-                put(mut tx, env.0, key, residency_value(key))?
-            }
-            Ok(())
-        })? else {
+        let Committed(
+            _,
+        ) = run(
+            mut db,
+            None,
+            copy_env((fixture, batch * 200)),
+            fn(mut tx: Tx, env: (Table[u64, Bytes], u64)) -> Result[(), Error] {
+                for key in env.1 .. env.1 + 200 {
+                    put(mut tx, env.0, key, residency_value(key))?
+                }
+                Ok(())
+            },
+        )? else {
             fail("K7: fixture puts did not commit")
         }
         let _ = checkpoint(mut db)?
@@ -1229,8 +1782,15 @@ fn k7_warm_case(d: Dir, model: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Res
     close(take db)?
     // No hint yet: this open pays the cold GETs, then writes the hint.
     let _ = k7_reopen(d, model, tasks, r, rows, Some(clone(aux)), K7_CACHE, "cold")?
-    let (take status, take good) = s3.fetch(mut probe, "warm", list.with_capacity(
-        pager.WARM_HINT_BYTES), s3.deadline_after_ms(probe, DF_OP_MS))
+    let (
+        take status,
+        take good,
+    ) = s3.fetch(
+        mut probe,
+        "warm",
+        list.with_capacity(pager.WARM_HINT_BYTES),
+        s3.deadline_after_ms(probe, DF_OP_MS),
+    )
     if let Error(_) = status {
         fail("K7: the holder stored no warm hint at its cut")
     }
@@ -1255,8 +1815,10 @@ fn k7_warm_case(d: Dir, model: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Res
     flipped[40] ^= 1u8
     k7_put_hint(mut probe, flipped)?
     let damaged = k7_reopen(d, model, tasks, r, rows, None, K7_CACHE, "flip")?
-    if truncated.packs != 0 || truncated.requested != 0 || damaged.packs != 0 ||
-        damaged.requested != 0 {
+    if truncated.packs != 0
+        || truncated.requested != 0
+        || damaged.packs != 0
+        || damaged.requested != 0 {
         fail("K7: a damaged hint was followed")
     }
     k7_put_hint(mut probe, k7_forged(good))?
@@ -1292,12 +1854,14 @@ fn test_k7_warm_hints(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), E
     let (plain_gets, plain_bytes) = k7_pack_gets(report, "cold-open", "cold-read")
     let (_, warm_bytes) = k7_pack_gets(report, "warm-open", "warm-read")
     let (_, small_bytes) = k7_pack_gets(report, "small-open", "small-read")
-    if warm_bytes <= plain_bytes || warm_bytes - plain_bytes > K7_CACHE || small_bytes >
-        plain_bytes + small {
+    if warm_bytes <= plain_bytes
+        || warm_bytes - plain_bytes > K7_CACHE
+        || small_bytes > plain_bytes + small {
         fail(
-            "K7: a warm-up left its budget (\(warm_bytes), \(small_bytes) over \(plain_bytes), budget \(small))")
+            "K7: a warm-up left its budget (\(warm_bytes), \(small_bytes) over \(plain_bytes), budget \(small))",
+        )
     }
-    for phase in["short", "flip"] {
+    for phase in ["short", "flip"] {
         let (fetched, _) = k7_pack_gets(report, "\(phase)-open", "\(phase)-read")
         if fetched != plain_gets {
             fail("K7: a damaged hint changed the open's pack GETs (\(fetched) of \(plain_gets))")

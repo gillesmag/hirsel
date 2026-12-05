@@ -1,17 +1,19 @@
 // A tape's 4 bytes and 32-byte cell stay charged after its last copy is
 // dropped. A second cell still sees no room in the same 36-byte bound.
 fn random_tape_retains_charge() -> bool {
-    let result = isolate(fn() -> Result[bool, Capacity] {
-        bound bytes 36 {
-            let source = b"four"
-            let tape = provide.random_tape(take source)
-            let alias = tape
-            drop(take tape)
-            drop(take alias)
-            let seeded = provide.random(0)
-            true
-        }
-    })
+    let result = isolate(
+        fn() -> Result[bool, Capacity] {
+            bound bytes 36 {
+                let source = b"four"
+                let tape = provide.random_tape(take source)
+                let alias = tape
+                drop(take tape)
+                drop(take alias)
+                let seeded = provide.random(0)
+                true
+            }
+        },
+    )
     match result {
         Ok(Error(causes)) => {
             for cause in causes {
@@ -35,10 +37,12 @@ fn random_tape_whole_draws_and_charge() -> bool {
     let tape = provide.random_tape(take source)
     let mut first: Bytes = list.with_capacity(1)
     host.random(tape, mut first)
-    let failed = isolate(fn() -> () {
-        let mut too_long: Bytes = list.with_capacity(4)
-        host.random(tape, mut too_long)
-    })
+    let failed = isolate(
+        fn() -> () {
+            let mut too_long: Bytes = list.with_capacity(4)
+            host.random(tape, mut too_long)
+        },
+    )
     let bounds = match failed {
         Ok(Error(causes)) => {
             for c in causes {
@@ -53,8 +57,14 @@ fn random_tape_whole_draws_and_charge() -> bool {
     }
     let mut rest: Bytes = list.with_capacity(3)
     host.random(tape, mut rest)
-    random_tape_retains_charge() && bounds && list.len(first) == 1 && first[0] == 0x66 && list.len(
-        rest) == 3 && rest[0] == 0x6f && rest[1] == 0x75 && rest[2] == 0x72
+    random_tape_retains_charge()
+        && bounds
+        && list.len(first) == 1
+        && first[0] == 0x66
+        && list.len(rest) == 3
+        && rest[0] == 0x6f
+        && rest[1] == 0x75
+        && rest[2] == 0x72
 }
 
 // expect: run random_fills_owned_capacity() = true
@@ -79,10 +89,12 @@ fn random_fills_owned_capacity() -> bool {
 // expect: run random_requires_storage() = true
 fn random_requires_storage() -> bool {
     let r = provide.random(1)
-    let failed = isolate(fn() -> () {
-        let mut b: Bytes = list.new()
-        host.random(r, mut b)
-    })
+    let failed = isolate(
+        fn() -> () {
+            let mut b: Bytes = list.new()
+            host.random(r, mut b)
+        },
+    )
     match failed {
         Ok(Error(causes)) => {
             for cause in causes {

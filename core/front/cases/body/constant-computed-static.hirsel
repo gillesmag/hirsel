@@ -107,18 +107,21 @@ fn frozen_capacity() -> u64 {
 fn frozen_empty() -> u64 {
     let computed = NONE
     let written: FrozenBytes = b""
-    list.len(bytebuf.as_bytes(computed)) + list.capacity(bytebuf.as_bytes(computed)) +
-        list.capacity(bytebuf.as_bytes(written))
+    list.len(bytebuf.as_bytes(computed))
+        + list.capacity(bytebuf.as_bytes(computed))
+        + list.capacity(bytebuf.as_bytes(written))
 }
 
 fn frozen_refusal() -> u64 {
-    let outer = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 15 {
-            let b = LETTERS
-            let one = b"x"
-            list.len(bytebuf.as_bytes(b)) + list.len(one)
-        }
-    })
+    let outer = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 15 {
+                let b = LETTERS
+                let one = b"x"
+                list.len(bytebuf.as_bytes(b)) + list.len(one)
+            }
+        },
+    )
     match caught(take outer) {
         Some(c) => c.requested * 100 + c.available,
         None => 0,

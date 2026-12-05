@@ -1,10 +1,18 @@
 pub fn tiered_pin_root(opened: u64, branch_id: u32, tree: pages.PageTree) -> pager.TieredPinRoot {
-    pager.TieredPinRoot(domain: opened, branch: branch_id, generation: tree_generation(tree),
-        root_stamp: pages.tree_stamp(tree), tails: list.new())
+    pager.TieredPinRoot(
+        domain: opened,
+        branch: branch_id,
+        generation: tree_generation(tree),
+        root_stamp: pages.tree_stamp(tree),
+        tails: list.new(),
+    )
 }
 
-pub fn refresh_call_pins(mut pins: pager.TieredPins, mut pending: Option[(format.TieredTarget,
-    types.Failure)], root: pager.TieredPinRoot) {
+pub fn refresh_call_pins(
+    mut pins: pager.TieredPins,
+    mut pending: Option[(format.TieredTarget, types.Failure)],
+    root: pager.TieredPinRoot,
+) {
     if pins.root != root {
         pager.tiered_reset_pins(mut pins, root)
         pending = None

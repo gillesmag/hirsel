@@ -65,8 +65,15 @@ pub fn lines(take src: Input, cap: u64) -> Lines {
     }
     let buffer: Bytes = list.with_capacity(input_cap)
     let accumulated: Bytes = list.with_capacity(cap)
-    Lines(src: take src, buffer: take buffer, at: 0, pending: take accumulated, cap, eof: false,
-        completed: false)
+    Lines(
+        src: take src,
+        buffer: take buffer,
+        at: 0,
+        pending: take accumulated,
+        cap,
+        eof: false,
+        completed: false,
+    )
 }
 
 /// Raw bytes accumulated for the current line, including any trailing partial scalar.
@@ -378,8 +385,12 @@ fn write_output(mut dst: Output, data: Bytes) -> Result[(), WriteError] waits {
     }
 }
 
-fn copy_limited(mut src: Input, mut dst: Output, mut scratch: Bytes, limit: Option[u64]) -> Result[
-    u64, CopyError] waits {
+fn copy_limited(
+    mut src: Input,
+    mut dst: Output,
+    mut scratch: Bytes,
+    limit: Option[u64],
+) -> Result[u64, CopyError] waits {
     if limit == Some(0) {
         return Ok(0)
     }
@@ -430,15 +441,22 @@ fn copy_limited(mut src: Input, mut dst: Output, mut scratch: Bytes, limit: Opti
 /// Returns bytes committed to dst. On CopyWrite(e, copied), copied is the exact
 /// committed byte prefix of the whole copy, including e.written. Alloc: at most
 /// the initial scratch reserve. Scratch contents may change. Cost: O(bytes copied).
-pub fn copy_all(mut src: Input, mut dst: Output, mut scratch: Bytes) -> Result[u64,
-    CopyError] waits {
+pub fn copy_all(
+    mut src: Input,
+    mut dst: Output,
+    mut scratch: Bytes,
+) -> Result[u64, CopyError] waits {
     copy_limited(mut src, mut dst, mut scratch, None)
 }
 
 /// Copies at most n bytes from src to dst through reusable scratch. A short
 /// result means EOF before n. n = 0 performs no I/O or allocation. Cost: O(bytes
 /// copied + scratch capacity) for the final limited read. Errors are as in copy_all.
-pub fn copy_n(mut src: Input, mut dst: Output, n: u64, mut scratch: Bytes) -> Result[u64,
-    CopyError] waits {
+pub fn copy_n(
+    mut src: Input,
+    mut dst: Output,
+    n: u64,
+    mut scratch: Bytes,
+) -> Result[u64, CopyError] waits {
     copy_limited(mut src, mut dst, mut scratch, Some(n))
 }

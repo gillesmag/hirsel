@@ -27,10 +27,10 @@ fn as_received(wire: Bytes, authentic: bool, from_end: u64) -> Bytes {
 
 // ---------------------------------------------------------------- DTLS 1.2 (dtls/laws.hirsel)
 fn dtls_keys() -> (schedule.Schedule, schedule.Schedule) {
-    let a = provide.random_tape(unhex(
-        "49af42ba7f7994852d713ef2784bcbcaa7911de26adc5642cb634540e7ea5005"))
-    let b = provide.random_tape(unhex(
-        "b1580eeadf6dd589b8ef4f2d5652578cc810e9980191ec8d058308cea216a21e"))
+    let a = provide
+        .random_tape(unhex("49af42ba7f7994852d713ef2784bcbcaa7911de26adc5642cb634540e7ea5005"))
+    let b = provide
+        .random_tape(unhex("b1580eeadf6dd589b8ef4f2d5652578cc810e9980191ec8d058308cea216a21e"))
     let mut cp: Bytes = list.with_capacity(32)
     let mut sp: Bytes = list.with_capacity(32)
     let local = result.unwrap(secret.key_share(a, X25519, mut cp))
@@ -40,10 +40,10 @@ fn dtls_keys() -> (schedule.Schedule, schedule.Schedule) {
     let mut hash: Bytes = list.with_capacity(32)
     list.fill(mut hash, 32, 0x5e)
     let session = Some(take hash)
-    let client = result.unwrap(schedule.dtls12(Aes128GcmSha256, Client, 1, take local, sp, cr, sr,
-        session))
-    let server = result.unwrap(schedule.dtls12(Aes128GcmSha256, Server, 1, take remote, cp, cr, sr,
-        session))
+    let client = result
+        .unwrap(schedule.dtls12(Aes128GcmSha256, Client, 1, take local, sp, cr, sr, session))
+    let server = result
+        .unwrap(schedule.dtls12(Aes128GcmSha256, Server, 1, take remote, cp, cr, sr, session))
     (take client, take server)
 }
 
@@ -64,8 +64,8 @@ fn dtls_wire(mut seal: packet.Sealer, sequence: u64) -> Bytes {
     list.put_word_be(mut aad, 0xfefdu16)
     list.put_word_be(mut aad, size)
     let at = list.len(out)
-    let _ = result.unwrap(packet.seal_into(mut seal, sequence, string.as_bytes(PAYLOAD), 0, mut out,
-        at, aad))
+    let _ = result
+        .unwrap(packet.seal_into(mut seal, sequence, string.as_bytes(PAYLOAD), 0, mut out, at, aad))
     take out
 }
 
@@ -149,8 +149,11 @@ fn kid_label(prefix: String, kid: u64) -> Bytes {
 /// RFC 9605 §4.4 and §4.3: the frame for `kid` at `ctr`, with empty metadata.
 fn sframe_wire(kid: u64, ctr: u64) -> Bytes {
     let prk = inline32(std.hmac.sha256(b"", sframe_base()), 32)
-    let key = result.unwrap(secret.seal(expand1(prk, kid_label("SFrame 1.0 Secret key ", kid), 16),
-        "aead(aes128-gcm)"))
+    let key = result
+        .unwrap(secret.seal(
+        expand1(prk, kid_label("SFrame 1.0 Secret key ", kid), 16),
+        "aead(aes128-gcm)",
+    ))
     let mut iv = expand1(prk, kid_label("SFrame 1.0 Secret salt ", kid), 12)
     for i in 0u64 .. 8 {
         let b: u8 = int.truncate(ctr >> (8 * (7 - i)))

@@ -2,8 +2,10 @@
 // install cut. Holds one raw input buffer at a time and no pager pins.
 // Retains reached identities per pack and levels for reached pages until
 // traversal ends. Index verification consumes and sorts each reached list.
-pub fn check_listed_tiered_present(d: Dir, packs: Map[u64, pages.PagePack]) -> Result[(),
-    types.Failure] waits {
+pub fn check_listed_tiered_present(
+    d: Dir,
+    packs: Map[u64, pages.PagePack],
+) -> Result[(), types.Failure] waits {
     for (seq, pack) in packs {
         if pack.class < 3 {
             continue
@@ -28,8 +30,12 @@ type ColdWalk {
     reached_by_pack: Map[u64, List[format.TieredFrameId]]
 }
 
-fn cold_check_pack_header(mut walk: ColdWalk, seq: u64, pack: pages.PagePack, path: String) ->
-    Result[(), types.Failure] waits {
+fn cold_check_pack_header(
+    mut walk: ColdWalk,
+    seq: u64,
+    pack: pages.PagePack,
+    path: String,
+) -> Result[(), types.Failure] waits {
     if map.contains(walk.headers_checked, seq) {
         return Ok(())
     }
@@ -50,22 +56,29 @@ fn cold_check_pack_header(mut walk: ColdWalk, seq: u64, pack: pages.PagePack, pa
     }
     let header_raw = manifest.read_disk_bytes(mut opened, path, 0, 72)?
     manifest.disk_io(host.close(take opened))?
-    let _ = manifest.disk_allocation(scoped fn() -> Result[format.DiskHeader, types.Failure] {
-        manifest.disk_read_header(path, header_raw, 3, Some(seq), Some(walk.id))
-    })?
+    let _ = manifest.disk_allocation(
+        scoped fn() -> Result[format.DiskHeader, types.Failure] {
+            manifest.disk_read_header(path, header_raw, 3, Some(seq), Some(walk.id))
+        },
+    )?
     types.capacity(map.try_reserve(mut walk.headers_checked, 1))?
     map.insert(mut walk.headers_checked, seq, ())
     Ok(())
 }
 
-fn cold_record_reached(mut walk: ColdWalk, frame: format.TieredFrameId) -> Result[(),
-    types.Failure] {
-    let appended = map.update(mut walk.reached_by_pack, frame.pack, fn(mut items: List[
-        format.TieredFrameId]) -> Result[(), Capacity] {
-        list.try_reserve(mut items, 1)?
-        list.push(mut items, frame)
-        Ok(())
-    })
+fn cold_record_reached(
+    mut walk: ColdWalk,
+    frame: format.TieredFrameId,
+) -> Result[(), types.Failure] {
+    let appended = map.update(
+        mut walk.reached_by_pack,
+        frame.pack,
+        fn(mut items: List[format.TieredFrameId]) -> Result[(), Capacity] {
+            list.try_reserve(mut items, 1)?
+            list.push(mut items, frame)
+            Ok(())
+        },
+    )
     match take appended {
         Some(take result) => types.capacity(take result),
         None => {
@@ -79,24 +92,35 @@ fn cold_record_reached(mut walk: ColdWalk, frame: format.TieredFrameId) -> Resul
     }
 }
 
-fn walk_cold_blob(mut walk: ColdWalk, packs: Map[u64, pages.PagePack],
-    reference: page_layout.BlobRef, mut stamps: Map[u64, page_layout.PagePtr]) -> Result[(),
-    types.Failure] waits {
+fn walk_cold_blob(
+    mut walk: ColdWalk,
+    packs: Map[u64, pages.PagePack],
+    reference: page_layout.BlobRef,
+    mut stamps: Map[u64, page_layout.PagePtr],
+) -> Result[(), types.Failure] waits {
     let path = manifest.paged_pack_path(reference.pack)?
-    if reference.stamp == 0 || reference.stamp >= walk.next_stamp || reference.len >
-        manifest.BLOB_LIMIT - 8 {
+    if reference.stamp == 0
+        || reference.stamp >= walk.next_stamp
+        || reference.len > manifest.BLOB_LIMIT - 8 {
         return Error(format.disk_fault(path, reference.offset, Malformed))
     }
     let width = 8 + reference.len
     let Some(pack) = map.get(packs, reference.pack) else {
         return Error(format.disk_fault(path, reference.offset, Dangling(reference.stamp)))
     }
-    if pack.class != 4 || reference.offset < 72 || reference.offset >= pack.index || 16 + width >
-        pack.index - reference.offset {
+    if pack.class != 4
+        || reference.offset < 72
+        || reference.offset >= pack.index
+        || 16 + width > pack.index - reference.offset {
         return Error(format.disk_fault(path, reference.offset, Malformed))
     }
-    let loc = page_layout.PagePtr(pack: reference.pack, offset: reference.offset, len: int.truncate(
-        width), checksum: reference.checksum, stamp: reference.stamp)
+    let loc = page_layout.PagePtr(
+        pack: reference.pack,
+        offset: reference.offset,
+        len: int.truncate(width),
+        checksum: reference.checksum,
+        stamp: reference.stamp,
+    )
     if !manifest.mark_reached(mut stamps, path, loc)? {
         return Ok(())
     }
@@ -112,18 +136,29 @@ fn walk_cold_blob(mut walk: ColdWalk, packs: Map[u64, pages.PagePack],
         }
         let raw = manifest.read_disk_bytes(mut opened, path, reference.offset, 16 + width)?
         manifest.disk_io(host.close(take opened))?
-        let _ = manifest.disk_allocation(scoped fn() -> Result[Arc[format.TieredFrame],
-            types.Failure] {
-            manifest.read_tiered_frame(path, walk.id, TieredBlob(reference), raw, reference.offset,
-                walk.next_stamp)
-        })?
+        let _ = manifest.disk_allocation(
+            scoped fn() -> Result[Arc[format.TieredFrame], types.Failure] {
+                manifest.read_tiered_frame(
+                    path,
+                    walk.id,
+                    TieredBlob(reference),
+                    raw,
+                    reference.offset,
+                    walk.next_stamp,
+                )
+            },
+        )?
     }
     cold_record_reached(mut walk, format.tiered_frame_id(TieredBlob(reference)))
 }
 
-fn walk_cold_page(mut walk: ColdWalk, packs: Map[u64, pages.PagePack], ptr: page_layout.PagePtr,
-    expected_level: Option[u8], mut stamps: Map[u64, page_layout.PagePtr]) -> Result[(),
-    types.Failure] waits {
+fn walk_cold_page(
+    mut walk: ColdWalk,
+    packs: Map[u64, pages.PagePack],
+    ptr: page_layout.PagePtr,
+    expected_level: Option[u8],
+    mut stamps: Map[u64, page_layout.PagePtr],
+) -> Result[(), types.Failure] waits {
     if ptr.stamp == 0 {
         return Ok(())
     }
@@ -132,9 +167,13 @@ fn walk_cold_page(mut walk: ColdWalk, packs: Map[u64, pages.PagePack], ptr: page
         return Error(format.disk_fault(path, ptr.offset, Dangling(ptr.stamp)))
     }
     let width: u64 = int.widen(ptr.len)
-    if pack.class != 3 || ptr.stamp >= walk.next_stamp || width < 24 || width >
-        manifest.PAGE_LIMIT || ptr.offset < 72 || ptr.offset >= pack.index || 16 + width >
-        pack.index - ptr.offset {
+    if pack.class != 3
+        || ptr.stamp >= walk.next_stamp
+        || width < 24
+        || width > manifest.PAGE_LIMIT
+        || ptr.offset < 72
+        || ptr.offset >= pack.index
+        || 16 + width > pack.index - ptr.offset {
         return Error(format.disk_fault(path, ptr.offset, Malformed))
     }
     if !manifest.mark_reached(mut stamps, path, ptr)? {
@@ -159,38 +198,48 @@ fn walk_cold_page(mut walk: ColdWalk, packs: Map[u64, pages.PagePack], ptr: page
         }
         let raw = manifest.read_disk_bytes(mut opened, path, ptr.offset, 16 + width)?
         manifest.disk_io(host.close(take opened))?
-        manifest.disk_allocation(scoped fn() -> Result[(u8, List[page_layout.PagePtr], List[
-            page_layout.BlobRef]), types.Failure] {
-            let frame = manifest.read_tiered_frame(path, walk.id, TieredPage(ptr), raw, ptr.offset,
-                walk.next_stamp)?
-            let page = manifest.fold_page(frame)
-            let image = page_layout.image_of(page)
-            let h = page_layout.level(image)
-            if let Some(wanted) = expected_level {
-                if h != wanted {
-                    return Error(format.disk_fault(path, ptr.offset, Malformed))
+        manifest.disk_allocation(
+            scoped fn() -> Result[
+                (u8, List[page_layout.PagePtr], List[page_layout.BlobRef]),
+                types.Failure,
+            ] {
+                let frame = manifest.read_tiered_frame(
+                    path,
+                    walk.id,
+                    TieredPage(ptr),
+                    raw,
+                    ptr.offset,
+                    walk.next_stamp,
+                )?
+                let page = manifest.fold_page(frame)
+                let image = page_layout.image_of(page)
+                let h = page_layout.level(image)
+                if let Some(wanted) = expected_level {
+                    if h != wanted {
+                        return Error(format.disk_fault(path, ptr.offset, Malformed))
+                    }
                 }
-            }
-            let mut pages_out: List[page_layout.PagePtr] = list.new()
-            let mut blobs_out: List[page_layout.BlobRef] = list.new()
-            for slot in 0u64 .. page_layout.count(image) {
-                match page_layout.owning_edge(image, slot) {
-                    Some(PageEdge(child)) => {
-                        if child.stamp != 0 {
-                            format.page_edge_order(path, ptr, child)?
-                            types.capacity(list.try_reserve(mut pages_out, 1))?
-                            list.push(mut pages_out, child)
-                        }
-                    },
-                    Some(BlobEdge(body)) => {
-                        types.capacity(list.try_reserve(mut blobs_out, 1))?
-                        list.push(mut blobs_out, body)
-                    },
-                    None => (),
+                let mut pages_out: List[page_layout.PagePtr] = list.new()
+                let mut blobs_out: List[page_layout.BlobRef] = list.new()
+                for slot in 0u64 .. page_layout.count(image) {
+                    match page_layout.owning_edge(image, slot) {
+                        Some(PageEdge(child)) => {
+                            if child.stamp != 0 {
+                                format.page_edge_order(path, ptr, child)?
+                                types.capacity(list.try_reserve(mut pages_out, 1))?
+                                list.push(mut pages_out, child)
+                            }
+                        },
+                        Some(BlobEdge(body)) => {
+                            types.capacity(list.try_reserve(mut blobs_out, 1))?
+                            list.push(mut blobs_out, body)
+                        },
+                        None => (),
+                    }
                 }
-            }
-            Ok((h, take pages_out, take blobs_out))
-        })?
+                Ok((h, take pages_out, take blobs_out))
+            },
+        )?
     }
     types.capacity(map.try_reserve(mut walk.page_levels, 1))?
     map.insert(mut walk.page_levels, ptr.stamp, height)
@@ -209,14 +258,22 @@ fn walk_cold_page(mut walk: ColdWalk, packs: Map[u64, pages.PagePack], ptr: page
 
 // Verifies a touched unsettled class-3/4 pack's PACK_INDEX chain using one
 // frame buffer at a time and matches every reached edge against its row.
-fn verify_cold_pack_index(d: Dir, id: types.StoreKey, seq: u64, pack: pages.PagePack,
-    next_stamp: u64, take reached_in: List[format.TieredFrameId]) -> Result[(),
-    types.Failure] waits {
+fn verify_cold_pack_index(
+    d: Dir,
+    id: types.StoreKey,
+    seq: u64,
+    pack: pages.PagePack,
+    next_stamp: u64,
+    take reached_in: List[format.TieredFrameId],
+) -> Result[(), types.Failure] waits {
     let path = manifest.paged_pack_path(seq)?
     let mut reached = take reached_in
-    list.sort(mut reached, fn(a: format.TieredFrameId, b: format.TieredFrameId) -> Order {
-        order.compare(a.offset, b.offset)
-    })
+    list.sort(
+        mut reached,
+        fn(a: format.TieredFrameId, b: format.TieredFrameId) -> Order {
+            order.compare(a.offset, b.offset)
+        },
+    )
     for i in 1u64 .. list.len(reached) {
         if reached[i].offset == reached[i - 1].offset {
             return Error(format.disk_fault(path, reached[i].offset, Malformed))
@@ -254,47 +311,58 @@ fn verify_cold_pack_index(d: Dir, id: types.StoreKey, seq: u64, pack: pages.Page
         let start_data = next_data
         let start_rows = rows_seen
         let start_matched = matched
-        let step = manifest.disk_allocation(scoped fn() -> Result[(u64, u64, u64, u64),
-            types.Failure] {
-            let end = checked_tiered_index(path, id, seq, at, width, wire)?
-            let payload = list.slice(wire, 16, end)
-            let (prev, take initial) = manifest.start_pack_index(path, at, payload, 0)?
-            if prev != prev_index {
-                return Error(format.disk_fault(path, at, Order))
-            }
-            let mut cursor = take initial
-            let mut cur_data = start_data
-            let mut cur_rows = start_rows
-            let mut cur_matched = start_matched
-            // Unbounded: walks a cursor until its rows run out.
-            while let Some(take row) = manifest.next_pack_index(path, at, payload,
-                mut cursor)? forever {
-                let row_len: u64 = int.widen(row.len)
-                if row.kind != expected_row_kind || row.offset != cur_data || row.stamp >=
-                    next_stamp || row.offset >= pack.index || 16 + row_len > pack.index -
-                    row.offset || cur_rows >= int.widen(pack.frames) {
-                    return Error(format.disk_fault(path, at, Malformed))
+        let step = manifest.disk_allocation(
+            scoped fn() -> Result[(u64, u64, u64, u64), types.Failure] {
+                let end = checked_tiered_index(path, id, seq, at, width, wire)?
+                let payload = list.slice(wire, 16, end)
+                let (prev, take initial) = manifest.start_pack_index(path, at, payload, 0)?
+                if prev != prev_index {
+                    return Error(format.disk_fault(path, at, Order))
                 }
-                if cur_matched < list.len(reached) && reached[cur_matched].offset < row.offset {
-                    return Error(format.disk_fault(path, reached[cur_matched].offset, Malformed))
-                }
-                if cur_matched < list.len(reached) && reached[cur_matched].offset == row.offset {
-                    let row_frame_kind: u16 = if row.kind == 0x21 {
-                        0x0021u16
-                    } else {
-                        0x0022u16
+                let mut cursor = take initial
+                let mut cur_data = start_data
+                let mut cur_rows = start_rows
+                let mut cur_matched = start_matched
+                // Unbounded: walks a cursor until its rows run out.
+                while let Some(
+                    take row,
+                ) = manifest.next_pack_index(path, at, payload, mut cursor)? forever {
+                    let row_len: u64 = int.widen(row.len)
+                    if row.kind != expected_row_kind
+                        || row.offset != cur_data
+                        || row.stamp >= next_stamp
+                        || row.offset >= pack.index
+                        || 16 + row_len > pack.index - row.offset
+                        || cur_rows >= int.widen(pack.frames) {
+                        return Error(format.disk_fault(path, at, Malformed))
                     }
-                    if row_len != reached[cur_matched].len || row.stamp !=
-                        reached[cur_matched].stamp || row_frame_kind != reached[cur_matched].kind {
-                        return Error(format.disk_fault(path, row.offset, Checksum))
+                    if cur_matched < list.len(reached) && reached[cur_matched].offset < row.offset {
+                        return Error(format.disk_fault(
+                            path,
+                            reached[cur_matched].offset,
+                            Malformed,
+                        ))
                     }
-                    cur_matched += 1
+                    if cur_matched < list.len(reached)
+                        && reached[cur_matched].offset == row.offset {
+                        let row_frame_kind: u16 = if row.kind == 0x21 {
+                            0x0021u16
+                        } else {
+                            0x0022u16
+                        }
+                        if row_len != reached[cur_matched].len
+                            || row.stamp != reached[cur_matched].stamp
+                            || row_frame_kind != reached[cur_matched].kind {
+                            return Error(format.disk_fault(path, row.offset, Checksum))
+                        }
+                        cur_matched += 1
+                    }
+                    cur_data += 16 + row_len
+                    cur_rows += 1
                 }
-                cur_data += 16 + row_len
-                cur_rows += 1
-            }
-            Ok((end, cur_data, cur_rows, cur_matched))
-        })
+                Ok((end, cur_data, cur_rows, cur_matched))
+            },
+        )
         match take step {
             Ok((end, cur_data, cur_rows, cur_matched)) => {
                 prev_index = at
@@ -322,15 +390,28 @@ fn verify_cold_pack_index(d: Dir, id: types.StoreKey, seq: u64, pack: pages.Page
     Ok(())
 }
 
-pub fn walk_cold_reachable(d: Dir, id: types.StoreKey, packs: Map[u64, pages.PagePack],
-    next_stamp: u64, settled_below: u64, cold_roots: List[page_layout.PagePtr], deferred: List[
-    manifest.DeferredFree], mut stamps: Map[u64, page_layout.PagePtr]) -> Result[(),
-    types.Failure] waits {
+pub fn walk_cold_reachable(
+    d: Dir,
+    id: types.StoreKey,
+    packs: Map[u64, pages.PagePack],
+    next_stamp: u64,
+    settled_below: u64,
+    cold_roots: List[page_layout.PagePtr],
+    deferred: List[manifest.DeferredFree],
+    mut stamps: Map[u64, page_layout.PagePtr],
+) -> Result[(), types.Failure] waits {
     if list.len(cold_roots) == 0 && list.len(deferred) == 0 {
         return Ok(())
     }
-    let mut walk = ColdWalk(d: d, id: id, next_stamp: next_stamp, settled_below: settled_below,
-        headers_checked: map.new(), page_levels: map.new(), reached_by_pack: map.new())
+    let mut walk = ColdWalk(
+        d: d,
+        id: id,
+        next_stamp: next_stamp,
+        settled_below: settled_below,
+        headers_checked: map.new(),
+        page_levels: map.new(),
+        reached_by_pack: map.new(),
+    )
     for ptr in cold_roots {
         walk_cold_page(mut walk, packs, ptr, None, mut stamps)?
     }
@@ -352,25 +433,50 @@ pub fn walk_cold_reachable(d: Dir, id: types.StoreKey, packs: Map[u64, pages.Pag
 
 // Offline walker helper: verifies that a single Cold frame edge is named by a
 // PACK_INDEX row in its pack, using one PACK_INDEX frame buffer at a time.
-pub fn check_cold_pack_index_row(d: Dir, id: types.StoreKey, path: String, seq: u64, class: u8,
-    index_at: u64, size: u64, next_stamp: u64, expected: format.TieredFrameId) -> Result[(),
-    types.Failure] waits {
+pub fn check_cold_pack_index_row(
+    d: Dir,
+    id: types.StoreKey,
+    path: String,
+    seq: u64,
+    class: u8,
+    index_at: u64,
+    size: u64,
+    next_stamp: u64,
+    expected: format.TieredFrameId,
+) -> Result[(), types.Failure] waits {
     let mut opened = match host.open(d, path, Read) {
         Ok(take fd) => take fd,
         Error(NotFound) => return Error(format.disk_fault(path, index_at, Absent)),
         Error(problem) => return Error(Io(problem)),
     }
-    let checked = check_index_membership(id, path, seq, class, index_at, size, next_stamp, expected,
+    let checked = check_index_membership(
+        id,
+        path,
+        seq,
+        class,
+        index_at,
+        size,
+        next_stamp,
+        expected,
         scoped fn(at: u64, width: u64) -> Result[Bytes, types.Failure] waits {
-        manifest.read_disk_bytes(mut opened, path, at, width)
-    })
+            manifest.read_disk_bytes(mut opened, path, at, width)
+        },
+    )
     manifest.disk_io(host.close(take opened))?
     take checked
 }
 
-pub fn check_index_membership(id: types.StoreKey, path: String, seq: u64, class: u8, index_at: u64,
-    size: u64, next_stamp: u64, expected: format.TieredFrameId, read: scoped fn(u64, u64) -> Result[
-    Bytes, types.Failure] waits) -> Result[(), types.Failure] waits {
+pub fn check_index_membership(
+    id: types.StoreKey,
+    path: String,
+    seq: u64,
+    class: u8,
+    index_at: u64,
+    size: u64,
+    next_stamp: u64,
+    expected: format.TieredFrameId,
+    read: scoped fn(u64, u64) -> Result[Bytes, types.Failure] waits,
+) -> Result[(), types.Failure] waits {
     let expected_row_kind = if class == 3 {
         0x21u8
     } else {
@@ -387,40 +493,47 @@ pub fn check_index_membership(id: types.StoreKey, path: String, seq: u64, class:
         let width = order.min(format.PACK_INDEX_LIMIT + 16, size - at)
         let wire = read(at, width)?
         let start_data = next_data
-        let step = manifest.disk_allocation(scoped fn() -> Result[(u64, u64, bool), types.Failure] {
-            let end = checked_tiered_index(path, id, seq, at, width, wire)?
-            let payload = list.slice(wire, 16, end)
-            let (prev, take initial) = manifest.start_pack_index(path, at, payload, 0)?
-            if prev != prev_index {
-                return Error(format.disk_fault(path, at, Order))
-            }
-            let mut cursor = take initial
-            let mut cur_data = start_data
-            let mut hit = false
-            // Unbounded: walks a cursor until its rows run out.
-            while let Some(take row) = manifest.next_pack_index(path, at, payload,
-                mut cursor)? forever {
-                let row_len: u64 = int.widen(row.len)
-                if row.kind != expected_row_kind || row.offset != cur_data || row.stamp >=
-                    next_stamp || row.offset >= index_at || 16 + row_len > index_at - row.offset {
-                    return Error(format.disk_fault(path, at, Malformed))
+        let step = manifest.disk_allocation(
+            scoped fn() -> Result[(u64, u64, bool), types.Failure] {
+                let end = checked_tiered_index(path, id, seq, at, width, wire)?
+                let payload = list.slice(wire, 16, end)
+                let (prev, take initial) = manifest.start_pack_index(path, at, payload, 0)?
+                if prev != prev_index {
+                    return Error(format.disk_fault(path, at, Order))
                 }
-                if row.offset == expected.offset {
-                    let row_frame_kind: u16 = if row.kind == 0x21 {
-                        0x0021u16
-                    } else {
-                        0x0022u16
+                let mut cursor = take initial
+                let mut cur_data = start_data
+                let mut hit = false
+                // Unbounded: walks a cursor until its rows run out.
+                while let Some(
+                    take row,
+                ) = manifest.next_pack_index(path, at, payload, mut cursor)? forever {
+                    let row_len: u64 = int.widen(row.len)
+                    if row.kind != expected_row_kind
+                        || row.offset != cur_data
+                        || row.stamp >= next_stamp
+                        || row.offset >= index_at
+                        || 16 + row_len > index_at - row.offset {
+                        return Error(format.disk_fault(path, at, Malformed))
                     }
-                    if row_len != expected.len || row.stamp != expected.stamp || row_frame_kind !=
-                        expected.kind {
-                        return Error(format.disk_fault(path, row.offset, Checksum))
+                    if row.offset == expected.offset {
+                        let row_frame_kind: u16 = if row.kind == 0x21 {
+                            0x0021u16
+                        } else {
+                            0x0022u16
+                        }
+                        if row_len != expected.len
+                            || row.stamp != expected.stamp
+                            || row_frame_kind != expected.kind {
+                            return Error(format.disk_fault(path, row.offset, Checksum))
+                        }
+                        hit = true
                     }
-                    hit = true
+                    cur_data += 16 + row_len
                 }
-                cur_data += 16 + row_len
-            }
-            Ok((end, cur_data, hit))
-        })
+                Ok((end, cur_data, hit))
+            },
+        )
         let (end, cur_data, hit) = step?
         prev_index = at
         at += end

@@ -9,68 +9,86 @@ scoped type Callbacks {
 }
 
 fn run(f: scoped[view] fn() -> u64) -> u64 {
-    match isolate(fn() -> u64 {
-        f()
-    }) {
+    match isolate(
+        fn() -> u64 {
+            f()
+        },
+    ) {
         Ok(Ok(n)) => n,
         _ => 99
     }
 }
 
 fn field(x: Callbacks) -> u64 {
-    run(fn() -> u64 {
-        (x.f)() + x.n
-    })
+    run(
+        fn() -> u64 {
+            (x.f)() + x.n
+        },
+    )
 }
 
 fn scalar(pair: (scoped fn() -> u64, u64)) -> u64 {
-    run(fn() -> u64 {
-        pair.1
-    })
+    run(
+        fn() -> u64 {
+            pair.1
+        },
+    )
 }
 
 pub fn fields() -> u64 {
     let n: u64 = 5
-    field(Callbacks(f: fn() -> u64 {
-        n
-    }, n: 2))
+    field(Callbacks(
+        f: fn() -> u64 {
+            n
+        },
+        n: 2,
+    ))
 }
 
 pub fn projection() -> u64 {
-    scalar((scoped fn() -> u64 {
-        7
-    }, 3u64))
+    scalar((
+        scoped fn() -> u64 {
+            7
+        },
+        3u64,
+    ))
 }
 
 pub fn map_string() -> u64 {
     let mut m: Map[String, String] = map.new()
     let _ = map.insert(mut m, "key", "value")
     let s: String = "hi"
-    run(fn() -> u64 {
-        match map.get(m, "key") {
-            Some(v) => string.byte_len(v) + string.byte_len(s),
-            None => 0
-        }
-    })
+    run(
+        fn() -> u64 {
+            match map.get(m, "key") {
+                Some(v) => string.byte_len(v) + string.byte_len(s),
+                None => 0
+            }
+        },
+    )
 }
 
 pub fn hidden_log() -> u64 {
     let l: Log[u64] = log.new()
-    let n = run(fn() -> u64 {
-        let _ = log.append(l, 7u64);
-        2
-    })
+    let n = run(
+        fn() -> u64 {
+            let _ = log.append(l, 7u64);
+            2
+        },
+    )
     n + list.len(log.finish(take l))
 }
 
 pub fn region_view() -> u64 {
     region r {
-        run(fn() -> u64 {
-            match (make_stamp(r, 7)) {
-                Ok(_) => 1,
-                Error(_) => 0
-            }
-        })
+        run(
+            fn() -> u64 {
+                match (make_stamp(r, 7)) {
+                    Ok(_) => 1,
+                    Error(_) => 0
+                }
+            },
+        )
     }
 }
 
@@ -82,18 +100,24 @@ pub fn region_view() -> u64 {
 // FAIL-16 permits the Log's hidden append to survive the caught failure.
 pub fn fail_log() -> u64 {
     let l: Log[u64] = log.new()
-    let n = run(fn() -> u64 {
-        let _ = log.append(l, 7u64);
-        fail("x")
-    })
+    let n = run(
+        fn() -> u64 {
+            let _ = log.append(l, 7u64);
+            fail("x")
+        },
+    )
     n + list.len(log.finish(take l))
 }
 
 // expect: run fail_log() = 100 used 32
 fn make_stamp(r: Region, n: u64) -> Result[Stamp in r, Capacity] {
-    match build_in(r, bytes 8, fn(mut d: Dest[Stamp]) -> Result[Child[Stamp], BuildError] {
-        dest.put(mut d, Stamp(n: n))
-    }) {
+    match build_in(
+        r,
+        bytes 8,
+        fn(mut d: Dest[Stamp]) -> Result[Child[Stamp], BuildError] {
+            dest.put(mut d, Stamp(n: n))
+        },
+    ) {
         Ok(take built) => Ok(finish(take built)),
         Error(Overflow) => fail("fixed document size"),
     }

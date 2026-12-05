@@ -1,4 +1,9 @@
 fn forge_locator() -> store.history.HistoryLocator {
-    store.history.HistoryLocator(checkpoint: None, rows: map.new(), chunks: list.new(),
-        reuse: map.new(), last_pack: 0)
+    store.history.HistoryLocator(
+        checkpoint: None,
+        rows: map.new(),
+        chunks: list.new(),
+        reuse: map.new(),
+        last_pack: 0,
+    )
 }

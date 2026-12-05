@@ -24,11 +24,14 @@ pub fn lineage_row(row: LineageRow) -> page_layout.Row {
             let mut encoded_value: Bytes = list.with_capacity(13)
             list.put_word_le(mut encoded_value, fork_row.parent)
             list.put_word_le(mut encoded_value, fork_row.watermark)
-            list.push(mut encoded_value, if fork_row.adopted {
-                1u8
-            } else {
-                0u8
-            })
+            list.push(
+                mut encoded_value,
+                if fork_row.adopted {
+                    1u8
+                } else {
+                    0u8
+                },
+            )
             (take encoded_key, take encoded_value)
         },
         CellRow(cell, live_bytes) => {
@@ -48,8 +51,12 @@ pub fn lineage_row(row: LineageRow) -> page_layout.Row {
     page_layout.Row(key: take key, value: take value, charge: charge)
 }
 
-pub fn decode_lineage_row(file: String, at: u64, key: Bytes, value: Bytes) -> Result[LineageRow,
-    types.Failure] {
+pub fn decode_lineage_row(
+    file: String,
+    at: u64,
+    key: Bytes,
+    value: Bytes,
+) -> Result[LineageRow, types.Failure] {
     let Some(kind) = list.get(key, 0) else {
         return Error(format.disk_fault(file, at, Malformed))
     }
@@ -59,16 +66,25 @@ pub fn decode_lineage_row(file: String, at: u64, key: Bytes, value: Bytes) -> Re
             if child == 0 {
                 return Error(format.disk_fault(file, at, Malformed))
             }
-            Ok(ForkRow(LineageFork(child: child, parent: list.word_le(value, 0),
-                watermark: list.word_le(value, 4), adopted: value[12] == 1)))
+            Ok(ForkRow(LineageFork(
+                child: child,
+                parent: list.word_le(value, 0),
+                watermark: list.word_le(value, 4),
+                adopted: value[12] == 1,
+            )))
         },
         2 if list.len(key) == 30 && list.len(value) == 8 && key[13] <= 1 => {
             let live_bytes: u64 = list.word_le(value, 0)
             if live_bytes == 0 {
                 return Error(format.disk_fault(file, at, Malformed))
             }
-            let cell = LineageCell(branch: list.word_be(key, 1), boundary: list.word_be(key, 5),
-                side: key[13], interval: list.word_be(key, 14), pack: list.word_be(key, 22))
+            let cell = LineageCell(
+                branch: list.word_be(key, 1),
+                boundary: list.word_be(key, 5),
+                side: key[13],
+                interval: list.word_be(key, 14),
+                pack: list.word_be(key, 22),
+            )
             Ok(CellRow(cell, live_bytes))
         },
         _ => Error(format.disk_fault(file, at, Malformed)),
@@ -84,8 +100,11 @@ type LineageHolders: send {
     watermarks: Map[u32, List[u64]]
 }
 
-pub fn validate_lineage_forks(file: String, manifest: PageManifest, forks: Map[u32, LineageFork]) ->
-    Result[(), types.Failure] {
+pub fn validate_lineage_forks(
+    file: String,
+    manifest: PageManifest,
+    forks: Map[u32, LineageFork],
+) -> Result[(), types.Failure] {
     for head in manifest.branches {
         if head.id != 0 {
             let Some(row) = map.get(forks, head.id) else {
@@ -100,8 +119,9 @@ pub fn validate_lineage_forks(file: String, manifest: PageManifest, forks: Map[u
     let mut path: List[u32] = list.new()
     types.capacity(map.try_reserve(mut seen, map.len(forks)))?
     for (child, row) in forks {
-        if row.child >= manifest.next_branch || row.parent >= manifest.next_branch ||
-            row.watermark > manifest.next_stamp {
+        if row.child >= manifest.next_branch
+            || row.parent >= manifest.next_branch
+            || row.watermark > manifest.next_stamp {
             return Error(format.disk_fault(file, manifest.lineage.offset, Malformed))
         }
         let mut current: u32 = child
@@ -109,8 +129,9 @@ pub fn validate_lineage_forks(file: String, manifest: PageManifest, forks: Map[u
         while let Some(fork_row) = map.get(forks, current) forever {
             match map.get(seen, current) {
                 Some(true) => break,
-                Some(false) => return Error(format.disk_fault(file, manifest.lineage.offset,
-                    Malformed)),
+                Some(
+                    false,
+                ) => return Error(format.disk_fault(file, manifest.lineage.offset, Malformed)),
                 None => (),
             }
             types.capacity(list.try_reserve(mut path, 1))?
@@ -127,13 +148,21 @@ pub fn validate_lineage_forks(file: String, manifest: PageManifest, forks: Map[u
 }
 
 fn note_fork_dependent(mut counts: Map[u32, u64], branch_id: u32) {
-    let _ = map.update(mut counts, branch_id, fn(mut n: u64) {
-        n += 1
-    })
+    let _ = map.update(
+        mut counts,
+        branch_id,
+        fn(mut n: u64) {
+            n += 1
+        },
+    )
 }
 
-pub fn prune_lineage_forks(mut forks: Map[u32, LineageFork], live_heads: List[u32], pins: List[(u32,
-    u64)], queued: List[DeferredFree]) {
+pub fn prune_lineage_forks(
+    mut forks: Map[u32, LineageFork],
+    live_heads: List[u32],
+    pins: List[(u32, u64)],
+    queued: List[DeferredFree],
+) {
     let mut counts: Map[u32, u64] = map.new()
     for (child, _) in forks {
         map.insert(mut counts, child, 0u64)
@@ -159,10 +188,14 @@ pub fn prune_lineage_forks(mut forks: Map[u32, LineageFork], live_heads: List[u3
     // Unbounded: works a queue that each pass may refill.
     while let Some(child) = list.pop(mut pending) forever {
         let row = option.unwrap(map.remove(mut forks, child))
-        let left = map.update(mut counts, row.parent, fn(mut n: u64) -> u64 {
-            n -= 1
-            n
-        })
+        let left = map.update(
+            mut counts,
+            row.parent,
+            fn(mut n: u64) -> u64 {
+                n -= 1
+                n
+            },
+        )
         if left == Some(0u64) {
             list.push(mut pending, row.parent)
         }
@@ -187,13 +220,21 @@ fn lineage_origin(forks: Map[u32, LineageFork], branch_id: u32) -> Option[u64] {
     None
 }
 
-fn add_lineage_holder(mut holders: LineageHolders, forks: Map[u32, LineageFork], branch_id: u32,
-    watermark: u64) {
+fn add_lineage_holder(
+    mut holders: LineageHolders,
+    forks: Map[u32, LineageFork],
+    branch_id: u32,
+    watermark: u64,
+) {
     let chain = lineage_chain(forks, branch_id)
-    map.update_or_insert(mut holders.watermarks, chain, list.new(), scoped fn(mut current: List[
-        u64]) {
-        list.push(mut current, watermark)
-    })
+    map.update_or_insert(
+        mut holders.watermarks,
+        chain,
+        list.new(),
+        scoped fn(mut current: List[u64]) {
+            list.push(mut current, watermark)
+        },
+    )
 }
 
 pub fn lineage_holders(forks: Map[u32, LineageFork], pins: List[(u32, u64)]) -> LineageHolders {
@@ -211,15 +252,23 @@ pub fn lineage_holders(forks: Map[u32, LineageFork], pins: List[(u32, u64)]) -> 
         list.push(mut chains, chain)
     }
     for chain in chains {
-        let _ = map.update(mut holders.watermarks, chain, fn(mut current: List[u64]) {
-            list.sort_ordered(mut current)
-        })
+        let _ = map.update(
+            mut holders.watermarks,
+            chain,
+            fn(mut current: List[u64]) {
+                list.sort_ordered(mut current)
+            },
+        )
     }
     take holders
 }
 
-fn lineage_interval(forks: Map[u32, LineageFork], watermarks: List[u64], chain: u32, stamp: u64) ->
-    u64 {
+fn lineage_interval(
+    forks: Map[u32, LineageFork],
+    watermarks: List[u64],
+    chain: u32,
+    stamp: u64,
+) -> u64 {
     let preceding = match list.binary_search(watermarks, stamp) {
         Ok(_) => return stamp,
         Error(at) if at > 0 => watermarks[at - 1],
@@ -233,8 +282,11 @@ fn lineage_interval(forks: Map[u32, LineageFork], watermarks: List[u64], chain: 
     preceding
 }
 
-fn lineage_cell_valid(forks: Map[u32, LineageFork], holders: LineageHolders, cell: LineageCell) ->
-    bool {
+fn lineage_cell_valid(
+    forks: Map[u32, LineageFork],
+    holders: LineageHolders,
+    cell: LineageCell,
+) -> bool {
     if cell.side == 0 {
         return cell.interval == 0 && lineage_origin(forks, cell.branch) == Some(cell.boundary)
     }
@@ -244,17 +296,26 @@ fn lineage_cell_valid(forks: Map[u32, LineageFork], holders: LineageHolders, cel
     let Ok(_) = list.binary_search(watermarks, cell.boundary) else {
         return false
     }
-    cell.interval < cell.boundary && lineage_interval(forks, watermarks, cell.branch,
-        cell.interval) == cell.interval
+    cell.interval < cell.boundary
+        && lineage_interval(forks, watermarks, cell.branch, cell.interval) == cell.interval
 }
 
-fn lineage_kill_cell(forks: Map[u32, LineageFork], holders: LineageHolders, branch_id: u32,
-    frame: ReplacedFrame) -> Option[LineageCell] {
+fn lineage_kill_cell(
+    forks: Map[u32, LineageFork],
+    holders: LineageHolders,
+    branch_id: u32,
+    frame: ReplacedFrame,
+) -> Option[LineageCell] {
     let chain = lineage_chain(forks, branch_id)
     if let Some(origin) = lineage_origin(forks, chain) {
         if frame.stamp < origin {
-            return Some(LineageCell(branch: chain, boundary: origin, side: 0, interval: 0,
-                pack: frame.pack))
+            return Some(LineageCell(
+                branch: chain,
+                boundary: origin,
+                side: 0,
+                interval: 0,
+                pack: frame.pack,
+            ))
         }
     }
     let Some(watermarks) = map.get(holders.watermarks, chain) else {
@@ -265,14 +326,22 @@ fn lineage_kill_cell(forks: Map[u32, LineageFork], holders: LineageHolders, bran
         return None
     }
     let interval = lineage_interval(forks, watermarks, chain, frame.stamp)
-    Some(LineageCell(branch: chain, boundary: newest, side: 1, interval: interval,
-        pack: frame.pack))
+    Some(LineageCell(
+        branch: chain,
+        boundary: newest,
+        side: 1,
+        interval: interval,
+        pack: frame.pack,
+    ))
 }
 
 // A removed origin discards its cells without charging the pack. The
 // caller applies the charge only when a holder cell has no surviving bucket.
-fn drop_lineage_cell(forks: Map[u32, LineageFork], holders: LineageHolders, cell: LineageCell) ->
-    Option[LineageCell] {
+fn drop_lineage_cell(
+    forks: Map[u32, LineageFork],
+    holders: LineageHolders,
+    cell: LineageCell,
+) -> Option[LineageCell] {
     if cell.side == 0 {
         return if lineage_origin(forks, cell.branch) == Some(cell.boundary) {
             Some(cell)
@@ -292,12 +361,20 @@ fn drop_lineage_cell(forks: Map[u32, LineageFork], holders: LineageHolders, cell
         return None
     }
     let interval = lineage_interval(forks, watermarks, cell.branch, cell.interval)
-    Some(LineageCell(branch: cell.branch, boundary: boundary, side: 1, interval: interval,
-        pack: cell.pack))
+    Some(LineageCell(
+        branch: cell.branch,
+        boundary: boundary,
+        side: 1,
+        interval: interval,
+        pack: cell.pack,
+    ))
 }
 
-fn add_lineage_cell(mut cells: Map[LineageCell, u64], cell: LineageCell, bytes_killed: u64) ->
-    Result[(), types.Failure] {
+fn add_lineage_cell(
+    mut cells: Map[LineageCell, u64],
+    cell: LineageCell,
+    bytes_killed: u64,
+) -> Result[(), types.Failure] {
     if bytes_killed == 0 {
         return Ok(())
     }
@@ -312,17 +389,30 @@ fn add_lineage_cell(mut cells: Map[LineageCell, u64], cell: LineageCell, bytes_k
     Ok(())
 }
 
-fn subtract_pack_live(mut packs: DiskIndex[u64, pages.PagePack], pack: u64, bytes_killed: u64) ->
-    Result[(), types.Failure] {
-    let _ = types.capacity(disk_index_update(mut packs, pack, pack_edge_charge, scoped fn(
-        mut row: pages.PagePack) {
-        row.live = int.saturating_sub(row.live, bytes_killed)
-    }))?
+fn subtract_pack_live(
+    mut packs: DiskIndex[u64, pages.PagePack],
+    pack: u64,
+    bytes_killed: u64,
+) -> Result[(), types.Failure] {
+    let _ = types
+        .capacity(disk_index_update(
+        mut packs,
+        pack,
+        pack_edge_charge,
+        scoped fn(mut row: pages.PagePack) {
+            row.live = int.saturating_sub(row.live, bytes_killed)
+        },
+    ))?
     Ok(())
 }
 
-pub fn file_lineage_kill(mut lineage: Lineage, holders: LineageHolders, mut packs: DiskIndex[u64,
-    pages.PagePack], branch_id: u32, frame: ReplacedFrame) -> Result[(), types.Failure] {
+pub fn file_lineage_kill(
+    mut lineage: Lineage,
+    holders: LineageHolders,
+    mut packs: DiskIndex[u64, pages.PagePack],
+    branch_id: u32,
+    frame: ReplacedFrame,
+) -> Result[(), types.Failure] {
     let width: u64 = int.widen(frame.len)
     if let Some(cell) = lineage_kill_cell(lineage.forks, holders, branch_id, frame) {
         return add_lineage_cell(mut lineage.cells, cell, width)
@@ -330,8 +420,11 @@ pub fn file_lineage_kill(mut lineage: Lineage, holders: LineageHolders, mut pack
     subtract_pack_live(mut packs, frame.pack, width)
 }
 
-pub fn apply_lineage_drops(mut lineage: Lineage, holders: LineageHolders, mut packs: DiskIndex[u64,
-    pages.PagePack]) -> Result[(), types.Failure] {
+pub fn apply_lineage_drops(
+    mut lineage: Lineage,
+    holders: LineageHolders,
+    mut packs: DiskIndex[u64, pages.PagePack],
+) -> Result[(), types.Failure] {
     let mut kept: Map[LineageCell, u64] = map.new()
     types.capacity(map.try_reserve(mut kept, map.len(lineage.cells)))?
     for (cell, live_bytes) in lineage.cells {
@@ -345,8 +438,12 @@ pub fn apply_lineage_drops(mut lineage: Lineage, holders: LineageHolders, mut pa
     Ok(())
 }
 
-pub fn adopt_lineage_cells(mut lineage: Lineage, holders: LineageHolders, mut packs: DiskIndex[u64,
-    pages.PagePack], child: u32) -> Result[(), types.Failure] {
+pub fn adopt_lineage_cells(
+    mut lineage: Lineage,
+    holders: LineageHolders,
+    mut packs: DiskIndex[u64, pages.PagePack],
+    child: u32,
+) -> Result[(), types.Failure] {
     let mut kept: Map[LineageCell, u64] = map.new()
     types.capacity(map.try_reserve(mut kept, map.len(lineage.cells)))?
     let main_watermarks = map.get(holders.watermarks, 0u32)
@@ -358,12 +455,24 @@ pub fn adopt_lineage_cells(mut lineage: Lineage, holders: LineageHolders, mut pa
                 Some(watermarks) => lineage_interval(lineage.forks, watermarks, 0, cell.interval),
                 None => 0u64,
             }
-            add_lineage_cell(mut kept, LineageCell(branch: 0, boundary: cell.boundary, side: 1,
-                interval: interval, pack: cell.pack), live_bytes)?
+            add_lineage_cell(
+                mut kept,
+                LineageCell(
+                    branch: 0,
+                    boundary: cell.boundary,
+                    side: 1,
+                    interval: interval,
+                    pack: cell.pack,
+                ),
+                live_bytes,
+            )?
         } else if let Some(watermarks) = main_watermarks {
             let newest = watermarks[list.len(watermarks) - 1]
-            add_lineage_cell(mut kept, LineageCell(branch: 0, boundary: newest, side: 1,
-                interval: 0, pack: cell.pack), live_bytes)?
+            add_lineage_cell(
+                mut kept,
+                LineageCell(branch: 0, boundary: newest, side: 1, interval: 0, pack: cell.pack),
+                live_bytes,
+            )?
         } else {
             subtract_pack_live(mut packs, cell.pack, live_bytes)?
         }
@@ -397,8 +506,10 @@ fn same_lineage(a: Lineage, b: Lineage) -> bool {
 
 // The published `lineage` tree, rebuilt whole whenever its rows change.
 // Keys sort fork rows (0x01) before cells (0x02).
-fn build_lineage_tree(rows: Lineage, mut next_stamp: u64) -> Result[Arc[page_layout.Page],
-    types.Failure] {
+fn build_lineage_tree(
+    rows: Lineage,
+    mut next_stamp: u64,
+) -> Result[Arc[page_layout.Page], types.Failure] {
     let mut built: List[page_layout.Row] = list.new()
     types.capacity(list.try_reserve(mut built, map.len(rows.forks) + map.len(rows.cells)))?
     for (_, fork_row) in rows.forks {
@@ -407,9 +518,12 @@ fn build_lineage_tree(rows: Lineage, mut next_stamp: u64) -> Result[Arc[page_lay
     for (cell, live_bytes) in rows.cells {
         list.push(mut built, lineage_row(CellRow(cell, live_bytes)))
     }
-    list.sort(mut built, fn(a: page_layout.Row, b: page_layout.Row) -> Order {
-        order.compare(a.key, b.key)
-    })
+    list.sort(
+        mut built,
+        fn(a: page_layout.Row, b: page_layout.Row) -> Order {
+            order.compare(a.key, b.key)
+        },
+    )
     let tree = pages.page_result(page_layout.bulk(built, Unprefixed, 1024, mut next_stamp))?
     match take tree {
         Some(take root) => Ok(take root),
@@ -417,8 +531,10 @@ fn build_lineage_tree(rows: Lineage, mut next_stamp: u64) -> Result[Arc[page_lay
     }
 }
 
-pub fn queued_branch_ids(root: Arc[page_layout.Page], mut out: List[u32]) -> Result[(),
-    types.Failure] {
+pub fn queued_branch_ids(
+    root: Arc[page_layout.Page],
+    mut out: List[u32],
+) -> Result[(), types.Failure] {
     let image = page_layout.image_of(root)
     for slot in 0u64 .. page_layout.count(image) {
         if page_layout.level(image) != 0 {
@@ -436,8 +552,11 @@ pub fn queued_branch_ids(root: Arc[page_layout.Page], mut out: List[u32]) -> Res
 // §13.6 relocation: each re-emitted Cold ancestor's old copy is dead, unless
 // its pack retires at this cut. T8 step 7 deletes the cells that name a
 // retiring pack (step 6, moving them with their frames, is not built).
-pub fn settle_compaction(mut lineage: Lineage, queue: CutQueue, mut packs: DiskIndex[u64,
-    pages.PagePack]) -> Result[(), types.Failure] {
+pub fn settle_compaction(
+    mut lineage: Lineage,
+    queue: CutQueue,
+    mut packs: DiskIndex[u64, pages.PagePack],
+) -> Result[(), types.Failure] {
     for (pack, bytes_moved) in queue.moved {
         if !list.contains(queue.retiring, pack) {
             subtract_pack_live(mut packs, pack, bytes_moved)?
@@ -462,25 +581,37 @@ pub fn settle_compaction(mut lineage: Lineage, queue: CutQueue, mut packs: DiskI
 // every row with no dependent removed. Dependents are counted after T8 step
 // 3's transfer: `holders` names each participant's branch (heads, then pins)
 // and `queued` this cut's added rows.
-pub fn cut_lineage_rows[in installed, in proposed](state: PackDiskState, input: CutInput[
-    in installed, in proposed], holders: List[u32], queued: List[DeferredFree]) -> Result[Lineage,
-    types.Failure] {
-    let mut rows = disk_allocation(scoped fn() -> Result[Lineage, types.Failure] {
-        Ok(clone(pack_lists(state).rows))
-    })?
+pub fn cut_lineage_rows[in installed, in proposed](
+    state: PackDiskState,
+    input: CutInput[in installed, in proposed],
+    holders: List[u32],
+    queued: List[DeferredFree],
+) -> Result[Lineage, types.Failure] {
+    let mut rows = disk_allocation(
+        scoped fn() -> Result[Lineage, types.Failure] {
+            Ok(clone(pack_lists(state).rows))
+        },
+    )?
     types.capacity(map.try_reserve(mut rows.forks, list.len(pack_forked(state))))?
     for fork_row in pack_forked(state) {
         map.insert(mut rows.forks, fork_row.child, fork_row)
     }
     if let CutAddHead(added, watermark) = input.change {
         types.capacity(map.try_reserve(mut rows.forks, 1))?
-        map.insert(mut rows.forks, added.id, LineageFork(child: added.id, parent: added.parent,
-            watermark, adopted: false))
+        map.insert(
+            mut rows.forks,
+            added.id,
+            LineageFork(child: added.id, parent: added.parent, watermark, adopted: false),
+        )
     }
     if let CutReplaceMain(_, _, _, _, Some(slot), _) = input.change {
-        let _ = map.update(mut rows.forks, input.heads[slot].id, fn(mut fork_row: LineageFork) {
-            fork_row.adopted = true
-        })
+        let _ = map.update(
+            mut rows.forks,
+            input.heads[slot].id,
+            fn(mut fork_row: LineageFork) {
+                fork_row.adopted = true
+            },
+        )
     }
     let mut dependents: List[u32] = list.new()
     types.capacity(list.try_reserve(mut dependents, list.len(holders)))?
@@ -497,17 +628,24 @@ pub fn cut_lineage_rows[in installed, in proposed](state: PackDiskState, input: 
 // and each frame the fold replaced filed as a kill on chain(branch), then the
 // drain's kills (step 4), then the drops. `packs` is the cut's base inventory,
 // settled once ahead of retries.
-pub fn settle_lineage_kills[in installed, in proposed](take settled: Lineage, input: CutInput[
-    in installed, in proposed], replacements: List[BranchReplacements], queue: CutQueue,
-    mut packs: DiskIndex[u64, pages.PagePack]) -> Result[Lineage, types.Failure] {
+pub fn settle_lineage_kills[in installed, in proposed](
+    take settled: Lineage,
+    input: CutInput[in installed, in proposed],
+    replacements: List[BranchReplacements],
+    queue: CutQueue,
+    mut packs: DiskIndex[u64, pages.PagePack],
+) -> Result[Lineage, types.Failure] {
     let mut rows = take settled
     let mut pin_marks: List[(u32, u64)] = list.new()
-    visit_cut_pins(input, mut pin_marks, scoped fn(mut out: List[(u32, u64)], held: pages.Pin) ->
-        Result[(), types.Failure] {
-        types.capacity(list.try_reserve(mut out, 1))?
-        list.push(mut out, (held.branch, held.watermark))
-        Ok(())
-    })?
+    visit_cut_pins(
+        input,
+        mut pin_marks,
+        scoped fn(mut out: List[(u32, u64)], held: pages.Pin) -> Result[(), types.Failure] {
+            types.capacity(list.try_reserve(mut out, 1))?
+            list.push(mut out, (held.branch, held.watermark))
+            Ok(())
+        },
+    )?
     let chain_holders = lineage_holders(rows.forks, pin_marks)
     if let CutReplaceMain(_, _, _, _, Some(slot), _) = input.change {
         adopt_lineage_cells(mut rows, chain_holders, mut packs, input.heads[slot].id)?

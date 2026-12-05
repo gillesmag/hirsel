@@ -14,11 +14,14 @@ fn journal_decode_commit(file: String, raw: Bytes) -> Result[format.JournalCommi
     let mut previous_tag: Option[u64] = None
     for _ in 0u64 .. sections {
         let tag = failure_result_from_rep(format.disk_number(file, raw, mut at, 1))?
-        if tag > 3u64 || (if let Some(prior_tag) = previous_tag {
-            tag <= prior_tag
-        } else {
-            false
-        }) {
+        if tag > 3u64
+            || (
+                if let Some(prior_tag) = previous_tag {
+                    tag <= prior_tag
+                } else {
+                    false
+                }
+            ) {
             return Error(failure_from_rep(format.disk_fault(file, at - 1, Malformed)))
         }
         previous_tag = Some(tag)
@@ -35,8 +38,12 @@ fn journal_decode_commit(file: String, raw: Bytes) -> Result[format.JournalCommi
                 }
             },
             2 => {
-                let mut control_rows = failure_result_from_rep(format.journal_ops(file, raw, true,
-                    mut at))?
+                let mut control_rows = failure_result_from_rep(format.journal_ops(
+                    file,
+                    raw,
+                    true,
+                    mut at,
+                ))?
                 if list.len(control_rows) != 1u64 || list.len(control_rows[0u64].key) != 0u64 {
                     return Error(failure_from_rep(format.disk_fault(file, at, Malformed)))
                 }
@@ -45,8 +52,8 @@ fn journal_decode_commit(file: String, raw: Bytes) -> Result[format.JournalCommi
                     let Some(control) = view row.value else {
                         return Error(failure_from_rep(format.disk_fault(file, at, Malformed)))
                     }
-                    let _ = txn.decode_stream_control(control) ?=> |_| failure_from_rep(
-                        format.disk_fault(file, at, Malformed))
+                    let _ = txn.decode_stream_control(control)
+                        ?=> |_| failure_from_rep(format.disk_fault(file, at, Malformed))
                 }
                 list.insert(mut streams, 0u64, take row)
             },
@@ -61,8 +68,15 @@ fn journal_decode_commit(file: String, raw: Bytes) -> Result[format.JournalCommi
     if at != list.len(raw) {
         return Error(failure_from_rep(format.disk_fault(file, at, Malformed)))
     }
-    Ok(format.JournalCommit(branch: br, version: head, at: wall, data: take data,
-        streams: take streams, keyed: take keyed, payload: list.len(raw)))
+    Ok(format.JournalCommit(
+        branch: br,
+        version: head,
+        at: wall,
+        data: take data,
+        streams: take streams,
+        keyed: take keyed,
+        payload: list.len(raw),
+    ))
 }
 
 fn journal_decode(file: String, kind: u16, raw: Bytes) -> Result[format.JournalEvent, Error] {
@@ -74,19 +88,34 @@ fn journal_decode(file: String, kind: u16, raw: Bytes) -> Result[format.JournalE
 
 // Middle segments stop at the next HEADER's prev_end. Only the last segment
 // reads beyond its durable boundary, stopping at the first physically bad frame.
-fn journal_scan[S](mut input: format.JournalInput, path: String, id: StoreId, seq: u64, start: u64,
-    boundary: Option[u64], final_item: bool, mut destination: S, consume: scoped fn(mut S,
-    take format.JournalEvent) -> Result[(), Error] waits) -> Result[(u64, u64), Error] waits {
-    let header = failure_result_from_rep(manifest.disk_read_header(path, failure_result_from_rep(
-        manifest.journal_prefix(mut input, path, 0, 72))?, 2, Some(seq), optional_store_key_to_rep(
-        Some(id))))?
+fn journal_scan[S](
+    mut input: format.JournalInput,
+    path: String,
+    id: StoreId,
+    seq: u64,
+    start: u64,
+    boundary: Option[u64],
+    final_item: bool,
+    mut destination: S,
+    consume: scoped fn(mut S, take format.JournalEvent) -> Result[(), Error] waits,
+) -> Result[(u64, u64), Error] waits {
+    let header = failure_result_from_rep(manifest.disk_read_header(
+        path,
+        failure_result_from_rep(manifest.journal_prefix(mut input, path, 0, 72))?,
+        2,
+        Some(seq),
+        optional_store_key_to_rep(Some(id)),
+    ))?
     let durable_end = match boundary {
         Some(d) => d,
         None => 72u64
     }
     if durable_end < 72 || durable_end > format.journal_input_size(input) {
-        return Error(failure_from_rep(format.disk_fault(path, format.journal_input_size(input),
-            Truncated)))
+        return Error(failure_from_rep(format.disk_fault(
+            path,
+            format.journal_input_size(input),
+            Truncated,
+        )))
     }
     let stop = if final_item {
         format.journal_input_size(input)
@@ -100,8 +129,12 @@ fn journal_scan[S](mut input: format.JournalInput, path: String, id: StoreId, se
     let mut at = start
     let mut accepted = 0u64
     while at < stop limit stop {
-        let received = failure_result_from_rep(manifest.journal_read_frame(mut input, path,
-            header.context, at))
+        let received = failure_result_from_rep(manifest.journal_read_frame(
+            mut input,
+            path,
+            header.context,
+            at,
+        ))
         let frame = match take received {
             Ok(take valid) => take valid,
             Error(Corrupt(take fault)) => {
@@ -116,9 +149,11 @@ fn journal_scan[S](mut input: format.JournalInput, path: String, id: StoreId, se
             return Error(failure_from_rep(format.disk_fault(path, at, Truncated)))
         }
         if let Some(payload) = frame.payload {
-            let event = disk_allocation(scoped fn() -> Result[format.JournalEvent, Error] {
-                journal_decode(path, frame.kind, payload)
-            })?
+            let event = disk_allocation(
+                scoped fn() -> Result[format.JournalEvent, Error] {
+                    journal_decode(path, frame.kind, payload)
+                },
+            )?
             consume(mut destination, take event)?
             accepted += frame.end - at
         }

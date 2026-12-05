@@ -11,7 +11,7 @@ pub type Pin: codec + key + send {
 }
 
 pub fn spki(digest: Inline[u8, 32]) -> Pin {
-    let mut words: Inline[u64, 4] =[0; 4]
+    let mut words: Inline[u64, 4] = [0; 4]
     for i in 0u64 .. 32 {
         words[i / 8] = (words[i / 8] << 8) | int.widen(digest[i])
     }
@@ -19,8 +19,8 @@ pub fn spki(digest: Inline[u8, 32]) -> Pin {
 }
 
 pub fn pin_digest(pin: Pin) -> Inline[u8, 32] {
-    let words: Inline[u64, 4] =[pin.a, pin.b, pin.c, pin.d]
-    let mut out: Inline[u8, 32] =[0; 32]
+    let words: Inline[u64, 4] = [pin.a, pin.b, pin.c, pin.d]
+    let mut out: Inline[u8, 32] = [0; 32]
     for i in 0u64 .. 32 {
         out[i] = int.truncate(words[i / 8] >> (8 * (7 - i % 8)))
     }
@@ -46,10 +46,13 @@ pub fn listen_addr(a: Addr) -> Listen {
 }
 
 pub fn socket_addr(a: Listen) -> Addr {
-    Addr(ip: match a.ip {
-        Ip4(v) => std.net.from_v4_bits(v),
-        Ip6(h, l) => std.net.from_v6_bits(h, l),
-    }, port: a.port)
+    Addr(
+        ip: match a.ip {
+            Ip4(v) => std.net.from_v4_bits(v),
+            Ip6(h, l) => std.net.from_v6_bits(h, l),
+        },
+        port: a.port,
+    )
 }
 
 pub type Member: codec + key + send {
@@ -125,9 +128,15 @@ pub fn apply(mut r: Roster, m: Member) -> Result[(), RosterError] {
 
 /// Operator enrollment binds the pinned key to a new node before any network join.
 /// A known node, revoked or not, is never enrolled again; `members` bounds the live rows.
-pub fn enroll(mut r: Roster, members: u64, node: u64, pin: Pin, listen: Listen,
-    compute_egress_bps: Option[u64], compute_ingress_bps: Option[u64]) -> Result[Member,
-    RosterError] {
+pub fn enroll(
+    mut r: Roster,
+    members: u64,
+    node: u64,
+    pin: Pin,
+    listen: Listen,
+    compute_egress_bps: Option[u64],
+    compute_ingress_bps: Option[u64],
+) -> Result[Member, RosterError] {
     if let Some(old) = lookup(r, node) {
         if old.status == Revoked {
             return Error(Removed)
@@ -137,8 +146,16 @@ pub fn enroll(mut r: Roster, members: u64, node: u64, pin: Pin, listen: Listen,
     if live(r) >= members {
         return Error(Full)
     }
-    let m = Member(node, incarnation: 0, pin, listen, revision: 1, status: Invited,
-        compute_egress_bps, compute_ingress_bps)
+    let m = Member(
+        node,
+        incarnation: 0,
+        pin,
+        listen,
+        revision: 1,
+        status: Invited,
+        compute_egress_bps,
+        compute_ingress_bps,
+    )
     apply(mut r, m)?
     Ok(m)
 }

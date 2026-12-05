@@ -35,20 +35,35 @@ fn config(r: Random) -> quic.EndpointConfig {
     host.random(r, mut reset)
     let mut token: Bytes = list.with_capacity(32)
     host.random(r, mut token)
-    quic.EndpointConfig(member: 0, members: 1, cid: quic.cid_defaults(), max_mtu: 1200,
-        retry: quic.retry_defaults(Never), ack: quic.ack_defaults(), path: quic.path_defaults(),
-        reset_key: result.unwrap(secret.seal(take reset, "mac")), token_key: result.unwrap(
-        secret.seal(take token, "kdf")), limits: quic.EndpointLimits(connections: 1, unvalidated: 1,
-        datagram_bytes: 1048576))
+    quic.EndpointConfig(
+        member: 0,
+        members: 1,
+        cid: quic.cid_defaults(),
+        max_mtu: 1200,
+        retry: quic.retry_defaults(Never),
+        ack: quic.ack_defaults(),
+        path: quic.path_defaults(),
+        reset_key: result.unwrap(secret.seal(take reset, "mac")),
+        token_key: result.unwrap(secret.seal(take token, "kdf")),
+        limits: quic.EndpointLimits(connections: 1, unvalidated: 1, datagram_bytes: 1048576),
+    )
 }
 
 fn transport() -> quic.TransportConfig {
     let mut alpn: List[String] = list.with_capacity(1)
     list.push(mut alpn, "hq-interop")
-    quic.TransportConfig(max_idle_ms: 30000, initial_max_data: 65536,
-        initial_max_stream_data: 65536, max_streams_bidi: 0, max_streams_uni: 0,
-        max_datagram_frame: 1200, send_bytes: 4194304, flow: quic.flow_defaults(), alpn: take alpn,
-        client_pins: None)
+    quic.TransportConfig(
+        max_idle_ms: 30000,
+        initial_max_data: 65536,
+        initial_max_stream_data: 65536,
+        max_streams_bidi: 0,
+        max_streams_uni: 0,
+        max_datagram_frame: 1200,
+        send_bytes: 4194304,
+        flow: quic.flow_defaults(),
+        alpn: take alpn,
+        client_pins: None,
+    )
 }
 
 fn identity(r: Random) -> (quic.handshake.Identity, Bytes) {
@@ -57,8 +72,8 @@ fn identity(r: Random) -> (quic.handshake.Identity, Bytes) {
     let start = option.unwrap(std.time.from_unix(1704067200, 0))
     let end = option.unwrap(std.time.from_unix(2524608000, 0))
     let mut der: Bytes = list.new()
-    result.unwrap(std.x509_build.self_signed_p256(mut der, key, r, point, 1, "localhost", start,
-        end))
+    result
+        .unwrap(std.x509_build.self_signed_p256(mut der, key, r, point, 1, "localhost", start, end))
     let mut chain: List[Bytes] = list.with_capacity(1)
     list.push(mut chain, clone(der))
     (Identity(chain: take chain, key: take key, alg: P256), take der)
@@ -80,8 +95,15 @@ fn poll_all(mut from: quic.Endpoint, now: u64, mut wire: Bytes, mut tx: List[qui
 }
 
 /// Hand everything `from` sends now to `to`, one packet at a time.
-fn flush(mut from: quic.Endpoint, mut to: quic.Endpoint, addr: Addr, now: u64, mut wire: Bytes,
-    mut tx: List[quic.Output], mut events: List[quic.Event]) -> u64 {
+fn flush(
+    mut from: quic.Endpoint,
+    mut to: quic.Endpoint,
+    addr: Addr,
+    now: u64,
+    mut wire: Bytes,
+    mut tx: List[quic.Output],
+    mut events: List[quic.Event],
+) -> u64 {
     let count = poll_all(mut from, now, mut wire, mut tx)
     for o in tx {
         if let Transmit(at: at, len: len, ..) = o {
@@ -100,16 +122,16 @@ pub fn main(a: Args, clock: Clock, r: Random, out: Stdout) -> Result[(), Exit] w
     let mut client = result.unwrap(quic.endpoint(r, config(r), list.new()))
     let mut pins: List[quic.handshake.Pin] = list.with_capacity(1)
     list.push(mut pins, Cert(std.sha256.hash(der)))
-    let c = result.unwrap(quic.connect(mut client, 0, SERVER, "localhost", take pins, None,
-        transport()))
+    let c = result
+        .unwrap(quic.connect(mut client, 0, SERVER, "localhost", take pins, None, transport()))
     let mut wire: Bytes = list.with_capacity(BATCH * 1200 + 4096)
     let mut tx: List[quic.Output] = list.with_capacity(BATCH + 1)
     let mut at_server: List[quic.Event] = list.with_capacity(2 * BATCH)
     let mut at_client: List[quic.Event] = list.with_capacity(2 * BATCH)
     let mut now = 1u64
     for _ in 0u64 .. 64 {
-        let sent = flush(mut client, mut server, CLIENT, now, mut wire, mut tx, mut at_server) +
-            flush(mut server, mut client, SERVER, now, mut wire, mut tx, mut at_client)
+        let sent = flush(mut client, mut server, CLIENT, now, mut wire, mut tx, mut at_server)
+            + flush(mut server, mut client, SERVER, now, mut wire, mut tx, mut at_client)
         if sent == 0 {
             break
         }
@@ -135,9 +157,14 @@ pub fn main(a: Args, clock: Clock, r: Random, out: Stdout) -> Result[(), Exit] w
     let mut warm = 0u64
     while timed < rounds {
         for _ in 0u64 .. BATCH {
-            result.unwrap(quic.send_datagram(mut client, c, quic.framed_from(quic.payload_whole(
-                shared.share(chunk))), quic.Priority(urgency: 3, then_high: 0, order: 0, then: 0),
-                quic.DatagramTag(owner: 0, tag: 0)))
+            result
+                .unwrap(quic.send_datagram(
+                mut client,
+                c,
+                quic.framed_from(quic.payload_whole(shared.share(chunk))),
+                quic.Priority(urgency: 3, then_high: 0, order: 0, then: 0),
+                quic.DatagramTag(owner: 0, tag: 0),
+            ))
         }
         list.clear(mut batch)
         list.clear(mut udp)
@@ -150,8 +177,16 @@ pub fn main(a: Args, clock: Clock, r: Random, out: Stdout) -> Result[(), Exit] w
             }
             for o in tx {
                 if let Transmit(at: at, len: len, ..) = o {
-                    list.push(mut udp, UdpPacket(peer: CLIENT, at: list.len(batch), len: len,
-                        truncated: false, ecn: 0))
+                    list.push(
+                        mut udp,
+                        UdpPacket(
+                            peer: CLIENT,
+                            at: list.len(batch),
+                            len: len,
+                            truncated: false,
+                            ecn: 0,
+                        ),
+                    )
                     list.append(mut batch, list.slice(wire, at, at + len))
                 }
             }

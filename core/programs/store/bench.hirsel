@@ -6,18 +6,27 @@ pub type Account: send + codec {
 }
 
 fn insert(mut db: store.Db, t: store.Table[u64, Account], i: u64) -> u64 waits {
-    let done = result.unwrap(store.run(mut db, None, (store.copy_env(i), store.copy_env(t)), fn(
-        mut tx, call_env) -> Result[u64, store.Error] {
-        let a = Account(id: call_env.0, balance: int.narrow(call_env.0), owner: string.from(
-            "owner000"))
-        store.put(mut tx, call_env.1, call_env.0, a)?
-        let back = option.unwrap(store.fetch(tx, call_env.1, call_env.0)?)
-        if back.id != call_env.0 || back.balance != int.narrow(call_env.0) || back.owner !=
-            "owner000" {
-            fail("store R1 wrong row")
-        }
-        Ok(back.id + string.byte_len(back.owner))
-    }))
+    let done = result
+        .unwrap(store.run(
+        mut db,
+        None,
+        (store.copy_env(i), store.copy_env(t)),
+        fn(mut tx, call_env) -> Result[u64, store.Error] {
+            let a = Account(
+                id: call_env.0,
+                balance: int.narrow(call_env.0),
+                owner: string.from("owner000"),
+            )
+            store.put(mut tx, call_env.1, call_env.0, a)?
+            let back = option.unwrap(store.fetch(tx, call_env.1, call_env.0)?)
+            if back.id != call_env.0
+                || back.balance != int.narrow(call_env.0)
+                || back.owner != "owner000" {
+                fail("store R1 wrong row")
+            }
+            Ok(back.id + string.byte_len(back.owner))
+        },
+    ))
     match take done {
         Committed(x) => x.value,
         _ => fail("store R1 refused")
@@ -45,15 +54,25 @@ fn read_source(take r: Reader) -> u64 waits {
     sum
 }
 
-pub fn main(dir: Dir, clock: Clock, random: Random, tasks: Tasks, out: Stdout, argv: Args) ->
-    Result[(), Exit] waits {
+pub fn main(
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    out: Stdout,
+    argv: Args,
+) -> Result[(), Exit] waits {
     let mode = option.unwrap(args.get(argv, 0))
-    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
-        1074790400u64, store.default_settings())))
+    let mut db = result
+        .unwrap(store.memory(
+        clock,
+        random,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+    ))
     let accounts: std.codec.Codec[Account] = std.codec.of()
     let mut schema = result.unwrap(store.declare(db, Migrate))
-    let declared = result.unwrap(store.declare_table(mut schema, "accounts", std.codec.key_u64(),
-        accounts))
+    let declared = result
+        .unwrap(store.declare_table(mut schema, "accounts", std.codec.key_u64(), accounts))
     let t = result.unwrap(store.finish(mut schema, take declared))
     let _ = result.unwrap(store.seal(mut db, take schema))
     if mode != "R1" {
@@ -86,8 +105,11 @@ pub fn main(dir: Dir, clock: Clock, random: Random, tasks: Tasks, out: Stdout, a
             sum += a.id + string.byte_len(a.owner)
         }
     } else {
-        let payload = Reader(handle: result.unwrap(store.reader(db, 0u64)), held: take held,
-            sh: take sh)
+        let payload = Reader(
+            handle: result.unwrap(store.reader(db, 0u64)),
+            held: take held,
+            sh: take sh,
+        )
         let h = task.spawn(tasks, bytes 16777216, take payload, read_source)
         sum = result.unwrap(task.join(take h))
     }

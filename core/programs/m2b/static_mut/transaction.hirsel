@@ -12,8 +12,12 @@ type Slot {
     run: own fn(mut Tx, Bytes) -> Outcome
 }
 
-fn slot[A, R, E](f: StaticFn[fn(mut Tx, take A) -> Result[R, E]], take ca: std.codec.Codec[A],
-    take cr: std.codec.Codec[R], take ce: std.codec.Codec[E]) -> Slot {
+fn slot[A, R, E](
+    f: StaticFn[fn(mut Tx, take A) -> Result[R, E]],
+    take ca: std.codec.Codec[A],
+    take cr: std.codec.Codec[R],
+    take ce: std.codec.Codec[E],
+) -> Slot {
     let made = fn(mut tx: Tx, arg: Bytes) -> Outcome {
         let body = code.callable(f)
         match std.codec.decode(ca, arg) {

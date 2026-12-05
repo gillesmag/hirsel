@@ -43,8 +43,10 @@ pub fn prepared_read(mut file: HostFile, n: u64) -> Result[Bytes, types.Failure]
             // The old temporary was still charged when the eight-byte name
             // was cloned. Check both charges before cloning in the caller.
             if let Error(c) = bound bytes (charge + 8u64) {} {
-                return Error(Full(Allocation(Capacity(requested: 8, available: c.available -
-                    charge))))
+                return Error(Full(Allocation(Capacity(
+                    requested: 8,
+                    available: c.available - charge,
+                ))))
             }
             return Error(format.disk_fault("PREPARED", list.len(out), Truncated))
         }
@@ -52,8 +54,12 @@ pub fn prepared_read(mut file: HostFile, n: u64) -> Result[Bytes, types.Failure]
     Ok(take out)
 }
 
-pub fn open_frames(d: Dir, name: String, ctx: format.DiskContext, batch: u64) -> Result[FrameFile,
-    types.Failure] waits {
+pub fn open_frames(
+    d: Dir,
+    name: String,
+    ctx: format.DiskContext,
+    batch: u64,
+) -> Result[FrameFile, types.Failure] waits {
     // Preparation and tail copying can run in their own tasks. Admit the actual
     // buffer there before creating the scratch file, with no subsequent growth.
     let mut pending = manifest.disk_read_buffer(batch)?
@@ -69,15 +75,22 @@ pub fn open_frames(d: Dir, name: String, ctx: format.DiskContext, batch: u64) ->
     Ok(FrameFile(batch, file: take file, pending: take pending, ctx: ctx, offset: 72u64))
 }
 
-pub fn write_prepared_frame[T](mut out: FrameFile, kind: u16, codec: std.codec.Codec[T],
-    value: T) -> Result[(), types.Failure] waits {
+pub fn write_prepared_frame[T](
+    mut out: FrameFile,
+    kind: u16,
+    codec: std.codec.Codec[T],
+    value: T,
+) -> Result[(), types.Failure] waits {
     let mut encoded: Bytes = list.new()
     std.codec.encode(codec, mut encoded, value) ?=> |_| Limit(Value)
     write_prepared_payload(mut out, kind, encoded)
 }
 
-pub fn write_prepared_payload(mut out: FrameFile, kind: u16, encoded: Bytes) -> Result[(),
-    types.Failure] waits {
+pub fn write_prepared_payload(
+    mut out: FrameFile,
+    kind: u16,
+    encoded: Bytes,
+) -> Result[(), types.Failure] waits {
     if list.len(encoded) > option.unwrap(manifest.disk_kind_limit(kind)) {
         return Error(Limit(Value))
     }
@@ -121,8 +134,11 @@ pub fn finish_frames(take out: FrameFile) -> Result[(), types.Failure] waits {
     manifest.disk_io(host.close(take written))
 }
 
-pub fn prepared_frame[T](mut input: PreparedInput, kind: u16, codec: std.codec.Codec[T]) -> Result[
-    T, DeployFailure] waits {
+pub fn prepared_frame[T](
+    mut input: PreparedInput,
+    kind: u16,
+    codec: std.codec.Codec[T],
+) -> Result[T, DeployFailure] waits {
     let raw = scratch_result(prepared_read_input(mut input, 16u64))?
     let encoded = prepared_payload(mut input, kind, raw)?
     match std.codec.decode(codec, encoded) {
@@ -131,16 +147,25 @@ pub fn prepared_frame[T](mut input: PreparedInput, kind: u16, codec: std.codec.C
     }
 }
 
-fn prepared_payload(mut input: PreparedInput, kind: u16, raw: Bytes) -> Result[Bytes,
-    DeployFailure] waits {
+fn prepared_payload(
+    mut input: PreparedInput,
+    kind: u16,
+    raw: Bytes,
+) -> Result[Bytes, DeployFailure] waits {
     let n = format.read_le(raw, 4u64, 4u64)
-    if format.read_le(raw, 0u64, 2u64) != int.widen(kind) || format.read_le(raw, 2u64, 2u64) !=
-        1u64 || n > option.unwrap(manifest.disk_kind_limit(kind)) {
+    if format.read_le(raw, 0u64, 2u64) != int.widen(kind)
+        || format.read_le(raw, 2u64, 2u64) != 1u64
+        || n > option.unwrap(manifest.disk_kind_limit(kind)) {
         return Error(ImportMalformed)
     }
     let encoded = scratch_result(prepared_read(mut input.file, n))?
-    let check = deploy_result(types.capacity(format.disk_check(input.ctx, input.offset, list.slice(
-        raw, 0u64, 8u64), encoded)))?
+    let check = deploy_result(types
+        .capacity(format.disk_check(
+        input.ctx,
+        input.offset,
+        list.slice(raw, 0u64, 8u64),
+        encoded,
+    )))?
     if check != format.read_le(raw, 8u64, 8u64) {
         return Error(ImportMalformed)
     }
@@ -150,8 +175,9 @@ fn prepared_payload(mut input: PreparedInput, kind: u16, raw: Bytes) -> Result[B
     Ok(take encoded)
 }
 
-pub fn read_rewrite_frame(mut input: PreparedInput) -> Result[List[ActivationRewrite],
-    DeployFailure] waits {
+pub fn read_rewrite_frame(
+    mut input: PreparedInput,
+) -> Result[List[ActivationRewrite], DeployFailure] waits {
     let mut first: Bytes = list.with_capacity(1)
     if let Some(peeked) = replace(mut input.peek, None) {
         list.push(mut first, peeked)
@@ -166,15 +192,15 @@ pub fn read_rewrite_frame(mut input: PreparedInput) -> Result[List[ActivationRew
     let offset = input.offset
     let payload = prepared_payload(mut input, 0x0085, first)?
     let codec: std.codec.Codec[List[ActivationRewrite]] = std.codec.of()
-    let rewrites = std.codec.decode(codec, payload) ?=> |_| Scratch(format.disk_fault("PREPARED",
-        offset, Malformed))
+    let rewrites = std.codec.decode(codec, payload)
+        ?=> |_| Scratch(format.disk_fault("PREPARED", offset, Malformed))
     if list.len(rewrites) == 0 {
         return Error(ImportMalformed)
     }
     for i in 0u64 .. list.len(rewrites) {
         let row = rewrites[i]
-        if list.len(row.value) > types.VALUE_LIMIT || (i != 0 && compare_rewrite(rewrites[i - 1],
-            row.id, row.key) != Less) {
+        if list.len(row.value) > types.VALUE_LIMIT
+            || (i != 0 && compare_rewrite(rewrites[i - 1], row.id, row.key) != Less) {
             return Error(ImportMalformed)
         }
     }

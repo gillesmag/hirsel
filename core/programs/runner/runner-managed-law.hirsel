@@ -5,10 +5,15 @@ type ManagedRun[G: send, S: send, A: send]: send {
     watch: Sender[Receiver[runner.Phase]],
 }
 
-fn run_managed[G: send, S: send, A: send](take job: ManagedRun[G, S, A]) -> Result[runner.Ended,
-    runner.StartError] waits {
-    let ManagedRun(settings: take settings, stop: take stop, status: take status,
-        watch: take watch) = take job
+fn run_managed[G: send, S: send, A: send](
+    take job: ManagedRun[G, S, A],
+) -> Result[runner.Ended, runner.StartError] waits {
+    let ManagedRun(
+        settings: take settings,
+        stop: take stop,
+        status: take status,
+        watch: take watch,
+    ) = take job
     runner.operate(take settings, take stop, status, Some(take watch))
 }
 
@@ -16,47 +21,99 @@ fn managed_address(status: runner.Status) -> Addr {
     option.unwrap(status.addr)
 }
 
-fn managed_settings(dir: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net, listen: Addr,
-    stop: runner.Stop, trace_sink: Telemetry) -> runner.PlaceConfig[(), Hd, (), ()] {
+fn managed_settings(
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    listen: Addr,
+    stop: runner.Stop,
+    trace_sink: Telemetry,
+) -> runner.PlaceConfig[(), Hd, (), ()] {
     ingress_fixture.serving(managed_setup(dir, clock, random, tasks, net, listen, stop, trace_sink))
 }
 
-fn managed_setup(dir: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net, listen: Addr,
-    stop: runner.Stop, trace_sink: Telemetry) -> runner.PlaceSetup[(), Hd, ()] {
+fn managed_setup(
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    listen: Addr,
+    stop: runner.Stop,
+    trace_sink: Telemetry,
+) -> runner.PlaceSetup[(), Hd, ()] {
     let mut wire = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     wire.n_pool = 4194304u64
-    runner.PlaceSetup(startup: None, backing: runner.disk_backing(dir), sizes: {
-        let mut supplied_store = store.default_settings()
-        supplied_store.resident_limit = Some(1048576u64)
-        supplied_store.checkpoint_bytes = Some(4194304u64)
-        supplied_store.pack_bytes = Some(512u64)
-        supplied_store.group_bytes = Some(1048576u64)
-        supplied_store.group_commits = Some(2u32)
-        take supplied_store
-    }, selection: Current(0u64), place: code.describe(place), n_place: N_PLACE,
-        schema: code.describe(schema), session: wire, max_sessions: 1u64, proxies: list.new(),
-        publisher_bytes: Some(1048576u64), listen: Network(listen), net: net, tasks: tasks,
-        clock: clock, random: random, telemetry: trace_sink, stop: stop, triggers: None, idle: None,
-        http: None, members: None)
+    runner.PlaceSetup(
+        startup: None,
+        backing: runner.disk_backing(dir),
+        sizes: {
+            let mut supplied_store = store.default_settings()
+            supplied_store.resident_limit = Some(1048576u64)
+            supplied_store.checkpoint_bytes = Some(4194304u64)
+            supplied_store.pack_bytes = Some(512u64)
+            supplied_store.group_bytes = Some(1048576u64)
+            supplied_store.group_commits = Some(2u32)
+            take supplied_store
+        },
+        selection: Current(0u64),
+        place: code.describe(place),
+        n_place: N_PLACE,
+        schema: code.describe(schema),
+        session: wire,
+        max_sessions: 1u64,
+        proxies: list.new(),
+        publisher_bytes: Some(1048576u64),
+        listen: Network(listen),
+        net: net,
+        tasks: tasks,
+        clock: clock,
+        random: random,
+        telemetry: trace_sink,
+        stop: stop,
+        triggers: None,
+        idle: None,
+        http: None,
+        members: None,
+    )
 }
 
-fn try_start_managed[G: send, S: send, A: send](tasks: Tasks, take settings: runner.PlaceConfig[G,
-    Hd, S, A], stop_pending: bool, allowance: u64) -> Result[(Task[Result[runner.Ended,
-    runner.StartError]], Sender[()], Receiver[runner.Phase], Latest[runner.Status]),
-    runner.StartError] waits {
+fn try_start_managed[G: send, S: send, A: send](
+    tasks: Tasks,
+    take settings: runner.PlaceConfig[G, Hd, S, A],
+    stop_pending: bool,
+    allowance: u64,
+) -> Result[
+    (
+        Task[Result[runner.Ended, runner.StartError]],
+        Sender[()],
+        Receiver[runner.Phase],
+        Latest[runner.Status],
+    ),
+    runner.StartError,
+] waits {
     let (stop_to, stop_from): (Sender[()], Receiver[()]) = channel.new(1u64)
     if stop_pending {
         result.unwrap(channel.send(stop_to, ()))
     }
-    let (handoff, phase_rx): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) =
-        channel.new(1u64)
+    let (
+        handoff,
+        phase_rx,
+    ): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) = channel.new(1u64)
     let status = result.unwrap(runner.status_root())
-    let request = ManagedRun(settings: take settings, stop: take stop_from,
-        status: latest.handle(status), watch: take handoff)
-    let run: fn(take ManagedRun[G, S, A]) -> Result[runner.Ended, runner.StartError] waits =
-        run_managed
-    let running = task.try_spawn(tasks, bytes allowance, take request, run) ?=> |(cap,
-        _)| runner.hosting_shortage(cap)
+    let request = ManagedRun(
+        settings: take settings,
+        stop: take stop_from,
+        status: latest.handle(status),
+        watch: take handoff,
+    )
+    let run: fn(
+        take ManagedRun[G, S, A],
+    ) -> Result[runner.Ended, runner.StartError] waits = run_managed
+    let running = task.try_spawn(tasks, bytes allowance, take request, run)
+        ?=> |(cap, _)| runner.hosting_shortage(cap)
     match channel.receive(phase_rx) {
         Ok(take phases) => Ok((take running, take stop_to, take phases, take status)),
         Error(_) => match task.join(take running) {
@@ -66,20 +123,34 @@ fn try_start_managed[G: send, S: send, A: send](tasks: Tasks, take settings: run
     }
 }
 
-fn managed_budget[G: send, S: send, A: send](settings: runner.PlaceConfig[G, Hd, S, A]) -> (u64,
-    u64) {
+fn managed_budget[G: send, S: send, A: send](
+    settings: runner.PlaceConfig[G, Hd, S, A],
+) -> (u64, u64) {
     let plan = result.unwrap(store.planned(Directory, 18446744073709551615u64, settings.sizes))
     // Operate includes the head, serving and supervisor, and starts the Front from its own
     // task. Its keep is PLACE_KEEP and the Template operate registers in its own task,
     // bounded by n_place.
     let share = store.planned_bytes(plan)
-    (result.unwrap(runner.operate_bytes(settings)) + result.unwrap(runner.front_bytes(settings)) +
-        runner.PLACE_KEEP + settings.n_place + share, share)
+    (
+        result.unwrap(runner.operate_bytes(settings))
+            + result.unwrap(runner.front_bytes(settings))
+            + runner.PLACE_KEEP
+            + settings.n_place
+            + share,
+        share,
+    )
 }
 
-fn start_managed[G: send, S: send, A: send](tasks: Tasks, take settings: runner.PlaceConfig[G, Hd,
-    S, A], stop_pending: bool) -> (Task[Result[runner.Ended, runner.StartError]], Sender[()],
-    Receiver[runner.Phase], Latest[runner.Status]) waits {
+fn start_managed[G: send, S: send, A: send](
+    tasks: Tasks,
+    take settings: runner.PlaceConfig[G, Hd, S, A],
+    stop_pending: bool,
+) -> (
+    Task[Result[runner.Ended, runner.StartError]],
+    Sender[()],
+    Receiver[runner.Phase],
+    Latest[runner.Status],
+) waits {
     let (allowance, _) = managed_budget(settings)
     match try_start_managed(tasks, take settings, stop_pending, allowance) {
         Ok(take started) => take started,
@@ -88,8 +159,14 @@ fn start_managed[G: send, S: send, A: send](tasks: Tasks, take settings: runner.
 }
 
 @test
-fn test_stop_unstarted(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
-    trace_sink: Telemetry) -> Result[(), ()] waits {
+fn test_stop_unstarted(
+    parent: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
     let listen = std.net.localhost(0u16)
@@ -124,33 +201,35 @@ fn test_stop_unstarted(parent: Dir, clock: Clock, random: Random, tasks: Tasks, 
 
 // The head's refusal, named for stderr.
 fn opened_text(e: runner.OpenError) -> String {
-    string.from(match e {
-        Store(_) => "calls: place_head: store error",
-        StoreMismatch(_, _) => "calls: place_head: store mismatch",
-        Place(_) => "calls: place_head: place registration failed",
-        Migrate(_) => "calls: place_head: migration failed",
-        Refused(_) => "calls: place_head: migration refused",
-        NotCurrent(_) => "calls: place_head: activation is not current",
-        IdentityUnknown => "calls: place_head: image identity is unavailable",
-        Unsettled(_) => "calls: place_head: a held run has no fate",
-        SessionCleanup(..) => "calls: place_head: session cleanup failed",
-        MailboxModeMismatch =>
-            "calls: place_head: publisher mailbox mode differs from registered entries",
-        PublisherStopped => "calls: place_head: publisher stopped",
-        InstallVersion(_) => "calls: place_head: wrong install activation",
-        PredecessorChanged(_) => "calls: place_head: install predecessor changed",
-        InstallUncertain(_) => "calls: place_head: install outcome unknown",
-        KeyedOpDropped(_) => "calls: place_head: live keyed operation was dropped",
-        KeyedOpQuotaChanged(..) => "calls: place_head: keyed quota changed",
-        KeyedOpChanged(..) => "calls: place_head: keyed operation changed",
-        ReplyBoundOwed(_) => "calls: place_head: reply bound below retained maximum",
-        KeyedNoGrant(_) => "calls: place_head: keyed operation needs a claim mint",
-        BindNoGrant => "calls: place_head: a wire needs a bind mint",
-        TriggerNoGrant(_) => "calls: place_head: granted trigger entry needs an attempt mint",
-        CallNotGranted(_) => "calls: place_head: call mint entry is not granted",
-        Operator(_) => "calls: place_head: a store operator refused",
-        NewStore(_) => "calls: place_head: this release needs a new Store",
-    })
+    string.from(
+        match e {
+            Store(_) => "calls: place_head: store error",
+            StoreMismatch(_, _) => "calls: place_head: store mismatch",
+            Place(_) => "calls: place_head: place registration failed",
+            Migrate(_) => "calls: place_head: migration failed",
+            Refused(_) => "calls: place_head: migration refused",
+            NotCurrent(_) => "calls: place_head: activation is not current",
+            IdentityUnknown => "calls: place_head: image identity is unavailable",
+            Unsettled(_) => "calls: place_head: a held run has no fate",
+            SessionCleanup(..) => "calls: place_head: session cleanup failed",
+            MailboxModeMismatch =>
+                "calls: place_head: publisher mailbox mode differs from registered entries",
+            PublisherStopped => "calls: place_head: publisher stopped",
+            InstallVersion(_) => "calls: place_head: wrong install activation",
+            PredecessorChanged(_) => "calls: place_head: install predecessor changed",
+            InstallUncertain(_) => "calls: place_head: install outcome unknown",
+            KeyedOpDropped(_) => "calls: place_head: live keyed operation was dropped",
+            KeyedOpQuotaChanged(..) => "calls: place_head: keyed quota changed",
+            KeyedOpChanged(..) => "calls: place_head: keyed operation changed",
+            ReplyBoundOwed(_) => "calls: place_head: reply bound below retained maximum",
+            KeyedNoGrant(_) => "calls: place_head: keyed operation needs a claim mint",
+            BindNoGrant => "calls: place_head: a wire needs a bind mint",
+            TriggerNoGrant(_) => "calls: place_head: granted trigger entry needs an attempt mint",
+            CallNotGranted(_) => "calls: place_head: call mint entry is not granted",
+            Operator(_) => "calls: place_head: a store operator refused",
+            NewStore(_) => "calls: place_head: this release needs a new Store",
+        },
+    )
 }
 
 // RUNNER-SPEC "The stop input": only a sent `()` is an orderly stop. A helper that
@@ -158,23 +237,35 @@ fn opened_text(e: runner.OpenError) -> String {
 // implementation: the Place reads that `Closed` as a stop and ends Ok, so the process
 // exits 0 after its stop source crashed. A sent stop still ends Ok (test_stop_unstarted).
 @test
-fn test_stop_channel_lost(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
-    trace_sink: Telemetry) -> Result[(), ()] waits {
+fn test_stop_channel_lost(
+    parent: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
     let listen = std.net.localhost(0u16)
     let stop = runner.Stop(lag_ms: 0u64, grace_ms: 1000u64)
     let config = managed_settings(dir, clock, random, tasks, net, listen, stop, trace_sink)
     let (running, stop_to, _phases, _) = start_managed(tasks, take config, false)
-    let helper = task.spawn(tasks, bytes 65536u64, take stop_to, fn(take held: Sender[()]) -> () {
-        fail("stop helper died")
-    })
+    let helper = task.spawn(
+        tasks,
+        bytes 65536u64,
+        take stop_to,
+        fn(take held: Sender[()]) -> () {
+            fail("stop helper died")
+        },
+    )
     if let Ok(_) = task.join(take helper) {
         fail("stop: the helper must fail")
     }
     match task.join(take running) {
-        Ok(Error(take why)) => if runner.start_text(take why) !=
-            "place: stop channel closed without a stop" {
+        Ok(
+            Error(take why),
+        ) => if runner.start_text(take why) != "place: stop channel closed without a stop" {
             fail("stop: a lost stop channel must report it")
         },
         _ => fail("stop: a stop channel closed without a stop ended the Place cleanly"),

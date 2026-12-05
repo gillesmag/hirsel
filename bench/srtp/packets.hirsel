@@ -6,8 +6,15 @@ const SSRC: u32 = 0xcafebabe
 
 const LIMITS: srtp.Limits = srtp.Limits(send_streams: 1, receive_streams: 1, ended_streams: 0)
 
-type Operation: key = ProtectRtp | ProtectRtpInto | UnprotectRtp | ProtectRtcp | UnprotectRtcp
-    | UnprotectRtcpClear | Seal | Open
+type Operation: key =
+    ProtectRtp
+    | ProtectRtpInto
+    | UnprotectRtp
+    | ProtectRtcp
+    | UnprotectRtcp
+    | UnprotectRtcpClear
+    | Seal
+    | Open
 
 fn import_key(profile: schedule.SrtpProfile, sending: bool, byte: u8) -> schedule.Schedule {
     let n = match profile {
@@ -141,14 +148,18 @@ pub fn main(out: Stdout, argv: Args) -> Result[(), Exit] waits {
         _ => return Error(Exit(status: 2)),
     }
     let rtcp = op == ProtectRtcp || op == UnprotectRtcp || op == UnprotectRtcpClear
-    let opening = op == UnprotectRtp || op == UnprotectRtcp || op == UnprotectRtcpClear || op ==
-        Open
+    let opening = op == UnprotectRtp
+        || op == UnprotectRtcp
+        || op == UnprotectRtcpClear
+        || op == Open
     let tag = srtp.tag_room(profile)
-    let wire_size = SIZE + tag + if rtcp {
-        4
-    } else {
-        0
-    }
+    let wire_size = SIZE
+        + tag
+        + if rtcp {
+            4
+        } else {
+            0
+        }
     let plain = plaintext(rtcp)
     let mut session = endpoint(profile, !opening)
     let wire = fixture(op, profile, plain, wire_size)
@@ -180,8 +191,8 @@ pub fn main(out: Stdout, argv: Args) -> Result[(), Exit] waits {
         }
         let length = match op {
             ProtectRtp => result.unwrap(srtp.protect_rtp(mut session, mut buf)),
-            ProtectRtpInto => result.unwrap(srtp.protect_rtp_into(mut session, header, body, 0,
-                mut buf)),
+            ProtectRtpInto => result
+                .unwrap(srtp.protect_rtp_into(mut session, header, body, 0, mut buf)),
             UnprotectRtp => {
                 let opened = result.unwrap(srtp.unprotect_rtp(mut session, mut buf))
                 if opened.index != index || opened.ssrc != SSRC {
@@ -197,16 +208,19 @@ pub fn main(out: Stdout, argv: Args) -> Result[(), Exit] waits {
                 list.len(buf)
             },
             Open => {
-                let _ = result.unwrap(packet.open(opener, int.widen(SSRC), index, mut buf, 0, 12,
-                    b""))
+                let _ = result
+                    .unwrap(packet.open(opener, int.widen(SSRC), index, mut buf, 0, 12, b""))
                 list.len(buf)
             },
         }
-        if length != (if opening {
-            SIZE
-        } else {
-            wire_size
-        }) {
+        if length
+            != (
+                if opening {
+                    SIZE
+                } else {
+                    wire_size
+                }
+            ) {
             fail("wrong packet length")
         }
     }

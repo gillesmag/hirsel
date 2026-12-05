@@ -24,9 +24,13 @@ type F {
 }
 
 fn make_e(r: Region, n: u64, xs: List[u32]) -> Result[E in r, BuildError] {
-    match build_stream_in(r, bytes n, fn(take w: Writer[E, in r]) -> Result[Child[E], BuildError] {
-        emit(take w, E(id: 7, xs: xs))
-    }) {
+    match build_stream_in(
+        r,
+        bytes n,
+        fn(take w: Writer[E, in r]) -> Result[Child[E], BuildError] {
+            emit(take w, E(id: 7, xs: xs))
+        },
+    ) {
         Ok(take b) => Ok(finish(take b)),
         Error(e) => Error(e),
     }
@@ -53,9 +57,13 @@ fn plain(n: u64) -> u64 {
 }
 
 fn make_f(r: Region, n: u64, ps: List[P]) -> Result[F in r, BuildError] {
-    match build_stream_in(r, bytes n, fn(take w: Writer[F, in r]) -> Result[Child[F], BuildError] {
-        emit(take w, F(ps: ps, k: 3))
-    }) {
+    match build_stream_in(
+        r,
+        bytes n,
+        fn(take w: Writer[F, in r]) -> Result[Child[F], BuildError] {
+            emit(take w, F(ps: ps, k: 3))
+        },
+    ) {
         Ok(take built) => Ok(finish(take built)),
         Error(e) => Error(e),
     }

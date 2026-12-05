@@ -90,7 +90,7 @@ fn fill_then_index(mut xs: List[u64], i: u64) -> u64 {
     for k in 0u64 .. 100 {
         list.push(mut xs, k)
     }
-    let a =[1u64, 2u64];
+    let a = [1u64, 2u64];
     list.push(mut xs, a[i])
     a[i]
 }
@@ -134,7 +134,7 @@ fn replace_then_index(mut xs: List[u64], i: u64) -> u64 {
     if list.len(e) == list.capacity(e) {
         swap_in(mut xs);
     }
-    let a =[1u64, 2u64];
+    let a = [1u64, 2u64];
     list.push(mut xs, a[i])
     list.len(xs)
 }
@@ -155,15 +155,17 @@ fn push_then_fail(mut xs: List[u64]) -> u64 {
 }
 
 fn caught() -> u64 {
-    match isolate(fn() -> u64 {
-        let mut xs: List[u64] = list.new()
-        let e: List[u64] = list.new()
-        if list.len(e) == list.capacity(e) {
-            push_then_fail(mut xs)
-        } else {
-            0
-        }
-    }) {
+    match isolate(
+        fn() -> u64 {
+            let mut xs: List[u64] = list.new()
+            let e: List[u64] = list.new()
+            if list.len(e) == list.capacity(e) {
+                push_then_fail(mut xs)
+            } else {
+                0
+            }
+        },
+    ) {
         Error(_) => 9,
         Ok(Ok(v)) => v,
         Ok(Error(_)) => 1,
@@ -265,7 +267,7 @@ fn churn(n: u64) -> u64 {
     if n == 0 {
         return 0
     }
-    let a =[n, n + 1, n + 2, n + 3];
+    let a = [n, n + 1, n + 2, n + 3];
     a[0] + churn(n - 1)
 }
 
@@ -398,8 +400,8 @@ fn floats() -> u64 {
     if list.len(e) == list.capacity(e) {
         halve(mut f)
     }
-    if float.to_bits64(f.x) == float.to_bits64(4.5) && float.to_bits64(f.y) == float.to_bits64(
-        2.5) {
+    if float.to_bits64(f.x) == float.to_bits64(4.5)
+        && float.to_bits64(f.y) == float.to_bits64(2.5) {
         1
     } else {
         0
@@ -540,7 +542,7 @@ fn fill_unit_then_trap(mut xs: List[u64], i: u64) {
     for n in 0u64 .. 100 {
         list.push(mut xs, n)
     }
-    let a =[1u64];
+    let a = [1u64];
     let _ = a[i]
 }
 
@@ -557,7 +559,7 @@ fn replace_unit_then_trap(mut xs: List[u64], i: u64) {
     let mut ys: List[u64] = list.new()
     list.push(mut ys, 37)
     xs = take ys
-    let a =[1u64];
+    let a = [1u64];
     let _ = a[i]
 }
 
@@ -577,13 +579,15 @@ fn push_unit_then_fail(mut xs: List[u64]) {
 }
 
 fn unit_caught() -> u64 {
-    match isolate(fn() -> u64 {
-        let mut xs: List[u64] = list.new()
-        if list.len(xs) == list.capacity(xs) {
-            push_unit_then_fail(mut xs)
-        }
-        0
-    }) {
+    match isolate(
+        fn() -> u64 {
+            let mut xs: List[u64] = list.new()
+            if list.len(xs) == list.capacity(xs) {
+                push_unit_then_fail(mut xs)
+            }
+            0
+        },
+    ) {
         Ok(Error(_)) => 1,
         _ => 0,
     }
@@ -614,9 +618,13 @@ fn cold_mut_anchor() -> u64 {
 }
 
 fn make_span2(r: Region, start: u64, end: u64) -> Result[Span2 in r, Capacity] {
-    match build_in(r, bytes 16, fn(mut d: Dest[Span2]) -> Result[Child[Span2], BuildError] {
-        dest.put(mut d, Span2(start: start, end: end))
-    }) {
+    match build_in(
+        r,
+        bytes 16,
+        fn(mut d: Dest[Span2]) -> Result[Child[Span2], BuildError] {
+            dest.put(mut d, Span2(start: start, end: end))
+        },
+    ) {
         Ok(take built) => Ok(finish(take built)),
         Error(Overflow) => fail("fixed document size"),
     }

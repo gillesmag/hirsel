@@ -56,11 +56,13 @@ pub fn step(mut d: Delivery, a: Answer, now_ns: u64) {
         Answered(s, r, n) => (s, r, n),
     }
     if status >= 200 && status <= 299 {
-        d.outcome = Some(if rejected == 0 {
-            Delivered
-        } else {
-            Partial(rejected)
-        })
+        d.outcome = Some(
+            if rejected == 0 {
+                Delivered
+            } else {
+                Partial(rejected)
+            },
+        )
         return
     }
     if !retryable(status) || d.tries >= ATTEMPTS {

@@ -23,7 +23,11 @@ fn signed(count: i8) -> bool {
     let bottom: Simd[i8, 16] = simd.splat(-128)
     let saturated_sum = simd.saturating_add(midpoint, midpoint)
     let saturated_diff = simd.saturating_sub(bottom, simd.splat(1))
-    simd.bitmask(simd.eq(shifted, want) & simd.eq(saturated_sum, top) & simd.eq(saturated_diff, bottom)) == 65535 && simd.bitmask(simd.lt(a, simd.splat(0))) == 3
+    simd.bitmask(
+        simd.eq(shifted, want) & simd.eq(saturated_sum, top) & simd.eq(saturated_diff, bottom),
+    )
+        == 65535
+        && simd.bitmask(simd.lt(a, simd.splat(0))) == 3
 }
 
 fn unsigned() -> bool {
@@ -35,14 +39,26 @@ fn unsigned() -> bool {
     let sat_low = simd.saturating_sub(zero, one)
     let mut top = one | zero
     top <<= 7
-    !simd.any(zero | sat_low) && simd.bitmask(top) == 65535 && !simd.any((back ^ sat_high) | ~high) && simd.bitmask(simd.lt(one, high)) == 65535
+    !simd.any(zero | sat_low)
+        && simd.bitmask(top) == 65535
+        && !simd.any((back ^ sat_high) | ~high)
+        && simd.bitmask(simd.lt(one, high)) == 65535
 }
 
 // Wasm spec d0b2e8d: simd_lane.wast, v8x16_swizzle with negative byte indices.
 fn wasm_swizzle() -> bool {
-    let table: Simd[u8, 16] = simd.from([100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115])
-    let indices: Simd[u8, 16] = simd.from([255, 1, 254, 2, 253, 3, 252, 4, 251, 5, 250, 6, 249, 7, 248, 8])
-    let want: Simd[u8, 16] = simd.from([0, 101, 0, 102, 0, 103, 0, 104, 0, 105, 0, 106, 0, 107, 0, 108])
+    let table: Simd[
+        u8,
+        16,
+    ] = simd.from([100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115])
+    let indices: Simd[
+        u8,
+        16,
+    ] = simd.from([255, 1, 254, 2, 253, 3, 252, 4, 251, 5, 250, 6, 249, 7, 248, 8])
+    let want: Simd[
+        u8,
+        16,
+    ] = simd.from([0, 101, 0, 102, 0, 103, 0, 104, 0, 105, 0, 106, 0, 107, 0, 108])
     simd.bitmask(simd.eq(simd.swizzle(table, indices), want)) == 65535
 }
 
@@ -50,7 +66,11 @@ fn wasm_swizzle() -> bool {
 fn halves() -> bool {
     let words: Simd[u32, 8] = simd.splat(0x01008002)
     let octets: Simd[u8, 32] = simd.cast(words)
-    let expect: Simd[u8, 32] = simd.from([
+    let expect: Simd[
+        u8,
+        32,
+    ] = simd
+        .from([
         2,
         128,
         0,
@@ -100,7 +120,11 @@ fn inferred(at: u64) -> bool {
 fn exact_tail(count: u64) -> bool {
     let mut b: Bytes = list.with_capacity(25)
     list.push(mut b, 0xFF)
-    let v: Simd[u8, 32] = simd.from([
+    let v: Simd[
+        u8,
+        32,
+    ] = simd
+        .from([
         1,
         2,
         3,
@@ -145,15 +169,17 @@ fn exact_tail(count: u64) -> bool {
 }
 
 fn capacity_refused() -> bool {
-    let outer = isolate(fn() -> Result[bool, Capacity] {
-        let mut b: Bytes = list.with_capacity(1)
-        list.push(mut b, 0xA5)
-        let v: Simd[u8, 16] = simd.splat(3)
-        bound bytes 0 {
-            list.put_lanes(mut b, v, 8)
-            false
-        }
-    })
+    let outer = isolate(
+        fn() -> Result[bool, Capacity] {
+            let mut b: Bytes = list.with_capacity(1)
+            list.push(mut b, 0xA5)
+            let v: Simd[u8, 16] = simd.splat(3)
+            bound bytes 0 {
+                list.put_lanes(mut b, v, 8)
+                false
+            }
+        },
+    )
     match caught(take outer) {
         Some(c) => c.requested == 16 && c.available == 0,
         None => false

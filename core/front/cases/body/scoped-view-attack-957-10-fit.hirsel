@@ -3,9 +3,11 @@ fn takes_scoped(f: scoped fn() -> u64) -> u64 {
 }
 
 fn make(mut xs: List[u64]) -> u64 {
-    takes_scoped(scoped fn() -> u64 {
-        list.len(xs)
-    })
+    takes_scoped(
+        scoped fn() -> u64 {
+            list.len(xs)
+        },
+    )
 }
 
 pub fn main() -> Result[(), ()] {

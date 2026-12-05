@@ -6,34 +6,56 @@ type Expiring: send {
     hand: ClockHand
 }
 
-fn expiring_caller(_seed: (), offered: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
-    runner.BindRefusal] {
+fn expiring_caller(
+    _seed: (),
+    offered: Bytes,
+) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
     let credential = fixture.presented(offered)
     if list.len(credential) != 2u64 {
         return Error(Rejected)
     }
-    Ok(Named(runner.BoundCaller(caller: subject_caller(credential[0u64]),
-        expires_at_ms: Some(990u64 + int.widen(credential[1u64])))))
+    Ok(Named(runner.BoundCaller(
+        caller: subject_caller(credential[0u64]),
+        expires_at_ms: Some(990u64 + int.widen(credential[1u64])),
+    )))
 }
 
-fn expiring_pair(d: Drive, e: u8) -> Result[(wire_client.Conn, Task[Result[(), std.wsock.Error]]),
-    wire_client.ConnectError] waits {
+fn expiring_pair(
+    d: Drive,
+    e: u8,
+) -> Result[(wire_client.Conn, Task[Result[(), std.wsock.Error]]), wire_client.ConnectError] waits {
     let binds = ingress_fixture.bind_task(d.tasks)
-    let binding = runner.grant_binds_of(binds,
-        runner.wire(code.describe(expiring_caller), 4096u64, 65536u64))
+    let binding = runner.grant_binds_of(
+        binds,
+        runner.wire(code.describe(expiring_caller), 4096u64, 65536u64),
+    )
     let mut credential: Bytes = list.new()
     list.push(mut credential, 2u8)
     list.push(mut credential, e)
-    let expiring = wire_client.pair(d.tasks, d.net, d.sockets, d.clock, d.random, take binding,
-        d.head, d.post, code.describe(place), client_keys(), Some(fixture.token(credential)), 1u64,
-        2097152u64)
+    let expiring = wire_client.pair(
+        d.tasks,
+        d.net,
+        d.sockets,
+        d.clock,
+        d.random,
+        take binding,
+        d.head,
+        d.post,
+        code.describe(place),
+        client_keys(),
+        Some(fixture.token(credential)),
+        1u64,
+        2097152u64,
+    )
     runner.stop_grants(Some(take binds))
     expiring
 }
 
 // expiring_caller for a session whose G is the held call's ExpiryHold.
-fn expiring_hold_caller(_g: ExpiryHold, offered: Bytes) -> Result[runner.BindAnswer[
-    runner.BoundCaller], runner.BindRefusal] {
+fn expiring_hold_caller(
+    _g: ExpiryHold,
+    offered: Bytes,
+) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
     let credential = fixture.presented(offered)
     expiring_caller((), credential)
 }
@@ -49,8 +71,10 @@ fn drive_expiry_at_bind(take job: Expiring) -> () waits {
         fail("bind_expiry: a binding expiring at the wall was accepted")
     }
     let (take wire, take session) = paired(expiring_pair(d, 11u8))
-    want(wire.caller.subject == subject_caller(2u8).subject,
-        "bind_expiry: an unexpired binding names its Caller")
+    want(
+        wire.caller.subject == subject_caller(2u8).subject,
+        "bind_expiry: an unexpired binding names its Caller",
+    )
     hang(Socket(take wire, take session, d.birth))
 }
 
@@ -65,8 +89,10 @@ fn expiry_ends(wire: wire_client.Conn, context: String) -> () waits {
             Gone => break,
         }
     }
-    want(wire_client.shut_code(wire) == Some(4401u16),
-        "bind_expiry: the session closes with 4401 AuthExpired")
+    want(
+        wire_client.shut_code(wire) == Some(4401u16),
+        "bind_expiry: the session closes with 4401 AuthExpired",
+    )
 }
 
 // An idle session stays open before its expiry; the wall alarm closes it with 4401 at it
@@ -76,10 +102,13 @@ fn drive_expiry_idle(take job: Expiring) -> () waits {
     let mut hand = take h
     let (take wire, take session) = paired(expiring_pair(d, 60u8))
     clock.set_wall(mut hand, 1049u64)
-    want(match wire_client.try_next(wire) {
-        Error(Closed) => false,
-        _ => true
-    }, "bind_expiry: the session ends before its expiry")
+    want(
+        match wire_client.try_next(wire) {
+            Error(Closed) => false,
+            _ => true
+        },
+        "bind_expiry: the session ends before its expiry",
+    )
     clock.set_wall(mut hand, 1050u64)
     expiry_ends(wire, string.from("bind_expiry: an idle session delivered data past its expiry"))
     let _ = task.join(take session)
@@ -92,14 +121,18 @@ type ExpiryHold: send {
     clock: Clock
 }
 
-fn expiry_held(grant: ExpiryHold, caller: runner.Caller, take value: u64) -> Result[u64,
-    Capacity] waits {
+fn expiry_held(
+    grant: ExpiryHold,
+    caller: runner.Caller,
+    take value: u64,
+) -> Result[u64, Capacity] waits {
     host.sleep_until(grant.clock, 1u64)
     Ok(value)
 }
 
-fn expiry_hold_place(mut registry: runner.Registry[ExpiryHold, Hd]) -> Result[(),
-    runner.RegisterError] {
+fn expiry_hold_place(
+    mut registry: runner.Registry[ExpiryHold, Hd],
+) -> Result[(), runner.RegisterError] {
     runner.granted(mut registry, code.describe(expiry_held), 65536u64, runner.DEFAULT_STEPS)
 }
 
@@ -111,28 +144,69 @@ fn drive_expiry_late(take job: Expiring) -> () waits {
     let Expiring(d: take d, hand: take h) = take job
     let mut hand = take h
     let mut requested: List[Bytes] = list.new()
-    list.push(mut requested, key_of(code.identity(code.describe(expiry_held)), std.codec.of_u64(),
-        std.codec.of_u64(), Some(Recovered)))
+    list.push(
+        mut requested,
+        key_of(
+            code.identity(code.describe(expiry_held)),
+            std.codec.of_u64(),
+            std.codec.of_u64(),
+            Some(Recovered),
+        ),
+    )
     let mut config = runner.wire_defaults(524288u64, std.http_origin.native_origin())
     config.budget = 65536u64
     config.socket.max_frame = runner.wire_socket_frame_floor()
     config.n_granted = 131072u64
-    let given: runner.Grants[ExpiryHold, (), ExpiryHold] = runner.Grants(attempt: None, call: Some(
-        runner.CallMint(mint: runner.Mint(seed: ExpiryHold(clock: d.clock), mint: expiry_hold_mint,
-        mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS),
-        entries: granted_list(code.describe(expiry_held)))), claim: None, bind: Some(runner.Mint(
-        seed: ExpiryHold(clock: d.clock), mint: expiry_hold_mint, mint_bytes: 65536u64,
-        mint_steps: runner.DEFAULT_STEPS)))
+    let given: runner.Grants[
+        ExpiryHold,
+        (),
+        ExpiryHold,
+    ] = runner.Grants(
+        attempt: None,
+        call: Some(runner.CallMint(
+            mint: runner.Mint(
+                seed: ExpiryHold(clock: d.clock),
+                mint: expiry_hold_mint,
+                mint_bytes: 65536u64,
+                mint_steps: runner.DEFAULT_STEPS,
+            ),
+            entries: granted_list(code.describe(expiry_held)),
+        )),
+        claim: None,
+        bind: Some(runner.Mint(
+            seed: ExpiryHold(clock: d.clock),
+            mint: expiry_hold_mint,
+            mint_bytes: 65536u64,
+            mint_steps: runner.DEFAULT_STEPS,
+        )),
+    )
     let running = runner.grant_task(d.tasks, (), take given)
-    let binding = runner.grant_binds_of(running,
-        runner.wire(code.describe(expiring_hold_caller), 4096u64, 65536u64))
+    let binding = runner.grant_binds_of(
+        running,
+        runner.wire(code.describe(expiring_hold_caller), 4096u64, 65536u64),
+    )
     let mut credential: Bytes = list.new()
     list.push(mut credential, 2u8)
     list.push(mut credential, 60u8)
-    let (take wire, take session) = paired(wire_client.pair_config(d.tasks, d.net, d.sockets,
-        d.clock, d.random, take binding, runner.grant_calls_of(running), d.head, d.post,
-        code.describe(expiry_hold_place), requested, Some(fixture.token(credential)), config,
-        2097152u64 + config.n_granted))
+    let (
+        take wire,
+        take session,
+    ) = paired(wire_client.pair_config(
+        d.tasks,
+        d.net,
+        d.sockets,
+        d.clock,
+        d.random,
+        take binding,
+        runner.grant_calls_of(running),
+        d.head,
+        d.post,
+        code.describe(expiry_hold_place),
+        requested,
+        Some(fixture.token(credential)),
+        config,
+        2097152u64 + config.n_granted,
+    ))
     wire_client.send_call(wire, wire.stream, 0u64, 0u32, 10000u32, u64_arg(7u64))
     clock.set_wall(mut hand, 1050u64)
     clock.advance_to(mut hand, 1u64)
@@ -142,36 +216,69 @@ fn drive_expiry_late(take job: Expiring) -> () waits {
 }
 
 // One place on a virtual clock (wall 1000 ms, mono 0); the driver holds the clock's hand.
-fn served_expiring(r: Random, tasks: Tasks, n: Net, f: fn(take Expiring) -> () waits,
-    trace_sink: Telemetry) -> bool waits {
+fn served_expiring(
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    f: fn(take Expiring) -> () waits,
+    trace_sink: Telemetry,
+) -> bool waits {
     let (c, hand) = provide.clock(0u64, 1000u64)
-    let db = result.unwrap(
-        store.memory(c, r, store.writer_opening(Memory, 2147483648u64, store.default_settings())))
+    let db = result
+        .unwrap(store.memory(
+        c,
+        r,
+        store.writer_opening(Memory, 2147483648u64, store.default_settings()),
+    ))
     let (head, inbox) = calls_inbox()
     let mail = result.unwrap(runner.mailbox(4u64, RowsOnly))
     let credential = ingress_fixture.credential(r)
-    let d = Drive(head: take head, post: runner.post(mail), clock: c, tasks: tasks, net: n,
-        sockets: HostSockets, random: r, token: take credential, accepted: None,
-        birth: host.wall_ms(c))
+    let d = Drive(
+        head: take head,
+        post: runner.post(mail),
+        clock: c,
+        tasks: tasks,
+        net: n,
+        sockets: HostSockets,
+        random: r,
+        token: take credential,
+        accepted: None,
+        birth: host.wall_ms(c),
+    )
     let driving = task.spawn(tasks, bytes 33554432u64, Expiring(d: take d, hand: take hand), f)
-    let opened = runner.place_head(take db, code.describe(place), N_PLACE, code.describe(schema),
-        take inbox, take mail, tasks, 1048576u64, runner.head_telemetry(trace_sink, r, 1000000))
+    let opened = runner.place_head(
+        take db,
+        code.describe(place),
+        N_PLACE,
+        code.describe(schema),
+        take inbox,
+        take mail,
+        tasks,
+        1048576u64,
+        runner.head_telemetry(trace_sink, r, 1000000),
+    )
     let drove = task.join(take driving)
     if let Error(e) = opened {
         fail(opened_text(e))
     }
     match take drove {
         Ok(()) => true,
-        Error(Failed(take cs)) => fail(
-            "bind_expiry: the driver failed: \(std.task.causes_text(cs))"),
-        Error(Cancelled(take cs)) => fail(
-            "bind_expiry: the driver was cancelled: \(std.task.causes_text(cs))"),
+        Error(
+            Failed(take cs),
+        ) => fail("bind_expiry: the driver failed: \(std.task.causes_text(cs))"),
+        Error(
+            Cancelled(take cs),
+        ) => fail("bind_expiry: the driver was cancelled: \(std.task.causes_text(cs))"),
     }
 }
 
 @test
-fn test_bind_expiry_at_bind(r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[(),
-    ()] waits {
+fn test_bind_expiry_at_bind(
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     if served_expiring(r, tasks, n, drive_expiry_at_bind, trace_sink) {
         Ok(())
     } else {
@@ -180,8 +287,12 @@ fn test_bind_expiry_at_bind(r: Random, tasks: Tasks, n: Net, trace_sink: Telemet
 }
 
 @test
-fn test_bind_expiry_idle(r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[(),
-    ()] waits {
+fn test_bind_expiry_idle(
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     if served_expiring(r, tasks, n, drive_expiry_idle, trace_sink) {
         Ok(())
     } else {
@@ -190,8 +301,12 @@ fn test_bind_expiry_idle(r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry)
 }
 
 @test
-fn test_bind_expiry_late_delivery(r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[
-    (), ()] waits {
+fn test_bind_expiry_late_delivery(
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     if served_expiring(r, tasks, n, drive_expiry_late, trace_sink) {
         Ok(())
     } else {
@@ -203,15 +318,18 @@ fn test_bind_expiry_late_delivery(r: Random, tasks: Tasks, n: Net, trace_sink: T
 // allowed until row REVOKED_ROW exists. The place's own `write` call commits that row.
 const REVOKED_ROW: u64 = 200
 
-fn revocable_caller(_g: Hd, offered: Bytes) -> Result[runner.BindAnswer[runner.WatchedCaller],
-    runner.BindRefusal] {
+fn revocable_caller(
+    _g: Hd,
+    offered: Bytes,
+) -> Result[runner.BindAnswer[runner.WatchedCaller], runner.BindRefusal] {
     let credential = fixture.presented(offered)
     if list.len(credential) != 1u64 {
         return Error(Rejected)
     }
     Ok(Named(runner.WatchedCaller(
         binding: runner.BoundCaller(caller: subject_caller(credential[0u64]), expires_at_ms: None),
-        key: clone(credential))))
+        key: clone(credential),
+    )))
 }
 
 fn revocable_live(g: Hd, reader: store.Reader, snap: store.Snapshot, _key: Bytes) -> bool waits {
@@ -242,54 +360,123 @@ fn drive_revoked(take job: Revocable) -> () waits {
     list.push(mut requested, k_write())
     let mut credential: Bytes = list.new()
     list.push(mut credential, 2u8)
-    let (take wire, take session) = paired(wire_client.pair(d.tasks, d.net, d.sockets, d.clock,
-        d.random, take binding, d.head, d.post, code.describe(revocable_place), requested,
-        Some(fixture.token(credential)), 1u64, 2097152u64))
+    let (
+        take wire,
+        take session,
+    ) = paired(wire_client.pair(
+        d.tasks,
+        d.net,
+        d.sockets,
+        d.clock,
+        d.random,
+        take binding,
+        d.head,
+        d.post,
+        code.describe(revocable_place),
+        requested,
+        Some(fixture.token(credential)),
+        1u64,
+        2097152u64,
+    ))
     wire_client.send_call(wire, wire.stream, 0u64, 0u32, 10000u32, u64_arg(REVOKED_ROW))
     loop {
         match wire_client.wait(wire) {
-            Got(Batch(_, _, _, _, done, _), _) if list.len(done) != 0u64 => fail(
-                "bind_revoked: a revoked session was sent an outcome"),
+            Got(
+                Batch(_, _, _, _, done, _),
+                _,
+            ) if list.len(done)
+                != 0u64 => fail("bind_revoked: a revoked session was sent an outcome"),
             Got(_, _) => (),
             Woke(_) => (),
             Gone => break,
         }
     }
-    want(wire_client.shut_code(wire) == Some(4402u16),
-        "bind_revoked: the session closes with 4402 BindingRevoked")
+    want(
+        wire_client.shut_code(wire) == Some(4402u16),
+        "bind_revoked: the session closes with 4402 BindingRevoked",
+    )
     let _ = task.join(take session)
 }
 
 /// bug: a session whose watched binding was revoked closes with 4401, the code of an
 /// expired credential, so a client cannot tell revocation from expiry.
 /// oracle: RUNNER-SPEC §3 "Watched binding", "Fail closed": a denied probe closes 4402.
-fn bind_revoked_close(take initial_db: store.Db, c: Clock, r: Random, tasks: Tasks, n: Net,
-    trace_sink: Telemetry) -> Result[(), ()] waits {
+fn bind_revoked_close(
+    take initial_db: store.Db,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     let mut db = take initial_db
     let h = result.unwrap(store.bind_declaration(mut db, Migrate, schema))
     let trunk = store.main_branch(db)
     let following = result.unwrap(store.follow(mut db, trunk))
     let reader = result.unwrap(store.reader(db, store.READER_PIN_MIN))
     let mint: fn((), Hd, ()) -> Result[Hd, Capacity] = revocable_mint
-    let given: runner.Grants[Hd, Hd, ()] = runner.Grants(attempt: None, call: None, claim: None,
-        bind: Some(
-        runner.Mint(seed: (), mint: mint, mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS)))
-    let watched = runner.watched_wire(code.describe(revocable_caller), code.describe(
-        revocable_live), 65536u64, 65536u64)
-    let running = runner.watched_grant_task(tasks, clone(h), take given, watched, take reader,
-        following)
+    let given: runner.Grants[
+        Hd,
+        Hd,
+        (),
+    ] = runner.Grants(
+        attempt: None,
+        call: None,
+        claim: None,
+        bind: Some(runner.Mint(
+            seed: (),
+            mint: mint,
+            mint_bytes: 65536u64,
+            mint_steps: runner.DEFAULT_STEPS,
+        )),
+    )
+    let watched = runner.watched_wire(
+        code.describe(revocable_caller),
+        code.describe(revocable_live),
+        65536u64,
+        65536u64,
+    )
+    let running = runner.watched_grant_task(
+        tasks,
+        clone(h),
+        take given,
+        watched,
+        take reader,
+        following,
+    )
     let binding = runner.grant_binds_of(running, take watched)
     let (head, inbox) = calls_inbox()
     let mail = result.unwrap(runner.mailbox(4u64, RowsOnly))
     let credential = ingress_fixture.credential(r)
-    let d = Drive(head: take head, post: runner.post(mail), clock: c, tasks: tasks, net: n,
-        sockets: HostSockets, random: r, token: take credential, accepted: None,
-        birth: host.wall_ms(c))
-    let driving = task.spawn(tasks, bytes 33554432u64, Revocable(d: take d, binding: take binding),
-        drive_revoked)
-    let opened = runner.place_head(take db, code.describe(revocable_place), N_PLACE,
-        code.describe(schema), take inbox, take mail, tasks, 1048576u64,
-        runner.head_telemetry(trace_sink, r, 1000000))
+    let d = Drive(
+        head: take head,
+        post: runner.post(mail),
+        clock: c,
+        tasks: tasks,
+        net: n,
+        sockets: HostSockets,
+        random: r,
+        token: take credential,
+        accepted: None,
+        birth: host.wall_ms(c),
+    )
+    let driving = task.spawn(
+        tasks,
+        bytes 33554432u64,
+        Revocable(d: take d, binding: take binding),
+        drive_revoked,
+    )
+    let opened = runner.place_head(
+        take db,
+        code.describe(revocable_place),
+        N_PLACE,
+        code.describe(schema),
+        take inbox,
+        take mail,
+        tasks,
+        1048576u64,
+        runner.head_telemetry(trace_sink, r, 1000000),
+    )
     let drove = task.join(take driving)
     runner.stop_grants(Some(take running))
     if let Error(e) = opened {
@@ -297,24 +484,41 @@ fn bind_revoked_close(take initial_db: store.Db, c: Clock, r: Random, tasks: Tas
     }
     match take drove {
         Ok(()) => Ok(()),
-        Error(Failed(take cs)) => fail(
-            "bind_revoked: the driver failed: \(std.task.causes_text(cs))"),
-        Error(Cancelled(take cs)) => fail(
-            "bind_revoked: the driver was cancelled: \(std.task.causes_text(cs))"),
+        Error(
+            Failed(take cs),
+        ) => fail("bind_revoked: the driver failed: \(std.task.causes_text(cs))"),
+        Error(
+            Cancelled(take cs),
+        ) => fail("bind_revoked: the driver was cancelled: \(std.task.causes_text(cs))"),
     }
 }
 
 @test
-fn test_bind_revoked_close(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
-    Result[(), ()] waits {
-    let db = result.unwrap(
-        store.memory(c, r, store.writer_opening(Memory, 2147483648u64, store.default_settings())))
+fn test_bind_revoked_close(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
+    let db = result
+        .unwrap(store.memory(
+        c,
+        r,
+        store.writer_opening(Memory, 2147483648u64, store.default_settings()),
+    ))
     bind_revoked_close(take db, c, r, tasks, n, trace_sink)
 }
 
 @test
-fn test_bind_revoked_close_at_directory_seal(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
-    trace_sink: Telemetry) -> Result[(), ()] waits {
+fn test_bind_revoked_close_at_directory_seal(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     let db = result.unwrap(store.open(tasks, dir, c, r, disk_options()))

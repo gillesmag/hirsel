@@ -1,13 +1,22 @@
-fn install(loader: Loader, mut slot: CodeSlot[fn(u64, u64) -> (u64, u64)], version: u64,
-    key: Inline[u8, 32], id: Inline[u8, 32], expected: u64) -> bool {
+fn install(
+    loader: Loader,
+    mut slot: CodeSlot[fn(u64, u64) -> (u64, u64)],
+    version: u64,
+    key: Inline[u8, 32],
+    id: Inline[u8, 32],
+    expected: u64,
+) -> bool {
     let entry: Result[Code[fn(u64, u64) -> (u64, u64)], code.LoadError] = code.load(loader, key, id)
-    let checked = code.checked(take entry, fn(c: Code[fn(u64, u64) -> (u64, u64)]) -> bool {
-        if expected == 99 {
-            fail("candidate check raised")
-        }
-        let (_, value) = c(0, 0)
-        value == expected
-    })
+    let checked = code.checked(
+        take entry,
+        fn(c: Code[fn(u64, u64) -> (u64, u64)]) -> bool {
+            if expected == 99 {
+                fail("candidate check raised")
+            }
+            let (_, value) = c(0, 0)
+            value == expected
+        },
+    )
     let Ok(take candidate) = take checked else {
         return false
     }
@@ -27,9 +36,16 @@ fn peer_call(slot: CodeSlot[fn(u64, u64) -> (u64, u64)], mut memory: u64, expect
     }
 }
 
-pub fn edits(loader: Loader, peer: CodeSlot[fn(u64, u64) -> (u64, u64)], mut peer_memory: u64,
-    key: Inline[u8, 32], first_id: Inline[u8, 32], next_key: Inline[u8, 32], next_id: Inline[u8,
-    32], missing_key: Inline[u8, 32]) -> u64 {
+pub fn edits(
+    loader: Loader,
+    peer: CodeSlot[fn(u64, u64) -> (u64, u64)],
+    mut peer_memory: u64,
+    key: Inline[u8, 32],
+    first_id: Inline[u8, 32],
+    next_key: Inline[u8, 32],
+    next_id: Inline[u8, 32],
+    missing_key: Inline[u8, 32],
+) -> u64 {
     let mut slot: CodeSlot[fn(u64, u64) -> (u64, u64)] = code.slot(loader)
     if !install(loader, mut slot, 0, key, first_id, 0) {
         fail("initial install")
@@ -66,10 +82,17 @@ pub fn edits(loader: Loader, peer: CodeSlot[fn(u64, u64) -> (u64, u64)], mut pee
     answer
 }
 
-pub fn bounds(loader: Loader, peer: CodeSlot[fn(u64, u64) -> (u64, u64)], mut peer_memory: u64,
-    key: Inline[u8, 32], id: Inline[u8, 32]) -> u64 {
-    let entry: Result[Code[fn(List[u64], u64) -> (List[u64], u64)], code.LoadError] = code.load(
-        loader, key, id)
+pub fn bounds(
+    loader: Loader,
+    peer: CodeSlot[fn(u64, u64) -> (u64, u64)],
+    mut peer_memory: u64,
+    key: Inline[u8, 32],
+    id: Inline[u8, 32],
+) -> u64 {
+    let entry: Result[
+        Code[fn(List[u64], u64) -> (List[u64], u64)],
+        code.LoadError,
+    ] = code.load(loader, key, id)
     let mut slot: CodeSlot[fn(List[u64], u64) -> (List[u64], u64)] = code.slot(loader)
     let _ = result.unwrap(code.activate(mut slot, 0, result.unwrap(take entry)))
     let mut memory: List[u64] = list.new()

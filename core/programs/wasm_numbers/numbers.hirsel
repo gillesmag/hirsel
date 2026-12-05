@@ -1,9 +1,12 @@
 pub type DecimalIssue: codec = Empty | Invalid(u64) | OutOfRange
 
 pub fn parse_decimal(input: String) -> Result[u64, DecimalIssue] {
-    Ok(int.parse_uint(input, 10) ?=> |issue| match issue {
-        Empty => Empty,
-        Invalid(offset) => Invalid(offset),
-        OutOfRange => OutOfRange,
-    })
+    Ok(
+        int.parse_uint(input, 10)
+            ?=> |issue| match issue {
+                Empty => Empty,
+                Invalid(offset) => Invalid(offset),
+                OutOfRange => OutOfRange,
+            },
+    )
 }

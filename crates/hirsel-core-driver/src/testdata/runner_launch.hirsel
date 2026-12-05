@@ -61,8 +61,12 @@ pub fn law_main(a: Args, d: Dir, c: Clock) -> u64 waits {
     status(main(a, d, c))
 }
 
-fn connect(mut _tx: store.Tx, _h: (), _caller: store.Caller, _id: runner.SessionId) -> Result[(),
-    runner.ConnectRefusal] {
+fn connect(
+    mut _tx: store.Tx,
+    _h: (),
+    _caller: store.Caller,
+    _id: runner.SessionId,
+) -> Result[(), runner.ConnectRefusal] {
     Ok(())
 }
 
@@ -89,40 +93,77 @@ fn schema_select(table: SchemaTable) -> SchemaTable {
     clone(table)
 }
 
-fn schema_query(_tx: store.Tx, _table: SchemaTable, take _arg: ()) -> Result[runner.Answer[u16],
-    Capacity] {
+fn schema_query(
+    _tx: store.Tx,
+    _table: SchemaTable,
+    take _arg: (),
+) -> Result[runner.Answer[u16], Capacity] {
     Ok(runner.Answer(value: 0u16, covers: runner.covers()))
 }
 
-fn schema_event(_tx: store.Tx, _table: SchemaTable, _caller: runner.Caller, take _arg: ()) ->
-    Result[runner.Access[bool], Capacity] {
+fn schema_event(
+    _tx: store.Tx,
+    _table: SchemaTable,
+    _caller: runner.Caller,
+    take _arg: (),
+) -> Result[runner.Access[bool], Capacity] {
     Ok(Allow(runner.Answer(value: true, covers: runner.covers())))
 }
 
-fn schema_room(_tx: store.Tx, _table: SchemaTable, _caller: runner.Caller, take _arg: ()) -> Result[
-    runner.Answer[runner.Grant], Capacity] {
+fn schema_room(
+    _tx: store.Tx,
+    _table: SchemaTable,
+    _caller: runner.Caller,
+    take _arg: (),
+) -> Result[runner.Answer[runner.Grant], Capacity] {
     Ok(runner.Answer(value: Join, covers: runner.covers()))
 }
 
 fn projection_place(mut r: runner.Registry[(), SchemaTable]) -> Result[(), runner.RegisterError] {
-    runner.query_with_reads(mut r, code.describe(schema_query),
-        runner.table_slot("query_rows", code.describe(schema_select))?, Follower(250u64), 65536u64,
-        runner.DEFAULT_STEPS)?
-    runner.event(mut r, runner.feed(code.describe(schema_event), std.codec.of_u64()),
-        runner.table_slot("event_rows", code.describe(schema_select))?, 65536u64,
-        runner.DEFAULT_STEPS)?
-    runner.room(mut r, code.describe(schema_room),
-        runner.table_slot("room_rows", code.describe(schema_select))?, std.codec.of_u16(),
-        std.codec.of_u32(), runner.RoomBounds(peers: 3u32, spokes: 0u32, state: runner.STATE_MAX,
-        message: runner.MESSAGE_MAX), 4096u64, 1024u64, runner.DEFAULT_STEPS)
+    runner.query_with_reads(
+        mut r,
+        code.describe(schema_query),
+        runner.table_slot("query_rows", code.describe(schema_select))?,
+        Follower(250u64),
+        65536u64,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.event(
+        mut r,
+        runner.feed(code.describe(schema_event), std.codec.of_u64()),
+        runner.table_slot("event_rows", code.describe(schema_select))?,
+        65536u64,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.room(
+        mut r,
+        code.describe(schema_room),
+        runner.table_slot("room_rows", code.describe(schema_select))?,
+        std.codec.of_u16(),
+        std.codec.of_u32(),
+        runner.RoomBounds(
+            peers: 3u32,
+            spokes: 0u32,
+            state: runner.STATE_MAX,
+            message: runner.MESSAGE_MAX,
+        ),
+        4096u64,
+        1024u64,
+        runner.DEFAULT_STEPS,
+    )
 }
 
 pub fn law_projections(a: Args, d: Dir, c: Clock) -> u64 waits {
     let start = scoped fn() -> Result[(), Exit] waits {
         serve(d)
     }
-    status(runner.launch_server(a, c, code.describe(projection_place), code.describe(schema_table),
-        start))
+    status(runner.launch_server(
+        a,
+        c,
+        code.describe(projection_place),
+        code.describe(schema_table),
+        start,
+    ))
 }
 
 pub fn law_duplicate(a: Args, d: Dir, c: Clock) -> u64 waits {
@@ -141,36 +182,71 @@ fn transaction(mut tx: store.Tx, h: (), caller: store.Caller, take x: u64) -> Re
     Ok(x)
 }
 
-fn plain_reply(_req: std.http.Request, _scratch: Region, mut _out: std.http.Responder,
-    _state: ()) -> Result[std.http.Outcome, std.http.HandlerError] {
+fn plain_reply(
+    _req: std.http.Request,
+    _scratch: Region,
+    mut _out: std.http.Responder,
+    _state: (),
+) -> Result[std.http.Outcome, std.http.HandlerError] {
     Ok(Reply(std.http.response(200, b"plain", false)?))
 }
 
 pub fn plain_http(net: Net, clock: Clock, tasks: Tasks, errors: Stderr) -> Result[(), Exit] waits {
     let _ = result.unwrap(client.entry_keys(code.describe(place)))
-    let (credential, take owner) = result.unwrap(credential.source(tasks,
-        client.worker_cost(CredentialSource), b"seed", fn(seed: Bytes) -> Option[Bytes] {
-        Some(clone(seed))
-    }))
+    let (
+        credential,
+        take owner,
+    ) = result
+        .unwrap(credential.source(
+        tasks,
+        client.worker_cost(CredentialSource),
+        b"seed",
+        fn(seed: Bytes) -> Option[Bytes] {
+            Some(clone(seed))
+        },
+    ))
     let _ = credential
-    let (take listener, _) = result.unwrap(
-        host.listen(net, Addr(ip: V4(127, 0, 0, 1), port: 0u16), 8u16))
+    let (
+        take listener,
+        _,
+    ) = result.unwrap(host.listen(net, Addr(ip: V4(127, 0, 0, 1), port: 0u16), 8u16))
     let mut listeners: List[Listener] = list.with_capacity(1)
     list.push(mut listeners, take listener)
     let mut routes: std.router.Builder[()] = std.router.builder()
     result.unwrap(std.router.add(mut routes, "GET", "/", std.router.raw(plain_reply)))
     let routing = result.unwrap(std.router.build(take routes))
-    result.unwrap(std.http.serve(Listeners(take listeners, None), clock, tasks, errors,
-        std.http.defaults(), take routing, ()))
+    result
+        .unwrap(std.http.serve(
+        Listeners(take listeners, None),
+        clock,
+        tasks,
+        errors,
+        std.http.defaults(),
+        take routing,
+        (),
+    ))
     let _ = std.task.cancel_join(take owner)
     Ok(())
 }
 
 fn sizing_declaration() -> runner.SizingDeclaration {
-    runner.SizingDeclaration(profile: RealtimeRoom, owners: [runner.SizeDebit(path: "worker",
-        parent: None, multiplicity: 2u64, own_bytes: 262144u64, grant: None,
-        task_result_bytes: Some(bytes[()]))], ingress: None,
-        ingress_overrides: runner.no_overrides().ingress, requires: list.new(), resolved: None)
+    runner.SizingDeclaration(
+        profile: RealtimeRoom,
+        owners: [
+            runner.SizeDebit(
+                path: "worker",
+                parent: None,
+                multiplicity: 2u64,
+                own_bytes: 262144u64,
+                grant: None,
+                task_result_bytes: Some(bytes[()]),
+            ),
+        ],
+        ingress: None,
+        ingress_overrides: runner.no_overrides().ingress,
+        requires: list.new(),
+        resolved: None,
+    )
 }
 
 fn sized_registration(mut registry: runner.Registry[(), ()]) -> Result[(), runner.RegisterError] {
@@ -185,6 +261,11 @@ pub fn law_sized(a: Args, d: Dir, c: Clock) -> u64 waits {
     let start = scoped fn() -> Result[(), Exit] waits {
         serve(d)
     }
-    status(
-        runner.launch_server(a, c, code.describe(sized_registration), code.describe(schema), start))
+    status(runner.launch_server(
+        a,
+        c,
+        code.describe(sized_registration),
+        code.describe(schema),
+        start,
+    ))
 }

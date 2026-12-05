@@ -18,8 +18,12 @@ fn empty_room_grants() -> RoomGrantSet {
     RoomGrantSet(prior: [absent; 8], latest: [absent; 8], round: 0u64, seq: 0u64)
 }
 
-fn room_grant_epoch(prior: Option[RoomGrant], sub: u32, instance: u64, grant: Grant) -> Option[
-    RoomGrant] {
+fn room_grant_epoch(
+    prior: Option[RoomGrant],
+    sub: u32,
+    instance: u64,
+    grant: Grant,
+) -> Option[RoomGrant] {
     let mut member = 0u32
     let mut publish_epoch = 0u32
     if let Some(old) = prior {
@@ -34,8 +38,13 @@ fn room_grant_epoch(prior: Option[RoomGrant], sub: u32, instance: u64, grant: Gr
             }
         }
     }
-    Some(RoomGrant(sub: sub, instance: instance, grant: grant, member_epoch: member,
-        publish_epoch: publish_epoch))
+    Some(RoomGrant(
+        sub: sub,
+        instance: instance,
+        grant: grant,
+        member_epoch: member,
+        publish_epoch: publish_epoch,
+    ))
 }
 
 fn room_denied(g: Grant) -> bool {
@@ -78,8 +87,11 @@ fn selected_room_grant(register: RoomGrantSet, committed: u64, sub: u32) -> Opti
     None
 }
 
-fn room_grant_at(rounds: Latest[RoundAt], register: Latest[RoomGrantSet], sub: u32) -> Option[
-    RoomGrant] {
+fn room_grant_at(
+    rounds: Latest[RoundAt],
+    register: Latest[RoomGrantSet],
+    sub: u32,
+) -> Option[RoomGrant] {
     loop {
         let before = latest.read(rounds).at
         if before == 18446744073709551615u64 {
@@ -92,8 +104,13 @@ fn room_grant_at(rounds: Latest[RoundAt], register: Latest[RoomGrantSet], sub: u
     }
 }
 
-fn room_grant_pair(rounds: Latest[RoundAt], sender: Latest[RoomGrantSet], from_sub: u32,
-    recipient: Latest[RoomGrantSet], to_sub: u32) -> Option[(RoomGrant, RoomGrant)] {
+fn room_grant_pair(
+    rounds: Latest[RoundAt],
+    sender: Latest[RoomGrantSet],
+    from_sub: u32,
+    recipient: Latest[RoomGrantSet],
+    to_sub: u32,
+) -> Option[(RoomGrant, RoomGrant)] {
     loop {
         let before = latest.read(rounds).at
         if before == 18446744073709551615u64 {
@@ -133,25 +150,37 @@ fn reserve_room_grants(take grants: RoomGrants) -> Result[Box[RoomGrantPublisher
     let current = latest.read(root)
     let needed = option.unwrap(charge.boxed(bytes[RoomGrantPublisher]))
     bound bytes needed {
-        box.new(RoomGrantPublisher(root: take root, current: take current, spares: take spares,
-            wake: false, hooks: hooks))
+        box
+            .new(RoomGrantPublisher(
+            root: take root,
+            current: take current,
+            spares: take spares,
+            wake: false,
+            hooks: hooks,
+        ))
     }
 }
 
-fn publish_room_grants(mut grants: RoomGrantPublisher, next: Inline[Option[RoomGrant], 8],
-    at: u64) -> bool {
+fn publish_room_grants(
+    mut grants: RoomGrantPublisher,
+    next: Inline[Option[RoomGrant], 8],
+    at: u64,
+) -> bool {
     let prior = grants.current.latest
     if prior == next {
         return false
     }
     let seq = grants.current.seq + 1u64
     for i in 0u64 .. list.len(grants.spares) {
-        let written = arc.with_unique(mut grants.spares[i], scoped fn(mut value: RoomGrantSet) {
-            value.prior = prior
-            value.latest = next
-            value.round = at
-            value.seq = seq
-        })
+        let written = arc.with_unique(
+            mut grants.spares[i],
+            scoped fn(mut value: RoomGrantSet) {
+                value.prior = prior
+                value.latest = next
+                value.round = at
+                value.seq = seq
+            },
+        )
         if let Some(_) = written {
             let old = arc.share(grants.current)
             let selected = list.set(mut grants.spares, i, take old)
@@ -164,8 +193,10 @@ fn publish_room_grants(mut grants: RoomGrantPublisher, next: Inline[Option[RoomG
 }
 
 // The single-register acceptance loads R once on either side of its register.
-fn read_room_grants(rounds: Latest[RoundAt], register: Latest[RoomGrantSet]) -> Option[(Arc[
-    RoomGrantSet], u64)] {
+fn read_room_grants(
+    rounds: Latest[RoundAt],
+    register: Latest[RoomGrantSet],
+) -> Option[(Arc[RoomGrantSet], u64)] {
     loop {
         let before = latest.read(rounds).at
         if before == ROUND_HALTED {
@@ -232,17 +263,20 @@ fn stage_joiner_room_grants(subs: Subscriptions, mut owner: Joiner, at: u64) {
     let mut next = empty_room_grants().latest
     if let Some(group) = seat_value(subs.by_session, who) {
         let mut count = 0u64
-        seat_walk(group, scoped fn(sub: u32, _entry: Sub) {
-            let Some((instance, grant)) = current_room_grant(subs, who, sub) else {
-                return
-            }
-            let previous = selected_room_grant(grants.current, at, sub)
-            if count == ROOMS_PER_SESSION {
-                fail("room grants: owner exceeded reserved subscriptions")
-            }
-            next[count] = room_grant_epoch(previous, sub, instance, grant)
-            count += 1u64
-        })
+        seat_walk(
+            group,
+            scoped fn(sub: u32, _entry: Sub) {
+                let Some((instance, grant)) = current_room_grant(subs, who, sub) else {
+                    return
+                }
+                let previous = selected_room_grant(grants.current, at, sub)
+                if count == ROOMS_PER_SESSION {
+                    fail("room grants: owner exceeded reserved subscriptions")
+                }
+                next[count] = room_grant_epoch(previous, sub, instance, grant)
+                count += 1u64
+            },
+        )
     }
     if publish_room_grants(mut grants, next, at) {
         grants.wake = true

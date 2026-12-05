@@ -14,8 +14,11 @@ fn event_group_contract() -> Result[(), String] {
     list.push(mut visible, OrderedEvent(order: 0u32, payload: clone(payload)))
     list.push(mut visible, OrderedEvent(order: 2u32, payload: take payload))
     let delta = result.unwrap(pack_delta(false, list.new(), list.new(), visible))
-    if list.compare_bytes(delta,
-        b"\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0A\x02\0\0\0\x01\0\0\0A") != Equal {
+    if list.compare_bytes(
+        delta,
+        b"\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0A\x02\0\0\0\x01\0\0\0A",
+    )
+        != Equal {
         return Error("visible orders or duplicate payload")
     }
     let changed = result.unwrap(pack_delta(true, list.new(), list.new(), list.new()))

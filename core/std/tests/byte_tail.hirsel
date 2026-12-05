@@ -33,13 +33,16 @@ fn tail_commit() -> Result[(), ()] {
     assert(head == b"abcd")
     let mut packet_bytes: Bytes = list.with_capacity(17)
     let packet_result = bound bytes 0 {
-        bytebuf.within(mut packet_bytes, 17, scoped fn(mut t: bytebuf.Tail) -> Result[(),
-            u8] noalloc {
-            assert(bytebuf.push(t, 1))
-            assert(bytebuf.put_le(t, 0x0102030405060708u64))
-            assert(bytebuf.put_be(t, 0x1122334455667788u64))
-            Ok(())
-        })
+        bytebuf.within(
+            mut packet_bytes,
+            17,
+            scoped fn(mut t: bytebuf.Tail) -> Result[(), u8] noalloc {
+                assert(bytebuf.push(t, 1))
+                assert(bytebuf.put_le(t, 0x0102030405060708u64))
+                assert(bytebuf.put_be(t, 0x1122334455667788u64))
+                Ok(())
+            },
+        )
     }
     match packet_result {
         Ok(Ok(())) => {},
@@ -51,12 +54,15 @@ fn tail_commit() -> Result[(), ()] {
         let mut target: Bytes = list.with_capacity(size + 1)
         let _ = list.push_within(mut target, b'!')
         let suffix = list.slice(input, 0, size)
-        let written = bytebuf.within(mut target, size, scoped fn(mut t: bytebuf.Tail) -> Result[(),
-            u8] noalloc {
-            assert(bytebuf.remaining(t) == size)
-            assert(bytebuf.append(t, suffix))
-            Ok(())
-        })
+        let written = bytebuf.within(
+            mut target,
+            size,
+            scoped fn(mut t: bytebuf.Tail) -> Result[(), u8] noalloc {
+                assert(bytebuf.remaining(t) == size)
+                assert(bytebuf.append(t, suffix))
+                Ok(())
+            },
+        )
         match written {
             Ok(()) => {},
             _ => fail("tail refused an exact fit"),

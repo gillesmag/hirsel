@@ -6,8 +6,9 @@ fn field_format_counts_width_in_selected_units() -> bool {
     result.unwrap(format.field(mut out, "é", 5, '.', Right, ScalarWidth))
     result.unwrap(format.field(mut out, "漢", 2, '界', Left, ScalarWidth))
     result.unwrap(format.field(mut out, "wide", 2, '.', Left, ByteWidth))
-    out == ">.é......é漢界wide" && format.field(mut out, "x", 4, '界', Right, ByteWidth) == Error(
-        NonAsciiFill) && out == ">.é......é漢界wide"
+    out == ">.é......é漢界wide"
+        && format.field(mut out, "x", 4, '界', Right, ByteWidth) == Error(NonAsciiFill)
+        && out == ">.é......é漢界wide"
 }
 
 // RFC 5952 examples and hand-derived /65, /24, /0 and family boundaries.
@@ -23,13 +24,17 @@ fn prefixes_mask_and_compare_by_family() -> bool {
     net.push_prefix(mut out, d)
     net.push_ip(mut out, V6(0, 0, 0, 0, 0, 0xffff, 0xc000, 0x280))
     net.push_ip(mut out, V6(0x2001, 0, 0, 1, 0, 0, 2, 3))
-    out == "2001:db8:0:0:8000::/65192.0.2.0/240.0.0.0/0::ffff:192.0.2.1282001::1:0:0:2:3" &&
-        net.network(a) == V6(0x2001, 0xdb8, 0, 0, 0x8000, 0, 0, 0) && net.contains(a, V6(0x2001,
-        0xdb8, 0, 0, 0xffff, 0xffff, 0xffff, 0xffff)) && !net.contains(a, V6(0x2001, 0xdb8, 0, 0,
-        0x7fff, 0xffff, 0xffff, 0xffff)) && net.overlaps(a, b) && net.overlaps(b, a) &&
-        net.overlaps(c, d) && !net.overlaps(a, d) && !net.contains(c, V6(0, 0, 0, 0, 0, 0xffff,
-        0xc000, 0x280)) && net.parse_prefix("192.0.2.1/33") == None && net.parse_prefix("::/129") ==
-        None
+    out == "2001:db8:0:0:8000::/65192.0.2.0/240.0.0.0/0::ffff:192.0.2.1282001::1:0:0:2:3"
+        && net.network(a) == V6(0x2001, 0xdb8, 0, 0, 0x8000, 0, 0, 0)
+        && net.contains(a, V6(0x2001, 0xdb8, 0, 0, 0xffff, 0xffff, 0xffff, 0xffff))
+        && !net.contains(a, V6(0x2001, 0xdb8, 0, 0, 0x7fff, 0xffff, 0xffff, 0xffff))
+        && net.overlaps(a, b)
+        && net.overlaps(b, a)
+        && net.overlaps(c, d)
+        && !net.overlaps(a, d)
+        && !net.contains(c, V6(0, 0, 0, 0, 0, 0xffff, 0xc000, 0x280))
+        && net.parse_prefix("192.0.2.1/33") == None
+        && net.parse_prefix("::/129") == None
 }
 
 // Hand-derived headers and RFC 2045 quoted pairs.
@@ -44,7 +49,7 @@ fn media_type_parameters_follow_wire_grammar() -> bool {
     let Error(RepeatedParameter) = media_type.parse(b"text/plain; x=a; X=b") else {
         return false
     }
-    for invalid in[b"text/plain; x=\"a\r\nb\"", b"text /plain"] {
+    for invalid in [b"text/plain; x=\"a\r\nb\"", b"text /plain"] {
         let Error(InvalidMediaType) = media_type.parse(invalid) else {
             return false
         }
@@ -79,9 +84,12 @@ fn pem_public_blocks_are_bounded() -> bool {
     let Error(UnsupportedLabel) = pem.next(mut private, 1) else {
         return false
     }
-    one.label == PublicKey && one.der == b"foobar" && two.label == Certificate && two.der == b"a" &&
-        pem.write(mut written, PublicKey, one.der, list.len(first) - 4) == Error(PemLimit) &&
-        written == b"-----BEGIN PUBLIC KEY-----\nZm9vYmFy\n-----END PUBLIC KEY-----\n"
+    one.label == PublicKey
+        && one.der == b"foobar"
+        && two.label == Certificate
+        && two.der == b"a"
+        && pem.write(mut written, PublicKey, one.der, list.len(first) - 4) == Error(PemLimit)
+        && written == b"-----BEGIN PUBLIC KEY-----\nZm9vYmFy\n-----END PUBLIC KEY-----\n"
 }
 
 // RFC 7578 section 4 and RFC 2046 section 5.1.1. Body chunks are passed through
@@ -118,13 +126,14 @@ fn multipart_writer_frames_chunks_and_refuses_bad_state() -> bool waits {
     let refused = scoped fn(_chunk: Bytes) -> Result[(), u8] {
         Error(7)
     }
-    let Error(WriterWrite(7)) = http_multipart.write_part(mut failing, b"n", None, None,
-        refused) else {
+    let Error(
+        WriterWrite(7),
+    ) = http_multipart.write_part(mut failing, b"n", None, None, refused) else {
         return false
     }
     let Error(WriterState) = http_multipart.write_end(mut failing, sink) else {
         return false
     }
-    out ==
-        b"--a:b\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a\\\"b\"\r\nContent-Type: application/octet-stream\r\n\r\n\x00\xff\r\n--a:b\r\nContent-Disposition: form-data; name=\"second\"\r\n\r\n\r\n--a:b--\r\n"
+    out
+        == b"--a:b\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a\\\"b\"\r\nContent-Type: application/octet-stream\r\n\r\n\x00\xff\r\n--a:b\r\nContent-Disposition: form-data; name=\"second\"\r\n\r\n\r\n--a:b--\r\n"
 }

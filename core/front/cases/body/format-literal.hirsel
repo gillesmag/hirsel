@@ -30,10 +30,15 @@ fn format_values() -> bool {
     let aligned = "\(string.slice("aé", 1, 3):^4)\(text:>3)\("€":<2)"
     let values = "\(counter(mut n)):\(counter(mut n):02d)\(true)/\('🐏')"
     let hex = "\((7 : u16):04x)/\(255u8:016X)/\(high:x)"
-    values == "1:02true/🐏" && n == 2 && aligned == " é    x€ " && text == "x" && hex ==
-        "0007/00000000000000FF/ffffffffffffffff" && decimal_value(low) == "-9223372036854775808" &&
-        decimal_value(high) == "18446744073709551615" && "\(-7i8:04d)" == "-007" && r#"\(text)"# ==
-        "\\(text)"
+    values == "1:02true/🐏"
+        && n == 2
+        && aligned == " é    x€ "
+        && text == "x"
+        && hex == "0007/00000000000000FF/ffffffffffffffff"
+        && decimal_value(low) == "-9223372036854775808"
+        && decimal_value(high) == "18446744073709551615"
+        && "\(-7i8:04d)" == "-007"
+        && r#"\(text)"# == "\\(text)"
 }
 
 fn format_floats() -> bool {
@@ -42,36 +47,45 @@ fn format_floats() -> bool {
     let tiny = float.from_bits64(1)
     let mut reference = string.new()
     std.float.push_f64(mut reference, tiny)
-    floating(single) == "0.00024414062" && floating(tiny) == reference &&
-        "\(-0f64) \(float.from_bits64(0x7ff0000000000000)) \(float.from_bits32(0xff800000)) \(float.from_bits64(0xfff8000000000001))" ==
-        "-0 inf -inf NaN" && "\(9.996f64:.2f) \(0.125f64:.2f) \(0.375f32:.2f) \(-0f32:.2f)" ==
-        "10.00 0.12 0.38 -0.00" && "\(0.1f64:.20f)" == "0.10000000000000000555"
+    floating(single) == "0.00024414062"
+        && floating(tiny) == reference
+        && "\(-0f64) \(float.from_bits64(0x7ff0000000000000)) \(float.from_bits32(0xff800000)) \(float.from_bits64(0xfff8000000000001))"
+            == "-0 inf -inf NaN"
+        && "\(9.996f64:.2f) \(0.125f64:.2f) \(0.375f32:.2f) \(-0f32:.2f)" == "10.00 0.12 0.38 -0.00"
+        && "\(0.1f64:.20f)" == "0.10000000000000000555"
 }
 
 fn format_budget() -> bool {
     // Six bytes round to eight. A conservative scalar estimate or a temporary copy
     // would refuse this exact budget. An empty field needs no backing at all.
     let empty = ""
-    let zero = result.unwrap(bound bytes 0 {
-        let rendered = "\(empty)"
-        rendered == "" && list.capacity(string.as_bytes(rendered)) == 0 && list.capacity(
-            string.as_bytes("static")) == 0
-    })
-    let exact = result.unwrap(bound bytes 8 {
-        let rendered = "é\(255u8:04x)"
-        rendered == "é00ff" && list.capacity(string.as_bytes(rendered)) == 6
-    })
+    let zero = result.unwrap(
+        bound bytes 0 {
+            let rendered = "\(empty)"
+            rendered == ""
+                && list.capacity(string.as_bytes(rendered)) == 0
+                && list.capacity(string.as_bytes("static")) == 0
+        },
+    )
+    let exact = result.unwrap(
+        bound bytes 8 {
+            let rendered = "é\(255u8:04x)"
+            rendered == "é00ff" && list.capacity(string.as_bytes(rendered)) == 6
+        },
+    )
     zero && exact
 }
 
 fn format_failure() -> bool {
     // The operand's eight-byte owner is live during admission. Refusing the next
     // eight bytes must unwind that owner and leave only the task’s cause cell.
-    let denied = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 15 {
-            string.byte_len("!\(string.from("held"))")
-        }
-    })
+    let denied = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 15 {
+                string.byte_len("!\(string.from("held"))")
+            }
+        },
+    )
     match denied {
         Ok(Error(causes)) => {
             for c in causes {
@@ -86,14 +100,16 @@ fn format_failure() -> bool {
 }
 
 fn format_overflow(existing: bool) -> bool {
-    let failed = isolate(fn() -> u64 {
-        if existing {
-            let mut out = "!"
-            string.push(mut out, "\("":<18446744073709551615)")
-            return string.byte_len(out)
-        }
-        string.byte_len("!\("":<18446744073709551615)")
-    })
+    let failed = isolate(
+        fn() -> u64 {
+            if existing {
+                let mut out = "!"
+                string.push(mut out, "\("":<18446744073709551615)")
+                return string.byte_len(out)
+            }
+            string.byte_len("!\("":<18446744073709551615)")
+        },
+    )
     match failed {
         Ok(Error(causes)) => {
             for c in causes {
@@ -119,7 +135,7 @@ fn omitted(mut i: u64) -> Result[String, u64] {
 
 fn format_places() -> bool {
     let mut i = 0u64
-    let xs: Inline[u64, 3] =[1, 2, 3]
+    let xs: Inline[u64, 3] = [1, 2, 3]
     let first = "\((xs[next(mut i)]))"
     if first != "1" || i != 1 {
         return false
@@ -144,19 +160,23 @@ fn format_places() -> bool {
 // and both fields have effects, so a second sizing traversal changes the bytes.
 // expect: run format_reserved_push() = true
 fn format_reserved_push() -> bool {
-    let mut cells: Inline[String, 1] =[string.with_capacity(40)]
+    let mut cells: Inline[String, 1] = [string.with_capacity(40)]
     string.push(mut cells[0], "tag:")
     let mut i = 0u64
     let mut value = 0u64
     let name = "é"
     let result = bound bytes 0 {
-        string.push(mut cells[next(mut i)],
-            "\(name)=\(counter(mut value):02d)/\(counter(mut value))")
+        string.push(
+            mut cells[next(mut i)], "\(name)=\(counter(mut value):02d)/\(counter(mut value))",
+        )
     }
     match result {
         Ok(_) => true,
         Error(_) => false,
-    } && i == 1 && value == 2 && cells[0] == "tag:é=01/2"
+    }
+        && i == 1
+        && value == 2
+        && cells[0] == "tag:é=01/2"
 }
 
 // A user-defined push retains its body even with a checked literal argument.

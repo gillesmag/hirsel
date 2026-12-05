@@ -13,8 +13,12 @@ type FakeCarrier: send {
 }
 
 fn fake_carrier(take c: FakeCarrier) waits {
-    let FakeCarrier(wait_on: take wait_on, halt: take halt, ended: take ended, done: take done) =
-        take c
+    let FakeCarrier(
+        wait_on: take wait_on,
+        halt: take halt,
+        ended: take ended,
+        done: take done,
+    ) = take c
     let _ = channel.receive(wait_on)
     let _ = channel.send(ended, ())
     let _ = channel.send(halt, ())
@@ -31,8 +35,12 @@ type AbortingCarrier: send {
 // Models a carrier that observes cancellation via `host.wait_until` returning `Aborted`
 // (consuming the pending cancel) and then runs the tail `channel.send(ended, ())`.
 fn aborting_carrier(take c: AbortingCarrier) waits {
-    let AbortingCarrier(clock: clock, ready: take ready, halt: take halt, ended: take ended) =
-        take c
+    let AbortingCarrier(
+        clock: clock,
+        ready: take ready,
+        halt: take halt,
+        ended: take ended,
+    ) = take c
     let _ = channel.send(ready, ())
     let _ = host.wait_until(clock, host.mono_ns(clock) + 60000000000u64)
     let _ = channel.send(ended, ())
@@ -41,8 +49,10 @@ fn aborting_carrier(take c: AbortingCarrier) waits {
 
 @test
 fn dns_grants_refuse_missing_and_invalid_credentials(c: Clock) -> Result[(), ()] {
-    let (to_dns, _from_dns): (Sender[certs.DnsExchange], Receiver[certs.DnsExchange]) = channel.new(
-        1u64)
+    let (
+        to_dns,
+        _from_dns,
+    ): (Sender[certs.DnsExchange], Receiver[certs.DnsExchange]) = channel.new(1u64)
     let empty_rights: List[runner.SecretRight] = list.new()
     // Non-DNS-01 (HTTP-01-only) hosts pass an empty spec list and succeed unaffected.
     let empty_specs: List[runner.DnsGrantSpec] = list.new()
@@ -55,8 +65,14 @@ fn dns_grants_refuse_missing_and_invalid_credentials(c: Clock) -> Result[(), ()]
     // Missing Cloudflare secret right must refuse loudly instead of silently dropping.
     let cf_label = (runner.EDGE_DNS_RIGHTS << 32u64) | 0u64
     let mut cf_specs: List[runner.DnsGrantSpec] = list.new()
-    list.push(mut cf_specs, runner.DnsGrantSpec(label: cf_label, name: string.from("cloudflare"),
-        provider: Cloudflare(string.from("zone-123"))))
+    list.push(
+        mut cf_specs,
+        runner.DnsGrantSpec(
+            label: cf_label,
+            name: string.from("cloudflare"),
+            provider: Cloudflare(string.from("zone-123")),
+        ),
+    )
     let cf_missing = grants_of(take cf_specs, empty_rights, to_dns, c)
     let cf_refused = match take cf_missing {
         Error(MissingCredential(take name, label)) => {
@@ -70,11 +86,19 @@ fn dns_grants_refuse_missing_and_invalid_credentials(c: Clock) -> Result[(), ()]
     let r53_label = (runner.EDGE_DNS_RIGHTS << 32u64) | 1u64
     let mut wrong_rights: List[runner.SecretRight] = list.new()
     let wrong_secret = result.unwrap(secret.seal(clone(b"not-a-dns-right"), "wrap"))
-    list.push(mut wrong_rights,
-        runner.SecretRight(set: runner.EDGE_KEK_RIGHTS, number: 1u64, secret: take wrong_secret))
+    list.push(
+        mut wrong_rights,
+        runner.SecretRight(set: runner.EDGE_KEK_RIGHTS, number: 1u64, secret: take wrong_secret),
+    )
     let mut r53_specs: List[runner.DnsGrantSpec] = list.new()
-    list.push(mut r53_specs, runner.DnsGrantSpec(label: r53_label, name: string.from("aws"),
-        provider: Route53(string.from("ZHOSTED"), string.from("AKIATEST"))))
+    list.push(
+        mut r53_specs,
+        runner.DnsGrantSpec(
+            label: r53_label,
+            name: string.from("aws"),
+            provider: Route53(string.from("ZHOSTED"), string.from("AKIATEST")),
+        ),
+    )
     let r53_missing = grants_of(take r53_specs, wrong_rights, to_dns, c)
     let r53_refused = match take r53_missing {
         Error(MissingCredential(take name, label)) => name == "aws" && label == r53_label,
@@ -82,19 +106,35 @@ fn dns_grants_refuse_missing_and_invalid_credentials(c: Clock) -> Result[(), ()]
     }
     expect(r53_refused, "missing Route 53 secret right must return MissingCredential")
     // Valid Cloudflare and Route 53 credentials succeed together.
-    let cf_secret = result.unwrap(
-        secret.seal(clone(b"cf-test-token"), "tls_send(api.cloudflare.com)"))
+    let cf_secret = result
+        .unwrap(secret.seal(clone(b"cf-test-token"), "tls_send(api.cloudflare.com)"))
     let r53_secret = result.unwrap(secret.seal(clone(b"r53-test-secret"), "kdf"))
     let mut valid_rights: List[runner.SecretRight] = list.new()
-    list.push(mut valid_rights,
-        runner.SecretRight(set: runner.EDGE_DNS_RIGHTS, number: 0u64, secret: take cf_secret))
-    list.push(mut valid_rights,
-        runner.SecretRight(set: runner.EDGE_DNS_RIGHTS, number: 1u64, secret: take r53_secret))
+    list.push(
+        mut valid_rights,
+        runner.SecretRight(set: runner.EDGE_DNS_RIGHTS, number: 0u64, secret: take cf_secret),
+    )
+    list.push(
+        mut valid_rights,
+        runner.SecretRight(set: runner.EDGE_DNS_RIGHTS, number: 1u64, secret: take r53_secret),
+    )
     let mut valid_specs: List[runner.DnsGrantSpec] = list.new()
-    list.push(mut valid_specs, runner.DnsGrantSpec(label: cf_label, name: string.from("cloudflare"),
-        provider: Cloudflare(string.from("zone-123"))))
-    list.push(mut valid_specs, runner.DnsGrantSpec(label: r53_label, name: string.from("aws"),
-        provider: Route53(string.from("ZHOSTED"), string.from("AKIATEST"))))
+    list.push(
+        mut valid_specs,
+        runner.DnsGrantSpec(
+            label: cf_label,
+            name: string.from("cloudflare"),
+            provider: Cloudflare(string.from("zone-123")),
+        ),
+    )
+    list.push(
+        mut valid_specs,
+        runner.DnsGrantSpec(
+            label: r53_label,
+            name: string.from("aws"),
+            provider: Route53(string.from("ZHOSTED"), string.from("AKIATEST")),
+        ),
+    )
     let valid_res = grants_of(take valid_specs, valid_rights, to_dns, c)
     let valid_ok = match take valid_res {
         Ok(take grants) => list.len(grants) == 2u64,
@@ -103,8 +143,14 @@ fn dns_grants_refuse_missing_and_invalid_credentials(c: Clock) -> Result[(), ()]
     expect(valid_ok, "valid Cloudflare + Route 53 credentials must build 2 DNS grants")
     // Invalid spec coordinates (empty zone_id) must refuse with InvalidSpec.
     let mut bad_specs: List[runner.DnsGrantSpec] = list.new()
-    list.push(mut bad_specs, runner.DnsGrantSpec(label: cf_label, name: string.from("cloudflare"),
-        provider: Cloudflare(string.from(""))))
+    list.push(
+        mut bad_specs,
+        runner.DnsGrantSpec(
+            label: cf_label,
+            name: string.from("cloudflare"),
+            provider: Cloudflare(string.from("")),
+        ),
+    )
     let bad_res = grants_of(take bad_specs, valid_rights, to_dns, c)
     let bad_refused = match take bad_res {
         Error(InvalidSpec(_)) => true,
@@ -114,22 +160,31 @@ fn dns_grants_refuse_missing_and_invalid_credentials(c: Clock) -> Result[(), ()]
     // Figments-style single Cloudflare entry ("cloudflare-figments") builds one grant
     // whose name flows into certs@1's single-entry DEFAULT_DNS_ZONE ("*") auto-sync.
     let mut fig_specs: List[runner.DnsGrantSpec] = list.new()
-    list.push(mut fig_specs, runner.DnsGrantSpec(label: cf_label,
-        name: string.from("cloudflare-figments"),
-        provider: Cloudflare(string.from("zone-figments"))))
+    list.push(
+        mut fig_specs,
+        runner.DnsGrantSpec(
+            label: cf_label,
+            name: string.from("cloudflare-figments"),
+            provider: Cloudflare(string.from("zone-figments")),
+        ),
+    )
     let fig_res = grants_of(take fig_specs, valid_rights, to_dns, c)
     let fig_ok = match take fig_res {
         Ok(take grants) => list.len(grants) == 1u64 && certs.DEFAULT_DNS_ZONE == "*",
         Error(_) => false,
     }
-    expect(fig_ok,
-        "single cloudflare-figments grant must preserve its entry name for DEFAULT_DNS_ZONE")
+    expect(
+        fig_ok,
+        "single cloudflare-figments grant must preserve its entry name for DEFAULT_DNS_ZONE",
+    )
     Ok(())
 }
 
 @test
-fn certs_host_graceful_stop_exits_zero_and_carrier_loss_exits_75(c: Clock, tasks: Tasks) -> Result[
-    (), ()] waits {
+fn certs_host_graceful_stop_exits_zero_and_carrier_loss_exits_75(
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
     // 1a. Graceful stop via host stop signal (SIGTERM -> stop -> relay -> halt),
     //     when the carrier finishes and writes `ended` BEFORE supervise cancels it.
     let (send_stop1a, recv_stop1a): (Sender[()], Receiver[()]) = channel.new(1u64)
@@ -137,18 +192,33 @@ fn certs_host_graceful_stop_exits_zero_and_carrier_loss_exits_75(c: Clock, tasks
     let (lost1a, losing1a): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (wake1a, wait1a): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (done1a, waited1a): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let carrying1a = task.spawn(tasks, bytes 16384u64, FakeCarrier(wait_on: take wait1a,
-        halt: channel.sender(halt1a), ended: take lost1a, done: take done1a), fake_carrier)
+    let carrying1a = task.spawn(
+        tasks,
+        bytes 16384u64,
+        FakeCarrier(
+            wait_on: take wait1a,
+            halt: channel.sender(halt1a),
+            ended: take lost1a,
+            done: take done1a,
+        ),
+        fake_carrier,
+    )
     let _ = channel.send(send_stop1a, ())
     let mut waited1a_slot: Option[Receiver[()]] = Some(take waited1a)
-    let res1a = supervise(tasks, take recv_stop1a, take halt1a, take halting1a, take carrying1a,
-        take losing1a, scoped fn(take place_halt: Receiver[()]) -> Result[runner.Ended,
-        runner.StartError] waits {
-        let _ = channel.receive(place_halt)
-        let _ = channel.send(wake1a, ())
-        let _ = channel.receive(option.unwrap(replace(mut waited1a_slot, None)))
-        Ok(Stopped(None))
-    })
+    let res1a = supervise(
+        tasks,
+        take recv_stop1a,
+        take halt1a,
+        take halting1a,
+        take carrying1a,
+        take losing1a,
+        scoped fn(take place_halt: Receiver[()]) -> Result[runner.Ended, runner.StartError] waits {
+            let _ = channel.receive(place_halt)
+            let _ = channel.send(wake1a, ())
+            let _ = channel.receive(option.unwrap(replace(mut waited1a_slot, None)))
+            Ok(Stopped(None))
+        },
+    )
     let ok1a = match take res1a {
         Ok(Stopped(_)) => true,
         _ => false,
@@ -160,16 +230,31 @@ fn certs_host_graceful_stop_exits_zero_and_carrier_loss_exits_75(c: Clock, tasks
     let (halt1b, halting1b): (Sender[()], Receiver[()]) = channel.new(2u64)
     let (lost1b, losing1b): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (ready1b, wait_ready1b): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let carrying1b = task.spawn(tasks, bytes 16384u64, AbortingCarrier(clock: c,
-        ready: take ready1b, halt: channel.sender(halt1b), ended: take lost1b), aborting_carrier)
+    let carrying1b = task.spawn(
+        tasks,
+        bytes 16384u64,
+        AbortingCarrier(
+            clock: c,
+            ready: take ready1b,
+            halt: channel.sender(halt1b),
+            ended: take lost1b,
+        ),
+        aborting_carrier,
+    )
     let _ = channel.receive(wait_ready1b)
     let _ = channel.send(send_stop1b, ())
-    let res1b = supervise(tasks, take recv_stop1b, take halt1b, take halting1b, take carrying1b,
-        take losing1b, scoped fn(take place_halt: Receiver[()]) -> Result[runner.Ended,
-        runner.StartError] waits {
-        let _ = channel.receive(place_halt)
-        Ok(Stopped(None))
-    })
+    let res1b = supervise(
+        tasks,
+        take recv_stop1b,
+        take halt1b,
+        take halting1b,
+        take carrying1b,
+        take losing1b,
+        scoped fn(take place_halt: Receiver[()]) -> Result[runner.Ended, runner.StartError] waits {
+            let _ = channel.receive(place_halt)
+            Ok(Stopped(None))
+        },
+    )
     let ok1b = match take res1b {
         Ok(Stopped(_)) => true,
         _ => false,
@@ -181,14 +266,29 @@ fn certs_host_graceful_stop_exits_zero_and_carrier_loss_exits_75(c: Clock, tasks
     let (halt2, halting2): (Sender[()], Receiver[()]) = channel.new(2u64)
     let (lost2, losing2): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (ready2, wait_ready2): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let carrying2 = task.spawn(tasks, bytes 16384u64, AbortingCarrier(clock: c, ready: take ready2,
-        halt: channel.sender(halt2), ended: take lost2), aborting_carrier)
+    let carrying2 = task.spawn(
+        tasks,
+        bytes 16384u64,
+        AbortingCarrier(
+            clock: c,
+            ready: take ready2,
+            halt: channel.sender(halt2),
+            ended: take lost2,
+        ),
+        aborting_carrier,
+    )
     let _ = channel.receive(wait_ready2)
-    let res2 = supervise(tasks, take recv_stop2, take halt2, take halting2, take carrying2,
-        take losing2, scoped fn(take _place_halt: Receiver[()]) -> Result[runner.Ended,
-        runner.StartError] {
-        Ok(Stopped(None))
-    })
+    let res2 = supervise(
+        tasks,
+        take recv_stop2,
+        take halt2,
+        take halting2,
+        take carrying2,
+        take losing2,
+        scoped fn(take _place_halt: Receiver[()]) -> Result[runner.Ended, runner.StartError] {
+            Ok(Stopped(None))
+        },
+    )
     let ok2 = match take res2 {
         Ok(Stopped(_)) => true,
         _ => false,
@@ -200,15 +300,30 @@ fn certs_host_graceful_stop_exits_zero_and_carrier_loss_exits_75(c: Clock, tasks
     let (lost3, losing3): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (wake3, wait3): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (done3, _waited3): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let carrying3 = task.spawn(tasks, bytes 16384u64, FakeCarrier(wait_on: take wait3,
-        halt: channel.sender(halt3), ended: take lost3, done: take done3), fake_carrier)
+    let carrying3 = task.spawn(
+        tasks,
+        bytes 16384u64,
+        FakeCarrier(
+            wait_on: take wait3,
+            halt: channel.sender(halt3),
+            ended: take lost3,
+            done: take done3,
+        ),
+        fake_carrier,
+    )
     let _ = channel.send(wake3, ())
-    let res3 = supervise(tasks, take recv_stop3, take halt3, take halting3, take carrying3,
-        take losing3, scoped fn(take place_halt: Receiver[()]) -> Result[runner.Ended,
-        runner.StartError] waits {
-        let _ = channel.receive(place_halt)
-        Ok(Stopped(None))
-    })
+    let res3 = supervise(
+        tasks,
+        take recv_stop3,
+        take halt3,
+        take halting3,
+        take carrying3,
+        take losing3,
+        scoped fn(take place_halt: Receiver[()]) -> Result[runner.Ended, runner.StartError] waits {
+            let _ = channel.receive(place_halt)
+            Ok(Stopped(None))
+        },
+    )
     let ok3 = match take res3 {
         Error(Usage(Exit(status: 75u8))) => true,
         _ => false,
@@ -219,14 +334,29 @@ fn certs_host_graceful_stop_exits_zero_and_carrier_loss_exits_75(c: Clock, tasks
     let (halt4, halting4): (Sender[()], Receiver[()]) = channel.new(2u64)
     let (lost4, losing4): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (ready4, wait_ready4): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let carrying4 = task.spawn(tasks, bytes 16384u64, AbortingCarrier(clock: c, ready: take ready4,
-        halt: channel.sender(halt4), ended: take lost4), aborting_carrier)
+    let carrying4 = task.spawn(
+        tasks,
+        bytes 16384u64,
+        AbortingCarrier(
+            clock: c,
+            ready: take ready4,
+            halt: channel.sender(halt4),
+            ended: take lost4,
+        ),
+        aborting_carrier,
+    )
     let _ = channel.receive(wait_ready4)
-    let res4 = supervise(tasks, take recv_stop4, take halt4, take halting4, take carrying4,
-        take losing4, scoped fn(take _place_halt: Receiver[()]) -> Result[runner.Ended,
-        runner.StartError] {
-        Error(Missing("serving startup"))
-    })
+    let res4 = supervise(
+        tasks,
+        take recv_stop4,
+        take halt4,
+        take halting4,
+        take carrying4,
+        take losing4,
+        scoped fn(take _place_halt: Receiver[()]) -> Result[runner.Ended, runner.StartError] {
+            Error(Missing("serving startup"))
+        },
+    )
     let ok4 = match take res4 {
         Error(Start(Missing(_))) => true,
         _ => false,
@@ -236,14 +366,29 @@ fn certs_host_graceful_stop_exits_zero_and_carrier_loss_exits_75(c: Clock, tasks
     let (halt5, halting5): (Sender[()], Receiver[()]) = channel.new(2u64)
     let (lost5, losing5): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (ready5, wait_ready5): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let carrying5 = task.spawn(tasks, bytes 16384u64, AbortingCarrier(clock: c, ready: take ready5,
-        halt: channel.sender(halt5), ended: take lost5), aborting_carrier)
+    let carrying5 = task.spawn(
+        tasks,
+        bytes 16384u64,
+        AbortingCarrier(
+            clock: c,
+            ready: take ready5,
+            halt: channel.sender(halt5),
+            ended: take lost5,
+        ),
+        aborting_carrier,
+    )
     let _ = channel.receive(wait_ready5)
-    let res5 = supervise(tasks, take recv_stop5, take halt5, take halting5, take carrying5,
-        take losing5, scoped fn(take _place_halt: Receiver[()]) -> Result[runner.Ended,
-        runner.StartError] {
-        Ok(Forced(2u64))
-    })
+    let res5 = supervise(
+        tasks,
+        take recv_stop5,
+        take halt5,
+        take halting5,
+        take carrying5,
+        take losing5,
+        scoped fn(take _place_halt: Receiver[()]) -> Result[runner.Ended, runner.StartError] {
+            Ok(Forced(2u64))
+        },
+    )
     let ok5 = match take res5 {
         Ok(Forced(2u64)) => true,
         _ => false,

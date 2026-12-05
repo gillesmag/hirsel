@@ -61,8 +61,13 @@ fn law_target(clock: Clock, caller: runner.Caller, take n: u64) -> Result[u64, C
     Ok(n)
 }
 
-fn law_arm(mut tx: store.Tx, h: LawHandles, n: u64, cap: u64, due: triggers.Due) -> Result[
-    triggers.Id, triggers.Error] {
+fn law_arm(
+    mut tx: store.Tx,
+    h: LawHandles,
+    n: u64,
+    cap: u64,
+    due: triggers.Due,
+) -> Result[triggers.Id, triggers.Error] {
     let target: triggers.Entry[u64] = result.unwrap(triggers.granted(code.describe(law_target)))
     let mut entries = triggers.empty_entries()
     triggers.allow(mut entries, target)?
@@ -81,39 +86,96 @@ fn law_open(parent: Dir, c: Clock, r: Random, tasks: Tasks) -> LawDb waits {
 
 fn law_open_at(dir: Dir, c: Clock, r: Random, tasks: Tasks, fresh: bool) -> LawDb waits {
     let mut db = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
-    let handles = result.unwrap(store.bind_declaration(mut db, if fresh {
-        Migrate
-    } else {
-        Open
-    }, law_schema))
+    let handles = result.unwrap(store.bind_declaration(
+        mut db,
+        if fresh {
+            Migrate
+        } else {
+            Open
+        },
+        law_schema,
+    ))
     let ts = signup.trigger_tables(handles.app)
     let mut registry: runner.Registry[(), LawHandles] = runner.registry()
     result.unwrap(register(mut registry, law_steps, 131072u64, runner.DEFAULT_STEPS))
-    result.unwrap(register_transaction(mut registry, code.describe(law_bump), law_steps,
-        same_law_handles, 131072u64, runner.DEFAULT_STEPS))
-    result.unwrap(register_transaction(mut registry, code.describe(law_decline), law_steps,
-        same_law_handles, 131072u64, runner.DEFAULT_STEPS))
-    result.unwrap(register_transaction(mut registry, code.describe(law_park), law_steps,
-        same_law_handles, 131072u64, runner.DEFAULT_STEPS))
-    result.unwrap(register_transaction(mut registry, code.describe(signup.activate), law_steps,
-        signup_tables, 131072u64, runner.DEFAULT_STEPS))
-    LawDb(db: take db, dir: dir, clock: c, random: r, tasks: tasks, registered: take registry,
-        handles: take handles, triggers: take ts)
+    result
+        .unwrap(register_transaction(
+        mut registry,
+        code.describe(law_bump),
+        law_steps,
+        same_law_handles,
+        131072u64,
+        runner.DEFAULT_STEPS,
+    ))
+    result
+        .unwrap(register_transaction(
+        mut registry,
+        code.describe(law_decline),
+        law_steps,
+        same_law_handles,
+        131072u64,
+        runner.DEFAULT_STEPS,
+    ))
+    result
+        .unwrap(register_transaction(
+        mut registry,
+        code.describe(law_park),
+        law_steps,
+        same_law_handles,
+        131072u64,
+        runner.DEFAULT_STEPS,
+    ))
+    result
+        .unwrap(register_transaction(
+        mut registry,
+        code.describe(signup.activate),
+        law_steps,
+        signup_tables,
+        131072u64,
+        runner.DEFAULT_STEPS,
+    ))
+    LawDb(
+        db: take db,
+        dir: dir,
+        clock: c,
+        random: r,
+        tasks: tasks,
+        registered: take registry,
+        handles: take handles,
+        triggers: take ts,
+    )
 }
 
 fn law_reopen(take before: LawDb) -> LawDb waits {
-    let LawDb(db: take db, dir: dir, clock: c, random: r, tasks: tasks, registered: take registry,
-        ..) = take before
+    let LawDb(
+        db: take db,
+        dir: dir,
+        clock: c,
+        random: r,
+        tasks: tasks,
+        registered: take registry,
+        ..,
+    ) = take before
     result.unwrap(store.close(take db))
     let mut after = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
     let handles = result.unwrap(store.bind_declaration(mut after, Open, law_schema))
     let ts = signup.trigger_tables(handles.app)
-    LawDb(db: take after, dir: dir, clock: c, random: r, tasks: tasks, registered: take registry,
-        handles: take handles, triggers: take ts)
+    LawDb(
+        db: take after,
+        dir: dir,
+        clock: c,
+        random: r,
+        tasks: tasks,
+        registered: take registry,
+        handles: take handles,
+        triggers: take ts,
+    )
 }
 
-fn law_commit[R, E](mut db: store.Db, take attempted: Result[store.Outcome[R, E], store.Error]) ->
-    R waits {
+fn law_commit[R, E](
+    mut db: store.Db,
+    take attempted: Result[store.Outcome[R, E], store.Error],
+) -> R waits {
     match take attempted {
         Ok(Committed(store.Done(value: take value, ticket: ticket, ..))) => {
             result.unwrap(store.durable(mut db, ticket))
@@ -124,33 +186,49 @@ fn law_commit[R, E](mut db: store.Db, take attempted: Result[store.Outcome[R, E]
 }
 
 fn law_enroll(mut law: LawDb, cap: u64) -> triggers.Id waits {
-    let made = store.run(mut law.db, None, (store.copy_env(law.handles), cap), fn(mut tx,
-        call_env) -> Result[triggers.Id, triggers.Error] {
-        law_arm(mut tx, call_env.0, 0u64, call_env.1, AfterCommit)
-    })
+    let made = store.run(
+        mut law.db,
+        None,
+        (store.copy_env(law.handles), cap),
+        fn(mut tx, call_env) -> Result[triggers.Id, triggers.Error] {
+            law_arm(mut tx, call_env.0, 0u64, call_env.1, AfterCommit)
+        },
+    )
     law_commit(mut law.db, take made)
 }
 
 fn law_signup(mut law: LawDb) -> triggers.Id waits {
-    let made = store.run(mut law.db, None, store.copy_env(law.handles.app), fn(mut tx, h) -> Result[
-        triggers.Id, signup.WriteError] {
-        signup.enroll(mut tx, h, 1u64)
-    })
+    let made = store.run(
+        mut law.db,
+        None,
+        store.copy_env(law.handles.app),
+        fn(mut tx, h) -> Result[triggers.Id, signup.WriteError] {
+            signup.enroll(mut tx, h, 1u64)
+        },
+    )
     law_commit(mut law.db, take made)
 }
 
 fn law_start(mut law: LawDb, id: triggers.Id, revision: Bytes) -> triggers.Started waits {
     let trigger_tables = view law.triggers
-    let pending = result.unwrap(triggers.next_pending(result.unwrap(store.reader(law.db, 0u64)),
-        store.snapshot(law.db), trigger_tables, scoped fn(other: triggers.Id) -> bool {
-        other != id
-    }))
+    let pending = result
+        .unwrap(triggers.next_pending(
+        result.unwrap(store.reader(law.db, 0u64)),
+        store.snapshot(law.db),
+        trigger_tables,
+        scoped fn(other: triggers.Id) -> bool {
+            other != id
+        },
+    ))
     let row = option.unwrap(take pending)
-    let started = store.run(mut law.db, None, (store.copy_env(revision), store.copy_env(
-        trigger_tables), store.copy_env(row)), fn(mut tx, call_env) -> Result[triggers.Started,
-        triggers.Error] {
-        triggers.start(mut tx, call_env.1, call_env.2, call_env.0)
-    })
+    let started = store.run(
+        mut law.db,
+        None,
+        (store.copy_env(revision), store.copy_env(trigger_tables), store.copy_env(row)),
+        fn(mut tx, call_env) -> Result[triggers.Started, triggers.Error] {
+            triggers.start(mut tx, call_env.1, call_env.2, call_env.0)
+        },
+    )
     law_commit(mut law.db, take started)
 }
 
@@ -161,18 +239,32 @@ fn law_attempt(mut law: LawDb, id: triggers.Id, revision: Bytes) -> triggers.Att
     attempt
 }
 
-fn law_attempt_call[F, A: codec](mut law: LawDb, a: triggers.Attempt, f: StaticFn[F], arg: A) ->
-    Result[store.Outcome[runner.Outcome, runner.FencedRefusal], store.Error] waits {
+fn law_attempt_call[F, A: codec](
+    mut law: LawDb,
+    a: triggers.Attempt,
+    f: StaticFn[F],
+    arg: A,
+) -> Result[store.Outcome[runner.Outcome, runner.FencedRefusal], store.Error] waits {
     let ca: std.codec.Codec[A] = std.codec.of()
     let cr: std.codec.Codec[Reply] = std.codec.of()
     let wire_key = result.unwrap(runner.attempt_key(f, ca, cr))
     let raw = result.unwrap(encode(arg))
-    runner.apply_attempt(mut law.db, law.registered, law.handles, law.triggers, store.Caller(
-        issuer: 0u8, subject: list.new()), a, wire_key, raw)
+    runner.apply_attempt(
+        mut law.db,
+        law.registered,
+        law.handles,
+        law.triggers,
+        store.Caller(issuer: 0u8, subject: list.new()),
+        a,
+        wire_key,
+        raw,
+    )
 }
 
-fn law_answer(mut law: LawDb, take call: Result[store.Outcome[runner.Outcome, runner.FencedRefusal],
-    store.Error]) -> Reply waits {
+fn law_answer(
+    mut law: LawDb,
+    take call: Result[store.Outcome[runner.Outcome, runner.FencedRefusal], store.Error],
+) -> Reply waits {
     let observed = law_commit(mut law.db, take call)
     let Returned(raw) = view observed else {
         fail("step law: expected a reply")
@@ -185,8 +277,13 @@ fn law_control(mut law: LawDb, a: triggers.Attempt, command: Command) -> Reply w
     law_answer(mut law, take call)
 }
 
-fn law_transaction[F, A: codec](mut law: LawDb, a: triggers.Attempt, index: u64, f: StaticFn[F],
-    arg: A) -> Reply waits {
+fn law_transaction[F, A: codec](
+    mut law: LawDb,
+    a: triggers.Attempt,
+    index: u64,
+    f: StaticFn[F],
+    arg: A,
+) -> Reply waits {
     let request = TxRequest(index: index, arg: result.unwrap(encode(arg)))
     let call = law_attempt_call(mut law, a, f, request)
     law_answer(mut law, take call)
@@ -213,8 +310,9 @@ fn law_replay[A: codec](reply: Reply) -> A {
     result.unwrap(decode(raw))
 }
 
-fn law_stale(take call: Result[store.Outcome[runner.Outcome, runner.FencedRefusal], store.Error]) ->
-    bool {
+fn law_stale(
+    take call: Result[store.Outcome[runner.Outcome, runner.FencedRefusal], store.Error],
+) -> bool {
     match take call {
         Ok(Aborted(store.Undone(value: Refusal(StaleAttempt), ticket: None))) => true,
         _ => false
@@ -223,26 +321,35 @@ fn law_stale(take call: Result[store.Outcome[runner.Outcome, runner.FencedRefusa
 
 fn law_finish(mut law: LawDb, a: triggers.Attempt, terminal: triggers.Terminal) -> () waits {
     let trigger_tables = view law.triggers
-    let written = store.run(mut law.db, None, (store.copy_env(a), store.copy_env(terminal),
-        store.copy_env(trigger_tables)), fn(mut tx, call_env) -> Result[(), triggers.Error] {
-        triggers.finish(mut tx, call_env.2, call_env.0, call_env.1)
-    })
+    let written = store.run(
+        mut law.db,
+        None,
+        (store.copy_env(a), store.copy_env(terminal), store.copy_env(trigger_tables)),
+        fn(mut tx, call_env) -> Result[(), triggers.Error] {
+            triggers.finish(mut tx, call_env.2, call_env.0, call_env.1)
+        },
+    )
     law_commit(mut law.db, take written)
 }
 
 fn law_history_call(mut db: store.Db, stream: store.StreamKey, position: u64) -> u64 waits {
     let entry = string.as_bytes("history-control")
     let request: Bytes = list.new()
-    let admitted = result.unwrap(store.admit(mut db, stream, position, store.request_digest(entry,
-        request)))
+    let admitted = result
+        .unwrap(store.admit(mut db, stream, position, store.request_digest(entry, request)))
     let Admitted(take token) = take admitted else {
         fail("step law: history setup")
     }
     let plan = store.Plan(n_e: 65536u64, s_e: 65536u64, reply_max: 16u64, trace: None)
-    let served = store.serve(mut db, take token, plan, (), fn(mut tx, unused_env) -> Result[Bytes,
-        Bytes] {
-        Ok(list.new())
-    })
+    let served = store.serve(
+        mut db,
+        take token,
+        plan,
+        (),
+        fn(mut tx, unused_env) -> Result[Bytes, Bytes] {
+            Ok(list.new())
+        },
+    )
     let Ok(Committed(receipt)) = served else {
         fail("step law: history reply")
     }
@@ -256,8 +363,10 @@ pub fn journal_law_steps_own_rows(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     let id = law_enroll(mut law, 1u64)
     let first = law_attempt(mut law, id, string.as_bytes("r1"))
     let effect = law_transaction(mut law, first, 0u64, code.describe(law_bump), 7u64)
-    let stream = store.StreamKey(caller: store.Caller(issuer: 2u8, subject: clone(
-        b"recorded-history")), id: store.StreamId(t: store.keyed_time(law.db), n: 0u64))
+    let stream = store.StreamKey(
+        caller: store.Caller(issuer: 2u8, subject: clone(b"recorded-history")),
+        id: store.StreamId(t: store.keyed_time(law.db), n: 0u64),
+    )
     let _ = law_history_call(mut law.db, stream, 0u64)
     let _ = law_history_call(mut law.db, stream, 1u64)
     let cut = result.unwrap(store.checkpoint(mut law.db))
@@ -272,8 +381,13 @@ pub fn journal_law_steps_own_rows(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     let live: Result[u64, LawError] = law_replay(effect)
     let saved: Result[u64, LawError] = law_replay(replay)
     let table: store.Table[u64, u64] = clone(reopened.handles.table)
-    let counter = result.unwrap(store.get(result.unwrap(store.reader(reopened.db, 0u64)),
-        store.snapshot(reopened.db), table, 0u64))
+    let counter = result
+        .unwrap(store.get(
+        result.unwrap(store.reader(reopened.db, 0u64)),
+        store.snapshot(reopened.db),
+        table,
+        0u64,
+    ))
     match (live, saved, counter) {
         (Ok(7u64), Ok(7u64), Some(7u64)) => true,
         _ => false
@@ -289,29 +403,45 @@ pub fn journal_law_steps_typed_error(d: Dir, c: Clock, r: Random, tasks: Tasks) 
     let mut reopened = law_reopen(take law)
     let second = law_attempt(mut reopened, id, string.as_bytes("r1"))
     let table: store.Table[u64, u64] = clone(reopened.handles.table)
-    if let None = result.unwrap(store.get(result.unwrap(store.reader(reopened.db, 0u64)),
-        store.snapshot(reopened.db), table, 0u64)) {} else {
+    if let None = result
+        .unwrap(store.get(
+        result.unwrap(store.reader(reopened.db, 0u64)),
+        store.snapshot(reopened.db),
+        table,
+        0u64,
+    )) {} else {
         return false
     }
-    let old: Result[Option[Result[u64, LawError]], store.Error] = recorded(reopened.db, law_steps(
-        reopened.handles), StepId(run: id, index: 0u64))
+    let old: Result[
+        Option[Result[u64, LawError]],
+        store.Error,
+    ] = recorded(reopened.db, law_steps(reopened.handles), StepId(run: id, index: 0u64))
     if let Ok(Some(Error(Declined))) = old {} else {
         return false
     }
     // The same callback would succeed against this new value. Replay must
     // take the recorded error branch and leave the new value alone.
-    let seeded = store.run(mut reopened.db, None, store.copy_env(reopened.handles), fn(mut tx, h) ->
-        Result[u64, LawError] {
-        law_bump(mut tx, h, 77u64)
-    })
+    let seeded = store.run(
+        mut reopened.db,
+        None,
+        store.copy_env(reopened.handles),
+        fn(mut tx, h) -> Result[u64, LawError] {
+            law_bump(mut tx, h, 77u64)
+        },
+    )
     if law_commit(mut reopened.db, take seeded) != 77u64 {
         return false
     }
     let replay = law_transaction(mut reopened, second, 0u64, code.describe(law_decline), 3u64)
     let live: Result[u64, LawError] = law_replay(failed)
     let saved: Result[u64, LawError] = law_replay(replay)
-    let row = result.unwrap(store.get(result.unwrap(store.reader(reopened.db, 0u64)),
-        store.snapshot(reopened.db), table, 0u64))
+    let row = result
+        .unwrap(store.get(
+        result.unwrap(store.reader(reopened.db, 0u64)),
+        store.snapshot(reopened.db),
+        table,
+        0u64,
+    ))
     match (live, saved, row) {
         (Error(Declined), Error(Declined), Some(77u64)) => true,
         _ => false
@@ -321,21 +451,39 @@ pub fn journal_law_steps_typed_error(d: Dir, c: Clock, r: Random, tasks: Tasks) 
 fn law_release(mut law: LawDb, id: triggers.Id, revision: Bytes) -> () waits {
     let trigger_tables = view law.triggers
     let selected: Bytes = clone(revision)
-    let released = store.run(mut law.db, None, (store.copy_env(id), store.copy_env(trigger_tables),
-        store.copy_env(selected)), fn(mut tx, call_env) -> Result[(), triggers.Error] {
-        let copied: Bytes = clone(call_env.2)
-        triggers.release(mut tx, call_env.1, call_env.0, Some(take copied))
-    })
+    let released = store.run(
+        mut law.db,
+        None,
+        (store.copy_env(id), store.copy_env(trigger_tables), store.copy_env(selected)),
+        fn(mut tx, call_env) -> Result[(), triggers.Error] {
+            let copied: Bytes = clone(call_env.2)
+            triggers.release(mut tx, call_env.1, call_env.0, Some(take copied))
+        },
+    )
     law_commit(mut law.db, take released)
 }
 
-fn law_request_hold(law: LawDb, id: triggers.Id, expected: Fingerprint, actual: Fingerprint) ->
-    bool waits {
+fn law_request_hold(
+    law: LawDb,
+    id: triggers.Id,
+    expected: Fingerprint,
+    actual: Fingerprint,
+) -> bool waits {
     let snapshot = store.snapshot(law.db)
-    let mark = result.unwrap(triggers.hold_mark(result.unwrap(store.reader(law.db, 0u64)), snapshot,
-        law.triggers, id))
-    let None = result.unwrap(triggers.outcome(result.unwrap(store.reader(law.db, 0u64)), snapshot,
-        law.triggers, id)) else {
+    let mark = result
+        .unwrap(triggers.hold_mark(
+        result.unwrap(store.reader(law.db, 0u64)),
+        snapshot,
+        law.triggers,
+        id,
+    ))
+    let None = result
+        .unwrap(triggers.outcome(
+        result.unwrap(store.reader(law.db, 0u64)),
+        snapshot,
+        law.triggers,
+        id,
+    )) else {
         return false
     }
     let Some(Request(2u64, 0u64, old, new)) = mark else {
@@ -361,10 +509,10 @@ fn law_fingerprint_arg(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits 
     }
     let n = std.codec.of_u64()
     let e: std.codec.Codec[LawError] = std.codec.of()
-    let expected = result.unwrap(fingerprint(TRANSACTION, code.identity(f), n, n, e, result.unwrap(
-        encode(10u64))))
-    let actual = result.unwrap(fingerprint(TRANSACTION, code.identity(f), n, n, e, result.unwrap(
-        encode(20u64))))
+    let expected = result
+        .unwrap(fingerprint(TRANSACTION, code.identity(f), n, n, e, result.unwrap(encode(10u64))))
+    let actual = result
+        .unwrap(fingerprint(TRANSACTION, code.identity(f), n, n, e, result.unwrap(encode(20u64))))
     law_request_hold(reopened, id, expected, actual)
 }
 
@@ -382,8 +530,11 @@ fn law_save_outside(mut law: LawDb, take request: Begin) -> triggers.Id waits {
 fn law_fingerprint_hold(mut law: LawDb, saved: Fingerprint, now: Fingerprint) -> bool waits {
     let id = law_save_outside(mut law, Begin(index: 0u64, fingerprint: clone(saved), mode: First))
     let second = law_attempt(mut law, id, string.as_bytes("r1"))
-    let Held = law_control(mut law, second, Enter(Begin(index: 0u64, fingerprint: clone(now),
-        mode: First))) else {
+    let Held = law_control(
+        mut law,
+        second,
+        Enter(Begin(index: 0u64, fingerprint: clone(now), mode: First)),
+    ) else {
         return false
     }
     law_request_hold(law, id, saved, now)
@@ -422,15 +573,23 @@ pub fn journal_law_steps_fingerprint(d: Dir, c: Clock, r: Random, tasks: Tasks) 
     // has these identity bytes by PROG-9. Replay against the commented source above.
     let mut prior_identity: Bytes = list.new()
     list.push(mut prior_identity, 2u8)
-    list.append(mut prior_identity, string.as_bytes(
-        "runner@1/steps/law_outside(core@1/core/Clock,take u64)waits->core@1/core/Result[u64,runner@1/steps/LawError]"))
+    list.append(
+        mut prior_identity,
+        string.as_bytes(
+            "runner@1/steps/law_outside(core@1/core/Clock,take u64)waits->core@1/core/Result[u64,runner@1/steps/LawError]",
+        ),
+    )
     let prior = result.unwrap(fingerprint(OUTSIDE, prior_identity, n, n, e, raw))
-    let formatted = law_save_outside(mut law, Begin(index: 0u64, fingerprint: take prior,
-        mode: First))
+    let formatted = law_save_outside(
+        mut law,
+        Begin(index: 0u64, fingerprint: take prior, mode: First),
+    )
     let f = code.describe(law_bump)
     let prior_outside = result.unwrap(fingerprint(OUTSIDE, code.identity(f), n, n, e, raw))
-    let switched = law_save_outside(mut law, Begin(index: 0u64, fingerprint: clone(prior_outside),
-        mode: First))
+    let switched = law_save_outside(
+        mut law,
+        Begin(index: 0u64, fingerprint: clone(prior_outside), mode: First),
+    )
     let mut reopened = law_reopen(take law)
     let second = law_attempt(mut reopened, switched, string.as_bytes("r1"))
     if let Held = law_transaction(mut reopened, second, 0u64, f, 6u64) {} else {
@@ -443,8 +602,13 @@ pub fn journal_law_steps_fingerprint(d: Dir, c: Clock, r: Random, tasks: Tasks) 
     let formatted_attempt = law_attempt(mut reopened, formatted, string.as_bytes("r1"))
     let reply = law_control(mut reopened, formatted_attempt, Enter(take same))
     let saved: Result[u64, LawError] = law_replay(reply)
-    let mark = result.unwrap(triggers.hold_mark(result.unwrap(store.reader(reopened.db, 0u64)),
-        store.snapshot(reopened.db), reopened.triggers, formatted))
+    let mark = result
+        .unwrap(triggers.hold_mark(
+        result.unwrap(store.reader(reopened.db, 0u64)),
+        store.snapshot(reopened.db),
+        reopened.triggers,
+        formatted,
+    ))
     match (saved, mark) {
         (Ok(23u64), None) => true,
         _ => false
@@ -462,15 +626,21 @@ pub fn journal_law_steps_in_doubt(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     let charge = "scripted-card"
     let key = result.unwrap(outside_key(StepId(run: id, index: 1u64)))
     let send = code.describe(signup.send_charge)
-    if let Ready = law_control(mut law, first, Enter(keyed_request(1u64, charge, send,
-        First))) {} else {
+    if let Ready = law_control(
+        mut law,
+        first,
+        Enter(keyed_request(1u64, charge, send, First)),
+    ) {} else {
         return false
     }
     let original = signup.send_charge(payment, key, clone(charge))
     let mut reopened = law_reopen(take law)
     let second = law_attempt(mut reopened, id, string.as_bytes("r1"))
-    if let Doubt = law_control(mut reopened, second, Enter(keyed_request(1u64, charge, send,
-        First))) {} else {
+    if let Doubt = law_control(
+        mut reopened,
+        second,
+        Enter(keyed_request(1u64, charge, send, First)),
+    ) {} else {
         return false
     }
     let lookup = keyed_request(1u64, charge, send, Lookup)
@@ -489,8 +659,11 @@ pub fn journal_law_steps_in_doubt(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
 }
 
 fn law_pending_step(mut law: LawDb, a: triggers.Attempt, index: u64) -> () waits {
-    if let Ready = law_control(mut law, a, Enter(outside_request(index, 6u64, code.describe(
-        law_outside), First))) {} else {
+    if let Ready = law_control(
+        mut law,
+        a,
+        Enter(outside_request(index, 6u64, code.describe(law_outside), First)),
+    ) {} else {
         fail("step law: cannot start the pending step")
     }
 }
@@ -509,8 +682,13 @@ type LateReply: send {
 fn law_reply_after_cut(take waiting: WaitingReply) -> LateReply waits {
     result.unwrap(channel.receive(waiting.until))
     let outcome: Result[u64, LawError] = Ok(11u64)
-    LateReply(attempt: waiting.attempt, command: law_receipt(outside_request(waiting.index, 6u64,
-        code.describe(law_outside), First), outcome))
+    LateReply(
+        attempt: waiting.attempt,
+        command: law_receipt(
+            outside_request(waiting.index, 6u64, code.describe(law_outside), First),
+            outcome,
+        ),
+    )
 }
 
 fn law_hold_reply(tasks: Tasks, a: triggers.Attempt, index: u64) -> (Sender[()], Task[LateReply]) {
@@ -538,8 +716,11 @@ pub fn journal_law_steps_sealed(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bo
     let (release, delayed) = law_hold_reply(tasks, old, 0u64)
     let mut reopened = law_reopen(take law)
     let current = law_attempt(mut reopened, id, string.as_bytes("r1"))
-    if let Doubt = law_control(mut reopened, current, Enter(outside_request(0u64, 6u64,
-        code.describe(law_outside), First))) {} else {
+    if let Doubt = law_control(
+        mut reopened,
+        current,
+        Enter(outside_request(0u64, 6u64, code.describe(law_outside), First)),
+    ) {} else {
         return false
     }
     let final_bytes = result.unwrap(encode(42u64))
@@ -547,10 +728,17 @@ pub fn journal_law_steps_sealed(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bo
     if !law_late(mut reopened, release, take delayed) {
         return false
     }
-    let saved = result.unwrap(triggers.outcome(result.unwrap(store.reader(reopened.db, 0u64)),
-        store.snapshot(reopened.db), reopened.triggers, id))
-    let effect: Result[Option[Result[u64, LawError]], store.Error] = recorded(reopened.db,
-        law_steps(reopened.handles), StepId(run: id, index: 0u64))
+    let saved = result
+        .unwrap(triggers.outcome(
+        result.unwrap(store.reader(reopened.db, 0u64)),
+        store.snapshot(reopened.db),
+        reopened.triggers,
+        id,
+    ))
+    let effect: Result[
+        Option[Result[u64, LawError]],
+        store.Error,
+    ] = recorded(reopened.db, law_steps(reopened.handles), StepId(run: id, index: 0u64))
     match (saved, effect) {
         (Some(Returned(raw)), Ok(None)) => raw == final_bytes,
         _ => false
@@ -568,8 +756,11 @@ pub fn journal_law_steps_fence(d: Dir, c: Clock, r: Random, tasks: Tasks) -> boo
     let (release, delayed) = law_hold_reply(tasks, old, 1u64)
     let mut reopened = law_reopen(take law)
     let current = law_attempt(mut reopened, id, string.as_bytes("r1"))
-    if let Doubt = law_control(mut reopened, current, Enter(outside_request(1u64, 6u64,
-        code.describe(law_outside), First))) {} else {
+    if let Doubt = law_control(
+        mut reopened,
+        current,
+        Enter(outside_request(1u64, 6u64, code.describe(law_outside), First)),
+    ) {} else {
         return false
     }
     let retry = outside_request(1u64, 6u64, code.describe(law_outside), Resend(60000))
@@ -581,17 +772,23 @@ pub fn journal_law_steps_fence(d: Dir, c: Clock, r: Random, tasks: Tasks) -> boo
     }
     let answer: Result[u64, LawError] = Ok(22u64)
     let _ = law_control(mut reopened, current, law_receipt(take retry, answer))
-    let saved: Result[Option[Result[u64, LawError]], store.Error] = recorded(reopened.db, law_steps(
-        reopened.handles), StepId(run: id, index: 1u64))
+    let saved: Result[
+        Option[Result[u64, LawError]],
+        store.Error,
+    ] = recorded(reopened.db, law_steps(reopened.handles), StepId(run: id, index: 1u64))
     if let Ok(Some(Ok(22u64))) = saved {} else {
         return false
     }
     let cancelled = {
         let trigger_tables = view reopened.triggers
-        store.run(mut reopened.db, None, (store.copy_env(id), store.copy_env(trigger_tables)), fn(
-            mut tx, call_env) -> Result[(), triggers.Error] {
-            triggers.request_cancel(mut tx, call_env.1, call_env.0)
-        })
+        store.run(
+            mut reopened.db,
+            None,
+            (store.copy_env(id), store.copy_env(trigger_tables)),
+            fn(mut tx, call_env) -> Result[(), triggers.Error] {
+                triggers.request_cancel(mut tx, call_env.1, call_env.0)
+            },
+        )
     }
     law_commit(mut reopened.db, take cancelled)
     let at = store.version(store.snapshot(reopened.db))
@@ -605,8 +802,15 @@ pub fn journal_law_steps_fence(d: Dir, c: Clock, r: Random, tasks: Tasks) -> boo
         return false
     }
     law_finish(mut reopened, current, Returned(list.new()))
-    if let Some(Cancelled) = result.unwrap(triggers.outcome(result.unwrap(store.reader(reopened.db,
-        0u64)), store.snapshot(reopened.db), reopened.triggers, id)) {
+    if let Some(
+        Cancelled,
+    ) = result
+        .unwrap(triggers.outcome(
+        result.unwrap(store.reader(reopened.db, 0u64)),
+        store.snapshot(reopened.db),
+        reopened.triggers,
+        id,
+    )) {
         true
     } else {
         false
@@ -627,8 +831,13 @@ pub fn journal_law_steps_revision(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
         return false
     }
     let snapshot = store.snapshot(reopened.db)
-    match result.unwrap(triggers.hold_mark(result.unwrap(store.reader(reopened.db, 0u64)), snapshot,
-        reopened.triggers, id)) {
+    match result
+        .unwrap(triggers.hold_mark(
+        result.unwrap(store.reader(reopened.db, 0u64)),
+        snapshot,
+        reopened.triggers,
+        id,
+    )) {
         Some(Revision(r1, r2)) => r1 == string.as_bytes("r1") && r2 == string.as_bytes("r2"),
         _ => false,
     }
@@ -638,10 +847,14 @@ pub fn journal_law_steps_revision(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
 // the transaction. Each invocation must make one commit.
 pub fn journal_law_steps_transaction_pair(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
     let mut law = law_open(d, c, r, tasks)
-    let seeded = store.run(mut law.db, None, store.copy_env(law.handles), fn(mut tx, h) -> Result[
-        u64, LawError] {
-        law_bump(mut tx, h, 5u64)
-    })
+    let seeded = store.run(
+        mut law.db,
+        None,
+        store.copy_env(law.handles),
+        fn(mut tx, h) -> Result[u64, LawError] {
+            law_bump(mut tx, h, 5u64)
+        },
+    )
     if law_commit(mut law.db, take seeded) != 5u64 {
         return false
     }
@@ -650,14 +863,18 @@ pub fn journal_law_steps_transaction_pair(d: Dir, c: Clock, r: Random, tasks: Ta
     let a = law_attempt(mut law, left, string.as_bytes("r1"))
     let b = law_attempt(mut law, right, string.as_bytes("r1"))
     let before = store.version(store.snapshot(law.db))
-    let first: Result[u64, LawError] = law_replay(law_transaction(mut law, a, 0u64, code.describe(
-        law_bump), 1u64))
-    let second: Result[u64, LawError] = law_replay(law_transaction(mut law, b, 0u64, code.describe(
-        law_bump), 1u64))
+    let first: Result[
+        u64,
+        LawError,
+    ] = law_replay(law_transaction(mut law, a, 0u64, code.describe(law_bump), 1u64))
+    let second: Result[
+        u64,
+        LawError,
+    ] = law_replay(law_transaction(mut law, b, 0u64, code.describe(law_bump), 1u64))
     let snapshot = store.snapshot(law.db)
     let table: store.Table[u64, u64] = clone(law.handles.table)
-    let count = result.unwrap(store.get(result.unwrap(store.reader(law.db, 0u64)), snapshot, table,
-        0u64))
+    let count = result
+        .unwrap(store.get(result.unwrap(store.reader(law.db, 0u64)), snapshot, table, 0u64))
     match (first, second, count) {
         (Ok(6u64), Ok(7u64), Some(7u64)) => store.version(snapshot) == before + 2u64,
         _ => false
@@ -666,8 +883,12 @@ pub fn journal_law_steps_transaction_pair(d: Dir, c: Clock, r: Random, tasks: Ta
 
 // Law 10's child cut. Reopen after the commit and replay the parent's step.
 // Its saved reply and the one child trigger must refer to the same identity.
-pub fn journal_law_steps_transaction_child(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    bool waits {
+pub fn journal_law_steps_transaction_child(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> bool waits {
     let mut law = law_open(d, c, r, tasks)
     let id = law_enroll(mut law, 1u64)
     let first = law_attempt(mut law, id, string.as_bytes("r1"))
@@ -682,17 +903,27 @@ pub fn journal_law_steps_transaction_child(d: Dir, c: Clock, r: Random, tasks: T
         return false
     }
     let snapshot = store.snapshot(reopened.db)
-    let additional = result.unwrap(triggers.next_pending(result.unwrap(store.reader(reopened.db,
-        0u64)), snapshot, reopened.triggers, scoped fn(observed: triggers.Id) -> bool {
-        observed == id || observed == child
-    }))
+    let additional = result
+        .unwrap(triggers.next_pending(
+        result.unwrap(store.reader(reopened.db, 0u64)),
+        snapshot,
+        reopened.triggers,
+        scoped fn(observed: triggers.Id) -> bool {
+            observed == id || observed == child
+        },
+    ))
     if let Some(_) = additional {
         return false
     }
-    let present = result.unwrap(triggers.next_pending(result.unwrap(store.reader(reopened.db,
-        0u64)), snapshot, reopened.triggers, scoped fn(observed: triggers.Id) -> bool {
-        observed != child
-    }))
+    let present = result
+        .unwrap(triggers.next_pending(
+        result.unwrap(store.reader(reopened.db, 0u64)),
+        snapshot,
+        reopened.triggers,
+        scoped fn(observed: triggers.Id) -> bool {
+            observed != child
+        },
+    ))
     match present {
         Some(pending) => triggers.pending_id(pending) == child,
         None => false
@@ -709,8 +940,12 @@ fn journal_test_steps_own_rows(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
 }
 
 @test
-fn journal_test_steps_typed_error(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    ()] waits {
+fn journal_test_steps_typed_error(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
     if journal_law_steps_typed_error(d, c, r, tasks) {
         Ok(())
     } else {
@@ -719,8 +954,12 @@ fn journal_test_steps_typed_error(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
 }
 
 @test
-fn journal_test_steps_fingerprint(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    ()] waits {
+fn journal_test_steps_fingerprint(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
     if journal_law_steps_fingerprint(d, c, r, tasks) {
         Ok(())
     } else {
@@ -765,8 +1004,12 @@ fn journal_test_steps_revision(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
 }
 
 @test
-fn journal_test_steps_transaction_pair(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    ()] waits {
+fn journal_test_steps_transaction_pair(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
     if journal_law_steps_transaction_pair(d, c, r, tasks) {
         Ok(())
     } else {
@@ -775,8 +1018,12 @@ fn journal_test_steps_transaction_pair(d: Dir, c: Clock, r: Random, tasks: Tasks
 }
 
 @test
-fn journal_test_steps_transaction_child(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    ()] waits {
+fn journal_test_steps_transaction_child(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
     if journal_law_steps_transaction_child(d, c, r, tasks) {
         Ok(())
     } else {
@@ -785,10 +1032,16 @@ fn journal_test_steps_transaction_child(d: Dir, c: Clock, r: Random, tasks: Task
 }
 
 fn law_first(law: LawDb) -> triggers.Pending waits {
-    option.unwrap(result.unwrap(triggers.next_pending(result.unwrap(store.reader(law.db, 0u64)),
-        store.snapshot(law.db), law.triggers, fn(other: triggers.Id) -> bool {
-        false
-    })))
+    option
+        .unwrap(result
+        .unwrap(triggers.next_pending(
+        result.unwrap(store.reader(law.db, 0u64)),
+        store.snapshot(law.db),
+        law.triggers,
+        fn(other: triggers.Id) -> bool {
+            false
+        },
+    )))
 }
 
 fn law_close(take law: LawDb) -> () waits {
@@ -796,8 +1049,15 @@ fn law_close(take law: LawDb) -> () waits {
     result.unwrap(store.close(take db))
 }
 
-fn law_barrier_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, phase: String, out: Stdout,
-    trace_sink: Telemetry) -> bool waits {
+fn law_barrier_cut(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    phase: String,
+    out: Stdout,
+    trace_sink: Telemetry,
+) -> bool waits {
     let mut law = law_open_at(d, c, r, tasks, phase == "init")
     if phase == "init" {
         let _ = law_signup(mut law)
@@ -813,11 +1073,28 @@ fn law_barrier_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, phase: String, out
         let cr: std.codec.Codec[Reply] = std.codec.of()
         let wire_key = result.unwrap(runner.attempt_key(code.describe(signup.activate), ca, cr))
         let raw = result.unwrap(encode(request))
-        let LawDb(db: take db, registered: take registered, handles: take handles,
-            triggers: take trigger_tables, ..) = take law
+        let LawDb(
+            db: take db,
+            registered: take registered,
+            handles: take handles,
+            triggers: take trigger_tables,
+            ..,
+        ) = take law
         result.unwrap(stdout.write(out, "ARM"))
-        let (take after, at, take response) = runner.journal_attempt_gate(take db, take registered,
-            take handles, trigger_tables, a, wire_key, raw, trace_sink)
+        let (
+            take after,
+            at,
+            take response,
+        ) = runner.journal_attempt_gate(
+            take db,
+            take registered,
+            take handles,
+            trigger_tables,
+            a,
+            wire_key,
+            raw,
+            trace_sink,
+        )
         let _ = take after
         if let Error(Poisoned(Other(125))) = response {
             result.unwrap(stdout.write(out, "DONE"))
@@ -830,8 +1107,10 @@ fn law_barrier_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, phase: String, out
     if triggers.number(a) != 2u64 || result.unwrap(signup.active(law.db, law.handles.app, 1u64)) {
         return false
     }
-    let absent: Result[Option[Result[(), signup.WriteError]], store.Error] = recorded(law.db,
-        law_steps(law.handles), StepId(run: id, index: 0u64))
+    let absent: Result[
+        Option[Result[(), signup.WriteError]],
+        store.Error,
+    ] = recorded(law.db, law_steps(law.handles), StepId(run: id, index: 0u64))
     if let Ok(None) = absent {} else {
         return false
     }
@@ -845,19 +1124,37 @@ fn law_barrier_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, phase: String, out
     live
 }
 
-fn law_park_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, phase: String, out: Stdout) ->
-    bool waits {
+fn law_park_cut(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    phase: String,
+    out: Stdout,
+) -> bool waits {
     let mut law = law_open_at(d, c, r, tasks, phase == "init")
     if phase == "init" {
         let capped_run = law_enroll(mut law, 1u64)
         let first = law_attempt(mut law, capped_run, string.as_bytes("r1"))
         let _ = law_transaction(mut law, first, 0u64, code.describe(law_bump), 1u64)
-        if let Capped = law_transaction(mut law, first, 1u64, code.describe(law_bump),
-            9u64) {} else {
+        if let Capped = law_transaction(
+            mut law,
+            first,
+            1u64,
+            code.describe(law_bump),
+            9u64,
+        ) {} else {
             return false
         }
-        if let Some(Cap) = result.unwrap(triggers.outcome(result.unwrap(store.reader(law.db, 0u64)),
-            store.snapshot(law.db), law.triggers, capped_run)) {} else {
+        if let Some(
+            Cap,
+        ) = result
+            .unwrap(triggers.outcome(
+            result.unwrap(store.reader(law.db, 0u64)),
+            store.snapshot(law.db),
+            law.triggers,
+            capped_run,
+        )) {} else {
             return false
         }
         let park = law_enroll(mut law, 1u64)
@@ -877,21 +1174,25 @@ fn law_park_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, phase: String, out: S
     let wake = triggers.due_time(pending)
     let snapshot = store.snapshot(law.db)
     let table: store.Table[u64, u64] = clone(law.handles.table)
-    if result.unwrap(store.get(result.unwrap(store.reader(law.db, 0u64)), snapshot, table, 0u64)) !=
-        Some(1u64) {
+    if result.unwrap(store.get(result.unwrap(store.reader(law.db, 0u64)), snapshot, table, 0u64))
+        != Some(1u64) {
         return false
     }
-    if result.unwrap(store.get(result.unwrap(store.reader(law.db, 0u64)), snapshot, table, 1u64)) !=
-        Some(wake) {
+    if result.unwrap(store.get(result.unwrap(store.reader(law.db, 0u64)), snapshot, table, 1u64))
+        != Some(wake) {
         return false
     }
     if phase == "write" {
         let early = store.next_call_info(law.db).at < wake
         let trigger_tables = view law.triggers
-        let tried = store.run(mut law.db, None, (store.copy_env(pending), store.copy_env(
-            trigger_tables)), fn(mut tx, call_env) -> Result[triggers.Started, triggers.Error] {
-            triggers.start(mut tx, call_env.1, call_env.0, string.as_bytes("r1"))
-        })
+        let tried = store.run(
+            mut law.db,
+            None,
+            (store.copy_env(pending), store.copy_env(trigger_tables)),
+            fn(mut tx, call_env) -> Result[triggers.Started, triggers.Error] {
+                triggers.start(mut tx, call_env.1, call_env.0, string.as_bytes("r1"))
+            },
+        )
         let refused = match tried {
             Ok(Aborted(store.Undone(value: NotDue, ticket: None))) => true,
             _ => false
@@ -907,10 +1208,15 @@ fn law_park_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, phase: String, out: S
         return false
     }
     law_finish(mut law, awoken, Returned(list.new()))
-    let remaining = result.unwrap(triggers.next_pending(result.unwrap(store.reader(law.db, 0u64)),
-        store.snapshot(law.db), law.triggers, fn(other: triggers.Id) -> bool {
-        false
-    }))
+    let remaining = result
+        .unwrap(triggers.next_pending(
+        result.unwrap(store.reader(law.db, 0u64)),
+        store.snapshot(law.db),
+        law.triggers,
+        fn(other: triggers.Id) -> bool {
+            false
+        },
+    ))
     let once = match remaining {
         None => true,
         _ => false
@@ -919,8 +1225,15 @@ fn law_park_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, phase: String, out: S
     once
 }
 
-pub fn journal_steps_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout,
-    trace_sink: Telemetry) -> Result[(), Exit] waits {
+pub fn journal_steps_main(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    argv: Args,
+    out: Stdout,
+    trace_sink: Telemetry,
+) -> Result[(), Exit] waits {
     let phase = option.unwrap(args.get(argv, 0u64))
     let scenario = option.unwrap(args.get(argv, 1u64))
     let passed = if scenario == "steps-park" {
@@ -948,8 +1261,11 @@ fn resend_expires_from_first_send(d: Dir, r: Random, tasks: Tasks) -> Result[(),
     clock.set_wall(mut wall, 1009)
     let second = law_attempt(mut recovered, id, b"r1")
     let send = code.describe(law_outside)
-    if let Doubt = law_control(mut recovered, second, Enter(outside_request(0, 6u64, send,
-        First))) {} else {
+    if let Doubt = law_control(
+        mut recovered,
+        second,
+        Enter(outside_request(0, 6u64, send, First)),
+    ) {} else {
         fail("reentry repeated an ambiguous send")
     }
     let retry = outside_request(0, 6u64, send, Resend(10))

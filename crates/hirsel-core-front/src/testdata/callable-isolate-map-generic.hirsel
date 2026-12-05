@@ -1,9 +1,11 @@
 // expect: run test() = 1 evaluator-only:cranelift,llvm
 // expect: run field_test() = 1 evaluator-only:cranelift,llvm
 fn outer[K: key, V](m: Map[K, V]) -> u64 {
-    match isolate(scoped fn() -> u64 {
-        map.len(m)
-    }) {
+    match isolate(
+        scoped fn() -> u64 {
+            map.len(m)
+        },
+    ) {
         Ok(Ok(n)) => n,
         _ => 0,
     }
@@ -14,12 +16,14 @@ fn outer_direct[K: key, V](m: Map[K, V]) -> u64 {
 }
 
 fn outer_get[K: key, V](m: Map[K, V], k: K) -> bool {
-    match isolate(scoped fn() -> bool {
-        match map.get(m, k) {
-            Some(_) => true,
-            None => false
-        }
-    }) {
+    match isolate(
+        scoped fn() -> bool {
+            match map.get(m, k) {
+                Some(_) => true,
+                None => false
+            }
+        },
+    ) {
         Ok(Ok(found)) => found,
         _ => false,
     }
@@ -30,9 +34,11 @@ type Holder[K: key, V] {
 }
 
 fn outer_field[K: key, V](h: Holder[K, V]) -> u64 {
-    match isolate(scoped fn() -> u64 {
-        map.len(h.table)
-    }) {
+    match isolate(
+        scoped fn() -> u64 {
+            map.len(h.table)
+        },
+    ) {
         Ok(Ok(n)) => n,
         _ => 0,
     }

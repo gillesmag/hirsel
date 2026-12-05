@@ -3,12 +3,26 @@ pub type BucketAccess: send {
     credentials: std.cred.Credentials
 }
 
-pub fn bucket_command(from: Dir, work: Dir, net: Net, tasks: Tasks, c: Clock, r: Random,
-    out: Stdout, err: Stderr, take dest: BucketAccess, take archive: Option[(BucketAccess, String)],
-    take source_place: Option[s3.Bucket], take host_stream: Option[s3.Bucket], level_name: String,
-    argv: Args) -> Result[(), Exit] waits {
-    let names = store.RestoreNamespaces(source_place: take source_place,
-        host_stream: take host_stream)
+pub fn bucket_command(
+    from: Dir,
+    work: Dir,
+    net: Net,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    out: Stdout,
+    err: Stderr,
+    take dest: BucketAccess,
+    take archive: Option[(BucketAccess, String)],
+    take source_place: Option[s3.Bucket],
+    take host_stream: Option[s3.Bucket],
+    level_name: String,
+    argv: Args,
+) -> Result[(), Exit] waits {
+    let names = store.RestoreNamespaces(
+        source_place: take source_place,
+        host_stream: take host_stream,
+    )
     let BucketAccess(location: take location, credentials: take creds) = take dest
     let mut dst = open_tool_bucket(net, tasks, c, r, take location, take creds, err)?
     let verb = operand(argv, 0)?
@@ -18,8 +32,9 @@ pub fn bucket_command(from: Dir, work: Dir, net: Net, tasks: Tasks, c: Clock, r:
         let claim = match store.verify_restored_bucket(mut dst, receipt, ARCHIVE_OP_MS) {
             Ok(take claim) => take claim,
             Error(Exists(detail)) => return refused(err, detail),
-            Error(NotCurrent(_)) => return refused(err,
-                "Bucket release differs from the restore receipt"),
+            Error(
+                NotCurrent(_),
+            ) => return refused(err, "Bucket release differs from the restore receipt"),
             Error(take e) => return archive_failure(err, e),
         }
         let mut raw: Bytes = list.new()
@@ -33,8 +48,15 @@ pub fn bucket_command(from: Dir, work: Dir, net: Net, tasks: Tasks, c: Clock, r:
         let BranchBoundary(branch_id, token) = target else {
             return Error(usage())
         }
-        return match store.published_bucket_restore(mut dst, token, branch_id, count_arg(argv, 5)?,
-            count_arg(argv, 6)?, attempt_arg(argv, 4)?, ARCHIVE_OP_MS) {
+        return match store.published_bucket_restore(
+            mut dst,
+            token,
+            branch_id,
+            count_arg(argv, 5)?,
+            count_arg(argv, 6)?,
+            attempt_arg(argv, 4)?,
+            ARCHIVE_OP_MS,
+        ) {
             Ok(Some(id)) => say(out, id_hex(id.hi, id.lo)),
             Ok(None) => say(out, "pending"),
             Error(e) => archive_failure(err, e),
@@ -53,13 +75,36 @@ pub fn bucket_command(from: Dir, work: Dir, net: Net, tasks: Tasks, c: Clock, r:
             return Error(usage())
         }
         let mut src = take client
-        return preview_bucket(work, tasks, c, r, out, err, mut src, parent, take dst, level_name,
-            names, target, argv)
+        return preview_bucket(
+            work,
+            tasks,
+            c,
+            r,
+            out,
+            err,
+            mut src,
+            parent,
+            take dst,
+            level_name,
+            names,
+            target,
+            argv,
+        )
     }
     let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     if verb == "plan-bucket" {
-        return match store.plan_bucket_restore(tasks, mut source, mut dst, names, work, c, options,
-            target, ARCHIVE_OP_MS, runner.restored_release) {
+        return match store.plan_bucket_restore(
+            tasks,
+            mut source,
+            mut dst,
+            names,
+            work,
+            c,
+            options,
+            target,
+            ARCHIVE_OP_MS,
+            runner.restored_release,
+        ) {
             Ok(take resolution) => selected_point(take resolution, err, out),
             Error(Store(e)) => archive_failure(err, e),
             Error(e) => refused(err, deploy_refusal(e)),
@@ -71,8 +116,21 @@ pub fn bucket_command(from: Dir, work: Dir, net: Net, tasks: Tasks, c: Clock, r:
     let BranchBoundary(_, _) = target else {
         return Error(usage())
     }
-    match store.restore_to_bucket(tasks, take source, mut dst, level_name, names, work, c, r,
-        options, target, attempt_arg(argv, 4)?, ARCHIVE_OP_MS, runner.restored_release) {
+    match store.restore_to_bucket(
+        tasks,
+        take source,
+        mut dst,
+        level_name,
+        names,
+        work,
+        c,
+        r,
+        options,
+        target,
+        attempt_arg(argv, 4)?,
+        ARCHIVE_OP_MS,
+        runner.restored_release,
+    ) {
         Ok(take receipt) => say(out, point_text(receipt.point, Some(receipt.child))?),
         Error(Store(e)) => archive_failure(err, e),
         Error(e) => refused(err, deploy_refusal(e)),

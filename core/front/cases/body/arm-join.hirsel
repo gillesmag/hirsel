@@ -22,7 +22,11 @@
 type Session = Session(u64)
 
 fn open(n: u64) -> Result[u64, u64] {
-    if n == 0 { Error(7) } else { Ok(n) }
+    if n == 0 {
+        Error(7)
+    } else {
+        Ok(n)
+    }
 }
 
 fn value(take o: Option[u64]) -> u64 {
@@ -39,22 +43,44 @@ fn settle(take r: Result[Session, u64]) -> u64 {
     }
 }
 
-fn none[T]() -> Option[T] { None }
+fn none[T]() -> Option[T] {
+    None
+}
 
 fn later(c: u64, x: u64) -> u64 {
-    let o = if c == 1 { None } else { Some(x) }
+    let o = if c == 1 {
+        None
+    } else {
+        Some(x)
+    }
     value(take o)
 }
 
 fn earlier(c: u64, x: u64) -> u64 {
-    let o = if c == 1 { Some(x) } else { None }
+    let o = if c == 1 {
+        Some(x)
+    } else {
+        None
+    }
     value(take o)
 }
 
 fn same(c: u64, x: u64) -> u64 {
-    let a = if c == 1 { None } else { Some(x) }
-    let b = if c == 0 { Some(x) } else { None }
-    if a == b { 1 } else { 0 }
+    let a = if c == 1 {
+        None
+    } else {
+        Some(x)
+    }
+    let b = if c == 0 {
+        Some(x)
+    } else {
+        None
+    }
+    if a == b {
+        1
+    } else {
+        0
+    }
 }
 
 fn opened(n: u64) -> u64 {
@@ -80,7 +106,11 @@ fn reversed(n: u64) -> u64 {
 
 fn nested(a: u64, b: u64, x: u64) -> u64 {
     let o = if a == 1 {
-        if b == 1 { None } else { None }
+        if b == 1 {
+            None
+        } else {
+            None
+        }
     } else {
         Some(x)
     }
@@ -88,7 +118,11 @@ fn nested(a: u64, b: u64, x: u64) -> u64 {
 }
 
 fn called(c: u64, x: u64) -> u64 {
-    let o = if c == 1 { none() } else { Some(x) }
+    let o = if c == 1 {
+        none()
+    } else {
+        Some(x)
+    }
     value(take o)
 }
 

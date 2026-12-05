@@ -15,9 +15,13 @@ fn pair[in r](take w: Writer[P, in r], x: String, y: String) -> Result[Child[P],
 }
 
 fn make(r: Region, x: String, y: String) -> Result[P in r, BuildError] {
-    match build_stream_in(r, bytes 64, fn(take w: Writer[P, in r]) -> Result[Child[P], BuildError] {
-        pair(take w, x, y)
-    }) {
+    match build_stream_in(
+        r,
+        bytes 64,
+        fn(take w: Writer[P, in r]) -> Result[Child[P], BuildError] {
+            pair(take w, x, y)
+        },
+    ) {
         Ok(take b) => Ok(finish(take b)),
         Error(e) => Error(e),
     }

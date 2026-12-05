@@ -74,107 +74,239 @@ fn schema_of[T](c: std.codec.Codec[T]) -> Bytes {
     take schema
 }
 
-fn fixture_entry[A](kind: runner.Kind, take identity: Bytes, args: std.codec.Codec[A],
-    take returned: Bytes, recovery: Option[runner.Recovery], args_fp: u64, result_fp: u64) ->
-    runner.Exported {
+fn fixture_entry[A](
+    kind: runner.Kind,
+    take identity: Bytes,
+    args: std.codec.Codec[A],
+    take returned: Bytes,
+    recovery: Option[runner.Recovery],
+    args_fp: u64,
+    result_fp: u64,
+) -> runner.Exported {
     let mut revision: Bytes = list.new()
     list.fill(mut revision, 32u64, 0u8)
-    runner.Exported(described: runner.Described(kind: kind, identity: take identity,
-        args: schema_of(args), result: take returned, recovery: recovery,
-        reply_max: runner.DEFAULT_REPLY_MAX, reads: if let Query = kind {
-        Some(Primary)
-    } else {
-        None
-    }), args_fp: args_fp, result_fp: result_fp, revision: take revision)
+    runner.Exported(
+        described: runner.Described(
+            kind: kind,
+            identity: take identity,
+            args: schema_of(args),
+            result: take returned,
+            recovery: recovery,
+            reply_max: runner.DEFAULT_REPLY_MAX,
+            reads: if let Query = kind {
+                Some(Primary)
+            } else {
+                None
+            },
+        ),
+        args_fp: args_fp,
+        result_fp: result_fp,
+        revision: take revision,
+    )
 }
 
 fn subscribed(op: String, path: String, entry: runner.Exported) -> runner.HttpDescribe {
     let key = runner.entry_key(view entry.described.identity, entry.args_fp, entry.result_fp, None)
-    runner.HttpDescribe(binding: runner.HttpBinding(op: clone(op), method: Get, path: clone(path),
-        entry: take key, fields: list.new(), mode: Subscribe, ok_status: 200u16,
-        error_status: 422u16, body_max: 0u64, arg_max: 4096u64, deadline_ms: 1000u64,
-        steps: 10000u64), defaults: list.new())
+    runner.HttpDescribe(
+        binding: runner.HttpBinding(
+            op: clone(op),
+            method: Get,
+            path: clone(path),
+            entry: take key,
+            fields: list.new(),
+            mode: Subscribe,
+            ok_status: 200u16,
+            error_status: 422u16,
+            body_max: 0u64,
+            arg_max: 4096u64,
+            deadline_ms: 1000u64,
+            steps: 10000u64,
+        ),
+        defaults: list.new(),
+    )
 }
 
 pub fn ts_frame_describe(out: Stdout) -> Result[(), Exit] waits {
     let value: std.codec.Codec[u64] = std.codec.of()
-    let toggle = fixture_entry(Compute, b"\x02fixture@1/main/toggle(take u64)->u64", value,
-        schema_of(value), None, 9007199254740993u64, 7u64)
-    let rows = result.unwrap(runner.query_result_schema(std.codec.of_unit(),
-        result.unwrap(runner.table_slot("rows", code.describe(rows_table)))))
+    let toggle = fixture_entry(
+        Compute,
+        b"\x02fixture@1/main/toggle(take u64)->u64",
+        value,
+        schema_of(value),
+        None,
+        9007199254740993u64,
+        7u64,
+    )
+    let rows = result
+        .unwrap(runner.query_result_schema(
+        std.codec.of_unit(),
+        result.unwrap(runner.table_slot("rows", code.describe(rows_table))),
+    ))
     let reply: std.codec.Codec[Result[Reply, Problem]] = std.codec.of()
-    let commit = fixture_entry(Transact,
+    let commit = fixture_entry(
+        Transact,
         b"\x02fixture@1/main/commit(take u64)->core@1/core/Result[fixture@1/main/Reply,fixture@1/main/Problem]",
-        value, schema_of(reply), Some(Recovered), 5u64, 9u64)
+        value,
+        schema_of(reply),
+        Some(Recovered),
+        5u64,
+        9u64,
+    )
     let mut slots: runner.Slots[EventTables] = runner.slots()
     result.unwrap(runner.slot(mut slots, "unit", code.describe(unit_table)))
     result.unwrap(runner.slot(mut slots, "option", code.describe(option_table)))
     let event_value: std.codec.Codec[EventValue] = std.codec.of()
-    let events = fixture_entry(Query, b"\x02fixture@1/main/events(take ())->EventValue",
-        std.codec.of_unit(), result.unwrap(runner.query_result_schema(event_value, slots)), None,
-        11u64, 12u64)
-    let feed_result = result.unwrap(runner.event_result_schema(std.codec.of_unit(),
-        (runner.slots() : runner.Slots[()]), (std.codec.of() : std.codec.Codec[u8])))
+    let events = fixture_entry(
+        Query,
+        b"\x02fixture@1/main/events(take ())->EventValue",
+        std.codec.of_unit(),
+        result.unwrap(runner.query_result_schema(event_value, slots)),
+        None,
+        11u64,
+        12u64,
+    )
+    let feed_result = result
+        .unwrap(runner.event_result_schema(
+        std.codec.of_unit(),
+        (runner.slots() : runner.Slots[()]),
+        (std.codec.of() : std.codec.Codec[u8]),
+    ))
     let feed_fp = std.codec.fingerprint_of(feed_result)
-    let feed = fixture_entry(Event, b"\x02fixture@1/main/feed(take ())->EventValue",
-        std.codec.of_unit(), take feed_result, None,
-        result.unwrap(std.codec.schema_fingerprint(std.codec.of_unit())), feed_fp)
+    let feed = fixture_entry(
+        Event,
+        b"\x02fixture@1/main/feed(take ())->EventValue",
+        std.codec.of_unit(),
+        take feed_result,
+        None,
+        result.unwrap(std.codec.schema_fingerprint(std.codec.of_unit())),
+        feed_fp,
+    )
     let mut bindings: List[runner.HttpDescribe] = list.new()
     list.push(mut bindings, subscribed("events", "/events", events))
     list.push(mut bindings, subscribed("feed", "/feed", feed))
     // A Stream binding of the Transact entry: the client law's own writes.
-    let commit_key = runner.entry_key(view commit.described.identity, commit.args_fp,
-        commit.result_fp, Some(Recovered))
-    list.push(mut bindings, runner.HttpDescribe(binding: runner.HttpBinding(op: "commit",
-        method: Post, path: "/commit", entry: take commit_key, fields: list.new(), mode: Stream,
-        ok_status: 200u16, error_status: 422u16, body_max: 4096u64, arg_max: 4096u64,
-        deadline_ms: 1000u64, steps: 10000u64), defaults: list.new()))
+    let commit_key = runner.entry_key(
+        view commit.described.identity,
+        commit.args_fp,
+        commit.result_fp,
+        Some(Recovered),
+    )
+    list.push(
+        mut bindings,
+        runner.HttpDescribe(
+            binding: runner.HttpBinding(
+                op: "commit",
+                method: Post,
+                path: "/commit",
+                entry: take commit_key,
+                fields: list.new(),
+                mode: Stream,
+                ok_status: 200u16,
+                error_status: 422u16,
+                body_max: 4096u64,
+                arg_max: 4096u64,
+                deadline_ms: 1000u64,
+                steps: 10000u64,
+            ),
+            defaults: list.new(),
+        ),
+    )
     let mut exported: List[runner.Exported] = list.new()
     list.push(mut exported, take toggle)
-    list.push(mut exported, fixture_entry(Query, b"\x02fixture@1/main/rows(take u32)->Bytes",
-        std.codec.of_u32(), take rows, None, 2u64, 3u64))
+    list.push(
+        mut exported,
+        fixture_entry(
+            Query,
+            b"\x02fixture@1/main/rows(take u32)->Bytes",
+            std.codec.of_u32(),
+            take rows,
+            None,
+            2u64,
+            3u64,
+        ),
+    )
     list.push(mut exported, take commit)
     list.push(mut exported, take events)
     list.push(mut exported, take feed)
     let mut revision: Bytes = list.new()
     list.fill(mut revision, 32u64, 0u8)
-    let description = runner.Describe(digest: raw("0102"), target: "t", n_place: 16777216u64,
-        revision: take revision, exported: take exported, tables: list.new(),
-        bindings: take bindings, hooks: list.new(), bucket_cutover: false, sizing: None)
+    let description = runner.Describe(
+        digest: raw("0102"),
+        target: "t",
+        n_place: 16777216u64,
+        revision: take revision,
+        exported: take exported,
+        tables: list.new(),
+        bindings: take bindings,
+        hooks: list.new(),
+        bucket_cutover: false,
+        sizing: None,
+    )
     match stdout.write_bytes(out, result.unwrap(runner.encode_describe(description))) {
         Ok(()) => Ok(()),
         Error(_) => Error(Exit(status: 1))
     }
 }
 
-const SAMPLE_GRANT: runner.CallCredit = runner.CallCredit(calls: 4u64, byte_count: 200u64,
-    share_calls: 3u32, share_bytes: 120u64)
+const SAMPLE_GRANT: runner.CallCredit = runner.CallCredit(
+    calls: 4u64,
+    byte_count: 200u64,
+    share_calls: 3u32,
+    share_bytes: 120u64,
+)
 
-const SAMPLE_WANT: runner.WindowWant = runner.WindowWant(calls: 2u32, byte_count: 140u64,
-    head_bytes: 90u32)
+const SAMPLE_WANT: runner.WindowWant = runner.WindowWant(
+    calls: 2u32,
+    byte_count: 140u64,
+    head_bytes: 90u32,
+)
 
 // expect: run ts_frame_vectors() = true
 pub fn ts_frame_vectors() -> bool {
-    if encoded(Ended(3u32, Abandoned)) != raw("070000000300000003000000") || encoded(
-        Ended(3u32, InDoubt)) != raw("070000000300000004000000") || encoded(
-        Ended(3u32, Refused(RequestMismatch))) != raw("07000000030000000200000006000000") ||
-        encoded(Ended(3u32, Refused(HistoryUnavailable))) != raw(
-        "07000000030000000200000007000000") {
+    if encoded(Ended(3u32, Abandoned)) != raw("070000000300000003000000")
+        || encoded(Ended(3u32, InDoubt)) != raw("070000000300000004000000")
+        || encoded(Ended(3u32, Refused(RequestMismatch))) != raw("07000000030000000200000006000000")
+        || encoded(Ended(3u32, Refused(HistoryUnavailable)))
+            != raw("07000000030000000200000007000000") {
         return false
     }
-    encoded(
-        Hello(list.new(), runner.WindowWant(calls: 0u32, byte_count: 0u64, head_bytes: 0u32), None)) ==
-        raw("00000000000000000000000000000000000000000000000000000000") && encoded(
-        runner.single_call(store.StreamId(t: 0u64, n: 7u64), 9007199254740993u64, 2u32, 3u32,
-        raw("ff"))) == raw(
-        "0100000001000000000000000000000007000000000000000100000000002000020000000300000001000000ff0000000000000000") &&
-        encoded(Batch(2u64, Holder, 0u64, list.new(), list.new(), list.new())) == raw(
-        "060000000200000000000000000000000000000000000000000000000000000000000000") && encoded(
-        Welcome(store.Caller(issuer: 2u8, subject: raw("aa")), 2u64, SAMPLE_GRANT, 256u32, 3u64,
-        list.new(), "t", 4u64, 5u64, 6u64, store.StoreId(hi: 0u64, lo: 0u64), 0u32)) == raw(
-        "040000000201000000aa02000000000000000400000000000000c8000000000000000300000078000000000000000001000003000000000000000000000001000000740400000000000000050000000000000006000000000000000000000000000000000000000000000000000000") &&
-        encoded(WindowRefused(2u64, 100u32, 90u32)) == raw(
-        "0e0000000200000000000000640000005a000000")
+    encoded(Hello(
+        list.new(),
+        runner.WindowWant(calls: 0u32, byte_count: 0u64, head_bytes: 0u32),
+        None,
+    ))
+        == raw("00000000000000000000000000000000000000000000000000000000")
+        && encoded(runner.single_call(
+            store.StreamId(t: 0u64, n: 7u64),
+            9007199254740993u64,
+            2u32,
+            3u32,
+            raw("ff"),
+        ))
+            == raw(
+                "0100000001000000000000000000000007000000000000000100000000002000020000000300000001000000ff0000000000000000",
+            )
+        && encoded(Batch(2u64, Holder, 0u64, list.new(), list.new(), list.new()))
+            == raw("060000000200000000000000000000000000000000000000000000000000000000000000")
+        && encoded(Welcome(
+            store.Caller(issuer: 2u8, subject: raw("aa")),
+            2u64,
+            SAMPLE_GRANT,
+            256u32,
+            3u64,
+            list.new(),
+            "t",
+            4u64,
+            5u64,
+            6u64,
+            store.StoreId(hi: 0u64, lo: 0u64),
+            0u32,
+        ))
+            == raw(
+                "040000000201000000aa02000000000000000400000000000000c8000000000000000300000078000000000000000001000003000000000000000000000001000000740400000000000000050000000000000006000000000000000000000000000000000000000000000000000000",
+            )
+        && encoded(WindowRefused(2u64, 100u32, 90u32))
+            == raw("0e0000000200000000000000640000005a000000")
 }
 
 fn ts_frame_bytes() -> String {
@@ -186,19 +318,50 @@ fn sample(i: u64, state: u64) -> runner.Frame {
     let id: u32 = int.truncate(i)
     let stream = store.StreamId(t: state, n: i)
     match i % 12 {
-        0 => Hello(singleton(runner.Want(identity: raw("03"), args_fp: state, result_fp: p,
-            recovery: Some(Recovered))), SAMPLE_WANT, None),
-        1 => runner.single_call(stream, p, int.truncate(state % 4), 123u32,
-            singleton(int.truncate(state))),
-        2 => Subscribe(id, 2u32, raw("07"), if i % 2 == 0 {
-            None
-        } else {
-            Some(raw("08"))
-        }, None, None),
+        0 => Hello(
+            singleton(runner.Want(
+                identity: raw("03"),
+                args_fp: state,
+                result_fp: p,
+                recovery: Some(Recovered),
+            )),
+            SAMPLE_WANT,
+            None,
+        ),
+        1 => runner.single_call(
+            stream,
+            p,
+            int.truncate(state % 4),
+            123u32,
+            singleton(int.truncate(state)),
+        ),
+        2 => Subscribe(
+            id,
+            2u32,
+            raw("07"),
+            if i % 2 == 0 {
+                None
+            } else {
+                Some(raw("08"))
+            },
+            None,
+            None,
+        ),
         3 => Unsubscribe(id),
-        4 => Welcome(store.Caller(issuer: 2u8, subject: raw("0102")), 4u64, SAMPLE_GRANT, 262144u32,
-            state, raw("03"), "t", 16777216u64, p, 5184000000u64, store.StoreId(hi: 0u64, lo: 0u64),
-            0u32),
+        4 => Welcome(
+            store.Caller(issuer: 2u8, subject: raw("0102")),
+            4u64,
+            SAMPLE_GRANT,
+            262144u32,
+            state,
+            raw("03"),
+            "t",
+            16777216u64,
+            p,
+            5184000000u64,
+            store.StoreId(hi: 0u64, lo: 0u64),
+            0u32,
+        ),
         5 => {
             let entry: runner.Entry = match state % 3 {
                 0 => Ready(id),
@@ -232,8 +395,13 @@ fn sample(i: u64, state: u64) -> runner.Frame {
                 2 => Refused(RequestMismatch),
                 _ => Refused(HistoryUnavailable)
             }
-            Reset(state, Holder, 0u64,
-                singleton(runner.Done(stream: stream, p: p, outcome: take outcome)), list.new())
+            Reset(
+                state,
+                Holder,
+                0u64,
+                singleton(runner.Done(stream: stream, p: p, outcome: take outcome)),
+                list.new(),
+            )
         },
         9 => Window(state, SAMPLE_WANT, 1u64, 50u64),
         10 => Credit(state, SAMPLE_GRANT),

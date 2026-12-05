@@ -5,8 +5,11 @@ pub type HistoryWitness =
 
 // A fresh head for the same Store and holder must put the missing entry
 // strictly below its floor before a reader can attribute absence to reclaim.
-fn witness_entry_release(witness: HistoryHead, file: String, seq: u64) -> Result[(),
-    types.Failure] {
+fn witness_entry_release(
+    witness: HistoryHead,
+    file: String,
+    seq: u64,
+) -> Result[(), types.Failure] {
     if seq >= witness.floor {
         return Error(format.disk_fault(file, 0, Absent))
     }
@@ -15,9 +18,15 @@ fn witness_entry_release(witness: HistoryHead, file: String, seq: u64) -> Result
 
 // A missing pack, manifest or chunk belongs to the checkpoint that named
 // it. Checking another retained locator would answer for a different capture.
-pub fn history_witness(mut client: s3.Client, capture: HistoryHead, claim: Option[(HistoryPair,
-    Option[u64])], file: String, missing_seq: Option[u64], mut observed: Bytes, deadline: u64) ->
-    Result[HistoryWitness, types.Failure] waits {
+pub fn history_witness(
+    mut client: s3.Client,
+    capture: HistoryHead,
+    claim: Option[(HistoryPair, Option[u64])],
+    file: String,
+    missing_seq: Option[u64],
+    mut observed: Bytes,
+    deadline: u64,
+) -> Result[HistoryWitness, types.Failure] waits {
     // Unbounded: retries until its deadline passes.
     while s3.deadline_after_ms(client, 0) < deadline forever {
         let _ = history_fetch_serving_head(mut client, mut observed, deadline)?
@@ -60,8 +69,11 @@ pub fn history_witness(mut client: s3.Client, capture: HistoryHead, claim: Optio
 
 // Only the apply worker publishes its verified HEAD and MARK. A floor lookup
 // can load several older checkpoints without selecting any of their MARKs.
-pub fn observe_checkpoint(mut source: ObjectPackRead, head: HistoryHead, mark: HistoryMark) ->
-    Result[(), types.Failure] {
+pub fn observe_checkpoint(
+    mut source: ObjectPackRead,
+    head: HistoryHead,
+    mark: HistoryMark,
+) -> Result[(), types.Failure] {
     if !source.following {
         return Ok(())
     }
@@ -70,20 +82,33 @@ pub fn observe_checkpoint(mut source: ObjectPackRead, head: HistoryHead, mark: H
         return publish_checkpoint(shared.apply, take next)
     }
     let value = checkpoint_observation(head, mark.retained)?
-    source.observed = Some(manifest.disk_allocation(scoped fn() -> Result[pages.BucketObservations,
-        types.Failure] {
-        let place = s3.bucket_config(source.client)
-        Ok(pages.BucketObservations(namespace: arc.new(
-            (string.from(place.bucket), string.from(place.prefix), head.authority_kind)),
-            apply: latest.new(arc.share(value)), missing: latest.new(arc.share(value))))
-    })?)
+    source
+        .observed = Some(
+        manifest.disk_allocation(
+            scoped fn() -> Result[pages.BucketObservations, types.Failure] {
+                let place = s3.bucket_config(source.client)
+                Ok(pages.BucketObservations(
+                    namespace: arc
+                        .new((
+                        string.from(place.bucket),
+                        string.from(place.prefix),
+                        head.authority_kind,
+                    )),
+                    apply: latest.new(arc.share(value)),
+                    missing: latest.new(arc.share(value)),
+                ))
+            },
+        )?,
+    )
     Ok(())
 }
 
 // A journal suffix can reuse a previously verified immutable MARK. A new
 // checkpoint needs its own MARK before any admission or freshness decision.
-pub fn observe_follow_head(mut source: ObjectPackRead, head: HistoryHead) -> Result[(),
-    types.Failure] waits {
+pub fn observe_follow_head(
+    mut source: ObjectPackRead,
+    head: HistoryHead,
+) -> Result[(), types.Failure] waits {
     let Some(shared) = view source.observed else {
         return Ok(())
     }
@@ -99,27 +124,50 @@ pub fn observe_follow_head(mut source: ObjectPackRead, head: HistoryHead) -> Res
     publish_checkpoint(shared.apply, checkpoint_observation(head, mark.retained)?)
 }
 
-fn checkpoint_observation(head: HistoryHead, retained: List[pages.HistoryRef]) -> Result[Arc[
-    pages.RetainedCheckpoints], types.Failure] {
-    manifest.disk_allocation(scoped fn() -> Result[Arc[pages.RetainedCheckpoints], types.Failure] {
-        Ok(arc.new(pages.RetainedCheckpoints(store: head.store, activation: head.activation,
-            binding: head.binding, epoch: head.pair.epoch, holder: head.pair.holder,
-            tip: head.entry, floor: head.floor, checkpoint: head.checkpoint, older: clone(
-            retained))))
-    })
+fn checkpoint_observation(
+    head: HistoryHead,
+    retained: List[pages.HistoryRef],
+) -> Result[Arc[pages.RetainedCheckpoints], types.Failure] {
+    manifest.disk_allocation(
+        scoped fn() -> Result[Arc[pages.RetainedCheckpoints], types.Failure] {
+            Ok(arc
+                .new(pages.RetainedCheckpoints(
+                store: head.store,
+                activation: head.activation,
+                binding: head.binding,
+                epoch: head.pair.epoch,
+                holder: head.pair.holder,
+                tip: head.entry,
+                floor: head.floor,
+                checkpoint: head.checkpoint,
+                older: clone(retained),
+            )))
+        },
+    )
 }
 
-fn publish_checkpoint(slot: Latest[pages.RetainedCheckpoints], take next: Arc[
-    pages.RetainedCheckpoints]) -> Result[(), types.Failure] {
+fn publish_checkpoint(
+    slot: Latest[pages.RetainedCheckpoints],
+    take next: Arc[pages.RetainedCheckpoints],
+) -> Result[(), types.Failure] {
     pages.check_observation_order(latest.read(slot), next)?
     latest.publish(slot, take next)
     Ok(())
 }
 
-fn witness_bytes(opener: s3.Opener, name: String, capacity: u64, due: u64) -> Result[Bytes,
-    types.Failure] waits {
-    let request = s3.GetRange(key: string.from(name), lo: 0, hi: 18446744073709551615u64,
-        buffer: manifest.disk_read_buffer(capacity)?, deadline: due)
+fn witness_bytes(
+    opener: s3.Opener,
+    name: String,
+    capacity: u64,
+    due: u64,
+) -> Result[Bytes, types.Failure] waits {
+    let request = s3.GetRange(
+        key: string.from(name),
+        lo: 0,
+        hi: 18446744073709551615u64,
+        buffer: manifest.disk_read_buffer(capacity)?,
+        deadline: due,
+    )
     let (take outcome, take raw) = s3.read_range(opener, take request)
     match take outcome {
         Ok(meta) if meta.size == list.len(raw) && meta.etag.len != 0 => Ok(take raw),
@@ -128,23 +176,31 @@ fn witness_bytes(opener: s3.Opener, name: String, capacity: u64, due: u64) -> Re
     }
 }
 
-pub fn refresh_missing_capture(opener: s3.Opener, op_ms: u64, owner: types.StoreKey,
-    observed: pages.BucketObservations) -> Result[(), types.Failure] waits {
+pub fn refresh_missing_capture(
+    opener: s3.Opener,
+    op_ms: u64,
+    owner: types.StoreKey,
+    observed: pages.BucketObservations,
+) -> Result[(), types.Failure] waits {
     let due = s3.opener_deadline_ms(opener, op_ms)
     let next = read_retained_checkpoints(opener, owner, observed, due)?
     publish_checkpoint(observed.missing, take next)
 }
 
-pub fn read_retained_checkpoints(opener: s3.Opener, owner: types.StoreKey,
-    observed: pages.BucketObservations, due: u64) -> Result[Arc[pages.RetainedCheckpoints],
-    types.Failure] waits {
+pub fn read_retained_checkpoints(
+    opener: s3.Opener,
+    owner: types.StoreKey,
+    observed: pages.BucketObservations,
+    due: u64,
+) -> Result[Arc[pages.RetainedCheckpoints], types.Failure] waits {
     // Unbounded: retries until its deadline passes.
     while s3.opener_deadline_ms(opener, 0) < due forever {
         let bytes_in = witness_bytes(opener, "head", HISTORY_HEAD_LIMIT, due)?
         let (take capture, _) = history_decode_head_attach(bytes_in)?
         manifest.check_expected_store(Some(owner), capture.head.store)?
-        if capture.config.place.bucket != observed.namespace.0 || capture.config.place.prefix !=
-            observed.namespace.1 || capture.head.authority_kind != observed.namespace.2 {
+        if capture.config.place.bucket != observed.namespace.0
+            || capture.config.place.prefix != observed.namespace.1
+            || capture.head.authority_kind != observed.namespace.2 {
             return Error(Foreign)
         }
         let head = capture.head

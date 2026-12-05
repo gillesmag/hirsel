@@ -4,9 +4,11 @@ type HttpLawJson {
 }
 
 fn http_law_emit(c: Clock, plan: std.json.JsonPlan, binary: Bytes) -> HttpLawJson waits {
-    let measured = result.unwrap(result.unwrap(bound bytes 0u64 {
-        std.json.wire_length(plan, plan.root, binary)
-    }))
+    let measured = result.unwrap(result.unwrap(
+        bound bytes 0u64 {
+            std.json.wire_length(plan, plan.root, binary)
+        },
+    ))
     let mut chunk: Bytes = list.with_capacity(7u64)
     let mut payload: Bytes = list.with_capacity(measured)
     let flush = scoped fn(piece: Bytes) -> bool waits {
@@ -30,8 +32,13 @@ fn http_law_json_plan[T: codec](ca: std.codec.Codec[T]) -> std.json.JsonPlan {
     result.unwrap(std.json.prepare_schema(result.unwrap(std.codec.describe(ca)), Strict))
 }
 
-fn http_law_round_trip(c: Clock, plan: std.json.JsonPlan, input: String, binary: Bytes,
-    canonical: Bytes) waits {
+fn http_law_round_trip(
+    c: Clock,
+    plan: std.json.JsonPlan,
+    input: String,
+    binary: Bytes,
+    canonical: Bytes,
+) waits {
     let mut from_input: Bytes = list.new()
     result.unwrap(std.json.wire_bytes(mut from_input, plan, input))
     if from_input != binary {
@@ -53,25 +60,50 @@ fn http_law_round_trip(c: Clock, plan: std.json.JsonPlan, input: String, binary:
 fn test_l12(c: Clock) -> Result[(), ()] waits {
     let one: std.codec.Codec[HttpLawArg] = std.codec.of()
     let corpus = http_law_json_plan(one)
-    http_law_round_trip(c, corpus, "{\"request\":\"Unit\"}", b"\x00\x00\x00\x00",
-        b"{\"request\":\"Unit\"}")
-    http_law_round_trip(c, corpus,
+    http_law_round_trip(
+        c,
+        corpus,
+        "{\"request\":\"Unit\"}",
+        b"\x00\x00\x00\x00",
+        b"{\"request\":\"Unit\"}",
+    )
+    http_law_round_trip(
+        c,
+        corpus,
         "{\"request\":{\"Collections\":[\"AP8=\",[1,256],[[\"9\",null],[\"-0\",null],[\"2\",null]]]}}",
         b"\x02\x00\x00\x00\x02\x00\x00\x00\x00\xff\x02\x00\x00\x00\x01\x00\x00\x01\x03\x00\x00\x00\x01\x00\x00\x009\x02\x00\x00\x00-0\x01\x00\x00\x002",
-        b"{\"request\":{\"Collections\":[\"AP8=\",[1,256],[[\"9\",null],[\"-0\",null],[\"2\",null]]]}}")
-    http_law_round_trip(c, corpus, "{\"request\":{\"Optional\":null}}",
-        b"\x03\x00\x00\x00\x00\x00\x00\x00", b"{\"request\":{\"Optional\":null}}")
-    http_law_round_trip(c, corpus, "{\"request\":{\"ResultValue\":{\"error\":\"x\"}}}",
+        b"{\"request\":{\"Collections\":[\"AP8=\",[1,256],[[\"9\",null],[\"-0\",null],[\"2\",null]]]}}",
+    )
+    http_law_round_trip(
+        c,
+        corpus,
+        "{\"request\":{\"Optional\":null}}",
+        b"\x03\x00\x00\x00\x00\x00\x00\x00",
+        b"{\"request\":{\"Optional\":null}}",
+    )
+    http_law_round_trip(
+        c,
+        corpus,
+        "{\"request\":{\"ResultValue\":{\"error\":\"x\"}}}",
         b"\x04\x00\x00\x00\x01\x00\x00\x00\x01\x00\x00\x00x",
-        b"{\"request\":{\"ResultValue\":{\"error\":\"x\"}}}")
-    http_law_round_trip(c, corpus, "{\"request\":{\"Validated\":9}}", b"\x05\x00\x00\x00\x09",
-        b"{\"request\":{\"Validated\":9}}")
+        b"{\"request\":{\"ResultValue\":{\"error\":\"x\"}}}",
+    )
+    http_law_round_trip(
+        c,
+        corpus,
+        "{\"request\":{\"Validated\":9}}",
+        b"\x05\x00\x00\x00\x09",
+        b"{\"request\":{\"Validated\":9}}",
+    )
     let scalars: std.codec.Codec[HttpLawScalars] = std.codec.of()
     let scalar_plan = http_law_json_plan(scalars)
-    http_law_round_trip(c, scalar_plan,
+    http_law_round_trip(
+        c,
+        scalar_plan,
         "{\"text\":\"h\\u00e9\",\"double\":\"NaN\",\"single\":-0,\"h\":\"-4\",\"g\":-3,\"f\":-2,\"e\":-1,\"d\":\"9007199254740993\",\"c\":305419896,\"b\":4660,\"a\":255,\"scalar\":\"\\u03bb\",\"flag\":true,\"unit\":null}",
         b"\x01\xbb\x03\x00\x00\xff\x34\x12\x78\x56\x34\x12\x01\x00\x00\x00\x00\x00\x20\x00\xff\xfe\xff\xfd\xff\xff\xff\xfc\xff\xff\xff\xff\xff\xff\xff\x00\x00\x00\x80\x00\x00\x00\x00\x00\x00\xf8\x7f\x03\x00\x00\x00h\xc3\xa9",
-        b"{\"unit\":null,\"flag\":true,\"scalar\":\"\xce\xbb\",\"a\":255,\"b\":4660,\"c\":305419896,\"d\":\"9007199254740993\",\"e\":-1,\"f\":-2,\"g\":-3,\"h\":\"-4\",\"single\":-0,\"double\":\"NaN\",\"text\":\"h\xc3\xa9\"}")
+        b"{\"unit\":null,\"flag\":true,\"scalar\":\"\xce\xbb\",\"a\":255,\"b\":4660,\"c\":305419896,\"d\":\"9007199254740993\",\"e\":-1,\"f\":-2,\"g\":-3,\"h\":\"-4\",\"single\":-0,\"double\":\"NaN\",\"text\":\"h\xc3\xa9\"}",
+    )
     let f32_codec: std.codec.Codec[f32] = std.codec.of()
     let f32_plan = http_law_json_plan(f32_codec)
     // The decimal is just above the f32 midpoint. Rounding to f64 first
@@ -129,18 +161,33 @@ fn http_law_unit[A: codec](take _arg: A) -> Result[(), Capacity] {
     Ok(())
 }
 
-fn http_law_check_shape[A: codec](definition: StaticFn[fn(take A) -> Result[(), Capacity]],
-    field: String, expected: u8) {
+fn http_law_check_shape[A: codec](
+    definition: StaticFn[fn(take A) -> Result[(), Capacity]],
+    field: String,
+    expected: u8,
+) {
     let mut r: Registry[(), ()] = registry()
     result.unwrap(compute(mut r, definition, 65536u64, DEFAULT_STEPS))
     let k = http_law_key(r.t.exported[0u64])
     let mut inputs: List[FieldSource] = list.with_capacity(1u64)
     list.push(mut inputs, FieldSource(field: string.from(field), source: Body))
-    let binding = HttpBinding(op: "check", method: Post, path: "/check", entry: take k,
-        fields: take inputs, mode: Read, ok_status: 200u16, error_status: 422u16,
-        body_max: 65536u64, arg_max: 65536u64, deadline_ms: 1000u64, steps: DEFAULT_STEPS)
-    if let Error(InvalidBinding(BindError(check: Shape(_, issue), ..))) = bind(mut r,
-        take binding) {
+    let binding = HttpBinding(
+        op: "check",
+        method: Post,
+        path: "/check",
+        entry: take k,
+        fields: take inputs,
+        mode: Read,
+        ok_status: 200u16,
+        error_status: 422u16,
+        body_max: 65536u64,
+        arg_max: 65536u64,
+        deadline_ms: 1000u64,
+        steps: DEFAULT_STEPS,
+    )
+    if let Error(
+        InvalidBinding(BindError(check: Shape(_, issue), ..)),
+    ) = bind(mut r, take binding) {
         if issue == expected {
             return
         }
@@ -158,12 +205,15 @@ fn http_law_within_bound(c: Clock, plan: std.json.JsonPlan, binary: Bytes) waits
 
 @test
 fn test_l13(c: Clock) -> Result[(), ()] waits {
-    let nested_option: StaticFn[fn(take HttpLawDoubleOption) -> Result[(), Capacity]] =
-        code.describe(http_law_unit)
-    let empty_items: StaticFn[fn(take HttpLawEmptyList) -> Result[(), Capacity]] = code.describe(
-        http_law_unit)
-    let empty_pairs: StaticFn[fn(take HttpLawEmptyMap) -> Result[(), Capacity]] = code.describe(
-        http_law_unit)
+    let nested_option: StaticFn[
+        fn(take HttpLawDoubleOption) -> Result[(), Capacity],
+    ] = code.describe(http_law_unit)
+    let empty_items: StaticFn[
+        fn(take HttpLawEmptyList) -> Result[(), Capacity],
+    ] = code.describe(http_law_unit)
+    let empty_pairs: StaticFn[
+        fn(take HttpLawEmptyMap) -> Result[(), Capacity],
+    ] = code.describe(http_law_unit)
     http_law_check_shape(nested_option, "nested", 2u8)
     http_law_check_shape(empty_items, "entries", 3u8)
     http_law_check_shape(empty_pairs, "entries", 4u8)
@@ -173,21 +223,23 @@ fn test_l13(c: Clock) -> Result[(), ()] waits {
     broken.op = "duplicate"
     broken.path = "/duplicate"
     list.push(mut broken.fields, FieldSource(field: "request", source: Query))
-    if let Error(InvalidBinding(BindError(check: Fields, ..))) = bind(mut registered,
-        take broken) {} else {
+    if let Error(
+        InvalidBinding(BindError(check: Fields, ..)),
+    ) = bind(mut registered, take broken) {} else {
         fail("L13 accepted multiple sources for one field")
     }
     let blank: std.codec.Codec[HttpLawBlank] = std.codec.of()
     http_law_within_bound(c, http_law_json_plan(blank), b"")
-    let tuple: std.codec.Codec[((), (
-        (),
-    ))] = std.codec.of()
+    let tuple: std.codec.Codec[((), ((),))] = std.codec.of()
     let tuple_plan = http_law_json_plan(tuple)
     http_law_round_trip(c, tuple_plan, "[null,[null]]", b"", b"[null,[null]]")
     http_law_within_bound(c, tuple_plan, b"")
     let map_of_unit: std.codec.Codec[Map[String, ()]] = std.codec.of()
-    http_law_within_bound(c, http_law_json_plan(map_of_unit),
-        b"\x02\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00x")
+    http_law_within_bound(
+        c,
+        http_law_json_plan(map_of_unit),
+        b"\x02\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00x",
+    )
     let recursive: std.codec.Codec[HttpLawLongVariant] = std.codec.of()
     let plan = http_law_json_plan(recursive)
     let mut binary: Bytes = list.new()
@@ -246,8 +298,8 @@ fn http_law_key_projection(c: Clock) waits {
     }
     list.clear(mut canonical)
     result.unwrap(canonical_http_key(other_key, other_codec, other, mut canonical))
-    if http_law_emit(c, http_law_json_plan(other_codec), canonical).payload !=
-        b"{\"partition\":9}" {
+    if http_law_emit(c, http_law_json_plan(other_codec), canonical).payload
+        != b"{\"partition\":9}" {
         fail("L13 lost the partition field name")
     }
     let mut ordered_schema: Bytes = list.new()
@@ -260,19 +312,49 @@ fn http_law_key_projection(c: Clock) waits {
     let mut first_json: Bytes = list.new()
     result.unwrap(std.codec.schema(first_codec, mut first_json))
     let mut declared: List[SlotSchema] = list.with_capacity(1u64)
-    list.push(mut declared, SlotSchema(name: "key", kind: Table(), key: take ordered_schema,
-        key_json: take first_json, value: b"\x03\x00\x00\x00\x00\x00"))
+    list.push(
+        mut declared,
+        SlotSchema(
+            name: "key",
+            kind: Table(),
+            key: take ordered_schema,
+            key_json: take first_json,
+            value: b"\x03\x00\x00\x00\x00\x00",
+        ),
+    )
     let mut value: Bytes = list.new()
     result.unwrap(std.codec.schema(std.codec.of_unit(), mut value))
     let schema = result.unwrap(encode_query_schema(clone(value), clone(declared)))
     let mut exports: List[Exported] = list.with_capacity(1u64)
-    list.push(mut exports, Exported(described: Described(kind: Query, identity: b"key-schema",
-        args: list.new(), result: clone(schema), recovery: None, reply_max: DEFAULT_REPLY_MAX,
-        reads: Some(Primary)), args_fp: 0u64, result_fp: std.codec.fingerprint_of(schema),
-        revision: list.new()))
-    let mut description = Describe(digest: list.new(), target: "", n_place: 65536u64,
-        revision: b"11111111111111111111111111111111", exported: take exports, tables: list.new(),
-        bindings: list.new(), hooks: list.new(), bucket_cutover: false, sizing: None)
+    list.push(
+        mut exports,
+        Exported(
+            described: Described(
+                kind: Query,
+                identity: b"key-schema",
+                args: list.new(),
+                result: clone(schema),
+                recovery: None,
+                reply_max: DEFAULT_REPLY_MAX,
+                reads: Some(Primary),
+            ),
+            args_fp: 0u64,
+            result_fp: std.codec.fingerprint_of(schema),
+            revision: list.new(),
+        ),
+    )
+    let mut description = Describe(
+        digest: list.new(),
+        target: "",
+        n_place: 65536u64,
+        revision: b"11111111111111111111111111111111",
+        exported: take exports,
+        tables: list.new(),
+        bindings: list.new(),
+        hooks: list.new(),
+        bucket_cutover: false,
+        sizing: None,
+    )
     let original_digest = result.unwrap(identity_digest(description))
     list.clear(mut declared[0u64].key_json)
     result.unwrap(std.codec.schema(other_codec, mut declared[0u64].key_json))
@@ -285,8 +367,11 @@ fn http_law_key_projection(c: Clock) waits {
     let display_key: std.codec.Key[HttpDisplayKey] = std.codec.key_of()
     let display_codec: std.codec.Codec[HttpDisplayKey] = std.codec.of()
     let mut ordered: Bytes = list.new()
-    std.codec.encode_key(display_key, mut ordered,
-        HttpDisplayKey(sort: "ignored", label: "displayed"))
+    std.codec.encode_key(
+        display_key,
+        mut ordered,
+        HttpDisplayKey(sort: "ignored", label: "displayed"),
+    )
     list.clear(mut canonical)
     result.unwrap(canonical_http_key(display_key, display_codec, ordered, mut canonical))
     if http_law_emit(c, http_law_json_plan(display_codec), canonical).payload != b"\"displayed\"" {
@@ -315,14 +400,18 @@ fn key_wire_slots() -> Slots[KeyWireTables] {
 
 fn key_wire_query(_tx: store.Tx, h: KeyWireTables, take _arg: ()) -> Result[Answer[()], Capacity] {
     let mut visible = covers()
-    cover(mut visible, "rows", h.rows, Unbounded, Unbounded) ?=> |_| Capacity(requested: 1u64,
-        available: 0u64)
+    cover(mut visible, "rows", h.rows, Unbounded, Unbounded)
+        ?=> |_| Capacity(requested: 1u64, available: 0u64)
     Ok(Answer(value: (), covers: take visible))
 }
 
 // Writes 256 before 1, so key order differs from write order.
-fn key_wire_insert(mut tx: store.Tx, h: KeyWireTables, _caller: Caller, take _arg: ()) -> Result[(),
-    ()] {
+fn key_wire_insert(
+    mut tx: store.Tx,
+    h: KeyWireTables,
+    _caller: Caller,
+    take _arg: (),
+) -> Result[(), ()] {
     store.put(mut tx, h.rows, 256u64, ()) ?=> |_| ()
     store.put(mut tx, h.rows, 1u64, ()) ?=> |_| ()
     Ok(())
@@ -341,21 +430,37 @@ fn key_wire_insert_key() -> Bytes {
     client.entry_key(client.transact_entry(code.describe(key_wire_insert)))
 }
 
-fn key_wire_post(req: std.http.Request, _scratch: Region, mut _resp: std.http.Responder,
-    context: Ctx) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+fn key_wire_post(
+    req: std.http.Request,
+    _scratch: Region,
+    mut _resp: std.http.Responder,
+    context: Ctx,
+) -> Result[std.http.Outcome, std.http.HandlerError] waits {
     let Some(stream) = http_request_identity(req) else {
         return Ok(Reply(http_identity_refusal()?))
     }
-    let outcome = ctx.call(context, CallWant(key: key_wire_insert_key(), stream: stream.0,
-        p: stream.1, arg: list.new(), deadline_ms: 1000u32))
+    let outcome = ctx.call(
+        context,
+        CallWant(
+            key: key_wire_insert_key(),
+            stream: stream.0,
+            p: stream.1,
+            arg: list.new(),
+            deadline_ms: 1000u32,
+        ),
+    )
     let Returned(_) = outcome else {
         fail("the insert did not commit")
     }
     std.http.empty_reply(201u16, false)
 }
 
-fn key_wire_subscribe(_req: std.http.Request, _scratch: Region, mut _resp: std.http.Responder,
-    context: Ctx) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+fn key_wire_subscribe(
+    _req: std.http.Request,
+    _scratch: Region,
+    mut _resp: std.http.Responder,
+    context: Ctx,
+) -> Result[std.http.Outcome, std.http.HandlerError] waits {
     ctx.subscribe(context, key_wire_query_key(), list.new())
 }
 
@@ -363,19 +468,25 @@ fn key_wire_subscribe(_req: std.http.Request, _scratch: Region, mut _resp: std.h
 // order the batch carries them.
 fn key_wire_render(batch: HttpRenderBatch, _previous: Bytes) -> HttpRendered {
     let mut text = string.from("data: ")
-    string.push(mut text, if batch.complete {
-        "C"
-    } else {
-        "D"
-    })
+    string.push(
+        mut text,
+        if batch.complete {
+            "C"
+        } else {
+            "D"
+        },
+    )
     let mut first = true
-    ctx.rows(batch, scoped fn(row: HttpRenderRow) {
-        if !first {
-            string.push(mut text, ",")
-        }
-        first = false
-        std.hex.encode(mut text, row.key)
-    })
+    ctx.rows(
+        batch,
+        scoped fn(row: HttpRenderRow) {
+            if !first {
+                string.push(mut text, ",")
+            }
+            first = false
+            std.hex.encode(mut text, row.key)
+        },
+    )
     string.push(mut text, "\n\n")
     HttpRendered(image: b"i", event: string.into_bytes(take text))
 }
@@ -396,40 +507,106 @@ fn key_wire_mint(_seed: (), _h: KeyWireTables, _request: ()) -> Result[(), Capac
 /// oracle: the ordered u64 key is 8 big-endian bytes (STORE key codec), written by hand:
 /// 1 is `0000000000000001`, 256 is `0000000000000100`, and rows come in that key order.
 @test
-fn http_renderer_rows_carry_ordered_store_keys(c: Clock, r: Random, tasks: Tasks, n: Net,
-    trace_sink: Telemetry) -> Result[(), ()] waits {
+fn http_renderer_rows_carry_ordered_store_keys(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     let mut managed: List[HttpHandlerRoute[()]] = list.new()
     let mut calls: List[Bytes] = list.new()
     list.push(mut calls, key_wire_insert_key())
-    list.push(mut managed, HttpHandlerRoute(method: "POST", path: "/insert",
-        handler: Scoped(key_wire_post), calls: take calls, reads: list.new(),
-        subscriptions: list.new(), renderer: None, stream_bytes: None, arg_max: 4096u64,
-        body_max: Some(0u64), steps: None))
+    list.push(
+        mut managed,
+        HttpHandlerRoute(
+            method: "POST",
+            path: "/insert",
+            handler: Scoped(key_wire_post),
+            calls: take calls,
+            reads: list.new(),
+            subscriptions: list.new(),
+            renderer: None,
+            stream_bytes: None,
+            arg_max: 4096u64,
+            body_max: Some(0u64),
+            steps: None,
+        ),
+    )
     let mut watched: List[Bytes] = list.new()
     list.push(mut watched, key_wire_query_key())
-    let renderer = HttpRenderer(allowance: 4096u64, steps: DEFAULT_STEPS, render: key_wire_render,
-        withdraw: arc.new(std.http.copy_bytes(b"event: reset\ndata: withdrawn\n\n")))
-    list.push(mut managed, HttpHandlerRoute(method: "GET", path: "/keys",
-        handler: Scoped(key_wire_subscribe), calls: list.new(), reads: list.new(),
-        subscriptions: take watched, renderer: Some(take renderer), stream_bytes: None,
-        arg_max: 4096u64, body_max: Some(0u64), steps: None))
+    let renderer = HttpRenderer(
+        allowance: 4096u64,
+        steps: DEFAULT_STEPS,
+        render: key_wire_render,
+        withdraw: arc.new(std.http.copy_bytes(b"event: reset\ndata: withdrawn\n\n")),
+    )
+    list.push(
+        mut managed,
+        HttpHandlerRoute(
+            method: "GET",
+            path: "/keys",
+            handler: Scoped(key_wire_subscribe),
+            calls: list.new(),
+            reads: list.new(),
+            subscriptions: take watched,
+            renderer: Some(take renderer),
+            stream_bytes: None,
+            arg_max: 4096u64,
+            body_max: Some(0u64),
+            steps: None,
+        ),
+    )
     let mint = Mint(seed: (), mint: key_wire_mint, mint_bytes: 8192u64, mint_steps: DEFAULT_STEPS)
-    let config: PlaceConfig[(), KeyWireTables, (), ()] = PlaceConfig(startup: None,
-        backing: memory_backing(), sizes: store.default_settings(), selection: Current(0u64),
-        place: code.describe(key_wire_place), n_place: HTTP_LAW_PLACE_BYTES,
+    let config: PlaceConfig[
+        (),
+        KeyWireTables,
+        (),
+        (),
+    ] = PlaceConfig(
+        startup: None,
+        backing: memory_backing(),
+        sizes: store.default_settings(),
+        selection: Current(0u64),
+        place: code.describe(key_wire_place),
+        n_place: HTTP_LAW_PLACE_BYTES,
         schema: code.describe(key_wire_schema),
-        session: wire_defaults(262144u64, std.http_origin.native_origin()), max_sessions: 4u64,
-        proxies: list.new(), publisher_bytes: Some(8388608u64),
-        listen: Network(std.net.localhost(0u16)), net: n, tasks, clock: c, random: r,
-        telemetry: trace_sink, stop: Stop(lag_ms: 1u64, grace_ms: 2000u64),
+        session: wire_defaults(262144u64, std.http_origin.native_origin()),
+        max_sessions: 4u64,
+        proxies: list.new(),
+        publisher_bytes: Some(8388608u64),
+        listen: Network(std.net.localhost(0u16)),
+        net: n,
+        tasks,
+        clock: c,
+        random: r,
+        telemetry: trace_sink,
+        stop: Stop(lag_ms: 1u64, grace_ms: 2000u64),
         wire: Some(wire(code.describe(http_op_bind_original), 8192u64, DEFAULT_STEPS)),
         grants: Some(Grants(attempt: None, call: None, claim: None, bind: Some(take mint))),
-        triggers: None, idle: None, http: Some(PlaceHttp(raw: std.router.builder(),
-        app: no_http_app(), managed: take managed, http: app_http_law_http(), err: http_law_log(),
-        relay: RelayConfig(http_max: 4u64, sends_max: 4u64, positions_max: 4u64, arg_max: 4096u64),
-        server_bytes: Some(16777216u64), state_bytes: Some(2097152u64),
-        request_bytes: Some(65536u64), subscription_read_bytes: None, frame_bytes: Some(65536u64),
-        stream_queue: Some(4u64))), members: None)
+        triggers: None,
+        idle: None,
+        http: Some(PlaceHttp(
+            raw: std.router.builder(),
+            app: no_http_app(),
+            managed: take managed,
+            http: app_http_law_http(),
+            err: http_law_log(),
+            relay: RelayConfig(
+                http_max: 4u64,
+                sends_max: 4u64,
+                positions_max: 4u64,
+                arg_max: 4096u64,
+            ),
+            server_bytes: Some(16777216u64),
+            state_bytes: Some(2097152u64),
+            request_bytes: Some(65536u64),
+            subscription_read_bytes: None,
+            frame_bytes: Some(65536u64),
+            stream_queue: Some(4u64),
+        )),
+        members: None,
+    )
     let served = result.unwrap(fixture.start(take config, 5000u64))
     let addr = option.unwrap(fixture.status(served).addr)
     let mut events = key_wire_events(n, c, addr, "/keys", key_wire_token())
@@ -438,8 +615,15 @@ fn http_renderer_rows_carry_ordered_store_keys(c: Clock, r: Random, tasks: Tasks
     }
     let mut posted = key_wire_token()
     let stream = http_law_stream(host.wall_ms(c), 1u32)
-    list.push(mut posted, std.http_client.Header(name: "Idempotency-Key", value: Public(
-        std.http.copy_bytes(string.as_bytes("\"\(stream.t:016x)\(stream.n:016x).0\"")))))
+    list.push(
+        mut posted,
+        std.http_client.Header(
+            name: "Idempotency-Key",
+            value: Public(std
+                .http
+                .copy_bytes(string.as_bytes("\"\(stream.t:016x)\(stream.n:016x).0\""))),
+        ),
+    )
     let mut inserted = key_wire_dial(n, c, addr, "POST", "/insert", take posted)
     result.unwrap(std.http_client.finish_request(mut inserted, 65536u64))
     let insert_status = std.http_client.status(std.http_client.head(inserted))
@@ -465,19 +649,43 @@ type KeyWireEvents {
     pending: Bytes
 }
 
-fn key_wire_dial(n: Net, c: Clock, addr: Addr, method: String, target: String, take headers: List[
-    std.http_client.Header]) -> std.http_client.Connection waits {
-    let req = std.http_client.Request(method: clone(method), target: clone(target),
-        headers: take headers, body: Fixed(0u64))
-    result.unwrap(std.http_client.dial(n, addr, "law", c, req,
-        std.clock.deadline_after_ms(host.mono_ns(c), 4000u64)))
+fn key_wire_dial(
+    n: Net,
+    c: Clock,
+    addr: Addr,
+    method: String,
+    target: String,
+    take headers: List[std.http_client.Header],
+) -> std.http_client.Connection waits {
+    let req = std.http_client.Request(
+        method: clone(method),
+        target: clone(target),
+        headers: take headers,
+        body: Fixed(0u64),
+    )
+    result
+        .unwrap(std.http_client.dial(
+        n,
+        addr,
+        "law",
+        c,
+        req,
+        std.clock.deadline_after_ms(host.mono_ns(c), 4000u64),
+    ))
 }
 
-fn key_wire_events(n: Net, c: Clock, addr: Addr, target: String, take headers: List[
-    std.http_client.Header]) -> KeyWireEvents waits {
+fn key_wire_events(
+    n: Net,
+    c: Clock,
+    addr: Addr,
+    target: String,
+    take headers: List[std.http_client.Header],
+) -> KeyWireEvents waits {
     let mut asked = take headers
-    list.push(mut asked,
-        std.http_client.Header(name: "Accept", value: Public(b"text/event-stream")))
+    list.push(
+        mut asked,
+        std.http_client.Header(name: "Accept", value: Public(b"text/event-stream")),
+    )
     let mut conn = key_wire_dial(n, c, addr, "GET", target, take asked)
     result.unwrap(std.http_client.finish_request(mut conn, 65536u64))
     if std.http_client.status(std.http_client.head(conn)) != 200u16 {

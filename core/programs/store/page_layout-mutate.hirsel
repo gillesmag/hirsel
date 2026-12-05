@@ -58,8 +58,15 @@ type PackedSlot {
 }
 
 // Copies key bytes from .. to of a slot to raw at dst.
-fn copy_slot_key(mut raw: Bytes, dst: u64, image: Image, incoming: Bytes, s: PackedSlot, from: u64,
-    to: u64) {
+fn copy_slot_key(
+    mut raw: Bytes,
+    dst: u64,
+    image: Image,
+    incoming: Bytes,
+    s: PackedSlot,
+    from: u64,
+    to: u64,
+) {
     if s.at == 0 {
         list.copy_from_slice(mut raw, dst, list.slice(incoming, from, to))
     } else {
@@ -73,8 +80,11 @@ fn copy_slot_key(mut raw: Bytes, dst: u64, image: Image, incoming: Bytes, s: Pac
             i = cut
         }
         if i < to {
-            list.copy_from_slice(mut raw, out, list.slice(image.raw, s.key_at + i - p, s.key_at +
-                to - p))
+            list.copy_from_slice(
+                mut raw,
+                out,
+                list.slice(image.raw, s.key_at + i - p, s.key_at + to - p),
+            )
         }
     }
 }
@@ -82,16 +92,21 @@ fn copy_slot_key(mut raw: Bytes, dst: u64, image: Image, incoming: Bytes, s: Pac
 // Slot offsets identify the existing cells. Offset zero denotes the incoming
 // cell because no entry overlaps the page header.
 fn leaf_edit_slots(image: Image, row: Entry, position: u64, hit: bool) -> List[PackedSlot] {
-    let n = count(image) + (if hit {
-        0u64
-    } else {
-        1u64
-    })
+    let n = count(image)
+        + (
+            if hit {
+                0u64
+            } else {
+                1u64
+            }
+        )
     let mut entries: List[PackedSlot] = list.with_capacity(n)
     for i in 0u64 .. n {
         if i == position {
-            list.push(mut entries,
-                PackedSlot(key_at: 0, key_len: list.len(row.key), width: full_size(row), at: 0))
+            list.push(
+                mut entries,
+                PackedSlot(key_at: 0, key_len: list.len(row.key), width: full_size(row), at: 0),
+            )
         } else {
             let prior = if !hit && i > position {
                 i - 1
@@ -102,15 +117,24 @@ fn leaf_edit_slots(image: Image, row: Entry, position: u64, hit: bool) -> List[P
             let key_len = u16_at(image.raw, 4) + u16_at(image.raw, at)
             let cell = at + 2 + u16_at(image.raw, at)
             let width = 4 + key_len + cell_size(image.raw, 0, cell)
-            list.push(mut entries,
-                PackedSlot(key_at: at + 2, key_len: key_len, width: width, at: cell))
+            list.push(
+                mut entries,
+                PackedSlot(key_at: at + 2, key_len: key_len, width: width, at: cell),
+            )
         }
     }
     take entries
 }
 
-fn pack_leaf_section(image: Image, incoming: Entry, body_index: Option[u16], entries: List[
-    PackedSlot], lo: u64, hi: u64, id: u64) -> Image {
+fn pack_leaf_section(
+    image: Image,
+    incoming: Entry,
+    body_index: Option[u16],
+    entries: List[PackedSlot],
+    lo: u64,
+    hi: u64,
+    id: u64,
+) -> Image {
     let n = hi - lo
     let prefix = slot_common_prefix(image, incoming.key, entries[lo], entries[hi - 1])
     let mut width = 0u64
@@ -135,16 +159,25 @@ fn pack_leaf_section(image: Image, incoming: Entry, body_index: Option[u16], ent
             put16(mut raw, at, suffix)
             copy_slot_key(mut raw, at + 2, image, incoming.key, source, prefix, key_end)
             let payload_width = source.width - 4 - key_end
-            list.copy_from_slice(mut raw, at + 2 + suffix,
-                list.slice(image.raw, source.at, source.at + payload_width))
+            list.copy_from_slice(
+                mut raw,
+                at + 2 + suffix,
+                list.slice(image.raw, source.at, source.at + payload_width),
+            )
             at += 2 + suffix + payload_width
         }
     }
     Image(raw: take raw, domain: image.domain)
 }
 
-fn slot_section_size(image: Image, incoming: Bytes, items: List[PackedSlot], lo: u64, hi: u64,
-    width: u64) -> u64 {
+fn slot_section_size(
+    image: Image,
+    incoming: Bytes,
+    items: List[PackedSlot],
+    lo: u64,
+    hi: u64,
+    width: u64,
+) -> u64 {
     if lo >= hi {
         return HEADER + width
     }
@@ -164,8 +197,13 @@ fn slot_size_with_prefix(items: List[PageSlot], lvl: u8, lo: u64, hi: u64, sum: 
     compressed(width, hi - first, common_prefix(items[first].row.key, items[hi - 1].row.key))
 }
 
-fn split_slots(n: u64, lvl: u8, rightmost: bool, width_at: scoped fn(u64) -> u64,
-    section: scoped fn(u64, u64, u64) -> u64) -> Result[(u64, u64), Error] {
+fn split_slots(
+    n: u64,
+    lvl: u8,
+    rightmost: bool,
+    width_at: scoped fn(u64) -> u64,
+    section: scoped fn(u64, u64, u64) -> u64,
+) -> Result[(u64, u64), Error] {
     let mut total = 0u64
     for slot in 0u64 .. n {
         total += width_at(slot)
@@ -174,11 +212,14 @@ fn split_slots(n: u64, lvl: u8, rightmost: bool, width_at: scoped fn(u64) -> u64
         return Ok((n, n))
     }
     if rightmost {
-        return Ok((if lvl == 0 {
-            n - 1
-        } else {
-            n - 2
-        }, n))
+        return Ok((
+            if lvl == 0 {
+                n - 1
+            } else {
+                n - 2
+            },
+            n,
+        ))
     }
     let minimum = if lvl == 0 {
         1u64
@@ -247,8 +288,14 @@ fn split_slots(n: u64, lvl: u8, rightmost: bool, width_at: scoped fn(u64) -> u64
     }
 }
 
-fn build_section(items: List[PageSlot], domain: Domain, lvl: u8, lo: u64, hi: u64, id: u64) ->
-    Result[Arc[Page], Error] {
+fn build_section(
+    items: List[PageSlot],
+    domain: Domain,
+    lvl: u8,
+    lo: u64,
+    hi: u64,
+    id: u64,
+) -> Result[Arc[Page], Error] {
     let mut rows: List[Entry] = list.with_capacity(hi - lo)
     let mut kids: List[Slot] = list.new()
     let mut blobs: List[BlobSlot] = list.new()
@@ -278,14 +325,25 @@ fn build_section(items: List[PageSlot], domain: Domain, lvl: u8, lo: u64, hi: u6
     Ok(arc.new(new_page(take image, take kids, take blobs, loose_below)))
 }
 
-fn build_pieces(items: List[PageSlot], domain: Domain, lvl: u8, rightmost: bool, mut next: u64) ->
-    Result[List[PagePiece], Error] {
+fn build_pieces(
+    items: List[PageSlot],
+    domain: Domain,
+    lvl: u8,
+    rightmost: bool,
+    mut next: u64,
+) -> Result[List[PagePiece], Error] {
     let n = list.len(items)
-    let (left, middle) = split_slots(n, lvl, rightmost, scoped fn(slot: u64) -> u64 {
-        full_size(items[slot].row)
-    }, scoped fn(lo: u64, hi: u64, width: u64) -> u64 {
-        slot_size_with_prefix(items, lvl, lo, hi, width)
-    })?
+    let (left, middle) = split_slots(
+        n,
+        lvl,
+        rightmost,
+        scoped fn(slot: u64) -> u64 {
+            full_size(items[slot].row)
+        },
+        scoped fn(lo: u64, hi: u64, width: u64) -> u64 {
+            slot_size_with_prefix(items, lvl, lo, hi, width)
+        },
+    )?
     let mut parts: List[PagePiece] = list.new()
     let first = build_section(items, domain, lvl, 0, left, take_stamp(mut next)?)?
     list.push(mut parts, PagePiece(root: take first, separator: list.new()))
@@ -304,9 +362,18 @@ fn build_pieces(items: List[PageSlot], domain: Domain, lvl: u8, rightmost: bool,
 
 fn branch_slot(take key: Bytes, descendant: Arc[Page]) -> PageSlot {
     let (rows, charge) = totals(descendant)
-    PageSlot(row: Entry(key: take key,
-        cell: Child(Branch(child: unlocated(stamp(descendant.image)), rows: rows, charge: charge))),
-        kid: Some(HotPage(arc.share(descendant))), blob: None)
+    PageSlot(
+        row: Entry(
+            key: take key,
+            cell: Child(Branch(
+                child: unlocated(stamp(descendant.image)),
+                rows: rows,
+                charge: charge,
+            )),
+        ),
+        kid: Some(HotPage(arc.share(descendant))),
+        blob: None,
+    )
 }
 
 fn refresh_child(mut page: Page, slot: u64) noalloc {
@@ -324,8 +391,13 @@ fn refresh_child(mut page: Page, slot: u64) noalloc {
 
 // Puts the pieces that replace the child at slot into the private page itself
 // while they fit, and rebuilds the page into pieces only when one does not.
-fn adopt_children(mut page: Page, slot: u64, parts: List[PagePiece], rightmost: bool,
-    mut next: u64) -> Result[Option[List[PagePiece]], Error] {
+fn adopt_children(
+    mut page: Page,
+    slot: u64,
+    parts: List[PagePiece],
+    rightmost: bool,
+    mut next: u64,
+) -> Result[Option[List[PagePiece]], Error] {
     let _ = list.set(mut page.kids, slot, HotPage(arc.share(parts[0].root)))
     refresh_child(mut page, slot)
     for i in 1u64 .. list.len(parts) {
@@ -345,8 +417,14 @@ fn adopt_children(mut page: Page, slot: u64, parts: List[PagePiece], rightmost: 
 
 // The page already holds parts[0] at slot and the dividers of parts[1..from];
 // the rebuilt pieces add the rest.
-fn replace_children(page: Page, slot: u64, parts: List[PagePiece], from: u64, rightmost: bool,
-    mut next: u64) -> Result[List[PagePiece], Error] {
+fn replace_children(
+    page: Page,
+    slot: u64,
+    parts: List[PagePiece],
+    from: u64,
+    rightmost: bool,
+    mut next: u64,
+) -> Result[List[PagePiece], Error] {
     let mut edited = owned_slots(page)
     for i in from .. list.len(parts) {
         let piece = view parts[i]
@@ -355,8 +433,16 @@ fn replace_children(page: Page, slot: u64, parts: List[PagePiece], from: u64, ri
     build_pieces(edited, page.image.domain, level(page.image), rightmost, mut next)
 }
 
-fn build_leaf_piece(page: Page, incoming: PageSlot, entries: List[PackedSlot], slot: u64, hit: bool,
-    lo: u64, hi: u64, id: u64) -> Arc[Page] {
+fn build_leaf_piece(
+    page: Page,
+    incoming: PageSlot,
+    entries: List[PackedSlot],
+    slot: u64,
+    hit: bool,
+    lo: u64,
+    hi: u64,
+    id: u64,
+) -> Arc[Page] {
     let mut image = pack_leaf_section(page.image, incoming.row, None, entries, lo, hi, id)
     let mut kids: List[Slot] = list.new()
     let mut blobs: List[BlobSlot] = list.new()
@@ -405,25 +491,52 @@ fn append_leaf_piece(mut parts: List[PagePiece], take leaf: Arc[Page]) -> Result
     Ok(())
 }
 
-fn split_insert(page: Page, incoming: PageSlot, slot: u64, hit: bool, rightmost: bool,
-    mut next: u64) -> Result[List[PagePiece], Error] {
+fn split_insert(
+    page: Page,
+    incoming: PageSlot,
+    slot: u64,
+    hit: bool,
+    rightmost: bool,
+    mut next: u64,
+) -> Result[List[PagePiece], Error] {
     let entries = leaf_edit_slots(page.image, incoming.row, slot, hit)
     let n = list.len(entries)
-    let (left, middle) = split_slots(n, 0, rightmost, scoped fn(index: u64) -> u64 {
-        entries[index].width
-    }, scoped fn(lo: u64, hi: u64, width: u64) -> u64 {
-        slot_section_size(page.image, incoming.row.key, entries, lo, hi, width)
-    })?
+    let (left, middle) = split_slots(
+        n,
+        0,
+        rightmost,
+        scoped fn(index: u64) -> u64 {
+            entries[index].width
+        },
+        scoped fn(lo: u64, hi: u64, width: u64) -> u64 {
+            slot_section_size(page.image, incoming.row.key, entries, lo, hi, width)
+        },
+    )?
     let mut parts: List[PagePiece] = list.new()
-    append_leaf_piece(mut parts,
-        build_leaf_piece(page, incoming, entries, slot, hit, 0, left, take_stamp(mut next)?))?
+    append_leaf_piece(
+        mut parts,
+        build_leaf_piece(page, incoming, entries, slot, hit, 0, left, take_stamp(mut next)?),
+    )?
     if left < middle {
-        append_leaf_piece(mut parts, build_leaf_piece(page, incoming, entries, slot, hit, left,
-            middle, take_stamp(mut next)?))?
+        append_leaf_piece(
+            mut parts,
+            build_leaf_piece(
+                page,
+                incoming,
+                entries,
+                slot,
+                hit,
+                left,
+                middle,
+                take_stamp(mut next)?,
+            ),
+        )?
     }
     if middle < n {
-        append_leaf_piece(mut parts,
-            build_leaf_piece(page, incoming, entries, slot, hit, middle, n, take_stamp(mut next)?))?
+        append_leaf_piece(
+            mut parts,
+            build_leaf_piece(page, incoming, entries, slot, hit, middle, n, take_stamp(mut next)?),
+        )?
     }
     Ok(take parts)
 }
@@ -434,8 +547,11 @@ fn resident_edit_frame(_place: PagePtr) -> Result[Arc[Page], Error] noalloc {
     fail("page: cold child requires a resolver")
 }
 
-fn load_edit_frame(place: PagePtr, expected_level: u8, load: scoped fn(PagePtr) -> Result[Arc[Page],
-    Error]) -> Result[Arc[Page], Error] {
+fn load_edit_frame(
+    place: PagePtr,
+    expected_level: u8,
+    load: scoped fn(PagePtr) -> Result[Arc[Page], Error],
+) -> Result[Arc[Page], Error] {
     let opened = load(place)?
     if level(opened.image) != expected_level {
         return Error(MalformedPage)
@@ -443,24 +559,34 @@ fn load_edit_frame(place: PagePtr, expected_level: u8, load: scoped fn(PagePtr) 
     Ok(take opened)
 }
 
-fn edit_page(slot: Slot, expected_level: u8, load: scoped fn(PagePtr) -> Result[Arc[Page],
-    Error]) -> Result[Arc[Page], Error] {
+fn edit_page(
+    slot: Slot,
+    expected_level: u8,
+    load: scoped fn(PagePtr) -> Result[Arc[Page], Error],
+) -> Result[Arc[Page], Error] {
     match slot {
         HotPage(page) => Ok(arc.share(page)),
         ColdPage(place) => load_edit_frame(place, expected_level, load),
     }
 }
 
-fn insert_private(mut page: Page, incoming: PageSlot, private_from: u64, rightmost: bool,
-    mut next: u64, load: scoped fn(PagePtr) -> Result[Arc[Page], Error]) -> Result[(Option[List[
-    PagePiece]], bool), Error] {
+fn insert_private(
+    mut page: Page,
+    incoming: PageSlot,
+    private_from: u64,
+    rightmost: bool,
+    mut next: u64,
+    load: scoped fn(PagePtr) -> Result[Arc[Page], Error],
+) -> Result[(Option[List[PagePiece]], bool), Error] {
     let Some(slot) = descend(page.image, incoming.row.key) else {
         let (position, hit) = search(page.image, incoming.row.key)
         let extends = rightmost && !hit && position == count(page.image)
         let edit = private_put(mut page, incoming.row, incoming.kid, incoming.blob, position, hit)?
         if edit == Split {
-            return Ok((Some(split_insert(page, incoming, position, hit, extends, mut next)?),
-                false))
+            return Ok((
+                Some(split_insert(page, incoming, position, hit, extends, mut next)?),
+                false,
+            ))
         }
         return Ok((None, edit == Shrunk))
     }
@@ -501,29 +627,43 @@ fn insert_private(mut page: Page, incoming: PageSlot, private_from: u64, rightmo
     Ok((take rebuilt, smaller))
 }
 
-fn insert_path(mut root: Arc[Page], incoming: PageSlot, private_from: u64, rightmost: bool,
-    mut next: u64, load: scoped fn(PagePtr) -> Result[Arc[Page], Error]) -> Result[(Option[List[
-    PagePiece]], bool), Error] {
+fn insert_path(
+    mut root: Arc[Page],
+    incoming: PageSlot,
+    private_from: u64,
+    rightmost: bool,
+    mut next: u64,
+    load: scoped fn(PagePtr) -> Result[Arc[Page], Error],
+) -> Result[(Option[List[PagePiece]], bool), Error] {
     let prior = stamp(root.image)
     if prior != 0 && prior >= private_from {
-        let update = arc.with_unique(mut root, scoped fn(mut page: Page) -> Result[(Option[List[
-            PagePiece]], bool), Error] {
-            stamp_replay_edit(mut page, private_from, mut next)?
-            insert_private(mut page, incoming, private_from, rightmost, mut next, load)
-        })
+        let update = arc.with_unique(
+            mut root,
+            scoped fn(mut page: Page) -> Result[(Option[List[PagePiece]], bool), Error] {
+                stamp_replay_edit(mut page, private_from, mut next)?
+                insert_private(mut page, incoming, private_from, rightmost, mut next, load)
+            },
+        )
         if let Some(take result) = take update {
             return take result
         }
     }
     root = copy_with_stamp(root, take_stamp(mut next)?)
-    option.unwrap(arc.with_unique(mut root, scoped fn(mut page: Page) -> Result[(Option[List[
-        PagePiece]], bool), Error] {
-        insert_private(mut page, incoming, private_from, rightmost, mut next, load)
-    }))
+    option
+        .unwrap(arc.with_unique(
+        mut root,
+        scoped fn(mut page: Page) -> Result[(Option[List[PagePiece]], bool), Error] {
+            insert_private(mut page, incoming, private_from, rightmost, mut next, load)
+        },
+    ))
 }
 
-fn rebalance_child(mut page: Page, slot: u64, mut next: u64, load: scoped fn(PagePtr) -> Result[Arc[
-    Page], Error]) -> Result[Option[List[PagePiece]], Error] {
+fn rebalance_child(
+    mut page: Page,
+    slot: u64,
+    mut next: u64,
+    load: scoped fn(PagePtr) -> Result[Arc[Page], Error],
+) -> Result[Option[List[PagePiece]], Error] {
     let lvl = level(hot_child(page.kids[slot]).image)
     let n = count(hot_child(page.kids[slot]).image)
     let siblings = count(page.image)
@@ -580,8 +720,14 @@ fn rebalance_child(mut page: Page, slot: u64, mut next: u64, load: scoped fn(Pag
         }
         let right_separator: Bytes = clone(merged[pivot].row.key)
         let smaller_left = build_section(merged, domain, lvl, 0, pivot, take_stamp(mut next)?)?
-        let smaller_right = build_section(merged, domain, lvl, pivot, combined,
-            take_stamp(mut next)?)?
+        let smaller_right = build_section(
+            merged,
+            domain,
+            lvl,
+            pivot,
+            combined,
+            take_stamp(mut next)?,
+        )?
         parent[left] = branch_slot(take left_separator, smaller_left)
         parent[right] = branch_slot(take right_separator, smaller_right)
     }
@@ -598,9 +744,15 @@ fn edge_slot(image: Image, reverse: bool) -> u64 noalloc {
 
 scoped type RemoveTarget = DeleteKey(View[Bytes]) | DeleteEdge(bool)
 
-fn remove_private(mut page: Page, target: RemoveTarget, private_from: u64, mut next: u64,
-    mut popped_key: Bytes, mut value: Option[Arc[Bytes]], load: scoped fn(PagePtr) -> Result[Arc[
-    Page], Error]) -> Result[Option[List[PagePiece]], Error] {
+fn remove_private(
+    mut page: Page,
+    target: RemoveTarget,
+    private_from: u64,
+    mut next: u64,
+    mut popped_key: Bytes,
+    mut value: Option[Arc[Bytes]],
+    load: scoped fn(PagePtr) -> Result[Arc[Page], Error],
+) -> Result[Option[List[PagePiece]], Error] {
     let selected = match target {
         DeleteKey(key) => descend(page.image, key),
         DeleteEdge(reverse) => if level(page.image) == 0 {
@@ -623,12 +775,20 @@ fn remove_private(mut page: Page, target: RemoveTarget, private_from: u64, mut n
     }
     let mut loaded: Option[Arc[Page]] = None
     let revised = match page.kids[slot] {
-        HotPage(mut kid) => remove_path(mut kid, target, private_from, mut next, mut popped_key,
-            mut value, load)?,
+        HotPage(
+            mut kid,
+        ) => remove_path(mut kid, target, private_from, mut next, mut popped_key, mut value, load)?,
         ColdPage(place) => {
             let mut opened = load_edit_frame(place, level(page.image) - 1, load)?
-            let edited = remove_path(mut opened, target, private_from, mut next, mut popped_key,
-                mut value, load)?
+            let edited = remove_path(
+                mut opened,
+                target,
+                private_from,
+                mut next,
+                mut popped_key,
+                mut value,
+                load,
+            )?
             loaded = Some(take opened)
             take edited
         },
@@ -650,25 +810,51 @@ fn remove_private(mut page: Page, target: RemoveTarget, private_from: u64, mut n
     rebalance_child(mut page, slot, mut next, load)
 }
 
-fn remove_path(mut root: Arc[Page], target: RemoveTarget, private_from: u64, mut next: u64,
-    mut popped_key: Bytes, mut value: Option[Arc[Bytes]], load: scoped fn(PagePtr) -> Result[Arc[
-    Page], Error]) -> Result[Option[List[PagePiece]], Error] {
+fn remove_path(
+    mut root: Arc[Page],
+    target: RemoveTarget,
+    private_from: u64,
+    mut next: u64,
+    mut popped_key: Bytes,
+    mut value: Option[Arc[Bytes]],
+    load: scoped fn(PagePtr) -> Result[Arc[Page], Error],
+) -> Result[Option[List[PagePiece]], Error] {
     if stamp(root.image) >= private_from {
-        let update = arc.with_unique(mut root, scoped fn(mut page: Page) -> Result[Option[List[
-            PagePiece]], Error] {
-            stamp_replay_edit(mut page, private_from, mut next)?
-            remove_private(mut page, target, private_from, mut next, mut popped_key, mut value,
-                load)
-        })
+        let update = arc.with_unique(
+            mut root,
+            scoped fn(mut page: Page) -> Result[Option[List[PagePiece]], Error] {
+                stamp_replay_edit(mut page, private_from, mut next)?
+                remove_private(
+                    mut page,
+                    target,
+                    private_from,
+                    mut next,
+                    mut popped_key,
+                    mut value,
+                    load,
+                )
+            },
+        )
         if let Some(take result) = take update {
             return take result
         }
     }
     root = copy_with_stamp(root, take_stamp(mut next)?)
-    option.unwrap(arc.with_unique(mut root, scoped fn(mut page: Page) -> Result[Option[List[
-        PagePiece]], Error] {
-        remove_private(mut page, target, private_from, mut next, mut popped_key, mut value, load)
-    }))
+    option
+        .unwrap(arc.with_unique(
+        mut root,
+        scoped fn(mut page: Page) -> Result[Option[List[PagePiece]], Error] {
+            remove_private(
+                mut page,
+                target,
+                private_from,
+                mut next,
+                mut popped_key,
+                mut value,
+                load,
+            )
+        },
+    ))
 }
 
 fn finish_split(mut root: Arc[Page], parts: List[PagePiece], mut next: u64) -> Result[(), Error] {
@@ -678,41 +864,74 @@ fn finish_split(mut root: Arc[Page], parts: List[PagePiece], mut next: u64) -> R
     }
     let mut parents: List[PageSlot] = list.with_capacity(list.len(parts))
     append_piece_slots(mut parents, parts)
-    root = build_section(parents, root.image.domain, level(root.image) + 1, 0, list.len(parents),
-        take_stamp(mut next)?)?
+    root = build_section(
+        parents,
+        root.image.domain,
+        level(root.image) + 1,
+        0,
+        list.len(parents),
+        take_stamp(mut next)?,
+    )?
     Ok(())
 }
 
 /// Delete one row, rebalancing its path and collapsing a unary root.
-pub fn remove(mut root: Arc[Page], key: Bytes, private_from: u64, mut next: u64) -> Result[bool,
-    Error] {
+pub fn remove(
+    mut root: Arc[Page],
+    key: Bytes,
+    private_from: u64,
+    mut next: u64,
+) -> Result[bool, Error] {
     remove_to(mut root, key, None, private_from, mut next, resident_edit_frame)
 }
 
 /// Delete one row, using the caller's stamp-zero empty leaf of the same domain
 /// if the root becomes empty.
-pub fn remove_with_empty(mut root: Arc[Page], key: Bytes, empty_root: Arc[Page], private_from: u64,
-    mut next: u64) -> Result[bool, Error] {
+pub fn remove_with_empty(
+    mut root: Arc[Page],
+    key: Bytes,
+    empty_root: Arc[Page],
+    private_from: u64,
+    mut next: u64,
+) -> Result[bool, Error] {
     remove_to(mut root, key, Some(view empty_root), private_from, mut next, resident_edit_frame)
 }
 
 /// Delete a row in a private candidate. A Cold child needed for the edit
 /// is supplied by the caller's verified page resolver.
-pub fn remove_resolved(mut root: Arc[Page], key: Bytes, empty_root: Arc[Page], private_from: u64,
-    mut next: u64, load: scoped fn(PagePtr) -> Result[Arc[Page], Error]) -> Result[bool, Error] {
+pub fn remove_resolved(
+    mut root: Arc[Page],
+    key: Bytes,
+    empty_root: Arc[Page],
+    private_from: u64,
+    mut next: u64,
+    load: scoped fn(PagePtr) -> Result[Arc[Page], Error],
+) -> Result[bool, Error] {
     remove_to(mut root, key, Some(view empty_root), private_from, mut next, load)
 }
 
-fn remove_to(mut root: Arc[Page], key: Bytes, empty_root: Option[View[Arc[Page]]],
-    private_from: u64, mut next: u64, load: scoped fn(PagePtr) -> Result[Arc[Page], Error]) ->
-    Result[bool, Error] {
+fn remove_to(
+    mut root: Arc[Page],
+    key: Bytes,
+    empty_root: Option[View[Arc[Page]]],
+    private_from: u64,
+    mut next: u64,
+    load: scoped fn(PagePtr) -> Result[Arc[Page], Error],
+) -> Result[bool, Error] {
     if !contains_row(root, key, load)? {
         return Ok(false)
     }
     let mut unused_key: Bytes = list.new()
     let mut unused_value: Option[Arc[Bytes]] = None
-    let parts = remove_path(mut root, DeleteKey(view key), private_from, mut next, mut unused_key,
-        mut unused_value, load)?
+    let parts = remove_path(
+        mut root,
+        DeleteKey(view key),
+        private_from,
+        mut next,
+        mut unused_key,
+        mut unused_value,
+        load,
+    )?
     finish_remove(mut root, parts, empty_root, mut next, load)?
     Ok(true)
 }
@@ -720,18 +939,32 @@ fn remove_to(mut root: Arc[Page], key: Bytes, empty_root: Option[View[Arc[Page]]
 /// Remove an edge row from a resident tree, append its encoded key to `out` and give back its
 /// shared value, or `None` with `out` unchanged when the tree is empty. An error leaves `out`
 /// unchanged. Alloc: growth of `out` by the key's length.
-pub fn pop_edge_with_empty(mut root: Arc[Page], mut out: Bytes, empty_root: Arc[Page],
-    reverse: bool, private_from: u64, mut next: u64) -> Result[Option[Arc[Bytes]], Error] {
+pub fn pop_edge_with_empty(
+    mut root: Arc[Page],
+    mut out: Bytes,
+    empty_root: Arc[Page],
+    reverse: bool,
+    private_from: u64,
+    mut next: u64,
+) -> Result[Option[Arc[Bytes]], Error] {
     if count(root.image) == 0 {
         return Ok(None)
     }
     let entry_len = list.len(out)
     let mut value: Option[Arc[Bytes]] = None
-    let popped = remove_path(mut root, DeleteEdge(reverse), private_from, mut next, mut out,
-        mut value, resident_edit_frame)
+    let popped = remove_path(
+        mut root,
+        DeleteEdge(reverse),
+        private_from,
+        mut next,
+        mut out,
+        mut value,
+        resident_edit_frame,
+    )
     let finished = match popped {
-        Ok(parts) => finish_remove(mut root, parts, Some(view empty_root), mut next,
-            resident_edit_frame),
+        Ok(
+            parts,
+        ) => finish_remove(mut root, parts, Some(view empty_root), mut next, resident_edit_frame),
         Error(e) => Error(e),
     }
     if let Error(e) = finished {
@@ -741,9 +974,13 @@ pub fn pop_edge_with_empty(mut root: Arc[Page], mut out: Bytes, empty_root: Arc[
     Ok(take value)
 }
 
-fn finish_remove(mut root: Arc[Page], parts: Option[List[PagePiece]], empty_root: Option[View[Arc[
-    Page]]], mut next: u64, load: scoped fn(PagePtr) -> Result[Arc[Page], Error]) -> Result[(),
-    Error] {
+fn finish_remove(
+    mut root: Arc[Page],
+    parts: Option[List[PagePiece]],
+    empty_root: Option[View[Arc[Page]]],
+    mut next: u64,
+    load: scoped fn(PagePtr) -> Result[Arc[Page], Error],
+) -> Result[(), Error] {
     if let Some(revised) = parts {
         finish_split(mut root, revised, mut next)?
     }
@@ -758,8 +995,11 @@ fn finish_remove(mut root: Arc[Page], parts: Option[List[PagePiece]], empty_root
     Ok(())
 }
 
-fn contains_row(root: Arc[Page], key: Bytes, load: scoped fn(PagePtr) -> Result[Arc[Page],
-    Error]) -> Result[bool, Error] {
+fn contains_row(
+    root: Arc[Page],
+    key: Bytes,
+    load: scoped fn(PagePtr) -> Result[Arc[Page], Error],
+) -> Result[bool, Error] {
     if let Some(slot) = descend(root.image, key) {
         return contains_row(edit_page(root.kids[slot], level(root.image) - 1, load)?, key, load)
     }
@@ -787,11 +1027,15 @@ pub scoped type SourceEdit {
 }
 
 /// Visit one edit while the source lends its bytes.
-pub type EditSource[T] = scoped fn(T, u64, scoped fn(SourceEdit) -> Result[(), Error]) -> Result[(),
-    Error]
+pub type EditSource[
+    T,
+] = scoped fn(T, u64, scoped fn(SourceEdit) -> Result[(), Error]) -> Result[(), Error]
 
-fn visit_batch_edit(ops: List[BatchEdit], at: u64, visit: scoped fn(SourceEdit) -> Result[(),
-    Error]) -> Result[(), Error] {
+fn visit_batch_edit(
+    ops: List[BatchEdit],
+    at: u64,
+    visit: scoped fn(SourceEdit) -> Result[(), Error],
+) -> Result[(), Error] {
     let edit = view ops[at]
     let value: Option[(View[Bytes], Option[View[Arc[Bytes]]])] = match view edit.value {
         Some(BatchBytes(raw)) => Some((raw, None)),
@@ -801,22 +1045,39 @@ fn visit_batch_edit(ops: List[BatchEdit], at: u64, visit: scoped fn(SourceEdit) 
     visit(SourceEdit(key: view edit.key, value: value, prior: edit.prior))
 }
 
-fn batch_value_slot(key_bytes: Bytes, raw: Bytes, shared: Option[View[Arc[Bytes]]], inline: u64,
-    mut next: u64) -> Result[PageSlot, Error] {
+fn batch_value_slot(
+    key_bytes: Bytes,
+    raw: Bytes,
+    shared: Option[View[Arc[Bytes]]],
+    inline: u64,
+    mut next: u64,
+) -> Result[PageSlot, Error] {
     let width = list.len(raw)
     let key: Bytes = clone(key_bytes)
     if width <= inline {
-        return Ok(PageSlot(row: Entry(key: take key, cell: InlineValue(clone(raw))), kid: None,
-            blob: None))
+        return Ok(PageSlot(
+            row: Entry(key: take key, cell: InlineValue(clone(raw))),
+            kid: None,
+            blob: None,
+        ))
     }
-    let overflow = BlobRef(stamp: take_stamp(mut next)?, len: width,
-        checksum: check.xxh3(raw, 0, width), pack: 0, offset: 0, body: 0)
+    let overflow = BlobRef(
+        stamp: take_stamp(mut next)?,
+        len: width,
+        checksum: check.xxh3(raw, 0, width),
+        pack: 0,
+        offset: 0,
+        body: 0,
+    )
     let contents: Arc[Bytes] = match shared {
         None => arc.new(clone(raw)),
         Some(backing) => arc.share(backing),
     }
-    Ok(PageSlot(row: Entry(key: take key, cell: BlobValue(overflow)), kid: None,
-        blob: Some(HotBlob(take contents))))
+    Ok(PageSlot(
+        row: Entry(key: take key, cell: BlobValue(overflow)),
+        kid: None,
+        blob: Some(HotBlob(take contents)),
+    ))
 }
 
 fn batch_prior(slot: PageSlot) -> u32 noalloc {
@@ -827,41 +1088,55 @@ fn batch_prior(slot: PageSlot) -> u32 noalloc {
     }
 }
 
-fn merge_batch_leaf[T](root: Arc[Page], source: T, edit_at: EditSource[T], start: u64, end: u64,
-    inline: u64, mut next: u64) -> Result[(List[PageSlot], bool), Error] {
+fn merge_batch_leaf[T](
+    root: Arc[Page],
+    source: T,
+    edit_at: EditSource[T],
+    start: u64,
+    end: u64,
+    inline: u64,
+    mut next: u64,
+) -> Result[(List[PageSlot], bool), Error] {
     let rows = owned_slots(root)
     let mut merged: List[PageSlot] = list.with_capacity(list.len(rows) + end - start)
     let mut row = 0u64
     let mut changed = false
     for i in start .. end {
-        edit_at(source, i, scoped fn(edit: SourceEdit) -> Result[(), Error] {
-            while row < list.len(rows) && list.compare_bytes(rows[row].row.key, edit.key) ==
-                Less forever {
-                // Unbounded: runs until its data-dependent condition fails.
-                list.push(mut merged, clone(rows[row]))
-                row += 1
-            }
-            let hit = row < list.len(rows) && rows[row].row.key == edit.key
-            if let Some(expected) = edit.prior {
-                let prior = if hit {
-                    batch_prior(rows[row])
-                } else {
-                    0u32
+        edit_at(
+            source,
+            i,
+            scoped fn(edit: SourceEdit) -> Result[(), Error] {
+                while row < list.len(rows)
+                    && list.compare_bytes(rows[row].row.key, edit.key) == Less forever {
+                    // Unbounded: runs until its data-dependent condition fails.
+                    list.push(mut merged, clone(rows[row]))
+                    row += 1
                 }
-                if expected != prior {
-                    return Error(MalformedPage)
+                let hit = row < list.len(rows) && rows[row].row.key == edit.key
+                if let Some(expected) = edit.prior {
+                    let prior = if hit {
+                        batch_prior(rows[row])
+                    } else {
+                        0u32
+                    }
+                    if expected != prior {
+                        return Error(MalformedPage)
+                    }
                 }
-            }
-            if hit {
-                row += 1
-                changed = true
-            }
-            if let Some((raw, shared)) = view edit.value {
-                list.push(mut merged, batch_value_slot(edit.key, raw, shared, inline, mut next)?)
-                changed = true
-            }
-            Ok(())
-        })?
+                if hit {
+                    row += 1
+                    changed = true
+                }
+                if let Some((raw, shared)) = view edit.value {
+                    list.push(
+                        mut merged,
+                        batch_value_slot(edit.key, raw, shared, inline, mut next)?,
+                    )
+                    changed = true
+                }
+                Ok(())
+            },
+        )?
     }
     while row < list.len(rows) limit list.len(rows) {
         list.push(mut merged, clone(rows[row]))
@@ -872,8 +1147,12 @@ fn merge_batch_leaf[T](root: Arc[Page], source: T, edit_at: EditSource[T], start
 
 // Pack a merged run in key order. In a branch, pass the original divider up
 // and keep at least two entries in each piece when the run has siblings.
-fn batch_pieces(items: List[PageSlot], domain: Domain, lvl: u8, mut next: u64) -> Result[List[
-    PagePiece], Error] {
+fn batch_pieces(
+    items: List[PageSlot],
+    domain: Domain,
+    lvl: u8,
+    mut next: u64,
+) -> Result[List[PagePiece], Error] {
     let n = list.len(items)
     let mut parts: List[PagePiece] = list.new()
     let mut lo = 0u64
@@ -909,8 +1188,13 @@ fn batch_pieces(items: List[PageSlot], domain: Domain, lvl: u8, mut next: u64) -
     Ok(take parts)
 }
 
-fn batch_children(mut rows: List[PageSlot], domain: Domain, child_level: u8, first: u64,
-    mut next: u64) -> Result[(), Error] {
+fn batch_children(
+    mut rows: List[PageSlot],
+    domain: Domain,
+    child_level: u8,
+    first: u64,
+    mut next: u64,
+) -> Result[(), Error] {
     let mut i = 0u64
     while i < list.len(rows) && list.len(rows) > 1 forever {
         // Unbounded: merges or steps rows.
@@ -920,8 +1204,11 @@ fn batch_children(mut rows: List[PageSlot], domain: Domain, child_level: u8, fir
             }
             let selected = edit_page(edge, child_level, resident_edit_frame)?
             let unary = child_level != 0 && count(selected.image) == 1
-            (unary, unary || (stamp(selected.image) >= first && sealed_size(selected.image) <
-                TARGET / 4))
+            (
+                unary,
+                unary
+                    || (stamp(selected.image) >= first && sealed_size(selected.image) < TARGET / 4),
+            )
         }
         if !room {
             i += 1
@@ -963,13 +1250,27 @@ fn batch_children(mut rows: List[PageSlot], domain: Domain, child_level: u8, fir
                 } else {
                     n - 2
                 }
-                let left_page = build_section(joined, domain, child_level, 0, pivot,
-                    take_stamp(mut next)?)?
-                let right_page = build_section(joined, domain, child_level, pivot, n,
-                    take_stamp(mut next)?)?
+                let left_page = build_section(
+                    joined,
+                    domain,
+                    child_level,
+                    0,
+                    pivot,
+                    take_stamp(mut next)?,
+                )?
+                let right_page = build_section(
+                    joined,
+                    domain,
+                    child_level,
+                    pivot,
+                    n,
+                    take_stamp(mut next)?,
+                )?
                 list.push(mut pieces, PagePiece(root: take left_page, separator: list.new()))
-                list.push(mut pieces,
-                    PagePiece(root: take right_page, separator: clone(joined[pivot].row.key)))
+                list.push(
+                    mut pieces,
+                    PagePiece(root: take right_page, separator: clone(joined[pivot].row.key)),
+                )
             } else {
                 pieces = batch_pieces(joined, domain, child_level, mut next)?
             }
@@ -1010,69 +1311,98 @@ fn settle_copy(mut page: Page) -> Result[(), Error] {
 // The leaf merge on one private copy: the same priors, draws and canonical
 // page as merge_batch_leaf and batch_pieces when the edits keep one page.
 // None leaves `next` alone for rebuild. A fit commits its draw before settling can refuse.
-fn edit_batch_leaf[T](root: Arc[Page], source: T, edit_at: EditSource[T], start: u64, end: u64,
-    inline: u64, mut next: u64) -> Result[Option[List[PagePiece]], Error] {
+fn edit_batch_leaf[T](
+    root: Arc[Page],
+    source: T,
+    edit_at: EditSource[T],
+    start: u64,
+    end: u64,
+    inline: u64,
+    mut next: u64,
+) -> Result[Option[List[PagePiece]], Error] {
     let mut cursor = next
     let mut changed = false
     let held = stamp(root.image)
-    let mut draft = copy_with_stamp(root, if held == 0 {
-        1u64
-    } else {
-        held
-    })
-    let kept = option.unwrap(arc.with_unique(mut draft, scoped fn(mut page: Page) -> Result[bool,
-        Error] {
-        let mut one_page = true
-        for i in start .. end {
-            edit_at(source, i, scoped fn(edit: SourceEdit) -> Result[(), Error] {
-                let (slot, hit) = search(page.image, edit.key)
-                if let Some(expected) = edit.prior {
-                    let prior = if hit {
-                        slot_prior(page.image, slot)
-                    } else {
-                        0u32
-                    }
-                    if expected != prior {
-                        return Error(MalformedPage)
-                    }
-                }
-                if let Some((raw, shared)) = view edit.value {
-                    let incoming = batch_value_slot(edit.key, raw, shared, inline, mut cursor)?
-                    match private_put(mut page, incoming.row, incoming.kid, incoming.blob, slot,
-                        hit) {
-                        Ok(Split) => {
-                            one_page = false
+    let mut draft = copy_with_stamp(
+        root,
+        if held == 0 {
+            1u64
+        } else {
+            held
+        },
+    )
+    let kept = option
+        .unwrap(arc.with_unique(
+        mut draft,
+        scoped fn(mut page: Page) -> Result[bool, Error] {
+            let mut one_page = true
+            for i in start .. end {
+                edit_at(
+                    source,
+                    i,
+                    scoped fn(edit: SourceEdit) -> Result[(), Error] {
+                        let (slot, hit) = search(page.image, edit.key)
+                        if let Some(expected) = edit.prior {
+                            let prior = if hit {
+                                slot_prior(page.image, slot)
+                            } else {
+                                0u32
+                            }
+                            if expected != prior {
+                                return Error(MalformedPage)
+                            }
                         }
-                        Ok(_) => {
+                        if let Some((raw, shared)) = view edit.value {
+                            let incoming = batch_value_slot(
+                                edit.key,
+                                raw,
+                                shared,
+                                inline,
+                                mut cursor,
+                            )?
+                            match private_put(
+                                mut page,
+                                incoming.row,
+                                incoming.kid,
+                                incoming.blob,
+                                slot,
+                                hit,
+                            ) {
+                                Ok(Split) => {
+                                    one_page = false
+                                }
+                                Ok(_) => {
+                                    changed = true
+                                }
+                                Error(_) => {
+                                    one_page = false
+                                }
+                            }
+                        } else if hit {
+                            delete_slot(mut page, slot)
                             changed = true
                         }
-                        Error(_) => {
-                            one_page = false
-                        }
-                    }
-                } else if hit {
-                    delete_slot(mut page, slot)
-                    changed = true
+                        Ok(())
+                    },
+                )?
+                if !one_page {
+                    return Ok(false)
                 }
-                Ok(())
-            })?
-            if !one_page {
+            }
+            if !changed {
+                return Ok(true)
+            }
+            if count(page.image) == 0 {
                 return Ok(false)
             }
-        }
-        if !changed {
-            return Ok(true)
-        }
-        if count(page.image) == 0 {
-            return Ok(false)
-        }
-        let id = take_stamp(mut cursor)?
-        next = cursor
-        list.set_word_le(mut page.image.raw, 8, id)
-        page.loose_below = false
-        settle_copy(mut page)?
-        Ok(true)
-    }))?
+            let id = take_stamp(mut cursor)?
+            next = cursor
+            list.set_word_le(mut page.image.raw, 8, id)
+            page.loose_below = false
+            settle_copy(mut page)?
+            Ok(true)
+        },
+    ))?
     if !kept {
         return Ok(None)
     }
@@ -1087,8 +1417,12 @@ fn edit_batch_leaf[T](root: Arc[Page], source: T, edit_at: EditSource[T], start:
 // A branch whose touched children each came back as one page, none of which
 // batch_children would join, keeps its entries: copy it, refresh the touched
 // edges and restamp it. None asks the caller to rebuild.
-fn edit_batch_branch(root: Arc[Page], touched: List[(u64, List[PagePiece])], first: u64,
-    mut next: u64) -> Result[Option[List[PagePiece]], Error] {
+fn edit_batch_branch(
+    root: Arc[Page],
+    touched: List[(u64, List[PagePiece])],
+    first: u64,
+    mut next: u64,
+) -> Result[Option[List[PagePiece]], Error] {
     for item in touched {
         if list.len(item.1) != 1 {
             return Ok(None)
@@ -1105,44 +1439,62 @@ fn edit_batch_branch(root: Arc[Page], touched: List[(u64, List[PagePiece])], fir
             edit_page(root.kids[slot], child_level, resident_edit_frame)?
         }
         let unary = child_level != 0 && count(selected.image) == 1
-        if size > 1 && (unary || (stamp(selected.image) >= first && sealed_size(selected.image) <
-            TARGET / 4)) {
+        if size > 1
+            && (
+                unary
+                    || (stamp(selected.image) >= first && sealed_size(selected.image) < TARGET / 4)
+            ) {
             return Ok(None)
         }
     }
     let mut draft = copy_with_stamp(root, stamp(root.image))
-    option.unwrap(arc.with_unique(mut draft, scoped fn(mut page: Page) -> Result[(), Error] {
-        for item in touched {
-            let _ = list.set(mut page.kids, item.0, HotPage(arc.share(item.1[0u64].root)))
-            refresh_child(mut page, item.0)
-        }
-        let id = take_stamp(mut next)?
-        list.set_word_le(mut page.image.raw, 8, id)
-        let mut below = false
-        for kid in page.kids {
-            below = below || child_loose(kid)
-        }
-        page.loose_below = below
-        settle_copy(mut page)
-    }))?
+    option.unwrap(arc.with_unique(
+        mut draft,
+        scoped fn(mut page: Page) -> Result[(), Error] {
+            for item in touched {
+                let _ = list.set(mut page.kids, item.0, HotPage(arc.share(item.1[0u64].root)))
+                refresh_child(mut page, item.0)
+            }
+            let id = take_stamp(mut next)?
+            list.set_word_le(mut page.image.raw, 8, id)
+            let mut below = false
+            for kid in page.kids {
+                below = below || child_loose(kid)
+            }
+            page.loose_below = below
+            settle_copy(mut page)
+        },
+    ))?
     let mut result: List[PagePiece] = list.with_capacity(1)
     list.push(mut result, PagePiece(root: take draft, separator: list.new()))
     Ok(Some(take result))
 }
 
-fn batch_path[T](root: Arc[Page], source: T, edit_at: EditSource[T], start: u64, end: u64,
-    inline: u64, first: u64, rightmost: bool, rebuild: bool, mut next: u64) -> Result[List[
-    PagePiece], Error] {
+fn batch_path[T](
+    root: Arc[Page],
+    source: T,
+    edit_at: EditSource[T],
+    start: u64,
+    end: u64,
+    inline: u64,
+    first: u64,
+    rightmost: bool,
+    rebuild: bool,
+    mut next: u64,
+) -> Result[List[PagePiece], Error] {
     let lvl = level(root.image)
     if lvl == 0 {
         if !rebuild {
-            if let Some(take parts) = edit_batch_leaf(root, source, edit_at, start, end, inline,
-                mut next)? {
+            if let Some(
+                take parts,
+            ) = edit_batch_leaf(root, source, edit_at, start, end, inline, mut next)? {
                 return Ok(take parts)
             }
         }
-        let (take rows, changed) = merge_batch_leaf(root, source, edit_at, start, end, inline,
-            mut next)?
+        let (
+            take rows,
+            changed,
+        ) = merge_batch_leaf(root, source, edit_at, start, end, inline, mut next)?
         if !changed {
             return Ok(one_trim_piece(root))
         }
@@ -1156,10 +1508,14 @@ fn batch_path[T](root: Arc[Page], source: T, edit_at: EditSource[T], start: u64,
         let from = at
         let mut slot = size - 1
         if !rightmost {
-            edit_at(source, at, scoped fn(edit: SourceEdit) -> Result[(), Error] {
-                slot = option.unwrap(descend(root.image, edit.key))
-                Ok(())
-            })?
+            edit_at(
+                source,
+                at,
+                scoped fn(edit: SourceEdit) -> Result[(), Error] {
+                    slot = option.unwrap(descend(root.image, edit.key))
+                    Ok(())
+                },
+            )?
         }
         at += 1
         if slot + 1 == size {
@@ -1169,10 +1525,14 @@ fn batch_path[T](root: Arc[Page], source: T, edit_at: EditSource[T], start: u64,
             while at < end forever {
                 // Unbounded: runs until its data-dependent condition fails.
                 let mut before = false
-                edit_at(source, at, scoped fn(edit: SourceEdit) -> Result[(), Error] {
-                    before = list.compare_bytes(edit.key, high) == Less
-                    Ok(())
-                })?
+                edit_at(
+                    source,
+                    at,
+                    scoped fn(edit: SourceEdit) -> Result[(), Error] {
+                        before = list.compare_bytes(edit.key, high) == Less
+                        Ok(())
+                    },
+                )?
                 if !before {
                     break
                 }
@@ -1180,8 +1540,18 @@ fn batch_path[T](root: Arc[Page], source: T, edit_at: EditSource[T], start: u64,
             }
         }
         let base = edit_page(root.kids[slot], lvl - 1, resident_edit_frame)?
-        let pieces = batch_path(base, source, edit_at, from, at, inline, first, rightmost, rebuild,
-            mut next)?
+        let pieces = batch_path(
+            base,
+            source,
+            edit_at,
+            from,
+            at,
+            inline,
+            first,
+            rightmost,
+            rebuild,
+            mut next,
+        )?
         list.push(mut touched, (slot, take pieces))
     }
     if !rebuild {
@@ -1216,10 +1586,23 @@ fn batch_path[T](root: Arc[Page], source: T, edit_at: EditSource[T], start: u64,
 /// The root is replaced only after the candidate and prior checks succeed.
 /// A touched page is edited on a private copy and rebuilt only on a split,
 /// a join or an emptied leaf, with the pages and stamps of a rebuild.
-pub fn apply_sorted_batch(mut root: Arc[Page], ops: List[BatchEdit], inline: u64, mut next: u64) ->
-    Result[(), Error] {
-    apply_sorted_path(mut root, ops, visit_batch_edit, 0, list.len(ops), inline, false, false,
-        mut next)
+pub fn apply_sorted_batch(
+    mut root: Arc[Page],
+    ops: List[BatchEdit],
+    inline: u64,
+    mut next: u64,
+) -> Result[(), Error] {
+    apply_sorted_path(
+        mut root,
+        ops,
+        visit_batch_edit,
+        0,
+        list.len(ops),
+        inline,
+        false,
+        false,
+        mut next,
+    )
 }
 
 // A strict rightmost comparison without assembling the leaf's compressed key.
@@ -1234,21 +1617,50 @@ fn above_rightmost(root: Arc[Page], key: Bytes) -> Result[bool, Error] {
 }
 
 /// Apply strictly increasing edits without a separate copy of the source rows.
-pub fn apply_sorted_source[T](mut root: Arc[Page], source: T, edit_at: EditSource[T], start: u64,
-    end: u64, inline: u64, mut next: u64) -> Result[(), Error] {
+pub fn apply_sorted_source[T](
+    mut root: Arc[Page],
+    source: T,
+    edit_at: EditSource[T],
+    start: u64,
+    end: u64,
+    inline: u64,
+    mut next: u64,
+) -> Result[(), Error] {
     apply_sorted_path(mut root, source, edit_at, start, end, inline, true, false, mut next)
 }
 
 /// apply_sorted_batch rebuilding every touched page: the reference its
 /// in-place edits must equal in pages, capacities and stamps.
-pub fn rebuild_sorted_batch(mut root: Arc[Page], ops: List[BatchEdit], inline: u64,
-    mut next: u64) -> Result[(), Error] {
-    apply_sorted_path(mut root, ops, visit_batch_edit, 0, list.len(ops), inline, false, true,
-        mut next)
+pub fn rebuild_sorted_batch(
+    mut root: Arc[Page],
+    ops: List[BatchEdit],
+    inline: u64,
+    mut next: u64,
+) -> Result[(), Error] {
+    apply_sorted_path(
+        mut root,
+        ops,
+        visit_batch_edit,
+        0,
+        list.len(ops),
+        inline,
+        false,
+        true,
+        mut next,
+    )
 }
 
-fn apply_sorted_path[T](mut root: Arc[Page], source: T, edit_at: EditSource[T], start: u64,
-    end: u64, inline: u64, fast_paths: bool, rebuild: bool, mut next: u64) -> Result[(), Error] {
+fn apply_sorted_path[T](
+    mut root: Arc[Page],
+    source: T,
+    edit_at: EditSource[T],
+    start: u64,
+    end: u64,
+    inline: u64,
+    fast_paths: bool,
+    rebuild: bool,
+    mut next: u64,
+) -> Result[(), Error] {
     let domain = root.image.domain
     if domain == CollectionMap || inline > INLINE_MAX {
         return Error(MalformedPage)
@@ -1259,59 +1671,97 @@ fn apply_sorted_path[T](mut root: Arc[Page], source: T, edit_at: EditSource[T], 
     let mut appendable = fast_paths
     let mut outlined = 0u64
     for i in start .. end {
-        edit_at(source, i, scoped fn(op: SourceEdit) -> Result[(), Error] {
-            if list.len(op.key) > key_limit(domain) {
-                return Error(PageLimit)
-            }
-            if let Some((raw, _)) = view op.value {
-                let width = list.len(raw)
-                if width > VALUE_MAX {
+        edit_at(
+            source,
+            i,
+            scoped fn(op: SourceEdit) -> Result[(), Error] {
+                if list.len(op.key) > key_limit(domain) {
                     return Error(PageLimit)
                 }
-                if width > inline {
-                    outlined += 1
-                }
-            } else {
-                appendable = false
-            }
-            if let Some(expected) = op.prior {
-                if expected != 0 {
+                if let Some((raw, _)) = view op.value {
+                    let width = list.len(raw)
+                    if width > VALUE_MAX {
+                        return Error(PageLimit)
+                    }
+                    if width > inline {
+                        outlined += 1
+                    }
+                } else {
                     appendable = false
                 }
-            }
-            if i == start {
-                return Ok(())
-            }
-            edit_at(source, i - 1, scoped fn(prior: SourceEdit) -> Result[(), Error] {
-                if list.compare_bytes(prior.key, op.key) != Less {
-                    return Error(OutOfOrder)
+                if let Some(expected) = op.prior {
+                    if expected != 0 {
+                        appendable = false
+                    }
                 }
-                Ok(())
-            })
-        })?
+                if i == start {
+                    return Ok(())
+                }
+                edit_at(
+                    source,
+                    i - 1,
+                    scoped fn(prior: SourceEdit) -> Result[(), Error] {
+                        if list.compare_bytes(prior.key, op.key) != Less {
+                            return Error(OutOfOrder)
+                        }
+                        Ok(())
+                    },
+                )
+            },
+        )?
     }
     if appendable && count(root.image) == 0 {
-        let mut parts = bulk_from_source(source, edit_at, start, end, inline, domain, outlined,
-            mut next)?
+        let mut parts = bulk_from_source(
+            source,
+            edit_at,
+            start,
+            end,
+            inline,
+            domain,
+            outlined,
+            mut next,
+        )?
         return finish_source_batch(mut root, mut parts, mut next)
     }
     let mut rightmost = false
     if appendable {
-        edit_at(source, start, scoped fn(op: SourceEdit) -> Result[(), Error] {
-            rightmost = above_rightmost(root, op.key)?
-            Ok(())
-        })?
+        edit_at(
+            source,
+            start,
+            scoped fn(op: SourceEdit) -> Result[(), Error] {
+                rightmost = above_rightmost(root, op.key)?
+                Ok(())
+            },
+        )?
     }
     let first = next
-    let mut parts = batch_path(root, source, edit_at, start, end, inline, first, rightmost, rebuild,
-        mut next)?
+    let mut parts = batch_path(
+        root,
+        source,
+        edit_at,
+        start,
+        end,
+        inline,
+        first,
+        rightmost,
+        rebuild,
+        mut next,
+    )?
     finish_source_batch(mut root, mut parts, mut next)
 }
 
 // The empty-leaf batch draws all BLOB stamps before it draws any leaf stamp.
 // Pack those same leaf images directly, then use the common branch reducer.
-fn bulk_from_source[T](source: T, edit_at: EditSource[T], start: u64, end: u64, inline: u64,
-    domain: Domain, outlined: u64, mut next: u64) -> Result[List[PagePiece], Error] {
+fn bulk_from_source[T](
+    source: T,
+    edit_at: EditSource[T],
+    start: u64,
+    end: u64,
+    inline: u64,
+    domain: Domain,
+    outlined: u64,
+    mut next: u64,
+) -> Result[List[PagePiece], Error] {
     let Some(first_leaf) = int.checked_add(next, outlined) else {
         return Error(StampLimit)
     }
@@ -1320,20 +1770,34 @@ fn bulk_from_source[T](source: T, edit_at: EditSource[T], start: u64, end: u64, 
     }
     let mut bulk_blobs = Some(next)
     next = first_leaf
-    let row_at = scoped fn(input: T, slot: u64, visit: scoped fn(BulkRow) -> Result[(), Error]) ->
-        Result[(), Error] {
-        edit_at(input, slot, scoped fn(op: SourceEdit) -> Result[(), Error] {
-            let Some((raw, shared)) = view op.value else {
-                return Error(MalformedPage)
-            }
-            let logical_width = list.len(op.key) + (if domain == Collection {
-                4u64
-            } else {
-                0u64
-            })
-            visit(BulkRow(key: op.key, value: raw, shared: shared,
-                charge: row_charge(logical_width, list.len(raw))))
-        })
+    let row_at = scoped fn(
+        input: T,
+        slot: u64,
+        visit: scoped fn(BulkRow) -> Result[(), Error],
+    ) -> Result[(), Error] {
+        edit_at(
+            input,
+            slot,
+            scoped fn(op: SourceEdit) -> Result[(), Error] {
+                let Some((raw, shared)) = view op.value else {
+                    return Error(MalformedPage)
+                }
+                let logical_width = list.len(op.key)
+                    + (
+                        if domain == Collection {
+                            4u64
+                        } else {
+                            0u64
+                        }
+                    )
+                visit(BulkRow(
+                    key: op.key,
+                    value: raw,
+                    shared: shared,
+                    charge: row_charge(logical_width, list.len(raw)),
+                ))
+            },
+        )
     }
     let mut parts: List[PagePiece] = list.new()
     let mut prior_key: Bytes = list.new()
@@ -1341,8 +1805,18 @@ fn bulk_from_source[T](source: T, edit_at: EditSource[T], start: u64, end: u64, 
     while lo < end forever {
         // Unbounded: runs until its data-dependent condition fails.
         let (hi, common, width) = bulk_leaf_end(source, row_at, lo, end, inline)?
-        let leaf = bulk_leaf(source, row_at, lo, hi, common, width, inline, domain, mut next,
-            mut bulk_blobs)?
+        let leaf = bulk_leaf(
+            source,
+            row_at,
+            lo,
+            hi,
+            common,
+            width,
+            inline,
+            domain,
+            mut next,
+            mut bulk_blobs,
+        )?
         let mut divider: Bytes = list.new()
         if lo != start {
             separator(mut divider, prior_key, leaf.first)?
@@ -1355,8 +1829,11 @@ fn bulk_from_source[T](source: T, edit_at: EditSource[T], start: u64, end: u64, 
     Ok(take parts)
 }
 
-fn finish_source_batch(mut root: Arc[Page], mut parts: List[PagePiece], mut next: u64) -> Result[(),
-    Error] {
+fn finish_source_batch(
+    mut root: Arc[Page],
+    mut parts: List[PagePiece],
+    mut next: u64,
+) -> Result[(), Error] {
     let domain = root.image.domain
     if list.len(parts) == 0 {
         root = empty(0, 0, domain)
@@ -1382,38 +1859,114 @@ fn finish_source_batch(mut root: Arc[Page], mut parts: List[PagePiece], mut next
 /// Upsert one row, copying a shared path and keeping private pages editable.
 /// Collection descriptors supply the collection root as their owning child.
 /// Replay passes zero to re-stamp unique pages outside a live store.
-pub fn insert(mut root: Arc[Page], key: Bytes, value: Bytes, descriptor: Option[Arc[Page]],
-    inline: u64, private_from: u64, mut next: u64) -> Result[(), Error] {
-    insert_value(mut root, key, value, None, descriptor, inline, private_from, false, mut next,
-        resident_edit_frame)
+pub fn insert(
+    mut root: Arc[Page],
+    key: Bytes,
+    value: Bytes,
+    descriptor: Option[Arc[Page]],
+    inline: u64,
+    private_from: u64,
+    mut next: u64,
+) -> Result[(), Error] {
+    insert_value(
+        mut root,
+        key,
+        value,
+        None,
+        descriptor,
+        inline,
+        private_from,
+        false,
+        mut next,
+        resident_edit_frame,
+    )
 }
 
 /// Share the value body with the journal operation when the row uses a BLOB.
-pub fn insert_shared(mut root: Arc[Page], key: Bytes, value: Arc[Bytes], inline: u64,
-    private_from: u64, mut next: u64) -> Result[(), Error] {
-    insert_value(mut root, key, value, Some(view value), None, inline, private_from, false,
-        mut next, resident_edit_frame)
+pub fn insert_shared(
+    mut root: Arc[Page],
+    key: Bytes,
+    value: Arc[Bytes],
+    inline: u64,
+    private_from: u64,
+    mut next: u64,
+) -> Result[(), Error] {
+    insert_value(
+        mut root,
+        key,
+        value,
+        Some(view value),
+        None,
+        inline,
+        private_from,
+        false,
+        mut next,
+        resident_edit_frame,
+    )
 }
 
 /// Append the greatest key, packing the left piece of an overflowing page.
-pub fn append_row(mut root: Arc[Page], key: Bytes, value: Bytes, shared: Option[View[Arc[Bytes]]],
-    inline: u64, private_from: u64, mut next: u64) -> Result[(), Error] {
-    insert_value(mut root, key, value, shared, None, inline, private_from, true, mut next,
-        resident_edit_frame)
+pub fn append_row(
+    mut root: Arc[Page],
+    key: Bytes,
+    value: Bytes,
+    shared: Option[View[Arc[Bytes]]],
+    inline: u64,
+    private_from: u64,
+    mut next: u64,
+) -> Result[(), Error] {
+    insert_value(
+        mut root,
+        key,
+        value,
+        shared,
+        None,
+        inline,
+        private_from,
+        true,
+        mut next,
+        resident_edit_frame,
+    )
 }
 
 /// Stage a row in a private candidate, resolving Cold child pages through
 /// the caller's verified pins. Rightmost mode uses the Log append split rule.
-pub fn insert_shared_resolved(mut root: Arc[Page], key: Bytes, value: Arc[Bytes], inline: u64,
-    private_from: u64, rightmost: bool, mut next: u64, load: scoped fn(PagePtr) -> Result[Arc[Page],
-    Error]) -> Result[(), Error] {
-    insert_value(mut root, key, value, Some(view value), None, inline, private_from, rightmost,
-        mut next, load)
+pub fn insert_shared_resolved(
+    mut root: Arc[Page],
+    key: Bytes,
+    value: Arc[Bytes],
+    inline: u64,
+    private_from: u64,
+    rightmost: bool,
+    mut next: u64,
+    load: scoped fn(PagePtr) -> Result[Arc[Page], Error],
+) -> Result[(), Error] {
+    insert_value(
+        mut root,
+        key,
+        value,
+        Some(view value),
+        None,
+        inline,
+        private_from,
+        rightmost,
+        mut next,
+        load,
+    )
 }
 
-fn insert_value(mut root: Arc[Page], key: Bytes, value: Bytes, shared: Option[View[Arc[Bytes]]],
-    descriptor: Option[Arc[Page]], inline: u64, private_from: u64, rightmost: bool, mut next: u64,
-    load: scoped fn(PagePtr) -> Result[Arc[Page], Error]) -> Result[(), Error] {
+fn insert_value(
+    mut root: Arc[Page],
+    key: Bytes,
+    value: Bytes,
+    shared: Option[View[Arc[Bytes]]],
+    descriptor: Option[Arc[Page]],
+    inline: u64,
+    private_from: u64,
+    rightmost: bool,
+    mut next: u64,
+    load: scoped fn(PagePtr) -> Result[Arc[Page], Error],
+) -> Result[(), Error] {
     let domain = root.image.domain
     let n = list.len(value)
     if inline > INLINE_MAX || n > VALUE_MAX || list.len(key) > key_limit(domain) {
@@ -1424,28 +1977,49 @@ fn insert_value(mut root: Arc[Page], key: Bytes, value: Bytes, shared: Option[Vi
             Some(root_page) => Some(HotPage(arc.share(root_page))),
             None => None,
         }
-        PageSlot(row: Entry(key: clone(key), cell: InlineValue(clone(value))), kid: take kid,
-            blob: None)
+        PageSlot(
+            row: Entry(key: clone(key), cell: InlineValue(clone(value))),
+            kid: take kid,
+            blob: None,
+        )
     } else {
-        let edge = BlobRef(stamp: take_stamp(mut next)?, len: n, checksum: check.xxh3(value, 0, n),
-            pack: 0, offset: 0, body: 0)
+        let edge = BlobRef(
+            stamp: take_stamp(mut next)?,
+            len: n,
+            checksum: check.xxh3(value, 0, n),
+            pack: 0,
+            offset: 0,
+            body: 0,
+        )
         let shared_body = match shared {
             Some(held) => arc.share(held),
             None => arc.new(clone(value)),
         }
-        PageSlot(row: Entry(key: clone(key), cell: BlobValue(edge)), kid: None,
-            blob: Some(HotBlob(take shared_body)))
+        PageSlot(
+            row: Entry(key: clone(key), cell: BlobValue(edge)),
+            kid: None,
+            blob: Some(HotBlob(take shared_body)),
+        )
     }
     insert_slot(mut root, take incoming, private_from, rightmost, mut next, load)
 }
 
 /// Insert an already sealed BLOB using its reserved stamp. The edited leaf
 /// assigns the body ordinal. The caller supplies the resolver for Cold pages.
-pub fn insert_blob_ref(mut root: Arc[Page], key: Bytes, reference: BlobRef, resident: Option[Arc[
-    Bytes]], private_from: u64, mut next: u64, load: scoped fn(PagePtr) -> Result[Arc[Page],
-    Error]) -> Result[(), Error] {
-    if root.image.domain != Collection || list.len(key) > key_limit(Collection) || !valid_ref(
-        reference) || reference.pack == 0 || reference.offset < 72 {
+pub fn insert_blob_ref(
+    mut root: Arc[Page],
+    key: Bytes,
+    reference: BlobRef,
+    resident: Option[Arc[Bytes]],
+    private_from: u64,
+    mut next: u64,
+    load: scoped fn(PagePtr) -> Result[Arc[Page], Error],
+) -> Result[(), Error] {
+    if root.image.domain != Collection
+        || list.len(key) > key_limit(Collection)
+        || !valid_ref(reference)
+        || reference.pack == 0
+        || reference.offset < 72 {
         return Error(MalformedPage)
     }
     let attached: BlobSlot = match resident {
@@ -1457,15 +2031,26 @@ pub fn insert_blob_ref(mut root: Arc[Page], key: Bytes, reference: BlobRef, resi
         },
         None => ColdBlob(reference),
     }
-    let incoming = PageSlot(row: Entry(key: clone(key), cell: BlobValue(reference)), kid: None,
-        blob: Some(take attached))
+    let incoming = PageSlot(
+        row: Entry(key: clone(key), cell: BlobValue(reference)),
+        kid: None,
+        blob: Some(take attached),
+    )
     insert_slot(mut root, take incoming, private_from, false, mut next, load)
 }
 
-fn insert_slot(mut root: Arc[Page], take incoming: PageSlot, private_from: u64, rightmost: bool,
-    mut next: u64, load: scoped fn(PagePtr) -> Result[Arc[Page], Error]) -> Result[(), Error] {
-    let (take revised, _) = insert_path(mut root, incoming, private_from, rightmost, mut next,
-        load)?
+fn insert_slot(
+    mut root: Arc[Page],
+    take incoming: PageSlot,
+    private_from: u64,
+    rightmost: bool,
+    mut next: u64,
+    load: scoped fn(PagePtr) -> Result[Arc[Page], Error],
+) -> Result[(), Error] {
+    let (
+        take revised,
+        _,
+    ) = insert_path(mut root, incoming, private_from, rightmost, mut next, load)?
     if let Some(parts) = view revised {
         finish_split(mut root, parts, mut next)?
         if level(root.image) != 0 && count(root.image) == 1 {
@@ -1475,8 +2060,13 @@ fn insert_slot(mut root: Arc[Page], take incoming: PageSlot, private_from: u64, 
     Ok(())
 }
 
-fn collection_private(mut page: Page, key: Bytes, private_from: u64, mut next: u64, edit: scoped fn(
-    mut Arc[Page], mut u64) -> Result[(), Error]) -> Result[(), Error] {
+fn collection_private(
+    mut page: Page,
+    key: Bytes,
+    private_from: u64,
+    mut next: u64,
+    edit: scoped fn(mut Arc[Page], mut u64) -> Result[(), Error],
+) -> Result[(), Error] {
     if let Some(slot) = descend(page.image, key) {
         match page.kids[slot] {
             HotPage(mut kid) => edit_collection(mut kid, key, private_from, mut next, edit)?,
@@ -1522,90 +2112,143 @@ fn refresh_collection(mut page: Page, slot: u64) noalloc {
 }
 
 /// Edit a collection through the unique path that holds its descriptor.
-pub fn edit_collection(mut root: Arc[Page], key: Bytes, private_from: u64, mut next: u64,
-    edit: scoped fn(mut Arc[Page], mut u64) -> Result[(), Error]) -> Result[(), Error] {
+pub fn edit_collection(
+    mut root: Arc[Page],
+    key: Bytes,
+    private_from: u64,
+    mut next: u64,
+    edit: scoped fn(mut Arc[Page], mut u64) -> Result[(), Error],
+) -> Result[(), Error] {
     if stamp(root.image) >= private_from {
-        let edited = arc.with_unique(mut root, scoped fn(mut page: Page) -> Result[(), Error] {
-            stamp_replay_edit(mut page, private_from, mut next)?
-            collection_private(mut page, key, private_from, mut next, edit)
-        })
+        let edited = arc.with_unique(
+            mut root,
+            scoped fn(mut page: Page) -> Result[(), Error] {
+                stamp_replay_edit(mut page, private_from, mut next)?
+                collection_private(mut page, key, private_from, mut next, edit)
+            },
+        )
         if let Some(take answer) = take edited {
             return take answer
         }
     }
     root = copy_with_stamp(root, take_stamp(mut next)?)
-    option.unwrap(arc.with_unique(mut root, scoped fn(mut page: Page) -> Result[(), Error] {
-        collection_private(mut page, key, private_from, mut next, edit)
-    }))
+    option.unwrap(arc.with_unique(
+        mut root,
+        scoped fn(mut page: Page) -> Result[(), Error] {
+            collection_private(mut page, key, private_from, mut next, edit)
+        },
+    ))
 }
 
-fn edit_tiered_descriptor(mut root: Arc[Page], key: Bytes, mut next: u64, edit: scoped fn(mut Page,
-    u64, u64) -> Result[(), Error]) -> Result[(), Error] {
+fn edit_tiered_descriptor(
+    mut root: Arc[Page],
+    key: Bytes,
+    mut next: u64,
+    edit: scoped fn(mut Page, u64, u64) -> Result[(), Error],
+) -> Result[(), Error] {
     if root.image.domain != CollectionMap {
         return Error(MalformedPage)
     }
     let mut revised = copy_with_stamp(root, take_stamp(mut next)?)
-    option.unwrap(arc.with_unique(mut revised, scoped fn(mut page: Page) -> Result[(), Error] {
-        if let Some(slot) = descend(page.image, key) {
-            match page.kids[slot] {
-                HotPage(mut child_page) => edit_tiered_descriptor(mut child_page, key, mut next,
-                    edit)?,
-                ColdPage(_) => return Error(MalformedPage),
+    option.unwrap(arc.with_unique(
+        mut revised,
+        scoped fn(mut page: Page) -> Result[(), Error] {
+            if let Some(slot) = descend(page.image, key) {
+                match page.kids[slot] {
+                    HotPage(
+                        mut child_page,
+                    ) => edit_tiered_descriptor(mut child_page, key, mut next, edit)?,
+                    ColdPage(_) => return Error(MalformedPage),
+                }
+                refresh_child(mut page, slot)
+                return Ok(())
             }
-            refresh_child(mut page, slot)
-            return Ok(())
-        }
-        let (slot, hit) = search(page.image, key)
-        if !hit || tiered_root_at(page.image, slot) == None {
-            return Error(MalformedPage)
-        }
-        let at = entry_at(page.image, slot)
-        let descriptor = at + 5 + u16_at(page.image.raw, at)
-        edit(mut page, slot, descriptor)
-    }))?
+            let (slot, hit) = search(page.image, key)
+            if !hit || tiered_root_at(page.image, slot) == None {
+                return Error(MalformedPage)
+            }
+            let at = entry_at(page.image, slot)
+            let descriptor = at + 5 + u16_at(page.image.raw, at)
+            edit(mut page, slot, descriptor)
+        },
+    ))?
     root = take revised
     Ok(())
 }
 
 /// Restamp a Tiered collection's map path with replay's row totals and bounds.
 /// The collection slot still holds the unchanged base that the overlay reads.
-pub fn replay_collection_totals(mut root: Arc[Page], key: Bytes, rows: u64, charge: u64,
-    bounds: Option[(u64, u64)], mut next: u64) -> Result[(), Error] {
-    edit_tiered_descriptor(mut root, key, mut next, scoped fn(mut page: Page, slot: u64,
-        descriptor: u64) -> Result[(), Error] {
-        if let Some((first, following)) = bounds {
-            if page.image.raw[descriptor + 52] != 4 || int.checked_sub(following, first) != Some(
-                rows) {
+pub fn replay_collection_totals(
+    mut root: Arc[Page],
+    key: Bytes,
+    rows: u64,
+    charge: u64,
+    bounds: Option[(u64, u64)],
+    mut next: u64,
+) -> Result[(), Error] {
+    edit_tiered_descriptor(
+        mut root,
+        key,
+        mut next,
+        scoped fn(mut page: Page, slot: u64, descriptor: u64) -> Result[(), Error] {
+            if let Some((first, following)) = bounds {
+                if page.image.raw[descriptor + 52] != 4
+                    || int.checked_sub(following, first) != Some(rows) {
+                    return Error(MalformedPage)
+                }
+                list.set_word_le(mut page.image.raw, descriptor + 56, following)
+                list.set_word_le(mut page.image.raw, descriptor + 64, first)
+            } else if page.image.raw[descriptor + 52] == 4 {
                 return Error(MalformedPage)
             }
-            list.set_word_le(mut page.image.raw, descriptor + 56, following)
-            list.set_word_le(mut page.image.raw, descriptor + 64, first)
-        } else if page.image.raw[descriptor + 52] == 4 {
-            return Error(MalformedPage)
-        }
-        list.set_word_le(mut page.image.raw, descriptor + 36, rows)
-        list.set_word_le(mut page.image.raw, descriptor + 44, charge)
-        Ok(())
-    })
+            list.set_word_le(mut page.image.raw, descriptor + 36, rows)
+            list.set_word_le(mut page.image.raw, descriptor + 44, charge)
+            Ok(())
+        },
+    )
 }
 
 /// Replace a Tiered collection's root without changing its logical descriptor.
 /// A fold can install a Hot image and publication can replace it with a location.
-pub fn install_tiered_root(mut root: Arc[Page], key: Bytes, replacement: Slot, mut next: u64) ->
-    Result[(), Error] {
-    edit_tiered_descriptor(mut root, key, mut next, scoped fn(mut page: Page, slot: u64,
-        descriptor: u64) -> Result[(), Error] {
-        let (rows, charge): (u64, u64) = (list.word_le(page.image.raw, descriptor + 36),
-            list.word_le(page.image.raw, descriptor + 44))
-        let place = match replacement {
-            ColdPage(ptr) if rows > 0 && ptr.stamp != 0 && ptr.pack != 0 && ptr.offset >= 72 &&
-                ptr.len != 0 => ptr,
-            HotPage(ready) if ready.image.domain == Collection && totals(ready) == (rows, charge) &&
-                ((stamp(ready.image) == 0) == (rows == 0)) => unlocated(stamp(ready.image)),
-            _ => return Error(MalformedPage),
-        }
-        put_ptr(mut page.image.raw, descriptor, place)
-        page.kids[slot] = clone(replacement)
-        Ok(())
-    })
+pub fn install_tiered_root(
+    mut root: Arc[Page],
+    key: Bytes,
+    replacement: Slot,
+    mut next: u64,
+) -> Result[(), Error] {
+    edit_tiered_descriptor(
+        mut root,
+        key,
+        mut next,
+        scoped fn(mut page: Page, slot: u64, descriptor: u64) -> Result[(), Error] {
+            let (
+                rows,
+                charge,
+            ): (
+                u64,
+                u64,
+            ) = (
+                list.word_le(page.image.raw, descriptor + 36),
+                list.word_le(page.image.raw, descriptor + 44),
+            )
+            let place = match replacement {
+                ColdPage(
+                    ptr,
+                ) if rows > 0
+                    && ptr.stamp != 0
+                    && ptr.pack != 0
+                    && ptr.offset >= 72
+                    && ptr.len != 0 => ptr,
+                HotPage(
+                    ready,
+                ) if ready.image.domain == Collection
+                    && totals(ready) == (rows, charge)
+                    && ((stamp(ready.image) == 0) == (rows == 0)) => unlocated(stamp(ready.image)),
+                _ => return Error(MalformedPage),
+            }
+            put_ptr(mut page.image.raw, descriptor, place)
+            page.kids[slot] = clone(replacement)
+            Ok(())
+        },
+    )
 }

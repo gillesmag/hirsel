@@ -21,18 +21,35 @@ fn glyphs(w: GlyphWriter, s: String) -> Result[(), json.TypedWriteError] noalloc
     Ok(())
 }
 
-pkg fn scalar(profile: json.Profile, op: u8, binary: Bytes, mut pos: u64) -> Result[Glyphs,
-    json.TypedWriteError] noalloc {
+pkg fn scalar(
+    profile: json.Profile,
+    op: u8,
+    binary: Bytes,
+    mut pos: u64,
+) -> Result[Glyphs, json.TypedWriteError] noalloc {
     let mut g = Glyphs(data: [0; 25], len: 0)
-    render_scalar(profile, op, binary, mut pos, GlyphWriter(byte: scoped fn(b: u8) {
-        g.data[g.len] = b
-        g.len += 1
-    }))?
+    render_scalar(
+        profile,
+        op,
+        binary,
+        mut pos,
+        GlyphWriter(
+            byte: scoped fn(b: u8) {
+                g.data[g.len] = b
+                g.len += 1
+            },
+        ),
+    )?
     Ok(g)
 }
 
-fn render_scalar(profile: json.Profile, op: u8, binary: Bytes, mut pos: u64, w: GlyphWriter) ->
-    Result[(), json.TypedWriteError] noalloc {
+fn render_scalar(
+    profile: json.Profile,
+    op: u8,
+    binary: Bytes,
+    mut pos: u64,
+    w: GlyphWriter,
+) -> Result[(), json.TypedWriteError] noalloc {
     match op {
         0 => glyphs(w, "null"),
         1 => if json.binary_read(codec.take_bool(binary, mut pos))? {
@@ -110,25 +127,35 @@ fn write_signed(w: GlyphWriter, n: i64) -> Result[(), json.TypedWriteError] noal
     }
 }
 
-fn write_nonfinite(profile: json.Profile, w: GlyphWriter, v: f64) -> Result[(),
-    json.TypedWriteError] noalloc {
+fn write_nonfinite(
+    profile: json.Profile,
+    w: GlyphWriter,
+    v: f64,
+) -> Result[(), json.TypedWriteError] noalloc {
     if profile == Interop {
         return Error(NonFinite)
     }
     let bits = float.to_bits64(v)
-    glyphs(w, if bits & 0xfffffffffffff != 0 {
-        "\"NaN\""
-    } else if bits >> 63 != 0 {
-        "\"-Infinity\""
-    } else {
-        "\"Infinity\""
-    })
+    glyphs(
+        w,
+        if bits & 0xfffffffffffff != 0 {
+            "\"NaN\""
+        } else if bits >> 63 != 0 {
+            "\"-Infinity\""
+        } else {
+            "\"Infinity\""
+        },
+    )
 }
 
 // ECMA-262 Number::toString's decimal layout, with the source width's
 // shortest digits. Keep the sign bit when the coefficient is zero.
-fn write_decimal(w: GlyphWriter, negative: bool, coefficient: u64, exponent: i64) -> Result[(),
-    json.TypedWriteError] noalloc {
+fn write_decimal(
+    w: GlyphWriter,
+    negative: bool,
+    coefficient: u64,
+    exponent: i64,
+) -> Result[(), json.TypedWriteError] noalloc {
     if negative {
         glyph(w, b'-')?
     }

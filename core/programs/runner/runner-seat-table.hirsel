@@ -23,14 +23,19 @@ fn seat_position[K: key + shareable, V](table: SeatTable[K, V], key: K) -> Optio
     }
 }
 
-fn seat_value[K: key + shareable, V](table: SeatTable[K, V], key: K) -> Option[View[
-    V]] in table noalloc {
+fn seat_value[K: key + shareable, V](
+    table: SeatTable[K, V],
+    key: K,
+) -> Option[View[V]] in table noalloc {
     let i = seat_position(table, key)?
     Some(view table.rows[i].1)
 }
 
-fn seat_change[K: key + shareable, V, R](mut table: SeatTable[K, V], key: K, f: scoped fn(mut V) ->
-    R) -> Option[R] {
+fn seat_change[K: key + shareable, V, R](
+    mut table: SeatTable[K, V],
+    key: K,
+    f: scoped fn(mut V) -> R,
+) -> Option[R] {
     let i = seat_position(table, key)?
     Some(f(mut table.rows[i].1))
 }
@@ -82,9 +87,13 @@ fn seat_remove[K: key + shareable, V](mut table: SeatTable[K, V], key: K) -> Opt
     if table.reserved {
         let _ = map.remove(mut table.positions, key)
         if i < count {
-            let _ = map.update(mut table.positions, table.rows[i].0, scoped fn(mut pos: u32) {
-                pos = int.narrow(i)
-            })
+            let _ = map.update(
+                mut table.positions,
+                table.rows[i].0,
+                scoped fn(mut pos: u32) {
+                    pos = int.narrow(i)
+                },
+            )
         }
     } else if count == 0u64 {
         table.rows = list.new()
@@ -102,9 +111,13 @@ fn seat_remove[K: key + shareable, V](mut table: SeatTable[K, V], key: K) -> Opt
     } else {
         let _ = map.remove(mut table.positions, key)
         if i < count {
-            let _ = map.update(mut table.positions, table.rows[i].0, scoped fn(mut pos: u32) {
-                pos = int.narrow(i)
-            })
+            let _ = map.update(
+                mut table.positions,
+                table.rows[i].0,
+                scoped fn(mut pos: u32) {
+                    pos = int.narrow(i)
+                },
+            )
         }
     }
     Some(take removed)

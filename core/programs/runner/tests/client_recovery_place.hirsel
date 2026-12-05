@@ -14,10 +14,16 @@ fn recovery_schema(mut d: store.Declare) -> Result[RecoveryTables, store.Error] 
     Ok(RecoveryTables(effects: store.finish(mut d, take table)?))
 }
 
-fn recovery_bump(mut tx: store.Tx, h: RecoveryTables, caller: Caller, take input: RecoveryInput) ->
-    Result[u32, ()] {
-    if caller.issuer != 2u8 || caller.subject != b"sdk-recovery" || input.value < 21u32 ||
-        input.value > 23u32 {
+fn recovery_bump(
+    mut tx: store.Tx,
+    h: RecoveryTables,
+    caller: Caller,
+    take input: RecoveryInput,
+) -> Result[u32, ()] {
+    if caller.issuer != 2u8
+        || caller.subject != b"sdk-recovery"
+        || input.value < 21u32
+        || input.value > 23u32 {
         return Error(())
     }
     let prior = match result.unwrap(store.fetch(tx, h.effects, input.value)) {
@@ -34,8 +40,11 @@ fn recovery_double(take input: RecoveryInput) -> Result[u32, Capacity] {
 }
 
 // The granted entry hands its argument through a channel, so it waits as a granted entry must.
-fn recovery_echo(_g: (), _caller: Caller, take input: RecoveryInput) -> Result[u32,
-    Capacity] waits {
+fn recovery_echo(
+    _g: (),
+    _caller: Caller,
+    take input: RecoveryInput,
+) -> Result[u32, Capacity] waits {
     let (to, from): (Sender[u32], Receiver[u32]) = channel.new(1u64)
     result.unwrap(channel.send(to, input.value))
     Ok(result.unwrap(channel.receive(from)))
@@ -51,23 +60,41 @@ fn recovery_place(mut entries: Registry[(), RecoveryTables]) -> Result[(), Regis
     }
     let mut fields: List[FieldSource] = list.new()
     list.push(mut fields, FieldSource(field: "value", source: Body))
-    bind(mut entries, HttpBinding(op: "bump", method: Post, path: "/bump", entry: take entry,
-        fields: take fields, mode: Stream, ok_status: 201u16, error_status: 422u16,
-        body_max: 1024u64, arg_max: 1024u64, deadline_ms: 2000u64, steps: DEFAULT_STEPS))
+    bind(
+        mut entries,
+        HttpBinding(
+            op: "bump",
+            method: Post,
+            path: "/bump",
+            entry: take entry,
+            fields: take fields,
+            mode: Stream,
+            ok_status: 201u16,
+            error_status: 422u16,
+            body_max: 1024u64,
+            arg_max: 1024u64,
+            deadline_ms: 2000u64,
+            steps: DEFAULT_STEPS,
+        ),
+    )
 }
 
 // The empty credential binds the SDK caller. `Bearer drive` binds a second caller, for a Drive
 // session that runs beside an observed one.
 fn recovery_binding(_seed: (), credential: Bytes) -> Result[BindAnswer[BoundCaller], BindRefusal] {
     if credential == b"Bearer drive" {
-        return Ok(Named(BoundCaller(caller: store.Caller(issuer: 2u8, subject: b"sdk-drive"),
-            expires_at_ms: None)))
+        return Ok(Named(BoundCaller(
+            caller: store.Caller(issuer: 2u8, subject: b"sdk-drive"),
+            expires_at_ms: None,
+        )))
     }
     if credential != b"" {
         return Error(Rejected)
     }
-    Ok(Named(BoundCaller(caller: store.Caller(issuer: 2u8, subject: b"sdk-recovery"),
-        expires_at_ms: None)))
+    Ok(Named(BoundCaller(
+        caller: store.Caller(issuer: 2u8, subject: b"sdk-recovery"),
+        expires_at_ms: None,
+    )))
 }
 
 // The recovery binding with the unit bind mint `running` serves.
@@ -83,13 +110,27 @@ fn recovery_unit_call(_seed: (), _handles: (), _call: ()) -> Result[(), Capacity
 // session call the granted entry.
 fn recovery_ws_grants(tasks: Tasks) -> PlaceGrants[()] {
     let mut entries = triggers.empty_entries()
-    result.unwrap(
-        triggers.allow(mut entries, result.unwrap(triggers.granted(code.describe(recovery_echo)))))
-    let calls = Mint(seed: (), mint: recovery_unit_call, mint_bytes: 65536u64,
-        mint_steps: DEFAULT_STEPS)
-    let given: Grants[(), (), ()] = Grants(attempt: None,
-        call: Some(CallMint(mint: take calls, entries: take entries)), claim: None,
-        bind: Some(ingress_fixture.bind_mint()))
+    result
+        .unwrap(triggers.allow(
+        mut entries,
+        result.unwrap(triggers.granted(code.describe(recovery_echo))),
+    ))
+    let calls = Mint(
+        seed: (),
+        mint: recovery_unit_call,
+        mint_bytes: 65536u64,
+        mint_steps: DEFAULT_STEPS,
+    )
+    let given: Grants[
+        (),
+        (),
+        (),
+    ] = Grants(
+        attempt: None,
+        call: Some(CallMint(mint: take calls, entries: take entries)),
+        claim: None,
+        bind: Some(ingress_fixture.bind_mint()),
+    )
     grant_task(tasks, (), take given)
 }
 
@@ -103,22 +144,51 @@ type RecoveryWs: send {
 }
 
 fn recovery_ws(take job: RecoveryWs) waits {
-    let RecoveryWs(listener: take listener, head: take head, publisher: take post_to, clock, random,
-        tasks) = take job
+    let RecoveryWs(
+        listener: take listener,
+        head: take head,
+        publisher: take post_to,
+        clock,
+        random,
+        tasks,
+    ) = take job
     let binds = recovery_ws_grants(tasks)
     let mut config = wire_defaults(65536u64, std.http_origin.native_origin())
     config.n_pool = 4194304u64
     config.n_granted = 131072u64
     config.socket.max_frame = 65536u64
     let make: scoped[view] fn() -> Service[WireSession[()]] = fn() -> Service[WireSession[()]] {
-        wire_target_service(random, recovery_wire(binds), grant_calls_of(binds), head, clock, tasks,
-            config, owned_launch_target(launch_env().target))
+        wire_target_service(
+            random,
+            recovery_wire(binds),
+            grant_calls_of(binds),
+            head,
+            clock,
+            tasks,
+            config,
+            owned_launch_target(launch_env().target),
+        )
     }
-    let allocate: own[send] fn(mut WireSession[()], take ServiceAllocation) -> Result[ServicePlan,
-        u16] = result.unwrap(
-        wire_place_allocator(code.describe(recovery_place), RECOVERY_PLACE_BYTES))
-    result.unwrap(serve_wire(take listener, tasks, clock, post_to, config, 4u64, list.new(),
-        bind_owner_bytes(recovery_wire(binds)), make, take allocate))
+    let allocate: own[send] fn(
+        mut WireSession[()],
+        take ServiceAllocation,
+    ) -> Result[
+        ServicePlan,
+        u16,
+    ] = result.unwrap(wire_place_allocator(code.describe(recovery_place), RECOVERY_PLACE_BYTES))
+    result
+        .unwrap(serve_wire(
+        take listener,
+        tasks,
+        clock,
+        post_to,
+        config,
+        4u64,
+        list.new(),
+        bind_owner_bytes(recovery_wire(binds)),
+        make,
+        take allocate,
+    ))
     stop_grants(Some(take binds))
 }
 
@@ -137,11 +207,23 @@ fn recovery_http(take job: RecoveryHttp) waits {
     let registered = result.unwrap(placed(code.describe(recovery_place), RECOVERY_PLACE_BYTES))
     let builder: std.router.Builder[HttpConnection[(), RecoveryTables, ()]] = std.router.builder()
     let (take routes, take plans) = result.unwrap(http_router(registered, None, take builder))
-    let make: scoped[view] fn() -> HttpConnection[(), RecoveryTables, ()] = fn() -> HttpConnection[
-        (), RecoveryTables, ()] {
+    let make: scoped[view] fn() -> HttpConnection[
+        (),
+        RecoveryTables,
+        (),
+    ] = fn() -> HttpConnection[(), RecoveryTables, ()] {
         let reg = result.unwrap(placed(code.describe(recovery_place), RECOVERY_PLACE_BYTES))
-        http_connection(take reg, arc.share(plans), (), recovery_wire(binds),
-            relay_endpoint(endpoint), random, clock, tasks, 65536u64)
+        http_connection(
+            take reg,
+            arc.share(plans),
+            (),
+            recovery_wire(binds),
+            relay_endpoint(endpoint),
+            random,
+            clock,
+            tasks,
+            65536u64,
+        )
     }
     let mut config = std.http.defaults()
     config.sockets_max = 2u64
@@ -150,12 +232,36 @@ fn recovery_http(take job: RecoveryHttp) waits {
     config.http_max = 2u64
     config.refuse_max = 1u64
     config.body_max = 1024u64
-    let (take http_front, take _front_owner) = result.unwrap(local_http_front(take listener, tasks,
-        clock, config, FrontFunding(frame_limit: 16384u64, row_bytes: 16356u64,
-        group_bytes: 4194304u64, reader_bytes: 262144u64, writer_bytes: 131072u64,
-        service_bytes: 262144u64)))
-    result.unwrap(http_serve_connections(take http_front, clock, tasks, budget_log, take config,
-        take routes, 2097152u64, make, None))
+    let (
+        take http_front,
+        take _front_owner,
+    ) = result
+        .unwrap(local_http_front(
+        take listener,
+        tasks,
+        clock,
+        config,
+        FrontFunding(
+            frame_limit: 16384u64,
+            row_bytes: 16356u64,
+            group_bytes: 4194304u64,
+            reader_bytes: 262144u64,
+            writer_bytes: 131072u64,
+            service_bytes: 262144u64,
+        ),
+    ))
+    result
+        .unwrap(http_serve_connections(
+        take http_front,
+        clock,
+        tasks,
+        budget_log,
+        take config,
+        take routes,
+        2097152u64,
+        make,
+        None,
+    ))
     stop_grants(Some(take binds))
 }
 
@@ -176,21 +282,49 @@ fn recovery_port(mut line: String, address: Addr) {
 }
 
 fn recovery_servers(take job: RecoveryServers) waits {
-    let RecoveryServers(net, head: take head, publisher: take post_to, clock, random, tasks, out,
-        input) = take job
+    let RecoveryServers(
+        net,
+        head: take head,
+        publisher: take post_to,
+        clock,
+        random,
+        tasks,
+        out,
+        input,
+    ) = take job
     let registered = result.unwrap(placed(code.describe(recovery_place), RECOVERY_PLACE_BYTES))
-    let relay_config = RelayConfig(http_max: 2u64, sends_max: 2u64, positions_max: 1u64,
-        arg_max: 1024u64)
-    let (take relay, take relay_task) = result.unwrap(
-        start_relay(registered, head, post_to, clock, tasks, relay_config))
+    let relay_config = RelayConfig(
+        http_max: 2u64,
+        sends_max: 2u64,
+        positions_max: 1u64,
+        arg_max: 1024u64,
+    )
+    let (
+        take relay,
+        take relay_task,
+    ) = result.unwrap(start_relay(registered, head, post_to, clock, tasks, relay_config))
     let address = std.net.localhost(0u16)
     let (take ws_listener, ws_address) = result.unwrap(host.listen(net, address, 8u16))
     let (take http_listener, http_address) = result.unwrap(host.listen(net, address, 8u16))
-    let ws = task.spawn(tasks, bytes 33554432u64, RecoveryWs(listener: take ws_listener,
-        head: channel.sender(head), publisher: take post_to, clock, random, tasks), recovery_ws)
-    let http = task.spawn(tasks, bytes 8388608u64,
+    let ws = task.spawn(
+        tasks,
+        bytes 33554432u64,
+        RecoveryWs(
+            listener: take ws_listener,
+            head: channel.sender(head),
+            publisher: take post_to,
+            clock,
+            random,
+            tasks,
+        ),
+        recovery_ws,
+    )
+    let http = task.spawn(
+        tasks,
+        bytes 8388608u64,
         RecoveryHttp(listener: take http_listener, relay: take relay, clock, random, tasks),
-        recovery_http)
+        recovery_http,
+    )
     let mut ports = string.with_capacity(24u64)
     recovery_port(mut ports, ws_address)
     recovery_port(mut ports, http_address)
@@ -220,39 +354,83 @@ fn recovery_inspect(directory: Dir, clock: Clock, out: Stdout, options: store.Op
 }
 
 pub fn recovery_replay() -> ReplayEntry[(), RecoveryTables] {
-    replay_entry(code.describe(recovery_place), code.describe(recovery_schema),
-        RECOVERY_PLACE_BYTES)
+    replay_entry(
+        code.describe(recovery_place),
+        code.describe(recovery_schema),
+        RECOVERY_PLACE_BYTES,
+    )
 }
 
-pub fn recovery_main(root: Dir, net: Net, clock: Clock, random: Random, tasks: Tasks, argv: Args,
-    input: Stdin, out: Stdout, trace_sink: Telemetry) -> Result[(), Exit] waits {
-    launch_server(argv, clock, code.describe(recovery_place), code.describe(recovery_schema),
+pub fn recovery_main(
+    root: Dir,
+    net: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    argv: Args,
+    input: Stdin,
+    out: Stdout,
+    trace_sink: Telemetry,
+) -> Result[(), Exit] waits {
+    launch_server(
+        argv,
+        clock,
+        code.describe(recovery_place),
+        code.describe(recovery_schema),
         scoped fn() -> Result[(), Exit] waits {
-        let Some(mode) = args.get(argv, 0u64) else {
-            return Error(Exit(status: 2u8))
-        }
-        let Some(directory_name) = args.get(argv, 1u64) else {
-            return Error(Exit(status: 2u8))
-        }
-        let directory = result.unwrap(host.open_dir(root, directory_name))
-        let mut options = store.writer_opening(Directory, 134217728u64, store.default_settings())
-        if mode == "quota-one" {
-            options.settings.streams_per_caller_max = Some(1u64)
-            options.settings.streams_max = Some(1u64)
-        }
-        if mode == "inspect" {
-            recovery_inspect(directory, clock, out, options)
-            return Ok(())
-        }
-        let db = result.unwrap(store.open(tasks, directory, clock, random, options))
-        let (head, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(32u64)
-        let mail = result.unwrap(mailbox(16u64, RowsOnly))
-        let work = task.spawn(tasks, bytes 50331648u64, RecoveryServers(net, head: take head,
-            publisher: post(mail), clock, random, tasks, out, input), recovery_servers)
-        result.unwrap(place_head_selected(take db, Reopen, code.describe(recovery_place),
-            RECOVERY_PLACE_BYTES, code.describe(recovery_schema), take inbox, take mail, tasks,
-            4194304u64, head_telemetry(trace_sink, random, 1000000)))
-        result.unwrap(task.join(take work))
-        Ok(())
-    })
+            let Some(mode) = args.get(argv, 0u64) else {
+                return Error(Exit(status: 2u8))
+            }
+            let Some(directory_name) = args.get(argv, 1u64) else {
+                return Error(Exit(status: 2u8))
+            }
+            let directory = result.unwrap(host.open_dir(root, directory_name))
+            let mut options = store.writer_opening(
+                Directory,
+                134217728u64,
+                store.default_settings(),
+            )
+            if mode == "quota-one" {
+                options.settings.streams_per_caller_max = Some(1u64)
+                options.settings.streams_max = Some(1u64)
+            }
+            if mode == "inspect" {
+                recovery_inspect(directory, clock, out, options)
+                return Ok(())
+            }
+            let db = result.unwrap(store.open(tasks, directory, clock, random, options))
+            let (head, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(32u64)
+            let mail = result.unwrap(mailbox(16u64, RowsOnly))
+            let work = task.spawn(
+                tasks,
+                bytes 50331648u64,
+                RecoveryServers(
+                    net,
+                    head: take head,
+                    publisher: post(mail),
+                    clock,
+                    random,
+                    tasks,
+                    out,
+                    input,
+                ),
+                recovery_servers,
+            )
+            result
+                .unwrap(place_head_selected(
+                take db,
+                Reopen,
+                code.describe(recovery_place),
+                RECOVERY_PLACE_BYTES,
+                code.describe(recovery_schema),
+                take inbox,
+                take mail,
+                tasks,
+                4194304u64,
+                head_telemetry(trace_sink, random, 1000000),
+            ))
+            result.unwrap(task.join(take work))
+            Ok(())
+        },
+    )
 }

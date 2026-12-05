@@ -1,14 +1,22 @@
 @test
-fn test_la11_bucket_genesis(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    DeployError] waits {
+fn test_la11_bucket_genesis(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
     let sim = df_complete_expired_sim(tasks, c, 334711)
     let checked = restore_bucket_law(d, sim, r, tasks)
     let _ = s3.bucket.finish(take sim)
     checked
 }
 
-fn restore_bucket_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
-    DeployError] waits {
+fn restore_bucket_law(
+    d: Dir,
+    sim: s3.bucket.Bucket,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
     let source = disk_test_directory(d)
     let backup_dir = disk_test_directory(d)
     let work = disk_test_directory(d)
@@ -17,8 +25,12 @@ fn restore_bucket_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) ->
     let parent = db.store
     let rows = deploy_result(archive_hold_table(mut db))?
     let mut schema = deploy_result(declare(db, Migrate))?
-    let table_builder = deploy_result(declare_table(mut schema, "rows", std.codec.key_u64(),
-        std.codec.of_bytes()))?
+    let table_builder = deploy_result(declare_table(
+        mut schema,
+        "rows",
+        std.codec.key_u64(),
+        std.codec.of_bytes(),
+    ))?
     let _ = deploy_result(finish(mut schema, take table_builder))?
     let seq_builder = deploy_result(declare_seq_table(mut schema, "events", std.codec.of_u64()))?
     let original = deploy_result(finish_seq(mut schema, take seq_builder))?
@@ -26,8 +38,13 @@ fn restore_bucket_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) ->
     let _ = deploy_result(archive_hold_put(mut db, rows, 1, 0x71, 31))?
     let mut model = seq_model()
     let main = main_branch(db)
-    let retired = deploy_result(seq_model_commit(mut db, main, original, mut model,[SeqInsert(10),
-        SeqInsert(11), SeqRemove(0), SeqRemove(1)]))?
+    let retired = deploy_result(seq_model_commit(
+        mut db,
+        main,
+        original,
+        mut model,
+        [SeqInsert(10), SeqInsert(11), SeqRemove(0), SeqRemove(1)],
+    ))?
     deploy_result(durable(mut db, retired))?
     let fork_source = snapshot(db)
     let (other, born) = deploy_result(fork(mut db, "selected", fork_source))?
@@ -41,24 +58,75 @@ fn restore_bucket_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) ->
     let mut dst = deploy_result(arch_law_sink_client(sim, tasks, 847, "bucket-child/"))?
     let names = RestoreNamespaces(source_place: None, host_stream: None)
     let aliases = RestoreNamespaces(source_place: Some(s3.bucket_config(dst)), host_stream: None)
-    match restore_to_bucket_funded(tasks, StampedBackup(backup_dir), mut dst, "bucket", aliases,
-        work, sim.time, r, local_opts, Latest,[6; 16], DF_OP_MS, plain_restore_release) {
+    match restore_to_bucket_funded(
+        tasks,
+        StampedBackup(backup_dir),
+        mut dst,
+        "bucket",
+        aliases,
+        work,
+        sim.time,
+        r,
+        local_opts,
+        Latest,
+        [6; 16],
+        DF_OP_MS,
+        plain_restore_release,
+    ) {
         Error(Store(Conflict(_))) => (),
         _ => fail("accepted overlapping source and child namespaces"),
     }
-    let attempt: Inline[u8, 16] =[7; 16]
-    let result_child = restore_to_bucket_funded(tasks, StampedBackup(backup_dir), mut dst, "bucket",
-        names, work, sim.time, r, local_opts, branch_target, attempt, DF_OP_MS,
-        plain_restore_release)?
-    let replayed = restore_to_bucket_funded(tasks, StampedBackup(backup_dir), mut dst, "bucket",
-        names, work, sim.time, r, local_opts, Boundary(result_child.point.token), attempt, DF_OP_MS,
-        plain_restore_release)?
-    if replayed.point.branch != other.id || replayed.child != result_child.child ||
-        result_child.child == parent {
+    let attempt: Inline[u8, 16] = [7; 16]
+    let result_child = restore_to_bucket_funded(
+        tasks,
+        StampedBackup(backup_dir),
+        mut dst,
+        "bucket",
+        names,
+        work,
+        sim.time,
+        r,
+        local_opts,
+        branch_target,
+        attempt,
+        DF_OP_MS,
+        plain_restore_release,
+    )?
+    let replayed = restore_to_bucket_funded(
+        tasks,
+        StampedBackup(backup_dir),
+        mut dst,
+        "bucket",
+        names,
+        work,
+        sim.time,
+        r,
+        local_opts,
+        Boundary(result_child.point.token),
+        attempt,
+        DF_OP_MS,
+        plain_restore_release,
+    )?
+    if replayed.point.branch != other.id
+        || replayed.child != result_child.child
+        || result_child.child == parent {
         fail("Bucket restore identity or retry")
     }
-    match restore_to_bucket_funded(tasks, StampedBackup(backup_dir), mut dst, "bucket", names, work,
-        sim.time, r, local_opts, Latest,[8; 16], DF_OP_MS, plain_restore_release) {
+    match restore_to_bucket_funded(
+        tasks,
+        StampedBackup(backup_dir),
+        mut dst,
+        "bucket",
+        names,
+        work,
+        sim.time,
+        r,
+        local_opts,
+        Latest,
+        [8; 16],
+        DF_OP_MS,
+        plain_restore_release,
+    ) {
         Error(Store(Exists(_))) => (),
         _ => fail("competing genesis changed or adopted the head"),
     }
@@ -70,15 +138,22 @@ fn restore_bucket_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) ->
         Error(Refusal(error: take e, ..)) => return Error(Store(take e)),
     }
     let mut child_schema = deploy_result(declare(child, Open))?
-    let row_builder = deploy_result(declare_table(mut child_schema, "rows", std.codec.key_u64(),
-        std.codec.of_bytes()))?
+    let row_builder = deploy_result(declare_table(
+        mut child_schema,
+        "rows",
+        std.codec.key_u64(),
+        std.codec.of_bytes(),
+    ))?
     let own_rows = deploy_result(finish(mut child_schema, take row_builder))?
-    let declared_seq = deploy_result(declare_seq_table(mut child_schema, "events",
-        std.codec.of_u64()))?
+    let declared_seq = deploy_result(declare_seq_table(
+        mut child_schema,
+        "events",
+        std.codec.of_u64(),
+    ))?
     let own_seq = deploy_result(finish_seq(mut child_schema, take declared_seq))?
     let _ = deploy_result(seal(mut child, take child_schema))?
-    if fence_level(child) != 2 || seq_table_identity(own_seq) != (result_child.child,
-        original.rows.id) {
+    if fence_level(child) != 2
+        || seq_table_identity(own_seq) != (result_child.child, original.rows.id) {
         fail("restored sequence binding lost its identity or FENCE")
     }
     let child_reader = deploy_result(reader(child, 0))?
@@ -100,8 +175,13 @@ fn restore_bucket_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) ->
     deploy_result(durable(mut child, sealed))?
     deploy_result(close(take child))?
     let again = deploy_result(arch_law_sink_client(sim, tasks, 848, "bucket-child/"))?
-    let mut reopened = match open_authority_funded(tasks, object_authority(take again, "bucket",
-        DF_OP_MS), sim.time, r, open_opts) {
+    let mut reopened = match open_authority_funded(
+        tasks,
+        object_authority(take again, "bucket", DF_OP_MS),
+        sim.time,
+        r,
+        open_opts,
+    ) {
         Ok(take child_db) => take child_db,
         Error(Refusal(error: take e, ..)) => return Error(Store(take e)),
     }
@@ -120,32 +200,45 @@ fn restore_bucket_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) ->
     let RestorePresent(second_tip) = plan_backup_restore(second, Latest)? else {
         fail("second backup unreadable")
     }
-    if second_tip.token.parent != result_child.child || second_tip.main_version != version(snapshot(
-        reopened)) {
+    if second_tip.token.parent != result_child.child
+        || second_tip.main_version != version(snapshot(reopened)) {
         fail("second backup has wrong identity or head")
     }
     deploy_result(close(take reopened))?
     let sid = df_sid_b()
-    let mut svc = deploy_result(df_start_service_host(sim, tasks, r, "spare.test", 849, sid, 2, 0,
-        DF_OP_MS))?
+    let mut svc = deploy_result(df_start_service_host(
+        sim,
+        tasks,
+        r,
+        "spare.test",
+        849,
+        sid,
+        2,
+        0,
+        DF_OP_MS,
+    ))?
     let slot = deploy_result(journal_slot(mut svc))?
     let client = deploy_result(arch_law_sink_client(sim, tasks, 850, "bucket-child/"))?
-    let auth = deploy_result(streamed(object_authority(take client, "bucket", DF_OP_MS),
-        take slot))?
+    let auth = deploy_result(streamed(
+        object_authority(take client, "bucket", DF_OP_MS),
+        take slot,
+    ))?
     let mut attached = match open_authority_funded(tasks, take auth, sim.time, r, open_opts) {
         Ok(take accepted) => take accepted,
         Error(Refusal(error: take e, ..)) => return Error(Store(take e)),
     }
-    let (head, witness) = deploy_result(df_head_attach_live(sim, tasks, "spare.test", 851,
-        "bucket-child/"))?
+    let (
+        head,
+        witness,
+    ) = deploy_result(df_head_attach_live(sim, tasks, "spare.test", 851, "bucket-child/"))?
     let Some(attach) = witness else {
         fail("restored child has no ATTACH")
     }
     let Some(tail) = attach.live else {
         fail("child has no live tail")
     }
-    if !format.stream_same(tail.sid, host_stream_id_to_rep(sid)) || head.store != store_key_to_rep(
-        result_child.child) {
+    if !format.stream_same(tail.sid, host_stream_id_to_rep(sid))
+        || head.store != store_key_to_rep(result_child.child) {
         fail("new slot does not name the child")
     }
     deploy_result(close(take attached))?
@@ -158,33 +251,67 @@ type SeqArchiveBoundary {
     model: SeqModel,
 }
 
-fn seq_archive_boundary(db: Db, residency: page_descriptor.Residency, model: SeqModel) ->
-    SeqArchiveBoundary {
+fn seq_archive_boundary(
+    db: Db,
+    residency: page_descriptor.Residency,
+    model: SeqModel,
+) -> SeqArchiveBoundary {
     if fence_level(db) != 2 {
         fail("archive source lost sequence FENCE at a residency boundary")
     }
     SeqArchiveBoundary(version: version(snapshot(db)), residency, model: clone(model))
 }
 
-fn archive_restore_sequence(d: Dir, c: Clock, r: Random, tasks: Tasks, parent: StoreId,
-    take source: s3.Client, take dest: s3.Client, boundary: SeqArchiveBoundary, tag: u8) -> Result[
-    (), DeployError] waits {
+fn archive_restore_sequence(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    parent: StoreId,
+    take source: s3.Client,
+    take dest: s3.Client,
+    boundary: SeqArchiveBoundary,
+    tag: u8,
+) -> Result[(), DeployError] waits {
     let mut dst = take dest
     let names = RestoreNamespaces(source_place: None, host_stream: None)
     let opts = exit_open_opts(false, 1)
-    let restored = restore_to_bucket_funded(tasks, ArchivedStore(take source, parent, DF_OP_MS),
-        mut dst, "bucket", names, disk_test_directory(d), c, r, opts, Version(0, boundary.version),
-        [tag; 16], DF_OP_MS, plain_restore_release)?
+    let restored = restore_to_bucket_funded(
+        tasks,
+        ArchivedStore(take source, parent, DF_OP_MS),
+        mut dst,
+        "bucket",
+        names,
+        disk_test_directory(d),
+        c,
+        r,
+        opts,
+        Version(0, boundary.version),
+        [tag; 16],
+        DF_OP_MS,
+        plain_restore_release,
+    )?
     if restored.point.main_version != boundary.version || restored.child == parent {
         fail("archive restored the wrong sequence boundary or reused the parent identity")
     }
-    let mut child = open_authority_funded(tasks, object_authority(take dst, "bucket", DF_OP_MS), c,
-        r, opts) ?=> |Refusal(error: take problem, ..)| Store(take problem)
+    let mut child = open_authority_funded(
+        tasks,
+        object_authority(take dst, "bucket", DF_OP_MS),
+        c,
+        r,
+        opts,
+    )
+        ?=> |Refusal(error: take problem, ..)| Store(take problem)
     let fixture = deploy_result(seq_residency_fixture(mut child, Open, "events"))?
     let rd = deploy_result(reader(child, READER_PIN_MIN))?
     let captured = snapshot(child)
-    deploy_result(seq_check_residency(rd, captured, fixture.events, boundary.residency,
-        boundary.model.next))?
+    deploy_result(seq_check_residency(
+        rd,
+        captured,
+        fixture.events,
+        boundary.residency,
+        boundary.model.next,
+    ))?
     deploy_result(seq_model_fixture(rd, captured, fixture, boundary.model))?
     if fence_level(child) != 2 {
         fail("archive-restored Bucket lost sequence FENCE")
@@ -197,37 +324,87 @@ fn archive_restore_sequence(d: Dir, c: Clock, r: Random, tasks: Tasks, parent: S
     deploy_result(close(take child))
 }
 
-fn archive_preview_sequence(d: Dir, c: Clock, r: Random, tasks: Tasks, parent: StoreId,
-    take source: s3.Client, take dest: s3.Client, boundary: SeqArchiveBoundary) -> Result[(),
-    DeployError] waits {
+fn archive_preview_sequence(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    parent: StoreId,
+    take source: s3.Client,
+    take dest: s3.Client,
+    boundary: SeqArchiveBoundary,
+) -> Result[(), DeployError] waits {
     let mut sink = take source
     let mut dst = take dest
-    let RestorePresent(point) = deploy_result(plan_archive_restore(mut sink, parent, Version(0,
-        boundary.version), DF_OP_MS))? else {
+    let RestorePresent(
+        point,
+    ) = deploy_result(plan_archive_restore(
+        mut sink,
+        parent,
+        Version(0, boundary.version),
+        DF_OP_MS,
+    ))? else {
         fail("missing archived sequence Preview boundary")
     }
-    let hold = result.unwrap(preview_admit(mut sink, StoreId(hi: 3779, lo: 1), point.token,
-        PreviewSettings(until_ms: 18446744073709551615u64), DF_OP_MS))
+    let hold = result
+        .unwrap(preview_admit(
+        mut sink,
+        StoreId(hi: 3779, lo: 1),
+        point.token,
+        PreviewSettings(until_ms: 18446744073709551615u64),
+        DF_OP_MS,
+    ))
     let opener = s3.opener(sink)
     let names = RestoreNamespaces(source_place: None, host_stream: None)
     let opts = exit_open_opts(false, 1)
-    let _ = mount_preview_bucket_funded(tasks, preview_archive(sink), hold, point, mut dst,
-        "bucket", names, disk_test_directory(d),[42; 16], c, r, opts, DF_OP_MS)?
-    let mut child = deploy_result(open_preview_bucket_funded(tasks, take dst, "bucket", opener, c,
-        r, opts, DF_OP_MS))?
+    let _ = mount_preview_bucket_funded(
+        tasks,
+        preview_archive(sink),
+        hold,
+        point,
+        mut dst,
+        "bucket",
+        names,
+        disk_test_directory(d),
+        [42; 16],
+        c,
+        r,
+        opts,
+        DF_OP_MS,
+    )?
+    let mut child = deploy_result(open_preview_bucket_funded(
+        tasks,
+        take dst,
+        "bucket",
+        opener,
+        c,
+        r,
+        opts,
+        DF_OP_MS,
+    ))?
     let fixture = deploy_result(seq_residency_fixture(mut child, Open, "events"))?
     let rd = deploy_result(reader(child, READER_PIN_MIN))?
     let captured = snapshot(child)
-    deploy_result(seq_check_residency(rd, captured, fixture.events, ResidentTiered,
-        boundary.model.next))?
+    deploy_result(seq_check_residency(
+        rd,
+        captured,
+        fixture.events,
+        ResidentTiered,
+        boundary.model.next,
+    ))?
     deploy_result(seq_model_fixture(rd, captured, fixture, boundary.model))?
     deploy_result(set_residency(mut child, fixture.events.rows.id, Memory))?
     let main = main_branch(child)
     let mut model: SeqModel = clone(boundary.model)
     let next_ticket = deploy_result(seq_model_one(mut child, main, fixture.events, mut model, 81))?
     deploy_result(durable(mut child, next_ticket))?
-    deploy_result(seq_check_residency(rd, snapshot(child), fixture.events, ResidentMemory,
-        model.next))?
+    deploy_result(seq_check_residency(
+        rd,
+        snapshot(child),
+        fixture.events,
+        ResidentMemory,
+        model.next,
+    ))?
     deploy_result(seq_model_fixture(rd, snapshot(child), fixture, model))?
     deploy_result(seq_model_fixture(rd, captured, fixture, boundary.model))?
     if fence_level(child) != 2 {
@@ -239,16 +416,24 @@ fn archive_preview_sequence(d: Dir, c: Clock, r: Random, tasks: Tasks, parent: S
 }
 
 @test
-fn test_la11_tiered_bucket_restore(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    DeployError] waits {
+fn test_la11_tiered_bucket_restore(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
     let sim = df_complete_expired_sim(tasks, c, 334712)
     let checked = restore_tiered_bucket_law(d, sim, r, tasks)
     let _ = s3.bucket.finish(take sim)
     checked
 }
 
-fn restore_tiered_bucket_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
-    DeployError] waits {
+fn restore_tiered_bucket_law(
+    d: Dir,
+    sim: s3.bucket.Bucket,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
     let source = disk_test_directory(d)
     let backup_dir = disk_test_directory(d)
     let work = disk_test_directory(d)
@@ -273,11 +458,26 @@ fn restore_tiered_bucket_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Ta
     // destination holds. The restore goes ahead and removes it.
     let mut stale: Bytes = list.new()
     list.fill(mut stale, 16, 7u8)
-    let (take planted, _) = s3.store(mut dst, "warm", take stale, s3.deadline_after_ms(dst,
-        DF_OP_MS))
+    let (
+        take planted,
+        _,
+    ) = s3.store(mut dst, "warm", take stale, s3.deadline_after_ms(dst, DF_OP_MS))
     let _ = result.unwrap(take planted)
-    let restored = restore_to_bucket_funded(tasks, StampedBackup(backup_dir), mut dst, "bucket",
-        names, work, sim.time, r, local_opts, Latest,[4; 16], DF_OP_MS, plain_restore_release)?
+    let restored = restore_to_bucket_funded(
+        tasks,
+        StampedBackup(backup_dir),
+        mut dst,
+        "bucket",
+        names,
+        work,
+        sim.time,
+        r,
+        local_opts,
+        Latest,
+        [4; 16],
+        DF_OP_MS,
+        plain_restore_release,
+    )?
     match s3.stat(s3.opener(dst), "warm", s3.deadline_after_ms(dst, DF_OP_MS)) {
         Error(NotFound) => (),
         _ => fail("a restore kept the destination's stale warm hint"),
@@ -292,39 +492,67 @@ fn restore_tiered_bucket_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Ta
     unfunded.cache_bytes = 0
     unfunded.writer_pin_bytes = 1
     let challenger = deploy_result(arch_law_sink_client(sim, tasks, 854, "tiered-child/"))?
-    match open_authority_funded(tasks, object_authority(take challenger, "bucket", DF_OP_MS),
-        sim.time, r, unfunded) {
+    match open_authority_funded(
+        tasks,
+        object_authority(take challenger, "bucket", DF_OP_MS),
+        sim.time,
+        r,
+        unfunded,
+    ) {
         Error(Refusal(error: Missing(field), ..)) if field == "cache_bytes" => (),
         _ => fail("Tiered Bucket admitted an unfunded pager"),
     }
     if result.unwrap(history.history_fetch_head(mut dst, mut raw, due)) != first {
         fail("refused Tiered Bucket opener changed the incumbent head")
     }
-    let mut child = match open_authority_funded(tasks, object_authority(take dst, "bucket",
-        DF_OP_MS), sim.time, r, opts) {
+    let mut child = match open_authority_funded(
+        tasks,
+        object_authority(take dst, "bucket", DF_OP_MS),
+        sim.time,
+        r,
+        opts,
+    ) {
         Ok(take opened) => take opened,
         Error(Refusal(error: take e, ..)) => return Error(Store(take e)),
     }
     let restored_version = version(snapshot(child))
     deploy_result(set_residency(mut child, rows.id, Memory))?
-    let resident = deploy_result(table(mut child, "rows", std.codec.key_u64(),
-        std.codec.of_bytes()))?
-    if version(snapshot(child)) != restored_version + 1 || deploy_result(residency_mode(child,
-        rows.id))? != (TableCollection, ResidentMemory) || deploy_result(get(deploy_result(reader(
-        child, READER_PIN_MIN))?, snapshot(child), resident, 5u64))? != Some(clone(before)) {
+    let resident = deploy_result(table(
+        mut child,
+        "rows",
+        std.codec.key_u64(),
+        std.codec.of_bytes(),
+    ))?
+    if version(snapshot(child)) != restored_version + 1
+        || deploy_result(residency_mode(child, rows.id))? != (TableCollection, ResidentMemory)
+        || deploy_result(get(
+            deploy_result(reader(child, READER_PIN_MIN))?,
+            snapshot(child),
+            resident,
+            5u64,
+        ))?
+            != Some(clone(before)) {
         fail("demoting the restored child lost its row or advanced the wrong version")
     }
     deploy_result(set_residency(mut child, rows.id, Tiered))?
     let t = deploy_result(table(mut child, "rows", std.codec.key_u64(), std.codec.of_bytes()))?
-    if deploy_result(residency_mode(child, t.id))? != (TableCollection, ResidentTiered) ||
-        deploy_result(get(deploy_result(reader(child, READER_PIN_MIN))?, snapshot(child), t,
-        5u64))? != Some(clone(before)) {
+    if deploy_result(residency_mode(child, t.id))? != (TableCollection, ResidentTiered)
+        || deploy_result(get(
+            deploy_result(reader(child, READER_PIN_MIN))?,
+            snapshot(child),
+            t,
+            5u64,
+        ))?
+            != Some(clone(before)) {
         fail("Bucket restore lost the Cold row or its residency")
     }
     let seq = deploy_result(compact_blob_pack(child))?
     let key = {
-        let item = option.unwrap(map.get(history.locator_rows(object_writer.object_locator(
-            object_state(child))), seq))
+        let item = option
+            .unwrap(map.get(
+            history.locator_rows(object_writer.object_locator(object_state(child))),
+            seq,
+        ))
         history.history_key("p-", item)
     }
     {
@@ -341,8 +569,8 @@ fn restore_tiered_bucket_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Ta
         if plan.status != Complete || count_reclaim_item(plan.items, PackObject, key) != 0 {
             fail("Bucket reclaim offered a pack held by the Snapshot")
         }
-        if deploy_result(get(deploy_result(reader(child, READER_PIN_MIN))?, held, t, 5u64))? !=
-            Some(before) {
+        if deploy_result(get(deploy_result(reader(child, READER_PIN_MIN))?, held, t, 5u64))?
+            != Some(before) {
             fail("the Snapshot lost its retired Cold blob")
         }
     }
@@ -350,13 +578,28 @@ fn restore_tiered_bucket_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Ta
     // Warm hints on (§13.2): this open reads the Cold row from the bucket, cuts
     // and closes, so the Place holds a hint when the backup below is taken.
     let again = deploy_result(arch_law_sink_client(sim, tasks, 853, "tiered-child/"))?
-    let mut hinting = match open_authority_funded(tasks, objects_cache(object_authority(take again,
-        "bucket", DF_OP_MS), disk_test_directory(d), 1048576, 1048576), sim.time, r, opts) {
+    let mut hinting = match open_authority_funded(
+        tasks,
+        objects_cache(
+            object_authority(take again, "bucket", DF_OP_MS),
+            disk_test_directory(d),
+            1048576,
+            1048576,
+        ),
+        sim.time,
+        r,
+        opts,
+    ) {
         Ok(take opened) => take opened,
         Error(Refusal(error: take e, ..)) => return Error(Store(take e)),
     }
-    if deploy_result(get(deploy_result(reader(hinting, READER_PIN_MIN))?, snapshot(hinting), t,
-        5u64))? != Some(clone(after)) {
+    if deploy_result(get(
+        deploy_result(reader(hinting, READER_PIN_MIN))?,
+        snapshot(hinting),
+        t,
+        5u64,
+    ))?
+        != Some(clone(after)) {
         fail("reopened Tiered Bucket lost the replacement")
     }
     deploy_result(l96_put_bytes(mut hinting, t, 6, l96_blob_value(6, 64)))?
@@ -369,8 +612,18 @@ fn restore_tiered_bucket_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Ta
         fail("the hinted Tiered Bucket holds no warm hint before its backup")
     }
     let third = deploy_result(arch_law_sink_client(sim, tasks, 855, "tiered-child/"))?
-    let mut reopened = match open_authority_funded(tasks, objects_cache(object_authority(take third,
-        "bucket", DF_OP_MS), disk_test_directory(d), 1048576, 1048576), sim.time, r, opts) {
+    let mut reopened = match open_authority_funded(
+        tasks,
+        objects_cache(
+            object_authority(take third, "bucket", DF_OP_MS),
+            disk_test_directory(d),
+            1048576,
+            1048576,
+        ),
+        sim.time,
+        r,
+        opts,
+    ) {
         Ok(take opened) => take opened,
         Error(Refusal(error: take e, ..)) => return Error(Store(take e)),
     }
@@ -382,9 +635,9 @@ fn restore_tiered_bucket_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Ta
     release_export(mut reopened, copy_attempt)
     deploy_result(close(take reopened))?
     let final_dir = disk_test_directory(d)
-    let _ = restore_funded(tasks, second, final_dir, sim.time, r, local_opts, Latest,[5; 16])?
+    let _ = restore_funded(tasks, second, final_dir, sim.time, r, local_opts, Latest, [5; 16])?
     // §15.1: no backup holds the hint and a restore writes none.
-    for copied_dir in[second, final_dir] {
+    for copied_dir in [second, final_dir] {
         let mut files: List[std.dir.Entry] = list.new()
         result.unwrap(std.dir.list(copied_dir, mut files, None))
         for file in files {
@@ -394,10 +647,19 @@ fn restore_tiered_bucket_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Ta
         }
     }
     let mut final_db = deploy_result(open_funded(tasks, final_dir, sim.time, r, local_opts))?
-    let final_rows = deploy_result(table(mut final_db, "rows", std.codec.key_u64(),
-        std.codec.of_bytes()))?
-    if deploy_result(get(deploy_result(reader(final_db, READER_PIN_MIN))?, snapshot(final_db),
-        final_rows, 5u64))? != Some(after) {
+    let final_rows = deploy_result(table(
+        mut final_db,
+        "rows",
+        std.codec.key_u64(),
+        std.codec.of_bytes(),
+    ))?
+    if deploy_result(get(
+        deploy_result(reader(final_db, READER_PIN_MIN))?,
+        snapshot(final_db),
+        final_rows,
+        5u64,
+    ))?
+        != Some(after) {
         fail("Tiered Bucket backup lost the replacement")
     }
     deploy_result(close(take final_db))
@@ -421,27 +683,71 @@ fn bucket_cut_locator_law(sim: s3.bucket.Bucket, tasks: Tasks) -> Result[(), Err
     let mut source = history.history_reader(take client, 0)
     history.fixture_set_pack(mut source.locator, kept)
     history.fixture_set_pack(mut source.locator, retired)
-    let db = memory_at(sim.time, owner, result.unwrap(bind_settings(Memory, 1074790400u64,
-        default_settings())))
+    let db = memory_at(
+        sim.time,
+        owner,
+        result.unwrap(bind_settings(Memory, 1074790400u64, default_settings())),
+    )
     let holders = cut_participants(db, NoHolderChange)?
-    let mut base = failure_result_from_rep(manifest.page_retry_base(manifest.new_page_locations(),
-        map.new(), holders.holders, holders.roots))?
-    failure_result_from_rep(types.capacity(manifest.disk_index_put(mut base.locations.packs, 1,
-        take zero, manifest.pack_edge_charge)))?
-    failure_result_from_rep(types.capacity(manifest.disk_index_put(mut base.locations.packs, 2, old,
-        manifest.pack_edge_charge)))?
+    let mut base = failure_result_from_rep(manifest.page_retry_base(
+        manifest.new_page_locations(),
+        map.new(),
+        holders.holders,
+        holders.roots,
+    ))?
+    failure_result_from_rep(types
+        .capacity(manifest.disk_index_put(
+        mut base.locations.packs,
+        1,
+        take zero,
+        manifest.pack_edge_charge,
+    )))?
+    failure_result_from_rep(types
+        .capacity(manifest.disk_index_put(
+        mut base.locations.packs,
+        2,
+        old,
+        manifest.pack_edge_charge,
+    )))?
     let mut queue = manifest.no_cut_queue()
     list.push(mut queue.retiring, 2u64)
     let mut stamp = 42u64
-    let plan = plan_page_cut(base, holders.holders, manifest.empty_paged_lists(), queue,
-        manifest.empty_lineage(), None, 3, 65536, map.new(), None, map.new(), mut stamp)?
-    let mut buffers = failure_result_from_rep(manifest.cut_output_buffers(plan, cut_manifest_size(
-        db, NoHolderChange), 65536))?
+    let plan = plan_page_cut(
+        base,
+        holders.holders,
+        manifest.empty_paged_lists(),
+        queue,
+        manifest.empty_lineage(),
+        None,
+        3,
+        65536,
+        map.new(),
+        None,
+        map.new(),
+        mut stamp,
+    )?
+    let mut buffers = failure_result_from_rep(manifest.cut_output_buffers(
+        plan,
+        cut_manifest_size(db, NoHolderChange),
+        65536,
+    ))?
     let mut workspace = failure_result_from_rep(history.history_buffers(65536))?
     let deadline = s3.deadline_after_ms(source.client, BUCKET_LAW_OP_MS)
-    let (_, take refs) = failure_result_from_rep(object_writer.history_write_page_cut(
-        mut source.client, store_key_to_rep(owner), 1, 1, take plan, source.locator, None,
-        mut buffers, mut workspace, deadline))?
+    let (
+        _,
+        take refs,
+    ) = failure_result_from_rep(object_writer.history_write_page_cut(
+        mut source.client,
+        store_key_to_rep(owner),
+        1,
+        1,
+        take plan,
+        source.locator,
+        None,
+        mut buffers,
+        mut workspace,
+        deadline,
+    ))?
     if list.len(refs) == 0 || refs[0u64].seq != kept.seq || refs[0u64].digest != kept.digest {
         fail("Bucket cut locator disagrees with Tiered pack retirement")
     }
@@ -456,8 +762,12 @@ fn bucket_cut_locator_law(sim: s3.bucket.Bucket, tasks: Tasks) -> Result[(), Err
 // The simulator owns its object bytes in a separate task. The restored Store
 // pages 192 MiB through a writer whose entire resident limit is smaller.
 @test
-fn test_la11_tiered_bucket_above_resident_limit(d: Dir, real: Clock, r: Random, tasks: Tasks) ->
-    Result[(), DeployError] waits {
+fn test_la11_tiered_bucket_above_resident_limit(
+    d: Dir,
+    real: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
     let seed = 345011u64
     let mut sim_spec = s3.bucket.spec(seed)
     sim_spec.cut = Some(bucket_law_wire_cut(0xffffffffffffffffu64, false))
@@ -468,8 +778,12 @@ fn test_la11_tiered_bucket_above_resident_limit(d: Dir, real: Clock, r: Random, 
     checked
 }
 
-fn restore_large_tiered_bucket(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
-    DeployError] waits {
+fn restore_large_tiered_bucket(
+    d: Dir,
+    sim: s3.bucket.Bucket,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
     let row_count = 6144u64
     let width = 32768u64
     let source = disk_test_directory(d)
@@ -477,24 +791,32 @@ fn restore_large_tiered_bucket(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: 
     let work = disk_test_directory(d)
     let mut options = deploy_result(l96_tiered_options(182375272, 65536, 500))?
     options.pack_bytes = 262144
-    let mut db = deploy_result(open_funded(tasks, source, sim.time, r, l70_source_plan(options,
-        260)))?
+    let mut db = deploy_result(open_funded(
+        tasks,
+        source,
+        sim.time,
+        r,
+        l70_source_plan(options, 260),
+    ))?
     let rows = deploy_result(archive_hold_table(mut db))?
     deploy_result(set_residency(mut db, rows.id, Tiered))?
     for batch in 0u64 .. row_count / 64 {
         let table_handle: Table[u64, Bytes] = clone(rows)
-        let result = deploy_result(run(mut db, Some(1099511627776u64), copy_env((table_handle,
-            batch, width)), fn(mut tx: Tx, env: (Table[u64, Bytes], u64, u64)) -> Result[(),
-            Error] {
-            for offset in 0u64 .. 64 {
-                let key = 64 * env.1 + offset
-                let mut body: Bytes = list.with_capacity(env.2)
-                list.fill(mut body, env.2, int.truncate(key))
-                list.set_word_le(mut body, 0, key)
-                put(mut tx, env.0, key, take body)?
-            }
-            Ok(())
-        }))?
+        let result = deploy_result(run(
+            mut db,
+            Some(1099511627776u64),
+            copy_env((table_handle, batch, width)),
+            fn(mut tx: Tx, env: (Table[u64, Bytes], u64, u64)) -> Result[(), Error] {
+                for offset in 0u64 .. 64 {
+                    let key = 64 * env.1 + offset
+                    let mut body: Bytes = list.with_capacity(env.2)
+                    list.fill(mut body, env.2, int.truncate(key))
+                    list.set_word_le(mut body, 0, key)
+                    put(mut tx, env.0, key, take body)?
+                }
+                Ok(())
+            },
+        ))?
         let Committed(_) = take result else {
             fail("large Tiered source commit refused")
         }
@@ -507,13 +829,31 @@ fn restore_large_tiered_bucket(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: 
     deploy_result(close(take db))?
     let mut dst = deploy_result(arch_law_sink_client(sim, tasks, 345012, "large-child/"))?
     let names = RestoreNamespaces(source_place: None, host_stream: None)
-    let restored = restore_to_bucket_funded(tasks, StampedBackup(backup_dir), mut dst, "bucket",
-        names, work, sim.time, r, options, Latest,[9; 16], 120000, plain_restore_release)?
+    let restored = restore_to_bucket_funded(
+        tasks,
+        StampedBackup(backup_dir),
+        mut dst,
+        "bucket",
+        names,
+        work,
+        sim.time,
+        r,
+        options,
+        Latest,
+        [9; 16],
+        120000,
+        plain_restore_release,
+    )?
     options.create = false
     options.claim_auth = Some(bucket_law_adopt_auth())
     options.expect = Some(restored.child)
-    let mut child = match open_authority_funded(tasks, object_authority(take dst, "bucket", 120000),
-        sim.time, r, options) {
+    let mut child = match open_authority_funded(
+        tasks,
+        object_authority(take dst, "bucket", 120000),
+        sim.time,
+        r,
+        options,
+    ) {
         Ok(take opened) => take opened,
         Error(Refusal(error: take e, ..)) => return Error(Store(take e)),
     }
@@ -523,12 +863,13 @@ fn restore_large_tiered_bucket(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: 
     let t = deploy_result(table(mut child, "rows", std.codec.key_u64(), std.codec.of_bytes()))?
     let snap = snapshot(child)
     let handle = deploy_result(reader(child, READER_PIN_MIN))?
-    for k in[0u64, row_count / 2, row_count - 1] {
+    for k in [0u64, row_count / 2, row_count - 1] {
         let Some(value) = deploy_result(get(handle, snap, t, k))? else {
             fail("missing large restore row")
         }
-        if list.len(value) != width || list.word_le(value, 0) != k || value[width - 1] !=
-            int.truncate(k) {
+        if list.len(value) != width
+            || list.word_le(value, 0) != k
+            || value[width - 1] != int.truncate(k) {
             fail("large restore returned another row")
         }
     }
@@ -545,8 +886,13 @@ fn restore_large_tiered_bucket(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: 
     }
     deploy_result(close(take child))?
     let client = deploy_result(arch_law_sink_client(sim, tasks, 345013, "large-child/"))?
-    let mut reopened = match open_authority_funded(tasks, object_authority(take client, "bucket",
-        120000), sim.time, r, options) {
+    let mut reopened = match open_authority_funded(
+        tasks,
+        object_authority(take client, "bucket", 120000),
+        sim.time,
+        r,
+        options,
+    ) {
         Ok(take opened) => take opened,
         Error(Refusal(error: take e, ..)) => return Error(Store(take e)),
     }
@@ -558,17 +904,22 @@ fn restore_large_tiered_bucket(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: 
     deploy_result(close(take reopened))?
     let final_dir = disk_test_directory(d)
     options.expect = None
-    let _ = restore_funded(tasks, second_copy, final_dir, sim.time, r, options, Latest,[10; 16])?
+    let _ = restore_funded(tasks, second_copy, final_dir, sim.time, r, options, Latest, [10; 16])?
     let mut final_db = deploy_result(open_funded(tasks, final_dir, sim.time, r, options))?
-    let final_rows = deploy_result(table(mut final_db, "rows", std.codec.key_u64(),
-        std.codec.of_bytes()))?
+    let final_rows = deploy_result(table(
+        mut final_db,
+        "rows",
+        std.codec.key_u64(),
+        std.codec.of_bytes(),
+    ))?
     let final_handle = deploy_result(reader(final_db, READER_PIN_MIN))?
     let final_snap = snapshot(final_db)
     if deploy_result(get(final_handle, final_snap, final_rows, changed))? != Some(replacement) {
         fail("the second backup lost the replacement row")
     }
-    let Some(last_value) = deploy_result(get(final_handle, final_snap, final_rows, row_count -
-        1))? else {
+    let Some(
+        last_value,
+    ) = deploy_result(get(final_handle, final_snap, final_rows, row_count - 1))? else {
         fail("the second backup lost an inherited pack")
     }
     if list.len(last_value) != width || list.word_le(last_value, 0) != row_count - 1 {
@@ -578,8 +929,12 @@ fn restore_large_tiered_bucket(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: 
 }
 
 @test
-fn test_restored_bucket_follower(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    DeployError] waits {
+fn test_restored_bucket_follower(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
     let sim = df_complete_expired_sim(tasks, c, 3730)
     let primary = restored_bucket_follower(d, sim, r, tasks)
     let fixture = match take primary {
@@ -594,10 +949,28 @@ fn test_restored_bucket_follower(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
     let mut key = string.from("first-cold/")
     string.push(mut key, frame_key)
     let mut holds: List[s3.sim.Hold] = list.new()
-    list.push(mut holds, s3.sim.Hold(method: "GET", key: clone(key), from: 1, count: 1,
-        until: Applied("PUT", "first-cold/release", 1), then: Apply))
-    list.push(mut holds, s3.sim.Hold(method: "GET", key: clone(key), from: 2, count: 1, until: At(
-        0), then: DenyAccess))
+    list.push(
+        mut holds,
+        s3.sim.Hold(
+            method: "GET",
+            key: clone(key),
+            from: 1,
+            count: 1,
+            until: Applied("PUT", "first-cold/release", 1),
+            then: Apply,
+        ),
+    )
+    list.push(
+        mut holds,
+        s3.sim.Hold(
+            method: "GET",
+            key: clone(key),
+            from: 2,
+            count: 1,
+            until: At(0),
+            then: DenyAccess,
+        ),
+    )
     let mut parked_spec = s3.bucket.spec(37312)
     parked_spec.cut = Some(bucket_law_wire_cut(0xffffffffffffffffu64, false))
     parked_spec.holds = take holds
@@ -620,8 +993,12 @@ fn test_restored_bucket_follower(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
     Ok(())
 }
 
-fn restored_bucket_follower(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
-    DeployError] waits {
+fn restored_bucket_follower(
+    d: Dir,
+    sim: s3.bucket.Bucket,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
     let source = disk_test_directory(d)
     let backup = disk_test_directory(d)
     let work = disk_test_directory(d)
@@ -634,11 +1011,30 @@ fn restored_bucket_follower(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tas
     let _ = export_copy(take job)?
     release_export(mut writer, attempt)
     deploy_result(close(take writer))?
-    let mut dst = deploy_result(df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 37301,
-        "cold-reader/", 1))?
-    let child = restore_to_bucket_funded(tasks, StampedBackup(backup), mut dst, "bucket",
-        RestoreNamespaces(source_place: None, host_stream: None), work, sim.time, r, options,
-        Latest,[6; 16], DF_OP_MS, plain_restore_release)?
+    let mut dst = deploy_result(df_client_host(
+        sim.endpoint,
+        sim.time,
+        tasks,
+        "spare.test",
+        37301,
+        "cold-reader/",
+        1,
+    ))?
+    let child = restore_to_bucket_funded(
+        tasks,
+        StampedBackup(backup),
+        mut dst,
+        "bucket",
+        RestoreNamespaces(source_place: None, host_stream: None),
+        work,
+        sim.time,
+        r,
+        options,
+        Latest,
+        [6; 16],
+        DF_OP_MS,
+        plain_restore_release,
+    )?
     let mut settings = default_settings()
     settings.create = Some(false)
     settings.claim_ms = Some(2000u64)
@@ -651,8 +1047,13 @@ fn restored_bucket_follower(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tas
     opts.claim_auth = Some(bucket_law_adopt_auth())
     let (lease_time, take hand) = provide.clock(0, 1369353600000)
     let mut ticks = take hand
-    let mut db = match open_authority(tasks, object_authority(take dst, "bucket", DF_OP_MS),
-        lease_time, r, opts) {
+    let mut db = match open_authority(
+        tasks,
+        object_authority(take dst, "bucket", DF_OP_MS),
+        lease_time,
+        r,
+        opts,
+    ) {
         Ok(take opened) => take opened,
         Error(Refusal(error: take e, ..)) => return Error(Store(take e)),
     }
@@ -702,36 +1103,66 @@ fn restored_bucket_follower(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tas
         }
         let due = s3.deadline_after_ms(inspect, DF_OP_MS)
         let name = history.history_key("e-", mark_ref)
-        let raw = deploy_result(failure_result_from_rep(history.history_read_object(mut inspect,
-            name, mark_ref, due)))?
+        let raw = deploy_result(failure_result_from_rep(history.history_read_object(
+            mut inspect,
+            name,
+            mark_ref,
+            due,
+        )))?
         let id = store_key_to_rep(child.child)
-        let mark = deploy_result(failure_result_from_rep(history.history_read_mark(name, id,
-            mark_ref, raw)))?
-        let _ = deploy_result(failure_result_from_rep(history.history_read_manifest(mut inspect, id,
-            mark, mark_ref.seq, due)))?
-        let _ = deploy_result(failure_result_from_rep(history.history_locator_at(mut inspect, id,
-            mark_ref, mark, raw, EachRequest(DF_OP_MS))))?
+        let mark = deploy_result(failure_result_from_rep(history.history_read_mark(
+            name,
+            id,
+            mark_ref,
+            raw,
+        )))?
+        let _ = deploy_result(failure_result_from_rep(history.history_read_manifest(
+            mut inspect,
+            id,
+            mark,
+            mark_ref.seq,
+            due,
+        )))?
+        let _ = deploy_result(failure_result_from_rep(history.history_locator_at(
+            mut inspect,
+            id,
+            mark_ref,
+            mark,
+            raw,
+            EachRequest(DF_OP_MS),
+        )))?
         let newest = snapshot(db)
-        let expired_captures: Inline[Snapshot, 2] =[take oldest, take shared_generation]
+        let expired_captures: Inline[Snapshot, 2] = [take oldest, take shared_generation]
         for expired in expired_captures {
             match get(local, expired, rows, 7) {
                 Error(Reclaimed(_)) => (),
                 _ => fail("third leased generation kept oldest generation alive"),
             }
         }
-        if deploy_result(get(local, middle, rows, 7))? != Some(clone(original)) || deploy_result(
-            get(local, newest, rows, 7))? != Some(clone(original)) {
+        if deploy_result(get(local, middle, rows, 7))? != Some(clone(original))
+            || deploy_result(get(local, newest, rows, 7))? != Some(clone(original)) {
             fail("third leased generation evicted a newer capture")
         }
     }
     let plan = result.unwrap(follower_plan_funded(Bucket(bucket_law_lanes(1)), options))
     let service = deploy_result(follower_law_service(tasks, plan, 1))?
     let mut ids = followers()
-    let client = deploy_result(df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 37302,
-        "cold-reader/", 1))?
-    let mut mirror = deploy_result(follower(mut ids, deploy_result(follower_slot(deploy_result(
-        follower_owner(service))?, plan))?, object_authority(take client, "bucket", DF_OP_MS),
-        sim.time, Some(child.child)))?
+    let client = deploy_result(df_client_host(
+        sim.endpoint,
+        sim.time,
+        tasks,
+        "spare.test",
+        37302,
+        "cold-reader/",
+        1,
+    ))?
+    let mut mirror = deploy_result(follower(
+        mut ids,
+        deploy_result(follower_slot(deploy_result(follower_owner(service))?, plan))?,
+        object_authority(take client, "bucket", DF_OP_MS),
+        sim.time,
+        Some(child.child),
+    ))?
     let main_line = follower_main(mirror)
     let old = deploy_result(snapshot_follower(mirror, main_line))?
     let reading = deploy_result(follower_reader(mirror, READER_PIN_MIN))?
@@ -749,9 +1180,10 @@ fn restored_bucket_follower(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tas
         _ => fail("a second Reader spent the first Reader's grant"),
     }
     let after_refusal = deploy_result(follower_head(mirror))?
-    if after_refusal.claim != funding_head.claim || after_refusal.binding != funding_head.binding ||
-        after_refusal.activation != funding_head.activation || version(deploy_result(
-        snapshot_follower(mirror, main_line))?) != version(old) {
+    if after_refusal.claim != funding_head.claim
+        || after_refusal.binding != funding_head.binding
+        || after_refusal.activation != funding_head.activation
+        || version(deploy_result(snapshot_follower(mirror, main_line))?) != version(old) {
         fail("refusing a Reader grant changed the head")
     }
     let _ = take reading
@@ -761,33 +1193,38 @@ fn restored_bucket_follower(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tas
     let wanted = Position(store: child.child, branch: 0, version: version(old) + 1)
     let due = clock.deadline_after_ms(host.mono_ns(sim.time), DF_OP_MS)
     let suffix = deploy_result(at_least(mut mirror, wanted, due))?
-    if version(suffix) != wanted.version || deploy_result(get(retry, suffix, rows, 7))? != Some(
-        clone(replacement)) || deploy_result(get(retry, old, rows, 7))? != Some(clone(original)) {
+    if version(suffix) != wanted.version
+        || deploy_result(get(retry, suffix, rows, 7))? != Some(clone(replacement))
+        || deploy_result(get(retry, old, rows, 7))? != Some(clone(original)) {
         fail("journal apply changed the old capture or missed the replacement")
     }
     let suffix_changes = deploy_result(changes(retry, old, suffix))?
-    if list.len(suffix_changes.rows) != 1 || list.len(suffix_changes.trimmed) != 0 || list.len(
-        suffix_changes.bounds) != 0 {
+    if list.len(suffix_changes.rows) != 1
+        || list.len(suffix_changes.trimmed) != 0
+        || list.len(suffix_changes.bounds) != 0 {
         fail("journal suffix lost its comparison domain")
     }
     let _ = take suffix_changes
     let cut = deploy_result(checkpoint(mut db))?
     deploy_result(durable(mut db, cut))?
-    let current = deploy_result(fresh(mut mirror, clock.deadline_after_ms(host.mono_ns(sim.time),
-        DF_OP_MS)))?
+    let current = deploy_result(fresh(
+        mut mirror,
+        clock.deadline_after_ms(host.mono_ns(sim.time), DF_OP_MS),
+    ))?
     let Some(floor) = deploy_result(follower_floor(mut mirror, version(old)))? else {
         fail("retained older MARK missing from floor")
     }
-    if version(floor) != version(old) || deploy_result(get(retry, floor, rows, 7))? != Some(clone(
-        original)) || deploy_result(get(retry, current, rows, 7))? != Some(replacement) {
+    if version(floor) != version(old)
+        || deploy_result(get(retry, floor, rows, 7))? != Some(clone(original))
+        || deploy_result(get(retry, current, rows, 7))? != Some(replacement) {
         fail("floor and latest answered for the same checkpoint")
     }
     {
         let sweep = deploy_result(reclaim_preview(mut db, 4096))?
         let _ = result.unwrap(reclaim_purge(mut db, sweep))
         let mut bounded = deploy_result(scan(retry, floor, rows, Included(7u64), Excluded(8u64)))?
-        if deploy_result(next(retry, mut bounded))? != Some((7u64, clone(original))) ||
-            deploy_result(next(retry, mut bounded))? != None {
+        if deploy_result(next(retry, mut bounded))? != Some((7u64, clone(original)))
+            || deploy_result(next(retry, mut bounded))? != None {
             fail("reclaim changed the retained checkpoint's bounded scan")
         }
     }
@@ -799,8 +1236,10 @@ fn restored_bucket_follower(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tas
         let sealed = deploy_result(checkpoint(mut db))?
         deploy_result(durable(mut db, sealed))?
     }
-    let _ = deploy_result(catch_up(mut mirror, clock.deadline_after_ms(host.mono_ns(sim.time),
-        DF_OP_MS)))?
+    let _ = deploy_result(catch_up(
+        mut mirror,
+        clock.deadline_after_ms(host.mono_ns(sim.time), DF_OP_MS),
+    ))?
     match get(retry, floor, rows, 7) {
         Error(Reclaimed(_)) => (),
         _ => fail("evicted floor still returned Cold bytes"),
@@ -811,11 +1250,22 @@ fn restored_bucket_follower(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tas
     let _ = take current
     let _ = take mirror
     let _ = take retry
-    let cold_client = deploy_result(df_client_host(sim.endpoint, sim.time, tasks, "spare.test",
-        37303, "cold-reader/", 1))?
-    let cold_mirror = deploy_result(follower(mut ids, deploy_result(follower_slot(deploy_result(
-        follower_owner(service))?, plan))?, object_authority(take cold_client, "bucket", DF_OP_MS),
-        sim.time, Some(child.child)))?
+    let cold_client = deploy_result(df_client_host(
+        sim.endpoint,
+        sim.time,
+        tasks,
+        "spare.test",
+        37303,
+        "cold-reader/",
+        1,
+    ))?
+    let cold_mirror = deploy_result(follower(
+        mut ids,
+        deploy_result(follower_slot(deploy_result(follower_owner(service))?, plan))?,
+        object_authority(take cold_client, "bucket", DF_OP_MS),
+        sim.time,
+        Some(child.child),
+    ))?
     let at = deploy_result(snapshot_follower(cold_mirror, follower_main(cold_mirror)))?
     let ptr = deploy_result(captured_cold_root(at, rows.id))?
     let Some(inventory) = view at.roots.collections.paging else {
@@ -825,33 +1275,62 @@ fn restored_bucket_follower(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tas
     let path = history.history_key("p-", ref)
     let mut inspector = deploy_result(arch_law_sink_client(sim, tasks, 37304, "cold-reader/"))?
     let read_due = s3.deadline_after_ms(inspector, DF_OP_MS)
-    let saved = deploy_result(failure_result_from_rep(history.history_read_object(mut inspector,
-        path, ref, read_due)))?
+    let saved = deploy_result(failure_result_from_rep(history.history_read_object(
+        mut inspector,
+        path,
+        ref,
+        read_due,
+    )))?
     // Reopen with a committed overlay and an empty pager. The fold must read its
     // original base while the cutter owns the only writer transport.
     deploy_result(l96_put_bytes(mut db, rows, 7, b"overlay for cut"))?
     deploy_result(close(take db))?
-    let reopened = deploy_result(df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 37307,
-        "cold-reader/", 1))?
-    let mut cutter = match open_authority(tasks, object_authority(take reopened, "bucket",
-        DF_OP_MS), lease_time, r, opts) {
+    let reopened = deploy_result(df_client_host(
+        sim.endpoint,
+        sim.time,
+        tasks,
+        "spare.test",
+        37307,
+        "cold-reader/",
+        1,
+    ))?
+    let mut cutter = match open_authority(
+        tasks,
+        object_authority(take reopened, "bucket", DF_OP_MS),
+        lease_time,
+        r,
+        opts,
+    ) {
         Ok(take opened) => take opened,
         Error(Refusal(error: take e, ..)) => return Error(Store(take e)),
     }
-    let cutter_rows = deploy_result(table(mut cutter, "rows", std.codec.key_u64(),
-        std.codec.of_bytes()))?
+    let cutter_rows = deploy_result(table(
+        mut cutter,
+        "rows",
+        std.codec.key_u64(),
+        std.codec.of_bytes(),
+    ))?
     let captured_base = snapshot(cutter)
     let writer_reader = deploy_result(reader(cutter, READER_PIN_MIN))?
     let erase_due = s3.deadline_after_ms(inspector, DF_OP_MS)
     s3.erase(mut inspector, path, erase_due) ?=> |e| Store(Remote(e))
     let unfetched = deploy_result(follower_reader(cold_mirror, READER_PIN_MIN))?
     match get(unfetched, at, rows, 7) {
-        Error(Corrupt(Fault(file: name, offset: offset, why: Absent))) if name == path && offset ==
-            ptr.offset => (),
+        Error(
+            Corrupt(Fault(file: name, offset: offset, why: Absent)),
+        ) if name == path && offset == ptr.offset => (),
         _ => fail("retained checkpoint did not witness the missing frame at its edge"),
     }
-    deploy_result(restored_witness_faults(sim, tasks, mut inspector, cold_mirror, at, rows, path,
-        ptr.offset))?
+    deploy_result(restored_witness_faults(
+        sim,
+        tasks,
+        mut inspector,
+        cold_mirror,
+        at,
+        rows,
+        path,
+        ptr.offset,
+    ))?
     let _ = take cold_mirror
     deploy_result(close_follower_service(take service))?
     match get(unfetched, at, rows, 7) {
@@ -860,21 +1339,35 @@ fn restored_bucket_follower(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tas
     }
     let _ = take unfetched
     match get(writer_reader, captured_base, cutter_rows, 8) {
-        Error(Corrupt(Fault(file: name, offset: offset, why: Absent))) if name == path && offset ==
-            ptr.offset => (),
+        Error(
+            Corrupt(Fault(file: name, offset: offset, why: Absent)),
+        ) if name == path && offset == ptr.offset => (),
         _ => fail("live writer pair did not witness the missing frame"),
     }
     match checkpoint(mut cutter) {
-        Error(Corrupt(Fault(file: name, offset: offset, why: Absent))) if name == path && offset ==
-            ptr.offset => (),
+        Error(
+            Corrupt(Fault(file: name, offset: offset, why: Absent)),
+        ) if name == path && offset == ptr.offset => (),
         _ => fail("one-lane cut did not witness its missing base frame"),
     }
     let (take repaired, _) = s3.store(mut inspector, path, take saved, erase_due)
     let _ = repaired ?=> |e| Store(Remote(e))
-    let successor = deploy_result(df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 37308,
-        "cold-reader/", 1))?
-    let successor_db = match open_authority(tasks, object_authority(take successor, "bucket",
-        DF_OP_MS), lease_time, r, opts) {
+    let successor = deploy_result(df_client_host(
+        sim.endpoint,
+        sim.time,
+        tasks,
+        "spare.test",
+        37308,
+        "cold-reader/",
+        1,
+    ))?
+    let successor_db = match open_authority(
+        tasks,
+        object_authority(take successor, "bucket", DF_OP_MS),
+        lease_time,
+        r,
+        opts,
+    ) {
         Ok(take opened) => take opened,
         Error(Refusal(error: take e, ..)) => return Error(Store(take e)),
     }
@@ -891,8 +1384,12 @@ fn restored_bucket_follower(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tas
     deploy_result(close(take successor_db))
 }
 
-fn restored_bucket_image(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
-    DeployError] waits {
+fn restored_bucket_image(
+    d: Dir,
+    sim: s3.bucket.Bucket,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
     let source = disk_test_directory(d)
     let backup = disk_test_directory(d)
     let work = disk_test_directory(d)
@@ -903,11 +1400,13 @@ fn restored_bucket_image(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks)
     let _ = export_copy(take job)?
     release_export(mut parent, attempt)
     deploy_result(close(take parent))?
-    let child = restore_funded(tasks, backup, work, sim.time, r, options, Latest,[7; 16])?
+    let child = restore_funded(tasks, backup, work, sim.time, r, options, Latest, [7; 16])?
     // A projector binds to a StoreId. Build its image in the restored child's
     // Directory foundation, then publish those exact roots at Bucket genesis.
-    let (image, expected) = deploy_result(mixed_capture(work, sim.time, r, tasks, options, true,
-        false, true))?
+    let (
+        image,
+        expected,
+    ) = deploy_result(mixed_capture(work, sim.time, r, tasks, options, true, false, true))?
     let (take writing, _) = deploy_result(mixed_reopen(work, sim.time, r, tasks, options, image))?
     let mut writer = take writing
     let sealed = deploy_result(checkpoint(mut writer))?
@@ -915,41 +1414,74 @@ fn restored_bucket_image(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks)
     deploy_result(close(take writer))?
     let (_, take manifest) = deploy_result(read_page_manifest_file(work))?
     let mut dst = deploy_result(arch_law_sink_client(sim, tasks, 37305, "image-child/"))?
-    deploy_result(restore_emit_bucket(mut dst, work, child.child, option.unwrap(manifest.origin),
-        RestoreRelease(activation: child.point.activation, binding: child.point.binding), "bucket",
-        r, DF_OP_MS))?
+    deploy_result(restore_emit_bucket(
+        mut dst,
+        work,
+        child.child,
+        option.unwrap(manifest.origin),
+        RestoreRelease(activation: child.point.activation, binding: child.point.binding),
+        "bucket",
+        r,
+        DF_OP_MS,
+    ))?
     let mut opts = exit_open_opts(false, 1)
     opts.expect = Some(child.child)
-    let mut db = match open_authority_funded(tasks, object_authority(take dst, "bucket", DF_OP_MS),
-        sim.time, r, opts) {
+    let mut db = match open_authority_funded(
+        tasks,
+        object_authority(take dst, "bucket", DF_OP_MS),
+        sim.time,
+        r,
+        opts,
+    ) {
         Ok(take opened) => take opened,
         Error(Refusal(error: take e, ..)) => return Error(Store(take e)),
     }
     let fixture = deploy_result(mixed_fixture(mut db, Open))?
-    let plan = result.unwrap(follower_plan_funded(Bucket(bucket_law_lanes(1)), deploy_result(
-        directory_cold_follower_options())?))
+    let plan = result
+        .unwrap(follower_plan_funded(
+        Bucket(bucket_law_lanes(1)),
+        deploy_result(directory_cold_follower_options())?,
+    ))
     let service = deploy_result(follower_law_service(tasks, plan, 1))?
     let mut ids = followers()
     {
-        let client = deploy_result(df_client_host(sim.endpoint, sim.time, tasks, "spare.test",
-            37306, "image-child/", 1))?
-        let mirror = deploy_result(follower(mut ids, deploy_result(follower_slot(deploy_result(
-            follower_owner(service))?, plan))?, object_authority(take client, "bucket", DF_OP_MS),
-            sim.time, Some(child.child)))?
+        let client = deploy_result(df_client_host(
+            sim.endpoint,
+            sim.time,
+            tasks,
+            "spare.test",
+            37306,
+            "image-child/",
+            1,
+        ))?
+        let mirror = deploy_result(follower(
+            mut ids,
+            deploy_result(follower_slot(deploy_result(follower_owner(service))?, plan))?,
+            object_authority(take client, "bucket", DF_OP_MS),
+            sim.time,
+            Some(child.child),
+        ))?
         let at = deploy_result(snapshot_follower(mirror, follower_main(mirror)))?
         let reading = deploy_result(follower_reader(mirror, READER_PIN_MIN))?
-        let handles: (ProjectionDecl, Table[u64, Bytes]) = (clone(fixture.decl), clone(
-            fixture.source))
-        let looked = deploy_result(look(reading, at, Some(PROJECTOR_LAW_STEPS), take handles,
-            mixed_pages))?
+        let handles: (
+            ProjectionDecl,
+            Table[u64, Bytes],
+        ) = (clone(fixture.decl), clone(fixture.source))
+        let looked = deploy_result(look(
+            reading,
+            at,
+            Some(PROJECTOR_LAW_STEPS),
+            take handles,
+            mixed_pages,
+        ))?
         let seen = match take looked {
             Seen(Seen(value: Ok((take rows, _)), ..)) => take rows,
             Seen(Seen(value: Error(take problem), ..)) => return Error(Store(take problem)),
             Refused(take cause, _) => return Error(Store(Full(take cause))),
             _ => fail("Cold projector image look stopped"),
         }
-        if seen != expected || deploy_result(get(reading, at, fixture.source, 10))? != Some(
-            mixed_value(68, 1)) {
+        if seen != expected
+            || deploy_result(get(reading, at, fixture.source, 10))? != Some(mixed_value(68, 1)) {
             fail("restored Memory head and Cold projector image disagree with input")
         }
     }
@@ -957,12 +1489,21 @@ fn restored_bucket_image(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks)
     deploy_result(close(take db))
 }
 
-fn restored_bucket_first_cold(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(
-    Table[u64, Bytes], String), DeployError] waits {
+fn restored_bucket_first_cold(
+    d: Dir,
+    sim: s3.bucket.Bucket,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(Table[u64, Bytes], String), DeployError] waits {
     let backup = disk_test_directory(d)
     let options = deploy_result(directory_cold_follower_options())?
-    let mut parent = deploy_result(open_funded(tasks, disk_test_directory(d), sim.time, r,
-        l70_source_plan(options, 260)))?
+    let mut parent = deploy_result(open_funded(
+        tasks,
+        disk_test_directory(d),
+        sim.time,
+        r,
+        l70_source_plan(options, 260),
+    ))?
     let rows = deploy_result(archive_hold_table(mut parent))?
     deploy_result(set_residency(mut parent, rows.id, Tiered))?
     let attempt = exit_attempt(8)
@@ -972,45 +1513,92 @@ fn restored_bucket_first_cold(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: T
     deploy_result(close(take parent))?
     let prefix = "first-cold/"
     let mut dst = deploy_result(arch_law_sink_client(sim, tasks, 37309, prefix))?
-    let child = restore_to_bucket_funded(tasks, StampedBackup(backup), mut dst, "bucket",
-        RestoreNamespaces(source_place: None, host_stream: None), disk_test_directory(d), sim.time,
-        r, options, Latest,[8; 16], DF_OP_MS, plain_restore_release)?
+    let child = restore_to_bucket_funded(
+        tasks,
+        StampedBackup(backup),
+        mut dst,
+        "bucket",
+        RestoreNamespaces(source_place: None, host_stream: None),
+        disk_test_directory(d),
+        sim.time,
+        r,
+        options,
+        Latest,
+        [8; 16],
+        DF_OP_MS,
+        plain_restore_release,
+    )?
     let mut opts = exit_open_opts(false, 1)
     opts.expect = Some(child.child)
-    let mut db = match open_authority_funded(tasks, object_authority(take dst, "bucket", DF_OP_MS),
-        sim.time, r, opts) {
+    let mut db = match open_authority_funded(
+        tasks,
+        object_authority(take dst, "bucket", DF_OP_MS),
+        sim.time,
+        r,
+        opts,
+    ) {
         Ok(take opened) => take opened,
         Error(Refusal(error: take e, ..)) => return Error(Store(take e)),
     }
     let data = deploy_result(table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes()))?
     let value = b"journal then Cold"
     let input: (Table[u64, Bytes], Bytes) = (clone(data), clone(value))
-    let committed = deploy_result(run(mut db, Some(10000000), take input, fn(mut tx: Tx, env: (
-        Table[u64, Bytes], Bytes)) -> Result[(), Error] {
-        put(mut tx, env.0, 7u64, env.1)
-    }))?
+    let committed = deploy_result(run(
+        mut db,
+        Some(10000000),
+        take input,
+        fn(mut tx: Tx, env: (Table[u64, Bytes], Bytes)) -> Result[(), Error] {
+            put(mut tx, env.0, 7u64, env.1)
+        },
+    ))?
     let Committed(done) = committed else {
         fail("journal row did not commit")
     }
     deploy_result(durable(mut db, done.ticket))?
     let kind: Kind = Bucket(bucket_law_lanes(1))
     let full = result.unwrap(follower_plan_funded(kind, options))
-    let short = result.unwrap(follower_from_options(kind, clone(options), follower_control_bytes() +
-        288 + 16777216))
+    let short = result
+        .unwrap(follower_from_options(
+        kind,
+        clone(options),
+        follower_control_bytes() + 288 + 16777216,
+    ))
     let pool = deploy_result(follower_law_service(tasks, full, 1))?
     let small = deploy_result(follower_law_service(tasks, short, 1))?
     let mut ids = followers()
     {
-        let client = deploy_result(df_client_host(sim.endpoint, sim.time, tasks, "spare.test",
-            37310, prefix, 1))?
-        let mut f = deploy_result(follower(mut ids, deploy_result(follower_slot(deploy_result(
-            follower_owner(pool))?, full))?, object_authority(take client, "bucket", DF_OP_MS),
-            sim.time, Some(child.child)))?
-        let peer = deploy_result(df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 37311,
-            prefix, 1))?
-        let mut limited = deploy_result(follower(mut ids, deploy_result(follower_slot(deploy_result(
-            follower_owner(small))?, short))?, object_authority(take peer, "bucket", DF_OP_MS),
-            sim.time, Some(child.child)))?
+        let client = deploy_result(df_client_host(
+            sim.endpoint,
+            sim.time,
+            tasks,
+            "spare.test",
+            37310,
+            prefix,
+            1,
+        ))?
+        let mut f = deploy_result(follower(
+            mut ids,
+            deploy_result(follower_slot(deploy_result(follower_owner(pool))?, full))?,
+            object_authority(take client, "bucket", DF_OP_MS),
+            sim.time,
+            Some(child.child),
+        ))?
+        let peer = deploy_result(df_client_host(
+            sim.endpoint,
+            sim.time,
+            tasks,
+            "spare.test",
+            37311,
+            prefix,
+            1,
+        ))?
+        let mut limited = deploy_result(follower(
+            mut ids,
+            deploy_result(follower_slot(deploy_result(follower_owner(small))?, short))?,
+            object_authority(take peer, "bucket", DF_OP_MS),
+            sim.time,
+            Some(child.child),
+        ))?
         let main_line = follower_main(f)
         let hot = deploy_result(snapshot_follower(f, main_line))?
         let zero = deploy_result(follower_reader(f, 0))?
@@ -1030,9 +1618,12 @@ fn restored_bucket_first_cold(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: T
         }
         let after = deploy_result(follower_head(limited))?
         let held = deploy_result(snapshot_follower(limited, main_line))?
-        if after.claim != before.claim || after.binding != before.binding || after.activation !=
-            before.activation || version(held) != version(hot) || deploy_result(get(deploy_result(
-            follower_reader(limited, 0))?, held, data, 7))? != Some(clone(value)) {
+        if after.claim != before.claim
+            || after.binding != before.binding
+            || after.activation != before.activation
+            || version(held) != version(hot)
+            || deploy_result(get(deploy_result(follower_reader(limited, 0))?, held, data, 7))?
+                != Some(clone(value)) {
             fail("a refused replacement changed the published capture")
         }
         let cold = deploy_result(fresh(mut f, due))?
@@ -1041,12 +1632,16 @@ fn restored_bucket_first_cold(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: T
             _ => fail("old Reader gained a Cold grant"),
         }
         let funded = deploy_result(follower_reader(f, READER_PIN_MIN))?
-        let branch_snap = deploy_result(at_least(mut f, Position(store: child.child,
-            branch: child_line.id, version: version(hot)), due))?
-        if version(branch_snap) != version(hot) || deploy_result(get(funded, branch_snap, data,
-            7))? != Some(clone(value)) || version(cold) != version(hot) + 1 || deploy_result(get(
-            funded, cold, data, 7))? != Some(b"new main") || deploy_result(get(zero, hot, data,
-            7))? != Some(clone(value)) {
+        let branch_snap = deploy_result(at_least(
+            mut f,
+            Position(store: child.child, branch: child_line.id, version: version(hot)),
+            due,
+        ))?
+        if version(branch_snap) != version(hot)
+            || deploy_result(get(funded, branch_snap, data, 7))? != Some(clone(value))
+            || version(cold) != version(hot) + 1
+            || deploy_result(get(funded, cold, data, 7))? != Some(b"new main")
+            || deploy_result(get(zero, hot, data, 7))? != Some(clone(value)) {
             fail("first Cold capture lost a branch position or a retained answer")
         }
     }

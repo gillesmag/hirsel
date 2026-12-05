@@ -32,8 +32,12 @@ pub fn start[E: codec, A: codec, S: codec](seed: u64) -> Result[Tape[E, A, S], E
 }
 
 /// Appends one complete transition. None skips encoding and allocation.
-pub fn record[E: codec, A: codec, S: codec](mut capture: Option[Tape[E, A, S]], event: E,
-    actions: List[A], state: S) -> Result[(), Error] {
+pub fn record[E: codec, A: codec, S: codec](
+    mut capture: Option[Tape[E, A, S]],
+    event: E,
+    actions: List[A],
+    state: S,
+) -> Result[(), Error] {
     if let Some(mut tape) = capture {
         let mut bytes_out: Bytes = list.new()
         codec.encode((codec.of() : codec.Codec[E]), mut bytes_out, event) ?=> EncodeCodec
@@ -69,8 +73,11 @@ fn ndjson_rows[E, A, S](tape: Tape[E, A, S], mut out: String) -> Result[(), Erro
 
 /// Appends an ADR-015 trace. Supply types for Apalache input. An `Error`
 /// leaves `out` at its entry length.
-pub fn itf[E, A, S](tape: Tape[E, A, S], mut out: String, types: Option[Types]) -> Result[(),
-    Error] {
+pub fn itf[E, A, S](
+    tape: Tape[E, A, S],
+    mut out: String,
+    types: Option[Types],
+) -> Result[(), Error] {
     let entry = string.byte_len(out)
     if let Error(e) = itf_document(tape, mut out, types) {
         string.truncate(mut out, entry)
@@ -79,8 +86,11 @@ pub fn itf[E, A, S](tape: Tape[E, A, S], mut out: String, types: Option[Types]) 
     Ok(())
 }
 
-fn itf_document[E, A, S](tape: Tape[E, A, S], mut out: String, types: Option[Types]) -> Result[(),
-    Error] {
+fn itf_document[E, A, S](
+    tape: Tape[E, A, S],
+    mut out: String,
+    types: Option[Types],
+) -> Result[(), Error] {
     string.push(mut out, "{\"#meta\":{\"seed\":")
     unsigned(mut out, Itf, tape.seed)
     if let Some(t) = types {
@@ -158,11 +168,14 @@ fn open_sequence(mut out: String, format: Format, tag: String) {
 }
 
 fn close_sequence(mut out: String, format: Format) {
-    string.push(mut out, if format == Itf {
-        "]}"
-    } else {
-        "]"
-    })
+    string.push(
+        mut out,
+        if format == Itf {
+            "]}"
+        } else {
+            "]"
+        },
+    )
 }
 
 fn open_variant(mut out: String, tag: String) {
@@ -172,24 +185,38 @@ fn open_variant(mut out: String, tag: String) {
 }
 
 fn unit(mut out: String, format: Format) {
-    string.push(mut out, if format == Itf {
-        "{\"#tup\":[]}"
-    } else {
-        "[]"
-    })
+    string.push(
+        mut out,
+        if format == Itf {
+            "{\"#tup\":[]}"
+        } else {
+            "[]"
+        },
+    )
 }
 
 // What a step opened, and how many of its parts are written: the closer it needs.
 type Open: key = InList | InTuple | InMap | InWrap | InRecord | InParts
 
 // Renders one value of schema from b at pos with the std walker.
-fn value(schema: codec.Schema, format: Format, b: Bytes, mut pos: u64, mut out: String) -> Result[
-    (), Error] {
+fn value(
+    schema: codec.Schema,
+    format: Format,
+    b: Bytes,
+    mut pos: u64,
+    mut out: String,
+) -> Result[(), Error] {
     let mut frames: List[(Open, u64)] = list.new()
-    let walked = codec_walk.walk(schema, codec.schema_root(schema), 0, b, mut pos, scoped fn(
-        step: codec_walk.Step) -> Result[(), Error] {
-        render(schema, format, b, step, mut frames, mut out)
-    })
+    let walked = codec_walk.walk(
+        schema,
+        codec.schema_root(schema),
+        0,
+        b,
+        mut pos,
+        scoped fn(step: codec_walk.Step) -> Result[(), Error] {
+            render(schema, format, b, step, mut frames, mut out)
+        },
+    )
     match take walked {
         Ok(()) => Ok(()),
         Error(Malformed(e)) => Error(DecodeCodec(e)),
@@ -197,8 +224,14 @@ fn value(schema: codec.Schema, format: Format, b: Bytes, mut pos: u64, mut out: 
     }
 }
 
-fn render(schema: codec.Schema, format: Format, b: Bytes, step: codec_walk.Step, mut frames: List[(
-    Open, u64)], mut out: String) -> Result[(), Error] {
+fn render(
+    schema: codec.Schema,
+    format: Format,
+    b: Bytes,
+    step: codec_walk.Step,
+    mut frames: List[(Open, u64)],
+    mut out: String,
+) -> Result[(), Error] {
     match step {
         Close => {
             let Some((open, _)) = list.pop(mut frames) else {
@@ -219,8 +252,8 @@ fn render(schema: codec.Schema, format: Format, b: Bytes, step: codec_walk.Step,
         },
         Field(def, at) => {
             let mut cursor = at
-            let name = codec.take_string(codec.schema_definition(schema, def),
-                mut cursor) ?=> DecodeCodec
+            let name = codec.take_string(codec.schema_definition(schema, def), mut cursor)
+                ?=> DecodeCodec
             if format == Itf && string.starts_with(name, "#") {
                 return Error(ReservedField(take name))
             }
@@ -269,11 +302,14 @@ fn render(schema: codec.Schema, format: Format, b: Bytes, step: codec_walk.Step,
         },
         Outcome(ok) => {
             nest(mut frames, InWrap)?
-            open_variant(mut out, if ok {
-                "Ok"
-            } else {
-                "Error"
-            })
+            open_variant(
+                mut out,
+                if ok {
+                    "Ok"
+                } else {
+                    "Error"
+                },
+            )
         },
         Group(_) => {
             nest(mut frames, InTuple)?
@@ -285,8 +321,8 @@ fn render(schema: codec.Schema, format: Format, b: Bytes, step: codec_walk.Step,
         },
         Variant(def, at, width) => {
             let mut cursor = at
-            let name = codec.take_string(codec.schema_definition(schema, def),
-                mut cursor) ?=> DecodeCodec
+            let name = codec.take_string(codec.schema_definition(schema, def), mut cursor)
+                ?=> DecodeCodec
             open_variant(mut out, name)
             if width == 1 {
                 nest(mut frames, InWrap)?
@@ -347,11 +383,14 @@ fn scalar(op: u8, format: Format, b: Bytes, at: u64, mut out: String) -> Result[
         0 => unit(mut out, format),
         1 => {
             let yes = codec.take_bool(b, mut pos) ?=> DecodeCodec
-            string.push(mut out, if yes {
-                "true"
-            } else {
-                "false"
-            })
+            string.push(
+                mut out,
+                if yes {
+                    "true"
+                } else {
+                    "false"
+                },
+            )
         },
         2 => {
             let c = codec.take_char(b, mut pos) ?=> DecodeCodec

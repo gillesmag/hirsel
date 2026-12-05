@@ -47,7 +47,13 @@ fn await_sample(input: Stdin, out: Stdout, clock: Clock) waits {
     let _ = stdin.read(input, mut release, Never)
 }
 
-pub fn main(tasks: Tasks, input: Stdin, out: Stdout, clock: Clock, argv: Args) -> Result[(), Exit] waits {
+pub fn main(
+    tasks: Tasks,
+    input: Stdin,
+    out: Stdout,
+    clock: Clock,
+    argv: Args,
+) -> Result[(), Exit] waits {
     let Some(ss) = args.get(argv, 0) else {
         return Error(Exit(status: 2))
     }
@@ -60,8 +66,13 @@ pub fn main(tasks: Tasks, input: Stdin, out: Stdout, clock: Clock, argv: Args) -
         let mut places: List[runner.Registry[(), ()]] = list.with_capacity(n)
         for _ in 0u64 .. n {
             let mut place: runner.Registry[(), ()] = runner.registry()
-            result.unwrap(runner.compute(mut place, code.describe(entry), 4096u64,
-                runner.DEFAULT_STEPS))
+            result
+                .unwrap(runner.compute(
+                mut place,
+                code.describe(entry),
+                4096u64,
+                runner.DEFAULT_STEPS,
+            ))
             list.push(mut places, take place)
         }
         await_sample(input, out, clock)
@@ -75,8 +86,10 @@ pub fn main(tasks: Tasks, input: Stdin, out: Stdout, clock: Clock, argv: Args) -
         } else {
             1024u64
         }
-        let (home, reports): (Client[Client[u64]], Inbox[Client[u64]]) = result.unwrap(conn.new(
-            1u64, bytes 0u64))
+        let (
+            home,
+            reports,
+        ): (Client[Client[u64]], Inbox[Client[u64]]) = result.unwrap(conn.new(1u64, bytes 0u64))
         let mut handles: List[Task[u64]] = list.with_capacity(n)
         let mut wakes: List[Client[u64]] = list.with_capacity(n)
         for _ in 0u64 .. n {

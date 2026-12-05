@@ -1,25 +1,63 @@
-pub fn group_law_worker(tasks: Tasks) -> (Sender[ObjectJournalStart], Sender[JournalMsg], Receiver[
-    ObjectAck], Receiver[journal.WriteNotice], Receiver[()], Task[Result[(), types.Failure]]) {
+pub fn group_law_worker(
+    tasks: Tasks,
+) -> (
+    Sender[ObjectJournalStart],
+    Sender[JournalMsg],
+    Receiver[ObjectAck],
+    Receiver[journal.WriteNotice],
+    Receiver[()],
+    Task[Result[(), types.Failure]],
+) {
     let (init, ready): (Sender[ObjectJournalStart], Receiver[ObjectJournalStart]) = channel.new(1)
     let (send_to, receive): (Sender[JournalMsg], Receiver[JournalMsg]) = channel.new(4)
     let (acks, delivered): (Sender[ObjectAck], Receiver[ObjectAck]) = channel.new(4)
-    let (notices, observed): (Sender[journal.WriteNotice], Receiver[journal.WriteNotice]) =
-        channel.new(1)
+    let (
+        notices,
+        observed,
+    ): (Sender[journal.WriteNotice], Receiver[journal.WriteNotice]) = channel.new(1)
     let (synced, woken): (Sender[()], Receiver[()]) = channel.new(1)
-    let actor_input = ObjectJournalTask(ready: take ready, receive: take receive, acks: take acks,
-        notices: take notices, synced: take synced, group_bytes: 1024, group_commits: 2, idle: None,
-        health_signal: None, reclaims: None, archive_observed: None, clock: None)
+    let actor_input = ObjectJournalTask(
+        ready: take ready,
+        receive: take receive,
+        acks: take acks,
+        notices: take notices,
+        synced: take synced,
+        group_bytes: 1024,
+        group_commits: 2,
+        idle: None,
+        health_signal: None,
+        reclaims: None,
+        archive_observed: None,
+        clock: None,
+    )
     let actor = task.spawn(tasks, bytes 1048576, take actor_input, object_journal_worker)
     (take init, take send_to, take delivered, take observed, take woken, take actor)
 }
 
-pub fn start_group_law_worker(init: Sender[ObjectJournalStart], take requests: s3.Requests,
-    take held: history.HistoryRegister, take metadata: Bytes,
-    take workspace: history.HistoryBuffers, op_ms: u64) waits {
-    let opened = ObjectJournalStart(requests: take requests, register: take held,
-        authority: take metadata, buffers: take workspace, op_ms, failed_polls: 0,
-        sweep: sweep_start(), issued_generation: 1, next_pack: 1, export_lease: None, reclaim: None,
-        weak: None, stream: None, archive_reclaim: None)
+pub fn start_group_law_worker(
+    init: Sender[ObjectJournalStart],
+    take requests: s3.Requests,
+    take held: history.HistoryRegister,
+    take metadata: Bytes,
+    take workspace: history.HistoryBuffers,
+    op_ms: u64,
+) waits {
+    let opened = ObjectJournalStart(
+        requests: take requests,
+        register: take held,
+        authority: take metadata,
+        buffers: take workspace,
+        op_ms,
+        failed_polls: 0,
+        sweep: sweep_start(),
+        issued_generation: 1,
+        next_pack: 1,
+        export_lease: None,
+        reclaim: None,
+        weak: None,
+        stream: None,
+        archive_reclaim: None,
+    )
     result.unwrap(channel.send(init, take opened))
 }
 
@@ -41,16 +79,24 @@ pub fn reclaim_law_cursor(parked: ObjectJournalStart) -> manifest.SweepCursor {
     parked.sweep
 }
 
-pub fn rewire_relay_law(tasks: Tasks, mut parked: ObjectJournalStart, store: types.StoreKey,
-    epoch: u64, limits: types.LimitsRep, take answer_client: Client[journal.SlotAck],
-    take answers: Inbox[journal.SlotAck], sender_to_worker: Sender[JournalMsg]) -> Result[Task[()],
-    types.Failure] waits {
+pub fn rewire_relay_law(
+    tasks: Tasks,
+    mut parked: ObjectJournalStart,
+    store: types.StoreKey,
+    epoch: u64,
+    limits: types.LimitsRep,
+    take answer_client: Client[journal.SlotAck],
+    take answers: Inbox[journal.SlotAck],
+    sender_to_worker: Sender[JournalMsg],
+) -> Result[Task[()], types.Failure] waits {
     let relay = match parked.stream {
         Some(mut link) => {
             host_stream.rewire_law_slot(mut link, take answer_client, take answers)
             let _ = host_stream.slot_attach(mut link, store, epoch, "p1/", limits)?
-            SlotRelayInput(answers: option.unwrap(host_stream.slot_take_answers(mut link)),
-                journal: channel.sender(sender_to_worker))
+            SlotRelayInput(
+                answers: option.unwrap(host_stream.slot_take_answers(mut link)),
+                journal: channel.sender(sender_to_worker),
+            )
         },
         None => fail("paused journal lost its stream"),
     }
@@ -64,20 +110,43 @@ pub fn join_worker_law(take state: ObjectWriterState) -> Result[(), types.Failur
 
 // A real GROUP introduces and then deletes a chunk between two MARKs. Reclaim
 // sees the post-GROUP MARK as its recovered checkpoint in both passes.
-pub fn law_reclaim_historical_group(mut lane: ObjectJournalSession, key: Bytes, stored: Arc[
-    Bytes]) -> Result[(), types.Failure] waits {
+pub fn law_reclaim_historical_group(
+    mut lane: ObjectJournalSession,
+    key: Bytes,
+    stored: Arc[Bytes],
+) -> Result[(), types.Failure] waits {
     let before = history.register_head(lane.register)
     let due = paused_deadline(lane)
     let (take mark, take raw) = history.history_checkpoint(mut lane.client, before, due)?
     let located = history.history_locator(mut lane.client, before, mark, raw, due)?
-    let mut base = history.history_read_manifest(mut lane.client, before.store, mark,
-        before.checkpoint.seq, due)?
-    let (place, take sealed) = pager.seal_direct_chunk(before.store, base.next_pack + 4,
-        base.next_stamp + 4, before.pair.epoch, before.authority_kind, key, stored)?
+    let mut base = history.history_read_manifest(
+        mut lane.client,
+        before.store,
+        mark,
+        before.checkpoint.seq,
+        due,
+    )?
+    let (
+        place,
+        take sealed,
+    ) = pager.seal_direct_chunk(
+        before.store,
+        base.next_pack + 4,
+        base.next_stamp + 4,
+        before.pair.epoch,
+        before.authority_kind,
+        key,
+        stored,
+    )?
     let pack = install_direct_pack(mut lane, place, sealed.wire, due)?
     let ctx = format.DiskContext(store: before.store, role: 2, seq: before.entry.seq + 1)
-    history.history_packet_header(mut lane.buffers.packet, ctx, before.pair.epoch,
-        before.authority_kind, before.entry)?
+    history.history_packet_header(
+        mut lane.buffers.packet,
+        ctx,
+        before.pair.epoch,
+        before.authority_kind,
+        before.entry,
+    )?
     for n in 1u64 .. 3 {
         let at = list.len(lane.buffers.packet)
         list.fill(mut lane.buffers.packet, 16, 0u8)
@@ -96,30 +165,55 @@ pub fn law_reclaim_historical_group(mut lane: ObjectJournalSession, key: Bytes, 
         }
         types.capacity(format.history_seal(mut lane.buffers.packet, ctx, at, 0x0011))?
     }
-    let HistoryApplied(_) = history.history_register_advance(mut lane.client, mut lane.register,
-        lane.authority, mut lane.buffers, due)? else {
+    let HistoryApplied(
+        _,
+    ) = history.history_register_advance(
+        mut lane.client,
+        mut lane.register,
+        lane.authority,
+        mut lane.buffers,
+        due,
+    )? else {
         fail("GROUP publication")
     }
     base.branches[0u64].version += 2
     base.next_stamp = place.stamp + 16
     base.next_pack = place.pack + 1
     let name = history.history_read_key("p-", pack)?
-    for keep in[true, false] {
+    for keep in [true, false] {
         let pos = history.register_head(lane.register).entry.seq + 1
         base.generation += 1
         base.first_live = pos
         base.prev_first = pos
-        let m = history.history_create_manifest(mut lane.client, before.store, before.pair.epoch,
-            before.authority_kind, base, mut lane.buffers, due)?
+        let m = history.history_create_manifest(
+            mut lane.client,
+            before.store,
+            before.pair.epoch,
+            before.authority_kind,
+            base,
+            mut lane.buffers,
+            due,
+        )?
         let mut rows: List[pages.HistoryRef] = list.new()
         for (_, row) in history.locator_rows(located) {
             list.push(mut rows, row)
         }
-        list.sort(mut rows, fn(a: pages.HistoryRef, b: pages.HistoryRef) -> Order {
-            order.compare(a.seq, b.seq)
-        })
-        let locator = history.history_make_locator(mut lane.client, before.store, pos,
-            before.pair.epoch, before.authority_kind, take rows, mut lane.buffers, due)?
+        list.sort(
+            mut rows,
+            fn(a: pages.HistoryRef, b: pages.HistoryRef) -> Order {
+                order.compare(a.seq, b.seq)
+            },
+        )
+        let locator = history.history_make_locator(
+            mut lane.client,
+            before.store,
+            pos,
+            before.pair.epoch,
+            before.authority_kind,
+            take rows,
+            mut lane.buffers,
+            due,
+        )?
         let retained = if keep {
             let mut roots: List[pages.HistoryRef] = list.new()
             list.push(mut roots, before.checkpoint)
@@ -127,14 +221,30 @@ pub fn law_reclaim_historical_group(mut lane: ObjectJournalSession, key: Bytes, 
         } else {
             history.HistoryRetention(floor: pos, earlier: list.new())
         }
-        let HistoryApplied(_) = history.history_publish_checkpoint(mut lane.client,
-            mut lane.register, lane.authority, m, retained, locator, None, None, mut lane.buffers,
-            due)? else {
+        let HistoryApplied(
+            _,
+        ) = history.history_publish_checkpoint(
+            mut lane.client,
+            mut lane.register,
+            lane.authority,
+            m,
+            retained,
+            locator,
+            None,
+            None,
+            mut lane.buffers,
+            due,
+        )? else {
             fail("MARK publication")
         }
         let head = history.register_head(lane.register)
-        let captured = ObjectReclaimCapture(head, recovered: head.checkpoint,
-            generation: base.generation, next_pack: base.next_pack, read_packs: list.new())
+        let captured = ObjectReclaimCapture(
+            head,
+            recovered: head.checkpoint,
+            generation: base.generation,
+            next_pack: base.next_pack,
+            read_packs: list.new(),
+        )
         history_execute_reclaim(mut lane, captured)?
         let got = history.history_fetch(mut lane.client, name, mut lane.buffers.compare, due)
         match take got {
@@ -146,16 +256,19 @@ pub fn law_reclaim_historical_group(mut lane: ObjectJournalSession, key: Bytes, 
     Ok(())
 }
 
-pub fn pause_residency_report(mut lane: ObjectJournalSession) -> Result[host_stream.PausedLawReport,
-    types.Failure] {
+pub fn pause_residency_report(
+    mut lane: ObjectJournalSession,
+) -> Result[host_stream.PausedLawReport, types.Failure] {
     if let Some(mut link) = lane.stream {
         return host_stream.pause_law_report(mut link)
     }
     fail("residency report requires an attached writer")
 }
 
-pub fn residency_cache_eviction(writer: ObjectWriterState, evict: bool) -> Result[(),
-    types.Failure] waits {
+pub fn residency_cache_eviction(
+    writer: ObjectWriterState,
+    evict: bool,
+) -> Result[(), types.Failure] waits {
     let Some(cache) = cache_directory(writer) else {
         fail("missing simulated cache")
     }

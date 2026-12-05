@@ -82,8 +82,9 @@ fn variant() -> u64 {
 }
 
 fn arrays() -> u64 {
-    code([1u8, 9u8],[2u8, 0u8]) * 10000 + code([2u8, 0u8],[1u8, 9u8]) * 100 + code([1u8, 9u8],[1u8,
-        9u8])
+    code([1u8, 9u8], [2u8, 0u8]) * 10000
+        + code([2u8, 0u8], [1u8, 9u8]) * 100
+        + code([1u8, 9u8], [1u8, 9u8])
 }
 
 fn text() -> u64 {
@@ -133,10 +134,19 @@ fn nested() -> u64 {
 }
 
 pub fn main() -> Result[(), Exit] {
-    if scalar() == 31210u64 && signed() == 312u64 && record() == 31210u64 && text() == 31210u64 &&
-        arrays() == 31210u64 && lists() == 31210u64 && variant() == 31210u64 && characters() ==
-        312u64 && booleans() == 31012u64 && unit() == 10u64 && octets() == 31210u64 && pointers() ==
-        30303u64 && nested() == 31210u64 {
+    if scalar() == 31210u64
+        && signed() == 312u64
+        && record() == 31210u64
+        && text() == 31210u64
+        && arrays() == 31210u64
+        && lists() == 31210u64
+        && variant() == 31210u64
+        && characters() == 312u64
+        && booleans() == 31012u64
+        && unit() == 10u64
+        && octets() == 31210u64
+        && pointers() == 30303u64
+        && nested() == 31210u64 {
         Ok(())
     } else {
         Error(Exit(status: 1))

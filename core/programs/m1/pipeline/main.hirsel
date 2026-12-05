@@ -60,10 +60,22 @@ fn wait_cancel_gate(tx: Sender[()]) {
     }
 }
 
-fn batch(id: u64, take rows: List[String], released: Sender[u64]) -> Result[Batch,
-    m1.support.Error] {
-    Ok(Batch(id, rows: take rows, released: channel.sender(released)) ?=> |(c, _)| m1.support.Error(
-        exit: Exit(status: 3), label: "Capacity@ambient", capacity: Some(c)))
+fn batch(
+    id: u64,
+    take rows: List[String],
+    released: Sender[u64],
+) -> Result[Batch, m1.support.Error] {
+    Ok(
+        Batch(id, rows: take rows, released: channel.sender(released))
+            ?=> |(
+                c,
+                _,
+            )| m1.support.Error(
+                exit: Exit(status: 3),
+                label: "Capacity@ambient",
+                capacity: Some(c),
+            ),
+    )
 }
 
 fn publish(tx: Sender[Batch], take b: Batch) -> bool waits {
@@ -152,11 +164,24 @@ fn transform(take t: Transform) -> Result[TransformResult, m1.support.Error] wai
             let _ = channel.receive(t.input);
             count += 1
         }
-        let Transform(variant: _, input: rx, output: _, start: _, ready: _, forwarded: _,
-            cancel_gate: _) = take t
-        return Ok(TransformResult(completed: 0, error: Some(
-            m1.support.Error(exit: Exit(status: 4), label: "Cancelled@source.send",
-            capacity: None)), retained: Some(take rx)))
+        let Transform(
+            variant: _,
+            input: rx,
+            output: _,
+            start: _,
+            ready: _,
+            forwarded: _,
+            cancel_gate: _,
+        ) = take t
+        return Ok(TransformResult(
+            completed: 0,
+            error: Some(m1.support.Error(
+                exit: Exit(status: 4),
+                label: "Cancelled@source.send",
+                capacity: None,
+            )),
+            retained: Some(take rx),
+        ))
     }
     let mut completed: u64 = 0
     while let Ok(take b) = channel.receive(t.input) {
@@ -208,13 +233,17 @@ fn sink(take s: Sink) -> Stats waits {
     stats
 }
 
-fn spawn_source(tasks: Tasks, take s: Source) -> Result[Task[Result[SourceResult,
-    m1.support.Error]], m1.support.Error] {
+fn spawn_source(
+    tasks: Tasks,
+    take s: Source,
+) -> Result[Task[Result[SourceResult, m1.support.Error]], m1.support.Error] {
     Ok(task.spawn(tasks, bytes 4194304, take s, source))
 }
 
-fn spawn_transform(tasks: Tasks, take t: Transform) -> Result[Task[Result[TransformResult,
-    m1.support.Error]], m1.support.Error] {
+fn spawn_transform(
+    tasks: Tasks,
+    take t: Transform,
+) -> Result[Task[Result[TransformResult, m1.support.Error]], m1.support.Error] {
     Ok(task.spawn(tasks, bytes 4194304, take t, transform))
 }
 
@@ -222,12 +251,18 @@ fn spawn_sink(tasks: Tasks, take s: Sink) -> Result[Task[Stats], m1.support.Erro
     Ok(task.spawn(tasks, bytes 4194304, take s, sink))
 }
 
-fn joined_source(take h: Task[Result[SourceResult, m1.support.Error]]) -> Result[SourceResult,
-    m1.support.Error] waits {
+fn joined_source(
+    take h: Task[Result[SourceResult, m1.support.Error]],
+) -> Result[SourceResult, m1.support.Error] waits {
     match task.join(take h) {
         Ok(take r) => r,
-        Error(_) => Error(
-            m1.support.Error(exit: Exit(status: 4), label: "Cancelled@source.send", capacity: None))
+        Error(
+            _,
+        ) => Error(m1.support.Error(
+            exit: Exit(status: 4),
+            label: "Cancelled@source.send",
+            capacity: None,
+        ))
     }
 }
 
@@ -270,13 +305,25 @@ fn program(out: Stdout, d: Dir, argv: Args, tasks: Tasks) -> Result[(), m1.suppo
     let (transform_cancel, transform_cancel_rx): (Sender[()], Receiver[()]) = channel.new(1)
     let _ = channel.try_send(source_cancel, ())
     let _ = channel.try_send(transform_cancel, ())
-    let s = Source(input: take input, variant: string.from(variant), output: take q1,
-        released: take released, ready: take ready, cancel_gate: take source_cancel)
+    let s = Source(
+        input: take input,
+        variant: string.from(variant),
+        output: take q1,
+        released: take released,
+        ready: take ready,
+        cancel_gate: take source_cancel,
+    )
     let mut src = spawn_source(tasks, take s)?
     let (forwarded, progress): (Sender[()], Receiver[()]) = channel.new(batches)
-    let t = Transform(variant: string.from(variant), input: take r1, output: take q2,
-        start: take started, ready: take transform_ready, forwarded: take forwarded,
-        cancel_gate: take transform_cancel)
+    let t = Transform(
+        variant: string.from(variant),
+        input: take r1,
+        output: take q2,
+        start: take started,
+        ready: take transform_ready,
+        forwarded: take forwarded,
+        cancel_gate: take transform_cancel,
+    )
     let mut trans = spawn_transform(tasks, take t)?
     let snk = spawn_sink(tasks, Sink(input: take r2, start: take sink_started))?
     let _ = channel.receive(ready_rx)
@@ -303,8 +350,11 @@ fn program(out: Stdout, d: Dir, argv: Args, tasks: Tasks) -> Result[(), m1.suppo
     let mut retained: Option[Receiver[Batch]] = None
     match take transformed {
         Ok(Ok(take stage)) => {
-            let TransformResult(completed: _, error: stage_error, retained: retained_input) =
-                take stage
+            let TransformResult(
+                completed: _,
+                error: stage_error,
+                retained: retained_input,
+            ) = take stage
             retained = retained_input
             if let Some(take e) = stage_error {
                 outcome = Error(take e)
@@ -314,12 +364,15 @@ fn program(out: Stdout, d: Dir, argv: Args, tasks: Tasks) -> Result[(), m1.suppo
             outcome = Error(take e)
         },
         Error(Cancelled(_)) => {
-            outcome = Error(m1.support.Error(exit: Exit(status: 4), label: if variant ==
-                "cancel-receive" {
-                "Cancelled@transform.receive"
-            } else {
-                "Cancelled@transform.check"
-            }, capacity: None))
+            outcome = Error(m1.support.Error(
+                exit: Exit(status: 4),
+                label: if variant == "cancel-receive" {
+                    "Cancelled@transform.receive"
+                } else {
+                    "Cancelled@transform.check"
+                },
+                capacity: None,
+            ))
         },
         Error(_) => {
             outcome = Error(m1.support.error("Transform@worker"))
@@ -359,13 +412,17 @@ fn program(out: Stdout, d: Dir, argv: Args, tasks: Tasks) -> Result[(), m1.suppo
         string.push(mut rendered, "release-order=");
         ids(mut rendered, released_ids)
     }
-    string.push(mut rendered,
-        "sent=\(sent) transformed=\(completed) sink-batches=\(stats.batches) rows=\(stats.rows) bytes=\(stats.size) sum=\(stats.checksum)")
-    string.push(mut rendered, if full {
-        "\nbackpressure=true\nreleased="
-    } else {
-        "\nbackpressure=false\nreleased="
-    })
+    string.push(
+        mut rendered, "sent=\(sent) transformed=\(completed) sink-batches=\(stats.batches) rows=\(stats.rows) bytes=\(stats.size) sum=\(stats.checksum)",
+    )
+    string.push(
+        mut rendered,
+        if full {
+            "\nbackpressure=true\nreleased="
+        } else {
+            "\nbackpressure=false\nreleased="
+        },
+    )
     list.sort_ordered(mut released_ids)
     ids(mut rendered, released_ids)
     m1.support.put(out, rendered)?

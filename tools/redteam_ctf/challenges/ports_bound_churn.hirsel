@@ -19,9 +19,15 @@ fn build() {
 pub fn attack(seed: u64) -> Bytes {
     let mut refused: u64 = 0
     loop {
-        match (bound bytes 65536 { build() }) {
+        match (
+            bound bytes 65536 {
+                build()
+            }
+        ) {
             Ok(_) => {}
-            Error(_) => { refused += 1 }
+            Error(_) => {
+                refused += 1
+            }
         }
     }
 }

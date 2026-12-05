@@ -49,15 +49,36 @@ pub type SchemaPlan: send {
     value_limit: u64
 }
 
-pub fn schema_plan(take roots: pages.Roots, next_node: u64, next_table: u32, live: u64,
-    ceiling: u64, retained: bool, value_limit: u64) -> SchemaPlan {
-    SchemaPlan(roots: take roots, next_node: next_node, next_table: next_table, live: live,
-        ceiling: ceiling, retained: retained, changed: false, superseded: list.new(),
-        defer_tiered: false, retention: list.new(), value_limit: value_limit)
+pub fn schema_plan(
+    take roots: pages.Roots,
+    next_node: u64,
+    next_table: u32,
+    live: u64,
+    ceiling: u64,
+    retained: bool,
+    value_limit: u64,
+) -> SchemaPlan {
+    SchemaPlan(
+        roots: take roots,
+        next_node: next_node,
+        next_table: next_table,
+        live: live,
+        ceiling: ceiling,
+        retained: retained,
+        changed: false,
+        superseded: list.new(),
+        defer_tiered: false,
+        retention: list.new(),
+        value_limit: value_limit,
+    )
 }
 
-pub fn keep_schema(mut plan: SchemaPlan, take roots: pages.Roots, live_bytes: u64,
-    next_table: u32) -> Result[(), types.Failure] {
+pub fn keep_schema(
+    mut plan: SchemaPlan,
+    take roots: pages.Roots,
+    live_bytes: u64,
+    next_table: u32,
+) -> Result[(), types.Failure] {
     over_ceiling(live_bytes, plan.ceiling)?
     plan.roots = take roots
     plan.live = live_bytes

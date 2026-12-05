@@ -18,15 +18,19 @@ pub fn main(tasks: Tasks) -> Result[(), Exit] waits {
             }
         }
         match tried {
-            Ok(true) => match (bound steps 4u64 {
-                leaf();
-                leaf();
-                leaf();
-                leaf()
-            }) {
-                Ok(7u64) => match (bound steps 1u64 {
+            Ok(true) => match (
+                bound steps 4u64 {
+                    leaf();
+                    leaf();
+                    leaf();
                     leaf()
-                }) {
+                }
+            ) {
+                Ok(7u64) => match (
+                    bound steps 1u64 {
+                        leaf()
+                    }
+                ) {
                     Error(e) => e.steps == 1u64,
                     _ => false,
                 },

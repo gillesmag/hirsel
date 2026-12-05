@@ -46,8 +46,11 @@ fn parse_cli(a: Args) -> Result[CliOpts, String] {
             i += 1u64
             continue
         }
-        if flag == "--hosts" || flag == "--seed" || flag == "--rounds" || flag == "--places" ||
-            flag == "--partitions" {
+        if flag == "--hosts"
+            || flag == "--seed"
+            || flag == "--rounds"
+            || flag == "--places"
+            || flag == "--partitions" {
             let Some(val) = args.get(a, i + 1u64) else {
                 let mut msg: String = clone(flag)
                 string.push(mut msg, " requires a value")
@@ -72,8 +75,15 @@ fn parse_cli(a: Args) -> Result[CliOpts, String] {
         string.push(mut msg, flag)
         return Error(take msg)
     }
-    Ok(CliOpts(hosts: hosts, places: places, partitions: partitions, rounds: rounds, seed: seed,
-        json: json, placement: placement))
+    Ok(CliOpts(
+        hosts: hosts,
+        places: places,
+        partitions: partitions,
+        rounds: rounds,
+        seed: seed,
+        json: json,
+        placement: placement,
+    ))
 }
 
 fn push_kv(mut out: String, key: String, val: u64, comma: bool) {
@@ -114,19 +124,28 @@ fn format_report(rep: scale_sim.SimReport, wall_ms: u64, as_json: bool) -> Strin
         string.push(mut out, "}\n")
         return take out
     }
-    string.push(mut out,
-        "fleet sim OK hosts=\(rep.hosts) places=\(rep.places) partitions=\(rep.partitions) seed=\(rep.seed) wall_ms=\(wall_ms) moves=\(rep.moves_completed)")
-    string.push(mut out,
-        " stale_blocked=\(rep.stale_races_blocked) lost_h=\(rep.lost_h_settled) ctrl_kills=\(rep.controller_kills) barrier_blocks=\(rep.barrier_blocks)")
-    string.push(mut out,
-        " freeze_blocks=\(rep.freeze_blocks) dir_claims=\(rep.dir_claims) dir_renews=\(rep.dir_renews) dir_takeovers=\(rep.dir_takeovers)")
-    string.push(mut out,
-        " dir_q_refusals=\(rep.dir_quarantine_refusals) dir_drift_refusals=\(rep.dir_drift_refusals) sm1_rows=\(rep.sm1_rows)\n")
+    string.push(
+        mut out, "fleet sim OK hosts=\(rep.hosts) places=\(rep.places) partitions=\(rep.partitions) seed=\(rep.seed) wall_ms=\(wall_ms) moves=\(rep.moves_completed)",
+    )
+    string.push(
+        mut out, " stale_blocked=\(rep.stale_races_blocked) lost_h=\(rep.lost_h_settled) ctrl_kills=\(rep.controller_kills) barrier_blocks=\(rep.barrier_blocks)",
+    )
+    string.push(
+        mut out, " freeze_blocks=\(rep.freeze_blocks) dir_claims=\(rep.dir_claims) dir_renews=\(rep.dir_renews) dir_takeovers=\(rep.dir_takeovers)",
+    )
+    string.push(
+        mut out, " dir_q_refusals=\(rep.dir_quarantine_refusals) dir_drift_refusals=\(rep.dir_drift_refusals) sm1_rows=\(rep.sm1_rows)\n",
+    )
     take out
 }
 
-pub fn main(argv: Args, wall: Clock, tasks: Tasks, out: Stdout, err: Stderr) -> Result[(),
-    Exit] waits {
+pub fn main(
+    argv: Args,
+    wall: Clock,
+    tasks: Tasks,
+    out: Stdout,
+    err: Stderr,
+) -> Result[(), Exit] waits {
     let opts = match parse_cli(argv) {
         Ok(o) => o,
         Error(msg) => {
@@ -149,8 +168,10 @@ pub fn main(argv: Args, wall: Clock, tasks: Tasks, out: Stdout, err: Stderr) -> 
     }
     if opts.placement {
         if opts.places != None || opts.partitions != None || opts.rounds != None {
-            let _ = stderr.write(err,
-                "hirsel fleet sim: --placement takes --hosts and --seed, and always emits JSON\n")
+            let _ = stderr.write(
+                err,
+                "hirsel fleet sim: --placement takes --hosts and --seed, and always emits JSON\n",
+            )
             return Error(Exit(status: 2u8))
         }
         let rep = placement_sim.run(cfg.hosts, cfg.seed)

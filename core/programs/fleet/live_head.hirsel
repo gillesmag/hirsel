@@ -64,8 +64,12 @@ pub fn head_auth(auth: fleet_kernel.move_kernel.ClaimAuth) -> store.ClaimAuth {
         Some(pair) => Some(head_claim(pair)),
         None => None,
     }
-    store.ClaimAuth(expect: take expect, expect_progress: None, attempt: attempt_bytes(
-        auth.attempt), class: store_class(auth.class))
+    store.ClaimAuth(
+        expect: take expect,
+        expect_progress: None,
+        attempt: attempt_bytes(auth.attempt),
+        class: store_class(auth.class),
+    )
 }
 
 /// The move envelope of a claim the kernel issued: `head_auth` of it under the Store's
@@ -94,21 +98,31 @@ pub fn envelope_claim(envelope: Bytes) -> Option[fleet_kernel.move_kernel.ClaimA
         Some(claim) => claim_pair(claim)?,
         None => return None,
     }
-    Some(fleet_kernel.move_kernel.ClaimAuth(expect: Some(pair), attempt: attempt_id(auth.attempt)?,
-        class: kernel_class(auth.class)))
+    Some(fleet_kernel.move_kernel.ClaimAuth(
+        expect: Some(pair),
+        attempt: attempt_id(auth.attempt)?,
+        class: kernel_class(auth.class),
+    ))
 }
 
 fn kernel_head(seen: store.HeadView) -> Option[fleet_kernel.move_kernel.HeadView] {
     let holder = holder_id(seen.claim.holder)?
     let origin = match seen.origin {
-        Some(o) => Some(fleet_kernel.move_kernel.OriginFrame(epoch: o.epoch,
-            attempt: attempt_id(o.attempt)?, class: kernel_class(o.class),
-            permit_epoch: o.permit_epoch, permit_attempt: attempt_id(o.permit_attempt)?)),
+        Some(
+            o,
+        ) => Some(fleet_kernel.move_kernel.OriginFrame(
+            epoch: o.epoch,
+            attempt: attempt_id(o.attempt)?,
+            class: kernel_class(o.class),
+            permit_epoch: o.permit_epoch,
+            permit_attempt: attempt_id(o.permit_attempt)?,
+        )),
         None => None,
     }
     Some(fleet_kernel.move_kernel.HeadView(
         pair: fleet_kernel.move_kernel.HeadPair(epoch: seen.claim.epoch, holder: holder),
-        origin: origin))
+        origin: origin,
+    ))
 }
 
 /// The name a `Continue` of `head` carries as its attempt (FLT-2 "Takeover recovery"):
@@ -123,8 +137,11 @@ pub fn head_attempt(head: fleet_kernel.move_kernel.HeadView) -> fleet_kernel.mov
 
 /// Reads a Place's head once, with no write and no writer open, as the kernel's
 /// `HeadRead` input. `expect` pins the Store the controller recorded at genesis.
-pub fn place_head(mut client: s3.Client, expect: Option[store.StoreId], op_ms: u64) -> Result[(
-    store.StoreId, fleet_kernel.move_kernel.HeadView), store.Error] waits {
+pub fn place_head(
+    mut client: s3.Client,
+    expect: Option[store.StoreId],
+    op_ms: u64,
+) -> Result[(store.StoreId, fleet_kernel.move_kernel.HeadView), store.Error] waits {
     let seen = store.head_view(mut client, expect, op_ms)?
     let Some(head) = kernel_head(seen) else {
         return Error(Missing("head"))

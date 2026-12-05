@@ -3,12 +3,37 @@ fn after_ms(at: u64, ms: u64) -> u64 {
 }
 
 fn test_config() -> http.Config {
-    http.Config(sockets_max: 2, http_max: 2, upgrades_max: 0, conns_max: 2, ip_sockets_max: 2,
-        refuse_max: 1, refuse_ms: 5, inbox_cap: 2, head_max: 8192, fields_max: 64,
-        pipeline_max: 8192, body_inline: 16384, body_max: 16384, out_cap: 128, handler_bytes: 4096,
-        first_head_ms: 16, idle_ms: 100, head_ms: 20, body_ms: 100, handler_ms: 100, write_ms: 30,
-        drain_ms: 10, linger_ms: 5, drain_max: 16, streams_max: 0, state_max: 0, reads_max: 0,
-        heartbeat_ms: 0, lease: stream.DEFAULT_LEASE)
+    http.Config(
+        sockets_max: 2,
+        http_max: 2,
+        upgrades_max: 0,
+        conns_max: 2,
+        ip_sockets_max: 2,
+        refuse_max: 1,
+        refuse_ms: 5,
+        inbox_cap: 2,
+        head_max: 8192,
+        fields_max: 64,
+        pipeline_max: 8192,
+        body_inline: 16384,
+        body_max: 16384,
+        out_cap: 128,
+        handler_bytes: 4096,
+        first_head_ms: 16,
+        idle_ms: 100,
+        head_ms: 20,
+        body_ms: 100,
+        handler_ms: 100,
+        write_ms: 30,
+        drain_ms: 10,
+        linger_ms: 5,
+        drain_max: 16,
+        streams_max: 0,
+        state_max: 0,
+        reads_max: 0,
+        heartbeat_ms: 0,
+        lease: stream.DEFAULT_LEASE,
+    )
 }
 
 type TestServer: send {
@@ -25,17 +50,23 @@ type EchoState: shareable + send {
     clock: Clock
 }
 
-fn echo(req: http.Request, scratch: Region, mut b: http.Body, state: EchoState) -> Result[
-    http.Outcome, http.ResponseError] waits {
+fn echo(
+    req: http.Request,
+    scratch: Region,
+    mut b: http.Body,
+    state: EchoState,
+) -> Result[http.Outcome, http.ResponseError] waits {
     let mut out: Bytes = list.with_capacity(192)
     let raw_path = http.path(req)
     if raw_path == string.as_bytes("/scratch") {
         let mut buf: SpanBuilder[u8, in scratch] = span.with_capacity(scratch, 3072)
-        let second = isolate(fn() -> Result[u64, Capacity] {
-            let more: SpanBuilder[u8, in scratch] = span.with_capacity(scratch, 4096)
-            let _ = take more
-            Ok(0)
-        })
+        let second = isolate(
+            fn() -> Result[u64, Capacity] {
+                let more: SpanBuilder[u8, in scratch] = span.with_capacity(scratch, 4096)
+                let _ = take more
+                Ok(0)
+            },
+        )
         let mut charged = false
         if let Ok(Error(causes)) = second {
             for cause in causes {
@@ -75,24 +106,52 @@ fn echo(req: http.Request, scratch: Region, mut b: http.Body, state: EchoState) 
 }
 
 fn test_server(take server: TestServer) waits {
-    let TestServer(listener: take listener, c, tasks, err, cfg: take cfg, routes: take routes,
-        source: take source) = take server
+    let TestServer(
+        listener: take listener,
+        c,
+        tasks,
+        err,
+        cfg: take cfg,
+        routes: take routes,
+        source: take source,
+    ) = take server
     let mut listeners: List[Listener] = list.with_capacity(1)
     list.push(mut listeners, take listener)
-    result.unwrap(http.serve(Listeners(take listeners, take source), c, tasks, err, take cfg,
-        take routes, EchoState(clock: c)))
+    result
+        .unwrap(http.serve(
+        Listeners(take listeners, take source),
+        c,
+        tasks,
+        err,
+        take cfg,
+        take routes,
+        EchoState(clock: c),
+    ))
 }
 
 fn listen_for_law(n: Net, c: Clock, tasks: Tasks, take cfg: http.Config) -> (Task[()], Addr) waits {
     listen_with_budget(n, c, tasks, take cfg, 262144, None)
 }
 
-fn listen_with_routes(n: Net, c: Clock, tasks: Tasks, take cfg: http.Config,
-    take routes: router.Router[EchoState], budget: u64, take source: Option[Arc[
-    http.SourcePolicy]]) -> (Task[()], Addr) waits {
+fn listen_with_routes(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+    take cfg: http.Config,
+    take routes: router.Router[EchoState],
+    budget: u64,
+    take source: Option[Arc[http.SourcePolicy]],
+) -> (Task[()], Addr) waits {
     let (listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
-    let job = TestServer(listener: take listener, c, tasks, err: discard_diagnostics(),
-        cfg: take cfg, routes: take routes, source: take source)
+    let job = TestServer(
+        listener: take listener,
+        c,
+        tasks,
+        err: discard_diagnostics(),
+        cfg: take cfg,
+        routes: take routes,
+        source: take source,
+    )
     (task.spawn(tasks, bytes budget, take job, test_server), addr)
 }
 
@@ -173,11 +232,15 @@ fn http_absolute_deadlines(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let socket = result.unwrap(host.connect(n, addr, Never))
     let (r, w) = net.split(take socket)
     let mut input = take r
-    let sender = task.spawn(tasks, bytes 1024,
-        Drip(w: take w, c, start: accepted, first_ms: 8, every_ms: 4), drip)
+    let sender = task.spawn(
+        tasks,
+        bytes 1024,
+        Drip(w: take w, c, start: accepted, first_ms: 8, every_ms: 4),
+        drip,
+    )
     let mut received: Bytes = list.with_capacity(512)
-    if client_head(mut input, mut received, c, after_ms(accepted, 60)) != 408 || !within_wake(
-        host.mono_ns(c) - accepted, 16, 4) {
+    if client_head(mut input, mut received, c, after_ms(accepted, 60)) != 408
+        || !within_wake(host.mono_ns(c) - accepted, 16, 4) {
         return false
     }
     let _ = task.join(take sender)
@@ -194,11 +257,15 @@ fn http_absolute_deadlines(n: Net, c: Clock, tasks: Tasks) -> bool waits {
         return false
     }
     let previous = host.mono_ns(c)
-    let later = task.spawn(tasks, bytes 1024,
-        Drip(w: take output2, c, start: previous, first_ms: 5, every_ms: 5), drip)
+    let later = task.spawn(
+        tasks,
+        bytes 1024,
+        Drip(w: take output2, c, start: previous, first_ms: 5, every_ms: 5),
+        drip,
+    )
     list.clear(mut received)
-    client_head(mut input2, mut received, c, after_ms(previous, 60)) == 408 && within_wake(
-        host.mono_ns(c) - previous, 25, 5)
+    client_head(mut input2, mut received, c, after_ms(previous, 60)) == 408
+        && within_wake(host.mono_ns(c) - previous, 25, 5)
 }
 
 // L4/L6. The model admits at most eight bytes per send. The head followed
@@ -212,8 +279,11 @@ fn http_committed_prefix(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut input = take r
     let mut output = take w
     let end = At(c, after_ms(host.mono_ns(c), 60))
-    if !client_send(mut output,
-        string.as_bytes("GET /large HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"), end) {
+    if !client_send(
+        mut output,
+        string.as_bytes("GET /large HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"),
+        end,
+    ) {
         return false
     }
     let mut received: Bytes = list.with_capacity(512)
@@ -221,7 +291,8 @@ fn http_committed_prefix(n: Net, c: Clock, tasks: Tasks) -> bool waits {
         return false
     }
     let expected = string.as_bytes(
-        "HTTP/1.1 200 OK\r\nContent-Length: 160\r\nConnection: close\r\nDate: Thu, 01 Jan 1970 00:00:00 GMT\r\n\r\n")
+        "HTTP/1.1 200 OK\r\nContent-Length: 160\r\nConnection: close\r\nDate: Thu, 01 Jan 1970 00:00:00 GMT\r\n\r\n",
+    )
     let offset = list.len(expected)
     if list.len(received) != offset + 160 || list.slice(received, 0, offset) != expected {
         return false
@@ -245,14 +316,15 @@ fn http_lazy_continue(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut output = take w
     let until = after_ms(host.mono_ns(c), 90)
     let request = string.as_bytes(
-        "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n")
+        "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n",
+    )
     if !client_send(mut output, request, At(c, until)) {
         return false
     }
     let mut received: Bytes = list.with_capacity(512)
-    if client_head(mut input, mut received, c, until) != 100 || received != string.as_bytes(
-        "HTTP/1.1 100 Continue\r\n\r\n") || !client_send(mut output, string.as_bytes("abc"),
-        At(c, until)) {
+    if client_head(mut input, mut received, c, until) != 100
+        || received != string.as_bytes("HTTP/1.1 100 Continue\r\n\r\n")
+        || !client_send(mut output, string.as_bytes("abc"), At(c, until)) {
         return false
     }
     list.clear(mut received)
@@ -260,8 +332,9 @@ fn http_lazy_continue(n: Net, c: Clock, tasks: Tasks) -> bool waits {
         return false
     }
     let mut h = http1.head()
-    http1.response(received, mut h) == Complete && h.status == 200 && list.slice(received, h.end,
-        list.len(received)) == string.as_bytes("abc")
+    http1.response(received, mut h) == Complete
+        && h.status == 200
+        && list.slice(received, h.end, list.len(received)) == string.as_bytes("abc")
 }
 
 type ClientJob: send {
@@ -276,15 +349,26 @@ fn client_write(take job: ClientJob) waits {
     let _ = client_send(mut output, raw, until)
 }
 
-fn pipelined(n: Net, c: Clock, tasks: Tasks, take requests: Bytes, count: u64, status: u16,
-    last_body: u64) -> bool waits {
+fn pipelined(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+    take requests: Bytes,
+    count: u64,
+    status: u16,
+    last_body: u64,
+) -> bool waits {
     let (server, addr) = listen_for_law(n, c, tasks, test_config())
     let socket = result.unwrap(host.connect(n, addr, Never))
     let (r, w) = net.split(take socket)
     let mut input = take r
     let end = At(c, after_ms(host.mono_ns(c), 90))
-    let writer = task.spawn(tasks, bytes 1024, ClientJob(w: take w, raw: take requests, until: end),
-        client_write)
+    let writer = task.spawn(
+        tasks,
+        bytes 1024,
+        ClientJob(w: take w, raw: take requests, until: end),
+        client_write,
+    )
     let mut received: Bytes = list.with_capacity(1024)
     if !client_end(mut input, mut received, end) {
         return false
@@ -293,8 +377,8 @@ fn pipelined(n: Net, c: Clock, tasks: Tasks, take requests: Bytes, count: u64, s
     let mut offset: u64 = 0
     for _ in 0u64 .. count {
         let mut h = http1.head()
-        if http1.response(list.slice(received, offset, nbytes), mut h) != Complete || h.status !=
-            status {
+        if http1.response(list.slice(received, offset, nbytes), mut h) != Complete
+            || h.status != status {
             return false
         }
         offset += h.end
@@ -311,8 +395,12 @@ fn http_request_scratch(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     pipelined(n, c, tasks, take requests, 3, 200, 0)
 }
 
-fn capture_reply(req: http.Request, scratch: Region, mut out: http.Responder, state: EchoState) ->
-    Result[http.Outcome, http.HandlerError] {
+fn capture_reply(
+    req: http.Request,
+    scratch: Region,
+    mut out: http.Responder,
+    state: EchoState,
+) -> Result[http.Outcome, http.HandlerError] {
     let body = match http.capture(req, "id") {
         Some(s) => http.copy_bytes(string.as_bytes(s)),
         None => list.new(),
@@ -320,30 +408,53 @@ fn capture_reply(req: http.Request, scratch: Region, mut out: http.Responder, st
     Ok(Reply(http.response(200, take body, false)?))
 }
 
-fn static_reply(req: http.Request, scratch: Region, mut out: http.Responder, state: EchoState) ->
-    Result[http.Outcome, http.HandlerError] {
+fn static_reply(
+    req: http.Request,
+    scratch: Region,
+    mut out: http.Responder,
+    state: EchoState,
+) -> Result[http.Outcome, http.HandlerError] {
     Ok(Reply(http.response(201, b"fixed", false)?))
 }
 
-fn explicit_head(req: http.Request, scratch: Region, mut out: http.Responder, state: EchoState) ->
-    Result[http.Outcome, http.HandlerError] {
+fn explicit_head(
+    req: http.Request,
+    scratch: Region,
+    mut out: http.Responder,
+    state: EchoState,
+) -> Result[http.Outcome, http.HandlerError] {
     Ok(Reply(http.response(202, b"head", false)?))
 }
 
-fn tail_reply(req: http.Request, scratch: Region, mut out: http.Responder, state: EchoState) ->
-    Result[http.Outcome, http.HandlerError] {
+fn tail_reply(
+    req: http.Request,
+    scratch: Region,
+    mut out: http.Responder,
+    state: EchoState,
+) -> Result[http.Outcome, http.HandlerError] {
     if let Some(tail) = http.capture_tail(req, "rest") {
         let outbound = result.unwrap(http_client.relay_request(req, list.new()))
-        if list.len(tail) == 2 && tail[0] == "a/b" && tail[1] == "end" && outbound.target ==
-            "/files/a%2Fb/end?x=%26" && http.request_framing(req) == Empty {
+        if list.len(tail) == 2
+            && tail[0] == "a/b"
+            && tail[1] == "end"
+            && outbound.target == "/files/a%2Fb/end?x=%26"
+            && http.request_framing(req) == Empty {
             return http.empty_reply(204, false)
         }
     }
     http.empty_reply(500, true)
 }
 
-fn route_wire(n: Net, c: Clock, addr: Addr, request: Bytes, status: u16, length: String,
-    allow: String, body: Bytes) -> bool waits {
+fn route_wire(
+    n: Net,
+    c: Clock,
+    addr: Addr,
+    request: Bytes,
+    status: u16,
+    length: String,
+    allow: String,
+    body: Bytes,
+) -> bool waits {
     let (r, w) = net.split(result.unwrap(host.connect(n, addr, Never)))
     let mut input = take r
     let mut output = take w
@@ -353,8 +464,9 @@ fn route_wire(n: Net, c: Clock, addr: Addr, request: Bytes, status: u16, length:
         return false
     }
     let mut h = http1.head()
-    if http1.response(received, mut h) != Complete || h.status != status || list.slice(received,
-        h.end, list.len(received)) != body {
+    if http1.response(received, mut h) != Complete
+        || h.status != status
+        || list.slice(received, h.end, list.len(received)) != body {
         return false
     }
     let mut saw_length = length == ""
@@ -381,33 +493,136 @@ fn http_router_dispatch(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     result.unwrap(router.add(mut routes, "GET", "/item/{id}", router.raw(capture_reply)))
     result.unwrap(router.add(mut routes, "GET", "/item/static", router.raw(static_reply)))
     result.unwrap(router.add(mut routes, "HEAD", "/item/head", router.raw(explicit_head)))
-    result.unwrap(router.add(mut routes, "POST", "/item/static", router.Route(handler: static_reply,
-        body_max: Some(1), upgrade_bytes: None, stream_bytes: None, steps: None)))
+    result
+        .unwrap(router.add(
+        mut routes,
+        "POST",
+        "/item/static",
+        router.Route(
+            handler: static_reply,
+            body_max: Some(1),
+            upgrade_bytes: None,
+            stream_bytes: None,
+            steps: None,
+        ),
+    ))
     result.unwrap(router.add(mut routes, "GET", "/other/a%2Fb", router.raw(static_reply)))
     result.unwrap(router.add(mut routes, "GET", "/other/{id}", router.raw(capture_reply)))
     result.unwrap(router.add(mut routes, "GET", "/files/{rest...}", router.raw(tail_reply)))
     let mut cfg = test_config()
     cfg.out_cap = 256
-    let (server, addr) = listen_with_routes(n, c, tasks, take cfg,
-        result.unwrap(router.build(take routes)), 262144, None)
-    route_wire(n, c, addr, b"GET /item/static HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
-        201, "5", "", b"fixed") && route_wire(n, c, addr,
-        b"GET /item/a%2Fb HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", 200, "3", "",
-        b"a/b") && route_wire(n, c, addr,
-        b"HEAD /item/static HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", 201, "5", "", b"") &&
-        route_wire(n, c, addr, b"HEAD /item/head HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
-        202, "4", "", b"") && route_wire(n, c, addr,
-        b"GET /other/a%2fb HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", 201, "5", "",
-        b"fixed") && route_wire(n, c, addr,
-        b"GET http://a/files/a%2fb/%65nd?x=%26 HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
-        204, "", "", b"") && route_wire(n, c, addr,
-        b"POST /item/static HTTP/1.1\r\nHost: a\r\nConnection: close\r\nContent-Length: 2\r\n\r\nab",
-        413, "0", "", b"") && route_wire(n, c, addr,
-        b"GET /missing HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", 404, "0", "", b"") &&
-        route_wire(n, c, addr, b"PUT /item/static HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
-        405, "0", "GET, HEAD, POST", b"") && route_wire(n, c, addr,
-        b"OPTIONS * HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", 204, "", "GET, HEAD, POST",
-        b"")
+    let (
+        server,
+        addr,
+    ) = listen_with_routes(
+        n,
+        c,
+        tasks,
+        take cfg,
+        result.unwrap(router.build(take routes)),
+        262144,
+        None,
+    )
+    route_wire(
+        n,
+        c,
+        addr,
+        b"GET /item/static HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+        201,
+        "5",
+        "",
+        b"fixed",
+    )
+        && route_wire(
+            n,
+            c,
+            addr,
+            b"GET /item/a%2Fb HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+            200,
+            "3",
+            "",
+            b"a/b",
+        )
+        && route_wire(
+            n,
+            c,
+            addr,
+            b"HEAD /item/static HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+            201,
+            "5",
+            "",
+            b"",
+        )
+        && route_wire(
+            n,
+            c,
+            addr,
+            b"HEAD /item/head HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+            202,
+            "4",
+            "",
+            b"",
+        )
+        && route_wire(
+            n,
+            c,
+            addr,
+            b"GET /other/a%2fb HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+            201,
+            "5",
+            "",
+            b"fixed",
+        )
+        && route_wire(
+            n,
+            c,
+            addr,
+            b"GET http://a/files/a%2fb/%65nd?x=%26 HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+            204,
+            "",
+            "",
+            b"",
+        )
+        && route_wire(
+            n,
+            c,
+            addr,
+            b"POST /item/static HTTP/1.1\r\nHost: a\r\nConnection: close\r\nContent-Length: 2\r\n\r\nab",
+            413,
+            "0",
+            "",
+            b"",
+        )
+        && route_wire(
+            n,
+            c,
+            addr,
+            b"GET /missing HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+            404,
+            "0",
+            "",
+            b"",
+        )
+        && route_wire(
+            n,
+            c,
+            addr,
+            b"PUT /item/static HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+            405,
+            "0",
+            "GET, HEAD, POST",
+            b"",
+        )
+        && route_wire(
+            n,
+            c,
+            addr,
+            b"OPTIONS * HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+            204,
+            "",
+            "GET, HEAD, POST",
+            b"",
+        )
 }
 
 // HTTP-11. Both routes match /a/b and each accepts paths the other rejects.
@@ -444,8 +659,11 @@ fn upgrade_echo(take handover: upgrade.Taken) waits {
         let reply = string.as_bytes("ok")
         let mut sent: u64 = 0
         while sent < list.len(reply) {
-            match upgrade.write(mut session.socket, list.slice(reply, sent, list.len(reply)),
-                until) {
+            match upgrade.write(
+                mut session.socket,
+                list.slice(reply, sent, list.len(reply)),
+                until,
+            ) {
                 Ok(0) => return,
                 Ok(n) => {
                     sent += n
@@ -456,8 +674,12 @@ fn upgrade_echo(take handover: upgrade.Taken) waits {
     }
 }
 
-fn upgrade_route(req: http.Request, scratch: Region, mut out: http.Responder, state: EchoState) ->
-    Result[http.Outcome, http.HandlerError] {
+fn upgrade_route(
+    req: http.Request,
+    scratch: Region,
+    mut out: http.Responder,
+    state: EchoState,
+) -> Result[http.Outcome, http.HandlerError] {
     Ok(Upgrade(upgrade.spec(req, "echo", 4096, upgrade.encoded(req, 7u64, upgrade_echo)?)?))
 }
 
@@ -472,14 +694,44 @@ fn http_upgrade_handoff(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     cfg.http_max = 1
     cfg.state_max = 64
     let mut routes: router.Builder[EchoState] = router.builder()
-    result.unwrap(router.add(mut routes, "GET", "/echo", router.Route(handler: upgrade_route,
-        body_max: None, upgrade_bytes: Some(4096), stream_bytes: None, steps: None)))
+    result
+        .unwrap(router.add(
+        mut routes,
+        "GET",
+        "/echo",
+        router.Route(
+            handler: upgrade_route,
+            body_max: None,
+            upgrade_bytes: Some(4096),
+            stream_bytes: None,
+            steps: None,
+        ),
+    ))
     result.unwrap(router.add(mut routes, "GET", "/plain", router.raw(static_reply)))
-    let (server, addr) = listen_with_routes(n, c, tasks, take cfg,
-        result.unwrap(router.build(take routes)), 262144, None)
-    if !route_wire(n, c, addr, string.as_bytes(
-        "GET /echo HTTP/1.1\r\nHost: a\r\nConnection: Upgrade\r\nUpgrade: echo\r\nContent-Length: 1\r\n\r\nx"),
-        400, "0", "", string.as_bytes("")) {
+    let (
+        server,
+        addr,
+    ) = listen_with_routes(
+        n,
+        c,
+        tasks,
+        take cfg,
+        result.unwrap(router.build(take routes)),
+        262144,
+        None,
+    )
+    if !route_wire(
+        n,
+        c,
+        addr,
+        string.as_bytes(
+            "GET /echo HTTP/1.1\r\nHost: a\r\nConnection: Upgrade\r\nUpgrade: echo\r\nContent-Length: 1\r\n\r\nx",
+        ),
+        400,
+        "0",
+        "",
+        string.as_bytes(""),
+    ) {
         return false
     }
     host.sleep_until(c, after_ms(host.mono_ns(c), 6))
@@ -488,7 +740,8 @@ fn http_upgrade_handoff(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut output = take w
     let until = after_ms(host.mono_ns(c), 90)
     let request = string.as_bytes(
-        "GET /echo HTTP/1.1\r\nHost: a\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n")
+        "GET /echo HTTP/1.1\r\nHost: a\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n",
+    )
     if !client_send(mut output, request, At(c, until)) {
         return false
     }
@@ -496,27 +749,36 @@ fn http_upgrade_handoff(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     if client_head(mut input, mut received, c, until) != 101 {
         return false
     }
-    if !route_wire(n, c, addr,
-        string.as_bytes("GET /plain HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"), 201, "5",
-        "", string.as_bytes("fixed")) {
+    if !route_wire(
+        n,
+        c,
+        addr,
+        string.as_bytes("GET /plain HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"),
+        201,
+        "5",
+        "",
+        string.as_bytes("fixed"),
+    ) {
         return false
     }
     host.sleep_until(c, after_ms(host.mono_ns(c), 6))
     if !route_wire(n, c, addr, request, 503, "0", "", string.as_bytes("")) {
         return false
     }
-    if !client_send(mut output, string.as_bytes("xyz"), At(c, until)) || !client_end(mut input,
-        mut received, At(c, until)) {
+    if !client_send(mut output, string.as_bytes("xyz"), At(c, until))
+        || !client_end(mut input, mut received, At(c, until)) {
         return false
     }
     let mut h = http1.head()
-    if http1.response(received, mut h) != Complete || h.status != 101 || list.slice(received, h.end,
-        list.len(received)) != string.as_bytes("ok") {
+    if http1.response(received, mut h) != Complete
+        || h.status != 101
+        || list.slice(received, h.end, list.len(received)) != string.as_bytes("ok") {
         return false
     }
     host.sleep_until(c, after_ms(host.mono_ns(c), 6))
     let tail = string.as_bytes(
-        "GET /echo HTTP/1.1\r\nHost: a\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\nxyz")
+        "GET /echo HTTP/1.1\r\nHost: a\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\nxyz",
+    )
     route_wire(n, c, addr, tail, 101, "", "", string.as_bytes("ok"))
 }
 
@@ -541,8 +803,11 @@ fn tunnel_echo(take handover: upgrade.Taken) waits {
     }
     let mut sent: u64 = 0
     while sent < list.len(incoming) {
-        match upgrade.write(mut session.socket, list.slice(incoming, sent, list.len(incoming)),
-            until) {
+        match upgrade.write(
+            mut session.socket,
+            list.slice(incoming, sent, list.len(incoming)),
+            until,
+        ) {
             Ok(0) => return,
             Ok(n) => {
                 sent += n
@@ -552,8 +817,12 @@ fn tunnel_echo(take handover: upgrade.Taken) waits {
     }
 }
 
-fn connect_route(req: http.Request, scratch: Region, mut out: http.Responder, state: EchoState) ->
-    Result[http.Outcome, http.HandlerError] {
+fn connect_route(
+    req: http.Request,
+    scratch: Region,
+    mut out: http.Responder,
+    state: EchoState,
+) -> Result[http.Outcome, http.HandlerError] {
     let Some(target) = http.connect_target(req) else {
         return http.empty_reply(500, true)
     }
@@ -572,8 +841,8 @@ fn connect_route(req: http.Request, scratch: Region, mut out: http.Responder, st
 fn framing_free(received: Bytes, h: http1.Head) -> bool {
     for i in 0u64 .. h.count {
         let name = list.slice(received, h.fields[i].name.start, h.fields[i].name.end)
-        if http1.equal_ascii(name, b"content-length") || http1.equal_ascii(name,
-            b"transfer-encoding") {
+        if http1.equal_ascii(name, b"content-length")
+            || http1.equal_ascii(name, b"transfer-encoding") {
             return false
         }
     }
@@ -594,17 +863,45 @@ fn http_connect_tunnel(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     cfg.state_max = 64
     let linger_ms = cfg.linger_ms
     let mut routes: router.Builder[EchoState] = router.builder()
-    result.unwrap(router.add(mut routes, "CONNECT", "*", router.Route(handler: connect_route,
-        body_max: None, upgrade_bytes: Some(4096), stream_bytes: None, steps: None)))
+    result
+        .unwrap(router.add(
+        mut routes,
+        "CONNECT",
+        "*",
+        router.Route(
+            handler: connect_route,
+            body_max: None,
+            upgrade_bytes: Some(4096),
+            stream_bytes: None,
+            steps: None,
+        ),
+    ))
     result.unwrap(router.add(mut routes, "GET", "/plain", router.raw(static_reply)))
-    let (server, addr) = listen_with_routes(n, c, tasks, take cfg,
-        result.unwrap(router.build(take routes)), 262144, None)
+    let (
+        server,
+        addr,
+    ) = listen_with_routes(
+        n,
+        c,
+        tasks,
+        take cfg,
+        result.unwrap(router.build(take routes)),
+        262144,
+        None,
+    )
     // Response EOF arrives before the single connection slot retires.
-    for (wire, status) in [
-        (b"CONNECT /path HTTP/1.1\r\nHost: example.test:443\r\nProxy-Authorization: Basic eA==\r\n\r\n",
-            400u16),
-        (b"CONNECT example.test:443 HTTP/1.1\r\nHost: example.test:443\r\nProxy-Authorization: Basic eA==\r\nContent-Length: 5\r\n\r\nhello",
-            400u16),
+    for (
+        wire,
+        status,
+    ) in [
+        (
+            b"CONNECT /path HTTP/1.1\r\nHost: example.test:443\r\nProxy-Authorization: Basic eA==\r\n\r\n",
+            400u16,
+        ),
+        (
+            b"CONNECT example.test:443 HTTP/1.1\r\nHost: example.test:443\r\nProxy-Authorization: Basic eA==\r\nContent-Length: 5\r\n\r\nhello",
+            400u16,
+        ),
         (b"CONNECT bad.test:443 HTTP/1.1\r\nHost: bad.test:443\r\n\r\n", 500u16),
     ] {
         if !route_wire(n, c, addr, wire, status, "0", "", b"") {
@@ -617,8 +914,12 @@ fn http_connect_tunnel(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let refused_until = At(c, after_ms(host.mono_ns(c), 90))
     let refusal =
         b"CONNECT example.test:443 HTTP/1.1\r\nHost: example.test:443\r\n\r\nGET /plain HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"
-    let refusing = task.spawn(tasks, bytes 1024,
-        ClientJob(w: take w0, raw: http.copy_bytes(refusal), until: refused_until), client_write)
+    let refusing = task.spawn(
+        tasks,
+        bytes 1024,
+        ClientJob(w: take w0, raw: http.copy_bytes(refusal), until: refused_until),
+        client_write,
+    )
     let mut refused: Bytes = list.with_capacity(512)
     if !client_end(mut refused_in, mut refused, refused_until) {
         return false
@@ -630,8 +931,9 @@ fn http_connect_tunnel(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     }
     let rest = list.slice(refused, first.end, list.len(refused))
     let mut second = http1.head()
-    if http1.response(rest, mut second) != Complete || second.status != 201 || list.slice(rest,
-        second.end, list.len(rest)) != b"fixed" {
+    if http1.response(rest, mut second) != Complete
+        || second.status != 201
+        || list.slice(rest, second.end, list.len(rest)) != b"fixed" {
         return false
     }
     host.sleep_until(c, after_ms(host.mono_ns(c), linger_ms + 1))
@@ -642,18 +944,21 @@ fn http_connect_tunnel(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let request =
         b"CONNECT example.test:443 HTTP/1.1\r\nHost: example.test:443\r\nProxy-Authorization: Basic eA==\r\n\r\nX"
     let mut received: Bytes = list.with_capacity(512)
-    if !client_send(mut output, request, At(c, until)) || client_head(mut input, mut received, c,
-        until) != 200 {
+    if !client_send(mut output, request, At(c, until))
+        || client_head(mut input, mut received, c, until) != 200 {
         return false
     }
     host.sleep_until(c, after_ms(host.mono_ns(c), linger_ms + 1))
-    if !route_wire(n, c, addr, request, 503, "0", "", b"") || !client_send(mut output, b"abc",
-        At(c, until)) || !client_end(mut input, mut received, At(c, until)) {
+    if !route_wire(n, c, addr, request, 503, "0", "", b"")
+        || !client_send(mut output, b"abc", At(c, until))
+        || !client_end(mut input, mut received, At(c, until)) {
         return false
     }
     let mut h = http1.head()
-    http1.response(received, mut h) == Complete && h.status == 200 && framing_free(received, h) &&
-        list.slice(received, h.end, list.len(received)) == b"Xabc"
+    http1.response(received, mut h) == Complete
+        && h.status == 200
+        && framing_free(received, h)
+        && list.slice(received, h.end, list.len(received)) == b"Xabc"
 }
 
 // HTTP-4(8). Without a CONNECT route a well-formed CONNECT still gives 501, and
@@ -666,11 +971,28 @@ fn http_connect_unrouted(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     }
     let mut routes: router.Builder[EchoState] = router.builder()
     result.unwrap(router.add(mut routes, "GET", "/plain", router.raw(static_reply)))
-    let (server, addr) = listen_with_routes(n, c, tasks, test_config(),
-        result.unwrap(router.build(take routes)), 262144, None)
-    route_wire(n, c, addr,
-        string.as_bytes("CONNECT example.test:443 HTTP/1.1\r\nHost: example.test:443\r\n\r\n"), 501,
-        "0", "", string.as_bytes(""))
+    let (
+        server,
+        addr,
+    ) = listen_with_routes(
+        n,
+        c,
+        tasks,
+        test_config(),
+        result.unwrap(router.build(take routes)),
+        262144,
+        None,
+    )
+    route_wire(
+        n,
+        c,
+        addr,
+        string.as_bytes("CONNECT example.test:443 HTTP/1.1\r\nHost: example.test:443\r\n\r\n"),
+        501,
+        "0",
+        "",
+        string.as_bytes(""),
+    )
 }
 
 // One connection's lease: it owns a channel end, so it is not shareable.
@@ -678,8 +1000,12 @@ type Lease: send {
     ports: Sender[u16]
 }
 
-fn leased_connect(req: http.Request, scratch: Region, mut out: http.Responder, state: Lease) ->
-    Result[http.Outcome, http.HandlerError] {
+fn leased_connect(
+    req: http.Request,
+    scratch: Region,
+    mut out: http.Responder,
+    state: Lease,
+) -> Result[http.Outcome, http.HandlerError] {
     let Some(target) = http.connect_target(req) else {
         return http.empty_reply(500, true)
     }
@@ -702,10 +1028,23 @@ fn leased_server(take job: LeasedServer) waits {
     let mut listeners: List[Listener] = list.with_capacity(1)
     list.push(mut listeners, take l)
     let mut routes: router.Builder[Lease] = router.builder()
-    result.unwrap(router.add(mut routes, "CONNECT", "*", router.Route(handler: leased_connect,
-        body_max: None, upgrade_bytes: Some(4096), stream_bytes: None, steps: None)))
-    let plan: scoped[view] fn() -> http.ConnectionPlan[Lease, ()] = fn() -> http.ConnectionPlan[
-        Lease, ()] {
+    result
+        .unwrap(router.add(
+        mut routes,
+        "CONNECT",
+        "*",
+        router.Route(
+            handler: leased_connect,
+            body_max: None,
+            upgrade_bytes: Some(4096),
+            stream_bytes: None,
+            steps: None,
+        ),
+    ))
+    let plan: scoped[view] fn() -> http.ConnectionPlan[
+        Lease,
+        (),
+    ] = fn() -> http.ConnectionPlan[Lease, ()] {
         http.ConnectionPlan(state: Lease(ports: channel.sender(ports)), retire: None)
     }
     let mut cfg = test_config()
@@ -715,11 +1054,24 @@ fn leased_server(take job: LeasedServer) waits {
     cfg.first_head_ms = 5000
     cfg.handler_ms = 5000
     cfg.write_ms = 5000
-    result.unwrap(http.serve_connection_ingress(TlsListeners(take listeners, take served, None), c,
-        tasks, discard_diagnostics(), take cfg, result.unwrap(router.build(take routes)), 256, plan,
-        fn(_state: Lease, _end: http.RequestEnd) {}, fn(_held: ()) -> bool {
-        false
-    }, fn(take _held: ()) {}, upgrade.no_session, None))
+    result
+        .unwrap(http.serve_connection_ingress(
+        TlsListeners(take listeners, take served, None),
+        c,
+        tasks,
+        discard_diagnostics(),
+        take cfg,
+        result.unwrap(router.build(take routes)),
+        256,
+        plan,
+        fn(_state: Lease, _end: http.RequestEnd) {},
+        fn(_held: ()) -> bool {
+            false
+        },
+        fn(take _held: ()) {},
+        upgrade.no_session,
+        None,
+    ))
 }
 
 // HTTP-1 and HTTP-10: TLS ingress echoes four bytes. The connection's Lease owns an unshareable
@@ -734,11 +1086,21 @@ fn http_connect_tls_lease(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let v = provide.random(6455)
     let mut ca_public: Bytes = list.with_capacity(65)
     let ca_key = result.unwrap(secret.sign_key(P256, v, "sign(p256)", mut ca_public))
-    let issuer = x509_build.Issuer(key: take ca_key, public: take ca_public,
-        common_name: string.from("wss law CA"))
+    let issuer = x509_build.Issuer(
+        key: take ca_key,
+        public: take ca_public,
+        common_name: string.from("wss law CA"),
+    )
     let mut ca: Bytes = list.new()
-    result.unwrap(x509_build.ca_p256(mut ca, issuer, v, 1, option.unwrap(time.from_unix_ms(0)),
-        option.unwrap(time.from_unix_ms(4102444800000))))
+    result
+        .unwrap(x509_build.ca_p256(
+        mut ca,
+        issuer,
+        v,
+        1,
+        option.unwrap(time.from_unix_ms(0)),
+        option.unwrap(time.from_unix_ms(4102444800000)),
+    ))
     let mut roots: Bytes = list.new()
     result.unwrap(pem.write(mut roots, Certificate, ca, 65536))
     let mut public: Bytes = list.with_capacity(65)
@@ -746,8 +1108,18 @@ fn http_connect_tls_lease(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut sans: List[x509_build.San] = list.new()
     list.push(mut sans, Dns(string.from("ws.test")))
     let mut leaf: Bytes = list.new()
-    result.unwrap(x509_build.leaf_p256(mut leaf, issuer, v, public, 2, string.from("ws.test"), sans,
-        option.unwrap(time.from_unix_ms(0)), option.unwrap(time.from_unix_ms(4102444800000))))
+    result
+        .unwrap(x509_build.leaf_p256(
+        mut leaf,
+        issuer,
+        v,
+        public,
+        2,
+        string.from("ws.test"),
+        sans,
+        option.unwrap(time.from_unix_ms(0)),
+        option.unwrap(time.from_unix_ms(4102444800000)),
+    ))
     let mut chain: List[Bytes] = list.new()
     list.push(mut chain, take leaf)
     let mut names: List[String] = list.new()
@@ -762,25 +1134,48 @@ fn http_connect_tls_lease(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let (closed, _) = result.unwrap(host.listen(n, net.localhost(0), 1))
     let mut unserved: List[Listener] = list.with_capacity(1)
     list.push(mut unserved, take closed)
-    match http.serve(TlsListeners(take unserved, https.terminator(take refused_tls), None), c,
-        tasks, discard_diagnostics(), take over_cap, result.unwrap(router.build(take empty)), ()) {
+    match http.serve(
+        TlsListeners(take unserved, https.terminator(take refused_tls), None),
+        c,
+        tasks,
+        discard_diagnostics(),
+        take over_cap,
+        result.unwrap(router.build(take empty)),
+        (),
+    ) {
         Error(Configuration) => {},
         _ => return false,
     }
     let (ports, seen): (Sender[u16], Receiver[u16]) = channel.new(1)
     let (listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 1))
-    let mut server = task.spawn(tasks, bytes 1048576, LeasedServer(listener: take listener, c,
-        tasks, tls: https.terminator(take served), ports: take ports), leased_server)
+    let mut server = task.spawn(
+        tasks,
+        bytes 1048576,
+        LeasedServer(
+            listener: take listener,
+            c,
+            tasks,
+            tls: https.terminator(take served),
+            ports: take ports,
+        ),
+        leased_server,
+    )
     let deadline = after_ms(host.mono_ns(c), 5000)
     let socket = result.unwrap(host.connect(n, addr, At(c, deadline)))
     let none: List[String] = list.new()
-    let (take input, take output, _) = result.unwrap(
-        tls.connect(n, take socket, "ws.test", Roots(take roots), none, At(c, deadline)))
+    let (
+        take input,
+        take output,
+        _,
+    ) = result
+        .unwrap(tls.connect(n, take socket, "ws.test", Roots(take roots), none, At(c, deadline)))
     let mut reader = take input
     let mut writer = take output
-    if !client_send(mut writer,
+    if !client_send(
+        mut writer,
         string.as_bytes("CONNECT example.test:443 HTTP/1.1\r\nHost: example.test:443\r\n\r\nXabc"),
-        At(c, deadline)) {
+        At(c, deadline),
+    ) {
         return false
     }
     let mut received: Bytes = list.with_capacity(512)
@@ -804,8 +1199,9 @@ fn http_connect_tls_lease(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     }
     task.cancel(mut server)
     let _ = task.join(take server)
-    framing_free(received, h) && list.slice(received, h.end, list.len(received)) == string.as_bytes(
-        "Xabc") && reported
+    framing_free(received, h)
+        && list.slice(received, h.end, list.len(received)) == string.as_bytes("Xabc")
+        && reported
 }
 
 fn next_stream_item(mut index: u64) -> Result[Option[Bytes], Capacity] {
@@ -823,8 +1219,12 @@ fn stream_items(take seed: stream.Seed) waits {
     stream.produce(take seed, next_stream_item)
 }
 
-fn stream_route(req: http.Request, scratch: Region, mut out: http.Responder, state: EchoState) ->
-    Result[http.Outcome, http.HandlerError] {
+fn stream_route(
+    req: http.Request,
+    scratch: Region,
+    mut out: http.Responder,
+    state: EchoState,
+) -> Result[http.Outcome, http.HandlerError] {
     let room = stream.Bounds(event_max: 128, producer_bytes: 4096, producer_steps: 256)
     Ok(Stream(stream.spec(req, 200, room, 0u64, stream_items)?))
 }
@@ -841,22 +1241,67 @@ fn http_raw_stream(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     cfg.heartbeat_ms = 10
     cfg.lease = result.unwrap(stream.lease(40))
     let mut routes: router.Builder[EchoState] = router.builder()
-    result.unwrap(router.add(mut routes, "GET", "/items", router.Route(handler: stream_route,
-        body_max: None, upgrade_bytes: None, stream_bytes: Some(32768), steps: None)))
-    let (server, addr) = listen_with_routes(n, c, tasks, take cfg,
-        result.unwrap(router.build(take routes)), 262144, None)
-    if !route_wire(n, c, addr, string.as_bytes("GET /items HTTP/1.1\r\nHost: a\r\n\r\n"), 200, "",
-        "", string.as_bytes("3\r\none\r\n3\r\ntwo\r\n0\r\n\r\n")) {
+    result
+        .unwrap(router.add(
+        mut routes,
+        "GET",
+        "/items",
+        router.Route(
+            handler: stream_route,
+            body_max: None,
+            upgrade_bytes: None,
+            stream_bytes: Some(32768),
+            steps: None,
+        ),
+    ))
+    let (
+        server,
+        addr,
+    ) = listen_with_routes(
+        n,
+        c,
+        tasks,
+        take cfg,
+        result.unwrap(router.build(take routes)),
+        262144,
+        None,
+    )
+    if !route_wire(
+        n,
+        c,
+        addr,
+        string.as_bytes("GET /items HTTP/1.1\r\nHost: a\r\n\r\n"),
+        200,
+        "",
+        "",
+        string.as_bytes("3\r\none\r\n3\r\ntwo\r\n0\r\n\r\n"),
+    ) {
         return false
     }
     host.sleep_until(c, after_ms(host.mono_ns(c), 6))
-    if !route_wire(n, c, addr, string.as_bytes("GET /items HTTP/1.0\r\n\r\n"), 200, "", "",
-        string.as_bytes("onetwo")) {
+    if !route_wire(
+        n,
+        c,
+        addr,
+        string.as_bytes("GET /items HTTP/1.0\r\n\r\n"),
+        200,
+        "",
+        "",
+        string.as_bytes("onetwo"),
+    ) {
         return false
     }
     host.sleep_until(c, after_ms(host.mono_ns(c), 6))
-    route_wire(n, c, addr, string.as_bytes("HEAD /items HTTP/1.1\r\nHost: a\r\n\r\n"), 200, "", "",
-        string.as_bytes(""))
+    route_wire(
+        n,
+        c,
+        addr,
+        string.as_bytes("HEAD /items HTTP/1.1\r\nHost: a\r\n\r\n"),
+        200,
+        "",
+        "",
+        string.as_bytes(""),
+    )
 }
 
 fn stalled_item(mut index: u64) -> Result[Option[Bytes], Capacity] waits {
@@ -870,8 +1315,12 @@ fn stalled_stream(take seed: stream.Seed) waits {
     stream.produce(take seed, stalled_item)
 }
 
-fn heartbeat_route(req: http.Request, scratch: Region, mut out: http.Responder, state: EchoState) ->
-    Result[http.Outcome, http.HandlerError] {
+fn heartbeat_route(
+    req: http.Request,
+    scratch: Region,
+    mut out: http.Responder,
+    state: EchoState,
+) -> Result[http.Outcome, http.HandlerError] {
     let room = stream.Bounds(event_max: 128, producer_bytes: 4096, producer_steps: 256)
     let mut spec = stream.spec(req, 200, room, 0u64, stalled_stream)?
     let name = b"Content-Type"
@@ -891,12 +1340,41 @@ fn http_stream_lease(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     cfg.heartbeat_ms = 5
     cfg.lease = result.unwrap(stream.lease(12))
     let mut routes: router.Builder[EchoState] = router.builder()
-    result.unwrap(router.add(mut routes, "GET", "/live", router.Route(handler: heartbeat_route,
-        body_max: None, upgrade_bytes: None, stream_bytes: Some(32768), steps: None)))
-    let (server, addr) = listen_with_routes(n, c, tasks, take cfg,
-        result.unwrap(router.build(take routes)), 262144, None)
-    route_wire(n, c, addr, string.as_bytes("GET /live HTTP/1.1\r\nHost: a\r\n\r\n"), 200, "", "",
-        string.as_bytes("3\r\n:\n\n\r\n3\r\n:\n\n\r\n0\r\n\r\n"))
+    result
+        .unwrap(router.add(
+        mut routes,
+        "GET",
+        "/live",
+        router.Route(
+            handler: heartbeat_route,
+            body_max: None,
+            upgrade_bytes: None,
+            stream_bytes: Some(32768),
+            steps: None,
+        ),
+    ))
+    let (
+        server,
+        addr,
+    ) = listen_with_routes(
+        n,
+        c,
+        tasks,
+        take cfg,
+        result.unwrap(router.build(take routes)),
+        262144,
+        None,
+    )
+    route_wire(
+        n,
+        c,
+        addr,
+        string.as_bytes("GET /live HTTP/1.1\r\nHost: a\r\n\r\n"),
+        200,
+        "",
+        "",
+        string.as_bytes("3\r\n:\n\n\r\n3\r\n:\n\n\r\n0\r\n\r\n"),
+    )
 }
 
 fn asset_field(raw: Bytes, h: http1.Head, name: String, expected: String) -> bool {
@@ -909,8 +1387,12 @@ fn asset_field(raw: Bytes, h: http1.Head, name: String, expected: String) -> boo
     expected == ""
 }
 
-fn step_work(req: http.Request, scratch: Region, mut out: http.Responder, state: EchoState) ->
-    Result[http.Outcome, http.HandlerError] {
+fn step_work(
+    req: http.Request,
+    scratch: Region,
+    mut out: http.Responder,
+    state: EchoState,
+) -> Result[http.Outcome, http.HandlerError] {
     let mut sum: u64 = 0
     for i in 0u64 .. 128 {
         sum += i
@@ -927,26 +1409,66 @@ fn step_work(req: http.Request, scratch: Region, mut out: http.Responder, state:
 // expect: run http_handler_steps(network) = true
 fn http_handler_steps(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut routes: router.Builder[EchoState] = router.builder()
-    result.unwrap(router.add(mut routes, "GET", "/small", router.Route(handler: step_work,
-        body_max: None, upgrade_bytes: None, stream_bytes: None, steps: Some(64))))
-    result.unwrap(router.add(mut routes, "GET", "/large", router.Route(handler: step_work,
-        body_max: None, upgrade_bytes: None, stream_bytes: None, steps: Some(4096))))
-    let (server, addr) = listen_with_routes(n, c, tasks, test_config(),
-        result.unwrap(router.build(take routes)), 262144, None)
+    result
+        .unwrap(router.add(
+        mut routes,
+        "GET",
+        "/small",
+        router.Route(
+            handler: step_work,
+            body_max: None,
+            upgrade_bytes: None,
+            stream_bytes: None,
+            steps: Some(64),
+        ),
+    ))
+    result
+        .unwrap(router.add(
+        mut routes,
+        "GET",
+        "/large",
+        router.Route(
+            handler: step_work,
+            body_max: None,
+            upgrade_bytes: None,
+            stream_bytes: None,
+            steps: Some(4096),
+        ),
+    ))
+    let (
+        server,
+        addr,
+    ) = listen_with_routes(
+        n,
+        c,
+        tasks,
+        test_config(),
+        result.unwrap(router.build(take routes)),
+        262144,
+        None,
+    )
     let (r, w) = net.split(result.unwrap(host.connect(n, addr, Never)))
     let mut input = take r
     let mut output = take w
     let deadline = At(c, after_ms(host.mono_ns(c), 90))
     let request = string.as_bytes("GET /small HTTP/1.1\r\nHost: a\r\n\r\n")
     let mut received: Bytes = list.with_capacity(512)
-    if !client_send(mut output, request, deadline) || !client_end(mut input, mut received,
-        deadline) || received !=
-        b"HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n" {
+    if !client_send(mut output, request, deadline)
+        || !client_end(mut input, mut received, deadline)
+        || received
+            != b"HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n" {
         return false
     }
-    route_wire(n, c, addr,
-        string.as_bytes("GET /large HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"), 204, "", "",
-        string.as_bytes(""))
+    route_wire(
+        n,
+        c,
+        addr,
+        string.as_bytes("GET /large HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"),
+        204,
+        "",
+        "",
+        string.as_bytes(""),
+    )
 }
 
 type StopServer: send {
@@ -962,11 +1484,32 @@ fn stop_server(take job: StopServer) waits {
     list.push(mut listeners, take listener)
     let mut routes: router.Builder[EchoState] = router.builder()
     result.unwrap(router.add(mut routes, "GET", "/{tail...}", router.raw(echo)))
-    result.unwrap(router.add(mut routes, "GET", "/live", router.Route(handler: heartbeat_route,
-        body_max: None, upgrade_bytes: None, stream_bytes: Some(32768), steps: None)))
-    result.unwrap(router.add(mut routes, "GET", "/protocol", router.Route(
-        handler: controlled_upgrade_route, body_max: None, upgrade_bytes: Some(4096),
-        stream_bytes: None, steps: None)))
+    result
+        .unwrap(router.add(
+        mut routes,
+        "GET",
+        "/live",
+        router.Route(
+            handler: heartbeat_route,
+            body_max: None,
+            upgrade_bytes: None,
+            stream_bytes: Some(32768),
+            steps: None,
+        ),
+    ))
+    result
+        .unwrap(router.add(
+        mut routes,
+        "GET",
+        "/protocol",
+        router.Route(
+            handler: controlled_upgrade_route,
+            body_max: None,
+            upgrade_bytes: Some(4096),
+            stream_bytes: None,
+            steps: None,
+        ),
+    ))
     let routing = result.unwrap(router.build(take routes))
     let mut cfg = test_config()
     cfg.out_cap = 256
@@ -975,15 +1518,28 @@ fn stop_server(take job: StopServer) waits {
     cfg.state_max = 64
     cfg.heartbeat_ms = 80
     cfg.lease = result.unwrap(stream.lease(200))
-    result.unwrap(http.serve_with_stop(Listeners(take listeners, None), c, tasks,
-        discard_diagnostics(), take cfg, take routing, EchoState(clock: c), take stop))
+    result
+        .unwrap(http.serve_with_stop(
+        Listeners(take listeners, None),
+        c,
+        tasks,
+        discard_diagnostics(),
+        take cfg,
+        take routing,
+        EchoState(clock: c),
+        take stop,
+    ))
 }
 
 fn stop_fixture(n: Net, c: Clock, tasks: Tasks) -> (Task[()], Addr, Sender[u64]) waits {
     let (listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
     let (stop, receive_stop): (Sender[u64], Receiver[u64]) = channel.new(1)
-    let server = task.spawn(tasks, bytes 262144,
-        StopServer(listener: take listener, c, tasks, stop: take receive_stop), stop_server)
+    let server = task.spawn(
+        tasks,
+        bytes 262144,
+        StopServer(listener: take listener, c, tasks, stop: take receive_stop),
+        stop_server,
+    )
     (take server, addr, take stop)
 }
 
@@ -997,15 +1553,24 @@ fn http_stop_exchange(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let (r, w) = net.split(result.unwrap(host.connect(n, addr, until)))
     let mut idle_read = take r
     let mut idle_write = take w
-    if empty_get(mut idle_write, mut idle_read,
-        string.as_bytes("GET /skip HTTP/1.1\r\nHost: a\r\n\r\n"), c, end) != 200 {
+    if empty_get(
+        mut idle_write,
+        mut idle_read,
+        string.as_bytes("GET /skip HTTP/1.1\r\nHost: a\r\n\r\n"),
+        c,
+        end,
+    )
+        != 200 {
         return false
     }
     let (ar, aw) = net.split(result.unwrap(host.connect(n, addr, until)))
     let mut active_read = take ar
     let mut active_write = take aw
-    if !client_send(mut active_write, string.as_bytes("GET /large HTTP/1.1\r\nHost: a\r\n\r\n"),
-        until) {
+    if !client_send(
+        mut active_write,
+        string.as_bytes("GET /large HTTP/1.1\r\nHost: a\r\n\r\n"),
+        until,
+    ) {
         return false
     }
     let mut reply: Bytes = list.with_capacity(512)
@@ -1017,8 +1582,9 @@ fn http_stop_exchange(n: Net, c: Clock, tasks: Tasks) -> bool waits {
         return false
     }
     let mut idle_tail: Bytes = list.with_capacity(16)
-    if !client_end(mut idle_read, mut idle_tail, until) || list.len(idle_tail) != 0 || host.mono_ns(
-        c) >= after_ms(stop_at, 40) {
+    if !client_end(mut idle_read, mut idle_tail, until)
+        || list.len(idle_tail) != 0
+        || host.mono_ns(c) >= after_ms(stop_at, 40) {
         return false
     }
     if let Ok(_) = host.connect(n, addr, until) {
@@ -1054,8 +1620,8 @@ fn http_stop_deadline(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut output = take w
     let request = string.as_bytes("GET /large HTTP/1.1\r\nHost: a\r\n\r\n")
     let mut reply: Bytes = list.with_capacity(512)
-    if !client_send(mut output, request, until) || client_head(mut input, mut reply, c, end) !=
-        200 {
+    if !client_send(mut output, request, until)
+        || client_head(mut input, mut reply, c, end) != 200 {
         return false
     }
     let at = host.mono_ns(c)
@@ -1093,8 +1659,8 @@ fn http_stop_stream(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut input = take r
     let mut output = take w
     let mut reply: Bytes = list.with_capacity(512)
-    if !client_send(mut output, string.as_bytes("GET /live HTTP/1.1\r\nHost: a\r\n\r\n"), until) ||
-        client_head(mut input, mut reply, c, end) != 200 {
+    if !client_send(mut output, string.as_bytes("GET /live HTTP/1.1\r\nHost: a\r\n\r\n"), until)
+        || client_head(mut input, mut reply, c, end) != 200 {
         return false
     }
     let d = after_ms(host.mono_ns(c), 40)
@@ -1105,8 +1671,8 @@ fn http_stop_stream(n: Net, c: Clock, tasks: Tasks) -> bool waits {
         return false
     }
     let mut h = http1.head()
-    if http1.response(reply, mut h) != Complete || list.slice(reply, h.end, list.len(reply)) !=
-        string.as_bytes("0\r\n\r\n") {
+    if http1.response(reply, mut h) != Complete
+        || list.slice(reply, h.end, list.len(reply)) != string.as_bytes("0\r\n\r\n") {
         return false
     }
     if let Ok(()) = task.join(take server) {
@@ -1141,8 +1707,12 @@ fn controlled_upgrade(take handover: upgrade.Taken) waits {
     }
 }
 
-fn controlled_upgrade_route(req: http.Request, scratch: Region, mut out: http.Responder,
-    state: EchoState) -> Result[http.Outcome, http.HandlerError] {
+fn controlled_upgrade_route(
+    req: http.Request,
+    scratch: Region,
+    mut out: http.Responder,
+    state: EchoState,
+) -> Result[http.Outcome, http.HandlerError] {
     Ok(Upgrade(upgrade.spec(req, "echo", 4096, Encoded(list.new(), controlled_upgrade))?))
 }
 
@@ -1157,9 +1727,10 @@ fn http_stop_upgrade(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut output = take w
     let mut reply: Bytes = list.with_capacity(512)
     let request = string.as_bytes(
-        "GET /protocol HTTP/1.1\r\nHost: a\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n")
-    if !client_send(mut output, request, until) || client_head(mut input, mut reply, c, end) !=
-        101 {
+        "GET /protocol HTTP/1.1\r\nHost: a\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n",
+    )
+    if !client_send(mut output, request, until)
+        || client_head(mut input, mut reply, c, end) != 101 {
         return false
     }
     let now = host.mono_ns(c)
@@ -1168,13 +1739,14 @@ fn http_stop_upgrade(n: Net, c: Clock, tasks: Tasks) -> bool waits {
         return false
     }
     host.sleep_until(c, after_ms(now, 1))
-    if !client_send(mut output, string.as_bytes("x"), until) || !client_end(mut input, mut reply,
-        until) {
+    if !client_send(mut output, string.as_bytes("x"), until)
+        || !client_end(mut input, mut reply, until) {
         return false
     }
     let mut h = http1.head()
-    if http1.response(reply, mut h) != Complete || list.len(reply) != h.end + 8 || list.word_le(
-        reply, h.end) != d {
+    if http1.response(reply, mut h) != Complete
+        || list.len(reply) != h.end + 8
+        || list.word_le(reply, h.end) != d {
         return false
     }
     if let Ok(()) = task.join(take server) {
@@ -1189,15 +1761,42 @@ fn http_stop_upgrade(n: Net, c: Clock, tasks: Tasks) -> bool waits {
 // handler closes. An over-limit chunk forces a 413 even if the handler returns 200.
 // expect: run http_drain_and_sticky_failure(network) = true
 fn http_drain_and_sticky_failure(n: Net, c: Clock, tasks: Tasks) -> bool waits {
-    pipelined(n, c, tasks,
+    pipelined(
+        n,
+        c,
+        tasks,
         b"POST /skip HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\n\r\nxGET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
-        2, 200, 0) && pipelined(n, c, tasks,
-        b"POST /skip HTTP/1.1\r\nHost: a\r\nContent-Length: 24\r\n\r\nabcdefghijklmnopqrstuvwxGET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
-        1, 200, 0) && pipelined(n, c, tasks,
-        b"POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\nQ\r\nGET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
-        1, 200, 0) && pipelined(n, c, tasks,
-        b"POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n4001\r\nGET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
-        1, 413, 0)
+        2,
+        200,
+        0,
+    )
+        && pipelined(
+            n,
+            c,
+            tasks,
+            b"POST /skip HTTP/1.1\r\nHost: a\r\nContent-Length: 24\r\n\r\nabcdefghijklmnopqrstuvwxGET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+            1,
+            200,
+            0,
+        )
+        && pipelined(
+            n,
+            c,
+            tasks,
+            b"POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\nQ\r\nGET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+            1,
+            200,
+            0,
+        )
+        && pipelined(
+            n,
+            c,
+            tasks,
+            b"POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n4001\r\nGET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+            1,
+            413,
+            0,
+        )
 }
 
 // L5. With an eight-byte model queue, an unread 160-byte response cannot
@@ -1213,8 +1812,12 @@ fn http_output_deadline(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let end = At(c, after_ms(start, 60))
     let raw =
         b"GET /large HTTP/1.1\r\nHost: a\r\n\r\nGET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"
-    let sender = task.spawn(tasks, bytes 1024, ClientJob(w: take w, raw: take raw, until: end),
-        client_write)
+    let sender = task.spawn(
+        tasks,
+        bytes 1024,
+        ClientJob(w: take w, raw: take raw, until: end),
+        client_write,
+    )
     host.sleep_until(c, after_ms(start, 35))
     let mut received: Bytes = list.with_capacity(512)
     if !client_end(mut input, mut received, end) {
@@ -1222,17 +1825,25 @@ fn http_output_deadline(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     }
     let prefix = string.as_bytes("HTTP/1.1")
     let len = order.min(list.len(received), list.len(prefix))
-    len > 0 && list.len(received) < 160 && received[0] == b'H' && list.slice(received, 0, len) ==
-        list.slice(prefix, 0, len)
+    len > 0
+        && list.len(received) < 160
+        && received[0] == b'H'
+        && list.slice(received, 0, len) == list.slice(prefix, 0, len)
 }
 
 // L6. The next two requests are sent without waiting for the prior reply.
 // Exactly three responses must arrive in order, with the long body last.
 // expect: run http_pipeline_order(network) = true
 fn http_pipeline_order(n: Net, c: Clock, tasks: Tasks) -> bool waits {
-    pipelined(n, c, tasks,
+    pipelined(
+        n,
+        c,
+        tasks,
         b"GET / HTTP/1.1\r\nHost: a\r\n\r\nGET / HTTP/1.1\r\nHost: a\r\n\r\nGET /large HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
-        3, 200, 160)
+        3,
+        200,
+        160,
+    )
 }
 
 // L11a. Completing a first response releases its first-phase slot, but
@@ -1252,16 +1863,19 @@ fn http_socket_caps(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let deadline = after_ms(host.mono_ns(c), 80)
     let request = string.as_bytes("GET / HTTP/1.1\r\nHost: a\r\n\r\n")
     let mut received: Bytes = list.with_capacity(512)
-    if !client_send(mut output, request, At(c, deadline)) || client_head(mut input, mut received, c,
-        deadline) != 200 {
+    if !client_send(mut output, request, At(c, deadline))
+        || client_head(mut input, mut received, c, deadline) != 200 {
         return false
     }
     let refused = result.unwrap(host.connect(n, addr, Never))
     let (rr, rw) = net.split(take refused)
     let mut first_refusal = take rr
     list.clear(mut received)
-    if !client_end(mut first_refusal, mut received, At(c, deadline)) || received != string.as_bytes(
-        "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n") {
+    if !client_end(mut first_refusal, mut received, At(c, deadline))
+        || received
+            != string.as_bytes(
+                "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+            ) {
         return false
     }
     let other = result.unwrap(host.connect(n, addr, Never))
@@ -1271,8 +1885,8 @@ fn http_socket_caps(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     if !client_end(mut second_refusal, mut received, At(c, deadline)) || list.len(received) != 0 {
         return false
     }
-    client_send(mut output, request, At(c, deadline)) && client_head(mut input, mut received, c,
-        deadline) == 200
+    client_send(mut output, request, At(c, deadline))
+        && client_head(mut input, mut received, c, deadline) == 200
 }
 
 fn empty_get(mut w: WriteHalf, mut r: ReadHalf, raw: Bytes, c: Clock, until: u64) -> u16 waits {
@@ -1319,11 +1933,19 @@ fn http_first_phase_refund(n: Net, c: Clock, tasks: Tasks) -> bool waits {
 fn http_trusted_source_caps(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut cfg = test_config()
     cfg.ip_sockets_max = 1
-    let source = arc.new(http.SourcePolicy(prefixes: list.new(), trusted_pre_head_max: None,
-        resolve: fn(_input: Bytes, _head: http1.Head, _peer: http.TransportPeer, _prefixes: List[
-        net.Prefix]) -> Result[Ip, u16] noalloc {
-        Ok(V4(192, 0, 2, 1))
-    }))
+    let source = arc
+        .new(http.SourcePolicy(
+        prefixes: list.new(),
+        trusted_pre_head_max: None,
+        resolve: fn(
+            _input: Bytes,
+            _head: http1.Head,
+            _peer: http.TransportPeer,
+            _prefixes: List[net.Prefix],
+        ) -> Result[Ip, u16] noalloc {
+            Ok(V4(192, 0, 2, 1))
+        },
+    ))
     let (server, addr) = listen_with_budget(n, c, tasks, take cfg, 262144, Some(take source))
     let (r, w) = net.split(result.unwrap(host.connect(n, addr, Never)))
     let mut left_in = take r
@@ -1351,13 +1973,19 @@ fn http_head_response(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut input = take r
     let mut output = take w
     let end = At(c, after_ms(host.mono_ns(c), 60))
-    if !client_send(mut output,
-        string.as_bytes("HEAD /large HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"), end) {
+    if !client_send(
+        mut output,
+        string.as_bytes("HEAD /large HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"),
+        end,
+    ) {
         return false
     }
     let mut received: Bytes = list.with_capacity(512)
-    client_end(mut input, mut received, end) && received == string.as_bytes(
-        "HTTP/1.1 200 OK\r\nContent-Length: 160\r\nConnection: close\r\nDate: Thu, 01 Jan 1970 00:00:00 GMT\r\n\r\n")
+    client_end(mut input, mut received, end)
+        && received
+            == string.as_bytes(
+                "HTTP/1.1 200 OK\r\nContent-Length: 160\r\nConnection: close\r\nDate: Thu, 01 Jan 1970 00:00:00 GMT\r\n\r\n",
+            )
 }
 
 // L5. The peer leaves one body byte unread and keeps its own write half open.
@@ -1379,8 +2007,9 @@ fn http_drain_timeout_and_linger(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     }
     let started = host.mono_ns(c)
     let mut got: Bytes = list.with_capacity(128)
-    if !client_end(mut input, mut got, At(c, until)) || list.len(got) != 0 || !within_wake(
-        host.mono_ns(c) - started, 10, 1) {
+    if !client_end(mut input, mut got, At(c, until))
+        || list.len(got) != 0
+        || !within_wake(host.mono_ns(c) - started, 10, 1) {
         return false
     }
     host.sleep_until(c, after_ms(started, 16))
@@ -1388,8 +2017,14 @@ fn http_drain_timeout_and_linger(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let (r2, w2) = net.split(take second)
     let mut read_next = take r2
     let mut write_next = take w2
-    empty_get(mut write_next, mut read_next, string.as_bytes("GET / HTTP/1.1\r\nHost: a\r\n\r\n"),
-        c, until) == 200
+    empty_get(
+        mut write_next,
+        mut read_next,
+        string.as_bytes("GET / HTTP/1.1\r\nHost: a\r\n\r\n"),
+        c,
+        until,
+    )
+        == 200
 }
 
 // L6. Withholding client reads until +5 ms prevents the first oversized
@@ -1407,8 +2042,12 @@ fn http_handler_starts_after_commit(n: Net, c: Clock, tasks: Tasks) -> bool wait
     let end = At(c, after_ms(start, 60))
     let raw =
         b"GET /large HTTP/1.1\r\nHost: a\r\n\r\nGET /when HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"
-    let writer = task.spawn(tasks, bytes 1024, ClientJob(w: take w, raw: take raw, until: end),
-        client_write)
+    let writer = task.spawn(
+        tasks,
+        bytes 1024,
+        ClientJob(w: take w, raw: take raw, until: end),
+        client_write,
+    )
     host.sleep_until(c, read_start)
     let mut received: Bytes = list.with_capacity(1024)
     if !client_end(mut input, mut received, end) {
@@ -1416,8 +2055,9 @@ fn http_handler_starts_after_commit(n: Net, c: Clock, tasks: Tasks) -> bool wait
     }
     let mut first = http1.head()
     let mut second = http1.head()
-    if http1.response(received, mut first) != Complete || first.status != 200 || list.len(
-        received) < first.end + 160 {
+    if http1.response(received, mut first) != Complete
+        || first.status != 200
+        || list.len(received) < first.end + 160 {
         return false
     }
     let rest = list.slice(received, first.end + 160, list.len(received))
@@ -1443,8 +2083,11 @@ fn http_large_body_fits_connection(n: Net, c: Clock, tasks: Tasks) -> bool waits
     let mut input = take r
     let mut output = take w
     let end = At(c, after_ms(host.mono_ns(c), 60))
-    if !client_send(mut output,
-        string.as_bytes("GET /direct HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"), end) {
+    if !client_send(
+        mut output,
+        string.as_bytes("GET /direct HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"),
+        end,
+    ) {
         return false
     }
     let mut received: Bytes = list.with_capacity(4096)
@@ -1452,8 +2095,9 @@ fn http_large_body_fits_connection(n: Net, c: Clock, tasks: Tasks) -> bool waits
         return false
     }
     let mut h = http1.head()
-    if http1.response(received, mut h) != Complete || h.status != 200 || list.len(received) !=
-        h.end + 2048 {
+    if http1.response(received, mut h) != Complete
+        || h.status != 200
+        || list.len(received) != h.end + 2048 {
         return false
     }
     for i in h.end .. list.len(received) {
@@ -1524,8 +2168,12 @@ fn post_echo(mut client: http_client.Connection, expected: String) -> bool waits
 // expect: run http_client_round_trip(network) = true
 fn http_client_round_trip(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let (server, address) = listen_for_law(n, c, tasks, test_config())
-    let fixed = http_client.Request(method: "POST", target: "/echo?source=client",
-        headers: list.new(), body: Fixed(5))
+    let fixed = http_client.Request(
+        method: "POST",
+        target: "/echo?source=client",
+        headers: list.new(),
+        body: Fixed(5),
+    )
     let end = after_ms(host.mono_ns(c), 100)
     let mut client = result.unwrap(http_client.open(n, address, "example.test", c, end))
     assert(!http_client.request_started(client))
@@ -1537,8 +2185,12 @@ fn http_client_round_trip(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     if !post_echo(mut client, "hello") {
         return false
     }
-    let chunked = http_client.Request(method: "POST", target: "/echo", headers: list.new(),
-        body: Chunked)
+    let chunked = http_client.Request(
+        method: "POST",
+        target: "/echo",
+        headers: list.new(),
+        body: Chunked,
+    )
     result.unwrap(http_client.start(mut client, chunked, after_ms(host.mono_ns(c), 100)))
     result.unwrap(http_client.write(mut client, string.as_bytes("good")))
     result.unwrap(http_client.write(mut client, string.as_bytes("bye")))
@@ -1575,8 +2227,12 @@ fn read_response_train(n: Net, c: Clock) -> bool waits {
     let (peer, _) = result.unwrap(host.accept(mut listener, Never))
     let (server_input, server_output) = net.split(take peer)
     let mut output = take server_output
-    let request = http_client.Request(method: "GET", target: "/", headers: list.new(),
-        body: Fixed(0))
+    let request = http_client.Request(
+        method: "GET",
+        target: "/",
+        headers: list.new(),
+        body: Fixed(0),
+    )
     let end = after_ms(host.mono_ns(c), 100)
     let mut client = result.unwrap(http_client.attach(take socket, "example.test", c, request, end))
     let until = At(c, end)
@@ -1646,13 +2302,23 @@ fn http_client_direct_response_body(tasks: Tasks) -> bool waits {
 // expect: stdout "GET /reject\nAuthorization: Bearer [secret]\nX-Trace: enabled\nX-Second: [secret]\n"
 // expect: stderr "BodyFraming\nGET /reject\nAuthorization: Bearer [secret]\nX-Trace: enabled\nX-Second: [secret]\n"
 // expect: run http_client_https_round_trip(https) = true
-fn http_client_https_round_trip(n: Net, c: Clock, address: Addr, token: Secret, out: Stdout,
-    err: Stderr) -> bool waits {
+fn http_client_https_round_trip(
+    n: Net,
+    c: Clock,
+    address: Addr,
+    token: Secret,
+    out: Stdout,
+    err: Stderr,
+) -> bool waits {
     let end = 18446744073709551615u64
-    let upload = http_client.Request(method: "POST", target: "/upload", headers: list.new(),
-        body: Fixed(5))
-    let mut client = result.unwrap(
-        http_client.https(n, address, "alpha.test", "alpha.test", System, c, upload, end))
+    let upload = http_client.Request(
+        method: "POST",
+        target: "/upload",
+        headers: list.new(),
+        body: Fixed(5),
+    )
+    let mut client = result
+        .unwrap(http_client.https(n, address, "alpha.test", "alpha.test", System, c, upload, end))
     result.unwrap(http_client.write(mut client, string.as_bytes("hello")))
     if !post_echo(mut client, "world") {
         return false
@@ -1667,16 +2333,29 @@ fn http_client_https_round_trip(n: Net, c: Clock, address: Addr, token: Secret, 
     list.push(mut form, Plain(string.into_bytes("&client_secret=")))
     list.push(mut form, Sealed(secret.share(client_secret), Form))
     let mut form_fields: List[http_client.Header] = list.new()
-    list.push(mut form_fields, http_client.Header(name: "Content-Type",
-        value: Public(string.into_bytes("application/x-www-form-urlencoded"))))
-    let refresh = http_client.Request(method: "POST", target: "/token", headers: take form_fields,
-        body: Segments(take form))
+    list.push(
+        mut form_fields,
+        http_client.Header(
+            name: "Content-Type",
+            value: Public(string.into_bytes("application/x-www-form-urlencoded")),
+        ),
+    )
+    let refresh = http_client.Request(
+        method: "POST",
+        target: "/token",
+        headers: take form_fields,
+        body: Segments(take form),
+    )
     result.unwrap(http_client.start(mut client, refresh, end))
     if !post_echo(mut client, "ok") {
         return false
     }
-    let chunked = http_client.Request(method: "POST", target: "/chunk", headers: list.new(),
-        body: Chunked)
+    let chunked = http_client.Request(
+        method: "POST",
+        target: "/chunk",
+        headers: list.new(),
+        body: Chunked,
+    )
     result.unwrap(http_client.start(mut client, chunked, end))
     let mut chunk: List[http_client.Segment] = list.new()
     list.push(mut chunk, Plain(string.into_bytes("v=")))
@@ -1687,15 +2366,29 @@ fn http_client_https_round_trip(n: Net, c: Clock, address: Addr, token: Secret, 
     }
     // Protected header with a plain-only Segments body (fetch/fetch_all POST shape).
     let mut auth_json_fields: List[http_client.Header] = list.new()
-    list.push(mut auth_json_fields, http_client.Header(name: "Authorization",
-        value: Protected(string.into_bytes("Bearer "), secret.share(token))))
-    list.push(mut auth_json_fields, http_client.Header(name: "Content-Type",
-        value: Public(string.into_bytes("application/json"))))
+    list.push(
+        mut auth_json_fields,
+        http_client.Header(
+            name: "Authorization",
+            value: Protected(string.into_bytes("Bearer "), secret.share(token)),
+        ),
+    )
+    list.push(
+        mut auth_json_fields,
+        http_client.Header(
+            name: "Content-Type",
+            value: Public(string.into_bytes("application/json")),
+        ),
+    )
     let mut auth_json_body: List[http_client.Segment] = list.new()
     list.push(mut auth_json_body, Plain(string.into_bytes("{\"ok\":")))
     list.push(mut auth_json_body, Plain(string.into_bytes("true}")))
-    let auth_json = http_client.Request(method: "POST", target: "/json",
-        headers: take auth_json_fields, body: Segments(take auth_json_body))
+    let auth_json = http_client.Request(
+        method: "POST",
+        target: "/json",
+        headers: take auth_json_fields,
+        body: Segments(take auth_json_body),
+    )
     result.unwrap(http_client.start(mut client, auth_json, end))
     if !post_echo(mut client, "ok") {
         return false
@@ -1703,13 +2396,24 @@ fn http_client_https_round_trip(n: Net, c: Clock, address: Addr, token: Secret, 
     let mut fields: List[http_client.Header] = list.new()
     let bearer = string.into_bytes("Bearer ")
     let enabled = string.into_bytes("enabled")
-    list.push(mut fields, http_client.Header(name: "Authorization",
-        value: Protected(take bearer, secret.share(token))))
+    list.push(
+        mut fields,
+        http_client.Header(
+            name: "Authorization",
+            value: Protected(take bearer, secret.share(token)),
+        ),
+    )
     list.push(mut fields, http_client.Header(name: "X-Trace", value: Public(take enabled)))
-    list.push(mut fields,
-        http_client.Header(name: "X-Second", value: Protected(list.new(), secret.share(token))))
-    let request = http_client.Request(method: "GET", target: "/reject", headers: take fields,
-        body: Fixed(0))
+    list.push(
+        mut fields,
+        http_client.Header(name: "X-Second", value: Protected(list.new(), secret.share(token))),
+    )
+    let request = http_client.Request(
+        method: "GET",
+        target: "/reject",
+        headers: take fields,
+        body: Fixed(0),
+    )
     result.unwrap(http_client.start(mut client, request, end))
     let mut description: Bytes = list.with_capacity(256)
     result.unwrap(http_client.render_request(mut description, request))
@@ -1728,15 +2432,32 @@ fn http_client_https_round_trip(n: Net, c: Clock, address: Addr, token: Secret, 
     http_client.close(take client)
     let other = result.unwrap(secret.seal(string.into_bytes("other"), "tls_send(beta.test)"))
     let mut refused_fields: List[http_client.Header] = list.new()
-    list.push(mut refused_fields, http_client.Header(name: "Authorization",
-        value: Protected(string.into_bytes("Bearer "), secret.share(token))))
+    list.push(
+        mut refused_fields,
+        http_client.Header(
+            name: "Authorization",
+            value: Protected(string.into_bytes("Bearer "), secret.share(token)),
+        ),
+    )
     let mut refused_body: List[http_client.Segment] = list.new()
     list.push(mut refused_body, Plain(string.into_bytes("k=")))
     list.push(mut refused_body, Sealed(secret.share(other), Raw))
-    let refused = http_client.Request(method: "POST", target: "/token",
-        headers: take refused_fields, body: Segments(take refused_body))
-    let denied = match http_client.https(n, address, "alpha.test", "alpha.test", System, c, refused,
-        end) {
+    let refused = http_client.Request(
+        method: "POST",
+        target: "/token",
+        headers: take refused_fields,
+        body: Segments(take refused_body),
+    )
+    let denied = match http_client.https(
+        n,
+        address,
+        "alpha.test",
+        "alpha.test",
+        System,
+        c,
+        refused,
+        end,
+    ) {
         Error(Write(Denied)) => true,
         Ok(take connection) => {
             http_client.close(take connection)
@@ -1747,17 +2468,34 @@ fn http_client_https_round_trip(n: Net, c: Clock, address: Addr, token: Secret, 
     list.len(entries) == 1 && denied
 }
 
-fn listen_with_budget(n: Net, c: Clock, tasks: Tasks, take cfg: http.Config, budget: u64,
-    take source: Option[Arc[http.SourcePolicy]]) -> (Task[()], Addr) waits {
+fn listen_with_budget(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+    take cfg: http.Config,
+    budget: u64,
+    take source: Option[Arc[http.SourcePolicy]],
+) -> (Task[()], Addr) waits {
     let mut routes: router.Builder[EchoState] = router.builder()
     result.unwrap(router.add(mut routes, "GET", "/{tail...}", router.raw(echo)))
     result.unwrap(router.add(mut routes, "POST", "/{tail...}", router.raw(echo)))
-    listen_with_routes(n, c, tasks, take cfg, result.unwrap(router.build(take routes)), budget,
-        take source)
+    listen_with_routes(
+        n,
+        c,
+        tasks,
+        take cfg,
+        result.unwrap(router.build(take routes)),
+        budget,
+        take source,
+    )
 }
 
-fn client_response(mut r: ReadHalf, mut received: Bytes, c: Clock, deadline: u64) -> (u16, u64,
-    u64) waits {
+fn client_response(
+    mut r: ReadHalf,
+    mut received: Bytes,
+    c: Clock,
+    deadline: u64,
+) -> (u16, u64, u64) waits {
     let mut h = http1.head()
     loop {
         match http1.response(received, mut h) {
@@ -1775,8 +2513,10 @@ fn client_response(mut r: ReadHalf, mut received: Bytes, c: Clock, deadline: u64
     let mut content_len: u64 = 0
     for i in 0u64 .. h.count {
         let f = h.fields[i]
-        if http1.equal_ascii(list.slice(received, f.name.start, f.name.end),
-            string.as_bytes("Content-Length")) {
+        if http1.equal_ascii(
+            list.slice(received, f.name.start, f.name.end),
+            string.as_bytes("Content-Length"),
+        ) {
             if let Ok(n) = int.parse_decimal_span(received, f.value.start, f.value.end, 65536) {
                 content_len = n
             }
@@ -1804,12 +2544,19 @@ fn http_lazy_scratch_read_and_drain(n: Net, c: Clock, tasks: Tasks) -> bool wait
     let (r, w) = net.split(result.unwrap(host.connect(n, addr, Never)))
     let mut input = take r
     let mut output = take w
-    if empty_get(mut output, mut input, string.as_bytes("GET / HTTP/1.1\r\nHost: a\r\n\r\n"), c,
-        until) != 200 {
+    if empty_get(
+        mut output,
+        mut input,
+        string.as_bytes("GET / HTTP/1.1\r\nHost: a\r\n\r\n"),
+        c,
+        until,
+    )
+        != 200 {
         return false
     }
     let post_head = string.as_bytes(
-        "POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 10\r\nExpect: 100-continue\r\n\r\n")
+        "POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 10\r\nExpect: 100-continue\r\n\r\n",
+    )
     if !client_send(mut output, post_head, At(c, until)) {
         return false
     }
@@ -1826,7 +2573,8 @@ fn http_lazy_scratch_read_and_drain(n: Net, c: Clock, tasks: Tasks) -> bool wait
         return false
     }
     let chunked_head = string.as_bytes(
-        "POST /echo HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
+        "POST /echo HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
+    )
     if !client_send(mut output, chunked_head, At(c, until)) {
         return false
     }
@@ -1839,8 +2587,9 @@ fn http_lazy_scratch_read_and_drain(n: Net, c: Clock, tasks: Tasks) -> bool wait
         return false
     }
     let mut h = http1.head()
-    if http1.response(received, mut h) != Complete || h.status != 200 || list.slice(received, h.end,
-        list.len(received)) != string.as_bytes("hello") {
+    if http1.response(received, mut h) != Complete
+        || h.status != 200
+        || list.slice(received, h.end, list.len(received)) != string.as_bytes("hello") {
         return false
     }
     let (r2, w2) = net.split(result.unwrap(host.connect(n, addr, Never)))
@@ -1871,8 +2620,19 @@ fn http_lazy_scratch_read_and_drain(n: Net, c: Clock, tasks: Tasks) -> bool wait
 
 // HTTP-15 reservation for this server: shared state, no retirement, one listener.
 fn echo_supervisor_bytes(cfg: http.Config) -> u64 {
-    option.unwrap(http.supervisor_bytes(cfg, bytes[router.Router[EchoState]], bytes[Option[()]], 1,
-        0, bytes[Arc[EchoState]], 0, 0, None, None))
+    option
+        .unwrap(http.supervisor_bytes(
+        cfg,
+        bytes[router.Router[EchoState]],
+        bytes[Option[()]],
+        1,
+        0,
+        bytes[Arc[EchoState]],
+        0,
+        0,
+        None,
+        None,
+    ))
 }
 
 // HTTP-1/HTTP-15/MEM-24. Budgets come from the HTTP-15 reservation, not a pinned count.
@@ -1932,13 +2692,14 @@ fn http_body_scratch_release_and_linger(n: Net, c: Clock, tasks: Tasks) -> bool 
     let mut in1 = take r1
     let mut out1 = take w1
     let post = string.as_bytes(
-        "POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n")
+        "POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n",
+    )
     if !client_send(mut out1, post, At(c, until)) {
         return false
     }
     let mut received: Bytes = list.with_capacity(512)
-    if client_head(mut in1, mut received, c, until) != 100 || !client_send(mut out1,
-        string.as_bytes("hello"), At(c, until)) {
+    if client_head(mut in1, mut received, c, until) != 100
+        || !client_send(mut out1, string.as_bytes("hello"), At(c, until)) {
         return false
     }
     list.clear(mut received)
@@ -1946,8 +2707,9 @@ fn http_body_scratch_release_and_linger(n: Net, c: Clock, tasks: Tasks) -> bool 
         return false
     }
     let mut h1 = http1.head()
-    if http1.response(received, mut h1) != Complete || h1.status != 200 || list.slice(received,
-        h1.end, list.len(received)) != string.as_bytes("hello") {
+    if http1.response(received, mut h1) != Complete
+        || h1.status != 200
+        || list.slice(received, h1.end, list.len(received)) != string.as_bytes("hello") {
         return false
     }
     let closed_at = host.mono_ns(c)
@@ -1970,8 +2732,8 @@ fn http_body_scratch_release_and_linger(n: Net, c: Clock, tasks: Tasks) -> bool 
         return false
     }
     list.clear(mut received)
-    if client_head(mut in2, mut received, c, until) != 100 || !client_send(mut out2,
-        string.as_bytes("world"), At(c, until)) {
+    if client_head(mut in2, mut received, c, until) != 100
+        || !client_send(mut out2, string.as_bytes("world"), At(c, until)) {
         return false
     }
     list.clear(mut received)
@@ -1979,8 +2741,9 @@ fn http_body_scratch_release_and_linger(n: Net, c: Clock, tasks: Tasks) -> bool 
         return false
     }
     let mut h2 = http1.head()
-    http1.response(received, mut h2) == Complete && h2.status == 200 && list.slice(received, h2.end,
-        list.len(received)) == string.as_bytes("world")
+    http1.response(received, mut h2) == Complete
+        && h2.status == 200
+        && list.slice(received, h2.end, list.len(received)) == string.as_bytes("world")
 }
 
 type FetchPoolPeer: send {
@@ -2024,18 +2787,29 @@ fn fetch_pool_peer(take input: FetchPoolPeer) -> bool waits {
     result.unwrap(host.recv_bounded(mut incoming, mut request, 1024, until)) == 0
 }
 
-fn fetch_pool_fixture(n: Net, c: Clock, tasks: Tasks, count: u64) -> (Task[bool], Sender[()], Addr,
-    http_client.Fetch) waits {
+fn fetch_pool_fixture(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+    count: u64,
+) -> (Task[bool], Sender[()], Addr, http_client.Fetch) waits {
     let (listener, address) = result.unwrap(host.listen(n, net.localhost(0), 2))
     let (signal, receive): (Sender[()], Receiver[()]) = channel.new(1)
-    let server = task.spawn(tasks, bytes 65536,
+    let server = task.spawn(
+        tasks,
+        bytes 65536,
         FetchPoolPeer(listener: take listener, clock: c, count, stop: take receive),
-        fetch_pool_peer)
+        fetch_pool_peer,
+    )
     let mut url = string.from("http://127.0.0.1:")
     string.push_u64(mut url, int.widen(address.port))
     string.push(mut url, "/pool")
-    let request = http_client.Fetch(method: "GET", url: take url, headers: list.new(),
-        body: list.new())
+    let request = http_client.Fetch(
+        method: "GET",
+        url: take url,
+        headers: list.new(),
+        body: list.new(),
+    )
     (take server, take signal, address, take request)
 }
 
@@ -2066,21 +2840,28 @@ fn http_fetch_pool_parked_handler(n: Net, c: Clock, tasks: Tasks) -> bool waits 
     let cl = http_client.handle(p)
     let pooled = fetch_room()
     let end = after_ms(host.mono_ns(c), 2000)
-    result.unwrap(bound bytes 131072 {
-        empty_fetch(cl, request, end)
-    })
+    result.unwrap(
+        bound bytes 131072 {
+            empty_fetch(cl, request, end)
+        },
+    )
     let first = fetch_room()
-    result.unwrap(bound bytes 131072 {
-        empty_fetch(cl, request, end)
-    })
+    result.unwrap(
+        bound bytes 131072 {
+            empty_fetch(cl, request, end)
+        },
+    )
     let second = fetch_room()
     let _ = take cl
     let _ = take p
     let after = fetch_room()
     let stop = take signal
     result.unwrap(channel.send(stop, ()))
-    result.unwrap(task.join(take peer)) && before > pooled && first == pooled && second == pooled &&
-        after == before
+    result.unwrap(task.join(take peer))
+        && before > pooled
+        && first == pooled
+        && second == pooled
+        && after == before
 }
 
 fn ws_echo(take handover: upgrade.Taken) waits {
@@ -2115,8 +2896,11 @@ fn ws_echo(take handover: upgrade.Taken) waits {
                 }
                 let mut sent: u64 = 0
                 while sent < list.len(frame) {
-                    match upgrade.write(mut session.socket, list.slice(frame, sent, list.len(
-                        frame)), until) {
+                    match upgrade.write(
+                        mut session.socket,
+                        list.slice(frame, sent, list.len(frame)),
+                        until,
+                    ) {
                         Ok(0) => return,
                         Ok(n) => {
                             sent += n
@@ -2131,14 +2915,27 @@ fn ws_echo(take handover: upgrade.Taken) waits {
     }
 }
 
-fn single_listener_ws_route(req: http.Request, scratch: Region, mut out: http.Responder,
-    state: EchoState) -> Result[http.Outcome, http.HandlerError] {
-    http.websocket_upgrade(req, http_origin.native_origin(), Some("hirsel.11"), 4096,
-        Encoded(list.new(), ws_echo))
+fn single_listener_ws_route(
+    req: http.Request,
+    scratch: Region,
+    mut out: http.Responder,
+    state: EchoState,
+) -> Result[http.Outcome, http.HandlerError] {
+    http.websocket_upgrade(
+        req,
+        http_origin.native_origin(),
+        Some("hirsel.11"),
+        4096,
+        Encoded(list.new(), ws_echo),
+    )
 }
 
-fn single_listener_mcp(req: http.Request, scratch: Region, mut body: http.Body, state: EchoState) ->
-    Result[http.Outcome, http.HandlerError] waits {
+fn single_listener_mcp(
+    req: http.Request,
+    scratch: Region,
+    mut body: http.Body,
+    state: EchoState,
+) -> Result[http.Outcome, http.HandlerError] waits {
     let mut input: Bytes = list.with_capacity(512)
     if let Some(inline) = http.inline_body(req) {
         let _ = list.append(mut input, inline)
@@ -2156,9 +2953,11 @@ fn single_listener_mcp(req: http.Request, scratch: Region, mut body: http.Body, 
     if input != expected {
         return http.empty_reply(400, true)
     }
-    let mut reply = http.response(200,
+    let mut reply = http.response(
+        200,
         b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"serverInfo\":{\"name\":\"fixture\",\"version\":\"1\"}}}",
-        false)?
+        false,
+    )?
     http.content_type(mut reply, ApplicationJson)?
     Ok(Reply(take reply))
 }
@@ -2173,13 +2972,44 @@ fn http_single_listener_websocket_mcp(n: Net, c: Clock, tasks: Tasks) -> bool wa
     cfg.upgrades_max = 1
     let mut routes: router.Builder[EchoState] = router.builder()
     result.unwrap(router.add(mut routes, "GET", "/index.html", router.raw(static_reply)))
-    result.unwrap(router.add(mut routes, "GET", "/hirsel", router.Route(
-        handler: single_listener_ws_route, body_max: None, upgrade_bytes: Some(4096),
-        stream_bytes: None, steps: None)))
-    result.unwrap(router.add(mut routes, "POST", "/mcp", router.Route(handler: single_listener_mcp,
-        body_max: Some(4096), upgrade_bytes: None, stream_bytes: None, steps: None)))
-    let (_server, addr) = listen_with_routes(n, c, tasks, take cfg,
-        result.unwrap(router.build(take routes)), 262144, None)
+    result
+        .unwrap(router.add(
+        mut routes,
+        "GET",
+        "/hirsel",
+        router.Route(
+            handler: single_listener_ws_route,
+            body_max: None,
+            upgrade_bytes: Some(4096),
+            stream_bytes: None,
+            steps: None,
+        ),
+    ))
+    result
+        .unwrap(router.add(
+        mut routes,
+        "POST",
+        "/mcp",
+        router.Route(
+            handler: single_listener_mcp,
+            body_max: Some(4096),
+            upgrade_bytes: None,
+            stream_bytes: None,
+            steps: None,
+        ),
+    ))
+    let (
+        _server,
+        addr,
+    ) = listen_with_routes(
+        n,
+        c,
+        tasks,
+        take cfg,
+        result.unwrap(router.build(take routes)),
+        262144,
+        None,
+    )
     let get = b"GET /index.html HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"
     assert(route_wire(n, c, addr, get, 201, "5", "", b"fixed"))
     let (r, w) = net.split(result.unwrap(host.connect(n, addr, Never)))
@@ -2188,7 +3018,8 @@ fn http_single_listener_websocket_mcp(n: Net, c: Clock, tasks: Tasks) -> bool wa
     let deadline = after_ms(host.mono_ns(c), 90)
     let until = At(c, deadline)
     let upgrade_request = string.as_bytes(
-        "GET /hirsel HTTP/1.1\r\nHost: server.example.com\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: hirsel.11\r\n\r\n")
+        "GET /hirsel HTTP/1.1\r\nHost: server.example.com\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: hirsel.11\r\n\r\n",
+    )
     if !client_send(mut output, upgrade_request, until) {
         return false
     }
@@ -2216,8 +3047,16 @@ fn http_single_listener_websocket_mcp(n: Net, c: Clock, tasks: Tasks) -> bool wa
     }
     let post =
         b"POST /mcp HTTP/1.1\r\nHost: a\r\nConnection: close\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: 148\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"law\",\"version\":\"1\"}}}"
-    route_wire(n, c, addr, post, 200, "130", "",
-        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"serverInfo\":{\"name\":\"fixture\",\"version\":\"1\"}}}")
+    route_wire(
+        n,
+        c,
+        addr,
+        post,
+        200,
+        "130",
+        "",
+        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"serverInfo\":{\"name\":\"fixture\",\"version\":\"1\"}}}",
+    )
 }
 
 fn discard_diagnostics() -> Stderr {

@@ -87,8 +87,12 @@ fn branch_text(branch: u32) -> String {
 
 // A token line of a refusal. A token names a physical boundary and reads main there, so the
 // line says so when the refused selector named another branch.
-fn token_line(err: scoped fn(String) waits, word: String, token: store.RestoreToken,
-    branch: u32) waits {
+fn token_line(
+    err: scoped fn(String) waits,
+    word: String,
+    token: store.RestoreToken,
+    branch: u32,
+) waits {
     let Ok(text) = store.encode_restore_token(token) else {
         return
     }
@@ -101,8 +105,11 @@ fn token_line(err: scoped fn(String) waits, word: String, token: store.RestoreTo
 
 // The refusal of a selector that did not resolve Present: its outcome, then the nearest
 // valid boundaries (§15.9 "Selectors"). Nothing is rounded and nothing falls back.
-fn outcome_refused(err: scoped fn(String) waits, outcome: store.RestoreResolution, branch: u32) ->
-    Exit waits {
+fn outcome_refused(
+    err: scoped fn(String) waits,
+    outcome: store.RestoreResolution,
+    branch: u32,
+) -> Exit waits {
     match outcome {
         RestorePresent(_) => desk_refusal(err, "Malformed"),
         Past(first) => {
@@ -135,8 +142,12 @@ fn outcome_refused(err: scoped fn(String) waits, outcome: store.RestoreResolutio
 
 // A Directory read at an archive boundary names the archive it is bound to: its MANIFEST
 // carries the head's nonzero binding id, and its StoreId is the descriptor's parent.
-fn desk_paired(from: Dir, mut src: s3.Client, parent: store.StoreId, err: scoped fn(
-    String) waits) -> Result[(), Exit] waits {
+fn desk_paired(
+    from: Dir,
+    mut src: s3.Client,
+    parent: store.StoreId,
+    err: scoped fn(String) waits,
+) -> Result[(), Exit] waits {
     let (id, binding) = match store.directory_archive_binding(from) {
         Ok(found) => found,
         Error(e) => return Error(desk_failure(err, e)),
@@ -157,8 +168,13 @@ fn desk_paired(from: Dir, mut src: s3.Client, parent: store.StoreId, err: scoped
     }
 }
 
-fn desk_resolve(directory: bool, selector: DeskSelector, mut src: s3.Client, parent: store.StoreId,
-    err: scoped fn(String) waits) -> Result[DeskRead, Exit] waits {
+fn desk_resolve(
+    directory: bool,
+    selector: DeskSelector,
+    mut src: s3.Client,
+    parent: store.StoreId,
+    err: scoped fn(String) waits,
+) -> Result[DeskRead, Exit] waits {
     let (target, branch): (store.RestoreTarget, u32) = match selector {
         DeskLatest => {
             if directory {
@@ -181,9 +197,16 @@ fn desk_opening() -> store.Opening {
 
 // Stages the timeline mount of `point` in `work/name` and captures it. `other` is an earlier
 // point of the same replay, whose Snapshot the capture also takes.
-fn desk_mount(work: Dir, name: String, c: Clock, r: Random, archive: s3.Opener,
-    point: store.RestorePoint, take other: Option[store.RestorePoint], err: scoped fn(
-    String) waits) -> Result[(store.ReadOnly, Option[store.Snapshot]), Exit] waits {
+fn desk_mount(
+    work: Dir,
+    name: String,
+    c: Clock,
+    r: Random,
+    archive: s3.Opener,
+    point: store.RestorePoint,
+    take other: Option[store.RestorePoint],
+    err: scoped fn(String) waits,
+) -> Result[(store.ReadOnly, Option[store.Snapshot]), Exit] waits {
     if let Error(e) = store.require_writable_directory(work, name) {
         return Error(desk_failure(err, e))
     }
@@ -194,19 +217,29 @@ fn desk_mount(work: Dir, name: String, c: Clock, r: Random, archive: s3.Opener,
         Ok(take opened) => take opened,
         Error(_) => return Error(desk_refusal(err, "Io")),
     }
-    if let Error(e) = store.mount_timeline_directory(archive, point, to, r, desk_opening(),
-        DESK_OP_MS) {
+    if let Error(
+        e,
+    ) = store.mount_timeline_directory(archive, point, to, r, desk_opening(), DESK_OP_MS) {
         return Error(desk_failure(err, e))
     }
-    match store.open_read_only_timeline(to, c, desk_opening(), archive, DESK_OP_MS,
-        store.TimelineSelect(point: clone(point), other: take other)) {
+    match store.open_read_only_timeline(
+        to,
+        c,
+        desk_opening(),
+        archive,
+        DESK_OP_MS,
+        store.TimelineSelect(point: clone(point), other: take other),
+    ) {
         Ok(take captured) => Ok(take captured),
         Error(e) => Error(desk_failure(err, e)),
     }
 }
 
-fn desk_reader(capture: store.ReadOnly, archive: s3.Opener, err: scoped fn(String) waits) -> Result[
-    store.Reader, Exit] waits {
+fn desk_reader(
+    capture: store.ReadOnly,
+    archive: s3.Opener,
+    err: scoped fn(String) waits,
+) -> Result[store.Reader, Exit] waits {
     match store.read_only_preview_reader(capture, archive, DESK_OP_MS, store.READER_PIN_MIN) {
         Ok(take reader) => Ok(take reader),
         Error(e) => Error(desk_failure(err, e)),
@@ -214,8 +247,16 @@ fn desk_reader(capture: store.ReadOnly, archive: s3.Opener, err: scoped fn(Strin
 }
 
 // The source one resolved selector reads.
-fn desk_source(from: Dir, work: Dir, name: String, c: Clock, r: Random, archive: s3.Opener,
-    read: DeskRead, err: scoped fn(String) waits) -> Result[Source, Exit] waits {
+fn desk_source(
+    from: Dir,
+    work: Dir,
+    name: String,
+    c: Clock,
+    r: Random,
+    archive: s3.Opener,
+    read: DeskRead,
+    err: scoped fn(String) waits,
+) -> Result[Source, Exit] waits {
     let point = match read {
         DeskLocal => return match open_source(from, c) {
             Ok(take s) => Ok(take s),
@@ -246,22 +287,33 @@ fn diff_args(argv: Args, first: u64) -> Result[DiffArgs, Exit] {
     if kind != "-" && kind != "added" && kind != "removed" && kind != "changed" {
         return Error(desk_usage())
     }
-    Ok(DiffArgs(collection: if collection == "-" {
-        None
-    } else {
-        Some(take collection)
-    }, kind: if kind == "-" {
-        None
-    } else {
-        Some(take kind)
-    }, explain: desk_operand(argv, first + 2)? == "1", json: desk_operand(argv, first + 3)? == "1"))
+    Ok(DiffArgs(
+        collection: if collection == "-" {
+            None
+        } else {
+            Some(take collection)
+        },
+        kind: if kind == "-" {
+            None
+        } else {
+            Some(take kind)
+        },
+        explain: desk_operand(argv, first + 2)? == "1",
+        json: desk_operand(argv, first + 3)? == "1",
+    ))
 }
 
-fn session_catalog(session: store.DeskSession, err: scoped fn(String) waits) -> Result[List[
-    store.desk_frame.Collection], Exit] waits {
-    match store.desk_local(session, Catalog, scoped fn() -> store.desk_frame.Reply {
-        Refused(Malformed)
-    }) {
+fn session_catalog(
+    session: store.DeskSession,
+    err: scoped fn(String) waits,
+) -> Result[List[store.desk_frame.Collection], Exit] waits {
+    match store.desk_local(
+        session,
+        Catalog,
+        scoped fn() -> store.desk_frame.Reply {
+            Refused(Malformed)
+        },
+    ) {
         Ok(Cataloged(_, take collections)) => Ok(take collections),
         Ok(Refused(take r)) => Error(desk_refusal(err, refusal_text(r))),
         Ok(_) => Error(desk_refusal(err, "Malformed")),
@@ -269,8 +321,10 @@ fn session_catalog(session: store.DeskSession, err: scoped fn(String) waits) -> 
     }
 }
 
-fn find_collection(all: List[store.desk_frame.Collection], name: String) -> Option[
-    store.desk_frame.Collection] {
+fn find_collection(
+    all: List[store.desk_frame.Collection],
+    name: String,
+) -> Option[store.desk_frame.Collection] {
     for col in all {
         if col.name == name {
             return Some(clone(col))
@@ -281,9 +335,13 @@ fn find_collection(all: List[store.desk_frame.Collection], name: String) -> Opti
 
 fn json_text(s: String) -> String {
     let mut quoted = string.new()
-    std.json.write(mut quoted, false, scoped fn(w: std.json.Writer, mut o: String) {
-        std.json.write_string_value(w, mut o, s)
-    })
+    std.json.write(
+        mut quoted,
+        false,
+        scoped fn(w: std.json.Writer, mut o: String) {
+            std.json.write_string_value(w, mut o, s)
+        },
+    )
     take quoted
 }
 
@@ -307,9 +365,14 @@ fn schema_number(stored: Bytes) -> u16 {
 }
 
 // One diff line, or None when `--kind` drops it.
-fn diff_line(a: DiffArgs, name: String, form: KeyForm, in_from: Option[store.desk_frame.Collection],
-    in_to: Option[store.desk_frame.Collection], delta: store.DeskDelta) -> Result[Option[String],
-    ()] {
+fn diff_line(
+    a: DiffArgs,
+    name: String,
+    form: KeyForm,
+    in_from: Option[store.desk_frame.Collection],
+    in_to: Option[store.desk_frame.Collection],
+    delta: store.DeskDelta,
+) -> Result[Option[String], ()] {
     let key = key_text(form, delta.key, a.json)
     let head = if a.json {
         "\"collection\":\(json_text(name)),\"key\":\(key)"
@@ -322,22 +385,28 @@ fn diff_line(a: DiffArgs, name: String, form: KeyForm, in_from: Option[store.des
                 return Error(())
             }
             let value = value_json(col, after)?
-            ("added", if a.json {
-                "{\"kind\":\"added\",\(head),\"value\":\(value)}\n"
-            } else {
-                "added \(head) \(value)\n"
-            })
+            (
+                "added",
+                if a.json {
+                    "{\"kind\":\"added\",\(head),\"value\":\(value)}\n"
+                } else {
+                    "added \(head) \(value)\n"
+                },
+            )
         },
         (Some(before), None) => {
             let Some(col) = view in_from else {
                 return Error(())
             }
             let value = value_json(col, before)?
-            ("removed", if a.json {
-                "{\"kind\":\"removed\",\(head),\"value\":\(value)}\n"
-            } else {
-                "removed \(head) \(value)\n"
-            })
+            (
+                "removed",
+                if a.json {
+                    "{\"kind\":\"removed\",\(head),\"value\":\(value)}\n"
+                } else {
+                    "removed \(head) \(value)\n"
+                },
+            )
         },
         (Some(before), Some(after)) => {
             let Some(old) = view in_from else {
@@ -350,18 +419,24 @@ fn diff_line(a: DiffArgs, name: String, form: KeyForm, in_from: Option[store.des
             if schema_only(before, after) {
                 let was = schema_number(before)
                 let now = schema_number(after)
-                ("changed", if a.json {
-                    "{\"kind\":\"schema\",\(head),\"from_schema\":\(was),\"to_schema\":\(now),\"value\":\(value)}\n"
-                } else {
-                    "schema \(head) \(was) \(now) \(value)\n"
-                })
+                (
+                    "changed",
+                    if a.json {
+                        "{\"kind\":\"schema\",\(head),\"from_schema\":\(was),\"to_schema\":\(now),\"value\":\(value)}\n"
+                    } else {
+                        "schema \(head) \(was) \(now) \(value)\n"
+                    },
+                )
             } else {
                 let prior = value_json(old, before)?
-                ("changed", if a.json {
-                    "{\"kind\":\"changed\",\(head),\"from\":\(prior),\"to\":\(value)}\n"
-                } else {
-                    "changed \(head) \(prior) \(value)\n"
-                })
+                (
+                    "changed",
+                    if a.json {
+                        "{\"kind\":\"changed\",\(head),\"from\":\(prior),\"to\":\(value)}\n"
+                    } else {
+                        "changed \(head) \(prior) \(value)\n"
+                    },
+                )
             }
         },
         (None, None) => return Ok(None),
@@ -377,9 +452,14 @@ fn diff_line(a: DiffArgs, name: String, form: KeyForm, in_from: Option[store.des
 // Prints what differs between two sessions. `shared` says the `to` session carries `from`'s
 // Snapshot as its base, so a collection in both is read by `ChangesPage`; every other
 // collection, and every collection of an unshared pair, is a merge of two key-ordered scans.
-fn diff_print(from: store.DeskSession, to: store.DeskSession, shared: bool, a: DiffArgs,
-    out: scoped fn(String) -> Result[(), Exit] waits, err: scoped fn(String) waits) -> Result[(),
-    Exit] waits {
+fn diff_print(
+    from: store.DeskSession,
+    to: store.DeskSession,
+    shared: bool,
+    a: DiffArgs,
+    out: scoped fn(String) -> Result[(), Exit] waits,
+    err: scoped fn(String) waits,
+) -> Result[(), Exit] waits {
     let before = session_catalog(from, err)?
     let after = session_catalog(to, err)?
     let mut names: List[String] = list.new()
@@ -394,9 +474,12 @@ fn diff_print(from: store.DeskSession, to: store.DeskSession, shared: bool, a: D
                 list.push(mut names, clone(col.name))
             }
         }
-        list.sort(mut names, fn(x: String, y: String) -> Order {
-            order.compare(x, y)
-        })
+        list.sort(
+            mut names,
+            fn(x: String, y: String) -> Order {
+                order.compare(x, y)
+            },
+        )
     }
     if a.explain {
         let plan = if shared {
@@ -420,8 +503,9 @@ fn diff_print(from: store.DeskSession, to: store.DeskSession, shared: bool, a: D
         }
         let headed: core.Cell[bool] = cell.new(a.json || a.collection != None)
         let printed: core.Cell[bool] = cell.new(true)
-        let visit = scoped fn(delta: store.DeskDelta) -> Result[(),
-            store.desk_frame.Refusal] waits {
+        let visit = scoped fn(
+            delta: store.DeskDelta,
+        ) -> Result[(), store.desk_frame.Refusal] waits {
             let line = match diff_line(a, name, form, in_from, in_to, delta) {
                 Ok(Some(take text)) => take text,
                 Ok(None) => return Ok(()),
@@ -472,9 +556,20 @@ fn diff_print(from: store.DeskSession, to: store.DeskSession, shared: bool, a: D
     Ok(())
 }
 
-fn desk_diff(from: Dir, work: Dir, c: Clock, r: Random, mut src: s3.Client, parent: store.StoreId,
-    directory: bool, first: DeskSelector, second: DeskSelector, a: DiffArgs, out: scoped fn(
-    String) -> Result[(), Exit] waits, err: scoped fn(String) waits) -> Result[(), Exit] waits {
+fn desk_diff(
+    from: Dir,
+    work: Dir,
+    c: Clock,
+    r: Random,
+    mut src: s3.Client,
+    parent: store.StoreId,
+    directory: bool,
+    first: DeskSelector,
+    second: DeskSelector,
+    a: DiffArgs,
+    out: scoped fn(String) -> Result[(), Exit] waits,
+    err: scoped fn(String) waits,
+) -> Result[(), Exit] waits {
     if directory {
         let local = match (first, second) {
             (DeskLatest, DeskLatest) => true,
@@ -524,9 +619,19 @@ type DeskVerb = DeskRows(RowsArgs) | DeskInspect(bool) | DeskStats
 
 // One verb at one selector. The selector resolves before any mount is staged, so a refusal
 // reads no pack.
-fn desk_verb(from: Dir, work: Dir, c: Clock, r: Random, mut src: s3.Client, parent: store.StoreId,
-    directory: bool, selector: DeskSelector, verb: DeskVerb, out: scoped fn(String) -> Result[(),
-    Exit] waits, err: scoped fn(String) waits) -> Result[(), Exit] waits {
+fn desk_verb(
+    from: Dir,
+    work: Dir,
+    c: Clock,
+    r: Random,
+    mut src: s3.Client,
+    parent: store.StoreId,
+    directory: bool,
+    selector: DeskSelector,
+    verb: DeskVerb,
+    out: scoped fn(String) -> Result[(), Exit] waits,
+    err: scoped fn(String) waits,
+) -> Result[(), Exit] waits {
     if directory {
         if let DeskTarget(_, _) = selector {
             desk_paired(from, mut src, parent, err)?
@@ -534,8 +639,9 @@ fn desk_verb(from: Dir, work: Dir, c: Clock, r: Random, mut src: s3.Client, pare
     }
     let read = desk_resolve(directory, selector, mut src, parent, err)?
     let source = desk_source(from, work, "m", c, r, s3.opener(src), read, err)?
-    let ask = scoped fn(request: store.desk_frame.Request) -> Result[store.desk_frame.Reply,
-        store.desk_frame.Refusal] waits {
+    let ask = scoped fn(
+        request: store.desk_frame.Request,
+    ) -> Result[store.desk_frame.Reply, store.desk_frame.Refusal] waits {
         exchange(from, c, source, request)
     }
     match verb {
@@ -545,8 +651,10 @@ fn desk_verb(from: Dir, work: Dir, c: Clock, r: Random, mut src: s3.Client, pare
     }
 }
 
-fn export_point_boundary(point: store.RestorePoint, err: scoped fn(String) waits) -> Result[
-    ExportBoundary, Exit] waits {
+fn export_point_boundary(
+    point: store.RestorePoint,
+    err: scoped fn(String) waits,
+) -> Result[ExportBoundary, Exit] waits {
     let token = match store.encode_restore_token(point.token) {
         Ok(take t) => take t,
         Error(e) => return Error(desk_failure(err, e)),
@@ -554,9 +662,19 @@ fn export_point_boundary(point: store.RestorePoint, err: scoped fn(String) waits
     Ok(ExportBoundary(branch: point.branch, version: point.version, token: Some(take token)))
 }
 
-fn desk_export(from: Dir, work: Dir, c: Clock, r: Random, mut src: s3.Client, parent: store.StoreId,
-    directory: bool, selector: DeskSelector, a: ExportArgs, send: ExportEmit, err: scoped fn(
-    String) waits) -> Result[(), Exit] waits {
+fn desk_export(
+    from: Dir,
+    work: Dir,
+    c: Clock,
+    r: Random,
+    mut src: s3.Client,
+    parent: store.StoreId,
+    directory: bool,
+    selector: DeskSelector,
+    a: ExportArgs,
+    send: ExportEmit,
+    err: scoped fn(String) waits,
+) -> Result[(), Exit] waits {
     let parent_id = id_hex(parent.hi, parent.lo)
     if let Some(since) = view a.since {
         if since.store_id != parent_id {
@@ -601,30 +719,65 @@ fn desk_export(from: Dir, work: Dir, c: Clock, r: Random, mut src: s3.Client, pa
                 let from_reader = desk_reader(capture, archive, err)?
                 let to_reader = desk_reader(capture, archive, err)?
                 let pair = if forward {
-                    store.desk_session_pair(take from_reader, take to_reader, take earlier,
-                        take later)
+                    store.desk_session_pair(
+                        take from_reader,
+                        take to_reader,
+                        take earlier,
+                        take later,
+                    )
                 } else {
-                    store.desk_session_pair(take from_reader, take to_reader, take later,
-                        take earlier)
+                    store.desk_session_pair(
+                        take from_reader,
+                        take to_reader,
+                        take later,
+                        take earlier,
+                    )
                 }
                 let (from_session, to_session) = match take pair {
                     Ok(take sessions) => take sessions,
                     Error(e) => return Error(desk_failure(err, e)),
                 }
-                return export_since(from_session, to_session, true, parent_id, since_boundary,
-                    to_boundary, a, send, err)
+                return export_since(
+                    from_session,
+                    to_session,
+                    true,
+                    parent_id,
+                    since_boundary,
+                    to_boundary,
+                    a,
+                    send,
+                    err,
+                )
             }
             let from_source = desk_source(from, work, "a", c, r, archive, before, err)?
             let to_source = desk_source(from, work, "b", c, r, archive, after, err)?
-            return export_since(from_source.session, to_source.session, false, parent_id,
-                since_boundary, to_boundary, a, send, err)
+            return export_since(
+                from_source.session,
+                to_source.session,
+                false,
+                parent_id,
+                since_boundary,
+                to_boundary,
+                a,
+                send,
+                err,
+            )
         }
         let from_source = desk_source(from, work, "a", c, r, archive, before, err)?
         let to_source = desk_source(from, work, "b", c, r, archive, after, err)?
         let to_id = store.desk_identity(to_source.session)
         let to_boundary = ExportBoundary(branch: 0, version: to_id.head, token: None)
-        return export_since(from_source.session, to_source.session, false, parent_id,
-            since_boundary, to_boundary, a, send, err)
+        return export_since(
+            from_source.session,
+            to_source.session,
+            false,
+            parent_id,
+            since_boundary,
+            to_boundary,
+            a,
+            send,
+            err,
+        )
     }
     if directory {
         if let DeskTarget(_, _) = selector {
@@ -637,8 +790,9 @@ fn desk_export(from: Dir, work: Dir, c: Clock, r: Random, mut src: s3.Client, pa
         DeskLocal => (ExportBoundary(branch: 0, version: 0, token: None), None),
     }
     let source = desk_source(from, work, "m", c, r, s3.opener(src), read, err)?
-    let ask = scoped fn(request: store.desk_frame.Request) -> Result[store.desk_frame.Reply,
-        store.desk_frame.Refusal] waits {
+    let ask = scoped fn(
+        request: store.desk_frame.Request,
+    ) -> Result[store.desk_frame.Reply, store.desk_frame.Refusal] waits {
         exchange(from, c, source, request)
     }
     export_full_with_id(ask, take id_override, boundary, a, send, err)
@@ -646,8 +800,17 @@ fn desk_export(from: Dir, work: Dir, c: Clock, r: Random, mut src: s3.Client, pa
 
 /// The desk verbs of `archive_tool`. `from` is the Directory a `directory` MODE reads (fd 8,
 /// read-only); `work` is the scratch the mounts are staged in (fd 9), which the driver removes.
-pub fn archive_desk(from: Dir, work: Dir, c: Clock, r: Random, out: Stdout, err: Stderr,
-    mut src: s3.Client, parent: store.StoreId, argv: Args) -> Result[(), Exit] waits {
+pub fn archive_desk(
+    from: Dir,
+    work: Dir,
+    c: Clock,
+    r: Random,
+    out: Stdout,
+    err: Stderr,
+    mut src: s3.Client,
+    parent: store.StoreId,
+    argv: Args,
+) -> Result[(), Exit] waits {
     let verb = desk_operand(argv, 0)?
     let mode = desk_operand(argv, 1)?
     if mode != "archive" && mode != "directory" {
@@ -664,16 +827,39 @@ pub fn archive_desk(from: Dir, work: Dir, c: Clock, r: Random, out: Stdout, err:
     if verb == "desk-diff" {
         let second = desk_selector(argv, 5)?
         let a = diff_args(argv, 8)?
-        return desk_diff(from, work, c, r, mut src, parent, directory, selector, second, a, print,
-            complain)
+        return desk_diff(
+            from,
+            work,
+            c,
+            r,
+            mut src,
+            parent,
+            directory,
+            selector,
+            second,
+            a,
+            print,
+            complain,
+        )
     }
     if verb == "desk-export" {
         let a = export_args(argv, 5)?
         let send = scoped fn(tag: u8, body: Bytes) -> Result[(), Exit] waits {
             record(out, tag, body)
         }
-        return desk_export(from, work, c, r, mut src, parent, directory, selector, a, send,
-            complain)
+        return desk_export(
+            from,
+            work,
+            c,
+            r,
+            mut src,
+            parent,
+            directory,
+            selector,
+            a,
+            send,
+            complain,
+        )
     }
     let parsed = if verb == "desk-rows" {
         let Some(a) = rows_args(argv, 5) else {

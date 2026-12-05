@@ -19,8 +19,12 @@ pub type TieredBucketWindow: send {
     demands: List[u64]
 }
 
-pub fn tiered_bucket_range(path: String, target: format.TieredTarget, bytes_total: u64,
-    direction: TieredDirection) -> Result[TieredRange, types.Failure] {
+pub fn tiered_bucket_range(
+    path: String,
+    target: format.TieredTarget,
+    bytes_total: u64,
+    direction: TieredDirection,
+) -> Result[TieredRange, types.Failure] {
     let expected = format.tiered_frame_id(target)
     let lo = expected.offset
     let Some(width) = int.checked_add(expected.len, 16) else {
@@ -50,8 +54,11 @@ pub fn tiered_bucket_range(path: String, target: format.TieredTarget, bytes_tota
 
 // One pass over one immutable pack's ranges. Output windows retain the
 // caller's demand indices even when delivery order differs from byte order.
-pub fn tiered_bucket_windows(path: String, pack_ref: pages.HistoryRef, demands: List[
-    TieredDemand]) -> Result[List[TieredBucketWindow], types.Failure] {
+pub fn tiered_bucket_windows(
+    path: String,
+    pack_ref: pages.HistoryRef,
+    demands: List[TieredDemand],
+) -> Result[List[TieredBucketWindow], types.Failure] {
     let demand_count = list.len(demands)
     let mut expanded: List[(TieredRange, u64)] = list.new()
     types.capacity(list.try_reserve(mut expanded, demand_count))?
@@ -64,9 +71,12 @@ pub fn tiered_bucket_windows(path: String, pack_ref: pages.HistoryRef, demands: 
         let window = tiered_bucket_range(path, demand.target, pack_ref.len, demand.direction)?
         list.push(mut expanded, (window, slot))
     }
-    list.sort(mut expanded, fn(a: (TieredRange, u64), b: (TieredRange, u64)) -> Order {
-        order.compare((a.0 .lo, a.0 .hi, a.1), (b.0 .lo, b.0 .hi, b.1))
-    })
+    list.sort(
+        mut expanded,
+        fn(a: (TieredRange, u64), b: (TieredRange, u64)) -> Order {
+            order.compare((a.0.lo, a.0.hi, a.1), (b.0.lo, b.0.hi, b.1))
+        },
+    )
     let mut windows: List[TieredBucketWindow] = list.new()
     for (window, slot) in expanded {
         let n = list.len(windows)

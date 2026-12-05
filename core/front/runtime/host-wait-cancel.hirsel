@@ -109,8 +109,12 @@ pub fn main(d: Dir, tasks: Tasks) -> Result[(), Exit] {
         },
         _ => return Error(Exit(status: 4))
     }
-    let mut h_mkdtemp = task.spawn(tasks, bytes 0, NameInput(d: d, name: string.proof_temp_name()),
-        child_mkdtemp)
+    let mut h_mkdtemp = task.spawn(
+        tasks,
+        bytes 0,
+        NameInput(d: d, name: string.proof_temp_name()),
+        child_mkdtemp,
+    )
     task.cancel(mut h_mkdtemp)
     match task.join(take h_mkdtemp) {
         Error(Cancelled(take causes)) => {
@@ -118,8 +122,12 @@ pub fn main(d: Dir, tasks: Tasks) -> Result[(), Exit] {
         },
         _ => return Error(Exit(status: 5))
     }
-    let mut h_read = task.spawn(tasks, bytes 0, FileInput(file: result.unwrap(host.open(d, "input",
-        Read))), child_read)
+    let mut h_read = task.spawn(
+        tasks,
+        bytes 0,
+        FileInput(file: result.unwrap(host.open(d, "input", Read))),
+        child_read,
+    )
     task.cancel(mut h_read)
     match task.join(take h_read) {
         Error(Cancelled(take causes)) => {
@@ -127,8 +135,12 @@ pub fn main(d: Dir, tasks: Tasks) -> Result[(), Exit] {
         },
         _ => return Error(Exit(status: 6))
     }
-    let mut h_write = task.spawn(tasks, bytes 0, FileInput(file: result.unwrap(host.open(d, "input",
-        Append))), child_write)
+    let mut h_write = task.spawn(
+        tasks,
+        bytes 0,
+        FileInput(file: result.unwrap(host.open(d, "input", Append))),
+        child_write,
+    )
     task.cancel(mut h_write)
     match task.join(take h_write) {
         Error(Cancelled(take causes)) => {
@@ -136,8 +148,12 @@ pub fn main(d: Dir, tasks: Tasks) -> Result[(), Exit] {
         },
         _ => return Error(Exit(status: 7))
     }
-    let mut h_try_lock = task.spawn(tasks, bytes 0, FileInput(file: result.unwrap(host.open(d,
-        "input", Read))), child_try_lock)
+    let mut h_try_lock = task.spawn(
+        tasks,
+        bytes 0,
+        FileInput(file: result.unwrap(host.open(d, "input", Read))),
+        child_try_lock,
+    )
     task.cancel(mut h_try_lock)
     match task.join(take h_try_lock) {
         Error(Cancelled(take causes)) => {
@@ -145,8 +161,12 @@ pub fn main(d: Dir, tasks: Tasks) -> Result[(), Exit] {
         },
         _ => return Error(Exit(status: 8))
     }
-    let mut h_unlock = task.spawn(tasks, bytes 0, FileInput(file: result.unwrap(host.open(d,
-        "input", Read))), child_unlock)
+    let mut h_unlock = task.spawn(
+        tasks,
+        bytes 0,
+        FileInput(file: result.unwrap(host.open(d, "input", Read))),
+        child_unlock,
+    )
     task.cancel(mut h_unlock)
     match task.join(take h_unlock) {
         Error(Cancelled(take causes)) => {
@@ -154,8 +174,12 @@ pub fn main(d: Dir, tasks: Tasks) -> Result[(), Exit] {
         },
         _ => return Error(Exit(status: 9))
     }
-    let mut h_close = task.spawn(tasks, bytes 0, FileInput(file: result.unwrap(host.open(d, "input",
-        Read))), child_close)
+    let mut h_close = task.spawn(
+        tasks,
+        bytes 0,
+        FileInput(file: result.unwrap(host.open(d, "input", Read))),
+        child_close,
+    )
     task.cancel(mut h_close)
     match task.join(take h_close) {
         Error(Cancelled(take causes)) => {

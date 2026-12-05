@@ -44,23 +44,60 @@ fn ignored(text: String) -> bool {
 // a first-pos at the size and a zero suffix are unsatisfiable.
 // expect: run http_range_spans() = true
 fn http_range_spans() -> bool {
-    span("bytes=0-499", 0, 500) && span("bytes=500-999", 500, 1000) && span("bytes=-500", 9500,
-        10000) && span("bytes=9500-", 9500, 10000) && ignored("bytes=0-0,-1") && ignored(
-        "bytes= 0-999, 4500-5499, -1000") && ignored("bytes=500-600,601-999") && span("bytes=0-0",
-        0, 1) && span("Bytes=9999-99999999999999999999999", 9999, 10000) && span("bytes=-20000", 0,
-        10000) && span("bytes= 1-1 ", 1, 2) && unsatisfiable("bytes=10000-") && unsatisfiable(
-        "bytes=10000-10001") && unsatisfiable("bytes=-0") && ignored("bytes=5-4") && ignored(
-        "items=0-1") && ignored("bytes=") && ignored("bytes=-") && ignored("bytes=1-2x") && ignored(
-        "bytes=--1")
+    span("bytes=0-499", 0, 500)
+        && span("bytes=500-999", 500, 1000)
+        && span("bytes=-500", 9500, 10000)
+        && span("bytes=9500-", 9500, 10000)
+        && ignored("bytes=0-0,-1")
+        && ignored("bytes= 0-999, 4500-5499, -1000")
+        && ignored("bytes=500-600,601-999")
+        && span("bytes=0-0", 0, 1)
+        && span("Bytes=9999-99999999999999999999999", 9999, 10000)
+        && span("bytes=-20000", 0, 10000)
+        && span("bytes= 1-1 ", 1, 2)
+        && unsatisfiable("bytes=10000-")
+        && unsatisfiable("bytes=10000-10001")
+        && unsatisfiable("bytes=-0")
+        && ignored("bytes=5-4")
+        && ignored("items=0-1")
+        && ignored("bytes=")
+        && ignored("bytes=-")
+        && ignored("bytes=1-2x")
+        && ignored("bytes=--1")
 }
 
 fn blob_config() -> http.Config {
-    http.Config(sockets_max: 2, http_max: 2, upgrades_max: 0, conns_max: 2, ip_sockets_max: 2,
-        refuse_max: 1, refuse_ms: 5, inbox_cap: 2, head_max: 8192, fields_max: 64,
-        pipeline_max: 8192, body_inline: 1024, body_max: 1024, out_cap: 512, handler_bytes: 262144,
-        first_head_ms: 1000, idle_ms: 1000, head_ms: 1000, body_ms: 1000, handler_ms: 2000,
-        write_ms: 4000, drain_ms: 10, linger_ms: 5, drain_max: 16, streams_max: 1, state_max: 0,
-        reads_max: 0, heartbeat_ms: 10, lease: result.unwrap(stream.lease(8000)))
+    http.Config(
+        sockets_max: 2,
+        http_max: 2,
+        upgrades_max: 0,
+        conns_max: 2,
+        ip_sockets_max: 2,
+        refuse_max: 1,
+        refuse_ms: 5,
+        inbox_cap: 2,
+        head_max: 8192,
+        fields_max: 64,
+        pipeline_max: 8192,
+        body_inline: 1024,
+        body_max: 1024,
+        out_cap: 512,
+        handler_bytes: 262144,
+        first_head_ms: 1000,
+        idle_ms: 1000,
+        head_ms: 1000,
+        body_ms: 1000,
+        handler_ms: 2000,
+        write_ms: 4000,
+        drain_ms: 10,
+        linger_ms: 5,
+        drain_max: 16,
+        streams_max: 1,
+        state_max: 0,
+        reads_max: 0,
+        heartbeat_ms: 10,
+        lease: result.unwrap(stream.lease(8000)),
+    )
 }
 
 // The sim network moves a few bytes per send; send until all are taken.
@@ -146,10 +183,18 @@ type LocalSource: send {
     random: Random
 }
 
-fn source_route(req: http.Request, scratch: Region, mut out: http.Responder, s: LocalSource) ->
-    Result[http.Outcome, http.HandlerError] {
-    let source = http_range.Source(size: SIZE, etag: b"\"local\"", filename: None,
-        pull: channel.sender(s.pull))
+fn source_route(
+    req: http.Request,
+    scratch: Region,
+    mut out: http.Responder,
+    s: LocalSource,
+) -> Result[http.Outcome, http.HandlerError] {
+    let source = http_range.Source(
+        size: SIZE,
+        etag: b"\"local\"",
+        filename: None,
+        pull: channel.sender(s.pull),
+    )
     let room = stream.Bounds(event_max: 4096, producer_bytes: 32768, producer_steps: 1000000)
     http_range.serve_source(req, take source, room, s.random, None, None, None)
 }
@@ -159,8 +204,19 @@ fn serve_local_source(take job: (Listener, Clock, Tasks)) waits {
     let mut listeners: List[Listener] = list.with_capacity(1)
     list.push(mut listeners, take listener)
     let mut routes: router.Builder[LocalSource] = router.builder()
-    result.unwrap(router.add(mut routes, "GET", "/blob", router.Route(handler: source_route,
-        body_max: None, upgrade_bytes: None, stream_bytes: Some(65536), steps: None)))
+    result
+        .unwrap(router.add(
+        mut routes,
+        "GET",
+        "/blob",
+        router.Route(
+            handler: source_route,
+            body_max: None,
+            upgrade_bytes: None,
+            stream_bytes: Some(65536),
+            steps: None,
+        ),
+    ))
     let (pull, pulls): (Sender[stream.Read], Receiver[stream.Read]) = channel.new(1)
     let reader = task.spawn(tasks, bytes 32768, (take pulls, c), read_source)
     let random = provide.random(7)
@@ -170,8 +226,18 @@ fn serve_local_source(take job: (Listener, Clock, Tasks)) waits {
     let mut cfg = blob_config()
     cfg.lease = result.unwrap(stream.lease(1))
     cfg.write_ms = 150
-    result.unwrap(http.serve_with_factory(take listeners, c, tasks, discard_diagnostics(), take cfg,
-        result.unwrap(router.build(take routes)), 4096, make, None))
+    result
+        .unwrap(http.serve_with_factory(
+        take listeners,
+        c,
+        tasks,
+        discard_diagnostics(),
+        take cfg,
+        result.unwrap(router.build(take routes)),
+        4096,
+        make,
+        None,
+    ))
     let _ = task.cancel_join(take reader)
 }
 
@@ -191,8 +257,12 @@ fn http_range_source_length(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     list.slice(wire, head.end, list.len(wire)) == slice_of(500, 1000)
 }
 
-fn asset_slice_route(req: http.Request, _scratch: Region, mut _out: http.Responder,
-    files: assets.Manifest) -> Result[http.Outcome, http.HandlerError] waits {
+fn asset_slice_route(
+    req: http.Request,
+    _scratch: Region,
+    mut _out: http.Responder,
+    files: assets.Manifest,
+) -> Result[http.Outcome, http.HandlerError] waits {
     Ok(Reply(assets.respond(req, files)?))
 }
 
@@ -202,8 +272,16 @@ fn serve_asset_slices(take job: (Listener, Clock, Tasks, assets.Manifest)) waits
     list.push(mut listeners, take listener)
     let mut routes: router.Builder[assets.Manifest] = router.builder()
     result.unwrap(router.add(mut routes, "GET", "/{asset}", router.raw(asset_slice_route)))
-    result.unwrap(http.serve(Listeners(take listeners, None), c, tasks, discard_diagnostics(),
-        blob_config(), result.unwrap(router.build(take routes)), take files))
+    result
+        .unwrap(http.serve(
+        Listeners(take listeners, None),
+        c,
+        tasks,
+        discard_diagnostics(),
+        blob_config(),
+        result.unwrap(router.build(take routes)),
+        take files,
+    ))
 }
 
 // expect: run http_embedded_asset_range(network) = true
@@ -217,17 +295,43 @@ fn http_embedded_asset_range(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut path: List[String] = list.with_capacity(1)
     list.push(mut path, string.from("asset"))
     let mut entries: List[assets.Entry] = list.with_capacity(1)
-    list.push(mut entries, assets.Entry(path: take path, fingerprint: string.from("asset-tag"),
-        media_type: string.from("application/octet-stream"), formats: take formats))
+    list.push(
+        mut entries,
+        assets.Entry(
+            path: take path,
+            fingerprint: string.from("asset-tag"),
+            media_type: string.from("application/octet-stream"),
+            formats: take formats,
+        ),
+    )
     let files = assets.manifest(take entries)
     let (listener, address) = result.unwrap(host.listen(n, net.localhost(0), 4))
-    let server = task.spawn(tasks, bytes 4194304, (take listener, c, tasks, take files),
-        serve_asset_slices)
+    let server = task.spawn(
+        tasks,
+        bytes 4194304,
+        (take listener, c, tasks, take files),
+        serve_asset_slices,
+    )
     expect_shared_slice(
-        exchange(n, c, address, request("/asset", "Range: bytes=139-32906\r\n"), SLICE_LENGTH +
-        512), 206, b"32768", SLICE_START, SLICE_LENGTH)
-    expect_shared_slice(exchange(n, c, address, request("/asset", ""), SLICE_BACKING_SIZE + 512),
-        200, b"65536", 0, SLICE_BACKING_SIZE)
+        exchange(
+            n,
+            c,
+            address,
+            request("/asset", "Range: bytes=139-32906\r\n"),
+            SLICE_LENGTH + 512,
+        ),
+        206,
+        b"32768",
+        SLICE_START,
+        SLICE_LENGTH,
+    )
+    expect_shared_slice(
+        exchange(n, c, address, request("/asset", ""), SLICE_BACKING_SIZE + 512),
+        200,
+        b"65536",
+        0,
+        SLICE_BACKING_SIZE,
+    )
     let _ = task.cancel_join(take server)
     true
 }
@@ -238,8 +342,12 @@ const SLICE_START: u64 = 139
 
 const SLICE_LENGTH: u64 = 32768
 
-fn shared_slice_route(req: http.Request, _scratch: Region, mut _out: http.Responder,
-    backing: Shared[Bytes]) -> Result[http.Outcome, http.HandlerError] {
+fn shared_slice_route(
+    req: http.Request,
+    _scratch: Region,
+    mut _out: http.Responder,
+    backing: Shared[Bytes],
+) -> Result[http.Outcome, http.HandlerError] {
     if http.path(req) == b"/arc" {
         return Ok(Reply(http.response_shared(200, arc.new(b"\x03\x0a\x11"), true)?))
     }
@@ -254,8 +362,11 @@ fn shared_slice_route(req: http.Request, _scratch: Region, mut _out: http.Respon
     }
     let mut reply = result.unwrap(take made)?
     if status == 206 {
-        http.header(mut reply, http.copy_bytes(b"Content-Range"),
-            http.copy_bytes(b"bytes 139-32906/65536"))?
+        http.header(
+            mut reply,
+            http.copy_bytes(b"Content-Range"),
+            http.copy_bytes(b"bytes 139-32906/65536"),
+        )?
     }
     Ok(Reply(take reply))
 }
@@ -265,16 +376,35 @@ fn serve_shared_slices(take job: (Listener, Clock, Tasks, Shared[Bytes])) waits 
     let mut listeners: List[Listener] = list.with_capacity(1)
     list.push(mut listeners, take listener)
     let mut routes: router.Builder[Shared[Bytes]] = router.builder()
-    result.unwrap(router.add(mut routes, "GET", "/{kind}", router.Route(handler: shared_slice_route,
-        body_max: None, upgrade_bytes: None, stream_bytes: None, steps: None)))
+    result
+        .unwrap(router.add(
+        mut routes,
+        "GET",
+        "/{kind}",
+        router.Route(
+            handler: shared_slice_route,
+            body_max: None,
+            upgrade_bytes: None,
+            stream_bytes: None,
+            steps: None,
+        ),
+    ))
     let mut cfg = blob_config()
     cfg.head_max = 1024
     cfg.pipeline_max = 1024
     cfg.body_inline = 0
     cfg.handler_bytes = 4096
     let (err, _sink) = sim.io.capture_stderr(bytes 1024, None)
-    result.unwrap(http.serve(Listeners(take listeners, None), c, tasks, err, take cfg,
-        result.unwrap(router.build(take routes)), take backing))
+    result
+        .unwrap(http.serve(
+        Listeners(take listeners, None),
+        c,
+        tasks,
+        err,
+        take cfg,
+        result.unwrap(router.build(take routes)),
+        take backing,
+    ))
 }
 
 fn slice_byte(at: u64) -> u8 {
@@ -305,20 +435,47 @@ fn http_shared_slice_wire_and_budget(n: Net, c: Clock, tasks: Tasks) -> bool wai
     for i in 0u64 .. SLICE_BACKING_SIZE {
         list.push(mut backing, slice_byte(i))
     }
-    let server = task.spawn(tasks, bytes 4194304,
-        (take listener, c, tasks, shared.new(take backing)), serve_shared_slices)
+    let server = task.spawn(
+        tasks,
+        bytes 4194304,
+        (take listener, c, tasks, shared.new(take backing)),
+        serve_shared_slices,
+    )
     expect_shared_slice(
-        exchange(n, c, address, b"GET /range HTTP/1.1\r\nHost: a\r\n\r\n", SLICE_LENGTH + 512), 206,
-        b"32768", SLICE_START, SLICE_LENGTH)
+        exchange(n, c, address, b"GET /range HTTP/1.1\r\nHost: a\r\n\r\n", SLICE_LENGTH + 512),
+        206,
+        b"32768",
+        SLICE_START,
+        SLICE_LENGTH,
+    )
     expect_shared_slice(
         exchange(n, c, address, b"GET /full HTTP/1.1\r\nHost: a\r\n\r\n", SLICE_BACKING_SIZE + 512),
-        200, b"65536", 0, SLICE_BACKING_SIZE)
-    expect_shared_slice(exchange(n, c, address, b"HEAD /range HTTP/1.1\r\nHost: a\r\n\r\n", 512),
-        206, b"32768", SLICE_START, 0)
-    expect_shared_slice(exchange(n, c, address, b"GET /empty HTTP/1.1\r\nHost: a\r\n\r\n", 512),
-        200, b"0", SLICE_BACKING_SIZE, 0)
-    expect_shared_slice(exchange(n, c, address, b"GET /arc HTTP/1.1\r\nHost: a\r\n\r\n", 512), 200,
-        b"3", 0, 3)
+        200,
+        b"65536",
+        0,
+        SLICE_BACKING_SIZE,
+    )
+    expect_shared_slice(
+        exchange(n, c, address, b"HEAD /range HTTP/1.1\r\nHost: a\r\n\r\n", 512),
+        206,
+        b"32768",
+        SLICE_START,
+        0,
+    )
+    expect_shared_slice(
+        exchange(n, c, address, b"GET /empty HTTP/1.1\r\nHost: a\r\n\r\n", 512),
+        200,
+        b"0",
+        SLICE_BACKING_SIZE,
+        0,
+    )
+    expect_shared_slice(
+        exchange(n, c, address, b"GET /arc HTTP/1.1\r\nHost: a\r\n\r\n", 512),
+        200,
+        b"3",
+        0,
+        3,
+    )
     let _ = task.cancel_join(take server)
     true
 }
@@ -352,25 +509,49 @@ fn read_metered_source(take job: (Receiver[stream.Read], u64, Sender[ReadMetrics
     let _ = channel.send(report, ReadMetrics(reads, octets: total))
 }
 
-fn metered_source_route(req: http.Request, scratch: Region, mut out: http.Responder,
-    s: MeteredSource) -> Result[http.Outcome, http.HandlerError] {
-    let source = http_range.Source(size: s.size, etag: b"\"local\"", filename: None,
-        pull: channel.sender(s.pull))
+fn metered_source_route(
+    req: http.Request,
+    scratch: Region,
+    mut out: http.Responder,
+    s: MeteredSource,
+) -> Result[http.Outcome, http.HandlerError] {
+    let source = http_range.Source(
+        size: s.size,
+        etag: b"\"local\"",
+        filename: None,
+        pull: channel.sender(s.pull),
+    )
     let room = stream.Bounds(event_max: 4096, producer_bytes: 32768, producer_steps: 1000000)
     http_range.serve_source(req, take source, room, s.random, None, None, s.max_ranges)
 }
 
-fn serve_metered_source(take job: (Listener, Clock, Tasks, u64, Option[u64], Sender[ReadMetrics],
-    Receiver[u64])) waits {
+fn serve_metered_source(
+    take job: (Listener, Clock, Tasks, u64, Option[u64], Sender[ReadMetrics], Receiver[u64]),
+) waits {
     let (take listener, c, tasks, size, max_ranges, take report, take stop) = take job
     let mut listeners: List[Listener] = list.with_capacity(1)
     list.push(mut listeners, take listener)
     let mut routes: router.Builder[MeteredSource] = router.builder()
-    result.unwrap(router.add(mut routes, "GET", "/blob", router.Route(handler: metered_source_route,
-        body_max: None, upgrade_bytes: None, stream_bytes: Some(65536), steps: None)))
+    result
+        .unwrap(router.add(
+        mut routes,
+        "GET",
+        "/blob",
+        router.Route(
+            handler: metered_source_route,
+            body_max: None,
+            upgrade_bytes: None,
+            stream_bytes: Some(65536),
+            steps: None,
+        ),
+    ))
     let (pull, pulls): (Sender[stream.Read], Receiver[stream.Read]) = channel.new(1)
-    let reader = task.spawn(tasks, bytes 65536, (take pulls, size, take report),
-        read_metered_source)
+    let reader = task.spawn(
+        tasks,
+        bytes 65536,
+        (take pulls, size, take report),
+        read_metered_source,
+    )
     let random = provide.random(11)
     let make: scoped[view] fn() -> MeteredSource = fn() -> MeteredSource {
         MeteredSource(size, pull: channel.sender(pull), random, max_ranges)
@@ -379,8 +560,18 @@ fn serve_metered_source(take job: (Listener, Clock, Tasks, u64, Option[u64], Sen
     cfg.head_max = 16384
     cfg.pipeline_max = 16384
     cfg.write_ms = 4000
-    result.unwrap(http.serve_with_factory(take listeners, c, tasks, discard_diagnostics(), take cfg,
-        result.unwrap(router.build(take routes)), 4096, make, Some(take stop)))
+    result
+        .unwrap(http.serve_with_factory(
+        take listeners,
+        c,
+        tasks,
+        discard_diagnostics(),
+        take cfg,
+        result.unwrap(router.build(take routes)),
+        4096,
+        make,
+        Some(take stop),
+    ))
     let _ = take pull
     let _ = task.join(take reader)
 }
@@ -443,10 +634,16 @@ fn http_range_source_range_amplification(n: Net, c: Clock, tasks: Tasks) -> bool
     let (listener, address) = result.unwrap(host.listen(n, net.localhost(0), 4))
     let (report_tx, report_rx): (Sender[ReadMetrics], Receiver[ReadMetrics]) = channel.new(1)
     let (stop_tx, stop_rx): (Sender[u64], Receiver[u64]) = channel.new(1)
-    let server = task.spawn(tasks, bytes 4194304, (take listener, c, tasks, SIZE, None,
-        take report_tx, take stop_rx), serve_metered_source)
-    let (wire, total_wire) = exchange_capped(n, c, address,
-        request("/blob", repeat_range("0-", 1000)), 32768)
+    let server = task.spawn(
+        tasks,
+        bytes 4194304,
+        (take listener, c, tasks, SIZE, None, take report_tx, take stop_rx),
+        serve_metered_source,
+    )
+    let (
+        wire,
+        total_wire,
+    ) = exchange_capped(n, c, address, request("/blob", repeat_range("0-", 1000)), 32768)
     let _ = channel.send(stop_tx, 0)
     let _ = task.join(take server)
     let metrics = result.unwrap(channel.receive(report_rx))
@@ -464,10 +661,16 @@ fn http_range_source_range_amplification(n: Net, c: Clock, tasks: Tasks) -> bool
     let (listener2, address2) = result.unwrap(host.listen(n, net.localhost(0), 4))
     let (report_tx2, report_rx2): (Sender[ReadMetrics], Receiver[ReadMetrics]) = channel.new(1)
     let (stop_tx2, stop_rx2): (Sender[u64], Receiver[u64]) = channel.new(1)
-    let server2 = task.spawn(tasks, bytes 4194304, (take listener2, c, tasks, SIZE, None,
-        take report_tx2, take stop_rx2), serve_metered_source)
-    let (wire2, total_wire2) = exchange_capped(n, c, address2,
-        request("/blob", repeat_range("0-0", 1000)), 32768)
+    let server2 = task.spawn(
+        tasks,
+        bytes 4194304,
+        (take listener2, c, tasks, SIZE, None, take report_tx2, take stop_rx2),
+        serve_metered_source,
+    )
+    let (
+        wire2,
+        total_wire2,
+    ) = exchange_capped(n, c, address2, request("/blob", repeat_range("0-0", 1000)), 32768)
     let _ = channel.send(stop_tx2, 0)
     let _ = task.join(take server2)
     let metrics2 = result.unwrap(channel.receive(report_rx2))
@@ -481,10 +684,16 @@ fn http_range_source_range_amplification(n: Net, c: Clock, tasks: Tasks) -> bool
     let (listener3, address3) = result.unwrap(host.listen(n, net.localhost(0), 4))
     let (report_tx3, report_rx3): (Sender[ReadMetrics], Receiver[ReadMetrics]) = channel.new(1)
     let (stop_tx3, stop_rx3): (Sender[u64], Receiver[u64]) = channel.new(1)
-    let server3 = task.spawn(tasks, bytes 4194304, (take listener3, c, tasks, SIZE, None,
-        take report_tx3, take stop_rx3), serve_metered_source)
-    let (wire3, total_wire3) = exchange_capped(n, c, address3,
-        request("/blob", repeat_range("0-", 10)), 32768)
+    let server3 = task.spawn(
+        tasks,
+        bytes 4194304,
+        (take listener3, c, tasks, SIZE, None, take report_tx3, take stop_rx3),
+        serve_metered_source,
+    )
+    let (
+        wire3,
+        total_wire3,
+    ) = exchange_capped(n, c, address3, request("/blob", repeat_range("0-", 10)), 32768)
     let _ = channel.send(stop_tx3, 0)
     let _ = task.join(take server3)
     let metrics3 = result.unwrap(channel.receive(report_rx3))
@@ -499,12 +708,20 @@ fn http_range_source_range_amplification(n: Net, c: Clock, tasks: Tasks) -> bool
     let (listener4, address4) = result.unwrap(host.listen(n, net.localhost(0), 4))
     let (report_tx4, report_rx4): (Sender[ReadMetrics], Receiver[ReadMetrics]) = channel.new(1)
     let (stop_tx4, stop_rx4): (Sender[u64], Receiver[u64]) = channel.new(1)
-    let server4 = task.spawn(tasks, bytes 4194304, (take listener4, c, tasks, 200u64, Some(2u64),
-        take report_tx4, take stop_rx4), serve_metered_source)
-    let (wire4, total_wire4) = exchange_capped(n, c, address4,
-        request("/blob", "Range: bytes=0-0,10-10\r\n"), 4096)
-    let (wire5, total_wire5) = exchange_capped(n, c, address4,
-        request("/blob", "Range: bytes=0-0,10-10,20-20\r\n"), 4096)
+    let server4 = task.spawn(
+        tasks,
+        bytes 4194304,
+        (take listener4, c, tasks, 200u64, Some(2u64), take report_tx4, take stop_rx4),
+        serve_metered_source,
+    )
+    let (
+        wire4,
+        total_wire4,
+    ) = exchange_capped(n, c, address4, request("/blob", "Range: bytes=0-0,10-10\r\n"), 4096)
+    let (
+        wire5,
+        total_wire5,
+    ) = exchange_capped(n, c, address4, request("/blob", "Range: bytes=0-0,10-10,20-20\r\n"), 4096)
     let _ = channel.send(stop_tx4, 0)
     let _ = task.join(take server4)
     let _ = result.unwrap(channel.receive(report_rx4))
@@ -525,8 +742,8 @@ fn ref_merge_spans(take raw: List[(u64, u64)]) -> List[(u64, u64)] {
     for i in 1u64 .. n {
         let key = spans[i]
         let mut j = i
-        while j > 0 && (spans[j - 1].0 > key.0 || (spans[j - 1].0 == key.0 && spans[j - 1].1 >
-            key.1)) {
+        while j > 0
+            && (spans[j - 1].0 > key.0 || (spans[j - 1].0 == key.0 && spans[j - 1].1 > key.1)) {
             spans[j] = spans[j - 1]
             j -= 1
         }
@@ -607,8 +824,12 @@ fn http_range_source_random_ranges(n: Net, c: Clock, tasks: Tasks) -> bool waits
     let (listener, address) = result.unwrap(host.listen(n, net.localhost(0), 16))
     let (report_tx, report_rx): (Sender[ReadMetrics], Receiver[ReadMetrics]) = channel.new(1)
     let (stop_tx, stop_rx): (Sender[u64], Receiver[u64]) = channel.new(1)
-    let server = task.spawn(tasks, bytes 4194304, (take listener, c, tasks, SIZE, None,
-        take report_tx, take stop_rx), serve_metered_source)
+    let server = task.spawn(
+        tasks,
+        bytes 4194304,
+        (take listener, c, tasks, SIZE, None, take report_tx, take stop_rx),
+        serve_metered_source,
+    )
     let mut seed = 0x9e3779b97f4a7c15u64
     let full = object_bytes()
     for trial in 0u64 .. 24 {
@@ -682,8 +903,10 @@ fn http_range_source_random_ranges(n: Net, c: Clock, tasks: Tasks) -> bool waits
         }
         string.push(mut header, "\r\n")
         let expected = ref_merge_spans(take raw_spans)
-        let (wire, total_wire) = exchange_capped(n, c, address, request("/blob", take header),
-            32768)
+        let (
+            wire,
+            total_wire,
+        ) = exchange_capped(n, c, address, request("/blob", take header), 32768)
         let mut head = http1.head()
         assert(http1.response(wire, mut head) == Complete)
         let body_len = total_wire - head.end
@@ -710,8 +933,10 @@ fn http_range_source_random_ranges(n: Net, c: Clock, tasks: Tasks) -> bool waits
                 let ct = field_values(wire, head, b"Content-Type")
                 assert(list.len(ct) == 1)
                 let prefix = b"multipart/byteranges; boundary="
-                assert(list.len(ct[0]) > list.len(prefix) && list.slice(ct[0], 0, list.len(
-                    prefix)) == prefix)
+                assert(
+                    list.len(ct[0]) > list.len(prefix)
+                        && list.slice(ct[0], 0, list.len(prefix)) == prefix,
+                )
                 let boundary = list.slice(ct[0], list.len(prefix), list.len(ct[0]))
                 let mut delim = http.copy_bytes(b"--")
                 list.extend(mut delim, boundary)
@@ -729,13 +954,18 @@ fn http_range_source_random_ranges(n: Net, c: Clock, tasks: Tasks) -> bool waits
                     let cr_key = b"Content-Range: "
                     let cr_at = option.unwrap(find_bytes(body, cursor, cr_key))
                     let cr_end = option.unwrap(find_bytes(body, cr_at + list.len(cr_key), b"\r\n"))
-                    let seg = option.unwrap(parse_content_range_span(list.slice(body, cr_at +
-                        list.len(cr_key), cr_end), SIZE))
+                    let seg = option
+                        .unwrap(parse_content_range_span(
+                        list.slice(body, cr_at + list.len(cr_key), cr_end),
+                        SIZE,
+                    ))
                     assert(seg == expected[idx])
                     cursor = hdr_end + 4
                     let want_len = seg.1 - seg.0
-                    assert(list.slice(body, cursor, cursor + want_len) == list.slice(full, seg.0,
-                        seg.1))
+                    assert(
+                        list.slice(body, cursor, cursor + want_len)
+                            == list.slice(full, seg.0, seg.1),
+                    )
                     cursor += want_len
                 }
                 let mut closing = http.copy_bytes(b"\r\n--")

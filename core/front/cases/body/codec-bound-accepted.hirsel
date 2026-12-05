@@ -60,10 +60,25 @@ pub fn builtins() -> u64 {
     let xs: List[u64] = list.new()
     let m: Map[u64, String] = map.new()
     let r: Result[u64, String] = Ok(1u64)
-    require(1i8) + require(2i16) + require(3i32) + require(4i64) + require(5u8) + require(6u16) +
-        require(7u32) + require(8u64) + require(true) + require(()) + require((1u64, true)) +
-        require(Some(1u64)) + require(r) + require("text") + require(xs) + require(m) + require(
-        1.5f32) + require(2.5f64) + require('x')
+    require(1i8)
+        + require(2i16)
+        + require(3i32)
+        + require(4i64)
+        + require(5u8)
+        + require(6u16)
+        + require(7u32)
+        + require(8u64)
+        + require(true)
+        + require(())
+        + require((1u64, true))
+        + require(Some(1u64))
+        + require(r)
+        + require("text")
+        + require(xs)
+        + require(m)
+        + require(1.5f32)
+        + require(2.5f64)
+        + require('x')
 }
 
 pub fn generic_instances() -> u64 {

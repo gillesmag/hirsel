@@ -9,7 +9,9 @@ pub fn try_send[T: send](tx: Sender[T], take x: T) -> Result[(), SendError[T]] n
 
 pub fn receive[T: send](rx: Receiver[T]) -> Result[T, Closed[()]] waits noalloc
 
-pub fn receive_until[T: send](rx: Receiver[T], until: Until) -> Result[T,
-    ReceiveError] waits noalloc
+pub fn receive_until[T: send](
+    rx: Receiver[T],
+    until: Until,
+) -> Result[T, ReceiveError] waits noalloc
 
 pub fn try_receive[T: send](rx: Receiver[T]) -> Result[T, ReceiveError] noalloc

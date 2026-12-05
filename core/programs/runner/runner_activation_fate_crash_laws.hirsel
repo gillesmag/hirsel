@@ -18,16 +18,26 @@ fn fate_crash_served(take m: FateCrashMount) -> (std.sim.fs.Fs, std.sim.world.Pl
     (take fs, take plan)
 }
 
-fn fate_crash_mount(tasks: Tasks, clock: Clock, take fs: std.sim.fs.Fs,
-    take plan: std.sim.world.Plan) -> (Dir, Task[(std.sim.fs.Fs, std.sim.world.Plan)]) {
+fn fate_crash_mount(
+    tasks: Tasks,
+    clock: Clock,
+    take fs: std.sim.fs.Fs,
+    take plan: std.sim.world.Plan,
+) -> (Dir, Task[(std.sim.fs.Fs, std.sim.world.Plan)]) {
     let (d, port) = provide.dir(bytes 65536u64)
-    let server = task.spawn(tasks, bytes 16777216u64, FateCrashMount(fs: take fs, plan: take plan,
-        port: take port, clock: clock), fate_crash_served)
+    let server = task.spawn(
+        tasks,
+        bytes 16777216u64,
+        FateCrashMount(fs: take fs, plan: take plan, port: take port, clock: clock),
+        fate_crash_served,
+    )
     (d, take server)
 }
 
-fn fate_crash_unmount(take d: Dir, take server: Task[(std.sim.fs.Fs, std.sim.world.Plan)]) -> (
-    std.sim.fs.Fs, std.sim.world.Plan) waits {
+fn fate_crash_unmount(
+    take d: Dir,
+    take server: Task[(std.sim.fs.Fs, std.sim.world.Plan)],
+) -> (std.sim.fs.Fs, std.sim.world.Plan) waits {
     drop(take d)
     result.unwrap(task.join(take server))
 }
@@ -47,8 +57,20 @@ fn fate_crash_case(c: Clock, r: Random, tasks: Tasks, site: u64) -> FateCrashCut
     let n_place = 1048576u64
     let (dir, server) = fate_crash_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(0u64))
     let mut db = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
-    let (take reg1, take h, _) = result.unwrap(head_prepare(mut db, Install(fate.none()), false,
-        code.describe(fate_law_r1), code.describe(trigger_law_schema), n_place, tasks))
+    let (
+        take reg1,
+        take h,
+        _,
+    ) = result
+        .unwrap(head_prepare(
+        mut db,
+        Install(fate.none()),
+        false,
+        code.describe(fate_law_r1),
+        code.describe(trigger_law_schema),
+        n_place,
+        tasks,
+    ))
     let t: triggers.Tables = clone(h.triggers)
     let r1 = result.unwrap(trigger_stamp(reg1, n_place))
     let r2 = {
@@ -66,8 +88,15 @@ fn fate_crash_case(c: Clock, r: Random, tasks: Tasks, site: u64) -> FateCrashCut
     let (dir2, server2) = fate_crash_mount(tasks, c, take image, take faults)
     if let Ok(take db2) = store.open(tasks, dir2, c, r, triggers.law_options()) {
         let mut installing = take db2
-        let _ = head_prepare(mut installing, Install(fate_crash_flags()), false, code.describe(
-            fate_law_r2), code.describe(trigger_law_schema), n_place, tasks)
+        let _ = head_prepare(
+            mut installing,
+            Install(fate_crash_flags()),
+            false,
+            code.describe(fate_law_r2),
+            code.describe(trigger_law_schema),
+            n_place,
+            tasks,
+        )
         if let Some(Other(5)) = store.observe_teardown_poison(mut installing) {
             store.allow_unverified_teardown(mut installing)
         }
@@ -96,17 +125,21 @@ fn fate_crash_case(c: Clock, r: Random, tasks: Tasks, site: u64) -> FateCrashCut
         if at != version + 1u64 || now == activation {
             fail("L70 (d): a cut after the rename did not recover the activation commit")
         }
-        for (id, attempt) in[(rows.a, 1u64), (rows.b, 2u64), (rows.f, 1u64)] {
+        for (id, attempt) in [(rows.a, 1u64), (rows.b, 2u64), (rows.f, 1u64)] {
             let row = fate_law_row(db3, t3, id)
-            if !triggers.waiting(row) || !triggers.stamped(row, r2) || triggers.attempts(row) !=
-                attempt || triggers.cancelling(row) {
+            if !triggers.waiting(row)
+                || !triggers.stamped(row, r2)
+                || triggers.attempts(row) != attempt
+                || triggers.cancelling(row) {
                 fail("L70 (d): a released row is not Waiting at r2 with its attempt")
             }
         }
         let cancelled = fate_law_row(db3, t3, rows.c)
-        if !triggers.waiting(cancelled) || !triggers.cancelling(cancelled) || triggers.stamped(
-            cancelled, r1) || triggers.stamped(cancelled, r2) || triggers.attempts(cancelled) !=
-            1u64 {
+        if !triggers.waiting(cancelled)
+            || !triggers.cancelling(cancelled)
+            || triggers.stamped(cancelled, r1)
+            || triggers.stamped(cancelled, r2)
+            || triggers.attempts(cancelled) != 1u64 {
             fail("L70 (d): C is not a Waiting cancel with its r0 stamp")
         }
         let after_rows = fate_law_bytes(db3, t3, rows)
@@ -121,8 +154,12 @@ fn fate_crash_case(c: Clock, r: Random, tasks: Tasks, site: u64) -> FateCrashCut
 }
 
 @test
-fn activation_fate_survives_crash(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    ()] waits {
+fn activation_fate_survives_crash(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
     let mut old = 0u64
     let mut new = 0u64
     let mut site = 0u64

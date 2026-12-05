@@ -21,8 +21,11 @@ pub fn count[T: shareable + send](blocks: Blocks[T]) -> u64 noalloc {
     blocks.size
 }
 
-fn read_node[T: shareable + send](node: Arc[Node[T]], shift: u64, index: u64) -> View[
-    T] in node noalloc {
+fn read_node[T: shareable + send](
+    node: Arc[Node[T]],
+    shift: u64,
+    index: u64,
+) -> View[T] in node noalloc {
     match node {
         Block(block) => view block,
         Children(kids, _) => {
@@ -30,8 +33,14 @@ fn read_node[T: shareable + send](node: Arc[Node[T]], shift: u64, index: u64) ->
             let next = int.saturating_sub(shift, RADIX_BITS)
             match child {
                 Block(block) => view block,
-                Children(grandchildren, _) => read_node(grandchildren[(index >> next) & (RADIX -
-                    1)], int.saturating_sub(next, RADIX_BITS), index),
+                Children(
+                    grandchildren,
+                    _,
+                ) => read_node(
+                    grandchildren[(index >> next) & (RADIX - 1)],
+                    int.saturating_sub(next, RADIX_BITS),
+                    index,
+                ),
             }
         },
     }
@@ -79,23 +88,38 @@ fn make_private[T: shareable + send](mut node: Arc[Node[T]], mut copied: Inline[
     }
 }
 
-fn append_node[T: shareable + send](mut node: Arc[Node[T]], shift: u64, index: u64,
-    mut pending: Option[T], mut copied: Inline[u64, 2]) {
+fn append_node[T: shareable + send](
+    mut node: Arc[Node[T]],
+    shift: u64,
+    index: u64,
+    mut pending: Option[T],
+    mut copied: Inline[u64, 2],
+) {
     make_private(mut node, mut copied)
-    let _ = option.unwrap(arc.with_unique(mut node, scoped fn(mut held: Node[T]) {
-        if let Children(mut kids, _) = held {
-            let slot = (index >> shift) & (RADIX - 1)
-            if slot == list.len(kids) {
-                list.push(mut kids, path(shift / RADIX_BITS, option.unwrap(replace(mut pending,
-                    None))))
+    let _ = option.unwrap(arc.with_unique(
+        mut node,
+        scoped fn(mut held: Node[T]) {
+            if let Children(mut kids, _) = held {
+                let slot = (index >> shift) & (RADIX - 1)
+                if slot == list.len(kids) {
+                    list.push(
+                        mut kids,
+                        path(shift / RADIX_BITS, option.unwrap(replace(mut pending, None))),
+                    )
+                } else {
+                    append_node(
+                        mut kids[slot],
+                        int.saturating_sub(shift, RADIX_BITS),
+                        index,
+                        mut pending,
+                        mut copied,
+                    )
+                }
             } else {
-                append_node(mut kids[slot], int.saturating_sub(shift, RADIX_BITS), index,
-                    mut pending, mut copied)
+                fail("append requires a directory branch")
             }
-        } else {
-            fail("append requires a directory branch")
-        }
-    }))
+        },
+    ))
 }
 
 fn root_shift(height: u64) -> u64 noalloc {
@@ -157,21 +181,32 @@ fn discard_node[T: shareable + send](take node: Arc[Node[T]], mut copied: Inline
     }
 }
 
-fn pop_node[T: shareable + send](mut node: Arc[Node[T]], shift: u64, index: u64, mut copied: Inline[
-    u64, 2]) {
+fn pop_node[T: shareable + send](
+    mut node: Arc[Node[T]],
+    shift: u64,
+    index: u64,
+    mut copied: Inline[u64, 2],
+) {
     make_private(mut node, mut copied)
-    let _ = option.unwrap(arc.with_unique(mut node, scoped fn(mut held: Node[T]) {
-        if let Children(mut kids, _) = held {
-            if index & ((1u64 << shift) - 1) == 0 {
-                discard_node(option.unwrap(list.pop(mut kids)), mut copied)
+    let _ = option.unwrap(arc.with_unique(
+        mut node,
+        scoped fn(mut held: Node[T]) {
+            if let Children(mut kids, _) = held {
+                if index & ((1u64 << shift) - 1) == 0 {
+                    discard_node(option.unwrap(list.pop(mut kids)), mut copied)
+                } else {
+                    pop_node(
+                        mut kids[(index >> shift) & (RADIX - 1)],
+                        int.saturating_sub(shift, RADIX_BITS),
+                        index,
+                        mut copied,
+                    )
+                }
             } else {
-                pop_node(mut kids[(index >> shift) & (RADIX - 1)], int.saturating_sub(shift,
-                    RADIX_BITS), index, mut copied)
+                fail("pop requires a directory branch")
             }
-        } else {
-            fail("pop requires a directory branch")
-        }
-    }))
+        },
+    ))
 }
 
 // Remove the last block. A draft that pushed a block must not pop one: the
@@ -202,22 +237,44 @@ pub fn pop[T: shareable + send](mut blocks: Blocks[T]) {
     blocks.root = Some(take held)
 }
 
-fn try_edit_node[T: shareable + send, R](mut node: Arc[Node[T]], shift: u64, index: u64,
-    mut copied: Inline[u64, 2], work: scoped fn(mut T) -> R) -> Option[R] {
-    arc.with_unique(mut node, scoped fn(mut held: Node[T]) -> R {
-        match held {
-            Block(mut block) => option.unwrap(arc.with_unique(mut block, work)),
-            Children(mut kids, mut replaced) => {
-                let slot = (index >> shift) & (RADIX - 1)
-                edit_node(mut kids[slot], int.saturating_sub(shift, RADIX_BITS), index, mut copied,
-                    mut replaced, 1u16 << int.truncate(slot), work)
-            },
-        }
-    })
+fn try_edit_node[T: shareable + send, R](
+    mut node: Arc[Node[T]],
+    shift: u64,
+    index: u64,
+    mut copied: Inline[u64, 2],
+    work: scoped fn(mut T) -> R,
+) -> Option[R] {
+    arc.with_unique(
+        mut node,
+        scoped fn(mut held: Node[T]) -> R {
+            match held {
+                Block(mut block) => option.unwrap(arc.with_unique(mut block, work)),
+                Children(mut kids, mut replaced) => {
+                    let slot = (index >> shift) & (RADIX - 1)
+                    edit_node(
+                        mut kids[slot],
+                        int.saturating_sub(shift, RADIX_BITS),
+                        index,
+                        mut copied,
+                        mut replaced,
+                        1u16 << int.truncate(slot),
+                        work,
+                    )
+                },
+            }
+        },
+    )
 }
 
-fn edit_node[T: shareable + send, R](mut node: Arc[Node[T]], shift: u64, index: u64,
-    mut copied: Inline[u64, 2], mut replaced: u16, bit: u16, work: scoped fn(mut T) -> R) -> R {
+fn edit_node[T: shareable + send, R](
+    mut node: Arc[Node[T]],
+    shift: u64,
+    index: u64,
+    mut copied: Inline[u64, 2],
+    mut replaced: u16,
+    bit: u16,
+    work: scoped fn(mut T) -> R,
+) -> R {
     if let Some(take result) = try_edit_node(mut node, shift, index, mut copied, work) {
         return take result
     }
@@ -226,12 +283,22 @@ fn edit_node[T: shareable + send, R](mut node: Arc[Node[T]], shift: u64, index: 
     option.unwrap(try_edit_node(mut node, shift, index, mut copied, work))
 }
 
-pub fn edit[T: shareable + send, R](mut blocks: Blocks[T], index: u64, work: scoped fn(mut T) ->
-    R) -> R {
+pub fn edit[T: shareable + send, R](
+    mut blocks: Blocks[T],
+    index: u64,
+    work: scoped fn(mut T) -> R,
+) -> R {
     if let Some(mut root) = blocks.root {
         let mut replaced = 0u16
-        edit_node(mut root, root_shift(blocks.height), index, mut blocks.copied, mut replaced, 0,
-            work)
+        edit_node(
+            mut root,
+            root_shift(blocks.height),
+            index,
+            mut blocks.copied,
+            mut replaced,
+            0,
+            work,
+        )
     } else {
         fail("edit requires a directory block")
     }
@@ -257,18 +324,21 @@ pub fn storage(groups: u64, height: u64, node_bytes: u64, extra_leaf: u64) -> Op
     Some(total)
 }
 
-pub fn introduced[T: shareable + send](blocks: Blocks[T], previous: Blocks[T], extra_leaf: u64) ->
-    u64 noalloc {
+pub fn introduced[T: shareable + send](
+    blocks: Blocks[T],
+    previous: Blocks[T],
+    extra_leaf: u64,
+) -> u64 noalloc {
     let header = option.unwrap(charge.counted(bytes[Node[T]]))
-    let copied = blocks.copied[0] * (header + extra_leaf) + blocks.copied[1] * (header +
-        children_bytes())
+    let copied = blocks.copied[0] * (header + extra_leaf)
+        + blocks.copied[1] * (header + children_bytes())
     if blocks.size == previous.size && blocks.height == previous.height {
         return copied
     }
-    let current_bytes = option.unwrap(storage(blocks.size, blocks.height, bytes[Node[T]],
-        extra_leaf))
-    let previous_bytes = option.unwrap(storage(previous.size, previous.height, bytes[Node[T]],
-        extra_leaf))
+    let current_bytes = option
+        .unwrap(storage(blocks.size, blocks.height, bytes[Node[T]], extra_leaf))
+    let previous_bytes = option
+        .unwrap(storage(previous.size, previous.height, bytes[Node[T]], extra_leaf))
     // A version with fewer blocks adds only its copies.
     int.saturating_sub(current_bytes, previous_bytes) + copied
 }
@@ -294,15 +364,20 @@ fn free_node[T: shareable + send](take node: Arc[Node[T]], header: u64, extra_le
 pub fn release[T: shareable + send](take blocks: Blocks[T], extra_leaf: u64) -> u64 {
     let Blocks(root: take root, ..) = take blocks
     match take root {
-        Some(take held) => free_node(take held, option.unwrap(charge.counted(bytes[Node[T]])),
-            extra_leaf),
+        Some(
+            take held,
+        ) => free_node(take held, option.unwrap(charge.counted(bytes[Node[T]])), extra_leaf),
         None => 0,
     }
 }
 
 // A copied branch records which of its child handles were replaced in the draft.
-fn free_replaced_node[T: shareable + send](take node: Arc[Node[T]], renewed: Arc[Node[T]],
-    block_bytes: u64, branch_bytes: u64) -> u64 {
+fn free_replaced_node[T: shareable + send](
+    take node: Arc[Node[T]],
+    renewed: Arc[Node[T]],
+    block_bytes: u64,
+    branch_bytes: u64,
+) -> u64 {
     let Ok(take owned) = arc.try_unwrap(take node) else {
         return 0
     }
@@ -327,8 +402,11 @@ fn free_replaced_node[T: shareable + send](take node: Arc[Node[T]], renewed: Arc
     }
 }
 
-pub fn release_replaced[T: shareable + send](take blocks: Blocks[T], renewed: Blocks[T],
-    extra_leaf: u64) -> u64 {
+pub fn release_replaced[T: shareable + send](
+    take blocks: Blocks[T],
+    renewed: Blocks[T],
+    extra_leaf: u64,
+) -> u64 {
     if blocks.size != renewed.size || blocks.height != renewed.height {
         return release(take blocks, extra_leaf)
     }

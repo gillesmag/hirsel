@@ -23,9 +23,11 @@ fn fixed_tree() -> u64 {
 }
 
 fn fit_tree(steps: u64) -> u64 {
-    match (bound steps steps {
-        fixed_tree()
-    }) {
+    match (
+        bound steps steps {
+            fixed_tree()
+        }
+    ) {
         Ok(count) => 1000 + count,
         Error(e) => e.steps,
     }
@@ -34,22 +36,24 @@ fn fit_tree(steps: u64) -> u64 {
 // The inner scope reserves N-1 and spends N-2. The refund pays for the
 // second send. The third send would take Step N+1 and must have no effect.
 fn boundary(n: u64, tx: Sender[u64]) -> bool {
-    match (bound steps n {
-        let inner = bound steps(n - 1) {
-            // The tree has 127 nodes and 126 edges. The two entry calls
-            // make it 128 Steps, so the latches and tree spend N-2.
-            for _ in 0u64 .. (n - 130) {}
-            fixed_tree()
+    match (
+        bound steps n {
+            let inner = bound steps(n - 1) {
+                // The tree has 127 nodes and 126 edges. The two entry calls
+                // make it 128 Steps, so the latches and tree spend N-2.
+                for _ in 0u64 .. (n - 130) {}
+                fixed_tree()
+            }
+            match inner {
+                Ok(127) => {
+                    let _ = channel.try_send(tx, 1u64)
+                    let _ = channel.try_send(tx, 2u64)
+                    let _ = channel.try_send(tx, 3u64)
+                },
+                _ => {},
+            }
         }
-        match inner {
-            Ok(127) => {
-                let _ = channel.try_send(tx, 1u64)
-                let _ = channel.try_send(tx, 2u64)
-                let _ = channel.try_send(tx, 3u64)
-            },
-            _ => {},
-        }
-    }) {
+    ) {
         Error(e) => e.steps == n,
         _ => false,
     }

@@ -24,7 +24,7 @@ const NEXT: u64 = AREA + 1
 const SIDES: u64 = 4
 
 fn crc_table() -> Inline[u32, 256] {
-    let mut t: Inline[u32, 256] =[0; 256]
+    let mut t: Inline[u32, 256] = [0; 256]
     let mut i: u64 = 0
     let mut n: u32 = 0
     while i < 256 {

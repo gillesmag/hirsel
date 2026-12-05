@@ -12,21 +12,31 @@ fn schema(mut d: store.Declare) -> Result[Handles, store.Error] {
     Ok(Handles(kv: store.finish(mut d, take kv)?))
 }
 
-fn write_kv(mut tx: store.Tx, h: Handles, _caller: runner.Caller, take pair: (String, String)) ->
-    Result[String, Never] {
+fn write_kv(
+    mut tx: store.Tx,
+    h: Handles,
+    _caller: runner.Caller,
+    take pair: (String, String),
+) -> Result[String, Never] {
     let (take key, take value) = take pair
     result.unwrap(store.put(mut tx, h.kv, key, value))
     Ok("item-v1:\(value)")
 }
 
-fn read_kv(tx: store.Tx, h: Handles, take key: String) -> Result[runner.Answer[Option[String]],
-    Capacity] {
+fn read_kv(
+    tx: store.Tx,
+    h: Handles,
+    take key: String,
+) -> Result[runner.Answer[Option[String]], Capacity] {
     let found = result.unwrap(store.fetch(tx, h.kv, key))
     Ok(runner.Answer(value: take found, covers: runner.covers()))
 }
 
-fn get_seed(app: Arc[ItemApp], _caller: runner.Caller, take _arg: ()) -> Result[(String, String,
-    String), Capacity] waits {
+fn get_seed(
+    app: Arc[ItemApp],
+    _caller: runner.Caller,
+    take _arg: (),
+) -> Result[(String, String, String), Capacity] waits {
     let (to, from): (Sender[u8], Receiver[u8]) = channel.new(1u64)
     result.unwrap(channel.send(to, 1u8))
     let _ = result.unwrap(channel.receive(from))
@@ -47,13 +57,25 @@ fn seed_grants(seed: places.Seed) -> runner.Grants[Arc[ItemApp], Handles, Arc[It
     let key_text = result.unwrap(string.from_utf8(places.seed_key(seed)))
     let seed_text = result.unwrap(string.from_utf8(places.seed_bytes(seed)))
     let app = arc.new(ItemApp(key: take key_text, seed: take seed_text))
-    let target: runner.triggers.Entry[()] = result.unwrap(runner.triggers.granted(code.describe(
-        get_seed)))
+    let target: runner.triggers.Entry[
+        (),
+    ] = result.unwrap(runner.triggers.granted(code.describe(get_seed)))
     let mut entries = runner.triggers.empty_entries()
     result.unwrap(runner.triggers.allow(mut entries, target))
-    runner.Grants(attempt: None, call: Some(runner.CallMint(mint: runner.Mint(seed: take app,
-        mint: mint_seed, mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS),
-        entries: take entries)), claim: None, bind: None)
+    runner.Grants(
+        attempt: None,
+        call: Some(runner.CallMint(
+            mint: runner.Mint(
+                seed: take app,
+                mint: mint_seed,
+                mint_bytes: 65536u64,
+                mint_steps: runner.DEFAULT_STEPS,
+            ),
+            entries: take entries,
+        )),
+        claim: None,
+        bind: None,
+    )
 }
 
 fn session_config() -> runner.WireConfig {
@@ -63,21 +85,54 @@ fn session_config() -> runner.WireConfig {
     take session
 }
 
-fn place_setup[S: send](dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args,
-    take grants: Option[runner.Grants[Arc[ItemApp], Handles, S]]) -> Result[runner.HostedConfig[
-    Arc[ItemApp], Handles, S, ()], Exit] {
-    Ok(runner.HostedConfig(directory: dir, sizes: store.default_settings(),
-        selection: runner.launch_selection(args)?, place: code.describe(place),
-        n_place: 1048576u64, schema: code.describe(schema), session: session_config(),
-        max_sessions: 4u64, proxies: list.new(), publisher_bytes: Some(8388608u64), tasks, clock,
-        random, stop: runner.Stop(lag_ms: 0u64, grace_ms: 2000u64), wire: None,
-        grants: take grants, triggers: None, idle: None, http: None, members: None))
+fn place_setup[S: send](
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+    take grants: Option[runner.Grants[Arc[ItemApp], Handles, S]],
+) -> Result[runner.HostedConfig[Arc[ItemApp], Handles, S, ()], Exit] {
+    Ok(runner.HostedConfig(
+        directory: dir,
+        sizes: store.default_settings(),
+        selection: runner.launch_selection(args)?,
+        place: code.describe(place),
+        n_place: 1048576u64,
+        schema: code.describe(schema),
+        session: session_config(),
+        max_sessions: 4u64,
+        proxies: list.new(),
+        publisher_bytes: Some(8388608u64),
+        tasks,
+        clock,
+        random,
+        stop: runner.Stop(lag_ms: 0u64, grace_ms: 2000u64),
+        wire: None,
+        grants: take grants,
+        triggers: None,
+        idle: None,
+        http: None,
+        members: None,
+    ))
 }
 
-pub fn main(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args,
-    seed: places.Seed) -> Result[(), Exit] waits {
-    let Some(_) = runner.launch_factory(clock, code.describe(place), code.describe(schema),
-        code.describe(serve))? else {
+pub fn main(
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+    seed: places.Seed,
+) -> Result[(), Exit] waits {
+    let Some(
+        _,
+    ) = runner.launch_factory(
+        clock,
+        code.describe(place),
+        code.describe(schema),
+        code.describe(serve),
+    )? else {
         return Ok(())
     }
     let _ = seed
@@ -85,8 +140,16 @@ pub fn main(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args,
     runner.store_hosted(place_setup(dir, clock, random, tasks, args, take no_grants)?)
 }
 
-fn serve(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args,
-    seed: places.Seed) -> Result[(), Exit] waits {
-    runner.serve_hosted(args, place_setup(dir, clock, random, tasks, args, Some(seed_grants(
-        seed)))?)
+fn serve(
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+    seed: places.Seed,
+) -> Result[(), Exit] waits {
+    runner.serve_hosted(
+        args,
+        place_setup(dir, clock, random, tasks, args, Some(seed_grants(seed)))?,
+    )
 }

@@ -146,8 +146,12 @@ fn text(mut out: String, take b: Bytes, entry: u64) -> bool {
 /// size, then grows out by doubling, never past max_bytes + 1 appended bytes. A refused
 /// allocation raises Capacity and cleanup closes the file. Any Error leaves out at its
 /// entry length.
-pub fn read_bounded(d: Dir, mut out: Bytes, p: String, max_bytes: u64) -> Result[(),
-    BoundedReadError] waits {
+pub fn read_bounded(
+    d: Dir,
+    mut out: Bytes,
+    p: String,
+    max_bytes: u64,
+) -> Result[(), BoundedReadError] waits {
     let entry = list.len(out)
     let mut f = host.open(d, p, Read) ?=> |e| ReadError(Io(e))
     let ceiling = int.saturating_add(max_bytes, 1)
@@ -208,8 +212,12 @@ pub fn read_bounded(d: Dir, mut out: Bytes, p: String, max_bytes: u64) -> Result
 
 /// Reads at most max_bytes of UTF-8 and appends the text to out. The byte limit is
 /// checked before decoding. Any Error leaves out at its entry length.
-pub fn read_string_bounded(d: Dir, mut out: String, p: String, max_bytes: u64) -> Result[(),
-    BoundedReadError] waits {
+pub fn read_string_bounded(
+    d: Dir,
+    mut out: String,
+    p: String,
+    max_bytes: u64,
+) -> Result[(), BoundedReadError] waits {
     let entry = string.byte_len(out)
     let mut b = string.into_bytes(core.replace(mut out, string.new()))
     let outcome = read_bounded(d, mut b, p, max_bytes)

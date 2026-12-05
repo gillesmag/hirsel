@@ -42,11 +42,21 @@ fn generate(n: i64) -> Result[String, helper.Error] {
         string.push_i64(mut out, i)
         string.push(mut out, "\n")
     }
-    let templates: Inline[String, 10] =[
+    let templates: Inline[
+        String,
+        10,
+    ] = [
         "(v#0 / 3) * 4 - #9 / (3 + (18 - v#1)) % v#2 + 2 * ((9 - v#5) * (v#4 + 7))",
-        "v#0 + (v#1 + v#2) * v#3 - (v#4 / v#5)", "(3789 - (((v#6)))) + 1", "4/2 * (1-3) + v#8/v#4",
-        "1+2+3+4+5+6+v#0", "(99999 / v#2)", "0 + 0 - v#7", "((((((((((v#5)))))))))) * 2",
-        "#9 * (v#0%6)%7", "(1)/(0-v#4) + (v#6)"]
+        "v#0 + (v#1 + v#2) * v#3 - (v#4 / v#5)",
+        "(3789 - (((v#6)))) + 1",
+        "4/2 * (1-3) + v#8/v#4",
+        "1+2+3+4+5+6+v#0",
+        "(99999 / v#2)",
+        "0 + 0 - v#7",
+        "((((((((((v#5)))))))))) * 2",
+        "#9 * (v#0%6)%7",
+        "(1)/(0-v#4) + (v#6)",
+    ]
     let mut g = helper.lcg()
     for i in 0 .. n {
         let v = i + 10
@@ -56,8 +66,10 @@ fn generate(n: i64) -> Result[String, helper.Error] {
         string.push_i64(mut out, v - 1)
         string.push(mut out, " + ")
         let choice: u64 = int.narrow(helper.next_int(mut g, 10))
-        let values: Inline[i64, 10] =[v - 1, v - 2, v - 3, v - 4, v - 5, v - 6, v - 7, v - 8, v - 9,
-            i]
+        let values: Inline[
+            i64,
+            10,
+        ] = [v - 1, v - 2, v - 3, v - 4, v - 5, v - 6, v - 7, v - 8, v - 9, i]
         snippet(mut out, templates[choice], values)?
         string.push(mut out, "\n")
     }
@@ -90,11 +102,12 @@ fn factor(source: String, mut pos: u64) -> Result[Node, helper.Error] {
         while int.is_ascii_digit(at(source, pos)) {
             pos += 1
         }
-        return Ok(Number(match (int.parse(string.slice(source, start, pos)) : Result[i64,
-            ParseError]) {
-            Ok(n) => n,
-            Error(_) => 0
-        }))
+        return Ok(Number(
+            match (int.parse(string.slice(source, start, pos)) : Result[i64, ParseError]) {
+                Ok(n) => n,
+                Error(_) => 0
+            },
+        ))
     }
     if int.is_ascii_alpha(b) {
         let start = pos
@@ -176,21 +189,23 @@ fn evaluate(node: Node, mut variables: Map[String, i64]) -> Result[i64, helper.E
         Binary(op, left, right) => {
             let a = evaluate(left, mut variables)?
             let b = evaluate(right, mut variables)?
-            Ok(if op == b'+' {
-                int.wrapping_add(a, b)
-            } else if op == b'-' {
-                int.wrapping_sub(a, b)
-            } else if op == b'*' {
-                int.wrapping_mul(a, b)
-            } else if b == 0 {
-                0
-            } else if op == b'/' {
-                a / b
-            } else if op == b'%' {
-                a - (a / b) * b
-            } else {
-                0
-            })
+            Ok(
+                if op == b'+' {
+                    int.wrapping_add(a, b)
+                } else if op == b'-' {
+                    int.wrapping_sub(a, b)
+                } else if op == b'*' {
+                    int.wrapping_mul(a, b)
+                } else if b == 0 {
+                    0
+                } else if op == b'/' {
+                    a / b
+                } else if op == b'%' {
+                    a - (a / b) * b
+                } else {
+                    0
+                },
+            )
         },
         Assignment(name, child) => {
             let value = evaluate(child, mut variables)?
@@ -201,8 +216,12 @@ fn evaluate(node: Node, mut variables: Map[String, i64]) -> Result[i64, helper.E
     }
 }
 
-pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: u64) -> Result[u32,
-    helper.Error] {
+pub fn dispatch(
+    config: helper.Settings,
+    name: String,
+    warmup: u64,
+    iterations: u64,
+) -> Result[u32, helper.Error] {
     if name != "Calculator::Ast" && name != "Calculator::Interpreter" {
         return Error(UnknownTask)
     }
@@ -236,8 +255,12 @@ pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: 
 }
 
 pub fn main(out: Stdout, d: Dir, argv: Args) -> Result[(), Exit] waits {
-    harness.main(out, d, argv, fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32,
-        helper.Error] {
-        dispatch(c, n, w, i)
-    })
+    harness.main(
+        out,
+        d,
+        argv,
+        fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32, helper.Error] {
+            dispatch(c, n, w, i)
+        },
+    )
 }

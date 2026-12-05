@@ -25,8 +25,8 @@ fn class_targets(h: Host, name: String, rollout: Option[ClassSelection]) -> bool
 // An install with an unresolved Store outcome still needs its approved image
 // for recovery. A new approval can proceed once the child records the outcome.
 fn check_fixed_cutovers(tx: store.Tx, t: Tables, class: ClassId) -> Result[(), Refused] {
-    let mut children = store.range(tx, t.class_children, Included(child_at(class, "")),
-        Unbounded) ?=> |e| Store(take e)
+    let mut children = store.range(tx, t.class_children, Included(child_at(class, "")), Unbounded)
+        ?=> |e| Store(take e)
     while let Some((key, _)) = st(store.next_in(tx, mut children))? {
         if key.hub != class.hub || key.param != class.param {
             break
@@ -46,8 +46,12 @@ fn check_fixed_cutovers(tx: store.Tx, t: Tables, class: ClassId) -> Result[(), R
 
 // A never-started child can select the approved template in the transaction
 // allocating its first generation. A child with a Store uses the install path.
-fn class_first_start(mut tx: store.Tx, t: Tables, name: String, take prior: GroupRow) -> Result[
-    GroupRow, Refused] {
+fn class_first_start(
+    mut tx: store.Tx,
+    t: Tables,
+    name: String,
+    take prior: GroupRow,
+) -> Result[GroupRow, Refused] {
     let mut g = take prior
     if option.is_some(g.class_template) {
         return Ok(take g)
@@ -78,8 +82,12 @@ fn class_revision_eq(a: launcher.Attempt, b: launcher.Attempt) -> bool {
     a.hi == b.hi && a.lo == b.lo
 }
 
-fn class_failure_at(h: Host, snap: store.Snapshot, name: String, revision: launcher.Attempt) ->
-    Result[Option[String], Refused] waits {
+fn class_failure_at(
+    h: Host,
+    snap: store.Snapshot,
+    name: String,
+    revision: launcher.Attempt,
+) -> Result[Option[String], Refused] waits {
     let reader = st(store.reader(h.db, 0u64))?
     if let Some(d) = st(store.get(reader, snap, h.t.deploys, name))? {
         if let Some(selection) = d.class_rollout {
@@ -93,8 +101,11 @@ fn class_failure_at(h: Host, snap: store.Snapshot, name: String, revision: launc
     Ok(None)
 }
 
-fn class_failure(h: Host, name: String, revision: launcher.Attempt) -> Result[Option[String],
-    Refused] waits {
+fn class_failure(
+    h: Host,
+    name: String,
+    revision: launcher.Attempt,
+) -> Result[Option[String], Refused] waits {
     class_failure_at(h, store.snapshot(h.db), name, revision)
 }
 
@@ -120,8 +131,12 @@ fn roll_live_class(mut h: Host, only: Option[ClassId], mut out: List[launcher.Re
     }
 }
 
-fn roll_class_child(mut h: Host, name: String, only: Option[ClassId], mut out: List[
-    launcher.Request]) waits {
+fn roll_class_child(
+    mut h: Host,
+    name: String,
+    only: Option[ClassId],
+    mut out: List[launcher.Request],
+) waits {
     let v = vol_read(h, name)
     let Some(run) = view v.run else {
         return
@@ -161,17 +176,36 @@ fn roll_class_child(mut h: Host, name: String, only: Option[ClassId], mut out: L
     if let Ok(Some(_)) = class_failure(h, name, built.selection.revision) {
         return
     }
-    if let Ok(requests) = prepare_release(mut h, name, None, built.assembly, built.digest,
-        built.target, built.n_place, built.selection.root_limit, None, launcher.no_grants(), None,
-        None, Some(clone(built.selection)), None) {
+    if let Ok(
+        requests,
+    ) = prepare_release(
+        mut h,
+        name,
+        None,
+        built.assembly,
+        built.digest,
+        built.target,
+        built.n_place,
+        built.selection.root_limit,
+        None,
+        launcher.no_grants(),
+        None,
+        None,
+        Some(clone(built.selection)),
+        None,
+    ) {
         for q in requests {
             list.push(mut out, clone(q))
         }
     }
 }
 
-fn template_failure(h: Host, snap: store.Snapshot, name: String, g: GroupRow) -> Result[Option[
-    String], Refused] waits {
+fn template_failure(
+    h: Host,
+    snap: store.Snapshot,
+    name: String,
+    g: GroupRow,
+) -> Result[Option[String], Refused] waits {
     let Some(class) = view g.class else {
         return Ok(None)
     }
@@ -187,11 +221,19 @@ fn template_failure(h: Host, snap: store.Snapshot, name: String, g: GroupRow) ->
     Ok(None)
 }
 
-fn class_rollouts(h: Host, snap: store.Snapshot, hub: String) -> Result[List[operator.ClassRollout],
-    Refused] waits {
+fn class_rollouts(
+    h: Host,
+    snap: store.Snapshot,
+    hub: String,
+) -> Result[List[operator.ClassRollout], Refused] waits {
     let reader = st(store.reader(h.db, 0u64))?
-    let mut classes = st(store.scan(reader, snap, h.t.classes,
-        Included(ClassId(hub: string.from(hub), param: string.new())), Unbounded))?
+    let mut classes = st(store.scan(
+        reader,
+        snap,
+        h.t.classes,
+        Included(ClassId(hub: string.from(hub), param: string.new())),
+        Unbounded,
+    ))?
     let mut out: List[operator.ClassRollout] = list.new()
     while let Some((class, c)) = st(store.next(reader, mut classes))? {
         if class.hub != hub {
@@ -209,15 +251,29 @@ fn class_rollouts(h: Host, snap: store.Snapshot, hub: String) -> Result[List[ope
         }
         let root: Bytes = clone(fixed.recipe)
         if option.is_some(c.pending) || option.is_none(c.image) {
-            list.push(mut out, operator.ClassRollout(param: string.from(class.param),
-                recipe: clone(root), assembly: None, moved: 0u32, pending: c.count, failed: 0u32))
+            list.push(
+                mut out,
+                operator.ClassRollout(
+                    param: string.from(class.param),
+                    recipe: clone(root),
+                    assembly: None,
+                    moved: 0u32,
+                    pending: c.count,
+                    failed: 0u32,
+                ),
+            )
             continue
         }
         let Some(built) = view c.image else {
             continue
         }
-        let mut children = st(
-            store.scan(reader, snap, h.t.class_children, Included(child_at(class, "")), Unbounded))?
+        let mut children = st(store.scan(
+            reader,
+            snap,
+            h.t.class_children,
+            Included(child_at(class, "")),
+            Unbounded,
+        ))?
         let mut moved = 0u32
         let mut failed = 0u32
         let mut pending = 0u32
@@ -225,26 +281,40 @@ fn class_rollouts(h: Host, snap: store.Snapshot, hub: String) -> Result[List[ope
             if key.hub != hub || key.param != class.param {
                 break
             }
-            let g = st(store.get(reader, snap, h.t.groups, key.place))? ?=> |_| Missing(
-                "Place class child")
+            let g = st(store.get(reader, snap, h.t.groups, key.place))?
+                ?=> |_| Missing("Place class child")
             if g.assembly == built.assembly {
                 moved += 1u32
             } else if option.is_some(
-                class_failure_at(h, snap, key.place, built.selection.revision)?) {
+                class_failure_at(h, snap, key.place, built.selection.revision)?,
+            ) {
                 failed += 1u32
             } else {
                 pending += 1u32
             }
         }
-        list.push(mut out, operator.ClassRollout(param: string.from(class.param),
-            recipe: clone(root), assembly: Some(clone(built.assembly)), moved: moved,
-            pending: pending, failed: failed))
+        list.push(
+            mut out,
+            operator.ClassRollout(
+                param: string.from(class.param),
+                recipe: clone(root),
+                assembly: Some(clone(built.assembly)),
+                moved: moved,
+                pending: pending,
+                failed: failed,
+            ),
+        )
     }
     Ok(take out)
 }
 
-fn fleet_class_start(mut tx: store.Tx, t: Tables, name: String, take g: GroupRow, first: bool) ->
-    Result[GroupRow, Refused] {
+fn fleet_class_start(
+    mut tx: store.Tx,
+    t: Tables,
+    name: String,
+    take g: GroupRow,
+    first: bool,
+) -> Result[GroupRow, Refused] {
     if option.is_some(g.class_template) {
         return Ok(take g)
     }
@@ -287,8 +357,12 @@ fn is_cold_class_install(h: Host, name: String, gen: u64) -> bool waits {
 
 // The install intent and its live slot commit before a replacement starts. A
 // reconnect repeats the intent under the same generation and Store predecessor.
-fn start_cold_class_install(mut h: Host, name: String, dirty: bool, mut out: List[
-    launcher.Request]) -> Result[bool, Refused] waits {
+fn start_cold_class_install(
+    mut h: Host,
+    name: String,
+    dirty: bool,
+    mut out: List[launcher.Request],
+) -> Result[bool, Refused] waits {
     let g = group_row(h, name)? ?=> |_| Unknown
     if option.is_some(g.class_template) {
         return Ok(false)
@@ -335,44 +409,76 @@ fn start_cold_class_install(mut h: Host, name: String, dirty: bool, mut out: Lis
     }
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(t), store.copy_env(name), store.copy_env(built),
-            dirty), fn(mut tx, env) -> Result[DeployRow, Refused] {
-            let w = st(store.fetch(tx, env.0.wake, env.1))? ?=> |_| Unknown
-            let due = match w.wake {
-                Clean(at) => at,
-                Dirty(_) => None,
-            }
-            let (selected, gen) = if env.3 {
-                remark(mut tx, env.0, env.1)?
-            } else {
-                mark_dirty(mut tx, env.0, env.1)?
-            }
-            let id = selected.store_id ?=> |_| Missing("class install StoreId")
-            if selected.activation == 0u64 || list.len(selected.class_binding) != 32u64 {
-                return Error(
-                    Denied("the previous class template has no verified Store predecessor"))
-            }
-            let cold = ColdInstall(due: due, store_id: id, activation: selected.activation,
-                predecessor: clone(selected.class_binding), claim: start_claim(selected))
-            let d = DeployRow(request: None, class_rollout: Some(clone(env.2.selection)),
-                attempt: fresh_attempt(mut tx, env.0)?, assembly: clone(env.2.assembly),
-                image: clone(env.2.digest), old_assembly: clone(selected.assembly),
-                old_binding: None, old_claim: claim_for_generation(selected, gen), cold_due: None,
-                binding: None, new_retained: retains(selected, env.2.assembly), digest: list.new(),
-                release: list.new(), activation: 0u64, old: gen, candidate: 0u64,
-                outcome: ColdInstalling(take cold), cutover_pause_ms: 0u64, row_history: None,
-                describe: list.new(), retry_of: None, fetch_ns: None, assemble_ns: None,
-                preview: operator.no_preview())
-            put_deploy(mut tx, env.0, env.1, d, StoreClass)?
-            Ok(d)
-        })
+        store.run(
+            mut h.db,
+            None,
+            (store.copy_env(t), store.copy_env(name), store.copy_env(built), dirty),
+            fn(mut tx, env) -> Result[DeployRow, Refused] {
+                let w = st(store.fetch(tx, env.0.wake, env.1))? ?=> |_| Unknown
+                let due = match w.wake {
+                    Clean(at) => at,
+                    Dirty(_) => None,
+                }
+                let (selected, gen) = if env.3 {
+                    remark(mut tx, env.0, env.1)?
+                } else {
+                    mark_dirty(mut tx, env.0, env.1)?
+                }
+                let id = selected.store_id ?=> |_| Missing("class install StoreId")
+                if selected.activation == 0u64 || list.len(selected.class_binding) != 32u64 {
+                    return Error(Denied(
+                        "the previous class template has no verified Store predecessor",
+                    ))
+                }
+                let cold = ColdInstall(
+                    due: due,
+                    store_id: id,
+                    activation: selected.activation,
+                    predecessor: clone(selected.class_binding),
+                    claim: start_claim(selected),
+                )
+                let d = DeployRow(
+                    request: None,
+                    class_rollout: Some(clone(env.2.selection)),
+                    attempt: fresh_attempt(mut tx, env.0)?,
+                    assembly: clone(env.2.assembly),
+                    image: clone(env.2.digest),
+                    old_assembly: clone(selected.assembly),
+                    old_binding: None,
+                    old_claim: claim_for_generation(selected, gen),
+                    cold_due: None,
+                    binding: None,
+                    new_retained: retains(selected, env.2.assembly),
+                    digest: list.new(),
+                    release: list.new(),
+                    activation: 0u64,
+                    old: gen,
+                    candidate: 0u64,
+                    outcome: ColdInstalling(take cold),
+                    cutover_pause_ms: 0u64,
+                    row_history: None,
+                    describe: list.new(),
+                    retry_of: None,
+                    fetch_ns: None,
+                    assemble_ns: None,
+                    preview: operator.no_preview(),
+                )
+                put_deploy(mut tx, env.0, env.1, d, StoreClass)?
+                Ok(d)
+            },
+        )
     }
     let d = decided(mut h, take made)?
     send_class_install(mut h, name, g, d, mut out)
 }
 
-fn send_class_install(mut h: Host, name: String, g: GroupRow, row: DeployRow, mut out: List[
-    launcher.Request]) -> Result[bool, Refused] {
+fn send_class_install(
+    mut h: Host,
+    name: String,
+    g: GroupRow,
+    row: DeployRow,
+    mut out: List[launcher.Request],
+) -> Result[bool, Refused] {
     let ColdInstalling(cold) = row.outcome else {
         return Error(Missing("class install intent"))
     }
@@ -383,9 +489,11 @@ fn send_class_install(mut h: Host, name: String, g: GroupRow, row: DeployRow, mu
         return Error(Denied("the class install predecessor changed"))
     }
     let (hi, lo) = cold.store_id
-    let mode: launcher.Mode = InstallMode(row.old,
+    let mode: launcher.Mode = InstallMode(
+        row.old,
         ClassInstall(cold.activation, hi, lo, clone(cold.predecessor), clone(candidate.binding)),
-        clone(cold.claim))
+        clone(cold.claim),
+    )
     list.push(mut out, helper_launch(name, g, row.assembly, take mode))
     let mut v = vol_read(h, name)
     v.class_install = Some(row.old)
@@ -396,12 +504,21 @@ fn send_class_install(mut h: Host, name: String, g: GroupRow, row: DeployRow, mu
 }
 
 fn matches_cold_predecessor(g: GroupRow, row: DeployRow, cold: ColdInstall) -> bool {
-    g.assembly == row.old_assembly && g.store_id == Some(cold.store_id) && g.activation ==
-        cold.activation && g.class_binding == cold.predecessor && start_claim(g) == cold.claim
+    g.assembly == row.old_assembly
+        && g.store_id == Some(cold.store_id)
+        && g.activation == cold.activation
+        && g.class_binding == cold.predecessor
+        && start_claim(g) == cold.claim
 }
 
-fn cold_class_reply(mut h: Host, g: launcher.Group, gen: u64, reply: runner.HostReply, now: Now,
-    mut out: List[launcher.Request]) waits {
+fn cold_class_reply(
+    mut h: Host,
+    g: launcher.Group,
+    gen: u64,
+    reply: runner.HostReply,
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
     let (version, failure): (Option[u64], String) = match reply {
         PlaceInstalled(at, false) => (Some(at), string.new()),
         PlaceInstallRefused(why) => (None, class_install_refusal(why)),
@@ -409,43 +526,47 @@ fn cold_class_reply(mut h: Host, g: launcher.Group, gen: u64, reply: runner.Host
     }
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(t), store.copy_env(g), gen, version,
-            store.copy_env(failure)), fn(mut tx, env) -> Result[bool, Refused] {
-            let name = view env.1.name
-            let Some(group) = st(store.fetch(tx, env.0.groups, name))? else {
-                return Ok(false)
-            }
-            if group.incarnation != env.1.incarnation || option.is_some(group.retiring) {
-                return Ok(false)
-            }
-            let Some(found) = st(store.fetch(tx, env.0.deploys, name))? else {
-                return Ok(false)
-            }
-            let mut d = found
-            let due: Option[u64] = {
-                let ColdInstalling(cold) = view d.outcome else {
+        store.run(
+            mut h.db,
+            None,
+            (store.copy_env(t), store.copy_env(g), gen, version, store.copy_env(failure)),
+            fn(mut tx, env) -> Result[bool, Refused] {
+                let name = view env.1.name
+                let Some(group) = st(store.fetch(tx, env.0.groups, name))? else {
                     return Ok(false)
                 }
-                if d.old != env.2 || !matches_cold_predecessor(group, d, cold) {
+                if group.incarnation != env.1.incarnation || option.is_some(group.retiring) {
                     return Ok(false)
                 }
-                cold.due
-            }
-            if !mark_clean(mut tx, env.0, name, env.2, due)? {
-                return Ok(false)
-            }
-            if let Some(at) = env.3 {
-                if at <= group.activation {
-                    return Error(Denied("class install activation did not advance"))
+                let Some(found) = st(store.fetch(tx, env.0.deploys, name))? else {
+                    return Ok(false)
                 }
-                d.activation = at
-                install_new(mut tx, env.0, name, take group, take d)?
-            } else {
-                d.outcome = Failed(string.from(env.4))
-                put_deploy(mut tx, env.0, name, d, InvalidClass)?
-            }
-            Ok(true)
-        })
+                let mut d = found
+                let due: Option[u64] = {
+                    let ColdInstalling(cold) = view d.outcome else {
+                        return Ok(false)
+                    }
+                    if d.old != env.2 || !matches_cold_predecessor(group, d, cold) {
+                        return Ok(false)
+                    }
+                    cold.due
+                }
+                if !mark_clean(mut tx, env.0, name, env.2, due)? {
+                    return Ok(false)
+                }
+                if let Some(at) = env.3 {
+                    if at <= group.activation {
+                        return Error(Denied("class install activation did not advance"))
+                    }
+                    d.activation = at
+                    install_new(mut tx, env.0, name, take group, take d)?
+                } else {
+                    d.outcome = Failed(string.from(env.4))
+                    put_deploy(mut tx, env.0, name, d, InvalidClass)?
+                }
+                Ok(true)
+            },
+        )
     }
     if let Ok(true) = decided(mut h, take made) {
         let mut v = vol_read(h, g.name)
@@ -471,8 +592,11 @@ fn cold_class_ended(mut h: Host, name: String, gen: u64, now: Now) waits {
     }
     v.class_install = None
     v.count += 1u64
-    v.retry_at = Some(
-        int.saturating_add(now.mono_ns, order.max(1u64, backoff_ns(h.policy, v.count))))
+    v
+        .retry_at = Some(int.saturating_add(
+        now.mono_ns,
+        order.max(1u64, backoff_ns(h.policy, v.count)),
+    ))
     vol_put(mut h, name, take v)
 }
 

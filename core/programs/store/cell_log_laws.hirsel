@@ -43,8 +43,8 @@ fn malformed_descriptor(wire: Bytes) -> bool {
 fn cell_descriptor_cases() -> bool {
     let empty = page_layout.empty(0, 0, Collection)
     let empty_wire = descriptor_fixture(3, 2, 0, 0, 0)
-    if !valid_descriptor(empty_wire) || result.unwrap(
-        failure_result_from_rep(pages.cell_record(empty, None))) != empty_wire {
+    if !valid_descriptor(empty_wire)
+        || result.unwrap(failure_result_from_rep(pages.cell_record(empty, None))) != empty_wire {
         return false
     }
     let spilled = descriptor_fixture(3, 2, 9, 1, 334)
@@ -58,8 +58,9 @@ fn cell_descriptor_cases() -> bool {
         list.set_word_le(mut wire, 56, ilen)
         {
             let value = list.slice(wire, 58, 58 + width)
-            if !valid_descriptor(wire) || result.unwrap(
-                failure_result_from_rep(pages.cell_record(empty, Some(value)))) != wire {
+            if !valid_descriptor(wire)
+                || result.unwrap(failure_result_from_rep(pages.cell_record(empty, Some(value))))
+                    != wire {
                 return false
             }
         }
@@ -77,8 +78,9 @@ fn cell_descriptor_cases() -> bool {
     list.set_word_le(mut one, 56, 1u16)
     let mut oversized = descriptor_fixture(3, 259, 0, 1, 334)
     list.set_word_le(mut oversized, 56, 257u16)
-    malformed_descriptor(one) && malformed_descriptor(oversized) && malformed_descriptor(
-        descriptor_fixture(3, 0, 0, 0, 0))
+    malformed_descriptor(one)
+        && malformed_descriptor(oversized)
+        && malformed_descriptor(descriptor_fixture(3, 0, 0, 0, 0))
 }
 
 fn log_descriptor_cases() -> bool {
@@ -86,13 +88,15 @@ fn log_descriptor_cases() -> bool {
     let mut wire = descriptor_fixture(4, 16, 0, 0, 0)
     list.set_word_le(mut wire, 56, 257u64)
     list.set_word_le(mut wire, 64, 257u64)
-    if !valid_descriptor(wire) || result.unwrap(
-        failure_result_from_rep(pages.log_record(empty, 257, 257, ResidentMemory))) != wire {
+    if !valid_descriptor(wire)
+        || result.unwrap(failure_result_from_rep(pages.log_record(empty, 257, 257, ResidentMemory)))
+            != wire {
         return false
     }
     wire[53] = 1
-    if !valid_descriptor(wire) || result.unwrap(
-        failure_result_from_rep(pages.log_record(empty, 257, 257, ResidentTiered))) != wire {
+    if !valid_descriptor(wire)
+        || result.unwrap(failure_result_from_rep(pages.log_record(empty, 257, 257, ResidentTiered)))
+            != wire {
         return false
     }
     list.set_word_le(mut wire, 64, 258u64)
@@ -139,21 +143,29 @@ fn collection_catalog_cases() -> bool {
     let log = collection_catalog_fixture(4, key_u64)
     let cell_meta = result.unwrap(decode_catalog(cell))
     let log_meta = result.unwrap(decode_catalog(log))
-    if indexes.catalog_kind(cell_meta.record) != CellCollection || cell_meta.id != 7 ||
-        indexes.catalog_kind(log_meta.record) != LogCollection || log_meta.id != 7 ||
-        log_meta.key != key_u64 || result.unwrap(encode_catalog(cell_meta)) != cell ||
-        result.unwrap(encode_catalog(log_meta)) != log {
+    if indexes.catalog_kind(cell_meta.record) != CellCollection
+        || cell_meta.id != 7
+        || indexes.catalog_kind(log_meta.record) != LogCollection
+        || log_meta.id != 7
+        || log_meta.key != key_u64
+        || result.unwrap(encode_catalog(cell_meta)) != cell
+        || result.unwrap(encode_catalog(log_meta)) != log {
         return false
     }
-    match (decode_catalog(collection_catalog_fixture(3, b"invalid key schema")), decode_catalog(
-        collection_catalog_fixture(4, list.new()))) {
+    match (
+        decode_catalog(collection_catalog_fixture(3, b"invalid key schema")),
+        decode_catalog(collection_catalog_fixture(4, list.new())),
+    ) {
         (Error(Corrupt(_)), Error(Corrupt(_))) => true,
         _ => false,
     }
 }
 
 fn cell_log_frame_case() -> bool {
-    let trim_array: Inline[u8, 42] = [
+    let trim_array: Inline[
+        u8,
+        42,
+    ] = [
         3,
         0,
         0,
@@ -230,11 +242,15 @@ fn cell_log_frame_case() -> bool {
     list.put_word_le(mut payload, 0u32)
     list.push(mut payload, 2u8)
     let frame_ops = result.unwrap(journal_decode_commit("frame", payload))
-    let stream = StreamKey(caller: Caller(issuer: 0, subject: clone(string.as_bytes("s"))),
-        id: StreamId(t: 1, n: 2))
-    if list.len(frame_ops.data) != 2 || list.len(frame_ops.streams) != 1 ||
-        frame_ops.streams[0].key != result.unwrap(stream_key_bytes(stream)) ||
-        frame_ops.data[0].key != seven || frame_ops.data[1].key != eight {
+    let stream = StreamKey(
+        caller: Caller(issuer: 0, subject: clone(string.as_bytes("s"))),
+        id: StreamId(t: 1, n: 2),
+    )
+    if list.len(frame_ops.data) != 2
+        || list.len(frame_ops.streams) != 1
+        || frame_ops.streams[0].key != result.unwrap(stream_key_bytes(stream))
+        || frame_ops.data[0].key != seven
+        || frame_ops.data[1].key != eight {
         return false
     }
     if let Some(_) = frame_ops.streams[0].trim {
@@ -258,8 +274,10 @@ fn cell_log_frame_case() -> bool {
 
 @test
 fn cell_log_format_l79_l77_l78() -> Result[(), ()] {
-    if !cell_descriptor_cases() || !log_descriptor_cases() || !collection_catalog_cases() ||
-        !cell_log_frame_case() {
+    if !cell_descriptor_cases()
+        || !log_descriptor_cases()
+        || !collection_catalog_cases()
+        || !cell_log_frame_case() {
         return Error(())
     }
     Ok(())
@@ -279,10 +297,14 @@ fn cell_law_require(condition: bool, message: String) -> Result[(), Error] {
 }
 
 fn cell_law_commit[V: inert](mut db: Db, c: Cell[V], value: V) -> Result[Ticket, Error] waits {
-    let outcome = run(mut db, None, (copy_env(c), copy_env(value)), fn(mut tx: Tx, env: (Cell[V],
-        V)) -> Result[(), Error] {
-        cell_set(mut tx, env.0, env.1)
-    })?
+    let outcome = run(
+        mut db,
+        None,
+        (copy_env(c), copy_env(value)),
+        fn(mut tx: Tx, env: (Cell[V], V)) -> Result[(), Error] {
+            cell_set(mut tx, env.0, env.1)
+        },
+    )?
     match take outcome {
         Committed(done) => Ok(done.ticket),
         Aborted(undone) => Error(clone(undone.value)),
@@ -290,48 +312,80 @@ fn cell_law_commit[V: inert](mut db: Db, c: Cell[V], value: V) -> Result[Ticket,
     }
 }
 
-fn cell_law_nested(mut db: Db, target: Cell[Bytes], head_value: Bytes, outer_value: Bytes,
-    expect_overrun: bool) -> Result[Ticket, Error] waits {
-    let outcome = run(mut db, None, (copy_env(target), failure_result_from_rep(
-        types.copied(head_value))?, failure_result_from_rep(types.copied(outer_value))?,
-        expect_overrun), fn(mut tx: Tx, env: (Cell[Bytes], Bytes, Bytes, bool)) -> Result[(),
-        Error] {
-        let c = view env.0
-        let a = view env.1
-        let b = view env.2
-        let overrun = env.3
-        cell_set(mut tx, c, b)?
-        if overrun {
-            let stopped = rollback_writes_on_overrun(mut tx, 65536, scoped fn(mut middle: Tx) ->
-                Result[(), Error] {
-                rollback_writes_on_error(mut middle, scoped fn(mut inner: Tx) -> Result[(), Error] {
-                    cell_set(mut inner, c, a)
-                })?
+fn cell_law_nested(
+    mut db: Db,
+    target: Cell[Bytes],
+    head_value: Bytes,
+    outer_value: Bytes,
+    expect_overrun: bool,
+) -> Result[Ticket, Error] waits {
+    let outcome = run(
+        mut db,
+        None,
+        (
+            copy_env(target),
+            failure_result_from_rep(types.copied(head_value))?,
+            failure_result_from_rep(types.copied(outer_value))?,
+            expect_overrun,
+        ),
+        fn(mut tx: Tx, env: (Cell[Bytes], Bytes, Bytes, bool)) -> Result[(), Error] {
+            let c = view env.0
+            let a = view env.1
+            let b = view env.2
+            let overrun = env.3
+            cell_set(mut tx, c, b)?
+            if overrun {
+                let stopped = rollback_writes_on_overrun(
+                    mut tx,
+                    65536,
+                    scoped fn(mut middle: Tx) -> Result[(), Error] {
+                        rollback_writes_on_error(
+                            mut middle,
+                            scoped fn(mut inner: Tx) -> Result[(), Error] {
+                                cell_set(mut inner, c, a)
+                            },
+                        )?
+                        cell_law_require(
+                            cell_fetch(middle, c)?
+                                == Some(failure_result_from_rep(types.copied(a))?),
+                            "reverted middle value",
+                        )?
+                        // Unbounded: runs until the step bound stops it.
+                        loop forever {}
+                    },
+                )
+                match stopped {
+                    Error(_) => (),
+                    _ => return Error(Missing("bounded middle must overrun")),
+                }
                 cell_law_require(
-                    cell_fetch(middle, c)? == Some(failure_result_from_rep(types.copied(a))?),
-                    "reverted middle value")?
-                // Unbounded: runs until the step bound stops it.
-                loop forever {}
-            })
-            match stopped {
-                Error(_) => (),
-                _ => return Error(Missing("bounded middle must overrun")),
+                    cell_fetch(tx, c)? == Some(failure_result_from_rep(types.copied(b))?),
+                    "outer value after overrun",
+                )
+            } else {
+                rollback_writes_on_error(
+                    mut tx,
+                    scoped fn(mut middle: Tx) -> Result[(), Error] {
+                        rollback_writes_on_error(
+                            mut middle,
+                            scoped fn(mut inner: Tx) -> Result[(), Error] {
+                                cell_set(mut inner, c, a)
+                            },
+                        )?
+                        cell_law_require(
+                            cell_fetch(middle, c)?
+                                == Some(failure_result_from_rep(types.copied(a))?),
+                            "reverted middle value",
+                        )
+                    },
+                )?
+                cell_law_require(
+                    cell_fetch(tx, c)? == Some(failure_result_from_rep(types.copied(a))?),
+                    "folded outer value",
+                )
             }
-            cell_law_require(cell_fetch(tx, c)? == Some(failure_result_from_rep(types.copied(b))?),
-                "outer value after overrun")
-        } else {
-            rollback_writes_on_error(mut tx, scoped fn(mut middle: Tx) -> Result[(), Error] {
-                rollback_writes_on_error(mut middle, scoped fn(mut inner: Tx) -> Result[(), Error] {
-                    cell_set(mut inner, c, a)
-                })?
-                cell_law_require(
-                    cell_fetch(middle, c)? == Some(failure_result_from_rep(types.copied(a))?),
-                    "reverted middle value")
-            })?
-            cell_law_require(cell_fetch(tx, c)? == Some(failure_result_from_rep(types.copied(a))?),
-                "folded outer value")
-        }
-    })?
+        },
+    )?
     match take outcome {
         Committed(done) => Ok(done.ticket),
         Aborted(undone) => Error(clone(undone.value)),
@@ -340,8 +394,12 @@ fn cell_law_nested(mut db: Db, target: Cell[Bytes], head_value: Bytes, outer_val
 }
 
 @test
-fn cell_elision_and_inline_boundary(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn cell_elision_and_inline_boundary(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let dir = disk_test_directory(d)
     let options = journal_crash_options()
     let mut db = open_directory(tasks, dir, c, r, options, JOURNAL_LAW_NAMED_END_CADENCE)?
@@ -359,19 +417,27 @@ fn cell_elision_and_inline_boundary(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     let _ = cell_law_nested(mut db, cell, a, b, false)?
     cell_law_require(file_end(db) == size, "net-zero cell has no op")?
     cell_law_require(
-        pages.tree_stamp(snapshot(db).roots.collections) == pages.tree_stamp(from.roots.collections),
-        "net-zero cell stamp")?
-    cell_law_require(list.len((changes(cell_reader, from, snapshot(db))?).rows) == 0,
-        "net-zero cell diff")?
+        pages.tree_stamp(snapshot(db).roots.collections)
+            == pages.tree_stamp(from.roots.collections),
+        "net-zero cell stamp",
+    )?
+    cell_law_require(
+        list.len((changes(cell_reader, from, snapshot(db))?).rows) == 0,
+        "net-zero cell diff",
+    )?
     let held_a = snapshot(db)
     let _ = pin(mut db, "a", held_a)?
     let _ = pin(mut db, "same-a", held_a)?
     let _ = cell_law_nested(mut db, cell, a, b, true)?
-    cell_law_require(cell_get(cell_reader, snapshot(db), cell)? == Some(b),
-        "outer write committed after overrun")?
+    cell_law_require(
+        cell_get(cell_reader, snapshot(db), cell)? == Some(b),
+        "outer write committed after overrun",
+    )?
     let _ = checkpoint(mut db)?
-    cell_law_require(db.accounting.resident == baseline + 270 + 374,
-        "distinct pinned cell versions")?
+    cell_law_require(
+        db.accounting.resident == baseline + 270 + 374,
+        "distinct pinned cell versions",
+    )?
     let _ = cell_law_commit(mut db, cell, a)?
     let _ = checkpoint(mut db)?
     cell_law_require(db.accounting.resident == baseline + 270, "same pinned cell version")?
@@ -389,33 +455,48 @@ fn cell_elision_and_inline_boundary(d: Dir, c: Clock, r: Random, tasks: Tasks) -
             58u64
         }
         cell_law_require(list.len(descriptor) == expected, "cell inline width")?
-        cell_law_require(format.read_le(descriptor, 44, 8) == 70 + format.round8(width),
-            "cell row charge")?
-        cell_law_require(cell_get(cell_reader, current, cell)? == Some(value),
-            "cell value after transition")?
-        cell_law_require(list.len((changes(cell_reader, old, current)?).rows) == 1,
-            "cell diff after transition")?
+        cell_law_require(
+            format.read_le(descriptor, 44, 8) == 70 + format.round8(width),
+            "cell row charge",
+        )?
+        cell_law_require(
+            cell_get(cell_reader, current, cell)? == Some(value),
+            "cell value after transition",
+        )?
+        cell_law_require(
+            list.len((changes(cell_reader, old, current)?).rows) == 1,
+            "cell diff after transition",
+        )?
         durable(mut db, receipt)?
     }
     journal_law_await_end(db)?;
     let mut family = followers()
     let plan = follower_law_plan(Directory, options)
     let service = follower_law_service(tasks, plan, 1)?
-    let replica = follower(mut family, follower_slot(follower_owner(service)?, plan)?,
-        log_authority(dir), c, options.expect)?
+    let replica = follower(
+        mut family,
+        follower_slot(follower_owner(service)?, plan)?,
+        log_authority(dir),
+        c,
+        options.expect,
+    )?
     let mut declarations = declare_follower(replica)
     let followed_cell = declare_cell(mut declarations, "one", std.codec.of_bytes())?
     seal_follower(replica, take declarations)?
     let following_reader = follower_reader(replica, 0)?
     let following_snapshot = snapshot_follower(replica, follower_main(replica))?
-    cell_law_require(cell_get(following_reader, following_snapshot, followed_cell)? == Some(
-        cell_law_value(249, 9)), "follower cell value")?
+    cell_law_require(
+        cell_get(following_reader, following_snapshot, followed_cell)?
+            == Some(cell_law_value(249, 9)),
+        "follower cell value",
+    )?
     close(take db)?
     let reopened = open_funded(tasks, dir, c, r, options)?
     let reopened_reader = reader(reopened, 0)?
     cell_law_require(
         cell_get(reopened_reader, snapshot(reopened), cell)? == Some(cell_law_value(249, 9)),
-        "inline cell replay")?
+        "inline cell replay",
+    )?
     let Some(held) = pinned(reopened, "same-a") else {
         return Error(Missing("cell pin after replay"))
     }
@@ -423,38 +504,53 @@ fn cell_elision_and_inline_boundary(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     close(take reopened)
 }
 
-fn append_law_batch(mut db: Db, log_handle: Log[Bytes], start: u64, batch_size: u64) -> Result[
-    Ticket, Error] waits {
-    let outcome = run(mut db, None, (copy_env(log_handle), start, batch_size), fn(mut tx: Tx, env: (
-        Log[Bytes], u64, u64)) -> Result[(), Error] {
-        let target = view env.0
-        for offset in 0u64 .. env.2 {
-            let seq = env.1 + offset
-            let byte: u8 = int.truncate(seq)
-            let value = cell_law_value(24, byte)
-            cell_law_require(append(mut tx, target, value)? == seq, "dense append sequence")?
-        }
-        let limits = bounds(tx, target)?
-        cell_law_require(limits.first == 0 && limits.next == env.1 + env.2, "staged log bounds")?
-        let expected = limits.next - 1
-        let Some((tail, value)) = last(tx, target)? else {
-            return Error(Missing("staged last"))
-        }
-        cell_law_require(tail == expected && value[0] == int.truncate(expected),
-            "staged last value")?
-        let mut rows = log_range(tx, target, Included(env.1 - 1), Excluded(env.1 + 2))?
-        for seq in env.1 - 1 .. env.1 + 2 {
-            let Some((observed, row_value_bytes)) = next_in(tx, mut rows)? else {
-                return Error(Missing("staged range"))
+fn append_law_batch(
+    mut db: Db,
+    log_handle: Log[Bytes],
+    start: u64,
+    batch_size: u64,
+) -> Result[Ticket, Error] waits {
+    let outcome = run(
+        mut db,
+        None,
+        (copy_env(log_handle), start, batch_size),
+        fn(mut tx: Tx, env: (Log[Bytes], u64, u64)) -> Result[(), Error] {
+            let target = view env.0
+            for offset in 0u64 .. env.2 {
+                let seq = env.1 + offset
+                let byte: u8 = int.truncate(seq)
+                let value = cell_law_value(24, byte)
+                cell_law_require(append(mut tx, target, value)? == seq, "dense append sequence")?
             }
-            cell_law_require(observed == seq && row_value_bytes[0] == int.truncate(seq),
-                "staged range row")?
-        }
-        if let Some(_) = next_in(tx, mut rows)? {
-            return Error(Missing("staged range exhaustion"))
-        }
-        Ok(())
-    })?
+            let limits = bounds(tx, target)?
+            cell_law_require(
+                limits.first == 0 && limits.next == env.1 + env.2,
+                "staged log bounds",
+            )?
+            let expected = limits.next - 1
+            let Some((tail, value)) = last(tx, target)? else {
+                return Error(Missing("staged last"))
+            }
+            cell_law_require(
+                tail == expected && value[0] == int.truncate(expected),
+                "staged last value",
+            )?
+            let mut rows = log_range(tx, target, Included(env.1 - 1), Excluded(env.1 + 2))?
+            for seq in env.1 - 1 .. env.1 + 2 {
+                let Some((observed, row_value_bytes)) = next_in(tx, mut rows)? else {
+                    return Error(Missing("staged range"))
+                }
+                cell_law_require(
+                    observed == seq && row_value_bytes[0] == int.truncate(seq),
+                    "staged range row",
+                )?
+            }
+            if let Some(_) = next_in(tx, mut rows)? {
+                return Error(Missing("staged range exhaustion"))
+            }
+            Ok(())
+        },
+    )?
     match take outcome {
         Committed(done) => Ok(done.ticket),
         Aborted(undone) => Error(clone(undone.value)),
@@ -463,30 +559,39 @@ fn append_law_batch(mut db: Db, log_handle: Log[Bytes], start: u64, batch_size: 
 }
 
 fn log_rollback_law(mut db: Db, target: Log[Bytes]) -> Result[(), Error] waits {
-    let outcome = run(mut db, None, copy_env(target), fn(mut tx: Tx, l: Log[Bytes]) -> Result[(),
-        Error] {
-        let value = cell_law_value(24, 0)
-        let aborted = rollback_writes_on_error(mut tx, scoped fn(mut child: Tx) -> Result[(),
-            Error] {
-            cell_law_require(append(mut child, l, value)? == 0, "aborted append sequence")?
-            Error(Missing("abort"))
-        })
-        match aborted {
-            Error(Missing(reason)) if reason == "abort" => (),
-            _ => return Error(Missing("typed rollback")),
-        }
-        let stopped = rollback_writes_on_overrun(mut tx, 8192, scoped fn(mut child: Tx) -> Result[
-            (), Error] {
-            cell_law_require(append(mut child, l, value)? == 0, "overrun append sequence")?
-            // Unbounded: runs until the step bound stops it.
-            loop forever {}
-        })
-        match stopped {
-            Error(_) => (),
-            _ => return Error(Missing("append overrun")),
-        }
-        cell_law_require(append(mut tx, l, value)? == 0, "sequence reused after rollback")
-    })?
+    let outcome = run(
+        mut db,
+        None,
+        copy_env(target),
+        fn(mut tx: Tx, l: Log[Bytes]) -> Result[(), Error] {
+            let value = cell_law_value(24, 0)
+            let aborted = rollback_writes_on_error(
+                mut tx,
+                scoped fn(mut child: Tx) -> Result[(), Error] {
+                    cell_law_require(append(mut child, l, value)? == 0, "aborted append sequence")?
+                    Error(Missing("abort"))
+                },
+            )
+            match aborted {
+                Error(Missing(reason)) if reason == "abort" => (),
+                _ => return Error(Missing("typed rollback")),
+            }
+            let stopped = rollback_writes_on_overrun(
+                mut tx,
+                8192,
+                scoped fn(mut child: Tx) -> Result[(), Error] {
+                    cell_law_require(append(mut child, l, value)? == 0, "overrun append sequence")?
+                    // Unbounded: runs until the step bound stops it.
+                    loop forever {}
+                },
+            )
+            match stopped {
+                Error(_) => (),
+                _ => return Error(Missing("append overrun")),
+            }
+            cell_law_require(append(mut tx, l, value)? == 0, "sequence reused after rollback")
+        },
+    )?
     match take outcome {
         Committed(done) => durable(mut db, done.ticket),
         Aborted(undone) => Error(clone(undone.value)),
@@ -504,15 +609,19 @@ fn append_fill_law(s: Snapshot, id: u32) -> Result[(), Error] {
     // value tag and length, and (8 - prefix) bytes of sequence suffix.
     let counts: Inline[u64, 4] = [106, 106, 104, 1]
     let starts: Inline[u64, 4] = [0, 106, 212, 316]
-    cell_law_require(page_layout.level(root_image) == 1 && page_layout.count(root_image) == 4,
-        "append branch shape")?
+    cell_law_require(
+        page_layout.level(root_image) == 1 && page_layout.count(root_image) == 4,
+        "append branch shape",
+    )?
     for slot in 0u64 .. 4 {
         let leaf = option.unwrap(page_layout.child(root, slot))
         let image = page_layout.image_of(leaf)
         let mut lo: Bytes = list.new()
         assert(page_layout.key_at(mut lo, image, 0))
-        cell_law_require(page_layout.count(image) == counts[slot] && decode_word(lo) ==
-            starts[slot], "append leaf boundary")?
+        cell_law_require(
+            page_layout.count(image) == counts[slot] && decode_word(lo) == starts[slot],
+            "append leaf boundary",
+        )?
     }
     Ok(())
 }
@@ -553,13 +662,22 @@ fn log_dense_and_append_fill(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
 fn trim_law_nested(mut tx: Tx, target: Log[Bytes]) -> Result[(), Error] {
     let value = cell_law_value(24, 8)
     cell_law_require(append(mut tx, target, value)? == 0, "outer append before trim")?
-    rollback_writes_on_error(mut tx, scoped fn(mut layer: Tx) -> Result[(), Error] {
-        rollback_writes_on_error(mut layer, scoped fn(mut inside: Tx) -> Result[(), Error] {
-            trim_before(mut inside, target, 1)?
-            cell_law_require(append(mut inside, target, value)? == 1, "inner append after trim")
-        })?
-        cell_law_require(log_fetch(layer, target, 0)? == None, "nested trim masks outer append")
-    })?
+    rollback_writes_on_error(
+        mut tx,
+        scoped fn(mut layer: Tx) -> Result[(), Error] {
+            rollback_writes_on_error(
+                mut layer,
+                scoped fn(mut inside: Tx) -> Result[(), Error] {
+                    trim_before(mut inside, target, 1)?
+                    cell_law_require(
+                        append(mut inside, target, value)? == 1,
+                        "inner append after trim",
+                    )
+                },
+            )?
+            cell_law_require(log_fetch(layer, target, 0)? == None, "nested trim masks outer append")
+        },
+    )?
     let limits = bounds(tx, target)?
     cell_law_require(limits.first == 1 && limits.next == 2, "nested trim bounds")
 }
@@ -589,8 +707,12 @@ fn trim_law_min_children(root: Arc[page_layout.Page]) -> bool {
 }
 
 @test
-fn log_trim_bounded_and_dense(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn log_trim_bounded_and_dense(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let dir = disk_test_directory(d)
     let options = journal_crash_options()
     let mut db = open_funded(tasks, dir, c, r, options)?
@@ -601,21 +723,31 @@ fn log_trim_bounded_and_dense(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     let start = file_end(db)
     let receipt = trim_law_receipt(run(mut db, None, copy_env(target), trim_law_nested)?)?
     durable(mut db, receipt)?
-    cell_law_require(db.accounting.resident == baseline + 110 && file_end(db) == start + 42 + 21 +
-        55, "masked append charge and frame")?
+    cell_law_require(
+        db.accounting.resident == baseline + 110 && file_end(db) == start + 42 + 21 + 55,
+        "masked append charge and frame",
+    )?
     let path = failure_result_from_rep(types.capacity(manifest.disk_path("j-", file_seq(db), "")))?
     let wire = read_journal_prefix(dir, path, file_end(db))?
-    cell_law_require(wire[start + 42] == 3 && format.word_be(wire, start + 47) == 1 &&
-        format.word_be(wire, start + 55) == 0 && wire[start + 63] == 1,
-        "trim sorts before append and drops zero head rows")?
-    let written = run(mut db, None, copy_env(target), fn(mut tx: Tx, l: Log[Bytes]) -> Result[(),
-        Error] {
-        let payload = cell_law_value(994, 9)
-        for seq in 2u64 .. 602 {
-            cell_law_require(append(mut tx, l, payload)? == seq, "trim join fixture sequence")?
-        }
-        Ok(())
-    })?
+    cell_law_require(
+        wire[start + 42] == 3
+            && format.word_be(wire, start + 47) == 1
+            && format.word_be(wire, start + 55) == 0
+            && wire[start + 63] == 1,
+        "trim sorts before append and drops zero head rows",
+    )?
+    let written = run(
+        mut db,
+        None,
+        copy_env(target),
+        fn(mut tx: Tx, l: Log[Bytes]) -> Result[(), Error] {
+            let payload = cell_law_value(994, 9)
+            for seq in 2u64 .. 602 {
+                cell_law_require(append(mut tx, l, payload)? == seq, "trim join fixture sequence")?
+            }
+            Ok(())
+        },
+    )?
     durable(mut db, trim_law_receipt(take written)?)?
     let id_key = failure_result_from_rep(catalog.prefix(target.binding.id))?
     let held = snapshot(db)
@@ -623,8 +755,10 @@ fn log_trim_bounded_and_dense(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
         return Error(Missing("pretrim root"))
     }
     let before_image = page_layout.image_of(before)
-    cell_law_require(page_layout.level(before_image) == 2,
-        "trim join fixture needs a branch donor")?
+    cell_law_require(
+        page_layout.level(before_image) == 2,
+        "trim join fixture needs a branch donor",
+    )?
     let left = option.unwrap(page_layout.child(before, 0))
     let left_image = page_layout.image_of(left)
     let final_leaf = option.unwrap(page_layout.child(left, page_layout.count(left_image) - 1))
@@ -632,11 +766,15 @@ fn log_trim_bounded_and_dense(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     assert(page_layout.key_at(mut trim_key, page_layout.image_of(final_leaf), 0))
     let floor = decode_word(trim_key)
     let offset = file_end(db)
-    let changed = run(mut db, None, (copy_env(target), floor), fn(mut tx: Tx, env: (Log[Bytes],
-        u64)) -> Result[(), Error] {
-        trim_before(mut tx, env.0, env.1 - 1)?
-        trim_before(mut tx, env.0, env.1)
-    })?
+    let changed = run(
+        mut db,
+        None,
+        (copy_env(target), floor),
+        fn(mut tx: Tx, env: (Log[Bytes], u64)) -> Result[(), Error] {
+            trim_before(mut tx, env.0, env.1 - 1)?
+            trim_before(mut tx, env.0, env.1)
+        },
+    )?
     durable(mut db, trim_law_receipt(take changed)?)?
     cell_law_require(file_end(db) == offset + 63, "replacement trims seal one op")?
     let captured = snapshot(db)
@@ -644,11 +782,15 @@ fn log_trim_bounded_and_dense(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
         return Error(Missing("trim root"))
     }
     cell_law_require(trim_law_min_children(root), "trim left no unary branch")?
-    cell_law_require(db.accounting.resident == baseline + (602 - floor) * 1078,
-        "trim subtracted exactly once")?
+    cell_law_require(
+        db.accounting.resident == baseline + (602 - floor) * 1078,
+        "trim subtracted exactly once",
+    )?
     let suffix_wire = read_journal_prefix(dir, path, file_end(db))?
-    cell_law_require(format.word_be(suffix_wire, offset + 55) == 110 + (floor - 2) * 1078,
-        "trim dropped wire charge")?
+    cell_law_require(
+        format.word_be(suffix_wire, offset + 55) == 110 + (floor - 2) * 1078,
+        "trim dropped wire charge",
+    )?
     let mut bad = pages.share_page_tree(held.roots.collections)
     let mut draw = pages.holder_next_node(db.holders) + 1
     match failure_result_from_rep(txn.trim_log_page(mut bad, id_key, floor, Some(1), 0, mut draw)) {
@@ -661,10 +803,14 @@ fn log_trim_bounded_and_dense(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     let now = snapshot(reopened)
     let limits = log_bounds(seen, now, target)?
     cell_law_require(limits.first == floor && limits.next == 602, "replayed trim bounds")?
-    cell_law_require(reopened.accounting.resident == baseline + (602 - floor) * 1078,
-        "replayed trim charge")?
-    cell_law_require(log_get(seen, now, target, floor - 1)? == None,
-        "replayed trim removed prefix")?
+    cell_law_require(
+        reopened.accounting.resident == baseline + (602 - floor) * 1078,
+        "replayed trim charge",
+    )?
+    cell_law_require(
+        log_get(seen, now, target, floor - 1)? == None,
+        "replayed trim removed prefix",
+    )?
     let Some(value) = log_get(seen, now, target, floor)? else {
         return Error(Missing("replayed trim boundary"))
     }
@@ -685,20 +831,34 @@ fn publish_law_key(id: u32, seq: u64) -> Bytes {
     take key
 }
 
-fn log_diff_write(mut db: Db, b: Option[Branch], l: Log[u64], first: u64, end: u64, offset: u64,
-    cut: u64) -> Result[(), Error] waits {
+fn log_diff_write(
+    mut db: Db,
+    b: Option[Branch],
+    l: Log[u64],
+    first: u64,
+    end: u64,
+    offset: u64,
+    cut: u64,
+) -> Result[(), Error] waits {
     let line = match b {
         Some(selected) => selected,
         None => Branch(store: db.store, id: 0)
     }
-    let outcome = run_on(mut db, line, None, (copy_env(l), first, end, offset, cut), fn(mut tx: Tx,
-        args: (Log[u64], u64, u64, u64, u64)) -> Result[(), Error] {
-        for seq in args.1 .. args.2 {
-            cell_law_require(append(mut tx, args.0, seq + args.3)? == seq,
-                "diff law append sequence")?
-        }
-        trim_before(mut tx, args.0, args.4)
-    })?
+    let outcome = run_on(
+        mut db,
+        line,
+        None,
+        (copy_env(l), first, end, offset, cut),
+        fn(mut tx: Tx, args: (Log[u64], u64, u64, u64, u64)) -> Result[(), Error] {
+            for seq in args.1 .. args.2 {
+                cell_law_require(
+                    append(mut tx, args.0, seq + args.3)? == seq,
+                    "diff law append sequence",
+                )?
+            }
+            trim_before(mut tx, args.0, args.4)
+        },
+    )?
     let _ = trim_law_receipt(take outcome)?
     Ok(())
 }
@@ -710,22 +870,44 @@ fn log_diff_pages(r: Reader, a: Snapshot, b: Snapshot, id: u32) -> Result[(), Er
     let page = changes_page(r, Some(clone(a)), b, low, high, limit)?
     cell_law_require(
         list.len(page.trimmed) == 1 && list.len(page.changes) == 0 && list.len(page.bounds) == 0,
-        "clipped span page")?
-    cell_law_require(page.trimmed[0].lo == low && page.trimmed[0].hi == publish_law_key(id, 3),
-        "clipped span endpoints")?
+        "clipped span page",
+    )?
+    cell_law_require(
+        page.trimmed[0].lo == low && page.trimmed[0].hi == publish_law_key(id, 3),
+        "clipped span endpoints",
+    )?
     cell_law_require(page.next == Some(publish_law_key(id, 4)), "resume at insertion")?
     let rest = changes_page(r, Some(clone(a)), b, option.unwrap(clone(page.next)), high, limit)?
-    cell_law_require(list.len(rest.changes) == 1 && list.len(rest.trimmed) == 0 && rest.next ==
-        None, "resume excludes returned span")?
-    let inside = changes_page(r, Some(clone(a)), b, low, publish_law_key(id, 2),
-        Limits(rows: 1, byte_limit: 1))?
-    cell_law_require(list.len(inside.trimmed) == 1 && inside.trimmed[0].hi == publish_law_key(id,
-        2) && inside.next == None, "oversize first span inside range")?
-    let bounds_page = changes_page(r, Some(clone(a)), b,
-        failure_result_from_rep(catalog.prefix(id))?, high, Limits(rows: 1, byte_limit: 4))?
+    cell_law_require(
+        list.len(rest.changes) == 1 && list.len(rest.trimmed) == 0 && rest.next == None,
+        "resume excludes returned span",
+    )?
+    let inside = changes_page(
+        r,
+        Some(clone(a)),
+        b,
+        low,
+        publish_law_key(id, 2),
+        Limits(rows: 1, byte_limit: 1),
+    )?
+    cell_law_require(
+        list.len(inside.trimmed) == 1
+            && inside.trimmed[0].hi == publish_law_key(id, 2)
+            && inside.next == None,
+        "oversize first span inside range",
+    )?
+    let bounds_page = changes_page(
+        r,
+        Some(clone(a)),
+        b,
+        failure_result_from_rep(catalog.prefix(id))?,
+        high,
+        Limits(rows: 1, byte_limit: 4),
+    )?
     cell_law_require(
         list.len(bounds_page.bounds) == 1 && bounds_page.next == Some(publish_law_key(id, 0)),
-        "bounds precedes span")?
+        "bounds precedes span",
+    )?
     Ok(())
 }
 
@@ -741,28 +923,43 @@ fn log_changes_and_tail_window(c: Clock) -> Result[(), Error] waits {
     let reading = reader(db, 0)?
     let id = log_handle.binding.id
     let initialized = changes(reading, undeclared, empty)?
-    cell_law_require(list.len(initialized.bounds) == 1 && initialized.bounds[0] ==
-        failure_result_from_rep(catalog.prefix(id))? && list.len(initialized.rows) == 0,
-        "one-sided log bounds")?
-    let cell_commit = run(mut db, None, copy_env(cell), fn(mut tx: Tx, target: Cell[u64]) -> Result[
-        (), Error] {
-        cell_set(mut tx, target, 42u64)
-    })?
+    cell_law_require(
+        list.len(initialized.bounds) == 1
+            && initialized.bounds[0] == failure_result_from_rep(catalog.prefix(id))?
+            && list.len(initialized.rows) == 0,
+        "one-sided log bounds",
+    )?
+    let cell_commit = run(
+        mut db,
+        None,
+        copy_env(cell),
+        fn(mut tx: Tx, target: Cell[u64]) -> Result[(), Error] {
+            cell_set(mut tx, target, 42u64)
+        },
+    )?
     let _ = trim_law_receipt(take cell_commit)?
     let cell_low = failure_result_from_rep(catalog.prefix(cell.binding.id))?
     let cell_high = failure_result_from_rep(catalog.prefix(cell.binding.id + 1))?
     let cell_span = span_changes(reading, snapshot(db), cell_low, cell_high)?
-    cell_law_require(list.len(cell_span) == 1 && cell_span[0].tree_key == cell_low &&
-        published_cell(cell, cell_span[0])? == Some(published_test_word(42)),
-        "published inline cell")?
+    cell_law_require(
+        list.len(cell_span) == 1
+            && cell_span[0].tree_key == cell_low
+            && published_cell(cell, cell_span[0])? == Some(published_test_word(42)),
+        "published inline cell",
+    )?
     let mut span_reader = open_span_changes(reading, snapshot(db), cell_low, cell_high)?
-    cell_law_require(option.unwrap(next_span_change(reading, mut span_reader)?).tree_key ==
-        cell_low, "streamed inline cell")?
+    cell_law_require(
+        option.unwrap(next_span_change(reading, mut span_reader)?).tree_key == cell_low,
+        "streamed inline cell",
+    )?
     if let Some(_) = next_span_change(reading, mut span_reader)? {
         return Error(Missing("duplicate streamed cell"))
     }
-    let mut backwards = failure_result_from_rep(
-        read.reverse_byte_cursor(snapshot(db).roots.collections, cell_low, cell_high))?
+    let mut backwards = failure_result_from_rep(read.reverse_byte_cursor(
+        snapshot(db).roots.collections,
+        cell_low,
+        cell_high,
+    ))?
     let Some((reverse_key, _)) = failure_result_from_rep(catalog.next_bytes(mut backwards))? else {
         return Error(Missing("inline cell on reverse lower bound"))
     }
@@ -774,13 +971,23 @@ fn log_changes_and_tail_window(c: Clock) -> Result[(), Error] waits {
     log_diff_write(mut db, None, log_handle, 4, 5, 0, 3)?
     let b = snapshot(db)
     let delta = changes(reading, a, b)?
-    cell_law_require(list.len(delta.bounds) == 1 && delta.bounds[0] == failure_result_from_rep(
-        catalog.prefix(id))? && list.len(delta.trimmed) == 1 && list.len(delta.rows) == 1,
-        "bounds span and row")?
-    cell_law_require(delta.trimmed[0].lo == publish_law_key(id, 0) && delta.trimmed[0].hi ==
-        publish_law_key(id, 3), "trim span")?
-    cell_law_require(delta.rows[0].tree_key == publish_law_key(id, 4) && published_log(log_handle,
-        delta.rows[0])? == Some(published_test_word(4)), "published appended row")?
+    cell_law_require(
+        list.len(delta.bounds) == 1
+            && delta.bounds[0] == failure_result_from_rep(catalog.prefix(id))?
+            && list.len(delta.trimmed) == 1
+            && list.len(delta.rows) == 1,
+        "bounds span and row",
+    )?
+    cell_law_require(
+        delta.trimmed[0].lo == publish_law_key(id, 0)
+            && delta.trimmed[0].hi == publish_law_key(id, 3),
+        "trim span",
+    )?
+    cell_law_require(
+        delta.rows[0].tree_key == publish_law_key(id, 4)
+            && published_log(log_handle, delta.rows[0])? == Some(published_test_word(4)),
+        "published appended row",
+    )?
     log_diff_pages(reading, a, b, id)?
     let tail = tail_window(reading, b, log_handle, 10)?
     cell_law_require(tail.first == 3 && tail.next == 5, "tail clamps to retained rows")?
@@ -789,34 +996,57 @@ fn log_changes_and_tail_window(c: Clock) -> Result[(), Error] waits {
         _ => return Error(Missing("zero tail")),
     }
     let moving = window_changes(reading, a, b, log_handle, 2)?
-    cell_law_require(list.len(moving) == 2 && moving[0].tree_key == publish_law_key(id, 2) &&
-        moving[0].value == None && moving[1].tree_key == publish_law_key(id, 4),
-        "same branch window")?
+    cell_law_require(
+        list.len(moving) == 2
+            && moving[0].tree_key == publish_law_key(id, 2)
+            && moving[0].value == None
+            && moving[1].tree_key == publish_law_key(id, 4),
+        "same branch window",
+    )?
     log_diff_write(mut db, Some(side), log_handle, 4, 5, 100, 0)?
     let forked = snapshot_of(db, side)?
     let cross = window_changes(reading, b, forked, log_handle, 2)?
-    cell_law_require(list.len(cross) == 1 && cross[0].tree_key == publish_law_key(id, 4) &&
-        published_log(log_handle, cross[0])? == Some(published_test_word(104)),
-        "fork overlap replacement")?
+    cell_law_require(
+        list.len(cross) == 1
+            && cross[0].tree_key == publish_law_key(id, 4)
+            && published_log(log_handle, cross[0])? == Some(published_test_word(104)),
+        "fork overlap replacement",
+    )?
     let reverse = changes(reading, b, forked)?
-    cell_law_require(list.len(reverse.trimmed) == 0 && list.len(reverse.rows) == 4 &&
-        reverse.rows[0].tree_key == publish_law_key(id, 0), "fork inserts below old floor")?
+    cell_law_require(
+        list.len(reverse.trimmed) == 0
+            && list.len(reverse.rows) == 4
+            && reverse.rows[0].tree_key == publish_law_key(id, 0),
+        "fork inserts below old floor",
+    )?
     log_diff_write(mut db, None, log_handle, 5, 7, 0, 7)?
     let emptied = snapshot(db)
     let all_trimmed = changes(reading, b, emptied)?
-    cell_law_require(list.len(all_trimmed.trimmed) == 1 && all_trimmed.trimmed[0].hi ==
-        publish_law_key(id, 5), "span stops at old next")?
+    cell_law_require(
+        list.len(all_trimmed.trimmed) == 1 && all_trimmed.trimmed[0].hi == publish_law_key(id, 5),
+        "span stops at old next",
+    )?
     let now_empty = changes(reading, before_appends, emptied)?
-    cell_law_require(list.len(now_empty.bounds) == 1 && now_empty.bounds[0] ==
-        failure_result_from_rep(catalog.prefix(id))? && list.len(now_empty.trimmed) == 0 &&
-        list.len(now_empty.rows) == 0, "equal empty roots with different bounds")
+    cell_law_require(
+        list.len(now_empty.bounds) == 1
+            && now_empty.bounds[0] == failure_result_from_rep(catalog.prefix(id))?
+            && list.len(now_empty.trimmed) == 0
+            && list.len(now_empty.rows) == 0,
+        "equal empty roots with different bounds",
+    )
 }
 
 // §14.4a retention: after each sweep slice every Log's bounds equal the hand
 // table, and every entry of a Log is readable exactly from that table's first
 // on, so no entry inside the newest n is ever removed.
-fn retain_law_check(db: Db, l: Log[u64], offset: u64, first: u64, end: u64, message: String) ->
-    Result[(), Error] waits {
+fn retain_law_check(
+    db: Db,
+    l: Log[u64],
+    offset: u64,
+    first: u64,
+    end: u64,
+    message: String,
+) -> Result[(), Error] waits {
     let r = reader(db, 0)?
     let s = snapshot(db)
     let held = log_bounds(r, s, l)?
@@ -833,8 +1063,12 @@ fn retain_law_check(db: Db, l: Log[u64], offset: u64, first: u64, end: u64, mess
     Ok(())
 }
 
-fn retain_law_slice(mut db: Db, limit: u64, swept: bool, message: String) -> Result[(),
-    Error] waits {
+fn retain_law_slice(
+    mut db: Db,
+    limit: u64,
+    swept: bool,
+    message: String,
+) -> Result[(), Error] waits {
     let got = match retain_step(mut db, limit)? {
         Some(_) => true,
         None => false,
@@ -896,8 +1130,8 @@ fn log_retain_sweep(c: Clock) -> Result[(), Error] waits {
 fn collection_descriptor_invalid_residency() -> Result[(), Error] {
     let mut wire = descriptor_fixture(1, 0, 0, 0, 0)
     wire[53] = 2
-    match failure_result_from_rep(
-        pages.page_result(page_layout.decode(descriptor_page(wire), CollectionMap))) {
+    match failure_result_from_rep(pages
+        .page_result(page_layout.decode(descriptor_page(wire), CollectionMap))) {
         Error(Corrupt(Fault(why: Malformed, ..))) => Ok(()),
         _ => Error(Missing("collection descriptor residency refusal")),
     }
@@ -905,8 +1139,11 @@ fn collection_descriptor_invalid_residency() -> Result[(), Error] {
 
 const SEQ_EXHAUSTED: u64 = 18446744073709551615
 
-fn law_counter_value(r: Reader, s: Snapshot, counter: SeqCounter) -> Result[Option[u64],
-    Error] waits {
+fn law_counter_value(
+    r: Reader,
+    s: Snapshot,
+    counter: SeqCounter,
+) -> Result[Option[u64], Error] waits {
     read_access(r, s)?
     match txn.cell_page_row(s.roots.collections, counter.key) {
         Some(raw) => Ok(Some(decode_seq_counter(raw)?)),
@@ -914,8 +1151,12 @@ fn law_counter_value(r: Reader, s: Snapshot, counter: SeqCounter) -> Result[Opti
     }
 }
 
-fn seq_check_counter[V](r: Reader, s: Snapshot, seq: SeqTable[V], next_id: u64) -> Result[(),
-    Error] waits {
+fn seq_check_counter[V](
+    r: Reader,
+    s: Snapshot,
+    seq: SeqTable[V],
+    next_id: u64,
+) -> Result[(), Error] waits {
     let expected: Option[u64] = if next_id == 0 {
         None
     } else {
@@ -927,10 +1168,19 @@ fn seq_check_counter[V](r: Reader, s: Snapshot, seq: SeqTable[V], next_id: u64) 
     Ok(())
 }
 
-fn seq_check_residency[V](r: Reader, s: Snapshot, seq: SeqTable[V], mode: page_descriptor.Residency,
-    next_id: u64) -> Result[(), Error] waits {
-    let Some(rows) = pages.collection_by_key(s.roots.collections,
-        failure_result_from_rep(catalog.prefix(seq.rows.id))?) else {
+fn seq_check_residency[V](
+    r: Reader,
+    s: Snapshot,
+    seq: SeqTable[V],
+    mode: page_descriptor.Residency,
+    next_id: u64,
+) -> Result[(), Error] waits {
+    let Some(
+        rows,
+    ) = pages.collection_by_key(
+        s.roots.collections,
+        failure_result_from_rep(catalog.prefix(seq.rows.id))?,
+    ) else {
         fail("sequence Snapshot lost its row descriptor")
     }
     if rows.residency != mode {
@@ -964,43 +1214,59 @@ fn seq_refuses_exhaustion(mut tx: Tx, seq: SeqTable[u64]) -> Result[(), Error] {
 }
 
 fn seq_overflow_case(mut db: Db, seq: SeqTable[u64]) -> Result[(), Error] waits {
-    let seeded = run(mut db, None, copy_env(seq.counter), fn(mut tx: Tx, c: SeqCounter) -> Result[
-        (), Error] {
-        set_seq_counter(mut tx, c, SEQ_EXHAUSTED - 1)
-    })?
+    let seeded = run(
+        mut db,
+        None,
+        copy_env(seq.counter),
+        fn(mut tx: Tx, c: SeqCounter) -> Result[(), Error] {
+            set_seq_counter(mut tx, c, SEQ_EXHAUSTED - 1)
+        },
+    )?
     durable(mut db, trim_law_receipt(take seeded)?)?
     let before = snapshot(db)
-    let last_id = run(mut db, None, copy_env(seq), fn(mut tx: Tx, handle: SeqTable[u64]) -> Result[
-        (), Error] {
-        let rolled = rollback_writes_on_error(mut tx, scoped fn(mut draft: Tx) -> Result[(), u64] {
-            Error(result.unwrap(put_next(mut draft, handle, 70)))
-        })
-        if rolled != Error(SEQ_EXHAUSTED - 1) || put_next(mut tx, handle, 71)? != SEQ_EXHAUSTED -
-            1 {
-            fail("last ID was lost on rollback")
-        }
-        seq_refuses_exhaustion(mut tx, handle)?
-        if !seq_delete(mut tx, handle, SEQ_EXHAUSTED - 1)? {
-            fail("last sequence row could not be deleted")
-        }
-        seq_refuses_exhaustion(mut tx, handle)
-    })?
+    let last_id = run(
+        mut db,
+        None,
+        copy_env(seq),
+        fn(mut tx: Tx, handle: SeqTable[u64]) -> Result[(), Error] {
+            let rolled = rollback_writes_on_error(
+                mut tx,
+                scoped fn(mut draft: Tx) -> Result[(), u64] {
+                    Error(result.unwrap(put_next(mut draft, handle, 70)))
+                },
+            )
+            if rolled != Error(SEQ_EXHAUSTED - 1)
+                || put_next(mut tx, handle, 71)? != SEQ_EXHAUSTED - 1 {
+                fail("last ID was lost on rollback")
+            }
+            seq_refuses_exhaustion(mut tx, handle)?
+            if !seq_delete(mut tx, handle, SEQ_EXHAUSTED - 1)? {
+                fail("last sequence row could not be deleted")
+            }
+            seq_refuses_exhaustion(mut tx, handle)
+        },
+    )?
     durable(mut db, trim_law_receipt(take last_id)?)?
     let r = reader(db, 0)?
-    if law_counter_value(r, snapshot(db), seq.counter)? != Some(SEQ_EXHAUSTED) || seq_get(r,
-        snapshot(db), seq, SEQ_EXHAUSTED - 1)? != None {
+    if law_counter_value(r, snapshot(db), seq.counter)? != Some(SEQ_EXHAUSTED)
+        || seq_get(r, snapshot(db), seq, SEQ_EXHAUSTED - 1)? != None {
         fail("the last allocation did not persist exhaustion independently of its row")
     }
     let (old, _) = fork(mut db, "last-id-before-exhaustion", before)?
     let after = snapshot(db)
     let (exhausted, _) = fork(mut db, "last-id-after-exhaustion", after)?
-    let prior = run_on(mut db, old, None, copy_env(seq), fn(mut tx: Tx, handle: SeqTable[u64]) ->
-        Result[(), Error] {
-        if put_next(mut tx, handle, 72)? != SEQ_EXHAUSTED - 1 {
-            fail("old fork lost its last legal ID")
-        }
-        seq_refuses_exhaustion(mut tx, handle)
-    })?
+    let prior = run_on(
+        mut db,
+        old,
+        None,
+        copy_env(seq),
+        fn(mut tx: Tx, handle: SeqTable[u64]) -> Result[(), Error] {
+            if put_next(mut tx, handle, 72)? != SEQ_EXHAUSTED - 1 {
+                fail("old fork lost its last legal ID")
+            }
+            seq_refuses_exhaustion(mut tx, handle)
+        },
+    )?
     durable(mut db, trim_law_receipt(take prior)?)?
     let current = run_on(mut db, exhausted, None, copy_env(seq), seq_refuses_exhaustion)?
     let _ = trim_law_receipt(take current)?
@@ -1008,66 +1274,84 @@ fn seq_overflow_case(mut db: Db, seq: SeqTable[u64]) -> Result[(), Error] waits 
 }
 
 fn seq_bad_counter_cases(mut db: Db, seq: SeqTable[u64]) -> Result[(), Error] waits {
-    let tested = run(mut db, None, copy_env(seq), fn(mut tx: Tx, handle: SeqTable[u64]) -> Result[
-        (), Error] {
-        let malformed = rollback_writes_on_error(mut tx, scoped fn(mut draft: Tx) -> Result[(),
-            Error] {
-            let bad = failure_result_from_rep(types.copied(b"\x00\x00\x01"))?
-            failure_result_from_rep(
-                txn.stage_cell(mut draft.inner, handle.counter.id, Some(take bad)))?
-            if let Error(Corrupt(Fault(why: Malformed, ..))) = put_next(mut draft, handle,
-                50) {} else {
-                fail("malformed counter reached allocation")
+    let tested = run(
+        mut db,
+        None,
+        copy_env(seq),
+        fn(mut tx: Tx, handle: SeqTable[u64]) -> Result[(), Error] {
+            let malformed = rollback_writes_on_error(
+                mut tx,
+                scoped fn(mut draft: Tx) -> Result[(), Error] {
+                    let bad = failure_result_from_rep(types.copied(b"\x00\x00\x01"))?
+                    failure_result_from_rep(txn.stage_cell(
+                        mut draft.inner,
+                        handle.counter.id,
+                        Some(take bad),
+                    ))?
+                    if let Error(
+                        Corrupt(Fault(why: Malformed, ..)),
+                    ) = put_next(mut draft, handle, 50) {} else {
+                        fail("malformed counter reached allocation")
+                    }
+                    Error(Missing("discard malformed counter fixture"))
+                },
+            )
+            if let Error(Missing(_)) = malformed {} else {
+                fail("malformed counter fixture did not reach its check")
             }
-            Error(Missing("discard malformed counter fixture"))
-        })
-        if let Error(Missing(_)) = malformed {} else {
-            fail("malformed counter fixture did not reach its check")
-        }
-        let occupied = rollback_writes_on_error(mut tx, scoped fn(mut draft: Tx) -> Result[(),
-            Error] {
-            put(mut draft, handle.rows, 1, 51)?
-            if let Error(Corrupt(Fault(why: Malformed, ..))) = put_next(mut draft, handle,
-                52) {} else {
-                fail("sequence insert overwrote an occupied candidate")
+            let occupied = rollback_writes_on_error(
+                mut tx,
+                scoped fn(mut draft: Tx) -> Result[(), Error] {
+                    put(mut draft, handle.rows, 1, 51)?
+                    if let Error(
+                        Corrupt(Fault(why: Malformed, ..)),
+                    ) = put_next(mut draft, handle, 52) {} else {
+                        fail("sequence insert overwrote an occupied candidate")
+                    }
+                    if seq_fetch(draft, handle, 1)? != Some(51u64) {
+                        fail("occupied candidate changed")
+                    }
+                    Error(Missing("discard occupied candidate fixture"))
+                },
+            )
+            if let Error(Missing(_)) = occupied {} else {
+                fail("occupied candidate fixture did not reach its check")
             }
-            if seq_fetch(draft, handle, 1)? != Some(51u64) {
-                fail("occupied candidate changed")
-            }
-            Error(Missing("discard occupied candidate fixture"))
-        })
-        if let Error(Missing(_)) = occupied {} else {
-            fail("occupied candidate fixture did not reach its check")
-        }
-        Ok(())
-    })?
+            Ok(())
+        },
+    )?
     let _ = trim_law_receipt(take tested)?
     Ok(())
 }
 
 fn seq_refused_cell(mut db: Db, fixture: SeqFixture, wanted: u64) -> Result[Ticket, Error] waits {
     let env = (copy_env(fixture.other), copy_env(fixture.events), wanted)
-    let attempted = run(mut db, None, env, fn(mut tx: Tx, handles: (SeqTable[u64], SeqTable[u64],
-        u64)) -> Result[(), Error] {
-        let old_frame = txn.tx_frame_bytes(tx.inner)
-        let frame_cap = types.transaction_limit(txn.tx_limits(tx.inner)) + 16
-        // One 12-byte row key and 10-byte tagged value fit. The 27-byte Cell edit does not.
-        txn.set_tx_frame_bytes(mut tx.inner, Some(frame_cap - 35))
-        let before = seq_tx_charge(tx)
-        let stamps = txn.tx_ids(tx.inner)
-        if let Error(Limit(Transaction)) = put_next(mut tx, handles.0, 62) {} else {
-            fail("Cell edit fit past the transaction limit")
-        }
-        if seq_tx_charge(tx) != before || txn.tx_ids(tx.inner) == stamps || seq_fetch(tx, handles.0,
-            0)? != None {
-            fail("Cell refusal did not discard the staged row")
-        }
-        txn.set_tx_frame_bytes(mut tx.inner, old_frame)
-        if put_next(mut tx, handles.1, 63)? != handles.2 {
-            fail("unrelated allocation after Cell refusal lost its candidate")
-        }
-        Ok(())
-    })?
+    let attempted = run(
+        mut db,
+        None,
+        env,
+        fn(mut tx: Tx, handles: (SeqTable[u64], SeqTable[u64], u64)) -> Result[(), Error] {
+            let old_frame = txn.tx_frame_bytes(tx.inner)
+            let frame_cap = types.transaction_limit(txn.tx_limits(tx.inner)) + 16
+            // One 12-byte row key and 10-byte tagged value fit. The 27-byte Cell edit does not.
+            txn.set_tx_frame_bytes(mut tx.inner, Some(frame_cap - 35))
+            let before = seq_tx_charge(tx)
+            let stamps = txn.tx_ids(tx.inner)
+            if let Error(Limit(Transaction)) = put_next(mut tx, handles.0, 62) {} else {
+                fail("Cell edit fit past the transaction limit")
+            }
+            if seq_tx_charge(tx) != before
+                || txn.tx_ids(tx.inner) == stamps
+                || seq_fetch(tx, handles.0, 0)? != None {
+                fail("Cell refusal did not discard the staged row")
+            }
+            txn.set_tx_frame_bytes(mut tx.inner, old_frame)
+            if put_next(mut tx, handles.1, 63)? != handles.2 {
+                fail("unrelated allocation after Cell refusal lost its candidate")
+            }
+            Ok(())
+        },
+    )?
     trim_law_receipt(take attempted)
 }
 

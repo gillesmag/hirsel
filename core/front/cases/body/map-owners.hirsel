@@ -38,14 +38,16 @@ fn grown() -> u64 {
 }
 
 fn refused_insert() -> u64 {
-    let r = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 40 {
-            let mut m: Map[u64, Mark] = map.new()
-            let value = result.unwrap(Mark(id: 11))
-            map.insert(mut m, 7, take value)
-            0
-        }
-    })
+    let r = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 40 {
+                let mut m: Map[u64, Mark] = map.new()
+                let value = result.unwrap(Mark(id: 11))
+                map.insert(mut m, 7, take value)
+                0
+            }
+        },
+    )
     match caught(take r) {
         Some(c) => c.requested * 100 + c.available,
         None => 0

@@ -48,10 +48,13 @@ pub type Branch {
 // commits charge conservatively until the next cut settles the account.
 // An owner-3 pin's pages are its own (§3.5a, §13.10a), so it retains nothing.
 fn retaining(db: Db) -> bool {
-    list.len(pages.holder_heads(db.holders)) > 1 || std.list.any(pages.holder_pins(db.holders), fn(
-        held: pages.Pin) -> bool {
-        held.owner != ImportPin
-    })
+    list.len(pages.holder_heads(db.holders)) > 1
+        || std.list.any(
+            pages.holder_pins(db.holders),
+            fn(held: pages.Pin) -> bool {
+                held.owner != ImportPin
+            },
+        )
 }
 
 // Project the proposed holders into the checkpoint's input. The live holder
@@ -74,9 +77,18 @@ fn state_with_delta(db: Db, delta: HolderDelta) -> Result[pages.State, Capacity]
             }
             if slot == 0 {
                 let h = pages.holder_heads(db.holders)[0u64]
-                list.push(mut tips, pages.Tip(id: 0, name: string.from(h.name), parent: h.parent,
-                    forked_at: h.forked_at, roots: pages.share_roots(proposed.roots),
-                    head: proposed.head, at: proposed.at))
+                list.push(
+                    mut tips,
+                    pages.Tip(
+                        id: 0,
+                        name: string.from(h.name),
+                        parent: h.parent,
+                        forked_at: h.forked_at,
+                        roots: pages.share_roots(proposed.roots),
+                        head: proposed.head,
+                        at: proposed.at,
+                    ),
+                )
                 tables = proposed.tables
                 continue
             }
@@ -104,12 +116,19 @@ fn state_with_delta(db: Db, delta: HolderDelta) -> Result[pages.State, Capacity]
     }
     if let AddPin(added) = delta {
         list.push(mut kept, pages.share_pin(added)?)
-        list.sort(mut kept, fn(a: pages.Pin, b: pages.Pin) -> Order {
-            manifest.pin_order(a.name, a.owner, b.name, b.owner)
-        })
+        list.sort(
+            mut kept,
+            fn(a: pages.Pin, b: pages.Pin) -> Order {
+                manifest.pin_order(a.name, a.owner, b.name, b.owner)
+            },
+        )
     }
-    Ok(pages.State(tips: take tips, pins: take kept,
-        next_branch: pages.holder_next_branch(db.holders), next_table: tables))
+    Ok(pages.State(
+        tips: take tips,
+        pins: take kept,
+        next_branch: pages.holder_next_branch(db.holders),
+        next_table: tables,
+    ))
 }
 
 fn current_state(db: Db) -> Result[pages.State, Capacity] {
@@ -123,8 +142,10 @@ fn install_head(mut db: Db, take added: pages.Head, take indexed_name: String) {
 
 fn remove_head(mut db: Db, slot: u64) {
     let head = pages.holder_heads(db.holders)[slot].id
-    let count_bytes = manifest.branch_root_bytes(pages.holder_heads(db.holders)[slot].name,
-        pages.holder_heads(db.holders)[slot].roots)
+    let count_bytes = manifest.branch_root_bytes(
+        pages.holder_heads(db.holders)[slot].name,
+        pages.holder_heads(db.holders)[slot].roots,
+    )
     pages.drop_head(mut db.holders, slot, count_bytes)
     if let Some(follow_slot) = branch_follower_slot(db.followers, head) {
         let _ = list.remove(mut db.followers, follow_slot)
@@ -142,31 +163,46 @@ fn install_holder_delta(mut db: Db, take delta: HolderDelta) {
         AddPin(take added) => {
             let count_bytes = manifest.pin_root_bytes(added.name, added.roots)
             let mut slot = 0u64
-            while slot < list.len(pages.holder_pins(db.holders)) && manifest.pin_order(
-                pages.holder_pins(db.holders)[slot].name, pages.holder_pins(db.holders)[slot].owner,
-                added.name, added.owner) == Less limit list.len(pages.holder_pins(db.holders)) {
+            while slot < list.len(pages.holder_pins(db.holders))
+                && manifest.pin_order(
+                    pages.holder_pins(db.holders)[slot].name,
+                    pages.holder_pins(db.holders)[slot].owner,
+                    added.name,
+                    added.owner,
+                )
+                    == Less limit list.len(pages.holder_pins(db.holders)) {
                 slot += 1
             }
             pages.add_pin(mut db.holders, slot, take added, count_bytes)
         },
         RemovePins(take slots) => drop_pin_slots(mut db, slots),
         ReplacePin(slot, take replacement) => {
-            let old_bytes = manifest.pin_root_bytes(pages.holder_pins(db.holders)[slot].name,
-                pages.holder_pins(db.holders)[slot].roots)
+            let old_bytes = manifest.pin_root_bytes(
+                pages.holder_pins(db.holders)[slot].name,
+                pages.holder_pins(db.holders)[slot].roots,
+            )
             let count_bytes = manifest.pin_root_bytes(replacement.name, replacement.roots)
             pages.replace_pin(mut db.holders, slot, take replacement, old_bytes, count_bytes)
         },
         ReplaceMain(take proposed, gone) => {
-            let ProposedMain(roots: take roots, head: head, at: at, tables: tables,
-                drop_pin: drop_pin, ..) = take proposed
+            let ProposedMain(
+                roots: take roots,
+                head: head,
+                at: at,
+                tables: tables,
+                drop_pin: drop_pin,
+                ..,
+            ) = take proposed
             if let Some(pin_slot) = drop_pin {
                 let count_bytes = manifest.pin_root_bytes(
                     pages.holder_pins(db.holders)[pin_slot].name,
-                    pages.holder_pins(db.holders)[pin_slot].roots)
+                    pages.holder_pins(db.holders)[pin_slot].roots,
+                )
                 pages.drop_import_pin(mut db.holders, pin_slot, count_bytes)
             }
             let old_bytes = manifest.keyed_root_record_bytes(
-                pages.holder_heads(db.holders)[0u64].roots.keyed)
+                pages.holder_heads(db.holders)[0u64].roots.keyed,
+            )
             let count_bytes = manifest.keyed_root_record_bytes(roots.keyed)
             pages.replace_head(mut db.holders, 0, take roots, head, at, old_bytes, count_bytes)
             catalog.set_next_table(mut db.schema, tables)
@@ -182,10 +218,13 @@ fn install_holder_delta(mut db: Db, take delta: HolderDelta) {
 // A Memory cut counts row versions only. The page-image figure walks every
 // page, so `accounts` computes it when asked (§13.8).
 fn memory_cut_account(state: pages.State) -> Result[u64, Error] {
-    disk_allocation(scoped fn() -> Result[u64, Error] {
-        Ok(pages.page_row_account(
-            failure_result_from_rep(types.capacity(pages.state_roots(state)))?))
-    })
+    disk_allocation(
+        scoped fn() -> Result[u64, Error] {
+            Ok(pages.page_row_account(
+                failure_result_from_rep(types.capacity(pages.state_roots(state)))?,
+            ))
+        },
+    )
 }
 
 fn record_memory_cut(mut db: Db, live_bytes: u64) -> Ticket {
@@ -199,9 +238,12 @@ fn branch_slot(db: Db, id: u32) -> Result[u64, u64] {
     if id == 0 {
         return Ok(0)
     }
-    list.binary_search_by(pages.holder_heads(db.holders), scoped fn(h: pages.Head) -> Order {
-        order.compare(h.id, id)
-    })
+    list.binary_search_by(
+        pages.holder_heads(db.holders),
+        scoped fn(h: pages.Head) -> Order {
+            order.compare(h.id, id)
+        },
+    )
 }
 
 fn branch_index(db: Db, b: Branch) -> Result[u64, Error] {
@@ -212,20 +254,39 @@ fn branch_index(db: Db, b: Branch) -> Result[u64, Error] {
 }
 
 fn head_snapshot(db: Db, i: u64) -> Snapshot {
-    snapshot_from(db, i, pages.holder_heads(db.holders)[i].head,
+    snapshot_from(
+        db,
+        i,
+        pages.holder_heads(db.holders)[i].head,
         pages.holder_heads(db.holders)[i].roots,
         int.saturating_add(pages.holder_next_node(db.holders), 1),
-        Some(pages.holder_heads(db.holders)[i].at))
+        Some(pages.holder_heads(db.holders)[i].at),
+    )
 }
 
-fn snapshot_from(db: Db, i: u64, head: u64, roots: pages.Roots, watermark: u64, clock: Option[
-    u64]) -> Snapshot {
+fn snapshot_from(
+    db: Db,
+    i: u64,
+    head: u64,
+    roots: pages.Roots,
+    watermark: u64,
+    clock: Option[u64],
+) -> Snapshot {
     let branch_id = pages.holder_heads(db.holders)[i].id
     let bases = pages.share_tail_bases(pages.holder_bases(db.holders))
     let lease = capture_lease(db, roots.collections, bases, branch_id)
-    Snapshot(domain: 0, clock: clock, lease: take lease, store: db.store, open: open_number(db),
-        branch: branch_id, head: head, roots: pages.share_roots(roots), watermark: watermark,
-        bases: take bases)
+    Snapshot(
+        domain: 0,
+        clock: clock,
+        lease: take lease,
+        store: db.store,
+        open: open_number(db),
+        branch: branch_id,
+        head: head,
+        roots: pages.share_roots(roots),
+        watermark: watermark,
+        bases: take bases,
+    )
 }
 
 pub type CallId {
@@ -254,7 +315,10 @@ pub type Read: shareable + send = Point(Bytes) | Span(Bytes, Bytes)
 
 pub type StoreFailure = Raised(Causes) | Conflict(String) | Drift(String)
 
-pub type Outcome[R, A] =
+pub type Outcome[
+    R,
+    A,
+] =
     Committed(Done[R])
     | Aborted(Undone[A])
     | Failed(StoreFailure)
@@ -321,12 +385,16 @@ pub fn splitmix64(x: u64) -> u64 {
 }
 
 fn call_info(id: StoreId, b: u32, v: u64, wall: u64, previous: u64) -> CallInfo {
-    CallInfo(id: CallId(store: id, branch: b, version: v), at: if wall < previous {
-        previous
-    } else {
-        wall
-    }, seed: splitmix64(splitmix64(splitmix64(splitmix64(id.hi) ^ id.lo) ^ int.widen(b)) ^ v),
-        trace: None)
+    CallInfo(
+        id: CallId(store: id, branch: b, version: v),
+        at: if wall < previous {
+            previous
+        } else {
+            wall
+        },
+        seed: splitmix64(splitmix64(splitmix64(splitmix64(id.hi) ^ id.lo) ^ int.widen(b)) ^ v),
+        trace: None,
+    )
 }
 
 pub fn memory(c: Clock, r: Random, input: Opening) -> Result[Db, Error] {
@@ -348,15 +416,33 @@ fn memory_at(c: Clock, id: StoreId, o: OpenPlan) -> Db {
 }
 
 fn empty_db(c: Clock, id: StoreId, o: OpenPlan) -> Db {
-    Db(directory_default: history.size_or(directory_grant(o.resident_limit, o.head_directory_bytes),
-        18446744073709551615u64), store: id, pager: pager.pager_state(o.writer_pin_bytes),
-        indexes: indexes.empty_index_owner(), schema: catalog.schema_state(0, 1),
-        skip_test_teardown: false, disk: None, clock: c, holders: pages.empty_holders(),
+    Db(
+        directory_default: history.size_or(
+            directory_grant(o.resident_limit, o.head_directory_bytes),
+            18446744073709551615u64,
+        ),
+        store: id,
+        pager: pager.pager_state(o.writer_pin_bytes),
+        indexes: indexes.empty_index_owner(),
+        schema: catalog.schema_state(0, 1),
+        skip_test_teardown: false,
+        disk: None,
+        clock: c,
+        holders: pages.empty_holders(),
         followers: list.new(),
-        limits: limits_from_rep(types.named_limits(optional_limits_to_rep(o.limits))), frame_seq: 0,
-        accounting: txn.new_accounting(o.resident_limit), call_streams: txn.new_call_streams(
-        o.stream_retention_ms, o.streams_per_caller_max, genesis_stream_limit(o)),
-        stream_sweep_due: 0, stream_sweep_earliest: 0, attention_seq: 0, projectors: list.new())
+        limits: limits_from_rep(types.named_limits(optional_limits_to_rep(o.limits))),
+        frame_seq: 0,
+        accounting: txn.new_accounting(o.resident_limit),
+        call_streams: txn.new_call_streams(
+            o.stream_retention_ms,
+            o.streams_per_caller_max,
+            genesis_stream_limit(o),
+        ),
+        stream_sweep_due: 0,
+        stream_sweep_earliest: 0,
+        attention_seq: 0,
+        projectors: list.new(),
+    )
 }
 
 pub fn fence_level(db: Db) -> u32 {
@@ -384,8 +470,11 @@ fn edit_disk[R](mut connection: Option[DiskState], edit: scoped fn(mut DiskState
     }
 }
 
-fn write_disk[R, T](mut connection: Option[DiskState], take value: T, edit: scoped fn(mut DiskState,
-    take T) -> R) -> R {
+fn write_disk[R, T](
+    mut connection: Option[DiskState],
+    take value: T,
+    edit: scoped fn(mut DiskState, take T) -> R,
+) -> R {
     match connection {
         Some(mut state) => edit(mut state, take value),
         None => fail("store: a disk store is required"),
@@ -442,8 +531,11 @@ fn cut_install(mut db: Db, take delta: HolderDelta) -> Result[Ticket, Error] wai
     cut_install_emitted(mut db, take delta, mut emitted)
 }
 
-fn cut_install_emitted(mut db: Db, take delta: HolderDelta, mut emitted: Option[Map[u64,
-    page_layout.PagePtr]]) -> Result[Ticket, Error] waits {
+fn cut_install_emitted(
+    mut db: Db,
+    take delta: HolderDelta,
+    mut emitted: Option[Map[u64, page_layout.PagePtr]],
+) -> Result[Ticket, Error] waits {
     if is_disk(db) {
         finish_bg_cut(mut db)?
         let mut timing: Option[CutTiming] = None
@@ -453,13 +545,23 @@ fn cut_install_emitted(mut db: Db, take delta: HolderDelta, mut emitted: Option[
             None => disk_state(db).options.pack_bytes,
         }
         let limit = cut_output_bytes(pack_bytes, db.limits)
-        return disk_cut_with_limit_emitted(mut db, take delta, seal_page_manifest_file, target,
-            pack_bytes, limit, mut timing, mut emitted)
+        return disk_cut_with_limit_emitted(
+            mut db,
+            take delta,
+            seal_page_manifest_file,
+            target,
+            pack_bytes,
+            limit,
+            mut timing,
+            mut emitted,
+        )
     }
     let slots = prepare_holder_slot(mut db, delta)?
-    let proposed = disk_allocation(scoped fn() -> Result[pages.State, Error] {
-        failure_result_from_rep(types.capacity(state_with_delta(db, delta)))
-    })?
+    let proposed = disk_allocation(
+        scoped fn() -> Result[pages.State, Error] {
+            failure_result_from_rep(types.capacity(state_with_delta(db, delta)))
+        },
+    )?
     let admission = match delta {
         AddHead(_, _, _) => true,
         AddPin(_) => true,
@@ -468,8 +570,10 @@ fn cut_install_emitted(mut db: Db, take delta: HolderDelta, mut emitted: Option[
     }
     let live_bytes = memory_cut_account(proposed)?
     if admission {
-        failure_result_from_rep(catalog.over_ceiling(live_bytes,
-            txn.available_resident(db.accounting, db.call_streams.keyed_credit)))?
+        failure_result_from_rep(catalog.over_ceiling(
+            live_bytes,
+            txn.available_resident(db.accounting, db.call_streams.keyed_credit),
+        ))?
     }
     let banks = prepare_cut_banks(db, delta, list.new(), slots)?
     let commit_ticket = record_memory_cut(mut db, live_bytes)
@@ -499,17 +603,33 @@ pub fn adopt(mut db: Db, b: Branch) -> Result[Ticket, Error] waits {
         Error(Missing(_)) => return Error(Diverged(b.id)),
         Error(take e) => return Error(take e)
     }
-    if i == 0 || pages.holder_heads(db.holders)[i].parent != 0 || pages.holder_heads(
-        db.holders)[0].head != pages.holder_heads(db.holders)[i].forked_at {
+    if i == 0
+        || pages.holder_heads(db.holders)[i].parent != 0
+        || pages.holder_heads(db.holders)[0].head != pages.holder_heads(db.holders)[i].forked_at {
         return Error(Diverged(b.id))
     }
-    let merged = ProposedMain(residency: Stay,
+    let merged = ProposedMain(
+        residency: Stay,
         roots: pages.share_roots(pages.holder_heads(db.holders)[i].roots),
-        head: pages.holder_heads(db.holders)[i].head, at: pages.holder_heads(db.holders)[i].at,
-        tables: catalog.next_table_id(db.schema), activation: None, drop_pin: None,
-        superseded: list.new(), chunk_freed: None, step_rows: list.new(), step_drift: true)
-    let publication = failure_result_from_rep(types.capacity(prepare_publication(db, 0, merged.head,
-        merged.at, merged.roots, pages.holder_next_node(db.holders))))?
+        head: pages.holder_heads(db.holders)[i].head,
+        at: pages.holder_heads(db.holders)[i].at,
+        tables: catalog.next_table_id(db.schema),
+        activation: None,
+        drop_pin: None,
+        superseded: list.new(),
+        chunk_freed: None,
+        step_rows: list.new(),
+        step_drift: true,
+    )
+    let publication = failure_result_from_rep(types
+        .capacity(prepare_publication(
+        db,
+        0,
+        merged.head,
+        merged.at,
+        merged.roots,
+        pages.holder_next_node(db.holders),
+    )))?
     let commit_ticket = cut_install(mut db, ReplaceMain(take merged, Some(i)))?
     publish(take publication)
     Ok(commit_ticket)
@@ -538,9 +658,12 @@ type BranchFollower {
 }
 
 fn branch_follower_slot(registered: List[BranchFollower], head: u32) -> Option[u64] {
-    std.list.position(registered, scoped fn(registered_head: BranchFollower) -> bool {
-        registered_head.head == head
-    })
+    std.list.position(
+        registered,
+        scoped fn(registered_head: BranchFollower) -> bool {
+            registered_head.head == head
+        },
+    )
 }
 
 pub fn follow(mut db: Db, b: Branch) -> Result[Latest[Snapshot], Error] waits {
@@ -551,14 +674,19 @@ pub fn follow(mut db: Db, b: Branch) -> Result[Latest[Snapshot], Error] waits {
         return Ok(latest.handle(db.followers[slot].latest))
     }
     if is_disk(db) {
-        let ticket = Ticket(store: db.store, open: open_number(db),
-            mark: Journal(db.frame_seq, head, pages.holder_heads(db.holders)[i].head))
+        let ticket = Ticket(
+            store: db.store,
+            open: open_number(db),
+            mark: Journal(db.frame_seq, head, pages.holder_heads(db.holders)[i].head),
+        )
         durable(mut db, ticket)?
     }
     let root = arc.new(head_snapshot(db, i))
     let h = latest.new(take root)
-    list.push(mut db.followers,
-        BranchFollower(head: head, latest: latest.handle(h), unsealed: None, journal: list.new()))
+    list.push(
+        mut db.followers,
+        BranchFollower(head: head, latest: latest.handle(h), unsealed: None, journal: list.new()),
+    )
     Ok(take h)
 }
 
@@ -568,11 +696,21 @@ type Publication {
 
 // The followed snapshot is allocated before the commit, so publishing it
 // after the commit cannot fail.
-fn prepare_publication(db: Db, i: u64, head: u64, at: u64, roots: pages.Roots, last_stamp: u64) ->
-    Result[Publication, Capacity] {
+fn prepare_publication(
+    db: Db,
+    i: u64,
+    head: u64,
+    at: u64,
+    roots: pages.Roots,
+    last_stamp: u64,
+) -> Result[Publication, Capacity] {
     let followed = match branch_follower_slot(db.followers, pages.holder_heads(db.holders)[i].id) {
-        Some(slot) => Some((latest.handle(db.followers[slot].latest), arc.new(
-            snapshot_from(db, i, head, roots, int.saturating_add(last_stamp, 1), Some(at))))),
+        Some(
+            slot,
+        ) => Some((
+            latest.handle(db.followers[slot].latest),
+            arc.new(snapshot_from(db, i, head, roots, int.saturating_add(last_stamp, 1), Some(at))),
+        )),
         None => None
     }
     Ok(Publication(followed: take followed))
@@ -640,8 +778,13 @@ pub type Served =
 type ServeReply = KeptReply(Bytes) | StoreFailure(Error) | BodyStop(Stop)
 
 pub fn next_call_info(db: Db) -> CallInfo {
-    call_info(db.store, 0, pages.holder_heads(db.holders)[0].head + 1, host.wall_ms(db.clock),
-        pages.holder_heads(db.holders)[0].at)
+    call_info(
+        db.store,
+        0,
+        pages.holder_heads(db.holders)[0].head + 1,
+        host.wall_ms(db.clock),
+        pages.holder_heads(db.holders)[0].at,
+    )
 }
 
 pub fn stream_retention_ms(db: Db) -> u64 {
@@ -656,8 +799,12 @@ pub fn untried(take complete: Completion) -> Pending {
     Pending(completion: take complete)
 }
 
-fn finish_served(mut db: Db, take pending_run: Pending, take staged: Ran[Bytes, ServeReply],
-    retry: bool) -> Result[Served, ServeError] waits {
+fn finish_served(
+    mut db: Db,
+    take pending_run: Pending,
+    take staged: Ran[Bytes, ServeReply],
+    retry: bool,
+) -> Result[Served, ServeError] waits {
     let ready = serve_before(settle_and_wait(mut db, 0, take staged))?
     match take ready {
         OverLimit(_, Journal(problem)) => {
@@ -682,27 +829,39 @@ fn finish_served(mut db: Db, take pending_run: Pending, take staged: Ran[Bytes, 
                 Error(take problem) => return Error(Before(take problem, None)),
             }
             serve_before(seal_commit_prefix(mut db, accepted.frame))?
-            let (take committed, take frame) = commit_prepared(mut db, 0, take accepted,
-                take publication)
+            let (
+                take committed,
+                take frame,
+            ) = commit_prepared(mut db, 0, take accepted, take publication)
             if pending_run.completion.reservation != 0u64 {
-                free_stream_reservation(mut db, pending_run.completion.stream,
-                    pending_run.completion.p, Some(pending_run.completion.reservation))
+                free_stream_reservation(
+                    mut db,
+                    pending_run.completion.stream,
+                    pending_run.completion.p,
+                    Some(pending_run.completion.reservation),
+                )
             }
             serve_after(handoff(mut db, take frame))?
             serve_after(maybe_checkpoint(mut db))?
             match take committed {
-                Committed(Done(value: take output, ticket: committed_at, ..)) => Ok(
-                    Committed(Receipt(ticket: committed_at, reply: take output))),
-                Aborted(Undone(value: KeptReply(take output), ticket: Some(committed_at))) => Ok(
-                    Kept(Receipt(ticket: committed_at, reply: take output))),
+                Committed(
+                    Done(value: take output, ticket: committed_at, ..),
+                ) => Ok(Committed(Receipt(ticket: committed_at, reply: take output))),
+                Aborted(
+                    Undone(value: KeptReply(take output), ticket: Some(committed_at)),
+                ) => Ok(Kept(Receipt(ticket: committed_at, reply: take output))),
                 _ => fail("store: staged reply was lost"),
             }
         },
     }
 }
 
-pub fn conclude(mut db: Db, take pending_run: Pending, take output: Bytes, reserve: Reserve) ->
-    Result[Served, ServeError] waits {
+pub fn conclude(
+    mut db: Db,
+    take pending_run: Pending,
+    take output: Bytes,
+    reserve: Reserve,
+) -> Result[Served, ServeError] waits {
     let has_credit = match pending_run.completion.keyed {
         Some(_) => true,
         None => false
@@ -722,25 +881,40 @@ pub fn conclude(mut db: Db, take pending_run: Pending, take output: Bytes, reser
     let no_pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]] = map.new()
     let credit = keyed_completion_credit(db, pending_run.completion)
     let streams_max = db.call_streams.streams_max
-    let draft = stage_with(mut db, 0, now, None, keep, false, attempt, no_pins, scoped fn(
-        mut draft: BodyDraft, writes: WriteIndexes) -> Result[Bytes, ServeReply] {
-        apply_body(mut draft, writes, scoped fn(mut tx: Tx) -> Result[Bytes, ServeReply] {
-            let held: Bytes = clone(output)
-            let moved = take held
-            match save_reply(mut tx, pending_run.completion, output, credit, streams_max) {
-                Ok(()) => Ok(take moved),
-                Error(Full(Allocation(problem))) => Error(BodyStop(OutOfBytes(problem))),
-                Error(take problem) => Error(StoreFailure(take problem)),
-            }
-        })
-    })
+    let draft = stage_with(
+        mut db,
+        0,
+        now,
+        None,
+        keep,
+        false,
+        attempt,
+        no_pins,
+        scoped fn(mut draft: BodyDraft, writes: WriteIndexes) -> Result[Bytes, ServeReply] {
+            apply_body(
+                mut draft,
+                writes,
+                scoped fn(mut tx: Tx) -> Result[Bytes, ServeReply] {
+                    let held: Bytes = clone(output)
+                    let moved = take held
+                    match save_reply(mut tx, pending_run.completion, output, credit, streams_max) {
+                        Ok(()) => Ok(take moved),
+                        Error(Full(Allocation(problem))) => Error(BodyStop(OutOfBytes(problem))),
+                        Error(take problem) => Error(StoreFailure(take problem)),
+                    }
+                },
+            )
+        },
+    )
     match take draft {
         Ran(take staged) => finish_served(mut db, take pending_run, take staged, true),
         Over(Refused(problem)) => Ok(NoRoom(take pending_run, problem)),
-        Over(Aborted(Undone(value: BodyStop(OutOfBytes(problem)), ..))) => Ok(
-            NoRoom(take pending_run, Allocation(problem))),
-        Over(Aborted(Undone(value: StoreFailure(take problem), ..))) => Error(
-            Before(take problem, Some(take pending_run))),
+        Over(
+            Aborted(Undone(value: BodyStop(OutOfBytes(problem)), ..)),
+        ) => Ok(NoRoom(take pending_run, Allocation(problem))),
+        Over(
+            Aborted(Undone(value: StoreFailure(take problem), ..)),
+        ) => Error(Before(take problem, Some(take pending_run))),
         _ => fail("store: invalid conclude draft"),
     }
 }
@@ -750,39 +924,79 @@ pub fn info(mut tx: Tx) -> CallInfo {
     tx.info
 }
 
-pub fn run[E: inert, R, A](mut db: Db, steps: Option[u64], env: E, body: fn(mut Tx, E) -> Result[R,
-    A]) -> Result[Outcome[R, A], Error] waits {
+pub fn run[E: inert, R, A](
+    mut db: Db,
+    steps: Option[u64],
+    env: E,
+    body: fn(mut Tx, E) -> Result[R, A],
+) -> Result[Outcome[R, A], Error] waits {
     let b = main_branch(db)
     run_on(mut db, b, steps, env, body)
 }
 
-pub fn run_on[E: inert, R, A](mut db: Db, b: Branch, steps: Option[u64], env: E, body: fn(mut Tx,
-    E) -> Result[R, A]) -> Result[Outcome[R, A], Error] waits {
-    run_on_with_reply(mut db, b, steps, None, scoped fn(mut tx: Tx) -> Result[R, A] {
-        body(mut tx, env)
-    })
+pub fn run_on[E: inert, R, A](
+    mut db: Db,
+    b: Branch,
+    steps: Option[u64],
+    env: E,
+    body: fn(mut Tx, E) -> Result[R, A],
+) -> Result[Outcome[R, A], Error] waits {
+    run_on_with_reply(
+        mut db,
+        b,
+        steps,
+        None,
+        scoped fn(mut tx: Tx) -> Result[R, A] {
+            body(mut tx, env)
+        },
+    )
 }
 
 // A runner abort may keep its reply. A runner refusal rolls back the whole Tx.
-pub fn run_with_reply[E: inert, R, A](mut db: Db, steps: Option[u64], keep_reply: fn(A) -> bool,
-    env: E, body: fn(mut Tx, E) -> Result[R, A]) -> Result[Outcome[R, A], Error] waits {
+pub fn run_with_reply[E: inert, R, A](
+    mut db: Db,
+    steps: Option[u64],
+    keep_reply: fn(A) -> bool,
+    env: E,
+    body: fn(mut Tx, E) -> Result[R, A],
+) -> Result[Outcome[R, A], Error] waits {
     let b = main_branch(db)
-    run_on_with_reply(mut db, b, steps, Some(keep_reply), scoped fn(mut tx: Tx) -> Result[R, A] {
-        body(mut tx, env)
-    })
+    run_on_with_reply(
+        mut db,
+        b,
+        steps,
+        Some(keep_reply),
+        scoped fn(mut tx: Tx) -> Result[R, A] {
+            body(mut tx, env)
+        },
+    )
 }
 
-fn run_on_with_reply[R, A](mut db: Db, b: Branch, steps: Option[u64], keep_reply: Option[fn(A) ->
-    bool], body: scoped[view] fn(mut Tx) -> Result[R, A]) -> Result[Outcome[R, A], Error] waits {
-    run_draft_on(mut db, b, steps, keep_reply, scoped fn(mut draft: BodyDraft,
-        writes: WriteIndexes) -> Result[R, A] {
-        apply_body(mut draft, writes, body)
-    })
+fn run_on_with_reply[R, A](
+    mut db: Db,
+    b: Branch,
+    steps: Option[u64],
+    keep_reply: Option[fn(A) -> bool],
+    body: scoped[view] fn(mut Tx) -> Result[R, A],
+) -> Result[Outcome[R, A], Error] waits {
+    run_draft_on(
+        mut db,
+        b,
+        steps,
+        keep_reply,
+        scoped fn(mut draft: BodyDraft, writes: WriteIndexes) -> Result[R, A] {
+            apply_body(mut draft, writes, body)
+        },
+    )
 }
 
-fn run_draft_on[R, A](mut db: Db, b: Branch, steps: Option[u64], keep_reply: Option[fn(A) -> bool],
-    body: scoped[view] fn(mut BodyDraft, WriteIndexes) -> Result[R, A]) -> Result[Outcome[R, A],
-    Error] waits {
+fn run_draft_on[R, A](
+    mut db: Db,
+    b: Branch,
+    steps: Option[u64],
+    keep_reply: Option[fn(A) -> bool],
+    body: scoped[view] fn(mut BodyDraft, WriteIndexes) -> Result[R, A],
+) -> Result[Outcome[R, A], Error] waits {
     journal_poll(mut db)?
     healthy(db)?
     let i = branch_index(db, b)?
@@ -798,8 +1012,13 @@ fn run_draft_on[R, A](mut db: Db, b: Branch, steps: Option[u64], keep_reply: Opt
 }
 
 // The store's own bodies, which read no Tiered row, run here unbounded.
-fn store_body_on[R, A](mut db: Db, i: u64, steps: Option[u64], keep_reply: Option[fn(A) -> bool],
-    body: scoped[view] fn(mut Tx) -> Result[R, A]) -> Result[Outcome[R, A], Error] waits {
+fn store_body_on[R, A](
+    mut db: Db,
+    i: u64,
+    steps: Option[u64],
+    keep_reply: Option[fn(A) -> bool],
+    body: scoped[view] fn(mut Tx) -> Result[R, A],
+) -> Result[Outcome[R, A], Error] waits {
     let wall = host.wall_ms(db.clock)
     store_body_at(mut db, i, wall, steps, keep_reply, body)
 }
@@ -836,13 +1055,19 @@ fn handoff(mut db: Db, take frame: Option[format.DraftFrame]) -> Result[(), Erro
         let sequence = db.frame_seq
         stage_dir_followers(mut db, sequence)
     }
-    edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-        edit_accounting(mut state, scoped fn(mut queue: journal.QueueAccounting) {
-            queue.inflight += sent
-            queue.uncovered += sent
-            queue.since_cut += sent
-        })
-    })
+    edit_disk(
+        mut db.disk,
+        scoped fn(mut state: DiskState) {
+            edit_accounting(
+                mut state,
+                scoped fn(mut queue: journal.QueueAccounting) {
+                    queue.inflight += sent
+                    queue.uncovered += sent
+                    queue.since_cut += sent
+                },
+            )
+        },
+    )
     Ok(())
 }
 
@@ -859,42 +1084,79 @@ fn maybe_checkpoint_sync(mut db: Db) -> Result[(), Error] waits {
     Ok(())
 }
 
-fn stage_with[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], keep_reply: Option[fn(A) ->
-    bool], force_frame: bool, attempt: Option[core.Cell[pager.TieredTouchSet]], pins: Map[
-    pager.TieredCacheKey, Arc[format.TieredFrame]], body: scoped[view] fn(mut BodyDraft,
-    WriteIndexes) -> Result[R, A]) -> Stage[R, A] {
+fn stage_with[R, A](
+    mut db: Db,
+    i: u64,
+    wall: u64,
+    steps: Option[u64],
+    keep_reply: Option[fn(A) -> bool],
+    force_frame: bool,
+    attempt: Option[core.Cell[pager.TieredTouchSet]],
+    pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+    body: scoped[view] fn(mut BodyDraft, WriteIndexes) -> Result[R, A],
+) -> Stage[R, A] {
     let reads: core.Log[Read] = log.new()
     let issued: core.Cell[u64] = cell.new(0)
-    let ci = call_info(db.store, pages.holder_heads(db.holders)[i].id,
-        pages.holder_heads(db.holders)[i].head + 1, wall, pages.holder_heads(db.holders)[i].at)
-    let caught = isolate(fn() -> Result[Finished[R, A], OutOfTime] {
-        let perform = scoped fn() -> Finished[R, A] {
-            let mut staged = draft_with(tx_start(db), pages.holder_bases(db.holders),
-                db.accounting.tiered, indexes.index_registry(db.indexes),
-                pages.holder_heads(db.holders)[i].roots, pages.holder_heads(db.holders)[i].bank, ci,
-                keep_reply, Some(view reads), issued, attempt, pins, body)
-            if let Prepared(_, mut prepared) = staged {
-                match prepare_writer_pages(db, pages.holder_heads(db.holders)[i].roots, issued,
-                    attempt, pins, mut prepared) {
-                    Ok(()) => (),
-                    Error(Full(problem)) => return RolledBack(Refused(problem)),
-                    Error(take problem) => return DraftFault(take problem),
+    let ci = call_info(
+        db.store,
+        pages.holder_heads(db.holders)[i].id,
+        pages.holder_heads(db.holders)[i].head + 1,
+        wall,
+        pages.holder_heads(db.holders)[i].at,
+    )
+    let caught = isolate(
+        fn() -> Result[Finished[R, A], OutOfTime] {
+            let perform = scoped fn() -> Finished[R, A] {
+                let mut staged = draft_with(
+                    tx_start(db),
+                    pages.holder_bases(db.holders),
+                    db.accounting.tiered,
+                    indexes.index_registry(db.indexes),
+                    pages.holder_heads(db.holders)[i].roots,
+                    pages.holder_heads(db.holders)[i].bank,
+                    ci,
+                    keep_reply,
+                    Some(view reads),
+                    issued,
+                    attempt,
+                    pins,
+                    body,
+                )
+                if let Prepared(_, mut prepared) = staged {
+                    match prepare_writer_pages(
+                        db,
+                        pages.holder_heads(db.holders)[i].roots,
+                        issued,
+                        attempt,
+                        pins,
+                        mut prepared,
+                    ) {
+                        Ok(()) => (),
+                        Error(Full(problem)) => return RolledBack(Refused(problem)),
+                        Error(take problem) => return DraftFault(take problem),
+                    }
+                    if let Error(
+                        problem,
+                    ) = frame_draft(
+                        db,
+                        pages.holder_heads(db.holders)[i].roots.collections,
+                        ci,
+                        force_frame,
+                        mut prepared,
+                    ) {
+                        return RolledBack(Refused(Allocation(problem)))
+                    }
                 }
-                if let Error(problem) = frame_draft(db,
-                    pages.holder_heads(db.holders)[i].roots.collections, ci, force_frame,
-                    mut prepared) {
-                    return RolledBack(Refused(Allocation(problem)))
-                }
+                take staged
             }
-            take staged
-        }
-        match steps {
-            Some(s) => bound steps s {
-                perform()
-            },
-            None => Ok(perform()),
-        }
-    })
+            match steps {
+                Some(s) => bound steps s {
+                    perform()
+                },
+                None => Ok(perform()),
+            }
+        },
+    )
     // The latch is read before anything else: a latched attempt's ids and
     // reads are discarded with it, so the watermark never depends on reruns.
     if pager.call_attempt_latched(attempt) {
@@ -914,8 +1176,13 @@ fn stage_with[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], keep_repl
             None => Over(Failed(Raised(take cs))),
         },
         Ok(Ok(Error(e))) => Over(Stopped(e)),
-        Ok(Ok(Ok(take f))) => txn.finish_stage(
-            CallInfo(id: ci.id, at: ci.at, seed: ci.seed, trace: None), take f, take seen),
+        Ok(
+            Ok(Ok(take f)),
+        ) => txn.finish_stage(
+            CallInfo(id: ci.id, at: ci.at, seed: ci.seed, trace: None),
+            take f,
+            take seen,
+        ),
     }
 }
 
@@ -1076,8 +1343,10 @@ pub fn fetch[K, V](tx: Tx, t: Table[K, V], k: K) -> Result[Option[V], Error] {
 }
 
 pub fn key_span[K, V](t: Table[K, V], lo: Bound[K], hi: Bound[K]) -> Result[Read, Error] {
-    Ok(Span(lower_bytes(t.id, typed_bound(t.key, lo)?, false)?,
-        lower_bytes(t.id, typed_bound(t.key, hi)?, true)?))
+    Ok(Span(
+        lower_bytes(t.id, typed_bound(t.key, lo)?, false)?,
+        lower_bytes(t.id, typed_bound(t.key, hi)?, true)?,
+    ))
 }
 
 // AG3: the value a publisher sends for a Change of t, in t's current codec without the u16
@@ -1099,27 +1368,45 @@ pub fn reads_key(r: Read, key: Bytes) -> bool {
 
 fn index_decoder[J, K, V, P](ix: Index[J, K, V, P]) -> RowDecoder[K, V] {
     let k = ix.key
-    let skip: own[send] fn(Bytes, mut u64) -> Result[(), std.codec.DecodeError] = fn(raw: Bytes,
-        mut at: u64) -> Result[(), std.codec.DecodeError] {
+    let skip: own[send] fn(
+        Bytes,
+        mut u64,
+    ) -> Result[
+        (),
+        std.codec.DecodeError,
+    ] = fn(raw: Bytes, mut at: u64) -> Result[(), std.codec.DecodeError] {
         at = 4
         let _ = std.codec.take_key_with(raw, mut at, k)?
         Ok(())
     }
-    read.RowDecoder(table: ix.table, key: ix.primary, readers: arc.share(ix.readers),
-        unique: (ix.kind == Unique), skip: Some(take skip))
+    read.RowDecoder(
+        table: ix.table,
+        key: ix.primary,
+        readers: arc.share(ix.readers),
+        unique: (ix.kind == Unique),
+        skip: Some(take skip),
+    )
 }
 
-fn index_bound[J](ix: u32, key: std.codec.Key[J], limit: Bound[J], high: bool) -> Result[Bytes,
-    Error] {
+fn index_bound[J](
+    ix: u32,
+    key: std.codec.Key[J],
+    limit: Bound[J],
+    high: bool,
+) -> Result[Bytes, Error] {
     match limit {
-        Unbounded => failure_result_from_rep(catalog.prefix(if high {
-            ix + 1
-        } else {
-            ix
-        })),
+        Unbounded => failure_result_from_rep(catalog.prefix(
+            if high {
+                ix + 1
+            } else {
+                ix
+            },
+        )),
         Included(x) => {
-            let p = failure_result_from_rep(
-                catalog.logical_key(ix, failure_result_from_rep(catalog.encode_key(key, x))?))?;
+            let p = failure_result_from_rep(catalog.logical_key(
+                ix,
+                failure_result_from_rep(catalog.encode_key(key, x))?,
+            ))?;
             if high {
                 failure_result_from_rep(catalog.prefix_after(p))
             } else {
@@ -1127,8 +1414,10 @@ fn index_bound[J](ix: u32, key: std.codec.Key[J], limit: Bound[J], high: bool) -
             }
         },
         Excluded(x) => {
-            let p = failure_result_from_rep(
-                catalog.logical_key(ix, failure_result_from_rep(catalog.encode_key(key, x))?))?;
+            let p = failure_result_from_rep(catalog.logical_key(
+                ix,
+                failure_result_from_rep(catalog.encode_key(key, x))?,
+            ))?;
             if high {
                 Ok(take p)
             } else {
@@ -1138,22 +1427,42 @@ fn index_bound[J](ix: u32, key: std.codec.Key[J], limit: Bound[J], high: bool) -
     }
 }
 
-pub fn system_table[K, V](db: Db, name: String, take key: std.codec.Key[K],
-    take value: std.codec.Codec[V]) -> Result[Table[K, V], Error] {
+pub fn system_table[K, V](
+    db: Db,
+    name: String,
+    take key: std.codec.Key[K],
+    take value: std.codec.Codec[V],
+) -> Result[Table[K, V], Error] {
     healthy(db)?
-    catalog_handle(db.store, pages.holder_heads(db.holders)[0].roots.catalog,
-        failure_result_from_rep(catalog.named(name))?, take key, take value)
+    catalog_handle(
+        db.store,
+        pages.holder_heads(db.holders)[0].roots.catalog,
+        failure_result_from_rep(catalog.named(name))?,
+        take key,
+        take value,
+    )
 }
 
-fn stage_create_table[K, V](mut plan: SchemaPlan, name: String, key: std.codec.Key[K],
-    value: std.codec.Codec[V]) -> Result[(), Error] {
+fn stage_create_table[K, V](
+    mut plan: SchemaPlan,
+    name: String,
+    key: std.codec.Key[K],
+    value: std.codec.Codec[V],
+) -> Result[(), Error] {
     stage_create_named(mut plan, name, key, value, NamedPrefix)
 }
 
 // A stored schema that does not resolve is recorded, one refusal for each part. It is
 // `Schema` at its first part, except that a plan carries on and leaves it without a Reader.
-fn readers[V](value: std.codec.Codec[V], c: indexes.Catalog, current: u16, schema: Bytes,
-    mut noted: Evolution, name: String, rows: u64) -> Result[Arc[Readers[V]], Error] {
+fn readers[V](
+    value: std.codec.Codec[V],
+    c: indexes.Catalog,
+    current: u16,
+    schema: Bytes,
+    mut noted: Evolution,
+    name: String,
+    rows: u64,
+) -> Result[Arc[Readers[V]], Error] {
     let mut older: List[Option[std.codec.Reader[V]]] = list.with_capacity(int.widen(c.next))
     for _ in 0u64 .. int.widen(c.next) {
         list.push(mut older, None)
@@ -1166,8 +1475,10 @@ fn readers[V](value: std.codec.Codec[V], c: indexes.Catalog, current: u16, schem
                 },
                 Error(found) => {
                     for part in found {
-                        list.push(mut noted.refusals,
-                            mismatch_refusal(part, name, old.number, rows))
+                        list.push(
+                            mut noted.refusals,
+                            mismatch_refusal(part, name, old.number, rows),
+                        )
                     }
                     if !noted.planning {
                         return Error(Schema(found[0].at))
@@ -1177,13 +1488,20 @@ fn readers[V](value: std.codec.Codec[V], c: indexes.Catalog, current: u16, schem
             }
         }
     }
-    let schemas = arc.new(RowSchemas(key: failure_result_from_rep(types.copied(c.key))?,
-        value: failure_result_from_rep(types.copied(schema))?))
+    let schemas = arc
+        .new(RowSchemas(
+        key: failure_result_from_rep(types.copied(c.key))?,
+        value: failure_result_from_rep(types.copied(schema))?,
+    ))
     Ok(arc.new(Readers(codec: value, current: current, older: take older, schemas: take schemas)))
 }
 
-pub fn table[K, V](mut db: Db, name: String, take key: std.codec.Key[K],
-    take value: std.codec.Codec[V]) -> Result[Table[K, V], Error] waits {
+pub fn table[K, V](
+    mut db: Db,
+    name: String,
+    take key: std.codec.Key[K],
+    take value: std.codec.Codec[V],
+) -> Result[Table[K, V], Error] waits {
     healthy(db)?
     let mut plan = schema_plan(db)
     let target = stage_table(mut plan, name, take key, take value)?
@@ -1193,13 +1511,22 @@ pub fn table[K, V](mut db: Db, name: String, take key: std.codec.Key[K],
     Ok(take target)
 }
 
-fn stage_table[K, V](mut plan: SchemaPlan, name: String, take key: std.codec.Key[K],
-    take value: std.codec.Codec[V]) -> Result[Table[K, V], Error] {
+fn stage_table[K, V](
+    mut plan: SchemaPlan,
+    name: String,
+    take key: std.codec.Key[K],
+    take value: std.codec.Codec[V],
+) -> Result[Table[K, V], Error] {
     stage_named_table(mut plan, name, take key, take value, NamedPrefix)
 }
 
-fn stage_named_table[K, V](mut plan: SchemaPlan, name: String, take key: std.codec.Key[K],
-    take value: std.codec.Codec[V], tag: catalog.CatalogPrefix) -> Result[Table[K, V], Error] {
+fn stage_named_table[K, V](
+    mut plan: SchemaPlan,
+    name: String,
+    take key: std.codec.Key[K],
+    take value: std.codec.Codec[V],
+    tag: catalog.CatalogPrefix,
+) -> Result[Table[K, V], Error] {
     let (take k, take c0) = stage_named_table_load(plan, name, tag)?
     let mut c = take c0
     let mut key_schema: Bytes = list.new()
@@ -1211,20 +1538,38 @@ fn stage_named_table[K, V](mut plan: SchemaPlan, name: String, take key: std.cod
     let resolved = readers(value, c, number, schema, mut plan.evolution, name, rows)?
     record_row_validator(mut plan.evolution, value, resolved, name, c.id)?
     let id = c.id
-    let (take key_handle, take seen) = stage_named_table_commit(mut plan, take k, mut c, number,
-        found, fp, take schema)?
-    Ok(Table(store: plan.store, id: id, catalog_key: take key_handle, catalog_page: take seen,
-        key: key, readers: take resolved))
+    let (
+        take key_handle,
+        take seen,
+    ) = stage_named_table_commit(mut plan, take k, mut c, number, found, fp, take schema)?
+    Ok(Table(
+        store: plan.store,
+        id: id,
+        catalog_key: take key_handle,
+        catalog_page: take seen,
+        key: key,
+        readers: take resolved,
+    ))
 }
 
-fn catalog_handle[K, V](store_id: StoreId, catalog_tree: pages.PageTree, take name: String,
-    take key: std.codec.Key[K], take value: std.codec.Codec[V]) -> Result[Table[K, V], Error] {
+fn catalog_handle[K, V](
+    store_id: StoreId,
+    catalog_tree: pages.PageTree,
+    take name: String,
+    take key: std.codec.Key[K],
+    take value: std.codec.Codec[V],
+) -> Result[Table[K, V], Error] {
     named_table_handle(store_id, catalog_tree, take name, take key, take value, NamedPrefix)
 }
 
-fn named_table_handle[K, V](store_id: StoreId, catalog_tree: pages.PageTree, take name: String,
-    take key: std.codec.Key[K], take value: std.codec.Codec[V], tag: catalog.CatalogPrefix) ->
-    Result[Table[K, V], Error] {
+fn named_table_handle[K, V](
+    store_id: StoreId,
+    catalog_tree: pages.PageTree,
+    take name: String,
+    take key: std.codec.Key[K],
+    take value: std.codec.Codec[V],
+    tag: catalog.CatalogPrefix,
+) -> Result[Table[K, V], Error] {
     let (take k, c) = named_table_handle_load(catalog_tree, name, tag)?
     let mut key_schema: Bytes = list.new()
     std.codec.key_schema(key, mut key_schema) ?=> |_| Schema(0)
@@ -1234,39 +1579,78 @@ fn named_table_handle[K, V](store_id: StoreId, catalog_tree: pages.PageTree, tak
     let mut none = no_evolution()
     let resolved = readers(value, c, number, schema, mut none, name, 0)?
     let (take key_handle, take seen) = named_table_handle_handles(catalog_tree, take k)?
-    Ok(Table(store: store_id, id: c.id, catalog_key: take key_handle, catalog_page: take seen,
-        key: key, readers: take resolved))
+    Ok(Table(
+        store: store_id,
+        id: c.id,
+        catalog_key: take key_handle,
+        catalog_page: take seen,
+        key: key,
+        readers: take resolved,
+    ))
 }
 
-fn catalog_index_handle[J, K, V, P](catalog_tree: pages.PageTree, t: Table[K, V],
-    c: indexes.Catalog, take k: Bytes, take key: std.codec.Key[J], take payload: Option[Arc[Readers[
-    P]]], payload_codec: std.codec.Codec[P]) -> Result[Index[J, K, V, P], Error] {
+fn catalog_index_handle[J, K, V, P](
+    catalog_tree: pages.PageTree,
+    t: Table[K, V],
+    c: indexes.Catalog,
+    take k: Bytes,
+    take key: std.codec.Key[J],
+    take payload: Option[Arc[Readers[P]]],
+    payload_codec: std.codec.Codec[P],
+) -> Result[Index[J, K, V, P], Error] {
     let public = match pages.get_page_row(catalog_tree, k) {
         Some(raw) => catalog.record_public(raw),
         None => false,
     }
     let lendable = lends_i8_rows(payload)
-    Ok(Index(store: t.store, id: c.id,
+    Ok(Index(
+        store: t.store,
+        id: c.id,
         catalog_key: failure_result_from_rep(catalog.catalog_key_handle(take k))?,
-        catalog_page: failure_result_from_rep(catalog.catalog_page(catalog_tree))?, table: t.id,
-        key: key, primary: t.key, readers: arc.share(t.readers),
-        kind: entry_kind(catalog_index(c)?.shape)?, payload: take payload,
-        payload_codec: payload_codec, public: public, lendable: lendable))
+        catalog_page: failure_result_from_rep(catalog.catalog_page(catalog_tree))?,
+        table: t.id,
+        key: key,
+        primary: t.key,
+        readers: arc.share(t.readers),
+        kind: entry_kind(catalog_index(c)?.shape)?,
+        payload: take payload,
+        payload_codec: payload_codec,
+        public: public,
+        lendable: lendable,
+    ))
 }
 
 // AP13. Collect and admit the converted workspace, sort the destination
 // records, then build the table bottom up. `convert` returns each row's
 // encoded key and tagged value, or None to drop it.
-fn rewrite_build(source: pages.PageTree, take base: pages.Roots, mut ids: u64, start: u64,
-    ceiling: u64, retained: bool, from_id: u32, from_key: Arc[Bytes], olds: List[indexes.Catalog],
-    take to_name: String, convert: RowConverter, mut pass: RowPass, mut lookup_counts: LookupCounts,
-    id: u32, target: Bytes, table_raw: Bytes) -> Result[catalog.Built, Error] {
+fn rewrite_build(
+    source: pages.PageTree,
+    take base: pages.Roots,
+    mut ids: u64,
+    start: u64,
+    ceiling: u64,
+    retained: bool,
+    from_id: u32,
+    from_key: Arc[Bytes],
+    olds: List[indexes.Catalog],
+    take to_name: String,
+    convert: RowConverter,
+    mut pass: RowPass,
+    mut lookup_counts: LookupCounts,
+    id: u32,
+    target: Bytes,
+    table_raw: Bytes,
+) -> Result[catalog.Built, Error] {
     let mut roots = take base
     let mut live_bytes = int.saturating_add(start, 126 + txn.entry(target, table_raw))
     let mut workspace = live_bytes
     failure_result_from_rep(catalog.over_ceiling(workspace, ceiling))?
-    let Some(source_root) = page_layout.collection_child(source.root,
-        failure_result_from_rep(catalog.prefix(from_id))?) else {
+    let Some(
+        source_root,
+    ) = page_layout.collection_child(
+        source.root,
+        failure_result_from_rep(catalog.prefix(from_id))?,
+    ) else {
         return Error(Stale(from_id))
     }
     let (source_rows, _) = page_layout.totals(source_root)
@@ -1281,10 +1665,12 @@ fn rewrite_build(source: pages.PageTree, take base: pages.Roots, mut ids: u64, s
         if pass.record {
             break
         }
-        let step = page_layout.cursor_read(mut original, scoped fn(key: Bytes, raw: Bytes) ->
-            Result[(Bytes, Bytes), types.Failure] {
-            Ok((types.copied(key)?, types.copied(raw)?))
-        })
+        let step = page_layout.cursor_read(
+            mut original,
+            scoped fn(key: Bytes, raw: Bytes) -> Result[(Bytes, Bytes), types.Failure] {
+                Ok((types.copied(key)?, types.copied(raw)?))
+            },
+        )
         let Some(take found) = take step else {
             break
         }
@@ -1296,30 +1682,58 @@ fn rewrite_build(source: pages.PageTree, take base: pages.Roots, mut ids: u64, s
             workspace = int.saturating_add(workspace, charge)
             failure_result_from_rep(catalog.over_ceiling(workspace, ceiling))?
             live_bytes = int.saturating_add(live_bytes, charge)
-            list.push(mut batch, page_layout.BatchEdit(key: take encoded,
-                value: Some(BatchBytes(take raw)), prior: None))
+            list.push(
+                mut batch,
+                page_layout.BatchEdit(
+                    key: take encoded,
+                    value: Some(BatchBytes(take raw)),
+                    prior: None,
+                ),
+            )
             written += 1
             if list.len(batch) == 1024 {
-                failure_result_from_rep(pages.page_result(page_layout.apply_sorted_batch(mut built,
-                    batch, roots.collections.inline, mut stamps)))?
+                failure_result_from_rep(pages
+                    .page_result(page_layout.apply_sorted_batch(
+                    mut built,
+                    batch,
+                    roots.collections.inline,
+                    mut stamps,
+                )))?
                 list.clear(mut batch)
             }
         }
     }
-    failure_result_from_rep(pages.page_result(
-        page_layout.apply_sorted_batch(mut built, batch, roots.collections.inline, mut stamps)))?
-    failure_result_from_rep(pages.put_collection(mut roots.collections,
-        failure_result_from_rep(catalog.prefix(id))?, Some(take built), 1, first, mut stamps))?
+    failure_result_from_rep(pages
+        .page_result(page_layout.apply_sorted_batch(
+        mut built,
+        batch,
+        roots.collections.inline,
+        mut stamps,
+    )))?
+    failure_result_from_rep(pages.put_collection(
+        mut roots.collections,
+        failure_result_from_rep(catalog.prefix(id))?,
+        Some(take built),
+        1,
+        first,
+        mut stamps,
+    ))?
     failure_result_from_rep(pages.canonical_tree(mut roots.collections))?
     ids = stamps - 1
-    let earlier = failure_result_from_rep(
-        catalog.remove_store_collection(mut roots.collections, from_id, mut ids))?
+    let earlier = failure_result_from_rep(catalog.remove_store_collection(
+        mut roots.collections,
+        from_id,
+        mut ids,
+    ))?
     if !retained {
         live_bytes = int.saturating_sub(live_bytes, earlier)
     }
     for old in olds {
-        let charge = failure_result_from_rep(
-            catalog.remove_store_collection(mut roots.collections, old.id, mut ids))?
+        let charge = failure_result_from_rep(catalog.remove_store_collection(
+            mut roots.collections,
+            old.id,
+            mut ids,
+        ))?
         if !retained {
             live_bytes = int.saturating_sub(live_bytes, charge)
         }
@@ -1335,14 +1749,21 @@ fn rewrite_build(source: pages.PageTree, take base: pages.Roots, mut ids: u64, s
 
 // Remove a rewritten source's catalog row and its index catalog rows, and
 // return the live bytes less what they charged.
-fn drop_source_catalog(mut roots: pages.Roots, mut ids: u64, from_id: u32, from_key: Arc[Bytes],
-    start: u64, retained: bool) -> Result[u64, Error] {
+fn drop_source_catalog(
+    mut roots: pages.Roots,
+    mut ids: u64,
+    from_id: u32,
+    from_key: Arc[Bytes],
+    start: u64,
+    retained: bool,
+) -> Result[u64, Error] {
     let mut live_bytes = start
     let low = failure_result_from_rep(catalog.index_prefix(from_id))?
     let high = failure_result_from_rep(catalog.index_prefix(from_id + 1))?
     let mut catalog_rows = byte_cursor(roots.catalog, Included(take low), high)?
-    while let Some((k, v)) = failure_result_from_rep(catalog.next_bytes(
-        mut catalog_rows))? forever {
+    while let Some(
+        (k, v),
+    ) = failure_result_from_rep(catalog.next_bytes(mut catalog_rows))? forever {
         // Unbounded: walks a cursor until its rows run out.
         if !retained {
             live_bytes = int.saturating_sub(live_bytes, txn.entry(k, v))
@@ -1365,10 +1786,14 @@ fn bucket(_k: u64, v: u64) -> Result[List[u64], Capacity] {
 }
 
 fn typed_put(mut db: Db, t: Table[u64, u64], k: u64, v: u64) -> bool waits {
-    let out = run(mut db, None, (copy_env(k), copy_env(t), copy_env(v)), fn(mut tx, call_env) ->
-        Result[(), Error] {
-        put(mut tx, call_env.1, call_env.0, call_env.2)
-    })
+    let out = run(
+        mut db,
+        None,
+        (copy_env(k), copy_env(t), copy_env(v)),
+        fn(mut tx, call_env) -> Result[(), Error] {
+            put(mut tx, call_env.1, call_env.0, call_env.2)
+        },
+    )
     match take out {
         Ok(Committed(_)) => true,
         _ => false
@@ -1380,8 +1805,11 @@ fn check_table_write[K, V](tx: Tx, t: Table[K, V]) -> Result[List[(u64, indexes.
 }
 
 pub fn put[K, V](mut tx: Tx, t: Table[K, V], k: K, v: V) -> Result[(), Error] {
-    let (take indexes, take p0, tail) = prepare_table_put(tx, t.store, t.id, t.catalog_key,
-        t.catalog_page, t.readers.current)?
+    let (
+        take indexes,
+        take p0,
+        tail,
+    ) = prepare_table_put(tx, t.store, t.id, t.catalog_key, t.catalog_page, t.readers.current)?
     let mut p = take p0
     std.codec.encode_key(t.key, mut p, k)
     let raw = failure_result_from_rep(txn.encoded_row(t.readers.current, t.readers.codec, v))?
@@ -1389,8 +1817,14 @@ pub fn put[K, V](mut tx: Tx, t: Table[K, V], k: K, v: V) -> Result[(), Error] {
 }
 
 pub fn delete[K, V](mut tx: Tx, t: Table[K, V], k: K) -> Result[bool, Error] {
-    let indexes = check_table_write_bytes(tx, t.store, t.id, t.catalog_key, t.catalog_page,
-        t.readers.current)?
+    let indexes = check_table_write_bytes(
+        tx,
+        t.store,
+        t.id,
+        t.catalog_key,
+        t.catalog_page,
+        t.readers.current,
+    )?
     let key = failure_result_from_rep(catalog.encode_key(t.key, k))?
     failure_result_from_rep(remove_indexed(mut tx, t.id, t.readers.current, indexes, key))
 }
@@ -1404,7 +1838,9 @@ type NewAccount {
     bonus: u64
 }
 
-pub type Looked[R] =
+pub type Looked[
+    R,
+] =
     Seen(Seen[R])
     | Failed(Causes, List[Read])
     | Refused(StoreCapacity, List[Read])
@@ -1424,22 +1860,34 @@ pub type Change {
 pub fn changes(r: Reader, a: Snapshot, b: Snapshot) -> Result[Changes, Error] waits {
     read_access(r, a)?
     read_access(r, b)?
-    if !types.same(a.store.hi, a.store.lo, b.store.hi, b.store.lo) || a.open != b.open ||
-        a.domain != b.domain {
+    if !types.same(a.store.hi, a.store.lo, b.store.hi, b.store.lo)
+        || a.open != b.open
+        || a.domain != b.domain {
         return Error(Foreign)
     }
     snapshot_changes(r, a, b)
 }
 
-pub fn export_system_get[K, V](source: Preparation, name: String, take key: std.codec.Key[K],
-    take value: std.codec.Codec[V], at: K) -> Result[Option[V], Error] waits {
+pub fn export_system_get[K, V](
+    source: Preparation,
+    name: String,
+    take key: std.codec.Key[K],
+    take value: std.codec.Codec[V],
+    at: K,
+) -> Result[Option[V], Error] waits {
     let selected = system_table(source.db, name, take key, take value)?
     get(staged_reader(source, 0)?, snapshot(source.db), selected, at)
 }
 
 pub fn staged_snapshot(source: Preparation, staged: StagedMigration) -> Snapshot {
-    snapshot_from(source.db, 0u64, source.stamp.head, staged.plan.schema.roots,
-        int.saturating_add(staged.plan.schema.next_node, 1), None)
+    snapshot_from(
+        source.db,
+        0u64,
+        source.stamp.head,
+        staged.plan.schema.roots,
+        int.saturating_add(staged.plan.schema.next_node, 1),
+        None,
+    )
 }
 
 pub type PreparedTarget: codec + send {
@@ -1459,7 +1907,8 @@ pub fn validate_preparation(source: Preparation, staged: StagedMigration) -> Res
     state.tips[0].roots = pages.share_roots(staged.plan.schema.roots)
     failure_result_from_rep(catalog.over_ceiling(
         failure_result_from_rep(types.capacity(pages.state_account(state)))?,
-        txn.available_resident(source.db.accounting, source.db.call_streams.keyed_credit)))
+        txn.available_resident(source.db.accounting, source.db.call_streams.keyed_credit),
+    ))
 }
 
 fn db_target(db: Db) -> Option[manifest.TargetLimits] {
@@ -1487,23 +1936,40 @@ fn healthy(db: Db) -> Result[(), Error] {
 
 // S3 makes the disk opener public with its journal and final durability path.
 /// Opens a Directory store. An object store opens with `open_authority`.
-fn open_funded(tasks: Tasks, d: Dir, c: Clock, r: Random, options: OpenPlan) -> Result[Db,
-    Error] waits {
-    open_directory(tasks, d, c, r, options,
-        journal.directory_cadence(options.bulk_bytes, options.small_groups, options.group_commits))
+fn open_funded(
+    tasks: Tasks,
+    d: Dir,
+    c: Clock,
+    r: Random,
+    options: OpenPlan,
+) -> Result[Db, Error] waits {
+    open_directory(
+        tasks,
+        d,
+        c,
+        r,
+        options,
+        journal.directory_cadence(options.bulk_bytes, options.small_groups, options.group_commits),
+    )
 }
 
 fn cut_io_error(mut db: Db, take problem: Error) -> Error {
     match take problem {
         Io(e) => {
-            edit_disk(mut db.disk, scoped fn(mut state: DiskState) -> Error {
-                edit_accounting(mut state, scoped fn(mut queue: journal.QueueAccounting) -> Error {
-                    if let None = queue.poison {
-                        queue.poison = Some(e)
-                    }
-                    Poisoned(option.unwrap(queue.poison))
-                })
-            })
+            edit_disk(
+                mut db.disk,
+                scoped fn(mut state: DiskState) -> Error {
+                    edit_accounting(
+                        mut state,
+                        scoped fn(mut queue: journal.QueueAccounting) -> Error {
+                            if let None = queue.poison {
+                                queue.poison = Some(e)
+                            }
+                            Poisoned(option.unwrap(queue.poison))
+                        },
+                    )
+                },
+            )
         },
         other => take other,
     }
@@ -1516,9 +1982,12 @@ type CutTiming {
     drain_groups: u64
 }
 
-fn disk_cut_timed(mut db: Db, take delta: HolderDelta, write_seal: scoped fn(mut Bytes,
-    format.DiskContext, u32) -> Result[(), Error] waits, mut timing: Option[CutTiming]) -> Result[
-    Ticket, Error] waits {
+fn disk_cut_timed(
+    mut db: Db,
+    take delta: HolderDelta,
+    write_seal: scoped fn(mut Bytes, format.DiskContext, u32) -> Result[(), Error] waits,
+    mut timing: Option[CutTiming],
+) -> Result[Ticket, Error] waits {
     let target = db_target(db)
     let pack_bytes = match target {
         Some(wanted) => wanted.pack,
@@ -1528,18 +1997,38 @@ fn disk_cut_timed(mut db: Db, take delta: HolderDelta, write_seal: scoped fn(mut
     disk_cut_with_limit(mut db, take delta, write_seal, target, pack_bytes, limit, mut timing)
 }
 
-fn disk_cut_with_limit(mut db: Db, take requested: HolderDelta, write_seal: scoped fn(mut Bytes,
-    format.DiskContext, u32) -> Result[(), Error] waits, target: Option[manifest.TargetLimits],
-    pack_bytes: u64, limit: u64, mut timing: Option[CutTiming]) -> Result[Ticket, Error] waits {
+fn disk_cut_with_limit(
+    mut db: Db,
+    take requested: HolderDelta,
+    write_seal: scoped fn(mut Bytes, format.DiskContext, u32) -> Result[(), Error] waits,
+    target: Option[manifest.TargetLimits],
+    pack_bytes: u64,
+    limit: u64,
+    mut timing: Option[CutTiming],
+) -> Result[Ticket, Error] waits {
     let mut emitted: Option[Map[u64, page_layout.PagePtr]] = None
-    disk_cut_with_limit_emitted(mut db, take requested, write_seal, target, pack_bytes, limit,
-        mut timing, mut emitted)
+    disk_cut_with_limit_emitted(
+        mut db,
+        take requested,
+        write_seal,
+        target,
+        pack_bytes,
+        limit,
+        mut timing,
+        mut emitted,
+    )
 }
 
-fn disk_cut_with_limit_emitted(mut db: Db, take requested: HolderDelta, write_seal: scoped fn(
-    mut Bytes, format.DiskContext, u32) -> Result[(), Error] waits, target: Option[
-    manifest.TargetLimits], pack_bytes: u64, limit: u64, mut timing: Option[CutTiming],
-    mut emitted_out: Option[Map[u64, page_layout.PagePtr]]) -> Result[Ticket, Error] waits {
+fn disk_cut_with_limit_emitted(
+    mut db: Db,
+    take requested: HolderDelta,
+    write_seal: scoped fn(mut Bytes, format.DiskContext, u32) -> Result[(), Error] waits,
+    target: Option[manifest.TargetLimits],
+    pack_bytes: u64,
+    limit: u64,
+    mut timing: Option[CutTiming],
+    mut emitted_out: Option[Map[u64, page_layout.PagePtr]],
+) -> Result[Ticket, Error] waits {
     let mut delta = take requested
     if let NoHolderChange = delta {
         delta = orphan_owner3_delta(db)
@@ -1549,13 +2038,22 @@ fn disk_cut_with_limit_emitted(mut db: Db, take requested: HolderDelta, write_se
         return object_cut_state(mut db, take delta, write_seal, target, pack_bytes, limit)
     }
     reconcile_directory_archive(mut db)?
-    edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-        edit_accounting(mut state, scoped fn(mut queue: journal.QueueAccounting) {
-            queue.since_cut = 0
-        })
-    })
-    let final_item = Ticket(store: db.store, open: open_number(db),
-        mark: Journal(db.frame_seq, 0, 0))
+    edit_disk(
+        mut db.disk,
+        scoped fn(mut state: DiskState) {
+            edit_accounting(
+                mut state,
+                scoped fn(mut queue: journal.QueueAccounting) {
+                    queue.since_cut = 0
+                },
+            )
+        },
+    )
+    let final_item = Ticket(
+        store: db.store,
+        open: open_number(db),
+        mark: Journal(db.frame_seq, 0, 0),
+    )
     let observe = match timing {
         Some(_) => true,
         None => false,
@@ -1574,17 +2072,35 @@ fn disk_cut_with_limit_emitted(mut db: Db, take requested: HolderDelta, write_se
     }
     let id = db.store
     let slots = prepare_holder_slot(mut db, delta)?
-    edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-        manifest.prune_pack_scrubs(mut state.packs)
-        pager.prune_leases(mut state.tiered)
-    })
-    let participants = disk_allocation(scoped fn() -> Result[manifest.CutParticipants, Error] {
-        cut_participants(db, delta)
-    })?
-    let manifest.CutParticipants(holders: take participants_held, roots: take roots,
-        branches: take branches, heads: heads, promote: promote) = take participants
-    let mut staged = stage_tiered_cut(db, delta, take roots, branches, heads, promote, pack_bytes,
-        manifest.pack_allocation_next(disk_state(db).packs))?
+    edit_disk(
+        mut db.disk,
+        scoped fn(mut state: DiskState) {
+            manifest.prune_pack_scrubs(mut state.packs)
+            pager.prune_leases(mut state.tiered)
+        },
+    )
+    let participants = disk_allocation(
+        scoped fn() -> Result[manifest.CutParticipants, Error] {
+            cut_participants(db, delta)
+        },
+    )?
+    let manifest.CutParticipants(
+        holders: take participants_held,
+        roots: take roots,
+        branches: take branches,
+        heads: heads,
+        promote: promote,
+    ) = take participants
+    let mut staged = stage_tiered_cut(
+        db,
+        delta,
+        take roots,
+        branches,
+        heads,
+        promote,
+        pack_bytes,
+        manifest.pack_allocation_next(disk_state(db).packs),
+    )?
     pages.set_next_node(mut db.holders, staged.stamp_end - 1)
     raise_materialized_pin(mut delta, staged)
     let holders = failure_result_from_rep(pager.sealed_cut_holders(take participants_held, staged))?
@@ -1593,8 +2109,8 @@ fn disk_cut_with_limit_emitted(mut db: Db, take requested: HolderDelta, write_se
     check_cut_resident(db, delta, base.account)?
     let manifest_bytes = cut_manifest_size(db, delta)
     let d = log_directory(db)?
-    let mut next_stamp = failure_result_from_rep(
-        catalog.stamp_after(pages.holder_next_node(db.holders)))?
+    let mut next_stamp = failure_result_from_rep(catalog
+        .stamp_after(pages.holder_next_node(db.holders)))?
     let prev_first = match manifest.pack_deferred(disk_state(db).packs) {
         Some(low) => low,
         None => journal.first_live(disk_state(db).retention),
@@ -1603,65 +2119,149 @@ fn disk_cut_with_limit_emitted(mut db: Db, take requested: HolderDelta, write_se
     // damaged packs this round's account selects (§11.17), which is empty
     // unless a tour found damage. Out of memory, the cut selects no damage and
     // the set stays (U13).
-    let copied = disk_allocation(scoped fn() -> Result[Map[u64, ()], Error] {
-        let installed = disk_state(db).packs
-        Ok(manifest.repair_selection(base.locations, manifest.pack_damaged(installed),
-            manifest.pack_repair_account(installed).bytes_left))
-    })
+    let copied = disk_allocation(
+        scoped fn() -> Result[Map[u64, ()], Error] {
+            let installed = disk_state(db).packs
+            Ok(manifest.repair_selection(
+                base.locations,
+                manifest.pack_damaged(installed),
+                manifest.pack_repair_account(installed).bytes_left,
+            ))
+        },
+    )
     let damaged: Map[u64, ()] = match take copied {
         Ok(take set) => take set,
         Error(Full(Allocation(_))) => map.new(),
         Error(take problem) => return Error(take problem),
     }
-    let attempt = prepare_page_cut(base.locations, damaged, mut next_stamp, scoped fn(marks: Map[
-        u64, ()], relocated: Option[View[core.Log[bool]]], mut stamp: u64) -> Result[
-        PreparedDiskCut, Error] waits {
-        let cut_plan = {
-            let installed = disk_state(db).packs
-            plan_page_cut(base, holders, manifest.pack_lists(installed), staged.queue, lineage_rows,
-                Some(manifest.pack_carried(installed)), staged.next_pack, pack_bytes, marks,
-                relocated, damaged, mut stamp)?
-        }
-        let mut buffers = failure_result_from_rep(manifest.cut_output_buffers(cut_plan,
-            order.max(manifest_bytes, pager.tiered_output_width(staged.packs)), limit))?
-        let frontier = cut_plan.lists.run_packs.next_pack
-        edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-            manifest.reserve_pack_frontier(mut state.packs, frontier)
-        })
-        // A retry after emission reuses the segment created by the first attempt.
-        if file_seq(db) != seq {
-            let previous = file_end(db)
-            disk_rotate(mut db, id, seq, previous)?
-            edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-                if let DirBackend(mut directory) = state.backend {
-                    journal.set_segment(mut directory, seq)
-                }
-            })
-        }
-        failure_result_from_rep(
-            pager.write_tiered_cut(d, store_key_to_rep(id), staged, mut buffers))?
-        let layout = failure_result_from_rep(
-            manifest.write_page_cut(d, store_key_to_rep(id), take cut_plan, mut buffers))?
-        let manifest.PackBuffers(out: take out, ..) = take buffers
-        let mut page_record = take out
-        let archive_plan = plan_dir_cut_archive(d, db, layout, staged.compaction, seq, prev_first)?
-        let (take pages, take compaction, take removals) = retire_dir_cut_with_holds(db, delta,
-            layout, holders, staged.compaction, archive_plan, prev_first, seq)?
-        fill_cut_manifest(mut page_record, db, delta, staged.roots, generation, seq,
-            archive_plan.new_prev_first, layout, stamp, base.account, write_seal)?
-        Ok(PreparedDiskCut(pages: take pages, compaction: take compaction, removals: take removals,
-            manifest: take page_record, archive_plan: take archive_plan))
-    })
+    let attempt = prepare_page_cut(
+        base.locations,
+        damaged,
+        mut next_stamp,
+        scoped fn(
+            marks: Map[u64, ()],
+            relocated: Option[View[core.Log[bool]]],
+            mut stamp: u64,
+        ) -> Result[PreparedDiskCut, Error] waits {
+            let cut_plan = {
+                let installed = disk_state(db).packs
+                plan_page_cut(
+                    base,
+                    holders,
+                    manifest.pack_lists(installed),
+                    staged.queue,
+                    lineage_rows,
+                    Some(manifest.pack_carried(installed)),
+                    staged.next_pack,
+                    pack_bytes,
+                    marks,
+                    relocated,
+                    damaged,
+                    mut stamp,
+                )?
+            }
+            let mut buffers = failure_result_from_rep(manifest.cut_output_buffers(
+                cut_plan,
+                order.max(manifest_bytes, pager.tiered_output_width(staged.packs)),
+                limit,
+            ))?
+            let frontier = cut_plan.lists.run_packs.next_pack
+            edit_disk(
+                mut db.disk,
+                scoped fn(mut state: DiskState) {
+                    manifest.reserve_pack_frontier(mut state.packs, frontier)
+                },
+            )
+            // A retry after emission reuses the segment created by the first attempt.
+            if file_seq(db) != seq {
+                let previous = file_end(db)
+                disk_rotate(mut db, id, seq, previous)?
+                edit_disk(
+                    mut db.disk,
+                    scoped fn(mut state: DiskState) {
+                        if let DirBackend(mut directory) = state.backend {
+                            journal.set_segment(mut directory, seq)
+                        }
+                    },
+                )
+            }
+            failure_result_from_rep(pager.write_tiered_cut(
+                d,
+                store_key_to_rep(id),
+                staged,
+                mut buffers,
+            ))?
+            let layout = failure_result_from_rep(manifest.write_page_cut(
+                d,
+                store_key_to_rep(id),
+                take cut_plan,
+                mut buffers,
+            ))?
+            let manifest.PackBuffers(out: take out, ..) = take buffers
+            let mut page_record = take out
+            let archive_plan = plan_dir_cut_archive(
+                d,
+                db,
+                layout,
+                staged.compaction,
+                seq,
+                prev_first,
+            )?
+            let (
+                take pages,
+                take compaction,
+                take removals,
+            ) = retire_dir_cut_with_holds(
+                db,
+                delta,
+                layout,
+                holders,
+                staged.compaction,
+                archive_plan,
+                prev_first,
+                seq,
+            )?
+            fill_cut_manifest(
+                mut page_record,
+                db,
+                delta,
+                staged.roots,
+                generation,
+                seq,
+                archive_plan.new_prev_first,
+                layout,
+                stamp,
+                base.account,
+                write_seal,
+            )?
+            Ok(PreparedDiskCut(
+                pages: take pages,
+                compaction: take compaction,
+                removals: take removals,
+                manifest: take page_record,
+                archive_plan: take archive_plan,
+            ))
+        },
+    )
     pages.set_next_node(mut db.holders, next_stamp - 1)
     let prepared = match take attempt {
         Ok(take cut) => take cut,
         Error(take problem) => return Error(cut_io_error(mut db, take problem)),
     }
-    let PreparedDiskCut(pages: take prepared_pages, compaction: take compaction,
-        removals: take removals, manifest: take page_record, archive_plan: take archive_plan) =
-        take prepared
-    let settled_tiered = failure_result_from_rep(history.prepare_tiered_install(mut staged,
-        manifest.pack_locations(prepared_pages), None, generation, next_stamp))?
+    let PreparedDiskCut(
+        pages: take prepared_pages,
+        compaction: take compaction,
+        removals: take removals,
+        manifest: take page_record,
+        archive_plan: take archive_plan,
+    ) = take prepared
+    let settled_tiered = failure_result_from_rep(history.prepare_tiered_install(
+        mut staged,
+        manifest.pack_locations(prepared_pages),
+        None,
+        generation,
+        next_stamp,
+    ))?
     let banks = prepare_cut_banks(db, delta, staged.roots, slots)?
     let tail_bases = prepare_sealed_tail_bases(db, delta, staged, heads)?
     // The records name exactly the frames reachable from the participants
@@ -1678,23 +2278,40 @@ fn disk_cut_with_limit_emitted(mut db: Db, take requested: HolderDelta, write_se
         }
         validate_cut_pages(d, id, page_record, target, verify_packs, disk_state(db).packs, preview)?
     }
-    if let Error(take problem) = failure_result_from_rep(
-        manifest.publish_directory_cut_manifest(d, page_record, archive_plan)) {
+    if let Error(
+        take problem,
+    ) = failure_result_from_rep(manifest.publish_directory_cut_manifest(
+        d,
+        page_record,
+        archive_plan,
+    )) {
         return Error(cut_io_error(mut db, take problem))
     }
-    let unlink_after = write_disk(mut db.disk, (take prepared_pages, take compaction,
-        take archive_plan), scoped fn(mut state: DiskState, take installation: (
-        manifest.PackDiskState, pager.TieredCompaction, manifest.DirArchiveCutPlan)) -> List[u64] {
-        let (take installed, take candidate, take installed_archive) = take installation
-        manifest.install_pack_cut_with_live(mut state.packs, take installed, seq)
-        state.retention = journal.record_retention(seq)
-        edit_accounting(mut state, scoped fn(mut queue: journal.QueueAccounting) {
-            queue.uncovered = 0
-        })
-        // Step 5: the lists' rows are now queue rows of the published generation.
-        install_tiered_compaction(mut state, take candidate)
-        install_dir_archive_plan(mut state, take installed_archive)
-    })
+    let unlink_after = write_disk(
+        mut db.disk,
+        (take prepared_pages, take compaction, take archive_plan),
+        scoped fn(
+            mut state: DiskState,
+            take installation: (
+                manifest.PackDiskState,
+                pager.TieredCompaction,
+                manifest.DirArchiveCutPlan,
+            ),
+        ) -> List[u64] {
+            let (take installed, take candidate, take installed_archive) = take installation
+            manifest.install_pack_cut_with_live(mut state.packs, take installed, seq)
+            state.retention = journal.record_retention(seq)
+            edit_accounting(
+                mut state,
+                scoped fn(mut queue: journal.QueueAccounting) {
+                    queue.uncovered = 0
+                },
+            )
+            // Step 5: the lists' rows are now queue rows of the published generation.
+            install_tiered_compaction(mut state, take candidate)
+            install_dir_archive_plan(mut state, take installed_archive)
+        },
+    )
     db.accounting.checkpointed = generation
     db.accounting.tiered_reserve = cut_pager_reserve(db, delta)
     db.accounting.resident = base.account
@@ -1723,22 +2340,34 @@ fn disk_cut_with_limit_emitted(mut db: Db, take requested: HolderDelta, write_se
         0
     }
     let removals_count = if observe {
-        list.len(removals.packs) + 2 * (removals.before.end - removals.before.first +
-            removals.after.end - removals.after.first)
+        list.len(removals.packs)
+            + 2
+                * (
+                    removals.before.end -
+                        removals.before.first
+                        + removals.after.end -
+                        removals.after.first
+                )
     } else {
         0
     }
-    if let Error(take problem) = failure_result_from_rep(journal.remove_cut_files(d,
-        take removals)) {
+    if let Error(
+        take problem,
+    ) = failure_result_from_rep(journal.remove_cut_files(d, take removals)) {
         return Error(cut_io_error(mut db, take problem))
     }
-    if let Error(take problem) = failure_result_from_rep(
-        manifest.remove_archive_receipts(d, unlink_after)) {
+    if let Error(
+        take problem,
+    ) = failure_result_from_rep(manifest.remove_archive_receipts(d, unlink_after)) {
         return Error(cut_io_error(mut db, take problem))
     }
     if observe {
-        timing = Some(CutTiming(pause_ns: installed - started, removal_ns: host.mono_ns(db.clock) -
-            installed, removal_attempts: removals_count, drain_groups: drain_groups))
+        timing = Some(CutTiming(
+            pause_ns: installed - started,
+            removal_ns: host.mono_ns(db.clock) - installed,
+            removal_attempts: removals_count,
+            drain_groups: drain_groups,
+        ))
     }
     Ok(Ticket(store: id, open: open_number(db), mark: Cut(generation)))
 }
@@ -1770,8 +2399,10 @@ pub fn law_call_reserve(c: Clock) -> bool waits {
     let mut db = test_db(c, 1073741824)
     let key = types.key_word(23)
     let request = request_digest(key, key)
-    let stream_name = StreamKey(caller: Caller(issuer: 2u8, subject: take key),
-        id: StreamId(t: keyed_time(db), n: 0u64))
+    let stream_name = StreamKey(
+        caller: Caller(issuer: 2u8, subject: take key),
+        id: StreamId(t: keyed_time(db), n: 0u64),
+    )
     let no_pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]] = map.new()
     for fault in [false, true] {
         let p = if fault {
@@ -1786,12 +2417,24 @@ pub fn law_call_reserve(c: Clock) -> bool waits {
         let ci = next_call_info(db)
         // One step is the call of metered_draft_with outside its own reserve.
         let rejected = bound steps step_total {
-            metered_draft_with(db, complete, ci, plan, grant, None, no_pins, scoped fn(
-                mut draft: BodyDraft, writes: WriteIndexes) -> Result[Bytes, Bytes] {
-                apply_body(mut draft, writes, scoped fn(mut tx: Tx) -> Result[Bytes, Bytes] {
-                    reserve_tx(mut tx, fault)
-                })
-            })
+            metered_draft_with(
+                db,
+                complete,
+                ci,
+                plan,
+                grant,
+                None,
+                no_pins,
+                scoped fn(mut draft: BodyDraft, writes: WriteIndexes) -> Result[Bytes, Bytes] {
+                    apply_body(
+                        mut draft,
+                        writes,
+                        scoped fn(mut tx: Tx) -> Result[Bytes, Bytes] {
+                            reserve_tx(mut tx, fault)
+                        },
+                    )
+                },
+            )
         }
         match take rejected {
             Ok(Error(DraftStopped(OutOfSteps(used)))) => if used != step_total {
@@ -1800,12 +2443,24 @@ pub fn law_call_reserve(c: Clock) -> bool waits {
             _ => return false,
         }
         let admitted = bound steps step_total + 1u64 {
-            metered_draft_with(db, complete, ci, plan, grant, None, no_pins, scoped fn(
-                mut draft: BodyDraft, writes: WriteIndexes) -> Result[Bytes, Bytes] {
-                apply_body(mut draft, writes, scoped fn(mut tx: Tx) -> Result[Bytes, Bytes] {
-                    reserve_tx(mut tx, fault)
-                })
-            })
+            metered_draft_with(
+                db,
+                complete,
+                ci,
+                plan,
+                grant,
+                None,
+                no_pins,
+                scoped fn(mut draft: BodyDraft, writes: WriteIndexes) -> Result[Bytes, Bytes] {
+                    apply_body(
+                        mut draft,
+                        writes,
+                        scoped fn(mut tx: Tx) -> Result[Bytes, Bytes] {
+                            reserve_tx(mut tx, fault)
+                        },
+                    )
+                },
+            )
         }
         match take admitted {
             Ok(Ok(draft)) => match draft.stage {
@@ -1816,14 +2471,20 @@ pub fn law_call_reserve(c: Clock) -> bool waits {
             _ => return false,
         }
         let short = bound bytes byte_total - 1u64 {
-            serve(mut db, take complete, plan, fault, fn(mut tx, should_fail) -> Result[Bytes,
-                Bytes] {
-                reserve_tx(mut tx, should_fail)
-            })
+            serve(
+                mut db,
+                take complete,
+                plan,
+                fault,
+                fn(mut tx, should_fail) -> Result[Bytes, Bytes] {
+                    reserve_tx(mut tx, should_fail)
+                },
+            )
         }
         match take short {
-            Ok(Error(Before(Full(Allocation(problem)), None))) => if problem.requested !=
-                byte_total || problem.available != byte_total - 1u64 {
+            Ok(
+                Error(Before(Full(Allocation(problem)), None)),
+            ) => if problem.requested != byte_total || problem.available != byte_total - 1u64 {
                 return false
             },
             _ => return false,
@@ -1834,17 +2495,23 @@ pub fn law_call_reserve(c: Clock) -> bool waits {
             return false
         }
         let exact = bound bytes byte_total {
-            serve(mut db, take completion, plan, fault, fn(mut tx, should_fail) -> Result[Bytes,
-                Bytes] {
-                reserve_tx(mut tx, should_fail)
-            })
+            serve(
+                mut db,
+                take completion,
+                plan,
+                fault,
+                fn(mut tx, should_fail) -> Result[Bytes, Bytes] {
+                    reserve_tx(mut tx, should_fail)
+                },
+            )
         }
         match take exact {
             Ok(Ok(Committed(receipt))) if !fault => if receipt.reply != types.key_word(7) {
                 return false
             },
-            Ok(Ok(Failed(take pending_run, Raised(2u32)))) if fault => match conclude(mut db,
-                take pending_run, types.key_word(2), Resident) {
+            Ok(
+                Ok(Failed(take pending_run, Raised(2u32))),
+            ) if fault => match conclude(mut db, take pending_run, types.key_word(2), Resident) {
                 Ok(Committed(receipt)) => if receipt.reply != types.key_word(2) {
                     return false
                 },
@@ -1861,12 +2528,17 @@ pub fn law_call_reserve(c: Clock) -> bool waits {
     // MEM-24: issued cell 8, info flag 8, view cell 136, staged reply cell 40.
     // Option[TxView] is 8 + PageTree 64 + four u64s 32 + two options 32.
     // An 800-byte reply leaves 32 of 1024. Its stored row needs round8(52 + 800) = 856.
-    let kept_inside = match serve(mut db, take complete, small, (), fn(mut tx, unused_env) ->
-        Result[Bytes, Bytes] {
-        let mut output: Bytes = list.with_capacity(800)
-        list.fill(mut output, 800, 7u8)
-        Ok(take output)
-    }) {
+    let kept_inside = match serve(
+        mut db,
+        take complete,
+        small,
+        (),
+        fn(mut tx, unused_env) -> Result[Bytes, Bytes] {
+            let mut output: Bytes = list.with_capacity(800)
+            list.fill(mut output, 800, 7u8)
+            Ok(take output)
+        },
+    ) {
         Ok(Failed(_, OutOfBytes(problem))) => problem.requested == 856 && problem.available == 32,
         _ => false,
     }
@@ -1880,21 +2552,37 @@ fn reserve_pinned_data(mut db: Db, t: Table[u64, u64], rows: u64) -> () {
     result.unwrap(format.le(mut raw, 0, 2))
     result.unwrap(format.le(mut raw, 1, 8))
     for i in 0u64 .. rows {
-        list.push(mut input, page_layout.Row(key: types.key_word(i),
-            value: result.unwrap(failure_result_from_rep(types.copied(raw))), charge: 94))
+        list.push(
+            mut input,
+            page_layout.Row(
+                key: types.key_word(i),
+                value: result.unwrap(failure_result_from_rep(types.copied(raw))),
+                charge: 94,
+            ),
+        )
     }
-    result.unwrap(pages.edit_head_collection_with_stamp(mut db.holders, 0, scoped fn(
-        mut tree: pages.PageTree, mut stamp: u64) -> Result[(), Error] {
-        failure_result_from_rep(catalog.bulk_store_collection(mut tree, t.id, 1, input, mut stamp))
-    }))
+    result
+        .unwrap(pages.edit_head_collection_with_stamp(
+        mut db.holders,
+        0,
+        scoped fn(mut tree: pages.PageTree, mut stamp: u64) -> Result[(), Error] {
+            failure_result_from_rep(catalog.bulk_store_collection(
+                mut tree,
+                t.id,
+                1,
+                input,
+                mut stamp,
+            ))
+        },
+    ))
     db.accounting.resident = pages.one_page_account(pages.holder_heads(db.holders)[0].roots)
 }
 
 fn reserve_settles_pin(c: Clock, rows: u64, plan: Plan) -> bool waits {
     let mut db = test_db(c, 1073741824)
     let mut d = result.unwrap(declare(db, Migrate))
-    let declared = result.unwrap(
-        declare_table(mut d, "rows", std.codec.key_u64(), std.codec.of_u64()))
+    let declared = result
+        .unwrap(declare_table(mut d, "rows", std.codec.key_u64(), std.codec.of_u64()))
     let source = result.unwrap(finish(mut d, take declared))
     let _ = result.unwrap(seal(mut db, take d))
     reserve_pinned_data(mut db, source, rows)
@@ -1909,8 +2597,10 @@ fn reserve_settles_pin(c: Clock, rows: u64, plan: Plan) -> bool waits {
     }
     let label = types.key_word(47)
     let request = request_digest(label, label)
-    let stream = StreamKey(caller: Caller(issuer: 2u8, subject: take label),
-        id: StreamId(t: keyed_time(db), n: 0u64))
+    let stream = StreamKey(
+        caller: Caller(issuer: 2u8, subject: take label),
+        id: StreamId(t: keyed_time(db), n: 0u64),
+    )
     let admission = result.unwrap(admit(mut db, stream, 0, request))
     let Admitted(take complete) = take admission else {
         return false
@@ -1927,10 +2617,18 @@ fn reserve_settles_pin(c: Clock, rows: u64, plan: Plan) -> bool waits {
     let ci = next_call_info(db)
     let no_pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]] = map.new()
     let short = bound steps grant.steps {
-        metered_draft(db, complete, ci, plan, grant, None, no_pins, fn(mut tx: Tx) -> Result[Bytes,
-            Bytes] {
-            Ok(types.key_word(7))
-        })
+        metered_draft(
+            db,
+            complete,
+            ci,
+            plan,
+            grant,
+            None,
+            no_pins,
+            fn(mut tx: Tx) -> Result[Bytes, Bytes] {
+                Ok(types.key_word(7))
+            },
+        )
     }
     match take short {
         Ok(Error(DraftStopped(OutOfSteps(used)))) => if used != grant.steps {
@@ -1938,11 +2636,20 @@ fn reserve_settles_pin(c: Clock, rows: u64, plan: Plan) -> bool waits {
         },
         _ => return false,
     }
-    match serve(mut db, take complete, plan, (), fn(mut tx, unused_env) -> Result[Bytes, Bytes] {
-        Ok(types.key_word(7))
-    }) {
-        Ok(Committed(receipt)) => receipt.reply == types.key_word(7) && accounts(db).exact &&
-            db.accounting.checkpointed == cut + 1,
+    match serve(
+        mut db,
+        take complete,
+        plan,
+        (),
+        fn(mut tx, unused_env) -> Result[Bytes, Bytes] {
+            Ok(types.key_word(7))
+        },
+    ) {
+        Ok(
+            Committed(receipt),
+        ) => receipt.reply == types.key_word(7)
+            && accounts(db).exact
+            && db.accounting.checkpointed == cut + 1,
         _ => false,
     }
 }
@@ -1958,6 +2665,11 @@ type Stage[R, A] = txn.Stage[Ran[R, A], Outcome[R, A], Error]
 type Finished[R, A] = txn.Finished[R, A, Outcome[R, A], Error]
 
 fn publish_row[V](id: u32, registered: Readers[V], c: Change) -> Result[Option[Bytes], Error] {
-    failure_result_from_rep(
-        txn.publish_row(id, registered.codec, registered.current, registered.older, c.value))
+    failure_result_from_rep(txn.publish_row(
+        id,
+        registered.codec,
+        registered.current,
+        registered.older,
+        c.value,
+    ))
 }

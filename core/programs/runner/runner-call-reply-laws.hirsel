@@ -3,8 +3,12 @@ type ReplyLawInput: codec {
 }
 
 // The encoded Result tag and Bytes count cost 8 bytes before the body.
-fn reply_law_write(mut tx: store.Tx, h: W3cHandles, caller: Caller, take input: ReplyLawInput) ->
-    Result[Bytes, u32] {
+fn reply_law_write(
+    mut tx: store.Tx,
+    h: W3cHandles,
+    caller: Caller,
+    take input: ReplyLawInput,
+) -> Result[Bytes, u32] {
     let _ = w3c_put(mut tx, h, caller, input.body)?
     // A page fills its declared room, or crosses it by the requested extra byte.
     let body: u32 = int.narrow(reply_room(tx) - 8)
@@ -37,10 +41,13 @@ fn reply_law_outcome(outcome: Outcome, success: bool) {
         let Returned(payload) = view outcome else {
             fail("fitting reply refused")
         }
-        let decoded = result.unwrap(std.codec.decode((std.codec.of() : std.codec.Codec[Result[Bytes,
-            u32]]), payload))
-        if list.len(payload) != 288 || result.unwrap(take decoded) != result.unwrap(w3c_bytes(
-            280)) {
+        let decoded = result
+            .unwrap(std.codec.decode(
+            (std.codec.of() : std.codec.Codec[Result[Bytes, u32]]),
+            payload,
+        ))
+        if list.len(payload) != 288
+            || result.unwrap(take decoded) != result.unwrap(w3c_bytes(280)) {
             fail("fitting reply changed")
         }
     } else if let Failed(ReplyMax(over)) = outcome {
@@ -71,8 +78,8 @@ fn reply_law_calls(mut rig: W3cRig, stream: u32, retry: bool) -> () waits {
             reply_law_outcome(answers[0].outcome, ok)
         }
         let read = result.unwrap(store.reader(rig.head.db, 0))
-        if result.unwrap(store.get(read, store.snapshot(rig.head.db), rig.head.h.data, 0)) != Some(
-            280u32) {
+        if result.unwrap(store.get(read, store.snapshot(rig.head.db), rig.head.h.data, 0))
+            != Some(280u32) {
             fail("reply bound failed to roll back data")
         }
     }
@@ -97,35 +104,71 @@ fn reply_law_granted(unused: (), caller: Caller, take count: u32) -> Result[Byte
     w3c_bytes(count)
 }
 
-fn reply_law_via(mut tx: store.Tx, h: W3cHandles, caller: Caller, take input: ReplyLawInput,
-    unused: ()) -> Result[Bytes, u32] {
+fn reply_law_via(
+    mut tx: store.Tx,
+    h: W3cHandles,
+    caller: Caller,
+    take input: ReplyLawInput,
+    unused: (),
+) -> Result[Bytes, u32] {
     reply_law_write(mut tx, h, caller, take input)
 }
 
-fn reply_law_part(mut tx: store.Tx, h: W3cHandles, caller: Caller, boot: u64, session: (),
-    take input: ReplyLawInput) -> Result[Bytes, u32] {
+fn reply_law_part(
+    mut tx: store.Tx,
+    h: W3cHandles,
+    caller: Caller,
+    boot: u64,
+    session: (),
+    take input: ReplyLawInput,
+) -> Result[Bytes, u32] {
     reply_law_write(mut tx, h, caller, take input)
 }
 
-fn reply_law_via_part(mut tx: store.Tx, h: W3cHandles, caller: Caller, boot: u64, session: (),
-    take input: ReplyLawInput, unused: ()) -> Result[Bytes, u32] {
+fn reply_law_via_part(
+    mut tx: store.Tx,
+    h: W3cHandles,
+    caller: Caller,
+    boot: u64,
+    session: (),
+    take input: ReplyLawInput,
+    unused: (),
+) -> Result[Bytes, u32] {
     reply_law_write(mut tx, h, caller, take input)
 }
 
-fn reply_law_emit(mut tx: EventTx, h: W3cHandles, caller: Caller, take input: ReplyLawInput) ->
-    Result[Bytes, u32] {
-    with_rows(mut tx, scoped fn(mut rows: store.Tx) -> Result[Bytes, u32] {
-        reply_law_write(mut rows, h, caller, clone(input))
-    })
+fn reply_law_emit(
+    mut tx: EventTx,
+    h: W3cHandles,
+    caller: Caller,
+    take input: ReplyLawInput,
+) -> Result[Bytes, u32] {
+    with_rows(
+        mut tx,
+        scoped fn(mut rows: store.Tx) -> Result[Bytes, u32] {
+            reply_law_write(mut rows, h, caller, clone(input))
+        },
+    )
 }
 
-fn reply_law_emit_part(mut tx: EventTx, h: W3cHandles, caller: Caller, boot: u64, session: (),
-    take input: ReplyLawInput) -> Result[Bytes, u32] {
+fn reply_law_emit_part(
+    mut tx: EventTx,
+    h: W3cHandles,
+    caller: Caller,
+    boot: u64,
+    session: (),
+    take input: ReplyLawInput,
+) -> Result[Bytes, u32] {
     reply_law_emit(mut tx, h, caller, take input)
 }
 
-fn reply_law_fenced(mut tx: store.Tx, h: W3cHandles, attempt: triggers.Attempt, take count: u32,
-    unused: ()) -> Result[Bytes, store.Error] {
+fn reply_law_fenced(
+    mut tx: store.Tx,
+    h: W3cHandles,
+    attempt: triggers.Attempt,
+    take count: u32,
+    unused: (),
+) -> Result[Bytes, store.Error] {
     store.put(mut tx, h.data, 0, count)?
     let body: u32 = int.narrow(reply_room(tx) - 4)
     Ok(w3c_bytes(body + (count - 284u32)) ?=> |c| Full(Allocation(c)))
@@ -134,28 +177,69 @@ fn reply_law_fenced(mut tx: store.Tx, h: W3cHandles, attempt: triggers.Attempt, 
 fn reply_law_forms(mut r: Registry[(), W3cHandles]) -> Result[(), RegisterError] {
     compute(mut r, code.describe(reply_law_compute), 65536, DEFAULT_STEPS)?
     granted(mut r, code.describe(reply_law_granted), 65536, DEFAULT_STEPS)?
-    transact_via_recovered(mut r, code.describe(reply_law_via), (), reply_law_via, 65536,
-        DEFAULT_STEPS)?
-    transact_via_unrecovered(mut r, code.describe(reply_law_via), (), reply_law_via, 65536,
-        DEFAULT_STEPS)?
+    transact_via_recovered(
+        mut r,
+        code.describe(reply_law_via),
+        (),
+        reply_law_via,
+        65536,
+        DEFAULT_STEPS,
+    )?
+    transact_via_unrecovered(
+        mut r,
+        code.describe(reply_law_via),
+        (),
+        reply_law_via,
+        65536,
+        DEFAULT_STEPS,
+    )?
     transact_participating(mut r, code.describe(reply_law_part), 65536, DEFAULT_STEPS)?
-    transact_via_participating(mut r, code.describe(reply_law_via_part), (), reply_law_via_part,
-        65536, DEFAULT_STEPS)?
+    transact_via_participating(
+        mut r,
+        code.describe(reply_law_via_part),
+        (),
+        reply_law_via_part,
+        65536,
+        DEFAULT_STEPS,
+    )?
     let limits = EventLimits(count: 1, byte_count: 128)
     transact_emitting_recovered(mut r, code.describe(reply_law_emit), limits, 65536, DEFAULT_STEPS)?
-    transact_emitting_unrecovered(mut r, code.describe(reply_law_emit), limits, 65536,
-        DEFAULT_STEPS)?
-    transact_emitting_participating(mut r, code.describe(reply_law_emit_part), limits, 65536,
-        DEFAULT_STEPS)?
-    register_attempt(mut r, code.describe(reply_law_fenced), (), reply_law_fenced, 65536,
-        DEFAULT_STEPS)
+    transact_emitting_unrecovered(
+        mut r,
+        code.describe(reply_law_emit),
+        limits,
+        65536,
+        DEFAULT_STEPS,
+    )?
+    transact_emitting_participating(
+        mut r,
+        code.describe(reply_law_emit_part),
+        limits,
+        65536,
+        DEFAULT_STEPS,
+    )?
+    register_attempt(
+        mut r,
+        code.describe(reply_law_fenced),
+        (),
+        reply_law_fenced,
+        65536,
+        DEFAULT_STEPS,
+    )
 }
 
 fn reply_law_priced_slots(mut rig: W3cRig) {
     let mut wants: List[Want] = list.new()
     for row in rig.head.r.t.exported {
-        list.push(mut wants, Want(identity: clone(row.described.identity), args_fp: row.args_fp,
-            result_fp: row.result_fp, recovery: row.described.recovery))
+        list.push(
+            mut wants,
+            Want(
+                identity: clone(row.described.identity),
+                args_fp: row.args_fp,
+                result_fp: row.result_fp,
+                recovery: row.described.recovery,
+            ),
+        )
     }
     let saved = replace(mut rig.owner.seat.handshake, Binding(take wants))
     let negotiated = result.unwrap(wire_accept_hello(mut rig.owner, rig.head.r, law_caller(1)))
@@ -176,8 +260,8 @@ fn reply_law_priced_slots(mut rig: W3cRig) {
         if !credit_arrived(mut book, epoch, item) || book.backing != 228 + 8192 + 80 {
             fail("unspent call credit did not cover the negotiated maximum")
         }
-        if credit_price_slot(mut book, epoch, int.narrow(i)) != expected || book.backing != 228 +
-            expected + 80 {
+        if credit_price_slot(mut book, epoch, int.narrow(i)) != expected
+            || book.backing != 228 + expected + 80 {
             fail("wrong backing for registered slot")
         }
         credit_finished(mut book, epoch, item, expected)
@@ -192,8 +276,9 @@ fn reply_law_plain(outcome: Outcome, count: u32) {
         let Returned(raw) = view outcome else {
             fail("fitting plain reply refused")
         }
-        if list.len(raw) != 288 || result.unwrap(std.codec.decode(std.codec.of_bytes(), raw)) !=
-            result.unwrap(w3c_bytes(count)) {
+        if list.len(raw) != 288
+            || result.unwrap(std.codec.decode(std.codec.of_bytes(), raw))
+                != result.unwrap(w3c_bytes(count)) {
             fail("plain reply changed")
         }
     } else {
@@ -201,19 +286,32 @@ fn reply_law_plain(outcome: Outcome, count: u32) {
     }
 }
 
-fn reply_law_pending[A: codec + inert](mut db: store.Db, tables: triggers.Tables,
-    target: triggers.Entry[A], arg: A) -> triggers.Pending waits {
+fn reply_law_pending[A: codec + inert](
+    mut db: store.Db,
+    tables: triggers.Tables,
+    target: triggers.Entry[A],
+    arg: A,
+) -> triggers.Pending waits {
     let mut entries = triggers.empty_entries()
     result.unwrap(triggers.allow(mut entries, target))
-    let ran = store.run(mut db, None, (store.copy_env(tables), store.copy_env(entries),
-        store.copy_env(target), store.copy_env(arg)), fn(mut tx, env) -> Result[triggers.Id,
-        triggers.Error] {
-        triggers.write(mut tx, env.0, env.1, env.2, env.3, AfterCommit)
-    })
+    let ran = store.run(
+        mut db,
+        None,
+        (
+            store.copy_env(tables),
+            store.copy_env(entries),
+            store.copy_env(target),
+            store.copy_env(arg),
+        ),
+        fn(mut tx, env) -> Result[triggers.Id, triggers.Error] {
+            triggers.write(mut tx, env.0, env.1, env.2, env.3, AfterCommit)
+        },
+    )
     let written = result.unwrap(trigger_commit(take ran))
     let reader = result.unwrap(store.reader(db, 0))
-    option.unwrap(
-        result.unwrap(triggers.pending_at(reader, store.snapshot(db), tables, written.value)))
+    option
+        .unwrap(result
+        .unwrap(triggers.pending_at(reader, store.snapshot(db), tables, written.value)))
 }
 
 fn reply_law_keyed(mut rig: W3cRig) waits {
@@ -224,12 +322,31 @@ fn reply_law_keyed(mut rig: W3cRig) waits {
         string.push(mut path, name)
         let mut fields: List[FieldSource] = list.new()
         list.push(mut fields, FieldSource(field: "body", source: Body))
-        let binding = HttpBinding(op: string.from(name), method: Post, path: take path,
-            entry: clone(entry), fields: take fields, mode: Keyed, ok_status: 200,
-            error_status: 422, body_max: 65536, arg_max: 4, deadline_ms: 1000, steps: DEFAULT_STEPS)
-        result.unwrap(bind_keyed(mut rig.head.r, take binding, KeyedRule(
-            claim: keyed_http_law_claim(), retention_ms: 60000, keys_max: 4,
-            principal_keys_max: 4)))
+        let binding = HttpBinding(
+            op: string.from(name),
+            method: Post,
+            path: take path,
+            entry: clone(entry),
+            fields: take fields,
+            mode: Keyed,
+            ok_status: 200,
+            error_status: 422,
+            body_max: 65536,
+            arg_max: 4,
+            deadline_ms: 1000,
+            steps: DEFAULT_STEPS,
+        )
+        result
+            .unwrap(bind_keyed(
+            mut rig.head.r,
+            take binding,
+            KeyedRule(
+                claim: keyed_http_law_claim(),
+                retention_ms: 60000,
+                keys_max: 4,
+                principal_keys_max: 4,
+            ),
+        ))
         list.push(mut names, string.from(name))
         let declared = option.unwrap(map.get(rig.head.r.t.keyed, string.as_bytes(name)))
         let Some(policy) = view declared.policy else {
@@ -240,25 +357,38 @@ fn reply_law_keyed(mut rig: W3cRig) waits {
         }
         for count in [280u32, 281u32] {
             let raw = w3c_arg(count)
-            let claim = store.ClaimKey(op: clone(string.as_bytes(name)), caller: law_caller(1),
+            let claim = store.ClaimKey(
+                op: clone(string.as_bytes(name)),
+                caller: law_caller(1),
                 key: if count == 280 {
-                b"fits"
-            } else {
-                b"exceeds"
-            })
-            let Accepted(_) = result.unwrap(admit_runner_claim(mut rig.head.db, claim,
-                store.request_digest(entry, raw), raw, clone(declared.policy))) else {
+                    b"fits"
+                } else {
+                    b"exceeds"
+                },
+            )
+            let Accepted(
+                _,
+            ) = result
+                .unwrap(admit_runner_claim(
+                mut rig.head.db,
+                claim,
+                store.request_digest(entry, raw),
+                raw,
+                clone(declared.policy),
+            )) else {
                 fail("keyed admission")
             }
         }
     }
-    rig.head.recovery = result.unwrap(
-        startup_claims(mut rig.head.db, rig.head.r, operator.defaults()))
+    rig
+        .head
+        .recovery = result.unwrap(startup_claims(mut rig.head.db, rig.head.r, operator.defaults()))
     for _ in 0u64 .. 6u64 {
         result.unwrap(advance_recovery(mut rig.head))
         result.unwrap(gate(mut rig.head))
-        let Command(Released(_)) = result.unwrap(channel.try_receive(plain_messages(
-            rig.releases))) else {
+        let Command(
+            Released(_),
+        ) = result.unwrap(channel.try_receive(plain_messages(rig.releases))) else {
             fail("keyed settlement was not published")
         }
     }
@@ -270,14 +400,25 @@ fn reply_law_keyed(mut rig: W3cRig) waits {
         }
         for count in [280u32, 281u32] {
             let raw = w3c_arg(count)
-            let claim = store.ClaimKey(op: clone(string.as_bytes(name)), caller: law_caller(1),
+            let claim = store.ClaimKey(
+                op: clone(string.as_bytes(name)),
+                caller: law_caller(1),
                 key: if count == 280 {
-                b"fits"
-            } else {
-                b"exceeds"
-            })
-            let Duplicate(answer) = result.unwrap(admit_runner_claim(mut rig.head.db, claim,
-                store.request_digest(policy.entry, raw), raw, None)) else {
+                    b"fits"
+                } else {
+                    b"exceeds"
+                },
+            )
+            let Duplicate(
+                answer,
+            ) = result
+                .unwrap(admit_runner_claim(
+                mut rig.head.db,
+                claim,
+                store.request_digest(policy.entry, raw),
+                raw,
+                None,
+            )) else {
                 fail("missing keyed reply")
             }
             reply_law_outcome(result.unwrap(std.codec.decode(codec, answer)), count == 280)
@@ -288,35 +429,63 @@ fn reply_law_keyed(mut rig: W3cRig) waits {
 fn reply_law_http(mut rig: W3cRig, net: Net, clock: Clock, random: Random, tasks: Tasks) waits {
     let (to, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     let cfg = RelayConfig(http_max: 1, sends_max: 1, positions_max: 1, arg_max: HTTP_LAW_ARG_MAX)
-    let (take endpoint, take relaying) = result.unwrap(
-        start_relay(rig.head.r, to, rig.head.out, clock, tasks, cfg))
-    let Command(RelayJoined(take reserved)) = result.unwrap(
-        channel.receive(plain_messages(rig.releases))) else {
+    let (
+        take endpoint,
+        take relaying,
+    ) = result.unwrap(start_relay(rig.head.r, to, rig.head.out, clock, tasks, cfg))
+    let Command(
+        RelayJoined(take reserved),
+    ) = result.unwrap(channel.receive(plain_messages(rig.releases))) else {
         fail("reply law relay did not join")
     }
     let mut tells = take reserved
     let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0), 8u16))
-    let serving = task.spawn(tasks, bytes 4194304u64, (take listener, take endpoint, clock, random,
-        tasks), fn(take args: (Listener, Relay, Clock, Random, Tasks)) waits {
-        let (take incoming, take relay, time, rng, jobs) = take args
-        http_law_serve_raw(take incoming, time, rng, jobs, relay, code.describe(reply_law_place))
-    })
+    let serving = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        (take listener, take endpoint, clock, random, tasks),
+        fn(take args: (Listener, Relay, Clock, Random, Tasks)) waits {
+            let (take incoming, take relay, time, rng, jobs) = take args
+            http_law_serve_raw(
+                take incoming,
+                time,
+                rng,
+                jobs,
+                relay,
+                code.describe(reply_law_place),
+            )
+        },
+    )
     for count in [280u32, 281u32] {
         let stream = w3c_stream(rig, 20000u32 + count)
-        let client = task.spawn(tasks, bytes 1048576u64, (net, clock, address, stream, count), fn(
-            take request: (Net, Clock, Addr, store.StreamId, u32)) -> Outcome waits {
-            let reply = http_law_post(request.0, request.1, request.2, "/run",
-                http_law_credential(), request.3, 0, w3c_arg(request.4), 10000u32)
-            let HttpLawReply(outcome: take answer, ..) = take reply
-            option.unwrap(take answer)
-        })
+        let client = task.spawn(
+            tasks,
+            bytes 1048576u64,
+            (net, clock, address, stream, count),
+            fn(take request: (Net, Clock, Addr, store.StreamId, u32)) -> Outcome waits {
+                let reply = http_law_post(
+                    request.0,
+                    request.1,
+                    request.2,
+                    "/run",
+                    http_law_credential(),
+                    request.3,
+                    0,
+                    w3c_arg(request.4),
+                    10000u32,
+                )
+                let HttpLawReply(outcome: take answer, ..) = take reply
+                option.unwrap(take answer)
+            },
+        )
         let RunRequests(take q) = l15_head_request(requests) else {
             fail("HTTP reply law expected a forwarded request")
         }
         result.unwrap(head_batch(mut rig.head, take q, false, false))
         result.unwrap(gate(mut rig.head))
-        let Command(Released(Release(owed: take answers, ..))) = result.unwrap(
-            channel.receive(plain_messages(rig.releases))) else {
+        let Command(
+            Released(Release(owed: take answers, ..)),
+        ) = result.unwrap(channel.receive(plain_messages(rig.releases))) else {
             fail("HTTP reply law expected a release")
         }
         let mut waiting: List[Replies] = list.new()
@@ -340,8 +509,8 @@ fn reply_law_matrix(mut rig: W3cRig, tables: triggers.Tables, tasks: Tasks) wait
     let granting = http_law_key(rig.head.r.t.exported[6])
     for count in [284u32, 285u32] {
         reply_law_plain(call(rig.head.r, computation, w3c_arg(count)), count)
-        let job = result.unwrap(
-            start(rig.head.r, tasks, (), law_caller(1), granting, w3c_arg(count)))
+        let job = result
+            .unwrap(start(rig.head.r, tasks, (), law_caller(1), granting, w3c_arg(count)))
         reply_law_plain(finish(take job), count)
     }
     for row in 7u64 .. 14u64 {
@@ -363,12 +532,20 @@ fn reply_law_matrix(mut rig: W3cRig, tables: triggers.Tables, tasks: Tasks) wait
         }
     }
     reply_law_keyed(mut rig)
-    let pending = reply_law_pending(mut rig.head.db, tables,
-        result.unwrap(triggers.granted(code.describe(reply_law_granted))), 284u32)
-    let started = store.run(mut rig.head.db, None, (store.copy_env(tables), store.copy_env(
-        pending)), fn(mut tx, env) -> Result[triggers.Started, triggers.Error] {
-        triggers.start(mut tx, env.0, env.1, b"reply-law")
-    })
+    let pending = reply_law_pending(
+        mut rig.head.db,
+        tables,
+        result.unwrap(triggers.granted(code.describe(reply_law_granted))),
+        284u32,
+    )
+    let started = store.run(
+        mut rig.head.db,
+        None,
+        (store.copy_env(tables), store.copy_env(pending)),
+        fn(mut tx, env) -> Result[triggers.Started, triggers.Error] {
+            triggers.start(mut tx, env.0, env.1, b"reply-law")
+        },
+    )
     let Body(active) = result.unwrap(trigger_commit(take started)).value else {
         fail("missing fenced attempt")
     }
@@ -389,16 +566,25 @@ fn reply_law_matrix(mut rig: W3cRig, tables: triggers.Tables, tasks: Tasks) wait
                     281u32
                 }
             }
-            let got = result.unwrap(result.unwrap(
-                trigger_effect(mut rig.head, tables, law_caller(1), active, key, w3c_arg(count))))
+            let got = result
+                .unwrap(result
+                .unwrap(trigger_effect(
+                mut rig.head,
+                tables,
+                law_caller(1),
+                active,
+                key,
+                w3c_arg(count),
+            )))
             if row == 14 {
                 reply_law_plain(got, count)
             } else {
                 reply_law_outcome(got, ok)
             }
             if ok {
-                let Command(Released(_)) = result.unwrap(
-                    channel.try_receive(plain_messages(rig.releases))) else {
+                let Command(
+                    Released(_),
+                ) = result.unwrap(channel.try_receive(plain_messages(rig.releases))) else {
                     fail("missing fenced commit release")
                 }
             }
@@ -407,21 +593,36 @@ fn reply_law_matrix(mut rig: W3cRig, tables: triggers.Tables, tasks: Tasks) wait
     for row in [3u64, 4u64, 7u64, 8u64, 11u64, 12u64] {
         let key = http_law_key(rig.head.r.t.exported[row])
         for count in [280u32, 281u32] {
-            let p = reply_law_pending(mut rig.head.db, tables,
+            let p = reply_law_pending(
+                mut rig.head.db,
+                tables,
                 result.unwrap(triggers.transact(code.describe(reply_law_write))),
-                ReplyLawInput(body: count))
+                ReplyLawInput(body: count),
+            )
             let got = match registered_entry(rig.head.r, key) {
                 Some(Checked(Transact(_, s, _, go))) => {
                     let handles = arc.share(rig.head.h)
-                    store.run_draft_scoped(mut rig.head.db, Some(s), scoped fn(
-                        mut draft: store.BodyDraft, writes: store.WriteIndexes) -> Result[
-                        TriggerSettlement, TriggerBodyError] {
-                        (go.trigger)(mut draft, writes, handles, law_caller(1), tables, p)
-                    })
+                    store.run_draft_scoped(
+                        mut rig.head.db,
+                        Some(s),
+                        scoped fn(
+                            mut draft: store.BodyDraft,
+                            writes: store.WriteIndexes,
+                        ) -> Result[TriggerSettlement, TriggerBodyError] {
+                            (go.trigger)(mut draft, writes, handles, law_caller(1), tables, p)
+                        },
+                    )
                 },
                 Some(WriterOwned(Emitting(_, _, go))) => {
-                    let ran = result.unwrap((go.trigger)(mut rig.head.db, writer_directory(go),
-                        rig.head.h, law_caller(1), tables, p))
+                    let ran = result
+                        .unwrap((go.trigger)(
+                        mut rig.head.db,
+                        writer_directory(go),
+                        rig.head.h,
+                        law_caller(1),
+                        tables,
+                        p,
+                    ))
                     let mut emitted: Option[(store.Snapshot, Arc[Emission])] = None
                     Ok(unpack_event_local(take ran, store.snapshot(rig.head.db), mut emitted))
                 },
@@ -431,9 +632,14 @@ fn reply_law_matrix(mut rig: W3cRig, tables: triggers.Tables, tasks: Tasks) wait
                 if let Ok(Committed(_)) = got {} else {
                     fail("fitting trigger reply refused")
                 }
-                let terminal = option.unwrap(result.unwrap(triggers.outcome(
-                    result.unwrap(store.reader(rig.head.db, 0)), store.snapshot(rig.head.db),
-                    tables, triggers.pending_id(p))))
+                let terminal = option
+                    .unwrap(result
+                    .unwrap(triggers.outcome(
+                    result.unwrap(store.reader(rig.head.db, 0)),
+                    store.snapshot(rig.head.db),
+                    tables,
+                    triggers.pending_id(p),
+                )))
                 let Returned(body) = view terminal else {
                     fail("trigger failed")
                 }
@@ -441,8 +647,8 @@ fn reply_law_matrix(mut rig: W3cRig, tables: triggers.Tables, tasks: Tasks) wait
             } else if let Ok(Aborted(store.Undone(value: Retry, ..))) = got {
                 let read = result.unwrap(store.reader(rig.head.db, 0))
                 let snap = store.snapshot(rig.head.db)
-                if let None = result.unwrap(
-                    triggers.pending_at(read, snap, tables, triggers.pending_id(p))) {
+                if let None = result
+                    .unwrap(triggers.pending_at(read, snap, tables, triggers.pending_id(p))) {
                     fail("oversized trigger reply settled pending work")
                 }
                 if result.unwrap(store.get(read, snap, rig.head.h.data, 0)) != Some(280u32) {
@@ -455,30 +661,60 @@ fn reply_law_matrix(mut rig: W3cRig, tables: triggers.Tables, tasks: Tasks) wait
     }
 }
 
-fn reply_law_lower(mut reg: Registry[(), (store.Table[u64, u32], triggers.Tables)]) -> Result[(),
-    RegisterError] {
-    use_trigger_tables(mut reg, fn(h: (store.Table[u64, u32], triggers.Tables)) -> triggers.Tables {
-        clone(h.1)
-    })
-    with_reply_max(mut reg, 300, scoped fn(mut lower: Registry[(), (store.Table[u64, u32],
-        triggers.Tables)]) -> Result[(), RegisterError] {
-        transact_via_recovered(mut lower, code.describe(reply_law_write), (), fn(mut tx: store.Tx,
-            h: (store.Table[u64, u32], triggers.Tables), caller: Caller, take input: ReplyLawInput,
-            unused: ()) -> Result[Bytes, u32] {
-            reply_law_write(mut tx, W3cHandles(data: clone(h.0)), caller, take input)
-        }, 65536, DEFAULT_STEPS)
-    })
+fn reply_law_lower(
+    mut reg: Registry[(), (store.Table[u64, u32], triggers.Tables)],
+) -> Result[(), RegisterError] {
+    use_trigger_tables(
+        mut reg,
+        fn(h: (store.Table[u64, u32], triggers.Tables)) -> triggers.Tables {
+            clone(h.1)
+        },
+    )
+    with_reply_max(
+        mut reg,
+        300,
+        scoped fn(
+            mut lower: Registry[(), (store.Table[u64, u32], triggers.Tables)],
+        ) -> Result[(), RegisterError] {
+            transact_via_recovered(
+                mut lower,
+                code.describe(reply_law_write),
+                (),
+                fn(
+                    mut tx: store.Tx,
+                    h: (store.Table[u64, u32], triggers.Tables),
+                    caller: Caller,
+                    take input: ReplyLawInput,
+                    unused: (),
+                ) -> Result[Bytes, u32] {
+                    reply_law_write(mut tx, W3cHandles(data: clone(h.0)), caller, take input)
+                },
+                65536,
+                DEFAULT_STEPS,
+            )
+        },
+    )
 }
 
 fn reply_law_redeploy(mut rig: W3cRig, tasks: Tasks, mut wall: ClockHand) waits {
     let key = http_law_key(rig.head.r.t.exported[3])
-    let Error(ReplyBoundOwed(stream_debt)) = head_prepare(mut rig.head.db, Install(fate.none()),
-        false, code.describe(reply_law_lower), code.describe(argument_schema), 16777216,
-        tasks) else {
+    let Error(
+        ReplyBoundOwed(stream_debt),
+    ) = head_prepare(
+        mut rig.head.db,
+        Install(fate.none()),
+        false,
+        code.describe(reply_law_lower),
+        code.describe(argument_schema),
+        16777216,
+        tasks,
+    ) else {
         fail("install ignored an outstanding stream reply")
     }
-    if stream_debt.entry != key || stream_debt.proposed != 300 || stream_debt.owed != 320 ||
-        stream_debt.clears_at != Some(rig.t + 100) {
+    if stream_debt.entry != key
+        || stream_debt.proposed != 300
+        || stream_debt.owed != 320
+        || stream_debt.clears_at != Some(rig.t + 100) {
         fail("wrong stream obligation")
     }
     let mut policy = recovery_law_policy()
@@ -486,8 +722,16 @@ fn reply_law_redeploy(mut rig: W3cRig, tasks: Tasks, mut wall: ClockHand) waits 
     policy.retention_ms = 200
     policy.reply_max = 310 - DONE_POSITION_BYTES
     let claim = argument_claim_key(1)
-    let Accepted(take complete) = result.unwrap(admit_runner_claim(mut rig.head.db, claim,
-        store.request_digest(key, b"arg"), b"arg", Some(take policy))) else {
+    let Accepted(
+        take complete,
+    ) = result
+        .unwrap(admit_runner_claim(
+        mut rig.head.db,
+        claim,
+        store.request_digest(key, b"arg"),
+        b"arg",
+        Some(take policy),
+    )) else {
         fail("claim admission")
     }
     let small = result.unwrap(encode_runner_reply(Returned(b"small")))
@@ -496,8 +740,17 @@ fn reply_law_redeploy(mut rig: W3cRig, tasks: Tasks, mut wall: ClockHand) waits 
     // The streams age first. Even a short keyed reply still carries its admission declaration.
     for age in [0u64, 100u64, 199u64] {
         clock.set_wall(mut wall, rig.t + age)
-        let Error(ReplyBoundOwed(debt)) = head_prepare(mut rig.head.db, Install(fate.none()), false,
-            code.describe(reply_law_lower), code.describe(argument_schema), 16777216, tasks) else {
+        let Error(
+            ReplyBoundOwed(debt),
+        ) = head_prepare(
+            mut rig.head.db,
+            Install(fate.none()),
+            false,
+            code.describe(reply_law_lower),
+            code.describe(argument_schema),
+            16777216,
+            tasks,
+        ) else {
             fail("install lowered the bound of an owed reply")
         }
         let expected = if age < 100 {
@@ -505,38 +758,78 @@ fn reply_law_redeploy(mut rig: W3cRig, tasks: Tasks, mut wall: ClockHand) waits 
         } else {
             310u64
         }
-        if debt.entry != key || debt.proposed != 300 || debt.owed != expected || debt.clears_at !=
-            Some(rig.t + 200) || store.main_commit_version(rig.head.db) != version {
+        if debt.entry != key
+            || debt.proposed != 300
+            || debt.owed != expected
+            || debt.clears_at != Some(rig.t + 200)
+            || store.main_commit_version(rig.head.db) != version {
             fail("wrong retained bound, expiry or activation")
         }
     }
     clock.set_wall(mut wall, rig.t + 200)
-    let (take installed, _, _) = result.unwrap(head_prepare(mut rig.head.db, Install(fate.none()),
-        false, code.describe(reply_law_lower), code.describe(argument_schema), 16777216, tasks))
+    let (
+        take installed,
+        _,
+        _,
+    ) = result
+        .unwrap(head_prepare(
+        mut rig.head.db,
+        Install(fate.none()),
+        false,
+        code.describe(reply_law_lower),
+        code.describe(argument_schema),
+        16777216,
+        tasks,
+    ))
     if entry_reply_max(installed, key) != 300 {
         fail("lowered declaration missing")
     }
     clock.set_wall(mut wall, rig.t)
     let stream = store.StreamKey(caller: law_caller(1), id: w3c_stream(rig, 280))
-    if let Ok(HistoryUnavailable) = store.admit(mut rig.head.db, stream, 0,
-        store.request_digest(key, w3c_arg(280))) {} else {
+    if let Ok(
+        HistoryUnavailable,
+    ) = store.admit(mut rig.head.db, stream, 0, store.request_digest(key, w3c_arg(280))) {} else {
         fail("install revived expired stream reply")
     }
-    if let Ok(MissingClaim) = admit_runner_claim(mut rig.head.db, claim,
-        store.request_digest(key, b"arg"), b"arg", None) {} else {
+    if let Ok(
+        MissingClaim,
+    ) = admit_runner_claim(
+        mut rig.head.db,
+        claim,
+        store.request_digest(key, b"arg"),
+        b"arg",
+        None,
+    ) {} else {
         fail("install revived expired keyed reply")
     }
 }
 
-pub fn law_call_reply_bounds(tasks: Tasks, clock: Clock, random: Random, net: Net,
-    trace_sink: Telemetry) -> bool waits {
+pub fn law_call_reply_bounds(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    net: Net,
+    trace_sink: Telemetry,
+) -> bool waits {
     // The provided network is live until the simulated crash reaches quiescence.
-    let mut matrix_db = result.unwrap(store.memory(clock, random,
-        store.writer_opening(Memory, 201326592, store.default_settings())))
-    let (matrix_data, matrix_tables) = result.unwrap(
-        store.bind_declaration(mut matrix_db, Migrate, argument_schema))
-    let mut matrix_rig = w3c_rig_with_data(take matrix_db, take matrix_data, tasks, clock, random,
-        trace_sink)
+    let mut matrix_db = result
+        .unwrap(store.memory(
+        clock,
+        random,
+        store.writer_opening(Memory, 201326592, store.default_settings()),
+    ))
+    let (
+        matrix_data,
+        matrix_tables,
+    ) = result.unwrap(store.bind_declaration(mut matrix_db, Migrate, argument_schema))
+    let mut matrix_rig = w3c_rig_with_data(
+        take matrix_db,
+        take matrix_data,
+        tasks,
+        clock,
+        random,
+        trace_sink,
+    )
     reply_law_install(mut matrix_rig)
     reply_law_http(mut matrix_rig, net, clock, random, tasks)
     reply_law_matrix(mut matrix_rig, matrix_tables, tasks)
@@ -574,8 +867,13 @@ pub fn law_call_reply_bounds(tasks: Tasks, clock: Clock, random: Random, net: Ne
 }
 
 @test
-fn call_reply_bounds(tasks: Tasks, clock: Clock, random: Random, net: Net, trace_sink: Telemetry) ->
-    Result[(), ()] waits {
+fn call_reply_bounds(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     if law_call_reply_bounds(tasks, clock, random, net, trace_sink) {
         Ok(())
     } else {

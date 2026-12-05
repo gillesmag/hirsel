@@ -1,8 +1,10 @@
 fn run(l: Log[u64]) -> Result[Result[u64, Causes], Capacity] {
-    isolate(fn() -> u64 {
-        log.append(l, 7u64)
-        1u64
-    })
+    isolate(
+        fn() -> u64 {
+            log.append(l, 7u64)
+            1u64
+        },
+    )
 }
 
 pub fn case() -> Result[u64, Capacity] {

@@ -10,8 +10,12 @@ type CompactWalk {
     places: Map[u64, (u64, u64)]
 }
 
-fn compact_walk_frame(d: Dir, db: Db, ptr: page_layout.PagePtr, mut walk: CompactWalk) -> Result[(),
-    Error] waits {
+fn compact_walk_frame(
+    d: Dir,
+    db: Db,
+    ptr: page_layout.PagePtr,
+    mut walk: CompactWalk,
+) -> Result[(), Error] waits {
     if let Some(seen) = map.get(walk.places, ptr.stamp) {
         if seen != (ptr.pack, ptr.offset) {
             fail("L88 (h): one stamp is reached at two locations")
@@ -20,14 +24,24 @@ fn compact_walk_frame(d: Dir, db: Db, ptr: page_layout.PagePtr, mut walk: Compac
     }
     map.insert(mut walk.places, ptr.stamp, (ptr.pack, ptr.offset))
     let width: u64 = int.widen(ptr.len)
-    map.update_or_insert(mut walk.live, ptr.pack, 0, fn(mut total: u64) {
-        total += width
-    })
+    map.update_or_insert(
+        mut walk.live,
+        ptr.pack,
+        0,
+        fn(mut total: u64) {
+            total += width
+        },
+    )
     let path = failure_result_from_rep(manifest.paged_pack_path(ptr.pack))?
     let wire = failure_result_from_rep(manifest.disk_read_file(d, path, 4194304))?
-    let frame = failure_result_from_rep(manifest.read_tiered_frame(path, store_key_to_rep(db.store),
-        TieredPage(ptr), wire, 0,
-        failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?))?
+    let frame = failure_result_from_rep(manifest.read_tiered_frame(
+        path,
+        store_key_to_rep(db.store),
+        TieredPage(ptr),
+        wire,
+        0,
+        failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?,
+    ))?
     let page = manifest.fold_page(frame)
     let image = page_layout.image_of(page)
     for slot in 0u64 .. page_layout.count(image) {
@@ -41,8 +55,12 @@ fn compact_walk_frame(d: Dir, db: Db, ptr: page_layout.PagePtr, mut walk: Compac
 }
 
 // A BLOB frame's payload is its 8-byte length word and the value (§13.8).
-fn compact_walk_blob(d: Dir, db: Db, body: page_layout.BlobRef, mut walk: CompactWalk) -> Result[(),
-    Error] waits {
+fn compact_walk_blob(
+    d: Dir,
+    db: Db,
+    body: page_layout.BlobRef,
+    mut walk: CompactWalk,
+) -> Result[(), Error] waits {
     if let Some(seen) = map.get(walk.places, body.stamp) {
         if seen != (body.pack, body.offset) {
             fail("L88 (h): one BLOB stamp is reached at two locations")
@@ -51,28 +69,45 @@ fn compact_walk_blob(d: Dir, db: Db, body: page_layout.BlobRef, mut walk: Compac
     }
     map.insert(mut walk.places, body.stamp, (body.pack, body.offset))
     let width = 8 + body.len
-    map.update_or_insert(mut walk.live, body.pack, 0, fn(mut total: u64) {
-        total += width
-    })
+    map.update_or_insert(
+        mut walk.live,
+        body.pack,
+        0,
+        fn(mut total: u64) {
+            total += width
+        },
+    )
     let path = failure_result_from_rep(manifest.paged_pack_path(body.pack))?
     let wire = failure_result_from_rep(manifest.disk_read_file(d, path, 4194304))?
-    let _ = failure_result_from_rep(manifest.read_tiered_frame(path, store_key_to_rep(db.store),
-        TieredBlob(body), wire, 0,
-        failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?))?
+    let _ = failure_result_from_rep(manifest.read_tiered_frame(
+        path,
+        store_key_to_rep(db.store),
+        TieredBlob(body),
+        wire,
+        0,
+        failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?,
+    ))?
     Ok(())
 }
 
 fn compact_walk(d: Dir, db: Db, collection: u32) -> Result[CompactWalk, Error] waits {
     let id = failure_result_from_rep(catalog.prefix(collection))?
-    let Some((ColdPage(root), _)) = page_layout.collection_slot(
-        pages.holder_heads(db.holders)[0u64].roots.collections.root, id) else {
+    let Some(
+        (ColdPage(root), _),
+    ) = page_layout.collection_slot(
+        pages.holder_heads(db.holders)[0u64].roots.collections.root,
+        id,
+    ) else {
         fail("L88 (h): each cut leaves the Log root Cold")
     }
     compact_walk_from(d, db, root)
 }
 
-fn compact_walk_from(d: Dir, db: Db, root: page_layout.PagePtr) -> Result[CompactWalk,
-    Error] waits {
+fn compact_walk_from(
+    d: Dir,
+    db: Db,
+    root: page_layout.PagePtr,
+) -> Result[CompactWalk, Error] waits {
     let mut walk = CompactWalk(live: map.new(), places: map.new())
     compact_walk_frame(d, db, root, mut walk)?
     Ok(take walk)
@@ -84,8 +119,12 @@ fn compact_entry(seq: u64) -> Bytes {
     take body
 }
 
-fn compact_check_rows(r: Reader, s: Snapshot, events: Log[Bytes], floor_seq: u64) -> Result[(),
-    Error] waits {
+fn compact_check_rows(
+    r: Reader,
+    s: Snapshot,
+    events: Log[Bytes],
+    floor_seq: u64,
+) -> Result[(), Error] waits {
     for seq in 0u64 .. 120 {
         let wanted: Option[Bytes] = if seq < floor_seq {
             None
@@ -107,8 +146,11 @@ fn compact_listed(db: Db, seq: u64) -> bool {
 }
 
 fn compact_dead_pack(db: Db) -> bool {
-    let mut inventory = std.omap.range(manifest.pack_locations(disk_state(db).packs).packs.values,
-        Unbounded, Unbounded)
+    let mut inventory = std.omap.range(
+        manifest.pack_locations(disk_state(db).packs).packs.values,
+        Unbounded,
+        Unbounded,
+    )
     // Unbounded: walks a cursor until its rows run out.
     while let Some((_, listed)) = std.omap.next(mut inventory) forever {
         if listed.class >= 3 && listed.live == 0 {
@@ -119,8 +161,12 @@ fn compact_dead_pack(db: Db) -> bool {
 }
 
 @test
-fn test_l88_compaction_retires_a_cold_pack(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l88_compaction_retires_a_cold_pack(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let events = l87_cold_log(d, c, r, tasks, floor, 120, 48)?
     let mut settings = default_settings()
@@ -133,15 +179,23 @@ fn test_l88_compaction_retires_a_cold_pack(d: Dir, c: Clock, r: Random, tasks: T
     // The trim detaches the first leaf; its cut drains the queue row and
     // kills the leaf and the replaced root in the probed pack.
     let trimmed: Log[Bytes] = clone(events)
-    let Committed(_) = run(mut db, Some(100000), copy_env((trimmed, floor_seq)), fn(mut tx: Tx,
-        env: (Log[Bytes], u64)) -> Result[(), Error] {
-        trim_before(mut tx, env.0, env.1)
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        Some(100000),
+        copy_env((trimmed, floor_seq)),
+        fn(mut tx: Tx, env: (Log[Bytes], u64)) -> Result[(), Error] {
+            trim_before(mut tx, env.0, env.1)
+        },
+    )? else {
         fail("L88 (h): the trim commits")
     }
     let _ = checkpoint(mut db)?
     let frames: u64 = match manifest.disk_index_get(
-        manifest.pack_locations(disk_state(db).packs).packs, probed) {
+        manifest.pack_locations(disk_state(db).packs).packs,
+        probed,
+    ) {
         Some(pack) => int.widen(pack.frames),
         None => fail("L88 (h): the probed pack is still listed after the trim"),
     }
@@ -158,8 +212,11 @@ fn test_l88_compaction_retires_a_cold_pack(d: Dir, c: Clock, r: Random, tasks: T
         // pack the inventory no longer lists.
         let walk = compact_walk(d, db, events.binding.id)?
         for (seq, _) in walk.live {
-            if !compact_listed(db, seq) || !failure_result_from_rep(
-                journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(seq))?))? {
+            if !compact_listed(db, seq)
+                || !failure_result_from_rep(journal.disk_exists(
+                    d,
+                    failure_result_from_rep(manifest.paged_pack_path(seq))?,
+                ))? {
                 fail("L88 (h): a reachable frame lives in a listed pack on disk")
             }
         }
@@ -174,8 +231,11 @@ fn test_l88_compaction_retires_a_cold_pack(d: Dir, c: Clock, r: Random, tasks: T
     }
     // Each listed Tiered pack's live bytes are exactly the frames the tree
     // reaches in it: a move kills each old ancestor once.
-    let mut inventory = std.omap.range(manifest.pack_locations(disk_state(db).packs).packs.values,
-        Unbounded, Unbounded)
+    let mut inventory = std.omap.range(
+        manifest.pack_locations(disk_state(db).packs).packs.values,
+        Unbounded,
+        Unbounded,
+    )
     // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, listed)) = std.omap.next(mut inventory) forever {
         if listed.class == 3 && listed.live != map.get_or(walk.live, seq, 0) {
@@ -193,14 +253,19 @@ fn test_l88_compaction_retires_a_cold_pack(d: Dir, c: Clock, r: Random, tasks: T
         }
         let _ = checkpoint(mut db)?
         idle += 1
-        if !failure_result_from_rep(
-            journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(probed))?))? {
+        if !failure_result_from_rep(journal.disk_exists(
+            d,
+            failure_result_from_rep(manifest.paged_pack_path(probed))?,
+        ))? {
             fail("L88 (h): a Snapshot that lists the retired pack keeps its file")
         }
     }
     let settled = compact_walk(d, db, events.binding.id)?
-    let mut packs_after = std.omap.range(manifest.pack_locations(disk_state(db).packs).packs.values,
-        Unbounded, Unbounded)
+    let mut packs_after = std.omap.range(
+        manifest.pack_locations(disk_state(db).packs).packs.values,
+        Unbounded,
+        Unbounded,
+    )
     // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, listed)) = std.omap.next(mut packs_after) forever {
         if listed.class == 3 && listed.live != map.get_or(settled.live, seq, 0) {
@@ -215,8 +280,10 @@ fn test_l88_compaction_retires_a_cold_pack(d: Dir, c: Clock, r: Random, tasks: T
     }
     drop(take before)
     let _ = checkpoint(mut db)?
-    if failure_result_from_rep(
-        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(probed))?))? {
+    if failure_result_from_rep(journal.disk_exists(
+        d,
+        failure_result_from_rep(manifest.paged_pack_path(probed))?,
+    ))? {
         fail("L88 (h): the cut after the last reader removes the retired file")
     }
     close(take db)?
@@ -238,16 +305,25 @@ fn compact_value_of(key: u64, edit: u8, width: u64) -> Bytes {
     take body
 }
 
-fn compact_branch_rows(db: Db, b: Branch, rows: Table[u64, Bytes], row_count: u64, edited: u64,
-    edit: u8) -> Result[(), Error] waits {
+fn compact_branch_rows(
+    db: Db,
+    b: Branch,
+    rows: Table[u64, Bytes],
+    row_count: u64,
+    edited: u64,
+    edit: u8,
+) -> Result[(), Error] waits {
     let read_handle = reader(db, VALUE_LIMIT + 1048576)?
     let s = snapshot_of(db, b)?
     for key in 0u64 .. row_count {
-        let wanted = compact_value(key, if key == edited {
-            edit
-        } else {
-            0u8
-        })
+        let wanted = compact_value(
+            key,
+            if key == edited {
+                edit
+            } else {
+                0u8
+            },
+        )
         if get(read_handle, s, rows, key)? != Some(wanted) {
             fail("L87 (b): each branch reads its own rows through the moved paths")
         }
@@ -258,8 +334,10 @@ fn compact_branch_rows(db: Db, b: Branch, rows: Table[u64, Bytes], row_count: u6
 }
 
 fn compact_branch_root(db: Db, slot: u64, collection: u32) -> Result[page_layout.PagePtr, Error] {
-    match page_layout.collection_slot(pages.holder_heads(db.holders)[slot].roots.collections.root,
-        failure_result_from_rep(catalog.prefix(collection))?) {
+    match page_layout.collection_slot(
+        pages.holder_heads(db.holders)[slot].roots.collections.root,
+        failure_result_from_rep(catalog.prefix(collection))?,
+    ) {
         Some((ColdPage(located), _)) => Ok(located),
         _ => fail("L87 (b): each cut leaves every branch's root Cold"),
     }
@@ -272,8 +350,12 @@ fn compact_branch_root(db: Db, slot: u64, collection: u32) -> Result[page_layout
 // `probe_carries_paths`: cut 1's matches rewritten later on main only, so
 // `beta` reads `Corrupt(Absent)`).
 @test
-fn test_l87_probe_across_a_fork(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l87_probe_across_a_fork(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let row_count = 160u64
     let rows = compact_cold_table(d, c, r, tasks, floor, row_count)?
@@ -292,10 +374,16 @@ fn test_l87_probe_across_a_fork(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
     drop(take at_fork)
     let edited = 0u64
     let edit_handle: Table[u64, Bytes] = clone(rows)
-    let Committed(_) = run(mut db, Some(100000), copy_env((edit_handle, edited)), fn(mut tx: Tx,
-        env: (Table[u64, Bytes], u64)) -> Result[(), Error] {
-        put(mut tx, env.0, env.1, compact_value(env.1, 7))
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        Some(100000),
+        copy_env((edit_handle, edited)),
+        fn(mut tx: Tx, env: (Table[u64, Bytes], u64)) -> Result[(), Error] {
+            put(mut tx, env.0, env.1, compact_value(env.1, 7))
+        },
+    )? else {
         fail("L87 (b): main's edit commits")
     }
     let mut cuts = 0u64
@@ -310,8 +398,10 @@ fn test_l87_probe_across_a_fork(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
     // Two more cuts let the retired file go once no inventory lists it.
     let _ = checkpoint(mut db)?
     let _ = checkpoint(mut db)?
-    if failure_result_from_rep(
-        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(probed))?))? {
+    if failure_result_from_rep(journal.disk_exists(
+        d,
+        failure_result_from_rep(manifest.paged_pack_path(probed))?,
+    ))? {
         fail("L87 (b): the retired pack's file is removed")
     }
     for slot in 0u64 .. list.len(pages.holder_heads(db.holders)) {
@@ -332,8 +422,12 @@ fn test_l87_probe_across_a_fork(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
     close(take reopened)
 }
 
-fn compact_blob_rows(db: Db, rows: Table[u64, Bytes], row_count: u64, width: u64) -> Result[(),
-    Error] waits {
+fn compact_blob_rows(
+    db: Db,
+    rows: Table[u64, Bytes],
+    row_count: u64,
+    width: u64,
+) -> Result[(), Error] waits {
     let read_handle = reader(db, VALUE_LIMIT + 1048576)?
     let s = snapshot(db)
     for key in 0u64 .. row_count {
@@ -352,8 +446,11 @@ fn compact_blob_rows(db: Db, rows: Table[u64, Bytes], row_count: u64, width: u64
 }
 
 fn compact_blob_pack(db: Db) -> Result[u64, Error] {
-    let mut inventory = std.omap.range(manifest.pack_locations(disk_state(db).packs).packs.values,
-        Unbounded, Unbounded)
+    let mut inventory = std.omap.range(
+        manifest.pack_locations(disk_state(db).packs).packs.values,
+        Unbounded,
+        Unbounded,
+    )
     let mut found: Option[u64] = None
     // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, listed)) = std.omap.next(mut inventory) forever {
@@ -377,14 +474,20 @@ fn compact_blob_pack(db: Db) -> Result[u64, Error] {
 fn compact_check_published(d: Dir, db: Db, collection: u32) -> Result[(), Error] waits {
     let walk = compact_walk_from(d, db, compact_branch_root(db, 0, collection)?)?
     for (seq, _) in walk.live {
-        if !compact_listed(db, seq) || !failure_result_from_rep(
-            journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(seq))?))? {
+        if !compact_listed(db, seq)
+            || !failure_result_from_rep(journal.disk_exists(
+                d,
+                failure_result_from_rep(manifest.paged_pack_path(seq))?,
+            ))? {
             fail("L88 (h): a reachable frame lives in a listed pack on disk")
         }
     }
     let idle = map.len(pager.disk_compaction(disk_state(db).tiered).probes) == 0
-    let mut inventory = std.omap.range(manifest.pack_locations(disk_state(db).packs).packs.values,
-        Unbounded, Unbounded)
+    let mut inventory = std.omap.range(
+        manifest.pack_locations(disk_state(db).packs).packs.values,
+        Unbounded,
+        Unbounded,
+    )
     // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, listed)) = std.omap.next(mut inventory) forever {
         if listed.class < 3 {
@@ -407,8 +510,12 @@ fn compact_check_published(d: Dir, db: Db, collection: u32) -> Result[(), Error]
 // one location, and once no probe runs every listed Tiered pack's live bytes
 // are exactly the frames the tree reaches in it.
 @test
-fn test_l88_compaction_relocates_blobs(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l88_compaction_relocates_blobs(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let row_count = 160u64
     let width = 1100u64
@@ -419,15 +526,21 @@ fn test_l88_compaction_relocates_blobs(d: Dir, c: Clock, r: Random, tasks: Tasks
     let mut db = open_funded(tasks, d, c, r, options)?
     let probed = compact_blob_pack(db)?
     let edit_handle: Table[u64, Bytes] = clone(rows)
-    let Committed(_) = run(mut db, Some(10000000), copy_env((edit_handle, row_count)), fn(
-        mut tx: Tx, env: (Table[u64, Bytes], u64)) -> Result[(), Error] {
-        for key in 0u64 .. env.1 {
-            if key % 2 == 0 {
-                let _ = delete(mut tx, env.0, key)?
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        Some(10000000),
+        copy_env((edit_handle, row_count)),
+        fn(mut tx: Tx, env: (Table[u64, Bytes], u64)) -> Result[(), Error] {
+            for key in 0u64 .. env.1 {
+                if key % 2 == 0 {
+                    let _ = delete(mut tx, env.0, key)?
+                }
             }
-        }
-        Ok(())
-    })? else {
+            Ok(())
+        },
+    )? else {
         fail("L88 (h): the deletes commit")
     }
     let _ = checkpoint(mut db)?
@@ -437,8 +550,8 @@ fn test_l88_compaction_relocates_blobs(d: Dir, c: Clock, r: Random, tasks: Tasks
     let before = snapshot(db)
     let mut cuts = 0u64
     // Unbounded: checkpoints until compaction reaches the state the law waits for.
-    while compact_listed(db, probed) || map.len(pager.disk_compaction(disk_state(
-        db).tiered).probes) != 0 forever {
+    while compact_listed(db, probed)
+        || map.len(pager.disk_compaction(disk_state(db).tiered).probes) != 0 forever {
         if cuts == 256 {
             fail("L88 (h): the class-4 probe ends")
         }
@@ -452,8 +565,9 @@ fn test_l88_compaction_relocates_blobs(d: Dir, c: Clock, r: Random, tasks: Tasks
     }
     let mut moved_blobs = false
     for (seq, _) in walk.live {
-        if let Some(listed) = manifest.disk_index_get(
-            manifest.pack_locations(disk_state(db).packs).packs, seq) {
+        if let Some(
+            listed,
+        ) = manifest.disk_index_get(manifest.pack_locations(disk_state(db).packs).packs, seq) {
             moved_blobs = moved_blobs || listed.class == 4
         }
     }
@@ -476,15 +590,19 @@ fn test_l88_compaction_relocates_blobs(d: Dir, c: Clock, r: Random, tasks: Tasks
         }
         drop(take read_handle)
     }
-    if !failure_result_from_rep(
-        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(probed))?))? {
+    if !failure_result_from_rep(journal.disk_exists(
+        d,
+        failure_result_from_rep(manifest.paged_pack_path(probed))?,
+    ))? {
         fail("L88 (h): a Snapshot that lists the retired pack keeps its file")
     }
     drop(take before)
     let _ = checkpoint(mut db)?
     let _ = checkpoint(mut db)?
-    if failure_result_from_rep(
-        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(probed))?))? {
+    if failure_result_from_rep(journal.disk_exists(
+        d,
+        failure_result_from_rep(manifest.paged_pack_path(probed))?,
+    ))? {
         fail("L88 (h): the cut after the last reader removes the retired class-4 file")
     }
     close(take db)?
@@ -497,10 +615,15 @@ fn compact_head_roots(db: Db) -> List[pages.Roots] {
     let mut shares: List[pages.Roots] = list.new()
     for head in pages.holder_heads(db.holders) {
         let held = head.roots
-        list.push(mut shares, pages.PageRoots(collections: pages.share_page_tree(held.collections),
-            streams: pages.share_page_tree(held.streams),
-            catalog: pages.share_page_tree(held.catalog),
-            keyed: pages.share_keyed_pages(held.keyed)))
+        list.push(
+            mut shares,
+            pages.PageRoots(
+                collections: pages.share_page_tree(held.collections),
+                streams: pages.share_page_tree(held.streams),
+                catalog: pages.share_page_tree(held.catalog),
+                keyed: pages.share_keyed_pages(held.keyed),
+            ),
+        )
     }
     take shares
 }
@@ -514,8 +637,12 @@ fn compact_head_roots(db: Db) -> List[pages.Roots] {
 // still reach the original Cold root. A larger bound runs the probes to
 // completion of the budget, and the next real cut publishes them.
 @test
-fn test_l88_refused_probe_publishes_mandatory_steps(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn test_l88_refused_probe_publishes_mandatory_steps(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let row_count = 160u64
     let rows = compact_cold_table(d, c, r, tasks, floor, row_count)?
@@ -535,8 +662,9 @@ fn test_l88_refused_probe_publishes_mandatory_steps(d: Dir, c: Clock, r: Random,
         }
         let mut roots = compact_head_roots(db)
         let mut stamp = start
-        let pager_link: Option[View[Sender[pager.TieredPagerMessage]]] = match pager.pager_requests(
-            db.pager) {
+        let pager_link: Option[
+            View[Sender[pager.TieredPagerMessage]],
+        ] = match pager.pager_requests(db.pager) {
             Some(requests) => Some(view requests),
             None => None,
         }
@@ -552,7 +680,8 @@ fn test_l88_refused_probe_publishes_mandatory_steps(d: Dir, c: Clock, r: Random,
             Error(Full(Allocation(_))) => {
                 if stamp != start {
                     fail(
-                        "L88 (h): a refusal after a move skips the probes instead of failing the cut")
+                        "L88 (h): a refusal after a move skips the probes instead of failing the cut",
+                    )
                 }
                 limit += 64
                 continue
@@ -564,8 +693,9 @@ fn test_l88_refused_probe_publishes_mandatory_steps(d: Dir, c: Clock, r: Random,
             break
         }
         // The probes were refused. Each root is the one staged before them.
-        let Some((ColdPage(kept), _)) = page_layout.collection_slot(roots[0u64].collections.root,
-            id) else {
+        let Some(
+            (ColdPage(kept), _),
+        ) = page_layout.collection_slot(roots[0u64].collections.root, id) else {
             fail("L88 (h): a refused probe leaves no moved path in a root")
         }
         if kept != original || list.len(probed.moved) != 0 {
@@ -580,8 +710,8 @@ fn test_l88_refused_probe_publishes_mandatory_steps(d: Dir, c: Clock, r: Random,
         fail("L88 (h): some bound refuses the probes after a move was installed")
     }
     let _ = checkpoint(mut db)?
-    if map.len(pager.disk_compaction(disk_state(db).tiered).probes) == 0 && compact_listed(db,
-        original.pack) {
+    if map.len(pager.disk_compaction(disk_state(db).tiered).probes) == 0
+        && compact_listed(db, original.pack) {
         fail("L88 (h): an unbounded cut publishes the probes' progress")
     }
     compact_branch_rows(db, main_branch(db), rows, row_count, row_count, 0)?
@@ -615,16 +745,21 @@ fn refused_cut_bytes(mut db: Db, take delta: HolderDelta) -> Result[Bytes, Error
 fn refused_cut_seals(mut db: Db, take delta: HolderDelta) -> Result[(Bytes, u64), Error] waits {
     let origin = manifest.pack_restore_origin(disk_state(db).packs)
     let sealed: core.Log[Bytes] = log.new()
-    match disk_cut_state(mut db, take delta, scoped fn(mut raw: Bytes, context: format.DiskContext,
-        fence: u32) -> Result[(), Error] {
-        let mut whole: Bytes = clone(raw)
-        seal_page_manifest_file(mut whole, context, fence)?
-        failure_result_from_rep(manifest.append_restore_origin(mut whole, context, origin))?
-        log.append(sealed, take whole)
-        failure_result_from_rep(types.capacity(bound bytes 0 {
-            seal_page_manifest_file(mut raw, context, fence)
-        }))?
-    }) {
+    match disk_cut_state(
+        mut db,
+        take delta,
+        scoped fn(mut raw: Bytes, context: format.DiskContext, fence: u32) -> Result[(), Error] {
+            let mut whole: Bytes = clone(raw)
+            seal_page_manifest_file(mut whole, context, fence)?
+            failure_result_from_rep(manifest.append_restore_origin(mut whole, context, origin))?
+            log.append(sealed, take whole)
+            failure_result_from_rep(types.capacity(
+                bound bytes 0 {
+                    seal_page_manifest_file(mut raw, context, fence)
+                },
+            ))?
+        },
+    ) {
         Error(Full(Allocation(_))) => (),
         _ => fail("§13.6 crash: the refused seal fails the retiring cut before its rename"),
     }
@@ -651,8 +786,12 @@ fn compact_crash_options(floor: u64) -> Result[OpenPlan, Error] {
 // the tree reaches every frame once in listed packs, every row reads, and the
 // cut's outputs are removed as leftovers. The next cut retires P again.
 @test
-fn test_l88_crash_before_publication_keeps_the_probed_pack(d: Dir, c: Clock, r: Random,
-    tasks: Tasks) -> Result[(), Error] waits {
+fn test_l88_crash_before_publication_keeps_the_probed_pack(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let row_count = 160u64
     let rows = compact_cold_table(d, c, r, tasks, floor, row_count)?
@@ -660,19 +799,27 @@ fn test_l88_crash_before_publication_keeps_the_probed_pack(d: Dir, c: Clock, r: 
     let probed = compact_branch_root(db, 0, rows.id)?.pack
     let first_output = manifest.pack_next(disk_state(db).packs)
     let sealed = compact_refused_retiring_cut(mut db)?
-    if !failure_result_from_rep(
-        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(first_output))?))? {
+    if !failure_result_from_rep(journal.disk_exists(
+        d,
+        failure_result_from_rep(manifest.paged_pack_path(first_output))?,
+    ))? {
         fail("§13.6 crash: the retiring cut wrote its packs before the rename")
     }
     failure_result_from_rep(manifest.disk_write_synced(d, "MANIFEST.tmp", sealed))?
     close(take db)?
     let mut reopened = open_funded(tasks, d, c, r, compact_crash_options(floor)?)?
-    if failure_result_from_rep(journal.disk_exists(d, "MANIFEST.tmp"))? || failure_result_from_rep(
-        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(first_output))?))? {
+    if failure_result_from_rep(journal.disk_exists(d, "MANIFEST.tmp"))?
+        || failure_result_from_rep(journal.disk_exists(
+            d,
+            failure_result_from_rep(manifest.paged_pack_path(first_output))?,
+        ))? {
         fail("§13.6 crash: open removes an unpublished cut's outputs")
     }
-    if !compact_listed(reopened, probed) || !failure_result_from_rep(
-        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(probed))?))? {
+    if !compact_listed(reopened, probed)
+        || !failure_result_from_rep(journal.disk_exists(
+            d,
+            failure_result_from_rep(manifest.paged_pack_path(probed))?,
+        ))? {
         fail("§13.6 crash: the previous generation recovers with P listed and on disk")
     }
     compact_check_published(d, reopened, rows.id)?
@@ -694,8 +841,12 @@ fn test_l88_crash_before_publication_keeps_the_probed_pack(d: Dir, c: Clock, r: 
 // in a listed pack on disk, and Remove resumes, so P's file is gone. A crash
 // during that Remove reopens the same state.
 @test
-fn test_l88_crash_after_publication_resumes_remove(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn test_l88_crash_after_publication_resumes_remove(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let row_count = 160u64
     let rows = compact_cold_table(d, c, r, tasks, floor, row_count)?
@@ -704,16 +855,20 @@ fn test_l88_crash_after_publication_resumes_remove(d: Dir, c: Clock, r: Random, 
     let sealed = compact_refused_retiring_cut(mut db)?
     close(take db)?
     failure_result_from_rep(manifest.write_manifest_slots_synced(d, sealed))?
-    if !failure_result_from_rep(
-        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(probed))?))? {
+    if !failure_result_from_rep(journal.disk_exists(
+        d,
+        failure_result_from_rep(manifest.paged_pack_path(probed))?,
+    ))? {
         fail("§13.6 crash: P's file is still on disk when Remove has not run")
     }
     let reopened = open_funded(tasks, d, c, r, compact_crash_options(floor)?)?
     if compact_listed(reopened, probed) {
         fail("§13.6 crash: reopen selects the new generation, which retired P")
     }
-    if failure_result_from_rep(
-        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(probed))?))? {
+    if failure_result_from_rep(journal.disk_exists(
+        d,
+        failure_result_from_rep(manifest.paged_pack_path(probed))?,
+    ))? {
         fail("§13.6 crash: Remove resumes at open and unlinks P")
     }
     compact_check_published(d, reopened, rows.id)?
@@ -727,8 +882,14 @@ fn test_l88_crash_after_publication_resumes_remove(d: Dir, c: Clock, r: Random, 
     close(take again)
 }
 
-fn l100_one_row_tiered(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64, v1: Bytes) -> Result[(
-    Table[u64, Bytes], page_layout.PagePtr), Error] waits {
+fn l100_one_row_tiered(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    floor: u64,
+    v1: Bytes,
+) -> Result[(Table[u64, Bytes], page_layout.PagePtr), Error] waits {
     let mut options = l70_open_options(floor)?
     options.probe_budget = 0
     options.compact_permille = 500
@@ -737,10 +898,16 @@ fn l100_one_row_tiered(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64, v1
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let fixture: Table[u64, Bytes] = clone(rows)
     let body: Bytes = clone(v1)
-    let Committed(_) = run(mut db, None, copy_env((fixture, body)), fn(mut tx: Tx, env: (Table[u64,
-        Bytes], Bytes)) -> Result[(), Error] {
-        put(mut tx, env.0, 0u64, env.1)
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        None,
+        copy_env((fixture, body)),
+        fn(mut tx: Tx, env: (Table[u64, Bytes], Bytes)) -> Result[(), Error] {
+            put(mut tx, env.0, 0u64, env.1)
+        },
+    )? else {
         fail("L100: initial put did not commit")
     }
     set_residency(mut db, rows.id, Tiered)?
@@ -749,8 +916,12 @@ fn l100_one_row_tiered(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64, v1
     Ok((rows, leaf))
 }
 
-fn l100_pin_check_reads(db: Db, rows: Table[u64, Bytes], v_pin: Bytes, v_main: Bytes) -> Result[(),
-    Error] waits {
+fn l100_pin_check_reads(
+    db: Db,
+    rows: Table[u64, Bytes],
+    v_pin: Bytes,
+    v_main: Bytes,
+) -> Result[(), Error] waits {
     let Some(held) = pinned(db, "s") else {
         fail("L100 (a): pin s survives")
     }
@@ -773,8 +944,13 @@ fn l100_pin_check_reads(db: Db, rows: Table[u64, Bytes], v_pin: Bytes, v_main: B
 // probe copies leaf A to A' and retires P. Covers both Tiered main and
 // Memory-head + Tiered-pin (review 3157 F2 seed `idle_ignores_pins`), plus
 // the before-rename and after-rename crash rows.
-fn l100_a_run(d: Dir, c: Clock, r: Random, tasks: Tasks, demote_main: bool) -> Result[(),
-    Error] waits {
+fn l100_a_run(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    demote_main: bool,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let v1 = compact_value(1, 0)
     let v2 = compact_value(2, 1)
@@ -787,10 +963,16 @@ fn l100_a_run(d: Dir, c: Clock, r: Random, tasks: Tasks, demote_main: bool) -> R
     let s = snapshot(db)
     let fixture: Table[u64, Bytes] = clone(rows)
     let body2: Bytes = clone(v2)
-    let Committed(_) = run(mut db, Some(100000000), copy_env((fixture, body2)), fn(mut tx: Tx,
-        env: (Table[u64, Bytes], Bytes)) -> Result[(), Error] {
-        put(mut tx, env.0, 0u64, env.1)
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        Some(100000000),
+        copy_env((fixture, body2)),
+        fn(mut tx: Tx, env: (Table[u64, Bytes], Bytes)) -> Result[(), Error] {
+            put(mut tx, env.0, 0u64, env.1)
+        },
+    )? else {
         fail("L100 (a): overwrite did not commit")
     }
     let _ = checkpoint(mut db)?
@@ -839,12 +1021,14 @@ fn l100_a_run(d: Dir, c: Clock, r: Random, tasks: Tasks, demote_main: bool) -> R
     l100_pin_check_reads(settled, clone(rows), clone(v1), clone(v2))?
     let pin_root = match page_layout.collection_slot(
         pages.holder_pins(settled.holders)[0u64].roots.collections.root,
-        failure_result_from_rep(catalog.prefix(rows.id))?) {
+        failure_result_from_rep(catalog.prefix(rows.id))?,
+    ) {
         Some((ColdPage(located), _)) => located,
         _ => fail("L100 (a): pin's collection root stays Cold"),
     }
-    if pin_root.stamp != leaf_a.stamp || pin_root.pack == pack_p || !compact_listed(settled,
-        pin_root.pack) {
+    if pin_root.stamp != leaf_a.stamp
+        || pin_root.pack == pack_p
+        || !compact_listed(settled, pin_root.pack) {
         fail("L100 (a): s_A moved to a listed copy A' outside P")
     }
     let walk = compact_walk_from(d, settled, pin_root)?
@@ -859,22 +1043,36 @@ fn l100_a_run(d: Dir, c: Clock, r: Random, tasks: Tasks, demote_main: bool) -> R
 }
 
 @test
-fn test_l100_zero_live_pin_survives_probe(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l100_zero_live_pin_survives_probe(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     l100_a_run(d, c, r, tasks, false)
 }
 
 @test
-fn test_l100_zero_live_pin_survives_probe_memory_main(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn test_l100_zero_live_pin_survives_probe_memory_main(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     l100_a_run(d, c, r, tasks, true)
 }
 
 // L100 (b), STORE-SPEC §13.6 "Tiered-idle cuts": a reopened Tiered-idle store
 // starts no pager and still retires its listed class-3 pack P whole on the
 // next cut without reading PACK_INDEX or failing Io(Closed).
-fn l100_b_setup(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64, v1: Bytes) -> Result[(Table[
-    u64, Bytes], u64), Error] waits {
+fn l100_b_setup(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    floor: u64,
+    v1: Bytes,
+) -> Result[(Table[u64, Bytes], u64), Error] waits {
     let (rows, leaf_a) = l100_one_row_tiered(d, c, r, tasks, floor, clone(v1))?
     let pack_p = leaf_a.pack
     let mut budget_zero = l70_open_options(floor)?
@@ -910,8 +1108,12 @@ fn l100_b_check_row(db: Db, rows: Table[u64, Bytes], v1: Bytes) -> Result[(), Er
 }
 
 @test
-fn test_l100_tiered_idle_retires_without_pager(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
-    (), Error] waits {
+fn test_l100_tiered_idle_retires_without_pager(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let v1 = compact_value(1, 0)
     let (rows, pack_p) = l100_b_setup(d, c, r, tasks, floor, clone(v1))?
@@ -930,14 +1132,20 @@ fn test_l100_tiered_idle_retires_without_pager(d: Dir, c: Clock, r: Random, task
     if let Some(_) = pager.pager_requests(after_before.pager) {
         fail("L100 (b): reopen after before-rename crash still starts no pager")
     }
-    if !compact_listed(after_before, pack_p) || !failure_result_from_rep(
-        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(pack_p))?))? {
+    if !compact_listed(after_before, pack_p)
+        || !failure_result_from_rep(journal.disk_exists(
+            d,
+            failure_result_from_rep(manifest.paged_pack_path(pack_p))?,
+        ))? {
         fail("L100 (b): before-rename crash keeps P listed and on disk")
     }
     // No-crash cut retires P whole with no pager and removes its file.
     let _ = checkpoint(mut after_before)?
-    if compact_listed(after_before, pack_p) || failure_result_from_rep(
-        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(pack_p))?))? {
+    if compact_listed(after_before, pack_p)
+        || failure_result_from_rep(journal.disk_exists(
+            d,
+            failure_result_from_rep(manifest.paged_pack_path(pack_p))?,
+        ))? {
         fail("L100 (b): Tiered-idle cut retires P whole and removes its file")
     }
     l100_b_check_row(after_before, clone(rows), clone(v1))?
@@ -951,8 +1159,12 @@ fn test_l100_tiered_idle_retires_without_pager(d: Dir, c: Clock, r: Random, task
 }
 
 @test
-fn test_l100_tiered_idle_retires_without_pager_crash_after_rename(d: Dir, c: Clock, r: Random,
-    tasks: Tasks) -> Result[(), Error] waits {
+fn test_l100_tiered_idle_retires_without_pager_crash_after_rename(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let v1 = compact_value(1, 0)
     let (rows, pack_p) = l100_b_setup(d, c, r, tasks, floor, clone(v1))?
@@ -967,8 +1179,11 @@ fn test_l100_tiered_idle_retires_without_pager_crash_after_rename(d: Dir, c: Clo
     close(take db)?
     failure_result_from_rep(manifest.write_manifest_slots_synced(d, sealed))?
     let reopened = open_funded(tasks, d, c, r, active)?
-    if compact_listed(reopened, pack_p) || failure_result_from_rep(
-        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(pack_p))?))? {
+    if compact_listed(reopened, pack_p)
+        || failure_result_from_rep(journal.disk_exists(
+            d,
+            failure_result_from_rep(manifest.paged_pack_path(pack_p))?,
+        ))? {
         fail("L100 (b): after-rename crash retires P and open removes its file")
     }
     l100_b_check_row(reopened, rows, v1)?
@@ -977,114 +1192,157 @@ fn test_l100_tiered_idle_retires_without_pager_crash_after_rename(d: Dir, c: Clo
 
 @test
 fn test_l88_cohort_two_packs_share_two_rows(d: Dir, tasks: Tasks) -> Result[(), Error] waits {
-    with_cohort_packs(d, tasks, [1, 2, 1, 1], scoped fn(source: pager.TieredPageSource,
-        mut state: CohortFixture) -> Result[(), Error] waits {
-        cohort_eligible(mut state, 1)?
-        cohort_eligible(mut state, 2)?
-        if !cohort_only_pack(cohort_cut(source, mut state, 2)?, 1) || option.unwrap(
-            map.get(state.running, 2u64)).rows != 1 {
-            fail("one plus two rows: cut one retires pack one and reads one row of pack two")
-        }
-        cohort_eligible(mut state, 3)?
-        if !cohort_only_pack(cohort_cut(source, mut state, 2)?, 2) || map.len(state.running) != 0 {
-            fail(
-                "one plus two rows: cut two finishes the cohort and leaves the new pack for cut three")
-        }
-        if !cohort_only_pack(cohort_cut(source, mut state, 2)?, 3) {
-            fail("one plus two rows: the next cut admits the waiting pack")
-        }
-        Ok(())
-    })
+    with_cohort_packs(
+        d,
+        tasks,
+        [1, 2, 1, 1],
+        scoped fn(
+            source: pager.TieredPageSource,
+            mut state: CohortFixture,
+        ) -> Result[(), Error] waits {
+            cohort_eligible(mut state, 1)?
+            cohort_eligible(mut state, 2)?
+            if !cohort_only_pack(cohort_cut(source, mut state, 2)?, 1)
+                || option.unwrap(map.get(state.running, 2u64)).rows != 1 {
+                fail("one plus two rows: cut one retires pack one and reads one row of pack two")
+            }
+            cohort_eligible(mut state, 3)?
+            if !cohort_only_pack(cohort_cut(source, mut state, 2)?, 2)
+                || map.len(state.running) != 0 {
+                fail(
+                    "one plus two rows: cut two finishes the cohort and leaves the new pack for cut three",
+                )
+            }
+            if !cohort_only_pack(cohort_cut(source, mut state, 2)?, 3) {
+                fail("one plus two rows: the next cut admits the waiting pack")
+            }
+            Ok(())
+        },
+    )
 }
 
 @test
 fn test_l88_cohort_continuous_arrivals(d: Dir, tasks: Tasks) -> Result[(), Error] waits {
-    with_cohort_packs(d, tasks, [4u64, 1, 1, 1], scoped fn(source: pager.TieredPageSource,
-        mut state: CohortFixture) -> Result[(), Error] waits {
-        for cut in 1u64 .. 5 {
-            cohort_eligible(mut state, cut)?
-            let retired = cohort_cut(source, mut state, 1)?
-            if cut < 4 {
-                if list.len(retired) != 0 || map.len(state.running) != 1 || option.unwrap(
-                    map.get(state.running, 1u64)).rows != cut {
-                    fail(
-                        "later arrivals wait while the single-pack cohort advances one row per cut")
+    with_cohort_packs(
+        d,
+        tasks,
+        [4u64, 1, 1, 1],
+        scoped fn(
+            source: pager.TieredPageSource,
+            mut state: CohortFixture,
+        ) -> Result[(), Error] waits {
+            for cut in 1u64 .. 5 {
+                cohort_eligible(mut state, cut)?
+                let retired = cohort_cut(source, mut state, 1)?
+                if cut < 4 {
+                    if list.len(retired) != 0
+                        || map.len(state.running) != 1
+                        || option.unwrap(map.get(state.running, 1u64)).rows != cut {
+                        fail(
+                            "later arrivals wait while the single-pack cohort advances one row per cut",
+                        )
+                    }
+                } else if !cohort_only_pack(retired, 1) || map.len(state.running) != 0 {
+                    fail("the four-row cohort drains on cut four")
                 }
-            } else if !cohort_only_pack(retired, 1) || map.len(state.running) != 0 {
-                fail("the four-row cohort drains on cut four")
             }
-        }
-        let later = cohort_cut(source, mut state, 3)?
-        if list.len(later) != 3 || later[0] != 2 || later[1] != 3 || later[2] != 4 {
-            fail("the next cohort admits all three waiting packs in sequence order")
-        }
-        Ok(())
-    })
+            let later = cohort_cut(source, mut state, 3)?
+            if list.len(later) != 3 || later[0] != 2 || later[1] != 3 || later[2] != 4 {
+                fail("the next cohort admits all three waiting packs in sequence order")
+            }
+            Ok(())
+        },
+    )
 }
 
 @test
 fn test_l88_cohort_late_older_pack(d: Dir, tasks: Tasks) -> Result[(), Error] waits {
-    with_cohort_packs(d, tasks, [1, 2, 1, 1], scoped fn(source: pager.TieredPageSource,
-        mut state: CohortFixture) -> Result[(), Error] waits {
-        cohort_eligible(mut state, 2)?
-        cohort_eligible(mut state, 3)?
-        if list.len(cohort_cut(source, mut state, 1)?) != 0 || option.unwrap(
-            map.get(state.running, 2u64)).rows != 1 {
-            fail("the first cut starts the two-row pack")
-        }
-        cohort_eligible(mut state, 1)?
-        if !cohort_only_pack(cohort_cut(source, mut state, 1)?, 2) {
-            fail("the late older pack preempted a started probe")
-        }
-        if !cohort_only_pack(cohort_cut(source, mut state, 1)?, 3) || !cohort_only_pack(
-            cohort_cut(source, mut state, 1)?, 1) {
-            fail("even an untouched member drains before the late older pack")
-        }
-        Ok(())
-    })
+    with_cohort_packs(
+        d,
+        tasks,
+        [1, 2, 1, 1],
+        scoped fn(
+            source: pager.TieredPageSource,
+            mut state: CohortFixture,
+        ) -> Result[(), Error] waits {
+            cohort_eligible(mut state, 2)?
+            cohort_eligible(mut state, 3)?
+            if list.len(cohort_cut(source, mut state, 1)?) != 0
+                || option.unwrap(map.get(state.running, 2u64)).rows != 1 {
+                fail("the first cut starts the two-row pack")
+            }
+            cohort_eligible(mut state, 1)?
+            if !cohort_only_pack(cohort_cut(source, mut state, 1)?, 2) {
+                fail("the late older pack preempted a started probe")
+            }
+            if !cohort_only_pack(cohort_cut(source, mut state, 1)?, 3)
+                || !cohort_only_pack(cohort_cut(source, mut state, 1)?, 1) {
+                fail("even an untouched member drains before the late older pack")
+            }
+            Ok(())
+        },
+    )
 }
 
 // A recount upgraded to compaction supplies a row-zero cursor at its old
 // position in the cohort. Exercise that scheduler input and both idle edges.
 @test
 fn test_l88_cohort_cursor_reset_and_idle_resume(d: Dir, tasks: Tasks) -> Result[(), Error] waits {
-    with_cohort_packs(d, tasks, [1u64, 3, 1, 1], scoped fn(source: pager.TieredPageSource,
-        mut state: CohortFixture) -> Result[(), Error] waits {
-        cohort_eligible(mut state, 2)?
-        cohort_eligible(mut state, 3)?
-        if list.len(cohort_cut(source, mut state, 1)?) != 0 || option.unwrap(
-            map.get(state.running, 2u64)).rows != 1 {
-            fail("the first reading cut spends one row on pack two")
-        }
-        cohort_eligible(mut state, 1)?
-        let before: pager.TieredProbeCursor = clone(option.unwrap(map.get(state.running, 2u64)))
-        let (take kept, take retired) = failure_result_from_rep(
-            pager.compact_idle_probes(state.installed, state.running, 1))?
-        let after: pager.TieredProbeCursor = clone(option.unwrap(map.get(kept, 2u64)))
-        if !cohort_only_pack(retired, 1) || !cohort_same_cursor(before, after) {
-            fail(
-                "the idle cut retires the first listed pack whole and preserves the unreached cursor")
-        }
-        let _ = failure_result_from_rep(types.capacity(
-            manifest.disk_index_remove(mut state.installed.packs, 1u64,
-            manifest.pack_edge_charge)))?
-        state.running = take kept
-        if list.len(cohort_cut(source, mut state, 1)?) != 0 || option.unwrap(
-            map.get(state.running, 2u64)).rows != 2 {
-            fail("reading resumes at the byte-exact cursor left by the idle cut")
-        }
-        let pack: pages.PagePack = clone(
-            option.unwrap(manifest.disk_index_get(state.installed.packs, 2u64)))
-        map.insert(mut state.running, 2u64, pager.start_tiered_probe(pack))
-        cohort_eligible(mut state, 4)?
-        if list.len(cohort_cut(source, mut state, 2)?) != 0 || map.contains(state.running, 4u64) ||
-            option.unwrap(map.get(state.running, 2u64)).rows != 2 {
-            fail("the reset member gets the entire two-row budget")
-        }
-        let finished = cohort_cut(source, mut state, 2)?
-        if list.len(finished) != 2 || finished[0] != 2 || finished[1] != 3 {
-            fail("the reset member keeps its place and four remaining rows drain in two cuts")
-        }
-        Ok(())
-    })
+    with_cohort_packs(
+        d,
+        tasks,
+        [1u64, 3, 1, 1],
+        scoped fn(
+            source: pager.TieredPageSource,
+            mut state: CohortFixture,
+        ) -> Result[(), Error] waits {
+            cohort_eligible(mut state, 2)?
+            cohort_eligible(mut state, 3)?
+            if list.len(cohort_cut(source, mut state, 1)?) != 0
+                || option.unwrap(map.get(state.running, 2u64)).rows != 1 {
+                fail("the first reading cut spends one row on pack two")
+            }
+            cohort_eligible(mut state, 1)?
+            let before: pager.TieredProbeCursor = clone(option.unwrap(map.get(state.running, 2u64)))
+            let (
+                take kept,
+                take retired,
+            ) = failure_result_from_rep(pager.compact_idle_probes(
+                state.installed,
+                state.running,
+                1,
+            ))?
+            let after: pager.TieredProbeCursor = clone(option.unwrap(map.get(kept, 2u64)))
+            if !cohort_only_pack(retired, 1) || !cohort_same_cursor(before, after) {
+                fail(
+                    "the idle cut retires the first listed pack whole and preserves the unreached cursor",
+                )
+            }
+            let _ = failure_result_from_rep(types
+                .capacity(manifest.disk_index_remove(
+                mut state.installed.packs,
+                1u64,
+                manifest.pack_edge_charge,
+            )))?
+            state.running = take kept
+            if list.len(cohort_cut(source, mut state, 1)?) != 0
+                || option.unwrap(map.get(state.running, 2u64)).rows != 2 {
+                fail("reading resumes at the byte-exact cursor left by the idle cut")
+            }
+            let pack: pages.PagePack = clone(option
+                .unwrap(manifest.disk_index_get(state.installed.packs, 2u64)))
+            map.insert(mut state.running, 2u64, pager.start_tiered_probe(pack))
+            cohort_eligible(mut state, 4)?
+            if list.len(cohort_cut(source, mut state, 2)?) != 0
+                || map.contains(state.running, 4u64)
+                || option.unwrap(map.get(state.running, 2u64)).rows != 2 {
+                fail("the reset member gets the entire two-row budget")
+            }
+            let finished = cohort_cut(source, mut state, 2)?
+            if list.len(finished) != 2 || finished[0] != 2 || finished[1] != 3 {
+                fail("the reset member keeps its place and four remaining rows drain in two cuts")
+            }
+            Ok(())
+        },
+    )
 }

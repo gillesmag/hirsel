@@ -17,12 +17,19 @@ fn promotion_has_overlay(tree: pages.PageTree, collection: u32) -> bool {
 // a pack is the installed inventory's answer; the Snapshot's own inventory,
 // which its lease keeps readable, reads what it captured. A refusal here
 // refuses the cut: promotion is mandatory.
-fn promote_cut_holder(db: Db, pager_link: Option[View[Sender[pager.TieredPagerMessage]]],
-    mut roots: List[pages.Roots], at: u64, queued: List[manifest.DeferredFree],
-    mut next_stamp: u64) -> Result[(bool, bool), Error] waits {
+fn promote_cut_holder(
+    db: Db,
+    pager_link: Option[View[Sender[pager.TieredPagerMessage]]],
+    mut roots: List[pages.Roots],
+    at: u64,
+    queued: List[manifest.DeferredFree],
+    mut next_stamp: u64,
+) -> Result[(bool, bool), Error] waits {
     let mut collections: List[(u32, page_layout.Slot)] = list.new()
-    failure_result_from_rep(pager.promotion_tiered_collections(roots[at].collections.root,
-        mut collections))?
+    failure_result_from_rep(pager.promotion_tiered_collections(
+        roots[at].collections.root,
+        mut collections,
+    ))?
     if list.len(collections) == 0 {
         return Ok((false, false))
     }
@@ -30,29 +37,50 @@ fn promote_cut_holder(db: Db, pager_link: Option[View[Sender[pager.TieredPagerMe
         return Error(Io(Closed))
     }
     let installed = disk_state(db).packs
-    let paging = failure_result_from_rep(history.recovered_tiered_inventory(manifest.pack_locations(
-        installed), cut_locator(db), db.accounting.checkpointed, next_stamp))?
-    let source = pager.TieredPageSource(pager: Some(channel.sender(requests)), direct: None,
-        packs: std.omap.snapshot(paging.packs), next_stamp: next_stamp, deadline: 0)
+    let paging = failure_result_from_rep(history.recovered_tiered_inventory(
+        manifest.pack_locations(installed),
+        cut_locator(db),
+        db.accounting.checkpointed,
+        next_stamp,
+    ))?
+    let source = pager.TieredPageSource(
+        pager: Some(channel.sender(requests)),
+        direct: None,
+        packs: std.omap.snapshot(paging.packs),
+        next_stamp: next_stamp,
+        deadline: 0,
+    )
     // A Snapshot whose Tiered roots are all Hot reads nothing it captured.
     let captured_packs = match view roots[at].collections.paging {
         Some(inventory) => std.omap.snapshot(inventory.packs),
         None => std.omap.snapshot(paging.packs),
     }
-    let captured = pager.TieredPageSource(pager: Some(channel.sender(requests)), direct: None,
-        packs: captured_packs, next_stamp: next_stamp, deadline: 0)
+    let captured = pager.TieredPageSource(
+        pager: Some(channel.sender(requests)),
+        direct: None,
+        packs: captured_packs,
+        next_stamp: next_stamp,
+        deadline: 0,
+    )
     let mut probed_through: Map[u64, u64] = map.new()
     for (seq, cursor) in pager.disk_compaction(disk_state(db).tiered).probes {
         failure_result_from_rep(types.capacity(map.try_reserve(mut probed_through, 1)))?
         map.insert(mut probed_through, seq, cursor.next_data - 1)
     }
     let mut queue_roots: List[pager.TieredPromotionRoot] = list.new()
-    let mut rows = page_layout.cursor_open(arc.share(manifest.pack_lists(installed).deferred), None,
-        true, false)
+    let mut rows = page_layout.cursor_open(
+        arc.share(manifest.pack_lists(installed).deferred),
+        None,
+        true,
+        false,
+    )
     // Unbounded: walks a cursor until its rows run out.
     while let Some(queue_row) = page_layout.cursor_next(mut rows) forever {
-        failure_result_from_rep(pager.promotion_queue_root(source, manifest.queued_free(
-            queue_row.value), mut queue_roots))?
+        failure_result_from_rep(pager.promotion_queue_root(
+            source,
+            manifest.queued_free(queue_row.value),
+            mut queue_roots,
+        ))?
     }
     for added in queued {
         failure_result_from_rep(pager.promotion_queue_root(source, added, mut queue_roots))?
@@ -67,20 +95,27 @@ fn promote_cut_holder(db: Db, pager_link: Option[View[Sender[pager.TieredPagerMe
             if slot == at {
                 continue
             }
-            if let Some(take other) = failure_result_from_rep(pager.promotion_collection_root(
-                roots[slot].collections, collection))? {
+            if let Some(
+                take other,
+            ) = failure_result_from_rep(pager.promotion_collection_root(
+                roots[slot].collections,
+                collection,
+            ))? {
                 failure_result_from_rep(types.capacity(list.try_reserve(mut against, 1)))?
                 list.push(mut against, PromotionPage(take other))
             }
         }
-        failure_result_from_rep(types.capacity(list.try_reserve(mut against, list.len(
-            queue_roots))))?
+        failure_result_from_rep(types
+            .capacity(list.try_reserve(mut against, list.len(queue_roots))))?
         for queue_root in queue_roots {
             list.push(mut against, clone(queue_root))
         }
-        let cut = pager.TieredPromotion(installed: pager.share_page_source(source),
-            captured: pager.share_page_source(captured), lookup: take against,
-            probed_through: clone(probed_through))
+        let cut = pager.TieredPromotion(
+            installed: pager.share_page_source(source),
+            captured: pager.share_page_source(captured),
+            lookup: take against,
+            probed_through: clone(probed_through),
+        )
         let resolved = failure_result_from_rep(pager.promotion_resolve_page(cut, collection, edge))?
         // §13.5 steps 2 then 3: a collection with a replay overlay already
         // carries its post-overlay totals in its descriptor. Pass the
@@ -98,14 +133,23 @@ fn promote_cut_holder(db: Db, pager_link: Option[View[Sender[pager.TieredPagerMe
         }
         let key = failure_result_from_rep(catalog.prefix(collection))?
         let draw_from = next_stamp
-        let (take mapped, following) = disk_allocation(scoped fn() -> Result[(Arc[page_layout.Page],
-            u64), Error] {
-            let mut candidate = arc.share(map_root)
-            let mut draw = draw_from
-            failure_result_from_rep(pages.page_result(page_layout.install_tiered_root(mut candidate,
-                key, resolved, mut draw)))?
-            Ok((take candidate, draw))
-        })?
+        let (
+            take mapped,
+            following,
+        ) = disk_allocation(
+            scoped fn() -> Result[(Arc[page_layout.Page], u64), Error] {
+                let mut candidate = arc.share(map_root)
+                let mut draw = draw_from
+                failure_result_from_rep(pages
+                    .page_result(page_layout.install_tiered_root(
+                    mut candidate,
+                    key,
+                    resolved,
+                    mut draw,
+                )))?
+                Ok((take candidate, draw))
+            },
+        )?
         map_root = take mapped
         next_stamp = following
         changed = true
@@ -113,7 +157,13 @@ fn promote_cut_holder(db: Db, pager_link: Option[View[Sender[pager.TieredPagerMe
     if changed {
         roots[at].collections.root = take map_root
     }
-    let materialized = failure_result_from_rep(pager.promotion_materialize(captured, source,
-        captured_root, resolved_bases, mut roots[at].collections, mut next_stamp))?
+    let materialized = failure_result_from_rep(pager.promotion_materialize(
+        captured,
+        source,
+        captured_root,
+        resolved_bases,
+        mut roots[at].collections,
+        mut next_stamp,
+    ))?
     Ok((changed, materialized))
 }

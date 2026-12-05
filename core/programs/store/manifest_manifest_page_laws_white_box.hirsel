@@ -38,7 +38,10 @@ pub fn law_file_header(role: u8, seq: u64) -> Bytes {
 }
 
 pub fn page_data_pack_vector() -> Bytes {
-    let expected: Inline[u8, 49] =[
+    let expected: Inline[
+        u8,
+        49,
+    ] = [
         33,
         0,
         1,

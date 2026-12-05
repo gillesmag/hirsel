@@ -66,30 +66,36 @@ fn arg_temp(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    id_of(match k {
-        j if j == 1 => me(mk(3)),
-        _ => me(mk(4))
-    })
+    id_of(
+        match k {
+            j if j == 1 => me(mk(3)),
+            _ => me(mk(4))
+        },
+    )
 }
 
 fn arg_local(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    id_of(match k {
-        j if j == 1 => me(a),
-        _ => me(b)
-    })
+    id_of(
+        match k {
+            j if j == 1 => me(a),
+            _ => me(b)
+        },
+    )
 }
 
 fn arg_bytes(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    last_byte(match k {
-        j if j == 1 => string.as_bytes(made("abc")),
-        _ => string.as_bytes(made("abcde"))
-    })
+    last_byte(
+        match k {
+            j if j == 1 => string.as_bytes(made("abc")),
+            _ => string.as_bytes(made("abcde"))
+        },
+    )
 }
 
 fn let_temp(c: u64) -> u64 {
@@ -107,20 +113,25 @@ fn field(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    (match k {
-        j if j == 1 => view a,
-        _ => me(mk(4))
-    }).id
+    (
+        match k {
+            j if j == 1 => view a,
+            _ => me(mk(4))
+        }
+    )
+        .id
 }
 
 fn holder(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    let h = Holder(m: match k {
-        j if j == 1 => view a,
-        _ => me(mk(4))
-    })
+    let h = Holder(
+        m: match k {
+            j if j == 1 => view a,
+            _ => me(mk(4))
+        },
+    )
     id_of(h.m)
 }
 
@@ -128,13 +139,16 @@ fn two(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    both(match k {
-        j if j == 1 => view a,
-        _ => me(mk(4))
-    }, match k {
-        j if j == 1 => me(mk(3)),
-        _ => view b
-    })
+    both(
+        match k {
+            j if j == 1 => view a,
+            _ => me(mk(4))
+        },
+        match k {
+            j if j == 1 => me(mk(3)),
+            _ => view b
+        },
+    )
 }
 
 fn option(c: u64) -> u64 {

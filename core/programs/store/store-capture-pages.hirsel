@@ -14,17 +14,36 @@ pub opaque type CapturePacks {
     files: List[HeldCapturePack]
 }
 
-pub fn capture_packs(d: Dir, id: types.StoreKey, m: manifest.PageManifest, hold: bool,
-    slots: u64) -> CapturePacks {
-    CapturePacks(dir: d, id: id, next_pack: m.next_pack, next_stamp: m.next_stamp, hold: hold,
-        files: list.with_capacity(slots))
+pub fn capture_packs(
+    d: Dir,
+    id: types.StoreKey,
+    m: manifest.PageManifest,
+    hold: bool,
+    slots: u64,
+) -> CapturePacks {
+    CapturePacks(
+        dir: d,
+        id: id,
+        next_pack: m.next_pack,
+        next_stamp: m.next_stamp,
+        hold: hold,
+        files: list.with_capacity(slots),
+    )
 }
 
-fn capture_open_pack(packs: CapturePacks, path: String, seq: u64) -> Result[HostFile,
-    types.Failure] waits {
+fn capture_open_pack(
+    packs: CapturePacks,
+    path: String,
+    seq: u64,
+) -> Result[HostFile, types.Failure] waits {
     let mut file = manifest.disk_io(host.open(packs.dir, path, Read))?
-    let _ = manifest.disk_read_header(path, manifest.read_disk_bytes(mut file, path, 0, 72)?, 3,
-        Some(seq), Some(packs.id))?
+    let _ = manifest.disk_read_header(
+        path,
+        manifest.read_disk_bytes(mut file, path, 0, 72)?,
+        3,
+        Some(seq),
+        Some(packs.id),
+    )?
     Ok(take file)
 }
 
@@ -42,9 +61,15 @@ fn capture_pack_slot(files: List[HeldCapturePack], seq: u64) -> u64 {
     lo
 }
 
-fn capture_with_pack[T](mut packs: CapturePacks, path: String, seq: u64, stamp: u64, at: u64,
-    class: u8, read: scoped[view] fn(mut HostFile) -> Result[T, types.Failure] waits) -> Result[T,
-    types.Failure] waits {
+fn capture_with_pack[T](
+    mut packs: CapturePacks,
+    path: String,
+    seq: u64,
+    stamp: u64,
+    at: u64,
+    class: u8,
+    read: scoped[view] fn(mut HostFile) -> Result[T, types.Failure] waits,
+) -> Result[T, types.Failure] waits {
     if seq == 0 || seq >= packs.next_pack || stamp >= packs.next_stamp || at < 72 {
         return Error(format.disk_fault(path, at, Malformed))
     }
@@ -58,8 +83,11 @@ fn capture_with_pack[T](mut packs: CapturePacks, path: String, seq: u64, stamp: 
             return Error(format.disk_fault(path, at, Dangling(stamp)))
         }
         let file = capture_open_pack(packs, path, seq)?
-        list.insert(mut packs.files, lo,
-            HeldCapturePack(seq: seq, file: take file, class: class, listed: false))
+        list.insert(
+            mut packs.files,
+            lo,
+            HeldCapturePack(seq: seq, file: take file, class: class, listed: false),
+        )
     }
     if packs.files[lo].class != class {
         return Error(format.disk_fault(path, at, Malformed))
@@ -67,24 +95,49 @@ fn capture_with_pack[T](mut packs: CapturePacks, path: String, seq: u64, stamp: 
     read(mut packs.files[lo].file)
 }
 
-fn capture_page(mut packs: CapturePacks, ptr: page_layout.PagePtr, domain: page_layout.Domain,
-    class: u8, expected_level: Option[u8]) -> Result[page_layout.Image, types.Failure] waits {
+fn capture_page(
+    mut packs: CapturePacks,
+    ptr: page_layout.PagePtr,
+    domain: page_layout.Domain,
+    class: u8,
+    expected_level: Option[u8],
+) -> Result[page_layout.Image, types.Failure] waits {
     let path = manifest.paged_pack_path(ptr.pack)?
     let id = packs.id
     let width: u64 = int.widen(ptr.len)
     if width > manifest.PAGE_LIMIT {
         return Error(format.disk_fault(path, ptr.offset, Malformed))
     }
-    capture_with_pack(mut packs, path, ptr.pack, ptr.stamp, ptr.offset, class, scoped fn(
-        mut file: HostFile) -> Result[page_layout.Image, types.Failure] waits {
-        capture_read_page_mode(mut file, path, id, ptr, domain, expected_level, domain ==
-            CollectionMap)
-    })
+    capture_with_pack(
+        mut packs,
+        path,
+        ptr.pack,
+        ptr.stamp,
+        ptr.offset,
+        class,
+        scoped fn(mut file: HostFile) -> Result[page_layout.Image, types.Failure] waits {
+            capture_read_page_mode(
+                mut file,
+                path,
+                id,
+                ptr,
+                domain,
+                expected_level,
+                domain == CollectionMap,
+            )
+        },
+    )
 }
 
-pub fn capture_read_page_mode(mut file: HostFile, path: String, id: types.StoreKey,
-    ptr: page_layout.PagePtr, domain: page_layout.Domain, expected_level: Option[u8],
-    allow_tiered: bool) -> Result[page_layout.Image, types.Failure] waits {
+pub fn capture_read_page_mode(
+    mut file: HostFile,
+    path: String,
+    id: types.StoreKey,
+    ptr: page_layout.PagePtr,
+    domain: page_layout.Domain,
+    expected_level: Option[u8],
+    allow_tiered: bool,
+) -> Result[page_layout.Image, types.Failure] waits {
     let width: u64 = int.widen(ptr.len)
     if width > manifest.PAGE_LIMIT {
         return Error(format.disk_fault(path, ptr.offset, Malformed))
@@ -101,8 +154,10 @@ pub fn capture_read_page_mode(mut file: HostFile, path: String, id: types.StoreK
             let payload = list.slice(raw, 16, 16 + width)
             let ctx = format.DiskContext(store: id, role: 3, seq: ptr.pack)
             manifest.disk_check_frame_kind(path, ctx, frame.kind, frame.flags, ptr.offset)?
-            if frame.kind != 0x0021 || frame.size != width || types.capacity(
-                format.disk_check(ctx, ptr.offset, head, payload))? != frame.checksum {
+            if frame.kind != 0x0021
+                || frame.size != width
+                || types.capacity(format.disk_check(ctx, ptr.offset, head, payload))?
+                    != frame.checksum {
                 return Error(format.disk_fault(path, ptr.offset, Checksum))
             }
             manifest.check_page_pointer(path, ptr, payload)?
@@ -113,28 +168,64 @@ pub fn capture_read_page_mode(mut file: HostFile, path: String, id: types.StoreK
         manifest.decode_manifest_page(path, ptr.offset, take buffer, domain, allow_tiered)?
     }
     let height = page_layout.level(image)
-    if height >= 65 || (if let Some(wanted) = expected_level {
-        wanted != height
-    } else {
-        false
-    }) {
+    if height >= 65
+        || (
+            if let Some(wanted) = expected_level {
+                wanted != height
+            } else {
+                false
+            }
+        ) {
         return Error(format.disk_fault(path, ptr.offset, Malformed))
     }
     Ok(take image)
 }
 
-pub fn capture_walk_pages[S](mut packs: CapturePacks, ptr: page_layout.PagePtr, class: u8,
-    expected_level: Option[u8], mut state: S, mut pages: u64, row: scoped[view] fn(mut CapturePacks,
-    mut S, String, u64, Bytes, page_layout.Cell) -> Result[(), types.Failure] waits) -> Result[(),
-    types.Failure] waits {
-    capture_walk_list(mut packs, ptr, class, expected_level, mut state, mut pages, fn(mut _state: S,
-        _ptr: page_layout.PagePtr) {}, row)
+pub fn capture_walk_pages[S](
+    mut packs: CapturePacks,
+    ptr: page_layout.PagePtr,
+    class: u8,
+    expected_level: Option[u8],
+    mut state: S,
+    mut pages: u64,
+    row: scoped[view] fn(
+        mut CapturePacks,
+        mut S,
+        String,
+        u64,
+        Bytes,
+        page_layout.Cell,
+    ) -> Result[(), types.Failure] waits,
+) -> Result[(), types.Failure] waits {
+    capture_walk_list(
+        mut packs,
+        ptr,
+        class,
+        expected_level,
+        mut state,
+        mut pages,
+        fn(mut _state: S, _ptr: page_layout.PagePtr) {},
+        row,
+    )
 }
 
-fn capture_walk_list[S](mut packs: CapturePacks, ptr: page_layout.PagePtr, class: u8,
-    expected_level: Option[u8], mut state: S, mut pages: u64, page: scoped[view] fn(mut S,
-    page_layout.PagePtr), row: scoped[view] fn(mut CapturePacks, mut S, String, u64, Bytes,
-    page_layout.Cell) -> Result[(), types.Failure] waits) -> Result[(), types.Failure] waits {
+fn capture_walk_list[S](
+    mut packs: CapturePacks,
+    ptr: page_layout.PagePtr,
+    class: u8,
+    expected_level: Option[u8],
+    mut state: S,
+    mut pages: u64,
+    page: scoped[view] fn(mut S, page_layout.PagePtr),
+    row: scoped[view] fn(
+        mut CapturePacks,
+        mut S,
+        String,
+        u64,
+        Bytes,
+        page_layout.Cell,
+    ) -> Result[(), types.Failure] waits,
+) -> Result[(), types.Failure] waits {
     if ptr.stamp == 0 {
         return Ok(())
     }
@@ -149,8 +240,16 @@ fn capture_walk_list[S](mut packs: CapturePacks, ptr: page_layout.PagePtr, class
                 return Error(format.disk_fault(path, ptr.offset, Malformed))
             }
             format.page_edge_order(path, ptr, child)?
-            capture_walk_list(mut packs, child, class, Some(height - 1), mut state, mut pages, page,
-                row)?
+            capture_walk_list(
+                mut packs,
+                child,
+                class,
+                Some(height - 1),
+                mut state,
+                mut pages,
+                page,
+                row,
+            )?
         } else {
             let slot = option.unwrap(page_layout.entry(image, i))
             row(mut packs, mut state, path, ptr.offset, slot.key, slot.cell)?
@@ -170,48 +269,69 @@ type CaptureListWalk {
     rows: u64
 }
 
-pub fn capture_lists(mut packs: CapturePacks, m: manifest.PageManifest) -> Result[CaptureListCount,
-    types.Failure] waits {
+pub fn capture_lists(
+    mut packs: CapturePacks,
+    m: manifest.PageManifest,
+) -> Result[CaptureListCount, types.Failure] waits {
     let mut pages = 0u64
     let mut rows = 0u64
     let mut pack_rows = 0u64
-    for (kind, root) in [(manifest.list_kind_pack(), m.pack_root), (manifest.list_kind_deferred(),
-        m.deferred_frees), (manifest.list_kind_lineage(), m.lineage)] {
+    for (
+        kind,
+        root,
+    ) in [
+        (manifest.list_kind_pack(), m.pack_root),
+        (manifest.list_kind_deferred(), m.deferred_frees),
+        (manifest.list_kind_lineage(), m.lineage),
+    ] {
         let mut tally = CaptureListWalk(previous: list.new(), rows: 0)
-        capture_walk_pages(mut packs, root, 2, None, mut tally, mut pages, scoped fn(
-            mut _packs: CapturePacks, mut walk: CaptureListWalk, path: String, at: u64, key: Bytes,
-            cell_value: page_layout.Cell) -> Result[(), types.Failure] {
-            let raw = match cell_value {
-                InlineValue(value) => value,
-                _ => return Error(format.disk_fault(path, at, Malformed)),
-            }
-            if list.len(walk.previous) != 0 && order.compare(walk.previous, key) != Less {
-                return Error(format.disk_fault(path, at, Order))
-            }
-            if let LineageList = kind {
-                let _ = manifest.decode_lineage_row(path, at, key, raw)?
-            } else {
-                if list.len(key) != 8 {
-                    return Error(format.disk_fault(path, at, Malformed))
+        capture_walk_pages(
+            mut packs,
+            root,
+            2,
+            None,
+            mut tally,
+            mut pages,
+            scoped fn(
+                mut _packs: CapturePacks,
+                mut walk: CaptureListWalk,
+                path: String,
+                at: u64,
+                key: Bytes,
+                cell_value: page_layout.Cell,
+            ) -> Result[(), types.Failure] {
+                let raw = match cell_value {
+                    InlineValue(value) => value,
+                    _ => return Error(format.disk_fault(path, at, Malformed)),
                 }
-                let seq: u64 = list.word_be(key, 0)
-                match kind {
-                    PackList => {
-                        let _ = manifest.pack_record(path, at, raw)?
-                        if seq == 0 || seq >= m.next_pack {
-                            return Error(format.disk_fault(path, at, Malformed))
-                        }
-                    },
-                    DeferredList => {
-                        let _ = manifest.decode_deferred_free(path, at, key, raw, m)?
-                    },
-                    LineageList => (),
+                if list.len(walk.previous) != 0 && order.compare(walk.previous, key) != Less {
+                    return Error(format.disk_fault(path, at, Order))
                 }
-            }
-            walk.previous = types.copied(key)?
-            walk.rows = capture_add(walk.rows, 1)
-            Ok(())
-        })?
+                if let LineageList = kind {
+                    let _ = manifest.decode_lineage_row(path, at, key, raw)?
+                } else {
+                    if list.len(key) != 8 {
+                        return Error(format.disk_fault(path, at, Malformed))
+                    }
+                    let seq: u64 = list.word_be(key, 0)
+                    match kind {
+                        PackList => {
+                            let _ = manifest.pack_record(path, at, raw)?
+                            if seq == 0 || seq >= m.next_pack {
+                                return Error(format.disk_fault(path, at, Malformed))
+                            }
+                        },
+                        DeferredList => {
+                            let _ = manifest.decode_deferred_free(path, at, key, raw, m)?
+                        },
+                        LineageList => (),
+                    }
+                }
+                walk.previous = types.copied(key)?
+                walk.rows = capture_add(walk.rows, 1)
+                Ok(())
+            },
+        )?
         if let PackList = kind {
             pack_rows = tally.rows
         }
@@ -221,8 +341,12 @@ pub fn capture_lists(mut packs: CapturePacks, m: manifest.PageManifest) -> Resul
 }
 
 // Seek by a stored separator, then return the exact inline leaf slot.
-fn capture_lookup(mut packs: CapturePacks, root: page_layout.PagePtr, domain: page_layout.Domain,
-    key: Bytes) -> Result[Option[Bytes], types.Failure] waits {
+fn capture_lookup(
+    mut packs: CapturePacks,
+    root: page_layout.PagePtr,
+    domain: page_layout.Domain,
+    key: Bytes,
+) -> Result[Option[Bytes], types.Failure] waits {
     let mut ptr = root
     let mut expected: Option[u8] = None
     // Unbounded: follows page pointers down to a leaf.
@@ -235,8 +359,10 @@ fn capture_lookup(mut packs: CapturePacks, root: page_layout.PagePtr, domain: pa
             if !hit {
                 return Ok(None)
             }
-            let page_layout.Entry(cell: take found, ..) = option.unwrap(
-                page_layout.entry(image, slot))
+            let page_layout.Entry(
+                cell: take found,
+                ..,
+            ) = option.unwrap(page_layout.entry(image, slot))
             return match take found {
                 InlineValue(take raw) => Ok(Some(take raw)),
                 _ => Error(format.disk_fault(path, ptr.offset, Malformed)),
@@ -253,28 +379,43 @@ fn capture_lookup(mut packs: CapturePacks, root: page_layout.PagePtr, domain: pa
     Ok(None)
 }
 
-fn capture_pack_classes(mut packs: CapturePacks, m: manifest.PageManifest) -> Result[(),
-    types.Failure] waits {
+fn capture_pack_classes(
+    mut packs: CapturePacks,
+    m: manifest.PageManifest,
+) -> Result[(), types.Failure] waits {
     let mut ignored = ()
     let mut visited = 0u64
-    capture_walk_pages(mut packs, m.pack_root, 2, None, mut ignored, mut visited, fn(
-        mut source: CapturePacks, mut _state: (), path: String, at: u64, key: Bytes,
-        value: page_layout.Cell) -> Result[(), types.Failure] {
-        let raw = match value {
-            InlineValue(found) => found,
-            _ => return Error(format.disk_fault(path, at, Malformed)),
-        }
-        let row = manifest.pack_record(path, at, raw)?
-        let seq: u64 = list.word_be(key, 0)
-        let slot = capture_pack_slot(source.files, seq)
-        if slot != list.len(source.files) && source.files[slot].seq == seq {
-            if source.files[slot].class != row.class {
-                return Error(format.disk_fault(path, at, Malformed))
+    capture_walk_pages(
+        mut packs,
+        m.pack_root,
+        2,
+        None,
+        mut ignored,
+        mut visited,
+        fn(
+            mut source: CapturePacks,
+            mut _state: (),
+            path: String,
+            at: u64,
+            key: Bytes,
+            value: page_layout.Cell,
+        ) -> Result[(), types.Failure] {
+            let raw = match value {
+                InlineValue(found) => found,
+                _ => return Error(format.disk_fault(path, at, Malformed)),
             }
-            source.files[slot].listed = true
-        }
-        Ok(())
-    })?
+            let row = manifest.pack_record(path, at, raw)?
+            let seq: u64 = list.word_be(key, 0)
+            let slot = capture_pack_slot(source.files, seq)
+            if slot != list.len(source.files) && source.files[slot].seq == seq {
+                if source.files[slot].class != row.class {
+                    return Error(format.disk_fault(path, at, Malformed))
+                }
+                source.files[slot].listed = true
+            }
+            Ok(())
+        },
+    )?
     for held in packs.files {
         if held.class != 2 && !held.listed {
             return Error(format.disk_fault(manifest.paged_pack_path(held.seq)?, 72, Absent))

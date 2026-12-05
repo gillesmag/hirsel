@@ -1,8 +1,23 @@
-fn forge_dir_journal_state(take lock: HostFile, d: Dir, take journal_to: core.Client[
-    store.journal.DirJournalMsg], take acks: Inbox[store.journal.DirAck], take written: Inbox[
-    store.journal.WriteNotice], take written_send: core.Client[store.journal.WriteNotice],
-    take writer: Task[Result[(), store.types.Failure]]) -> store.journal.DirJournalState {
-    store.journal.DirJournalState(lock: take lock, d: d, file_seq: 1, file_end: 72,
-        journal: take journal_to, acks: take acks, accounting: store.journal.queue_accounting(0),
-        written: take written, written_send: take written_send, synced: None, writer: take writer)
+fn forge_dir_journal_state(
+    take lock: HostFile,
+    d: Dir,
+    take journal_to: core.Client[store.journal.DirJournalMsg],
+    take acks: Inbox[store.journal.DirAck],
+    take written: Inbox[store.journal.WriteNotice],
+    take written_send: core.Client[store.journal.WriteNotice],
+    take writer: Task[Result[(), store.types.Failure]],
+) -> store.journal.DirJournalState {
+    store.journal.DirJournalState(
+        lock: take lock,
+        d: d,
+        file_seq: 1,
+        file_end: 72,
+        journal: take journal_to,
+        acks: take acks,
+        accounting: store.journal.queue_accounting(0),
+        written: take written,
+        written_send: take written_send,
+        synced: None,
+        writer: take writer,
+    )
 }

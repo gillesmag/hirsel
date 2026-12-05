@@ -40,9 +40,14 @@ fn samples(capacity: u64) -> Samples {
 // Dependency readers advance their normal log. A detached reader supplies its
 // own storage and records only the two ends of its access and the row key.
 // direction is absent for an exhausted interval, false for forward, true for reverse.
-pub fn cursor_reads[E: inert](reads: Option[View[Log[E]]], observer: Option[Samples],
-    leading: Bytes, key: Bytes, edge: Bytes, direction: Option[bool]) -> Option[View[Log[
-    E]]] in reads {
+pub fn cursor_reads[E: inert](
+    reads: Option[View[Log[E]]],
+    observer: Option[Samples],
+    leading: Bytes,
+    key: Bytes,
+    edge: Bytes,
+    direction: Option[bool],
+) -> Option[View[Log[E]]] in reads {
     let Some(held) = view observer else {
         return reads
     }

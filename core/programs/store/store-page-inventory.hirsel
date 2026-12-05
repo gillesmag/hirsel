@@ -106,28 +106,43 @@ pub type BucketObservations: send {
 }
 
 pub fn share_observations(o: BucketObservations) -> BucketObservations {
-    BucketObservations(namespace: arc.share(o.namespace), apply: latest.handle(o.apply),
-        missing: latest.handle(o.missing))
+    BucketObservations(
+        namespace: arc.share(o.namespace),
+        apply: latest.handle(o.apply),
+        missing: latest.handle(o.missing),
+    )
 }
 
-pub fn check_observation_order(earlier: RetainedCheckpoints, later: RetainedCheckpoints) -> Result[
-    (), types.Failure] {
+pub fn check_observation_order(
+    earlier: RetainedCheckpoints,
+    later: RetainedCheckpoints,
+) -> Result[(), types.Failure] {
     if earlier.store != later.store {
         return Error(Foreign)
     }
-    if later.epoch < earlier.epoch || later.tip.seq < earlier.tip.seq || later.floor <
-        earlier.floor || later.checkpoint.seq < earlier.checkpoint.seq || (later.epoch ==
-        earlier.epoch && later.holder != earlier.holder) || (later.tip.seq == earlier.tip.seq &&
-        later.tip != earlier.tip) || (later.checkpoint.seq == earlier.checkpoint.seq &&
-        (later.checkpoint != earlier.checkpoint || later.activation != earlier.activation ||
-        later.binding != earlier.binding || later.floor != earlier.floor)) {
+    if later.epoch < earlier.epoch
+        || later.tip.seq < earlier.tip.seq
+        || later.floor < earlier.floor
+        || later.checkpoint.seq < earlier.checkpoint.seq
+        || (later.epoch == earlier.epoch && later.holder != earlier.holder)
+        || (later.tip.seq == earlier.tip.seq && later.tip != earlier.tip)
+        || (
+            later.checkpoint.seq == earlier.checkpoint.seq
+                && (
+                    later.checkpoint != earlier.checkpoint
+                        || later.activation != earlier.activation
+                        || later.binding != earlier.binding
+                        || later.floor != earlier.floor
+                )
+        ) {
         return Error(format.disk_fault("head", 72, Regressed))
     }
     Ok(())
 }
 
-pub fn newest_observation(o: BucketObservations) -> Result[Arc[RetainedCheckpoints],
-    types.Failure] {
+pub fn newest_observation(
+    o: BucketObservations,
+) -> Result[Arc[RetainedCheckpoints], types.Failure] {
     let a = latest.read(o.apply)
     let b = latest.read(o.missing)
     if (b.epoch, b.tip.seq) > (a.epoch, a.tip.seq) {

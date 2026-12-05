@@ -12,23 +12,36 @@ pub type ConnectRefusal: codec + send = Denied()
 /// a keyed claim recovered at open, and a Place with no `on_disconnect` hook.
 pub fn call_session(tx: store.Tx) -> Option[SessionId] {
     match store.bound_sent_by(tx) {
-        Some(id) => Some(SessionId(store_hi: id.store.hi, store_lo: id.store.lo, branch: id.branch,
-            version: id.version)),
+        Some(
+            id,
+        ) => Some(SessionId(
+            store_hi: id.store.hi,
+            store_lo: id.store.lo,
+            branch: id.branch,
+            version: id.version,
+        )),
         None => None,
     }
 }
 
 fn bind_session(mut tx: store.Tx, sent_by: Option[SessionId]) {
     if let Some(id) = sent_by {
-        store.bind_sent_by(mut tx, store.CallId(
-            store: store.StoreId(hi: id.store_hi, lo: id.store_lo), branch: id.branch,
-            version: id.version))
+        store.bind_sent_by(
+            mut tx,
+            store.CallId(
+                store: store.StoreId(hi: id.store_hi, lo: id.store_lo),
+                branch: id.branch,
+                version: id.version,
+            ),
+        )
     }
 }
 
 // The session a call answered at `to` reports to its body.
-fn reply_session[G: send, H: shareable + inert + send](r: Registry[G, H], from: Origin) -> Option[
-    SessionId] {
+fn reply_session[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    from: Origin,
+) -> Option[SessionId] {
     match from {
         Hooked(item) => hooked_session(r, Some(item.1.id)),
         Relayed(recipient) => hooked_session(r, recipient.session),
@@ -38,8 +51,10 @@ fn reply_session[G: send, H: shareable + inert + send](r: Registry[G, H], from: 
 
 // Only a Place with a disconnect hook names the session, so a row a body keys by it is removed
 // by that session's disconnect.
-fn hooked_session[G: send, H: shareable + inert + send](r: Registry[G, H], sent_by: Option[
-    SessionId]) -> Option[SessionId] {
+fn hooked_session[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    sent_by: Option[SessionId],
+) -> Option[SessionId] {
     let Some(hooks) = view r.lifecycle else {
         return None
     }
@@ -76,9 +91,12 @@ type SessionHooks[H]: shareable + send {
     disconnect: Option[DisconnectHook[H]]
 }
 
-pub fn on_connect[G: send, H: shareable + inert + send](mut r: Registry[G, H], f: StaticFn[fn(
-    mut store.Tx, H, Caller, SessionId) -> Result[(), ConnectRefusal]], n: u64, s: u64) -> Result[
-    (), RegisterError] {
+pub fn on_connect[G: send, H: shareable + inert + send](
+    mut r: Registry[G, H],
+    f: StaticFn[fn(mut store.Tx, H, Caller, SessionId) -> Result[(), ConnectRefusal]],
+    n: u64,
+    s: u64,
+) -> Result[(), RegisterError] {
     check_call_reserve(n, s, DEFAULT_REPLY_MAX)?
     if let Some(prior) = view r.lifecycle {
         if let Some(_) = prior.connect {
@@ -87,18 +105,24 @@ pub fn on_connect[G: send, H: shareable + inert + send](mut r: Registry[G, H], f
     }
     let made = ConnectHook(run: f, n: n, s: s)
     if let Some(mut hooks) = r.lifecycle {
-        arc.update(mut hooks, scoped fn(mut h: SessionHooks[H]) {
-            h.connect = Some(made)
-        })
+        arc.update(
+            mut hooks,
+            scoped fn(mut h: SessionHooks[H]) {
+                h.connect = Some(made)
+            },
+        )
     } else {
         r.lifecycle = Some(arc.new(SessionHooks(connect: Some(made), disconnect: None)))
     }
     Ok(())
 }
 
-pub fn on_disconnect[G: send, H: shareable + inert + send](mut r: Registry[G, H], f: StaticFn[fn(
-    mut store.Tx, H, Caller, SessionId, CloseCause) -> Result[(), store.Error]], n: u64, s: u64) ->
-    Result[(), RegisterError] {
+pub fn on_disconnect[G: send, H: shareable + inert + send](
+    mut r: Registry[G, H],
+    f: StaticFn[fn(mut store.Tx, H, Caller, SessionId, CloseCause) -> Result[(), store.Error]],
+    n: u64,
+    s: u64,
+) -> Result[(), RegisterError] {
     check_call_reserve(n, s, DEFAULT_REPLY_MAX)?
     if let Some(prior) = view r.lifecycle {
         if let Some(_) = prior.disconnect {
@@ -107,9 +131,12 @@ pub fn on_disconnect[G: send, H: shareable + inert + send](mut r: Registry[G, H]
     }
     let made = DisconnectHook(run: f, n: n, s: s)
     if let Some(mut hooks) = r.lifecycle {
-        arc.update(mut hooks, scoped fn(mut h: SessionHooks[H]) {
-            h.disconnect = Some(made)
-        })
+        arc.update(
+            mut hooks,
+            scoped fn(mut h: SessionHooks[H]) {
+                h.disconnect = Some(made)
+            },
+        )
     } else {
         r.lifecycle = Some(arc.new(SessionHooks(connect: None, disconnect: Some(made))))
     }
@@ -131,8 +158,13 @@ fn hook_contract[F](role: HookRole, f: StaticFn[F], n: u64, s: u64) -> HookContr
         Some(raw) => clone(raw),
         None => list.new(),
     }
-    HookContract(role: role, identity: clone(code.identity(f)), revision: take revision,
-        byte_limit: n, step_limit: s)
+    HookContract(
+        role: role,
+        identity: clone(code.identity(f)),
+        revision: take revision,
+        byte_limit: n,
+        step_limit: s,
+    )
 }
 
 type SessionDebt: codec + shareable + send {
@@ -150,11 +182,17 @@ type OpenSessionBody[H: shareable + inert + send] {
 
 type SessionFailure: send = Denied | Budget | Store(store.Error)
 
-fn admit_session[H: shareable + inert + send](mut tx: store.Tx, body: OpenSessionBody[H]) -> Result[
-    SessionId, SessionFailure] {
+fn admit_session[H: shareable + inert + send](
+    mut tx: store.Tx,
+    body: OpenSessionBody[H],
+) -> Result[SessionId, SessionFailure] {
     let deciding = store.info(mut tx).id
-    let id = SessionId(store_hi: deciding.store.hi, store_lo: deciding.store.lo,
-        branch: deciding.branch, version: deciding.version)
+    let id = SessionId(
+        store_hi: deciding.store.hi,
+        store_lo: deciding.store.lo,
+        branch: deciding.branch,
+        version: deciding.version,
+    )
     if let Some(hook) = body.hooks.connect {
         let decision: Result[Result[(), ConnectRefusal], Capacity] = bound bytes hook.n {
             (code.callable(hook.run))(mut tx, body.handles, body.caller, id)
@@ -179,8 +217,10 @@ type CloseSessionBody[H: shareable + inert + send] {
     cause: CloseCause
 }
 
-fn clean_session[H: shareable + inert + send](mut tx: store.Tx, body: CloseSessionBody[H]) ->
-    Result[(), SessionFailure] {
+fn clean_session[H: shareable + inert + send](
+    mut tx: store.Tx,
+    body: CloseSessionBody[H],
+) -> Result[(), SessionFailure] {
     let Some(owed) = (store.fetch(tx, body.debt, body.id) ?=> Store) else {
         return Ok(())
     }
@@ -196,28 +236,36 @@ fn clean_session[H: shareable + inert + send](mut tx: store.Tx, body: CloseSessi
     Ok(())
 }
 
-fn session_contracts[G: send, H: shareable + inert + send](reg: Registry[G, H]) -> List[
-    HookContract] {
+fn session_contracts[G: send, H: shareable + inert + send](
+    reg: Registry[G, H],
+) -> List[HookContract] {
     let mut records: List[HookContract] = list.new()
     if let Some(hooks) = view reg.lifecycle {
         if let Some(connect) = hooks.connect {
             list.push(mut records, hook_contract(Connect, connect.run, connect.n, connect.s))
         }
         if let Some(disconnect) = hooks.disconnect {
-            list.push(mut records,
-                hook_contract(Disconnect, disconnect.run, disconnect.n, disconnect.s))
+            list.push(
+                mut records,
+                hook_contract(Disconnect, disconnect.run, disconnect.n, disconnect.s),
+            )
         }
     }
     take records
 }
 
-fn stage_session_table[G: send, H: shareable + inert + send](reg: Registry[G, H],
-    mut stage: store.StagedMigration) -> Result[(), store.Error] {
+fn stage_session_table[G: send, H: shareable + inert + send](
+    reg: Registry[G, H],
+    mut stage: store.StagedMigration,
+) -> Result[(), store.Error] {
     store.stage_session_contract(mut stage, std.codec.of_list(), session_contracts(reg))?
     if let Some(hooks) = view reg.lifecycle {
         if let Some(_) = hooks.disconnect {
-            return store.stage_session_obligations(mut stage, (std.codec.key_of() : std.codec.Key[
-                SessionId]), (std.codec.of() : std.codec.Codec[SessionDebt]))
+            return store.stage_session_obligations(
+                mut stage,
+                (std.codec.key_of() : std.codec.Key[SessionId]),
+                (std.codec.of() : std.codec.Codec[SessionDebt]),
+            )
         }
     }
     Ok(())
@@ -236,8 +284,11 @@ type SessionOpen: send {
     decision: SessionDecision,
 }
 
-fn open_session[G: send, H: shareable + inert + send](mut hd: Head[G, H], take pending: Box[
-    SessionOpen], closed: bool) -> Result[bool, store.Error] waits {
+fn open_session[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    take pending: Box[SessionOpen],
+    closed: bool,
+) -> Result[bool, store.Error] waits {
     let mut request = take pending
     let (take caller, take supervisor) = option.unwrap(replace(mut request.opening, None))
     let hooks = match hd.r.lifecycle {
@@ -256,8 +307,12 @@ fn open_session[G: send, H: shareable + inert + send](mut hd: Head[G, H], take p
         Some(_) => Some(session_table(hd.db)?),
         None => None,
     }
-    let body = OpenSessionBody(handles: arc.share(hd.h), hooks: arc.share(hooks), debt: take debt,
-        caller: take caller)
+    let body = OpenSessionBody(
+        handles: arc.share(hd.h),
+        hooks: arc.share(hooks),
+        debt: take debt,
+        caller: take caller,
+    )
     let decided = store.run(mut hd.db, Some(steps), take body, admit_session)?
     let reply: SessionDecision = match take decided {
         Committed(done) => {
@@ -368,13 +423,15 @@ fn admission_owner(take owner: AdmissionOwner) waits {
             live -= 1u64
         }
         let spent = spend_arrival(mut bucket, host.mono_ns(owner.clock))
-        let grant: Option[SessionCapacity] = if spent && pending < pending_limit && live <
-            owner.slot_limit {
+        let grant: Option[
+            SessionCapacity,
+        ] = if spent && pending < pending_limit && live < owner.slot_limit {
             pending += 1u64
             live += 1u64
             Some(SessionCapacity(
                 opening: Some(result.unwrap(SessionCredit(returned: channel.sender(binding_to)))),
-                live: result.unwrap(SessionCredit(returned: channel.sender(live_to)))))
+                live: result.unwrap(SessionCredit(returned: channel.sender(live_to))),
+            ))
         } else {
             None
         }
@@ -383,29 +440,53 @@ fn admission_owner(take owner: AdmissionOwner) waits {
 }
 
 fn admission_task_bytes(slot_limit: u64) -> u64 {
-    4096u64 + option.unwrap(charge.channel(bytes[()], slot_limit)) + option.unwrap(
-        charge.channel(bytes[()], order.min(SESSION_BURST, slot_limit)))
+    4096u64
+        + option.unwrap(charge.channel(bytes[()], slot_limit))
+        + option.unwrap(charge.channel(bytes[()], order.min(SESSION_BURST, slot_limit)))
 }
 
-fn start_admission_owner(tasks: Tasks, time: Clock, slot_limit: u64) -> (Sender[AdmissionAsk], Task[
-    ()]) {
-    let (to, requests): (Sender[AdmissionAsk], Receiver[AdmissionAsk]) = channel.new(
-        order.min(SESSION_BURST, slot_limit))
-    let driver = task.spawn(tasks, bytes admission_task_bytes(slot_limit),
+fn start_admission_owner(
+    tasks: Tasks,
+    time: Clock,
+    slot_limit: u64,
+) -> (Sender[AdmissionAsk], Task[()]) {
+    let (
+        to,
+        requests,
+    ): (
+        Sender[AdmissionAsk],
+        Receiver[AdmissionAsk],
+    ) = channel.new(order.min(SESSION_BURST, slot_limit))
+    let driver = task.spawn(
+        tasks,
+        bytes admission_task_bytes(slot_limit),
         AdmissionOwner(requests: take requests, clock: time, slot_limit: slot_limit),
-        admission_owner)
+        admission_owner,
+    )
     (take to, take driver)
 }
 
-fn new_session_owners(head: Sender[HeadInput], limits: Sender[AdmissionAsk], tasks: Tasks) ->
-    SessionOwners {
-    SessionOwners(head: channel.sender(head), admissions: seat_table(), reasons: map.new(),
-        limits: channel.sender(limits), tasks, retiring: map.new(), capacity: seat_table())
+fn new_session_owners(
+    head: Sender[HeadInput],
+    limits: Sender[AdmissionAsk],
+    tasks: Tasks,
+) -> SessionOwners {
+    SessionOwners(
+        head: channel.sender(head),
+        admissions: seat_table(),
+        reasons: map.new(),
+        limits: channel.sender(limits),
+        tasks,
+        retiring: map.new(),
+        capacity: seat_table(),
+    )
 }
 
 fn admit_transport(limits: Sender[AdmissionAsk]) -> Option[SessionCapacity] waits {
-    let (answer, grant): (Sender[Option[SessionCapacity]], Receiver[Option[SessionCapacity]]) =
-        channel.new(1u64)
+    let (
+        answer,
+        grant,
+    ): (Sender[Option[SessionCapacity]], Receiver[Option[SessionCapacity]]) = channel.new(1u64)
     if let Error(_) = channel.try_send(limits, AdmissionAsk(answer: take answer)) {
         return None
     }
@@ -416,21 +497,37 @@ fn admit_transport(limits: Sender[AdmissionAsk]) -> Option[SessionCapacity] wait
 }
 
 fn release_opening(mut state: SessionOwners, owner: u64) {
-    let _ = seat_change(mut state.capacity, owner, scoped fn(mut credit: SessionCapacity) {
-        credit.opening = None
-    })
+    let _ = seat_change(
+        mut state.capacity,
+        owner,
+        scoped fn(mut credit: SessionCapacity) {
+            credit.opening = None
+        },
+    )
 }
 
-fn start_session_open(mut state: SessionOwners, take opening: SessionOpening, supervisor: Sender[
-    ServeInput], allowed: bool) {
-    let SessionOpening(owner, caller: take caller, waiting: take waiting, work: take work, ..) =
-        take opening
+fn start_session_open(
+    mut state: SessionOwners,
+    take opening: SessionOpening,
+    supervisor: Sender[ServeInput],
+    allowed: bool,
+) {
+    let SessionOpening(
+        owner,
+        caller: take caller,
+        waiting: take waiting,
+        work: take work,
+        ..,
+    ) = take opening
     if !allowed || option.is_none(seat_position(state.admissions, owner)) {
         let _ = channel.try_send(waiting, Unavailable)
         return
     }
-    let request = SessionOpen(owner, opening: Some((take caller, channel.sender(supervisor))),
-        decision: Unavailable)
+    let request = SessionOpen(
+        owner,
+        opening: Some((take caller, channel.sender(supervisor))),
+        decision: Unavailable,
+    )
     if let Error(_) = channel.try_send(state.head, OpenSession(box.new(take request))) {
         let _ = channel.try_send(waiting, Unavailable)
         return
@@ -438,14 +535,23 @@ fn start_session_open(mut state: SessionOwners, take opening: SessionOpening, su
     seat_store(mut state.admissions, owner, Opening(take waiting, take work))
 }
 
-fn send_session_close(state: SessionOwners, id: SessionId, reason: CloseCause, owner: u64,
-    supervisor: Sender[ServeInput]) waits {
+fn send_session_close(
+    state: SessionOwners,
+    id: SessionId,
+    reason: CloseCause,
+    owner: u64,
+    supervisor: Sender[ServeInput],
+) waits {
     let close = SessionClose(id, cause: reason, owner, supervisor: channel.sender(supervisor))
     let _ = channel.send(state.head, CloseSession(box.new(take close)))
 }
 
-fn finish_session_open(mut state: SessionOwners, owner: u64, decision: SessionDecision,
-    supervisor: Sender[ServeInput]) waits {
+fn finish_session_open(
+    mut state: SessionOwners,
+    owner: u64,
+    decision: SessionDecision,
+    supervisor: Sender[ServeInput],
+) waits {
     let Some(take prior) = seat_remove(mut state.admissions, owner) else {
         return
     }
@@ -473,8 +579,12 @@ fn finish_session_open(mut state: SessionOwners, owner: u64, decision: SessionDe
     }
 }
 
-fn finish_session_owner(mut state: SessionOwners, owner: u64, reason: CloseCause,
-    supervisor: Sender[ServeInput]) waits {
+fn finish_session_owner(
+    mut state: SessionOwners,
+    owner: u64,
+    reason: CloseCause,
+    supervisor: Sender[ServeInput],
+) waits {
     let Some(take prior) = seat_remove(mut state.admissions, owner) else {
         return
     }
@@ -493,11 +603,19 @@ fn finish_session_owner(mut state: SessionOwners, owner: u64, reason: CloseCause
             if let Error(Closed) = channel.try_receive(work) {
                 send_session_close(state, id, reason, owner, supervisor)
             } else {
-                let request = SessionClose(id, cause: reason, owner,
-                    supervisor: channel.sender(supervisor))
+                let request = SessionClose(
+                    id,
+                    cause: reason,
+                    owner,
+                    supervisor: channel.sender(supervisor),
+                )
                 let job = (take work, channel.sender(state.head), take request)
-                let task_handle = task.spawn(state.tasks, bytes 512u64, take job,
-                    finish_session_work)
+                let task_handle = task.spawn(
+                    state.tasks,
+                    bytes 512u64,
+                    take job,
+                    finish_session_work,
+                )
                 map.insert(mut state.retiring, owner, take task_handle)
             }
         },
@@ -536,11 +654,20 @@ type SessionClose: send {
     supervisor: Sender[ServeInput]
 }
 
-fn run_session_cleanup[H: shareable + inert + send](mut db: store.Db, handles: Arc[H],
-    hook: DisconnectHook[H], id: SessionId, cause: CloseCause) -> Result[store.Ticket,
-    store.Error] waits {
-    let body = CloseSessionBody(handles: arc.share(handles), hook, debt: session_table(db)?, id,
-        cause)
+fn run_session_cleanup[H: shareable + inert + send](
+    mut db: store.Db,
+    handles: Arc[H],
+    hook: DisconnectHook[H],
+    id: SessionId,
+    cause: CloseCause,
+) -> Result[store.Ticket, store.Error] waits {
+    let body = CloseSessionBody(
+        handles: arc.share(handles),
+        hook,
+        debt: session_table(db)?,
+        id,
+        cause,
+    )
     match store.run(mut db, Some(hook.s), take body, clean_session)? {
         Committed(done) => Ok(done.ticket),
         Aborted(store.Undone(value: Store(take error), ..)) => Error(take error),
@@ -549,8 +676,10 @@ fn run_session_cleanup[H: shareable + inert + send](mut db: store.Db, handles: A
     }
 }
 
-fn check_session_contract(proposed: List[HookContract], owed: Option[List[HookContract]]) -> Result[
-    (), store.Error] {
+fn check_session_contract(
+    proposed: List[HookContract],
+    owed: Option[List[HookContract]],
+) -> Result[(), store.Error] {
     let Some(contracts) = view owed else {
         return Ok(())
     }
@@ -571,18 +700,27 @@ fn check_session_contract(proposed: List[HookContract], owed: Option[List[HookCo
 }
 
 fn owed_session_contract(db: store.Db) -> Result[Option[List[HookContract]], store.Error] {
-    store.owed_session_contract(db, (std.codec.key_of() : std.codec.Key[SessionId]),
-        (std.codec.of() : std.codec.Codec[SessionDebt]), std.codec.of_list())
+    store.owed_session_contract(
+        db,
+        (std.codec.key_of() : std.codec.Key[SessionId]),
+        (std.codec.of() : std.codec.Codec[SessionDebt]),
+        std.codec.of_list(),
+    )
 }
 
-fn check_live_session_contract[G: send, H: shareable + inert + send](db: store.Db, reg: Registry[G,
-    H]) -> Result[(), store.Error] {
+fn check_live_session_contract[G: send, H: shareable + inert + send](
+    db: store.Db,
+    reg: Registry[G, H],
+) -> Result[(), store.Error] {
     let owed = owed_session_contract(db)?
     check_session_contract(session_contracts(reg), owed)
 }
 
-fn recover_sessions[G: send, H: shareable + inert + send](mut db: store.Db, reg: Registry[G, H],
-    handles: Arc[H]) -> Result[(), OpenError] waits {
+fn recover_sessions[G: send, H: shareable + inert + send](
+    mut db: store.Db,
+    reg: Registry[G, H],
+    handles: Arc[H],
+) -> Result[(), OpenError] waits {
     let Some(hooks) = view reg.lifecycle else {
         return Ok(())
     }
@@ -593,21 +731,23 @@ fn recover_sessions[G: send, H: shareable + inert + send](mut db: store.Db, reg:
     loop {
         let next = {
             let read = store.reader(db, store.READER_PIN_MIN) ?=> Store
-            let mut rows = store.scan(read, store.snapshot(db), table, Unbounded,
-                Unbounded) ?=> Store
+            let mut rows = store.scan(read, store.snapshot(db), table, Unbounded, Unbounded)
+                ?=> Store
             store.next(read, mut rows) ?=> Store
         }
         let Some((id, _)) = next else {
             return Ok(())
         }
-        let ticket = run_session_cleanup(mut db, handles, hook, id,
-            Orphaned) ?=> |take failure| SessionCleanup(id, Orphaned, take failure)
+        let ticket = run_session_cleanup(mut db, handles, hook, id, Orphaned)
+            ?=> |take failure| SessionCleanup(id, Orphaned, take failure)
         store.durable(mut db, ticket) ?=> |take failure| SessionCleanup(id, Orphaned, take failure)
     }
 }
 
-fn close_session[G: send, H: shareable + inert + send](mut hd: Head[G, H], request: SessionClose) ->
-    Result[(), store.Error] waits {
+fn close_session[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    request: SessionClose,
+) -> Result[(), store.Error] waits {
     let hooks = match hd.r.lifecycle {
         Some(prior) => arc.share(prior),
         None => return Error(Missing("session hook")),
@@ -620,8 +760,13 @@ fn close_session[G: send, H: shareable + inert + send](mut hd: Head[G, H], reque
     Ok(())
 }
 
-fn session_decision(to: Sender[ServeInput], owner: u64, caller: Caller, time: Clock, until: Option[
-    u64]) -> Result[SessionWork, u16] waits {
+fn session_decision(
+    to: Sender[ServeInput],
+    owner: u64,
+    caller: Caller,
+    time: Clock,
+    until: Option[u64],
+) -> Result[SessionWork, u16] waits {
     let (told, waiting): (Sender[SessionDecision], Receiver[SessionDecision]) = channel.new(1u64)
     let (active, work): (Sender[()], Receiver[()]) = channel.new(1u64)
     let opening = SessionOpening(owner, caller: clone(caller), waiting: take told, work: take work)
@@ -681,8 +826,13 @@ type HttpSessionHub: send {
 }
 
 fn run_http_sessions(take hub: HttpSessionHub) waits {
-    let HttpSessionHub(head: take head, limits: take limits, tasks, to: take to,
-        inbox: take inbox) = take hub
+    let HttpSessionHub(
+        head: take head,
+        limits: take limits,
+        tasks,
+        to: take to,
+        inbox: take inbox,
+    ) = take hub
     let mut state = new_session_owners(head, limits, tasks)
     let mut serial = 0u64
     let mut retired = false
@@ -711,8 +861,9 @@ fn run_http_sessions(take hub: HttpSessionHub) waits {
                 }
                 let _ = channel.try_send(ask.answer, false)
             },
-            SessionOpening(take opening) => start_session_open(mut state, box.unbox(take opening),
-                to, !retired),
+            SessionOpening(
+                take opening,
+            ) => start_session_open(mut state, box.unbox(take opening), to, !retired),
             SessionDecided(take decided) => {
                 let SessionOpen(owner, decision, ..) = box.unbox(take decided)
                 finish_session_open(mut state, owner, decision, to)
@@ -722,9 +873,12 @@ fn run_http_sessions(take hub: HttpSessionHub) waits {
             ServeRetire => {
                 retired = true
                 let mut owed: List[u64] = list.with_capacity(list.len(state.admissions.rows))
-                seat_walk(state.admissions, scoped fn(id: u64, _state: OwnerAdmission) {
-                    list.push(mut owed, id)
-                })
+                seat_walk(
+                    state.admissions,
+                    scoped fn(id: u64, _state: OwnerAdmission) {
+                        list.push(mut owed, id)
+                    },
+                )
                 for id in owed {
                     finish_session_owner(mut state, id, Draining, to)
                 }
@@ -750,23 +904,41 @@ fn http_hub_bytes(slot_limit: u64) -> u64 {
 }
 
 fn http_session_bytes(slot_limit: u64) -> u64 {
-    charged_task(http_hub_bytes(slot_limit)) + charged_task(admission_task_bytes(slot_limit)) +
-        option.unwrap(charge.channel(bytes[AdmissionAsk], order.min(SESSION_BURST, slot_limit))) +
-        option.unwrap(charge.channel(bytes[ServeInput], session_inbox_capacity(slot_limit, true)))
+    charged_task(http_hub_bytes(slot_limit))
+        + charged_task(admission_task_bytes(slot_limit))
+        + option.unwrap(charge.channel(bytes[AdmissionAsk], order.min(SESSION_BURST, slot_limit)))
+        + option.unwrap(charge.channel(bytes[ServeInput], session_inbox_capacity(slot_limit, true)))
 }
 
-fn start_http_sessions(tasks: Tasks, head: Sender[HeadInput], limits: Sender[AdmissionAsk],
-    slot_limit: u64) -> (Sender[ServeInput], Task[()]) {
-    let (to, inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(
-        session_inbox_capacity(slot_limit, true))
-    let job = HttpSessionHub(head: channel.sender(head), limits: channel.sender(limits), tasks,
-        to: channel.sender(to), inbox: take inbox)
+fn start_http_sessions(
+    tasks: Tasks,
+    head: Sender[HeadInput],
+    limits: Sender[AdmissionAsk],
+    slot_limit: u64,
+) -> (Sender[ServeInput], Task[()]) {
+    let (
+        to,
+        inbox,
+    ): (
+        Sender[ServeInput],
+        Receiver[ServeInput],
+    ) = channel.new(session_inbox_capacity(slot_limit, true))
+    let job = HttpSessionHub(
+        head: channel.sender(head),
+        limits: channel.sender(limits),
+        tasks,
+        to: channel.sender(to),
+        inbox: take inbox,
+    )
     let owner = task.spawn(tasks, bytes http_hub_bytes(slot_limit), take job, run_http_sessions)
     (take to, take owner)
 }
 
-fn reserve_http_session(port: Option[Box[HttpSessions]], clock: Clock, deadline: u64) ->
-    bool waits {
+fn reserve_http_session(
+    port: Option[Box[HttpSessions]],
+    clock: Clock,
+    deadline: u64,
+) -> bool waits {
     let Some(link) = view port else {
         return true
     }
@@ -781,8 +953,12 @@ fn reserve_http_session(port: Option[Box[HttpSessions]], clock: Clock, deadline:
     }
 }
 
-fn open_http_session(port: Option[Box[HttpSessions]], who: Caller, clock: Clock, deadline: u64) ->
-    Result[Option[SessionWork], u16] waits {
+fn open_http_session(
+    port: Option[Box[HttpSessions]],
+    who: Caller,
+    clock: Clock,
+    deadline: u64,
+) -> Result[Option[SessionWork], u16] waits {
     let Some(link) = view port else {
         return Ok(None)
     }
@@ -842,11 +1018,14 @@ fn idle_vote(to: Sender[LifeEvent], head: bool, idle: bool) -> () waits {
             let _ = channel.receive(parked)
         }
     } else {
-        let _ = channel.send(to, if head {
-            HeadIdleChecked(None)
-        } else {
-            ServeIdleChecked(None)
-        })
+        let _ = channel.send(
+            to,
+            if head {
+                HeadIdleChecked(None)
+            } else {
+                ServeIdleChecked(None)
+            },
+        )
     }
 }
 
@@ -856,16 +1035,21 @@ fn host_stop(process: Process, tasks: Tasks) -> (Task[()], Receiver[()]) {
     (task.spawn(tasks, bytes 4096u64, take seed, wait_for_host_stop), take from)
 }
 
-fn finish_hosted(take task_handle: Task[()], take ended: Result[Ended, MainError],
-    errors: Stderr) -> Result[(), Exit] waits {
+fn finish_hosted(
+    take task_handle: Task[()],
+    take ended: Result[Ended, MainError],
+    errors: Stderr,
+) -> Result[(), Exit] waits {
     let mut waiting = take task_handle
     task.cancel(mut waiting)
     let _ = task.join(take waiting)
     hosted_exit(take ended, Some(errors))
 }
 
-pub fn hosted_exit(take ended: Result[Ended, MainError], errors: Option[Stderr]) -> Result[(),
-    Exit] waits {
+pub fn hosted_exit(
+    take ended: Result[Ended, MainError],
+    errors: Option[Stderr],
+) -> Result[(), Exit] waits {
     let full = Exit(status: 1u8)
     match take ended {
         Ok(Stopped(_)) => Ok(()),

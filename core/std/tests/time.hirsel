@@ -3,7 +3,7 @@
 // Mutant: use a common year for year 0 or a leap year for 1900.
 // expect: run days_and_inverse() = true
 fn days_and_inverse() -> bool {
-    let rows: Inline[(u16, u8, u8, i64), 42] =[
+    let rows: Inline[(u16, u8, u8, i64), 42] = [
         // Year 0 has 366 days: February 29 is 59 days after January 1, December 31 is 365.
         (0, 1, 1, -719528),
         (0, 2, 29, -719469),
@@ -59,9 +59,14 @@ fn days_and_inverse() -> bool {
             return false
         }
     }
-    time.date(1900, 2, 29) == None && time.date(2100, 2, 29) == None && time.date(10000, 1, 1) ==
-        None && time.date(2024, 0, 1) == None && time.date(2024, 1, 0) == None && time.date(2024, 4,
-        31) == None && time.from_days(-719529) == None && time.from_days(2932897) == None
+    time.date(1900, 2, 29) == None
+        && time.date(2100, 2, 29) == None
+        && time.date(10000, 1, 1) == None
+        && time.date(2024, 0, 1) == None
+        && time.date(2024, 1, 0) == None
+        && time.date(2024, 4, 31) == None
+        && time.from_days(-719529) == None
+        && time.from_days(2932897) == None
 }
 
 // T2. CPython datetime.date.weekday(), core/tools/time_reference.py:25-30.
@@ -70,10 +75,11 @@ fn days_and_inverse() -> bool {
 // Mutant: use a signed remainder as the weekday index.
 // expect: run weekdays() = true
 fn weekdays() -> bool {
-    time.weekday(option.unwrap(time.date(0, 1, 1))) == Saturday && time.weekday(option.unwrap(
-        time.date(1969, 12, 28))) == Sunday && time.weekday(option.unwrap(time.date(1970, 1, 1))) ==
-        Thursday && time.weekday(option.unwrap(time.date(2000, 1, 1))) == Saturday && time.weekday(
-        option.unwrap(time.date(9999, 12, 31))) == Friday
+    time.weekday(option.unwrap(time.date(0, 1, 1))) == Saturday
+        && time.weekday(option.unwrap(time.date(1969, 12, 28))) == Sunday
+        && time.weekday(option.unwrap(time.date(1970, 1, 1))) == Thursday
+        && time.weekday(option.unwrap(time.date(2000, 1, 1))) == Saturday
+        && time.weekday(option.unwrap(time.date(9999, 12, 31))) == Friday
 }
 
 fn stamp(secs: i64, nanos: u32) -> time.Timestamp {
@@ -107,10 +113,11 @@ fn out_of_range[T](r: Result[T, time.Error]) -> bool {
 // expect: run rfc_examples() = true
 fn rfc_examples() -> bool {
     // The two leap seconds are clamped to :59, as specified for std.time.
-    parsed("1985-04-12T23:20:50.52Z", 482196050, 520000000, 0) && parsed(
-        "1996-12-19T16:39:57-08:00", 851042397, 0, -480) && parsed("1990-12-31T23:59:60Z",
-        662687999, 0, 0) && parsed("1990-12-31T15:59:60-08:00", 662687999, 0, -480) && parsed(
-        "1937-01-01T12:00:27.87+00:20", -1041337173, 870000000, 20)
+    parsed("1985-04-12T23:20:50.52Z", 482196050, 520000000, 0)
+        && parsed("1996-12-19T16:39:57-08:00", 851042397, 0, -480)
+        && parsed("1990-12-31T23:59:60Z", 662687999, 0, 0)
+        && parsed("1990-12-31T15:59:60-08:00", 662687999, 0, -480)
+        && parsed("1937-01-01T12:00:27.87+00:20", -1041337173, 870000000, 20)
 }
 
 // T3. Go src/time/format_test.go:274,283 and jiff 0.2.43
@@ -118,17 +125,17 @@ fn rfc_examples() -> bool {
 // admit leap seconds only at the end of a UTC day.
 // expect: run rfc_fraction_and_leap() = true
 fn rfc_fraction_and_leap() -> bool {
-    parsed("2010-02-04T21:00:57-08:00", 1265346057, 0, -480) && parsed(
-        "2010-02-04T21:00:57.012345678-08:00", 1265346057, 12345678, -480)
-    // Excess digits are read and dropped. Lowercase z and -00:00 also mean UTC.
-        && parsed("2024-06-01t01:02:03.123456789999z", 1717203723, 123456789, 0) && parsed(
-        "2024-06-01t01:02:03Z", 1717203723, 0, 0) && parsed("2024-06-01T01:02:03-00:00", 1717203723,
-        0, 0)
-    // jiff's bare clock snapshot is given the fixed date 2024-06-01 and Z.
-        && parsed("2024-06-01T01:02:60Z", 1717203779, 0, 0) && parsed(
-        "2016-12-31T23:59:60.123456789Z", 1483228799, 123456789, 0) && parsed(
-        "2017-01-01T00:59:60+01:00", 1483228799, 0, 60) && parsed("2024-01-01T12:00:60+05:00",
-        1704092459, 0, 300)
+    parsed("2010-02-04T21:00:57-08:00", 1265346057, 0, -480)
+        && parsed("2010-02-04T21:00:57.012345678-08:00", 1265346057, 12345678, -480)
+        // Excess digits are read and dropped. Lowercase z and -00:00 also mean UTC.
+        && parsed("2024-06-01t01:02:03.123456789999z", 1717203723, 123456789, 0)
+        && parsed("2024-06-01t01:02:03Z", 1717203723, 0, 0)
+        && parsed("2024-06-01T01:02:03-00:00", 1717203723, 0, 0)
+        // jiff's bare clock snapshot is given the fixed date 2024-06-01 and Z.
+        && parsed("2024-06-01T01:02:60Z", 1717203779, 0, 0)
+        && parsed("2016-12-31T23:59:60.123456789Z", 1483228799, 123456789, 0)
+        && parsed("2017-01-01T00:59:60+01:00", 1483228799, 0, 60)
+        && parsed("2024-01-01T12:00:60+05:00", 1704092459, 0, 300)
 }
 
 // T3. Go src/time/format_test.go:652-674. Hirsel uses byte positions in
@@ -136,23 +143,28 @@ fn rfc_fraction_and_leap() -> bool {
 // Mutant: accept a prefix of an otherwise invalid timestamp or variable-width fields.
 // expect: run rfc_refusals() = true
 fn rfc_refusals() -> bool {
-    invalid(time.parse_rfc3339("2006-01-02T15:04:05Z07:00"), 20) && invalid(time.parse_rfc3339(
-        "2006-01-02T15:04_abc"), 16) && invalid(time.parse_rfc3339("2006-01-02T15:04:05_abc"),
-        19) && invalid(time.parse_rfc3339("2006-01-02T15:04:05Z_abc"), 20) && out_of_range(
-        time.parse_rfc3339("2010-02-04T21:00:67.012345678-08:00")) && invalid(time.parse_rfc3339(
-        "0000-01-01T00:00:.0+00:00"), 17) && invalid(time.parse_rfc3339("\""), 0) && invalid(
-        time.parse_rfc3339("0000-01-01T00:00:00+00:+0"), 23) && invalid(time.parse_rfc3339(
-        "0000-01-01T00:00:00+-0:00"), 20)
-    // Hand-indexed contract cases. The space is allowed by jiff and refused here.
-        && invalid(time.parse_rfc3339("2024-06-01 01:02:03Z"), 10) && invalid(time.parse_rfc3339(
-        "00-01-01T00:00:00Z"), 2) && invalid(time.parse_rfc3339("2000-01-01T00:00Z"), 16) &&
-        invalid(time.parse_rfc3339("2000-01-01T00:00:00.Z"), 20) && invalid(time.parse_rfc3339(
-        "2000-01-01T00:00:00Zé"), 20) && out_of_range(time.parse_rfc3339("2000-01-01T24:00:00Z")) &&
-        out_of_range(time.parse_rfc3339("2000-01-01T00:00:00+24:00")) && out_of_range(
-        time.parse_rfc3339("2000-01-01T00:00:00-00:60")) && out_of_range(time.parse_rfc3339(
-        "2000-01-01T00:00:61Z")) && out_of_range(time.parse_rfc3339("2023-02-29T00:00:00Z")) &&
-        out_of_range(time.parse_rfc3339("0000-01-01T00:00:00+00:01")) && out_of_range(
-        time.parse_rfc3339("9999-12-31T23:59:59-00:01"))
+    invalid(time.parse_rfc3339("2006-01-02T15:04:05Z07:00"), 20)
+        && invalid(time.parse_rfc3339("2006-01-02T15:04_abc"), 16)
+        && invalid(time.parse_rfc3339("2006-01-02T15:04:05_abc"), 19)
+        && invalid(time.parse_rfc3339("2006-01-02T15:04:05Z_abc"), 20)
+        && out_of_range(time.parse_rfc3339("2010-02-04T21:00:67.012345678-08:00"))
+        && invalid(time.parse_rfc3339("0000-01-01T00:00:.0+00:00"), 17)
+        && invalid(time.parse_rfc3339("\""), 0)
+        && invalid(time.parse_rfc3339("0000-01-01T00:00:00+00:+0"), 23)
+        && invalid(time.parse_rfc3339("0000-01-01T00:00:00+-0:00"), 20)
+        // Hand-indexed contract cases. The space is allowed by jiff and refused here.
+        && invalid(time.parse_rfc3339("2024-06-01 01:02:03Z"), 10)
+        && invalid(time.parse_rfc3339("00-01-01T00:00:00Z"), 2)
+        && invalid(time.parse_rfc3339("2000-01-01T00:00Z"), 16)
+        && invalid(time.parse_rfc3339("2000-01-01T00:00:00.Z"), 20)
+        && invalid(time.parse_rfc3339("2000-01-01T00:00:00Zé"), 20)
+        && out_of_range(time.parse_rfc3339("2000-01-01T24:00:00Z"))
+        && out_of_range(time.parse_rfc3339("2000-01-01T00:00:00+24:00"))
+        && out_of_range(time.parse_rfc3339("2000-01-01T00:00:00-00:60"))
+        && out_of_range(time.parse_rfc3339("2000-01-01T00:00:61Z"))
+        && out_of_range(time.parse_rfc3339("2023-02-29T00:00:00Z"))
+        && out_of_range(time.parse_rfc3339("0000-01-01T00:00:00+00:01"))
+        && out_of_range(time.parse_rfc3339("9999-12-31T23:59:59-00:01"))
 }
 
 fn written(secs: i64, nanos: u32, offset: i32, digits: u8, expected: String) -> bool {
@@ -172,13 +184,14 @@ fn written_bound(secs: i64, nanos: u32, expected: String) -> bool {
 // limits. Mutant: format a UTC clock with the local offset or round the fraction.
 // expect: run rfc_write() = true
 fn rfc_write() -> bool {
-    written(1221681866, 0, 0, 0, "2008-09-17T20:04:26Z") && written(779850266, 0, -300, 0,
-        "1994-09-17T20:04:26-05:00") && written(977777706, 0, 260, 0,
-        "2000-12-26T01:15:06+04:20") && written(0, 999999999, 0, 3, "1970-01-01T00:00:00.999Z") &&
-        written(0, 999999999, 0, 0, "1970-01-01T00:00:00Z") && written(0, 999999999, -1, 3,
-        "1969-12-31T23:59:00.999-00:01") && written_bound(-62167219200, 0,
-        "0000-01-01T00:00:00.000000000Z") && written_bound(253402300799, 999999999,
-        "9999-12-31T23:59:59.999999999Z")
+    written(1221681866, 0, 0, 0, "2008-09-17T20:04:26Z")
+        && written(779850266, 0, -300, 0, "1994-09-17T20:04:26-05:00")
+        && written(977777706, 0, 260, 0, "2000-12-26T01:15:06+04:20")
+        && written(0, 999999999, 0, 3, "1970-01-01T00:00:00.999Z")
+        && written(0, 999999999, 0, 0, "1970-01-01T00:00:00Z")
+        && written(0, 999999999, -1, 3, "1969-12-31T23:59:00.999-00:01")
+        && written_bound(-62167219200, 0, "0000-01-01T00:00:00.000000000Z")
+        && written_bound(253402300799, 999999999, "9999-12-31T23:59:59.999999999Z")
 }
 
 // T1/T4. RFC 3339 section 5.6, rfc3339.txt:415-438. Mutant: take an invalid date,
@@ -188,10 +201,14 @@ fn full_date() -> bool {
     let d = option.unwrap(time.date(0, 2, 29))
     let mut s = "date="
     time.push_date(mut s, d)
-    s == "date=0000-02-29" && result.unwrap(time.parse_date("0000-02-29")) == d && time.year(d) ==
-        0 && time.month(d) == 2 && time.day(d) == 29 && out_of_range(time.parse_date(
-        "2023-02-29")) && invalid(time.parse_date("2024-2-29"), 6) && invalid(time.parse_date(
-        "2024-02-29Z"), 10)
+    s == "date=0000-02-29"
+        && result.unwrap(time.parse_date("0000-02-29")) == d
+        && time.year(d) == 0
+        && time.month(d) == 2
+        && time.day(d) == 29
+        && out_of_range(time.parse_date("2023-02-29"))
+        && invalid(time.parse_date("2024-2-29"), 6)
+        && invalid(time.parse_date("2024-02-29Z"), 10)
 }
 
 // T4. Hand-derived write contracts. Mutant: leave part of the timestamp after
@@ -201,27 +218,38 @@ fn rfc_atomic() -> bool {
     let mut s = "prefix"
     let t = stamp(-62167219200, 0)
     let range = time.push_rfc3339(mut s, t, -1, 3)
-    let cap = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 0 {
-            let mut line = string.new()
-            let _ = time.push_rfc3339(mut line, t, 0, 3)
-            string.byte_len(line)
-        }
-    })
-    let date_cap = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 0 {
-            let mut line = string.new()
-            time.push_date(mut line, option.unwrap(time.date(0, 1, 1)))
-            string.byte_len(line)
-        }
-    })
-    out_of_range(range) && s == "prefix" && (match caught(take cap) {
-        Some(_) => true,
-        None => false,
-    }) && (match caught(take date_cap) {
-        Some(_) => true,
-        None => false,
-    })
+    let cap = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 0 {
+                let mut line = string.new()
+                let _ = time.push_rfc3339(mut line, t, 0, 3)
+                string.byte_len(line)
+            }
+        },
+    )
+    let date_cap = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 0 {
+                let mut line = string.new()
+                time.push_date(mut line, option.unwrap(time.date(0, 1, 1)))
+                string.byte_len(line)
+            }
+        },
+    )
+    out_of_range(range)
+        && s == "prefix"
+        && (
+            match caught(take cap) {
+                Some(_) => true,
+                None => false,
+            }
+        )
+        && (
+            match caught(take date_cap) {
+                Some(_) => true,
+                None => false,
+            }
+        )
 }
 
 // T4. The fraction width is at most nine. Mutant: accept ten as a width.
@@ -236,7 +264,7 @@ fn rfc_digit_bounds() -> bool {
 // Mutant: require digits on both sides of a decimal point or accept only ASCII units.
 // expect: run duration_parse_units() = true
 fn duration_parse_units() -> bool {
-    let rows: Inline[(String, i64), 25] =[
+    let rows: Inline[(String, i64), 25] = [
         // Zero and whole seconds.
         ("0", 0),
         ("5s", 5000000000),
@@ -280,7 +308,7 @@ fn duration_parse_units() -> bool {
 // binary64, use rational truncation for a fractional hour, or reject i64::MIN.
 // expect: run duration_parse_ieee_and_limits() = true
 fn duration_parse_ieee_and_limits() -> bool {
-    let rows: Inline[(String, i64), 18] =[
+    let rows: Inline[(String, i64), 18] = [
         // Several components, in either order.
         ("3h30m", 12600000000000),
         ("10.5s4m", 250500000000),
@@ -319,22 +347,29 @@ fn duration_parse_ieee_and_limits() -> bool {
 // Mutant: accept an empty number or accumulate overflowing terms.
 // expect: run duration_parse_errors() = true
 fn duration_parse_errors() -> bool {
-    invalid(time.parse_duration(""), 0) && invalid(time.parse_duration("3"), 1) && invalid(
-        time.parse_duration("-"), 1) && invalid(time.parse_duration("s"), 0) && invalid(
-        time.parse_duration("."), 1) && invalid(time.parse_duration("-."), 2) && invalid(
-        time.parse_duration(".s"), 1) && invalid(time.parse_duration("+.s"), 2) && invalid(
-        time.parse_duration("1d"), 1) && invalid(time.parse_duration("�"), 0) && invalid(
-        time.parse_duration("� hello � world"), 0) && out_of_range(time.parse_duration(
-        "9223372036854775810ns")) && out_of_range(time.parse_duration("9223372036854775808ns")) &&
-        out_of_range(time.parse_duration("-9223372036854775809ns")) && out_of_range(
-        time.parse_duration("9223372036854776us")) && out_of_range(time.parse_duration(
-        "3000000h")) && out_of_range(time.parse_duration("9223372036854775.808us")) && out_of_range(
-        time.parse_duration("9223372036854ms775us808ns"))
-    // The mathematical sum exceeds i64. Go's unchecked u64 add wraps to zero here.
+    invalid(time.parse_duration(""), 0)
+        && invalid(time.parse_duration("3"), 1)
+        && invalid(time.parse_duration("-"), 1)
+        && invalid(time.parse_duration("s"), 0)
+        && invalid(time.parse_duration("."), 1)
+        && invalid(time.parse_duration("-."), 2)
+        && invalid(time.parse_duration(".s"), 1)
+        && invalid(time.parse_duration("+.s"), 2)
+        && invalid(time.parse_duration("1d"), 1)
+        && invalid(time.parse_duration("�"), 0)
+        && invalid(time.parse_duration("� hello � world"), 0)
+        && out_of_range(time.parse_duration("9223372036854775810ns"))
+        && out_of_range(time.parse_duration("9223372036854775808ns"))
+        && out_of_range(time.parse_duration("-9223372036854775809ns"))
+        && out_of_range(time.parse_duration("9223372036854776us"))
+        && out_of_range(time.parse_duration("3000000h"))
+        && out_of_range(time.parse_duration("9223372036854775.808us"))
+        && out_of_range(time.parse_duration("9223372036854ms775us808ns"))
+        // The mathematical sum exceeds i64. Go's unchecked u64 add wraps to zero here.
         && out_of_range(time.parse_duration("9223372036854775808ns9223372036854775808ns"))
-    // Range applies to well-formed text. These overflow and then refuse a unit byte.
-        && invalid(time.parse_duration("9223372036854775810xx"), 19) && invalid(time.parse_duration(
-        "3000000h2d"), 9)
+        // Range applies to well-formed text. These overflow and then refuse a unit byte.
+        && invalid(time.parse_duration("9223372036854775810xx"), 19)
+        && invalid(time.parse_duration("3000000h2d"), 9)
 }
 
 fn duration_written(d: i64, expected: String) -> bool {
@@ -347,7 +382,7 @@ fn duration_written(d: i64, expected: String) -> bool {
 // negative mirror for positive durations. Mutant: use us, or negate i64::MIN.
 // expect: run duration_write() = true
 fn duration_write() -> bool {
-    let rows: Inline[(String, i64), 11] =[
+    let rows: Inline[(String, i64), 11] = [
         // Zero and subsecond units.
         ("0s", 0),
         ("1ns", 1),
@@ -381,13 +416,15 @@ fn duration_write() -> bool {
 
 // expect: run duration_atomic() = true
 fn duration_atomic() -> bool {
-    let cap = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 0 {
-            let mut s = string.new()
-            time.push_duration(mut s, -1500)
-            string.byte_len(s)
-        }
-    })
+    let cap = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 0 {
+                let mut s = string.new()
+                time.push_duration(mut s, -1500)
+                string.byte_len(s)
+            }
+        },
+    )
     match caught(take cap) {
         Some(_) => {},
         None => return false,
@@ -402,13 +439,19 @@ fn duration_atomic() -> bool {
 // expect: run unix_bridges() = true
 fn unix_bridges() -> bool {
     let last = option.unwrap(time.from_unix_ms(253402300799999))
-    time.unix_secs(last) == 253402300799 && time.subsec_nanos(last) == 999000000 && time.unix_ms(
-        last) == 253402300799999 && time.from_unix_ms(253402300800000) == None && time.unix_ms(
-        stamp(-1, 999999999)) == -1 && time.unix_ms(stamp(-1, 0)) == -1000 && time.from_unix(
-        -62167219201, 0) == None && time.from_unix(253402300800, 0) == None && time.from_unix(0,
-        1000000000) == None && time.add(stamp(-62167219200, 0), -1) == None && time.add(stamp(
-        253402300799, 999999999), 1) == None && time.add(stamp(0, 0), -1) == Some(stamp(-1,
-        999999999)) && time.add(stamp(-1, 999999999), 1) == Some(stamp(0, 0))
+    time.unix_secs(last) == 253402300799
+        && time.subsec_nanos(last) == 999000000
+        && time.unix_ms(last) == 253402300799999
+        && time.from_unix_ms(253402300800000) == None
+        && time.unix_ms(stamp(-1, 999999999)) == -1
+        && time.unix_ms(stamp(-1, 0)) == -1000
+        && time.from_unix(-62167219201, 0) == None
+        && time.from_unix(253402300800, 0) == None
+        && time.from_unix(0, 1000000000) == None
+        && time.add(stamp(-62167219200, 0), -1) == None
+        && time.add(stamp(253402300799, 999999999), 1) == None
+        && time.add(stamp(0, 0), -1) == Some(stamp(-1, 999999999))
+        && time.add(stamp(-1, 999999999), 1) == Some(stamp(0, 0))
 }
 
 // T7. Hand-derived from signed i64 nanoseconds. Mutant: reject a fitting
@@ -418,22 +461,30 @@ fn distance_limits() -> bool {
     let before = stamp(0, 999999999)
     let after = stamp(9223372037, 854775806)
     let min = stamp(9223372037, 854775807)
-    time.between(before, after) == Some(9223372036854775807) && time.between(min, before) == Some(
-        -9223372036854775808) && time.between(before, min) == None && time.between(stamp(9223372037,
-        854775808), before) == None && time.between(stamp(-62167219200, 0), stamp(253402300799,
-        999999999)) == None && time.between(stamp(0, 3), stamp(0, 2)) == Some(-1)
+    time.between(before, after) == Some(9223372036854775807)
+        && time.between(min, before) == Some(-9223372036854775808)
+        && time.between(before, min) == None
+        && time.between(stamp(9223372037, 854775808), before) == None
+        && time.between(stamp(-62167219200, 0), stamp(253402300799, 999999999)) == None
+        && time.between(stamp(0, 3), stamp(0, 2)) == Some(-1)
 }
 
 fn civil_fields(c: time.Civil, d: time.Date, h: u8, m: u8, s: u8, n: u32) -> bool {
-    time.date_of(c) == d && time.hour(c) == h && time.minute(c) == m && time.second(c) == s &&
-        time.nanos(c) == n
+    time.date_of(c) == d
+        && time.hour(c) == h
+        && time.minute(c) == m
+        && time.second(c) == s
+        && time.nanos(c) == n
 }
 
 // T8. Fixed-offset inverse in core/std/api/time.md and hand-derived ends.
 // Mutant: divide a pre-epoch second by 86400 with truncation instead of floor.
 // expect: run civil_round_trip() = true
 fn civil_round_trip() -> bool {
-    let instants: Inline[(i64, u32), 7] =[
+    let instants: Inline[
+        (i64, u32),
+        7,
+    ] = [
         (-62167219200, 0),
         (-86401, 0),
         (-86400, 0),
@@ -442,7 +493,7 @@ fn civil_round_trip() -> bool {
         (951782400, 0),
         (253402300799, 999999999),
     ]
-    let offsets: Inline[i32, 5] =[-1439, -1, 0, 1, 1439]
+    let offsets: Inline[i32, 5] = [-1439, -1, 0, 1, 1439]
     for i in 0u64 .. 7 {
         let (secs, ns) = instants[i]
         let t = stamp(secs, ns)
@@ -450,8 +501,9 @@ fn civil_round_trip() -> bool {
             let offset = offsets[j]
             match time.civil(t, offset) {
                 Some(c) => {
-                    if (i == 0 && offset < 0) || (i == 6 && offset > 0) || time.timestamp(c,
-                        offset) != Some(t) {
+                    if (i == 0 && offset < 0)
+                        || (i == 6 && offset > 0)
+                        || time.timestamp(c, offset) != Some(t) {
                         return false
                     }
                 }
@@ -467,12 +519,19 @@ fn civil_round_trip() -> bool {
     let feb = option.unwrap(time.date(2000, 2, 29))
     let early = option.unwrap(time.civil(stamp(-1, 999999999), 0))
     let leap = option.unwrap(time.civil(stamp(951782400, 0), 1))
-    civil_fields(early, dec, 23, 59, 59, 999999999) && civil_fields(leap, feb, 0, 1, 0, 0) &&
-        time.at(feb, 24, 0, 0, 0) == None && time.at(feb, 0, 60, 0, 0) == None && time.at(feb, 0, 0,
-        60, 0) == None && time.at(feb, 0, 0, 0, 1000000000) == None && time.timestamp(option.unwrap(
-        time.at(option.unwrap(time.date(0, 1, 1)), 0, 0, 0, 0)), 1) == None && time.timestamp(
-        option.unwrap(time.at(option.unwrap(time.date(9999, 12, 31)), 23, 59, 59, 999999999)),
-        -1) == None
+    civil_fields(early, dec, 23, 59, 59, 999999999)
+        && civil_fields(leap, feb, 0, 1, 0, 0)
+        && time.at(feb, 24, 0, 0, 0) == None
+        && time.at(feb, 0, 60, 0, 0) == None
+        && time.at(feb, 0, 0, 60, 0) == None
+        && time.at(feb, 0, 0, 0, 1000000000) == None
+        && time.timestamp(option.unwrap(time.at(option.unwrap(time.date(0, 1, 1)), 0, 0, 0, 0)), 1)
+            == None
+        && time.timestamp(
+            option.unwrap(time.at(option.unwrap(time.date(9999, 12, 31)), 23, 59, 59, 999999999)),
+            -1,
+        )
+            == None
 }
 
 // T8. Offset contract in core/std/api/time.md. Mutant: permit a 24-hour offset.
@@ -511,16 +570,16 @@ fn caught[R](r: Result[Result[R, Causes], Capacity]) -> Option[Capacity] {
 // from the start); a deadline leaves the start + k * period grid (resynced to now);
 // a stall drops and still returns an older deadline (index not advanced).
 fn ticker_trial(sample: ((u64, u64), (u64, List[u64]))) -> Result[(), String] {
-    let start = sample.0 .0
-    let period = sample.0 .1
-    let cap = sample.1 .0
+    let start = sample.0.0
+    let period = sample.0.1
+    let cap = sample.1.0
     let mut t = match time.ticker(start, period, cap) {
         Some(take t) => take t,
         None => return Error(string.from("a nonzero period was refused")),
     }
     let mut now = start
     let mut j: u64 = 0
-    for step in sample.1 .1 {
+    for step in sample.1.1 {
         now += step
         let mut overdue: u64 = 0
         while start + (j + 1 + overdue) * period <= now {
@@ -551,8 +610,10 @@ fn ticker_trial(sample: ((u64, u64), (u64, List[u64]))) -> Result[(), String] {
 fn ticker_catch_up_property() -> bool {
     let mut config = prop.config()
     config.cases = 64
-    let sample = prop.pair(prop.pair(prop.u64_in(0, 1000000), prop.u64_in(1, 1000)), prop.pair(
-        prop.u64_in(0, 5), prop.list_of(prop.u64_in(0, 3000), 1, 16)))
+    let sample = prop.pair(
+        prop.pair(prop.u64_in(0, 1000000), prop.u64_in(1, 1000)),
+        prop.pair(prop.u64_in(0, 5), prop.list_of(prop.u64_in(0, 3000), 1, 16)),
+    )
     if let Some(_) = time.ticker(7, 0, 1) {
         return false
     }

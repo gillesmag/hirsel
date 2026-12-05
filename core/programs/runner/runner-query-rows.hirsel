@@ -43,8 +43,9 @@ fn projection_cause(cs: Causes) -> Outcome {
     Failed(Raised(raised(cs)))
 }
 
-fn projection_result[R](take projected: Result[Result[Result[R, store.Error], Causes], Capacity]) ->
-    Result[R, ProjectionIssue] {
+fn projection_result[R](
+    take projected: Result[Result[Result[R, store.Error], Causes], Capacity],
+) -> Result[R, ProjectionIssue] {
     match take projected {
         Ok(Ok(Ok(take answer))) => Ok(take answer),
         Ok(Ok(Error(take problem))) => Error(ProjectionRead(take problem)),
@@ -76,11 +77,17 @@ fn has_tail(spans: List[Cover]) -> bool {
     false
 }
 
-fn image_spans(reader: store.Reader, at: store.Snapshot, spans: List[Cover], bindings: List[
-    BoundSlot]) -> Result[List[Cover], ProjectionIssue] waits {
-    let mut resolved = projection_result(isolate(scoped fn() -> Result[List[Cover], store.Error] {
-        Ok(list.with_capacity(list.len(spans)))
-    }))?
+fn image_spans(
+    reader: store.Reader,
+    at: store.Snapshot,
+    spans: List[Cover],
+    bindings: List[BoundSlot],
+) -> Result[List[Cover], ProjectionIssue] waits {
+    let mut resolved = projection_result(isolate(
+        scoped fn() -> Result[List[Cover], store.Error] {
+            Ok(list.with_capacity(list.len(spans)))
+        },
+    ))?
     for span in spans {
         if let Some(length) = span.tail {
             let binding = view bindings[int.widen(span.slot)]
@@ -90,37 +97,54 @@ fn image_spans(reader: store.Reader, at: store.Snapshot, spans: List[Cover], bin
             let window = resolve(reader, at, length) ?=> |problem| ProjectionRead(take problem)
             let id = binding.collection.1
             if window.first < window.next {
-                let bounds = projection_result(isolate(scoped fn() -> Result[Cover, store.Error] {
-                    Ok(Cover(slot: span.slot, low: arc.new(cover_log_key(id, window.first)),
-                        high: arc.new(cover_log_key(id, window.next)), tail: None))
-                }))?
+                let bounds = projection_result(isolate(
+                    scoped fn() -> Result[Cover, store.Error] {
+                        Ok(Cover(
+                            slot: span.slot,
+                            low: arc.new(cover_log_key(id, window.first)),
+                            high: arc.new(cover_log_key(id, window.next)),
+                            tail: None,
+                        ))
+                    },
+                ))?
                 list.push(mut resolved, take bounds)
             }
         } else {
-            let copied = projection_result(isolate(scoped fn() -> Result[Cover, store.Error] {
-                Ok(clone(span))
-            }))?
+            let copied = projection_result(isolate(
+                scoped fn() -> Result[Cover, store.Error] {
+                    Ok(clone(span))
+                },
+            ))?
             list.push(mut resolved, take copied)
         }
     }
-    projection_result(isolate(scoped fn() -> Result[List[Cover], store.Error] {
-        Ok(merge_covers(clone(resolved)))
-    }))
+    projection_result(isolate(
+        scoped fn() -> Result[List[Cover], store.Error] {
+            Ok(merge_covers(clone(resolved)))
+        },
+    ))
 }
 
 fn cover_cursor() -> CoverCursor {
     CoverCursor(next_span: 0u64, first: false, active: None)
 }
 
-fn next_cover_row(access: PublisherReads, read_handle: store.Reader, at: store.Snapshot,
-    spans: List[Cover], mut cursor: CoverCursor) -> Result[Option[CoverRow], store.Error] waits {
+fn next_cover_row(
+    access: PublisherReads,
+    read_handle: store.Reader,
+    at: store.Snapshot,
+    spans: List[Cover],
+    mut cursor: CoverCursor,
+) -> Result[Option[CoverRow], store.Error] waits {
     loop {
         if let Some(mut active) = cursor.active {
             let changed = (access.span)(read_handle, mut active, cursor.first)?
             if let Some(take row) = take changed {
                 cursor.first = false
-                return Ok(
-                    Some(CoverRow(slot: spans[cursor.next_span - 1u64].slot, change: take row)))
+                return Ok(Some(CoverRow(
+                    slot: spans[cursor.next_span - 1u64].slot,
+                    change: take row,
+                )))
             }
         }
         if cursor.next_span == list.len(spans) {
@@ -137,21 +161,33 @@ fn published_slot(row: CoverRow, bindings: List[BoundSlot]) -> Result[Option[Byt
     (bindings[int.widen(row.slot)].publish_value)(row.change)
 }
 
-fn convert_cover_row(out: Log[Row], bindings: List[BoundSlot], row: CoverRow,
-    include_value: bool) -> Result[(), ProjectionIssue] {
-    projection_result(isolate(scoped fn() -> Result[(), store.Error] {
-        let value = if include_value {
-            published_slot(row, bindings)?
-        } else {
-            None
-        }
-        log.append(out, Row(slot: row.slot, key: clone(row.change.tree_key), value: take value))
-        Ok(())
-    }))
+fn convert_cover_row(
+    out: Log[Row],
+    bindings: List[BoundSlot],
+    row: CoverRow,
+    include_value: bool,
+) -> Result[(), ProjectionIssue] {
+    projection_result(isolate(
+        scoped fn() -> Result[(), store.Error] {
+            let value = if include_value {
+                published_slot(row, bindings)?
+            } else {
+                None
+            }
+            log.append(out, Row(slot: row.slot, key: clone(row.change.tree_key), value: take value))
+            Ok(())
+        },
+    ))
 }
 
-fn cover_rows(access: PublisherReads, read_handle: store.Reader, at: store.Snapshot, spans: List[
-    Cover], bindings: List[BoundSlot], out: Log[Row]) -> Result[(), ProjectionIssue] waits {
+fn cover_rows(
+    access: PublisherReads,
+    read_handle: store.Reader,
+    at: store.Snapshot,
+    spans: List[Cover],
+    bindings: List[BoundSlot],
+    out: Log[Row],
+) -> Result[(), ProjectionIssue] waits {
     slots_ready(at, spans, bindings) ?=> |problem| ProjectionRead(take problem)
     if has_tail(spans) {
         let image = image_spans(read_handle, at, spans, bindings)?
@@ -160,11 +196,19 @@ fn cover_rows(access: PublisherReads, read_handle: store.Reader, at: store.Snaps
     complete_rows(access, read_handle, at, spans, bindings, out)
 }
 
-fn complete_rows(access: PublisherReads, read_handle: store.Reader, at: store.Snapshot, spans: List[
-    Cover], bindings: List[BoundSlot], out: Log[Row]) -> Result[(), ProjectionIssue] waits {
+fn complete_rows(
+    access: PublisherReads,
+    read_handle: store.Reader,
+    at: store.Snapshot,
+    spans: List[Cover],
+    bindings: List[BoundSlot],
+    out: Log[Row],
+) -> Result[(), ProjectionIssue] waits {
     let mut cursor = cover_cursor()
-    while let Some(take changed) = next_cover_row(access, read_handle, at, spans,
-        mut cursor) ?=> |problem| ProjectionRead(take problem) {
+    while let Some(
+        take changed,
+    ) = next_cover_row(access, read_handle, at, spans, mut cursor)
+        ?=> |problem| ProjectionRead(take problem) {
         convert_cover_row(out, bindings, changed, true)?
     }
     Ok(())
@@ -180,9 +224,16 @@ fn compare_projected(a: CoverRow, b: CoverRow) -> Order {
     list.compare_bytes(a.change.tree_key, b.change.tree_key)
 }
 
-fn rerun_rows(access: PublisherReads, read_handle: store.Reader, a: store.Snapshot, old: List[
-    Cover], b: store.Snapshot, new: List[Cover], bindings: List[BoundSlot], out: Log[Row]) ->
-    Result[(), ProjectionIssue] waits {
+fn rerun_rows(
+    access: PublisherReads,
+    read_handle: store.Reader,
+    a: store.Snapshot,
+    old: List[Cover],
+    b: store.Snapshot,
+    new: List[Cover],
+    bindings: List[BoundSlot],
+    out: Log[Row],
+) -> Result[(), ProjectionIssue] waits {
     slots_ready(b, new, bindings) ?=> |problem| ProjectionRead(take problem)
     if has_tail(old) || has_tail(new) {
         let old_image = image_spans(read_handle, a, old, bindings)?
@@ -192,15 +243,22 @@ fn rerun_rows(access: PublisherReads, read_handle: store.Reader, a: store.Snapsh
     diff_image_rows(access, read_handle, a, old, b, new, bindings, out)
 }
 
-fn diff_image_rows(access: PublisherReads, read_handle: store.Reader, a: store.Snapshot, old: List[
-    Cover], b: store.Snapshot, new: List[Cover], bindings: List[BoundSlot], out: Log[Row]) ->
-    Result[(), ProjectionIssue] waits {
+fn diff_image_rows(
+    access: PublisherReads,
+    read_handle: store.Reader,
+    a: store.Snapshot,
+    old: List[Cover],
+    b: store.Snapshot,
+    new: List[Cover],
+    bindings: List[BoundSlot],
+    out: Log[Row],
+) -> Result[(), ProjectionIssue] waits {
     let mut before = cover_cursor()
     let mut after = cover_cursor()
-    let mut previous = next_cover_row(access, read_handle, a, old,
-        mut before) ?=> |problem| ProjectionRead(take problem)
-    let mut next = next_cover_row(access, read_handle, b, new,
-        mut after) ?=> |problem| ProjectionRead(take problem)
+    let mut previous = next_cover_row(access, read_handle, a, old, mut before)
+        ?=> |problem| ProjectionRead(take problem)
+    let mut next = next_cover_row(access, read_handle, b, new, mut after)
+        ?=> |problem| ProjectionRead(take problem)
     loop {
         let order = match (view previous, view next) {
             (Some(x), Some(y)) => compare_projected(x, y),
@@ -211,15 +269,15 @@ fn diff_image_rows(access: PublisherReads, read_handle: store.Reader, a: store.S
         if let Less = order {
             let removed = option.unwrap(replace(mut previous, None))
             convert_cover_row(out, bindings, removed, false)?
-            previous = next_cover_row(access, read_handle, a, old,
-                mut before) ?=> |problem| ProjectionRead(take problem)
+            previous = next_cover_row(access, read_handle, a, old, mut before)
+                ?=> |problem| ProjectionRead(take problem)
             continue
         }
         let row = option.unwrap(replace(mut next, None))
         let changed = if let Equal = order {
             let previous_row = option.unwrap(replace(mut previous, None))
-            previous = next_cover_row(access, read_handle, a, old,
-                mut before) ?=> |problem| ProjectionRead(take problem)
+            previous = next_cover_row(access, read_handle, a, old, mut before)
+                ?=> |problem| ProjectionRead(take problem)
             previous_row.change.value != row.change.value
         } else {
             true
@@ -227,13 +285,17 @@ fn diff_image_rows(access: PublisherReads, read_handle: store.Reader, a: store.S
         if changed {
             convert_cover_row(out, bindings, row, true)?
         }
-        next = next_cover_row(access, read_handle, b, new, mut after) ?=> |problem| ProjectionRead(
-            take problem)
+        next = next_cover_row(access, read_handle, b, new, mut after)
+            ?=> |problem| ProjectionRead(take problem)
     }
 }
 
-fn covered_rows(changes: List[store.Change], span: Cover, bindings: BoundSlot, out: Log[Row]) ->
-    Result[(), store.Error] {
+fn covered_rows(
+    changes: List[store.Change],
+    span: Cover,
+    bindings: BoundSlot,
+    out: Log[Row],
+) -> Result[(), store.Error] {
     for changed in changes {
         let value = (bindings.publish_value)(changed)?
         let key: Bytes = clone(changed.tree_key)
@@ -242,51 +304,83 @@ fn covered_rows(changes: List[store.Change], span: Cover, bindings: BoundSlot, o
     Ok(())
 }
 
-fn cover_projection(take projected: Result[Result[Result[(), store.Error], Causes], Capacity]) ->
-    Result[(), Queried] {
+fn cover_projection(
+    take projected: Result[Result[Result[(), store.Error], Causes], Capacity],
+) -> Result[(), Queried] {
     Ok(projection_result(take projected) ?=> stop_projection)
 }
 
-fn cover_delta_span(access: PublisherReads, reader: store.Reader, at: store.Snapshot, position: u16,
-    lo: Bytes, hi: Bytes, inserting: bool, binding: BoundSlot, out: Log[Row]) -> Result[(),
-    Queried] waits {
-    let mut source = store.open_span_changes(reader, at, lo, hi) ?=> |e| projection_error(take e,
-        list.new())
+fn cover_delta_span(
+    access: PublisherReads,
+    reader: store.Reader,
+    at: store.Snapshot,
+    position: u16,
+    lo: Bytes,
+    hi: Bytes,
+    inserting: bool,
+    binding: BoundSlot,
+    out: Log[Row],
+) -> Result[(), Queried] waits {
+    let mut source = store.open_span_changes(reader, at, lo, hi)
+        ?=> |e| projection_error(take e, list.new())
     let mut first = true
-    while let Some(take item) = (access.span)(reader, mut source, first) ?=> |e| projection_error(
-        take e, list.new()) {
-        let projected = isolate(scoped fn() -> Result[(), store.Error] {
-            let value = if inserting {
-                (binding.publish_value)(item)?
-            } else {
-                None
-            }
-            log.append(out, Row(slot: position, key: clone(item.tree_key), value: take value))
-            Ok(())
-        })
+    while let Some(
+        take item,
+    ) = (access.span)(reader, mut source, first) ?=> |e| projection_error(take e, list.new()) {
+        let projected = isolate(
+            scoped fn() -> Result[(), store.Error] {
+                let value = if inserting {
+                    (binding.publish_value)(item)?
+                } else {
+                    None
+                }
+                log.append(out, Row(slot: position, key: clone(item.tree_key), value: take value))
+                Ok(())
+            },
+        )
         cover_projection(take projected)?
         first = false
     }
     Ok(())
 }
 
-fn covered_pages(access: PublisherReads, read_handle: store.Reader, a: store.Snapshot,
-    b: store.Snapshot, span: Cover, bindings: BoundSlot, rows: Log[Row]) -> Result[(),
-    Queried] waits {
+fn covered_pages(
+    access: PublisherReads,
+    read_handle: store.Reader,
+    a: store.Snapshot,
+    b: store.Snapshot,
+    span: Cover,
+    bindings: BoundSlot,
+    rows: Log[Row],
+) -> Result[(), Queried] waits {
     let base: Option[store.Snapshot] = Some(clone(a))
-    let mut low = projection_result(isolate(scoped fn() -> Result[Bytes, store.Error] {
-        Ok(clone(span.low))
-    })) ?=> stop_projection
+    let mut low = projection_result(isolate(
+        scoped fn() -> Result[Bytes, store.Error] {
+            Ok(clone(span.low))
+        },
+    ))
+        ?=> stop_projection
     loop {
-        let page = (access.changes)(read_handle, base, b, low, span.high,
-            publication_page_limits()) ?=> |e| projection_error(take e, list.new())
+        let page = (access.changes)(read_handle, base, b, low, span.high, publication_page_limits())
+            ?=> |e| projection_error(take e, list.new())
         for trim in page.trimmed {
-            cover_delta_span(access, read_handle, a, span.slot, trim.lo, trim.hi, false, bindings,
-                rows)?
+            cover_delta_span(
+                access,
+                read_handle,
+                a,
+                span.slot,
+                trim.lo,
+                trim.hi,
+                false,
+                bindings,
+                rows,
+            )?
         }
-        let projected = isolate(scoped fn() -> Result[(), store.Error] {
-            covered_rows(page.changes, span, bindings, rows)
-        })
+        let projected = isolate(
+            scoped fn() -> Result[(), store.Error] {
+                covered_rows(page.changes, span, bindings, rows)
+            },
+        )
         cover_projection(take projected)?
         let store.ChangePage(next: take resume, ..) = take page
         match take resume {
@@ -311,27 +405,40 @@ fn add_cover_edges(mut edges: List[CoverEdge], spans: List[Cover], before: bool)
     }
 }
 
-fn covered_window_pages(access: PublisherReads, reader: store.Reader, a: store.Snapshot,
-    b: store.Snapshot, spans: List[Cover], bindings: List[BoundSlot], rows: Log[Row]) -> Result[(),
-    Queried] waits {
+fn covered_window_pages(
+    access: PublisherReads,
+    reader: store.Reader,
+    a: store.Snapshot,
+    b: store.Snapshot,
+    spans: List[Cover],
+    bindings: List[BoundSlot],
+    rows: Log[Row],
+) -> Result[(), Queried] waits {
     let before = image_spans(reader, a, spans, bindings) ?=> stop_projection
     let after = image_spans(reader, b, spans, bindings) ?=> stop_projection
-    let edges = projection_result(isolate(scoped fn() -> Result[List[CoverEdge], store.Error] {
-        let mut ordered: List[CoverEdge] = list.with_capacity(
-            2u64 * (list.len(before) + list.len(after)))
-        add_cover_edges(mut ordered, before, true)
-        add_cover_edges(mut ordered, after, false)
-        list.sort(mut ordered, scoped fn(x: CoverEdge, y: CoverEdge) -> Order {
-            if x.slot < y.slot {
-                Less
-            } else if x.slot > y.slot {
-                Greater
-            } else {
-                list.compare_bytes(x.key, y.key)
-            }
-        })
-        Ok(take ordered)
-    })) ?=> stop_projection
+    let edges = projection_result(isolate(
+        scoped fn() -> Result[List[CoverEdge], store.Error] {
+            let mut ordered: List[
+                CoverEdge,
+            ] = list.with_capacity(2u64 * (list.len(before) + list.len(after)))
+            add_cover_edges(mut ordered, before, true)
+            add_cover_edges(mut ordered, after, false)
+            list.sort(
+                mut ordered,
+                scoped fn(x: CoverEdge, y: CoverEdge) -> Order {
+                    if x.slot < y.slot {
+                        Less
+                    } else if x.slot > y.slot {
+                        Greater
+                    } else {
+                        list.compare_bytes(x.key, y.key)
+                    }
+                },
+            )
+            Ok(take ordered)
+        },
+    ))
+        ?=> stop_projection
     // Only window edges can change membership. Shared ranges page through changes and trims.
     let mut was = false
     let mut now = false
@@ -348,10 +455,17 @@ fn covered_window_pages(access: PublisherReads, reader: store.Reader, a: store.S
         }
         let binding = view bindings[int.widen(edge.slot)]
         if was && now {
-            let span = projection_result(isolate(scoped fn() -> Result[Cover, store.Error] {
-                Ok(Cover(slot: edge.slot, low: arc.new(clone(edge.key)),
-                    high: arc.new(clone(next.key)), tail: None))
-            })) ?=> stop_projection
+            let span = projection_result(isolate(
+                scoped fn() -> Result[Cover, store.Error] {
+                    Ok(Cover(
+                        slot: edge.slot,
+                        low: arc.new(clone(edge.key)),
+                        high: arc.new(clone(next.key)),
+                        tail: None,
+                    ))
+                },
+            ))
+                ?=> stop_projection
             covered_pages(access, reader, a, b, span, binding, rows)?
         } else {
             let at: store.Snapshot = if now {
@@ -365,9 +479,15 @@ fn covered_window_pages(access: PublisherReads, reader: store.Reader, a: store.S
     Ok(())
 }
 
-fn covered_all_pages(access: PublisherReads, read_handle: store.Reader, a: store.Snapshot,
-    b: store.Snapshot, spans: List[Cover], bindings: List[BoundSlot], rows: Log[Row]) -> Result[(),
-    Queried] waits {
+fn covered_all_pages(
+    access: PublisherReads,
+    read_handle: store.Reader,
+    a: store.Snapshot,
+    b: store.Snapshot,
+    spans: List[Cover],
+    bindings: List[BoundSlot],
+    rows: Log[Row],
+) -> Result[(), Queried] waits {
     slots_ready(b, spans, bindings) ?=> |e| projection_error(take e, list.new())
     if has_tail(spans) {
         return covered_window_pages(access, read_handle, a, b, spans, bindings, rows)

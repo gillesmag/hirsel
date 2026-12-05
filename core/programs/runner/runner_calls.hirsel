@@ -31,31 +31,57 @@ fn digest_bytes(text: String) -> Bytes {
 
 pub fn law_release_digest() -> bool {
     let no_exports: List[runner.Exported] = list.new()
-    if !digest_matches(no_exports,
-        "eab2586620e88429ab011d50b6feaa03da24133743c844bbb7f35208df7c5c35") {
+    if !digest_matches(
+        no_exports,
+        "eab2586620e88429ab011d50b6feaa03da24133743c844bbb7f35208df7c5c35",
+    ) {
         return false
     }
-    let left = runner.Exported(described: runner.Described(kind: Compute,
-        identity: digest_bytes("a"), args: digest_bytes("ab"), result: digest_bytes("c"),
-        recovery: None, reply_max: runner.DEFAULT_REPLY_MAX, reads: None), args_fp: 4u64,
-        result_fp: 5u64, revision: digest_bytes("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"))
-    let right = runner.Exported(described: runner.Described(kind: Query, identity: digest_bytes(
-        "b"), args: list.new(), result: digest_bytes("d"), recovery: None,
-        reply_max: runner.DEFAULT_REPLY_MAX, reads: Some(Primary)), args_fp: 7u64, result_fp: 8u64,
-        revision: digest_bytes("BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"))
+    let left = runner.Exported(
+        described: runner.Described(
+            kind: Compute,
+            identity: digest_bytes("a"),
+            args: digest_bytes("ab"),
+            result: digest_bytes("c"),
+            recovery: None,
+            reply_max: runner.DEFAULT_REPLY_MAX,
+            reads: None,
+        ),
+        args_fp: 4u64,
+        result_fp: 5u64,
+        revision: digest_bytes("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
+    )
+    let right = runner.Exported(
+        described: runner.Described(
+            kind: Query,
+            identity: digest_bytes("b"),
+            args: list.new(),
+            result: digest_bytes("d"),
+            recovery: None,
+            reply_max: runner.DEFAULT_REPLY_MAX,
+            reads: Some(Primary),
+        ),
+        args_fp: 7u64,
+        result_fp: 8u64,
+        revision: digest_bytes("BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"),
+    )
     let mut exported: List[runner.Exported] = list.with_capacity(2u64)
     list.push(mut exported, take left)
     list.push(mut exported, take right)
-    if !digest_matches(exported,
-        "a6d25a6e4d9aa11edd21a8027e5f553f7d69395324ca0ffdd44a9f355051c520") {
+    if !digest_matches(
+        exported,
+        "a6d25a6e4d9aa11edd21a8027e5f553f7d69395324ca0ffdd44a9f355051c520",
+    ) {
         return false
     }
     let second = list.remove(mut exported, 1u64)
     let first = list.remove(mut exported, 0u64)
     list.push(mut exported, take second)
     list.push(mut exported, take first)
-    if !digest_matches(exported,
-        "c4e2182807fa796ee0a624b5eec262db0b663e77472c62e796b7eda65a975606") {
+    if !digest_matches(
+        exported,
+        "c4e2182807fa796ee0a624b5eec262db0b663e77472c62e796b7eda65a975606",
+    ) {
         return false
     }
     exported[1u64].revision = digest_bytes("CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC")
@@ -74,24 +100,38 @@ fn test_release_digest() -> Result[(), ()] {
 @test
 fn test_query_reads_contract() -> Result[(), String] {
     let mut registry: Calls = runner.registry()
-    result.unwrap(runner.query(mut registry, code.describe(everything), result.unwrap(
-        query_slots()), 65536u64, runner.DEFAULT_STEPS))
+    result
+        .unwrap(runner.query(
+        mut registry,
+        code.describe(everything),
+        result.unwrap(query_slots()),
+        65536u64,
+        runner.DEFAULT_STEPS,
+    ))
     let mut description: Bytes = list.new()
     result.unwrap(runner.describe(registry, mut description))
     // The exported query ends with Some(Primary): a present option and variant zero.
     let end = list.len(description)
-    if end < 8u64 || list.slice(description, end - 8u64, end) !=
-        b"\x01\x00\x00\x00\x00\x00\x00\x00" {
+    if end < 8u64
+        || list.slice(description, end - 8u64, end) != b"\x01\x00\x00\x00\x00\x00\x00\x00" {
         return Error("a default query must export Reads::Primary")
     }
     let mut scoped_registry: Calls = runner.registry()
-    result.unwrap(runner.query_as_with_reads(mut scoped_registry, code.describe(mine),
-        result.unwrap(query_slots()), Follower(250u64), 65536u64, runner.DEFAULT_STEPS))
+    result
+        .unwrap(runner.query_as_with_reads(
+        mut scoped_registry,
+        code.describe(mine),
+        result.unwrap(query_slots()),
+        Follower(250u64),
+        65536u64,
+        runner.DEFAULT_STEPS,
+    ))
     list.clear(mut description)
     result.unwrap(runner.describe(scoped_registry, mut description))
     let scoped_end = list.len(description)
-    if scoped_end < 16u64 || list.slice(description, scoped_end - 16u64, scoped_end) !=
-        b"\x01\x00\x00\x00\x01\x00\x00\x00\xfa\x00\x00\x00\x00\x00\x00\x00" {
+    if scoped_end < 16u64
+        || list.slice(description, scoped_end - 16u64, scoped_end)
+            != b"\x01\x00\x00\x00\x01\x00\x00\x00\xfa\x00\x00\x00\x00\x00\x00\x00" {
         return Error("a Caller-scoped query must export its exact follower bound")
     }
     Ok(())
@@ -191,9 +231,15 @@ fn place_with_hung_steps(mut r: Calls, steps: u64) -> Result[(), runner.Register
     runner.compute(mut r, code.describe(answer), 65536u64, runner.DEFAULT_STEPS)?
     runner.query(mut r, code.describe(everything), query_slots()?, 65536u64, runner.DEFAULT_STEPS)?
     runner.query_as(mut r, code.describe(mine), query_slots()?, 65536u64, runner.DEFAULT_STEPS)?
-    runner.query_as_via(mut r, code.describe(mine_low),
-        MineVia(body: code.describe(mine_low), shift: MINE_VIA_SHIFT), mine_via, query_slots()?,
-        65536u64, runner.DEFAULT_STEPS)
+    runner.query_as_via(
+        mut r,
+        code.describe(mine_low),
+        MineVia(body: code.describe(mine_low), shift: MINE_VIA_SHIFT),
+        mine_via,
+        query_slots()?,
+        65536u64,
+        runner.DEFAULT_STEPS,
+    )
 }
 
 // subs_wired's query: keys 0 to 1,000 of "data".
@@ -203,8 +249,12 @@ fn everything(tx: store.Tx, h: Hd, take _arg: u32) -> Result[runner.Answer[()], 
 
 // query_as_caller's query, caller-dependent: keys from the Caller's first subject byte to
 // 1,000. It reads key 0 first, so a write to key 0 re-runs it (G2).
-fn mine(tx: store.Tx, h: Hd, caller: runner.Caller, take _arg: u32) -> Result[runner.Answer[()],
-    Capacity] {
+fn mine(
+    tx: store.Tx,
+    h: Hd,
+    caller: runner.Caller,
+    take _arg: u32,
+) -> Result[runner.Answer[()], Capacity] {
     let _ = store.fetch(tx, h.t, 0u64)
     let low: u64 = int.widen(caller.subject[0])
     runner.table_answer("data", h.t, Included(low), Included(1000u64))
@@ -220,8 +270,13 @@ type MineVia: shareable + send {
 
 const MINE_VIA_SHIFT: u64 = 2u64
 
-fn mine_via(tx: store.Tx, h: Hd, caller: runner.Caller, take arg: u32, d: MineVia) -> Result[
-    runner.Answer[()], Capacity] {
+fn mine_via(
+    tx: store.Tx,
+    h: Hd,
+    caller: runner.Caller,
+    take arg: u32,
+    d: MineVia,
+) -> Result[runner.Answer[()], Capacity] {
     let low: u64 = int.widen(caller.subject[0])
     (code.callable(d.body))(tx, h, low + d.shift, take arg)
 }
@@ -232,10 +287,14 @@ fn mine_low(tx: store.Tx, h: Hd, low: u64, take _arg: u32) -> Result[runner.Answ
 }
 
 fn query_key(id: View[Bytes]) -> Bytes {
-    let result_schema = result.unwrap(
-        runner.query_result_schema(std.codec.of_unit(), result.unwrap(query_slots())))
-    runner.entry_key(id, result.unwrap(std.codec.schema_fingerprint(std.codec.of_u32())),
-        std.codec.fingerprint_of(result_schema), None)
+    let result_schema = result
+        .unwrap(runner.query_result_schema(std.codec.of_unit(), result.unwrap(query_slots())))
+    runner.entry_key(
+        id,
+        result.unwrap(std.codec.schema_fingerprint(std.codec.of_u32())),
+        std.codec.fingerprint_of(result_schema),
+        None,
+    )
 }
 
 fn k_mine() -> Bytes {
@@ -254,10 +313,18 @@ const N_PLACE: u64 = 1048576u64
 
 // A key as a client builds it: identity ++ fingerprint(A) ++ fingerprint(reply), where the
 // reply is what Returned carries: Result[R, E] for transact, R for compute (v2.11.2).
-fn key_of[A, R](id: View[Bytes], ca: std.codec.Codec[A], cr: std.codec.Codec[R], recovery: Option[
-    runner.Recovery]) -> Bytes {
-    runner.entry_key(id, result.unwrap(std.codec.schema_fingerprint(ca)),
-        result.unwrap(std.codec.schema_fingerprint(cr)), recovery)
+fn key_of[A, R](
+    id: View[Bytes],
+    ca: std.codec.Codec[A],
+    cr: std.codec.Codec[R],
+    recovery: Option[runner.Recovery],
+) -> Bytes {
+    runner.entry_key(
+        id,
+        result.unwrap(std.codec.schema_fingerprint(ca)),
+        result.unwrap(std.codec.schema_fingerprint(cr)),
+        recovery,
+    )
 }
 
 // The reply of every transact here: Result[u64, u32].
@@ -385,19 +452,39 @@ type Drive: send {
 
 fn client_keys() -> List[Bytes] {
     let mut requested_keys: List[Bytes] = list.new()
-    for key in [k_write(), k_refuse(), k_crash(), k_tally(), k_named(), k_flood(), k_everything(),
-        k_mine(), key_of(code.identity(code.describe(hung)), std.codec.of_u64(), reply(),
-        Some(Recovered)), key_of(code.identity(code.describe(answer)), std.codec.of_u64(),
-        std.codec.of_u64(), None), key_of(code.identity(code.describe(write)), std.codec.of_u32(),
-        reply(), Some(Recovered))] {
+    for key in [
+        k_write(),
+        k_refuse(),
+        k_crash(),
+        k_tally(),
+        k_named(),
+        k_flood(),
+        k_everything(),
+        k_mine(),
+        key_of(code.identity(code.describe(hung)), std.codec.of_u64(), reply(), Some(Recovered)),
+        key_of(code.identity(code.describe(answer)), std.codec.of_u64(), std.codec.of_u64(), None),
+        key_of(code.identity(code.describe(write)), std.codec.of_u32(), reply(), Some(Recovered)),
+    ] {
         list.push(mut requested_keys, clone(key))
     }
     requested_keys
 }
 
 fn try_conn(d: Drive, q: u64, n_session: u64) -> Option[Conn] waits {
-    match ingress_fixture.pair(d.tasks, d.net, d.sockets, d.clock, d.random, d.head, d.post,
-        code.describe(place), client_keys(), Some(clone(d.token)), q, n_session) {
+    match ingress_fixture.pair(
+        d.tasks,
+        d.net,
+        d.sockets,
+        d.clock,
+        d.random,
+        d.head,
+        d.post,
+        code.describe(place),
+        client_keys(),
+        Some(clone(d.token)),
+        q,
+        n_session,
+    ) {
         Ok((take cn, take h)) => Some(Socket(take cn, take h, d.birth)),
         Error(_) => None,
     }
@@ -408,15 +495,30 @@ fn conn(d: Drive, q: u64) -> Conn waits {
 }
 
 fn conn_at(d: Drive, head: Sender[runner.HeadInput], q: u64) -> Conn waits {
-    let (take cn, take h) = paired(ingress_fixture.pair(d.tasks, d.net, d.sockets, d.clock,
-        d.random, head, d.post, code.describe(place), client_keys(), Some(clone(d.token)), q,
-        2097152u64))
+    let (
+        take cn,
+        take h,
+    ) = paired(ingress_fixture.pair(
+        d.tasks,
+        d.net,
+        d.sockets,
+        d.clock,
+        d.random,
+        head,
+        d.post,
+        code.describe(place),
+        client_keys(),
+        Some(clone(d.token)),
+        q,
+        2097152u64,
+    ))
     Socket(take cn, take h, d.birth)
 }
 
 // A fixture connection, or the law's failure naming why it could not be made.
-fn paired(take r: Result[(wire_client.Conn, Task[Result[(), std.wsock.Error]]),
-    wire_client.ConnectError]) -> (wire_client.Conn, Task[Result[(), std.wsock.Error]]) {
+fn paired(
+    take r: Result[(wire_client.Conn, Task[Result[(), std.wsock.Error]]), wire_client.ConnectError],
+) -> (wire_client.Conn, Task[Result[(), std.wsock.Error]]) {
     match take r {
         Ok(take pair) => take pair,
         Error(Transport(e)) => fail(wsock_text("calls: connect: ", e)),
@@ -461,8 +563,15 @@ fn call_method(take key: Bytes) -> CallMethod {
 }
 
 // A call with its deadline `after` ns from now.
-fn ask(cn: Conn, clock: Clock, s: u64, p: u64, take key: Bytes, take arg: Bytes, after: u64) ->
-    () waits {
+fn ask(
+    cn: Conn,
+    clock: Clock,
+    s: u64,
+    p: u64,
+    take key: Bytes,
+    take arg: Bytes,
+    after: u64,
+) -> () waits {
     ask_slot(cn, s, p, call_method(take key), take arg, after)
 }
 
@@ -470,8 +579,18 @@ fn ask_slot(cn: Conn, s: u64, p: u64, method: CallMethod, take arg: Bytes, after
     let stream: u32 = int.narrow(s)
     let ms: u32 = int.narrow(after / 1000000u64)
     match cn {
-        Socket(wire, _, birth) => wire_client.send_call(wire,
-            store.StreamId(t: birth, n: int.widen(stream)), p, method.slot, ms, take arg),
+        Socket(
+            wire,
+            _,
+            birth,
+        ) => wire_client.send_call(
+            wire,
+            store.StreamId(t: birth, n: int.widen(stream)),
+            p,
+            method.slot,
+            ms,
+            take arg,
+        ),
         _ => fail("calls: synthetic owner cannot call")
     }
 }
@@ -488,8 +607,10 @@ fn frame(cn: Conn) -> Got waits {
     match down(cn) {
         Batched(take b) => {
             want(b.version != NEVER, "calls: a call was not answered within 5 s")
-            want(list.len(b.rows) == 0u64 && list.len(b.outcomes) == 1u64,
-                "calls: one Outcome row per Batch")
+            want(
+                list.len(b.rows) == 0u64 && list.len(b.outcomes) == 1u64,
+                "calls: one Outcome row per Batch",
+            )
             let runner.KeyedBatch(version: v, complete: _, rows: _, outcomes: take os) = take b
             for take t in os {
                 let runner.KeyedDone(stream: take stream, p: p, outcome: take o) = take t
@@ -515,30 +636,77 @@ const LATER: u64 = 10000000000u64
 
 // One place: a fresh memory store with "data", place_head on this task, and the case's
 // client driver as a task that ends by dropping its head sender.
-fn served(c: Clock, r: Random, tasks: Tasks, n: Net, sockets: runner.WireSockets, f: fn(
-    take Drive) -> () waits, trace_sink: Telemetry) -> bool waits {
+fn served(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    sockets: runner.WireSockets,
+    f: fn(take Drive) -> () waits,
+    trace_sink: Telemetry,
+) -> bool waits {
     let o = store.writer_opening(Memory, 2147483648u64, store.default_settings())
     let mut token: Bytes = list.new()
-    served_on(result.unwrap(store.memory(c, r, o)), c, tasks, n, sockets, r, mut token, 0u64, f,
-        trace_sink)
+    served_on(
+        result.unwrap(store.memory(c, r, o)),
+        c,
+        tasks,
+        n,
+        sockets,
+        r,
+        mut token,
+        0u64,
+        f,
+        trace_sink,
+    )
 }
 
-fn served_on(take fresh: store.Db, c: Clock, tasks: Tasks, n: Net, sockets: runner.WireSockets,
-    r: Random, mut token: Bytes, grouped: u64, f: fn(take Drive) -> () waits,
-    trace_sink: Telemetry) -> bool waits {
-    served_on_with_place(take fresh, c, tasks, n, sockets, r, mut token, grouped, f,
-        code.describe(place), code.describe(schema), trace_sink)
+fn served_on(
+    take fresh: store.Db,
+    c: Clock,
+    tasks: Tasks,
+    n: Net,
+    sockets: runner.WireSockets,
+    r: Random,
+    mut token: Bytes,
+    grouped: u64,
+    f: fn(take Drive) -> () waits,
+    trace_sink: Telemetry,
+) -> bool waits {
+    served_on_with_place(
+        take fresh,
+        c,
+        tasks,
+        n,
+        sockets,
+        r,
+        mut token,
+        grouped,
+        f,
+        code.describe(place),
+        code.describe(schema),
+        trace_sink,
+    )
 }
 
 fn calls_inbox() -> (Sender[runner.HeadInput], Receiver[runner.HeadInput]) {
     channel.new(64u64)
 }
 
-fn served_on_with_place(take fresh: store.Db, c: Clock, tasks: Tasks, n: Net,
-    sockets: runner.WireSockets, r: Random, mut token: Bytes, grouped: u64, f: fn(take Drive) ->
-    () waits, register: StaticFn[fn(mut Calls) -> Result[(), runner.RegisterError]],
-    declare: StaticFn[fn(mut store.Declare) -> Result[Hd, store.Error]], trace_sink: Telemetry) ->
-    bool waits {
+fn served_on_with_place(
+    take fresh: store.Db,
+    c: Clock,
+    tasks: Tasks,
+    n: Net,
+    sockets: runner.WireSockets,
+    r: Random,
+    mut token: Bytes,
+    grouped: u64,
+    f: fn(take Drive) -> () waits,
+    register: StaticFn[fn(mut Calls) -> Result[(), runner.RegisterError]],
+    declare: StaticFn[fn(mut store.Declare) -> Result[Hd, store.Error]],
+    trace_sink: Telemetry,
+) -> bool waits {
     let db = take fresh
     // The disk fixture drives one connection. Leave room in its existing root
     // budget for the journal worker and the activation cut's buffer.
@@ -561,12 +729,30 @@ fn served_on_with_place(take fresh: store.Db, c: Clock, tasks: Tasks, n: Net,
     } else {
         (take head, None)
     }
-    let d = Drive(head: take to_head, post: runner.post(mail), clock: c, tasks: tasks, net: n,
-        sockets: sockets, random: r, token: clone(credential), accepted: take grouped_ack,
-        birth: host.wall_ms(c))
+    let d = Drive(
+        head: take to_head,
+        post: runner.post(mail),
+        clock: c,
+        tasks: tasks,
+        net: n,
+        sockets: sockets,
+        random: r,
+        token: clone(credential),
+        accepted: take grouped_ack,
+        birth: host.wall_ms(c),
+    )
     let driving = task.spawn(tasks, bytes driving_bytes, take d, f)
-    let opened = runner.place_head(take db, register, N_PLACE, declare, take inbox, take mail,
-        tasks, 1048576u64, runner.head_telemetry(trace_sink, r, 1000000))
+    let opened = runner.place_head(
+        take db,
+        register,
+        N_PLACE,
+        declare,
+        take inbox,
+        take mail,
+        tasks,
+        1048576u64,
+        runner.head_telemetry(trace_sink, r, 1000000),
+    )
     let drove = task.join(take driving)
     if let Some(take h) = take forwarding {
         let _ = task.join(take h)
@@ -578,8 +764,9 @@ fn served_on_with_place(take fresh: store.Db, c: Clock, tasks: Tasks, n: Net,
     match take drove {
         Ok(()) => true,
         Error(Failed(take cs)) => fail("calls: the driver failed: \(std.task.causes_text(cs))"),
-        Error(Cancelled(take cs)) => fail(
-            "calls: the driver was cancelled: \(std.task.causes_text(cs))"),
+        Error(
+            Cancelled(take cs),
+        ) => fail("calls: the driver was cancelled: \(std.task.causes_text(cs))"),
     }
 }
 
@@ -599,8 +786,10 @@ fn group(take g: Group) -> () waits {
     // answered at once and is not one of the requests the group holds.
     while list.len(initial) < g.initial {
         match result.unwrap(channel.receive(g.from)) {
-            ReadStreamTime(take to, bookmark) => result.unwrap(
-                channel.try_send(g.head, ReadStreamTime(take to, bookmark))),
+            ReadStreamTime(
+                take to,
+                bookmark,
+            ) => result.unwrap(channel.try_send(g.head, ReadStreamTime(take to, bookmark))),
             take request => {
                 list.push(mut initial, take request);
                 let _ = channel.send(g.accepted, ())
@@ -644,8 +833,14 @@ fn drive_two_streams(take d: Drive) -> () waits {
     hang(take s1)
 }
 
-pub fn law_calls_two_streams(c: Clock, r: Random, tasks: Tasks, n: Net, sockets: runner.WireSockets,
-    trace_sink: Telemetry) -> bool waits {
+pub fn law_calls_two_streams(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    sockets: runner.WireSockets,
+    trace_sink: Telemetry,
+) -> bool waits {
     served(c, r, tasks, n, sockets, drive_two_streams, trace_sink)
 }
 
@@ -660,23 +855,47 @@ fn group_case(d: Drive, subscribed: bool) -> () waits {
     ask(s0, d.clock, 1u64, 0u64, k_write(), u64_arg(2u64), LATER)
     match down(s0) {
         Batched(b) => {
-            want(b.version == 3u64 && list.len(b.outcomes) == 2u64,
-                "group: both outcomes in the first frame at 3")
-            want(list.len(b.rows) == (if subscribed {
-                2u64
-            } else {
-                0u64
-            }), "group: the same frame carries the row diff")
+            want(
+                b.version == 3u64 && list.len(b.outcomes) == 2u64,
+                "group: both outcomes in the first frame at 3",
+            )
+            want(
+                list.len(b.rows)
+                    == (
+                        if subscribed {
+                            2u64
+                        } else {
+                            0u64
+                        }
+                    ),
+                "group: the same frame carries the row diff",
+            )
             if subscribed {
-                want(b.rows[0].sub == 1u32 && b.rows[0].key == data_key(1u8) && b.rows[0].value ==
-                    Some(data_value(1u8)), "group: first row")
-                want(b.rows[1].sub == 1u32 && b.rows[1].key == data_key(2u8) && b.rows[1].value ==
-                    Some(data_value(2u8)), "group: second row")
+                want(
+                    b.rows[0].sub == 1u32
+                        && b.rows[0].key == data_key(1u8)
+                        && b.rows[0].value == Some(data_value(1u8)),
+                    "group: first row",
+                )
+                want(
+                    b.rows[1].sub == 1u32
+                        && b.rows[1].key == data_key(2u8)
+                        && b.rows[1].value == Some(data_value(2u8)),
+                    "group: second row",
+                )
             }
-            want(b.outcomes[0].stream == sid(0u64) && b.outcomes[0].p == 0u64 && ok_value(
-                b.outcomes[0].outcome) == Some(2u64), "group: A committed at 2")
-            want(b.outcomes[1].stream == sid(1u64) && b.outcomes[1].p == 0u64 && ok_value(
-                b.outcomes[1].outcome) == Some(3u64), "group: B committed at 3")
+            want(
+                b.outcomes[0].stream == sid(0u64)
+                    && b.outcomes[0].p == 0u64
+                    && ok_value(b.outcomes[0].outcome) == Some(2u64),
+                "group: A committed at 2",
+            )
+            want(
+                b.outcomes[1].stream == sid(1u64)
+                    && b.outcomes[1].p == 0u64
+                    && ok_value(b.outcomes[1].outcome) == Some(3u64),
+                "group: B committed at 3",
+            )
         },
         _ => fail("group: expected a Batch"),
     }
@@ -714,11 +933,14 @@ fn survives(d: Drive, n: u64, frames: u64) -> bool waits {
         let arg: Bytes = clone(bad)
         ask(cn, d.clock, 0u64, 0u64, k_named(), take arg, LATER)
         all = match down(cn) {
-            Batched(b) => b.version == 0u64 && list.len(b.outcomes) == 1u64 &&
-                match b.outcomes[0].outcome {
-                Refused(Malformed(_)) => true,
-                _ => false,
-            },
+            Batched(
+                b,
+            ) => b.version == 0u64
+                && list.len(b.outcomes) == 1u64
+                && match b.outcomes[0].outcome {
+                    Refused(Malformed(_)) => true,
+                    _ => false,
+                },
             _ => false,
         }
         i += 1u64
@@ -747,8 +969,10 @@ fn drive_session_charge(take d: Drive) -> () waits {
         }
     }
     want(lo < 4194304u64, "session_charge: no session answers one hostile frame")
-    want(survives(d, lo, 10000u64),
-        "session_charge: 10,000 refused frames under one hostile decode")
+    want(
+        survives(d, lo, 10000u64),
+        "session_charge: 10,000 refused frames under one hostile decode",
+    )
     let s0 = conn(d, 1u64)
     ask(s0, d.clock, 0u64, 0u64, k_write(), u64_arg(1u64), LATER)
     let f = frame(s0)
@@ -756,21 +980,61 @@ fn drive_session_charge(take d: Drive) -> () waits {
     hang(take s0)
 }
 
-pub fn law_calls_session_charge(c: Clock, r: Random, tasks: Tasks, n: Net,
-    sockets: runner.WireSockets, trace_sink: Telemetry) -> bool waits {
+pub fn law_calls_session_charge(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    sockets: runner.WireSockets,
+    trace_sink: Telemetry,
+) -> bool waits {
     served(c, r, tasks, n, sockets, drive_session_charge, trace_sink)
 }
 
-pub fn law_calls_group_version(c: Clock, r: Random, tasks: Tasks, n: Net,
-    sockets: runner.WireSockets, trace_sink: Telemetry) -> bool waits {
+pub fn law_calls_group_version(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    sockets: runner.WireSockets,
+    trace_sink: Telemetry,
+) -> bool waits {
     let mut plain_token: Bytes = list.new()
-    let plain = served_on(result.unwrap(
-        store.memory(c, r, store.writer_opening(Memory, 1074790400u64, store.default_settings()))),
-        c, tasks, n, sockets, r, mut plain_token, 2u64, drive_group, trace_sink)
+    let plain = served_on(
+        result
+            .unwrap(store.memory(
+            c,
+            r,
+            store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+        )),
+        c,
+        tasks,
+        n,
+        sockets,
+        r,
+        mut plain_token,
+        2u64,
+        drive_group,
+        trace_sink,
+    )
     let mut subscribed_token: Bytes = list.new()
-    let subscribed = served_on(result.unwrap(
-        store.memory(c, r, store.writer_opening(Memory, 1074790400u64, store.default_settings()))),
-        c, tasks, n, sockets, r, mut subscribed_token, 2u64, drive_group_subscribed, trace_sink)
+    let subscribed = served_on(
+        result
+            .unwrap(store.memory(
+            c,
+            r,
+            store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+        )),
+        c,
+        tasks,
+        n,
+        sockets,
+        r,
+        mut subscribed_token,
+        2u64,
+        drive_group_subscribed,
+        trace_sink,
+    )
     plain && subscribed
 }
 
@@ -791,8 +1055,10 @@ fn drive_joiners(take d: Drive) -> () waits {
     accepted(d)
     let a = frame(s0)
     let b = frame(s1)
-    want(is(frame(s2).outcome, Refused(RequestMismatch)),
-        "joiners: other bytes at the running position")
+    want(
+        is(frame(s2).outcome, Refused(RequestMismatch)),
+        "joiners: other bytes at the running position",
+    )
     want(ok_value(a.outcome) == Some(2u64) && a.version == 2u64, "joiners: first session")
     want(ok_value(b.outcome) == Some(2u64) && b.version == 2u64, "joiners: second session")
     ask(s0, d.clock, 0u64, 1u64, k_write(), u64_arg(6u64), LATER)
@@ -802,22 +1068,53 @@ fn drive_joiners(take d: Drive) -> () waits {
     hang(take s2)
 }
 
-pub fn law_calls_joiners(c: Clock, r: Random, tasks: Tasks, n: Net, sockets: runner.WireSockets,
-    trace_sink: Telemetry) -> bool waits {
+pub fn law_calls_joiners(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    sockets: runner.WireSockets,
+    trace_sink: Telemetry,
+) -> bool waits {
     let mut token: Bytes = list.new()
-    served_on(result.unwrap(
-        store.memory(c, r, store.writer_opening(Memory, 1074790400u64, store.default_settings()))),
-        c, tasks, n, sockets, r, mut token, 3u64, drive_joiners, trace_sink)
+    served_on(
+        result
+            .unwrap(store.memory(
+            c,
+            r,
+            store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+        )),
+        c,
+        tasks,
+        n,
+        sockets,
+        r,
+        mut token,
+        3u64,
+        drive_joiners,
+        trace_sink,
+    )
 }
 
-pub fn law_calls_session_mismatch(c: Clock, r: Random, tasks: Tasks, n: Net,
-    sockets: runner.WireSockets, trace_sink: Telemetry) -> bool waits {
+pub fn law_calls_session_mismatch(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    sockets: runner.WireSockets,
+    trace_sink: Telemetry,
+) -> bool waits {
     served(c, r, tasks, n, sockets, drive_session_mismatch, trace_sink)
 }
 
 @test
-fn test_calls_session_mismatch(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
-    Result[(), ()] waits {
+fn test_calls_session_mismatch(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     if law_calls_session_mismatch(c, r, tasks, n, HostSockets, trace_sink) {
         Ok(())
     } else {
@@ -843,20 +1140,30 @@ fn drive_duplicate(take d: Drive) -> () waits {
     want(ok_value(next.outcome) == Some(3u64) && next.version == 3u64, "duplicate: p1 at 3")
     ask(s1, d.clock, 0u64, 0u64, k_write(), u64_arg(5u64), LATER)
     let old = frame(s1)
-    want(is(old.outcome, Refused(HistoryUnavailable)) && old.version == 3u64,
-        "duplicate: HistoryUnavailable at 3")
+    want(
+        is(old.outcome, Refused(HistoryUnavailable)) && old.version == 3u64,
+        "duplicate: HistoryUnavailable at 3",
+    )
     hang(take s1)
 }
 
-pub fn law_calls_duplicate(c: Clock, r: Random, tasks: Tasks, n: Net, sockets: runner.WireSockets,
-    trace_sink: Telemetry) -> bool waits {
+pub fn law_calls_duplicate(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    sockets: runner.WireSockets,
+    trace_sink: Telemetry,
+) -> bool waits {
     served(c, r, tasks, n, sockets, drive_duplicate, trace_sink)
 }
 
 // A guest binding: it answers Anonymous for every credential, so each session takes the
 // runner's fresh issuer-1 Caller exactly as with no binding (RUNNER-SPEC §3 "Anonymous").
-fn guest_binding(_seed: (), _credential: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
-    runner.BindRefusal] {
+fn guest_binding(
+    _seed: (),
+    _credential: Bytes,
+) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
     Ok(Anonymous)
 }
 
@@ -870,16 +1177,40 @@ fn anonymous_reply(d: Drive, birth: u64, guest: bool) -> (Option[u64], runner.Ca
     } else {
         None
     }
-    let (take wire, take session) = paired(wire_client.pair(d.tasks, d.net, d.sockets, d.clock,
-        d.random, take binding, d.head, d.post, code.describe(place), requested,
-        Some(fixture.token(d.token)), 0u64, 2097152u64))
+    let (
+        take wire,
+        take session,
+    ) = paired(wire_client.pair(
+        d.tasks,
+        d.net,
+        d.sockets,
+        d.clock,
+        d.random,
+        take binding,
+        d.head,
+        d.post,
+        code.describe(place),
+        requested,
+        Some(fixture.token(d.token)),
+        0u64,
+        2097152u64,
+    ))
     runner.stop_grants(Some(take binds))
     let caller: runner.Caller = clone(wire.caller)
-    wire_client.send_call(wire, store.StreamId(t: birth, n: 7u64), 0u64,
-        wire_client.slot(requested, k_write()), 10000u32, u64_arg(5u64))
+    wire_client.send_call(
+        wire,
+        store.StreamId(t: birth, n: 7u64),
+        0u64,
+        wire_client.slot(requested, k_write()),
+        10000u32,
+        u64_arg(5u64),
+    )
     let observed = match wire_client.next(wire) {
-        Ok(Batch(_, _, _, _, done, _)) if list.len(done) == 1u64 => if done[0u64].stream ==
-            store.StreamId(t: birth, n: 7u64) && done[0u64].p == 0u64 {
+        Ok(
+            Batch(_, _, _, _, done, _),
+        ) if list.len(done)
+            == 1u64 => if done[0u64].stream == store.StreamId(t: birth, n: 7u64)
+            && done[0u64].p == 0u64 {
             ok_value(done[0u64].outcome)
         } else {
             None
@@ -914,20 +1245,35 @@ fn drive_anonymous_fresh(take d: Drive) -> () waits {
         _ => false,
     }
     want(ran_again, "anonymous binding: a guest's call is not another guest's saved reply")
-    want(fresh_anonymous(c0) && fresh_anonymous(c1) && fresh_anonymous(c2) && fresh_anonymous(c3),
-        "anonymous sessions: each Caller is issuer 1 with a 16-byte subject")
-    want(c0 != c1 && c2 != c3 && c2 != c0 && c2 != c1 && c3 != c0 && c3 != c1,
-        "anonymous sessions: no two sessions share a Caller")
+    want(
+        fresh_anonymous(c0) && fresh_anonymous(c1) && fresh_anonymous(c2) && fresh_anonymous(c3),
+        "anonymous sessions: each Caller is issuer 1 with a 16-byte subject",
+    )
+    want(
+        c0 != c1 && c2 != c3 && c2 != c0 && c2 != c1 && c3 != c0 && c3 != c1,
+        "anonymous sessions: no two sessions share a Caller",
+    )
 }
 
-pub fn law_anonymous_fresh(c: Clock, r: Random, tasks: Tasks, n: Net, sockets: runner.WireSockets,
-    trace_sink: Telemetry) -> bool waits {
+pub fn law_anonymous_fresh(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    sockets: runner.WireSockets,
+    trace_sink: Telemetry,
+) -> bool waits {
     served(c, r, tasks, n, sockets, drive_anonymous_fresh, trace_sink)
 }
 
 @test
-fn test_anonymous_fresh(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[
-    (), ()] waits {
+fn test_anonymous_fresh(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     if law_anonymous_fresh(c, r, tasks, n, HostSockets, trace_sink) {
         Ok(())
     } else {
@@ -940,8 +1286,11 @@ type WireStamp: send {
     offset: u64
 }
 
-fn stamp_wire(grant: WireStamp, caller: runner.Caller, take value: u64) -> Result[u64,
-    Capacity] waits {
+fn stamp_wire(
+    grant: WireStamp,
+    caller: runner.Caller,
+    take value: u64,
+) -> Result[u64, Capacity] waits {
     host.sleep_until(grant.clock, host.mono_ns(grant.clock))
     if caller.issuer != 1u8 || list.len(caller.subject) != 16u64 {
         fail("wire granted: expected the session Caller")
@@ -960,27 +1309,65 @@ fn stamp_mint(seed: WireStamp, _h: (), _call: ()) -> Result[WireStamp, Capacity]
 
 fn drive_granted_copies(take d: Drive) -> () waits {
     let mut requested: List[Bytes] = list.new()
-    list.push(mut requested, key_of(code.identity(code.describe(stamp_wire)), std.codec.of_u64(),
-        std.codec.of_u64(), None))
+    list.push(
+        mut requested,
+        key_of(
+            code.identity(code.describe(stamp_wire)),
+            std.codec.of_u64(),
+            std.codec.of_u64(),
+            None,
+        ),
+    )
     let mut config = runner.wire_defaults(524288u64, std.http_origin.native_origin())
     config.budget = 65536u64
     config.socket.max_frame = runner.wire_socket_frame_floor()
     config.n_granted = 131072u64
-    let given: runner.Grants[WireStamp, (), WireStamp] = runner.Grants(attempt: None, call: Some(
-        runner.CallMint(mint: runner.Mint(seed: WireStamp(clock: d.clock, offset: 40u64),
-        mint: stamp_mint, mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS),
-        entries: granted_list(code.describe(stamp_wire)))), claim: None, bind: None)
+    let given: runner.Grants[
+        WireStamp,
+        (),
+        WireStamp,
+    ] = runner.Grants(
+        attempt: None,
+        call: Some(runner.CallMint(
+            mint: runner.Mint(
+                seed: WireStamp(clock: d.clock, offset: 40u64),
+                mint: stamp_mint,
+                mint_bytes: 65536u64,
+                mint_steps: runner.DEFAULT_STEPS,
+            ),
+            entries: granted_list(code.describe(stamp_wire)),
+        )),
+        claim: None,
+        bind: None,
+    )
     let running = runner.grant_task(d.tasks, (), take given)
     let unbound: Option[runner.BindGrant[WireStamp]] = None
-    let (take wire, take session) = paired(wire_client.pair_config(d.tasks, d.net, d.sockets,
-        d.clock, d.random, take unbound, runner.grant_calls_of(running), d.head, d.post,
-        code.describe(stamp_place), requested, None, config, 2097152u64 + config.n_granted))
+    let (
+        take wire,
+        take session,
+    ) = paired(wire_client.pair_config(
+        d.tasks,
+        d.net,
+        d.sockets,
+        d.clock,
+        d.random,
+        take unbound,
+        runner.grant_calls_of(running),
+        d.head,
+        d.post,
+        code.describe(stamp_place),
+        requested,
+        None,
+        config,
+        2097152u64 + config.n_granted,
+    ))
     // The minted offset is 40. Each call independently returns offset + input.
     for p in 0u64 .. 2u64 {
         wire_client.send_call(wire, wire.stream, p, 0u32, 10000u32, u64_arg(p + 1u64))
         let returned = match wire_client.next(wire) {
-            Ok(Batch(_, _, _, _, done, _)) if list.len(done) == 1u64 && done[0u64].p == p =>
-                match done[0u64].outcome {
+            Ok(
+                Batch(_, _, _, _, done, _),
+            ) if list.len(done) == 1u64 && done[0u64].p == p => match done[0u64].outcome {
                 Returned(raw) => match std.codec.decode(std.codec.of_u64(), raw) {
                     Ok(value) => value == 41u64 + p,
                     _ => false,
@@ -996,14 +1383,25 @@ fn drive_granted_copies(take d: Drive) -> () waits {
     runner.stop_grants(Some(take running))
 }
 
-pub fn law_granted_copied(c: Clock, r: Random, tasks: Tasks, n: Net, sockets: runner.WireSockets,
-    trace_sink: Telemetry) -> bool waits {
+pub fn law_granted_copied(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    sockets: runner.WireSockets,
+    trace_sink: Telemetry,
+) -> bool waits {
     served(c, r, tasks, n, sockets, drive_granted_copies, trace_sink)
 }
 
 @test
-fn test_granted_copied(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[
-    (), ()] waits {
+fn test_granted_copied(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     if law_granted_copied(c, r, tasks, n, HostSockets, trace_sink) {
         Ok(())
     } else {
@@ -1011,15 +1409,20 @@ fn test_granted_copied(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Te
     }
 }
 
-fn stamp_budget_place(mut registry: runner.Registry[WireStamp, Hd]) -> Result[(),
-    runner.RegisterError] {
+fn stamp_budget_place(
+    mut registry: runner.Registry[WireStamp, Hd],
+) -> Result[(), runner.RegisterError] {
     runner.transact_recovered(mut registry, code.describe(write), 65536u64, runner.DEFAULT_STEPS)?
     runner.granted(mut registry, code.describe(stamp_wire), 65536u64, runner.DEFAULT_STEPS)
 }
 
 fn drive_granted_budget_refused(take d: Drive) -> () waits {
-    let stamp_key = key_of(code.identity(code.describe(stamp_wire)), std.codec.of_u64(),
-        std.codec.of_u64(), None)
+    let stamp_key = key_of(
+        code.identity(code.describe(stamp_wire)),
+        std.codec.of_u64(),
+        std.codec.of_u64(),
+        None,
+    )
     let mut requested: List[Bytes] = list.new()
     list.push(mut requested, k_write())
     list.push(mut requested, clone(stamp_key))
@@ -1028,26 +1431,59 @@ fn drive_granted_budget_refused(take d: Drive) -> () waits {
     let mut config = runner.wire_defaults(524288u64, std.http_origin.native_origin())
     config.budget = 65536u64
     config.socket.max_frame = runner.wire_socket_frame_floor()
-    let given: runner.Grants[WireStamp, (), WireStamp] = runner.Grants(attempt: None, call: Some(
-        runner.CallMint(mint: runner.Mint(seed: WireStamp(clock: d.clock, offset: 40u64),
-        mint: stamp_mint, mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS),
-        entries: granted_list(code.describe(stamp_wire)))), claim: None, bind: None)
+    let given: runner.Grants[
+        WireStamp,
+        (),
+        WireStamp,
+    ] = runner.Grants(
+        attempt: None,
+        call: Some(runner.CallMint(
+            mint: runner.Mint(
+                seed: WireStamp(clock: d.clock, offset: 40u64),
+                mint: stamp_mint,
+                mint_bytes: 65536u64,
+                mint_steps: runner.DEFAULT_STEPS,
+            ),
+            entries: granted_list(code.describe(stamp_wire)),
+        )),
+        claim: None,
+        bind: None,
+    )
     let running = runner.grant_task(d.tasks, (), take given)
     let unbound: Option[runner.BindGrant[WireStamp]] = None
-    let (take wire, take session) = paired(wire_client.pair_config(d.tasks, d.net, d.sockets,
-        d.clock, d.random, take unbound, runner.grant_calls_of(running), d.head, d.post,
-        code.describe(stamp_budget_place), requested, None, config, 2097152u64))
+    let (
+        take wire,
+        take session,
+    ) = paired(wire_client.pair_config(
+        d.tasks,
+        d.net,
+        d.sockets,
+        d.clock,
+        d.random,
+        take unbound,
+        runner.grant_calls_of(running),
+        d.head,
+        d.post,
+        code.describe(stamp_budget_place),
+        requested,
+        None,
+        config,
+        2097152u64,
+    ))
     wire_client.send_call(wire, wire.stream, 0u64, write_slot, 10000u32, u64_arg(5u64))
     let transacted = match wire_client.next(wire) {
-        Ok(Batch(_, _, _, _, done, _)) if list.len(done) == 1u64 && done[0u64].p == 0u64 =>
-            ok_value(done[0u64].outcome) == Some(2u64),
+        Ok(
+            Batch(_, _, _, _, done, _),
+        ) if list.len(done) == 1u64
+            && done[0u64].p == 0u64 => ok_value(done[0u64].outcome) == Some(2u64),
         _ => false,
     }
     want(transacted, "granted budget: the transact returned")
     wire_client.send_call(wire, wire.stream, 1u64, stamp_slot, 10000u32, u64_arg(1u64))
     let refused = match wire_client.next(wire) {
-        Ok(Batch(_, _, _, _, done, _)) if list.len(done) == 1u64 && done[0u64].p == 1u64 =>
-            match done[0u64].outcome {
+        Ok(
+            Batch(_, _, _, _, done, _),
+        ) if list.len(done) == 1u64 && done[0u64].p == 1u64 => match done[0u64].outcome {
             Refused(Budget(room)) => room.requested > room.available,
             _ => false,
         },
@@ -1056,8 +1492,9 @@ fn drive_granted_budget_refused(take d: Drive) -> () waits {
     want(refused, "granted budget: over-budget call is Refused(Budget)")
     wire_client.send_call(wire, wire.stream, 1u64, write_slot, 10000u32, u64_arg(6u64))
     let open = match wire_client.next(wire) {
-        Ok(Batch(_, _, _, _, done, _)) if list.len(done) == 1u64 && done[0u64].p == 1u64 =>
-            match ok_value(done[0u64].outcome) {
+        Ok(
+            Batch(_, _, _, _, done, _),
+        ) if list.len(done) == 1u64 && done[0u64].p == 1u64 => match ok_value(done[0u64].outcome) {
             Some(_) => true,
             None => false,
         },
@@ -1069,14 +1506,25 @@ fn drive_granted_budget_refused(take d: Drive) -> () waits {
     runner.stop_grants(Some(take running))
 }
 
-pub fn law_granted_budget_refused(c: Clock, r: Random, tasks: Tasks, n: Net,
-    sockets: runner.WireSockets, trace_sink: Telemetry) -> bool waits {
+pub fn law_granted_budget_refused(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    sockets: runner.WireSockets,
+    trace_sink: Telemetry,
+) -> bool waits {
     served(c, r, tasks, n, sockets, drive_granted_budget_refused, trace_sink)
 }
 
 @test
-fn test_granted_budget_refused(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
-    Result[(), ()] waits {
+fn test_granted_budget_refused(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     if law_granted_budget_refused(c, r, tasks, n, HostSockets, trace_sink) {
         Ok(())
     } else {
@@ -1096,31 +1544,47 @@ fn drive_refusals(take d: Drive) -> () waits {
         let f = frame(s0)
         want(outcome_bytes(f.outcome) == malformed && f.version == 0u64, "refusals: malformed")
     }
-    ask(s0, d.clock, 1u64, 0u64,
+    ask(
+        s0,
+        d.clock,
+        1u64,
+        0u64,
         key_of(code.identity(code.describe(write)), std.codec.of_u32(), reply(), Some(Recovered)),
-        u64_arg(3u64), LATER)
+        u64_arg(3u64),
+        LATER,
+    )
     want(is(frame(s0).outcome, Refused(NoEntry)), "refusals: NoEntry")
     ask(s0, d.clock, 1u64, 0u64, k_write(), u64_arg(3u64), 0u64)
     want(is(frame(s0).outcome, Refused(Deadline)), "refusals: Deadline")
     ask(s0, d.clock, 1u64, 0u64, k_write(), u64_arg(3u64), LATER)
     let v = frame(s0)
-    want(ok_value(v.outcome) == Some(2u64) && v.version == 2u64,
-        "refusals: nothing recorded before the valid call")
+    want(
+        ok_value(v.outcome) == Some(2u64) && v.version == 2u64,
+        "refusals: nothing recorded before the valid call",
+    )
     ask(s0, d.clock, 0u64, 0u64, k_refuse(), u64_arg(4u64), LATER)
     let e = frame(s0)
     want(err_value(e.outcome) == Some(7u32) && e.version == 3u64, "refusals: Error kept alone at 3")
     for _ in 0u64 .. 4u64 {
         ask(s0, d.clock, 0u64, 1u64, k_crash(), u64_arg(5u64), LATER)
         let f = frame(s0)
-        want(is(f.outcome, Failed(Raised(2u32))) && f.version == 4u64,
-            "refusals: Failed(Raised(2)) at 4")
+        want(
+            is(f.outcome, Failed(Raised(2u32))) && f.version == 4u64,
+            "refusals: Failed(Raised(2)) at 4",
+        )
     }
     ask(s0, d.clock, 0u64, 2u64, k_write(), u64_arg(6u64), LATER)
     want(ok_value(frame(s0).outcome) == Some(5u64), "refusals: the failed position ran once")
     hang(take s0)
 }
 
-pub fn law_calls_refusals(c: Clock, r: Random, tasks: Tasks, n: Net, sockets: runner.WireSockets,
-    trace_sink: Telemetry) -> bool waits {
+pub fn law_calls_refusals(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    sockets: runner.WireSockets,
+    trace_sink: Telemetry,
+) -> bool waits {
     served(c, r, tasks, n, sockets, drive_refusals, trace_sink)
 }

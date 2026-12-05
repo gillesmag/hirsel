@@ -33,8 +33,14 @@ type CsimWrite {
 }
 
 fn csim_evidence(group: u64) -> CsimEvidence {
-    CsimEvidence(seen: list.new(), journal: list.new(), persisted: list.new(), crashes: 0,
-        group: group, repaired: map.new())
+    CsimEvidence(
+        seen: list.new(),
+        journal: list.new(),
+        persisted: list.new(),
+        crashes: 0,
+        group: group,
+        repaired: map.new(),
+    )
 }
 
 // A cut-level point: no earlier journal write can explain a rollback.
@@ -58,8 +64,11 @@ fn csim_journal_segment(p: String) -> bool {
     string.starts_with(leaf, "j-") && !string.ends_with(leaf, ".end")
 }
 
-fn csim_without(rs: List[std.sim.world.Receipt], mount: u64, site: u64) -> List[
-    std.sim.world.Receipt] {
+fn csim_without(
+    rs: List[std.sim.world.Receipt],
+    mount: u64,
+    site: u64,
+) -> List[std.sim.world.Receipt] {
     let mut kept: List[std.sim.world.Receipt] = list.new()
     for r in rs {
         if r.mount != mount || r.site != site {
@@ -87,16 +96,20 @@ fn csim_note(mut ev: CsimEvidence, take r: std.sim.world.Receipt, worlds: u64) {
             let mut kept: List[CsimWrite] = list.new()
             for w in ev.journal {
                 if w.receipt.mount != r.mount || w.receipt.site != r.site {
-                    list.push(mut kept, CsimWrite(worlds: w.worlds, crashes: w.crashes,
-                        receipt: clone(w.receipt)))
+                    list.push(
+                        mut kept,
+                        CsimWrite(worlds: w.worlds, crashes: w.crashes, receipt: clone(w.receipt)),
+                    )
                 }
             }
             ev.journal = take kept
         },
         Acknowledged => {
             if csim_journal_segment(r.path) {
-                list.push(mut ev.journal, CsimWrite(worlds: worlds, crashes: ev.crashes,
-                    receipt: clone(r)))
+                list.push(
+                    mut ev.journal,
+                    CsimWrite(worlds: worlds, crashes: ev.crashes, receipt: clone(r)),
+                )
             }
             list.push(mut ev.seen, take r)
         },
@@ -162,8 +175,9 @@ fn csim_excused(ev: CsimEvidence, e: Error) -> bool {
 // site or a later one, with the same crash count.
 fn csim_synced(ev: CsimEvidence, w: std.sim.world.Receipt) -> bool {
     for p in ev.persisted {
-        if p.node == w.node && p.crashes == w.crashes && (p.mount > w.mount || (p.mount ==
-            w.mount && p.site >= w.site)) {
+        if p.node == w.node
+            && p.crashes == w.crashes
+            && (p.mount > w.mount || (p.mount == w.mount && p.site >= w.site)) {
             return true
         }
     }
@@ -198,8 +212,9 @@ fn csim_rollback_allowed(ev: CsimEvidence, found: u64, floor: u64) -> bool {
         }
         if csim_synced(ev, w.receipt) && (older || found + ev.group + 1 >= w.worlds) {
             for r in ev.seen {
-                if csim_damaged_read(r) && r.node == w.receipt.node && (w.receipt.crashes <
-                    r.crashes || w.crashes < ev.crashes) {
+                if csim_damaged_read(r)
+                    && r.node == w.receipt.node
+                    && (w.receipt.crashes < r.crashes || w.crashes < ev.crashes) {
                     return true
                 }
             }
@@ -215,8 +230,14 @@ fn csim_rollback_allowed(ev: CsimEvidence, found: u64, floor: u64) -> bool {
 fn csim_recovery_spends(mut ev: CsimEvidence, mark: u64) {
     let mut kept: List[CsimWrite] = list.new()
     for i in mark .. list.len(ev.journal) {
-        list.push(mut kept, CsimWrite(worlds: 0, crashes: ev.journal[i].crashes, receipt: clone(
-            ev.journal[i].receipt)))
+        list.push(
+            mut kept,
+            CsimWrite(
+                worlds: 0,
+                crashes: ev.journal[i].crashes,
+                receipt: clone(ev.journal[i].receipt),
+            ),
+        )
     }
     ev.journal = take kept
 }
@@ -229,16 +250,19 @@ fn csim_show_evidence(ev: CsimEvidence, mut text: String) {
         string.push(mut text, r.op)
         string.push(mut text, " ")
         string.push(mut text, r.path)
-        string.push(mut text, match r.outcome {
-            Refused => " refused",
-            Barrier(_) => " barrier",
-            Acknowledged => " damaged-write",
-            DamagedRead => " damaged-read",
-            Undelivered => " undelivered",
-            Persisted => " persisted",
-            Torn(_) => " torn",
-            Rotted => " rotted",
-        })
+        string.push(
+            mut text,
+            match r.outcome {
+                Refused => " refused",
+                Barrier(_) => " barrier",
+                Acknowledged => " damaged-write",
+                DamagedRead => " damaged-read",
+                Undelivered => " undelivered",
+                Persisted => " persisted",
+                Torn(_) => " torn",
+                Rotted => " rotted",
+            },
+        )
         string.push(mut text, "@\(r.site)")
         if let Torn(t) = r.outcome {
             string.push(mut text, " kept")

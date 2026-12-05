@@ -10,11 +10,22 @@ fn disposition_of(disposal: operator.Disposal) -> Disposition {
 
 // Hold a retirement for approval, bound to the catalog's exact incarnation. Its decision
 // states what becomes of the store.
-fn propose_retirement(mut h: Host, conn: u64, principal: OperatorIdentity, ask: operator.Ask,
-    d: Bytes, subject: operator.Precondition, disposal: operator.Disposal) waits {
+fn propose_retirement(
+    mut h: Host,
+    conn: u64,
+    principal: OperatorIdentity,
+    ask: operator.Ask,
+    d: Bytes,
+    subject: operator.Precondition,
+    disposal: operator.Disposal,
+) waits {
     if list.len(d) != 16 || option.is_none(subject.predecessor) {
-        refuse(mut h, conn, InvalidClass,
-            "retirement requires a request ID and an existing incarnation")
+        refuse(
+            mut h,
+            conn,
+            InvalidClass,
+            "retirement requires a request ID and an existing incarnation",
+        )
         return
     }
     let canonical = operator.ask_bytes(ask)
@@ -50,8 +61,13 @@ fn propose_retirement(mut h: Host, conn: u64, principal: OperatorIdentity, ask: 
         Ok(_) => (),
     }
     let input: operator.Input = PublicationInput(clone(subject.assembly))
-    let mut facts = decision_of(input, None, RetirementStage(disposal), launcher.no_grants(),
-        operator.no_triggers())
+    let mut facts = decision_of(
+        input,
+        None,
+        RetirementStage(disposal),
+        launcher.no_grants(),
+        operator.no_triggers(),
+    )
     // Retiring a Hub ends its classes: the decision states each and its children.
     facts.classes = match class_counts(h, subject.name) {
         Ok(take counts) => take counts,
@@ -60,17 +76,34 @@ fn propose_retirement(mut h: Host, conn: u64, principal: OperatorIdentity, ask: 
             return
         },
     }
-    let row = RequestRow(principal: OperatorPrincipal(clone(principal)), begin: take canonical,
-        group: group_of(subject.name, subject.generation), input: take input,
-        attempt: launcher.Attempt(hi: 0, lo: 0), deadline_ms: 0, status: Held(take facts),
-        approved: launcher.no_grants(), admission_plan: None, prepared_plan: None, entries: None,
-        approved_entries: None, fates: None, shown: list.new(), gate: None, assets_staged: false)
+    let row = RequestRow(
+        principal: OperatorPrincipal(clone(principal)),
+        begin: take canonical,
+        group: group_of(subject.name, subject.generation),
+        input: take input,
+        attempt: launcher.Attempt(hi: 0, lo: 0),
+        deadline_ms: 0,
+        status: Held(take facts),
+        approved: launcher.no_grants(),
+        admission_plan: None,
+        prepared_plan: None,
+        entries: None,
+        approved_entries: None,
+        fates: None,
+        shown: list.new(),
+        gate: None,
+        assets_staged: false,
+    )
     let written = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(t), store.copy_env(d), store.copy_env(row)), fn(
-            mut tx, env) -> Result[(), Refused] {
-            st(store.put(mut tx, env.0.requests, env.1, env.2))
-        })
+        store.run(
+            mut h.db,
+            None,
+            (store.copy_env(t), store.copy_env(d), store.copy_env(row)),
+            fn(mut tx, env) -> Result[(), Refused] {
+                st(store.put(mut tx, env.0.requests, env.1, env.2))
+            },
+        )
     }
     if let Error(e) = decided(mut h, take written) {
         refuse(mut h, conn, class_of(e), refused_text(e))
@@ -80,8 +113,13 @@ fn propose_retirement(mut h: Host, conn: u64, principal: OperatorIdentity, ask: 
     say(mut h, conn, state_answer(d, row, p), true)
 }
 
-fn approve_retirement(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, mut out: List[
-    launcher.Request]) waits {
+fn approve_retirement(
+    mut h: Host,
+    conn: u64,
+    d: Bytes,
+    proposal: RequestRow,
+    mut out: List[launcher.Request],
+) waits {
     let Some(RetireAsk(_, subject, disposal)) = operator.decode_ask(proposal.begin) else {
         refuse(mut h, conn, ProtocolClass, "expected a retirement proposal")
         return
@@ -100,21 +138,38 @@ fn approve_retirement(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, mu
     // the last of their children with the store disposition this retirement names
     // (launch.md "Retiring the Hub or a class").
     let marked = {
-        let hub = (store.copy_env(h.t), store.copy_env(d), store.copy_env(held.2), string.from(
-            subject.name), store.copy_env(disposition))
-        store.run(mut h.db, None, hub, fn(mut tx, env) -> Result[u64, Refused] {
-            let classes = end_classes(mut tx, env.0, env.3, None, WithHub(env.4))?
-            if classes != 0u64 {
-                st(store.put(mut tx, env.0.requests, env.1, env.2))?
-            }
-            Ok(classes)
-        })
+        let hub = (
+            store.copy_env(h.t),
+            store.copy_env(d),
+            store.copy_env(held.2),
+            string.from(subject.name),
+            store.copy_env(disposition),
+        )
+        store.run(
+            mut h.db,
+            None,
+            hub,
+            fn(mut tx, env) -> Result[u64, Refused] {
+                let classes = end_classes(mut tx, env.0, env.3, None, WithHub(env.4))?
+                if classes != 0u64 {
+                    st(store.put(mut tx, env.0.requests, env.1, env.2))?
+                }
+                Ok(classes)
+            },
+        )
     }
     let sent: Result[(), Refused] = match decided(mut h, take marked) {
-        Ok(0u64) => match remove_turn(mut h, subject.name, disposition, held, fn(mut tx, env) ->
-            Result[(), store.Error] {
-            store.put(mut tx, env.0.requests, env.1, env.2)
-        }) {
+        Ok(
+            0u64,
+        ) => match remove_turn(
+            mut h,
+            subject.name,
+            disposition,
+            held,
+            fn(mut tx, env) -> Result[(), store.Error] {
+                store.put(mut tx, env.0.requests, env.1, env.2)
+            },
+        ) {
             Ok(take requests) => {
                 for req in requests {
                     list.push(mut out, clone(req))
@@ -133,8 +188,12 @@ fn approve_retirement(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, mu
 
 // The launcher answered `Retired`: the drained group's rows go in one transaction, with the
 // deletion its store owes (§14.5 "Removing a group", step 3).
-fn finish_retire(mut h: Host, grp: launcher.Group, now: Now, mut out: List[
-    launcher.Request]) waits {
+fn finish_retire(
+    mut h: Host,
+    grp: launcher.Group,
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
     let Ok(Some(g)) = group_row(h, grp.name) else {
         return
     }
@@ -147,10 +206,19 @@ fn finish_retire(mut h: Host, grp: launcher.Group, now: Now, mut out: List[
     let name = string.from(grp.name)
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(g), store.copy_env(disposition), store.copy_env(
-            name), store.copy_env(t)), fn(mut tx, call_env) -> Result[(), Refused] {
-            drop_rows(mut tx, call_env.3, call_env.2, call_env.0, None, true, call_env.1)
-        })
+        store.run(
+            mut h.db,
+            None,
+            (
+                store.copy_env(g),
+                store.copy_env(disposition),
+                store.copy_env(name),
+                store.copy_env(t),
+            ),
+            fn(mut tx, call_env) -> Result[(), Refused] {
+                drop_rows(mut tx, call_env.3, call_env.2, call_env.0, None, true, call_env.1)
+            },
+        )
     }
     if let Error(_) = decided(mut h, take made) {
         return
@@ -208,11 +276,15 @@ fn ask_deletions(h: Host, mut out: List[launcher.Request]) waits {
 fn store_deleted(mut h: Host, name: String) -> Result[(), Refused] waits {
     let done = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(t), string.from(name)), fn(mut tx, env) -> Result[
-            (), Refused] {
-            let _ = st(store.delete(mut tx, env.0.deleting, env.1))?
-            Ok(())
-        })
+        store.run(
+            mut h.db,
+            None,
+            (store.copy_env(t), string.from(name)),
+            fn(mut tx, env) -> Result[(), Refused] {
+                let _ = st(store.delete(mut tx, env.0.deleting, env.1))?
+                Ok(())
+            },
+        )
     }
     decided(mut h, take done)
 }

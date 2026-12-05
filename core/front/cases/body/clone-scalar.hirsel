@@ -15,63 +15,63 @@
 // expect: run copy_static_fn() = 14
 // expect: run copy_box_payload(19) = 19
 fn copy_bool(x: bool) -> bool {
-    let a: Inline[bool, 1] =[clone(x)]
+    let a: Inline[bool, 1] = [clone(x)]
     a[0]
 }
 
 fn copy_char() -> u32 {
     let x = '🙂'
-    let a: Inline[char, 1] =[clone(x)]
+    let a: Inline[char, 1] = [clone(x)]
     char.to_u32(a[0])
 }
 
 fn copy_i8(x: i8) -> i8 {
-    let a: Inline[i8, 1] =[clone(x)]
+    let a: Inline[i8, 1] = [clone(x)]
     a[0]
 }
 
 fn copy_i16(x: i16) -> i16 {
-    let a: Inline[i16, 1] =[clone(x)]
+    let a: Inline[i16, 1] = [clone(x)]
     a[0]
 }
 
 fn copy_i32(x: i32) -> i32 {
-    let a: Inline[i32, 1] =[clone(x)]
+    let a: Inline[i32, 1] = [clone(x)]
     a[0]
 }
 
 fn copy_i64(x: i64) -> i64 {
-    let a: Inline[i64, 1] =[clone(x)]
+    let a: Inline[i64, 1] = [clone(x)]
     a[0]
 }
 
 fn copy_u8(x: u8) -> u8 {
-    let a: Inline[u8, 1] =[clone(x)]
+    let a: Inline[u8, 1] = [clone(x)]
     a[0]
 }
 
 fn copy_u16(x: u16) -> u16 {
-    let a: Inline[u16, 1] =[clone(x)]
+    let a: Inline[u16, 1] = [clone(x)]
     a[0]
 }
 
 fn copy_u32(x: u32) -> u32 {
-    let a: Inline[u32, 1] =[clone(x)]
+    let a: Inline[u32, 1] = [clone(x)]
     a[0]
 }
 
 fn copy_u64(x: u64) -> u64 {
-    let a: Inline[u64, 1] =[clone(x)]
+    let a: Inline[u64, 1] = [clone(x)]
     a[0]
 }
 
 fn copy_f32(x: f32) -> u32 {
-    let a: Inline[f32, 1] =[clone(x)]
+    let a: Inline[f32, 1] = [clone(x)]
     float.to_bits32(a[0])
 }
 
 fn copy_f64(x: f64) -> u64 {
-    let a: Inline[f64, 1] =[clone(x)]
+    let a: Inline[f64, 1] = [clone(x)]
     float.to_bits64(a[0])
 }
 
@@ -81,19 +81,19 @@ fn double(x: u64) -> u64 {
 
 fn copy_callable() -> u64 {
     let f: fn(u64) -> u64 = double
-    let a: Inline[fn(u64) -> u64, 1] =[clone(f)]
+    let a: Inline[fn(u64) -> u64, 1] = [clone(f)]
     a[0](7)
 }
 
 fn copy_static_fn() -> u64 {
     let f = code.describe(double)
-    let a: Inline[StaticFn[fn(u64) -> u64], 1] =[clone(f)]
+    let a: Inline[StaticFn[fn(u64) -> u64], 1] = [clone(f)]
     let g = code.callable(a[0])
     g(7)
 }
 
 fn copy_box_payload(x: u64) -> u64 {
     let b = box.new(x)
-    let a: Inline[u64, 1] =[clone(b)]
+    let a: Inline[u64, 1] = [clone(b)]
     a[0]
 }

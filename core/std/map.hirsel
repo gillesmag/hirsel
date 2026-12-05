@@ -35,8 +35,11 @@ pub fn get_or[K: key, V: plain](m: Map[K, V], k: K, x: V) -> V noalloc {
 /// Fails: Error((c, (k, x))) on growth, m unchanged. Alloc: map GROWTH.
 /// Cost: expected amortised O(1). Like get_or, this helper copies plain values;
 /// OWN-20 permits scoped results to anchor only view parameters, not mut m.
-pub fn get_or_insert[K: key, V: plain](mut m: Map[K, V], take k: K, x: V) -> Result[V, (Capacity, (
-    K, V))] {
+pub fn get_or_insert[K: key, V: plain](
+    mut m: Map[K, V],
+    take k: K,
+    x: V,
+) -> Result[V, (Capacity, (K, V))] {
     let found = option.copied(map.get(m, k))
     if let Some(v) = found {
         return Ok(v)

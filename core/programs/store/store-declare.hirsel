@@ -19,15 +19,25 @@ pub fn declaration_base_of(state: DeclareState) -> DeclarationBase {
     state.base
 }
 
-pub fn follower_base(hi: u64, lo: u64, opened: u64, version: u64, stamp: u64, live: u64) ->
-    DeclarationBase {
+pub fn follower_base(
+    hi: u64,
+    lo: u64,
+    opened: u64,
+    version: u64,
+    stamp: u64,
+    live: u64,
+) -> DeclarationBase {
     DeclarationBase(store: types.StoreKey(hi: hi, lo: lo), opened, version, stamp, changes: 0, live)
 }
 
 pub fn same_declaration_base(state: DeclareState, b: DeclarationBase) -> bool {
     let a = state.base
-    types.same(a.store.hi, a.store.lo, b.store.hi, b.store.lo) && a.opened == b.opened &&
-        a.version == b.version && a.stamp == b.stamp && a.changes == b.changes && a.live == b.live
+    types.same(a.store.hi, a.store.lo, b.store.hi, b.store.lo)
+        && a.opened == b.opened
+        && a.version == b.version
+        && a.stamp == b.stamp
+        && a.changes == b.changes
+        && a.live == b.live
 }
 
 pub fn declaration_name(name: String) -> Result[(), types.Failure] {
@@ -74,8 +84,10 @@ pub fn note_cause(mut out: String, what: String) {
     string.push(mut out, what)
 }
 
-pub fn append_fingerprint(mut out: Bytes, fingerprint: Option[Inline[u8, 32]]) -> Result[(),
-    types.Failure] {
+pub fn append_fingerprint(
+    mut out: Bytes,
+    fingerprint: Option[Inline[u8, 32]],
+) -> Result[(), types.Failure] {
     let Some(part) = fingerprint else {
         return Error(Missing("revision"))
     }
@@ -86,8 +98,10 @@ pub fn append_fingerprint(mut out: Bytes, fingerprint: Option[Inline[u8, 32]]) -
     Ok(())
 }
 
-pub fn index_payload_number(mut schemas: List[Bytes], description: Bytes) -> Result[u16,
-    types.Failure] {
+pub fn index_payload_number(
+    mut schemas: List[Bytes],
+    description: Bytes,
+) -> Result[u16, types.Failure] {
     for i in 0u64 .. list.len(schemas) {
         if schemas[i] == description {
             return Ok(int.truncate(i))

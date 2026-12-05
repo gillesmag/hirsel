@@ -71,15 +71,24 @@ pub fn blobs_identity[K](b: Blobs[K]) -> (StoreId, u32) {
     (b.binding.store, b.binding.id)
 }
 
-pub fn declare_blobs[K](mut d: Declare, name: String, take key: std.codec.Key[K],
-    limits: BlobLimits) -> Result[Blobs[K], Error] {
+pub fn declare_blobs[K](
+    mut d: Declare,
+    name: String,
+    take key: std.codec.Key[K],
+    limits: BlobLimits,
+) -> Result[Blobs[K], Error] {
     if limits.chunk == 0 || limits.max == 0 {
         return Error(Limit(Value))
     }
     let mut schema: Bytes = list.new()
     std.codec.key_schema(key, mut schema) ?=> |_| Schema(0)
-    let collection = declare_value_collection(mut d, name, CatalogBlobs, schema,
-        std.codec.of_bytes())?
+    let collection = declare_value_collection(
+        mut d,
+        name,
+        CatalogBlobs,
+        schema,
+        std.codec.of_bytes(),
+    )?
     Ok(Blobs(binding: take collection, key: take key, limits: limits))
 }
 
@@ -101,8 +110,12 @@ pub fn blob_span(of: BlobInfo, offset: u64, len: u64) -> Option[BlobSpan] {
     }
     let width: u64 = int.widen(of.chunk)
     let taken = order.min(len, of.size - offset)
-    Some(BlobSpan(first: offset / width, last: (offset + taken - 1) / width, skip: offset % width,
-        len: taken))
+    Some(BlobSpan(
+        first: offset / width,
+        last: (offset + taken - 1) / width,
+        skip: offset % width,
+        len: taken,
+    ))
 }
 
 fn blob_key(id: u32, tag: u8, rest: u64, tail: bool) -> Result[Bytes, Error] {
@@ -145,11 +158,14 @@ fn blob_payload(raw: Bytes) -> Result[View[Bytes], Error] in raw {
 
 fn blob_row_bytes(row: BlobRow) -> Bytes {
     let mut raw: Bytes = list.with_capacity(77)
-    list.push(mut raw, match row.state {
-        BlobStaged => 1u8,
-        BlobAttached => 2u8,
-        BlobDead => 3u8,
-    })
+    list.push(
+        mut raw,
+        match row.state {
+            BlobStaged => 1u8,
+            BlobAttached => 2u8,
+            BlobDead => 3u8,
+        },
+    )
     list.put_word_le(mut raw, row.chunk)
     list.put_word_le(mut raw, row.count)
     list.put_word_le(mut raw, row.size)
@@ -177,9 +193,16 @@ fn blob_row_parse(stored: Bytes) -> Result[BlobRow, Error] {
     for i in 0u64 .. 32u64 {
         digest[i] = raw[45 + i]
     }
-    Ok(BlobRow(state: state, chunk: list.word_le(raw, 1), count: list.word_le(raw, 5),
-        size: list.word_le(raw, 13), started: list.word_le(raw, 21), prev: list.word_le(raw, 29),
-        next: list.word_le(raw, 37), digest: digest))
+    Ok(BlobRow(
+        state: state,
+        chunk: list.word_le(raw, 1),
+        count: list.word_le(raw, 5),
+        size: list.word_le(raw, 13),
+        started: list.word_le(raw, 21),
+        prev: list.word_le(raw, 29),
+        next: list.word_le(raw, 37),
+        digest: digest,
+    ))
 }
 
 fn blob_lists_bytes(lists: BlobLists) -> Bytes {
@@ -196,8 +219,13 @@ fn blob_info_of(upload: u64, row: BlobRow) -> BlobInfo {
     for byte in row.digest {
         list.push(mut digest, byte)
     }
-    BlobInfo(upload: upload, size: row.size, chunk: row.chunk, chunks: row.count,
-        digest: take digest)
+    BlobInfo(
+        upload: upload,
+        size: row.size,
+        chunk: row.chunk,
+        chunks: row.count,
+        digest: take digest,
+    )
 }
 
 fn blob_readable[K](tx: Tx, b: Blobs[K]) -> Result[(), Error] {
@@ -219,28 +247,46 @@ fn blob_put[K](mut tx: Tx, b: Blobs[K], take key: Bytes, payload: Bytes) -> Resu
     }
     let none: List[(u64, indexes.Catalog)] = list.new()
     let tail = blob_tail(tx)
-    failure_result_from_rep(put_indexed(mut tx, b.binding.id, b.binding.readers.current,
-        b.binding.readers.codec, none, take key, payload, tail))
+    failure_result_from_rep(put_indexed(
+        mut tx,
+        b.binding.id,
+        b.binding.readers.current,
+        b.binding.readers.codec,
+        none,
+        take key,
+        payload,
+        tail,
+    ))
 }
 
 fn blob_remove[K](mut tx: Tx, b: Blobs[K], key: Bytes) -> Result[bool, Error] {
     let none: List[(u64, indexes.Catalog)] = list.new()
-    failure_result_from_rep(remove_indexed(mut tx, b.binding.id, b.binding.readers.current, none,
-        list.slice(key, 4, list.len(key))))
+    failure_result_from_rep(remove_indexed(
+        mut tx,
+        b.binding.id,
+        b.binding.readers.current,
+        none,
+        list.slice(key, 4, list.len(key)),
+    ))
 }
 
 fn blob_lists[K](tx: Tx, b: Blobs[K]) -> Result[BlobLists, Error] {
     let key = blob_key(b.binding.id, 3, 0, false)?
-    let Some(stored) = (txn.fetch_logical(tx.inner, take key,
-        point_event) ?=> failure_from_rep) else {
+    let Some(
+        stored,
+    ) = (txn.fetch_logical(tx.inner, take key, point_event) ?=> failure_from_rep) else {
         return Ok(BlobLists(next: 1, staged_first: 0, staged_last: 0, dead_first: 0))
     }
     let raw = blob_payload(stored)?
     if list.len(raw) != 32 {
         return Error(Decode(Invalid(0)))
     }
-    Ok(BlobLists(next: list.word_le(raw, 0), staged_first: list.word_le(raw, 8),
-        staged_last: list.word_le(raw, 16), dead_first: list.word_le(raw, 24)))
+    Ok(BlobLists(
+        next: list.word_le(raw, 0),
+        staged_first: list.word_le(raw, 8),
+        staged_last: list.word_le(raw, 16),
+        dead_first: list.word_le(raw, 24),
+    ))
 }
 
 fn blob_keep_lists[K](mut tx: Tx, b: Blobs[K], lists: BlobLists) -> Result[(), Error] {
@@ -269,8 +315,12 @@ fn blob_keep_row[K](mut tx: Tx, b: Blobs[K], upload: u64, row: BlobRow) -> Resul
 }
 
 // Remove a Staged upload from the staged list, newest first.
-fn blob_unlink[K](mut tx: Tx, b: Blobs[K], mut lists: BlobLists, row: BlobRow) -> Result[(),
-    Error] {
+fn blob_unlink[K](
+    mut tx: Tx,
+    b: Blobs[K],
+    mut lists: BlobLists,
+    row: BlobRow,
+) -> Result[(), Error] {
     if row.prev == 0 {
         lists.staged_first = row.next
     } else {
@@ -289,10 +339,23 @@ fn blob_unlink[K](mut tx: Tx, b: Blobs[K], mut lists: BlobLists, row: BlobRow) -
 }
 
 // A dead upload keeps its chunk rows until `blob_sweep` removes them.
-fn blob_kill[K](mut tx: Tx, b: Blobs[K], mut lists: BlobLists, upload: u64, row: BlobRow) -> Result[
-    (), Error] {
-    let dead = BlobRow(state: BlobDead, chunk: row.chunk, count: row.count, size: row.size,
-        started: row.started, prev: 0, next: lists.dead_first, digest: row.digest)
+fn blob_kill[K](
+    mut tx: Tx,
+    b: Blobs[K],
+    mut lists: BlobLists,
+    upload: u64,
+    row: BlobRow,
+) -> Result[(), Error] {
+    let dead = BlobRow(
+        state: BlobDead,
+        chunk: row.chunk,
+        count: row.count,
+        size: row.size,
+        started: row.started,
+        prev: 0,
+        next: lists.dead_first,
+        digest: row.digest,
+    )
     lists.dead_first = upload
     blob_keep_row(mut tx, b, upload, dead)
 }
@@ -305,8 +368,16 @@ pub fn blob_begin[K](mut tx: Tx, b: Blobs[K]) -> Result[BlobUpload, Error] {
     if upload == 18446744073709551615 {
         return Error(Limit(Ids))
     }
-    let row = BlobRow(state: BlobStaged, chunk: b.limits.chunk, count: 0, size: 0,
-        started: tx.info.at, prev: 0, next: lists.staged_first, digest: [0; 32])
+    let row = BlobRow(
+        state: BlobStaged,
+        chunk: b.limits.chunk,
+        count: 0,
+        size: 0,
+        started: tx.info.at,
+        prev: 0,
+        next: lists.staged_first,
+        digest: [0; 32],
+    )
     if lists.staged_first == 0 {
         lists.staged_last = upload
     } else {
@@ -323,8 +394,12 @@ pub fn blob_begin[K](mut tx: Tx, b: Blobs[K]) -> Result[BlobUpload, Error] {
 
 /// Append the next chunk. Every chunk before the last is exactly the
 /// collection's chunk size; a shorter one ends the upload.
-pub fn blob_append[K](mut tx: Tx, b: Blobs[K], u: BlobUpload, chunk: Bytes) -> Result[BlobInfo,
-    Error] {
+pub fn blob_append[K](
+    mut tx: Tx,
+    b: Blobs[K],
+    u: BlobUpload,
+    chunk: Bytes,
+) -> Result[BlobInfo, Error] {
     blob_writable(tx, b)?
     let found = blob_row(tx, b, u.id)? ?=> |_| Missing("upload")
     let mut row = take found
@@ -333,15 +408,22 @@ pub fn blob_append[K](mut tx: Tx, b: Blobs[K], u: BlobUpload, chunk: Bytes) -> R
     }
     let width: u64 = int.widen(row.chunk)
     let length = list.len(chunk)
-    if length == 0 || length > width || row.size != row.count * width || length > b.limits.max -
-        order.min(row.size, b.limits.max) {
+    if length == 0
+        || length > width
+        || row.size != row.count * width
+        || length > b.limits.max - order.min(row.size, b.limits.max) {
         return Error(Limit(Value))
     }
     let key = blob_chunk_key(b.binding.id, u.id, row.count, blob_tail(tx))?
     if let Some(_) = txn.tx_frame_bytes(tx.inner) {
         let tail = blob_tail(tx)
-        failure_result_from_rep(
-            txn.stage_chunk(mut tx.inner, take key, b.binding.readers.current, chunk, tail))?
+        failure_result_from_rep(txn.stage_chunk(
+            mut tx.inner,
+            take key,
+            b.binding.readers.current,
+            chunk,
+            tail,
+        ))?
     } else {
         blob_put(mut tx, b, take key, chunk)?
     }
@@ -477,8 +559,9 @@ pub fn blob_sweep[K](mut tx: Tx, b: Blobs[K], stale_before: u64, limit: u64) -> 
 
 fn blob_attached[K](tx: Tx, b: Blobs[K], k: K) -> Result[Option[u64], Error] {
     let key = blob_head_key(b, k, false)?
-    let Some(stored) = (txn.fetch_logical(tx.inner, take key,
-        point_event) ?=> failure_from_rep) else {
+    let Some(
+        stored,
+    ) = (txn.fetch_logical(tx.inner, take key, point_event) ?=> failure_from_rep) else {
         return Ok(None)
     }
     let raw = blob_payload(stored)?
@@ -499,8 +582,12 @@ pub fn blob_stat[K](tx: Tx, b: Blobs[K], k: K) -> Result[Option[BlobInfo], Error
 }
 
 /// Borrow chunk `n` of an attached or staged value.
-pub fn blob_chunk[K](tx: Tx, b: Blobs[K], of: BlobInfo, n: u64) -> Result[Option[View[Bytes]],
-    Error] in tx {
+pub fn blob_chunk[K](
+    tx: Tx,
+    b: Blobs[K],
+    of: BlobInfo,
+    n: u64,
+) -> Result[Option[View[Bytes]], Error] in tx {
     blob_readable(tx, b)?
     if n >= of.chunks {
         return Ok(None)
@@ -536,8 +623,13 @@ pub fn blob_ref_info(raw: Bytes) -> Result[BlobInfo, Error] {
         return Error(Decode(Invalid(0)))
     }
     let digest = failure_result_from_rep(types.copied(list.slice(raw, 28, 60)))?
-    Ok(BlobInfo(upload: list.word_le(raw, 0), size: list.word_le(raw, 8),
-        chunk: list.word_le(raw, 16), chunks: list.word_le(raw, 20), digest: take digest))
+    Ok(BlobInfo(
+        upload: list.word_le(raw, 0),
+        size: list.word_le(raw, 8),
+        chunk: list.word_le(raw, 16),
+        chunks: list.word_le(raw, 20),
+        digest: take digest,
+    ))
 }
 
 /// Whether `of` names a staged or attached upload this transaction reads
@@ -551,51 +643,72 @@ pub fn blob_resolve[K](tx: Tx, b: Blobs[K], of: BlobInfo) -> Result[bool, Error]
 }
 
 /// The value attached to `k` at `s`.
-pub fn blob_info[K](r: Reader, s: Snapshot, b: Blobs[K], k: K) -> Result[Option[BlobInfo],
-    Error] waits {
+pub fn blob_info[K](
+    r: Reader,
+    s: Snapshot,
+    b: Blobs[K],
+    k: K,
+) -> Result[Option[BlobInfo], Error] waits {
     read_access(r, s)?
     readable_value(s.store, s.roots, b.binding)?
     let head = blob_head_key(b, k, false)?
-    let attached = snapshot_point(r, s, head, scoped fn(stored: Option[View[Bytes]]) -> Result[
-        Option[u64], Error] {
-        let Some(found) = stored else {
-            return Ok(None)
-        }
-        let raw = blob_payload(found)?
-        if list.len(raw) != 8 {
-            return Error(Decode(Invalid(0)))
-        }
-        Ok(Some(list.word_le(raw, 0)))
-    })?
+    let attached = snapshot_point(
+        r,
+        s,
+        head,
+        scoped fn(stored: Option[View[Bytes]]) -> Result[Option[u64], Error] {
+            let Some(found) = stored else {
+                return Ok(None)
+            }
+            let raw = blob_payload(found)?
+            if list.len(raw) != 8 {
+                return Error(Decode(Invalid(0)))
+            }
+            Ok(Some(list.word_le(raw, 0)))
+        },
+    )?
     let Some(upload) = attached else {
         return Ok(None)
     }
     let key = blob_upload_key(b.binding.id, upload, false)?
-    snapshot_point(r, s, key, scoped fn(stored: Option[View[Bytes]]) -> Result[Option[BlobInfo],
-        Error] {
-        let Some(found) = stored else {
-            return Error(Decode(Invalid(0)))
-        }
-        Ok(Some(blob_info_of(upload, blob_row_parse(found)?)))
-    })
+    snapshot_point(
+        r,
+        s,
+        key,
+        scoped fn(stored: Option[View[Bytes]]) -> Result[Option[BlobInfo], Error] {
+            let Some(found) = stored else {
+                return Error(Decode(Invalid(0)))
+            }
+            Ok(Some(blob_info_of(upload, blob_row_parse(found)?)))
+        },
+    )
 }
 
 /// Chunk `n` of the value `info` names at `s`. A retained Snapshot keeps
 /// reading it after the key is erased or replaced.
-pub fn blob_read[K](r: Reader, s: Snapshot, b: Blobs[K], of: BlobInfo, n: u64) -> Result[Option[
-    Bytes], Error] waits {
+pub fn blob_read[K](
+    r: Reader,
+    s: Snapshot,
+    b: Blobs[K],
+    of: BlobInfo,
+    n: u64,
+) -> Result[Option[Bytes], Error] waits {
     read_access(r, s)?
     readable_value(s.store, s.roots, b.binding)?
     if n >= of.chunks {
         return Ok(None)
     }
     let key = blob_chunk_key(b.binding.id, of.upload, n, false)?
-    snapshot_point(r, s, key, scoped fn(stored: Option[View[Bytes]]) -> Result[Option[Bytes],
-        Error] {
-        let Some(found) = stored else {
-            return Ok(None)
-        }
-        let raw = blob_payload(found)?
-        Ok(Some(failure_result_from_rep(types.copied(raw))?))
-    })
+    snapshot_point(
+        r,
+        s,
+        key,
+        scoped fn(stored: Option[View[Bytes]]) -> Result[Option[Bytes], Error] {
+            let Some(found) = stored else {
+                return Ok(None)
+            }
+            let raw = blob_payload(found)?
+            Ok(Some(failure_result_from_rep(types.copied(raw))?))
+        },
+    )
 }

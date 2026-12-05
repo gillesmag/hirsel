@@ -21,8 +21,10 @@ fn read_errors(a: Args, e: Env) -> bool {
     let KeyError(c, NonUtf8) = errors[2] else {
         return false
     }
-    m == "MISSING" && b == "DENIED" && c == "RAW" && error_text(errors) ==
-        "MISSING: missing\nDENIED: read denied\nRAW: not UTF-8"
+    m == "MISSING"
+        && b == "DENIED"
+        && c == "RAW"
+        && error_text(errors) == "MISSING: missing\nDENIED: read denied\nRAW: not UTF-8"
 }
 
 // expect: run defaults_and_success(args, env) = true
@@ -44,9 +46,19 @@ fn defaults_and_success(a: Args, e: Env) -> bool {
     let Ok(()) = config.finish(take r) else {
         return false
     }
-    empty == "" && text == "invalid" && fallback == "fallback" && big == 18446744073709551615 &&
-        small == -9223372036854775808 && yes && !no && elapsed == 1250 && ud == 11 && id == -12 &&
-        bd && pd == 8080 && dd == 13
+    empty == ""
+        && text == "invalid"
+        && fallback == "fallback"
+        && big == 18446744073709551615
+        && small == -9223372036854775808
+        && yes
+        && !no
+        && elapsed == 1250
+        && ud == 11
+        && id == -12
+        && bd
+        && pd == 8080
+        && dd == 13
 }
 
 // expect: run invalid_values_and_ports(args, env) = true
@@ -62,15 +74,23 @@ fn invalid_values_and_ports(a: Args, e: Env) -> bool {
     let Error(errors) = config.finish(take r) else {
         return false
     }
-    if bad_unsigned != 0 || bad_signed != 0 || bad_time != 0 || low != 1 || high != 65535 || zero !=
-        0 || over != 0 || list.len(errors) != 5 {
+    if bad_unsigned != 0
+        || bad_signed != 0
+        || bad_time != 0
+        || low != 1
+        || high != 65535
+        || zero != 0
+        || over != 0
+        || list.len(errors) != 5 {
         return false
     }
     let KeyError(key, Invalid(reason)) = errors[0] else {
         return false
     }
-    key == "BAD" && reason == "expected an unsigned 64-bit decimal integer" && error_text(errors) ==
-        "BAD: expected an unsigned 64-bit decimal integer\nUINT: expected a signed 64-bit decimal integer\nDURATION_SUFFIX: expected a decimal millisecond count\nPORT_ZERO: expected a decimal port in 1..65535\nPORT_OVER: expected a decimal port in 1..65535"
+    key == "BAD"
+        && reason == "expected an unsigned 64-bit decimal integer"
+        && error_text(errors)
+            == "BAD: expected an unsigned 64-bit decimal integer\nUINT: expected a signed 64-bit decimal integer\nDURATION_SUFFIX: expected a decimal millisecond count\nPORT_ZERO: expected a decimal port in 1..65535\nPORT_OVER: expected a decimal port in 1..65535"
 }
 
 // expect: run bounded_errors(args, env) = true
@@ -97,8 +117,8 @@ fn bounded_errors(a: Args, e: Env) -> bool {
     let More(1) = omitted[0] else {
         return false
     }
-    error_text(errors) == "PORT_ZERO: expected a decimal port in 1..65535\nand 2 more" &&
-        error_text(omitted) == "and 1 more"
+    error_text(errors) == "PORT_ZERO: expected a decimal port in 1..65535\nand 2 more"
+        && error_text(omitted) == "and 1 more"
 }
 
 // The flag token and ambiguity tables in api/config.md, followed by precedence,
@@ -160,11 +180,15 @@ fn errors_are(take r: config.Reader, expected: String) -> bool {
 }
 
 fn flag_case(a: Args, e: Env, row: u64) -> bool {
-    let mut r = config.new(None, a, if row == 19 {
-        1
-    } else {
-        8
-    })
+    let mut r = config.new(
+        None,
+        a,
+        if row == 19 {
+            1
+        } else {
+            8
+        },
+    )
     match row {
         0 => {
             let x = config.u64(mut r, "X")
@@ -196,14 +220,22 @@ fn flag_case(a: Args, e: Env, row: u64) -> bool {
         },
         6 => {
             let x = config.u64_or(mut r, "X", 7)
-            x == 7 && errors_are(take r,
-                "--y: unknown flag\n3: unexpected argument\n-v: unknown flag\n--no-x: unknown flag")
+            x == 7
+                && errors_are(
+                    take r,
+                    "--y: unknown flag\n3: unexpected argument\n-v: unknown flag\n--no-x: unknown flag",
+                )
         },
         7 => {
             let pos = config.positionals(mut r, 0, 4)
             let x = config.u64_or(mut r, "X", 7)
-            x == 7 && list.len(pos) == 4 && pos[0] == "a" && pos[1] == "--x" && pos[2] ==
-                "--help" && pos[3] == "-" && errors_are(take r, "--: unexpected argument")
+            x == 7
+                && list.len(pos) == 4
+                && pos[0] == "a"
+                && pos[1] == "--x"
+                && pos[2] == "--help"
+                && pos[3] == "-"
+                && errors_are(take r, "--: unexpected argument")
         },
         8 => {
             let x = config.u64(mut r, "X")
@@ -211,8 +243,11 @@ fn flag_case(a: Args, e: Env, row: u64) -> bool {
         },
         9 => {
             let tags = config.strings(mut r, "TAG")
-            list.len(tags) == 3 && tags[0] == "a" && tags[1] == "b" && tags[2] == "" && passed(
-                take r)
+            list.len(tags) == 3
+                && tags[0] == "a"
+                && tags[1] == "b"
+                && tags[2] == ""
+                && passed(take r)
         },
         10 => {
             let mut env = config.new(Some(e), a, 8)
@@ -224,8 +259,16 @@ fn flag_case(a: Args, e: Env, row: u64) -> bool {
             let tags = config.strings(mut env, "TAG")
             let level = config.log_level(mut env, "LOG")
             let fallback = config.u64_or(mut env, "MISSING", 9)
-            port == 9000 && raw == "visible" && denied && empty == "" && !no && list.len(tags) ==
-                1 && tags[0] == "a,b" && level == Warn && fallback == 9 && passed(take env)
+            port == 9000
+                && raw == "visible"
+                && denied
+                && empty == ""
+                && !no
+                && list.len(tags) == 1
+                && tags[0] == "a,b"
+                && level == Warn
+                && fallback == 9
+                && passed(take env)
         },
         11 => {
             let mut env = config.new(Some(e), a, 8)
@@ -233,8 +276,14 @@ fn flag_case(a: Args, e: Env, row: u64) -> bool {
             let raw = config.string_or(mut env, "RAW", "backup")
             let b = config.bool_or(mut env, "DENIED", true)
             let x = config.u64_or(mut env, "X", 7)
-            port == 0 && raw == "" && !b && x == 6 && errors_are(take env,
-                "APP_PORT: expected a decimal port in 1..65535\nRAW: no value\nDENIED: expected true or false")
+            port == 0
+                && raw == ""
+                && !b
+                && x == 6
+                && errors_are(
+                    take env,
+                    "APP_PORT: expected a decimal port in 1..65535\nRAW: no value\nDENIED: expected true or false",
+                )
         },
         12 => {
             let _ = config.port_or(mut r, "APP_PORT", 8080)
@@ -253,9 +302,9 @@ fn flag_case(a: Args, e: Env, row: u64) -> bool {
             let Help(text) = errors[0] else {
                 return false
             }
-            text ==
-                "--app-port <value>  APP_PORT (default: 8080)\n--app-verbose  APP_VERBOSE (default: false)\n--app-tag <value>  APP_TAG (repeatable)\n--app-log <value>  APP_LOG (default: info)\n--app-offset <value>  APP_OFFSET (default: -5)\n--needed <value>  NEEDED\nARGS: 2..4 arguments" &&
-                error_text(errors) == text
+            text
+                == "--app-port <value>  APP_PORT (default: 8080)\n--app-verbose  APP_VERBOSE (default: false)\n--app-tag <value>  APP_TAG (repeatable)\n--app-log <value>  APP_LOG (default: info)\n--app-offset <value>  APP_OFFSET (default: -5)\n--needed <value>  NEEDED\nARGS: 2..4 arguments"
+                && error_text(errors) == text
         },
         13 => {
             let help = config.bool(mut r, "HELP")
@@ -266,16 +315,25 @@ fn flag_case(a: Args, e: Env, row: u64) -> bool {
             let _ = config.string(mut r, "S")
             let tags = config.strings(mut r, "TAG")
             let pos = config.positionals(mut r, 3, 4)
-            list.len(tags) == 1 && tags[0] == "good" && list.len(pos) == 2 && pos[0] == "-" &&
-                pos[1] == "-" && errors_are(take r,
-                "S: no value\nTAG: no value\nTAG: no value\nARGS: expected at least 3 arguments")
+            list.len(tags) == 1
+                && tags[0] == "good"
+                && list.len(pos) == 2
+                && pos[0] == "-"
+                && pos[1] == "-"
+                && errors_are(
+                    take r,
+                    "S: no value\nTAG: no value\nTAG: no value\nARGS: expected at least 3 arguments",
+                )
         },
         15 => {
             let b = config.bool(mut r, "B")
             let pos = config.positionals(mut r, 0, 1)
             let again = config.positionals(mut r, 10, 10)
-            b && list.len(pos) == 1 && pos[0] == "one" && list.len(again) == 0 && errors_are(take r,
-                "two: unexpected argument")
+            b
+                && list.len(pos) == 1
+                && pos[0] == "one"
+                && list.len(again) == 0
+                && errors_are(take r, "two: unexpected argument")
         },
         16 => {
             let x = config.u64(mut r, "X")
@@ -284,8 +342,12 @@ fn flag_case(a: Args, e: Env, row: u64) -> bool {
         17 => {
             let port = config.port(mut r, "APP_PORT")
             let invalid = config.string_or(mut r, "_name!", "backup")
-            port == 81 && invalid == "" && errors_are(take r,
-                "_name!: a key is ASCII letters, digits and _\n--help: unknown flag\n--port: unknown flag\n2: unexpected argument\n--_name: unknown flag")
+            port == 81
+                && invalid == ""
+                && errors_are(
+                    take r,
+                    "_name!: a key is ASCII letters, digits and _\n--help: unknown flag\n--port: unknown flag\n2: unexpected argument\n--_name: unknown flag",
+                )
         },
         18 => {
             let output = config.string(mut r, "_NAME")
@@ -295,8 +357,10 @@ fn flag_case(a: Args, e: Env, row: u64) -> bool {
             let b = config.bool(mut r, "B")
             let level = config.log_level_or(mut r, "LOG", Debug)
             let x = config.u64(mut r, "X")
-            b && level == Info && x == 0 && errors_are(take r,
-                "LOG: expected debug, info, warn or error\nand 3 more")
+            b
+                && level == Info
+                && x == 0
+                && errors_are(take r, "LOG: expected debug, info, warn or error\nand 3 more")
         },
         20 => {
             let b = config.bool(mut r, "B")
@@ -304,9 +368,16 @@ fn flag_case(a: Args, e: Env, row: u64) -> bool {
             let s = config.string_or(mut r, "ABSENT", "absent")
             let wrong_absent = config.bool(mut r, "ABSENT")
             let pos = config.positionals(mut r, 1, 1)
-            b && wrong == "" && s == "absent" && !wrong_absent && list.len(pos) == 1 && pos[0] ==
-                "word" && errors_are(take r,
-                "B: read as a switch and as a value\nABSENT: read as a switch and as a value")
+            b
+                && wrong == ""
+                && s == "absent"
+                && !wrong_absent
+                && list.len(pos) == 1
+                && pos[0] == "word"
+                && errors_are(
+                    take r,
+                    "B: read as a switch and as a value\nABSENT: read as a switch and as a value",
+                )
         },
         _ => false,
     }

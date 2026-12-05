@@ -1,5 +1,9 @@
-fn archive_feed_admit(_tx: store.Tx, _h: (), _author: Caller, take _topic: u8) -> Result[Access[()],
-    Capacity] {
+fn archive_feed_admit(
+    _tx: store.Tx,
+    _h: (),
+    _author: Caller,
+    take _topic: u8,
+) -> Result[Access[()], Capacity] {
     Ok(Allow(Answer(value: (), covers: covers())))
 }
 
@@ -20,8 +24,8 @@ fn archive_no_events(dir: Dir) -> Result[(), String] waits {
         result.unwrap(std.file.read(dir, mut raw, entry.name))
         let mut at = 0u64
         while let Some(pos) = std.list.find_byte(raw, at, list.len(raw), marker[0u64]) {
-            if pos + list.len(marker) <= list.len(raw) && list.slice(raw, pos, pos + list.len(
-                marker)) == marker {
+            if pos + list.len(marker) <= list.len(raw)
+                && list.slice(raw, pos, pos + list.len(marker)) == marker {
                 return Error(string.from(entry.name))
             }
             at = pos + 1u64
@@ -44,31 +48,50 @@ fn event_backup_restore(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     let options = store.writer_opening(Directory, 134217728u64, store.default_settings())
     let mut db = result.unwrap(store.open(tasks, source, c, r, options))
     let h = result.unwrap(install_subs_data(mut db))
-    let stream = store.StreamKey(caller: law_caller(1u64), id: store.StreamId(t: store.keyed_time(
-        db), n: 91u64))
+    let stream = store.StreamKey(
+        caller: law_caller(1u64),
+        id: store.StreamId(t: store.keyed_time(db), n: 91u64),
+    )
     let digest = store.request_digest(b"fixture-call", b"argument")
     let Admitted(take token) = result.unwrap(store.admit(mut db, stream, 0u64, digest)) else {
         return Error("admission")
     }
     let plan = store.Plan(n_e: 524288u64, s_e: 2000000u64, reply_max: 16u64, trace: None)
-    let chosen = result.unwrap(store.serve_with_output(mut db, take token, plan, h.t, fn(mut raw,
-        data) -> Result[(Bytes, EventTail), Bytes] {
-        let definition = feed(code.describe(archive_feed_admit), std.codec.of_bytes())
-        let (_, take tail) = event_attempt(mut raw, draft_law_directory(definition), EventLimits(
-            count: 1u32, byte_count: 4096u64), scoped fn(mut tx: EventTx) -> Result[(), ()] {
-            with_rows(mut tx, scoped fn(mut rows: store.Tx) {
-                result.unwrap(store.put(mut rows, data, 4u64, 88u64))
-            })
-            result.unwrap(emit(mut tx, definition, 1u8, archive_event_marker()))
-            Ok(())
-        }) ?=> |_| b"failed"
-        Ok((b"retained", take tail))
-    }))
+    let chosen = result
+        .unwrap(store.serve_with_output(
+        mut db,
+        take token,
+        plan,
+        h.t,
+        fn(mut raw, data) -> Result[(Bytes, EventTail), Bytes] {
+            let definition = feed(code.describe(archive_feed_admit), std.codec.of_bytes())
+            let (
+                _,
+                take tail,
+            ) = event_attempt(
+                mut raw,
+                draft_law_directory(definition),
+                EventLimits(count: 1u32, byte_count: 4096u64),
+                scoped fn(mut tx: EventTx) -> Result[(), ()] {
+                    with_rows(
+                        mut tx,
+                        scoped fn(mut rows: store.Tx) {
+                            result.unwrap(store.put(mut rows, data, 4u64, 88u64))
+                        },
+                    )
+                    result.unwrap(emit(mut tx, definition, 1u8, archive_event_marker()))
+                    Ok(())
+                },
+            )
+                ?=> |_| b"failed"
+            Ok((b"retained", take tail))
+        },
+    ))
     let CommittedOutput(take receipt, Some(take tail)) = take chosen else {
         return Error("missing deciding output")
     }
-    if result.unwrap(std.codec.decode(std.codec.of_bytes(), tail.payload)) !=
-        archive_event_marker() {
+    if result.unwrap(std.codec.decode(std.codec.of_bytes(), tail.payload))
+        != archive_event_marker() {
         return Error("deciding attempt lost its event marker")
     }
     result.unwrap(store.durable(mut db, receipt.ticket))
@@ -84,18 +107,33 @@ fn event_backup_restore(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     let _ = result.unwrap(store.export_copy(take job))
     store.release_export(mut db, attempt)
     archive_no_events(copy_dir)?
-    let _ = result.unwrap(store.restore(tasks, copy_dir, child_dir, c, r, options, Version(0u32,
-        at),[19u8; 16]))
+    let _ = result
+        .unwrap(store.restore(
+        tasks,
+        copy_dir,
+        child_dir,
+        c,
+        r,
+        options,
+        Version(0u32, at),
+        [19u8; 16],
+    ))
     result.unwrap(store.close(take db))
     archive_no_events(child_dir)?
     for path in 0u64 .. 2u64 {
-        let mut reopened = result.unwrap(store.open(tasks, if path == 0u64 {
-            source
-        } else {
-            child_dir
-        }, c, r, options))
-        let table = result.unwrap(store.table(mut reopened, "data", std.codec.key_u64(),
-            std.codec.of_u64()))
+        let mut reopened = result.unwrap(store.open(
+            tasks,
+            if path == 0u64 {
+                source
+            } else {
+                child_dir
+            },
+            c,
+            r,
+            options,
+        ))
+        let table = result
+            .unwrap(store.table(mut reopened, "data", std.codec.key_u64(), std.codec.of_u64()))
         let reader = result.unwrap(store.reader(reopened, 0u64))
         if result.unwrap(store.get(reader, store.snapshot(reopened), table, 4u64)) != Some(88u64) {
             return Error("lost durable row")

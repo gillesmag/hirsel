@@ -27,8 +27,11 @@ pub fn journal_law_payload() -> bool {
     list.append(mut replied, string.as_bytes("reply"))
     result.unwrap(format.blob(mut payload, replied))
     let got = result.unwrap(journal_decode_commit("j-7", payload))
-    if got.branch != 3 || got.version != 257 || got.at != 1234 || list.len(got.data) != 2 ||
-        list.len(got.streams) != 1 {
+    if got.branch != 3
+        || got.version != 257
+        || got.at != 1234
+        || list.len(got.data) != 2
+        || list.len(got.streams) != 1 {
         return false
     }
     if got.data[0].key != string.as_bytes("key") || got.data[0].prior != 0 {
@@ -40,8 +43,9 @@ pub fn journal_law_payload() -> bool {
         },
         None => return false
     }
-    if got.data[1].key != string.as_bytes("gone") || got.data[1].value != None ||
-        got.data[1].prior != 10 {
+    if got.data[1].key != string.as_bytes("gone")
+        || got.data[1].value != None
+        || got.data[1].prior != 10 {
         return false
     }
     if got.streams[0].key != stream {
@@ -81,15 +85,15 @@ pub fn journal_law_payload() -> bool {
         return false
     }
     // The stream section cannot precede data. Format 6 tag 2 accepts only control.
-    let mut reversed: Bytes = result.unwrap(failure_result_from_rep(types.copied(list.slice(payload,
-        0, 21))))
+    let mut reversed: Bytes = result
+        .unwrap(failure_result_from_rep(types.copied(list.slice(payload, 0, 21))))
     list.append(mut reversed, list.slice(payload, 60, list.len(payload)))
     list.append(mut reversed, list.slice(payload, 21, 60))
     if !disk_corrupt(journal_decode_commit("j-7", reversed)) {
         return false
     }
-    let mut control: Bytes = result.unwrap(failure_result_from_rep(types.copied(list.slice(payload,
-        0, 21))))
+    let mut control: Bytes = result
+        .unwrap(failure_result_from_rep(types.copied(list.slice(payload, 0, 21))))
     let _ = list.set(mut control, 20, 1u8)
     result.unwrap(format.le(mut control, 2, 1))
     list.append(mut control, list.slice(payload, 61, list.len(payload)))
@@ -129,18 +133,36 @@ fn journal_empty_commit(ctx: format.DiskContext, offset: u64, head: u64) -> Byte
     result.unwrap(format.disk_seal(ctx, offset, 0x0011, 1, payload))
 }
 
-fn journal_scan_fixture(d: Dir, id: StoreId, raw: Bytes, boundary: Option[u64], final_item: bool) ->
-    Result[(u64, u64, List[format.JournalEvent]), Error] waits {
+fn journal_scan_fixture(
+    d: Dir,
+    id: StoreId,
+    raw: Bytes,
+    boundary: Option[u64],
+    final_item: bool,
+) -> Result[(u64, u64, List[format.JournalEvent]), Error] waits {
     failure_result_from_rep(manifest.disk_write_synced(d, "j-7", raw))?
-    let mut input = failure_result_from_rep(journal.journal_input(failure_result_from_rep(
-        manifest.disk_io(host.open(d, "j-7", Read)))?, false))?
+    let mut input = failure_result_from_rep(journal.journal_input(
+        failure_result_from_rep(manifest.disk_io(host.open(d, "j-7", Read)))?,
+        false,
+    ))?
     let mut events: List[format.JournalEvent] = list.new()
-    let scanned = journal_scan(mut input, "j-7", id, 7, 72, boundary, final_item, mut events,
-        scoped fn(mut observed: List[format.JournalEvent], take event: format.JournalEvent) ->
-        Result[(), Error] {
-        list.push(mut observed, take event)
-        Ok(())
-    })
+    let scanned = journal_scan(
+        mut input,
+        "j-7",
+        id,
+        7,
+        72,
+        boundary,
+        final_item,
+        mut events,
+        scoped fn(
+            mut observed: List[format.JournalEvent],
+            take event: format.JournalEvent,
+        ) -> Result[(), Error] {
+            list.push(mut observed, take event)
+            Ok(())
+        },
+    )
     let opened_file = format.take_journal_file(take input)
     failure_result_from_rep(manifest.disk_io(host.close(take opened_file)))?
     let (end, accepted) = scanned?
@@ -162,8 +184,11 @@ fn journal_law_segment_boundaries(d: Dir) -> bool waits {
     if list.len(raw) != 156 {
         return false
     }
-    let (end, accepted, take events) = result.unwrap(journal_scan_fixture(d, id, raw, Some(114),
-        true))
+    let (
+        end,
+        accepted,
+        take events,
+    ) = result.unwrap(journal_scan_fixture(d, id, raw, Some(114), true))
     if end != 156 || accepted != 84 || list.len(events) != 2 {
         return false
     }
@@ -173,16 +198,22 @@ fn journal_law_segment_boundaries(d: Dir) -> bool waits {
     if left.version != 1 || right.version != 2 {
         return false
     }
-    let (middle_end, middle_bytes, take middle) = result.unwrap(journal_scan_fixture(d, id, raw,
-        Some(114), false))
+    let (
+        middle_end,
+        middle_bytes,
+        take middle,
+    ) = result.unwrap(journal_scan_fixture(d, id, raw, Some(114), false))
     if middle_end != 114 || middle_bytes != 42 || list.len(middle) != 1 {
         return false
     }
     // D3: the segment length survives, but every byte past the durable frame is zero.
     let mut zeroed = result.unwrap(failure_result_from_rep(types.copied(list.slice(raw, 0, 114))))
     list.fill(mut zeroed, 42, 0u8)
-    let (zeroed_end, zeroed_bytes, take zeroed_events) = result.unwrap(journal_scan_fixture(d, id,
-        zeroed, Some(114), true))
+    let (
+        zeroed_end,
+        zeroed_bytes,
+        take zeroed_events,
+    ) = result.unwrap(journal_scan_fixture(d, id, zeroed, Some(114), true))
     if zeroed_end != 114 || zeroed_bytes != 42 || list.len(zeroed_events) != 1 {
         return false
     }
@@ -194,8 +225,11 @@ fn journal_law_segment_boundaries(d: Dir) -> bool waits {
     }
     for n in 114u64 .. 156 {
         let tail = list.slice(raw, 0, n)
-        let (partial_end, partial_bytes, take partial) = result.unwrap(journal_scan_fixture(d, id,
-            tail, Some(114), true))
+        let (
+            partial_end,
+            partial_bytes,
+            take partial,
+        ) = result.unwrap(journal_scan_fixture(d, id, tail, Some(114), true))
         if partial_end != 114 || partial_bytes != 42 || list.len(partial) != 1 {
             return false
         }
@@ -210,8 +244,11 @@ fn journal_law_segment_boundaries(d: Dir) -> bool waits {
         if !disk_corrupt(journal_scan_fixture(d, id, broken, Some(114), true)) {
             return false
         }
-        let (torn_end, torn_bytes, take torn) = result.unwrap(journal_scan_fixture(d, id, broken,
-            None, true))
+        let (
+            torn_end,
+            torn_bytes,
+            take torn,
+        ) = result.unwrap(journal_scan_fixture(d, id, broken, None, true))
         if torn_end != 72 || torn_bytes != 0 || list.len(torn) != 0 {
             return false
         }
@@ -225,8 +262,11 @@ fn journal_law_segment_boundaries(d: Dir) -> bool waits {
     let mut extended = result.unwrap(failure_result_from_rep(types.copied(header)))
     list.append(mut extended, optional)
     list.append(mut extended, shifted)
-    let (future_end, future_bytes, take future) = result.unwrap(journal_scan_fixture(d, id,
-        extended, None, true))
+    let (
+        future_end,
+        future_bytes,
+        take future,
+    ) = result.unwrap(journal_scan_fixture(d, id, extended, None, true))
     if future_end != 130 || future_bytes != 42 || list.len(future) != 1 {
         return false
     }
@@ -245,8 +285,11 @@ fn journal_law_segment_fork(d: Dir) -> bool waits {
     let mut raw = result.unwrap(format.disk_header_bytes(ctx, 0, 0))
     list.append(mut raw, journal_empty_commit(ctx, 72, 64))
     list.append(mut raw, fork_frame_bytes())
-    let (end, accepted, take events) = result.unwrap(journal_scan_fixture(d, id, raw, Some(160),
-        true))
+    let (
+        end,
+        accepted,
+        take events,
+    ) = result.unwrap(journal_scan_fixture(d, id, raw, Some(160), true))
     if end != 160 || accepted != 88 || list.len(events) != 2 {
         return false
     }
@@ -286,8 +329,11 @@ fn journal_law_chunked_segment(d: Dir) -> bool waits {
     result.unwrap(format.le(mut raw, 65536, 4))
     list.fill(mut raw, 65536, 17u8)
     list.fill(mut raw, 11, 0u8)
-    let (end, accepted, take events) = result.unwrap(journal_scan_fixture(d, id, raw, Some(131227),
-        true))
+    let (
+        end,
+        accepted,
+        take events,
+    ) = result.unwrap(journal_scan_fixture(d, id, raw, Some(131227), true))
     if end != 131227 || accepted != 65603 || list.len(events) != 1 {
         return false
     }
@@ -299,8 +345,9 @@ fn journal_law_chunked_segment(d: Dir) -> bool waits {
 
 pub fn journal_law_segment(d: Dir) -> bool waits {
     let child = disk_test_directory(d)
-    journal_law_segment_boundaries(child) && journal_law_segment_fork(child) &&
-        journal_law_chunked_segment(child)
+    journal_law_segment_boundaries(child)
+        && journal_law_segment_fork(child)
+        && journal_law_chunked_segment(child)
 }
 
 @test
@@ -326,13 +373,17 @@ const TAIL_COMMITS: u64 = 7
 fn journal_tail_write(take writer: Db, t: Table[u64, u64], out: Stdout) -> Result[(), Error] waits {
     let mut db = take writer
     for k in 0u64 .. TAIL_COMMITS {
-        let committed = run(mut db, None, (copy_env(t), copy_env(k)), fn(mut tx, call_env) ->
-            Result[(), Error] {
-            for i in 0u64 .. TAIL_PUTS {
-                put(mut tx, call_env.0, 1000 * call_env.1 + i, 1000 * call_env.1 + i + 10)?
-            }
-            Ok(())
-        })?
+        let committed = run(
+            mut db,
+            None,
+            (copy_env(t), copy_env(k)),
+            fn(mut tx, call_env) -> Result[(), Error] {
+                for i in 0u64 .. TAIL_PUTS {
+                    put(mut tx, call_env.0, 1000 * call_env.1 + i, 1000 * call_env.1 + i + 10)?
+                }
+                Ok(())
+            },
+        )?
         let commit_ticket = match take committed {
             Committed(done) => done.ticket,
             _ => fail("BL2: a wide commit was refused")
@@ -410,19 +461,27 @@ fn test_s4_transfer_budget(c: Clock) -> Result[(), String] waits {
     let mut start = 0u32
     while start < 100000u32 limit 100000u64 {
         let from = start
-        let seeded = execute(mut db, 0, 20, None, scoped fn(mut tx: Tx) -> Result[(), Error] {
-            for i in 0u32 .. 10000u32 {
-                put_bytes(mut tx, 1, s4_account_key(from + i + 1), types.key_word(1000000000))?
-            }
-            Ok(())
-        })
+        let seeded = execute(
+            mut db,
+            0,
+            20,
+            None,
+            scoped fn(mut tx: Tx) -> Result[(), Error] {
+                for i in 0u32 .. 10000u32 {
+                    put_bytes(mut tx, 1, s4_account_key(from + i + 1), types.key_word(1000000000))?
+                }
+                Ok(())
+            },
+        )
         let Ok(Committed(_)) = seeded else {
             return Error("S4 seed did not commit")
         }
         start += 10000u32
     }
-    let pairs: Inline[(u32, u32), 4] =[(1u32, 2u32), (2u32, 1u32), (1u32, 90000u32), (90000u32,
-        1u32)]
+    let pairs: Inline[
+        (u32, u32),
+        4,
+    ] = [(1u32, 2u32), (2u32, 1u32), (1u32, 90000u32), (90000u32, 1u32)]
     for pair in pairs {
         let (from, to) = pair
         let wide_from: u64 = int.widen(from)
@@ -435,27 +494,51 @@ fn test_s4_transfer_budget(c: Clock) -> Result[(), String] waits {
         }
         let ci = next_call_info(db)
         let no_pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]] = map.new()
-        let drafted = draft_call(db, complete, ci, Plan(n_e: 65536, s_e: 1048576, reply_max: 64,
-            trace: None), None, no_pins, scoped fn(mut tx: Tx) -> Result[Bytes, Bytes] {
-            let debit = match txn.fetch_logical(tx.inner, result.unwrap(failure_result_from_rep(
-                catalog.logical_key(1, s4_account_key(from)))), point_event) {
-                Ok(Some(raw)) => decode_word(raw),
-                _ => return Error(types.key_word(1)),
-            }
-            let credit = match txn.fetch_logical(tx.inner, result.unwrap(failure_result_from_rep(
-                catalog.logical_key(1, s4_account_key(to)))), point_event) {
-                Ok(Some(raw)) => decode_word(raw),
-                _ => return Error(types.key_word(2)),
-            }
-            if let Error(_) = put_bytes(mut tx, 1, s4_account_key(from), types.key_word(debit -
-                1)) {
-                return Error(types.key_word(3))
-            }
-            if let Error(_) = put_bytes(mut tx, 1, s4_account_key(to), types.key_word(credit + 1)) {
-                return Error(types.key_word(4))
-            }
-            Ok(types.key_word(0))
-        })
+        let drafted = draft_call(
+            db,
+            complete,
+            ci,
+            Plan(n_e: 65536, s_e: 1048576, reply_max: 64, trace: None),
+            None,
+            no_pins,
+            scoped fn(mut tx: Tx) -> Result[Bytes, Bytes] {
+                let debit = match txn.fetch_logical(
+                    tx.inner,
+                    result
+                        .unwrap(failure_result_from_rep(catalog.logical_key(
+                        1,
+                        s4_account_key(from),
+                    ))),
+                    point_event,
+                ) {
+                    Ok(Some(raw)) => decode_word(raw),
+                    _ => return Error(types.key_word(1)),
+                }
+                let credit = match txn.fetch_logical(
+                    tx.inner,
+                    result
+                        .unwrap(failure_result_from_rep(catalog.logical_key(
+                        1,
+                        s4_account_key(to),
+                    ))),
+                    point_event,
+                ) {
+                    Ok(Some(raw)) => decode_word(raw),
+                    _ => return Error(types.key_word(2)),
+                }
+                if let Error(
+                    _,
+                ) = put_bytes(mut tx, 1, s4_account_key(from), types.key_word(debit - 1)) {
+                    return Error(types.key_word(3))
+                }
+                if let Error(
+                    _,
+                ) = put_bytes(mut tx, 1, s4_account_key(to), types.key_word(credit + 1)) {
+                    return Error(types.key_word(4))
+                }
+                Ok(types.key_word(0))
+            },
+        )
         let admitted = match drafted.stage {
             Ran(_) => true,
             _ => false,
@@ -470,8 +553,12 @@ fn test_s4_transfer_budget(c: Clock) -> Result[(), String] waits {
 // A draft can finish encoding before journal admission refuses it. The
 // following seal must preserve its predecessor and exclude the refused bytes.
 @test
-fn journal_refused_group_suffix(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn journal_refused_group_suffix(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let dir = disk_test_directory(d)
     let options = journal_crash_options()
     let mut db = open_funded(tasks, dir, c, r, options)?
@@ -484,9 +571,14 @@ fn journal_refused_group_suffix(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
     if let Some(mut state) = db.disk {
         state.options.journal_limit = queue_accounting(state).uncovered
     }
-    let refused = run(mut db, None, rows, fn(mut tx, call_env) -> Result[(), Error] {
-        put(mut tx, call_env, 2, 12)
-    })?
+    let refused = run(
+        mut db,
+        None,
+        rows,
+        fn(mut tx, call_env) -> Result[(), Error] {
+            put(mut tx, call_env, 2, 12)
+        },
+    )?
     let Refused(Journal(_)) = take refused else {
         return Error(Missing("journal refusal"))
     }
@@ -494,8 +586,11 @@ fn journal_refused_group_suffix(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
     let end = file_end(db)
     durable(mut db, first)?
     close(take db)?
-    let raw = read_journal_prefix(dir, result.unwrap(manifest.disk_path("j-", seq, "")), (end +
-        4095) / 4096 * 4096)?
+    let raw = read_journal_prefix(
+        dir,
+        result.unwrap(manifest.disk_path("j-", seq, "")),
+        (end + 4095) / 4096 * 4096,
+    )?
     for b in list.slice(raw, end, list.len(raw)) {
         if b != 0u8 {
             return Error(Missing("refused bytes reached disk"))

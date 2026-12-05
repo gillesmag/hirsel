@@ -1,6 +1,10 @@
 @test
-fn test_directory_follower_after_demotion(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_directory_follower_after_demotion(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let mut options = hot_options(0)?
     options.free_budget = 0
     options.probe_budget = 0
@@ -8,8 +12,10 @@ fn test_directory_follower_after_demotion(d: Dir, c: Clock, r: Random, tasks: Ta
     let rows = hot_seed(mut writer, 3)?
     set_residency(mut writer, rows.id, Memory)?
     let (_, _, take published) = failure_result_from_rep(capture.read_only_manifest(d))?
-    if published.account_tiered != 0 || published.deferred_next == 0 ||
-        published.deferred_frees.stamp == 0 || !idle_l100_has_tiered_pack(writer) {
+    if published.account_tiered != 0
+        || published.deferred_next == 0
+        || published.deferred_frees.stamp == 0
+        || !idle_l100_has_tiered_pack(writer) {
         fail("demotion must leave resident rows, pending frees and a listed Tiered pack")
     }
     let plan = result.unwrap(follower_plan_funded(Directory, directory_cold_follower_options()?))
@@ -17,8 +23,13 @@ fn test_directory_follower_after_demotion(d: Dir, c: Clock, r: Random, tasks: Ta
         let service = follower_law_service(tasks, plan, 1)?
         let mut ids = followers()
         {
-            let mut mirror = follower(mut ids, follower_slot(follower_owner(service)?, plan)?,
-                log_authority(d), c, None)?
+            let mut mirror = follower(
+                mut ids,
+                follower_slot(follower_owner(service)?, plan)?,
+                log_authority(d),
+                c,
+                None,
+            )?
             let main_line = follower_main(mirror)
             let old = snapshot_follower(mirror, main_line)?
             let reading = follower_reader(mirror, 0)?
@@ -32,17 +43,20 @@ fn test_directory_follower_after_demotion(d: Dir, c: Clock, r: Random, tasks: Ta
             let _ = checkpoint(mut draining)?
             let _ = checkpoint(mut draining)?
             let (_, _, take drained) = failure_result_from_rep(capture.read_only_manifest(d))?
-            if drained.deferred_next == 0 || drained.deferred_frees.stamp != 0 ||
-                idle_l100_has_tiered_pack(draining) {
+            if drained.deferred_next == 0
+                || drained.deferred_frees.stamp != 0
+                || idle_l100_has_tiered_pack(draining) {
                 fail("drained fixture must retain only the deferred-free frontier")
             }
             let due = clock.deadline_after_ms(host.mono_ns(c), BUCKET_LAW_OP_MS)
             let pos = catch_up(mut mirror, due)?
             let current = at_least(mut mirror, pos, due)?
             let latest = fresh(mut mirror, due)?
-            if pos.version != expected || version(current) != expected || version(latest) !=
-                expected || get(reading, latest, rows, 2)? != Some(41u64) || get(reading, old, rows,
-                2)? != Some(2u64) {
+            if pos.version != expected
+                || version(current) != expected
+                || version(latest) != expected
+                || get(reading, latest, rows, 2)? != Some(41u64)
+                || get(reading, old, rows, 2)? != Some(2u64) {
                 fail("follower lost the demoted row across the writer's cut")
             }
             close(take draining)?
@@ -54,8 +68,13 @@ fn test_directory_follower_after_demotion(d: Dir, c: Clock, r: Random, tasks: Ta
         let service = follower_law_service(tasks, plan, 1)?
         let mut ids = followers()
         {
-            let mirror = follower(mut ids, follower_slot(follower_owner(service)?, plan)?,
-                log_authority(d), c, None)?
+            let mirror = follower(
+                mut ids,
+                follower_slot(follower_owner(service)?, plan)?,
+                log_authority(d),
+                c,
+                None,
+            )?
             let s = snapshot_follower(mirror, follower_main(mirror))?
             if get(follower_reader(mirror, 0)?, s, rows, 2)? != Some(41u64) {
                 fail("idle follower missed the post-demotion commit")
@@ -78,8 +97,14 @@ fn directory_cold_follower_options() -> Result[OpenPlan, Error] {
     Ok(take options)
 }
 
-fn follower_cold_fixture(d: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan,
-    value: Bytes) -> Result[Table[u64, Bytes], Error] waits {
+fn follower_cold_fixture(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    options: OpenPlan,
+    value: Bytes,
+) -> Result[Table[u64, Bytes], Error] waits {
     let mut db = open_funded(tasks, d, c, r, l70_source_plan(options, 260 + 96 + list.len(value)))?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
@@ -90,8 +115,12 @@ fn follower_cold_fixture(d: Dir, c: Clock, r: Random, tasks: Tasks, options: Ope
 }
 
 @test
-fn test_directory_follower_cold_value(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_directory_follower_cold_value(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let (follower_time, take hand) = provide.clock(0, 1369353600000)
     let mut ticks = take hand
     let options = directory_cold_follower_options()?
@@ -100,11 +129,17 @@ fn test_directory_follower_cold_value(d: Dir, c: Clock, r: Random, tasks: Tasks)
     let plan = result.unwrap(follower_plan_funded(Directory, options))
     let service = follower_law_service(tasks, plan, 1)?
     let mut ids = followers()
-    let f = match follower(mut ids, follower_slot(follower_owner(service)?, plan)?, log_authority(
-        d), follower_time, None) {
+    let f = match follower(
+        mut ids,
+        follower_slot(follower_owner(service)?, plan)?,
+        log_authority(d),
+        follower_time,
+        None,
+    ) {
         Ok(take opened) => take opened,
-        Error(Unsupported(0x0031)) => fail(
-            "Directory follower refused the Tiered MANIFEST with Unsupported(0x0031)"),
+        Error(
+            Unsupported(0x0031),
+        ) => fail("Directory follower refused the Tiered MANIFEST with Unsupported(0x0031)"),
         Error(take problem) => return Error(take problem),
     }
     {
@@ -120,28 +155,46 @@ fn test_directory_follower_cold_value(d: Dir, c: Clock, r: Random, tasks: Tasks)
 }
 
 @test
-fn test_directory_follower_cold_grant(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_directory_follower_cold_grant(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let options = l70_open_options(182375272)?
     let _ = follower_cold_fixture(d, c, r, tasks, options, b"committed")?
     // N = F - Q - 288 = 1 MiB. The child needs C + P + 288 =
     // 52,232,192 + 8,617,984 + 288 = 60,850,464 before its first read.
-    let plan = result.unwrap(follower_from_options(Directory, clone(options),
-        follower_control_bytes() + 288 + 1048576))
+    let plan = result
+        .unwrap(follower_from_options(
+        Directory,
+        clone(options),
+        follower_control_bytes() + 288 + 1048576,
+    ))
     let service = follower_law_service(tasks, plan, 1)?
     let mut ids = followers()
-    match follower(mut ids, follower_slot(follower_owner(service)?, plan)?, log_authority(d), c,
-        None) {
-        Error(Full(Allocation(short))) if short.requested == 60850464 && short.available <=
-            1048576 => (),
+    match follower(
+        mut ids,
+        follower_slot(follower_owner(service)?, plan)?,
+        log_authority(d),
+        c,
+        None,
+    ) {
+        Error(
+            Full(Allocation(short)),
+        ) if short.requested == 60850464 && short.available <= 1048576 => (),
         _ => fail("the short worker grant must refuse the pager task reservation"),
     }
     close_follower_service(take service)
 }
 
 @test
-fn test_directory_follower_first_cold_cut(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_directory_follower_first_cold_cut(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let options = directory_cold_follower_options()?
     let mut db = open_funded(tasks, d, c, r, l70_source_plan(options, 260))?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
@@ -154,8 +207,13 @@ fn test_directory_follower_first_cold_cut(d: Dir, c: Clock, r: Random, tasks: Ta
     let service = follower_law_service(tasks, plan, 1)?
     let mut ids = followers()
     {
-        let mut mirror = follower(mut ids, follower_slot(follower_owner(service)?, plan)?,
-            log_authority(d), c, None)?
+        let mut mirror = follower(
+            mut ids,
+            follower_slot(follower_owner(service)?, plan)?,
+            log_authority(d),
+            c,
+            None,
+        )?
         let main_line = follower_main(mirror)
         if let Some(_) = mirror.pager {
             fail("the empty checkpoint root started a pager")
@@ -184,8 +242,12 @@ fn test_directory_follower_first_cold_cut(d: Dir, c: Clock, r: Random, tasks: Ta
 }
 
 @test
-fn test_directory_follower_cold_projector_image(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn test_directory_follower_cold_projector_image(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let options = l70_open_options(300000000)?
     let (image, expected) = mixed_capture(d, c, r, tasks, options, true, false, true)?
     let (take writing, take fixture) = mixed_reopen(d, c, r, tasks, options, image)?
@@ -194,13 +256,25 @@ fn test_directory_follower_cold_projector_image(d: Dir, c: Clock, r: Random, tas
     let service = follower_law_service(tasks, plan, 1)?
     let mut ids = followers()
     {
-        let mirror = follower(mut ids, follower_slot(follower_owner(service)?, plan)?,
-            log_authority(d), c, None)?
+        let mirror = follower(
+            mut ids,
+            follower_slot(follower_owner(service)?, plan)?,
+            log_authority(d),
+            c,
+            None,
+        )?
         let snap = snapshot_follower(mirror, follower_main(mirror))?
         let reading = follower_reader(mirror, VALUE_LIMIT + 1048576)?
         let MixedFixture(decl: take decl, source: take rows) = take fixture
-        let Seen(Seen(value: Ok((take changes_seen, _)), ..)) = look(reading, snap, Some(
-            PROJECTOR_LAW_STEPS), (take decl, take rows), mixed_pages)? else {
+        let Seen(
+            Seen(value: Ok((take changes_seen, _)), ..),
+        ) = look(
+            reading,
+            snap,
+            Some(PROJECTOR_LAW_STEPS),
+            (take decl, take rows),
+            mixed_pages,
+        )? else {
             fail("the follower could not read the Cold projector image")
         }
         if changes_seen != expected {

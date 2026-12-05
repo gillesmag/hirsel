@@ -121,17 +121,35 @@ const MAC_KEYS_MAX: u64 = 4u64
 const REFRESH_BYTES: u64 = 16777216u64
 
 // §15.2's defaults: no typ, leeway 60 s, max_token 8192, max_life 3600 s.
-pub fn issuer_defaults(take iss: String, take aud: String, number: u8, take allow: std.jwt.Allow) ->
-    Issuer {
-    Issuer(iss: take iss, aud: take aud, typ: None, issuer: number, allow: take allow,
-        leeway_s: 60u64, max_token: 8192u64, max_life_s: 3600u64)
+pub fn issuer_defaults(
+    take iss: String,
+    take aud: String,
+    number: u8,
+    take allow: std.jwt.Allow,
+) -> Issuer {
+    Issuer(
+        iss: take iss,
+        aud: take aud,
+        typ: None,
+        issuer: number,
+        allow: take allow,
+        leeway_s: 60u64,
+        max_token: 8192u64,
+        max_life_s: 3600u64,
+    )
 }
 
 // §15.2's defaults: every 300 s; stale after 2 h (SpacetimeDB's 7,200 s entry expiry); a
 // fetch's deadline 10 s. All GUESS.
 pub fn remote_defaults(take url: String, net: Net, take trust: Trust) -> RemoteSource {
-    RemoteSource(url: take url, net: net, trust: take trust, every_ms: 300000u64,
-        stale_ms: 7200000u64, fetch_ms: 10000u64)
+    RemoteSource(
+        url: take url,
+        net: net,
+        trust: take trust,
+        every_ms: 300000u64,
+        stale_ms: 7200000u64,
+        fetch_ms: 10000u64,
+    )
 }
 
 fn is_hmac(a: std.jwt.Alg) -> bool {
@@ -248,8 +266,8 @@ fn share_keys(keys: List[MacKey]) -> List[MacKey] {
 
 fn check_remote(r: RemoteSource) -> Result[(), ConfigError] {
     let scheme = string.as_bytes(r.url)
-    if list.len(scheme) < 8u64 || !string.eq_ignore_case(string.slice(r.url, 0u64, 8u64),
-        "https://") {
+    if list.len(scheme) < 8u64
+        || !string.eq_ignore_case(string.slice(r.url, 0u64, 8u64), "https://") {
         return Error(NotHttps)
     }
     if r.every_ms < EVERY_MIN_MS || r.every_ms > DAY_MS {
@@ -285,20 +303,35 @@ fn holds_usable_key(keys: std.jwt.PublicKeys) -> Result[(), std.rotate.ProofErro
 }
 
 // Checks the configuration, then parses and publishes a static public JWK Set once.
-pub fn static_verifier(take issuer: Issuer, jwks: String, clock: Clock) -> Result[PublicVerifier,
-    ConfigError] {
+pub fn static_verifier(
+    take issuer: Issuer,
+    jwks: String,
+    clock: Clock,
+) -> Result[PublicVerifier, ConfigError] {
     check_issuer(issuer)?
     check_family(issuer.allow, false)?
     let keys = usable(jwks)?
-    let root = latest.new(arc.new(Seed(issuer: take issuer, clock: clock, keys: Some(take keys),
-        good_until_mono_ns: NEVER, confirmed_until_mono_ns: NEVER)))
+    let root = latest
+        .new(arc
+        .new(Seed(
+        issuer: take issuer,
+        clock: clock,
+        keys: Some(take keys),
+        good_until_mono_ns: NEVER,
+        confirmed_until_mono_ns: NEVER,
+    )))
     Ok(PublicVerifier(root: take root, refresher: None))
 }
 
 // Checks the configuration, then starts the refresher and waits for its first fetch (bounded
 // by fetch_ms).
-pub fn remote_verifier(take issuer: Issuer, take source: RemoteSource, clock: Clock, random: Random,
-    tasks: Tasks) -> Result[PublicVerifier, ConfigError] waits {
+pub fn remote_verifier(
+    take issuer: Issuer,
+    take source: RemoteSource,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[PublicVerifier, ConfigError] waits {
     check_issuer(issuer)?
     check_family(issuer.allow, false)?
     check_remote(source)?
@@ -308,13 +341,23 @@ pub fn remote_verifier(take issuer: Issuer, take source: RemoteSource, clock: Cl
 
 // Checks the configuration, then publishes one seed with no public set, valid for ever, and
 // keeps the keys for mac_grant.
-pub fn mac_verifier(take issuer: Issuer, take keys: List[MacKey], clock: Clock) -> Result[
-    MacVerifier, ConfigError] {
+pub fn mac_verifier(
+    take issuer: Issuer,
+    take keys: List[MacKey],
+    clock: Clock,
+) -> Result[MacVerifier, ConfigError] {
     check_issuer(issuer)?
     check_family(issuer.allow, true)?
     check_mac(keys, issuer.allow)?
-    let root = latest.new(arc.new(Seed(issuer: take issuer, clock: clock, keys: None,
-        good_until_mono_ns: NEVER, confirmed_until_mono_ns: NEVER)))
+    let root = latest
+        .new(arc
+        .new(Seed(
+        issuer: take issuer,
+        clock: clock,
+        keys: None,
+        good_until_mono_ns: NEVER,
+        confirmed_until_mono_ns: NEVER,
+    )))
     Ok(MacVerifier(root: take root, mac: take keys))
 }
 
@@ -350,15 +393,34 @@ type Refresher: send {
 
 // Starts the refresher without the https check, so laws can serve a JWKS over loopback http.
 // With watch, the returned receiver gets every later fetch's outcome too.
-fn start_remote(take issuer: Issuer, take source: RemoteSource, clock: Clock, random: Random,
-    tasks: Tasks, watch: bool) -> Result[(PublicVerifier, Option[Receiver[bool]]),
-    ConfigError] waits {
-    let root = latest.new(arc.new(Seed(issuer: take issuer, clock: clock, keys: None,
-        good_until_mono_ns: 0u64, confirmed_until_mono_ns: 0u64)))
+fn start_remote(
+    take issuer: Issuer,
+    take source: RemoteSource,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    watch: bool,
+) -> Result[(PublicVerifier, Option[Receiver[bool]]), ConfigError] waits {
+    let root = latest
+        .new(arc
+        .new(Seed(
+        issuer: take issuer,
+        clock: clock,
+        keys: None,
+        good_until_mono_ns: 0u64,
+        confirmed_until_mono_ns: 0u64,
+    )))
     let (to, from): (Sender[bool], Receiver[bool]) = channel.new(1u64)
-    let job = Refresher(issuer: clone(latest.read(root).issuer), source: take source, clock: clock,
-        random: random, tasks: tasks, root: latest.handle(root), report: Some(take to),
-        every_attempt: watch)
+    let job = Refresher(
+        issuer: clone(latest.read(root).issuer),
+        source: take source,
+        clock: clock,
+        random: random,
+        tasks: tasks,
+        root: latest.handle(root),
+        report: Some(take to),
+        every_attempt: watch,
+    )
     let run: fn(take Refresher) -> () waits = refresh_loop
     let refresher = match task.try_spawn(tasks, bytes REFRESH_BYTES, take job, run) {
         Ok(take t) => take t,
@@ -409,8 +471,13 @@ fn retry_ms(every_ms: u64, failures: u64) -> u64 {
 
 // One GET of the source: a 200 whose body jwks_public accepts with a usable key publishes a
 // new seed whole, stamped from this success's mono reading; anything else publishes nothing.
-fn refresh_once(cl: std.http_client.Client, issuer: Issuer, source: RemoteSource, clock: Clock,
-    root: Latest[Seed]) -> bool waits {
+fn refresh_once(
+    cl: std.http_client.Client,
+    issuer: Issuer,
+    source: RemoteSource,
+    clock: Clock,
+    root: Latest[Seed],
+) -> bool waits {
     let deadline = int.saturating_add(host.mono_ns(clock), ms_ns(source.fetch_ms))
     let mut body: Bytes = list.with_capacity(65536u64)
     match std.http_client.get(cl, mut body, source.url, deadline) {
@@ -424,21 +491,40 @@ fn refresh_once(cl: std.http_client.Client, issuer: Issuer, source: RemoteSource
         return false
     }
     let at = host.mono_ns(clock)
-    let Ok(keys) = std.rotate.admit(take parsed, holds_usable_key, 18446744073709551615u64,
-        at) else {
+    let Ok(
+        keys,
+    ) = std.rotate.admit(take parsed, holds_usable_key, 18446744073709551615u64, at) else {
         return false
     }
-    let confirmed = int.saturating_add(int.saturating_add(source.every_ms, source.every_ms / 10u64),
-        source.fetch_ms)
-    latest.publish(root, arc.new(Seed(issuer: clone(issuer), clock: clock, keys: Some(take keys),
-        good_until_mono_ns: int.saturating_add(at, ms_ns(source.stale_ms)),
-        confirmed_until_mono_ns: int.saturating_add(at, ms_ns(confirmed)))))
+    let confirmed = int.saturating_add(
+        int.saturating_add(source.every_ms, source.every_ms / 10u64),
+        source.fetch_ms,
+    )
+    latest.publish(
+        root,
+        arc
+            .new(Seed(
+            issuer: clone(issuer),
+            clock: clock,
+            keys: Some(take keys),
+            good_until_mono_ns: int.saturating_add(at, ms_ns(source.stale_ms)),
+            confirmed_until_mono_ns: int.saturating_add(at, ms_ns(confirmed)),
+        )),
+    )
     true
 }
 
 fn refresh_loop(take job: Refresher) -> () waits {
-    let Refresher(issuer: take issuer, source: take source, clock, random, tasks, root: take root,
-        report: take report, every_attempt) = take job
+    let Refresher(
+        issuer: take issuer,
+        source: take source,
+        clock,
+        random,
+        tasks,
+        root: take root,
+        report: take report,
+        every_attempt,
+    ) = take job
     let mut limits = std.http_client.limits(std.jwt.MAX_JWKS)
     limits.redirects = Return
     limits.conns_max = 1u16
@@ -544,13 +630,22 @@ fn token_of(i: Issuer, credential: Bytes) -> Result[String, runner.BindRefusal] 
 }
 
 fn rules_of(i: Issuer, now_secs: u64) -> std.jwt.Rules {
-    std.jwt.Rules(allow: clone(i.allow), now_secs: now_secs, leeway_secs: i.leeway_s, iss: Some(
-        clone(i.iss)), aud: Some(clone(i.aud)), require_exp: true)
+    std.jwt.Rules(
+        allow: clone(i.allow),
+        now_secs: now_secs,
+        leeway_secs: i.leeway_s,
+        iss: Some(clone(i.iss)),
+        aud: Some(clone(i.aud)),
+        require_exp: true,
+    )
 }
 
 // §15.3 from the typ check on, and §15.4: a verified token as the issuer's Caller.
-fn caller_of(i: Issuer, jwt: std.jwt.Jwt, now_secs: u64) -> Result[runner.BoundCaller,
-    runner.BindRefusal] {
+fn caller_of(
+    i: Issuer,
+    jwt: std.jwt.Jwt,
+    now_secs: u64,
+) -> Result[runner.BoundCaller, runner.BindRefusal] {
     if !typ_matches(i.typ, jwt.header.typ) {
         return Error(Rejected)
     }
@@ -576,26 +671,34 @@ fn caller_of(i: Issuer, jwt: std.jwt.Jwt, now_secs: u64) -> Result[runner.BoundC
         return Error(Rejected)
     }
     let subject: Bytes = clone(string.as_bytes(sub))
-    Ok(runner.BoundCaller(caller: store.Caller(issuer: i.issuer, subject: take subject),
-        expires_at_ms: Some(expires_at_ms)))
+    Ok(runner.BoundCaller(
+        caller: store.Caller(issuer: i.issuer, subject: take subject),
+        expires_at_ms: Some(expires_at_ms),
+    ))
 }
 
 // A public-key place's binding: a verified token names its Caller (RUNNER-SPEC §3 "Binding").
-pub fn bind_public(g: PublicGrant, credential: Bytes) -> Result[runner.BindAnswer[
-    runner.BoundCaller], runner.BindRefusal] {
+pub fn bind_public(
+    g: PublicGrant,
+    credential: Bytes,
+) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
     Ok(Named(verify_public(g, credential)?))
 }
 
 // A Mac place's binding: a verified token names its Caller (RUNNER-SPEC §3 "Binding").
-pub fn bind_mac(g: MacGrant, credential: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
-    runner.BindRefusal] {
+pub fn bind_mac(
+    g: MacGrant,
+    credential: Bytes,
+) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
     Ok(Named(verify_mac(g, credential)?))
 }
 
 // §15.3 for a public-key issuer. The first refusal is the answer; only a missing or stale set
 // and a kid miss on an unconfirmed set are Unavailable.
-pub fn verify_public(g: PublicGrant, credential: Bytes) -> Result[runner.BoundCaller,
-    runner.BindRefusal] {
+pub fn verify_public(
+    g: PublicGrant,
+    credential: Bytes,
+) -> Result[runner.BoundCaller, runner.BindRefusal] {
     let s = latest.read(g.seed)
     let wall_ms = host.wall_ms(s.clock)
     let mono_ns = host.mono_ns(s.clock)
@@ -621,8 +724,10 @@ pub fn verify_public(g: PublicGrant, credential: Bytes) -> Result[runner.BoundCa
 
 // §15.3 for a Mac issuer. Its keys never change, so nothing is Unavailable: a kid miss is
 // Rejected.
-pub fn verify_mac(g: MacGrant, credential: Bytes) -> Result[runner.BoundCaller,
-    runner.BindRefusal] {
+pub fn verify_mac(
+    g: MacGrant,
+    credential: Bytes,
+) -> Result[runner.BoundCaller, runner.BindRefusal] {
     let s = latest.read(g.seed)
     let wall_ms = host.wall_ms(s.clock)
     let token = token_of(s.issuer, credential)?

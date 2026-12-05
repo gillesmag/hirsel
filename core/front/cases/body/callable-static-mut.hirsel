@@ -4,8 +4,12 @@ pub type Tx {
     text: String
 }
 
-pub fn adapt_mtv[A: codec, R: codec, E: codec](f: StaticFn[fn(mut Tx, take A, u64) -> Result[R, E]],
-    mut tx: Tx, take a: A, n: u64) -> Result[R, E] {
+pub fn adapt_mtv[A: codec, R: codec, E: codec](
+    f: StaticFn[fn(mut Tx, take A, u64) -> Result[R, E]],
+    mut tx: Tx,
+    take a: A,
+    n: u64,
+) -> Result[R, E] {
     let _ = code.identity(f)
     let invoke = code.callable(f)
     invoke(mut tx, take a, n)
@@ -37,8 +41,12 @@ pub fn text_mtv_run() -> u64 {
 }
 
 // expect: run text_mtv_run() = 32
-pub fn adapt_mvt[A: codec, R: codec, E: codec](f: StaticFn[fn(mut Tx, u64, take A) -> Result[R, E]],
-    mut tx: Tx, n: u64, take a: A) -> Result[R, E] {
+pub fn adapt_mvt[A: codec, R: codec, E: codec](
+    f: StaticFn[fn(mut Tx, u64, take A) -> Result[R, E]],
+    mut tx: Tx,
+    n: u64,
+    take a: A,
+) -> Result[R, E] {
     let _ = code.identity(f)
     let invoke = code.callable(f)
     invoke(mut tx, n, take a)
@@ -70,8 +78,12 @@ pub fn text_mvt_run() -> u64 {
 }
 
 // expect: run text_mvt_run() = 32
-pub fn adapt_tmv[A: codec, R: codec, E: codec](f: StaticFn[fn(take A, mut Tx, u64) -> Result[R, E]],
-    take a: A, mut tx: Tx, n: u64) -> Result[R, E] {
+pub fn adapt_tmv[A: codec, R: codec, E: codec](
+    f: StaticFn[fn(take A, mut Tx, u64) -> Result[R, E]],
+    take a: A,
+    mut tx: Tx,
+    n: u64,
+) -> Result[R, E] {
     let _ = code.identity(f)
     let invoke = code.callable(f)
     invoke(take a, mut tx, n)
@@ -103,8 +115,12 @@ pub fn text_tmv_run() -> u64 {
 }
 
 // expect: run text_tmv_run() = 32
-pub fn adapt_tvm[A: codec, R: codec, E: codec](f: StaticFn[fn(take A, u64, mut Tx) -> Result[R, E]],
-    take a: A, n: u64, mut tx: Tx) -> Result[R, E] {
+pub fn adapt_tvm[A: codec, R: codec, E: codec](
+    f: StaticFn[fn(take A, u64, mut Tx) -> Result[R, E]],
+    take a: A,
+    n: u64,
+    mut tx: Tx,
+) -> Result[R, E] {
     let _ = code.identity(f)
     let invoke = code.callable(f)
     invoke(take a, n, mut tx)
@@ -136,8 +152,12 @@ pub fn text_tvm_run() -> u64 {
 }
 
 // expect: run text_tvm_run() = 32
-pub fn adapt_vmt[A: codec, R: codec, E: codec](f: StaticFn[fn(u64, mut Tx, take A) -> Result[R, E]],
-    n: u64, mut tx: Tx, take a: A) -> Result[R, E] {
+pub fn adapt_vmt[A: codec, R: codec, E: codec](
+    f: StaticFn[fn(u64, mut Tx, take A) -> Result[R, E]],
+    n: u64,
+    mut tx: Tx,
+    take a: A,
+) -> Result[R, E] {
     let _ = code.identity(f)
     let invoke = code.callable(f)
     invoke(n, mut tx, take a)
@@ -169,8 +189,12 @@ pub fn text_vmt_run() -> u64 {
 }
 
 // expect: run text_vmt_run() = 32
-pub fn adapt_vtm[A: codec, R: codec, E: codec](f: StaticFn[fn(u64, take A, mut Tx) -> Result[R, E]],
-    n: u64, take a: A, mut tx: Tx) -> Result[R, E] {
+pub fn adapt_vtm[A: codec, R: codec, E: codec](
+    f: StaticFn[fn(u64, take A, mut Tx) -> Result[R, E]],
+    n: u64,
+    take a: A,
+    mut tx: Tx,
+) -> Result[R, E] {
     let _ = code.identity(f)
     let invoke = code.callable(f)
     invoke(n, take a, mut tx)
@@ -293,11 +317,13 @@ fn fail_call[A](f: StaticFn[fn(mut Cell, take A)], mut c: Cell, take a: A) {
 }
 
 pub fn failure_before_write() -> u64 {
-    let caught = isolate(fn() -> u64 {
-        let mut c = result.unwrap(Cell(n: 5u64, expected: 5u64))
-        fail_call(code.describe(before_write), mut c, 9u64)
-        99u64
-    })
+    let caught = isolate(
+        fn() -> u64 {
+            let mut c = result.unwrap(Cell(n: 5u64, expected: 5u64))
+            fail_call(code.describe(before_write), mut c, 9u64)
+            99u64
+        },
+    )
     match caught {
         Ok(Error(causes)) => {
             let mut count = 0u64;
@@ -312,11 +338,13 @@ pub fn failure_before_write() -> u64 {
 
 // expect: run failure_before_write() = 1
 pub fn failure_after_write() -> u64 {
-    let caught = isolate(fn() -> u64 {
-        let mut c = result.unwrap(Cell(n: 5u64, expected: 9u64))
-        fail_call(code.describe(after_write), mut c, 9u64)
-        99u64
-    })
+    let caught = isolate(
+        fn() -> u64 {
+            let mut c = result.unwrap(Cell(n: 5u64, expected: 9u64))
+            fail_call(code.describe(after_write), mut c, 9u64)
+            99u64
+        },
+    )
     match caught {
         Ok(Error(causes)) => {
             let mut count = 0u64;
@@ -331,11 +359,13 @@ pub fn failure_after_write() -> u64 {
 
 // expect: run failure_after_write() = 1
 pub fn failure_during_assignment() -> u64 {
-    let caught = isolate(fn() -> u64 {
-        let mut c = result.unwrap(Cell(n: 5u64, expected: 5u64))
-        fail_call(code.describe(during_assignment), mut c, 9u64)
-        99u64
-    })
+    let caught = isolate(
+        fn() -> u64 {
+            let mut c = result.unwrap(Cell(n: 5u64, expected: 5u64))
+            fail_call(code.describe(during_assignment), mut c, 9u64)
+            99u64
+        },
+    )
     match caught {
         Ok(Error(causes)) => {
             let mut count = 0u64;

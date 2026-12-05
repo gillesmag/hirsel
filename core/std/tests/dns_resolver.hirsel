@@ -8,10 +8,14 @@ fn resolver_configuration_preserves_address_order_and_refuses_bad_bounds() -> bo
     }
 }
 
-fn resolver_configuration_preserves_address_order_and_refuses_bad_bounds_case() -> Result[(),
-    String] {
+fn resolver_configuration_preserves_address_order_and_refuses_bad_bounds_case() -> Result[
+    (),
+    String,
+] {
     let parsed = dns.parse_resolv_conf(
-        b"# generated\n nameserver 192.0.2.1\t# local\r\n; skip\nnameserver 2001:db8::53\noptions ndots:2 timeout:4 attempts:3") ?=> |_| "refused valid configuration"
+        b"# generated\n nameserver 192.0.2.1\t# local\r\n; skip\nnameserver 2001:db8::53\noptions ndots:2 timeout:4 attempts:3",
+    )
+        ?=> |_| "refused valid configuration"
     let mut servers: List[Addr] = list.new()
     list.push(mut servers, Addr(ip: V4(192, 0, 2, 1), port: 53))
     list.push(mut servers, Addr(ip: V6(0x2001, 0xdb8, 0, 0, 0, 0, 0, 0x53), port: 53))
@@ -41,8 +45,12 @@ fn answer_body(id: u16, flags: u16, label: u8, address: u32) -> Bytes {
     take out
 }
 
-fn send_one(mut socket: UdpSocket, to: Addr, body: Bytes, until: Until) -> Result[(),
-    NetError] waits {
+fn send_one(
+    mut socket: UdpSocket,
+    to: Addr,
+    body: Bytes,
+    until: Until,
+) -> Result[(), NetError] waits {
     let mut packets: List[UdpTx] = list.with_capacity(1)
     list.push(mut packets, UdpTx(to: to, at: 0, len: list.len(body), ecn: 0, dscp: 0))
     let _ = host.udp_send(mut socket, body, packets, until)?
@@ -100,14 +108,24 @@ fn verified_answer(answer: dns.Answer) -> bool {
     }
 }
 
-fn udp_trial(tasks: Tasks, seed: u64, config: sim.udp.Config, spoof: bool) -> Result[(),
-    String] waits {
+fn udp_trial(
+    tasks: Tasks,
+    seed: u64,
+    config: sim.udp.Config,
+    spoof: bool,
+) -> Result[(), String] waits {
     let (take world, clock) = sim.world.new(seed, 0, 0)
-    let (n, take provider) = sim.udp.start(tasks, config, sim.world.plan(seed), take world, clock,
-        list.new(), 1048576)
+    let (
+        n,
+        take provider,
+    ) = sim.udp.start(tasks, config, sim.world.plan(seed), take world, clock, list.new(), 1048576)
     let (take listen, _) = result.unwrap(host.udp_bind(n, RESOLVER, UDP))
-    let server = task.spawn(tasks, bytes 262144, UdpPeer(net: n, socket: take listen, clock: clock,
-        deadline: 250, spoof: spoof), udp_peer)
+    let server = task.spawn(
+        tasks,
+        bytes 262144,
+        UdpPeer(net: n, socket: take listen, clock: clock, deadline: 250, spoof: spoof),
+        udp_peer,
+    )
     let mut endpoints: List[Addr] = list.new()
     list.push(mut endpoints, RESOLVER)
     let mut cfg = dns.defaults(take endpoints)
@@ -149,16 +167,22 @@ fn udp_loss_reordering_and_duplicates_preserve_the_deadline(tasks: Tasks) -> boo
     }
 }
 
-fn udp_loss_reordering_and_duplicates_preserve_the_deadline_case(tasks: Tasks) -> Result[(),
-    String] waits {
+fn udp_loss_reordering_and_duplicates_preserve_the_deadline_case(
+    tasks: Tasks,
+) -> Result[(), String] waits {
     let mut config = sim.udp.defaults()
     config.delay_ns = 3
     config.jitter_ns = 2
     config.reorder = 500000
     config.reorder_ns = 6
     config.duplicate = 500000
-    config.loss = sim.udp.Loss(good_to_bad: 300000, bad_to_good: 500000, good_loss: 400000,
-        bad_loss: 1000000)
+    config
+        .loss = sim.udp.Loss(
+        good_to_bad: 300000,
+        bad_to_good: 500000,
+        good_loss: 400000,
+        bad_loss: 1000000,
+    )
     let mut lost = config
     lost.loss = sim.udp.Loss(good_to_bad: 0, bad_to_good: 0, good_loss: 1000000, bad_loss: 1000000)
     udp_trial(tasks, 0, lost, false)?
@@ -177,8 +201,13 @@ type TcpProvider: send {
 }
 
 fn serve_tcp(take p: TcpProvider) waits {
-    let TcpProvider(served: take served, clock, plan: take source_plan, tasks, network: link) =
-        take p
+    let TcpProvider(
+        served: take served,
+        clock,
+        plan: take source_plan,
+        tasks,
+        network: link,
+    ) = take p
     let mut schedule = take source_plan
     let net = sim.net.new(sim.net.Config(queue_bytes: 16, fragment_bytes: 1, latency_ns: 0))
     let _ = sim.net.serve(tasks, link, net, mut schedule, clock, take served)
@@ -198,8 +227,8 @@ fn tcp_peer(take listener: Listener) -> Result[(), String] waits {
         let mut w = take output
         let mut request: Bytes = list.with_capacity(5)
         while list.len(request) < 5 {
-            if result.unwrap(host.recv_bounded(mut r, mut request, 5 - list.len(request), Never)) ==
-                0 {
+            if result.unwrap(host.recv_bounded(mut r, mut request, 5 - list.len(request), Never))
+                == 0 {
                 return Error("client closed before sending a complete frame")
             }
         }
@@ -213,8 +242,13 @@ fn tcp_peer(take listener: Listener) -> Result[(), String] waits {
         }
         let mut at: u64 = 0
         while at < list.len(response) {
-            at += result.unwrap(host.send_pair(mut w, list.slice(response, at, list.len(response)),
-                b"", Never))
+            at += result
+                .unwrap(host.send_pair(
+                mut w,
+                list.slice(response, at, list.len(response)),
+                b"",
+                Never,
+            ))
         }
     }
     Ok(())
@@ -231,15 +265,20 @@ fn tcp_frames_cross_every_byte_boundary_and_refuse_invalid_lengths(tasks: Tasks)
     }
 }
 
-fn tcp_frames_cross_every_byte_boundary_and_refuse_invalid_lengths_case(tasks: Tasks) -> Result[(),
-    String] waits {
+fn tcp_frames_cross_every_byte_boundary_and_refuse_invalid_lengths_case(
+    tasks: Tasks,
+) -> Result[(), String] waits {
     let (take initial, clock) = sim.world.new(0, 0, 0)
     let mut world = take initial
     let schedule = sim.world.detach(mut world)
     let timer = task.spawn(tasks, bytes 65536, take world, drive_world)
     let (network, take served) = provide.net(bytes 4096)
-    let provider = task.spawn(tasks, bytes 4194304, TcpProvider(served: take served, clock: clock,
-        plan: take schedule, tasks, network), serve_tcp)
+    let provider = task.spawn(
+        tasks,
+        bytes 4194304,
+        TcpProvider(served: take served, clock: clock, plan: take schedule, tasks, network),
+        serve_tcp,
+    )
     let (take listener, addr) = result.unwrap(host.listen(network, RESOLVER, 1))
     let server = task.spawn(tasks, bytes 262144, take listener, tcp_peer)
     let mut reply: Bytes = list.with_capacity(4)

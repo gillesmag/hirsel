@@ -64,8 +64,14 @@ fn def_at(all: Bytes, wlen: u64, wdefs: List[u64], rdefs: List[u64], at: u64) ->
 
 /// Appends the type at `at` as text and returns its end, without recursion: `todo`
 /// holds the text still owed, an empty entry standing for the next type in the bytes.
-pub fn push_type(mut out: String, all: Bytes, wlen: u64, wdefs: List[u64], rdefs: List[u64],
-    at: u64) -> u64 {
+pub fn push_type(
+    mut out: String,
+    all: Bytes,
+    wlen: u64,
+    wdefs: List[u64],
+    rdefs: List[u64],
+    at: u64,
+) -> u64 {
     let mut todo: List[String] = list.new()
     list.push(mut todo, string.new())
     let mut i = at
@@ -77,19 +83,25 @@ pub fn push_type(mut out: String, all: Bytes, wlen: u64, wdefs: List[u64], rdefs
         let x = all[i]
         i += 1
         if x == 14 || x == 16 {
-            string.push(mut out, if x == 14 {
-                "List["
-            } else {
-                "Option["
-            })
+            string.push(
+                mut out,
+                if x == 14 {
+                    "List["
+                } else {
+                    "Option["
+                },
+            )
             list.push(mut todo, string.from("]"))
             list.push(mut todo, string.new())
         } else if x == 15 || x == 17 {
-            string.push(mut out, if x == 15 {
-                "Map["
-            } else {
-                "Result["
-            })
+            string.push(
+                mut out,
+                if x == 15 {
+                    "Map["
+                } else {
+                    "Result["
+                },
+            )
             list.push(mut todo, string.from("]"))
             list.push(mut todo, string.new())
             list.push(mut todo, string.from(", "))
@@ -111,31 +123,39 @@ pub fn push_type(mut out: String, all: Bytes, wlen: u64, wdefs: List[u64], rdefs
             string.push(mut out, name_text(all, def_at(all, wlen, wdefs, rdefs, i - 1)))
             i += 4
         } else {
-            string.push(mut out, match x {
-                0 => "()",
-                1 => "bool",
-                2 => "char",
-                3 => "u8",
-                4 => "u16",
-                5 => "u32",
-                6 => "u64",
-                7 => "i8",
-                8 => "i16",
-                9 => "i32",
-                10 => "i64",
-                11 => "f32",
-                12 => "f64",
-                13 => "String",
-                _ => "Never",
-            })
+            string.push(
+                mut out,
+                match x {
+                    0 => "()",
+                    1 => "bool",
+                    2 => "char",
+                    3 => "u8",
+                    4 => "u16",
+                    5 => "u32",
+                    6 => "u64",
+                    7 => "i8",
+                    8 => "i16",
+                    9 => "i32",
+                    10 => "i64",
+                    11 => "f32",
+                    12 => "f64",
+                    13 => "String",
+                    _ => "Never",
+                },
+            )
         }
     }
     i
 }
 
 /// The fields of the variant whose field count is at `fields_at`: `(u64, String)`.
-pub fn variant_text(all: Bytes, wlen: u64, wdefs: List[u64], rdefs: List[u64], fields_at: u64) ->
-    String {
+pub fn variant_text(
+    all: Bytes,
+    wlen: u64,
+    wdefs: List[u64],
+    rdefs: List[u64],
+    fields_at: u64,
+) -> String {
     let n = count_at(all, fields_at)
     let mut out = string.from("(")
     let mut at = fields_at + 4
@@ -155,8 +175,15 @@ pub fn variant_text(all: Bytes, wlen: u64, wdefs: List[u64], rdefs: List[u64], f
 /// is the root itself. `steps[t]` is (the task t came from, step, a, b). Steps: 1 List
 /// element, 2 Map key, 3 Map value, 4 Option, 5 Ok, 6 Error, 7 tuple component a, 8 the
 /// record field named at a, 9 field b of the variant named at a, 10 a via's inner type.
-pub fn place(all: Bytes, wlen: u64, wdefs: List[u64], rdefs: List[u64], root: u64, steps: List[(u64,
-    u64, u64, u64)], t: u64) -> String {
+pub fn place(
+    all: Bytes,
+    wlen: u64,
+    wdefs: List[u64],
+    rdefs: List[u64],
+    root: u64,
+    steps: List[(u64, u64, u64, u64)],
+    t: u64,
+) -> String {
     let mut chain: List[u64] = list.new()
     let mut c = t
     while c < list.len(steps) {

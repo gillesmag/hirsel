@@ -18,7 +18,10 @@ fn f() -> u64 {
 }
 
 fn view_only(base: u64) -> u64 {
-    invoke(fn(n: u64) -> u64 {
-        base + n
-    }, 3)
+    invoke(
+        fn(n: u64) -> u64 {
+            base + n
+        },
+        3,
+    )
 }

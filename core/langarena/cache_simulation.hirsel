@@ -91,8 +91,14 @@ fn put(mut c: Cache, take key: String, take value: String) -> Result[(), helper.
     Ok(())
 }
 
-fn step(mut c: Cache, mut g: helper.Lcg, iteration: u64, values: i32, mut hits: u32,
-    mut misses: u32) -> Result[(), helper.Error] {
+fn step(
+    mut c: Cache,
+    mut g: helper.Lcg,
+    iteration: u64,
+    values: i32,
+    mut hits: u32,
+    mut misses: u32,
+) -> Result[(), helper.Error] {
     for _ in 0u64 .. 1000u64 {
         let mut key = string.from("item_")
         string.push_i64(mut key, int.widen(helper.next_int(mut g, values)))
@@ -115,8 +121,12 @@ fn step(mut c: Cache, mut g: helper.Lcg, iteration: u64, values: i32, mut hits: 
     Ok(())
 }
 
-pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: u64) -> Result[u32,
-    helper.Error] {
+pub fn dispatch(
+    config: helper.Settings,
+    name: String,
+    warmup: u64,
+    iterations: u64,
+) -> Result[u32, helper.Error] {
     if name != "Etc::CacheSimulation" {
         return Error(UnknownTask)
     }
@@ -125,8 +135,15 @@ pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: 
     if values <= 0 || values > 2147483647 || capacity < 0 {
         return Error(Config)
     }
-    let mut c = Cache(capacity: int.narrow(capacity), entries: map.new(), nodes: list.new(),
-        free: list.new(), head: None, tail: None, size: 0)
+    let mut c = Cache(
+        capacity: int.narrow(capacity),
+        entries: map.new(),
+        nodes: list.new(),
+        free: list.new(),
+        head: None,
+        tail: None,
+        size: 0,
+    )
     let mut g = helper.lcg()
     let mut hits: u32 = 0
     let mut misses: u32 = 0
@@ -143,8 +160,12 @@ pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: 
 }
 
 pub fn main(out: Stdout, d: Dir, argv: Args) -> Result[(), Exit] waits {
-    harness.main(out, d, argv, fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32,
-        helper.Error] {
-        dispatch(c, n, w, i)
-    })
+    harness.main(
+        out,
+        d,
+        argv,
+        fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32, helper.Error] {
+            dispatch(c, n, w, i)
+        },
+    )
 }

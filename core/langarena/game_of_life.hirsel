@@ -11,8 +11,10 @@ fn make_grid(w: u64, h: u64) -> Result[List[List[Cell]], helper.Error] {
         let mut row: List[Cell] = list.with_capacity(w)
         for _ in 0 .. w {
             let neighbors: List[(u64, u64)] = list.with_capacity(8)
-            let _ = list.push(mut row, Cell(alive: false, next_state: false,
-                neighbors: take neighbors))
+            let _ = list.push(
+                mut row,
+                Cell(alive: false, next_state: false, neighbors: take neighbors),
+            )
         }
         let _ = list.push(mut cells, take row)
     }
@@ -85,8 +87,12 @@ fn compute_hash(cells: List[List[Cell]]) -> u32 {
     hash
 }
 
-pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: u64) -> Result[u32,
-    helper.Error] {
+pub fn dispatch(
+    config: helper.Settings,
+    name: String,
+    warmup: u64,
+    iterations: u64,
+) -> Result[u32, helper.Error] {
     if name != "Etc::GameOfLife" {
         return Error(UnknownTask)
     }
@@ -113,8 +119,12 @@ pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: 
 }
 
 pub fn main(out: Stdout, d: Dir, argv: Args) -> Result[(), Exit] waits {
-    harness.main(out, d, argv, fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32,
-        helper.Error] {
-        dispatch(c, n, w, i)
-    })
+    harness.main(
+        out,
+        d,
+        argv,
+        fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32, helper.Error] {
+            dispatch(c, n, w, i)
+        },
+    )
 }

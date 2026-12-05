@@ -5,25 +5,31 @@ fn only_the_local_caller_can_write(clock: Clock, random: Random) -> Result[(), s
     let mut declaration = store.declare(db, Migrate)?
     let tables = schema(mut declaration)?
     let _ = store.seal(mut db, take declaration)?
-    let tried = store.run(mut db, None, tables, fn(mut tx, h) -> Result[(), store.Error] {
-        let stranger = store.Caller(issuer: 2u8, subject: b"stranger")
-        if let Error(Forbidden) = put_note(mut tx, h, stranger, Edit(id: 42u32,
-            text: "unauthorized")) {} else {
-            fail("the stranger wrote a note")
-        }
-        if let Some(_) = store.fetch(tx, h.notes, 42u32)? {
-            fail("the refused write changed the table")
-        }
-        let local = store.Caller(issuer: 2u8, subject: b"local")
-        let _ = result.unwrap(put_note(mut tx, h, local, Edit(id: 42u32, text: "hello")))
-        let Some(note) = store.fetch(tx, h.notes, 42u32)? else {
-            fail("the local write did not insert a note")
-        }
-        if note.owner != "local" || note.text != "hello" {
-            fail("the local write stored different data")
-        }
-        Ok(())
-    })?
+    let tried = store.run(
+        mut db,
+        None,
+        tables,
+        fn(mut tx, h) -> Result[(), store.Error] {
+            let stranger = store.Caller(issuer: 2u8, subject: b"stranger")
+            if let Error(
+                Forbidden,
+            ) = put_note(mut tx, h, stranger, Edit(id: 42u32, text: "unauthorized")) {} else {
+                fail("the stranger wrote a note")
+            }
+            if let Some(_) = store.fetch(tx, h.notes, 42u32)? {
+                fail("the refused write changed the table")
+            }
+            let local = store.Caller(issuer: 2u8, subject: b"local")
+            let _ = result.unwrap(put_note(mut tx, h, local, Edit(id: 42u32, text: "hello")))
+            let Some(note) = store.fetch(tx, h.notes, 42u32)? else {
+                fail("the local write did not insert a note")
+            }
+            if note.owner != "local" || note.text != "hello" {
+                fail("the local write stored different data")
+            }
+            Ok(())
+        },
+    )?
     if let Committed(_) = tried {} else {
         fail("the test transaction did not commit")
     }

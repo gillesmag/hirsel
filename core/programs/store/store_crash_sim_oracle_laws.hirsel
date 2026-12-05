@@ -42,8 +42,10 @@ fn oc_image(tasks: Tasks, c: Clock) -> Result[std.sim.fs.Fs, String] waits {
 // if given, one scripted fault.
 fn oc_plan(seed: u64, scripted: Option[(u64, std.sim.world.Fault)]) -> std.sim.world.Plan {
     let mut p = std.sim.world.plan(seed)
-    std.sim.world.set_write_faults(mut p, std.sim.world.WriteFaults(corrupt: 1, misdirect: 0,
-        lost_write: 0))
+    std.sim.world.set_write_faults(
+        mut p,
+        std.sim.world.WriteFaults(corrupt: 1, misdirect: 0, lost_write: 0),
+    )
     if let Some((site, fault)) = scripted {
         std.sim.world.script(mut p, site, fault)
     }
@@ -69,12 +71,16 @@ fn oc_count(ev: CsimEvidence, damaged: bool) -> u64 {
 }
 
 @test
-fn test_csim_oracle_negative_rates_without_injection(tasks: Tasks, c: Clock) -> Result[(),
-    String] waits {
+fn test_csim_oracle_negative_rates_without_injection(
+    tasks: Tasks,
+    c: Clock,
+) -> Result[(), String] waits {
     let image = oc_image(tasks, c)?
     let (tx, rx): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(64)
-    let (d, server) = sim_disk_mount_tapped(tasks, c, take image, oc_plan(7, None), OC_ROOM, Some(
-        take tx))
+    let (
+        d,
+        server,
+    ) = sim_disk_mount_tapped(tasks, c, take image, oc_plan(7, None), OC_ROOM, Some(take tx))
     oc_put(d, "s/j-1", 0x33)?
     oc_get(d, "s/j-1")?
     let _ = sim_disk_unmount(take d, take server)
@@ -86,7 +92,8 @@ fn test_csim_oracle_negative_rates_without_injection(tasks: Tasks, c: Clock) -> 
     // An acknowledged durable point at world 1, a recovery showing world 0.
     if csim_rollback_allowed(ev, 0, 1) {
         return Error(
-            "negative control 1: configured rates with no delivered fault excused a rollback past an acknowledgment")
+            "negative control 1: configured rates with no delivered fault excused a rollback past an acknowledgment",
+        )
     }
     Ok(())
 }
@@ -108,7 +115,8 @@ fn test_csim_oracle_negative_unreached_eio(tasks: Tasks, c: Clock) -> Result[(),
     }
     if csim_io_excused(ev, Io(Other(5))) {
         return Error(
-            "negative control 2: a scripted Eio the mount never reached excused an I/O error")
+            "negative control 2: a scripted Eio the mount never reached excused an I/O error",
+        )
     }
     Ok(())
 }
@@ -118,8 +126,17 @@ fn test_csim_oracle_negative_unrelated_damage(tasks: Tasks, c: Clock) -> Result[
     let image = oc_image(tasks, c)?
     let (tx, rx): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(64)
     // Site 0 opens s/p-1 and site 1 writes it.
-    let (d, server) = sim_disk_mount_tapped(tasks, c, take image, oc_plan(9, Some((1, Corrupt))),
-        OC_ROOM, Some(take tx))
+    let (
+        d,
+        server,
+    ) = sim_disk_mount_tapped(
+        tasks,
+        c,
+        take image,
+        oc_plan(9, Some((1, Corrupt))),
+        OC_ROOM,
+        Some(take tx),
+    )
     oc_put(d, "s/p-1", 0x44)?
     oc_get(d, "s/p-1")?
     oc_get(d, "s/j-1")?
@@ -128,15 +145,19 @@ fn test_csim_oracle_negative_unrelated_damage(tasks: Tasks, c: Clock) -> Result[
     oc_drain(rx, mut ev, 2)
     if oc_count(ev, false) != 1 || oc_count(ev, true) != 1 || csim_leaf(ev.seen[1].path) != "p-1" {
         return Error(
-            "negative control 3: expected one damaging write and one damaged read, both of s/p-1")
+            "negative control 3: expected one damaging write and one damaged read, both of s/p-1",
+        )
     }
-    if !csim_damage_excused(ev, Corrupt(Fault(file: string.from("p-1"), offset: 0,
-        why: Checksum))) {
+    if !csim_damage_excused(
+        ev,
+        Corrupt(Fault(file: string.from("p-1"), offset: 0, why: Checksum)),
+    ) {
         return Error("negative control 3: a damaged read of p-1 did not excuse Corrupt(p-1)")
     }
     if csim_damage_excused(ev, Corrupt(Fault(file: string.from("j-1"), offset: 0, why: Checksum))) {
         return Error(
-            "negative control 3: damage to the pack p-1 excused a corrupt journal read of j-1")
+            "negative control 3: damage to the pack p-1 excused a corrupt journal read of j-1",
+        )
     }
     Ok(())
 }
@@ -167,8 +188,17 @@ fn test_csim_oracle_positive_delivered_eio(tasks: Tasks, c: Clock) -> Result[(),
 fn test_csim_oracle_positive_d6(tasks: Tasks, c: Clock) -> Result[(), String] waits {
     let image = oc_image(tasks, c)?
     let (tx, rx): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(64)
-    let (d, server) = sim_disk_mount_tapped(tasks, c, take image, oc_plan(11, Some((1, LostWrite))),
-        OC_ROOM, Some(take tx))
+    let (
+        d,
+        server,
+    ) = sim_disk_mount_tapped(
+        tasks,
+        c,
+        take image,
+        oc_plan(11, Some((1, LostWrite))),
+        OC_ROOM,
+        Some(take tx),
+    )
     oc_put(d, "s/j-1", 0x55)?
     let mut crashed = sim_disk_unmount(take d, take server)
     let mut ev = csim_evidence(1)
@@ -179,10 +209,21 @@ fn test_csim_oracle_positive_d6(tasks: Tasks, c: Clock) -> Result[(), String] wa
     let mut cut = std.sim.world.plan(12)
     std.sim.fs.crash(mut crashed, mut cut)
     ev.seen = list.new()
-    let (tx2, rx2): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(
-        64)
-    let (d2, server2) = sim_disk_mount_tapped(tasks, c, take crashed, std.sim.world.plan(13),
-        OC_ROOM, Some(take tx2))
+    let (
+        tx2,
+        rx2,
+    ): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(64)
+    let (
+        d2,
+        server2,
+    ) = sim_disk_mount_tapped(
+        tasks,
+        c,
+        take crashed,
+        std.sim.world.plan(13),
+        OC_ROOM,
+        Some(take tx2),
+    )
     oc_get(d2, "s/j-1")?
     let _ = sim_disk_unmount(take d2, take server2)
     oc_drain(rx2, mut ev, 4)
@@ -218,8 +259,17 @@ fn test_csim_oracle_negative_d6_unsynced(tasks: Tasks, c: Clock) -> Result[(), S
     let image = oc_image(tasks, c)?
     let (tx, rx): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(64)
     // Site 0 opens s/j-1 and site 1 writes it.
-    let (d, server) = sim_disk_mount_tapped(tasks, c, take image, oc_plan(14, Some((1, Corrupt))),
-        OC_ROOM, Some(take tx))
+    let (
+        d,
+        server,
+    ) = sim_disk_mount_tapped(
+        tasks,
+        c,
+        take image,
+        oc_plan(14, Some((1, Corrupt))),
+        OC_ROOM,
+        Some(take tx),
+    )
     let mut f = host.open(d, "s/j-1", ReadWrite) ?=> |_| "negative control 4: open failed"
     let mut data: Bytes = list.with_capacity(64)
     list.fill(mut data, 64, 0x55u8)
@@ -234,10 +284,21 @@ fn test_csim_oracle_negative_d6_unsynced(tasks: Tasks, c: Clock) -> Result[(), S
     let mut cut = oc_keep_all()
     std.sim.fs.crash(mut crashed, mut cut)
     ev.seen = list.new()
-    let (tx2, rx2): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(
-        64)
-    let (d2, server2) = sim_disk_mount_tapped(tasks, c, take crashed, std.sim.world.plan(15),
-        OC_ROOM, Some(take tx2))
+    let (
+        tx2,
+        rx2,
+    ): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(64)
+    let (
+        d2,
+        server2,
+    ) = sim_disk_mount_tapped(
+        tasks,
+        c,
+        take crashed,
+        std.sim.world.plan(15),
+        OC_ROOM,
+        Some(take tx2),
+    )
     oc_get(d2, "s/j-1")?
     let _ = sim_disk_unmount(take d2, take server2)
     oc_drain(rx2, mut ev, 4)
@@ -257,8 +318,17 @@ fn test_csim_oracle_negative_d6_unsynced(tasks: Tasks, c: Clock) -> Result[(), S
 fn test_csim_oracle_negative_d6_crashless(tasks: Tasks, c: Clock) -> Result[(), String] waits {
     let image = oc_image(tasks, c)?
     let (tx, rx): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(64)
-    let (d, server) = sim_disk_mount_tapped(tasks, c, take image, oc_plan(16, Some((1, Corrupt))),
-        OC_ROOM, Some(take tx))
+    let (
+        d,
+        server,
+    ) = sim_disk_mount_tapped(
+        tasks,
+        c,
+        take image,
+        oc_plan(16, Some((1, Corrupt))),
+        OC_ROOM,
+        Some(take tx),
+    )
     oc_put(d, "s/j-1", 0x55)?
     let closed = sim_disk_unmount(take d, take server)
     let mut ev = csim_evidence(1)
@@ -267,10 +337,21 @@ fn test_csim_oracle_negative_d6_crashless(tasks: Tasks, c: Clock) -> Result[(), 
         return Error("negative control 5: expected one damaging write to s/j-1")
     }
     ev.seen = list.new()
-    let (tx2, rx2): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(
-        64)
-    let (d2, server2) = sim_disk_mount_tapped(tasks, c, take closed, std.sim.world.plan(17),
-        OC_ROOM, Some(take tx2))
+    let (
+        tx2,
+        rx2,
+    ): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(64)
+    let (
+        d2,
+        server2,
+    ) = sim_disk_mount_tapped(
+        tasks,
+        c,
+        take closed,
+        std.sim.world.plan(17),
+        OC_ROOM,
+        Some(take tx2),
+    )
     oc_get(d2, "s/j-1")?
     let _ = sim_disk_unmount(take d2, take server2)
     oc_drain(rx2, mut ev, 4)
@@ -279,35 +360,48 @@ fn test_csim_oracle_negative_d6_crashless(tasks: Tasks, c: Clock) -> Result[(), 
     }
     if csim_rollback_allowed(ev, 2, 3) {
         return Error(
-            "negative control 5: a damaged journal write with no crash before its read was excused as D6")
+            "negative control 5: a damaged journal write with no crash before its read was excused as D6",
+        )
     }
     // The same evidence once the driver notes a Db dropped without a clean
     // close after the write: a process crash, which is D6's crash.
     ev.crashes += 1
     if !csim_rollback_allowed(ev, 2, 3) {
         return Error(
-            "negative control 5: a synced damaged journal write, a process crash and a damaged read were not D6")
+            "negative control 5: a synced damaged journal write, a process crash and a damaged read were not D6",
+        )
     }
     Ok(())
 }
 
 // A complete reply-only commit leaves the sequence model at the previous prefix.
-fn seq_reply_frame(mut db: Db, seq: SeqTable[u64], name: StreamKey, request: RequestDigest,
-    wanted: u64, p: u64) -> Result[(), Error] waits {
+fn seq_reply_frame(
+    mut db: Db,
+    seq: SeqTable[u64],
+    name: StreamKey,
+    request: RequestDigest,
+    wanted: u64,
+    p: u64,
+) -> Result[(), Error] waits {
     let Admitted(take complete) = admit(mut db, name, p, request)? else {
         fail("could not admit the sequence request")
     }
     let plan = Plan(n_e: 1048576, s_e: 1048576, reply_max: 16, trace: None)
     let job = (copy_env(seq), p)
-    let served = serve(mut db, take complete, plan, job, fn(mut tx: Tx, env: (SeqTable[u64],
-        u64)) -> Result[Bytes, Bytes] {
-        let id = result.unwrap(put_next(mut tx, env.0, 90 + env.1))
-        if env.1 == 0 {
-            Error(types.key_word(id))
-        } else {
-            Ok(types.key_word(id))
-        }
-    })
+    let served = serve(
+        mut db,
+        take complete,
+        plan,
+        job,
+        fn(mut tx: Tx, env: (SeqTable[u64], u64)) -> Result[Bytes, Bytes] {
+            let id = result.unwrap(put_next(mut tx, env.0, 90 + env.1))
+            if env.1 == 0 {
+                Error(types.key_word(id))
+            } else {
+                Ok(types.key_word(id))
+            }
+        },
+    )
     let receipt = match take served {
         Ok(Kept(take reply)) if p == 0 => take reply,
         Ok(Committed(take reply)) if p == 1 => take reply,
@@ -319,8 +413,12 @@ fn seq_reply_frame(mut db: Db, seq: SeqTable[u64], name: StreamKey, request: Req
     durable(mut db, receipt.ticket)
 }
 
-fn seq_repeated_reply(mut db: Db, name: StreamKey, request: RequestDigest, wanted: u64) -> Result[
-    (), Error] waits {
+fn seq_repeated_reply(
+    mut db: Db,
+    name: StreamKey,
+    request: RequestDigest,
+    wanted: u64,
+) -> Result[(), Error] waits {
     match admit(mut db, name, 1, request)? {
         Duplicate(saved) if saved.reply == types.key_word(wanted) => Ok(()),
         _ => fail("recovery did not preserve the keyed allocation reply"),
@@ -329,16 +427,23 @@ fn seq_repeated_reply(mut db: Db, name: StreamKey, request: RequestDigest, wante
 
 fn seq_directory_prefix(tasks: Tasks, c: Clock, r: Random) -> Result[(), Error] waits {
     let options = journal_crash_options()
-    let (root, server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(3737),
-        CSIM_ROOM)
+    let (
+        root,
+        server,
+    ) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(3737), CSIM_ROOM)
     host.mkdir(root, "sequence") ?=> |problem| Io(problem)
     let dir = host.open_dir(root, "sequence") ?=> |problem| Io(problem)
     let mut db = open_directory(tasks, dir, c, r, options, JOURNAL_LAW_NAMED_END_CADENCE)?
     let fixture = seq_fixture(mut db, Migrate)?
     let mut model = seq_model()
     let main = main_branch(db)
-    let first = seq_model_commit(mut db, main, fixture.events, mut model,[SeqInsert(10), SeqInsert(
-        11), SeqRemove(1), SeqNoop])?
+    let first = seq_model_commit(
+        mut db,
+        main,
+        fixture.events,
+        mut model,
+        [SeqInsert(10), SeqInsert(11), SeqRemove(1), SeqNoop],
+    )?
     durable(mut db, first)?
     let _ = checkpoint(mut db)?
     close(take db)?
@@ -346,8 +451,13 @@ fn seq_directory_prefix(tasks: Tasks, c: Clock, r: Random) -> Result[(), Error] 
     let bound_tables = seq_fixture(mut reopened, Open)?
     let reopened_main = main_branch(reopened)
     seq_model_fixture(reader(reopened, 0)?, snapshot(reopened), bound_tables, model)?
-    let deleted = seq_model_commit(mut reopened, reopened_main, bound_tables.events, mut model,[
-        SeqInsert(12), SeqRemove(0), SeqRemove(2), SeqNoop])?
+    let deleted = seq_model_commit(
+        mut reopened,
+        reopened_main,
+        bound_tables.events,
+        mut model,
+        [SeqInsert(12), SeqRemove(0), SeqRemove(2), SeqNoop],
+    )?
     durable(mut reopened, deleted)?
     close(take reopened)?
     let mut second_open = open_directory(tasks, dir, c, r, options, JOURNAL_LAW_NAMED_END_CADENCE)?
@@ -361,15 +471,25 @@ fn seq_directory_prefix(tasks: Tasks, c: Clock, r: Random) -> Result[(), Error] 
     let second_main = main_branch(second_open)
     seq_reply_frame(mut second_open, second_tables.events, name, request, first_id, 1)?
     let _ = seq_model_apply(mut model, SeqInsert(91))
-    let removed = seq_model_commit(mut second_open, second_main, second_tables.events, mut model,[
-        SeqInsert(14), SeqRemove(4), SeqNoop, SeqNoop])?
+    let removed = seq_model_commit(
+        mut second_open,
+        second_main,
+        second_tables.events,
+        mut model,
+        [SeqInsert(14), SeqRemove(4), SeqNoop, SeqNoop],
+    )?
     durable(mut second_open, removed)?
     journal_law_await_end(second_open)?
     let mut family = followers()
     let plan = seq_follower_plan(Directory)?
     let service = follower_law_service(tasks, plan, 1)?
-    let replica = follower(mut family, follower_slot(follower_owner(service)?, plan)?,
-        log_authority(dir), c, options.expect)?
+    let replica = follower(
+        mut family,
+        follower_slot(follower_owner(service)?, plan)?,
+        log_authority(dir),
+        c,
+        options.expect,
+    )?
     let mut declarations = declare_follower(replica)
     let replica_tables = seq_bind_fixture(mut declarations)?
     seal_follower(replica, take declarations)?
@@ -411,17 +531,31 @@ fn seq_restore_case(tasks: Tasks, root: Dir, c: Clock, r: Random) -> Result[(), 
     durable(mut writer, first)?
     let interior = version(snapshot(writer))
     let mut latest: SeqModel = clone(model)
-    let later = seq_model_commit(mut writer, main, fixture.events, mut latest,[SeqRemove(0),
-        SeqInsert(82), SeqNoop, SeqNoop])?
+    let later = seq_model_commit(
+        mut writer,
+        main,
+        fixture.events,
+        mut latest,
+        [SeqRemove(0), SeqInsert(82), SeqNoop, SeqNoop],
+    )?
     durable(mut writer, later)?
     let attempt = exit_attempt(37)
-    let backup = begin_backup(mut writer, backup_dir, clone(attempt)) ?=> |_| Missing(
-        "sequence backup")
+    let backup = begin_backup(mut writer, backup_dir, clone(attempt))
+        ?=> |_| Missing("sequence backup")
     let _ = export_copy(take backup) ?=> |_| Missing("sequence backup copy")
     release_export(mut writer, attempt)
     close(take writer)?
-    let restored = restore_funded(tasks, backup_dir, target, c, r, options, Version(0, interior),
-        [7; 16]) ?=> |_| Missing("sequence interior restore")
+    let restored = restore_funded(
+        tasks,
+        backup_dir,
+        target,
+        c,
+        r,
+        options,
+        Version(0, interior),
+        [7; 16],
+    )
+        ?=> |_| Missing("sequence interior restore")
     if restored.point.version != interior {
         fail("restore chose a different sequence prefix")
     }

@@ -16,8 +16,19 @@ fn crc32(data: Bytes) -> u32 {
 }
 
 fn sha256(data: Bytes) -> u32 {
-    let mut hashes: Inline[u32, 8] =[0x6a09e667u32, 0xbb67ae85u32, 0x3c6ef372u32, 0xa54ff53au32,
-        0x510e527fu32, 0x9b05688cu32, 0x1f83d9abu32, 0x5be0cd19u32]
+    let mut hashes: Inline[
+        u32,
+        8,
+    ] = [
+        0x6a09e667u32,
+        0xbb67ae85u32,
+        0x3c6ef372u32,
+        0xa54ff53au32,
+        0x510e527fu32,
+        0x9b05688cu32,
+        0x1f83d9abu32,
+        0x5be0cd19u32,
+    ]
     let mut at: u64 = 0
     for b in data {
         let mut h = hashes[at % 8]
@@ -25,7 +36,7 @@ fn sha256(data: Bytes) -> u32 {
         hashes[at % 8] = int.wrapping_add(h, h << 10u32) ^ (h >> 6u32)
         at += 1
     }
-    let mut digest: Inline[u8, 32] =[0u8; 32]
+    let mut digest: Inline[u8, 32] = [0u8; 32]
     for i in 0u64 .. 8u64 {
         let h = hashes[i]
         digest[i * 4] = int.truncate(h >> 24u32)
@@ -40,8 +51,12 @@ fn sha256(data: Bytes) -> u32 {
     a | (b << 8u32) | (c << 16u32) | (d << 24u32)
 }
 
-pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: u64) -> Result[u32,
-    helper.Error] {
+pub fn dispatch(
+    config: helper.Settings,
+    name: String,
+    warmup: u64,
+    iterations: u64,
+) -> Result[u32, helper.Error] {
     let sha = name == "Hash::SHA256"
     if !sha && name != "Hash::CRC32" {
         return Error(UnknownTask)
@@ -58,18 +73,25 @@ pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: 
     }
     let mut total: u32 = 0
     for _ in 0 .. warmup + iterations {
-        total = int.wrapping_add(total, if sha {
-            sha256(data)
-        } else {
-            crc32(data)
-        })
+        total = int.wrapping_add(
+            total,
+            if sha {
+                sha256(data)
+            } else {
+                crc32(data)
+            },
+        )
     }
     Ok(total)
 }
 
 pub fn main(out: Stdout, d: Dir, argv: Args) -> Result[(), Exit] waits {
-    harness.main(out, d, argv, fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32,
-        helper.Error] {
-        dispatch(c, n, w, i)
-    })
+    harness.main(
+        out,
+        d,
+        argv,
+        fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32, helper.Error] {
+            dispatch(c, n, w, i)
+        },
+    )
 }

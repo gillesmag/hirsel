@@ -30,31 +30,35 @@ pub fn stream_refusal_text(reason: StreamRefusal) -> String {
         string.push_u64(mut message, format.STREAM_MAX_SLOTS)
         return take message
     }
-    string.from(match reason {
-        WeakLevels => "a host stream cannot serve a sim grant with a weak durability level",
-        Overlap => "the Place prefix and the host stream root overlap",
-        Bound(field) => match field {
-            MaxBatchBytes =>
-                "host.journal.batching.max_batch_bytes must fit the Place frame and batch envelope and be at most 2^32",
-            MaxSlots => "host.stream.max_slots is out of range",
-            MaxWaitMs => "host.journal.batching.max_wait_ms exceeds u64 nanoseconds",
-            PinTtlS => "host.stream.pin_ttl_s exceeds u64 nanoseconds",
-            MaxPins => "host.stream.max_pins is below 2",
-            HoldMs =>
-                "host.stream.hold_ms must cover four authority operations and fit four holds in u64 nanoseconds",
-            IdlePollMs => "host.stream.idle_poll_ms is outside 1 to hold_ms",
-            IndexEvery => "host.stream.index_every is 0",
-            SlotBytes =>
-                "host.stream.slot_bytes must fund 4,096 bytes or more and fit the complete reservation in u64",
+    string.from(
+        match reason {
+            WeakLevels => "a host stream cannot serve a sim grant with a weak durability level",
+            Overlap => "the Place prefix and the host stream root overlap",
+            Bound(field) => match field {
+                MaxBatchBytes =>
+                    "host.journal.batching.max_batch_bytes must fit the Place frame and batch envelope and be at most 2^32",
+                MaxSlots => "host.stream.max_slots is out of range",
+                MaxWaitMs => "host.journal.batching.max_wait_ms exceeds u64 nanoseconds",
+                PinTtlS => "host.stream.pin_ttl_s exceeds u64 nanoseconds",
+                MaxPins => "host.stream.max_pins is below 2",
+                HoldMs =>
+                    "host.stream.hold_ms must cover four authority operations and fit four holds in u64 nanoseconds",
+                IdlePollMs => "host.stream.idle_poll_ms is outside 1 to hold_ms",
+                IndexEvery => "host.stream.index_every is 0",
+                SlotBytes =>
+                    "host.stream.slot_bytes must fund 4,096 bytes or more and fit the complete reservation in u64",
+            },
         },
-    })
+    )
 }
 
 pub fn stream_latch_text(cause: StreamLatch) -> String {
-    string.from(match cause {
-        Superseded => "the Place's host stream was superseded by another incarnation",
-        Batch => "a host stream batch key holds bytes the stream did not write",
-        Register => "the host stream's register is missing, malformed or regressed",
-        Unreachable => "a host stream batch create ran out of its budget",
-    })
+    string.from(
+        match cause {
+            Superseded => "the Place's host stream was superseded by another incarnation",
+            Batch => "a host stream batch key holds bytes the stream did not write",
+            Register => "the host stream's register is missing, malformed or regressed",
+            Unreachable => "a host stream batch create ran out of its budget",
+        },
+    )
 }

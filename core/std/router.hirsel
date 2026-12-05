@@ -1,14 +1,24 @@
 pub type Route[S: send]: shareable + send {
-    handler: fn(http.Request, Region, mut http.Responder, S) -> Result[http.Outcome,
-        http.HandlerError] waits,
+    handler: fn(
+        http.Request,
+        Region,
+        mut http.Responder,
+        S,
+    ) -> Result[http.Outcome, http.HandlerError] waits,
     body_max: Option[u64],
     upgrade_bytes: Option[u64],
     stream_bytes: Option[u64],
     steps: Option[u64]
 }
 
-pub fn raw[S: send](handler: fn(http.Request, Region, mut http.Responder, S) -> Result[http.Outcome,
-    http.HandlerError] waits) -> Route[S] noalloc {
+pub fn raw[S: send](
+    handler: fn(
+        http.Request,
+        Region,
+        mut http.Responder,
+        S,
+    ) -> Result[http.Outcome, http.HandlerError] waits,
+) -> Route[S] noalloc {
     Route(handler, body_max: None, upgrade_bytes: None, stream_bytes: None, steps: None)
 }
 
@@ -78,16 +88,22 @@ pub fn handover_bounds[S: send](b: Builder[S]) -> (Option[u64], Option[u64]) noa
     let mut stream: Option[u64] = None
     for entry in b.entries {
         if let Some(n) = entry.route.upgrade_bytes {
-            upgrade = Some(order.max(match upgrade {
-                Some(m) => m,
-                None => 0u64
-            }, n))
+            upgrade = Some(order.max(
+                match upgrade {
+                    Some(m) => m,
+                    None => 0u64
+                },
+                n,
+            ))
         }
         if let Some(n) = entry.route.stream_bytes {
-            stream = Some(order.max(match stream {
-                Some(m) => m,
-                None => 0u64
-            }, n))
+            stream = Some(order.max(
+                match stream {
+                    Some(m) => m,
+                    None => 0u64
+                },
+                n,
+            ))
         }
     }
     (upgrade, stream)
@@ -219,14 +235,23 @@ fn parse(pattern: String) -> Result[Pattern, AddError] {
     Ok(Pattern(pieces: take pieces, tail: take tail))
 }
 
-pub fn add[S: send](mut b: Builder[S], method: String, pattern: String, take route: Route[S]) ->
-    Result[(), AddError] {
+pub fn add[S: send](
+    mut b: Builder[S],
+    method: String,
+    pattern: String,
+    take route: Route[S],
+) -> Result[(), AddError] {
     add_tagged(mut b, method, pattern, 0u64, take route)
 }
 
 /// Adds a route with an application tag read from the matched Request.
-pub fn add_tagged[S: send](mut b: Builder[S], method: String, pattern: String, tag: u64,
-    take route: Route[S]) -> Result[(), AddError] {
+pub fn add_tagged[S: send](
+    mut b: Builder[S],
+    method: String,
+    pattern: String,
+    tag: u64,
+    take route: Route[S],
+) -> Result[(), AddError] {
     add_with_finish(mut b, method, pattern, tag, take route, None)
 }
 
@@ -237,8 +262,14 @@ pub fn clear_tags[S: send](mut b: Builder[S]) noalloc {
     }
 }
 
-pub fn add_with_finish[S: send](mut b: Builder[S], method: String, pattern: String, tag: u64,
-    take route: Route[S], finished: Option[fn(S)]) -> Result[(), AddError] {
+pub fn add_with_finish[S: send](
+    mut b: Builder[S],
+    method: String,
+    pattern: String,
+    tag: u64,
+    take route: Route[S],
+    finished: Option[fn(S)],
+) -> Result[(), AddError] {
     let raw_bytes = string.as_bytes(method)
     if list.len(raw_bytes) == 0 {
         return Error(InvalidMethod)
@@ -249,18 +280,31 @@ pub fn add_with_finish[S: send](mut b: Builder[S], method: String, pattern: Stri
         }
     }
     let name = arc.new(RouteName(method: string.from(method), registered: string.from(pattern)))
-    let entry = Entry(name: take name, index: list.len(b.entries),
-        pattern: method_pattern(method, pattern)?, route: take route, tag: tag,
-        admission: RouteAdmission(requests_max: None, upgrades_max: None,
-            chunk_work: http.DEFAULT_CHUNK_WORK), finished: finished)
+    let entry = Entry(
+        name: take name,
+        index: list.len(b.entries),
+        pattern: method_pattern(method, pattern)?,
+        route: take route,
+        tag: tag,
+        admission: RouteAdmission(
+            requests_max: None,
+            upgrades_max: None,
+            chunk_work: http.DEFAULT_CHUNK_WORK,
+        ),
+        finished: finished,
+    )
     list.push(mut b.entries, take entry)
     Ok(())
 }
 
 /// Sets admission limits on an existing registration. None uses the server-wide
 /// limit alone; Some(0) refuses the corresponding work on this route.
-pub fn set_admission[S: send](mut b: Builder[S], method: String, pattern: String,
-    admission: RouteAdmission) -> bool noalloc {
+pub fn set_admission[S: send](
+    mut b: Builder[S],
+    method: String,
+    pattern: String,
+    admission: RouteAdmission,
+) -> bool noalloc {
     for i in 0u64 .. list.len(b.entries) {
         if b.entries[i].name.method == method && b.entries[i].name.registered == pattern {
             b.entries[i].admission = admission
@@ -375,8 +419,8 @@ pub fn build[S: send](take b: Builder[S]) -> Result[Router[S], RouteConflict] {
     let Builder(entries: take entries) = take b
     for i in 0u64 .. list.len(entries) {
         for j in 0u64 .. i {
-            if entries[i].name.method == entries[j].name.method && relationship(entries[i].pattern,
-                entries[j].pattern) == Conflict {
+            if entries[i].name.method == entries[j].name.method
+                && relationship(entries[i].pattern, entries[j].pattern) == Conflict {
                 return Error(RouteConflict())
             }
         }
@@ -390,14 +434,18 @@ pub fn build[S: send](take b: Builder[S]) -> Result[Router[S], RouteConflict] {
 
 fn index_route(mut index: RouteIndex, method: String, pattern: Pattern, key: u64) {
     let first = MethodRoutes(literals: map.new(), parameters: list.new())
-    map.update_or_insert(mut index.methods, string.into_bytes(string.from(method)), take first,
+    map.update_or_insert(
+        mut index.methods,
+        string.into_bytes(string.from(method)),
+        take first,
         scoped fn(mut routes: MethodRoutes) {
-        if let Some(take path) = literal_path(pattern) {
-            map.insert(mut routes.literals, take path, key)
-        } else {
-            list.push(mut routes.parameters, (key, clone(pattern)))
-        }
-    })
+            if let Some(take path) = literal_path(pattern) {
+                map.insert(mut routes.literals, take path, key)
+            } else {
+                list.push(mut routes.parameters, (key, clone(pattern)))
+            }
+        },
+    )
 }
 
 pub fn published_index(table: List[(String, String)]) -> Result[RouteIndex, AddError] {
@@ -437,8 +485,11 @@ pub fn registered_entry[S: send](r: Router[S], index: u64) -> View[Entry[S]] in 
     view r.entries[index]
 }
 
-pub fn select[S: send](r: Router[S], method: Bytes, path: List[String]) -> Option[View[Entry[
-    S]]] in r noalloc {
+pub fn select[S: send](
+    r: Router[S],
+    method: Bytes,
+    path: List[String],
+) -> Option[View[Entry[S]]] in r noalloc {
     let i = route_key(r.index, method, path)?
     list.get(r.entries, i)
 }

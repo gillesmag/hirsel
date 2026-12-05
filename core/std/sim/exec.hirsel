@@ -61,18 +61,29 @@ fn piped(s: Stdio, id: u64) -> u64 noalloc {
 
 fn at_eof(program: Program, state: Child) -> Option[Termination] noalloc {
     match program.exit {
-        Input(expected) => Some(Exited(if state.input_matches && state.input_at == list.len(
-            expected) {
-            0
-        } else {
-            1
-        })),
+        Input(
+            expected,
+        ) => Some(Exited(
+            if state.input_matches && state.input_at == list.len(expected) {
+                0
+            } else {
+                1
+            },
+        )),
         _ => state.status,
     }
 }
 
-fn start(program: Program, mut state: Child, stdin: Stdio, stdout: Stdio, stderr: Stdio, n: u64,
-    mut port: Served[ExecOp], take call: Call[ExecOp]) {
+fn start(
+    program: Program,
+    mut state: Child,
+    stdin: Stdio,
+    stdout: Stdio,
+    stderr: Stdio,
+    n: u64,
+    mut port: Served[ExecOp],
+    take call: Call[ExecOp],
+) {
     let name = string.as_bytes(program.name)
     if state.started || n != list.len(name) {
         let _ = answer(mut port, take call, Failed(Denied))
@@ -84,8 +95,16 @@ fn start(program: Program, mut state: Child, stdin: Stdio, stdout: Stdio, stderr
         let _ = answer(mut port, take call, Failed(Denied))
         return
     }
-    if answer(mut port, take call, Started(proc: 1, stdin: piped(stdin, 2), stdout: piped(stdout,
-        3), stderr: piped(stderr, 4))) {
+    if answer(
+        mut port,
+        take call,
+        Started(
+            proc: 1,
+            stdin: piped(stdin, 2),
+            stdout: piped(stdout, 3),
+            stderr: piped(stderr, 4),
+        ),
+    ) {
         state.started = true
         match program.exit {
             Immediate(code) => {
@@ -109,14 +128,25 @@ fn start(program: Program, mut state: Child, stdin: Stdio, stdout: Stdio, stderr
     }
 }
 
-fn transfer(source: Bytes, at: u64, max: u64, mut port: Served[ExecOp], mut call: Call[ExecOp]) ->
-    u64 {
+fn transfer(
+    source: Bytes,
+    at: u64,
+    max: u64,
+    mut port: Served[ExecOp],
+    mut call: Call[ExecOp],
+) -> u64 {
     let end = order.min(int.saturating_add(at, max), list.len(source))
     provide.fill(mut port, mut call, list.slice(source, at, end))
 }
 
-fn read_pipe(program: Program, mut state: Child, pipe: u64, max: u64, mut port: Served[ExecOp],
-    take call: Call[ExecOp]) -> Option[Call[ExecOp]] {
+fn read_pipe(
+    program: Program,
+    mut state: Child,
+    pipe: u64,
+    max: u64,
+    mut port: Served[ExecOp],
+    take call: Call[ExecOp],
+) -> Option[Call[ExecOp]] {
     let mut c = take call
     let staged = if pipe == 3 {
         transfer(program.stdout, state.out_at, max, mut port, mut c)
@@ -147,8 +177,13 @@ fn prefix_matches(expected: Bytes, at: u64, incoming: Bytes) -> bool noalloc {
     n <= list.len(expected) - at && list.slice(expected, at, at + n) == incoming
 }
 
-fn write_pipe(program: Program, mut state: Child, n: u64, mut port: Served[ExecOp], take call: Call[
-    ExecOp]) {
+fn write_pipe(
+    program: Program,
+    mut state: Child,
+    n: u64,
+    mut port: Served[ExecOp],
+    take call: Call[ExecOp],
+) {
     if let Some(_) = state.status {
         let _ = answer(mut port, take call, IoFailed(Reset))
         return
@@ -169,8 +204,15 @@ fn write_pipe(program: Program, mut state: Child, n: u64, mut port: Served[ExecO
     }
 }
 
-fn signal(program: Program, mut state: Child, time: Clock, mut report: Report, s: Signal,
-    mut port: Served[ExecOp], take call: Call[ExecOp]) {
+fn signal(
+    program: Program,
+    mut state: Child,
+    time: Clock,
+    mut report: Report,
+    s: Signal,
+    mut port: Served[ExecOp],
+    take call: Call[ExecOp],
+) {
     if !answer(mut port, take call, Done) {
         return
     }
@@ -217,18 +259,38 @@ fn signal(program: Program, mut state: Child, time: Clock, mut report: Report, s
 pub fn serve(take server: Server) -> Report waits {
     let Server(program: take program, time, port: take served) = take server
     let mut port = take served
-    let mut state = Child(started: false, status: None, writers_open: false, input_at: 0,
-        input_matches: true, out_at: 0, err_at: 0)
-    let mut report = Report(terms: 0, kills: 0, term_at: None, killed_at: None, observed_at: None,
-        released_at: None, stdout_bytes: 0, stderr_bytes: 0)
+    let mut state = Child(
+        started: false,
+        status: None,
+        writers_open: false,
+        input_at: 0,
+        input_matches: true,
+        out_at: 0,
+        err_at: 0,
+    )
+    let mut report = Report(
+        terms: 0,
+        kills: 0,
+        term_at: None,
+        killed_at: None,
+        observed_at: None,
+        released_at: None,
+        stdout_bytes: 0,
+        stderr_bytes: 0,
+    )
     let mut awaiting: Option[Call[ExecOp]] = None
     let mut out_read: Option[Call[ExecOp]] = None
     let mut err_read: Option[Call[ExecOp]] = None
     while let Some(take call) = provide.next(mut port) {
         match provide.exec_op(call) {
-            Spawn(program: n, io: Streams(stdin: stdin, stdout: stdout, stderr: stderr), args: _,
-                env: _, dir: _, path: _) => start(program, mut state, stdin, stdout, stderr, n,
-                mut port, take call),
+            Spawn(
+                program: n,
+                io: Streams(stdin: stdin, stdout: stdout, stderr: stderr),
+                args: _,
+                env: _,
+                dir: _,
+                path: _,
+            ) => start(program, mut state, stdin, stdout, stderr, n, mut port, take call),
             Spawn(io: Terminal(size: _), ..) => {
                 let _ = answer(mut port, take call, Failed(Denied))
             },
@@ -238,8 +300,10 @@ pub fn serve(take server: Server) -> Report waits {
             Resize(..) => {
                 let _ = answer(mut port, take call, Failed(Other(25)))
             },
-            Signal(proc: _, signal: s) => signal(program, mut state, time, mut report, s, mut port,
-                take call),
+            Signal(
+                proc: _,
+                signal: s,
+            ) => signal(program, mut state, time, mut report, s, mut port, take call),
             Recv(pipe: pipe, max: max, room: _) => {
                 let pending = read_pipe(program, mut state, pipe, max, mut port, take call)
                 if pipe == 3 {
@@ -248,8 +312,11 @@ pub fn serve(take server: Server) -> Report waits {
                     err_read = take pending
                 }
             },
-            Send(pipe: _, prefix: prefix, tail: tail) => write_pipe(program, mut state, prefix +
-                tail, mut port, take call),
+            Send(
+                pipe: _,
+                prefix: prefix,
+                tail: tail,
+            ) => write_pipe(program, mut state, prefix + tail, mut port, take call),
             Released(id: id, part: part) => {
                 let _ = take call
                 match (id, part) {

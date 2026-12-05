@@ -49,47 +49,70 @@ pub type HeadDesk: send {
 
 /// The desk state of a head that serves no desk: every frame is refused `Busy`.
 pub fn no_desk() -> HeadDesk {
-    HeadDesk(pins: store.desk_pins_none(), timeline: store.desk_timeline_disabled(),
-        most: store.DeskBounds(rows_max: 1, read_bytes_max: 1))
+    HeadDesk(
+        pins: store.desk_pins_none(),
+        timeline: store.desk_timeline_disabled(),
+        most: store.DeskBounds(rows_max: 1, read_bytes_max: 1),
+    )
 }
 
 /// The desk state of a production head on db under `policy`: zero timeline retained.
 pub fn head_desk_of(policy: operator.DeskPolicy, db: store.Db) -> HeadDesk {
-    HeadDesk(pins: store.desk_pins(policy.pins_max, policy.lease_ns, policy.pin_ns, db),
+    HeadDesk(
+        pins: store.desk_pins(policy.pins_max, policy.lease_ns, policy.pin_ns, db),
         timeline: store.desk_timeline_disabled(),
-        most: store.DeskBounds(rows_max: policy.rows_max, read_bytes_max: policy.read_bytes_max))
+        most: store.DeskBounds(rows_max: policy.rows_max, read_bytes_max: policy.read_bytes_max),
+    )
 }
 
 /// The desk state of a `hirsel dev` head with a bounded session timeline.
 pub fn head_desk_dev(policy: operator.DeskPolicy, db: store.Db, timeline_bytes: u64) -> HeadDesk {
     let mut tl = store.desk_timeline(timeline_bytes)
     store.desk_timeline_record(mut tl, db)
-    HeadDesk(pins: store.desk_pins(policy.pins_max, policy.lease_ns, policy.pin_ns, db),
+    HeadDesk(
+        pins: store.desk_pins(policy.pins_max, policy.lease_ns, policy.pin_ns, db),
         timeline: take tl,
-        most: store.DeskBounds(rows_max: policy.rows_max, read_bytes_max: policy.read_bytes_max))
+        most: store.DeskBounds(rows_max: policy.rows_max, read_bytes_max: policy.read_bytes_max),
+    )
 }
 
 // The head's part: a Reader, then the lease. Pin 0 pins the head (or a retained dev
 // timeline snapshot for historical targets) between two writes.
-fn head_desk[G: send, H: shareable + inert + send](mut head: Head[G, H], pin: u64,
-    target: store.DeskTarget) -> Result[DeskGrant, store.desk_frame.Refusal] waits {
+fn head_desk[G: send, H: shareable + inert + send](
+    mut head: Head[G, H],
+    pin: u64,
+    target: store.DeskTarget,
+) -> Result[DeskGrant, store.desk_frame.Refusal] waits {
     store.desk_timeline_record(mut head.desk.timeline, head.db)
     let reader = match store.reader(head.db, store.READER_PIN_MIN) {
         Ok(take r) => take r,
         Error(e) => return Error(Store(store.refusal_name(e))),
     }
-    let (number, at) = store.desk_lease_target(mut head.desk.pins, head.desk.timeline, head.db, pin,
-        target)?
+    let (
+        number,
+        at,
+    ) = store.desk_lease_target(mut head.desk.pins, head.desk.timeline, head.db, pin, target)?
     Ok(DeskGrant(pin: number, reader: take reader, at: take at, most: head.desk.most))
 }
 
-fn host_desk(head: Sender[HeadInput], ask: u64, asker: DeskAsker, pin: u64, frame: Bytes) ->
-    HostReply waits {
+fn host_desk(
+    head: Sender[HeadInput],
+    ask: u64,
+    asker: DeskAsker,
+    pin: u64,
+    frame: Bytes,
+) -> HostReply waits {
     host_desk_at(head, ask, asker, pin, DeskLatest, frame)
 }
 
-fn host_desk_at(head: Sender[HeadInput], ask: u64, asker: DeskAsker, pin: u64,
-    target: store.DeskTarget, frame: Bytes) -> HostReply waits {
+fn host_desk_at(
+    head: Sender[HeadInput],
+    ask: u64,
+    asker: DeskAsker,
+    pin: u64,
+    target: store.DeskTarget,
+    frame: Bytes,
+) -> HostReply waits {
     let (leased_pin, reply, note) = desk_frame_at(head, asker, pin, target, frame)
     let codec: std.codec.Codec[store.desk_frame.Reply] = std.codec.of()
     let mut body: Bytes = list.new()
@@ -109,9 +132,12 @@ pub fn desk_set_timeline(head: Sender[HeadInput], timeline_bytes: u64) -> () wai
 
 /// Returns `(entries, retained_bytes, budget)` of the head's dev timeline.
 pub fn desk_timeline_stats(head: Sender[HeadInput]) -> Option[(u64, u64, u64)] waits {
-    host_head(head, scoped fn(take answer: Sender[(u64, u64, u64)]) -> Result[HeadInput, Capacity] {
-        Ok(DeskTimelineStats(take answer))
-    })
+    host_head(
+        head,
+        scoped fn(take answer: Sender[(u64, u64, u64)]) -> Result[HeadInput, Capacity] {
+            Ok(DeskTimelineStats(take answer))
+        },
+    )
 }
 
 fn desk_note(request: store.desk_frame.Request) -> DeskNote {
@@ -131,26 +157,42 @@ fn desk_note(request: store.desk_frame.Request) -> DeskNote {
     DeskNote(collection: take named, plan: plan, rows: 0, read_bytes: 0, refused: false)
 }
 
-fn desk_refused(take note: DeskNote, take why: store.desk_frame.Refusal) -> (u64,
-    store.desk_frame.Reply, DeskNote) {
+fn desk_refused(
+    take note: DeskNote,
+    take why: store.desk_frame.Refusal,
+) -> (u64, store.desk_frame.Reply, DeskNote) {
     let mut noted = take note
     noted.refused = true
     (0, Refused(take why), take noted)
 }
 
 /// Answers one desk frame from `asker` at the latest head snapshot.
-pub fn desk_frame(head: Sender[HeadInput], asker: DeskAsker, pin: u64, frame: Bytes) -> (u64,
-    store.desk_frame.Reply, DeskNote) waits {
+pub fn desk_frame(
+    head: Sender[HeadInput],
+    asker: DeskAsker,
+    pin: u64,
+    frame: Bytes,
+) -> (u64, store.desk_frame.Reply, DeskNote) waits {
     desk_frame_at(head, asker, pin, DeskLatest, frame)
 }
 
 /// Answers one desk frame from `asker` at `target`: the pin it was answered at (0 when it
 /// was refused without one), the reply and the note. The asker is checked before anything
 /// else, so a frame from any asker but the operator takes no pin and renews no lease.
-pub fn desk_frame_at(head: Sender[HeadInput], asker: DeskAsker, pin: u64, target: store.DeskTarget,
-    frame: Bytes) -> (u64, store.desk_frame.Reply, DeskNote) waits {
-    let unread = DeskNote(collection: string.new(), plan: NoPlan, rows: 0, read_bytes: 0,
-        refused: false)
+pub fn desk_frame_at(
+    head: Sender[HeadInput],
+    asker: DeskAsker,
+    pin: u64,
+    target: store.DeskTarget,
+    frame: Bytes,
+) -> (u64, store.desk_frame.Reply, DeskNote) waits {
+    let unread = DeskNote(
+        collection: string.new(),
+        plan: NoPlan,
+        rows: 0,
+        read_bytes: 0,
+        refused: false,
+    )
     if let DeskCaller(_) = asker {
         return desk_refused(take unread, Denied)
     }
@@ -159,10 +201,14 @@ pub fn desk_frame_at(head: Sender[HeadInput], asker: DeskAsker, pin: u64, target
         Error(_) => return desk_refused(take unread, Malformed),
     }
     let mut note = desk_note(request)
-    let leased = host_head(head, scoped fn(take answer: Sender[Result[DeskGrant,
-        store.desk_frame.Refusal]]) -> Result[HeadInput, Capacity] {
-        Ok(DeskCommand(pin, target, take answer))
-    })
+    let leased = host_head(
+        head,
+        scoped fn(
+            take answer: Sender[Result[DeskGrant, store.desk_frame.Refusal]],
+        ) -> Result[HeadInput, Capacity] {
+            Ok(DeskCommand(pin, target, take answer))
+        },
+    )
     let DeskGrant(pin: leased_pin, reader: take reader, at: take at, most) = match take leased {
         Some(Ok(take grant)) => take grant,
         Some(Error(take why)) => return desk_refused(take note, take why),
@@ -191,16 +237,22 @@ pub fn desk_frame_at(head: Sender[HeadInput], asker: DeskAsker, pin: u64, target
         Paged(rows, ..) => {
             note.rows = list.len(rows)
             for row in rows {
-                note.read_bytes = int.saturating_add(note.read_bytes,
-                    list.len(row.key) + list.len(row.value))
+                note
+                    .read_bytes = int.saturating_add(
+                    note.read_bytes,
+                    list.len(row.key) + list.len(row.value),
+                )
             }
         },
         Changed(changes, ..) => {
             note.rows = list.len(changes)
             for change in changes {
                 if let Upserted(key, value) = change {
-                    note.read_bytes = int.saturating_add(note.read_bytes,
-                        list.len(key) + list.len(value))
+                    note
+                        .read_bytes = int.saturating_add(
+                        note.read_bytes,
+                        list.len(key) + list.len(value),
+                    )
                 }
             }
         },

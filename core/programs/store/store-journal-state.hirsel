@@ -22,8 +22,14 @@ pub type QueueAccounting {
 }
 
 pub fn queue_accounting(uncovered: u64) -> QueueAccounting {
-    QueueAccounting(journaled: 0, inflight: 0, uncovered: uncovered, since_cut: 0, acked_bytes: 0,
-        poison: None)
+    QueueAccounting(
+        journaled: 0,
+        inflight: 0,
+        uncovered: uncovered,
+        since_cut: 0,
+        acked_bytes: 0,
+        poison: None,
+    )
 }
 
 pub opaque type RecordRetention {
@@ -72,17 +78,31 @@ pub fn dir_journal_channels() -> Result[DirJournalChannels, Capacity] {
     // At most one group in the Log Unit, one capped group and one oversized
     // frame from this call, followed by a failure. The head polls before admission.
     let (acks, received): (core.Client[DirAck], Inbox[DirAck]) = conn.new(4, bytes 0)?
-    let (ready, waiting): (core.Client[Result[core.Client[DirJournalMsg], types.Failure]], Inbox[
-        Result[core.Client[DirJournalMsg], types.Failure]]) = conn.new(1, bytes 0)?
-    let (written_send, written_receive): (core.Client[WriteNotice], Inbox[WriteNotice]) = conn.new(
-        2, bytes 0)?
+    let (
+        ready,
+        waiting,
+    ): (
+        core.Client[Result[core.Client[DirJournalMsg], types.Failure]],
+        Inbox[Result[core.Client[DirJournalMsg], types.Failure]],
+    ) = conn.new(1, bytes 0)?
+    let (
+        written_send,
+        written_receive,
+    ): (core.Client[WriteNotice], Inbox[WriteNotice]) = conn.new(2, bytes 0)?
     let (synced_send, synced_receive): (core.Client[()], Inbox[()]) = conn.new(1, bytes 0)?
     let (returned_send, returned_receive): (core.Client[()], Inbox[()]) = conn.new(1, bytes 0)?
-    Ok(DirJournalChannels(acks: take acks, received: take received, ready: take ready,
-        waiting: take waiting, written_send: take written_send,
-        written_receive: take written_receive, synced_send: take synced_send,
-        synced_receive: take synced_receive, returned_send: take returned_send,
-        returned_receive: take returned_receive))
+    Ok(DirJournalChannels(
+        acks: take acks,
+        received: take received,
+        ready: take ready,
+        waiting: take waiting,
+        written_send: take written_send,
+        written_receive: take written_receive,
+        synced_send: take synced_send,
+        synced_receive: take synced_receive,
+        returned_send: take returned_send,
+        returned_receive: take returned_receive,
+    ))
 }
 
 pub type DirJournalStart {
@@ -92,28 +112,60 @@ pub type DirJournalStart {
     uncovered: u64
 }
 
-pub fn start_directory(tasks: Tasks, d: Dir, c: Clock, id: types.StoreKey, group_bytes: u32,
-    cadence: JournalCadence, zero_extension: bool, poll_ns: u64, take start: DirJournalStart) ->
-    Result[DirJournalState, types.Failure] waits {
+pub fn start_directory(
+    tasks: Tasks,
+    d: Dir,
+    c: Clock,
+    id: types.StoreKey,
+    group_bytes: u32,
+    cadence: JournalCadence,
+    zero_extension: bool,
+    poll_ns: u64,
+    take start: DirJournalStart,
+) -> Result[DirJournalState, types.Failure] waits {
     let DirJournalStart(lock: take lock, seq, prev_end, uncovered) = take start
-    let channels = manifest.disk_allocation(scoped fn() -> Result[DirJournalChannels,
-        types.Failure] {
-        types.capacity(dir_journal_channels())
-    })?
-    let DirJournalChannels(acks: take journal_acks, received: take journal_received,
-        ready: take ready, waiting: take waiting, written_send: take written_send,
-        written_receive: take written_receive, synced_send: take synced_send,
-        synced_receive: take synced_receive, returned_send: take returned_send,
-        returned_receive: take returned_receive) = take channels
-    let cells = manifest.disk_allocation(scoped fn() -> Result[(core.Cell[Bytes], core.Cell[bool],
-        core.Cell[GroupMark]), types.Failure] {
-        Ok(group_head_cells(group_bytes))
-    })?
+    let channels = manifest.disk_allocation(
+        scoped fn() -> Result[DirJournalChannels, types.Failure] {
+            types.capacity(dir_journal_channels())
+        },
+    )?
+    let DirJournalChannels(
+        acks: take journal_acks,
+        received: take journal_received,
+        ready: take ready,
+        waiting: take waiting,
+        written_send: take written_send,
+        written_receive: take written_receive,
+        synced_send: take synced_send,
+        synced_receive: take synced_receive,
+        returned_send: take returned_send,
+        returned_receive: take returned_receive,
+    ) = take channels
+    let cells = manifest.disk_allocation(
+        scoped fn() -> Result[
+            (core.Cell[Bytes], core.Cell[bool], core.Cell[GroupMark]),
+            types.Failure,
+        ] {
+            Ok(group_head_cells(group_bytes))
+        },
+    )?
     let group = group_head_from_cells(group_bytes, take cells, take returned_receive)
-    let input = LogUnitStart(d: d, clock: c, store: id, seq: seq, prev_end: prev_end,
-        poll_ns: poll_ns, group_bytes: group_bytes, cadence: cadence,
-        zero_extension: zero_extension, acks: take journal_acks, ready: take ready,
-        written: conn.client(written_send), synced: take synced_send, returned: take returned_send)
+    let input = LogUnitStart(
+        d: d,
+        clock: c,
+        store: id,
+        seq: seq,
+        prev_end: prev_end,
+        poll_ns: poll_ns,
+        group_bytes: group_bytes,
+        cadence: cadence,
+        zero_extension: zero_extension,
+        acks: take journal_acks,
+        ready: take ready,
+        written: conn.client(written_send),
+        synced: take synced_send,
+        returned: take returned_send,
+    )
     let grant = log_unit_grant(int.widen(group_bytes))
     let writer = match task.spawn_unit(tasks, bytes grant, take input, log_unit_worker) {
         Ok(take running) => take running,
@@ -130,10 +182,22 @@ pub fn start_directory(tasks: Tasks, d: Dir, c: Clock, id: types.StoreKey, group
             return Error(Poisoned(Closed))
         },
     }
-    Ok(DirJournalState(poll_ns, lock: take lock, d: d, file_seq: seq, file_end: 72,
-        group: take group, head_managed: false, journal: take frames, acks: take journal_received,
-        accounting: queue_accounting(uncovered), written: take written_receive,
-        written_send: take written_send, synced: Some(take synced_receive), writer: take writer))
+    Ok(DirJournalState(
+        poll_ns,
+        lock: take lock,
+        d: d,
+        file_seq: seq,
+        file_end: 72,
+        group: take group,
+        head_managed: false,
+        journal: take frames,
+        acks: take journal_received,
+        accounting: queue_accounting(uncovered),
+        written: take written_receive,
+        written_send: take written_send,
+        synced: Some(take synced_receive),
+        writer: take writer,
+    ))
 }
 
 pub fn directory(state: DirJournalState) -> Dir {
@@ -161,8 +225,10 @@ pub fn dir_accounting(state: DirJournalState) -> View[QueueAccounting] in state 
     view state.accounting
 }
 
-pub fn edit_accounting[R](mut state: DirJournalState, edit: scoped fn(mut QueueAccounting) -> R) ->
-    R {
+pub fn edit_accounting[R](
+    mut state: DirJournalState,
+    edit: scoped fn(mut QueueAccounting) -> R,
+) -> R {
     edit(mut state.accounting)
 }
 
@@ -183,8 +249,11 @@ pub fn draft_group(state: DirJournalState) -> View[GroupHead] in state {
     view state.group
 }
 
-pub fn queue_frame(state: DirJournalState, take frame: format.DraftFrame, number: u64) -> Result[(),
-    types.Failure] waits {
+pub fn queue_frame(
+    state: DirJournalState,
+    take frame: format.DraftFrame,
+    number: u64,
+) -> Result[(), types.Failure] waits {
     let size = format.frame_length(frame)
     match take frame {
         InGroup(n) => publish_frame(state.group, state.journal, n, number)?,
@@ -199,8 +268,10 @@ pub fn queue_frame(state: DirJournalState, take frame: format.DraftFrame, number
     Ok(())
 }
 
-pub fn set_zero_extension(state: DirJournalState, enabled: bool) -> Result[(),
-    types.Failure] waits {
+pub fn set_zero_extension(
+    state: DirJournalState,
+    enabled: bool,
+) -> Result[(), types.Failure] waits {
     match conn.send(state.journal, ZeroExtension(enabled)) {
         Ok(()) => Ok(()),
         Error(_) => Error(Poisoned(Closed)),
@@ -211,8 +282,10 @@ pub fn dir_sender(state: DirJournalState) -> View[core.Client[DirJournalMsg]] in
     view state.journal
 }
 
-pub fn replace_sender(mut state: DirJournalState, take sender: core.Client[DirJournalMsg]) ->
-    core.Client[DirJournalMsg] {
+pub fn replace_sender(
+    mut state: DirJournalState,
+    take sender: core.Client[DirJournalMsg],
+) -> core.Client[DirJournalMsg] {
     replace(mut state.journal, take sender)
 }
 
@@ -232,8 +305,11 @@ pub fn dir_sync_notices(mut state: DirJournalState) -> Option[Inbox[()]] {
     replace(mut state.synced, None)
 }
 
-pub fn rotate(mut state: DirJournalState, seq: u64, previous: u64) -> Result[bool,
-    types.Failure] waits {
+pub fn rotate(
+    mut state: DirJournalState,
+    seq: u64,
+    previous: u64,
+) -> Result[bool, types.Failure] waits {
     submit_group(state, true)?
     if let Error(_) = conn.send(state.journal, Rotate(seq, previous)) {
         return Ok(true)
@@ -249,28 +325,46 @@ pub fn rotate(mut state: DirJournalState, seq: u64, previous: u64) -> Result[boo
 }
 
 pub fn rotate_bg_pair() -> Result[(core.Client[WriteNotice], Inbox[WriteNotice]), types.Failure] {
-    manifest.disk_allocation(scoped fn() -> Result[(core.Client[WriteNotice], Inbox[WriteNotice]),
-        types.Failure] {
-        let made: Result[(core.Client[WriteNotice], Inbox[WriteNotice]), Capacity] = conn.new(1,
-            bytes 0)
-        types.capacity(take made)
-    })
+    manifest.disk_allocation(
+        scoped fn() -> Result[(core.Client[WriteNotice], Inbox[WriteNotice]), types.Failure] {
+            let made: Result[
+                (core.Client[WriteNotice], Inbox[WriteNotice]),
+                Capacity,
+            ] = conn.new(1, bytes 0)
+            types.capacity(take made)
+        },
+    )
 }
 
-pub fn rotate_bg_send(mut state: DirJournalState, seq: u64, previous: u64, take reply: core.Client[
-    WriteNotice]) -> Result[bool, types.Failure] waits {
+pub fn rotate_bg_send(
+    mut state: DirJournalState,
+    seq: u64,
+    previous: u64,
+    take reply: core.Client[WriteNotice],
+) -> Result[bool, types.Failure] waits {
     submit_group(state, true)?
-    Ok(match conn.send(state.journal, RotateBg(seq, previous, take reply)) {
-        Ok(()) => false,
-        Error(_) => true,
-    })
+    Ok(
+        match conn.send(state.journal, RotateBg(seq, previous, take reply)) {
+            Ok(()) => false,
+            Error(_) => true,
+        },
+    )
 }
 
-pub fn close_directory(take state: DirJournalState, take prior: Option[types.Failure]) -> Result[(),
-    types.Failure] waits {
-    let DirJournalState(lock: take lock, journal: take frames, acks: take acknowledgements,
-        accounting: take accounting, writer: take writer, written: take notices,
-        written_send: take notice_to, ..) = take state
+pub fn close_directory(
+    take state: DirJournalState,
+    take prior: Option[types.Failure],
+) -> Result[(), types.Failure] waits {
+    let DirJournalState(
+        lock: take lock,
+        journal: take frames,
+        acks: take acknowledgements,
+        accounting: take accounting,
+        writer: take writer,
+        written: take notices,
+        written_send: take notice_to,
+        ..,
+    ) = take state
     drop(take frames)
     // Nobody reads notices after close, so release them before draining and
     // joining: a terminal notice can then never wait on a full inbox.

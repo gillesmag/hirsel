@@ -14,8 +14,10 @@ fn own_payload_projects_and_clones() -> bool {
     let variable = LayoutVariable("beta")
     match copied {
         LayoutAssignment(name, copied_box) => {
-            if string.byte_len(name) != 5 || !copied_box.flag || copied_box.count != 42 ||
-                copied_box.code != 3 {
+            if string.byte_len(name) != 5
+                || !copied_box.flag
+                || copied_box.count != 42
+                || copied_box.code != 3 {
                 return false
             }
         },

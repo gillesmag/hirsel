@@ -179,8 +179,13 @@ fn serve_journal(take seed: JournalServer) -> () waits {
         let Ok(take ask) = std.codec.decode(rx, raw) else {
             return
         }
-        let (reply_tx, reply_rx): (Sender[platform.journal_wire.Answer], Receiver[
-            platform.journal_wire.Answer]) = channel.new(1u64)
+        let (
+            reply_tx,
+            reply_rx,
+        ): (
+            Sender[platform.journal_wire.Answer],
+            Receiver[platform.journal_wire.Answer],
+        ) = channel.new(1u64)
         if let Error(_) = channel.send(to, JournalAsked(session, take ask, take reply_tx)) {
             return
         }
@@ -285,8 +290,12 @@ fn queue_answer(mut c: Conn, reply: operator.Answer, reply_bytes: u64) -> bool {
 
 // A terminal answer closes the connection after the writer drains. A connection that
 // exceeds its byte budget is detached without blocking the host on its socket.
-fn answer(mut h: platform.Host, mut conns: Map[u64, Conn], mono_ns: u64, reply_bytes: u64) -> List[
-    launcher.Request] waits {
+fn answer(
+    mut h: platform.Host,
+    mut conns: Map[u64, Conn],
+    mono_ns: u64,
+    reply_bytes: u64,
+) -> List[launcher.Request] waits {
     let mut out: List[launcher.Request] = list.new()
     for sent in platform.outgoing(mut h, mono_ns) {
         let Some(take c) = map.remove(mut conns, sent.conn) else {
@@ -365,8 +374,14 @@ fn attach_archive_inspector(mut h: platform.Host, clock: Clock) {
     }
 }
 
-pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Result[(),
-    Exit] waits {
+pub fn main(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    argv: Args,
+) -> Result[(), Exit] waits {
     let Some(root) = args.get(argv, 0u64) else {
         return Error(Exit(status: 64u8))
     }
@@ -384,27 +399,58 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
     let Some(operator_path) = args.get(argv, 4u64) else {
         return Error(Exit(status: 64u8))
     }
-    let config = platform.Settings(max_places: Some(number(argv, 2)?),
-        idle_ms: Some(number(argv, 3)?), operator: Some(platform.OperatorSettings(
-        admission_ms: Some(number(argv, 5)?), cutover_pause_ms: Some(number(argv, 6)?),
-        source_bytes: Some(number(argv, 7)?), manifest_bytes: Some(number(argv, 8)?),
-        diagnostics_bytes: Some(number(argv, 9)?), reply_bytes: Some(number(argv, 10)?),
-        workload_page: Some(number(argv, 16)?), event_retention: Some(number(argv, 17)?),
-        event_page: Some(number(argv, 18)?))), evolve: Some(platform.EvolveSettings(
-        pause_rows: Some(number(argv, 39)?), rounds: Some(number(argv, 40)?))), restart: Some(
-        platform.RestartSettings(backoff_first: Some(number(argv, 11)?),
-        max: Some(number(argv, 12)?), healthy_reset: Some(number(argv, 13)?))), gc: Some(
-        platform.GcSettings(interval: Some(number(argv, 14)?),
-        publication_grace: Some(number(argv, 15)?))), places: Some(platform.PlacesSettings(
-        key_bytes: Some(number(argv, 19)?), seed_bytes: Some(number(argv, 20)?),
-        image_bytes: Some(number(argv, 27)?), publish: Some(platform.PlacesPublishSettings(
-        cpu_seconds: Some(number(argv, 22)?), memory_bytes: Some(number(argv, 23)?),
-        wall_ms: Some(number(argv, 24)?), slots: Some(number(argv, 26)?))))),
-        edge_keks: Some(number(argv, 21)?), fleet: Some(platform.FleetSettings(
-        listen: fleet_listen(argv, 25), bucket_credential: fleet_listen(argv, 30))))
+    let config = platform.Settings(
+        max_places: Some(number(argv, 2)?),
+        idle_ms: Some(number(argv, 3)?),
+        operator: Some(platform.OperatorSettings(
+            admission_ms: Some(number(argv, 5)?),
+            cutover_pause_ms: Some(number(argv, 6)?),
+            source_bytes: Some(number(argv, 7)?),
+            manifest_bytes: Some(number(argv, 8)?),
+            diagnostics_bytes: Some(number(argv, 9)?),
+            reply_bytes: Some(number(argv, 10)?),
+            workload_page: Some(number(argv, 16)?),
+            event_retention: Some(number(argv, 17)?),
+            event_page: Some(number(argv, 18)?),
+        )),
+        evolve: Some(platform.EvolveSettings(
+            pause_rows: Some(number(argv, 39)?),
+            rounds: Some(number(argv, 40)?),
+        )),
+        restart: Some(platform.RestartSettings(
+            backoff_first: Some(number(argv, 11)?),
+            max: Some(number(argv, 12)?),
+            healthy_reset: Some(number(argv, 13)?),
+        )),
+        gc: Some(platform.GcSettings(
+            interval: Some(number(argv, 14)?),
+            publication_grace: Some(number(argv, 15)?),
+        )),
+        places: Some(platform.PlacesSettings(
+            key_bytes: Some(number(argv, 19)?),
+            seed_bytes: Some(number(argv, 20)?),
+            image_bytes: Some(number(argv, 27)?),
+            publish: Some(platform.PlacesPublishSettings(
+                cpu_seconds: Some(number(argv, 22)?),
+                memory_bytes: Some(number(argv, 23)?),
+                wall_ms: Some(number(argv, 24)?),
+                slots: Some(number(argv, 26)?),
+            )),
+        )),
+        edge_keks: Some(number(argv, 21)?),
+        fleet: Some(platform.FleetSettings(
+            listen: fleet_listen(argv, 25),
+            bucket_credential: fleet_listen(argv, 30),
+        )),
+    )
     let policy = platform.resolve(config) ?=> |_| Exit(status: 64u8)
-    let db = match store.open(tasks, d, c, r,
-        store.writer_opening(Directory, 2147483648u64, store.default_settings())) {
+    let db = match store.open(
+        tasks,
+        d,
+        c,
+        r,
+        store.writer_opening(Directory, 2147483648u64, store.default_settings()),
+    ) {
         Ok(take db) => take db,
         Error(_) => return Error(Exit(status: 74u8))
     }
@@ -433,11 +479,19 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
         Some(mode) if mode == "streamed" => true,
         _ => false,
     }
-    let bounds = operator.Bounds(recipe_bytes: number(argv, 31)?, closure_objects: number(argv,
-        32)?, object_bytes: number(argv, 33)?, decoded_bytes: number(argv, 34)?,
-        members: number(argv, 35)?, edges: number(argv, 36)?, source_bytes: number(argv, 7)?,
-        manifest_bytes: number(argv, 8)?, reply_bytes: number(argv, 10)?,
-        state: string.from(state_dir), target: string.from(target))
+    let bounds = operator.Bounds(
+        recipe_bytes: number(argv, 31)?,
+        closure_objects: number(argv, 32)?,
+        object_bytes: number(argv, 33)?,
+        decoded_bytes: number(argv, 34)?,
+        members: number(argv, 35)?,
+        edges: number(argv, 36)?,
+        source_bytes: number(argv, 7)?,
+        manifest_bytes: number(argv, 8)?,
+        reply_bytes: number(argv, 10)?,
+        state: string.from(state_dir),
+        target: string.from(target),
+    )
     let socket = match host.connect_unix(n, root, path, Never) {
         Ok(take s) => take s,
         Error(_) => return Error(Exit(status: 75u8))
@@ -449,8 +503,12 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
     let (take input, take output) = net.split(take socket)
     let mut w = take output
     let (to, from): (Sender[platform.Input], Receiver[platform.Input]) = channel.new(64u64)
-    let reading = task.spawn(tasks, bytes 33554432u64,
-        Reader(input: take input, to: channel.sender(to)), read_events)
+    let reading = task.spawn(
+        tasks,
+        bytes 33554432u64,
+        Reader(input: take input, to: channel.sender(to)),
+        read_events,
+    )
     // The Fleet link endpoint's own listener, bound after the operator's.
     let link_listener = match host.listen_unix(n, root, LINK_SOCKET, 16u16) {
         Ok(take l) => take l,
@@ -461,19 +519,33 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
             Ok(take l) => take l,
             Error(_) => return Error(Exit(status: 74u8))
         }
-        Some(task.spawn(tasks, bytes 1048576u64,
+        Some(task.spawn(
+            tasks,
+            bytes 1048576u64,
             JournalAccepter(listener: take journal_listener, to: channel.sender(to)),
-            accept_journal))
+            accept_journal,
+        ))
     } else {
         None
     }
-    let accepting = task.spawn(tasks, bytes 1048576u64,
-        Accepter(listener: take listener, link: false, to: channel.sender(to)), accept_operators)
-    let link_accepting = task.spawn(tasks, bytes 1048576u64,
+    let accepting = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        Accepter(listener: take listener, link: false, to: channel.sender(to)),
+        accept_operators,
+    )
+    let link_accepting = task.spawn(
+        tasks,
+        bytes 1048576u64,
         Accepter(listener: take link_listener, link: true, to: channel.sender(to)),
-        accept_operators)
-    let collecting = task.spawn(tasks, bytes 4096u64, (c, channel.sender(to),
-        platform.collection_interval_ns_of(policy)), collect_periodically)
+        accept_operators,
+    )
+    let collecting = task.spawn(
+        tasks,
+        bytes 4096u64,
+        (c, channel.sender(to), platform.collection_interval_ns_of(policy)),
+        collect_periodically,
+    )
     let operators = channel.sender(to)
     let mut conns: Map[u64, Conn] = map.new()
     let mut next_conn = 1u64
@@ -487,12 +559,23 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
     }
     platform.set_publish_toolchain(mut h, take identity)
     platform.set_operator_bounds(mut h, take bounds)
-    let (placement_to, placement_from): (Sender[platform.PlacementCall], Receiver[
-        platform.PlacementCall]) = channel.new(16)
+    let (
+        placement_to,
+        placement_from,
+    ): (Sender[platform.PlacementCall], Receiver[platform.PlacementCall]) = channel.new(16)
     platform.attach_placement(mut h, take placement_to)
-    let placing = task.spawn(tasks, bytes 4194304u64, platform.PlacementLane(network: n, clock: c,
-        root: string.from(root), calls: take placement_from, replies: channel.sender(to)),
-        platform.placement_loop)
+    let placing = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        platform.PlacementLane(
+            network: n,
+            clock: c,
+            root: string.from(root),
+            calls: take placement_from,
+            replies: channel.sender(to),
+        ),
+        platform.placement_loop,
+    )
     let mut driving = platform.driver(tasks, c, take to)
     let mut sent = true
     for req in hello {
@@ -507,9 +590,19 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
                     if let Some(take prior) = replace(mut journal_active, None) {
                         let _ = task.cancel_join(take prior)
                     }
-                    if let Ok(take serving) = task.try_spawn(tasks, bytes 1048576u64, JournalServer(
-                        session, input: take rd, output: take wr, to: channel.sender(operators)),
-                        serve_journal) {
+                    if let Ok(
+                        take serving,
+                    ) = task.try_spawn(
+                        tasks,
+                        bytes 1048576u64,
+                        JournalServer(
+                            session,
+                            input: take rd,
+                            output: take wr,
+                            to: channel.sender(operators),
+                        ),
+                        serve_journal,
+                    ) {
                         journal_active = Some(take serving)
                     }
                 } else {
@@ -528,8 +621,9 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
                         (take rd, take wr, FleetRelay)
                     },
                     Got(OperatorOffer(slot, take key, pairing)) => {
-                        let Ok(take relay) = host.connect_unix(n, root, "launcher-operator.sock",
-                            Never) else {
+                        let Ok(
+                            take relay,
+                        ) = host.connect_unix(n, root, "launcher-operator.sock", Never) else {
                             continue
                         }
                         let (take rd, take wr) = net.split(take relay)
@@ -543,8 +637,9 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
                         }
                         if pairing {
                             let ack = platform.set_operator_key(mut h, key, true)
-                            if let Some(body) = operator.encode_answer(ack,
-                                platform.reply_limit_of(policy)) {
+                            if let Some(
+                                body,
+                            ) = operator.encode_answer(ack, platform.reply_limit_of(policy)) {
                                 let _ = operator.send_frame(mut writer, body, Never)
                             }
                             if platform.sync_failed(h) {
@@ -560,20 +655,51 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
                 next_conn += 1u64
                 let (frames, queue): (Sender[Bytes], Receiver[Bytes]) = channel.new(1u64)
                 // A host without room for one more connection closes it; it never traps.
-                let Ok(take reader) = task.try_spawn(tasks, bytes READER_BYTES, Operator(conn: conn,
-                    peer: take peer, input: take rd, to: channel.sender(operators)),
-                    read_operator) else {
+                let Ok(
+                    take reader,
+                ) = task.try_spawn(
+                    tasks,
+                    bytes READER_BYTES,
+                    Operator(
+                        conn: conn,
+                        peer: take peer,
+                        input: take rd,
+                        to: channel.sender(operators),
+                    ),
+                    read_operator,
+                ) else {
                     continue
                 }
-                let Ok(take writer) = task.try_spawn(tasks, bytes 1048576u64, Writer(conn: conn,
-                    output: take wr, frames: take queue, to: channel.sender(operators)),
-                    write_operator) else {
+                let Ok(
+                    take writer,
+                ) = task.try_spawn(
+                    tasks,
+                    bytes 1048576u64,
+                    Writer(
+                        conn: conn,
+                        output: take wr,
+                        frames: take queue,
+                        to: channel.sender(operators),
+                    ),
+                    write_operator,
+                ) else {
                     let _ = task.cancel_join(take reader)
                     continue
                 }
-                map.insert(mut conns, conn, Conn(reading: Some(take reader),
-                    frames: Some(take frames), writing: take writer, queued_bytes: 0u64,
-                    busy: false, closing: false, incoming: list.new(), ready: list.new()))
+                map.insert(
+                    mut conns,
+                    conn,
+                    Conn(
+                        reading: Some(take reader),
+                        frames: Some(take frames),
+                        writing: take writer,
+                        queued_bytes: 0u64,
+                        busy: false,
+                        closing: false,
+                        incoming: list.new(),
+                        ready: list.new(),
+                    ),
+                )
                 continue
             },
             Ok(take i) => take i,
@@ -582,10 +708,14 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
         match next {
             // The client closed: its writer drains what is queued and then ends.
             HungUp(conn) => {
-                let _ = map.update(mut conns, conn, scoped fn(mut open: Conn) {
-                    open.closing = true
-                    send_pending(mut open)
-                })
+                let _ = map.update(
+                    mut conns,
+                    conn,
+                    scoped fn(mut open: Conn) {
+                        open.closing = true
+                        send_pending(mut open)
+                    },
+                )
             },
             Flushed(conn) => if let Some(take gone) = map.remove(mut conns, conn) {
                 let mut ending = take gone
@@ -594,11 +724,15 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
                 let _ = task.join(take done)
             },
             Wrote(conn, written) => {
-                let _ = map.update(mut conns, conn, scoped fn(mut open: Conn) {
-                    open.queued_bytes -= written
-                    open.busy = false
-                    send_pending(mut open)
-                })
+                let _ = map.update(
+                    mut conns,
+                    conn,
+                    scoped fn(mut open: Conn) {
+                        open.queued_bytes -= written
+                        open.busy = false
+                        send_pending(mut open)
+                    },
+                )
             },
             _ => (),
         }
@@ -616,9 +750,19 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
                     if let Some(take prior) = replace(mut journal_active, None) {
                         let _ = task.cancel_join(take prior)
                     }
-                    if let Ok(take serving) = task.try_spawn(tasks, bytes 1048576u64, JournalServer(
-                        session, input: take rd, output: take wr, to: channel.sender(operators)),
-                        serve_journal) {
+                    if let Ok(
+                        take serving,
+                    ) = task.try_spawn(
+                        tasks,
+                        bytes 1048576u64,
+                        JournalServer(
+                            session,
+                            input: take rd,
+                            output: take wr,
+                            to: channel.sender(operators),
+                        ),
+                        serve_journal,
+                    ) {
                         journal_active = Some(take serving)
                     }
                 }
@@ -719,8 +863,16 @@ fn control_send_frame(output: Stdout, reply: runner.HostReply) -> bool waits {
     }
 }
 
-pub fn store_control(d: Dir, scratch: Dir, clock: Clock, random: Random, tasks: Tasks, input: Stdin,
-    output: Stdout, argv: Args) -> Result[(), Exit] waits {
+pub fn store_control(
+    d: Dir,
+    scratch: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    input: Stdin,
+    output: Stdout,
+    argv: Args,
+) -> Result[(), Exit] waits {
     let invalid = Exit(status: 64u8)
     let Some(hex) = args.get(argv, 0u64) else {
         return Error(invalid)
@@ -734,11 +886,20 @@ pub fn store_control(d: Dir, scratch: Dir, clock: Clock, random: Random, tasks: 
     if selected.activation == 0u64 || list.len(selected.binding) != 32u64 {
         return Error(invalid)
     }
-    runner.serve_store_control(tasks, d, scratch, clock, random, selected, scoped fn() -> Option[
-        runner.HostCommand] waits {
-        control_read_frame(input, selected.allowance)
-    }, scoped fn(reply: runner.HostReply) -> bool waits {
-        control_send_frame(output, reply)
-    }) ?=> |_| Exit(status: 74u8)
+    runner.serve_store_control(
+        tasks,
+        d,
+        scratch,
+        clock,
+        random,
+        selected,
+        scoped fn() -> Option[runner.HostCommand] waits {
+            control_read_frame(input, selected.allowance)
+        },
+        scoped fn(reply: runner.HostReply) -> bool waits {
+            control_send_frame(output, reply)
+        },
+    )
+        ?=> |_| Exit(status: 74u8)
     Ok(())
 }

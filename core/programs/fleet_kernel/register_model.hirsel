@@ -117,8 +117,9 @@ fn reg_actions(s: RegState, mut out: List[RegAction]) {
             }
         }
     }
-    if s.head.epoch < s.max_epoch && !has_inflight_continue(s.inflight) && list.len(s.inflight) <
-        3 {
+    if s.head.epoch < s.max_epoch
+        && !has_inflight_continue(s.inflight)
+        && list.len(s.inflight) < 3 {
         list.push(mut out, SpawnContinue(s.incumbent_node))
     }
     for i in 0u64 .. list.len(s.inflight) {
@@ -148,21 +149,44 @@ fn reg_step(s: RegState, act: RegAction) -> RegState {
             } else {
                 next.open_permits[0].expect_holder
             }
-            list.push(mut next.open_permits, OpenPermit(attempt: attempt,
-                expect_epoch: expect_epoch, expect_holder: expect_holder, target_node: target_node))
+            list.push(
+                mut next.open_permits,
+                OpenPermit(
+                    attempt: attempt,
+                    expect_epoch: expect_epoch,
+                    expect_holder: expect_holder,
+                    target_node: target_node,
+                ),
+            )
             list.push(mut next.authorized, (attempt, expect_epoch, expect_holder))
-            list.push(mut next.inflight, InFlight(attempt: attempt, expect_epoch: expect_epoch,
-                expect_holder: expect_holder, class: CLASS_PERMIT, holder: holder,
-                target_node: target_node))
+            list.push(
+                mut next.inflight,
+                InFlight(
+                    attempt: attempt,
+                    expect_epoch: expect_epoch,
+                    expect_holder: expect_holder,
+                    class: CLASS_PERMIT,
+                    holder: holder,
+                    target_node: target_node,
+                ),
+            )
         },
         SpawnContinue(node) => {
             let attempt = next.next_continue_attempt
             next.next_continue_attempt += 1
             let holder = next.next_holder
             next.next_holder += 1
-            list.push(mut next.inflight, InFlight(attempt: attempt, expect_epoch: next.head.epoch,
-                expect_holder: next.head.holder, class: CLASS_CONTINUE, holder: holder,
-                target_node: node))
+            list.push(
+                mut next.inflight,
+                InFlight(
+                    attempt: attempt,
+                    expect_epoch: next.head.epoch,
+                    expect_holder: next.head.holder,
+                    class: CLASS_CONTINUE,
+                    holder: holder,
+                    target_node: node,
+                ),
+            )
         },
         ExecCas(idx) => {
             let op = list.remove(mut next.inflight, idx)
@@ -178,7 +202,8 @@ fn reg_step(s: RegState, act: RegAction) -> RegState {
                 } else {
                     next.head.permit_attempt
                 }
-                next.head = RegHead(
+                next
+                    .head = RegHead(
                     epoch: new_epoch,
                     holder: op.holder,
                     origin_epoch: new_epoch,
@@ -193,8 +218,9 @@ fn reg_step(s: RegState, act: RegAction) -> RegState {
         ReadSettle => {
             let mut winner_node: Option[u64] = None
             for p in next.open_permits {
-                if next.head.epoch > p.expect_epoch && next.head.permit_attempt == p.attempt &&
-                    next.head.permit_epoch >= p.expect_epoch + 1 {
+                if next.head.epoch > p.expect_epoch
+                    && next.head.permit_attempt == p.attempt
+                    && next.head.permit_epoch >= p.expect_epoch + 1 {
                     winner_node = Some(p.target_node)
                 }
             }
@@ -269,28 +295,59 @@ fn show_reg_action(a: RegAction, mut out: String) {
 
 fn reg_always() -> List[std.model.Always[RegState, RegAction]] {
     let mut laws: List[std.model.Always[RegState, RegAction]] = list.new()
-    list.push(mut laws, std.model.Always(label: string.from("O4 origin_epoch == head.epoch"),
-        holds: inv_origin_epoch_matches_head))
-    list.push(mut laws, std.model.Always(label: string.from("unique holder per epoch"),
-        holds: inv_unique_holder_per_epoch))
-    list.push(mut laws, std.model.Always(label: string.from("Rule F1 shared expect"),
-        holds: inv_rule_f1_shared_expect))
-    list.push(mut laws, std.model.Always(label: string.from("Permit winner was authorized"),
-        holds: inv_permit_winner_authorized))
+    list.push(
+        mut laws,
+        std.model.Always(
+            label: string.from("O4 origin_epoch == head.epoch"),
+            holds: inv_origin_epoch_matches_head,
+        ),
+    )
+    list.push(
+        mut laws,
+        std.model.Always(
+            label: string.from("unique holder per epoch"),
+            holds: inv_unique_holder_per_epoch,
+        ),
+    )
+    list.push(
+        mut laws,
+        std.model.Always(
+            label: string.from("Rule F1 shared expect"),
+            holds: inv_rule_f1_shared_expect,
+        ),
+    )
+    list.push(
+        mut laws,
+        std.model.Always(
+            label: string.from("Permit winner was authorized"),
+            holds: inv_permit_winner_authorized,
+        ),
+    )
     take laws
 }
 
 fn reg_sometimes() -> List[std.model.Sometimes[RegState]] {
     let mut w: List[std.model.Sometimes[RegState]] = list.new()
-    list.push(mut w, std.model.Sometimes(label: string.from("reached moved epoch"), holds: fn(
-        s: RegState) -> bool {
-        s.head.epoch >= 2 && s.head.permit_attempt > 0
-    }))
-    list.push(mut w, std.model.Sometimes(label: string.from("continue preserved permit_attempt"),
-        holds: fn(s: RegState) -> bool {
-        s.head.origin_class == CLASS_CONTINUE && s.head.permit_attempt > 0 && s.head.epoch >
-            s.head.permit_epoch
-    }))
+    list.push(
+        mut w,
+        std.model.Sometimes(
+            label: string.from("reached moved epoch"),
+            holds: fn(s: RegState) -> bool {
+                s.head.epoch >= 2 && s.head.permit_attempt > 0
+            },
+        ),
+    )
+    list.push(
+        mut w,
+        std.model.Sometimes(
+            label: string.from("continue preserved permit_attempt"),
+            holds: fn(s: RegState) -> bool {
+                s.head.origin_class == CLASS_CONTINUE
+                    && s.head.permit_attempt > 0
+                    && s.head.epoch > s.head.permit_epoch
+            },
+        ),
+    )
     take w
 }
 
@@ -303,8 +360,9 @@ pub fn register_model(max_epoch: u64, max_nodes: u64) -> std.model.Model[RegStat
         actions: reg_actions,
         step: reg_step,
         done: fn(s: RegState) -> bool {
-            s.head.epoch == s.max_epoch && list.len(s.open_permits) == 0 && list.len(s.inflight) ==
-                0
+            s.head.epoch == s.max_epoch
+                && list.len(s.open_permits) == 0
+                && list.len(s.inflight) == 0
         },
         always: reg_always(),
         sometimes: reg_sometimes(),
@@ -328,14 +386,22 @@ fn observe_transition(prev: RegState, act: RegAction, next: RegState) -> Option[
         Init => None,
         AuthPermit(_) => {
             let p = next.open_permits[list.len(next.open_permits) - 1]
-            Some(RegObs(epoch: p.expect_epoch, attempt: p.attempt,
-                permit_attempt: prev.head.permit_attempt, class: CLASS_PERMIT))
+            Some(RegObs(
+                epoch: p.expect_epoch,
+                attempt: p.attempt,
+                permit_attempt: prev.head.permit_attempt,
+                class: CLASS_PERMIT,
+            ))
         },
         SpawnContinue(_) => None,
         ExecCas(_) => {
             if next.head.epoch > prev.head.epoch {
-                Some(RegObs(epoch: next.head.epoch, attempt: next.head.origin_attempt,
-                    permit_attempt: next.head.permit_attempt, class: next.head.origin_class))
+                Some(RegObs(
+                    epoch: next.head.epoch,
+                    attempt: next.head.origin_attempt,
+                    permit_attempt: next.head.permit_attempt,
+                    class: next.head.origin_class,
+                ))
             } else {
                 None
             }
@@ -352,20 +418,27 @@ fn observe_transition(prev: RegState, act: RegAction, next: RegState) -> Option[
             } else {
                 CLASS_CONTINUE
             }
-            Some(RegObs(epoch: next.head.epoch, attempt: next.head.origin_attempt,
-                permit_attempt: next.head.permit_attempt, class: cls))
+            Some(RegObs(
+                epoch: next.head.epoch,
+                attempt: next.head.origin_attempt,
+                permit_attempt: next.head.permit_attempt,
+                class: cls,
+            ))
         },
     }
 }
 
 fn show_obs(l: RegLabel, o: RegObs, mut out: String) {
-    string.push(mut out, match l {
-        LAuth => "Auth",
-        LCasWon => "CasWon",
-        LCasSuperseded => "CasSuperseded",
-        LSettleWon => "SettleWon",
-        LSettleDead => "SettleDead",
-    })
+    string.push(
+        mut out,
+        match l {
+            LAuth => "Auth",
+            LCasWon => "CasWon",
+            LCasSuperseded => "CasSuperseded",
+            LSettleWon => "SettleWon",
+            LSettleDead => "SettleDead",
+        },
+    )
     string.push(mut out, "(epoch=\(o.epoch), att=\(o.attempt), perm=\(o.permit_attempt))")
 }
 
@@ -383,8 +456,11 @@ pub fn check_model_bfs(max_epoch: u64, max_nodes: u64) -> Result[(), ()] {
     }
 }
 
-pub fn check_trace_conforms(max_epoch: u64, max_nodes: u64, trace: List[std.model.Seen[RegLabel,
-    RegObs]]) -> Result[(), ()] {
+pub fn check_trace_conforms(
+    max_epoch: u64,
+    max_nodes: u64,
+    trace: List[std.model.Seen[RegLabel, RegObs]],
+) -> Result[(), ()] {
     let bounds = std.model.Bounds(depth: 12, states: 4000, step_steps: 200000, step_bytes: 16777216)
     std.model.conforms_check(register_model(max_epoch, max_nodes), bounds, reg_boundary(), trace)
 }

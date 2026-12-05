@@ -72,8 +72,11 @@ fn valid_op(name: String) -> bool noalloc {
     }
     for i in 0u64 .. n {
         let x = raw[i]
-        if !(x >= b'a' && x <= b'z' || int.is_ascii_digit(x) || i != 0u64 && (x == b'_' || x ==
-            b'-' || x == b'.')) {
+        if !(
+            x >= b'a' && x <= b'z'
+                || int.is_ascii_digit(x)
+                || i != 0u64 && (x == b'_' || x == b'-' || x == b'.')
+        ) {
             return false
         }
     }
@@ -91,25 +94,30 @@ fn binding_mode(kind: Kind, mode: Mode, method: Method) -> bool noalloc {
     }
 }
 
-fn validate_http_address(registered: List[HttpDescribe], found: HttpBinding, kind: Kind) -> Result[
-    (), BindCheck] {
+fn validate_http_address(
+    registered: List[HttpDescribe],
+    found: HttpBinding,
+    kind: Kind,
+) -> Result[(), BindCheck] {
     if !valid_op(found.op) {
         return Error(Op)
     }
     if !binding_mode(kind, found.mode, found.method) {
         return Error(Mode)
     }
-    if (kind == Query || kind == Event) && found.ok_status != 200u16 || (found.ok_status !=
-        200u16 && found.ok_status != 201u16) || found.error_status < 400u16 || found.error_status >
-        499u16 {
+    if (kind == Query || kind == Event) && found.ok_status != 200u16
+        || (found.ok_status != 200u16 && found.ok_status != 201u16)
+        || found.error_status < 400u16
+        || found.error_status > 499u16 {
         return Error(Status)
     }
-    if found.method == Get && (std.router.conflict(found.path,
-        "/.hirsel/openapi.json") ?=> |_| Path) {
+    if found.method == Get
+        && (std.router.conflict(found.path, "/.hirsel/openapi.json") ?=> |_| Path) {
         return Error(Route)
     }
-    if found.mode == Stream && found.method == Post && (std.router.conflict(found.path,
-        operation_path(found.op)) ?=> |_| Path) {
+    if found.mode == Stream
+        && found.method == Post
+        && (std.router.conflict(found.path, operation_path(found.op)) ?=> |_| Path) {
         return Error(Route)
     }
     for entry in registered {
@@ -117,27 +125,47 @@ fn validate_http_address(registered: List[HttpDescribe], found: HttpBinding, kin
         if prior.op == found.op {
             return Error(DuplicateOp)
         }
-        if prior.mode == Stream && found.mode == Stream && prior.entry == found.entry &&
-            (prior.ok_status != found.ok_status || prior.error_status != found.error_status) {
+        if prior.mode == Stream
+            && found.mode == Stream
+            && prior.entry == found.entry
+            && (prior.ok_status != found.ok_status || prior.error_status != found.error_status) {
             return Error(StreamStatus(string.from(prior.op)))
         }
-        check_http_route_pair(found.op, found.method, found.path, found.mode == Stream, prior.op,
-            prior.method, prior.path, prior.mode == Stream)?
+        check_http_route_pair(
+            found.op,
+            found.method,
+            found.path,
+            found.mode == Stream,
+            prior.op,
+            prior.method,
+            prior.path,
+            prior.mode == Stream,
+        )?
     }
     Ok(())
 }
 
-fn check_http_route_pair(op: String, method: Method, route: String, alias: bool, prior_op: String,
-    prior_method: Method, prior_route: String, prior_alias: bool) -> Result[(), BindCheck] {
+fn check_http_route_pair(
+    op: String,
+    method: Method,
+    route: String,
+    alias: bool,
+    prior_op: String,
+    prior_method: Method,
+    prior_route: String,
+    prior_alias: bool,
+) -> Result[(), BindCheck] {
     if method == prior_method && (std.router.conflict(route, prior_route) ?=> |_| Path) {
         return Error(Route)
     }
-    if method == Post && prior_alias && (std.router.conflict(route, operation_path(
-        prior_op)) ?=> |_| Path) {
+    if method == Post
+        && prior_alias
+        && (std.router.conflict(route, operation_path(prior_op)) ?=> |_| Path) {
         return Error(Route)
     }
-    if prior_method == Post && alias && (std.router.conflict(prior_route, operation_path(
-        op)) ?=> |_| Path) {
+    if prior_method == Post
+        && alias
+        && (std.router.conflict(prior_route, operation_path(op)) ?=> |_| Path) {
         return Error(Route)
     }
     Ok(())
@@ -149,27 +177,41 @@ fn operation_path(op: String) -> String {
     take alias
 }
 
-pub fn bind[G: send, H: shareable + inert + send](mut reg: Registry[G, H],
-    take binding: HttpBinding) -> Result[(), RegisterError] {
+pub fn bind[G: send, H: shareable + inert + send](
+    mut reg: Registry[G, H],
+    take binding: HttpBinding,
+) -> Result[(), RegisterError] {
     if binding.mode == Keyed {
         return Error(keyed_registration_error(binding.op, Mode))
     }
-    let details = check_http_binding(reg, binding) ?=> |take check| InvalidBinding(BindError(
-        op: string.from(binding.op), check: take check))
-    check_routes_against_keyed(reg.t, binding.op, binding.method, binding.path, binding.mode ==
-        Stream) ?=> |take check| keyed_registration_error(binding.op, take check)
-    let mut carried: Option[HttpDescribe] = Some(HttpDescribe(binding: take binding,
-        defaults: take details))
-    edit_template(mut reg, scoped fn(mut t: Template[G]) {
-        if let Some(take d) = replace(mut carried, None) {
-            list.push(mut t.bindings, take d)
-        }
-    })
+    let details = check_http_binding(reg, binding)
+        ?=> |take check| InvalidBinding(BindError(op: string.from(binding.op), check: take check))
+    check_routes_against_keyed(
+        reg.t,
+        binding.op,
+        binding.method,
+        binding.path,
+        binding.mode == Stream,
+    )
+        ?=> |take check| keyed_registration_error(binding.op, take check)
+    let mut carried: Option[
+        HttpDescribe,
+    ] = Some(HttpDescribe(binding: take binding, defaults: take details))
+    edit_template(
+        mut reg,
+        scoped fn(mut t: Template[G]) {
+            if let Some(take d) = replace(mut carried, None) {
+                list.push(mut t.bindings, take d)
+            }
+        },
+    )
     Ok(())
 }
 
-fn check_http_binding[G: send, H: shareable + inert + send](reg: Registry[G, H],
-    binding: HttpBinding) -> Result[List[HttpDefault], BindCheck] {
+fn check_http_binding[G: send, H: shareable + inert + send](
+    reg: Registry[G, H],
+    binding: HttpBinding,
+) -> Result[List[HttpDefault], BindCheck] {
     let Some(validator) = argument_check(reg, binding.entry) else {
         return Error(NoEntry)
     }
@@ -184,8 +226,14 @@ fn check_http_binding[G: send, H: shareable + inert + send](reg: Registry[G, H],
     let description = (validator.description)() ?=> |_| Shape(0u8, 0u8)
     let mut defaults: List[HttpDefault] = list.new()
     for saved in std.codec.schema_defaults(description) {
-        list.push(mut defaults, HttpDefault(definition: saved.def, field: string.from(saved.field),
-            payload: std.http.copy_bytes(saved.value)))
+        list.push(
+            mut defaults,
+            HttpDefault(
+                definition: saved.def,
+                field: string.from(saved.field),
+                payload: std.http.copy_bytes(saved.value),
+            ),
+        )
     }
     let input = std.json.prepare_schema(take description, Strict) ?=> |take e| binding_shape(take e)
     if let None = std.json_schema.length_bound(input) {
@@ -199,8 +247,13 @@ fn check_http_binding[G: send, H: shareable + inert + send](reg: Registry[G, H],
 fn find_binding_entry(exports: List[Exported], key: Bytes) -> Result[u64, ()] {
     for index in 0u64 .. list.len(exports) {
         let entry = view exports[index]
-        if key == entry_key(view entry.described.identity, entry.args_fp, entry.result_fp,
-            entry.described.recovery) {
+        if key
+            == entry_key(
+                view entry.described.identity,
+                entry.args_fp,
+                entry.result_fp,
+                entry.described.recovery,
+            ) {
             return Ok(index)
         }
     }
@@ -222,17 +275,23 @@ fn bind_shape(encoding: Bytes) -> Result[std.json.JsonPlan, BindCheck] {
     Ok(std.json.prepare_schema(take restored, Strict) ?=> binding_shape)
 }
 
-fn http_projection_schemas(entry: Exported) -> Result[(Bytes, List[SlotSchema], Option[Bytes]),
-    BindCheck] {
+fn http_projection_schemas(
+    entry: Exported,
+) -> Result[(Bytes, List[SlotSchema], Option[Bytes]), BindCheck] {
     match entry.described.kind {
         Query => {
-            let (take value, take declarations) = decode_query_schema(
-                entry.described.result) ?=> |_| Shape(0u8, 0u8)
+            let (
+                take value,
+                take declarations,
+            ) = decode_query_schema(entry.described.result) ?=> |_| Shape(0u8, 0u8)
             Ok((take value, take declarations, None))
         },
         Event => {
-            let (take value, take declarations, take payload) = event_schemas(entry) ?=> |_| Shape(
-                0u8, 0u8)
+            let (
+                take value,
+                take declarations,
+                take payload,
+            ) = event_schemas(entry) ?=> |_| Shape(0u8, 0u8)
             Ok((take value, take declarations, Some(take payload)))
         },
         _ => Error(Mode),

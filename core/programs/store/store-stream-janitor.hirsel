@@ -50,29 +50,45 @@ pub fn janitor_ask_origin(ask: JanitorAsk) -> Result[Option[Origin], Error] {
 // resolver supplies only a location. GC still verifies the head there.
 pub fn journal_missing_prefixes(mut service: JournalService) -> Result[List[StoreId], Error] waits {
     let missing = failure_result_from_rep(host_stream.missing_prefixes(mut service.inner))?
-    disk_allocation(scoped fn() -> Result[List[StoreId], Error] {
-        let mut ids: List[StoreId] = list.with_capacity(list.len(missing))
-        for id in missing {
-            list.push(mut ids, store_key_from_rep(id))
-        }
-        Ok(take ids)
-    })
+    disk_allocation(
+        scoped fn() -> Result[List[StoreId], Error] {
+            let mut ids: List[StoreId] = list.with_capacity(list.len(missing))
+            for id in missing {
+                list.push(mut ids, store_key_from_rep(id))
+            }
+            Ok(take ids)
+        },
+    )
 }
 
-pub fn journal_resolve_prefix(mut service: JournalService, store: StoreId, prefix: String) ->
-    Result[(), Error] waits {
-    failure_result_from_rep(
-        host_stream.resolve_prefix(mut service.inner, store_key_to_rep(store), prefix))
+pub fn journal_resolve_prefix(
+    mut service: JournalService,
+    store: StoreId,
+    prefix: String,
+) -> Result[(), Error] waits {
+    failure_result_from_rep(host_stream.resolve_prefix(
+        mut service.inner,
+        store_key_to_rep(store),
+        prefix,
+    ))
 }
 
 // The ask's Store, its claim under `attempt`, and `authority` attached to the reserved
 // slot; `None` when the ask's cause is already gone.
-fn janitor_claim(mut service: JournalService, take authority: Authority, take attempt: Bytes,
-    ask: host_stream.JanitorAsk, predecessor: Option[host_stream.StreamPredecessor]) -> Result[
-    Option[(Authority, StoreId, ClaimAuth)], Error] waits {
+fn janitor_claim(
+    mut service: JournalService,
+    take authority: Authority,
+    take attempt: Bytes,
+    ask: host_stream.JanitorAsk,
+    predecessor: Option[host_stream.StreamPredecessor],
+) -> Result[Option[(Authority, StoreId, ClaimAuth)], Error] waits {
     let expected = janitor_ask_claim(ask)?
-    let auth = ClaimAuth(expect: Some(take expected), expect_progress: None, attempt: take attempt,
-        class: Continue)
+    let auth = ClaimAuth(
+        expect: Some(take expected),
+        expect_progress: None,
+        attempt: take attempt,
+        class: Continue,
+    )
     if !journal_janitor_still(mut service, ask)? {
         return Ok(None)
     }
@@ -84,18 +100,26 @@ fn janitor_claim(mut service: JournalService, take authority: Authority, take at
     Ok(Some((take attached, janitor_ask_store(ask), take auth)))
 }
 
-fn stream_janitor_close_place(tasks: Tasks, mut service: JournalService, take authority: Authority,
-    c: Clock, r: Random, options: OpenPlan, take attempt: Bytes, ask: host_stream.JanitorAsk) ->
-    Result[JanitorClose, Error] waits {
-    let Some((take attached, expect, take auth)) = janitor_claim(mut service, take authority,
-        take attempt, ask, None)? else {
+fn stream_janitor_close_place(
+    tasks: Tasks,
+    mut service: JournalService,
+    take authority: Authority,
+    c: Clock,
+    r: Random,
+    options: OpenPlan,
+    take attempt: Bytes,
+    ask: host_stream.JanitorAsk,
+) -> Result[JanitorClose, Error] waits {
+    let Some(
+        (take attached, expect, take auth),
+    ) = janitor_claim(mut service, take authority, take attempt, ask, None)? else {
         return Ok(JanitorCleaned)
     }
     let mut opts: OpenPlan = clone(options)
     opts.expect = Some(expect)
     opts.claim_auth = Some(take auth)
-    let mut db = open_authority_funded(tasks, take attached, c, r, opts) ?=> |Refusal(
-        error: take problem, ..)| take problem
+    let mut db = open_authority_funded(tasks, take attached, c, r, opts)
+        ?=> |Refusal(error: take problem, ..)| take problem
     close(take db)?
     Ok(JanitorClosed)
 }
@@ -104,31 +128,64 @@ fn stream_janitor_close_place(tasks: Tasks, mut service: JournalService, take au
 // prefix; `input` is the opening the host starts that Place with; `attempt` is the attempt
 // of the claim on the host's row for the Place's group over the ask's pair. The open is an
 // ordinary Place open on the reserved slot, charged to the caller (§12.11.8).
-pub fn janitor_close(tasks: Tasks, mut service: JournalService, take authority: Authority, c: Clock,
-    r: Random, input: Opening, take attempt: Bytes, ask: JanitorAsk) -> Result[JanitorClose,
-    Error] waits {
+pub fn janitor_close(
+    tasks: Tasks,
+    mut service: JournalService,
+    take authority: Authority,
+    c: Clock,
+    r: Random,
+    input: Opening,
+    take attempt: Bytes,
+    ask: JanitorAsk,
+) -> Result[JanitorClose, Error] waits {
     close_janitor_opening(tasks, mut service, take authority, c, r, input, take attempt, ask, None)
 }
 
-pub fn janitor_close_fleet(tasks: Tasks, mut service: JournalService, take authority: Authority,
-    c: Clock, r: Random, input: Opening, take attempt: Bytes, ask: JanitorAsk,
-    predecessor: host_stream.StreamPredecessor) -> Result[JanitorClose, Error] waits {
-    close_janitor_opening(tasks, mut service, take authority, c, r, input, take attempt, ask,
-        Some(clone(predecessor)))
+pub fn janitor_close_fleet(
+    tasks: Tasks,
+    mut service: JournalService,
+    take authority: Authority,
+    c: Clock,
+    r: Random,
+    input: Opening,
+    take attempt: Bytes,
+    ask: JanitorAsk,
+    predecessor: host_stream.StreamPredecessor,
+) -> Result[JanitorClose, Error] waits {
+    close_janitor_opening(
+        tasks,
+        mut service,
+        take authority,
+        c,
+        r,
+        input,
+        take attempt,
+        ask,
+        Some(clone(predecessor)),
+    )
 }
 
-fn close_janitor_opening(tasks: Tasks, mut service: JournalService, take authority: Authority,
-    c: Clock, r: Random, input: Opening, take attempt: Bytes, ask: JanitorAsk, predecessor: Option[
-    host_stream.StreamPredecessor]) -> Result[JanitorClose, Error] waits {
-    let Some((take attached, expect, take auth)) = janitor_claim(mut service, take authority,
-        take attempt, ask, predecessor)? else {
+fn close_janitor_opening(
+    tasks: Tasks,
+    mut service: JournalService,
+    take authority: Authority,
+    c: Clock,
+    r: Random,
+    input: Opening,
+    take attempt: Bytes,
+    ask: JanitorAsk,
+    predecessor: Option[host_stream.StreamPredecessor],
+) -> Result[JanitorClose, Error] waits {
+    let Some(
+        (take attached, expect, take auth),
+    ) = janitor_claim(mut service, take authority, take attempt, ask, predecessor)? else {
         return Ok(JanitorCleaned)
     }
     let mut opening: Opening = clone(input)
     opening.expect = Some(expect)
     opening.claim_auth = Some(take auth)
-    let mut db = open_authority(tasks, take attached, c, r, opening) ?=> |Refusal(
-        error: take problem, ..)| take problem
+    let mut db = open_authority(tasks, take attached, c, r, opening)
+        ?=> |Refusal(error: take problem, ..)| take problem
     close(take db)?
     Ok(JanitorClosed)
 }
@@ -150,28 +207,44 @@ pub type StreamClearance: cross {
 }
 
 // The Fleet launcher owns this handle and authenticates the request before dispatch.
-pub fn journal_clear_stream(mut service: JournalService, take request: StreamClearRequest) ->
-    Result[StreamClearance, Error] waits {
+pub fn journal_clear_stream(
+    mut service: JournalService,
+    take request: StreamClearRequest,
+) -> Result[StreamClearance, Error] waits {
     journal_clear_verified(mut service, take request, false)
 }
 
-pub fn journal_clear_terminal_stream(mut service: JournalService,
-    take request: StreamClearRequest) -> Result[StreamClearance, Error] waits {
+pub fn journal_clear_terminal_stream(
+    mut service: JournalService,
+    take request: StreamClearRequest,
+) -> Result[StreamClearance, Error] waits {
     if request.generation == 0 || request.detached.epoch < 2 {
         return Error(Missing("founded removal"))
     }
     journal_clear_verified(mut service, take request, true)
 }
 
-fn journal_clear_verified(mut service: JournalService, take request: StreamClearRequest,
-    terminal: bool) -> Result[StreamClearance, Error] waits {
+fn journal_clear_verified(
+    mut service: JournalService,
+    take request: StreamClearRequest,
+    terminal: bool,
+) -> Result[StreamClearance, Error] waits {
     let expected = stream_removal_binding(request)?
     let answer = if terminal {
-        host_stream.clear_stream_witness(mut service.inner, request.root,
-            host_stream_id_to_rep(request.sid), take expected, true)
+        host_stream.clear_stream_witness(
+            mut service.inner,
+            request.root,
+            host_stream_id_to_rep(request.sid),
+            take expected,
+            true,
+        )
     } else {
-        host_stream.clear_stream(mut service.inner, request.root, host_stream_id_to_rep(
-            request.sid), take expected)
+        host_stream.clear_stream(
+            mut service.inner,
+            request.root,
+            host_stream_id_to_rep(request.sid),
+            take expected,
+        )
     }
     let (incarnation, revision) = failure_result_from_rep(take answer)?
     Ok(StreamClearance(request: take request, incarnation, revision))
@@ -180,18 +253,28 @@ fn journal_clear_verified(mut service: JournalService, take request: StreamClear
 fn stream_removal_binding(request: StreamClearRequest) -> Result[host_stream.DetachedStore, Error] {
     let claim = view request.detached
     let origin = view request.origin
-    if list.len(claim.holder) != 16 || origin.class != Permit || origin.epoch != claim.epoch ||
-        origin.permit_epoch != claim.epoch || list.len(origin.attempt) != 16 || origin.attempt !=
-        origin.permit_attempt {
+    if list.len(claim.holder) != 16
+        || origin.class != Permit
+        || origin.epoch != claim.epoch
+        || origin.permit_epoch != claim.epoch
+        || list.len(origin.attempt) != 16
+        || origin.attempt != origin.permit_attempt {
         return Error(Missing("detached removal claim"))
     }
     let mut attempt: Inline[u8, 16] = [0; 16]
     for i in 0u64 .. 16 {
         attempt[i] = origin.attempt[i]
     }
-    Ok(host_stream.DetachedStore(store: store_key_to_rep(request.store),
-        prefix: string.from(request.prefix), epoch: claim.epoch, holder: types.StoreKey(
-        hi: format.read_le(claim.holder, 0, 8), lo: format.read_le(claim.holder, 8, 8)), attempt))
+    Ok(host_stream.DetachedStore(
+        store: store_key_to_rep(request.store),
+        prefix: string.from(request.prefix),
+        epoch: claim.epoch,
+        holder: types.StoreKey(
+            hi: format.read_le(claim.holder, 0, 8),
+            lo: format.read_le(claim.holder, 8, 8),
+        ),
+        attempt,
+    ))
 }
 
 pub type StreamRetireOrder: cross {
@@ -210,9 +293,12 @@ pub type StreamRetirement: cross {
 
 // The Fleet launcher verifies the signed order and owner's credential revocation.
 // Known prefixes locate missing pin heads. The collector verifies each Store at its prefix.
-pub fn journal_retire_stream(mut service: JournalService, local_node: u64,
-    take order: StreamRetireOrder, known: List[(StoreId, String)]) -> Result[StreamRetirement,
-    Error] waits {
+pub fn journal_retire_stream(
+    mut service: JournalService,
+    local_node: u64,
+    take order: StreamRetireOrder,
+    known: List[(StoreId, String)],
+) -> Result[StreamRetirement, Error] waits {
     if order.recovery_host != local_node || order.revoked_owner == local_node {
         return Error(Foreign)
     }
@@ -221,7 +307,14 @@ pub fn journal_retire_stream(mut service: JournalService, local_node: u64,
         failure_result_from_rep(types.capacity(map.try_reserve(mut prefixes, 1)))?
         map.insert(mut prefixes, store_key_to_rep(store), string.from(prefix))
     }
-    let (incarnation, revision) = failure_result_from_rep(host_stream.retire_stream(
-        mut service.inner, order.root, host_stream_id_to_rep(order.sid), take prefixes))?
+    let (
+        incarnation,
+        revision,
+    ) = failure_result_from_rep(host_stream.retire_stream(
+        mut service.inner,
+        order.root,
+        host_stream_id_to_rep(order.sid),
+        take prefixes,
+    ))?
     Ok(StreamRetirement(order: take order, incarnation, revision))
 }

@@ -10,16 +10,32 @@ const CLAIM_RELEASE: String = "place/17/reconcile"
 
 const CLAIM_MS: u64 = 30000
 
-fn claim_client(endpoint: s3.sim.Endpoint, clock: Clock, tasks: Tasks, node: u64) ->
-    s3.Client waits {
-    let root = s3.Bucket(endpoint: "http://s3.test:\(8080u64 + node)", aws_region: "us-east-1",
-        bucket: "bucket", prefix: "", style: Virtual)
+fn claim_client(
+    endpoint: s3.sim.Endpoint,
+    clock: Clock,
+    tasks: Tasks,
+    node: u64,
+) -> s3.Client waits {
+    let root = s3.Bucket(
+        endpoint: "http://s3.test:\(8080u64 + node)",
+        aws_region: "us-east-1",
+        bucket: "bucket",
+        prefix: "",
+        style: Virtual,
+    )
     let secret_key = result.unwrap(secret.seal(b"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "kdf"))
     let credentials = std.cred.from_secret("AKIAIOSFODNN7EXAMPLE", take secret_key, "")
-    result.unwrap(s3.start_simulated(endpoint, tasks, platform.fleet_place_bucket(root,
-        CLAIM_PLACE), take credentials, clock, provide.random(100 + node),
+    result
+        .unwrap(s3.start_simulated(
+        endpoint,
+        tasks,
+        platform.fleet_place_bucket(root, CLAIM_PLACE),
+        take credentials,
+        clock,
+        provide.random(100 + node),
         s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576),
-        std.clock.deadline_after_ms(host.mono_ns(clock), CLAIM_MS)))
+        std.clock.deadline_after_ms(host.mono_ns(clock), CLAIM_MS),
+    ))
 }
 
 type ClaimWriter: send {
@@ -34,8 +50,10 @@ type ClaimWriter: send {
 fn claim_writer(take w: ClaimWriter) -> store.Claim waits {
     let client = claim_client(w.endpoint, w.clock, w.tasks, w.node)
     let mut opening = store.writer_opening(
-        Bucket(s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)), 2147483648,
-        store.default_settings())
+        Bucket(s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)),
+        2147483648,
+        store.default_settings(),
+    )
     opening.settings.create = Some(w.expect == None)
     opening.settings.resident_limit = Some(1048576)
     opening.settings.pack_bytes = Some(65536)
@@ -45,9 +63,14 @@ fn claim_writer(take w: ClaimWriter) -> store.Claim waits {
     opening.settings.head_poll_ms = Some(600000)
     opening.expect = w.expect
     opening.claim_auth = clone(w.auth)
-    let db = result.unwrap(store.open_authority(w.tasks,
-        store.object_authority(take client, runner.FLEET_BUCKET_LEVEL, CLAIM_MS), w.clock,
-        provide.random(200 + w.node), opening))
+    let db = result
+        .unwrap(store.open_authority(
+        w.tasks,
+        store.object_authority(take client, runner.FLEET_BUCKET_LEVEL, CLAIM_MS),
+        w.clock,
+        provide.random(200 + w.node),
+        opening,
+    ))
     let claim = result.unwrap(store.claim_of(db))
     result.unwrap(store.close(take db))
     take claim
@@ -76,15 +99,45 @@ fn claim_marker(mut client: s3.Client, key: String) waits {
 
 fn claim_bucket_spec(target: Option[u64]) -> s3.bucket.Spec {
     let mut spec = s3.bucket.spec(9272)
-    spec.plan = std.sim.world.plan_from(std.sim.world.Script(tail_seed: 9272, streams: list.new()),
-        3)
+    spec
+        .plan = std.sim.world.plan_from(
+        std.sim.world.Script(tail_seed: 9272, streams: list.new()),
+        3,
+    )
     if let Some(n) = target {
-        list.push(mut spec.holds, s3.sim.Hold(method: "PUT", key: CLAIM_HEAD, from: n, count: 1,
-            until: Requested("GET", CLAIM_APPLIED, 1), then: ApplyLoseReply))
-        list.push(mut spec.holds, s3.sim.Hold(method: "GET", key: CLAIM_APPLIED, from: 1, count: 1,
-            until: Applied("PUT", CLAIM_HEAD, n), then: Apply))
-        list.push(mut spec.holds, s3.sim.Hold(method: "PUT", key: CLAIM_HEAD, from: n + 1, count: 1,
-            until: Requested("GET", CLAIM_RELEASE, 1), then: Apply))
+        list.push(
+            mut spec.holds,
+            s3.sim.Hold(
+                method: "PUT",
+                key: CLAIM_HEAD,
+                from: n,
+                count: 1,
+                until: Requested("GET", CLAIM_APPLIED, 1),
+                then: ApplyLoseReply,
+            ),
+        )
+        list.push(
+            mut spec.holds,
+            s3.sim.Hold(
+                method: "GET",
+                key: CLAIM_APPLIED,
+                from: 1,
+                count: 1,
+                until: Applied("PUT", CLAIM_HEAD, n),
+                then: Apply,
+            ),
+        )
+        list.push(
+            mut spec.holds,
+            s3.sim.Hold(
+                method: "PUT",
+                key: CLAIM_HEAD,
+                from: n + 1,
+                count: 1,
+                until: Requested("GET", CLAIM_RELEASE, 1),
+                then: Apply,
+            ),
+        )
     }
     take spec
 }
@@ -94,11 +147,17 @@ fn claim_schedule(c: Clock, tasks: Tasks, target: Option[u64]) -> u64 waits {
     let spec = claim_bucket_spec(target)
     let bucket = s3.bucket.start(tasks, c, take spec)
     for node in 1u64 .. 3u64 {
-        result.unwrap(s3.sim_node.join(bucket.network, std.net.localhost(int.narrow(8080u64 +
-            node))))
+        result
+            .unwrap(s3.sim_node.join(bucket.network, std.net.localhost(int.narrow(8080u64 + node))))
     }
-    let incumbent = claim_writer(ClaimWriter(endpoint: bucket.endpoint, clock: bucket.time, tasks,
-        node: 1, expect: None, auth: None))
+    let incumbent = claim_writer(ClaimWriter(
+        endpoint: bucket.endpoint,
+        clock: bucket.time,
+        tasks,
+        node: 1,
+        expect: None,
+        auth: None,
+    ))
     let mut observer = claim_client(bucket.endpoint, bucket.time, tasks, 0)
     let (id, prior) = result.unwrap(live.place_head(mut observer, None, CLAIM_MS))
     assert(live.claim_pair(incumbent) == Some(prior.pair))
@@ -106,8 +165,14 @@ fn claim_schedule(c: Clock, tasks: Tasks, target: Option[u64]) -> u64 waits {
     let initial = fleet_kernel.move_kernel.init_state(CLAIM_PLACE, 1, 1, 6, prior)
     let (issued, effects) = fleet_kernel.move_kernel.step(initial, RequestMove(2, 7, 11, 0))
     let auth = option.unwrap(find_issued_claim(effects))
-    let b = ClaimWriter(endpoint: bucket.endpoint, clock: bucket.time, tasks, node: 2,
-        expect: Some(id), auth: Some(live.head_auth(auth)))
+    let b = ClaimWriter(
+        endpoint: bucket.endpoint,
+        clock: bucket.time,
+        tasks,
+        node: 2,
+        expect: Some(id),
+        auth: Some(live.head_auth(auth)),
+    )
     let mut writer = Some(task.spawn(tasks, bytes 67108864, take b, claim_writer))
     if target != None {
         claim_marker(mut observer, "claim-applied")
@@ -122,10 +187,16 @@ fn claim_schedule(c: Clock, tasks: Tasks, target: Option[u64]) -> u64 waits {
     let epoch = prior.pair.epoch + 1
     assert(actual.pair.epoch == epoch && actual.pair.holder != prior.pair.holder)
     let origin = option.unwrap(actual.origin)
-    assert(origin.epoch == epoch && origin.class == Permit && origin.attempt == auth.attempt &&
-        origin.permit_epoch == epoch && origin.permit_attempt == auth.attempt)
     assert(
-        fleet_kernel.move_kernel.settle_permit(issued.open_permits[0], actual) == SettledWon(epoch))
+        origin.epoch == epoch
+            && origin.class == Permit
+            && origin.attempt == auth.attempt
+            && origin.permit_epoch == epoch
+            && origin.permit_attempt == auth.attempt,
+    )
+    assert(
+        fleet_kernel.move_kernel.settle_permit(issued.open_permits[0], actual) == SettledWon(epoch),
+    )
     if target != None {
         claim_marker(mut observer, "reconcile")
     }
@@ -136,8 +207,17 @@ fn claim_schedule(c: Clock, tasks: Tasks, target: Option[u64]) -> u64 waits {
     assert(live.claim_pair(opened) == Some(actual.pair))
     let _ = take observer
     let report = s3.bucket.finish(take bucket)
-    let request = check_applied_claim(report, id, prior.pair, actual.pair, auth, before, after,
-        target != None, None)
+    let request = check_applied_claim(
+        report,
+        id,
+        prior.pair,
+        actual.pair,
+        auth,
+        before,
+        after,
+        target != None,
+        None,
+    )
     claim_occurrence(report, request, target)
 }
 
@@ -145,10 +225,17 @@ fn claim_peer(report: s3.sim.Report, request: u64) -> Addr {
     clone(option.unwrap(map.get(report.admitted_peers, request)))
 }
 
-fn check_applied_claim(report: s3.sim.Report, id: store.StoreId,
-    prior: fleet_kernel.move_kernel.HeadPair, actual: fleet_kernel.move_kernel.HeadPair,
-    auth: fleet_kernel.move_kernel.ClaimAuth, before: ReadHead, after: ReadHead, lost: bool,
-    recovered: Option[fleet_kernel.move_kernel.HeadView]) -> u64 {
+fn check_applied_claim(
+    report: s3.sim.Report,
+    id: store.StoreId,
+    prior: fleet_kernel.move_kernel.HeadPair,
+    actual: fleet_kernel.move_kernel.HeadPair,
+    auth: fleet_kernel.move_kernel.ClaimAuth,
+    before: ReadHead,
+    after: ReadHead,
+    lost: bool,
+    recovered: Option[fleet_kernel.move_kernel.HeadView],
+) -> u64 {
     let mut request: Option[u64] = None
     let mut previous: Option[String] = None
     let mut last_epoch = prior.epoch
@@ -171,14 +258,24 @@ fn check_applied_claim(report: s3.sim.Report, id: store.StoreId,
                 let owned = option.unwrap(recovered)
                 let origin = option.unwrap(owned.origin)
                 let recorded = option.unwrap(capture.head.origin)
-                assert(owned.pair.epoch == capture.head.pair.epoch && recorded.class == 1 &&
-                    recorded.epoch == origin.epoch && recorded.permit_epoch == actual.epoch)
-                let continued = live.head_auth(fleet_kernel.move_kernel.ClaimAuth(
-                    expect: Some(actual), attempt: origin.attempt, class: Continue))
+                assert(
+                    owned.pair.epoch == capture.head.pair.epoch
+                        && recorded.class == 1
+                        && recorded.epoch == origin.epoch
+                        && recorded.permit_epoch == actual.epoch,
+                )
+                let continued = live
+                    .head_auth(fleet_kernel.move_kernel.ClaimAuth(
+                    expect: Some(actual),
+                    attempt: origin.attempt,
+                    class: Continue,
+                ))
                 let permitted = live.head_auth(auth)
                 for i in 0u64 .. 16u64 {
-                    assert(recorded.attempt[i] == continued.attempt[i] &&
-                        recorded.permit_attempt[i] == permitted.attempt[i])
+                    assert(
+                        recorded.attempt[i] == continued.attempt[i]
+                            && recorded.permit_attempt[i] == permitted.attempt[i],
+                    )
                 }
                 owned.pair.holder
             }
@@ -186,8 +283,11 @@ fn check_applied_claim(report: s3.sim.Report, id: store.StoreId,
         assert(capture.head.pair.holder.hi == holder.hi && capture.head.pair.holder.lo == holder.lo)
         assert(capture.head.store.hi == id.hi && capture.head.store.lo == id.lo)
         if let Some(tag) = view previous {
-            assert(write.if_match == Some(string.from(tag)) && write.etag != tag &&
-                write.if_none_match == None)
+            assert(
+                write.if_match == Some(string.from(tag))
+                    && write.etag != tag
+                    && write.if_none_match == None,
+            )
         } else {
             assert(write.if_match == None && write.if_none_match == Some("*"))
         }
@@ -196,16 +296,23 @@ fn check_applied_claim(report: s3.sim.Report, id: store.StoreId,
             if s3.strong_match(before.tag, string.as_bytes(expected)) {
                 assert(request == None && capture.head.pair.epoch == actual.epoch)
                 let applied = option.unwrap(capture.head.origin)
-                assert(applied.class == 0 && applied.epoch == actual.epoch &&
-                    applied.permit_epoch == actual.epoch)
+                assert(
+                    applied.class == 0
+                        && applied.epoch == actual.epoch
+                        && applied.permit_epoch == actual.epoch,
+                )
                 let permit = live.head_auth(auth)
                 for i in 0u64 .. 16u64 {
-                    assert(applied.attempt[i] == permit.attempt[i] && applied.permit_attempt[i] ==
-                        permit.attempt[i])
+                    assert(
+                        applied.attempt[i] == permit.attempt[i]
+                            && applied.permit_attempt[i] == permit.attempt[i],
+                    )
                 }
                 if lost {
-                    assert(write.data == after.bytes && s3.strong_match(after.tag,
-                        string.as_bytes(write.etag)))
+                    assert(
+                        write.data == after.bytes
+                            && s3.strong_match(after.tag, string.as_bytes(write.etag)),
+                    )
                 }
                 request = Some(write.request)
             }
@@ -229,17 +336,27 @@ fn claim_occurrence(report: s3.sim.Report, claim: u64, target: Option[u64]) -> u
                 occurrence = puts
                 phase = 1
             } else if target != None && phase > 0 && phase < 5 {
-                assert(phase == 3 && !r.applied && r.status == 412 && claim_peer(report,
-                    r.request) == std.net.localhost(8082))
+                assert(
+                    phase == 3
+                        && !r.applied
+                        && r.status == 412
+                        && claim_peer(report, r.request) == std.net.localhost(8082),
+                )
                 phase = 4
             }
         } else if r.method == "GET" && r.key == CLAIM_APPLIED {
-            assert(phase == 1 && r.status == 404 && claim_peer(report, r.request) ==
-                std.net.localhost(8080))
+            assert(
+                phase == 1
+                    && r.status == 404
+                    && claim_peer(report, r.request) == std.net.localhost(8080),
+            )
             phase = 2
         } else if r.method == "GET" && r.key == CLAIM_RELEASE {
-            assert(phase == 2 && r.status == 404 && claim_peer(report, r.request) ==
-                std.net.localhost(8080))
+            assert(
+                phase == 2
+                    && r.status == 404
+                    && claim_peer(report, r.request) == std.net.localhost(8080),
+            )
             phase = 3
         } else if phase == 4 && r.method == "GET" && r.key == CLAIM_HEAD && r.status == 200 {
             assert(claim_peer(report, r.request) == std.net.localhost(8082))

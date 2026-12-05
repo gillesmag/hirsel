@@ -32,8 +32,10 @@ pub fn echo_code() -> StaticFn[fn(Bytes) -> Result[Bytes, Capacity]] {
 }
 
 // Hook D: a generic registration adapter may take an owned typed argument.
-pub fn typed_call[A: codec, R: codec](f: StaticFn[fn(take A) -> Result[R, Capacity]], take a: A) ->
-    Result[R, Capacity] {
+pub fn typed_call[A: codec, R: codec](
+    f: StaticFn[fn(take A) -> Result[R, Capacity]],
+    take a: A,
+) -> Result[R, Capacity] {
     let _ = code.identity(f)
     let invoke = code.callable(f)
     invoke(take a)

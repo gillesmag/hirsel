@@ -11,7 +11,8 @@ fn advertised_length() -> Result[(), ()] {
         }
         assert(result.unwrap(std.http_client.parse_head(mut reader, head_only, limit)))
         assert(
-            std.http_client.advertised_length(std.http_client.response_head(reader)) == Some(3u64))
+            std.http_client.advertised_length(std.http_client.response_head(reader)) == Some(3u64),
+        )
         if head_only {
             let mut out: Bytes = list.with_capacity(1)
             assert(result.unwrap(std.http_client.read_buffered(mut reader, mut out)) == End)
@@ -20,8 +21,11 @@ fn advertised_length() -> Result[(), ()] {
             assert(result.unwrap(std.http_client.parse_head(mut reader, false, 0)))
             assert(std.http_client.advertised_length(std.http_client.response_head(reader)) == None)
         }
-        for invalid in [b"Content-Length: +2", b"Content-Length: 18446744073709551616",
-            b"Content-Length: 1\r\nContent-Length: 1"] {
+        for invalid in [
+            b"Content-Length: +2",
+            b"Content-Length: 18446744073709551616",
+            b"Content-Length: 1\r\nContent-Length: 1",
+        ] {
             let mut bad = result.unwrap(std.http_client.reader())
             let _ = std.http_client.feed(mut bad, b"HTTP/1.1 200 OK\r\n")
             let _ = std.http_client.feed(mut bad, invalid)

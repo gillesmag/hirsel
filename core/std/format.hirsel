@@ -7,8 +7,14 @@ pub type Error: key = NonAsciiFill | WidthOverflow
 /// Appends text padded to at least width. ByteWidth counts UTF-8 bytes and
 /// requires an ASCII fill. ScalarWidth counts Unicode scalars. Center puts
 /// odd padding on the right. Fails without changing out. Cost: O(text + fill).
-pub fn field(mut out: String, text: String, width: u64, fill: char, align: Align, units: Width) ->
-    Result[(), Error] {
+pub fn field(
+    mut out: String,
+    text: String,
+    width: u64,
+    fill: char,
+    align: Align,
+    units: Width,
+) -> Result[(), Error] {
     let byte_count = list.len(string.as_bytes(text))
     let fill_width = char.utf8_len(fill)
     let used = match units {
@@ -49,8 +55,13 @@ pub fn write(mut w: io.Out, literal: String) -> Result[(), WriteError] waits {
     io.write(mut w, literal)
 }
 
-pkg fn write_aligned(mut w: io.Out, text: String, before: u64, used: u64, count: u64) -> Result[(),
-    WriteError] waits {
+pkg fn write_aligned(
+    mut w: io.Out,
+    text: String,
+    before: u64,
+    used: u64,
+    count: u64,
+) -> Result[(), WriteError] waits {
     write_padding(mut w, before)?
     io.write(mut w, text)?
     write_padding(mut w, count - used - before)
@@ -71,18 +82,28 @@ pkg fn write_char(mut w: io.Out, value: char, count: u64) -> Result[(), WriteErr
     write_run(mut w, value, count, char.utf8_byte)
 }
 
-pkg fn write_integer(mut w: io.Out, value: string.IntegerField, count: u64) -> Result[(),
-    WriteError] waits {
+pkg fn write_integer(
+    mut w: io.Out,
+    value: string.IntegerField,
+    count: u64,
+) -> Result[(), WriteError] waits {
     write_run(mut w, value, count, string.integer_byte)
 }
 
-pkg fn write_decimal(mut w: io.Out, value: core_decimal.Field, count: u64) -> Result[(),
-    WriteError] waits {
+pkg fn write_decimal(
+    mut w: io.Out,
+    value: core_decimal.Field,
+    count: u64,
+) -> Result[(), WriteError] waits {
     write_run(mut w, value, count, core_decimal.field_byte)
 }
 
-fn write_run[T: plain](mut w: io.Out, value: T, count: u64, byte: scoped fn(T, u64) -> u8) ->
-    Result[(), WriteError] waits {
+fn write_run[T: plain](
+    mut w: io.Out,
+    value: T,
+    count: u64,
+    byte: scoped fn(T, u64) -> u8,
+) -> Result[(), WriteError] waits {
     let mut scratch: Inline[u8, 64] = [0; 64]
     let mut at: u64 = 0
     while at < count {

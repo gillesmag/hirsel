@@ -16,8 +16,10 @@ fn progress_mint(p: Progress, _handles: Hd, _arg: ()) -> Result[Progress, Capaci
     Ok(copy_progress(p))
 }
 
-fn progress_binding(_p: Progress, offered: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
-    runner.BindRefusal] {
+fn progress_binding(
+    _p: Progress,
+    offered: Bytes,
+) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
     local_test_caller((), offered)
 }
 
@@ -29,8 +31,11 @@ fn pass_token(p: Progress, _caller: runner.Caller, take _arg: u64) -> Result[u64
     Ok(41u64)
 }
 
-fn spin_for_token(p: Progress, _caller: runner.Caller, take _arg: u64) -> Result[u64,
-    Capacity] waits {
+fn spin_for_token(
+    p: Progress,
+    _caller: runner.Caller,
+    take _arg: u64,
+) -> Result[u64, Capacity] waits {
     let (back, incoming): (Client[u64], Inbox[u64]) = conn.new(1u64, bytes 0u64)?
     result.unwrap(conn.try_send(p.events, Spinner(take back)))
     for _ in 0u64 .. 5000000u64 {
@@ -44,10 +49,16 @@ fn spin_for_token(p: Progress, _caller: runner.Caller, take _arg: u64) -> Result
 
 fn progress_entries() -> runner.triggers.Entries {
     let mut entries = runner.triggers.empty_entries()
-    result.unwrap(runner.triggers.allow(mut entries,
-        result.unwrap(runner.triggers.granted(code.describe(pass_token)))))
-    result.unwrap(runner.triggers.allow(mut entries,
-        result.unwrap(runner.triggers.granted(code.describe(spin_for_token)))))
+    result
+        .unwrap(runner.triggers.allow(
+        mut entries,
+        result.unwrap(runner.triggers.granted(code.describe(pass_token))),
+    ))
+    result
+        .unwrap(runner.triggers.allow(
+        mut entries,
+        result.unwrap(runner.triggers.granted(code.describe(spin_for_token))),
+    ))
     take entries
 }
 
@@ -56,26 +67,60 @@ fn progress_registry(mut r: runner.Registry[Progress, Hd]) -> Result[(), runner.
     runner.granted(mut r, code.describe(spin_for_token), 65536u64, runner.DEFAULT_STEPS)
 }
 
-fn progress_settings(take s: local.Supplied, p: Progress) -> Result[runner.PlaceConfig[Progress, Hd,
-    Progress, ()], Capacity] {
-    let bind = runner.Mint(seed: copy_progress(p), mint: progress_mint, mint_bytes: 65536u64,
-        mint_steps: runner.DEFAULT_STEPS)
-    let calls = runner.Mint(seed: copy_progress(p), mint: progress_mint, mint_bytes: 65536u64,
-        mint_steps: runner.DEFAULT_STEPS)
-    let gives: runner.Grants[Progress, Hd, Progress] = runner.Grants(attempt: None,
-        call: Some(runner.CallMint(mint: take calls, entries: progress_entries())), claim: None,
-        bind: Some(take bind))
+fn progress_settings(
+    take s: local.Supplied,
+    p: Progress,
+) -> Result[runner.PlaceConfig[Progress, Hd, Progress, ()], Capacity] {
+    let bind = runner.Mint(
+        seed: copy_progress(p),
+        mint: progress_mint,
+        mint_bytes: 65536u64,
+        mint_steps: runner.DEFAULT_STEPS,
+    )
+    let calls = runner.Mint(
+        seed: copy_progress(p),
+        mint: progress_mint,
+        mint_bytes: 65536u64,
+        mint_steps: runner.DEFAULT_STEPS,
+    )
+    let gives: runner.Grants[
+        Progress,
+        Hd,
+        Progress,
+    ] = runner.Grants(
+        attempt: None,
+        call: Some(runner.CallMint(mint: take calls, entries: progress_entries())),
+        claim: None,
+        bind: Some(take bind),
+    )
     let mut session = local_wire()
     session.n_granted = 131072u64
-    Ok(runner.PlaceConfig(startup: None, backing: runner.memory_backing(),
-        sizes: store.default_settings(), selection: Current(0u64),
-        place: code.describe(progress_registry), n_place: N_PLACE, schema: code.describe(schema),
-        session: session, max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(
-        1048576u64), listen: Network(std.net.localhost(0u16)), net: s.net, tasks: s.tasks,
-        clock: s.clock, random: s.random, telemetry: s.telemetry,
+    Ok(runner.PlaceConfig(
+        startup: None,
+        backing: runner.memory_backing(),
+        sizes: store.default_settings(),
+        selection: Current(0u64),
+        place: code.describe(progress_registry),
+        n_place: N_PLACE,
+        schema: code.describe(schema),
+        session: session,
+        max_sessions: 1u64,
+        proxies: list.new(),
+        publisher_bytes: Some(1048576u64),
+        listen: Network(std.net.localhost(0u16)),
+        net: s.net,
+        tasks: s.tasks,
+        clock: s.clock,
+        random: s.random,
+        telemetry: s.telemetry,
         stop: runner.Stop(lag_ms: 0u64, grace_ms: 2000u64),
         wire: Some(runner.wire(code.describe(progress_binding), 4096u64, 65536u64)),
-        grants: Some(take gives), triggers: None, idle: None, http: None, members: None))
+        grants: Some(take gives),
+        triggers: None,
+        idle: None,
+        http: None,
+        members: None,
+    ))
 }
 
 type ProgressCall: send {
@@ -89,11 +134,27 @@ type ProgressCall: send {
 }
 
 fn call_progress(take job: ProgressCall) -> () waits {
-    let ProgressCall(lease: take lease, entry: take entry, keys: take keys, clock: clock, random: r,
-        tasks: tasks, events: take events) = take job
+    let ProgressCall(
+        lease: take lease,
+        entry: take entry,
+        keys: take keys,
+        clock: clock,
+        random: r,
+        tasks: tasks,
+        events: take events,
+    ) = take job
     let dial = option.unwrap(local.dialer(lease))
-    let made = runner.fixture.client_dial(tasks, runner.client.worker_cost(SocketWorkers), dial,
-        clock, r, keys, local_wire().socket, Some(local_test_credential(r)), None)
+    let made = runner.fixture.client_dial(
+        tasks,
+        runner.client.worker_cost(SocketWorkers),
+        dial,
+        clock,
+        r,
+        keys,
+        local_wire().socket,
+        Some(local_test_credential(r)),
+        None,
+    )
     let Ok(take client) = take made else {
         let _ = conn.send(events, CallFailed("dial"))
         return

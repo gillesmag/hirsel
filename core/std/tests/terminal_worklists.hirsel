@@ -46,8 +46,10 @@ fn shared_path_release_refunds_exactly() -> bool {
     let mut data: List[u64] = list.with_capacity(1)
     list.push(mut data, 7u64)
     let held = arc.new(take data)
-    let released = result.unwrap(bound bytes 104 {
-        released_shared_path(held)
-    })
+    let released = result.unwrap(
+        bound bytes 104 {
+            released_shared_path(held)
+        },
+    )
     released && list.len(held) == 1 && held[0] == 7
 }

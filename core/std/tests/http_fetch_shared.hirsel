@@ -9,10 +9,14 @@ fn drive_clock(take world: std.sim.world.World) waits {
 
 fn serve_net(take job: (Served[NetOp], Net, Clock, Tasks)) waits {
     let (take port, root, c, tasks) = take job
-    let network = std.sim.net.new(
-        std.sim.net.Config(queue_bytes: 32768, fragment_bytes: 32768, latency_ns: 0))
-    let mut plan = std.sim.world.plan_from(std.sim.world.Script(tail_seed: 0, streams: list.new()),
-        0)
+    let network = std
+        .sim
+        .net
+        .new(std.sim.net.Config(queue_bytes: 32768, fragment_bytes: 32768, latency_ns: 0))
+    let mut plan = std.sim.world.plan_from(
+        std.sim.world.Script(tail_seed: 0, streams: list.new()),
+        0,
+    )
     let _ = std.sim.net.serve(tasks, root, network, mut plan, c, take port)
 }
 
@@ -22,12 +26,21 @@ type ShareProxy: send {
     entered: Sender[()]
 }
 
-fn share_proxy_route(req: std.http.Request, _scratch: Region, mut _out: std.http.Responder,
-    state: ShareProxy) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+fn share_proxy_route(
+    req: std.http.Request,
+    _scratch: Region,
+    mut _out: std.http.Responder,
+    state: ShareProxy,
+) -> Result[std.http.Outcome, std.http.HandlerError] waits {
     result.unwrap(channel.send(state.entered, ()))
     let mut body: Bytes = list.with_capacity(16)
-    let status = result.unwrap(std.http_client.get(state.upstream, mut body,
-        fixture_url(state.port, "/shared"), std.http.handler_deadline(req)))
+    let status = result
+        .unwrap(std.http_client.get(
+        state.upstream,
+        mut body,
+        fixture_url(state.port, "/shared"),
+        std.http.handler_deadline(req),
+    ))
     Ok(Reply(std.http.response(status, take body, true)?))
 }
 
@@ -39,8 +52,11 @@ fn serve_share_proxy(take job: (Listener, Clock, Tasks, ShareProxy)) waits {
     result.unwrap(std.router.add(mut routes, "GET", "/a", std.router.raw(share_proxy_route)))
     result.unwrap(std.router.add(mut routes, "GET", "/b", std.router.raw(share_proxy_route)))
     let make: scoped[view] fn() -> ShareProxy = fn() -> ShareProxy {
-        ShareProxy(upstream: std.http_client.share(state.upstream), port: state.port,
-            entered: channel.sender(state.entered))
+        ShareProxy(
+            upstream: std.http_client.share(state.upstream),
+            port: state.port,
+            entered: channel.sender(state.entered),
+        )
     }
     let mut cfg = std.http.defaults()
     cfg.sockets_max = 2
@@ -49,8 +65,18 @@ fn serve_share_proxy(take job: (Listener, Clock, Tasks, ShareProxy)) waits {
     cfg.ip_sockets_max = 2
     cfg.refuse_max = 0
     let (err, _sink) = std.sim.io.capture_stderr(bytes 1024, None)
-    result.unwrap(std.http.serve_with_factory(take sites, c, tasks, err, take cfg,
-        result.unwrap(std.router.build(take routes)), 0, make, None))
+    result
+        .unwrap(std.http.serve_with_factory(
+        take sites,
+        c,
+        tasks,
+        err,
+        take cfg,
+        result.unwrap(std.router.build(take routes)),
+        0,
+        make,
+        None,
+    ))
 }
 
 fn read_upstream(mut input: ReadHalf, until: Until) waits {
@@ -72,8 +98,8 @@ fn read_upstream(mut input: ReadHalf, until: Until) waits {
 fn reply_upstream(mut out: WriteHalf, wire: Bytes, until: Until) waits {
     let mut at = 0u64
     while at < list.len(wire) {
-        let written = result.unwrap(
-            host.send_pair(mut out, list.slice(wire, at, list.len(wire)), b"", until))
+        let written = result
+            .unwrap(host.send_pair(mut out, list.slice(wire, at, list.len(wire)), b"", until))
         assert(written > 0)
         at += written
     }
@@ -117,18 +143,33 @@ fn shared_client_reuses_one_connection_across_handlers(tasks: Tasks) -> Result[(
     cfg.conns_max = 1
     let pool = result.unwrap(std.http_client.pool(n, c, tasks, System, cfg))
     let (take proxy, addr) = result.unwrap(host.listen(n, net.localhost(0), 4))
-    let state = ShareProxy(upstream: std.http_client.handle(pool), port: up_addr.port,
-        entered: take entered)
-    let server = task.spawn(tasks, bytes 4194304, (take proxy, c, tasks, take state),
-        serve_share_proxy)
+    let state = ShareProxy(
+        upstream: std.http_client.handle(pool),
+        port: up_addr.port,
+        entered: take entered,
+    )
+    let server = task.spawn(
+        tasks,
+        bytes 4194304,
+        (take proxy, c, tasks, take state),
+        serve_share_proxy,
+    )
     let mut callers = std.http_client.limits(64)
     callers.conns_max = 2
     let caller_pool = result.unwrap(std.http_client.pool(n, c, tasks, System, callers))
     let end = host.mono_ns(c) + 2000000000
-    let a = task.spawn(tasks, bytes 65536, (std.http_client.handle(caller_pool), addr.port,
-        string.from("/a"), end), request_proxy)
-    let b = task.spawn(tasks, bytes 65536, (std.http_client.handle(caller_pool), addr.port,
-        string.from("/b"), end), request_proxy)
+    let a = task.spawn(
+        tasks,
+        bytes 65536,
+        (std.http_client.handle(caller_pool), addr.port, string.from("/a"), end),
+        request_proxy,
+    )
+    let b = task.spawn(
+        tasks,
+        bytes 65536,
+        (std.http_client.handle(caller_pool), addr.port, string.from("/b"), end),
+        request_proxy,
+    )
     let first = result.unwrap(task.join(take a))
     let second = result.unwrap(task.join(take b))
     result.unwrap(task.join(take peer))

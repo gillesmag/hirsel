@@ -39,8 +39,11 @@ type MintWorker[S: send, H: shareable + inert + send, I: send, G: send]: send {
 }
 
 // One request's mint, as isolate around bound steps (FAIL-16, MEM-30).
-fn mint_once[S: send, H: shareable + inert + send, I: send, G: send](given: Mint[S, H, I, G], h: H,
-    input: I) -> Result[G, Fault] {
+fn mint_once[S: send, H: shareable + inert + send, I: send, G: send](
+    given: Mint[S, H, I, G],
+    h: H,
+    input: I,
+) -> Result[G, Fault] {
     let f = view given.mint
     let run = scoped fn() -> Result[Result[G, Capacity], OutOfTime] {
         bound steps given.mint_steps {
@@ -64,8 +67,9 @@ fn mint_once[S: send, H: shareable + inert + send, I: send, G: send](given: Mint
     }
 }
 
-fn serve_mint[S: send, H: shareable + inert + send, I: send, G: send](take serving: MintWorker[S, H,
-    I, G]) -> () waits {
+fn serve_mint[S: send, H: shareable + inert + send, I: send, G: send](
+    take serving: MintWorker[S, H, I, G],
+) -> () waits {
     // A failed mint fails only its own request; the task serves the next one.
     while let Ok(take request) = channel.receive(serving.inbox) {
         let MintRequest(input: take input, reply: take reply) = take request
@@ -117,12 +121,16 @@ fn bind_reader_bytes[G: send](supplied: Option[Wire[G]]) -> Result[u64, Capacity
     let Some(running) = charge.task(bytes[()], total) else {
         return Error(Capacity(requested: total, available: 0u64))
     }
-    add_place_bytes(running,
-        option.unwrap(charge.channel(bytes[std.stream_watch.Probe], BIND_PROBE_QUEUE)))
+    add_place_bytes(
+        running,
+        option.unwrap(charge.channel(bytes[std.stream_watch.Probe], BIND_PROBE_QUEUE)),
+    )
 }
 
-fn watch_start[G: send, H: shareable + inert + send, S: send](take starting: GrantStart[G, H, S],
-    supplied: Option[Wire[G]]) -> GrantStart[G, H, S] {
+fn watch_start[G: send, H: shareable + inert + send, S: send](
+    take starting: GrantStart[G, H, S],
+    supplied: Option[Wire[G]],
+) -> GrantStart[G, H, S] {
     let mut started = take starting
     let Some(w) = view supplied else {
         return take started
@@ -131,10 +139,21 @@ fn watch_start[G: send, H: shareable + inert + send, S: send](take starting: Gra
         return take started
     }
     if let Watched(_, live) = w.bind {
-        let (to, inbox): (Sender[std.stream_watch.Probe], Receiver[std.stream_watch.Probe]) =
-            channel.new(BIND_PROBE_QUEUE)
-        started.watch = Some(WatchStart(live: live, allowance: w.bind_bytes, steps: w.bind_steps,
-            to: take to, inbox: take inbox))
+        let (
+            to,
+            inbox,
+        ): (
+            Sender[std.stream_watch.Probe],
+            Receiver[std.stream_watch.Probe],
+        ) = channel.new(BIND_PROBE_QUEUE)
+        started
+            .watch = Some(WatchStart(
+            live: live,
+            allowance: w.bind_bytes,
+            steps: w.bind_steps,
+            to: take to,
+            inbox: take inbox,
+        ))
     }
     take started
 }
@@ -224,52 +243,71 @@ fn supervise_bind_reader[G: send](take seed: (Tasks, u64, BindReader[G])) -> () 
     }
 }
 
-fn mint_start[S: send, H: shareable + inert + send, I: send, G: send](take given: Mint[S, H, I,
-    G]) -> MintStart[S, H, I, G] {
+fn mint_start[S: send, H: shareable + inert + send, I: send, G: send](
+    take given: Mint[S, H, I, G],
+) -> MintStart[S, H, I, G] {
     let (to, inbox): (Sender[MintRequest[I, G]], Receiver[MintRequest[I, G]]) = channel.new(1u64)
     MintStart(mint: take given, to: take to, inbox: take inbox)
 }
 
-fn place_grant_start[G: send, H: shareable + inert + send, S: send](take given: Option[Grants[G, H,
-    S]], supplied: Option[Wire[G]]) -> Option[GrantStart[G, H, S]] {
+fn place_grant_start[G: send, H: shareable + inert + send, S: send](
+    take given: Option[Grants[G, H, S]],
+    supplied: Option[Wire[G]],
+) -> Option[GrantStart[G, H, S]] {
     match take given {
         Some(take g) => Some(watch_start(grant_start(take g), supplied)),
         None => None,
     }
 }
 
-fn grant_start[G: send, H: shareable + inert + send, S: send](take given: Grants[G, H, S]) ->
-    GrantStart[G, H, S] {
-    let Grants(attempt: take attempt, call: take calls, claim: take claim, bind: take bind_mint) =
-        take given
-    GrantStart(attempt: match take attempt {
-        Some(take m) => Some(mint_start(take m)),
-        None => None,
-    }, call: match take calls {
-        Some(CallMint(mint: take m, entries: take entries)) => Some((mint_start(take m),
-            take entries)),
-        None => None,
-    }, claim: match take claim {
-        Some(take m) => Some(mint_start(take m)),
-        None => None,
-    }, bind: match take bind_mint {
-        Some(take m) => Some(mint_start(take m)),
-        None => None,
-    }, watch: None)
+fn grant_start[G: send, H: shareable + inert + send, S: send](
+    take given: Grants[G, H, S],
+) -> GrantStart[G, H, S] {
+    let Grants(
+        attempt: take attempt,
+        call: take calls,
+        claim: take claim,
+        bind: take bind_mint,
+    ) = take given
+    GrantStart(
+        attempt: match take attempt {
+            Some(take m) => Some(mint_start(take m)),
+            None => None,
+        },
+        call: match take calls {
+            Some(
+                CallMint(mint: take m, entries: take entries),
+            ) => Some((mint_start(take m), take entries)),
+            None => None,
+        },
+        claim: match take claim {
+            Some(take m) => Some(mint_start(take m)),
+            None => None,
+        },
+        bind: match take bind_mint {
+            Some(take m) => Some(mint_start(take m)),
+            None => None,
+        },
+        watch: None,
+    )
 }
 
-fn grant_calls[G: send, H: shareable + inert + send, S: send](starting: GrantStart[G, H, S]) ->
-    Option[CallGrant[G]] {
+fn grant_calls[G: send, H: shareable + inert + send, S: send](
+    starting: GrantStart[G, H, S],
+) -> Option[CallGrant[G]] {
     match starting.call {
-        Some((m, entries)) => Some(
-            CallGrant(to: channel.sender(m.to), entries: arc.new(clone(entries)))),
+        Some(
+            (m, entries),
+        ) => Some(CallGrant(to: channel.sender(m.to), entries: arc.new(clone(entries)))),
         None => None
     }
 }
 
 // A place's wire with its bind mint's inbox, for the serving start (RUNNER-SPEC v2.70).
-fn grant_binds[G: send, H: shareable + inert + send, S: send](starting: GrantStart[G, H, S],
-    supplied: Option[Wire[G]]) -> Option[BindGrant[G]] {
+fn grant_binds[G: send, H: shareable + inert + send, S: send](
+    starting: GrantStart[G, H, S],
+    supplied: Option[Wire[G]],
+) -> Option[BindGrant[G]] {
     let Some(w) = view supplied else {
         return None
     }
@@ -294,9 +332,12 @@ pub opaque type PlaceGrants[G: send] {
     workers: List[Task[()]],
 }
 
-fn spawn_mint[S: send, H: shareable + inert + send, I: send, G: send](tasks: Tasks, h: H,
-    take starting: MintStart[S, H, I, G], mut workers: List[Task[()]]) -> Sender[MintRequest[I,
-    G]] {
+fn spawn_mint[S: send, H: shareable + inert + send, I: send, G: send](
+    tasks: Tasks,
+    h: H,
+    take starting: MintStart[S, H, I, G],
+    mut workers: List[Task[()]],
+) -> Sender[MintRequest[I, G]] {
     let MintStart(mint: take given, to: take to, inbox: take inbox) = take starting
     let allowance = given.mint_bytes
     let serving = MintWorker(mint: take given, handles: store.copy_env(h), inbox: take inbox)
@@ -305,16 +346,20 @@ fn spawn_mint[S: send, H: shareable + inert + send, I: send, G: send](tasks: Tas
     take to
 }
 
-fn start_grants[G: send, H: shareable + inert + send, S: send](tasks: Tasks, h: H,
-    take starting: GrantStart[G, H, S]) -> PlaceGrants[G] {
+fn start_grants[G: send, H: shareable + inert + send, S: send](
+    tasks: Tasks,
+    h: H,
+    take starting: GrantStart[G, H, S],
+) -> PlaceGrants[G] {
     start_read_grants(tasks, h, take starting, None)
 }
 
 // What the bind reader reads: a Reader of the place's own Store and the served branch's
 // `store.follow` handle. None for a place whose wire is not watched.
-fn watch_reading[G: send, H: shareable + inert + send, S: send](mut db: store.Db,
-    starting: GrantStart[G, H, S]) -> Result[Option[(store.Reader, Latest[store.Snapshot])],
-    store.Error] waits {
+fn watch_reading[G: send, H: shareable + inert + send, S: send](
+    mut db: store.Db,
+    starting: GrantStart[G, H, S],
+) -> Result[Option[(store.Reader, Latest[store.Snapshot])], store.Error] waits {
     if option.is_none(starting.watch) {
         return Ok(None)
     }
@@ -325,19 +370,31 @@ fn watch_reading[G: send, H: shareable + inert + send, S: send](mut db: store.Db
 
 // The mint tasks, and the bind reader when the wire is watched. Without `reading` a
 // watched wire's probe inbox is dropped here, so its binds answer `Unavailable`.
-fn start_read_grants[G: send, H: shareable + inert + send, S: send](tasks: Tasks, h: H,
-    take starting: GrantStart[G, H, S], take reading: Option[(store.Reader, Latest[
-    store.Snapshot])]) -> PlaceGrants[G] {
-    let GrantStart(attempt: take attempt, call: take call_start, claim: take claim,
-        bind: take bind_mint, watch: take watch) = take starting
+fn start_read_grants[G: send, H: shareable + inert + send, S: send](
+    tasks: Tasks,
+    h: H,
+    take starting: GrantStart[G, H, S],
+    take reading: Option[(store.Reader, Latest[store.Snapshot])],
+) -> PlaceGrants[G] {
+    let GrantStart(
+        attempt: take attempt,
+        call: take call_start,
+        claim: take claim,
+        bind: take bind_mint,
+        watch: take watch,
+    ) = take starting
     let mut workers: List[Task[()]] = list.new()
     let attempts = match take attempt {
         Some(take m) => Some(spawn_mint(tasks, h, take m, mut workers)),
         None => None
     }
     let calls = match take call_start {
-        Some((take m, take entries)) => Some(CallGrant(to: spawn_mint(tasks, h, take m,
-            mut workers), entries: arc.new(take entries))),
+        Some(
+            (take m, take entries),
+        ) => Some(CallGrant(
+            to: spawn_mint(tasks, h, take m, mut workers),
+            entries: arc.new(take entries),
+        )),
         None => None
     }
     let claims = match take claim {
@@ -354,35 +411,66 @@ fn start_read_grants[G: send, H: shareable + inert + send, S: send](tasks: Tasks
     }
     let probes = match (take watch, take reading, take reader_mint) {
         (Some(take watching), Some((take reader, take head)), Some(take mint)) => {
-            let WatchStart(live: live, allowance: allowance, steps: steps, to: take to,
-                inbox: take inbox) = take watching
-            let serving = BindReader(reader: take reader, head: take head, mint: take mint,
-                live: live, steps: steps, inbox: take inbox)
+            let WatchStart(
+                live: live,
+                allowance: allowance,
+                steps: steps,
+                to: take to,
+                inbox: take inbox,
+            ) = take watching
+            let serving = BindReader(
+                reader: take reader,
+                head: take head,
+                mint: take mint,
+                live: live,
+                steps: steps,
+                inbox: take inbox,
+            )
             let run: fn(take (Tasks, u64, BindReader[G])) -> () waits = supervise_bind_reader
             let total = result.unwrap(bind_supervisor_bytes(allowance))
-            list.push(mut workers,
-                task.spawn(tasks, bytes total, (tasks, allowance, take serving), run))
+            list.push(
+                mut workers,
+                task.spawn(tasks, bytes total, (tasks, allowance, take serving), run),
+            )
             Some(take to)
         },
         _ => None,
     }
-    PlaceGrants(attempts: take attempts, calls: take calls, claims: take claims, binds: take binds,
-        probes: take probes, workers: take workers)
+    PlaceGrants(
+        attempts: take attempts,
+        calls: take calls,
+        claims: take claims,
+        binds: take binds,
+        probes: take probes,
+        workers: take workers,
+    )
 }
 
 // Mint tasks and a bind reader outside a place's head, for a front that owns its Db and
 // serves a watched wire. `reader` and `head` are of the Store the wire's `live` reads.
-pub fn watched_grant_task[G: send, H: shareable + inert + send, S: send](tasks: Tasks, h: H,
-    take given: Grants[G, H, S], w: Wire[G], take reader: store.Reader, head: Latest[
-    store.Snapshot]) -> PlaceGrants[G] {
-    start_read_grants(tasks, h, watch_start(grant_start(take given), Some(copy_wire(w))), Some((
-        take reader, latest.handle(head))))
+pub fn watched_grant_task[G: send, H: shareable + inert + send, S: send](
+    tasks: Tasks,
+    h: H,
+    take given: Grants[G, H, S],
+    w: Wire[G],
+    take reader: store.Reader,
+    head: Latest[store.Snapshot],
+) -> PlaceGrants[G] {
+    start_read_grants(
+        tasks,
+        h,
+        watch_start(grant_start(take given), Some(copy_wire(w))),
+        Some((take reader, latest.handle(head))),
+    )
 }
 
 // Mint tasks outside a place's head, for a session served without one (the
 // wire fixtures). `h` is whatever the mints read; a place passes its handles.
-pub fn grant_task[G: send, H: shareable + inert + send, S: send](tasks: Tasks, h: H,
-    take given: Grants[G, H, S]) -> PlaceGrants[G] {
+pub fn grant_task[G: send, H: shareable + inert + send, S: send](
+    tasks: Tasks,
+    h: H,
+    take given: Grants[G, H, S],
+) -> PlaceGrants[G] {
     start_grants(tasks, h, grant_start(take given))
 }
 
@@ -404,16 +492,22 @@ pub fn grant_claims_of[G: send](running: PlaceGrants[G]) -> Option[Sender[MintRe
 // without a place's head. None when there is no bind mint.
 pub fn grant_binds_of[G: send](running: PlaceGrants[G], take w: Wire[G]) -> Option[BindGrant[G]] {
     match running.binds {
-        Some(to) => Some(
-            BindGrant(wire: take w, to: channel.sender(to), probes: copy_probes(running.probes))),
+        Some(
+            to,
+        ) => Some(BindGrant(
+            wire: take w,
+            to: channel.sender(to),
+            probes: copy_probes(running.probes),
+        )),
         None => None
     }
 }
 
 /// Returns the running attempt mint's inbox for driving granted triggers outside `operate`
 /// (for example with `run_due_triggers`). None when there is no attempt mint.
-pub fn grant_attempts_of[G: send](running: PlaceGrants[G]) -> Option[Sender[MintRequest[
-    TriggerContext, G]]] {
+pub fn grant_attempts_of[G: send](
+    running: PlaceGrants[G],
+) -> Option[Sender[MintRequest[TriggerContext, G]]] {
     match running.attempts {
         Some(to) => Some(channel.sender(to)),
         None => None
@@ -429,8 +523,10 @@ pub fn stop_grants[G: send](take running: Option[PlaceGrants[G]]) -> () waits {
 }
 
 // Ask a mint task for one G. A mint task that is gone is Failed(Gone).
-fn ask_mint[I: send, G: send](to: Sender[MintRequest[I, G]], take input: I) -> Result[G,
-    Fault] waits {
+fn ask_mint[I: send, G: send](
+    to: Sender[MintRequest[I, G]],
+    take input: I,
+) -> Result[G, Fault] waits {
     let (reply, inbox): (Sender[Result[G, Fault]], Receiver[Result[G, Fault]]) = channel.new(1u64)
     if let Error(_) = channel.send(to, MintRequest(input: take input, reply: take reply)) {
         return Error(Gone)
@@ -443,7 +539,9 @@ fn ask_mint[I: send, G: send](to: Sender[MintRequest[I, G]], take input: I) -> R
 
 // Where a granted run takes its G: given, or asked of the call or attempt mint
 // task (RUNNER-SPEC v2.69).
-type JobGrant[G: send]: send =
+type JobGrant[
+    G: send,
+]: send =
     Direct(G)
     | FromCall(Sender[MintRequest[(), G]])
     | FromAttempt(Sender[MintRequest[TriggerContext, G]], TriggerContext)
@@ -463,8 +561,16 @@ type Job[G: send, A, R]: send {
 fn adapt_granted[G: send, A, R](take j: Job[G, A, R]) -> Outcome waits {
     let allowance = j.steps
     let ran = bound steps allowance {
-        let Job(f: f, ca: ca, cr: cr, grant: take source, caller: take caller, arg: take arg,
-            steps: _, reply_max: reply_max) = take j
+        let Job(
+            f: f,
+            ca: ca,
+            cr: cr,
+            grant: take source,
+            caller: take caller,
+            arg: take arg,
+            steps: _,
+            reply_max: reply_max,
+        ) = take j
         let grants = match take source {
             Direct(take value) => take value,
             FromCall(to) => match ask_mint(to, ()) {
@@ -491,8 +597,11 @@ fn adapt_granted[G: send, A, R](take j: Job[G, A, R]) -> Outcome waits {
     }
 }
 
-fn call_grant_allows[G: send, H: shareable + inert + send](grant: CallGrant[G], r: Registry[G, H],
-    key: Bytes) -> bool {
+fn call_grant_allows[G: send, H: shareable + inert + send](
+    grant: CallGrant[G],
+    r: Registry[G, H],
+    key: Bytes,
+) -> bool {
     let Some(at) = registered_ordinal(r, key) else {
         return false
     }
@@ -524,24 +633,27 @@ fn call_mint_of[G: send](grant: CallGrant[G]) -> Sender[MintRequest[(), G]] {
 }
 
 // The head's terms for its mint tasks and the operate terms for their inboxes.
-fn mint_task_bytes[S: send, H: shareable + inert + send, I: send, G: send](m: Mint[S, H, I, G]) ->
-    Result[u64, Capacity] {
+fn mint_task_bytes[S: send, H: shareable + inert + send, I: send, G: send](
+    m: Mint[S, H, I, G],
+) -> Result[u64, Capacity] {
     match charge.task(bytes[()], m.mint_bytes) {
         Some(n) => Ok(n),
         None => Error(Capacity(requested: m.mint_bytes, available: 0u64)),
     }
 }
 
-fn place_grant_bytes[G: send, H: shareable + inert + send, S: send](config: Option[Grants[G, H,
-    S]]) -> Result[u64, Capacity] {
+fn place_grant_bytes[G: send, H: shareable + inert + send, S: send](
+    config: Option[Grants[G, H, S]],
+) -> Result[u64, Capacity] {
     let Some(c) = view config else {
         return Ok(0u64)
     }
     registered_grant_bytes(c)
 }
 
-fn registered_grant_bytes[G: send, H: shareable + inert + send, S: send](c: Grants[G, H, S]) ->
-    Result[u64, Capacity] {
+fn registered_grant_bytes[G: send, H: shareable + inert + send, S: send](
+    c: Grants[G, H, S],
+) -> Result[u64, Capacity] {
     let attempt_inbox = option.unwrap(charge.channel(bytes[MintRequest[TriggerContext, G]], 1u64))
     let call_inbox = option.unwrap(charge.channel(bytes[MintRequest[(), G]], 1u64))
     let mut total = 0u64
@@ -567,8 +679,12 @@ fn registered_grant_bytes[G: send, H: shareable + inert + send, S: send](c: Gran
 // RUNNER-SPEC v2.69 and v2.70: a wire needs a bind mint, a trigger config that
 // lists a granted entry needs an attempt mint, and every call-list element names
 // a registered granted entry.
-fn check_grant_lists[G: send, H: shareable + inert + send, S: send](made: Shape[G], given: Option[
-    Grants[G, H, S]], configured: Option[TriggerConfig], wired: bool) -> Option[OpenError] {
+fn check_grant_lists[G: send, H: shareable + inert + send, S: send](
+    made: Shape[G],
+    given: Option[Grants[G, H, S]],
+    configured: Option[TriggerConfig],
+    wired: bool,
+) -> Option[OpenError] {
     let has_bind = match given {
         Some(Grants(bind: Some(_), ..)) => true,
         _ => false
@@ -582,10 +698,14 @@ fn check_grant_lists[G: send, H: shareable + inert + send, S: send](made: Shape[
     }
     if !has_attempt {
         if let Some(t) = configured {
-            if let Some(take path) = triggers.first_unlisted(t.entries, scoped fn(_path: Bytes,
-                _schema: Bytes, is_granted: bool) -> bool {
-                !is_granted
-            }) {
+            if let Some(
+                take path,
+            ) = triggers.first_unlisted(
+                t.entries,
+                scoped fn(_path: Bytes, _schema: Bytes, is_granted: bool) -> bool {
+                    !is_granted
+                },
+            ) {
                 return Some(TriggerNoGrant(take path))
             }
         }
@@ -600,10 +720,14 @@ fn check_grant_lists[G: send, H: shareable + inert + send, S: send](made: Shape[
         Shaped(template, _) => arc.share(template),
         Unshaped(problem) => return Some(Place(clone(problem))),
     }
-    if let Some(take path) = triggers.first_unlisted(cm.entries, scoped fn(path: Bytes,
-        schema: Bytes, is_granted: bool) -> bool {
-        is_granted && registers_granted(t, path, schema)
-    }) {
+    if let Some(
+        take path,
+    ) = triggers.first_unlisted(
+        cm.entries,
+        scoped fn(path: Bytes, schema: Bytes, is_granted: bool) -> bool {
+            is_granted && registers_granted(t, path, schema)
+        },
+    ) {
         return Some(CallNotGranted(take path))
     }
     None
@@ -615,8 +739,9 @@ fn registers_granted[G: send](t: Template[G], path: Bytes, schema: Bytes) -> boo
             Granted => true,
             _ => false,
         }
-        if is_granted && entry.described.args == schema && triggers.names_path(
-            entry.described.identity, path) {
+        if is_granted
+            && entry.described.args == schema
+            && triggers.names_path(entry.described.identity, path) {
             return true
         }
     }

@@ -4,8 +4,8 @@ fn digest(b: Bytes, hex: Bytes) -> bool {
     let d = sha1.hash(b)
     let alphabet = b"0123456789abcdef"
     for i in 0u64 .. 20u64 {
-        if alphabet[int.widen(d[i] >> 4)] != hex[i * 2] || alphabet[int.widen(d[i] & 15)] != hex[i *
-            2 + 1] {
+        if alphabet[int.widen(d[i] >> 4)] != hex[i * 2]
+            || alphabet[int.widen(d[i] & 15)] != hex[i * 2 + 1] {
             return false
         }
     }
@@ -15,9 +15,11 @@ fn digest(b: Bytes, hex: Bytes) -> bool {
 // RFC 3174 section 7.3 TEST1/TEST2/TEST3/TEST4.
 // expect: run rfc3174_short() = true
 fn rfc3174_short() -> bool {
-    digest(b"abc", b"a9993e364706816aba3e25717850c26c9cd0d89d") && digest(
-        b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
-        b"84983e441c3bd26ebaae4aa1f95129e5e54670f1")
+    digest(b"abc", b"a9993e364706816aba3e25717850c26c9cd0d89d")
+        && digest(
+            b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
+            b"84983e441c3bd26ebaae4aa1f95129e5e54670f1",
+        )
 }
 
 // expect: run rfc3174_million() = true
@@ -127,16 +129,22 @@ fn span_boundaries() -> bool {
     if !digest(list.slice(b, 5, 134), string.as_bytes("8b46b91add01677548a73400f02ee398efac378f")) {
         return false
     }
-    if !digest(list.slice(b, 5, 4100), string.as_bytes(
-        "cf06696eb282477d6d5fa7323a3e0c384c01986c")) {
+    if !digest(
+        list.slice(b, 5, 4100),
+        string.as_bytes("cf06696eb282477d6d5fa7323a3e0c384c01986c"),
+    ) {
         return false
     }
-    if !digest(list.slice(b, 5, 4101), string.as_bytes(
-        "48e40b64ab9b42d4446d7178621d5db0d37f3db4")) {
+    if !digest(
+        list.slice(b, 5, 4101),
+        string.as_bytes("48e40b64ab9b42d4446d7178621d5db0d37f3db4"),
+    ) {
         return false
     }
-    if !digest(list.slice(b, 5, 4102), string.as_bytes(
-        "e3097df86f63a7c49a1ba2bbaa7c2b3f21be2f6f")) {
+    if !digest(
+        list.slice(b, 5, 4102),
+        string.as_bytes("e3097df86f63a7c49a1ba2bbaa7c2b3f21be2f6f"),
+    ) {
         return false
     }
     true
@@ -148,13 +156,16 @@ fn span_boundaries() -> bool {
 fn blocks_step_bound() -> bool {
     let b = string.as_bytes("abc")
     let work = bound steps 2 {
-        let mut h: Inline[u32, 5] =[0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0]
+        let mut h: Inline[u32, 5] = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0]
         sha1.blocks(mut h, b)
-        h[0] == 0xa9993e36 && h[1] == 0x4706816a && h[2] == 0xba3e2571 && h[3] == 0x7850c26c &&
-            h[4] == 0x9cd0d89d
+        h[0] == 0xa9993e36
+            && h[1] == 0x4706816a
+            && h[2] == 0xba3e2571
+            && h[3] == 0x7850c26c
+            && h[4] == 0x9cd0d89d
     }
     let denied = bound steps 1 {
-        let mut h: Inline[u32, 5] =[0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0]
+        let mut h: Inline[u32, 5] = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0]
         sha1.blocks(mut h, b)
         h[0]
     }

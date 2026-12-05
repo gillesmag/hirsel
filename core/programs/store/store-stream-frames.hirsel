@@ -26,8 +26,8 @@ pub const STREAM_INDEX_ROW_BYTES: u64 = 68
 // HEADER (72), INDEX's frame head (16) and its own head.
 pub const STREAM_INDEX_PREFIX: u64 = 72 + 16 + STREAM_INDEX_BODY_HEAD
 
-pub const STREAM_INDEX_LIMIT: u64 = STREAM_INDEX_BODY_HEAD + STREAM_INDEX_ROW_BYTES *
-    STREAM_MAX_SLOTS
+pub const STREAM_INDEX_LIMIT: u64 = STREAM_INDEX_BODY_HEAD
+    + STREAM_INDEX_ROW_BYTES * STREAM_MAX_SLOTS
 
 pub const STREAM_FOOTER_WIRE_BYTES: u64 = 16 + STREAM_FOOTER_BYTES
 
@@ -91,9 +91,12 @@ pub fn stream_ref_put(mut raw: Bytes, r: StreamRef) {
 }
 
 pub fn stream_ref_read(raw: Bytes, at: u64) -> StreamRef {
-    StreamRef(sid: types.HostStreamIdRep(hi: read_le(raw, at, 8), lo: read_le(raw, at + 8, 8)),
-        inc: read_le(raw, at + 16, 8), from_seq: read_le(raw, at + 24, 8),
-        from_frame: int.narrow(read_le(raw, at + 32, 4)))
+    StreamRef(
+        sid: types.HostStreamIdRep(hi: read_le(raw, at, 8), lo: read_le(raw, at + 8, 8)),
+        inc: read_le(raw, at + 16, 8),
+        from_seq: read_le(raw, at + 24, 8),
+        from_frame: int.narrow(read_le(raw, at + 32, 4)),
+    )
 }
 
 pub fn stream_attach_bytes(a: Attach) -> u64 {
@@ -105,8 +108,11 @@ pub fn stream_attach_bytes(a: Attach) -> u64 {
 }
 
 // Appends ATTACH after a head's AUTHORITY. `ctx` is the head's context.
-pub fn stream_attach_append(mut raw: Bytes, ctx: DiskContext, a: Attach) -> Result[(),
-    types.Failure] {
+pub fn stream_attach_append(
+    mut raw: Bytes,
+    ctx: DiskContext,
+    a: Attach,
+) -> Result[(), types.Failure] {
     let n = list.len(a.sealed)
     let needed = list.len(raw) + 16 + stream_attach_bytes(a) + BINDING_BYTES
     if list.capacity(raw) < needed {
@@ -133,8 +139,11 @@ pub fn stream_attach_append(mut raw: Bytes, ctx: DiskContext, a: Attach) -> Resu
 }
 
 // Decodes ATTACH's payload under §12.11.2's rules; `head_at` is HEAD's.
-pub fn stream_attach_decode(raw: Bytes, frame: DiskFrame, head_at: u64) -> Result[Attach,
-    types.Failure] {
+pub fn stream_attach_decode(
+    raw: Bytes,
+    frame: DiskFrame,
+    head_at: u64,
+) -> Result[Attach, types.Failure] {
     let at = frame.payload - 16
     let p = list.slice(raw, frame.payload, frame.end)
     let size = list.len(p)
@@ -166,9 +175,11 @@ pub fn stream_attach_decode(raw: Bytes, frame: DiskFrame, head_at: u64) -> Resul
     if n > ATTACH_SEALED_MAX || size - cursor != 52 * n {
         return Error(disk_fault("head", at, Malformed))
     }
-    let mut sealed: List[SealedTail] = types.capacity(bound bytes (56 * ATTACH_SEALED_MAX) {
-        list.with_capacity(n)
-    })?
+    let mut sealed: List[SealedTail] = types.capacity(
+        bound bytes (56 * ATTACH_SEALED_MAX) {
+            list.with_capacity(n)
+        },
+    )?
     let mut last_at = 0u64
     for _ in 0u64 .. n {
         let tail = stream_ref_read(p, cursor)
@@ -185,8 +196,14 @@ pub fn stream_attach_decode(raw: Bytes, frame: DiskFrame, head_at: u64) -> Resul
 }
 
 // --- Stream objects: HEADER(sid, role, seq, epoch = inc) then their frames.
-pub fn stream_header(mut raw: Bytes, sid: types.HostStreamIdRep, role: u8, seq: u64, inc: u64,
-    authority_kind: u8) -> Result[DiskContext, types.Failure] {
+pub fn stream_header(
+    mut raw: Bytes,
+    sid: types.HostStreamIdRep,
+    role: u8,
+    seq: u64,
+    inc: u64,
+    authority_kind: u8,
+) -> Result[DiskContext, types.Failure] {
     let ctx = DiskContext(store: stream_identity(sid), role, seq)
     list.clear(mut raw)
     types.capacity(history_append_header(mut raw, ctx, inc, authority_kind))?
@@ -232,8 +249,11 @@ pub fn stream_register_bytes(rows: u64) -> u64 {
     REG_FIXED_BYTES + REG_ROW_BYTES * rows
 }
 
-pub fn stream_register_encode(mut raw: Bytes, reg: StreamRegister, authority_kind: u8) -> Result[(),
-    types.Failure] {
+pub fn stream_register_encode(
+    mut raw: Bytes,
+    reg: StreamRegister,
+    authority_kind: u8,
+) -> Result[(), types.Failure] {
     let n = list.len(reg.rows)
     let size = stream_register_bytes(n)
     if size > REG_LIMIT {
@@ -252,11 +272,14 @@ pub fn stream_register_encode(mut raw: Bytes, reg: StreamRegister, authority_kin
     list.put_word_le(mut raw, reg.inc)
     list.put_word_le(mut raw, reg.holder.hi)
     list.put_word_le(mut raw, reg.holder.lo)
-    list.push(mut raw, if reg.collecting {
-        1u8
-    } else {
-        0u8
-    })
+    list.push(
+        mut raw,
+        if reg.collecting {
+            1u8
+        } else {
+            0u8
+        },
+    )
     list.put_word_le(mut raw, reg.low_inc)
     list.put_word_le(mut raw, reg.low_seq)
     match reg.index {
@@ -283,11 +306,14 @@ pub fn stream_register_encode(mut raw: Bytes, reg: StreamRegister, authority_kin
         list.put_word_le(mut raw, row.token.hi)
         list.put_word_le(mut raw, row.token.lo)
         list.put_word_le(mut raw, row.rev_hold)
-        list.push(mut raw, if row.abandoned {
-            1u8
-        } else {
-            0u8
-        })
+        list.push(
+            mut raw,
+            if row.abandoned {
+                1u8
+            } else {
+                0u8
+            },
+        )
     }
     types.capacity(history_seal(mut raw, ctx, at, 0x0103))
 }
@@ -306,8 +332,10 @@ pub fn stream_register_follows(prior: StreamRegister, later: StreamRegister) -> 
         },
         None => true,
     }
-    later.rev == prior.rev + 1 && later.inc >= prior.inc && !stream_pair_below(later.low_inc,
-        later.low_seq, prior.low_inc, prior.low_seq) && index_holds
+    later.rev == prior.rev + 1
+        && later.inc >= prior.inc
+        && !stream_pair_below(later.low_inc, later.low_seq, prior.low_inc, prior.low_seq)
+        && index_holds
 }
 
 // --- Batches (role 12): HEADER ‖ INDEX ‖ the slices ‖ FOOTER, or HEADER ‖ TERM.
@@ -356,8 +384,15 @@ pub fn stream_batch_size(slices: List[BatchSlice]) -> u64 {
 }
 
 // `slices` are ascending by store, one per Place with frames in the batch.
-pub fn stream_batch_encode(mut raw: Bytes, sid: types.HostStreamIdRep, inc: u64, seq: u64,
-    authority_kind: u8, seen_rev: u64, slices: List[BatchSlice]) -> Result[(), types.Failure] {
+pub fn stream_batch_encode(
+    mut raw: Bytes,
+    sid: types.HostStreamIdRep,
+    inc: u64,
+    seq: u64,
+    authority_kind: u8,
+    seen_rev: u64,
+    slices: List[BatchSlice],
+) -> Result[(), types.Failure] {
     let n = list.len(slices)
     let needed = stream_batch_size(slices) + BINDING_BYTES
     if list.capacity(raw) < needed {
@@ -409,8 +444,13 @@ pub fn stream_footer_append(mut raw: Bytes, ctx: DiskContext) -> Result[(), type
 }
 
 // The terminal fence of incarnation `inc` at `seq` (§12.11.7 step 4).
-pub fn stream_term_encode(mut raw: Bytes, sid: types.HostStreamIdRep, inc: u64, seq: u64,
-    authority_kind: u8) -> Result[(), types.Failure] {
+pub fn stream_term_encode(
+    mut raw: Bytes,
+    sid: types.HostStreamIdRep,
+    inc: u64,
+    seq: u64,
+    authority_kind: u8,
+) -> Result[(), types.Failure] {
     let needed = 72 + 16 + STREAM_TERM_BYTES + BINDING_BYTES
     if list.capacity(raw) < needed {
         return Error(Full(Allocation(Capacity(requested: needed, available: list.capacity(raw)))))

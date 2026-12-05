@@ -11,8 +11,12 @@ fn stream_janitor_sid_b() -> HostStreamId {
     HostStreamId(hi: 0x0102030405060708, lo: 0x191a1b1c1d1e1f20)
 }
 
-fn stream_janitor_plan(sid: HostStreamId, max_slots: u32, max_pins: u32, pin_ttl_s: u64) ->
-    StreamPlan {
+fn stream_janitor_plan(
+    sid: HostStreamId,
+    max_slots: u32,
+    max_pins: u32,
+    pin_ttl_s: u64,
+) -> StreamPlan {
     let mut limits = stream_limits()
     limits.max_slots = Some(max_slots)
     limits.max_pins = Some(max_pins)
@@ -20,19 +24,38 @@ fn stream_janitor_plan(sid: HostStreamId, max_slots: u32, max_pins: u32, pin_ttl
     limits.idle_poll_ms = Some(JANITOR_IDLE_MS)
     limits.pin_ttl_s = Some(pin_ttl_s)
     limits.index_every = Some(1)
-    StreamPlan(sid, prefix: string.from(STREAM_SERVICE_ROOT),
+    StreamPlan(
+        sid,
+        prefix: string.from(STREAM_SERVICE_ROOT),
         batching: Batching(max_wait_ms: Some(0), max_batch_bytes: Some(FRAME_LIMIT + 4096)),
-        stream: take limits)
+        stream: take limits,
+    )
 }
 
-fn stream_janitor_service(s: s3.bucket.Bucket, tasks: Tasks, r: Random, seed: u64,
-    sid: HostStreamId, max_slots: u32, max_pins: u32, pin_ttl_s: u64) -> Result[JournalService,
-    Error] waits {
+fn stream_janitor_service(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    seed: u64,
+    sid: HostStreamId,
+    max_slots: u32,
+    max_pins: u32,
+    pin_ttl_s: u64,
+) -> Result[JournalService, Error] waits {
     let plan = stream_janitor_plan(sid, max_slots, max_pins, pin_ttl_s)
     let client = stream_service_client(s, tasks, seed, "", "us-east-1")?
     let authority = object_authority(take client, "bucket", JANITOR_OP_MS)
-    Ok(journal_service(tasks, take authority, plan, stream_service_bytes(plan, JANITOR_OP_MS)?,
-        s.time, r) ?=> |Refusal(error: take problem, ..)| take problem)
+    Ok(
+        journal_service(
+            tasks,
+            take authority,
+            plan,
+            stream_service_bytes(plan, JANITOR_OP_MS)?,
+            s.time,
+            r,
+        )
+            ?=> |Refusal(error: take problem, ..)| take problem,
+    )
 }
 
 fn stream_janitor_options(create: bool) -> OpenPlan {
@@ -45,24 +68,45 @@ fn stream_janitor_options(create: bool) -> OpenPlan {
 // The host's janitor drops an ask that a later claim already settled (its
 // open is refused `Superseded` before any write) or whose cleanup is already
 // done (STORE-SPEC §12.11.6 A4).
-fn stream_janitor_close_unless_stale(tasks: Tasks, mut service: JournalService,
-    take authority: Authority, c: Clock, r: Random, ask: host_stream.JanitorAsk) -> Result[(),
-    Error] waits {
-    match stream_janitor_close_place(tasks, mut service, take authority, c, r,
-        stream_janitor_options(false), claim_law_attempt(0x70), ask) {
+fn stream_janitor_close_unless_stale(
+    tasks: Tasks,
+    mut service: JournalService,
+    take authority: Authority,
+    c: Clock,
+    r: Random,
+    ask: host_stream.JanitorAsk,
+) -> Result[(), Error] waits {
+    match stream_janitor_close_place(
+        tasks,
+        mut service,
+        take authority,
+        c,
+        r,
+        stream_janitor_options(false),
+        claim_law_attempt(0x70),
+        ask,
+    ) {
         Ok(_) => Ok(()),
         Error(Superseded(_, _, _)) => Ok(()),
         Error(take other) => Error(take other),
     }
 }
 
-fn stream_janitor_open_attached(s: s3.bucket.Bucket, tasks: Tasks, r: Random,
-    mut service: JournalService, seed: u64, place_prefix: String) -> Result[Db, Error] waits {
+fn stream_janitor_open_attached(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    mut service: JournalService,
+    seed: u64,
+    place_prefix: String,
+) -> Result[Db, Error] waits {
     let slot = journal_slot(mut service)?
     let client = stream_service_client(s, tasks, seed, place_prefix, "us-east-1")?
     let attached = streamed(object_authority(take client, "bucket", JANITOR_OP_MS), take slot)?
-    Ok(open_authority_funded(tasks, take attached, s.time, r, stream_janitor_options(
-        false)) ?=> |Refusal(error: take problem, ..)| take problem)
+    Ok(
+        open_authority_funded(tasks, take attached, s.time, r, stream_janitor_options(false))
+            ?=> |Refusal(error: take problem, ..)| take problem,
+    )
 }
 
 // L90-O variant 2 (§12.11.6 A4, §12.11.15) + straggler pin headroom (§12.11.8 A5):
@@ -72,8 +116,11 @@ fn stream_janitor_open_attached(s: s3.bucket.Bucket, tasks: Tasks, r: Random,
 // Held row by rule (c) well before Host C's foreign watcher reaches 4 * hold_ms,
 // so Host C never elects and A never latches.
 @test
-fn bucket_stream_orphan_hold_no_head_task(c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn bucket_stream_orphan_hold_no_head_task(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let reg_a = stream_service_key(string.from("reg"))
     let s = s3.bucket.start(tasks, c, s3.bucket.spec(141))
     let outcome = stream_orphan_no_head_run(s, tasks, r)
@@ -82,9 +129,11 @@ fn bucket_stream_orphan_hold_no_head_task(c: Clock, r: Random, tasks: Tasks) -> 
     let Some(final_obj) = map.get(report.objects, reg_a) else {
         fail("L90-O(2): S_A reg missing")
     }
-    let final_reg = failure_result_from_rep(
-        manifest.stream_register_decode(final_obj.data, host_stream_id_to_rep(stream_law_sid()),
-        0))?
+    let final_reg = failure_result_from_rep(manifest.stream_register_decode(
+        final_obj.data,
+        host_stream_id_to_rep(stream_law_sid()),
+        0,
+    ))?
     if final_reg.inc != 1 || final_reg.collecting {
         fail("L90-O(2): foreign janitor unexpectedly elected on healthy S_A")
     }
@@ -94,8 +143,11 @@ fn bucket_stream_orphan_hold_no_head_task(c: Clock, r: Random, tasks: Tasks) -> 
     Ok(())
 }
 
-fn stream_orphan_no_head_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
-    Error] waits {
+fn stream_orphan_no_head_run(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+) -> Result[(), Error] waits {
     // max_slots = 3 (2 ordinary + 1 reserved janitor), normal pin headroom so
     // the trigger tested here is specifically the orphan Held row at `hold_ms`.
     let mut svc_a = stream_janitor_service(s, tasks, r, 81, stream_law_sid(), 3, 8, 86400)?
@@ -121,11 +173,19 @@ fn stream_orphan_no_head_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Re
     // B writes a Held row for (X, x_epoch) on S_A/reg and crashes.
     stream_unhold_raw_hold(s, tasks, 88, x_store, x_epoch, StoreId(hi: 99, lo: 1))?
     // Host C watches S_A/reg every idle_poll_ms while Host A's janitor handles asks.
-    let mut watch_c = host_stream.stream_foreign_watch(host_stream_id_to_rep(stream_law_sid()),
-        host_stream.stream_root_dir(string.from(STREAM_SERVICE_ROOT)), true, JANITOR_HOLD_MS,
-        JANITOR_IDLE_MS)
+    let mut watch_c = host_stream.stream_foreign_watch(
+        host_stream_id_to_rep(stream_law_sid()),
+        host_stream.stream_root_dir(string.from(STREAM_SERVICE_ROOT)),
+        true,
+        JANITOR_HOLD_MS,
+        JANITOR_IDLE_MS,
+    )
     let mut lane_c = failure_result_from_rep(host_stream.stream_lane(
-        host_stream_id_to_rep(stream_law_sid()), 1, 8, store_key_to_rep(StoreId(hi: 55, lo: 1))))?
+        host_stream_id_to_rep(stream_law_sid()),
+        1,
+        8,
+        store_key_to_rep(StoreId(hi: 55, lo: 1)),
+    ))?
     lane_c.dir = string.from(watch_c.dir)
     let mut client_c = stream_service_client(s, tasks, 89, "", "us-east-1")?
     let mut janitor_ran = false
@@ -133,9 +193,15 @@ fn stream_orphan_no_head_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Re
         std.clock.sleep_ns(s.time, JANITOR_IDLE_MS * 1000000)
         let now = host.mono_ns(s.time)
         let due = s3.deadline_after_ms(client_c, JANITOR_OP_MS)
-        if let Some(_) = failure_result_from_rep(
-            host_stream.stream_foreign_watch_poll(mut watch_c, mut lane_c, mut client_c, now,
-            due))? {
+        if let Some(
+            _,
+        ) = failure_result_from_rep(host_stream.stream_foreign_watch_poll(
+            mut watch_c,
+            mut lane_c,
+            mut client_c,
+            now,
+            due,
+        ))? {
             let _ = take client_c
             let _ = close(take y_c)
             let _ = close_journal_service(take svc_a)
@@ -144,8 +210,13 @@ fn stream_orphan_no_head_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Re
         }
         let asks = journal_janitor_asks(mut svc_a)?
         for take ask in take asks {
-            let jclient = stream_service_client(s, tasks, 200 + step, janitor_ask_prefix(ask),
-                "us-east-1")?
+            let jclient = stream_service_client(
+                s,
+                tasks,
+                200 + step,
+                janitor_ask_prefix(ask),
+                "us-east-1",
+            )?
             let jauth = object_authority(take jclient, "bucket", JANITOR_OP_MS)
             stream_janitor_close_unless_stale(tasks, mut svc_a, take jauth, s.time, r, ask)?
             if ask.cause == OrphanHold {
@@ -183,8 +254,11 @@ fn stream_orphan_no_head_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Re
 //    A denied batch DELETE is reported by the sweep, and the next sweep deletes it.
 // 4. Two janitors race: the loser's A4 recheck stops it (inc ends at 2, not 3).
 @test
-fn bucket_stream_capacity_and_janitor(c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn bucket_stream_capacity_and_janitor(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     stream_l90c_register_full(c, r, tasks)?
     stream_l90c_dead_collecting(c, r, tasks, false)?
     stream_l90c_dead_collecting(c, r, tasks, true)?
@@ -201,9 +275,11 @@ fn stream_l90c_register_full(c: Clock, r: Random, tasks: Tasks) -> Result[(), Er
     let Some(final_obj) = map.get(report.objects, reg) else {
         fail("L90-C(1): reg missing")
     }
-    let final_reg = failure_result_from_rep(
-        manifest.stream_register_decode(final_obj.data, host_stream_id_to_rep(stream_law_sid()),
-        0))?
+    let final_reg = failure_result_from_rep(manifest.stream_register_decode(
+        final_obj.data,
+        host_stream_id_to_rep(stream_law_sid()),
+        0,
+    ))?
     if final_reg.inc != 1 {
         fail("L90-C(1): refused claimant elected on Full(Register)")
     }
@@ -222,8 +298,11 @@ fn stream_l90c_register_full(c: Clock, r: Random, tasks: Tasks) -> Result[(), Er
     Ok(())
 }
 
-fn stream_l90c_register_full_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
-    Error] waits {
+fn stream_l90c_register_full_run(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+) -> Result[(), Error] waits {
     // max_slots = 2 -> max_rows = 4.
     let mut svc_a = stream_janitor_service(s, tasks, r, 81, stream_law_sid(), 2, 8, 86400)?
     let mut svc_b = stream_janitor_service(s, tasks, r, 82, stream_janitor_sid_b(), 2, 8, 86400)?
@@ -240,8 +319,10 @@ fn stream_l90c_register_full_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -
     // with zero writes to S_A/reg or p1/head.
     let slot_b = journal_slot(mut svc_b)?
     let client_b = stream_service_client(s, tasks, 99, "p1/", "us-east-1")?
-    let attached_b = streamed(object_authority(take client_b, "bucket", JANITOR_OP_MS),
-        take slot_b)?
+    let attached_b = streamed(
+        object_authority(take client_b, "bucket", JANITOR_OP_MS),
+        take slot_b,
+    )?
     stream_service_marker(s, tasks, string.from("l90c1-start"))?
     match open_authority_funded(tasks, take attached_b, s.time, r, stream_janitor_options(false)) {
         Error(Refusal(error: Full(Register(_)), ..)) => (),
@@ -253,8 +334,12 @@ fn stream_l90c_register_full_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -
     close_journal_service(take svc_b)
 }
 
-fn stream_l90c_dead_collecting(c: Clock, r: Random, tasks: Tasks, deny: bool) -> Result[(),
-    Error] waits {
+fn stream_l90c_dead_collecting(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    deny: bool,
+) -> Result[(), Error] waits {
     let reg_a = stream_service_key(string.from("reg"))
     let b1_1 = stream_service_key(string.from("b-00000000000000000001-00000000000000000001"))
     let b1_2 = stream_service_key(string.from("b-00000000000000000001-00000000000000000002"))
@@ -262,8 +347,17 @@ fn stream_l90c_dead_collecting(c: Clock, r: Random, tasks: Tasks, deny: bool) ->
     let b2_prefix = stream_service_key(string.from("b-00000000000000000002-"))
     let mut holds: List[s3.sim.Hold] = list.new()
     if deny {
-        list.push(mut holds, s3.sim.Hold(method: "DELETE", key: clone(b1_2), from: 1, count: 1,
-            until: At(0), then: DenyAccess))
+        list.push(
+            mut holds,
+            s3.sim.Hold(
+                method: "DELETE",
+                key: clone(b1_2),
+                from: 1,
+                count: 1,
+                until: At(0),
+                then: DenyAccess,
+            ),
+        )
     }
     let mut s_spec = s3.bucket.spec(143)
     s_spec.holds = take holds
@@ -274,14 +368,17 @@ fn stream_l90c_dead_collecting(c: Clock, r: Random, tasks: Tasks, deny: bool) ->
     let Some(final_obj) = map.get(report.objects, reg_a) else {
         fail("L90-C(2): S_A reg missing")
     }
-    let final_reg = failure_result_from_rep(
-        manifest.stream_register_decode(final_obj.data, host_stream_id_to_rep(stream_law_sid()),
-        0))?
+    let final_reg = failure_result_from_rep(manifest.stream_register_decode(
+        final_obj.data,
+        host_stream_id_to_rep(stream_law_sid()),
+        0,
+    ))?
     if final_reg.inc != 2 || !final_reg.collecting {
         fail("L90-C(2): S_A did not end in Collecting incarnation 2")
     }
-    if map.contains(report.objects, b1_1) || map.contains(report.objects, b1_2) || map.contains(
-        report.objects, b1_3) {
+    if map.contains(report.objects, b1_1)
+        || map.contains(report.objects, b1_2)
+        || map.contains(report.objects, b1_3) {
         fail("L90-C(2): Collecting janitor did not delete retired inc 1 batches")
     }
     for q in report.requests {
@@ -292,12 +389,23 @@ fn stream_l90c_dead_collecting(c: Clock, r: Random, tasks: Tasks, deny: bool) ->
     Ok(())
 }
 
-fn stream_l90c_dead_collecting_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random, deny: bool) ->
-    Result[(), Error] waits {
+fn stream_l90c_dead_collecting_run(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    deny: bool,
+) -> Result[(), Error] waits {
     let mut svc_a = stream_janitor_service(s, tasks, r, 81, stream_law_sid(), 4, 8, 86400)?
     let mut svc_c = stream_janitor_service(s, tasks, r, 82, stream_janitor_sid_b(), 4, 8, 86400)?
     stream_gc_make_place(s, tasks, r, 83, string.from("p1/"))?
-    let mut a = stream_janitor_open_attached(s, tasks, r, mut svc_a, 84, string.from("p1/"))? // batch 1
+    let mut a = stream_janitor_open_attached(
+        s,
+        tasks,
+        r,
+        mut svc_a,
+        84,
+        string.from("p1/"),
+    )? // batch 1
     bucket_law_commit(mut a, 1)? // batch 2
     bucket_law_commit(mut a, 2)? // batch 3
     let store_id = a.store
@@ -307,18 +415,33 @@ fn stream_l90c_dead_collecting_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random,
     close_journal_service(take svc_a)?
     stream_unhold_raw_hold(s, tasks, 85, store_id, epoch, StoreId(hi: 700, lo: 1))?
     // A janitor with needs_pin = false must NEVER trigger an election even after 4 * hold_ms.
-    let mut no_need = host_stream.stream_foreign_watch(host_stream_id_to_rep(stream_law_sid()),
-        host_stream.stream_root_dir(string.from(STREAM_SERVICE_ROOT)), false, JANITOR_HOLD_MS,
-        JANITOR_IDLE_MS)
+    let mut no_need = host_stream.stream_foreign_watch(
+        host_stream_id_to_rep(stream_law_sid()),
+        host_stream.stream_root_dir(string.from(STREAM_SERVICE_ROOT)),
+        false,
+        JANITOR_HOLD_MS,
+        JANITOR_IDLE_MS,
+    )
     let mut no_lane = failure_result_from_rep(host_stream.stream_lane(
-        host_stream_id_to_rep(stream_law_sid()), 1, 8, store_key_to_rep(StoreId(hi: 601, lo: 1))))?
+        host_stream_id_to_rep(stream_law_sid()),
+        1,
+        8,
+        store_key_to_rep(StoreId(hi: 601, lo: 1)),
+    ))?
     no_lane.dir = string.from(no_need.dir)
     let mut no_client = stream_service_client(s, tasks, 86, "", "us-east-1")?
     for _ in 0u64 .. 10u64 {
         let now = host.mono_ns(s.time)
         let due = s3.deadline_after_ms(no_client, JANITOR_OP_MS)
-        if let Some(_) = failure_result_from_rep(host_stream.stream_foreign_watch_poll(mut no_need,
-            mut no_lane, mut no_client, now, due))? {
+        if let Some(
+            _,
+        ) = failure_result_from_rep(host_stream.stream_foreign_watch_poll(
+            mut no_need,
+            mut no_lane,
+            mut no_client,
+            now,
+            due,
+        ))? {
             let _ = take no_client
             let _ = close_journal_service(take svc_c)
             fail("L90-C(2): janitor without a pin on S_A triggered an election")
@@ -327,20 +450,34 @@ fn stream_l90c_dead_collecting_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random,
     }
     let _ = take no_client
     // Host C needs S_A's pins -> watches S_A/reg across 4 * hold_ms, elects Collecting.
-    let mut watch_c = host_stream.stream_foreign_watch(host_stream_id_to_rep(stream_law_sid()),
-        host_stream.stream_root_dir(string.from(STREAM_SERVICE_ROOT)), true, JANITOR_HOLD_MS,
-        JANITOR_IDLE_MS)
+    let mut watch_c = host_stream.stream_foreign_watch(
+        host_stream_id_to_rep(stream_law_sid()),
+        host_stream.stream_root_dir(string.from(STREAM_SERVICE_ROOT)),
+        true,
+        JANITOR_HOLD_MS,
+        JANITOR_IDLE_MS,
+    )
     let mut lane_c = failure_result_from_rep(host_stream.stream_lane(
-        host_stream_id_to_rep(stream_law_sid()), 1, 8, store_key_to_rep(StoreId(hi: 602, lo: 1))))?
+        host_stream_id_to_rep(stream_law_sid()),
+        1,
+        8,
+        store_key_to_rep(StoreId(hi: 602, lo: 1)),
+    ))?
     lane_c.dir = string.from(watch_c.dir)
     let mut client_c = stream_service_client(s, tasks, 87, "", "us-east-1")?
     let mut triggered: Option[host_stream.CollectingTrigger] = None
     for _ in 0u64 .. 20u64 {
         let now = host.mono_ns(s.time)
         let due = s3.deadline_after_ms(client_c, JANITOR_OP_MS)
-        if let Some(trig) = failure_result_from_rep(
-            host_stream.stream_foreign_watch_poll(mut watch_c, mut lane_c, mut client_c, now,
-            due))? {
+        if let Some(
+            trig,
+        ) = failure_result_from_rep(host_stream.stream_foreign_watch_poll(
+            mut watch_c,
+            mut lane_c,
+            mut client_c,
+            now,
+            due,
+        ))? {
             triggered = Some(trig)
             break
         }
@@ -351,9 +488,15 @@ fn stream_l90c_dead_collecting_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random,
         let _ = close_journal_service(take svc_c)
         fail("L90-C(2): janitor did not trigger after 4 * hold_ms on dead S_A")
     }
-    let Some((take gc_built, take pfx_built)) = failure_result_from_rep(
-        host_stream.stream_collecting_elect(mut lane_c, mut client_c, trig, host.mono_ns(s.time),
-        s3.deadline_after_ms(client_c, JANITOR_OP_MS)))? else {
+    let Some(
+        (take gc_built, take pfx_built),
+    ) = failure_result_from_rep(host_stream.stream_collecting_elect(
+        mut lane_c,
+        mut client_c,
+        trig,
+        host.mono_ns(s.time),
+        s3.deadline_after_ms(client_c, JANITOR_OP_MS),
+    ))? else {
         let _ = take client_c
         let _ = close_journal_service(take svc_c)
         fail("L90-C(2): Collecting election did not win")
@@ -372,8 +515,15 @@ fn stream_l90c_dead_collecting_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random,
     durable(mut x_c, cut_x)?
     let mut extra: Map[types.StoreKey, String] = map.new()
     map.insert(mut extra, store_key_to_rep(store_id), string.from("p1/"))
-    let first = host_stream.stream_collecting_sweep(mut lane_c, mut gc, mut pfxs, mut client_c,
-        extra, host.mono_ns(s.time), s3.deadline_after_ms(client_c, JANITOR_OP_MS))
+    let first = host_stream.stream_collecting_sweep(
+        mut lane_c,
+        mut gc,
+        mut pfxs,
+        mut client_c,
+        extra,
+        host.mono_ns(s.time),
+        s3.deadline_after_ms(client_c, JANITOR_OP_MS),
+    )
     let all_gone = if deny {
         if let Ok(_) = first {
             let _ = take client_c
@@ -381,9 +531,15 @@ fn stream_l90c_dead_collecting_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random,
             let _ = close_journal_service(take svc_c)
             fail("L90-C(2): Collecting sweep did not report a denied batch DELETE")
         }
-        failure_result_from_rep(host_stream.stream_collecting_sweep(mut lane_c, mut gc, mut pfxs,
-            mut client_c, extra, host.mono_ns(s.time),
-            s3.deadline_after_ms(client_c, JANITOR_OP_MS)))?
+        failure_result_from_rep(host_stream.stream_collecting_sweep(
+            mut lane_c,
+            mut gc,
+            mut pfxs,
+            mut client_c,
+            extra,
+            host.mono_ns(s.time),
+            s3.deadline_after_ms(client_c, JANITOR_OP_MS),
+        ))?
     } else {
         failure_result_from_rep(take first)?
     }
@@ -403,8 +559,17 @@ fn stream_l90c_paused_superseded(c: Clock, r: Random, tasks: Tasks) -> Result[()
     // With index_every = 512: PUT reg #1 create, #2 elect inc 1, #3 raw hold,
     // #4 Host C's Collecting elect inc 2. Park A's settle PUTs on p1/head (#5..)
     // until PUT reg #4 applies so the Held row persists across 4 * hold_ms.
-    list.push(mut holds, s3.sim.Hold(method: "PUT", key: string.from("p1/head"), from: 5,
-        count: 1000, until: Applied("PUT", clone(reg_a), 4), then: Apply))
+    list.push(
+        mut holds,
+        s3.sim.Hold(
+            method: "PUT",
+            key: string.from("p1/head"),
+            from: 5,
+            count: 1000,
+            until: Applied("PUT", clone(reg_a), 4),
+            then: Apply,
+        ),
+    )
     let mut s_spec = s3.bucket.spec(144)
     s_spec.holds = take holds
     let s = s3.bucket.start(tasks, c, take s_spec)
@@ -413,17 +578,33 @@ fn stream_l90c_paused_superseded(c: Clock, r: Random, tasks: Tasks) -> Result[()
     outcome
 }
 
-fn stream_l90c_paused_superseded_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
-    Error] waits {
+fn stream_l90c_paused_superseded_run(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+) -> Result[(), Error] waits {
     let mut plan_a = stream_janitor_plan(stream_law_sid(), 4, 8, 86400)
     plan_a.stream.index_every = Some(512)
     let client_a = stream_service_client(s, tasks, 81, "", "us-east-1")?
-    let mut svc_a = journal_service(tasks, object_authority(take client_a, "bucket", JANITOR_OP_MS),
-        plan_a, stream_service_bytes(plan_a, JANITOR_OP_MS)?, s.time, r) ?=> |Refusal(
-        error: take problem, ..)| take problem
+    let mut svc_a = journal_service(
+        tasks,
+        object_authority(take client_a, "bucket", JANITOR_OP_MS),
+        plan_a,
+        stream_service_bytes(plan_a, JANITOR_OP_MS)?,
+        s.time,
+        r,
+    )
+        ?=> |Refusal(error: take problem, ..)| take problem
     let mut svc_c = stream_janitor_service(s, tasks, r, 82, stream_janitor_sid_b(), 4, 8, 86400)?
     stream_gc_make_place(s, tasks, r, 83, string.from("p1/"))?
-    let mut a = stream_janitor_open_attached(s, tasks, r, mut svc_a, 84, string.from("p1/"))? // batch 1
+    let mut a = stream_janitor_open_attached(
+        s,
+        tasks,
+        r,
+        mut svc_a,
+        84,
+        string.from("p1/"),
+    )? // batch 1
     let t1 = stream_unhold_commit_ticket(mut a, 1)?
     durable(mut a, t1)? // batch 2
     let store_id = a.store
@@ -432,20 +613,34 @@ fn stream_l90c_paused_superseded_run(s: s3.bucket.Bucket, tasks: Tasks, r: Rando
     stream_unhold_raw_hold(s, tasks, 85, store_id, epoch, StoreId(hi: 710, lo: 1))?
     let t2 = stream_unhold_commit_ticket(mut a, 2)?
     // Host C's janitor observes the Held row for 4 * hold_ms and elects Collecting inc 2!
-    let mut watch_c = host_stream.stream_foreign_watch(host_stream_id_to_rep(stream_law_sid()),
-        host_stream.stream_root_dir(string.from(STREAM_SERVICE_ROOT)), true, JANITOR_HOLD_MS,
-        JANITOR_IDLE_MS)
+    let mut watch_c = host_stream.stream_foreign_watch(
+        host_stream_id_to_rep(stream_law_sid()),
+        host_stream.stream_root_dir(string.from(STREAM_SERVICE_ROOT)),
+        true,
+        JANITOR_HOLD_MS,
+        JANITOR_IDLE_MS,
+    )
     let mut lane_c = failure_result_from_rep(host_stream.stream_lane(
-        host_stream_id_to_rep(stream_law_sid()), 1, 8, store_key_to_rep(StoreId(hi: 610, lo: 1))))?
+        host_stream_id_to_rep(stream_law_sid()),
+        1,
+        8,
+        store_key_to_rep(StoreId(hi: 610, lo: 1)),
+    ))?
     lane_c.dir = string.from(watch_c.dir)
     let mut client_c = stream_service_client(s, tasks, 86, "", "us-east-1")?
     let mut triggered: Option[host_stream.CollectingTrigger] = None
     for _ in 0u64 .. 24u64 {
         let now = host.mono_ns(s.time)
         let due = s3.deadline_after_ms(client_c, JANITOR_OP_MS)
-        if let Some(trig) = failure_result_from_rep(
-            host_stream.stream_foreign_watch_poll(mut watch_c, mut lane_c, mut client_c, now,
-            due))? {
+        if let Some(
+            trig,
+        ) = failure_result_from_rep(host_stream.stream_foreign_watch_poll(
+            mut watch_c,
+            mut lane_c,
+            mut client_c,
+            now,
+            due,
+        ))? {
             triggered = Some(trig)
             break
         }
@@ -455,9 +650,15 @@ fn stream_l90c_paused_superseded_run(s: s3.bucket.Bucket, tasks: Tasks, r: Rando
         let _ = take client_c
         fail("L90-C(3): janitor did not trigger after 4 * hold_ms on paused S_A")
     }
-    let Some(_) = failure_result_from_rep(host_stream.stream_collecting_elect(mut lane_c,
-        mut client_c, trig, host.mono_ns(s.time), s3.deadline_after_ms(client_c,
-        JANITOR_OP_MS)))? else {
+    let Some(
+        _,
+    ) = failure_result_from_rep(host_stream.stream_collecting_elect(
+        mut lane_c,
+        mut client_c,
+        trig,
+        host.mono_ns(s.time),
+        s3.deadline_after_ms(client_c, JANITOR_OP_MS),
+    ))? else {
         let _ = take client_c
         fail("L90-C(3): Collecting election did not win")
     }
@@ -497,12 +698,24 @@ fn stream_racing_janitor_task(take job: RacingJanitorJob) -> Result[bool, Error]
     let RacingJanitorJob(endpoint, clock, tasks, seed, holder, trigger) = take job
     let mut client = stream_endpoint_client(endpoint, clock, tasks, seed, "", "us-east-1")?
     let mut lane = failure_result_from_rep(host_stream.stream_lane(
-        host_stream_id_to_rep(stream_law_sid()), 1, 8, store_key_to_rep(holder)))?
-    lane.dir = host_stream.stream_key(host_stream.stream_root_dir(string.from(STREAM_SERVICE_ROOT)),
-        host_stream.stream_dir(host_stream_id_to_rep(stream_law_sid())))
+        host_stream_id_to_rep(stream_law_sid()),
+        1,
+        8,
+        store_key_to_rep(holder),
+    ))?
+    lane
+        .dir = host_stream.stream_key(
+        host_stream.stream_root_dir(string.from(STREAM_SERVICE_ROOT)),
+        host_stream.stream_dir(host_stream_id_to_rep(stream_law_sid())),
+    )
     let due = s3.deadline_after_ms(client, JANITOR_OP_MS)
-    let res = failure_result_from_rep(host_stream.stream_collecting_elect(mut lane, mut client,
-        trigger, host.mono_ns(clock), due))
+    let res = failure_result_from_rep(host_stream.stream_collecting_elect(
+        mut lane,
+        mut client,
+        trigger,
+        host.mono_ns(clock),
+        due,
+    ))
     let _ = take client
     match take res {
         Ok(Some(_)) => Ok(true),
@@ -517,8 +730,17 @@ fn stream_l90c_racing_janitors(c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     let mut holds: List[s3.sim.Hold] = list.with_capacity(1)
     // PUT reg #1: create; #2: elect inc 1; #3: raw hold; #4 & #5: the two racing janitors!
     // Hold #4 until #5 is requested so both race at the exact same ETag.
-    list.push(mut holds, s3.sim.Hold(method: "PUT", key: clone(reg), from: 4, count: 1,
-        until: Requested("PUT", clone(reg), 5), then: Apply))
+    list.push(
+        mut holds,
+        s3.sim.Hold(
+            method: "PUT",
+            key: clone(reg),
+            from: 4,
+            count: 1,
+            until: Requested("PUT", clone(reg), 5),
+            then: Apply,
+        ),
+    )
     let mut s_spec = s3.bucket.spec(145)
     s_spec.holds = take holds
     let s = s3.bucket.start(tasks, c, take s_spec)
@@ -528,9 +750,11 @@ fn stream_l90c_racing_janitors(c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     let Some(final_obj) = map.get(report.objects, reg) else {
         fail("L90-C(4): reg missing")
     }
-    let final_reg = failure_result_from_rep(
-        manifest.stream_register_decode(final_obj.data, host_stream_id_to_rep(stream_law_sid()),
-        0))?
+    let final_reg = failure_result_from_rep(manifest.stream_register_decode(
+        final_obj.data,
+        host_stream_id_to_rep(stream_law_sid()),
+        0,
+    ))?
     if final_reg.inc != 2 || !final_reg.collecting {
         fail("L90-C(4): loser rebuilt over fresh winner (expected inc == 2)")
     }
@@ -541,18 +765,41 @@ fn stream_l90c_racing_janitors(c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     Ok(())
 }
 
-fn stream_l90c_racing_janitors_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
-    Error] waits {
+fn stream_l90c_racing_janitors_run(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+) -> Result[(), Error] waits {
     let mut svc_a = stream_janitor_service(s, tasks, r, 81, stream_law_sid(), 4, 8, 86400)?
     close_journal_service(take svc_a)?
     let tok = StoreId(hi: 800, lo: 1)
     stream_unhold_raw_hold(s, tasks, 82, StoreId(hi: 1, lo: 1), 1, tok)?
-    let j1 = task.spawn(tasks, bytes 16777216, RacingJanitorJob(endpoint: s.endpoint, clock: s.time,
-        tasks, seed: 210, holder: StoreId(hi: 901, lo: 1),
-        trigger: TriggerServing(store_key_to_rep(tok))), stream_racing_janitor_task)
-    let j2 = task.spawn(tasks, bytes 16777216, RacingJanitorJob(endpoint: s.endpoint, clock: s.time,
-        tasks, seed: 211, holder: StoreId(hi: 902, lo: 1),
-        trigger: TriggerServing(store_key_to_rep(tok))), stream_racing_janitor_task)
+    let j1 = task.spawn(
+        tasks,
+        bytes 16777216,
+        RacingJanitorJob(
+            endpoint: s.endpoint,
+            clock: s.time,
+            tasks,
+            seed: 210,
+            holder: StoreId(hi: 901, lo: 1),
+            trigger: TriggerServing(store_key_to_rep(tok)),
+        ),
+        stream_racing_janitor_task,
+    )
+    let j2 = task.spawn(
+        tasks,
+        bytes 16777216,
+        RacingJanitorJob(
+            endpoint: s.endpoint,
+            clock: s.time,
+            tasks,
+            seed: 211,
+            holder: StoreId(hi: 902, lo: 1),
+            trigger: TriggerServing(store_key_to_rep(tok)),
+        ),
+        stream_racing_janitor_task,
+    )
     let w1 = result.unwrap(task.join(take j1))?
     let w2 = result.unwrap(task.join(take j2))?
     if w1 == w2 {
@@ -566,16 +813,22 @@ fn stream_l90c_racing_janitors_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random)
 // `max_pins = 2`), the janitor receives `JanitorStragglerPin` and opens+closes
 // the straggler Place through `journal_reserved_slot`, freeing the pin.
 @test
-fn bucket_stream_janitor_straggler_pin(c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn bucket_stream_janitor_straggler_pin(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let s = s3.bucket.start(tasks, c, s3.bucket.spec(146))
     let outcome = stream_straggler_pin_run(s, tasks, r)
     let _ = s3.bucket.finish(take s)
     outcome
 }
 
-fn stream_straggler_pin_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
-    Error] waits {
+fn stream_straggler_pin_run(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+) -> Result[(), Error] waits {
     let mut svc = stream_janitor_service(s, tasks, r, 81, stream_law_sid(), 2, 2, 1)?
     stream_gc_make_place(s, tasks, r, 82, string.from("p1/"))?
     let mut p1 = stream_janitor_open_attached(s, tasks, r, mut svc, 83, string.from("p1/"))?
@@ -593,8 +846,13 @@ fn stream_straggler_pin_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Res
         let asks = journal_janitor_asks(mut svc)?
         for take ask in take asks {
             if ask.cause == StragglerPin {
-                let jclient = stream_service_client(s, tasks, 260 + step, janitor_ask_prefix(ask),
-                    "us-east-1")?
+                let jclient = stream_service_client(
+                    s,
+                    tasks,
+                    260 + step,
+                    janitor_ask_prefix(ask),
+                    "us-east-1",
+                )?
                 let jauth = object_authority(take jclient, "bucket", JANITOR_OP_MS)
                 stream_janitor_close_unless_stale(tasks, mut svc, take jauth, s.time, r, ask)?
                 cleared = true
@@ -615,19 +873,29 @@ fn stream_straggler_pin_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Res
 }
 
 @test
-fn fleet_stream_retirement_requires_drain(c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn fleet_stream_retirement_requires_drain(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let (take sim, take blocked_batch) = fleet_shared_bucket(c, tasks, 30218)
     let outcome = fleet_retirement_run(sim, tasks, r, blocked_batch)
     let _ = s3.bucket.finish(take sim)
     outcome
 }
 
-fn fleet_retirement_run(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, blocked_batch: String) ->
-    Result[(), Error] waits {
+fn fleet_retirement_run(
+    sim: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    blocked_batch: String,
+) -> Result[(), Error] waits {
     let mut old = stream_gc_service(sim, tasks, r, 80, 6, 8, 512)?
-    let (take x, take y, parking_store) = fleet_shared_writers(sim, tasks, r, mut old,
-        blocked_batch)?
+    let (
+        take x,
+        take y,
+        parking_store,
+    ) = fleet_shared_writers(sim, tasks, r, mut old, blocked_batch)?
     let x_store = x.store
     let y_store = y.store
     let _ = (take x, take y)
@@ -635,10 +903,23 @@ fn fleet_retirement_run(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, blocked_
     fleet_interrupted_election(sim, tasks, x_store)?
     let mut eraser = stream_service_client(sim, tasks, 242, "pX/", "us-east-1")?
     let _ = fleet_stream_request(mut eraser, r, "pX/")?
-    let mut recovery = stream_janitor_service(sim, tasks, r, 85, stream_janitor_sid_b(), 6, 8,
-        86400)?
-    let order = StreamRetireOrder(generation: 7, root: string.from(STREAM_SERVICE_ROOT),
-        sid: stream_law_sid(), revoked_owner: 4, recovery_host: 6)
+    let mut recovery = stream_janitor_service(
+        sim,
+        tasks,
+        r,
+        85,
+        stream_janitor_sid_b(),
+        6,
+        8,
+        86400,
+    )?
+    let order = StreamRetireOrder(
+        generation: 7,
+        root: string.from(STREAM_SERVICE_ROOT),
+        sid: stream_law_sid(),
+        revoked_owner: 4,
+        recovery_host: 6,
+    )
     let mut hints: List[(StoreId, String)] = list.new()
     list.push(mut hints, (x_store, string.from("pX/")))
     list.push(mut hints, (y_store, string.from("pX/")))
@@ -656,8 +937,9 @@ fn fleet_retirement_run(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, blocked_
     match journal_retire_stream(mut recovery, 6, clone(order), hints) {
         Error(NotReady(_)) => (),
         Error(take why) => return Error(take why),
-        Ok(_) => fail(
-            "a detached head belonging to another Store retired the surviving Place's batch"),
+        Ok(
+            _,
+        ) => fail("a detached head belonging to another Store retired the surviving Place's batch"),
     }
     let (_, retained) = fleet_stream_index(sim, tasks)?
     fleet_assert_shared_pin(retained, x_store, y_store, None)?
@@ -676,23 +958,40 @@ fn fleet_retirement_run(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, blocked_
     let done = journal_retire_stream(mut recovery, 6, clone(order), hints)?
     let mut client = stream_service_client(sim, tasks, 87, "", "us-east-1")?
     let mut lane = failure_result_from_rep(host_stream.stream_lane(
-        host_stream_id_to_rep(stream_law_sid()), 1, 16, store_key_to_rep(x_store)))?
+        host_stream_id_to_rep(stream_law_sid()),
+        1,
+        16,
+        store_key_to_rep(x_store),
+    ))?
     lane.dir = host_stream.stream_key(host_stream.stream_root_dir(STREAM_SERVICE_ROOT), lane.dir)
-    failure_result_from_rep(
-        host_stream.stream_reg_read(mut lane, mut client, s3.deadline_after_ms(client, GC_OP_MS)))?
-    if !lane.reg.collecting || lane.reg.inc != done.incarnation || lane.reg.rev != done.revision ||
-        list.len(lane.reg.rows) != 0 || lane.reg.low_inc != done.incarnation || lane.reg.low_seq !=
-        1 {
+    failure_result_from_rep(host_stream.stream_reg_read(
+        mut lane,
+        mut client,
+        s3.deadline_after_ms(client, GC_OP_MS),
+    ))?
+    if !lane.reg.collecting
+        || lane.reg.inc != done.incarnation
+        || lane.reg.rev != done.revision
+        || list.len(lane.reg.rows) != 0
+        || lane.reg.low_inc != done.incarnation
+        || lane.reg.low_seq != 1 {
         fail("the reported retirement does not identify a drained Collecting register")
     }
     close_journal_service(take recovery)
 }
 
-fn fleet_interrupted_election(sim: s3.bucket.Bucket, tasks: Tasks, store: StoreId) -> Result[(),
-    Error] waits {
+fn fleet_interrupted_election(
+    sim: s3.bucket.Bucket,
+    tasks: Tasks,
+    store: StoreId,
+) -> Result[(), Error] waits {
     let mut client = stream_service_client(sim, tasks, 97, "", "us-east-1")?
     let mut lane = failure_result_from_rep(host_stream.stream_lane(
-        host_stream_id_to_rep(stream_law_sid()), 1, 16, store_key_to_rep(store)))?
+        host_stream_id_to_rep(stream_law_sid()),
+        1,
+        16,
+        store_key_to_rep(store),
+    ))?
     lane.dir = host_stream.stream_key(host_stream.stream_root_dir(STREAM_SERVICE_ROOT), lane.dir)
     let deadline = s3.deadline_after_ms(client, GC_OP_MS)
     failure_result_from_rep(host_stream.stream_reg_read(mut lane, mut client, deadline))?
@@ -703,8 +1002,16 @@ fn fleet_interrupted_election(sim: s3.bucket.Bucket, tasks: Tasks, store: StoreI
     list.clear(mut lane.reg.rows)
     let mut raw = replace(mut lane.body, list.new())
     failure_result_from_rep(format.stream_register_encode(mut raw, lane.reg, lane.authority_kind))?
-    let (take election_put, _) = s3.store_if(mut client, host_stream.stream_key(lane.dir, "reg"),
-        Match(lane.tag), take raw, deadline)
+    let (
+        take election_put,
+        _,
+    ) = s3.store_if(
+        mut client,
+        host_stream.stream_key(lane.dir, "reg"),
+        Match(lane.tag),
+        take raw,
+        deadline,
+    )
     let Applied(_) = election_put ?=> Remote else {
         fail("could not stage the interrupted Collecting election")
     }
@@ -720,13 +1027,25 @@ fn fleet_retirement_fence(sim: s3.bucket.Bucket, tasks: Tasks) -> Result[(), Err
     loop forever {
         format.stream_batch_key(mut name, 1, seq)
         let key = stream_service_key(clone(name))
-        let Some(()) = failure_result_from_rep(host_stream.stream_tail_range(mut client, key, 0,
-            format.STREAM_INDEX_PROBE, mut probe, deadline))? else {
+        let Some(
+            (),
+        ) = failure_result_from_rep(host_stream.stream_tail_range(
+            mut client,
+            key,
+            0,
+            format.STREAM_INDEX_PROBE,
+            mut probe,
+            deadline,
+        ))? else {
             fail("the interrupted election left the original writer unfenced")
         }
-        match failure_result_from_rep(
-            manifest.stream_batch_head(key, probe, host_stream_id_to_rep(stream_law_sid()), 1,
-            seq))? {
+        match failure_result_from_rep(manifest.stream_batch_head(
+            key,
+            probe,
+            host_stream_id_to_rep(stream_law_sid()),
+            1,
+            seq,
+        ))? {
             Term(_, _) => return Ok(()),
             Rows(_) => {
                 seq += 1

@@ -17,16 +17,22 @@ fn wake_arrival_during_drain(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let before_end = launcher.connect(mut r.f, target)
     expect(list.len(before_end) == 0u64, "L46: a live child did not suppress an Arrived")
     idle_stop(mut r, "sampled", None)
-    expect(is_dirty(r, "sampled", 2u64),
-        "L46: a readable clean end wrote Clean or did not relaunch")
-    expect(gens(r, "sampled") == two(1u64, 2u64),
-        "L46: the sampled connection did not start the next child")
+    expect(
+        is_dirty(r, "sampled", 2u64),
+        "L46: a readable clean end wrote Clean or did not relaunch",
+    )
+    expect(
+        gens(r, "sampled") == two(1u64, 2u64),
+        "L46: the sampled connection did not start the next child",
+    )
     expect(gens(r, "queued") == one(1u64), "L46: a Clean row freed the sampled place's slot")
     launcher.accept(mut r.f, target)
     idle_stop(mut r, "sampled", None)
     expect(is_clean(r, "sampled"), "L46: the next child's clean report did not write Clean")
-    expect(gens(r, "queued") == two(1u64, 2u64),
-        "L46: the final clean report did not free the slot")
+    expect(
+        gens(r, "queued") == two(1u64, 2u64),
+        "L46: the final clean report did not free the slot",
+    )
     // The connection is just after the end's sample: its Arrived follows the End and
     // starts gen + 1 from the Clean row.
     let mut late = rig(c, rnd, 4u64)
@@ -40,11 +46,15 @@ fn wake_arrival_during_drain(c: Clock, rnd: Random) -> Result[(), ()] waits {
     feed(mut late, clone(arrivals))
     expect(is_dirty(late, "late", 1u64), "L46: an arrival before the end replaced the live child")
     feed(mut late, take ends)
-    expect(is_clean(late, "late") && gens(late, "late") == one(1u64),
-        "L46: without a subsequent arrival the unreadable end must leave the place cold")
+    expect(
+        is_clean(late, "late") && gens(late, "late") == one(1u64),
+        "L46: without a subsequent arrival the unreadable end must leave the place cold",
+    )
     feed(mut late, take arrivals)
-    expect(is_dirty(late, "late", 2u64) && gens(late, "late") == two(1u64, 2u64),
-        "L46: the arrival after the end did not start the next child")
+    expect(
+        is_dirty(late, "late", 2u64) && gens(late, "late") == two(1u64, 2u64),
+        "L46: the arrival after the end did not start the next child",
+    )
     launcher.accept(mut late.f, group)
     idle_stop(mut late, "late", None)
     expect(is_clean(late, "late"), "L46: the late connection's next child did not stop Clean")
@@ -60,11 +70,15 @@ fn wake_arrival_during_drain(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let waiting = launcher.connect(mut lost.f, ended_group)
     let session = reconnect(lost.h)
     pump(mut lost, take session)
-    expect(is_dirty(lost, "lost", 2u64) && gens(lost, "lost") == two(1u64, 2u64),
-        "L46: the reconnect inventory did not wake the readable listener")
+    expect(
+        is_dirty(lost, "lost", 2u64) && gens(lost, "lost") == two(1u64, 2u64),
+        "L46: the reconnect inventory did not wake the readable listener",
+    )
     feed(mut lost, take waiting)
-    expect(gens(lost, "lost") == two(1u64, 2u64),
-        "L46: the arrival after the inventory started another child")
+    expect(
+        gens(lost, "lost") == two(1u64, 2u64),
+        "L46: the arrival after the inventory started another child",
+    )
     launcher.accept(mut lost.f, ended_group)
     idle_stop(mut lost, "lost", None)
     expect(is_clean(lost, "lost"), "L46: the inventory wake's child did not stop Clean")
@@ -117,23 +131,33 @@ fn found_unwakeable(f: Option[launcher.Finding]) -> bool {
 fn place_sought_wakes_a_registered_place(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
     add(mut r, "cold", "t")
-    expect(found_waking(sought_as(mut r, "cold")) && gens(r, "cold") == one(1u64),
-        "sought: a registered cold Place was not woken")
-    expect(found_waking(sought_as(mut r, "cold")) && gens(r, "cold") == one(1u64),
-        "sought: a running Place was not waking, or was started again")
-    expect(found_unregistered(sought_as(mut r, "nobody")),
-        "sought: a key no group holds was not unregistered")
+    expect(
+        found_waking(sought_as(mut r, "cold")) && gens(r, "cold") == one(1u64),
+        "sought: a registered cold Place was not woken",
+    )
+    expect(
+        found_waking(sought_as(mut r, "cold")) && gens(r, "cold") == one(1u64),
+        "sought: a running Place was not waking, or was started again",
+    )
+    expect(
+        found_unregistered(sought_as(mut r, "nobody")),
+        "sought: a key no group holds was not unregistered",
+    )
     add(mut r, "crashy", "t")
     op_wake(mut r, "crashy")
     crash(mut r, "crashy")
     crash(mut r, "crashy")
     let n = launches(r, "crashy")
-    expect(found_unwakeable(sought_as(mut r, "crashy")) && launches(r, "crashy") == n,
-        "sought: a failing Place on backoff was not unwakeable, or was started")
+    expect(
+        found_unwakeable(sought_as(mut r, "crashy")) && launches(r, "crashy") == n,
+        "sought: a failing Place on backoff was not unwakeable, or was started",
+    )
     add(mut r, "gone", "t")
     let out = must(remove(mut r.h, "gone", Delete), "retire")
     pump(mut r, take out)
-    expect(found_unregistered(sought_as(mut r, "gone")),
-        "sought: a removed Place was not unregistered")
+    expect(
+        found_unregistered(sought_as(mut r, "gone")),
+        "sought: a removed Place was not unregistered",
+    )
     Ok(())
 }

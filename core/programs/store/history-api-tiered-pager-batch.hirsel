@@ -1,5 +1,7 @@
-pub fn plan_bucket_batch(misses: List[pager.TieredBucketTarget], deadline: u64) -> Result[
-    pager.TieredBucketBatch, types.Failure] {
+pub fn plan_bucket_batch(
+    misses: List[pager.TieredBucketTarget],
+    deadline: u64,
+) -> Result[pager.TieredBucketBatch, types.Failure] {
     let mut requests: List[pager.TieredBucketGet] = list.new()
     let mut members: List[List[u64]] = list.new()
     let mut start = 0u64
@@ -9,8 +11,10 @@ pub fn plan_bucket_batch(misses: List[pager.TieredBucketTarget], deadline: u64) 
         let mut wanted: List[pager.TieredDemand] = list.new()
         while stop < list.len(misses) && misses[stop].pack.seq == pack.seq limit list.len(misses) {
             let item = view misses[stop]
-            list.push(mut wanted, pager.TieredDemand(target: clone(item.edge),
-                direction: item.direction))
+            list.push(
+                mut wanted,
+                pager.TieredDemand(target: clone(item.edge), direction: item.direction),
+            )
             stop += 1
         }
         let options = pager.tiered_bucket_windows(history_key("p-", pack), pack, wanted)?
@@ -20,8 +24,10 @@ pub fn plan_bucket_batch(misses: List[pager.TieredBucketTarget], deadline: u64) 
             for member in indices {
                 list.push(mut absolute, start + member)
             }
-            list.push(mut requests, pager.TieredBucketGet(pack_ref: pack, window: extent,
-                deadline: deadline))
+            list.push(
+                mut requests,
+                pager.TieredBucketGet(pack_ref: pack, window: extent, deadline: deadline),
+            )
             list.push(mut members, take absolute)
         }
         start = stop
@@ -29,10 +35,15 @@ pub fn plan_bucket_batch(misses: List[pager.TieredBucketTarget], deadline: u64) 
     Ok(pager.TieredBucketBatch(requests: take requests, members: take members))
 }
 
-pub fn unpack_bucket_window(owner: types.StoreKey, next_stamp: u64, misses: List[
-    pager.TieredBucketTarget], request: pager.TieredBucketGet, members: List[u64], response: Result[
-    Bytes, types.Failure], mut outcomes: List[Option[Result[Arc[format.TieredFrame],
-    types.Failure]]]) -> bool {
+pub fn unpack_bucket_window(
+    owner: types.StoreKey,
+    next_stamp: u64,
+    misses: List[pager.TieredBucketTarget],
+    request: pager.TieredBucketGet,
+    members: List[u64],
+    response: Result[Bytes, types.Failure],
+    mut outcomes: List[Option[Result[Arc[format.TieredFrame], types.Failure]]],
+) -> bool {
     let path = match history_read_key("p-", request.pack_ref) {
         Ok(take name) => take name,
         Error(take problem) => {
@@ -46,11 +57,20 @@ pub fn unpack_bucket_window(owner: types.StoreKey, next_stamp: u64, misses: List
     for member in members {
         let target = view misses[member]
         let delivered = match response {
-            Ok(raw) => manifest.disk_allocation(scoped fn() -> Result[Arc[format.TieredFrame],
-                types.Failure] {
-                manifest.read_tiered_frame(path, owner, target.edge, raw, request.window.lo,
-                    next_stamp)
-            }),
+            Ok(
+                raw,
+            ) => manifest.disk_allocation(
+                scoped fn() -> Result[Arc[format.TieredFrame], types.Failure] {
+                    manifest.read_tiered_frame(
+                        path,
+                        owner,
+                        target.edge,
+                        raw,
+                        request.window.lo,
+                        next_stamp,
+                    )
+                },
+            ),
             Error(problem) => Error(clone(problem)),
         }
         if let Error(_) = delivered {

@@ -7,8 +7,12 @@ const LOCAL_KEYS: String =
     "{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"kid\":\"local\",\"alg\":\"EdDSA\",\"x\":\"LOCAL_PUBLIC_KEY\"}]}"
 
 pub fn local_verifier(clock: Clock) -> jwtbind.PublicVerifier {
-    let mut issuer = jwtbind.issuer_defaults("https://place.local.invalid", "place-starter",
-        LOCAL_ISSUER, std.jwt.allow(EdDsa))
+    let mut issuer = jwtbind.issuer_defaults(
+        "https://place.local.invalid",
+        "place-starter",
+        LOCAL_ISSUER,
+        std.jwt.allow(EdDsa),
+    )
     issuer.max_life_s = LOCAL_CREDENTIAL_MAX_LIFE_S
     result.unwrap(jwtbind.static_verifier(take issuer, LOCAL_KEYS, clock))
 }

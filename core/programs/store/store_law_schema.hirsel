@@ -2,8 +2,12 @@
 // Declare, or drops it through a migration, in one schema commit.
 // Laws: declare `name` as the store's whole application schema, through
 // Declare in Migrate, in one schema commit.
-fn law_table[K, V](mut db: Db, name: String, take key: std.codec.Key[K],
-    take value: std.codec.Codec[V]) -> Result[Ticket, Error] waits {
+fn law_table[K, V](
+    mut db: Db,
+    name: String,
+    take key: std.codec.Key[K],
+    take value: std.codec.Codec[V],
+) -> Result[Ticket, Error] waits {
     let mut d = declare(db, Migrate)?
     let declared = declare_table(mut d, name, key, value)?
     let _ = finish(mut d, take declared)?
@@ -12,9 +16,15 @@ fn law_table[K, V](mut db: Db, name: String, take key: std.codec.Key[K],
 
 // Laws: declare tables `first` and `second` as the store's whole application
 // schema, in one schema commit.
-fn law_pair[K1, V1, K2, V2](mut db: Db, first: String, take first_key: std.codec.Key[K1],
-    take first_value: std.codec.Codec[V1], second: String, take second_key: std.codec.Key[K2],
-    take second_value: std.codec.Codec[V2]) -> Result[(Table[K1, V1], Table[K2, V2]), Error] waits {
+fn law_pair[K1, V1, K2, V2](
+    mut db: Db,
+    first: String,
+    take first_key: std.codec.Key[K1],
+    take first_value: std.codec.Codec[V1],
+    second: String,
+    take second_key: std.codec.Key[K2],
+    take second_value: std.codec.Codec[V2],
+) -> Result[(Table[K1, V1], Table[K2, V2]), Error] waits {
     let mut d = declare(db, Migrate)?
     let one = declare_table(mut d, first, first_key, first_value)?
     let a = finish(mut d, take one)?
@@ -26,8 +36,12 @@ fn law_pair[K1, V1, K2, V2](mut db: Db, first: String, take first_key: std.codec
 
 // Laws: a `hirsel.` table, staged the way activation stages the runner's
 // system tables, in one schema commit.
-fn law_system_table[K, V](mut db: Db, name: String, take key: std.codec.Key[K],
-    take value: std.codec.Codec[V]) -> Result[Table[K, V], Error] waits {
+fn law_system_table[K, V](
+    mut db: Db,
+    name: String,
+    take key: std.codec.Key[K],
+    take value: std.codec.Codec[V],
+) -> Result[Table[K, V], Error] waits {
     let mut plan = schema_plan(db)
     let t = stage_system_table(mut plan, name, key, value)?
     let _ = publish_schema_plan(mut db, take plan)?
@@ -36,10 +50,15 @@ fn law_system_table[K, V](mut db: Db, name: String, take key: std.codec.Key[K],
 
 // Laws: declare `name` with the one Many index `index_name` as the store's
 // whole application schema, in one schema commit.
-fn law_indexed[J, K, V](mut db: Db, name: String, take key: std.codec.Key[K],
-    take value: std.codec.Codec[V], index_name: String, by: StaticFn[fn(K, V) -> Result[List[J],
-    Capacity]], take index_key: std.codec.Key[J]) -> Result[(Table[K, V], Index[J, K, V, ()]),
-    Error] waits {
+fn law_indexed[J, K, V](
+    mut db: Db,
+    name: String,
+    take key: std.codec.Key[K],
+    take value: std.codec.Codec[V],
+    index_name: String,
+    by: StaticFn[fn(K, V) -> Result[List[J], Capacity]],
+    take index_key: std.codec.Key[J],
+) -> Result[(Table[K, V], Index[J, K, V, ()]), Error] waits {
     let mut d = declare(db, Migrate)?
     let mut declared = declare_table(mut d, name, key, value)?
     let ix = index(mut d, mut declared, index_name, Many, by, index_key)?
@@ -61,8 +80,10 @@ fn law_drop(mut db: Db, tasks: Tasks) -> Result[Ticket, Error] waits {
 
 // Laws: `former` and `renamed` statements published as one schema commit,
 // with no other collection declared again.
-fn law_restate(mut db: Db, restate: fn(mut Declare) -> Result[(), Error]) -> Result[(),
-    Error] waits {
+fn law_restate(
+    mut db: Db,
+    restate: fn(mut Declare) -> Result[(), Error],
+) -> Result[(), Error] waits {
     let mut d = declare(db, Migrate)?
     restate(mut d)?
     let Declare(plan: take plan, ..) = take d

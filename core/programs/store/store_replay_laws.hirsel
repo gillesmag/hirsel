@@ -1,8 +1,11 @@
 // Collection-map values start with a 36-byte PagePtr. Its location and stamp
 // can differ after replay. Everything after it, including the row charge,
 // an inline Cell value and a Log's bounds, remains part of the comparison.
-fn replay_law_same_rows(a: Arc[page_layout.Page], b: Arc[page_layout.Page], collection_map: bool) ->
-    bool {
+fn replay_law_same_rows(
+    a: Arc[page_layout.Page],
+    b: Arc[page_layout.Page],
+    collection_map: bool,
+) -> bool {
     let mut source = page_layout.cursor_open(a, None, true, false)
     let mut replayed = page_layout.cursor_open(b, None, true, false)
     let start = if collection_map {
@@ -15,8 +18,9 @@ fn replay_law_same_rows(a: Arc[page_layout.Page], b: Arc[page_layout.Page], coll
         let Some(other) = page_layout.cursor_next(mut replayed) else {
             return false
         }
-        if row.key != other.key || list.slice(row.value, start, list.len(row.value)) != list.slice(
-            other.value, start, list.len(other.value)) {
+        if row.key != other.key
+            || list.slice(row.value, start, list.len(row.value))
+                != list.slice(other.value, start, list.len(other.value)) {
             return false
         }
         if collection_map {
@@ -72,8 +76,13 @@ fn replay_law_compare(primary: pages.Tip, replayed: pages.Tip) {
     }
 }
 
-fn replay_law_capture(db: Db, d: Dir, c: Clock, floor: u64, wanted: u64) -> Result[(),
-    Error] waits {
+fn replay_law_capture(
+    db: Db,
+    d: Dir,
+    c: Clock,
+    floor: u64,
+    wanted: u64,
+) -> Result[(), Error] waits {
     let primary = failure_result_from_rep(types.capacity(current_state(db)))?
     let tip = view primary.tips[0]
     if db.accounting.checkpointed != floor || tip.head != wanted {
@@ -82,8 +91,18 @@ fn replay_law_capture(db: Db, d: Dir, c: Clock, floor: u64, wanted: u64) -> Resu
     journal_law_await_end(db)?;
     let mut progress = object_writer.LogCaptureProgress(next_id: 1, last: None)
     let due = clock.deadline_after_ms(host.mono_ns(c), 1000)
-    let Some(take replayed) = log_follow_capture(d, c, DEFAULT_LOCK_POLL_NS, due, mut progress,
-        Some(db.store), db.accounting.ceiling, None)? else {
+    let Some(
+        take replayed,
+    ) = log_follow_capture(
+        d,
+        c,
+        DEFAULT_LOCK_POLL_NS,
+        due,
+        mut progress,
+        Some(db.store),
+        db.accounting.ceiling,
+        None,
+    )? else {
         replay_law_mismatch(tip, "journal capture")
     }
     replay_law_compare(tip, replayed.state.tips[0])
@@ -96,8 +115,12 @@ fn replay_law_capture(db: Db, d: Dir, c: Clock, floor: u64, wanted: u64) -> Resu
     Ok(())
 }
 
-fn replay_law_lower_resident(root: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn replay_law_lower_resident(
+    root: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     // AP15 charges 260 bytes for the table and 94 per row. The new ceiling
     // blocks another put while the store holds 128 rows, but allows draining.
     let limit = 4096u64
@@ -108,21 +131,29 @@ fn replay_law_lower_resident(root: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
         let mut db = open_funded(tasks, dir, c, r, options)?
         let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
         let mut rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
-        let Committed(written) = run(mut db, None, rows, fn(mut tx, rows_h) -> Result[(), Error] {
-            for key in 0u64 .. 128 {
-                put(mut tx, rows_h, key, key + 10)?
-            }
-            Ok(())
-        })? else {
+        let Committed(written) = run(
+            mut db,
+            None,
+            rows,
+            fn(mut tx, rows_h) -> Result[(), Error] {
+                for key in 0u64 .. 128 {
+                    put(mut tx, rows_h, key, key + 10)?
+                }
+                Ok(())
+            },
+        )? else {
             fail("resident reopen fixture did not commit")
         }
         durable(mut db, written.ticket)?
         if change_mode == 0 {
             db.directory_default = option.unwrap(directory_default(limit))
             db.accounting.ceiling = limit
-            edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-                state.options.resident_limit = limit
-            })
+            edit_disk(
+                mut db.disk,
+                scoped fn(mut state: DiskState) {
+                    state.options.resident_limit = limit
+                },
+            )
         } else {
             close(take db)?
             options.resident_limit = limit
@@ -130,43 +161,50 @@ fn replay_law_lower_resident(root: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
             let written_manifest = failure_result_from_rep(manifest.read_page_manifest_bytes(dir))?
             let undersized = bound bytes 65536 {
                 let authority = log_authority(dir)
-                let Error(before) = (bound bytes 65537 {
-                    ()
-                }) else {
+                let Error(before) = (
+                    bound bytes 65537 {
+                        ()
+                    }
+                ) else {
                     fail("the Directory opener grant probe must exceed the initial grant")
                 }
                 let attempt = open_authority_funded(tasks, take authority, c, r, options)
-                match (bound bytes 65537 {
-                    ()
-                }) {
+                match (
+                    bound bytes 65537 {
+                        ()
+                    }
+                ) {
                     Error(after) if after.available == before.available => (),
                     _ => fail("the refused Directory open did not refund the exact grant"),
                 }
                 take attempt
             }
-            let Ok(Error(Refusal(error: Full(Allocation(room)), authority: take returned))) =
-                take undersized else {
+            let Ok(
+                Error(Refusal(error: Full(Allocation(room)), authority: take returned)),
+            ) = take undersized else {
                 fail(
-                    "an undersized Directory opener must return its Authority and allocation refusal")
+                    "an undersized Directory opener must return its Authority and allocation refusal",
+                )
             }
             if room.requested <= room.available {
                 fail("the refused Directory allocation would fit its grant")
             }
-            if failure_result_from_rep(manifest.read_page_manifest_bytes(dir))? !=
-                written_manifest {
+            if failure_result_from_rep(manifest.read_page_manifest_bytes(dir))?
+                != written_manifest {
                 fail("the refused Directory recovery published a manifest")
             }
             db = match open_authority_funded(tasks, take returned, c, r, options) {
                 Ok(take opened) => take opened,
-                Error(Refusal(error: Full(Resident(_)), ..)) => fail(
-                    "resident reopen refused already admitted rows"),
+                Error(
+                    Refusal(error: Full(Resident(_)), ..),
+                ) => fail("resident reopen refused already admitted rows"),
                 Error(Refusal(error: take problem, ..)) => return Error(take problem),
             }
             rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
         }
         let recovered = accounts(db)
-        if recovered.directory_used != 5928 || recovered.directory_grant !=
-            recovered.directory_used {
+        if recovered.directory_used != 5928
+            || recovered.directory_grant != recovered.directory_used {
             fail("the lowered resident limit must fund every recovered head slot")
         }
         if recovered.logical != 12292 {
@@ -191,12 +229,17 @@ fn replay_law_lower_resident(root: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
         if get(reader(db, 0)?, snapshot(db), rows, 128)? != None {
             fail("the refused write left a row")
         }
-        let Committed(_) = run(mut db, None, rows, fn(mut tx, rows_h) -> Result[(), Error] {
-            for key in 1u64 .. 128 {
-                let _ = delete(mut tx, rows_h, key)?
-            }
-            Ok(())
-        })? else {
+        let Committed(_) = run(
+            mut db,
+            None,
+            rows,
+            fn(mut tx, rows_h) -> Result[(), Error] {
+                for key in 1u64 .. 128 {
+                    let _ = delete(mut tx, rows_h, key)?
+                }
+                Ok(())
+            },
+        )? else {
             fail("the new resident ceiling must allow draining admitted rows")
         }
         let drained = accounts(db)
@@ -207,8 +250,8 @@ fn replay_law_lower_resident(root: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
             fail("the new resident ceiling must admit after usage drains")
         }
         durable(mut db, granted.ticket)?
-        if accounts(db).logical != 448 || get(reader(db, 0)?, snapshot(db), rows, 128)? != Some(
-            138u64) {
+        if accounts(db).logical != 448
+            || get(reader(db, 0)?, snapshot(db), rows, 128)? != Some(138u64) {
             fail("the admitted put did not leave the expected rows and account")
         }
         close(take db)?
@@ -217,17 +260,31 @@ fn replay_law_lower_resident(root: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
 }
 
 @test
-fn journal_test_live_replay_versions(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn journal_test_live_replay_versions(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let dir = disk_test_directory(d)
     let mut options = journal_crash_options()
     options.pack_bytes = 65536
     let mut db = open_directory(tasks, dir, c, r, options, JOURNAL_LAW_NAMED_END_CADENCE)?
     let mut declaring = declare(db, Migrate)?
-    let mut declared_rows = declare_table(mut declaring, "rows", std.codec.key_u64(),
-        std.codec.of_u64())?
-    let _ = index(mut declaring, mut declared_rows, "by_v", Many, code.describe(crash_value),
-        std.codec.key_u64())?
+    let mut declared_rows = declare_table(
+        mut declaring,
+        "rows",
+        std.codec.key_u64(),
+        std.codec.of_u64(),
+    )?
+    let _ = index(
+        mut declaring,
+        mut declared_rows,
+        "by_v",
+        Many,
+        code.describe(crash_value),
+        std.codec.key_u64(),
+    )?
     let rows = finish(mut declaring, take declared_rows)?
     let cell = declare_cell(mut declaring, "cell", std.codec.of_bytes())?
     let events = declare_log(mut declaring, "events", std.codec.of_u64(), Forever)?
@@ -236,21 +293,27 @@ fn journal_test_live_replay_versions(d: Dir, c: Clock, r: Random, tasks: Tasks) 
     let floor = db.accounting.checkpointed
     replay_law_capture(db, dir, c, floor, base)?
     for step in 0u64 .. 4 {
-        let outcome = run(mut db, None, (copy_env(rows), copy_env(cell), copy_env(events), step),
-            fn(mut tx: Tx, env: (Table[u64, u64], Cell[Bytes], Log[u64], u64)) -> Result[(),
-            Error] {
-            let (data, value, history, turn) = copy_env(env)
-            if turn == 3 {
-                let _ = delete(mut tx, data, 1)?
-                cell_clear(mut tx, value)?
-                trim_before(mut tx, history, 2)?
-            } else {
-                put(mut tx, data, 1, 10 + turn)?
-                cell_set(mut tx, value, cell_law_value(200 + 500 * turn, int.truncate(turn)))?
-                let _ = append(mut tx, history, turn + 20)?
-            }
-            Ok(())
-        })?
+        let outcome = run(
+            mut db,
+            None,
+            (copy_env(rows), copy_env(cell), copy_env(events), step),
+            fn(
+                mut tx: Tx,
+                env: (Table[u64, u64], Cell[Bytes], Log[u64], u64),
+            ) -> Result[(), Error] {
+                let (data, value, history, turn) = copy_env(env)
+                if turn == 3 {
+                    let _ = delete(mut tx, data, 1)?
+                    cell_clear(mut tx, value)?
+                    trim_before(mut tx, history, 2)?
+                } else {
+                    put(mut tx, data, 1, 10 + turn)?
+                    cell_set(mut tx, value, cell_law_value(200 + 500 * turn, int.truncate(turn)))?
+                    let _ = append(mut tx, history, turn + 20)?
+                }
+                Ok(())
+            },
+        )?
         let Committed(done) = outcome else {
             fail("replay fixture did not commit")
         }

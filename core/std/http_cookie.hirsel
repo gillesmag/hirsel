@@ -37,8 +37,11 @@ fn width(s: http1.Span) -> u64 noalloc {
 }
 
 fn cookie_octet(b: u8) -> bool noalloc {
-    b == 33 || (b >= 35 && b <= 43) || (b >= 45 && b <= 58) || (b >= 60 && b <= 91) || (b >= 93 &&
-        b <= 126)
+    b == 33
+        || (b >= 35 && b <= 43)
+        || (b >= 45 && b <= 58)
+        || (b >= 60 && b <= 91)
+        || (b >= 93 && b <= 126)
 }
 
 fn valid_name(data: Bytes, s: http1.Span) -> bool noalloc {
@@ -183,11 +186,13 @@ fn parse_max_age(data: Bytes, s: http1.Span) -> Option[i64] noalloc {
         return Some(-9223372036854775808)
     }
     let signed: i64 = int.narrow(value)
-    Some(if negative {
-        -signed
-    } else {
-        signed
-    })
+    Some(
+        if negative {
+            -signed
+        } else {
+            signed
+        },
+    )
 }
 
 fn valid_domain(data: Bytes, s: http1.Span) -> bool noalloc {
@@ -201,8 +206,10 @@ fn valid_domain(data: Bytes, s: http1.Span) -> bool noalloc {
             }
             label_len = 0
         } else {
-            if label_len == 63 || !(int.is_ascii_alpha(b) || int.is_ascii_digit(b) || (b == b'-' &&
-                label_len != 0)) {
+            if label_len == 63
+                || !(
+                    int.is_ascii_alpha(b) || int.is_ascii_digit(b) || (b == b'-' && label_len != 0)
+                ) {
                 return false
             }
             label_len += 1
@@ -226,8 +233,11 @@ fn valid_path(data: Bytes, s: http1.Span) -> bool noalloc {
 }
 
 fn date_delimiter(b: u8) -> bool noalloc {
-    b == 9 || (b >= 32 && b <= 47) || (b >= 59 && b <= 64) || (b >= 91 && b <= 96) || (b >= 123 &&
-        b <= 126)
+    b == 9
+        || (b >= 32 && b <= 47)
+        || (b >= 59 && b <= 64)
+        || (b >= 91 && b <= 96)
+        || (b >= 123 && b <= 126)
 }
 
 fn date_number(data: Bytes, token: http1.Span, min: u64, max: u64) -> Option[u16] noalloc {
@@ -273,8 +283,20 @@ fn date_month(data: Bytes, token: http1.Span) -> Option[u8] noalloc {
     if width(token) < 3 {
         return None
     }
-    let months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov",
-        "dec"]
+    let months = [
+        "jan",
+        "feb",
+        "mar",
+        "apr",
+        "may",
+        "jun",
+        "jul",
+        "aug",
+        "sep",
+        "oct",
+        "nov",
+        "dec",
+    ]
     let prefix = span(token.start, token.start + 3)
     for i in 0u64 .. 12 {
         if text_at(data, prefix, string.as_bytes(months[i])) {
@@ -362,8 +384,17 @@ pub fn parse_set_cookie(data: Bytes) -> Result[SetCookie, Error] noalloc {
     let n = list.len(data)
     let (first, first_next) = next_piece(data, 0)
     let pair = pair_at(data, first, true)?
-    let mut result = SetCookie(name: pair.name, value: pair.value, expires: None, max_age: None,
-        domain: None, path: None, secure: false, http_only: false, same_site: None)
+    let mut result = SetCookie(
+        name: pair.name,
+        value: pair.value,
+        expires: None,
+        max_age: None,
+        domain: None,
+        path: None,
+        secure: false,
+        http_only: false,
+        same_site: None,
+    )
     let mut at = first_next
     while at < n {
         let (av, next) = next_piece(data, at)
@@ -429,8 +460,12 @@ fn validate_pair(name: Bytes, value: Bytes) -> Result[(), Error] noalloc {
 
 /// Appends `name=value` to a Cookie field, preceded by `'; '` after the first
 /// pair. Raises Capacity atomically. Fails Invalid(0) for grammar-invalid bytes.
-pub fn write_cookie_pair(mut w: CookieWriter, mut out: Bytes, name: Bytes, value: Bytes) -> Result[
-    (), Error] {
+pub fn write_cookie_pair(
+    mut w: CookieWriter,
+    mut out: Bytes,
+    name: Bytes,
+    value: Bytes,
+) -> Result[(), Error] {
     validate_pair(name, value)?
     let delimiters: u64 = if w.started {
         3
@@ -458,9 +493,18 @@ fn append_attr(mut out: Bytes, name: String) {
 /// Attribute order is stable: Expires, Max-Age, Domain, Path, Secure, HttpOnly,
 /// SameSite. value may be a complete quoted cookie-value. Raises Capacity
 /// atomically. Fails Invalid(0) for grammar-invalid input. Cost: O(input bytes).
-pub fn write_set_cookie(mut out: Bytes, name: Bytes, value: Bytes, domain: Option[Bytes],
-    path: Option[Bytes], expires: Option[time.Timestamp], max_age: Option[i64], secure: bool,
-    http_only: bool, same_site: Option[SameSite]) -> Result[(), Error] {
+pub fn write_set_cookie(
+    mut out: Bytes,
+    name: Bytes,
+    value: Bytes,
+    domain: Option[Bytes],
+    path: Option[Bytes],
+    expires: Option[time.Timestamp],
+    max_age: Option[i64],
+    secure: bool,
+    http_only: bool,
+    same_site: Option[SameSite],
+) -> Result[(), Error] {
     validate_pair(name, value)?
     if let Some(v) = domain {
         if !valid_domain(v, span(0, list.len(v))) {
@@ -538,11 +582,16 @@ pub fn write_set_cookie(mut out: Bytes, name: Bytes, value: Bytes, domain: Optio
     }
     if let Some(site) = same_site {
         append_attr(mut out, "SameSite=")
-        list.append(mut out, string.as_bytes(match site {
-            Lax => "Lax",
-            Strict => "Strict",
-            SameSiteNone => "None",
-        }))
+        list.append(
+            mut out,
+            string.as_bytes(
+                match site {
+                    Lax => "Lax",
+                    Strict => "Strict",
+                    SameSiteNone => "None",
+                },
+            ),
+        )
     }
     Ok(())
 }

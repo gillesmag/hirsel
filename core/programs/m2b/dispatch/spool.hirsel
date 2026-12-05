@@ -59,8 +59,11 @@ pub fn register(mut r: Registry, h: StaticFn[Handler]) -> Result[(), Failure] {
 // Registers the adapter `via` under the identity of `named`, a function of another type
 // that `via` decodes for: the request names that function, so a change to its signature
 // changes the key and an old request is NoCode. Nothing checks that `via` calls `named`.
-pub fn register_as[F](mut r: Registry, named: StaticFn[F], via: StaticFn[Handler]) -> Result[(),
-    Failure] {
+pub fn register_as[F](
+    mut r: Registry,
+    named: StaticFn[F],
+    via: StaticFn[Handler],
+) -> Result[(), Failure] {
     let id = code.identity(named)
     let mut key: Bytes = list.with_capacity(list.len(id))
     list.append(mut key, id)
@@ -147,9 +150,11 @@ pub fn dispatch(r: Registry, frame: Bytes) -> Result[Reply, Failure] {
         return Ok(NoCode)
     }
     let f = code.callable(h)
-    match (bound bytes r.limit {
-        f(arg)
-    }) {
+    match (
+        bound bytes r.limit {
+            f(arg)
+        }
+    ) {
         Ok(Ok(take o)) => Ok(Done(take o)),
         Ok(Error(c)) => Ok(Refused(c)),
         Error(c) => Ok(Refused(c)),
@@ -197,8 +202,10 @@ pub fn parse_reply(b: Bytes) -> Result[Reply, Failure] {
     }
     if tag == 3 && list.len(b) == 20 {
         match (get_u64(b, 4), get_u64(b, 12)) {
-            (Some(requested), Some(available)) => return Ok(Refused(Capacity(requested,
-                available))),
+            (
+                Some(requested),
+                Some(available),
+            ) => return Ok(Refused(Capacity(requested, available))),
             _ => return Error(Garbled),
         }
     }
@@ -216,8 +223,13 @@ fn name(kind: String, seq: u64, temporary: bool) -> Result[String, Failure] {
 }
 
 // Writes data under a temporary name, then renames it into place.
-pub fn publish(d: Dir, kind: String, seq: u64, data: Bytes, mut s: Stats) -> Result[(),
-    Failure] waits {
+pub fn publish(
+    d: Dir,
+    kind: String,
+    seq: u64,
+    data: Bytes,
+    mut s: Stats,
+) -> Result[(), Failure] waits {
     let tmp = name(kind, seq, true)?
     let final = name(kind, seq, false)?
     s.opens += 1
@@ -230,8 +242,15 @@ pub fn publish(d: Dir, kind: String, seq: u64, data: Bytes, mut s: Stats) -> Res
 // `host.sleep_until`. It gives up after `budget_ms` of wall-clock time, so the limit
 // does not depend on how long each sleep really took. A budget of 0 tries once.
 // Refused buffer growth raises Capacity before the file is removed.
-pub fn take_file(d: Dir, c: Clock, kind: String, seq: u64, period_ns: u64, budget_ms: u64,
-    mut s: Stats) -> Result[Bytes, Failure] waits {
+pub fn take_file(
+    d: Dir,
+    c: Clock,
+    kind: String,
+    seq: u64,
+    period_ns: u64,
+    budget_ms: u64,
+    mut s: Stats,
+) -> Result[Bytes, Failure] waits {
     let final = name(kind, seq, false)?
     let start = host.wall_ms(c)
     let mut n: u64 = 0
@@ -258,8 +277,16 @@ pub fn take_file(d: Dir, c: Clock, kind: String, seq: u64, period_ns: u64, budge
 }
 
 // The server: answers requests first..first+count-1 in order.
-pub fn serve(d: Dir, c: Clock, r: Registry, first: u64, count: u64, period_ns: u64, budget_ms: u64,
-    mut s: Stats) -> Result[u64, Failure] waits {
+pub fn serve(
+    d: Dir,
+    c: Clock,
+    r: Registry,
+    first: u64,
+    count: u64,
+    period_ns: u64,
+    budget_ms: u64,
+    mut s: Stats,
+) -> Result[u64, Failure] waits {
     let mut seq = first
     while seq < first + count {
         let frame = take_file(d, c, "q", seq, period_ns, budget_ms, mut s)?
@@ -271,8 +298,15 @@ pub fn serve(d: Dir, c: Clock, r: Registry, first: u64, count: u64, period_ns: u
 }
 
 // The client: publishes one request frame and waits for its reply.
-pub fn call(d: Dir, c: Clock, seq: u64, frame: Bytes, period_ns: u64, budget_ms: u64,
-    mut s: Stats) -> Result[Reply, Failure] waits {
+pub fn call(
+    d: Dir,
+    c: Clock,
+    seq: u64,
+    frame: Bytes,
+    period_ns: u64,
+    budget_ms: u64,
+    mut s: Stats,
+) -> Result[Reply, Failure] waits {
     publish(d, "q", seq, frame, mut s)?
     let b = take_file(d, c, "r", seq, period_ns, budget_ms, mut s)?
     parse_reply(b)

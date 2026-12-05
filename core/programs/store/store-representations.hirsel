@@ -92,8 +92,10 @@ fn failure_to_rep(take value: Error) -> types.Failure {
         NotFound => NotFound,
         Corrupt(take item) => Corrupt(fault_to_rep(take item)),
         Unsupported(item) => Unsupported(item),
-        UnsupportedDescribeVersion(found, supported) => UnsupportedDescribeVersion(found,
-            supported),
+        UnsupportedDescribeVersion(
+            found,
+            supported,
+        ) => UnsupportedDescribeVersion(found, supported),
         Io(item) => Io(item),
         Poisoned(item) => Poisoned(item),
         Full(item) => Full(capacity_to_rep(item)),
@@ -119,11 +121,18 @@ fn failure_to_rep(take value: Error) -> types.Failure {
         ExportDirectory => ExportDirectory,
         Fenced(item) => Fenced(item),
         Lost => Lost,
-        Superseded(take item, take origin, progress) => Superseded(claim_to_rep(take item),
+        Superseded(
+            take item,
+            take origin,
+            progress,
+        ) => Superseded(
+            claim_to_rep(take item),
             match take origin {
-            Some(o) => Some(shared.new(origin_to_rep(clone(o)))),
-            None => None,
-        }, progress),
+                Some(o) => Some(shared.new(origin_to_rep(clone(o)))),
+                None => None,
+            },
+            progress,
+        ),
         Undecided => Undecided,
         Declared(take item) => Declared(take item),
         NotCurrent(item) => NotCurrent(item),
@@ -146,10 +155,12 @@ fn failure_to_rep(take value: Error) -> types.Failure {
         PitrWindowConflict => PitrWindowConflict,
         UnsupportedArchiveBacking => UnsupportedArchiveBacking,
         WindowsBacked(take text) => WindowsBacked(take text),
-        NewStore(item) => NewStore(match item {
-            FormatWord(stored, release) => FormatWord(stored, release),
-            DescribeLayout(stored, release) => DescribeLayout(stored, release),
-        }),
+        NewStore(item) => NewStore(
+            match item {
+                FormatWord(stored, release) => FormatWord(stored, release),
+                DescribeLayout(stored, release) => DescribeLayout(stored, release),
+            },
+        ),
     }
 }
 
@@ -159,8 +170,10 @@ fn failure_from_rep(take value: types.Failure) -> Error {
         NotFound => NotFound,
         Corrupt(take item) => Corrupt(fault_from_rep(take item)),
         Unsupported(item) => Unsupported(item),
-        UnsupportedDescribeVersion(found, supported) => UnsupportedDescribeVersion(found,
-            supported),
+        UnsupportedDescribeVersion(
+            found,
+            supported,
+        ) => UnsupportedDescribeVersion(found, supported),
         Io(item) => Io(item),
         Poisoned(item) => Poisoned(item),
         Full(item) => Full(capacity_from_rep(item)),
@@ -186,11 +199,18 @@ fn failure_from_rep(take value: types.Failure) -> Error {
         ExportDirectory => ExportDirectory,
         Fenced(item) => Fenced(item),
         Lost => Lost,
-        Superseded(take item, take origin, progress) => Superseded(claim_from_rep(take item),
+        Superseded(
+            take item,
+            take origin,
+            progress,
+        ) => Superseded(
+            claim_from_rep(take item),
             match take origin {
-            Some(o) => Some(shared.new(origin_from_rep(clone(o)))),
-            None => None,
-        }, progress),
+                Some(o) => Some(shared.new(origin_from_rep(clone(o)))),
+                None => None,
+            },
+            progress,
+        ),
         Undecided => Undecided,
         Declared(take item) => Declared(take item),
         NotCurrent(item) => NotCurrent(item),
@@ -213,10 +233,12 @@ fn failure_from_rep(take value: types.Failure) -> Error {
         PitrWindowConflict => PitrWindowConflict,
         UnsupportedArchiveBacking => UnsupportedArchiveBacking,
         WindowsBacked(take text) => WindowsBacked(take text),
-        NewStore(item) => NewStore(match item {
-            FormatWord(stored, release) => FormatWord(stored, release),
-            DescribeLayout(stored, release) => DescribeLayout(stored, release),
-        }),
+        NewStore(item) => NewStore(
+            match item {
+                FormatWord(stored, release) => FormatWord(stored, release),
+                DescribeLayout(stored, release) => DescribeLayout(stored, release),
+            },
+        ),
     }
 }
 
@@ -255,27 +277,47 @@ fn claim_from_rep(take value: types.ClaimRep) -> Claim {
 }
 
 fn origin_to_rep(take value: Origin) -> types.OriginRep {
-    let Origin(epoch: epoch, attempt: take attempt, class: class, permit_epoch: permit_epoch,
-        permit_attempt: take permit_attempt) = take value
+    let Origin(
+        epoch: epoch,
+        attempt: take attempt,
+        class: class,
+        permit_epoch: permit_epoch,
+        permit_attempt: take permit_attempt,
+    ) = take value
     let class_rep: types.ClaimClassRep = match class {
         Permit => Permit,
         Continue => Continue,
         Adopt => Adopt,
     }
-    types.OriginRep(epoch: epoch, attempt: take attempt, class: class_rep,
-        permit_epoch: permit_epoch, permit_attempt: take permit_attempt)
+    types.OriginRep(
+        epoch: epoch,
+        attempt: take attempt,
+        class: class_rep,
+        permit_epoch: permit_epoch,
+        permit_attempt: take permit_attempt,
+    )
 }
 
 fn origin_from_rep(take value: types.OriginRep) -> Origin {
-    let types.OriginRep(epoch: epoch, attempt: take attempt, class: class_rep,
-        permit_epoch: permit_epoch, permit_attempt: take permit_attempt) = take value
+    let types.OriginRep(
+        epoch: epoch,
+        attempt: take attempt,
+        class: class_rep,
+        permit_epoch: permit_epoch,
+        permit_attempt: take permit_attempt,
+    ) = take value
     let class: ClaimClass = match class_rep {
         Permit => Permit,
         Continue => Continue,
         Adopt => Adopt,
     }
-    Origin(epoch: epoch, attempt: take attempt, class: class, permit_epoch: permit_epoch,
-        permit_attempt: take permit_attempt)
+    Origin(
+        epoch: epoch,
+        attempt: take attempt,
+        class: class,
+        permit_epoch: permit_epoch,
+        permit_attempt: take permit_attempt,
+    )
 }
 
 fn position_to_rep(take value: Position) -> types.PositionRep {
@@ -391,16 +433,18 @@ fn stream_id_from_rep(take value: format.StreamIdRep) -> StreamId {
     StreamId(t: t, n: n)
 }
 
-fn optional_host_stream_id_to_rep(take value: Option[HostStreamId]) -> Option[
-    types.HostStreamIdRep] {
+fn optional_host_stream_id_to_rep(
+    take value: Option[HostStreamId],
+) -> Option[types.HostStreamIdRep] {
     match take value {
         Some(take item) => Some(host_stream_id_to_rep(take item)),
         None => None,
     }
 }
 
-fn optional_host_stream_id_from_rep(take value: Option[types.HostStreamIdRep]) -> Option[
-    HostStreamId] {
+fn optional_host_stream_id_from_rep(
+    take value: Option[types.HostStreamIdRep],
+) -> Option[HostStreamId] {
     match take value {
         Some(take item) => Some(host_stream_id_from_rep(take item)),
         None => None,
@@ -445,40 +489,95 @@ fn optional_store_key_to_rep(take id: Option[StoreId]) -> Option[types.StoreKey]
 fn transfer_result[T](take result: Result[T, transfer.DeployFailure]) -> Result[T, DeployError] {
     match take result {
         Ok(take value) => Ok(take value),
-        Error(take problem) => Error(match take problem {
-            Store(take item) => Store(failure_from_rep(take item)),
-            Scratch(take item) => Scratch(failure_from_rep(take item)),
-            ExportMismatch => ExportMismatch,
-            ImportMalformed => ImportMalformed,
-            Drift => Drift,
-        }),
+        Error(take problem) => Error(
+            match take problem {
+                Store(take item) => Store(failure_from_rep(take item)),
+                Scratch(take item) => Scratch(failure_from_rep(take item)),
+                ExportMismatch => ExportMismatch,
+                ImportMalformed => ImportMalformed,
+                Drift => Drift,
+            },
+        ),
     }
 }
 
 fn export_stamp_to_rep(take stamp: ExportStamp) -> transfer.ExportStampRep {
-    let ExportStamp(attempt: take attempt, store_hi, store_lo, opened, branch: branch_id, head,
-        next_table, activation, binding: take schema_binding, terminal, end) = take stamp
-    transfer.ExportStampRep(attempt: take attempt, store_hi, store_lo, opened, branch: branch_id,
-        head, next_table, activation, binding: take schema_binding, terminal, end)
+    let ExportStamp(
+        attempt: take attempt,
+        store_hi,
+        store_lo,
+        opened,
+        branch: branch_id,
+        head,
+        next_table,
+        activation,
+        binding: take schema_binding,
+        terminal,
+        end,
+    ) = take stamp
+    transfer.ExportStampRep(
+        attempt: take attempt,
+        store_hi,
+        store_lo,
+        opened,
+        branch: branch_id,
+        head,
+        next_table,
+        activation,
+        binding: take schema_binding,
+        terminal,
+        end,
+    )
 }
 
 fn prepared_target_to_rep(take target: PreparedTarget) -> transfer.PreparedTargetRep {
-    let PreparedTarget(describe: take describe, release: take release, digest: take digest,
-        resident_limit, pack_bytes, checkpoint_bytes, journal_limit, limits) = take target
-    transfer.PreparedTargetRep(describe: take describe, release: take release, digest: take digest,
-        resident_limit, pack_bytes, checkpoint_bytes, journal_limit, limits: match limits {
-        Some(value) => Some(limits_to_rep(value)),
-        None => None,
-    })
+    let PreparedTarget(
+        describe: take describe,
+        release: take release,
+        digest: take digest,
+        resident_limit,
+        pack_bytes,
+        checkpoint_bytes,
+        journal_limit,
+        limits,
+    ) = take target
+    transfer.PreparedTargetRep(
+        describe: take describe,
+        release: take release,
+        digest: take digest,
+        resident_limit,
+        pack_bytes,
+        checkpoint_bytes,
+        journal_limit,
+        limits: match limits {
+            Some(value) => Some(limits_to_rep(value)),
+            None => None,
+        },
+    )
 }
 
 fn prepared_target_from_rep(take target: transfer.PreparedTargetRep) -> PreparedTarget {
-    let transfer.PreparedTargetRep(describe: take describe, release: take release,
-        digest: take digest, resident_limit, pack_bytes, checkpoint_bytes, journal_limit, limits) =
-        take target
-    PreparedTarget(describe: take describe, release: take release, digest: take digest,
-        resident_limit, pack_bytes, checkpoint_bytes, journal_limit, limits: match limits {
-        Some(value) => Some(limits_from_rep(value)),
-        None => None,
-    })
+    let transfer.PreparedTargetRep(
+        describe: take describe,
+        release: take release,
+        digest: take digest,
+        resident_limit,
+        pack_bytes,
+        checkpoint_bytes,
+        journal_limit,
+        limits,
+    ) = take target
+    PreparedTarget(
+        describe: take describe,
+        release: take release,
+        digest: take digest,
+        resident_limit,
+        pack_bytes,
+        checkpoint_bytes,
+        journal_limit,
+        limits: match limits {
+            Some(value) => Some(limits_from_rep(value)),
+            None => None,
+        },
+    )
 }

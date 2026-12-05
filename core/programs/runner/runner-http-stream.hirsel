@@ -1,17 +1,30 @@
 /// Builds a route with a stream reservation and an optional decoded body limit.
 /// Mount it in PlaceHttp.raw.
-pub fn http_stream_route[G: send, H: shareable + inert + send, A: send](handler: fn(
-    std.http.Request, Region, mut std.http.Responder, HttpConnection[G, H, A]) -> Result[
-    std.http.Outcome, std.http.HandlerError] waits, body_max: Option[u64], stream_bytes: u64) ->
-    std.router.Route[HttpConnection[G, H, A]] {
-    std.router.Route(handler: handler, body_max: body_max, upgrade_bytes: None,
-        stream_bytes: Some(stream_bytes), steps: None)
+pub fn http_stream_route[G: send, H: shareable + inert + send, A: send](
+    handler: fn(
+        std.http.Request,
+        Region,
+        mut std.http.Responder,
+        HttpConnection[G, H, A],
+    ) -> Result[std.http.Outcome, std.http.HandlerError] waits,
+    body_max: Option[u64],
+    stream_bytes: u64,
+) -> std.router.Route[HttpConnection[G, H, A]] {
+    std.router.Route(
+        handler: handler,
+        body_max: body_max,
+        upgrade_bytes: None,
+        stream_bytes: Some(stream_bytes),
+        steps: None,
+    )
 }
 
 /// Reuses the caller's buffer. A short chunk ends at EOF. A body fault discards
 /// the partial chunk, so callers can publish a chunk only after a successful fill.
-pub fn http_fill_chunk(mut body: std.http.Responder, mut chunk: Bytes) -> Result[u64,
-    std.http.BodyError] waits {
+pub fn http_fill_chunk(
+    mut body: std.http.Responder,
+    mut chunk: Bytes,
+) -> Result[u64, std.http.BodyError] waits {
     list.clear(mut chunk)
     loop {
         match std.http.read(mut body, mut chunk) {
@@ -31,9 +44,13 @@ pub fn http_fill_chunk(mut body: std.http.Responder, mut chunk: Bytes) -> Result
 
 /// The admitted producer owns its captured read state through completion or
 /// cancellation. The writer checks expiry before the head and each data unit.
-pub fn http_stream_response(req: std.http.Request, status: u16, bounds: std.stream.Bounds,
-    expires_at_ms: Option[u64], take producer: own[send] fn(take std.stream.Seed, Clock) waits) ->
-    Result[std.stream.Spec, std.http.HandlerError] {
+pub fn http_stream_response(
+    req: std.http.Request,
+    status: u16,
+    bounds: std.stream.Bounds,
+    expires_at_ms: Option[u64],
+    take producer: own[send] fn(take std.stream.Seed, Clock) waits,
+) -> Result[std.stream.Spec, std.http.HandlerError] {
     let driver = fn(take seed: std.stream.Seed, clock: Clock, _dir: Option[Dir]) waits {
         producer(take seed, clock)
     }
@@ -44,11 +61,20 @@ pub fn http_stream_response(req: std.http.Request, status: u16, bounds: std.stre
 
 /// Use the complete binding on an authenticated raw route so the writer sees
 /// both the exclusive deadline and revocation while the response is open.
-pub fn http_bound_stream(req: std.http.Request, status: u16, bounds: std.stream.Bounds,
-    identity: LiveBinding, take producer: own[send] fn(take std.stream.Seed, Clock) waits) ->
-    Result[std.stream.Spec, std.http.HandlerError] {
-    let mut stream_spec = http_stream_response(req, status, bounds, identity.binding.expires_at_ms,
-        take producer)?
+pub fn http_bound_stream(
+    req: std.http.Request,
+    status: u16,
+    bounds: std.stream.Bounds,
+    identity: LiveBinding,
+    take producer: own[send] fn(take std.stream.Seed, Clock) waits,
+) -> Result[std.stream.Spec, std.http.HandlerError] {
+    let mut stream_spec = http_stream_response(
+        req,
+        status,
+        bounds,
+        identity.binding.expires_at_ms,
+        take producer,
+    )?
     if let Some(take check) = std.stream_watch.copy_guard(identity.guard) {
         std.stream.guard_release(mut stream_spec, take check)
     }

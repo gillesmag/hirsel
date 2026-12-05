@@ -1,14 +1,32 @@
 pub opaque resource type Hello
 
-pub fn connect(n: Net, take s: Socket, name: String, trust: Trust, alpn: List[String],
-    until: Until) -> Result[(ReadHalf, WriteHalf, Handshake), NetError] waits
+pub fn connect(
+    n: Net,
+    take s: Socket,
+    name: String,
+    trust: Trust,
+    alpn: List[String],
+    until: Until,
+) -> Result[(ReadHalf, WriteHalf, Handshake), NetError] waits
 
-pub fn connect_presenting(n: Net, take s: Socket, name: String, trust: Trust, chain: List[Bytes],
-    key: Secret, alpn: List[String], until: Until) -> Result[(ReadHalf, WriteHalf, Handshake),
-    NetError] waits
+pub fn connect_presenting(
+    n: Net,
+    take s: Socket,
+    name: String,
+    trust: Trust,
+    chain: List[Bytes],
+    key: Secret,
+    alpn: List[String],
+    until: Until,
+) -> Result[(ReadHalf, WriteHalf, Handshake), NetError] waits
 
-pub fn send_secret(mut w: WriteHalf, wire: Bytes, secrets: List[Secret], marks: List[u64],
-    until: Until) -> Result[(), NetError] waits
+pub fn send_secret(
+    mut w: WriteHalf,
+    wire: Bytes,
+    secrets: List[Secret],
+    marks: List[u64],
+    until: Until,
+) -> Result[(), NetError] waits
 
 pub fn hello(take s: Socket, until: Until) -> Result[Hello, NetError] waits
 
@@ -16,8 +34,13 @@ pub fn server_name(h: Hello) -> View[String] in h noalloc
 
 pub fn alpn_offers(h: Hello) -> View[List[Bytes]] in h noalloc
 
-pub fn accept(take h: Hello, chain: List[Bytes], key: Secret, alpn: List[String], until: Until) ->
-    Result[(ReadHalf, WriteHalf, Option[u64]), NetError] waits
+pub fn accept(
+    take h: Hello,
+    chain: List[Bytes],
+    key: Secret,
+    alpn: List[String],
+    until: Until,
+) -> Result[(ReadHalf, WriteHalf, Option[u64]), NetError] waits
 
 pub type TicketKey: send {
     key: Secret,
@@ -25,12 +48,24 @@ pub type TicketKey: send {
 }
 
 /// Uses the fleet's complete ticket key snapshot. Issuance times are Unix milliseconds.
-pub fn accept_with_tickets(take h: Hello, chain: List[Bytes], key: Secret, alpn: List[String],
-    keys: List[TicketKey], until: Until) -> Result[(ReadHalf, WriteHalf, Option[u64]),
-    NetError] waits
+pub fn accept_with_tickets(
+    take h: Hello,
+    chain: List[Bytes],
+    key: Secret,
+    alpn: List[String],
+    keys: List[TicketKey],
+    until: Until,
+) -> Result[(ReadHalf, WriteHalf, Option[u64]), NetError] waits
 
-pub fn accept_verified(n: Net, take h: Hello, chain: List[Bytes], key: Secret, roots: Bytes,
-    alpn: List[String], until: Until) -> Result[(ReadHalf, WriteHalf, Handshake), NetError] waits
+pub fn accept_verified(
+    n: Net,
+    take h: Hello,
+    chain: List[Bytes],
+    key: Secret,
+    roots: Bytes,
+    alpn: List[String],
+    until: Until,
+) -> Result[(ReadHalf, WriteHalf, Handshake), NetError] waits
 
 pub fn verified_name(w: WriteHalf) -> View[String] in w noalloc
 
@@ -64,8 +99,13 @@ fn hash_length(suite: schedule.Suite13) -> u64 noalloc {
     }
 }
 
-fn derive_raw(parent: Secret, length: u64, step: u64, context: Bytes, uses: String) -> Result[
-    Secret, SecretError]
+fn derive_raw(
+    parent: Secret,
+    length: u64,
+    step: u64,
+    context: Bytes,
+    uses: String,
+) -> Result[Secret, SecretError]
 
 pub fn early_secret(suite: schedule.Suite13, psk: Secret) -> Result[EarlySecret, SecretError] {
     let key = derive_raw(psk, hash_length(suite), 0, b"", "kdf")?
@@ -87,8 +127,11 @@ pub fn binder_finished_key(base: BinderKey) -> Result[BinderFinishedKey, SecretE
     Ok(BinderFinishedKey(length: base.length, key: take key))
 }
 
-pub fn binder(key: BinderFinishedKey, transcript: Bytes, mut out: Bytes) -> Result[u64,
-    schedule.ScheduleError] noalloc {
+pub fn binder(
+    key: BinderFinishedKey,
+    transcript: Bytes,
+    mut out: Bytes,
+) -> Result[u64, schedule.ScheduleError] noalloc {
     if list.len(transcript) != key.length {
         return Error(Invalid)
     }
@@ -110,8 +153,11 @@ pub fn binder(key: BinderFinishedKey, transcript: Bytes, mut out: Bytes) -> Resu
     Ok(key.length)
 }
 
-pub fn verify_binder(key: BinderFinishedKey, transcript: Bytes, received: Bytes) -> Result[bool,
-    schedule.ScheduleError] noalloc {
+pub fn verify_binder(
+    key: BinderFinishedKey,
+    transcript: Bytes,
+    received: Bytes,
+) -> Result[bool, schedule.ScheduleError] noalloc {
     if list.len(transcript) != key.length {
         return Error(Invalid)
     }
@@ -126,22 +172,36 @@ pub fn verify_binder(key: BinderFinishedKey, transcript: Bytes, received: Bytes)
     }
 }
 
-fn resumption_master_raw(mut s: schedule.Schedule, client_finished_hash: Bytes) -> Result[Secret,
-    schedule.ScheduleError]
+fn resumption_master_raw(
+    mut s: schedule.Schedule,
+    client_finished_hash: Bytes,
+) -> Result[Secret, schedule.ScheduleError]
 
-pub fn resumption_master_secret(mut s: schedule.Schedule, client_finished_hash: Bytes) -> Result[
-    ResumptionMaster, schedule.ScheduleError] {
+pub fn resumption_master_secret(
+    mut s: schedule.Schedule,
+    client_finished_hash: Bytes,
+) -> Result[ResumptionMaster, schedule.ScheduleError] {
     let key = resumption_master_raw(mut s, client_finished_hash)?
     Ok(ResumptionMaster(length: list.len(client_finished_hash), key: take key))
 }
 
-fn handshake_psk_raw(profile: schedule.Profile13, side: schedule.Side, take share: secret.KeyShare,
-    peer: Bytes, hello_hash: Bytes, early: Secret) -> Result[schedule.Schedule, (
-    schedule.ScheduleError, Option[secret.KeyShare])]
+fn handshake_psk_raw(
+    profile: schedule.Profile13,
+    side: schedule.Side,
+    take share: secret.KeyShare,
+    peer: Bytes,
+    hello_hash: Bytes,
+    early: Secret,
+) -> Result[schedule.Schedule, (schedule.ScheduleError, Option[secret.KeyShare])]
 
-pub fn handshake_psk(profile: schedule.Profile13, early: EarlySecret, side: schedule.Side,
-    take share: secret.KeyShare, peer: Bytes, hello_hash: Bytes) -> Result[schedule.Schedule, (
-    schedule.ScheduleError, Option[secret.KeyShare])] {
+pub fn handshake_psk(
+    profile: schedule.Profile13,
+    early: EarlySecret,
+    side: schedule.Side,
+    take share: secret.KeyShare,
+    peer: Bytes,
+    hello_hash: Bytes,
+) -> Result[schedule.Schedule, (schedule.ScheduleError, Option[secret.KeyShare])] {
     let length = match profile {
         Quic(s) => hash_length(s),
         QuicMultipath(s) => hash_length(s),
@@ -168,8 +228,11 @@ pub opaque type EarlyTraffic {
     key: Secret
 }
 
-pub fn client_early_traffic_secret(early: EarlySecret, side: schedule.Side,
-    client_hello_hash: Bytes) -> Result[EarlyTraffic, SecretError] {
+pub fn client_early_traffic_secret(
+    early: EarlySecret,
+    side: schedule.Side,
+    client_hello_hash: Bytes,
+) -> Result[EarlyTraffic, SecretError] {
     let uses = match side {
         Client => "quic_early_import(send)",
         Server => "quic_early_import(receive)",
@@ -178,8 +241,9 @@ pub fn client_early_traffic_secret(early: EarlySecret, side: schedule.Side,
     Ok(EarlyTraffic(suite: early.suite, key: take key))
 }
 
-pub fn quic_early_keys(take traffic: EarlyTraffic) -> Result[schedule.Schedule,
-    schedule.ScheduleError] {
+pub fn quic_early_keys(
+    take traffic: EarlyTraffic,
+) -> Result[schedule.Schedule, schedule.ScheduleError] {
     let EarlyTraffic(suite: suite, key: take key) = take traffic
     match schedule.import_traffic(Quic(suite), take key) {
         Ok(take keys) => Ok(take keys),

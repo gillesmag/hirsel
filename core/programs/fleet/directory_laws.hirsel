@@ -7,8 +7,10 @@
 /// bug: Use monotonic mono_ns instead of suspend-inclusive boot_ns for leases, letting a paused old holder and a new holder both believe they hold authority after suspend.
 /// oracle: docs/spec/fleet.md FLT-5 D2/D3/D6 across std.sim.world.pause_at and opposite-sign drift bounds ±d.
 @test
-fn sim_directory_no_dual_holders_across_suspend(tasks: Tasks, random: Random) -> Result[(),
-    ()] waits {
+fn sim_directory_no_dual_holders_across_suspend(
+    tasks: Tasks,
+    random: Random,
+) -> Result[(), ()] waits {
     let ms: u64 = 1000000
     let lease_ns: u64 = 1000 * ms
     let drift_ppm: u64 = 200
@@ -28,58 +30,103 @@ fn sim_directory_no_dual_holders_across_suspend(tasks: Tasks, random: Random) ->
     // Suspend Holder A for 1,200 ms across [100ms, 1300ms): its mono_ns freezes, while its boot_ns keeps advancing!
     std.sim.world.pause_at(mut clocks, idx_a, 100 * ms, 1300 * ms)
     // Open a real durable Directory[u64] Place backed by store.Db.
-    let mut db = result.unwrap(store.memory(clk_dir, random, store.writer_opening(Memory,
-        16777216u64, store.default_settings())))
+    let mut db = result
+        .unwrap(store.memory(
+        clk_dir,
+        random,
+        store.writer_opening(Memory, 16777216u64, store.default_settings()),
+    ))
     let mut decl = result.unwrap(store.declare(db, Migrate))
-    let handles = result.unwrap(lease_directory.declare_directory(mut decl, "rooms_p0",
-        std.codec.key_u64()))
+    let handles = result
+        .unwrap(lease_directory.declare_directory(mut decl, "rooms_p0", std.codec.key_u64()))
     let _ = result.unwrap(store.seal(mut db, take decl))
-    let cfg = lease_directory.DirectoryConfig(partition_id: 0, drift_ppm: drift_ppm,
-        default_lease_ns: lease_ns, max_lease_cap_ns: 60000 * ms, first_renew_ns: lease_ns,
-        wait_unit: Nanoseconds)
-    let init = result.unwrap(store.run(mut db, None, (store.copy_env(handles), cfg,
-        std.clock.boot_ns(clk_dir)), fn(mut tx, input) -> Result[lease_directory.DirSession,
-        lease_directory.DirError] {
-        lease_directory.init_partition_tx(mut tx, input.0, input.1, 0u64, 999u64, input.2)
-    }))
+    let cfg = lease_directory.DirectoryConfig(
+        partition_id: 0,
+        drift_ppm: drift_ppm,
+        default_lease_ns: lease_ns,
+        max_lease_cap_ns: 60000 * ms,
+        first_renew_ns: lease_ns,
+        wait_unit: Nanoseconds,
+    )
+    let init = result
+        .unwrap(store.run(
+        mut db,
+        None,
+        (store.copy_env(handles), cfg, std.clock.boot_ns(clk_dir)),
+        fn(mut tx, input) -> Result[lease_directory.DirSession, lease_directory.DirError] {
+            lease_directory.init_partition_tx(mut tx, input.0, input.1, 0u64, 999u64, input.2)
+        },
+    ))
     let Committed(take initialized) = take init else {
         fail("directory partition init did not commit")
     }
     let _ = result.unwrap(store.durable(mut db, initialized.ticket))
     let session = initialized.value
     // Partition isolation check: key 1000 is outside [0, 999] -> OutOfPartition.
-    let oop = lease_directory.durable_claim(mut db, handles, session, std.clock.boot_ns(clk_dir),
+    let oop = lease_directory.durable_claim(
+        mut db,
+        handles,
+        session,
+        std.clock.boot_ns(clk_dir),
         lease_directory.ClaimReq(
-        key: 1000u64,
-        holder: lease_directory.HolderId(node: 1, incarnation: 1, session_key_digest: (0, 0, 0, 0)),
-        expect_term: 0,
-        holder_boot_ns: std.clock.boot_ns(clk_a),
-        reported_drift_ppm: 200,
-        payload: b"oob",
-    ))
+            key: 1000u64,
+            holder: lease_directory.HolderId(
+                node: 1,
+                incarnation: 1,
+                session_key_digest: (0, 0, 0, 0),
+            ),
+            expect_term: 0,
+            holder_boot_ns: std.clock.boot_ns(clk_a),
+            reported_drift_ppm: 200,
+            payload: b"oob",
+        ),
+    )
     if let Error(OutOfPartition) = oop {} else {
         fail("Directory[K] accepted key outside its keyspace partition")
     }
     // At t=0: Holder A claims room 42 -> term 1.
     let a_send = std.clock.boot_ns(clk_a)
     let a_mono_start = host.mono_ns(clk_a)
-    let grant_a = result.unwrap(lease_directory.durable_claim(mut db, handles, session,
-        std.clock.boot_ns(clk_dir), lease_directory.ClaimReq(
-        key: 42u64,
-        holder: lease_directory.HolderId(node: 1, incarnation: 1, session_key_digest: (0, 0, 0, 0)),
-        expect_term: 0,
-        holder_boot_ns: a_send,
-        reported_drift_ppm: 200,
-        payload: b"home-a",
-    )))
+    let grant_a = result
+        .unwrap(lease_directory.durable_claim(
+        mut db,
+        handles,
+        session,
+        std.clock.boot_ns(clk_dir),
+        lease_directory.ClaimReq(
+            key: 42u64,
+            holder: lease_directory.HolderId(
+                node: 1,
+                incarnation: 1,
+                session_key_digest: (0, 0, 0, 0),
+            ),
+            expect_term: 0,
+            holder_boot_ns: a_send,
+            reported_drift_ppm: 200,
+            payload: b"home-a",
+        ),
+    ))
     if grant_a.term != 1 || grant_a.lease_ns != 0 {
         fail("Holder A did not reserve term 1 without a grant")
     }
     let holder = lease_directory.HolderId(node: 1, incarnation: 1, session_key_digest: (0, 0, 0, 0))
-    let renewal = result.unwrap(lease_directory.durable_renew(mut db, handles, session,
-        std.clock.boot_ns(clk_dir), lease_directory.RenewReq(key: 42u64, holder: holder, term: 1,
-        seq: 1, lease_ns: lease_ns, holder_boot_ns: a_send, reported_drift_ppm: 200,
-        max_rtt_ns: 0)))
+    let renewal = result
+        .unwrap(lease_directory.durable_renew(
+        mut db,
+        handles,
+        session,
+        std.clock.boot_ns(clk_dir),
+        lease_directory.RenewReq(
+            key: 42u64,
+            holder: holder,
+            term: 1,
+            seq: 1,
+            lease_ns: lease_ns,
+            holder_boot_ns: a_send,
+            reported_drift_ppm: 200,
+            max_rtt_ns: 0,
+        ),
+    ))
     if renewal.wait_ns != expected_w {
         fail("renewal did not establish the exact exclusion wait")
     }
@@ -88,20 +135,33 @@ fn sim_directory_no_dual_holders_across_suspend(tasks: Tasks, random: Random) ->
         fail("Holder A should hold term 1 at t=0")
     }
     // Drive clocks in a background driver task across Holder A's suspend window.
-    let driver = task.spawn(tasks, bytes 65536, SimClockDriver(clocks: take clocks, tasks),
-        run_sim_clocks)
+    let driver = task.spawn(
+        tasks,
+        bytes 65536,
+        SimClockDriver(clocks: take clocks, tasks),
+        run_sim_clocks,
+    )
     // At t = 900ms (Holder A is suspended, directory boot_ns ~ 900.18ms < W):
     // Holder B tries to claim room 42 -> MUST be refused Held!
     host.sleep_until(clk_world, 900 * ms)
-    let early_b = lease_directory.durable_claim(mut db, handles, session, std.clock.boot_ns(
-        clk_dir), lease_directory.ClaimReq(
-        key: 42u64,
-        holder: lease_directory.HolderId(node: 2, incarnation: 1, session_key_digest: (0, 0, 0, 0)),
-        expect_term: 1,
-        holder_boot_ns: std.clock.boot_ns(clk_b),
-        reported_drift_ppm: 200,
-        payload: b"home-b",
-    ))
+    let early_b = lease_directory.durable_claim(
+        mut db,
+        handles,
+        session,
+        std.clock.boot_ns(clk_dir),
+        lease_directory.ClaimReq(
+            key: 42u64,
+            holder: lease_directory.HolderId(
+                node: 2,
+                incarnation: 1,
+                session_key_digest: (0, 0, 0, 0),
+            ),
+            expect_term: 1,
+            holder_boot_ns: std.clock.boot_ns(clk_b),
+            reported_drift_ppm: 200,
+            payload: b"home-b",
+        ),
+    )
     if let Error(Held(_)) = early_b {} else {
         fail("Directory granted term 2 before W elapsed")
     }
@@ -109,24 +169,50 @@ fn sim_directory_no_dual_holders_across_suspend(tasks: Tasks, random: Random) ->
     // Meanwhile Holder A's boot_ns (~1,000.8ms) >= 1,000ms -> Holder A MUST ALREADY consider its lease expired!
     host.sleep_until(clk_world, 1001 * ms)
     let b_send = std.clock.boot_ns(clk_b)
-    let grant_b = result.unwrap(lease_directory.durable_claim(mut db, handles, session,
-        std.clock.boot_ns(clk_dir), lease_directory.ClaimReq(
-        key: 42u64,
-        holder: lease_directory.HolderId(node: 2, incarnation: 1, session_key_digest: (0, 0, 0, 0)),
-        expect_term: 1,
-        holder_boot_ns: b_send,
-        reported_drift_ppm: 200,
-        payload: b"home-b",
-    )))
+    let grant_b = result
+        .unwrap(lease_directory.durable_claim(
+        mut db,
+        handles,
+        session,
+        std.clock.boot_ns(clk_dir),
+        lease_directory.ClaimReq(
+            key: 42u64,
+            holder: lease_directory.HolderId(
+                node: 2,
+                incarnation: 1,
+                session_key_digest: (0, 0, 0, 0),
+            ),
+            expect_term: 1,
+            holder_boot_ns: b_send,
+            reported_drift_ppm: 200,
+            payload: b"home-b",
+        ),
+    ))
     if grant_b.term != 2 {
         fail("Holder B did not receive term 2 after W")
     }
-    let holder_b = lease_directory.HolderId(node: 2, incarnation: 1, session_key_digest: (0, 0, 0,
-        0))
-    let renewal_b = result.unwrap(lease_directory.durable_renew(mut db, handles, session,
-        std.clock.boot_ns(clk_dir), lease_directory.RenewReq(key: 42u64, holder: holder_b, term: 2,
-        seq: 1, lease_ns: lease_ns, holder_boot_ns: b_send, reported_drift_ppm: 200,
-        max_rtt_ns: 0)))
+    let holder_b = lease_directory.HolderId(
+        node: 2,
+        incarnation: 1,
+        session_key_digest: (0, 0, 0, 0),
+    )
+    let renewal_b = result
+        .unwrap(lease_directory.durable_renew(
+        mut db,
+        handles,
+        session,
+        std.clock.boot_ns(clk_dir),
+        lease_directory.RenewReq(
+            key: 42u64,
+            holder: holder_b,
+            term: 2,
+            seq: 1,
+            lease_ns: lease_ns,
+            holder_boot_ns: b_send,
+            reported_drift_ppm: 200,
+            max_rtt_ns: 0,
+        ),
+    ))
     let lease_b = result.unwrap(lease_directory.holder_accept_grant(holder_b, b_send, renewal_b))
     if !lease_directory.holder_holds_lease(lease_b, std.clock.boot_ns(clk_b)) {
         fail("Holder B should hold term 2")
@@ -146,20 +232,30 @@ fn sim_directory_no_dual_holders_across_suspend(tasks: Tasks, random: Random) ->
     }
     if lease_directory.holder_holds_lease(lease_a, std.clock.boot_ns(clk_a)) {
         fail(
-            "DUAL HOLDER BUG: paused Holder A still believes it holds term 1 while Holder B holds term 2")
+            "DUAL HOLDER BUG: paused Holder A still believes it holds term 1 while Holder B holds term 2",
+        )
     }
     // Also check Holder A's stale renewal of term 1 is refused Stale(2).
-    let stale_renew = lease_directory.durable_renew(mut db, handles, session, std.clock.boot_ns(
-        clk_dir), lease_directory.RenewReq(
-        key: 42u64,
-        holder: lease_directory.HolderId(node: 1, incarnation: 1, session_key_digest: (0, 0, 0, 0)),
-        term: 1,
-        seq: 1,
-        lease_ns: lease_ns,
-        holder_boot_ns: a_boot_after,
-        reported_drift_ppm: 200,
-        max_rtt_ns: 0,
-    ))
+    let stale_renew = lease_directory.durable_renew(
+        mut db,
+        handles,
+        session,
+        std.clock.boot_ns(clk_dir),
+        lease_directory.RenewReq(
+            key: 42u64,
+            holder: lease_directory.HolderId(
+                node: 1,
+                incarnation: 1,
+                session_key_digest: (0, 0, 0, 0),
+            ),
+            term: 1,
+            seq: 1,
+            lease_ns: lease_ns,
+            holder_boot_ns: a_boot_after,
+            reported_drift_ppm: 200,
+            max_rtt_ns: 0,
+        ),
+    )
     if let Error(Stale(2)) = stale_renew {} else {
         fail("Directory did not refuse stale term 1 renewal with Stale(2)")
     }
@@ -190,20 +286,33 @@ fn sim_directory_takeover_waits_w(tasks: Tasks, random: Random) -> Result[(), ()
     let (_, clk_b) = std.sim.world.drifting(mut clocks, 20000 * ms, 0, 0)
     // Even if replacement D2 pauses briefly during quarantine, D2's boot_ns still advances accurately.
     std.sim.world.pause_at(mut clocks, idx_d2, 2000 * ms, 4000 * ms)
-    let mut db = result.unwrap(store.memory(clk_d1, random, store.writer_opening(Memory,
-        16777216u64, store.default_settings())))
+    let mut db = result
+        .unwrap(store.memory(
+        clk_d1,
+        random,
+        store.writer_opening(Memory, 16777216u64, store.default_settings()),
+    ))
     let mut decl = result.unwrap(store.declare(db, Migrate))
-    let handles = result.unwrap(lease_directory.declare_directory(mut decl, "sfu_p1",
-        std.codec.key_u64()))
+    let handles = result
+        .unwrap(lease_directory.declare_directory(mut decl, "sfu_p1", std.codec.key_u64()))
     let _ = result.unwrap(store.seal(mut db, take decl))
-    let cfg = lease_directory.DirectoryConfig(partition_id: 1, drift_ppm: drift_ppm,
-        default_lease_ns: sfu_l, max_lease_cap_ns: 60000 * ms, first_renew_ns: 8000 * ms,
-        wait_unit: Nanoseconds)
-    let init = result.unwrap(store.run(mut db, None, (store.copy_env(handles), cfg,
-        std.clock.boot_ns(clk_d1)), fn(mut tx, input) -> Result[lease_directory.DirSession,
-        lease_directory.DirError] {
-        lease_directory.init_partition_tx(mut tx, input.0, input.1, 0u64, 10000u64, input.2)
-    }))
+    let cfg = lease_directory.DirectoryConfig(
+        partition_id: 1,
+        drift_ppm: drift_ppm,
+        default_lease_ns: sfu_l,
+        max_lease_cap_ns: 60000 * ms,
+        first_renew_ns: 8000 * ms,
+        wait_unit: Nanoseconds,
+    )
+    let init = result
+        .unwrap(store.run(
+        mut db,
+        None,
+        (store.copy_env(handles), cfg, std.clock.boot_ns(clk_d1)),
+        fn(mut tx, input) -> Result[lease_directory.DirSession, lease_directory.DirError] {
+            lease_directory.init_partition_tx(mut tx, input.0, input.1, 0u64, 10000u64, input.2)
+        },
+    ))
     let Committed(take initialized) = take init else {
         fail("directory partition init did not commit")
     }
@@ -211,58 +320,102 @@ fn sim_directory_takeover_waits_w(tasks: Tasks, random: Random) -> Result[(), ()
     let sess1 = initialized.value
     // D1 grants room 7 to Holder A (term 1, L = 24s) -> durable L_max becomes 24s.
     let a_send1 = std.clock.boot_ns(clk_a)
-    let _ = result.unwrap(lease_directory.durable_claim(mut db, handles, sess1, std.clock.boot_ns(
-        clk_d1), lease_directory.ClaimReq(
-        key: 7u64,
-        holder: lease_directory.HolderId(node: 1, incarnation: 1, session_key_digest: (0, 0, 0, 0)),
-        expect_term: 0,
-        holder_boot_ns: a_send1,
-        reported_drift_ppm: drift_ppm,
-        payload: b"room-7-a",
-    )))
+    let _ = result
+        .unwrap(lease_directory.durable_claim(
+        mut db,
+        handles,
+        sess1,
+        std.clock.boot_ns(clk_d1),
+        lease_directory.ClaimReq(
+            key: 7u64,
+            holder: lease_directory.HolderId(
+                node: 1,
+                incarnation: 1,
+                session_key_digest: (0, 0, 0, 0),
+            ),
+            expect_term: 0,
+            holder_boot_ns: a_send1,
+            reported_drift_ppm: drift_ppm,
+            payload: b"room-7-a",
+        ),
+    ))
     let holder = lease_directory.HolderId(node: 1, incarnation: 1, session_key_digest: (0, 0, 0, 0))
-    let _ = result.unwrap(lease_directory.durable_renew(mut db, handles, sess1, std.clock.boot_ns(
-        clk_d1), lease_directory.RenewReq(key: 7u64, holder: holder, term: 1, seq: 1,
-        lease_ns: sfu_l, holder_boot_ns: a_send1, reported_drift_ppm: drift_ppm, max_rtt_ns: 0)))
-    let driver = task.spawn(tasks, bytes 65536, SimClockDriver(clocks: take clocks, tasks),
-        run_sim_clocks)
+    let _ = result
+        .unwrap(lease_directory.durable_renew(
+        mut db,
+        handles,
+        sess1,
+        std.clock.boot_ns(clk_d1),
+        lease_directory.RenewReq(
+            key: 7u64,
+            holder: holder,
+            term: 1,
+            seq: 1,
+            lease_ns: sfu_l,
+            holder_boot_ns: a_send1,
+            reported_drift_ppm: drift_ppm,
+            max_rtt_ns: 0,
+        ),
+    ))
+    let driver = task.spawn(
+        tasks,
+        bytes 65536,
+        SimClockDriver(clocks: take clocks, tasks),
+        run_sim_clocks,
+    )
     // At t = 1s: D1 crashes; replacement host D2 takes over the durable Directory[u64] Place!
     host.sleep_until(clk_world, 1000 * ms)
     let d2_takeover_boot = std.clock.boot_ns(clk_d2)
     let sess2 = result.unwrap(lease_directory.durable_takeover(mut db, handles, d2_takeover_boot))
     if sess2.dir_epoch != 2 || sess2.quarantine_until_boot_ns != d2_takeover_boot + expected_w {
         fail(
-            "D4: takeover session did not set dir_epoch=2 and quarantine_until = takeover_boot + W(L_max, d)")
+            "D4: takeover session did not set dir_epoch=2 and quarantine_until = takeover_boot + W(L_max, d)",
+        )
     }
     // D4 Rule: During quarantine (at t = 5s, only 4s after takeover):
     //   (a) Same-term renewal by existing incumbent A resumes IMMEDIATELY!
     host.sleep_until(clk_world, 5000 * ms)
     let a_send2 = std.clock.boot_ns(clk_a)
-    let renew_a = result.unwrap(lease_directory.durable_renew(mut db, handles, sess2,
-        std.clock.boot_ns(clk_d2), lease_directory.RenewReq(
-        key: 7u64,
-        holder: holder,
-        term: 1,
-        seq: 2,
-        lease_ns: sfu_l,
-        holder_boot_ns: a_send2,
-        reported_drift_ppm: drift_ppm,
-        max_rtt_ns: 0,
-    )))
+    let renew_a = result
+        .unwrap(lease_directory.durable_renew(
+        mut db,
+        handles,
+        sess2,
+        std.clock.boot_ns(clk_d2),
+        lease_directory.RenewReq(
+            key: 7u64,
+            holder: holder,
+            term: 1,
+            seq: 2,
+            lease_ns: sfu_l,
+            holder_boot_ns: a_send2,
+            reported_drift_ppm: drift_ppm,
+            max_rtt_ns: 0,
+        ),
+    ))
     if renew_a.term != 1 || renew_a.dir_epoch != 2 || renew_a.seq != 2 {
         fail("D4: same-term renewal failed during takeover quarantine")
     }
     let lease_a = result.unwrap(lease_directory.holder_accept_grant(holder, a_send2, renew_a))
     //   (b) Conflicting new-term claim on room 8 (or room 7) MUST be refused Quarantined!
-    let q_res = lease_directory.durable_claim(mut db, handles, sess2, std.clock.boot_ns(clk_d2),
+    let q_res = lease_directory.durable_claim(
+        mut db,
+        handles,
+        sess2,
+        std.clock.boot_ns(clk_d2),
         lease_directory.ClaimReq(
-        key: 8u64,
-        holder: lease_directory.HolderId(node: 2, incarnation: 1, session_key_digest: (0, 0, 0, 0)),
-        expect_term: 0,
-        holder_boot_ns: std.clock.boot_ns(clk_b),
-        reported_drift_ppm: drift_ppm,
-        payload: b"room-8-b",
-    ))
+            key: 8u64,
+            holder: lease_directory.HolderId(
+                node: 2,
+                incarnation: 1,
+                session_key_digest: (0, 0, 0, 0),
+            ),
+            expect_term: 0,
+            holder_boot_ns: std.clock.boot_ns(clk_b),
+            reported_drift_ppm: drift_ppm,
+            payload: b"room-8-b",
+        ),
+    )
     if let Error(Quarantined(wait)) = q_res {
         if wait != 20047248049u64 {
             fail("D4: Quarantined reported the wrong remaining duration")
@@ -272,42 +425,70 @@ fn sim_directory_takeover_waits_w(tasks: Tasks, random: Random) -> Result[(), ()
     }
     // At t = 25,043 ms, D2's +200 ppm clock has advanced 24,047.8086 ms since takeover, less than W.
     host.sleep_until(clk_world, 25043 * ms)
-    let still_q = lease_directory.durable_claim(mut db, handles, sess2, std.clock.boot_ns(clk_d2),
+    let still_q = lease_directory.durable_claim(
+        mut db,
+        handles,
+        sess2,
+        std.clock.boot_ns(clk_d2),
         lease_directory.ClaimReq(
-        key: 8u64,
-        holder: lease_directory.HolderId(node: 2, incarnation: 1, session_key_digest: (0, 0, 0, 0)),
-        expect_term: 0,
-        holder_boot_ns: std.clock.boot_ns(clk_b),
-        reported_drift_ppm: drift_ppm,
-        payload: b"room-8-b",
-    ))
+            key: 8u64,
+            holder: lease_directory.HolderId(
+                node: 2,
+                incarnation: 1,
+                session_key_digest: (0, 0, 0, 0),
+            ),
+            expect_term: 0,
+            holder_boot_ns: std.clock.boot_ns(clk_b),
+            reported_drift_ppm: drift_ppm,
+            payload: b"room-8-b",
+        ),
+    )
     if let Error(Quarantined(_)) = still_q {} else {
         fail("D4 VIOLATION: new term granted before full W elapsed (missing drift factor)")
     }
     // At t = 25,044 ms, D2 has advanced 24,048.8088 ms. Quarantine has lifted and room 8 can be claimed.
     host.sleep_until(clk_world, 25044 * ms)
-    let ok_8 = result.unwrap(lease_directory.durable_claim(mut db, handles, sess2,
-        std.clock.boot_ns(clk_d2), lease_directory.ClaimReq(
-        key: 8u64,
-        holder: lease_directory.HolderId(node: 2, incarnation: 1, session_key_digest: (0, 0, 0, 0)),
-        expect_term: 0,
-        holder_boot_ns: std.clock.boot_ns(clk_b),
-        reported_drift_ppm: drift_ppm,
-        payload: b"room-8-b",
-    )))
+    let ok_8 = result
+        .unwrap(lease_directory.durable_claim(
+        mut db,
+        handles,
+        sess2,
+        std.clock.boot_ns(clk_d2),
+        lease_directory.ClaimReq(
+            key: 8u64,
+            holder: lease_directory.HolderId(
+                node: 2,
+                incarnation: 1,
+                session_key_digest: (0, 0, 0, 0),
+            ),
+            expect_term: 0,
+            holder_boot_ns: std.clock.boot_ns(clk_b),
+            reported_drift_ppm: drift_ppm,
+            payload: b"room-8-b",
+        ),
+    ))
     if ok_8.term != 1 || ok_8.dir_epoch != 2 {
         fail("new term claim on room 8 failed after quarantine wait W")
     }
     // Room 7 is still held by A, which renewed at t = 5 s for 24 s.
-    let held_7 = lease_directory.durable_claim(mut db, handles, sess2, std.clock.boot_ns(clk_d2),
+    let held_7 = lease_directory.durable_claim(
+        mut db,
+        handles,
+        sess2,
+        std.clock.boot_ns(clk_d2),
         lease_directory.ClaimReq(
-        key: 7u64,
-        holder: lease_directory.HolderId(node: 2, incarnation: 1, session_key_digest: (0, 0, 0, 0)),
-        expect_term: 1,
-        holder_boot_ns: std.clock.boot_ns(clk_b),
-        reported_drift_ppm: drift_ppm,
-        payload: b"room-7-b",
-    ))
+            key: 7u64,
+            holder: lease_directory.HolderId(
+                node: 2,
+                incarnation: 1,
+                session_key_digest: (0, 0, 0, 0),
+            ),
+            expect_term: 1,
+            holder_boot_ns: std.clock.boot_ns(clk_b),
+            reported_drift_ppm: drift_ppm,
+            payload: b"room-7-b",
+        ),
+    )
     if let Error(Held(_)) = held_7 {} else {
         fail("room 7 renewed during quarantine was prematurely stolen before its new W elapsed")
     }
@@ -316,15 +497,25 @@ fn sim_directory_takeover_waits_w(tasks: Tasks, random: Random) -> Result[(), ()
     if lease_directory.holder_holds_lease(lease_a, std.clock.boot_ns(clk_a)) {
         fail("Holder A still believed renewed lease was valid after W elapsed")
     }
-    let won_7 = result.unwrap(lease_directory.durable_claim(mut db, handles, sess2,
-        std.clock.boot_ns(clk_d2), lease_directory.ClaimReq(
-        key: 7u64,
-        holder: lease_directory.HolderId(node: 2, incarnation: 1, session_key_digest: (0, 0, 0, 0)),
-        expect_term: 1,
-        holder_boot_ns: std.clock.boot_ns(clk_b),
-        reported_drift_ppm: drift_ppm,
-        payload: b"room-7-b",
-    )))
+    let won_7 = result
+        .unwrap(lease_directory.durable_claim(
+        mut db,
+        handles,
+        sess2,
+        std.clock.boot_ns(clk_d2),
+        lease_directory.ClaimReq(
+            key: 7u64,
+            holder: lease_directory.HolderId(
+                node: 2,
+                incarnation: 1,
+                session_key_digest: (0, 0, 0, 0),
+            ),
+            expect_term: 1,
+            holder_boot_ns: std.clock.boot_ns(clk_b),
+            reported_drift_ppm: drift_ppm,
+            payload: b"room-7-b",
+        ),
+    ))
     if won_7.term != 2 {
         fail("Holder B failed to claim room 7 term 2 after A's lease expired")
     }
@@ -340,19 +531,37 @@ fn sim_directory_refuses_drift_beyond_d(tasks: Tasks) -> Result[(), ()] waits {
     let lease_ns: u64 = 5000 * ms
     let d_limit: u64 = 200
     // 1. Config drift beyond MAX_DRIFT_PPM or >= PPM MUST be refused.
-    if let Error(DriftExceeded(_, _)) = lease_directory.lease_wait_ns(lease_ns,
-        lease_directory.MAX_DRIFT_PPM + 1, Nanoseconds) {} else {
+    if let Error(
+        DriftExceeded(_, _),
+    ) = lease_directory.lease_wait_ns(
+        lease_ns,
+        lease_directory.MAX_DRIFT_PPM + 1,
+        Nanoseconds,
+    ) {} else {
         fail("lease_wait_ns accepted drift_ppm > MAX_DRIFT_PPM")
     }
-    if let Error(DriftExceeded(_, _)) = lease_directory.lease_wait_ns(lease_ns, 1000000u64,
-        Nanoseconds) {} else {
+    if let Error(
+        DriftExceeded(_, _),
+    ) = lease_directory.lease_wait_ns(lease_ns, 1000000u64, Nanoseconds) {} else {
         fail("lease_wait_ns accepted drift_ppm == PPM")
     }
-    let bad_cfg = lease_directory.DirectoryConfig(partition_id: 0,
-        drift_ppm: lease_directory.MAX_DRIFT_PPM + 1, default_lease_ns: lease_ns,
-        max_lease_cap_ns: 60000 * ms, first_renew_ns: lease_ns, wait_unit: Nanoseconds)
-    if let Error(DriftExceeded(_, _)) = lease_directory.sim_directory_new(bad_cfg,
-        std.codec.key_u64(), 0u64, 100u64, 0u64) {} else {
+    let bad_cfg = lease_directory.DirectoryConfig(
+        partition_id: 0,
+        drift_ppm: lease_directory.MAX_DRIFT_PPM + 1,
+        default_lease_ns: lease_ns,
+        max_lease_cap_ns: 60000 * ms,
+        first_renew_ns: lease_ns,
+        wait_unit: Nanoseconds,
+    )
+    if let Error(
+        DriftExceeded(_, _),
+    ) = lease_directory.sim_directory_new(
+        bad_cfg,
+        std.codec.key_u64(),
+        0u64,
+        100u64,
+        0u64,
+    ) {} else {
         fail("sim_directory_new accepted excessive drift_ppm")
     }
     // 2. Valid partition with d = 200 ppm; test hosts with in-bound drift vs out-of-bound drift in std.sim.world.
@@ -363,22 +572,39 @@ fn sim_directory_refuses_drift_beyond_d(tasks: Tasks) -> Result[(), ()] waits {
     let (_, clk_good) = std.sim.world.drifting(mut clocks, 0, 0, -150)
     let (_, clk_slow_bad) = std.sim.world.drifting(mut clocks, 0, 0, -5000)
     let (_, clk_fast_bad) = std.sim.world.drifting(mut clocks, 0, 0, 5000)
-    let cfg = lease_directory.DirectoryConfig(partition_id: 0, drift_ppm: d_limit,
-        default_lease_ns: lease_ns, max_lease_cap_ns: 60000 * ms, first_renew_ns: lease_ns,
-        wait_unit: Nanoseconds)
-    let mut dir = result.unwrap(lease_directory.sim_directory_new(cfg, std.codec.key_u64(), 0u64,
-        100u64, std.clock.boot_ns(clk_dir)))
-    // 2a. Declared drift beyond d is refused immediately at claim.
-    let bad_decl = lease_directory.sim_directory_claim(mut dir, std.clock.boot_ns(clk_dir),
-        lease_directory.ClaimReq(
-        key: 1u64,
-        holder: lease_directory.HolderId(node: 99, incarnation: 1, session_key_digest: (0, 0, 0,
-            0)),
-        expect_term: 0,
-        holder_boot_ns: 0,
-        reported_drift_ppm: d_limit + 1,
-        payload: b"bad-decl",
+    let cfg = lease_directory.DirectoryConfig(
+        partition_id: 0,
+        drift_ppm: d_limit,
+        default_lease_ns: lease_ns,
+        max_lease_cap_ns: 60000 * ms,
+        first_renew_ns: lease_ns,
+        wait_unit: Nanoseconds,
+    )
+    let mut dir = result
+        .unwrap(lease_directory.sim_directory_new(
+        cfg,
+        std.codec.key_u64(),
+        0u64,
+        100u64,
+        std.clock.boot_ns(clk_dir),
     ))
+    // 2a. Declared drift beyond d is refused immediately at claim.
+    let bad_decl = lease_directory.sim_directory_claim(
+        mut dir,
+        std.clock.boot_ns(clk_dir),
+        lease_directory.ClaimReq(
+            key: 1u64,
+            holder: lease_directory.HolderId(
+                node: 99,
+                incarnation: 1,
+                session_key_digest: (0, 0, 0, 0),
+            ),
+            expect_term: 0,
+            holder_boot_ns: 0,
+            reported_drift_ppm: d_limit + 1,
+            payload: b"bad-decl",
+        ),
+    )
     if let Error(DriftExceeded(obs, lim)) = bad_decl {
         if obs != d_limit + 1 || lim != d_limit {
             fail("wrong DriftExceeded diagnostics for declared drift")
@@ -387,63 +613,107 @@ fn sim_directory_refuses_drift_beyond_d(tasks: Tasks) -> Result[(), ()] waits {
         fail("D5: Directory accepted claim declaring drift beyond d")
     }
     // 2b. Three hosts claim keys at t=0 claiming drift <= d; two actually drift at ±5000 ppm (25x over d!).
-    let _ = result.unwrap(lease_directory.sim_directory_claim(mut dir, std.clock.boot_ns(clk_dir),
+    let _ = result
+        .unwrap(lease_directory.sim_directory_claim(
+        mut dir,
+        std.clock.boot_ns(clk_dir),
         lease_directory.ClaimReq(
-        key: 10u64,
-        holder: lease_directory.HolderId(node: 1, incarnation: 1, session_key_digest: (0, 0, 0, 0)),
-        expect_term: 0,
-        holder_boot_ns: std.clock.boot_ns(clk_good),
-        reported_drift_ppm: d_limit,
-        payload: b"good",
-    )))
-    let _ = result.unwrap(lease_directory.sim_directory_claim(mut dir, std.clock.boot_ns(clk_dir),
+            key: 10u64,
+            holder: lease_directory.HolderId(
+                node: 1,
+                incarnation: 1,
+                session_key_digest: (0, 0, 0, 0),
+            ),
+            expect_term: 0,
+            holder_boot_ns: std.clock.boot_ns(clk_good),
+            reported_drift_ppm: d_limit,
+            payload: b"good",
+        ),
+    ))
+    let _ = result
+        .unwrap(lease_directory.sim_directory_claim(
+        mut dir,
+        std.clock.boot_ns(clk_dir),
         lease_directory.ClaimReq(
-        key: 11u64,
-        holder: lease_directory.HolderId(node: 2, incarnation: 1, session_key_digest: (0, 0, 0, 0)),
-        expect_term: 0,
-        holder_boot_ns: std.clock.boot_ns(clk_slow_bad),
-        reported_drift_ppm: d_limit,
-        payload: b"slow",
-    )))
-    let _ = result.unwrap(lease_directory.sim_directory_claim(mut dir, std.clock.boot_ns(clk_dir),
+            key: 11u64,
+            holder: lease_directory.HolderId(
+                node: 2,
+                incarnation: 1,
+                session_key_digest: (0, 0, 0, 0),
+            ),
+            expect_term: 0,
+            holder_boot_ns: std.clock.boot_ns(clk_slow_bad),
+            reported_drift_ppm: d_limit,
+            payload: b"slow",
+        ),
+    ))
+    let _ = result
+        .unwrap(lease_directory.sim_directory_claim(
+        mut dir,
+        std.clock.boot_ns(clk_dir),
         lease_directory.ClaimReq(
-        key: 12u64,
-        holder: lease_directory.HolderId(node: 3, incarnation: 1, session_key_digest: (0, 0, 0, 0)),
-        expect_term: 0,
-        holder_boot_ns: std.clock.boot_ns(clk_fast_bad),
-        reported_drift_ppm: d_limit,
-        payload: b"fast",
-    )))
-    let driver = task.spawn(tasks, bytes 65536, SimClockDriver(clocks: take clocks, tasks),
-        run_sim_clocks)
+            key: 12u64,
+            holder: lease_directory.HolderId(
+                node: 3,
+                incarnation: 1,
+                session_key_digest: (0, 0, 0, 0),
+            ),
+            expect_term: 0,
+            holder_boot_ns: std.clock.boot_ns(clk_fast_bad),
+            reported_drift_ppm: d_limit,
+            payload: b"fast",
+        ),
+    ))
+    let driver = task.spawn(
+        tasks,
+        bytes 65536,
+        SimClockDriver(clocks: take clocks, tasks),
+        run_sim_clocks,
+    )
     host.sleep_until(clk_world, 2000 * ms)
     let dir_now = std.clock.boot_ns(clk_dir)
     // Good host (-150 ppm vs dir +100 ppm: both within ±200 ppm) renews cleanly!
-    let ok_good = result.unwrap(lease_directory.sim_directory_renew(mut dir, dir_now,
+    let ok_good = result
+        .unwrap(lease_directory.sim_directory_renew(
+        mut dir,
+        dir_now,
         lease_directory.RenewReq(
-        key: 10u64,
-        holder: lease_directory.HolderId(node: 1, incarnation: 1, session_key_digest: (0, 0, 0, 0)),
-        term: 1,
-        seq: 1,
-        lease_ns: lease_ns,
-        holder_boot_ns: std.clock.boot_ns(clk_good),
-        reported_drift_ppm: d_limit,
-        max_rtt_ns: 0,
-    )))
+            key: 10u64,
+            holder: lease_directory.HolderId(
+                node: 1,
+                incarnation: 1,
+                session_key_digest: (0, 0, 0, 0),
+            ),
+            term: 1,
+            seq: 1,
+            lease_ns: lease_ns,
+            holder_boot_ns: std.clock.boot_ns(clk_good),
+            reported_drift_ppm: d_limit,
+            max_rtt_ns: 0,
+        ),
+    ))
     if ok_good.term != 1 || ok_good.seq != 1 {
         fail("in-bound drifting host failed to renew")
     }
     // Slow-drifting host (-5000 ppm, beyond d=200 ppm) MUST be refused DriftExceeded!
-    let ref_slow = lease_directory.sim_directory_renew(mut dir, dir_now, lease_directory.RenewReq(
-        key: 11u64,
-        holder: lease_directory.HolderId(node: 2, incarnation: 1, session_key_digest: (0, 0, 0, 0)),
-        term: 1,
-        seq: 1,
-        lease_ns: lease_ns,
-        holder_boot_ns: std.clock.boot_ns(clk_slow_bad),
-        reported_drift_ppm: d_limit,
-        max_rtt_ns: 0,
-    ))
+    let ref_slow = lease_directory.sim_directory_renew(
+        mut dir,
+        dir_now,
+        lease_directory.RenewReq(
+            key: 11u64,
+            holder: lease_directory.HolderId(
+                node: 2,
+                incarnation: 1,
+                session_key_digest: (0, 0, 0, 0),
+            ),
+            term: 1,
+            seq: 1,
+            lease_ns: lease_ns,
+            holder_boot_ns: std.clock.boot_ns(clk_slow_bad),
+            reported_drift_ppm: d_limit,
+            max_rtt_ns: 0,
+        ),
+    )
     if let Error(DriftExceeded(_, lim)) = ref_slow {
         if lim != d_limit {
             fail("slow host DriftExceeded had wrong limit")
@@ -452,16 +722,24 @@ fn sim_directory_refuses_drift_beyond_d(tasks: Tasks) -> Result[(), ()] waits {
         fail("D5 VIOLATION: Directory accepted slow host drifting at -5000 ppm beyond d=200 ppm")
     }
     // Fast-drifting host (+5000 ppm, beyond d=200 ppm) MUST be refused DriftExceeded!
-    let ref_fast = lease_directory.sim_directory_renew(mut dir, dir_now, lease_directory.RenewReq(
-        key: 12u64,
-        holder: lease_directory.HolderId(node: 3, incarnation: 1, session_key_digest: (0, 0, 0, 0)),
-        term: 1,
-        seq: 1,
-        lease_ns: lease_ns,
-        holder_boot_ns: std.clock.boot_ns(clk_fast_bad),
-        reported_drift_ppm: d_limit,
-        max_rtt_ns: 0,
-    ))
+    let ref_fast = lease_directory.sim_directory_renew(
+        mut dir,
+        dir_now,
+        lease_directory.RenewReq(
+            key: 12u64,
+            holder: lease_directory.HolderId(
+                node: 3,
+                incarnation: 1,
+                session_key_digest: (0, 0, 0, 0),
+            ),
+            term: 1,
+            seq: 1,
+            lease_ns: lease_ns,
+            holder_boot_ns: std.clock.boot_ns(clk_fast_bad),
+            reported_drift_ppm: d_limit,
+            max_rtt_ns: 0,
+        ),
+    )
     if let Error(DriftExceeded(_, lim)) = ref_fast {
         if lim != d_limit {
             fail("fast host DriftExceeded had wrong limit")
@@ -470,17 +748,24 @@ fn sim_directory_refuses_drift_beyond_d(tasks: Tasks) -> Result[(), ()] waits {
         fail("D5 VIOLATION: Directory accepted fast host drifting at +5000 ppm beyond d=200 ppm")
     }
     // Regressed boot clock on good host MUST also be refused DriftExceeded!
-    let ref_regress = lease_directory.sim_directory_renew(mut dir, dir_now + 1000 * ms,
+    let ref_regress = lease_directory.sim_directory_renew(
+        mut dir,
+        dir_now + 1000 * ms,
         lease_directory.RenewReq(
-        key: 10u64,
-        holder: lease_directory.HolderId(node: 1, incarnation: 1, session_key_digest: (0, 0, 0, 0)),
-        term: 1,
-        seq: 2,
-        lease_ns: lease_ns,
-        holder_boot_ns: 0u64,
-        reported_drift_ppm: d_limit,
-        max_rtt_ns: 0,
-    ))
+            key: 10u64,
+            holder: lease_directory.HolderId(
+                node: 1,
+                incarnation: 1,
+                session_key_digest: (0, 0, 0, 0),
+            ),
+            term: 1,
+            seq: 2,
+            lease_ns: lease_ns,
+            holder_boot_ns: 0u64,
+            reported_drift_ppm: d_limit,
+            max_rtt_ns: 0,
+        ),
+    )
     if let Error(DriftExceeded(_, _)) = ref_regress {} else {
         fail("D5 VIOLATION: Directory accepted regressed holder boot_ns")
     }
@@ -489,25 +774,48 @@ fn sim_directory_refuses_drift_beyond_d(tasks: Tasks) -> Result[(), ()] waits {
 }
 
 fn regression_config() -> lease_directory.DirectoryConfig {
-    lease_directory.DirectoryConfig(partition_id: 0, drift_ppm: 0, default_lease_ns: 100,
-        max_lease_cap_ns: 100, first_renew_ns: 100, wait_unit: Nanoseconds)
+    lease_directory.DirectoryConfig(
+        partition_id: 0,
+        drift_ppm: 0,
+        default_lease_ns: 100,
+        max_lease_cap_ns: 100,
+        first_renew_ns: 100,
+        wait_unit: Nanoseconds,
+    )
 }
 
 fn regression_meta() -> lease_directory.PartitionMeta {
-    lease_directory.PartitionMeta(config: regression_config(), min_key_bytes: b"",
-        max_key_bytes: b"", max_lease_ns: 0, dir_epoch: 1)
+    lease_directory.PartitionMeta(
+        config: regression_config(),
+        min_key_bytes: b"",
+        max_key_bytes: b"",
+        max_lease_ns: 0,
+        dir_epoch: 1,
+    )
 }
 
 fn regression_claim() -> lease_directory.ClaimReq[u64] {
-    lease_directory.ClaimReq(key: 0u64, holder: lease_directory.HolderId(node: 1, incarnation: 1,
-        session_key_digest: (0, 0, 0, 0)), expect_term: 0, holder_boot_ns: 9000,
-        reported_drift_ppm: 0, payload: b"")
+    lease_directory.ClaimReq(
+        key: 0u64,
+        holder: lease_directory.HolderId(node: 1, incarnation: 1, session_key_digest: (0, 0, 0, 0)),
+        expect_term: 0,
+        holder_boot_ns: 9000,
+        reported_drift_ppm: 0,
+        payload: b"",
+    )
 }
 
 fn regression_renew(seq: u64, holder_boot_ns: u64) -> lease_directory.RenewReq[u64] {
-    lease_directory.RenewReq(key: 0u64, holder: lease_directory.HolderId(node: 1, incarnation: 1,
-        session_key_digest: (0, 0, 0, 0)), term: 1, seq: seq, lease_ns: 100,
-        holder_boot_ns: holder_boot_ns, reported_drift_ppm: 0, max_rtt_ns: 0)
+    lease_directory.RenewReq(
+        key: 0u64,
+        holder: lease_directory.HolderId(node: 1, incarnation: 1, session_key_digest: (0, 0, 0, 0)),
+        term: 1,
+        seq: seq,
+        lease_ns: 100,
+        holder_boot_ns: holder_boot_ns,
+        reported_drift_ppm: 0,
+        max_rtt_ns: 0,
+    )
 }
 
 /// bug: Repeating a renewal extends the lease despite reusing an accepted sequence.
@@ -515,13 +823,14 @@ fn regression_renew(seq: u64, holder_boot_ns: u64) -> lease_directory.RenewReq[u
 @test
 fn directory_refuses_repeated_renewal() -> Result[(), ()] {
     let cfg = regression_config()
-    let mut dir = result.unwrap(lease_directory.sim_directory_new(cfg, std.codec.key_u64(), 0u64,
-        9u64, 100))
+    let mut dir = result
+        .unwrap(lease_directory.sim_directory_new(cfg, std.codec.key_u64(), 0u64, 9u64, 100))
     let _ = result.unwrap(lease_directory.sim_directory_claim(mut dir, 100, regression_claim()))
-    let _ = result.unwrap(lease_directory.sim_directory_renew(mut dir, 101, regression_renew(1,
-        9001)))
-    let Error(StaleSequence(1)) = lease_directory.sim_directory_renew(mut dir, 102,
-        regression_renew(1, 9002)) else {
+    let _ = result
+        .unwrap(lease_directory.sim_directory_renew(mut dir, 101, regression_renew(1, 9001)))
+    let Error(
+        StaleSequence(1),
+    ) = lease_directory.sim_directory_renew(mut dir, 102, regression_renew(1, 9002)) else {
         fail("a repeated sequence extended the lease")
     }
     let row = result.unwrap(lease_directory.sim_directory_read(dir, 0u64))
@@ -535,17 +844,29 @@ fn directory_refuses_repeated_renewal() -> Result[(), ()] {
 /// oracle: CAS-5 and FLT-5 D6 give zero forwarding time on a reservation.
 @test
 fn directory_claim_reserves_without_granting_time() -> Result[(), ()] {
-    let session = lease_directory.DirSession(dir_epoch: 1, takeover_boot_ns: 100,
-        quarantine_until_boot_ns: 100)
+    let session = lease_directory.DirSession(
+        dir_epoch: 1,
+        takeover_boot_ns: 100,
+        quarantine_until_boot_ns: 100,
+    )
     let mut meta = regression_meta()
     let mut claim = regression_claim()
-    let (take row, grant) = result.unwrap(lease_directory.eval_claim(meta, session, None, 100,
-        mut claim))
+    let (
+        take row,
+        grant,
+    ) = result.unwrap(lease_directory.eval_claim(meta, session, None, 100, mut claim))
     if grant.lease_ns != 0 || grant.wait_ns != 100 || grant.dir_boot_ns != 100 {
         fail("a claim must reserve for 100 ns and grant zero forwarding time")
     }
-    let Error(Expired) = lease_directory.eval_renew(mut meta, session, Some(take row), 200,
-        regression_renew(1, 9100)) else {
+    let Error(
+        Expired,
+    ) = lease_directory.eval_renew(
+        mut meta,
+        session,
+        Some(take row),
+        200,
+        regression_renew(1, 9100),
+    ) else {
         fail("the first-renew window could be used after expiry")
     }
     Ok(())
@@ -556,16 +877,22 @@ fn directory_claim_reserves_without_granting_time() -> Result[(), ()] {
 @test
 fn directory_term_does_not_wrap() -> Result[(), ()] {
     let meta = regression_meta()
-    let session = lease_directory.DirSession(dir_epoch: 1, takeover_boot_ns: 100,
-        quarantine_until_boot_ns: 100)
+    let session = lease_directory.DirSession(
+        dir_epoch: 1,
+        takeover_boot_ns: 100,
+        quarantine_until_boot_ns: 100,
+    )
     let mut claim = regression_claim()
-    let (take claimed, _) = result.unwrap(lease_directory.eval_claim(meta, session, None, 100,
-        mut claim))
+    let (
+        take claimed,
+        _,
+    ) = result.unwrap(lease_directory.eval_claim(meta, session, None, 100, mut claim))
     let mut row = take claimed
     row.term = 18446744073709551615u64
     claim.expect_term = row.term
-    let Error(Overflow) = lease_directory.eval_claim(meta, session, Some(view row), 200,
-        mut claim) else {
+    let Error(
+        Overflow,
+    ) = lease_directory.eval_claim(meta, session, Some(view row), 200, mut claim) else {
         fail("a term increment overflowed")
     }
     Ok(())
@@ -589,28 +916,71 @@ fn directory_epoch_does_not_wrap() -> Result[(), ()] {
 fn directory_quarantine_renewal_preserves_exclusion_on_release() -> Result[(), ()] {
     let mut meta = regression_meta()
     let mut claim = regression_claim()
-    let s1 = lease_directory.DirSession(dir_epoch: 1, takeover_boot_ns: 100,
-        quarantine_until_boot_ns: 100)
-    let (take claimed, _) = result.unwrap(lease_directory.eval_claim(meta, s1, None, 100,
-        mut claim))
-    let (take renewed, _) = result.unwrap(lease_directory.eval_renew(mut meta, s1, Some(
-        take claimed), 101, regression_renew(1, 9001)))
+    let s1 = lease_directory.DirSession(
+        dir_epoch: 1,
+        takeover_boot_ns: 100,
+        quarantine_until_boot_ns: 100,
+    )
+    let (
+        take claimed,
+        _,
+    ) = result.unwrap(lease_directory.eval_claim(meta, s1, None, 100, mut claim))
+    let (
+        take renewed,
+        _,
+    ) = result
+        .unwrap(lease_directory.eval_renew(
+        mut meta,
+        s1,
+        Some(take claimed),
+        101,
+        regression_renew(1, 9001),
+    ))
     let s2 = result.unwrap(lease_directory.eval_takeover(mut meta, 500))
-    let (take resumed, _) = result.unwrap(lease_directory.eval_renew(mut meta, s2, Some(
-        take renewed), 550, regression_renew(2, 9002)))
+    let (
+        take resumed,
+        _,
+    ) = result
+        .unwrap(lease_directory.eval_renew(
+        mut meta,
+        s2,
+        Some(take renewed),
+        550,
+        regression_renew(2, 9002),
+    ))
     let mut shorter = regression_renew(3, 9012)
     shorter.lease_ns = 10
-    let (take shortened, _) = result.unwrap(lease_directory.eval_renew(mut meta, s2, Some(
-        take resumed), 560, shorter))
-    let released = result.unwrap(lease_directory.eval_release(meta, s2, Some(take shortened), 561,
-        lease_directory.ReleaseReq(key: 0u64, holder: lease_directory.HolderId(node: 1,
-        incarnation: 1, session_key_digest: (0, 0, 0, 0)), term: 1)))
+    let (
+        take shortened,
+        _,
+    ) = result.unwrap(lease_directory.eval_renew(mut meta, s2, Some(take resumed), 560, shorter))
+    let released = result
+        .unwrap(lease_directory.eval_release(
+        meta,
+        s2,
+        Some(take shortened),
+        561,
+        lease_directory.ReleaseReq(
+            key: 0u64,
+            holder: lease_directory.HolderId(
+                node: 1,
+                incarnation: 1,
+                session_key_digest: (0, 0, 0, 0),
+            ),
+            term: 1,
+        ),
+    ))
     let mut contender = regression_claim()
-    contender.holder = lease_directory.HolderId(node: 2, incarnation: 1, session_key_digest: (0, 0,
-        0, 0))
+    contender
+        .holder = lease_directory.HolderId(
+        node: 2,
+        incarnation: 1,
+        session_key_digest: (0, 0, 0, 0),
+    )
     contender.expect_term = 1
-    let Error(Held(50)) = lease_directory.eval_claim(meta, s2, Some(view released), 600,
-        mut contender) else {
+    let Error(
+        Held(50),
+    ) = lease_directory.eval_claim(meta, s2, Some(view released), 600, mut contender) else {
         fail("succession ignored the incumbent renewal's exclusion after quarantine")
     }
     Ok(())

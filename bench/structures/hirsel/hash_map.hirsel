@@ -262,11 +262,14 @@ pub fn get_case(n: u64, hit: bool, mut g: support.Gate) -> support.Outcome waits
     let mut m = filled(n)
     let mut q: List[i64] = list.with_capacity(n)
     for j in 0u64 .. n {
-        list.push(mut q, if hit {
-            support.key_at(support.rnd(3, j) % n)
-        } else {
-            support.key_at(n + j)
-        })
+        list.push(
+            mut q,
+            if hit {
+                support.key_at(support.rnd(3, j) % n)
+            } else {
+                support.key_at(n + j)
+            },
+        )
     }
     let t0 = support.start(mut g)
     let mut acc = 0u64

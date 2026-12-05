@@ -55,31 +55,42 @@ pub type TailError[E] = ShortBuffer | Refused(E)
 
 /// Publish the initialized tail on Ok. A write beyond room latches ShortBuffer,
 /// even if the callback ignores the refusal.
-pub fn within[R: noalloc_drop, E: noalloc_drop](mut out: Bytes, room: u64, f: scoped fn(mut Tail) ->
-    Result[R, E] noalloc) -> Result[R, TailError[E]] noalloc {
+pub fn within[R: noalloc_drop, E: noalloc_drop](
+    mut out: Bytes,
+    room: u64,
+    f: scoped fn(mut Tail) -> Result[R, E] noalloc,
+) -> Result[R, TailError[E]] noalloc {
     let start = list.len(out)
     if room > list.capacity(out) - start {
         return Error(ShortBuffer)
     }
     let mut used = 0u64
     let mut short = false
-    let mut last: Inline[u8, 4] =[0, 0, 0, 0]
+    let mut last: Inline[u8, 4] = [0, 0, 0, 0]
     let result = {
-        let mut tail = Tail(write: scoped fn(data: Bytes) -> Option[u64] noalloc {
-            if short || list.len(data) > room - used {
-                short = true
-                return None
-            }
-            for byte in data {
-                last[used % 4] = byte
-                used += 1
-                if used % 4 == 0 {
-                    string.base64_tail_quad(mut out, start + used - 4, last[0], last[1], last[2],
-                        last[3])
+        let mut tail = Tail(
+            write: scoped fn(data: Bytes) -> Option[u64] noalloc {
+                if short || list.len(data) > room - used {
+                    short = true
+                    return None
                 }
-            }
-            Some(room - used)
-        })
+                for byte in data {
+                    last[used % 4] = byte
+                    used += 1
+                    if used % 4 == 0 {
+                        string.base64_tail_quad(
+                            mut out,
+                            start + used - 4,
+                            last[0],
+                            last[1],
+                            last[2],
+                            last[3],
+                        )
+                    }
+                }
+                Some(room - used)
+            },
+        )
         f(mut tail)
     }
     let value = match take result {
@@ -95,8 +106,14 @@ pub fn within[R: noalloc_drop, E: noalloc_drop](mut out: Bytes, room: u64, f: sc
         let i = used % 4
         if i != 0 {
             // Complete the suffix with an overlapping quad, still inside the tail.
-            string.base64_tail_quad(mut out, start + used - 4, last[i], last[(i + 1) % 4], last[(i +
-                2) % 4], last[(i + 3) % 4])
+            string.base64_tail_quad(
+                mut out,
+                start + used - 4,
+                last[i],
+                last[(i + 1) % 4],
+                last[(i + 2) % 4],
+                last[(i + 3) % 4],
+            )
         }
         string.base64_tail_publish(mut out, start + used)
     }
@@ -111,12 +128,12 @@ pub fn remaining(t: Tail) -> u64 noalloc {
 }
 
 pub fn push(t: Tail, byte: u8) -> bool noalloc {
-    let one: Inline[u8, 1] =[byte]
+    let one: Inline[u8, 1] = [byte]
     append(t, view_inline(one, 0, 1))
 }
 
 fn put_word[T: integer](t: Tail, word: T, little: bool) -> bool noalloc {
-    let mut data: Inline[u8, 8] =[0, 0, 0, 0, 0, 0, 0, 0]
+    let mut data: Inline[u8, 8] = [0, 0, 0, 0, 0, 0, 0, 0]
     for i in 0u64 .. bytes[T] {
         let at = if little {
             i

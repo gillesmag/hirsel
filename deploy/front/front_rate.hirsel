@@ -36,16 +36,24 @@ type Job: send {
     classes: u64,
 }
 
-pub fn start(launch: front_v1.Admission, c: Clock, tasks: Tasks) -> Result[(Handle, Task[()]),
-    front_reload.ReloadError] {
+pub fn start(
+    launch: front_v1.Admission,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(Handle, Task[()]), front_reload.ReloadError] {
     let clients = launch.clients_max
     let classes = map.len(launch.classes)
     let Some(funding) = ledger_bytes(clients, classes) else {
         return Error(Binding("rate ledger budget overflows"))
     }
     let (take queue, take inbox): (Sender[Request], Receiver[Request]) = channel.new(64)
-    let owner = task.try_spawn(tasks, bytes funding, Job(clock: c, queue: take inbox,
-        clients_max: clients, classes: classes), run) ?=> |(capacity, _)| StageCapacity(capacity)
+    let owner = task.try_spawn(
+        tasks,
+        bytes funding,
+        Job(clock: c, queue: take inbox, clients_max: clients, classes: classes),
+        run,
+    )
+        ?=> |(capacity, _)| StageCapacity(capacity)
     Ok((Handle(queue: take queue), take owner))
 }
 
@@ -56,10 +64,13 @@ fn ledger_bytes(clients: u64, classes: u64) -> Option[u64] noalloc {
     int.checked_add(int.checked_add(keys, debt)?, shared)
 }
 
-pub fn validate(proposed: front_v1.Admission, launch: front_v1.Admission) -> Result[(),
-    front_reload.ReloadError] {
-    if proposed.clients_max != launch.clients_max || map.len(proposed.clients) !=
-        map.len(launch.clients) || map.len(proposed.classes) != map.len(launch.classes) {
+pub fn validate(
+    proposed: front_v1.Admission,
+    launch: front_v1.Admission,
+) -> Result[(), front_reload.ReloadError] {
+    if proposed.clients_max != launch.clients_max
+        || map.len(proposed.clients) != map.len(launch.clients)
+        || map.len(proposed.classes) != map.len(launch.classes) {
         return Error(Binding("rate namespace or client budget changed"))
     }
     for (name, _) in proposed.clients {
@@ -78,18 +89,25 @@ pub fn validate(proposed: front_v1.Admission, launch: front_v1.Admission) -> Res
     Ok(())
 }
 
-pub fn bind_rule(name: String, config: front_v1.Admission, launch: front_v1.Admission) -> Result[Rule,
-    front_reload.ReloadError] {
+pub fn bind_rule(
+    name: String,
+    config: front_v1.Admission,
+    launch: front_v1.Admission,
+) -> Result[Rule, front_reload.ReloadError] {
     let class = option.unwrap(map.get(config.classes, name))
     if class.active != None || class.active_per_client != None {
         return Error(Binding("rate class \(name) requires wire-retired leases"))
     }
     let client = option.unwrap(map.get(config.clients, class.client))
-    Ok(Rule(zone: position(launch.clients, class.client), class_id: position(launch.classes, name),
-        client: (client.interval_ns, client.burst), global: match class.global {
+    Ok(Rule(
+        zone: position(launch.clients, class.client),
+        class_id: position(launch.classes, name),
+        client: (client.interval_ns, client.burst),
+        global: match class.global {
             Some(g) => Some((g.interval_ns, g.burst)),
             None => None,
-        }))
+        },
+    ))
 }
 
 fn position[T](rows: Map[String, T], name: String) -> u64 noalloc {
@@ -105,8 +123,9 @@ fn position[T](rows: Map[String, T], name: String) -> u64 noalloc {
 
 pub fn admit(ledger: Handle, rule: Rule, ip: Ip) -> Decision waits {
     let (reply, result): (Sender[Decision], Receiver[Decision]) = channel.new(1)
-    if let Error(_) = channel.try_send(ledger.queue, Request(rule: clone(rule), ip: ip,
-        reply: take reply)) {
+    if let Error(
+        _,
+    ) = channel.try_send(ledger.queue, Request(rule: clone(rule), ip: ip, reply: take reply)) {
         return Unavailable
     }
     match channel.receive(result) {
@@ -117,8 +136,13 @@ pub fn admit(ledger: Handle, rule: Rule, ip: Ip) -> Decision waits {
 
 fn run(take job: Job) waits {
     let Job(clock: c, queue: take queue, clients_max, classes) = take job
-    let mut ledger = Ledger(clients: map.new(), seen: list.with_capacity(clients_max),
-        shared: list.with_capacity(classes), clients_max: clients_max, next_sweep: 0)
+    let mut ledger = Ledger(
+        clients: map.new(),
+        seen: list.with_capacity(clients_max),
+        shared: list.with_capacity(classes),
+        clients_max: clients_max,
+        next_sweep: 0,
+    )
     map.reserve(mut ledger.clients, clients_max)
     list.fill(mut ledger.shared, classes, 0u64)
     while let Ok(take request) = channel.receive(queue) {

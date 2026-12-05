@@ -10,8 +10,13 @@ pkg fn prepare(plan: json.JsonPlan) -> Result[List[u64], json.DecodeBudgetError]
     Ok(take sizes)
 }
 
-fn layout(plan: json.JsonPlan, id: u64, depth: u64, mut state: Bytes, mut sizes: List[u64]) ->
-    Result[u64, json.DecodeBudgetError] noalloc {
+fn layout(
+    plan: json.JsonPlan,
+    id: u64,
+    depth: u64,
+    mut state: Bytes,
+    mut sizes: List[u64],
+) -> Result[u64, json.DecodeBudgetError] noalloc {
     if state[id] == 2 {
         return Ok(sizes[id])
     }
@@ -47,8 +52,12 @@ fn layout(plan: json.JsonPlan, id: u64, depth: u64, mut state: Bytes, mut sizes:
             let _ = layout(plan, v, depth + 1, mut state, mut sizes)?
             bytes[Map[u8, u8]]
         },
-        Optional(child) => price(int.checked_add(bytes[Option[()]],
-            layout(plan, child, depth + 1, mut state, mut sizes)?))?,
+        Optional(
+            child,
+        ) => price(int.checked_add(
+            bytes[Option[()]],
+            layout(plan, child, depth + 1, mut state, mut sizes)?,
+        ))?,
         Outcome(ok, err) => {
             let a = layout(plan, ok, depth + 1, mut state, mut sizes)?
             let b = layout(plan, err, depth + 1, mut state, mut sizes)?
@@ -86,8 +95,13 @@ fn layout(plan: json.JsonPlan, id: u64, depth: u64, mut state: Bytes, mut sizes:
     Ok(size)
 }
 
-fn fields_layout(plan: json.JsonPlan, fields: List[u64], depth: u64, mut state: Bytes,
-    mut sizes: List[u64]) -> Result[u64, json.DecodeBudgetError] noalloc {
+fn fields_layout(
+    plan: json.JsonPlan,
+    fields: List[u64],
+    depth: u64,
+    mut state: Bytes,
+    mut sizes: List[u64],
+) -> Result[u64, json.DecodeBudgetError] noalloc {
     let mut width = 0u64
     for field in fields {
         add_charge(mut width, layout(plan, field, depth + 1, mut state, mut sizes)?)?
@@ -95,11 +109,21 @@ fn fields_layout(plan: json.JsonPlan, fields: List[u64], depth: u64, mut state: 
     Ok(width)
 }
 
-pkg fn quote(plan: json.JsonPlan, slots: List[u64], binary: Bytes) -> Result[u64,
-    json.DecodeBudgetError] noalloc {
+pkg fn quote(
+    plan: json.JsonPlan,
+    slots: List[u64],
+    binary: Bytes,
+) -> Result[u64, json.DecodeBudgetError] noalloc {
     let _ = json.wire_length(plan, plan.root, binary) ?=> Write
-    let mut b = DecodeBudget(total: 0, pos: 0, marks: 0, tokens: 0, path: 0, parts: 0,
-        reorder: false)
+    let mut b = DecodeBudget(
+        total: 0,
+        pos: 0,
+        marks: 0,
+        tokens: 0,
+        path: 0,
+        parts: 0,
+        reorder: false,
+    )
     budget_value(plan, slots, plan.root, binary, 0, 0, mut b)?
     let wire = growing_seq(bytes[u8], list.len(binary))?
     add_charge(mut b.total, wire)?
@@ -110,11 +134,20 @@ pkg fn quote(plan: json.JsonPlan, slots: List[u64], binary: Bytes) -> Result[u64
     add_charge(mut b.total, growing_seq(bytes[json.PointerToken], b.tokens)?)?
     add_charge(mut b.total, growing_seq(bytes[json.SourceMark], b.marks)?)?
     add_charge(mut b.total, growing_seq(bytes[json.RecordPart], b.parts)?)?
-    add_charge(mut b.total, growing_seq(bytes[u64], b.parts / 64 + (if b.parts % 64 == 0 {
-        0u64
-    } else {
-        1u64
-    }))?)?
+    add_charge(
+        mut b.total,
+        growing_seq(
+            bytes[u64],
+            b.parts / 64
+                + (
+                    if b.parts % 64 == 0 {
+                        0u64
+                    } else {
+                        1u64
+                    }
+                ),
+        )?,
+    )?
     Ok(b.total)
 }
 
@@ -174,8 +207,15 @@ fn budget_text(text: Bytes, mut b: DecodeBudget) -> Result[(), json.DecodeBudget
 
 // wire_length has checked offsets, tags, scalar spellings and JSON depth.
 // depth counts path tokens, including the pair array around a strict map key.
-fn budget_value(plan: json.JsonPlan, slots: List[u64], id: u64, binary: Bytes, depth: u64,
-    parts: u64, mut b: DecodeBudget) -> Result[(), json.DecodeBudgetError] noalloc {
+fn budget_value(
+    plan: json.JsonPlan,
+    slots: List[u64],
+    id: u64,
+    binary: Bytes,
+    depth: u64,
+    parts: u64,
+    mut b: DecodeBudget,
+) -> Result[(), json.DecodeBudgetError] noalloc {
     b.path = order.max(b.path, depth)
     match plan.shapes[id] {
         Atom(13) => {
@@ -208,11 +248,14 @@ fn budget_value(plan: json.JsonPlan, slots: List[u64], id: u64, binary: Bytes, d
             b.pos += 4
             add_charge(mut b.total, growing_map(slots[key], slots[value], n)?)?
             let object = json.string_map(plan, key)
-            let path = depth + (if object {
-                1u64
-            } else {
-                2u64
-            })
+            let path = depth
+                + (
+                    if object {
+                        1u64
+                    } else {
+                        2u64
+                    }
+                )
             if object {
                 add_charge(mut b.total, growing_map(bytes[String], bytes[()], n)?)?
             } else {
@@ -238,11 +281,19 @@ fn budget_value(plan: json.JsonPlan, slots: List[u64], id: u64, binary: Bytes, d
         Outcome(ok, err) => {
             let tag = codec.schema_word(binary, b.pos)
             b.pos += 4
-            budget_value(plan, slots, if tag == 0 {
-                ok
-            } else {
-                err
-            }, binary, depth + 1, parts, mut b)?
+            budget_value(
+                plan,
+                slots,
+                if tag == 0 {
+                    ok
+                } else {
+                    err
+                },
+                binary,
+                depth + 1,
+                parts,
+                mut b,
+            )?
         },
         Tuple(fields) => for child in fields {
             budget_value(plan, slots, child, binary, depth + 1, parts, mut b)?
@@ -266,11 +317,14 @@ fn budget_value(plan: json.JsonPlan, slots: List[u64], id: u64, binary: Bytes, d
             let variant = variants[tag]
             budget_text(string.as_bytes(variant.name), mut b)?
             b.path = order.max(b.path, depth + 1)
-            let child_depth = depth + (if list.len(variant.fields) > 1 {
-                2u64
-            } else {
-                1u64
-            })
+            let child_depth = depth
+                + (
+                    if list.len(variant.fields) > 1 {
+                        2u64
+                    } else {
+                        1u64
+                    }
+                )
             for child in variant.fields {
                 budget_value(plan, slots, child, binary, child_depth, parts, mut b)?
             }

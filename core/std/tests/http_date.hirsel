@@ -15,9 +15,9 @@ fn parses(text: String, now_ms: u64, secs: i64) -> bool {
 // expect: run rfc9110_date_forms() = true
 fn rfc9110_date_forms() -> bool {
     let now = 1795910400000u64
-    parses("Sun, 06 Nov 1994 08:49:37 GMT", now, 784111777) && parses(
-        "Sunday, 06-Nov-94 08:49:37 GMT", now, 784111777) && parses("Sun Nov  6 08:49:37 1994", now,
-        784111777)
+    parses("Sun, 06 Nov 1994 08:49:37 GMT", now, 784111777)
+        && parses("Sunday, 06-Nov-94 08:49:37 GMT", now, 784111777)
+        && parses("Sun Nov  6 08:49:37 1994", now, 784111777)
 }
 
 // RFC 9110 §5.6.7: generation is fixed IMF-fixdate, with no extra whitespace.
@@ -33,9 +33,11 @@ fn formats_imf_fixdate() -> bool {
 // expect: run retry_after_forms() = true
 fn retry_after_forms() -> bool {
     let now = 946684679000u64
-    result.unwrap(http_date.retry_after_ms(b"120", now)) == 120000 && result.unwrap(
-        http_date.retry_after_ms(string.as_bytes("Fri, 31 Dec 1999 23:59:59 GMT"), now)) ==
-        120000 && result.unwrap(http_date.retry_after_ms(b"0", now)) == 0
+    result.unwrap(http_date.retry_after_ms(b"120", now)) == 120000
+        && result
+            .unwrap(http_date.retry_after_ms(string.as_bytes("Fri, 31 Dec 1999 23:59:59 GMT"), now))
+            == 120000
+        && result.unwrap(http_date.retry_after_ms(b"0", now)) == 0
 }
 
 // Malformed input is an offset error, and an already-past HTTP-date waits zero.
@@ -46,8 +48,10 @@ fn invalid_and_past() -> bool {
         Error(Invalid(i)) => i == 26,
         _ => false,
     }
-    bad && result.unwrap(http_date.retry_after_ms(string.as_bytes("Fri, 31 Dec 1999 23:59:59 GMT"),
-        now)) == 0
+    bad
+        && result
+            .unwrap(http_date.retry_after_ms(string.as_bytes("Fri, 31 Dec 1999 23:59:59 GMT"), now))
+            == 0
 }
 
 // At 1999-12-31 23:59:59 UTC, RFC 850's year 00 denotes the next day.

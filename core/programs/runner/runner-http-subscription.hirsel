@@ -16,8 +16,14 @@ pub opaque resource type HttpReadAccess: send {
     let _ = try_input(access.publisher, Drained)
 }
 
-pub fn http_read_access(to: PublisherPost, declarations: List[store.DeclaredCollection],
-    frame_limit: u64, read_bytes: u64, err: Stderr, held: store.StoreId) -> HttpReadAccess {
+pub fn http_read_access(
+    to: PublisherPost,
+    declarations: List[store.DeclaredCollection],
+    frame_limit: u64,
+    read_bytes: u64,
+    err: Stderr,
+    held: store.StoreId,
+) -> HttpReadAccess {
     let mut tables: Map[u32, String] = map.new()
     for collection in declarations {
         http_table_label(mut tables, collection.id, collection.name)
@@ -132,8 +138,10 @@ fn http_freshness(req: std.http.Request, held: Option[store.StoreId]) -> Result[
             if i == item {
                 return Error(())
             }
-            let version = http_position_version(held,
-                std.http.copy_bytes(list.slice(value, item, i)))?
+            let version = http_position_version(
+                held,
+                std.http.copy_bytes(list.slice(value, item, i)),
+            )?
             limit = std.order.max(limit, version)
             item = i + 1u64
         }
@@ -156,8 +164,11 @@ fn http_freshness_refusal() -> Result[std.http.Response, std.http.HandlerError] 
     http_reply(400u16, "{\"refused\":\"freshness\"}", false, None, false)
 }
 
-fn http_mark_served(mut reply: std.http.Response, held: store.StoreId, version: u64) -> Result[(),
-    std.http.ResponseError] {
+fn http_mark_served(
+    mut reply: std.http.Response,
+    held: store.StoreId,
+    version: u64,
+) -> Result[(), std.http.ResponseError] {
     let text = http_position(held, version)
     std.http.header(mut reply, b"Hirsel-Position", std.http.copy_bytes(string.as_bytes(text)))?
     std.http.header(mut reply, b"Hirsel-Served", b"holder")
@@ -169,16 +180,35 @@ fn http_table_label(mut tables: Map[u32, String], id: u32, name: String) {
     map.insert(mut tables, id, take label)
 }
 
-fn http_read_labels(to: PublisherPost, take tables: Map[u32, String], frame_limit: u64,
-    read_bytes: u64, err: Stderr, held: store.StoreId) -> HttpReadAccess {
-    result.unwrap(HttpReadAccess(publisher: share_post(to), tables: arc.new(take tables),
-        frame_limit: frame_limit, read_bytes: read_bytes, err: err, held))
+fn http_read_labels(
+    to: PublisherPost,
+    take tables: Map[u32, String],
+    frame_limit: u64,
+    read_bytes: u64,
+    err: Stderr,
+    held: store.StoreId,
+) -> HttpReadAccess {
+    result
+        .unwrap(HttpReadAccess(
+        publisher: share_post(to),
+        tables: arc.new(take tables),
+        frame_limit: frame_limit,
+        read_bytes: read_bytes,
+        err: err,
+        held,
+    ))
 }
 
 pub fn http_read_endpoint(original: HttpReadAccess) -> HttpReadAccess {
-    result.unwrap(HttpReadAccess(publisher: share_post(original.publisher),
-        tables: arc.share(original.tables), frame_limit: original.frame_limit,
-        read_bytes: original.read_bytes, err: original.err, held: original.held))
+    result
+        .unwrap(HttpReadAccess(
+        publisher: share_post(original.publisher),
+        tables: arc.share(original.tables),
+        frame_limit: original.frame_limit,
+        read_bytes: original.read_bytes,
+        err: original.err,
+        held: original.held,
+    ))
 }
 
 resource type HttpRetirement: send {
@@ -246,60 +276,122 @@ type HttpJoinPorts: send {
     progress: Receiver[()],
 }
 
-fn http_owner(pub_to: PublisherPost, inbox_size: u64) -> Result[(HttpOwner, HttpJoinPorts),
-    Refusal] {
+fn http_owner(
+    pub_to: PublisherPost,
+    inbox_size: u64,
+) -> Result[(HttpOwner, HttpJoinPorts), Refusal] {
     let (to, from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(inbox_size)
     let (telling, admit): (Sender[Admit], Receiver[Admit]) = channel.new(1u64)
     let (mark, marked): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (closing, closed): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (token, progress): (Sender[()], Receiver[()]) = channel.new(1u64)
     let fence = latest.new(arc.new(std.http.ReleaseFence(prior: 0u64, latest: 0u64)))
-    let retirement = HttpRetirement(mark: Some(take mark), publisher: share_post(pub_to)) ?=> |(c,
-        _)| Budget(capacity_room(c))
-    let listening = HttpOwner(retirement: take retirement, from: take from, to: take to,
-        admit: take admit, fence: take fence, round: None, progress: take token,
-        closing: take closing, publisher: share_post(pub_to))
-    Ok((take listening, HttpJoinPorts(telling: take telling, marked: take marked,
-        closed: take closed, progress: take progress)))
+    let retirement = HttpRetirement(mark: Some(take mark), publisher: share_post(pub_to))
+        ?=> |(c, _)| Budget(capacity_room(c))
+    let listening = HttpOwner(
+        retirement: take retirement,
+        from: take from,
+        to: take to,
+        admit: take admit,
+        fence: take fence,
+        round: None,
+        progress: take token,
+        closing: take closing,
+        publisher: share_post(pub_to),
+    )
+    Ok((
+        take listening,
+        HttpJoinPorts(
+            telling: take telling,
+            marked: take marked,
+            closed: take closed,
+            progress: take progress,
+        ),
+    ))
 }
 
-fn http_join(owner: HttpOwner, take ports: HttpJoinPorts, take input: SubscriptionInput,
-    take credit: Option[HttpBatchCredit]) -> Result[(), Refusal] {
-    let HttpJoinPorts(telling: take telling, marked: take marked, closed: take closed,
-        progress: take progress) = take ports
+fn http_join(
+    owner: HttpOwner,
+    take ports: HttpJoinPorts,
+    take input: SubscriptionInput,
+    take credit: Option[HttpBatchCredit],
+) -> Result[(), Refusal] {
+    let HttpJoinPorts(
+        telling: take telling,
+        marked: take marked,
+        closed: take closed,
+        progress: take progress,
+    ) = take ports
     let boxed = match take credit {
         Some(take active) => {
             let needed = option.unwrap(charge.boxed(bytes[HttpBatchCredit]))
-            let held = (bound bytes needed {
-                box.new(take active)
-            }) ?=> |c| Budget(capacity_room(c))
+            let held = (
+                bound bytes needed {
+                    box.new(take active)
+                }
+            )
+                ?=> |c| Budget(capacity_room(c))
             Some(take held)
         },
         None => None,
     }
-    let join = Join(to: copy_port(wire_port(channel.sender(owner.to))), told: take telling,
-        mark: Some(take marked), closed: Some(take closed), identity: None,
-        fence: Some(latest.handle(owner.fence)), progress: Some(DrainInbox(take progress)),
-        taken: None, first: Some(JoinSubscribe(sub: 0u32, generation: 1u64, input: take input)),
-        http_credit: take boxed)
+    let join = Join(
+        to: copy_port(wire_port(channel.sender(owner.to))),
+        told: take telling,
+        mark: Some(take marked),
+        closed: Some(take closed),
+        identity: None,
+        fence: Some(latest.handle(owner.fence)),
+        progress: Some(DrainInbox(take progress)),
+        taken: None,
+        first: Some(JoinSubscribe(sub: 0u32, generation: 1u64, input: take input)),
+        http_credit: take boxed,
+    )
     try_input(owner.publisher, Joined(take join)) ?=> |_| Overloaded
     Ok(())
 }
 
 // The request allowance `budget` holds the subscription's input record and its staged frames.
 // The view it holds while it lives is charged to `place.subscription_read_bytes`.
-fn http_subscription_input(take caller: Caller, take key: Bytes, take arg: Bytes, budget: u64,
-    read_bytes: u64, frame_limit: u64, json_keys: bool) -> Result[SubscriptionInput, Refusal] {
-    let mut quota = subscription_room(budget, 1u64, read_bytes, order.min(frame_limit,
-        budget)) ?=> |c| Budget(capacity_room(c))
-    Ok(subscription_hold_for(mut quota, arc.new(take caller), arc.new(take key), take arg,
-        json_keys) ?=> |c| Budget(capacity_room(c)))
+fn http_subscription_input(
+    take caller: Caller,
+    take key: Bytes,
+    take arg: Bytes,
+    budget: u64,
+    read_bytes: u64,
+    frame_limit: u64,
+    json_keys: bool,
+) -> Result[SubscriptionInput, Refusal] {
+    let mut quota = subscription_room(budget, 1u64, read_bytes, order.min(frame_limit, budget))
+        ?=> |c| Budget(capacity_room(c))
+    Ok(
+        subscription_hold_for(
+            mut quota,
+            arc.new(take caller),
+            arc.new(take key),
+            take arg,
+            json_keys,
+        )
+            ?=> |c| Budget(capacity_room(c)),
+    )
 }
 
-fn http_subscribe(access: HttpReadAccess, take caller: Caller, take key: Bytes, take arg: Bytes,
-    budget: u64) -> Result[HttpOwner, Refusal] {
-    let input = http_subscription_input(take caller, take key, take arg, budget, access.read_bytes,
-        access.frame_limit, true)?
+fn http_subscribe(
+    access: HttpReadAccess,
+    take caller: Caller,
+    take key: Bytes,
+    take arg: Bytes,
+    budget: u64,
+) -> Result[HttpOwner, Refusal] {
+    let input = http_subscription_input(
+        take caller,
+        take key,
+        take arg,
+        budget,
+        access.read_bytes,
+        access.frame_limit,
+        true,
+    )?
     let (take owner, take ports) = http_owner(access.publisher, 3u64)?
     http_join(owner, take ports, take input, None)?
     Ok(take owner)
@@ -321,19 +413,26 @@ fn http_admitted(mut owner: HttpOwner) -> Result[(), Refusal] {
 }
 
 fn http_frame(take notice: Notice) -> Option[HttpFrame] {
-    if let Notice(e: Updated(Update(version: version, content: Some(take update_body),
-        ..))) = take notice {
+    if let Notice(
+        e: Updated(Update(version: version, content: Some(take update_body), ..)),
+    ) = take notice {
         let Owe(body: take update_kind, ..) = take update_body
         match take update_kind {
-            Reset(reset) => return Some(match reset.over {
-                Some(over) => HttpOver(version, over),
-                None => HttpReset(version),
-            }),
+            Reset(reset) => return Some(
+                match reset.over {
+                    Some(over) => HttpOver(version, over),
+                    None => HttpReset(version),
+                },
+            ),
             Content(take content) => {
                 let OweContent(groups: take groups, ended: take ended, ..) = take content
                 for take terminal in take ended {
-                    let TerminalUpdate(version: at, outcome: take outcome, over: refused, ..) =
-                        take terminal
+                    let TerminalUpdate(
+                        version: at,
+                        outcome: take outcome,
+                        over: refused,
+                        ..,
+                    ) = take terminal
                     if let Some(over) = refused {
                         return Some(HttpOver(at, over))
                     }
@@ -362,10 +461,15 @@ fn http_next_frame(mut owner: HttpOwner) -> Result[HttpFrame, Refusal] waits {
     }
 }
 
-fn http_initial_frame(mut owner: HttpOwner, clock: Clock, tasks: Tasks, deadline: u64) -> Result[
-    HttpFrame, Refusal] waits {
-    let expired = wire_event(
-        FromRunner(Notice(e: Expired(Tick(stream: list.new(), p: 0u64, generation: 0u64)))))
+fn http_initial_frame(
+    mut owner: HttpOwner,
+    clock: Clock,
+    tasks: Tasks,
+    deadline: u64,
+) -> Result[HttpFrame, Refusal] waits {
+    let expired = wire_event(FromRunner(Notice(
+        e: Expired(Tick(stream: list.new(), p: 0u64, generation: 0u64)),
+    )))
     let alarm = std.clock.alarm(tasks, clock, deadline, owner.to, take expired)
     let frame = http_next_frame(mut owner)
     let _ = std.task.cancel_join(take alarm)
@@ -375,10 +479,20 @@ fn http_initial_frame(mut owner: HttpOwner, clock: Clock, tasks: Tasks, deadline
     take frame
 }
 
-fn http_one_shot(req: std.http.Request, resp: std.http.Responder, access: HttpReadAccess,
-    operation: HttpQueryPlan, take caller: Caller, take key: Bytes, take arg: Bytes, budget: u64,
-    clock: Clock, tasks: Tasks, retry_s: u64, at_least: u64) -> Result[std.http.Response,
-    std.http.HandlerError] waits {
+fn http_one_shot(
+    req: std.http.Request,
+    resp: std.http.Responder,
+    access: HttpReadAccess,
+    operation: HttpQueryPlan,
+    take caller: Caller,
+    take key: Bytes,
+    take arg: Bytes,
+    budget: u64,
+    clock: Clock,
+    tasks: Tasks,
+    retry_s: u64,
+    at_least: u64,
+) -> Result[std.http.Response, std.http.HandlerError] waits {
     let Some(take permit) = std.http.read_slot(resp, tasks) else {
         return http_refusal(Overloaded, retry_s)
     }
@@ -393,16 +507,29 @@ fn http_one_shot(req: std.http.Request, resp: std.http.Responder, access: HttpRe
     if let Ok(HttpOver(_, over)) = answer {
         http_over_log(access.err, std.http.path(req), over)
     }
-    let mut reply = http_read_reply(owner, operation, access.tables, take answer, retry_s,
-        access.held, at_least)?
+    let mut reply = http_read_reply(
+        owner,
+        operation,
+        access.tables,
+        take answer,
+        retry_s,
+        access.held,
+        at_least,
+    )?
     let mark = replace(mut owner.retirement.mark, None)
     std.http.hold_read(mut reply, take permit, take mark)
     Ok(take reply)
 }
 
-fn http_read_reply(owner: HttpOwner, operation: HttpQueryPlan, tables: Arc[Map[u32, String]],
-    take answer: Result[HttpFrame, Refusal], retry_s: u64, held: store.StoreId, at_least: u64) ->
-    Result[std.http.Response, std.http.HandlerError] {
+fn http_read_reply(
+    owner: HttpOwner,
+    operation: HttpQueryPlan,
+    tables: Arc[Map[u32, String]],
+    take answer: Result[HttpFrame, Refusal],
+    retry_s: u64,
+    held: store.StoreId,
+    at_least: u64,
+) -> Result[std.http.Response, std.http.HandlerError] {
     match take answer {
         // The holder cannot reach a bound above its own position: a Reset (RUNNER-SPEC §16.3 R5).
         Ok(HttpBatch(version, _)) if version < at_least => http_reset_reply(retry_s),
@@ -460,8 +587,10 @@ fn http_over_log(err: Stderr, path: Bytes, over: ReadOver) waits {
     let _ = stderr.write(err, line)
 }
 
-fn http_ended_reply(take outcome: Outcome, retry_s: u64) -> Result[std.http.Response,
-    std.http.HandlerError] {
+fn http_ended_reply(
+    take outcome: Outcome,
+    retry_s: u64,
+) -> Result[std.http.Response, std.http.HandlerError] {
     match take outcome {
         Refused(Budget(problem)) => {
             let mut text = string.from("{\"refused\":\"budget\",\"requested\":\"")
@@ -492,10 +621,20 @@ type HttpStreamSeed: codec + send {
 
 fn http_stream_owner() {}
 
-fn http_stream_offer(req: std.http.Request, take seed: HttpStreamSeed, render_bytes: u64,
-    take guard: Option[std.stream_watch.Guard]) -> Result[std.stream.Spec, std.http.HandlerError] {
-    let mut stream = std.stream.spec_managed(req, seed, code.describe(http_stream_owner),
-        render_bytes, take guard, seed.expires_at_ms)?
+fn http_stream_offer(
+    req: std.http.Request,
+    take seed: HttpStreamSeed,
+    render_bytes: u64,
+    take guard: Option[std.stream_watch.Guard],
+) -> Result[std.stream.Spec, std.http.HandlerError] {
+    let mut stream = std.stream.spec_managed(
+        req,
+        seed,
+        code.describe(http_stream_owner),
+        render_bytes,
+        take guard,
+        seed.expires_at_ms,
+    )?
     std.stream.header(mut stream, b"Content-Type", b"text/event-stream")?
     std.stream.header(mut stream, b"Hirsel-Served", b"holder")?
     Ok(take stream)
@@ -522,8 +661,11 @@ pub type HttpHandoffBudget: send {
 
 pub type HttpServeError: send = HandoffBudget(HttpHandoffBudget) | Transport(std.http.ServeError)
 
-fn check_http_config(cfg: std.http.Config, has_subscriptions: bool, q: u64) -> Result[(),
-    HttpServeError] {
+fn check_http_config(
+    cfg: std.http.Config,
+    has_subscriptions: bool,
+    q: u64,
+) -> Result[(), HttpServeError] {
     if q > 4u64 {
         return Error(Transport(Configuration))
     }
@@ -538,15 +680,20 @@ fn check_http_config(cfg: std.http.Config, has_subscriptions: bool, q: u64) -> R
                 return Ok(())
             }
         }
-        return Error(HandoffBudget(HttpHandoffBudget(out_cap: cfg.out_cap, state_max: cfg.state_max,
-            handler_bytes: cfg.handler_bytes)))
+        return Error(HandoffBudget(HttpHandoffBudget(
+            out_cap: cfg.out_cap,
+            state_max: cfg.state_max,
+            handler_bytes: cfg.handler_bytes,
+        )))
     }
     Ok(())
 }
 
 const HTTP_STREAM_CONTEXT: u64 = 256
 
-type HttpPromotion[A: send]: send =
+type HttpPromotion[
+    A: send,
+]: send =
     RawProducer(A, fn(take std.stream.Work, take A) waits)
     | SubscriptionProducer(HttpStreamSite)
 
@@ -558,13 +705,36 @@ fn drive_promotion[A: send](take work: std.stream.Work, take context: HttpPromot
 }
 
 /// Serves the generated routes and promotes subscriptions into the configured stream slots.
-pub fn http_serve[G: send, H: shareable + inert + send, A: send](take front: http_front.Front,
-    clock: Clock, tasks: Tasks, err: Stderr, take cfg: std.http.Config,
-    take routes: std.router.Router[HttpConnection[G, H, A]], plans: Arc[HttpRoutes],
-    reads: HttpReadAccess, state_bytes: u64, make_state: scoped[view] fn() -> HttpConnection[G, H,
-    A], q: u64, take stop: Option[Receiver[u64]]) -> Result[(), HttpServeError] waits {
-    serve_http_planned(take front, clock, tasks, err, take cfg, take routes, plans, reads,
-        state_bytes, make_state, q, take stop, http_outcome_plan(), None)
+pub fn http_serve[G: send, H: shareable + inert + send, A: send](
+    take front: http_front.Front,
+    clock: Clock,
+    tasks: Tasks,
+    err: Stderr,
+    take cfg: std.http.Config,
+    take routes: std.router.Router[HttpConnection[G, H, A]],
+    plans: Arc[HttpRoutes],
+    reads: HttpReadAccess,
+    state_bytes: u64,
+    make_state: scoped[view] fn() -> HttpConnection[G, H, A],
+    q: u64,
+    take stop: Option[Receiver[u64]],
+) -> Result[(), HttpServeError] waits {
+    serve_http_planned(
+        take front,
+        clock,
+        tasks,
+        err,
+        take cfg,
+        take routes,
+        plans,
+        reads,
+        state_bytes,
+        make_state,
+        q,
+        take stop,
+        http_outcome_plan(),
+        None,
+    )
 }
 
 fn http_outcome_plan() -> Arc[std.json.JsonPlan] {
@@ -573,12 +743,22 @@ fn http_outcome_plan() -> Arc[std.json.JsonPlan] {
     arc.new(result.unwrap(std.json.prepare_schema(take shape, Strict)))
 }
 
-fn serve_http_planned[G: send, H: shareable + inert + send, A: send](take front: http_front.Front,
-    clock: Clock, tasks: Tasks, err: Stderr, take cfg: std.http.Config,
-    take routes: std.router.Router[HttpConnection[G, H, A]], plans: Arc[HttpRoutes],
-    reads: HttpReadAccess, state_bytes: u64, make_state: scoped[view] fn() -> HttpConnection[G, H,
-    A], q: u64, take stop: Option[Receiver[u64]], outcome: Arc[std.json.JsonPlan], raw: Option[fn(
-    take std.stream.Work, take A) waits]) -> Result[(), HttpServeError] waits {
+fn serve_http_planned[G: send, H: shareable + inert + send, A: send](
+    take front: http_front.Front,
+    clock: Clock,
+    tasks: Tasks,
+    err: Stderr,
+    take cfg: std.http.Config,
+    take routes: std.router.Router[HttpConnection[G, H, A]],
+    plans: Arc[HttpRoutes],
+    reads: HttpReadAccess,
+    state_bytes: u64,
+    make_state: scoped[view] fn() -> HttpConnection[G, H, A],
+    q: u64,
+    take stop: Option[Receiver[u64]],
+    outcome: Arc[std.json.JsonPlan],
+    raw: Option[fn(take std.stream.Work, take A) waits],
+) -> Result[(), HttpServeError] waits {
     let mut has_subscriptions = false
     for operation in plans.operations {
         if operation.binding.mode == Subscribe {
@@ -591,8 +771,11 @@ fn serve_http_planned[G: send, H: shareable + inert + send, A: send](take front:
     }
     check_http_config(cfg, has_subscriptions, q)?
     let inbox_size = 1u64 + q
-    let make: scoped[view] fn(Option[HttpConnectionRetirement[A]]) -> Option[HttpPromotion[A]] = fn(
-        remaining: Option[HttpConnectionRetirement[A]]) -> Option[HttpPromotion[A]] {
+    let make: scoped[view] fn(
+        Option[HttpConnectionRetirement[A]],
+    ) -> Option[
+        HttpPromotion[A],
+    ] = fn(remaining: Option[HttpConnectionRetirement[A]]) -> Option[HttpPromotion[A]] {
         // A Front connection serves one exchange. A raw handler hands off at most one
         // producer for that exchange. Managed subscriptions leave the inbox empty.
         let mut session: Option[SessionStreamOwner] = None
@@ -606,21 +789,29 @@ fn serve_http_planned[G: send, H: shareable + inert + send, A: send](take front:
             }
             if let Some(link) = view held.sessions {
                 if let Offering(id) = current_http_phase(latest.read(link.phase)) {
-                    session = Some(result.unwrap(
-                        SessionStreamOwner(to: channel.sender(link.to), id, armed: true)))
+                    session = Some(result
+                        .unwrap(SessionStreamOwner(to: channel.sender(link.to), id, armed: true)))
                     latest.publish(link.phase, arc.new(Promoted(id)))
                 }
             }
         }
-        Some(SubscriptionProducer(HttpStreamSite(session: take session,
-            publisher: share_post(reads.publisher), tables: arc.share(reads.tables),
-            frame_limit: reads.frame_limit, read_bytes: reads.read_bytes, err: reads.err,
-            outcome: arc.share(outcome), inbox_size: inbox_size, routes: arc.share(plans),
-            held: reads.held)))
+        Some(SubscriptionProducer(HttpStreamSite(
+            session: take session,
+            publisher: share_post(reads.publisher),
+            tables: arc.share(reads.tables),
+            frame_limit: reads.frame_limit,
+            read_bytes: reads.read_bytes,
+            err: reads.err,
+            outcome: arc.share(outcome),
+            inbox_size: inbox_size,
+            routes: arc.share(plans),
+            held: reads.held,
+        )))
     }
-    let make_connection: scoped[view] fn() -> std.http.ConnectionPlan[HttpConnection[G, H, A],
-        HttpConnectionRetirement[A]] = fn() -> std.http.ConnectionPlan[HttpConnection[G, H, A],
-        HttpConnectionRetirement[A]] {
+    let make_connection: scoped[view] fn() -> std.http.ConnectionPlan[
+        HttpConnection[G, H, A],
+        HttpConnectionRetirement[A],
+    ] = fn() -> std.http.ConnectionPlan[HttpConnection[G, H, A], HttpConnectionRetirement[A]] {
         let mut state = make_state()
         http_enable_reads(mut state, http_read_endpoint(reads))
         http_connection_plan(take state, option.is_some(raw))
@@ -628,16 +819,42 @@ fn serve_http_planned[G: send, H: shareable + inert + send, A: send](take front:
     let retire: scoped[view] fn() = fn() {
         let _ = try_input(reads.publisher, Drained)
     }
-    let lifecycle: std.http.ConnectionLifecycle[HttpConnection[G, H, A], HttpConnectionRetirement[
-        A]] = std.http.ConnectionLifecycle(state_bytes, stream_bytes: HTTP_STREAM_CONTEXT,
-        request_done: http_request_finished, needs_retirement: http_needs_retirement,
-        retire: http_retire_connection)
-    let promotion: std.http.PromotionConfig[HttpConnection[G, H, A], HttpPromotion[A],
-        HttpConnectionRetirement[A], ()] = std.http.PromotionConfig(lifecycle,
-        make_state: make_connection, make_stream: make, drive: drive_promotion,
-        retired: Some(retire), make_session: None)
-    Ok(std.http.serve_ingress(http_front.ingress(take front), clock, tasks, err, take cfg,
-        FixedRoutes(take routes), promotion, take stop) ?=> Transport)
+    let lifecycle: std.http.ConnectionLifecycle[
+        HttpConnection[G, H, A],
+        HttpConnectionRetirement[A],
+    ] = std.http.ConnectionLifecycle(
+        state_bytes,
+        stream_bytes: HTTP_STREAM_CONTEXT,
+        request_done: http_request_finished,
+        needs_retirement: http_needs_retirement,
+        retire: http_retire_connection,
+    )
+    let promotion: std.http.PromotionConfig[
+        HttpConnection[G, H, A],
+        HttpPromotion[A],
+        HttpConnectionRetirement[A],
+        (),
+    ] = std.http.PromotionConfig(
+        lifecycle,
+        make_state: make_connection,
+        make_stream: make,
+        drive: drive_promotion,
+        retired: Some(retire),
+        make_session: None,
+    )
+    Ok(
+        std.http.serve_ingress(
+            http_front.ingress(take front),
+            clock,
+            tasks,
+            err,
+            take cfg,
+            FixedRoutes(take routes),
+            promotion,
+            take stop,
+        )
+            ?=> Transport,
+    )
 }
 
 fn http_stream_notice(take message: std.stream.Delivery) -> WireEvent {
@@ -656,18 +873,40 @@ fn http_stream_drive(take work: std.stream.Work, take site: HttpStreamSite) wait
 }
 
 fn drive_http_stream(take work: std.stream.Work, take site: HttpStreamSite) -> CloseCause waits {
-    let (clock, pre_head, lease_ms, write_ms, expires_at_ms, take guard) =
-        std.stream.managed_timing(work)
+    let (
+        clock,
+        pre_head,
+        lease_ms,
+        write_ms,
+        expires_at_ms,
+        take guard,
+    ) = std.stream.managed_timing(work)
     let Ok((take owner, take ports)) = http_owner(site.publisher, site.inbox_size) else {
         return PeerLost
     }
     let mut joined = take owner
-    let Some(take writer) = std.stream.start_managed(take work, code.describe(http_stream_owner),
-        joined.to, http_stream_notice) else {
+    let Some(
+        take writer,
+    ) = std.stream.start_managed(
+        take work,
+        code.describe(http_stream_owner),
+        joined.to,
+        http_stream_notice,
+    ) else {
         return PeerLost
     }
-    let ending = http_stream_loop(writer, mut joined, take ports, site, clock, pre_head, lease_ms,
-        write_ms, expires_at_ms, guard)
+    let ending = http_stream_loop(
+        writer,
+        mut joined,
+        take ports,
+        site,
+        clock,
+        pre_head,
+        lease_ms,
+        write_ms,
+        expires_at_ms,
+        guard,
+    )
     std.stream.finish_managed(take writer)
     let _ = take joined
     ending
@@ -686,23 +925,36 @@ type HttpQueuedBatch: send {
 }
 
 fn http_group_charge(group: OwedGroup) -> u64 {
-    wire_round(list.capacity(group.payload)) + (if group.complete {
-        60u64
-    } else {
-        56u64
-    })
+    wire_round(list.capacity(group.payload))
+        + (
+            if group.complete {
+                60u64
+            } else {
+                56u64
+            }
+        )
 }
 
-fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
-    take ports: HttpJoinPorts, site: HttpStreamSite, clock: Clock, pre_head: u64, lease_ms: u64,
-    write_ms: u64, expires_at_ms: Option[u64], guard: Option[std.stream_watch.Guard]) ->
-    CloseCause waits {
+fn http_stream_loop(
+    writer: std.stream.ManagedWriter,
+    mut owner: HttpOwner,
+    take ports: HttpJoinPorts,
+    site: HttpStreamSite,
+    clock: Clock,
+    pre_head: u64,
+    lease_ms: u64,
+    write_ms: u64,
+    expires_at_ms: Option[u64],
+    guard: Option[std.stream_watch.Guard],
+) -> CloseCause waits {
     let (refund, available): (Sender[()], Receiver[()]) = channel.new(2u64)
     let _ = channel.try_send(refund, ())
     let _ = channel.try_send(refund, ())
     let mut join_ports = Some(take ports)
-    let mut credit = Some(
-        HttpBatchCredit(take_from: take available, refund: channel.sender(refund)))
+    let mut credit = Some(HttpBatchCredit(
+        take_from: take available,
+        refund: channel.sender(refund),
+    ))
     let mut binding = 0u64
     let mut image: Bytes = list.new()
     let mut output = 0u64
@@ -778,10 +1030,13 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
             HttpStream(UnitExpired) => {
                 busy = false
                 cause = Some(AuthExpired)
-                ending = Some((match ending {
-                    Some((until, _)) => until,
-                    None => end_at
-                }, EndWithExpiry))
+                ending = Some((
+                    match ending {
+                        Some((until, _)) => until,
+                        None => end_at
+                    },
+                    EndWithExpiry,
+                ))
             },
             HttpStream(UnitDropped) => {
                 busy = false
@@ -800,10 +1055,24 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
                 heartbeat = true
             },
             HttpStream(Staged(take packet, at)) if now < pre_head && option.is_none(ending) => {
-                let HttpStreamSeed(route, path: take route_path, binding: selected,
-                    caller: take caller, key: take key, arg: take arg, budget: limit,
-                    expires_at_ms: _, at_least: floor) = result.unwrap((std.stream.managed_state(
-                    packet, at) : Result[HttpStreamSeed, std.codec.DecodeError]))
+                let HttpStreamSeed(
+                    route,
+                    path: take route_path,
+                    binding: selected,
+                    caller: take caller,
+                    key: take key,
+                    arg: take arg,
+                    budget: limit,
+                    expires_at_ms: _,
+                    at_least: floor,
+                ) = result.unwrap(
+                    (
+                        std.stream.managed_state(
+                            packet,
+                            at,
+                        ) : Result[HttpStreamSeed, std.codec.DecodeError]
+                    ),
+                )
                 binding = selected
                 at_least = floor
                 operation_index = route - 1u64
@@ -813,9 +1082,18 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
                     Some(_) => false,
                     None => true,
                 }
-                let started = http_stream_join(owner, option.unwrap(replace(mut join_ports, None)),
-                    take caller, take key, take arg, limit, site.read_bytes, site.frame_limit,
-                    json_keys, replace(mut credit, None))
+                let started = http_stream_join(
+                    owner,
+                    option.unwrap(replace(mut join_ports, None)),
+                    take caller,
+                    take key,
+                    take arg,
+                    limit,
+                    site.read_bytes,
+                    site.frame_limit,
+                    json_keys,
+                    replace(mut credit, None),
+                )
                 match take started {
                     Ok(()) => {
                         awaiting_admit = true
@@ -839,17 +1117,27 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
                                 charge = int.saturating_add(charge, http_group_charge(group))
                             }
                             let rendered = match http_render_limit(site.routes, binding) {
-                                Some(allowance) => int.saturating_add(
+                                Some(
+                                    allowance,
+                                ) => int.saturating_add(
                                     int.saturating_add(held, charge),
-                                    wire_round(list.capacity(image)) + output) > allowance,
+                                    wire_round(list.capacity(image)) + output,
+                                )
+                                    > allowance,
                                 None => false,
                             }
                             if rendered || int.saturating_add(held, charge) > budget {
                                 ending = Some((end_at, EndWithFrame(HttpReset(at))))
                             } else {
                                 held += charge
-                                list.push(mut batches, HttpQueuedBatch(version: at,
-                                    groups: take groups, charge: charge))
+                                list.push(
+                                    mut batches,
+                                    HttpQueuedBatch(
+                                        version: at,
+                                        groups: take groups,
+                                        charge: charge,
+                                    ),
+                                )
                             }
                         },
                         HttpReset(at) => {
@@ -895,8 +1183,8 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
         if !busy && option.is_none(ending) && list.len(batches) != 0u64 {
             if let Some(_) = renderer {
                 let at = batches[0u64].version
-                if std.stream_watch.revoked(guard, clock) || std.stream.auth_lapsed(clock,
-                    expires_at_ms) {
+                if std.stream_watch.revoked(guard, clock)
+                    || std.stream.auth_lapsed(clock, expires_at_ms) {
                     cause = Some(AuthExpired)
                     ending = Some((end_at, EndWithExpiry))
                 } else if let Some(register) = view owner.round {
@@ -922,16 +1210,35 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
                 match take reason {
                     EndNormally => return stream_close_cause(cause, PeerLost),
                     EndWithExpiry => std.stream.managed_auth_refusal(writer),
-                    EndWithRefusal(take why) => std.stream.managed_failure(writer,
-                        result.unwrap(http_refusal(take why, retry_s)), None),
+                    EndWithRefusal(
+                        take why,
+                    ) => std.stream.managed_failure(
+                        writer,
+                        result.unwrap(http_refusal(take why, retry_s)),
+                        None,
+                    ),
                     EndWithFrame(take terminal) => match take terminal {
-                        HttpEnded(at, take outcome) => std.stream.managed_failure(writer,
+                        HttpEnded(
+                            at,
+                            take outcome,
+                        ) => std.stream.managed_failure(
+                            writer,
                             result.unwrap(http_ended_reply(take outcome, retry_s)),
-                            http_stream_gate(owner, at, retry_s)),
-                        HttpOver(_, over) => std.stream.managed_failure(writer,
-                            result.unwrap(http_over_reply(over)), None),
-                        _ => std.stream.managed_failure(writer,
-                            result.unwrap(http_reset_reply(retry_s)), None),
+                            http_stream_gate(owner, at, retry_s),
+                        ),
+                        HttpOver(
+                            _,
+                            over,
+                        ) => std.stream.managed_failure(
+                            writer,
+                            result.unwrap(http_over_reply(over)),
+                            None,
+                        ),
+                        _ => std.stream.managed_failure(
+                            writer,
+                            result.unwrap(http_reset_reply(retry_s)),
+                            None,
+                        ),
                     },
                 }
                 ending = Some((until, EndNormally))
@@ -940,18 +1247,29 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
             }
             match take reason {
                 EndWithExpiry => {
-                    std.stream.managed_expired(writer,
-                        http_render_terminal(site.routes, binding, http_sse_expired()), until)
+                    std.stream.managed_expired(
+                        writer,
+                        http_render_terminal(site.routes, binding, http_sse_expired()),
+                        until,
+                    )
                     ending = Some((until, EndNormally))
                 },
                 EndWithFrame(take terminal) => {
-                    let control = match http_sse_control(owner, site.outcome, take terminal,
-                        retry_s) {
+                    let control = match http_sse_control(
+                        owner,
+                        site.outcome,
+                        take terminal,
+                        retry_s,
+                    ) {
                         Ok(take unit) => take unit,
                         Error(_) => http_sse_reset(version),
                     }
-                    if !std.stream.managed_offer(writer,
-                        http_render_terminal(site.routes, binding, take control), until, false) {
+                    if !std.stream.managed_offer(
+                        writer,
+                        http_render_terminal(site.routes, binding, take control),
+                        until,
+                        false,
+                    ) {
                         return stream_close_cause(cause, PeerLost)
                     }
                     // After the final event, close the chunked message under the same deadline.
@@ -977,8 +1295,11 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
             let initial = lease == None
             let release = http_stream_gate(owner, at, retry_s)
             let (take rendered, charge) = if let Some(selected) = renderer {
-                let OwedGroup(complete, payload: take payload, ..) = list.remove(
-                    mut batches[0u64].groups, 0u64)
+                let OwedGroup(
+                    complete,
+                    payload: take payload,
+                    ..,
+                ) = list.remove(mut batches[0u64].groups, 0u64)
                 // The update owns one credit and its list storage through the last group.
                 let charge = if list.len(batches[0u64].groups) == 0u64 {
                     let packet = list.remove(mut batches, 0u64)
@@ -988,18 +1309,35 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
                 }
                 (http_render_batch(selected, mut image, at, complete, take payload, held), charge)
             } else {
-                let HttpQueuedBatch(version: _, groups: take groups, charge) = list.remove(
-                    mut batches, 0u64)
-                (http_sse_batch(spec, site.tables, at, take groups, initial,
-                    site.routes.policy.subscription_retry_ms, site.held), charge)
+                let HttpQueuedBatch(
+                    version: _,
+                    groups: take groups,
+                    charge,
+                ) = list.remove(mut batches, 0u64)
+                (
+                    http_sse_batch(
+                        spec,
+                        site.tables,
+                        at,
+                        take groups,
+                        initial,
+                        site.routes.policy.subscription_retry_ms,
+                        site.held,
+                    ),
+                    charge,
+                )
             }
             match take rendered {
                 Ok(take item) => {
                     let HttpEventBody(length, retained, body: take body) = take item
                     output = retained
                     let unit = std.stream.MeasuredEvent(length, body: take body, gate: take release)
-                    if !std.stream.managed_offer(writer, take unit, 18446744073709551615u64,
-                        initial) {
+                    if !std.stream.managed_offer(
+                        writer,
+                        take unit,
+                        18446744073709551615u64,
+                        initial,
+                    ) {
                         return stream_close_cause(cause, PeerLost)
                     }
                     sending = charge
@@ -1062,11 +1400,27 @@ fn matches_normal(ending: Option[(u64, HttpStreamEnd)]) -> bool noalloc {
     }
 }
 
-fn http_stream_join(owner: HttpOwner, take ports: HttpJoinPorts, take caller: Caller,
-    take key: Bytes, take arg: Bytes, budget: u64, read_bytes: u64, frame_limit: u64,
-    json_keys: bool, take credit: Option[HttpBatchCredit]) -> Result[(), Refusal] {
-    let input = http_subscription_input(take caller, take key, take arg, budget, read_bytes,
-        frame_limit, json_keys)?
+fn http_stream_join(
+    owner: HttpOwner,
+    take ports: HttpJoinPorts,
+    take caller: Caller,
+    take key: Bytes,
+    take arg: Bytes,
+    budget: u64,
+    read_bytes: u64,
+    frame_limit: u64,
+    json_keys: bool,
+    take credit: Option[HttpBatchCredit],
+) -> Result[(), Refusal] {
+    let input = http_subscription_input(
+        take caller,
+        take key,
+        take arg,
+        budget,
+        read_bytes,
+        frame_limit,
+        json_keys,
+    )?
     http_join(owner, take ports, take input, take credit)
 }
 
@@ -1074,8 +1428,12 @@ fn http_stream_gate(owner: HttpOwner, version: u64, retry_s: u64) -> Option[std.
     let Some(register) = view owner.round else {
         return None
     }
-    Some(std.http.ReleaseGate(fence: latest.handle(owner.fence), round: latest.handle(register),
-        version: version, retry_s))
+    Some(std.http.ReleaseGate(
+        fence: latest.handle(owner.fence),
+        round: latest.handle(register),
+        version: version,
+        retry_s,
+    ))
 }
 
 fn http_reset_reply(retry_s: u64) -> Result[std.http.Response, std.http.HandlerError] {

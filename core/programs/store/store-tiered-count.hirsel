@@ -1,6 +1,10 @@
-pub fn tiered_page_rank(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[
-    format.TieredFrame]], edge: page_layout.Slot, expected: Option[u8], sought: Bytes) -> Result[u64,
-    types.Failure] {
+pub fn tiered_page_rank(
+    attempt: core.Cell[TieredTouchSet],
+    visible: Map[TieredCacheKey, Arc[format.TieredFrame]],
+    edge: page_layout.Slot,
+    expected: Option[u8],
+    sought: Bytes,
+) -> Result[u64, types.Failure] {
     let page = tiered_point_page(attempt, visible, edge, expected)?
     let image = page_layout.image_of(page)
     let Some(selected) = page_layout.descend(image, sought) else {
@@ -19,15 +23,25 @@ pub fn tiered_page_rank(attempt: core.Cell[TieredTouchSet], visible: Map[TieredC
         skipped = total
     }
     let child = option.unwrap(page_layout.child_slot(page, selected))
-    let rank = tiered_page_rank(attempt, visible, child, Some(page_layout.level(image) - 1), sought)?
+    let rank = tiered_page_rank(
+        attempt,
+        visible,
+        child,
+        Some(page_layout.level(image) - 1),
+        sought,
+    )?
     let Some(total) = int.checked_add(skipped, rank) else {
         return Error(pages.malformed(0))
     }
     Ok(total)
 }
 
-pub fn tiered_count_overlay(overlay: Option[View[Arc[pages.ReplayOverlay]]], low: Bytes,
-    high: Bytes, base_count: u64) -> Result[u64, types.Failure] {
+pub fn tiered_count_overlay(
+    overlay: Option[View[Arc[pages.ReplayOverlay]]],
+    low: Bytes,
+    high: Bytes,
+    base_count: u64,
+) -> Result[u64, types.Failure] {
     if let Some(edits) = overlay {
         return replay_overlay_count(edits, low, high, base_count)
     }

@@ -1,5 +1,7 @@
-fn desk_law_ticket(mut db: store.Db, outcome: store.Outcome[(), store.Error]) -> Result[(),
-    store.Error] waits {
+fn desk_law_ticket(
+    mut db: store.Db,
+    outcome: store.Outcome[(), store.Error],
+) -> Result[(), store.Error] waits {
     if let Committed(done) = outcome {
         return store.durable(mut db, done.ticket)
     }
@@ -45,15 +47,19 @@ fn desk_law_store(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[Dir, stor
     let single = store.declare_cell(mut schema, "cell", std.codec.of_u64())?
     let history = store.declare_log(mut schema, "history", std.codec.of_bytes(), Forever)?
     let _ = store.seal(mut db, take schema)?
-    let wrote = store.run(mut db, None, (items, single, history), fn(mut tx, env) -> Result[(),
-        store.Error] {
-        for k in 0u64 .. 40u64 {
-            store.put(mut tx, env.0, k, k * 7u64)?
-        }
-        store.cell_set(mut tx, env.1, 9u64)?
-        let _ = store.append(mut tx, env.2, b"desk")?
-        Ok(())
-    })?
+    let wrote = store.run(
+        mut db,
+        None,
+        (items, single, history),
+        fn(mut tx, env) -> Result[(), store.Error] {
+            for k in 0u64 .. 40u64 {
+                store.put(mut tx, env.0, k, k * 7u64)?
+            }
+            store.cell_set(mut tx, env.1, 9u64)?
+            let _ = store.append(mut tx, env.2, b"desk")?
+            Ok(())
+        },
+    )?
     desk_law_ticket(mut db, wrote)?
     let _ = store.checkpoint(mut db)?
     store.close(take db)?
@@ -64,8 +70,12 @@ fn desk_law_store(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[Dir, stor
 // read-only directory fd and writes nothing. Oracles: the fd refuses a create, and the file
 // tree (paths, sizes, modification times and bytes) is the same before and after.
 @test
-fn desk_verbs_write_nothing(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    store.Error] waits {
+fn desk_verbs_write_nothing(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), store.Error] waits {
     let dir = desk_law_store(d, c, r, tasks)?
     let before = desk_law_tree(dir)
     let ro = host.read_only(dir)
@@ -73,8 +83,9 @@ fn desk_verbs_write_nothing(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result
         fail("a read-only directory fd accepted a create")
     }
     let source = open_source(ro, c)?
-    let ask = scoped fn(request: store.desk_frame.Request) -> Result[store.desk_frame.Reply,
-        store.desk_frame.Refusal] waits {
+    let ask = scoped fn(
+        request: store.desk_frame.Request,
+    ) -> Result[store.desk_frame.Reply, store.desk_frame.Refusal] waits {
         exchange(ro, c, source, request)
     }
     let printed: core.Cell[u64] = cell.new(0)
@@ -85,15 +96,48 @@ fn desk_verbs_write_nothing(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result
     let err = scoped fn(line: String) {
         cell.set(printed, cell.get(printed) + string.byte_len(line))
     }
-    let every = RowsArgs(collection: "items", key: None, lo: None, hi: None, limit: None,
-        json: false)
+    let every = RowsArgs(
+        collection: "items",
+        key: None,
+        lo: None,
+        hi: None,
+        limit: None,
+        json: false,
+    )
     let mut verbs: List[Result[(), Exit]] = list.new()
     list.push(mut verbs, rows(ask, clone(every), out, err))
-    list.push(mut verbs, rows(ask,
-        RowsArgs(collection: "items", key: Some("3"), lo: None, hi: None, limit: None, json: true),
-        out, err))
-    list.push(mut verbs, rows(ask, RowsArgs(collection: "items", key: None, lo: Some("5"),
-        hi: Some("30"), limit: Some(4), json: false), out, err))
+    list.push(
+        mut verbs,
+        rows(
+            ask,
+            RowsArgs(
+                collection: "items",
+                key: Some("3"),
+                lo: None,
+                hi: None,
+                limit: None,
+                json: true,
+            ),
+            out,
+            err,
+        ),
+    )
+    list.push(
+        mut verbs,
+        rows(
+            ask,
+            RowsArgs(
+                collection: "items",
+                key: None,
+                lo: Some("5"),
+                hi: Some("30"),
+                limit: Some(4),
+                json: false,
+            ),
+            out,
+            err,
+        ),
+    )
     list.push(mut verbs, inspect(ask, false, out, err))
     list.push(mut verbs, inspect(ask, true, out, err))
     list.push(mut verbs, stats(ask, out, err))
@@ -102,8 +146,13 @@ fn desk_verbs_write_nothing(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result
         let send = scoped fn(tag: u8, body: Bytes) -> Result[(), Exit] {
             export_capture_record(mut cap, tag, body)
         }
-        let exported = export_full(ask, ExportBoundary(branch: 0, version: 0, token: None),
-            ExportArgs(format: fmt, since: None, scope: list.new()), send, err)
+        let exported = export_full(
+            ask,
+            ExportBoundary(branch: 0, version: 0, token: None),
+            ExportArgs(format: fmt, since: None, scope: list.new()),
+            send,
+            err,
+        )
         if let Ok(()) = exported {
             let _ = export_verify_manifest(cap.files, "full", export_format_name(fmt))
         }
@@ -122,11 +171,15 @@ fn desk_verbs_write_nothing(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result
     let mut requests: List[store.desk_frame.Request] = list.new()
     list.push(mut requests, Catalog)
     list.push(mut requests, Get(source: "items", keys: take keys))
-    list.push(mut requests,
-        Page(source: "items", lo: Unbounded, hi: Unbounded, limits: page, resume: None))
+    list.push(
+        mut requests,
+        Page(source: "items", lo: Unbounded, hi: Unbounded, limits: page, resume: None),
+    )
     list.push(mut requests, Count(source: "items", lo: Included(clone(key)), hi: Unbounded))
-    list.push(mut requests,
-        ChangesPage(source: "history", lo: Unbounded, hi: Unbounded, limits: page))
+    list.push(
+        mut requests,
+        ChangesPage(source: "history", lo: Unbounded, hi: Unbounded, limits: page),
+    )
     list.push(mut requests, Stats)
     for request in requests {
         let mut sent: Bytes = list.new()
@@ -134,10 +187,16 @@ fn desk_verbs_write_nothing(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result
             fail("desk law could not encode a request")
         }
         let mut back: Bytes = list.new()
-        if let Error(_) = store.desk_frame_reply(source.session, list.slice(sent, 4, list.len(
-            sent)), mut back, scoped fn() -> store.desk_frame.Reply waits {
-            directory_stats(ro, c)
-        }) {
+        if let Error(
+            _,
+        ) = store.desk_frame_reply(
+            source.session,
+            list.slice(sent, 4, list.len(sent)),
+            mut back,
+            scoped fn() -> store.desk_frame.Reply waits {
+                directory_stats(ro, c)
+            },
+        ) {
             fail("desk law could not encode a reply")
         }
         match store.desk_frame.decode_reply(list.slice(back, 4, list.len(back))) {
@@ -158,27 +217,42 @@ fn desk_verbs_write_nothing(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result
 // T13: persisted scrub-round history appears in `hirsel store stats` with the exact operator
 // receipt line `last complete round: versions a..b, N bytes, E errors`.
 @test
-fn stats_prints_persisted_scrub_round(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    store.Error] waits {
+fn stats_prints_persisted_scrub_round(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), store.Error] waits {
     let mut name = string.with_capacity(64)
     string.push(mut name, "scrub-stats-")
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     let mut settings = store.default_settings()
-    settings.scrub = Some(store.ScrubSettings(target_ms: Some(10000u64),
-        min_rate_bps: Some(100000u64), max_rate_bps: Some(1000000u64), slice_bytes: Some(65536u64),
-        round_history: Some(0u64), repair: None))
+    settings
+        .scrub = Some(store.ScrubSettings(
+        target_ms: Some(10000u64),
+        min_rate_bps: Some(100000u64),
+        max_rate_bps: Some(1000000u64),
+        slice_bytes: Some(65536u64),
+        round_history: Some(0u64),
+        repair: None,
+    ))
     let options = store.writer_opening(Directory, 268435456, settings)
     let mut db = store.open(tasks, dir, c, r, options)?
     let mut schema = store.declare(db, Migrate)?
     let created = store.declare_table(mut schema, "items", std.codec.key_u64(), std.codec.of_u64())?
     let items = store.finish(mut schema, take created)?
     let _ = store.seal(mut db, take schema)?
-    let wrote = store.run(mut db, None, items, fn(mut tx, t) -> Result[(), store.Error] {
-        for k in 0u64 .. 20u64 {
-            store.put(mut tx, t, k, k * 3u64)?
-        }
-        Ok(())
-    })?
+    let wrote = store.run(
+        mut db,
+        None,
+        items,
+        fn(mut tx, t) -> Result[(), store.Error] {
+            for k in 0u64 .. 20u64 {
+                store.put(mut tx, t, k, k * 3u64)?
+            }
+            Ok(())
+        },
+    )?
     desk_law_ticket(mut db, wrote)?
     let _ = store.checkpoint(mut db)?
     let mut pacer = store.begin_scrub_pacer(db, 1000u64)?
@@ -204,24 +278,32 @@ fn stats_prints_persisted_scrub_round(d: Dir, c: Clock, r: Random, tasks: Tasks)
     store.close(take db)?
     let ro = host.read_only(dir)
     let source = open_source(ro, c)?
-    let ask = scoped fn(request: store.desk_frame.Request) -> Result[store.desk_frame.Reply,
-        store.desk_frame.Refusal] waits {
+    let ask = scoped fn(
+        request: store.desk_frame.Request,
+    ) -> Result[store.desk_frame.Reply, store.desk_frame.Refusal] waits {
         exchange(ro, c, source, request)
     }
     let printed: core.Cell[List[String]] = cell.new(list.new())
-    let stated = stats(ask, scoped fn(line: String) -> Result[(), Exit] {
-        cell.with(printed, clone(line), fn(mut all: List[String], take one: String) {
-            list.push(mut all, take one)
-        })
-        Ok(())
-    }, scoped fn(line: String) {
-        let _ = string.byte_len(line)
-    })
+    let stated = stats(
+        ask,
+        scoped fn(line: String) -> Result[(), Exit] {
+            cell.with(
+                printed,
+                clone(line),
+                fn(mut all: List[String], take one: String) {
+                    list.push(mut all, take one)
+                },
+            )
+            Ok(())
+        },
+        scoped fn(line: String) {
+            let _ = string.byte_len(line)
+        },
+    )
     if let Error(_) = stated {
         fail("store stats refused the scrubbed store")
     }
-    let expected =
-        "last complete round: versions \(round.start_version)..\(round.end_version), \(round.examined) bytes, 0 errors\n"
+    let expected = "last complete round: versions \(round.start_version)..\(round.end_version), \(round.examined) bytes, 0 errors\n"
     if !list.contains(cell.into_inner(take printed), expected) {
         fail("store stats scrub round line differed from persisted round")
     }
@@ -232,12 +314,26 @@ fn desk_law_archive_client(sim: s3.bucket.Bucket, tasks: Tasks, seed: u64) -> s3
     let sample = string.into_bytes(string.from("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"))
     let root = result.unwrap(secret.seal(take sample, "kdf"))
     let credentials = std.cred.from_secret("AKIAIOSFODNN7EXAMPLE", take root, "")
-    let opts = s3.Bucket(endpoint: "http://s3.test:8080", aws_region: "us-east-1", bucket: "bucket",
-        prefix: "desk-archive/", style: Virtual)
+    let opts = s3.Bucket(
+        endpoint: "http://s3.test:8080",
+        aws_region: "us-east-1",
+        bucket: "bucket",
+        prefix: "desk-archive/",
+        style: Virtual,
+    )
     let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
     let deadline = clock.deadline_after_ms(host.mono_ns(sim.time), 30000)
-    result.unwrap(s3.start_simulated(sim.endpoint, tasks, take opts, take credentials, sim.time,
-        provide.random(seed), lanes, deadline))
+    result
+        .unwrap(s3.start_simulated(
+        sim.endpoint,
+        tasks,
+        take opts,
+        take credentials,
+        sim.time,
+        provide.random(seed),
+        lanes,
+        deadline,
+    ))
 }
 
 fn desk_law_scratch(d: Dir) -> Dir waits {
@@ -246,22 +342,37 @@ fn desk_law_scratch(d: Dir) -> Dir waits {
     result.unwrap(host.mkdtemp(d, mut name))
 }
 
-fn desk_law_put(mut db: store.Db, items: store.Table[u64, u64], key: u64, value: u64) -> Result[(),
-    store.Error] waits {
+fn desk_law_put(
+    mut db: store.Db,
+    items: store.Table[u64, u64],
+    key: u64,
+    value: u64,
+) -> Result[(), store.Error] waits {
     let t: store.Table[u64, u64] = clone(items)
-    let wrote = store.run(mut db, None, (take t, key, value), fn(mut tx: store.Tx, env: (
-        store.Table[u64, u64], u64, u64)) -> Result[(), store.Error] {
-        store.put(mut tx, env.0, env.1, env.2)
-    })?
+    let wrote = store.run(
+        mut db,
+        None,
+        (take t, key, value),
+        fn(mut tx: store.Tx, env: (store.Table[u64, u64], u64, u64)) -> Result[(), store.Error] {
+            store.put(mut tx, env.0, env.1, env.2)
+        },
+    )?
     desk_law_ticket(mut db, wrote)
 }
 
 // One archive-mode desk verb in a fresh scratch: `which` is 0 `rows items`, 1 `inspect`,
 // 2 `inspect --schema`, 3 `stats`, else `diff --from first --to second --explain`. Gives its
 // exit, stdout lines, stderr lines, and whether the scratch is still empty afterwards.
-fn desk_law_run(d: Dir, sim: s3.bucket.Bucket, r: Random, mut src: s3.Client, parent: store.StoreId,
-    which: u64, first: DeskSelector, second: DeskSelector) -> (Result[(), Exit], List[String], List[
-    String], bool) waits {
+fn desk_law_run(
+    d: Dir,
+    sim: s3.bucket.Bucket,
+    r: Random,
+    mut src: s3.Client,
+    parent: store.StoreId,
+    which: u64,
+    first: DeskSelector,
+    second: DeskSelector,
+) -> (Result[(), Exit], List[String], List[String], bool) waits {
     let work = desk_law_scratch(d)
     let mut printed: List[String] = list.new()
     let mut complaints: List[String] = list.new()
@@ -273,12 +384,40 @@ fn desk_law_run(d: Dir, sim: s3.bucket.Bucket, r: Random, mut src: s3.Client, pa
         list.push(mut complaints, clone(line))
     }
     let ended = if which == 0 {
-        desk_verb(work, work, sim.time, r, mut src, parent, false, first, DeskRows(
-            RowsArgs(collection: "items", key: None, lo: None, hi: None, limit: None, json: false)),
-            out, err)
+        desk_verb(
+            work,
+            work,
+            sim.time,
+            r,
+            mut src,
+            parent,
+            false,
+            first,
+            DeskRows(RowsArgs(
+                collection: "items",
+                key: None,
+                lo: None,
+                hi: None,
+                limit: None,
+                json: false,
+            )),
+            out,
+            err,
+        )
     } else if which == 1 || which == 2 {
-        desk_verb(work, work, sim.time, r, mut src, parent, false, first, DeskInspect(which == 2),
-            out, err)
+        desk_verb(
+            work,
+            work,
+            sim.time,
+            r,
+            mut src,
+            parent,
+            false,
+            first,
+            DeskInspect(which == 2),
+            out,
+            err,
+        )
     } else if which == 3 {
         desk_verb(work, work, sim.time, r, mut src, parent, false, first, DeskStats, out, err)
     } else if which == 5 {
@@ -286,11 +425,34 @@ fn desk_law_run(d: Dir, sim: s3.bucket.Bucket, r: Random, mut src: s3.Client, pa
             list.push(mut printed, "chunk-\(list.len(body))")
             Ok(())
         }
-        desk_export(work, work, sim.time, r, mut src, parent, false, first,
-            ExportArgs(format: ExportJsonl, since: None, scope: list.new()), send, err)
+        desk_export(
+            work,
+            work,
+            sim.time,
+            r,
+            mut src,
+            parent,
+            false,
+            first,
+            ExportArgs(format: ExportJsonl, since: None, scope: list.new()),
+            send,
+            err,
+        )
     } else {
-        desk_diff(work, work, sim.time, r, mut src, parent, false, first, second,
-            DiffArgs(collection: None, kind: None, explain: true, json: false), out, err)
+        desk_diff(
+            work,
+            work,
+            sim.time,
+            r,
+            mut src,
+            parent,
+            false,
+            first,
+            second,
+            DiffArgs(collection: None, kind: None, explain: true, json: false),
+            out,
+            err,
+        )
     }
     let untouched = list.len(desk_law_tree(work)) == 0
     (take ended, take printed, take complaints, untouched)
@@ -323,8 +485,12 @@ fn desk_law_lines(lines: List[String]) -> String {
 //   outcome's name is the oracle `plan_archive_restore` gives for the same selector.
 // - A Directory with no archive binding refuses a selector other than `latest` as NoArchive.
 @test
-fn archive_desk_refuses_unless_present(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    store.Error] waits {
+fn archive_desk_refuses_unless_present(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), store.Error] waits {
     let mut spec = s3.bucket.spec(30057)
     spec.max_body = 1048576
     spec.server_bytes = 16777216
@@ -355,12 +521,22 @@ fn archive_desk_refuses_unless_present(d: Dir, c: Clock, r: Random, tasks: Tasks
 // Every verb, and `diff` on either side, at each of `targets`: none may resolve Present, and
 // each is refused by the outcome `plan_archive_restore` names, having printed and staged
 // nothing. `seen` gains the outcomes met.
-fn desk_law_refusals(d: Dir, sim: s3.bucket.Bucket, r: Random, mut src: s3.Client,
-    parent: store.StoreId, targets: List[store.RestoreTarget], mut seen: List[String]) -> Result[(),
-    store.Error] waits {
+fn desk_law_refusals(
+    d: Dir,
+    sim: s3.bucket.Bucket,
+    r: Random,
+    mut src: s3.Client,
+    parent: store.StoreId,
+    targets: List[store.RestoreTarget],
+    mut seen: List[String],
+) -> Result[(), store.Error] waits {
     for target in targets {
-        let wanted: String = match store.plan_archive_restore(mut src, parent, target,
-            DESK_OP_MS)? {
+        let wanted: String = match store.plan_archive_restore(
+            mut src,
+            parent,
+            target,
+            DESK_OP_MS,
+        )? {
             RestorePresent(_) => fail("L-D5: a refusal fixture selector resolved Present"),
             Past(_) => "Past",
             Future(_) => "Future",
@@ -374,11 +550,27 @@ fn desk_law_refusals(d: Dir, sim: s3.bucket.Bucket, r: Random, mut src: s3.Clien
         }
         for side in 0u64 .. 7 {
             let (ended, printed, complaints, untouched) = if side < 6 {
-                desk_law_run(d, sim, r, mut src, parent, side, DeskTarget(clone(target), 0),
-                    DeskLatest)
+                desk_law_run(
+                    d,
+                    sim,
+                    r,
+                    mut src,
+                    parent,
+                    side,
+                    DeskTarget(clone(target), 0),
+                    DeskLatest,
+                )
             } else {
-                desk_law_run(d, sim, r, mut src, parent, 4, DeskLatest,
-                    DeskTarget(clone(target), 0))
+                desk_law_run(
+                    d,
+                    sim,
+                    r,
+                    mut src,
+                    parent,
+                    4,
+                    DeskLatest,
+                    DeskTarget(clone(target), 0),
+                )
             }
             match ended {
                 Error(stop) if stop.status == 1u8 => (),
@@ -389,22 +581,34 @@ fn desk_law_refusals(d: Dir, sim: s3.bucket.Bucket, r: Random, mut src: s3.Clien
             }
             if list.len(complaints) == 0 || complaints[0] != "hirsel store: refused: \(wanted)\n" {
                 fail(
-                    "L-D5: verb \(side) at a \(wanted) selector said \(desk_law_lines(complaints))")
+                    "L-D5: verb \(side) at a \(wanted) selector said \(desk_law_lines(complaints))",
+                )
             }
         }
     }
     Ok(())
 }
 
-fn archive_desk_law(d: Dir, c: Clock, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
-    store.Error] waits {
+fn archive_desk_law(
+    d: Dir,
+    c: Clock,
+    sim: s3.bucket.Bucket,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), store.Error] waits {
     let mut name = string.with_capacity(64)
     string.push(mut name, "desk-archived-")
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     let mut settings = store.default_settings()
-    settings.archive = Some(store.ArchiveSettings(probe_deadline_ns: None, binding: Some(1u64),
-        op_ms: Some(30000u64), tick_ms: Some(60000u64), hold_bytes: Some(1048576u64),
-        task_bytes: None))
+    settings
+        .archive = Some(store.ArchiveSettings(
+        probe_deadline_ns: None,
+        binding: Some(1u64),
+        op_ms: Some(30000u64),
+        tick_ms: Some(60000u64),
+        hold_bytes: Some(1048576u64),
+        task_bytes: None,
+    ))
     let opening = store.writer_opening(Directory, 2147483648u64, settings)
     let auth = store.archived(store.log_authority(dir), desk_law_archive_client(sim, tasks, 1), 1)?
     let mut db = match store.open_authority(tasks, take auth, sim.time, r, opening) {
@@ -424,11 +628,15 @@ fn archive_desk_law(d: Dir, c: Clock, sim: s3.bucket.Bucket, r: Random, tasks: T
     desk_law_put(mut db, items, 1, 11)?
     desk_law_put(mut db, items, 9, 90)?
     let doomed: store.Table[u64, u64] = clone(items)
-    let removed = store.run(mut db, None, take doomed, fn(mut tx: store.Tx, t: store.Table[u64,
-        u64]) -> Result[(), store.Error] {
-        let _ = store.delete(mut tx, t, 2u64)?
-        Ok(())
-    })?
+    let removed = store.run(
+        mut db,
+        None,
+        take doomed,
+        fn(mut tx: store.Tx, t: store.Table[u64, u64]) -> Result[(), store.Error] {
+            let _ = store.delete(mut tx, t, 2u64)?
+            Ok(())
+        },
+    )?
     desk_law_ticket(mut db, removed)?
     // A branch born after the Store's first instant: a time before its fork is Past on it.
     std.clock.sleep_ns(sim.time, 5000000)
@@ -440,13 +648,18 @@ fn archive_desk_law(d: Dir, c: Clock, sim: s3.bucket.Bucket, r: Random, tasks: T
     std.clock.sleep_ns(sim.time, 25000000)
     let _ = store.archive_drain(mut db, 32)?
     let mut src = desk_law_archive_client(sim, tasks, 2)
-    let RestorePresent(initial) = store.plan_archive_restore(mut src, parent, Version(0, first),
-        DESK_OP_MS)? else {
+    let RestorePresent(
+        initial,
+    ) = store.plan_archive_restore(mut src, parent, Version(0, first), DESK_OP_MS)? else {
         fail("L-D7: the fixture's interior COMMIT is not Present")
     }
     let mut marker = desk_law_archive_client(sim, tasks, 3)
-    let _ = s3.fetch(mut marker, "desk-verbs-start", list.new(),
-        s3.deadline_after_ms(marker, 30000))
+    let _ = s3.fetch(
+        mut marker,
+        "desk-verbs-start",
+        list.new(),
+        s3.deadline_after_ms(marker, 30000),
+    )
     let old = DeskTarget(Version(0, first), 0)
     for at_latest in [true, false] {
         for which in 0u64 .. 6 {
@@ -455,8 +668,12 @@ fn archive_desk_law(d: Dir, c: Clock, sim: s3.bucket.Bucket, r: Random, tasks: T
             } else {
                 clone(old)
             }
-            let (ended, printed, complaints, _) = desk_law_run(d, sim, r, mut src, parent, which,
-                selector, DeskLatest)
+            let (
+                ended,
+                printed,
+                complaints,
+                _,
+            ) = desk_law_run(d, sim, r, mut src, parent, which, selector, DeskLatest)
             if let Error(_) = ended {
                 fail("L-D7: archive desk verb \(which) was refused: \(desk_law_lines(complaints))")
             }
@@ -471,13 +688,13 @@ fn archive_desk_law(d: Dir, c: Clock, sim: s3.bucket.Bucket, r: Random, tasks: T
         fail("L-D3: rows at the interior COMMIT printed \(desk_law_lines(old_rows))")
     }
     let (_, forward, _, _) = desk_law_run(d, sim, r, mut src, parent, 4, old, DeskLatest)
-    if desk_law_lines(forward) !=
-        "plan changes\ncollection items\nchanged 1 \"10\" \"11\"\nremoved 2 \"20\"\nadded 9 \"90\"\n" {
+    if desk_law_lines(forward)
+        != "plan changes\ncollection items\nchanged 1 \"10\" \"11\"\nremoved 2 \"20\"\nadded 9 \"90\"\n" {
         fail("L-D4: the forward diff printed \(desk_law_lines(forward))")
     }
     let (_, back, _, _) = desk_law_run(d, sim, r, mut src, parent, 4, DeskLatest, old)
-    if desk_law_lines(back) !=
-        "plan changes\ncollection items\nchanged 1 \"11\" \"10\"\nadded 2 \"20\"\nremoved 9 \"90\"\n" {
+    if desk_law_lines(back)
+        != "plan changes\ncollection items\nchanged 1 \"11\" \"10\"\nadded 2 \"20\"\nremoved 9 \"90\"\n" {
         fail("L-D4: the reversed diff printed \(desk_law_lines(back))")
     }
     let _ = s3.fetch(mut marker, "desk-verbs-end", list.new(), s3.deadline_after_ms(marker, 30000))
@@ -493,8 +710,9 @@ fn archive_desk_law(d: Dir, c: Clock, sim: s3.bucket.Bucket, r: Random, tasks: T
     let _ = store.archive_step(mut db)?
     std.clock.sleep_ns(sim.time, 25000000)
     let _ = store.archive_drain(mut db, 32)?
-    let RestorePresent(tip) = store.plan_archive_restore(mut src, parent, Latest,
-        DESK_OP_MS)? else {
+    let RestorePresent(
+        tip,
+    ) = store.plan_archive_restore(mut src, parent, Latest, DESK_OP_MS)? else {
         fail("L-D5: the fixture's latest boundary is not Present")
     }
     let keep = store.ArchiveExpirySettings(keep_from: KeepFromBase(tip.token.boundary.base_ordinal))
@@ -525,14 +743,18 @@ fn archive_desk_law(d: Dir, c: Clock, sim: s3.bucket.Bucket, r: Random, tasks: T
     let _ = outcome_refused(complain, InGap(initial.token, Some(tip.token)), 0)
     let low = result.unwrap(store.encode_restore_token(initial.token))
     let high = result.unwrap(store.encode_restore_token(tip.token))
-    if desk_law_lines(gap) !=
-        "hirsel store: refused: InGap\nbefore boundary:\(low)\nafter boundary:\(high)\n" {
+    if desk_law_lines(gap)
+        != "hirsel store: refused: InGap\nbefore boundary:\(low)\nafter boundary:\(high)\n" {
         fail("L-D5: an InGap refusal printed \(desk_law_lines(gap))")
     }
     let mut absent: List[String] = list.new()
-    let _ = outcome_refused(scoped fn(line: String) {
-        list.push(mut absent, clone(line))
-    }, VersionAbsent, 0)
+    let _ = outcome_refused(
+        scoped fn(line: String) {
+            list.push(mut absent, clone(line))
+        },
+        VersionAbsent,
+        0,
+    )
     if desk_law_lines(absent) != "hirsel store: refused: VersionAbsent\n" {
         fail("L-D5: a VersionAbsent refusal printed \(desk_law_lines(absent))")
     }
@@ -541,19 +763,31 @@ fn archive_desk_law(d: Dir, c: Clock, sim: s3.bucket.Bucket, r: Random, tasks: T
     let work = desk_law_scratch(d)
     let mut said: List[String] = list.new()
     let mut rows_out: List[String] = list.new()
-    let ended = desk_verb(plain, work, c, r, mut src, parent, true, DeskTarget(Version(0, 1), 0),
-        DeskStats, scoped fn(line: String) -> Result[(), Exit] {
-        list.push(mut rows_out, clone(line))
-        Ok(())
-    }, scoped fn(line: String) {
-        list.push(mut said, clone(line))
-    })
+    let ended = desk_verb(
+        plain,
+        work,
+        c,
+        r,
+        mut src,
+        parent,
+        true,
+        DeskTarget(Version(0, 1), 0),
+        DeskStats,
+        scoped fn(line: String) -> Result[(), Exit] {
+            list.push(mut rows_out, clone(line))
+            Ok(())
+        },
+        scoped fn(line: String) {
+            list.push(mut said, clone(line))
+        },
+    )
     match ended {
         Error(stop) if stop.status == 1u8 => (),
         _ => fail("L-D5: an unbound Directory read an archive boundary"),
     }
-    if desk_law_lines(said) != "hirsel store: refused: NoArchive\n" || list.len(rows_out) != 0 ||
-        list.len(desk_law_tree(work)) != 0 {
+    if desk_law_lines(said) != "hirsel store: refused: NoArchive\n"
+        || list.len(rows_out) != 0
+        || list.len(desk_law_tree(work)) != 0 {
         fail("L-D5: an unbound Directory was not refused NoArchive")
     }
     Ok(())
@@ -561,8 +795,12 @@ fn archive_desk_law(d: Dir, c: Clock, sim: s3.bucket.Bucket, r: Random, tasks: T
 
 // A store whose 40-row table is Tiered and Cold on disk, written at the least share the Tiered
 // plan's floor funds (L70: r = 182,375,272, plus 1 MiB for the rows). Returns that share.
-fn desk_law_tiered_store(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(Dir, u64),
-    store.Error] waits {
+fn desk_law_tiered_store(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(Dir, u64), store.Error] waits {
     let mut name = string.with_capacity(64)
     string.push(mut name, "desk-tiered-")
     let dir = result.unwrap(host.mkdtemp(d, mut name))
@@ -574,12 +812,17 @@ fn desk_law_tiered_store(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(D
     let created = store.declare_table(mut schema, "items", std.codec.key_u64(), std.codec.of_u64())?
     let items = store.finish(mut schema, take created)?
     let _ = store.seal(mut db, take schema)?
-    let wrote = store.run(mut db, None, items, fn(mut tx, t) -> Result[(), store.Error] {
-        for k in 0u64 .. 40u64 {
-            store.put(mut tx, t, k, k * 7u64)?
-        }
-        Ok(())
-    })?
+    let wrote = store.run(
+        mut db,
+        None,
+        items,
+        fn(mut tx, t) -> Result[(), store.Error] {
+            for k in 0u64 .. 40u64 {
+                store.put(mut tx, t, k, k * 7u64)?
+            }
+            Ok(())
+        },
+    )?
     desk_law_ticket(mut db, wrote)?
     let (_, id) = store.table_identity(items)
     store.set_residency(mut db, id, Tiered)?
@@ -594,16 +837,24 @@ fn desk_law_tiered_store(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(D
 // admission predicate (one byte below the share is `Full(OpeningShare)` naming it), and the
 // hand-derived resident limit, 1 MiB, since 40 rows charge far less (§11.19 "Least funding").
 @test
-fn desk_least_share_opens_tiered(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    store.Error] waits {
+fn desk_least_share_opens_tiered(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), store.Error] waits {
     let (dir, written) = desk_law_tiered_store(d, c, r, tasks)?
     let ro = host.read_only(dir)
-    let _ = store.open_read_only(ro, c,
-        store.writer_opening(Directory, 2147483648u64, store.default_settings()))?
+    let _ = store.open_read_only(
+        ro,
+        c,
+        store.writer_opening(Directory, 2147483648u64, store.default_settings()),
+    )?
     let least = store.read_only_opening(ro)?
     if least.share > written {
         fail(
-            "V5 (a): the least read-only share \(least.share) exceeds the share \(written) the Store was written with")
+            "V5 (a): the least read-only share \(least.share) exceeds the share \(written) the Store was written with",
+        )
     }
     if least.settings.resident_limit != Some(1048576u64) {
         fail("V5 (a): 40 rows open at the 1 MiB resident floor")
@@ -615,8 +866,9 @@ fn desk_least_share_opens_tiered(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
         _ => fail("V5 (a): one byte below the least share is Full(OpeningShare) naming it"),
     }
     let source = open_source(ro, c)?
-    let ask = scoped fn(request: store.desk_frame.Request) -> Result[store.desk_frame.Reply,
-        store.desk_frame.Refusal] waits {
+    let ask = scoped fn(
+        request: store.desk_frame.Request,
+    ) -> Result[store.desk_frame.Reply, store.desk_frame.Refusal] waits {
         exchange(ro, c, source, request)
     }
     let lines: core.Cell[u64] = cell.new(0)
@@ -628,8 +880,14 @@ fn desk_least_share_opens_tiered(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
     let err = scoped fn(line: String) {
         let _ = string.byte_len(line)
     }
-    let every = RowsArgs(collection: "items", key: None, lo: None, hi: None, limit: None,
-        json: false)
+    let every = RowsArgs(
+        collection: "items",
+        key: None,
+        lo: None,
+        hi: None,
+        limit: None,
+        json: false,
+    )
     if let Error(_) = rows(ask, every, out, err) {
         fail("V5 (a): the least share reads the Cold rows")
     }
@@ -647,8 +905,12 @@ fn desk_least_share_opens_tiered(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
 // Oracle: the least share is the `requested` of the Store's own `Full(OpeningShare)` refusal one
 // byte below it.
 @test
-fn desk_memory_below_minimum_refuses(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    store.Error] waits {
+fn desk_memory_below_minimum_refuses(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), store.Error] waits {
     let (dir, _) = desk_law_tiered_store(d, c, r, tasks)?
     let ro = host.read_only(dir)
     let probe = store.read_only_opening(ro)?
@@ -659,8 +921,9 @@ fn desk_memory_below_minimum_refuses(d: Dir, c: Clock, r: Random, tasks: Tasks) 
         _ => fail("V5 (b): a 1 MiB share is below a read-only open's least share"),
     }
     match open_source_given(ro, c, minimum - 1) {
-        Error(Underfunded(short)) if short.requested == minimum - 1 && short.minimum == minimum =>
-            {},
+        Error(
+            Underfunded(short),
+        ) if short.requested == minimum - 1 && short.minimum == minimum => {},
         _ => fail("V5 (b): --memory one byte below the minimum is Underfunded naming both"),
     }
     let Ok(_) = open_source_given(ro, c, minimum) else {
@@ -678,31 +941,48 @@ fn desk_memory_below_minimum_refuses(d: Dir, c: Clock, r: Random, tasks: Tasks) 
 // after the cut sit in the journal tail and replay above that account; the open retries at the
 // replayed account and reads every row.
 @test
-fn desk_least_share_funds_the_account(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    store.Error] waits {
+fn desk_least_share_funds_the_account(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), store.Error] waits {
     let mut name = string.with_capacity(64)
     string.push(mut name, "desk-account-")
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     let written = 268435456u64
-    let mut db = store.open(tasks, dir, c, r,
-        store.writer_opening(Directory, written, store.default_settings()))?
+    let mut db = store.open(
+        tasks,
+        dir,
+        c,
+        r,
+        store.writer_opening(Directory, written, store.default_settings()),
+    )?
     let mut schema = store.declare(db, Migrate)?
-    let created = store.declare_table(mut schema, "items", std.codec.key_u64(),
-        std.codec.of_bytes())?
+    let created = store.declare_table(
+        mut schema,
+        "items",
+        std.codec.key_u64(),
+        std.codec.of_bytes(),
+    )?
     let items = store.finish(mut schema, take created)?
     let _ = store.seal(mut db, take schema)?
     for batch in 0u64 .. 4u64 {
-        let wrote = store.run(mut db, None, (store.copy_env(items), batch), fn(mut tx, env) -> Result[(),
-            store.Error] {
-            for k in env.1 * 500u64 .. env.1 * 500u64 + 500u64 {
-                let mut value: Bytes = list.with_capacity(1024)
-                for _ in 0u64 .. 1024u64 {
-                    list.push(mut value, 7u8)
+        let wrote = store.run(
+            mut db,
+            None,
+            (store.copy_env(items), batch),
+            fn(mut tx, env) -> Result[(), store.Error] {
+                for k in env.1 * 500u64 .. env.1 * 500u64 + 500u64 {
+                    let mut value: Bytes = list.with_capacity(1024)
+                    for _ in 0u64 .. 1024u64 {
+                        list.push(mut value, 7u8)
+                    }
+                    store.put(mut tx, env.0, k, value)?
                 }
-                store.put(mut tx, env.0, k, value)?
-            }
-            Ok(())
-        })?
+                Ok(())
+            },
+        )?
         desk_law_ticket(mut db, wrote)?
         if batch == 1 {
             let _ = store.checkpoint(mut db)?
@@ -719,18 +999,24 @@ fn desk_least_share_funds_the_account(d: Dir, c: Clock, r: Random, tasks: Tasks)
     }
     if least.share > written {
         fail(
-            "V5 (a): the least read-only share \(least.share) exceeds the share \(written) the Store was written with")
+            "V5 (a): the least read-only share \(least.share) exceeds the share \(written) the Store was written with",
+        )
     }
     let source = open_source(ro, c)?
-    let ask = scoped fn(request: store.desk_frame.Request) -> Result[store.desk_frame.Reply,
-        store.desk_frame.Refusal] waits {
+    let ask = scoped fn(
+        request: store.desk_frame.Request,
+    ) -> Result[store.desk_frame.Reply, store.desk_frame.Refusal] waits {
         exchange(ro, c, source, request)
     }
     let printed: core.Cell[List[String]] = cell.new(list.new())
     let out = scoped fn(line: String) -> Result[(), Exit] {
-        cell.with(printed, clone(line), fn(mut all: List[String], take one: String) {
-            list.push(mut all, take one)
-        })
+        cell.with(
+            printed,
+            clone(line),
+            fn(mut all: List[String], take one: String) {
+                list.push(mut all, take one)
+            },
+        )
         Ok(())
     }
     let err = scoped fn(line: String) {
@@ -741,7 +1027,8 @@ fn desk_least_share_funds_the_account(d: Dir, c: Clock, r: Random, tasks: Tasks)
     }
     let mut account_line = false
     for line in cell.into_inner(take printed) {
-        if string.starts_with(line, "account at cut ") && string.ends_with(line, ": \(resident)\n") {
+        if string.starts_with(line, "account at cut ")
+            && string.ends_with(line, ": \(resident)\n") {
             account_line = true
         }
     }

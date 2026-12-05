@@ -15,23 +15,36 @@ fn tiered_without_paging(roots: List[pages.Roots]) -> bool {
 // Each superseded main collection releases its Cold root, or the Cold
 // frontier of a dirty Hot root. The old root remains authoritative until
 // the cut publishes. Its pages are queued under main without reading them.
-fn queue_superseded(db: Db, delta: HolderDelta, mut seen: Map[(u32, u64, u64), ()],
-    mut queued: List[manifest.DeferredFree]) -> Result[(), Error] {
+fn queue_superseded(
+    db: Db,
+    delta: HolderDelta,
+    mut seen: Map[(u32, u64, u64), ()],
+    mut queued: List[manifest.DeferredFree],
+) -> Result[(), Error] {
     let ReplaceMain(replacement, _) = view delta else {
         return Ok(())
     }
     let head = pages.holder_heads(db.holders)[0]
     for id in replacement.superseded {
-        let Some((root, desc)) = page_layout.collection_slot(head.roots.collections.root,
-            failure_result_from_rep(catalog.prefix(id))?) else {
+        let Some(
+            (root, desc),
+        ) = page_layout.collection_slot(
+            head.roots.collections.root,
+            failure_result_from_rep(catalog.prefix(id))?,
+        ) else {
             continue
         }
         if pages.collection_descriptor(desc).residency != ResidentTiered {
             continue
         }
         let mut effects: List[pager.TieredFoldEffect] = list.new()
-        failure_result_from_rep(pager.fold_record_lost(root, map.new(), map.new(), true,
-            mut effects))?
+        failure_result_from_rep(pager.fold_record_lost(
+            root,
+            map.new(),
+            map.new(),
+            true,
+            mut effects,
+        ))?
         for take effect in take effects {
             if let FoldDropped(take target) = take effect {
                 let frame = format.tiered_frame_id(target)
@@ -40,8 +53,10 @@ fn queue_superseded(db: Db, delta: HolderDelta, mut seen: Map[(u32, u64, u64), (
                     failure_result_from_rep(types.capacity(map.try_reserve(mut seen, 1)))?
                     map.insert(mut seen, key, ())
                     failure_result_from_rep(types.capacity(list.try_reserve(mut queued, 1)))?
-                    list.push(mut queued, manifest.DeferredFree(branch_id: head.id,
-                        target: take target))
+                    list.push(
+                        mut queued,
+                        manifest.DeferredFree(branch_id: head.id, target: take target),
+                    )
                 }
             }
         }
@@ -52,16 +67,24 @@ fn queue_superseded(db: Db, delta: HolderDelta, mut seen: Map[(u32, u64, u64), (
 // T2 then T4: every Hot Tiered page and blob that a participant reaches is
 // emitted once by stamp, class 4 then class 3, from the installed `next_pack`
 // upward.
-fn stage_tiered_cut(db: Db, delta: HolderDelta, take participants: List[pages.Roots],
-    branches: List[u32], heads: u64, promote: Option[u64], cap: u64, first_pack: u64) -> Result[
-    pager.TieredCutStage, Error] waits {
-    let pager_link: Option[View[Sender[pager.TieredPagerMessage]]] = match pager.pager_requests(
-        db.pager) {
+fn stage_tiered_cut(
+    db: Db,
+    delta: HolderDelta,
+    take participants: List[pages.Roots],
+    branches: List[u32],
+    heads: u64,
+    promote: Option[u64],
+    cap: u64,
+    first_pack: u64,
+) -> Result[pager.TieredCutStage, Error] waits {
+    let pager_link: Option[
+        View[Sender[pager.TieredPagerMessage]],
+    ] = match pager.pager_requests(db.pager) {
         Some(requests) => Some(view requests),
         None => None,
     }
-    let mut next_stamp = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(
-        db.holders)))?
+    let mut next_stamp = failure_result_from_rep(catalog
+        .stamp_after(pages.holder_next_node(db.holders)))?
     let mut roots = take participants
     if let ReplaceMain(replacement, _) = delta {
         if let Some(freed) = view replacement.chunk_freed {
@@ -70,20 +93,40 @@ fn stage_tiered_cut(db: Db, delta: HolderDelta, take participants: List[pages.Ro
     }
     let mut seen: Map[(u32, u64, u64), ()] = map.new()
     let mut queued: List[manifest.DeferredFree] = list.new()
-    failure_result_from_rep(pager.queue_live_dropped(pager.dirty_cut(disk_state(db).tiered).dropped,
-        mut seen, mut queued))?
+    failure_result_from_rep(pager.queue_live_dropped(
+        pager.dirty_cut(disk_state(db).tiered).dropped,
+        mut seen,
+        mut queued,
+    ))?
     let mut replaced: List[manifest.TieredDrainKill] = list.new()
-    let owners = failure_result_from_rep(pager.fold_owners(branches, heads, manifest.pack_forked(
-        disk_state(db).packs)))?
-    let overlays = failure_result_from_rep(pager.fold_cut_roots(pager_link, mut roots, branches,
-        owners, promote, mut next_stamp, mut seen, mut queued, mut replaced))?
+    let owners = failure_result_from_rep(pager.fold_owners(
+        branches,
+        heads,
+        manifest.pack_forked(disk_state(db).packs),
+    ))?
+    let overlays = failure_result_from_rep(pager.fold_cut_roots(
+        pager_link,
+        mut roots,
+        branches,
+        owners,
+        promote,
+        mut next_stamp,
+        mut seen,
+        mut queued,
+        mut replaced,
+    ))?
     if let ReplaceMain(replacement, _) = delta {
         if list.len(replacement.superseded) != 0 {
             queue_superseded(db, delta, mut seen, mut queued)?
         }
         if let Some(freed) = view replacement.chunk_freed {
-            queue_index_chunk_frees(freed, pages.holder_heads(db.holders)[0].id, mut seen,
-                mut queued, mut replaced)?
+            queue_index_chunk_frees(
+                freed,
+                pages.holder_heads(db.holders)[0].id,
+                mut seen,
+                mut queued,
+                mut replaced,
+            )?
         }
     }
     let (restamp, unload): (Option[u32], Option[u32]) = match cut_residency(delta) {
@@ -92,8 +135,16 @@ fn stage_tiered_cut(db: Db, delta: HolderDelta, take participants: List[pages.Ro
         Stay => (None, None),
     }
     // A Tiered -> Memory change installs its loaded tree like a fold does.
-    let loaded = failure_result_from_rep(pager.load_memory_residency(pager_link, mut roots,
-        branches, unload, mut next_stamp, mut queued, mut replaced))? || overlays
+    let loaded = failure_result_from_rep(pager.load_memory_residency(
+        pager_link,
+        mut roots,
+        branches,
+        unload,
+        mut next_stamp,
+        mut queued,
+        mut replaced,
+    ))?
+        || overlays
     // A promotion that emits nothing still installs its re-pointed
     // collection map. It runs after the queue's added rows have formed, so
     // its materialization adds none (§13.6a mandatory candidate step 4).
@@ -102,83 +153,174 @@ fn stage_tiered_cut(db: Db, delta: HolderDelta, take participants: List[pages.Ro
         None => (false, false),
     }
     let resident = failure_result_from_rep(pager.resident_chunks(roots, disk_state(db).packs))?
-    let journal_holders = failure_result_from_rep(pager.journal_chunk_holders(resident, disk_state(
-        db).packs, branches))?
+    let journal_holders = failure_result_from_rep(pager.journal_chunk_holders(
+        resident,
+        disk_state(db).packs,
+        branches,
+    ))?
     let compacted = compact_cut(db, pager_link, mut roots, queued, resident.packs, mut next_stamp)?
     let leases: List[Arc[pages.TieredReadInventory]] = if object_writer_open(db) {
         list.new()
     } else {
-        failure_result_from_rep(pager.lease_cut_inventories(pager.disk_compaction(disk_state(
-            db).tiered), roots))?
+        failure_result_from_rep(pager.lease_cut_inventories(
+            pager.disk_compaction(disk_state(db).tiered),
+            roots,
+        ))?
     }
-    let pager.TieredCompactStep(probes: take probes, retiring: take retiring, moved: take moved,
-        queue: take moving, unrepaired: take unrepaired, spent_bytes: spent_bytes,
-        spent_ops: spent_ops, spent_ms: spent_ms) = take compacted
+    let pager.TieredCompactStep(
+        probes: take probes,
+        retiring: take retiring,
+        moved: take moved,
+        queue: take moving,
+        unrepaired: take unrepaired,
+        spent_bytes: spent_bytes,
+        spent_ops: spent_ops,
+        spent_ms: spent_ms,
+    ) = take compacted
     let journal = manifest.direct_packs(disk_state(db).packs)
-    let folded = std.omap.len(journal.stamps.values) != 0 || loaded || promoted || materialized ||
-        list.len(retiring) != 0 || tiered_without_paging(roots)
-    let compaction = pager.TieredCompaction(probes: take probes, held: take leases,
-        unrepaired: take unrepaired, spent_bytes: spent_bytes, spent_ops: spent_ops,
-        spent_ms: spent_ms)
+    let folded = std.omap.len(journal.stamps.values) != 0
+        || loaded
+        || promoted
+        || materialized
+        || list.len(retiring) != 0
+        || tiered_without_paging(roots)
+    let compaction = pager.TieredCompaction(
+        probes: take probes,
+        held: take leases,
+        unrepaired: take unrepaired,
+        spent_bytes: spent_bytes,
+        spent_ops: spent_ops,
+        spent_ms: spent_ms,
+    )
     let mut queue = drain_cut(db, pager_link, take queued, take replaced, moving, next_stamp)?
     queue.moved = take moved
     queue.retiring = take retiring
     // The moved queue rows' copies follow the roots', so a stamp a root
     // also moved keeps the one location the roots take.
-    let mut pending = failure_result_from_rep(pager.tiered_cut_frames_restamped(roots, restamp,
-        mut next_stamp))?
+    let mut pending = failure_result_from_rep(pager.tiered_cut_frames_restamped(
+        roots,
+        restamp,
+        mut next_stamp,
+    ))?
     failure_result_from_rep(pager.tiered_emit_queue(mut pending, moving))?
     let mut promoted_direct: Map[u64, ()] = map.new()
-    let direct = failure_result_from_rep(pager.direct_cut_stamps(disk_state(db).packs, pending,
-        queue, mut promoted_direct))?
+    let direct = failure_result_from_rep(pager.direct_cut_stamps(
+        disk_state(db).packs,
+        pending,
+        queue,
+        mut promoted_direct,
+    ))?
     let pager.TieredCutFrames(pages: take staged_page_frames, blobs: take blobs, ..) = take pending
     let mut packs: List[pager.TieredCutPack] = list.new()
     let mut emitted: Map[u64, page_layout.PagePtr] = map.new()
-    let blob_run = failure_result_from_rep(pager.layout_tiered_packs(take blobs, 4, first_pack,
-        cap))?
+    let blob_run = failure_result_from_rep(pager.layout_tiered_packs(
+        take blobs,
+        4,
+        first_pack,
+        cap,
+    ))?
     let mut first_page_pack = blob_run.next_pack
     failure_result_from_rep(pager.plan_tiered_run(take blob_run, mut emitted, mut packs))?
-    let moved_resident = failure_result_from_rep(pager.relocate_resident_chunks(resident,
-        disk_state(db).packs, compaction.probes, queue.retiring, emitted, mut roots, mut next_stamp,
-        mut first_page_pack, mut packs))?
+    let moved_resident = failure_result_from_rep(pager.relocate_resident_chunks(
+        resident,
+        disk_state(db).packs,
+        compaction.probes,
+        queue.retiring,
+        emitted,
+        mut roots,
+        mut next_stamp,
+        mut first_page_pack,
+        mut packs,
+    ))?
     if list.len(staged_page_frames) == 0 && list.len(packs) == 0 && !moved_resident && !folded {
-        return Ok(pager.TieredCutStage(packs: take packs, roots: take roots, next_pack: first_pack,
-            stamp_end: next_stamp, folded: false, materialized: materialized, queue: take queue,
-            compaction: take compaction, emitted: take emitted, direct: take direct,
-            promoted_direct: take promoted_direct, journal_holders: take journal_holders))
+        return Ok(pager.TieredCutStage(
+            packs: take packs,
+            roots: take roots,
+            next_pack: first_pack,
+            stamp_end: next_stamp,
+            folded: false,
+            materialized: materialized,
+            queue: take queue,
+            compaction: take compaction,
+            emitted: take emitted,
+            direct: take direct,
+            promoted_direct: take promoted_direct,
+            journal_holders: take journal_holders,
+        ))
     }
-    let page_run = failure_result_from_rep(pager.layout_tiered_packs(take staged_page_frames, 3,
-        first_page_pack, cap))?
+    let page_run = failure_result_from_rep(pager.layout_tiered_packs(
+        take staged_page_frames,
+        3,
+        first_page_pack,
+        cap,
+    ))?
     let next_pack = page_run.next_pack
     failure_result_from_rep(pager.plan_tiered_run(take page_run, mut emitted, mut packs))?
-    failure_result_from_rep(pager.settle_queue_moves(mut queue, moving, emitted,
-        manifest.pack_lists(disk_state(db).packs).deferred_next))?
+    failure_result_from_rep(pager.settle_queue_moves(
+        mut queue,
+        moving,
+        emitted,
+        manifest.pack_lists(disk_state(db).packs).deferred_next,
+    ))?
     let mut sealed: List[pages.Roots] = list.new()
     failure_result_from_rep(types.capacity(list.try_reserve(mut sealed, list.len(roots))))?
     for held in roots {
-        let collections = failure_result_from_rep(pager.seal_holder_tiered(held.collections,
-            emitted))?
-        list.push(mut sealed, pages.PageRoots(collections: take collections,
-            streams: pages.share_page_tree(held.streams), catalog: pages.share_page_tree(
-            held.catalog), keyed: pages.share_keyed_pages(held.keyed)))
+        let collections = failure_result_from_rep(pager.seal_holder_tiered(
+            held.collections,
+            emitted,
+        ))?
+        list.push(
+            mut sealed,
+            pages.PageRoots(
+                collections: take collections,
+                streams: pages.share_page_tree(held.streams),
+                catalog: pages.share_page_tree(held.catalog),
+                keyed: pages.share_keyed_pages(held.keyed),
+            ),
+        )
     }
-    Ok(pager.TieredCutStage(packs: take packs, roots: take sealed, next_pack: next_pack,
-        stamp_end: next_stamp, folded: folded || moved_resident, materialized: materialized,
-        queue: take queue, compaction: take compaction, emitted: take emitted, direct: take direct,
-        promoted_direct: take promoted_direct, journal_holders: take journal_holders))
+    Ok(pager.TieredCutStage(
+        packs: take packs,
+        roots: take sealed,
+        next_pack: next_pack,
+        stamp_end: next_stamp,
+        folded: folded || moved_resident,
+        materialized: materialized,
+        queue: take queue,
+        compaction: take compaction,
+        emitted: take emitted,
+        direct: take direct,
+        promoted_direct: take promoted_direct,
+        journal_holders: take journal_holders,
+    ))
 }
 
 // T8 step 4 reads queued pages through the installed inventory. A cut with
 // an empty queue, or a zero `free_budget`, reads nothing.
-fn drain_cut(db: Db, pager_link: Option[View[Sender[pager.TieredPagerMessage]]], take added: List[
-    manifest.DeferredFree], take folded: List[manifest.TieredDrainKill], moving: Map[u64,
-    pager.TieredQueueMove], next_stamp: u64) -> Result[manifest.CutQueue, Error] waits {
-    let mut queue = manifest.CutQueue(added: take added, rewritten: list.new(), drained: list.new(),
-        kills: list.new(), folded: take folded, moved: list.new(), retiring: list.new())
+fn drain_cut(
+    db: Db,
+    pager_link: Option[View[Sender[pager.TieredPagerMessage]]],
+    take added: List[manifest.DeferredFree],
+    take folded: List[manifest.TieredDrainKill],
+    moving: Map[u64, pager.TieredQueueMove],
+    next_stamp: u64,
+) -> Result[manifest.CutQueue, Error] waits {
+    let mut queue = manifest.CutQueue(
+        added: take added,
+        rewritten: list.new(),
+        drained: list.new(),
+        kills: list.new(),
+        folded: take folded,
+        moved: list.new(),
+        retiring: list.new(),
+    )
     let installed = disk_state(db).packs
     let budget = disk_state(db).options.free_budget
-    if budget == 0 || (page_layout.count(page_layout.image_of(manifest.pack_lists(
-        installed).deferred)) == 0 && list.len(queue.added) == 0) {
+    if budget == 0
+        || (
+            page_layout.count(page_layout.image_of(manifest.pack_lists(installed).deferred)) == 0
+                && list.len(queue.added) == 0
+        ) {
         return Ok(take queue)
     }
     let Some(requests) = pager_link else {
@@ -186,14 +328,27 @@ fn drain_cut(db: Db, pager_link: Option[View[Sender[pager.TieredPagerMessage]]],
     }
     let kept = list.len(queue.added)
     let drained = match failure_result_from_rep(history.recovered_tiered_inventory(
-        manifest.pack_locations(installed), cut_locator(db), db.accounting.checkpointed,
-        next_stamp)) {
+        manifest.pack_locations(installed),
+        cut_locator(db),
+        db.accounting.checkpointed,
+        next_stamp,
+    )) {
         Ok(paging) => {
-            let source = pager.TieredPageSource(pager: Some(channel.sender(requests)), direct: None,
-                packs: std.omap.snapshot(paging.packs), next_stamp: next_stamp, deadline: 0)
-            failure_result_from_rep(pager.drain_cut_queue(source, manifest.pack_lists(
-                installed).deferred, manifest.pack_lists(installed).deferred_next, mut queue,
-                moving, budget))
+            let source = pager.TieredPageSource(
+                pager: Some(channel.sender(requests)),
+                direct: None,
+                packs: std.omap.snapshot(paging.packs),
+                next_stamp: next_stamp,
+                deadline: 0,
+            )
+            failure_result_from_rep(pager.drain_cut_queue(
+                source,
+                manifest.pack_lists(installed).deferred,
+                manifest.pack_lists(installed).deferred_next,
+                mut queue,
+                moving,
+                budget,
+            ))
         },
         Error(take problem) => Error(take problem),
     }
@@ -216,8 +371,12 @@ fn drain_cut(db: Db, pager_link: Option[View[Sender[pager.TieredPagerMessage]]],
 // A cut can move a projector's pages without replacing the pin. Prepare
 // the same sealed roots for new Tx views before publishing the MANIFEST.
 // Pin add, drop and replacement already rebuild the tail bases at install.
-fn prepare_sealed_tail_bases(db: Db, delta: HolderDelta, staged: pager.TieredCutStage,
-    heads: u64) -> Result[pages.TailBases, Error] {
+fn prepare_sealed_tail_bases(
+    db: Db,
+    delta: HolderDelta,
+    staged: pager.TieredCutStage,
+    heads: u64,
+) -> Result[pages.TailBases, Error] {
     if pager.tiered_cut_stage_empty(staged) {
         return Ok(None)
     }
@@ -230,27 +389,45 @@ fn prepare_sealed_tail_bases(db: Db, delta: HolderDelta, staged: pager.TieredCut
         ReplacePin(_, _) => return Ok(None),
         _ => (),
     }
-    disk_allocation(scoped fn() -> Result[pages.TailBases, Error] {
-        let mut visit: (u64, List[pages.TailBase]) = (heads, list.new())
-        manifest.visit_cut_pins(cut_input(db, delta), mut visit, scoped fn(mut at: (u64, List[
-            pages.TailBase]), held: pages.Pin) -> Result[(), Error] {
-            if held.owner == ProjectorPin {
-                let roots = pages.share_roots(staged.roots[at.0])
-                list.push(mut at.1, pages.TailBase(name: clone(held.name), branch: held.branch,
-                    version: held.version, roots: take roots))
-            }
-            at.0 += 1
-            Ok(())
-        })?
-        let (_, take bases) = take visit
-        Ok(Some(arc.new(take bases)))
-    })
+    disk_allocation(
+        scoped fn() -> Result[pages.TailBases, Error] {
+            let mut visit: (u64, List[pages.TailBase]) = (heads, list.new())
+            manifest.visit_cut_pins(
+                cut_input(db, delta),
+                mut visit,
+                scoped fn(
+                    mut at: (u64, List[pages.TailBase]),
+                    held: pages.Pin,
+                ) -> Result[(), Error] {
+                    if held.owner == ProjectorPin {
+                        let roots = pages.share_roots(staged.roots[at.0])
+                        list.push(
+                            mut at.1,
+                            pages.TailBase(
+                                name: clone(held.name),
+                                branch: held.branch,
+                                version: held.version,
+                                roots: take roots,
+                            ),
+                        )
+                    }
+                    at.0 += 1
+                    Ok(())
+                },
+            )?
+            let (_, take bases) = take visit
+            Ok(Some(arc.new(take bases)))
+        },
+    )
 }
 
 // Step 5: each participant's Tiered images replace its Hot ones, in the
 // order `visit_cut_heads` and `visit_cut_pins` gave them to the stage.
-fn install_tiered_holders(mut db: Db, take holder_delta: HolderDelta,
-    take cut_stage: pager.TieredCutStage) -> HolderDelta {
+fn install_tiered_holders(
+    mut db: Db,
+    take holder_delta: HolderDelta,
+    take cut_stage: pager.TieredCutStage,
+) -> HolderDelta {
     let mut delta = take holder_delta
     if pager.tiered_cut_stage_empty(cut_stage) {
         return take delta
@@ -274,8 +451,11 @@ fn install_tiered_holders(mut db: Db, take holder_delta: HolderDelta,
                 continue
             }
         }
-        pages.install_sealed_collection(mut db.holders, slot, pager.take_sealed(mut sealed_roots,
-            mut at))
+        pages.install_sealed_collection(
+            mut db.holders,
+            slot,
+            pager.take_sealed(mut sealed_roots, mut at),
+        )
     }
     if let AddHead(mut added, _, _) = delta {
         added.roots.collections = pager.take_sealed(mut sealed_roots, mut at)
@@ -295,8 +475,13 @@ fn install_tiered_holders(mut db: Db, take holder_delta: HolderDelta,
         }
         if !inserted {
             if let AddPin(mut added) = delta {
-                if manifest.pin_order(added.name, added.owner, pages.holder_pins(
-                    db.holders)[slot].name, pages.holder_pins(db.holders)[slot].owner) == Less {
+                if manifest.pin_order(
+                    added.name,
+                    added.owner,
+                    pages.holder_pins(db.holders)[slot].name,
+                    pages.holder_pins(db.holders)[slot].owner,
+                )
+                    == Less {
                     added.roots.collections = pager.take_sealed(mut sealed_roots, mut at)
                     inserted = true
                 }
@@ -312,15 +497,20 @@ fn install_tiered_holders(mut db: Db, take holder_delta: HolderDelta,
     take delta
 }
 
-fn tiered_index_dirty_room(db: Db, roots: List[pages.Roots], freed: pager.TieredFreed) -> Result[(),
-    Error] {
+fn tiered_index_dirty_room(
+    db: Db,
+    roots: List[pages.Roots],
+    freed: pager.TieredFreed,
+) -> Result[(), Error] {
     let frames = failure_result_from_rep(pager.tiered_cut_frames(roots))?
     let state = disk_state(db)
     let dirty = pager.dirty_cut(state.tiered)
     let replaced = int.saturating_add(dirty.replaced_rows, list.len(freed.replaced))
     let dropped = int.saturating_add(list.len(dirty.dropped), list.len(freed.dropped))
-    let mut requested = int.saturating_add(int.saturating_mul(replaced, pager.REPLACED_ROW),
-        int.saturating_mul(dropped, pager.DROPPED_ROW))
+    let mut requested = int.saturating_add(
+        int.saturating_mul(replaced, pager.REPLACED_ROW),
+        int.saturating_mul(dropped, pager.DROPPED_ROW),
+    )
     for item in frames.pages {
         requested = int.saturating_add(requested, item.frame.size)
     }
@@ -330,9 +520,13 @@ fn tiered_index_dirty_room(db: Db, roots: List[pages.Roots], freed: pager.Tiered
     failure_result_from_rep(catalog.over_ceiling(requested, state.options.dirty_bytes))
 }
 
-fn queue_index_chunk_frees(freed: pager.TieredFreed, branch_id: u32, mut seen: Map[(u32, u64, u64),
-    ()], mut queued: List[manifest.DeferredFree], mut replaced: List[manifest.TieredDrainKill]) ->
-    Result[(), Error] {
+fn queue_index_chunk_frees(
+    freed: pager.TieredFreed,
+    branch_id: u32,
+    mut seen: Map[(u32, u64, u64), ()],
+    mut queued: List[manifest.DeferredFree],
+    mut replaced: List[manifest.TieredDrainKill],
+) -> Result[(), Error] {
     for frame in freed.replaced {
         failure_result_from_rep(types.capacity(list.try_reserve(mut replaced, 1)))?
         list.push(mut replaced, manifest.TieredDrainKill(branch_id: branch_id, frame: frame))
@@ -344,8 +538,10 @@ fn queue_index_chunk_frees(freed: pager.TieredFreed, branch_id: u32, mut seen: M
             failure_result_from_rep(types.capacity(map.try_reserve(mut seen, 1)))?
             map.insert(mut seen, key, ())
             failure_result_from_rep(types.capacity(list.try_reserve(mut queued, 1)))?
-            list.push(mut queued, manifest.DeferredFree(branch_id: branch_id, target: clone(
-                target)))
+            list.push(
+                mut queued,
+                manifest.DeferredFree(branch_id: branch_id, target: clone(target)),
+            )
         }
     }
     Ok(())

@@ -4,10 +4,15 @@ pub opaque scoped type Ctx {
     random: Random,
     invoke: scoped[view] fn(take CallWant) -> Outcome waits,
     invoke_unrecovered: scoped[view] fn(take Bytes, take Bytes, u32) -> Outcome waits,
-    read: scoped[view] fn(std.http.Responder, take Bytes, take Bytes) -> Result[std.http.Outcome,
-        std.http.HandlerError] waits,
-    subscribe: scoped[view] fn(take Bytes, take Bytes) -> Result[std.http.Outcome,
-        std.http.HandlerError] waits,
+    read: scoped[view] fn(
+        std.http.Responder,
+        take Bytes,
+        take Bytes,
+    ) -> Result[std.http.Outcome, std.http.HandlerError] waits,
+    subscribe: scoped[view] fn(
+        take Bytes,
+        take Bytes,
+    ) -> Result[std.http.Outcome, std.http.HandlerError] waits,
 }
 
 /// Handler callback for a managed HTTP route.
@@ -16,11 +21,26 @@ pub opaque scoped type Ctx {
 /// - `WithApp`: explicitly opts in to also receive a read-only view of `PlaceHttp.app`'s
 ///   per-connection state `A` (carrying caller-supplied host capabilities such as `Net` or
 ///   `Secret`) alongside `Ctx`.
-pub type HttpHandler[A: send]: shareable + send =
-    Scoped(fn(std.http.Request, Region, mut std.http.Responder, Ctx) -> Result[std.http.Outcome,
-        std.http.HandlerError] waits)
-    | WithApp(fn(std.http.Request, Region, mut std.http.Responder, Ctx, A) -> Result[
-        std.http.Outcome, std.http.HandlerError] waits)
+pub type HttpHandler[
+    A: send,
+]: shareable + send =
+    Scoped(
+        fn(
+            std.http.Request,
+            Region,
+            mut std.http.Responder,
+            Ctx,
+        ) -> Result[std.http.Outcome, std.http.HandlerError] waits,
+    )
+    | WithApp(
+        fn(
+            std.http.Request,
+            Region,
+            mut std.http.Responder,
+            Ctx,
+            A,
+        ) -> Result[std.http.Outcome, std.http.HandlerError] waits,
+    )
 
 /// Registers a handler with explicit entry keys and request bounds.
 /// Reads name Query entries. Subscriptions can also name Event entries.
@@ -60,18 +80,29 @@ pub fn context_call(context: Ctx, take want: CallWant) -> Outcome waits {
     (context.invoke)(take want)
 }
 
-pub fn context_call_unrecovered(context: Ctx, take key: Bytes, take arg: Bytes, deadline_ms: u32) ->
-    Outcome waits {
+pub fn context_call_unrecovered(
+    context: Ctx,
+    take key: Bytes,
+    take arg: Bytes,
+    deadline_ms: u32,
+) -> Outcome waits {
     (context.invoke_unrecovered)(take key, take arg, deadline_ms)
 }
 
-pub fn context_read(context: Ctx, resp: std.http.Responder, take key: Bytes, take arg: Bytes) ->
-    Result[std.http.Outcome, std.http.HandlerError] waits {
+pub fn context_read(
+    context: Ctx,
+    resp: std.http.Responder,
+    take key: Bytes,
+    take arg: Bytes,
+) -> Result[std.http.Outcome, std.http.HandlerError] waits {
     (context.read)(resp, take key, take arg)
 }
 
-pub fn context_subscribe(context: Ctx, take key: Bytes, take arg: Bytes) -> Result[std.http.Outcome,
-    std.http.HandlerError] waits {
+pub fn context_subscribe(
+    context: Ctx,
+    take key: Bytes,
+    take arg: Bytes,
+) -> Result[std.http.Outcome, std.http.HandlerError] waits {
     (context.subscribe)(take key, take arg)
 }
 
@@ -91,8 +122,11 @@ fn http_query_index(queries: List[HttpQueryPlan], key: Bytes) -> Option[u64] {
     None
 }
 
-fn add_http_query(mut queries: List[HttpQueryPlan], key: Bytes, entry: Exported) -> Result[u64,
-    BindCheck] {
+fn add_http_query(
+    mut queries: List[HttpQueryPlan],
+    key: Bytes,
+    entry: Exported,
+) -> Result[u64, BindCheck] {
     if let Some(index) = http_query_index(queries, key) {
         return Ok(index)
     }
@@ -108,18 +142,31 @@ fn add_http_query(mut queries: List[HttpQueryPlan], key: Bytes, entry: Exported)
         std.json.push_quoted(mut name, row.name)
         let row_key = bind_shape(row.key_json)?
         let value = bind_shape(row.value)?
-        list.push(mut projections,
-            HttpSlotPlan(name: take name, key: arc.new(take row_key), value: arc.new(take value)))
+        list.push(
+            mut projections,
+            HttpSlotPlan(name: take name, key: arc.new(take row_key), value: arc.new(take value)),
+        )
     }
     let index = list.len(queries)
-    list.push(mut queries, HttpQueryPlan(key: std.http.copy_bytes(key), output: arc.new(
-        take output), projections: arc.new(take projections), event: take payload_plan))
+    list.push(
+        mut queries,
+        HttpQueryPlan(
+            key: std.http.copy_bytes(key),
+            output: arc.new(take output),
+            projections: arc.new(take projections),
+            event: take payload_plan,
+        ),
+    )
     Ok(index)
 }
 
-fn add_http_handler[G: send, H: shareable + inert + send, A: send](mut builder: std.router.Builder[
-    HttpConnection[G, H, A]], mut plan: HttpRoutes, mut callbacks: List[HttpHandler[A]],
-    registered: Registry[G, H], take route: HttpHandlerRoute[A]) -> Result[(), BindError] {
+fn add_http_handler[G: send, H: shareable + inert + send, A: send](
+    mut builder: std.router.Builder[HttpConnection[G, H, A]],
+    mut plan: HttpRoutes,
+    mut callbacks: List[HttpHandler[A]],
+    registered: Registry[G, H],
+    take route: HttpHandlerRoute[A],
+) -> Result[(), BindError] {
     let invalid = scoped fn(take check: BindCheck) -> BindError {
         BindError(op: string.from(route.path), check: take check)
     }
@@ -136,12 +183,12 @@ fn add_http_handler[G: send, H: shareable + inert + send, A: send](mut builder: 
         }
     }
     for key in route.reads {
-        add_handler_query(mut plan.queries, registered, key, false) ?=> |take check| invalid(
-            take check)
+        add_handler_query(mut plan.queries, registered, key, false)
+            ?=> |take check| invalid(take check)
     }
     for key in route.subscriptions {
-        add_handler_query(mut plan.queries, registered, key, true) ?=> |take check| invalid(
-            take check)
+        add_handler_query(mut plan.queries, registered, key, true)
+            ?=> |take check| invalid(take check)
     }
     let tag = list.len(plan.operations) + list.len(plan.handlers) + 1u64
     let mut entry: std.router.Route[HttpConnection[G, H, A]] = std.router.raw(http_managed_handler)
@@ -150,24 +197,56 @@ fn add_http_handler[G: send, H: shareable + inert + send, A: send](mut builder: 
     entry.stream_bytes = route.stream_bytes
     if list.len(route.subscriptions) != 0u64 {
         // A rendered subscription also reserves its renderer's allowance.
-        entry.stream_bytes = Some(int.saturating_add(order.max(plan.managed_stream_bytes,
-            match route.stream_bytes {
-            Some(n) => n,
-            None => 0u64
-        }), http_render_allowance(route.renderer)))
+        entry
+            .stream_bytes = Some(int.saturating_add(
+            order.max(
+                plan.managed_stream_bytes,
+                match route.stream_bytes {
+                    Some(n) => n,
+                    None => 0u64
+                },
+            ),
+            http_render_allowance(route.renderer),
+        ))
     }
-    std.router.add_with_finish(mut builder, route.method, route.path, tag, take entry,
-        Some(http_read_finished)) ?=> |_| invalid(Route)
-    let HttpHandlerRoute(handler, calls: take calls, reads: take reads, subscriptions: take subs,
-        renderer: take renderer, arg_max, ..) = take route
-    list.push(mut plan.handlers, HttpHandlerPlan(calls: take calls, reads: take reads,
-        subscriptions: take subs, renderer: take renderer, arg_max))
+    std.router.add_with_finish(
+        mut builder,
+        route.method,
+        route.path,
+        tag,
+        take entry,
+        Some(http_read_finished),
+    )
+        ?=> |_| invalid(Route)
+    let HttpHandlerRoute(
+        handler,
+        calls: take calls,
+        reads: take reads,
+        subscriptions: take subs,
+        renderer: take renderer,
+        arg_max,
+        ..,
+    ) = take route
+    list.push(
+        mut plan.handlers,
+        HttpHandlerPlan(
+            calls: take calls,
+            reads: take reads,
+            subscriptions: take subs,
+            renderer: take renderer,
+            arg_max,
+        ),
+    )
     list.push(mut callbacks, handler)
     Ok(())
 }
 
-fn add_handler_query[G: send, H: shareable + inert + send](mut queries: List[HttpQueryPlan],
-    registered: Registry[G, H], key: Bytes, stream: bool) -> Result[(), BindCheck] {
+fn add_handler_query[G: send, H: shareable + inert + send](
+    mut queries: List[HttpQueryPlan],
+    registered: Registry[G, H],
+    key: Bytes,
+    stream: bool,
+) -> Result[(), BindCheck] {
     let index = find_binding_entry(registered.t.exported, key) ?=> |_| NoEntry
     let entry = view registered.t.exported[index]
     if entry.described.kind != Query && !(stream && entry.described.kind == Event) {
@@ -178,39 +257,53 @@ fn add_handler_query[G: send, H: shareable + inert + send](mut queries: List[Htt
     Ok(())
 }
 
-fn http_managed_handler[G: send, H: shareable + inert + send, A: send](req: std.http.Request,
-    scratch: Region, mut resp: std.http.Responder, state: HttpConnection[G, H, A]) -> Result[
-    std.http.Outcome, std.http.HandlerError] waits {
+fn http_managed_handler[G: send, H: shareable + inert + send, A: send](
+    req: std.http.Request,
+    scratch: Region,
+    mut resp: std.http.Responder,
+    state: HttpConnection[G, H, A],
+) -> Result[std.http.Outcome, std.http.HandlerError] waits {
     let handler_index = std.http.route_tag(req) - list.len(state.routes.operations) - 1u64
     let route = view state.routes.handlers[handler_index]
     let deadline = std.http.handler_deadline(req)
     if !reserve_http_session(state.sessions, state.clock, deadline) {
         return Ok(Reply(http_reply(503u16, "", false, None, false)?))
     }
-    let context = match bind_http(state.wire, http_credential(req), list.new(), state.random,
-        state.clock, state.tasks, deadline, state.budget, route.arg_max) {
+    let context = match bind_http(
+        state.wire,
+        http_credential(req),
+        list.new(),
+        state.random,
+        state.clock,
+        state.tasks,
+        deadline,
+        state.budget,
+        route.arg_max,
+    ) {
         Ok(take identity) => take identity,
-        Error(take problem) => return Ok(
-            Reply(http_binding_error(req, false, take problem, state.routes.policy)?)),
+        Error(
+            take problem,
+        ) => return Ok(Reply(http_binding_error(req, false, take problem, state.routes.policy)?)),
     }
     let work = match open_http_session(state.sessions, context.caller, state.clock, deadline) {
         Ok(take tag) => take tag,
         Error(status) => return Ok(Reply(http_reply(status, "", false, None, false)?)),
     }
-    if std.stream_watch.revoked(context.guard, state.clock) || std.stream.auth_lapsed(state.clock,
-        context.expires_at_ms) {
+    if std.stream_watch.revoked(context.guard, state.clock)
+        || std.stream.auth_lapsed(state.clock, context.expires_at_ms) {
         if let Some(link) = view state.sessions {
             end_http_session(link, AuthExpired)
         }
         return Ok(Reply(http_reply(401u16, "", false, None, false)?))
     }
-    let invoke: scoped[view] fn(take CallWant) -> Outcome waits = fn(take want: CallWant) ->
-        Outcome waits {
+    let invoke: scoped[view] fn(
+        take CallWant,
+    ) -> Outcome waits = fn(take want: CallWant) -> Outcome waits {
         if !list.contains(route.calls, want.key) {
             return Refused(NotAllowed)
         }
-        if std.stream_watch.revoked(context.guard, state.clock) || std.stream.auth_lapsed(
-            state.clock, context.expires_at_ms) {
+        if std.stream_watch.revoked(context.guard, state.clock)
+            || std.stream.auth_lapsed(state.clock, context.expires_at_ms) {
             return Refused(NotAllowed)
         }
         let is_compute = match registered_adapter(state.registered, want.key) {
@@ -220,8 +313,13 @@ fn http_managed_handler[G: send, H: shareable + inert + send, A: send](req: std.
         if !is_compute && entry_recovery(state.registered, want.key) != Some(Recovered) {
             return Refused(NotAllowed)
         }
-        let validated = match validate_admitted_call(state.registered, context, want.key, want.arg,
-            int.widen(want.deadline_ms)) {
+        let validated = match validate_admitted_call(
+            state.registered,
+            context,
+            want.key,
+            want.arg,
+            int.widen(want.deadline_ms),
+        ) {
             Ok(end) => end,
             Error(take why) => return Refused(take why),
         }
@@ -243,13 +341,16 @@ fn http_managed_handler[G: send, H: shareable + inert + send, A: send](req: std.
             Unanswered(_) => InDoubt,
         }
     }
-    let invoke_unrecovered: scoped[view] fn(take Bytes, take Bytes, u32) -> Outcome waits = fn(
-        take key: Bytes, take arg: Bytes, deadline_ms: u32) -> Outcome waits {
+    let invoke_unrecovered: scoped[view] fn(
+        take Bytes,
+        take Bytes,
+        u32,
+    ) -> Outcome waits = fn(take key: Bytes, take arg: Bytes, deadline_ms: u32) -> Outcome waits {
         if !list.contains(route.calls, key) {
             return Refused(NotAllowed)
         }
-        if std.stream_watch.revoked(context.guard, state.clock) || std.stream.auth_lapsed(
-            state.clock, context.expires_at_ms) {
+        if std.stream_watch.revoked(context.guard, state.clock)
+            || std.stream.auth_lapsed(state.clock, context.expires_at_ms) {
             return Refused(NotAllowed)
         }
         let allowed = match registered_adapter(state.registered, key) {
@@ -263,8 +364,13 @@ fn http_managed_handler[G: send, H: shareable + inert + send, A: send](req: std.
         if !allowed {
             return Refused(NotAllowed)
         }
-        let validated = match validate_admitted_call(state.registered, context, key, arg,
-            int.widen(deadline_ms)) {
+        let validated = match validate_admitted_call(
+            state.registered,
+            context,
+            key,
+            arg,
+            int.widen(deadline_ms),
+        ) {
             Ok(end) => end,
             Error(take why) => return Refused(take why),
         }
@@ -285,9 +391,18 @@ fn http_managed_handler[G: send, H: shareable + inert + send, A: send](req: std.
             Unanswered(_) => InDoubt,
         }
     }
-    let read: scoped[view] fn(std.http.Responder, take Bytes, take Bytes) -> Result[
-        std.http.Outcome, std.http.HandlerError] waits = fn(reply: std.http.Responder,
-        take key: Bytes, take arg: Bytes) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+    let read: scoped[view] fn(
+        std.http.Responder,
+        take Bytes,
+        take Bytes,
+    ) -> Result[
+        std.http.Outcome,
+        std.http.HandlerError,
+    ] waits = fn(
+        reply: std.http.Responder,
+        take key: Bytes,
+        take arg: Bytes,
+    ) -> Result[std.http.Outcome, std.http.HandlerError] waits {
         let retry_s = state.routes.policy.refusal_retry_s
         if !list.contains(route.reads, key) {
             return Ok(Reply(http_refusal(NotAllowed, retry_s)?))
@@ -299,12 +414,29 @@ fn http_managed_handler[G: send, H: shareable + inert + send, A: send](req: std.
         if let Error(take why) = http_context_query(state, context, key, arg, deadline) {
             return Ok(Reply(http_refusal(take why, retry_s)?))
         }
-        Ok(Reply(http_bound_read(req, reply, state, state.routes.queries[index], context, take key,
-            take arg, at_least)?))
+        Ok(Reply(
+            http_bound_read(
+                req,
+                reply,
+                state,
+                state.routes.queries[index],
+                context,
+                take key,
+                take arg,
+                at_least,
+            )?,
+        ))
     }
-    let subscribe: scoped[view] fn(take Bytes, take Bytes) -> Result[std.http.Outcome,
-        std.http.HandlerError] waits = fn(take key: Bytes, take arg: Bytes) -> Result[
-        std.http.Outcome, std.http.HandlerError] waits {
+    let subscribe: scoped[view] fn(
+        take Bytes,
+        take Bytes,
+    ) -> Result[
+        std.http.Outcome,
+        std.http.HandlerError,
+    ] waits = fn(
+        take key: Bytes,
+        take arg: Bytes,
+    ) -> Result[std.http.Outcome, std.http.HandlerError] waits {
         let retry_s = state.routes.policy.refusal_retry_s
         if !list.contains(route.subscriptions, key) {
             return Ok(Reply(http_refusal(NotAllowed, retry_s)?))
@@ -320,12 +452,26 @@ fn http_managed_handler[G: send, H: shareable + inert + send, A: send](req: std.
         if let Error(take why) = http_context_query(state, context, key, arg, deadline) {
             return Ok(Reply(http_refusal(take why, retry_s)?))
         }
-        Ok(Stream(http_bound_query_stream(req, context, index + 1u64,
-            http_render_allowance(route.renderer), take key, take arg,
-            std.order.max(at_least, resumed))?))
+        Ok(Stream(
+            http_bound_query_stream(
+                req,
+                context,
+                index + 1u64,
+                http_render_allowance(route.renderer),
+                take key,
+                take arg,
+                std.order.max(at_least, resumed),
+            )?,
+        ))
     }
-    let access = Ctx(caller: view context.caller, random: state.random, invoke, invoke_unrecovered,
-        read, subscribe)
+    let access = Ctx(
+        caller: view context.caller,
+        random: state.random,
+        invoke,
+        invoke_unrecovered,
+        read,
+        subscribe,
+    )
     let Some(callbacks) = view state.managed else {
         fail("managed HTTP handler table was not installed")
     }
@@ -335,13 +481,18 @@ fn http_managed_handler[G: send, H: shareable + inert + send, A: send](req: std.
     }
 }
 
-fn http_context_query[G: send, H: shareable + inert + send, A: send](state: HttpConnection[G, H, A],
-    context: Admitted, key: Bytes, arg: Bytes, deadline: u64) -> Result[(), Refusal] waits {
+fn http_context_query[G: send, H: shareable + inert + send, A: send](
+    state: HttpConnection[G, H, A],
+    context: Admitted,
+    key: Bytes,
+    arg: Bytes,
+    deadline: u64,
+) -> Result[(), Refusal] waits {
     if host.mono_ns(state.clock) >= deadline {
         return Error(Deadline)
     }
-    if std.stream_watch.revoked(context.guard, state.clock) || std.stream.auth_lapsed(state.clock,
-        context.expires_at_ms) {
+    if std.stream_watch.revoked(context.guard, state.clock)
+        || std.stream.auth_lapsed(state.clock, context.expires_at_ms) {
         return Error(NotAllowed)
     }
     let _ = validate_admitted_call(state.registered, context, key, arg, 18446744073709551615u64)?

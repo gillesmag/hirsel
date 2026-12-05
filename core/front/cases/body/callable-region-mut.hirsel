@@ -26,10 +26,12 @@ fn item() -> u64 {
 }
 
 fn literal() -> u64 {
-    invoke(fn(mut r: Region) -> u64 {
-        let s = result.unwrap(make_stamp(r, 11));
-        s.n
-    })
+    invoke(
+        fn(mut r: Region) -> u64 {
+            let s = result.unwrap(make_stamp(r, 11));
+            s.n
+        },
+    )
 }
 
 pub fn main() -> Result[(), Exit] {
@@ -41,9 +43,13 @@ pub fn main() -> Result[(), Exit] {
 }
 
 fn make_stamp(r: Region, n: u64) -> Result[Stamp in r, Capacity] {
-    match build_in(r, bytes 8, fn(mut d: Dest[Stamp]) -> Result[Child[Stamp], BuildError] {
-        dest.put(mut d, Stamp(n: n))
-    }) {
+    match build_in(
+        r,
+        bytes 8,
+        fn(mut d: Dest[Stamp]) -> Result[Child[Stamp], BuildError] {
+            dest.put(mut d, Stamp(n: n))
+        },
+    ) {
         Ok(take built) => Ok(finish(take built)),
         Error(Overflow) => fail("fixed document size"),
     }

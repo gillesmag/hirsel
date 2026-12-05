@@ -1,5 +1,5 @@
 // RFC 3174 SHA-1 for protocols that require it.
-const INITIAL: Inline[u32, 5] =[0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0]
+const INITIAL: Inline[u32, 5] = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0]
 
 /// RFC 3174 SHA-1 digest, twenty bytes in network order. O(n). Allocates nothing.
 /// Ex: `sha1.hash(string.as_bytes("abc"))`.
@@ -96,7 +96,7 @@ pub fn finish(s: Sha1) -> Inline[u8, 20] noalloc {
         tail[56 + i] = int.truncate(bits >> ((7 - i) * 8))
     }
     sha1.block(mut h, tail)
-    let mut out: Inline[u8, 20] =[0; 20]
+    let mut out: Inline[u8, 20] = [0; 20]
     for i in 0u64 .. 20u64 {
         let shift: u32 = int.narrow(24 - (i % 4) * 8)
         out[i] = int.truncate(h[i / 4] >> shift)

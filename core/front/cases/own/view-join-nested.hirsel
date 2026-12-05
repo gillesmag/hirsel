@@ -68,56 +68,64 @@ fn arg_direct(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    id_of('outer: loop {
-        loop {
-            if k == 1 {
-                break 'outer view a
+    id_of(
+        'outer: loop {
+            loop {
+                if k == 1 {
+                    break 'outer view a
+                }
+                break 'outer view b
             }
-            break 'outer view b
-        }
-    })
+        },
+    )
 }
 
 fn arg_temp(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    id_of('outer: loop {
-        loop {
-            if k == 1 {
-                break 'outer me(mk(3))
+    id_of(
+        'outer: loop {
+            loop {
+                if k == 1 {
+                    break 'outer me(mk(3))
+                }
+                break 'outer me(mk(4))
             }
-            break 'outer me(mk(4))
-        }
-    })
+        },
+    )
 }
 
 fn arg_local(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    id_of('outer: loop {
-        loop {
-            if k == 1 {
-                break 'outer me(a)
+    id_of(
+        'outer: loop {
+            loop {
+                if k == 1 {
+                    break 'outer me(a)
+                }
+                break 'outer me(b)
             }
-            break 'outer me(b)
-        }
-    })
+        },
+    )
 }
 
 fn arg_bytes(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    last_byte('outer: loop {
-        loop {
-            if k == 1 {
-                break 'outer string.as_bytes(made("abc"))
+    last_byte(
+        'outer: loop {
+            loop {
+                if k == 1 {
+                    break 'outer string.as_bytes(made("abc"))
+                }
+                break 'outer string.as_bytes(made("abcde"))
             }
-            break 'outer string.as_bytes(made("abcde"))
-        }
-    })
+        },
+    )
 }
 
 fn let_temp(c: u64) -> u64 {
@@ -139,28 +147,33 @@ fn field(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    ('outer: loop {
-        loop {
-            if k == 1 {
-                break 'outer view a
+    (
+        'outer: loop {
+            loop {
+                if k == 1 {
+                    break 'outer view a
+                }
+                break 'outer me(mk(4))
             }
-            break 'outer me(mk(4))
         }
-    }).id
+    )
+        .id
 }
 
 fn holder(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    let h = Holder(m: 'outer: loop {
-        loop {
-            if k == 1 {
-                break 'outer view a
+    let h = Holder(
+        m: 'outer: loop {
+            loop {
+                if k == 1 {
+                    break 'outer view a
+                }
+                break 'outer me(mk(4))
             }
-            break 'outer me(mk(4))
-        }
-    })
+        },
+    )
     id_of(h.m)
 }
 
@@ -168,21 +181,24 @@ fn two(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    both('outer: loop {
-        loop {
-            if k == 1 {
-                break 'outer view a
+    both(
+        'outer: loop {
+            loop {
+                if k == 1 {
+                    break 'outer view a
+                }
+                break 'outer me(mk(4))
             }
-            break 'outer me(mk(4))
-        }
-    }, 'outer: loop {
-        loop {
-            if k == 1 {
-                break 'outer me(mk(3))
+        },
+        'outer: loop {
+            loop {
+                if k == 1 {
+                    break 'outer me(mk(3))
+                }
+                break 'outer view b
             }
-            break 'outer view b
-        }
-    })
+        },
+    )
 }
 
 fn option(c: u64) -> u64 {

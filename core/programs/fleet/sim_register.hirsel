@@ -6,11 +6,17 @@ type MockRegister {
 
 fn mock_register_genesis() -> MockRegister {
     let h1 = fleet_kernel.move_kernel.id16_from_u64(1)
-    let orig = fleet_kernel.move_kernel.OriginFrame(epoch: 1,
-        attempt: fleet_kernel.move_kernel.id16_zero(), class: Adopt, permit_epoch: 0,
-        permit_attempt: fleet_kernel.move_kernel.id16_zero())
-    let head = fleet_kernel.move_kernel.HeadView(pair: fleet_kernel.move_kernel.HeadPair(epoch: 1,
-        holder: h1), origin: Some(orig))
+    let orig = fleet_kernel.move_kernel.OriginFrame(
+        epoch: 1,
+        attempt: fleet_kernel.move_kernel.id16_zero(),
+        class: Adopt,
+        permit_epoch: 0,
+        permit_attempt: fleet_kernel.move_kernel.id16_zero(),
+    )
+    let head = fleet_kernel.move_kernel.HeadView(
+        pair: fleet_kernel.move_kernel.HeadPair(epoch: 1, holder: h1),
+        origin: Some(orig),
+    )
     let mut holders: Map[u64, fleet_kernel.move_kernel.Id16] = map.new()
     map.insert(mut holders, 1u64, h1)
     MockRegister(head: head, next_holder: 2, epoch_holders: take holders)
@@ -18,8 +24,10 @@ fn mock_register_genesis() -> MockRegister {
 
 // Simulates an objects@1 head CAS with ClaimAuth precondition checked before any write.
 // Always draws a fresh unique holder per physical open (FLT-2).
-fn mock_cas(mut reg: MockRegister, auth: fleet_kernel.move_kernel.ClaimAuth) -> Result[
-    fleet_kernel.move_kernel.HeadView, fleet_kernel.move_kernel.HeadPair] {
+fn mock_cas(
+    mut reg: MockRegister,
+    auth: fleet_kernel.move_kernel.ClaimAuth,
+) -> Result[fleet_kernel.move_kernel.HeadView, fleet_kernel.move_kernel.HeadPair] {
     let Some(expected) = auth.expect else {
         fail("fleet law: non-genesis automatic open must carry expect pair")
     }
@@ -29,10 +37,16 @@ fn mock_cas(mut reg: MockRegister, auth: fleet_kernel.move_kernel.ClaimAuth) -> 
     let fresh_holder = fleet_kernel.move_kernel.id16_from_u64(reg.next_holder)
     reg.next_holder += 1
     let new_epoch = reg.head.pair.epoch + 1
-    let next_orig = fleet_kernel.move_kernel.next_origin(reg.head.origin, new_epoch, auth.attempt,
-        auth.class)
-    let next_head = fleet_kernel.move_kernel.HeadView(pair: fleet_kernel.move_kernel.HeadPair(
-        epoch: new_epoch, holder: fresh_holder), origin: Some(next_orig))
+    let next_orig = fleet_kernel.move_kernel.next_origin(
+        reg.head.origin,
+        new_epoch,
+        auth.attempt,
+        auth.class,
+    )
+    let next_head = fleet_kernel.move_kernel.HeadView(
+        pair: fleet_kernel.move_kernel.HeadPair(epoch: new_epoch, holder: fresh_holder),
+        origin: Some(next_orig),
+    )
     if map.contains(reg.epoch_holders, new_epoch) {
         fail("fleet law: duplicate holder installed at same epoch")
     }
@@ -41,8 +55,9 @@ fn mock_cas(mut reg: MockRegister, auth: fleet_kernel.move_kernel.ClaimAuth) -> 
     Ok(next_head)
 }
 
-fn find_issued_claim(actions: List[fleet_kernel.move_kernel.Action]) -> Option[
-    fleet_kernel.move_kernel.ClaimAuth] {
+fn find_issued_claim(
+    actions: List[fleet_kernel.move_kernel.Action],
+) -> Option[fleet_kernel.move_kernel.ClaimAuth] {
     for act in actions {
         if let EmitOutbox(entry) = act {
             if let IssueClaim(_, _, _, auth) = entry.cmd {

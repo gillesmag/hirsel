@@ -69,8 +69,11 @@ fn block_temporary() -> u64 {
 }
 
 pub fn main() -> Result[(), Exit] {
-    if checked() == 27u64 && aggregate() == 34u64 && temporary() == 11u64 && passed_temporary() ==
-        6u64 && block_temporary() == 11u64 {
+    if checked() == 27u64
+        && aggregate() == 34u64
+        && temporary() == 11u64
+        && passed_temporary() == 6u64
+        && block_temporary() == 11u64 {
         Ok(())
     } else {
         Error(Exit(status: 1))

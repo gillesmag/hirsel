@@ -10,25 +10,46 @@ type ReplicationWriter {
     buffers: history.HistoryBuffers
 }
 
-fn replication_writer(tasks: Tasks, r: Random, sim: s3.bucket.Bucket, seed: u64, expected: Option[
-    StoreId]) -> Result[ReplicationWriter, Error] waits {
+fn replication_writer(
+    tasks: Tasks,
+    r: Random,
+    sim: s3.bucket.Bucket,
+    seed: u64,
+    expected: Option[StoreId],
+) -> Result[ReplicationWriter, Error] waits {
     let client = bucket_law_client_lanes(sim, tasks, "spare.test", seed, true, 1)?
     let authority = failure_result_from_rep(history.history_config_bytes(
-        history.object_history_config(s3.bucket_config(client), "bucket")))?
+        history.object_history_config(s3.bucket_config(client), "bucket"),
+    ))?
     let mut source = history.history_reader(take client, 0)
     let mut buffers = failure_result_from_rep(history.history_buffers(1024))?
-    let mut options = result.unwrap(bind_settings(Bucket(bucket_law_lanes(1)), 2147483648u64,
-        default_settings()))
+    let mut options = result
+        .unwrap(bind_settings(Bucket(bucket_law_lanes(1)), 2147483648u64, default_settings()))
     options.create = match expected {
         Some(_) => false,
         None => true,
     }
     options.expect = expected
     options.claim_auth = Some(bucket_law_adopt_auth())
-    let (take register, take replay) = history_open_register(mut source, sim.time, r, options,
-        "bucket", mut buffers, BUCKET_LAW_OP_MS)?
-    Ok(ReplicationWriter(source: take source, register: take register, replay: take replay,
-        authority: take authority, buffers: take buffers))
+    let (
+        take register,
+        take replay,
+    ) = history_open_register(
+        mut source,
+        sim.time,
+        r,
+        options,
+        "bucket",
+        mut buffers,
+        BUCKET_LAW_OP_MS,
+    )?
+    Ok(ReplicationWriter(
+        source: take source,
+        register: take register,
+        replay: take replay,
+        authority: take authority,
+        buffers: take buffers,
+    ))
 }
 
 fn replication_key(n: u64) -> Bytes {
@@ -49,23 +70,38 @@ fn replication_stream_row(mut raw: Bytes, key: u64, value: u64) {
     list.push(mut raw, 0u8)
 }
 
-fn replication_packet(mut raw: Bytes, head: history.HistoryHead, entry_version: u64, value: u64) ->
-    Result[(), Error] {
-    let ctx = format.DiskContext(store: head.store, role: 2, seq: failure_result_from_rep(
-        history.history_next_id(head.entry.seq))?)
-    failure_result_from_rep(history.history_packet_header(mut raw, ctx, head.pair.epoch,
-        head.authority_kind, head.entry))?
+fn replication_packet(
+    mut raw: Bytes,
+    head: history.HistoryHead,
+    entry_version: u64,
+    value: u64,
+) -> Result[(), Error] {
+    let ctx = format.DiskContext(
+        store: head.store,
+        role: 2,
+        seq: failure_result_from_rep(history.history_next_id(head.entry.seq))?,
+    )
+    failure_result_from_rep(history.history_packet_header(
+        mut raw,
+        ctx,
+        head.pair.epoch,
+        head.authority_kind,
+        head.entry,
+    ))?
     list.fill(mut raw, 16, 0u8)
     list.put_word_le(mut raw, 0u32)
     list.put_word_le(mut raw, entry_version)
     list.put_word_le(mut raw, 0u64)
     list.push(mut raw, 1u8)
     list.push(mut raw, 1u8)
-    list.put_word_le(mut raw, if entry_version == 1 {
-        2u32
-    } else {
-        3u32
-    })
+    list.put_word_le(
+        mut raw,
+        if entry_version == 1 {
+            2u32
+        } else {
+            3u32
+        },
+    )
     replication_stream_row(mut raw, entry_version, value)
     if entry_version > 1 {
         replication_stream_row(mut raw, 128 + entry_version - 1, 0)
@@ -74,28 +110,61 @@ fn replication_packet(mut raw: Bytes, head: history.HistoryHead, entry_version: 
     failure_result_from_rep(types.capacity(format.history_seal(mut raw, ctx, 112, 0x0011)))
 }
 
-fn replication_advance(mut writer: ReplicationWriter, entry_version: u64, value: u64) -> Result[(),
-    Error] waits {
-    replication_packet(mut writer.buffers.packet, history.register_head(writer.register),
-        entry_version, value)?
+fn replication_advance(
+    mut writer: ReplicationWriter,
+    entry_version: u64,
+    value: u64,
+) -> Result[(), Error] waits {
+    replication_packet(
+        mut writer.buffers.packet,
+        history.register_head(writer.register),
+        entry_version,
+        value,
+    )?
     let due = s3.deadline_after_ms(writer.source.client, BUCKET_LAW_OP_MS)
-    let verdict = failure_result_from_rep(history.history_register_advance(mut writer.source.client,
-        mut writer.register, writer.authority, mut writer.buffers, due))?
+    let verdict = failure_result_from_rep(history.history_register_advance(
+        mut writer.source.client,
+        mut writer.register,
+        writer.authority,
+        mut writer.buffers,
+        due,
+    ))?
     let HistoryApplied(_) = verdict else {
         return Error(Undecided)
     }
     let head = history.register_head(writer.register)
-    history_apply_entry(writer.source.direct_floor, mut writer.source.client, due,
-        history.history_key("e-", head.entry), store_key_from_rep(head.store), head.entry,
-        writer.buffers.packet, mut writer.replay, Some(1048576))
+    history_apply_entry(
+        writer.source.direct_floor,
+        mut writer.source.client,
+        due,
+        history.history_key("e-", head.entry),
+        store_key_from_rep(head.store),
+        head.entry,
+        writer.buffers.packet,
+        mut writer.replay,
+        Some(1048576),
+    )
 }
 
-fn replication_open_follower(mut ids: Followers, tasks: Tasks, owner: FollowerOwner,
-    plan: FollowerPlan, sim: s3.bucket.Bucket, host_name: String, seed: u64, store: StoreId,
-    op_ms: u64) -> Result[Follower, Error] waits {
+fn replication_open_follower(
+    mut ids: Followers,
+    tasks: Tasks,
+    owner: FollowerOwner,
+    plan: FollowerPlan,
+    sim: s3.bucket.Bucket,
+    host_name: String,
+    seed: u64,
+    store: StoreId,
+    op_ms: u64,
+) -> Result[Follower, Error] waits {
     let client = bucket_law_client_lanes(sim, tasks, host_name, seed, true, 1)?
-    follower(mut ids, follower_slot(owner, plan)?, object_authority(take client, "bucket", op_ms),
-        sim.time, Some(store))
+    follower(
+        mut ids,
+        follower_slot(owner, plan)?,
+        object_authority(take client, "bucket", op_ms),
+        sim.time,
+        Some(store),
+    )
 }
 
 fn replication_mix(previous: Inline[u8, 32], entry_version: u64, value: u64) -> Inline[u8, 32] {
@@ -117,8 +186,13 @@ fn replication_failure(node: String, seed: u64, entry_version: u64, cause: Strin
 // The reference hashes come from the proposed GROUP payloads after the
 // register confirms them. Each node's hashes come from its applied rows.
 // Recompute every prefix so a cold capture cannot inherit an old digest.
-fn replication_check(node: String, seed: u64, tip: pages.Tip, held: u64, expected: List[Inline[u8,
-    32]]) {
+fn replication_check(
+    node: String,
+    seed: u64,
+    tip: pages.Tip,
+    held: u64,
+    expected: List[Inline[u8, 32]],
+) {
     if tip.head != held || tip.id != 0 || held >= list.len(expected) {
         replication_failure(node, seed, held, "unexpected applied position")
     }
@@ -127,7 +201,7 @@ fn replication_check(node: String, seed: u64, tip: pages.Tip, held: u64, expecte
     if rows != 2 * held {
         replication_failure(node, seed, held, "missing or extraneous applied rows")
     }
-    let mut hash: Inline[u8, 32] =[0u8; 32]
+    let mut hash: Inline[u8, 32] = [0u8; 32]
     for n in 1u64 .. held + 1 {
         let Some(payload) = pages.get_page_row(tree, replication_key(n)) else {
             replication_failure(node, seed, n, "missing entry")
@@ -135,12 +209,16 @@ fn replication_check(node: String, seed: u64, tip: pages.Tip, held: u64, expecte
         let Some(marker) = pages.get_page_row(tree, replication_key(128 + n)) else {
             replication_failure(node, seed, n, "missing order marker")
         }
-        if list.len(marker) != 9 || marker[8] != 0 || format.read_le(marker, 0, 8) != (if n ==
-            held {
-            1u64
-        } else {
-            0u64
-        }) {
+        if list.len(marker) != 9
+            || marker[8] != 0
+            || format.read_le(marker, 0, 8)
+                != (
+                    if n == held {
+                        1u64
+                    } else {
+                        0u64
+                    }
+                ) {
             replication_failure(node, seed, n, "entry applied out of order")
         }
         if list.len(payload) != 9 || payload[8] != 0 {
@@ -153,8 +231,13 @@ fn replication_check(node: String, seed: u64, tip: pages.Tip, held: u64, expecte
     }
 }
 
-fn replication_follow(mut f: Follower, node: String, seed: u64, entry_version: u64, expected: List[
-    Inline[u8, 32]]) waits {
+fn replication_follow(
+    mut f: Follower,
+    node: String,
+    seed: u64,
+    entry_version: u64,
+    expected: List[Inline[u8, 32]],
+) waits {
     let due = clock.deadline_after_ms(host.mono_ns(f.clock), BUCKET_LAW_OP_MS)
     let Ok(applied_position) = catch_up(mut f, due) else {
         replication_failure(node, seed, entry_version, "catch-up refused")
@@ -165,8 +248,12 @@ fn replication_follow(mut f: Follower, node: String, seed: u64, entry_version: u
     replication_check(node, seed, f.capture.state.tips[0], entry_version, expected)
 }
 
-fn replication_run(tasks: Tasks, sim: s3.bucket.Bucket, seed: u64, follow_plan: FollowerPlan) ->
-    Result[(), Error] waits {
+fn replication_run(
+    tasks: Tasks,
+    sim: s3.bucket.Bucket,
+    seed: u64,
+    follow_plan: FollowerPlan,
+) -> Result[(), Error] waits {
     let mut plan = std.sim.world.plan(seed)
     let r = provide.random(seed)
     let mut writer = replication_writer(tasks, r, sim, seed, None)?
@@ -174,12 +261,30 @@ fn replication_run(tasks: Tasks, sim: s3.bucket.Bucket, seed: u64, follow_plan: 
     let mut ids = followers()
     let service = bucket_law_start_followers(tasks, follow_plan, 3, "replication service")
     let owner = follower_owner(service)?
-    let mut first = replication_open_follower(mut ids, tasks, owner, follow_plan, sim, "spare.test",
-        seed, store_key_from_rep(store), BUCKET_LAW_OP_MS)?
-    let mut second = replication_open_follower(mut ids, tasks, owner, follow_plan, sim,
-        "spare.test", seed, store_key_from_rep(store), BUCKET_LAW_OP_MS)?
+    let mut first = replication_open_follower(
+        mut ids,
+        tasks,
+        owner,
+        follow_plan,
+        sim,
+        "spare.test",
+        seed,
+        store_key_from_rep(store),
+        BUCKET_LAW_OP_MS,
+    )?
+    let mut second = replication_open_follower(
+        mut ids,
+        tasks,
+        owner,
+        follow_plan,
+        sim,
+        "spare.test",
+        seed,
+        store_key_from_rep(store),
+        BUCKET_LAW_OP_MS,
+    )?
     let mut expected: List[Inline[u8, 32]] = list.with_capacity(7)
-    list.push(mut expected,[0u8; 32])
+    list.push(mut expected, [0u8; 32])
     replication_check("writer", seed, writer.replay.state.tips[0], 0, expected)
     replication_check("first follower", seed, first.capture.state.tips[0], 0, expected)
     replication_check("second follower", seed, second.capture.state.tips[0], 0, expected)
@@ -187,15 +292,30 @@ fn replication_run(tasks: Tasks, sim: s3.bucket.Bucket, seed: u64, follow_plan: 
     for n in 1u64 .. 7 {
         if n == restart {
             let replacement = replication_writer(tasks, r, sim, n, Some(store_key_from_rep(store)))?
-            replication_check("reclaimed writer", seed, replacement.replay.state.tips[0], n - 1,
-                expected)
+            replication_check(
+                "reclaimed writer",
+                seed,
+                replacement.replay.state.tips[0],
+                n - 1,
+                expected,
+            )
             let old_epoch = history.register_head(writer.register).pair.epoch
-            replication_packet(mut writer.buffers.packet, history.register_head(writer.register), n,
-                0)?
+            replication_packet(
+                mut writer.buffers.packet,
+                history.register_head(writer.register),
+                n,
+                0,
+            )?
             let due = s3.deadline_after_ms(writer.source.client, BUCKET_LAW_OP_MS)
-            if let Error(Fenced(epoch)) = failure_result_from_rep(history.history_register_advance(
-                mut writer.source.client, mut writer.register, writer.authority, mut writer.buffers,
-                due)) {
+            if let Error(
+                Fenced(epoch),
+            ) = failure_result_from_rep(history.history_register_advance(
+                mut writer.source.client,
+                mut writer.register,
+                writer.authority,
+                mut writer.buffers,
+                due,
+            )) {
                 if epoch != old_epoch {
                     replication_failure("writer", seed, n, "wrong epoch after stale CAS")
                 }
@@ -207,11 +327,24 @@ fn replication_run(tasks: Tasks, sim: s3.bucket.Bucket, seed: u64, follow_plan: 
             replication_follow(mut second, "second follower after claim", seed, n - 1, expected)
             // Primary connections are partitioned. The spare endpoint still
             // serves the same register and objects to the remaining nodes.
-            let blocked = replication_open_follower(mut ids, tasks, owner, follow_plan, sim,
-                "s3.test", seed, store_key_from_rep(store), 100)
+            let blocked = replication_open_follower(
+                mut ids,
+                tasks,
+                owner,
+                follow_plan,
+                sim,
+                "s3.test",
+                seed,
+                store_key_from_rep(store),
+                100,
+            )
             if let Error(Remote(Retriable(_))) = blocked {} else {
-                replication_failure("restarting follower", seed, n - 1,
-                    "partition did not refuse its capture")
+                replication_failure(
+                    "restarting follower",
+                    seed,
+                    n - 1,
+                    "partition did not refuse its capture",
+                )
             }
         }
         let value = 1 + std.sim.world.pick(mut plan, 0xffffffff)
@@ -223,12 +356,26 @@ fn replication_run(tasks: Tasks, sim: s3.bucket.Bucket, seed: u64, follow_plan: 
         replication_check("writer", seed, writer.replay.state.tips[0], n, expected)
         replication_follow(mut first, "first follower", seed, n, expected)
         if n == restart {
-            second = replication_open_follower(mut ids, tasks, owner, follow_plan, sim,
-                "spare.test", n, store_key_from_rep(store), BUCKET_LAW_OP_MS)?
+            second = replication_open_follower(
+                mut ids,
+                tasks,
+                owner,
+                follow_plan,
+                sim,
+                "spare.test",
+                n,
+                store_key_from_rep(store),
+                BUCKET_LAW_OP_MS,
+            )?
             replication_check("cold follower", seed, second.capture.state.tips[0], n, expected)
         } else {
-            replication_check("lagging follower", seed, second.capture.state.tips[0], n - 1,
-                expected)
+            replication_check(
+                "lagging follower",
+                seed,
+                second.capture.state.tips[0],
+                n - 1,
+                expected,
+            )
             replication_follow(mut second, "second follower", seed, n, expected)
         }
     }
@@ -239,17 +386,20 @@ fn replication_run(tasks: Tasks, sim: s3.bucket.Bucket, seed: u64, follow_plan: 
 fn bucket_test_m2_replication(c: Clock, tasks: Tasks, seed_grant: Env) -> Result[(), Error] waits {
     let seed = bucket_law_seed(seed_grant, 711)
     let plan = follower_law_plan(Bucket(bucket_law_lanes(1)), bucket_law_options(false))
-    let outcome = bucket_law_admitted(bound bytes bucket_law_fixture_bytes(plan, 3) {
-        let mut sim_spec = s3.bucket.spec(seed)
-        sim_spec.cut = Some(bucket_law_wire_cut(0, false))
-        let sim = s3.bucket.start(tasks, c, take sim_spec)
-        let checked = replication_run(tasks, sim, seed, plan)
-        let trusted = match take checked {
-            Ok(()) => trust_bucket_sim(tasks, sim, "spare.test"),
-            Error(take problem) => Error(take problem),
-        }
-        let _ = bucket_law_finish(take sim)
-        trusted
-    }, "replication fixture")
+    let outcome = bucket_law_admitted(
+        bound bytes bucket_law_fixture_bytes(plan, 3) {
+            let mut sim_spec = s3.bucket.spec(seed)
+            sim_spec.cut = Some(bucket_law_wire_cut(0, false))
+            let sim = s3.bucket.start(tasks, c, take sim_spec)
+            let checked = replication_run(tasks, sim, seed, plan)
+            let trusted = match take checked {
+                Ok(()) => trust_bucket_sim(tasks, sim, "spare.test"),
+                Error(take problem) => Error(take problem),
+            }
+            let _ = bucket_law_finish(take sim)
+            trusted
+        },
+        "replication fixture",
+    )
     trust_seed_gate("bucket_test_m2_replication", take outcome)
 }

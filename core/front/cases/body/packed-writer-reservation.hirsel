@@ -21,17 +21,21 @@ type Packet {
 
 fn packet(n: u64) -> u64 {
     region r {
-        match build_stream_in(r, bytes n, fn(take w: Writer[Packet, in r]) -> Result[Child[Packet],
-            BuildError] {
-            emit(take w, Packet(flag: true, text: "abc"))
-        }) {
+        match build_stream_in(
+            r,
+            bytes n,
+            fn(take w: Writer[Packet, in r]) -> Result[Child[Packet], BuildError] {
+                emit(take w, Packet(flag: true, text: "abc"))
+            },
+        ) {
             Ok(take b) => {
                 let p = finish(take b);
-                text.len(p.text) * 10 + if p.flag {
-                    1
-                } else {
-                    0
-                }
+                text.len(p.text) * 10
+                    + if p.flag {
+                        1
+                    } else {
+                        0
+                    }
             },
             Error(Overflow) => 91,
             Error(_) => 92,
@@ -41,17 +45,21 @@ fn packet(n: u64) -> u64 {
 
 fn empty(n: u64) -> u64 {
     region r {
-        match build_stream_in(r, bytes n, fn(take w: Writer[Packet, in r]) -> Result[Child[Packet],
-            BuildError] {
-            emit(take w, Packet(flag: true, text: ""))
-        }) {
+        match build_stream_in(
+            r,
+            bytes n,
+            fn(take w: Writer[Packet, in r]) -> Result[Child[Packet], BuildError] {
+                emit(take w, Packet(flag: true, text: ""))
+            },
+        ) {
             Ok(take b) => {
                 let p = finish(take b);
-                text.len(p.text) + if p.flag {
-                    1
-                } else {
-                    0
-                }
+                text.len(p.text)
+                    + if p.flag {
+                        1
+                    } else {
+                        0
+                    }
             },
             Error(Overflow) => 91,
             Error(_) => 92,
@@ -61,12 +69,15 @@ fn empty(n: u64) -> u64 {
 
 fn poisoned(n: u64) -> u64 {
     region r {
-        match build_stream_in(r, bytes n, fn(take w: Writer[Text, in r]) -> Result[Child[Text],
-            BuildError] {
-            writer.push(mut w, "ab")?
-            writer.push(mut w, "")?
-            writer.close(take w)
-        }) {
+        match build_stream_in(
+            r,
+            bytes n,
+            fn(take w: Writer[Text, in r]) -> Result[Child[Text], BuildError] {
+                writer.push(mut w, "ab")?
+                writer.push(mut w, "")?
+                writer.close(take w)
+            },
+        ) {
             Ok(take b) => text.len(finish(take b)),
             Error(Overflow) => 91,
             Error(_) => 92,

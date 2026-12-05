@@ -22,9 +22,12 @@ resource type AttemptSpan {
     id: u64,
     attempt: u32
 } drop(s) {
-    telemetry.close(s.t, telemetry.SpanId(id: s.id),
+    telemetry.close(
+        s.t,
+        telemetry.SpanId(id: s.id),
         std.telemetry.failed(telemetry.Name(id: TXN_NAME)),
-        TxnRecord(result: result_tag(Abandoned), attempt: s.attempt, version: 0))
+        TxnRecord(result: result_tag(Abandoned), attempt: s.attempt, version: 0),
+    )
 }
 
 fn result_tag(r: TxnResult) -> u8 noalloc {
@@ -86,8 +89,11 @@ fn open_attempt(plan: Plan, at: Option[std.telemetry.Context], n: u64) -> Option
     match AttemptSpan(t, id: id.id, attempt) {
         Ok(span) => {
             telemetry.open(t, id)
-            std.telemetry.annotate(std.telemetry.scope(t, Some(x)), telemetry.Name(id: TXN_NAME),
-                Uint(std.telemetry.span_id(parent).id))
+            std.telemetry.annotate(
+                std.telemetry.scope(t, Some(x)),
+                telemetry.Name(id: TXN_NAME),
+                Uint(std.telemetry.span_id(parent).id),
+            )
             Some(span)
         },
         Error(_) => None,
@@ -108,8 +114,12 @@ fn end_attempt(take span: Option[AttemptSpan], r: TxnResult, committed: u64) {
         Parked => name,
         _ => std.telemetry.failed(name),
     }
-    telemetry.close(t, telemetry.SpanId(id), named,
-        TxnRecord(result: result_tag(r), attempt: attempt, version: committed))
+    telemetry.close(
+        t,
+        telemetry.SpanId(id),
+        named,
+        TxnRecord(result: result_tag(r), attempt: attempt, version: committed),
+    )
 }
 
 /// The scope of the attempt this transaction body runs in: its sink and the attempt's
@@ -157,8 +167,9 @@ pub fn open_diagnostics(sink: Telemetry) -> OpenDiagnostics {
 
 fn emit_open_event(sink: Telemetry, event: OpenEvent) {
     match event {
-        WakePhase(phase) => telemetry.emit(sink, telemetry.Name(id: WAKE_PHASE_NAME),
-            WakePhaseRecord(phase)),
+        WakePhase(
+            phase,
+        ) => telemetry.emit(sink, telemetry.Name(id: WAKE_PHASE_NAME), WakePhaseRecord(phase)),
         OpenStats(stats) => telemetry.emit(sink, telemetry.Name(id: STORE_OPEN_STATS_NAME), stats),
     }
 }

@@ -18,13 +18,22 @@ pub fn address_class(family: u64, hi: u64, lo: u64, steps: u64) -> u64 {
     let ip: Ip = if family == 0 {
         V4(int.truncate(lo >> 24), int.truncate(lo >> 16), int.truncate(lo >> 8), int.truncate(lo))
     } else {
-        V6(int.truncate(hi >> 48), int.truncate(hi >> 32), int.truncate(hi >> 16), int.truncate(hi),
-            int.truncate(lo >> 48), int.truncate(lo >> 32), int.truncate(lo >> 16),
-            int.truncate(lo))
+        V6(
+            int.truncate(hi >> 48),
+            int.truncate(hi >> 32),
+            int.truncate(hi >> 16),
+            int.truncate(hi),
+            int.truncate(lo >> 48),
+            int.truncate(lo >> 32),
+            int.truncate(lo >> 16),
+            int.truncate(lo),
+        )
     }
-    match (bound steps steps {
-        net.class(ip)
-    }) {
+    match (
+        bound steps steps {
+            net.class(ip)
+        }
+    ) {
         Ok(Public) => 0,
         Ok(Unspecified) => 1,
         Ok(ThisNetwork) => 2,
@@ -112,19 +121,23 @@ pub fn zst_length(n: u64) -> u64 {
 }
 
 pub fn bounded_steps(n: u64) -> u64 {
-    match (bound steps n {
-        count(2)
-    }) {
+    match (
+        bound steps n {
+            count(2)
+        }
+    ) {
         Ok(v) => v,
         Error(_) => 99,
     }
 }
 
 pub fn bounded_bytes(n: u64, capacity: u64) -> u64 {
-    match (bound bytes n {
-        let items: List[u32] = list.with_capacity(capacity)
-        list.capacity(items)
-    }) {
+    match (
+        bound bytes n {
+            let items: List[u32] = list.with_capacity(capacity)
+            list.capacity(items)
+        }
+    ) {
         Ok(v) => v,
         Error(e) => e.available,
     }
@@ -164,9 +177,12 @@ fn apply_capture(f: scoped[view] fn(u64) -> u64, x: u64) -> u64 {
 }
 
 pub fn captured(n: u64) -> u64 {
-    apply_capture(fn(x: u64) -> u64 {
-        x + n
-    }, 7)
+    apply_capture(
+        fn(x: u64) -> u64 {
+            x + n
+        },
+        7,
+    )
 }
 
 fn consume_u32_list(take values: List[u32]) noalloc {}
@@ -185,9 +201,11 @@ pub fn checked_index(i: u64) -> u64 {
 }
 
 pub fn isolated_index(i: u64) -> u64 {
-    match isolate(fn() -> u64 {
-        checked_index(i)
-    }) {
+    match isolate(
+        fn() -> u64 {
+            checked_index(i)
+        },
+    ) {
         Ok(Ok(value)) => value,
         Ok(Error(causes)) => {
             for c in causes {
@@ -203,9 +221,11 @@ pub fn isolated_index(i: u64) -> u64 {
 }
 
 pub fn step_isolate(n: u64) -> u64 {
-    match (bound steps n {
-        isolated_index(0)
-    }) {
+    match (
+        bound steps n {
+            isolated_index(0)
+        }
+    ) {
         Ok(value) => value,
         Error(e) => e.steps,
     }
@@ -276,19 +296,23 @@ pub fn spin(forever: bool) -> u64 {
 }
 
 pub fn returned_payer(inner: u64) -> u64 {
-    match (bound bytes 64 {
-        let mut block: List[u32] = match (bound bytes inner {
-            let items: List[u32] = list.with_capacity(8)
-            take items
-        }) {
-            Ok(take items) => take items,
-            Error(e) => return e.available,
+    match (
+        bound bytes 64 {
+            let mut block: List[u32] = match (
+                bound bytes inner {
+                    let items: List[u32] = list.with_capacity(8)
+                    take items
+                }
+            ) {
+                Ok(take items) => take items,
+                Error(e) => return e.available,
+            }
+            let held = list.capacity(block)
+            block = list.new()
+            let full: List[u32] = list.with_capacity(16)
+            held + list.capacity(block) + list.capacity(full)
         }
-        let held = list.capacity(block)
-        block = list.new()
-        let full: List[u32] = list.with_capacity(16)
-        held + list.capacity(block) + list.capacity(full)
-    }) {
+    ) {
         Ok(value) => value,
         Error(e) => e.available,
     }
@@ -439,40 +463,42 @@ fn digest_budget(op: u64, cap: u64) -> bool {
         b"01234567012345670123456701234567012345670123456701234567012345670123456701234567012345670123456701234567012345670123456701234567"
     let key: Inline[u8, 192] = [0; 192]
     let attempt = bound bytes 0 {
-        match (bound steps cap {
-            match op {
-                0 => {
-                    let mut sha256_state: Inline[u32, 8] = [0, 0, 0, 0, 0, 0, 0, 0]
-                    sha256.blocks(mut sha256_state, input, 0, 2)
-                    sha256_state[0] != 0
-                },
-                1 => {
-                    let mut sha512_state: Inline[u64, 8] = [0, 0, 0, 0, 0, 0, 0, 0]
-                    sha512.blocks(mut sha512_state, input, 0, 1)
-                    sha512_state[0] != 0
-                },
-                2 => {
-                    let mut sha1_state: Inline[u32, 5] = [0, 0, 0, 0, 0]
-                    sha1.blocks(mut sha1_state, input)
-                    sha1_state[0] != 0
-                },
-                3 => {
-                    let mut sha1_state: Inline[u32, 5] = [0, 0, 0, 0, 0]
-                    sha1.compress(mut sha1_state, input, 0, 2)
-                    sha1_state[0] != 0
-                },
-                4 => crc32c.update(0, input) != 0,
-                5 => crc64nvme.update(0, input) != 0,
-                6 => crc32c.combine(1, 2, 128) != 0,
-                7 => crc64nvme.combine(1, 2, 128) != 0,
-                8 => check.xxh3_short(input) != 0,
-                _ => {
-                    let mut stripes: Inline[u64, 8] = [0, 0, 0, 0, 0, 0, 0, 0]
-                    check.xxh3_stripes(mut stripes, input, key, 3)
-                    stripes[0] != 0
-                },
+        match (
+            bound steps cap {
+                match op {
+                    0 => {
+                        let mut sha256_state: Inline[u32, 8] = [0, 0, 0, 0, 0, 0, 0, 0]
+                        sha256.blocks(mut sha256_state, input, 0, 2)
+                        sha256_state[0] != 0
+                    },
+                    1 => {
+                        let mut sha512_state: Inline[u64, 8] = [0, 0, 0, 0, 0, 0, 0, 0]
+                        sha512.blocks(mut sha512_state, input, 0, 1)
+                        sha512_state[0] != 0
+                    },
+                    2 => {
+                        let mut sha1_state: Inline[u32, 5] = [0, 0, 0, 0, 0]
+                        sha1.blocks(mut sha1_state, input)
+                        sha1_state[0] != 0
+                    },
+                    3 => {
+                        let mut sha1_state: Inline[u32, 5] = [0, 0, 0, 0, 0]
+                        sha1.compress(mut sha1_state, input, 0, 2)
+                        sha1_state[0] != 0
+                    },
+                    4 => crc32c.update(0, input) != 0,
+                    5 => crc64nvme.update(0, input) != 0,
+                    6 => crc32c.combine(1, 2, 128) != 0,
+                    7 => crc64nvme.combine(1, 2, 128) != 0,
+                    8 => check.xxh3_short(input) != 0,
+                    _ => {
+                        let mut stripes: Inline[u64, 8] = [0, 0, 0, 0, 0, 0, 0, 0]
+                        check.xxh3_stripes(mut stripes, input, key, 3)
+                        stripes[0] != 0
+                    },
+                }
             }
-        }) {
+        ) {
             Ok(ok) => ok,
             Error(_) => false,
         }
@@ -615,16 +641,18 @@ fn payer_owned_frame() -> Bytes {
 
 pub fn payer_edges(mode: u64) -> u64 {
     let outer = bound bytes 8 {
-        match (bound bytes 8 {
-            if mode == 0 {
-                return 11
+        match (
+            bound bytes 8 {
+                if mode == 0 {
+                    return 11
+                }
+                let values: Inline[u64, 1] = [41]
+                if mode != 1 {
+                    return values[mode]
+                }
+                values[0]
             }
-            let values: Inline[u64, 1] = [41]
-            if mode != 1 {
-                return values[mode]
-            }
-            values[0]
-        }) {
+        ) {
             Ok(value) => value,
             Error(e) => e.available,
         }

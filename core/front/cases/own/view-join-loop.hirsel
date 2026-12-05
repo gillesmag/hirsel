@@ -66,36 +66,42 @@ fn arg_temp(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    id_of(loop {
-        if k == 1 {
-            break me(mk(3))
-        }
-        break me(mk(4))
-    })
+    id_of(
+        loop {
+            if k == 1 {
+                break me(mk(3))
+            }
+            break me(mk(4))
+        },
+    )
 }
 
 fn arg_local(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    id_of(loop {
-        if k == 1 {
-            break me(a)
-        }
-        break me(b)
-    })
+    id_of(
+        loop {
+            if k == 1 {
+                break me(a)
+            }
+            break me(b)
+        },
+    )
 }
 
 fn arg_bytes(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    last_byte(loop {
-        if k == 1 {
-            break string.as_bytes(made("abc"))
-        }
-        break string.as_bytes(made("abcde"))
-    })
+    last_byte(
+        loop {
+            if k == 1 {
+                break string.as_bytes(made("abc"))
+            }
+            break string.as_bytes(made("abcde"))
+        },
+    )
 }
 
 fn let_temp(c: u64) -> u64 {
@@ -115,24 +121,29 @@ fn field(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    (loop {
-        if k == 1 {
-            break view a
+    (
+        loop {
+            if k == 1 {
+                break view a
+            }
+            break me(mk(4))
         }
-        break me(mk(4))
-    }).id
+    )
+        .id
 }
 
 fn holder(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    let h = Holder(m: loop {
-        if k == 1 {
-            break view a
-        }
-        break me(mk(4))
-    })
+    let h = Holder(
+        m: loop {
+            if k == 1 {
+                break view a
+            }
+            break me(mk(4))
+        },
+    )
     id_of(h.m)
 }
 
@@ -140,17 +151,20 @@ fn two(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    both(loop {
-        if k == 1 {
-            break view a
-        }
-        break me(mk(4))
-    }, loop {
-        if k == 1 {
-            break me(mk(3))
-        }
-        break view b
-    })
+    both(
+        loop {
+            if k == 1 {
+                break view a
+            }
+            break me(mk(4))
+        },
+        loop {
+            if k == 1 {
+                break me(mk(3))
+            }
+            break view b
+        },
+    )
 }
 
 fn option(c: u64) -> u64 {

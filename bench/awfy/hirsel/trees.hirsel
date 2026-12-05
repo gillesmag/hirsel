@@ -68,8 +68,9 @@ fn move_disks(mut towers: Towers, n: u64, from: u64, to: u64) -> bool {
         return moved
     }
     let other = 3 - from - to
-    move_disks(mut towers, n - 1, from, other) && move_disks(mut towers, 1, from, to) && move_disks(
-        mut towers, n - 1, other, to)
+    move_disks(mut towers, n - 1, from, other)
+        && move_disks(mut towers, 1, from, to)
+        && move_disks(mut towers, n - 1, other, to)
 }
 
 pub fn towers_benchmark(count: u64) -> Result[u32, Capacity] {

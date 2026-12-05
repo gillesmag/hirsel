@@ -20,9 +20,16 @@ pub type SizeOverrides: codec {
 }
 
 pub fn no_overrides() -> SizeOverrides noalloc {
-    SizeOverrides(place: no_wire_overrides(), http: no_http_overrides(), store_share: None,
-        ingress: SizeIngressOverrides(connections_max: None, handshakes_max: None,
-        h3: no_h3_overrides()))
+    SizeOverrides(
+        place: no_wire_overrides(),
+        http: no_http_overrides(),
+        store_share: None,
+        ingress: SizeIngressOverrides(
+            connections_max: None,
+            handshakes_max: None,
+            h3: no_h3_overrides(),
+        ),
+    )
 }
 
 pub type EffectiveSizes {
@@ -61,8 +68,10 @@ pub fn sizing_report(plan: SizePlan) -> SizeReport {
     clone(plan.report)
 }
 
-pub fn sizing_shape(description: Describe, bindings: SizeBindings) -> Result[SizingShape,
-    SizeError] {
+pub fn sizing_shape(
+    description: Describe,
+    bindings: SizeBindings,
+) -> Result[SizingShape, SizeError] {
     let count = list.len(bindings.owners)
     if count > 4096u64 {
         return Error(InvalidField(path: "root_limit", reason: "at most 4096 declared owners"))
@@ -73,30 +82,47 @@ pub fn sizing_shape(description: Describe, bindings: SizeBindings) -> Result[Siz
     let mut paths: Map[String, u64] = map.new()
     for i in 0u64 .. count {
         let row = view bindings.owners[i]
-        let reserved_place = option.is_some(bindings.place) && (row.path == "place" ||
-            string.starts_with(row.path, "place."))
-        let reserved_ingress = option.is_some(bindings.ingress) && (row.path == "ingress" ||
-            string.starts_with(row.path, "ingress."))
-        if row.path == "" || list.len(string.as_bytes(row.path)) > 1024u64 || row.multiplicity ==
-            0u64 || map.contains(paths, row.path) || reserved_place || reserved_ingress {
-            return Error(InvalidField(path: string.from(row.path),
-                reason: "owner paths must be unique and bounded, with positive multiplicity"))
+        let reserved_place = option.is_some(bindings.place)
+            && (row.path == "place" || string.starts_with(row.path, "place."))
+        let reserved_ingress = option.is_some(bindings.ingress)
+            && (row.path == "ingress" || string.starts_with(row.path, "ingress."))
+        if row.path == ""
+            || list.len(string.as_bytes(row.path)) > 1024u64
+            || row.multiplicity == 0u64
+            || map.contains(paths, row.path)
+            || reserved_place
+            || reserved_ingress {
+            return Error(InvalidField(
+                path: string.from(row.path),
+                reason: "owner paths must be unique and bounded, with positive multiplicity",
+            ))
         }
         map.insert(mut paths, string.from(row.path), i)
     }
     if let Some(place) = view bindings.place {
-        let release = contract_release(description.exported, description.bindings,
-            description.hooks) ?=> |_| SizeOverflow(path: "place", operation: "release identity")
+        let release = contract_release(
+            description.exported,
+            description.bindings,
+            description.hooks,
+        )
+            ?=> |_| SizeOverflow(path: "place", operation: "release identity")
         if release != place.release || description.n_place != place.n_place {
-            return Error(
-                StaleShape(path: "place", expected: clone(release), observed: clone(place.release)))
+            return Error(StaleShape(
+                path: "place",
+                expected: clone(release),
+                observed: clone(place.release),
+            ))
         }
     }
-    let identity = encode_describe(description) ?=> |_| SizeOverflow(path: "root_limit",
-        operation: "Describe encoding")
+    let identity = encode_describe(description)
+        ?=> |_| SizeOverflow(path: "root_limit", operation: "Describe encoding")
     let target_bytes = list.len(string.as_bytes(description.target))
-    Ok(SizingShape(identity: take identity, target: string.from(description.target), target_bytes,
-        bindings: clone(bindings)))
+    Ok(SizingShape(
+        identity: take identity,
+        target: string.from(description.target),
+        target_bytes,
+        bindings: clone(bindings),
+    ))
 }
 
 type SizeRootCandidate {
@@ -104,8 +130,12 @@ type SizeRootCandidate {
     sizes: EffectiveSizes,
 }
 
-fn size_root_candidate(request: Sizing, shape: SizingShape, pins: SizeOverrides, ladder: u64) ->
-    Result[SizeRootCandidate, SizeError] {
+fn size_root_candidate(
+    request: Sizing,
+    shape: SizingShape,
+    pins: SizeOverrides,
+    ladder: u64,
+) -> Result[SizeRootCandidate, SizeError] {
     let mut rows: List[SizeDebit] = clone(shape.bindings.owners)
     let mut pools: List[SizePool] = list.new()
     let place = if let Some(binding) = view shape.bindings.place {
@@ -122,25 +152,38 @@ fn size_root_candidate(request: Sizing, shape: SizingShape, pins: SizeOverrides,
     } else {
         None
     }
-    Ok(SizeRootCandidate(draft: SizeDraft(debits: take rows, pools: take pools),
-        sizes: EffectiveSizes(place: take place, ingress)))
+    Ok(SizeRootCandidate(
+        draft: SizeDraft(debits: take rows, pools: take pools),
+        sizes: EffectiveSizes(place: take place, ingress),
+    ))
 }
 
-pub fn fit(request: Sizing, shape: SizingShape, pins: SizeOverrides) -> Result[SizePlan,
-    SizeError] {
-    let root = fit_size_root(request, scoped fn(ladder: u64) -> Result[SizeDraft, SizeError] {
-        let SizeRootCandidate(draft: take draft, ..) = size_root_candidate(request, shape, pins,
-            ladder)?
-        Ok(take draft)
-    }, scoped fn(ladder: u64, pool: SizePool, quota: u64) -> Result[SizePoolGrowth, SizeError] {
-        let Some(binding) = view shape.bindings.place else {
-            return Error(InvalidField(path: "place", reason: "missing pool owner"))
-        }
-        let base = quote_size_place(binding, request, shape.target_bytes, pins, ladder)?
-        size_place_growth(binding, base, pool, quota)
-    })?
-    let SizeRootCandidate(sizes: take selected, ..) = size_root_candidate(request, shape, pins,
-        root.ladder)?
+pub fn fit(
+    request: Sizing,
+    shape: SizingShape,
+    pins: SizeOverrides,
+) -> Result[SizePlan, SizeError] {
+    let root = fit_size_root(
+        request,
+        scoped fn(ladder: u64) -> Result[SizeDraft, SizeError] {
+            let SizeRootCandidate(
+                draft: take draft,
+                ..,
+            ) = size_root_candidate(request, shape, pins, ladder)?
+            Ok(take draft)
+        },
+        scoped fn(ladder: u64, pool: SizePool, quota: u64) -> Result[SizePoolGrowth, SizeError] {
+            let Some(binding) = view shape.bindings.place else {
+                return Error(InvalidField(path: "place", reason: "missing pool owner"))
+            }
+            let base = quote_size_place(binding, request, shape.target_bytes, pins, ladder)?
+            size_place_growth(binding, base, pool, quota)
+        },
+    )?
+    let SizeRootCandidate(
+        sizes: take selected,
+        ..,
+    ) = size_root_candidate(request, shape, pins, root.ladder)?
     let EffectiveSizes(place: take held, ingress) = take selected
     let place = if let (Some(binding), Some(place)) = (view shape.bindings.place, view held) {
         Some(fund_size_place(binding, place, root, list.len(shape.bindings.owners))?)
@@ -149,58 +192,108 @@ pub fn fit(request: Sizing, shape: SizingShape, pins: SizeOverrides) -> Result[S
     }
     let sizes = EffectiveSizes(place: take place, ingress)
     let mut proof_inputs: Bytes = clone(shape.identity)
-    std.codec.encode((std.codec.of() : std.codec.Codec[SizeOverrides]), mut proof_inputs,
-        pins) ?=> |_| SizeOverflow(path: "root_limit", operation: "sizing overrides encoding")
+    std.codec.encode((std.codec.of() : std.codec.Codec[SizeOverrides]), mut proof_inputs, pins)
+        ?=> |_| SizeOverflow(path: "root_limit", operation: "sizing overrides encoding")
     bind_resolved_sizes(mut proof_inputs, sizes)
     let digest = size_root_digest(proof_inputs, root)?
     let h3 = if let Some(edge) = view sizes.ingress {
         if let Some((limits, task_bytes)) = edge.h3 {
-            Some(SizeH3Report(connections: limits.connections_max,
-                unvalidated: limits.unvalidated_max, streams: limits.max_streams_bidi,
+            Some(SizeH3Report(
+                connections: limits.connections_max,
+                unvalidated: limits.unvalidated_max,
+                streams: limits.max_streams_bidi,
                 connection_window: limits.initial_max_data,
-                stream_window: limits.initial_max_stream_data, send_bytes: limits.send_bytes,
-                task_bytes))
+                stream_window: limits.initial_max_stream_data,
+                send_bytes: limits.send_bytes,
+                task_bytes,
+            ))
         } else {
             None
         }
     } else {
         None
     }
-    let resident: Option[store.PlaceResident] = if let Some(
-        fitted_owner_for_report) = view sizes.place {
+    let resident: Option[
+        store.PlaceResident,
+    ] = if let Some(fitted_owner_for_report) = view sizes.place {
         Some(clone(fitted_owner_for_report.store.resident))
     } else {
         None
     }
-    Ok(SizePlan(shape: clone(shape), sizes: take sizes,
-        report: SizeReport(root: take root, digest: take digest, h3, resident)))
+    Ok(SizePlan(
+        shape: clone(shape),
+        sizes: take sizes,
+        report: SizeReport(root: take root, digest: take digest, h3, resident),
+    ))
 }
 
 fn bind_resolved_sizes(mut out: Bytes, sizes: EffectiveSizes) {
     std.codec.put_bool(mut out, option.is_some(sizes.place))
     if let Some(place) = view sizes.place {
         let c = view place.wire.config
-        for n in [place.wire.sessions, c.n_pool, c.n_granted, c.max_subs, c.socket.max_frame,
-            c.socket.pending_max, c.budget, c.n_service, c.n_relay, c.room_policy.blocks,
-            c.room_policy.ring_bytes, c.local_members, place.publisher_bytes, place.store.share,
-            place.store.head_bytes, place.store.resident.resident_limit,
-            place.store.resident.cache_bytes, place.store.resident.writer_pin_bytes,
-            place.store.resident.readers, place.store.resident.dirty_bytes,
-            place.store.resident.pager_task_bytes, place.store.resident.cut_pin_bytes] {
+        for n in [
+            place.wire.sessions,
+            c.n_pool,
+            c.n_granted,
+            c.max_subs,
+            c.socket.max_frame,
+            c.socket.pending_max,
+            c.budget,
+            c.n_service,
+            c.n_relay,
+            c.room_policy.blocks,
+            c.room_policy.ring_bytes,
+            c.local_members,
+            place.publisher_bytes,
+            place.store.share,
+            place.store.head_bytes,
+            place.store.resident.resident_limit,
+            place.store.resident.cache_bytes,
+            place.store.resident.writer_pin_bytes,
+            place.store.resident.readers,
+            place.store.resident.dirty_bytes,
+            place.store.resident.pager_task_bytes,
+            place.store.resident.cut_pin_bytes,
+        ] {
             std.codec.put_u64(mut out, n)
         }
         std.codec.put_bool(mut out, option.is_some(place.http))
         if let Some(app) = view place.http {
             let b = view app.budget
             let http = view b.config
-            for n in [http.sockets_max, http.http_max, http.upgrades_max, http.conns_max,
-                http.ip_sockets_max, http.refuse_max, http.inbox_cap, http.head_max,
-                http.fields_max, http.pipeline_max, http.body_inline, http.body_max, http.out_cap,
-                http.handler_bytes, http.drain_max, http.streams_max, http.state_max,
-                http.reads_max, b.request_bytes, b.state_bytes, b.read_bytes, b.frame_bytes,
-                b.stream_queue, app.server_bytes, app.transport, app.sessions, app.relay,
-                app.relay_config.http_max, app.relay_config.sends_max,
-                app.relay_config.positions_max, app.relay_config.arg_max] {
+            for n in [
+                http.sockets_max,
+                http.http_max,
+                http.upgrades_max,
+                http.conns_max,
+                http.ip_sockets_max,
+                http.refuse_max,
+                http.inbox_cap,
+                http.head_max,
+                http.fields_max,
+                http.pipeline_max,
+                http.body_inline,
+                http.body_max,
+                http.out_cap,
+                http.handler_bytes,
+                http.drain_max,
+                http.streams_max,
+                http.state_max,
+                http.reads_max,
+                b.request_bytes,
+                b.state_bytes,
+                b.read_bytes,
+                b.frame_bytes,
+                b.stream_queue,
+                app.server_bytes,
+                app.transport,
+                app.sessions,
+                app.relay,
+                app.relay_config.http_max,
+                app.relay_config.sends_max,
+                app.relay_config.positions_max,
+                app.relay_config.arg_max,
+            ] {
                 std.codec.put_u64(mut out, n)
             }
         }
@@ -211,10 +304,22 @@ fn bind_resolved_sizes(mut out: Bytes, sizes: EffectiveSizes) {
         std.codec.put_u64(mut out, edge.limits.handshakes_max)
         std.codec.put_bool(mut out, option.is_some(edge.h3))
         if let Some((limits, grant)) = edge.h3 {
-            let counts: Inline[u64, 11] = [int.widen(limits.connections_max), int.widen(
-                limits.unvalidated_max), limits.max_streams_bidi, limits.initial_max_data,
-                limits.initial_max_stream_data, limits.send_bytes, int.widen(limits.max_idle_ms),
-                int.widen(limits.max_mtu), limits.inbox_cap, limits.grace_ms, grant]
+            let counts: Inline[
+                u64,
+                11,
+            ] = [
+                int.widen(limits.connections_max),
+                int.widen(limits.unvalidated_max),
+                limits.max_streams_bidi,
+                limits.initial_max_data,
+                limits.initial_max_stream_data,
+                limits.send_bytes,
+                int.widen(limits.max_idle_ms),
+                int.widen(limits.max_mtu),
+                limits.inbox_cap,
+                limits.grace_ms,
+                grant,
+            ]
             for n in counts {
                 std.codec.put_u64(mut out, n)
             }

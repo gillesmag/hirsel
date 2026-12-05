@@ -3,20 +3,30 @@
 // writes (beta, main, w, 0), and the next reopen reads it back. Deleting
 // beta leaves the row no dependent, so the deleting cut removes it.
 @test
-fn test_lineage_fork_row_through_replay(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_lineage_fork_row_through_replay(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let root = disk_test_directory(d)
     let mut db = open_funded(tasks, root, c, r, journal_crash_options())?
     let mut declaring = declare(db, Migrate)?
     let events = declare_log(mut declaring, "events", std.codec.of_bytes(), Forever)?
     let _ = seal(mut db, take declaring)?
-    let Committed(_) = run(mut db, None, copy_env(events), fn(mut tx: Tx, l: Log[Bytes]) -> Result[
-        (), Error] {
-        let mut body: Bytes = list.with_capacity(3)
-        list.fill(mut body, 3, 7)
-        let _ = append(mut tx, l, body)?
-        Ok(())
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        None,
+        copy_env(events),
+        fn(mut tx: Tx, l: Log[Bytes]) -> Result[(), Error] {
+            let mut body: Bytes = list.with_capacity(3)
+            list.fill(mut body, 3, 7)
+            let _ = append(mut tx, l, body)?
+            Ok(())
+        },
+    )? else {
         fail("lineage: the fixture append commits")
     }
     // §13.1: a FORK's watermark is the first stamp not yet issued.
@@ -28,14 +38,19 @@ fn test_lineage_fork_row_through_replay(d: Dir, c: Clock, r: Random, tasks: Task
     let _ = checkpoint(mut replayed)?
     close(take replayed)?
     let mut reopened = open_funded(tasks, root, c, r, journal_crash_options())?
-    let expected = manifest.LineageFork(child: beta.id, parent: 0, watermark: watermark,
-        adopted: false)
+    let expected = manifest.LineageFork(
+        child: beta.id,
+        parent: 0,
+        watermark: watermark,
+        adopted: false,
+    )
     let published = {
         let forks = manifest.pack_lists(disk_state(reopened).packs).rows.forks
-        map.len(forks) == 1 && match map.get(forks, beta.id) {
-            Some(row) => row == expected,
-            None => false,
-        }
+        map.len(forks) == 1
+            && match map.get(forks, beta.id) {
+                Some(row) => row == expected,
+                None => false,
+            }
     }
     if !published {
         fail("lineage: the cut publishes beta's row with its FORK watermark")
@@ -50,8 +65,10 @@ fn test_lineage_fork_row_through_replay(d: Dir, c: Clock, r: Random, tasks: Task
 }
 
 fn l69_cold_root(db: Db, collection: u32) -> Result[page_layout.PagePtr, Error] {
-    match page_layout.collection_slot(pages.holder_heads(db.holders)[0u64].roots.collections.root,
-        failure_result_from_rep(catalog.prefix(collection))?) {
+    match page_layout.collection_slot(
+        pages.holder_heads(db.holders)[0u64].roots.collections.root,
+        failure_result_from_rep(catalog.prefix(collection))?,
+    ) {
         Some((ColdPage(located), _)) => Ok(located),
         _ => fail("L69: the cut leaves the Tiered table root Cold"),
     }
@@ -66,8 +83,9 @@ fn l69_options(floor: u64) -> Result[OpenPlan, Error] {
 }
 
 fn l69_pack_live(db: Db, pack: u64) -> u64 {
-    let Some(listed) = manifest.disk_index_get(manifest.pack_locations(disk_state(db).packs).packs,
-        pack) else {
+    let Some(
+        listed,
+    ) = manifest.disk_index_get(manifest.pack_locations(disk_state(db).packs).packs, pack) else {
         fail("L69: a Tiered pack stays listed until a probe retires it")
     }
     listed.live
@@ -81,8 +99,12 @@ fn l69_pack_live(db: Db, pack: u64) -> u64 {
 // holder, an overwrite's kill is dead at once. Every figure is read back
 // after a reopen.
 @test
-fn test_l69_cut_files_replaced_cold_frames(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l69_cut_files_replaced_cold_frames(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     l68_cold_rows(d, c, r, tasks, floor)?
     let mut db = open_funded(tasks, d, c, r, l69_options(floor)?)?
@@ -101,16 +123,16 @@ fn test_l69_cut_files_replaced_cold_frames(d: Dir, c: Clock, r: Random, tasks: T
     close(take db)?
     db = open_funded(tasks, d, c, r, l69_options(floor)?)?
     let cell = manifest.LineageCell(branch: 0, boundary: w, side: 1, interval: 0, pack: leaf.pack)
-    let filed = map.len(manifest.pack_lists(disk_state(db).packs).rows.cells) == 1 && map.get_or(
-        manifest.pack_lists(disk_state(db).packs).rows.cells, cell, 0u64) == width
+    let filed = map.len(manifest.pack_lists(disk_state(db).packs).rows.cells) == 1
+        && map.get_or(manifest.pack_lists(disk_state(db).packs).rows.cells, cell, 0u64) == width
     if !filed || l69_pack_live(db, leaf.pack) != before {
         fail("L69: the pinned leaf's kill is one holder cell of its length, and live keeps it")
     }
     let _ = unpin(mut db, "held")?
     close(take db)?
     db = open_funded(tasks, d, c, r, l69_options(floor)?)?
-    if map.len(manifest.pack_lists(disk_state(db).packs).rows.cells) != 0 || l69_pack_live(db,
-        leaf.pack) != before - width {
+    if map.len(manifest.pack_lists(disk_state(db).packs).rows.cells) != 0
+        || l69_pack_live(db, leaf.pack) != before - width {
         fail("L69: the last unpin at w drops the cell and charges exactly the leaf")
     }
     let later = l69_cold_root(db, rows.id)?
@@ -120,8 +142,8 @@ fn test_l69_cut_files_replaced_cold_frames(d: Dir, c: Clock, r: Random, tasks: T
     let _ = checkpoint(mut db)?
     close(take db)?
     let reopened = open_funded(tasks, d, c, r, l69_options(floor)?)?
-    if map.len(manifest.pack_lists(disk_state(reopened).packs).rows.cells) != 0 || l69_pack_live(
-        reopened, later.pack) != later_before - later_width {
+    if map.len(manifest.pack_lists(disk_state(reopened).packs).rows.cells) != 0
+        || l69_pack_live(reopened, later.pack) != later_before - later_width {
         fail("L69: with no holder the overwrite's kill leaves live at its cut")
     }
     if l69_pack_live(reopened, leaf.pack) != before - width {

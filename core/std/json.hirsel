@@ -74,10 +74,13 @@ pub fn size(s: String) -> Result[u64, Error] noalloc {
 pub fn parse(r: Region, s: String) -> Result[Json in r, Error] {
     let n = size(s)?
     let mut i: u64 = 0
-    match build_stream_in(r, bytes n, fn(take w: core.Writer[Json, in r]) -> Result[Child[Json],
-        BuildError] {
-        write_value(s, mut i, take w)
-    }) {
+    match build_stream_in(
+        r,
+        bytes n,
+        fn(take w: core.Writer[Json, in r]) -> Result[Child[Json], BuildError] {
+            write_value(s, mut i, take w)
+        },
+    ) {
         Ok(take b) => Ok(finish(take b)),
         Error(e) => Error(Build(e)),
     }
@@ -93,8 +96,10 @@ pub type ValueKind: key = JsonNull | JsonBool | JsonNumber | JsonString | JsonAr
 
 /// Decodes one whole JSON value, allowing leading and trailing JSON whitespace.
 /// The reader composes record_of, list_of and the scalar readers for its type.
-pub fn decode[T](s: String, read: scoped fn(String, mut Cursor) -> Result[T, Error]) -> Result[T,
-    Error] {
+pub fn decode[T](
+    s: String,
+    read: scoped fn(String, mut Cursor) -> Result[T, Error],
+) -> Result[T, Error] {
     let mut c = Cursor(at: 0)
     let value = read(s, mut c)?
     skip(s, mut c.at)
@@ -106,8 +111,12 @@ pub fn decode[T](s: String, read: scoped fn(String, mut Cursor) -> Result[T, Err
 
 /// Reads an array, appending each decoded element to out. An error leaves out at its
 /// entry length. Alloc: GROWTH of out and allocations made by item.
-pub fn list_of[T](mut out: List[T], s: String, mut c: Cursor, item: scoped fn(String, mut Cursor) ->
-    Result[T, Error]) -> Result[(), Error] {
+pub fn list_of[T](
+    mut out: List[T],
+    s: String,
+    mut c: Cursor,
+    item: scoped fn(String, mut Cursor) -> Result[T, Error],
+) -> Result[(), Error] {
     let from = list.len(out)
     let read = list_items(mut out, s, mut c, item)
     if let Error(_) = read {
@@ -116,8 +125,12 @@ pub fn list_of[T](mut out: List[T], s: String, mut c: Cursor, item: scoped fn(St
     read
 }
 
-fn list_items[T](mut out: List[T], s: String, mut c: Cursor, item: scoped fn(String, mut Cursor) ->
-    Result[T, Error]) -> Result[(), Error] {
+fn list_items[T](
+    mut out: List[T],
+    s: String,
+    mut c: Cursor,
+    item: scoped fn(String, mut Cursor) -> Result[T, Error],
+) -> Result[(), Error] {
     opening(s, mut c.at, b'[')?
     if !ends(s, mut c.at, b']') {
         loop {
@@ -133,8 +146,12 @@ fn list_items[T](mut out: List[T], s: String, mut c: Cursor, item: scoped fn(Str
 /// Reads an object into a caller's record. The callback consumes each field
 /// value using the provided cursor, or uses skip_value for an unknown field.
 /// Keys are decoded JSON strings. Fields visit in wire order, including duplicates.
-pub fn record_of[T](s: String, mut c: Cursor, take seed: T, field: scoped fn(String, String,
-    mut Cursor, mut T) -> Result[(), Error]) -> Result[T, Error] {
+pub fn record_of[T](
+    s: String,
+    mut c: Cursor,
+    take seed: T,
+    field: scoped fn(String, String, mut Cursor, mut T) -> Result[(), Error],
+) -> Result[T, Error] {
     opening(s, mut c.at, b'{')?
     let mut value = take seed
     if !ends(s, mut c.at, b'}') {
@@ -155,14 +172,9 @@ pub fn record_of[T](s: String, mut c: Cursor, take seed: T, field: scoped fn(Str
 }
 
 /// One owned JSON node with children already constructed as T.
-pub type TreeValue[T] =
-    Null
-    | False
-    | True
-    | Num(String)
-    | Str(String)
-    | Arr(List[T])
-    | Obj(Map[String, T])
+pub type TreeValue[
+    T,
+] = Null | False | True | Num(String) | Str(String) | Arr(List[T]) | Obj(Map[String, T])
 
 /// Parses one JSON value into the caller's owned tree, using the same input
 /// grammar and error offsets as size. Calls before in preorder, before reading
@@ -172,8 +184,12 @@ pub type TreeValue[T] =
 /// Depth error; Depth at the first container beyond size's 128-container limit.
 /// Alloc: owned strings, lists and maps as consumed by make. Cost: O(input bytes)
 /// plus callbacks and map insertions.
-pub fn parse_tree[T, E](s: String, before: scoped fn() -> Result[(), E], make: scoped fn(
-    take TreeValue[T]) -> T, wrap: scoped fn(take Error) -> E) -> Result[T, E] {
+pub fn parse_tree[T, E](
+    s: String,
+    before: scoped fn() -> Result[(), E],
+    make: scoped fn(take TreeValue[T]) -> T,
+    wrap: scoped fn(take Error) -> E,
+) -> Result[T, E] {
     let mut i: u64 = 0
     let value = tree_value(s, mut i, 0, before, make, wrap)?
     skip(s, mut i)
@@ -184,8 +200,14 @@ pub fn parse_tree[T, E](s: String, before: scoped fn() -> Result[(), E], make: s
 }
 
 // depth counts the containers open around this value; size's MAX_DEPTH rule.
-fn tree_value[T, E](s: String, mut i: u64, depth: u64, before: scoped fn() -> Result[(), E],
-    make: scoped fn(take TreeValue[T]) -> T, wrap: scoped fn(take Error) -> E) -> Result[T, E] {
+fn tree_value[T, E](
+    s: String,
+    mut i: u64,
+    depth: u64,
+    before: scoped fn() -> Result[(), E],
+    make: scoped fn(take TreeValue[T]) -> T,
+    wrap: scoped fn(take Error) -> E,
+) -> Result[T, E] {
     before()?
     skip(s, mut i)
     let value_at = i
@@ -312,8 +334,11 @@ fn expect_kind(s: String, from: u64, expected: ValueKind) -> Result[(u64, u64), 
 }
 
 /// Consumes null as None. Calls read_some for any other value.
-pub fn read_option[T](s: String, mut c: Cursor, read_some: scoped fn(String, mut Cursor) -> Result[
-    T, Error]) -> Result[Option[T], Error] {
+pub fn read_option[T](
+    s: String,
+    mut c: Cursor,
+    read_some: scoped fn(String, mut Cursor) -> Result[T, Error],
+) -> Result[Option[T], Error] {
     let mut pos = c.at
     skip(s, mut pos)
     if at(s, pos) == b'n' {
@@ -424,9 +449,12 @@ pub fn index[in a](ms: IndexedSpan[Member] in a) -> ObjectIndex[in a] {
         // The capacity is exactly n, so no push here admits anything.
         list.push(mut ordinals, int.narrow(i))
     }
-    list.sort(mut ordinals, fn(x: u32, y: u32) -> Order {
-        by_key(ms, x, y)
-    })
+    list.sort(
+        mut ordinals,
+        fn(x: u32, y: u32) -> Order {
+            by_key(ms, x, y)
+        },
+    )
     ObjectIndex(members: ms, ordinals: take ordinals)
 }
 
@@ -480,13 +508,16 @@ pub fn shown[in a](x: ObjectIndex[in a], i: u64) -> Option[(View[String], View[J
 
 /// The first position in x.ordinals whose key is above k.
 fn above[in a](x: ObjectIndex[in a], k: String) -> u64 {
-    match list.binary_search_by(x.ordinals, scoped fn(ordinal: u32) -> Order {
-        if k < text.as_string(member(x.members, ordinal).key) {
-            Greater
-        } else {
-            Less
-        }
-    }) {
+    match list.binary_search_by(
+        x.ordinals,
+        scoped fn(ordinal: u32) -> Order {
+            if k < text.as_string(member(x.members, ordinal).key) {
+                Greater
+            } else {
+                Less
+            }
+        },
+    ) {
         Ok(i) => i,
         Error(i) => i,
     }
@@ -494,13 +525,16 @@ fn above[in a](x: ObjectIndex[in a], k: String) -> u64 {
 
 /// The first position in x.ordinals whose key is not below k.
 fn below[in a](x: ObjectIndex[in a], k: String) -> u64 {
-    match list.binary_search_by(x.ordinals, scoped fn(ordinal: u32) -> Order {
-        if text.as_string(member(x.members, ordinal).key) < k {
-            Less
-        } else {
-            Greater
-        }
-    }) {
+    match list.binary_search_by(
+        x.ordinals,
+        scoped fn(ordinal: u32) -> Order {
+            if text.as_string(member(x.members, ordinal).key) < k {
+                Less
+            } else {
+                Greater
+            }
+        },
+    ) {
         Ok(i) => i,
         Error(i) => i,
     }
@@ -634,8 +668,10 @@ fn pointer_at(x: Json, p: String, start: u64) -> Option[View[Json]] in x {
     pointer_at(child, p, end + 1)
 }
 
-fn pointer_member[in a](ms: IndexedSpan[Member] in a, key: String) -> Option[View[
-    Json]] in ms noalloc {
+fn pointer_member[in a](
+    ms: IndexedSpan[Member] in a,
+    key: String,
+) -> Option[View[Json]] in ms noalloc {
     let mut found: Option[View[Json]] in ms = None
     for m in ms {
         if text.as_string(m.key) == key {
@@ -956,8 +992,11 @@ fn hex4(s: String, p: u64) -> Result[u32, Error] noalloc {
 // Writing pass. It runs only on input that `size` has accepted, and s is frozen for the
 // call, so every check it would repeat has already passed. Where a branch cannot be
 // reached, it fails (FOR SPEC 7).
-fn write_value[in r](s: String, mut i: u64, take w: core.Writer[Json, in r]) -> Result[Child[Json],
-    BuildError] {
+fn write_value[in r](
+    s: String,
+    mut i: u64,
+    take w: core.Writer[Json, in r],
+) -> Result[Child[Json], BuildError] {
     skip(s, mut i)
     let c = at(s, i)
     if c == b'n' {
@@ -970,59 +1009,90 @@ fn write_value[in r](s: String, mut i: u64, take w: core.Writer[Json, in r]) -> 
         i += 5
         emit(take w, False)
     } else if c == b'"' {
-        emit(take w, Str(emit(fn(take t: core.Writer[Text, in r]) -> Result[Child[Text],
-            BuildError] {
-            write_string(s, mut i, take t)
-        })))
+        emit(
+            take w,
+            Str(emit(
+                fn(take t: core.Writer[Text, in r]) -> Result[Child[Text], BuildError] {
+                    write_string(s, mut i, take t)
+                },
+            )),
+        )
     } else if c == b'[' {
         i += 1
-        emit(take w, Arr(emit(fn(take xs: core.Writer[IndexedSpan[Json], in r]) -> Result[Child[
-            IndexedSpan[Json]], BuildError] {
-            skip(s, mut i)
-            while at(s, i) != b']' {
-                writer.append(mut xs, fn(take x: core.Writer[Json, in r]) -> Result[Child[Json],
-                    BuildError] {
-                    write_value(s, mut i, take x)
-                })?
-                skip(s, mut i)
-                if at(s, i) == b',' {
+        emit(
+            take w,
+            Arr(emit(
+                fn(
+                    take xs: core.Writer[IndexedSpan[Json], in r],
+                ) -> Result[Child[IndexedSpan[Json]], BuildError] {
+                    skip(s, mut i)
+                    while at(s, i) != b']' {
+                        writer.append(
+                            mut xs,
+                            fn(take x: core.Writer[Json, in r]) -> Result[Child[Json], BuildError] {
+                                write_value(s, mut i, take x)
+                            },
+                        )?
+                        skip(s, mut i)
+                        if at(s, i) == b',' {
+                            i += 1
+                        }
+                    }
                     i += 1
-                }
-            }
-            i += 1
-            writer.close(take xs)
-        })))
+                    writer.close(take xs)
+                },
+            )),
+        )
     } else if c == b'{' {
         i += 1
-        emit(take w, Obj(emit(fn(take ms: core.Writer[IndexedSpan[Member], in r]) -> Result[Child[
-            IndexedSpan[Member]], BuildError] {
-            skip(s, mut i)
-            while at(s, i) != b'}' {
-                writer.append(mut ms, fn(take m: core.Writer[Member, in r]) -> Result[Child[Member],
-                    BuildError] {
+        emit(
+            take w,
+            Obj(emit(
+                fn(
+                    take ms: core.Writer[IndexedSpan[Member], in r],
+                ) -> Result[Child[IndexedSpan[Member]], BuildError] {
                     skip(s, mut i)
-                    emit(take m, Member(
-                        key: emit(fn(take t: core.Writer[Text, in r]) -> Result[Child[Text],
-                            BuildError] {
-                            write_string(s, mut i, take t)
-                        }),
-                        value: emit(fn(take v: core.Writer[Json, in r]) -> Result[Child[Json],
-                            BuildError] {
-                            skip(s, mut i)
+                    while at(s, i) != b'}' {
+                        writer.append(
+                            mut ms,
+                            fn(
+                                take m: core.Writer[Member, in r],
+                            ) -> Result[Child[Member], BuildError] {
+                                skip(s, mut i)
+                                emit(
+                                    take m,
+                                    Member(
+                                        key: emit(
+                                            fn(
+                                                take t: core.Writer[Text, in r],
+                                            ) -> Result[Child[Text], BuildError] {
+                                                write_string(s, mut i, take t)
+                                            },
+                                        ),
+                                        value: emit(
+                                            fn(
+                                                take v: core.Writer[Json, in r],
+                                            ) -> Result[Child[Json], BuildError] {
+                                                skip(s, mut i)
+                                                i += 1
+                                                write_value(s, mut i, take v)
+                                            },
+                                        ),
+                                    ),
+                                )
+                            },
+                        )?
+                        skip(s, mut i)
+                        if at(s, i) == b',' {
                             i += 1
-                            write_value(s, mut i, take v)
-                        }),
-                    ))
-                })?
-                skip(s, mut i)
-                if at(s, i) == b',' {
+                            skip(s, mut i)
+                        }
+                    }
                     i += 1
-                    skip(s, mut i)
-                }
-            }
-            i += 1
-            writer.close(take ms)
-        })))
+                    writer.close(take ms)
+                },
+            )),
+        )
     } else {
         // A number: its spelling, copied in one write.
         let start = i
@@ -1056,8 +1126,11 @@ fn decoded_string_part(s: String, mut i: u64) -> Result[DecodedStringPart, Error
 
 /// At the opening '"': writes the decoded string, then closes it. Each run
 /// between escapes is one push and each escape is one scalar.
-fn write_string[in r](s: String, mut i: u64, take t: core.Writer[Text, in r]) -> Result[Child[Text],
-    BuildError] {
+fn write_string[in r](
+    s: String,
+    mut i: u64,
+    take t: core.Writer[Text, in r],
+) -> Result[Child[Text], BuildError] {
     i += 1
     while at(s, i) != b'"' {
         let part = match decoded_string_part(s, mut i) {
@@ -1120,8 +1193,14 @@ fn is_number_byte(x: u8) -> bool noalloc {
 }
 
 fn is_escape(e: u8) -> bool noalloc {
-    e == b'"' || e == b'\\' || e == b'/' || e == b'b' || e == b'f' || e == b'n' || e == b'r' || e ==
-        b't'
+    e == b'"'
+        || e == b'\\'
+        || e == b'/'
+        || e == b'b'
+        || e == b'f'
+        || e == b'n'
+        || e == b'r'
+        || e == b't'
 }
 
 /// The char of an ASCII byte.

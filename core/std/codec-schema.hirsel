@@ -97,8 +97,14 @@ fn storage_family(mut data: Bytes, family: String, version: u32) {
     put_u32(mut data, version)
 }
 
-fn schema_atom(mut s: Schema, tag: u8, family: String, version: u32, key_family: String,
-    key_version: u32) {
+fn schema_atom(
+    mut s: Schema,
+    tag: u8,
+    family: String,
+    version: u32,
+    key_family: String,
+    key_version: u32,
+) {
     if let Some(g) = s.storage {
         if codec_storage.is_key(g) {
             storage_family(mut s.cur, key_family, key_version)
@@ -135,8 +141,13 @@ fn storage_to[T](_owner: Codec[T], _to: fn(T)) -> StaticFn[fn(T)] noalloc {
 
 const VIA_RULE: u32 = 1
 
-fn storage_via[T, R, E](mut s: Schema, c: Codec[R], owner: Codec[T], to: StaticFn[fn(T)],
-    from: StaticFn[fn(take R) -> Result[T, E]]) -> Result[(), EncodeError] {
+fn storage_via[T, R, E](
+    mut s: Schema,
+    c: Codec[R],
+    owner: Codec[T],
+    to: StaticFn[fn(T)],
+    from: StaticFn[fn(take R) -> Result[T, E]],
+) -> Result[(), EncodeError] {
     storage_nominal(mut s, "via", VIA_RULE)
     storage_via_body(mut s, c, owner, to, from)
 }
@@ -150,8 +161,13 @@ fn storage_via_was(mut s: Schema, k: u64) -> Result[(), EncodeError] {
     codec_sink.put_count(mut s.cur, k)
 }
 
-fn storage_via_body[T, R, E](mut s: Schema, c: Codec[R], _owner: Codec[T], to: StaticFn[fn(T)],
-    from: StaticFn[fn(take R) -> Result[T, E]]) -> Result[(), EncodeError] {
+fn storage_via_body[T, R, E](
+    mut s: Schema,
+    c: Codec[R],
+    _owner: Codec[T],
+    to: StaticFn[fn(T)],
+    from: StaticFn[fn(take R) -> Result[T, E]],
+) -> Result[(), EncodeError] {
     schema_of(mut s, c)?
     let (Some(a), Some(b)) = (code.revision(to), code.revision(from)) else {
         if let Some(mut g) = s.storage {
@@ -281,10 +297,15 @@ pub fn schema_string(mut s: Schema) {
 pub fn schema_of[T](mut s: Schema, c: Codec[T]) -> Result[(), EncodeError] {
     if storage_mode(s) {
         if !c.structural {
-            let revisions = codec_storage.revisions(code.revision(c.encoder),
-                code.revision(c.decoder), code.revision(c.describer))
-            storage_external(mut s,
-                codec_storage.opaque_fingerprint(revisions, c.smallest, c.empty))
+            let revisions = codec_storage.revisions(
+                code.revision(c.encoder),
+                code.revision(c.decoder),
+                code.revision(c.describer),
+            )
+            storage_external(
+                mut s,
+                codec_storage.opaque_fingerprint(revisions, c.smallest, c.empty),
+            )
             return Ok(())
         }
         let Some((i, parent)) = storage_enter(mut s, code.type_text(c)) else {
@@ -572,8 +593,13 @@ pub fn field_was(mut s: Schema, path: String, removed: bool, k: u64) -> Result[(
 
 /// A variant with n fields, or with `removed` a removed one, that has k earlier names:
 /// each follows by `was`, in ascending byte order, then schema_of each field.
-pub fn variant_was(mut s: Schema, path: String, removed: bool, n: u64, k: u64) -> Result[(),
-    EncodeError] {
+pub fn variant_was(
+    mut s: Schema,
+    path: String,
+    removed: bool,
+    n: u64,
+    k: u64,
+) -> Result[(), EncodeError] {
     if storage_mode(s) {
         if removed {
             opcode(mut s, 3)
@@ -615,8 +641,17 @@ fn push_plain(mut xs: List[u64], x: u64) {
 }
 
 fn builder() -> Schema noalloc {
-    Schema(cur: list.new(), saved: list.new(), open: list.new(), keys: list.new(), defs: list.new(),
-        defaults: list.new(), aliases: list.new(), storage: None, can_refuse: false)
+    Schema(
+        cur: list.new(),
+        saved: list.new(),
+        open: list.new(),
+        keys: list.new(),
+        defs: list.new(),
+        defaults: list.new(),
+        aliases: list.new(),
+        storage: None,
+        can_refuse: false,
+    )
 }
 
 fn built[T](c: Codec[T]) -> Result[Schema, EncodeError] {
@@ -703,8 +738,10 @@ pub fn schema_defaults(s: Schema) -> View[List[SchemaDefault]] in s noalloc {
 }
 
 /// Restores a description from canonical schema bytes and its separately encoded defaults.
-pub fn restore_schema(raw: Bytes, take defaults: List[SchemaDefault]) -> Result[Schema,
-    DecodeError] {
+pub fn restore_schema(
+    raw: Bytes,
+    take defaults: List[SchemaDefault],
+) -> Result[Schema, DecodeError] {
     let mut offsets: List[u64] = list.new()
     let root = scan(raw, 0u64, list.len(raw), mut offsets) ?=> Schema
     let mut defs: List[Bytes] = list.with_capacity(list.len(offsets))
@@ -726,9 +763,17 @@ pub fn restore_schema(raw: Bytes, take defaults: List[SchemaDefault]) -> Result[
     }
     let mut expression: Bytes = list.with_capacity(list.len(raw) - root)
     list.append(mut expression, list.slice(raw, root, list.len(raw)))
-    Ok(Schema(cur: take expression, saved: list.new(), open: list.new(), keys: list.new(),
-        defs: take defs, defaults: take defaults, aliases: list.new(), storage: None,
-        can_refuse: false))
+    Ok(Schema(
+        cur: take expression,
+        saved: list.new(),
+        open: list.new(),
+        keys: list.new(),
+        defs: take defs,
+        defaults: take defaults,
+        aliases: list.new(),
+        storage: None,
+        can_refuse: false,
+    ))
 }
 
 /// The stable fingerprint of c's schema: CRC-64-AVRO (Rabin) of its bytes, so equal

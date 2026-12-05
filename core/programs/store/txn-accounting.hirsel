@@ -14,8 +14,17 @@ pub type AccountingState {
 }
 
 pub fn new_accounting(ceiling: u64) -> AccountingState {
-    AccountingState(resident: 0, tiered: 0, page_resident: 0, changes: 0, settled: 0,
-        ceiling: ceiling, tiered_reserve: 0, checkpointed: 0, rerun_steps: 0)
+    AccountingState(
+        resident: 0,
+        tiered: 0,
+        page_resident: 0,
+        changes: 0,
+        settled: 0,
+        ceiling: ceiling,
+        tiered_reserve: 0,
+        checkpointed: 0,
+        rerun_steps: 0,
+    )
 }
 
 pub type CallStreamState {
@@ -50,12 +59,23 @@ pub type StreamSweepCursor {
     inclusive: bool
 }
 
-pub fn new_call_streams(retention_ms: u64, per_caller_max: u64, streams_max: u64) ->
-    CallStreamState {
-    CallStreamState(keyed_credit: format.no_keyed_credit(), admits: map.new(), victims: map.new(),
-        pending_callers: map.new(), pending_new: 0u64, next_reservation: 0u64,
-        stream_retention_ms: retention_ms, streams_per_caller_max: per_caller_max,
-        streams_max: streams_max, stream_sweep_after: None)
+pub fn new_call_streams(
+    retention_ms: u64,
+    per_caller_max: u64,
+    streams_max: u64,
+) -> CallStreamState {
+    CallStreamState(
+        keyed_credit: format.no_keyed_credit(),
+        admits: map.new(),
+        victims: map.new(),
+        pending_callers: map.new(),
+        pending_new: 0u64,
+        next_reservation: 0u64,
+        stream_retention_ms: retention_ms,
+        streams_per_caller_max: per_caller_max,
+        streams_max: streams_max,
+        stream_sweep_after: None,
+    )
 }
 
 pub fn memory_row_allowance(ceiling: u64, reserved: u64) -> u64 {
@@ -63,8 +83,10 @@ pub fn memory_row_allowance(ceiling: u64, reserved: u64) -> u64 {
 }
 
 pub fn available_resident(accounting: AccountingState, credit: format.KeyedCredit) -> u64 {
-    resident_with_credit(memory_row_allowance(accounting.ceiling, accounting.tiered_reserve),
-        credit)
+    resident_with_credit(
+        memory_row_allowance(accounting.ceiling, accounting.tiered_reserve),
+        credit,
+    )
 }
 
 pub fn resident_with_credit(ceiling: u64, credit: format.KeyedCredit) -> u64 {
@@ -75,8 +97,10 @@ pub fn available_journal(journal_limit: u64, credit: format.KeyedCredit) -> u64 
     int.saturating_sub(journal_limit, credit.journal)
 }
 
-pub fn draft_credit(current: format.KeyedCredit, keyed: Option[format.KeyedDraft]) ->
-    format.KeyedCredit {
+pub fn draft_credit(
+    current: format.KeyedCredit,
+    keyed: Option[format.KeyedDraft],
+) -> format.KeyedCredit {
     match keyed {
         Some(draft) => draft.after,
         None => current
@@ -89,8 +113,13 @@ pub fn entry(key: Bytes, val: Bytes) -> u64 {
 
 pub const KEY_LIMIT: u64 = 4096
 
-pub fn catalog_recharge(live_bytes: u64, roots: pages.Roots, key: Bytes, value: Bytes,
-    retained: bool) -> u64 {
+pub fn catalog_recharge(
+    live_bytes: u64,
+    roots: pages.Roots,
+    key: Bytes,
+    value: Bytes,
+    retained: bool,
+) -> u64 {
     let old_charge = if retained {
         0u64
     } else {

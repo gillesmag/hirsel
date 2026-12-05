@@ -51,15 +51,19 @@ fn map_charge() -> u64 {
     region r {
         let mut m: Map[u64, Span3 in r] = map.new()
         let mut q: Map[u64, P16] = map.new()
-        let x = match (bound bytes 0 {
-            map.try_reserve(mut m, 3)
-        }) {
+        let x = match (
+            bound bytes 0 {
+                map.try_reserve(mut m, 3)
+            }
+        ) {
             Ok(Error(c)) => c.requested,
             _ => 0
         }
-        let y = match (bound bytes 0 {
-            map.try_reserve(mut q, 3)
-        }) {
+        let y = match (
+            bound bytes 0 {
+                map.try_reserve(mut q, 3)
+            }
+        ) {
             Ok(Error(c)) => c.requested,
             _ => 0
         }
@@ -192,9 +196,13 @@ fn captured() -> u64 {
 }
 
 fn make_span3(r: Region, a: u64, b: u64, c: u64) -> Result[Span3 in r, Capacity] {
-    match build_in(r, bytes 24, fn(mut d: Dest[Span3]) -> Result[Child[Span3], BuildError] {
-        dest.put(mut d, Span3(a: a, b: b, c: c))
-    }) {
+    match build_in(
+        r,
+        bytes 24,
+        fn(mut d: Dest[Span3]) -> Result[Child[Span3], BuildError] {
+            dest.put(mut d, Span3(a: a, b: b, c: c))
+        },
+    ) {
         Ok(take built) => Ok(finish(take built)),
         Error(Overflow) => fail("fixed document size"),
     }

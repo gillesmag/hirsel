@@ -104,16 +104,22 @@ fn range(mut s: Store, mut out: List[Piece], root: List[Piece], lo: u64, hi: u64
         let end = offset + int.widen(p.hi - p.lo)
         if lo < end && hi > offset {
             let base: u64 = int.widen(p.lo)
-            let a: u32 = int.narrow(base + if lo > offset {
-                lo - offset
-            } else {
-                0
-            })
-            let b: u32 = int.narrow(base + if hi < end {
-                hi - offset
-            } else {
-                end - offset
-            })
+            let a: u32 = int.narrow(
+                base
+                    + if lo > offset {
+                        lo - offset
+                    } else {
+                        0
+                    },
+            )
+            let b: u32 = int.narrow(
+                base
+                    + if hi < end {
+                        hi - offset
+                    } else {
+                        end - offset
+                    },
+            )
             let kept = retain(mut s, Piece(id: p.id, lo: a, hi: b))
             list.push(mut out, kept)
         }
@@ -121,15 +127,25 @@ fn range(mut s: Store, mut out: List[Piece], root: List[Piece], lo: u64, hi: u64
     }
 }
 
-fn edit(mut s: Store, root: List[Piece], pos: u64, len: u64, replacement: String, variant: String,
-    number: u64) -> Result[List[Piece], m1.support.Error] {
+fn edit(
+    mut s: Store,
+    root: List[Piece],
+    pos: u64,
+    len: u64,
+    replacement: String,
+    variant: String,
+    number: u64,
+) -> Result[List[Piece], m1.support.Error] {
     let n = length(root)
     if pos > n || len > n - pos || !boundary(s, root, pos) || !boundary(s, root, pos + len) {
         return Error(m1.support.error("InvalidPosition"))
     }
     let cap = list.len(root) + 2
-    m1.support.admission(variant, m1.support.name("edit", number, ".piece"), ((cap * 12 + 7) / 8) *
-        8)?
+    m1.support.admission(
+        variant,
+        m1.support.name("edit", number, ".piece"),
+        ((cap * 12 + 7) / 8) * 8,
+    )?
     let mut out: List[Piece] = list.with_capacity(cap)
     // Stage every fallible allocation before adding any borrowed edge to the new root.
     let inserted = if string.byte_len(replacement) > 0 {
@@ -145,8 +161,15 @@ fn edit(mut s: Store, root: List[Piece], pos: u64, len: u64, replacement: String
     Ok(take out)
 }
 
-fn operations(input: String, start: u64, variant: String, mut s: Store, mut current: List[Piece],
-    mut history: List[List[Piece]], mut edits: u64) -> Result[(), m1.support.Error] {
+fn operations(
+    input: String,
+    start: u64,
+    variant: String,
+    mut s: Store,
+    mut current: List[Piece],
+    mut history: List[List[Piece]],
+    mut edits: u64,
+) -> Result[(), m1.support.Error] {
     let mut at = start
     while at < string.byte_len(input) {
         let row = m1.support.line(input, mut at)
@@ -165,8 +188,15 @@ fn operations(input: String, start: u64, variant: String, mut s: Store, mut curr
             }
             let needed = list.len(history) + 1
             list.reserve(mut history, needed)
-            let next = edit(mut s, current, m1.support.number(a)?, m1.support.number(b)?,
-                replacement, variant, edits + 1)?
+            let next = edit(
+                mut s,
+                current,
+                m1.support.number(a)?,
+                m1.support.number(b)?,
+                replacement,
+                variant,
+                edits + 1,
+            )?
             let old = replace(mut current, take next)
             list.push(mut history, take old)
             edits += 1
@@ -187,16 +217,28 @@ fn program(out: Stdout, d: Dir, argv: Args) -> Result[(), m1.support.Error] wait
     list.push(mut current, piece(mut s, initial)?)
     let mut history: List[List[Piece]] = list.new()
     let mut edits: u64 = 0
-    let outcome = operations(input, at, m1.support.case_variant(argv), mut s, mut current,
-        mut history, mut edits)
+    let outcome = operations(
+        input,
+        at,
+        m1.support.case_variant(argv),
+        mut s,
+        mut current,
+        mut history,
+        mut edits,
+    )
     let mut checksum: u64 = 0
     for p in current {
-        checksum += list.sum_bytes(
-            list.slice(string.as_bytes(chunk(s, p.id).value), int.widen(p.lo), int.widen(p.hi)))
+        checksum += list
+            .sum_bytes(list.slice(
+            string.as_bytes(chunk(s, p.id).value),
+            int.widen(p.lo),
+            int.widen(p.hi),
+        ))
     }
     let mut rendered = m1.support.name("edits=", edits, " undo=")
-    string.push(mut rendered,
-        "\(list.len(history)) bytes=\(length(current)) sum=\(checksum) live=\(s.live)\nafter-history=")
+    string.push(
+        mut rendered, "\(list.len(history)) bytes=\(length(current)) sum=\(checksum) live=\(s.live)\nafter-history=",
+    )
     while let Some(take old) = list.pop(mut history) {
         release(mut s, take old)
     }

@@ -17,14 +17,20 @@ fn operator_request_identity(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(is_installed(phase_on(r, r.conn)), "L49: the owner was not sent Installed")
     let mut b = restart(take r, 4u64)
     let retry = begin_with(mut b, first, AttestedInput(image_two(), b"recipe"))
-    expect(is_installed(phase_on(b, retry)) && admits(b) == 0u64,
-        "L49: a Begin retried after host loss admitted again or lost its outcome")
+    expect(
+        is_installed(phase_on(b, retry)) && admits(b) == 0u64,
+        "L49: a Begin retried after host loss admitted again or lost its outcome",
+    )
     let other = begin_with(mut b, first, AttestedInput(image(), b"recipe"))
-    expect(errored(b, other, ConflictClass) && admits(b) == 0u64,
-        "L49: the same request ID with other content was not a Conflict")
+    expect(
+        errored(b, other, ConflictClass) && admits(b) == 0u64,
+        "L49: the same request ID with other content was not a Conflict",
+    )
     let planned = begin_input(mut b, first, AttestedBegin(image_two(), b"recipe"), true)
-    expect(errored(b, planned, ConflictClass) && admits(b) == 0u64,
-        "a different completion policy changed the recorded intent")
+    expect(
+        errored(b, planned, ConflictClass) && admits(b) == 0u64,
+        "a different completion policy changed the recorded intent",
+    )
     let second = request_id(b.conns + 1u64)
     let cut = begin_with(mut b, second, AttestedInput(image_three(), b"recipe"))
     let a1 = b.a
@@ -32,16 +38,20 @@ fn operator_request_identity(c: Clock, rnd: Random) -> Result[(), ()] waits {
     hang_up(mut b, cut)
     expect(released(b, a1), "L49: an upload cut off before its end kept its attempt")
     let _ = begin_with(mut b, second, AttestedInput(image_three(), b"recipe"))
-    expect(admits(b) == 2u64 && !same_attempt(a1, b.a),
-        "L49: the repeated Begin did not admit again under a fresh attempt")
+    expect(
+        admits(b) == 2u64 && !same_attempt(a1, b.a),
+        "L49: the repeated Begin did not admit again under a fresh attempt",
+    )
     // The second request reaches its own deploy row; the first's Status is unchanged.
     let mut ev: List[launcher.Event] = list.new()
     list.push(mut ev, Admitted(b.a, image_two(), summary_of(1u64, 1u64, launcher.no_grants()), ""))
     feed(mut b, take ev)
     assembled_new(mut b)
     expect(still_preparing(b), "L49: the second request did not reach its deploy row")
-    expect(is_installed(status_of(mut b, first)),
-        "L49: Status lost the installed request after a later deploy")
+    expect(
+        is_installed(status_of(mut b, first)),
+        "L49: Status lost the installed request after a later deploy",
+    )
     unplug(mut b)
     Ok(())
 }
@@ -68,8 +78,15 @@ fn operator_capture_owns_one_serving_generation(c: Clock, rnd: Random) -> Result
     send(mut r, 100u64, PinnedAsk(catalog.hi, catalog.lo, clone(capture)))
     send(mut r, 101u64, PinnedAsk(catalog.hi, catalog.lo, clone(capture)))
     send(mut r, 102u64, PinnedAsk(catalog.hi, catalog.lo ^ 1u64, clone(capture)))
-    send(mut r, 103u64, PinnedAsk(catalog.hi, catalog.lo,
-        operator.ask_bytes(TapeCaptureAsk("g", Some(old.group.incarnation + 1), 100u64))))
+    send(
+        mut r,
+        103u64,
+        PinnedAsk(
+            catalog.hi,
+            catalog.lo,
+            operator.ask_bytes(TapeCaptureAsk("g", Some(old.group.incarnation + 1), 100u64)),
+        ),
+    )
     expect(errored(r, 101u64, BusyClass), "a second operator acquired the same start")
     expect(errored(r, 102u64, ConflictClass), "capture accepted a different catalog")
     expect(errored(r, 103u64, UnknownGroupClass), "capture crossed incarnations")
@@ -86,8 +103,10 @@ fn operator_capture_owns_one_serving_generation(c: Clock, rnd: Random) -> Result
     feed(mut r, [Placed(clone(old), PlaceDrained)])
     finish(mut r, old, Code(0i32), None)
     let recorded = last(r, "g")
-    expect(launcher.same_child(recorded, child_of("g", old.group.incarnation, 2u64)),
-        "capture did not hand off to exactly one new generation")
+    expect(
+        launcher.same_child(recorded, child_of("g", old.group.incarnation, 2u64)),
+        "capture did not hand off to exactly one new generation",
+    )
     let id = recording_id(old.group.incarnation, 2u64)
     let Found(pin) = must(resolve_pin(r.h, id, r.h.clock_s), "capture pin") else {
         fail("no pin")
@@ -100,33 +119,60 @@ fn operator_capture_owns_one_serving_generation(c: Clock, rnd: Random) -> Result
     expect(deadline == r.now.mono_ns + 100000000u64, "timer does not start at Ready")
     r.now.mono_ns = deadline
     let requests = tick(mut r.h, r.now)
-    expect(list.any(requests, fn(q: launcher.Request) -> bool {
-        match q {
-            Command(child, HostDrain) => launcher.same_child(child, recorded),
-            _ => false
-        }
-    }), "timer stopped a different generation")
+    expect(
+        list.any(
+            requests,
+            fn(q: launcher.Request) -> bool {
+                match q {
+                    Command(child, HostDrain) => launcher.same_child(child, recorded),
+                    _ => false
+                }
+            },
+        ),
+        "timer stopped a different generation",
+    )
     pump(mut r, take requests)
     feed(mut r, [Placed(clone(recorded), PlaceDrained)])
     finish(mut r, recorded, Code(0i32), None)
     answer_opened(mut r, "g", 1u64)
     let g = option.unwrap(must(group_row(r.h, "g"), "ordinary group"))
-    expect(g.assembly == ordinary && g.activation == 1 && option.is_none(g.record) && serving_ready(
-        r.h, "g") == Some(3u64), "ordinary release was not restored")
+    expect(
+        g.assembly == ordinary
+            && g.activation == 1
+            && option.is_none(g.record)
+            && serving_ready(r.h, "g") == Some(3u64),
+        "ordinary release was not restored",
+    )
     feed(mut r, [CapturePart(a, 0u64, b"part", false)])
-    send(mut r, 104u64,
-        PinnedAsk(catalog.hi, catalog.lo, operator.ask_bytes(TapeNextAsk(clone(id), 4u64))))
+    send(
+        mut r,
+        104u64,
+        PinnedAsk(catalog.hi, catalog.lo, operator.ask_bytes(TapeNextAsk(clone(id), 4u64))),
+    )
     expect(errored(r, 104u64, ProtocolClass), "another connection read a capture part")
-    send(mut r, 100u64,
-        PinnedAsk(catalog.hi, catalog.lo, operator.ask_bytes(TapeNextAsk(clone(id), 4u64))))
+    send(
+        mut r,
+        100u64,
+        PinnedAsk(catalog.hi, catalog.lo, operator.ask_bytes(TapeNextAsk(clone(id), 4u64))),
+    )
     feed(mut r, [CapturePart(a, 4u64, b"last", true)])
-    expect(list.any(r.got, fn(s: Sent) -> bool {
-        match s.answer {
-            TapePartAnswer(which, 4u64, part, true) => s.conn == 100u64 && which == id && part ==
-                b"last" && s.close,
-            _ => false
-        }
-    }), "the last part did not reach the capture owner")
+    expect(
+        list.any(
+            r.got,
+            fn(s: Sent) -> bool {
+                match s.answer {
+                    TapePartAnswer(
+                        which,
+                        4u64,
+                        part,
+                        true,
+                    ) => s.conn == 100u64 && which == id && part == b"last" && s.close,
+                    _ => false
+                }
+            },
+        ),
+        "the last part did not reach the capture owner",
+    )
     unplug(mut r)
     Ok(())
 }
@@ -149,21 +195,44 @@ fn operator_capture_crash_restores_ordinary(c: Clock, rnd: Random) -> Result[(),
     answer_opened(mut r, "g", 1u64)
     let recorded = last(r, "g")
     let mut back = restart(take r, 1u64)
-    expect(list.len(back.starts) == 0 && list.any(back.asked, fn(q: launcher.Request) -> bool {
-        match q {
-            Stop(ch) => match ch.role {
-                Serving(2u64) => true,
-                _ => false
-            },
-            _ => false
-        }
-    }), "recovery did not wait for the surviving recording to stop")
+    expect(
+        list.len(back.starts) == 0
+            && list.any(
+                back.asked,
+                fn(q: launcher.Request) -> bool {
+                    match q {
+                        Stop(ch) => match ch.role {
+                            Serving(2u64) => true,
+                            _ => false
+                        },
+                        _ => false
+                    }
+                },
+            ),
+        "recovery did not wait for the surviving recording to stop",
+    )
     finish(mut back, recorded, Code(0i32), Some(None))
     answer_opened(mut back, "g", 1u64)
-    expect(list.len(back.sent) == 1 && back.sent[0u64].assembly == image() && serving_ready(back.h,
-        "g") == Some(3u64), "recovery reissued the recording selection")
-    feed(mut back, [Ended(clone(recorded),
-        launcher.End(status: Code(0i32), report: Some(None), readable: false, oom_kills: None))])
+    expect(
+        list.len(back.sent) == 1
+            && back.sent[0u64].assembly == image()
+            && serving_ready(back.h, "g") == Some(3u64),
+        "recovery reissued the recording selection",
+    )
+    feed(
+        mut back,
+        [
+            Ended(
+                clone(recorded),
+                launcher.End(
+                    status: Code(0i32),
+                    report: Some(None),
+                    readable: false,
+                    oom_kills: None,
+                ),
+            ),
+        ],
+    )
     expect(serving_ready(back.h, "g") == Some(3u64), "a stale capture end displaced recovery")
     unplug(mut back)
     Ok(())
@@ -199,12 +268,20 @@ fn replaced_catalog(d: Dir, c: Clock, rnd: Random, tasks: Tasks) -> Result[(), (
     add(mut b, "g", "t")
     let target = must(subject_of(b.h, "g"), "group")
     let id = request_id(77u64)
-    let candidate: operator.Ask = BeginAsk(clone(id), take target,
-        AttestedBegin(image_two(), b"recipe"), list.new(), list.new(), registration("g", "g"),
-        false)
+    let candidate: operator.Ask = BeginAsk(
+        clone(id),
+        take target,
+        AttestedBegin(image_two(), b"recipe"),
+        list.new(),
+        list.new(),
+        registration("g", "g"),
+        false,
+    )
     send(mut b, 1u64, PinnedAsk(original.hi, original.lo, operator.ask_bytes(candidate)))
-    expect(errored(b, 1u64, ConflictClass) && admits(b) == 0u64,
-        "a pinned write reached the replacement catalog")
+    expect(
+        errored(b, 1u64, ConflictClass) && admits(b) == 0u64,
+        "a pinned write reached the replacement catalog",
+    )
     let query = operator.ask_bytes(StatusAsk(clone(id)))
     send(mut b, 2u64, PinnedAsk(original.hi, original.lo, clone(query)))
     expect(errored(b, 2u64, ConflictClass), "a pinned read reached the replacement catalog")
@@ -233,8 +310,19 @@ fn register_as(mut r: Rig, d: Bytes, take spec: operator.Registration) -> u64 wa
     r.conns += 1u64
     let conn = r.conns
     let target = original_subject(r, d, spec.name)
-    send(mut r, conn, RegisterAsk(clone(d), take spec, AttestedInput(image_two(), b"recipe"),
-        list.new(), list.new(), take target, false))
+    send(
+        mut r,
+        conn,
+        RegisterAsk(
+            clone(d),
+            take spec,
+            AttestedInput(image_two(), b"recipe"),
+            list.new(),
+            list.new(),
+            take target,
+            false,
+        ),
+    )
     if let Some(AwaitDecision(facts)) = phase_on(r, conn) {
         if let CreationStage = facts.stage {
             let row = option.unwrap(must(request_row(r.h, d), "creation proposal"))
@@ -255,22 +343,35 @@ fn register_as(mut r: Rig, d: Bytes, take spec: operator.Registration) -> u64 wa
 // Reserve the journal's remaining room with an open keyed claim. The claim's admission
 // frame stays below the checkpoint threshold, so the boundary has no background cut race.
 fn exhaust_catalog_journal(mut db: store.Db, limit: u64) -> store.ClaimCompletion waits {
-    let key = store.ClaimKey(op: b"fixture", caller: store.Caller(issuer: 2u8, subject: b"law"),
-        key: b"journal")
+    let key = store.ClaimKey(
+        op: b"fixture",
+        caller: store.Caller(issuer: 2u8, subject: b"law"),
+        key: b"journal",
+    )
     let args = b""
     let digest = store.request_digest(b"journal", args)
-    let mut policy = store.KeyedPolicy(retention_ms: 10000u64, keys_max: 1u64,
-        principal_keys_max: 1u64, arg_max: 0u64, entry: b"fixture", record: b"fixture",
-        reply_max: limit - 2048u64)
-    let Error(Full(Journal(cap))) = store.admit_claim(mut db, key, digest, args,
-        Some(clone(policy))) else {
+    let mut policy = store.KeyedPolicy(
+        retention_ms: 10000u64,
+        keys_max: 1u64,
+        principal_keys_max: 1u64,
+        arg_max: 0u64,
+        entry: b"fixture",
+        record: b"fixture",
+        reply_max: limit - 2048u64,
+    )
+    let Error(
+        Full(Journal(cap)),
+    ) = store.admit_claim(mut db, key, digest, args, Some(clone(policy))) else {
         fail("the calibration claim did not reach the journal limit")
     }
-    expect(cap.available > 0u64 && cap.requested > cap.available,
-        "the calibration claim did not measure the journal shortfall")
+    expect(
+        cap.available > 0u64 && cap.requested > cap.available,
+        "the calibration claim did not measure the journal shortfall",
+    )
     policy.reply_max -= cap.requested - cap.available
-    let Accepted(take claim) = result.unwrap(
-        store.admit_claim(mut db, key, digest, args, Some(take policy))) else {
+    let Accepted(
+        take claim,
+    ) = result.unwrap(store.admit_claim(mut db, key, digest, args, Some(take policy))) else {
         fail("the claim did not reserve the remaining journal room")
     }
     expect(store.accounts(db).journal == cap.requested, "the reservation changed its frame size")
@@ -285,8 +386,10 @@ fn catalog_refusal_on(r: Rig, conn: u64, since: u64, prefix: String, available: 
             let ErrorAnswer(StoreClass, text) = view sent.answer else {
                 fail("the attached operator received a phase instead of a Store refusal")
             }
-            expect(sent.close && option.is_none(detail),
-                "the Store refusal was not the sole final reply")
+            expect(
+                sent.close && option.is_none(detail),
+                "the Store refusal was not the sole final reply",
+            )
             detail = Some(string.from(text))
         }
     }
@@ -299,13 +402,19 @@ fn catalog_refusal_on(r: Rig, conn: u64, since: u64, prefix: String, available: 
     let Some(requested) = string.strip_suffix(body, ", available: \(available)))") else {
         fail("the Store refusal reported the wrong available journal bytes")
     }
-    expect(result.unwrap(int.parse_uint(requested, 10u32)) > available,
-        "the Store refusal did not report requested journal bytes above the limit")
+    expect(
+        result.unwrap(int.parse_uint(requested, 10u32)) > available,
+        "the Store refusal did not report requested journal bytes above the limit",
+    )
 }
 
 @test
-fn catalog_refusal_ends_attachment(d: Dir, c: Clock, rnd: Random, tasks: Tasks) -> Result[(),
-    ()] waits {
+fn catalog_refusal_ends_attachment(
+    d: Dir,
+    c: Clock,
+    rnd: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
     let mut prefix = string.with_capacity(64u64)
     string.push(mut prefix, "platform-catalog-refusal-")
     let directory = result.unwrap(host.mkdtemp(d, mut prefix))
@@ -318,8 +427,13 @@ fn catalog_refusal_ends_attachment(d: Dir, c: Clock, rnd: Random, tasks: Tasks) 
     opts.limits = Some(store.StoreLimits(frame: frame, value: 4096u64, meta: 4096u64))
     let opening = store.writer_opening(Directory, 1074790400u64, take opts)
     let db = result.unwrap(store.open(tasks, directory, c, rnd, opening))
-    let mut r = rig_on(take db, rnd, launcher.fake(), settings(Some(4u64), Some(1000u64)),
-        Now(wall_ms: T0, mono_ns: SECOND_NS))
+    let mut r = rig_on(
+        take db,
+        rnd,
+        launcher.fake(),
+        settings(Some(4u64), Some(1000u64)),
+        Now(wall_ms: T0, mono_ns: SECOND_NS),
+    )
     let direct = request_id(1u64)
     let _ = register_as(mut r, direct, registration("direct", "direct"))
     let direct_attempt = r.a
@@ -334,42 +448,61 @@ fn catalog_refusal_ends_attachment(d: Dir, c: Clock, rnd: Random, tasks: Tasks) 
     let install_id = request_id(3u64)
     let install_conn = register_as(mut r, install_id, registration("install", "install"))
     let install_attempt = r.a
-    feed(mut r,
-        [Admitted(install_attempt, image_two(), summary_of(1u64, 0u64, launcher.no_grants()), "")])
+    feed(
+        mut r,
+        [Admitted(install_attempt, image_two(), summary_of(1u64, 0u64, launcher.no_grants()), "")],
+    )
     let claim = exhaust_catalog_journal(mut r.h.db, limit)
     let available = store.accounts(r.h.db).journal
     let before = store.version(store.snapshot(r.h.db))
     let since = list.len(r.got)
-    feed(mut r, [Admitted(hold_attempt, image_two(), summary_of(1u64, 0u64, take grants), ""),
-        Assembled(install_attempt, image_two(), image_two(), 5u64, 6u64)])
+    feed(
+        mut r,
+        [
+            Admitted(hold_attempt, image_two(), summary_of(1u64, 0u64, take grants), ""),
+            Assembled(install_attempt, image_two(), image_two(), 5u64, 6u64),
+        ],
+    )
     let failure = "could not record operation failure: catalog store: "
     catalog_refusal_on(r, hold_conn, since, failure, available)
     catalog_refusal_on(r, install_conn, since, failure, available)
     let decide_conn = decide_with(mut r, direct, clone(facts), Approve(runner.fate.none()))
     catalog_refusal_on(r, decide_conn, since, "catalog store: ", available)
-    expect(store.version(store.snapshot(r.h.db)) == before,
-        "a refused transaction changed the catalog version")
+    expect(
+        store.version(store.snapshot(r.h.db)) == before,
+        "a refused transaction changed the catalog version",
+    )
     expect(awaits(status_of(mut r, direct), "Clock", ""), "the refused decision lost its hold")
-    let unchanged: Inline[(Bytes, String, launcher.Attempt), 2] = [(clone(hold_id), "hold",
-        hold_attempt), (install_id, "install", install_attempt)]
+    let unchanged: Inline[
+        (Bytes, String, launcher.Attempt),
+        2,
+    ] = [(clone(hold_id), "hold", hold_attempt), (install_id, "install", install_attempt)]
     for (id, name, attempt) in unchanged {
         let Some(AwaitInput(saved)) = status_of(mut r, id) else {
             fail("the refused failure record changed the request's phase")
         }
-        expect(same_attempt(saved, attempt) && !closed(r, name) && option.is_some(
-            must(group_row(r.h, name), "group")),
-            "the refused failure record retired the request or group")
-        expect(option.is_none(owner_of(r.h, id)) && option.is_none(map.get(r.h.shown, id)),
-            "the final refusal left an attachment or its shown phase")
+        expect(
+            same_attempt(saved, attempt)
+                && !closed(r, name)
+                && option.is_some(must(group_row(r.h, name), "group")),
+            "the refused failure record retired the request or group",
+        )
+        expect(
+            option.is_none(owner_of(r.h, id)) && option.is_none(map.get(r.h.shown, id)),
+            "the final refusal left an attachment or its shown phase",
+        )
     }
     let _ = result.unwrap(store.conclude_claim(mut r.h.db, take claim, b"done"))
     let again = register_as(mut r, hold_id, registration("hold", "hold"))
     let retried = r.a
     feed(mut r, [AdmissionFailed(retried, Invalid("bad recipe"))])
-    expect(phase_failed(phase_on(r, again), InvalidClass, "bad recipe") && phase_failed(
-        status_of(mut r, hold_id), InvalidClass, "bad recipe") && closed(r, "hold") &&
-        option.is_none(must(group_row(r.h, "hold"), "group")),
-        "the recorded terminal failure did not reach the owner and retire the group")
+    expect(
+        phase_failed(phase_on(r, again), InvalidClass, "bad recipe")
+            && phase_failed(status_of(mut r, hold_id), InvalidClass, "bad recipe")
+            && closed(r, "hold")
+            && option.is_none(must(group_row(r.h, "hold"), "group")),
+        "the recorded terminal failure did not reach the owner and retire the group",
+    )
     let Rig(h: take host, ..) = take r
     result.unwrap(store.close(close(take host)))
     Ok(())
@@ -378,9 +511,20 @@ fn catalog_refusal_ends_attachment(d: Dir, c: Clock, rnd: Random, tasks: Tasks) 
 // A group g serving at gen 1 whose release memory allowance is `memory`, by `author`.
 fn admission_case(c: Clock, rnd: Random, memory: Option[u64], author: Author) -> Rig waits {
     let mut r = rig(c, rnd, 4u64)
-    let spec = NewGroup(name: "g", tenant: "t", workdir: "g", author: author, listen: "127.0.0.1:0",
-        fronts: list.new(), store: string.new(), memory: memory, assembly: image(),
-        activation: 1u64, args: list.new(), record: None)
+    let spec = NewGroup(
+        name: "g",
+        tenant: "t",
+        workdir: "g",
+        author: author,
+        listen: "127.0.0.1:0",
+        fronts: list.new(),
+        store: string.new(),
+        memory: memory,
+        assembly: image(),
+        activation: 1u64,
+        args: list.new(),
+        record: None,
+    )
     let reqs = must(add_group(mut r.h, spec), "add_group")
     pump(mut r, take reqs)
     op_wake(mut r, "g")
@@ -400,16 +544,24 @@ fn deploy_admission_policy(c: Clock, rnd: Random) -> Result[(), ()] waits {
     // Overlap memory: 60 + 50 > 100 is refused; 50 + 50 fits.
     let mut r = admission_case(c, rnd, Some(100u64), Trusted)
     admit_new(mut r, summary_of(60u64, 50u64, launcher.no_grants()), "")
-    expect(rejected_with(r, "Refused(Memory)"),
-        "memory: OLD and NEW together exceed the group's memory")
-    expect(asked_of(r, 4u64) == 0u64 && asked_of(r, 5u64) == 1u64,
-        "memory: the refused admission is released, not assembled")
-    expect(option.is_none(deploy_outcome(r.h, "g")) && helpers_started(r) == 0u64,
-        "memory: a refused admission prepares nothing")
+    expect(
+        rejected_with(r, "Refused(Memory)"),
+        "memory: OLD and NEW together exceed the group's memory",
+    )
+    expect(
+        asked_of(r, 4u64) == 0u64 && asked_of(r, 5u64) == 1u64,
+        "memory: the refused admission is released, not assembled",
+    )
+    expect(
+        option.is_none(deploy_outcome(r.h, "g")) && helpers_started(r) == 0u64,
+        "memory: a refused admission prepares nothing",
+    )
     let refused_id: Bytes = clone(r.req)
     let seen = is_failed(phase_on(r, r.conn), DeniedClass)
-    expect(seen && is_failed(status_of(mut r, refused_id), DeniedClass),
-        "memory: the refusal is not the request's durable Failed(Denied)")
+    expect(
+        seen && is_failed(status_of(mut r, refused_id), DeniedClass),
+        "memory: the refusal is not the request's durable Failed(Denied)",
+    )
     admit_new(mut r, summary_of(50u64, 50u64, launcher.no_grants()), "")
     expect(asked_of(r, 4u64) == 1u64, "memory: an admission that fits is assembled")
     // A grant diff against OLD's recipe (one Net rule gained): the request releases its
@@ -425,26 +577,39 @@ fn deploy_admission_policy(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut first2: List[launcher.Event] = list.new()
     list.push(mut first2, Admitted(held_a, image_two(), summary_of(1u64, 1u64, clone(net)), ""))
     feed(mut r2, take first2)
-    expect(asked_of(r2, 4u64) == 0u64 && released(r2, held_a),
-        "grant: an undecided grant diff was assembled or kept its attempt")
-    expect(awaits(phase_on(r2, owner), "Net=tcp:example.org:443", ""),
-        "grant: the owner was not shown the diff it awaits a decision on")
+    expect(
+        asked_of(r2, 4u64) == 0u64 && released(r2, held_a),
+        "grant: an undecided grant diff was assembled or kept its attempt",
+    )
+    expect(
+        awaits(phase_on(r2, owner), "Net=tcp:example.org:443", ""),
+        "grant: the owner was not shown the diff it awaits a decision on",
+    )
     hang_up(mut r2, owner)
-    expect(awaits(status_of(mut r2, held_d), "Net=tcp:example.org:443", ""),
-        "grant: the hold did not outlive its owner")
-    let wrong = decide_on(mut r2, held_d, grants_of("Net=tcp:example.org:443", "Dir=a"),
-        Approve(runner.fate.none()))
+    expect(
+        awaits(status_of(mut r2, held_d), "Net=tcp:example.org:443", ""),
+        "grant: the hold did not outlive its owner",
+    )
+    let wrong = decide_on(
+        mut r2,
+        held_d,
+        grants_of("Net=tcp:example.org:443", "Dir=a"),
+        Approve(runner.fate.none()),
+    )
     let mut returned_plan = false
     for response in got_on(r2, wrong) {
         if let PlanAnswer(plan, hash) = response {
-            returned_plan = plan.request == held_d && same_grants(plan.facts.grants, net) &&
-                list.len(hash) == 32u64
+            returned_plan = plan.request == held_d
+                && same_grants(plan.facts.grants, net)
+                && list.len(hash) == 32u64
         }
     }
     expect(returned_plan && admits(r2) == 1u64, "grant: a decision on another diff was taken")
     let _ = decide_on(mut r2, held_d, clone(net), Approve(runner.fate.none()))
-    expect(admits(r2) == 2u64 && !same_attempt(held_a, r2.a),
-        "grant: the approval did not repeat the admission under a fresh attempt")
+    expect(
+        admits(r2) == 2u64 && !same_attempt(held_a, r2.a),
+        "grant: the approval did not repeat the admission under a fresh attempt",
+    )
     let mut second2: List[launcher.Event] = list.new()
     list.push(mut second2, Admitted(r2.a, image_two(), summary_of(1u64, 1u64, clone(net)), ""))
     feed(mut r2, take second2)
@@ -454,21 +619,29 @@ fn deploy_admission_policy(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let _ = begin_new(mut r7)
     let no_d: Bytes = clone(r7.req)
     let mut lost: List[launcher.Event] = list.new()
-    list.push(mut lost,
-        Admitted(r7.a, image_two(), summary_of(1u64, 1u64, grants_of("", "Dir=a")), ""))
+    list.push(
+        mut lost,
+        Admitted(r7.a, image_two(), summary_of(1u64, 1u64, grants_of("", "Dir=a")), ""),
+    )
     feed(mut r7, take lost)
     let _ = decide_on(mut r7, no_d, grants_of("", "Dir=a"), Refuse)
-    expect(is_failed(status_of(mut r7, no_d), DeniedClass) && asked_of(r7, 4u64) == 0u64,
-        "grant: a refused diff did not fail the request")
+    expect(
+        is_failed(status_of(mut r7, no_d), DeniedClass) && asked_of(r7, 4u64) == 0u64,
+        "grant: a refused diff did not fail the request",
+    )
     let _ = begin_new(mut r7)
     let sup_d: Bytes = clone(r7.req)
     let mut lost2: List[launcher.Event] = list.new()
-    list.push(mut lost2,
-        Admitted(r7.a, image_two(), summary_of(1u64, 1u64, grants_of("", "Dir=a")), ""))
+    list.push(
+        mut lost2,
+        Admitted(r7.a, image_two(), summary_of(1u64, 1u64, grants_of("", "Dir=a")), ""),
+    )
     feed(mut r7, take lost2)
     let _ = begin_new(mut r7)
-    expect(is_failed(status_of(mut r7, sup_d), DeniedClass) && admits(r7) == 3u64,
-        "grant: a later Begin did not supersede the request awaiting a decision")
+    expect(
+        is_failed(status_of(mut r7, sup_d), DeniedClass) && admits(r7) == 3u64,
+        "grant: a later Begin did not supersede the request awaiting a decision",
+    )
     // Approval text: no Assemble until the operator confirms exactly that text; then the
     // assembled deploy is Preparing, its reservation released and OLD's describe started.
     let mut r3 = admission_case(c, rnd, None, Trusted)
@@ -477,8 +650,10 @@ fn deploy_admission_policy(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let d3a: Bytes = clone(r3.req)
     let _ = decide_on(mut r3, d3a, launcher.no_grants(), Approve(runner.fate.none()))
     let mut verified: List[launcher.Event] = list.new()
-    list.push(mut verified,
-        Admitted(r3.a, image_two(), summary_of(1u64, 1u64, launcher.no_grants()), "foreign: lib"))
+    list.push(
+        mut verified,
+        Admitted(r3.a, image_two(), summary_of(1u64, 1u64, launcher.no_grants()), "foreign: lib"),
+    )
     feed(mut r3, take verified)
     let mut shown = false
     for x in got_on(r3, r3.conn) {
@@ -492,17 +667,23 @@ fn deploy_admission_policy(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let d3: Bytes = clone(r3.req)
     let a3 = r3.a
     send(mut r3, first, ConfirmAsk(d3, a3, digest_bytes("foreign: other")))
-    expect(asked_of(r3, 4u64) == 0u64 && errored(r3, first, DeniedClass) && asked_of(r3, 5u64) ==
-        2u64, "confirm: a different text confirmed, or its closed exchange kept the attempt")
+    expect(
+        asked_of(r3, 4u64) == 0u64 && errored(r3, first, DeniedClass) && asked_of(r3, 5u64) == 2u64,
+        "confirm: a different text confirmed, or its closed exchange kept the attempt",
+    )
     // The same Begin again repeats the admission under a fresh attempt.
     let before = r3.a
     let again: Bytes = clone(r3.req)
     let _ = begin_with(mut r3, again, AttestedInput(image_two(), b"recipe"))
-    expect(!same_attempt(before, r3.a) && admits(r3) == 3u64,
-        "confirm: the repeated Begin did not admit again under a fresh attempt")
+    expect(
+        !same_attempt(before, r3.a) && admits(r3) == 3u64,
+        "confirm: the repeated Begin did not admit again under a fresh attempt",
+    )
     let mut events: List[launcher.Event] = list.new()
-    list.push(mut events,
-        Admitted(r3.a, image_two(), summary_of(1u64, 1u64, launcher.no_grants()), "foreign: lib"))
+    list.push(
+        mut events,
+        Admitted(r3.a, image_two(), summary_of(1u64, 1u64, launcher.no_grants()), "foreign: lib"),
+    )
     feed(mut r3, take events)
     let c3 = r3.conn
     let d4: Bytes = clone(r3.req)
@@ -518,15 +699,19 @@ fn deploy_admission_policy(c: Clock, rnd: Random) -> Result[(), ()] waits {
     send(mut r6, gone, EndAsk(clone(d6), a6))
     hang_up(mut r6, gone)
     let mut late: List[launcher.Event] = list.new()
-    list.push(mut late,
-        Admitted(a6, image_two(), summary_of(1u64, 1u64, launcher.no_grants()), "foreign: lib"))
+    list.push(
+        mut late,
+        Admitted(a6, image_two(), summary_of(1u64, 1u64, launcher.no_grants()), "foreign: lib"),
+    )
     feed(mut r6, take late)
     expect(released(r6, a6), "confirm: an unowned confirmation kept its attempt")
     let back = decide_on(mut r6, d6, launcher.no_grants(), Approve(runner.fate.none()))
     let a7 = r6.a
     let mut again6: List[launcher.Event] = list.new()
-    list.push(mut again6,
-        Admitted(a7, image_two(), summary_of(1u64, 1u64, launcher.no_grants()), "foreign: lib"))
+    list.push(
+        mut again6,
+        Admitted(a7, image_two(), summary_of(1u64, 1u64, launcher.no_grants()), "foreign: lib"),
+    )
     feed(mut r6, take again6)
     let mut shown6 = false
     for x in got_on(r6, back) {
@@ -534,12 +719,16 @@ fn deploy_admission_policy(c: Clock, rnd: Random) -> Result[(), ()] waits {
             shown6 = text == "foreign: lib"
         }
     }
-    expect(!same_attempt(a6, a7) && shown6,
-        "confirm: the reattached Begin was not shown the display")
+    expect(
+        !same_attempt(a6, a7) && shown6,
+        "confirm: the reattached Begin was not shown the display",
+    )
     unplug(mut r6)
     assembled_new(mut r3)
-    expect(still_preparing(r3) && asked_of(r3, 5u64) == 3u64 && helpers_started(r3) == 1u64,
-        "confirm: the assembled deploy prepares after its row is durable")
+    expect(
+        still_preparing(r3) && asked_of(r3, 5u64) == 3u64 && helpers_started(r3) == 1u64,
+        "confirm: the assembled deploy prepares after its row is durable",
+    )
     // A slow upload: the verifier asked for objects in two parts and half are sent; another
     // group's child ends and a collection runs while the attempt waits for the rest. The
     // admission keeps its Need parts and still relays the remaining bytes.
@@ -560,10 +749,14 @@ fn deploy_admission_policy(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let a5 = r5.a
     send(mut r5, up, DataAsk(clone(d5), a5, bytes_of(8u64, 1u8)))
     finish(mut r5, other, Code(0i32), Some(None))
-    expect(is_clean(r5, "k"),
-        "slow upload: the other group's clean end was not applied while the upload waits")
-    expect(collection_keeps(mut r5, false, true),
-        "slow upload: a collection during the upload did not run or rooted the unassembled NEW")
+    expect(
+        is_clean(r5, "k"),
+        "slow upload: the other group's clean end was not applied while the upload waits",
+    )
+    expect(
+        collection_keeps(mut r5, false, true),
+        "slow upload: a collection during the upload did not run or rooted the unassembled NEW",
+    )
     send(mut r5, up, DataAsk(clone(d5), a5, bytes_of(8u64, 2u8)))
     send(mut r5, up, EndAsk(clone(d5), a5))
     let mut needs = 0u64
@@ -572,14 +765,18 @@ fn deploy_admission_policy(c: Clock, rnd: Random) -> Result[(), ()] waits {
             needs += 1u64
         }
     }
-    expect(needs == 2u64 && option.is_none(error_on(r5, up)),
-        "slow upload: the operator was not relayed both Need parts")
+    expect(
+        needs == 2u64 && option.is_none(error_on(r5, up)),
+        "slow upload: the operator was not relayed both Need parts",
+    )
     let waiting = match deploy_admission(r5.h, "g") {
         Some(Uploading(keys, done)) => done && keys == 2u64,
         _ => false
     }
-    expect(waiting,
-        "slow upload: the admission lost its Need parts across the end and the collection")
+    expect(
+        waiting,
+        "slow upload: the admission lost its Need parts across the end and the collection",
+    )
     let mut sent = 0u64
     for q in r5.asked {
         match q {
@@ -597,8 +794,12 @@ fn deploy_admission_policy(c: Clock, rnd: Random) -> Result[(), ()] waits {
     // An untrusted author attests nothing.
     let mut r4 = admission_case(c, rnd, None, Untrusted)
     let denied = begin_new(mut r4)
-    expect(errored(r4, denied, DeniedClass) && admits(r4) == 0u64 && option.is_none(
-        deploy_admission(r4.h, "g")), "untrusted: an attested recipe is refused")
+    expect(
+        errored(r4, denied, DeniedClass)
+            && admits(r4) == 0u64
+            && option.is_none(deploy_admission(r4.h, "g")),
+        "untrusted: an attested recipe is refused",
+    )
     unplug(mut r)
     unplug(mut r2)
     unplug(mut r3)
@@ -612,29 +813,55 @@ fn slice2_observed_absence(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let name = "absent"
     let id = request_id(91u64)
     let first = must(subject_of(r.h, name), "absence")
-    let proposal: operator.Ask = RegisterAsk(clone(id), registration(name, "s"),
-        AttestedInput(image_two(), b"recipe"), list.new(), list.new(), clone(first), true)
+    let proposal: operator.Ask = RegisterAsk(
+        clone(id),
+        registration(name, "s"),
+        AttestedInput(image_two(), b"recipe"),
+        list.new(),
+        list.new(),
+        clone(first),
+        true,
+    )
     send(mut r, 36u64, clone(proposal))
     let Some(AwaitDecision(facts)) = phase_on(r, 36u64) else {
         return Error(())
     }
-    expect(option.is_none(must(group_row(r.h, name), "group")) && admits(r) == 0u64,
-        "planning reserved a live group")
+    expect(
+        option.is_none(must(group_row(r.h, name), "group")) && admits(r) == 0u64,
+        "planning reserved a live group",
+    )
     let other_id = request_id(92u64)
     let _ = register_as(mut r, other_id, registration(name, "s"))
     let mut failed: List[launcher.Event] = list.new()
     list.push(mut failed, AdmissionFailed(r.a, Invalid("unusable")))
     feed(mut r, take failed)
     let again = must(subject_of(r.h, name), "new absence")
-    expect(option.is_none(again.predecessor) && again.generation != first.generation,
-        "name reuse lost its generation")
+    expect(
+        option.is_none(again.predecessor) && again.generation != first.generation,
+        "name reuse lost its generation",
+    )
     let _ = decide_with(mut r, id, take facts, Approve(runner.fate.none()))
-    expect(is_failed(status_of(mut r, id), ConflictClass) && admits(r) == 1u64,
-        "an approval crossed name reuse")
-    send(mut r, 37u64, RegisterAsk(clone(id), registration(name, "new-store"),
-        AttestedInput(image_two(), b"recipe"), list.new(), list.new(), take again, true))
-    expect(errored(r, 37u64, ConflictClass) && admits(r) == 1u64,
-        "a reused name rebound D to a different intent")
+    expect(
+        is_failed(status_of(mut r, id), ConflictClass) && admits(r) == 1u64,
+        "an approval crossed name reuse",
+    )
+    send(
+        mut r,
+        37u64,
+        RegisterAsk(
+            clone(id),
+            registration(name, "new-store"),
+            AttestedInput(image_two(), b"recipe"),
+            list.new(),
+            list.new(),
+            take again,
+            true,
+        ),
+    )
+    expect(
+        errored(r, 37u64, ConflictClass) && admits(r) == 1u64,
+        "a reused name rebound D to a different intent",
+    )
     unplug(mut r)
     Ok(())
 }
@@ -659,8 +886,15 @@ fn observe_group(mut r: Rig, name: String) -> operator.Precondition waits {
 fn slice2_abandoned_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
     // 1. ObserveGroupAsk reclaims an abandoned post-approval creation after restart past deadline.
     let mut r = rig(c, rnd, 4u64)
-    let cap = must(set_quota(mut r.h, "t",
-        Quota(groups: 1u64, live: 1u64, template_bytes: None, deploy_rate: None), r.now), "quota")
+    let cap = must(
+        set_quota(
+            mut r.h,
+            "t",
+            Quota(groups: 1u64, live: 1u64, template_bytes: None, deploy_rate: None),
+            r.now,
+        ),
+        "quota",
+    )
     pump(mut r, take cap)
     let d1 = request_id(101u64)
     let c1 = register_as(mut r, d1, registration("abandoned", "s-shared"))
@@ -669,17 +903,27 @@ fn slice2_abandoned_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut b = restart(take r, 4u64)
     // Before deadline: reservation still holds.
     let before = observe_group(mut b, "abandoned")
-    expect(before.predecessor == Some(0u64) && before.generation == inc1 && !closed(b, "abandoned"),
-        "abandoned creation expired before deadline")
+    expect(
+        before.predecessor == Some(0u64) && before.generation == inc1 && !closed(b, "abandoned"),
+        "abandoned creation expired before deadline",
+    )
     // Past deadline: ObserveGroupAsk expires d1 and frees name, quota, listener and store.
     b.now = Now(wall_ms: b.now.wall_ms + 600000u64, mono_ns: b.now.mono_ns)
     let after = observe_group(mut b, "abandoned")
-    expect(option.is_none(after.predecessor) && after.generation == inc1,
-        "expired creation did not return absence at retained generation")
-    expect(is_failed(status_of(mut b, d1), InvalidClass),
-        "expired creation request was not marked Failed(Invalid)")
-    expect(option.is_none(must(group_row(b.h, "abandoned"), "group")) && closed(b, "abandoned") &&
-        !store_owned(b.h, "s-shared"), "expired creation leaked group, listener or store")
+    expect(
+        option.is_none(after.predecessor) && after.generation == inc1,
+        "expired creation did not return absence at retained generation",
+    )
+    expect(
+        is_failed(status_of(mut b, d1), InvalidClass),
+        "expired creation request was not marked Failed(Invalid)",
+    )
+    expect(
+        option.is_none(must(group_row(b.h, "abandoned"), "group"))
+            && closed(b, "abandoned")
+            && !store_owned(b.h, "s-shared"),
+        "expired creation leaked group, listener or store",
+    )
     // Re-registering the same name, tenant (quota=1), listener and store under a new D succeeds.
     let d2 = request_id(102u64)
     let _ = register_as(mut b, d2, registration("abandoned", "s-shared"))
@@ -690,8 +934,15 @@ fn slice2_abandoned_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
     unplug(mut b)
     // 2. RegisterAsk directly also reclaims an abandoned past-deadline creation.
     let mut r2 = rig(c, rnd, 4u64)
-    let cap2 = must(set_quota(mut r2.h, "t",
-        Quota(groups: 1u64, live: 1u64, template_bytes: None, deploy_rate: None), r2.now), "quota")
+    let cap2 = must(
+        set_quota(
+            mut r2.h,
+            "t",
+            Quota(groups: 1u64, live: 1u64, template_bytes: None, deploy_rate: None),
+            r2.now,
+        ),
+        "quota",
+    )
     pump(mut r2, take cap2)
     let d3 = request_id(103u64)
     let stale_absence = observe_group(mut r2, "direct")
@@ -700,13 +951,30 @@ fn slice2_abandoned_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
     r2.now = Now(wall_ms: r2.now.wall_ms + 600000u64, mono_ns: r2.now.mono_ns)
     r2.conns += 1u64
     let stale_conn = r2.conns
-    send(mut r2, stale_conn, RegisterAsk(request_id(104u64), registration("direct", "s-direct"),
-        AttestedInput(image_two(), b"recipe"), list.new(), list.new(), take stale_absence, false))
-    expect(errored(r2, stale_conn, ConflictClass),
-        "register with pre-incarnation absence did not conflict")
-    expect(is_failed(status_of(mut r2, d3), InvalidClass) && option.is_none(
-        must(group_row(r2.h, "direct"), "group")) && closed(r2, "direct") && !store_owned(r2.h,
-        "s-direct"), "register did not reclaim abandoned creation")
+    send(
+        mut r2,
+        stale_conn,
+        RegisterAsk(
+            request_id(104u64),
+            registration("direct", "s-direct"),
+            AttestedInput(image_two(), b"recipe"),
+            list.new(),
+            list.new(),
+            take stale_absence,
+            false,
+        ),
+    )
+    expect(
+        errored(r2, stale_conn, ConflictClass),
+        "register with pre-incarnation absence did not conflict",
+    )
+    expect(
+        is_failed(status_of(mut r2, d3), InvalidClass)
+            && option.is_none(must(group_row(r2.h, "direct"), "group"))
+            && closed(r2, "direct")
+            && !store_owned(r2.h, "s-direct"),
+        "register did not reclaim abandoned creation",
+    )
     let _ = register_as(mut r2, request_id(105u64), registration("direct", "s-direct"))
     expect(admits(r2) == 2u64, "re-register after direct expiry did not succeed")
     unplug(mut r2)
@@ -715,14 +983,24 @@ fn slice2_abandoned_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let d_held = request_id(106u64)
     let c_held = register_as(mut r3, d_held, registration("held-reg", "s-held"))
     let mut ev: List[launcher.Event] = list.new()
-    list.push(mut ev, Admitted(r3.a, image_two(),
-        summary_of(1u64, 0u64, grants_of("Net=tcp:example.org:443", "")), ""))
+    list.push(
+        mut ev,
+        Admitted(
+            r3.a,
+            image_two(),
+            summary_of(1u64, 0u64, grants_of("Net=tcp:example.org:443", "")),
+            "",
+        ),
+    )
     feed(mut r3, take ev)
     hang_up(mut r3, c_held)
     r3.now = Now(wall_ms: r3.now.wall_ms + 600000u64 + 1000u64, mono_ns: r3.now.mono_ns)
     let still = observe_group(mut r3, "held-reg")
-    expect(still.predecessor == Some(0u64) && awaits(status_of(mut r3, d_held),
-        "Net=tcp:example.org:443", ""), "ObserveGroupAsk failed a Held registering request")
+    expect(
+        still.predecessor == Some(0u64)
+            && awaits(status_of(mut r3, d_held), "Net=tcp:example.org:443", ""),
+        "ObserveGroupAsk failed a Held registering request",
+    )
     unplug(mut r3)
     // 4. Carried-over catalog without name_generations still reports the group's incarnation.
     let mut r4 = rig(c, rnd, 4u64)
@@ -730,22 +1008,42 @@ fn slice2_abandoned_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let legacy_inc = option.unwrap(must(group_row(r4.h, "legacy"), "legacy")).incarnation
     let cleared = {
         let t = view r4.h.t
-        store.run(mut r4.h.db, None, store.copy_env(t), fn(mut tx, tables) -> Result[(), Refused] {
-            let _ = st(store.delete(mut tx, tables.name_generations, "legacy"))?
-            Ok(())
-        })
+        store.run(
+            mut r4.h.db,
+            None,
+            store.copy_env(t),
+            fn(mut tx, tables) -> Result[(), Refused] {
+                let _ = st(store.delete(mut tx, tables.name_generations, "legacy"))?
+                Ok(())
+            },
+        )
     }
     let _ = must(decided(mut r4.h, take cleared), "clear name_generations")
     let legacy_subject = observe_group(mut r4, "legacy")
-    expect(legacy_subject.generation == legacy_inc && legacy_subject.predecessor == Some(1u64),
-        "carried-over group lost its incarnation in subject_of")
+    expect(
+        legacy_subject.generation == legacy_inc && legacy_subject.predecessor == Some(1u64),
+        "carried-over group lost its incarnation in subject_of",
+    )
     r4.conns += 1u64
     let legacy_conn = r4.conns
     let candidate = fixture_policy(r4, "legacy")
-    send(mut r4, legacy_conn, BeginAsk(request_id(107u64), take legacy_subject,
-        AttestedBegin(image_two(), b"recipe"), list.new(), list.new(), take candidate, false))
-    expect(option.is_none(error_on(r4, legacy_conn)) && admits(r4) == 1u64,
-        "BeginAsk against carried-over group was refused")
+    send(
+        mut r4,
+        legacy_conn,
+        BeginAsk(
+            request_id(107u64),
+            take legacy_subject,
+            AttestedBegin(image_two(), b"recipe"),
+            list.new(),
+            list.new(),
+            take candidate,
+            false,
+        ),
+    )
+    expect(
+        option.is_none(error_on(r4, legacy_conn)) && admits(r4) == 1u64,
+        "BeginAsk against carried-over group was refused",
+    )
     unplug(mut r4)
     Ok(())
 }
@@ -776,78 +1074,125 @@ fn slice3_observes_readiness_history_and_event_gaps(c: Clock, rnd: Random) -> Re
     let WorkloadAnswer(installed) = observe_answer(mut r, WorkloadAsk("g", None)) else {
         fail("expected the new workload snapshot")
     }
-    expect(installed.activation == 2u64 && installed.assembly == image_two(),
-        "the candidate was not installed")
+    expect(
+        installed.activation == 2u64 && installed.assembly == image_two(),
+        "the candidate was not installed",
+    )
     expect(installed.age_ms == 2000u64, "workload age did not follow the monotonic answer time")
-    expect(match installed.health {
-        StartingHealth => true,
-        _ => false
-    }, "installed release has no serving proof yet")
+    expect(
+        match installed.health {
+            StartingHealth => true,
+            _ => false
+        },
+        "installed release has no serving proof yet",
+    )
     let secret = "Authorization: Bearer slice3-diagnostic-must-stay-private"
     let mut events: List[launcher.Event] = list.new()
     list.push(mut events, Placed(clone(candidate), PlaceRefused(secret)))
     feed(mut r, take events)
     finish(mut r, candidate, Code(1i32), None)
     let group: launcher.Group = clone(installed.group)
-    let WorkloadAnswer(stopped) = observe_answer(mut r, WorkloadAsk("g", Some(
-        group.incarnation))) else {
+    let WorkloadAnswer(
+        stopped,
+    ) = observe_answer(mut r, WorkloadAsk("g", Some(group.incarnation))) else {
         fail("expected a stopped workload snapshot")
     }
-    expect(match stopped.health {
-        FailedHealth => true,
-        _ => false
-    }, "stop before first Ready must be a known failure")
-    let HistoricalAnswer(predecessor, root) = observe_answer(mut r,
-        HistoricalAsk("g", Some(group.incarnation), 1u64)) else {
+    expect(
+        match stopped.health {
+            FailedHealth => true,
+            _ => false
+        },
+        "stop before first Ready must be a known failure",
+    )
+    let HistoricalAnswer(
+        predecessor,
+        root,
+    ) = observe_answer(mut r, HistoricalAsk("g", Some(group.incarnation), 1u64)) else {
         fail("expected the retained assembly from activation 1")
     }
-    expect(predecessor.predecessor == Some(2u64) && root == image(),
-        "rollback must use the current predecessor and historical code")
+    expect(
+        predecessor.predecessor == Some(2u64) && root == image(),
+        "rollback must use the current predecessor and historical code",
+    )
     let foreign = observe_answer(mut r, HistoricalAsk("g", Some(group.incarnation + 1u64), 1u64))
     let missing = observe_answer(mut r, HistoricalAsk("g", Some(group.incarnation), 99u64))
-    expect(match foreign {
-        ErrorAnswer(UnknownGroupClass, _) => true,
-        _ => false
-    }, "foreign incarnation resolved")
-    expect(match missing {
-        ErrorAnswer(UnknownActivationClass, _) => true,
-        _ => false
-    }, "missing activation resolved")
+    expect(
+        match foreign {
+            ErrorAnswer(UnknownGroupClass, _) => true,
+            _ => false
+        },
+        "foreign incarnation resolved",
+    )
+    expect(
+        match missing {
+            ErrorAnswer(UnknownActivationClass, _) => true,
+            _ => false
+        },
+        "missing activation resolved",
+    )
     let EventsAnswer(recent) = observe_answer(mut r, EventsAsk(clone(group), None)) else {
         fail("expected a lifecycle page")
     }
-    expect(list.len(recent.events) >= 2u64 && !recent.gap,
-        "the lifecycle page lost the install or stop")
+    expect(
+        list.len(recent.events) >= 2u64 && !recent.gap,
+        "the lifecycle page lost the install or stop",
+    )
     let position = operator.EventPosition(stream: recent.stream, sequence: recent.through)
     let encoded = option.unwrap(operator.encode_answer(EventsAnswer(clone(recent)), 67108864))
     let page_bytes = list.len(encoded)
-    expect(option.is_none(operator.encode_answer(EventsAnswer(clone(recent)), page_bytes - 1)),
-        "reply_bytes below the complete event page refused before framing")
-    expect(operator.reply_wire_bytes(page_bytes) == page_bytes + 4 && operator.reply_wire_bytes(
-        67108864) == 67109004, "a single frame and five Part frames charge all wire headers")
+    expect(
+        option.is_none(operator.encode_answer(EventsAnswer(clone(recent)), page_bytes - 1)),
+        "reply_bytes below the complete event page refused before framing",
+    )
+    expect(
+        operator.reply_wire_bytes(page_bytes) == page_bytes + 4
+            && operator.reply_wire_bytes(67108864) == 67109004,
+        "a single frame and five Part frames charge all wire headers",
+    )
     let token = b"slice3-diagnostic-must-stay-private"
     let size = list.len(token)
     for at in 0u64 .. list.len(encoded) - size + 1u64 {
-        expect(list.slice(encoded, at, at + size) != token,
-            "a lifecycle event leaked diagnostic text")
+        expect(
+            list.slice(encoded, at, at + size) != token,
+            "a lifecycle event leaked diagnostic text",
+        )
     }
     for _ in 0u64 .. 257u64 {
-        record_event(mut r.h, group.incarnation, stopped.generation, Some(stopped.activation), None,
-            StoppedLifecycle)
+        record_event(
+            mut r.h,
+            group.incarnation,
+            stopped.generation,
+            Some(stopped.activation),
+            None,
+            StoppedLifecycle,
+        )
     }
     let EventsAnswer(pruned) = observe_answer(mut r, EventsAsk(clone(group), Some(position))) else {
         fail("expected a typed lifecycle page after pruning")
     }
-    expect(pruned.gap && list.len(pruned.events) == 0u64 && pruned.oldest > recent.through,
-        "a cursor across pruned events must report a gap")
+    expect(
+        pruned.gap && list.len(pruned.events) == 0u64 && pruned.oldest > recent.through,
+        "a cursor across pruned events must report a gap",
+    )
     let mut custom = settings(Some(4), Some(1000))
-    custom.operator = Some(OperatorSettings(admission_ms: None, cutover_pause_ms: None,
-        source_bytes: None, manifest_bytes: None, diagnostics_bytes: None, reply_bytes: None,
-        workload_page: Some(1), event_retention: Some(3), event_page: Some(2)))
+    custom
+        .operator = Some(OperatorSettings(
+        admission_ms: None,
+        cutover_pause_ms: None,
+        source_bytes: None,
+        manifest_bytes: None,
+        diagnostics_bytes: None,
+        reply_bytes: None,
+        workload_page: Some(1),
+        event_retention: Some(3),
+        event_page: Some(2),
+    ))
     let mut reopened = restart_with(take r, custom)
     add(mut reopened, "second", "t")
-    let WorkloadsAnswer(first, Some(cursor)) = observe_answer(mut reopened, WorkloadsAsk(
-        None)) else {
+    let WorkloadsAnswer(
+        first,
+        Some(cursor),
+    ) = observe_answer(mut reopened, WorkloadsAsk(None)) else {
         fail("workload page did not leave a cursor")
     }
     expect(list.len(first) == 1 && cursor == "g", "workload page did not stop at one group")
@@ -857,22 +1202,30 @@ fn slice3_observes_readiness_history_and_event_gaps(c: Clock, rnd: Random) -> Re
     let EventsAnswer(page) = observe_answer(mut reopened, EventsAsk(clone(group), None)) else {
         fail("expected a page of retained events")
     }
-    expect(page.oldest == page.latest - 2 && list.len(page.events) == 2 && page.through ==
-        page.latest - 1, "event retention or page quantum ignored")
+    expect(
+        page.oldest == page.latest - 2
+            && list.len(page.events) == 2
+            && page.through == page.latest - 1,
+        "event retention or page quantum ignored",
+    )
     let mut unfunded = result.unwrap(resolve(custom))
     unfunded.event_retention = 4294967295u64
     let Error(Missing(field)) = reserve_events(unfunded) else {
         fail("unfunded lifecycle reservation accepted")
     }
-    expect(field == "host.operator.event_retention exceeds host memory",
-        "wrong reservation refusal")
+    expect(
+        field == "host.operator.event_retention exceeds host memory",
+        "wrong reservation refusal",
+    )
     unplug(mut reopened)
     Ok(())
 }
 
 @test
-fn workload_resident_sample_follows_the_selected_generation(c: Clock, rnd: Random) -> Result[(),
-    ()] waits {
+fn workload_resident_sample_follows_the_selected_generation(
+    c: Clock,
+    rnd: Random,
+) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
     add(mut r, "p", "t")
     op_wake(mut r, "p")
@@ -908,8 +1261,12 @@ fn workload_resident_sample_follows_the_selected_generation(c: Clock, rnd: Rando
         let Some(sample) = row.rss else {
             fail("live sample lost")
         }
-        expect(sample.sampled_at == clock && sample.bytes == 4096u64 && row.observed_at !=
-            sample.sampled_at, "RSS identity or timestamp lost")
+        expect(
+            sample.sampled_at == clock
+                && sample.bytes == 4096u64
+                && row.observed_at != sample.sampled_at,
+            "RSS identity or timestamp lost",
+        )
     }
     unplug(mut r)
     Ok(())
@@ -940,8 +1297,20 @@ fn workload_retains_exit_of_the_selected_generation(c: Clock, rnd: Random) -> Re
         fail("missing retry")
     }
     expect(retried != gen, "retry did not advance")
-    feed(mut r, [Ended(clone(first),
-        launcher.End(status: Code(17i32), report: None, readable: false, oom_kills: Some(0u64)))])
+    feed(
+        mut r,
+        [
+            Ended(
+                clone(first),
+                launcher.End(
+                    status: Code(17i32),
+                    report: None,
+                    readable: false,
+                    oom_kills: Some(0u64),
+                ),
+            ),
+        ],
+    )
     let WorkloadAnswer(row) = observe_answer(mut r, WorkloadAsk("p", None)) else {
         fail("missing workload after retry")
     }
@@ -951,8 +1320,13 @@ fn workload_retains_exit_of_the_selected_generation(c: Clock, rnd: Random) -> Re
     let Signal(signal) = end.status else {
         fail("lost leader signal")
     }
-    expect(signal == 9i32 && row.generation == Some(retried) && end.generation == gen &&
-        end.oom_kills == Some(2u64), "stale exit changed selected evidence")
+    expect(
+        signal == 9i32
+            && row.generation == Some(retried)
+            && end.generation == gen
+            && end.oom_kills == Some(2u64),
+        "stale exit changed selected evidence",
+    )
     answer_opened(mut r, "p", 1u64)
     idle_stop(mut r, "p", None)
     let WorkloadAnswer(parked) = observe_answer(mut r, WorkloadAsk("p", None)) else {
@@ -964,8 +1338,10 @@ fn workload_retains_exit_of_the_selected_generation(c: Clock, rnd: Random) -> Re
     let Code(code) = clean.status else {
         fail("ordinary exit mislabeled")
     }
-    expect(code == 0i32 && clean.generation == retried && option.is_none(clean.oom_kills),
-        "unavailable OOM accounting on ordinary exit")
+    expect(
+        code == 0i32 && clean.generation == retried && option.is_none(clean.oom_kills),
+        "unavailable OOM accounting on ordinary exit",
+    )
     unplug(mut r)
     Ok(())
 }
@@ -989,17 +1365,25 @@ fn observing_a_parked_place_leaves_it_parked(c: Clock, rnd: Random) -> Result[()
         fail("expected the parked workload")
     }
     expect(list.len(rows) == 1u64 && rows[0u64].group.name == "p", "ps dropped the parked place")
-    expect(match rows[0u64].health {
-        ColdHealth => true,
-        _ => false
-    }, "ps did not report a parked place Cold")
+    expect(
+        match rows[0u64].health {
+            ColdHealth => true,
+            _ => false
+        },
+        "ps did not report a parked place Cold",
+    )
     expect(option.is_none(row.rss) && option.is_none(rows[0u64].rss), "parked RSS present")
-    expect(match row.health {
-        ColdHealth => true,
-        _ => false
-    }, "status did not report a parked place Cold")
-    expect(list.len(r.asked) == requests && launches(r, "p") == 1u64 && is_clean(r, "p"),
-        "observing a parked place woke it or took its lease")
+    expect(
+        match row.health {
+            ColdHealth => true,
+            _ => false
+        },
+        "status did not report a parked place Cold",
+    )
+    expect(
+        list.len(r.asked) == requests && launches(r, "p") == 1u64 && is_clean(r, "p"),
+        "observing a parked place woke it or took its lease",
+    )
     unplug(mut r)
     Ok(())
 }
@@ -1038,24 +1422,41 @@ fn deploy_already_at_idempotence_receipt(c: Clock, rnd: Random) -> Result[(), ()
     let Some((got_recipe, got_digest)) = already_at_on(b, dup_conn) else {
         fail("B8: identical redeploy did not return AlreadyAt")
     }
-    expect(got_recipe == image_two() && got_digest == expected_digest && admits(b) == 0u64,
-        "B8: AlreadyAt carried wrong recipe/digest or triggered admission")
+    expect(
+        got_recipe == image_two() && got_digest == expected_digest && admits(b) == 0u64,
+        "B8: AlreadyAt carried wrong recipe/digest or triggered admission",
+    )
     send(mut b, 902u64, StatusAsk(clone(dup_id)))
     expect(errored(b, 902u64, UnknownRequestClass), "B8: AlreadyAt created a redundant RequestRow")
     // 2. Original request ID still replays InstalledPhase (--request-id dedup preserved).
     let replay = begin_with(mut b, first, AttestedInput(image_two(), b"recipe"))
-    expect(is_installed(phase_on(b, replay)) && admits(b) == 0u64,
-        "B8: original request ID did not replay Installed")
+    expect(
+        is_installed(phase_on(b, replay)) && admits(b) == 0u64,
+        "B8: original request ID did not replay Installed",
+    )
     // 3. Changing desired catalog bytes triggers a normal admission (not AlreadyAt).
     let mut changed_spec = fixture_policy(b, "g")
     changed_spec.desired = b"changed desired policy"
     let target_desired = must(subject_of(b.h, "g"), "read subject")
     b.conns += 1u64
     let desired_conn = b.conns
-    send(mut b, desired_conn, BeginAsk(request_id(903u64), take target_desired,
-        AttestedBegin(image_two(), b"recipe"), list.new(), list.new(), take changed_spec, false))
-    expect(option.is_none(already_at_on(b, desired_conn)) && admits(b) == 1u64,
-        "B8: changed desired policy falsely returned AlreadyAt")
+    send(
+        mut b,
+        desired_conn,
+        BeginAsk(
+            request_id(903u64),
+            take target_desired,
+            AttestedBegin(image_two(), b"recipe"),
+            list.new(),
+            list.new(),
+            take changed_spec,
+            false,
+        ),
+    )
+    expect(
+        option.is_none(already_at_on(b, desired_conn)) && admits(b) == 1u64,
+        "B8: changed desired policy falsely returned AlreadyAt",
+    )
     hang_up(mut b, desired_conn)
     b.now = Now(wall_ms: b.now.wall_ms + DEFAULT_ADMISSION_MS + 1u64, mono_ns: b.now.mono_ns)
     // 4. Changing Foreign/Exec approvals triggers a normal admission (not AlreadyAt).
@@ -1065,18 +1466,35 @@ fn deploy_already_at_idempotence_receipt(c: Clock, rnd: Random) -> Result[(), ()
     b.conns += 1u64
     let foreign_conn = b.conns
     let foreign_spec = fixture_policy(b, "g")
-    send(mut b, foreign_conn, BeginAsk(request_id(904u64), take target_foreign,
-        AttestedBegin(image_two(), b"recipe"), take foreign_lines, list.new(), take foreign_spec,
-        false))
-    expect(option.is_none(already_at_on(b, foreign_conn)) && admits(b) == 2u64,
-        "B8: changed Foreign approval falsely returned AlreadyAt")
+    send(
+        mut b,
+        foreign_conn,
+        BeginAsk(
+            request_id(904u64),
+            take target_foreign,
+            AttestedBegin(image_two(), b"recipe"),
+            take foreign_lines,
+            list.new(),
+            take foreign_spec,
+            false,
+        ),
+    )
+    expect(
+        option.is_none(already_at_on(b, foreign_conn)) && admits(b) == 2u64,
+        "B8: changed Foreign approval falsely returned AlreadyAt",
+    )
     hang_up(mut b, foreign_conn)
     b.now = Now(wall_ms: b.now.wall_ms + DEFAULT_ADMISSION_MS + 1u64, mono_ns: b.now.mono_ns)
     // 5. Changing recipe triggers a normal admission (not AlreadyAt).
-    let changed_recipe_conn = begin_with(mut b, request_id(905u64),
-        AttestedInput(image_three(), b"recipe"))
-    expect(option.is_none(already_at_on(b, changed_recipe_conn)) && admits(b) == 3u64,
-        "B8: changed recipe falsely returned AlreadyAt")
+    let changed_recipe_conn = begin_with(
+        mut b,
+        request_id(905u64),
+        AttestedInput(image_three(), b"recipe"),
+    )
+    expect(
+        option.is_none(already_at_on(b, changed_recipe_conn)) && admits(b) == 3u64,
+        "B8: changed recipe falsely returned AlreadyAt",
+    )
     unplug(mut b)
     Ok(())
 }
@@ -1087,8 +1505,10 @@ fn operator_roster_requires_local_uid(c: Clock, rnd: Random) -> Result[(), ()] w
     let key = fleet_key()
     let other = foreign_key()
     let catalog = store.identity(r.h.db)
-    let OperatorKeyAnswer(_, true) = observe_answer(mut r, SetOperatorKeyAsk(clone(key),
-        true)) else {
+    let OperatorKeyAnswer(
+        _,
+        true,
+    ) = observe_answer(mut r, SetOperatorKeyAsk(clone(key), true)) else {
         fail("local enrollment failed")
     }
     let CatalogAnswer(_, _) = observe_as(mut r, Key(clone(key)), IdentifyAsk) else {
@@ -1099,8 +1519,11 @@ fn operator_roster_requires_local_uid(c: Clock, rnd: Random) -> Result[(), ()] w
     list.push(mut attempts, SetOperatorKeyAsk(clone(key), false))
     list.push(mut attempts, OperatorKeysAsk)
     for ask in attempts {
-        let reply = observe_as(mut r, Key(clone(key)),
-            PinnedAsk(catalog.hi, catalog.lo, operator.ask_bytes(ask)))
+        let reply = observe_as(
+            mut r,
+            Key(clone(key)),
+            PinnedAsk(catalog.hi, catalog.lo, operator.ask_bytes(ask)),
+        )
         let ErrorAnswer(DeniedClass, _) = reply else {
             fail("remote key administered the roster")
         }
@@ -1109,8 +1532,10 @@ fn operator_roster_requires_local_uid(c: Clock, rnd: Random) -> Result[(), ()] w
         }
         expect(list.len(keys) == 1u64 && keys[0u64] == key, "denied request changed the roster")
     }
-    let OperatorKeyAnswer(_, false) = observe_answer(mut r, SetOperatorKeyAsk(clone(key),
-        false)) else {
+    let OperatorKeyAnswer(
+        _,
+        false,
+    ) = observe_answer(mut r, SetOperatorKeyAsk(clone(key), false)) else {
         fail("local revocation failed")
     }
     let ErrorAnswer(DeniedClass, _) = observe_as(mut r, Key(clone(key)), IdentifyAsk) else {
@@ -1125,56 +1550,132 @@ fn operator_roster_requires_local_uid(c: Clock, rnd: Random) -> Result[(), ()] w
 }
 
 @test
-fn pitr_catalog_refuses_review_without_effective_bucket(c: Clock, rnd: Random) -> Result[(),
-    ()] waits {
+fn pitr_catalog_refuses_review_without_effective_bucket(
+    c: Clock,
+    rnd: Random,
+) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
     let name = "absent"
     let id = request_id(91u64)
     let first = must(subject_of(r.h, name), "absence")
     let before = store.version(store.snapshot(r.h.db))
     let mut spec = registration(name, "s")
-    spec.desired =
+    spec
+        .desired =
         b"[\"hirsel.deploy.desired.v1\",{\"local/absent\":{\"recipe\":null,\"package\":{\"name\":\"local/absent\",\"deploy\":{\"case\":\"Some\",\"fields\":[{\"keep\":{\"case\":\"Some\",\"fields\":[{\"pitr_days\":{\"case\":\"Some\",\"fields\":[30]},\"recordings_days\":{\"case\":\"None\",\"fields\":[]}}]}}]}}}}]"
     let mut conflicting: operator.Registration = clone(spec)
     conflicting.pitr_days = Some(31u32)
-    send(mut r, 35, RegisterAsk(clone(id), take conflicting, AttestedInput(image_two(), b"recipe"),
-        list.new(), list.new(), clone(first), true))
+    send(
+        mut r,
+        35,
+        RegisterAsk(
+            clone(id),
+            take conflicting,
+            AttestedInput(image_two(), b"recipe"),
+            list.new(),
+            list.new(),
+            clone(first),
+            true,
+        ),
+    )
     expect(errored(r, 35, RegistrationMismatchClass), "Catalog accepted different reviewed days")
     let omitted: operator.Registration = clone(spec)
-    send(mut r, 36, RegisterAsk(clone(id), take omitted, AttestedInput(image_two(), b"recipe"),
-        list.new(), list.new(), clone(first), true))
+    send(
+        mut r,
+        36,
+        RegisterAsk(
+            clone(id),
+            take omitted,
+            AttestedInput(image_two(), b"recipe"),
+            list.new(),
+            list.new(),
+            clone(first),
+            true,
+        ),
+    )
     expect(errored(r, 36, RegistrationMismatchClass), "Catalog accepted omitted reviewed days")
     let mut zero: operator.Registration = clone(spec)
     zero.pitr_days = Some(0u32)
-    send(mut r, 37, RegisterAsk(clone(id), take zero, AttestedInput(image_two(), b"recipe"),
-        list.new(), list.new(), clone(first), true))
+    send(
+        mut r,
+        37,
+        RegisterAsk(
+            clone(id),
+            take zero,
+            AttestedInput(image_two(), b"recipe"),
+            list.new(),
+            list.new(),
+            clone(first),
+            true,
+        ),
+    )
     expect(errored(r, 37, InvalidRetentionClass), "Catalog accepted zero retention")
     spec.pitr_days = Some(30u32)
-    send(mut r, 38, RegisterAsk(clone(id), clone(spec), AttestedInput(image_two(), b"recipe"),
-        list.new(), list.new(), take first, true))
+    send(
+        mut r,
+        38,
+        RegisterAsk(
+            clone(id),
+            clone(spec),
+            AttestedInput(image_two(), b"recipe"),
+            list.new(),
+            list.new(),
+            take first,
+            true,
+        ),
+    )
     expect(errored(r, 38, BucketRequiredClass), "Catalog did not require a bucket for Register")
-    expect(option.is_none(must(request_row(r.h, id), "PITR Register request")) && admits(r) ==
-        0u64 && store.version(store.snapshot(r.h.db)) == before,
-        "Catalog durably recorded or admitted a PITR review without a bucket")
+    expect(
+        option.is_none(must(request_row(r.h, id), "PITR Register request"))
+            && admits(r) == 0u64
+            && store.version(store.snapshot(r.h.db)) == before,
+        "Catalog durably recorded or admitted a PITR review without a bucket",
+    )
     add(mut r, name, "t")
     let before_edit = store.version(store.snapshot(r.h.db))
     let target = must(subject_of(r.h, name), "existing group")
     let mut existing = fixture_policy(r, name)
     existing.desired = clone(spec.desired)
     existing.pitr_days = spec.pitr_days
-    let edit: operator.Ask = BeginAsk(clone(id), take target, AttestedBegin(image_two(), b"recipe"),
-        list.new(), list.new(), take existing, true)
+    let edit: operator.Ask = BeginAsk(
+        clone(id),
+        take target,
+        AttestedBegin(image_two(), b"recipe"),
+        list.new(),
+        list.new(),
+        take existing,
+        true,
+    )
     send(mut r, 39, clone(edit))
     expect(errored(r, 39, BucketRequiredClass), "Catalog did not require a bucket for Begin")
-    expect(option.is_none(must(request_row(r.h, id), "PITR Begin request")) && admits(r) == 0u64 &&
-        store.version(store.snapshot(r.h.db)) == before_edit,
-        "Catalog durably recorded or admitted a PITR edit without a bucket")
+    expect(
+        option.is_none(must(request_row(r.h, id), "PITR Begin request"))
+            && admits(r) == 0u64
+            && store.version(store.snapshot(r.h.db)) == before_edit,
+        "Catalog durably recorded or admitted a PITR edit without a bucket",
+    )
     let frame = operator.ask_bytes(edit)
-    send(mut r, 40, StackSaveAsk(operator.StackPlan(name: "app", previous: None, parallel: 1u64,
-        roots: [operator.StackRoot(begin: clone(frame), intent_digest: digest_of(frame),
-        dependencies: list.new(), job: false)])))
-    expect(errored(r, 40, BucketRequiredClass) && store.version(store.snapshot(r.h.db)) ==
-        before_edit, "StackSave durably recorded a PITR edit without a bucket")
+    send(
+        mut r,
+        40,
+        StackSaveAsk(operator.StackPlan(
+            name: "app",
+            previous: None,
+            parallel: 1u64,
+            roots: [
+                operator.StackRoot(
+                    begin: clone(frame),
+                    intent_digest: digest_of(frame),
+                    dependencies: list.new(),
+                    job: false,
+                ),
+            ],
+        )),
+    )
+    expect(
+        errored(r, 40, BucketRequiredClass) && store.version(store.snapshot(r.h.db)) == before_edit,
+        "StackSave durably recorded a PITR edit without a bucket",
+    )
     unplug(mut r)
     Ok(())
 }

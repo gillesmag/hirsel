@@ -12,7 +12,8 @@ pub fn main(d: Dir, c: Clock, ts: Tasks, out: Stdout, a: Args) -> Result[(), Exi
         return Error(Exit(status: 8))
     }
     let _ = host.mono_ns(c)
-    let mut text = string.new(); result.unwrap(std.file.read_string(d, mut text, "input.json"))
+    let mut text = string.new();
+    result.unwrap(std.file.read_string(d, mut text, "input.json"))
     let _ = result.unwrap(std.json.size(text))
     result.unwrap(stdout.write(out, text))
     Ok(())

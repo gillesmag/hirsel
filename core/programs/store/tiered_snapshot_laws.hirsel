@@ -1,5 +1,9 @@
-fn l62_prepare_snapshot_pages(mut db: Db, d: Dir, collection: u32, pack_seq: u64) -> Result[(),
-    Error] waits {
+fn l62_prepare_snapshot_pages(
+    mut db: Db,
+    d: Dir,
+    collection: u32,
+    pack_seq: u64,
+) -> Result[(), Error] waits {
     let id = failure_result_from_rep(catalog.prefix(collection))?
     let mut tree = pages.share_page_tree(pages.holder_heads(db.holders)[0u64].roots.collections)
     let (take raw, inventory, place, take leaf, take descriptor) = {
@@ -7,47 +11,95 @@ fn l62_prepare_snapshot_pages(mut db: Db, d: Dir, collection: u32, pack_seq: u64
             fail("L62: fixture has no collection")
         }
         let image = page_layout.image_of(here)
-        let mut draft = failure_result_from_rep(pager.begin_tiered_pack(store_key_to_rep(db.store),
-            pack_seq, 3, 4096))?
-        let frame = manifest.PackFrame(stamp: page_layout.stamp(image), size: page_layout.sealed_size(
-            image), body: PageBody(arc.share(here)))
+        let mut draft = failure_result_from_rep(pager.begin_tiered_pack(
+            store_key_to_rep(db.store),
+            pack_seq,
+            3,
+            4096,
+        ))?
+        let frame = manifest.PackFrame(
+            stamp: page_layout.stamp(image),
+            size: page_layout.sealed_size(image),
+            body: PageBody(arc.share(here)),
+        )
         let mut suffix: Bytes = list.new()
         assert(page_layout.key_at(mut suffix, image, 0))
         let first_key = failure_result_from_rep(catalog.logical_key(collection, suffix))?
-        let Some(place) = failure_result_from_rep(pager.add_tiered_pack_frame(mut draft, frame,
-            collection, first_key, scoped fn(stamp: u64) -> page_layout.PagePtr {
-            fail("L62: the fixture leaf has no owning edge")
-        }))? else {
+        let Some(
+            place,
+        ) = failure_result_from_rep(pager.add_tiered_pack_frame(
+            mut draft,
+            frame,
+            collection,
+            first_key,
+            scoped fn(stamp: u64) -> page_layout.PagePtr {
+                fail("L62: the fixture leaf has no owning edge")
+            },
+        ))? else {
             fail("L62: fixture PAGE did not fit")
         }
         let (take raw, inventory) = failure_result_from_rep(pager.finish_tiered_pack(take draft))?
         let kind = before[52u64]
         let descriptor = if kind == 4 {
             let limits = pager.descriptor_bounds(before)
-            failure_result_from_rep(pages.log_record(here, limits.first, limits.next,
-                ResidentTiered))?
+            failure_result_from_rep(pages.log_record(
+                here,
+                limits.first,
+                limits.next,
+                ResidentTiered,
+            ))?
         } else {
             failure_result_from_rep(pages.rooted_collection_record(here, kind, ResidentTiered))?
         }
         (take raw, inventory, place, arc.share(here), take descriptor)
     }
-    failure_result_from_rep(manifest.disk_write_synced(d, failure_result_from_rep(
-        manifest.paged_pack_path(pack_seq))?, raw))?
+    failure_result_from_rep(manifest.disk_write_synced(
+        d,
+        failure_result_from_rep(manifest.paged_pack_path(pack_seq))?,
+        raw,
+    ))?
     let mut draw = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?
     let first = draw
-    failure_result_from_rep(pages.page_result(page_layout.insert(mut tree.root, id, descriptor, Some(
-        take leaf), tree.inline, first, mut draw)))?
-    failure_result_from_rep(pages.page_result(page_layout.install_tiered_root(mut tree.root, id,
-        ColdPage(place), mut draw)))?
+    failure_result_from_rep(pages
+        .page_result(page_layout.insert(
+        mut tree.root,
+        id,
+        descriptor,
+        Some(take leaf),
+        tree.inline,
+        first,
+        mut draw,
+    )))?
+    failure_result_from_rep(pages
+        .page_result(page_layout.install_tiered_root(
+        mut tree.root,
+        id,
+        ColdPage(place),
+        mut draw,
+    )))?
     let mut ids = pack_seq * 8
     let initial = match tree.paging {
         Some(previous) => std.omap.snapshot(previous.packs),
         None => std.omap.new(),
     }
-    let (take packs, _) = std.omap.insert(mut ids, initial, pack_seq, pages.TieredPagerPack(
-        inventory: inventory, object: None))
-    tree.paging = Some(arc.new(pages.TieredReadInventory(checkpoint: None, directory: None,
-        packs: take packs, generation: 1, next_stamp: 1u64 << 62)))
+    let (
+        take packs,
+        _,
+    ) = std.omap.insert(
+        mut ids,
+        initial,
+        pack_seq,
+        pages.TieredPagerPack(inventory: inventory, object: None),
+    )
+    tree
+        .paging = Some(arc
+        .new(pages.TieredReadInventory(
+        checkpoint: None,
+        directory: None,
+        packs: take packs,
+        generation: 1,
+        next_stamp: 1u64 << 62,
+    )))
     pages.set_head_collection(mut db.holders, 0u64, take tree)
     pages.set_next_node(mut db.holders, draw - 1)
     // The collection's row charge moves from the Memory account to the
@@ -58,11 +110,18 @@ fn l62_prepare_snapshot_pages(mut db: Db, d: Dir, collection: u32, pack_seq: u64
     db.accounting.tiered = int.saturating_add(db.accounting.tiered, charge)
     // A disk store lists the pack as a promotion does, so a cut publishes it.
     if let Some(mut state) = db.disk {
-        failure_result_from_rep(manifest.edit_pack_locations(mut state.packs, scoped fn(
-            mut locations: manifest.PageLocations) -> Result[(), types.Failure] {
-            types.capacity(manifest.disk_index_put(mut locations.packs, pack_seq, inventory,
-                manifest.pack_edge_charge))
-        }))?
+        failure_result_from_rep(manifest.edit_pack_locations(
+            mut state.packs,
+            scoped fn(mut locations: manifest.PageLocations) -> Result[(), types.Failure] {
+                types
+                    .capacity(manifest.disk_index_put(
+                    mut locations.packs,
+                    pack_seq,
+                    inventory,
+                    manifest.pack_edge_charge,
+                ))
+            },
+        ))?
     }
     Ok(())
 }
@@ -72,17 +131,47 @@ fn l62_replay_log_window(mut db: Db, events: Log[u32], event_number: u32) -> Res
     let mut tree = pages.share_page_tree(pages.holder_heads(db.holders)[0u64].roots.collections)
     let mut draw = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?
     let mut account = pager.ReplayTieredAccount(total: 258, exact: true)
-    let trimmed = format.JournalOp(key: failure_result_from_rep(catalog.prefix(id))?, value: None,
-        direct: None, prior: 0, trim: Some(format.JournalTrim(floor: 1, dropped: 86)))
-    replay_tiered_op("j-1", mut tree, mut draw, mut account, pager.ReplayDescriptor(rows: 3,
-        row_bytes: 258, seq_bounds: Some(pages.LogBoundsRep(first: 0, next: 3))), trimmed)?
+    let trimmed = format.JournalOp(
+        key: failure_result_from_rep(catalog.prefix(id))?,
+        value: None,
+        direct: None,
+        prior: 0,
+        trim: Some(format.JournalTrim(floor: 1, dropped: 86)),
+    )
+    replay_tiered_op(
+        "j-1",
+        mut tree,
+        mut draw,
+        mut account,
+        pager.ReplayDescriptor(
+            rows: 3,
+            row_bytes: 258,
+            seq_bounds: Some(pages.LogBoundsRep(first: 0, next: 3)),
+        ),
+        trimmed,
+    )?
     let mut value: Bytes = list.with_capacity(6)
     list.put_word_le(mut value, events.binding.readers.current)
     list.put_word_le(mut value, event_number)
-    let appended = format.JournalOp(key: failure_result_from_rep(pager.log_key(id, 3))?,
-        value: Some(take value), direct: None, prior: 0, trim: None)
-    replay_tiered_op("j-1", mut tree, mut draw, mut account, pager.ReplayDescriptor(rows: 2,
-        row_bytes: 172, seq_bounds: Some(pages.LogBoundsRep(first: 1, next: 3))), appended)?
+    let appended = format.JournalOp(
+        key: failure_result_from_rep(pager.log_key(id, 3))?,
+        value: Some(take value),
+        direct: None,
+        prior: 0,
+        trim: None,
+    )
+    replay_tiered_op(
+        "j-1",
+        mut tree,
+        mut draw,
+        mut account,
+        pager.ReplayDescriptor(
+            rows: 2,
+            row_bytes: 172,
+            seq_bounds: Some(pages.LogBoundsRep(first: 1, next: 3)),
+        ),
+        appended,
+    )?
     pages.set_head_collection(mut db.holders, 0u64, take tree)
     pages.set_next_node(mut db.holders, draw - 1)
     let at = pages.holder_heads(db.holders)[0u64].at
@@ -105,11 +194,16 @@ fn l62_log_window_reads(mut db: Db, events: Log[u32]) -> Result[(), Error] waits
     list.put_word_le(mut eleven, 11u32)
     list.put_word_le(mut thirteen, 13u32)
     // The windows are [1, 3) and [2, 4). Only 1 and 3 change membership.
-    if list.len(added) != 2 || added[0u64].tree_key != old_key || added[0u64].value != None ||
-        added[1u64].tree_key != new_key || published_log(events, added[1u64])? != Some(
-        take thirteen) || list.len(removed) != 2 || removed[0u64].tree_key != old_key ||
-        published_log(events, removed[0u64])? != Some(take eleven) || removed[1u64].tree_key !=
-        new_key || removed[1u64].value != None {
+    if list.len(added) != 2
+        || added[0u64].tree_key != old_key
+        || added[0u64].value != None
+        || added[1u64].tree_key != new_key
+        || published_log(events, added[1u64])? != Some(take thirteen)
+        || list.len(removed) != 2
+        || removed[0u64].tree_key != old_key
+        || published_log(events, removed[0u64])? != Some(take eleven)
+        || removed[1u64].tree_key != new_key
+        || removed[1u64].value != None {
         fail("L82: a moving window must recover entering rows from Cold pages and replay")
     }
     pages.set_head_collection(mut db.holders, 0u64, pages.share_page_tree(before.roots.collections))
@@ -121,35 +215,58 @@ fn l62_log_window_reads(mut db: Db, events: Log[u32]) -> Result[(), Error] waits
     list.put_word_le(mut fourteen, 14u32)
     // Both branches retain [2, 4), share seq 2 on disk and appended distinct
     // suffix values at seq 3. The latter is a replacement within the overlap.
-    if list.len(branch_delta) != 1 || branch_delta[0u64].tree_key != new_key || published_log(
-        events, branch_delta[0u64])? != Some(take fourteen) {
+    if list.len(branch_delta) != 1
+        || branch_delta[0u64].tree_key != new_key
+        || published_log(events, branch_delta[0u64])? != Some(take fourteen) {
         fail("L82: a shared Cold root must not hide a fork's replayed suffix")
     }
     Ok(())
 }
 
 @test
-fn test_l82_tiered_tail_window_resolves_entering_rows(d: Dir, c: Clock, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l82_tiered_tail_window_resolves_entering_rows(
+    d: Dir,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let fixtures = disk_test_directory(d)
     let mut db = test_db(c, 2147483648)
     let mut schema = declare(db, Migrate)?
     let events = declare_log(mut schema, "events", std.codec.of_u32(), Forever)?
     let _ = seal(mut db, take schema)?
-    let Committed(_) = run(mut db, None, copy_env(events), fn(mut tx: Tx, log_handle: Log[u32]) ->
-        Result[(), Error] {
-        for value in 10u32 .. 13u32 {
-            let _ = append(mut tx, log_handle, value)?
-        }
-        Ok(())
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        None,
+        copy_env(events),
+        fn(mut tx: Tx, log_handle: Log[u32]) -> Result[(), Error] {
+            for value in 10u32 .. 13u32 {
+                let _ = append(mut tx, log_handle, value)?
+            }
+            Ok(())
+        },
+    )? else {
         fail("L82: fixture Log appends must commit")
     }
     l62_prepare_snapshot_pages(mut db, fixtures, events.binding.id, 8)?
-    let funding = pager.TieredPagerFunding(queue_slots: DEFAULT_PAGER_QUEUE, cache_bytes: 32 *
-        1048576, writer_pin_bytes: 0, pager_task_bytes: 1048576, cut_pins: false)
-    let (take requests, take worker) = failure_result_from_rep(object_writer.start_tiered_pager(
-        tasks, store_key_to_rep(db.store), open_number(db), PagerDirectory(fixtures), funding))?
+    let funding = pager.TieredPagerFunding(
+        queue_slots: DEFAULT_PAGER_QUEUE,
+        cache_bytes: 32 * 1048576,
+        writer_pin_bytes: 0,
+        pager_task_bytes: 1048576,
+        cut_pins: false,
+    )
+    let (
+        take requests,
+        take worker,
+    ) = failure_result_from_rep(object_writer.start_tiered_pager(
+        tasks,
+        store_key_to_rep(db.store),
+        open_number(db),
+        PagerDirectory(fixtures),
+        funding,
+    ))?
     let _ = pager.replace_requests(mut db.pager, Some(take requests))
     let answer = l62_log_window_reads(mut db, events)
     let _ = pager.replace_requests(mut db.pager, None)
@@ -160,8 +277,9 @@ fn test_l82_tiered_tail_window_resolves_entering_rows(d: Dir, c: Clock, tasks: T
 fn l62_snapshot_point_reads(db: Db, rows_handle: Table[u64, u32]) -> Result[(), Error] waits {
     let read_handle = reader(db, VALUE_LIMIT + 1048576)?
     let s = snapshot(db)
-    if get(read_handle, s, rows_handle, 1u64)? != Some(42u32) || get(read_handle, s, rows_handle,
-        1u64)? != Some(42u32) || get(read_handle, s, rows_handle, 2u64)? != None {
+    if get(read_handle, s, rows_handle, 1u64)? != Some(42u32)
+        || get(read_handle, s, rows_handle, 1u64)? != Some(42u32)
+        || get(read_handle, s, rows_handle, 2u64)? != None {
         fail("L62: Reader value changed across cold, warm, and absent point lookups")
     }
     Ok(())
@@ -171,63 +289,122 @@ fn l62_borrowed_rows_survive_later_touches() -> Result[(), Error] {
     let mut contents: Bytes = list.with_capacity(1025)
     list.fill(mut contents, 1025, 0xa7u8)
     let digest = std.check.xxh3(contents, 0, 1025)
-    let reference = page_layout.BlobRef(stamp: 39, len: 1025, checksum: digest, pack: 9, offset: 72,
-        body: 0)
+    let reference = page_layout.BlobRef(
+        stamp: 39,
+        len: 1025,
+        checksum: digest,
+        pack: 9,
+        offset: 72,
+        body: 0,
+    )
     let mut leaf_entries: List[page_layout.Entry] = list.new()
-    list.push(mut leaf_entries, page_layout.Entry(key: types.key_word(1), cell: InlineValue(
-        string.into_bytes(string.from("inline")))))
-    list.push(mut leaf_entries, page_layout.Entry(key: types.key_word(2), cell: BlobValue(reference)))
-    let image = failure_result_from_rep(pages.page_result(page_layout.encode(leaf_entries, 0, 40,
-        Collection)))?
+    list.push(
+        mut leaf_entries,
+        page_layout.Entry(
+            key: types.key_word(1),
+            cell: InlineValue(string.into_bytes(string.from("inline"))),
+        ),
+    )
+    list.push(
+        mut leaf_entries,
+        page_layout.Entry(key: types.key_word(2), cell: BlobValue(reference)),
+    )
+    let image = failure_result_from_rep(pages
+        .page_result(page_layout.encode(leaf_entries, 0, 40, Collection)))?
     let ptr = {
         let payload = page_layout.payload(image)
-        page_layout.PagePtr(pack: 8, offset: 72, len: int.truncate(list.len(payload)),
-            checksum: std.check.xxh3(payload, 0, list.len(payload)), stamp: 40)
+        page_layout.PagePtr(
+            pack: 8,
+            offset: 72,
+            len: int.truncate(list.len(payload)),
+            checksum: std.check.xxh3(payload, 0, list.len(payload)),
+            stamp: 40,
+        )
     }
     let leaf = failure_result_from_rep(pages.page_result(page_layout.attach_cold(take image)))?
     let mut visible: Map[pager.TieredCacheKey, Arc[format.TieredFrame]] = map.new()
-    map.insert(mut visible, (8, 72), arc.new(format.TieredFrame(identity: format.tiered_frame_id(
-        TieredPage(ptr)), payload: TieredImage(take leaf))))
-    map.insert(mut visible, (9, 72), arc.new(format.TieredFrame(identity: format.tiered_frame_id(
-        TieredBlob(reference)), payload: TieredValue(arc.new(take contents)))))
+    map.insert(
+        mut visible,
+        (8, 72),
+        arc
+            .new(format.TieredFrame(
+            identity: format.tiered_frame_id(TieredPage(ptr)),
+            payload: TieredImage(take leaf),
+        )),
+    )
+    map.insert(
+        mut visible,
+        (9, 72),
+        arc
+            .new(format.TieredFrame(
+            identity: format.tiered_frame_id(TieredBlob(reference)),
+            payload: TieredValue(arc.new(take contents)),
+        )),
+    )
     let root_edge: page_layout.Slot = ColdPage(ptr)
     let backing = pager.TieredBorrowedRoot(edge: view root_edge, pins: view visible)
     let attempt = pager.tiered_attempt(4096, 0)
-    let Some(first) = pager.tiered_point_bytes(attempt, backing, types.key_word(
-        1)) ?=> failure_from_rep else {
+    let Some(
+        first,
+    ) = pager.tiered_point_bytes(attempt, backing, types.key_word(1)) ?=> failure_from_rep else {
         fail("L62: the inline row must be in the pinned leaf")
     }
-    let Some(second) = pager.tiered_point_bytes(attempt, backing, types.key_word(
-        2)) ?=> failure_from_rep else {
+    let Some(
+        second,
+    ) = pager.tiered_point_bytes(attempt, backing, types.key_word(2)) ?=> failure_from_rep else {
         fail("L62: the overflow row must be in the pinned BLOB")
     }
-    if first != string.as_bytes("inline") || list.len(second) != 1025 || second[1024u64] != 0xa7 ||
-        map.len(tiered_attempt_state(attempt).stamps) != 2 {
+    if first != string.as_bytes("inline")
+        || list.len(second) != 1025
+        || second[1024u64] != 0xa7
+        || map.len(tiered_attempt_state(attempt).stamps) != 2 {
         fail("L62: growing attempt bookkeeping must preserve both borrowed values")
     }
     Ok(())
 }
 
 @test
-fn test_l62_snapshot_get_uses_tiered_pager(d: Dir, c: Clock, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l62_snapshot_get_uses_tiered_pager(
+    d: Dir,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     l62_borrowed_rows_survive_later_touches()?
     let fixtures = disk_test_directory(d)
     let mut db = test_db(c, 2147483648)
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u32())?
     let rows_handle = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u32())?
-    let Committed(_) = run(mut db, None, copy_env(rows_handle), fn(mut tx: Tx, handle: Table[u64,
-        u32]) -> Result[(), Error] {
-        put(mut tx, handle, 1u64, 42u32)
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        None,
+        copy_env(rows_handle),
+        fn(mut tx: Tx, handle: Table[u64, u32]) -> Result[(), Error] {
+            put(mut tx, handle, 1u64, 42u32)
+        },
+    )? else {
         fail("L62: fixture insert did not commit")
     }
     let table_id = rows_handle.id
     l62_prepare_snapshot_pages(mut db, fixtures, table_id, 8)?
-    let funding = pager.TieredPagerFunding(queue_slots: DEFAULT_PAGER_QUEUE, cache_bytes: 32 *
-        1048576, writer_pin_bytes: 0, pager_task_bytes: 1048576, cut_pins: false)
-    let (take requests, take worker) = failure_result_from_rep(object_writer.start_tiered_pager(
-        tasks, store_key_to_rep(db.store), open_number(db), PagerDirectory(fixtures), funding))?
+    let funding = pager.TieredPagerFunding(
+        queue_slots: DEFAULT_PAGER_QUEUE,
+        cache_bytes: 32 * 1048576,
+        writer_pin_bytes: 0,
+        pager_task_bytes: 1048576,
+        cut_pins: false,
+    )
+    let (
+        take requests,
+        take worker,
+    ) = failure_result_from_rep(object_writer.start_tiered_pager(
+        tasks,
+        store_key_to_rep(db.store),
+        open_number(db),
+        PagerDirectory(fixtures),
+        funding,
+    ))?
     let _ = pager.replace_requests(mut db.pager, Some(take requests))
     let answered = l62_snapshot_point_reads(db, rows_handle)
     let _ = pager.replace_requests(mut db.pager, None)
@@ -242,15 +419,37 @@ fn l62_prepare_scan_overlay(mut db: Db, rows_handle: Table[u64, u32]) -> Result[
     let mut stored: Bytes = list.with_capacity(6)
     list.put_word_le(mut stored, rows_handle.readers.current)
     list.put_word_le(mut stored, 20u32)
-    let inserted = format.JournalOp(key: failure_result_from_rep(pager.log_key(collection, 2))?,
-        value: Some(take stored), direct: None, prior: 0, trim: None)
+    let inserted = format.JournalOp(
+        key: failure_result_from_rep(pager.log_key(collection, 2))?,
+        value: Some(take stored),
+        direct: None,
+        prior: 0,
+        trim: None,
+    )
     let mut tree = pages.share_page_tree(pages.holder_heads(db.holders)[0u64].roots.collections)
-    replay_tiered_op("j-1", mut tree, mut draw, mut account, pager.ReplayDescriptor(rows: 3,
-        row_bytes: 258, seq_bounds: None), inserted)?
-    let deleted = format.JournalOp(key: failure_result_from_rep(pager.log_key(collection, 3))?,
-        value: None, direct: None, prior: 7, trim: None)
-    replay_tiered_op("j-1", mut tree, mut draw, mut account, pager.ReplayDescriptor(rows: 4,
-        row_bytes: 344, seq_bounds: None), deleted)?
+    replay_tiered_op(
+        "j-1",
+        mut tree,
+        mut draw,
+        mut account,
+        pager.ReplayDescriptor(rows: 3, row_bytes: 258, seq_bounds: None),
+        inserted,
+    )?
+    let deleted = format.JournalOp(
+        key: failure_result_from_rep(pager.log_key(collection, 3))?,
+        value: None,
+        direct: None,
+        prior: 7,
+        trim: None,
+    )
+    replay_tiered_op(
+        "j-1",
+        mut tree,
+        mut draw,
+        mut account,
+        pager.ReplayDescriptor(rows: 4, row_bytes: 344, seq_bounds: None),
+        deleted,
+    )?
     pages.set_head_collection(mut db.holders, 0u64, take tree)
     pages.set_next_node(mut db.holders, draw - 1)
     Ok(())
@@ -260,57 +459,99 @@ fn l62_snapshot_scan_reads(db: Db, rows_handle: Table[u64, u32]) -> Result[(), E
     let read_handle = reader(db, VALUE_LIMIT + 1048576)?
     let s = snapshot(db)
     let mut forward = scan(read_handle, s, rows_handle, Unbounded, Unbounded)?
-    if next(read_handle, mut forward)? != Some((1u64, 10u32)) || next(read_handle, mut forward)? !=
-        Some((2u64, 20u32)) || next(read_handle, mut forward)? != Some((5u64, 50u32)) || next(
-        read_handle, mut forward)? != None || next(read_handle, mut forward)? != None {
+    if next(read_handle, mut forward)? != Some((1u64, 10u32))
+        || next(read_handle, mut forward)? != Some((2u64, 20u32))
+        || next(read_handle, mut forward)? != Some((5u64, 50u32))
+        || next(read_handle, mut forward)? != None
+        || next(read_handle, mut forward)? != None {
         fail("L62: a forward scan must merge Cold rows with replay puts and deletes")
     }
     let mut backward = scan_reverse(read_handle, s, rows_handle, Included(2u64), Excluded(5u64))?
-    if next(read_handle, mut backward)? != Some((2u64, 20u32)) || next(read_handle,
-        mut backward)? != None {
+    if next(read_handle, mut backward)? != Some((2u64, 20u32))
+        || next(read_handle, mut backward)? != None {
         fail("L62: a reverse scan must resume below its last key within the bounds")
     }
     let mut reverse_all = scan_reverse(read_handle, s, rows_handle, Unbounded, Unbounded)?
-    if next(read_handle, mut reverse_all)? != Some((5u64, 50u32)) || next(read_handle,
-        mut reverse_all)? != Some((2u64, 20u32)) || next(read_handle, mut reverse_all)? != Some((
-        1u64, 10u32)) || next(read_handle, mut reverse_all)? != None {
+    if next(read_handle, mut reverse_all)? != Some((5u64, 50u32))
+        || next(read_handle, mut reverse_all)? != Some((2u64, 20u32))
+        || next(read_handle, mut reverse_all)? != Some((1u64, 10u32))
+        || next(read_handle, mut reverse_all)? != None {
         fail("L62: a reverse scan must include surviving Cold rows on both sides of the overlay")
     }
     Ok(())
 }
 
-fn l62_tiered_scan_fixture(d: Dir, c: Clock, tasks: Tasks, memory_sibling: bool,
-    read: scoped[view] fn(Db, Table[u64, u32]) -> Result[(), Error] waits) -> Result[(),
-    Error] waits {
+fn l62_tiered_scan_fixture(
+    d: Dir,
+    c: Clock,
+    tasks: Tasks,
+    memory_sibling: bool,
+    read: scoped[view] fn(Db, Table[u64, u32]) -> Result[(), Error] waits,
+) -> Result[(), Error] waits {
     let fixtures = disk_test_directory(d)
     let mut db = test_db(c, 2147483648)
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u32())?
     let rows_handle = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u32())?
-    let Committed(_) = run(mut db, None, copy_env(rows_handle), fn(mut tx: Tx, handle: Table[u64,
-        u32]) -> Result[(), Error] {
-        put(mut tx, handle, 1u64, 10u32)?
-        put(mut tx, handle, 3u64, 30u32)?
-        put(mut tx, handle, 5u64, 50u32)
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        None,
+        copy_env(rows_handle),
+        fn(mut tx: Tx, handle: Table[u64, u32]) -> Result[(), Error] {
+            put(mut tx, handle, 1u64, 10u32)?
+            put(mut tx, handle, 3u64, 30u32)?
+            put(mut tx, handle, 5u64, 50u32)
+        },
+    )? else {
         fail("L62: fixture inserts did not commit")
     }
     if memory_sibling {
-        let (_, neighbor) = law_pair(mut db, "rows", std.codec.key_u64(), std.codec.of_u32(),
-            "memory", std.codec.key_u64(), std.codec.of_u32())?
-        let Committed(_) = run(mut db, None, copy_env(neighbor), fn(mut tx: Tx, handle: Table[u64,
-            u32]) -> Result[(), Error] {
-            put(mut tx, handle, 7u64, 70u32)
-        })? else {
+        let (
+            _,
+            neighbor,
+        ) = law_pair(
+            mut db,
+            "rows",
+            std.codec.key_u64(),
+            std.codec.of_u32(),
+            "memory",
+            std.codec.key_u64(),
+            std.codec.of_u32(),
+        )?
+        let Committed(
+            _,
+        ) = run(
+            mut db,
+            None,
+            copy_env(neighbor),
+            fn(mut tx: Tx, handle: Table[u64, u32]) -> Result[(), Error] {
+                put(mut tx, handle, 7u64, 70u32)
+            },
+        )? else {
             fail("L62: the Memory neighbor's insert did not commit")
         }
     }
     let collection = rows_handle.id
     l62_prepare_snapshot_pages(mut db, fixtures, collection, 8)?
     l62_prepare_scan_overlay(mut db, rows_handle)?
-    let funding = pager.TieredPagerFunding(queue_slots: DEFAULT_PAGER_QUEUE, cache_bytes: 32 *
-        1048576, writer_pin_bytes: 0, pager_task_bytes: 1048576, cut_pins: false)
-    let (take requests, take worker) = failure_result_from_rep(object_writer.start_tiered_pager(
-        tasks, store_key_to_rep(db.store), open_number(db), PagerDirectory(fixtures), funding))?
+    let funding = pager.TieredPagerFunding(
+        queue_slots: DEFAULT_PAGER_QUEUE,
+        cache_bytes: 32 * 1048576,
+        writer_pin_bytes: 0,
+        pager_task_bytes: 1048576,
+        cut_pins: false,
+    )
+    let (
+        take requests,
+        take worker,
+    ) = failure_result_from_rep(object_writer.start_tiered_pager(
+        tasks,
+        store_key_to_rep(db.store),
+        open_number(db),
+        PagerDirectory(fixtures),
+        funding,
+    ))?
     let _ = pager.replace_requests(mut db.pager, Some(take requests))
     let answer = read(db, rows_handle)
     let _ = pager.replace_requests(mut db.pager, None)
@@ -319,16 +560,25 @@ fn l62_tiered_scan_fixture(d: Dir, c: Clock, tasks: Tasks, memory_sibling: bool,
 }
 
 @test
-fn test_l62_snapshot_scan_merges_cold_and_replayed_rows(d: Dir, c: Clock, tasks: Tasks) -> Result[
-    (), Error] waits {
+fn test_l62_snapshot_scan_merges_cold_and_replayed_rows(
+    d: Dir,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     l62_tiered_scan_fixture(d, c, tasks, false, l62_snapshot_scan_reads)
 }
 
 fn l62_snapshot_page_reads(db: Db, rows_handle: Table[u64, u32]) -> Result[(), Error] waits {
     let read_handle = reader(db, VALUE_LIMIT + 1048576)?
     let s = snapshot(db)
-    let first = scan_page(read_handle, s, rows_handle, Unbounded, Unbounded, Limits(rows: 1,
-        byte_limit: 1))?
+    let first = scan_page(
+        read_handle,
+        s,
+        rows_handle,
+        Unbounded,
+        Unbounded,
+        Limits(rows: 1, byte_limit: 1),
+    )?
     if list.len(first.rows) != 1 || first.rows[0u64] != (1u64, 10u32) || first.byte_count != 18 {
         fail("L62: a one-row page admits the first row even when it exceeds the byte limit")
     }
@@ -345,12 +595,14 @@ fn l62_snapshot_page_reads(db: Db, rows_handle: Table[u64, u32]) -> Result[(), E
     let Some(second_resume) = view second.next else {
         fail("L62: the byte-limited page must keep its resume")
     }
-    let Paged(final_page) = scan_next(read_handle, s, rows_handle, clone(second_resume),
-        limit)? else {
+    let Paged(
+        final_page,
+    ) = scan_next(read_handle, s, rows_handle, clone(second_resume), limit)? else {
         fail("L62: a resume belongs to the same snapshot")
     }
-    if list.len(final_page.rows) != 1 || final_page.rows[0u64] != (5u64, 50u32) ||
-        final_page.byte_count != 18 {
+    if list.len(final_page.rows) != 1
+        || final_page.rows[0u64] != (5u64, 50u32)
+        || final_page.byte_count != 18 {
         fail("L62: resume excludes the replay tombstone and returns the last Cold row")
     }
     if let Some(_) = final_page.next {
@@ -360,18 +612,25 @@ fn l62_snapshot_page_reads(db: Db, rows_handle: Table[u64, u32]) -> Result[(), E
 }
 
 @test
-fn test_l62_snapshot_pages_resume_the_tiered_range(d: Dir, c: Clock, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l62_snapshot_pages_resume_the_tiered_range(
+    d: Dir,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     l62_tiered_scan_fixture(d, c, tasks, false, l62_snapshot_page_reads)
 }
 
-fn l62_check_span_row(change: Change, rows_handle: Table[u64, u32], key: u64, expected: u32) ->
-    Result[(), Error] {
+fn l62_check_span_row(
+    change: Change,
+    rows_handle: Table[u64, u32],
+    key: u64,
+    expected: u32,
+) -> Result[(), Error] {
     let Some(raw) = view change.value else {
         fail("L62: a Snapshot span only returns visible values")
     }
-    if change.tree_key != failure_result_from_rep(pager.log_key(rows_handle.id, key))? || row_value(
-        rows_handle.readers, rows_handle.id, raw)? != expected {
+    if change.tree_key != failure_result_from_rep(pager.log_key(rows_handle.id, key))?
+        || row_value(rows_handle.readers, rows_handle.id, raw)? != expected {
         fail("L62: a span must read the same ordered rows as its Snapshot")
     }
     Ok(())
@@ -390,8 +649,13 @@ fn l62_snapshot_span_reads(db: Db, rows_handle: Table[u64, u32]) -> Result[(), E
     l62_check_span_row(whole[0u64], rows_handle, 1, 10)?
     l62_check_span_row(whole[1u64], rows_handle, 2, 20)?
     l62_check_span_row(whole[2u64], rows_handle, 5, 50)?
-    let neighbor = catalog_handle(s.store, s.roots.catalog, "memory", std.codec.key_u64(),
-        std.codec.of_u32())?
+    let neighbor = catalog_handle(
+        s.store,
+        s.roots.catalog,
+        "memory",
+        std.codec.key_u64(),
+        std.codec.of_u32(),
+    )?
     l62_check_span_row(whole[3u64], neighbor, 7, 70)?
     let mut span_reader = open_span_changes(read_handle, s, lo, hi)?
     for row in whole {
@@ -409,8 +673,11 @@ fn l62_snapshot_span_reads(db: Db, rows_handle: Table[u64, u32]) -> Result[(), E
 }
 
 @test
-fn test_l62_snapshot_span_resumes_cold_and_replay(d: Dir, c: Clock, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l62_snapshot_span_resumes_cold_and_replay(
+    d: Dir,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     l62_tiered_scan_fixture(d, c, tasks, true, l62_snapshot_span_reads)
 }
 
@@ -434,12 +701,18 @@ fn l62_initial_change_pages(db: Db, rows_handle: Table[u64, u32]) -> Result[(), 
         fail("L62: a change-page resume begins at the first unseen key")
     }
     let last_page = changes_page(read_handle, None, s, resume, hi, limits)?
-    if list.len(last_page.changes) != 2 || list.len(last_page.trimmed) != 0 || list.len(
-        last_page.bounds) != 0 {
+    if list.len(last_page.changes) != 2
+        || list.len(last_page.trimmed) != 0
+        || list.len(last_page.bounds) != 0 {
         fail("L62: the resumed page must cross into the Memory collection")
     }
-    let neighbor = catalog_handle(s.store, s.roots.catalog, "memory", std.codec.key_u64(),
-        std.codec.of_u32())?
+    let neighbor = catalog_handle(
+        s.store,
+        s.roots.catalog,
+        "memory",
+        std.codec.key_u64(),
+        std.codec.of_u32(),
+    )?
     l62_check_span_row(last_page.changes[0u64], rows_handle, 5, 50)?
     l62_check_span_row(last_page.changes[1u64], neighbor, 7, 70)?
     if let Some(_) = last_page.next {
@@ -449,8 +722,11 @@ fn l62_initial_change_pages(db: Db, rows_handle: Table[u64, u32]) -> Result[(), 
 }
 
 @test
-fn test_l62_initial_change_pages_resolve_tiered_rows(d: Dir, c: Clock, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l62_initial_change_pages_resolve_tiered_rows(
+    d: Dir,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     l62_tiered_scan_fixture(d, c, tasks, true, l62_initial_change_pages)
 }
 
@@ -464,8 +740,9 @@ fn l62_snapshot_index_reads(db: Db, parity: Index[u32, u64, u32, ()]) -> Result[
     let read_handle = reader(db, VALUE_LIMIT + 1048576)?
     let s = snapshot(db)
     let mut odds = find(read_handle, s, parity, Included(1u32), Included(1u32))?
-    if next(read_handle, mut odds)? != Some((1u64, 43u32)) || next(read_handle, mut odds)? != Some((
-        3u64, 39u32)) || next(read_handle, mut odds)? != None {
+    if next(read_handle, mut odds)? != Some((1u64, 43u32))
+        || next(read_handle, mut odds)? != Some((3u64, 39u32))
+        || next(read_handle, mut odds)? != None {
         fail("L62: a Cold index scan must read the matching primary row for each index entry")
     }
     let limits = Limits(rows: 1, byte_limit: 18)
@@ -479,8 +756,9 @@ fn l62_snapshot_index_reads(db: Db, parity: Index[u32, u64, u32, ()]) -> Result[
     let Paged(last_page) = find_next(read_handle, s, parity, clone(resume), limits)? else {
         fail("L62: the index resume belongs to its original Snapshot")
     }
-    if list.len(last_page.rows) != 1 || last_page.rows[0u64] != (3u64, 39u32) ||
-        last_page.byte_count != 18 {
+    if list.len(last_page.rows) != 1
+        || last_page.rows[0u64] != (3u64, 39u32)
+        || last_page.byte_count != 18 {
         fail("L62: the resume must read the next primary among equal index keys")
     }
     if let Some(_) = last_page.next {
@@ -496,41 +774,84 @@ fn l62_replay_index_owner(mut db: Db, rows_handle: Table[u64, u32]) -> Result[()
     let mut stored: Bytes = list.with_capacity(6)
     list.put_word_le(mut stored, rows_handle.readers.current)
     list.put_word_le(mut stored, 43u32)
-    let edited = format.JournalOp(key: failure_result_from_rep(pager.log_key(rows_handle.id, 1))?,
-        value: Some(take stored), direct: None, prior: 7, trim: None)
-    replay_tiered_op("j-1", mut data, mut draw, mut account, pager.ReplayDescriptor(rows: 3,
-        row_bytes: 258, seq_bounds: None), edited)?
+    let edited = format.JournalOp(
+        key: failure_result_from_rep(pager.log_key(rows_handle.id, 1))?,
+        value: Some(take stored),
+        direct: None,
+        prior: 7,
+        trim: None,
+    )
+    replay_tiered_op(
+        "j-1",
+        mut data,
+        mut draw,
+        mut account,
+        pager.ReplayDescriptor(rows: 3, row_bytes: 258, seq_bounds: None),
+        edited,
+    )?
     pages.set_head_collection(mut db.holders, 0u64, take data)
     pages.set_next_node(mut db.holders, draw - 1)
     Ok(())
 }
 
 @test
-fn test_l62_snapshot_find_reads_cold_index_and_primary(d: Dir, c: Clock, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l62_snapshot_find_reads_cold_index_and_primary(
+    d: Dir,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let fixtures = disk_test_directory(d)
     let mut db = test_db(c, 2147483648)
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u32())?
     let rows_handle = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u32())?
-    let Committed(_) = run(mut db, None, copy_env(rows_handle), fn(mut tx: Tx, handle: Table[u64,
-        u32]) -> Result[(), Error] {
-        put(mut tx, handle, 1u64, 41u32)?
-        put(mut tx, handle, 2u64, 40u32)?
-        put(mut tx, handle, 3u64, 39u32)
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        None,
+        copy_env(rows_handle),
+        fn(mut tx: Tx, handle: Table[u64, u32]) -> Result[(), Error] {
+            put(mut tx, handle, 1u64, 41u32)?
+            put(mut tx, handle, 2u64, 40u32)?
+            put(mut tx, handle, 3u64, 39u32)
+        },
+    )? else {
         fail("L62: index fixture rows must commit")
     }
-    let (_, parity) = law_indexed(mut db, "rows", std.codec.key_u64(), std.codec.of_u32(), "parity",
-        code.describe(l62_index_parity), std.codec.key_u32())?
+    let (
+        _,
+        parity,
+    ) = law_indexed(
+        mut db,
+        "rows",
+        std.codec.key_u64(),
+        std.codec.of_u32(),
+        "parity",
+        code.describe(l62_index_parity),
+        std.codec.key_u32(),
+    )?
     let data_id = rows_handle.id
     let index_id = parity.id
     l62_prepare_snapshot_pages(mut db, fixtures, data_id, 8)?
     l62_prepare_snapshot_pages(mut db, fixtures, index_id, 9)?
     l62_replay_index_owner(mut db, rows_handle)?
-    let funding = pager.TieredPagerFunding(queue_slots: DEFAULT_PAGER_QUEUE, cache_bytes: 32 *
-        1048576, writer_pin_bytes: 0, pager_task_bytes: 1048576, cut_pins: false)
-    let (take requests, take worker) = failure_result_from_rep(object_writer.start_tiered_pager(
-        tasks, store_key_to_rep(db.store), open_number(db), PagerDirectory(fixtures), funding))?
+    let funding = pager.TieredPagerFunding(
+        queue_slots: DEFAULT_PAGER_QUEUE,
+        cache_bytes: 32 * 1048576,
+        writer_pin_bytes: 0,
+        pager_task_bytes: 1048576,
+        cut_pins: false,
+    )
+    let (
+        take requests,
+        take worker,
+    ) = failure_result_from_rep(object_writer.start_tiered_pager(
+        tasks,
+        store_key_to_rep(db.store),
+        open_number(db),
+        PagerDirectory(fixtures),
+        funding,
+    ))?
     let _ = pager.replace_requests(mut db.pager, Some(take requests))
     let answer = l62_snapshot_index_reads(db, parity)
     let _ = pager.replace_requests(mut db.pager, None)

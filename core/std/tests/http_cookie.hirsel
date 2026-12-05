@@ -14,9 +14,11 @@ fn cookie_pairs_round_trip() -> bool {
     }
     let mut pairs: List[http_cookie.Pair] = list.new()
     result.unwrap(http_cookie.parse_cookie(mut pairs, out, 2))
-    list.len(pairs) == 2 && piece(out, pairs[0].name) == b"SID" && piece(out, pairs[0].value) ==
-        b"31d4d96e407aad42" && piece(out, pairs[1].name) == b"lang" && piece(out, pairs[1].value) ==
-        b"en-US"
+    list.len(pairs) == 2
+        && piece(out, pairs[0].name) == b"SID"
+        && piece(out, pairs[0].value) == b"31d4d96e407aad42"
+        && piece(out, pairs[1].name) == b"lang"
+        && piece(out, pairs[1].value) == b"en-US"
 }
 
 // RFC 6265 §5.2 trims WSP around the first pair, and recognized attributes are
@@ -24,23 +26,41 @@ fn cookie_pairs_round_trip() -> bool {
 // expect: run set_cookie_parse_attributes() = true
 fn set_cookie_parse_attributes() -> bool {
     let wire = string.as_bytes(
-        "SID=31d4d96e407aad42; Expires=Fri, 31 Dec 1999 23:59:59 GMT; Max-Age=120; Domain=example.com; Path=/app; Secure; HttpOnly; SameSite=Lax")
+        "SID=31d4d96e407aad42; Expires=Fri, 31 Dec 1999 23:59:59 GMT; Max-Age=120; Domain=example.com; Path=/app; Secure; HttpOnly; SameSite=Lax",
+    )
     let c = result.unwrap(http_cookie.parse_set_cookie(wire))
-    piece(wire, c.name) == b"SID" && piece(wire, c.value) == b"31d4d96e407aad42" && c.expires ==
-        Some(option.unwrap(time.from_unix(946684799, 0))) && c.max_age == Some(120) && piece(wire,
-        option.unwrap(c.domain)) == b"example.com" && piece(wire, option.unwrap(c.path)) ==
-        b"/app" && c.secure && c.http_only && c.same_site == Some(Lax)
+    piece(wire, c.name) == b"SID"
+        && piece(wire, c.value) == b"31d4d96e407aad42"
+        && c.expires == Some(option.unwrap(time.from_unix(946684799, 0)))
+        && c.max_age == Some(120)
+        && piece(wire, option.unwrap(c.domain)) == b"example.com"
+        && piece(wire, option.unwrap(c.path)) == b"/app"
+        && c.secure
+        && c.http_only
+        && c.same_site == Some(Lax)
 }
 
 // RFC 6265 §4.1.1's generation profile has the pair followed by attributes.
 // expect: run set_cookie_serialize_attributes() = true
 fn set_cookie_serialize_attributes() -> bool {
     let mut out: Bytes = list.new()
-    result.unwrap(http_cookie.write_set_cookie(mut out, b"SID", b"31d4d96e407aad42",
-        Some(b"example.com"), Some(b"/app"), Some(option.unwrap(time.from_unix(946684799, 0))),
-        Some(120), true, true, Some(Lax)))
-    out == string.as_bytes(
-        "SID=31d4d96e407aad42; Expires=Fri, 31 Dec 1999 23:59:59 GMT; Max-Age=120; Domain=example.com; Path=/app; Secure; HttpOnly; SameSite=Lax")
+    result
+        .unwrap(http_cookie.write_set_cookie(
+        mut out,
+        b"SID",
+        b"31d4d96e407aad42",
+        Some(b"example.com"),
+        Some(b"/app"),
+        Some(option.unwrap(time.from_unix(946684799, 0))),
+        Some(120),
+        true,
+        true,
+        Some(Lax),
+    ))
+    out
+        == string.as_bytes(
+            "SID=31d4d96e407aad42; Expires=Fri, 31 Dec 1999 23:59:59 GMT; Max-Age=120; Domain=example.com; Path=/app; Secure; HttpOnly; SameSite=Lax",
+        )
 }
 
 // The pair cap refuses a third pair instead of silently truncating the cookie.
@@ -58,24 +78,57 @@ fn cookie_pair_cap() -> bool {
 // expect: run set_cookie_max_age_generation() = true
 fn set_cookie_max_age_generation() -> bool {
     let mut out: Bytes = list.new()
-    match http_cookie.write_set_cookie(mut out, b"a", b"1", None, None, None, Some(-1), false,
-        false, None) {
+    match http_cookie.write_set_cookie(
+        mut out,
+        b"a",
+        b"1",
+        None,
+        None,
+        None,
+        Some(-1),
+        false,
+        false,
+        None,
+    ) {
         Error(Invalid(0)) => {},
         _ => return false,
     }
-    result.unwrap(http_cookie.write_set_cookie(mut out, b"SID", b"", None, Some(b"/"), None, Some(
-        0), true, true, Some(Lax)))
+    result
+        .unwrap(http_cookie.write_set_cookie(
+        mut out,
+        b"SID",
+        b"",
+        None,
+        Some(b"/"),
+        None,
+        Some(0),
+        true,
+        true,
+        Some(Lax),
+    ))
     if out != string.as_bytes("SID=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax") {
         return false
     }
     let parsed = result.unwrap(http_cookie.parse_set_cookie(out))
-    if parsed.max_age != Some(0) || piece(out, parsed.name) != b"SID" || piece(out, parsed.value) !=
-        b"" {
+    if parsed.max_age != Some(0)
+        || piece(out, parsed.name) != b"SID"
+        || piece(out, parsed.value) != b"" {
         return false
     }
     list.clear(mut out)
-    result.unwrap(http_cookie.write_set_cookie(mut out, b"a", b"1", None, None, None, Some(1),
-        false, false, None))
+    result
+        .unwrap(http_cookie.write_set_cookie(
+        mut out,
+        b"a",
+        b"1",
+        None,
+        None,
+        None,
+        Some(1),
+        false,
+        false,
+        None,
+    ))
     out == string.as_bytes("a=1; Max-Age=1")
 }
 
@@ -85,6 +138,7 @@ fn set_cookie_max_age_generation() -> bool {
 fn set_cookie_legacy_date_and_last_path() -> bool {
     let wire = b"a=b; Expires=23:59:59 31 dec 99; Domain=.example.com; Path=/old; Path=relative"
     let c = result.unwrap(http_cookie.parse_set_cookie(wire))
-    c.expires == Some(option.unwrap(time.from_unix(946684799, 0))) && piece(wire,
-        option.unwrap(c.domain)) == b"example.com" && c.path == None
+    c.expires == Some(option.unwrap(time.from_unix(946684799, 0)))
+        && piece(wire, option.unwrap(c.domain)) == b"example.com"
+        && c.path == None
 }

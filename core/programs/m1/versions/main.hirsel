@@ -13,8 +13,13 @@ fn share(root: Option[Arc[Node]]) -> Option[Arc[Node]] {
     }
 }
 
-fn node(key: u64, value: u64, take left: Option[Arc[Node]], take right: Option[Arc[Node]],
-    mut serial: u64) -> Result[Option[Arc[Node]], m1.support.Error] {
+fn node(
+    key: u64,
+    value: u64,
+    take left: Option[Arc[Node]],
+    take right: Option[Arc[Node]],
+    mut serial: u64,
+) -> Result[Option[Arc[Node]], m1.support.Error] {
     serial += 1
     let n = Node(id: serial, key, value, left: take left, right: take right)
     Ok(Some(arc.new(take n)))
@@ -30,8 +35,14 @@ fn build(lo: u64, hi: u64, mut serial: u64) -> Result[Option[Arc[Node]], m1.supp
     node(k, k, take left, take right, mut serial)
 }
 
-fn draft(root: Option[Arc[Node]], key: u64, value: u64, mut serial: u64, mut count: u64,
-    variant: String) -> Result[Option[Arc[Node]], m1.support.Error] {
+fn draft(
+    root: Option[Arc[Node]],
+    key: u64,
+    value: u64,
+    mut serial: u64,
+    mut count: u64,
+    variant: String,
+) -> Result[Option[Arc[Node]], m1.support.Error] {
     let Some(n) = view root else {
         return Error(m1.support.error("InvalidKey"))
     }
@@ -44,11 +55,17 @@ fn draft(root: Option[Arc[Node]], key: u64, value: u64, mut serial: u64, mut cou
     }
     count += 1
     m1.support.admission(variant, m1.support.name("draft.node", count, ""), 64)?
-    node(n.key, if key == n.key {
-        value
-    } else {
-        n.value
-    }, take left, take right, mut serial)
+    node(
+        n.key,
+        if key == n.key {
+            value
+        } else {
+            n.value
+        },
+        take left,
+        take right,
+        mut serial,
+    )
 }
 
 fn lookup(root: Option[Arc[Node]], key: u64) -> u64 {
@@ -92,8 +109,15 @@ fn live(pin: Option[Arc[Node]], current: Option[Arc[Node]]) -> Result[u64, m1.su
     Ok(std.set.len(seen))
 }
 
-fn updates(input: String, start: u64, n: u64, variant: String, mut root: Option[Arc[Node]],
-    mut serial: u64, mut completed: u64) -> Result[(), m1.support.Error] {
+fn updates(
+    input: String,
+    start: u64,
+    n: u64,
+    variant: String,
+    mut root: Option[Arc[Node]],
+    mut serial: u64,
+    mut completed: u64,
+) -> Result[(), m1.support.Error] {
     let mut at = start
     while at < string.byte_len(input) {
         let row = m1.support.line(input, mut at)
@@ -120,8 +144,15 @@ fn program(out: Stdout, d: Dir, argv: Args) -> Result[(), m1.support.Error] wait
     let mut current = build(0, n, mut serial)?
     let mut pin = share(current)
     let mut completed: u64 = 0
-    let outcome = updates(input, at, n, m1.support.case_variant(argv), mut current, mut serial,
-        mut completed)
+    let outcome = updates(
+        input,
+        at,
+        n,
+        m1.support.case_variant(argv),
+        mut current,
+        mut serial,
+        mut completed,
+    )
     let mut rendered = m1.support.name("updates=", completed, " pinned=")
     string.push(mut rendered, "\(sum(pin, n)) current=\(sum(current, n)) live=")
     string.push_u64(mut rendered, live(pin, current)?)

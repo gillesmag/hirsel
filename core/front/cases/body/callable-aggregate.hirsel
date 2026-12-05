@@ -12,13 +12,16 @@ scoped type Callbacks {
 fn checked() -> u64 {
     let mut a: u64 = 1
     let mut b: u64 = 10
-    let p = (scoped fn(x: u64) -> u64 {
-        a += x;
-        a
-    }, scoped fn(x: u64) -> u64 {
-        b += x;
-        b
-    })
+    let p = (
+        scoped fn(x: u64) -> u64 {
+            a += x;
+            a
+        },
+        scoped fn(x: u64) -> u64 {
+            b += x;
+            b
+        },
+    )
     let first = p.0(b)
     let second = p.1(a)
     let (left, right) = take p
@@ -27,10 +30,12 @@ fn checked() -> u64 {
     let record = Callbacks(left: take left, right: take right)
     let fifth = record.left(b)
     let sixth = record.right(a)
-    let maybe: Option[scoped fn(u64) -> u64] = Some(scoped fn(x: u64) -> u64 {
-        a += x;
-        a
-    })
+    let maybe: Option[scoped fn(u64) -> u64] = Some(
+        scoped fn(x: u64) -> u64 {
+            a += x;
+            a
+        },
+    )
     let seventh: u64 = match take maybe {
         Some(take cb) => cb(1),
         None => 0
@@ -42,15 +47,21 @@ fn joined(choose: bool) -> u64 {
     let mut a: u64 = 1
     let mut b: u64 = 10
     let p = if choose {
-        (scoped fn(x: u64) -> u64 {
-            a += x;
-            a
-        }, 11u64)
+        (
+            scoped fn(x: u64) -> u64 {
+                a += x;
+                a
+            },
+            11u64,
+        )
     } else {
-        (scoped fn(x: u64) -> u64 {
-            b += x;
-            b
-        }, 22u64)
+        (
+            scoped fn(x: u64) -> u64 {
+                b += x;
+                b
+            },
+            22u64,
+        )
     }
     let result = p.0(2)
     result + a + b + p.1

@@ -31,16 +31,23 @@ type ProjectorFixture {
 // source table, whole, and never merges.
 type Feed = Own | Second | Followed(Table[u64, u64], Follower)
 
-fn projector_fixture(mut db: Db, mode: Mode, take feed: Feed, c: Cadence) -> Result[
-    ProjectorFixture, Error] waits {
+fn projector_fixture(
+    mut db: Db,
+    mode: Mode,
+    take feed: Feed,
+    c: Cadence,
+) -> Result[ProjectorFixture, Error] waits {
     let mut d = declare(db, mode)?
     let fixture = projector_declaration(mut d, take feed, c)?
     let _ = seal(mut db, take d)?
     Ok(take fixture)
 }
 
-fn projector_declaration(mut d: Declare, take feed: Feed, c: Cadence) -> Result[ProjectorFixture,
-    Error] {
+fn projector_declaration(
+    mut d: Declare,
+    take feed: Feed,
+    c: Cadence,
+) -> Result[ProjectorFixture, Error] {
     let key = std.codec.key_u64()
     let value = std.codec.of_u64()
     let cursor = projection(mut d, "fixture")?
@@ -55,29 +62,70 @@ fn projector_declaration(mut d: Declare, take feed: Feed, c: Cadence) -> Result[
     let image_table = finish(mut d, take image_decl)?
     let oracle_decl = declare_table(mut d, "oracle_image", generation_key, slots)?
     let oracle_table = finish(mut d, take oracle_decl)?
-    let folds: Fold[Table[(u32, u64), Slot], u64, u64, Error] = Fold(env: clone(image_table),
-        apply: code.describe(projector_apply_law), merge: code.describe(projector_merge_law),
-        drop: code.describe(projector_drop_law))
+    let folds: Fold[
+        Table[(u32, u64), Slot],
+        u64,
+        u64,
+        Error,
+    ] = Fold(
+        env: clone(image_table),
+        apply: code.describe(projector_apply_law),
+        merge: code.describe(projector_merge_law),
+        drop: code.describe(projector_drop_law),
+    )
     match take feed {
         Own => projector(mut d, cursor, source_table, Local, folds, c, PROJECTOR_LAW_STEPS)?,
         Second => projector(mut d, cursor, second_table, Local, folds, c, PROJECTOR_LAW_STEPS)?,
-        Followed(followed, take upstream) => projector(mut d, cursor, followed, Follower(
-            take upstream), folds, c, PROJECTOR_LAW_STEPS)?,
+        Followed(
+            followed,
+            take upstream,
+        ) => projector(
+            mut d,
+            cursor,
+            followed,
+            Follower(take upstream),
+            folds,
+            c,
+            PROJECTOR_LAW_STEPS,
+        )?,
     }
-    let oracle_folds: Fold[Table[(u32, u64), Slot], u64, u64, Error] = Fold(env: clone(
-        oracle_table), apply: code.describe(projector_apply_law), merge: code.describe(
-        projector_merge_law), drop: code.describe(projector_drop_law))
-    projector(mut d, oracle, source_table, Local, oracle_folds, Cadence(
-        tail: 18446744073709551615u64, ratio: 0), PROJECTOR_LAW_STEPS)?
-    Ok(ProjectorFixture(decl: take cursor, oracle: take oracle, source_table: take source_table,
-        second_table: take second_table, image_table: take image_table,
-        oracle_table: take oracle_table))
+    let oracle_folds: Fold[
+        Table[(u32, u64), Slot],
+        u64,
+        u64,
+        Error,
+    ] = Fold(
+        env: clone(oracle_table),
+        apply: code.describe(projector_apply_law),
+        merge: code.describe(projector_merge_law),
+        drop: code.describe(projector_drop_law),
+    )
+    projector(
+        mut d,
+        oracle,
+        source_table,
+        Local,
+        oracle_folds,
+        Cadence(tail: 18446744073709551615u64, ratio: 0),
+        PROJECTOR_LAW_STEPS,
+    )?
+    Ok(ProjectorFixture(
+        decl: take cursor,
+        oracle: take oracle,
+        source_table: take source_table,
+        second_table: take second_table,
+        image_table: take image_table,
+        oracle_table: take oracle_table,
+    ))
 }
 
 // A put is a present row; a delete is a mask, which hides the key's row in
 // every older generation.
-fn projector_apply_law(mut tx: Tx, image_table: Table[(u32, u64), Slot], delta: Delta[u64, u64]) ->
-    Result[(), Error] {
+fn projector_apply_law(
+    mut tx: Tx,
+    image_table: Table[(u32, u64), Slot],
+    delta: Delta[u64, u64],
+) -> Result[(), Error] {
     let slot = match delta.value {
         Some(value) => Present(value),
         None => Masked,
@@ -94,13 +142,22 @@ fn resume_key(k: u64) -> Bytes {
 // The first `rows` keys at or above `low` that any input holds, ascending.
 // Every input contributes its own first `rows`, so no smaller key of any input
 // is missed.
-fn merge_keys(tx: Tx, image_table: Table[(u32, u64), Slot], inputs: List[u32], low: u64,
-    rows: u64) -> Result[List[u64], Error] {
+fn merge_keys(
+    tx: Tx,
+    image_table: Table[(u32, u64), Slot],
+    inputs: List[u32],
+    low: u64,
+    rows: u64,
+) -> Result[List[u64], Error] {
     let mut keys: List[u64] = list.new()
     for k in 0u64 .. list.len(inputs) {
         let generation = inputs[k]
-        let mut cursor = range(tx, image_table, Included((generation, low)), Included((generation,
-            18446744073709551615u64)))?
+        let mut cursor = range(
+            tx,
+            image_table,
+            Included((generation, low)),
+            Included((generation, 18446744073709551615u64)),
+        )?
         for _ in 0u64 .. rows {
             let Some(((_, key), _)) = next_in(tx, mut cursor)? else {
                 break
@@ -123,8 +180,12 @@ fn merge_keys(tx: Tx, image_table: Table[(u32, u64), Slot], inputs: List[u32], l
 }
 
 // A key's newest mention among the inputs, oldest first.
-fn newest_slot(tx: Tx, image_table: Table[(u32, u64), Slot], inputs: List[u32], key: u64) -> Result[
-    Option[Slot], Error] {
+fn newest_slot(
+    tx: Tx,
+    image_table: Table[(u32, u64), Slot],
+    inputs: List[u32],
+    key: u64,
+) -> Result[Option[Slot], Error] {
     for j in 0u64 .. list.len(inputs) {
         let generation = inputs[list.len(inputs) - 1 - j]
         if let Some(slot) = fetch(tx, image_table, (generation, key))? {
@@ -134,11 +195,17 @@ fn newest_slot(tx: Tx, image_table: Table[(u32, u64), Slot], inputs: List[u32], 
     Ok(None)
 }
 
-fn projector_merge_law(mut tx: Tx, image_table: Table[(u32, u64), Slot], merge: Merge,
-    limits: Limits) -> Result[Option[Bytes], Error] {
+fn projector_merge_law(
+    mut tx: Tx,
+    image_table: Table[(u32, u64), Slot],
+    merge: Merge,
+    limits: Limits,
+) -> Result[Option[Bytes], Error] {
     let low = match merge.resume {
-        Some(raw) => failure_result_from_rep(catalog.decoded(std.codec.decode_key(
-            std.codec.key_u64(), raw)))?,
+        Some(
+            raw,
+        ) => failure_result_from_rep(catalog
+            .decoded(std.codec.decode_key(std.codec.key_u64(), raw)))?,
         None => 0u64,
     }
     let keys = merge_keys(tx, image_table, merge.inputs, low, limits.rows)?
@@ -158,11 +225,19 @@ fn projector_merge_law(mut tx: Tx, image_table: Table[(u32, u64), Slot], merge: 
     Ok(Some(resume_key(keys[n - 1] + 1)))
 }
 
-fn projector_drop_law(mut tx: Tx, image_table: Table[(u32, u64), Slot], generation: u32,
-    limits: Limits) -> Result[bool, Error] {
+fn projector_drop_law(
+    mut tx: Tx,
+    image_table: Table[(u32, u64), Slot],
+    generation: u32,
+    limits: Limits,
+) -> Result[bool, Error] {
     let (take keys, remains) = {
-        let mut cursor = range(tx, image_table, Included((generation, 0u64)), Included((generation,
-            18446744073709551615u64)))?
+        let mut cursor = range(
+            tx,
+            image_table,
+            Included((generation, 0u64)),
+            Included((generation, 18446744073709551615u64)),
+        )?
         let mut keys: List[(u32, u64)] = list.new()
         for _ in 0u64 .. limits.rows {
             let Some((key, _)) = next_in(tx, mut cursor)? else {
@@ -203,8 +278,12 @@ fn project_until_idle(mut db: Db, limits: Limits) -> Result[(), Error] waits {
 
 // A key as a reader of `generations` reads it: its newest mention wins, and a
 // mask reads as absent.
-fn projected_row(db: Db, images: Table[(u32, u64), Slot], generations: List[Generation],
-    key: u64) -> Result[Option[u64], Error] waits {
+fn projected_row(
+    db: Db,
+    images: Table[(u32, u64), Slot],
+    generations: List[Generation],
+    key: u64,
+) -> Result[Option[u64], Error] waits {
     let r = projector_reader(db)?
     let here = snapshot(db)
     for j in 0u64 .. list.len(generations) {
@@ -220,24 +299,33 @@ fn projected_row(db: Db, images: Table[(u32, u64), Slot], generations: List[Gene
 
 // The source's changes after the projection's position, read from its pin as
 // a reader reads the tail: key to Some(value) or None for a delete.
-fn tail_rows(db: Db, fixture: ProjectorFixture, slot: u8) -> Result[Map[u64, Option[u64]],
-    Error] waits {
+fn tail_rows(
+    db: Db,
+    fixture: ProjectorFixture,
+    slot: u8,
+) -> Result[Map[u64, Option[u64]], Error] waits {
     let mut rows: Map[u64, Option[u64]] = map.new()
-    let Some(take base) = owned_pin(db, ProjectorPin, pages.projector_pin_name(fixture.decl.name,
-        slot)) else {
+    let Some(
+        take base,
+    ) = owned_pin(db, ProjectorPin, pages.projector_pin_name(fixture.decl.name, slot)) else {
         return Error(MigrationFault)
     }
     let source: Table[u64, u64] = clone(fixture.source_table)
-    let page = changes_page(projector_reader(db)?, Some(base), snapshot(db),
-        failure_result_from_rep(catalog.prefix(source.id))?, failure_result_from_rep(catalog.prefix(
-        source.id + 1))?, Limits(rows: 4096, byte_limit: 1048576))?
+    let page = changes_page(
+        projector_reader(db)?,
+        Some(base),
+        snapshot(db),
+        failure_result_from_rep(catalog.prefix(source.id))?,
+        failure_result_from_rep(catalog.prefix(source.id + 1))?,
+        Limits(rows: 4096, byte_limit: 1048576),
+    )?
     if page.next != None {
         return Error(MigrationFault)
     }
     for change in page.changes {
         let raw_key = list.slice(change.tree_key, 4, list.len(change.tree_key))
-        let key = failure_result_from_rep(catalog.decoded(std.codec.decode_key(source.key,
-            raw_key)))?
+        let key = failure_result_from_rep(catalog
+            .decoded(std.codec.decode_key(source.key, raw_key)))?
         let value = match change.value {
             Some(raw) => Some(row_value(source.readers, source.id, raw)?),
             None => None,
@@ -259,8 +347,8 @@ fn live_view(db: Db, fixture: ProjectorFixture, decl: ProjectionDecl) -> Result[
 fn oracle_view(mut db: Db, fixture: ProjectorFixture) -> Result[Live, Error] waits {
     let _ = rebuild(mut db, "oracle")?
     for _ in 0u64 .. 256 {
-        let stepped = project_step(mut db, "oracle", Limits(rows: 64,
-            byte_limit: 65536)) ?=> projector_refusal
+        let stepped = project_step(mut db, "oracle", Limits(rows: 64, byte_limit: 65536))
+            ?=> projector_refusal
         if let Idle = stepped {
             let shown = live_view(db, fixture, fixture.oracle)?
             if list.len(shown.generations) != 1 {
@@ -275,8 +363,11 @@ fn oracle_view(mut db: Db, fixture: ProjectorFixture) -> Result[Live, Error] wai
 // The law: every key in 0..keys reads the same through the fixture's
 // generations and tail as through the oracle's one generation, and the image
 // table holds rows of live, merging or retiring generations only.
-fn projection_matches_rebuild(mut db: Db, fixture: ProjectorFixture, keys: u64) -> Result[bool,
-    Error] waits {
+fn projection_matches_rebuild(
+    mut db: Db,
+    fixture: ProjectorFixture,
+    keys: u64,
+) -> Result[bool, Error] waits {
     let row = read_projection(db, fixture.decl)?
     let Some(image) = row.image else {
         return Ok(false)
@@ -324,19 +415,24 @@ fn projection_matches_rebuild(mut db: Db, fixture: ProjectorFixture, keys: u64) 
 // sequence, so deltas mask rows of the oldest generation and of other deltas.
 fn churn(mut db: Db, t: Table[u64, u64], round: u64) -> Result[(), Error] waits {
     let input: (Table[u64, u64], u64) = (clone(t), round)
-    let ran = run(mut db, Some(PROJECTOR_LAW_STEPS), input, fn(mut tx, env) -> Result[(), Error] {
-        let mut x = env.1
-        for _ in 0u64 .. 3u64 {
-            x = splitmix64(x)
-            let key = (x >> 33) % 24
-            if (x >> 20) % 3 == 0 {
-                let _ = delete(mut tx, env.0, key)?
-            } else {
-                put(mut tx, env.0, key, x >> 40)?
+    let ran = run(
+        mut db,
+        Some(PROJECTOR_LAW_STEPS),
+        input,
+        fn(mut tx, env) -> Result[(), Error] {
+            let mut x = env.1
+            for _ in 0u64 .. 3u64 {
+                x = splitmix64(x)
+                let key = (x >> 33) % 24
+                if (x >> 20) % 3 == 0 {
+                    let _ = delete(mut tx, env.0, key)?
+                } else {
+                    put(mut tx, env.0, key, x >> 40)?
+                }
             }
-        }
-        Ok(())
-    })?
+            Ok(())
+        },
+    )?
     if let Committed(_) = ran {
         Ok(())
     } else {
@@ -345,10 +441,14 @@ fn churn(mut db: Db, t: Table[u64, u64], round: u64) -> Result[(), Error] waits 
 }
 
 fn bounded_put(mut db: Db, t: Table[u64, u64], k: u64, v: u64) -> Result[(), Error] waits {
-    let ran = run(mut db, Some(PROJECTOR_LAW_STEPS), (copy_env(t), k, v), fn(mut tx, env) -> Result[
-        (), Error] {
-        put(mut tx, env.0, env.1, env.2)
-    })?
+    let ran = run(
+        mut db,
+        Some(PROJECTOR_LAW_STEPS),
+        (copy_env(t), k, v),
+        fn(mut tx, env) -> Result[(), Error] {
+            put(mut tx, env.0, env.1, env.2)
+        },
+    )?
     if let Committed(_) = ran {
         Ok(())
     } else {
@@ -411,10 +511,15 @@ fn law_projector_memory(c: Clock) -> Result[(), Error] waits {
     // Below t a step leaves the changes in the tail, and the tail reads them.
     let _ = projector_fixture(mut db, Open, Own, Cadence(tail: 4, ratio: 1))?
     let before = live_view(db, fixture, fixture.decl)?.position
-    let _ = run(mut db, None, fixture.source_table, fn(mut tx, input) -> Result[(), Error] {
-        let _ = delete(mut tx, input, 3)?
-        put(mut tx, input, 30, 300)
-    })?
+    let _ = run(
+        mut db,
+        None,
+        fixture.source_table,
+        fn(mut tx, input) -> Result[(), Error] {
+            let _ = delete(mut tx, input, 3)?
+            put(mut tx, input, 30, 300)
+        },
+    )?
     if let Idle = project_step_law(mut db, narrow)? {} else {
         return Error(MigrationFault)
     }
@@ -447,8 +552,8 @@ fn law_projector_memory(c: Clock) -> Result[(), Error] waits {
     let Some(shown) = live(read_projection(db, fixture.decl)?, second_binding) else {
         return Error(MigrationFault)
     }
-    if projected_row(db, fixture.image_table, shown.generations, 4)? != Some(44u64) ||
-        projected_row(db, fixture.image_table, shown.generations, 9)? != None {
+    if projected_row(db, fixture.image_table, shown.generations, 4)? != Some(44u64)
+        || projected_row(db, fixture.image_table, shown.generations, 9)? != None {
         return Error(MigrationFault)
     }
     Ok(())
@@ -459,8 +564,13 @@ fn law_projector_memory(c: Clock) -> Result[(), Error] waits {
 // no pin. With `tiered` the source table is moved to Tiered before the first
 // pass, so every pass, merge and the oracle's rebuild read it through the
 // pager, and after each reopen its rows are Cold.
-fn law_projector_disk(d: Dir, c: Clock, r: Random, tasks: Tasks, tiered: bool) -> Result[(),
-    Error] waits {
+fn law_projector_disk(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    tiered: bool,
+) -> Result[(), Error] waits {
     let directory = disk_test_directory(d)
     let options = if tiered {
         l70_open_options(300000000u64)?
@@ -515,13 +625,17 @@ fn law_projector_disk(d: Dir, c: Clock, r: Random, tasks: Tasks, tiered: bool) -
             return Error(MigrationFault)
         }
         churn(mut db, fixture.source_table, 99)?
-        let _ = run(mut db, Some(PROJECTOR_LAW_STEPS), fixture.source_table, fn(mut tx, input) ->
-            Result[(), Error] {
-            for key in 40u64 .. 44 {
-                put(mut tx, input, key, key)?
-            }
-            Ok(())
-        })?
+        let _ = run(
+            mut db,
+            Some(PROJECTOR_LAW_STEPS),
+            fixture.source_table,
+            fn(mut tx, input) -> Result[(), Error] {
+                for key in 40u64 .. 44 {
+                    put(mut tx, input, key, key)?
+                }
+                Ok(())
+            },
+        )?
         if let Paged(1) = project_step_law(mut db, narrow)? {} else {
             return Error(MigrationFault)
         }
@@ -535,8 +649,8 @@ fn law_projector_disk(d: Dir, c: Clock, r: Random, tasks: Tasks, tiered: bool) -
     }
     let mut reopened = open_funded(tasks, directory, c, r, options)?
     let loaded = projector_fixture(mut reopened, Open, Own, quick)?
-    if tiered && residency_mode(reopened, loaded.source_table.id)? != (TableCollection,
-        ResidentTiered) {
+    if tiered
+        && residency_mode(reopened, loaded.source_table.id)? != (TableCollection, ResidentTiered) {
         fail("projector: the source stays Tiered across reopens")
     }
     project_until_idle(mut reopened, narrow)?
@@ -549,9 +663,12 @@ fn law_projector_disk(d: Dir, c: Clock, r: Random, tasks: Tasks, tiered: bool) -
     }
     for k in 0u64 .. list.len(pages.holder_pins(reopened.holders)) {
         let name = pages.holder_pins(reopened.holders)[k].name
-        if !(pages.same_name(name, "hirsel.projector.fixture.0") || pages.same_name(name,
-            "hirsel.projector.fixture.1") || pages.same_name(name, "hirsel.projector.oracle.0") ||
-            pages.same_name(name, "hirsel.projector.oracle.1")) {
+        if !(
+            pages.same_name(name, "hirsel.projector.fixture.0")
+                || pages.same_name(name, "hirsel.projector.fixture.1")
+                || pages.same_name(name, "hirsel.projector.oracle.0")
+                || pages.same_name(name, "hirsel.projector.oracle.1")
+        ) {
             return Error(MigrationFault)
         }
     }
@@ -567,8 +684,12 @@ fn test_local_projector_laws(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
 }
 
 @test
-fn test_local_projector_pin_ownership(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_local_projector_pin_ownership(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let directory = disk_test_directory(d)
     let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     let limits = Limits(rows: 8, byte_limit: 4096)
@@ -594,8 +715,8 @@ fn test_local_projector_pin_ownership(d: Dir, c: Clock, r: Random, tasks: Tasks)
     let Some(app) = pinned(db, name) else {
         fail("the application pin must survive projector publication and reopen")
     }
-    if version(app) != app_version || get(projector_reader(db)?, app, fixture.source_table, 3)? !=
-        None {
+    if version(app) != app_version
+        || get(projector_reader(db)?, app, fixture.source_table, 3)? != None {
         fail("projector publication replaced the application pin")
     }
     let _ = unpin(mut db, name)?
@@ -604,15 +725,16 @@ fn test_local_projector_pin_ownership(d: Dir, c: Clock, r: Random, tasks: Tasks)
     let Some(image) = row.image else {
         return Error(MigrationFault)
     }
-    let Some(base) = owned_pin(db, ProjectorPin, pages.projector_pin_name(fixture.decl.name,
-        image.slot)) else {
+    let Some(
+        base,
+    ) = owned_pin(db, ProjectorPin, pages.projector_pin_name(fixture.decl.name, image.slot)) else {
         fail("application unpin removed the projector base")
     }
     if !same_project_snapshot(base, source, image.position) {
         fail("the projector pin must hold the image's position")
     }
-    if version(base) != projector_version || get(projector_reader(db)?, base, fixture.source_table,
-        3)? != Some(30u64) {
+    if version(base) != projector_version
+        || get(projector_reader(db)?, base, fixture.source_table, 3)? != Some(30u64) {
         fail("the projector pin must retain the published source root")
     }
     let _ = pin(mut db, name, base)?
@@ -620,8 +742,8 @@ fn test_local_projector_pin_ownership(d: Dir, c: Clock, r: Random, tasks: Tasks)
     let Some(retained) = pinned(db, name) else {
         fail("projector unpin removed the application pin")
     }
-    if version(retained) != projector_version || get(projector_reader(db)?, retained,
-        fixture.source_table, 3)? != Some(30u64) {
+    if version(retained) != projector_version
+        || get(projector_reader(db)?, retained, fixture.source_table, 3)? != Some(30u64) {
         fail("the application pin must retain the shared root after projector unpin")
     }
     let _ = close(take db)?
@@ -645,8 +767,12 @@ fn declare_projector_source(mut d: Declare) -> Result[Table[u64, u64], Error] {
 /// binding, or the follower snapshot misses an available projector base.
 /// oracle: the declaration contract and the single put after publication.
 @test
-fn read_only_projector_limits_law(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn read_only_projector_limits_law(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let directory = disk_test_directory(d)
     let mut sizing = default_settings()
     sizing.limits = Some(small_place_limits())
@@ -672,30 +798,75 @@ fn read_only_projector_limits_law(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     let mut schema = declare_read_only(ro)
     let cursor = projection(mut schema, "fixture")?
     let rows = declare_projector_source(mut schema)?
-    let fold: Fold[Table[(u32, u64), Slot], u64, u64, Error] = Fold(env: clone(fixture.image_table),
-        apply: code.describe(projector_apply_law), merge: code.describe(projector_merge_law),
-        drop: code.describe(projector_drop_law))
+    let fold: Fold[
+        Table[(u32, u64), Slot],
+        u64,
+        u64,
+        Error,
+    ] = Fold(
+        env: clone(fixture.image_table),
+        apply: code.describe(projector_apply_law),
+        merge: code.describe(projector_merge_law),
+        drop: code.describe(projector_drop_law),
+    )
     let mut foreign = test_db(c, 1073741824)
     let other = projector_fixture(mut foreign, Migrate, Own, cadence())?
-    if let Error(Foreign) = projector(mut schema, cursor, other.source_table, Local, fold,
-        cadence(), PROJECTOR_LAW_STEPS) {} else {
+    if let Error(
+        Foreign,
+    ) = projector(
+        mut schema,
+        cursor,
+        other.source_table,
+        Local,
+        fold,
+        cadence(),
+        PROJECTOR_LAW_STEPS,
+    ) {} else {
         fail("read-only projection must refuse a foreign source")
     }
-    if let Error(Foreign) = projector(mut schema, cursor, fixture.second_table, Local, fold,
-        cadence(), PROJECTOR_LAW_STEPS) {} else {
+    if let Error(
+        Foreign,
+    ) = projector(
+        mut schema,
+        cursor,
+        fixture.second_table,
+        Local,
+        fold,
+        cadence(),
+        PROJECTOR_LAW_STEPS,
+    ) {} else {
         fail("read-only projection must refuse an undeclared source")
     }
     let mut ids = followers()
     let plan = follower_law_plan(Directory, options)
     let service = follower_law_service(tasks, plan, 2)?
     let owner = follower_owner(service)?
-    let upstream = follower(mut ids, follower_slot(owner, plan)?, log_authority(directory), c,
-        options.expect)?
+    let upstream = follower(
+        mut ids,
+        follower_slot(owner, plan)?,
+        log_authority(directory),
+        c,
+        options.expect,
+    )?
     {
-        let rejected = follower(mut ids, follower_slot(owner, plan)?, log_authority(directory), c,
-            options.expect)?
-        if let Error(Foreign) = projector(mut schema, cursor, rows, Follower(take rejected), fold,
-            cadence(), PROJECTOR_LAW_STEPS) {} else {
+        let rejected = follower(
+            mut ids,
+            follower_slot(owner, plan)?,
+            log_authority(directory),
+            c,
+            options.expect,
+        )?
+        if let Error(
+            Foreign,
+        ) = projector(
+            mut schema,
+            cursor,
+            rows,
+            Follower(take rejected),
+            fold,
+            cadence(),
+            PROJECTOR_LAW_STEPS,
+        ) {} else {
             fail("read-only projection must refuse a follower source")
         }
     }
@@ -711,10 +882,15 @@ fn read_only_projector_limits_law(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     let remote_cursor = projection(mut following, "fixture")?
     let remote_rows = declare_projector_source(mut following)?
     let snap = snapshot_follower(upstream, follower_main(upstream))?
-    let looked = look(follower_reader(upstream, 0)?, snap, None, (copy_env(remote_cursor), copy_env(
-        remote_rows), limits), fn(tx, input) -> Result[Option[Tail[u64, u64]], Error] {
-        read_tail(tx, input.0, input.1, None, input.2)
-    })?
+    let looked = look(
+        follower_reader(upstream, 0)?,
+        snap,
+        None,
+        (copy_env(remote_cursor), copy_env(remote_rows), limits),
+        fn(tx, input) -> Result[Option[Tail[u64, u64]], Error] {
+            read_tail(tx, input.0, input.1, None, input.2)
+        },
+    )?
     let Seen(take seen) = take looked else {
         fail("follower tail read did not run")
     }
@@ -725,17 +901,38 @@ fn read_only_projector_limits_law(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     if tail.next != None || list.len(tail.rows) != 1 || tail.rows[0] != (2u64, Some(20u64)) {
         fail("follower tail must contain the one unprojected put")
     }
-    if let Error(Foreign) = projector(mut following, remote_cursor, remote_rows, Follower(
-        take upstream), fold, cadence(), PROJECTOR_LAW_STEPS) {} else {
+    if let Error(
+        Foreign,
+    ) = projector(
+        mut following,
+        remote_cursor,
+        remote_rows,
+        Follower(take upstream),
+        fold,
+        cadence(),
+        PROJECTOR_LAW_STEPS,
+    ) {} else {
         fail("a follower declaration must refuse a follower source")
     }
-    projector(mut following, remote_cursor, remote_rows, Local, fold, cadence(),
-        PROJECTOR_LAW_STEPS)?
+    projector(
+        mut following,
+        remote_cursor,
+        remote_rows,
+        Local,
+        fold,
+        cadence(),
+        PROJECTOR_LAW_STEPS,
+    )?
     close_follower_service(take service)
 }
 
-fn first_follower_versions(directory: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan) ->
-    Result[(u64, u64), Error] waits {
+fn first_follower_versions(
+    directory: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    options: OpenPlan,
+) -> Result[(u64, u64), Error] waits {
     let mut writer = open_funded(tasks, directory, c, r, options)?
     let mut schema = declare(writer, Migrate)?
     let declared = declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_u64())?
@@ -757,11 +954,15 @@ fn first_follower_versions(directory: Dir, c: Clock, r: Random, tasks: Tasks, op
 // A follower source holds no pin: the projection keeps its position as a
 // checkpoint, and folds the whole source again when that checkpoint is gone.
 @test
-fn test_follower_projector_floor(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_follower_projector_floor(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     failure_result_from_rep(manifest.disk_io(host.mkdir(d, "follower-projector")))?
-    let directory = failure_result_from_rep(manifest.disk_io(host.open_dir(d,
-        "follower-projector")))?
+    let directory = failure_result_from_rep(manifest
+        .disk_io(host.open_dir(d, "follower-projector")))?
     let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     let (floor_version, image_version) = first_follower_versions(directory, c, r, tasks, options)?
     let mut destination = test_db(c, 1073741824)
@@ -772,8 +973,13 @@ fn test_follower_projector_floor(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
     let service = follower_law_service(tasks, plan, 1)?
     let owner = follower_owner(service)?
     let original_generation = {
-        let mut upstream = follower(mut ids, follower_slot(owner, plan)?, log_authority(directory),
-            c, options.expect)?
+        let mut upstream = follower(
+            mut ids,
+            follower_slot(owner, plan)?,
+            log_authority(directory),
+            c,
+            options.expect,
+        )?
         let rows = followed_rows(upstream)?
         let source_binding = binding(rows, follower_main(upstream))
         let read_handle = follower_reader(upstream, 0)?
@@ -811,8 +1017,13 @@ fn test_follower_projector_floor(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
         }
         close(take writer)?
     }
-    let mut reopened = follower(mut ids, follower_slot(owner, plan)?, log_authority(directory), c,
-        options.expect)?
+    let mut reopened = follower(
+        mut ids,
+        follower_slot(owner, plan)?,
+        log_authority(directory),
+        c,
+        options.expect,
+    )?
     let rows = followed_rows(reopened)?
     let source_binding = binding(rows, follower_main(reopened))
     let Some(take retained) = follower_floor(mut reopened, image_version)? else {
@@ -826,8 +1037,9 @@ fn test_follower_projector_floor(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
     let Some(shown) = live(read_projection(destination, fixture.decl)?, source_binding) else {
         return Error(MigrationFault)
     }
-    if list.len(shown.generations) != 1 || shown.generations[0].id == original_generation ||
-        projected_row(destination, fixture.image_table, shown.generations, 1)? != Some(10u64) {
+    if list.len(shown.generations) != 1
+        || shown.generations[0].id == original_generation
+        || projected_row(destination, fixture.image_table, shown.generations, 1)? != Some(10u64) {
         return Error(MigrationFault)
     }
     if list.len(pages.holder_pins(destination.holders)) != 0 {
@@ -841,8 +1053,15 @@ fn projector_reseed(mut d: Declare) -> Result[ProjectorFixture, Error] {
     let target = seed_target(mut d, "source", std.codec.key_u64(), std.codec.of_u64())?
     let mut filled: List[Owned] = list.new()
     list.push(mut filled, owns(target))
-    seed_from_former(mut d, "rekey", source, filled, read_list(0, list.new()), target,
-        code.describe(sd_owner))?
+    seed_from_former(
+        mut d,
+        "rekey",
+        source,
+        filled,
+        read_list(0, list.new()),
+        target,
+        code.describe(sd_owner),
+    )?
     projector_declaration(mut d, Own, cadence())
 }
 
@@ -854,9 +1073,11 @@ fn test_projector_source_incarnation(c: Clock) -> Result[(), Error] waits {
     let limits = Limits(rows: 32, byte_limit: 65536)
     project_until_idle(mut db, limits)?
     let plan = plan_evolution(db, code.describe(projector_reseed))?
-    if list.len(plan.observers) != 1 || plan.observers[0].before != Some(old.source_table.id) ||
-        list.len(plan.observers[0].projectors) != 2 || plan.observers[0].projectors[0] !=
-        "fixture" || plan.observers[0].projectors[1] != "oracle" {
+    if list.len(plan.observers) != 1
+        || plan.observers[0].before != Some(old.source_table.id)
+        || list.len(plan.observers[0].projectors) != 2
+        || plan.observers[0].projectors[0] != "fixture"
+        || plan.observers[0].projectors[1] != "oracle" {
         fail("the reseed plan must list both registered local projectors")
     }
     let rebound = bind_declaration(mut db, Migrate, projector_reseed)?
@@ -866,8 +1087,8 @@ fn test_projector_source_incarnation(c: Clock) -> Result[(), Error] waits {
     }
     project_until_idle(mut db, limits)?
     let rebuilt = live_view(db, rebound, rebound.decl)?
-    if projected_row(db, rebound.image_table, rebuilt.generations, 2)? != None || projected_row(db,
-        rebound.image_table, rebuilt.generations, 8)? != Some(80u64) {
+    if projected_row(db, rebound.image_table, rebuilt.generations, 2)? != None
+        || projected_row(db, rebound.image_table, rebuilt.generations, 8)? != Some(80u64) {
         fail("the projector did not rebuild the rekeyed source")
     }
     Ok(())

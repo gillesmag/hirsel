@@ -11,5 +11,9 @@ pub fn xxh3_short_inline(b: Inline[u8, 256], n: u64) -> u64 noalloc
 pub fn xxh3_stripes(mut acc: Inline[u64, 8], b: Bytes, key: Inline[u8, 192], offset: u64) noalloc
 
 // Accumulate one inline stripe with the same secret window rule.
-pub fn xxh3_stripe(mut acc: Inline[u64, 8], b: Inline[u8, 64], key: Inline[u8, 192],
-    offset: u64) noalloc
+pub fn xxh3_stripe(
+    mut acc: Inline[u64, 8],
+    b: Inline[u8, 64],
+    key: Inline[u8, 192],
+    offset: u64,
+) noalloc

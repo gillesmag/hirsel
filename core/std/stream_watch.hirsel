@@ -16,8 +16,13 @@ type Alarm[E: send]: send {
 }
 
 fn monitor[E: send](take job: Monitor[E]) -> ReadHalf waits {
-    let Monitor(half: take half, remaining: limit, request_complete, inbox: take inbox, notify) =
-        take job
+    let Monitor(
+        half: take half,
+        remaining: limit,
+        request_complete,
+        inbox: take inbox,
+        notify,
+    ) = take job
     let mut reader = take half
     let mut buffer: Bytes = list.with_capacity(64)
     let mut remaining = limit
@@ -39,8 +44,14 @@ fn monitor[E: send](take job: Monitor[E]) -> ReadHalf waits {
 }
 
 fn alarm[E: send](take job: Alarm[E]) waits {
-    let Alarm(clock: c, from: start, interval: period, pre_head, inbox: take inbox, notify) =
-        take job
+    let Alarm(
+        clock: c,
+        from: start,
+        interval: period,
+        pre_head,
+        inbox: take inbox,
+        notify,
+    ) = take job
     let mut next = clock.deadline_after_ms(start, period)
     let mut pending = pre_head
     loop {
@@ -59,19 +70,39 @@ fn alarm[E: send](take job: Alarm[E]) waits {
     }
 }
 
-pub fn spawn_monitor[E: send](tasks: Tasks, take half: ReadHalf, remaining: u64,
-    request_complete: bool, take inbox: Sender[E], notify: fn(take stream.Delivery) -> E) -> Task[
-    ReadHalf] {
+pub fn spawn_monitor[E: send](
+    tasks: Tasks,
+    take half: ReadHalf,
+    remaining: u64,
+    request_complete: bool,
+    take inbox: Sender[E],
+    notify: fn(take stream.Delivery) -> E,
+) -> Task[ReadHalf] {
     let run: fn(take Monitor[E]) -> ReadHalf waits = monitor
-    task.spawn(tasks, bytes 64u64,
-        Monitor(half: take half, remaining, request_complete, inbox: take inbox, notify), run)
+    task.spawn(
+        tasks,
+        bytes 64u64,
+        Monitor(half: take half, remaining, request_complete, inbox: take inbox, notify),
+        run,
+    )
 }
 
-pub fn spawn_alarm[E: send](tasks: Tasks, c: Clock, start: u64, period: u64, pre_head: u64,
-    take inbox: Sender[E], notify: fn(take stream.Delivery) -> E) -> Task[()] {
+pub fn spawn_alarm[E: send](
+    tasks: Tasks,
+    c: Clock,
+    start: u64,
+    period: u64,
+    pre_head: u64,
+    take inbox: Sender[E],
+    notify: fn(take stream.Delivery) -> E,
+) -> Task[()] {
     let run: fn(take Alarm[E]) waits = alarm
-    task.spawn(tasks, bytes 4096u64,
-        Alarm(clock: c, from: start, interval: period, pre_head, inbox: take inbox, notify), run)
+    task.spawn(
+        tasks,
+        bytes 4096u64,
+        Alarm(clock: c, from: start, interval: period, pre_head, inbox: take inbox, notify),
+        run,
+    )
 }
 
 /// A Place-owned authority reader answers against its latest committed state.
@@ -126,8 +157,9 @@ pub type Verdict: send = Live | Revoked | Unanswered
 
 fn ask_reader(check: Guard, c: Clock) -> Verdict waits {
     let (reply, answer): (Sender[bool], Receiver[bool]) = channel.new(1u64)
-    if let Error(_) = channel.try_send(check.service,
-        Probe(key: arc.share(check.key), reply: take reply)) {
+    if let Error(
+        _,
+    ) = channel.try_send(check.service, Probe(key: arc.share(check.key), reply: take reply)) {
         return Unanswered
     }
     match channel.receive_until(answer, At(c, clock.deadline_after_ms(host.mono_ns(c), 100u64))) {
@@ -176,8 +208,12 @@ pub fn poll(check: Option[Guard], mut watch: Polled) -> Verdict noalloc {
             Error(_) => return Unanswered,
         }
     }
-    if let Error(_) = channel.try_send(g.service,
-        Probe(key: arc.share(g.key), reply: channel.sender(watch.reply))) {
+    if let Error(
+        _,
+    ) = channel.try_send(
+        g.service,
+        Probe(key: arc.share(g.key), reply: channel.sender(watch.reply)),
+    ) {
         return Unanswered
     }
     watch.asked = true
@@ -200,14 +236,26 @@ fn signal_wall_expiry(take job: (Clock, u64, Sender[bool])) waits noalloc {
 }
 
 fn await_guard[E: send](take job: GuardAlarm[E]) waits {
-    let GuardAlarm(tasks, clock: c, expires, guard: take check, to: take to, event: take event) =
-        take job
+    let GuardAlarm(
+        tasks,
+        clock: c,
+        expires,
+        guard: take check,
+        to: take to,
+        event: take event,
+    ) = take job
     // The wall deadline can interrupt either the pending probe or the idle
     // interval. Elapsed time between probes is independent of wall adjustments.
     let (reply, answers): (Sender[bool], Receiver[bool]) = channel.new(2u64)
     let _wall: Option[Task[()]] = match expires {
-        Some(end) => match task.try_spawn(tasks, bytes 128, (c, end, channel.sender(reply)),
-            signal_wall_expiry) {
+        Some(
+            end,
+        ) => match task.try_spawn(
+            tasks,
+            bytes 128,
+            (c, end, channel.sender(reply)),
+            signal_wall_expiry,
+        ) {
             Ok(take timer) => Some(take timer),
             Error(_) => {
                 let _ = channel.send(to, take event)
@@ -235,11 +283,28 @@ fn await_guard[E: send](take job: GuardAlarm[E]) waits {
 
 /// Idle guarded transports recheck at most 100 ms apart. Active transports
 /// also check at release. Deadline-only transports keep their one-shot alarm.
-pub fn guard_alarm[E: send](tasks: Tasks, c: Clock, expires: Option[u64], check: Option[Guard],
-    to: Sender[E], take event: E) -> Option[Task[()]] {
+pub fn guard_alarm[E: send](
+    tasks: Tasks,
+    c: Clock,
+    expires: Option[u64],
+    check: Option[Guard],
+    to: Sender[E],
+    take event: E,
+) -> Option[Task[()]] {
     if let Some(take watch) = copy_guard(check) {
-        return Some(task.spawn(tasks, bytes 4096, GuardAlarm(tasks, clock: c, expires,
-            guard: take watch, to: channel.sender(to), event: take event), await_guard))
+        return Some(task.spawn(
+            tasks,
+            bytes 4096,
+            GuardAlarm(
+                tasks,
+                clock: c,
+                expires,
+                guard: take watch,
+                to: channel.sender(to),
+                event: take event,
+            ),
+            await_guard,
+        ))
     }
     match expires {
         Some(end) => Some(clock.wall_alarm(tasks, c, end, to, take event)),

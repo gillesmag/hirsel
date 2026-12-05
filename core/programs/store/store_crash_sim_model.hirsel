@@ -83,9 +83,28 @@ const CS_REOPEN: u64 = 15
 const CS_SCRUB: u64 = 16
 
 fn csim_op_name(op: u64) -> String {
-    let names: Inline[String, 17] = ["put", "durable", "delete", "cut", "pin", "capture", "release",
-        "pin_held", "unpin", "fork", "drop_branch", "residency", "backup", "crash", "power",
-        "reopen", "scrub"]
+    let names: Inline[
+        String,
+        17,
+    ] = [
+        "put",
+        "durable",
+        "delete",
+        "cut",
+        "pin",
+        "capture",
+        "release",
+        "pin_held",
+        "unpin",
+        "fork",
+        "drop_branch",
+        "residency",
+        "backup",
+        "crash",
+        "power",
+        "reopen",
+        "scrub",
+    ]
     string.from(names[op])
 }
 
@@ -142,8 +161,11 @@ fn csim_draw_profile_soak(mut src: std.prop.Source) -> CsimPlan {
     csim_draw_with(mut src, Some(SoakProfile), false)
 }
 
-fn csim_draw_with(mut src: std.prop.Source, profile_override: Option[std.sim.world.SwarmProfile],
-    mid_step_kill: bool) -> CsimPlan {
+fn csim_draw_with(
+    mut src: std.prop.Source,
+    profile_override: Option[std.sim.world.SwarmProfile],
+    mid_step_kill: bool,
+) -> CsimPlan {
     let group_commits: Inline[u32, 3] = [1, 4, 64]
     let pack_bytes: Inline[u64, 3] = [8192, 65536, 1048576]
     let checkpoint_bytes: Inline[u64, 3] = [32768, 131072, 1048576]
@@ -179,13 +201,17 @@ fn csim_draw_with(mut src: std.prop.Source, profile_override: Option[std.sim.wor
     }
     let mut steps: List[CsimStep] = list.new()
     for i in 0u64 .. CSIM_STEPS {
-        let step = std.prop.span(mut src, 1, scoped fn(mut s: std.prop.Source) -> Option[CsimStep] {
-            if i >= 4 && !std.prop.weighted(mut s, 31, 32) {
-                return None
-            }
-            let op = csim_pick(weights, std.prop.below(mut s, total))
-            Some(CsimStep(op: op, a: std.prop.below(mut s, 64), b: std.prop.below(mut s, 64)))
-        })
+        let step = std.prop.span(
+            mut src,
+            1,
+            scoped fn(mut s: std.prop.Source) -> Option[CsimStep] {
+                if i >= 4 && !std.prop.weighted(mut s, 31, 32) {
+                    return None
+                }
+                let op = csim_pick(weights, std.prop.below(mut s, total))
+                Some(CsimStep(op: op, a: std.prop.below(mut s, 64), b: std.prop.below(mut s, 64)))
+            },
+        )
         match step {
             Some(found) => list.push(mut steps, found),
             None => break,
@@ -224,7 +250,10 @@ fn csim_calm() -> std.sim.world.Swarm {
 
 fn csim_show(p: CsimPlan, mut out: String) {
     let o = view p.options
-    let settings: Inline[(String, u64), 5] = [
+    let settings: Inline[
+        (String, u64),
+        5,
+    ] = [
         ("group_commits", int.widen(o.group_commits)),
         ("pack_bytes", o.pack_bytes),
         ("checkpoint_bytes", o.checkpoint_bytes),
@@ -343,8 +372,10 @@ fn csim_read(db: Db, rows: Table[u64, Bytes], s: Snapshot) -> Result[Map[u64, u8
     loop forever {
         match next(rd, mut scanned) {
             Ok(Some((k, v))) => {
-                if list.len(v) == 0 || v != csim_value(k, v[0]) || map.contains(found, k) || k >=
-                    CSIM_KEYS {
+                if list.len(v) == 0
+                    || v != csim_value(k, v[0])
+                    || map.contains(found, k)
+                    || k >= CSIM_KEYS {
                     return Error(Wrong(k))
                 }
                 map.insert(mut found, k, v[0])
@@ -380,8 +411,10 @@ fn csim_index_key(_k: u64, v: Bytes) -> Result[List[u64], Capacity] {
 // Compare the index against an independent fold of the table rows in the same
 // transaction: scan the table, extract the expected (index key, primary) pairs
 // by hand, sort them, then exact-match the index cursor including its end.
-fn csim_index_entries_match(tx: Tx, input: (Table[u64, Bytes], Index[u64, u64, Bytes, ()])) ->
-    Result[bool, Error] {
+fn csim_index_entries_match(
+    tx: Tx,
+    input: (Table[u64, Bytes], Index[u64, u64, Bytes, ()]),
+) -> Result[bool, Error] {
     let mut rows = range(tx, input.0, Unbounded, Unbounded)?
     let mut expected: List[(u64, u64)] = list.new()
     // Unbounded: walks a cursor until its rows run out.
@@ -472,13 +505,16 @@ fn csim_error_name(e: Error) -> String {
 
 fn csim_io_name(outer: String, io: IoError) -> String {
     let mut text = string.from(outer)
-    string.push(mut text, match io {
-        NotFound => "(NotFound)",
-        Denied => "(Denied)",
-        Exists => "(Exists)",
-        Closed => "(Closed)",
-        Other(_) => "(Other)",
-    })
+    string.push(
+        mut text,
+        match io {
+            NotFound => "(NotFound)",
+            Denied => "(Denied)",
+            Exists => "(Exists)",
+            Closed => "(Closed)",
+            Other(_) => "(Other)",
+        },
+    )
     take text
 }
 
@@ -537,8 +573,14 @@ fn csim_upload_chunk(n: u64) -> Bytes {
 }
 
 fn csim_kill_default_ops(op: u64) -> u64 {
-    if op == CS_CUT || op == CS_RESIDENCY || op == CS_PIN || op == CS_PIN_HELD || op == CS_UNPIN ||
-        op == CS_FORK || op == CS_DROP_BRANCH || op == CS_SCRUB {
+    if op == CS_CUT
+        || op == CS_RESIDENCY
+        || op == CS_PIN
+        || op == CS_PIN_HELD
+        || op == CS_UNPIN
+        || op == CS_FORK
+        || op == CS_DROP_BRANCH
+        || op == CS_SCRUB {
         32
     } else if op == CS_PUT || op == CS_DURABLE || op == CS_DELETE {
         4
@@ -548,8 +590,14 @@ fn csim_kill_default_ops(op: u64) -> u64 {
 }
 
 fn csim_kill_default_barriers(op: u64) -> u64 {
-    if op == CS_CUT || op == CS_RESIDENCY || op == CS_PIN || op == CS_PIN_HELD || op == CS_UNPIN ||
-        op == CS_FORK || op == CS_DROP_BRANCH || op == CS_SCRUB {
+    if op == CS_CUT
+        || op == CS_RESIDENCY
+        || op == CS_PIN
+        || op == CS_PIN_HELD
+        || op == CS_UNPIN
+        || op == CS_FORK
+        || op == CS_DROP_BRANCH
+        || op == CS_SCRUB {
         14
     } else if op == CS_PUT || op == CS_DURABLE || op == CS_DELETE {
         2
@@ -563,8 +611,14 @@ fn csim_kill_eligible(op: u64) -> bool {
 }
 
 fn csim_kill_chance(op: u64) -> u64 {
-    if op == CS_CUT || op == CS_PIN || op == CS_PIN_HELD || op == CS_UNPIN || op == CS_FORK || op ==
-        CS_DROP_BRANCH || op == CS_RESIDENCY || op == CS_SCRUB {
+    if op == CS_CUT
+        || op == CS_PIN
+        || op == CS_PIN_HELD
+        || op == CS_UNPIN
+        || op == CS_FORK
+        || op == CS_DROP_BRANCH
+        || op == CS_RESIDENCY
+        || op == CS_SCRUB {
         2
     } else {
         6

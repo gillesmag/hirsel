@@ -81,8 +81,12 @@ pub type Gate {
 }
 
 pub fn gate(dir: Dir, name: View[String], out: Stdout, clock: Clock) -> Gate waits {
-    Gate(file: result.unwrap(host.open(dir, name, Read)), byte: list.with_capacity(1), out: out,
-        clock: clock)
+    Gate(
+        file: result.unwrap(host.open(dir, name, Read)),
+        byte: list.with_capacity(1),
+        out: out,
+        clock: clock,
+    )
 }
 
 fn wait(mut g: Gate) waits {

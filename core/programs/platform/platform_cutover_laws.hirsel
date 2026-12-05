@@ -10,13 +10,19 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let (r0, old, go) = cut_case(c, rnd)
     let _ = take go
     let mut a = restart(take r0, 4u64)
-    expect(gens(a, "g") == one(2u64) && launcher.forwards(a.f) == 1u64,
-        "L44: before Start, the candidate or the cutover was not sent again")
+    expect(
+        gens(a, "g") == one(2u64) && launcher.forwards(a.f) == 1u64,
+        "L44: before Start, the candidate or the cutover was not sent again",
+    )
     answer(mut a, old, CutInstalled(2u64, true))
-    expect(is_dirty(a, "g", 2u64) && committed_once(a),
-        "L44 before Start: not one install committed to NEW's root with OLD retained and the hold released")
-    expect(collection_keeps(mut a, true, true),
-        "L44 before Start: a collection did not keep NEW's root and the retained OLD")
+    expect(
+        is_dirty(a, "g", 2u64) && committed_once(a),
+        "L44 before Start: not one install committed to NEW's root with OLD retained and the hold released",
+    )
+    expect(
+        collection_keeps(mut a, true, true),
+        "L44 before Start: a collection did not keep NEW's root and the retained OLD",
+    )
     // Before forwarding: the Start reached the launcher, the cutover did not.
     let (r1, old1, go1) = cut_case(c, rnd)
     let mut b = take r1
@@ -24,25 +30,37 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
     list.push(mut first, clone(go1[0u64]))
     pump(mut b, take first)
     let mut b2 = restart(take b, 4u64)
-    expect(list.len(gens(b2, "g")) == 0u64 && launcher.forwards(b2.f) == 1u64,
-        "L44: before forwarding, the candidate started again or the cutover was not sent once")
+    expect(
+        list.len(gens(b2, "g")) == 0u64 && launcher.forwards(b2.f) == 1u64,
+        "L44: before forwarding, the candidate started again or the cutover was not sent once",
+    )
     answer(mut b2, old1, CutInstalled(2u64, true))
-    expect(is_dirty(b2, "g", 2u64) && committed_once(b2),
-        "L44 before forwarding: not one install committed to NEW's root with OLD retained and the hold released")
-    expect(collection_keeps(mut b2, true, true),
-        "L44 before forwarding: a collection did not keep NEW's root and the retained OLD")
+    expect(
+        is_dirty(b2, "g", 2u64) && committed_once(b2),
+        "L44 before forwarding: not one install committed to NEW's root with OLD retained and the hold released",
+    )
+    expect(
+        collection_keeps(mut b2, true, true),
+        "L44 before forwarding: a collection did not keep NEW's root and the retained OLD",
+    )
     // During the install: OLD holds the command when the host is lost.
     let (r2, old2, go2) = cut_case(c, rnd)
     let mut d = take r2
     pump(mut d, take go2)
     let mut d2 = restart(take d, 4u64)
-    expect(launcher.forwards(d2.f) == 1u64 && is_dirty(d2, "g", 1u64),
-        "L44: during the install, the re-send reached OLD again or the row moved")
+    expect(
+        launcher.forwards(d2.f) == 1u64 && is_dirty(d2, "g", 1u64),
+        "L44: during the install, the re-send reached OLD again or the row moved",
+    )
     answer(mut d2, old2, CutInstalled(2u64, true))
-    expect(is_dirty(d2, "g", 2u64) && committed_once(d2),
-        "L44 during the install: not one install committed to NEW's root with OLD retained and the hold released")
-    expect(collection_keeps(mut d2, true, true),
-        "L44 during the install: a collection did not keep NEW's root and the retained OLD")
+    expect(
+        is_dirty(d2, "g", 2u64) && committed_once(d2),
+        "L44 during the install: not one install committed to NEW's root with OLD retained and the hold released",
+    )
+    expect(
+        collection_keeps(mut d2, true, true),
+        "L44 during the install: a collection did not keep NEW's root and the retained OLD",
+    )
     // On reconnect the inventory carries OLD's end. The launcher queues NEW's cached
     // Opened before it handles the resumed Cutover and returns the saved result.
     let (r3, old3, go3) = cut_case(c, rnd)
@@ -54,21 +72,38 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let _ = launcher.end(mut e.f, old3, Code(0i32), Some(None))
     let inventory = launcher.handle(mut e.f, Hello)
     let mut resume = apply(mut e, Got(clone(inventory[0u64])))
-    let cached_open: launcher.Event = Placed(clone(new3), PlaceOpened(runner.PlaceReady(
-        version: 2u64, store_hi: 1u64, store_lo: 2u64, release: release_two(), ready_ns: 0u64,
-        ingress_sockets: 0u64, read: cutover_read(2u64), describe: list.new(), archive: None)))
+    let cached_open: launcher.Event = Placed(
+        clone(new3),
+        PlaceOpened(runner.PlaceReady(
+            version: 2u64,
+            store_hi: 1u64,
+            store_lo: 2u64,
+            release: release_two(),
+            ready_ns: 0u64,
+            ingress_sockets: 0u64,
+            read: cutover_read(2u64),
+            describe: list.new(),
+            archive: None,
+        )),
+    )
     let notice: launcher.Event = Placed(clone(old3), PlaceWriteAck(0u64))
-    let stale: launcher.Event = CutoverResult(clone(old3),
-        launcher.Attempt(hi: attempt.hi ^ 1u64, lo: attempt.lo), PlaceInstalled(2u64, true))
+    let stale: launcher.Event = CutoverResult(
+        clone(old3),
+        launcher.Attempt(hi: attempt.hi ^ 1u64, lo: attempt.lo),
+        PlaceInstalled(2u64, true),
+    )
     for ev in [cached_open, notice, stale] {
         let more = apply(mut e, Got(clone(ev)))
         for take req in more {
             list.push(mut resume, take req)
         }
-        expect(match deploy_outcome(e.h, "g") {
-            Some(Pending) => true,
-            _ => false
-        }, "L44: decided before the matching result")
+        expect(
+            match deploy_outcome(e.h, "g") {
+                Some(Pending) => true,
+                _ => false
+            },
+            "L44: decided before the matching result",
+        )
     }
     for req in resume {
         match req {
@@ -93,10 +128,14 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
             _ => (),
         }
     }
-    expect(acks == 2u64 && is_dirty(e, "g", 2u64) && committed_once(e),
-        "L44: the matching result must commit and acknowledge exactly once")
-    expect(collection_keeps(mut e, true, true),
-        "L44 after the answer: a collection did not keep NEW's root and the retained OLD")
+    expect(
+        acks == 2u64 && is_dirty(e, "g", 2u64) && committed_once(e),
+        "L44: the matching result must commit and acknowledge exactly once",
+    )
+    expect(
+        collection_keeps(mut e, true, true),
+        "L44 after the answer: a collection did not keep NEW's root and the retained OLD",
+    )
     // Both children ended while no host watched, after OLD's answer: their ends wait for
     // the kept answer, which commits, and NEW's clean stop then writes Clean.
     let (r5, old5, go5) = cut_case(c, rnd)
@@ -107,8 +146,10 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let _ = launcher.end(mut q.f, old5, Code(0i32), Some(None))
     let _ = launcher.end(mut q.f, new5, Code(0i32), Some(None))
     let q2 = restart(take q, 4u64)
-    expect(is_clean(q2, "g") && committed_once(q2),
-        "L44 ends before the answer: the kept Installed did not commit before the ends applied")
+    expect(
+        is_clean(q2, "g") && committed_once(q2),
+        "L44 ends before the answer: the kept Installed did not commit before the ends applied",
+    )
     // OLD ended unanswered while no host watched: the kept Uncertain is OLD's end, and the
     // candidate's open at v commits.
     let (r6, old6, go6) = cut_case(c, rnd)
@@ -117,17 +158,37 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let new6 = last(u, "g")
     let _ = launcher.end(mut u.f, old6, Code(1i32), None)
     let mut u2 = restart(take u, 4u64)
-    expect(is_dirty(u2, "g", 1u64) && launcher.held(u2.f) == 1u64,
-        "L44 Uncertain: decided before the candidate opened")
+    expect(
+        is_dirty(u2, "g", 1u64) && launcher.held(u2.f) == 1u64,
+        "L44 Uncertain: decided before the candidate opened",
+    )
     let mut opened: List[launcher.Event] = list.new()
-    list.push(mut opened, Placed(clone(new6), PlaceOpened(runner.PlaceReady(version: 2u64,
-        store_hi: 1u64, store_lo: 2u64, release: release_two(), ready_ns: 0u64,
-        ingress_sockets: 0u64, read: cutover_read(2u64), describe: list.new(), archive: None))))
+    list.push(
+        mut opened,
+        Placed(
+            clone(new6),
+            PlaceOpened(runner.PlaceReady(
+                version: 2u64,
+                store_hi: 1u64,
+                store_lo: 2u64,
+                release: release_two(),
+                ready_ns: 0u64,
+                ingress_sockets: 0u64,
+                read: cutover_read(2u64),
+                describe: list.new(),
+                archive: None,
+            )),
+        ),
+    )
     feed(mut u2, take opened)
-    expect(is_dirty(u2, "g", 2u64) && committed_once(u2),
-        "L44 Uncertain: the candidate's open at v did not commit")
-    expect(collection_keeps(mut u2, true, true),
-        "L44 Uncertain: a collection did not keep NEW's root and the retained OLD")
+    expect(
+        is_dirty(u2, "g", 2u64) && committed_once(u2),
+        "L44 Uncertain: the candidate's open at v did not commit",
+    )
+    expect(
+        collection_keeps(mut u2, true, true),
+        "L44 Uncertain: a collection did not keep NEW's root and the retained OLD",
+    )
     // Launcher lost after OLD installed: no child and no held answer survive.
     let (r4, old4, go4) = cut_case(c, rnd)
     let mut l = take r4
@@ -138,22 +199,36 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
         Some(Undecided(_)) => (),
         _ => fail("L44: after launcher loss the outcome is not Undecided")
     }
-    expect(launcher.forwards(l2.f) == 0u64 && gens(l2, "g") == one(3u64) && is_dirty(l2, "g", 3u64),
-        "L44: after launcher loss the group was not probed once at a new gen without a cutover")
+    expect(
+        launcher.forwards(l2.f) == 0u64 && gens(l2, "g") == one(3u64) && is_dirty(l2, "g", 3u64),
+        "L44: after launcher loss the group was not probed once at a new gen without a cutover",
+    )
     // The store installed v = 2: the probe opens NEW's pair, and that open installs NEW.
     let mut at_new = take l2
-    expect(collection_keeps(mut at_new, true, true),
-        "L44 launcher loss: an Undecided deploy's collection did not keep both roots")
-    expect(starts_are(at_new, one_pair(3u64, 2u64, image_two())),
-        "L44 launcher loss, store at NEW: the probe did not start NEW's assembly at v")
-    expect(rooted_at(at_new, image(), 1u64) && launcher.forwards(at_new.f) == 0u64,
-        "L44 launcher loss, store at NEW: the root moved before the probe opened")
+    expect(
+        collection_keeps(mut at_new, true, true),
+        "L44 launcher loss: an Undecided deploy's collection did not keep both roots",
+    )
+    expect(
+        starts_are(at_new, one_pair(3u64, 2u64, image_two())),
+        "L44 launcher loss, store at NEW: the probe did not start NEW's assembly at v",
+    )
+    expect(
+        rooted_at(at_new, image(), 1u64) && launcher.forwards(at_new.f) == 0u64,
+        "L44 launcher loss, store at NEW: the root moved before the probe opened",
+    )
     place_answers(mut at_new, 2u64)
-    expect(installed_new(at_new, 2u64) && is_dirty(at_new, "g", 3u64) && starts_are(at_new,
-        one_pair(3u64, 2u64, image_two())) && launcher.forwards(at_new.f) == 0u64,
-        "L44 launcher loss, store at NEW: the probe's open did not install NEW once at Dirty(3)")
-    expect(collection_keeps(mut at_new, true, true),
-        "L44 launcher loss, store at NEW: a collection did not keep NEW's root and the retained OLD")
+    expect(
+        installed_new(at_new, 2u64)
+            && is_dirty(at_new, "g", 3u64)
+            && starts_are(at_new, one_pair(3u64, 2u64, image_two()))
+            && launcher.forwards(at_new.f) == 0u64,
+        "L44 launcher loss, store at NEW: the probe's open did not install NEW once at Dirty(3)",
+    )
+    expect(
+        collection_keeps(mut at_new, true, true),
+        "L44 launcher loss, store at NEW: a collection did not keep NEW's root and the retained OLD",
+    )
     // The launcher was lost with the cutover forwarded and not yet installed: the store is at
     // OLD's 1. NEW's probe is told so, OLD's pair is probed next, and its open abandons v.
     let (r7, _, go7) = cut_case(c, rnd)
@@ -161,22 +236,32 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
     pump(mut n, take go7)
     let mut at_old = restart_bare(take n, 4u64)
     place_answers(mut at_old, 1u64)
-    expect(rooted_at(at_old, image(), 1u64) && is_dirty(at_old, "g", 3u64),
-        "L44 launcher loss, store at OLD: NEW's refused probe moved the root or the row")
+    expect(
+        rooted_at(at_old, image(), 1u64) && is_dirty(at_old, "g", 3u64),
+        "L44 launcher loss, store at OLD: NEW's refused probe moved the root or the row",
+    )
     let probe = last(at_old, "g")
     finish(mut at_old, probe, Code(1i32), None)
-    expect(starts_are(at_old, two_pairs(3u64, 2u64, image_two(), 4u64, 1u64, image())),
-        "L44 launcher loss, store at OLD: OLD's pair was not probed next")
+    expect(
+        starts_are(at_old, two_pairs(3u64, 2u64, image_two(), 4u64, 1u64, image())),
+        "L44 launcher loss, store at OLD: OLD's pair was not probed next",
+    )
     place_answers(mut at_old, 1u64)
     let abandoned = match deploy_outcome(at_old.h, "g") {
         Some(Failed(why)) => why == "not installed after recovery",
         _ => false
     }
-    expect(abandoned && rooted_at(at_old, image(), 1u64) && is_dirty(at_old, "g", 4u64) && list.len(
-        status(at_old.h).failing) == 0u64,
-        "L44 launcher loss, store at OLD: OLD's open did not abandon the deploy with OLD's root kept")
-    expect(collection_keeps(mut at_old, false, true),
-        "L44 launcher loss, store at OLD: a collection did not keep OLD's root alone after the abandon")
+    expect(
+        abandoned
+            && rooted_at(at_old, image(), 1u64)
+            && is_dirty(at_old, "g", 4u64)
+            && list.len(status(at_old.h).failing) == 0u64,
+        "L44 launcher loss, store at OLD: OLD's open did not abandon the deploy with OLD's root kept",
+    )
+    expect(
+        collection_keeps(mut at_old, false, true),
+        "L44 launcher loss, store at OLD: a collection did not keep OLD's root alone after the abandon",
+    )
     // Lost while preparing: OLD exported and NEW's prepare child runs. The Preparing row
     // proves no cutover was sent, so the new session starts no candidate and sends no
     // cutover; it aborts OLD's export, and records the failure only on OLD's answer.
@@ -187,25 +272,40 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
     to_export(mut pr, old8, preview_answer(image_two(), release_two()))
     old_says(mut pr, old8, PlaceExported(1u64, "export-1"))
     let mut pr2 = restart(take pr, 4u64)
-    expect(collection_keeps(mut pr2, true, true),
-        "L44 while preparing: a collection did not keep the Preparing deploy's NEW and OLD")
-    expect(list.len(gens(pr2, "g")) == 0u64 && asked_of(pr2, 2u64) == 0u64 && asked_of(pr2, 3u64) ==
-        1u64 && still_preparing(pr2) && is_dirty(pr2, "g", 1u64),
-        "L44 while preparing: the new session started a candidate, sent a cutover, did not abort OLD's export, or decided before OLD answered")
+    expect(
+        collection_keeps(mut pr2, true, true),
+        "L44 while preparing: a collection did not keep the Preparing deploy's NEW and OLD",
+    )
+    expect(
+        list.len(gens(pr2, "g")) == 0u64
+            && asked_of(pr2, 2u64) == 0u64
+            && asked_of(pr2, 3u64) == 1u64
+            && still_preparing(pr2)
+            && is_dirty(pr2, "g", 1u64),
+        "L44 while preparing: the new session started a candidate, sent a cutover, did not abort OLD's export, or decided before OLD answered",
+    )
     old_says(mut pr2, old8, PlaceAborted)
-    expect(failed_with(pr2, "interrupted before the cutover") && rooted_at(pr2, image(), 1u64) &&
-        is_dirty(pr2, "g", 1u64),
-        "L44 while preparing: OLD's abort answer did not fail the deploy with OLD's root kept")
-    expect(collection_keeps(mut pr2, false, true),
-        "L44 while preparing: the failed deploy's NEW was still a root")
+    expect(
+        failed_with(pr2, "interrupted before the cutover")
+            && rooted_at(pr2, image(), 1u64)
+            && is_dirty(pr2, "g", 1u64),
+        "L44 while preparing: OLD's abort answer did not fail the deploy with OLD's root kept",
+    )
+    expect(
+        collection_keeps(mut pr2, false, true),
+        "L44 while preparing: the failed deploy's NEW was still a root",
+    )
     let mut pv = rig(c, rnd, 4u64)
     add(mut pv, "g", "t")
     op_wake(mut pv, "g")
     let old9 = last(pv, "g")
     to_export(mut pv, old9, preview_answer(image(), release_two()))
-    expect(asked_of(pv, 1u64) == 0u64 && failed_with(pv,
-        "preview does not describe the selected assembly") && gens(pv, "g") == one(1u64),
-        "L44 preview mismatch: OLD was asked to export, or the deploy did not fail")
+    expect(
+        asked_of(pv, 1u64) == 0u64
+            && failed_with(pv, "preview does not describe the selected assembly")
+            && gens(pv, "g") == one(1u64),
+        "L44 preview mismatch: OLD was asked to export, or the deploy did not fail",
+    )
     release_recovery_traces(c, rnd)
     bucket_absent_witness(c, rnd)
     Ok(())
@@ -241,9 +341,17 @@ fn aborted_candidate_never_receives_a_serving_route(c: Clock, rnd: Random) -> Re
         let codec: std.codec.Codec[runner.PlaceRead] = std.codec.of()
         let mut raw: Bytes = list.new()
         result.unwrap(std.codec.encode(codec, mut raw, read))
-        let report = runner.PlaceReady(version: 2u64, store_hi: 1u64, store_lo: 2u64,
-            release: release_two(), ready_ns: 0u64, ingress_sockets: 0u64, read: take raw,
-            describe: list.new(), archive: None)
+        let report = runner.PlaceReady(
+            version: 2u64,
+            store_hi: 1u64,
+            store_lo: 2u64,
+            release: release_two(),
+            ready_ns: 0u64,
+            ingress_sockets: 0u64,
+            read: take raw,
+            describe: list.new(),
+            archive: None,
+        )
         let requests = apply(mut trial, Got(Placed(clone(candidate), PlaceOpened(take report))))
         expect(!saw_accept(requests), "candidate with conflicting Store evidence was accepted")
         pump(mut trial, take requests)
@@ -253,16 +361,31 @@ fn aborted_candidate_never_receives_a_serving_route(c: Clock, rnd: Random) -> Re
     let mut host_case = take initial
     pump(mut host_case, take starts)
     let candidate = last(host_case, "g")
-    let opened: launcher.Event = Placed(clone(candidate), PlaceOpened(runner.PlaceReady(
-        version: 2u64, store_hi: 1u64, store_lo: 2u64, release: release_two(), ready_ns: 0u64,
-        ingress_sockets: 0u64, read: cutover_read(2u64), describe: list.new(), archive: None)))
+    let opened: launcher.Event = Placed(
+        clone(candidate),
+        PlaceOpened(runner.PlaceReady(
+            version: 2u64,
+            store_hi: 1u64,
+            store_lo: 2u64,
+            release: release_two(),
+            ready_ns: 0u64,
+            ingress_sockets: 0u64,
+            read: cutover_read(2u64),
+            describe: list.new(),
+            archive: None,
+        )),
+    )
     let reply = apply(mut host_case, Got(take opened))
     pump(mut host_case, take reply)
-    expect(launcher.routes_to(host_case.f, old) && !launcher.routes_to(host_case.f, candidate),
-        "Store acceptance routed the uncommitted candidate")
+    expect(
+        launcher.routes_to(host_case.f, old) && !launcher.routes_to(host_case.f, candidate),
+        "Store acceptance routed the uncommitted candidate",
+    )
     answer(mut host_case, old, CutDrift)
-    expect(launcher.routes_to(host_case.f, old) && !launcher.routes_to(host_case.f, candidate),
-        "cut abort routed the candidate")
+    expect(
+        launcher.routes_to(host_case.f, old) && !launcher.routes_to(host_case.f, candidate),
+        "cut abort routed the candidate",
+    )
     let mut selected_old = false
     let mut accepted_candidate = false
     for req in host_case.asked {
@@ -289,14 +412,31 @@ fn aborted_candidate_never_receives_a_serving_route(c: Clock, rnd: Random) -> Re
 // preparer stays alive on its private control socket while OLD serves.
 fn row_deploy(c: Clock, rnd: Random, rounds: u64) -> (Rig, launcher.Child, launcher.Child) waits {
     let mut config = settings(Some(4u64), Some(1000u64))
-    config.operator = Some(OperatorSettings(admission_ms: None, cutover_pause_ms: Some(87),
-        source_bytes: None, manifest_bytes: None, diagnostics_bytes: None, reply_bytes: None,
-        workload_page: None, event_retention: None, event_page: None))
+    config
+        .operator = Some(OperatorSettings(
+        admission_ms: None,
+        cutover_pause_ms: Some(87),
+        source_bytes: None,
+        manifest_bytes: None,
+        diagnostics_bytes: None,
+        reply_bytes: None,
+        workload_page: None,
+        event_retention: None,
+        event_page: None,
+    ))
     config.evolve = Some(EvolveSettings(pause_rows: Some(2), rounds: Some(rounds)))
-    let mut r = rig_on(result.unwrap(
-        store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64,
-        store.default_settings()))), rnd, launcher.fake(), config,
-        Now(wall_ms: T0, mono_ns: SECOND_NS))
+    let mut r = rig_on(
+        result
+            .unwrap(store.memory(
+            c,
+            rnd,
+            store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+        )),
+        rnd,
+        launcher.fake(),
+        config,
+        Now(wall_ms: T0, mono_ns: SECOND_NS),
+    )
     add(mut r, "g", "t")
     op_wake(mut r, "g")
     answer_opened(mut r, "g", 1)
@@ -305,8 +445,18 @@ fn row_deploy(c: Clock, rnd: Random, rounds: u64) -> (Rig, launcher.Child, launc
     old_says(mut r, old, PlaceExported(1, "export-1"))
     let child = helper_child(old, PrepareMode(r.a, "export-1", list.new()))
     row_says(mut r, child, RowsReady(operator.no_triggers()))
-    old_says(mut r, old, PlaceImported(image_two(), runner.ImportedMigration(
-        digest: digest_of(list.new()), changes: list.new(), plan_digest: image_two())))
+    old_says(
+        mut r,
+        old,
+        PlaceImported(
+            image_two(),
+            runner.ImportedMigration(
+                digest: digest_of(list.new()),
+                changes: list.new(),
+                plan_digest: image_two(),
+            ),
+        ),
+    )
     (take r, old, child)
 }
 
@@ -316,9 +466,13 @@ fn row_says(mut r: Rig, c: launcher.Child, take reply: runner.RowReply) waits {
 
 fn expect_row_order(r: Rig, c: launcher.Child, take expected: runner.RowCommand) {
     match r.asked[list.len(r.asked) - 1] {
-        Command(who, HostRows(raw)) => expect(
+        Command(
+            who,
+            HostRows(raw),
+        ) => expect(
             launcher.same_child(who, c) && raw == plan_bytes(expected),
-            "wrong row command or recipient"),
+            "wrong row command or recipient",
+        ),
         _ => fail("missing row command"),
     }
 }
@@ -326,8 +480,18 @@ fn expect_row_order(r: Rig, c: launcher.Child, take expected: runner.RowCommand)
 fn evaluated(mut r: Rig, child: launcher.Child, count: u64, take key: Bytes, applied: bool) waits {
     let mut heat: List[(Bytes, u64)] = list.new()
     list.push(mut heat, (clone(key), count))
-    row_says(mut r, child, RowsEvaluated(store.RowRound(changed: 1, dirty: count, hot_key: take key,
-        fan_in: count, readers: take heat, applied: applied)))
+    row_says(
+        mut r,
+        child,
+        RowsEvaluated(store.RowRound(
+            changed: 1,
+            dirty: count,
+            hot_key: take key,
+            fan_in: count,
+            readers: take heat,
+            applied: applied,
+        )),
+    )
 }
 
 @test
@@ -357,8 +521,10 @@ fn row_pause_hot_releases_old(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(asked_of(r, 2) == 0 && asked_of(r, 3) == 1, "Hot reached cutover or omitted abort")
     finish(mut r, child, Code(0i32), None)
     old_says(mut r, old, PlaceAborted)
-    expect(failed_with(r, "Hot(0x0a)") && is_dirty(r, "g", 1) && rooted_at(r, image(), 1),
-        "Hot lost the hottest lookup or changed OLD")
+    expect(
+        failed_with(r, "Hot(0x0a)") && is_dirty(r, "g", 1) && rooted_at(r, image(), 1),
+        "Hot lost the hottest lookup or changed OLD",
+    )
     Ok(())
 }
 
@@ -383,12 +549,24 @@ fn row_drift_reprepares_without_pause(c: Clock, rnd: Random) -> Result[(), ()] w
             exports += 1
         }
     }
-    expect(exports == 2 && asked_of(r, 2) == 0 && still_preparing(r),
-        "row Drift failed to return to preparing")
+    expect(
+        exports == 2 && asked_of(r, 2) == 0 && still_preparing(r),
+        "row Drift failed to return to preparing",
+    )
     old_says(mut r, old, PlaceExported(3, "export-2"))
     row_says(mut r, child, RowsReady(operator.no_triggers()))
-    old_says(mut r, old, PlaceImported(image_two(), runner.ImportedMigration(
-        digest: digest_of(list.new()), changes: list.new(), plan_digest: image_two())))
+    old_says(
+        mut r,
+        old,
+        PlaceImported(
+            image_two(),
+            runner.ImportedMigration(
+                digest: digest_of(list.new()),
+                changes: list.new(),
+                plan_digest: image_two(),
+            ),
+        ),
+    )
     row_says(mut r, old, TailReady(4))
     evaluated(mut r, child, 1, bytes_of(1, 8), true)
     row_says(mut r, old, RowsApplied)
@@ -398,8 +576,10 @@ fn row_drift_reprepares_without_pause(c: Clock, rnd: Random) -> Result[(), ()] w
     row_says(mut r, old, RowsApplied)
     expect_row_order(r, child, EndRows)
     finish(mut r, child, Code(0i32), None)
-    expect(asked_of(r, 2) == 1 && launcher.forwards(r.f) == 1,
-        "bounded paused round failed to reach cutover")
+    expect(
+        asked_of(r, 2) == 1 && launcher.forwards(r.f) == 1,
+        "bounded paused round failed to reach cutover",
+    )
     answer(mut r, old, CutDrift)
     let mut unpaused = false
     for q in r.asked {
@@ -407,8 +587,10 @@ fn row_drift_reprepares_without_pause(c: Clock, rnd: Random) -> Result[(), ()] w
             unpaused = launcher.same_child(who, old) && !held && attempt != attempt_bytes(r.a)
         }
     }
-    expect(unpaused && still_preparing(r) && rooted_at(r, image(), 1),
-        "a drift at the cut did not restart outside the pause")
+    expect(
+        unpaused && still_preparing(r) && rooted_at(r, image(), 1),
+        "a drift at the cut did not restart outside the pause",
+    )
     Ok(())
 }
 
@@ -417,12 +599,16 @@ fn row_renewal_and_interrupted_reset(c: Clock, rnd: Random) -> Result[(), ()] wa
     let (take base, old, child) = row_deploy(c, rnd, 1)
     let mut r = take base
     row_says(mut r, old, FullExport(2, "export-2"))
-    expect(asked_of(r, 1) == 1 && asked_of(r, 3) == 1 && asked_of(r, 2) == 0,
-        "an exhausted renewal started another prepare")
+    expect(
+        asked_of(r, 1) == 1 && asked_of(r, 3) == 1 && asked_of(r, 2) == 0,
+        "an exhausted renewal started another prepare",
+    )
     finish(mut r, child, Code(0i32), None)
     old_says(mut r, old, PlaceAborted)
-    expect(failed_with(r, "Hot(source writes or renewals)") && rooted_at(r, image(), 1),
-        "a renewal did not spend the last round")
+    expect(
+        failed_with(r, "Hot(source writes or renewals)") && rooted_at(r, image(), 1),
+        "a renewal did not spend the last round",
+    )
     let (take another, serving, worker) = row_deploy(c, rnd, 4)
     let mut lost_worker = take another
     row_says(mut lost_worker, serving, TailReady(2))
@@ -434,8 +620,12 @@ fn row_renewal_and_interrupted_reset(c: Clock, rnd: Random) -> Result[(), ()] wa
     finish(mut lost_worker, worker, Code(0i32), None)
     row_says(mut lost_worker, serving, RowsReset)
     old_says(mut lost_worker, serving, PlaceAborted)
-    expect(asked_of(lost_worker, 1) == 1 && asked_of(lost_worker, 3) == 1 && failed_with(
-        lost_worker, "prepare child ended during catch-up") && rooted_at(lost_worker, image(), 1),
-        "worker exit raced the pause release")
+    expect(
+        asked_of(lost_worker, 1) == 1
+            && asked_of(lost_worker, 3) == 1
+            && failed_with(lost_worker, "prepare child ended during catch-up")
+            && rooted_at(lost_worker, image(), 1),
+        "worker exit raced the pause release",
+    )
     Ok(())
 }

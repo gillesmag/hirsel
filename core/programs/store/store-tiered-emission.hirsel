@@ -11,8 +11,11 @@ pub type TieredCutFrames: send {
     seen: Map[u64, ()]
 }
 
-fn tiered_emit_tree(mut pending: TieredCutFrames, collection: u32, root: page_layout.Slot) -> Result[
-    (), types.Failure] {
+fn tiered_emit_tree(
+    mut pending: TieredCutFrames,
+    collection: u32,
+    root: page_layout.Slot,
+) -> Result[(), types.Failure] {
     let HotPage(page) = view root else {
         return Ok(())
     }
@@ -32,30 +35,54 @@ fn tiered_emit_tree(mut pending: TieredCutFrames, collection: u32, root: page_la
                     let mut suffix: Bytes = list.new()
                     assert(page_layout.key_at(mut suffix, image, slot))
                     let key = catalog.logical_key(collection, suffix)?
-                    let frame = manifest.PackFrame(stamp: reference.stamp, size: 8 + reference.len,
-                        body: BlobBody(arc.share(body)))
+                    let frame = manifest.PackFrame(
+                        stamp: reference.stamp,
+                        size: 8 + reference.len,
+                        body: BlobBody(arc.share(body)),
+                    )
                     types.capacity(map.try_reserve(mut pending.seen, 1))?
                     types.capacity(list.try_reserve(mut pending.blobs, 1))?
                     map.insert(mut pending.seen, reference.stamp, ())
-                    list.push(mut pending.blobs, TieredEmitFrame(collection: collection,
-                        stamp_in_image: reference.stamp, key: take key, frame: take frame))
+                    list.push(
+                        mut pending.blobs,
+                        TieredEmitFrame(
+                            collection: collection,
+                            stamp_in_image: reference.stamp,
+                            key: take key,
+                            frame: take frame,
+                        ),
+                    )
                 }
             }
         }
     }
     let key = tiered_page_index_key(collection, image)?
-    let frame = manifest.PackFrame(stamp: stamp, size: page_layout.sealed_size(image), body: PageBody(
-        arc.share(page)))
+    let frame = manifest.PackFrame(
+        stamp: stamp,
+        size: page_layout.sealed_size(image),
+        body: PageBody(arc.share(page)),
+    )
     types.capacity(list.try_reserve(mut pending.pages, 1))?
-    list.push(mut pending.pages, TieredEmitFrame(collection: collection, stamp_in_image: stamp,
-        key: take key, frame: take frame))
+    list.push(
+        mut pending.pages,
+        TieredEmitFrame(
+            collection: collection,
+            stamp_in_image: stamp,
+            key: take key,
+            frame: take frame,
+        ),
+    )
     Ok(())
 }
 
 // `restamp` names the collection this cut moves Memory -> Tiered on the
 // first participant, main (§13.6a T2 "Re-stamping").
-fn tiered_emit_map(mut pending: TieredCutFrames, root: Arc[page_layout.Page], restamp: Option[u32],
-    mut next_stamp: u64) -> Result[(), types.Failure] {
+fn tiered_emit_map(
+    mut pending: TieredCutFrames,
+    root: Arc[page_layout.Page],
+    restamp: Option[u32],
+    mut next_stamp: u64,
+) -> Result[(), types.Failure] {
     let image = page_layout.image_of(root)
     let leaf = page_layout.level(image) == 0
     for slot in 0u64 .. page_layout.count(image) {
@@ -70,8 +97,11 @@ fn tiered_emit_map(mut pending: TieredCutFrames, root: Arc[page_layout.Page], re
             let collection: u32 = list.word_be(key, 0)
             let edge = option.unwrap(page_layout.child_slot(root, slot))
             if restamp == Some(collection) {
-                let TieredCutFrames(pages: take pages, blobs: take blobs, ..) =
-                    restamp_tiered_emission(edge, collection, mut next_stamp)?
+                let TieredCutFrames(
+                    pages: take pages,
+                    blobs: take blobs,
+                    ..,
+                ) = restamp_tiered_emission(edge, collection, mut next_stamp)?
                 types.capacity(list.try_reserve(mut pending.pages, list.len(pages)))?
                 types.capacity(list.try_reserve(mut pending.blobs, list.len(blobs)))?
                 for take frame in take pages {
@@ -93,8 +123,11 @@ pub fn tiered_cut_frames(roots: List[pages.Roots]) -> Result[TieredCutFrames, ty
     tiered_cut_frames_restamped(roots, None, mut unused)
 }
 
-pub fn tiered_cut_frames_restamped(roots: List[pages.Roots], restamp: Option[u32],
-    mut next_stamp: u64) -> Result[TieredCutFrames, types.Failure] {
+pub fn tiered_cut_frames_restamped(
+    roots: List[pages.Roots],
+    restamp: Option[u32],
+    mut next_stamp: u64,
+) -> Result[TieredCutFrames, types.Failure] {
     let mut pending = TieredCutFrames(pages: list.new(), blobs: list.new(), seen: map.new())
     let mut first = true
     for held in roots {
@@ -116,8 +149,12 @@ type TieredPackRun: shareable + send {
     next_pack: u64
 }
 
-pub fn layout_tiered_packs(take frames: List[TieredEmitFrame], class: u8, first_pack: u64,
-    cap: u64) -> Result[TieredPackRun, types.Failure] {
+pub fn layout_tiered_packs(
+    take frames: List[TieredEmitFrame],
+    class: u8,
+    first_pack: u64,
+    cap: u64,
+) -> Result[TieredPackRun, types.Failure] {
     let mut packs: List[manifest.PlannedPack] = list.new()
     let mut seq = first_pack
     let mut first = 0u64
@@ -131,8 +168,16 @@ pub fn layout_tiered_packs(take frames: List[TieredEmitFrame], class: u8, first_
         let (following, room) = tiered_frame_extent(extent, index_room, width, key_width)?
         if slot != first && (following > cap || slot - first == 4294967295) {
             types.capacity(list.try_reserve(mut packs, 1))?
-            list.push(mut packs, manifest.PlannedPack(seq: seq, first: first, end: slot,
-                size: extent, payload_bytes: payload))
+            list.push(
+                mut packs,
+                manifest.PlannedPack(
+                    seq: seq,
+                    first: first,
+                    end: slot,
+                    size: extent,
+                    payload_bytes: payload,
+                ),
+            )
             seq = catalog.stamp_after(seq)?
             first = slot
             let (fresh_extent, fresh_room) = tiered_frame_extent(72, 0, width, key_width)?
@@ -148,8 +193,16 @@ pub fn layout_tiered_packs(take frames: List[TieredEmitFrame], class: u8, first_
     let end = list.len(frames)
     if end != first {
         types.capacity(list.try_reserve(mut packs, 1))?
-        list.push(mut packs, manifest.PlannedPack(seq: seq, first: first, end: end, size: extent,
-            payload_bytes: payload))
+        list.push(
+            mut packs,
+            manifest.PlannedPack(
+                seq: seq,
+                first: first,
+                end: end,
+                size: extent,
+                payload_bytes: payload,
+            ),
+        )
         seq = catalog.stamp_after(seq)?
     }
     Ok(TieredPackRun(class: class, frames: take frames, packs: take packs, next_pack: seq))
@@ -174,12 +227,22 @@ pub fn planned_tiered_pack(layout: TieredPackRun, pack: manifest.PlannedPack) ->
             index_bytes += width - common
         }
     }
-    pages.PagePack(foreign: None, class: layout.class, frames: int.truncate(total),
-        live: pack.payload_bytes, payload_bytes: index_at + index_bytes, index: index_at)
+    pages.PagePack(
+        foreign: None,
+        class: layout.class,
+        frames: int.truncate(total),
+        live: pack.payload_bytes,
+        payload_bytes: index_at + index_bytes,
+        index: index_at,
+    )
 }
 
-fn seal_tiered_map_slot(root: Arc[page_layout.Page], image: page_layout.Image, slot: u64, emitted: Map[
-    u64, page_layout.PagePtr]) -> Result[Option[page_layout.Slot], types.Failure] {
+fn seal_tiered_map_slot(
+    root: Arc[page_layout.Page],
+    image: page_layout.Image,
+    slot: u64,
+    emitted: Map[u64, page_layout.PagePtr],
+) -> Result[Option[page_layout.Slot], types.Failure] {
     let child = option.unwrap(page_layout.child_slot(root, slot))
     if page_layout.level(image) != 0 {
         let HotPage(page) = view child else {
@@ -202,8 +265,10 @@ fn seal_tiered_map_slot(root: Arc[page_layout.Page], image: page_layout.Image, s
     Ok(None)
 }
 
-fn seal_tiered_map(root: Arc[page_layout.Page], emitted: Map[u64, page_layout.PagePtr]) -> Result[Option[
-    Arc[page_layout.Page]], types.Failure] {
+fn seal_tiered_map(
+    root: Arc[page_layout.Page],
+    emitted: Map[u64, page_layout.PagePtr],
+) -> Result[Option[Arc[page_layout.Page]], types.Failure] {
     let image = page_layout.image_of(root)
     let width = page_layout.count(image)
     let height = page_layout.level(image)
@@ -217,36 +282,45 @@ fn seal_tiered_map(root: Arc[page_layout.Page], emitted: Map[u64, page_layout.Pa
     if map.len(changed) == 0 {
         return Ok(None)
     }
-    manifest.disk_allocation(scoped fn() -> Result[Option[Arc[page_layout.Page]], types.Failure] {
-        let mut rows: List[page_layout.Entry] = list.with_capacity(width)
-        let mut kids: List[page_layout.Slot] = list.with_capacity(width)
-        for slot in 0u64 .. width {
-            let old = option.unwrap(page_layout.child_slot(root, slot))
-            let mut row = option.unwrap(page_layout.entry(image, slot))
-            let child: page_layout.Slot = match map.get(changed, slot) {
-                Some(updated) => clone(updated),
-                None => clone(old),
-            }
-            if let ColdPage(ptr) = view child {
-                if let InlineValue(mut descriptor) = row.cell {
-                    page_layout.put_ptr(mut descriptor, 0, ptr)
-                } else {
-                    fail("store: a Tiered collection map entry must hold its inline descriptor")
+    manifest.disk_allocation(
+        scoped fn() -> Result[Option[Arc[page_layout.Page]], types.Failure] {
+            let mut rows: List[page_layout.Entry] = list.with_capacity(width)
+            let mut kids: List[page_layout.Slot] = list.with_capacity(width)
+            for slot in 0u64 .. width {
+                let old = option.unwrap(page_layout.child_slot(root, slot))
+                let mut row = option.unwrap(page_layout.entry(image, slot))
+                let child: page_layout.Slot = match map.get(changed, slot) {
+                    Some(updated) => clone(updated),
+                    None => clone(old),
                 }
+                if let ColdPage(ptr) = view child {
+                    if let InlineValue(mut descriptor) = row.cell {
+                        page_layout.put_ptr(mut descriptor, 0, ptr)
+                    } else {
+                        fail("store: a Tiered collection map entry must hold its inline descriptor")
+                    }
+                }
+                list.push(mut kids, take child)
+                list.push(mut rows, take row)
             }
-            list.push(mut kids, take child)
-            list.push(mut rows, take row)
-        }
-        let ready = pages.page_result(page_layout.encode(rows, height, page_layout.stamp(image),
-            CollectionMap))?
-        Ok(Some(pages.page_result(page_layout.attach(take ready, take kids, list.new()))?))
-    })
+            let ready = pages
+                .page_result(page_layout.encode(
+                rows,
+                height,
+                page_layout.stamp(image),
+                CollectionMap,
+            ))?
+            Ok(Some(pages.page_result(page_layout.attach(take ready, take kids, list.new()))?))
+        },
+    )
 }
 
 // The Memory map frames were already assigned stamps in the cut plan.
 // Installing Tiered locations changes only the physical references.
-pub fn seal_holder_tiered(tree: pages.PageTree, emitted: Map[u64, page_layout.PagePtr]) -> Result[
-    pages.PageTree, types.Failure] {
+pub fn seal_holder_tiered(
+    tree: pages.PageTree,
+    emitted: Map[u64, page_layout.PagePtr],
+) -> Result[pages.PageTree, types.Failure] {
     let mut ready = pages.share_page_tree(tree)
     if let Some(take sealed) = seal_tiered_map(tree.root, emitted)? {
         ready.root = take sealed

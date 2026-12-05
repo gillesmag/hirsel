@@ -163,9 +163,15 @@ pub fn decode_reply(body: Bytes) -> Result[Reply, std.codec.DecodeError] {
 /// most that many rows, asking no page for more than are left. It returns the first unread
 /// key, or None when the range is read to its end, so a later call from that key continues
 /// where this one stopped.
-pub fn page_rows(source: String, lo: KeyBound, hi: KeyBound, page: PageLimits, limit: Option[u64],
-    exchange: scoped fn(Request) -> Result[Reply, Refusal] waits, visit: scoped fn(Row) -> Result[
-    (), Refusal] waits) -> Result[Option[Bytes], Refusal] waits {
+pub fn page_rows(
+    source: String,
+    lo: KeyBound,
+    hi: KeyBound,
+    page: PageLimits,
+    limit: Option[u64],
+    exchange: scoped fn(Request) -> Result[Reply, Refusal] waits,
+    visit: scoped fn(Row) -> Result[(), Refusal] waits,
+) -> Result[Option[Bytes], Refusal] waits {
     let mut resume: Option[Bytes] = None
     let mut left = limit
     loop forever {
@@ -176,8 +182,13 @@ pub fn page_rows(source: String, lo: KeyBound, hi: KeyBound, page: PageLimits, l
             }
             rows = order.min(rows, n)
         }
-        let request = Page(source: clone(source), lo: clone(lo), hi: clone(hi),
-            limits: PageLimits(rows: rows, byte_limit: page.byte_limit), resume: take resume)
+        let request = Page(
+            source: clone(source),
+            lo: clone(lo),
+            hi: clone(hi),
+            limits: PageLimits(rows: rows, byte_limit: page.byte_limit),
+            resume: take resume,
+        )
         match exchange(request)? {
             Paged(rows: take got, next: take next) => {
                 let read = list.len(got)

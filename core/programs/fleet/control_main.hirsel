@@ -83,15 +83,21 @@ fn reply(mut output: WriteHalf, answer: live.OperatorAnswer, c: Clock) waits {
 
 // Commits the next controller incarnation and returns it once it is durable.
 fn next_incarnation(mut db: store.Db, cell: store.Cell[u64]) -> Option[u64] waits {
-    let Ok(take ran) = store.run(mut db, None, store.copy_env(cell), fn(mut tx, input) -> Result[
-        u64, store.Error] {
-        let next = match store.cell_fetch(tx, input)? {
-            Some(n) => n + 1u64,
-            None => 1u64,
-        }
-        store.cell_set(mut tx, input, next)?
-        Ok(next)
-    }) else {
+    let Ok(
+        take ran,
+    ) = store.run(
+        mut db,
+        None,
+        store.copy_env(cell),
+        fn(mut tx, input) -> Result[u64, store.Error] {
+            let next = match store.cell_fetch(tx, input)? {
+                Some(n) => n + 1u64,
+                None => 1u64,
+            }
+            store.cell_set(mut tx, input, next)?
+            Ok(next)
+        },
+    ) else {
         return None
     }
     match take ran {
@@ -136,8 +142,8 @@ fn setting(vars: Env, name: String) -> Option[String] {
 fn bucket_settings(vars: Env, keys: Dir) -> live.BucketSettings waits {
     let mut raw: Bytes = list.new()
     let _ = std.file.read(keys, mut raw, "bucket.key")
-    while list.len(raw) != 0u64 && (raw[list.len(raw) - 1u64] == 10u8 || raw[list.len(raw) -
-        1u64] == 13u8) {
+    while list.len(raw) != 0u64
+        && (raw[list.len(raw) - 1u64] == 10u8 || raw[list.len(raw) - 1u64] == 13u8) {
         let _ = list.pop(mut raw)
     }
     let key = if list.len(raw) == 0u64 {
@@ -148,11 +154,14 @@ fn bucket_settings(vars: Env, keys: Dir) -> live.BucketSettings waits {
             Error(_) => None,
         }
     }
-    live.BucketSettings(endpoint: setting(vars, "HIRSEL_FLEET_BUCKET_ENDPOINT"),
+    live.BucketSettings(
+        endpoint: setting(vars, "HIRSEL_FLEET_BUCKET_ENDPOINT"),
         aws_region: setting(vars, "HIRSEL_FLEET_BUCKET_REGION"),
         name: setting(vars, "HIRSEL_FLEET_BUCKET_NAME"),
         prefix: setting(vars, "HIRSEL_FLEET_BUCKET_PREFIX"),
-        access: setting(vars, "HIRSEL_FLEET_BUCKET_ACCESS"), key: take key)
+        access: setting(vars, "HIRSEL_FLEET_BUCKET_ACCESS"),
+        key: take key,
+    )
 }
 
 type DnsLane: send {
@@ -214,24 +223,49 @@ fn dns_steering(encoded: String, clock: Clock) -> Option[DnsSteering] {
     let edges = edge_addresses(rows)?
     let held = runner.dns_right(runner.secret_rights(), label)?
     let api: certs.DnsApi = match take provider {
-        Cloudflare(take zone_id) => Cloudflare(
-            dns_cloudflare.Provider(zone_id: take zone_id, token: take held, ttl: 60u32)),
-        Route53(take hosted_zone, take access_key_id) => Route53(dns_route53.Provider(
+        Cloudflare(
+            take zone_id,
+        ) => Cloudflare(dns_cloudflare.Provider(
+            zone_id: take zone_id,
+            token: take held,
+            ttl: 60u32,
+        )),
+        Route53(
+            take hosted_zone,
+            take access_key_id,
+        ) => Route53(dns_route53.Provider(
             hosted_zone: take hosted_zone,
-            credentials: std.cred.from_secret(take access_key_id, take held, ""), ttl: 60u32,
-            poll_ms: 200u64)),
+            credentials: std.cred.from_secret(take access_key_id, take held, ""),
+            ttl: 60u32,
+            poll_ms: 200u64,
+        )),
     }
     let (send, inbox): (Sender[certs.DnsExchange], Receiver[certs.DnsExchange]) = channel.new(1u64)
     let Ok(take scoped_provider) = certs.address_provider(take api, zone, take send, clock) else {
         return None
     }
-    Some(DnsSteering(name: take name, provider: take scoped_provider, inbox: take inbox,
-        edges: take edges))
+    Some(DnsSteering(
+        name: take name,
+        provider: take scoped_provider,
+        inbox: take inbox,
+        edges: take edges,
+    ))
 }
 
-fn controller_schema(mut db: store.Db, mode: store.Mode) -> Result[(store.Cell[
-    fleet_kernel.roster.Roster], live.ControlTables, live.DeliveryTables, store.Table[u64, bool],
-    store.Cell[u64], store.Cell[u64]), store.Error] waits {
+fn controller_schema(
+    mut db: store.Db,
+    mode: store.Mode,
+) -> Result[
+    (
+        store.Cell[fleet_kernel.roster.Roster],
+        live.ControlTables,
+        live.DeliveryTables,
+        store.Table[u64, bool],
+        store.Cell[u64],
+        store.Cell[u64],
+    ),
+    store.Error,
+] waits {
     let mut decl = store.declare(db, mode)?
     let roster = host_links.declare(mut decl)?
     let control = live.control_declare(mut decl)?
@@ -243,17 +277,38 @@ fn controller_schema(mut db: store.Db, mode: store.Mode) -> Result[(store.Cell[
     Ok((roster, take control, take delivery, intents, epoch, beat))
 }
 
-pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args, err: Stderr,
-    vars: Env, input: Stdin, sealer_out: Stdout) -> Result[(), Exit] waits {
+pub fn main(
+    d: Dir,
+    keys: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    argv: Args,
+    err: Stderr,
+    vars: Env,
+    input: Stdin,
+    sealer_out: Stdout,
+) -> Result[(), Exit] waits {
     if args.get(argv, 0) == Some("--hold-worker-roster") {
         return hold_worker_roster(tasks, d, c, r, 1, input, sealer_out, err)
     }
     run_controller(LocalControl(d), keys, c, r, tasks, n, argv, err, vars, input, sealer_out)
 }
 
-fn run_controller(take authority: ControlStore, keys: Dir, c: Clock, r: Random, tasks: Tasks,
-    n: Net, argv: Args, err: Stderr, vars: Env, input: Stdin, sealer_out: Stdout) -> Result[(),
-    Exit] waits {
+fn run_controller(
+    take authority: ControlStore,
+    keys: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    argv: Args,
+    err: Stderr,
+    vars: Env,
+    input: Stdin,
+    sealer_out: Stdout,
+) -> Result[(), Exit] waits {
     let node = 1u64
     let Some(listen_text) = args.get(argv, 0u64) else {
         return Error(refuse(err, "control", "expected LISTEN", 64u8))
@@ -269,12 +324,20 @@ fn run_controller(take authority: ControlStore, keys: Dir, c: Clock, r: Random, 
         dns = Some(take configured)
     }
     let Some(take identity) = cli_support.read_identity(keys) else {
-        return Error(refuse(err, "control",
-            "STATE/identity needs key.der (PKCS#8 P-256) and cert.der", 66u8))
+        return Error(refuse(
+            err,
+            "control",
+            "STATE/identity needs key.der (PKCS#8 P-256) and cert.der",
+            66u8,
+        ))
     }
     let Ok(pin) = host_links.identity_pin(identity) else {
-        return Error(
-            refuse(err, "control", "STATE/identity/cert.der has no usable public key", 66u8))
+        return Error(refuse(
+            err,
+            "control",
+            "STATE/identity/cert.der has no usable public key",
+            66u8,
+        ))
     }
     let places = match controller_places(n, vars, keys) {
         Ok(take found) => take found,
@@ -286,16 +349,27 @@ fn run_controller(take authority: ControlStore, keys: Dir, c: Clock, r: Random, 
         },
     }
     let Some(take signer) = read_signer(keys, r) else {
-        return Error(refuse(err, "control",
-            "STATE/identity needs assign.der (PKCS#8 Ed25519) and its public key assign.pub", 66u8))
+        return Error(refuse(
+            err,
+            "control",
+            "STATE/identity needs assign.der (PKCS#8 Ed25519) and its public key assign.pub",
+            66u8,
+        ))
     }
     let beat_ms = match authority {
         LocalControl(_) => None,
         BucketControl(cfg) => Some(cfg.beat_ms),
     }
     let opened = match take authority {
-        LocalControl(d) => match store.open(tasks, d, c, r,
-            store.writer_opening(Directory, 2147483648u64, store.default_settings())) {
+        LocalControl(
+            d,
+        ) => match store.open(
+            tasks,
+            d,
+            c,
+            r,
+            store.writer_opening(Directory, 2147483648u64, store.default_settings()),
+        ) {
             Ok(take owner) => Ok((take owner, None)),
             Error(take reason) => Error(take reason),
         },
@@ -306,22 +380,33 @@ fn run_controller(take authority: ControlStore, keys: Dir, c: Clock, r: Random, 
     }
     let mut observer = take observed
     let mut db = take owner
-    let Ok((cell, take table, take sent, intents, epoch, beat)) = controller_schema(mut db,
-        Migrate) else {
+    let Ok(
+        (cell, take table, take sent, intents, epoch, beat),
+    ) = controller_schema(mut db, Migrate) else {
         return Error(refuse(err, "control", "cannot declare STATE/store", 74u8))
     }
     let Some(incarnation) = next_incarnation(mut db, epoch) else {
         return Error(refuse(err, "control", "cannot commit the controller incarnation", 74u8))
     }
-    let pinned = live.MaintenanceClaim(control: store.identity(db), node, incarnation,
+    let pinned = live.MaintenanceClaim(
+        control: store.identity(db),
+        node,
+        incarnation,
         writer: match observer {
-        None => None,
-        Some(_) => match store.claim_of(db) {
-            Ok(take claim) => Some(take claim),
-            Error(_) => return Error(
-                refuse(err, "control", "the controller lost its writer claim", 75)),
+            None => None,
+            Some(_) => match store.claim_of(db) {
+                Ok(take claim) => Some(take claim),
+                Error(
+                    _,
+                ) => return Error(refuse(
+                    err,
+                    "control",
+                    "the controller lost its writer claim",
+                    75,
+                )),
+            },
         },
-    })
+    )
     let Ok(take known) = host_links.load(db, cell) else {
         return Error(refuse(err, "control", "cannot read the roster", 74u8))
     }
@@ -329,18 +414,39 @@ fn run_controller(take authority: ControlStore, keys: Dir, c: Clock, r: Random, 
         return Error(refuse(err, "control", "cannot bind the Fleet transport settings", 70u8))
     }
     if fleet_kernel.roster.lookup(known, node) == None {
-        if let Error(_) = host_links.commit(mut db, cell, members, Invite(node: node, pin: pin,
-            listen: fleet_kernel.roster.listen_addr(listen), compute_egress_bps: None,
-            compute_ingress_bps: None)) {
+        if let Error(
+            _,
+        ) = host_links.commit(
+            mut db,
+            cell,
+            members,
+            Invite(
+                node: node,
+                pin: pin,
+                listen: fleet_kernel.roster.listen_addr(listen),
+                compute_egress_bps: None,
+                compute_ingress_bps: None,
+            ),
+        ) {
             return Error(refuse(err, "control", "the roster refuses this node number", 65u8))
         }
     }
     let Ok(take roster) = host_links.load(db, cell) else {
         return Error(refuse(err, "control", "cannot read the roster", 74u8))
     }
-    let Ok(take links) = host_links.open_links(c, r, node, incarnation, node, take identity,
-        take roster, host_links.transport_defaults(),
-        host_links.compute_transport_defaults()) else {
+    let Ok(
+        take links,
+    ) = host_links.open_links(
+        c,
+        r,
+        node,
+        incarnation,
+        node,
+        take identity,
+        take roster,
+        host_links.transport_defaults(),
+        host_links.compute_transport_defaults(),
+    ) else {
         return Error(refuse(err, "control", "cannot open the Fleet links", 70u8))
     }
     let mut hub = take links
@@ -349,37 +455,68 @@ fn run_controller(take authority: ControlStore, keys: Dir, c: Clock, r: Random, 
     }
     // The roster keeps one identity per node: another key or an older incarnation refuses.
     if let Error(_) = host_links.admit(mut hub, mut db, cell, own) {
-        return Error(refuse(err, "control",
-            "the roster holds this node under another identity or as revoked", 65u8))
+        return Error(refuse(
+            err,
+            "control",
+            "the roster holds this node under another identity or as revoked",
+            65u8,
+        ))
     }
-    let mut control = match live.control_start(db, node, take table,
-        fleet_kernel.move_kernel.Settings(max_outbox: None, max_history: None,
-        barrier_window_ms: None), take places, tasks, c, r) {
+    let mut control = match live.control_start(
+        db,
+        node,
+        take table,
+        fleet_kernel.move_kernel.Settings(
+            max_outbox: None,
+            max_history: None,
+            barrier_window_ms: None,
+        ),
+        take places,
+        tasks,
+        c,
+        r,
+    ) {
         Ok(take started) => take started,
         Error(NoHead) => {
-            return Error(refuse(err, "control",
-                "cannot start a client for the Fleet's bucket (fleet.bucket.*)", 69u8))
+            return Error(refuse(
+                err,
+                "control",
+                "cannot start a client for the Fleet's bucket (fleet.bucket.*)",
+                69u8,
+            ))
         },
         Error(_) => {
             return Error(refuse(err, "control", "cannot read the control table", 74u8))
         },
     }
     let _dns = if let Some(take dns_start) = take dns {
-        let DnsSteering(name: take name, provider: take provider, inbox: take inbox,
-            edges: take edges) = take dns_start
-        let Ok(take configured) = steering.attach(db, take intents, take name, take provider,
-            take edges) else {
+        let DnsSteering(
+            name: take name,
+            provider: take provider,
+            inbox: take inbox,
+            edges: take edges,
+        ) = take dns_start
+        let Ok(
+            take configured,
+        ) = steering.attach(db, take intents, take name, take provider, take edges) else {
             return Error(refuse(err, "control", "cannot read Fleet DNS withdrawal intents", 74u8))
         }
         control.dns = Some(take configured)
-        Some(task.spawn(tasks, bytes 8388608u64, DnsLane(
-            line: certs.Line(net: n, clock: c, trust: System, wait_ms: 1000u64), inbox: take inbox),
-            run_dns))
+        Some(task.spawn(
+            tasks,
+            bytes 8388608u64,
+            DnsLane(
+                line: certs.Line(net: n, clock: c, trust: System, wait_ms: 1000u64),
+                inbox: take inbox,
+            ),
+            run_dns,
+        ))
     } else {
         None
     }
-    let Ok(take opened_deliveries) = live.delivery_open(db, control.tables.removals, take sent,
-        take signer) else {
+    let Ok(
+        take opened_deliveries,
+    ) = live.delivery_open(db, control.tables.removals, take sent, take signer) else {
         return Error(refuse(err, "control", "cannot read the delivery table", 74u8))
     }
     let mut deliveries = take opened_deliveries
@@ -392,11 +529,16 @@ fn run_controller(take authority: ControlStore, keys: Dir, c: Clock, r: Random, 
         if !std.hex.decode(mut recovery, string.as_bytes(text)) || list.len(recovery) != 32 {
             return Error(refuse(err, "control", "invalid recovery recipient", 64))
         }
-        deliveries.worker_seal = Some(
-            live.WorkerSeal(recovery: take recovery, input, output: sealer_out))
+        deliveries
+            .worker_seal = Some(live.WorkerSeal(recovery: take recovery, input, output: sealer_out))
     }
-    let Ok((take udp, _)) = host.udp_bind(n, listen,
-        UdpOptions(slots: 64, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)) else {
+    let Ok(
+        (take udp, _),
+    ) = host.udp_bind(
+        n,
+        listen,
+        UdpOptions(slots: 64, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0),
+    ) else {
         return Error(refuse(err, "control", "cannot bind --listen", 75u8))
     }
     let mut socket = take udp
@@ -407,19 +549,26 @@ fn run_controller(take authority: ControlStore, keys: Dir, c: Clock, r: Random, 
     let Ok(take place_listener) = host.listen_unix(n, "fleet", "placement.sock", 16u16) else {
         return Error(refuse(err, "control", "cannot listen on STATE/placement.sock", 75u8))
     }
-    let _accepting = task.spawn(tasks, bytes 4194304u64,
+    let _accepting = task.spawn(
+        tasks,
+        bytes 4194304u64,
         Accepter(listener: take listener, placement: false, clock: c, to: channel.sender(to)),
-        accept_operators)
-    let _placements = task.spawn(tasks, bytes 4194304u64,
+        accept_operators,
+    )
+    let _placements = task.spawn(
+        tasks,
+        bytes 4194304u64,
         Accepter(listener: take place_listener, placement: true, clock: c, to: take to),
-        accept_operators)
+        accept_operators,
+    )
     let mut seen_version = store.version(store.snapshot(db))
     let mut archive_schedule = live.archive_schedule()
     let mut beat_due = host.mono_ns(c)
     let mut incoming: List[host_links.Incoming] = list.new()
     loop {
-        if let Error(_) = host_links.drive(mut hub, mut socket, c, host.mono_ns(c) + TURN_NS,
-            mut incoming) {
+        if let Error(
+            _,
+        ) = host_links.drive(mut hub, mut socket, c, host.mono_ns(c) + TURN_NS, mut incoming) {
             return Error(refuse(err, "control", "the Fleet links failed", 75u8))
         }
         if let Some(interval) = beat_ms {
@@ -428,8 +577,12 @@ fn run_controller(take authority: ControlStore, keys: Dir, c: Clock, r: Random, 
                 let v = store.version(store.snapshot(db))
                 if v == seen_version || now >= std.clock.deadline_after_ms(beat_due, interval) {
                     if next_incarnation(mut db, beat) == None {
-                        return Error(
-                            refuse(err, "control", "the controller lost its Bucket writer", 75))
+                        return Error(refuse(
+                            err,
+                            "control",
+                            "the controller lost its Bucket writer",
+                            75,
+                        ))
                     }
                 }
                 seen_version = store.version(store.snapshot(db))
@@ -443,29 +596,66 @@ fn run_controller(take authority: ControlStore, keys: Dir, c: Clock, r: Random, 
                 },
                 Message(node: from_node, incarnation: inc, data: data, ..) => {
                     if let Some(WorkerBucketRead(at)) = live.decode(data) {
-                        if let Error(_) = live.serve_worker_bucket(control, deliveries, db, mut hub,
-                            keys, from_node, inc, at) {
+                        if let Error(
+                            _,
+                        ) = live.serve_worker_bucket(
+                            control,
+                            deliveries,
+                            db,
+                            mut hub,
+                            keys,
+                            from_node,
+                            inc,
+                            at,
+                        ) {
                             return Error(refuse(err, "control", "cannot read worker grant", 74u8))
                         }
                         continue
                     }
-                    if let Error(Storage) = live.control_message(mut control, deliveries, mut db,
-                        mut hub, from_node, inc, data) {
+                    if let Error(
+                        Storage,
+                    ) = live.control_message(
+                        mut control,
+                        deliveries,
+                        mut db,
+                        mut hub,
+                        from_node,
+                        inc,
+                        data,
+                    ) {
                         return Error(refuse(err, "control", "the control table failed", 74u8))
                     }
-                    if let Error(Storage) = live.delivery_message(mut deliveries, mut control,
-                        mut db, from_node, inc, data) {
+                    if let Error(
+                        Storage,
+                    ) = live.delivery_message(
+                        mut deliveries,
+                        mut control,
+                        mut db,
+                        from_node,
+                        inc,
+                        data,
+                    ) {
                         return Error(refuse(err, "control", "the delivery table failed", 74u8))
                     }
-                    if let Error(Storage) = live.stream_message(mut deliveries, control, mut db,
-                        mut hub, from_node, inc, data) {
+                    if let Error(
+                        Storage,
+                    ) = live.stream_message(
+                        mut deliveries,
+                        control,
+                        mut db,
+                        mut hub,
+                        from_node,
+                        inc,
+                        data,
+                    ) {
                         return Error(refuse(err, "control", "the stream grant table failed", 74u8))
                     }
                 },
                 PlaceMessage(..) => (),
                 JoinDatagram(conn, raw) => {
-                    if let Error(_) = live.serve_join(mut db, mut hub, cell, deliveries, conn, raw,
-                        c) {
+                    if let Error(
+                        _,
+                    ) = live.serve_join(mut db, mut hub, cell, deliveries, conn, raw, c) {
                         return Error(refuse(err, "control", "the join transaction failed", 74u8))
                     }
                 },
@@ -501,10 +691,14 @@ fn run_controller(take authority: ControlStore, keys: Dir, c: Clock, r: Random, 
             let Request(ask: take asked, output: take output) = take req
             let mut w = take output
             let answer: live.OperatorAnswer = match asked {
-                ReadMaintenanceClaim(who, tenure) if who == node && tenure == incarnation =>
-                    current_archive_owner(mut observer, pinned),
-                CheckMaintenanceClaim(expected) if expected == pinned => current_archive_owner(
-                    mut observer, pinned),
+                ReadMaintenanceClaim(
+                    who,
+                    tenure,
+                ) if who == node
+                    && tenure == incarnation => current_archive_owner(mut observer, pinned),
+                CheckMaintenanceClaim(
+                    expected,
+                ) if expected == pinned => current_archive_owner(mut observer, pinned),
                 SelectArchiveLaunch(request) if host_links.can_configure(hub) => {
                     let claim_answer = current_archive_owner(mut observer, pinned)
                     if let MaintenanceCurrent(_) = claim_answer {
@@ -527,8 +721,10 @@ fn run_controller(take authority: ControlStore, keys: Dir, c: Clock, r: Random, 
                 return Error(refuse(err, "control", "the placement transaction failed", 74u8))
             }
             if let PlaceCommand(command) = asked {
-                let wire: platform.operator.Answer = PlacementAnswer(clone(command.request),
-                    placement_verdict(answer))
+                let wire: platform.operator.Answer = PlacementAnswer(
+                    clone(command.request),
+                    placement_verdict(answer),
+                )
                 if let Some(take body) = platform.operator.encode_answer(wire, FRAME) {
                     let _ = runner.send_frame(mut w, body, FRAME, within(c, EXCHANGE_MS))
                 }
@@ -627,37 +823,66 @@ fn dns_word(s: steering.Status) -> String {
     }
 }
 
-fn write_controller_fields(w: std.json.Writer, mut out: String, mut items: std.json.Items,
-    controller: u64, incarnation: u64) {
+fn write_controller_fields(
+    w: std.json.Writer,
+    mut out: String,
+    mut items: std.json.Items,
+    controller: u64,
+    incarnation: u64,
+) {
     std.json.field_u64(w, mut out, mut items, "controller", controller)
     std.json.field_u64(w, mut out, mut items, "controller_incarnation", incarnation)
 }
 
 fn write_node_json(w: std.json.Writer, mut out: String, depth: u64, s: live.DrainStatus) {
-    std.json.object(w, mut out, depth, scoped fn(w2, mut obj_out, mut items) {
-        std.json.field_u64(w2, mut obj_out, mut items, "node", s.node)
-        std.json.field_u64(w2, mut obj_out, mut items, "incarnation", s.incarnation)
-        std.json.field_string(w2, mut obj_out, mut items, "state", state_word(s))
-        std.json.field_string(w2, mut obj_out, mut items, "dns", dns_word(s.dns))
-        std.json.field_bool(w2, mut obj_out, mut items, "accepted", s.accepted)
-        std.json.field_bool(w2, mut obj_out, mut items, "completed", s.completed)
-        std.json.field_u64(w2, mut obj_out, mut items, "held", s.held)
-        std.json.field_u64(w2, mut obj_out, mut items, "incoming_permits", s.incoming_permits)
-        std.json.write_member(w2, mut obj_out, mut items, "places")
-        std.json.array(w2, mut obj_out, items.depth, scoped fn(w3, mut arr_out, mut place_items) {
-            for i in 0u64 .. list.len(s.places) {
-                std.json.element(w3, mut arr_out, mut place_items)
-                std.json.object(w3, mut arr_out, place_items.depth, scoped fn(w4, mut place_out,
-                    mut place_fields) {
-                    std.json.field_u64(w4, mut place_out, mut place_fields, "place",
-                        s.places[i].place)
-                    std.json.field_string(w4, mut place_out, mut place_fields, "disposition",
-                        disposition_word(s.places[i].disposition))
-                })
-            }
-        })
-        std.json.field_u64(w2, mut obj_out, mut items, "as_of_ns", s.as_of_ns)
-    })
+    std.json.object(
+        w,
+        mut out,
+        depth,
+        scoped fn(w2, mut obj_out, mut items) {
+            std.json.field_u64(w2, mut obj_out, mut items, "node", s.node)
+            std.json.field_u64(w2, mut obj_out, mut items, "incarnation", s.incarnation)
+            std.json.field_string(w2, mut obj_out, mut items, "state", state_word(s))
+            std.json.field_string(w2, mut obj_out, mut items, "dns", dns_word(s.dns))
+            std.json.field_bool(w2, mut obj_out, mut items, "accepted", s.accepted)
+            std.json.field_bool(w2, mut obj_out, mut items, "completed", s.completed)
+            std.json.field_u64(w2, mut obj_out, mut items, "held", s.held)
+            std.json.field_u64(w2, mut obj_out, mut items, "incoming_permits", s.incoming_permits)
+            std.json.write_member(w2, mut obj_out, mut items, "places")
+            std.json.array(
+                w2,
+                mut obj_out,
+                items.depth,
+                scoped fn(w3, mut arr_out, mut place_items) {
+                    for i in 0u64 .. list.len(s.places) {
+                        std.json.element(w3, mut arr_out, mut place_items)
+                        std.json.object(
+                            w3,
+                            mut arr_out,
+                            place_items.depth,
+                            scoped fn(w4, mut place_out, mut place_fields) {
+                                std.json.field_u64(
+                                    w4,
+                                    mut place_out,
+                                    mut place_fields,
+                                    "place",
+                                    s.places[i].place,
+                                )
+                                std.json.field_string(
+                                    w4,
+                                    mut place_out,
+                                    mut place_fields,
+                                    "disposition",
+                                    disposition_word(s.places[i].disposition),
+                                )
+                            },
+                        )
+                    }
+                },
+            )
+            std.json.field_u64(w2, mut obj_out, mut items, "as_of_ns", s.as_of_ns)
+        },
+    )
 }
 
 fn push_node_text(mut out: String, s: live.DrainStatus) {
@@ -679,22 +904,40 @@ fn push_node_text(mut out: String, s: live.DrainStatus) {
 fn status_text(all: List[live.DrainStatus], json: bool) -> String {
     let mut out = string.from("")
     if json {
-        std.json.write(mut out, false, scoped fn(w: std.json.Writer, mut root_out: String) {
-            std.json.object(w, mut root_out, 0u64, scoped fn(w2, mut obj_out, mut items) {
-                if list.len(all) > 0u64 {
-                    write_controller_fields(w2, mut obj_out, mut items, all[0].controller,
-                        all[0].controller_incarnation)
-                }
-                std.json.write_member(w2, mut obj_out, mut items, "nodes")
-                std.json.array(w2, mut obj_out, items.depth, scoped fn(w3, mut arr_out,
-                    mut node_items) {
-                    for i in 0u64 .. list.len(all) {
-                        std.json.element(w3, mut arr_out, mut node_items)
-                        write_node_json(w3, mut arr_out, node_items.depth, all[i])
-                    }
-                })
-            })
-        })
+        std.json.write(
+            mut out,
+            false,
+            scoped fn(w: std.json.Writer, mut root_out: String) {
+                std.json.object(
+                    w,
+                    mut root_out,
+                    0u64,
+                    scoped fn(w2, mut obj_out, mut items) {
+                        if list.len(all) > 0u64 {
+                            write_controller_fields(
+                                w2,
+                                mut obj_out,
+                                mut items,
+                                all[0].controller,
+                                all[0].controller_incarnation,
+                            )
+                        }
+                        std.json.write_member(w2, mut obj_out, mut items, "nodes")
+                        std.json.array(
+                            w2,
+                            mut obj_out,
+                            items.depth,
+                            scoped fn(w3, mut arr_out, mut node_items) {
+                                for i in 0u64 .. list.len(all) {
+                                    std.json.element(w3, mut arr_out, mut node_items)
+                                    write_node_json(w3, mut arr_out, node_items.depth, all[i])
+                                }
+                            },
+                        )
+                    },
+                )
+            },
+        )
         string.push(mut out, "\n")
         return take out
     }
@@ -716,27 +959,54 @@ fn status_text(all: List[live.DrainStatus], json: bool) -> String {
 fn drain_text(receipt: live.DrainReceipt, s: live.DrainStatus, json: bool) -> String {
     let mut out = string.from("")
     if json {
-        std.json.write(mut out, false, scoped fn(w: std.json.Writer, mut root_out: String) {
-            std.json.object(w, mut root_out, 0u64, scoped fn(w2, mut obj_out, mut items) {
-                std.json.write_member(w2, mut obj_out, mut items, "receipt")
-                std.json.object(w2, mut obj_out, items.depth, scoped fn(w3, mut rec_out,
-                    mut rec_fields) {
-                    std.json.field_u64(w3, mut rec_out, mut rec_fields, "node", receipt.node)
-                    write_controller_fields(w3, mut rec_out, mut rec_fields, receipt.controller,
-                        receipt.controller_incarnation)
-                })
-                std.json.write_member(w2, mut obj_out, mut items, "record")
-                write_node_json(w2, mut obj_out, items.depth, s)
-            })
-        })
+        std.json.write(
+            mut out,
+            false,
+            scoped fn(w: std.json.Writer, mut root_out: String) {
+                std.json.object(
+                    w,
+                    mut root_out,
+                    0u64,
+                    scoped fn(w2, mut obj_out, mut items) {
+                        std.json.write_member(w2, mut obj_out, mut items, "receipt")
+                        std.json.object(
+                            w2,
+                            mut obj_out,
+                            items.depth,
+                            scoped fn(w3, mut rec_out, mut rec_fields) {
+                                std.json.field_u64(
+                                    w3,
+                                    mut rec_out,
+                                    mut rec_fields,
+                                    "node",
+                                    receipt.node,
+                                )
+                                write_controller_fields(
+                                    w3,
+                                    mut rec_out,
+                                    mut rec_fields,
+                                    receipt.controller,
+                                    receipt.controller_incarnation,
+                                )
+                            },
+                        )
+                        std.json.write_member(w2, mut obj_out, mut items, "record")
+                        write_node_json(w2, mut obj_out, items.depth, s)
+                    },
+                )
+            },
+        )
         string.push(mut out, "\n")
         return take out
     }
-    string.push(mut out, if s.completed {
-        "drain completed"
-    } else {
-        "drain accepted"
-    })
+    string.push(
+        mut out,
+        if s.completed {
+            "drain completed"
+        } else {
+            "drain accepted"
+        },
+    )
     string.push(mut out, "  receipt controller ")
     string.push_u64(mut out, receipt.controller)
     string.push(mut out, " incarnation ")
@@ -778,8 +1048,14 @@ fn refusal(a: live.OperatorAnswer) -> String {
     take out
 }
 
-fn removal_reply(place: u64, generation: u64, phase: live.RemovalPhase, outstanding: u64,
-    streams: List[platform.operator.StreamEntry], json: bool) -> String {
+fn removal_reply(
+    place: u64,
+    generation: u64,
+    phase: live.RemovalPhase,
+    outstanding: u64,
+    streams: List[platform.operator.StreamEntry],
+    json: bool,
+) -> String {
     let name = match phase {
         Fencing => "Fencing",
         ReadyToErase => "ReadyToErase",
@@ -788,36 +1064,87 @@ fn removal_reply(place: u64, generation: u64, phase: live.RemovalPhase, outstand
     }
     let mut line = string.new()
     if json {
-        std.json.write(mut line, false, scoped fn(w: std.json.Writer, mut root_out: String) {
-            std.json.object(w, mut root_out, 0u64, scoped fn(w2, mut obj_out, mut items) {
-                std.json.field_u64(w2, mut obj_out, mut items, "place", place)
-                std.json.field_u64(w2, mut obj_out, mut items, "generation", generation)
-                std.json.field_string(w2, mut obj_out, mut items, "phase", name)
-                std.json.field_u64(w2, mut obj_out, mut items, "outstanding", outstanding)
-                std.json.field_string(w2, mut obj_out, mut items, "state", if phase == Removed {
-                    "Removed"
-                } else {
-                    "Removing"
-                })
-                std.json.write_member(w2, mut obj_out, mut items, "outstanding_streams")
-                std.json.array(w2, mut obj_out, items.depth, scoped fn(w3, mut arr, mut elements) {
-                    for entry in streams {
-                        std.json.element(w3, mut arr, mut elements)
-                        std.json.object(w3, mut arr, elements.depth, scoped fn(w4, mut item,
-                            mut fields) {
-                            std.json.field_u64(w4, mut item, mut fields, "node", entry.node)
-                            std.json.field_u64(w4, mut item, mut fields, "incarnation",
-                                entry.incarnation)
-                            std.json.field_string(w4, mut item, mut fields, "root", entry.root)
-                            std.json.field_u64(w4, mut item, mut fields, "stream_hi",
-                                entry.stream_hi)
-                            std.json.field_u64(w4, mut item, mut fields, "stream_lo",
-                                entry.stream_lo)
-                        })
-                    }
-                })
-            })
-        })
+        std.json.write(
+            mut line,
+            false,
+            scoped fn(w: std.json.Writer, mut root_out: String) {
+                std.json.object(
+                    w,
+                    mut root_out,
+                    0u64,
+                    scoped fn(w2, mut obj_out, mut items) {
+                        std.json.field_u64(w2, mut obj_out, mut items, "place", place)
+                        std.json.field_u64(w2, mut obj_out, mut items, "generation", generation)
+                        std.json.field_string(w2, mut obj_out, mut items, "phase", name)
+                        std.json.field_u64(w2, mut obj_out, mut items, "outstanding", outstanding)
+                        std.json.field_string(
+                            w2,
+                            mut obj_out,
+                            mut items,
+                            "state",
+                            if phase == Removed {
+                                "Removed"
+                            } else {
+                                "Removing"
+                            },
+                        )
+                        std.json.write_member(w2, mut obj_out, mut items, "outstanding_streams")
+                        std.json.array(
+                            w2,
+                            mut obj_out,
+                            items.depth,
+                            scoped fn(w3, mut arr, mut elements) {
+                                for entry in streams {
+                                    std.json.element(w3, mut arr, mut elements)
+                                    std.json.object(
+                                        w3,
+                                        mut arr,
+                                        elements.depth,
+                                        scoped fn(w4, mut item, mut fields) {
+                                            std.json.field_u64(
+                                                w4,
+                                                mut item,
+                                                mut fields,
+                                                "node",
+                                                entry.node,
+                                            )
+                                            std.json.field_u64(
+                                                w4,
+                                                mut item,
+                                                mut fields,
+                                                "incarnation",
+                                                entry.incarnation,
+                                            )
+                                            std.json.field_string(
+                                                w4,
+                                                mut item,
+                                                mut fields,
+                                                "root",
+                                                entry.root,
+                                            )
+                                            std.json.field_u64(
+                                                w4,
+                                                mut item,
+                                                mut fields,
+                                                "stream_hi",
+                                                entry.stream_hi,
+                                            )
+                                            std.json.field_u64(
+                                                w4,
+                                                mut item,
+                                                mut fields,
+                                                "stream_lo",
+                                                entry.stream_lo,
+                                            )
+                                        },
+                                    )
+                                }
+                            },
+                        )
+                    },
+                )
+            },
+        )
         string.push(mut line, "\n")
     } else {
         string.push(mut line, "Place ")
@@ -845,11 +1172,20 @@ fn removal_reply(place: u64, generation: u64, phase: live.RemovalPhase, outstand
     line
 }
 
-fn ask_remove(n: Net, c: Clock, place: u64, wait: bool, limit_ms: u64, json: bool, out: Stdout,
-    err: Stderr) -> Result[(), Exit] waits {
+fn ask_remove(
+    n: Net,
+    c: Clock,
+    place: u64,
+    wait: bool,
+    limit_ms: u64,
+    json: bool,
+    out: Stdout,
+    err: Stderr,
+) -> Result[(), Exit] waits {
     let started = host.mono_ns(c)
-    let mut previous: Option[(u64, live.RemovalPhase, u64, List[platform.operator.StreamEntry])] =
-        None
+    let mut previous: Option[
+        (u64, live.RemovalPhase, u64, List[platform.operator.StreamEntry]),
+    ] = None
     let outcome: Result[(), Exit] = loop {
         match exchange(n, c, RemovePlace(place)) {
             Some(RemovalRecorded(generation, phase, outstanding)) => {
@@ -862,8 +1198,12 @@ fn ask_remove(n: Net, c: Clock, place: u64, wait: bool, limit_ms: u64, json: boo
                             list.push(mut streams, take entry)
                         },
                         Some(PendingStream(None)) => break,
-                        _ => return Error(
-                            refuse(err, "remove", "cannot read outstanding streams", 75u8)),
+                        _ => return Error(refuse(
+                            err,
+                            "remove",
+                            "cannot read outstanding streams",
+                            75u8,
+                        )),
                     }
                 }
                 let current = (generation, phase, outstanding, take streams)
@@ -872,19 +1212,31 @@ fn ask_remove(n: Net, c: Clock, place: u64, wait: bool, limit_ms: u64, json: boo
                     None => true,
                 }
                 if !json && changed {
-                    let _ = stdout.write(out,
-                        removal_reply(place, generation, phase, outstanding, current.3, false))
+                    let _ = stdout.write(
+                        out,
+                        removal_reply(place, generation, phase, outstanding, current.3, false),
+                    )
                 }
                 previous = Some(take current)
                 if phase == Removed || !wait {
                     break Ok(())
                 }
             },
-            Some(HistoryUnavailable) => break Error(
-                refuse(err, "remove", "the catalog lacks complete assignment history", 1u8)),
+            Some(
+                HistoryUnavailable,
+            ) => break Error(refuse(
+                err,
+                "remove",
+                "the catalog lacks complete assignment history",
+                1u8,
+            )),
             Some(other) => break Error(refuse(err, "remove", refusal(other), 1u8)),
-            None => break Error(
-                refuse(err, "remove", "no controller answers on STATE/fleet.sock", 75u8)),
+            None => break Error(refuse(
+                err,
+                "remove",
+                "no controller answers on STATE/fleet.sock",
+                75u8,
+            )),
         }
         if limit_ms > 0 && (host.mono_ns(c) - started) / 1000000u64 >= limit_ms {
             break Error(refuse(err, "remove", "the removal is pending", 75u8))
@@ -893,15 +1245,23 @@ fn ask_remove(n: Net, c: Clock, place: u64, wait: bool, limit_ms: u64, json: boo
     }
     if json {
         if let Some((generation, phase, outstanding, streams)) = previous {
-            let _ = stdout.write(out,
-                removal_reply(place, generation, phase, outstanding, streams, true))
+            let _ = stdout.write(
+                out,
+                removal_reply(place, generation, phase, outstanding, streams, true),
+            )
         }
     }
     outcome
 }
 
-fn ask_invite(n: Net, c: Clock, argv: Args, json: bool, out: Stdout, err: Stderr) -> Result[(),
-    Exit] waits {
+fn ask_invite(
+    n: Net,
+    c: Clock,
+    argv: Args,
+    json: bool,
+    out: Stdout,
+    err: Stderr,
+) -> Result[(), Exit] waits {
     let expiry = match args.get(argv, 2u64) {
         Some(text) => match int.parse_uint(text, 10u32) {
             Ok(ms) => Some(ms),
@@ -913,12 +1273,20 @@ fn ask_invite(n: Net, c: Clock, argv: Args, json: bool, out: Stdout, err: Stderr
         Some(Invitation(token)) => {
             let mut line = string.new()
             if json {
-                std.json.write(mut line, false, scoped fn(w: std.json.Writer,
-                    mut root_out: String) {
-                    std.json.object(w, mut root_out, 0u64, scoped fn(w2, mut obj_out, mut items) {
-                        std.json.field_string(w2, mut obj_out, mut items, "token", token)
-                    })
-                })
+                std.json.write(
+                    mut line,
+                    false,
+                    scoped fn(w: std.json.Writer, mut root_out: String) {
+                        std.json.object(
+                            w,
+                            mut root_out,
+                            0u64,
+                            scoped fn(w2, mut obj_out, mut items) {
+                                std.json.field_string(w2, mut obj_out, mut items, "token", token)
+                            },
+                        )
+                    },
+                )
             } else {
                 string.push(mut line, token)
             }
@@ -933,25 +1301,53 @@ fn ask_invite(n: Net, c: Clock, argv: Args, json: bool, out: Stdout, err: Stderr
     }
 }
 
-fn write_recipients(take received: Option[live.OperatorAnswer], out: Stdout, err: Stderr) -> Result[
-    (), Exit] waits {
+fn write_recipients(
+    take received: Option[live.OperatorAnswer],
+    out: Stdout,
+    err: Stderr,
+) -> Result[(), Exit] waits {
     match received {
         Some(RecipientList(rows)) => {
             let mut line = string.new()
-            std.json.write(mut line, false, scoped fn(w: std.json.Writer, mut root_out: String) {
-                std.json.array(w, mut root_out, 0u64, scoped fn(w2, mut arr_out, mut items) {
-                    for i in 0u64 .. list.len(rows) {
-                        std.json.element(w2, mut arr_out, mut items)
-                        std.json.object(w2, mut arr_out, items.depth, scoped fn(w3, mut obj_out,
-                            mut fields) {
-                            std.json.field_u64(w3, mut obj_out, mut fields, "node", rows[i].0)
-                            let mut hex = string.new()
-                            std.hex.encode(mut hex, rows[i].1)
-                            std.json.field_string(w3, mut obj_out, mut fields, "recipient", hex)
-                        })
-                    }
-                })
-            })
+            std.json.write(
+                mut line,
+                false,
+                scoped fn(w: std.json.Writer, mut root_out: String) {
+                    std.json.array(
+                        w,
+                        mut root_out,
+                        0u64,
+                        scoped fn(w2, mut arr_out, mut items) {
+                            for i in 0u64 .. list.len(rows) {
+                                std.json.element(w2, mut arr_out, mut items)
+                                std.json.object(
+                                    w2,
+                                    mut arr_out,
+                                    items.depth,
+                                    scoped fn(w3, mut obj_out, mut fields) {
+                                        std.json.field_u64(
+                                            w3,
+                                            mut obj_out,
+                                            mut fields,
+                                            "node",
+                                            rows[i].0,
+                                        )
+                                        let mut hex = string.new()
+                                        std.hex.encode(mut hex, rows[i].1)
+                                        std.json.field_string(
+                                            w3,
+                                            mut obj_out,
+                                            mut fields,
+                                            "recipient",
+                                            hex,
+                                        )
+                                    },
+                                )
+                            }
+                        },
+                    )
+                },
+            )
             string.push(mut line, "\n")
             let _ = stdout.write(out, line)
             Ok(())
@@ -967,17 +1363,34 @@ fn write_recipients(take received: Option[live.OperatorAnswer], out: Stdout, err
 
 // The maintenance process keeps its pipe open from preflight through Catalog
 // retirement. Holding this Db also excludes a separately started controller.
-fn hold_worker_roster(tasks: Tasks, d: Dir, clock: Clock, random: Random, me: u64, input: Stdin,
-    out: Stdout, err: Stderr) -> Result[(), Exit] waits {
+fn hold_worker_roster(
+    tasks: Tasks,
+    d: Dir,
+    clock: Clock,
+    random: Random,
+    me: u64,
+    input: Stdin,
+    out: Stdout,
+    err: Stderr,
+) -> Result[(), Exit] waits {
     let mut op = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     op.settings.create = Some(false)
-    let mut db = store.open(tasks, d, clock, random, op) ?=> |_| refuse(err, "bucket",
-        "cannot lock the controller Store", 75)
-    let (roster, _, take delivery, _, _, _) = controller_schema(mut db, Open) ?=> |_| Exit(
-        status: 74)
+    let mut db = store.open(tasks, d, clock, random, op)
+        ?=> |_| refuse(err, "bucket", "cannot lock the controller Store", 75)
+    let (
+        roster,
+        _,
+        take delivery,
+        _,
+        _,
+        _,
+    ) = controller_schema(mut db, Open) ?=> |_| Exit(status: 74)
     let rows = host_links.load(db, roster) ?=> |_| Exit(status: 74)
-    write_recipients(Some(live.worker_recipients(db, rows, me, delivery.worker_recipients)), out,
-        err)?
+    write_recipients(
+        Some(live.worker_recipients(db, rows, me, delivery.worker_recipients)),
+        out,
+        err,
+    )?
     let mut byte: Bytes = list.with_capacity(1)
     let _ = stdin.read(input, mut byte, Never)
     store.close(take db) ?=> |_| Exit(status: 74)
@@ -990,8 +1403,14 @@ fn hold_worker_roster(tasks: Tasks, d: Dir, clock: Clock, random: Random, me: u6
 // prints its acceptance at once. A wait then rereads the record by its receipt, one
 // connection per read, until the record is completed, so a lost connection costs one poll
 // and a restarted controller refuses the old receipt instead of answering for it.
-pub fn ask(n: Net, c: Clock, argv: Args, out: Stdout, err: Stderr, input: Stdin) -> Result[(),
-    Exit] waits {
+pub fn ask(
+    n: Net,
+    c: Clock,
+    argv: Args,
+    out: Stdout,
+    err: Stderr,
+    input: Stdin,
+) -> Result[(), Exit] waits {
     let (Some(verb), Some(format)) = (args.get(argv, 0u64), args.get(argv, 1u64)) else {
         return Error(refuse(err, "status", "expected a Fleet operator command and a format", 64u8))
     }
@@ -1029,12 +1448,17 @@ pub fn ask(n: Net, c: Clock, argv: Args, out: Stdout, err: Stderr, input: Stdin)
     } else {
         "PLACE"
     }
-    let (Some(number), Some(mode), Some(limit_text)) = (args.get(argv, 2u64), args.get(argv, 3u64),
-        args.get(argv, 4u64)) else {
+    let (
+        Some(number),
+        Some(mode),
+        Some(limit_text),
+    ) = (args.get(argv, 2u64), args.get(argv, 3u64), args.get(argv, 4u64)) else {
         return Error(refuse(err, verb, "expected \(subject), a mode and a limit", 64u8))
     }
-    let (Ok(node), Ok(limit_ms)) = (int.parse_uint(number, 10u32), int.parse_uint(limit_text,
-        10u32)) else {
+    let (
+        Ok(node),
+        Ok(limit_ms),
+    ) = (int.parse_uint(number, 10u32), int.parse_uint(limit_text, 10u32)) else {
         return Error(refuse(err, verb, "\(subject) and the limit expect unsigned integers", 64u8))
     }
     if verb == "remove" {
@@ -1058,8 +1482,12 @@ pub fn ask(n: Net, c: Clock, argv: Args, out: Stdout, err: Stderr, input: Stdin)
     let mut misses = 0u64
     loop {
         if limit_ms > 0u64 && (host.mono_ns(c) - started) / 1000000u64 >= limit_ms {
-            return Error(refuse(err, verb,
-                "the drain is accepted and not yet completed; the same command rereads it", 75u8))
+            return Error(refuse(
+                err,
+                verb,
+                "the drain is accepted and not yet completed; the same command rereads it",
+                75u8,
+            ))
         }
         std.clock.sleep_ns(c, POLL_NS)
         match exchange(n, c, DrainRecord(receipt)) {
@@ -1074,9 +1502,12 @@ pub fn ask(n: Net, c: Clock, argv: Args, out: Stdout, err: Stderr, input: Stdin)
             None => {
                 misses += 1u64
                 if misses == POLL_MISSES {
-                    return Error(refuse(err, verb,
+                    return Error(refuse(
+                        err,
+                        verb,
                         "the controller stopped answering; the drain stays accepted, and the same command rereads it",
-                        75u8))
+                        75u8,
+                    ))
                 }
             },
         }

@@ -40,12 +40,18 @@ fn shorter[in a](x: Option[View[Element]] in a, y: Option[View[Element]] in a) -
     false
 }
 
-fn tail[in a](x: Option[View[Element]] in a, y: Option[View[Element]] in a, z: Option[View[
-    Element]] in a) -> Option[View[Element]] in a {
+fn tail[in a](
+    x: Option[View[Element]] in a,
+    y: Option[View[Element]] in a,
+    z: Option[View[Element]] in a,
+) -> Option[View[Element]] in a {
     if shorter(y, x) {
         match (x, y, z) {
-            (Some(a_node), Some(b_node), Some(c_node)) => tail(tail(next(a_node), y, z), tail(next(
-                b_node), z, x), tail(next(c_node), x, y)),
+            (
+                Some(a_node),
+                Some(b_node),
+                Some(c_node),
+            ) => tail(tail(next(a_node), y, z), tail(next(b_node), z, x), tail(next(c_node), x, y)),
             _ => None,
         }
     } else {

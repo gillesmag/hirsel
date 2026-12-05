@@ -7,36 +7,61 @@
 fn untrusted_source_admission(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = admission_case(c, rnd, None, Untrusted)
     let foreign = begin_with(mut r, request_id(41u64), source_of("Foreign=app@1/main/I"))
-    expect(errored(r, foreign, DeniedClass) && admits(r) == 0u64,
-        "untrusted: a source granting Foreign was sent to Admit")
+    expect(
+        errored(r, foreign, DeniedClass) && admits(r) == 0u64,
+        "untrusted: a source granting Foreign was sent to Admit",
+    )
     let exec = begin_with(mut r, request_id(42u64), source_of("Exec=tools.toml build"))
-    expect(errored(r, exec, DeniedClass) && admits(r) == 0u64,
-        "untrusted: a source granting Exec was sent to Admit")
+    expect(
+        errored(r, exec, DeniedClass) && admits(r) == 0u64,
+        "untrusted: a source granting Exec was sent to Admit",
+    )
     let junk = begin_with(mut r, request_id(43u64), SourceInput(list.new()))
-    expect(errored(r, junk, InvalidClass) && admits(r) == 0u64,
-        "untrusted: bytes that are no tree were not Invalid")
+    expect(
+        errored(r, junk, InvalidClass) && admits(r) == 0u64,
+        "untrusted: bytes that are no tree were not Invalid",
+    )
     let _ = begin_with(mut r, request_id(44u64), source_of("Stderr"))
     expect(admits(r) == 1u64, "untrusted: a plain source was not sent to Admit")
     let mut uncompiled: List[launcher.Event] = list.new()
-    list.push(mut uncompiled,
-        AdmissionFailed(r.a, Uncompiled("main.hirsel:1:37-41: LANG-11 found `u64`")))
+    list.push(
+        mut uncompiled,
+        AdmissionFailed(r.a, Uncompiled("main.hirsel:1:37-41: LANG-11 found `u64`")),
+    )
     feed(mut r, take uncompiled)
     let compiled: Bytes = request_id(44u64)
-    expect(phase_failed(status_of(mut r, compiled), UncompiledClass,
-        "main.hirsel:1:37-41: LANG-11 found `u64`"),
-        "untrusted: a refused compile did not fail the request Uncompiled with its diagnostics")
+    expect(
+        phase_failed(
+            status_of(mut r, compiled),
+            UncompiledClass,
+            "main.hirsel:1:37-41: LANG-11 found `u64`",
+        ),
+        "untrusted: a refused compile did not fail the request Uncompiled with its diagnostics",
+    )
     // A recording group's source is refused before any compile.
     let mut rec = rig(c, rnd, 4u64)
-    let spec = NewGroup(name: "g", tenant: "t", workdir: "g", author: Untrusted,
-        listen: "127.0.0.1:0", fronts: list.new(), store: string.new(), memory: None,
-        assembly: image(), activation: 1u64, args: list.new(),
-        record: Some(operator.Record(dir: "rec", retention_s: 60u64)))
+    let spec = NewGroup(
+        name: "g",
+        tenant: "t",
+        workdir: "g",
+        author: Untrusted,
+        listen: "127.0.0.1:0",
+        fronts: list.new(),
+        store: string.new(),
+        memory: None,
+        assembly: image(),
+        activation: 1u64,
+        args: list.new(),
+        record: Some(operator.Record(dir: "rec", retention_s: 60u64)),
+    )
     let reqs = must(add_group(mut rec.h, spec), "add_group")
     pump(mut rec, take reqs)
     op_wake(mut rec, "g")
     let recorded = begin_with(mut rec, request_id(45u64), source_of("Stderr"))
-    expect(errored(rec, recorded, DeniedClass) && admits(rec) == 0u64,
-        "untrusted: a recording group's source was sent to Admit")
+    expect(
+        errored(rec, recorded, DeniedClass) && admits(rec) == 0u64,
+        "untrusted: a recording group's source was sent to Admit",
+    )
     unplug(mut rec)
     unplug(mut r)
     Ok(())
@@ -59,16 +84,23 @@ fn gated_source_admission(c: Clock, rnd: Random) -> Result[(), ()] waits {
             gated = true
         }
     }
-    expect(admits(r) == 1u64 && gated,
-        "gate: a gated source was not sent to Admit with the gate set")
+    expect(
+        admits(r) == 1u64 && gated,
+        "gate: a gated source was not sent to Admit with the gate set",
+    )
     let mut rows: List[String] = list.new()
     list.push(mut rows, "tests::adds: failed with status 1")
     let mut red: List[launcher.Event] = list.new()
     list.push(mut red, AdmissionFailed(r.a, Red(take rows)))
     feed(mut r, take red)
-    expect(phase_failed(status_of(mut r, request_id(47u64)), RedClass,
-        "tests::adds: failed with status 1"),
-        "gate: a Red verdict did not fail the request with class Red and its tests")
+    expect(
+        phase_failed(
+            status_of(mut r, request_id(47u64)),
+            RedClass,
+            "tests::adds: failed with status 1",
+        ),
+        "gate: a Red verdict did not fail the request with class Red and its tests",
+    )
     expect(asked_of(r, 4u64) == 0u64, "gate: a Red admission was assembled")
     unplug(mut r)
     Ok(())
@@ -82,16 +114,22 @@ fn gated_source_admission(c: Clock, rnd: Random) -> Result[(), ()] waits {
 fn begin_source_limits(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = admission_case(c, rnd, None, Trusted)
     let over_manifest = begin_with(mut r, request_id(71u64), padded_manifest(1048577u64))
-    expect(errored(r, over_manifest, InvalidClass) && admits(r) == 0u64,
-        "limits: a manifest one byte over 1 MiB was not Invalid before Admit")
+    expect(
+        errored(r, over_manifest, InvalidClass) && admits(r) == 0u64,
+        "limits: a manifest one byte over 1 MiB was not Invalid before Admit",
+    )
     let at_manifest = begin_with(mut r, request_id(72u64), padded_manifest(1048576u64))
-    expect(!errored(r, at_manifest, InvalidClass) && admits(r) == 1u64,
-        "limits: a manifest exactly 1 MiB was not accepted")
+    expect(
+        !errored(r, at_manifest, InvalidClass) && admits(r) == 1u64,
+        "limits: a manifest exactly 1 MiB was not accepted",
+    )
     unplug(mut r)
     let mut r2 = admission_case(c, rnd, None, Trusted)
     let over_content = begin_with(mut r2, request_id(73u64), source_content(4194305u64))
-    expect(errored(r2, over_content, InvalidClass) && admits(r2) == 0u64,
-        "limits: files one byte over 4 MiB were not Invalid before Admit")
+    expect(
+        errored(r2, over_content, InvalidClass) && admits(r2) == 0u64,
+        "limits: files one byte over 4 MiB were not Invalid before Admit",
+    )
     let at_content = begin_with(mut r2, request_id(74u64), source_content(4194304u64))
     let (keys, done) = needed_on(r2, at_content)
     expect(!errored(r2, at_content, InvalidClass), "limits: files exactly 4 MiB were Invalid")
@@ -110,8 +148,13 @@ fn padded_manifest(n: u64) -> operator.Input {
     let mut grant = string.new()
     string.push_repeat(mut grant, "g", n - 25u64)
     list.push(mut grants, take grant)
-    let m = launcher.Manifest(package: ".", grants: take grants, dirs: list.new(),
-        required_entries: list.new(), files: list.new())
+    let m = launcher.Manifest(
+        package: ".",
+        grants: take grants,
+        dirs: list.new(),
+        required_entries: list.new(),
+        files: list.new(),
+    )
     let codec: std.codec.Codec[launcher.Manifest] = std.codec.of()
     let mut out: Bytes = list.new()
     let _ = std.codec.encode(codec, mut out, m)
@@ -138,11 +181,22 @@ fn source_of(grant: String) -> operator.Input {
 fn manifest_input(take grants: List[String], files: List[(String, Bytes)]) -> operator.Input {
     let mut named: List[launcher.ManifestFile] = list.new()
     for (path, content) in files {
-        list.push(mut named, launcher.ManifestFile(path: string.from(path),
-            digest: digest_of(content), len: list.len(content)))
+        list.push(
+            mut named,
+            launcher.ManifestFile(
+                path: string.from(path),
+                digest: digest_of(content),
+                len: list.len(content),
+            ),
+        )
     }
-    let m = launcher.Manifest(package: ".", grants: take grants, dirs: list.new(),
-        required_entries: list.new(), files: take named)
+    let m = launcher.Manifest(
+        package: ".",
+        grants: take grants,
+        dirs: list.new(),
+        required_entries: list.new(),
+        files: take named,
+    )
     let codec: std.codec.Codec[launcher.Manifest] = std.codec.of()
     let mut out: Bytes = list.new()
     let _ = std.codec.encode(codec, mut out, m)
@@ -201,21 +255,40 @@ fn upload(mut r: Rig, chunk: Bytes, end: bool) waits {
 // The rig's admitted source deploy goes through to Installed, as `prepared` drives NEW.
 fn install_admitted(mut r: Rig, old: launcher.Child) waits {
     let mut events: List[launcher.Event] = list.new()
-    list.push(mut events,
-        Admitted(r.a, image_two(), summary_of(1u64, 1u64, launcher.no_grants()), ""))
+    list.push(
+        mut events,
+        Admitted(r.a, image_two(), summary_of(1u64, 1u64, launcher.no_grants()), ""),
+    )
     feed(mut r, take events)
     assembled_new(mut r)
     let a = r.a
     helper_answers(mut r, helper_child(old, DescribeMode(a)), describe_answer())
     old_says(mut r, old, PlaceSnapshot(list.new()))
-    helper_answers(mut r, helper_child(old, PreviewMode(a, list.new())),
-        preview_answer(image_two(), release_two()))
+    helper_answers(
+        mut r,
+        helper_child(old, PreviewMode(a, list.new())),
+        preview_answer(image_two(), release_two()),
+    )
     old_says(mut r, old, PlaceExported(1u64, "export-1"))
-    helper_answers(mut r, helper_child(old, PrepareMode(a, "export-1", list.new())),
-        plan_bytes(operator.no_triggers()))
-    let go = apply(mut r, Got(Placed(clone(old), PlaceImported(image_two(),
-        runner.ImportedMigration(digest: digest_of(list.new()), changes: list.new(),
-        plan_digest: image_two())))))
+    helper_answers(
+        mut r,
+        helper_child(old, PrepareMode(a, "export-1", list.new())),
+        plan_bytes(operator.no_triggers()),
+    )
+    let go = apply(
+        mut r,
+        Got(Placed(
+            clone(old),
+            PlaceImported(
+                image_two(),
+                runner.ImportedMigration(
+                    digest: digest_of(list.new()),
+                    changes: list.new(),
+                    plan_digest: image_two(),
+                ),
+            ),
+        )),
+    )
     pump(mut r, take go)
     answer(mut r, old, CutInstalled(2u64, true))
 }
@@ -253,9 +326,13 @@ fn source_by_content(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let expires = r.now.wall_ms + 600000u64
     let first = begin_with(mut r, request_id(61u64), input)
     let (keys, done) = needed_on(r, first)
-    expect(done && list.len(keys) == 2u64 && keys[0u64] == digest_of(a_bytes) && keys[1u64] ==
-        digest_of(b_bytes),
-        "content: the first Begin was not asked for each lacking digest once, in manifest order")
+    expect(
+        done
+            && list.len(keys) == 2u64
+            && keys[0u64] == digest_of(a_bytes)
+            && keys[1u64] == digest_of(b_bytes),
+        "content: the first Begin was not asked for each lacking digest once, in manifest order",
+    )
     expect(admits(r) == 0u64, "content: the host admitted before the blobs arrived")
     let both = both_bytes(a_bytes, b_bytes)
     upload(mut r, list.slice(both, 0u64, 2u64), false)
@@ -274,15 +351,22 @@ fn source_by_content(c: Clock, rnd: Random) -> Result[(), ()] waits {
     for f in tree.files {
         list.push(mut contents, clone(f.content))
     }
-    expect(list.len(contents) == 4u64 && contents[0u64] == a_bytes && contents[1u64] == b_bytes &&
-        contents[2u64] == a_bytes && list.len(contents[3u64]) == 0u64,
-        "content: the assembled tree does not hold the received blobs at their paths")
+    expect(
+        list.len(contents) == 4u64
+            && contents[0u64] == a_bytes
+            && contents[1u64] == b_bytes
+            && contents[2u64] == a_bytes
+            && list.len(contents[3u64]) == 0u64,
+        "content: the assembled tree does not hold the received blobs at their paths",
+    )
     install_admitted(mut r, old)
     expect(is_installed(phase_on(r, first)), "content: the source deploy was not Installed")
     let second = begin_with(mut r, request_id(62u64), input)
     let (again, last_came) = needed_on(r, second)
-    expect(last_came && list.len(again) == 0u64 && admits(r) == 2u64,
-        "content: a second Begin of the unchanged tree was asked for blobs")
+    expect(
+        last_came && list.len(again) == 0u64 && admits(r) == 2u64,
+        "content: a second Begin of the unchanged tree was asked for blobs",
+    )
     unplug(mut r)
     Ok(())
 }
@@ -299,21 +383,41 @@ fn source_blob_checked(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let input = manifest_input(list.new(), files)
     let _ = begin_with(mut r, request_id(63u64), input)
     upload(mut r, bytes_of(2u64, 98u8), true)
-    expect(phase_failed(status_of(mut r, request_id(63u64)), InvalidClass,
-        "the bytes sent for a.hirsel do not match its digest") && admits(r) == 0u64,
-        "checked: a blob that does not match its digest was not Invalid")
+    expect(
+        phase_failed(
+            status_of(mut r, request_id(63u64)),
+            InvalidClass,
+            "the bytes sent for a.hirsel do not match its digest",
+        )
+            && admits(r) == 0u64,
+        "checked: a blob that does not match its digest was not Invalid",
+    )
     let _ = begin_with(mut r, request_id(64u64), input)
     upload(mut r, bytes_of(3u64, 97u8), true)
-    expect(phase_failed(status_of(mut r, request_id(64u64)), InvalidClass,
-        "a byte follows the last needed blob, a.hirsel") && admits(r) == 0u64,
-        "checked: a byte past the last blob was not Invalid")
+    expect(
+        phase_failed(
+            status_of(mut r, request_id(64u64)),
+            InvalidClass,
+            "a byte follows the last needed blob, a.hirsel",
+        )
+            && admits(r) == 0u64,
+        "checked: a byte past the last blob was not Invalid",
+    )
     let _ = begin_with(mut r, request_id(65u64), input)
     upload(mut r, bytes_of(1u64, 97u8), true)
-    expect(phase_failed(status_of(mut r, request_id(65u64)), InvalidClass,
-        "the input ended within a.hirsel") && admits(r) == 0u64,
-        "checked: a short input was not Invalid")
-    expect(list.len(blob_keys(r.h, incarnation_of(r))) == 0u64,
-        "checked: a failed request left blobs behind")
+    expect(
+        phase_failed(
+            status_of(mut r, request_id(65u64)),
+            InvalidClass,
+            "the input ended within a.hirsel",
+        )
+            && admits(r) == 0u64,
+        "checked: a short input was not Invalid",
+    )
+    expect(
+        list.len(blob_keys(r.h, incarnation_of(r))) == 0u64,
+        "checked: a failed request left blobs behind",
+    )
     unplug(mut r)
     Ok(())
 }
@@ -348,28 +452,47 @@ fn source_blobs_rooted_across_crash(c: Clock, rnd: Random) -> Result[(), ()] wai
     expect(list.len(keys) == 2u64, "crash: the second Begin was asked for a blob the set holds")
     upload(mut r, d_bytes, false)
     let mut lower = settings(Some(4u64), Some(1000u64))
-    lower.operator = Some(OperatorSettings(admission_ms: Some(1), cutover_pause_ms: None,
-        source_bytes: Some(1), manifest_bytes: Some(1), diagnostics_bytes: None, reply_bytes: None,
-        workload_page: None, event_retention: None, event_page: None))
+    lower
+        .operator = Some(OperatorSettings(
+        admission_ms: Some(1),
+        cutover_pause_ms: None,
+        source_bytes: Some(1),
+        manifest_bytes: Some(1),
+        diagnostics_bytes: None,
+        reply_bytes: None,
+        workload_page: None,
+        event_retention: None,
+        event_page: None,
+    ))
     let mut b = restart_with(take r, lower)
     b.now.wall_ms += 2
     let resumed = begin_with(mut b, pending, input)
     let (remaining, finished_need) = needed_on(b, resumed)
-    expect(finished_need && list.len(remaining) == 1 && remaining[0] == digest_of(e_bytes),
-        "crash: lowered source or time limits revoked the outstanding upload")
+    expect(
+        finished_need && list.len(remaining) == 1 && remaining[0] == digest_of(e_bytes),
+        "crash: lowered source or time limits revoked the outstanding upload",
+    )
     hang_up(mut b, resumed)
-    expect(list.len(blob_keys(b.h, inc)) == 2u64,
-        "crash: a received blob was lost or swept while its request was unfinished")
+    expect(
+        list.len(blob_keys(b.h, inc)) == 2u64,
+        "crash: a received blob was lost or swept while its request was unfinished",
+    )
     b.now.wall_ms += 600000u64 + 1u64
     let late = begin_with(mut b, pending, input)
-    expect(is_failed(phase_on(b, late), InvalidClass),
-        "crash: the request did not fail past its deadline")
+    expect(
+        is_failed(phase_on(b, late), InvalidClass),
+        "crash: the request did not fail past its deadline",
+    )
     let left = blob_keys(b.h, inc)
-    expect(list.len(left) == 1u64 && list.slice(left[0u64], 8u64, 40u64) == digest_of(a_bytes),
-        "crash: the failed request's blob outlived it, or the installed source's blob was swept")
+    expect(
+        list.len(left) == 1u64 && list.slice(left[0u64], 8u64, 40u64) == digest_of(a_bytes),
+        "crash: the failed request's blob outlived it, or the installed source's blob was swept",
+    )
     let rejected = begin_with(mut b, request_id(68), input)
-    expect(errored(b, rejected, InvalidClass),
-        "crash: a new request exceeded the lowered source limits")
+    expect(
+        errored(b, rejected, InvalidClass),
+        "crash: a new request exceeded the lowered source limits",
+    )
     unplug(mut b)
     Ok(())
 }

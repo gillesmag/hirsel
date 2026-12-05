@@ -97,8 +97,8 @@ pub type Position: codec + shareable + cross {
 }
 
 pub fn position(mut db: Db, receipt: Ticket) -> Result[Position, Error] waits {
-    if !types.same(receipt.store.hi, receipt.store.lo, db.store.hi, db.store.lo) || receipt.open !=
-        open_number(db) {
+    if !types.same(receipt.store.hi, receipt.store.lo, db.store.hi, db.store.lo)
+        || receipt.open != open_number(db) {
         return Error(Foreign)
     }
     let Journal(_, branch_id, committed_version) = receipt.mark else {

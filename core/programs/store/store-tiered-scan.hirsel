@@ -4,9 +4,15 @@ type TieredScanLeaf {
     slot: u64
 }
 
-pub fn tiered_scan_edge(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[
-    format.TieredFrame]], edge: page_layout.Slot, expected: Option[u8], low: Bytes, high: Option[
-    View[Bytes]], reverse: bool) -> Result[Option[TieredScanLeaf], types.Failure] {
+pub fn tiered_scan_edge(
+    attempt: core.Cell[TieredTouchSet],
+    visible: Map[TieredCacheKey, Arc[format.TieredFrame]],
+    edge: page_layout.Slot,
+    expected: Option[u8],
+    low: Bytes,
+    high: Option[View[Bytes]],
+    reverse: bool,
+) -> Result[Option[TieredScanLeaf], types.Failure] {
     // The scan's top edge arms its read-ahead, so a miss at any level names
     // the scan's leaves (§13.3).
     if let None = expected {
@@ -60,8 +66,13 @@ pub fn tiered_scan_edge(attempt: core.Cell[TieredTouchSet], visible: Map[TieredC
 // Siblings are hints computed after the latch, named here when the missed
 // page is a leaf whose parent the attempt holds. A miss above the leaves is
 // named by the pager when its descent reads the leaf's parent (§13.3).
-fn tiered_scan_siblings(attempt: core.Cell[TieredTouchSet], page: Arc[page_layout.Page],
-    edge: page_layout.Slot, selected: u64, reverse: bool) {
+fn tiered_scan_siblings(
+    attempt: core.Cell[TieredTouchSet],
+    page: Arc[page_layout.Page],
+    edge: page_layout.Slot,
+    selected: u64,
+    reverse: bool,
+) {
     let Some((missing, window)) = tiered_missed_page(attempt) else {
         return
     }
@@ -77,8 +88,12 @@ fn tiered_scan_siblings(attempt: core.Cell[TieredTouchSet], page: Arc[page_layou
 // The Cold leaves of a scan's window: up to `window` children of the leaf
 // parent `page` beyond slot `selected`, in the scan's direction. A list that
 // cannot be reserved is empty: a prefetch never fails the read.
-pub fn tiered_ahead_siblings(page: Arc[page_layout.Page], selected: u64, window: u64,
-    reverse: bool) -> List[format.TieredTarget] {
+pub fn tiered_ahead_siblings(
+    page: Arc[page_layout.Page],
+    selected: u64,
+    window: u64,
+    reverse: bool,
+) -> List[format.TieredTarget] {
     let n = page_layout.count(page_layout.image_of(page))
     let remaining = if reverse {
         selected
@@ -103,8 +118,12 @@ pub fn tiered_ahead_siblings(page: Arc[page_layout.Page], selected: u64, window:
     found
 }
 
-fn tiered_scan_overlay(edits: Arc[pages.ReplayOverlay], low: Bytes, high: Bytes, reverse: bool) ->
-    Option[(Bytes, pages.ReplayValue)] {
+fn tiered_scan_overlay(
+    edits: Arc[pages.ReplayOverlay],
+    low: Bytes,
+    high: Bytes,
+    reverse: bool,
+) -> Option[(Bytes, pages.ReplayValue)] {
     let mut cursor = if reverse {
         std.omap.range_reverse(edits.entries, Included(clone(low)), Excluded(clone(high)))
     } else {
@@ -122,10 +141,16 @@ fn tiered_scan_overlay(edits: Arc[pages.ReplayOverlay], low: Bytes, high: Bytes,
 
 // The closest overlay put caps the Cold search. A Cold key present in the
 // overlay is masked before its value is touched.
-pub fn tiered_scan_row(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[
-    format.TieredFrame]], edge: page_layout.Slot, collection: u32, overlay: Option[View[Arc[
-    pages.ReplayOverlay]]], low: Bytes, high: Bytes, reverse: bool) -> Result[Option[(Bytes, Arc[
-    Bytes])], types.Failure] {
+pub fn tiered_scan_row(
+    attempt: core.Cell[TieredTouchSet],
+    visible: Map[TieredCacheKey, Arc[format.TieredFrame]],
+    edge: page_layout.Slot,
+    collection: u32,
+    overlay: Option[View[Arc[pages.ReplayOverlay]]],
+    low: Bytes,
+    high: Bytes,
+    reverse: bool,
+) -> Result[Option[(Bytes, Arc[Bytes])], types.Failure] {
     let staged = if let Some(edits) = overlay {
         tiered_scan_overlay(edits, low, high, reverse)
     } else {
@@ -187,9 +212,14 @@ pub fn tiered_scan_row(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCa
     }
 }
 
-pub fn tiered_snapshot_primary(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[
-    format.TieredFrame]], tree: pages.PageTree, edge: page_layout.Slot, primary: Bytes,
-    owner: u32) -> Result[Arc[Bytes], types.Failure] {
+pub fn tiered_snapshot_primary(
+    attempt: core.Cell[TieredTouchSet],
+    visible: Map[TieredCacheKey, Arc[format.TieredFrame]],
+    tree: pages.PageTree,
+    edge: page_layout.Slot,
+    primary: Bytes,
+    owner: u32,
+) -> Result[Arc[Bytes], types.Failure] {
     if let Some(row) = tiered_replayed_row(tree, primary) {
         let ReplayPut(value) = view row.now else {
             return Error(Stale(owner))
@@ -207,8 +237,12 @@ pub fn tiered_snapshot_primary(attempt: core.Cell[TieredTouchSet], visible: Map[
     Ok(take value)
 }
 
-pub fn tiered_scan_bounds(descriptor: Bytes, collection: u32, take low: Bytes, take high: Bytes) ->
-    Result[(Bytes, Bytes), types.Failure] {
+pub fn tiered_scan_bounds(
+    descriptor: Bytes,
+    collection: u32,
+    take low: Bytes,
+    take high: Bytes,
+) -> Result[(Bytes, Bytes), types.Failure] {
     let mut start = take low
     let mut stop = take high
     if pages.collection_descriptor(descriptor).kind == LogCollection {

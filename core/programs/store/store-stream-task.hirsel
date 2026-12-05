@@ -130,9 +130,21 @@ type StreamService {
 }
 
 fn stream_service_task(take input: StreamServiceInput) -> StreamServiceEnd waits {
-    let StreamServiceInput(requests: take requests, clock, plan: take plan, dir: take dir,
-        authority_kind, holder, op_ms, control: take control, rings: take rings,
-        reports: take reports, ready: take ready, tasks, bell: take bell) = take input
+    let StreamServiceInput(
+        requests: take requests,
+        clock,
+        plan: take plan,
+        dir: take dir,
+        authority_kind,
+        holder,
+        op_ms,
+        control: take control,
+        rings: take rings,
+        reports: take reports,
+        ready: take ready,
+        tasks,
+        bell: take bell,
+    ) = take input
     let mut client = s3.attach(take requests, None)
     let slot_count: u64 = int.widen(plan.limits.max_slots)
     let rows = 2 * slot_count
@@ -160,20 +172,50 @@ fn stream_service_task(take input: StreamServiceInput) -> StreamServiceEnd waits
     let mut gc = stream_gc_new(lane.reg)
     if let Some(term) = fenced_term {
         let old_inc = lane.inc - 1
-        if let Error(problem) = stream_gc_rebuild(mut gc, mut prefixes, mut client, lane, old_inc,
-            term, now, s3.deadline_after_ms(client, op_ms)) {
+        if let Error(
+            problem,
+        ) = stream_gc_rebuild(
+            mut gc,
+            mut prefixes,
+            mut client,
+            lane,
+            old_inc,
+            term,
+            now,
+            s3.deadline_after_ms(client, op_ms),
+        ) {
             let _ = channel.send(ready, Error(clone(problem)))
             let (take returned, _) = s3.split(take client)
             return StreamServiceEnd(requests: take returned, result: Error(clone(problem)))
         }
     }
     let _ = channel.send(ready, Ok(()))
-    let mut service = StreamService(lane: take lane, client: take client, clock, plan: take plan,
-        op_ms, slots: list.new(), rings: take rings, reports: take reports, control: take control,
-        waiting: list.new(), tickets: list.new(), prefixes: take prefixes, removed: map.new(),
-        observed_rows: list.new(), active_settles: list.new(), stall_polls: list.new(),
-        next_settle_id: 1, last_reg_ns: now, tasks, bell: take bell, timer: None, poll_at: 0,
-        gc: take gc, janitor_asks: list.new())
+    let mut service = StreamService(
+        lane: take lane,
+        client: take client,
+        clock,
+        plan: take plan,
+        op_ms,
+        slots: list.new(),
+        rings: take rings,
+        reports: take reports,
+        control: take control,
+        waiting: list.new(),
+        tickets: list.new(),
+        prefixes: take prefixes,
+        removed: map.new(),
+        observed_rows: list.new(),
+        active_settles: list.new(),
+        stall_polls: list.new(),
+        next_settle_id: 1,
+        last_reg_ns: now,
+        tasks,
+        bell: take bell,
+        timer: None,
+        poll_at: 0,
+        gc: take gc,
+        janitor_asks: list.new(),
+    )
     stream_service_arm_next(mut service)
     let result = stream_service_loop(mut service)
     if let Some(take running) = replace(mut service.timer, None) {
@@ -219,8 +261,10 @@ fn stream_service_wake(mut s: StreamService) -> Result[bool, types.Failure] wait
             return Ok(true)
         }
         if s.plan.batching.max_wait_ms != 0 {
-            host.sleep_until(s.clock,
-                std.clock.deadline_after_ms(host.mono_ns(s.clock), s.plan.batching.max_wait_ms))
+            host.sleep_until(
+                s.clock,
+                std.clock.deadline_after_ms(host.mono_ns(s.clock), s.plan.batching.max_wait_ms),
+            )
             stream_drain_rings(s)
             stream_gather(mut s, mut batch)?
         }
@@ -257,24 +301,26 @@ fn stream_service_control(mut s: StreamService) -> Result[bool, types.Failure] w
                 let _ = channel.send(answers, stream_janitor_cause_holds(s, ask))
             },
             Ok(MissingPrefixes(take answers)) => {
-                let found = manifest.disk_allocation(scoped fn() -> Result[List[types.StoreKey],
-                    types.Failure] {
-                    let mut missing: List[types.StoreKey] = list.new()
-                    for pin in s.gc.pins {
-                        if string.byte_len(pin.prefix) == 0 && !map.contains(s.prefixes,
-                            pin.store) {
-                            list.push(mut missing, pin.store)
+                let found = manifest.disk_allocation(
+                    scoped fn() -> Result[List[types.StoreKey], types.Failure] {
+                        let mut missing: List[types.StoreKey] = list.new()
+                        for pin in s.gc.pins {
+                            if string.byte_len(pin.prefix) == 0
+                                && !map.contains(s.prefixes, pin.store) {
+                                list.push(mut missing, pin.store)
+                            }
                         }
-                    }
-                    Ok(take missing)
-                })
+                        Ok(take missing)
+                    },
+                )
                 let _ = channel.send(answers, take found)
             },
             Ok(ResolvePrefix(store, take prefix, take answers)) => {
                 let mut result: Result[(), types.Failure] = Ok(())
                 for pin in s.gc.pins {
-                    if pin.store == store && string.byte_len(pin.prefix) == 0 && !map.contains(
-                        s.prefixes, store) {
+                    if pin.store == store
+                        && string.byte_len(pin.prefix) == 0
+                        && !map.contains(s.prefixes, store) {
                         result = types.capacity(map.try_reserve(mut s.prefixes, 1))
                         if let Ok(()) = result {
                             map.insert(mut s.prefixes, store, string.from(prefix))
@@ -302,8 +348,10 @@ fn stream_service_control(mut s: StreamService) -> Result[bool, types.Failure] w
 // (one is the janitor's, §12.11.8). Ordinary slots refuse `Full(Pins)` once
 // active pins reach `max_pins` - 1; the reserved janitor slot uses the last
 // slot and is never refused by `max_pins` (A5).
-fn stream_new_slot(mut s: StreamService, reserved: bool) -> Result[(Client[SlotMsg], u32),
-    types.Failure] {
+fn stream_new_slot(
+    mut s: StreamService,
+    reserved: bool,
+) -> Result[(Client[SlotMsg], u32), types.Failure] {
     if !reserved {
         let pins_limit: u64 = int.widen(s.plan.limits.max_pins)
         let max_ordinary_pins = pins_limit - 1
@@ -336,8 +384,10 @@ fn stream_new_slot(mut s: StreamService, reserved: bool) -> Result[(Client[SlotM
             return Error(Full(Slots(Capacity(requested: 1, available: 0))))
         }
     }
-    let made: Result[(Client[SlotMsg], Inbox[SlotMsg]), Capacity] = conn.new(STREAM_SLOT_CHUNKS,
-        bytes s.plan.limits.slot_bytes)
+    let made: Result[
+        (Client[SlotMsg], Inbox[SlotMsg]),
+        Capacity,
+    ] = conn.new(STREAM_SLOT_CHUNKS, bytes s.plan.limits.slot_bytes)
     let (take data, take inbox) = types.capacity(take made)?
     let slot = ServiceSlot(inbox: Some(take inbox), place: None, held: None, unsent: None)
     if let Some(i) = free {
@@ -459,12 +509,15 @@ fn stream_entry_of(batch: List[BatchEntry], slot: u64) -> Option[u64] {
 // Drains every slot into `batch` while the batch has room. A frame that
 // does not fit stays held on its slot for the next batch, so a full slot
 // blocks only its own Place.
-fn stream_gather(mut s: StreamService, mut batch: List[BatchEntry]) -> Result[(),
-    types.Failure] waits {
+fn stream_gather(
+    mut s: StreamService,
+    mut batch: List[BatchEntry],
+) -> Result[(), types.Failure] waits {
     for i in 0u64 .. list.len(s.slots) {
         if let Some(place) = s.slots[i].place {
-            if stream_is_latched(s.lane) || place.fenced || stream_stalled(s.lane, place.store,
-                place.epoch) {
+            if stream_is_latched(s.lane)
+                || place.fenced
+                || stream_stalled(s.lane, place.store, place.epoch) {
                 continue
             }
         }
@@ -498,8 +551,14 @@ fn stream_gather(mut s: StreamService, mut batch: List[BatchEntry]) -> Result[()
                     }
                     let _ = map.try_reserve(mut s.prefixes, 1)
                     map.insert(mut s.prefixes, store, take place_prefix)
-                    s.slots[i].place = Some(SlotPlace(store, epoch, fenced: false, settled_from: 0,
-                        answers: take answers))
+                    s.slots[i]
+                        .place = Some(SlotPlace(
+                        store,
+                        epoch,
+                        fenced: false,
+                        settled_from: 0,
+                        answers: take answers,
+                    ))
                     let answer: journal.SlotAck = match s.lane.latched {
                         Some(cause) => SlotLatched(cause),
                         None => SlotGranted(s.lane.inc, s.lane.seq),
@@ -516,10 +575,14 @@ fn stream_gather(mut s: StreamService, mut batch: List[BatchEntry]) -> Result[()
                         s.slots[i].held = Some(SlotFrame(width, sequence, take first))
                         break
                     }
-                    let room = stream_batch_room(batch, width, match at {
-                        Some(_) => false,
-                        None => true,
-                    })
+                    let room = stream_batch_room(
+                        batch,
+                        width,
+                        match at {
+                            Some(_) => false,
+                            None => true,
+                        },
+                    )
                     if room > s.plan.batching.max_batch_bytes {
                         s.slots[i].held = Some(SlotFrame(width, sequence, take first))
                         break
@@ -528,9 +591,19 @@ fn stream_gather(mut s: StreamService, mut batch: List[BatchEntry]) -> Result[()
                         Some(found) => found,
                         None => {
                             types.capacity(list.try_reserve(mut batch, 1))?
-                            list.push(mut batch, BatchEntry(slot: i, through: 0,
-                                slice: format.BatchSlice(store: owner, epoch: fence, frames: 0,
-                                octets: list.new())))
+                            list.push(
+                                mut batch,
+                                BatchEntry(
+                                    slot: i,
+                                    through: 0,
+                                    slice: format.BatchSlice(
+                                        store: owner,
+                                        epoch: fence,
+                                        frames: 0,
+                                        octets: list.new(),
+                                    ),
+                                ),
+                            )
                             list.len(batch) - 1
                         },
                     }
@@ -554,8 +627,14 @@ fn stream_store_in(batch: List[BatchEntry], store: types.StoreKey) -> bool {
 
 // Appends one frame, receiving its remaining chunks, and seals it in its
 // slice under (X, ROLE_BATCH, batch seq) at its offset in the slice.
-fn stream_take_frame(mut s: StreamService, i: u64, mut filling: BatchEntry, width: u64,
-    sequence: u64, take first: Bytes) -> Result[(), types.Failure] waits {
+fn stream_take_frame(
+    mut s: StreamService,
+    i: u64,
+    mut filling: BatchEntry,
+    width: u64,
+    sequence: u64,
+    take first: Bytes,
+) -> Result[(), types.Failure] waits {
     let at = list.len(filling.slice.octets)
     types.capacity(list.try_reserve(mut filling.slice.octets, width + format.BINDING_BYTES))?
     list.append(mut filling.slice.octets, first)
@@ -576,8 +655,11 @@ fn stream_take_frame(mut s: StreamService, i: u64, mut filling: BatchEntry, widt
         }
     }
     let kind: u16 = int.narrow(format.read_le(filling.slice.octets, at, 2))
-    let ctx = format.DiskContext(store: filling.slice.store, role: format.ROLE_BATCH,
-        seq: s.lane.seq)
+    let ctx = format.DiskContext(
+        store: filling.slice.store,
+        role: format.ROLE_BATCH,
+        seq: s.lane.seq,
+    )
     types.capacity(format.history_seal(mut filling.slice.octets, ctx, at, kind))?
     filling.slice.frames += 1
     filling.through = sequence
@@ -585,15 +667,20 @@ fn stream_take_frame(mut s: StreamService, i: u64, mut filling: BatchEntry, widt
 }
 
 // Runs the writer cycle on `batch` and answers each Place by the ack rule.
-fn stream_service_batch(mut s: StreamService, take batch: List[BatchEntry]) -> Result[(),
-    types.Failure] waits {
+fn stream_service_batch(
+    mut s: StreamService,
+    take batch: List[BatchEntry],
+) -> Result[(), types.Failure] waits {
     let mut ordered = take batch
-    list.sort(mut ordered, scoped fn(a: BatchEntry, b: BatchEntry) -> Order {
-        match order.compare(a.slice.store.hi, b.slice.store.hi) {
-            Equal => order.compare(a.slice.store.lo, b.slice.store.lo),
-            other => other,
-        }
-    })
+    list.sort(
+        mut ordered,
+        scoped fn(a: BatchEntry, b: BatchEntry) -> Order {
+            match order.compare(a.slice.store.hi, b.slice.store.hi) {
+                Equal => order.compare(a.slice.store.lo, b.slice.store.lo),
+                other => other,
+            }
+        },
+    )
     let mut slices: List[format.BatchSlice] = list.new()
     types.capacity(list.try_reserve(mut slices, list.len(ordered)))?
     types.capacity(list.try_reserve(mut s.waiting, list.len(ordered)))?
@@ -611,13 +698,19 @@ fn stream_service_batch(mut s: StreamService, take batch: List[BatchEntry]) -> R
         match take outcome {
             Ok(take decided) => {
                 s.last_reg_ns = host.mono_ns(s.clock)
-                stream_gc_record_batch(mut s.gc, s.prefixes, batch_inc, batch_seq, slices,
-                    s.last_reg_ns)?
+                stream_gc_record_batch(
+                    mut s.gc,
+                    s.prefixes,
+                    batch_inc,
+                    batch_seq,
+                    slices,
+                    s.last_reg_ns,
+                )?
                 s.gc.batches_since_checkpoint += 1
                 stream_service_decided(mut s, decided)
                 stream_process_reg(mut s, s3.deadline_after_ms(s.client, s.op_ms))?
-                if !stream_is_latched(s.lane) && s.gc.batches_since_checkpoint >=
-                    s.plan.limits.index_every {
+                if !stream_is_latched(s.lane)
+                    && s.gc.batches_since_checkpoint >= s.plan.limits.index_every {
                     stream_gc_checkpoint(mut s, s3.deadline_after_ms(s.client, s.op_ms))?
                 }
                 return Ok(())
@@ -632,10 +725,15 @@ fn stream_service_batch(mut s: StreamService, take batch: List[BatchEntry]) -> R
                 }
             },
         }
-        host.sleep_until(s.clock,
-            std.clock.deadline_after_ms(host.mono_ns(s.clock), s.plan.limits.idle_poll_ms))
-        outcome = stream_decide_pending(mut s.lane, mut s.client,
-            s3.deadline_after_ms(s.client, s.op_ms))
+        host.sleep_until(
+            s.clock,
+            std.clock.deadline_after_ms(host.mono_ns(s.clock), s.plan.limits.idle_poll_ms),
+        )
+        outcome = stream_decide_pending(
+            mut s.lane,
+            mut s.client,
+            s3.deadline_after_ms(s.client, s.op_ms),
+        )
     }
 }
 
@@ -649,18 +747,31 @@ fn stream_service_decided(mut s: StreamService, decided: List[SliceDecision]) {
         if decided[i].acked {
             stream_answer(mut s, slot, SlotAcked(through, decided[i].seq))
         } else {
-            stream_ticket_stall(mut s, slot, decided[i].store, decided[i].epoch, decided[i].seq,
-                through)
+            stream_ticket_stall(
+                mut s,
+                slot,
+                decided[i].store,
+                decided[i].epoch,
+                decided[i].seq,
+                through,
+            )
         }
     }
 }
 
-fn stream_ticket_stall(mut s: StreamService, slot: u64, store: types.StoreKey, epoch: u64,
-    batch_seq: u64, through: u64) {
+fn stream_ticket_stall(
+    mut s: StreamService,
+    slot: u64,
+    store: types.StoreKey,
+    epoch: u64,
+    batch_seq: u64,
+    through: u64,
+) {
     for i in 0u64 .. list.len(s.tickets) {
-        if s.tickets[i].slot == slot && types.same(s.tickets[i].store.hi, s.tickets[i].store.lo,
-            store.hi, store.lo) && s.tickets[i].epoch == epoch && s.tickets[i].batch_seq ==
-            batch_seq {
+        if s.tickets[i].slot == slot
+            && types.same(s.tickets[i].store.hi, s.tickets[i].store.lo, store.hi, store.lo)
+            && s.tickets[i].epoch == epoch
+            && s.tickets[i].batch_seq == batch_seq {
             s.tickets[i].through = order.max(s.tickets[i].through, through)
             return
         }
@@ -675,8 +786,9 @@ fn stream_ticket_stall(mut s: StreamService, slot: u64, store: types.StoreKey, e
 fn stream_serving_slot(s: StreamService, store: types.StoreKey, epoch: u64) -> Option[u64] {
     for i in 0u64 .. list.len(s.slots) {
         if let Some(place) = s.slots[i].place {
-            if !place.fenced && types.same(place.store.hi, place.store.lo, store.hi, store.lo) &&
-                place.epoch == epoch {
+            if !place.fenced
+                && types.same(place.store.hi, place.store.lo, store.hi, store.lo)
+                && place.epoch == epoch {
                 return Some(i)
             }
         }

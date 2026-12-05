@@ -11,8 +11,12 @@ fn new_capture_chunk(end: u64) -> CaptureChunk {
     CaptureChunk(raw: list.new(), base: end, deadline: None, end: end)
 }
 
-fn capture_chunk_at(mut file: HostFile, path: String, mut source: CaptureChunk, at: u64) -> Result[
-    u64, types.Failure] waits {
+fn capture_chunk_at(
+    mut file: HostFile,
+    path: String,
+    mut source: CaptureChunk,
+    at: u64,
+) -> Result[u64, types.Failure] waits {
     if at >= source.base && at - source.base < list.len(source.raw) {
         return Ok(at - source.base)
     }
@@ -30,8 +34,13 @@ fn capture_chunk_at(mut file: HostFile, path: String, mut source: CaptureChunk, 
     Ok(0u64)
 }
 
-fn capture_prefix(mut file: HostFile, path: String, mut source: CaptureChunk, at: u64, size: u64) ->
-    Result[Bytes, types.Failure] waits {
+fn capture_prefix(
+    mut file: HostFile,
+    path: String,
+    mut source: CaptureChunk,
+    at: u64,
+    size: u64,
+) -> Result[Bytes, types.Failure] waits {
     if at > source.end || size > source.end - at {
         return Error(format.disk_fault(path, at, Truncated))
     }
@@ -46,22 +55,33 @@ fn capture_prefix(mut file: HostFile, path: String, mut source: CaptureChunk, at
 
 pub type CapturePayload: key = SkipPayload | KeepCommit | KeepEvents
 
-fn capture_read_frame(mut file: HostFile, path: String, mut source: CaptureChunk,
-    ctx: format.DiskContext, limits: types.LimitsRep, at: u64, keep: CapturePayload) -> Result[
-    format.JournalFrame, types.Failure] waits {
+fn capture_read_frame(
+    mut file: HostFile,
+    path: String,
+    mut source: CaptureChunk,
+    ctx: format.DiskContext,
+    limits: types.LimitsRep,
+    at: u64,
+    keep: CapturePayload,
+) -> Result[format.JournalFrame, types.Failure] waits {
     let head = capture_prefix(mut file, path, mut source, at, 16)?
     let frame = manifest.disk_read_frame_head(path, head, at)?
     if frame.size > source.end - at - 16 {
         return Error(format.disk_fault(path, at, Truncated))
     }
     let oversized = frame.kind == 0x0011 && frame.size > types.transaction_limit(limits)
-    let retained = !oversized && ((keep == KeepCommit && frame.kind == 0x0011) || (keep ==
-        KeepEvents && format.journal_event_kind(frame.kind)))
-    let mut payload = manifest.disk_read_buffer(if retained {
-        frame.size
-    } else {
-        0u64
-    })?
+    let retained = !oversized
+        && (
+            (keep == KeepCommit && frame.kind == 0x0011)
+                || (keep == KeepEvents && format.journal_event_kind(frame.kind))
+        )
+    let mut payload = manifest.disk_read_buffer(
+        if retained {
+            frame.size
+        } else {
+            0u64
+        },
+    )?
     let mut check = types.capacity(format.disk_check_start(ctx, at, head))?
     let end = at + 16 + frame.size
     let mut offset = at + 16
@@ -78,31 +98,57 @@ fn capture_read_frame(mut file: HostFile, path: String, mut source: CaptureChunk
         return Error(format.disk_fault(path, at, Checksum))
     }
     manifest.disk_check_frame_kind(path, ctx, frame.kind, frame.flags, at)?
-    Ok(format.JournalFrame(end: end, kind: frame.kind, payload: if retained {
-        Some(take payload)
-    } else {
-        None
-    }))
+    Ok(format.JournalFrame(
+        end: end,
+        kind: frame.kind,
+        payload: if retained {
+            Some(take payload)
+        } else {
+            None
+        },
+    ))
 }
 
-pub fn capture_scan_frames[S](mut file: HostFile, id: types.StoreKey, seq: u64,
-    limits: types.LimitsRep, durable_end: u64, end: u64, torn: bool, keep: CapturePayload,
-    deadline: Option[(Clock, u64)], mut state: S, consume: scoped[view] fn(mut S, String, u64, u16,
-    Bytes) -> Result[(), types.Failure] waits) -> Result[(u64, u64), types.Failure] waits {
+pub fn capture_scan_frames[S](
+    mut file: HostFile,
+    id: types.StoreKey,
+    seq: u64,
+    limits: types.LimitsRep,
+    durable_end: u64,
+    end: u64,
+    torn: bool,
+    keep: CapturePayload,
+    deadline: Option[(Clock, u64)],
+    mut state: S,
+    consume: scoped[view] fn(mut S, String, u64, u16, Bytes) -> Result[(), types.Failure] waits,
+) -> Result[(u64, u64), types.Failure] waits {
     let path = manifest.journal_path(seq, "")?
-    if durable_end < 72 || end < durable_end || manifest.disk_io(host.stat_file(mut file))?.size <
-        end {
+    if durable_end < 72
+        || end < durable_end
+        || manifest.disk_io(host.stat_file(mut file))?.size < end {
         return Error(format.disk_fault(path, end, Truncated))
     }
     let mut source = new_capture_chunk(end)
     source.deadline = deadline
-    let header = manifest.disk_read_header(path, capture_prefix(mut file, path, mut source, 0, 72)?,
-        2, Some(seq), Some(id))?
+    let header = manifest.disk_read_header(
+        path,
+        capture_prefix(mut file, path, mut source, 0, 72)?,
+        2,
+        Some(seq),
+        Some(id),
+    )?
     let mut at = 72u64
     let mut frames = 0u64
     while at < end limit end {
-        let frame = match capture_read_frame(mut file, path, mut source, header.context, limits, at,
-            keep) {
+        let frame = match capture_read_frame(
+            mut file,
+            path,
+            mut source,
+            header.context,
+            limits,
+            at,
+            keep,
+        ) {
             Ok(take good) => take good,
             Error(Corrupt(take fault)) => {
                 if torn && at >= durable_end && format.journal_torn(fault.why) {

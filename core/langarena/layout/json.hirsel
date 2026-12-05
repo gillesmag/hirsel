@@ -70,14 +70,16 @@ pub fn json_capacity_main(out: Stdout, d: Dir) -> Result[(), Exit] waits {
     if let Error(_) = std.file.read_string(d, mut input, "documents.json") {
         return Error(Exit(status: 2))
     }
-    let caught = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 0 {
-            region r {
-                let _ = std.json.parse(r, input)
+    let caught = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 0 {
+                region r {
+                    let _ = std.json.parse(r, input)
+                }
+                0
             }
-            0
-        }
-    })
+        },
+    )
     let mut refused: u64 = 0
     if let Ok(Error(causes)) = caught {
         for c in causes {

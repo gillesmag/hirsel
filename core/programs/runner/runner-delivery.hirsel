@@ -45,8 +45,10 @@ fn materialize_done(take rows: List[EncodedDone]) -> List[Done] {
     let mut result: List[Done] = list.with_capacity(list.len(rows))
     for take row in rows {
         let EncodedDone(stream: stream, p: p, raw: take raw) = take row
-        list.push(mut result, Done(stream: stream, p: p, outcome: unpack_outcome(EncodedOutcome(
-            take raw))))
+        list.push(
+            mut result,
+            Done(stream: stream, p: p, outcome: unpack_outcome(EncodedOutcome(take raw))),
+        )
     }
     take result
 }
@@ -77,14 +79,23 @@ fn materialize_outcomes(take frame: Frame, take packed: List[EncodedDone]) -> Fr
     Batch(version, by, age_ms, take groups, materialize_done(take packed), take local)
 }
 
-fn wire_encoded_answer[G: send](mut s: WireSession[G], mut completed: List[u64], drain: Option[
-    Latest[Option[DrainWindow]]], take told: DeliveryRow, mut done: List[EncodedDone],
-    mut marks: List[WireMark]) -> Result[(), u16] {
+fn wire_encoded_answer[G: send](
+    mut s: WireSession[G],
+    mut completed: List[u64],
+    drain: Option[Latest[Option[DrainWindow]]],
+    take told: DeliveryRow,
+    mut done: List[EncodedDone],
+    mut marks: List[WireMark],
+) -> Result[(), u16] {
     if wire_cut_at(drain, s.origin.clock) {
         return Ok(())
     }
-    let DeliveryRow(stream: take stream, p: p, outcome: EncodedOutcome(take raw), ..) =
-        take told else {
+    let DeliveryRow(
+        stream: take stream,
+        p: p,
+        outcome: EncodedOutcome(take raw),
+        ..,
+    ) = take told else {
         fail("runner: expected receipt bytes")
     }
     let mut at = 0u64
@@ -102,8 +113,11 @@ fn wire_encoded_answer[G: send](mut s: WireSession[G], mut completed: List[u64],
         let owed = replace(mut h.owed, list.new())
         h.queued += list.len(owed)
         for take owing in owed {
-            let WireOwed(generation: generation, reply: take backing, credit: take credit) =
-                take owing
+            let WireOwed(
+                generation: generation,
+                reply: take backing,
+                credit: take credit,
+            ) = take owing
             list.push(mut completed, generation)
             let mut reply = take backing
             if list.len(raw) + DONE_POSITION_BYTES > list.capacity(reply) {
@@ -133,8 +147,12 @@ fn encoded_done_bytes(rows: List[EncodedDone]) -> u64 {
     size
 }
 
-fn encode_delivery_frame(out: std.wsock.Outbound, frame: Frame, groups: List[OwedGroup], rows: List[
-    EncodedDone]) -> Result[Bytes, std.wsock.Error] {
+fn encode_delivery_frame(
+    out: std.wsock.Outbound,
+    frame: Frame,
+    groups: List[OwedGroup],
+    rows: List[EncodedDone],
+) -> Result[Bytes, std.wsock.Error] {
     if list.len(rows) == 0u64 {
         return encode_published_frame(out, frame, groups)
     }
@@ -143,41 +161,69 @@ fn encode_delivery_frame(out: std.wsock.Outbound, frame: Frame, groups: List[Owe
     }
     let size = BATCH_HEADER_BYTES + wire_local_done_bytes(local) + encoded_done_bytes(rows)
     let mut b: Bytes = list.new()
-    std.wsock.encode_parts(out, mut b, size, scoped fn(mut dst: Bytes) -> Result[(), u16] {
-        put_batch_prefix(mut dst, version, by, age_ms)
-        std.codec.put_u32(mut dst, 0u32)
-        std.codec.put_u32(mut dst, int.truncate(list.len(rows)))
-        for row in rows {
-            std.codec.put_u64(mut dst, row.stream.t)
-            std.codec.put_u64(mut dst, row.stream.n)
-            std.codec.put_u64(mut dst, row.p)
-            list.append(mut dst, row.raw)
-        }
-        let codec: std.codec.Codec[List[LocalDone]] = std.codec.of_list()
-        std.codec.encode(codec, mut dst, local) ?=> |_| 1011u16
-        Ok(())
-    })?
+    std.wsock.encode_parts(
+        out,
+        mut b,
+        size,
+        scoped fn(mut dst: Bytes) -> Result[(), u16] {
+            put_batch_prefix(mut dst, version, by, age_ms)
+            std.codec.put_u32(mut dst, 0u32)
+            std.codec.put_u32(mut dst, int.truncate(list.len(rows)))
+            for row in rows {
+                std.codec.put_u64(mut dst, row.stream.t)
+                std.codec.put_u64(mut dst, row.stream.n)
+                std.codec.put_u64(mut dst, row.p)
+                list.append(mut dst, row.raw)
+            }
+            let codec: std.codec.Codec[List[LocalDone]] = std.codec.of_list()
+            std.codec.encode(codec, mut dst, local) ?=> |_| 1011u16
+            Ok(())
+        },
+    )?
     Ok(take b)
 }
 
-fn call_answer(take waiter: CallWaiter, stream: Bytes, p: u64, take outcome: DeliveryOutcome,
-    replayed: bool) -> CallAnswer {
+fn call_answer(
+    take waiter: CallWaiter,
+    stream: Bytes,
+    p: u64,
+    take outcome: DeliveryOutcome,
+    replayed: bool,
+) -> CallAnswer {
     call_answer_with_expiry(take waiter, stream, p, take outcome, replayed, None)
 }
 
-fn call_answer_with_expiry(take waiter: CallWaiter, stream: Bytes, p: u64,
-    take outcome: DeliveryOutcome, replayed: bool, expires: Option[u64]) -> CallAnswer {
+fn call_answer_with_expiry(
+    take waiter: CallWaiter,
+    stream: Bytes,
+    p: u64,
+    take outcome: DeliveryOutcome,
+    replayed: bool,
+    expires: Option[u64],
+) -> CallAnswer {
     let CallWaiter(owner: owner, origin: take from) = take waiter
     match take from {
-        Wire(take credit) => CallAnswer(owner, DeliveryRow(stream: clone(stream), p: p,
-            outcome: take outcome, credit: take credit)),
+        Wire(
+            take credit,
+        ) => CallAnswer(
+            owner,
+            DeliveryRow(stream: clone(stream), p: p, outcome: take outcome, credit: take credit),
+        ),
         Hooked(take item) => {
             let (take credit, _) = box.unbox(take item)
-            CallAnswer(owner, DeliveryRow(stream: clone(stream), p, outcome: take outcome,
-                credit: take credit))
+            CallAnswer(
+                owner,
+                DeliveryRow(stream: clone(stream), p, outcome: take outcome, credit: take credit),
+            )
         },
-        Relayed(take recipient) => RelayAnswer(RelayDone(recipient: take recipient,
-            outcome: take outcome, replayed: replayed, expires: expires)),
+        Relayed(
+            take recipient,
+        ) => RelayAnswer(RelayDone(
+            recipient: take recipient,
+            outcome: take outcome,
+            replayed: replayed,
+            expires: expires,
+        )),
     }
 }
 

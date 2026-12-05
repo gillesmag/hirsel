@@ -34,25 +34,38 @@ fn invoke(r: Region, f: scoped fn(Text in r) -> u64) -> u64 {
 }
 
 fn callback(r: Region) -> u64 {
-    invoke(((r)), fn(t: Text in r) -> u64 {
-        text.len(t)
-    })
+    invoke(
+        ((r)),
+        fn(t: Text in r) -> u64 {
+            text.len(t)
+        },
+    )
 }
 
 fn checked() -> u64 {
     region r {
-        direct((r)) + indirect((r)) + callback((r)) + (match parse((r)) {
-            Error(c) => c.requested,
-            Ok(_) => 0u64
-        }) + {
-            let f = parse;
-            match f((r)) {
-                Error(c) => c.requested,
-                Ok(_) => 0u64
+        direct((r))
+            + indirect((r))
+            + callback((r))
+            + (
+                match parse((r)) {
+                    Error(c) => c.requested,
+                    Ok(_) => 0u64
+                }
+            )
+            + {
+                let f = parse;
+                match f((r)) {
+                    Error(c) => c.requested,
+                    Ok(_) => 0u64
+                }
             }
-        } + invoke((r), fn(t: Text in r) -> u64 {
-            text.len(t)
-        })
+            + invoke(
+                (r),
+                fn(t: Text in r) -> u64 {
+                    text.len(t)
+                },
+            )
     }
 }
 

@@ -20,8 +20,10 @@ fn test_la9_retire_exact_incarnation(c: Clock, rnd: Random, tasks: Tasks) -> Res
     let second = must(subject_of(r2.h, "g"), "replacement subject")
     expect(first.generation != second.generation, "replacement reused incarnation")
     let _ = decide_on(mut r2, stale, launcher.no_grants(), Approve(runner.fate.none()))
-    expect(is_failed(status_of(mut r2, stale), ConflictClass),
-        "stale decision retired the replacement")
+    expect(
+        is_failed(status_of(mut r2, stale), ConflictClass),
+        "stale decision retired the replacement",
+    )
     expect(matches_subject(r2.h, second), "replacement changed")
     let Some(RetiredPhase) = status_of(mut r2, d) else {
         fail("retirement receipt lost after reuse")
@@ -68,9 +70,20 @@ fn deleting(r: Rig) -> String {
 @test
 fn retire_delete_owed_until_done(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 3u64)
-    let spec = NewGroup(name: "g", tenant: "t", workdir: "/work/g", author: Trusted,
-        listen: "127.0.0.1:0", fronts: list.new(), store: "/stores/g", memory: None,
-        assembly: image(), activation: 1u64, args: list.new(), record: None)
+    let spec = NewGroup(
+        name: "g",
+        tenant: "t",
+        workdir: "/work/g",
+        author: Trusted,
+        listen: "127.0.0.1:0",
+        fronts: list.new(),
+        store: "/stores/g",
+        memory: None,
+        assembly: image(),
+        activation: 1u64,
+        args: list.new(),
+        record: None,
+    )
     let added = must(add_group(mut r.h, spec), "add g")
     pump(mut r, take added)
     add(mut r, "k", "t")
@@ -88,21 +101,38 @@ fn retire_delete_owed_until_done(c: Clock, rnd: Random) -> Result[(), ()] waits 
     }
     expect(matches_subject(r.h, subject), "L4: an unapproved retirement removed its group")
     let _ = decide_on(mut r, d, launcher.no_grants(), Approve(runner.fate.none()))
-    expect(owed(r) == "" && deleting(r) == "",
-        "L4: a store was owed its deletion while its child still ran")
+    expect(
+        owed(r) == "" && deleting(r) == "",
+        "L4: a store was owed its deletion while its child still ran",
+    )
     finish(mut r, serving, Code(0i32), None)
     expect(gone_row(r.h, "g") && owed(r) == "g", "L4: a drained Delete retirement owes no deletion")
     expect(deleting(r) == "g=/stores/g", "L4: the launcher was not asked for the store directory")
     let kept = must(remove(mut r.h, "k", Keep), "retire k")
     pump(mut r, take kept)
-    expect(gone_row(r.h, "k") && owed(r) == "g" && deleting(r) == "g=/stores/g",
-        "L4: a Keep retirement owes a deletion")
+    expect(
+        gone_row(r.h, "k") && owed(r) == "g" && deleting(r) == "g=/stores/g",
+        "L4: a Keep retirement owes a deletion",
+    )
     let mut again = restart(take r, 3u64)
-    expect(owed(again) == "g" && deleting(again) == "g=/stores/g",
-        "L4: a restart did not ask again for an unfinished deletion")
-    let reused = NewGroup(name: "g", tenant: "t", workdir: "g", author: Trusted,
-        listen: "127.0.0.1:0", fronts: list.new(), store: string.new(), memory: None,
-        assembly: image(), activation: 1u64, args: list.new(), record: None)
+    expect(
+        owed(again) == "g" && deleting(again) == "g=/stores/g",
+        "L4: a restart did not ask again for an unfinished deletion",
+    )
+    let reused = NewGroup(
+        name: "g",
+        tenant: "t",
+        workdir: "g",
+        author: Trusted,
+        listen: "127.0.0.1:0",
+        fronts: list.new(),
+        store: string.new(),
+        memory: None,
+        assembly: image(),
+        activation: 1u64,
+        args: list.new(),
+        record: None,
+    )
     match add_group(mut again.h, reused) {
         Error(Retiring) => (),
         _ => fail("L4: a group was added over a store still owed its deletion"),
@@ -112,8 +142,10 @@ fn retire_delete_owed_until_done(c: Clock, rnd: Random) -> Result[(), ()] waits 
     feed(mut again, take done)
     expect(owed(again) == "", "L4: the launcher's StoreDeleted did not clear the debt")
     let mut last_run = restart(take again, 3u64)
-    expect(owed(last_run) == "" && deleting(last_run) == "",
-        "L4: a finished deletion was owed again after a restart")
+    expect(
+        owed(last_run) == "" && deleting(last_run) == "",
+        "L4: a finished deletion was owed again after a restart",
+    )
     add(mut last_run, "g", "t")
     Ok(())
 }
@@ -141,25 +173,38 @@ fn retire_hub_ends_classes_first(c: Clock, rnd: Random) -> Result[(), ()] waits 
     let d = request_id(50)
     send(mut r, 50, RetireAsk(clone(d), clone(hub), KeepDisposal))
     match status_of(mut r, d) {
-        Some(AwaitDecision(x)) => expect(list.len(x.classes) == 1u64 && x.classes[0u64].param ==
-            "repos" && x.classes[0u64].children == 2u32,
-            "cascade: the decision did not state the class and its two children"),
+        Some(
+            AwaitDecision(x),
+        ) => expect(
+            list.len(x.classes) == 1u64
+                && x.classes[0u64].param == "repos"
+                && x.classes[0u64].children == 2u32,
+            "cascade: the decision did not state the class and its two children",
+        ),
         _ => fail("cascade: a Hub's retirement was not held for a decision"),
     }
-    expect(listed(r, None, 10u32) == "r-2=\(PLACE_R2),r-1=\(PLACE_R1)",
-        "cascade: a held retirement changed the class")
+    expect(
+        listed(r, None, 10u32) == "r-2=\(PLACE_R2),r-1=\(PLACE_R1)",
+        "cascade: a held retirement changed the class",
+    )
     let _ = decide_on(mut r, d, launcher.no_grants(), Approve(runner.fate.none()))
-    expect(is_gone(ensure_of(mut r, "r-3", "seed-a")) && listed(r, None, 10u32) == "refused",
-        "cascade: an ending class answered an operation")
+    expect(
+        is_gone(ensure_of(mut r, "r-3", "seed-a")) && listed(r, None, 10u32) == "refused",
+        "cascade: an ending class answered an operation",
+    )
     expect(!has_group(r, PLACE_R1), "cascade: a cold child was not removed")
-    expect(has_group(r, PLACE_R2) && has_group(r, "hub"),
-        "cascade: the Hub or a live child went before the child drained")
+    expect(
+        has_group(r, PLACE_R2) && has_group(r, "hub"),
+        "cascade: the Hub or a live child went before the child drained",
+    )
     let Some(RetiringPhase) = status_of(mut r, d) else {
         fail("cascade: the approved retirement is not retiring")
     }
     let mut again = restart(take r, 4u64)
-    expect(has_group(again, PLACE_R2) && has_group(again, "hub"),
-        "cascade: a restart ended the Hub before its child drained")
+    expect(
+        has_group(again, PLACE_R2) && has_group(again, "hub"),
+        "cascade: a restart ended the Hub before its child drained",
+    )
     finish(mut again, serving, Code(0i32), None)
     expect(!has_group(again, PLACE_R2), "cascade: the drained child's rows remain")
     expect(!has_group(again, "hub"), "cascade: the Hub did not go after its last child")
@@ -172,14 +217,21 @@ fn retire_hub_ends_classes_first(c: Clock, rnd: Random) -> Result[(), ()] waits 
     expect(is_created(ensure_of(mut s, "r-1", "seed-a"), PLACE_R1), "cascade: no child to drop")
     let marked = {
         let t = view s.h.t
-        store.run(mut s.h.db, None, store.copy_env(t), fn(mut tx, tables) -> Result[u64, Refused] {
-            end_classes(mut tx, tables, "hub", None, Dropped)
-        })
+        store.run(
+            mut s.h.db,
+            None,
+            store.copy_env(t),
+            fn(mut tx, tables) -> Result[u64, Refused] {
+                end_classes(mut tx, tables, "hub", None, Dropped)
+            },
+        )
     }
     let _ = must(decided(mut s.h, take marked), "mark the class ending")
     let mut resumed = restart(take s, 4u64)
-    expect(!has_group(resumed, PLACE_R1),
-        "cascade: a restart did not retire an ending class's child")
+    expect(
+        !has_group(resumed, PLACE_R1),
+        "cascade: a restart did not retire an ending class's child",
+    )
     expect(class_is_gone(mut resumed), "cascade: a dropped class's row stayed after its last child")
     expect(has_group(resumed, "hub"), "cascade: a dropped class took its Hub with it")
     Ok(())

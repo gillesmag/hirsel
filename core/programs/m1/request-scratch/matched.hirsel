@@ -18,8 +18,13 @@ fn header_value(s: String, hs: FixedSpan[Header], key: String) -> Option[View[St
     None
 }
 
-fn request(block: String, variant: String, number: u64, take config: Arc[Config], tx: Sender[
-    String]) -> Result[(u64, u64), m1.support.Error] {
+fn request(
+    block: String,
+    variant: String,
+    number: u64,
+    take config: Arc[Config],
+    tx: Sender[String],
+) -> Result[(u64, u64), m1.support.Error] {
     let socket_owner = m1.support.marker(tx, m1.support.name("socket#", number, ""))?
     let scratch_owner = m1.support.marker(tx, m1.support.name("scratch#", number, ""))?
     region scratch {
@@ -81,8 +86,15 @@ fn request(block: String, variant: String, number: u64, take config: Arc[Config]
     }
 }
 
-fn serve(input: String, variant: String, config: Arc[Config], tx: Sender[String], mut requests: u64,
-    mut total: u64, mut checksum: u64) -> Result[(), m1.support.Error] {
+fn serve(
+    input: String,
+    variant: String,
+    config: Arc[Config],
+    tx: Sender[String],
+    mut requests: u64,
+    mut total: u64,
+    mut checksum: u64,
+) -> Result[(), m1.support.Error] {
     let mut at: u64 = 0
     while at < string.byte_len(input) {
         let end = match string.find(input, at, "\n\n") {
@@ -105,8 +117,12 @@ fn serve(input: String, variant: String, config: Arc[Config], tx: Sender[String]
     Ok(())
 }
 
-fn run(out: Stdout, input: String, variant: String, take tx: Sender[String]) -> Result[(),
-    m1.support.Error] waits {
+fn run(
+    out: Stdout,
+    input: String,
+    variant: String,
+    take tx: Sender[String],
+) -> Result[(), m1.support.Error] waits {
     let mut routes: Map[String, String] = map.new()
     map.insert(mut routes, "/alpha", "welcome")
     map.insert(mut routes, "/beta", "ready")

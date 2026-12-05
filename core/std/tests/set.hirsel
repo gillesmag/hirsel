@@ -65,13 +65,15 @@ fn empty_iteration() -> u64 {
 // A refused insert raises Capacity before the set changes.
 // expect: run capacity_raises() = true
 fn capacity_raises() -> bool {
-    let r = isolate(fn() -> Result[u64, Capacity] {
-        let mut s: set.Set[String] = set.new()
-        bound bytes 0 {
-            let _ = set.insert(mut s, string.from("abc"))
-            set.len(s)
-        }
-    })
+    let r = isolate(
+        fn() -> Result[u64, Capacity] {
+            let mut s: set.Set[String] = set.new()
+            bound bytes 0 {
+                let _ = set.insert(mut s, string.from("abc"))
+                set.len(s)
+            }
+        },
+    )
     match caught(take r) {
         Some(c) => c.requested > 0,
         None => false,
@@ -111,15 +113,18 @@ fn caught[R](r: Result[Result[R, Causes], Capacity]) -> Option[Capacity] {
 // expect: run mixed_key_ordinals() = true
 fn mixed_key_ordinals() -> bool {
     let mut source: List[String] = list.new()
-    let input: Inline[String, 4] =["red", "blue", "red", "gold"]
+    let input: Inline[String, 4] = ["red", "blue", "red", "gold"]
     for value in input {
         list.push(mut source, string.from(value))
     }
     let mut keys = map.index_set(source)
-    if map.include_source(mut keys, 1) != 0 || map.include_owned(mut keys, string.from("red")) !=
-        1 || map.include_source(mut keys, 2) != 1 || map.include_owned(mut keys, string.from(
-        "blue")) != 0 || map.include_source(mut keys, 0) != 1 || map.include_owned(mut keys,
-        string.from("cyan")) != 2 || map.include_source(mut keys, 3) != 3 {
+    if map.include_source(mut keys, 1) != 0
+        || map.include_owned(mut keys, string.from("red")) != 1
+        || map.include_source(mut keys, 2) != 1
+        || map.include_owned(mut keys, string.from("blue")) != 0
+        || map.include_source(mut keys, 0) != 1
+        || map.include_owned(mut keys, string.from("cyan")) != 2
+        || map.include_source(mut keys, 3) != 3 {
         return false
     }
     for i in 0u64 .. 65 {
@@ -130,7 +135,7 @@ fn mixed_key_ordinals() -> bool {
         }
     }
     let mut i: u64 = 0
-    let order: Inline[String, 4] =["blue", "red", "cyan", "gold"]
+    let order: Inline[String, 4] = ["blue", "red", "cyan", "gold"]
     for expected in order {
         let Some(key) = map.key_at(keys, i) else {
             return false
@@ -140,10 +145,11 @@ fn mixed_key_ordinals() -> bool {
         }
         i += 1
     }
-    map.index_len(keys) == 69 && map.index_of(keys, "missing") == None && if let None = map.key_at(
-        keys, 69) {
-        true
-    } else {
-        false
-    }
+    map.index_len(keys) == 69
+        && map.index_of(keys, "missing") == None
+        && if let None = map.key_at(keys, 69) {
+            true
+        } else {
+            false
+        }
 }

@@ -16,8 +16,8 @@
 // expect: run named_for() = 13
 fn select(first: bool, wanted: u64) -> u64 {
     let owned = (first, string.from("aa"), string.from("bbbb"))
-    if let (true, take payload, _) | (_, _, take payload) = owned && string.byte_len(payload) ==
-        wanted {
+    if let (true, take payload, _)
+        | (_, _, take payload) = owned && string.byte_len(payload) == wanted {
         10 + string.byte_len(payload)
     } else {
         let (_, left, right) = owned
@@ -28,7 +28,7 @@ fn select(first: bool, wanted: u64) -> u64 {
 fn project(first: bool) -> u64 {
     let mut pair = (first, 3u64, 9u64)
     match pair {
-        (true, mut x, _) | (false, _, mut x) => {
+            (true, mut x, _) | (false, _, mut x) => {
             x = 7
         },
     }
@@ -55,7 +55,7 @@ fn nested(a: bool, b: bool) -> u64 {
 
 fn read(p: (bool, String, String)) -> u64 {
     match p {
-        (true, s, _) | (false, _, s) => string.byte_len(s),
+            (true, s, _) | (false, _, s) => string.byte_len(s),
     }
 }
 
@@ -67,7 +67,7 @@ fn views(first: bool) -> u64 {
 fn reorder(first: bool) -> u64 {
     let pair = (first, 3u64, 9u64)
     match pair {
-        (true, x, y) | (false, y, x) => 10 * x + y,
+            (true, x, y) | (false, y, x) => 10 * x + y,
     }
 }
 
@@ -102,7 +102,7 @@ fn owned_field(first: bool) -> u64 {
 // expect: run specialized(17) = 17
 fn generic[T](r: Result[(u64, T), u64]) -> u64 {
     match r {
-        Ok((n, _)) | Error(n) => n,
+            Ok((n, _)) | Error(n) => n,
     }
 }
 
@@ -116,6 +116,6 @@ fn specialized(n: u64) -> u64 {
 fn holder(first: bool) -> u64 {
     let b: Box[(bool, u64, u64)] = box.new((first, 3, 9))
     match b {
-        (true, n, _) | (false, _, n) => n,
+            (true, n, _) | (false, _, n) => n,
     }
 }

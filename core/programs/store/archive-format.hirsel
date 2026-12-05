@@ -72,10 +72,14 @@ pub fn archive_key(id: types.StoreKey, incarnation: Inline[u8, 16], rel: String)
     string.push_char(mut out, '/')
     let digits = string.as_bytes("0123456789abcdef")
     for byte in incarnation {
-        string.push_char(mut out, option.unwrap(char.from_u32(int.widen(digits[int.widen(byte >>
-            4)]))))
-        string.push_char(mut out, option.unwrap(char.from_u32(int.widen(digits[int.widen(byte &
-            15)]))))
+        string.push_char(
+            mut out,
+            option.unwrap(char.from_u32(int.widen(digits[int.widen(byte >> 4)]))),
+        )
+        string.push_char(
+            mut out,
+            option.unwrap(char.from_u32(int.widen(digits[int.widen(byte & 15)]))),
+        )
     }
     string.push_char(mut out, '/')
     string.push(mut out, rel)
@@ -237,12 +241,22 @@ fn put_preview_hold(mut out: Bytes, h: PreviewHoldRep) {
 
 fn read_preview_hold(raw: Bytes, at: u64) -> PreviewHoldRep {
     let child = types.StoreKey(hi: read_le(raw, at, 8), lo: read_le(raw, at + 8, 8))
-    let b = RestoreBoundary(source_kind: raw[at + 24], base_ordinal: read_le(raw, at + 25, 8),
-        base_digest: read_le(raw, at + 33, 8), unit: read_le(raw, at + 41, 8),
-        epoch: read_le(raw, at + 49, 8), unit_digest: read_le(raw, at + 57, 8),
-        frame_end: read_le(raw, at + 65, 8))
-    PreviewHoldRep(child, binding_id: read_le(raw, at + 16, 8), boundary: b,
-        until_ms: read_le(raw, at + 73, 8), stamp: read_le(raw, at + 81, 8))
+    let b = RestoreBoundary(
+        source_kind: raw[at + 24],
+        base_ordinal: read_le(raw, at + 25, 8),
+        base_digest: read_le(raw, at + 33, 8),
+        unit: read_le(raw, at + 41, 8),
+        epoch: read_le(raw, at + 49, 8),
+        unit_digest: read_le(raw, at + 57, 8),
+        frame_end: read_le(raw, at + 65, 8),
+    )
+    PreviewHoldRep(
+        child,
+        binding_id: read_le(raw, at + 16, 8),
+        boundary: b,
+        until_ms: read_le(raw, at + 73, 8),
+        stamp: read_le(raw, at + 81, 8),
+    )
 }
 
 // The signed decisions retain their Fleet wire encoding. Each residual names
@@ -285,15 +299,29 @@ pub type ArchiveHeadRep: shareable + send {
 }
 
 pub fn archive_base_summary(base: ArchiveBaseRowRep) -> ArchiveBaseRowRep {
-    ArchiveBaseRowRep(base_ordinal: base.base_ordinal, epoch: base.epoch, digest: base.digest,
-        len: base.len, first_unit: base.first_unit, main_version: base.main_version,
-        main_at: base.main_at, frontier: base.frontier, pack_continuation: false, packs: list.new())
+    ArchiveBaseRowRep(
+        base_ordinal: base.base_ordinal,
+        epoch: base.epoch,
+        digest: base.digest,
+        len: base.len,
+        first_unit: base.first_unit,
+        main_version: base.main_version,
+        main_at: base.main_at,
+        frontier: base.frontier,
+        pack_continuation: false,
+        packs: list.new(),
+    )
 }
 
 pub fn archive_cursor_same(a: ArchiveCursorRep, b: ArchiveCursorRep) -> bool {
-    a.source_kind == b.source_kind && a.ordinal == b.ordinal && a.sub == b.sub && a.gen == b.gen &&
-        a.digest == b.digest && a.len == b.len && a.main_version == b.main_version && a.main_at ==
-        b.main_at
+    a.source_kind == b.source_kind
+        && a.ordinal == b.ordinal
+        && a.sub == b.sub
+        && a.gen == b.gen
+        && a.digest == b.digest
+        && a.len == b.len
+        && a.main_version == b.main_version
+        && a.main_at == b.main_at
 }
 
 pub fn archive_index_ref_same(a: ArchiveIndexRefRep, b: ArchiveIndexRefRep) -> bool {
@@ -325,8 +353,11 @@ fn put_archive_cursor(mut out: Bytes, c: ArchiveCursorRep) {
     list.put_word_le(mut out, c.main_at)
 }
 
-fn read_archive_cursor(file: String, raw: Bytes, mut at: u64) -> Result[ArchiveCursorRep,
-    types.Failure] {
+fn read_archive_cursor(
+    file: String,
+    raw: Bytes,
+    mut at: u64,
+) -> Result[ArchiveCursorRep, types.Failure] {
     if list.len(raw) - at < ARCHIVE_CURSOR_BYTES {
         return Error(disk_fault(file, at, Truncated))
     }
@@ -334,10 +365,16 @@ fn read_archive_cursor(file: String, raw: Bytes, mut at: u64) -> Result[ArchiveC
     if source_kind != ARCHIVE_SOURCE_LOG && source_kind != ARCHIVE_SOURCE_OBJECTS {
         return Error(disk_fault(file, at, Malformed))
     }
-    let c = ArchiveCursorRep(source_kind, ordinal: read_le(raw, at + 1, 8), sub: read_le(raw, at +
-        9, 8), gen: read_le(raw, at + 17, 8), digest: read_le(raw, at + 25, 8),
-        len: read_le(raw, at + 33, 8), main_version: read_le(raw, at + 41, 8),
-        main_at: read_le(raw, at + 49, 8))
+    let c = ArchiveCursorRep(
+        source_kind,
+        ordinal: read_le(raw, at + 1, 8),
+        sub: read_le(raw, at + 9, 8),
+        gen: read_le(raw, at + 17, 8),
+        digest: read_le(raw, at + 25, 8),
+        len: read_le(raw, at + 33, 8),
+        main_version: read_le(raw, at + 41, 8),
+        main_at: read_le(raw, at + 49, 8),
+    )
     at += ARCHIVE_CURSOR_BYTES
     Ok(c)
 }
@@ -350,14 +387,21 @@ fn put_archive_frontier(mut out: Bytes, f: ArchiveFrontierRep) {
     list.put_word_le(mut out, f.first_index_ordinal)
 }
 
-fn read_archive_frontier(file: String, raw: Bytes, mut at: u64) -> Result[ArchiveFrontierRep,
-    types.Failure] {
+fn read_archive_frontier(
+    file: String,
+    raw: Bytes,
+    mut at: u64,
+) -> Result[ArchiveFrontierRep, types.Failure] {
     if list.len(raw) - at < ARCHIVE_FRONTIER_BYTES {
         return Error(disk_fault(file, at, Truncated))
     }
-    let f = ArchiveFrontierRep(next_pack: read_le(raw, at, 8), next_gen: read_le(raw, at + 8, 8),
-        next_unit: read_le(raw, at + 16, 8), next_offset: read_le(raw, at + 24, 8),
-        first_index_ordinal: read_le(raw, at + 32, 8))
+    let f = ArchiveFrontierRep(
+        next_pack: read_le(raw, at, 8),
+        next_gen: read_le(raw, at + 8, 8),
+        next_unit: read_le(raw, at + 16, 8),
+        next_offset: read_le(raw, at + 24, 8),
+        first_index_ordinal: read_le(raw, at + 32, 8),
+    )
     at += ARCHIVE_FRONTIER_BYTES
     Ok(f)
 }
@@ -371,11 +415,14 @@ fn put_archive_base_row(mut out: Bytes, row: ArchiveBaseRowRep) {
     list.put_word_le(mut out, row.main_version)
     list.put_word_le(mut out, row.main_at)
     put_archive_frontier(mut out, row.frontier)
-    list.push(mut out, if row.pack_continuation {
-        1u8
-    } else {
-        0u8
-    })
+    list.push(
+        mut out,
+        if row.pack_continuation {
+            1u8
+        } else {
+            0u8
+        },
+    )
     let count: u32 = int.narrow(list.len(row.packs))
     list.put_word_le(mut out, count)
     for p in row.packs {
@@ -386,8 +433,12 @@ fn put_archive_base_row(mut out: Bytes, row: ArchiveBaseRowRep) {
     }
 }
 
-fn read_archive_base_row(file: String, raw: Bytes, mut at: u64, allow_packs: bool) -> Result[
-    ArchiveBaseRowRep, types.Failure] {
+fn read_archive_base_row(
+    file: String,
+    raw: Bytes,
+    mut at: u64,
+    allow_packs: bool,
+) -> Result[ArchiveBaseRowRep, types.Failure] {
     if list.len(raw) - at < ARCHIVE_BASE_FIXED_BYTES {
         return Error(disk_fault(file, at, Truncated))
     }
@@ -415,27 +466,47 @@ fn read_archive_base_row(file: String, raw: Bytes, mut at: u64, allow_packs: boo
     let mut packs: List[ArchivePackRefRep] = list.new()
     types.capacity(list.try_reserve(mut packs, pack_count))?
     for _ in 0u64 .. pack_count {
-        let p = ArchivePackRefRep(seq: read_le(raw, at, 8), epoch: read_le(raw, at + 8, 8),
-            len: read_le(raw, at + 16, 8), digest: read_le(raw, at + 24, 8))
+        let p = ArchivePackRefRep(
+            seq: read_le(raw, at, 8),
+            epoch: read_le(raw, at + 8, 8),
+            len: read_le(raw, at + 16, 8),
+            digest: read_le(raw, at + 24, 8),
+        )
         at += ARCHIVE_PACK_REF_BYTES
         list.push(mut packs, p)
     }
-    Ok(ArchiveBaseRowRep(base_ordinal, epoch, digest, len, first_unit, main_version, main_at,
-        frontier, pack_continuation: cont_byte == 1, packs: take packs))
+    Ok(ArchiveBaseRowRep(
+        base_ordinal,
+        epoch,
+        digest,
+        len,
+        first_unit,
+        main_version,
+        main_at,
+        frontier,
+        pack_continuation: cont_byte == 1,
+        packs: take packs,
+    ))
 }
 
 fn put_archive_interval(mut out: Bytes, iv: ArchiveIntervalRep) {
     put_archive_base_row(mut out, archive_base_summary(iv.first_base))
     put_archive_cursor(mut out, iv.through)
-    list.push(mut out, if iv.closed_by_gap {
-        1u8
-    } else {
-        0u8
-    })
+    list.push(
+        mut out,
+        if iv.closed_by_gap {
+            1u8
+        } else {
+            0u8
+        },
+    )
 }
 
-fn read_archive_interval(file: String, raw: Bytes, mut at: u64) -> Result[ArchiveIntervalRep,
-    types.Failure] {
+fn read_archive_interval(
+    file: String,
+    raw: Bytes,
+    mut at: u64,
+) -> Result[ArchiveIntervalRep, types.Failure] {
     let first_base = read_archive_base_row(file, raw, mut at, false)?
     let through = read_archive_cursor(file, raw, mut at)?
     if list.len(raw) - at < 1 {
@@ -455,13 +526,19 @@ fn put_archive_index_ref(mut out: Bytes, r: ArchiveIndexRefRep) {
     list.put_word_le(mut out, r.digest)
 }
 
-fn read_archive_index_ref(file: String, raw: Bytes, mut at: u64) -> Result[ArchiveIndexRefRep,
-    types.Failure] {
+fn read_archive_index_ref(
+    file: String,
+    raw: Bytes,
+    mut at: u64,
+) -> Result[ArchiveIndexRefRep, types.Failure] {
     if list.len(raw) - at < 24 {
         return Error(disk_fault(file, at, Truncated))
     }
-    let r = ArchiveIndexRefRep(ordinal: read_le(raw, at, 8), len: read_le(raw, at + 8, 8),
-        digest: read_le(raw, at + 16, 8))
+    let r = ArchiveIndexRefRep(
+        ordinal: read_le(raw, at, 8),
+        len: read_le(raw, at + 8, 8),
+        digest: read_le(raw, at + 16, 8),
+    )
     at += 24
     if r.ordinal == 0 || r.len < 88 || r.len > ARCHIVE_INDEX_LIMIT {
         return Error(disk_fault(file, at - 24, Malformed))
@@ -469,16 +546,21 @@ fn read_archive_index_ref(file: String, raw: Bytes, mut at: u64) -> Result[Archi
     Ok(r)
 }
 
-fn decode_archive_envelope(file: String, expected_store: types.StoreKey, expected_role: u8,
-    expected_kind: u16, raw: Bytes) -> Result[(DiskContext, u64, u64), types.Failure] {
+fn decode_archive_envelope(
+    file: String,
+    expected_store: types.StoreKey,
+    expected_role: u8,
+    expected_kind: u16,
+    raw: Bytes,
+) -> Result[(DiskContext, u64, u64), types.Failure] {
     if list.len(raw) < 88 {
         return Error(disk_fault(file, 0, Truncated))
     }
     let stored = types.StoreKey(hi: read_le(raw, 32, 8), lo: read_le(raw, 40, 8))
     let seq = read_le(raw, 56, 8)
     let ctx = DiskContext(store: stored, role: raw[28], seq)
-    if !types.same(stored.hi, stored.lo, expected_store.hi, expected_store.lo) || raw[28] !=
-        expected_role {
+    if !types.same(stored.hi, stored.lo, expected_store.hi, expected_store.lo)
+        || raw[28] != expected_role {
         return Error(disk_fault(file, 0, Header))
     }
     let h_kind: u16 = list.word_le(raw, 0)
@@ -488,12 +570,13 @@ fn decode_archive_envelope(file: String, expected_store: types.StoreKey, expecte
     if h_kind != 0x0001 || h_flags != 1 || h_size != 56 {
         return Error(disk_fault(file, 0, Header))
     }
-    if types.capacity(disk_check(ctx, 0, list.slice(raw, 0, 16), list.slice(raw, 16, 72)))? !=
-        h_check {
+    if types.capacity(disk_check(ctx, 0, list.slice(raw, 0, 16), list.slice(raw, 16, 72)))?
+        != h_check {
         return Error(disk_fault(file, 0, Checksum))
     }
-    if list.slice(raw, 16, 24) != string.as_bytes("HIRSTORE") || read_le(raw, 30, 2) != 0 ||
-        read_le(raw, 64, 8) != 0 {
+    if list.slice(raw, 16, 24) != string.as_bytes("HIRSTORE")
+        || read_le(raw, 30, 2) != 0
+        || read_le(raw, 64, 8) != 0 {
         return Error(disk_fault(file, 0, Header))
     }
     let ver = read_le(raw, 24, 4)
@@ -513,8 +596,9 @@ fn decode_archive_envelope(file: String, expected_store: types.StoreKey, expecte
     if 88 + f_size != list.len(raw) {
         return Error(disk_fault(file, 72, Truncated))
     }
-    if types.capacity(disk_check(ctx, 72, list.slice(raw, 72, 88), list.slice(raw, 88, 88 +
-        f_size)))? != f_check {
+    if types
+        .capacity(disk_check(ctx, 72, list.slice(raw, 72, 88), list.slice(raw, 88, 88 + f_size)))?
+        != f_check {
         return Error(disk_fault(file, 72, Checksum))
     }
     Ok((ctx, 88, 88 + f_size))
@@ -529,19 +613,26 @@ pub fn encode_archive_head(head: ArchiveHeadRep) -> Result[Bytes, types.Failure]
     if hold_count > PREVIEW_HOLDS_MAX {
         return Error(Limit(Manifest))
     }
-    let est = 52 + hold_count * PREVIEW_HOLD_BYTES + ARCHIVE_CURSOR_BYTES +
-        ARCHIVE_BASE_FIXED_BYTES + 25 + iv_count * ARCHIVE_INTERVAL_SUMMARY_BYTES
+    let est = 52
+        + hold_count * PREVIEW_HOLD_BYTES
+        + ARCHIVE_CURSOR_BYTES
+        + ARCHIVE_BASE_FIXED_BYTES
+        + 25
+        + iv_count * ARCHIVE_INTERVAL_SUMMARY_BYTES
     let mut payload: Bytes = list.new()
     types.capacity(list.try_reserve(mut payload, est))?
     list.push(mut payload, head.source_kind)
     list.put_word_le(mut payload, head.binding_id)
     list.put_word_le(mut payload, head.holder_epoch)
     list.put_word_le(mut payload, head.rev)
-    list.push(mut payload, if head.open_gap {
-        1u8
-    } else {
-        0u8
-    })
+    list.push(
+        mut payload,
+        if head.open_gap {
+            1u8
+        } else {
+            0u8
+        },
+    )
     match head.through {
         Some(c) => {
             list.push(mut payload, 1u8)
@@ -595,13 +686,19 @@ pub fn encode_archive_head(head: ArchiveHeadRep) -> Result[Bytes, types.Failure]
     Ok(take out)
 }
 
-pub fn decode_archive_head(key: String, expected_store: types.StoreKey, raw: Bytes) -> Result[
-    ArchiveHeadRep, types.Failure] {
+pub fn decode_archive_head(
+    key: String,
+    expected_store: types.StoreKey,
+    raw: Bytes,
+) -> Result[ArchiveHeadRep, types.Failure] {
     if list.len(raw) > ARCHIVE_HEAD_LIMIT {
         return Error(disk_fault(key, 0, Malformed))
     }
-    let (ctx, start, end) = decode_archive_envelope(key, expected_store, ROLE_ARCHIVE_HEAD,
-        KIND_ARCHIVE_HEAD, raw)?
+    let (
+        ctx,
+        start,
+        end,
+    ) = decode_archive_envelope(key, expected_store, ROLE_ARCHIVE_HEAD, KIND_ARCHIVE_HEAD, raw)?
     let p = list.slice(raw, start, end)
     if list.len(p) < 33 {
         return Error(disk_fault(key, 72, Truncated))
@@ -689,9 +786,13 @@ pub fn decode_archive_head(key: String, expected_store: types.StoreKey, raw: Byt
     types.capacity(list.try_reserve(mut holds, hold_count))?
     for i in 0u64 .. hold_count {
         let h = read_preview_hold(p, at)
-        if h.child == ctx.store || h.binding_id == 0 || h.stamp == 0 || h.stamp > rev ||
-            h.boundary.source_kind != source_kind || h.boundary.base_ordinal == 0 ||
-            h.boundary.unit == 0 {
+        if h.child == ctx.store
+            || h.binding_id == 0
+            || h.stamp == 0
+            || h.stamp > rev
+            || h.boundary.source_kind != source_kind
+            || h.boundary.base_ordinal == 0
+            || h.boundary.unit == 0 {
             return Error(disk_fault(key, 72 + at, Malformed))
         }
         if i != 0 {
@@ -707,22 +808,39 @@ pub fn decode_archive_head(key: String, expected_store: types.StoreKey, raw: Byt
         return Error(Unsupported(int.widen(KIND_ARCHIVE_HEAD)))
     }
     let policy: std.codec.Codec[Option[ManagedProtection]] = std.codec.of()
-    let protection = std.codec.decode_at(policy, p, at) ?=> |_| disk_fault(key, start + at,
-        Malformed)
+    let protection = std.codec.decode_at(policy, p, at)
+        ?=> |_| disk_fault(key, start + at, Malformed)
     if let Some(record) = view protection {
-        if list.len(record.fleet) != 32 || list.len(record.binding) == 0 || record.installed_rev >
-            rev || (option.is_none(record.installed) != (record.installed_rev == 0)) ||
-            (record.installed_rev == 0 && list.len(record.residuals) != 0) {
+        if list.len(record.fleet) != 32
+            || list.len(record.binding) == 0
+            || record.installed_rev > rev
+            || (option.is_none(record.installed) != (record.installed_rev == 0))
+            || (record.installed_rev == 0 && list.len(record.residuals) != 0) {
             return Error(disk_fault(key, start + at, Malformed))
         }
     }
-    Ok(ArchiveHeadRep(store: ctx.store, source_kind, binding_id, holder_epoch, rev,
-        open_gap: gap_byte == 1, through, floor_base: take floor_base, index_tail,
-        intervals: take intervals, incarnation, holds: take holds, protection: take protection))
+    Ok(ArchiveHeadRep(
+        store: ctx.store,
+        source_kind,
+        binding_id,
+        holder_epoch,
+        rev,
+        open_gap: gap_byte == 1,
+        through,
+        floor_base: take floor_base,
+        index_tail,
+        intervals: take intervals,
+        incarnation,
+        holds: take holds,
+        protection: take protection,
+    ))
 }
 
-pub fn encode_archive_index(store: types.StoreKey, source_kind: u8, seg: ArchiveIndexSegmentRep) ->
-    Result[Bytes, types.Failure] {
+pub fn encode_archive_index(
+    store: types.StoreKey,
+    source_kind: u8,
+    seg: ArchiveIndexSegmentRep,
+) -> Result[Bytes, types.Failure] {
     if seg.ordinal == 0 {
         return Error(disk_fault("archive-index", 72, Malformed))
     }
@@ -764,16 +882,23 @@ pub fn encode_archive_index(store: types.StoreKey, source_kind: u8, seg: Archive
     Ok(take out)
 }
 
-pub fn decode_archive_index(key: String, expected_store: types.StoreKey,
-    expected: ArchiveIndexRefRep, raw: Bytes) -> Result[ArchiveIndexSegmentRep, types.Failure] {
+pub fn decode_archive_index(
+    key: String,
+    expected_store: types.StoreKey,
+    expected: ArchiveIndexRefRep,
+    raw: Bytes,
+) -> Result[ArchiveIndexSegmentRep, types.Failure] {
     if list.len(raw) != expected.len || list.len(raw) > ARCHIVE_INDEX_LIMIT {
         return Error(disk_fault(key, 0, Truncated))
     }
     if std.check.xxh3(raw, 0, list.len(raw)) != expected.digest {
         return Error(disk_fault(key, 0, Checksum))
     }
-    let (ctx, start, end) = decode_archive_envelope(key, expected_store, ROLE_ARCHIVE_INDEX,
-        KIND_ARCHIVE_INDEX, raw)?
+    let (
+        ctx,
+        start,
+        end,
+    ) = decode_archive_envelope(key, expected_store, ROLE_ARCHIVE_INDEX, KIND_ARCHIVE_INDEX, raw)?
     if ctx.seq != expected.ordinal {
         return Error(disk_fault(key, 0, Header))
     }
@@ -824,8 +949,12 @@ pub fn decode_archive_index(key: String, expected_store: types.StoreKey,
     if at != list.len(p) {
         return Error(disk_fault(key, 72 + at, Malformed))
     }
-    Ok(ArchiveIndexSegmentRep(ordinal, prev, bases: take bases,
-        spilled_intervals: take spilled_intervals))
+    Ok(ArchiveIndexSegmentRep(
+        ordinal,
+        prev,
+        bases: take bases,
+        spilled_intervals: take spilled_intervals,
+    ))
 }
 
 // None is a union longer than any representable hold budget.

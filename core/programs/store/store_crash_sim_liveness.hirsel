@@ -8,15 +8,34 @@ const CSIM_LIVENESS: u64 = 4
 // closes with Ok and reopens with that commit, or refuses with damage that
 // the disk's receipts show it read. A failure names the budget and the last
 // progress point.
-fn csim_liveness(tasks: Tasks, c: Clock, r: Random, take image: std.sim.fs.Fs, world_seed: u64,
-    options: OpenPlan, rows: Table[u64, Bytes], mut st: CsimState) -> Result[(), String] waits {
+fn csim_liveness(
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    take image: std.sim.fs.Fs,
+    world_seed: u64,
+    options: OpenPlan,
+    rows: Table[u64, Bytes],
+    mut st: CsimState,
+) -> Result[(), String] waits {
     st.note = string.from("liveness")
-    let (tx, rx): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(
-        CSIM_TAP)
+    let (
+        tx,
+        rx,
+    ): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(CSIM_TAP)
     st.tap = Some(take rx)
     list.clear(mut st.ev.seen)
-    let (root, server) = sim_disk_mount_tapped(tasks, c, take image, std.sim.world.plan(
-        std.prop.world_seed(world_seed, 9000)), CSIM_ROOM, Some(take tx))
+    let (
+        root,
+        server,
+    ) = sim_disk_mount_tapped(
+        tasks,
+        c,
+        take image,
+        std.sim.world.plan(std.prop.world_seed(world_seed, 9000)),
+        CSIM_ROOM,
+        Some(take tx),
+    )
     let mut l = std.sim.world.liveness(CSIM_LIVENESS)
     let opt_out = st.write_faults || st.faulted
     let key = 0u64
@@ -79,15 +98,17 @@ fn csim_liveness(tasks: Tasks, c: Clock, r: Random, take image: std.sim.fs.Fs, w
         if opt_out {
             trust_opt_out("crash-sim/fault", mut again)
         }
-        let s = snapshot_of(again, main_branch(again)) ?=> |_| csim_fail(st,
-            "liveness: snapshot_of refused main")
+        let s = snapshot_of(again, main_branch(again))
+            ?=> |_| csim_fail(st, "liveness: snapshot_of refused main")
         let found = csim_read(again, rows, s)
         csim_drain(mut st)
         match found {
             Ok(rows_now) => match map.get(rows_now, key) {
                 Some(got) if got == edit => (),
-                _ => return Error(csim_fail(st,
-                    "liveness: a commit made durable and closed with Ok is missing after reopen")),
+                _ => return Error(csim_fail(
+                    st,
+                    "liveness: a commit made durable and closed with Ok is missing after reopen",
+                )),
             },
             Error(Unreadable(e)) if csim_damage_excused(st.ev, e) => (),
             Error(_) => return Error(csim_fail(st, "liveness: main is unreadable after reopen")),
@@ -105,8 +126,10 @@ fn csim_liveness(tasks: Tasks, c: Clock, r: Random, take image: std.sim.fs.Fs, w
     csim_drain(mut st)
     st.tap = None
     if std.sim.fs.receipts_dropped(calm) != 0 {
-        return Error(csim_fail(st,
-            "unresolved: the disk's receipt tap overflowed, so the fault evidence is incomplete"))
+        return Error(csim_fail(
+            st,
+            "unresolved: the disk's receipt tap overflowed, so the fault evidence is incomplete",
+        ))
     }
     Ok(())
 }

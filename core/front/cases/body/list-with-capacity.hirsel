@@ -22,10 +22,12 @@ fn exact(n: u64) -> u64 {
 }
 
 fn overflow() -> u64 {
-    let r = isolate(fn() -> Result[u64, Capacity] {
-        let xs: List[u64] = make(18446744073709551615u64)
-        Ok(list.capacity(xs))
-    })
+    let r = isolate(
+        fn() -> Result[u64, Capacity] {
+            let xs: List[u64] = make(18446744073709551615u64)
+            Ok(list.capacity(xs))
+        },
+    )
     match caught(take r) {
         Some(e) => e.requested,
         None => 0
@@ -44,12 +46,14 @@ fn padding() -> u64 {
 }
 
 fn short_limit() -> u64 {
-    let r = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 31 {
-            let xs: List[Padded] = make(3)
-            list.capacity(xs)
-        }
-    })
+    let r = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 31 {
+                let xs: List[Padded] = make(3)
+                list.capacity(xs)
+            }
+        },
+    )
     match caught(take r) {
         Some(e) => e.requested * 100 + e.available,
         None => 0
@@ -92,12 +96,14 @@ fn caught[R](r: Result[Result[R, Causes], Capacity]) -> Option[Capacity] {
 // need round8(3 * (1 + 8)) = 32 bytes, even though their native stride is 16.
 // expect: run literal_refusal() = 3231 used 32
 fn literal_refusal() -> u64 {
-    let r = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 31 {
-            let xs: List[Padded] =[Padded(a: 2, b: 7); 3]
-            xs[2].b
-        }
-    })
+    let r = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 31 {
+                let xs: List[Padded] = [Padded(a: 2, b: 7); 3]
+                xs[2].b
+            }
+        },
+    )
     match caught(take r) {
         Some(e) => e.requested * 100 + e.available,
         None => 0
@@ -116,11 +122,13 @@ fn later_argument() -> u64 {
 }
 
 fn argument_refusal() -> u64 {
-    let r = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 23 {
-            observe([1, 2, 3], later_argument())
-        }
-    })
+    let r = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 23 {
+                observe([1, 2, 3], later_argument())
+            }
+        },
+    )
     match caught(take r) {
         Some(e) => e.requested * 100 + e.available,
         None => 0
@@ -130,11 +138,14 @@ fn argument_refusal() -> u64 {
 // Returning from an element must clean the first list's completed prefix
 // without dropping the list that takes its place in the caller's result.
 fn choose_list(stop: bool) -> List[Bytes] {
-    [b"old", if stop {
-        return[b"ok"]
-    } else {
-        b"end"
-    }]
+    [
+        b"old",
+        if stop {
+            return [b"ok"]
+        } else {
+            b"end"
+        },
+    ]
 }
 
 // Losing the expected type in a tuple field or open call builds Inline.
@@ -155,18 +166,26 @@ fn empty_literal() -> List[u64] noalloc {
 
 fn literal_values() -> bool {
     let mut n: u64 = 3
-    let table: List[(String, List[u64])] =[("row",[tick(mut n), tick(mut n)]), ("repeat",[tick(
-        mut n); 3])]
+    let table: List[
+        (String, List[u64]),
+    ] = [("row", [tick(mut n), tick(mut n)]), ("repeat", [tick(mut n); 3])]
     let empty = bound bytes 0 {
         let xs = empty_literal()
-        let ys: List[u64] =[tick(mut n); 0]
+        let ys: List[u64] = [tick(mut n); 0]
         list.capacity(xs) == 0 && list.capacity(ys) == 0
     }
     let early = choose_list(true)
     let complete = choose_list(false)
     let (_, first) = table[0]
     let (label, second) = table[1]
-    early[0] == b"ok" && complete[1] == b"end" && result.unwrap(empty) && n == 7 && label ==
-        "repeat" && first[0] == 4 && first[1] == 5 && second[2] == 6 && list.capacity(second) ==
-        3 && capacity_of([3u64, 5u64]) == 2
+    early[0] == b"ok"
+        && complete[1] == b"end"
+        && result.unwrap(empty)
+        && n == 7
+        && label == "repeat"
+        && first[0] == 4
+        && first[1] == 5
+        && second[2] == 6
+        && list.capacity(second) == 3
+        && capacity_of([3u64, 5u64]) == 2
 }

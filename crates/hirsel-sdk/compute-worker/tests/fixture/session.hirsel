@@ -18,7 +18,11 @@ pub fn start(take entropy: Bytes) -> Session {
 }
 
 pub fn advance(
-    mut session: Session, monotonic_us: u64, wall_ms: u64, due: bool, take batch: List[Bytes],
+    mut session: Session,
+    monotonic_us: u64,
+    wall_ms: u64,
+    due: bool,
+    take batch: List[Bytes],
 ) -> Sample {
     if due {
         session.ticks += 1

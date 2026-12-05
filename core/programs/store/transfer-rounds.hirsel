@@ -83,16 +83,23 @@ pub fn shipped_count(ranges: List[KeptRange]) -> u64 {
 
 // Each range PREPARED ships, with the kind its catalog record gives it and its
 // residency in `collections`; a range with no record is dropped (kind 0).
-pub fn shipped_ranges(collections: pages.PageTree, ranges: List[RangeChange]) -> Result[List[
-    KeptRange], types.Failure] {
+pub fn shipped_ranges(
+    collections: pages.PageTree,
+    ranges: List[RangeChange],
+) -> Result[List[KeptRange], types.Failure] {
     let mut out: List[KeptRange] = list.with_capacity(list.len(ranges))
     for shipped_range in ranges {
         let (kind, residency) = match shipped_range.catalog {
             Some(raw) => {
-                let k = pages.descriptor_kind_byte(
-                    range_kind(shipped_range.id, indexes.decode_catalog(raw)?))
-                let res = match page_layout.lookup(collections.root,
-                    catalog.prefix(shipped_range.id)?) {
+                let k = pages
+                    .descriptor_kind_byte(range_kind(
+                    shipped_range.id,
+                    indexes.decode_catalog(raw)?,
+                ))
+                let res = match page_layout.lookup(
+                    collections.root,
+                    catalog.prefix(shipped_range.id)?,
+                ) {
                     Some(desc) => pages.collection_descriptor(desc).residency,
                     None => ResidentMemory,
                 }
@@ -106,8 +113,11 @@ pub fn shipped_ranges(collections: pages.PageTree, ranges: List[RangeChange]) ->
 }
 
 // Notes `key` before the round changes it in `tree`.
-fn note_touch(mut touched: List[Touch], tree: pages.PageTree, key: Bytes) -> Result[(),
-    types.Failure] {
+fn note_touch(
+    mut touched: List[Touch],
+    tree: pages.PageTree,
+    key: Bytes,
+) -> Result[(), types.Failure] {
     let prior = match pages.get_page_row(tree, key) {
         Some(raw) => Some(types.copied(raw)?),
         None => None,
@@ -122,20 +132,25 @@ fn note_touch(mut touched: List[Touch], tree: pages.PageTree, key: Bytes) -> Res
 // The entries a round changed: each touched key's entry before the round
 // against the shipped ranges after it. An entry the round removed and wrote
 // back unchanged is not an op.
-fn round_ops(after: pages.PageTree, mut touched: List[Touch]) -> Result[List[RoundOp],
-    types.Failure] {
-    list.sort(mut touched, fn(a: Touch, b: Touch) -> Order {
-        match bytes_order(a.key, b.key) {
-            Equal => if a.seq < b.seq {
-                Less
-            } else if b.seq < a.seq {
-                Greater
-            } else {
-                Equal
-            },
-            other => other,
-        }
-    })
+fn round_ops(
+    after: pages.PageTree,
+    mut touched: List[Touch],
+) -> Result[List[RoundOp], types.Failure] {
+    list.sort(
+        mut touched,
+        fn(a: Touch, b: Touch) -> Order {
+            match bytes_order(a.key, b.key) {
+                Equal => if a.seq < b.seq {
+                    Less
+                } else if b.seq < a.seq {
+                    Greater
+                } else {
+                    Equal
+                },
+                other => other,
+            }
+        },
+    )
     let mut ops: List[RoundOp] = list.new()
     for i in 0u64 .. list.len(touched) {
         let note = view touched[i]
@@ -154,13 +169,21 @@ fn round_ops(after: pages.PageTree, mut touched: List[Touch]) -> Result[List[Rou
                     },
                     None => false,
                 }
-                list.push(mut ops, RoundOp(key: types.copied(note.key)?,
-                    value: Some(types.copied(raw)?), prior: had))
+                list.push(
+                    mut ops,
+                    RoundOp(
+                        key: types.copied(note.key)?,
+                        value: Some(types.copied(raw)?),
+                        prior: had,
+                    ),
+                )
             },
             None => {
                 if let Some(_) = note.prior {
-                    list.push(mut ops,
-                        RoundOp(key: types.copied(note.key)?, value: None, prior: true))
+                    list.push(
+                        mut ops,
+                        RoundOp(key: types.copied(note.key)?, value: None, prior: true),
+                    )
                 }
             },
         }
@@ -169,15 +192,19 @@ fn round_ops(after: pages.PageTree, mut touched: List[Touch]) -> Result[List[Rou
 }
 
 // Each shipped range's row count in `tree`, in range order.
-pub fn range_totals(tree: pages.PageTree, ranges: List[KeptRange]) -> Result[List[RangeTotal],
-    types.Failure] {
+pub fn range_totals(
+    tree: pages.PageTree,
+    ranges: List[KeptRange],
+) -> Result[List[RangeTotal], types.Failure] {
     let mut out: List[RangeTotal] = list.new()
     for shipped_range in ranges {
         if shipped_range.kind == 0 {
             continue
         }
-        list.push(mut out,
-            RangeTotal(id: shipped_range.id, rows: range_rows(tree, shipped_range.id)?))
+        list.push(
+            mut out,
+            RangeTotal(id: shipped_range.id, rows: range_rows(tree, shipped_range.id)?),
+        )
     }
     Ok(take out)
 }
@@ -190,13 +217,27 @@ pub fn range_rows(tree: pages.PageTree, id: u32) -> Result[u64, types.Failure] {
 }
 
 // The install's ranges, from the kept trees.
-pub fn kept_ranges(collections: pages.PageTree, ranges: List[KeptRange]) -> Result[List[
-    ImportedRange], DeployFailure] {
+pub fn kept_ranges(
+    collections: pages.PageTree,
+    ranges: List[KeptRange],
+) -> Result[List[ImportedRange], DeployFailure] {
     let mut out: List[ImportedRange] = list.with_capacity(list.len(ranges))
     for shipped_range in ranges {
         if shipped_range.kind == 0 {
-            list.push(mut out, ImportedRange(id: shipped_range.id, kind: 0, tree: None, slot: None,
-                rows: 0, charge: 0, count: 0, digest: 0, residency: ResidentMemory))
+            list.push(
+                mut out,
+                ImportedRange(
+                    id: shipped_range.id,
+                    kind: 0,
+                    tree: None,
+                    slot: None,
+                    rows: 0,
+                    charge: 0,
+                    count: 0,
+                    digest: 0,
+                    residency: ResidentMemory,
+                ),
+            )
             continue
         }
         let key = deploy_result(catalog.prefix(shipped_range.id))?
@@ -216,18 +257,40 @@ pub fn kept_ranges(collections: pages.PageTree, ranges: List[KeptRange]) -> Resu
                 },
                 ColdPage(_) => return Error(Store(Missing("import range"))),
             }
-            list.push(mut out, ImportedRange(id: shipped_range.id, kind: shipped_range.kind,
-                tree: take tree, slot: None, rows: fields.rows, charge: fields.row_bytes,
-                count: fields.rows, digest: 0, residency: ResidentMemory))
+            list.push(
+                mut out,
+                ImportedRange(
+                    id: shipped_range.id,
+                    kind: shipped_range.kind,
+                    tree: take tree,
+                    slot: None,
+                    rows: fields.rows,
+                    charge: fields.row_bytes,
+                    count: fields.rows,
+                    digest: 0,
+                    residency: ResidentMemory,
+                ),
+            )
         } else {
             let installed_slot: Option[page_layout.Slot] = if fields.rows == 0 {
                 None
             } else {
                 Some(clone(slot))
             }
-            list.push(mut out, ImportedRange(id: shipped_range.id, kind: shipped_range.kind,
-                tree: None, slot: take installed_slot, rows: fields.rows, charge: fields.row_bytes,
-                count: fields.rows, digest: 0, residency: ResidentTiered))
+            list.push(
+                mut out,
+                ImportedRange(
+                    id: shipped_range.id,
+                    kind: shipped_range.kind,
+                    tree: None,
+                    slot: take installed_slot,
+                    rows: fields.rows,
+                    charge: fields.row_bytes,
+                    count: fields.rows,
+                    digest: 0,
+                    residency: ResidentTiered,
+                ),
+            )
         }
     }
     Ok(take out)
@@ -244,15 +307,27 @@ pub type RoundMeta: codec + send {
 }
 
 pub fn same_stamp(a: ExportStampRep, b: ExportStampRep) -> bool {
-    a.attempt == b.attempt && a.store_hi == b.store_hi && a.store_lo == b.store_lo && a.opened ==
-        b.opened && a.branch == b.branch && a.head == b.head && a.next_table == b.next_table &&
-        a.activation == b.activation && a.binding == b.binding && a.terminal == b.terminal &&
-        a.end == b.end
+    a.attempt == b.attempt
+        && a.store_hi == b.store_hi
+        && a.store_lo == b.store_lo
+        && a.opened == b.opened
+        && a.branch == b.branch
+        && a.head == b.head
+        && a.next_table == b.next_table
+        && a.activation == b.activation
+        && a.binding == b.binding
+        && a.terminal == b.terminal
+        && a.end == b.end
 }
 
 // Writes ROUND: the meta frame, then one frame per op in key order.
-pub fn write_round(d: Dir, frame_batch: u64, id: types.StoreKey, take meta: RoundMeta, ops: List[
-    RoundOp]) -> Result[(), DeployFailure] waits {
+pub fn write_round(
+    d: Dir,
+    frame_batch: u64,
+    id: types.StoreKey,
+    take meta: RoundMeta,
+    ops: List[RoundOp],
+) -> Result[(), DeployFailure] waits {
     let ctx = format.DiskContext(store: id, role: ROUND_ROLE, seq: meta.round)
     let meta_codec: std.codec.Codec[RoundMeta] = std.codec.of()
     let mut encoded: Bytes = list.new()
@@ -283,14 +358,22 @@ pub fn read_round(d: Dir) -> Result[CheckedRound, DeployFailure] waits {
     let mut file = scratch_result(manifest.disk_io(host.open(d, "ROUND", Read)))?
     let header = scratch_result(prepared_read(mut file, 72u64))?
     let head = deploy_result(manifest.disk_read_header("ROUND", header, ROUND_ROLE, None, None))?
-    let mut input = PreparedInput(file: take file, ctx: head.context, offset: 72u64,
-        digest: std.sha256.start(), peek: None)
+    let mut input = PreparedInput(
+        file: take file,
+        ctx: head.context,
+        offset: 72u64,
+        digest: std.sha256.start(),
+        peek: None,
+    )
     let meta_codec: std.codec.Codec[RoundMeta] = std.codec.of()
     let op_codec: std.codec.Codec[RoundOp] = std.codec.of()
     let meta = prepared_frame(mut input, 0x0086, meta_codec)?
-    if meta.round == 0 || meta.round != head.context.seq || meta.to.store_hi !=
-        head.context.store.hi || meta.to.store_lo != head.context.store.lo || meta.from.store_hi !=
-        meta.to.store_hi || meta.from.store_lo != meta.to.store_lo {
+    if meta.round == 0
+        || meta.round != head.context.seq
+        || meta.to.store_hi != head.context.store.hi
+        || meta.to.store_lo != head.context.store.lo
+        || meta.from.store_hi != meta.to.store_hi
+        || meta.from.store_lo != meta.to.store_lo {
         return Error(ImportMalformed)
     }
     let mut ops: List[RoundOp] = list.with_capacity(order.min(meta.ops, 65536u64))

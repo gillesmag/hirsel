@@ -34,30 +34,54 @@ fn forward_placement(mut h: Host, conn: u64, command: operator.Placement) {
 // launcher, deadline and lifecycle events. Loss of the reply leaves the ID retryable.
 pub fn placement_loop(take lane: PlacementLane) waits {
     while let Ok(take call) = channel.receive(lane.calls) {
-        let until: Until = At(lane.clock,
-            std.clock.deadline_after_ms(host.mono_ns(lane.clock), 5000))
+        let until: Until = At(
+            lane.clock,
+            std.clock.deadline_after_ms(host.mono_ns(lane.clock), 5000),
+        )
         match take call {
             PlaceCall(conn, take command) => {
-                let found = operator.exchange(lane.network, lane.root, "placement.sock",
-                    PlacementAsk(clone(command)), 1048576, until)
+                let found = operator.exchange(
+                    lane.network,
+                    lane.root,
+                    "placement.sock",
+                    PlacementAsk(clone(command)),
+                    1048576,
+                    until,
+                )
                 let placement_reply: operator.Answer = match take found {
-                    Some(PlacementAnswer(take id, take verdict)) if id == command.request =>
+                    Some(
                         PlacementAnswer(take id, take verdict),
-                    _ => ErrorAnswer(BusyClass,
-                        "Fleet controller unavailable; retry the same placement request ID"),
+                    ) if id == command.request => PlacementAnswer(take id, take verdict),
+                    _ => ErrorAnswer(
+                        BusyClass,
+                        "Fleet controller unavailable; retry the same placement request ID",
+                    ),
                 }
-                if let Error(_) = channel.send(lane.replies,
-                    PlacementReply(conn, take placement_reply)) {
+                if let Error(
+                    _,
+                ) = channel.send(lane.replies, PlacementReply(conn, take placement_reply)) {
                     return
                 }
             },
             ArchiveSelectCall(take request) => {
-                let _ = operator.exchange(lane.network, lane.root, "placement.sock",
-                    ArchiveSelectAsk(take request), 1048576, until)
+                let _ = operator.exchange(
+                    lane.network,
+                    lane.root,
+                    "placement.sock",
+                    ArchiveSelectAsk(take request),
+                    1048576,
+                    until,
+                )
             },
             ArchiveSignCall(take request) => {
-                let _ = operator.exchange(lane.network, lane.root, "placement.sock",
-                    ArchiveSignAsk(take request), 1048576, until)
+                let _ = operator.exchange(
+                    lane.network,
+                    lane.root,
+                    "placement.sock",
+                    ArchiveSignAsk(take request),
+                    1048576,
+                    until,
+                )
             },
         }
     }

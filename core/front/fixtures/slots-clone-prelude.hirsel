@@ -1,2 +1,4 @@
-
-pub type TestCopy[T] { xs: List[T], n: u64 }
+pub type TestCopy[T] {
+    xs: List[T],
+    n: u64
+}

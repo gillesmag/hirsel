@@ -40,8 +40,12 @@ fn make_posted(conv_id: u64, take body: String, id: u64) -> Result[Posted, Strin
     Ok(Posted(rev: string.from("r1"), body: take body, mark: result.unwrap(Mark(id: id))))
 }
 
-fn run_repro(flag_a: bool, flag_b: bool, take target: String, take body: String) -> Result[u64,
-    String] {
+fn run_repro(
+    flag_a: bool,
+    flag_b: bool,
+    take target: String,
+    take body: String,
+) -> Result[u64, String] {
     let mut conv_id: u64 = 0
     if flag_a {
         conv_id = 1
@@ -56,11 +60,14 @@ fn run_repro(flag_a: bool, flag_b: bool, take target: String, take body: String)
         }
     }
     let mut blocks: List[String] = list.new()
-    list.push(mut blocks, if body != "" {
-        take body
-    } else {
-        string.from(" ")
-    })
+    list.push(
+        mut blocks,
+        if body != "" {
+            take body
+        } else {
+            string.from(" ")
+        },
+    )
     let posted = make_posted(conv_id, string.from("ok"), conv_id + 100u64)?
     let mut out = string.new()
     string.push(mut out, posted.rev)
@@ -103,19 +110,27 @@ fn branch_empty_target() -> u64 {
     }
 }
 
-fn map_repro(flag_a: bool, flag_b: bool, take target: String, take body: String) -> Result[u64,
-    String] {
+fn map_repro(
+    flag_a: bool,
+    flag_b: bool,
+    take target: String,
+    take body: String,
+) -> Result[u64, String] {
     if !flag_a {
         if target == "" || target == "x" {
             return Error(string.from("empty"))
         }
     }
     let mut m: Map[u64, String] = map.new()
-    let _ = map.insert(mut m, 1u64, if flag_b {
-        take body
-    } else {
-        string.from("fallback")
-    })
+    let _ = map.insert(
+        mut m,
+        1u64,
+        if flag_b {
+            take body
+        } else {
+            string.from("fallback")
+        },
+    )
     Ok(map.len(m))
 }
 

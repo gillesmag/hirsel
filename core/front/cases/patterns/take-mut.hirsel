@@ -40,7 +40,7 @@ fn guarded(hit: bool) -> u64 {
 fn nested(first: bool) -> u64 {
     let pair = ((first, mark(1), mark(2)), mark(3))
     match pair {
-        ((true, take mut m, take peer), _) | ((false, take peer, take mut m), _) => {
+            ((true, take mut m, take peer), _) | ((false, take peer, take mut m), _) => {
             m.id = 5
             if first {
                 m.id * 10 + peer.id
@@ -89,10 +89,13 @@ fn failing(bad: bool) -> Result[u64, (Mark, u64)] {
 }
 
 fn map_error(bad: bool) -> Result[u64, u64] {
-    Ok(failing(bad) ?=> |(take mut m, n)| {
-        m.id = n
-        m.id
-    })
+    Ok(
+        failing(bad)
+            ?=> |(take mut m, n)| {
+                m.id = n
+                m.id
+            },
+    )
 }
 
 fn mapped(bad: bool) -> u64 {

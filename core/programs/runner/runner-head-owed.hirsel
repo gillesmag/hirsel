@@ -144,8 +144,13 @@ fn keep_owed(mut waiting: List[Replies], take spans: List[Span], take outcomes: 
         let at = match reply_bucket(waiting, owner) {
             Some(i) => i,
             None => {
-                list.push(mut waiting, Replies(recipient: Recipient(owner: owner, to: take to),
-                    rows: list.with_capacity(count)))
+                list.push(
+                    mut waiting,
+                    Replies(
+                        recipient: Recipient(owner: owner, to: take to),
+                        rows: list.with_capacity(count),
+                    ),
+                )
                 list.len(waiting) - 1u64
             },
         }

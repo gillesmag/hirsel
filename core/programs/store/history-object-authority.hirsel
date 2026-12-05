@@ -1,16 +1,20 @@
 // STORE §12.2: the live client's transport. The store never asks which
 // company runs the endpoint; conditional writes are checked at genesis.
-pub fn history_check_endpoint(mut client: s3.Client, deadline: u64) -> Result[(),
-    types.Failure] waits {
+pub fn history_check_endpoint(
+    mut client: s3.Client,
+    deadline: u64,
+) -> Result[(), types.Failure] waits {
     if s3.simulated(client) {
         return Ok(())
     }
     if s3.proven(client) {
         // The client refuses any answer without the loopback simulator's
         // proof for its credential, so one answered request proves it.
-        let location = types.capacity(bound bytes 16 {
-            s3.bucket_location(mut client, deadline)
-        })?
+        let location = types.capacity(
+            bound bytes 16 {
+                s3.bucket_location(mut client, deadline)
+            },
+        )?
         let Ok(_) = location else {
             return Error(Endpoint(Unproven))
         }
@@ -22,27 +26,45 @@ pub fn history_check_endpoint(mut client: s3.Client, deadline: u64) -> Result[()
     Ok(())
 }
 
-pub fn history_check_namespace(capture: HistoryCapture, client: s3.Client) -> Result[(),
-    types.Failure] {
+pub fn history_check_namespace(
+    capture: HistoryCapture,
+    client: s3.Client,
+) -> Result[(), types.Failure] {
     history_check_bucket_namespace(capture.config.place, client)
 }
 
-fn history_check_bucket_namespace(place: s3.Bucket, client: s3.Client) -> Result[(),
-    types.Failure] {
-    manifest.disk_allocation(scoped fn() -> Result[(), types.Failure] {
-        let live_bytes = s3.bucket_config(client)
-        if place.bucket != live_bytes.bucket || place.prefix != live_bytes.prefix {
-            return Error(Foreign)
-        }
-        Ok(())
-    })
+fn history_check_bucket_namespace(
+    place: s3.Bucket,
+    client: s3.Client,
+) -> Result[(), types.Failure] {
+    manifest.disk_allocation(
+        scoped fn() -> Result[(), types.Failure] {
+            let live_bytes = s3.bucket_config(client)
+            if place.bucket != live_bytes.bucket || place.prefix != live_bytes.prefix {
+                return Error(Foreign)
+            }
+            Ok(())
+        },
+    )
 }
 
-pub fn history_probe_head(mut client: s3.Client, cached_tag: s3.ETag, mut scratch: Bytes,
-    deadline: u64) -> Result[Option[(HistoryCapture, s3.ETag)], types.Failure] waits {
+pub fn history_probe_head(
+    mut client: s3.Client,
+    cached_tag: s3.ETag,
+    mut scratch: Bytes,
+    deadline: u64,
+) -> Result[Option[(HistoryCapture, s3.ETag)], types.Failure] waits {
     list.clear(mut scratch)
-    let (take outcome, take body) = s3.fetch_if_changed(mut client, "head", cached_tag,
-        replace(mut scratch, list.new()), deadline)
+    let (
+        take outcome,
+        take body,
+    ) = s3.fetch_if_changed(
+        mut client,
+        "head",
+        cached_tag,
+        replace(mut scratch, list.new()),
+        deadline,
+    )
     scratch = take body
     match take outcome {
         Ok(None) => Ok(None),
@@ -60,11 +82,23 @@ pub fn history_probe_head(mut client: s3.Client, cached_tag: s3.ETag, mut scratc
     }
 }
 
-pub fn history_probe_head_attach(mut client: s3.Client, cached_tag: s3.ETag, mut scratch: Bytes,
-    deadline: u64) -> Result[Option[(HistoryCapture, s3.ETag)], types.Failure] waits {
+pub fn history_probe_head_attach(
+    mut client: s3.Client,
+    cached_tag: s3.ETag,
+    mut scratch: Bytes,
+    deadline: u64,
+) -> Result[Option[(HistoryCapture, s3.ETag)], types.Failure] waits {
     list.clear(mut scratch)
-    let (take outcome, take body) = s3.fetch_if_changed(mut client, "head", cached_tag,
-        replace(mut scratch, list.new()), deadline)
+    let (
+        take outcome,
+        take body,
+    ) = s3.fetch_if_changed(
+        mut client,
+        "head",
+        cached_tag,
+        replace(mut scratch, list.new()),
+        deadline,
+    )
     scratch = take body
     match take outcome {
         Ok(None) => Ok(None),

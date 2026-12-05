@@ -4,8 +4,10 @@ fn account(id: u64, owner: String, balance: i64) -> Result[m2b.table.Account, Ca
     Ok(m2b.table.Account(id, owner: string.from(owner), balance))
 }
 
-fn fill(mut t: m2b.table.Table[m2b.table.Account], take a: m2b.table.Account) -> Result[(),
-    Capacity] {
+fn fill(
+    mut t: m2b.table.Table[m2b.table.Account],
+    take a: m2b.table.Account,
+) -> Result[(), Capacity] {
     let k = a.id
     match m2b.table.put(mut t, k, take a) {
         Ok(()) => Ok(()),

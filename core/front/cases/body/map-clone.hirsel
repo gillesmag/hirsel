@@ -67,22 +67,27 @@ fn strings() -> bool {
     let mut duplicated: Map[String, String] = clone(m)
     map.insert(mut duplicated, "a", string.from("new"))
     let _ = map.remove(mut duplicated, "b")
-    option.unwrap(map.get(m, "a")) == "one" && option.unwrap(map.get(m, "b")) == "two" &&
-        option.unwrap(map.get(duplicated, "a")) == "new" && map.len(duplicated) == 1
+    option.unwrap(map.get(m, "a")) == "one"
+        && option.unwrap(map.get(m, "b")) == "two"
+        && option.unwrap(map.get(duplicated, "a")) == "new"
+        && map.len(duplicated) == 1
 }
 
 // A refused clone raises; `used 32` on the run shows every failed prefix, the carrier
 // included, refunded its charge, leaving only the caught cause cell.
 fn refused(m: Map[String, String], budget: u64, request: u64) -> bool {
-    let outer = isolate(fn() -> Result[bool, Capacity] {
-        bound bytes budget {
-            let attempt: Map[String, String] = clone(m)
-            map.len(attempt) == 0
-        }
-    })
+    let outer = isolate(
+        fn() -> Result[bool, Capacity] {
+            bound bytes budget {
+                let attempt: Map[String, String] = clone(m)
+                map.len(attempt) == 0
+            }
+        },
+    )
     match caught(take outer) {
-        Some(c) => c.requested == request && c.available == 0 && option.unwrap(map.get(m, "b")) ==
-            "two",
+        Some(
+            c,
+        ) => c.requested == request && c.available == 0 && option.unwrap(map.get(m, "b")) == "two",
         None => false
     }
 }
@@ -126,8 +131,14 @@ fn exact_charge(m: Map[String, String]) -> bool {
 fn admission_indices() -> bool {
     let m = seed()
     let four = seed_four()
-    refused(m, 0, 128) && refused(m, 128, 8) && refused(m, 136, 8) && refused(m, 144, 8) && refused(
-        m, 152, 8) && exact_charge(m) && full_charge(four, false) && full_charge(four, true)
+    refused(m, 0, 128)
+        && refused(m, 128, 8)
+        && refused(m, 136, 8)
+        && refused(m, 144, 8)
+        && refused(m, 152, 8)
+        && exact_charge(m)
+        && full_charge(four, false)
+        && full_charge(four, true)
 }
 
 type Wrapped {
@@ -160,8 +171,13 @@ fn noncloneable_value() -> u64 {
 }
 
 pub fn main() -> Result[(), Exit] {
-    if empty() && removed() && compacted() == 678 && strings() && admission_indices() && nested() &&
-        noncloneable_value() == 9 {
+    if empty()
+        && removed()
+        && compacted() == 678
+        && strings()
+        && admission_indices()
+        && nested()
+        && noncloneable_value() == 9 {
         Ok(())
     } else {
         Error(Exit(status: 1))

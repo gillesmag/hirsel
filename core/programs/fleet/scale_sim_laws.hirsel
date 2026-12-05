@@ -8,9 +8,14 @@
 fn sim_fleet_scale_50_hosts(tasks: Tasks) -> Result[(), ()] waits {
     let cfg = scale_sim.default_config(50u64, 3056050u64)
     let rep = result.unwrap(scale_sim.run_scale_sim(cfg, tasks))
-    if rep.hosts != 50 || rep.moves_completed == 0 || rep.stale_races_blocked == 0 ||
-        rep.controller_kills == 0 || rep.freeze_blocks == 0 || rep.dir_quarantine_refusals == 0 ||
-        rep.dir_drift_refusals == 0 || rep.sm1_rows == 0 {
+    if rep.hosts != 50
+        || rep.moves_completed == 0
+        || rep.stale_races_blocked == 0
+        || rep.controller_kills == 0
+        || rep.freeze_blocks == 0
+        || rep.dir_quarantine_refusals == 0
+        || rep.dir_drift_refusals == 0
+        || rep.sm1_rows == 0 {
         fail("50-host fleet sim did not exercise all fault classes and SM1 trace checks")
     }
     Ok(())
@@ -22,14 +27,20 @@ fn sim_fleet_scale_50_hosts(tasks: Tasks) -> Result[(), ()] waits {
 fn sim_fleet_scale_1000_hosts(tasks: Tasks) -> Result[(), ()] waits {
     let cfg = scale_sim.default_config(1000u64, 30561000u64)
     let rep = result.unwrap(scale_sim.run_scale_sim(cfg, tasks))
-    if rep.hosts != 1000 || rep.moves_completed == 0 || rep.stale_races_blocked == 0 ||
-        rep.controller_kills == 0 || rep.freeze_blocks == 0 || rep.dir_quarantine_refusals == 0 ||
-        rep.dir_drift_refusals == 0 || rep.sm1_rows == 0 {
+    if rep.hosts != 1000
+        || rep.moves_completed == 0
+        || rep.stale_races_blocked == 0
+        || rep.controller_kills == 0
+        || rep.freeze_blocks == 0
+        || rep.dir_quarantine_refusals == 0
+        || rep.dir_drift_refusals == 0
+        || rep.sm1_rows == 0 {
         fail("1,000-host fleet sim did not exercise all fault classes and SM1 trace checks")
     }
     if rep.place_steps < 3 * rep.places || rep.sm1_rows > 256 {
         fail(
-            "Place checks did not cover the crash, restart, and takeover chain independently of the SM1 cap")
+            "Place checks did not cover the crash, restart, and takeover chain independently of the SM1 cap",
+        )
     }
     Ok(())
 }
@@ -55,8 +66,9 @@ fn sim_fleet_credit_desk_gate() -> Result[(), ()] {
         }
         if scenario.name == "erlang_calibration_50" {
             // B(4, 2) = 2/21. Allow one percentage point of sampling error.
-            if trial.erlang_ppb != 95238095 || trial.overload * 1000 < 85 * trial.offered ||
-                trial.overload * 1000 > 106 * trial.offered {
+            if trial.erlang_ppb != 95238095
+                || trial.overload * 1000 < 85 * trial.offered
+                || trial.overload * 1000 > 106 * trial.offered {
                 fail("four-slot placement diverged from Erlang-B")
             }
         }
@@ -85,8 +97,10 @@ fn sim_fleet_post_heal_reoffer() -> Result[(), ()] {
         } else {
             1050
         }
-        if recovery.bound_us != reoffer_bound || recovery.reoffered_us == 0 ||
-            recovery.reoffered_us > reoffer_bound || recovery.double_redemptions != 0 {
+        if recovery.bound_us != reoffer_bound
+            || recovery.reoffered_us == 0
+            || recovery.reoffered_us > reoffer_bound
+            || recovery.double_redemptions != 0 {
             fail("post-heal recovery missed the bound for its starting state")
         }
     }
@@ -109,9 +123,12 @@ fn sim_fleet_post_heal_reoffer_suppressed() -> Result[(), ()] {
     let Some(obligation) = take pending else {
         fail(placement_sim.recovery_diagnostic(failure))
     }
-    if failure.seed != seed || failure.reason != "reoffer deadline expired" || failure.at_us !=
-        obligation.deadline_us || obligation.deadline_us - obligation.started_us != 6150 ||
-        obligation.desk != 2 || obligation.original.serial != 1 {
+    if failure.seed != seed
+        || failure.reason != "reoffer deadline expired"
+        || failure.at_us != obligation.deadline_us
+        || obligation.deadline_us - obligation.started_us != 6150
+        || obligation.desk != 2
+        || obligation.original.serial != 1 {
         fail(placement_sim.recovery_diagnostic(failure))
     }
     let diagnostic = placement_sim.recovery_diagnostic(failure)
@@ -145,9 +162,18 @@ fn sim_fleet_desk_step_cost() -> Result[(), ()] {
     for principal in 0u64 .. 32 {
         list.push(mut shares, compute.desk.Share(principal: principal, weight: 1))
     }
-    let cfg = compute.desk.Config(session: 4, workers: 8, slots_per_worker: 8, classes: 8,
-        connections: 64, pending_per_connection: 8, pending_per_principal: 64,
-        grants_per_connection: 8, grants_per_principal: 64, shares: take shares)
+    let cfg = compute.desk.Config(
+        session: 4,
+        workers: 8,
+        slots_per_worker: 8,
+        classes: 8,
+        connections: 64,
+        pending_per_connection: 8,
+        pending_per_principal: 64,
+        grants_per_connection: 8,
+        grants_per_principal: 64,
+        shares: take shares,
+    )
     let mut desk: compute.desk.State[u64, u64] = compute.desk.init(take cfg)
     for host in 0u64 .. 8 {
         let (attached, _) = compute.desk.step(take desk, Attach(host, 8, 1))
@@ -156,29 +182,78 @@ fn sim_fleet_desk_step_cost() -> Result[(), ()] {
     }
     for conn in 1u64 .. 65 {
         let (connected, _) = compute.desk.step(take desk, Connect(conn))
-        let (asked, _) = compute.desk.step(take connected, Demand(compute.desk.Ask(connection: conn,
-            class_id: conn % 8, principal: conn % 32, version: 1, count: 1)))
+        let (
+            asked,
+            _,
+        ) = compute.desk.step(
+            take connected,
+            Demand(compute.desk.Ask(
+                connection: conn,
+                class_id: conn % 8,
+                principal: conn % 32,
+                version: 1,
+                count: 1,
+            )),
+        )
         desk = take asked
     }
     for host in 0u64 .. 8 {
         for slot in 0u64 .. 8 {
-            let credit = compute.protocol.Credit(host: host, run: 8u64, slot: slot, serial: 1,
-                owner_epoch: 1, desk_session: 4)
+            let credit = compute.protocol.Credit(
+                host: host,
+                run: 8u64,
+                slot: slot,
+                serial: 1,
+                owner_epoch: 1,
+                desk_session: 4,
+            )
             let mut principals: List[u64] = list.new()
             for principal in 0u64 .. 32 {
                 list.push(mut principals, principal)
             }
-            let (stocked, _) = compute.desk.step(take desk, Offer(compute.protocol.Offer(
-                credit: credit, class_id: slot, principals: take principals), 1))
+            let (
+                stocked,
+                _,
+            ) = compute.desk.step(
+                take desk,
+                Offer(
+                    compute.protocol.Offer(
+                        credit: credit,
+                        class_id: slot,
+                        principals: take principals,
+                    ),
+                    1,
+                ),
+            )
             desk = take stocked
         }
     }
     let before = desk.refreshed
     let (idle, _) = compute.desk.step(take desk, BoundExhausted)
-    let (stale, _) = compute.desk.step(take idle, Demand(compute.desk.Ask(connection: 1,
-        class_id: 1, principal: 1, version: 1, count: 1)))
-    let (unknown, _) = compute.desk.step(take stale, Withdraw(compute.protocol.Credit(host: 99u64,
-        run: 8u64, slot: 0, serial: 1, owner_epoch: 1, desk_session: 4), 1))
+    let (
+        stale,
+        _,
+    ) = compute.desk.step(
+        take idle,
+        Demand(compute.desk.Ask(connection: 1, class_id: 1, principal: 1, version: 1, count: 1)),
+    )
+    let (
+        unknown,
+        _,
+    ) = compute.desk.step(
+        take stale,
+        Withdraw(
+            compute.protocol.Credit(
+                host: 99u64,
+                run: 8u64,
+                slot: 0,
+                serial: 1,
+                owner_epoch: 1,
+                desk_session: 4,
+            ),
+            1,
+        ),
+    )
     desk = take unknown
     if desk.refreshed != before {
         fail("a desk step that changed nothing recomputed principal heads")
@@ -191,8 +266,11 @@ fn sim_fleet_desk_step_cost() -> Result[(), ()] {
         match actions[0] {
             Grant(ask, _) => {
                 let conn = ask.connection
-                if conn == 0 || conn > 64 || granted[conn] || ask.class_id != conn % 8 ||
-                    ask.principal != conn % 32 {
+                if conn == 0
+                    || conn > 64
+                    || granted[conn]
+                    || ask.class_id != conn % 8
+                    || ask.principal != conn % 32 {
                     fail("the desk granted a credit outside a connection's one open ask")
                 }
                 granted[conn] = true
@@ -215,8 +293,18 @@ fn single_fixture[T](take item: T) -> List[T] {
 }
 
 fn unit_vector() -> compute.resources.Vector {
-    compute.resources.Vector(memory_bytes: 1, address_space: 1, warm_stock: 1, mappings: 1, fds: 1,
-        connections: 1, starts: 1, stacks: 1, cpu: 1, disk_iops: 1)
+    compute.resources.Vector(
+        memory_bytes: 1,
+        address_space: 1,
+        warm_stock: 1,
+        mappings: 1,
+        fds: 1,
+        connections: 1,
+        starts: 1,
+        stacks: 1,
+        cpu: 1,
+        disk_iops: 1,
+    )
 }
 
 // An independently constrained dimension must veto the whole class.
@@ -271,11 +359,26 @@ fn warm_stock_and_failed_start() {
     pool.memory_bytes = 3
     let mut slots = single_fixture(0u64)
     list.push(mut slots, 0)
-    let cfg = compute.worker.Config(host: 9u64, pool: pool, classes: single_fixture(
-        compute.worker.Class(shard: 0, cost: job, warm_cost: stock, window: 2)),
-        slot_classes: take slots, owners: single_fixture(compute.worker.DeskOwner(member: 1u64,
-        session: 4)), escrows: single_fixture(compute.worker.Escrow(principal: 6, rights: 2,
-        epoch: 1, installed_transfer: None)), max_sessions: 1, max_attempts: 1)
+    let cfg = compute.worker.Config(
+        host: 9u64,
+        pool: pool,
+        classes: single_fixture(compute.worker.Class(
+            shard: 0,
+            cost: job,
+            warm_cost: stock,
+            window: 2,
+        )),
+        slot_classes: take slots,
+        owners: single_fixture(compute.worker.DeskOwner(member: 1u64, session: 4)),
+        escrows: single_fixture(compute.worker.Escrow(
+            principal: 6,
+            rights: 2,
+            epoch: 1,
+            installed_transfer: None,
+        )),
+        max_sessions: 1,
+        max_attempts: 1,
+    )
     let cold = compute.worker.init(take cfg, 8u64)
     let (fenced, _) = compute.worker.step(take cold, LauncherFenced(8, 101))
     let (stale, _) = compute.worker.step(take fenced, CustodyEmpty(8, 100))
@@ -285,8 +388,8 @@ fn warm_stock_and_failed_start() {
     }
     let (opened, _) = compute.worker.step(take closed, CustodyEmpty(8, 101))
     let (prewarmed, _) = compute.worker.step(take opened, Warm(8, 0))
-    if compute.worker.class_capacity(prewarmed, 0) != 1 || compute.worker.available(
-        prewarmed).memory_bytes != 2 {
+    if compute.worker.class_capacity(prewarmed, 0) != 1
+        || compute.worker.available(prewarmed).memory_bytes != 2 {
         fail("warm stock was counted outside the shared residual")
     }
     let (held, actions) = compute.worker.step(take prewarmed, Mint(8, 0))
@@ -303,23 +406,34 @@ fn warm_stock_and_failed_start() {
         fail("eviction did not refund the idle stock")
     }
     let session = compute.worker.Session(caller: 5, principal: 6, id: 7)
-    let attempt = compute.protocol.Attempt(caller: 5, principal: 6, session: 7, seq: 1, digest: (15,
-        16))
+    let attempt = compute.protocol.Attempt(
+        caller: 5,
+        principal: 6,
+        session: 7,
+        seq: 1,
+        digest: (15, 16),
+    )
     let (ready, _) = compute.worker.step(take evicted, OpenSession(8, session))
     let (new_hold, minted) = compute.worker.step(take ready, Mint(8, 0))
     let fresh = offered(minted).credit
-    let (behind_fence, late_credit) = compute.worker.step(take new_hold, Redeem(credit, attempt,
-        Pure, Authenticated(true)))
+    let (
+        behind_fence,
+        late_credit,
+    ) = compute.worker.step(take new_hold, Redeem(credit, attempt, Pure, Authenticated(true)))
     let Redeemed(Refused(UnknownCredit)) = late_credit[0] else {
         fail("an earlier ordinal redeemed after same-owner reissue")
     }
-    let (guarded, denied) = compute.worker.step(take behind_fence, Redeem(fresh, attempt, Pure,
-        Unauthenticated))
+    let (
+        guarded,
+        denied,
+    ) = compute.worker.step(take behind_fence, Redeem(fresh, attempt, Pure, Unauthenticated))
     let Redeemed(Refused(Denied)) = denied[0] else {
         fail("an unauthenticated create consumed an offer")
     }
-    let (launching, launched) = compute.worker.step(take guarded, Redeem(fresh, attempt, Pure,
-        Authenticated(true)))
+    let (
+        launching,
+        launched,
+    ) = compute.worker.step(take guarded, Redeem(fresh, attempt, Pure, Authenticated(true)))
     let Launch(checkout, false) = launched[1] else {
         fail("unauthenticated create burned an authenticated caller's offer")
     }
@@ -345,14 +459,34 @@ fn no_over_limit_and_handle_fresh() {
     let pool = compute.resources.refund(cost, cost)
     let mut slots = single_fixture(0u64)
     list.push(mut slots, 0)
-    let cfg = compute.worker.Config(host: 9u64, pool: pool, classes: single_fixture(
-        compute.worker.Class(shard: 0, cost: cost, warm_cost: compute.resources.zero(), window: 2)),
-        slot_classes: take slots, owners: single_fixture(compute.worker.DeskOwner(member: 1u64,
-        session: 4)), escrows: single_fixture(compute.worker.Escrow(principal: 6, rights: 1,
-        epoch: 1, installed_transfer: None)), max_sessions: 1, max_attempts: 3)
+    let cfg = compute.worker.Config(
+        host: 9u64,
+        pool: pool,
+        classes: single_fixture(compute.worker.Class(
+            shard: 0,
+            cost: cost,
+            warm_cost: compute.resources.zero(),
+            window: 2,
+        )),
+        slot_classes: take slots,
+        owners: single_fixture(compute.worker.DeskOwner(member: 1u64, session: 4)),
+        escrows: single_fixture(compute.worker.Escrow(
+            principal: 6,
+            rights: 1,
+            epoch: 1,
+            installed_transfer: None,
+        )),
+        max_sessions: 1,
+        max_attempts: 3,
+    )
     let session = compute.worker.Session(caller: 5, principal: 6, id: 7)
-    let attempt = compute.protocol.Attempt(caller: 5, principal: 6, session: 7, seq: 1, digest: (15,
-        16))
+    let attempt = compute.protocol.Attempt(
+        caller: 5,
+        principal: 6,
+        session: 7,
+        seq: 1,
+        digest: (15, 16),
+    )
     let mut next_attempt = attempt
     next_attempt.seq = 2
     let cold = compute.worker.init(take cfg, 8u64)
@@ -372,8 +506,10 @@ fn no_over_limit_and_handle_fresh() {
     let (held_two, second) = compute.worker.step(take same_hold, Mint(8, 1))
     let old = offered(first).credit
     let stale_right = offered(second).credit
-    let (starting, launch) = compute.worker.step(take held_two, Redeem(old, attempt, Effectful,
-        Authenticated(true)))
+    let (
+        starting,
+        launch,
+    ) = compute.worker.step(take held_two, Redeem(old, attempt, Effectful, Authenticated(true)))
     let Launch(checkout, true) = launch[1] else {
         fail("a funded effectful create did not request an inert launch")
     }
@@ -388,13 +524,20 @@ fn no_over_limit_and_handle_fresh() {
     let Redeemed(Admitted(_, Effectful)) = settled[0] else {
         fail("an inert launch did not return a checkout at start completion")
     }
-    let (still_busy, limit) = compute.worker.step(take admitted, Redeem(stale_right, next_attempt,
-        Effectful, Authenticated(true)))
+    let (
+        still_busy,
+        limit,
+    ) = compute.worker.step(
+        take admitted,
+        Redeem(stale_right, next_attempt, Effectful, Authenticated(true)),
+    )
     let Redeemed(Refused(Limit)) = limit[list.len(limit) - 1] else {
         fail("a stale offer bypassed the worker's principal escrow")
     }
-    let (denied, wrong_principal) = compute.worker.step(take still_busy, Activate(checkout, 5,
-        true))
+    let (
+        denied,
+        wrong_principal,
+    ) = compute.worker.step(take still_busy, Activate(checkout, 5, true))
     let Gone = wrong_principal[0] else {
         fail("another principal activated the checkout")
     }
@@ -402,21 +545,30 @@ fn no_over_limit_and_handle_fresh() {
     let ActivateUser(_) = start[0] else {
         fail("the owner could not activate the checkout")
     }
-    let (unchanged, repeat_activation) = compute.worker.step(take launching, Activate(checkout, 6,
-        true))
+    let (
+        unchanged,
+        repeat_activation,
+    ) = compute.worker.step(take launching, Activate(checkout, 6, true))
     let Activated = repeat_activation[0] else {
         fail("duplicate activation started the same checkout twice")
     }
     let (free, _) = compute.worker.step(take unchanged, Retire(checkout))
     let (held_again, reissued) = compute.worker.step(take free, Mint(8, 0))
     let fresh = offered(reissued).credit
-    let (stale, withdrawn) = compute.worker.step(take held_again, Redeem(old, next_attempt,
-        Effectful, Authenticated(true)))
+    let (
+        stale,
+        withdrawn,
+    ) = compute.worker.step(
+        take held_again,
+        Redeem(old, next_attempt, Effectful, Authenticated(true)),
+    )
     let Redeemed(Refused(UnknownCredit)) = withdrawn[0] else {
         fail("a previous ordinal redeemed after slot reuse")
     }
-    let (renewed, renewed_actions) = compute.worker.step(take stale, Redeem(fresh, next_attempt,
-        Effectful, Authenticated(true)))
+    let (
+        renewed,
+        renewed_actions,
+    ) = compute.worker.step(take stale, Redeem(fresh, next_attempt, Effectful, Authenticated(true)))
     let Launch(current, true) = renewed_actions[1] else {
         fail("a matching retirement did not refund the principal right")
     }
@@ -430,8 +582,10 @@ fn no_over_limit_and_handle_fresh() {
     let HandleLive = live[0] else {
         fail("late retirement released the new checkout")
     }
-    let (after_revocation, no_authority) = compute.worker.step(take check_current, CheckHandle(
-        current, 6, false))
+    let (
+        after_revocation,
+        no_authority,
+    ) = compute.worker.step(take check_current, CheckHandle(current, 6, false))
     let Gone = no_authority[0] else {
         fail("a live tuple bypassed revoked handle authority")
     }
@@ -439,18 +593,24 @@ fn no_over_limit_and_handle_fresh() {
     let Reap(_) = reap[0] else {
         fail("an unclaimed inert checkout could not be reaped")
     }
-    let (cannot_activate, late_activation) = compute.worker.step(take reaping, Activate(current, 6,
-        true))
+    let (
+        cannot_activate,
+        late_activation,
+    ) = compute.worker.step(take reaping, Activate(current, 6, true))
     let Gone = late_activation[0] else {
         fail("an expired checkout activated while waiting for its reap receipt")
     }
-    let (freezing, pending) = compute.worker.step(take cannot_activate, FreezeDecrease(8, 6, 2, 77,
-        1))
+    let (
+        freezing,
+        pending,
+    ) = compute.worker.step(take cannot_activate, FreezeDecrease(8, 6, 2, 77, 1))
     if list.len(pending) != 0 {
         fail("a charged right was surrendered before retirement")
     }
-    let (wait_for_retire, premature) = compute.worker.step(take freezing, DecreaseCommitted(8, 6, 2,
-        77))
+    let (
+        wait_for_retire,
+        premature,
+    ) = compute.worker.step(take freezing, DecreaseCommitted(8, 6, 2, 77))
     if list.len(premature) != 0 {
         fail("decrease was acknowledged before the donor froze its right")
     }
@@ -476,12 +636,26 @@ fn no_over_limit_and_handle_fresh() {
 }
 
 fn grant_exclusive_and_abandon() {
-    let cfg = compute.desk.Config(session: 4, workers: 1, slots_per_worker: 2, classes: 1,
-        connections: 2, pending_per_connection: 2, pending_per_principal: 1024,
-        grants_per_connection: 1, grants_per_principal: 2, shares: single_fixture(
-        compute.desk.Share(principal: 6, weight: 1)))
-    let credit = compute.protocol.Credit(host: 9u64, run: 8u64, slot: 0, serial: 1, owner_epoch: 1,
-        desk_session: 4)
+    let cfg = compute.desk.Config(
+        session: 4,
+        workers: 1,
+        slots_per_worker: 2,
+        classes: 1,
+        connections: 2,
+        pending_per_connection: 2,
+        pending_per_principal: 1024,
+        grants_per_connection: 1,
+        grants_per_principal: 2,
+        shares: single_fixture(compute.desk.Share(principal: 6, weight: 1)),
+    )
+    let credit = compute.protocol.Credit(
+        host: 9u64,
+        run: 8u64,
+        slot: 0,
+        serial: 1,
+        owner_epoch: 1,
+        desk_session: 4,
+    )
     let mut second = credit
     second.slot = 1
     second.serial = 2
@@ -491,16 +665,40 @@ fn grant_exclusive_and_abandon() {
     let (owner, _) = compute.desk.step(take attached, Assume(9, 8, 1, 1))
     let (conn, _) = compute.desk.step(take owner, Connect(1))
     let (demand, _) = compute.desk.step(take conn, Demand(ask))
-    let (ready, _) = compute.desk.step(take demand, Offer(compute.protocol.Offer(credit: credit,
-        class_id: 0, principals: single_fixture(6u64)), 1))
+    let (
+        ready,
+        _,
+    ) = compute.desk.step(
+        take demand,
+        Offer(
+            compute.protocol.Offer(credit: credit, class_id: 0, principals: single_fixture(6u64)),
+            1,
+        ),
+    )
     let (popped, grants) = compute.desk.step(take ready, Pop(0, 6))
     let Grant(_, held) = grants[0] else {
         fail("desk failed to grant its ready credit")
     }
-    let (replayed, _) = compute.desk.step(take popped, Offer(compute.protocol.Offer(credit: credit,
-        class_id: 0, principals: single_fixture(6u64)), 1))
-    let (two_offers, _) = compute.desk.step(take replayed, Offer(compute.protocol.Offer(
-        credit: second, class_id: 0, principals: single_fixture(6u64)), 1))
+    let (
+        replayed,
+        _,
+    ) = compute.desk.step(
+        take popped,
+        Offer(
+            compute.protocol.Offer(credit: credit, class_id: 0, principals: single_fixture(6u64)),
+            1,
+        ),
+    )
+    let (
+        two_offers,
+        _,
+    ) = compute.desk.step(
+        take replayed,
+        Offer(
+            compute.protocol.Offer(credit: second, class_id: 0, principals: single_fixture(6u64)),
+            1,
+        ),
+    )
     let (capped, second_pop) = compute.desk.step(take two_offers, Pop(0, 6))
     let NoCredit(_) = second_pop[0] else {
         fail("desk exceeded the outstanding-grant connection cap")
@@ -533,9 +731,18 @@ fn grant_exclusive_and_abandon() {
 fn weighted_desk() {
     let mut shares = single_fixture(compute.desk.Share(principal: 10, weight: 10))
     list.push(mut shares, compute.desk.Share(principal: 30, weight: 30))
-    let cfg = compute.desk.Config(session: 4, workers: 1, slots_per_worker: 5, classes: 1,
-        connections: 2, pending_per_connection: 4, pending_per_principal: 4,
-        grants_per_connection: 4, grants_per_principal: 4, shares: take shares)
+    let cfg = compute.desk.Config(
+        session: 4,
+        workers: 1,
+        slots_per_worker: 5,
+        classes: 1,
+        connections: 2,
+        pending_per_connection: 4,
+        pending_per_principal: 4,
+        grants_per_connection: 4,
+        grants_per_principal: 4,
+        shares: take shares,
+    )
     let desk: compute.desk.State[u64, u64] = compute.desk.init(take cfg)
     let (attached, _) = compute.desk.step(take desk, Attach(9, 8, 1))
     let (owner, _) = compute.desk.step(take attached, Assume(9, 8, 1, 1))
@@ -543,22 +750,46 @@ fn weighted_desk() {
     let (both, _) = compute.desk.step(take first, Connect(2))
     let mut ready = take both
     for slot in 0u64 .. 5 {
-        let credit = compute.protocol.Credit(host: 9u64, run: 8u64, slot: slot, serial: slot + 1,
-            owner_epoch: 1, desk_session: 4)
+        let credit = compute.protocol.Credit(
+            host: 9u64,
+            run: 8u64,
+            slot: slot,
+            serial: slot + 1,
+            owner_epoch: 1,
+            desk_session: 4,
+        )
         let mut principals = single_fixture(30u64)
         if slot < 4 {
             list.push(mut principals, 10)
         }
-        let (next, _) = compute.desk.step(take ready, Offer(compute.protocol.Offer(credit: credit,
-            class_id: 0, principals: take principals), 1))
+        let (
+            next,
+            _,
+        ) = compute.desk.step(
+            take ready,
+            Offer(
+                compute.protocol.Offer(credit: credit, class_id: 0, principals: take principals),
+                1,
+            ),
+        )
         ready = take next
     }
-    let (one_backlogged, _) = compute.desk.step(take ready, Demand(compute.desk.Ask(connection: 1,
-        class_id: 0, principal: 10, version: 1, count: 4)))
-    let (two_backlogged, _) = compute.desk.step(take one_backlogged, Demand(compute.desk.Ask(
-        connection: 2, class_id: 0, principal: 30, version: 1, count: 4)))
+    let (
+        one_backlogged,
+        _,
+    ) = compute.desk.step(
+        take ready,
+        Demand(compute.desk.Ask(connection: 1, class_id: 0, principal: 10, version: 1, count: 4)),
+    )
+    let (
+        two_backlogged,
+        _,
+    ) = compute.desk.step(
+        take one_backlogged,
+        Demand(compute.desk.Ask(connection: 2, class_id: 0, principal: 30, version: 1, count: 4)),
+    )
     let mut contested = take two_backlogged
-    let expected: Inline[u64, 4] =[30, 30, 10, 30]
+    let expected: Inline[u64, 4] = [30, 30, 10, 30]
     for index in 0u64 .. 4 {
         let (next, grants) = compute.desk.step(take contested, Pop(0, 10))
         contested = take next
@@ -578,8 +809,13 @@ fn weighted_desk() {
 }
 
 fn total_outcome() {
-    let old_attempt = compute.protocol.Attempt(caller: 5, principal: 6, session: 7, seq: 9,
-        digest: (15, 16))
+    let old_attempt = compute.protocol.Attempt(
+        caller: 5,
+        principal: 6,
+        session: 7,
+        seq: 9,
+        digest: (15, 16),
+    )
     let session = compute.dispatcher.open_session(5, 6, 7)
     let (in_use, first_call) = compute.dispatcher.session_step(take session, Request(old_attempt))
     let Accepted(_) = first_call[0] else {
@@ -594,14 +830,34 @@ fn total_outcome() {
     let SessionClosed = old_call[0] else {
         fail("successor coordinator inherited retry authority")
     }
-    let release = compute.dispatcher.ReleasePolicy(no_grants: false, deterministic: false,
-        tolerates_duplicates: false, sinks_deduplicate: false, single_handle: true, has_net: true)
-    let attempt = compute.protocol.Attempt(caller: 5, principal: 6, session: 7, seq: 1, digest: (15,
-        16))
-    let target = compute.protocol.Credit(host: 9u64, run: 8u64, slot: 0, serial: 1, owner_epoch: 1,
-        desk_session: 4)
-    let state: compute.dispatcher.State[u64, u64, u64] = compute.dispatcher.init(1u64, 0, attempt,
-        release, false)
+    let release = compute.dispatcher.ReleasePolicy(
+        no_grants: false,
+        deterministic: false,
+        tolerates_duplicates: false,
+        sinks_deduplicate: false,
+        single_handle: true,
+        has_net: true,
+    )
+    let attempt = compute.protocol.Attempt(
+        caller: 5,
+        principal: 6,
+        session: 7,
+        seq: 1,
+        digest: (15, 16),
+    )
+    let target = compute.protocol.Credit(
+        host: 9u64,
+        run: 8u64,
+        slot: 0,
+        serial: 1,
+        owner_epoch: 1,
+        desk_session: 4,
+    )
+    let state: compute.dispatcher.State[
+        u64,
+        u64,
+        u64,
+    ] = compute.dispatcher.init(1u64, 0, attempt, release, false)
     let (placing, _) = compute.dispatcher.step(take state, Begin)
     let (sent, begin_send) = compute.dispatcher.step(take placing, Placed(1, target))
     let Send(exchange, _, _, _) = begin_send[0] else {
@@ -617,8 +873,10 @@ fn total_outcome() {
     if pin != target || second != 2 {
         fail("recovery changed the target or exchange counter")
     }
-    let (last, last_action) = compute.dispatcher.step(take recovering, WorkerReply(2, Answer(
-        Refused(Limit))))
+    let (
+        last,
+        last_action,
+    ) = compute.dispatcher.step(take recovering, WorkerReply(2, Answer(Refused(Limit))))
     let Recover(third, same_pin, _) = last_action[0] else {
         fail("a limit refusal erased an earlier ambiguous send")
     }
@@ -637,8 +895,11 @@ fn total_outcome() {
     keyed.single_handle = false
     keyed.has_net = false
     keyed.sinks_deduplicate = true
-    let first: compute.dispatcher.State[u64, u64, u64] = compute.dispatcher.init(1u64, 0, attempt,
-        keyed, false)
+    let first: compute.dispatcher.State[
+        u64,
+        u64,
+        u64,
+    ] = compute.dispatcher.init(1u64, 0, attempt, keyed, false)
     let (home, _) = compute.dispatcher.step(take first, Begin)
     let (remote, spill) = compute.dispatcher.step(take home, PlacementMiss(1, NoCredit, Some(2u64)))
     let Find(cell, probe, _, _, true) = spill[0] else {
@@ -647,13 +908,18 @@ fn total_outcome() {
     if cell != 2 || probe != 2 {
         fail("spill lost the selected cell or invocation version")
     }
-    let (_, final_miss) = compute.dispatcher.step(take remote, PlacementMiss(2, NoRight, Some(
-        3u64)))
+    let (
+        _,
+        final_miss,
+    ) = compute.dispatcher.step(take remote, PlacementMiss(2, NoRight, Some(3u64)))
     let Finish(RefusedLimit) = final_miss[0] else {
         fail("remote placement hid its last miss cause or forwarded a second spill")
     }
-    let logical: compute.dispatcher.State[u64, u64, u64] = compute.dispatcher.init(1u64, 0, attempt,
-        keyed, false)
+    let logical: compute.dispatcher.State[
+        u64,
+        u64,
+        u64,
+    ] = compute.dispatcher.init(1u64, 0, attempt, keyed, false)
     let (selecting, _) = compute.dispatcher.step(take logical, Begin)
     let (sent_first, _) = compute.dispatcher.step(take selecting, Placed(1, target))
     let (new_placement, retry) = compute.dispatcher.step(take sent_first, ExchangeTimeout(1))
@@ -663,10 +929,14 @@ fn total_outcome() {
     let mut another = target
     another.host = 10
     let (sent_second, _) = compute.dispatcher.step(take new_placement, Placed(2, another))
-    let (last_placement, _) = compute.dispatcher.step(take sent_second, WorkerReply(2, Answer(
-        Refused(Limit))))
-    let (_, ambiguous) = compute.dispatcher.step(take last_placement, PlacementMiss(3, NoRight,
-        None))
+    let (
+        last_placement,
+        _,
+    ) = compute.dispatcher.step(take sent_second, WorkerReply(2, Answer(Refused(Limit))))
+    let (
+        _,
+        ambiguous,
+    ) = compute.dispatcher.step(take last_placement, PlacementMiss(3, NoRight, None))
     let Finish(Undecided) = ambiguous[0] else {
         fail("a later limit refusal or placement miss erased an ambiguous keyed send")
     }

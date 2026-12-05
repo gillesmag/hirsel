@@ -1,5 +1,7 @@
-pub fn checked_tiered_pager_target(input: pager.TieredPagerInput,
-    demand: pager.TieredPagerTarget) -> Result[(String, format.TieredFrameId), types.Failure] {
+pub fn checked_tiered_pager_target(
+    input: pager.TieredPagerInput,
+    demand: pager.TieredPagerTarget,
+) -> Result[(String, format.TieredFrameId), types.Failure] {
     let expected = format.tiered_frame_id(demand.edge)
     let path = if let Some(row) = demand.inventory.foreign {
         let Some(source) = pager.pager_preview(input) else {
@@ -29,8 +31,9 @@ pub fn checked_tiered_pager_target(input: pager.TieredPagerInput,
     } else {
         4u8
     }
-    if demand.inventory.class != expected_class || expected.stamp == 0 || expected.stamp >=
-        demand.next_stamp {
+    if demand.inventory.class != expected_class
+        || expected.stamp == 0
+        || expected.stamp >= demand.next_stamp {
         return Error(format.disk_fault(path, expected.offset, Malformed))
     }
     let Some(maximum) = manifest.disk_kind_limit(expected.kind) else {

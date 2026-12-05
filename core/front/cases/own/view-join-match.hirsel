@@ -64,20 +64,24 @@ fn arg_temp(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    id_of(match k {
-        1 => me(mk(3)),
-        _ => me(mk(4))
-    })
+    id_of(
+        match k {
+            1 => me(mk(3)),
+            _ => me(mk(4))
+        },
+    )
 }
 
 fn arg_local(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    id_of(match k {
-        1 => me(a),
-        _ => me(b)
-    })
+    id_of(
+        match k {
+            1 => me(a),
+            _ => me(b)
+        },
+    )
 }
 
 fn let_temp(c: u64) -> u64 {
@@ -95,20 +99,25 @@ fn field(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    (match k {
-        1 => view a,
-        _ => me(mk(4))
-    }).id
+    (
+        match k {
+            1 => view a,
+            _ => me(mk(4))
+        }
+    )
+        .id
 }
 
 fn holder(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    let h = Holder(m: match k {
-        1 => view a,
-        _ => me(mk(4))
-    })
+    let h = Holder(
+        m: match k {
+            1 => view a,
+            _ => me(mk(4))
+        },
+    )
     id_of(h.m)
 }
 
@@ -116,13 +125,16 @@ fn two(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    both(match k {
-        1 => view a,
-        _ => me(mk(4))
-    }, match k {
-        1 => me(mk(3)),
-        _ => view b
-    })
+    both(
+        match k {
+            1 => view a,
+            _ => me(mk(4))
+        },
+        match k {
+            1 => me(mk(3)),
+            _ => view b
+        },
+    )
 }
 
 fn option(c: u64) -> u64 {

@@ -3,13 +3,15 @@
 fn latest_charge_matches_admission() -> bool {
     let node = arc.new(1u64)
     let need = option.unwrap(charge.latest())
-    let Ok(Error(causes)) = isolate(fn() -> Result[bool, Capacity] {
-        let input = arc.share(node)
-        bound bytes need - 1 {
-            let _ = latest.new(take input)
-            true
-        }
-    }) else {
+    let Ok(Error(causes)) = isolate(
+        fn() -> Result[bool, Capacity] {
+            let input = arc.share(node)
+            bound bytes need - 1 {
+                let _ = latest.new(take input)
+                true
+            }
+        },
+    ) else {
         fail("expected Latest admission refusal")
     }
     let mut refused = false
@@ -18,8 +20,11 @@ fn latest_charge_matches_admission() -> bool {
             refused = c.requested == need && c.available == need - 1
         }
     }
-    refused && result.unwrap(bound bytes need {
-        let _ = latest.new(arc.share(node))
-        true
-    })
+    refused
+        && result.unwrap(
+            bound bytes need {
+                let _ = latest.new(arc.share(node))
+                true
+            },
+        )
 }

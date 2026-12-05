@@ -11,14 +11,20 @@ type IdleGrant: send {
     attempt: u64
 }
 
-fn idle_grant(seed: IdleSeed, unused_handles: Hd, ctx: runner.TriggerContext) -> Result[IdleGrant,
-    Capacity] {
+fn idle_grant(
+    seed: IdleSeed,
+    unused_handles: Hd,
+    ctx: runner.TriggerContext,
+) -> Result[IdleGrant, Capacity] {
     let number = triggers.number(runner.trigger_attempt(ctx))
     Ok(IdleGrant(clock: seed.clock, starts: channel.sender(seed.starts), attempt: number))
 }
 
-fn idle_body(grant: IdleGrant, author: runner.Caller, take delay: u64) -> Result[u64,
-    Capacity] waits {
+fn idle_body(
+    grant: IdleGrant,
+    author: runner.Caller,
+    take delay: u64,
+) -> Result[u64, Capacity] waits {
     let outside_done_at = std.clock.deadline_after_ms(host.mono_ns(grant.clock), delay)
     result.unwrap(channel.send(grant.starts, grant.attempt))
     host.sleep_until(grant.clock, outside_done_at)
@@ -33,9 +39,12 @@ fn idle_entries() -> (triggers.Entries, triggers.Entry[u64]) {
 }
 
 fn idle_place(mut r: runner.Registry[IdleGrant, Hd]) -> Result[(), runner.RegisterError] {
-    runner.use_trigger_tables(mut r, fn(h: Hd) -> triggers.Tables {
-        ping_tables(h)
-    })
+    runner.use_trigger_tables(
+        mut r,
+        fn(h: Hd) -> triggers.Tables {
+            ping_tables(h)
+        },
+    )
     runner.granted(mut r, code.describe(idle_body), 65536u64, runner.DEFAULT_STEPS)
 }
 
@@ -52,8 +61,10 @@ fn idle_store_reported(seen: store.Attention) -> bool {
             due += 1
         }
     }
-    due == 1u64 && list.len(seen.drift) == 0u64 && seen.reclaim_failures == 0u64 &&
-        !seen.reclaim_pending
+    due == 1u64
+        && list.len(seen.drift) == 0u64
+        && seen.reclaim_failures == 0u64
+        && !seen.reclaim_pending
 }
 
 // A listener with no clients keeps each accept pending until withdrawn.
@@ -79,25 +90,53 @@ fn idle_net(take seed: (Sender[()], Served[NetOp])) waits {
     }
 }
 
-fn idle_triggers(dir: Dir, time: Clock, random: Random, tasks: Tasks, due: u64, future: Option[u64],
-    take opening: store.Opening) -> triggers.Id waits {
+fn idle_triggers(
+    dir: Dir,
+    time: Clock,
+    random: Random,
+    tasks: Tasks,
+    due: u64,
+    future: Option[u64],
+    take opening: store.Opening,
+) -> triggers.Id waits {
     let mut db = result.unwrap(store.open(tasks, dir, time, random, take opening))
     let mut declaration = result.unwrap(store.declare(db, Migrate))
     let _ = result.unwrap(ping_schema(mut declaration))
     let _ = result.unwrap(store.seal(mut db, take declaration))
     let tables = ping_tables(result.unwrap(store.bind_declaration(mut db, Migrate, ping_schema)))
     let (entries, target) = idle_entries()
-    let schedule = store.run(mut db, None, (store.copy_env(due), store.copy_env(future),
-        store.copy_env(tables), store.copy_env(entries), store.copy_env(target)), fn(mut tx,
-        call_env) -> Result[triggers.Id, triggers.Error] {
-        let id = triggers.write(mut tx, call_env.2, call_env.3, call_env.4, 3u64 * IDLE_MS, At(
-            call_env.0))?
-        if let Some(next) = call_env.1 {
-            let _ = triggers.write(mut tx, call_env.2, call_env.3, call_env.4, 3u64 * IDLE_MS, At(
-                next))?
-        }
-        Ok(id)
-    })
+    let schedule = store.run(
+        mut db,
+        None,
+        (
+            store.copy_env(due),
+            store.copy_env(future),
+            store.copy_env(tables),
+            store.copy_env(entries),
+            store.copy_env(target),
+        ),
+        fn(mut tx, call_env) -> Result[triggers.Id, triggers.Error] {
+            let id = triggers.write(
+                mut tx,
+                call_env.2,
+                call_env.3,
+                call_env.4,
+                3u64 * IDLE_MS,
+                At(call_env.0),
+            )?
+            if let Some(next) = call_env.1 {
+                let _ = triggers.write(
+                    mut tx,
+                    call_env.2,
+                    call_env.3,
+                    call_env.4,
+                    3u64 * IDLE_MS,
+                    At(next),
+                )?
+            }
+            Ok(id)
+        },
+    )
     let scheduled = match take schedule {
         Ok(Committed(row)) => row,
         _ => fail("idle: trigger schedule failed"),
@@ -107,38 +146,83 @@ fn idle_triggers(dir: Dir, time: Clock, random: Random, tasks: Tasks, due: u64, 
     scheduled.value
 }
 
-fn idle_settings(dir: Dir, virtual_time: Clock, random: Random, tasks: Tasks, network: Net,
-    take starts: Sender[u64], trace_sink: Telemetry) -> runner.PlaceConfig[IdleGrant, Hd, IdleSeed,
-    ()] {
+fn idle_settings(
+    dir: Dir,
+    virtual_time: Clock,
+    random: Random,
+    tasks: Tasks,
+    network: Net,
+    take starts: Sender[u64],
+    trace_sink: Telemetry,
+) -> runner.PlaceConfig[IdleGrant, Hd, IdleSeed, ()] {
     let listen = std.net.localhost(0u16)
     let stop = runner.Stop(lag_ms: 1000u64, grace_ms: 1000u64)
     let (entries, _) = idle_entries()
-    let config = runner.TriggerConfig(entries: take entries, author: store.Caller(issuer: 0u8,
-        subject: list.new()))
-    let config_grants: runner.Grants[IdleGrant, Hd, IdleSeed] = runner.Grants(attempt: Some(
-        runner.Mint(seed: IdleSeed(clock: virtual_time, starts: take starts), mint: idle_grant,
-        mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS)), call: None, claim: None,
-        bind: None)
+    let config = runner.TriggerConfig(
+        entries: take entries,
+        author: store.Caller(issuer: 0u8, subject: list.new()),
+    )
+    let config_grants: runner.Grants[
+        IdleGrant,
+        Hd,
+        IdleSeed,
+    ] = runner.Grants(
+        attempt: Some(runner.Mint(
+            seed: IdleSeed(clock: virtual_time, starts: take starts),
+            mint: idle_grant,
+            mint_bytes: 65536u64,
+            mint_steps: runner.DEFAULT_STEPS,
+        )),
+        call: None,
+        claim: None,
+        bind: None,
+    )
     let mut wire = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     wire.n_pool = 4194304u64
-    runner.PlaceConfig(startup: None, backing: runner.disk_backing(dir), sizes: {
-        let mut supplied_store = store.default_settings()
-        supplied_store.resident_limit = Some(1048576u64)
-        supplied_store.checkpoint_bytes = Some(4194304u64)
-        supplied_store.pack_bytes = Some(512u64)
-        supplied_store.group_bytes = Some(1048576u64)
-        supplied_store.group_commits = Some(2u32)
-        take supplied_store
-    }, selection: Current(0u64), place: code.describe(idle_place), n_place: N_PLACE,
-        schema: code.describe(ping_schema), session: wire, max_sessions: 1u64, proxies: list.new(),
-        publisher_bytes: Some(1048576u64), listen: Network(listen), net: network, tasks: tasks,
-        clock: virtual_time, random: random, telemetry: trace_sink, stop: stop, wire: None,
-        grants: Some(take config_grants), triggers: Some(take config), idle: Some(IDLE_MS),
-        http: None, members: None)
+    runner.PlaceConfig(
+        startup: None,
+        backing: runner.disk_backing(dir),
+        sizes: {
+            let mut supplied_store = store.default_settings()
+            supplied_store.resident_limit = Some(1048576u64)
+            supplied_store.checkpoint_bytes = Some(4194304u64)
+            supplied_store.pack_bytes = Some(512u64)
+            supplied_store.group_bytes = Some(1048576u64)
+            supplied_store.group_commits = Some(2u32)
+            take supplied_store
+        },
+        selection: Current(0u64),
+        place: code.describe(idle_place),
+        n_place: N_PLACE,
+        schema: code.describe(ping_schema),
+        session: wire,
+        max_sessions: 1u64,
+        proxies: list.new(),
+        publisher_bytes: Some(1048576u64),
+        listen: Network(listen),
+        net: network,
+        tasks: tasks,
+        clock: virtual_time,
+        random: random,
+        telemetry: trace_sink,
+        stop: stop,
+        wire: None,
+        grants: Some(take config_grants),
+        triggers: Some(take config),
+        idle: Some(IDLE_MS),
+        http: None,
+        members: None,
+    )
 }
 
-fn idle_trigger_case(parent: Dir, wall_clock: Clock, random: Random, tasks: Tasks,
-    at_idle_deadline: bool, trace_sink: Telemetry) -> () waits {
+fn idle_trigger_case(
+    parent: Dir,
+    wall_clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    at_idle_deadline: bool,
+    trace_sink: Telemetry,
+) -> () waits {
     let (virtual_time, hand) = provide.clock(0u64, 1000u64)
     let mut ticks = take hand
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
@@ -188,8 +272,10 @@ fn idle_trigger_case(parent: Dir, wall_clock: Clock, random: Random, tasks: Task
         clock.set_wall(mut ticks, 1000u64 + now / 1000000u64)
         let _ = clock.idle(mut ticks)
     }
-    want(idle_store_reported(latest.read(status).store),
-        "idle: Status does not report the store's indexes, all Public, and no drift or reclaim failure")
+    want(
+        idle_store_reported(latest.read(status).store),
+        "idle: Status does not report the store's indexes, all Public, and no drift or reclaim failure",
+    )
     if !at_idle_deadline {
         if let Ok(()) = channel.try_receive(observed_accepts) {} else {
             fail("idle: the listener never armed")
@@ -222,10 +308,13 @@ fn idle_trigger_case(parent: Dir, wall_clock: Clock, random: Random, tasks: Task
     let _ = take started
     let mut db = result.unwrap(store.open(tasks, dir, wall_clock, random, disk_options()))
     let tables = ping_tables(result.unwrap(store.bind_declaration(mut db, Open, ping_schema)))
-    if let Ok(Some(Returned(raw))) = triggers.outcome(result.unwrap(store.reader(db, 0u64)),
-        store.snapshot(db), tables, id) {
-        want(result.unwrap(std.codec.decode(std.codec.of_u64(), raw)) == 1u64,
-            "idle: the run did not finish on attempt one")
+    if let Ok(
+        Some(Returned(raw)),
+    ) = triggers.outcome(result.unwrap(store.reader(db, 0u64)), store.snapshot(db), tables, id) {
+        want(
+            result.unwrap(std.codec.decode(std.codec.of_u64(), raw)) == 1u64,
+            "idle: the run did not finish on attempt one",
+        )
     } else {
         fail("idle: no terminal result")
     }
@@ -236,15 +325,23 @@ fn idle_trigger_case(parent: Dir, wall_clock: Clock, random: Random, tasks: Task
 // L44. In the second case the trigger becomes due at the idle deadline,
 // so the head must participate in deciding whether to drain.
 @test
-fn test_idle_keeps_runs(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
-    trace_sink: Telemetry) -> Result[(), ()] waits {
+fn test_idle_keeps_runs(
+    parent: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     idle_trigger_case(parent, clock, random, tasks, false, trace_sink)
     idle_trigger_case(parent, clock, random, tasks, true, trace_sink)
     Ok(())
 }
 
-fn small_granted_entry(_grant: IdleGrant, _author: runner.Caller, take value: u64) -> Result[u64,
-    Capacity] {
+fn small_granted_entry(
+    _grant: IdleGrant,
+    _author: runner.Caller,
+    take value: u64,
+) -> Result[u64, Capacity] {
     Ok(value)
 }
 
@@ -256,8 +353,14 @@ fn large_attempt_place(mut r: runner.Registry[IdleGrant, Hd]) -> Result[(), runn
 }
 
 @test
-fn test_granted_trigger_head_budget(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
-    net: Net, trace_sink: Telemetry) -> Result[(), ()] waits {
+fn test_granted_trigger_head_budget(
+    parent: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
     // A small Store leaves no spare recovery reservation to mask a missing head term.
@@ -278,14 +381,21 @@ fn test_granted_trigger_head_budget(parent: Dir, clock: Clock, random: Random, t
     }
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, disk_options()))
     let tables = ping_tables(result.unwrap(store.bind_declaration(mut db, Open, ping_schema)))
-    let ended = result.unwrap(triggers.outcome(result.unwrap(store.reader(db, 0u64)),
-        store.snapshot(db), tables, id))
+    let ended = result
+        .unwrap(triggers.outcome(
+        result.unwrap(store.reader(db, 0u64)),
+        store.snapshot(db),
+        tables,
+        id,
+    ))
     result.unwrap(store.close(take db))
     result.unwrap(std.dir.remove_all(parent, name))
     match ended {
         Some(Returned(raw)) => {
-            want(result.unwrap(std.codec.decode(std.codec.of_u64(), raw)) == 1u64,
-                "granted budget: expected a return from attempt one")
+            want(
+                result.unwrap(std.codec.decode(std.codec.of_u64(), raw)) == 1u64,
+                "granted budget: expected a return from attempt one",
+            )
             Ok(())
         },
         Some(OutOfBytes(..)) => fail("granted budget: the 6 MiB attempt ended OutOfBytes"),

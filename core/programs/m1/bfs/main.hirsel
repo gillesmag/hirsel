@@ -2,8 +2,12 @@ type Graph {
     neighbors: List[List[u64]]
 }
 
-fn run(out: Stdout, input: String, variant: String, take tx: Sender[String]) -> Result[(),
-    m1.support.Error] waits {
+fn run(
+    out: Stdout,
+    input: String,
+    variant: String,
+    take tx: Sender[String],
+) -> Result[(), m1.support.Error] waits {
     let mut at: u64 = 0
     let header = m1.support.line(input, mut at)
     let Some((ns, rest)) = string.split_once(header, " ") else {

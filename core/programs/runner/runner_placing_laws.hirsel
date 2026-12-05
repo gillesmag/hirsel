@@ -39,8 +39,8 @@ fn refused_duplicate_preserves_argument_budget() -> Result[(), u64] {
     let ctx = admitted(take caller, None, take allowed, 0u64, 0u64, 65536u64, 65536u64)
     let mut arg: Bytes = list.new()
     std.codec.put_u64(mut arg, 7u64)
-    let _ = prepare_call(reg, ctx, take key, store.StreamId(t: 0u64, n: 0u64), 0u64, take arg,
-        1u64) ?=> |_| 5u64
+    let _ = prepare_call(reg, ctx, take key, store.StreamId(t: 0u64, n: 0u64), 0u64, take arg, 1u64)
+        ?=> |_| 5u64
     let refused = bound_place(code.describe(placing_law_duplicate), 262144u64)
     if bound_fact(refused, 0u64, 0u64) != 2u64 || bound_fact(refused, 0u64, 1u64) != 0u64 {
         return Error(6u64)
@@ -78,8 +78,9 @@ fn refused_duplicate_preserves_argument_budget() -> Result[(), u64] {
         let Some(check) = argument_check(writers, registered_key) else {
             return Error(13u64)
         }
-        if check.allowance != 65536u64 || check.steps != DEFAULT_STEPS || entry_recovery(writers,
-            registered_key) != entry.described.recovery {
+        if check.allowance != 65536u64
+            || check.steps != DEFAULT_STEPS
+            || entry_recovery(writers, registered_key) != entry.described.recovery {
             return Error(14u64)
         }
     }
@@ -95,9 +96,11 @@ fn placing_law_duplicate(mut reg: Registry[(), ()]) -> Result[(), RegisterError]
 fn adopted_law_reply(handle: u64, row: u64) -> u64 {
     let mut arg: Bytes = list.new()
     std.codec.put_u64(mut arg, 7u64)
-    let ran = isolate(scoped fn() -> Outcome {
-        installed_compute(handle, row, arg)
-    })
+    let ran = isolate(
+        scoped fn() -> Outcome {
+            installed_compute(handle, row, arg)
+        },
+    )
     match take ran {
         Ok(Ok(Returned(reply))) => match std.codec.decode(std.codec.of_u64(), reply) {
             Ok(v) => v,
@@ -127,15 +130,18 @@ fn adopted_tables_dispatch_by_handle() -> Result[(), u64] {
         return Error(3u64)
     }
     let again = adopt_table(single)
-    if again == first || adopted_law_reply(first, 0u64) != 0u64 || adopted_law_reply(again, 0u64) !=
-        14u64 {
+    if again == first
+        || adopted_law_reply(first, 0u64) != 0u64
+        || adopted_law_reply(again, 0u64) != 14u64 {
         return Error(4u64)
     }
     release_bindings(again)
     let refused = bound_place(code.describe(placing_law_duplicate), 262144u64)
-    let adopted = isolate(scoped fn() -> u64 {
-        adopt_table(refused)
-    })
+    let adopted = isolate(
+        scoped fn() -> u64 {
+            adopt_table(refused)
+        },
+    )
     if let Ok(Ok(_)) = adopted {
         return Error(5u64)
     }
@@ -168,12 +174,12 @@ fn one_realization_two_registration_orders() -> Result[(), u64] {
     if list.len(small.t.exported) != 2u64 || list.len(large.t.exported) != 2u64 {
         return Error(3u64)
     }
-    if small.t.exported[0u64].described.identity != same ||
-        small.t.exported[1u64].described.identity != double {
+    if small.t.exported[0u64].described.identity != same
+        || small.t.exported[1u64].described.identity != double {
         return Error(4u64)
     }
-    if large.t.exported[0u64].described.identity != double ||
-        large.t.exported[1u64].described.identity != same {
+    if large.t.exported[0u64].described.identity != double
+        || large.t.exported[1u64].described.identity != same {
         return Error(5u64)
     }
     Ok(())
@@ -201,9 +207,10 @@ fn one_realization_budget_named_slot_schema() -> Result[(), u64] {
     }
     let (_, x_declarations) = result.unwrap(decode_query_schema(x.described.result))
     let (_, y_declarations) = result.unwrap(decode_query_schema(y.described.result))
-    if x_declarations[0u64].name == y_declarations[0u64].name || x.described.result ==
-        y.described.result || x.result_fp == y.result_fp || a.t.rows[0u64].key ==
-        b.t.rows[0u64].key {
+    if x_declarations[0u64].name == y_declarations[0u64].name
+        || x.described.result == y.described.result
+        || x.result_fp == y.result_fp
+        || a.t.rows[0u64].key == b.t.rows[0u64].key {
         return Error(4u64)
     }
     Ok(())
@@ -215,14 +222,25 @@ fn head_slot_after_compute(mut reg: Registry[(), Qh]) -> Result[(), RegisterErro
 }
 
 @test
-fn head_uses_registered_query_slot(clock: Clock, random: Random, tasks: Tasks) -> Result[(),
-    u64] waits {
-    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
-        1074790400u64, store.default_settings())))
+fn head_uses_registered_query_slot(
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), u64] waits {
+    let mut db = result
+        .unwrap(store.memory(
+        clock,
+        random,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+    ))
     let definition = code.describe(head_slot_after_compute)
     let n = 1048576u64
-    let (take r, _, _) = head_prepare(mut db, Reopen, false, definition, code.describe(subs_data),
-        n, tasks) ?=> |_| 1u64
+    let (
+        take r,
+        _,
+        _,
+    ) = head_prepare(mut db, Reopen, false, definition, code.describe(subs_data), n, tasks)
+        ?=> |_| 1u64
     let Some(Query(_, _, entry)) = registered_adapter(r, r.t.rows[1u64].key) else {
         return Error(2u64)
     }

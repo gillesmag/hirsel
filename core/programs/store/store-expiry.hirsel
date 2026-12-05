@@ -9,28 +9,58 @@ type ExpiryExtractor[K, V]: send {
 /// deleted by the first sweep at or after that time. Under Migrate a new or
 /// changed declaration is built from the table's rows; until it is Public the
 /// sweep skips the table. A table has at most one expiry.
-pub fn expire_rows[K, V](mut d: Declare, mut t: TableDecl[K, V], by: StaticFn[fn(K, V) -> Option[
-    u64]]) -> Result[(), Error] {
+pub fn expire_rows[K, V](
+    mut d: Declare,
+    mut t: TableDecl[K, V],
+    by: StaticFn[fn(K, V) -> Option[u64]],
+) -> Result[(), Error] {
     active_table(d, t)?
     d.failed = true
     let key = std.codec.key_u64()
-    let lookup_key = failure_result_from_rep(
-        catalog.catalog_index_key(t.handle.id, maintenance.EXPIRY_INDEX))?
+    let lookup_key = failure_result_from_rep(catalog.catalog_index_key(
+        t.handle.id,
+        maintenance.EXPIRY_INDEX,
+    ))?
     let (take revision, ends) = index_revision(d.versioned, by, t.handle, key, std.codec.of_unit())?
     let mut key_schema: Bytes = list.new()
     std.codec.key_schema(key, mut key_schema) ?=> |_| Schema(0)
-    let mut proposed = indexes.Catalog(record: CatalogIndex(indexes.IndexRecord(
-        shape: Entries(ManyEntry), payload_schemas: list.new(), projection: None,
-        state: Backfilling(None))), id: d.plan.schema.next_table, owner: t.handle.id, epoch: 1,
-        key: take key_schema, schemas: list.new(), next: 0,
-        by: failure_result_from_rep(types.copied(code.identity(by)))?, revision: take revision)
+    let mut proposed = indexes.Catalog(
+        record: CatalogIndex(indexes.IndexRecord(
+            shape: Entries(ManyEntry),
+            payload_schemas: list.new(),
+            projection: None,
+            state: Backfilling(None),
+        )),
+        id: d.plan.schema.next_table,
+        owner: t.handle.id,
+        epoch: 1,
+        key: take key_schema,
+        schemas: list.new(),
+        next: 0,
+        by: failure_result_from_rep(types.copied(code.identity(by)))?,
+        revision: take revision,
+    )
     let existing = existing_index_record(d, lookup_key, maintenance.EXPIRY_INDEX)?
-    let rebuilt_for = settle_index_record(mut d, lookup_key, maintenance.EXPIRY_INDEX,
-        take existing, mut proposed, ends)?
+    let rebuilt_for = settle_index_record(
+        mut d,
+        lookup_key,
+        maintenance.EXPIRY_INDEX,
+        take existing,
+        mut proposed,
+        ends,
+    )?
     let schema_binding = expiry_binding(t.handle, proposed, by)
-    build_declared_record(mut d, t.handle.store, t.handle.id, t.handle.catalog_key, lookup_key,
-        maintenance.EXPIRY_INDEX, proposed, indexes.binding_extractor(schema_binding),
-        take rebuilt_for)?
+    build_declared_record(
+        mut d,
+        t.handle.store,
+        t.handle.id,
+        t.handle.catalog_key,
+        lookup_key,
+        maintenance.EXPIRY_INDEX,
+        proposed,
+        indexes.binding_extractor(schema_binding),
+        take rebuilt_for,
+    )?
     if let Follower = d.mode {} else {
         indexes.add_binding(mut d.plan.bindings, take schema_binding)
     }
@@ -39,24 +69,43 @@ pub fn expire_rows[K, V](mut d: Declare, mut t: TableDecl[K, V], by: StaticFn[fn
     Ok(())
 }
 
-fn expiry_binding[K, V](t: Table[K, V], record: indexes.Catalog, by: StaticFn[fn(K, V) -> Option[
-    u64]]) -> indexes.IndexRegistration {
+fn expiry_binding[K, V](
+    t: Table[K, V],
+    record: indexes.Catalog,
+    by: StaticFn[fn(K, V) -> Option[u64]],
+) -> indexes.IndexRegistration {
     let extractor: ExpiryExtractor[K, V] = ExpiryExtractor(table: clone(t), id: record.id, by: by)
-    let extract: own[send] fn(Bytes, Bytes) -> Result[indexes.IndexValue, types.Failure] = fn(
-        raw: Bytes, primary: Bytes) -> Result[indexes.IndexValue, types.Failure] {
+    let extract: own[send] fn(
+        Bytes,
+        Bytes,
+    ) -> Result[
+        indexes.IndexValue,
+        types.Failure,
+    ] = fn(raw: Bytes, primary: Bytes) -> Result[indexes.IndexValue, types.Failure] {
         failure_result_to_rep(extract_expiry(extractor, raw, primary))
     }
-    indexes.index_registration(t.id, t.readers.current, record, take extract,
-        indexes.entry_key_end(std.codec.key_u64()))
+    indexes.index_registration(
+        t.id,
+        t.readers.current,
+        record,
+        take extract,
+        indexes.entry_key_end(std.codec.key_u64()),
+    )
 }
 
-fn extract_expiry[K, V](extractor: ExpiryExtractor[K, V], raw: Bytes, primary: Bytes) -> Result[
-    indexes.IndexValue, Error] {
+fn extract_expiry[K, V](
+    extractor: ExpiryExtractor[K, V],
+    raw: Bytes,
+    primary: Bytes,
+) -> Result[indexes.IndexValue, Error] {
     let t = view extractor.table
     let k = failure_result_from_rep(catalog.decoded(std.codec.decode_key(t.key, primary)))?
     let v = row_value(t.readers, t.id, raw)?
-    failure_result_from_rep(
-        maintenance.expiry_entries(extractor.id, (code.callable(extractor.by))(k, v), primary))
+    failure_result_from_rep(maintenance.expiry_entries(
+        extractor.id,
+        (code.callable(extractor.by))(k, v),
+        primary,
+    ))
 }
 
 /// What one sweep did: the rows it deleted, and its commit when it made one.
@@ -83,23 +132,39 @@ pub fn sweep_expired(mut db: Db, limits: Limits) -> Result[Swept, Error] waits {
         return Error(Missing("steps"))
     }
     let now = keyed_time(db)
-    let due = failure_result_from_rep(maintenance.due_rows(pages.holder_heads(db.holders)[0].roots,
-        db.indexes, now, limits.rows, limits.byte_limit))?
+    let due = failure_result_from_rep(maintenance.due_rows(
+        pages.holder_heads(db.holders)[0].roots,
+        db.indexes,
+        now,
+        limits.rows,
+        limits.byte_limit,
+    ))?
     if list.len(due) == 0 {
         return Ok(Swept(rows: 0, ticket: None))
     }
     let no_reply: Option[fn(Error) -> bool] = None
-    let settled = store_body_at(mut db, 0u64, now, None, no_reply, scoped fn(mut tx: Tx) -> Result[
-        (), Error] {
-        for row in due {
-            let indexes = failure_result_from_rep(declared_indexes(tx, row.table, row.schema))?
-            if !failure_result_from_rep(
-                remove_indexed(mut tx, row.table, row.schema, indexes, row.primary))? {
-                return Error(expiry_drift(mut tx, row.table)?)
+    let settled = store_body_at(
+        mut db,
+        0u64,
+        now,
+        None,
+        no_reply,
+        scoped fn(mut tx: Tx) -> Result[(), Error] {
+            for row in due {
+                let indexes = failure_result_from_rep(declared_indexes(tx, row.table, row.schema))?
+                if !failure_result_from_rep(remove_indexed(
+                    mut tx,
+                    row.table,
+                    row.schema,
+                    indexes,
+                    row.primary,
+                ))? {
+                    return Error(expiry_drift(mut tx, row.table)?)
+                }
             }
-        }
-        Ok(())
-    })?
+            Ok(())
+        },
+    )?
     match take settled {
         Committed(take done) => Ok(Swept(rows: list.len(due), ticket: Some(done.ticket))),
         Failed(Drift(_)) => Ok(Swept(rows: 0, ticket: None)),
@@ -111,8 +176,10 @@ pub fn sweep_expired(mut db: Db, limits: Limits) -> Result[Swept, Error] waits {
 
 // The expiry index of `owner` names a row it does not have.
 fn expiry_drift(mut tx: Tx, owner: u32) -> Result[Error, Error] {
-    let record = catalog_entry_in(txn.tx_roots(tx.inner).catalog,
-        failure_result_from_rep(catalog.catalog_index_key(owner, maintenance.EXPIRY_INDEX))?)?
+    let record = catalog_entry_in(
+        txn.tx_roots(tx.inner).catalog,
+        failure_result_from_rep(catalog.catalog_index_key(owner, maintenance.EXPIRY_INDEX))?,
+    )?
     let mut seen: List[(u32, u32)] = list.new()
     list.push(mut seen, (owner, record.id))
     Ok(failure_from_rep(txn.drift_stop(mut tx.inner, take seen)))

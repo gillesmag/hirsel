@@ -9,8 +9,21 @@ pub opaque type Sha256 {
 
 /// Initial SHA-256 state. Alloc: none. Cost: O(1).
 pub fn start() -> Sha256 noalloc {
-    Sha256(h: [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-        0x5be0cd19], pending: [0; 64], used: 0, total: 0)
+    Sha256(
+        h: [
+            0x6a09e667,
+            0xbb67ae85,
+            0x3c6ef372,
+            0xa54ff53a,
+            0x510e527f,
+            0x9b05688c,
+            0x1f83d9ab,
+            0x5be0cd19,
+        ],
+        pending: [0; 64],
+        used: 0,
+        total: 0,
+    )
 }
 
 /// Start with one full block and an empty pending buffer. Alloc: none. Cost: O(1).
@@ -88,7 +101,7 @@ pub fn finish(s: Sha256) -> Inline[u8, 32] noalloc {
         tail[56 + i] = int.truncate(bits >> ((7 - i) * 8))
     }
     sha256.block(mut h, tail)
-    let mut out: Inline[u8, 32] =[0; 32]
+    let mut out: Inline[u8, 32] = [0; 32]
     for i in 0u64 .. 32u64 {
         let shift: u32 = int.narrow(24 - (i % 4) * 8)
         out[i] = int.truncate(h[i / 4] >> shift)

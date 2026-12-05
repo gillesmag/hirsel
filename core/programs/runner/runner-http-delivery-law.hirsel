@@ -59,17 +59,30 @@ fn l15_timers(tasks: Tasks) waits {
     let _ = std.task.cancel_join(take owner_task)
     let _ = take endpoint
     let checked = bound bytes reserve {
-        let (to, from): (Sender[RelayEvent], Receiver[RelayEvent]) = channel.new(
-            option.unwrap(relay_inbox_size(cfg)))
+        let (
+            to,
+            from,
+        ): (
+            Sender[RelayEvent],
+            Receiver[RelayEvent],
+        ) = channel.new(option.unwrap(relay_inbox_size(cfg)))
         let own_head = result.unwrap(head_lease(LifecycleHead(channel.sender(head_to))))
         let mut records: List[RelaySend] = list.with_capacity(2u64)
         list.push(mut records, Vacant)
         list.push(mut records, Vacant)
-        let mut state = RelayState(session_work: map.new(), sends: take records,
-            positions: list.with_capacity(cfg.positions_max), generation: 0u64,
-            owner: take own_head, inbox: channel.sender(to), clock: time, tasks: tasks, config: cfg,
+        let mut state = RelayState(
+            session_work: map.new(),
+            sends: take records,
+            positions: list.with_capacity(cfg.positions_max),
+            generation: 0u64,
+            owner: take own_head,
+            inbox: channel.sender(to),
+            clock: time,
+            tasks: tasks,
+            config: cfg,
             principal_max: operator.http_defaults().relay_principal_max,
-            key_max: relay_key_max(reg.t, list.len(reg.t.rows)))
+            key_max: relay_key_max(reg.t, list.len(reg.t.rows)),
+        )
         let (first, closed_first): (Sender[RelayResult], Receiver[RelayResult]) = channel.new(1u64)
         relay_step(mut state, RelayAsk(l15_send(reg, key, time, 1u32, 0u64, 1u64), take first))
         let _ = take closed_first
@@ -80,8 +93,10 @@ fn l15_timers(tasks: Tasks) waits {
             if list.len(state.positions) != 1u64 || state.positions[0u64].id != 1u64 {
                 fail("L15 expiry refunded the head's position")
             }
-            let (reply, reply_from): (Sender[RelayResult], Receiver[RelayResult]) = channel.new(
-                1u64)
+            let (
+                reply,
+                reply_from,
+            ): (Sender[RelayResult], Receiver[RelayResult]) = channel.new(1u64)
             relay_step(mut state, RelayAsk(l15_send(reg, key, time, 1u32, 0u64, 1u64), take reply))
             if i % 2u64 == 0u64 {
                 let _ = take reply_from
@@ -138,9 +153,11 @@ fn l15_timers(tasks: Tasks) waits {
         }
         let first_delivery = l15_delivery(a_from)
         let second_delivery = l15_delivery(b_from)
-        if list.len(first_delivery.payload) != 8168u64 || list.slice(first_delivery.payload, 0u64,
-            8u64) != b"\x00\x00\x00\x00\xe0\x1f\x00\x00" || second_delivery.payload !=
-            first_delivery.payload || first_delivery.replayed || second_delivery.replayed {
+        if list.len(first_delivery.payload) != 8168u64
+            || list.slice(first_delivery.payload, 0u64, 8u64) != b"\x00\x00\x00\x00\xe0\x1f\x00\x00"
+            || second_delivery.payload != first_delivery.payload
+            || first_delivery.replayed
+            || second_delivery.replayed {
             fail("L15 joined sends disagree with the head outcome")
         }
         for byte in list.slice(first_delivery.payload, 8u64, 8168u64) {
@@ -172,8 +189,13 @@ fn l15_timers(tasks: Tasks) waits {
     let _ = std.task.cancel_join(take clock_task)
 }
 
-fn l15_position_caps(mut state: RelayState, from: Receiver[RelayEvent], reg: Registry[(),
-    HttpLawHandles], key: Bytes, time: Clock) waits {
+fn l15_position_caps(
+    mut state: RelayState,
+    from: Receiver[RelayEvent],
+    reg: Registry[(), HttpLawHandles],
+    key: Bytes,
+    time: Clock,
+) waits {
     for stream_id in 1u32 .. 6u32 {
         let (reply, dropped): (Sender[RelayResult], Receiver[RelayResult]) = channel.new(1u64)
         relay_step(mut state, RelayAsk(l15_send(reg, key, time, stream_id, 0u64, 1u64), take reply))
@@ -185,8 +207,10 @@ fn l15_position_caps(mut state: RelayState, from: Receiver[RelayEvent], reg: Reg
     }
     l15_over_capacity(mut state, l15_send(reg, key, time, 6u32, 0u64, 1u64), 5u64)
     let (reply, dropped): (Sender[RelayResult], Receiver[RelayResult]) = channel.new(1u64)
-    relay_step(mut state,
-        RelayAsk(l15_send_for(reg, key, time, 6u32, 0u64, 1u64, 2u64), take reply))
+    relay_step(
+        mut state,
+        RelayAsk(l15_send_for(reg, key, time, 6u32, 0u64, 1u64, 2u64), take reply),
+    )
     let _ = take dropped
     relay_step(mut state, result.unwrap(channel.receive(from)))
     if list.len(state.positions) != 6u64 {
@@ -201,21 +225,34 @@ fn http_caller_cap_structured(tasks: Tasks) -> Result[(), ()] waits {
         b"operator.Settings(place_template: Some(Place(http: Some(Http(relay_principal_max: Some(2))))))"
     let mut names: List[String] = list.new()
     list.push(mut names, "checkout")
-    let settings = match operator.read(input, recovery_settings_limits(), "serving.hcfg",
-        "checkout", names, 0u64) {
+    let settings = match operator.read(
+        input,
+        recovery_settings_limits(),
+        "serving.hcfg",
+        "checkout",
+        names,
+        0u64,
+    ) {
         Ok(value) => value,
         Error(_) => fail("HTTP Place settings refused the relay Caller quota"),
     }
     let disabled =
         b"operator.Settings(place_template: Some(Place(http: Some(Http(relay_principal_max: Some(0))))))"
-    let refused = match operator.read(disabled, recovery_settings_limits(), "serving.hcfg",
-        "checkout", names, 0u64) {
+    let refused = match operator.read(
+        disabled,
+        recovery_settings_limits(),
+        "serving.hcfg",
+        "checkout",
+        names,
+        0u64,
+    ) {
         Error(Range(ranges, ..)) => sole_range(take ranges),
         _ => None,
     }
     match refused {
-        Some(operator.OutOfRange(source: HostTemplate, key: setting, value: 0u64, min: 1u64,
-            ..)) if setting == "place.http.relay_principal_max" => (),
+        Some(
+            operator.OutOfRange(source: HostTemplate, key: setting, value: 0u64, min: 1u64, ..),
+        ) if setting == "place.http.relay_principal_max" => (),
         _ => fail("the Place admitted a zero relay Caller quota"),
     }
     let (take world, time) = std.sim.world.new(15u64, 0u64, 0u64)
@@ -224,17 +261,30 @@ fn http_caller_cap_structured(tasks: Tasks) -> Result[(), ()] waits {
     let key = http_law_key(reg.t.exported[0u64])
     let cfg = RelayConfig(http_max: 1u64, sends_max: 2u64, positions_max: 6u64, arg_max: 1024u64)
     let (head, forwarded): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(6u64)
-    let (to, from): (Sender[RelayEvent], Receiver[RelayEvent]) = channel.new(
-        option.unwrap(relay_inbox_size(cfg)))
+    let (
+        to,
+        from,
+    ): (
+        Sender[RelayEvent],
+        Receiver[RelayEvent],
+    ) = channel.new(option.unwrap(relay_inbox_size(cfg)))
     let owner = result.unwrap(head_lease(LifecycleHead(take head)))
     let mut sends: List[RelaySend] = list.with_capacity(2u64)
     list.push(mut sends, Vacant)
     list.push(mut sends, Vacant)
-    let mut state = RelayState(session_work: map.new(), sends: take sends,
-        positions: list.with_capacity(6u64), generation: 0u64, owner: take owner, inbox: take to,
-        clock: time, tasks: tasks, config: cfg,
+    let mut state = RelayState(
+        session_work: map.new(),
+        sends: take sends,
+        positions: list.with_capacity(6u64),
+        generation: 0u64,
+        owner: take owner,
+        inbox: take to,
+        clock: time,
+        tasks: tasks,
+        config: cfg,
         principal_max: operator.http_policy(settings).relay_principal_max,
-        key_max: relay_key_max(reg.t, list.len(reg.t.rows)))
+        key_max: relay_key_max(reg.t, list.len(reg.t.rows)),
+    )
     for id in 1u32 .. 3u32 {
         let (reply, dropped): (Sender[RelayResult], Receiver[RelayResult]) = channel.new(1u64)
         relay_step(mut state, RelayAsk(l15_send(reg, key, time, id, 0u64, 1u64), take reply))
@@ -243,8 +293,10 @@ fn http_caller_cap_structured(tasks: Tasks) -> Result[(), ()] waits {
     }
     l15_over_capacity(mut state, l15_send(reg, key, time, 3u32, 0u64, 1u64), 2u64)
     let (reply, dropped): (Sender[RelayResult], Receiver[RelayResult]) = channel.new(1u64)
-    relay_step(mut state,
-        RelayAsk(l15_send_for(reg, key, time, 3u32, 0u64, 1u64, 2u64), take reply))
+    relay_step(
+        mut state,
+        RelayAsk(l15_send_for(reg, key, time, 3u32, 0u64, 1u64, 2u64), take reply),
+    )
     let _ = take dropped
     relay_step(mut state, result.unwrap(channel.receive(from)))
     for _ in 0u64 .. 3u64 {
@@ -283,12 +335,22 @@ fn relay_handler_expiry_leaves_ask_queued(tasks: Tasks) -> Result[(), ()] waits 
     let cfg = RelayConfig(http_max: 1u64, sends_max: 1u64, positions_max: 1u64, arg_max: 1024u64)
     let (head, forwarded): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     let (to, from): (Sender[Relay], Receiver[Relay]) = channel.new(1u64)
-    let setup = RelayStart(to: take to, head: take head, clock: time, tasks: tasks, config: cfg,
+    let setup = RelayStart(
+        to: take to,
+        head: take head,
+        clock: time,
+        tasks: tasks,
+        config: cfg,
         principal_max: operator.http_defaults().relay_principal_max,
         inbox_size: option.unwrap(relay_inbox_size(cfg)),
-        key_max: relay_key_max(reg.t, list.len(reg.t.rows)))
-    let (take booted, take incoming, take credits, take end_credits) = option.unwrap(
-        relay_boot(take setup))
+        key_max: relay_key_max(reg.t, list.len(reg.t.rows)),
+    )
+    let (
+        take booted,
+        take incoming,
+        take credits,
+        take end_credits,
+    ) = option.unwrap(relay_boot(take setup))
     let mut state = take booted
     let endpoint = result.unwrap(channel.receive(from))
     let send = l15_send(reg, key, time, 1u32, 0u64, 30u64)
@@ -326,10 +388,16 @@ fn http_retire_end_credit_survives_owner_failure(tasks: Tasks) -> Result[(), ()]
     let cfg = RelayConfig(http_max: 1u64, sends_max: 1u64, positions_max: 1u64, arg_max: 1024u64)
     let (head, forwarded): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(2u64)
     let (to, from): (Sender[Relay], Receiver[Relay]) = channel.new(1u64)
-    let setup = RelayStart(to: take to, head: take head, clock: time, tasks: tasks, config: cfg,
+    let setup = RelayStart(
+        to: take to,
+        head: take head,
+        clock: time,
+        tasks: tasks,
+        config: cfg,
         principal_max: operator.http_defaults().relay_principal_max,
         inbox_size: option.unwrap(relay_inbox_size(cfg)),
-        key_max: relay_key_max(reg.t, list.len(reg.t.rows)))
+        key_max: relay_key_max(reg.t, list.len(reg.t.rows)),
+    )
     let (take booted, take incoming, take asks, take ends) = option.unwrap(relay_boot(take setup))
     let mut state = take booted
     let endpoint = result.unwrap(channel.receive(from))
@@ -383,13 +451,26 @@ fn http_retire_end_credit_survives_owner_failure(tasks: Tasks) -> Result[(), ()]
     Ok(())
 }
 
-fn l15_send(reg: Registry[(), HttpLawHandles], key: Bytes, time: Clock, stream_id: u32,
-    position: u64, milliseconds: u64) -> Send {
+fn l15_send(
+    reg: Registry[(), HttpLawHandles],
+    key: Bytes,
+    time: Clock,
+    stream_id: u32,
+    position: u64,
+    milliseconds: u64,
+) -> Send {
     l15_send_for(reg, key, time, stream_id, position, milliseconds, 1u64)
 }
 
-fn l15_send_for(reg: Registry[(), HttpLawHandles], key: Bytes, time: Clock, stream_id: u32,
-    position: u64, milliseconds: u64, author: u64) -> Send {
+fn l15_send_for(
+    reg: Registry[(), HttpLawHandles],
+    key: Bytes,
+    time: Clock,
+    stream_id: u32,
+    position: u64,
+    milliseconds: u64,
+    author: u64,
+) -> Send {
     let mut allowed: List[Bytes] = list.with_capacity(1u64)
     list.push(mut allowed, std.http.copy_bytes(key))
     let now = host.mono_ns(time)
@@ -398,9 +479,16 @@ fn l15_send_for(reg: Registry[(), HttpLawHandles], key: Bytes, time: Clock, stre
     let caller = store.Caller(issuer: 2u8, subject: take subject)
     let context = admitted(take caller, None, take allowed, now, now, 65536u64, 1024u64)
     let stamp: u64 = int.widen(stream_id)
-    result.unwrap(prepare_call(reg, context, std.http.copy_bytes(key),
-        store.StreamId(t: stamp, n: stamp << 32u64), position, b"\x05\x00\x00\x00saved",
-        milliseconds))
+    result
+        .unwrap(prepare_call(
+        reg,
+        context,
+        std.http.copy_bytes(key),
+        store.StreamId(t: stamp, n: stamp << 32u64),
+        position,
+        b"\x05\x00\x00\x00saved",
+        milliseconds,
+    ))
 }
 
 fn l15_delivery(from: Receiver[RelayResult]) -> RelayOutcome waits {
@@ -425,13 +513,21 @@ fn l15_told(take message: HeadInput, answer: Outcome) -> RelayEvent {
     let RelayRecipient(to: _, position, backing: take buffer, ..) = take destination
     let mut backing = take buffer
     relay_fill(answer, mut backing)
-    RelayTold(position,
-        RelayOutcome(payload: take backing, replayed: false, expires: None, at: None))
+    RelayTold(
+        position,
+        RelayOutcome(payload: take backing, replayed: false, expires: None, at: None),
+    )
 }
 
 @test
-fn test_l15(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
-    trace_sink: Telemetry) -> Result[(), ()] waits {
+fn test_l15(
+    parent: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     l15_timers(tasks)
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let directory = result.unwrap(host.mkdtemp(parent, mut name))
@@ -441,8 +537,12 @@ fn test_l15(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
     Ok(())
 }
 
-fn l15_body(mut tx: store.Tx, h: HttpLawHandles, caller: Caller, take input: HttpOpInput) -> Result[
-    u64, ()] {
+fn l15_body(
+    mut tx: store.Tx,
+    h: HttpLawHandles,
+    caller: Caller,
+    take input: HttpOpInput,
+) -> Result[u64, ()] {
     // The CONC-10 sink counts the 37 sends on this body-local channel. The
     // trace still sees a body whose effects get rolled back.
     let (to, _from): (Sender[()], Receiver[()]) = channel.new(37u64)
@@ -469,19 +569,41 @@ type L15Drive: send {
 }
 
 fn l15_native(take job: L15Drive) waits {
-    let L15Drive(head: take head, publisher: take pub_to, clock, random, tasks, net, reopening) =
-        take job
+    let L15Drive(
+        head: take head,
+        publisher: take pub_to,
+        clock,
+        random,
+        tasks,
+        net,
+        reopening,
+    ) = take job
     let reg = result.unwrap(placed(code.describe(l15_place), HTTP_LAW_PLACE_BYTES))
     let (intercept, waiting): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(2u64)
     let cfg = RelayConfig(http_max: 2u64, sends_max: 2u64, positions_max: 1u64, arg_max: 1024u64)
-    let (take endpoint, take relay_task, take joined) = l15_start_relay(reg, intercept, pub_to,
-        clock, tasks, cfg)
+    let (
+        take endpoint,
+        take relay_task,
+        take joined,
+    ) = l15_start_relay(reg, intercept, pub_to, clock, tasks, cfg)
     let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0u16), 8u16))
-    let (take http_front, take _front_owner) = http_law_front(take listener, tasks, clock,
-        http_op_config())
-    let seed = HttpOpListener(relay: take endpoint, front: take http_front, publisher: take pub_to,
-        clock, random, tasks, place: code.describe(l15_place), previous: None, retired: None,
-        stage: 0u8, stop: None)
+    let (
+        take http_front,
+        take _front_owner,
+    ) = http_law_front(take listener, tasks, clock, http_op_config())
+    let seed = HttpOpListener(
+        relay: take endpoint,
+        front: take http_front,
+        publisher: take pub_to,
+        clock,
+        random,
+        tasks,
+        place: code.describe(l15_place),
+        previous: None,
+        retired: None,
+        stage: 0u8,
+        stop: None,
+    )
     let server = task.spawn(tasks, bytes 4194304u64, take seed, http_op_serve)
     if reopening {
         for stream_id in 1u32 .. 4u32 {
@@ -512,8 +634,10 @@ fn l15_native(take job: L15Drive) waits {
             // Publisher owns Told only after commit. Hold it there, drop the
             // original peer, then release it before issuing the retry.
             let third = l15_post(net, clock, address, 3u32, 0u64, true)
-            let (result_to, result_from): (Sender[RelayEvent], Receiver[RelayEvent]) = channel.new(
-                1u64)
+            let (
+                result_to,
+                result_from,
+            ): (Sender[RelayEvent], Receiver[RelayEvent]) = channel.new(1u64)
             let answer_to = l15_forward(head, result_to, l15_head_request(waiting))
             let told = result.unwrap(channel.receive(result_from))
             std.http_client.close(take third)
@@ -542,14 +666,19 @@ type L15Relay: send {
 
 fn l15_relay(take input: L15Relay) waits {
     let L15Relay(seed: take setup, joined: take joined) = take input
-    let (take ready, take from, take credits, take end_credits) = option.unwrap(
-        relay_boot(take setup))
+    let (
+        take ready,
+        take from,
+        take credits,
+        take end_credits,
+    ) = option.unwrap(relay_boot(take setup))
     let mut state = take ready
     while let Ok(take received_event) = channel.receive(from) {
         relay_refund(received_event, credits, end_credits)
         let existing = if let RelayAsk(request, _) = received_event {
-            list.len(state.positions) == 1u64 && state.positions[0u64].stream == request.stream &&
-                state.positions[0u64].position == request.p
+            list.len(state.positions) == 1u64
+                && state.positions[0u64].stream == request.stream
+                && state.positions[0u64].position == request.p
         } else {
             false
         }
@@ -561,18 +690,33 @@ fn l15_relay(take input: L15Relay) waits {
     }
 }
 
-fn l15_start_relay(reg: Registry[(), HttpLawHandles], head: Sender[HeadInput],
-    pub_to: PublisherPost, clock: Clock, tasks: Tasks, cfg: RelayConfig) -> (Relay, Task[()],
-    Receiver[()]) waits {
+fn l15_start_relay(
+    reg: Registry[(), HttpLawHandles],
+    head: Sender[HeadInput],
+    pub_to: PublisherPost,
+    clock: Clock,
+    tasks: Tasks,
+    cfg: RelayConfig,
+) -> (Relay, Task[()], Receiver[()]) waits {
     let (ready, from): (Sender[Relay], Receiver[Relay]) = channel.new(1u64)
     let (join_to, joined): (Sender[()], Receiver[()]) = channel.new(1u64)
     let key_max = relay_key_max(reg.t, list.len(reg.t.rows))
-    let seed = RelayStart(to: take ready, head: channel.sender(head), clock: clock, tasks: tasks,
-        config: cfg, principal_max: operator.http_defaults().relay_principal_max,
-        inbox_size: option.unwrap(relay_inbox_size(cfg)), key_max: key_max)
-    let child = task.spawn(tasks,
+    let seed = RelayStart(
+        to: take ready,
+        head: channel.sender(head),
+        clock: clock,
+        tasks: tasks,
+        config: cfg,
+        principal_max: operator.http_defaults().relay_principal_max,
+        inbox_size: option.unwrap(relay_inbox_size(cfg)),
+        key_max: key_max,
+    )
+    let child = task.spawn(
+        tasks,
         bytes option.unwrap(relay_child_bytes(cfg, key_max, DEFAULT_REPLY_MAX, false)),
-        L15Relay(seed: take seed, joined: take join_to), l15_relay)
+        L15Relay(seed: take seed, joined: take join_to),
+        l15_relay,
+    )
     let endpoint = result.unwrap(channel.receive(from))
     let held: List[Option[RelayTell]] = list.with_capacity(cfg.positions_max)
     result.unwrap(send_input(pub_to, RelayJoined(take held)))
@@ -587,23 +731,57 @@ fn l15_head_request(from: Receiver[HeadInput]) -> HeadInput waits {
     fail("L15 expected a forwarded request")
 }
 
-fn l15_forward(to: Sender[HeadInput], during: Sender[RelayEvent], take msg: HeadInput) -> Sender[
-    RelayEvent] waits {
+fn l15_forward(
+    to: Sender[HeadInput],
+    during: Sender[RelayEvent],
+    take msg: HeadInput,
+) -> Sender[RelayEvent] waits {
     let RunRequests(take batch) = take msg else {
         fail("L15 expected a relay request")
     }
     let req = only_request(take batch)
-    let Request(flight, caller: take caller, stream: take stream_bytes, stream_id, p, key: take key,
-        arg: take arg, digest, deadline, claim: take claim, origin: Relayed(RelayRecipient(
-        to: take answer_to, position, backing: take backing, session)), live: take live,
-        identity: take identity, seed: take seed) = take req else {
+    let Request(
+        flight,
+        caller: take caller,
+        stream: take stream_bytes,
+        stream_id,
+        p,
+        key: take key,
+        arg: take arg,
+        digest,
+        deadline,
+        claim: take claim,
+        origin: Relayed(
+            RelayRecipient(to: take answer_to, position, backing: take backing, session),
+        ),
+        live: take live,
+        identity: take identity,
+        seed: take seed,
+    ) = take req else {
         fail("L15 expected relay reply authority")
     }
-    let target = Relayed(
-        RelayRecipient(to: channel.sender(during), position, backing: take backing, session))
-    let request = Request(flight, caller: take caller, stream: take stream_bytes, stream_id, p,
-        key: take key, arg: take arg, digest, deadline, claim: take claim, origin: take target,
-        live: take live, identity: take identity, seed: take seed)
+    let target = Relayed(RelayRecipient(
+        to: channel.sender(during),
+        position,
+        backing: take backing,
+        session,
+    ))
+    let request = Request(
+        flight,
+        caller: take caller,
+        stream: take stream_bytes,
+        stream_id,
+        p,
+        key: take key,
+        arg: take arg,
+        digest,
+        deadline,
+        claim: take claim,
+        origin: take target,
+        live: take live,
+        identity: take identity,
+        seed: take seed,
+    )
     let mut items: List[HeadIn] = list.new()
     list.push(mut items, Requested(take request))
     result.unwrap(channel.send(to, RunRequests(Requests(to: None, items: take items))))
@@ -615,24 +793,44 @@ fn l15_request(stream_id: u32, p: u64, close: bool) -> std.http_client.Request {
     if close {
         list.push(mut fields, std.http_client.Header(name: "Connection", value: Public(b"close")))
     }
-    list.push(mut fields,
-        std.http_client.Header(name: "Content-Type", value: Public(b"application/json")))
+    list.push(
+        mut fields,
+        std.http_client.Header(name: "Content-Type", value: Public(b"application/json")),
+    )
     list.push(mut fields, std.http_client.Header(name: "Authorization", value: Public(b"token")))
     let mut header = string.from("\"")
     string.push_uint(mut header, int.widen(stream_id), 16u32, 32u64, '0')
     string.push(mut header, ".")
     string.push_u64(mut header, p)
     string.push(mut header, "\"")
-    list.push(mut fields, std.http_client.Header(name: "Idempotency-Key",
-        value: Public(string.into_bytes(take header))))
+    list.push(
+        mut fields,
+        std.http_client.Header(
+            name: "Idempotency-Key",
+            value: Public(string.into_bytes(take header)),
+        ),
+    )
     std.http_client.Request(method: "POST", target: "/old", headers: take fields, body: Fixed(2u64))
 }
 
-fn l15_post(net: Net, clock: Clock, address: Addr, stream_id: u32, p: u64, submit: bool) ->
-    std.http_client.Connection waits {
+fn l15_post(
+    net: Net,
+    clock: Clock,
+    address: Addr,
+    stream_id: u32,
+    p: u64,
+    submit: bool,
+) -> std.http_client.Connection waits {
     let request = l15_request(stream_id, p, true)
-    let mut client = result.unwrap(std.http_client.dial(net, address, "a", clock, request,
-        std.clock.deadline_after_ms(host.mono_ns(clock), 4000u64)))
+    let mut client = result
+        .unwrap(std.http_client.dial(
+        net,
+        address,
+        "a",
+        clock,
+        request,
+        std.clock.deadline_after_ms(host.mono_ns(clock), 4000u64),
+    ))
     if submit {
         result.unwrap(std.http_client.write(mut client, b"{}"))
     }
@@ -690,25 +888,48 @@ fn l15_response(mut client: std.http_client.Connection, number: u64, replayed: b
     }
 }
 
-fn l15_disk(directory: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net, reopening: bool,
-    trace_sink: Telemetry) waits {
+fn l15_disk(
+    directory: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    reopening: bool,
+    trace_sink: Telemetry,
+) waits {
     let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     // Keep the replay fixture's fixed IDs across separate process phases.
     options.settings.stream_retention_ms = Some(18446744073709551615u64)
     let db = result.unwrap(store.open(tasks, directory, clock, random, options))
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
     let publisher_in = result.unwrap(mailbox(16u64, RowsOnly))
-    let seed = L15Drive(head: take head, publisher: post(publisher_in), clock, random, tasks, net,
-        reopening)
+    let seed = L15Drive(
+        head: take head,
+        publisher: post(publisher_in),
+        clock,
+        random,
+        tasks,
+        net,
+        reopening,
+    )
     let work = task.spawn(tasks, bytes 16777216u64, take seed, l15_native)
     let selection: Selection = if reopening {
         Reopen
     } else {
         Install(fate.none())
     }
-    let started = place_head_selected(take db, selection, code.describe(l15_place),
-        HTTP_LAW_PLACE_BYTES, code.describe(http_law_schema), take requests, take publisher_in,
-        tasks, 1048576u64, head_telemetry(trace_sink, random, 1000000))
+    let started = place_head_selected(
+        take db,
+        selection,
+        code.describe(l15_place),
+        HTTP_LAW_PLACE_BYTES,
+        code.describe(http_law_schema),
+        take requests,
+        take publisher_in,
+        tasks,
+        1048576u64,
+        head_telemetry(trace_sink, random, 1000000),
+    )
     if let Error(take problem) = started {
         fail(start_text(Open(take problem)))
     }
@@ -719,8 +940,15 @@ fn l15_disk(directory: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net
     }
 }
 
-pub fn l15_process(directory: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net, argv: Args,
-    trace_sink: Telemetry) -> Result[(), Exit] waits {
+pub fn l15_process(
+    directory: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    argv: Args,
+    trace_sink: Telemetry,
+) -> Result[(), Exit] waits {
     let phase = option.unwrap(args.get(argv, 0u64))
     if phase != "cut" && phase != "recover" {
         return Error(Exit(status: 2u8))
@@ -734,28 +962,48 @@ type L15RetireDrive: send {
     retired: Sender[List[store.StreamKey]]
 }
 
-fn l15_fail_after_call(req: std.http.Request, scratch: Region, mut response: std.http.Responder,
-    state: HttpConnection[(), HttpLawHandles, ()]) -> Result[std.http.Outcome,
-    std.http.HandlerError] waits {
+fn l15_fail_after_call(
+    req: std.http.Request,
+    scratch: Region,
+    mut response: std.http.Responder,
+    state: HttpConnection[(), HttpLawHandles, ()],
+) -> Result[std.http.Outcome, std.http.HandlerError] waits {
     let _ = http_generated_handler(req, scratch, mut response, state)?
     fail("connection task fails after the call's response was prepared")
 }
 
 fn l15_retire_drive(take seed: L15RetireDrive) waits {
-    let L15RetireDrive(drive: L15Drive(head: take head, publisher: take pub_to, clock, random,
-        tasks, net, ..), retired: take retired_to) = take seed
+    let L15RetireDrive(
+        drive: L15Drive(head: take head, publisher: take pub_to, clock, random, tasks, net, ..),
+        retired: take retired_to,
+    ) = take seed
     let reg = result.unwrap(placed(code.describe(l15_place), HTTP_LAW_PLACE_BYTES))
     let (intercept, waiting): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(4u64)
     let cfg = RelayConfig(http_max: 2u64, sends_max: 2u64, positions_max: 1u64, arg_max: 1024u64)
-    let (take endpoint, take relay_task, _joined) = l15_start_relay(reg, intercept, pub_to, clock,
-        tasks, cfg)
+    let (
+        take endpoint,
+        take relay_task,
+        _joined,
+    ) = l15_start_relay(reg, intercept, pub_to, clock, tasks, cfg)
     let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0u16), 8u16))
     let (stop, stop_from): (Sender[u64], Receiver[u64]) = channel.new(1u64)
-    let (take http_front, take _front_owner) = http_law_front(take listener, tasks, clock,
-        http_op_config())
-    let job = HttpOpListener(relay: take endpoint, front: take http_front, publisher: take pub_to,
-        clock, random, tasks, place: code.describe(l15_place), previous: None, retired: None,
-        stage: HTTP_OP_FAULT_STAGE, stop: Some(take stop_from))
+    let (
+        take http_front,
+        take _front_owner,
+    ) = http_law_front(take listener, tasks, clock, http_op_config())
+    let job = HttpOpListener(
+        relay: take endpoint,
+        front: take http_front,
+        publisher: take pub_to,
+        clock,
+        random,
+        tasks,
+        place: code.describe(l15_place),
+        previous: None,
+        retired: None,
+        stage: HTTP_OP_FAULT_STAGE,
+        stop: Some(take stop_from),
+    )
     let server = task.spawn(tasks, bytes 4194304u64, take job, http_op_serve)
     let until = std.clock.deadline_after_ms(host.mono_ns(clock), 4000u64)
     let mut client = result.unwrap(std.http_client.open(net, address, "a", clock, until))
@@ -842,24 +1090,52 @@ fn l15_forward_retire(waiting: Receiver[HeadInput], head: Sender[HeadInput], who
 }
 
 @test
-fn http_request_retire_after_forward(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
-    net: Net, trace_sink: Telemetry) -> Result[(), ()] waits {
+fn http_request_retire_after_forward(
+    parent: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     let mut location = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let directory = result.unwrap(host.mkdtemp(parent, mut location))
     let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     options.settings.stream_retention_ms = Some(18446744073709551615u64)
     let db = result.unwrap(store.open(tasks, directory, clock, random, options))
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
-    let (retired_to, retired_from): (Sender[List[store.StreamKey]], Receiver[List[
-        store.StreamKey]]) = channel.new(1u64)
+    let (
+        retired_to,
+        retired_from,
+    ): (Sender[List[store.StreamKey]], Receiver[List[store.StreamKey]]) = channel.new(1u64)
     let publisher_in = result.unwrap(mailbox(16u64, RowsOnly))
-    let drive = L15Drive(head: take head, publisher: post(publisher_in), clock, random, tasks, net,
-        reopening: false)
-    let caller_task = task.spawn(tasks, bytes 16777216u64,
-        L15RetireDrive(drive: take drive, retired: take retired_to), l15_retire_drive)
-    let started = place_head_selected(take db, Install(fate.none()), code.describe(l15_place),
-        HTTP_LAW_PLACE_BYTES, code.describe(http_law_schema), take requests, take publisher_in,
-        tasks, 1048576u64, head_telemetry(trace_sink, random, 1000000))
+    let drive = L15Drive(
+        head: take head,
+        publisher: post(publisher_in),
+        clock,
+        random,
+        tasks,
+        net,
+        reopening: false,
+    )
+    let caller_task = task.spawn(
+        tasks,
+        bytes 16777216u64,
+        L15RetireDrive(drive: take drive, retired: take retired_to),
+        l15_retire_drive,
+    )
+    let started = place_head_selected(
+        take db,
+        Install(fate.none()),
+        code.describe(l15_place),
+        HTTP_LAW_PLACE_BYTES,
+        code.describe(http_law_schema),
+        take requests,
+        take publisher_in,
+        tasks,
+        1048576u64,
+        head_telemetry(trace_sink, random, 1000000),
+    )
     if let Error(take problem) = started {
         fail(start_text(Open(take problem)))
     }
@@ -871,8 +1147,8 @@ fn http_request_retire_after_forward(parent: Dir, clock: Clock, random: Random, 
     let mut after = result.unwrap(store.open(tasks, directory, clock, random, options))
     let fingerprint = store.request_digest(b"", b"")
     for key in result.unwrap(channel.receive(retired_from)) {
-        if let HistoryUnavailable = result.unwrap(store.admit(mut after, key, 1u64,
-            fingerprint)) {} else {
+        if let HistoryUnavailable = result
+            .unwrap(store.admit(mut after, key, 1u64, fingerprint)) {} else {
             fail("quiet head retained an anonymous stream")
         }
     }
@@ -893,52 +1169,135 @@ type DeliveryCarryDrive: send {
 }
 
 fn delivery_carry_drive(take job: DeliveryCarryDrive) waits {
-    let DeliveryCarryDrive(head: take head, publisher: take pub_to, clock, random, tasks, net,
-        stage, birth) = take job
+    let DeliveryCarryDrive(
+        head: take head,
+        publisher: take pub_to,
+        clock,
+        random,
+        tasks,
+        net,
+        stage,
+        birth,
+    ) = take job
     let stream = http_law_stream(birth, 6u32)
     let definition: HttpOpPlace = code.describe(http_op_original)
     let reg = result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES))
-    let (take relay, take relay_task) = result.unwrap(start_relay(reg, head, pub_to, clock, tasks,
-        RelayConfig(http_max: 2u64, sends_max: 2u64, positions_max: 2u64, arg_max: 1024u64)))
+    let (
+        take relay,
+        take relay_task,
+    ) = result
+        .unwrap(start_relay(
+        reg,
+        head,
+        pub_to,
+        clock,
+        tasks,
+        RelayConfig(http_max: 2u64, sends_max: 2u64, positions_max: 2u64, arg_max: 1024u64),
+    ))
     let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0u16), 8u16))
-    let (take http_front, take _front_owner) = http_law_front(take listener, tasks, clock,
-        http_op_config())
-    let server_job = HttpOpListener(relay: take relay, front: take http_front,
-        publisher: take pub_to, clock, random, tasks, place: definition, previous: None,
-        retired: None, stage: 0u8, stop: None)
+    let (
+        take http_front,
+        take _front_owner,
+    ) = http_law_front(take listener, tasks, clock, http_op_config())
+    let server_job = HttpOpListener(
+        relay: take relay,
+        front: take http_front,
+        publisher: take pub_to,
+        clock,
+        random,
+        tasks,
+        place: definition,
+        previous: None,
+        retired: None,
+        stage: 0u8,
+        stop: None,
+    )
     let server = task.spawn(tasks, bytes 4194304u64, take server_job, http_op_serve)
     if stage == 0u8 {
         // The binding refuses the credential before any head: 401 with no
         // attempt marker, no committed marker and nothing recorded.
-        let refused = http_law_post(net, clock, address, "/old", b"expired", stream, 0u64, b"{}",
-            1000u32)
-        if refused.status != 401u16 || refused.committed || refused.replayed || option.is_some(
-            refused.refused) || list.len(refused.body) != 0u64 {
+        let refused = http_law_post(
+            net,
+            clock,
+            address,
+            "/old",
+            b"expired",
+            stream,
+            0u64,
+            b"{}",
+            1000u32,
+        )
+        if refused.status != 401u16
+            || refused.committed
+            || refused.replayed
+            || option.is_some(refused.refused)
+            || list.len(refused.body) != 0u64 {
             fail("a binding 401 carried a marker or a body")
         }
         // The same identity with a credential the binding accepts runs once.
-        let accepted = http_law_post(net, clock, address, "/old", b"token", stream, 0u64, b"{}",
-            1000u32)
-        if accepted.status != 201u16 || !accepted.committed || accepted.replayed || accepted.body !=
-            b"\"1\"" {
+        let accepted = http_law_post(
+            net,
+            clock,
+            address,
+            "/old",
+            b"token",
+            stream,
+            0u64,
+            b"{}",
+            1000u32,
+        )
+        if accepted.status != 201u16
+            || !accepted.committed
+            || accepted.replayed
+            || accepted.body != b"\"1\"" {
             fail("the refused identity was recorded by the binding 401")
         }
-        let again = http_law_post(net, clock, address, "/old", b"token", stream, 0u64, b"{}",
-            1000u32)
+        let again = http_law_post(
+            net,
+            clock,
+            address,
+            "/old",
+            b"token",
+            stream,
+            0u64,
+            b"{}",
+            1000u32,
+        )
         if again.status != 201u16 || !again.committed || !again.replayed || again.body != b"\"1\"" {
             fail("the identity after a binding 401 ran twice")
         }
     } else if stage == 1u8 {
-        let first = http_law_post(net, clock, address, "/old", b"token", stream, 0u64, b"{}",
-            1000u32)
+        let first = http_law_post(
+            net,
+            clock,
+            address,
+            "/old",
+            b"token",
+            stream,
+            0u64,
+            b"{}",
+            1000u32,
+        )
         if first.status != 201u16 || !first.committed || first.replayed || first.body != b"\"1\"" {
             fail("the stream's first send did not commit")
         }
     } else {
-        let aged = http_law_post(net, clock, address, "/old", b"token", stream, 0u64, b"{}",
-            1000u32)
-        if aged.status != 410u16 || aged.committed || aged.replayed || aged.refused != Some(
-            b"history_unavailable;key=\"00000000000000640000000000000006.0\"") {
+        let aged = http_law_post(
+            net,
+            clock,
+            address,
+            "/old",
+            b"token",
+            stream,
+            0u64,
+            b"{}",
+            1000u32,
+        )
+        if aged.status != 410u16
+            || aged.committed
+            || aged.replayed
+            || aged.refused
+                != Some(b"history_unavailable;key=\"00000000000000640000000000000006.0\"") {
             fail("an aged stream's retry was not a marked 410")
         }
     }
@@ -946,23 +1305,63 @@ fn delivery_carry_drive(take job: DeliveryCarryDrive) waits {
     let _ = std.task.cancel_join(take relay_task)
 }
 
-fn delivery_carry_cycle(dir: Dir, time: Clock, random: Random, tasks: Tasks, net: Net,
-    retention_ms: u64, stage: u8, birth: u64, trace_sink: Telemetry) waits {
+fn delivery_carry_cycle(
+    dir: Dir,
+    time: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    retention_ms: u64,
+    stage: u8,
+    birth: u64,
+    trace_sink: Telemetry,
+) waits {
     let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     options.settings.stream_retention_ms = Some(retention_ms)
     let mut db = result.unwrap(store.open(tasks, dir, time, random, options))
     let definition: HttpOpPlace = code.describe(http_op_original)
-    let (take reg, take handles, _) = result.unwrap(head_prepare(mut db, Install(fate.none()),
-        false, definition, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
+    let (
+        take reg,
+        take handles,
+        _,
+    ) = result
+        .unwrap(head_prepare(
+        mut db,
+        Install(fate.none()),
+        false,
+        definition,
+        code.describe(http_law_schema),
+        HTTP_LAW_PLACE_BYTES,
+        tasks,
+    ))
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
     let mail = result.unwrap(mailbox(16u64, RowsOnly))
-    let seed = DeliveryCarryDrive(head: take head, publisher: post(mail), clock: time, random,
-        tasks, net, stage, birth)
+    let seed = DeliveryCarryDrive(
+        head: take head,
+        publisher: post(mail),
+        clock: time,
+        random,
+        tasks,
+        net,
+        stage,
+        birth,
+    )
     let work = task.spawn(tasks, bytes 16777216u64, take seed, delivery_carry_drive)
-    let started = run_head(take db, take reg, take handles,
-        result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES)), operator.defaults(),
-        HTTP_LAW_PLACE_BYTES, take requests, take mail, tasks, 1048576u64, None, None,
-        head_telemetry(trace_sink, random, 1000000))
+    let started = run_head(
+        take db,
+        take reg,
+        take handles,
+        result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES)),
+        operator.defaults(),
+        HTTP_LAW_PLACE_BYTES,
+        take requests,
+        take mail,
+        tasks,
+        1048576u64,
+        None,
+        None,
+        head_telemetry(trace_sink, random, 1000000),
+    )
     if let Error(take problem) = started {
         fail(start_text(Open(take problem)))
     }
@@ -977,13 +1376,27 @@ fn delivery_carry_cycle(dir: Dir, time: Clock, random: Random, tasks: Tasks, net
 // unmarked and records nothing, so the SDK resends the same identity after a
 // fresh credential and it commits once.
 @test
-fn http_binding_401_unmarked_records_nothing(d: Dir, random: Random, tasks: Tasks, net: Net,
-    trace_sink: Telemetry) -> Result[(), ()] waits {
+fn http_binding_401_unmarked_records_nothing(
+    d: Dir,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     let (time, take wall) = provide.clock(0u64, 100u64)
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
-    delivery_carry_cycle(dir, time, random, tasks, net, 3600000u64, 0u8, host.wall_ms(time),
-        trace_sink)
+    delivery_carry_cycle(
+        dir,
+        time,
+        random,
+        tasks,
+        net,
+        3600000u64,
+        0u8,
+        host.wall_ms(time),
+        trace_sink,
+    )
     result.unwrap(std.dir.remove_all(d, name))
     let _ = take wall
     Ok(())
@@ -994,8 +1407,13 @@ fn http_binding_401_unmarked_records_nothing(d: Dir, random: Random, tasks: Task
 // marked 410. Reopened with retention 10800000 the floor would be absent, but
 // the recorded cutoff keeps the marked 410 instead of a replayed 201.
 @test
-fn http_age_refusal_survives_longer_retention(d: Dir, random: Random, tasks: Tasks, net: Net,
-    trace_sink: Telemetry) -> Result[(), ()] waits {
+fn http_age_refusal_survives_longer_retention(
+    d: Dir,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     let (time, take wall) = provide.clock(0u64, 100u64)
     let mut wall_hand = take wall
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
@@ -1020,35 +1438,70 @@ type InvisiblePost: send {
 fn invisible_post(take job: InvisiblePost) waits {
     let InvisiblePost(net, clock, address, stream) = take job
     let lost = http_law_post(net, clock, address, "/old", b"token", stream, 0u64, b"{}", 1000u32)
-    if lost.status != 409u16 || lost.committed || lost.replayed || lost.retry_after != Some(1u64) ||
-        option.is_some(lost.refused) {
+    if lost.status != 409u16
+        || lost.committed
+        || lost.replayed
+        || lost.retry_after != Some(1u64)
+        || option.is_some(lost.refused) {
         fail("an owed send past its deadline was not an unmarked 409")
     }
 }
 
 fn invisible_retry_drive(take job: KeyedHorizonDrive) waits {
-    let KeyedHorizonDrive(head: take head, publisher: take pub_to, clock: time,
-        hand: take clock_hand, random, tasks, net) = take job
+    let KeyedHorizonDrive(
+        head: take head,
+        publisher: take pub_to,
+        clock: time,
+        hand: take clock_hand,
+        random,
+        tasks,
+        net,
+    ) = take job
     let mut hand_of = take clock_hand
     // X, Y and the new stream are minted at wall 100, so Y (n 8) is newer than X (n 7).
     let birth = host.wall_ms(time)
     let definition: HttpOpPlace = code.describe(http_op_original)
     let reg = result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES))
     let (intercept, waiting): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(2u64)
-    let (take relay, take relay_task) = result.unwrap(start_relay(reg, intercept, pub_to, time,
-        tasks, RelayConfig(http_max: 2u64, sends_max: 2u64, positions_max: 2u64, arg_max: 1024u64)))
+    let (
+        take relay,
+        take relay_task,
+    ) = result
+        .unwrap(start_relay(
+        reg,
+        intercept,
+        pub_to,
+        time,
+        tasks,
+        RelayConfig(http_max: 2u64, sends_max: 2u64, positions_max: 2u64, arg_max: 1024u64),
+    ))
     let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0u16), 8u16))
-    let (take http_front, take _front_owner) = http_law_front(take listener, tasks, time,
-        http_op_config())
-    let server_job = HttpOpListener(relay: take relay, front: take http_front,
-        publisher: take pub_to, clock: time, random, tasks, place: definition, previous: None,
-        retired: None, stage: 0u8, stop: None)
+    let (
+        take http_front,
+        take _front_owner,
+    ) = http_law_front(take listener, tasks, time, http_op_config())
+    let server_job = HttpOpListener(
+        relay: take relay,
+        front: take http_front,
+        publisher: take pub_to,
+        clock: time,
+        random,
+        tasks,
+        place: definition,
+        previous: None,
+        retired: None,
+        stage: 0u8,
+        stop: None,
+    )
     let server = task.spawn(tasks, bytes 4194304u64, take server_job, http_op_serve)
     // X's first delivery is held before the head until its 1000 ms send
     // deadline passes, so its client sees only the unmarked 409.
-    let first = task.spawn(tasks, bytes 1048576u64,
+    let first = task.spawn(
+        tasks,
+        bytes 1048576u64,
         InvisiblePost(net, clock: time, address, stream: http_law_stream(birth, 7u32)),
-        invisible_post)
+        invisible_post,
+    )
     let held = l15_head_request(waiting)
     clock.advance_to(mut hand_of, 1001000000u64)
     if let Error(_) = task.join(take first) {
@@ -1061,22 +1514,76 @@ fn invisible_retry_drive(take job: KeyedHorizonDrive) waits {
     let (during, held_from): (Sender[RelayEvent], Receiver[RelayEvent]) = channel.new(1u64)
     let answer_to = l15_forward(head, during, take held)
     result.unwrap(channel.try_send(answer_to, result.unwrap(channel.receive(held_from))))
-    let pump = task.spawn(tasks, bytes 65536u64, InvisiblePump(from: take waiting, to: take head),
-        invisible_pump)
-    invisible_expect(http_law_post(net, time, address, "/old", b"token",
-        http_law_stream(birth, 7u32), 0u64, b"{}", 1000u32), true, b"\"1\"")
+    let pump = task.spawn(
+        tasks,
+        bytes 65536u64,
+        InvisiblePump(from: take waiting, to: take head),
+        invisible_pump,
+    )
+    invisible_expect(
+        http_law_post(
+            net,
+            time,
+            address,
+            "/old",
+            b"token",
+            http_law_stream(birth, 7u32),
+            0u64,
+            b"{}",
+            1000u32,
+        ),
+        true,
+        b"\"1\"",
+    )
     // Y on a newer stream evicts X at one stream per Caller.
-    invisible_expect(http_law_post(net, time, address, "/old", b"token",
-        http_law_stream(birth, 8u32), 0u64, b"{}", 1000u32), false, b"\"2\"")
-    let aged = http_law_post(net, time, address, "/old", b"token", http_law_stream(birth, 7u32),
-        0u64, b"{}", 1000u32)
-    if aged.status != 410u16 || aged.committed || aged.replayed || aged.refused != Some(
-        b"history_unavailable;key=\"00000000000000640000000000000007.0\"") {
+    invisible_expect(
+        http_law_post(
+            net,
+            time,
+            address,
+            "/old",
+            b"token",
+            http_law_stream(birth, 8u32),
+            0u64,
+            b"{}",
+            1000u32,
+        ),
+        false,
+        b"\"2\"",
+    )
+    let aged = http_law_post(
+        net,
+        time,
+        address,
+        "/old",
+        b"token",
+        http_law_stream(birth, 7u32),
+        0u64,
+        b"{}",
+        1000u32,
+    )
+    if aged.status != 410u16
+        || aged.committed
+        || aged.replayed
+        || aged.refused != Some(b"history_unavailable;key=\"00000000000000640000000000000007.0\"") {
         fail("X's retry after eviction was not a marked 410")
     }
     // The 410 ran no body: the next new stream's effect is the third.
-    invisible_expect(http_law_post(net, time, address, "/old", b"token",
-        http_law_stream(birth, 9u32), 0u64, b"{}", 1000u32), false, b"\"3\"")
+    invisible_expect(
+        http_law_post(
+            net,
+            time,
+            address,
+            "/old",
+            b"token",
+            http_law_stream(birth, 9u32),
+            0u64,
+            b"{}",
+            1000u32,
+        ),
+        false,
+        b"\"3\"",
+    )
     let _ = std.task.cancel_join(take pump)
     let _ = std.task.cancel_join(take server)
     let _ = std.task.cancel_join(take relay_task)
@@ -1084,20 +1591,29 @@ fn invisible_retry_drive(take job: KeyedHorizonDrive) waits {
 }
 
 fn invisible_expect(reply: HttpLawReply, replayed: bool, body: Bytes) {
-    if reply.status != 201u16 || !reply.committed || reply.replayed != replayed || reply.body !=
-        body || option.is_some(reply.refused) {
+    if reply.status != 201u16
+        || !reply.committed
+        || reply.replayed != replayed
+        || reply.body != body
+        || option.is_some(reply.refused) {
         let mut text = string.from("a stream send got another call's effect: ")
         string.push_u64(mut text, int.widen(reply.status))
-        string.push(mut text, if reply.committed {
-            " committed "
-        } else {
-            " not committed "
-        })
-        string.push(mut text, if reply.replayed {
-            "replayed "
-        } else {
-            "fresh "
-        })
+        string.push(
+            mut text,
+            if reply.committed {
+                " committed "
+            } else {
+                " not committed "
+            },
+        )
+        string.push(
+            mut text,
+            if reply.replayed {
+                "replayed "
+            } else {
+                "fresh "
+            },
+        )
         if list.len(reply.body) == 3u64 {
             string.push_u64(mut text, int.widen(reply.body[1u64]))
         }
@@ -1122,8 +1638,13 @@ fn invisible_pump(take job: InvisiblePump) waits {
 // effect, Y evicts X, X's next retry is a marked 410 that runs nothing, and
 // the effects are X = 1, Y = 2, then a new stream 3.
 @test
-fn http_invisible_retry_keeps_one_effect(d: Dir, random: Random, tasks: Tasks, net: Net,
-    trace_sink: Telemetry) -> Result[(), ()] waits {
+fn http_invisible_retry_keeps_one_effect(
+    d: Dir,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     let (time, take wall) = provide.clock(0u64, 100u64)
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
@@ -1131,17 +1652,47 @@ fn http_invisible_retry_keeps_one_effect(d: Dir, random: Random, tasks: Tasks, n
     options.settings.streams_per_caller_max = Some(1u64)
     let mut db = result.unwrap(store.open(tasks, dir, time, random, options))
     let definition: HttpOpPlace = code.describe(http_op_original)
-    let (take reg, take handles, _) = result.unwrap(head_prepare(mut db, Install(fate.none()),
-        false, definition, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
+    let (
+        take reg,
+        take handles,
+        _,
+    ) = result
+        .unwrap(head_prepare(
+        mut db,
+        Install(fate.none()),
+        false,
+        definition,
+        code.describe(http_law_schema),
+        HTTP_LAW_PLACE_BYTES,
+        tasks,
+    ))
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
     let mail = result.unwrap(mailbox(16u64, RowsOnly))
-    let seed = KeyedHorizonDrive(head: take head, publisher: post(mail), clock: time,
-        hand: take wall, random, tasks, net)
+    let seed = KeyedHorizonDrive(
+        head: take head,
+        publisher: post(mail),
+        clock: time,
+        hand: take wall,
+        random,
+        tasks,
+        net,
+    )
     let work = task.spawn(tasks, bytes 16777216u64, take seed, invisible_retry_drive)
-    let started = run_head(take db, take reg, take handles,
-        result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES)), operator.defaults(),
-        HTTP_LAW_PLACE_BYTES, take requests, take mail, tasks, 1048576u64, None, None,
-        head_telemetry(trace_sink, random, 1000000))
+    let started = run_head(
+        take db,
+        take reg,
+        take handles,
+        result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES)),
+        operator.defaults(),
+        HTTP_LAW_PLACE_BYTES,
+        take requests,
+        take mail,
+        tasks,
+        1048576u64,
+        None,
+        None,
+        head_telemetry(trace_sink, random, 1000000),
+    )
     if let Error(take problem) = started {
         fail(start_text(Open(take problem)))
     }

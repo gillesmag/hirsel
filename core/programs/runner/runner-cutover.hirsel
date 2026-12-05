@@ -30,9 +30,14 @@ type HeadDrain {
     fields: ServingFields,
 }
 
-fn cutover_store[G: send, H: shareable + inert + send](mut db: store.Db, request: store.Cutover,
-    reg: Registry[G, H], n_place: u64, fields: ServingFields, before_cut: scoped fn() -> bool) ->
-    Result[u64, store.DeployError] waits {
+fn cutover_store[G: send, H: shareable + inert + send](
+    mut db: store.Db,
+    request: store.Cutover,
+    reg: Registry[G, H],
+    n_place: u64,
+    fields: ServingFields,
+    before_cut: scoped fn() -> bool,
+) -> Result[u64, store.DeployError] waits {
     let binding = match activation_of(reg, n_place, list.new(), release_image(fields)) {
         Ok((_, ReleaseRecord(binding: take binding, ..))) => take binding,
         Error(Full(c)) => {
@@ -54,13 +59,24 @@ pub type CutoverOutcome =
 // The request reaches this point only after the head settles its admitted
 // calls. Once installed, the callback retires publication and the sessions;
 // the caller cannot regain a writer for the old image.
-pub fn cutover[G: send, H: shareable + inert + send](take db: store.Db, request: store.Cutover,
-    reg: Registry[G, H], n_place: u64, retire: scoped fn(u64) -> () waits) -> CutoverOutcome waits {
+pub fn cutover[G: send, H: shareable + inert + send](
+    take db: store.Db,
+    request: store.Cutover,
+    reg: Registry[G, H],
+    n_place: u64,
+    retire: scoped fn(u64) -> () waits,
+) -> CutoverOutcome waits {
     let mut owned = take db
-    match cutover_store(mut owned, request, reg, n_place, standalone_fields(launch_env()),
+    match cutover_store(
+        mut owned,
+        request,
+        reg,
+        n_place,
+        standalone_fields(launch_env()),
         scoped fn() -> bool {
-        true
-    }) {
+            true
+        },
+    ) {
         Ok(version) => {
             retire(version)
             Installed(version, store.close(take owned))
@@ -90,8 +106,9 @@ fn head_next(inbox: Receiver[HeadInput], waiting: bool) -> Option[HeadInput] wai
     }
 }
 
-fn close_head_admission[G: send, H: shareable + inert + send](mut head: Head[G, H]) -> Result[(),
-    store.Error] waits {
+fn close_head_admission[G: send, H: shareable + inert + send](
+    mut head: Head[G, H],
+) -> Result[(), store.Error] waits {
     close_keyed_admission(mut head)?
     // A parked call is cancelled; its position stays Admitted and is re-admitted as Abandoned.
     let parked = replace(mut head.parked, list.new())
@@ -106,8 +123,11 @@ fn close_head_admission[G: send, H: shareable + inert + send](mut head: Head[G, 
     Ok(())
 }
 
-fn start_write_pause(mut pause: Option[WritePause], take work: CutoverWork, control: HeadDrain) ->
-    Result[(), store.DeployError] waits {
+fn start_write_pause(
+    mut pause: Option[WritePause],
+    take work: CutoverWork,
+    control: HeadDrain,
+) -> Result[(), store.DeployError] waits {
     let attempt: Bytes = clone(work.request.attempt)
     if let Some(take previous) = replace(mut pause, None) {
         let mut active = take previous
@@ -121,9 +141,11 @@ fn start_write_pause(mut pause: Option[WritePause], take work: CutoverWork, cont
         }
         let CutoverWork(request: take request, result_to: take host_result) = take work
         let store.Cutover(attempt: take id, digest: digest, ..) = take request
-        active.work = Some(CutoverWork(
+        active
+            .work = Some(CutoverWork(
             request: store.Cutover(attempt: take id, digest: digest, deadline: active.deadline),
-            result_to: take host_result))
+            result_to: take host_result,
+        ))
         pause = Some(take active)
         return Ok(())
     }
@@ -131,19 +153,37 @@ fn start_write_pause(mut pause: Option[WritePause], take work: CutoverWork, cont
     if host.mono_ns(control.clock) >= deadline {
         return Error(Expired)
     }
-    let timer = std.clock.alarm(control.tasks, control.clock, deadline, control.head_to,
-        PauseDeadline(deadline))
-    pause = Some(WritePause(rows: false, deadline: deadline, attempt: take attempt,
-        deadline_task: take timer, work: Some(take work)))
+    let timer = std.clock.alarm(
+        control.tasks,
+        control.clock,
+        deadline,
+        control.head_to,
+        PauseDeadline(deadline),
+    )
+    pause = Some(WritePause(
+        rows: false,
+        deadline: deadline,
+        attempt: take attempt,
+        deadline_task: take timer,
+        work: Some(take work),
+    ))
     let _ = channel.send(control.events, WritesPaused)
     Ok(())
 }
 
-fn end_write_pause(mut db: store.Db, mut pause: Option[WritePause], control: HeadDrain,
-    take why: store.DeployError) -> () waits {
+fn end_write_pause(
+    mut db: store.Db,
+    mut pause: Option[WritePause],
+    control: HeadDrain,
+    take why: store.DeployError,
+) -> () waits {
     if let Some(take active) = replace(mut pause, None) {
-        let WritePause(attempt: take id, deadline_task: take timer, work: take work, ..) =
-            take active
+        let WritePause(
+            attempt: take id,
+            deadline_task: take timer,
+            work: take work,
+            ..,
+        ) = take active
         let _ = task.cancel_join(take timer)
         store.release_export(mut db, id)
         if let Some(CutoverWork(result_to: host_result, ..)) = take work {
@@ -153,16 +193,22 @@ fn end_write_pause(mut db: store.Db, mut pause: Option[WritePause], control: Hea
     }
 }
 
-fn pause_progress[G: send, H: shareable + inert + send](mut head: Head[G, H], mut pause: Option[
-    WritePause], control: HeadDrain, waiting: bool) -> Result[bool, store.Error] waits {
+fn pause_progress[G: send, H: shareable + inert + send](
+    mut head: Head[G, H],
+    mut pause: Option[WritePause],
+    control: HeadDrain,
+    waiting: bool,
+) -> Result[bool, store.Error] waits {
     let deadline = match pause {
         Some(active) => active.deadline,
         None => return Ok(false)
     }
     if !store.cutover_settled(mut head.db)? {
         let now = host.mono_ns(control.clock)
-        host.sleep_until(control.clock,
-            std.order.min(deadline, int.saturating_add(now, 1000000u64)))
+        host.sleep_until(
+            control.clock,
+            std.order.min(deadline, int.saturating_add(now, 1000000u64)),
+        )
         return Ok(false)
     }
     if unreleased(head) {
@@ -178,8 +224,14 @@ fn pause_progress[G: send, H: shareable + inert + send](mut head: Head[G, H], mu
         latest.publish(control.cut.root, arc.share(control.cut.started))
         true
     }
-    let committed = cutover_store(mut head.db, request, head.r, control.n_place, control.fields,
-        activate_cut)
+    let committed = cutover_store(
+        mut head.db,
+        request,
+        head.r,
+        control.n_place,
+        control.fields,
+        activate_cut,
+    )
     match take committed {
         Ok(version) => {
             let _ = replace(mut pause, None)

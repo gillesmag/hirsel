@@ -21,13 +21,26 @@ pub type SizeH3Overrides: codec {
 }
 
 fn no_h3_overrides() -> SizeH3Overrides noalloc {
-    SizeH3Overrides(connections_max: None, unvalidated_max: None, max_streams_bidi: None,
-        initial_max_data: None, initial_max_stream_data: None, send_bytes: None, max_mtu: None,
-        inbox_cap: None, h3_task_grant: None)
+    SizeH3Overrides(
+        connections_max: None,
+        unvalidated_max: None,
+        max_streams_bidi: None,
+        initial_max_data: None,
+        initial_max_stream_data: None,
+        send_bytes: None,
+        max_mtu: None,
+        inbox_cap: None,
+        h3_task_grant: None,
+    )
 }
 
-fn h3_size_u32(path: String, minimum: u32, ladder: u64, target: u64, pin: Option[u32]) -> Result[
-    u32, SizeError] {
+fn h3_size_u32(
+    path: String,
+    minimum: u32,
+    ladder: u64,
+    target: u64,
+    pin: Option[u32],
+) -> Result[u32, SizeError] {
     let widened = match pin {
         Some(n) => Some((int.widen(n) : u64)),
         None => None,
@@ -41,22 +54,34 @@ fn h3_size_u32(path: String, minimum: u32, ladder: u64, target: u64, pin: Option
 
 fn h3_size_error(take problem: H3PriceError) -> SizeError {
     match problem {
-        H3Connections => InvalidField(path: "ingress.h3.connections_max",
-            reason: "at least one connection is required"),
-        H3Unvalidated => InvalidField(path: "ingress.h3.unvalidated_max",
-            reason: "must be positive and no greater than connections_max"),
-        H3Streams => InvalidField(path: "ingress.h3.max_streams_bidi",
-            reason: "at least one bidirectional stream is required"),
+        H3Connections => InvalidField(
+            path: "ingress.h3.connections_max",
+            reason: "at least one connection is required",
+        ),
+        H3Unvalidated => InvalidField(
+            path: "ingress.h3.unvalidated_max",
+            reason: "must be positive and no greater than connections_max",
+        ),
+        H3Streams => InvalidField(
+            path: "ingress.h3.max_streams_bidi",
+            reason: "at least one bidirectional stream is required",
+        ),
         H3Mtu => InvalidField(path: "ingress.h3.max_mtu", reason: "must be in 1200..65527"),
         H3Inbox => InvalidField(path: "ingress.h3.inbox_cap", reason: "must be positive"),
-        H3Flow => InvalidField(path: "ingress.h3.initial_max_data",
-            reason: "invalid QUIC connection or stream receive window"),
+        H3Flow => InvalidField(
+            path: "ingress.h3.initial_max_data",
+            reason: "invalid QUIC connection or stream receive window",
+        ),
         H3ChargeOverflow => SizeOverflow(path: "ingress.h3", operation: "task grant"),
     }
 }
 
-fn size_h3(profile: SizeProfile, ladder: u64, demand: SizeH3Demand, pins: SizeH3Overrides) ->
-    Result[(EdgeH3Limits, u64), SizeError] {
+fn size_h3(
+    profile: SizeProfile,
+    ladder: u64,
+    demand: SizeH3Demand,
+    pins: SizeH3Overrides,
+) -> Result[(EdgeH3Limits, u64), SizeError] {
     if !demand.udp_available {
         return Error(InvalidField(path: "ingress.h3", reason: "a funded UDP listener is required"))
     }
@@ -67,25 +92,63 @@ fn size_h3(profile: SizeProfile, ladder: u64, demand: SizeH3Demand, pins: SizeH3
     } else {
         demand.connections
     }
-    limits.connections_max = h3_size_u32("ingress.h3.connections_max", connections_min, ladder,
-        targets.h3, pins.connections_max)?
+    limits
+        .connections_max = h3_size_u32(
+        "ingress.h3.connections_max",
+        connections_min,
+        ladder,
+        targets.h3,
+        pins.connections_max,
+    )?
     let unvalidated_target = order.min(targets.h3_unvalidated, int.widen(limits.connections_max))
-    limits.unvalidated_max = h3_size_u32("ingress.h3.unvalidated_max", demand.unvalidated, ladder,
-        unvalidated_target, pins.unvalidated_max)?
-    limits.max_streams_bidi = size_allowance("ingress.h3.max_streams_bidi",
-        order.max(1u64, demand.streams), limits.max_streams_bidi, pins.max_streams_bidi)?
-    limits.initial_max_data = size_allowance("ingress.h3.initial_max_data", demand.data,
-        limits.initial_max_data, pins.initial_max_data)?
-    limits.initial_max_stream_data = size_allowance("ingress.h3.initial_max_stream_data",
-        demand.stream_data, limits.initial_max_stream_data, pins.initial_max_stream_data)?
-    limits.send_bytes = size_allowance("ingress.h3.send_bytes", 1u64, limits.send_bytes,
-        pins.send_bytes)?
-    limits.inbox_cap = size_allowance("ingress.h3.inbox_cap", 1u64, limits.inbox_cap,
-        pins.inbox_cap)?
+    limits
+        .unvalidated_max = h3_size_u32(
+        "ingress.h3.unvalidated_max",
+        demand.unvalidated,
+        ladder,
+        unvalidated_target,
+        pins.unvalidated_max,
+    )?
+    limits
+        .max_streams_bidi = size_allowance(
+        "ingress.h3.max_streams_bidi",
+        order.max(1u64, demand.streams),
+        limits.max_streams_bidi,
+        pins.max_streams_bidi,
+    )?
+    limits
+        .initial_max_data = size_allowance(
+        "ingress.h3.initial_max_data",
+        demand.data,
+        limits.initial_max_data,
+        pins.initial_max_data,
+    )?
+    limits
+        .initial_max_stream_data = size_allowance(
+        "ingress.h3.initial_max_stream_data",
+        demand.stream_data,
+        limits.initial_max_stream_data,
+        pins.initial_max_stream_data,
+    )?
+    limits
+        .send_bytes = size_allowance(
+        "ingress.h3.send_bytes",
+        1u64,
+        limits.send_bytes,
+        pins.send_bytes,
+    )?
+    limits
+        .inbox_cap = size_allowance("ingress.h3.inbox_cap", 1u64, limits.inbox_cap, pins.inbox_cap)?
     let mtu_min = order.max(1200u16, demand.mtu)
     limits.max_mtu = match pins.max_mtu {
-        Some(n) if n < mtu_min => return Error(Underfunded(path: "ingress.h3.max_mtu",
-            needed: int.widen(mtu_min), available: int.widen(n))),
+        Some(
+            n,
+        ) if n
+            < mtu_min => return Error(Underfunded(
+            path: "ingress.h3.max_mtu",
+            needed: int.widen(mtu_min),
+            available: int.widen(n),
+        )),
         Some(n) => n,
         None => order.max(mtu_min, limits.max_mtu),
     }

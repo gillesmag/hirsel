@@ -7,31 +7,59 @@ fn prior_fixture_value(width: u64) -> Bytes {
 fn prior_fixture_frame(wire: Bytes, at: u64, tag: u8, length: u64, prior: u64) -> bool {
     // 16 (frame) + 21 (COMMIT) + 5 (data section) gives the op tag.
     // The 12-byte logical key follows its u32 length, then the prior.
-    format.read_le(wire, at + 4, 4) == length - 16 && wire[at + 42] == tag && format.read_le(wire,
-        at + 43, 4) == 12 && format.read_le(wire, at + 59, 4) == prior
+    format.read_le(wire, at + 4, 4) == length - 16
+        && wire[at + 42] == tag
+        && format.read_le(wire, at + 43, 4) == 12
+        && format.read_le(wire, at + 59, 4) == prior
 }
 
 @test
 fn cached_prior_conflict_safety(c: Clock) -> Result[(), Error] waits {
     let mut db = raw_test_db(c, 1048576)
-    let Committed(_) = execute(mut db, 0, 20, None, fn(mut tx: Tx) -> Result[(), Error] {
-        put_bytes(mut tx, 1, types.key_word(7), prior_fixture_value(34))
-    })? else {
+    let Committed(_) = execute(
+        mut db,
+        0,
+        20,
+        None,
+        fn(mut tx: Tx) -> Result[(), Error] {
+            put_bytes(mut tx, 1, types.key_word(7), prior_fixture_value(34))
+        },
+    )? else {
         return Error(Missing("initial row"))
     }
-    let ci = call_info(db.store, 0, pages.holder_heads(db.holders)[0].head + 1, 21,
-        pages.holder_heads(db.holders)[0].at)
+    let ci = call_info(
+        db.store,
+        0,
+        pages.holder_heads(db.holders)[0].head + 1,
+        21,
+        pages.holder_heads(db.holders)[0].at,
+    )
     let reads: core.Log[Read] = log.new()
     let issued: core.Cell[u64] = cell.new(0)
     let keep: Option[fn(Error) -> bool] = None
-    let Prepared(_, take draft) = draft_body(db, indexes.index_registry(db.indexes),
-        pages.holder_heads(db.holders)[0], ci, keep, Some(view reads), issued, None, map.new(), fn(
-        mut tx: Tx) -> Result[(), Error] {
-        put_bytes(mut tx, 1, types.key_word(7), prior_fixture_value(16))?
-        rollback_writes_on_error(mut tx, fn(mut nested: Tx) -> Result[(), Error] {
-            put_bytes(mut nested, 1, types.key_word(7), prior_fixture_value(10))
-        })
-    }) else {
+    let Prepared(
+        _,
+        take draft,
+    ) = draft_body(
+        db,
+        indexes.index_registry(db.indexes),
+        pages.holder_heads(db.holders)[0],
+        ci,
+        keep,
+        Some(view reads),
+        issued,
+        None,
+        map.new(),
+        fn(mut tx: Tx) -> Result[(), Error] {
+            put_bytes(mut tx, 1, types.key_word(7), prior_fixture_value(16))?
+            rollback_writes_on_error(
+                mut tx,
+                fn(mut nested: Tx) -> Result[(), Error] {
+                    put_bytes(mut nested, 1, types.key_word(7), prior_fixture_value(10))
+                },
+            )
+        },
+    ) else {
         return Error(Missing("repeated write draft"))
     }
     let _ = log.finish(take reads)
@@ -40,20 +68,50 @@ fn cached_prior_conflict_safety(c: Clock) -> Result[(), Error] waits {
     if pages.data_row_count(staged.ops) != 1 || pages.data_row(staged.ops, 0).prior != Some(35u32) {
         return Error(Missing("cached base width across repeated writes"))
     }
-    let before = failure_result_from_rep(types.capacity(encode_staged(ci, Some(pages.holder_heads(
-        db.holders)[0].roots.collections), Some(staged.base_stamp), None, mut staged.ops,
-        staged.order, pages.NO_FRAME_TAIL, staged.stream_ops, None, 1, 72, FRAME_LIMIT)))?
+    let before = failure_result_from_rep(types
+        .capacity(encode_staged(
+        ci,
+        Some(pages.holder_heads(db.holders)[0].roots.collections),
+        Some(staged.base_stamp),
+        None,
+        mut staged.ops,
+        staged.order,
+        pages.NO_FRAME_TAIL,
+        staged.stream_ops,
+        None,
+        1,
+        72,
+        FRAME_LIMIT,
+    )))?
     if !prior_fixture_frame(before, 0, 1, 77, 35) {
         return Error(Missing("frame on the original head"))
     }
-    let Committed(_) = execute(mut db, 0, 22, None, fn(mut tx: Tx) -> Result[(), Error] {
-        put_bytes(mut tx, 1, types.key_word(7), prior_fixture_value(23))
-    })? else {
+    let Committed(_) = execute(
+        mut db,
+        0,
+        22,
+        None,
+        fn(mut tx: Tx) -> Result[(), Error] {
+            put_bytes(mut tx, 1, types.key_word(7), prior_fixture_value(23))
+        },
+    )? else {
         return Error(Missing("moved head"))
     }
-    let after = failure_result_from_rep(types.capacity(encode_staged(ci, Some(pages.holder_heads(
-        db.holders)[0].roots.collections), Some(staged.base_stamp), None, mut staged.ops,
-        staged.order, pages.NO_FRAME_TAIL, staged.stream_ops, None, 1, 72, FRAME_LIMIT)))?
+    let after = failure_result_from_rep(types
+        .capacity(encode_staged(
+        ci,
+        Some(pages.holder_heads(db.holders)[0].roots.collections),
+        Some(staged.base_stamp),
+        None,
+        mut staged.ops,
+        staged.order,
+        pages.NO_FRAME_TAIL,
+        staged.stream_ops,
+        None,
+        1,
+        72,
+        FRAME_LIMIT,
+    )))?
     if !prior_fixture_frame(after, 0, 1, 77, 24) {
         return Error(Missing("frame on the moved head"))
     }
@@ -78,9 +136,14 @@ fn journal_test_table_priors(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     let baseline = db.accounting.resident
     let start = file_end(db)
     let seq = file_seq(db)
-    let Committed(initial) = run(mut db, None, (), fn(mut tx: Tx, unused: ()) -> Result[(), Error] {
-        put_bytes(mut tx, 1, types.key_word(7), prior_fixture_value(34))
-    })? else {
+    let Committed(initial) = run(
+        mut db,
+        None,
+        (),
+        fn(mut tx: Tx, unused: ()) -> Result[(), Error] {
+            put_bytes(mut tx, 1, types.key_word(7), prior_fixture_value(34))
+        },
+    )? else {
         return Error(Missing("insert"))
     }
     // entry(12, 34) = 62 + 16 + 40 = 118.
@@ -88,20 +151,30 @@ fn journal_test_table_priors(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
         return Error(Missing("insert charge or length"))
     }
     let first = pages.share_page_tree(pages.holder_heads(db.holders)[0].roots.collections)
-    let Committed(changed) = run(mut db, None, (), fn(mut tx: Tx, unused: ()) -> Result[(), Error] {
-        put_bytes(mut tx, 1, types.key_word(7), prior_fixture_value(16))?
-        put_bytes(mut tx, 1, types.key_word(7), prior_fixture_value(10))
-    })? else {
+    let Committed(changed) = run(
+        mut db,
+        None,
+        (),
+        fn(mut tx: Tx, unused: ()) -> Result[(), Error] {
+            put_bytes(mut tx, 1, types.key_word(7), prior_fixture_value(16))?
+            put_bytes(mut tx, 1, types.key_word(7), prior_fixture_value(10))
+        },
+    )? else {
         return Error(Missing("overwrite"))
     }
     // entry(12, 10) = 62 + 16 + 16 = 94. Only one put survives in the frame.
     if db.accounting.resident != baseline + 94 || file_end(db) != start + 101 + 77 {
         return Error(Missing("overwrite charge or length"))
     }
-    let Committed(removed) = run(mut db, None, (), fn(mut tx: Tx, unused: ()) -> Result[(), Error] {
-        let _ = delete_bytes(mut tx, 1, types.key_word(7))?
-        Ok(())
-    })? else {
+    let Committed(removed) = run(
+        mut db,
+        None,
+        (),
+        fn(mut tx: Tx, unused: ()) -> Result[(), Error] {
+            let _ = delete_bytes(mut tx, 1, types.key_word(7))?
+            Ok(())
+        },
+    )? else {
         return Error(Missing("delete"))
     }
     if db.accounting.resident != baseline || file_end(db) != start + 101 + 77 + 63 {
@@ -110,8 +183,9 @@ fn journal_test_table_priors(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     durable(mut db, removed.ticket)?
     let path = failure_result_from_rep(types.capacity(manifest.disk_path("j-", seq, "")))?
     let wire = read_journal_prefix(dir, path, start + 241)?
-    if !prior_fixture_frame(wire, start, 1, 101, 0) || !prior_fixture_frame(wire, start + 101, 1,
-        77, 35) || !prior_fixture_frame(wire, start + 178, 2, 63, 11) {
+    if !prior_fixture_frame(wire, start, 1, 101, 0)
+        || !prior_fixture_frame(wire, start + 101, 1, 77, 35)
+        || !prior_fixture_frame(wire, start + 178, 2, 63, 11) {
         return Error(Missing("table prior bytes"))
     }
     let body_at = start + 101 + 16
@@ -133,15 +207,15 @@ fn journal_test_table_priors(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     let initial_info = option.unwrap(initial.info)
     let changed_info = option.unwrap(changed.info)
     let removed_info = option.unwrap(removed.info)
-    if initial_info.id.version + 1 != changed_info.id.version || changed_info.id.version + 1 !=
-        removed_info.id.version {
+    if initial_info.id.version + 1 != changed_info.id.version
+        || changed_info.id.version + 1 != removed_info.id.version {
         return Error(Missing("version sequence"))
     }
     close(take db)?
     let reopened = open_funded(tasks, dir, c, r, options)?
-    if reopened.accounting.resident != baseline || page_row_count(pages.holder_heads(
-        reopened.holders)[0].roots.collections) != 0 || pages.holder_heads(
-        reopened.holders)[0].head != removed_info.id.version {
+    if reopened.accounting.resident != baseline
+        || page_row_count(pages.holder_heads(reopened.holders)[0].roots.collections) != 0
+        || pages.holder_heads(reopened.holders)[0].head != removed_info.id.version {
         return Error(Missing("replayed table account"))
     }
     close(take reopened)
@@ -162,20 +236,35 @@ fn covering_prior_case(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     let options = journal_crash_options()
     let mut db = open_funded(tasks, directory, c, r, options)?
     let mut declaring = declare(db, Migrate)?
-    let mut declared = declare_table(mut declaring, "rows", std.codec.key_u64(),
-        std.codec.of_u32())?
-    let projected_index = covering(mut declaring, mut declared, "projected", Many, code.describe(
-        covering_prior_key), std.codec.key_u64(), code.describe(covering_prior_value),
-        std.codec.of_u32())?
+    let mut declared = declare_table(
+        mut declaring,
+        "rows",
+        std.codec.key_u64(),
+        std.codec.of_u32(),
+    )?
+    let projected_index = covering(
+        mut declaring,
+        mut declared,
+        "projected",
+        Many,
+        code.describe(covering_prior_key),
+        std.codec.key_u64(),
+        code.describe(covering_prior_value),
+        std.codec.of_u32(),
+    )?
     let primary = finish(mut declaring, take declared)?
     let _ = seal(mut db, take declaring)?
     for new_value in 6u32 .. 8 {
         let start = file_end(db)
         let seq = file_seq(db)
-        let commit = run(mut db, None, (copy_env(primary), new_value), fn(mut tx: Tx, args: (Table[
-            u64, u32], u32)) -> Result[(), Error] {
-            put(mut tx, args.0, 9u64, args.1)
-        })?
+        let commit = run(
+            mut db,
+            None,
+            (copy_env(primary), new_value),
+            fn(mut tx: Tx, args: (Table[u64, u32], u32)) -> Result[(), Error] {
+                put(mut tx, args.0, 9u64, args.1)
+            },
+        )?
         let Committed(done) = commit else {
             return Error(Missing("covering put"))
         }
@@ -187,10 +276,13 @@ fn covering_prior_case(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), 
             // The 20-byte Many key follows the primary's 31-byte put.
             let op = start + 42 + 31
             let found: u32 = list.word_be(raw, op + 5)
-            if raw[op] != 1 || format.read_le(raw, op + 1, 4) != 20 || found !=
-                projected_index.id || format.read_le(raw, op + 25, 4) != 7 || format.read_le(raw,
-                op + 29, 4) != 6 || format.read_le(raw, op + 33, 2) != 0 || format.read_le(raw, op +
-                35, 4) != 7 {
+            if raw[op] != 1
+                || format.read_le(raw, op + 1, 4) != 20
+                || found != projected_index.id
+                || format.read_le(raw, op + 25, 4) != 7
+                || format.read_le(raw, op + 29, 4) != 6
+                || format.read_le(raw, op + 33, 2) != 0
+                || format.read_le(raw, op + 35, 4) != 7 {
                 return Error(Missing("covering prior wire charge"))
             }
         }
@@ -215,15 +307,23 @@ fn prior_ceiling_case(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), E
     {
         // Seed a valid checkpoint from a writer whose write limit held 12 MiB.
         // The law also runs with the public write limit compiled to 8 MiB.
-        let mut next_stamp = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(
-            db.holders)))?
+        let mut next_stamp = failure_result_from_rep(catalog
+            .stamp_after(pages.holder_next_node(db.holders)))?
         let first = next_stamp
         let raw = prior_fixture_value(width)
-        pages.edit_head_collection(mut db.holders, 0, scoped fn(mut tree: pages.PageTree) -> Result[
-            (), Error] {
-            failure_result_from_rep(pages.put_page_row(mut tree, logical, raw, first,
-                mut next_stamp))
-        })?
+        pages.edit_head_collection(
+            mut db.holders,
+            0,
+            scoped fn(mut tree: pages.PageTree) -> Result[(), Error] {
+                failure_result_from_rep(pages.put_page_row(
+                    mut tree,
+                    logical,
+                    raw,
+                    first,
+                    mut next_stamp,
+                ))
+            },
+        )?
         pages.set_next_node(mut db.holders, next_stamp - 1)
         db.accounting.resident += 12582990
     }
@@ -234,8 +334,9 @@ fn prior_ceiling_case(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), E
     if reopened.accounting.resident != baseline + 12582990 {
         return Error(Missing("12 MiB prior seed charge"))
     }
-    if let Some(raw) = pages.get_page_row(pages.holder_heads(reopened.holders)[0].roots.collections,
-        logical) {
+    if let Some(
+        raw,
+    ) = pages.get_page_row(pages.holder_heads(reopened.holders)[0].roots.collections, logical) {
         if list.len(raw) != width {
             return Error(Missing("12 MiB seed size"))
         }
@@ -244,20 +345,25 @@ fn prior_ceiling_case(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), E
     }
     let start = file_end(reopened)
     let seq = file_seq(reopened)
-    let removed = run(mut reopened, None, (), fn(mut tx: Tx, unused: ()) -> Result[(), Error] {
-        if !delete_bytes(mut tx, 1, types.key_word(7))? {
-            return Error(Missing("delete 12 MiB"))
-        }
-        Ok(())
-    })?
+    let removed = run(
+        mut reopened,
+        None,
+        (),
+        fn(mut tx: Tx, unused: ()) -> Result[(), Error] {
+            if !delete_bytes(mut tx, 1, types.key_word(7))? {
+                return Error(Missing("delete 12 MiB"))
+            }
+            Ok(())
+        },
+    )?
     let Committed(done) = removed else {
         return Error(Missing("delete commit"))
     }
     durable(mut reopened, done.ticket)?
     let path = failure_result_from_rep(types.capacity(manifest.disk_path("j-", seq, "")))?
     let wire = read_journal_prefix(directory, path, start + 63)?
-    if !prior_fixture_frame(wire, start, 2, 63, 12582913) || reopened.accounting.resident !=
-        baseline {
+    if !prior_fixture_frame(wire, start, 2, 63, 12582913)
+        || reopened.accounting.resident != baseline {
         return Error(Missing("12 MiB delete prior or charge"))
     }
     let mut body = failure_result_from_rep(types.copied(list.slice(wire, start + 16, start + 63)))?
@@ -273,8 +379,8 @@ fn prior_ceiling_case(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), E
     }
     close(take reopened)?
     let replayed = open_funded(tasks, directory, c, r, options)?
-    if replayed.accounting.resident != baseline || page_row_count(pages.holder_heads(
-        replayed.holders)[0].roots.collections) != 0 {
+    if replayed.accounting.resident != baseline
+        || page_row_count(pages.holder_heads(replayed.holders)[0].roots.collections) != 0 {
         return Error(Missing("12 MiB delete replay"))
     }
     close(take replayed)
@@ -283,42 +389,62 @@ fn prior_ceiling_case(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), E
 fn install_cold_companion(mut roots: pages.Roots, stamp: u64) -> Result[(), Error] {
     let warm_key = failure_result_from_rep(catalog.prefix(1))?
     let (take resident_root, take resident_descriptor) = {
-        let Some((warm_root, warm_descriptor)) = page_layout.collection_entry(
-            roots.collections.root, warm_key) else {
+        let Some(
+            (warm_root, warm_descriptor),
+        ) = page_layout.collection_entry(roots.collections.root, warm_key) else {
             return Error(Missing("warm fixture root"))
         }
         (arc.share(warm_root), failure_result_from_rep(types.copied(warm_descriptor))?)
     }
-    let cold = page_layout.PagePtr(pack: 8, offset: 72, len: 80, checksum: 0xc3a9635c753cb40c,
-        stamp: 40)
+    let cold = page_layout.PagePtr(
+        pack: 8,
+        offset: 72,
+        len: 80,
+        checksum: 0xc3a9635c753cb40c,
+        stamp: 40,
+    )
     let mut descriptor: Bytes = list.new()
     page_layout.encode_ptr(mut descriptor, cold)
     list.put_word_le(mut descriptor, 2u64)
     list.put_word_le(mut descriptor, 172u64)
     list.put_word_le(mut descriptor, 257u32)
     let mut descriptors: List[page_layout.Entry] = list.new()
-    list.push(mut descriptors, page_layout.Entry(key: take warm_key, cell: InlineValue(
-        take resident_descriptor)))
-    list.push(mut descriptors, page_layout.Entry(key: failure_result_from_rep(catalog.prefix(9))?,
-        cell: InlineValue(take descriptor)))
+    list.push(
+        mut descriptors,
+        page_layout.Entry(key: take warm_key, cell: InlineValue(take resident_descriptor)),
+    )
+    list.push(
+        mut descriptors,
+        page_layout.Entry(
+            key: failure_result_from_rep(catalog.prefix(9))?,
+            cell: InlineValue(take descriptor),
+        ),
+    )
     let mut slots: List[page_layout.Slot] = list.new()
     list.push(mut slots, HotPage(take resident_root))
     list.push(mut slots, ColdPage(cold))
-    let image = failure_result_from_rep(pages.page_result(page_layout.encode(descriptors, 0, stamp,
-        CollectionMap)))?
-    roots.collections.root = failure_result_from_rep(pages.page_result(page_layout.attach(
-        take image, take slots, list.new())))?
+    let image = failure_result_from_rep(pages
+        .page_result(page_layout.encode(descriptors, 0, stamp, CollectionMap)))?
+    roots
+        .collections
+        .root = failure_result_from_rep(pages
+        .page_result(page_layout.attach(take image, take slots, list.new())))?
     Ok(())
 }
 
 fn retained_fixture_write(mut db: Db, k: u64, v: u64) -> Result[(), Error] waits {
-    let outcome = run(mut db, None, (k, v), fn(mut tx: Tx, args: (u64, u64)) -> Result[(), Error] {
-        let mut raw: Bytes = list.new()
-        list.put_word_le(mut raw, 0u16)
-        let word: u32 = int.narrow(args.1)
-        list.put_word_le(mut raw, word)
-        put_bytes(mut tx, 1, types.key_word(args.0), raw)
-    })?
+    let outcome = run(
+        mut db,
+        None,
+        (k, v),
+        fn(mut tx: Tx, args: (u64, u64)) -> Result[(), Error] {
+            let mut raw: Bytes = list.new()
+            list.put_word_le(mut raw, 0u16)
+            let word: u32 = int.narrow(args.1)
+            list.put_word_le(mut raw, word)
+            put_bytes(mut tx, 1, types.key_word(args.0), raw)
+        },
+    )?
     let Committed(committed) = outcome else {
         return Error(Missing("retained root write"))
     }
@@ -358,17 +484,23 @@ fn retained_replay_case(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     {
         // Attach an untouched Tiered sibling with no resolvable page at its
         // pointer. Only its 126-byte Memory descriptor belongs to this walk.
-        let mut state = failure_result_from_rep(types.capacity(pages.main_state(pages.share_roots(
-            pages.holder_heads(replayed.holders)[0].roots), pages.holder_heads(
-            replayed.holders)[0].head, 0)))?
+        let mut state = failure_result_from_rep(types
+            .capacity(pages.main_state(
+            pages.share_roots(pages.holder_heads(replayed.holders)[0].roots),
+            pages.holder_heads(replayed.holders)[0].head,
+            0,
+        )))?
         install_cold_companion(mut state.tips[0].roots, 101)?
-        let mut restored = failure_result_from_rep(pager.journal_replay(take state, 102,
-            limits_to_rep(default_limits())))?
+        let mut restored = failure_result_from_rep(pager.journal_replay(
+            take state,
+            102,
+            limits_to_rep(default_limits()),
+        ))?
         if failure_result_from_rep(journal.journal_account(restored))? != baseline + 172 + 126 {
             return Error(Missing("single mixed root Memory account"))
         }
-        let mut held = failure_result_from_rep(types.capacity(pages.share_pin(pages.holder_pins(
-            replayed.holders)[0])))?
+        let mut held = failure_result_from_rep(types
+            .capacity(pages.share_pin(pages.holder_pins(replayed.holders)[0])))?
         install_cold_companion(mut held.roots, 102)?
         list.push(mut restored.state.pins, take held)
         if failure_result_from_rep(journal.journal_account(restored))? != baseline + 172 + 126 {
@@ -383,8 +515,12 @@ fn retained_replay_case(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
 }
 
 @test
-fn journal_test_v264_recovery(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn journal_test_v264_recovery(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     covering_prior_case(d, c, r, tasks)?
     retained_replay_case(d, c, r, tasks)?
     prior_ceiling_case(d, c, r, tasks)
@@ -412,14 +548,19 @@ fn batch_law_edits(round: u64) -> Result[pages.DataRows, Error] {
             list.set_word_le(mut raw, 0, round * 3072 + k)
             Some(pages.stage_value(take raw, 1024))
         }
-        pages.push_data_row(mut ops, format.DataOp(key: take key, value: take value, trim: None,
-            prior: None))
+        pages.push_data_row(
+            mut ops,
+            format.DataOp(key: take key, value: take value, trim: None, prior: None),
+        )
     }
     Ok(take ops)
 }
 
-fn batch_law_bounds(root: Arc[page_layout.Page], low: Option[View[Bytes]], high: Option[View[
-    Bytes]]) -> Result[(), Error] {
+fn batch_law_bounds(
+    root: Arc[page_layout.Page],
+    low: Option[View[Bytes]],
+    high: Option[View[Bytes]],
+) -> Result[(), Error] {
     let image = page_layout.image_of(root)
     let height = page_layout.level(image)
     let n = page_layout.count(image)
@@ -491,13 +632,20 @@ fn batch_law_compare(candidate: pages.PageTree, oracle: pages.PageTree) -> Resul
         let mut a = page_layout.cursor_open(want, None, true, false)
         let mut b = page_layout.cursor_open(got, None, true, false)
         // Unbounded: walks a cursor until its rows run out.
-        while let Some(row) = page_layout.cursor_read(mut a, scoped fn(key: Bytes, value: Bytes) ->
-            (Bytes, Bytes) {
-            (clone(key), clone(value))
-        }) forever {
-            let equal = page_layout.cursor_read(mut b, scoped fn(key: Bytes, value: Bytes) -> bool {
-                key == row.0 && value == row.1
-            })
+        while let Some(
+            row,
+        ) = page_layout.cursor_read(
+            mut a,
+            scoped fn(key: Bytes, value: Bytes) -> (Bytes, Bytes) {
+                (clone(key), clone(value))
+            },
+        ) forever {
+            let equal = page_layout.cursor_read(
+                mut b,
+                scoped fn(key: Bytes, value: Bytes) -> bool {
+                    key == row.0 && value == row.1
+                },
+            )
             if equal != Some(true) {
                 return Error(Missing("batch row mismatch"))
             }
@@ -525,8 +673,8 @@ fn source_layout_key(slot: u64) -> Bytes {
 fn source_layout_equal(a: Arc[page_layout.Page], b: Arc[page_layout.Page]) -> bool {
     let expected = page_layout.image_of(a)
     let found = page_layout.image_of(b)
-    if page_layout.payload(expected) != page_layout.payload(found) || page_layout.totals(a) !=
-        page_layout.totals(b) {
+    if page_layout.payload(expected) != page_layout.payload(found)
+        || page_layout.totals(a) != page_layout.totals(b) {
         return false
     }
     if page_layout.level(expected) == 0 {
@@ -568,47 +716,81 @@ fn source_layout_witness(outlined: bool) -> Result[(), Error] {
             BlobBody(shared) => BatchShared(arc.share(shared)),
             PageValue(inline_value) => BatchBytes(clone(inline_value)),
         }
-        list.push(mut edits, page_layout.BatchEdit(key: take key, value: Some(take expected_value),
-            prior: None))
-        pages.push_data_row(mut staged, format.DataOp(key: clone(logical), value: Some(take value),
-            trim: None, prior: None))
-        list.push(mut journal, format.JournalOp(key: take logical, value: Some(take raw),
-            direct: None, prior: 0, trim: None))
+        list.push(
+            mut edits,
+            page_layout.BatchEdit(key: take key, value: Some(take expected_value), prior: None),
+        )
+        pages.push_data_row(
+            mut staged,
+            format.DataOp(key: clone(logical), value: Some(take value), trim: None, prior: None),
+        )
+        list.push(
+            mut journal,
+            format.JournalOp(
+                key: take logical,
+                value: Some(take raw),
+                direct: None,
+                prior: 0,
+                trim: None,
+            ),
+        )
     }
     let mut expected_tree = pages.share_page_tree(base)
     let mut expected_next = first
-    failure_result_from_rep(pages.page_result(page_layout.edit_collection(mut expected_tree.root,
-        id_key, first, mut expected_next, scoped fn(mut root: Arc[page_layout.Page],
-        mut stamps: u64) -> Result[(), page_layout.Error] {
-        page_layout.apply_sorted_batch(mut root, edits, 1024, mut stamps)
-    })))?
+    failure_result_from_rep(pages
+        .page_result(page_layout.edit_collection(
+        mut expected_tree.root,
+        id_key,
+        first,
+        mut expected_next,
+        scoped fn(
+            mut root: Arc[page_layout.Page],
+            mut stamps: u64,
+        ) -> Result[(), page_layout.Error] {
+            page_layout.apply_sorted_batch(mut root, edits, 1024, mut stamps)
+        },
+    )))?
     let expected = option.unwrap(page_layout.collection_child(expected_tree.root, id_key))
     let mut live_tree = pages.share_page_tree(base)
     let mut live_next = first
-    failure_result_from_rep(txn.materialize_ordered_rows(mut live_tree, staged, InOrder, false,
-        first, mut live_next))?
+    failure_result_from_rep(txn.materialize_ordered_rows(
+        mut live_tree,
+        staged,
+        InOrder,
+        false,
+        first,
+        mut live_next,
+    ))?
     failure_result_from_rep(pages.canonical_tree(mut live_tree))?
     let materialized = option.unwrap(page_layout.collection_child(live_tree.root, id_key))
-    if live_next != expected_next || !source_layout_equal(expected, materialized) ||
-        !failure_result_from_rep(pages.page_result(page_layout.canonical(materialized)))? {
+    if live_next != expected_next
+        || !source_layout_equal(expected, materialized)
+        || !failure_result_from_rep(pages.page_result(page_layout.canonical(materialized)))? {
         return Error(Missing("local source layout or stamps"))
     }
-    for immutable in[true, false] {
+    for immutable in [true, false] {
         let mut replay = pages.share_page_tree(base)
         let mut replay_ids = ids
         let mut account = pager.ReplayTieredAccount(total: 0, exact: true)
-        journal_apply_ops("source layout", mut replay_ids, mut replay, journal, mut account,
-            immutable)?
+        journal_apply_ops(
+            "source layout",
+            mut replay_ids,
+            mut replay,
+            journal,
+            mut account,
+            immutable,
+        )?
         let actual = option.unwrap(page_layout.collection_child(replay.root, id_key))
-        if !failure_result_from_rep(pages.page_result(page_layout.canonical(actual)))? ||
-            !source_layout_equal(expected, actual) || replay_ids + 1 != expected_next {
+        if !failure_result_from_rep(pages.page_result(page_layout.canonical(actual)))?
+            || !source_layout_equal(expected, actual)
+            || replay_ids + 1 != expected_next {
             return Error(Missing("replay source layout or stamps"))
         }
         if !outlined {
             let left = option.unwrap(page_layout.child(actual, 0))
             let right = option.unwrap(page_layout.child(actual, 1))
-            if page_layout.count(page_layout.image_of(left)) != 3 || page_layout.count(
-                page_layout.image_of(right)) != 2 {
+            if page_layout.count(page_layout.image_of(left)) != 3
+                || page_layout.count(page_layout.image_of(right)) != 2 {
                 return Error(Missing("five-row source separator layout"))
             }
         }
@@ -636,12 +818,18 @@ fn source_rightmost_witness() -> Result[(), Error] {
         } else {
             200u64
         }
-        list.push(mut first_edits, page_layout.BatchEdit(key: types.key_word(i), value: Some(
-            BatchBytes(prior_fixture_value(width))), prior: None))
+        list.push(
+            mut first_edits,
+            page_layout.BatchEdit(
+                key: types.key_word(i),
+                value: Some(BatchBytes(prior_fixture_value(width))),
+                prior: None,
+            ),
+        )
     }
     let mut stamps = 1u64
-    failure_result_from_rep(pages.page_result(page_layout.apply_sorted_batch(mut base, first_edits,
-        1024, mut stamps)))?
+    failure_result_from_rep(pages
+        .page_result(page_layout.apply_sorted_batch(mut base, first_edits, 1024, mut stamps)))?
     {
         let Some(tail) = page_layout.child(base, 1) else {
             return Error(Missing("rightmost source fixture needs two leaves"))
@@ -658,17 +846,45 @@ fn source_rightmost_witness() -> Result[(), Error] {
     for i in 5u64 .. 7 {
         let key = types.key_word(i)
         let raw = prior_fixture_value(32)
-        list.push(mut right_ops, format.JournalOp(key: failure_result_from_rep(catalog.logical_key(
-            1, key))?, value: Some(clone(raw)), direct: None, prior: 0, trim: None))
-        list.push(mut right_edits, page_layout.BatchEdit(key: take key, value: Some(BatchBytes(
-            take raw)), prior: Some(0u32)))
+        list.push(
+            mut right_ops,
+            format.JournalOp(
+                key: failure_result_from_rep(catalog.logical_key(1, key))?,
+                value: Some(clone(raw)),
+                direct: None,
+                prior: 0,
+                trim: None,
+            ),
+        )
+        list.push(
+            mut right_edits,
+            page_layout.BatchEdit(
+                key: take key,
+                value: Some(BatchBytes(take raw)),
+                prior: Some(0u32),
+            ),
+        )
     }
-    failure_result_from_rep(pages.page_result(page_layout.apply_sorted_batch(mut reference,
-        right_edits, 1024, mut reference_stamps)))?
-    failure_result_from_rep(pages.page_result(page_layout.apply_sorted_source(mut actual, right_ops,
-        journal.visit_journal_edit, 0, 2, 1024, mut stamps)))?
-    if reference_stamps != stamps || !source_layout_equal(reference, actual) ||
-        !failure_result_from_rep(pages.page_result(page_layout.canonical(actual)))? {
+    failure_result_from_rep(pages
+        .page_result(page_layout.apply_sorted_batch(
+        mut reference,
+        right_edits,
+        1024,
+        mut reference_stamps,
+    )))?
+    failure_result_from_rep(pages
+        .page_result(page_layout.apply_sorted_source(
+        mut actual,
+        right_ops,
+        journal.visit_journal_edit,
+        0,
+        2,
+        1024,
+        mut stamps,
+    )))?
+    if reference_stamps != stamps
+        || !source_layout_equal(reference, actual)
+        || !failure_result_from_rep(pages.page_result(page_layout.canonical(actual)))? {
         return Error(Missing("rightmost source changed layout or stamps"))
     }
     Ok(())
@@ -681,17 +897,24 @@ fn batch_law_same_pages(a: Arc[page_layout.Page], b: Arc[page_layout.Page]) -> R
     let ib = page_layout.image_of(b)
     let raw_a = page_layout.payload(ia)
     let raw_b = page_layout.payload(ib)
-    if raw_a != raw_b || list.capacity(raw_a) != list.capacity(raw_b) || page_layout.totals(a) !=
-        page_layout.totals(b) {
+    if raw_a != raw_b
+        || list.capacity(raw_a) != list.capacity(raw_b)
+        || page_layout.totals(a) != page_layout.totals(b) {
         return Error(Missing("in-place batch page differs from rebuild"))
     }
     for slot in 0u64 .. page_layout.count(ia) {
         match page_layout.owning_edge(ia, slot) {
-            Some(PageEdge(_)) => batch_law_same_pages(option.unwrap(page_layout.child(a, slot)),
-                option.unwrap(page_layout.child(b, slot)))?,
+            Some(
+                PageEdge(_),
+            ) => batch_law_same_pages(
+                option.unwrap(page_layout.child(a, slot)),
+                option.unwrap(page_layout.child(b, slot)),
+            )?,
             Some(BlobEdge(body_ref)) => {
-                let (Some(x), Some(y)) = (page_layout.body(a, body_ref.body), page_layout.body(b,
-                    body_ref.body)) else {
+                let (
+                    Some(x),
+                    Some(y),
+                ) = (page_layout.body(a, body_ref.body), page_layout.body(b, body_ref.body)) else {
                     return Error(Missing("in-place batch lost a body"))
                 }
                 if x != y {
@@ -704,8 +927,11 @@ fn batch_law_same_pages(a: Arc[page_layout.Page], b: Arc[page_layout.Page]) -> R
     Ok(())
 }
 
-fn batch_law_collection_edits(ops: pages.DataRows, order: format.DataOrder, id: u32) -> Result[List[
-    page_layout.BatchEdit], Error] {
+fn batch_law_collection_edits(
+    ops: pages.DataRows,
+    order: format.DataOrder,
+    id: u32,
+) -> Result[List[page_layout.BatchEdit], Error] {
     let collection = failure_result_from_rep(catalog.prefix(id))?
     let mut edits: List[page_layout.BatchEdit] = list.new()
     for slot in 0u64 .. pages.data_row_count(ops) {
@@ -720,8 +946,14 @@ fn batch_law_collection_edits(ops: pages.DataRows, order: format.DataOrder, id: 
             Some(SealedChunk(chunk)) => Some(BatchShared(arc.share(chunk.stored))),
             None => None,
         }
-        list.push(mut edits, page_layout.BatchEdit(key: clone(list.slice(op.key, 4, list.len(
-            op.key))), value: take value, prior: None))
+        list.push(
+            mut edits,
+            page_layout.BatchEdit(
+                key: clone(list.slice(op.key, 4, list.len(op.key))),
+                value: take value,
+                prior: None,
+            ),
+        )
     }
     Ok(take edits)
 }
@@ -731,8 +963,16 @@ fn batch_law_rows(ops: List[u64], prior: u32) -> Result[List[format.JournalOp], 
     for n in ops {
         let mut raw = prior_fixture_value(8)
         list.set_word_le(mut raw, 0, n)
-        list.push(mut rows, format.JournalOp(key: failure_result_from_rep(catalog.logical_key(1,
-            types.key_word(n)))?, value: Some(take raw), direct: None, prior: prior, trim: None))
+        list.push(
+            mut rows,
+            format.JournalOp(
+                key: failure_result_from_rep(catalog.logical_key(1, types.key_word(n)))?,
+                value: Some(take raw),
+                direct: None,
+                prior: prior,
+                trim: None,
+            ),
+        )
     }
     Ok(take rows)
 }
@@ -748,12 +988,18 @@ fn batch_law_join() -> Result[(), Error] {
     let mut base = page_layout.empty(0, 0, Collection)
     let mut fill: List[page_layout.BatchEdit] = list.new()
     for k in 0u64 .. 400 {
-        list.push(mut fill, page_layout.BatchEdit(key: types.key_word(k), value: Some(BatchBytes(
-            prior_fixture_value(160))), prior: None))
+        list.push(
+            mut fill,
+            page_layout.BatchEdit(
+                key: types.key_word(k),
+                value: Some(BatchBytes(prior_fixture_value(160))),
+                prior: None,
+            ),
+        )
     }
     let mut ids = 1u64
-    failure_result_from_rep(pages.page_result(page_layout.apply_sorted_batch(mut base, fill, 1024,
-        mut ids)))?
+    failure_result_from_rep(pages
+        .page_result(page_layout.apply_sorted_batch(mut base, fill, 1024, mut ids)))?
     let leaves = page_layout.count(page_layout.image_of(base))
     if page_layout.level(page_layout.image_of(base)) != 1 || leaves < 3 {
         return Error(Missing("join fixture is not one branch of leaves"))
@@ -778,10 +1024,15 @@ fn batch_law_join() -> Result[(), Error] {
     let mut rebuilt = arc.share(base)
     let mut edited_ids = ids
     let mut rebuilt_ids = ids
-    failure_result_from_rep(pages.page_result(page_layout.apply_sorted_batch(mut edited, thinned,
-        1024, mut edited_ids)))?
-    failure_result_from_rep(pages.page_result(page_layout.rebuild_sorted_batch(mut rebuilt, thinned,
-        1024, mut rebuilt_ids)))?
+    failure_result_from_rep(pages
+        .page_result(page_layout.apply_sorted_batch(mut edited, thinned, 1024, mut edited_ids)))?
+    failure_result_from_rep(pages
+        .page_result(page_layout.rebuild_sorted_batch(
+        mut rebuilt,
+        thinned,
+        1024,
+        mut rebuilt_ids,
+    )))?
     if edited_ids != rebuilt_ids || page_layout.count(page_layout.image_of(rebuilt)) != leaves - 1 {
         return Error(Missing("one-row leaf did not join"))
     }
@@ -796,13 +1047,25 @@ fn batch_law_3152() -> Result[(), Error] {
     let mut both: List[u64] = list.new()
     list.push(mut both, 1u64)
     list.push(mut both, 2u64)
-    journal_apply_ops("batch 3152", mut ids, mut base, batch_law_rows(both, 0)?, mut account,
-        false)?
+    journal_apply_ops(
+        "batch 3152",
+        mut ids,
+        mut base,
+        batch_law_rows(both, 0)?,
+        mut account,
+        false,
+    )?
     for left in 1u64 .. 3 {
         let mut replay = pages.share_page_tree(base)
         let mut final_item = 18446744073709551615u64 - 1 - left
-        let outcome = journal_apply_ops("batch 3152", mut final_item, mut replay, batch_law_rows(
-            both, 9)?, mut account, false)
+        let outcome = journal_apply_ops(
+            "batch 3152",
+            mut final_item,
+            mut replay,
+            batch_law_rows(both, 9)?,
+            mut account,
+            false,
+        )
         match (left, outcome) {
             (2, Ok(())) => (),
             (1, Error(Limit(Ids))) => (),
@@ -814,20 +1077,41 @@ fn batch_law_3152() -> Result[(), Error] {
     for n in 3u64 .. 5 {
         let mut raw = prior_fixture_value(8)
         list.set_word_le(mut raw, 0, n)
-        pages.push_data_row(mut ops, format.DataOp(key: failure_result_from_rep(catalog.logical_key(
-            1, types.key_word(n)))?, value: Some(pages.stage_value(take raw, 1024)), trim: None,
-            prior: None))
+        pages.push_data_row(
+            mut ops,
+            format.DataOp(
+                key: failure_result_from_rep(catalog.logical_key(1, types.key_word(n)))?,
+                value: Some(pages.stage_value(take raw, 1024)),
+                trim: None,
+                prior: None,
+            ),
+        )
     }
     let order = failure_result_from_rep(types.capacity(pages.data_order(ops)))?
     let first = ids + 1
     let mut draw = first
-    failure_result_from_rep(txn.materialize_ordered_rows(mut inserted, ops, order, false, first,
-        mut draw))?
+    failure_result_from_rep(txn.materialize_ordered_rows(
+        mut inserted,
+        ops,
+        order,
+        false,
+        first,
+        mut draw,
+    ))?
     failure_result_from_rep(pages.canonical_tree(mut inserted))?
-    let collection = option.unwrap(page_layout.collection_child(inserted.root,
-        failure_result_from_rep(catalog.prefix(1))?))
-    let (_, descriptor) = option.unwrap(page_layout.collection_entry(inserted.root,
-        failure_result_from_rep(catalog.prefix(1))?))
+    let collection = option
+        .unwrap(page_layout.collection_child(
+        inserted.root,
+        failure_result_from_rep(catalog.prefix(1))?,
+    ))
+    let (
+        _,
+        descriptor,
+    ) = option
+        .unwrap(page_layout.collection_entry(
+        inserted.root,
+        failure_result_from_rep(catalog.prefix(1))?,
+    ))
     let leaf = list.capacity(page_layout.payload(page_layout.image_of(collection)))
     let map_leaf = list.capacity(page_layout.payload(page_layout.image_of(inserted.root)))
     if leaf != 95 || map_leaf != 24 + 4 + 4 + 3 + list.len(descriptor) || draw - first != 2 {
@@ -844,16 +1128,26 @@ fn directory_overwrite_images() -> Result[(), Error] {
     failure_result_from_rep(catalog.define_store_collection(mut base, 1, 1, mut ids))?
     let inner = types.key_word(7)
     let key = failure_result_from_rep(catalog.logical_key(1, inner))?
-    for k in[3u64, 7u64] {
-        failure_result_from_rep(pages.put_page_row(mut base, failure_result_from_rep(
-            catalog.logical_key(1, types.key_word(k)))?, types.key_word(k), 1, mut ids))?
+    for k in [3u64, 7u64] {
+        failure_result_from_rep(pages.put_page_row(
+            mut base,
+            failure_result_from_rep(catalog.logical_key(1, types.key_word(k)))?,
+            types.key_word(k),
+            1,
+            mut ids,
+        ))?
     }
     failure_result_from_rep(pages.canonical_tree(mut base))?
     let old = pages.share_page_tree(base)
     let bank = option.unwrap(head_directory.build(old.root))
     let floor = ids
-    failure_result_from_rep(pages.put_page_row(mut base, failure_result_from_rep(
-        catalog.logical_key(1, types.key_word(1)))?, types.key_word(1), floor, mut ids))?
+    failure_result_from_rep(pages.put_page_row(
+        mut base,
+        failure_result_from_rep(catalog.logical_key(1, types.key_word(1)))?,
+        types.key_word(1),
+        floor,
+        mut ids,
+    ))?
     failure_result_from_rep(pages.canonical_tree(mut base))?
     let first = ids
     let prefix = failure_result_from_rep(catalog.prefix(1))?
@@ -864,37 +1158,97 @@ fn directory_overwrite_images() -> Result[(), Error] {
         }
         if page_layout.value_at(leaf, slot) != page_layout.lookup(root, inner) {
             return Error(Missing(
-                "S4 throughput: the directory of the older root found another row"))
+                "S4 throughput: the directory of the older root found another row",
+            ))
         }
         (page_layout.slot_prior(page_layout.image_of(leaf), slot), location.path)
     }
-    let ci = CallInfo(id: CallId(store: StoreId(hi: 1, lo: 2), branch: 0, version: 2), at: 10,
-        seed: 0, trace: None)
+    let ci = CallInfo(
+        id: CallId(store: StoreId(hi: 1, lo: 2), branch: 0, version: 2),
+        at: 10,
+        seed: 0,
+        trace: None,
+    )
     let raw = types.key_word(99)
     let mut ops = pages.new_data_rows()
-    pages.push_data_row(mut ops, format.DataOp(key: clone(key), value: Some(pages.stage_value(clone(
-        raw), 1024)), trim: None, prior: Some(prior)))
-    let actual_frame = failure_result_from_rep(types.capacity(encode_staged(ci, Some(view base),
-        Some(pages.tree_stamp(base)), None, mut ops, InOrder, pages.NO_FRAME_TAIL,
-        pages.new_data_rows(), None, 1, 72, FRAME_LIMIT)))?
+    pages.push_data_row(
+        mut ops,
+        format.DataOp(
+            key: clone(key),
+            value: Some(pages.stage_value(clone(raw), 1024)),
+            trim: None,
+            prior: Some(prior),
+        ),
+    )
+    let actual_frame = failure_result_from_rep(types
+        .capacity(encode_staged(
+        ci,
+        Some(view base),
+        Some(pages.tree_stamp(base)),
+        None,
+        mut ops,
+        InOrder,
+        pages.NO_FRAME_TAIL,
+        pages.new_data_rows(),
+        None,
+        1,
+        72,
+        FRAME_LIMIT,
+    )))?
     let mut oracle_ops = pages.new_data_rows()
-    pages.push_data_row(mut oracle_ops, format.DataOp(key: clone(key), value: Some(
-        pages.stage_value(clone(raw), 1024)), trim: None, prior: None))
-    let expected_frame = failure_result_from_rep(types.capacity(encode_staged(ci, Some(view base),
-        None, None, mut oracle_ops, InOrder, pages.NO_FRAME_TAIL, pages.new_data_rows(), None, 1,
-        72, FRAME_LIMIT)))?
+    pages.push_data_row(
+        mut oracle_ops,
+        format.DataOp(
+            key: clone(key),
+            value: Some(pages.stage_value(clone(raw), 1024)),
+            trim: None,
+            prior: None,
+        ),
+    )
+    let expected_frame = failure_result_from_rep(types
+        .capacity(encode_staged(
+        ci,
+        Some(view base),
+        None,
+        None,
+        mut oracle_ops,
+        InOrder,
+        pages.NO_FRAME_TAIL,
+        pages.new_data_rows(),
+        None,
+        1,
+        72,
+        FRAME_LIMIT,
+    )))?
     if actual_frame != expected_frame {
         return Error(Missing("S4 throughput: bound overwrite changed journal bytes"))
     }
     let mut rebuilt = pages.share_page_tree(base)
     let mut drawn = first
-    failure_result_from_rep(txn.materialize_ordered_rows(mut rebuilt, oracle_ops, InOrder, false,
-        first, mut drawn))?
+    failure_result_from_rep(txn.materialize_ordered_rows(
+        mut rebuilt,
+        oracle_ops,
+        InOrder,
+        false,
+        first,
+        mut drawn,
+    ))?
     failure_result_from_rep(pages.canonical_tree(mut rebuilt))?
     let mut plan = page_layout.inline_plan(0)
     let mut charge = 0u64
-    if !page_layout.plan_inline_row(mut plan, base.root, prefix, inner, raw, base.inline, 0, false,
-        false, Some(path), mut charge) {
+    if !page_layout.plan_inline_row(
+        mut plan,
+        base.root,
+        prefix,
+        inner,
+        raw,
+        base.inline,
+        0,
+        false,
+        false,
+        Some(path),
+        mut charge,
+    ) {
         return Error(Missing("S4 throughput: overwrite requires an inline plan"))
     }
     failure_result_from_rep(pages.page_result(page_layout.stamp_inline_plan(mut plan, mut ids)))?
@@ -902,8 +1256,10 @@ fn directory_overwrite_images() -> Result[(), Error] {
     txn.install_inline_tree(mut base, mut plan, ops, InOrder)
     let edited = option.unwrap(page_layout.collection_child(base.root, prefix))
     let expected = option.unwrap(page_layout.collection_child(rebuilt.root, prefix))
-    if drawn != ids || !source_layout_equal(base.root, rebuilt.root) || !source_layout_equal(edited,
-        expected) || pages.get_page_row(old, key) == Some(view raw) {
+    if drawn != ids
+        || !source_layout_equal(base.root, rebuilt.root)
+        || !source_layout_equal(edited, expected)
+        || pages.get_page_row(old, key) == Some(view raw) {
         return Error(Missing("S4 throughput: bound overwrite changed rebuild page bytes or stamps"))
     }
     Ok(())
@@ -925,10 +1281,18 @@ fn sorted_batch_equivalence() -> Result[(), Error] {
     source_rightmost_witness()?
     let mut empty = page_layout.empty(0, 0, Collection)
     let mut invalid: List[page_layout.BatchEdit] = list.new()
-    list.push(mut invalid, page_layout.BatchEdit(key: types.key_word(0), value: Some(BatchBytes(
-        types.key_word(70))), prior: Some(0u32)))
-    list.push(mut invalid, page_layout.BatchEdit(key: types.key_word(1), value: None, prior: Some(
-        3u32)))
+    list.push(
+        mut invalid,
+        page_layout.BatchEdit(
+            key: types.key_word(0),
+            value: Some(BatchBytes(types.key_word(70))),
+            prior: Some(0u32),
+        ),
+    )
+    list.push(
+        mut invalid,
+        page_layout.BatchEdit(key: types.key_word(1), value: None, prior: Some(3u32)),
+    )
     let mut rejected_ids = 1u64
     match page_layout.apply_sorted_batch(mut empty, invalid, 1024, mut rejected_ids) {
         Error(MalformedPage) => (),
@@ -951,8 +1315,12 @@ fn sorted_batch_equivalence() -> Result[(), Error] {
     let mut edited: List[Arc[page_layout.Page]] = list.new()
     let mut rebuilt: List[Arc[page_layout.Page]] = list.new()
     for id in 1u32 .. 3 {
-        let Some(start) = page_layout.collection_child(oracle.root, failure_result_from_rep(
-            catalog.prefix(id))?) else {
+        let Some(
+            start,
+        ) = page_layout.collection_child(
+            oracle.root,
+            failure_result_from_rep(catalog.prefix(id))?,
+        ) else {
             return Error(Missing("batch collection"))
         }
         list.push(mut edited, arc.share(start))
@@ -967,38 +1335,79 @@ fn sorted_batch_equivalence() -> Result[(), Error] {
             let edits = batch_law_collection_edits(ops, order, int.truncate(c + 1))?
             let held = arc.share(edited[c])
             let previous = arc.share(rebuilt[c])
-            failure_result_from_rep(pages.page_result(page_layout.apply_sorted_batch(mut edited[c],
-                edits, 1024, mut edited_ids)))?
-            failure_result_from_rep(pages.page_result(page_layout.rebuild_sorted_batch(
-                mut rebuilt[c], edits, 1024, mut rebuilt_ids)))?
+            failure_result_from_rep(pages
+                .page_result(page_layout.apply_sorted_batch(
+                mut edited[c],
+                edits,
+                1024,
+                mut edited_ids,
+            )))?
+            failure_result_from_rep(pages
+                .page_result(page_layout.rebuild_sorted_batch(
+                mut rebuilt[c],
+                edits,
+                1024,
+                mut rebuilt_ids,
+            )))?
             if edited_ids != rebuilt_ids {
                 return Error(Missing("in-place batch stamp draws"))
             }
             batch_law_same_pages(edited[c], rebuilt[c])?
             batch_law_same_pages(held, previous)?
         }
-        let ci = CallInfo(id: CallId(store: StoreId(hi: 1, lo: 2), branch: 0, version: round + 1),
-            at: round, seed: 0, trace: None)
-        let wire = failure_result_from_rep(types.capacity(encode_staged(ci, Some(view oracle), None,
-            None, mut ops, order, pages.NO_FRAME_TAIL, pages.new_data_rows(), None, 1, 72,
-            FRAME_LIMIT)))?
+        let ci = CallInfo(
+            id: CallId(store: StoreId(hi: 1, lo: 2), branch: 0, version: round + 1),
+            at: round,
+            seed: 0,
+            trace: None,
+        )
+        let wire = failure_result_from_rep(types
+            .capacity(encode_staged(
+            ci,
+            Some(view oracle),
+            None,
+            None,
+            mut ops,
+            order,
+            pages.NO_FRAME_TAIL,
+            pages.new_data_rows(),
+            None,
+            1,
+            72,
+            FRAME_LIMIT,
+        )))?
         let frame = journal_decode_commit("batch", list.slice(wire, 16, list.len(wire)))?
         for op in frame.data {
             if let Some(value) = op.value {
-                failure_result_from_rep(pages.put_page_row(mut oracle, op.key, value, 0,
-                    mut oracle_ids))?
+                failure_result_from_rep(pages.put_page_row(
+                    mut oracle,
+                    op.key,
+                    value,
+                    0,
+                    mut oracle_ids,
+                ))?
             } else {
-                let _ = failure_result_from_rep(pages.remove_page_row(mut oracle, op.key, 0,
-                    mut oracle_ids))?
+                let _ = failure_result_from_rep(pages.remove_page_row(
+                    mut oracle,
+                    op.key,
+                    0,
+                    mut oracle_ids,
+                ))?
             }
         }
         let first = live_ids
-        failure_result_from_rep(txn.materialize_ordered_rows(mut live_tree, ops, order, false,
-            first, mut live_ids))?
+        failure_result_from_rep(txn.materialize_ordered_rows(
+            mut live_tree,
+            ops,
+            order,
+            false,
+            first,
+            mut live_ids,
+        ))?
         failure_result_from_rep(pages.canonical_tree(mut live_tree))?
         journal_apply_ops("batch", mut replay_ids, mut replay, frame.data, mut account, false)?
-        if !failure_result_from_rep(pages.page_result(page_layout.canonical(live_tree.root)))? ||
-            !failure_result_from_rep(pages.page_result(page_layout.canonical(replay.root)))? {
+        if !failure_result_from_rep(pages.page_result(page_layout.canonical(live_tree.root)))?
+            || !failure_result_from_rep(pages.page_result(page_layout.canonical(replay.root)))? {
             return Error(Missing("batch canonical form"))
         }
         batch_law_compare(live_tree, oracle)?
@@ -1007,21 +1416,37 @@ fn sorted_batch_equivalence() -> Result[(), Error] {
     Ok(())
 }
 
-fn replay_budget_write(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(Dir, Db, u64),
-    Error] waits {
+fn replay_budget_write(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(Dir, Db, u64), Error] waits {
     let directory = disk_test_directory(d)
-    let mut db = open_directory(tasks, directory, c, r, journal_crash_options(),
-        JOURNAL_LAW_NAMED_END_CADENCE)?
+    let mut db = open_directory(
+        tasks,
+        directory,
+        c,
+        r,
+        journal_crash_options(),
+        JOURNAL_LAW_NAMED_END_CADENCE,
+    )?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
-    let Committed(written) = run(mut db, None, copy_env(rows), fn(mut tx, target) -> Result[(),
-        Error] {
-        for i in 0u64 .. 10000 {
-            let key = (i * 733) % 10000
-            put(mut tx, target, key, key * 7 + 5)?
-        }
-        Ok(())
-    })? else {
+    let Committed(
+        written,
+    ) = run(
+        mut db,
+        None,
+        copy_env(rows),
+        fn(mut tx, target) -> Result[(), Error] {
+            for i in 0u64 .. 10000 {
+                let key = (i * 733) % 10000
+                put(mut tx, target, key, key * 7 + 5)?
+            }
+            Ok(())
+        },
+    )? else {
         return Error(Missing("10,000-row journal commit"))
     }
     durable(mut db, written.ticket)?
@@ -1035,11 +1460,26 @@ fn replay_prior_grants() -> Result[(), Error] {
     failure_result_from_rep(catalog.define_store_collection(mut base, 1, 1, mut ids))?
     let seed = ids
     let mut wrong: List[format.JournalOp] = list.new()
-    list.push(mut wrong, format.JournalOp(key: failure_result_from_rep(catalog.logical_key(1,
-        types.key_word(0)))?, value: Some(prior_fixture_value(65536)), direct: None, prior: 0,
-        trim: None))
-    list.push(mut wrong, format.JournalOp(key: failure_result_from_rep(catalog.logical_key(1,
-        types.key_word(1)))?, value: None, direct: None, prior: 1, trim: None))
+    list.push(
+        mut wrong,
+        format.JournalOp(
+            key: failure_result_from_rep(catalog.logical_key(1, types.key_word(0)))?,
+            value: Some(prior_fixture_value(65536)),
+            direct: None,
+            prior: 0,
+            trim: None,
+        ),
+    )
+    list.push(
+        mut wrong,
+        format.JournalOp(
+            key: failure_result_from_rep(catalog.logical_key(1, types.key_word(1)))?,
+            value: None,
+            direct: None,
+            prior: 1,
+            trim: None,
+        ),
+    )
     let mut account = pager.ReplayTieredAccount(total: 0, exact: true)
     // 4 KiB covers the fault but cannot admit the first 64 KiB value copy.
     let readonly_refusal = bound bytes 4096 {
@@ -1062,29 +1502,60 @@ fn replay_prior_grants() -> Result[(), Error] {
         return Error(Missing("failed prior published a prefix"))
     }
     wrong[1].prior = 0
-    for immutable in[true, false] {
+    for immutable in [true, false] {
         let mut candidate = pages.share_page_tree(base)
         let mut candidate_ids = seed
-        failure_result_from_rep(types.capacity(bound bytes 98304 {
-            journal_apply_ops("valid priors", mut candidate_ids, mut candidate, wrong, mut account,
-                immutable)
-        }))??
+        failure_result_from_rep(types.capacity(
+            bound bytes 98304 {
+                journal_apply_ops(
+                    "valid priors",
+                    mut candidate_ids,
+                    mut candidate,
+                    wrong,
+                    mut account,
+                    immutable,
+                )
+            },
+        ))??
         {
             let Some(stored) = pages.get_page_row(candidate, wrong[0].key) else {
                 return Error(Missing("zero-prior put is absent"))
             }
-            if page_row_count(candidate) != 1 || list.len(stored) != 65536 || pages.get_page_row(
-                candidate, wrong[1].key) != None {
+            if page_row_count(candidate) != 1
+                || list.len(stored) != 65536
+                || pages.get_page_row(candidate, wrong[1].key) != None {
                 return Error(Missing("put with an absent zero-prior delete"))
             }
         }
         let mut mismatch: List[format.JournalOp] = list.new()
-        list.push(mut mismatch, format.JournalOp(key: failure_result_from_rep(catalog.logical_key(1,
-            types.key_word(0)))?, value: None, direct: None, prior: 65536, trim: None))
-        list.push(mut mismatch, format.JournalOp(key: failure_result_from_rep(catalog.logical_key(1,
-            types.key_word(1)))?, value: None, direct: None, prior: 0, trim: None))
-        match journal_apply_ops("wrong existing prior", mut candidate_ids, mut candidate, mismatch,
-            mut account, immutable) {
+        list.push(
+            mut mismatch,
+            format.JournalOp(
+                key: failure_result_from_rep(catalog.logical_key(1, types.key_word(0)))?,
+                value: None,
+                direct: None,
+                prior: 65536,
+                trim: None,
+            ),
+        )
+        list.push(
+            mut mismatch,
+            format.JournalOp(
+                key: failure_result_from_rep(catalog.logical_key(1, types.key_word(1)))?,
+                value: None,
+                direct: None,
+                prior: 0,
+                trim: None,
+            ),
+        )
+        match journal_apply_ops(
+            "wrong existing prior",
+            mut candidate_ids,
+            mut candidate,
+            mismatch,
+            mut account,
+            immutable,
+        ) {
             Error(Corrupt(Fault(why: Malformed, ..))) => (),
             _ => return Error(Missing("existing row accepted a mismatched prior")),
         }
@@ -1093,8 +1564,14 @@ fn replay_prior_grants() -> Result[(), Error] {
         mismatch[1].key = failure_result_from_rep(catalog.logical_key(1, types.key_word(2)))?
         let mut empty = pages.share_page_tree(base)
         let mut empty_ids = seed
-        journal_apply_ops("zero-prior deletes", mut empty_ids, mut empty, mismatch, mut account,
-            immutable)?
+        journal_apply_ops(
+            "zero-prior deletes",
+            mut empty_ids,
+            mut empty,
+            mismatch,
+            mut account,
+            immutable,
+        )?
         if page_row_count(empty) != 0 {
             return Error(Missing("zero-prior deletes built rows"))
         }
@@ -1103,8 +1580,12 @@ fn replay_prior_grants() -> Result[(), Error] {
 }
 
 @test
-fn read_only_replay_step_budget(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn read_only_replay_step_budget(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     replay_prior_grants()?
     let (directory, take writer, version_wanted) = replay_budget_write(d, c, r, tasks)?
     let options = journal_crash_options()
@@ -1127,14 +1608,14 @@ fn read_only_replay_step_budget(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
     }
     let eager_reader = reader(eager, 0)?
     let held_reader = read_only_reader(captured, 0)?
-    if count_at(held_reader, held, read_table, Unbounded, Unbounded)? != 10000 || count_at(
-        eager_reader, eager_snapshot, eager_table, Unbounded, Unbounded)? != 10000 {
+    if count_at(held_reader, held, read_table, Unbounded, Unbounded)? != 10000
+        || count_at(eager_reader, eager_snapshot, eager_table, Unbounded, Unbounded)? != 10000 {
         return Error(Missing("journal row count"))
     }
     for key in 0u64 .. 10000 {
         let want = Some(key * 7 + 5)
-        if get(held_reader, held, read_table, key)? != want || get(eager_reader, eager_snapshot,
-            eager_table, key)? != want {
+        if get(held_reader, held, read_table, key)? != want
+            || get(eager_reader, eager_snapshot, eager_table, key)? != want {
             return Error(Missing("journal row value"))
         }
     }

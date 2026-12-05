@@ -166,8 +166,12 @@ fn write_token(mut out: Bytes, text: Bytes) {
 
 /// Appends one parameter with quoted-pair escaping when quoted is true or the
 /// value is outside the token grammar. Invalid text and Capacity leave out unchanged.
-pub fn write_parameter(mut out: Bytes, key: Bytes, value: Bytes, quoted: bool) -> Result[(),
-    Error] {
+pub fn write_parameter(
+    mut out: Bytes,
+    key: Bytes,
+    value: Bytes,
+    quoted: bool,
+) -> Result[(), Error] {
     if !is_token(key) {
         return Error(InvalidMediaType)
     }

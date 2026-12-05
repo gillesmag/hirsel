@@ -1,8 +1,8 @@
 // kostya/LangArena 3c9f84d benchmarks/fannkuchredux.rs.
 fn fannkuch(n: u64) -> (i32, i32) {
-    let mut perm1: Inline[u32, 32] =[0u32; 32]
-    let mut perm: Inline[u32, 32] =[0u32; 32]
-    let mut count: Inline[i32, 32] =[0i32; 32]
+    let mut perm1: Inline[u32, 32] = [0u32; 32]
+    let mut perm: Inline[u32, 32] = [0u32; 32]
+    let mut count: Inline[i32, 32] = [0i32; 32]
     for i in 0u64 .. 32u64 {
         perm1[i] = int.narrow(i)
     }
@@ -56,8 +56,12 @@ fn fannkuch(n: u64) -> (i32, i32) {
     }
 }
 
-fn mandelbrot(config: helper.Settings, name: String, warmup: u64, iterations: u64) -> Result[u32,
-    helper.Error] {
+fn mandelbrot(
+    config: helper.Settings,
+    name: String,
+    warmup: u64,
+    iterations: u64,
+) -> Result[u32, helper.Error] {
     let wi = helper.config_i64(config, "w")?
     let hi = helper.config_i64(config, "h")?
     if wi <= 0 || hi <= 0 {
@@ -148,16 +152,48 @@ fn energy(b: Inline[Planet, 5]) -> f64 {
 }
 
 fn nbody(warmup: u64, iterations: u64) -> Result[u32, helper.Error] {
-    let mut b: Inline[Planet, 5] =[planet(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0), planet(
-        4.84143144246472090, -1.16032004402742839, -1.03622044471123109e-1, 1.66007664274403694e-3,
-        7.69901118419740425e-3, -6.90460016972063023e-5, 9.54791938424326609e-4), planet(
-        8.34336671824457987, 4.12479856412430479, -4.03523417114321381e-1, -2.76742510726862411e-3,
-        4.99852801234917238e-3, 2.30417297573763929e-5, 2.85885980666130812e-4), planet(
-        1.28943695621391310e1, -1.51111514016986312e1, -2.23307578892655734e-1,
-        2.96460137564761618e-3, 2.37847173959480950e-3, -2.96589568540237556e-5,
-        4.36624404335156298e-5), planet(1.53796971148509165e1, -2.59193146099879641e1,
-        1.79258772950371181e-1, 2.68067772490389322e-3, 1.62824170038242295e-3,
-        -9.51592254519715870e-5, 5.15138902046611451e-5)]
+    let mut b: Inline[
+        Planet,
+        5,
+    ] = [
+        planet(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0),
+        planet(
+            4.84143144246472090,
+            -1.16032004402742839,
+            -1.03622044471123109e-1,
+            1.66007664274403694e-3,
+            7.69901118419740425e-3,
+            -6.90460016972063023e-5,
+            9.54791938424326609e-4,
+        ),
+        planet(
+            8.34336671824457987,
+            4.12479856412430479,
+            -4.03523417114321381e-1,
+            -2.76742510726862411e-3,
+            4.99852801234917238e-3,
+            2.30417297573763929e-5,
+            2.85885980666130812e-4,
+        ),
+        planet(
+            1.28943695621391310e1,
+            -1.51111514016986312e1,
+            -2.23307578892655734e-1,
+            2.96460137564761618e-3,
+            2.37847173959480950e-3,
+            -2.96589568540237556e-5,
+            4.36624404335156298e-5,
+        ),
+        planet(
+            1.53796971148509165e1,
+            -2.59193146099879641e1,
+            1.79258772950371181e-1,
+            2.68067772490389322e-3,
+            1.62824170038242295e-3,
+            -9.51592254519715870e-5,
+            5.15138902046611451e-5,
+        ),
+    ]
     let mut px: f64 = 0.0
     let mut py: f64 = 0.0
     let mut pz: f64 = 0.0
@@ -212,11 +248,14 @@ fn times(u: List[f64], transpose: bool) -> Result[List[f64], helper.Error] {
     for i in 0 .. n {
         let mut sum: f64 = 0.0
         for j in 0 .. n {
-            sum += (if transpose {
-                eval_a(j, i)
-            } else {
-                eval_a(i, j)
-            }) * u[j]
+            sum += (
+                if transpose {
+                    eval_a(j, i)
+                } else {
+                    eval_a(i, j)
+                }
+            )
+                * u[j]
         }
         result[i] = sum
     }
@@ -228,8 +267,12 @@ fn ata(u: List[f64]) -> Result[List[f64], helper.Error] {
     times(temp, true)
 }
 
-fn spectral(config: helper.Settings, name: String, warmup: u64, iterations: u64) -> Result[u32,
-    helper.Error] {
+fn spectral(
+    config: helper.Settings,
+    name: String,
+    warmup: u64,
+    iterations: u64,
+) -> Result[u32, helper.Error] {
     let ni = helper.config_i64(config, "size")?
     if ni <= 0 {
         return Error(Config)
@@ -252,8 +295,12 @@ fn spectral(config: helper.Settings, name: String, warmup: u64, iterations: u64)
     helper.checksum_f64(float.sqrt(vbv / vv))
 }
 
-pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: u64) -> Result[u32,
-    helper.Error] {
+pub fn dispatch(
+    config: helper.Settings,
+    name: String,
+    warmup: u64,
+    iterations: u64,
+) -> Result[u32, helper.Error] {
     if name == "CLBG::Nbody" {
         return nbody(warmup, iterations)
     }
@@ -273,15 +320,21 @@ pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: 
     let mut total: u32 = 0
     for _ in 0 .. warmup + iterations {
         let (checksum, flips) = fannkuch(int.narrow(size))
-        total = int.wrapping_add(total, int.wrapping_add(int.wrapping_mul(int.truncate(checksum),
-            100), int.truncate(flips)))
+        total = int.wrapping_add(
+            total,
+            int.wrapping_add(int.wrapping_mul(int.truncate(checksum), 100), int.truncate(flips)),
+        )
     }
     Ok(total)
 }
 
 pub fn main(out: Stdout, d: Dir, argv: Args) -> Result[(), Exit] waits {
-    harness.main(out, d, argv, fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32,
-        helper.Error] {
-        dispatch(c, n, w, i)
-    })
+    harness.main(
+        out,
+        d,
+        argv,
+        fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32, helper.Error] {
+            dispatch(c, n, w, i)
+        },
+    )
 }

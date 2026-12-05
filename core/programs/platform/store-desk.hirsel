@@ -22,8 +22,9 @@ const RECORD_TEXT: u8 = 0
 const RECORD_ASK: u8 = 1
 
 /// One exchange with a source.
-type Ask = scoped fn(store.desk_frame.Request) -> Result[store.desk_frame.Reply,
-    store.desk_frame.Refusal] waits
+type Ask = scoped fn(
+    store.desk_frame.Request,
+) -> Result[store.desk_frame.Reply, store.desk_frame.Refusal] waits
 
 /// One source: its capture and a session over one Snapshot of it. A Directory's Stats
 /// describe the directory; a timeline mount's are its catalog's exact sizes.
@@ -48,8 +49,9 @@ type Shortfall {
 fn open_source(d: Dir, c: Clock) -> Result[Source, store.Error] waits {
     let capture = match store.open_read_only(d, c, store.read_only_opening(d)?) {
         Ok(take captured) => take captured,
-        Error(Full(Resident(short))) => store.open_read_only(d, c,
-            store.read_only_opening_at(d, short.requested)?)?,
+        Error(
+            Full(Resident(short)),
+        ) => store.open_read_only(d, c, store.read_only_opening_at(d, short.requested)?)?,
         Error(e) => return Error(e),
     }
     source_of(take capture)
@@ -62,8 +64,12 @@ fn open_source_given(d: Dir, c: Clock, memory: u64) -> Result[Source, Unopened] 
     if memory < least.share {
         return Error(Underfunded(Shortfall(requested: memory, minimum: least.share)))
     }
-    let capture = store.open_read_only(d, c, store.writer_opening(Directory, memory,
-        store.default_settings())) ?=> |e| StoreRefusal(e)
+    let capture = store.open_read_only(
+        d,
+        c,
+        store.writer_opening(Directory, memory, store.default_settings()),
+    )
+        ?=> |e| StoreRefusal(e)
     Ok(source_of(take capture) ?=> |e| StoreRefusal(e))
 }
 
@@ -130,39 +136,67 @@ fn directory_stats(d: Dir, c: Clock) -> store.desk_frame.Reply waits {
             Error(e) => return Refused(Store(store.refusal_name(e))),
         }
         let budget = store.capture_need(prepared)
-        let identity: core.Cell[store.desk_frame.Identity] = cell.new(
-            store.desk_frame.Identity(store_hi: 0, store_lo: 0, head: 0))
+        let identity: core.Cell[
+            store.desk_frame.Identity,
+        ] = cell.new(store.desk_frame.Identity(store_hi: 0, store_lo: 0, head: 0))
         let sizes: core.Cell[List[store.desk_frame.CollectionStats]] = cell.new(list.new())
         let lines: core.Cell[List[String]] = cell.new(list.new())
         let result = bound bytes budget.total {
-            store.describe_capture(take prepared, scoped fn(fact: store.DescribeLine) -> Result[(),
-                store.Error] {
-                match fact {
-                    DescribeHead(id, head) => cell.set(identity,
-                        store.desk_frame.Identity(store_hi: id.hi, store_lo: id.lo, head: head)),
-                    DescribeCollection(entry) => cell.with(sizes, store.desk_frame.CollectionStats(
-                        name: clone(entry.name), form: store.desk_form(entry.form),
-                        state: describe_state(entry.state), revision: clone(entry.revision),
-                        rows: entry.rows, charge: entry.charge, tiered: false), fn(mut all: List[
-                        store.desk_frame.CollectionStats],
-                        take one: store.desk_frame.CollectionStats) {
-                        list.push(mut all, take one)
-                    }),
-                    DescribeOpenPacks(_) => {},
-                    other => cell.with(lines, storage_line(other), fn(mut all: List[String],
-                        take one: String) {
-                        list.push(mut all, take one)
-                    }),
-                }
-                Ok(())
-            })
+            store.describe_capture(
+                take prepared,
+                scoped fn(fact: store.DescribeLine) -> Result[(), store.Error] {
+                    match fact {
+                        DescribeHead(
+                            id,
+                            head,
+                        ) => cell.set(
+                            identity,
+                            store.desk_frame.Identity(store_hi: id.hi, store_lo: id.lo, head: head),
+                        ),
+                        DescribeCollection(
+                            entry,
+                        ) => cell.with(
+                            sizes,
+                            store.desk_frame.CollectionStats(
+                                name: clone(entry.name),
+                                form: store.desk_form(entry.form),
+                                state: describe_state(entry.state),
+                                revision: clone(entry.revision),
+                                rows: entry.rows,
+                                charge: entry.charge,
+                                tiered: false,
+                            ),
+                            fn(
+                                mut all: List[store.desk_frame.CollectionStats],
+                                take one: store.desk_frame.CollectionStats,
+                            ) {
+                                list.push(mut all, take one)
+                            },
+                        ),
+                        DescribeOpenPacks(_) => {},
+                        other => cell.with(
+                            lines,
+                            storage_line(other),
+                            fn(mut all: List[String], take one: String) {
+                                list.push(mut all, take one)
+                            },
+                        ),
+                    }
+                    Ok(())
+                },
+            )
         }
         match take result {
             Error(cause) => return Refused(Store(store.full_refusal(Allocation(cause)))),
             Ok(Error(Changed(file))) if file == "MANIFEST" => continue,
             Ok(Error(e)) => return Refused(Store(store.refusal_name(e))),
-            Ok(Ok(_)) => return Sized(cell.get(identity), cell.into_inner(take sizes),
-                cell.into_inner(take lines)),
+            Ok(
+                Ok(_),
+            ) => return Sized(
+                cell.get(identity),
+                cell.into_inner(take sizes),
+                cell.into_inner(take lines),
+            ),
         }
     }
 }
@@ -178,36 +212,54 @@ fn describe_state(state: u8) -> store.desk_frame.State {
 fn storage_line(fact: store.DescribeLine) -> String {
     match fact {
         DescribeAccount(generation, amount) => "account at cut \(generation): \(amount)",
-        DescribeJournal(summary) =>
-            "journal: \(summary.segments) segments, \(summary.journal_bytes) bytes, \(summary.frames) frames",
-        DescribeScrubRound(round) =>
-            "last complete round: versions \(round.start_version)..\(round.end_version), \(round.examined) bytes, \(round.faults) errors",
+        DescribeJournal(
+            summary,
+        ) => "journal: \(summary.segments) segments, \(summary.journal_bytes) bytes, \(summary.frames) frames",
+        DescribeScrubRound(
+            round,
+        ) => "last complete round: versions \(round.start_version)..\(round.end_version), \(round.examined) bytes, \(round.faults) errors",
         DescribePin(owner, name, branch_id, version) => {
             let mut text = string.from("pin ")
-            string.push(mut text, match owner {
-                1 => "application ",
-                2 => "projector ",
-                _ => "import ",
-            })
+            string.push(
+                mut text,
+                match owner {
+                    1 => "application ",
+                    2 => "projector ",
+                    _ => "import ",
+                },
+            )
             string.push(mut text, "\(name) branch \(branch_id) version \(version)")
             take text
         },
-        DescribePack(seq, class, frames, live, amount) =>
-            "p-\(seq) class \(class) frames \(frames) live \(live) bytes \(amount)",
+        DescribePack(
+            seq,
+            class,
+            frames,
+            live,
+            amount,
+        ) => "p-\(seq) class \(class) frames \(frames) live \(live) bytes \(amount)",
         _ => string.new(),
     }
 }
 
 /// One exchange with the source in this process.
-fn exchange(d: Dir, c: Clock, source: Source, request: store.desk_frame.Request) -> Result[
-    store.desk_frame.Reply, store.desk_frame.Refusal] waits {
-    store.desk_local(source.session, request, scoped fn() -> store.desk_frame.Reply waits {
-        if source.mounted {
-            store.desk_sizes(source.session)
-        } else {
-            directory_stats(d, c)
-        }
-    })
+fn exchange(
+    d: Dir,
+    c: Clock,
+    source: Source,
+    request: store.desk_frame.Request,
+) -> Result[store.desk_frame.Reply, store.desk_frame.Refusal] waits {
+    store.desk_local(
+        source.session,
+        request,
+        scoped fn() -> store.desk_frame.Reply waits {
+            if source.mounted {
+                store.desk_sizes(source.session)
+            } else {
+                directory_stats(d, c)
+            }
+        },
+    )
 }
 
 fn form_text(form: store.desk_frame.Form) -> String {
@@ -232,8 +284,15 @@ fn state_text(state: store.desk_frame.State) -> String {
 }
 
 // One collection line, as `store inspect` and `store stats` have printed it.
-fn collection_line(form: store.desk_frame.Form, table: String, name: String,
-    state: store.desk_frame.State, revision: Bytes, count: u64, charge: Option[u64]) -> String {
+fn collection_line(
+    form: store.desk_frame.Form,
+    table: String,
+    name: String,
+    state: store.desk_frame.State,
+    revision: Bytes,
+    count: u64,
+    charge: Option[u64],
+) -> String {
     let mut text = string.from(form_text(form))
     string.push(mut text, " ")
     if table != name {
@@ -269,8 +328,10 @@ fn identity_line(identity: store.desk_frame.Identity) -> String {
     take text
 }
 
-fn catalog(ask: Ask, err: scoped fn(String) waits) -> Result[(store.desk_frame.Identity, List[
-    store.desk_frame.Collection]), Exit] waits {
+fn catalog(
+    ask: Ask,
+    err: scoped fn(String) waits,
+) -> Result[(store.desk_frame.Identity, List[store.desk_frame.Collection]), Exit] waits {
     match ask(Catalog) {
         Ok(Cataloged(identity, take collections)) => Ok((identity, take collections)),
         Ok(Refused(take r)) => {
@@ -288,14 +349,25 @@ fn catalog(ask: Ask, err: scoped fn(String) waits) -> Result[(store.desk_frame.I
     }
 }
 
-fn inspect(ask: Ask, schema: bool, out: scoped fn(String) -> Result[(), Exit] waits, err: scoped fn(
-    String) waits) -> Result[(), Exit] waits {
+fn inspect(
+    ask: Ask,
+    schema: bool,
+    out: scoped fn(String) -> Result[(), Exit] waits,
+    err: scoped fn(String) waits,
+) -> Result[(), Exit] waits {
     let (identity, collections) = catalog(ask, err)?
     if !schema {
         out(identity_line(identity))?
         for col in collections {
-            out(collection_line(col.form, col.table, col.name, col.state, col.revision, col.rows,
-                None))?
+            out(collection_line(
+                col.form,
+                col.table,
+                col.name,
+                col.state,
+                col.revision,
+                col.rows,
+                None,
+            ))?
         }
         return Ok(())
     }
@@ -322,14 +394,24 @@ fn inspect(ask: Ask, schema: bool, out: scoped fn(String) -> Result[(), Exit] wa
     }
 }
 
-fn stats(ask: Ask, out: scoped fn(String) -> Result[(), Exit] waits, err: scoped fn(
-    String) waits) -> Result[(), Exit] waits {
+fn stats(
+    ask: Ask,
+    out: scoped fn(String) -> Result[(), Exit] waits,
+    err: scoped fn(String) waits,
+) -> Result[(), Exit] waits {
     match ask(Stats) {
         Ok(Sized(identity, sizes, lines)) => {
             out(identity_line(identity))?
             for s in sizes {
-                out(collection_line(s.form, s.name, s.name, s.state, s.revision, s.rows,
-                    Some(s.charge)))?
+                out(collection_line(
+                    s.form,
+                    s.name,
+                    s.name,
+                    s.state,
+                    s.revision,
+                    s.rows,
+                    Some(s.charge),
+                ))?
             }
             for line in lines {
                 out("\(line)\n")?
@@ -347,8 +429,12 @@ fn stats(ask: Ask, out: scoped fn(String) -> Result[(), Exit] waits, err: scoped
 type KeyForm = Unsigned(u8) | Signed(u8) | Truth | Text | Raw
 
 fn key_form(schema: Bytes) -> KeyForm {
-    if list.len(schema) != 6 || schema[0] != 4 || schema[1] != 0 || schema[2] != 0 || schema[3] !=
-        0 || schema[4] != 0 {
+    if list.len(schema) != 6
+        || schema[0] != 4
+        || schema[1] != 0
+        || schema[2] != 0
+        || schema[3] != 0
+        || schema[4] != 0 {
         return Raw
     }
     match schema[5] {
@@ -388,9 +474,13 @@ fn key_text(form: KeyForm, raw: Bytes, json: bool) -> String {
                     return take s
                 }
                 let mut quoted = string.new()
-                std.json.write(mut quoted, false, scoped fn(w: std.json.Writer, mut o: String) {
-                    std.json.write_string_value(w, mut o, s)
-                })
+                std.json.write(
+                    mut quoted,
+                    false,
+                    scoped fn(w: std.json.Writer, mut o: String) {
+                        std.json.write_string_value(w, mut o, s)
+                    },
+                )
                 return take quoted
             },
             Error(_) => None,
@@ -515,8 +605,8 @@ fn value_json(col: store.desk_frame.Collection, stored: Bytes) -> Result[String,
         if v.number == number {
             let described = std.codec.restore_schema(v.schema, list.new()) ?=> |_| ()
             let mut text: Bytes = list.new()
-            std.json.write_walked(described, list.slice(stored, 2, list.len(stored)),
-                mut text) ?=> |_| ()
+            std.json.write_walked(described, list.slice(stored, 2, list.len(stored)), mut text)
+                ?=> |_| ()
             return Ok(string.from_utf8(take text) ?=> |_| ())
         }
     }
@@ -537,8 +627,14 @@ fn rows_args(argv: Args, first: u64) -> Option[RowsArgs] {
     let Some(collection) = args.get(argv, first) else {
         return None
     }
-    let mut parsed = RowsArgs(collection: clone(collection), key: None, lo: None, hi: None,
-        limit: None, json: false)
+    let mut parsed = RowsArgs(
+        collection: clone(collection),
+        key: None,
+        lo: None,
+        hi: None,
+        limit: None,
+        json: false,
+    )
     let mut i = first + 1
     while let Some(flag) = args.get(argv, i) {
         if flag == "--json" {
@@ -568,23 +664,32 @@ fn rows_args(argv: Args, first: u64) -> Option[RowsArgs] {
     Some(take parsed)
 }
 
-fn bound_of(form: KeyForm, take text: Option[String], inclusive: bool) -> Result[
-    store.desk_frame.KeyBound, String] {
+fn bound_of(
+    form: KeyForm,
+    take text: Option[String],
+    inclusive: bool,
+) -> Result[store.desk_frame.KeyBound, String] {
     let Some(t) = text else {
         return Ok(Unbounded)
     }
     let Some(raw) = key_bytes(form, t) else {
         return Error(clone(t))
     }
-    Ok(if inclusive {
-        Included(take raw)
-    } else {
-        Excluded(take raw)
-    })
+    Ok(
+        if inclusive {
+            Included(take raw)
+        } else {
+            Excluded(take raw)
+        },
+    )
 }
 
-fn rows(ask: Ask, a: RowsArgs, out: scoped fn(String) -> Result[(), Exit] waits, err: scoped fn(
-    String) waits) -> Result[(), Exit] waits {
+fn rows(
+    ask: Ask,
+    a: RowsArgs,
+    out: scoped fn(String) -> Result[(), Exit] waits,
+    err: scoped fn(String) waits,
+) -> Result[(), Exit] waits {
     let (_, collections) = catalog(ask, err)?
     let mut found: Option[store.desk_frame.Collection] = None
     for col in collections {
@@ -613,23 +718,29 @@ fn rows(ask: Ask, a: RowsArgs, out: scoped fn(String) -> Result[(), Exit] waits,
         (take lo, take hi)
     }
     let printed: core.Cell[bool] = cell.new(true)
-    let next = store.desk_frame.page_rows(clone(a.collection), lo, hi,
-        store.desk_frame.PageLimits(rows: PAGE_ROWS, byte_limit: PAGE_BYTES), a.limit, ask,
+    let next = store.desk_frame.page_rows(
+        clone(a.collection),
+        lo,
+        hi,
+        store.desk_frame.PageLimits(rows: PAGE_ROWS, byte_limit: PAGE_BYTES),
+        a.limit,
+        ask,
         scoped fn(row: store.desk_frame.Row) -> Result[(), store.desk_frame.Refusal] waits {
-        let Ok(value) = value_json(col, row.value) else {
-            return Error(Store("Decode"))
-        }
-        let line = if a.json {
-            "{\"key\":\(key_text(form, row.key, true)),\"value\":\(value)}\n"
-        } else {
-            "\(key_text(form, row.key, false)) \(value)\n"
-        }
-        if let Error(_) = out(line) {
-            cell.set(printed, false)
-            return Error(Store("Io"))
-        }
-        Ok(())
-    })
+            let Ok(value) = value_json(col, row.value) else {
+                return Error(Store("Decode"))
+            }
+            let line = if a.json {
+                "{\"key\":\(key_text(form, row.key, true)),\"value\":\(value)}\n"
+            } else {
+                "\(key_text(form, row.key, false)) \(value)\n"
+            }
+            if let Error(_) = out(line) {
+                cell.set(printed, false)
+                return Error(Store("Io"))
+            }
+            Ok(())
+        },
+    )
     match next {
         Ok(Some(k)) => {
             let line = if a.json {
@@ -659,14 +770,20 @@ fn serve(d: Dir, c: Clock, source: Source, input: Stdin, out: Stdout) -> Result[
     let mut buffer: Bytes = list.new()
     let mut chunk: Bytes = list.with_capacity(65536)
     loop {
-        while list.len(buffer) >= 4 && list.len(buffer) - 4 >= store.desk_frame.frame_length(buffer,
-            0) {
+        while list.len(buffer) >= 4
+            && list.len(buffer) - 4 >= store.desk_frame.frame_length(buffer, 0) {
             let end = 4 + store.desk_frame.frame_length(buffer, 0)
             let mut reply: Bytes = list.new()
-            if let Error(_) = store.desk_frame_reply(source.session, list.slice(buffer, 4, end),
-                mut reply, scoped fn() -> store.desk_frame.Reply waits {
-                directory_stats(d, c)
-            }) {
+            if let Error(
+                _,
+            ) = store.desk_frame_reply(
+                source.session,
+                list.slice(buffer, 4, end),
+                mut reply,
+                scoped fn() -> store.desk_frame.Reply waits {
+                    directory_stats(d, c)
+                },
+            ) {
                 return Error(Exit(status: 1u8))
             }
             if let Error(_) = stdout.write_bytes(out, reply) {
@@ -706,8 +823,8 @@ fn record(out: Stdout, tag: u8, body: Bytes) -> Result[(), Exit] waits {
 fn reply_frame(input: Stdin, mut buffer: Bytes) -> Option[Bytes] waits {
     let mut chunk: Bytes = list.with_capacity(65536)
     loop {
-        if list.len(buffer) >= 4 && list.len(buffer) - 4 >= store.desk_frame.frame_length(buffer,
-            0) {
+        if list.len(buffer) >= 4
+            && list.len(buffer) - 4 >= store.desk_frame.frame_length(buffer, 0) {
             let end = 4 + store.desk_frame.frame_length(buffer, 0)
             let mut body: Bytes = list.with_capacity(end - 4)
             list.append(mut body, list.slice(buffer, 4, end))
@@ -727,12 +844,18 @@ fn reply_frame(input: Stdin, mut buffer: Bytes) -> Option[Bytes] waits {
 
 // A verb over a served source. The driver has printed why when it ends stdin instead of
 // answering, so that exit prints nothing more.
-fn served(verb: String, input: Stdin, out: Stdout, err: Stderr, argv: Args) -> Result[(),
-    Exit] waits {
+fn served(
+    verb: String,
+    input: Stdin,
+    out: Stdout,
+    err: Stderr,
+    argv: Args,
+) -> Result[(), Exit] waits {
     let buffer: core.Cell[Bytes] = cell.new(list.new())
     let ended: core.Cell[bool] = cell.new(false)
-    let ask = scoped fn(request: store.desk_frame.Request) -> Result[store.desk_frame.Reply,
-        store.desk_frame.Refusal] waits {
+    let ask = scoped fn(
+        request: store.desk_frame.Request,
+    ) -> Result[store.desk_frame.Reply, store.desk_frame.Refusal] waits {
         let codec: std.codec.Codec[store.desk_frame.Request] = std.codec.of()
         let mut body: Bytes = list.new()
         std.codec.encode(codec, mut body, request) ?=> |_| Malformed
@@ -776,8 +899,13 @@ fn served(verb: String, input: Stdin, out: Stdout, err: Stderr, argv: Args) -> R
         let send = scoped fn(tag: u8, body: Bytes) -> Result[(), Exit] waits {
             record(out, tag, body)
         }
-        return export_full(ask, ExportBoundary(branch: 0, version: 0, token: None), a, send,
-            complain)
+        return export_full(
+            ask,
+            ExportBoundary(branch: 0, version: 0, token: None),
+            a,
+            send,
+            complain,
+        )
     }
     Error(Exit(status: 2u8))
 }
@@ -802,8 +930,14 @@ fn memory_arg(verb: String, argv: Args) -> Result[Option[u64], ()] {
     }
 }
 
-pub fn main(d: Dir, c: Clock, input: Stdin, out: Stdout, err: Stderr, argv: Args) -> Result[(),
-    Exit] waits {
+pub fn main(
+    d: Dir,
+    c: Clock,
+    input: Stdin,
+    out: Stdout,
+    err: Stderr,
+    argv: Args,
+) -> Result[(), Exit] waits {
     let Some(verb) = args.get(argv, 0u64) else {
         return Error(Exit(status: 2u8))
     }
@@ -842,16 +976,18 @@ pub fn main(d: Dir, c: Clock, input: Stdin, out: Stdout, err: Stderr, argv: Args
             return Error(Exit(status: 1u8))
         },
         Error(Underfunded(short)) => {
-            let _ = stderr.write(err,
-                "hirsel store: refused: Memory(requested: \(short.requested), minimum: \(short.minimum))\n")
+            let _ = stderr.write(
+                err, "hirsel store: refused: Memory(requested: \(short.requested), minimum: \(short.minimum))\n",
+            )
             return Error(Exit(status: 1u8))
         },
     }
     if verb == "serve" {
         return serve(d, c, source, input, out)
     }
-    let ask = scoped fn(request: store.desk_frame.Request) -> Result[store.desk_frame.Reply,
-        store.desk_frame.Refusal] waits {
+    let ask = scoped fn(
+        request: store.desk_frame.Request,
+    ) -> Result[store.desk_frame.Reply, store.desk_frame.Refusal] waits {
         exchange(d, c, source, request)
     }
     let print = scoped fn(line: String) -> Result[(), Exit] waits {
@@ -863,7 +999,8 @@ pub fn main(d: Dir, c: Clock, input: Stdin, out: Stdout, err: Stderr, argv: Args
     if verb == "rows" {
         let Some(a) = rows_args(argv, 1) else {
             complain(
-                "usage: hirsel store rows SOURCE COLLECTION [--key KEY] [--lo KEY] [--hi KEY] [--limit N] [--json]\n")
+                "usage: hirsel store rows SOURCE COLLECTION [--key KEY] [--lo KEY] [--hi KEY] [--limit N] [--json]\n",
+            )
             return Error(Exit(status: 2u8))
         }
         return rows(ask, a, print, complain)
@@ -891,8 +1028,13 @@ pub fn main(d: Dir, c: Clock, input: Stdin, out: Stdout, err: Stderr, argv: Args
         let send = scoped fn(tag: u8, body: Bytes) -> Result[(), Exit] waits {
             record(out, tag, body)
         }
-        return export_full(ask, ExportBoundary(branch: 0, version: 0, token: None), a, send,
-            complain)
+        return export_full(
+            ask,
+            ExportBoundary(branch: 0, version: 0, token: None),
+            a,
+            send,
+            complain,
+        )
     }
     Error(Exit(status: 2u8))
 }

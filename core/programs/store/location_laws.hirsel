@@ -26,9 +26,13 @@ type LawLocationGraph {
 }
 
 fn law_read_location_ptr(raw: Bytes, at: u64) -> page_layout.PagePtr {
-    page_layout.PagePtr(pack: list.word_le(raw, at), offset: list.word_le(raw, at + 8),
-        len: list.word_le(raw, at + 16), checksum: list.word_le(raw, at + 20),
-        stamp: list.word_le(raw, at + 28))
+    page_layout.PagePtr(
+        pack: list.word_le(raw, at),
+        offset: list.word_le(raw, at + 8),
+        len: list.word_le(raw, at + 16),
+        checksum: list.word_le(raw, at + 20),
+        stamp: list.word_le(raw, at + 28),
+    )
 }
 
 fn law_scan_location_pack(mut graph: LawLocationGraph, seq: u64, class: u8, raw: Bytes) {
@@ -48,8 +52,14 @@ fn law_scan_location_pack(mut graph: LawLocationGraph, seq: u64, class: u8, raw:
     } else {
         0x0021u16
     }
-    let mut pack = pages.PagePack(foreign: None, class: class, frames: 0, live: 0, payload_bytes: 0,
-        index: 0)
+    let mut pack = pages.PagePack(
+        foreign: None,
+        class: class,
+        frames: 0,
+        live: 0,
+        payload_bytes: 0,
+        index: 0,
+    )
     let mut at = 72u64
     while at < list.len(raw) limit list.len(raw) {
         let width: u32 = list.word_le(raw, at + 4)
@@ -71,21 +81,33 @@ fn law_scan_location_pack(mut graph: LawLocationGraph, seq: u64, class: u8, raw:
         if end > list.len(raw) || size < minimum || actual_kind != kind {
             fail("location law: pack frame")
         }
-        let stamp: u64 = list.word_le(raw, if blob {
-            body
-        } else {
-            body + 8
-        })
+        let stamp: u64 = list.word_le(
+            raw,
+            if blob {
+                body
+            } else {
+                body + 8
+            },
+        )
         if stamp == 0 || stamp >= graph.next_stamp {
             fail("location law: frame stamp watermark")
         }
-        let checksum = std.check.xxh3(raw, if blob {
-            body + 8
-        } else {
-            body
-        }, end)
-        let ptr = page_layout.PagePtr(pack: seq, offset: at, len: width, checksum: checksum,
-            stamp: stamp)
+        let checksum = std.check.xxh3(
+            raw,
+            if blob {
+                body + 8
+            } else {
+                body
+            },
+            end,
+        )
+        let ptr = page_layout.PagePtr(
+            pack: seq,
+            offset: at,
+            len: width,
+            checksum: checksum,
+            stamp: stamp,
+        )
         map.insert(mut graph.physical, (seq, at), ptr)
         pack.frames += 1
         pack.payload_bytes += size
@@ -102,8 +124,10 @@ fn law_check_location_indexes(raw: Bytes, first: u64, frames: u32) {
     while at < list.len(raw) limit list.len(raw) {
         let end = at + 16 + format.read_le(raw, at + 4, 4)
         let row_count = format.read_le(raw, at + 16, 4)
-        if format.read_le(raw, at, 2) != 0x0023 || format.read_le(raw, at + 20, 8) != previous ||
-            end > list.len(raw) || row_count == 0 {
+        if format.read_le(raw, at, 2) != 0x0023
+            || format.read_le(raw, at + 20, 8) != previous
+            || end > list.len(raw)
+            || row_count == 0 {
             fail("incorrect Tiered pack index chain")
         }
         let mut row = at + 28
@@ -115,13 +139,22 @@ fn law_check_location_indexes(raw: Bytes, first: u64, frames: u32) {
             let stamp = format.read_le(raw, row + 17, 8)
             let shared = format.read_le(raw, row + 25, 2)
             let suffix = format.read_le(raw, row + 27, 2)
-            if offset != data || data >= first || width != format.read_le(raw, data + 4, 4) ||
-                kind != format.read_le(raw, data, 2) || stamp != format.read_le(raw, data +
-                if kind == 0x22 {
-                16
-            } else {
-                24
-            }, 8) || shared > key_len {
+            if offset != data
+                || data >= first
+                || width != format.read_le(raw, data + 4, 4)
+                || kind != format.read_le(raw, data, 2)
+                || stamp
+                    != format.read_le(
+                        raw,
+                        data
+                            + if kind == 0x22 {
+                                16
+                            } else {
+                                24
+                            },
+                        8,
+                    )
+                || shared > key_len {
                 fail("Tiered index row disagrees with the indexed frame")
             }
             data += 16 + width
@@ -142,9 +175,13 @@ fn law_check_location_indexes(raw: Bytes, first: u64, frames: u32) {
 }
 
 fn law_location_blob(page: Bytes, body: u64) -> page_layout.PagePtr {
-    page_layout.PagePtr(pack: list.word_le(page, body + 24), offset: list.word_le(page, body + 32),
+    page_layout.PagePtr(
+        pack: list.word_le(page, body + 24),
+        offset: list.word_le(page, body + 32),
         len: int.truncate(8 + format.read_le(page, body + 8, 8)),
-        checksum: list.word_le(page, body + 16), stamp: list.word_le(page, body))
+        checksum: list.word_le(page, body + 16),
+        stamp: list.word_le(page, body),
+    )
 }
 
 fn law_location_key(raw: Bytes, row: u64, cell: u64) -> u64 {
@@ -159,26 +196,44 @@ fn law_location_key(raw: Bytes, row: u64, cell: u64) -> u64 {
     list.word_be(key, 0)
 }
 
-fn law_read_location_list_row(mut graph: LawLocationGraph, tree: LawLocationTree, page: Bytes,
-    row: u64, cell: u64) {
+fn law_read_location_list_row(
+    mut graph: LawLocationGraph,
+    tree: LawLocationTree,
+    page: Bytes,
+    row: u64,
+    cell: u64,
+) {
     let seq = law_location_key(page, row, cell)
     if seq == 0 || seq >= graph.next_pack || page[cell] != 0 {
         fail("location law: pack-list row")
     }
     let width = format.read_le(page, cell + 1, 2)
     let value = cell + 3
-    if width != 30 || page[value + 29] != 0 || (page[value] == 2 || page[value] > 4) ||
-        map.contains(graph.listed, seq) {
+    if width != 30
+        || page[value + 29] != 0
+        || (page[value] == 2 || page[value] > 4)
+        || map.contains(graph.listed, seq) {
         fail("location law: listed pack row")
     }
-    let pack = pages.PagePack(foreign: None, class: page[value], frames: list.word_le(page, value +
-        1), live: list.word_le(page, value + 5), payload_bytes: list.word_le(page, value + 13),
-        index: list.word_le(page, value + 21))
+    let pack = pages.PagePack(
+        foreign: None,
+        class: page[value],
+        frames: list.word_le(page, value + 1),
+        live: list.word_le(page, value + 5),
+        payload_bytes: list.word_le(page, value + 13),
+        index: list.word_le(page, value + 21),
+    )
     map.insert(mut graph.listed, seq, pack)
 }
 
-fn law_follow_location(d: Dir, mut graph: LawLocationGraph, ptr: page_layout.PagePtr, class: u8,
-    tree: LawLocationTree, source: LawLocationSource) -> Result[(), Error] waits {
+fn law_follow_location(
+    d: Dir,
+    mut graph: LawLocationGraph,
+    ptr: page_layout.PagePtr,
+    class: u8,
+    tree: LawLocationTree,
+    source: LawLocationSource,
+) -> Result[(), Error] waits {
     law_follow_bounded(d, mut graph, ptr, class, tree, source, None, None)
 }
 
@@ -220,9 +275,16 @@ fn law_bound(b: Option[Bytes]) -> Result[Option[Bytes], Error] {
     }
 }
 
-fn law_follow_bounded(d: Dir, mut graph: LawLocationGraph, ptr: page_layout.PagePtr, class: u8,
-    tree: LawLocationTree, source: LawLocationSource, lo: Option[Bytes], hi: Option[Bytes]) ->
-    Result[(), Error] waits {
+fn law_follow_bounded(
+    d: Dir,
+    mut graph: LawLocationGraph,
+    ptr: page_layout.PagePtr,
+    class: u8,
+    tree: LawLocationTree,
+    source: LawLocationSource,
+    lo: Option[Bytes],
+    hi: Option[Bytes],
+) -> Result[(), Error] waits {
     if ptr.stamp == 0 {
         if ptr != page_layout.PagePtr(pack: 0, offset: 0, len: 0, checksum: 0, stamp: 0) {
             fail("location law: empty pointer")
@@ -238,8 +300,11 @@ fn law_follow_bounded(d: Dir, mut graph: LawLocationGraph, ptr: page_layout.Page
         }
         return Ok(())
     }
-    let raw = failure_result_from_rep(manifest.disk_read_paged_file(d,
-        failure_result_from_rep(manifest.paged_pack_path(ptr.pack))?, 67108864))?
+    let raw = failure_result_from_rep(manifest.disk_read_paged_file(
+        d,
+        failure_result_from_rep(manifest.paged_pack_path(ptr.pack))?,
+        67108864,
+    ))?
     law_scan_location_pack(mut graph, ptr.pack, class, raw)
     if let Some(physical) = map.get(graph.physical, (ptr.pack, ptr.offset)) {
         if physical != ptr {
@@ -288,8 +353,12 @@ fn law_follow_bounded(d: Dir, mut graph: LawLocationGraph, ptr: page_layout.Page
             }
             let child_hi = if on_branch && slot < list.len(page) {
                 let next_row = format.read_le(page, slot, 2)
-                Some(law_entry_key(page, next_row, next_row + 2 + format.read_le(page, next_row, 2),
-                    false))
+                Some(law_entry_key(
+                    page,
+                    next_row,
+                    next_row + 2 + format.read_le(page, next_row, 2),
+                    false,
+                ))
             } else {
                 law_bound(hi)?
             }
@@ -358,11 +427,25 @@ fn law_follow_bounded(d: Dir, mut graph: LawLocationGraph, ptr: page_layout.Page
             }
             // A collection root starts a new key space; a blob has no keys.
             if on_branch {
-                law_follow_bounded(d, mut graph, child, child_class, child_tree, LawPage(ptr.stamp),
-                    child_lo, child_hi)?
+                law_follow_bounded(
+                    d,
+                    mut graph,
+                    child,
+                    child_class,
+                    child_tree,
+                    LawPage(ptr.stamp),
+                    child_lo,
+                    child_hi,
+                )?
             } else {
-                law_follow_location(d, mut graph, child, child_class, child_tree,
-                    LawPage(ptr.stamp))?
+                law_follow_location(
+                    d,
+                    mut graph,
+                    child,
+                    child_class,
+                    child_tree,
+                    LawPage(ptr.stamp),
+                )?
             }
         }
     }
@@ -371,12 +454,18 @@ fn law_follow_bounded(d: Dir, mut graph: LawLocationGraph, ptr: page_layout.Page
 }
 
 fn law_same_pack(a: pages.PagePack, b: pages.PagePack) -> bool {
-    a.class == b.class && a.frames == b.frames && a.live == b.live && a.payload_bytes ==
-        b.payload_bytes && a.index == b.index
+    a.class == b.class
+        && a.frames == b.frames
+        && a.live == b.live
+        && a.payload_bytes == b.payload_bytes
+        && a.index == b.index
 }
 
-fn law_parse_locations(d: Dir, raw: Bytes, expected_fence: Option[u32]) -> Result[LawLocationGraph,
-    Error] waits {
+fn law_parse_locations(
+    d: Dir,
+    raw: Bytes,
+    expected_fence: Option[u32],
+) -> Result[LawLocationGraph, Error] waits {
     let manifest_kind: u16 = list.word_le(raw, 72)
     let payload_end = format.read_le(raw, 76, 4) + 88
     if manifest_kind != 0x0031 || payload_end > list.len(raw) {
@@ -385,9 +474,10 @@ fn law_parse_locations(d: Dir, raw: Bytes, expected_fence: Option[u32]) -> Resul
     let found_fence = if payload_end == list.len(raw) {
         0u32
     } else {
-        if list.len(raw) != payload_end + 20 || format.read_le(raw, payload_end, 2) != 0x0070 ||
-            format.read_le(raw, payload_end + 2, 2) != 1 || format.read_le(raw, payload_end + 4,
-            4) != 4 {
+        if list.len(raw) != payload_end + 20
+            || format.read_le(raw, payload_end, 2) != 0x0070
+            || format.read_le(raw, payload_end + 2, 2) != 1
+            || format.read_le(raw, payload_end + 4, 4) != 4 {
             fail("location law: FENCE frame")
         }
         let fence_word: u32 = list.word_le(raw, payload_end + 16)
@@ -401,9 +491,15 @@ fn law_parse_locations(d: Dir, raw: Bytes, expected_fence: Option[u32]) -> Resul
             fail("location law: wrong FENCE level")
         }
     }
-    let mut graph = LawLocationGraph(next_pack: list.word_le(raw, 128),
-        next_stamp: list.word_le(raw, 112), physical: map.new(), packs: map.new(),
-        listed: map.new(), frames: map.new(), incoming: map.new())
+    let mut graph = LawLocationGraph(
+        next_pack: list.word_le(raw, 128),
+        next_stamp: list.word_le(raw, 112),
+        physical: map.new(),
+        packs: map.new(),
+        listed: map.new(),
+        frames: map.new(),
+        incoming: map.new(),
+    )
     law_follow_location(d, mut graph, law_read_location_ptr(raw, 280), 2, LawPacks, LawList(0))?
     // `lineage` at 168 and `deferred_frees` at 204: class-2 trees whose rows
     // name no pack the inventory counts.
@@ -418,11 +514,18 @@ fn law_parse_locations(d: Dir, raw: Bytes, expected_fence: Option[u32]) -> Resul
         for tree in 0u8 .. 3 {
             let tree_slot: u64 = int.widen(tree)
             let ptr = law_read_location_ptr(raw, roots + 36 * tree_slot)
-            law_follow_location(d, mut graph, ptr, 0, if tree == 0 {
-                LawCollections
-            } else {
-                LawData
-            }, LawBranch(id, tree))?
+            law_follow_location(
+                d,
+                mut graph,
+                ptr,
+                0,
+                if tree == 0 {
+                    LawCollections
+                } else {
+                    LawData
+                },
+                LawBranch(id, tree),
+            )?
         }
         if raw[roots + 108] != 0 && raw[roots + 108] != 2 {
             fail("location law: unexpected merge base")
@@ -438,17 +541,26 @@ fn law_parse_locations(d: Dir, raw: Bytes, expected_fence: Option[u32]) -> Resul
             _ => fail("location law: pin owner"),
         }
         let name_bytes: u64 = int.widen(raw[at + 1])
-        let name = result.unwrap(string.from_utf8(
-            failure_result_from_rep(types.copied(list.slice(raw, at + 2, at + 2 + name_bytes)))?))
+        let name = result
+            .unwrap(string.from_utf8(
+            failure_result_from_rep(types.copied(list.slice(raw, at + 2, at + 2 + name_bytes)))?,
+        ))
         let roots = at + 14 + name_bytes
         for tree in 0u8 .. 3 {
             let tree_slot: u64 = int.widen(tree)
             let ptr = law_read_location_ptr(raw, roots + 36 * tree_slot)
-            law_follow_location(d, mut graph, ptr, 0, if tree == 0 {
-                LawCollections
-            } else {
-                LawData
-            }, LawPin(owner, clone(name), tree))?
+            law_follow_location(
+                d,
+                mut graph,
+                ptr,
+                0,
+                if tree == 0 {
+                    LawCollections
+                } else {
+                    LawData
+                },
+                LawPin(owner, clone(name), tree),
+            )?
         }
         at = roots + 116
     }
@@ -459,8 +571,14 @@ fn law_parse_locations(d: Dir, raw: Bytes, expected_fence: Option[u32]) -> Resul
             fail("location law: unknown keyed holder")
         }
         for key in 0u64 .. 7 {
-            law_follow_location(d, mut graph, law_read_location_ptr(raw, at + 4 + 36 * key), 0,
-                LawData, LawBranch(slot, int.narrow(3 + key)))?
+            law_follow_location(
+                d,
+                mut graph,
+                law_read_location_ptr(raw, at + 4 + 36 * key),
+                0,
+                LawData,
+                LawBranch(slot, int.narrow(3 + key)),
+            )?
         }
         at += 256
     }
@@ -470,8 +588,11 @@ fn law_parse_locations(d: Dir, raw: Bytes, expected_fence: Option[u32]) -> Resul
     let listed: Map[u64, pages.PagePack] = clone(graph.listed)
     for (seq, row) in listed {
         if !map.contains(graph.packs, seq) {
-            let pack = failure_result_from_rep(manifest.disk_read_paged_file(d,
-                failure_result_from_rep(manifest.paged_pack_path(seq))?, 67108864))?
+            let pack = failure_result_from_rep(manifest.disk_read_paged_file(
+                d,
+                failure_result_from_rep(manifest.paged_pack_path(seq))?,
+                67108864,
+            ))?
             law_scan_location_pack(mut graph, seq, row.class, pack)
         }
     }
@@ -494,8 +615,8 @@ fn law_compare_locations(db: Db) -> Result[LawLocationGraph, Error] waits {
     let raw = failure_result_from_rep(manifest.read_page_manifest_bytes(d))?
     let oracle = law_parse_locations(d, raw, Some(0u32))?
     let known = manifest.pack_locations(disk.packs)
-    if manifest.disk_index_len(known.frames) != map.len(oracle.frames) || manifest.disk_index_len(
-        known.packs) != map.len(oracle.packs) {
+    if manifest.disk_index_len(known.frames) != map.len(oracle.frames)
+        || manifest.disk_index_len(known.packs) != map.len(oracle.packs) {
         fail("location law: inventory size")
     }
     let mut pin_names: Map[u64, (pages.PinOwner, String)] = map.new()
@@ -513,8 +634,9 @@ fn law_compare_locations(db: Db) -> Result[LawLocationGraph, Error] waits {
         let Some(live_bytes) = manifest.disk_index_get(known.frames, stamp) else {
             fail("location law: missing live stamp")
         }
-        if live_bytes.place != frame.place || live_bytes.class != frame.class ||
-            live_bytes.outgoing != frame.outgoing {
+        if live_bytes.place != frame.place
+            || live_bytes.class != frame.class
+            || live_bytes.outgoing != frame.outgoing {
             fail("location law: installed location or outgoing edges differ")
         }
         for owner in live_bytes.incoming {
@@ -580,42 +702,60 @@ fn law_location_commit(done: Outcome[(), Error]) -> Result[(), Error] {
     }
 }
 
-fn check_location_relocations(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn check_location_relocations(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     // Three 1,100-byte values fit in a BLOB pack, four do not. The
     // unrelated inline page keeps the old data pack dense after P moves.
     options.pack_bytes = 3500
     let mut db = open_funded(tasks, d, c, r, options)?
     let codec = std.codec.of_bytes()
-    let (rows, inline) = law_pair(mut db, "rows", std.codec.key_u64(), codec, "inline",
-        std.codec.key_u64(), codec)?
+    let (
+        rows,
+        inline,
+    ) = law_pair(mut db, "rows", std.codec.key_u64(), codec, "inline", std.codec.key_u64(), codec)?
     let mut large_value: Bytes = list.with_capacity(1100)
     list.fill(mut large_value, 1100, 31u8)
-    law_location_commit(run(mut db, None, (copy_env(rows), copy_env(large_value)), fn(mut tx,
-        call_env) -> Result[(), Error] {
-        for k in 1u64 .. 7 {
-            put(mut tx, call_env.0, k, call_env.1)?
-        }
-        Ok(())
-    })?)?
+    law_location_commit(
+        run(
+            mut db,
+            None,
+            (copy_env(rows), copy_env(large_value)),
+            fn(mut tx, call_env) -> Result[(), Error] {
+                for k in 1u64 .. 7 {
+                    put(mut tx, call_env.0, k, call_env.1)?
+                }
+                Ok(())
+            },
+        )?,
+    )?
     let _ = checkpoint(mut db)?
     let _ = law_compare_locations(db)?
     let all = snapshot(db)
     let (spares, _) = fork(mut db, "spares", all)?
     let mut filler: Bytes = list.with_capacity(600)
     list.fill(mut filler, 600, 42u8)
-    law_location_commit(run(mut db, None, (copy_env(rows), copy_env(inline), copy_env(filler)), fn(
-        mut tx, call_env) -> Result[(), Error] {
-        let _ = delete(mut tx, call_env.0, 2)?
-        let _ = delete(mut tx, call_env.0, 3)?
-        let _ = delete(mut tx, call_env.0, 5)?
-        let _ = delete(mut tx, call_env.0, 6)?
-        for k in 1u64 .. 4 {
-            put(mut tx, call_env.1, k, call_env.2)?
-        }
-        Ok(())
-    })?)?
+    law_location_commit(
+        run(
+            mut db,
+            None,
+            (copy_env(rows), copy_env(inline), copy_env(filler)),
+            fn(mut tx, call_env) -> Result[(), Error] {
+                let _ = delete(mut tx, call_env.0, 2)?
+                let _ = delete(mut tx, call_env.0, 3)?
+                let _ = delete(mut tx, call_env.0, 5)?
+                let _ = delete(mut tx, call_env.0, 6)?
+                for k in 1u64 .. 4 {
+                    put(mut tx, call_env.1, k, call_env.2)?
+                }
+                Ok(())
+            },
+        )?,
+    )?
     let saved = snapshot(db)
     let _ = pin(mut db, "z-old", saved)?
     let _ = law_compare_locations(db)?
@@ -635,28 +775,43 @@ fn check_location_relocations(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     // The pins now hold P; main and spares have different leaves that
     // still reference the two blobs. Dropping keys 2 and 3 moves only the
     // first blob and rewrites every live parent.
-    law_location_commit(run(mut db, None, (copy_env(rows), copy_env(filler)), fn(mut tx,
-        call_env) -> Result[(), Error] {
-        put(mut tx, call_env.0, 7, call_env.1)
-    })?)?
-    law_location_commit(run_on(mut db, spares, None, rows, fn(mut tx, call_env) -> Result[(),
-        Error] {
-        let _ = delete(mut tx, call_env, 2)?
-        let _ = delete(mut tx, call_env, 3)?
-        Ok(())
-    })?)?
+    law_location_commit(
+        run(
+            mut db,
+            None,
+            (copy_env(rows), copy_env(filler)),
+            fn(mut tx, call_env) -> Result[(), Error] {
+                put(mut tx, call_env.0, 7, call_env.1)
+            },
+        )?,
+    )?
+    law_location_commit(
+        run_on(
+            mut db,
+            spares,
+            None,
+            rows,
+            fn(mut tx, call_env) -> Result[(), Error] {
+                let _ = delete(mut tx, call_env, 2)?
+                let _ = delete(mut tx, call_env, 3)?
+                Ok(())
+            },
+        )?,
+    )?
     let _ = checkpoint(mut db)?
     let first = law_compare_locations(db)?
-    if !law_location_moved(initial, first, first_blob) || !law_location_moved(initial, first,
-        parent) || law_location_moved(initial, first, second_blob) {
+    if !law_location_moved(initial, first, first_blob)
+        || !law_location_moved(initial, first, parent)
+        || law_location_moved(initial, first, second_blob) {
         fail("location law: first cut must move the first blob and its parent")
     }
     // Dropping the divergent fork now releases keys 5 and 6. The second
     // relocation has to use the current locations installed by the first.
     let _ = delete_branch(mut db, spares)?
     let second = law_compare_locations(db)?
-    if law_location_moved(first, second, first_blob) || !law_location_moved(first, second,
-        second_blob) || !law_location_moved(first, second, parent) {
+    if law_location_moved(first, second, first_blob)
+        || !law_location_moved(first, second, second_blob)
+        || !law_location_moved(first, second, parent) {
         fail("location law: second cut must move the second blob and the same parent")
     }
     let dead_copy = option.unwrap(map.get(second.physical, (old_parent.pack, old_parent.offset)))
@@ -681,8 +836,12 @@ fn check_location_relocations(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
 }
 
 @test
-fn disk_test_location_relocations(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn disk_test_location_relocations(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     check_location_relocations(disk_test_directory(d), c, r, tasks)
 }
 
@@ -756,8 +915,16 @@ fn walk_fixture(c: Clock) -> Result[WalkFixture, Error] waits {
     let mut items = declare_table(mut d, "items", key, std.codec.of_u64())?
     let bucket_ix = index(mut d, mut items, "bucket", Many, code.describe(walk_bucket_keys), key)?
     let uniq_ix = index(mut d, mut items, "uniq", Unique, code.describe(walk_unique_keys), key)?
-    let cover_ix = covering(mut d, mut items, "cover", Many, code.describe(walk_cover_keys), key,
-        code.describe(walk_cover_payload), std.codec.of_u64())?
+    let cover_ix = covering(
+        mut d,
+        mut items,
+        "cover",
+        Many,
+        code.describe(walk_cover_keys),
+        key,
+        code.describe(walk_cover_payload),
+        std.codec.of_u64(),
+    )?
     let sums_index = aggregate(mut d, mut items, "totals", code.describe(walk_total_parts), key)?
     let rows = finish(mut d, take items)?
     let _ = seal(mut db, take d)?
@@ -766,8 +933,14 @@ fn walk_fixture(c: Clock) -> Result[WalkFixture, Error] waits {
             return Error(Foreign)
         }
     }
-    Ok(WalkFixture(db: take db, rows: rows, bucket: bucket_ix, uniq: uniq_ix, cover: cover_ix,
-        sums_index: sums_index))
+    Ok(WalkFixture(
+        db: take db,
+        rows: rows,
+        bucket: bucket_ix,
+        uniq: uniq_ix,
+        cover: cover_ix,
+        sums_index: sums_index,
+    ))
 }
 
 // An index entry's key after its collection prefix: the index key, then the
@@ -790,16 +963,22 @@ fn walk_stored(db: Db, id: u32, edited: Bytes) -> Result[Bytes, Error] {
 }
 
 fn walk_edit(mut db: Db, id: u32, edited: Bytes, val: Option[Bytes]) -> Result[(), Error] {
-    let cut = execute(mut db, 0, 1, None, fn(mut tx: Tx) -> Result[(), Error] {
-        match val {
-            Some(v) => put_bytes(mut tx, id, edited, v),
-            None => if delete_bytes(mut tx, id, edited)? {
-                Ok(())
-            } else {
-                Error(Missing("walk fixture entry"))
-            },
-        }
-    })?
+    let cut = execute(
+        mut db,
+        0,
+        1,
+        None,
+        fn(mut tx: Tx) -> Result[(), Error] {
+            match val {
+                Some(v) => put_bytes(mut tx, id, edited, v),
+                None => if delete_bytes(mut tx, id, edited)? {
+                    Ok(())
+                } else {
+                    Error(Missing("walk fixture entry"))
+                },
+            }
+        },
+    )?
     match take cut {
         Committed(_) => Ok(()),
         _ => Error(Foreign),
@@ -808,9 +987,13 @@ fn walk_edit(mut db: Db, id: u32, edited: Bytes, val: Option[Bytes]) -> Result[(
 
 // Walks every index to the end, `limit` rows or entries a slice, calling
 // `between` before each slice.
-fn walk_all(mut db: Db, rows: Table[u64, u64], mode: WalkMode, limit: u64, between: scoped fn(
-    mut Db, Table[u64, u64], u64) -> Result[(), Error] waits) -> Result[(List[WalkFinding], u64),
-    Error] waits {
+fn walk_all(
+    mut db: Db,
+    rows: Table[u64, u64],
+    mode: WalkMode,
+    limit: u64,
+    between: scoped fn(mut Db, Table[u64, u64], u64) -> Result[(), Error] waits,
+) -> Result[(List[WalkFinding], u64), Error] waits {
     let mut walk = begin_verify(mode)
     let mut found: List[WalkFinding] = list.new()
     let mut slices = 0u64
@@ -825,8 +1008,14 @@ fn walk_all(mut db: Db, rows: Table[u64, u64], mode: WalkMode, limit: u64, betwe
         let report = verify_step(mut db, mut walk, limit)?
         slices += 1
         for f in report.findings {
-            list.push(mut found, WalkFinding(index: clone(f.index),
-                entry: failure_result_from_rep(types.copied(f.entry))?, fault: f.fault))
+            list.push(
+                mut found,
+                WalkFinding(
+                    index: clone(f.index),
+                    entry: failure_result_from_rep(types.copied(f.entry))?,
+                    fault: f.fault,
+                ),
+            )
         }
         if report.done {
             return Ok((take found, report.checked))
@@ -857,8 +1046,14 @@ fn walk_fault_is(a: WalkFault, b: WalkFault) -> bool {
 
 // One corruption: `which` names the index, and
 // `edited`/`val` the raw edit of its collection.
-fn walk_corrupt_case(c: Clock, which: u64, edited: Bytes, val: Option[Bytes], fault: WalkFault,
-    also: Option[WalkFault]) -> Result[(), Error] waits {
+fn walk_corrupt_case(
+    c: Clock,
+    which: u64,
+    edited: Bytes,
+    val: Option[Bytes],
+    fault: WalkFault,
+    also: Option[WalkFault],
+) -> Result[(), Error] waits {
     let mut fx = walk_fixture(c)?
     let (id, name) = if which == 0 {
         (fx.bucket.id, "bucket")
@@ -901,13 +1096,15 @@ fn walk_corrupt_case(c: Clock, which: u64, edited: Bytes, val: Option[Bytes], fa
         fail("§1.2 walker: a report walk gave the wrong number of findings")
     }
     for i in 0u64 .. list.len(expected) {
-        if reported[i].index != name || reported[i].entry != failure_result_from_rep(
-            catalog.logical_key(id, edited))? || !walk_fault_is(reported[i].fault, expected[i]) {
+        if reported[i].index != name
+            || reported[i].entry != failure_result_from_rep(catalog.logical_key(id, edited))?
+            || !walk_fault_is(reported[i].fault, expected[i]) {
             fail("§1.2 walker: a report finding names the wrong index, entry or fault")
         }
     }
-    if !walk_serves(fx.db, fx.bucket)? || !walk_serves(fx.db, fx.uniq)? || !walk_serves(fx.db,
-        fx.cover)? {
+    if !walk_serves(fx.db, fx.bucket)?
+        || !walk_serves(fx.db, fx.uniq)?
+        || !walk_serves(fx.db, fx.cover)? {
         fail("§1.2 walker: a report walk demoted an index")
     }
     if list.len(attention(fx.db)?.drift) != 0 || pages.holder_heads(fx.db.holders)[0].head != head {
@@ -917,8 +1114,9 @@ fn walk_corrupt_case(c: Clock, which: u64, edited: Bytes, val: Option[Bytes], fa
     if list.len(found) != 1 {
         fail("§1.2 walker: a corrupted index must give exactly one finding")
     }
-    if found[0].index != name || found[0].entry != failure_result_from_rep(
-        catalog.logical_key(id, edited))? || !walk_fault_is(found[0].fault, fault) {
+    if found[0].index != name
+        || found[0].entry != failure_result_from_rep(catalog.logical_key(id, edited))?
+        || !walk_fault_is(found[0].fault, fault) {
         fail("§1.2 walker: the finding names the wrong index, entry or fault")
     }
     let sums_serves = if let Public = lix_state(fx.db, "totals")? {
@@ -926,8 +1124,12 @@ fn walk_corrupt_case(c: Clock, which: u64, edited: Bytes, val: Option[Bytes], fa
     } else {
         false
     }
-    let serving = [walk_serves(fx.db, fx.bucket)?, walk_serves(fx.db, fx.uniq)?, walk_serves(fx.db,
-        fx.cover)?, sums_serves]
+    let serving = [
+        walk_serves(fx.db, fx.bucket)?,
+        walk_serves(fx.db, fx.uniq)?,
+        walk_serves(fx.db, fx.cover)?,
+        sums_serves,
+    ]
     for i in 0u64 .. 4 {
         if serving[i] != (i != which) {
             fail("§1.2 walker: the walk must demote the corrupted index and only it")
@@ -951,10 +1153,15 @@ fn walk_corrupt_case(c: Clock, which: u64, edited: Bytes, val: Option[Bytes], fa
 fn walk_churn(mut db: Db, rows: Table[u64, u64], slice: u64) -> Result[(), Error] waits {
     let k = slice % 12 + 1
     if slice % 3 == 1 {
-        let ran = run(mut db, None, (copy_env(rows), k), fn(mut tx, input) -> Result[(), Error] {
-            let _ = delete(mut tx, input.0, input.1)?
-            Ok(())
-        })?
+        let ran = run(
+            mut db,
+            None,
+            (copy_env(rows), k),
+            fn(mut tx, input) -> Result[(), Error] {
+                let _ = delete(mut tx, input.0, input.1)?
+                Ok(())
+            },
+        )?
         if let Committed(_) = ran {} else {
             return Error(Foreign)
         }
@@ -1008,8 +1215,9 @@ fn test_index_walker_clean(c: Clock) -> Result[(), Error] waits {
     if list.len(attention(fx.db)?.drift) != 0 {
         fail("§1.2 walker: a clean walk counted drift")
     }
-    if !walk_serves(fx.db, fx.bucket)? || !walk_serves(fx.db, fx.uniq)? || !walk_serves(fx.db,
-        fx.cover)? {
+    if !walk_serves(fx.db, fx.bucket)?
+        || !walk_serves(fx.db, fx.uniq)?
+        || !walk_serves(fx.db, fx.cover)? {
         fail("§1.2 walker: a clean walk demoted an index")
     }
     walk_sum_across_commit(mut fx.db, fx.rows)?
@@ -1017,8 +1225,12 @@ fn test_index_walker_clean(c: Clock) -> Result[(), Error] waits {
 }
 
 @test
-fn test_index_walker_corruptions(c: Clock, d: Dir, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_index_walker_corruptions(
+    c: Clock,
+    d: Dir,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let child = disk_test_directory(d)
     disk_crash_init(child, c, r, tasks, "checkpoint")?
     trust_directory(child)?
@@ -1030,8 +1242,9 @@ fn test_index_walker_corruptions(c: Clock, d: Dir, r: Random, tasks: Tasks) -> R
     raw[root.offset + 16] = raw[root.offset + 16] ^ 1u8
     failure_result_from_rep(manifest.disk_write_synced(child, pack, raw))?
     match trust_directory(child) {
-        Error(Corrupt(Fault(file: found_file, offset: found_at, why: Checksum))) if found_file ==
-            pack && found_at == root.offset => (),
+        Error(
+            Corrupt(Fault(file: found_file, offset: found_at, why: Checksum)),
+        ) if found_file == pack && found_at == root.offset => (),
         _ => fail("store trust: the structural walk must reject the damaged pack frame"),
     }
     let fx = walk_fixture(c)?
@@ -1043,29 +1256,65 @@ fn test_index_walker_corruptions(c: Clock, d: Dir, r: Random, tasks: Tasks) -> R
     walk_corrupt_case(c, 0, walk_entry(3, Some(3)), None, Missing, None)?
     walk_corrupt_case(c, 0, walk_entry(121, Some(10)), None, Missing, None)?
     // Extra: an entry for row 99, which does not exist.
-    walk_corrupt_case(c, 0, walk_entry(5, Some(99)),
-        Some(failure_result_from_rep(types.copied(any_bucket))?), Extra, None)?
+    walk_corrupt_case(
+        c,
+        0,
+        walk_entry(5, Some(99)),
+        Some(failure_result_from_rep(types.copied(any_bucket))?),
+        Extra,
+        None,
+    )?
     // Extra: row 12 (55) exists but produces bucket 5, not 2.
-    walk_corrupt_case(c, 0, walk_entry(2, Some(12)),
-        Some(failure_result_from_rep(types.copied(any_bucket))?), Extra, None)?
+    walk_corrupt_case(
+        c,
+        0,
+        walk_entry(2, Some(12)),
+        Some(failure_result_from_rep(types.copied(any_bucket))?),
+        Extra,
+        None,
+    )?
     // Payload: uniq 26 names row 3 as its owner. The rows phase reads row 2
     // first, which produces 26, and a Unique entry's owner is in its payload.
     // A report walk goes on to the entries phase: row 3 produces 39, not 26, so Extra.
-    walk_corrupt_case(c, 1, walk_entry(26, None),
-        Some(failure_result_from_rep(types.copied(owner_3))?), Payload, Some(Extra))?
+    walk_corrupt_case(
+        c,
+        1,
+        walk_entry(26, None),
+        Some(failure_result_from_rep(types.copied(owner_3))?),
+        Payload,
+        Some(Extra),
+    )?
     // Extra: uniq 999, which no row produces, names row 3, which produces 39.
-    walk_corrupt_case(c, 1, walk_entry(999, None),
-        Some(failure_result_from_rep(types.copied(owner_3))?), Extra, None)?
+    walk_corrupt_case(
+        c,
+        1,
+        walk_entry(999, None),
+        Some(failure_result_from_rep(types.copied(owner_3))?),
+        Extra,
+        None,
+    )?
     // Payload: row 4's cover entry carries row 2's projection, 26 for 52,
     // seen from row 4 and again from the entry.
-    walk_corrupt_case(c, 2, walk_entry(2, Some(4)),
-        Some(failure_result_from_rep(types.copied(payload_2))?), Payload, Some(Payload))?
+    walk_corrupt_case(
+        c,
+        2,
+        walk_entry(2, Some(4)),
+        Some(failure_result_from_rep(types.copied(payload_2))?),
+        Payload,
+        Some(Payload),
+    )?
     // Group 0 has rows. Group 3 has none. The zero payload is wrong for group 1.
     let mut wrong: Bytes = list.with_capacity(16)
     list.fill(mut wrong, 16, 0u8)
     walk_corrupt_case(c, 3, walk_entry(0, None), None, Missing, None)?
-    walk_corrupt_case(c, 3, walk_entry(3, None), Some(failure_result_from_rep(types.copied(
-        wrong))?), Extra, None)?
+    walk_corrupt_case(
+        c,
+        3,
+        walk_entry(3, None),
+        Some(failure_result_from_rep(types.copied(wrong))?),
+        Extra,
+        None,
+    )?
     walk_corrupt_case(c, 3, walk_entry(1, None), Some(take wrong), Payload, None)?
     Ok(())
 }
@@ -1076,8 +1325,12 @@ fn test_index_walker_corruptions(c: Clock, d: Dir, r: Random, tasks: Tasks) -> R
 // scattered ones, with every third row deleted again, give two branch levels.
 // The oracle is AP3's order itself, checked by the independent parse.
 @test
-fn disk_test_location_separator_bounds(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn disk_test_location_separator_bounds(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let folder = disk_test_directory(d)
     let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     let mut db = open_funded(tasks, folder, c, r, options)?
@@ -1085,36 +1338,60 @@ fn disk_test_location_separator_bounds(d: Dir, c: Clock, r: Random, tasks: Tasks
     let mut value: Bytes = list.with_capacity(200)
     list.fill(mut value, 200, 7u8)
     for batch in 0u64 .. 8 {
-        law_location_commit(run(mut db, None, (copy_env(rows), copy_env(value), batch), fn(mut tx,
-            call_env) -> Result[(), Error] {
-            for i in 0u64 .. 500 {
-                let n = call_env.2 * 500 + i
-                put(mut tx, call_env.0, n, call_env.1)?
-                put(mut tx, call_env.0, int.wrapping_mul(n + 1, 0x9E3779B97F4A7C15u64), call_env.1)?
-            }
-            Ok(())
-        })?)?
+        law_location_commit(
+            run(
+                mut db,
+                None,
+                (copy_env(rows), copy_env(value), batch),
+                fn(mut tx, call_env) -> Result[(), Error] {
+                    for i in 0u64 .. 500 {
+                        let n = call_env.2 * 500 + i
+                        put(mut tx, call_env.0, n, call_env.1)?
+                        put(
+                            mut tx,
+                            call_env.0,
+                            int.wrapping_mul(n + 1, 0x9E3779B97F4A7C15u64),
+                            call_env.1,
+                        )?
+                    }
+                    Ok(())
+                },
+            )?,
+        )?
     }
     value[0u64] = 8
-    law_location_commit(run(mut db, None, (rows, take value), fn(mut tx, input) -> Result[(),
-        Error] {
-        for n in 0u64 .. 4000 {
-            if n % 3 == 0 {
-                let _ = delete(mut tx, input.0, n)?
-            } else if n % 3 == 1 {
-                put(mut tx, input.0, n, input.1)?
-            }
-        }
-        Ok(())
-    })?)?
+    law_location_commit(
+        run(
+            mut db,
+            None,
+            (rows, take value),
+            fn(mut tx, input) -> Result[(), Error] {
+                for n in 0u64 .. 4000 {
+                    if n % 3 == 0 {
+                        let _ = delete(mut tx, input.0, n)?
+                    } else if n % 3 == 1 {
+                        put(mut tx, input.0, n, input.1)?
+                    }
+                }
+                Ok(())
+            },
+        )?,
+    )?
     let _ = checkpoint(mut db)?
     let _ = law_compare_locations(db)?
     close(take db)?
     options.create = false
     let mut reopened = open_funded(tasks, folder, c, r, options)?
     let indexed = location_index_schema(mut reopened, Open)?
-    let Seen(Seen(value: take agrees, ..)) = look(reader(reopened, 0)?, snapshot(reopened), None,
-        indexed, location_indexes_match)? else {
+    let Seen(
+        Seen(value: take agrees, ..),
+    ) = look(
+        reader(reopened, 0)?,
+        snapshot(reopened),
+        None,
+        indexed,
+        location_indexes_match,
+    )? else {
         fail("location law: the recovered index scan was refused")
     }
     if !agrees? {

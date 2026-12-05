@@ -55,8 +55,14 @@ fn subjects(mut xs: List[u64], b: Bytes, mut s: String, i: u64, j: u64) -> u64 n
     acc
 }
 
-fn storage_subjects(mut out: Bytes, mut s: String, mut d: Deque[u64], b: Bytes, i: u64, j: u64) ->
-    u64 noalloc {
+fn storage_subjects(
+    mut out: Bytes,
+    mut s: String,
+    mut d: Deque[u64],
+    b: Bytes,
+    i: u64,
+    j: u64,
+) -> u64 noalloc {
     assert(i == i)
     let mut acc = option.unwrap(Some(i))
     let _ = replace(mut acc, j)
@@ -98,7 +104,7 @@ fn storage_subjects(mut out: Bytes, mut s: String, mut d: Deque[u64], b: Bytes, 
     if list.len(b) <= n {
         list.copy_from_slice(mut out, 0, b)
     }
-    let mut a: Inline[u8, 64] =[0; 64]
+    let mut a: Inline[u8, 64] = [0; 64]
     inline.set_word_le(mut a, i % 57, j)
     let x: u64 = inline.word_be(a, j % 57)
     acc = int.wrapping_add(acc, x)
@@ -113,15 +119,15 @@ fn storage_subjects(mut out: Bytes, mut s: String, mut d: Deque[u64], b: Bytes, 
     if bytebuf.append_inline(mut out, a, 0, j % 65) {
         acc = int.wrapping_add(acc, 1)
     }
-    let mut h1: Inline[u32, 5] =[0; 5]
+    let mut h1: Inline[u32, 5] = [0; 5]
     sha1.blocks(mut h1, b)
     sha1.block(mut h1, a)
     sha1.compress(mut h1, b, 0, list.len(b) / 64)
-    let mut h2: Inline[u32, 8] =[0; 8]
+    let mut h2: Inline[u32, 8] = [0; 8]
     sha256.block(mut h2, a)
     sha256.blocks(mut h2, b, 0, list.len(b) / 64)
-    let mut h5: Inline[u64, 8] =[0; 8]
-    let wide: Inline[u8, 128] =[0; 128]
+    let mut h5: Inline[u64, 8] = [0; 8]
+    let wide: Inline[u8, 128] = [0; 128]
     sha512.block(mut h5, wide)
     sha512.blocks(mut h5, b, 0, list.len(b) / 128)
     let crc: u64 = int.widen(crc32c.combine(crc32c.update(0u32, b), 1u32, i))
@@ -139,31 +145,33 @@ fn storage_subjects(mut out: Bytes, mut s: String, mut d: Deque[u64], b: Bytes, 
 }
 
 fn admits_nothing(sample: ((List[u64], Bytes), (String, (u64, u64)))) -> Result[(), String] {
-    let (i, j) = sample.1 .1
-    let got = isolate(fn() -> Result[u64, Capacity] {
-        let mut xs: List[u64] = clone(sample.0 .0)
-        let mut s = string.with_capacity(j % 8)
-        let _ = string.push_within(mut s, sample.1 .0)
-        let mut out: Bytes = clone(sample.0 .1)
-        let mut t: String = clone(sample.1 .0)
-        let mut d: Deque[u64] = deque.new()
-        for x in sample.0 .0 {
-            deque.push_back(mut d, x)
-        }
-        bound bytes 0 {
-            // The empty constructors are `noalloc`; their values are dropped here, outside a
-            // `noalloc` body, because an owned List, Map or Deque is not `noalloc_drop`.
-            let empty: List[u64] = list.new()
-            let m: Map[u64, u64] = map.new()
-            let e: Deque[u64] = deque.new()
-            let h: Heap[u64] = heap.new()
-            let blank = string.new()
-            let fresh = list.len(empty) + map.len(m) + deque.len(e) + heap.len(h)
-            let quiet = subjects(mut xs, sample.0 .1, mut s, i, j)
-            let stored = storage_subjects(mut out, mut t, mut d, sample.0 .1, i, j)
-            int.wrapping_add(int.wrapping_add(quiet, stored), fresh + string.byte_len(blank))
-        }
-    })
+    let (i, j) = sample.1.1
+    let got = isolate(
+        fn() -> Result[u64, Capacity] {
+            let mut xs: List[u64] = clone(sample.0.0)
+            let mut s = string.with_capacity(j % 8)
+            let _ = string.push_within(mut s, sample.1.0)
+            let mut out: Bytes = clone(sample.0.1)
+            let mut t: String = clone(sample.1.0)
+            let mut d: Deque[u64] = deque.new()
+            for x in sample.0.0 {
+                deque.push_back(mut d, x)
+            }
+            bound bytes 0 {
+                // The empty constructors are `noalloc`; their values are dropped here, outside a
+                // `noalloc` body, because an owned List, Map or Deque is not `noalloc_drop`.
+                let empty: List[u64] = list.new()
+                let m: Map[u64, u64] = map.new()
+                let e: Deque[u64] = deque.new()
+                let h: Heap[u64] = heap.new()
+                let blank = string.new()
+                let fresh = list.len(empty) + map.len(m) + deque.len(e) + heap.len(h)
+                let quiet = subjects(mut xs, sample.0.1, mut s, i, j)
+                let stored = storage_subjects(mut out, mut t, mut d, sample.0.1, i, j)
+                int.wrapping_add(int.wrapping_add(quiet, stored), fresh + string.byte_len(blank))
+            }
+        },
+    )
     match got {
         Ok(Ok(Ok(_))) => Ok(()),
         Ok(Ok(Error(_))) => Error(string.from("bound bytes 0 refused its own entry")),
@@ -183,9 +191,13 @@ fn admits_nothing(sample: ((List[u64], Bytes), (String, (u64, u64)))) -> Result[
 fn noalloc_admits_nothing() -> bool {
     let mut config = prop.config()
     config.cases = 128
-    let sample = prop.pair(prop.pair(prop.list_of(prop.u64_in(0, 0xFFFF_FFFF_FFFF_FFFF), 0, 24),
-        prop.bytes_of(0, 24)), prop.pair(prop.string_of(prop.ascii(), 0, 12), prop.pair(prop.u64_in(
-        0, 0xFFFF_FFFF_FFFF_FFFF), prop.u64_in(0, 0xFFFF_FFFF_FFFF_FFFF))))
+    let sample = prop.pair(
+        prop.pair(prop.list_of(prop.u64_in(0, 0xFFFF_FFFF_FFFF_FFFF), 0, 24), prop.bytes_of(0, 24)),
+        prop.pair(
+            prop.string_of(prop.ascii(), 0, 12),
+            prop.pair(prop.u64_in(0, 0xFFFF_FFFF_FFFF_FFFF), prop.u64_in(0, 0xFFFF_FFFF_FFFF_FFFF)),
+        ),
+    )
     if let Ok(()) = prop.check(config, take sample, admits_nothing) {
         true
     } else {
@@ -238,12 +250,16 @@ fn noalloc_order_and_float() -> bool {
     let a = ordered_tree(1)
     let b = ordered_tree(2)
     let got = bound bytes 0 {
-        signed_order(-1i64, 0i64) == Less && unsigned_order(0xffff_ffff_ffff_ffffu64, 0u64) ==
-            Greater && generic_order(("same", 7u64), ("same", 6u64)) == Greater && generic_order(a,
-            b) == Less && finite64(float.from_bits64(1)) && !finite64(float.from_bits64(
-            0x7ff0000000000000)) && !finite32(float.from_bits32(0x7fc00000)) && finite32(0.0f32) &&
-            float.to_bits32(minimum32(0.0f32, -0.0f32)) == 0x80000000 && float.eq(clamp32(3.0f32,
-            -1.0f32, 2.0f32), 2.0f32)
+        signed_order(-1i64, 0i64) == Less
+            && unsigned_order(0xffff_ffff_ffff_ffffu64, 0u64) == Greater
+            && generic_order(("same", 7u64), ("same", 6u64)) == Greater
+            && generic_order(a, b) == Less
+            && finite64(float.from_bits64(1))
+            && !finite64(float.from_bits64(0x7ff0000000000000))
+            && !finite32(float.from_bits32(0x7fc00000))
+            && finite32(0.0f32)
+            && float.to_bits32(minimum32(0.0f32, -0.0f32)) == 0x80000000
+            && float.eq(clamp32(3.0f32, -1.0f32, 2.0f32), 2.0f32)
     }
     if let Ok(true) = got {
         true
@@ -256,9 +272,13 @@ fn address_and_digits(endpoint: String, letter: u8, digit: u8) -> bool noalloc {
     let Ok(a) = net.parse_addr(endpoint) else {
         return false
     }
-    a == Addr(ip: V6(0, 0, 0, 0, 0, 0, 0, 1), port: 65535) && int.is_ascii_alpha(letter) &&
-        !int.is_ascii_alpha(digit) && int.is_ascii_digit(digit) && !int.is_ascii_digit(letter) &&
-        order.min(letter, digit) == digit && order.max(letter, digit) == letter
+    a == Addr(ip: V6(0, 0, 0, 0, 0, 0, 0, 1), port: 65535)
+        && int.is_ascii_alpha(letter)
+        && !int.is_ascii_alpha(digit)
+        && int.is_ascii_digit(digit)
+        && !int.is_ascii_digit(letter)
+        && order.min(letter, digit) == digit
+        && order.max(letter, digit) == letter
 }
 
 fn empty_columns() -> Columns[u64] noalloc {
@@ -273,13 +293,15 @@ fn remove_in_order(mut xs: List[u64]) -> bool noalloc {
 // expect: run noalloc_address_and_list() = true
 fn noalloc_address_and_list() -> bool {
     let mut xs: List[u64] = list.with_capacity(4)
-    for x in[10u64, 20u64, 30u64, 40u64] {
+    for x in [10u64, 20u64, 30u64, 40u64] {
         list.push(mut xs, x)
     }
     let got = bound bytes 0 {
         let empty = empty_columns()
-        columns.len(empty) == 0 && columns.capacity(empty) == 0 && address_and_digits("[::1]:65535",
-            b'Z', b'0') && remove_in_order(mut xs)
+        columns.len(empty) == 0
+            && columns.capacity(empty) == 0
+            && address_and_digits("[::1]:65535", b'Z', b'0')
+            && remove_in_order(mut xs)
     }
     if let Ok(true) = got {
         true

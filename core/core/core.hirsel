@@ -60,11 +60,9 @@ pub type Wire = Foreign | Started | Zero | Refused(Capacity)
 
 pub type Push[T: plain] = Ok | Ended(T) | Order(T) | Closed(T) | Stalled(T)
 
-pub type Pull[T: plain] =
-    Item(key: u64, from: u32, x: T)
-    | Dropped(from: u32, at: u64)
-    | End
-    | Stalled
+pub type Pull[
+    T: plain,
+] = Item(key: u64, from: u32, x: T) | Dropped(from: u32, at: u64) | End | Stalled
 
 pub type Halt = OutOfTime | Failed
 
@@ -449,8 +447,15 @@ pub type NetOp =
     | LocalAddr(id: u64)
     | PeerAddr(socket: u64)
     | UdpOpen(v6: bool, slots: u32, slot_bytes: u32, recv_bytes: u32, send_bytes: u32)
-    | UdpBind(addr: Addr, slots: u32, slot_bytes: u32, recv_bytes: u32, send_bytes: u32,
-        members: u16, steer: Steer)
+    | UdpBind(
+        addr: Addr,
+        slots: u32,
+        slot_bytes: u32,
+        recv_bytes: u32,
+        send_bytes: u32,
+        members: u16,
+        steer: Steer,
+    )
     | UdpRecv(socket: u64, room: u64, entries: u64)
     | UdpSend(socket: u64, data: u64, pkts: u64)
     | UdpLocal(socket: u64)
@@ -575,15 +580,21 @@ pub fn clone[T, U](x: T) -> U
 
 pub fn clone_in[T, U](r: Region, x: T) -> U in r
 
-pub fn build_in[T](r: Region, bytes n: u64, w: scoped fn(mut Dest[T]) -> Result[Child[T],
-    BuildError]) -> Result[Builder[T, in r], BuildError]
+pub fn build_in[T](
+    r: Region,
+    bytes n: u64,
+    w: scoped fn(mut Dest[T]) -> Result[Child[T], BuildError],
+) -> Result[Builder[T, in r], BuildError]
 
 pub fn finish[T, in r](take b: Builder[T, in r]) -> T in r noalloc
 
 pub fn finish_trim[T, in r](take b: Builder[T, in r]) -> T in r noalloc
 
-pub fn build_stream_in[T: streamable](r: Region, bytes n: u64, w: scoped fn(take Writer[T, in r]) ->
-    Result[Child[T], BuildError]) -> Result[Builder[T, in r], BuildError]
+pub fn build_stream_in[T: streamable](
+    r: Region,
+    bytes n: u64,
+    w: scoped fn(take Writer[T, in r]) -> Result[Child[T], BuildError],
+) -> Result[Builder[T, in r], BuildError]
 
 // `emit` is a built-in form: x is a construction literal of a compact T, a value of a scalar,
 // a plain literal, a view of a String for Text or of a List for FixedSpan, and a field's

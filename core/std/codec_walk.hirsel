@@ -34,21 +34,47 @@ const WALK_DEPTH: u64 = 256
 /// s) from `pos` in b, and leaves pos after it. It checks what decode checks (bool, char,
 /// UTF-8, tags, a removed variant's tag is Invalid), so any schema number a store retains
 /// can be read without its type. Removed record fields take no bytes and are not visited.
-pub fn walk[E](s: codec.Schema, expr: Bytes, at: u64, b: Bytes, mut pos: u64, visit: scoped fn(
-    Step) -> Result[(), E]) -> Result[(), Walked[E]] {
+pub fn walk[E](
+    s: codec.Schema,
+    expr: Bytes,
+    at: u64,
+    b: Bytes,
+    mut pos: u64,
+    visit: scoped fn(Step) -> Result[(), E],
+) -> Result[(), Walked[E]] {
     walk_at(s, expr, at, b, mut pos, visit, 0, true)
 }
 
 /// Skips one value of the type at `at` in `expr`, checked as `walk` checks it.
-pub fn skip_value(s: codec.Schema, expr: Bytes, at: u64, b: Bytes, mut pos: u64) -> Result[(),
-    codec.DecodeError] {
-    unvisited(walk(s, expr, at, b, mut pos, scoped fn(_step: Step) -> Result[(), ()] {
-        Ok(())
-    }))
+pub fn skip_value(
+    s: codec.Schema,
+    expr: Bytes,
+    at: u64,
+    b: Bytes,
+    mut pos: u64,
+) -> Result[(), codec.DecodeError] {
+    unvisited(walk(
+        s,
+        expr,
+        at,
+        b,
+        mut pos,
+        scoped fn(_step: Step) -> Result[(), ()] {
+            Ok(())
+        },
+    ))
 }
 
-fn walk_at[E](s: codec.Schema, expr: Bytes, at: u64, b: Bytes, mut pos: u64, visit: scoped fn(
-    Step) -> Result[(), E], depth: u64, check_keys: bool) -> Result[(), Walked[E]] {
+fn walk_at[E](
+    s: codec.Schema,
+    expr: Bytes,
+    at: u64,
+    b: Bytes,
+    mut pos: u64,
+    visit: scoped fn(Step) -> Result[(), E],
+    depth: u64,
+    check_keys: bool,
+) -> Result[(), Walked[E]] {
     let op = expr[at]
     if op <= 13 {
         let start = pos
@@ -85,8 +111,9 @@ fn walk_at[E](s: codec.Schema, expr: Bytes, at: u64, b: Bytes, mut pos: u64, vis
             for i in 0u64 .. n {
                 let key_at = pos
                 walk_at(s, expr, child, b, mut pos, visit, depth + 1, check_keys)?
-                if check_keys && has_earlier_key(s, expr, child, value, b, first, i, key_at, pos,
-                    depth + 1) ?=> Malformed {
+                if check_keys
+                    && has_earlier_key(s, expr, child, value, b, first, i, key_at, pos, depth + 1)
+                        ?=> Malformed {
                     return Error(Malformed(Duplicate(key_at)))
                 }
                 walk_at(s, expr, value, b, mut pos, visit, depth + 1, check_keys)?
@@ -121,8 +148,15 @@ fn walk_at[E](s: codec.Schema, expr: Bytes, at: u64, b: Bytes, mut pos: u64, vis
                 item = codec.schema_next(expr, item)
             }
         },
-        19 => return walk_definition(s, codec.schema_word(expr, child), b, mut pos, visit, depth +
-            1, check_keys),
+        19 => return walk_definition(
+            s,
+            codec.schema_word(expr, child),
+            b,
+            mut pos,
+            visit,
+            depth + 1,
+            check_keys,
+        ),
         _ => return Error(Malformed(Invalid(pos)))
     }
     visit(Close) ?=> Stopped
@@ -131,8 +165,18 @@ fn walk_at[E](s: codec.Schema, expr: Bytes, at: u64, b: Bytes, mut pos: u64, vis
 
 // Revisit the boundaries of validated entries with an empty visitor and no duplicate
 // checks. Compare encoded key bytes in place.
-fn has_earlier_key(s: codec.Schema, expr: Bytes, key: u64, value: u64, b: Bytes, first: u64,
-    count: u64, lo: u64, hi: u64, depth: u64) -> Result[bool, codec.DecodeError] {
+fn has_earlier_key(
+    s: codec.Schema,
+    expr: Bytes,
+    key: u64,
+    value: u64,
+    b: Bytes,
+    first: u64,
+    count: u64,
+    lo: u64,
+    hi: u64,
+    depth: u64,
+) -> Result[bool, codec.DecodeError] {
     let mut at = first
     let candidate = list.slice(b, lo, hi)
     let ignore = scoped fn(_step: Step) -> Result[(), ()] {
@@ -202,8 +246,15 @@ fn zero_width(s: codec.Schema, expr: Bytes, at: u64, depth: u64) -> bool noalloc
     true
 }
 
-fn walk_definition[E](s: codec.Schema, def: u64, b: Bytes, mut pos: u64, visit: scoped fn(Step) ->
-    Result[(), E], depth: u64, check_keys: bool) -> Result[(), Walked[E]] {
+fn walk_definition[E](
+    s: codec.Schema,
+    def: u64,
+    b: Bytes,
+    mut pos: u64,
+    visit: scoped fn(Step) -> Result[(), E],
+    depth: u64,
+    check_keys: bool,
+) -> Result[(), Walked[E]] {
     let def_bytes = codec.schema_definition(s, def)
     if def_bytes[0] == 2 {
         return walk_at(s, def_bytes, 1, b, mut pos, visit, depth, check_keys)

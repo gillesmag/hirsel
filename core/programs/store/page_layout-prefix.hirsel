@@ -24,8 +24,8 @@ fn slot_key_byte(image: Image, incoming: Bytes, s: PackedSlot, i: u64) -> u8 noa
 fn slot_common_prefix(image: Image, incoming: Bytes, a: PackedSlot, b: PackedSlot) -> u64 noalloc {
     let end = order.min(a.key_len, b.key_len)
     let mut n = 0u64
-    while n < end && slot_key_byte(image, incoming, a, n) == slot_key_byte(image, incoming, b,
-        n) limit end {
+    while n < end
+        && slot_key_byte(image, incoming, a, n) == slot_key_byte(image, incoming, b, n) limit end {
         n += 1
     }
     n
@@ -40,6 +40,8 @@ fn sealed_extension(image: Image) -> u64 noalloc {
     }
     let left = entry_at(image, first)
     let right = entry_at(image, n - 1)
-    common_prefix(list.slice(image.raw, left + 2, left + 2 + u16_at(image.raw, left)), list.slice(
-        image.raw, right + 2, right + 2 + u16_at(image.raw, right)))
+    common_prefix(
+        list.slice(image.raw, left + 2, left + 2 + u16_at(image.raw, left)),
+        list.slice(image.raw, right + 2, right + 2 + u16_at(image.raw, right)),
+    )
 }

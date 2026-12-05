@@ -10,8 +10,13 @@ type Watched {
     q: LawQuery
 }
 
-fn law_set(mut db: store.Db, mut model: List[Option[u64]], t: store.Table[u64, u64], k: u64,
-    v: u64) waits {
+fn law_set(
+    mut db: store.Db,
+    mut model: List[Option[u64]],
+    t: store.Table[u64, u64],
+    k: u64,
+    v: u64,
+) waits {
     set(mut db, t, k, v)
     while list.len(model) <= k {
         list.push(mut model, None)
@@ -57,10 +62,13 @@ fn law_query_rows(model: List[Option[u64]], q: LawQuery) -> List[(u64, u64)] {
             } else {
                 4u64
             }
-            list.push(mut covered, match model_at(model, probe) {
-                Some(_) => 2u64,
-                None => 1u64
-            })
+            list.push(
+                mut covered,
+                match model_at(model, probe) {
+                    Some(_) => 2u64,
+                    None => 1u64
+                },
+            )
         },
     }
     let mut rows: List[(u64, u64)] = list.new()
@@ -74,8 +82,12 @@ fn law_query_rows(model: List[Option[u64]], q: LawQuery) -> List[(u64, u64)] {
 
 // Every cache of `c` is a watched (who, sub), and each holds exactly its query's rows.
 // `keys[k]` is table key k's tree key.
-fn image_matches(c: Client, keys: List[Bytes], model: List[Option[u64]], watched: List[Watched]) ->
-    bool {
+fn image_matches(
+    c: Client,
+    keys: List[Bytes],
+    model: List[Option[u64]],
+    watched: List[Watched],
+) -> bool {
     if list.len(c.caches) != list.len(watched) {
         return false
     }

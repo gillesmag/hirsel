@@ -9,7 +9,9 @@ type Work: send {
     rounds: u64
 }
 
-fn mix(x: u64) -> u64 { (x % 1000003u64) * 31u64 + 7u64 }
+fn mix(x: u64) -> u64 {
+    (x % 1000003u64) * 31u64 + 7u64
+}
 
 fn mark(out: Stdout, label: u64) waits {
     let mut s = string.new()
@@ -20,26 +22,39 @@ fn mark(out: Stdout, label: u64) waits {
 // Counted loops with no event inside: the shapes a build versions and batches.
 fn pure(n: u64) -> u64 {
     let mut acc: u64 = 0
-    for i in 0u64..n {
+    for i in 0u64 .. n {
         acc = (acc + i) % 1000003u64
     }
     let mut j: u64 = 0
     while j < n {
         let mut k: u64 = 0
-        while k < 3u64 { acc = mix(acc) % 1000003u64; k += 1 }
+        while k < 3u64 {
+            acc = mix(acc) % 1000003u64;
+            k += 1
+        }
         j += 2
     }
     acc
 }
 
-fn depth(n: u64) -> u64 { if n == 0u64 { 0u64 } else { 1u64 + depth(n - 1u64) } }
+fn depth(n: u64) -> u64 {
+    if n == 0u64 {
+        0u64
+    } else {
+        1u64 + depth(n - 1u64)
+    }
+}
 
 fn filled(n: u64) -> u64 {
     let mut xs: List[u64] = list.with_capacity(n)
     list.fill(mut xs, n, 0u64)
     let mut ys: List[u64] = list.with_capacity(n)
     list.append(mut ys, xs)
-    if xs == ys { list.len(ys) } else { 0u64 }
+    if xs == ys {
+        list.len(ys)
+    } else {
+        0u64
+    }
 }
 
 // Children that share the spawner's bound: their steps exhaust it together.
@@ -49,7 +64,9 @@ fn sharer(take work: Work) -> u64 waits {
     let mut acc: u64 = 0
     while i < rounds {
         acc = (acc + pure(40u64) + depth(5u64) + filled(64u64)) % 1000003u64
-        if i % 512u64 == 0u64 { mark(out, label) }
+        if i % 512u64 == 0u64 {
+            mark(out, label)
+        }
         i += 1
     }
     acc
@@ -59,11 +76,20 @@ fn shared(tasks: Tasks, out: Stdout) -> u64 waits {
     let ran = bound steps 900000 {
         let one = task.spawn(tasks, bytes 262144, Work(out, label: 5u64, rounds: 100000u64), sharer)
         let two = task.spawn(tasks, bytes 262144, Work(out, label: 6u64, rounds: 100000u64), sharer)
-        let a = match task.join(take one) { Ok(v) => v, Error(_) => 1u64 }
-        let b = match task.join(take two) { Ok(v) => v, Error(_) => 2u64 }
+        let a = match task.join(take one) {
+            Ok(v) => v,
+            Error(_) => 1u64
+        }
+        let b = match task.join(take two) {
+            Ok(v) => v,
+            Error(_) => 2u64
+        }
         a + b
     }
-    match ran { Ok(v) => v, Error(e) => e.steps }
+    match ran {
+        Ok(v) => v,
+        Error(e) => e.steps
+    }
 }
 
 fn worker(take work: Work) -> u64 waits {
@@ -76,12 +102,17 @@ fn worker(take work: Work) -> u64 waits {
             let mut xs: List[u64] = list.with_capacity(4)
             list.push(mut xs, acc)
             let ys: List[u64] = clone(xs)
-            if list.len(ys) == 1u64 && i % 4096u64 == 0u64 { mark(out, label) }
+            if list.len(ys) == 1u64 && i % 4096u64 == 0u64 {
+                mark(out, label)
+            }
             i += 1
         }
         acc
     }
-    match ran { Ok(v) => v % 7u64, Error(e) => e.steps }
+    match ran {
+        Ok(v) => v % 7u64,
+        Error(e) => e.steps
+    }
 }
 
 fn nested(out: Stdout) -> u64 waits {
@@ -89,7 +120,9 @@ fn nested(out: Stdout) -> u64 waits {
         let mut i: u64 = 0
         let mut refused: u64 = 0
         while i < 2000u64 {
-            let inner = bound steps 100 { mix(i) }
+            let inner = bound steps 100 {
+                mix(i)
+            }
             match inner {
                 Ok(_) => (),
                 Error(_) => {
@@ -101,7 +134,10 @@ fn nested(out: Stdout) -> u64 waits {
         }
         refused
     }
-    match ran { Ok(v) => v, Error(e) => e.steps }
+    match ran {
+        Ok(v) => v,
+        Error(e) => e.steps
+    }
 }
 
 pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {

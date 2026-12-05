@@ -123,11 +123,15 @@ pub fn from_days(n: i64) -> Option[Date] noalloc {
     } else {
         mp - 9
     }
-    let y = yoe + era * 400 + (if m <= 2 {
-        1
-    } else {
-        0
-    })
+    let y = yoe
+        + era * 400
+        + (
+            if m <= 2 {
+                1
+            } else {
+                0
+            }
+        )
     Some(Date(year: int.narrow(y), month: int.narrow(m), day: int.narrow(d)))
 }
 
@@ -135,8 +139,10 @@ pub fn from_days(n: i64) -> Option[Date] noalloc {
 pub fn weekday(d: Date) -> Weekday noalloc {
     let n = days(d) + 3
     let i: u64 = int.narrow(n - floor_div(n, 7) * 7)
-    let weekdays: Inline[Weekday, 7] =[Monday, Tuesday, Wednesday, Thursday, Friday, Saturday,
-        Sunday]
+    let weekdays: Inline[
+        Weekday,
+        7,
+    ] = [Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday]
     weekdays[i]
 }
 
@@ -250,8 +256,13 @@ pub fn civil(t: Timestamp, offset: i32) -> Option[Civil] noalloc {
     let epoch_day = floor_div(secs, DAY_SECONDS)
     let d = from_days(epoch_day)?
     let clock = secs - epoch_day * DAY_SECONDS
-    Some(Civil(date: d, hour: int.narrow(clock / 3600), minute: int.narrow(clock / 60 % 60),
-        second: int.narrow(clock % 60), nanos: t.nanos))
+    Some(Civil(
+        date: d,
+        hour: int.narrow(clock / 3600),
+        minute: int.narrow(clock / 60 % 60),
+        second: int.narrow(clock % 60),
+        nanos: t.nanos,
+    ))
 }
 
 /// The UTC instant at which a clock at offset minutes east of UTC reads c.
@@ -415,8 +426,13 @@ pub fn parse_rfc3339(s: String) -> Result[(Timestamp, i32), Error] noalloc {
     } else {
         int.narrow(sec)
     }
-    let reading = Civil(date: date_value, hour: int.narrow(h), minute: int.narrow(min),
-        second: seconds, nanos: fraction)
+    let reading = Civil(
+        date: date_value,
+        hour: int.narrow(h),
+        minute: int.narrow(min),
+        second: seconds,
+        nanos: fraction,
+    )
     let east: i32 = int.widen(zone.hours * 60 + zone.minutes)
     let offset = if zone.negative {
         -east
@@ -458,16 +474,21 @@ fn write_rfc3339(mut out: String, c: Civil, offset: i32, digits: u64) {
     if offset == 0 {
         return string.push_char(mut out, 'Z')
     }
-    let east: u64 = int.narrow(if offset < 0 {
-        -offset
-    } else {
-        offset
-    })
-    string.push_char(mut out, if offset < 0 {
-        '-'
-    } else {
-        '+'
-    })
+    let east: u64 = int.narrow(
+        if offset < 0 {
+            -offset
+        } else {
+            offset
+        },
+    )
+    string.push_char(
+        mut out,
+        if offset < 0 {
+            '-'
+        } else {
+            '+'
+        },
+    )
     string.push_uint(mut out, east / 60, 10, 2, '0')
     string.push_char(mut out, ':')
     string.push_uint(mut out, east % 60, 10, 2, '0')
@@ -586,8 +607,13 @@ fn duration_unit(b: Bytes, start: u64, end: u64) -> Result[u64, Error] noalloc {
     Ok(value)
 }
 
-fn duration_sum(total: Option[u64], whole: Option[u64], f: u64, scale: f64, unit: u64) -> Option[
-    u64] noalloc {
+fn duration_sum(
+    total: Option[u64],
+    whole: Option[u64],
+    f: u64,
+    scale: f64,
+    unit: u64,
+) -> Option[u64] noalloc {
     let running = total?
     let integer = whole?
     if integer > DURATION_LIMIT / unit {
@@ -702,7 +728,7 @@ fn duration_fraction(mut text: DurationText, value: u64, precision: u8) -> u64 n
         return whole
     }
     // Unwritten leading positions are the zeros before the first fraction digit.
-    let mut digits: Inline[u8, 64] =[b'0'; 64]
+    let mut digits: Inline[u8, 64] = [b'0'; 64]
     let _ = int.radix_digits(fraction, 10, mut digits)
     let width: u64 = int.widen(precision)
     let start = 64 - width
@@ -719,7 +745,7 @@ fn duration_fraction(mut text: DurationText, value: u64, precision: u8) -> u64 n
 }
 
 fn duration_integer(mut text: DurationText, value: u64) noalloc {
-    let mut digits: Inline[u8, 64] =[0; 64]
+    let mut digits: Inline[u8, 64] = [0; 64]
     let start = int.radix_digits(value, 10, mut digits)
     let mut end: u64 = 64
     while end > start {

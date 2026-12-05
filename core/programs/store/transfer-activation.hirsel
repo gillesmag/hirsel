@@ -12,10 +12,20 @@ fn compare_rewrite(a: ActivationRewrite, id: u32, key: Bytes) -> Order {
     }
 }
 
-pub fn check_rewrite_indexes(tree: pages.PageTree, bindings: indexes.IndexBindings, id: u32,
-    schema: u16, key: Bytes, old: Bytes, raw: Bytes) -> Result[(), types.Failure] {
-    let mut records = read.byte_cursor(tree, Included(catalog.index_prefix(id)?),
-        catalog.index_prefix(id + 1)?)?
+pub fn check_rewrite_indexes(
+    tree: pages.PageTree,
+    bindings: indexes.IndexBindings,
+    id: u32,
+    schema: u16,
+    key: Bytes,
+    old: Bytes,
+    raw: Bytes,
+) -> Result[(), types.Failure] {
+    let mut records = read.byte_cursor(
+        tree,
+        Included(catalog.index_prefix(id)?),
+        catalog.index_prefix(id + 1)?,
+    )?
     // Unbounded: walks a cursor until its rows run out.
     while let Some((name_key, encoded)) = catalog.next_bytes(mut records)? forever {
         let record = indexes.decode_catalog(encoded)?
@@ -24,8 +34,9 @@ pub fn check_rewrite_indexes(tree: pages.PageTree, bindings: indexes.IndexBindin
         }
         let before = indexes.extract_row(ix, old, key)?
         let after = indexes.extract_row(ix, raw, key)?
-        if before.keys != after.keys || before.payload != after.payload || before.sums !=
-            after.sums {
+        if before.keys != after.keys
+            || before.payload != after.payload
+            || before.sums != after.sums {
             return Error(Changed(catalog.declaration_index_name(name_key)?))
         }
     }
@@ -34,10 +45,20 @@ pub fn check_rewrite_indexes(tree: pages.PageTree, bindings: indexes.IndexBindin
 
 // A staging on the current layout has no declared bindings. Its rewrites answer to
 // the indexes the open writer registered.
-pub fn check_registered_rewrite(tree: pages.PageTree, registry: indexes.IndexRows, id: u32,
-    schema: u16, key: Bytes, old: Bytes, raw: Bytes) -> Result[(), types.Failure] {
-    let mut records = read.byte_cursor(tree, Included(catalog.index_prefix(id)?),
-        catalog.index_prefix(id + 1)?)?
+pub fn check_registered_rewrite(
+    tree: pages.PageTree,
+    registry: indexes.IndexRows,
+    id: u32,
+    schema: u16,
+    key: Bytes,
+    old: Bytes,
+    raw: Bytes,
+) -> Result[(), types.Failure] {
+    let mut records = read.byte_cursor(
+        tree,
+        Included(catalog.index_prefix(id)?),
+        catalog.index_prefix(id + 1)?,
+    )?
     // Unbounded: walks a cursor until its rows run out.
     while let Some((name_key, encoded)) = catalog.next_bytes(mut records)? forever {
         let record = indexes.decode_catalog(encoded)?
@@ -46,16 +67,20 @@ pub fn check_registered_rewrite(tree: pages.PageTree, registry: indexes.IndexRow
         }
         let before = indexes.extract_row(ix, old, key)?
         let after = indexes.extract_row(ix, raw, key)?
-        if before.keys != after.keys || before.payload != after.payload || before.sums !=
-            after.sums {
+        if before.keys != after.keys
+            || before.payload != after.payload
+            || before.sums != after.sums {
             return Error(Changed(catalog.declaration_index_name(name_key)?))
         }
     }
     Ok(())
 }
 
-pub fn encode_rewrite_frame(rewrites: Map[(u32, Bytes), Bytes], collections: pages.PageTree,
-    take extra: List[ActivationRewrite]) -> Result[Option[Bytes], DeployFailure] {
+pub fn encode_rewrite_frame(
+    rewrites: Map[(u32, Bytes), Bytes],
+    collections: pages.PageTree,
+    take extra: List[ActivationRewrite],
+) -> Result[Option[Bytes], DeployFailure] {
     if map.len(rewrites) == 0 && list.len(extra) == 0 {
         return Ok(None)
     }
@@ -71,34 +96,51 @@ pub fn encode_rewrite_frame(rewrites: Map[(u32, Bytes), Bytes], collections: pag
         if size > limit {
             return Error(Scratch(Limit(Triggers)))
         }
-        list.push(mut rows, ActivationRewrite(catalog_key: deploy_result(types.copied(
-            catalog_key))?, id: id, key: deploy_result(types.copied(key))?, value: deploy_result(
-            types.copied(raw))?))
+        list.push(
+            mut rows,
+            ActivationRewrite(
+                catalog_key: deploy_result(types.copied(catalog_key))?,
+                id: id,
+                key: deploy_result(types.copied(key))?,
+                value: deploy_result(types.copied(raw))?,
+            ),
+        )
     }
     for take row in take extra {
-        size = int.saturating_add(size, 16 + list.len(row.catalog_key) + list.len(row.key) +
-            list.len(row.value))
+        size = int.saturating_add(
+            size,
+            16 + list.len(row.catalog_key) + list.len(row.key) + list.len(row.value),
+        )
         if size > limit {
             return Error(Scratch(Limit(Triggers)))
         }
         list.push(mut rows, take row)
     }
-    list.sort(mut rows, fn(a: ActivationRewrite, b: ActivationRewrite) -> Order {
-        compare_rewrite(a, b.id, b.key)
-    })
+    list.sort(
+        mut rows,
+        fn(a: ActivationRewrite, b: ActivationRewrite) -> Order {
+            compare_rewrite(a, b.id, b.key)
+        },
+    )
     let codec: std.codec.Codec[List[ActivationRewrite]] = std.codec.of()
     let mut raw: Bytes = list.with_capacity(size)
     std.codec.encode(codec, mut raw, rows) ?=> |_| Scratch(Limit(Triggers))
     Ok(Some(take raw))
 }
 
-fn apply_import_rewrites(mut plan: catalog.SchemaPlan, rewrites: List[ActivationRewrite]) -> Result[
-    (), DeployFailure] {
+fn apply_import_rewrites(
+    mut plan: catalog.SchemaPlan,
+    rewrites: List[ActivationRewrite],
+) -> Result[(), DeployFailure] {
     for row in rewrites {
         let key = deploy_result(catalog.logical_key(row.id, row.key))?
         let raw = deploy_result(types.copied(row.value))?
-        let _ = deploy_result(catalog.insert_row(mut plan.next_node, mut plan.roots, take key,
-            take raw))?
+        let _ = deploy_result(catalog.insert_row(
+            mut plan.next_node,
+            mut plan.roots,
+            take key,
+            take raw,
+        ))?
     }
     Ok(())
 }

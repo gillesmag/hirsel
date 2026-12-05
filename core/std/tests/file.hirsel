@@ -192,13 +192,13 @@ fn read_into_full_buffer(d: Dir) -> bool waits {
         return false
     }
     list.truncate(mut buf, 1)
-    if result.unwrap(file.read_into(mut src, mut buf)) != 1 || list.compare_bytes(buf, b"!a") !=
-        Equal {
+    if result.unwrap(file.read_into(mut src, mut buf)) != 1
+        || list.compare_bytes(buf, b"!a") != Equal {
         return false
     }
     list.clear(mut buf)
-    if result.unwrap(file.read_into(mut src, mut buf)) != 2 || list.compare_bytes(buf, b"bc") !=
-        Equal {
+    if result.unwrap(file.read_into(mut src, mut buf)) != 2
+        || list.compare_bytes(buf, b"bc") != Equal {
         return false
     }
     list.clear(mut buf)
@@ -343,10 +343,14 @@ fn handoff_echo(take job: HandoffEcho) -> () waits {
 }
 
 fn handoff_start(clock: Clock, tasks: Tasks) -> (Task[()], Client[u64], Inbox[(u64, u64)]) waits {
-    let (reply, replies): (Client[(u64, u64)], Inbox[(u64, u64)]) = result.unwrap(
-        conn.new(2, bytes 32))
-    let (request, requests): (Client[Client[u64]], Inbox[Client[u64]]) = result.unwrap(
-        conn.new(1, bytes 0))
+    let (
+        reply,
+        replies,
+    ): (Client[(u64, u64)], Inbox[(u64, u64)]) = result.unwrap(conn.new(2, bytes 32))
+    let (
+        request,
+        requests,
+    ): (Client[Client[u64]], Inbox[Client[u64]]) = result.unwrap(conn.new(1, bytes 0))
     let job = HandoffEcho(clock: clock, request: take request, reply: take reply)
     let peer = result.unwrap(task.spawn_unit(tasks, bytes 8192, take job, handoff_echo))
     (take peer, result.unwrap(conn.receive(requests)), take replies)
@@ -376,8 +380,9 @@ fn peer_replies_during_sleep(clock: Clock, tasks: Tasks) -> bool waits {
 // host: replace_faults
 // expect: run replace_faults_preserve_complete_target(dir) = true
 fn replace_faults_preserve_complete_target(d: Dir) -> bool waits {
-    if let Error(NotReplaced(Denied)) = file.replace(d, "sub/target",
-        string.as_bytes("new payload")) {} else {
+    if let Error(
+        NotReplaced(Denied),
+    ) = file.replace(d, "sub/target", string.as_bytes("new payload")) {} else {
         return false
     }
     for attempt in 0u64 .. 8 {
@@ -409,8 +414,9 @@ fn replace_faults_preserve_complete_target(d: Dir) -> bool waits {
         let mut entries: List[dir.Entry] = list.new()
         result.unwrap(dir.list(d, mut entries, None))
         if attempt == 6 {
-            if list.len(entries) != 2 || !string.starts_with(entries[0].name, ".hirsel-tmp-") ||
-                entries[1].name != "target" {
+            if list.len(entries) != 2
+                || !string.starts_with(entries[0].name, ".hirsel-tmp-")
+                || entries[1].name != "target" {
                 return false
             }
             let mut stranded = string.new()

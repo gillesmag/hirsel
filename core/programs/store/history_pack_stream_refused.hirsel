@@ -1,4 +1,11 @@
 fn forge_pack_stream(reference: store.pages.HistoryRef) -> store.history.HistoryPackStream {
-    store.history.HistoryPackStream(reference, read_through: 0, offset: 0, available: list.new(),
-        digest: std.check.start(), cached: None, staging: None)
+    store.history.HistoryPackStream(
+        reference,
+        read_through: 0,
+        offset: 0,
+        available: list.new(),
+        digest: std.check.start(),
+        cached: None,
+        staging: None,
+    )
 }

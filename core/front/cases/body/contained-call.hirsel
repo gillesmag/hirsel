@@ -42,9 +42,11 @@ fn work(n: u64, mode: u64) -> u64 {
 fn bytes_first(room: u64, fuel: u64, n: u64, mode: u64) -> u64 {
     let r = bound bytes room {
         bound steps fuel {
-            isolate(fn() -> u64 {
-                work(n, mode)
-            })
+            isolate(
+                fn() -> u64 {
+                    work(n, mode)
+                },
+            )
         }
     }
     match r {
@@ -59,9 +61,11 @@ fn bytes_first(room: u64, fuel: u64, n: u64, mode: u64) -> u64 {
 fn steps_first(n: u64, mode: u64) -> u64 {
     let r = bound steps 5000 {
         bound bytes 64 {
-            isolate(fn() -> u64 {
-                work(n, mode)
-            })
+            isolate(
+                fn() -> u64 {
+                    work(n, mode)
+                },
+            )
         }
     }
     match r {

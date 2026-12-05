@@ -1,7 +1,7 @@
 // expect: returned
 // The first depth that raises Stack must agree for identical calls on both tasks.
 fn recurse(n: u64) -> u64 {
-    let mut pad: Inline[u64, 8192] =[0u64; 8192]
+    let mut pad: Inline[u64, 8192] = [0u64; 8192]
     let i = n % 8192u64
     pad[i] = n
     if n == 0u64 {
@@ -18,9 +18,11 @@ fn first_stack(take ceiling: u64) -> u64 {
     let mut high = ceiling
     while low <= high {
         let mid = low + (high - low) / 2u64
-        match isolate(fn() -> u64 {
-            recurse(mid)
-        }) {
+        match isolate(
+            fn() -> u64 {
+                recurse(mid)
+            },
+        ) {
             Ok(Ok(n)) => {
                 if n != mid {
                     return 0u64

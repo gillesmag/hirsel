@@ -21,14 +21,20 @@ fn unique_in_place() -> bool {
     let r = bound bytes 32 {
         let mut a = arc.new(Hits(n: 41))
         let mut b = rc.new(Hits(n: 41))
-        let x = arc.with_unique(mut a, scoped fn(mut h: Hits) -> u64 {
-            h.n += 1;
-            h.n
-        })
-        let y = rc.with_unique(mut b, scoped fn(mut h: Hits) -> u64 {
-            h.n += 1;
-            h.n
-        })
+        let x = arc.with_unique(
+            mut a,
+            scoped fn(mut h: Hits) -> u64 {
+                h.n += 1;
+                h.n
+            },
+        )
+        let y = rc.with_unique(
+            mut b,
+            scoped fn(mut h: Hits) -> u64 {
+                h.n += 1;
+                h.n
+            },
+        )
         let ax = match x {
             Some(n) => n == 42,
             None => false
@@ -55,22 +61,34 @@ fn shared_does_not_call() -> bool {
     let g = arc.share(a)
     let h = rc.share(b)
     let mut calls = 0u64
-    let x = arc.with_unique(mut a, scoped fn(mut p: Hits) {
-        calls += 1;
-        p.n = 99
-    })
-    let y = rc.with_unique(mut b, scoped fn(mut p: Hits) {
-        calls += 1;
-        p.n = 99
-    })
-    let z = arc.with_unique(mut a, scoped fn(mut p: Hits) {
-        calls += 1;
-        p.n = g.n
-    })
-    let w = rc.with_unique(mut b, scoped fn(mut p: Hits) {
-        calls += 1;
-        p.n = h.n
-    })
+    let x = arc.with_unique(
+        mut a,
+        scoped fn(mut p: Hits) {
+            calls += 1;
+            p.n = 99
+        },
+    )
+    let y = rc.with_unique(
+        mut b,
+        scoped fn(mut p: Hits) {
+            calls += 1;
+            p.n = 99
+        },
+    )
+    let z = arc.with_unique(
+        mut a,
+        scoped fn(mut p: Hits) {
+            calls += 1;
+            p.n = g.n
+        },
+    )
+    let w = rc.with_unique(
+        mut b,
+        scoped fn(mut p: Hits) {
+            calls += 1;
+            p.n = h.n
+        },
+    )
     let none = match (take x, take y, take z, take w) {
         (None, None, None, None) => true,
         _ => false
@@ -83,16 +101,28 @@ fn shared_does_not_call() -> bool {
 fn nested_unique() -> bool {
     let mut a = arc.new(ArcPair(leaf: arc.new(Hits(n: 41))))
     let mut b = rc.new(RcPair(leaf: rc.new(Hits(n: 41))))
-    let x = arc.with_unique(mut a, scoped fn(mut p: ArcPair) -> Option[()] {
-        arc.with_unique(mut p.leaf, scoped fn(mut h: Hits) {
-            h.n += 1
-        })
-    })
-    let y = rc.with_unique(mut b, scoped fn(mut p: RcPair) -> Option[()] {
-        rc.with_unique(mut p.leaf, scoped fn(mut h: Hits) {
-            h.n += 1
-        })
-    })
+    let x = arc.with_unique(
+        mut a,
+        scoped fn(mut p: ArcPair) -> Option[()] {
+            arc.with_unique(
+                mut p.leaf,
+                scoped fn(mut h: Hits) {
+                    h.n += 1
+                },
+            )
+        },
+    )
+    let y = rc.with_unique(
+        mut b,
+        scoped fn(mut p: RcPair) -> Option[()] {
+            rc.with_unique(
+                mut p.leaf,
+                scoped fn(mut h: Hits) {
+                    h.n += 1
+                },
+            )
+        },
+    )
     let some = match (take x, take y) {
         (Some(Some(())), Some(Some(()))) => true,
         _ => false
@@ -108,18 +138,25 @@ fn growth_balances() -> bool {
         for i in 0u64 .. 20 {
             let mut a = arc.new(Growing(xs: list.new()))
             let mut b = rc.new(Growing(xs: list.new()))
-            let x = arc.with_unique(mut a, scoped fn(mut p: Growing) -> u64 {
-                list.push(mut p.xs, i);
-                list.len(p.xs)
-            })
-            let y = rc.with_unique(mut b, scoped fn(mut p: Growing) -> u64 {
-                list.push(mut p.xs, i);
-                list.len(p.xs)
-            })
-            ok = ok && match (x, y) {
-                (Some(1), Some(1)) => true,
-                _ => false
-            }
+            let x = arc.with_unique(
+                mut a,
+                scoped fn(mut p: Growing) -> u64 {
+                    list.push(mut p.xs, i);
+                    list.len(p.xs)
+                },
+            )
+            let y = rc.with_unique(
+                mut b,
+                scoped fn(mut p: Growing) -> u64 {
+                    list.push(mut p.xs, i);
+                    list.len(p.xs)
+                },
+            )
+            ok = ok
+                && match (x, y) {
+                    (Some(1), Some(1)) => true,
+                    _ => false
+                }
         }
         ok
     }
@@ -133,20 +170,26 @@ fn growth_balances() -> bool {
 // expect: run arc_failure() = fail Overflow
 fn arc_failure() -> u64 {
     let mut a = arc.new(Hits(n: 41))
-    let _ = arc.with_unique(mut a, scoped fn(mut p: Hits) {
-        p.n = 42;
-        p.n += 18446744073709551615u64
-    })
+    let _ = arc.with_unique(
+        mut a,
+        scoped fn(mut p: Hits) {
+            p.n = 42;
+            p.n += 18446744073709551615u64
+        },
+    )
     a.n
 }
 
 // expect: run rc_failure() = fail Overflow
 fn rc_failure() -> u64 {
     let mut a = rc.new(Hits(n: 41))
-    let _ = rc.with_unique(mut a, scoped fn(mut p: Hits) {
-        p.n = 42;
-        p.n += 18446744073709551615u64
-    })
+    let _ = rc.with_unique(
+        mut a,
+        scoped fn(mut p: Hits) {
+            p.n = 42;
+            p.n += 18446744073709551615u64
+        },
+    )
     a.n
 }
 
@@ -168,9 +211,12 @@ fn foreign_share(tasks: Tasks) -> bool waits {
     let child = task.spawn(tasks, bytes 65536, take g, child_read)
     let second = task.spawn(tasks, bytes 65536, arc.share(a), child_read)
     loop {
-        match arc.with_unique(mut a, scoped fn(mut p: Hits) {
-            p.n += 1
-        }) {
+        match arc.with_unique(
+            mut a,
+            scoped fn(mut p: Hits) {
+                p.n += 1
+            },
+        ) {
             Some(()) => break,
             None => {}
         }

@@ -30,11 +30,17 @@ fn unsigned(mut out: Bytes, data: Bytes) {
         at += 1
     }
     let prefix = data[at] >= 128u8
-    head(mut out, 0x02, end - at + if prefix {
-        1
-    } else {
-        0
-    })
+    head(
+        mut out,
+        0x02,
+        end -
+            at
+            + if prefix {
+                1
+            } else {
+                0
+            },
+    )
     if prefix {
         list.push(mut out, 0u8)
     }
@@ -100,16 +106,26 @@ fn name(common_name: String) -> Bytes {
 
 // id-ecPublicKey with secp256r1 parameters and the uncompressed SEC 1 point.
 fn public_key_info(mut out: Bytes, public: Bytes) {
-    list.append(mut out,
-        b"\x30\x59\x30\x13\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x08\x2a\x86\x48\xce\x3d\x03\x01\x07\x03\x42\x00")
+    list.append(
+        mut out,
+        b"\x30\x59\x30\x13\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x08\x2a\x86\x48\xce\x3d\x03\x01\x07\x03\x42\x00",
+    )
     list.append(mut out, public)
 }
 
-fn tbs(public: Bytes, serial: u64, issuer: Bytes, subject: Bytes, start: time.Civil,
-    end: time.Civil, extensions: Bytes) -> Bytes {
+fn tbs(
+    public: Bytes,
+    serial: u64,
+    issuer: Bytes,
+    subject: Bytes,
+    start: time.Civil,
+    end: time.Civil,
+    extensions: Bytes,
+) -> Bytes {
     let alg = signature_algorithm()
-    let mut fields: Bytes = list.with_capacity(166 + list.len(issuer) + list.len(subject) +
-        list.len(extensions))
+    let mut fields: Bytes = list.with_capacity(
+        166 + list.len(issuer) + list.len(subject) + list.len(extensions),
+    )
     // X.509 v3 and the serial, followed by the signature algorithm and issuer.
     list.append(mut fields, b"\xa0\x03\x02\x01\x02")
     let mut serial_bytes: Bytes = list.with_capacity(8)
@@ -151,11 +167,20 @@ fn key_id(mut out: Bytes, tag: u8, public: Bytes) {
     field(mut out, tag, bytebuf.view_inline(id, 0, 20))
 }
 
-fn checked_times(serial: u64, public: Bytes, common_name: String, not_before: time.Timestamp,
-    not_after: time.Timestamp) -> Result[(time.Civil, time.Civil), BuildError] noalloc {
-    if serial == 0 || list.len(public) != 65 || public[0] != 4 || string.byte_len(common_name) ==
-        0 || time.unix_secs(not_before) > time.unix_secs(not_after) || time.subsec_nanos(
-        not_before) != 0 || time.subsec_nanos(not_after) != 0 {
+fn checked_times(
+    serial: u64,
+    public: Bytes,
+    common_name: String,
+    not_before: time.Timestamp,
+    not_after: time.Timestamp,
+) -> Result[(time.Civil, time.Civil), BuildError] noalloc {
+    if serial == 0
+        || list.len(public) != 65
+        || public[0] != 4
+        || string.byte_len(common_name) == 0
+        || time.unix_secs(not_before) > time.unix_secs(not_after)
+        || time.subsec_nanos(not_before) != 0
+        || time.subsec_nanos(not_after) != 0 {
         return Error(Invalid)
     }
     let start = match time.civil(not_before, 0) {
@@ -171,8 +196,13 @@ fn checked_times(serial: u64, public: Bytes, common_name: String, not_before: ti
 
 // Signs body with key, checks the signature with the signer's point, and
 // appends the whole certificate to out. A failure appends nothing.
-fn signed_der(mut out: Bytes, key: Secret, r: Random, signer: Bytes, body: Bytes) -> Result[(),
-    BuildError] {
+fn signed_der(
+    mut out: Bytes,
+    key: Secret,
+    r: Random,
+    signer: Bytes,
+    body: Bytes,
+) -> Result[(), BuildError] {
     let mut raw: Bytes = list.with_capacity(64)
     match secret.sign(key, P256, r, body, mut raw) {
         Ok(_) => (),
@@ -199,9 +229,16 @@ fn signed_der(mut out: Bytes, key: Secret, r: Random, signer: Bytes, body: Bytes
 /// The serial must be positive. The name must be nonempty. Both times use UTC
 /// with whole seconds. The point must be the uncompressed public key for key.
 /// An error leaves out unchanged.
-pub fn self_signed_p256(mut out: Bytes, key: Secret, r: Random, public: Bytes, serial: u64,
-    common_name: String, not_before: time.Timestamp, not_after: time.Timestamp) -> Result[(),
-    BuildError] {
+pub fn self_signed_p256(
+    mut out: Bytes,
+    key: Secret,
+    r: Random,
+    public: Bytes,
+    serial: u64,
+    common_name: String,
+    not_before: time.Timestamp,
+    not_after: time.Timestamp,
+) -> Result[(), BuildError] {
     let (start, end) = checked_times(serial, public, common_name, not_before, not_after)?
     let owner = name(common_name)
     let body = tbs(public, serial, owner, owner, start, end, list.new())
@@ -224,10 +261,18 @@ pub type Issuer {
 /// out. It carries a critical basicConstraints with cA set, a critical keyUsage
 /// of keyCertSign and cRLSign, and a subjectKeyIdentifier. Arguments are
 /// checked as for self_signed_p256. An error leaves out unchanged.
-pub fn ca_p256(mut out: Bytes, issuer: Issuer, r: Random, serial: u64, not_before: time.Timestamp,
-    not_after: time.Timestamp) -> Result[(), BuildError] {
-    let (start, end) = checked_times(serial, issuer.public, issuer.common_name, not_before,
-        not_after)?
+pub fn ca_p256(
+    mut out: Bytes,
+    issuer: Issuer,
+    r: Random,
+    serial: u64,
+    not_before: time.Timestamp,
+    not_after: time.Timestamp,
+) -> Result[(), BuildError] {
+    let (
+        start,
+        end,
+    ) = checked_times(serial, issuer.public, issuer.common_name, not_before, not_after)?
     let mut extensions: Bytes = list.with_capacity(64)
     extension(mut extensions, b"\x55\x1d\x13", true, b"\x30\x03\x01\x01\xff")
     extension(mut extensions, b"\x55\x1d\x0f", true, b"\x03\x02\x01\x06")
@@ -258,8 +303,10 @@ fn dns_name(b: Bytes) -> bool noalloc {
                 return false
             }
             label = 0
-        } else if (c >= b'a' && c <= b'z') || (c >= b'A' && c <= b'Z') || (c >= b'0' && c <=
-            b'9') || c == b'-' {
+        } else if (c >= b'a' && c <= b'z')
+            || (c >= b'A' && c <= b'Z')
+            || (c >= b'0' && c <= b'9')
+            || c == b'-' {
             label += 1
             if label > 63 {
                 return false
@@ -286,13 +333,13 @@ fn alternative_names(names: List[San]) -> Result[Bytes, BuildError] {
             },
             Address(V4(a, b, c, d)) => {
                 list.append(mut general, b"\x87\x04")
-                for octet in[a, b, c, d] {
+                for octet in [a, b, c, d] {
                     list.push(mut general, octet)
                 }
             },
             Address(V6(a, b, c, d, e, f, g, h)) => {
                 list.append(mut general, b"\x87\x10")
-                for word in[a, b, c, d, e, f, g, h] {
+                for word in [a, b, c, d, e, f, g, h] {
                     list.put_word_be(mut general, word)
                 }
             },
@@ -312,20 +359,34 @@ fn alternative_names(names: List[San]) -> Result[Bytes, BuildError] {
 /// CA, a critical keyUsage of digitalSignature, an extKeyUsage of serverAuth,
 /// and subject and authority key identifiers. A client verifies a name only
 /// against the subjectAltName; common_name is the subject's display name.
-pub fn leaf_p256(mut out: Bytes, issuer: Issuer, r: Random, public: Bytes, serial: u64,
-    common_name: String, names: List[San], not_before: time.Timestamp, not_after: time.Timestamp) ->
-    Result[(), BuildError] {
+pub fn leaf_p256(
+    mut out: Bytes,
+    issuer: Issuer,
+    r: Random,
+    public: Bytes,
+    serial: u64,
+    common_name: String,
+    names: List[San],
+    not_before: time.Timestamp,
+    not_after: time.Timestamp,
+) -> Result[(), BuildError] {
     let (start, end) = checked_times(serial, public, common_name, not_before, not_after)?
-    if list.len(names) == 0 || list.len(issuer.public) != 65 || issuer.public[0] != 4 ||
-        string.byte_len(issuer.common_name) == 0 {
+    if list.len(names) == 0
+        || list.len(issuer.public) != 65
+        || issuer.public[0] != 4
+        || string.byte_len(issuer.common_name) == 0 {
         return Error(Invalid)
     }
     let alternatives = alternative_names(names)?
     let mut extensions: Bytes = list.with_capacity(128 + list.len(alternatives))
     extension(mut extensions, b"\x55\x1d\x13", true, b"\x30\x00")
     extension(mut extensions, b"\x55\x1d\x0f", true, b"\x03\x02\x07\x80")
-    extension(mut extensions, b"\x55\x1d\x25", false,
-        b"\x30\x0a\x06\x08\x2b\x06\x01\x05\x05\x07\x03\x01")
+    extension(
+        mut extensions,
+        b"\x55\x1d\x25",
+        false,
+        b"\x30\x0a\x06\x08\x2b\x06\x01\x05\x05\x07\x03\x01",
+    )
     extension(mut extensions, b"\x55\x1d\x11", false, alternatives)
     let mut ski: Bytes = list.with_capacity(22)
     key_id(mut ski, 0x04, public)
@@ -335,8 +396,15 @@ pub fn leaf_p256(mut out: Bytes, issuer: Issuer, r: Random, public: Bytes, seria
     let mut aki: Bytes = list.with_capacity(24)
     field(mut aki, 0x30, identifier)
     extension(mut extensions, b"\x55\x1d\x23", false, aki)
-    let body = tbs(public, serial, name(issuer.common_name), name(common_name), start, end,
-        extensions)
+    let body = tbs(
+        public,
+        serial,
+        name(issuer.common_name),
+        name(common_name),
+        start,
+        end,
+        extensions,
+    )
     signed_der(mut out, issuer.key, r, issuer.public, body)
 }
 
@@ -347,8 +415,13 @@ pub fn leaf_p256(mut out: Bytes, issuer: Issuer, r: Random, public: Bytes, seria
 /// DNS name valid as for leaf_p256.
 /// Fails: Invalid for a bad point, name or signature and Sign for a refused key; out is unchanged.
 /// Alloc: the request, built in scratch of its own and appended in one reservation.
-pub fn csr_p256(mut out: Bytes, key: Secret, r: Random, public: Bytes, names: List[San]) -> Result[
-    (), BuildError] {
+pub fn csr_p256(
+    mut out: Bytes,
+    key: Secret,
+    r: Random,
+    public: Bytes,
+    names: List[San],
+) -> Result[(), BuildError] {
     if list.len(names) == 0 || list.len(public) != 65 || public[0] != 4 {
         return Error(Invalid)
     }
@@ -387,9 +460,17 @@ fn challenge_subject() -> String noalloc {
 /// The serial, public point and times are checked as for self_signed_p256.
 /// Fails: Invalid for a bad argument or signature and Sign for a refused key; out is unchanged.
 /// Alloc: the certificate, built in scratch of its own and appended in one reservation.
-pub fn acme_tls_alpn_p256(mut out: Bytes, key: Secret, r: Random, public: Bytes, serial: u64,
-    domain: String, digest: Bytes, not_before: time.Timestamp, not_after: time.Timestamp) -> Result[
-    (), BuildError] {
+pub fn acme_tls_alpn_p256(
+    mut out: Bytes,
+    key: Secret,
+    r: Random,
+    public: Bytes,
+    serial: u64,
+    domain: String,
+    digest: Bytes,
+    not_before: time.Timestamp,
+    not_after: time.Timestamp,
+) -> Result[(), BuildError] {
     let (start, end) = checked_times(serial, public, challenge_subject(), not_before, not_after)?
     let encoded = string.as_bytes(domain)
     if list.len(digest) != 32 || (list.len(encoded) != 0u64 && encoded[0u64] == b'*') {

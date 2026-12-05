@@ -22,24 +22,43 @@ pub fn trigger_scope(ctx: TriggerContext) -> Option[std.telemetry.Scope] {
     Some(std.telemetry.scope(sink, Some(ctx.at)))
 }
 
-pub fn use_trigger_tables[G: send, H: shareable + inert + send](mut r: Registry[G, H],
-    take select: own[send] fn(H) -> triggers.Tables) {
+pub fn use_trigger_tables[G: send, H: shareable + inert + send](
+    mut r: Registry[G, H],
+    take select: own[send] fn(H) -> triggers.Tables,
+) {
     r.trigger_tables = Some(take select)
 }
 
-type AlarmSettlement[H] = own[send] fn(mut store.Db, H, triggers.Entries, triggers.Pending) ->
-    Result[store.Outcome[TriggerSettlement, TriggerBodyError], store.Error] waits
+type AlarmSettlement[
+    H,
+] = own[send] fn(
+    mut store.Db,
+    H,
+    triggers.Entries,
+    triggers.Pending,
+) -> Result[store.Outcome[TriggerSettlement, TriggerBodyError], store.Error] waits
 
-pub fn use_schedule_tables[G: send, H: shareable + inert + send](mut r: Registry[G, H],
-    take select: own[send] fn(H) -> schedule.Tables) {
-    let run_alarm: AlarmSettlement[H] = fn(mut db: store.Db, h: H, entries: triggers.Entries,
-        pending: triggers.Pending) -> Result[store.Outcome[TriggerSettlement, TriggerBodyError],
-        store.Error] waits {
-        store.run(mut db, None, (select(h), store.copy_env(entries), store.copy_env(pending)), fn(
-            mut tx, env) -> Result[TriggerSettlement, TriggerBodyError] {
-            schedule.settle(mut tx, env) ?=> Store
-            Ok(WorkCommitted)
-        })
+pub fn use_schedule_tables[G: send, H: shareable + inert + send](
+    mut r: Registry[G, H],
+    take select: own[send] fn(H) -> schedule.Tables,
+) {
+    let run_alarm: AlarmSettlement[
+        H,
+    ] = fn(
+        mut db: store.Db,
+        h: H,
+        entries: triggers.Entries,
+        pending: triggers.Pending,
+    ) -> Result[store.Outcome[TriggerSettlement, TriggerBodyError], store.Error] waits {
+        store.run(
+            mut db,
+            None,
+            (select(h), store.copy_env(entries), store.copy_env(pending)),
+            fn(mut tx, env) -> Result[TriggerSettlement, TriggerBodyError] {
+                schedule.settle(mut tx, env) ?=> Store
+                Ok(WorkCommitted)
+            },
+        )
     }
     r.settle_alarm = Some(take run_alarm)
 }
@@ -47,8 +66,10 @@ pub fn use_schedule_tables[G: send, H: shareable + inert + send](mut r: Registry
 /// Milliseconds. Defaults to 1000. Zero refuses registration with `Bounds`. The running head waits
 /// this long on its monotonic clock before retrying the same transactional trigger. The delay does
 /// not change the trigger's durable due time.
-pub fn trigger_retry_delay[G: send, H: shareable + inert + send](mut r: Registry[G, H], ms: u64) ->
-    Result[(), RegisterError] {
+pub fn trigger_retry_delay[G: send, H: shareable + inert + send](
+    mut r: Registry[G, H],
+    ms: u64,
+) -> Result[(), RegisterError] {
     if ms == 0 {
         return Error(Bounds)
     }
@@ -56,8 +77,11 @@ pub fn trigger_retry_delay[G: send, H: shareable + inert + send](mut r: Registry
     Ok(())
 }
 
-fn declared_triggers[G: send, H: shareable + inert + send](r: Registry[G, H], h: H,
-    snap: store.Snapshot) -> Result[Option[triggers.Tables], store.Error] {
+fn declared_triggers[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    h: H,
+    snap: store.Snapshot,
+) -> Result[Option[triggers.Tables], store.Error] {
     if let Some(select) = view r.trigger_tables {
         return Ok(Some(select(h)))
     }
@@ -67,10 +91,18 @@ fn declared_triggers[G: send, H: shareable + inert + send](r: Registry[G, H], h:
     Ok(None)
 }
 
-fn open_trigger_drive[G: send, H: shareable + inert + send](db: store.Db, h: H, reg: Registry[G, H],
-    clock: Clock, tasks: Tasks, take to: Sender[HeadInput], n_place: u64, revision: Bytes,
-    take config: Option[TriggerConfig], take grants: Option[Sender[MintRequest[TriggerContext,
-    G]]]) -> Result[Option[Box[TriggerDrive[G]]], store.Error] waits {
+fn open_trigger_drive[G: send, H: shareable + inert + send](
+    db: store.Db,
+    h: H,
+    reg: Registry[G, H],
+    clock: Clock,
+    tasks: Tasks,
+    take to: Sender[HeadInput],
+    n_place: u64,
+    revision: Bytes,
+    take config: Option[TriggerConfig],
+    take grants: Option[Sender[MintRequest[TriggerContext, G]]],
+) -> Result[Option[Box[TriggerDrive[G]]], store.Error] waits {
     let snapshot = store.snapshot(db)
     let tables = declared_triggers(reg, h, snapshot)?
     if option.is_some(tables) && option.is_none(reg.settle_alarm) && schedule.present(snapshot)? {
@@ -88,8 +120,10 @@ fn open_trigger_drive[G: send, H: shareable + inert + send](db: store.Db, h: H, 
     let explicit = option.is_some(config)
     let configured = match take config {
         Some(take cfg) => take cfg,
-        None => TriggerConfig(entries: triggers.empty_entries(),
-            author: store.Caller(issuer: 0, subject: list.new())),
+        None => TriggerConfig(
+            entries: triggers.empty_entries(),
+            author: store.Caller(issuer: 0, subject: list.new()),
+        ),
     }
     let Some(take opened) = take tables else {
         if triggers.is_empty(configured.entries) {
@@ -104,6 +138,15 @@ fn open_trigger_drive[G: send, H: shareable + inert + send](db: store.Db, h: H, 
             return Ok(None)
         }
     }
-    Ok(Some(make_trigger_drive(take opened, clock, tasks, take to,
-        serving_stamp(reg, n_place, clone(revision))?, take configured, take grants)?))
+    Ok(Some(
+        make_trigger_drive(
+            take opened,
+            clock,
+            tasks,
+            take to,
+            serving_stamp(reg, n_place, clone(revision))?,
+            take configured,
+            take grants,
+        )?,
+    ))
 }

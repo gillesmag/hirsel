@@ -113,8 +113,14 @@ fn parse_cron(expression: String, offset: i32) -> Option[CronFields] {
     if at != list.len(raw) {
         return None
     }
-    Some(CronFields(minute: minute, hour: hour, day: day, month: month, weekday: weekday,
-        offset: offset))
+    Some(CronFields(
+        minute: minute,
+        hour: hour,
+        day: day,
+        month: month,
+        weekday: weekday,
+        offset: offset,
+    ))
 }
 
 fn selected(field: CronField, number: u64) -> bool {

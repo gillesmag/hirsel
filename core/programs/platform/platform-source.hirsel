@@ -70,8 +70,11 @@ fn relayed_input(input: operator.Input) -> Option[launcher.Input] {
 
 // The files of manifest m whose bytes the group's blob set lacks, one per digest, in
 // manifest order. An empty file is never needed: its bytes are known.
-fn lacking(h: Host, incarnation: u64, m: launcher.Manifest) -> Result[List[launcher.ManifestFile],
-    Refused] waits {
+fn lacking(
+    h: Host,
+    incarnation: u64,
+    m: launcher.Manifest,
+) -> Result[List[launcher.ManifestFile], Refused] waits {
     let read_handle = result.unwrap(store.reader(h.db, 0u64))
     let s = store.snapshot(h.db)
     let mut seen: Map[Bytes, ()] = map.new()
@@ -85,7 +88,8 @@ fn lacking(h: Host, incarnation: u64, m: launcher.Manifest) -> Result[List[launc
         }
         map.insert(mut seen, clone(f.digest), ())
         if option.is_none(
-            st(store.get(read_handle, s, h.t.blobs, blob_key(incarnation, f.digest)))?) {
+            st(store.get(read_handle, s, h.t.blobs, blob_key(incarnation, f.digest)))?,
+        ) {
             list.push(mut out, clone(f))
         }
     }
@@ -94,8 +98,11 @@ fn lacking(h: Host, incarnation: u64, m: launcher.Manifest) -> Result[List[launc
 
 // The launcher tree manifest m assembles from the group's blob set, in manifest order, or
 // the class and text that fail its request.
-fn assembled_tree(h: Host, incarnation: u64, m: launcher.Manifest) -> Result[Bytes, (operator.Class,
-    String)] waits {
+fn assembled_tree(
+    h: Host,
+    incarnation: u64,
+    m: launcher.Manifest,
+) -> Result[Bytes, (operator.Class, String)] waits {
     let read_handle = result.unwrap(store.reader(h.db, 0u64))
     let s = store.snapshot(h.db)
     let mut files: List[places.TreeFile] = list.new()
@@ -118,8 +125,13 @@ fn assembled_tree(h: Host, incarnation: u64, m: launcher.Manifest) -> Result[Byt
         }
         list.push(mut files, places.TreeFile(path: string.from(f.path), content: take content))
     }
-    let tree = launcher.Tree(package: string.from(m.package), grants: clone(m.grants),
-        dirs: clone(m.dirs), files: take files, required_entries: clone(m.required_entries))
+    let tree = launcher.Tree(
+        package: string.from(m.package),
+        grants: clone(m.grants),
+        dirs: clone(m.dirs),
+        files: take files,
+        required_entries: clone(m.required_entries),
+    )
     let codec: std.codec.Codec[launcher.Tree] = std.codec.of()
     let mut out: Bytes = list.new()
     if let Error(_) = std.codec.encode(codec, mut out, tree) {
@@ -132,9 +144,21 @@ fn assembled_tree(h: Host, incarnation: u64, m: launcher.Manifest) -> Result[Byt
 // class of the group that has no image. A source first answers its owner `Need` with the
 // blobs the group's set lacks, in parts, and receives them; with none lacking it admits at
 // once, from the set.
-fn open_input(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launcher.Attempt,
-    requested: operator.Input, gate: bool, foreign: List[String], exec: List[String],
-    added: launcher.Grants, deadline_ms: u64, now: Now, mut out: List[launcher.Request]) waits {
+fn open_input(
+    mut h: Host,
+    name: String,
+    g: GroupRow,
+    d: Bytes,
+    a: launcher.Attempt,
+    requested: operator.Input,
+    gate: bool,
+    foreign: List[String],
+    exec: List[String],
+    added: launcher.Grants,
+    deadline_ms: u64,
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
     if template_admission(mut h, name, g, d, a, added, deadline_ms, mut out) {
         return
     }
@@ -177,22 +201,67 @@ fn open_input(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launcher.Atte
         return
     }
     let mut v = vol_read(h, name)
-    let receive = Receive(manifest: take m, wanted: take wanted, at: 0u64, got: list.new(),
-        gate: gate, foreign: clone(foreign), exec: clone(exec), approved: clone(added))
-    v.admit = Some(Admitting(request: clone(d), attempt: a, incarnation: g.incarnation,
-        deadline_ms: deadline_ms, approved: clone(added), stage: Receiving, summary: None,
-        ended: false, genesis: registering(h, name), receive: Some(take receive), template: None,
-        template_fetch: None))
+    let receive = Receive(
+        manifest: take m,
+        wanted: take wanted,
+        at: 0u64,
+        got: list.new(),
+        gate: gate,
+        foreign: clone(foreign),
+        exec: clone(exec),
+        approved: clone(added),
+    )
+    v
+        .admit = Some(Admitting(
+        request: clone(d),
+        attempt: a,
+        incarnation: g.incarnation,
+        deadline_ms: deadline_ms,
+        approved: clone(added),
+        stage: Receiving,
+        summary: None,
+        ended: false,
+        genesis: registering(h, name),
+        receive: Some(take receive),
+        template: None,
+        template_fetch: None,
+    ))
     vol_put(mut h, name, take v)
 }
 
 // Admits request d's source, assembled from the group's set.
-fn admit_source(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launcher.Attempt,
-    m: launcher.Manifest, gate: bool, foreign: List[String], exec: List[String],
-    added: launcher.Grants, deadline_ms: u64, now: Now, mut out: List[launcher.Request]) waits {
+fn admit_source(
+    mut h: Host,
+    name: String,
+    g: GroupRow,
+    d: Bytes,
+    a: launcher.Attempt,
+    m: launcher.Manifest,
+    gate: bool,
+    foreign: List[String],
+    exec: List[String],
+    added: launcher.Grants,
+    deadline_ms: u64,
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
     match assembled_tree(h, g.incarnation, m) {
-        Ok(tree) => admit_request(mut h, name, g, d, a, Source(take tree, gate), foreign, exec,
-            added, deadline_ms, now, mut out),
+        Ok(
+            tree,
+        ) => admit_request(
+            mut h,
+            name,
+            g,
+            d,
+            a,
+            Source(take tree, gate),
+            foreign,
+            exec,
+            added,
+            deadline_ms,
+            now,
+            mut out,
+        ),
         Error((class, why)) => fail_request(mut h, d, class, why),
     }
 }
@@ -222,19 +291,29 @@ fn path_text(head: String, path: String, tail: String) -> String {
 
 // Stores one received blob, if request d is still unfinished: d's row then names it, so
 // the blob is rooted from the transaction that writes it.
-fn keep_blob(mut h: Host, d: Bytes, incarnation: u64, digest: Bytes, take blob: Bytes) -> Result[(),
-    Refused] waits {
+fn keep_blob(
+    mut h: Host,
+    d: Bytes,
+    incarnation: u64,
+    digest: Bytes,
+    take blob: Bytes,
+) -> Result[(), Refused] waits {
     let key = blob_key(incarnation, digest)
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(d), store.copy_env(key), store.copy_env(blob),
-            store.copy_env(t)), fn(mut tx, call_env) -> Result[(), Refused] {
-            let r = st(store.fetch(tx, call_env.3.requests, call_env.0))? ?=> |_| Missing("request")
-            if let Done(_) = r.status {
-                return Error(Missing("unfinished request"))
-            }
-            st(store.put(mut tx, call_env.3.blobs, call_env.1, call_env.2))
-        })
+        store.run(
+            mut h.db,
+            None,
+            (store.copy_env(d), store.copy_env(key), store.copy_env(blob), store.copy_env(t)),
+            fn(mut tx, call_env) -> Result[(), Refused] {
+                let r = st(store.fetch(tx, call_env.3.requests, call_env.0))?
+                    ?=> |_| Missing("request")
+                if let Done(_) = r.status {
+                    return Error(Missing("unfinished request"))
+                }
+                st(store.put(mut tx, call_env.3.blobs, call_env.1, call_env.2))
+            },
+        )
     }
     decided(mut h, take made)
 }
@@ -258,8 +337,12 @@ fn received(mut h: Host, name: String, d: Bytes, chunk: Bytes) waits {
     while pos < n {
         if r.at >= list.len(r.wanted) {
             let final_path = string.from(r.wanted[list.len(r.wanted) - 1u64].path)
-            refuse_blobs(mut h, name, d,
-                path_text("a byte follows the last needed blob, ", final_path, ""))
+            refuse_blobs(
+                mut h,
+                name,
+                d,
+                path_text("a byte follows the last needed blob, ", final_path, ""),
+            )
             return
         }
         let f: launcher.ManifestFile = clone(r.wanted[r.at])
@@ -269,8 +352,12 @@ fn received(mut h: Host, name: String, d: Bytes, chunk: Bytes) waits {
         if list.len(r.got) == f.len {
             let blob = replace(mut r.got, list.new())
             if digest_of(blob) != f.digest {
-                refuse_blobs(mut h, name, d,
-                    path_text("the bytes sent for ", f.path, " do not match its digest"))
+                refuse_blobs(
+                    mut h,
+                    name,
+                    d,
+                    path_text("the bytes sent for ", f.path, " do not match its digest"),
+                )
                 return
             }
             if let Error(e) = keep_blob(mut h, d, incarnation, f.digest, take blob) {
@@ -290,8 +377,13 @@ fn received(mut h: Host, name: String, d: Bytes, chunk: Bytes) waits {
 
 // EndInput for request d's source: every needed blob arrived, so the tree is assembled from
 // the set and admitted; a short input fails d Invalid, naming the file it stopped in.
-fn end_received(mut h: Host, name: String, d: Bytes, now: Now, mut out: List[
-    launcher.Request]) waits {
+fn end_received(
+    mut h: Host,
+    name: String,
+    d: Bytes,
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
     let Some(adm) = vol_read(h, name).admit else {
         return
     }
@@ -313,8 +405,21 @@ fn end_received(mut h: Host, name: String, d: Bytes, now: Now, mut out: List[
             return
         },
     }
-    admit_source(mut h, name, g, d, adm.attempt, r.manifest, r.gate, r.foreign, r.exec, r.approved,
-        adm.deadline_ms, now, mut out)
+    admit_source(
+        mut h,
+        name,
+        g,
+        d,
+        adm.attempt,
+        r.manifest,
+        r.gate,
+        r.foreign,
+        r.exec,
+        r.approved,
+        adm.deadline_ms,
+        now,
+        mut out,
+    )
 }
 
 // The digests that request d's manifest names, added to `kept`.
@@ -332,12 +437,21 @@ fn keep_named(mut kept: Map[Bytes, ()], take input: Option[Bytes]) -> Result[(),
 }
 
 // Deletes every blob of the group's incarnation whose digest `kept` lacks.
-fn sweep_blobs(mut tx: store.Tx, t: Tables, incarnation: u64, kept: Map[Bytes, ()]) -> Result[(),
-    Refused] {
+fn sweep_blobs(
+    mut tx: store.Tx,
+    t: Tables,
+    incarnation: u64,
+    kept: Map[Bytes, ()],
+) -> Result[(), Refused] {
     let mut gone: List[Bytes] = list.new()
     {
-        let mut rows = store.range(tx, t.blobs, Included(blob_bound(incarnation, 0u8)),
-            Included(blob_bound(incarnation, 255u8))) ?=> |e| Store(take e)
+        let mut rows = store.range(
+            tx,
+            t.blobs,
+            Included(blob_bound(incarnation, 0u8)),
+            Included(blob_bound(incarnation, 255u8)),
+        )
+            ?=> |e| Store(take e)
         while let Some((k, _)) = st(store.next_in(tx, mut rows))? {
             let mut digest: Bytes = list.with_capacity(32u64)
             list.append(mut digest, list.slice(k, 8u64, 40u64))
@@ -358,8 +472,12 @@ fn sweep_blobs(mut tx: store.Tx, t: Tables, incarnation: u64, kept: Map[Bytes, (
 
 // The sweep of the transaction that ends a request of group `name`'s incarnation: a blob
 // stays while the group's installed manifest or its unfinished request names it.
-fn sweep_group_blobs(mut tx: store.Tx, t: Tables, name: String, incarnation: u64) -> Result[(),
-    Refused] {
+fn sweep_group_blobs(
+    mut tx: store.Tx,
+    t: Tables,
+    name: String,
+    incarnation: u64,
+) -> Result[(), Refused] {
     let mut kept: Map[Bytes, ()] = map.new()
     if let Some(g) = st(store.fetch(tx, t.groups, name))? {
         if g.incarnation == incarnation {
@@ -383,8 +501,11 @@ fn sweep_group_blobs(mut tx: store.Tx, t: Tables, name: String, incarnation: u64
 
 // A standalone declaration keys its only row by qualified package name. Stack
 // declarations key their rows by the group names supplied by the operator.
-fn desired_member_key[in a](name: String, index: std.json.ObjectIndex[in a], rows: u64) -> Option[
-    String] {
+fn desired_member_key[in a](
+    name: String,
+    index: std.json.ObjectIndex[in a],
+    rows: u64,
+) -> Option[String] {
     if option.is_some(std.json.get(index, name)) {
         return Some(string.from(name))
     }
@@ -414,49 +535,75 @@ fn member_desired(name: String, desired: Bytes) -> Bytes {
         return clone(desired)
     }
     let mut parts: List[String] = list.new()
-    let parsed = std.json.decode(text, scoped fn(s: String, mut c: std.json.Cursor) -> Result[
-        Option[String], std.json.Error] {
-        std.json.list_of(mut parts, s, mut c, scoped fn(item_s: String, mut ic: std.json.Cursor) ->
-            Result[String, std.json.Error] {
-            let raw = std.json.read_raw(item_s, mut ic)?
-            Ok(string.from(raw))
-        })?
-        if list.len(parts) != 2u64 || parts[0u64] != "\"hirsel.deploy.desired.v1\"" {
-            return Ok(None)
-        }
-        let rows_text = view parts[1u64]
-        let selected = region r {
-            let Ok(Obj(members)) = std.json.parse(r, rows_text) else {
+    let parsed = std.json.decode(
+        text,
+        scoped fn(s: String, mut c: std.json.Cursor) -> Result[Option[String], std.json.Error] {
+            std.json.list_of(
+                mut parts,
+                s,
+                mut c,
+                scoped fn(
+                    item_s: String,
+                    mut ic: std.json.Cursor,
+                ) -> Result[String, std.json.Error] {
+                    let raw = std.json.read_raw(item_s, mut ic)?
+                    Ok(string.from(raw))
+                },
+            )?
+            if list.len(parts) != 2u64 || parts[0u64] != "\"hirsel.deploy.desired.v1\"" {
                 return Ok(None)
             }
-            desired_member_key(name, std.json.index(members), seq.len(members))
-        }
-        let Some(key_name) = selected else {
-            return Ok(None)
-        }
-        let row = std.json.decode(rows_text, scoped fn(rs: String, mut rc: std.json.Cursor) ->
-            Result[Option[String], std.json.Error] {
-            std.json.record_of(rs, mut rc, None, scoped fn(key: String, os: String,
-                mut oc: std.json.Cursor, mut acc: Option[String]) -> Result[(), std.json.Error] {
-                if key == key_name {
-                    let raw = std.json.read_raw(os, mut oc)?
-                    acc = Some(string.from(raw))
-                } else {
-                    std.json.skip_value(os, mut oc)?
+            let rows_text = view parts[1u64]
+            let selected = region r {
+                let Ok(Obj(members)) = std.json.parse(r, rows_text) else {
+                    return Ok(None)
                 }
-                Ok(())
-            })
-        })?
-        Ok(take row)
-    })
+                desired_member_key(name, std.json.index(members), seq.len(members))
+            }
+            let Some(key_name) = selected else {
+                return Ok(None)
+            }
+            let row = std.json.decode(
+                rows_text,
+                scoped fn(
+                    rs: String,
+                    mut rc: std.json.Cursor,
+                ) -> Result[Option[String], std.json.Error] {
+                    std.json.record_of(
+                        rs,
+                        mut rc,
+                        None,
+                        scoped fn(
+                            key: String,
+                            os: String,
+                            mut oc: std.json.Cursor,
+                            mut acc: Option[String],
+                        ) -> Result[(), std.json.Error] {
+                            if key == key_name {
+                                let raw = std.json.read_raw(os, mut oc)?
+                                acc = Some(string.from(raw))
+                            } else {
+                                std.json.skip_value(os, mut oc)?
+                            }
+                            Ok(())
+                        },
+                    )
+                },
+            )?
+            Ok(take row)
+        },
+    )
     match parsed {
         Ok(Some(take row_json)) => string.into_bytes(take row_json),
         _ => clone(desired),
     }
 }
 
-fn registration_policy_refusal(h: Host, spec: operator.Registration, allow_archive: bool) -> Option[
-    (operator.Class, String)] {
+fn registration_policy_refusal(
+    h: Host,
+    spec: operator.Registration,
+    allow_archive: bool,
+) -> Option[(operator.Class, String)] {
     if spec.pitr_days == Some(0u32) {
         return Some((InvalidRetentionClass, "pitr_days must be positive"))
     }
@@ -544,13 +691,29 @@ fn desired_case(node: std.json.Json, name: String, arity: u64) -> bool {
 
 // Canonical digest of a single group's full desired release state: host bindings,
 // Place classes, Foreign/Exec approval lines, and its own desired catalog row.
-fn release_desired_digest(name: String, spec: operator.Registration, foreign: List[String],
-    exec: List[String]) -> Bytes {
+fn release_desired_digest(
+    name: String,
+    spec: operator.Registration,
+    foreign: List[String],
+    exec: List[String],
+) -> Bytes {
     let mut policy = group_policy(spec)
     policy.desired = member_desired(name, spec.desired)
-    let payload: (String, operator.Registration, List[operator.ClassLine], List[String], List[
-        String], Option[operator.AssetManifest]) = ("hirsel.host.release.desired.v1", take policy,
-        clone(spec.classes), clone(foreign), clone(exec), clone(spec.assets))
+    let payload: (
+        String,
+        operator.Registration,
+        List[operator.ClassLine],
+        List[String],
+        List[String],
+        Option[operator.AssetManifest],
+    ) = (
+        "hirsel.host.release.desired.v1",
+        take policy,
+        clone(spec.classes),
+        clone(foreign),
+        clone(exec),
+        clone(spec.assets),
+    )
     digest_of(plan_bytes(payload))
 }
 
@@ -577,14 +740,25 @@ fn installed_recipe_of(r: RequestRow) -> Bytes {
 
 // Returns `Some((recipe, desired_digest))` when group `name` is already active at the
 // exact desired release requested by a Begin, with no pending class template rollout.
-fn group_already_at(h: Host, name: String, row: GroupRow, input: operator.BeginInput, foreign: List[
-    String], exec: List[String], spec: operator.Registration) -> Option[(Bytes, Bytes)] waits {
-    if list.len(row.assembly) == 0u64 || list.len(row.recipe) != 32u64 || list.len(
-        row.desired_digest) != 32u64 || list.len(spec.desired) == 0u64 {
+fn group_already_at(
+    h: Host,
+    name: String,
+    row: GroupRow,
+    input: operator.BeginInput,
+    foreign: List[String],
+    exec: List[String],
+    spec: operator.Registration,
+) -> Option[(Bytes, Bytes)] waits {
+    if list.len(row.assembly) == 0u64
+        || list.len(row.recipe) != 32u64
+        || list.len(row.desired_digest) != 32u64
+        || list.len(spec.desired) == 0u64 {
         return None
     }
-    if option.is_some(row.retiring) || option.is_some(row.class) || option.is_some(row.recovery) ||
-        registering(h, name) {
+    if option.is_some(row.retiring)
+        || option.is_some(row.class)
+        || option.is_some(row.recovery)
+        || registering(h, name) {
         return None
     }
     if !same_bindings(name, row, spec) {
@@ -669,8 +843,15 @@ fn select_input(mut g: GroupRow, tx: store.Tx, t: Tables, d: Bytes) -> Result[()
 fn blob_keys(h: Host, incarnation: u64) -> List[Bytes] waits {
     let read_handle = result.unwrap(store.reader(h.db, 0u64))
     let mut out: List[Bytes] = list.new()
-    let Ok(take scanned) = store.scan(read_handle, store.snapshot(h.db), h.t.blobs,
-        Included(blob_bound(incarnation, 0u8)), Included(blob_bound(incarnation, 255u8))) else {
+    let Ok(
+        take scanned,
+    ) = store.scan(
+        read_handle,
+        store.snapshot(h.db),
+        h.t.blobs,
+        Included(blob_bound(incarnation, 0u8)),
+        Included(blob_bound(incarnation, 255u8)),
+    ) else {
         return out
     }
     let mut rows = take scanned
@@ -689,8 +870,9 @@ fn admission_ask(body: Bytes) -> Option[(operator.Input, bool, List[String], Lis
             let (requested, gate) = operator.begin_parts(input)
             Some((requested, gate, clone(foreign), clone(exec)))
         },
-        Some(RegisterAsk(_, _, input, foreign, exec, _, _)) => Some(
-            (clone(input), false, clone(foreign), clone(exec))),
+        Some(
+            RegisterAsk(_, _, input, foreign, exec, _, _),
+        ) => Some((clone(input), false, clone(foreign), clone(exec))),
         _ => None,
     }
 }

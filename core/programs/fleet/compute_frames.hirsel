@@ -26,8 +26,10 @@ pub fn compute_stream_kind(byte: u8) -> Result[ComputeStreamKind, ComputeFrameEr
 }
 
 /// Validate the length before reserving any body storage. None means the prefix is incomplete.
-pub fn compute_frame_length(header: Bytes, max: u32) -> Result[Option[u32],
-    ComputeFrameError] noalloc {
+pub fn compute_frame_length(
+    header: Bytes,
+    max: u32,
+) -> Result[Option[u32], ComputeFrameError] noalloc {
     if list.len(header) < 4 {
         return Ok(None)
     }
@@ -39,8 +41,12 @@ pub fn compute_frame_length(header: Bytes, max: u32) -> Result[Option[u32],
 }
 
 /// Encode one whole send admission. Include kind only on the opener's first write.
-pub fn encode_compute_frame[T](c: std.codec.Codec[T], message: T, max: u32, opening: Option[
-    ComputeStreamKind]) -> Result[Bytes, ComputeFrameError] {
+pub fn encode_compute_frame[T](
+    c: std.codec.Codec[T],
+    message: T,
+    max: u32,
+    opening: Option[ComputeStreamKind],
+) -> Result[Bytes, ComputeFrameError] {
     let len = std.codec.encoded_len(c, message) ?=> |_e| FrameLength
     if len > int.widen(max) {
         return Error(FrameLength)
@@ -62,8 +68,11 @@ pub fn encode_compute_frame[T](c: std.codec.Codec[T], message: T, max: u32, open
 
 /// Decode only the first frame; return its wire bytes consumed. A decode error is
 /// local to the stream and the caller resets it rather than scanning for another header.
-pub fn decode_compute_frame[T](c: std.codec.Codec[T], input: Bytes, max: u32) -> Result[Option[(T,
-    u64)], ComputeFrameError] {
+pub fn decode_compute_frame[T](
+    c: std.codec.Codec[T],
+    input: Bytes,
+    max: u32,
+) -> Result[Option[(T, u64)], ComputeFrameError] {
     let Some(len) = compute_frame_length(input, max)? else {
         return Ok(None)
     }

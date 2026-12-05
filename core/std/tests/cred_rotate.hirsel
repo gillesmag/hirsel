@@ -1,26 +1,38 @@
 // Credential refresh settings (std.cred) and prove-then-install rotation (std.rotate).
 // expect: run credential_refresh_settings_refuse_bad_timing_and_schedule_from_expiry() = true
 fn credential_refresh_settings_refuse_bad_timing_and_schedule_from_expiry() -> bool {
-    let limits = data.Limits(input_bytes: 4096, depth: 8, nodes: 16, collection: 4,
-        decoded_bytes: 4096, comparison_bytes: 4096, diagnostics: 4, validation_steps: 0,
-        validation_bytes: 0)
-    for value in[0u64, 18446744074u64] {
+    let limits = data.Limits(
+        input_bytes: 4096,
+        depth: 8,
+        nodes: 16,
+        collection: 4,
+        decoded_bytes: 4096,
+        comparison_bytes: 4096,
+        diagnostics: 4,
+        validation_steps: 0,
+        validation_bytes: 0,
+    )
+    for value in [0u64, 18446744074u64] {
         let invalid = cred.RefreshSettings(refresh_lead_s: Some(value), retry_initial_ms: None)
         let Error(Range(setting, value: refused, min, max)) = cred.resolve_refresh(invalid) else {
             return false
         }
-        if setting != "host.credentials.refresh_lead_s" || refused != value || min != 1 || max !=
-            18446744073u64 {
+        if setting != "host.credentials.refresh_lead_s"
+            || refused != value
+            || min != 1
+            || max != 18446744073u64 {
             return false
         }
     }
-    for value in[0u64, 18446744073710u64] {
+    for value in [0u64, 18446744073710u64] {
         let invalid = cred.RefreshSettings(refresh_lead_s: None, retry_initial_ms: Some(value))
         let Error(Range(setting, value: refused, min, max)) = cred.resolve_refresh(invalid) else {
             return false
         }
-        if setting != "host.credentials.retry_initial_ms" || refused != value || min != 1 || max !=
-            18446744073709u64 {
+        if setting != "host.credentials.retry_initial_ms"
+            || refused != value
+            || min != 1
+            || max != 18446744073709u64 {
             return false
         }
     }
@@ -29,15 +41,22 @@ fn credential_refresh_settings_refuse_bad_timing_and_schedule_from_expiry() -> b
         return false
     }
     let input = string.into_bytes(
-        "host_credentials.RefreshSettings(refresh_lead_s: Some(2), retry_initial_ms: Some(250))")
+        "host_credentials.RefreshSettings(refresh_lead_s: Some(2), retry_initial_ms: Some(250))",
+    )
     let settings = result.unwrap(cred.read_refresh_settings(input, limits))
     let policy = result.unwrap(cred.resolve_refresh(settings))
     let expiry_ns = 10000500001u64
     let wake = cred.refresh_wall_ms(expiry_ns, policy)
     let (next, double) = cred.refresh_retry(wake, expiry_ns, policy.retry_ms, policy)
     let (last, capped) = cred.refresh_retry(9900, expiry_ns, 1500, policy)
-    setting == "host.credentials.retry_initial_ms" && retry_ms == 2001 && lead_ms == 2000 && wake ==
-        8001 && next == 8251 && double == 500 && last == 10001 && capped == 2000
+    setting == "host.credentials.retry_initial_ms"
+        && retry_ms == 2001
+        && lead_ms == 2000
+        && wake == 8001
+        && next == 8251
+        && double == 500
+        && last == 10001
+        && capped == 2000
 }
 
 // TLS-10's law over admit, against a pure model of the owner. Attempts: 0 a good
@@ -52,7 +71,7 @@ fn rotate_prove_then_install() -> bool waits {
     let mut proved = 0u64
     let mut held = true
     let mut candidate = 0u64
-    for attempt in[1u64, 0u64, 2u64, 3u64, 1u64, 2u64, 0u64, 1u64, 0u64] {
+    for attempt in [1u64, 0u64, 2u64, 3u64, 1u64, 2u64, 0u64, 1u64, 0u64] {
         if attempt == 3 {
             continue
         }
@@ -110,21 +129,43 @@ fn step(take installed: Result[(), rotate.Kept]) -> String {
 }
 
 // A wrapped key and the PEM leaf a test CA issued for names, valid until not_after.
-fn serving_row(kek: Secret, issuer: x509_build.Issuer, r: Random, name: String, leaf_name: String,
-    serial: u64, not_after_ns: u64) -> https.Row {
+fn serving_row(
+    kek: Secret,
+    issuer: x509_build.Issuer,
+    r: Random,
+    name: String,
+    leaf_name: String,
+    serial: u64,
+    not_after_ns: u64,
+) -> https.Row {
     let mut public: Bytes = list.with_capacity(65)
     let key = result.unwrap(secret.sign_key(P256, r, "tls_serve sign(p256)", mut public))
     let mut sans: List[x509_build.San] = list.new()
     list.push(mut sans, Dns(string.from(leaf_name)))
     let mut leaf: Bytes = list.new()
-    result.unwrap(x509_build.leaf_p256(mut leaf, issuer, r, public, serial, string.from(leaf_name),
-        sans, option.unwrap(time.from_unix_ms(0)), option.unwrap(time.from_unix_ms(4102444800000))))
+    result
+        .unwrap(x509_build.leaf_p256(
+        mut leaf,
+        issuer,
+        r,
+        public,
+        serial,
+        string.from(leaf_name),
+        sans,
+        option.unwrap(time.from_unix_ms(0)),
+        option.unwrap(time.from_unix_ms(4102444800000)),
+    ))
     let mut chain: Bytes = list.new()
     result.unwrap(pem.write(mut chain, Certificate, leaf, 65536))
     let mut blob: Bytes = list.with_capacity(256)
     let _ = result.unwrap(secret.wrap(kek, key, mut blob))
-    https.Row(name: string.from(name), chain: take chain, key_wrap: take blob, kek_gen: 1,
-        not_after_ns)
+    https.Row(
+        name: string.from(name),
+        chain: take chain,
+        key_wrap: take blob,
+        kek_gen: 1,
+        not_after_ns,
+    )
 }
 
 // TLS-10's serving-key case (CERT-5): an edge server installs a certificate row only
@@ -141,8 +182,11 @@ fn rotate_tls_serving_key() -> bool waits {
     let kek = result.unwrap(secret.seal(take raw, "wrap"))
     let mut ca_public: Bytes = list.with_capacity(65)
     let ca_key = result.unwrap(secret.sign_key(P256, r, "sign(p256)", mut ca_public))
-    let issuer = x509_build.Issuer(key: take ca_key, public: take ca_public,
-        common_name: string.from("edge test CA"))
+    let issuer = x509_build.Issuer(
+        key: take ca_key,
+        public: take ca_public,
+        common_name: string.from("edge test CA"),
+    )
     let mut keks: List[https.Kek] = list.new()
     list.push(mut keks, https.Kek(generation: 1, key: secret.share(kek)))
     let edge = https.edge(take keks)

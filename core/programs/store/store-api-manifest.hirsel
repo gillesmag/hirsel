@@ -1,45 +1,94 @@
-fn validate_directory_graph(d: Dir, id: StoreId, take page_record: manifest.PageManifest,
-    allow_tiered: bool) -> Result[manifest.ValidatedPageManifest, Error] waits {
+fn validate_directory_graph(
+    d: Dir,
+    id: StoreId,
+    take page_record: manifest.PageManifest,
+    allow_tiered: bool,
+) -> Result[manifest.ValidatedPageManifest, Error] waits {
     let none = manifest.new_page_locations()
-    walk_directory_graph(d, id, take page_record, allow_tiered, false,
-        manifest.SettledPacks(below: 0, locations: view none))
+    walk_directory_graph(
+        d,
+        id,
+        take page_record,
+        allow_tiered,
+        false,
+        manifest.SettledPacks(below: 0, locations: view none),
+    )
 }
 
-fn validate_export_manifest(d: Dir, id: StoreId, take page_record: manifest.PageManifest,
-    allow_tiered: bool, walk_cold: bool) -> Result[manifest.ValidatedPageManifest, Error] waits {
+fn validate_export_manifest(
+    d: Dir,
+    id: StoreId,
+    take page_record: manifest.PageManifest,
+    allow_tiered: bool,
+    walk_cold: bool,
+) -> Result[manifest.ValidatedPageManifest, Error] waits {
     let none = manifest.new_page_locations()
-    walk_directory_graph(d, id, take page_record, allow_tiered, walk_cold,
-        manifest.SettledPacks(below: 0, locations: view none))
+    walk_directory_graph(
+        d,
+        id,
+        take page_record,
+        allow_tiered,
+        walk_cold,
+        manifest.SettledPacks(below: 0, locations: view none),
+    )
 }
 
-fn walk_directory_graph(d: Dir, id: StoreId, take page_record: manifest.PageManifest,
-    allow_tiered: bool, walk_cold: bool, settled: manifest.SettledPacks) -> Result[
-    manifest.ValidatedPageManifest, Error] waits {
+fn walk_directory_graph(
+    d: Dir,
+    id: StoreId,
+    take page_record: manifest.PageManifest,
+    allow_tiered: bool,
+    walk_cold: bool,
+    settled: manifest.SettledPacks,
+) -> Result[manifest.ValidatedPageManifest, Error] waits {
     walk_directory_preview(d, id, take page_record, allow_tiered, walk_cold, settled, None)
 }
 
-fn walk_directory_preview(d: Dir, id: StoreId, take page_record: manifest.PageManifest,
-    allow_tiered: bool, walk_cold: bool, settled: manifest.SettledPacks, preview: Option[View[
-    pager.PreviewRead]]) -> Result[manifest.ValidatedPageManifest, Error] waits {
+fn walk_directory_preview(
+    d: Dir,
+    id: StoreId,
+    take page_record: manifest.PageManifest,
+    allow_tiered: bool,
+    walk_cold: bool,
+    settled: manifest.SettledPacks,
+    preview: Option[View[pager.PreviewRead]],
+) -> Result[manifest.ValidatedPageManifest, Error] waits {
     let mut repaired: Map[u64, ()] = map.new()
-    walk_directory_repairing(d, id, take page_record, allow_tiered, walk_cold, settled, preview,
-        list.new(), mut repaired)
+    walk_directory_repairing(
+        d,
+        id,
+        take page_record,
+        allow_tiered,
+        walk_cold,
+        settled,
+        preview,
+        list.new(),
+        mut repaired,
+    )
 }
 
 // §15.6 "A repairing open": a listed Memory pack whose own bytes fail is
 // loaded from the first image in `images` (each already stamped for this
 // StoreId) whose copy passes the same checks, and its sequence joins
 // `repaired`. With no image that verifies, the pack's own fault returns.
-fn load_listed_pack(d: Dir, id: StoreId, seq: u64, pack: pages.PagePack, next_stamp: u64,
-    images: List[Dir], mut repaired: Map[u64, ()]) -> Result[manifest.LoadedPack, Error] waits {
+fn load_listed_pack(
+    d: Dir,
+    id: StoreId,
+    seq: u64,
+    pack: pages.PagePack,
+    next_stamp: u64,
+    images: List[Dir],
+    mut repaired: Map[u64, ()],
+) -> Result[manifest.LoadedPack, Error] waits {
     let fault = match manifest.disk_load_page_pack(d, store_key_to_rep(id), seq, pack, next_stamp) {
         Ok(take loaded) => return Ok(take loaded),
         Error(Corrupt(take fault)) => take fault,
         Error(take other) => return Error(failure_from_rep(take other)),
     }
     for image in images {
-        if let Ok(take loaded) = manifest.disk_load_page_pack(image, store_key_to_rep(id), seq,
-            pack, next_stamp) {
+        if let Ok(
+            take loaded,
+        ) = manifest.disk_load_page_pack(image, store_key_to_rep(id), seq, pack, next_stamp) {
             failure_result_from_rep(types.capacity(map.try_reserve(mut repaired, 1)))?
             map.insert(mut repaired, seq, ())
             return Ok(take loaded)
@@ -48,31 +97,68 @@ fn load_listed_pack(d: Dir, id: StoreId, seq: u64, pack: pages.PagePack, next_st
     Error(failure_from_rep(Corrupt(take fault)))
 }
 
-fn walk_directory_repairing(d: Dir, id: StoreId, take page_record: manifest.PageManifest,
-    allow_tiered: bool, walk_cold: bool, settled: manifest.SettledPacks, preview: Option[View[
-    pager.PreviewRead]], images: List[Dir], mut repaired: Map[u64, ()]) -> Result[
-    manifest.ValidatedPageManifest, Error] waits {
-    failure_result_from_rep(
-        pager.require_preview(preview, store_key_to_rep(id), page_record.origin))?
+fn walk_directory_repairing(
+    d: Dir,
+    id: StoreId,
+    take page_record: manifest.PageManifest,
+    allow_tiered: bool,
+    walk_cold: bool,
+    settled: manifest.SettledPacks,
+    preview: Option[View[pager.PreviewRead]],
+    images: List[Dir],
+    mut repaired: Map[u64, ()],
+) -> Result[manifest.ValidatedPageManifest, Error] waits {
+    failure_result_from_rep(pager.require_preview(
+        preview,
+        store_key_to_rep(id),
+        page_record.origin,
+    ))?
     let graph = manifest.PageGraph(stamps: map.new(), frames: map.new(), postorder: list.new())
     // A Directory inventory can still list class-3/4 packs after demotion.
     // The graph walk checks the residency of each reachable collection.
     let mut lists = manifest.empty_listed_pages(true, take graph)
     let mut final_item: Option[u64] = None
     let mut directory = d
-    failure_result_from_rep(manifest.read_page_list(mut directory, store_key_to_rep(id),
-        page_record, page_record.pack_root, None, PackList, mut final_item, mut lists,
-        manifest.read_list_page))?
+    failure_result_from_rep(manifest.read_page_list(
+        mut directory,
+        store_key_to_rep(id),
+        page_record,
+        page_record.pack_root,
+        None,
+        PackList,
+        mut final_item,
+        mut lists,
+        manifest.read_list_page,
+    ))?
     final_item = None
-    failure_result_from_rep(manifest.read_page_list(mut directory, store_key_to_rep(id),
-        page_record, page_record.deferred_frees, None, DeferredList, mut final_item, mut lists,
-        manifest.read_list_page))?
+    failure_result_from_rep(manifest.read_page_list(
+        mut directory,
+        store_key_to_rep(id),
+        page_record,
+        page_record.deferred_frees,
+        None,
+        DeferredList,
+        mut final_item,
+        mut lists,
+        manifest.read_list_page,
+    ))?
     final_item = None
-    failure_result_from_rep(manifest.read_page_list(mut directory, store_key_to_rep(id),
-        page_record, page_record.lineage, None, LineageList, mut final_item, mut lists,
-        manifest.read_list_page))?
-    failure_result_from_rep(
-        manifest.validate_lineage_forks("MANIFEST", page_record, lists.lineage.forks))?
+    failure_result_from_rep(manifest.read_page_list(
+        mut directory,
+        store_key_to_rep(id),
+        page_record,
+        page_record.lineage,
+        None,
+        LineageList,
+        mut final_item,
+        mut lists,
+        manifest.read_list_page,
+    ))?
+    failure_result_from_rep(manifest.validate_lineage_forks(
+        "MANIFEST",
+        page_record,
+        lists.lineage.forks,
+    ))?
     for (seq, _) in lists.class_two {
         if map.contains(lists.packs, seq) {
             return Error(failure_from_rep(format.disk_fault("MANIFEST", 72, Malformed)))
@@ -80,8 +166,13 @@ fn walk_directory_repairing(d: Dir, id: StoreId, take page_record: manifest.Page
     }
     let mut data: Map[u64, manifest.LoadedPack] = map.new()
     for (seq, pack) in lists.class_two {
-        let checked = failure_result_from_rep(
-            journal.check_list_pack(d, store_key_to_rep(id), seq, page_record.next_stamp, pack))?
+        let checked = failure_result_from_rep(journal.check_list_pack(
+            d,
+            store_key_to_rep(id),
+            seq,
+            page_record.next_stamp,
+            pack,
+        ))?
         failure_result_from_rep(types.capacity(map.try_reserve(mut lists.packs, 1)))?
         map.insert(mut lists.packs, seq, checked)
     }
@@ -92,8 +183,12 @@ fn walk_directory_repairing(d: Dir, id: StoreId, take page_record: manifest.Page
             }
             failure_result_from_rep(pager.preview_check_pack(source, seq, pack))?
             if pack.class < 2 {
-                let loaded = failure_result_from_rep(
-                    pager.preview_memory_pack(source, seq, pack, page_record.next_stamp))?
+                let loaded = failure_result_from_rep(pager.preview_memory_pack(
+                    source,
+                    seq,
+                    pack,
+                    page_record.next_stamp,
+                ))?
                 failure_result_from_rep(types.capacity(map.try_reserve(mut data, 1)))?
                 map.insert(mut data, seq, take loaded)
             }
@@ -101,13 +196,22 @@ fn walk_directory_repairing(d: Dir, id: StoreId, take page_record: manifest.Page
             let Some(record) = manifest.disk_index_get(settled.locations.packs, seq) else {
                 return Error(failure_from_rep(format.disk_fault("MANIFEST", 72, Malformed)))
             }
-            if record.class != pack.class || record.frames != pack.frames || record.payload_bytes !=
-                pack.payload_bytes || record.index != pack.index {
+            if record.class != pack.class
+                || record.frames != pack.frames
+                || record.payload_bytes != pack.payload_bytes
+                || record.index != pack.index {
                 return Error(failure_from_rep(format.disk_fault("MANIFEST", 72, Malformed)))
             }
         } else if pack.class < 2 {
-            let loaded = load_listed_pack(d, id, seq, pack, page_record.next_stamp, images,
-                mut repaired)?
+            let loaded = load_listed_pack(
+                d,
+                id,
+                seq,
+                pack,
+                page_record.next_stamp,
+                images,
+                mut repaired,
+            )?
             failure_result_from_rep(types.capacity(map.try_reserve(mut data, 1)))?
             map.insert(mut data, seq, take loaded)
         }
@@ -116,27 +220,59 @@ fn walk_directory_repairing(d: Dir, id: StoreId, take page_record: manifest.Page
         failure_result_from_rep(pager.check_listed_tiered_present(d, lists.packs))?
     }
     for queued in lists.deferred {
-        failure_result_from_rep(manifest.validate_deferred_target(manifest.RecoveryInventory(
-            packs: view lists.packs, next_stamp: page_record.next_stamp,
-            allow_tiered: allow_tiered), queued.target))?
+        failure_result_from_rep(manifest.validate_deferred_target(
+            manifest.RecoveryInventory(
+                packs: view lists.packs,
+                next_stamp: page_record.next_stamp,
+                allow_tiered: allow_tiered,
+            ),
+            queued.target,
+        ))?
     }
-    let (take resolved_graph, take cold_roots, take pending) = disk_allocation(scoped fn() ->
-        Result[(manifest.PageGraph, List[page_layout.PagePtr], List[page_layout.BlobRef]), Error] {
-        let mut candidate: manifest.PageGraph = clone(lists.live_graph)
-        let mut needed: List[page_layout.BlobRef] = list.new()
-        let mut collected: List[page_layout.PagePtr] = list.new()
-        let inventory = manifest.RecoveryInventory(packs: view lists.packs,
-            next_stamp: page_record.next_stamp, allow_tiered: allow_tiered)
-        for item in page_record.branches {
-            failure_result_from_rep(manifest.resolve_data_roots(data, inventory, settled,
-                item.roots, walk_cold, mut collected, mut needed, mut candidate))?
-        }
-        for held in page_record.pins {
-            failure_result_from_rep(manifest.resolve_data_roots(data, inventory, settled,
-                held.roots, walk_cold, mut collected, mut needed, mut candidate))?
-        }
-        Ok((take candidate, take collected, take needed))
-    })?
+    let (
+        take resolved_graph,
+        take cold_roots,
+        take pending,
+    ) = disk_allocation(
+        scoped fn() -> Result[
+            (manifest.PageGraph, List[page_layout.PagePtr], List[page_layout.BlobRef]),
+            Error,
+        ] {
+            let mut candidate: manifest.PageGraph = clone(lists.live_graph)
+            let mut needed: List[page_layout.BlobRef] = list.new()
+            let mut collected: List[page_layout.PagePtr] = list.new()
+            let inventory = manifest.RecoveryInventory(
+                packs: view lists.packs,
+                next_stamp: page_record.next_stamp,
+                allow_tiered: allow_tiered,
+            )
+            for item in page_record.branches {
+                failure_result_from_rep(manifest.resolve_data_roots(
+                    data,
+                    inventory,
+                    settled,
+                    item.roots,
+                    walk_cold,
+                    mut collected,
+                    mut needed,
+                    mut candidate,
+                ))?
+            }
+            for held in page_record.pins {
+                failure_result_from_rep(manifest.resolve_data_roots(
+                    data,
+                    inventory,
+                    settled,
+                    held.roots,
+                    walk_cold,
+                    mut collected,
+                    mut needed,
+                    mut candidate,
+                ))?
+            }
+            Ok((take candidate, take collected, take needed))
+        },
+    )?
     let mut resolved = take resolved_graph
     for reference in pending {
         let row = option.unwrap(map.get(lists.packs, reference.pack))
@@ -144,11 +280,22 @@ fn walk_directory_repairing(d: Dir, id: StoreId, take page_record: manifest.Page
             let Some(source) = preview else {
                 return Error(Missing("preview archive"))
             }
-            failure_result_from_rep(
-                pager.preview_memory_pack(source, reference.pack, row, page_record.next_stamp))?
+            failure_result_from_rep(pager.preview_memory_pack(
+                source,
+                reference.pack,
+                row,
+                page_record.next_stamp,
+            ))?
         } else {
-            load_listed_pack(d, id, reference.pack, row, page_record.next_stamp, images,
-                mut repaired)?
+            load_listed_pack(
+                d,
+                id,
+                reference.pack,
+                row,
+                page_record.next_stamp,
+                images,
+                mut repaired,
+            )?
         }
         let path = failure_result_from_rep(manifest.paged_pack_path(reference.pack))?
         let value = failure_result_from_rep(manifest.verified_blob_body(path, loaded, reference))?
@@ -156,41 +303,90 @@ fn walk_directory_repairing(d: Dir, id: StoreId, take page_record: manifest.Page
         map.insert(mut resolved.frames, reference.stamp, ReadBlob(take value))
     }
     if walk_cold {
-        failure_result_from_rep(pager.walk_cold_reachable(d, store_key_to_rep(id), lists.packs,
-            page_record.next_stamp, settled.below, cold_roots, lists.deferred,
-            mut resolved.stamps))?
+        failure_result_from_rep(pager.walk_cold_reachable(
+            d,
+            store_key_to_rep(id),
+            lists.packs,
+            page_record.next_stamp,
+            settled.below,
+            cold_roots,
+            lists.deferred,
+            mut resolved.stamps,
+        ))?
     }
     let manifest.ListedPages(packs: take inventory, lineage: take lineage, ..) = take lists
-    Ok(manifest.ValidatedPageManifest(manifest: take page_record, inventory: take inventory,
-        lineage: take lineage, graph: take resolved, allow_tiered: allow_tiered))
+    Ok(manifest.ValidatedPageManifest(
+        manifest: take page_record,
+        inventory: take inventory,
+        lineage: take lineage,
+        graph: take resolved,
+        allow_tiered: allow_tiered,
+    ))
 }
 
 // A writer or follower accepts Tiered roots. The walk reads
 // the collection map and the pack list, never a Cold page (§13.8). Whether the
 // open can fund them is checked once the holders are attached.
-fn validate_store_manifest(d: Dir, id: StoreId, take page_record: manifest.PageManifest) -> Result[
-    manifest.ValidatedPageManifest, Error] waits {
+fn validate_store_manifest(
+    d: Dir,
+    id: StoreId,
+    take page_record: manifest.PageManifest,
+) -> Result[manifest.ValidatedPageManifest, Error] waits {
     validate_directory_graph(d, id, take page_record, true)
 }
 
-fn select_page_manifest_holds(d: Dir, id: StoreId, take page_record: manifest.PageManifest,
-    c: Clock, poll_ns: u64, preview: Option[View[pager.PreviewRead]]) -> Result[(
-    manifest.ValidatedPageManifest, DirectoryJournalPrefix, manifest.CollectedArchiveHolds),
-    Error] waits {
+fn select_page_manifest_holds(
+    d: Dir,
+    id: StoreId,
+    take page_record: manifest.PageManifest,
+    c: Clock,
+    poll_ns: u64,
+    preview: Option[View[pager.PreviewRead]],
+) -> Result[
+    (manifest.ValidatedPageManifest, DirectoryJournalPrefix, manifest.CollectedArchiveHolds),
+    Error,
+] waits {
     let mut repaired: Map[u64, ()] = map.new()
-    select_page_manifest_repairing(d, id, take page_record, c, poll_ns, preview, list.new(),
-        mut repaired, None)
+    select_page_manifest_repairing(
+        d,
+        id,
+        take page_record,
+        c,
+        poll_ns,
+        preview,
+        list.new(),
+        mut repaired,
+        None,
+    )
 }
 
-fn select_page_manifest_repairing(d: Dir, id: StoreId, take page_record: manifest.PageManifest,
-    c: Clock, poll_ns: u64, preview: Option[View[pager.PreviewRead]], images: List[Dir],
-    mut repaired: Map[u64, ()], diagnostics: Option[OpenDiagnostics]) -> Result[(
-    manifest.ValidatedPageManifest, DirectoryJournalPrefix, manifest.CollectedArchiveHolds),
-    Error] waits {
+fn select_page_manifest_repairing(
+    d: Dir,
+    id: StoreId,
+    take page_record: manifest.PageManifest,
+    c: Clock,
+    poll_ns: u64,
+    preview: Option[View[pager.PreviewRead]],
+    images: List[Dir],
+    mut repaired: Map[u64, ()],
+    diagnostics: Option[OpenDiagnostics],
+) -> Result[
+    (manifest.ValidatedPageManifest, DirectoryJournalPrefix, manifest.CollectedArchiveHolds),
+    Error,
+] waits {
     failure_result_from_rep(manifest.disk_io(host.sync_dir(d)))?
     let none = manifest.new_page_locations()
-    let validated = walk_directory_repairing(d, id, take page_record, true, false,
-        manifest.SettledPacks(below: 0, locations: view none), preview, images, mut repaired)?
+    let validated = walk_directory_repairing(
+        d,
+        id,
+        take page_record,
+        true,
+        false,
+        manifest.SettledPacks(below: 0, locations: view none),
+        preview,
+        images,
+        mut repaired,
+    )?
     note_open_event(diagnostics, WakePhase(WAKE_STORE_MANIFEST_DECODED))
     let prefix = select_directory_prefix(d, id, validated.manifest.first_live, c, poll_ns)?
     let _ = failure_result_from_rep(catalog.stamp_after(prefix.high_stamp))?
@@ -203,44 +399,81 @@ fn select_page_manifest_repairing(d: Dir, id: StoreId, take page_record: manifes
             failure_result_from_rep(types.capacity(list.try_reserve(mut local, 1)))?
             list.push(mut local, arc.share(p))
         }
-        failure_result_from_rep(
-            manifest.directory_cleanup_plan(d, store_key_to_rep(id), validated, local))?
+        failure_result_from_rep(manifest.directory_cleanup_plan(
+            d,
+            store_key_to_rep(id),
+            validated,
+            local,
+        ))?
     } else {
-        failure_result_from_rep(
-            manifest.directory_cleanup_plan(d, store_key_to_rep(id), validated, prefix.introduced))?
+        failure_result_from_rep(manifest.directory_cleanup_plan(
+            d,
+            store_key_to_rep(id),
+            validated,
+            prefix.introduced,
+        ))?
     }
     Ok((take validated, take prefix, take holds))
 }
 
-fn clean_selected_directory(d: Dir, id: StoreId, validated: manifest.ValidatedPageManifest,
-    prefix: DirectoryJournalPrefix, take holds: manifest.CollectedArchiveHolds, take mirror: Option[
-    manifest.ManifestMirror]) -> Result[(), Error] waits {
+fn clean_selected_directory(
+    d: Dir,
+    id: StoreId,
+    validated: manifest.ValidatedPageManifest,
+    prefix: DirectoryJournalPrefix,
+    take holds: manifest.CollectedArchiveHolds,
+    take mirror: Option[manifest.ManifestMirror],
+) -> Result[(), Error] waits {
     let mut reservations = manifest.genesis_pack_disk()
     failure_result_from_rep(manifest.seed_direct_packs(mut reservations, prefix.introduced))?
     for place in prefix.introduced {
-        let _ = failure_result_from_rep(
-            manifest.read_directory_direct(d, store_key_to_rep(id), place, None, false, None))?
+        let _ = failure_result_from_rep(manifest.read_directory_direct(
+            d,
+            store_key_to_rep(id),
+            place,
+            None,
+            false,
+            None,
+        ))?
     }
-    let _ = failure_result_from_rep(
-        manifest.cleanup_page_manifest_with_holds(d, validated.manifest, take holds, take mirror))?
+    let _ = failure_result_from_rep(manifest.cleanup_page_manifest_with_holds(
+        d,
+        validated.manifest,
+        take holds,
+        take mirror,
+    ))?
     Ok(())
 }
 
-fn validate_new_page_manifest(d: Dir, id: StoreId, raw: Bytes, target: manifest.TargetLimits,
-    settled: manifest.SettledPacks) -> Result[(), Error] waits {
+fn validate_new_page_manifest(
+    d: Dir,
+    id: StoreId,
+    raw: Bytes,
+    target: manifest.TargetLimits,
+    settled: manifest.SettledPacks,
+) -> Result[(), Error] waits {
     validate_new_preview_manifest(d, id, raw, target, settled, None)
 }
 
-fn validate_new_preview_manifest(d: Dir, id: StoreId, raw: Bytes, target: manifest.TargetLimits,
-    settled: manifest.SettledPacks, preview: Option[View[pager.PreviewRead]]) -> Result[(),
-    Error] waits {
+fn validate_new_preview_manifest(
+    d: Dir,
+    id: StoreId,
+    raw: Bytes,
+    target: manifest.TargetLimits,
+    settled: manifest.SettledPacks,
+    preview: Option[View[pager.PreviewRead]],
+) -> Result[(), Error] waits {
     if let Some(problem) = types.journal_floor(target.checkpoint, target.journal, target.frame) {
         return Error(Full(Journal(problem)))
     }
-    let (owner, take page_record) = disk_allocation(scoped fn() -> Result[(StoreId,
-        manifest.PageManifest), Error] {
-        disk_read_page_manifest("MANIFEST.tmp", raw)
-    })?
+    let (
+        owner,
+        take page_record,
+    ) = disk_allocation(
+        scoped fn() -> Result[(StoreId, manifest.PageManifest), Error] {
+            disk_read_page_manifest("MANIFEST.tmp", raw)
+        },
+    )?
     if !types.same(owner.hi, owner.lo, id.hi, id.lo) {
         return Error(failure_from_rep(format.disk_fault("MANIFEST.tmp", 0, Header)))
     }
@@ -257,23 +490,39 @@ fn validate_new_preview_manifest(d: Dir, id: StoreId, raw: Bytes, target: manife
 }
 
 // Check the cut's new packs on disk before publishing their references.
-fn validate_written_packs(d: Dir, id: StoreId, raw: Bytes, settled: manifest.SettledPacks) ->
-    Result[(), Error] waits {
-    let (_, take page_record) = disk_allocation(scoped fn() -> Result[(StoreId,
-        manifest.PageManifest), Error] {
-        disk_read_page_manifest("MANIFEST.tmp", raw)
-    })?
+fn validate_written_packs(
+    d: Dir,
+    id: StoreId,
+    raw: Bytes,
+    settled: manifest.SettledPacks,
+) -> Result[(), Error] waits {
+    let (
+        _,
+        take page_record,
+    ) = disk_allocation(
+        scoped fn() -> Result[(StoreId, manifest.PageManifest), Error] {
+            disk_read_page_manifest("MANIFEST.tmp", raw)
+        },
+    )?
     let _ = walk_directory_graph(d, id, take page_record, true, true, settled)?
     Ok(())
 }
 
 // An install also checks NEW's limits. A leased cut or a restore fold
 // checks its new packs while the previous checkpoint is still recoverable.
-fn validate_cut_pages(d: Dir, id: StoreId, raw: Bytes, target: Option[manifest.TargetLimits],
-    verify_packs: bool, published: manifest.PackDiskState, preview: Option[View[
-    pager.PreviewRead]]) -> Result[(), Error] waits {
-    let settled = manifest.SettledPacks(below: manifest.pack_next(published),
-        locations: manifest.pack_locations(published))
+fn validate_cut_pages(
+    d: Dir,
+    id: StoreId,
+    raw: Bytes,
+    target: Option[manifest.TargetLimits],
+    verify_packs: bool,
+    published: manifest.PackDiskState,
+    preview: Option[View[pager.PreviewRead]],
+) -> Result[(), Error] waits {
+    let settled = manifest.SettledPacks(
+        below: manifest.pack_next(published),
+        locations: manifest.pack_locations(published),
+    )
     if let Some(wanted) = target {
         return validate_new_preview_manifest(d, id, raw, wanted, settled, preview)
     }
@@ -284,13 +533,17 @@ fn validate_cut_pages(d: Dir, id: StoreId, raw: Bytes, target: Option[manifest.T
 }
 
 fn disk_allocation[T](operation: scoped[view] fn() -> Result[T, Error]) -> Result[T, Error] {
-    failure_result_from_rep(manifest.disk_allocation(scoped fn() -> Result[T, types.Failure] {
-        failure_result_to_rep(operation())
-    }))
+    failure_result_from_rep(manifest.disk_allocation(
+        scoped fn() -> Result[T, types.Failure] {
+            failure_result_to_rep(operation())
+        },
+    ))
 }
 
-fn disk_read_page_manifest(path: String, raw: Bytes) -> Result[(StoreId, manifest.PageManifest),
-    Error] {
+fn disk_read_page_manifest(
+    path: String,
+    raw: Bytes,
+) -> Result[(StoreId, manifest.PageManifest), Error] {
     let (id, take decoded) = failure_result_from_rep(manifest.disk_read_page_manifest(path, raw))?
     Ok((store_key_from_rep(id), take decoded))
 }
@@ -302,14 +555,21 @@ fn read_page_manifest_file(d: Dir) -> Result[(StoreId, manifest.PageManifest), E
 
 // The writable recovery's selection under LOCK, with the mirror its cleanup
 // owes the other slot when the two slots differ.
-fn select_page_manifest_file(d: Dir) -> Result[(StoreId, manifest.PageManifest, Option[
-    manifest.ManifestMirror]), Error] waits {
-    let (id, take decoded, take mirror) = failure_result_from_rep(
-        manifest.select_page_manifest_file(d))?
+fn select_page_manifest_file(
+    d: Dir,
+) -> Result[(StoreId, manifest.PageManifest, Option[manifest.ManifestMirror]), Error] waits {
+    let (
+        id,
+        take decoded,
+        take mirror,
+    ) = failure_result_from_rep(manifest.select_page_manifest_file(d))?
     Ok((store_key_from_rep(id), take decoded, take mirror))
 }
 
-fn seal_page_manifest_file(mut raw: Bytes, context: format.DiskContext, level_number: u32) ->
-    Result[(), Error] {
+fn seal_page_manifest_file(
+    mut raw: Bytes,
+    context: format.DiskContext,
+    level_number: u32,
+) -> Result[(), Error] {
     failure_result_from_rep(manifest.seal_page_manifest_file(mut raw, context, level_number))
 }

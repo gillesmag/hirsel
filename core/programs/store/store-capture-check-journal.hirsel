@@ -5,26 +5,34 @@ fn check_stream_ops(path: String, raw: Bytes, mut at: u64, control: bool) -> Res
     }
     for _ in 0u64 .. op_count {
         let kind = failure_result_from_rep(format.disk_number(path, raw, mut at, 1))?
-        let (key, end_key) = failure_result_from_rep(capture.check_journal_blob(path, raw, mut at,
-            4096))?
+        let (
+            key,
+            end_key,
+        ) = failure_result_from_rep(capture.check_journal_blob(path, raw, mut at, 4096))?
         if control {
             if kind != 1 || end_key != key {
                 return Error(failure_from_rep(format.disk_fault(path, at, Malformed)))
             }
-            let (first, end) = failure_result_from_rep(capture.check_journal_blob(path, raw, mut at,
-                1048576))?
-            let _ = txn.decode_stream_control(list.slice(raw, first, end)) ?=> |_| failure_from_rep(
-                format.disk_fault(path, at, Malformed))
+            let (
+                first,
+                end,
+            ) = failure_result_from_rep(capture.check_journal_blob(path, raw, mut at, 1048576))?
+            let _ = txn.decode_stream_control(list.slice(raw, first, end))
+                ?=> |_| failure_from_rep(format.disk_fault(path, at, Malformed))
             continue
         }
         if end_key == key || kind == 0 || kind > 2 {
             return Error(failure_from_rep(format.disk_fault(path, at, Malformed)))
         }
         if kind != 2 {
-            let (first, end) = failure_result_from_rep(capture.check_journal_blob(path, raw, mut at,
-                1048576))?
-            if !format.valid_journal_stream_value(list.slice(raw, key, end_key), list.slice(raw,
-                first, end)) {
+            let (
+                first,
+                end,
+            ) = failure_result_from_rep(capture.check_journal_blob(path, raw, mut at, 1048576))?
+            if !format.valid_journal_stream_value(
+                list.slice(raw, key, end_key),
+                list.slice(raw, first, end),
+            ) {
                 return Error(failure_from_rep(format.disk_fault(path, at, Malformed)))
             }
         }
@@ -54,8 +62,10 @@ fn check_keyed_ops(path: String, raw: Bytes, mut at: u64) -> Result[bool, Error]
         if kind != 1 && kind != 2 {
             return Error(failure_from_rep(format.disk_fault(path, at - 1, Malformed)))
         }
-        let (key, end_key) = failure_result_from_rep(capture.check_journal_blob(path, raw, mut at,
-            key_max))?
+        let (
+            key,
+            end_key,
+        ) = failure_result_from_rep(capture.check_journal_blob(path, raw, mut at, key_max))?
         if key == end_key {
             return Error(failure_from_rep(format.disk_fault(path, at, Malformed)))
         }
@@ -68,8 +78,12 @@ fn check_keyed_ops(path: String, raw: Bytes, mut at: u64) -> Result[bool, Error]
                     5 => 8u64,
                     _ => 0u64,
                 }
-                let _ = failure_result_from_rep(capture.check_journal_blob(path, raw, mut at,
-                    max_value))?
+                let _ = failure_result_from_rep(capture.check_journal_blob(
+                    path,
+                    raw,
+                    mut at,
+                    max_value,
+                ))?
             },
             2 => {
                 deleted = true
@@ -80,12 +94,19 @@ fn check_keyed_ops(path: String, raw: Bytes, mut at: u64) -> Result[bool, Error]
     Ok(deleted)
 }
 
-fn check_journal_commit(dir: Dir, id: types.StoreKey, target: Option[Dir],
-    mut state: capture.CheckJournal, path: String, offset: u64, raw: Bytes) -> Result[(),
-    Error] waits {
+fn check_journal_commit(
+    dir: Dir,
+    id: types.StoreKey,
+    target: Option[Dir],
+    mut state: capture.CheckJournal,
+    path: String,
+    offset: u64,
+    raw: Bytes,
+) -> Result[(), Error] waits {
     let mut at = 0u64
-    let branch_id: u32 = int.truncate(failure_result_from_rep(format.disk_number(path, raw, mut at,
-        4))?)
+    let branch_id: u32 = int.truncate(
+        failure_result_from_rep(format.disk_number(path, raw, mut at, 4))?,
+    )
     let head_version = failure_result_from_rep(format.disk_number(path, raw, mut at, 8))?
     let _ = failure_result_from_rep(format.disk_number(path, raw, mut at, 8))?
     let Some(slot) = capture.check_branch_slot(state.branches, branch_id) else {
@@ -110,11 +131,23 @@ fn check_journal_commit(dir: Dir, id: types.StoreKey, target: Option[Dir],
                 let op_count = failure_result_from_rep(format.disk_count(path, raw, mut at, 9))?
                 let mut ops = format.CaptureOps(at: at, left: op_count, identities: None)
                 // Unbounded: walks a cursor until its rows run out.
-                while let Some(op) = failure_result_from_rep(format.capture_next_op(path, raw,
-                    state.limits.value, mut ops))? forever {
+                while let Some(
+                    op,
+                ) = failure_result_from_rep(format.capture_next_op(
+                    path,
+                    raw,
+                    state.limits.value,
+                    mut ops,
+                ))? forever {
                     if let CaptureDirect(_, _, _, place) = op {
-                        let _ = failure_result_from_rep(manifest.read_directory_direct(dir, id,
-                            place, target, false, None))?
+                        let _ = failure_result_from_rep(manifest.read_directory_direct(
+                            dir,
+                            id,
+                            place,
+                            target,
+                            false,
+                            None,
+                        ))?
                     }
                 }
                 at = ops.at
@@ -141,8 +174,11 @@ fn check_journal_commit(dir: Dir, id: types.StoreKey, target: Option[Dir],
     Ok(())
 }
 
-fn check_journal(mut p: PreparedCapture, target: Option[Dir], mut spent: u64) -> Result[u64,
-    Error] waits {
+fn check_journal(
+    mut p: PreparedCapture,
+    target: Option[Dir],
+    mut spent: u64,
+) -> Result[u64, Error] waits {
     let mut state = {
         let m = capture.prepared_manifest(p.state)
         let mut state = capture.CheckJournal(
@@ -153,31 +189,59 @@ fn check_journal(mut p: PreparedCapture, target: Option[Dir], mut spent: u64) ->
             limits: m.limits,
         )
         for holder in m.branches {
-            capture.check_add_branch(mut state, holder.id, holder.version, holder.name, list.len(
-                holder.roots.keyed) != 0)
+            capture.check_add_branch(
+                mut state,
+                holder.id,
+                holder.version,
+                holder.name,
+                list.len(holder.roots.keyed) != 0,
+            )
         }
-        list.sort(mut state.branches, fn(a: capture.CheckBranch, b: capture.CheckBranch) -> Order {
-            order.compare(a.id, b.id)
-        })
+        list.sort(
+            mut state.branches,
+            fn(a: capture.CheckBranch, b: capture.CheckBranch) -> Order {
+                order.compare(a.id, b.id)
+            },
+        )
         take state
     }
     let dir = capture.prepared_dir(p.state)
     let id = capture.prepared_id(p.state)
     for i in 0u64 .. capture.prepared_segment_count(p.state) {
-        let (size, _) = failure_result_from_rep(capture.scan_prepared_segment(mut p.state, i,
-            KeepEvents, mut state, scoped fn(mut replay: capture.CheckJournal, path: String,
-            at: u64, kind: u16, raw: Bytes) -> Result[(), types.Failure] waits {
-            let checked = if kind == 0x0011 {
-                failure_result_to_rep(check_journal_commit(dir, id, target, mut replay, path, at,
-                    raw))
-            } else {
-                capture.check_journal_fork(mut replay, path, at, raw)
-            }
-            match take checked {
-                Error(Corrupt(take found)) => Error(format.disk_fault(path, at, found.why)),
-                take verdict => take verdict,
-            }
-        }))?
+        let (
+            size,
+            _,
+        ) = failure_result_from_rep(capture.scan_prepared_segment(
+            mut p.state,
+            i,
+            KeepEvents,
+            mut state,
+            scoped fn(
+                mut replay: capture.CheckJournal,
+                path: String,
+                at: u64,
+                kind: u16,
+                raw: Bytes,
+            ) -> Result[(), types.Failure] waits {
+                let checked = if kind == 0x0011 {
+                    failure_result_to_rep(check_journal_commit(
+                        dir,
+                        id,
+                        target,
+                        mut replay,
+                        path,
+                        at,
+                        raw,
+                    ))
+                } else {
+                    capture.check_journal_fork(mut replay, path, at, raw)
+                }
+                match take checked {
+                    Error(Corrupt(take found)) => Error(format.disk_fault(path, at, found.why)),
+                    take verdict => take verdict,
+                }
+            },
+        ))?
         spent = capture.capture_add(spent, size)
     }
     Ok(state.branches[0].head)

@@ -3,14 +3,30 @@
 fn stream_law_head(at_seq: u64) -> history.HistoryHead {
     let base = pages.HistoryRef(seq: 1, epoch: 1, len: 189, digest: 0x2701)
     let newest = pages.HistoryRef(seq: at_seq, epoch: 1, len: 189, digest: 0x2702)
-    history.HistoryHead(authority_kind: 1, store: types.StoreKey(hi: 9, lo: 10),
-        pair: history.HistoryPair(epoch: 1, holder: types.StoreKey(hi: 11, lo: 12)), activation: 0,
-        entry: newest, checkpoint: base, floor: 1, binding: [0; 32], origin: None)
+    history.HistoryHead(
+        authority_kind: 1,
+        store: types.StoreKey(hi: 9, lo: 10),
+        pair: history.HistoryPair(epoch: 1, holder: types.StoreKey(hi: 11, lo: 12)),
+        activation: 0,
+        entry: newest,
+        checkpoint: base,
+        floor: 1,
+        binding: [0; 32],
+        origin: None,
+    )
 }
 
 fn stream_law_authority() -> Result[Bytes, Error] {
-    let config = history.object_history_config(s3.Bucket(endpoint: "https://s3.amazonaws.com",
-        aws_region: "us-east-1", bucket: "bucket", prefix: "p", style: Path), "bucket")
+    let config = history.object_history_config(
+        s3.Bucket(
+            endpoint: "https://s3.amazonaws.com",
+            aws_region: "us-east-1",
+            bucket: "bucket",
+            prefix: "p",
+            style: Path,
+        ),
+        "bucket",
+    )
     failure_result_from_rep(history.history_config_bytes(config))
 }
 
@@ -29,21 +45,35 @@ fn stream_law_sid() -> HostStreamId {
 }
 
 fn stream_law_tail(inc: u64, from_seq: u64, cutoff: u64, at: u64) -> format.SealedTail {
-    format.SealedTail(tail: format.StreamRef(sid: host_stream_id_to_rep(HostStreamId(hi: 21,
-        lo: 22)), inc, from_seq, from_frame: 0), cutoff, at)
+    format.SealedTail(
+        tail: format.StreamRef(
+            sid: host_stream_id_to_rep(HostStreamId(hi: 21, lo: 22)),
+            inc,
+            from_seq,
+            from_frame: 0,
+        ),
+        cutoff,
+        at,
+    )
 }
 
 fn stream_law_attached(head: history.HistoryHead, a: format.Attach) -> Result[Bytes, Error] {
     let authority = stream_law_authority()?
     let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
     failure_result_from_rep(history.history_encode_head(mut raw, head, authority))?
-    failure_result_from_rep(format.stream_attach_append(mut raw, format.DiskContext(
-        store: head.store, role: 7, seq: head.entry.seq), a))?
+    failure_result_from_rep(format.stream_attach_append(
+        mut raw,
+        format.DiskContext(store: head.store, role: 7, seq: head.entry.seq),
+        a,
+    ))?
     Ok(take raw)
 }
 
-fn stream_law_expect_malformed(head: history.HistoryHead, a: format.Attach,
-    take description: String) -> Result[(), Error] {
+fn stream_law_expect_malformed(
+    head: history.HistoryHead,
+    a: format.Attach,
+    take description: String,
+) -> Result[(), Error] {
     let raw = stream_law_attached(head, a)?
     match failure_result_from_rep(history.history_decode_head_attach(raw)) {
         Error(Corrupt(Fault(file: f, why: Malformed, ..))) if f == "head" => Ok(()),
@@ -61,18 +91,25 @@ fn bucket_stream_attached_head_refused() -> Result[(), Error] {
     let mut sealed: List[format.SealedTail] = list.new()
     list.push(mut sealed, stream_law_tail(1, 3, 4, 2))
     list.push(mut sealed, stream_law_tail(2, 7, 9, 5))
-    let tail_ref = format.StreamRef(sid: host_stream_id_to_rep(stream_law_sid()), inc: 3,
-        from_seq: 40, from_frame: 2)
-    let raw = stream_law_attached(head, format.Attach(settles: 6, live: Some(tail_ref),
-        sealed: take sealed))?
+    let tail_ref = format.StreamRef(
+        sid: host_stream_id_to_rep(stream_law_sid()),
+        inc: 3,
+        from_seq: 40,
+        from_frame: 2,
+    )
+    let raw = stream_law_attached(
+        head,
+        format.Attach(settles: 6, live: Some(tail_ref), sealed: take sealed),
+    )?
     // 4,999 bytes is the head bound with a full ATTACH; this one holds two sealed tails.
     if list.len(raw) > 4999 {
         fail("an attached head passed its bound")
     }
     let expected_sid = stream_law_sid()
     match failure_result_from_rep(history.history_decode_head(raw)) {
-        Error(Attached(Some(sid))) if types.same(sid.hi, sid.lo, expected_sid.hi,
-            expected_sid.lo) => (),
+        Error(
+            Attached(Some(sid)),
+        ) if types.same(sid.hi, sid.lo, expected_sid.hi, expected_sid.lo) => (),
         _ => fail("a non-streamed reader accepted an attached head"),
     }
     let (_, take attach) = failure_result_from_rep(history.history_decode_head_attach(raw))?
@@ -82,12 +119,19 @@ fn bucket_stream_attached_head_refused() -> Result[(), Error] {
     let Some(r) = a.live else {
         fail("the attached reader lost the live tail")
     }
-    if a.settles != 6 || r.inc != 3 || r.from_seq != 40 || r.from_frame != 2 || list.len(
-        a.sealed) != 2 || a.sealed[1].cutoff != 9 || a.sealed[1].at != 5 {
+    if a.settles != 6
+        || r.inc != 3
+        || r.from_seq != 40
+        || r.from_frame != 2
+        || list.len(a.sealed) != 2
+        || a.sealed[1].cutoff != 9
+        || a.sealed[1].at != 5 {
         fail("ATTACH did not read back as written")
     }
-    let direct = stream_law_attached(head, format.Attach(settles: 0, live: None,
-        sealed: list.new()))?
+    let direct = stream_law_attached(
+        head,
+        format.Attach(settles: 0, live: None, sealed: list.new()),
+    )?
     match failure_result_from_rep(history.history_decode_head(direct)) {
         Error(Attached(None)) => (),
         _ => fail("direct service did not report no live stream"),
@@ -95,16 +139,25 @@ fn bucket_stream_attached_head_refused() -> Result[(), Error] {
     let mut falling: List[format.SealedTail] = list.new()
     list.push(mut falling, stream_law_tail(1, 3, 4, 4))
     list.push(mut falling, stream_law_tail(2, 7, 9, 3))
-    stream_law_expect_malformed(head, format.Attach(settles: 0, live: None, sealed: take falling),
-        "a sealed `at` fell")?
+    stream_law_expect_malformed(
+        head,
+        format.Attach(settles: 0, live: None, sealed: take falling),
+        "a sealed `at` fell",
+    )?
     let mut ahead: List[format.SealedTail] = list.new()
     list.push(mut ahead, stream_law_tail(1, 3, 4, 6))
-    stream_law_expect_malformed(head, format.Attach(settles: 0, live: None, sealed: take ahead),
-        "a sealed `at` passed the head position")?
+    stream_law_expect_malformed(
+        head,
+        format.Attach(settles: 0, live: None, sealed: take ahead),
+        "a sealed `at` passed the head position",
+    )?
     let mut backwards: List[format.SealedTail] = list.new()
     list.push(mut backwards, stream_law_tail(1, 8, 7, 2))
-    stream_law_expect_malformed(head, format.Attach(settles: 0, live: None, sealed: take backwards),
-        "a sealed cutoff below its start")?
+    stream_law_expect_malformed(
+        head,
+        format.Attach(settles: 0, live: None, sealed: take backwards),
+        "a sealed cutoff below its start",
+    )?
     let mut nine: List[format.SealedTail] = list.new()
     for _ in 0u64 .. 9 {
         list.push(mut nine, stream_law_tail(1, 1, 1, 1))
@@ -121,14 +174,37 @@ fn bucket_stream_attached_head_refused() -> Result[(), Error] {
 
 fn stream_law_register(rev: u64, low_seq: u64, k: u64) -> format.StreamRegister {
     let mut rows: List[format.RegRow] = list.new()
-    list.push(mut rows, format.RegRow(store: store_key_to_rep(StoreId(hi: 1, lo: 2)), epoch: 4,
-        token: store_key_to_rep(StoreId(hi: 5, lo: 6)), rev_hold: rev, abandoned: false))
-    list.push(mut rows, format.RegRow(store: store_key_to_rep(StoreId(hi: 1, lo: 3)), epoch: 2,
-        token: store_key_to_rep(StoreId(hi: 7, lo: 8)), rev_hold: rev - 1, abandoned: true))
-    format.StreamRegister(rev, sid: host_stream_id_to_rep(stream_law_sid()), inc: 2,
-        holder: store_key_to_rep(StoreId(hi: 30, lo: 31)), collecting: false, low_inc: 2, low_seq,
+    list.push(
+        mut rows,
+        format.RegRow(
+            store: store_key_to_rep(StoreId(hi: 1, lo: 2)),
+            epoch: 4,
+            token: store_key_to_rep(StoreId(hi: 5, lo: 6)),
+            rev_hold: rev,
+            abandoned: false,
+        ),
+    )
+    list.push(
+        mut rows,
+        format.RegRow(
+            store: store_key_to_rep(StoreId(hi: 1, lo: 3)),
+            epoch: 2,
+            token: store_key_to_rep(StoreId(hi: 7, lo: 8)),
+            rev_hold: rev - 1,
+            abandoned: true,
+        ),
+    )
+    format.StreamRegister(
+        rev,
+        sid: host_stream_id_to_rep(stream_law_sid()),
+        inc: 2,
+        holder: store_key_to_rep(StoreId(hi: 30, lo: 31)),
+        collecting: false,
+        low_inc: 2,
+        low_seq,
         index: Some(format.RegIndex(k, len: 100, digest: 0x77, covers_inc: 2, covers_seq: 40)),
-        rows: take rows)
+        rows: take rows,
+    )
 }
 
 // L90 (§12.11.2, §12.11.3 rule 1): a register body is 110 + 49 per row, a body
@@ -143,35 +219,54 @@ fn bucket_stream_register_rules() -> Result[(), Error] {
     if list.len(raw) != 72 + 16 + 110 + 2 * 49 {
         fail("the register body is not 110 + 49 per row")
     }
-    let read = failure_result_from_rep(manifest.stream_register_decode(raw, host_stream_id_to_rep(
-        stream_law_sid()), 5))?
-    if read.rev != 5 || list.len(read.rows) != 2 || !read.rows[1].abandoned ||
-        read.rows[0].rev_hold != 5 || read.low_seq != 10 {
+    let read = failure_result_from_rep(manifest.stream_register_decode(
+        raw,
+        host_stream_id_to_rep(stream_law_sid()),
+        5,
+    ))?
+    if read.rev != 5
+        || list.len(read.rows) != 2
+        || !read.rows[1].abandoned
+        || read.rows[0].rev_hold != 5
+        || read.low_seq != 10 {
         fail("the register did not read back")
     }
-    match failure_result_from_rep(manifest.stream_register_decode(raw, host_stream_id_to_rep(
-        stream_law_sid()), 6)) {
+    match failure_result_from_rep(manifest.stream_register_decode(
+        raw,
+        host_stream_id_to_rep(stream_law_sid()),
+        6,
+    )) {
         Error(Corrupt(Fault(file: f, why: Regressed, ..))) if f == "reg" => (),
         _ => fail("a register body with a lower rev was accepted"),
     }
-    match failure_result_from_rep(manifest.stream_register_decode(raw, host_stream_id_to_rep(
-        HostStreamId(hi: 1, lo: 1)), 0)) {
+    match failure_result_from_rep(manifest.stream_register_decode(
+        raw,
+        host_stream_id_to_rep(HostStreamId(hi: 1, lo: 1)),
+        0,
+    )) {
         Error(Corrupt(_)) => (),
         _ => fail("another stream's register was accepted"),
     }
-    if !format.stream_register_follows(stream_law_register(5, 10, 3), stream_law_register(6, 10,
-        3)) {
+    if !format.stream_register_follows(
+        stream_law_register(5, 10, 3),
+        stream_law_register(6, 10, 3),
+    ) {
         fail("a valid successor was refused")
     }
-    if format.stream_register_follows(stream_law_register(5, 10, 3), stream_law_register(7, 10,
-        3)) || format.stream_register_follows(stream_law_register(5, 10, 3), stream_law_register(6,
-        9, 3)) || format.stream_register_follows(stream_law_register(5, 10, 3), stream_law_register(
-        6, 10, 2)) {
+    if format.stream_register_follows(stream_law_register(5, 10, 3), stream_law_register(7, 10, 3))
+        || format.stream_register_follows(
+            stream_law_register(5, 10, 3),
+            stream_law_register(6, 9, 3),
+        )
+        || format.stream_register_follows(
+            stream_law_register(5, 10, 3),
+            stream_law_register(6, 10, 2),
+        ) {
         fail("a register write that skipped a rev or lowered low or index.k was accepted")
     }
     // The register's limit holds 10,698 slots' 2 × rows: 110 + 49 × 21,396 = 1,048,514.
-    if format.stream_register_bytes(2 * format.STREAM_MAX_SLOTS) > format.REG_LIMIT ||
-        format.stream_register_bytes(2 * format.STREAM_MAX_SLOTS + 2) <= format.REG_LIMIT {
+    if format.stream_register_bytes(2 * format.STREAM_MAX_SLOTS) > format.REG_LIMIT
+        || format.stream_register_bytes(2 * format.STREAM_MAX_SLOTS + 2) <= format.REG_LIMIT {
         fail("max_slots 10,698 is not the register's bound")
     }
     Ok(())
@@ -190,51 +285,87 @@ fn bucket_stream_batch_objects() -> Result[(), Error] {
     list.push(mut slices, stream_law_slice(1, stream_law_bytes(1, 3, 1)))
     list.push(mut slices, stream_law_slice(4, stream_law_bytes(9, 5, 0)))
     let mut raw: Bytes = list.with_capacity(4096)
-    failure_result_from_rep(format.stream_batch_encode(mut raw, host_stream_id_to_rep(
-        stream_law_sid()), 2, 17, 1, 44, slices))?
-    let found = failure_result_from_rep(manifest.stream_batch_check("b", raw, host_stream_id_to_rep(
-        stream_law_sid()), 2, 17))?
+    failure_result_from_rep(format.stream_batch_encode(
+        mut raw,
+        host_stream_id_to_rep(stream_law_sid()),
+        2,
+        17,
+        1,
+        44,
+        slices,
+    ))?
+    let found = failure_result_from_rep(manifest.stream_batch_check(
+        "b",
+        raw,
+        host_stream_id_to_rep(stream_law_sid()),
+        2,
+        17,
+    ))?
     // HEADER 72, INDEX 16 + 16 + 2 × 68, slices 3 + 5, FOOTER 16 + 32.
     if found.byte_len != 240 || list.len(raw) != 240 + 8 + 48 || found.seen_rev != 44 {
         fail("the batch layout differs from §12.11.2")
     }
     let second = found.rows[1]
-    if second.offset != 243 || second.len != 5 || list.slice(raw, second.offset, second.offset +
-        second.len) != stream_law_bytes(9, 5, 0) {
+    if second.offset != 243
+        || second.len != 5
+        || list.slice(raw, second.offset, second.offset + second.len) != stream_law_bytes(9, 5, 0) {
         fail("INDEX does not locate the second slice")
     }
     failure_result_from_rep(format.stream_slice_check("b", second, list.slice(raw, 243, 248)))?
     let mut changed: Bytes = clone(raw)
     let _ = list.set(mut changed, 244, 8u8)
-    match failure_result_from_rep(format.stream_slice_check("b", second, list.slice(changed, 243,
-        248))) {
+    match failure_result_from_rep(format.stream_slice_check(
+        "b",
+        second,
+        list.slice(changed, 243, 248),
+    )) {
         Error(Corrupt(Fault(why: Checksum, ..))) => (),
         _ => fail("a changed slice byte passed its digest"),
     }
-    match failure_result_from_rep(manifest.stream_batch_check("b", changed, host_stream_id_to_rep(
-        stream_law_sid()), 2, 17)) {
+    match failure_result_from_rep(manifest.stream_batch_check(
+        "b",
+        changed,
+        host_stream_id_to_rep(stream_law_sid()),
+        2,
+        17,
+    )) {
         Error(Corrupt(Fault(why: Checksum, ..))) => (),
         _ => fail("a changed slice byte passed FOOTER"),
     }
-    match failure_result_from_rep(manifest.stream_batch_check("b", raw, host_stream_id_to_rep(
-        stream_law_sid()), 2, 18)) {
+    match failure_result_from_rep(manifest.stream_batch_check(
+        "b",
+        raw,
+        host_stream_id_to_rep(stream_law_sid()),
+        2,
+        18,
+    )) {
         Error(Corrupt(_)) => (),
         _ => fail("a batch read at another key was accepted"),
     }
-    if format.STREAM_INDEX_PREFIX + 58 * format.STREAM_INDEX_ROW_BYTES >
-        format.STREAM_INDEX_PROBE || format.STREAM_INDEX_PREFIX + 59 *
-        format.STREAM_INDEX_ROW_BYTES <= format.STREAM_INDEX_PROBE {
+    if format.STREAM_INDEX_PREFIX + 58 * format.STREAM_INDEX_ROW_BYTES > format.STREAM_INDEX_PROBE
+        || format.STREAM_INDEX_PREFIX + 59 * format.STREAM_INDEX_ROW_BYTES
+            <= format.STREAM_INDEX_PROBE {
         fail("the first 4 KiB does not hold exactly 58 rows")
     }
-    if 16 + 68 * 10698 != format.STREAM_INDEX_LIMIT || manifest.disk_kind_limit(0x0101) != Some(
-        727480) {
+    if 16 + 68 * 10698 != format.STREAM_INDEX_LIMIT
+        || manifest.disk_kind_limit(0x0101) != Some(727480) {
         fail("INDEX's limit is not the constant 727,480")
     }
     let mut term: Bytes = list.with_capacity(256)
-    failure_result_from_rep(format.stream_term_encode(mut term, host_stream_id_to_rep(
-        stream_law_sid()), 2, 18, 1))?
-    match failure_result_from_rep(manifest.stream_batch_head("b", term, host_stream_id_to_rep(
-        stream_law_sid()), 2, 18))? {
+    failure_result_from_rep(format.stream_term_encode(
+        mut term,
+        host_stream_id_to_rep(stream_law_sid()),
+        2,
+        18,
+        1,
+    ))?
+    match failure_result_from_rep(manifest.stream_batch_head(
+        "b",
+        term,
+        host_stream_id_to_rep(stream_law_sid()),
+        2,
+        18,
+    ))? {
         Term(2, 18) => (),
         _ => fail("a TERM did not read as the terminal fence"),
     }
@@ -244,12 +375,29 @@ fn bucket_stream_batch_objects() -> Result[(), Error] {
 // --- The service core over s3.sim (§12.11.3, §12.11.4).
 const STREAM_LAW_ROWS: u64 = 8
 
-fn stream_law_lane(endpoint: s3.sim.Endpoint, clock: Clock, tasks: Tasks, seed: u64,
-    holder: StoreId) -> Result[(s3.Client, host_stream.StreamLane), Error] waits {
-    let client = bucket_endpoint_client(endpoint, s3.sim.endpoint_network(endpoint), clock, tasks,
-        "s3.test", seed, true, 0)?
-    let lane = failure_result_from_rep(host_stream.stream_lane(host_stream_id_to_rep(
-        stream_law_sid()), 1, STREAM_LAW_ROWS, store_key_to_rep(holder)))?
+fn stream_law_lane(
+    endpoint: s3.sim.Endpoint,
+    clock: Clock,
+    tasks: Tasks,
+    seed: u64,
+    holder: StoreId,
+) -> Result[(s3.Client, host_stream.StreamLane), Error] waits {
+    let client = bucket_endpoint_client(
+        endpoint,
+        s3.sim.endpoint_network(endpoint),
+        clock,
+        tasks,
+        "s3.test",
+        seed,
+        true,
+        0,
+    )?
+    let lane = failure_result_from_rep(host_stream.stream_lane(
+        host_stream_id_to_rep(stream_law_sid()),
+        1,
+        STREAM_LAW_ROWS,
+        store_key_to_rep(holder),
+    ))?
     Ok((take client, take lane))
 }
 
@@ -274,17 +422,30 @@ fn stream_law_holder(take actor: StreamHolder) -> Result[u64, Error] waits {
     if let Some(key) = actor.after {
         result.unwrap(s3.sim.requested(actor.endpoint, "PUT", key, 1))
     }
-    let (take made_client, take made_lane) = stream_law_lane(actor.endpoint, actor.clock,
-        actor.tasks, actor.seed, actor.token)?
+    let (
+        take made_client,
+        take made_lane,
+    ) = stream_law_lane(actor.endpoint, actor.clock, actor.tasks, actor.seed, actor.token)?
     let mut client = take made_client
     let mut lane = take made_lane
     let due = stream_law_due(client)
     failure_result_from_rep(host_stream.stream_reg_read(mut lane, mut client, due))?
     let against = lane.reg.inc
-    let Written = failure_result_from_rep(host_stream.stream_reg_write(mut lane, mut client, Hold(
-        format.RegRow(store: store_key_to_rep(actor.store), epoch: actor.epoch,
-        token: store_key_to_rep(actor.token), rev_hold: 0, abandoned: false), against),
-        due))? else {
+    let Written = failure_result_from_rep(host_stream.stream_reg_write(
+        mut lane,
+        mut client,
+        Hold(
+            format.RegRow(
+                store: store_key_to_rep(actor.store),
+                epoch: actor.epoch,
+                token: store_key_to_rep(actor.token),
+                rev_hold: 0,
+                abandoned: false,
+            ),
+            against,
+        ),
+        due,
+    ))? else {
         fail("a hold saw the incarnation move with no election")
     }
     match host_stream.stream_hold_rev(lane.reg, store_key_to_rep(actor.token)) {
@@ -293,10 +454,30 @@ fn stream_law_holder(take actor: StreamHolder) -> Result[u64, Error] waits {
     }
 }
 
-fn stream_law_holder_task(s: s3.bucket.Bucket, tasks: Tasks, seed: u64, token: StoreId,
-    store: StoreId, epoch: u64, take after: Option[String]) -> Task[Result[u64, Error]] {
-    task.spawn(tasks, bytes 16777216, StreamHolder(endpoint: s.endpoint, clock: s.time, tasks, seed,
-        token, store, epoch, after: take after), stream_law_holder)
+fn stream_law_holder_task(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    seed: u64,
+    token: StoreId,
+    store: StoreId,
+    epoch: u64,
+    take after: Option[String],
+) -> Task[Result[u64, Error]] {
+    task.spawn(
+        tasks,
+        bytes 16777216,
+        StreamHolder(
+            endpoint: s.endpoint,
+            clock: s.time,
+            tasks,
+            seed,
+            token,
+            store,
+            epoch,
+            after: take after,
+        ),
+        stream_law_holder,
+    )
 }
 
 fn stream_law_puts(report: s3.sim.Report, key: String) -> (u64, u64) {
@@ -320,29 +501,48 @@ fn stream_law_puts(report: s3.sim.Report, key: String) -> (u64, u64) {
 // that rebuilds (a fifth write) or a merge that drops the other row.
 @test
 fn bucket_stream_register_q5(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let reg = host_stream.stream_key(host_stream.stream_dir(host_stream_id_to_rep(
-        stream_law_sid())), "reg")
+    let reg = host_stream.stream_key(
+        host_stream.stream_dir(host_stream_id_to_rep(stream_law_sid())),
+        "reg",
+    )
     let mut holds: List[s3.sim.Hold] = list.with_capacity(1)
     // PUT 1 creates `reg` and PUT 2 elects; PUT 3, the first hold, applies
     // with its reply lost once PUT 4, the second hold from the same rev, arrives.
-    list.push(mut holds, s3.sim.Hold(method: "PUT", key: clone(reg), from: 3, count: 1,
-        until: Requested("PUT", clone(reg), 4), then: ApplyLoseReply))
+    list.push(
+        mut holds,
+        s3.sim.Hold(
+            method: "PUT",
+            key: clone(reg),
+            from: 3,
+            count: 1,
+            until: Requested("PUT", clone(reg), 4),
+            then: ApplyLoseReply,
+        ),
+    )
     let mut s_spec = s3.bucket.spec(41)
     s_spec.holds = take holds
     let s = s3.bucket.start(tasks, c, take s_spec)
-    let (take made_client, take made_lane) = stream_law_lane(s.endpoint, s.time, tasks, 41, StoreId(
-        hi: 50, lo: 1))?
+    let (
+        take made_client,
+        take made_lane,
+    ) = stream_law_lane(s.endpoint, s.time, tasks, 41, StoreId(hi: 50, lo: 1))?
     let mut client = take made_client
     let mut service = take made_lane
-    failure_result_from_rep(host_stream.stream_start_fresh(mut service, mut client, stream_law_due(
-        client)))?
+    failure_result_from_rep(host_stream.stream_start_fresh(
+        mut service,
+        mut client,
+        stream_law_due(client),
+    ))?
     let place = StoreId(hi: 70, lo: 0)
     let b = stream_law_holder_task(s, tasks, 42, StoreId(hi: 60, lo: 1), place, 3, None)
     let held_c = stream_law_holder_task(s, tasks, 43, StoreId(hi: 60, lo: 2), place, 3, None)
     let rev_b = result.unwrap(task.join(take b))
     let rev_c = result.unwrap(task.join(take held_c))
-    let seen = failure_result_from_rep(host_stream.stream_reg_read(mut service, mut client,
-        stream_law_due(client)))
+    let seen = failure_result_from_rep(host_stream.stream_reg_read(
+        mut service,
+        mut client,
+        stream_law_due(client),
+    ))
     let host_stream.StreamLane(reg: take final_reg, ..) = take service
     let _ = take client
     let report = s3.bucket.finish(take s)
@@ -351,9 +551,12 @@ fn bucket_stream_register_q5(c: Clock, r: Random, tasks: Tasks) -> Result[(), Er
     if !((b_rev == 3 && c_rev == 4) || (b_rev == 4 && c_rev == 3)) {
         fail("the two holds did not apply at revs 3 and 4")
     }
-    if final_reg.rev != 4 || list.len(final_reg.rows) != 2 || host_stream.stream_hold_rev(final_reg,
-        store_key_to_rep(StoreId(hi: 60, lo: 1))) != Some(b_rev) || host_stream.stream_hold_rev(
-        final_reg, store_key_to_rep(StoreId(hi: 60, lo: 2))) != Some(c_rev) {
+    if final_reg.rev != 4
+        || list.len(final_reg.rows) != 2
+        || host_stream.stream_hold_rev(final_reg, store_key_to_rep(StoreId(hi: 60, lo: 1)))
+            != Some(b_rev)
+        || host_stream.stream_hold_rev(final_reg, store_key_to_rep(StoreId(hi: 60, lo: 2)))
+            != Some(c_rev) {
         fail("a hold row was dropped or rewritten")
     }
     // Create, election, the held hold, the refused hold, its rebuild and the refused resend.
@@ -375,24 +578,49 @@ fn bucket_stream_ack_after_create(c: Clock, r: Random, tasks: Tasks) -> Result[(
     format.stream_batch_key(mut name, 1, 1)
     let batch = host_stream.stream_key(dir, name)
     let mut holds: List[s3.sim.Hold] = list.with_capacity(1)
-    list.push(mut holds, s3.sim.Hold(method: "PUT", key: clone(batch), from: 1, count: 1,
-        until: Applied("PUT", clone(reg), 3), then: Apply))
+    list.push(
+        mut holds,
+        s3.sim.Hold(
+            method: "PUT",
+            key: clone(batch),
+            from: 1,
+            count: 1,
+            until: Applied("PUT", clone(reg), 3),
+            then: Apply,
+        ),
+    )
     let mut s_spec = s3.bucket.spec(51)
     s_spec.holds = take holds
     let s = s3.bucket.start(tasks, c, take s_spec)
-    let (take made_client, take made_lane) = stream_law_lane(s.endpoint, s.time, tasks, 51, StoreId(
-        hi: 50, lo: 1))?
+    let (
+        take made_client,
+        take made_lane,
+    ) = stream_law_lane(s.endpoint, s.time, tasks, 51, StoreId(hi: 50, lo: 1))?
     let mut client = take made_client
     let mut service = take made_lane
-    failure_result_from_rep(host_stream.stream_start_fresh(mut service, mut client, stream_law_due(
-        client)))?
-    let claimant = stream_law_holder_task(s, tasks, 52, StoreId(hi: 60, lo: 1), StoreId(hi: 70,
-        lo: 0), 3, Some(clone(batch)))
+    failure_result_from_rep(host_stream.stream_start_fresh(
+        mut service,
+        mut client,
+        stream_law_due(client),
+    ))?
+    let claimant = stream_law_holder_task(
+        s,
+        tasks,
+        52,
+        StoreId(hi: 60, lo: 1),
+        StoreId(hi: 70, lo: 0),
+        3,
+        Some(clone(batch)),
+    )
     let mut slices: List[format.BatchSlice] = list.new()
     list.push(mut slices, stream_law_slice(70, stream_law_bytes(1, 3, 1)))
     list.push(mut slices, stream_law_slice(71, stream_law_bytes(9, 5, 0)))
-    let decided = failure_result_from_rep(host_stream.stream_cycle(mut service, mut client, slices,
-        stream_law_due(client)))
+    let decided = failure_result_from_rep(host_stream.stream_cycle(
+        mut service,
+        mut client,
+        slices,
+        stream_law_due(client),
+    ))
     let held = result.unwrap(task.join(take claimant))
     let _ = take service
     let _ = take client
@@ -412,27 +640,43 @@ fn bucket_stream_ack_after_create(c: Clock, r: Random, tasks: Tasks) -> Result[(
 // on a failed read: batch 1's frames would never be decided.
 @test
 fn bucket_stream_ack_after_lost_read(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let reg = host_stream.stream_key(host_stream.stream_dir(host_stream_id_to_rep(
-        stream_law_sid())), "reg")
+    let reg = host_stream.stream_key(
+        host_stream.stream_dir(host_stream_id_to_rep(stream_law_sid())),
+        "reg",
+    )
     let mut holds: List[s3.sim.Hold] = list.with_capacity(1)
     // GET 1 is the start's; GETs 2–6 are the cycle's read and its resends.
-    list.push(mut holds, s3.sim.Hold(method: "GET", key: clone(reg), from: 2, count: 5, until: At(
-        0), then: Drop))
+    list.push(
+        mut holds,
+        s3.sim.Hold(method: "GET", key: clone(reg), from: 2, count: 5, until: At(0), then: Drop),
+    )
     let mut s_spec = s3.bucket.spec(61)
     s_spec.holds = take holds
     let s = s3.bucket.start(tasks, c, take s_spec)
-    let (take made_client, take made_lane) = stream_law_lane(s.endpoint, s.time, tasks, 61, StoreId(
-        hi: 50, lo: 1))?
+    let (
+        take made_client,
+        take made_lane,
+    ) = stream_law_lane(s.endpoint, s.time, tasks, 61, StoreId(hi: 50, lo: 1))?
     let mut client = take made_client
     let mut service = take made_lane
-    failure_result_from_rep(host_stream.stream_start_fresh(mut service, mut client, stream_law_due(
-        client)))?
+    failure_result_from_rep(host_stream.stream_start_fresh(
+        mut service,
+        mut client,
+        stream_law_due(client),
+    ))?
     let mut slices: List[format.BatchSlice] = list.new()
     list.push(mut slices, stream_law_slice(70, stream_law_bytes(1, 3, 1)))
-    let lost = failure_result_from_rep(host_stream.stream_cycle(mut service, mut client, slices,
-        stream_law_due(client)))
-    let later = failure_result_from_rep(host_stream.stream_decide_pending(mut service, mut client,
-        stream_law_due(client)))
+    let lost = failure_result_from_rep(host_stream.stream_cycle(
+        mut service,
+        mut client,
+        slices,
+        stream_law_due(client),
+    ))
+    let later = failure_result_from_rep(host_stream.stream_decide_pending(
+        mut service,
+        mut client,
+        stream_law_due(client),
+    ))
     let _ = take service
     let _ = take client
     let _ = s3.bucket.finish(take s)
@@ -498,9 +742,11 @@ fn bucket_stream_zero_cost(c: Clock, r: Random, tasks: Tasks) -> Result[(), Erro
     for i in 0u64 .. list.len(expected) {
         let want = expected[i]
         let got = report.requests[i]
-        if got.method != want.method || !string.starts_with(got.key, want.lead) || got.status !=
-            want.status || got.applied != want.applied || (want.lead == "head" && got.key !=
-            "head") {
+        if got.method != want.method
+            || !string.starts_with(got.key, want.lead)
+            || got.status != want.status
+            || got.applied != want.applied
+            || (want.lead == "head" && got.key != "head") {
             fail("the default path sent other than §12.3's requests")
         }
         if string.starts_with(got.key, "s-") {
@@ -508,8 +754,10 @@ fn bucket_stream_zero_cost(c: Clock, r: Random, tasks: Tasks) -> Result[(), Erro
         }
     }
     let n = list.len(report.head_writes)
-    let (_, take attach) = failure_result_from_rep(history.history_decode_head_attach(
-        report.head_writes[n - 1].data))?
+    let (
+        _,
+        take attach,
+    ) = failure_result_from_rep(history.history_decode_head_attach(report.head_writes[n - 1].data))?
     if let Some(_) = attach {
         fail("the default path wrote ATTACH")
     }

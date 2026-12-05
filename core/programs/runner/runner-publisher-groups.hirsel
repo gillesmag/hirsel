@@ -41,8 +41,10 @@ fn delta_payload_size(value: Option[u64], projected: List[Row], events: List[Ord
     wanted
 }
 
-fn packed_result(requested: u64, take packed: Result[Result[Result[Arc[Bytes],
-    std.codec.EncodeError], core.Causes], Capacity]) -> Result[Arc[Bytes], Capacity] {
+fn packed_result(
+    requested: u64,
+    take packed: Result[Result[Result[Arc[Bytes], std.codec.EncodeError], core.Causes], Capacity],
+) -> Result[Arc[Bytes], Capacity] {
     match take packed {
         Ok(Ok(Ok(take body))) => Ok(take body),
         Ok(Ok(Error(CountOverflow(n)))) => Error(Capacity(requested: n, available: 4294967295u64)),
@@ -53,44 +55,56 @@ fn packed_result(requested: u64, take packed: Result[Result[Result[Arc[Bytes],
 
 fn pack_complete(value: Bytes, projected: List[Row]) -> Result[Arc[Bytes], Capacity] {
     let requested = int.saturating_add(8u64, slot_payload_size(list.len(value), projected))
-    let packed = isolate(scoped fn() -> Result[Arc[Bytes], std.codec.EncodeError] {
-        let mut body_bytes: Bytes = list.with_capacity(requested)
-        std.codec.encode(std.codec.of_bytes(), mut body_bytes, value)?
-        let row_codec: std.codec.Codec[List[Row]] = std.codec.of_list()
-        std.codec.encode(row_codec, mut body_bytes, projected)?
-        Ok(arc.new(take body_bytes))
-    })
+    let packed = isolate(
+        scoped fn() -> Result[Arc[Bytes], std.codec.EncodeError] {
+            let mut body_bytes: Bytes = list.with_capacity(requested)
+            std.codec.encode(std.codec.of_bytes(), mut body_bytes, value)?
+            let row_codec: std.codec.Codec[List[Row]] = std.codec.of_list()
+            std.codec.encode(row_codec, mut body_bytes, projected)?
+            Ok(arc.new(take body_bytes))
+        },
+    )
     packed_result(requested, take packed)
 }
 
 // `value` is the delta's R when `changed` holds and is not read otherwise.
-fn pack_delta(changed: bool, value: Bytes, projected: List[Row], events: List[OrderedEvent]) ->
-    Result[Arc[Bytes], Capacity] {
-    let requested = delta_payload_size(if changed {
-        Some(list.len(value))
-    } else {
-        None
-    }, projected, events)
-    let packed = isolate(scoped fn() -> Result[Arc[Bytes], std.codec.EncodeError] {
-        let mut body_bytes: Bytes = list.with_capacity(requested)
+fn pack_delta(
+    changed: bool,
+    value: Bytes,
+    projected: List[Row],
+    events: List[OrderedEvent],
+) -> Result[Arc[Bytes], Capacity] {
+    let requested = delta_payload_size(
         if changed {
-            std.codec.put_u32(mut body_bytes, 1u32)
-            std.codec.encode(std.codec.of_bytes(), mut body_bytes, value)?
+            Some(list.len(value))
         } else {
-            std.codec.put_u32(mut body_bytes, 0u32)
-        }
-        let row_codec: std.codec.Codec[List[Row]] = std.codec.of_list()
-        std.codec.encode(row_codec, mut body_bytes, projected)?
-        if list.len(events) > 4294967295u64 {
-            return Error(CountOverflow(list.len(events)))
-        }
-        std.codec.put_u32(mut body_bytes, int.narrow(list.len(events)))
-        for occurrence in events {
-            std.codec.put_u32(mut body_bytes, occurrence.order)
-            std.codec.encode(std.codec.of_bytes(), mut body_bytes, occurrence.payload)?
-        }
-        Ok(arc.new(take body_bytes))
-    })
+            None
+        },
+        projected,
+        events,
+    )
+    let packed = isolate(
+        scoped fn() -> Result[Arc[Bytes], std.codec.EncodeError] {
+            let mut body_bytes: Bytes = list.with_capacity(requested)
+            if changed {
+                std.codec.put_u32(mut body_bytes, 1u32)
+                std.codec.encode(std.codec.of_bytes(), mut body_bytes, value)?
+            } else {
+                std.codec.put_u32(mut body_bytes, 0u32)
+            }
+            let row_codec: std.codec.Codec[List[Row]] = std.codec.of_list()
+            std.codec.encode(row_codec, mut body_bytes, projected)?
+            if list.len(events) > 4294967295u64 {
+                return Error(CountOverflow(list.len(events)))
+            }
+            std.codec.put_u32(mut body_bytes, int.narrow(list.len(events)))
+            for occurrence in events {
+                std.codec.put_u32(mut body_bytes, occurrence.order)
+                std.codec.encode(std.codec.of_bytes(), mut body_bytes, occurrence.payload)?
+            }
+            Ok(arc.new(take body_bytes))
+        },
+    )
     packed_result(requested, take packed)
 }
 
@@ -103,15 +117,31 @@ fn complete_group(limit: u64, value: Bytes, projected: List[Row]) -> Result[Arc[
     pack_complete(value, projected)
 }
 
-fn deliver_round_group(mut subs: Subscriptions, mut owes: Owes, id: SubId, version: u64,
-    generation: u64, limit: u64, projected: List[Row], packed: Result[Arc[Bytes], Capacity]) {
+fn deliver_round_group(
+    mut subs: Subscriptions,
+    mut owes: Owes,
+    id: SubId,
+    version: u64,
+    generation: u64,
+    limit: u64,
+    projected: List[Row],
+    packed: Result[Arc[Bytes], Capacity],
+) {
     let k = owe(mut owes, id.who, version)
     match packed {
-        Ok(body) => if !append_round_group(mut owes.rows[k], id, generation, projected, body,
-            limit) {
+        Ok(
+            body,
+        ) => if !append_round_group(mut owes.rows[k], id, generation, projected, body, limit) {
             reset_session(mut subs, mut owes, id.who, version)
         },
-        Error(problem) => end_round_sub(mut subs, mut owes.rows[k], id, generation, Refused(Budget(
-            capacity_room(problem)))),
+        Error(
+            problem,
+        ) => end_round_sub(
+            mut subs,
+            mut owes.rows[k],
+            id,
+            generation,
+            Refused(Budget(capacity_room(problem))),
+        ),
     }
 }

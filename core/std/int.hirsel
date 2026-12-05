@@ -57,8 +57,12 @@ pub fn parse_int(s: String, base: u32) -> Result[i64, ParseError] noalloc {
 /// reads as zero. Fails with Invalid at a reversed span's start or at the first
 /// nondigit, OutOfRange at the first excess digit, or Bounds when it needs a
 /// byte beyond b. Alloc: nothing. Cost: O(end - start).
-pub fn parse_decimal_span(b: Bytes, start: u64, end: u64, limit: u64) -> Result[u64,
-    ParseError] noalloc {
+pub fn parse_decimal_span(
+    b: Bytes,
+    start: u64,
+    end: u64,
+    limit: u64,
+) -> Result[u64, ParseError] noalloc {
     if start > end {
         return Error(Invalid(start))
     }
@@ -69,15 +73,20 @@ pub fn parse_decimal_span(b: Bytes, start: u64, end: u64, limit: u64) -> Result[
 const DECIMAL_MAX: Inline[u64, 20] = decimal_maxima()
 
 fn decimal_maxima() -> Inline[u64, 20] noalloc {
-    let mut maxima: Inline[u64, 20] =[0; 20]
+    let mut maxima: Inline[u64, 20] = [0; 20]
     for count in 1u64 .. 20 {
         maxima[count] = 10 * maxima[count - 1] + 9
     }
     maxima
 }
 
-fn digits(b: Bytes, start: u64, end: u64, base: u32, limit: u64) -> Result[u64,
-    ParseError] noalloc {
+fn digits(
+    b: Bytes,
+    start: u64,
+    end: u64,
+    base: u32,
+    limit: u64,
+) -> Result[u64, ParseError] noalloc {
     let mut v: u64 = 0
     let len = end - start
     if base == 10 && len < 20 && DECIMAL_MAX[len] <= limit {

@@ -19,8 +19,12 @@ pub fn log_schemas[V](l: Log[V]) -> Arc[RowSchemas] {
 // the newest n: the head's retention sweep trims the older ones.
 pub type Retain: codec = Forever | Keep(u64)
 
-pub fn declare_log[V](mut d: Declare, name: String, take value: std.codec.Codec[V],
-    retain: Retain) -> Result[Log[V], Error] {
+pub fn declare_log[V](
+    mut d: Declare,
+    name: String,
+    take value: std.codec.Codec[V],
+    retain: Retain,
+) -> Result[Log[V], Error] {
     let mut schema: Bytes = list.new()
     std.codec.key_schema(std.codec.key_u64(), mut schema) ?=> |_| Schema(0)
     let collection = declare_value_collection(mut d, name, CatalogLog, schema, take value)?
@@ -28,9 +32,15 @@ pub fn declare_log[V](mut d: Declare, name: String, take value: std.codec.Codec[
         Forever => None,
         Keep(n) => Some(n),
     }
-    list.push(mut d.plan.schema.retention, catalog.LogRetention(id: collection.id,
-        catalog_key: arc.share(collection.catalog_key), catalog_page: arc.share(
-        collection.catalog_page), keep: keep))
+    list.push(
+        mut d.plan.schema.retention,
+        catalog.LogRetention(
+            id: collection.id,
+            catalog_key: arc.share(collection.catalog_key),
+            catalog_page: arc.share(collection.catalog_page),
+            keep: keep,
+        ),
+    )
     Ok(Log(binding: take collection))
 }
 
@@ -66,8 +76,9 @@ pub fn retain_step(mut db: Db, limit: u64) -> Result[Option[Ticket], Error] wait
             continue
         }
         let roots = pages.holder_heads(db.holders)[0].roots
-        if let Error(_) = failure_result_from_rep(catalog.readable(roots, r.catalog_key,
-            r.catalog_page, id)) {
+        if let Error(
+            _,
+        ) = failure_result_from_rep(catalog.readable(roots, r.catalog_key, r.catalog_page, id)) {
             continue
         }
         let Ok(held) = committed_log_bounds(roots.collections, id) else {
@@ -86,14 +97,20 @@ pub fn retain_step(mut db: Db, limit: u64) -> Result[Option[Ticket], Error] wait
     }
     let at = keyed_time(db)
     let no_reply: Option[fn(Error) -> bool] = None
-    let settled = store_body_at(mut db, 0u64, at, None, no_reply, scoped fn(mut tx: Tx) -> Result[
-        (), Error] {
-        failure_result_from_rep(txn.check_write_attempt(tx.inner))?
-        for (id, floor) in floors {
-            failure_result_from_rep(txn.trim_log_floor(mut tx.inner, id, floor))?
-        }
-        Ok(())
-    })?
+    let settled = store_body_at(
+        mut db,
+        0u64,
+        at,
+        None,
+        no_reply,
+        scoped fn(mut tx: Tx) -> Result[(), Error] {
+            failure_result_from_rep(txn.check_write_attempt(tx.inner))?
+            for (id, floor) in floors {
+                failure_result_from_rep(txn.trim_log_floor(mut tx.inner, id, floor))?
+            }
+            Ok(())
+        },
+    )?
     match take settled {
         Committed(take done) => Ok(Some(done.ticket)),
         Refused(c) => Error(Full(c)),
@@ -104,8 +121,10 @@ pub fn retain_step(mut db: Db, limit: u64) -> Result[Option[Ticket], Error] wait
 
 pub fn bounds[V](tx: Tx, l: Log[V]) -> Result[LogBounds, Error] {
     readable_value(tx.info.id.store, txn.tx_roots(tx.inner), l.binding)?
-    failure_result_from_rep(txn.note_read(tx.inner, Point(failure_result_from_rep(catalog.prefix(
-        l.binding.id))?)))?
+    failure_result_from_rep(txn.note_read(
+        tx.inner,
+        Point(failure_result_from_rep(catalog.prefix(l.binding.id))?),
+    ))?
     transaction_log_bounds(tx, l.binding.id)
 }
 
@@ -127,33 +146,47 @@ pub fn last[V](tx: Tx, l: Log[V]) -> Result[Option[(u64, V)], Error] {
     let id = l.binding.id
     let current = transaction_log_bounds(tx, id)?
     if current.first == current.next {
-        failure_result_from_rep(txn.note_read(tx.inner, Span(failure_result_from_rep(catalog.prefix(
-            id))?, failure_result_from_rep(catalog.prefix(id + 1))?)))?
+        failure_result_from_rep(txn.note_read(
+            tx.inner,
+            Span(
+                failure_result_from_rep(catalog.prefix(id))?,
+                failure_result_from_rep(catalog.prefix(id + 1))?,
+            ),
+        ))?
         return Ok(None)
     }
     let seq = current.next - 1
     let key = failure_result_from_rep(pager.log_key(id, seq))?
     let row = (txn.transaction_row(tx.inner, key) ?=> failure_from_rep)
-    failure_result_from_rep(txn.note_read(tx.inner, Span(take key, failure_result_from_rep(
-        catalog.prefix(id + 1))?)))?
+    failure_result_from_rep(txn.note_read(
+        tx.inner,
+        Span(take key, failure_result_from_rep(catalog.prefix(id + 1))?),
+    ))?
     decode_log_last(l, seq, row)
 }
 
 pub fn log_bounds[V](r: Reader, s: Snapshot, l: Log[V]) -> Result[LogBounds, Error] waits {
     read_access(r, s)?
-    disk_allocation(scoped fn() -> Result[LogBounds, Error] {
-        readable_value(s.store, s.roots, l.binding)?
-        committed_log_bounds(s.roots.collections, l.binding.id)
-    })
+    disk_allocation(
+        scoped fn() -> Result[LogBounds, Error] {
+            readable_value(s.store, s.roots, l.binding)?
+            committed_log_bounds(s.roots.collections, l.binding.id)
+        },
+    )
 }
 
 pub fn log_get[V](r: Reader, s: Snapshot, l: Log[V], seq: u64) -> Result[Option[V], Error] waits {
     read_access(r, s)?
     readable_value(s.store, s.roots, l.binding)?
     let key = failure_result_from_rep(pager.log_key(l.binding.id, seq))?
-    snapshot_point(r, s, key, scoped fn(raw: Option[View[Bytes]]) -> Result[Option[V], Error] {
-        decode_log_row(l, raw)
-    })
+    snapshot_point(
+        r,
+        s,
+        key,
+        scoped fn(raw: Option[View[Bytes]]) -> Result[Option[V], Error] {
+            decode_log_row(l, raw)
+        },
+    )
 }
 
 pub fn log_last[V](r: Reader, s: Snapshot, l: Log[V]) -> Result[Option[(u64, V)], Error] waits {
@@ -163,14 +196,23 @@ pub fn log_last[V](r: Reader, s: Snapshot, l: Log[V]) -> Result[Option[(u64, V)]
     }
     let seq = current.next - 1
     let key = failure_result_from_rep(pager.log_key(l.binding.id, seq))?
-    snapshot_point(r, s, key, scoped fn(raw: Option[View[Bytes]]) -> Result[Option[(u64, V)],
-        Error] {
-        decode_log_last(l, seq, raw)
-    })
+    snapshot_point(
+        r,
+        s,
+        key,
+        scoped fn(raw: Option[View[Bytes]]) -> Result[Option[(u64, V)], Error] {
+            decode_log_last(l, seq, raw)
+        },
+    )
 }
 
-pub fn log_scan[V](r: Reader, s: Snapshot, l: Log[V], lo: Bound[u64], hi: Bound[u64]) -> Result[
-    Rows[u64, V], Error] waits {
+pub fn log_scan[V](
+    r: Reader,
+    s: Snapshot,
+    l: Log[V],
+    lo: Bound[u64],
+    hi: Bound[u64],
+) -> Result[Rows[u64, V], Error] waits {
     read_access(r, s)?
     readable_value(s.store, s.roots, l.binding)?
     let id = l.binding.id
@@ -180,8 +222,12 @@ pub fn log_scan[V](r: Reader, s: Snapshot, l: Log[V], lo: Bound[u64], hi: Bound[
     open_snapshot_rows(s, id, take low, take high, false, log_decoder(l))
 }
 
-pub fn log_range[V](tx: Tx, l: Log[V], lo: Bound[u64], hi: Bound[u64]) -> Result[TxRows[u64, V],
-    Error] in tx {
+pub fn log_range[V](
+    tx: Tx,
+    l: Log[V],
+    lo: Bound[u64],
+    hi: Bound[u64],
+) -> Result[TxRows[u64, V], Error] in tx {
     readable_value(tx.info.id.store, txn.tx_roots(tx.inner), l.binding)?
     let id = l.binding.id
     let head = committed_log_bounds(txn.tx_roots(tx.inner).collections, id)?
@@ -191,22 +237,43 @@ pub fn log_range[V](tx: Tx, l: Log[V], lo: Bound[u64], hi: Bound[u64]) -> Result
     let committed_low = failure_result_from_rep(pager.log_key(id, lower))?
     let committed_high = failure_result_from_rep(pager.log_key(id, order.min(upper, head.next)))?
     // Staged appends are read through the tail, so a Tiered cursor stages none.
-    let tiered = failure_result_from_rep(txn.tx_tiered_rows(tx.inner, id, committed_low,
-        committed_high, false))?
+    let tiered = failure_result_from_rep(txn.tx_tiered_rows(
+        tx.inner,
+        id,
+        committed_low,
+        committed_high,
+        false,
+    ))?
     let cursor: Option[pages.CollectionCursor] = if let Some(_) = tiered {
         None
     } else {
-        failure_result_from_rep(catalog.collection_cursor(txn.tx_roots(tx.inner).collections, id,
-            committed_low, committed_high, false))?
+        failure_result_from_rep(catalog.collection_cursor(
+            txn.tx_roots(tx.inner).collections,
+            id,
+            committed_low,
+            committed_high,
+            false,
+        ))?
     }
     let tail = txn.LogRangeTail(id: id, seq: order.max(head.next, lower), end: upper)
     let codec = std.codec.key_u64()
     let low = lower_bytes(id, typed_bound(codec, lo)?, false)?
     let high = lower_bytes(id, typed_bound(codec, hi)?, true)?
-    let walk = TxWalk(cursor: take cursor, low: take low, high: take high, reverse: false,
-        log_tail: Some(tail), tiered: take tiered)
-    Ok(TxRows(walk: take walk, decoder: log_decoder(l), owner: tx.info.id, depth: txn.tx_own(
-        tx.inner), reads: txn.tx_reads(tx.inner)))
+    let walk = TxWalk(
+        cursor: take cursor,
+        low: take low,
+        high: take high,
+        reverse: false,
+        log_tail: Some(tail),
+        tiered: take tiered,
+    )
+    Ok(TxRows(
+        walk: take walk,
+        decoder: log_decoder(l),
+        owner: tx.info.id,
+        depth: txn.tx_own(tx.inner),
+        reads: txn.tx_reads(tx.inner),
+    ))
 }
 
 pub fn trim_before[V](mut tx: Tx, l: Log[V], seq: u64) -> Result[(), Error] {
@@ -216,8 +283,9 @@ pub fn trim_before[V](mut tx: Tx, l: Log[V], seq: u64) -> Result[(), Error] {
 }
 
 pub fn published_log[V](l: Log[V], change: Change) -> Result[Option[Bytes], Error] {
-    if list.len(change.tree_key) != 12 || list.slice(change.tree_key, 0, 4) !=
-        failure_result_from_rep(catalog.prefix(l.binding.id))? {
+    if list.len(change.tree_key) != 12
+        || list.slice(change.tree_key, 0, 4)
+            != failure_result_from_rep(catalog.prefix(l.binding.id))? {
         return Error(Missing("log"))
     }
     publish_row(l.binding.id, l.binding.readers, change)
@@ -231,8 +299,14 @@ pub fn tail_window[V](r: Reader, s: Snapshot, l: Log[V], t: u64) -> Result[LogBo
     Ok(LogBounds(first: ends.next - order.min(t, ends.next - ends.first), next: ends.next))
 }
 
-fn window_insertions(r: Reader, mut out: ChangeOutput, after: Snapshot, id: u32, lo: u64,
-    hi: u64) -> Result[(), Error] waits {
+fn window_insertions(
+    r: Reader,
+    mut out: ChangeOutput,
+    after: Snapshot,
+    id: u32,
+    lo: u64,
+    hi: u64,
+) -> Result[(), Error] waits {
     if lo >= hi {
         return Ok(())
     }
@@ -252,15 +326,21 @@ fn window_insertions(r: Reader, mut out: ChangeOutput, after: Snapshot, id: u32,
     }
     let mut rows = byte_cursor(tree, Included(take low), high)?
     // Unbounded: walks a cursor until its rows run out.
-    while let Some((take key, take value)) = failure_result_from_rep(catalog.next_bytes(
-        mut rows))? forever {
+    while let Some(
+        (take key, take value),
+    ) = failure_result_from_rep(catalog.next_bytes(mut rows))? forever {
         list.push(mut out.rows, Change(tree_key: take key, value: Some(take value)))
     }
     Ok(())
 }
 
-pub fn window_changes[V](r: Reader, a: Snapshot, b: Snapshot, l: Log[V], t: u64) -> Result[List[
-    Change], Error] waits {
+pub fn window_changes[V](
+    r: Reader,
+    a: Snapshot,
+    b: Snapshot,
+    l: Log[V],
+    t: u64,
+) -> Result[List[Change], Error] waits {
     let old = tail_window(r, a, l, t)?
     let new = tail_window(r, b, l, t)?
     let id = l.binding.id
@@ -271,12 +351,22 @@ pub fn window_changes[V](r: Reader, a: Snapshot, b: Snapshot, l: Log[V], t: u64)
     window_insertions(r, mut out, b, id, new.first, order.min(new.next, old.first))?
     // Across branches the overlap is read by §1.5's two-sided resolver, each
     // side by its own descriptor, so a differing Cold root is paged (§14.9).
-    if a.branch != b.branch && overlap_first < overlap_next && !shared_cold_window(mut out,
-        a.roots.collections, b.roots.collections, id, overlap_first, overlap_next)? {
+    if a.branch != b.branch
+        && overlap_first < overlap_next
+        && !shared_cold_window(
+            mut out,
+            a.roots.collections,
+            b.roots.collections,
+            id,
+            overlap_first,
+            overlap_next,
+        )? {
         let lo = failure_result_from_rep(pager.log_key(id, overlap_first))?
         let hi = failure_result_from_rep(pager.log_key(id, overlap_next))?
-        let read.ChangeOutput(rows: take rows, ..) = tiered_changes(r, a, b, Some(take lo), Some(
-            take hi), None, map.new())?
+        let read.ChangeOutput(
+            rows: take rows,
+            ..,
+        ) = tiered_changes(r, a, b, Some(take lo), Some(take hi), None, map.new())?
         failure_result_from_rep(types.capacity(list.try_reserve(mut out.rows, list.len(rows))))?
         for take row in take rows {
             list.push(mut out.rows, take row)
@@ -301,8 +391,13 @@ pub fn append[V](mut tx: Tx, l: Log[V], v: V) -> Result[u64, Error] {
     failure_result_from_rep(txn.check_write_attempt(tx.inner))?
     readable_value(tx.info.id.store, txn.tx_roots(tx.inner), l.binding)?
     let id = l.binding.id
-    failure_result_from_rep(txn.append_log(mut tx.inner, id, l.binding.readers.current,
-        l.binding.readers.codec, v))
+    failure_result_from_rep(txn.append_log(
+        mut tx.inner,
+        id,
+        l.binding.readers.current,
+        l.binding.readers.codec,
+        v,
+    ))
 }
 
 fn committed_log_bounds(tree: pages.PageTree, id: u32) -> Result[LogBounds, Error] {
@@ -319,10 +414,23 @@ fn window_deletions(mut out: ChangeOutput, id: u32, lo: u64, hi: u64) -> Result[
     failure_result_from_rep(txn.window_deletions(mut out, id, lo, hi, log_window_change))
 }
 
-fn shared_cold_window(mut out: ChangeOutput, before: pages.PageTree, after: pages.PageTree, id: u32,
-    lo: u64, hi: u64) -> Result[bool, Error] {
-    failure_result_from_rep(txn.shared_cold_window(mut out, before, after, id, lo, hi,
-        log_window_change))
+fn shared_cold_window(
+    mut out: ChangeOutput,
+    before: pages.PageTree,
+    after: pages.PageTree,
+    id: u32,
+    lo: u64,
+    hi: u64,
+) -> Result[bool, Error] {
+    failure_result_from_rep(txn.shared_cold_window(
+        mut out,
+        before,
+        after,
+        id,
+        lo,
+        hi,
+        log_window_change,
+    ))
 }
 
 fn log_window_change(take key: Bytes, take value: Option[Arc[Bytes]]) -> Change {
@@ -334,12 +442,24 @@ fn log_decoder[V](l: Log[V]) -> RowDecoder[u64, V] {
 }
 
 fn decode_log_row[V](l: Log[V], raw: Option[View[Bytes]]) -> Result[Option[V], Error] {
-    failure_result_from_rep(txn.decode_log_row(l.binding.id, l.binding.readers, raw,
-        read_row_value))
+    failure_result_from_rep(txn.decode_log_row(
+        l.binding.id,
+        l.binding.readers,
+        raw,
+        read_row_value,
+    ))
 }
 
-fn decode_log_last[V](l: Log[V], seq: u64, raw: Option[View[Bytes]]) -> Result[Option[(u64, V)],
-    Error] {
-    failure_result_from_rep(txn.decode_log_last(l.binding.id, l.binding.readers, seq, raw,
-        read_row_value))
+fn decode_log_last[V](
+    l: Log[V],
+    seq: u64,
+    raw: Option[View[Bytes]],
+) -> Result[Option[(u64, V)], Error] {
+    failure_result_from_rep(txn.decode_log_last(
+        l.binding.id,
+        l.binding.readers,
+        seq,
+        raw,
+        read_row_value,
+    ))
 }

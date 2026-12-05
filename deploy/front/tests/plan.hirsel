@@ -1,7 +1,12 @@
 fn registry(files: Dir) -> front_plan.Plan waits {
     let mut snapshot: Bytes = list.new()
-    result.unwrap(
-        std.file.read_bounded(files, mut snapshot, "registry.hcfg", front_plan.CONFIG_BYTES_MAX))
+    result
+        .unwrap(std.file.read_bounded(
+        files,
+        mut snapshot,
+        "registry.hcfg",
+        front_plan.CONFIG_BYTES_MAX,
+    ))
     result.unwrap(front_plan.compile(snapshot))
 }
 
@@ -15,8 +20,10 @@ fn route(plan: front_plan.Plan, intake: u64, method: Bytes, path: Bytes) -> u64 
 
 fn refused(plan: front_plan.Plan, intake: u64, method: Bytes, path: Bytes, status: u16) {
     let host = string.as_bytes("pkg.hirsel.ai")
-    let Refused(status: actual, ..) = front_plan.select(plan, intake, method, path, Some(
-        host)) else {
+    let Refused(
+        status: actual,
+        ..,
+    ) = front_plan.select(plan, intake, method, path, Some(host)) else {
         fail("expected route refusal")
     }
     assert(actual == status)
@@ -26,8 +33,13 @@ fn refused(plan: front_plan.Plan, intake: u64, method: Bytes, path: Bytes, statu
 fn registry_route_selection(files: Dir) -> Result[(), String] waits {
     expect_registry_routes(registry(files))
     let mut snapshot = string.new()
-    result.unwrap(std.file.read_string_bounded(files, mut snapshot, "registry.hcfg",
-        front_plan.CONFIG_BYTES_MAX))
+    result
+        .unwrap(std.file.read_string_bounded(
+        files,
+        mut snapshot,
+        "registry.hcfg",
+        front_plan.CONFIG_BYTES_MAX,
+    ))
     let reordered = reverse_routes(snapshot)
     expect_registry_routes(result.unwrap(front_plan.compile(reordered)))
     Ok(())
@@ -37,8 +49,9 @@ fn reverse_routes(snapshot: String) -> Bytes {
     let (beginning, rest) = option.unwrap(std.string.split_once(snapshot, "\n    routes: ["))
     let (routes, end) = option.unwrap(std.string.rsplit_once(rest, "\n    ],"))
     let boundary = "\n        ("
-    let mut remaining: View[String] in snapshot = option.unwrap(
-        std.string.strip_prefix(routes, boundary))
+    let mut remaining: View[
+        String,
+    ] in snapshot = option.unwrap(std.string.strip_prefix(routes, boundary))
     let mut rows: List[String] = list.new()
     while let Some((row, next)) = std.string.split_once(remaining, boundary) {
         list.push(mut rows, string.from(row))
@@ -58,7 +71,11 @@ fn reverse_routes(snapshot: String) -> Bytes {
 }
 
 fn expect_registry_routes(plan: front_plan.Plan) {
-    for (method, path, expected) in [
+    for (
+        method,
+        path,
+        expected,
+    ) in [
         ("GET", "/", "home"),
         ("HEAD", "/search?q=a", "search"),
         ("GET", "/index.json?limit=1", "index"),
@@ -100,8 +117,10 @@ fn expect_registry_routes(plan: front_plan.Plan) {
     refused(plan, 0, b"GET", b"/search?unknown=1", 400)
     refused(plan, 0, b"GET", b"/p/../log/checkpoint", 400)
     refused(plan, 0, b"GET", b"/p/%2e/log", 400)
-    let Refused(status: 421, ..) = front_plan.select(plan, 0, b"GET", b"/",
-        Some(string.as_bytes("another.example"))) else {
+    let Refused(
+        status: 421,
+        ..,
+    ) = front_plan.select(plan, 0, b"GET", b"/", Some(string.as_bytes("another.example"))) else {
         fail("public intake admitted a foreign authority")
     }
 }
@@ -123,8 +142,12 @@ fn registry_route_policies(files: Dir) -> Result[(), String] waits {
     let metadata = view plan.routes[route(plan, 0, b"GET", b"/p/name@1/v/overview.md")]
     assert(index.response_body_max == Some(65536) && index.deadline_ms == 5000)
     assert(metadata.response_body_max == Some(262144) && metadata.deadline_ms == 5000)
-    if let (NoStore, NoStore, None, None) = (view index.cache, view metadata.cache, view index.gzip,
-        view metadata.gzip) {} else {
+    if let (
+        NoStore,
+        NoStore,
+        None,
+        None,
+    ) = (view index.cache, view metadata.cache, view index.gzip, view metadata.gzip) {} else {
         fail("index or metadata gained cache or gzip policy")
     }
     let submit = view plan.routes[route(plan, 0, b"POST", b"/v1/submit")]
@@ -137,8 +160,12 @@ fn registry_route_policies(files: Dir) -> Result[(), String] waits {
     Ok(())
 }
 
-fn visitor(plan: front_plan.Plan, intake: u64, peer: std.http.TransportPeer, raw: Bytes) -> Result[
-    Ip, u16] {
+fn visitor(
+    plan: front_plan.Plan,
+    intake: u64,
+    peer: std.http.TransportPeer,
+    raw: Bytes,
+) -> Result[Ip, u16] {
     let mut head = std.http1.head()
     assert(std.http1.request(raw, mut head) == Complete)
     front_plan.attribute(plan, intake, raw, head, peer)
@@ -159,8 +186,14 @@ fn registry_connector_identity(files: Dir) -> Result[(), String] waits {
     }
     let writer = route(plan, 0, b"GET", b"/status/checkpoint")
     let home = route(plan, 0, b"GET", b"/")
-    for field in ["CF-Connecting-IP", "Forwarded", "X-Forwarded-Port", "x-forwarded-extra",
-        "X-Real-IP", "Fly-Client-IP"] {
+    for field in [
+        "CF-Connecting-IP",
+        "Forwarded",
+        "X-Forwarded-Port",
+        "x-forwarded-extra",
+        "X-Real-IP",
+        "Fly-Client-IP",
+    ] {
         assert(!front_plan.forwarded(plan, writer, string.as_bytes(field)))
         assert(!front_plan.forwarded(plan, home, string.as_bytes(field)))
     }
@@ -181,16 +214,31 @@ fn with_replacement(snapshot: String, from: String, to: String) -> Bytes {
 @test
 fn registry_compiler_rejects_bad_policy(files: Dir) -> Result[(), String] waits {
     let mut snapshot = string.new()
-    result.unwrap(std.file.read_string_bounded(files, mut snapshot, "registry.hcfg",
-        front_plan.CONFIG_BYTES_MAX))
-    for (from, to, code) in [
+    result
+        .unwrap(std.file.read_string_bounded(
+        files,
+        mut snapshot,
+        "registry.hcfg",
+        front_plan.CONFIG_BYTES_MAX,
+    ))
+    for (
+        from,
+        to,
+        code,
+    ) in [
         ("upstream: \"mcp\"", "upstream: \"missing\"", "route.upstream"),
         ("paths: [Exact(\"/search\")]", "paths: [Exact(\"/\")]", "route.ambiguous"),
-        ("request_body_max: Some(537919488)", "request_body_max: Some(537919489)",
-            "route.body.intake"),
+        (
+            "request_body_max: Some(537919488)",
+            "request_body_max: Some(537919489)",
+            "route.body.intake",
+        ),
         ("path: \"enrollment.json\"", "path: \"../enrollment.json\"", "file.binding"),
-        ("Forwarding(strip: [])", "Forwarding(strip: [\"x-forwarded-custom\"])",
-            "forwarding.reserved"),
+        (
+            "Forwarding(strip: [])",
+            "Forwarding(strip: [\"x-forwarded-custom\"])",
+            "forwarding.reserved",
+        ),
     ] {
         let Error(report) = front_plan.compile(with_replacement(snapshot, from, to)) else {
             fail("invalid configuration compiled")
@@ -198,8 +246,9 @@ fn registry_compiler_rejects_bad_policy(files: Dir) -> Result[(), String] waits 
         let mut found = false
         for issue in report.issues {
             if issue.code == code {
-                assert(list.len(issue.path) != 0 && issue.primary.span.end >
-                    issue.primary.span.start)
+                assert(
+                    list.len(issue.path) != 0 && issue.primary.span.end > issue.primary.span.start,
+                )
                 found = true
             }
         }

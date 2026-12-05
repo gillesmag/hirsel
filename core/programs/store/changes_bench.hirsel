@@ -14,27 +14,45 @@ pub type Account: send + codec {
 
 const BATCH: u64 = 1000
 
-fn write_batch(mut db: store.Db, t: store.Table[u64, Account], first: u64, until: u64, stride: u64,
-    bump: i64) waits {
-    let done = result.unwrap(store.run(mut db, None, (first, until, stride, bump, store.copy_env(
-        t)), fn(mut tx: store.Tx, e: (u64, u64, u64, i64, store.Table[u64, Account])) -> Result[u64,
-        store.Error] {
-        for i in e.0 .. e.1 {
-            let k = i * e.2
-            let base: i64 = int.narrow(k)
-            let a = Account(id: k, balance: base + e.3, owner: string.from("owner000"))
-            store.put(mut tx, e.4, k, a)?
-        }
-        Ok(e.1)
-    }))
+fn write_batch(
+    mut db: store.Db,
+    t: store.Table[u64, Account],
+    first: u64,
+    until: u64,
+    stride: u64,
+    bump: i64,
+) waits {
+    let done = result
+        .unwrap(store.run(
+        mut db,
+        None,
+        (first, until, stride, bump, store.copy_env(t)),
+        fn(
+            mut tx: store.Tx,
+            e: (u64, u64, u64, i64, store.Table[u64, Account]),
+        ) -> Result[u64, store.Error] {
+            for i in e.0 .. e.1 {
+                let k = i * e.2
+                let base: i64 = int.narrow(k)
+                let a = Account(id: k, balance: base + e.3, owner: string.from("owner000"))
+                store.put(mut tx, e.4, k, a)?
+            }
+            Ok(e.1)
+        },
+    ))
     match take done {
         Committed(_) => (),
         _ => fail("changes bench write refused")
     }
 }
 
-fn write_rows(mut db: store.Db, t: store.Table[u64, Account], count: u64, stride: u64,
-    bump: i64) waits {
+fn write_rows(
+    mut db: store.Db,
+    t: store.Table[u64, Account],
+    count: u64,
+    stride: u64,
+    bump: i64,
+) waits {
     let mut first = 0u64
     while first < count limit count {
         let until = order.min(count, first + BATCH)
@@ -57,15 +75,26 @@ fn span_high() -> Bytes {
 }
 
 // One full diff, paged to the end. Returns the number of changed rows.
-fn diff_all(db: store.Db, a: store.Snapshot, b: store.Snapshot, check: Option[(u64, u64)]) ->
-    u64 waits {
+fn diff_all(
+    db: store.Db,
+    a: store.Snapshot,
+    b: store.Snapshot,
+    check: Option[(u64, u64)],
+) -> u64 waits {
     let high = span_high()
     let mut low = span_low()
     let mut seen = 0u64
     // Unbounded: ends at a break when the law has walked every row or step.
     loop forever {
-        let page = result.unwrap(store.changes_page(result.unwrap(store.reader(db, 0u64)), Some(
-            clone(a)), b, low, high, store.Limits(rows: 4096, byte_limit: 16777216)))
+        let page = result
+            .unwrap(store.changes_page(
+            result.unwrap(store.reader(db, 0u64)),
+            Some(clone(a)),
+            b,
+            low,
+            high,
+            store.Limits(rows: 4096, byte_limit: 16777216),
+        ))
         if list.len(page.trimmed) != 0 || list.len(page.bounds) != 0 {
             fail("changes bench: unexpected trims")
         }
@@ -102,8 +131,13 @@ fn arg_u64(argv: Args, i: u64) -> u64 {
     n
 }
 
-pub fn main(dir: Dir, clock: Clock, random: Random, out: Stdout, argv: Args) -> Result[(),
-    Exit] waits {
+pub fn main(
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    out: Stdout,
+    argv: Args,
+) -> Result[(), Exit] waits {
     let n = arg_u64(argv, 0)
     let k = arg_u64(argv, 1)
     let spread = option.unwrap(args.get(argv, 2)) == "spread"
@@ -111,12 +145,16 @@ pub fn main(dir: Dir, clock: Clock, random: Random, out: Stdout, argv: Args) -> 
     if k > n || n == 0 {
         return Error(Exit(status: 2))
     }
-    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
-        1610612736u64, store.default_settings())))
+    let mut db = result
+        .unwrap(store.memory(
+        clock,
+        random,
+        store.writer_opening(Memory, 1610612736u64, store.default_settings()),
+    ))
     let accounts: std.codec.Codec[Account] = std.codec.of()
     let mut d = result.unwrap(store.declare(db, Migrate))
-    let declared = result.unwrap(store.declare_table(mut d, "accounts", std.codec.key_u64(),
-        accounts))
+    let declared = result
+        .unwrap(store.declare_table(mut d, "accounts", std.codec.key_u64(), accounts))
     let t = result.unwrap(store.finish(mut d, take declared))
     let _ = result.unwrap(store.seal(mut db, take d))
     write_rows(mut db, t, n, 1u64, 0i64)
@@ -148,19 +186,25 @@ pub fn main(dir: Dir, clock: Clock, random: Random, out: Stdout, argv: Args) -> 
     string.push_u64(mut line, n)
     string.push(mut line, " k=")
     string.push_u64(mut line, k)
-    string.push(mut line, if spread {
-        " spread"
-    } else {
-        " clustered"
-    })
+    string.push(
+        mut line,
+        if spread {
+            " spread"
+        } else {
+            " clustered"
+        },
+    )
     string.push(mut line, " reps=")
     string.push_u64(mut line, reps)
     string.push(mut line, " min_ns=")
-    string.push_u64(mut line, if reps == 0 {
-        0u64
-    } else {
-        best
-    })
+    string.push_u64(
+        mut line,
+        if reps == 0 {
+            0u64
+        } else {
+            best
+        },
+    )
     string.push(mut line, " total_ns=")
     string.push_u64(mut line, total)
     string.push(mut line, "\n")

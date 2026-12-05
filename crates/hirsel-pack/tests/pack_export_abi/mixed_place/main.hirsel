@@ -31,25 +31,39 @@ fn query(_tx: store.Tx, h: Handles, take x: u64) -> Result[runner.Answer[u64], C
     Ok(runner.Answer(value: x, covers: take selected))
 }
 
-fn transact(mut _tx: store.Tx, _h: Handles, _caller: runner.Caller, take x: u64) -> Result[u64,
-    u64] {
+fn transact(
+    mut _tx: store.Tx,
+    _h: Handles,
+    _caller: runner.Caller,
+    take x: u64,
+) -> Result[u64, u64] {
     Ok(x)
 }
 
-fn fenced(mut _tx: store.Tx, _h: Handles, _a: runner.triggers.Attempt, take x: u64) -> Result[u64,
-    store.Error] {
+fn fenced(
+    mut _tx: store.Tx,
+    _h: Handles,
+    _a: runner.triggers.Attempt,
+    take x: u64,
+) -> Result[u64, store.Error] {
     Ok(x)
 }
 
-fn admit_feed(_tx: store.Tx, _handles: Handles, _caller: runner.Caller, take topic: u64) -> Result[
-    runner.Access[u64], Capacity] {
+fn admit_feed(
+    _tx: store.Tx,
+    _handles: Handles,
+    _caller: runner.Caller,
+    take topic: u64,
+) -> Result[runner.Access[u64], Capacity] {
     Ok(Allow(runner.Answer(value: topic + 100u64, covers: runner.covers())))
 }
 
 fn place(mut r: runner.Registry[(), Handles]) -> Result[(), runner.RegisterError] {
-    let large = match (bound bytes 1048576u64 {
-        ()
-    }) {
+    let large = match (
+        bound bytes 1048576u64 {
+            ()
+        }
+    ) {
         Ok(()) => true,
         Error(_) => false
     }
@@ -64,18 +78,31 @@ fn place(mut r: runner.Registry[(), Handles]) -> Result[(), runner.RegisterError
     } else {
         "small"
     }
-    let cap = Capture(pick: fn(x: u64) -> u64 {
-        x + x
-    }, offset: s)
+    let cap = Capture(
+        pick: fn(x: u64) -> u64 {
+            x + x
+        },
+        offset: s,
+    )
     let wrapper = if large {
-        fn(mut tx: store.Tx, h: Handles, _c: runner.Caller, take x: u64, e: Capture) -> Result[u64,
-            u64] {
+        fn(
+            mut tx: store.Tx,
+            h: Handles,
+            _c: runner.Caller,
+            take x: u64,
+            e: Capture,
+        ) -> Result[u64, u64] {
             result.unwrap(store.put(mut tx, h.table, x, e.offset))
             Ok((e.pick)(x) + e.offset)
         }
     } else {
-        fn(mut tx: store.Tx, h: Handles, _c: runner.Caller, take x: u64, e: Capture) -> Result[u64,
-            u64] {
+        fn(
+            mut tx: store.Tx,
+            h: Handles,
+            _c: runner.Caller,
+            take x: u64,
+            e: Capture,
+        ) -> Result[u64, u64] {
             result.unwrap(store.put(mut tx, h.table, x, e.offset))
             Error((e.pick)(x) + e.offset)
         }
@@ -84,18 +111,35 @@ fn place(mut r: runner.Registry[(), Handles]) -> Result[(), runner.RegisterError
         runner.compute(mut r, code.describe(compute), n, s)?
     }
     runner.transact_via_recovered(mut r, code.describe(transact), cap, wrapper, n, s)?
-    runner.register_attempt(mut r, code.describe(fenced), cap, fn(mut _tx: store.Tx, _h: Handles,
-        _a: runner.triggers.Attempt, take x: u64, e: Capture) -> Result[u64, store.Error] {
-        Ok((e.pick)(x) + e.offset)
-    }, n, s)?
+    runner.register_attempt(
+        mut r,
+        code.describe(fenced),
+        cap,
+        fn(
+            mut _tx: store.Tx,
+            _h: Handles,
+            _a: runner.triggers.Attempt,
+            take x: u64,
+            e: Capture,
+        ) -> Result[u64, store.Error] {
+            Ok((e.pick)(x) + e.offset)
+        },
+        n,
+        s,
+    )?
     let slots = runner.table_slot(take name, code.describe(table))?
     runner.query(mut r, code.describe(query), take slots, n, s)?
     runner.granted(mut r, code.describe(granted), n, s)?
     if !large {
         runner.compute(mut r, code.describe(compute), n, s)?
     }
-    runner.event(mut r, runner.feed(code.describe(admit_feed), std.codec.of_u64()), runner.slots(),
-        n, s)?
+    runner.event(
+        mut r,
+        runner.feed(code.describe(admit_feed), std.codec.of_u64()),
+        runner.slots(),
+        n,
+        s,
+    )?
     let duplicate = bound bytes 8388608u64 {
         ()
     }
@@ -108,8 +152,10 @@ fn place(mut r: runner.Registry[(), Handles]) -> Result[(), runner.RegisterError
 fn schema(mut d: store.Declare) -> Result[Handles, store.Error] {
     let codec: std.codec.Codec[u64] = std.codec.of()
     let declaration = store.declare_table(mut d, "items", std.codec.key_u64(), codec)?
-    Ok(Handles(table: store.finish(mut d, take declaration)?,
-        triggers: runner.triggers.declare_tables(mut d)?))
+    Ok(Handles(
+        table: store.finish(mut d, take declaration)?,
+        triggers: runner.triggers.declare_tables(mut d)?,
+    ))
 }
 
 fn serve(_a: Args, c: Clock, random: Random) -> Result[(), Exit] waits {
@@ -130,71 +176,187 @@ fn unserved(clock: Clock, random: Random) -> Result[(), Exit] waits {
 }
 
 pub fn main(_args: Args, clock: Clock, random: Random) -> Result[(), Exit] waits {
-    let _ = runner.launch_factory(clock, code.describe(place), code.describe(schema), code.describe(
-        serve))?
+    let _ = runner.launch_factory(
+        clock,
+        code.describe(place),
+        code.describe(schema),
+        code.describe(serve),
+    )?
     unserved(clock, random)
 }
 
 pub fn dispatch_main(_args: Args, clock: Clock, random: Random) -> Result[(), Exit] waits {
-    let _ = runner.launch_factory(clock, code.describe(dispatch_place), code.describe(schema),
-        code.describe(serve))?
+    let _ = runner.launch_factory(
+        clock,
+        code.describe(dispatch_place),
+        code.describe(schema),
+        code.describe(serve),
+    )?
     unserved(clock, random)
 }
 
 // The same registration under a factory that takes it from its installation, so this
 // image carries a handoff.
-pub fn handoff_main(net: Net, clock: Clock, random: Random, tasks: Tasks, args: Args,
-    process: Process, errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
-    let _ = runner.launch_factory(clock, code.describe(dispatch_place), code.describe(schema),
-        code.describe(handoff_serve))?
+pub fn handoff_main(
+    net: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+    process: Process,
+    errors: Stderr,
+    trace_sink: Telemetry,
+) -> Result[(), Exit] waits {
+    let _ = runner.launch_factory(
+        clock,
+        code.describe(dispatch_place),
+        code.describe(schema),
+        code.describe(handoff_serve),
+    )?
     unserved(clock, random)
 }
 
-fn handoff_serve(net: Net, clock: Clock, random: Random, tasks: Tasks, args: Args, process: Process,
-    errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
-    runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
-        runner.Ended, runner.MainError] waits {
-        let selected = runner.launch_selection(args) ?=> Usage
-        let config: runner.PlaceConfig[(), Handles, (), ()] = runner.PlaceConfig(startup: None,
-            backing: runner.memory_backing(), sizes: store.default_settings(),
-            selection: take selected, place: code.describe(dispatch_place), n_place: 1048576u64,
-            schema: code.describe(schema), session: runner.wire_defaults(65536u64,
-            std.http_origin.native_origin()), max_sessions: 8u64, proxies: list.new(),
-            publisher_bytes: Some(8388608u64), listen: Network(Addr(ip: V4(127, 0, 0, 1),
-            port: 0u16)), net: net, tasks: tasks, clock: clock, random: random,
-            telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: None,
-            grants: None, triggers: None, idle: None, http: None, members: None)
-        Ok(runner.serve_installed(args, take config, take stop, result.unwrap(runner.status_root()),
-            errors) ?=> Start)
-    })
+fn handoff_serve(
+    net: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+    process: Process,
+    errors: Stderr,
+    trace_sink: Telemetry,
+) -> Result[(), Exit] waits {
+    runner.serve_main(
+        process,
+        errors,
+        tasks,
+        scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+            let selected = runner.launch_selection(args) ?=> Usage
+            let config: runner.PlaceConfig[
+                (),
+                Handles,
+                (),
+                (),
+            ] = runner.PlaceConfig(
+                startup: None,
+                backing: runner.memory_backing(),
+                sizes: store.default_settings(),
+                selection: take selected,
+                place: code.describe(dispatch_place),
+                n_place: 1048576u64,
+                schema: code.describe(schema),
+                session: runner.wire_defaults(65536u64, std.http_origin.native_origin()),
+                max_sessions: 8u64,
+                proxies: list.new(),
+                publisher_bytes: Some(8388608u64),
+                listen: Network(Addr(ip: V4(127, 0, 0, 1), port: 0u16)),
+                net: net,
+                tasks: tasks,
+                clock: clock,
+                random: random,
+                telemetry: trace_sink,
+                stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+                wire: None,
+                grants: None,
+                triggers: None,
+                idle: None,
+                http: None,
+                members: None,
+            )
+            Ok(
+                runner.serve_installed(
+                    args,
+                    take config,
+                    take stop,
+                    result.unwrap(runner.status_root()),
+                    errors,
+                )
+                    ?=> Start,
+            )
+        },
+    )
 }
 
 // A factory that serves another registration than the one its entry names: its handoff
 // reads a `()`-handled table, and the entry activates a `Handles` one.
-pub fn mismatched_main(net: Net, clock: Clock, random: Random, tasks: Tasks, args: Args,
-    process: Process, errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
-    let _ = runner.launch_factory(clock, code.describe(dispatch_place), code.describe(schema),
-        code.describe(mismatched_serve))?
+pub fn mismatched_main(
+    net: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+    process: Process,
+    errors: Stderr,
+    trace_sink: Telemetry,
+) -> Result[(), Exit] waits {
+    let _ = runner.launch_factory(
+        clock,
+        code.describe(dispatch_place),
+        code.describe(schema),
+        code.describe(mismatched_serve),
+    )?
     unserved(clock, random)
 }
 
-fn mismatched_serve(net: Net, clock: Clock, random: Random, tasks: Tasks, args: Args,
-    process: Process, errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
-    runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
-        runner.Ended, runner.MainError] waits {
-        let selected = runner.launch_selection(args) ?=> Usage
-        let config: runner.PlaceConfig[(), (), (), ()] = runner.PlaceConfig(startup: None,
-            backing: runner.memory_backing(), sizes: store.default_settings(),
-            selection: take selected, place: code.describe(unit_place), n_place: 1048576u64,
-            schema: code.describe(unit_schema), session: runner.wire_defaults(65536u64,
-            std.http_origin.native_origin()), max_sessions: 8u64, proxies: list.new(),
-            publisher_bytes: Some(8388608u64), listen: Network(Addr(ip: V4(127, 0, 0, 1),
-            port: 0u16)), net: net, tasks: tasks, clock: clock, random: random,
-            telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: None,
-            grants: None, triggers: None, idle: None, http: None, members: None)
-        Ok(runner.serve_installed(args, take config, take stop, result.unwrap(runner.status_root()),
-            errors) ?=> Start)
-    })
+fn mismatched_serve(
+    net: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+    process: Process,
+    errors: Stderr,
+    trace_sink: Telemetry,
+) -> Result[(), Exit] waits {
+    runner.serve_main(
+        process,
+        errors,
+        tasks,
+        scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+            let selected = runner.launch_selection(args) ?=> Usage
+            let config: runner.PlaceConfig[
+                (),
+                (),
+                (),
+                (),
+            ] = runner.PlaceConfig(
+                startup: None,
+                backing: runner.memory_backing(),
+                sizes: store.default_settings(),
+                selection: take selected,
+                place: code.describe(unit_place),
+                n_place: 1048576u64,
+                schema: code.describe(unit_schema),
+                session: runner.wire_defaults(65536u64, std.http_origin.native_origin()),
+                max_sessions: 8u64,
+                proxies: list.new(),
+                publisher_bytes: Some(8388608u64),
+                listen: Network(Addr(ip: V4(127, 0, 0, 1), port: 0u16)),
+                net: net,
+                tasks: tasks,
+                clock: clock,
+                random: random,
+                telemetry: trace_sink,
+                stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+                wire: None,
+                grants: None,
+                triggers: None,
+                idle: None,
+                http: None,
+                members: None,
+            )
+            Ok(
+                runner.serve_installed(
+                    args,
+                    take config,
+                    take stop,
+                    result.unwrap(runner.status_root()),
+                    errors,
+                )
+                    ?=> Start,
+            )
+        },
+    )
 }
 
 fn unit_place(mut r: runner.Registry[(), ()]) -> Result[(), runner.RegisterError] {
@@ -253,37 +415,73 @@ fn answer_number(answer: runner.Outcome) -> u64 {
     result.unwrap(std.codec.decode(std.codec.of_u64(), raw))
 }
 
-pub fn exercise_granted(binding: u64, dispatch: Code[fn(u64, take runner.PackedGrant[()]) ->
-    runner.Outcome waits], loader: Loader) -> u64 waits {
-    let mut slot: CodeSlot[fn(u64, take runner.PackedGrant[()]) -> runner.Outcome waits] =
-        code.slot(loader)
+pub fn exercise_granted(
+    binding: u64,
+    dispatch: Code[fn(u64, take runner.PackedGrant[()]) -> runner.Outcome waits],
+    loader: Loader,
+) -> u64 waits {
+    let mut slot: CodeSlot[
+        fn(u64, take runner.PackedGrant[()]) -> runner.Outcome waits,
+    ] = code.slot(loader)
     let _ = result.unwrap(code.activate(mut slot, 0u64, dispatch))
-    let job = runner.packed_grant((), store.Caller(issuer: 0u8, subject: list.new()), raw_number(
-        7u64))
+    let job = runner.packed_grant(
+        (),
+        store.Caller(issuer: 0u8, subject: list.new()),
+        raw_number(7u64),
+    )
     answer_number(result.unwrap(code.dispatch(slot, binding, take job)))
 }
 
 fn opened(clock: Clock, random: Random) -> (store.Db, Handles) waits {
-    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory, 67108864u64,
-        store.default_settings())))
+    let mut db = result
+        .unwrap(store.memory(
+        clock,
+        random,
+        store.writer_opening(Memory, 67108864u64, store.default_settings()),
+    ))
     let handles = result.unwrap(store.bind_declaration(mut db, Migrate, schema))
     (take db, take handles)
 }
 
-pub fn exercise_transact(binding: u64, dispatch: Code[fn(u64, mut store.BodyDraft,
-    store.WriteIndexes, runner.PackedWrite[Handles]) -> Result[runner.Outcome, runner.Outcome]],
-    clock: Clock, random: Random) -> i64 waits {
+pub fn exercise_transact(
+    binding: u64,
+    dispatch: Code[
+        fn(
+            u64,
+            mut store.BodyDraft,
+            store.WriteIndexes,
+            runner.PackedWrite[Handles],
+        ) -> Result[runner.Outcome, runner.Outcome],
+    ],
+    clock: Clock,
+    random: Random,
+) -> i64 waits {
     let (take opened_db, take handles) = opened(clock, random)
     let mut db = take opened_db
     let author = store.Caller(issuer: 0u8, subject: list.new())
     let sent_by: Option[runner.SessionId] = None
     let raw = raw_number(7u64)
-    let attempted = result.unwrap(store.run_draft_scoped(mut db, None, scoped fn(
-        mut draft: store.BodyDraft, indexes: store.WriteIndexes) -> Result[runner.Outcome,
-        runner.Outcome] {
-        dispatch(binding, mut draft, indexes, runner.PackedWrite(handles: view handles,
-            author: view author, sent_by: view sent_by, raw: view raw))
-    }))
+    let attempted = result
+        .unwrap(store.run_draft_scoped(
+        mut db,
+        None,
+        scoped fn(
+            mut draft: store.BodyDraft,
+            indexes: store.WriteIndexes,
+        ) -> Result[runner.Outcome, runner.Outcome] {
+            dispatch(
+                binding,
+                mut draft,
+                indexes,
+                runner.PackedWrite(
+                    handles: view handles,
+                    author: view author,
+                    sent_by: view sent_by,
+                    raw: view raw,
+                ),
+            )
+        },
+    ))
     let reply = match attempted {
         Committed(done) => transact_reply(done.value),
         Aborted(undone) => transact_reply(undone.value),
@@ -306,19 +504,42 @@ fn transact_reply(answer: runner.Outcome) -> Result[u64, u64] {
 
 // Serve and resume return the encoded durable outcome. The same Store draft
 // and the same committed/aborted reply contract apply to both members.
-pub fn exercise_durable_body(binding: u64, dispatch: Code[fn(u64, mut store.BodyDraft,
-    store.WriteIndexes, runner.PackedWrite[Handles]) -> Result[Bytes, Bytes]], clock: Clock,
-    random: Random) -> i64 waits {
+pub fn exercise_durable_body(
+    binding: u64,
+    dispatch: Code[
+        fn(
+            u64,
+            mut store.BodyDraft,
+            store.WriteIndexes,
+            runner.PackedWrite[Handles],
+        ) -> Result[Bytes, Bytes],
+    ],
+    clock: Clock,
+    random: Random,
+) -> i64 waits {
     let (take opened_db, take handles) = opened(clock, random)
     let mut db = take opened_db
     let author = store.Caller(issuer: 0u8, subject: list.new())
     let sent_by: Option[runner.SessionId] = None
     let raw = raw_number(7u64)
-    let attempt = result.unwrap(store.run_draft_scoped(mut db, None, scoped fn(
-        mut draft: store.BodyDraft, indexes: store.WriteIndexes) -> Result[Bytes, Bytes] {
-        dispatch(binding, mut draft, indexes, runner.PackedWrite(handles: view handles,
-            author: view author, sent_by: view sent_by, raw: view raw))
-    }))
+    let attempt = result
+        .unwrap(store.run_draft_scoped(
+        mut db,
+        None,
+        scoped fn(mut draft: store.BodyDraft, indexes: store.WriteIndexes) -> Result[Bytes, Bytes] {
+            dispatch(
+                binding,
+                mut draft,
+                indexes,
+                runner.PackedWrite(
+                    handles: view handles,
+                    author: view author,
+                    sent_by: view sent_by,
+                    raw: view raw,
+                ),
+            )
+        },
+    ))
     let (committed, take wire) = match take attempt {
         Committed(store.Done(value: take raw_reply, ..)) => (true, take raw_reply),
         Aborted(store.Undone(value: take raw_reply, ..)) => (false, take raw_reply),
@@ -326,8 +547,13 @@ pub fn exercise_durable_body(binding: u64, dispatch: Code[fn(u64, mut store.Body
     }
     let codec: std.codec.Codec[runner.Outcome] = std.codec.of()
     let reply = transact_reply(result.unwrap(std.codec.decode(codec, wire)))
-    let stored = result.unwrap(store.get(result.unwrap(store.reader(db, 0u64)), store.snapshot(db),
-        handles.table, 7u64))
+    let stored = result
+        .unwrap(store.get(
+        result.unwrap(store.reader(db, 0u64)),
+        store.snapshot(db),
+        handles.table,
+        7u64,
+    ))
     match reply {
         Ok(n) if committed && stored == Some(n - 14u64) => int.narrow(n),
         Error(n) if !committed && stored == None => -int.narrow(n),
@@ -335,36 +561,80 @@ pub fn exercise_durable_body(binding: u64, dispatch: Code[fn(u64, mut store.Body
     }
 }
 
-fn scheduled(mut db: store.Db, h: Handles, take target: runner.triggers.Entry[u64]) ->
-    runner.triggers.Pending waits {
-    let made = result.unwrap(store.run(mut db, None, (store.copy_env(h.triggers), take target), fn(
-        mut tx: store.Tx, env: (runner.triggers.Tables, runner.triggers.Entry[u64])) -> Result[
-        runner.triggers.Id, runner.triggers.Error] {
-        let mut entries = runner.triggers.empty_entries()
-        runner.triggers.allow(mut entries, env.1)?
-        runner.triggers.write(mut tx, env.0, entries, env.1, 7u64, AfterCommit)
-    }))
+fn scheduled(
+    mut db: store.Db,
+    h: Handles,
+    take target: runner.triggers.Entry[u64],
+) -> runner.triggers.Pending waits {
+    let made = result
+        .unwrap(store.run(
+        mut db,
+        None,
+        (store.copy_env(h.triggers), take target),
+        fn(
+            mut tx: store.Tx,
+            env: (runner.triggers.Tables, runner.triggers.Entry[u64]),
+        ) -> Result[runner.triggers.Id, runner.triggers.Error] {
+            let mut entries = runner.triggers.empty_entries()
+            runner.triggers.allow(mut entries, env.1)?
+            runner.triggers.write(mut tx, env.0, entries, env.1, 7u64, AfterCommit)
+        },
+    ))
     let Committed(done) = view made else {
         fail("test trigger was not scheduled")
     }
-    option.unwrap(result.unwrap(runner.triggers.pending_at(result.unwrap(store.reader(db, 0u64)),
-        store.snapshot(db), h.triggers, done.value)))
+    option
+        .unwrap(result
+        .unwrap(runner.triggers.pending_at(
+        result.unwrap(store.reader(db, 0u64)),
+        store.snapshot(db),
+        h.triggers,
+        done.value,
+    )))
 }
 
-pub fn exercise_trigger(binding: u64, dispatch: Code[fn(u64, mut store.BodyDraft,
-    store.WriteIndexes, runner.PackedTrigger[Handles]) -> Result[runner.TriggerSettlement,
-    runner.TriggerBodyError]], clock: Clock, random: Random) -> i64 waits {
+pub fn exercise_trigger(
+    binding: u64,
+    dispatch: Code[
+        fn(
+            u64,
+            mut store.BodyDraft,
+            store.WriteIndexes,
+            runner.PackedTrigger[Handles],
+        ) -> Result[runner.TriggerSettlement, runner.TriggerBodyError],
+    ],
+    clock: Clock,
+    random: Random,
+) -> i64 waits {
     let (take opened_db, take handles) = opened(clock, random)
     let mut db = take opened_db
-    let pending = scheduled(mut db, handles, result.unwrap(runner.triggers.transact(code.describe(
-        transact))))
+    let pending = scheduled(
+        mut db,
+        handles,
+        result.unwrap(runner.triggers.transact(code.describe(transact))),
+    )
     let author = store.Caller(issuer: 0u8, subject: list.new())
-    let ran = result.unwrap(store.run_draft_scoped(mut db, None, scoped fn(
-        mut draft: store.BodyDraft, writes: store.WriteIndexes) -> Result[runner.TriggerSettlement,
-        runner.TriggerBodyError] {
-        dispatch(binding, mut draft, writes, runner.PackedTrigger(handles: view handles,
-            author: view author, tables: view handles.triggers, pending: view pending))
-    }))
+    let ran = result
+        .unwrap(store.run_draft_scoped(
+        mut db,
+        None,
+        scoped fn(
+            mut draft: store.BodyDraft,
+            writes: store.WriteIndexes,
+        ) -> Result[runner.TriggerSettlement, runner.TriggerBodyError] {
+            dispatch(
+                binding,
+                mut draft,
+                writes,
+                runner.PackedTrigger(
+                    handles: view handles,
+                    author: view author,
+                    tables: view handles.triggers,
+                    pending: view pending,
+                ),
+            )
+        },
+    ))
     let Committed(settled) = view ran else {
         fail("trigger did not settle")
     }
@@ -374,8 +644,8 @@ pub fn exercise_trigger(binding: u64, dispatch: Code[fn(u64, mut store.BodyDraft
     if let Some(_) = result.unwrap(runner.triggers.pending_at(reader, snap, handles.triggers, id)) {
         fail("settled trigger still pending")
     }
-    let terminal = option.unwrap(result.unwrap(runner.triggers.outcome(reader, snap,
-        handles.triggers, id)))
+    let terminal = option
+        .unwrap(result.unwrap(runner.triggers.outcome(reader, snap, handles.triggers, id)))
     let stored = result.unwrap(store.get(reader, snap, handles.table, 7u64))
     match (settled.value, terminal) {
         (WorkCommitted, Returned(raw)) => match transact_reply(Returned(clone(raw))) {
@@ -391,52 +661,113 @@ pub fn exercise_trigger(binding: u64, dispatch: Code[fn(u64, mut store.BodyDraft
 }
 
 fn live_attempt(mut db: store.Db, h: Handles) -> runner.triggers.Attempt waits {
-    let pending = scheduled(mut db, h, result.unwrap(runner.triggers.granted(code.describe(
-        granted))))
-    let began = result.unwrap(store.run(mut db, None, (store.copy_env(h.triggers), take pending),
-        fn(mut tx: store.Tx, event: (runner.triggers.Tables, runner.triggers.Pending)) -> Result[
-        runner.triggers.Started, runner.triggers.Error] {
-        runner.triggers.start(mut tx, event.0, event.1, b"rev")
-    }))
+    let pending = scheduled(
+        mut db,
+        h,
+        result.unwrap(runner.triggers.granted(code.describe(granted))),
+    )
+    let began = result
+        .unwrap(store.run(
+        mut db,
+        None,
+        (store.copy_env(h.triggers), take pending),
+        fn(
+            mut tx: store.Tx,
+            event: (runner.triggers.Tables, runner.triggers.Pending),
+        ) -> Result[runner.triggers.Started, runner.triggers.Error] {
+            runner.triggers.start(mut tx, event.0, event.1, b"rev")
+        },
+    ))
     let Committed(store.Done(value: Body(take active), ..)) = take began else {
         fail("test trigger has no live attempt")
     }
     take active
 }
 
-pub fn exercise_fenced(binding: u64, dispatch: Code[fn(u64, mut store.BodyDraft, store.WriteIndexes,
-    runner.PackedAttempt[Handles]) -> Result[runner.Outcome, runner.FencedRefusal]], clock: Clock,
-    random: Random) -> u64 waits {
+pub fn exercise_fenced(
+    binding: u64,
+    dispatch: Code[
+        fn(
+            u64,
+            mut store.BodyDraft,
+            store.WriteIndexes,
+            runner.PackedAttempt[Handles],
+        ) -> Result[runner.Outcome, runner.FencedRefusal],
+    ],
+    clock: Clock,
+    random: Random,
+) -> u64 waits {
     let (take opened_db, take handles) = opened(clock, random)
     let mut db = take opened_db
     let active = live_attempt(mut db, handles)
     let raw = raw_number(7u64)
-    let attempted = result.unwrap(store.run_draft_scoped(mut db, None, scoped fn(
-        mut draft: store.BodyDraft, indexes: store.WriteIndexes) -> Result[runner.Outcome,
-        runner.FencedRefusal] {
-        dispatch(binding, mut draft, indexes, runner.PackedAttempt(handles: view handles,
-            tables: view handles.triggers, active: view active, raw: view raw))
-    }))
+    let attempted = result
+        .unwrap(store.run_draft_scoped(
+        mut db,
+        None,
+        scoped fn(
+            mut draft: store.BodyDraft,
+            indexes: store.WriteIndexes,
+        ) -> Result[runner.Outcome, runner.FencedRefusal] {
+            dispatch(
+                binding,
+                mut draft,
+                indexes,
+                runner.PackedAttempt(
+                    handles: view handles,
+                    tables: view handles.triggers,
+                    active: view active,
+                    raw: view raw,
+                ),
+            )
+        },
+    ))
     let Committed(done) = view attempted else {
         fail("packed attempt refused")
     }
     answer_number(done.value)
 }
 
-pub fn exercise_transact_attempt(binding: u64, dispatch: Code[fn(u64, mut store.BodyDraft,
-    store.WriteIndexes, runner.PackedTransactAttempt[Handles]) -> Result[runner.Outcome,
-    runner.FencedRefusal]], clock: Clock, random: Random) -> i64 waits {
+pub fn exercise_transact_attempt(
+    binding: u64,
+    dispatch: Code[
+        fn(
+            u64,
+            mut store.BodyDraft,
+            store.WriteIndexes,
+            runner.PackedTransactAttempt[Handles],
+        ) -> Result[runner.Outcome, runner.FencedRefusal],
+    ],
+    clock: Clock,
+    random: Random,
+) -> i64 waits {
     let (take opened_db, take handles) = opened(clock, random)
     let mut db = take opened_db
     let active = live_attempt(mut db, handles)
     let raw = raw_number(7u64)
     let author = store.Caller(issuer: 0u8, subject: list.new())
-    let ran = result.unwrap(store.run_draft_scoped(mut db, None, scoped fn(
-        mut draft: store.BodyDraft, writes: store.WriteIndexes) -> Result[runner.Outcome,
-        runner.FencedRefusal] {
-        dispatch(binding, mut draft, writes, runner.PackedTransactAttempt(handles: view handles,
-            author: view author, tables: view handles.triggers, active: view active, raw: view raw))
-    }))
+    let ran = result
+        .unwrap(store.run_draft_scoped(
+        mut db,
+        None,
+        scoped fn(
+            mut draft: store.BodyDraft,
+            writes: store.WriteIndexes,
+        ) -> Result[runner.Outcome, runner.FencedRefusal] {
+            dispatch(
+                binding,
+                mut draft,
+                writes,
+                runner.PackedTransactAttempt(
+                    handles: view handles,
+                    author: view author,
+                    tables: view handles.triggers,
+                    active: view active,
+                    raw: view raw,
+                ),
+            )
+        },
+    ))
     match ran {
         Committed(done) => int.narrow(result.unwrap(transact_reply(done.value))),
         Aborted(done) => match done.value {
@@ -450,26 +781,48 @@ pub fn exercise_transact_attempt(binding: u64, dispatch: Code[fn(u64, mut store.
     }
 }
 
-pub fn exercise_query(binding: u64, dispatch: Code[fn(u64, runner.PackedRead[Handles]) -> Result[
-    runner.Queried, runner.RegisterError] waits], clock: Clock, random: Random, input: u64,
-    loader: Loader) -> u64 waits {
-    let mut slot: CodeSlot[fn(u64, runner.PackedRead[Handles]) -> Result[runner.Queried,
-        runner.RegisterError] waits] = code.slot(loader)
+pub fn exercise_query(
+    binding: u64,
+    dispatch: Code[
+        fn(u64, runner.PackedRead[Handles]) -> Result[runner.Queried, runner.RegisterError] waits,
+    ],
+    clock: Clock,
+    random: Random,
+    input: u64,
+    loader: Loader,
+) -> u64 waits {
+    let mut slot: CodeSlot[
+        fn(u64, runner.PackedRead[Handles]) -> Result[runner.Queried, runner.RegisterError] waits,
+    ] = code.slot(loader)
     let _ = result.unwrap(code.activate(mut slot, 0u64, dispatch))
     let (take db, take handles) = opened(clock, random)
     let reader = result.unwrap(store.reader(db, 0u64))
     let author = store.Caller(issuer: 0u8, subject: list.new())
-    let (take queried, _) = result.unwrap(runner.packed_query_at(reader, handles, author,
-        raw_number(input), store.snapshot(db), scoped fn(operands: runner.PackedRead[Handles]) ->
-        Result[runner.Queried, runner.RegisterError] waits {
-        result.unwrap(code.dispatch(slot, binding, operands))
-    }))
+    let (
+        take queried,
+        _,
+    ) = result
+        .unwrap(runner.packed_query_at(
+        reader,
+        handles,
+        author,
+        raw_number(input),
+        store.snapshot(db),
+        scoped fn(
+            operands: runner.PackedRead[Handles],
+        ) -> Result[runner.Queried, runner.RegisterError] waits {
+            result.unwrap(code.dispatch(slot, binding, operands))
+        },
+    ))
     match queried {
-        Covered(seen) if list.len(seen.covers) == (if input == 9u64 {
-            0u64
-        } else {
-            1u64
-        }) => result.unwrap(std.codec.decode(std.codec.of_u64(), seen.value)),
+        Covered(seen) if list.len(seen.covers)
+            == (
+                if input == 9u64 {
+                    0u64
+                } else {
+                    1u64
+                }
+            ) => result.unwrap(std.codec.decode(std.codec.of_u64(), seen.value)),
         Faulted(Failed(Raised(_)), _) => 0u64,
         _ => fail("packed query did not project its slot"),
     }
@@ -477,28 +830,48 @@ pub fn exercise_query(binding: u64, dispatch: Code[fn(u64, runner.PackedRead[Han
 
 // Class Install must run the captured setup with empty arguments. An argument
 // exercises a factory selected through the very same placement descriptor.
-pub fn class_main(a: Args, clock: Clock, process: Process, errors: Stderr, tasks: Tasks) -> Result[
-    (), Exit] waits {
+pub fn class_main(
+    a: Args,
+    clock: Clock,
+    process: Process,
+    errors: Stderr,
+    tasks: Tasks,
+) -> Result[(), Exit] waits {
     // A valid Prepare reaches this before calling any Runner setup helper.
     if args.len(a) == 2u64 {
         return Error(Exit(status: 89u8))
     }
-    let Some(factory) = runner.launch_factory(clock, code.describe(place), code.describe(schema),
-        code.describe(class_serve))? else {
+    let Some(
+        factory,
+    ) = runner.launch_factory(
+        clock,
+        code.describe(place),
+        code.describe(schema),
+        code.describe(class_serve),
+    )? else {
         return Ok(())
     }
     if args.len(a) != 0u64 {
         return (code.callable(factory))(a, clock, process, errors, tasks)
     }
     let captured = 37u8
-    runner.store_place(process, errors, tasks, scoped fn() -> Result[runner.PlaceSetup[(), Handles,
-        ()], runner.MainError] {
-        Error(Usage(Exit(status: captured)))
-    })
+    runner.store_place(
+        process,
+        errors,
+        tasks,
+        scoped fn() -> Result[runner.PlaceSetup[(), Handles, ()], runner.MainError] {
+            Error(Usage(Exit(status: captured)))
+        },
+    )
 }
 
-fn class_serve(a: Args, clock: Clock, _process: Process, _errors: Stderr, _tasks: Tasks) -> Result[
-    (), Exit] waits {
+fn class_serve(
+    a: Args,
+    clock: Clock,
+    _process: Process,
+    _errors: Stderr,
+    _tasks: Tasks,
+) -> Result[(), Exit] waits {
     if args.len(a) == 0u64 {
         return Error(Exit(status: 71u8))
     }

@@ -45,13 +45,21 @@ fn import(take key: Secret, operation: u64) -> Result[schedule.Schedule, Refusal
 
 pub fn open(take tx_grant: Secret, take rx_grant: Secret, plan: u64) -> Result[Keys, Refusal] {
     let mut tx = import(take tx_grant, 1)?
-    let issued = result.unwrap(bound bytes 1040 { schedule.sealer(mut tx, Application, 0, 0) })
+    let issued = result.unwrap(
+        bound bytes 1040 {
+            schedule.sealer(mut tx, Application, 0, 0)
+        },
+    )
     let sealer = match take issued {
         Ok(take cipher) => take cipher,
         Error(e) => return Error(schedule_error(2, e, false)),
     }
     if plan == 2 {
-        let duplicate = result.unwrap(bound bytes 0 { schedule.sealer(mut tx, Application, 0, 0) })
+        let duplicate = result.unwrap(
+            bound bytes 0 {
+                schedule.sealer(mut tx, Application, 0, 0)
+            },
+        )
         match take duplicate {
             Error(Issued) => (),
             _ => fail("expected Issued before payer refusal"),
@@ -91,7 +99,8 @@ pub fn seal(mut keys: Keys, seq: u64, extra: Bytes) -> Bytes {
     }
     match keys.send {
         Some(mut sender) => {
-            let _ = result.unwrap(packet.seal_into(mut sender, seq, b"netcode", 0, mut wire, 0, extra))
+            let _ = result
+                .unwrap(packet.seal_into(mut sender, seq, b"netcode", 0, mut wire, 0, extra))
         },
         None => (),
     }

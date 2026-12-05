@@ -6,8 +6,9 @@ fn claim_quota_key(op: Bytes, subject: Bytes, key: Bytes) -> ClaimKey {
 
 fn claim_quota_reply(mut db: Db, key: ClaimKey, policy: KeyedPolicy) -> Result[(), Error] waits {
     let digest = request_digest(b"charge", b"args")
-    let Accepted(take admitted) = admit_claim(mut db, key, digest, b"args", Some(clone(
-        policy)))? else {
+    let Accepted(
+        take admitted,
+    ) = admit_claim(mut db, key, digest, b"args", Some(clone(policy)))? else {
         fail("quota fixture admission")
     }
     let _ = conclude_claim(mut db, take admitted, b"done")?
@@ -16,8 +17,13 @@ fn claim_quota_reply(mut db: Db, key: ClaimKey, policy: KeyedPolicy) -> Result[(
 
 fn claim_quota_full(mut db: Db, key: ClaimKey, policy: KeyedPolicy) -> bool waits {
     let head = pages.holder_heads(db.holders)[0u64].head
-    let refused = match admit_claim(mut db, key, request_digest(b"charge", b"args"), b"args", Some(
-        clone(policy))) {
+    let refused = match admit_claim(
+        mut db,
+        key,
+        request_digest(b"charge", b"args"),
+        b"args",
+        Some(clone(policy)),
+    ) {
         Error(Full(Resident(_))) => true,
         _ => false,
     }
@@ -54,9 +60,9 @@ fn claim_quotas_reclaim_their_own_scope() -> Result[(), Error] waits {
     // With all three expired, the op scope reclaims its two earliest expiries.
     clock.set_wall(mut wall, 152)
     claim_quota_reply(mut db, claim_quota_key(b"pay", b"carol", b"c1"), policy)?
-    if claim_law_expiry(db, claim_quota_key(b"pay", b"alice", b"a1"))? != None || claim_law_expiry(
-        db, claim_quota_key(b"pay", b"alice", b"a2"))? != None || claim_law_expiry(db,
-        claim_quota_key(b"pay", b"bob", b"b1"))? != Some(152) {
+    if claim_law_expiry(db, claim_quota_key(b"pay", b"alice", b"a1"))? != None
+        || claim_law_expiry(db, claim_quota_key(b"pay", b"alice", b"a2"))? != None
+        || claim_law_expiry(db, claim_quota_key(b"pay", b"bob", b"b1"))? != Some(152) {
         fail("op reclaim did not take exactly the two oldest rows of its scope")
     }
     // reclaim_wrong_scope: dave's full principal reclaims dave's rows, never
@@ -73,9 +79,9 @@ fn claim_quotas_reclaim_their_own_scope() -> Result[(), Error] waits {
     claim_quota_reply(mut scoped_db, claim_quota_key(b"pay", b"dave", b"d2"), wide)?
     clock.set_wall(mut scope_wall, 160)
     claim_quota_reply(mut scoped_db, claim_quota_key(b"pay", b"dave", b"d3"), wide)?
-    if claim_law_expiry(scoped_db, claim_quota_key(b"pay", b"alice", b"a1"))? != Some(150) ||
-        claim_law_expiry(scoped_db, claim_quota_key(b"pay", b"dave", b"d1"))? != None ||
-        claim_law_expiry(scoped_db, claim_quota_key(b"pay", b"dave", b"d2"))? != None {
+    if claim_law_expiry(scoped_db, claim_quota_key(b"pay", b"alice", b"a1"))? != Some(150)
+        || claim_law_expiry(scoped_db, claim_quota_key(b"pay", b"dave", b"d1"))? != None
+        || claim_law_expiry(scoped_db, claim_quota_key(b"pay", b"dave", b"d2"))? != None {
         fail("a full principal reclaimed outside its own scope")
     }
     // An op full only of expired rows, behind live rows of an unrelated op in
@@ -116,21 +122,29 @@ fn claim_quotas_reclaim_their_own_scope() -> Result[(), Error] waits {
         None => true,
         Some(_) => false
     }
-    if deleted != 1 || !ship_gone || claim_law_expiry(ordered, claim_quota_key(b"pay", b"alice",
-        b"p1"))? != Some(100100) {
+    if deleted != 1
+        || !ship_gone
+        || claim_law_expiry(ordered, claim_quota_key(b"pay", b"alice", b"p1"))? != Some(100100) {
         fail("the sweep missed the unbound op or touched the bound one")
     }
     // A resident refusal at admission is Full and commits nothing: at a
     // 20 MiB ceiling (keyed page height 20) one terminal reserve fits, two do not.
     let (small_time, _) = provide.clock(0, 100)
     let mut small = test_db(small_time, 20971520)
-    let Accepted(_) = admit_claim(mut small, claim_law_key(b"one"), request_digest(b"charge",
-        b"args"), b"args", Some(claim_law_policy()))? else {
+    let Accepted(
+        _,
+    ) = admit_claim(
+        mut small,
+        claim_law_key(b"one"),
+        request_digest(b"charge", b"args"),
+        b"args",
+        Some(claim_law_policy()),
+    )? else {
         fail("one reserve did not fit")
     }
     let credit = small.call_streams.keyed_credit.resident
-    if !claim_quota_full(mut small, claim_law_key(b"two"), claim_law_policy()) ||
-        small.call_streams.keyed_credit.resident != credit {
+    if !claim_quota_full(mut small, claim_law_key(b"two"), claim_law_policy())
+        || small.call_streams.keyed_credit.resident != credit {
         fail("a resident refusal at admission was not Full or committed")
     }
     Ok(())

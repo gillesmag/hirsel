@@ -10,8 +10,12 @@ pub type Endpoint: shareable + send {
 
 /// Narrow once per named endpoint for the process lifetime. Reload only looks up
 /// these handles. A failed connect is classified later as an upstream failure.
-pub fn endpoints(plan: front_plan.Plan, n: Net, c: Clock, tasks: Tasks) -> Result[List[Endpoint],
-    front_reload.ReloadError] {
+pub fn endpoints(
+    plan: front_plan.Plan,
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[List[Endpoint], front_reload.ReloadError] {
     let mut bound: List[Endpoint] = list.new()
     for route in plan.routes {
         let Proxy(endpoint, ..) = view route.action else {
@@ -22,21 +26,40 @@ pub fn endpoints(plan: front_plan.Plan, n: Net, c: Clock, tasks: Tasks) -> Resul
         }
         let address = std.net.localhost(endpoint.port)
         let mut rules: List[Rule] = list.with_capacity(1)
-        list.push(mut rules, Rule(dir: Connect, prefix: address.ip, bits: 32,
-            ports: (endpoint.port, endpoint.port), reach: Any))
+        list.push(
+            mut rules,
+            Rule(
+                dir: Connect,
+                prefix: address.ip,
+                bits: 32,
+                ports: (endpoint.port, endpoint.port),
+                reach: Any,
+            ),
+        )
         let narrowed = net.narrow(n, rules) ?=> |_| Binding("invalid upstream network grant")
-        list.push(mut bound, Endpoint(name: string.from(endpoint.id),
-            authority: string.from(endpoint.authority), port: endpoint.port, net: narrowed,
-            clock: c, tasks: tasks))
+        list.push(
+            mut bound,
+            Endpoint(
+                name: string.from(endpoint.id),
+                authority: string.from(endpoint.authority),
+                port: endpoint.port,
+                net: narrowed,
+                clock: c,
+                tasks: tasks,
+            ),
+        )
     }
     Ok(take bound)
 }
 
-pub fn find(listeners: List[Endpoint], endpoint: front_plan.Endpoint) -> Option[View[Endpoint]] in
-    listeners noalloc {
+pub fn find(
+    listeners: List[Endpoint],
+    endpoint: front_plan.Endpoint,
+) -> Option[View[Endpoint]] in listeners noalloc {
     for bound in listeners {
-        if bound.name == endpoint.id && bound.authority == endpoint.authority &&
-            bound.port == endpoint.port {
+        if bound.name == endpoint.id
+            && bound.authority == endpoint.authority
+            && bound.port == endpoint.port {
             return Some(bound)
         }
     }
@@ -44,7 +67,9 @@ pub fn find(listeners: List[Endpoint], endpoint: front_plan.Endpoint) -> Option[
 }
 
 const BLOCK_BYTES: u64 = 8192
+
 const PRODUCER_BYTES: u64 = 32768
+
 const IDLE_MS: u64 = 5000
 
 /// Upper bound for std.stream's relayed group, with a producer and one output block.
@@ -52,9 +77,14 @@ pub const STREAM_GROUP_BYTES: u64 = 131072
 
 /// std owns the upstream framing, upload race, response decoder and stream credit.
 /// Front binds the endpoint and applies the selected header and failure policy.
-pub fn relay(req: std.http.Request, mut body: std.http.Responder, plan: front_plan.Plan,
-    index: u64, endpoint: Endpoint, response_max: Option[u64]) -> Result[std.http.Outcome,
-    std.http.HandlerError] waits {
+pub fn relay(
+    req: std.http.Request,
+    mut body: std.http.Responder,
+    plan: front_plan.Plan,
+    index: u64,
+    endpoint: Endpoint,
+    response_max: Option[u64],
+) -> Result[std.http.Outcome, std.http.HandlerError] waits {
     let route = view plan.routes[index]
     let Proxy(failure: failure, ..) = view route.action else {
         fail("proxy action lost its policy")
@@ -67,50 +97,80 @@ pub fn relay(req: std.http.Request, mut body: std.http.Responder, plan: front_pl
         Ok(take connection) => take connection,
         Error(Incoming(error)) => return std.http.empty_reply(error.status, true),
         Error(Reservation(_)) => return std.http.empty_reply(503, true),
-        Error(Upstream(error)) => return Ok(Reply(outage(failure,
-            std.http_client.gateway_status(error), true)?)),
+        Error(
+            Upstream(error),
+        ) => return Ok(Reply(outage(failure, std.http_client.gateway_status(error), true)?)),
     }
     finish(req, take upstream, route, plan.cache, failure, max)
 }
 
-fn exchange(req: std.http.Request, mut body: std.http.Responder, plan: front_plan.Plan,
-    index: u64, endpoint: Endpoint, max: u64) -> Result[std.http_client.Connection,
-    std.http_client.RelayError] waits {
+fn exchange(
+    req: std.http.Request,
+    mut body: std.http.Responder,
+    plan: front_plan.Plan,
+    index: u64,
+    endpoint: Endpoint,
+    max: u64,
+) -> Result[std.http_client.Connection, std.http_client.RelayError] waits {
     let mut fields: List[(Bytes, Bytes)] = list.new()
     std.http.relay_fields(req, mut fields)
     let mut headers: List[std.http_client.Header] = list.with_capacity(list.len(fields))
     for (name, value) in fields {
         if front_plan.forwarded(plan, index, name) {
             let text = option.unwrap(string.view_utf8(name))
-            list.push(mut headers, std.http_client.Header(name: string.from(text),
-                value: Public(std.http.copy_bytes(value))))
+            list.push(
+                mut headers,
+                std.http_client.Header(
+                    name: string.from(text),
+                    value: Public(std.http.copy_bytes(value)),
+                ),
+            )
         }
     }
     let outgoing = std.http_client.relay_request(req, take headers) ?=> Upstream
     let _ = std.http_client.preflight(endpoint.authority, outgoing, false) ?=> Upstream
-    let route_deadline = clock.deadline_after_ms(host.mono_ns(endpoint.clock),
-        plan.routes[index].deadline_ms)
+    let route_deadline = clock.deadline_after_ms(
+        host.mono_ns(endpoint.clock),
+        plan.routes[index].deadline_ms,
+    )
     let deadline = order.min(route_deadline, std.http.handler_deadline(req))
-    let mut upstream = std.http_client.dial(endpoint.net, std.net.localhost(endpoint.port),
-        endpoint.authority, endpoint.clock, outgoing, deadline) ?=> Upstream
+    let mut upstream = std.http_client.dial(
+        endpoint.net,
+        std.net.localhost(endpoint.port),
+        endpoint.authority,
+        endpoint.clock,
+        outgoing,
+        deadline,
+    )
+        ?=> Upstream
     if let Some(inline) = std.http.inline_body(req) {
         if list.len(inline) > 0 {
             std.http_client.write(mut upstream, inline) ?=> Upstream
         }
     } else {
         match std.http.request_framing(req) {
-            Empty | ContentLength(0) => {},
-            _ => return std.http.relay_upload(mut body, take upstream, endpoint.tasks,
-                list.with_capacity(BLOCK_BYTES), max),
+                Empty | ContentLength(0) => {},
+            _ => return std.http.relay_upload(
+                mut body,
+                take upstream,
+                endpoint.tasks,
+                list.with_capacity(BLOCK_BYTES),
+                max,
+            ),
         }
     }
     std.http_client.finish_request(mut upstream, max) ?=> Upstream
     Ok(take upstream)
 }
 
-fn finish(req: std.http.Request, take connected: std.http_client.Connection, route: front_plan.Route,
-    cache: front_v1.CachePolicy, failure: front_v1.Failure, max: u64) -> Result[std.http.Outcome,
-    std.http.HandlerError] {
+fn finish(
+    req: std.http.Request,
+    take connected: std.http_client.Connection,
+    route: front_plan.Route,
+    cache: front_v1.CachePolicy,
+    failure: front_v1.Failure,
+    max: u64,
+) -> Result[std.http.Outcome, std.http.HandlerError] {
     let mut upstream = take connected
     let (status, advertised) = response_head(upstream)
     if let Unavailable(finals, ..) = failure {
@@ -122,8 +182,9 @@ fn finish(req: std.http.Request, take connected: std.http_client.Connection, rou
     }
     let frame = match std.http_client.limit_response(mut upstream, max) {
         Ok(framing) => framing,
-        Error(error) => return Ok(Reply(outage(failure, std.http_client.gateway_status(error),
-            true)?)),
+        Error(
+            error,
+        ) => return Ok(Reply(outage(failure, std.http_client.gateway_status(error), true)?)),
     }
     let mut fields: List[(Bytes, Bytes)] = list.new()
     relay_cache(mut fields, req, upstream, route.cache, cache, status)
@@ -141,13 +202,31 @@ fn finish(req: std.http.Request, take connected: std.http_client.Connection, rou
         }
         return Ok(Reply(take response))
     }
-    let bounds = std.stream.Bounds(event_max: BLOCK_BYTES, producer_bytes: PRODUCER_BYTES,
-        producer_steps: 1000000)
+    let bounds = std.stream.Bounds(
+        event_max: BLOCK_BYTES,
+        producer_bytes: PRODUCER_BYTES,
+        producer_steps: 1000000,
+    )
     let offer = match frame {
-        ContentLength(length) => std.stream.spec_relay_fixed(req, status, length, bounds,
-            take fields, take upstream, order.min(route.deadline_ms, IDLE_MS))?,
-        _ => std.stream.spec_relay(req, status, bounds, take fields, take upstream,
-            order.min(route.deadline_ms, IDLE_MS))?,
+        ContentLength(
+            length,
+        ) => std.stream.spec_relay_fixed(
+            req,
+            status,
+            length,
+            bounds,
+            take fields,
+            take upstream,
+            order.min(route.deadline_ms, IDLE_MS),
+        )?,
+        _ => std.stream.spec_relay(
+            req,
+            status,
+            bounds,
+            take fields,
+            take upstream,
+            order.min(route.deadline_ms, IDLE_MS),
+        )?,
     }
     Ok(Stream(take offer))
 }
@@ -162,7 +241,8 @@ fn no_body(mut _buffer: Bytes, _sink: scoped fn(Bytes) -> bool waits) -> bool {
 }
 
 pub fn private_request(req: std.http.Request, cache: front_v1.CachePolicy) -> bool {
-    if std.http.field(req, b"authorization") != None || std.http.field(req, b"mcp-session-id") != None {
+    if std.http.field(req, b"authorization") != None
+        || std.http.field(req, b"mcp-session-id") != None {
         return true
     }
     for name in cache.private_request_fields {
@@ -194,8 +274,11 @@ fn private_fields(fields: List[(Bytes, Bytes)], cache: front_v1.CachePolicy) -> 
     false
 }
 
-fn override_value(req: std.http.Request, fields: List[(Bytes, Bytes)],
-    cache: front_v1.CachePolicy) -> Option[View[front_v1.CacheOverride]] in cache {
+fn override_value(
+    req: std.http.Request,
+    fields: List[(Bytes, Bytes)],
+    cache: front_v1.CachePolicy,
+) -> Option[View[front_v1.CacheOverride]] in cache {
     let upstream = matching_field(fields, b"cache-control")?
     let path = string.view_utf8(std.http.path(req))?
     for rule in cache.overrides {
@@ -211,14 +294,20 @@ fn override_value(req: std.http.Request, fields: List[(Bytes, Bytes)],
     None
 }
 
-fn relay_cache(mut out: List[(Bytes, Bytes)], req: std.http.Request,
-    upstream: std.http_client.Connection, policy: front_v1.Cache, cache: front_v1.CachePolicy,
-    status: u16) {
+fn relay_cache(
+    mut out: List[(Bytes, Bytes)],
+    req: std.http.Request,
+    upstream: std.http_client.Connection,
+    policy: front_v1.Cache,
+    cache: front_v1.CachePolicy,
+    status: u16,
+) {
     let mut fields: List[(Bytes, Bytes)] = list.new()
     std.http_client.relay_fields(upstream, mut fields)
-    let blocked = private_request(req, cache) || private_fields(fields, cache) ||
-        (std.http.method(req) != b"GET" && std.http.method(req) != b"HEAD") ||
-        (status != 200 && status != 206 && status != 304)
+    let blocked = private_request(req, cache)
+        || private_fields(fields, cache)
+        || (std.http.method(req) != b"GET" && std.http.method(req) != b"HEAD")
+        || (status != 200 && status != 206 && status != 304)
     let override = override_value(req, fields, cache)
     let preserve = match policy {
         Relay => !blocked && option.is_none(override),
@@ -234,11 +323,21 @@ fn relay_cache(mut out: List[(Bytes, Bytes)], req: std.http.Request,
     } else {
         match policy {
             NoStore => push_no_store(mut out),
-            Constant(value) => list.push(mut out,
-                (b"Cache-Control", std.http.copy_bytes(string.as_bytes(value)))),
+            Constant(
+                value,
+            ) => list.push(
+                mut out,
+                (b"Cache-Control", std.http.copy_bytes(string.as_bytes(value))),
+            ),
             Relay => if let Some(rule) = override {
-                list.push(mut out, (b"Cache-Control", std.http.copy_bytes(string.as_bytes(rule.browser))))
-                list.push(mut out, (b"CDN-Cache-Control", std.http.copy_bytes(string.as_bytes(rule.cdn))))
+                list.push(
+                    mut out,
+                    (b"Cache-Control", std.http.copy_bytes(string.as_bytes(rule.browser))),
+                )
+                list.push(
+                    mut out,
+                    (b"CDN-Cache-Control", std.http.copy_bytes(string.as_bytes(rule.cdn))),
+                )
             },
             AssetValidators => fail("proxy cannot apply asset validators"),
         }
@@ -251,31 +350,46 @@ fn push_no_store(mut out: List[(Bytes, Bytes)]) {
 }
 
 fn cache_field(name: Bytes) -> bool {
-    std.http1.equal_ascii(name, b"cache-control") ||
-        std.http1.equal_ascii(name, b"cdn-cache-control") ||
-        std.http1.equal_ascii(name, b"cloudflare-cdn-cache-control")
+    std.http1.equal_ascii(name, b"cache-control")
+        || std.http1.equal_ascii(name, b"cdn-cache-control")
+        || std.http1.equal_ascii(name, b"cloudflare-cdn-cache-control")
 }
 
 pub fn no_store(mut response: std.http.Response) -> Result[(), std.http.HandlerError] {
-    std.http.header(mut response, std.http.copy_bytes(b"Cache-Control"),
-        std.http.copy_bytes(b"no-store"))?
-    std.http.header(mut response, std.http.copy_bytes(b"CDN-Cache-Control"),
-        std.http.copy_bytes(b"no-store"))
+    std.http.header(
+        mut response,
+        std.http.copy_bytes(b"Cache-Control"),
+        std.http.copy_bytes(b"no-store"),
+    )?
+    std.http.header(
+        mut response,
+        std.http.copy_bytes(b"CDN-Cache-Control"),
+        std.http.copy_bytes(b"no-store"),
+    )
 }
 
-fn outage(failure: front_v1.Failure, status: u16, close: bool) -> Result[std.http.Response,
-    std.http.HandlerError] {
+fn outage(
+    failure: front_v1.Failure,
+    status: u16,
+    close: bool,
+) -> Result[std.http.Response, std.http.HandlerError] {
     if status == 414 || status == 431 {
         return std.http.response(status, list.new(), close)
     }
     let mut response = match failure {
         Gateway => std.http.response(status, list.new(), close)?,
         Unavailable(retry_after_s, text, ..) => {
-            let mut answer = std.http.response(503, std.http.copy_bytes(string.as_bytes(text)),
-                close)?
+            let mut answer = std.http.response(
+                503,
+                std.http.copy_bytes(string.as_bytes(text)),
+                close,
+            )?
             if let Some(seconds) = retry_after_s {
-                std.http.header(mut answer, std.http.copy_bytes(b"Retry-After"),
-                    string.into_bytes("\(seconds)"))?
+                std.http.header(
+                    mut answer,
+                    std.http.copy_bytes(b"Retry-After"),
+                    string.into_bytes("\(seconds)"),
+                )?
             }
             take answer
         },

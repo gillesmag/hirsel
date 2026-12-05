@@ -1,7 +1,14 @@
 // S2's live read scenarios: init as `checkpoint`, a write phase that stages
 // the writer's COMMIT around a capture, and a locked reopen.
-fn disk_crash_live_read_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout,
-    scenario: View[String]) -> Result[(), Exit] waits {
+fn disk_crash_live_read_main(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    argv: Args,
+    out: Stdout,
+    scenario: View[String],
+) -> Result[(), Exit] waits {
     let phase = option.unwrap(args.get(argv, 0))
     if phase == "init" {
         disk_crash_init(d, c, r, tasks, "checkpoint") ?=> |_| Exit(status: 31)
@@ -31,8 +38,8 @@ fn disk_crash_live_read_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Ar
     }
     let raw_floor = option.unwrap(args.get(argv, 3))
     let floor: u64 = result.unwrap(int.parse(raw_floor))
-    let mut db = open_funded(tasks, d, c, r, disk_crash_options("checkpoint")) ?=> |_| Exit(
-        status: 33)
+    let mut db = open_funded(tasks, d, c, r, disk_crash_options("checkpoint"))
+        ?=> |_| Exit(status: 33)
     trust_store(mut db) ?=> |_| Exit(status: 33)
     let head = version(snapshot(db))
     close(take db) ?=> |_| Exit(status: 33)
@@ -47,33 +54,50 @@ fn disk_crash_live_read_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Ar
 // stat returns. The boundary case writes and syncs it with a new END after
 // the stat took its size. The live read must publish head + 1, which the
 // locked reopen must still find after restart discards unsynced bytes.
-fn disk_crash_live_read_write(d: Dir, c: Clock, tasks: Tasks, out: Stdout, scenario: View[
-    String]) -> Result[u64, Error] waits {
+fn disk_crash_live_read_write(
+    d: Dir,
+    c: Clock,
+    tasks: Tasks,
+    out: Stdout,
+    scenario: View[String],
+) -> Result[u64, Error] waits {
     let boundary = scenario == "follower-boundary"
     let read_only = scenario == "read-only-durable"
     let (_, store, take page_record) = failure_result_from_rep(capture.read_only_manifest(d))?
     let id = store_key_from_rep(store)
     let first = page_record.first_live
-    let initial = read_only_checkpoint(validate_directory_graph(d, id, take page_record, false)?,
-        None)?
-    let journal.JournalRecovered(replay: take known, seq: seq, end: end, ..) = journal_recover(d,
-        id, first, c, take initial)?
+    let initial = read_only_checkpoint(
+        validate_directory_graph(d, id, take page_record, false)?,
+        None,
+    )?
+    let journal.JournalRecovered(
+        replay: take known,
+        seq: seq,
+        end: end,
+        ..,
+    ) = journal_recover(d, id, first, c, take initial)?
     let wanted = known.state.tips[0u64].head + 1
     if scenario == "read-only-creation" {
         return disk_crash_creation_read(d, c, out, id, seq, end, wanted - 1)
     }
     let segment = failure_result_from_rep(manifest.journal_path(seq, ""))?
     let frame = journal_empty_commit(
-        format.DiskContext(store: store_key_to_rep(id), role: 2, seq: seq), end, wanted)
+        format.DiskContext(store: store_key_to_rep(id), role: 2, seq: seq),
+        end,
+        wanted,
+    )
     let mut message: Bytes = list.new()
     list.append(mut message, string.into_bytes(string.from("STAGE")))
-    list.push(mut message, if read_only {
-        2u8
-    } else if boundary {
-        1u8
-    } else {
-        0u8
-    })
+    list.push(
+        mut message,
+        if read_only {
+            2u8
+        } else if boundary {
+            1u8
+        } else {
+            0u8
+        },
+    )
     failure_result_from_rep(types.capacity(format.le(mut message, end, 8)))?
     failure_result_from_rep(types.capacity(format.le(mut message, string.byte_len(segment), 1)))?
     list.append(mut message, string.into_bytes(take segment))
@@ -81,12 +105,14 @@ fn disk_crash_live_read_write(d: Dir, c: Clock, tasks: Tasks, out: Stdout, scena
     list.append(mut message, frame)
     if boundary {
         let ctx = format.DiskContext(store: store_key_to_rep(id), role: 4, seq: seq)
-        let mut end_image = failure_result_from_rep(
-            types.capacity(format.disk_header_bytes(ctx, 0, 0)))?
+        let mut end_image = failure_result_from_rep(types
+            .capacity(format.disk_header_bytes(ctx, 0, 0)))?
         let mut payload: Bytes = list.new()
         failure_result_from_rep(types.capacity(format.le(mut payload, end + list.len(frame), 8)))?
-        list.append(mut end_image,
-            failure_result_from_rep(types.capacity(format.disk_seal(ctx, 72, 0x0012, 1, payload)))?)
+        list.append(
+            mut end_image,
+            failure_result_from_rep(types.capacity(format.disk_seal(ctx, 72, 0x0012, 1, payload)))?,
+        )
         list.append(mut message, end_image)
     }
     let _ = stdout.write_bytes(out, message)
@@ -101,8 +127,13 @@ fn disk_crash_live_read_write(d: Dir, c: Clock, tasks: Tasks, out: Stdout, scena
     let plan = follower_law_plan(Directory, disk_crash_options("checkpoint"))
     let service = follower_law_service(tasks, plan, 1)?
     let mut ids = followers()
-    let replica = follower(mut ids, follower_slot(follower_owner(service)?, plan)?, log_authority(
-        d), c, Some(id))?
+    let replica = follower(
+        mut ids,
+        follower_slot(follower_owner(service)?, plan)?,
+        log_authority(d),
+        c,
+        Some(id),
+    )?
     let published = applied(replica, follower_main(replica))?.version
     if published != wanted {
         fail("the staged writer COMMIT did not reach the follower")
@@ -115,16 +146,26 @@ fn disk_crash_live_read_write(d: Dir, c: Clock, tasks: Tasks, out: Stdout, scena
 // unchanged issue no sync. An END rewritten past a new durable commit then
 // costs one sync_dir and no segment sync: the END bound needs no flush.
 // The bridge checks its reader sync counts at each "SYNCS a b".
-fn disk_crash_follower_polls(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout) -> Result[u64,
-    Error] waits {
+fn disk_crash_follower_polls(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    out: Stdout,
+) -> Result[u64, Error] waits {
     let options = disk_crash_options("checkpoint")
     let mut writer = open_funded(tasks, d, c, r, options)?
     let rows = table(mut writer, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let plan = follower_law_plan(Directory, options)
     let service = follower_law_service(tasks, plan, 1)?
     let mut ids = followers()
-    let mut replica = follower(mut ids, follower_slot(follower_owner(service)?, plan)?,
-        log_authority(d), c, None)?
+    let mut replica = follower(
+        mut ids,
+        follower_slot(follower_owner(service)?, plan)?,
+        log_authority(d),
+        c,
+        None,
+    )?
     let trunk = follower_main(replica)
     let seen = applied(replica, trunk)?.version
     let forever = 18446744073709551615u64
@@ -135,18 +176,26 @@ fn disk_crash_follower_polls(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Std
         }
     }
     let _ = stdout.write(out, "SYNCS 0 0")
-    let outcome = run(mut writer, None, copy_env(rows), fn(mut tx, t) -> Result[(), Error] {
-        put(mut tx, t, 500, 1)
-    })?
+    let outcome = run(
+        mut writer,
+        None,
+        copy_env(rows),
+        fn(mut tx, t) -> Result[(), Error] {
+            put(mut tx, t, 500, 1)
+        },
+    )?
     let Committed(done) = outcome else {
         fail("BL10: the new row was not committed")
     }
     durable(mut writer, done.ticket)?
     let head = version(snapshot(writer))
     let end = journal_end_bytes(writer.store, file_seq(writer), file_end(writer))
-    failure_result_from_rep(manifest.disk_write_synced(d,
-        failure_result_from_rep(types.capacity(manifest.disk_path("j-", file_seq(writer),
-        ".end")))?, end))?
+    failure_result_from_rep(manifest.disk_write_synced(
+        d,
+        failure_result_from_rep(types
+            .capacity(manifest.disk_path("j-", file_seq(writer), ".end")))?,
+        end,
+    ))?
     let _ = stdout.write(out, "SYNCS")
     if catch_up(mut replica, forever)?.version != head {
         fail("BL10: the changed END did not move the follower")
@@ -167,18 +216,34 @@ fn disk_crash_follower_polls(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Std
 // reads to the torn tail: catch_up and at_least reach the 63rd ack. If the
 // failed task kept its handle, the capture would be END-bounded at 72.
 // Oracle: the acked tickets; the read phase's reopen keeps the 63rd.
-fn disk_crash_follower_poison(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout) -> Result[u64,
-    Error] waits {
+fn disk_crash_follower_poison(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    out: Stdout,
+) -> Result[u64, Error] waits {
     let mut options = disk_crash_options("checkpoint")
     options.group_commits = 1
-    let mut writer = open_directory(tasks, d, c, r, options,
-        journal.directory_cadence(DEFAULT_BULK_BYTES, DEFAULT_SMALL_GROUPS, 64))?
+    let mut writer = open_directory(
+        tasks,
+        d,
+        c,
+        r,
+        options,
+        journal.directory_cadence(DEFAULT_BULK_BYTES, DEFAULT_SMALL_GROUPS, 64),
+    )?
     let rows = table(mut writer, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let plan = follower_law_plan(Directory, options)
     let service = follower_law_service(tasks, plan, 1)?
     let mut ids = followers()
-    let mut replica = follower(mut ids, follower_slot(follower_owner(service)?, plan)?,
-        log_authority(d), c, None)?
+    let mut replica = follower(
+        mut ids,
+        follower_slot(follower_owner(service)?, plan)?,
+        log_authority(d),
+        c,
+        None,
+    )?
     let trunk = follower_main(replica)
     let base = version(snapshot(writer))
     if applied(replica, trunk)?.version != base {
@@ -187,10 +252,14 @@ fn disk_crash_follower_poison(d: Dir, c: Clock, r: Random, tasks: Tasks, out: St
     let _ = stdout.write(out, "ARM")
     let mut tickets: List[Ticket] = list.new()
     for k in 0u64 .. 64 {
-        match run(mut writer, None, (copy_env(rows), copy_env(k)), fn(mut tx, call_env) -> Result[
-            (), Error] {
-            put(mut tx, call_env.0, 1000 + call_env.1, call_env.1)
-        }) {
+        match run(
+            mut writer,
+            None,
+            (copy_env(rows), copy_env(k)),
+            fn(mut tx, call_env) -> Result[(), Error] {
+                put(mut tx, call_env.0, 1000 + call_env.1, call_env.1)
+            },
+        ) {
             Ok(Committed(done)) => list.push(mut tickets, done.ticket),
             Error(Poisoned(_)) => break,
             _ => fail("BL5: a pipelined commit was refused"),
@@ -216,10 +285,10 @@ fn disk_crash_follower_poison(d: Dir, c: Clock, r: Random, tasks: Tasks, out: St
         fail("BL5: the poisoned store did not ack exactly 63 groups")
     }
     let creation_end = journal_end_bytes(writer.store, file_seq(writer), 72)
-    let ending = failure_result_from_rep(
-        types.capacity(manifest.disk_path("j-", file_seq(writer), ".end")))?
-    if failure_result_from_rep(manifest.disk_read_file(d, ending, list.len(creation_end)))? !=
-        creation_end {
+    let ending = failure_result_from_rep(types
+        .capacity(manifest.disk_path("j-", file_seq(writer), ".end")))?
+    if failure_result_from_rep(manifest.disk_read_file(d, ending, list.len(creation_end)))?
+        != creation_end {
         fail("BL5: an END covered the acked groups; the poison case is vacuous")
     }
     let forever = 18446744073709551615u64
@@ -245,12 +314,23 @@ fn disk_crash_follower_poison(d: Dir, c: Clock, r: Random, tasks: Tasks, out: St
 // that END before the 64th group fails and the writer exits. The tips of
 // both branches come from the acked tickets and go to a synced file for the
 // read phase.
-fn disk_crash_restart_write(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout) -> Result[u64,
-    Error] waits {
+fn disk_crash_restart_write(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    out: Stdout,
+) -> Result[u64, Error] waits {
     let mut options = disk_crash_options("checkpoint")
     options.group_commits = 1
-    let mut writer = open_directory(tasks, d, c, r, options,
-        journal.directory_cadence(DEFAULT_BULK_BYTES, DEFAULT_SMALL_GROUPS, 64))?
+    let mut writer = open_directory(
+        tasks,
+        d,
+        c,
+        r,
+        options,
+        journal.directory_cadence(DEFAULT_BULK_BYTES, DEFAULT_SMALL_GROUPS, 64),
+    )?
     let rows = table(mut writer, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let base = version(snapshot(writer))
     let trunk = main_branch(writer)
@@ -267,10 +347,15 @@ fn disk_crash_restart_write(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdo
         } else {
             side
         }
-        match run_on(mut writer, onto, None, (copy_env(rows), copy_env(k)), fn(mut tx, call_env) ->
-            Result[(), Error] {
-            put(mut tx, call_env.0, 2000 + call_env.1, call_env.1)
-        }) {
+        match run_on(
+            mut writer,
+            onto,
+            None,
+            (copy_env(rows), copy_env(k)),
+            fn(mut tx, call_env) -> Result[(), Error] {
+                put(mut tx, call_env.0, 2000 + call_env.1, call_env.1)
+            },
+        ) {
             Ok(Committed(done)) => list.push(mut tickets, done.ticket),
             Error(Poisoned(_)) => break,
             _ => fail("BL9: a pipelined commit was refused"),
@@ -301,10 +386,10 @@ fn disk_crash_restart_write(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdo
         fail("BL9: the writer did not ack 63 commits over both branches")
     }
     let fork_ending = journal_end_bytes(writer.store, file_seq(writer), fork_end)
-    let ending = failure_result_from_rep(
-        types.capacity(manifest.disk_path("j-", file_seq(writer), ".end")))?
-    if failure_result_from_rep(manifest.disk_read_file(d, ending, list.len(fork_ending)))? !=
-        fork_ending {
+    let ending = failure_result_from_rep(types
+        .capacity(manifest.disk_path("j-", file_seq(writer), ".end")))?
+    if failure_result_from_rep(manifest.disk_read_file(d, ending, list.len(fork_ending)))?
+        != fork_ending {
         fail("BL9: the END is not the fork's; the acks are not past d")
     }
     let mut tips: Bytes = list.new()
@@ -340,16 +425,27 @@ fn restart_tips(f: Follower, main_top: u64, side_top: u64) -> bool {
     let Some(side) = follower_branch(f, string.from("side")) else {
         return false
     }
-    result.unwrap(applied(f, follower_main(f))).version == main_top && result.unwrap(
-        applied(f, side)).version == side_top
+    result.unwrap(applied(f, follower_main(f))).version == main_top
+        && result.unwrap(applied(f, side)).version == side_top
 }
 
-fn restart_follower(tasks: Tasks, d: Dir, c: Clock, plan: FollowerPlan, main_top: u64,
-    side_top: u64) -> Result[(FollowerService, Follower), Error] waits {
+fn restart_follower(
+    tasks: Tasks,
+    d: Dir,
+    c: Clock,
+    plan: FollowerPlan,
+    main_top: u64,
+    side_top: u64,
+) -> Result[(FollowerService, Follower), Error] waits {
     let service = follower_law_service(tasks, plan, 1)?
     let mut ids = followers()
-    let f = follower(mut ids, follower_slot(follower_owner(service)?, plan)?, log_authority(d), c,
-        None)?
+    let f = follower(
+        mut ids,
+        follower_slot(follower_owner(service)?, plan)?,
+        log_authority(d),
+        c,
+        None,
+    )?
     if !restart_tips(f, main_top, side_top) {
         fail("BL9: a first capture missed the acked tips")
     }
@@ -365,8 +461,13 @@ fn restart_follower(tasks: Tasks, d: Dir, c: Clock, plan: FollowerPlan, main_top
 // owner and still reads to the torn tail, because the terminal fence is free.
 // After step 8, `held` keeps both tips and `rotated`, started then, finds
 // them through the new HEADER's prev_end.
-fn disk_crash_restart_read(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout) -> Result[(),
-    Error] waits {
+fn disk_crash_restart_read(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    out: Stdout,
+) -> Result[(), Error] waits {
     let raw = failure_result_from_rep(manifest.disk_read_file(d, string.from("bl9-tips"), 16))?
     let main_top = format.read_le(raw, 0, 8)
     let side_top = format.read_le(raw, 8, 8)
@@ -411,10 +512,20 @@ fn disk_crash_restart_read(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdou
 // then lands the block and a second cut's j-(seq + 2) before the reader
 // checks for a successor. No damage is injected, so the open must restart
 // its walk and publish the recovered head, never answer Corrupt(Header).
-fn disk_crash_creation_read(d: Dir, c: Clock, out: Stdout, id: StoreId, seq: u64, end: u64,
-    head: u64) -> Result[u64, Error] waits {
-    failure_result_from_rep(manifest.disk_write_synced(d,
-        failure_result_from_rep(manifest.journal_path(seq + 1, ""))?, list.new()))?
+fn disk_crash_creation_read(
+    d: Dir,
+    c: Clock,
+    out: Stdout,
+    id: StoreId,
+    seq: u64,
+    end: u64,
+    head: u64,
+) -> Result[u64, Error] waits {
+    failure_result_from_rep(manifest.disk_write_synced(
+        d,
+        failure_result_from_rep(manifest.journal_path(seq + 1, ""))?,
+        list.new(),
+    ))?
     let mut message: Bytes = list.new()
     list.append(mut message, string.into_bytes(string.from("STAGE")))
     list.push(mut message, 3u8)
@@ -427,9 +538,15 @@ fn disk_crash_creation_read(d: Dir, c: Clock, out: Stdout, id: StoreId, seq: u64
         } else {
             72u64
         }
-        list.append(mut message, failure_result_from_rep(types.capacity(format.disk_header_bytes(
-            format.DiskContext(store: store_key_to_rep(id), role: 2, seq: seq + ahead), prev_end,
-            0)))?)
+        list.append(
+            mut message,
+            failure_result_from_rep(types
+                .capacity(format.disk_header_bytes(
+                format.DiskContext(store: store_key_to_rep(id), role: 2, seq: seq + ahead),
+                prev_end,
+                0,
+            )))?,
+        )
     }
     let _ = stdout.write_bytes(out, message)
     let captured = open_read_only_funded(d, c, disk_crash_options("checkpoint"))?
@@ -462,17 +579,38 @@ fn disk_crash_cut_reader(take job: CutReader) -> Result[u64, Error] waits {
     }
     let mut progress = object_writer.LogCaptureProgress(next_id: 1, last: None)
     let forever = 18446744073709551615u64
-    let Some(captured) = log_follow_capture(job.d, job.c, DEFAULT_LOCK_POLL_NS, forever,
-        mut progress, None, forever, None)? else {
+    let Some(
+        captured,
+    ) = log_follow_capture(
+        job.d,
+        job.c,
+        DEFAULT_LOCK_POLL_NS,
+        forever,
+        mut progress,
+        None,
+        forever,
+        None,
+    )? else {
         fail("BL7: the suspended reader captured nothing")
     }
     Ok(captured.state.tips[0u64].head)
 }
 
-fn disk_crash_follower_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout) -> Result[u64,
-    Error] waits {
-    let mut writer = open_directory(tasks, d, c, r, disk_crash_options("checkpoint"),
-        JOURNAL_LAW_NAMED_END_CADENCE)?
+fn disk_crash_follower_cut(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    out: Stdout,
+) -> Result[u64, Error] waits {
+    let mut writer = open_directory(
+        tasks,
+        d,
+        c,
+        r,
+        disk_crash_options("checkpoint"),
+        JOURNAL_LAW_NAMED_END_CADENCE,
+    )?
     let rows = table(mut writer, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let base = version(snapshot(writer))
     let walker = task.spawn(tasks, bytes 8388608, CutReader(d: d, c: c), disk_crash_cut_reader)
@@ -480,10 +618,14 @@ fn disk_crash_follower_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdou
     let _ = checkpoint(mut writer)?
     let mut newest: Option[Ticket] = None
     for k in 0u64 .. 4 {
-        match run(mut writer, None, (copy_env(rows), copy_env(k)), fn(mut tx, call_env) -> Result[
-            (), Error] {
-            put(mut tx, call_env.0, 3000 + call_env.1, call_env.1)
-        })? {
+        match run(
+            mut writer,
+            None,
+            (copy_env(rows), copy_env(k)),
+            fn(mut tx, call_env) -> Result[(), Error] {
+                put(mut tx, call_env.0, 3000 + call_env.1, call_env.1)
+            },
+        )? {
             Committed(done) => {
                 newest = Some(done.ticket)
             },
@@ -512,8 +654,12 @@ fn disk_crash_follower_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdou
 // names P, not the dropped candidate, so it must capture the writer's acked
 // head again rather than answer "nothing new" until the dead writer writes.
 @test
-fn log_follower_dropped_candidate(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn log_follower_dropped_candidate(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let directory = disk_test_directory(d)
     let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     let mut writer = open_funded(tasks, directory, c, r, options)?
@@ -525,8 +671,18 @@ fn log_follower_dropped_candidate(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     close(take writer)?
     let mut progress = object_writer.LogCaptureProgress(next_id: 1, last: None)
     let forever = 18446744073709551615u64
-    let Some(published) = log_follow_capture(directory, c, DEFAULT_LOCK_POLL_NS, forever,
-        mut progress, None, forever, None)? else {
+    let Some(
+        published,
+    ) = log_follow_capture(
+        directory,
+        c,
+        DEFAULT_LOCK_POLL_NS,
+        forever,
+        mut progress,
+        None,
+        forever,
+        None,
+    )? else {
         fail("G2: the first capture published nothing")
     }
     let mut later = open_funded(tasks, directory, c, r, options)?
@@ -537,9 +693,18 @@ fn log_follower_dropped_candidate(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     let acked = version(snapshot(later))
     close(take later)?
     for _ in 0u64 .. 2 {
-        let Some(candidate) = log_follow_capture(directory, c, DEFAULT_LOCK_POLL_NS, forever,
-            mut progress, Some(store_key_from_rep(published.store)), forever,
-            Some(arc.share(published)))? else {
+        let Some(
+            candidate,
+        ) = log_follow_capture(
+            directory,
+            c,
+            DEFAULT_LOCK_POLL_NS,
+            forever,
+            mut progress,
+            Some(store_key_from_rep(published.store)),
+            forever,
+            Some(arc.share(published)),
+        )? else {
             fail("G2: a capture behind the acked head answered nothing new")
         }
         if candidate.state.tips[0u64].head != acked {
@@ -558,8 +723,12 @@ fn log_follower_dropped_candidate(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
 // capture, so no call returns Diverged and neither branch's applied position
 // moves. A main-only comparison publishes side at v.
 @test
-fn log_follower_unreadable_end(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn log_follower_unreadable_end(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let directory = disk_test_directory(d)
     let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     let mut writer = open_directory(tasks, directory, c, r, options, JOURNAL_LAW_NAMED_END_CADENCE)?
@@ -573,10 +742,15 @@ fn log_follower_unreadable_end(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
     let _ = checkpoint(mut writer)?
     let main_tip = version(snapshot(writer))
     let held = version(snapshot_of(writer, side)?)
-    let outcome = run_on(mut writer, side, None, copy_env(rows), fn(mut tx, t) -> Result[(),
-        Error] {
-        put(mut tx, t, 2, 20)
-    })?
+    let outcome = run_on(
+        mut writer,
+        side,
+        None,
+        copy_env(rows),
+        fn(mut tx, t) -> Result[(), Error] {
+            put(mut tx, t, 2, 20)
+        },
+    )?
     let Committed(done) = outcome else {
         fail("G3: the side write was not committed")
     }
@@ -589,23 +763,31 @@ fn log_follower_unreadable_end(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
     let plan = follower_law_plan(Directory, options)
     let service = follower_law_service(tasks, plan, 1)?
     let mut ids = followers()
-    let mut replica = follower(mut ids, follower_slot(follower_owner(service)?, plan)?,
-        log_authority(directory), c, None)?
+    let mut replica = follower(
+        mut ids,
+        follower_slot(follower_owner(service)?, plan)?,
+        log_authority(directory),
+        c,
+        None,
+    )?
     let Some(mirror) = follower_branch(replica, "side") else {
         fail("G3: the follower did not see side")
     }
     let trunk = follower_main(replica)
-    if applied(replica, trunk)?.version != main_tip || applied(replica, mirror)?.version !=
-        side_tip {
+    if applied(replica, trunk)?.version != main_tip
+        || applied(replica, mirror)?.version != side_tip {
         fail("G3: the first capture missed a branch tip")
     }
     let mut garbage: Bytes = list.new()
     for _ in 0u64 .. 96 {
         list.push(mut garbage, 255u8)
     }
-    failure_result_from_rep(manifest.disk_write_synced(directory,
-        failure_result_from_rep(types.capacity(manifest.disk_path("j-", file_seq(writer),
-        ".end")))?, garbage))?
+    failure_result_from_rep(manifest.disk_write_synced(
+        directory,
+        failure_result_from_rep(types
+            .capacity(manifest.disk_path("j-", file_seq(writer), ".end")))?,
+        garbage,
+    ))?
     let forever = 18446744073709551615u64
     let wanted = applied(replica, mirror)?
     for call in 0u64 .. 3 {
@@ -621,8 +803,9 @@ fn log_follower_unreadable_end(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
         } else {
             main_tip
         }
-        if answer != expected || applied(replica, trunk)?.version != main_tip || applied(replica,
-            mirror)?.version != side_tip {
+        if answer != expected
+            || applied(replica, trunk)?.version != main_tip
+            || applied(replica, mirror)?.version != side_tip {
             fail("G3: an unreadable END moved a published branch back")
         }
     }
@@ -636,8 +819,12 @@ fn log_follower_unreadable_end(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
 // torn tail behind the published stop: catch_up answers Diverged with the
 // lower id, a, and both applied positions stay. Oracle: the hand-derived tips.
 @test
-fn log_follower_behind_torn_tail(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn log_follower_behind_torn_tail(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let directory = disk_test_directory(d)
     let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     let mut writer = open_funded(tasks, directory, c, r, options)?
@@ -648,18 +835,23 @@ fn log_follower_behind_torn_tail(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
     let again = snapshot(writer)
     let (upper, _) = fork(mut writer, "b", again)?
     let _ = checkpoint(mut writer)?
-    let segment = failure_result_from_rep(
-        types.capacity(manifest.disk_path("j-", file_seq(writer), "")))?
-    let ending = failure_result_from_rep(
-        types.capacity(manifest.disk_path("j-", file_seq(writer), ".end")))?
+    let segment = failure_result_from_rep(types
+        .capacity(manifest.disk_path("j-", file_seq(writer), "")))?
+    let ending = failure_result_from_rep(types
+        .capacity(manifest.disk_path("j-", file_seq(writer), ".end")))?
     let stop = file_end(writer)
     let durable_prefix = read_journal_prefix(directory, segment, stop)?
     let mut tips: List[u64] = list.new()
     for side in [lower, upper] {
-        let outcome = run_on(mut writer, side, None, copy_env(rows), fn(mut tx, t) -> Result[(),
-            Error] {
-            put(mut tx, t, 2, 20)
-        })?
+        let outcome = run_on(
+            mut writer,
+            side,
+            None,
+            copy_env(rows),
+            fn(mut tx, t) -> Result[(), Error] {
+                put(mut tx, t, 2, 20)
+            },
+        )?
         let Committed(done) = outcome else {
             fail("BL9 ii: a side write was not committed")
         }
@@ -670,8 +862,13 @@ fn log_follower_behind_torn_tail(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
     let plan = follower_law_plan(Directory, options)
     let service = follower_law_service(tasks, plan, 1)?
     let mut ids = followers()
-    let mut replica = follower(mut ids, follower_slot(follower_owner(service)?, plan)?,
-        log_authority(directory), c, None)?
+    let mut replica = follower(
+        mut ids,
+        follower_slot(follower_owner(service)?, plan)?,
+        log_authority(directory),
+        c,
+        None,
+    )?
     let (Some(a), Some(b)) = (follower_branch(replica, "a"), follower_branch(replica, "b")) else {
         fail("BL9 ii: the follower did not see both sides")
     }
@@ -709,10 +906,14 @@ fn log_follower_end_bound(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
     let rows = table(mut writer, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let mut acked: List[(u64, u64)] = list.new()
     for k in 1u64 .. 3 {
-        let outcome = run(mut writer, None, (copy_env(rows), copy_env(k)), fn(mut tx, call_env) ->
-            Result[(), Error] {
-            put(mut tx, call_env.0, call_env.1, call_env.1 * 10)
-        })?
+        let outcome = run(
+            mut writer,
+            None,
+            (copy_env(rows), copy_env(k)),
+            fn(mut tx, call_env) -> Result[(), Error] {
+                put(mut tx, call_env.0, call_env.1, call_env.1 * 10)
+            },
+        )?
         let Committed(done) = outcome else {
             fail("BL4: a row was not committed")
         }
@@ -724,14 +925,20 @@ fn log_follower_end_bound(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
     let id = writer.store
     let seq = file_seq(writer)
     let ending = failure_result_from_rep(types.capacity(manifest.disk_path("j-", seq, ".end")))?
-    failure_result_from_rep(
-        manifest.disk_write_synced(directory, ending, journal_end_bytes(id, seq, limit_at)))?
+    failure_result_from_rep(manifest.disk_write_synced(
+        directory,
+        ending,
+        journal_end_bytes(id, seq, limit_at),
+    ))?
     if log_end_bound_head(directory, c)? != bounded {
         fail("BL4: a capture under a held fence did not stop at END")
     }
     close(take writer)?
-    failure_result_from_rep(
-        manifest.disk_write_synced(directory, ending, journal_end_bytes(id, seq, limit_at)))?
+    failure_result_from_rep(manifest.disk_write_synced(
+        directory,
+        ending,
+        journal_end_bytes(id, seq, limit_at),
+    ))?
     let mut lock = failure_result_from_rep(manifest.disk_io(host.open(directory, "LOCK", Read)))?
     if !failure_result_from_rep(manifest.disk_io(host.try_lock(mut lock)))? {
         fail("BL5: the closed writer kept LOCK")
@@ -750,8 +957,18 @@ fn log_follower_end_bound(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
 fn log_end_bound_head(d: Dir, c: Clock) -> Result[u64, Error] waits {
     let mut progress = object_writer.LogCaptureProgress(next_id: 1, last: None)
     let forever = 18446744073709551615u64
-    let Some(captured) = log_follow_capture(d, c, DEFAULT_LOCK_POLL_NS, forever, mut progress, None,
-        forever, None)? else {
+    let Some(
+        captured,
+    ) = log_follow_capture(
+        d,
+        c,
+        DEFAULT_LOCK_POLL_NS,
+        forever,
+        mut progress,
+        None,
+        forever,
+        None,
+    )? else {
         fail("BL4: a first capture published nothing")
     }
     Ok(captured.state.tips[0u64].head)
@@ -775,8 +992,14 @@ fn l66_cut(word: u64) -> std.sim.world.Plan {
 
 // Publishes G with the writer and stages it before the rename. Returns g and
 // G.
-fn l66_publish(tasks: Tasks, d: Dir, c: Clock, r: Random, options: OpenPlan, rows: Table[u64,
-    Bytes]) -> Result[(u64, u64), Error] waits {
+fn l66_publish(
+    tasks: Tasks,
+    d: Dir,
+    c: Clock,
+    r: Random,
+    options: OpenPlan,
+    rows: Table[u64, Bytes],
+) -> Result[(u64, u64), Error] waits {
     let at_g = failure_result_from_rep(manifest.read_page_manifest_bytes(d))?
     let g = directory_generation(d)?
     let mut writing = open_funded(tasks, d, c, r, options)?
@@ -797,20 +1020,29 @@ fn l66_rename(d: Dir) -> Result[(), Error] waits {
     failure_result_from_rep(manifest.disk_io(host.rename(d, "MANIFEST.tmp", manifest.MANIFEST_A)))
 }
 
-fn l66_recovered(tasks: Tasks, c: Clock, take image: std.sim.fs.Fs, word: u64) -> Result[u64,
-    Error] waits {
+fn l66_recovered(
+    tasks: Tasks,
+    c: Clock,
+    take image: std.sim.fs.Fs,
+    word: u64,
+) -> Result[u64, Error] waits {
     let mut crashed = take image
     let mut cut = l66_cut(word)
     std.sim.fs.crash(mut crashed, mut cut)
-    let (after, disk) = sim_disk_mount(tasks, c, take crashed, std.sim.world.plan(3500),
-        L66_DISK_ROOM)
+    let (
+        after,
+        disk,
+    ) = sim_disk_mount(tasks, c, take crashed, std.sim.world.plan(3500), L66_DISK_ROOM)
     let generation = directory_generation(after)?
     let _ = sim_disk_unmount(take after, take disk)
     Ok(generation)
 }
 
-fn l66_read(mirror: Follower, s: Snapshot, rows: Table[u64, Bytes]) -> Result[Option[Bytes],
-    Error] waits {
+fn l66_read(
+    mirror: Follower,
+    s: Snapshot,
+    rows: Table[u64, Bytes],
+) -> Result[Option[Bytes], Error] waits {
     get(follower_reader(mirror, VALUE_LIMIT + 1048576)?, s, rows, 7)
 }
 
@@ -820,10 +1052,15 @@ fn l66_read(mirror: Follower, s: Snapshot, rows: Table[u64, Bytes]) -> Result[Op
 // durable: a power cut keeping only synced state recovers G. A cut that fails
 // before the rename leaves the capture readable.
 @test
-fn test_l66_directory_follower_o1_ends_capture(c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
-    let (d, disk) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(3499),
-        L66_DISK_ROOM)
+fn test_l66_directory_follower_o1_ends_capture(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let (
+        d,
+        disk,
+    ) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(3499), L66_DISK_ROOM)
     let options = directory_cold_follower_options()?
     let rows = follower_cold_fixture(d, c, r, tasks, options, b"A")?
     let plan = result.unwrap(follower_plan_funded(Directory, options))
@@ -831,11 +1068,26 @@ fn test_l66_directory_follower_o1_ends_capture(c: Clock, r: Random, tasks: Tasks
     let mut ids = followers()
     let (proxy, take port) = provide.dir(bytes 1048576)
     let (refusing, refuse): (Sender[()], Receiver[()]) = channel.new(1)
-    let observer = task.spawn(tasks, bytes 1048576, FollowerPausePort(directory: d, port: take port,
-        pause: string.from(""), staged: string.from(""), refuse: take refuse), follower_pause_serve)
+    let observer = task.spawn(
+        tasks,
+        bytes 1048576,
+        FollowerPausePort(
+            directory: d,
+            port: take port,
+            pause: string.from(""),
+            staged: string.from(""),
+            refuse: take refuse,
+        ),
+        follower_pause_serve,
+    )
     let published = {
-        let mirror = follower(mut ids, follower_slot(follower_owner(service)?, plan)?,
-            log_authority(proxy), c, None)?
+        let mirror = follower(
+            mut ids,
+            follower_slot(follower_owner(service)?, plan)?,
+            log_authority(proxy),
+            c,
+            None,
+        )?
         let old = snapshot_follower(mirror, follower_main(mirror))?
         let (_, published) = l66_publish(tasks, d, c, r, options, rows)?
         if l66_read(mirror, old, rows)? != Some(b"A") {
@@ -849,8 +1101,11 @@ fn test_l66_directory_follower_o1_ends_capture(c: Clock, r: Random, tasks: Tasks
             Error(_) => (),
         }
         result.unwrap(channel.send(refusing, ()))
-        expect_reclaimed(l66_read(mirror, old, rows), published,
-            "L66 (c): the witness across an unsynced rename gets Reclaimed(G)")
+        expect_reclaimed(
+            l66_read(mirror, old, rows),
+            published,
+            "L66 (c): the witness across an unsynced rename gets Reclaimed(G)",
+        )
         published
     }
     close_follower_service(take service)?
@@ -866,31 +1121,48 @@ fn test_l66_directory_follower_o1_ends_capture(c: Clock, r: Random, tasks: Tasks
 // After the writer's directory sync makes G durable, a writer restart and a
 // delayed unlink of the captured pack both leave the old capture ended.
 @test
-fn test_l66_directory_follower_restart_unlink(c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
-    let (d, disk) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(3499),
-        L66_DISK_ROOM)
+fn test_l66_directory_follower_restart_unlink(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let (
+        d,
+        disk,
+    ) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(3499), L66_DISK_ROOM)
     let options = directory_cold_follower_options()?
     let rows = follower_cold_fixture(d, c, r, tasks, options, b"A")?
     let plan = result.unwrap(follower_plan_funded(Directory, options))
     let service = follower_law_service(tasks, plan, 1)?
     let mut ids = followers()
     {
-        let mirror = follower(mut ids, follower_slot(follower_owner(service)?, plan)?,
-            log_authority(d), c, None)?
+        let mirror = follower(
+            mut ids,
+            follower_slot(follower_owner(service)?, plan)?,
+            log_authority(d),
+            c,
+            None,
+        )?
         let old = snapshot_follower(mirror, follower_main(mirror))?
-        let pack = failure_result_from_rep(
-            manifest.paged_pack_path(captured_cold_root(old, rows.id)?.pack))?
+        let pack = failure_result_from_rep(manifest.paged_pack_path(
+            captured_cold_root(old, rows.id)?.pack,
+        ))?
         let (_, published) = l66_publish(tasks, d, c, r, options, rows)?
         l66_rename(d)?
         failure_result_from_rep(manifest.disk_io(host.sync_dir(d)))?
         let restarted = open_funded(tasks, d, c, r, options)?
         close(take restarted)?
-        expect_reclaimed(l66_read(mirror, old, rows), published,
-            "L66 (c): a writer restart leaves the old capture ended")
+        expect_reclaimed(
+            l66_read(mirror, old, rows),
+            published,
+            "L66 (c): a writer restart leaves the old capture ended",
+        )
         failure_result_from_rep(manifest.disk_io(host.remove(d, pack)))?
-        expect_reclaimed(l66_read(mirror, old, rows), published,
-            "L66 (c): a delayed unlink leaves the old capture ended")
+        expect_reclaimed(
+            l66_read(mirror, old, rows),
+            published,
+            "L66 (c): a delayed unlink leaves the old capture ended",
+        )
     }
     close_follower_service(take service)?
     let _ = sim_disk_unmount(take d, take disk)
@@ -900,10 +1172,15 @@ fn test_l66_directory_follower_restart_unlink(c: Clock, r: Random, tasks: Tasks)
 // A floor whose O1 fails is its own error and no floor. A floor whose O1
 // succeeds was taken after G was made durable.
 @test
-fn test_l66_directory_follower_floor_o1(c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
-    let (d, disk) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(3499),
-        L66_DISK_ROOM)
+fn test_l66_directory_follower_floor_o1(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let (
+        d,
+        disk,
+    ) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(3499), L66_DISK_ROOM)
     let options = directory_cold_follower_options()?
     let rows = follower_cold_fixture(d, c, r, tasks, options, b"A")?
     let plan = result.unwrap(follower_plan_funded(Directory, options))
@@ -911,11 +1188,26 @@ fn test_l66_directory_follower_floor_o1(c: Clock, r: Random, tasks: Tasks) -> Re
     let mut ids = followers()
     let (proxy, take port) = provide.dir(bytes 1048576)
     let (refusing, refuse): (Sender[()], Receiver[()]) = channel.new(1)
-    let observer = task.spawn(tasks, bytes 1048576, FollowerPausePort(directory: d, port: take port,
-        pause: string.from(""), staged: string.from(""), refuse: take refuse), follower_pause_serve)
+    let observer = task.spawn(
+        tasks,
+        bytes 1048576,
+        FollowerPausePort(
+            directory: d,
+            port: take port,
+            pause: string.from(""),
+            staged: string.from(""),
+            refuse: take refuse,
+        ),
+        follower_pause_serve,
+    )
     let published = {
-        let mut mirror = follower(mut ids, follower_slot(follower_owner(service)?, plan)?,
-            log_authority(proxy), c, None)?
+        let mut mirror = follower(
+            mut ids,
+            follower_slot(follower_owner(service)?, plan)?,
+            log_authority(proxy),
+            c,
+            None,
+        )?
         let (_, published) = l66_publish(tasks, d, c, r, options, rows)?
         l66_rename(d)?
         result.unwrap(channel.send(refusing, ()))

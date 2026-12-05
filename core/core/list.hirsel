@@ -147,9 +147,12 @@ pub fn sort_ordered[T: ordered](mut xs: List[T]) {
 
 // The compiler selects sort_ordered_integer for this call at an integer instance.
 fn sort_ordered_comparison[T: ordered](mut xs: List[T]) {
-    sort_stable(mut xs, fn(a: T, b: T) -> Order {
-        order.compare(a, b)
-    })
+    sort_stable(
+        mut xs,
+        fn(a: T, b: T) -> Order {
+            order.compare(a, b)
+        },
+    )
 }
 
 fn sort_ordered_integer[T: integer](mut xs: List[T]) noalloc {
@@ -324,8 +327,8 @@ fn drift[T](mut g: Hole[T], lo: u64, hi: u64, eager: bool, before: scoped fn(T, 
             let mid = scan - lo
             let x = mid - (prev >> 1) + mid
             let y = mid + mid + (next >> 1)
-            depth = int.widen(
-                int.leading_zeros(int.wrapping_mul(scale, x) ^ int.wrapping_mul(scale, y)))
+            depth = int
+                .widen(int.leading_zeros(int.wrapping_mul(scale, x) ^ int.wrapping_mul(scale, y)))
         }
         while stack > 1 && ((runs[stack - 1] >> 1) & 127) >= depth {
             let top = runs[stack - 1]
@@ -356,8 +359,14 @@ fn sqrt_approx(n: u64) -> u64 noalloc {
 
 // A natural run of at least min_good is sorted; otherwise eager mode sorts a short
 // run now and lazy mode returns an unsorted run of min_good.
-fn create_run[T](mut g: Hole[T], lo: u64, hi: u64, min_good: u64, eager: bool, before: scoped fn(T,
-    T) -> Order) -> u64 {
+fn create_run[T](
+    mut g: Hole[T],
+    lo: u64,
+    hi: u64,
+    min_good: u64,
+    eager: bool,
+    before: scoped fn(T, T) -> Order,
+) -> u64 {
     let size = hi - lo
     if size >= min_good && size >= 2 {
         let (run, descending) = existing_run(g.xs, lo, hi, before)
@@ -386,8 +395,12 @@ fn create_run[T](mut g: Hole[T], lo: u64, hi: u64, min_good: u64, eager: bool, b
 }
 
 // Only strictly descending runs are reversed, so equal keys never cross.
-fn existing_run[T](xs: View[List[T]], lo: u64, hi: u64, before: scoped fn(T, T) -> Order) -> (u64,
-    bool) {
+fn existing_run[T](
+    xs: View[List[T]],
+    lo: u64,
+    hi: u64,
+    before: scoped fn(T, T) -> Order,
+) -> (u64, bool) {
     let mut end = lo + 2
     let descending = precedes(slots_list_view(xs, lo + 1), slots_list_view(xs, lo), before)
     if descending {
@@ -395,8 +408,8 @@ fn existing_run[T](xs: View[List[T]], lo: u64, hi: u64, before: scoped fn(T, T) 
             end += 1
         }
     } else {
-        while end < hi && !precedes(slots_list_view(xs, end), slots_list_view(xs, end - 1),
-            before) {
+        while end < hi
+            && !precedes(slots_list_view(xs, end), slots_list_view(xs, end - 1), before) {
             end += 1
         }
     }
@@ -417,8 +430,14 @@ fn reverse_run[T](mut g: Hole[T], lo: u64, hi: u64) noalloc {
 
 // Two unsorted runs join lazily while they fit in scratch.
 // Otherwise each unsorted side is quicksorted and the two merge (drift.rs `logical_merge`).
-fn logical_merge[T](mut g: Hole[T], lo: u64, hi: u64, left: u64, right: u64, before: scoped fn(T,
-    T) -> Order) -> u64 {
+fn logical_merge[T](
+    mut g: Hole[T],
+    lo: u64,
+    hi: u64,
+    left: u64,
+    right: u64,
+    before: scoped fn(T, T) -> Order,
+) -> u64 {
     let size = hi - lo
     if size <= g.scratch_len && (left & 1) == 0 && (right & 1) == 0 {
         return size << 1
@@ -470,8 +489,13 @@ fn merge[T](mut g: Hole[T], lo0: u64, mid: u64, hi0: u64, before: scoped fn(T, T
 
 // Left run remaining in scratch [a, b), right in xs [c, hi); output fills xs up to
 // a + c - b. The comparison picks the source without a branch.
-fn merge_up[T](mut st: Active, xs: View[List[T]], s: View[List[T]], hi: u64, before: scoped fn(T,
-    T) -> Order) {
+fn merge_up[T](
+    mut st: Active,
+    xs: View[List[T]],
+    s: View[List[T]],
+    hi: u64,
+    before: scoped fn(T, T) -> Order,
+) {
     while st.a < st.b && st.c < hi {
         let take_left = !precedes(slots_list_view(xs, st.c), slots_list_view(s, st.a), before)
         let from = if take_left {
@@ -497,8 +521,13 @@ fn merge_up[T](mut st: Active, xs: View[List[T]], s: View[List[T]], hi: u64, bef
 
 // Left run remaining in xs [lo, a), right in scratch [b, c); output fills xs down from
 // a + c - b. Equal keys take the right element last, so they keep their order.
-fn merge_down[T](mut st: Active, xs: View[List[T]], s: View[List[T]], lo: u64, before: scoped fn(T,
-    T) -> Order) {
+fn merge_down[T](
+    mut st: Active,
+    xs: View[List[T]],
+    s: View[List[T]],
+    lo: u64,
+    before: scoped fn(T, T) -> Order,
+) {
     while st.a > lo && st.c > st.b {
         let l = int.wrapping_sub(st.a, 1)
         let r = int.wrapping_sub(st.c, 1)
@@ -525,8 +554,14 @@ fn merge_down[T](mut st: Active, xs: View[List[T]], s: View[List[T]], lo: u64, b
 }
 
 // Inserting xs[i] is merge_down of [lo, i) with the one-element run scratch[0, 1).
-fn insert_tail[T](mut st: Active, xs: View[List[T]], s: View[List[T]], lo: u64, i: u64,
-    before: scoped fn(T, T) -> Order) {
+fn insert_tail[T](
+    mut st: Active,
+    xs: View[List[T]],
+    s: View[List[T]],
+    lo: u64,
+    i: u64,
+    before: scoped fn(T, T) -> Order,
+) {
     let prev = int.wrapping_sub(i, 1)
     if !precedes(slots_list_view(xs, i), slots_list_view(xs, prev), before) {
         return
@@ -537,8 +572,8 @@ fn insert_tail[T](mut st: Active, xs: View[List[T]], s: View[List[T]], lo: u64, 
     st.a = prev
     st.b = 0
     st.c = 1
-    while st.a > lo && precedes(slots_list_view(s, 0),
-        slots_list_view(xs, int.wrapping_sub(st.a, 1)), before) {
+    while st.a > lo
+        && precedes(slots_list_view(s, 0), slots_list_view(xs, int.wrapping_sub(st.a, 1)), before) {
         slots_list_move(xs, int.wrapping_sub(st.a, 1), xs, st.a, 1)
         st.a = int.wrapping_sub(st.a, 1)
     }
@@ -659,8 +694,13 @@ fn sort4_stable[T](xs: View[List[T]], s: View[List[T]], v: u64, before: scoped f
 // and the greatest at the back. Rust reads past an exhausted run and checks the
 // cursors at the end; here the rounds stop when either run is empty, and the other
 // run's remainder fills the gap, so any comparator leaves a permutation.
-fn bidirectional_merge[T](mut g: Hole[T], lo: u64, mid: u64, hi: u64, before: scoped fn(T, T) ->
-    Order) {
+fn bidirectional_merge[T](
+    mut g: Hole[T],
+    lo: u64,
+    mid: u64,
+    hi: u64,
+    before: scoped fn(T, T) -> Order,
+) {
     let split = mid - lo
     slots_list_move(g.xs, lo, view g.scratch.raw, 0, hi - lo)
     g.active = Active(op: 4, a: 0, b: split, c: split, d: hi - lo, e: int.wrapping_sub(lo, split))
@@ -681,8 +721,12 @@ fn bidirectional_merge[T](mut g: Hole[T], lo: u64, mid: u64, hi: u64, before: sc
 // Left run scratch [a, b), right run [c, d); the front fills xs from a + c + e and
 // the back down from b + d + e. Equal keys take the left at the front and the right
 // at the back, so they keep their order.
-fn merge_both[T](mut st: Active, xs: View[List[T]], s: View[List[T]], before: scoped fn(T, T) ->
-    Order) {
+fn merge_both[T](
+    mut st: Active,
+    xs: View[List[T]],
+    s: View[List[T]],
+    before: scoped fn(T, T) -> Order,
+) {
     while st.a < st.b && st.c < st.d {
         let take_left = !precedes(slots_list_view(s, st.c), slots_list_view(s, st.a), before)
         let at = if take_left {
@@ -709,8 +753,13 @@ fn merge_both[T](mut st: Active, xs: View[List[T]], s: View[List[T]], before: sc
         } else {
             l
         }
-        slots_list_move(s, from, xs,
-            int.wrapping_sub(int.wrapping_add(int.wrapping_add(st.b, st.d), st.e), 1), 1)
+        slots_list_move(
+            s,
+            from,
+            xs,
+            int.wrapping_sub(int.wrapping_add(int.wrapping_add(st.b, st.d), st.e), 1),
+            1,
+        )
         let back: u64 = if take_right {
             1
         } else {
@@ -768,8 +817,8 @@ fn quicksort[T](mut g: Hole[T], lo: u64, hi: u64, limit: u64, before: scoped fn(
         }
         budget -= 1
         let pivot = choose_pivot(g.xs, a, size, before)
-        let least = ancestor != hi && !precedes(slots_list_view(g.xs, ancestor),
-            slots_list_view(g.xs, pivot), before)
+        let least = ancestor != hi
+            && !precedes(slots_list_view(g.xs, ancestor), slots_list_view(g.xs, pivot), before)
         let mut left: u64 = 0
         let mut moved = pivot
         if !least {
@@ -813,8 +862,14 @@ fn choose_pivot[T](xs: View[List[T]], a: u64, size: u64, before: scoped fn(T, T)
     }
 }
 
-fn median3_rec[T](xs: View[List[T]], a: u64, b: u64, c: u64, n: u64, before: scoped fn(T, T) ->
-    Order) -> u64 {
+fn median3_rec[T](
+    xs: View[List[T]],
+    a: u64,
+    b: u64,
+    c: u64,
+    n: u64,
+    before: scoped fn(T, T) -> Order,
+) -> u64 {
     if n >= 8 {
         let n8 = n / 8
         let a2 = median3_rec(xs, a, a + n8 * 4, a + n8 * 7, n8, before)
@@ -846,8 +901,14 @@ fn median3[T](xs: View[List[T]], a: u64, b: u64, c: u64, before: scoped fn(T, T)
 // count and the pivot's new index. Normally keys before the pivot go left and the pivot
 // goes right; an equal partition sends left every key the pivot does not precede, the
 // pivot included.
-fn partition_hole[T](mut g: Hole[T], lo: u64, hi: u64, p: u64, equal: bool, before: scoped fn(T,
-    T) -> Order) -> (u64, u64) {
+fn partition_hole[T](
+    mut g: Hole[T],
+    lo: u64,
+    hi: u64,
+    p: u64,
+    equal: bool,
+    before: scoped fn(T, T) -> Order,
+) -> (u64, u64) {
     let size = hi - lo
     // The right element scanned at index i goes to scratch t - i + left.
     let t = hi - 1
@@ -878,8 +939,13 @@ fn partition_hole[T](mut g: Hole[T], lo: u64, hi: u64, p: u64, equal: bool, befo
     let back = size - 1
     let front = lo + left
     while k < right {
-        slots_list_move(view g.scratch.raw, int.wrapping_sub(back, k), g.xs,
-            int.wrapping_add(front, k), 1)
+        slots_list_move(
+            view g.scratch.raw,
+            int.wrapping_sub(back, k),
+            g.xs,
+            int.wrapping_add(front, k),
+            1,
+        )
         k = int.wrapping_add(k, 1)
     }
     // Equal: the pivot follows the left keys scanned before it. Normal: it follows the
@@ -896,8 +962,17 @@ fn partition_hole[T](mut g: Hole[T], lo: u64, hi: u64, p: u64, equal: bool, befo
 // without a branch. The scan is unrolled four times, as Rust does for keys of at most
 // 16 bytes; Hirsel cannot ask the size of T, so every T takes the unrolled loop. Each
 // step updates st before the next comparison, so a failure restores from any of them.
-fn partition_scan[T](mut st: Active, xs: View[List[T]], s: View[List[T]], pivot_in_scratch: bool,
-    at: u64, end: u64, t: u64, equal: bool, before: scoped fn(T, T) -> Order) {
+fn partition_scan[T](
+    mut st: Active,
+    xs: View[List[T]],
+    s: View[List[T]],
+    pivot_in_scratch: bool,
+    at: u64,
+    end: u64,
+    t: u64,
+    equal: bool,
+    before: scoped fn(T, T) -> Order,
+) {
     let pc = if pivot_in_scratch {
         s
     } else {
@@ -942,8 +1017,13 @@ fn partition_scan[T](mut st: Active, xs: View[List[T]], s: View[List[T]], pivot_
 }
 
 // Left keys go to scratch up from 0, right keys down from t - st.c.
-fn partition_one[T](mut st: Active, xs: View[List[T]], s: View[List[T]], t: u64,
-    left: bool) noalloc {
+fn partition_one[T](
+    mut st: Active,
+    xs: View[List[T]],
+    s: View[List[T]],
+    t: u64,
+    left: bool,
+) noalloc {
     let base: u64 = if left {
         0
     } else {

@@ -4,12 +4,14 @@ pub opaque type OpenClaimCursor {
 
 pub fn open_claim_cursor(db: Db) -> OpenClaimCursor {
     let roots = pages.holder_heads(db.holders)[0u64].roots
-    OpenClaimCursor(rows: if list.len(roots.keyed) == 0 {
-        None
-    } else {
-        let slot: u64 = int.widen(txn.CLAIM_OPEN)
-        Some(page_layout.cursor_open(roots.keyed[slot].root, None, true, false))
-    })
+    OpenClaimCursor(
+        rows: if list.len(roots.keyed) == 0 {
+            None
+        } else {
+            let slot: u64 = int.widen(txn.CLAIM_OPEN)
+            Some(page_layout.cursor_open(roots.keyed[slot].root, None, true, false))
+        },
+    )
 }
 
 pub fn next_open_claim(mut cursor: OpenClaimCursor) -> Option[Bytes] {
@@ -60,20 +62,36 @@ pub fn recover_claim(db: Db, encoded: Bytes) -> Result[Option[ClaimRecovery], Er
     }
     let mut policy = read_keyed_policy(raw_policy)?
     policy.reply_max = state.reply_max
-    let arguments = failure_result_from_rep(types.copied(list.slice(raw_claim, txn.CLAIM_HEADER,
-        list.len(raw_claim))))?
-    let caller = Caller(issuer: encoded[op_end], subject: failure_result_from_rep(types.copied(
-        list.slice(encoded, op_end + 2, principal_end)))?)
-    let claim = ClaimKey(op: failure_result_from_rep(types.copied(list.slice(op, 1, op_end)))?,
-        caller: take caller, key: failure_result_from_rep(types.copied(list.slice(encoded,
-        principal_end + 1, list.len(encoded))))?)
-    let committed = Ticket(store: db.store, open: open_number(db), mark: Journal(db.frame_seq, 0,
-        pages.holder_heads(db.holders)[0u64].head))
-    let completion = ClaimCompletion(ticket: committed, key: failure_result_from_rep(types.copied(
-        encoded))?, request: RequestDigest(b: state.digest), policy: take policy,
-        admitted_width: list.len(raw_claim))
-    Ok(Some(ClaimRecovery(claim: take claim, arguments: take arguments,
-        completion: take completion)))
+    let arguments = failure_result_from_rep(types
+        .copied(list.slice(raw_claim, txn.CLAIM_HEADER, list.len(raw_claim))))?
+    let caller = Caller(
+        issuer: encoded[op_end],
+        subject: failure_result_from_rep(types
+            .copied(list.slice(encoded, op_end + 2, principal_end)))?,
+    )
+    let claim = ClaimKey(
+        op: failure_result_from_rep(types.copied(list.slice(op, 1, op_end)))?,
+        caller: take caller,
+        key: failure_result_from_rep(types
+            .copied(list.slice(encoded, principal_end + 1, list.len(encoded))))?,
+    )
+    let committed = Ticket(
+        store: db.store,
+        open: open_number(db),
+        mark: Journal(db.frame_seq, 0, pages.holder_heads(db.holders)[0u64].head),
+    )
+    let completion = ClaimCompletion(
+        ticket: committed,
+        key: failure_result_from_rep(types.copied(encoded))?,
+        request: RequestDigest(b: state.digest),
+        policy: take policy,
+        admitted_width: list.len(raw_claim),
+    )
+    Ok(Some(ClaimRecovery(
+        claim: take claim,
+        arguments: take arguments,
+        completion: take completion,
+    )))
 }
 
 pub fn has_keyed_ops(db: Db) -> bool {
@@ -87,8 +105,10 @@ pub type DroppedClaimOp: shareable + cross {
     last_expiry: ClaimExpiry
 }
 
-fn check_keyed_open(db: Db, bound_op: scoped[view] fn(Bytes) -> bool) -> Result[(Option[u64],
-    Option[DroppedClaimOp]), Error] {
+fn check_keyed_open(
+    db: Db,
+    bound_op: scoped[view] fn(Bytes) -> bool,
+) -> Result[(Option[u64], Option[DroppedClaimOp]), Error] {
     let roots = pages.holder_heads(db.holders)[0u64].roots
     if list.len(roots.keyed) == 0 {
         return Ok((None, None))
@@ -117,8 +137,13 @@ fn check_keyed_open(db: Db, bound_op: scoped[view] fn(Bytes) -> bool) -> Result[
             },
         }
         if let Some(expiry) = claim_op_latest(roots, encoded, at)? {
-            return Ok((sampled, Some(DroppedClaimOp(op: failure_result_from_rep(types.copied(op))?,
-                last_expiry: expiry))))
+            return Ok((
+                sampled,
+                Some(DroppedClaimOp(
+                    op: failure_result_from_rep(types.copied(op))?,
+                    last_expiry: expiry,
+                )),
+            ))
         }
     }
     Ok((sampled, None))
@@ -127,10 +152,17 @@ fn check_keyed_open(db: Db, bound_op: scoped[view] fn(Bytes) -> bool) -> Result[
 fn commit_clock_floor(mut db: Db, at: u64) -> Result[(), Error] waits {
     if at > pages.holder_heads(db.holders)[0].at {
         let keep: Option[fn(Error) -> bool] = None
-        let outcome = store_body_at_with(mut db, 0, at, None, keep, true, scoped fn(
-            mut _draft: BodyDraft, _writes: WriteIndexes) -> Result[(), Error] {
-            Ok(())
-        })?
+        let outcome = store_body_at_with(
+            mut db,
+            0,
+            at,
+            None,
+            keep,
+            true,
+            scoped fn(mut _draft: BodyDraft, _writes: WriteIndexes) -> Result[(), Error] {
+                Ok(())
+            },
+        )?
         match take outcome {
             Committed(done) => durable(mut db, done.ticket),
             Refused(problem) => Error(Full(problem)),
@@ -143,16 +175,21 @@ fn commit_clock_floor(mut db: Db, at: u64) -> Result[(), Error] waits {
         } else {
             db.frame_seq
         }
-        let floor_ticket = Ticket(store: db.store, open: open_number(db), mark: Journal(
-            sent_sequence, 0, pages.holder_heads(db.holders)[0].head))
+        let floor_ticket = Ticket(
+            store: db.store,
+            open: open_number(db),
+            mark: Journal(sent_sequence, 0, pages.holder_heads(db.holders)[0].head),
+        )
         durable(mut db, floor_ticket)
     }
 }
 
 /// Verify that unbound operations have no live claims. The clock this check
 /// uses becomes durable before the absence of live claims is relied on.
-pub fn check_dropped_claim_ops(mut db: Db, bound_op: scoped[view] fn(Bytes) -> bool) -> Result[
-    Option[DroppedClaimOp], Error] waits {
+pub fn check_dropped_claim_ops(
+    mut db: Db,
+    bound_op: scoped[view] fn(Bytes) -> bool,
+) -> Result[Option[DroppedClaimOp], Error] waits {
     journal_poll(mut db)?
     healthy(db)?
     let (sampled, take dropped) = check_keyed_open(db, bound_op)?
@@ -168,22 +205,41 @@ pub type ClaimSweepWork {
     deleted_rows: u64
 }
 
-pub fn sweep_claims(mut db: Db, mut cursor: ClaimSweep, bound_op: scoped[view] fn(Bytes) -> bool) ->
-    Result[ClaimSweepWork, Error] waits {
+pub fn sweep_claims(
+    mut db: Db,
+    mut cursor: ClaimSweep,
+    bound_op: scoped[view] fn(Bytes) -> bool,
+) -> Result[ClaimSweepWork, Error] waits {
     journal_poll(mut db)?
     healthy(db)?
     let at = keyed_time(db)
-    let (take next_pass, work, take edits) = failure_result_from_rep(txn.plan_claim_sweep(
-        pages.holder_heads(db.holders)[0u64].roots, cursor.inner, at, bound_op))?
+    let (
+        take next_pass,
+        work,
+        take edits,
+    ) = failure_result_from_rep(txn.plan_claim_sweep(
+        pages.holder_heads(db.holders)[0u64].roots,
+        cursor.inner,
+        at,
+        bound_op,
+    ))?
     if list.len(edits) != 0 {
         let keep: Option[fn(Error) -> bool] = None
         let held = db.call_streams.keyed_credit
-        let outcome = store_body_at(mut db, 0, at, None, keep, scoped fn(mut tx: Tx) -> Result[(),
-            Error] {
-            txn.set_tx_keyed(mut tx.inner, Some(format.KeyedDraft(edits: clone(edits),
-                after: held)))
-            Ok(())
-        })?
+        let outcome = store_body_at(
+            mut db,
+            0,
+            at,
+            None,
+            keep,
+            scoped fn(mut tx: Tx) -> Result[(), Error] {
+                txn.set_tx_keyed(
+                    mut tx.inner,
+                    Some(format.KeyedDraft(edits: clone(edits), after: held)),
+                )
+                Ok(())
+            },
+        )?
         match take outcome {
             Committed(done) => durable(mut db, done.ticket)?,
             Refused(problem) => return Error(Full(problem)),
@@ -195,13 +251,18 @@ pub fn sweep_claims(mut db: Db, mut cursor: ClaimSweep, bound_op: scoped[view] f
     Ok(ClaimSweepWork(examined: work.examined, deleted_rows: work.deleted_rows))
 }
 
-fn claim_op_latest(roots: pages.Roots, encoded_op: Bytes, at: u64) -> Result[Option[ClaimExpiry],
-    Error] {
-    Ok(match failure_result_from_rep(txn.claim_op_latest(roots, encoded_op, at))? {
-        Some(None) => Some(Never),
-        Some(Some(until)) => Some(Finite(until)),
-        None => None,
-    })
+fn claim_op_latest(
+    roots: pages.Roots,
+    encoded_op: Bytes,
+    at: u64,
+) -> Result[Option[ClaimExpiry], Error] {
+    Ok(
+        match failure_result_from_rep(txn.claim_op_latest(roots, encoded_op, at))? {
+            Some(None) => Some(Never),
+            Some(Some(until)) => Some(Finite(until)),
+            None => None,
+        },
+    )
 }
 
 pub opaque type ClaimSweep {

@@ -7,9 +7,12 @@ pub fn bag_new[M: key + ordered]() -> Bag[M] noalloc {
 }
 
 fn bag_index[M: key + ordered](b: Bag[M], m: M) -> Result[u64, u64] {
-    list.binary_search_by(b.entries, scoped fn(entry: (M, u64)) -> Order {
-        order.compare(entry.0, m)
-    })
+    list.binary_search_by(
+        b.entries,
+        scoped fn(entry: (M, u64)) -> Order {
+            order.compare(entry.0, m)
+        },
+    )
 }
 
 pub fn bag_add[M: key + ordered](mut b: Bag[M], take m: M) {
@@ -130,56 +133,85 @@ fn handler_error(name: String, cause: String) -> HandlerError {
 
 fn bounded[T](b: Bounds, name: String, call: scoped[view] fn() -> T) -> Result[T, HandlerError] {
     let run = bound bytes b.step_bytes {
-        isolate(scoped fn() -> Result[T, OutOfTime] {
-            bound steps b.step_steps {
-                call()
-            }
-        })
+        isolate(
+            scoped fn() -> Result[T, OutOfTime] {
+                bound steps b.step_steps {
+                    call()
+                }
+            },
+        )
     }
     match take run {
         Error(_) => Error(handler_error(name, "Capacity")),
         Ok(Error(_)) => Error(handler_error(name, "Capacity")),
-        Ok(Ok(Error(causes))) => Error(
-            HandlerError(name: string.from(name), cause: task.causes_text(causes))),
+        Ok(
+            Ok(Error(causes)),
+        ) => Error(HandlerError(name: string.from(name), cause: task.causes_text(causes))),
         Ok(Ok(Ok(Error(_)))) => Error(handler_error(name, "OutOfTime")),
         Ok(Ok(Ok(Ok(take value)))) => Ok(take value),
     }
 }
 
 fn enabled[S: key, A](m: Model[S, A], b: Bounds, state: S) -> Result[List[A], HandlerError] {
-    bounded(b, "actions", scoped fn() -> List[A] {
-        let mut actions: List[A] = list.new()
-        m.actions(state, mut actions)
-        take actions
-    })
+    bounded(
+        b,
+        "actions",
+        scoped fn() -> List[A] {
+            let mut actions: List[A] = list.new()
+            m.actions(state, mut actions)
+            take actions
+        },
+    )
 }
 
 fn advance[S: key, A](m: Model[S, A], b: Bounds, state: S, action: A) -> Result[S, HandlerError] {
-    bounded(b, "step", scoped fn() -> S {
-        m.step(state, action)
-    })
+    bounded(
+        b,
+        "step",
+        scoped fn() -> S {
+            m.step(state, action)
+        },
+    )
 }
 
 fn terminal[S: key, A](m: Model[S, A], b: Bounds, state: S) -> Result[bool, HandlerError] {
-    bounded(b, "done", scoped fn() -> bool {
-        m.done(state)
-    })
+    bounded(
+        b,
+        "done",
+        scoped fn() -> bool {
+            m.done(state)
+        },
+    )
 }
 
-fn violates[S: key, A](m: Model[S, A], b: Bounds, prev: S, action: A, next: S) -> Result[Option[
-    String], HandlerError] {
+fn violates[S: key, A](
+    m: Model[S, A],
+    b: Bounds,
+    prev: S,
+    action: A,
+    next: S,
+) -> Result[Option[String], HandlerError] {
     for law in m.always {
-        if !bounded(b, "always", scoped fn() -> bool {
-            law.holds(prev, action, next)
-        })? {
+        if !bounded(
+            b,
+            "always",
+            scoped fn() -> bool {
+                law.holds(prev, action, next)
+            },
+        )? {
             return Ok(Some(string.from(law.label)))
         }
     }
     Ok(None)
 }
 
-fn follow[S: key, A](m: Model[S, A], b: Bounds, state: S, action: A, mut counts: List[(String,
-    u64)]) -> Result[Edge[S], HandlerError] {
+fn follow[S: key, A](
+    m: Model[S, A],
+    b: Bounds,
+    state: S,
+    action: A,
+    mut counts: List[(String, u64)],
+) -> Result[Edge[S], HandlerError] {
     let next = advance(m, b, state, action)?
     let verdict = violates(m, b, state, action, next)?
     if let Some(take label) = take verdict {
@@ -188,17 +220,25 @@ fn follow[S: key, A](m: Model[S, A], b: Bounds, state: S, action: A, mut counts:
     let state_laws = list.len(m.sometimes)
     for i in 0 .. state_laws {
         let law = view m.sometimes[i]
-        if bounded(b, "sometimes", scoped fn() -> bool {
-            law.holds(next)
-        })? {
+        if bounded(
+            b,
+            "sometimes",
+            scoped fn() -> bool {
+                law.holds(next)
+            },
+        )? {
             counts[i].1 += 1
         }
     }
     for i in 0 .. list.len(m.sometimes_step) {
         let law = view m.sometimes_step[i]
-        if bounded(b, "sometimes_step", scoped fn() -> bool {
-            law.holds(state, action, next)
-        })? {
+        if bounded(
+            b,
+            "sometimes_step",
+            scoped fn() -> bool {
+                law.holds(state, action, next)
+            },
+        )? {
             counts[state_laws + i].1 += 1
         }
     }
@@ -220,8 +260,14 @@ fn append_path(mut path: String, text: String) -> bool {
     false
 }
 
-fn make_failure[A](show: own fn(A, mut String), b: Bounds, links: List[Breadcrumb[A]], tip: u64,
-    take reason: Kind, take handler: Option[HandlerError]) -> Failure {
+fn make_failure[A](
+    show: own fn(A, mut String),
+    b: Bounds,
+    links: List[Breadcrumb[A]],
+    tip: u64,
+    take reason: Kind,
+    take handler: Option[HandlerError],
+) -> Failure {
     let mut reversed: List[u64] = list.new()
     let mut at = tip
     while let Action(parent, _, _) = links[at] {
@@ -244,11 +290,15 @@ fn make_failure[A](show: own fn(A, mut String), b: Bounds, links: List[Breadcrum
             fail("model: missing action on path")
         }
         if fits {
-            let rendered = bounded(b, "show", scoped fn() -> String {
-                let mut text = string.new()
-                show(action, mut text)
-                take text
-            })
+            let rendered = bounded(
+                b,
+                "show",
+                scoped fn() -> String {
+                    let mut text = string.new()
+                    show(action, mut text)
+                    take text
+                },
+            )
             match take rendered {
                 Ok(take text) => {
                     fits = append_path(mut path, ", ") && append_path(mut path, text)
@@ -263,8 +313,14 @@ fn make_failure[A](show: own fn(A, mut String), b: Bounds, links: List[Breadcrum
         }
         list.push(mut tape, index)
     }
-    Failure(reason: take found, tape: take tape, depth: at_depth, path: take path, states: 0,
-        handler: take fault)
+    Failure(
+        reason: take found,
+        tape: take tape,
+        depth: at_depth,
+        path: take path,
+        states: 0,
+        handler: take fault,
+    )
 }
 
 fn validate[S: key, A](m: Model[S, A]) noalloc {
@@ -327,15 +383,17 @@ pub fn explore[S: key, A](m: Model[S, A], b: Bounds) -> Outcome {
         let gathered = enabled(m, b, discovered(visited, from))
         let actions = match take gathered {
             Ok(take actions) => take actions,
-            Error(take error) => return Failed(
-                make_failure(m.show, b, links, from, Handler, Some(take error))),
+            Error(
+                take error,
+            ) => return Failed(make_failure(m.show, b, links, from, Handler, Some(take error))),
         }
         if list.len(actions) == 0 {
             let done = terminal(m, b, discovered(visited, from))
             match take done {
                 Ok(false) => return Failed(make_failure(m.show, b, links, from, Stuck, None)),
-                Error(take error) => return Failed(
-                    make_failure(m.show, b, links, from, Handler, Some(take error))),
+                Error(
+                    take error,
+                ) => return Failed(make_failure(m.show, b, links, from, Handler, Some(take error))),
                 Ok(true) => {},
             }
         }
@@ -350,8 +408,9 @@ pub fn explore[S: key, A](m: Model[S, A], b: Bounds) -> Outcome {
                     list.push(mut links, Action(from, index, take action))
                     return Failed(make_failure(m.show, b, links, tip, Violated(take label), None))
                 },
-                Error(take error) => return Failed(
-                    make_failure(m.show, b, links, from, Handler, Some(take error))),
+                Error(
+                    take error,
+                ) => return Failed(make_failure(m.show, b, links, from, Handler, Some(take error))),
             }
             if stats.states == b.states {
                 if let None = map.index_of(visited, next) {
@@ -368,8 +427,14 @@ pub fn explore[S: key, A](m: Model[S, A], b: Bounds) -> Outcome {
     }
     for entry in stats.witnessed {
         if entry.1 == 0 {
-            return Failed(Failure(reason: Unwitnessed(string.from(entry.0)), tape: list.new(),
-                depth: 0, path: string.new(), states: stats.states, handler: None))
+            return Failed(Failure(
+                reason: Unwitnessed(string.from(entry.0)),
+                tape: list.new(),
+                depth: 0,
+                path: string.new(),
+                states: stats.states,
+                handler: None,
+            ))
         }
     }
     Closed(take stats)
@@ -413,12 +478,15 @@ pub fn report(f: Failure, mut out: String) {
         return
     }
     string.push(mut out, "model: ")
-    string.push(mut out, match f.reason {
-        Violated(_) => "violated",
-        Stuck => "stuck",
-        Handler => "handler",
-        Unwitnessed(_) => "unwitnessed",
-    })
+    string.push(
+        mut out,
+        match f.reason {
+            Violated(_) => "violated",
+            Stuck => "stuck",
+            Handler => "handler",
+            Unwitnessed(_) => "unwitnessed",
+        },
+    )
     string.push(mut out, ": reproduce: model.replay(m, b, \"")
     token(f, mut out)
     string.push(mut out, "\"); ")
@@ -457,8 +525,9 @@ pub fn check[S: key, A](m: Model[S, A], b: Bounds) -> Result[(), ()] {
         },
         ToDepth(stats, limit) => {
             let mut text = string.from("model: to depth ")
-            string.push(mut text,
-                "\(stats.depth) (\(limit_name(limit))), not closed; states \(stats.states), edges \(stats.edges)")
+            string.push(
+                mut text, "\(stats.depth) (\(limit_name(limit))), not closed; states \(stats.states), edges \(stats.edges)",
+            )
             fail(take text)
         },
     }
@@ -512,11 +581,13 @@ fn replay_tape(text: String) -> List[u64] {
     let mut tape: List[u64] = list.with_capacity(order.min(count, list.len(data) - at))
     for i in 0u64 .. count {
         let Some(index) = read_uleb(data, mut at) else {
-            bad_replay(if i == 0 {
-                0
-            } else {
-                i - 1
-            })
+            bad_replay(
+                if i == 0 {
+                    0
+                } else {
+                    i - 1
+                },
+            )
         }
         list.push(mut tape, index)
     }
@@ -545,39 +616,63 @@ pub fn replay[S: key, A](m: Model[S, A], b: Bounds, text: String) -> Replayed {
     list.push(mut links, Initial(initial))
     let pseudo = violates(m, b, m.init[initial], m.start, m.init[initial])
     match take pseudo {
-        Ok(Some(take label)) => return Reproduced(
-            make_failure(m.show, b, links, 0, Violated(take label), None)),
-        Error(take error) => return Reproduced(
-            make_failure(m.show, b, links, 0, Handler, Some(take error))),
+        Ok(
+            Some(take label),
+        ) => return Reproduced(make_failure(m.show, b, links, 0, Violated(take label), None)),
+        Error(
+            take error,
+        ) => return Reproduced(make_failure(m.show, b, links, 0, Handler, Some(take error))),
         Ok(None) => {},
     }
     let mut counts = witness_counts(m)
     for i in 1u64 .. list.len(tape) {
-        let gathered = with_replay_state(m.init[initial], current, scoped fn(state: S) -> Result[
-            List[A], HandlerError] {
-            enabled(m, b, state)
-        })
+        let gathered = with_replay_state(
+            m.init[initial],
+            current,
+            scoped fn(state: S) -> Result[List[A], HandlerError] {
+                enabled(m, b, state)
+            },
+        )
         let mut actions = match take gathered {
             Ok(take actions) => take actions,
-            Error(take error) => return Reproduced(
-                make_failure(m.show, b, links, i - 1, Handler, Some(take error))),
+            Error(
+                take error,
+            ) => return Reproduced(make_failure(
+                m.show,
+                b,
+                links,
+                i - 1,
+                Handler,
+                Some(take error),
+            )),
         }
         let index = tape[i]
         if index >= list.len(actions) {
             bad_replay(i - 1)
         }
         let action = list.swap_remove(mut actions, index)
-        let stepped = with_replay_state(m.init[initial], current, scoped fn(state: S) -> Result[
-            Edge[S], HandlerError] {
-            follow(m, b, state, action, mut counts)
-        })
+        let stepped = with_replay_state(
+            m.init[initial],
+            current,
+            scoped fn(state: S) -> Result[Edge[S], HandlerError] {
+                follow(m, b, state, action, mut counts)
+            },
+        )
         match take stepped {
             Ok(Rejected(take label)) => {
                 list.push(mut links, Action(i - 1, index, take action))
                 return Reproduced(make_failure(m.show, b, links, i, Violated(take label), None))
             },
-            Error(take error) => return Reproduced(
-                make_failure(m.show, b, links, i - 1, Handler, Some(take error))),
+            Error(
+                take error,
+            ) => return Reproduced(make_failure(
+                m.show,
+                b,
+                links,
+                i - 1,
+                Handler,
+                Some(take error),
+            )),
             Ok(Accepted(take next)) => {
                 current = Some(take next)
                 list.push(mut links, Action(i - 1, index, take action))
@@ -585,38 +680,50 @@ pub fn replay[S: key, A](m: Model[S, A], b: Bounds, text: String) -> Replayed {
         }
     }
     let tip = list.len(links) - 1
-    let gathered = with_replay_state(m.init[initial], current, scoped fn(state: S) -> Result[List[
-        A], HandlerError] {
-        enabled(m, b, state)
-    })
+    let gathered = with_replay_state(
+        m.init[initial],
+        current,
+        scoped fn(state: S) -> Result[List[A], HandlerError] {
+            enabled(m, b, state)
+        },
+    )
     let actions = match take gathered {
         Ok(take actions) => take actions,
-        Error(take error) => return Reproduced(
-            make_failure(m.show, b, links, tip, Handler, Some(take error))),
+        Error(
+            take error,
+        ) => return Reproduced(make_failure(m.show, b, links, tip, Handler, Some(take error))),
     }
     if list.len(actions) == 0 {
-        let done = with_replay_state(m.init[initial], current, scoped fn(state: S) -> Result[bool,
-            HandlerError] {
-            terminal(m, b, state)
-        })
+        let done = with_replay_state(
+            m.init[initial],
+            current,
+            scoped fn(state: S) -> Result[bool, HandlerError] {
+                terminal(m, b, state)
+            },
+        )
         return match take done {
             Ok(true) => NoLongerFails,
             Ok(false) => Reproduced(make_failure(m.show, b, links, tip, Stuck, None)),
-            Error(take error) => Reproduced(
-                make_failure(m.show, b, links, tip, Handler, Some(take error))),
+            Error(
+                take error,
+            ) => Reproduced(make_failure(m.show, b, links, tip, Handler, Some(take error))),
         }
     }
     // A failing handler on an outgoing edge has a path to this state.
     for action in actions {
-        let stepped = with_replay_state(m.init[initial], current, scoped fn(state: S) -> Result[
-            Edge[S], HandlerError] {
-            follow(m, b, state, action, mut counts)
-        })
+        let stepped = with_replay_state(
+            m.init[initial],
+            current,
+            scoped fn(state: S) -> Result[Edge[S], HandlerError] {
+                follow(m, b, state, action, mut counts)
+            },
+        )
         match take stepped {
             Ok(Accepted(_)) => {},
             Ok(Rejected(_)) => return NoLongerFails,
-            Error(take error) => return Reproduced(
-                make_failure(m.show, b, links, tip, Handler, Some(take error))),
+            Error(
+                take error,
+            ) => return Reproduced(make_failure(m.show, b, links, tip, Handler, Some(take error))),
         }
     }
     NoLongerFails
@@ -635,10 +742,9 @@ pub type Seen[L: key, O: key] {
 
 pub type Reason[L: key] = NoTransition | HintMismatch(L)
 
-pub type Conformance[L: key] =
-    Conforms(u64, u64)
-    | Diverged(u64, u64, Reason[L])
-    | Incomplete(u64, Limit)
+pub type Conformance[
+    L: key,
+] = Conforms(u64, u64) | Diverged(u64, u64, Reason[L]) | Incomplete(u64, Limit)
 
 scoped type Compatible[S: key] {
     states: map.IndexSet[S],
@@ -649,18 +755,24 @@ fn compatible[S: key](init: List[S]) -> Compatible[S] in init {
     Compatible(states: map.index_set(init), depths: list.new())
 }
 
-fn admit[S: key](mut c: Compatible[S], b: Bounds, take state: S, distance: u64) -> Result[(),
-    Limit] {
+fn admit[S: key](
+    mut c: Compatible[S],
+    b: Bounds,
+    take state: S,
+    distance: u64,
+) -> Result[(), Limit] {
     let count = map.index_len(c.states)
     if distance > b.depth || count == b.states {
         if let Some(_) = map.index_of(c.states, state) {
             return Ok(())
         }
-        return Error(if distance > b.depth {
-            Depth
-        } else {
-            States
-        })
+        return Error(
+            if distance > b.depth {
+                Depth
+            } else {
+                States
+            },
+        )
     }
     if map.include_owned(mut c.states, take state) == count {
         list.push(mut c.depths, distance)
@@ -681,15 +793,29 @@ fn boundary_result[T](take checked: Result[T, HandlerError]) -> T {
     }
 }
 
-fn observe[S: key, A, L: key, O: key](v: Boundary[S, A, L, O], b: Bounds, prev: S, action: A,
-    next: S) -> Option[O] {
-    boundary_result(bounded(b, "observe", scoped fn() -> Option[O] {
-        v.observe(prev, action, next)
-    }))
+fn observe[S: key, A, L: key, O: key](
+    v: Boundary[S, A, L, O],
+    b: Bounds,
+    prev: S,
+    action: A,
+    next: S,
+) -> Option[O] {
+    boundary_result(bounded(
+        b,
+        "observe",
+        scoped fn() -> Option[O] {
+            v.observe(prev, action, next)
+        },
+    ))
 }
 
-fn internal_successor[S: key, A, L: key, O: key](m: Model[S, A], b: Bounds, v: Boundary[S, A, L, O],
-    state: S, action: A) -> Option[S] {
+fn internal_successor[S: key, A, L: key, O: key](
+    m: Model[S, A],
+    b: Bounds,
+    v: Boundary[S, A, L, O],
+    state: S,
+    action: A,
+) -> Option[S] {
     let next = boundary_result(advance(m, b, state, action))
     if let None = observe(v, b, state, action, next) {
         return Some(take next)
@@ -697,8 +823,12 @@ fn internal_successor[S: key, A, L: key, O: key](m: Model[S, A], b: Bounds, v: B
     None
 }
 
-fn close[S: key, A, L: key, O: key](m: Model[S, A], b: Bounds, v: Boundary[S, A, L, O],
-    mut c: Compatible[S]) -> Result[(), Limit] {
+fn close[S: key, A, L: key, O: key](
+    m: Model[S, A],
+    b: Bounds,
+    v: Boundary[S, A, L, O],
+    mut c: Compatible[S],
+) -> Result[(), Limit] {
     let mut i: u64 = 0
     while i < list.len(c.depths) {
         let actions = boundary_result(enabled(m, b, discovered(c.states, i)))
@@ -714,8 +844,14 @@ fn close[S: key, A, L: key, O: key](m: Model[S, A], b: Bounds, v: Boundary[S, A,
     Ok(())
 }
 
-fn trace_step[S: key, A, L: key, O: key](m: Model[S, A], b: Bounds, v: Boundary[S, A, L, O],
-    c: Compatible[S], entry: Seen[L, O], mut next_set: Compatible[S]) -> Result[Reason[L], Limit] {
+fn trace_step[S: key, A, L: key, O: key](
+    m: Model[S, A],
+    b: Bounds,
+    v: Boundary[S, A, L, O],
+    c: Compatible[S],
+    entry: Seen[L, O],
+    mut next_set: Compatible[S],
+) -> Result[Reason[L], Limit] {
     let mut reason: Reason[L] = NoTransition
     for i in 0 .. list.len(c.depths) {
         let state = discovered(c.states, i)
@@ -724,9 +860,13 @@ fn trace_step[S: key, A, L: key, O: key](m: Model[S, A], b: Bounds, v: Boundary[
             let next = boundary_result(advance(m, b, state, action))
             if let Some(seen) = observe(v, b, state, action, next) {
                 if seen == entry.seen {
-                    let label = boundary_result(bounded(b, "label", scoped fn() -> L {
-                        v.label(action)
-                    }))
+                    let label = boundary_result(bounded(
+                        b,
+                        "label",
+                        scoped fn() -> L {
+                            v.label(action)
+                        },
+                    ))
                     if label == entry.hint {
                         admit(mut next_set, b, take next, 0)?
                     } else if let NoTransition = reason {
@@ -739,8 +879,12 @@ fn trace_step[S: key, A, L: key, O: key](m: Model[S, A], b: Bounds, v: Boundary[
     Ok(take reason)
 }
 
-pub fn conforms[S: key, A, L: key, O: key](m: Model[S, A], b: Bounds, v: Boundary[S, A, L, O],
-    trace: List[Seen[L, O]]) -> Conformance[L] {
+pub fn conforms[S: key, A, L: key, O: key](
+    m: Model[S, A],
+    b: Bounds,
+    v: Boundary[S, A, L, O],
+    trace: List[Seen[L, O]],
+) -> Conformance[L] {
     validate(m)
     let empty: List[S] = list.new()
     let mut current: Compatible[S] in m, empty = compatible(m.init)
@@ -782,25 +926,38 @@ pub fn conforms[S: key, A, L: key, O: key](m: Model[S, A], b: Bounds, v: Boundar
     Conforms(i, widest)
 }
 
-fn display_seen[S: key, A, L: key, O: key](v: Boundary[S, A, L, O], b: Bounds, hint: L, seen: O) ->
-    String {
-    boundary_result(bounded(b, "show", scoped fn() -> String {
-        let mut text = string.new()
-        v.show(hint, seen, mut text)
-        take text
-    }))
+fn display_seen[S: key, A, L: key, O: key](
+    v: Boundary[S, A, L, O],
+    b: Bounds,
+    hint: L,
+    seen: O,
+) -> String {
+    boundary_result(bounded(
+        b,
+        "show",
+        scoped fn() -> String {
+            let mut text = string.new()
+            v.show(hint, seen, mut text)
+            take text
+        },
+    ))
 }
 
-pub fn conforms_check[S: key, A, L: key, O: key](m: Model[S, A], b: Bounds, v: Boundary[S, A, L, O],
-    trace: List[Seen[L, O]]) -> Result[(), ()] {
+pub fn conforms_check[S: key, A, L: key, O: key](
+    m: Model[S, A],
+    b: Bounds,
+    v: Boundary[S, A, L, O],
+    trace: List[Seen[L, O]],
+) -> Result[(), ()] {
     let verdict = conforms(m, b, v, trace)
     match verdict {
         Conforms(_, _) => Ok(()),
         Diverged(i, width, reason) => {
             let entry = view trace[i]
             let mut out = string.from("model: conforms: diverged at entry ")
-            string.push(mut out,
-                "\(i) of \(list.len(trace)) (\(display_seen(v, b, entry.hint, entry.seen))): ")
+            string.push(
+                mut out, "\(i) of \(list.len(trace)) (\(display_seen(v, b, entry.hint, entry.seen))): ",
+            )
             match reason {
                 NoTransition => string.push(mut out, "no transition"),
                 HintMismatch(hint) => {
@@ -810,11 +967,14 @@ pub fn conforms_check[S: key, A, L: key, O: key](m: Model[S, A], b: Bounds, v: B
             }
             string.push(mut out, "; ")
             string.push_u64(mut out, width)
-            string.push(mut out, if width == 1 {
-                " compatible state before it"
-            } else {
-                " compatible states before it"
-            })
+            string.push(
+                mut out,
+                if width == 1 {
+                    " compatible state before it"
+                } else {
+                    " compatible states before it"
+                },
+            )
             fail(take out)
         },
         Incomplete(i, limit) => {

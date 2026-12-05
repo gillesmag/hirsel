@@ -8,8 +8,12 @@
 //           single SAN other.test.
 //   client  GET /hello over std.http_client.https with ca.pem as the only
 //           root, verifying <name>; prints the status and body, or the error.
-fn reply(req: std.http.Request, scratch: Region, mut out: std.http.Responder, state: ()) -> Result[
-    std.http.Outcome, std.http.HandlerError] {
+fn reply(
+    req: std.http.Request,
+    scratch: Region,
+    mut out: std.http.Responder,
+    state: (),
+) -> Result[std.http.Outcome, std.http.HandlerError] {
     let body = std.http.copy_bytes(std.http.path(req))
     Ok(Reply(std.http.response(200, take body, false)?))
 }
@@ -40,8 +44,15 @@ fn names(take first: std.x509_build.San) -> List[std.x509_build.San] {
     take all
 }
 
-fn serve(n: Net, c: Clock, tasks: Tasks, d: Dir, i: Stdin, r: Random, out: Stdout) -> Result[(),
-    Exit] waits {
+fn serve(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+    d: Dir,
+    i: Stdin,
+    r: Random,
+    out: Stdout,
+) -> Result[(), Exit] waits {
     let (budget_log, _) = provide.stderr(bytes 0, None)
     let now = host.wall_ms(c) / 1000 * 1000
     let not_before = option.unwrap(std.time.from_unix_ms(now - 3600000))
@@ -53,18 +64,26 @@ fn serve(n: Net, c: Clock, tasks: Tasks, d: Dir, i: Stdin, r: Random, out: Stdou
     result.unwrap(host.write(mut f, roots))
     result.unwrap(host.close(take f))
     let mut identities: List[std.https.Identity] = list.new()
-    list.push(mut identities, result.unwrap(std.https.issue(mut ca, r, "127.0.0.1", names(Address(
-        V4(127, 0, 0, 1))))))
-    list.push(mut identities, result.unwrap(std.https.issue(mut ca, r, "localhost", names(Dns(
-        "localhost")))))
-    list.push(mut identities, result.unwrap(std.https.issue(mut ca, r, "api.test", names(Dns(
-        "api.test")))))
+    list.push(
+        mut identities,
+        result.unwrap(std.https.issue(mut ca, r, "127.0.0.1", names(Address(V4(127, 0, 0, 1))))),
+    )
+    list.push(
+        mut identities,
+        result.unwrap(std.https.issue(mut ca, r, "localhost", names(Dns("localhost")))),
+    )
+    list.push(
+        mut identities,
+        result.unwrap(std.https.issue(mut ca, r, "api.test", names(Dns("api.test")))),
+    )
     let other = result.unwrap(std.https.issue(mut ca, r, "wrong.test", names(Dns("other.test"))))
     let std.https.Identity(names: _, chain: take chain, key: take key) = take other
     let mut wrong: List[String] = list.new()
     list.push(mut wrong, string.from("wrong.test"))
-    list.push(mut identities, std.https.Identity(names: take wrong, chain: take chain,
-        key: take key))
+    list.push(
+        mut identities,
+        std.https.Identity(names: take wrong, chain: take chain, key: take key),
+    )
     let tls = option.unwrap(std.https.server(take identities))
     let ip = V4(127, 0, 0, 1)
     let (listener, addr) = result.unwrap(host.listen(n, Addr(ip: ip, port: 0), 8))
@@ -73,22 +92,59 @@ fn serve(n: Net, c: Clock, tasks: Tasks, d: Dir, i: Stdin, r: Random, out: Stdou
     let mut builder: std.router.Builder[()] = std.router.builder()
     result.unwrap(std.router.add(mut builder, "GET", "/{tail...}", std.router.raw(reply)))
     let routes = result.unwrap(std.router.build(take builder))
-    let cfg = std.http.Config(sockets_max: 4, http_max: 4, upgrades_max: 0,
-        conns_max: 4, ip_sockets_max: 4, refuse_max: 0, refuse_ms: 500, inbox_cap: 8,
-        head_max: 1024, fields_max: 8, pipeline_max: 1024, body_inline: 1024, body_max: 1024,
-        out_cap: 256, handler_bytes: 4096, first_head_ms: 5000, idle_ms: 1500, head_ms: 1500,
-        body_ms: 1500, handler_ms: 1500, write_ms: 1500, drain_ms: 100, linger_ms: 100,
-        drain_max: 1024, streams_max: 0, state_max: 0, reads_max: 0, heartbeat_ms: 0,
-        lease: std.stream.DEFAULT_LEASE)
+    let cfg = std.http.Config(
+        sockets_max: 4,
+        http_max: 4,
+        upgrades_max: 0,
+        conns_max: 4,
+        ip_sockets_max: 4,
+        refuse_max: 0,
+        refuse_ms: 500,
+        inbox_cap: 8,
+        head_max: 1024,
+        fields_max: 8,
+        pipeline_max: 1024,
+        body_inline: 1024,
+        body_max: 1024,
+        out_cap: 256,
+        handler_bytes: 4096,
+        first_head_ms: 5000,
+        idle_ms: 1500,
+        head_ms: 1500,
+        body_ms: 1500,
+        handler_ms: 1500,
+        write_ms: 1500,
+        drain_ms: 100,
+        linger_ms: 100,
+        drain_max: 1024,
+        streams_max: 0,
+        state_max: 0,
+        reads_max: 0,
+        heartbeat_ms: 0,
+        lease: std.stream.DEFAULT_LEASE,
+    )
     let (send, receive): (Sender[u64], Receiver[u64]) = channel.new(1)
-    let stopper = task.spawn(tasks, bytes 4096, Stop(input: i, send: take send, clock: c),
-        stop_server)
+    let stopper = task.spawn(
+        tasks,
+        bytes 4096,
+        Stop(input: i, send: take send, clock: c),
+        stop_server,
+    )
     let mut line = string.new()
     string.push_u64(mut line, int.widen(addr.port))
     string.push_char(mut line, '\n')
     result.unwrap(stdout.write(out, line))
-    result.unwrap(std.http.serve_with_stop(TlsListeners(take listeners, std.https.terminator(take tls), None), c, tasks,
-        budget_log, take cfg, take routes, (), take receive))
+    result
+        .unwrap(std.http.serve_with_stop(
+        TlsListeners(take listeners, std.https.terminator(take tls), None),
+        c,
+        tasks,
+        budget_log,
+        take cfg,
+        take routes,
+        (),
+        take receive,
+    ))
     let _ = task.join(take stopper)
     Ok(())
 }
@@ -117,14 +173,32 @@ fn failure(e: std.http_client.Error) -> String {
     }
 }
 
-fn client(n: Net, c: Clock, d: Dir, out: Stdout, port: u16, name: String) -> Result[(),
-    Exit] waits {
-    let req = std.http_client.Request(method: "GET", target: "/hello", headers: list.new(),
-        body: Fixed(0))
+fn client(
+    n: Net,
+    c: Clock,
+    d: Dir,
+    out: Stdout,
+    port: u16,
+    name: String,
+) -> Result[(), Exit] waits {
+    let req = std.http_client.Request(
+        method: "GET",
+        target: "/hello",
+        headers: list.new(),
+        body: Fixed(0),
+    )
     let deadline = int.saturating_add(host.mono_ns(c), 10000000000u64)
     let address = Addr(ip: V4(127, 0, 0, 1), port: port)
-    let mut connection = match std.http_client.https(n, address, name, name, Roots(file(d,
-        "ca.pem")), c, req, deadline) {
+    let mut connection = match std.http_client.https(
+        n,
+        address,
+        name,
+        name,
+        Roots(file(d, "ca.pem")),
+        c,
+        req,
+        deadline,
+    ) {
         Ok(take k) => take k,
         Error(e) => {
             let mut line = failure(e)
@@ -145,8 +219,16 @@ fn client(n: Net, c: Clock, d: Dir, out: Stdout, port: u16, name: String) -> Res
     Ok(())
 }
 
-pub fn main(n: Net, c: Clock, tasks: Tasks, d: Dir, i: Stdin, r: Random, out: Stdout, argv: Args) ->
-    Result[(), Exit] waits {
+pub fn main(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+    d: Dir,
+    i: Stdin,
+    r: Random,
+    out: Stdout,
+    argv: Args,
+) -> Result[(), Exit] waits {
     let mode = option.unwrap(args.get(argv, 0))
     if mode == "serve" {
         return serve(n, c, tasks, d, i, r, out)

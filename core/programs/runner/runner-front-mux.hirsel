@@ -41,8 +41,11 @@ fn uri_path_end(uri: Bytes) -> u64 noalloc {
 /// - subscriptions (`Accept: text/event-stream`): urgency 3, incremental
 /// - calls/API (`POST`/`PUT`/`PATCH`/`DELETE`, `/hirsel...`): urgency 3, non-incremental
 /// - images/fonts/media: urgency 5, incremental
-pub fn front_default_priority(method: Bytes, uri: Bytes, accept_events: bool) ->
-    h2.absprio.Priority {
+pub fn front_default_priority(
+    method: Bytes,
+    uri: Bytes,
+    accept_events: bool,
+) -> h2.absprio.Priority {
     if accept_events {
         return h2.absprio.priority(3u8, true)
     }
@@ -54,16 +57,26 @@ pub fn front_default_priority(method: Bytes, uri: Bytes, accept_events: bool) ->
     if starts_with_bytes(path, b"/hirsel") || starts_with_bytes(path, b"/.hirsel/") {
         return h2.absprio.priority(3u8, false)
     }
-    if ends_with_ascii(path, b".js") || ends_with_ascii(path, b".mjs") || ends_with_ascii(path,
-        b".css") || ends_with_ascii(path, b".wasm") {
+    if ends_with_ascii(path, b".js")
+        || ends_with_ascii(path, b".mjs")
+        || ends_with_ascii(path, b".css")
+        || ends_with_ascii(path, b".wasm") {
         return h2.absprio.priority(2u8, false)
     }
-    if ends_with_ascii(path, b".png") || ends_with_ascii(path, b".jpg") || ends_with_ascii(path,
-        b".jpeg") || ends_with_ascii(path, b".webp") || ends_with_ascii(path, b".avif") ||
-        ends_with_ascii(path, b".svg") || ends_with_ascii(path, b".ico") || ends_with_ascii(path,
-        b".gif") || ends_with_ascii(path, b".woff") || ends_with_ascii(path, b".woff2") ||
-        ends_with_ascii(path, b".ttf") || ends_with_ascii(path, b".otf") || ends_with_ascii(path,
-        b".mp4") || ends_with_ascii(path, b".webm") {
+    if ends_with_ascii(path, b".png")
+        || ends_with_ascii(path, b".jpg")
+        || ends_with_ascii(path, b".jpeg")
+        || ends_with_ascii(path, b".webp")
+        || ends_with_ascii(path, b".avif")
+        || ends_with_ascii(path, b".svg")
+        || ends_with_ascii(path, b".ico")
+        || ends_with_ascii(path, b".gif")
+        || ends_with_ascii(path, b".woff")
+        || ends_with_ascii(path, b".woff2")
+        || ends_with_ascii(path, b".ttf")
+        || ends_with_ascii(path, b".otf")
+        || ends_with_ascii(path, b".mp4")
+        || ends_with_ascii(path, b".webm") {
         return h2.absprio.priority(5u8, true)
     }
     if path == b"/" || ends_with_ascii(path, b".html") || ends_with_ascii(path, b".htm") {
@@ -79,8 +92,12 @@ pub fn front_default_priority(method: Bytes, uri: Bytes, accept_events: bool) ->
 }
 
 /// Effective RFC 9218 priority: route default overridden by any valid `Priority` header.
-pub fn front_route_priority(method: Bytes, uri: Bytes, accept_events: bool, priority_header: Option[
-    Bytes]) -> h2.absprio.Priority {
+pub fn front_route_priority(
+    method: Bytes,
+    uri: Bytes,
+    accept_events: bool,
+    priority_header: Option[Bytes],
+) -> h2.absprio.Priority {
     let base = front_default_priority(method, uri, accept_events)
     match priority_header {
         Some(hdr) => h2.absprio.parse_onto(hdr, base),
@@ -89,16 +106,23 @@ pub fn front_route_priority(method: Bytes, uri: Bytes, accept_events: bool, prio
 }
 
 /// Default RFC 9218 urgency from route kind for HTTP/3 (identical to HTTP/2).
-pub fn front_h3_default_priority(method: Bytes, uri: Bytes, accept_events: bool) ->
-    h3.absprio.Priority {
+pub fn front_h3_default_priority(
+    method: Bytes,
+    uri: Bytes,
+    accept_events: bool,
+) -> h3.absprio.Priority {
     let p = front_default_priority(method, uri, accept_events)
     h3.absprio.priority(p.urgency, p.incremental)
 }
 
 /// Effective RFC 9218 priority for HTTP/3: route default overridden by any valid `Priority`
 /// request header.
-pub fn front_h3_route_priority(method: Bytes, uri: Bytes, accept_events: bool,
-    priority_header: Option[Bytes]) -> h3.absprio.Priority {
+pub fn front_h3_route_priority(
+    method: Bytes,
+    uri: Bytes,
+    accept_events: bool,
+    priority_header: Option[Bytes],
+) -> h3.absprio.Priority {
     let base = front_h3_default_priority(method, uri, accept_events)
     match priority_header {
         Some(hdr) => h3.absprio.parse_onto(hdr, base),
@@ -142,13 +166,19 @@ fn mux_peer_send_work_done(take peer: MuxPeer) {
 
 fn mux_peer_send_assigned(peer: MuxPeer, session: u64) -> Result[(), ()] {
     match peer {
-        MuxH2Peer(conn, stream, owner) => match channel.try_send(owner,
-            H2Cmd(conn, H2ReadOrder(stream, Assigned(session)))) {
+        MuxH2Peer(
+            conn,
+            stream,
+            owner,
+        ) => match channel.try_send(owner, H2Cmd(conn, H2ReadOrder(stream, Assigned(session)))) {
             Ok(()) => Ok(()),
             Error(_) => Error(()),
         },
-        MuxH3Peer(conn, stream, inbox) => match channel.try_send(inbox,
-            H3ReadOrder(conn, stream, Assigned(session))) {
+        MuxH3Peer(
+            conn,
+            stream,
+            inbox,
+        ) => match channel.try_send(inbox, H3ReadOrder(conn, stream, Assigned(session))) {
             Ok(()) => Ok(()),
             Error(_) => Error(()),
         },
@@ -157,10 +187,16 @@ fn mux_peer_send_assigned(peer: MuxPeer, session: u64) -> Result[(), ()] {
 
 fn mux_peer_sinks(take peer: MuxPeer) -> (ClientReadSink, ClientWriteSink) {
     match take peer {
-        MuxH2Peer(conn, stream, take owner) => (H2Read(conn, stream, channel.sender(owner)),
-            H2Write(conn, stream, take owner)),
-        MuxH3Peer(conn, stream, take inbox) => (H3Read(conn, stream, channel.sender(inbox)),
-            H3Write(conn, stream, take inbox)),
+        MuxH2Peer(
+            conn,
+            stream,
+            take owner,
+        ) => (H2Read(conn, stream, channel.sender(owner)), H2Write(conn, stream, take owner)),
+        MuxH3Peer(
+            conn,
+            stream,
+            take inbox,
+        ) => (H3Read(conn, stream, channel.sender(inbox)), H3Write(conn, stream, take inbox)),
     }
 }
 
@@ -177,18 +213,27 @@ type MuxResolveJob: send {
 }
 
 fn front_mux_resolve_place_task(take job: MuxResolveJob) waits {
-    let MuxResolveJob(target: take target, key: take key, routing: take routing, clock,
-        timeout_ms) = take job
+    let MuxResolveJob(
+        target: take target,
+        key: take key,
+        routing: take routing,
+        clock,
+        timeout_ms,
+    ) = take job
     let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), timeout_ms))
     let (origin, take answer) = resolve_front_place(routing, take key, None, until)
     match take target {
         ResolveH2(conn_id, stream_id, take owner) => {
-            let _ = channel.send(owner,
-                H2Cmd(conn_id, H2PlaceFound(stream_id, origin, take answer)))
+            let _ = channel.send(
+                owner,
+                H2Cmd(conn_id, H2PlaceFound(stream_id, origin, take answer)),
+            )
         },
         ResolveH3(serial, conn_id, stream_id, take inbox) => {
-            let _ = channel.send(inbox,
-                H3PlaceFound(serial, conn_id, stream_id, origin, take answer))
+            let _ = channel.send(
+                inbox,
+                H3PlaceFound(serial, conn_id, stream_id, origin, take answer),
+            )
         },
     }
 }
@@ -249,10 +294,23 @@ fn front_mux_is_sensitive_response_header(lower_name: Bytes) -> bool noalloc {
     lower_name == string.as_bytes("set-cookie") || lower_name == string.as_bytes("authorization")
 }
 
-fn front_mux_opening(source_peer: Addr, take method: Bytes, take uri: Bytes, accepted: u64,
-    trace: Option[std.telemetry.Context]) -> FrontHead {
-    FrontHead(peer: host_front_peer(source_peer), method: take method, uri: take uri,
-        route_key: None, accepted, trace, caller: None, credential: list.new())
+fn front_mux_opening(
+    source_peer: Addr,
+    take method: Bytes,
+    take uri: Bytes,
+    accepted: u64,
+    trace: Option[std.telemetry.Context],
+) -> FrontHead {
+    FrontHead(
+        peer: host_front_peer(source_peer),
+        method: take method,
+        uri: take uri,
+        route_key: None,
+        accepted,
+        trace,
+        caller: None,
+        credential: list.new(),
+    )
 }
 
 fn front_mux_strip_head_prefix(method: Bytes, take head: Bytes, prefix: u64) -> Bytes {
@@ -298,9 +356,19 @@ type MuxReqAccum {
 }
 
 fn front_mux_req_accum(take authority: Option[Bytes]) -> MuxReqAccum {
-    MuxReqAccum(authority: take authority, has_host: false, has_content_length: false, trace: None,
-        seen_trace: false, accept_events: false, priority_combined: list.new(), has_priority: false,
-        weights: std.http1.encoding_weights(), cookie_joined: list.new(), headers: list.new())
+    MuxReqAccum(
+        authority: take authority,
+        has_host: false,
+        has_content_length: false,
+        trace: None,
+        seen_trace: false,
+        accept_events: false,
+        priority_combined: list.new(),
+        has_priority: false,
+        weights: std.http1.encoding_weights(),
+        cookie_joined: list.new(),
+        headers: list.new(),
+    )
 }
 
 // Accumulate one non-pseudo HTTP/2 or HTTP/3 request field into `acc`.
@@ -352,19 +420,34 @@ fn front_mux_req_field(mut acc: MuxReqAccum, nm: Bytes, val: Bytes) -> Result[()
     Ok(())
 }
 
-fn front_mux_req_finish(take acc: MuxReqAccum, take method: Bytes, take path: Bytes,
-    end_stream: bool) -> Result[MuxParsedRequest, u16] {
+fn front_mux_req_finish(
+    take acc: MuxReqAccum,
+    take method: Bytes,
+    take path: Bytes,
+    end_stream: bool,
+) -> Result[MuxParsedRequest, u16] {
     if method == b"CONNECT" {
         return Error(501u16)
     }
     if !acc.has_host && option.is_none(acc.authority) {
         return Error(400u16)
     }
-    let MuxReqAccum(authority: take authority, has_host, has_content_length, trace, seen_trace: _,
-        accept_events, priority_combined: take priority_combined, has_priority, weights,
-        cookie_joined: take cookie_joined, headers: take headers) = take acc
-    let mut head: Bytes = list.with_capacity(list.len(method) + list.len(path) + list.len(headers) +
-        list.len(cookie_joined) + 128u64)
+    let MuxReqAccum(
+        authority: take authority,
+        has_host,
+        has_content_length,
+        trace,
+        seen_trace: _,
+        accept_events,
+        priority_combined: take priority_combined,
+        has_priority,
+        weights,
+        cookie_joined: take cookie_joined,
+        headers: take headers,
+    ) = take acc
+    let mut head: Bytes = list.with_capacity(
+        list.len(method) + list.len(path) + list.len(headers) + list.len(cookie_joined) + 128u64,
+    )
     list.append(mut head, method)
     list.push(mut head, b' ')
     list.append(mut head, path)
@@ -391,13 +474,26 @@ fn front_mux_req_finish(take acc: MuxReqAccum, take method: Bytes, take path: By
     } else {
         None
     }
-    Ok(MuxParsedRequest(trace, method: take method, path: take path, authority: take authority,
-        accept_events, priority_header: take priority_header, has_content_length,
-        gzip: front_wants_gzip(weights), http1_head: take head))
+    Ok(MuxParsedRequest(
+        trace,
+        method: take method,
+        path: take path,
+        authority: take authority,
+        accept_events,
+        priority_header: take priority_header,
+        has_content_length,
+        gzip: front_wants_gzip(weights),
+        http1_head: take head,
+    ))
 }
 
-fn front_mux_select_request(binding: Option[EdgeBinding], peer: Addr, clock: Clock, routing: Option[
-    FrontRouting], mut req: MuxParsedRequest) -> Result[Option[EdgeRequestPolicy], u16] waits {
+fn front_mux_select_request(
+    binding: Option[EdgeBinding],
+    peer: Addr,
+    clock: Clock,
+    routing: Option[FrontRouting],
+    mut req: MuxParsedRequest,
+) -> Result[Option[EdgeRequestPolicy], u16] waits {
     let Some(b) = view binding else {
         return Ok(None)
     }
@@ -412,12 +508,16 @@ fn front_mux_select_request(binding: Option[EdgeBinding], peer: Addr, clock: Clo
     Ok(Some(take selected))
 }
 
-fn front_mux_resolve_challenge(routing: Option[FrontRouting], take token: Bytes, clock: Clock) -> (
-    u16, Option[Bytes], Bytes, Option[Bytes]) waits {
+fn front_mux_resolve_challenge(
+    routing: Option[FrontRouting],
+    take token: Bytes,
+    clock: Clock,
+) -> (u16, Option[Bytes], Bytes, Option[Bytes]) waits {
     let until = At(clock, int.saturating_add(host.mono_ns(clock), EDGE_CHALLENGE_NS))
     match resolve_challenge(routing, take token, until) {
-        ChallengeFound(take answer) => (200u16, Some(b"application/octet-stream"), take answer,
-            None),
+        ChallengeFound(
+            take answer,
+        ) => (200u16, Some(b"application/octet-stream"), take answer, None),
         ChallengeMissing => (404u16, None, b"", None),
         ChallengeUnavailable => (503u16, None, b"", Some(b"1")),
     }
@@ -426,8 +526,13 @@ fn front_mux_resolve_challenge(routing: Option[FrontRouting], take token: Bytes,
 // Normalize a parsed HTTP/1.1 response head into lowercase protocol-neutral fields,
 // stripping hop-by-hop headers, weakening ETags on dynamic gzip, and appending
 // content-encoding / vary / alt-svc as needed.
-fn front_mux_emit_response_fields(raw: Bytes, head: std.http1.Head, mode: FrontEncoding,
-    alt_svc: Option[Bytes], push_field: scoped fn(Bytes, Bytes, bool)) {
+fn front_mux_emit_response_fields(
+    raw: Bytes,
+    head: std.http1.Head,
+    mode: FrontEncoding,
+    alt_svc: Option[Bytes],
+    push_field: scoped fn(Bytes, Bytes, bool),
+) {
     let mut lower: Bytes = list.new()
     for i in 0u64 .. head.count {
         let field = head.fields[i]
@@ -465,8 +570,12 @@ fn front_mux_emit_response_fields(raw: Bytes, head: std.http1.Head, mode: FrontE
     }
 }
 
-fn front_mux_emit_status_fields(content_type: Option[Bytes], body_len: u64, retry_after: Option[
-    Bytes], push_field: scoped fn(Bytes, Bytes)) {
+fn front_mux_emit_status_fields(
+    content_type: Option[Bytes],
+    body_len: u64,
+    retry_after: Option[Bytes],
+    push_field: scoped fn(Bytes, Bytes),
+) {
     if let Some(ct) = content_type {
         push_field(b"content-type", ct)
     }
@@ -493,8 +602,11 @@ fn front_mux_drop_gzip(mut gzip_slot: Option[Box[FrontGzip]], mut active_gzip: u
     }
 }
 
-fn front_mux_finish_gzip(mut gzip_slot: Option[Box[FrontGzip]], mut active_gzip: u32,
-    mut send_buf: Bytes) -> bool {
+fn front_mux_finish_gzip(
+    mut gzip_slot: Option[Box[FrontGzip]],
+    mut active_gzip: u32,
+    mut send_buf: Bytes,
+) -> bool {
     if let Some(take gzip) = replace(mut gzip_slot, None) {
         active_gzip -= 1u32
         let mut active = take gzip
@@ -503,8 +615,12 @@ fn front_mux_finish_gzip(mut gzip_slot: Option[Box[FrontGzip]], mut active_gzip:
     true
 }
 
-fn front_mux_finish_body_eof(mut resp_decoder_slot: Option[Box[std.http.Decoder]],
-    mut gzip_slot: Option[Box[FrontGzip]], mut active_gzip: u32, mut send_buf: Bytes) -> bool {
+fn front_mux_finish_body_eof(
+    mut resp_decoder_slot: Option[Box[std.http.Decoder]],
+    mut gzip_slot: Option[Box[FrontGzip]],
+    mut active_gzip: u32,
+    mut send_buf: Bytes,
+) -> bool {
     let Some(take dec_box) = replace(mut resp_decoder_slot, None) else {
         front_mux_drop_gzip(mut gzip_slot, mut active_gzip)
         return false
@@ -517,12 +633,22 @@ fn front_mux_finish_body_eof(mut resp_decoder_slot: Option[Box[std.http.Decoder]
     false
 }
 
-fn front_mux_consume_response(mut resp_head_done: bool, mut resp_headers_sent: bool,
-    mut resp_body_done: bool, is_head: bool, gzip_wanted: bool, policy: Option[EdgeResponsePolicy],
-    mut resp_buf: Bytes, mut resp_head_slot: Option[Box[MuxRespHead]],
-    mut resp_decoder_slot: Option[Box[std.http.Decoder]], mut gzip_slot: Option[Box[FrontGzip]],
-    mut active_gzip: u32, mut send_buf: Bytes, data: Bytes, send_headers: scoped fn(Bytes,
-    std.http1.Head, FrontEncoding, bool) -> bool) -> MuxRespOutcome {
+fn front_mux_consume_response(
+    mut resp_head_done: bool,
+    mut resp_headers_sent: bool,
+    mut resp_body_done: bool,
+    is_head: bool,
+    gzip_wanted: bool,
+    policy: Option[EdgeResponsePolicy],
+    mut resp_buf: Bytes,
+    mut resp_head_slot: Option[Box[MuxRespHead]],
+    mut resp_decoder_slot: Option[Box[std.http.Decoder]],
+    mut gzip_slot: Option[Box[FrontGzip]],
+    mut active_gzip: u32,
+    mut send_buf: Bytes,
+    data: Bytes,
+    send_headers: scoped fn(Bytes, std.http1.Head, FrontEncoding, bool) -> bool,
+) -> MuxRespOutcome {
     list.append(mut resp_buf, data)
     while !resp_head_done {
         let MuxRespHead(head: take h0, cursor: take c0) = match replace(mut resp_head_slot, None) {
@@ -533,8 +659,8 @@ fn front_mux_consume_response(mut resp_head_done: bool, mut resp_headers_sent: b
         let mut resp_cursor = take c0
         match std.http1.resume(resp_buf, mut resp_head, mut resp_cursor) {
             Partial => {
-                resp_head_slot = Some(
-                    box.new(MuxRespHead(head: take resp_head, cursor: take resp_cursor)))
+                resp_head_slot = Some(box
+                    .new(MuxRespHead(head: take resp_head, cursor: take resp_cursor)))
                 return MuxRespOk
             },
             Bad => {
@@ -565,8 +691,14 @@ fn front_mux_consume_response(mut resp_head_done: bool, mut resp_headers_sent: b
                         return MuxRespError
                     }
                 }
-                let Ok(framing) = std.http.response_framing(resp_buf, view resp_head, is_head,
-                    0xffffffffffffffffu64) else {
+                let Ok(
+                    framing,
+                ) = std.http.response_framing(
+                    resp_buf,
+                    view resp_head,
+                    is_head,
+                    0xffffffffffffffffu64,
+                ) else {
                     front_mux_drop_gzip(mut gzip_slot, mut active_gzip)
                     return MuxRespError
                 }
@@ -600,9 +732,13 @@ fn front_mux_consume_response(mut resp_head_done: bool, mut resp_headers_sent: b
                     resp_body_done = true
                     return MuxRespOk
                 }
-                resp_decoder_slot = Some(box.new(
-                    std.http.decoder(framing, resp_head, 0xffffffffffffffffu64,
-                    std.http1.HEAD_MAX)))
+                resp_decoder_slot = Some(box
+                    .new(std.http.decoder(
+                    framing,
+                    resp_head,
+                    0xffffffffffffffffu64,
+                    std.http1.HEAD_MAX,
+                )))
             },
         }
     }

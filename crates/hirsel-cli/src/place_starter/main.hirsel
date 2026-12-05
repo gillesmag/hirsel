@@ -22,17 +22,23 @@ fn schema(mut declaration: store.Declare) -> Result[Tables, store.Error] {
     Ok(Tables(notes: store.finish(mut declaration, take table)?))
 }
 
-fn put_note(mut tx: store.Tx, tables: Tables, caller: runner.Caller, edit: Edit) -> Result[u32,
-    EditError] {
+fn put_note(
+    mut tx: store.Tx,
+    tables: Tables,
+    caller: runner.Caller,
+    edit: Edit,
+) -> Result[u32, EditError] {
     if !auth.can_edit(caller) {
         return Error(Forbidden)
     }
-    if edit.id == 0u32 || edit.id > 128u32 || string.byte_len(edit.text) == 0u64 || string.byte_len(
-        edit.text) > 16384u64 {
+    if edit.id == 0u32
+        || edit.id > 128u32
+        || string.byte_len(edit.text) == 0u64
+        || string.byte_len(edit.text) > 16384u64 {
         return Error(Invalid)
     }
-    store.put(mut tx, tables.notes, edit.id, Note(owner: "local", text: clone(
-        edit.text))) ?=> |_| Store
+    store.put(mut tx, tables.notes, edit.id, Note(owner: "local", text: clone(edit.text)))
+        ?=> |_| Store
     Ok(edit.id)
 }
 
@@ -44,8 +50,12 @@ fn notes(tx: store.Tx, tables: Tables, take _input: ()) -> Result[runner.Answer[
     runner.table_answer("notes", tables.notes, Unbounded, Unbounded)
 }
 
-fn note_edits(_tx: store.Tx, _tables: Tables, caller: runner.Caller, take _topic: ()) -> Result[
-    runner.Access[()], Capacity] {
+fn note_edits(
+    _tx: store.Tx,
+    _tables: Tables,
+    caller: runner.Caller,
+    take _topic: (),
+) -> Result[runner.Access[()], Capacity] {
     if !auth.can_edit(caller) {
         return Ok(Deny)
     }
@@ -56,33 +66,51 @@ fn edit_feed() -> runner.Feed[Tables, (), (), Edit] {
     runner.feed(code.describe(note_edits), std.codec.of())
 }
 
-fn write_note(mut tx: runner.EventTx, tables: Tables, caller: runner.Caller, take edit: Edit) ->
-    Result[u32, EditError] {
-    let id = runner.with_rows(mut tx, scoped fn(mut rows: store.Tx) -> Result[u32, EditError] {
-        put_note(mut rows, tables, caller, edit)
-    })?
+fn write_note(
+    mut tx: runner.EventTx,
+    tables: Tables,
+    caller: runner.Caller,
+    take edit: Edit,
+) -> Result[u32, EditError] {
+    let id = runner.with_rows(
+        mut tx,
+        scoped fn(mut rows: store.Tx) -> Result[u32, EditError] {
+            put_note(mut rows, tables, caller, edit)
+        },
+    )?
     runner.emit(mut tx, edit_feed(), (), edit) ?=> |_| Store
     Ok(id)
 }
 
-fn register(mut entries: runner.Registry[jwtbind.PublicGrant, Tables]) -> Result[(),
-    runner.RegisterError] {
+fn register(
+    mut entries: runner.Registry[jwtbind.PublicGrant, Tables],
+) -> Result[(), runner.RegisterError] {
     runner.site_assets(mut entries, asset)
     runner.allow_bucket_cutover(mut entries)
-    runner.transact_emitting_recovered(mut entries, code.describe(write_note),
-        runner.EventLimits(count: 1u32, byte_count: 32768u64), 65536u64, runner.DEFAULT_STEPS)?
+    runner.transact_emitting_recovered(
+        mut entries,
+        code.describe(write_note),
+        runner.EventLimits(count: 1u32, byte_count: 32768u64),
+        65536u64,
+        runner.DEFAULT_STEPS,
+    )?
     runner.event(mut entries, edit_feed(), runner.slots(), 65536u64, runner.DEFAULT_STEPS)?
     let slots = runner.table_slot("notes", code.describe(note_table))?
     runner.query(mut entries, code.describe(notes), take slots, 1048576u64, runner.DEFAULT_STEPS)
 }
 
-fn mint(seed: jwtbind.PublicGrant, _tables: Tables, _input: ()) -> Result[jwtbind.PublicGrant,
-    Capacity] {
+fn mint(
+    seed: jwtbind.PublicGrant,
+    _tables: Tables,
+    _input: (),
+) -> Result[jwtbind.PublicGrant, Capacity] {
     Ok(jwtbind.share_public(seed))
 }
 
-fn bind(grant: jwtbind.PublicGrant, credential: Bytes) -> Result[runner.BindAnswer[
-    runner.BoundCaller], runner.BindRefusal] {
+fn bind(
+    grant: jwtbind.PublicGrant,
+    credential: Bytes,
+) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
     let checked = jwtbind.verify_public(grant, credential)?
     if !auth.can_edit(checked.caller) {
         return Error(Rejected)
@@ -90,10 +118,15 @@ fn bind(grant: jwtbind.PublicGrant, credential: Bytes) -> Result[runner.BindAnsw
     Ok(Named(take checked))
 }
 
-fn grants(verifier: jwtbind.PublicVerifier) -> runner.Grants[jwtbind.PublicGrant, Tables,
-    jwtbind.PublicGrant] {
-    let for_bind = runner.Mint(seed: jwtbind.public_grant(verifier), mint: mint,
-        mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS)
+fn grants(
+    verifier: jwtbind.PublicVerifier,
+) -> runner.Grants[jwtbind.PublicGrant, Tables, jwtbind.PublicGrant] {
+    let for_bind = runner.Mint(
+        seed: jwtbind.public_grant(verifier),
+        mint: mint,
+        mint_bytes: 65536u64,
+        mint_steps: runner.DEFAULT_STEPS,
+    )
     runner.Grants(attempt: None, call: None, claim: None, bind: Some(take for_bind))
 }
 
@@ -106,8 +139,10 @@ fn asset(path: Bytes) -> Option[std.wsock.Asset] {
         let mut route = string.from("/")
         string.push(mut route, name)
         if path == string.as_bytes(route) {
-            return Some(std.wsock.Asset(name: string.from(name),
-                content_type: "text/javascript; charset=utf-8"))
+            return Some(std.wsock.Asset(
+                name: string.from(name),
+                content_type: "text/javascript; charset=utf-8",
+            ))
         }
     }
     None
@@ -125,8 +160,10 @@ fn websocket_origin(a: Args, errors: Stderr) -> Result[std.http_origin.OriginPol
         if option.unwrap(args.get(a, i)) == "--origin" {
             i += 1
             let Some(origin) = args.get(a, i) else {
-                let _ = stderr.write(errors,
-                    "hirsel dev: --origin needs a value, e.g. -- --origin http://127.0.0.1:8000")
+                let _ = stderr.write(
+                    errors,
+                    "hirsel dev: --origin needs a value, e.g. -- --origin http://127.0.0.1:8000",
+                )
                 return Error(invalid)
             }
             list.push(mut origins, string.from(origin))
@@ -134,8 +171,10 @@ fn websocket_origin(a: Args, errors: Stderr) -> Result[std.http_origin.OriginPol
         i += 1
     }
     if list.len(origins) == 0 {
-        let _ = stderr.write(errors,
-            "hirsel dev: the Place requires an origin policy; pass -- --origin <origin>, e.g. -- --origin http://127.0.0.1:8000")
+        let _ = stderr.write(
+            errors,
+            "hirsel dev: the Place requires an origin policy; pass -- --origin <origin>, e.g. -- --origin http://127.0.0.1:8000",
+        )
         return Error(invalid)
     }
     Ok(std.http_origin.origin_policy(take origins, false) ?=> |_error| invalid)
@@ -143,54 +182,130 @@ fn websocket_origin(a: Args, errors: Stderr) -> Result[std.http_origin.OriginPol
 
 // Describe answers here, then the launches that only work on the store. A host serves
 // through `serve`.
-pub fn main(directory: Dir, web: Dir, net: Net, clock: Clock, random: Random, tasks: Tasks,
-    args: Args, process: Process, errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
-    let Some(_) = runner.launch_factory(clock, code.describe(register), code.describe(schema),
-        code.describe(serve))? else {
+pub fn main(
+    directory: Dir,
+    web: Dir,
+    net: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+    process: Process,
+    errors: Stderr,
+    trace_sink: Telemetry,
+) -> Result[(), Exit] waits {
+    let Some(
+        _,
+    ) = runner.launch_factory(
+        clock,
+        code.describe(register),
+        code.describe(schema),
+        code.describe(serve),
+    )? else {
         return Ok(())
     }
-    runner.store_place(process, errors, tasks, scoped fn() -> Result[runner.PlaceSetup[
-        jwtbind.PublicGrant, Tables, ()], runner.MainError] {
-        configuration(directory, web, net, clock, random, tasks, args, trace_sink)
-    })
+    runner.store_place(
+        process,
+        errors,
+        tasks,
+        scoped fn() -> Result[
+            runner.PlaceSetup[jwtbind.PublicGrant, Tables, ()],
+            runner.MainError,
+        ] {
+            configuration(directory, web, net, clock, random, tasks, args, trace_sink)
+        },
+    )
 }
 
-fn serve(directory: Dir, web: Dir, net: Net, clock: Clock, random: Random, tasks: Tasks, args: Args,
-    process: Process, errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
-    runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
-        runner.Ended, runner.MainError] waits {
-        let setup = configuration(directory, web, net, clock, random, tasks, args, trace_sink)?
-        let config = serving(take setup, clock, args, errors)?
-        Ok(runner.serve_installed(args, take config, take stop, result.unwrap(runner.status_root()),
-            errors) ?=> Start)
-    })
+fn serve(
+    directory: Dir,
+    web: Dir,
+    net: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+    process: Process,
+    errors: Stderr,
+    trace_sink: Telemetry,
+) -> Result[(), Exit] waits {
+    runner.serve_main(
+        process,
+        errors,
+        tasks,
+        scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+            let setup = configuration(directory, web, net, clock, random, tasks, args, trace_sink)?
+            let config = serving(take setup, clock, args, errors)?
+            Ok(
+                runner.serve_installed(
+                    args,
+                    take config,
+                    take stop,
+                    result.unwrap(runner.status_root()),
+                    errors,
+                )
+                    ?=> Start,
+            )
+        },
+    )
 }
 
 // The serving arguments, the binding and its grants: an install reads none of them.
-fn serving(take setup: runner.PlaceSetup[jwtbind.PublicGrant, Tables, ()], clock: Clock, args: Args,
-    errors: Stderr) -> Result[runner.PlaceConfig[jwtbind.PublicGrant, Tables, jwtbind.PublicGrant,
-    ()], runner.MainError] waits {
+fn serving(
+    take setup: runner.PlaceSetup[jwtbind.PublicGrant, Tables, ()],
+    clock: Clock,
+    args: Args,
+    errors: Stderr,
+) -> Result[
+    runner.PlaceConfig[jwtbind.PublicGrant, Tables, jwtbind.PublicGrant, ()],
+    runner.MainError,
+] waits {
     let mut config = take setup
     config.session.socket = std.wsock.defaults(websocket_origin(args, errors) ?=> Usage)
-    Ok(runner.place_config(take config,
+    Ok(runner.place_config(
+        take config,
         Some(runner.wire(code.describe(bind), jwtbind.BIND_BYTES, jwtbind.BIND_STEPS)),
-        Some(grants(auth.local_verifier(clock)))))
+        Some(grants(auth.local_verifier(clock))),
+    ))
 }
 
 // What an install and serving share.
-fn configuration(directory: Dir, web: Dir, net: Net, clock: Clock, random: Random, tasks: Tasks,
-    args: Args, trace_sink: Telemetry) -> Result[runner.PlaceSetup[jwtbind.PublicGrant, Tables, ()],
-    runner.MainError] {
+fn configuration(
+    directory: Dir,
+    web: Dir,
+    net: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+    trace_sink: Telemetry,
+) -> Result[runner.PlaceSetup[jwtbind.PublicGrant, Tables, ()], runner.MainError] {
     let selected = runner.launch_selection(args) ?=> Usage
     let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
-    session.site = Some(runner.SiteMount(dir: web, path: "dist", sdk: true, lookup: RegisteredLookup))
-    Ok(runner.PlaceSetup(startup: None,
+    session
+        .site = Some(runner.SiteMount(dir: web, path: "dist", sdk: true, lookup: RegisteredLookup))
+    Ok(runner.PlaceSetup(
+        startup: None,
         backing: runner.managed_backing(directory, runner.managed_seat_defaults()),
-        sizes: store.default_settings(), selection: take selected, place: code.describe(register),
-        n_place: PLACE_BYTES, schema: code.describe(schema), session: take session,
-        max_sessions: 8u64, proxies: list.new(), publisher_bytes: Some(8388608u64),
-        listen: Network(Addr(ip: V4(127, 0, 0, 1), port: 0u16)), net: net, tasks: tasks,
-        clock: clock, random: random, telemetry: trace_sink,
-        stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), triggers: None, idle: None, http: None,
-        members: None))
+        sizes: store.default_settings(),
+        selection: take selected,
+        place: code.describe(register),
+        n_place: PLACE_BYTES,
+        schema: code.describe(schema),
+        session: take session,
+        max_sessions: 8u64,
+        proxies: list.new(),
+        publisher_bytes: Some(8388608u64),
+        listen: Network(Addr(ip: V4(127, 0, 0, 1), port: 0u16)),
+        net: net,
+        tasks: tasks,
+        clock: clock,
+        random: random,
+        telemetry: trace_sink,
+        stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+        triggers: None,
+        idle: None,
+        http: None,
+        members: None,
+    ))
 }

@@ -39,10 +39,18 @@ fn checked() -> u64 {
     let c = fn(bytes n: u64) -> u64 {
         n + 1
     }
-    h(bytes 1) + inferred(bytes 2) + run(h) + g(bytes 3, 5u64) + c(bytes 6) + run_scoped(fn(
-        bytes n: u64) -> u64 {
-        n + 17
-    }) + guarded(h) + owning()
+    h(bytes 1)
+        + inferred(bytes 2)
+        + run(h)
+        + g(bytes 3, 5u64)
+        + c(bytes 6)
+        + run_scoped(
+            fn(bytes n: u64) -> u64 {
+                n + 17
+            },
+        )
+        + guarded(h)
+        + owning()
 }
 
 pub fn main() -> Result[(), Exit] {

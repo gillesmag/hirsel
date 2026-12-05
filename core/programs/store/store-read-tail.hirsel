@@ -1,14 +1,22 @@
 // Each replayed key of collection `id` at `s`, as the span of that one key.
-pub fn tiered_diff_overlay_spans(mut spans: List[(Bytes, Bytes)], tree: pages.PageTree, id: u32,
-    low: Bytes, high: Bytes) -> Result[(), types.Failure] {
+pub fn tiered_diff_overlay_spans(
+    mut spans: List[(Bytes, Bytes)],
+    tree: pages.PageTree,
+    id: u32,
+    low: Bytes,
+    high: Bytes,
+) -> Result[(), types.Failure] {
     let Some(replay) = view tree.replay else {
         return Ok(())
     }
     let Some(overlay) = std.omap.get(replay.collections, id) else {
         return Ok(())
     }
-    let mut cursor = std.omap.range(overlay.entries, Included(types.copied(low)?), Excluded(
-        types.copied(high)?))
+    let mut cursor = std.omap.range(
+        overlay.entries,
+        Included(types.copied(low)?),
+        Excluded(types.copied(high)?),
+    )
     // Unbounded: walks a cursor until its rows run out.
     while let Some((take key, _)) = std.omap.next(mut cursor) forever {
         let mut after = types.copied(key)?
@@ -20,8 +28,12 @@ pub fn tiered_diff_overlay_spans(mut spans: List[(Bytes, Bytes)], tree: pages.Pa
 
 // The rows the Tx stages for Tiered table collections, the newest op for a
 // key winning. With `only`, the rows of that collection.
-pub fn tx_tiered_staged(tree: pages.PageTree, below: List[Arc[pages.Staged]], ops: pages.DataOps,
-    only: Option[u32]) -> Result[std.omap.OMap[Bytes, Option[Arc[Bytes]]], types.Failure] {
+pub fn tx_tiered_staged(
+    tree: pages.PageTree,
+    below: List[Arc[pages.Staged]],
+    ops: pages.DataOps,
+    only: Option[u32],
+) -> Result[std.omap.OMap[Bytes, Option[Arc[Bytes]]], types.Failure] {
     let mut staged: std.omap.OMap[Bytes, Option[Arc[Bytes]]] = std.omap.new()
     let mut ids = 0u64
     for layer in below {
@@ -31,8 +43,13 @@ pub fn tx_tiered_staged(tree: pages.PageTree, below: List[Arc[pages.Staged]], op
     Ok(take staged)
 }
 
-fn tx_tiered_stage_rows(tree: pages.PageTree, rows: pages.DataRows, only: Option[u32], mut ids: u64,
-    mut staged: std.omap.OMap[Bytes, Option[Arc[Bytes]]]) -> Result[(), types.Failure] {
+fn tx_tiered_stage_rows(
+    tree: pages.PageTree,
+    rows: pages.DataRows,
+    only: Option[u32],
+    mut ids: u64,
+    mut staged: std.omap.OMap[Bytes, Option[Arc[Bytes]]],
+) -> Result[(), types.Failure] {
     for slot in 0u64 .. pages.data_row_count(rows) {
         let op = pages.data_row(rows, slot)
         if let Some(_) = op.trim {
@@ -58,12 +75,17 @@ pub fn tiered_staged_key(tree: pages.PageTree, key: Bytes) -> bool {
         return false
     }
     let fields = pages.collection_descriptor(descriptor)
-    fields.residency == ResidentTiered && fields.kind != CellCollection && fields.kind !=
-        LogCollection
+    fields.residency == ResidentTiered
+        && fields.kind != CellCollection
+        && fields.kind != LogCollection
 }
 
-pub fn stage_tiered_value(mut ids: u64, mut staged: std.omap.OMap[Bytes, Option[Arc[Bytes]]],
-    key: Bytes, source: Option[format.StagedValue]) -> Result[(), types.Failure] {
+pub fn stage_tiered_value(
+    mut ids: u64,
+    mut staged: std.omap.OMap[Bytes, Option[Arc[Bytes]]],
+    key: Bytes,
+    source: Option[format.StagedValue],
+) -> Result[(), types.Failure] {
     let value: Option[Arc[Bytes]] = match source {
         Some(PendingChunk(raw)) => Some(arc.share(raw)),
         Some(SealedChunk(chunk)) => Some(arc.share(chunk.stored)),
@@ -72,8 +94,10 @@ pub fn stage_tiered_value(mut ids: u64, mut staged: std.omap.OMap[Bytes, Option[
         None => None,
     }
     let held = replace(mut staged, std.omap.new())
-    let (take updated, _) = std.omap.insert_owned(mut ids, take held, types.copied(key)?,
-        take value)
+    let (
+        take updated,
+        _,
+    ) = std.omap.insert_owned(mut ids, take held, types.copied(key)?, take value)
     staged = take updated
     Ok(())
 }
@@ -86,12 +110,19 @@ pub fn tx_tiered_stopped(attempt: core.Cell[pager.TieredTouchSet]) -> Result[(),
 }
 
 // The next row of a Tiered Tx cursor, or None once [from, to) is spent.
-pub fn next_tiered_in(tree: pages.PageTree, attempt_record: Option[core.Cell[pager.TieredTouchSet]],
-    pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]], collection: u32,
-    staged: std.omap.OMap[Bytes, Option[Arc[Bytes]]], mut from: Bytes, mut to: Bytes,
-    reverse: bool) -> Result[Option[(Bytes, Arc[Bytes])], types.Failure] {
-    let Some((edge, descriptor)) = page_layout.collection_slot(tree.root, catalog.prefix(
-        collection)?) else {
+pub fn next_tiered_in(
+    tree: pages.PageTree,
+    attempt_record: Option[core.Cell[pager.TieredTouchSet]],
+    pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+    collection: u32,
+    staged: std.omap.OMap[Bytes, Option[Arc[Bytes]]],
+    mut from: Bytes,
+    mut to: Bytes,
+    reverse: bool,
+) -> Result[Option[(Bytes, Arc[Bytes])], types.Failure] {
+    let Some(
+        (edge, descriptor),
+    ) = page_layout.collection_slot(tree.root, catalog.prefix(collection)?) else {
         return Error(Stale(collection))
     }
     let Some(attempt) = view attempt_record else {
@@ -127,8 +158,10 @@ pub fn next_tiered_in(tree: pages.PageTree, attempt_record: Option[core.Cell[pag
             },
             None => (types.copied(from)?, types.copied(to)?),
         }
-        let (take start, take stop) = pager.tiered_scan_bounds(descriptor, collection, take low,
-            take high)?
+        let (
+            take start,
+            take stop,
+        ) = pager.tiered_scan_bounds(descriptor, collection, take low, take high)?
         let cold = if start < stop {
             let hint = if reverse {
                 view stop
@@ -136,13 +169,24 @@ pub fn next_tiered_in(tree: pages.PageTree, attempt_record: Option[core.Cell[pag
                 view start
             }
             pager.tiered_seek(attempt, SeekKey(types.copied(list.slice(hint, 4, list.len(hint)))?))
-            pager.tiered_reading(attempt, if reverse {
-                ValuesNone
-            } else {
-                ValuesFrom
-            })
-            let found = pager.tiered_scan_row(attempt, pins, edge, collection, overlay, start, stop,
-                reverse)?
+            pager.tiered_reading(
+                attempt,
+                if reverse {
+                    ValuesNone
+                } else {
+                    ValuesFrom
+                },
+            )
+            let found = pager.tiered_scan_row(
+                attempt,
+                pins,
+                edge,
+                collection,
+                overlay,
+                start,
+                stop,
+                reverse,
+            )?
             pager.tiered_seek(attempt, SeekOperation)
             take found
         } else {
@@ -181,10 +225,15 @@ pub fn next_tiered_in(tree: pages.PageTree, attempt_record: Option[core.Cell[pag
     Ok(None)
 }
 
-pub fn next_tiered_index_row(tree: pages.PageTree, attempt: Option[core.Cell[pager.TieredTouchSet]],
-    pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]], staged: std.omap.OMap[Bytes, Option[
-    Arc[Bytes]]], id: u32, low: Bytes, high: Bytes) -> Result[Option[(Bytes, Arc[Bytes])],
-    types.Failure] {
+pub fn next_tiered_index_row(
+    tree: pages.PageTree,
+    attempt: Option[core.Cell[pager.TieredTouchSet]],
+    pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+    staged: std.omap.OMap[Bytes, Option[Arc[Bytes]]],
+    id: u32,
+    low: Bytes,
+    high: Bytes,
+) -> Result[Option[(Bytes, Arc[Bytes])], types.Failure] {
     let mut start = types.copied(low)?
     let mut stop = types.copied(high)?
     next_tiered_in(tree, attempt, pins, id, staged, mut start, mut stop, false)
@@ -195,9 +244,16 @@ pub fn next_tiered_index_row(tree: pages.PageTree, attempt: Option[core.Cell[pag
 // the published pin names that tail base, `base_source`, so it resolves
 // through the pin's own inventory (§13.3 "A miss names its source tree").
 // The pin's tree has no Tx edits.
-pub fn read_tiered_tail[C, T](input: TieredReadInput, base: pages.PageTree, base_source: u64,
-    head: pages.PageTree, id: u32, resume: Bytes, high: Bytes, mut out: ChangeOutput[C, T]) ->
-    Result[(), types.Failure] {
+pub fn read_tiered_tail[C, T](
+    input: TieredReadInput,
+    base: pages.PageTree,
+    base_source: u64,
+    head: pages.PageTree,
+    id: u32,
+    resume: Bytes,
+    high: Bytes,
+    mut out: ChangeOutput[C, T],
+) -> Result[(), types.Failure] {
     let prefix = catalog.prefix(id)?
     let low = if resume < prefix {
         view prefix
@@ -269,16 +325,27 @@ pub fn read_tiered_tail[C, T](input: TieredReadInput, base: pages.PageTree, base
                     None => true,
                 }
                 if changed {
-                    if !admit_change(mut out, key, int.saturating_add(list.len(key), list.len(
-                        value)))? {
+                    if !admit_change(
+                        mut out,
+                        key,
+                        int.saturating_add(list.len(key), list.len(value)),
+                    )? {
                         return Ok(())
                     }
                     list.push(mut out.rows, (out.row)(types.copied(key)?, Some(arc.share(value))))
                 }
             }
             if comparison != Greater {
-                old_row = next_tail_row(input, base, base_source, id, old_tiered, empty, mut from,
-                    span.1)?
+                old_row = next_tail_row(
+                    input,
+                    base,
+                    base_source,
+                    id,
+                    old_tiered,
+                    empty,
+                    mut from,
+                    span.1,
+                )?
             }
             if comparison != Less {
                 new_row = next_tail_row(input, head, 0, id, new_tiered, staged, mut to, span.1)?
@@ -288,9 +355,16 @@ pub fn read_tiered_tail[C, T](input: TieredReadInput, base: pages.PageTree, base
     Ok(())
 }
 
-fn next_tail_row(input: TieredReadInput, tree: pages.PageTree, source: u64, id: u32, tiered: bool,
-    staged: std.omap.OMap[Bytes, Option[Arc[Bytes]]], mut start: Bytes, high: Bytes) -> Result[
-    Option[(Bytes, Arc[Bytes])], types.Failure] {
+fn next_tail_row(
+    input: TieredReadInput,
+    tree: pages.PageTree,
+    source: u64,
+    id: u32,
+    tiered: bool,
+    staged: std.omap.OMap[Bytes, Option[Arc[Bytes]]],
+    mut start: Bytes,
+    high: Bytes,
+) -> Result[Option[(Bytes, Arc[Bytes])], types.Failure] {
     if start >= high {
         return Ok(None)
     }
@@ -303,8 +377,16 @@ fn next_tail_row(input: TieredReadInput, tree: pages.PageTree, source: u64, id: 
         }
         let mut stop = types.copied(high)?
         pager.tiered_source(attempt, source)
-        let found = next_tiered_in(tree, input.attempt, input.pins, id, staged, mut start, mut stop,
-            false)
+        let found = next_tiered_in(
+            tree,
+            input.attempt,
+            input.pins,
+            id,
+            staged,
+            mut start,
+            mut stop,
+            false,
+        )
         pager.tiered_source(attempt, 0)
         return found
     }
@@ -318,10 +400,18 @@ fn next_tail_row(input: TieredReadInput, tree: pages.PageTree, source: u64, id: 
 
 // Identical subtrees need no reads. Replay and Tx edits can mask rows
 // under a shared stamp, so add their keys to the differing leaf spans.
-fn tail_spans(attempt: core.Cell[pager.TieredTouchSet], pins: Map[pager.TieredCacheKey, Arc[
-    format.TieredFrame]], base: pages.PageTree, base_source: u64, head: pages.PageTree, id: u32,
-    prefix: Bytes, staged: std.omap.OMap[Bytes, Option[Arc[Bytes]]], low: Bytes, high: Bytes) ->
-    Result[List[(Bytes, Bytes)], types.Failure] {
+fn tail_spans(
+    attempt: core.Cell[pager.TieredTouchSet],
+    pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+    base: pages.PageTree,
+    base_source: u64,
+    head: pages.PageTree,
+    id: u32,
+    prefix: Bytes,
+    staged: std.omap.OMap[Bytes, Option[Arc[Bytes]]],
+    low: Bytes,
+    high: Bytes,
+) -> Result[List[(Bytes, Bytes)], types.Failure] {
     let mut left = pager.tiered_diff_root(base, prefix)
     let mut right = pager.tiered_diff_root(head, prefix)
     loop limit pager.PAGE_LEVELS + 1 {
@@ -355,9 +445,12 @@ fn tail_spans(attempt: core.Cell[pager.TieredTouchSet], pins: Map[pager.TieredCa
     Ok(pager.tiered_diff_merge(take spans))
 }
 
-fn tail_deepen(attempt: core.Cell[pager.TieredTouchSet], pins: Map[pager.TieredCacheKey, Arc[
-    format.TieredFrame]], take edges: List[pager.TieredDiffEdge], top: u8) -> Result[List[
-    pager.TieredDiffEdge], types.Failure] {
+fn tail_deepen(
+    attempt: core.Cell[pager.TieredTouchSet],
+    pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+    take edges: List[pager.TieredDiffEdge],
+    top: u8,
+) -> Result[List[pager.TieredDiffEdge], types.Failure] {
     let mut out: List[pager.TieredDiffEdge] = list.new()
     for take edge in take edges {
         if edge.level != top {

@@ -8,12 +8,37 @@ fn after_ms(at: u64, ms: u64) -> u64 {
 }
 
 fn relay_config() -> http.Config {
-    http.Config(sockets_max: 2, http_max: 2, upgrades_max: 0, conns_max: 2, ip_sockets_max: 2,
-        refuse_max: 1, refuse_ms: 5, inbox_cap: 2, head_max: 8192, fields_max: 64,
-        pipeline_max: 8192, body_inline: 1024, body_max: 1024, out_cap: 512, handler_bytes: 65536,
-        first_head_ms: 200, idle_ms: 200, head_ms: 200, body_ms: 200, handler_ms: 100,
-        write_ms: 1000, drain_ms: 10, linger_ms: 5, drain_max: 16, streams_max: 1, state_max: 0,
-        reads_max: 0, heartbeat_ms: 10, lease: result.unwrap(stream.lease(5000)))
+    http.Config(
+        sockets_max: 2,
+        http_max: 2,
+        upgrades_max: 0,
+        conns_max: 2,
+        ip_sockets_max: 2,
+        refuse_max: 1,
+        refuse_ms: 5,
+        inbox_cap: 2,
+        head_max: 8192,
+        fields_max: 64,
+        pipeline_max: 8192,
+        body_inline: 1024,
+        body_max: 1024,
+        out_cap: 512,
+        handler_bytes: 65536,
+        first_head_ms: 200,
+        idle_ms: 200,
+        head_ms: 200,
+        body_ms: 200,
+        handler_ms: 100,
+        write_ms: 1000,
+        drain_ms: 10,
+        linger_ms: 5,
+        drain_max: 16,
+        streams_max: 1,
+        state_max: 0,
+        reads_max: 0,
+        heartbeat_ms: 10,
+        lease: result.unwrap(stream.lease(5000)),
+    )
 }
 
 type Relay: shareable + send {
@@ -32,8 +57,12 @@ fn gateway(e: http_client.Error) -> Result[http.Outcome, http.HandlerError] {
 
 // The proxy under test: dial, read the upstream head, then relay its status,
 // its end-to-end fields and its body.
-fn relay_route(req: http.Request, scratch: Region, mut out: http.Responder, s: Relay) -> Result[
-    http.Outcome, http.HandlerError] waits {
+fn relay_route(
+    req: http.Request,
+    scratch: Region,
+    mut out: http.Responder,
+    s: Relay,
+) -> Result[http.Outcome, http.HandlerError] waits {
     let until = order.min(http.handler_deadline(req), after_ms(host.mono_ns(s.clock), s.head_ms))
     let ask = http_client.Request(method: "GET", target: "/up", headers: list.new(), body: Fixed(0))
     let mut up = match http_client.dial(s.net, s.upstream, "upstream.test", s.clock, ask, until) {
@@ -50,8 +79,15 @@ fn relay_route(req: http.Request, scratch: Region, mut out: http.Responder, s: R
     list.push(mut fields, (http.copy_bytes(b"Via"), http.copy_bytes(b"1.1 relay")))
     http_client.relay_fields(up, mut fields)
     if let Some(length) = s.length {
-        return match stream.spec_relay_fixed(req, status, length, room, take fields, take up,
-            s.idle_ms) {
+        return match stream.spec_relay_fixed(
+            req,
+            status,
+            length,
+            room,
+            take fields,
+            take up,
+            s.idle_ms,
+        ) {
             Ok(take spec) => Ok(Stream(take spec)),
             Error(InvalidStream) => http.empty_reply(502, true),
             Error(e) => Error(e),
@@ -73,13 +109,43 @@ fn serve_proxy(take job: ProxyJob) waits {
     let mut listeners: List[Listener] = list.with_capacity(1)
     list.push(mut listeners, take l)
     let mut routes: router.Builder[Relay] = router.builder()
-    result.unwrap(router.add(mut routes, "GET", "/relay", router.Route(handler: relay_route,
-        body_max: None, upgrade_bytes: None, stream_bytes: Some(65536), steps: None)))
-    result.unwrap(router.add(mut routes, "POST", "/upload", router.Route(handler: upload_route,
-        body_max: None, upgrade_bytes: None, stream_bytes: Some(65536), steps: None)))
+    result
+        .unwrap(router.add(
+        mut routes,
+        "GET",
+        "/relay",
+        router.Route(
+            handler: relay_route,
+            body_max: None,
+            upgrade_bytes: None,
+            stream_bytes: Some(65536),
+            steps: None,
+        ),
+    ))
+    result
+        .unwrap(router.add(
+        mut routes,
+        "POST",
+        "/upload",
+        router.Route(
+            handler: upload_route,
+            body_max: None,
+            upgrade_bytes: None,
+            stream_bytes: Some(65536),
+            steps: None,
+        ),
+    ))
     let (err, _sink) = sim.io.capture_stderr(bytes 1024, None)
-    result.unwrap(http.serve(Listeners(take listeners, None), c, tasks, err, take cfg,
-        result.unwrap(router.build(take routes)), take s))
+    result
+        .unwrap(http.serve(
+        Listeners(take listeners, None),
+        c,
+        tasks,
+        err,
+        take cfg,
+        result.unwrap(router.build(take routes)),
+        take s,
+    ))
 }
 
 // One scripted upstream exchange: read the request head, then run the steps.
@@ -96,8 +162,13 @@ type UpstreamJob: send {
 }
 
 fn upstream(take job: UpstreamJob) waits {
-    let UpstreamJob(listener: take held, clock: c, steps: take steps, report: take report,
-        followup) = take job
+    let UpstreamJob(
+        listener: take held,
+        clock: c,
+        steps: take steps,
+        report: take report,
+        followup,
+    ) = take job
     let mut listener = take held
     let (socket, _) = result.unwrap(host.accept(mut listener, Never))
     upstream_exchange(take socket, c, take steps, report)
@@ -109,8 +180,14 @@ fn upstream(take job: UpstreamJob) waits {
         let mut output = take w
         let request = option.unwrap(upstream_request(mut input, c))
         assert(list.starts_with(request, b"GET /up HTTP/1.1\r\n"))
-        result.unwrap(http.write_wire(mut output, b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n",
-            b"next", c, deadline))
+        result
+            .unwrap(http.write_wire(
+            mut output,
+            b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n",
+            b"next",
+            c,
+            deadline,
+        ))
         result.unwrap(channel.try_send(report, Followed))
     }
 }
@@ -131,8 +208,12 @@ fn upstream_request(mut input: ReadHalf, c: Clock) -> Option[Bytes] waits {
     }
 }
 
-fn upstream_exchange(take socket: Socket, c: Clock, take steps: List[Step], report: Sender[
-    RelayReport]) waits {
+fn upstream_exchange(
+    take socket: Socket,
+    c: Clock,
+    take steps: List[Step],
+    report: Sender[RelayReport],
+) waits {
     let (r, w) = net.split(take socket)
     let mut input = take r
     let mut output = take w
@@ -180,8 +261,12 @@ fn upstream_exchange(take socket: Socket, c: Clock, take steps: List[Step], repo
                         report_at
                     }
                     let piece = order.min(64, total - accepted)
-                    match host.send_pair(mut output, list.slice(block, 0, piece), b"", At(c,
-                        until)) {
+                    match host.send_pair(
+                        mut output,
+                        list.slice(block, 0, piece),
+                        b"",
+                        At(c, until),
+                    ) {
                         Ok(0) => return,
                         Ok(n) => {
                             sha256.add(mut digest, block, 0, n)
@@ -217,19 +302,36 @@ fn harness(n: Net, c: Clock, tasks: Tasks, take steps: List[Step], head_ms: u64)
     relay_harness(n, c, tasks, take steps, head_ms, 1000, false, None)
 }
 
-fn relay_harness(n: Net, c: Clock, tasks: Tasks, take steps: List[Step], head_ms: u64, idle_ms: u64,
-    followup: bool, length: Option[u64]) -> Harness waits {
+fn relay_harness(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+    take steps: List[Step],
+    head_ms: u64,
+    idle_ms: u64,
+    followup: bool,
+    length: Option[u64],
+) -> Harness waits {
     let local = net.localhost(0)
     let (up_listener, up_addr) = result.unwrap(host.listen(n, local, 4))
     let (tx, rx): (Sender[RelayReport], Receiver[RelayReport]) = channel.new(3)
-    let up_job = UpstreamJob(listener: take up_listener, clock: c, steps: take steps,
-        report: take tx, followup)
+    let up_job = UpstreamJob(
+        listener: take up_listener,
+        clock: c,
+        steps: take steps,
+        report: take tx,
+        followup,
+    )
     let up_task = task.spawn(tasks, bytes 65536, take up_job, upstream)
     let (proxy_listener, proxy_addr) = result.unwrap(host.listen(n, local, 4))
     let state = Relay(tasks, net: n, clock: c, upstream: up_addr, head_ms, idle_ms, length)
     let job = ProxyJob(listener: take proxy_listener, clock: c, tasks, cfg: relay_config(), state)
-    Harness(proxy: proxy_addr, server: task.spawn(tasks, bytes 1048576, take job, serve_proxy),
-        upstream: take up_task, report: take rx)
+    Harness(
+        proxy: proxy_addr,
+        server: task.spawn(tasks, bytes 1048576, take job, serve_proxy),
+        upstream: take up_task,
+        report: take rx,
+    )
 }
 
 fn finish(take h: Harness) waits {
@@ -281,8 +383,8 @@ fn dechunk(wire: Bytes, from: u64, mut body: Bytes) -> bool {
     let mut at = from
     loop {
         let mut line_end = at
-        while line_end + 1 < list.len(wire) && !(wire[line_end] == b'\r' && wire[line_end + 1] ==
-            b'\n') {
+        while line_end + 1 < list.len(wire)
+            && !(wire[line_end] == b'\r' && wire[line_end + 1] == b'\n') {
             line_end += 1
         }
         if line_end + 1 >= list.len(wire) || line_end == at {
@@ -357,11 +459,14 @@ fn http_relay_head(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     if http1.response(wire, mut head) != Complete || head.status != 429 {
         return false
     }
-    let fields_ok = one_value(wire, head, b"Content-Type", b"application/json") && one_value(wire,
-        head, b"Retry-After", b"7") && one_value(wire, head, b"Transfer-Encoding", b"chunked") &&
-        one_value(wire, head, b"Connection", b"close") && one_value(wire, head, b"Via",
-        b"1.1 relay") && absent(wire, head, b"X-Hop") && absent(wire, head, b"Keep-Alive") &&
-        absent(wire, head, b"Content-Length")
+    let fields_ok = one_value(wire, head, b"Content-Type", b"application/json")
+        && one_value(wire, head, b"Retry-After", b"7")
+        && one_value(wire, head, b"Transfer-Encoding", b"chunked")
+        && one_value(wire, head, b"Connection", b"close")
+        && one_value(wire, head, b"Via", b"1.1 relay")
+        && absent(wire, head, b"X-Hop")
+        && absent(wire, head, b"Keep-Alive")
+        && absent(wire, head, b"Content-Length")
     let dates = field_values(wire, head, b"Date")
     if !fields_ok || list.len(dates) != 1 || dates[0] == b"Tue, 01 Jan 2030 00:00:00 GMT" {
         return false
@@ -371,8 +476,13 @@ fn http_relay_head(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     if !dechunk(wire, head.end, mut body) || body != b"{\"error\":\"x\"}" {
         return false
     }
-    let cut = harness(n, c, tasks, send_steps(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabcd"),
-        1000)
+    let cut = harness(
+        n,
+        c,
+        tasks,
+        send_steps(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabcd"),
+        1000,
+    )
     let cut_wire = exchange(n, c, cut.proxy, 500)
     finish(take cut)
     let mut cut_head = http1.head()
@@ -392,8 +502,12 @@ fn http_relay_head(n: Net, c: Clock, tasks: Tasks) -> bool waits {
 // expect: run http_relay_event_stream(network) = true
 fn http_relay_event_stream(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut steps: List[Step] = list.with_capacity(9)
-    list.push(mut steps, Send(http.copy_bytes(
-        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n9\r\ndata: a\n\n\r\n")))
+    list.push(
+        mut steps,
+        Send(http.copy_bytes(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n9\r\ndata: a\n\n\r\n",
+        )),
+    )
     list.push(mut steps, Pause(40))
     list.push(mut steps, Send(http.copy_bytes(b"12\r\n: up\n\nevent: x\ndat\r\n")))
     list.push(mut steps, Pause(40))
@@ -406,14 +520,15 @@ fn http_relay_event_stream(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let wire = exchange(n, c, h.proxy, 800)
     finish(take h)
     let mut head = http1.head()
-    if http1.response(wire, mut head) != Complete || head.status != 200 || !one_value(wire, head,
-        b"Content-Type", b"text/event-stream") {
+    if http1.response(wire, mut head) != Complete
+        || head.status != 200
+        || !one_value(wire, head, b"Content-Type", b"text/event-stream") {
         return false
     }
     let mut body: Bytes = list.new()
     list.reserve(mut body, 256)
-    dechunk(wire, head.end, mut body) && body ==
-        b"data: a\n\n: up\n\nevent: x\ndata: b\n\ndata: c\n\n"
+    dechunk(wire, head.end, mut body)
+        && body == b"data: a\n\n: up\n\nevent: x\ndata: b\n\ndata: c\n\n"
 }
 
 // Before the head the handler owns the upstream connection, and its failure
@@ -432,9 +547,12 @@ fn http_relay_upstream_failure(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     finish(take silent)
     let mut first = http1.head()
     let mut second = http1.head()
-    http1.response(closed_wire, mut first) == Complete && first.status == 502 && one_value(
-        closed_wire, first, b"Content-Length", b"0") && http1.response(silent_wire, mut second) ==
-        Complete && second.status == 504 && one_value(silent_wire, second, b"Content-Length", b"0")
+    http1.response(closed_wire, mut first) == Complete
+        && first.status == 502
+        && one_value(closed_wire, first, b"Content-Length", b"0")
+        && http1.response(silent_wire, mut second) == Complete
+        && second.status == 504
+        && one_value(silent_wire, second, b"Content-Length", b"0")
 }
 
 // Reads until the first event arrives; returning drops, so closes, the socket.
@@ -472,8 +590,12 @@ fn first_event(n: Net, c: Clock, addr: Addr) -> bool waits {
 // expect: run http_relay_client_disconnect(network) = true
 fn http_relay_client_disconnect(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut steps: List[Step] = list.with_capacity(2)
-    list.push(mut steps, Send(http.copy_bytes(
-        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n9\r\ndata: a\n\n\r\n")))
+    list.push(
+        mut steps,
+        Send(http.copy_bytes(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n9\r\ndata: a\n\n\r\n",
+        )),
+    )
     list.push(mut steps, AwaitClose(300, true))
     let h = harness(n, c, tasks, take steps, 1000)
     let seen = first_event(n, c, h.proxy)
@@ -505,8 +627,11 @@ fn http_relay_backpressure(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let (r, w) = net.split(result.unwrap(host.connect(n, h.proxy, Never)))
     let mut input = take r
     let mut output = take w
-    send_all(mut output, b"GET /relay HTTP/1.1\r\nHost: a\r\n\r\n",
-        At(c, after_ms(host.mono_ns(c), 100)))
+    send_all(
+        mut output,
+        b"GET /relay HTTP/1.1\r\nHost: a\r\n\r\n",
+        At(c, after_ms(host.mono_ns(c), 100)),
+    )
     let until = At(c, after_ms(host.mono_ns(c), 4000))
     let Paused(accepted) = result.unwrap(channel.receive_until(h.report, until)) else {
         fail("missing upstream pause")
@@ -539,8 +664,10 @@ fn http_relay_backpressure(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     result.unwrap(task.join(take producer))
     let _ = task.cancel_join(take server)
     list.clear(mut body)
-    http1.response(following, mut head) == Complete && head.status == 200 && dechunk(following,
-        head.end, mut body) && body == b"next"
+    http1.response(following, mut head) == Complete
+        && head.status == 200
+        && dechunk(following, head.end, mut body)
+        && body == b"next"
 }
 
 // S12-F8: RFC 9110 §7.6.1 requires intermediaries to strip all hop-by-hop fields
@@ -557,15 +684,23 @@ fn http_relay_strips_proxy_auth_and_hop_by_hop(n: Net, c: Clock, tasks: Tasks) -
     if http1.response(wire, mut head) != Complete || head.status != 200 {
         return false
     }
-    let kept = one_value(wire, head, b"Content-Type", b"text/plain") && one_value(wire, head,
-        b"WWW-Authenticate", b"Bearer realm=\"api\"") && one_value(wire, head, b"X-Keep", b"yes") &&
-        one_value(wire, head, b"Via", b"1.1 relay") && one_value(wire, head, b"Transfer-Encoding",
-        b"chunked") && one_value(wire, head, b"Connection", b"close")
-    let stripped = absent(wire, head, b"Proxy-Authenticate") && absent(wire, head,
-        b"Proxy-Authorization") && absent(wire, head, b"Proxy-Connection") && absent(wire, head,
-        b"TE") && absent(wire, head, b"Trailer") && absent(wire, head, b"Upgrade") && absent(wire,
-        head, b"Keep-Alive") && absent(wire, head, b"X-Hop-A") && absent(wire, head, b"X-Hop-B") &&
-        absent(wire, head, b"X-Hop-C") && absent(wire, head, b"Content-Length")
+    let kept = one_value(wire, head, b"Content-Type", b"text/plain")
+        && one_value(wire, head, b"WWW-Authenticate", b"Bearer realm=\"api\"")
+        && one_value(wire, head, b"X-Keep", b"yes")
+        && one_value(wire, head, b"Via", b"1.1 relay")
+        && one_value(wire, head, b"Transfer-Encoding", b"chunked")
+        && one_value(wire, head, b"Connection", b"close")
+    let stripped = absent(wire, head, b"Proxy-Authenticate")
+        && absent(wire, head, b"Proxy-Authorization")
+        && absent(wire, head, b"Proxy-Connection")
+        && absent(wire, head, b"TE")
+        && absent(wire, head, b"Trailer")
+        && absent(wire, head, b"Upgrade")
+        && absent(wire, head, b"Keep-Alive")
+        && absent(wire, head, b"X-Hop-A")
+        && absent(wire, head, b"X-Hop-B")
+        && absent(wire, head, b"X-Hop-C")
+        && absent(wire, head, b"Content-Length")
     let mut body: Bytes = list.new()
     list.reserve(mut body, 16)
     let body_ok = dechunk(wire, head.end, mut body) && body == b"body"
@@ -628,8 +763,10 @@ fn http_relay_clean_fin(n: Net, c: Clock, tasks: Tasks) -> bool waits {
         finish(take h)
         let mut head = http1.head()
         let mut body: Bytes = list.with_capacity(2048)
-        if http1.response(wire, mut head) != Complete || head.status != 200 || !dechunk(wire,
-            head.end, mut body) || body != expected {
+        if http1.response(wire, mut head) != Complete
+            || head.status != 200
+            || !dechunk(wire, head.end, mut body)
+            || body != expected {
             return false
         }
     }
@@ -653,8 +790,12 @@ fn http_relay_fin_lease(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     finish(take h)
     let mut head = http1.head()
     let mut body: Bytes = list.with_capacity(1)
-    closed && elapsed >= 5000000000 && http1.response(wire, mut head) == Complete && head.status ==
-        200 && !dechunk(wire, head.end, mut body) && body == b"a"
+    closed
+        && elapsed >= 5000000000
+        && http1.response(wire, mut head) == Complete
+        && head.status == 200
+        && !dechunk(wire, head.end, mut body)
+        && body == b"a"
 }
 
 // Exercise both directions of close on host TCP with the same wire and time oracles.
@@ -665,8 +806,12 @@ fn http_relay_tcp_fin(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     http_relay_clean_fin(n, c, tasks) && http_relay_client_disconnect(n, c, tasks)
 }
 
-fn upload_route(req: http.Request, scratch: Region, mut b: http.Responder, s: Relay) -> Result[
-    http.Outcome, http.HandlerError] waits {
+fn upload_route(
+    req: http.Request,
+    scratch: Region,
+    mut b: http.Responder,
+    s: Relay,
+) -> Result[http.Outcome, http.HandlerError] waits {
     let end = http.handler_deadline(req)
     let ask = result.unwrap(http_client.relay_request(req, list.new()))
     let _ = result.unwrap(http_client.preflight("upstream.test", ask, true))
@@ -675,8 +820,13 @@ fn upload_route(req: http.Request, scratch: Region, mut b: http.Responder, s: Re
     if result.unwrap(http_client.await_continue(mut up, 5000000)) == FinalHead {
         return http.empty_reply(502, true)
     }
-    let mut final_response = match http.relay_upload(mut b, take up, s.tasks, list.with_capacity(
-        64), 8) {
+    let mut final_response = match http.relay_upload(
+        mut b,
+        take up,
+        s.tasks,
+        list.with_capacity(64),
+        8,
+    ) {
         Ok(take conn) => take conn,
         Error(Incoming(e)) => return http.empty_reply(e.status, true),
         Error(Reservation(_)) => return http.empty_reply(503, true),
@@ -685,8 +835,9 @@ fn upload_route(req: http.Request, scratch: Region, mut b: http.Responder, s: Re
     let code = http_client.status(http_client.head(final_response))
     if http.request_framing(req) == Chunked {
         let room = stream.Bounds(event_max: 64, producer_bytes: 4096, producer_steps: 1000000)
-        return Ok(
-            Stream(stream.spec_relay(req, code, room, list.new(), take final_response, s.idle_ms)?))
+        return Ok(Stream(
+            stream.spec_relay(req, code, room, list.new(), take final_response, s.idle_ms)?,
+        ))
     }
     let mut data: Bytes = list.with_capacity(8)
     while result.unwrap(http_client.read(mut final_response, mut data)) != 0 {}
@@ -709,8 +860,13 @@ type UploadBackend: send {
 // This peer accepts one socket, reads the decoded payload itself, and reports
 // request completion independently of the status and body observed by the client.
 fn upload_backend(take actor: UploadBackend) -> (Bytes, bool, bool) waits {
-    let UploadBackend(listener: take held, clock: c, flow, chunks, delivered: take delivered) =
-        take actor
+    let UploadBackend(
+        listener: take held,
+        clock: c,
+        flow,
+        chunks,
+        delivered: take delivered,
+    ) = take actor
     let early = flow != Entire
     let mut listener = take held
     let end = after_ms(host.mono_ns(c), 1000)
@@ -728,11 +884,13 @@ fn upload_backend(take actor: UploadBackend) -> (Bytes, bool, bool) waits {
         7u64
     }
     let framing = result.unwrap(http.framing(raw, view head, length))
-    assert(if chunks {
-        framing == Chunked
-    } else {
-        framing == ContentLength(length)
-    })
+    assert(
+        if chunks {
+            framing == Chunked
+        } else {
+            framing == ContentLength(length)
+        },
+    )
     let mut decoder = http.decoder(framing, head, length, 8192)
     if chunks || flow != Paused {
         result.unwrap(http.write_wire(mut output, b"HTTP/1.1 100 Continue\r\n\r\n", b"", c, end))
@@ -763,8 +921,9 @@ fn upload_backend(take actor: UploadBackend) -> (Bytes, bool, bool) waits {
                 } else {
                     8u64
                 }
-                assert(result.unwrap(host.recv_bounded(mut input, mut fragment, room, At(c, end))) >
-                    0)
+                assert(
+                    result.unwrap(host.recv_bounded(mut input, mut fragment, room, At(c, end))) > 0,
+                )
             },
         }
     }
@@ -819,12 +978,22 @@ fn upload_exchange(n: Net, c: Clock, tasks: Tasks, chunks: bool, flow: UploadCas
     let early = flow != Entire
     let (observed, delivered): (Sender[()], Receiver[()]) = channel.new(1)
     let (backend, address) = result.unwrap(host.listen(n, net.localhost(0), 2))
-    let peer = task.spawn(tasks, bytes 65536,
+    let peer = task.spawn(
+        tasks,
+        bytes 65536,
         UploadBackend(listener: take backend, clock: c, flow, chunks, delivered: take delivered),
-        upload_backend)
+        upload_backend,
+    )
     let (listener, proxy) = result.unwrap(host.listen(n, net.localhost(0), 2))
-    let state = Relay(tasks, net: n, clock: c, upstream: address, head_ms: 100, idle_ms: 1000,
-        length: None)
+    let state = Relay(
+        tasks,
+        net: n,
+        clock: c,
+        upstream: address,
+        head_ms: 100,
+        idle_ms: 1000,
+        length: None,
+    )
     let job = ProxyJob(listener: take listener, clock: c, tasks, cfg: relay_config(), state)
     let server = task.spawn(tasks, bytes 1048576, take job, serve_proxy)
     let end = after_ms(host.mono_ns(c), 500)
@@ -838,8 +1007,14 @@ fn upload_exchange(n: Net, c: Clock, tasks: Tasks, chunks: bool, flow: UploadCas
     } else {
         b"Content-Length: 7"
     }
-    result.unwrap(
-        http.write_wire(mut output, b"POST /upload HTTP/1.1\r\nHost: local\r\n", framing, c, end))
+    result
+        .unwrap(http.write_wire(
+        mut output,
+        b"POST /upload HTTP/1.1\r\nHost: local\r\n",
+        framing,
+        c,
+        end,
+    ))
     let end_head = if early {
         b"\r\n\r\n"
     } else {
@@ -858,11 +1033,17 @@ fn upload_exchange(n: Net, c: Clock, tasks: Tasks, chunks: bool, flow: UploadCas
     }
     result.unwrap(http.write_wire(mut output, first, b"", c, end))
     if !early {
-        result.unwrap(http.write_wire(mut output, if chunks {
-            b"4\r\ndefg\r\n0\r\n\r\n"
-        } else {
-            b"defg"
-        }, b"", c, end))
+        result.unwrap(http.write_wire(
+            mut output,
+            if chunks {
+                b"4\r\ndefg\r\n0\r\n\r\n"
+            } else {
+                b"defg"
+            },
+            b"",
+            c,
+            end,
+        ))
     }
     // The writer stays live and, in the early case, never supplies the remaining bytes.
     let mut wire: Bytes = list.with_capacity(512)
@@ -873,15 +1054,25 @@ fn upload_exchange(n: Net, c: Clock, tasks: Tasks, chunks: bool, flow: UploadCas
     let (seen, complete, once) = result.unwrap(task.join(take peer))
     let _ = task.cancel_join(take server)
     let mut head = http1.head()
-    if !once || complete == early || seen != (if early {
-        b"abc"
-    } else {
-        b"abcdefg"
-    }) || http1.response(wire, mut head) != Complete || head.status != (if early {
-        422
-    } else {
-        201
-    }) {
+    if !once
+        || complete == early
+        || seen
+            != (
+                if early {
+                    b"abc"
+                } else {
+                    b"abcdefg"
+                }
+            )
+        || http1.response(wire, mut head) != Complete
+        || head.status
+            != (
+                if early {
+                    422
+                } else {
+                    201
+                }
+            ) {
         return false
     }
     if early && !one_value(wire, head, b"Connection", b"close") {
@@ -896,8 +1087,8 @@ fn upload_exchange(n: Net, c: Clock, tasks: Tasks, chunks: bool, flow: UploadCas
     if one_value(wire, head, b"Transfer-Encoding", b"chunked") {
         dechunk(wire, head.end, mut decoded) && decoded == expected
     } else {
-        one_value(wire, head, b"Content-Length", b"4") && list.slice(wire, head.end, list.len(
-            wire)) == expected
+        one_value(wire, head, b"Content-Length", b"4")
+            && list.slice(wire, head.end, list.len(wire)) == expected
     }
 }
 
@@ -922,14 +1113,26 @@ fn http_relay_duplex_tcp(n: Net, c: Clock, tasks: Tasks) -> bool waits {
 
 // expect: run fixed_relay_commits_validated_length_and_settles(network) = true
 fn fixed_relay_commits_validated_length_and_settles(n: Net, c: Clock, tasks: Tasks) -> bool waits {
-    for (wire, supplied, expected, length_field, payload) in [(
-        b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ndata", 4u64, 200u16, b"4", b"data"), (
-        b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n", 0u64, 200u16, b"0", b""), (
-        b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nda", 4u64, 200u16, b"4", b"da"), (
-        b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ndata", 3u64, 502u16, b"0", b""), (
-        b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ndata", 5u64, 502u16, b"0", b""), (
-        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n", 0u64, 502u16, b"0",
-        b"")] {
+    for (
+        wire,
+        supplied,
+        expected,
+        length_field,
+        payload,
+    ) in [
+        (b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ndata", 4u64, 200u16, b"4", b"data"),
+        (b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n", 0u64, 200u16, b"0", b""),
+        (b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nda", 4u64, 200u16, b"4", b"da"),
+        (b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ndata", 3u64, 502u16, b"0", b""),
+        (b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ndata", 5u64, 502u16, b"0", b""),
+        (
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+            0u64,
+            502u16,
+            b"0",
+            b"",
+        ),
+    ] {
         let observes_close = expected == 502 || supplied == list.len(payload)
         let mut steps = send_steps(wire)
         if observes_close {
@@ -938,8 +1141,9 @@ fn fixed_relay_commits_validated_length_and_settles(n: Net, c: Clock, tasks: Tas
         let h = relay_harness(n, c, tasks, take steps, 1000, 1000, false, Some(supplied))
         let received = receive_after_fin(n, c, h.proxy, 1000)
         if observes_close {
-            let Ok(Closed(true)) = channel.receive_until(h.report,
-                At(c, after_ms(host.mono_ns(c), 1000))) else {
+            let Ok(
+                Closed(true),
+            ) = channel.receive_until(h.report, At(c, after_ms(host.mono_ns(c), 1000))) else {
                 fail("upstream connection retained")
             }
         }

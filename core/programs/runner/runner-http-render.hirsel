@@ -27,8 +27,12 @@ pub fn http_render_rows(batch: HttpRenderBatch, visit: scoped fn(HttpRenderRow))
             Some(span) => Some(list.slice(batch.rows, span.start, span.end)),
             None => None,
         }
-        visit(HttpRenderRow(slot: row.slot, table: row.table, key: list.slice(batch.rows,
-            row.key.start, row.key.end), value))
+        visit(HttpRenderRow(
+            slot: row.slot,
+            table: row.table,
+            key: list.slice(batch.rows, row.key.start, row.key.end),
+            value,
+        ))
     }
 }
 
@@ -57,8 +61,9 @@ fn http_route_renderer(routes: HttpRoutes, binding: u64) -> Option[View[HttpRend
     if binding <= list.len(routes.operations) {
         return None
     }
-    if let Some(renderer) = view routes.handlers[binding - list.len(routes.operations) -
-        1u64].renderer {
+    if let Some(
+        renderer,
+    ) = view routes.handlers[binding - list.len(routes.operations) - 1u64].renderer {
         return Some(renderer)
     }
     None
@@ -78,8 +83,14 @@ fn http_render_allowance(renderer: Option[HttpRenderer]) -> u64 {
     }
 }
 
-fn http_render_batch(selected: View[HttpRenderer], mut image: Bytes, at: u64, complete: bool,
-    take payload: Arc[Bytes], staged: u64) -> Result[HttpEventBody, std.json.TypedWriteError] {
+fn http_render_batch(
+    selected: View[HttpRenderer],
+    mut image: Bytes,
+    at: u64,
+    complete: bool,
+    take payload: Arc[Bytes],
+    staged: u64,
+) -> Result[HttpEventBody, std.json.TypedWriteError] {
     if complete {
         image = list.new()
     }
@@ -103,17 +114,25 @@ fn http_render_batch(selected: View[HttpRenderer], mut image: Bytes, at: u64, co
     } else {
         Some(list.slice(payload, cursor, list.len(payload)))
     }
-    let batch = HttpRenderBatch(version: at, complete, value, rows: list.slice(payload,
-        head.rows_at, cursor), events)
+    let batch = HttpRenderBatch(
+        version: at,
+        complete,
+        value,
+        rows: list.slice(payload, head.rows_at, cursor),
+        events,
+    )
     let ran = bound bytes available {
-        isolate(scoped fn() -> Result[HttpRendered, core.OutOfTime] {
-            bound steps selected.steps {
-                (selected.render)(batch, image)
-            }
-        })
+        isolate(
+            scoped fn() -> Result[HttpRendered, core.OutOfTime] {
+                bound steps selected.steps {
+                    (selected.render)(batch, image)
+                }
+            },
+        )
     }
-    let Ok(Ok(Ok(Ok(HttpRendered(image: take next_image, event: take event_bytes))))) =
-        take ran else {
+    let Ok(
+        Ok(Ok(Ok(HttpRendered(image: take next_image, event: take event_bytes)))),
+    ) = take ran else {
         return Error(LengthOverflow)
     }
     let length = list.len(event_bytes)
@@ -122,22 +141,29 @@ fn http_render_batch(selected: View[HttpRenderer], mut image: Bytes, at: u64, co
         return Error(LengthOverflow)
     }
     image = take next_image
-    let body: std.http.BodyWriter = fn(mut _out: Bytes, flush: scoped fn(Bytes) -> bool waits) ->
-        bool waits {
+    let body: std.http.BodyWriter = fn(
+        mut _out: Bytes,
+        flush: scoped fn(Bytes) -> bool waits,
+    ) -> bool waits {
         flush(event_bytes)
     }
     Ok(HttpEventBody(length, retained, body: take body))
 }
 
-fn http_render_terminal(routes: HttpRoutes, binding: u64,
-    take terminal: std.stream.MeasuredEvent) -> std.stream.MeasuredEvent {
+fn http_render_terminal(
+    routes: HttpRoutes,
+    binding: u64,
+    take terminal: std.stream.MeasuredEvent,
+) -> std.stream.MeasuredEvent {
     let Some(renderer) = http_route_renderer(routes, binding) else {
         return take terminal
     }
     let message = arc.share(renderer.withdraw)
     let length = list.len(message)
-    let body: std.http.BodyWriter = fn(mut _out: Bytes, flush: scoped fn(Bytes) -> bool waits) ->
-        bool waits {
+    let body: std.http.BodyWriter = fn(
+        mut _out: Bytes,
+        flush: scoped fn(Bytes) -> bool waits,
+    ) -> bool waits {
         flush(message)
     }
     std.stream.MeasuredEvent(length, body: take body, gate: None)

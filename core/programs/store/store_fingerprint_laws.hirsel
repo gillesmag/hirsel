@@ -10,8 +10,10 @@ fn fingerprint_bytes_keys(key: u64, value: Bytes) -> Result[List[u64], Capacity]
 fn fingerprint_list_case(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let list_codec: std.codec.Codec[List[u8]] = std.codec.of_list()
     let bulk_codec = std.codec.of_bytes()
-    let (Some(list_rev), Some(bulk_rev)) = (std.codec.revision(list_codec), std.codec.revision(
-        bulk_codec)) else {
+    let (
+        Some(list_rev),
+        Some(bulk_rev),
+    ) = (std.codec.revision(list_codec), std.codec.revision(bulk_codec)) else {
         fail("L103(a): both mechanisms must have revisions")
     }
     if list_rev == bulk_rev {
@@ -21,27 +23,47 @@ fn fingerprint_list_case(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[()
     let key = std.codec.key_u64()
     let mut initial = declare(db, Migrate)?
     let mut rows = declare_table(mut initial, "rows", key, list_codec)?
-    let initial_cover = covering(mut initial, mut rows, "cover", Many, code.describe(
-        fingerprint_bytes_keys), key, code.describe(fingerprint_bytes_payload), std.codec.of_u64())?
+    let initial_cover = covering(
+        mut initial,
+        mut rows,
+        "cover",
+        Many,
+        code.describe(fingerprint_bytes_keys),
+        key,
+        code.describe(fingerprint_bytes_payload),
+        std.codec.of_u64(),
+    )?
     let primary_table = finish(mut initial, take rows)?
     let _ = seal(mut db, take initial)?
-    let outcome = run(mut db, None, primary_table, fn(mut tx, target) -> Result[(), Error] {
-        put(mut tx, target, 5u64, b"abc")
-    })?
+    let outcome = run(
+        mut db,
+        None,
+        primary_table,
+        fn(mut tx, target) -> Result[(), Error] {
+            put(mut tx, target, 5u64, b"abc")
+        },
+    )?
     let Committed(write) = outcome else {
         return Error(MigrationFault)
     }
     durable(mut db, write.ticket)?
     close(take db)?
     let reopened_db = open_funded(tasks, d, c, r, journal_crash_options())?
-    let modes: Inline[Mode, 2] =[Open, Follower]
+    let modes: Inline[Mode, 2] = [Open, Follower]
     for mode in modes {
         let mut reopened = declare(reopened_db, Open)?
         reopened.mode = mode
         let mut current = declare_table(mut reopened, "rows", key, bulk_codec)?
-        let same = covering(mut reopened, mut current, "cover", Many, code.describe(
-            fingerprint_bytes_keys), key, code.describe(fingerprint_bytes_payload),
-            std.codec.of_u64())?
+        let same = covering(
+            mut reopened,
+            mut current,
+            "cover",
+            Many,
+            code.describe(fingerprint_bytes_keys),
+            key,
+            code.describe(fingerprint_bytes_payload),
+            std.codec.of_u64(),
+        )?
         if same.id != initial_cover.id {
             fail("L103(a): reopening must keep the index id")
         }
@@ -73,8 +95,12 @@ fn fingerprint_default_payload(key: u64, value: FingerprintDefault) -> Result[u6
 }
 
 // Keep the other four inputs unchanged when emulating the previous release.
-fn fingerprint_forge(mut plan: SchemaPlan, catalog_key: Bytes, offset: u64, part: Bytes) -> Result[
-    (), Error] {
+fn fingerprint_forge(
+    mut plan: SchemaPlan,
+    catalog_key: Bytes,
+    offset: u64,
+    part: Bytes,
+) -> Result[(), Error] {
     let mut record = catalog_entry_in(plan.schema.roots.catalog, catalog_key)?
     if list.len(record.revision) != 160 || list.len(part) != 32 {
         fail("L103: invalid fixture composite layout")
@@ -83,39 +109,72 @@ fn fingerprint_forge(mut plan: SchemaPlan, catalog_key: Bytes, offset: u64, part
         record.revision[offset + i] = part[i]
     }
     let encoded = encode_catalog(record)?
-    plan.schema.roots = failure_result_from_rep(catalog.catalog_insert(mut plan.schema.next_node,
-        pages.share_roots(plan.schema.roots), catalog_key, encoded))?
+    plan
+        .schema
+        .roots = failure_result_from_rep(catalog.catalog_insert(
+        mut plan.schema.next_node,
+        pages.share_roots(plan.schema.roots),
+        catalog_key,
+        encoded,
+    ))?
     plan.schema.changed = true
     Ok(())
 }
 
-fn fingerprint_old_writer(mut plan: SchemaPlan, primary_table: Table[u64, FingerprintDefault]) ->
-    Result[(), Error] {
+fn fingerprint_old_writer(
+    mut plan: SchemaPlan,
+    primary_table: Table[u64, FingerprintDefault],
+) -> Result[(), Error] {
     // Version 3 schema with one non-defaulted u64 field v, at the exact current
     // definition path. The current full schema stays available at number 1.
     let mut writer: Bytes = list.new()
-    assert(std.hex.decode(mut writer,
-        b"03010000001e00000073746f72652e73746f72652e46696e6765727072696e7444656661756c74000000000001000000000100000076061300000000"))
+    assert(std.hex.decode(
+        mut writer,
+        b"03010000001e00000073746f72652e73746f72652e46696e6765727072696e7444656661756c74000000000001000000000100000076061300000000",
+    ))
     let mut table_record = catalog_entry_in(plan.schema.roots.catalog, primary_table.catalog_key)?
     let mut current: Bytes = list.new()
     result.unwrap(std.codec.schema(primary_table.readers.codec, mut current))
     let mut schemas: List[catalog.ValueSchema] = list.new()
-    list.push(mut schemas, catalog.ValueSchema(number: 0, fingerprint: std.codec.fingerprint_of(
-        writer), schema: take writer))
-    list.push(mut schemas, catalog.ValueSchema(number: 1, fingerprint: std.codec.fingerprint_of(
-        current), schema: take current))
+    list.push(
+        mut schemas,
+        catalog.ValueSchema(
+            number: 0,
+            fingerprint: std.codec.fingerprint_of(writer),
+            schema: take writer,
+        ),
+    )
+    list.push(
+        mut schemas,
+        catalog.ValueSchema(
+            number: 1,
+            fingerprint: std.codec.fingerprint_of(current),
+            schema: take current,
+        ),
+    )
     table_record.schemas = take schemas
     table_record.next = 2
     let record = encode_catalog(table_record)?
-    plan.schema.roots = failure_result_from_rep(catalog.catalog_insert(mut plan.schema.next_node,
-        pages.share_roots(plan.schema.roots), primary_table.catalog_key, record))?
+    plan
+        .schema
+        .roots = failure_result_from_rep(catalog.catalog_insert(
+        mut plan.schema.next_node,
+        pages.share_roots(plan.schema.roots),
+        primary_table.catalog_key,
+        record,
+    ))?
     let mut key = failure_result_from_rep(catalog.prefix(primary_table.id))?
     list.put_word_be(mut key, 5u64)
     let mut row: Bytes = list.new()
     list.put_word_le(mut row, 0u16)
     list.put_word_le(mut row, 11u64)
-    let _ = failure_result_from_rep(pages.put_page_row(mut plan.schema.roots.collections, key, row,
-        plan.schema.next_node + 1, mut plan.schema.next_node))?
+    let _ = failure_result_from_rep(pages.put_page_row(
+        mut plan.schema.roots.collections,
+        key,
+        row,
+        plan.schema.next_node + 1,
+        mut plan.schema.next_node,
+    ))?
     Ok(())
 }
 
@@ -125,9 +184,11 @@ fn fingerprint_default_case(c: Clock) -> Result[(), Error] waits {
     let value: std.codec.Codec[FingerprintDefault] = std.codec.of()
     let payload = std.codec.of_u64()
     let mut digits: Bytes = list.new()
-    assert(std.hex.decode(mut digits,
-        b"3f7cff681e076365c11929bda1d160ce6393e534a572a1d38064b8241c042267"))
-    let mut want: Inline[u8, 32] =[0; 32]
+    assert(std.hex.decode(
+        mut digits,
+        b"3f7cff681e076365c11929bda1d160ce6393e534a572a1d38064b8241c042267",
+    ))
+    let mut want: Inline[u8, 32] = [0; 32]
     for i in 0u64 .. 32u64 {
         want[i] = digits[i]
     }
@@ -137,17 +198,24 @@ fn fingerprint_default_case(c: Clock) -> Result[(), Error] waits {
     let by = code.describe(fingerprint_default_keys)
     let project = code.describe(fingerprint_default_payload)
     let mut old: Bytes = list.new()
-    assert(std.hex.decode(mut old,
-        b"1115f68fa0d5c7eefa954ba7f2346f54556ef36f57a6b032b07e364cc7172879"))
+    assert(std.hex.decode(
+        mut old,
+        b"1115f68fa0d5c7eefa954ba7f2346f54556ef36f57a6b032b07e364cc7172879",
+    ))
     let mut initial = declare(db, Migrate)?
     initial.versioned = true
     let mut rows = declare_table(mut initial, "rows", key, value)?
     let prior_index = covering(mut initial, mut rows, "cover", Many, by, key, project, payload)?
     let primary_table = finish(mut initial, take rows)?
     let _ = seal(mut db, take initial)?
-    let outcome = run(mut db, None, primary_table, fn(mut tx, target) -> Result[(), Error] {
-        put(mut tx, target, 5u64, FingerprintDefault(v: 11, w: 7))
-    })?
+    let outcome = run(
+        mut db,
+        None,
+        primary_table,
+        fn(mut tx, target) -> Result[(), Error] {
+            put(mut tx, target, 5u64, FingerprintDefault(v: 11, w: 7))
+        },
+    )?
     let Committed(_) = outcome else {
         return Error(MigrationFault)
     }
@@ -156,7 +224,7 @@ fn fingerprint_default_case(c: Clock) -> Result[(), Error] waits {
     fingerprint_old_writer(mut prior, primary_table)?
     fingerprint_forge(mut prior, prior_index.catalog_key, 64, old)?
     let _ = publish_schema_plan(mut db, take prior)?
-    let modes: Inline[Mode, 2] =[Open, Follower]
+    let modes: Inline[Mode, 2] = [Open, Follower]
     for mode in modes {
         let mut reopened = declare(db, Open)?
         reopened.mode = mode
@@ -198,9 +266,11 @@ fn fingerprint_key_case(c: Clock) -> Result[(), Error] waits {
     let index_key = std.codec.key_string()
     let value = std.codec.of_u64()
     let mut digits: Bytes = list.new()
-    assert(std.hex.decode(mut digits,
-        b"2b2a718bbe0a1d5603f193dd95c26cb1401ae281920cdd347a7d59b92387e55c"))
-    let mut want: Inline[u8, 32] =[0; 32]
+    assert(std.hex.decode(
+        mut digits,
+        b"2b2a718bbe0a1d5603f193dd95c26cb1401ae281920cdd347a7d59b92387e55c",
+    ))
+    let mut want: Inline[u8, 32] = [0; 32]
     for i in 0u64 .. 32u64 {
         want[i] = digits[i]
     }
@@ -210,22 +280,25 @@ fn fingerprint_key_case(c: Clock) -> Result[(), Error] waits {
     let by = code.describe(fingerprint_string_keys)
     let project = code.describe(cover_sum)
     let mut old: Bytes = list.new()
-    assert(std.hex.decode(mut old,
-        b"227d393fde0e3b5ed7179ebe4b7191598bd8f2f56914b4c8d469e64628d33409"))
+    assert(std.hex.decode(
+        mut old,
+        b"227d393fde0e3b5ed7179ebe4b7191598bd8f2f56914b4c8d469e64628d33409",
+    ))
     let mut initial = declare(db, Migrate)?
     initial.versioned = true
     let mut rows = declare_table(mut initial, "rows", key, value)?
     let prior_index = covering(mut initial, mut rows, "cover", Many, by, index_key, project, value)?
     let primary_table = finish(mut initial, take rows)?
     let _ = seal(mut db, take initial)?
-    if !typed_put(mut db, primary_table, 1, 3) || !typed_put(mut db, primary_table, 2, 2) ||
-        !typed_put(mut db, primary_table, 3, 1) {
+    if !typed_put(mut db, primary_table, 1, 3)
+        || !typed_put(mut db, primary_table, 2, 2)
+        || !typed_put(mut db, primary_table, 3, 1) {
         return Error(MigrationFault)
     }
     let mut prior = schema_plan(db)
     fingerprint_forge(mut prior, prior_index.catalog_key, 96, old)?
     let _ = publish_schema_plan(mut db, take prior)?
-    let modes: Inline[Mode, 2] =[Open, Follower]
+    let modes: Inline[Mode, 2] = [Open, Follower]
     for mode in modes {
         let mut reopened = declare(db, Open)?
         reopened.mode = mode
@@ -247,17 +320,26 @@ fn fingerprint_key_case(c: Clock) -> Result[(), Error] waits {
     }
     let at = snapshot(db)
     let read_handle = reader(db, 0)?
-    let observed = look(read_handle, at, None, after, fn(tx, ix) -> Result[(), Error] {
-        let mut cursor = entries(tx, ix, Unbounded, Unbounded)?
-        let (Some((a, 3u64, 4u64)), Some((b, 2u64, 4u64)), Some((third, 1u64, 4u64))) = (next_entry(
-            mut cursor)?, next_entry(mut cursor)?, next_entry(mut cursor)?) else {
-            return Error(MigrationFault)
-        }
-        if a != "a" || b != "a\0" || third != "aa" || next_entry(mut cursor)? != None {
-            fail("L103(d): covering entries must follow the current string ordering")
-        }
-        Ok(())
-    })?
+    let observed = look(
+        read_handle,
+        at,
+        None,
+        after,
+        fn(tx, ix) -> Result[(), Error] {
+            let mut cursor = entries(tx, ix, Unbounded, Unbounded)?
+            let (
+                Some((a, 3u64, 4u64)),
+                Some((b, 2u64, 4u64)),
+                Some((third, 1u64, 4u64)),
+            ) = (next_entry(mut cursor)?, next_entry(mut cursor)?, next_entry(mut cursor)?) else {
+                return Error(MigrationFault)
+            }
+            if a != "a" || b != "a\0" || third != "aa" || next_entry(mut cursor)? != None {
+                fail("L103(d): covering entries must follow the current string ordering")
+            }
+            Ok(())
+        },
+    )?
     match take observed {
         Seen(Seen(value: Ok(()), ..)) => Ok(()),
         _ => Error(MigrationFault),

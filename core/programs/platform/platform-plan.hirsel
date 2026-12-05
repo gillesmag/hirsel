@@ -14,8 +14,14 @@ fn subject_of(h: Host, name: String) -> Result[operator.Precondition, Refused] w
         Some(v) => v,
         None => 0u64,
     }
-    let mut subject = operator.Precondition(name: string.from(name), generation: generation,
-        predecessor: None, assembly: list.new(), store_id: None, policy_digest: list.new())
+    let mut subject = operator.Precondition(
+        name: string.from(name),
+        generation: generation,
+        predecessor: None,
+        assembly: list.new(),
+        store_id: None,
+        policy_digest: list.new(),
+    )
     if let Some(g) = st(store.get(rd, snap, h.t.groups, name))? {
         subject.generation = g.incarnation
         subject.predecessor = Some(g.activation)
@@ -38,11 +44,23 @@ fn installed_policy(name: String, g: GroupRow) -> operator.Registration {
         Trusted => true,
         Untrusted => false
     }
-    operator.Registration(name: string.from(name), tenant: string.from(g.tenant),
-        workdir: string.from(g.workdir), trusted: trusted, listen: string.from(g.listen),
-        store: string.from(g.store), memory: g.memory, args: clone(g.args), record: clone(g.record),
-        fronts: clone(g.fronts), packages: clone(g.packages), classes: list.new(),
-        desired: clone(g.desired), assets: None, pitr_days: None)
+    operator.Registration(
+        name: string.from(name),
+        tenant: string.from(g.tenant),
+        workdir: string.from(g.workdir),
+        trusted: trusted,
+        listen: string.from(g.listen),
+        store: string.from(g.store),
+        memory: g.memory,
+        args: clone(g.args),
+        record: clone(g.record),
+        fronts: clone(g.fronts),
+        packages: clone(g.packages),
+        classes: list.new(),
+        desired: clone(g.desired),
+        assets: None,
+        pitr_days: None,
+    )
 }
 
 // Classes have their own approval. A Begin can replace the desired revision only
@@ -56,12 +74,23 @@ fn same_bindings(name: String, g: GroupRow, spec: operator.Registration) -> bool
 // A registration's group policy: its Place classes are the class table's facts, not the
 // group row's, so the policy digest leaves them out.
 fn group_policy(spec: operator.Registration) -> operator.Registration {
-    operator.Registration(name: string.from(spec.name), tenant: string.from(spec.tenant),
-        workdir: string.from(spec.workdir), trusted: spec.trusted, listen: string.from(spec.listen),
-        store: string.from(spec.store), memory: spec.memory, args: clone(spec.args),
-        record: clone(spec.record), fronts: resolve_fronts(spec.fronts),
-        packages: clone(spec.packages), classes: list.new(), desired: clone(spec.desired),
-        assets: None, pitr_days: spec.pitr_days)
+    operator.Registration(
+        name: string.from(spec.name),
+        tenant: string.from(spec.tenant),
+        workdir: string.from(spec.workdir),
+        trusted: spec.trusted,
+        listen: string.from(spec.listen),
+        store: string.from(spec.store),
+        memory: spec.memory,
+        args: clone(spec.args),
+        record: clone(spec.record),
+        fronts: resolve_fronts(spec.fronts),
+        packages: clone(spec.packages),
+        classes: list.new(),
+        desired: clone(spec.desired),
+        assets: None,
+        pitr_days: spec.pitr_days,
+    )
 }
 
 fn plan_bytes[T: codec](value: T) -> Bytes {
@@ -88,9 +117,14 @@ fn subject_still_current(h: Host, row: RequestRow) -> bool waits {
     match operator.decode_ask(row.begin) {
         Some(BeginAsk(_, expected, _, _, _, _, _)) => matches_subject(h, expected),
         Some(RegisterAsk(_, spec, _, _, _, _, _)) => {
-            let expected = operator.Precondition(name: string.from(spec.name),
-                generation: row.group.incarnation, predecessor: Some(0u64), assembly: list.new(),
-                store_id: None, policy_digest: digest_of(plan_bytes(group_policy(spec))))
+            let expected = operator.Precondition(
+                name: string.from(spec.name),
+                generation: row.group.incarnation,
+                predecessor: Some(0u64),
+                assembly: list.new(),
+                store_id: None,
+                policy_digest: digest_of(plan_bytes(group_policy(spec))),
+            )
             matches_subject(h, expected)
         },
         _ => false,
@@ -105,15 +139,40 @@ fn stops_at_plan(row: RequestRow) -> bool {
     }
 }
 
-fn deploy_plan(h: Host, d: Bytes, row: RequestRow, facts: operator.Decision) ->
-    operator.DeployPlan {
-    let (subject, create, desired): (operator.Precondition, Option[operator.Registration], Option[
-        Bytes]) = match option.unwrap(operator.decode_ask(row.begin)) {
+fn deploy_plan(
+    h: Host,
+    d: Bytes,
+    row: RequestRow,
+    facts: operator.Decision,
+) -> operator.DeployPlan {
+    let (
+        subject,
+        create,
+        desired,
+    ): (
+        operator.Precondition,
+        Option[operator.Registration],
+        Option[Bytes],
+    ) = match option.unwrap(operator.decode_ask(row.begin)) {
         RetireAsk(_, target, _) => (clone(target), None, None),
-        BeginAsk(_, target, _, _, _, spec, _) => (clone(target), None, Some(digest_of(
-            spec.desired))),
-        RegisterAsk(_, spec, _, _, _, target, _) => (clone(target), Some(clone(spec)), Some(
-            digest_of(spec.desired))),
+        BeginAsk(
+            _,
+            target,
+            _,
+            _,
+            _,
+            spec,
+            _,
+        ) => (clone(target), None, Some(digest_of(spec.desired))),
+        RegisterAsk(
+            _,
+            spec,
+            _,
+            _,
+            _,
+            target,
+            _,
+        ) => (clone(target), Some(clone(spec)), Some(digest_of(spec.desired))),
         _ => fail("invalid stored deploy intent"),
     }
     let catalog = store.identity(h.db)
@@ -125,15 +184,24 @@ fn deploy_plan(h: Host, d: Bytes, row: RequestRow, facts: operator.Decision) ->
         RecoveredInput(evidence) => Some(clone(evidence)),
         _ => None,
     }
-    operator.DeployPlan(domain: domain,
-        authority: operator.CatalogStore(hi: catalog.hi, lo: catalog.lo), request: clone(d),
-        intent_digest: digest_of(row.begin), desired_digest: take desired, subject: take subject,
+    operator.DeployPlan(
+        domain: domain,
+        authority: operator.CatalogStore(hi: catalog.hi, lo: catalog.lo),
+        request: clone(d),
+        intent_digest: digest_of(row.begin),
+        desired_digest: take desired,
+        subject: take subject,
         incarnation: if row.group.incarnation == 0u64 {
-        None
-    } else {
-        Some(row.group.incarnation)
-    }, create: take create, input_digest: digest_of(plan_bytes(row.input)), recovery: take recovery,
-        facts: clone(facts), entries: clone(row.entries))
+            None
+        } else {
+            Some(row.group.incarnation)
+        },
+        create: take create,
+        input_digest: digest_of(plan_bytes(row.input)),
+        recovery: take recovery,
+        facts: clone(facts),
+        entries: clone(row.entries),
+    )
 }
 
 fn plan_answer(h: Host, d: Bytes, row: RequestRow, facts: operator.Decision) -> operator.Answer {
@@ -154,8 +222,14 @@ fn expire_registering(mut h: Host, name: String, now: Now) waits {
     if !registering(h, name) {
         return
     }
-    let Ok(Some(other)) = store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db),
-        h.t.active, name) else {
+    let Ok(
+        Some(other),
+    ) = store.get(
+        result.unwrap(store.reader(h.db, 0u64)),
+        store.snapshot(h.db),
+        h.t.active,
+        name,
+    ) else {
         return
     }
     let Ok(Some(r)) = request_row(h, other) else {
@@ -165,15 +239,20 @@ fn expire_registering(mut h: Host, name: String, now: Now) waits {
         Open => (),
         _ => return,
     }
-    if option.is_some(admission_of(h, name, other)) || option.is_some(deploy_of(h, name, other)) ||
-        option.is_some(owner_of(h, other)) {
+    if option.is_some(admission_of(h, name, other))
+        || option.is_some(deploy_of(h, name, other))
+        || option.is_some(owner_of(h, other)) {
         return
     }
     if now.wall_ms < r.deadline_ms {
         return
     }
-    fail_request(mut h, other, InvalidClass,
-        "the admission deadline passed before its input arrived")
+    fail_request(
+        mut h,
+        other,
+        InvalidClass,
+        "the admission deadline passed before its input arrived",
+    )
 }
 
 // One Place class as a grant-diff line, in the preview's text (launch.md "The class line",
@@ -181,8 +260,12 @@ fn expire_registering(mut h: Host, name: String, now: Now) waits {
 // shows every fact of it. `tenant` is the Hub's tenant and `prefix` the host's store prefix of
 // its children. A template already assembled for a fixed class states its executor. Every
 // template of an open class is packed.
-fn class_line(c: operator.ClassLine, tenant: String, prefix: String, executor: Option[Executor]) ->
-    String {
+fn class_line(
+    c: operator.ClassLine,
+    tenant: String,
+    prefix: String,
+    executor: Option[Executor],
+) -> String {
     let mut holds = string.new()
     match c.template {
         FixedTemplate(line) => for b in line.bindings {
@@ -216,9 +299,12 @@ fn class_line(c: operator.ClassLine, tenant: String, prefix: String, executor: O
     }
     let mut withheld = string.new()
     for kind in kinds {
-        if list.any(held, fn(k: launcher.GrantKind) -> bool {
-            k == kind
-        }) {
+        if list.any(
+            held,
+            fn(k: launcher.GrantKind) -> bool {
+                k == kind
+            },
+        ) {
             continue
         }
         if withheld != "" {
@@ -311,11 +397,11 @@ fn open_grant_kind(k: operator.OpenKind) -> launcher.GrantKind {
 fn binding_text(b: launcher.Binding) -> String {
     let mut text = kind_name(b.kind)
     match b.kind {
-        Secret | Cred => {
+            Secret | Cred => {
             string.push(mut text, ":\(b.param)=")
             string.join(mut text, b.values, " ")
         },
-        Dir | Env | Exec | Foreign | Loader | Net => {
+            Dir | Env | Exec | Foreign | Loader | Net => {
             string.push(mut text, "=")
             string.join(mut text, b.values, ";")
         },
@@ -334,22 +420,33 @@ fn own_store_dir(b: launcher.Binding) -> bool {
 // same binding of the same parameter slot, with equal values and policy. The own Store
 // directory and Seed need no line binding.
 fn fixed_binding_approved(b: launcher.Binding, line: List[launcher.Binding]) -> bool {
-    own_store_dir(b) || b.kind == Seed || list.any(line, fn(approved: launcher.Binding) -> bool {
-        approved == b
-    })
+    own_store_dir(b)
+        || b.kind == Seed
+        || list.any(
+            line,
+            fn(approved: launcher.Binding) -> bool {
+                approved == b
+            },
+        )
 }
 
 // Whether a template's verified binding `b` is within an open class line: its kind is one the
 // line names. An open line pins no parameter or slot. The own Store directory needs no kind.
 fn open_binding_approved(b: launcher.Binding, kinds: List[operator.OpenKind]) -> bool {
-    own_store_dir(b) || list.any(kinds, fn(k: operator.OpenKind) -> bool {
-        open_grant_kind(k) == b.kind
-    })
+    own_store_dir(b)
+        || list.any(
+            kinds,
+            fn(k: operator.OpenKind) -> bool {
+                open_grant_kind(k) == b.kind
+            },
+        )
 }
 
 // The first template binding a class line does not approve.
-fn unapproved_binding(template: operator.ClassTemplate, bindings: List[launcher.Binding]) -> Option[
-    launcher.Binding] {
+fn unapproved_binding(
+    template: operator.ClassTemplate,
+    bindings: List[launcher.Binding],
+) -> Option[launcher.Binding] {
     for b in bindings {
         let approved = match template {
             FixedTemplate(line) => fixed_binding_approved(b, line.bindings),
@@ -390,15 +487,21 @@ fn authority_kinds() -> List[launcher.GrantKind] {
 }
 
 // The grant diff a registration's classes add to its empty authority, sorted.
-fn class_grants(classes: List[operator.ClassLine], tenant: String, prefix: String) ->
-    launcher.Grants {
+fn class_grants(
+    classes: List[operator.ClassLine],
+    tenant: String,
+    prefix: String,
+) -> launcher.Grants {
     let mut g = launcher.no_grants()
     for c in classes {
         list.push(mut g.added, class_line(c, tenant, prefix, None))
     }
-    list.sort(mut g.added, fn(a: String, b: String) -> Order {
-        order.compare(a, b)
-    })
+    list.sort(
+        mut g.added,
+        fn(a: String, b: String) -> Order {
+            order.compare(a, b)
+        },
+    )
     g
 }
 
@@ -438,27 +541,53 @@ fn class_refusal(classes: List[operator.ClassLine]) -> Option[String] {
 // The class row facts of an approved line. The Hub's store is the prefix of every child's
 // store, and `class_refusal` bounded `children` before anything was reserved.
 fn approved_line(c: operator.ClassLine, prefix: String) -> ClassLine {
-    ClassLine(template: clone(c.template), children: int.narrow(c.children), memory: c.memory,
-        retire: disposition_of(c.retire), prefix: string.from(prefix))
+    ClassLine(
+        template: clone(c.template),
+        children: int.narrow(c.children),
+        memory: c.memory,
+        retire: disposition_of(c.retire),
+        prefix: string.from(prefix),
+    )
 }
 
 // The approved class lines of Hub `hub` whose store is `prefix`, each with a secret drawn
 // for it at approval. A class that has a row keeps its own.
-fn approved_classes(h: Host, hub: String, prefix: String, lines: List[operator.ClassLine]) -> List[(
-    ClassId, ClassLine, Bytes)] {
+fn approved_classes(
+    h: Host,
+    hub: String,
+    prefix: String,
+    lines: List[operator.ClassLine],
+) -> List[(ClassId, ClassLine, Bytes)] {
     let mut out: List[(ClassId, ClassLine, Bytes)] = list.new()
     for c in lines {
-        list.push(mut out, (ClassId(hub: string.from(hub), param: string.from(c.param)),
-            approved_line(c, prefix), class_secret(h)))
+        list.push(
+            mut out,
+            (
+                ClassId(hub: string.from(hub), param: string.from(c.param)),
+                approved_line(c, prefix),
+                class_secret(h),
+            ),
+        )
     }
     out
 }
 
 // A new creation proposal records the observed absence. The name, listener and
 // quota are reserved only after the operator approves this stage.
-fn register(mut h: Host, conn: u64, principal: OperatorIdentity, ask: operator.Ask, d: Bytes,
-    spec: operator.Registration, requested: operator.Input, foreign: List[String], exec: List[
-    String], expected: operator.Precondition, now: Now, mut out: List[launcher.Request]) waits {
+fn register(
+    mut h: Host,
+    conn: u64,
+    principal: OperatorIdentity,
+    ask: operator.Ask,
+    d: Bytes,
+    spec: operator.Registration,
+    requested: operator.Input,
+    foreign: List[String],
+    exec: List[String],
+    expected: operator.Precondition,
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
     if list.len(d) != 16u64 {
         refuse(mut h, conn, ProtocolClass, "a request ID is 16 bytes")
         return
@@ -483,8 +612,9 @@ fn register(mut h: Host, conn: u64, principal: OperatorIdentity, ask: operator.A
         refuse(mut h, conn, kind, why)
         return
     }
-    let proposed_archive: Option[ArchiveIntent] = match archive_register_intent(h, d, spec,
-        requested) {
+    let proposed_archive: Option[
+        ArchiveIntent,
+    ] = match archive_register_intent(h, d, spec, requested) {
         Ok(take selection) => take selection,
         Error(class) => {
             refuse(mut h, conn, class, "the Fleet refused the reviewed archive selection")
@@ -492,44 +622,75 @@ fn register(mut h: Host, conn: u64, principal: OperatorIdentity, ask: operator.A
         },
     }
     expire_registering(mut h, spec.name, now)
-    if expected.name != spec.name || option.is_some(expected.predecessor) || !matches_subject(h,
-        expected) {
+    if expected.name != spec.name
+        || option.is_some(expected.predecessor)
+        || !matches_subject(h, expected) {
         refuse(mut h, conn, ConflictClass, "the expected absence changed")
         return
     }
     if let RecoveredInput(child) = requested {
         if let Some(location) = child.bucket {
-            if !string.starts_with(spec.store, "@/") || option.is_some(spec.record) || list.len(
-                spec.classes) != 0u64 || child.activation == 0u64 || option.is_none(
-                child.assembly) || location.prefix == "" {
-                refuse(mut h, conn, InvalidClass,
-                    "Bucket adoption requires a host profile, an activated child and a pinned assembly")
+            if !string.starts_with(spec.store, "@/")
+                || option.is_some(spec.record)
+                || list.len(spec.classes) != 0u64
+                || child.activation == 0u64
+                || option.is_none(child.assembly)
+                || location.prefix == "" {
+                refuse(
+                    mut h,
+                    conn,
+                    InvalidClass,
+                    "Bucket adoption requires a host profile, an activated child and a pinned assembly",
+                )
                 return
             }
             if option.is_some(fleet_bucket(h)) {
-                refuse(mut h, conn, DeniedClass,
-                    "use a signed Fleet seat for Bucket adoption on this host")
+                refuse(
+                    mut h,
+                    conn,
+                    DeniedClass,
+                    "use a signed Fleet seat for Bucket adoption on this host",
+                )
                 return
             }
         }
-        if child.directory != spec.store || (child.child.hi == child.parent.hi && child.child.lo ==
-            child.parent.lo) || !restore_listener_available(h, spec.listen) {
-            refuse(mut h, conn, ConflictClass,
-                "adoption requires a fresh child, its selected store, and a distinct listener")
+        if child.directory != spec.store
+            || (child.child.hi == child.parent.hi && child.child.lo == child.parent.lo)
+            || !restore_listener_available(h, spec.listen) {
+            refuse(
+                mut h,
+                conn,
+                ConflictClass,
+                "adoption requires a fresh child, its selected store, and a distinct listener",
+            )
             return
         }
     }
     if spec.name == "" || spec.tenant == "" || spec.listen == "" || spec.store == "" {
-        refuse(mut h, conn, InvalidClass,
-            "a registration names its group, tenant, listener and store")
+        refuse(
+            mut h,
+            conn,
+            InvalidClass,
+            "a registration names its group, tenant, listener and store",
+        )
         return
     }
     if let Some(why) = class_refusal(spec.classes) {
         refuse(mut h, conn, InvalidClass, why)
         return
     }
-    if let Some((class, why)) = admission_refusal(h, spec.name, registered_row(spec, 0u64), d,
-        requested, foreign, exec, false) {
+    if let Some(
+        (class, why),
+    ) = admission_refusal(
+        h,
+        spec.name,
+        registered_row(spec, 0u64),
+        d,
+        requested,
+        foreign,
+        exec,
+        false,
+    ) {
         refuse(mut h, conn, class, why)
         return
     }
@@ -537,22 +698,49 @@ fn register(mut h: Host, conn: u64, principal: OperatorIdentity, ask: operator.A
         refuse(mut h, conn, ConflictClass, "another group owns this store")
         return
     }
-    let facts = decision_of(requested, None, CreationStage,
-        class_grants(spec.classes, spec.tenant, spec.store), operator.no_triggers())
-    let proposal = RequestRow(principal: OperatorPrincipal(clone(principal)), begin: take canonical,
-        group: group_of(spec.name, 0u64), input: clone(requested),
-        attempt: launcher.Attempt(hi: 0u64, lo: 0u64), deadline_ms: 0u64, status: Held(take facts),
-        approved: launcher.no_grants(), admission_plan: None, prepared_plan: None, entries: None,
-        approved_entries: None, fates: None, shown: list.new(), gate: None, assets_staged: false)
+    let facts = decision_of(
+        requested,
+        None,
+        CreationStage,
+        class_grants(spec.classes, spec.tenant, spec.store),
+        operator.no_triggers(),
+    )
+    let proposal = RequestRow(
+        principal: OperatorPrincipal(clone(principal)),
+        begin: take canonical,
+        group: group_of(spec.name, 0u64),
+        input: clone(requested),
+        attempt: launcher.Attempt(hi: 0u64, lo: 0u64),
+        deadline_ms: 0u64,
+        status: Held(take facts),
+        approved: launcher.no_grants(),
+        admission_plan: None,
+        prepared_plan: None,
+        entries: None,
+        approved_entries: None,
+        fates: None,
+        shown: list.new(),
+        gate: None,
+        assets_staged: false,
+    )
     let saved = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(t), store.copy_env(d), store.copy_env(proposal),
-            store.copy_env(proposed_archive)), fn(mut tx, env) -> Result[(), Refused] {
-            if let Some(intent) = view env.3 {
-                st(store.put(mut tx, env.0.archive_proposals, env.1, intent))?
-            }
-            st(store.put(mut tx, env.0.requests, env.1, env.2))
-        })
+        store.run(
+            mut h.db,
+            None,
+            (
+                store.copy_env(t),
+                store.copy_env(d),
+                store.copy_env(proposal),
+                store.copy_env(proposed_archive),
+            ),
+            fn(mut tx, env) -> Result[(), Refused] {
+                if let Some(intent) = view env.3 {
+                    st(store.put(mut tx, env.0.archive_proposals, env.1, intent))?
+                }
+                st(store.put(mut tx, env.0.requests, env.1, env.2))
+            },
+        )
     }
     if let Error(e) = decided(mut h, take saved) {
         refuse(mut h, conn, class_of(e), refused_text(e))
@@ -564,17 +752,28 @@ fn register(mut h: Host, conn: u64, principal: OperatorIdentity, ask: operator.A
 
 // Creation consent consumes the observed absence in the same transaction that
 // reserves the name, incarnation, tenant quota and original request.
-fn create_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now: Now, mut out: List[
-    launcher.Request]) waits {
-    let Some(RegisterAsk(_, spec, requested, foreign, exec, expected, _)) = operator.decode_ask(
-        proposal.begin) else {
+fn create_approved(
+    mut h: Host,
+    conn: u64,
+    d: Bytes,
+    proposal: RequestRow,
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
+    let Some(
+        RegisterAsk(_, spec, requested, foreign, exec, expected, _),
+    ) = operator.decode_ask(proposal.begin) else {
         refuse(mut h, conn, ProtocolClass, "expected a creation proposal")
         return
     }
     if let RecoveredInput(child) = requested {
         if option.is_some(child.bucket) && option.is_some(fleet_bucket(h)) {
-            refuse(mut h, conn, DeniedClass,
-                "use a signed Fleet seat for Bucket adoption on this host")
+            refuse(
+                mut h,
+                conn,
+                DeniedClass,
+                "use a signed Fleet seat for Bucket adoption on this host",
+            )
             return
         }
         if !restore_listener_available(h, spec.listen) {
@@ -592,8 +791,9 @@ fn create_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now: 
         refuse(mut h, conn, InvalidClass, "host.operator.admission_ms exceeds the clock")
         return
     }
-    let requested_archive: Option[ArchiveIntent] = match archive_register_intent(h, d, spec,
-        requested) {
+    let requested_archive: Option[
+        ArchiveIntent,
+    ] = match archive_register_intent(h, d, spec, requested) {
         Ok(take selection) => take selection,
         Error(class) => {
             refuse(mut h, conn, class, "the Fleet refused the reviewed archive selection")
@@ -603,65 +803,104 @@ fn create_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now: 
     let classes = approved_classes(h, spec.name, spec.store, spec.classes)
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(d), store.copy_env(requested), deadline,
-            store.copy_env(spec), store.copy_env(canonical), store.copy_env(t), store.copy_env(
-            classes), store.copy_env(proposal.principal), store.copy_env(requested_archive)), fn(
-            mut tx, call_env) -> Result[(GroupRow, launcher.Attempt), Refused] {
-            if let Some(_) = st(store.fetch(tx, call_env.5.groups, call_env.3.name))? {
-                return Error(Exists)
-            }
-            let generation = match st(store.fetch(tx, call_env.5.name_generations,
-                call_env.3.name))? {
-                Some(n) => n,
-                None => 0u64,
-            }
-            let Some(RegisterAsk(_, _, _, _, _, target, _)) = operator.decode_ask(call_env.4) else {
-                return Error(Missing("creation intent"))
-            }
-            if generation != target.generation {
-                return Error(Exists)
-            }
-            check_front_registration(tx, call_env.5, call_env.3.name, call_env.3.listen,
-                call_env.3.fronts)?
-            let mut u = usage_of(tx, call_env.5, call_env.3.tenant)?
-            if let Some(q) = quota_of(tx, call_env.5, call_env.3.tenant)? {
-                if u.groups >= q.groups {
-                    return Error(Full(Groups(string.from(call_env.3.tenant), q.groups)))
+        store.run(
+            mut h.db,
+            None,
+            (
+                store.copy_env(d),
+                store.copy_env(requested),
+                deadline,
+                store.copy_env(spec),
+                store.copy_env(canonical),
+                store.copy_env(t),
+                store.copy_env(classes),
+                store.copy_env(proposal.principal),
+                store.copy_env(requested_archive),
+            ),
+            fn(mut tx, call_env) -> Result[(GroupRow, launcher.Attempt), Refused] {
+                if let Some(_) = st(store.fetch(tx, call_env.5.groups, call_env.3.name))? {
+                    return Error(Exists)
                 }
-            }
-            let mut meta = meta_of(tx, call_env.5)?
-            let g = registered_row(call_env.3, meta.next_incarnation)
-            if let Some(intent) = view call_env.8 {
-                let reviewed = st(store.fetch(tx, call_env.5.archive_proposals,
-                    call_env.0))? ?=> |_| Missing("reviewed archive proposal")
-                if intent.opening.binding.group_incarnation != g.incarnation || !same_archive_open(
-                    reviewed.opening, intent.opening) {
-                    return Error(Denied("archive selection changed before creation"))
+                let generation = match st(store.fetch(
+                    tx,
+                    call_env.5.name_generations,
+                    call_env.3.name,
+                ))? {
+                    Some(n) => n,
+                    None => 0u64,
                 }
-                st(store.put(mut tx, call_env.5.archive_intents, g.incarnation, intent))?
-                let _ = st(store.delete(mut tx, call_env.5.archive_proposals, call_env.0))?
-            }
-            meta.next_incarnation += 1u64
-            st(store.put(mut tx, call_env.5.meta, 0u64, meta))?
-            st(store.put(mut tx, call_env.5.name_generations, call_env.3.name, g.incarnation))?
-            st(store.put(mut tx, call_env.5.groups, call_env.3.name, g))?
-            // The approved class lines become the Hub's class rows in the commit that
-            // registers it (launch.md "The class line").
-            for (class, line, secret) in call_env.6 {
-                class_put(mut tx, call_env.5, class, line, secret, None)?
-            }
-            u.groups += 1u64
-            st(store.put(mut tx, call_env.5.usage, call_env.3.tenant, u))?
-            let a = fresh_attempt(mut tx, call_env.5)?
-            st(store.put(mut tx, call_env.5.requests, call_env.0, RequestRow(
-                principal: clone(call_env.7), begin: clone(call_env.4),
-                group: group_of(call_env.3.name, g.incarnation), input: clone(call_env.1),
-                attempt: a, deadline_ms: call_env.2, status: Open, approved: launcher.no_grants(),
-                admission_plan: None, prepared_plan: None, entries: None, approved_entries: None,
-                fates: None, shown: list.new(), gate: None, assets_staged: false)))?
-            st(store.put(mut tx, call_env.5.active, call_env.3.name, call_env.0))?
-            Ok((g, a))
-        })
+                let Some(
+                    RegisterAsk(_, _, _, _, _, target, _),
+                ) = operator.decode_ask(call_env.4) else {
+                    return Error(Missing("creation intent"))
+                }
+                if generation != target.generation {
+                    return Error(Exists)
+                }
+                check_front_registration(
+                    tx,
+                    call_env.5,
+                    call_env.3.name,
+                    call_env.3.listen,
+                    call_env.3.fronts,
+                )?
+                let mut u = usage_of(tx, call_env.5, call_env.3.tenant)?
+                if let Some(q) = quota_of(tx, call_env.5, call_env.3.tenant)? {
+                    if u.groups >= q.groups {
+                        return Error(Full(Groups(string.from(call_env.3.tenant), q.groups)))
+                    }
+                }
+                let mut meta = meta_of(tx, call_env.5)?
+                let g = registered_row(call_env.3, meta.next_incarnation)
+                if let Some(intent) = view call_env.8 {
+                    let reviewed = st(store.fetch(tx, call_env.5.archive_proposals, call_env.0))?
+                        ?=> |_| Missing("reviewed archive proposal")
+                    if intent.opening.binding.group_incarnation != g.incarnation
+                        || !same_archive_open(reviewed.opening, intent.opening) {
+                        return Error(Denied("archive selection changed before creation"))
+                    }
+                    st(store.put(mut tx, call_env.5.archive_intents, g.incarnation, intent))?
+                    let _ = st(store.delete(mut tx, call_env.5.archive_proposals, call_env.0))?
+                }
+                meta.next_incarnation += 1u64
+                st(store.put(mut tx, call_env.5.meta, 0u64, meta))?
+                st(store.put(mut tx, call_env.5.name_generations, call_env.3.name, g.incarnation))?
+                st(store.put(mut tx, call_env.5.groups, call_env.3.name, g))?
+                // The approved class lines become the Hub's class rows in the commit that
+                // registers it (launch.md "The class line").
+                for (class, line, secret) in call_env.6 {
+                    class_put(mut tx, call_env.5, class, line, secret, None)?
+                }
+                u.groups += 1u64
+                st(store.put(mut tx, call_env.5.usage, call_env.3.tenant, u))?
+                let a = fresh_attempt(mut tx, call_env.5)?
+                st(store.put(
+                    mut tx,
+                    call_env.5.requests,
+                    call_env.0,
+                    RequestRow(
+                        principal: clone(call_env.7),
+                        begin: clone(call_env.4),
+                        group: group_of(call_env.3.name, g.incarnation),
+                        input: clone(call_env.1),
+                        attempt: a,
+                        deadline_ms: call_env.2,
+                        status: Open,
+                        approved: launcher.no_grants(),
+                        admission_plan: None,
+                        prepared_plan: None,
+                        entries: None,
+                        approved_entries: None,
+                        fates: None,
+                        shown: list.new(),
+                        gate: None,
+                        assets_staged: false,
+                    ),
+                ))?
+                st(store.put(mut tx, call_env.5.active, call_env.3.name, call_env.0))?
+                Ok((g, a))
+            },
+        )
     }
     let (g, a) = match decided(mut h, take made) {
         Ok(pair) => pair,
@@ -673,15 +912,34 @@ fn create_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now: 
     }
     map.insert(mut h.owners, clone(d), conn)
     list.push(mut out, bind_request(spec.name, g))
-    open_input(mut h, spec.name, g, d, a, requested, false, foreign, exec, launcher.no_grants(),
-        deadline, now, mut out)
+    open_input(
+        mut h,
+        spec.name,
+        g,
+        d,
+        a,
+        requested,
+        false,
+        foreign,
+        exec,
+        launcher.no_grants(),
+        deadline,
+        now,
+        mut out,
+    )
 }
 
 // A class decision's approval (launch.md "The class line"): one commit records the
 // document's class lines, ends each class it drops and reopens the deploy with a fresh
 // attempt, whose admission then runs as any Begin's.
-fn classes_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now: Now, mut out: List[
-    launcher.Request]) waits {
+fn classes_approved(
+    mut h: Host,
+    conn: u64,
+    d: Bytes,
+    proposal: RequestRow,
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
     let Some(BeginAsk(_, _, _, _, _, spec, _)) = operator.decode_ask(proposal.begin) else {
         refuse(mut h, conn, ProtocolClass, "expected a deploy")
         return
@@ -719,39 +977,57 @@ fn classes_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now:
     let classes = approved_classes(h, name, g.store, spec.classes)
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(d), deadline, store.copy_env(t), store.copy_env(
-            classes), store.copy_env(name)), fn(mut tx, env) -> Result[(launcher.Attempt, bool),
-            Refused] {
-            let found = st(store.fetch(tx, env.2.requests, env.0))? ?=> |_| Missing("request")
-            if let Some(x) = st(store.fetch(tx, env.2.active, env.4))? {
-                if x != env.0 {
-                    return Error(Busy(0u64))
+        store.run(
+            mut h.db,
+            None,
+            (
+                store.copy_env(d),
+                deadline,
+                store.copy_env(t),
+                store.copy_env(classes),
+                store.copy_env(name),
+            ),
+            fn(mut tx, env) -> Result[(launcher.Attempt, bool), Refused] {
+                let found = st(store.fetch(tx, env.2.requests, env.0))? ?=> |_| Missing("request")
+                if let Some(x) = st(store.fetch(tx, env.2.active, env.4))? {
+                    if x != env.0 {
+                        return Error(Busy(0u64))
+                    }
                 }
-            }
-            let mut dropping = false
-            for (k, _) in hub_classes(tx, env.2, env.4)? {
-                if !list.any(env.3, fn(c: (ClassId, ClassLine, Bytes)) -> bool {
-                    c.0.param == k.param
-                }) {
-                    let _ = end_classes(mut tx, env.2, env.4, Some(string.from(k.param)), Dropped)?
-                    dropping = true
+                let mut dropping = false
+                for (k, _) in hub_classes(tx, env.2, env.4)? {
+                    if !list.any(
+                        env.3,
+                        fn(c: (ClassId, ClassLine, Bytes)) -> bool {
+                            c.0.param == k.param
+                        },
+                    ) {
+                        let _ = end_classes(
+                            mut tx,
+                            env.2,
+                            env.4,
+                            Some(string.from(k.param)),
+                            Dropped,
+                        )?
+                        dropping = true
+                    }
                 }
-            }
-            for (class, line, secret) in env.3 {
-                stage_class(mut tx, env.2, class, line, secret, env.0)?
-            }
-            let mut row = found
-            let a = fresh_attempt(mut tx, env.2)?
-            row.attempt = a
-            row.deadline_ms = env.1
-            row.status = if dropping {
-                DrainingClasses
-            } else {
-                Open
-            }
-            st(store.put(mut tx, env.2.requests, env.0, row))?
-            Ok((a, dropping))
-        })
+                for (class, line, secret) in env.3 {
+                    stage_class(mut tx, env.2, class, line, secret, env.0)?
+                }
+                let mut row = found
+                let a = fresh_attempt(mut tx, env.2)?
+                row.attempt = a
+                row.deadline_ms = env.1
+                row.status = if dropping {
+                    DrainingClasses
+                } else {
+                    Open
+                }
+                st(store.put(mut tx, env.2.requests, env.0, row))?
+                Ok((a, dropping))
+            },
+        )
     }
     let (a, dropping) = match decided(mut h, take made) {
         Ok(pair) => pair,
@@ -773,8 +1049,21 @@ fn classes_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now:
     if dropping {
         resume_class_drop(mut h, name, now, mut out)
     } else {
-        open_input(mut h, name, g, d, a, input, gate, foreign, exec, launcher.no_grants(), deadline,
-            now, mut out)
+        open_input(
+            mut h,
+            name,
+            g,
+            d,
+            a,
+            input,
+            gate,
+            foreign,
+            exec,
+            launcher.no_grants(),
+            deadline,
+            now,
+            mut out,
+        )
     }
 }
 
@@ -785,15 +1074,38 @@ fn registered_row(spec: operator.Registration, incarnation: u64) -> GroupRow {
     } else {
         Untrusted
     }
-    GroupRow(tenant: string.from(spec.tenant), workdir: string.from(spec.workdir), author: author,
-        listen: string.from(spec.listen), fronts: resolve_fronts(spec.fronts),
-        store: string.from(spec.store), memory: spec.memory, assembly: list.new(), activation: 0u64,
-        retained: list.new(), recovery: None, store_id: None, store_claim: None,
-        claim_attempt: list.new(), moved: list.new(), incarnation: incarnation, retiring: None,
-        args: clone(spec.args), capture_gen: None, record: clone(spec.record),
-        packages: clone(spec.packages), source: None, class: None, class_template: None,
-        class_root_limit: 0u64, class_binding: list.new(), open_binding: None,
-        desired: clone(spec.desired), recipe: list.new(), desired_digest: list.new())
+    GroupRow(
+        tenant: string.from(spec.tenant),
+        workdir: string.from(spec.workdir),
+        author: author,
+        listen: string.from(spec.listen),
+        fronts: resolve_fronts(spec.fronts),
+        store: string.from(spec.store),
+        memory: spec.memory,
+        assembly: list.new(),
+        activation: 0u64,
+        retained: list.new(),
+        recovery: None,
+        store_id: None,
+        store_claim: None,
+        claim_attempt: list.new(),
+        moved: list.new(),
+        incarnation: incarnation,
+        retiring: None,
+        args: clone(spec.args),
+        capture_gen: None,
+        record: clone(spec.record),
+        packages: clone(spec.packages),
+        source: None,
+        class: None,
+        class_template: None,
+        class_root_limit: 0u64,
+        class_binding: list.new(),
+        open_binding: None,
+        desired: clone(spec.desired),
+        recipe: list.new(),
+        desired_digest: list.new(),
+    )
 }
 
 // A drop records its approval before retiring any child. The Hub's own deploy
@@ -835,15 +1147,32 @@ fn resume_class_drop(mut h: Host, hub: String, now: Now, mut out: List[launcher.
     row.deadline_ms = deadline
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(t), store.copy_env(d), store.copy_env(row)), fn(
-            mut tx, env) -> Result[(), Refused] {
-            st(store.put(mut tx, env.0.requests, env.1, env.2))
-        })
+        store.run(
+            mut h.db,
+            None,
+            (store.copy_env(t), store.copy_env(d), store.copy_env(row)),
+            fn(mut tx, env) -> Result[(), Refused] {
+                st(store.put(mut tx, env.0.requests, env.1, env.2))
+            },
+        )
     }
     if let Ok(()) = decided(mut h, take made) {
         if option.is_some(owner_of(h, d)) {
-            open_input(mut h, hub, g, d, row.attempt, input, gate, foreign, exec,
-                launcher.no_grants(), deadline, now, mut out)
+            open_input(
+                mut h,
+                hub,
+                g,
+                d,
+                row.attempt,
+                input,
+                gate,
+                foreign,
+                exec,
+                launcher.no_grants(),
+                deadline,
+                now,
+                mut out,
+            )
         }
     }
 }
@@ -871,8 +1200,13 @@ fn resume_class_drops(mut h: Host, now: Now, mut out: List[launcher.Request]) wa
 // Records request d's terminal phase and ends it as the group's active request.
 // The same transaction deletes every blob of the request's group that neither the installed
 // manifest nor an unfinished request names (launch.md "Source by content").
-fn finish_request(mut tx: store.Tx, t: Tables, name: String, d: Bytes, p: operator.Phase) -> Result[
-    (), Refused] {
+fn finish_request(
+    mut tx: store.Tx,
+    t: Tables,
+    name: String,
+    d: Bytes,
+    p: operator.Phase,
+) -> Result[(), Refused] {
     let mut incarnation: Option[u64] = None
     if let Some(found) = st(store.fetch(tx, t.requests, d))? {
         let mut r = found
@@ -896,11 +1230,19 @@ fn finish_request(mut tx: store.Tx, t: Tables, name: String, d: Bytes, p: operat
 
 // Writes the group's deploy row; an Installed or Failed outcome is also its request's
 // terminal phase, in the same transaction.
-fn put_deploy(mut tx: store.Tx, t: Tables, name: String, row: DeployRow, class: operator.Class) ->
-    Result[(), Refused] {
+fn put_deploy(
+    mut tx: store.Tx,
+    t: Tables,
+    name: String,
+    row: DeployRow,
+    class: operator.Class,
+) -> Result[(), Refused] {
     let done: Option[operator.Phase] = match row.outcome {
-        Installed => Some(
-            InstalledPhase(row.activation, clone(row.assembly), report_of(row, MeasurementLost))),
+        Installed => Some(InstalledPhase(
+            row.activation,
+            clone(row.assembly),
+            report_of(row, MeasurementLost),
+        )),
         Failed(why) => {
             if let Some(due) = row.cold_due {
                 let _ = mark_clean(mut tx, t, name, row.old, due)?

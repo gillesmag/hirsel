@@ -5,9 +5,15 @@ fn require(p: bool, message: String) {
 }
 
 fn terms(id: u64, leg: u32, side: reservation.Side, amount: u64) -> reservation.Terms {
-    reservation.Terms(id: reservation.ReservationId(coordinator: b"tenant/checkout", order_id: id,
-        leg: leg), participant: b"merchant", resource_key: b"cash", unit: b"USD", side: side,
-        amount: amount, expires_at: 10)
+    reservation.Terms(
+        id: reservation.ReservationId(coordinator: b"tenant/checkout", order_id: id, leg: leg),
+        participant: b"merchant",
+        resource_key: b"cash",
+        unit: b"USD",
+        side: side,
+        amount: amount,
+        expires_at: 10,
+    )
 }
 
 type Participant {
@@ -15,8 +21,12 @@ type Participant {
     row: Option[reservation.Row]
 }
 
-fn apply(mut p: Participant, t: reservation.Terms, phase: reservation.Phase, now: u64) -> Result[
-    reservation.Receipt, reservation.Error] {
+fn apply(
+    mut p: Participant,
+    t: reservation.Terms,
+    phase: reservation.Phase,
+    now: u64,
+) -> Result[reservation.Receipt, reservation.Error] {
     match reservation.transition(p.account, p.row, t, phase, now)? {
         Apply(account, row, reply) => {
             p.account = clone(account)
@@ -49,8 +59,16 @@ fn balance(p: Participant, t: reservation.Terms, opening: u64, limit: u64) {
             }
         }
     }
-    require(p.account == reservation.Account(available: cash - debit, pending_debits: debit,
-        pending_credits: credit, limit: limit), "account vs postings")
+    require(
+        p.account
+            == reservation.Account(
+                available: cash - debit,
+                pending_debits: debit,
+                pending_credits: credit,
+                limit: limit,
+            ),
+        "account vs postings",
+    )
 }
 
 fn command_phase(n: u64) -> reservation.Phase {
@@ -67,8 +85,12 @@ fn command_phase(n: u64) -> reservation.Phase {
     }
 }
 
-fn expected_outcome(p: Participant, t: reservation.Terms, command: reservation.Phase, now: u64) ->
-    Result[reservation.Outcome, reservation.Error] {
+fn expected_outcome(
+    p: Participant,
+    t: reservation.Terms,
+    command: reservation.Phase,
+    now: u64,
+) -> Result[reservation.Outcome, reservation.Error] {
     if let Some(row) = p.row {
         if command == (Reserve : reservation.Phase) {
             if let Some(saved) = row.reserve_receipt {
@@ -100,8 +122,12 @@ fn expected_outcome(p: Participant, t: reservation.Terms, command: reservation.P
             if t.side == (Debit : reservation.Side) && p.account.available < t.amount {
                 return Ok(Declined(Insufficient))
             }
-            if t.side == (Credit : reservation.Side) && t.amount > p.account.limit -
-                p.account.available - p.account.pending_debits - p.account.pending_credits {
+            if t.side == (Credit : reservation.Side)
+                && t.amount
+                    > p.account.limit -
+                        p.account.available -
+                        p.account.pending_debits -
+                        p.account.pending_credits {
                 return Ok(Declined(Capacity))
             }
             Ok(Held)
@@ -111,8 +137,13 @@ fn expected_outcome(p: Participant, t: reservation.Terms, command: reservation.P
     }
 }
 
-fn participant_edges(mut seen: Map[Option[reservation.Row], bool], p: Participant,
-    t: reservation.Terms, opening: u64, limit: u64) {
+fn participant_edges(
+    mut seen: Map[Option[reservation.Row], bool],
+    p: Participant,
+    t: reservation.Terms,
+    opening: u64,
+    limit: u64,
+) {
     if map.get(seen, p.row) != None {
         return
     }
@@ -128,13 +159,22 @@ fn participant_edges(mut seen: Map[Option[reservation.Row], bool], p: Participan
                 let Ok(receipt) = view got else {
                     fail("legitimate phase refused")
                 }
-                require(receipt.outcome == wanted && receipt.phase == command && receipt.terms == t,
-                    "business outcome")
-                require(reservation.transition(next.account, next.row, t, command, 20) == Ok(Replay(
-                    clone(receipt))), "duplicate phase changed outcome")
+                require(
+                    receipt.outcome == wanted && receipt.phase == command && receipt.terms == t,
+                    "business outcome",
+                )
+                require(
+                    reservation.transition(next.account, next.row, t, command, 20)
+                        == Ok(Replay(clone(receipt))),
+                    "duplicate phase changed outcome",
+                )
             },
-            Error(reason) => require(got == Error(reason) && p.row == next.row && p.account ==
-                next.account, "invalid phase edited state"),
+            Error(
+                reason,
+            ) => require(
+                got == Error(reason) && p.row == next.row && p.account == next.account,
+                "invalid phase edited state",
+            ),
         }
         if let Some(row) = p.row {
             let Some(current) = view next.row else {
@@ -153,8 +193,21 @@ fn participant_edges(mut seen: Map[Option[reservation.Row], bool], p: Participan
 
 fn matrix(t: reservation.Terms, opening: u64, limit: u64) {
     let mut seen: Map[Option[reservation.Row], bool] = map.new()
-    participant_edges(mut seen, Participant(account: reservation.Account(available: opening,
-        pending_debits: 0, pending_credits: 0, limit: limit), row: None), t, opening, limit)
+    participant_edges(
+        mut seen,
+        Participant(
+            account: reservation.Account(
+                available: opening,
+                pending_debits: 0,
+                pending_credits: 0,
+                limit: limit,
+            ),
+            row: None,
+        ),
+        t,
+        opening,
+        limit,
+    )
 }
 
 /// bug: A duplicate or opposite settlement posts twice, or credit consumes refund headroom.
@@ -168,33 +221,69 @@ fn participant_phases() -> Result[(), ()] {
     matrix(debit, 0, 4)
     matrix(credit, 4, 4)
     let max = 18446744073709551615u64
-    let mut p = Participant(account: reservation.Account(available: max, pending_debits: 0,
-        pending_credits: 0, limit: max), row: None)
+    let mut p = Participant(
+        account: reservation.Account(
+            available: max,
+            pending_debits: 0,
+            pending_credits: 0,
+            limit: max,
+        ),
+        row: None,
+    )
     let held = result.unwrap(apply(mut p, terms(1, 0, Debit, max), Reserve, 1))
     let mut other = Participant(account: clone(p.account), row: None)
-    require(result.unwrap(apply(mut other, credit, Reserve, 1)).outcome == (Declined(
-        Capacity) : reservation.Outcome), "refund room promised twice")
-    require(result.unwrap(apply(mut p, held.terms, Void(Deadline), 15)).outcome == (Released(
-        Deadline) : reservation.Outcome) && p.account.available == max, "maximum refund")
-    require(reservation.transition(p.account, p.row, terms(1, 0, Debit, 1), Reserve, 1) == Error(
-        Conflict), "changed amount")
+    require(
+        result.unwrap(apply(mut other, credit, Reserve, 1)).outcome
+            == (Declined(Capacity) : reservation.Outcome),
+        "refund room promised twice",
+    )
+    require(
+        result.unwrap(apply(mut p, held.terms, Void(Deadline), 15)).outcome
+            == (Released(Deadline) : reservation.Outcome)
+            && p.account.available == max,
+        "maximum refund",
+    )
+    require(
+        reservation.transition(p.account, p.row, terms(1, 0, Debit, 1), Reserve, 1)
+            == Error(Conflict),
+        "changed amount",
+    )
     let mut foreign: reservation.Terms = clone(held.terms)
     foreign.id.coordinator = b"foreign"
-    require(reservation.transition(p.account, p.row, foreign, Reserve, 1) == Error(Conflict),
-        "foreign coordinator")
-    require(reservation.transition(p.account, None, terms(1, 0, Debit, 0), Reserve, 1) == Error(
-        InvalidTerms), "zero amount")
-    let malformed = reservation.Account(available: max, pending_debits: 1, pending_credits: 0,
-        limit: max)
-    require(reservation.transition(malformed, None, debit, Reserve, 1) == Error(InvalidAccount),
-        "overflowed account")
-    let mut late = Participant(account: reservation.Account(available: 2, pending_debits: 0,
-        pending_credits: 0, limit: 4), row: None)
-    require(result.unwrap(apply(mut late, debit, Reserve, 10)).outcome == (Declined(
-        TooLate) : reservation.Outcome), "deadline equality")
+    require(
+        reservation.transition(p.account, p.row, foreign, Reserve, 1) == Error(Conflict),
+        "foreign coordinator",
+    )
+    require(
+        reservation.transition(p.account, None, terms(1, 0, Debit, 0), Reserve, 1)
+            == Error(InvalidTerms),
+        "zero amount",
+    )
+    let malformed = reservation.Account(
+        available: max,
+        pending_debits: 1,
+        pending_credits: 0,
+        limit: max,
+    )
+    require(
+        reservation.transition(malformed, None, debit, Reserve, 1) == Error(InvalidAccount),
+        "overflowed account",
+    )
+    let mut late = Participant(
+        account: reservation.Account(available: 2, pending_debits: 0, pending_credits: 0, limit: 4),
+        row: None,
+    )
+    require(
+        result.unwrap(apply(mut late, debit, Reserve, 10)).outcome
+            == (Declined(TooLate) : reservation.Outcome),
+        "deadline equality",
+    )
     late.account.available = 3
-    require(result.unwrap(apply(mut late, debit, Reserve, 0)).outcome == (Declined(
-        TooLate) : reservation.Outcome), "cached decline after deposit")
+    require(
+        result.unwrap(apply(mut late, debit, Reserve, 0)).outcome
+            == (Declined(TooLate) : reservation.Outcome),
+        "cached decline after deposit",
+    )
     Ok(())
 }
 
@@ -203,8 +292,12 @@ type Requester {
     row: Option[quota.Row]
 }
 
-fn charge(mut q: Requester, t: reservation.Terms, command: quota.Command, now: u64) -> Result[
-    quota.Reply, reservation.Error] {
+fn charge(
+    mut q: Requester,
+    t: reservation.Terms,
+    command: quota.Command,
+    now: u64,
+) -> Result[quota.Reply, reservation.Error] {
     match quota.transition(q.pool, q.row, t, command, now)? {
         Apply(pool, row, reply) => {
             q.pool = clone(pool)
@@ -236,22 +329,27 @@ fn quota_edges(mut seen: Map[Option[quota.Row], bool], prior: Requester, t: rese
         let mut prepared = false
         if let Some(row) = q.row {
             prepared = row.participant.state == (Prepared : reservation.State)
-            active = row.participant.state == (Committed : reservation.State) && row.released ==
-                None
+            active = row.participant.state == (Committed : reservation.State)
+                && row.released == None
         }
-        let expected_pool = quota.Pool(free: if active || prepared {
-            0
-        } else {
-            1
-        }, held: if prepared {
-            1
-        } else {
-            0
-        }, active: if active {
-            1
-        } else {
-            0
-        }, capacity: 1)
+        let expected_pool = quota.Pool(
+            free: if active || prepared {
+                0
+            } else {
+                1
+            },
+            held: if prepared {
+                1
+            } else {
+                0
+            },
+            active: if active {
+                1
+            } else {
+                0
+            },
+            capacity: 1,
+        )
         require(q.pool == expected_pool, "quota conservation")
         if let Completed = command {
             let can_release = if let Some(row) = prior.row {
@@ -260,18 +358,27 @@ fn quota_edges(mut seen: Map[Option[quota.Row], bool], prior: Requester, t: rese
                 false
             }
             if can_release {
-                require(charged == Ok(Completion(quota.ReleaseReceipt(terms: clone(t)))) &&
-                    q.pool.free == 1, "verified completion failed")
+                require(
+                    charged == Ok(Completion(quota.ReleaseReceipt(terms: clone(t))))
+                        && q.pool.free == 1,
+                    "verified completion failed",
+                )
             } else {
                 require(charged == Error(NotPrepared), "early completion")
             }
         } else {
-            let prior_participant = Participant(account: reservation.Account(
-                available: prior.pool.free, pending_debits: prior.pool.held, pending_credits: 0,
-                limit: 1), row: match prior.row {
-                Some(row) => Some(clone(row.participant)),
-                None => None
-            })
+            let prior_participant = Participant(
+                account: reservation.Account(
+                    available: prior.pool.free,
+                    pending_debits: prior.pool.held,
+                    pending_credits: 0,
+                    limit: 1,
+                ),
+                row: match prior.row {
+                    Some(row) => Some(clone(row.participant)),
+                    None => None
+                },
+            )
             let p = command_phase(index)
             match expected_outcome(prior_participant, t, p, 1) {
                 Error(reason) => require(charged == Error(reason), "wrong quota refusal"),
@@ -279,25 +386,33 @@ fn quota_edges(mut seen: Map[Option[quota.Row], bool], prior: Requester, t: rese
                     let Ok(Participant(receipt)) = view charged else {
                         fail("missing quota phase receipt")
                     }
-                    require(receipt.outcome == wanted && receipt.phase == p && receipt.terms == t,
-                        "quota phase receipt")
+                    require(
+                        receipt.outcome == wanted && receipt.phase == p && receipt.terms == t,
+                        "quota phase receipt",
+                    )
                 },
             }
         }
         if let Ok(reply) = charged {
-            require(quota.transition(q.pool, q.row, t, command, 15) == Ok(Replay(clone(reply))),
-                "lost quota reply")
+            require(
+                quota.transition(q.pool, q.row, t, command, 15) == Ok(Replay(clone(reply))),
+                "lost quota reply",
+            )
         }
         if expected_pool.free == 0 {
-            require(quota.resize(q.pool, 0) == Error(InvalidAccount),
-                "capacity reduced below charge")
+            require(
+                quota.resize(q.pool, 0) == Error(InvalidAccount),
+                "capacity reduced below charge",
+            )
             let mut rival = Requester(pool: clone(q.pool), row: None)
             let reply = result.unwrap(charge(mut rival, terms(2, 0, Debit, 1), Phase(Reserve), 1))
             let Participant(receipt) = reply else {
                 fail("rival release receipt")
             }
-            require(receipt.outcome == (Declined(Insufficient) : reservation.Outcome),
-                "oversubscribed last unit")
+            require(
+                receipt.outcome == (Declined(Insufficient) : reservation.Outcome),
+                "oversubscribed last unit",
+            )
         }
         quota_edges(mut seen, q, t)
     }
@@ -308,8 +423,11 @@ fn quota_edges(mut seen: Map[Option[quota.Row], bool], prior: Requester, t: rese
 @test
 fn quota_phases() -> Result[(), ()] {
     let mut seen: Map[Option[quota.Row], bool] = map.new()
-    quota_edges(mut seen, Requester(pool: quota.Pool(free: 1, held: 0, active: 0, capacity: 1),
-        row: None), terms(1, 0, Debit, 1))
+    quota_edges(
+        mut seen,
+        Requester(pool: quota.Pool(free: 1, held: 0, active: 0, capacity: 1), row: None),
+        terms(1, 0, Debit, 1),
+    )
     Ok(())
 }
 
@@ -325,39 +443,60 @@ fn split() -> order.Plan {
         }
         list.push(mut legs, take credit)
     }
-    order.Plan(coordinator: b"tenant/checkout", order_id: 1, request_id: b"client", expires_at: 10,
-        legs: take legs)
+    order.Plan(
+        coordinator: b"tenant/checkout",
+        order_id: 1,
+        request_id: b"client",
+        expires_at: 10,
+        legs: take legs,
+    )
 }
 
 fn routes(plan: order.Plan) -> List[order.Route] {
     let mut allowed: List[order.Route] = list.new()
     for t in plan.legs {
-        list.push(mut allowed, order.Route(participant: clone(t.participant), resource_key: clone(
-            t.resource_key), unit: clone(t.unit)))
+        list.push(
+            mut allowed,
+            order.Route(
+                participant: clone(t.participant),
+                resource_key: clone(t.resource_key),
+                unit: clone(t.unit),
+            ),
+        )
     }
     take allowed
 }
 
 fn validate_plan(plan: order.Plan, allowed: List[order.Route]) {
     let original = result.unwrap(order.admit(None, plan, allowed, 3, 0))
-    require(order.admit(Some(clone(original)), plan, allowed, 0, 12) == Ok(clone(original)),
-        "duplicate admission changed")
+    require(
+        order.admit(Some(clone(original)), plan, allowed, 0, 12) == Ok(clone(original)),
+        "duplicate admission changed",
+    )
     let mut changed: order.Plan = clone(plan)
     changed.legs[1].unit = b"EUR"
-    require(order.admit(None, changed, routes(changed), 3, 0) == Error(InvalidPlan),
-        "cross-unit imbalance")
-    require(order.admit(Some(clone(original)), changed, allowed, 3, 0) == Error(Conflict),
-        "changed request replayed")
+    require(
+        order.admit(None, changed, routes(changed), 3, 0) == Error(InvalidPlan),
+        "cross-unit imbalance",
+    )
+    require(
+        order.admit(Some(clone(original)), changed, allowed, 3, 0) == Error(Conflict),
+        "changed request replayed",
+    )
     changed = clone(plan)
     changed.legs[2].id.leg = 1
     require(order.admit(None, changed, allowed, 3, 0) == Error(InvalidPlan), "duplicate leg")
     require(order.admit(None, plan, allowed, 2, 0) == Error(InvalidPlan), "plan limit")
-    require(order.admit(None, plan, list.new(), 3, 0) == Error(ForeignResource),
-        "route outside admission")
+    require(
+        order.admit(None, plan, list.new(), 3, 0) == Error(ForeignResource),
+        "route outside admission",
+    )
     changed = clone(plan)
     changed.legs[1].amount = 18446744073709551615u64
-    require(order.admit(None, changed, allowed, 3, 0) == Error(Overflow),
-        "unrepresentable unit total")
+    require(
+        order.admit(None, changed, allowed, 3, 0) == Error(Overflow),
+        "unrepresentable unit total",
+    )
 }
 
 // Intern each writer's durable image separately. A packet can be eligible at
@@ -443,13 +582,22 @@ fn merchant_id(mut g: Graph, leg: u64, take writer: Merchant) -> u64 {
     let mut p = Participant(account: clone(writer.account), row: clone(writer.row))
     require(p.account.pending_debits >= rival_held, "lost rival hold")
     p.account.pending_debits -= rival_held
-    balance(p, t, if leg == 0 {
-        2 - rival_held
-    } else {
-        0
-    }, 2)
-    let mut money = Money(spendable: writer.account.available, held: rival_held, remitted: 0,
-        received: 0)
+    balance(
+        p,
+        t,
+        if leg == 0 {
+            2 - rival_held
+        } else {
+            0
+        },
+        2,
+    )
+    let mut money = Money(
+        spendable: writer.account.available,
+        held: rival_held,
+        remitted: 0,
+        received: 0,
+    )
     let (reserve, terminal) = if let Some(row) = writer.row {
         if row.state == (Prepared : reservation.State) && leg == 0 {
             money.held += t.amount
@@ -471,8 +619,14 @@ fn merchant_id(mut g: Graph, leg: u64, take writer: Merchant) -> u64 {
     id
 }
 
-fn apply_at(mut g: Graph, id: u64, leg: u64, phase: reservation.Phase, now: u64, rival: bool) ->
-    u64 {
+fn apply_at(
+    mut g: Graph,
+    id: u64,
+    leg: u64,
+    phase: reservation.Phase,
+    now: u64,
+    rival: bool,
+) -> u64 {
     let key = (id, leg, phase, now, rival)
     if let Some(next) = map.get(g.commands, key) {
         return next
@@ -537,18 +691,24 @@ fn checkout_id(mut g: Graph, take writer: order.Order) -> u64 {
                 open && (i == 0 || writer.progress[0].terminal_receipt != None)
             },
         }
-        require(wanted == ((mask & (1u8 << (int.narrow(i) : u8))) != 0),
-            "missing or premature obligation")
+        require(
+            wanted == ((mask & (1u8 << (int.narrow(i) : u8))) != 0),
+            "missing or premature obligation",
+        )
     }
     let done = order.complete(writer)
     require(done == (remaining == 0) && (mask == 0) == done, "pending work stranded")
-    require(order.admit(Some(clone(writer)), writer.plan, list.new(), 0, 11) == Ok(clone(writer)),
-        "client repeat")
+    require(
+        order.admit(Some(clone(writer)), writer.plan, list.new(), 0, 11) == Ok(clone(writer)),
+        "client repeat",
+    )
     let id = list.len(g.checkouts)
     map.insert(mut g.checkout_ids, clone(writer), id)
     let decision = writer.decision
-    list.push(mut g.checkouts, CheckoutNode(writer: take writer, decision, eligible: mask,
-        complete: done))
+    list.push(
+        mut g.checkouts,
+        CheckoutNode(writer: take writer, decision, eligible: mask, complete: done),
+    )
     id
 }
 
@@ -571,12 +731,16 @@ fn fold_at(mut g: Graph, id: u64, signal: u64, now: u64) -> u64 {
     if before != (Collecting : reservation.Decision) {
         require(next.decision == before, "decision reversed")
     } else if now >= 10 {
-        require(next.decision == (AbortDecided(Deadline) : reservation.Decision),
-            "deadline equality")
+        require(
+            next.decision == (AbortDecided(Deadline) : reservation.Decision),
+            "deadline equality",
+        )
     } else if let Received(receipt) = observation {
         if let Declined(_) = receipt.outcome {
-            require(next.decision == (AbortDecided(Refused) : reservation.Decision),
-                "ignored refusal")
+            require(
+                next.decision == (AbortDecided(Refused) : reservation.Decision),
+                "ignored refusal",
+            )
         }
     }
     if let Received(receipt) = observation {
@@ -586,8 +750,10 @@ fn fold_at(mut g: Graph, id: u64, signal: u64, now: u64) -> u64 {
         } else {
             require(next.progress[i].terminal_receipt == Some(clone(receipt)), "lost terminal ack")
         }
-        require(order.decide(next, observation, now) == Ok(clone(next)),
-            "duplicate receipt changed checkout")
+        require(
+            order.decide(next, observation, now) == Ok(clone(next)),
+            "duplicate receipt changed checkout",
+        )
     }
     let next_id = checkout_id(mut g, take next)
     map.insert(mut g.observations, key, next_id)
@@ -612,8 +778,16 @@ fn explore(mut g: Graph, cut: Cut) {
     let a = g.merchants[cut.credit_a].money
     let b = g.merchants[cut.credit_b].money
     let incoming = a.received + b.received
-    require(debit.remitted >= incoming && debit.spendable + a.spendable + b.spendable + debit.held +
-        (debit.remitted - incoming) == 2, "value in flight")
+    require(
+        debit.remitted >= incoming
+            && debit.spendable
+                + a.spendable
+                + b.spendable
+                + debit.held
+                + (debit.remitted - incoming)
+                == 2,
+        "value in flight",
+    )
     if map.contains(g.seen, cut) {
         return
     }
@@ -702,18 +876,40 @@ fn explore(mut g: Graph, cut: Cut) {
 fn schedule_counts() -> (u64, u64, u64, u64, u64, u64) {
     let plan = split()
     validate_plan(plan, routes(plan))
-    let mut g = Graph(plan: clone(plan), receipts: list.new(), receipt_ids: map.new(),
-        merchants: list.new(), merchant_ids: map.new(), commands: map.new(), checkouts: list.new(),
-        checkout_ids: map.new(), observations: map.new(), seen: map.new(), edges: 0, commits: 0,
-        refusals: 0, deadlines: 0, cancellations: 0)
+    let mut g = Graph(
+        plan: clone(plan),
+        receipts: list.new(),
+        receipt_ids: map.new(),
+        merchants: list.new(),
+        merchant_ids: map.new(),
+        commands: map.new(),
+        checkouts: list.new(),
+        checkout_ids: map.new(),
+        observations: map.new(),
+        seen: map.new(),
+        edges: 0,
+        commits: 0,
+        refusals: 0,
+        deadlines: 0,
+        cancellations: 0,
+    )
     let initial = checkout_id(mut g, result.unwrap(order.admit(None, plan, routes(plan), 3, 9)))
     let mut cut = Cut(checkout: initial, debit: 0, credit_a: 0, credit_b: 0, now: 9)
     for i in 0u64 .. 3u64 {
-        let actor = Merchant(account: reservation.Account(available: if i == 0 {
-            2
-        } else {
-            0
-        }, pending_debits: 0, pending_credits: 0, limit: 2), row: None, rival: None)
+        let actor = Merchant(
+            account: reservation.Account(
+                available: if i == 0 {
+                    2
+                } else {
+                    0
+                },
+                pending_debits: 0,
+                pending_credits: 0,
+                limit: 2,
+            ),
+            row: None,
+            rival: None,
+        )
         let id = merchant_id(mut g, i, take actor)
         cut = moved(cut, i, id)
     }
@@ -726,7 +922,9 @@ fn schedule_counts() -> (u64, u64, u64, u64, u64, u64) {
 @test
 fn checkout_schedules() -> Result[(), ()] {
     let (states, edges, commits, refusals, deadlines, cancellations) = schedule_counts()
-    require(edges >= states && commits > 0 && refusals > 0 && deadlines > 0 && cancellations > 0,
-        "missing terminal schedules")
+    require(
+        edges >= states && commits > 0 && refusals > 0 && deadlines > 0 && cancellations > 0,
+        "missing terminal schedules",
+    )
     Ok(())
 }

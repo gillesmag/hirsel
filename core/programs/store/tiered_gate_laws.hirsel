@@ -11,10 +11,17 @@
 // - after the rename, the new generation recovers with the holder.
 // In every generation the walker over every published root finds each stamp
 // at exactly one (pack, offset), in a listed pack on disk (L88).
-fn gate_walk_roots(d: Dir, db: Db, roots: pages.Roots, collection: u32, mut walk: CompactWalk) ->
-    Result[(), Error] waits {
-    match page_layout.collection_slot(roots.collections.root,
-        failure_result_from_rep(catalog.prefix(collection))?) {
+fn gate_walk_roots(
+    d: Dir,
+    db: Db,
+    roots: pages.Roots,
+    collection: u32,
+    mut walk: CompactWalk,
+) -> Result[(), Error] waits {
+    match page_layout.collection_slot(
+        roots.collections.root,
+        failure_result_from_rep(catalog.prefix(collection))?,
+    ) {
         Some((ColdPage(root), _)) => compact_walk_frame(d, db, root, mut walk),
         _ => fail("L88: a cut leaves every published holder's Tiered root Cold"),
     }
@@ -39,8 +46,11 @@ fn gate_walk_all(d: Dir, db: Db, collection: u32) -> Result[CompactWalk, Error] 
         }
     }
     for (seq, _) in walk.live {
-        if !compact_listed(db, seq) || !failure_result_from_rep(
-            journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(seq))?))? {
+        if !compact_listed(db, seq)
+            || !failure_result_from_rep(journal.disk_exists(
+                d,
+                failure_result_from_rep(manifest.paged_pack_path(seq))?,
+            ))? {
             fail("L88: every published root reaches its frames in listed packs on disk")
         }
     }
@@ -71,8 +81,17 @@ type GateCrash = NoCrash | SealRefused | BeforeRename | AfterRename | RetryAfter
 // carries on. A crash lands the sealed bytes and reopens, and open removes
 // MANIFEST.tmp, and before the rename the packs the cut wrote from
 // `first_output` on.
-fn gate_crash_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan, take db: Db,
-    sealed: Bytes, first_output: u64, crash: GateCrash) -> Result[Db, Error] waits {
+fn gate_crash_reopen(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    options: OpenPlan,
+    take db: Db,
+    sealed: Bytes,
+    first_output: u64,
+    crash: GateCrash,
+) -> Result[Db, Error] waits {
     let relabelled = match crash {
         BeforeRename => false,
         AfterRename => true,
@@ -93,8 +112,11 @@ fn gate_crash_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPla
     if failure_result_from_rep(journal.disk_exists(d, "MANIFEST.tmp"))? {
         fail("§13.6 crash: open removes an unpublished MANIFEST.tmp")
     }
-    if !relabelled && failure_result_from_rep(
-        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(first_output))?))? {
+    if !relabelled
+        && failure_result_from_rep(journal.disk_exists(
+            d,
+            failure_result_from_rep(manifest.paged_pack_path(first_output))?,
+        ))? {
         fail("§13.6 crash: open removes an unpublished cut's packs")
     }
     Ok(take reopened)
@@ -150,18 +172,29 @@ fn gate_pin_reads(db: Db, events: Log[Bytes], trim: u64, appended: u64) -> Resul
 // publishes pin(S) is the one that crashes. S was captured before the fold
 // cut, so the pin materializes S's overlay into fresh pages (§13.5 step 3)
 // and its queue still holds the one row main's fold queued.
-fn gate_pin_crash(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) -> Result[(),
-    Error] waits {
+fn gate_pin_crash(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    crash: GateCrash,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let appended = 120u64
     let events = l87_cold_log(d, c, r, tasks, floor, appended, 48)?
     let mut cold = open_funded(tasks, d, c, r, l87_options(floor, 0)?)?
     let (leaf, trim) = l87_first_leaf(d, cold, events.binding.id)?
     let trimmed: Log[Bytes] = clone(events)
-    let Committed(_) = run(mut cold, Some(100000), copy_env((trimmed, trim)), fn(mut tx: Tx, env: (
-        Log[Bytes], u64)) -> Result[(), Error] {
-        trim_before(mut tx, env.0, env.1)
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut cold,
+        Some(100000),
+        copy_env((trimmed, trim)),
+        fn(mut tx: Tx, env: (Log[Bytes], u64)) -> Result[(), Error] {
+            trim_before(mut tx, env.0, env.1)
+        },
+    )? else {
         fail("L87: the served trim of a Cold Tiered Log commits")
     }
     close(take cold)?
@@ -172,16 +205,27 @@ fn gate_pin_crash(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) -
     drop(take s)
     let first_output = manifest.pack_next(disk_state(db).packs)
     let sealed = refused_cut_bytes(mut db, take delta)?
-    if !failure_result_from_rep(
-        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(first_output))?))? {
+    if !failure_result_from_rep(journal.disk_exists(
+        d,
+        failure_result_from_rep(manifest.paged_pack_path(first_output))?,
+    ))? {
         fail("§13.6 crash: the pin's cut wrote its materialization before the rename")
     }
     if let Some(_) = pinned(db, "history") {
         fail("§13.6 crash: a refused cut installs no pin")
     }
     gate_one_queued_leaf(db, leaf)?
-    let reopened = gate_crash_reopen(d, c, r, tasks, l87_options(floor, 0)?, take db, sealed,
-        first_output, crash)?
+    let reopened = gate_crash_reopen(
+        d,
+        c,
+        r,
+        tasks,
+        l87_options(floor, 0)?,
+        take db,
+        sealed,
+        first_output,
+        crash,
+    )?
     gate_one_queued_leaf(reopened, leaf)?
     if gate_published(crash) {
         gate_pin_reads(reopened, events, trim, appended)?
@@ -193,14 +237,22 @@ fn gate_pin_crash(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) -
 }
 
 @test
-fn test_l87_pin_materialization_crash_before_rename(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn test_l87_pin_materialization_crash_before_rename(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_pin_crash(d, c, r, tasks, BeforeRename)
 }
 
 @test
-fn test_l87_pin_materialization_crash_after_rename(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn test_l87_pin_materialization_crash_after_rename(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_pin_crash(d, c, r, tasks, AfterRename)
 }
 
@@ -209,8 +261,13 @@ fn test_l87_pin_materialization_crash_after_rename(d: Dir, c: Clock, r: Random, 
 // pack and pack 7 keep their live bytes. After it, `beta` reads its own
 // materialization in a pack of its own, and its later kill of those pages
 // lowers only that pack's live to 0 (§13.6 "Holders").
-fn gate_fork_crash(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) -> Result[(),
-    Error] waits {
+fn gate_fork_crash(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    crash: GateCrash,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let rows = compact_cold_table_of(d, c, r, tasks, floor, 160, 48)?
     let mut cold = open_funded(tasks, d, c, r, l69_options(floor)?)?
@@ -225,8 +282,10 @@ fn gate_fork_crash(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) 
     let Some(held) = pinned(db, "history") else {
         fail("L87 (e2): the pin is published")
     }
-    let (pin_pack, pin_bytes) = l87_fresh_frames(d, db, l87_snapshot_root(held, rows.id)?,
-        original)?
+    let (
+        pin_pack,
+        pin_bytes,
+    ) = l87_fresh_frames(d, db, l87_snapshot_root(held, rows.id)?, original)?
     drop(take held)
     let CutFork(beta_id, delta) = plan_fork(mut db, "beta", s)? else {
         fail("L87 (e2): a fork of a Snapshot before the cut is published by a cut")
@@ -234,17 +293,28 @@ fn gate_fork_crash(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) 
     drop(take s)
     let first_output = manifest.pack_next(disk_state(db).packs)
     let sealed = refused_cut_bytes(mut db, take delta)?
-    if !failure_result_from_rep(
-        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(first_output))?))? {
+    if !failure_result_from_rep(journal.disk_exists(
+        d,
+        failure_result_from_rep(manifest.paged_pack_path(first_output))?,
+    ))? {
         fail("§13.6 crash: the fork's cut wrote its materialization before the rename")
     }
     if let Some(_) = gate_head(db, "beta") {
         fail("§13.6 crash: a refused cut installs no head")
     }
-    let mut reopened = gate_crash_reopen(d, c, r, tasks, l69_options(floor)?, take db, sealed,
-        first_output, crash)?
-    if l69_pack_live(reopened, pin_pack) != pin_bytes || l69_pack_live(reopened, original) !=
-        old_live {
+    let mut reopened = gate_crash_reopen(
+        d,
+        c,
+        r,
+        tasks,
+        l69_options(floor)?,
+        take db,
+        sealed,
+        first_output,
+        crash,
+    )?
+    if l69_pack_live(reopened, pin_pack) != pin_bytes
+        || l69_pack_live(reopened, original) != old_live {
         fail("§13.6 crash: the fork's crash leaves the pin's pack and pack 7 unchanged")
     }
     let Some(history) = pinned(reopened, "history") else {
@@ -267,8 +337,10 @@ fn gate_fork_crash(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) 
         fail("§13.6 crash: the new generation recovers with the fork")
     }
     let forked = snapshot_of(reopened, beta)?
-    let (beta_pack, beta_bytes) = l87_fresh_frames(d, reopened, l87_snapshot_root(forked, rows.id)?,
-        original)?
+    let (
+        beta_pack,
+        beta_bytes,
+    ) = l87_fresh_frames(d, reopened, l87_snapshot_root(forked, rows.id)?, original)?
     l87_reads_row(reopened, forked, rows, 1)?
     drop(take forked)
     if beta_pack == pin_pack || l69_pack_live(reopened, beta_pack) != beta_bytes {
@@ -276,8 +348,9 @@ fn gate_fork_crash(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) 
     }
     l87_edit_on(mut reopened, rows, beta.id, 2)?
     let _ = checkpoint(mut reopened)?
-    if l69_pack_live(reopened, beta_pack) != 0 || l69_pack_live(reopened, pin_pack) != pin_bytes ||
-        l69_pack_live(reopened, original) != old_live {
+    if l69_pack_live(reopened, beta_pack) != 0
+        || l69_pack_live(reopened, pin_pack) != pin_bytes
+        || l69_pack_live(reopened, original) != old_live {
         fail("L87 (e2): the fork's kill lowers only its own pack's live")
     }
     let _ = gate_walk_all(d, reopened, rows.id)?
@@ -285,31 +358,51 @@ fn gate_fork_crash(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) 
 }
 
 @test
-fn test_l87_each_promoted_holder_refused_cut(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
-    (), Error] waits {
+fn test_l87_each_promoted_holder_refused_cut(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_fork_crash(d, c, r, tasks, SealRefused)
 }
 
 @test
-fn test_l87_each_promoted_holder_crash_before_rename(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn test_l87_each_promoted_holder_crash_before_rename(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_fork_crash(d, c, r, tasks, BeforeRename)
 }
 
 @test
-fn test_l87_each_promoted_holder_crash_after_rename(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn test_l87_each_promoted_holder_crash_after_rename(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_fork_crash(d, c, r, tasks, AfterRename)
 }
 
 // A Cold page's frame, read from its pack.
-fn gate_page(d: Dir, db: Db, ptr: page_layout.PagePtr) -> Result[Arc[page_layout.Page],
-    Error] waits {
+fn gate_page(
+    d: Dir,
+    db: Db,
+    ptr: page_layout.PagePtr,
+) -> Result[Arc[page_layout.Page], Error] waits {
     let path = failure_result_from_rep(manifest.paged_pack_path(ptr.pack))?
     let wire = failure_result_from_rep(manifest.disk_read_file(d, path, 4194304))?
-    let frame = failure_result_from_rep(manifest.read_tiered_frame(path, store_key_to_rep(db.store),
-        TieredPage(ptr), wire, 0,
-        failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?))?
+    let frame = failure_result_from_rep(manifest.read_tiered_frame(
+        path,
+        store_key_to_rep(db.store),
+        TieredPage(ptr),
+        wire,
+        0,
+        failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?,
+    ))?
     Ok(arc.share(manifest.fold_page(frame)))
 }
 
@@ -321,8 +414,12 @@ type GateLeaf {
     first: u64
 }
 
-fn gate_leaves(d: Dir, db: Db, slot: u64, collection: u32) -> Result[(page_layout.PagePtr, List[
-    GateLeaf]), Error] waits {
+fn gate_leaves(
+    d: Dir,
+    db: Db,
+    slot: u64,
+    collection: u32,
+) -> Result[(page_layout.PagePtr, List[GateLeaf]), Error] waits {
     let root = compact_branch_root(db, slot, collection)?
     let page = gate_page(d, db, root)?
     if page_layout.level(page_layout.image_of(page)) != 1 {
@@ -345,24 +442,39 @@ fn gate_leaves(d: Dir, db: Db, slot: u64, collection: u32) -> Result[(page_layou
     Ok((root, take leaves))
 }
 
-fn gate_delete_rows(mut db: Db, rows: Table[u64, Bytes], from: u64, to: u64) -> Result[(),
-    Error] waits {
+fn gate_delete_rows(
+    mut db: Db,
+    rows: Table[u64, Bytes],
+    from: u64,
+    to: u64,
+) -> Result[(), Error] waits {
     let fixture: Table[u64, Bytes] = clone(rows)
-    let Committed(_) = run(mut db, Some(100000000), copy_env((fixture, from, to)), fn(mut tx: Tx,
-        env: (Table[u64, Bytes], u64, u64)) -> Result[(), Error] {
-        for key in env.1 .. env.2 {
-            let _ = delete(mut tx, env.0, key)?
-        }
-        Ok(())
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        Some(100000000),
+        copy_env((fixture, from, to)),
+        fn(mut tx: Tx, env: (Table[u64, Bytes], u64, u64)) -> Result[(), Error] {
+            for key in env.1 .. env.2 {
+                let _ = delete(mut tx, env.0, key)?
+            }
+            Ok(())
+        },
+    )? else {
         fail("L87 (d): the deletes commit")
     }
     Ok(())
 }
 
 // Rows [0, count) minus `gone`, each as written.
-fn gate_reads_rows(db: Db, b: Branch, rows: Table[u64, Bytes], row_total: u64, gone: Map[u64,
-    ()]) -> Result[(), Error] waits {
+fn gate_reads_rows(
+    db: Db,
+    b: Branch,
+    rows: Table[u64, Bytes],
+    row_total: u64,
+    gone: Map[u64, ()],
+) -> Result[(), Error] waits {
     let read_handle = reader(db, VALUE_LIMIT + 1048576)?
     let s = snapshot_of(db, b)?
     for key in 0u64 .. row_total {
@@ -397,8 +509,16 @@ fn gate_reads_rows(db: Db, b: Branch, rows: Table[u64, Bytes], row_total: u64, g
 // reachable through this fixture.
 // Opens the store and runs its next cut, crashed at `crash`'s row of the
 // §13.6 table; a crash before the rename is followed by the retried cut.
-fn gate_fold_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64, pack: u64, before_live: u64,
-    crash: GateCrash) -> Result[Db, Error] waits {
+fn gate_fold_cut(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    floor: u64,
+    pack: u64,
+    before_live: u64,
+    crash: GateCrash,
+) -> Result[Db, Error] waits {
     let mut db = open_funded(tasks, d, c, r, l69_options(floor)?)?
     if let NoCrash = crash {
         let _ = checkpoint(mut db)?
@@ -409,16 +529,30 @@ fn gate_fold_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64, pack: u6
     if l69_pack_live(db, pack) != before_live {
         fail("§13.6 crash: a refused fold cut files nothing")
     }
-    let mut reopened = gate_crash_reopen(d, c, r, tasks, l69_options(floor)?, take db, sealed,
-        first_output, crash)?
+    let mut reopened = gate_crash_reopen(
+        d,
+        c,
+        r,
+        tasks,
+        l69_options(floor)?,
+        take db,
+        sealed,
+        first_output,
+        crash,
+    )?
     if let BeforeRename = crash {
         let _ = checkpoint(mut reopened)?
     }
     Ok(reopened)
 }
 
-fn gate_merge_fork(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) -> Result[(),
-    Error] waits {
+fn gate_merge_fork(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    crash: GateCrash,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let row_count = 60u64
     let rows = compact_cold_table_of(d, c, r, tasks, floor, row_count, 300)?
@@ -468,17 +602,19 @@ fn gate_merge_fork(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) 
     let replaced = top_len + left_len + right_len
     for slot in 0u64 .. list.len(pages.holder_heads(db.holders)) {
         let walk = compact_walk_from(d, db, compact_branch_root(db, slot, rows.id)?)?
-        if map.contains(walk.places, top.stamp) || map.contains(walk.places, left.at.stamp) ||
-            map.contains(walk.places, right.at.stamp) {
+        if map.contains(walk.places, top.stamp)
+            || map.contains(walk.places, left.at.stamp)
+            || map.contains(walk.places, right.at.stamp) {
             fail("L87 (d): every branch's fold merges L and R and replaces T")
         }
     }
     let cell = manifest.LineageCell(branch: 0, boundary: w0, side: 1, interval: 0, pack: pack)
-    if map.len(manifest.pack_lists(disk_state(db).packs).rows.cells) != 1 || map.get_or(
-        manifest.pack_lists(disk_state(db).packs).rows.cells, cell, 0u64) != replaced ||
-        l69_pack_live(db, pack) != before_live {
+    if map.len(manifest.pack_lists(disk_state(db).packs).rows.cells) != 1
+        || map.get_or(manifest.pack_lists(disk_state(db).packs).rows.cells, cell, 0u64) != replaced
+        || l69_pack_live(db, pack) != before_live {
         fail(
-            "L87 (d): main's merge files T, L and R into its holder cell for beta, live[P] keeps them, and beta's own fold records nothing")
+            "L87 (d): main's merge files T, L and R into its holder cell for beta, live[P] keeps them, and beta's own fold records nothing",
+        )
     }
     let _ = gate_walk_all(d, db, rows.id)?
     gate_reads_rows(db, main_branch(db), rows, row_count, gone)?
@@ -503,32 +639,55 @@ fn gate_merge_fork(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) 
 }
 
 @test
-fn test_l87_merge_across_a_fork(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l87_merge_across_a_fork(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_merge_fork(d, c, r, tasks, NoCrash)
 }
 
 @test
-fn test_l87_merge_across_a_fork_refused_cut(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l87_merge_across_a_fork_refused_cut(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_merge_fork(d, c, r, tasks, SealRefused)
 }
 
 @test
-fn test_l87_merge_across_a_fork_crash_before_rename(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn test_l87_merge_across_a_fork_crash_before_rename(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_merge_fork(d, c, r, tasks, BeforeRename)
 }
 
 @test
-fn test_l87_merge_across_a_fork_crash_after_rename(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn test_l87_merge_across_a_fork_crash_after_rename(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_merge_fork(d, c, r, tasks, AfterRename)
 }
 
 // The store's next cut, crashed at `crash`'s row of the §13.6 table.
-fn gate_crash_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan, take db: Db,
-    crash: GateCrash) -> Result[Db, Error] waits {
+fn gate_crash_cut(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    options: OpenPlan,
+    take db: Db,
+    crash: GateCrash,
+) -> Result[Db, Error] waits {
     let mut carried = take db
     if let NoCrash = crash {
         let _ = checkpoint(mut carried)?
@@ -563,8 +722,13 @@ fn gate_crash_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan, 
 // well, so the row it adds moves before it is written. Seeded bugs
 // `blob_in_leaf_only` (the Blob row is never matched, so its pack retires
 // under it) and `queue_row_by_map` (Y is not reached from Q).
-fn gate_queue_rows(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) -> Result[(),
-    Error] waits {
+fn gate_queue_rows(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    crash: GateCrash,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let width = 1100u64
     let retry = match crash {
@@ -578,15 +742,21 @@ fn gate_queue_rows(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) 
     let padding = if let RetryAfterRename = crash {
         let mut padded = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
         let fixture = table(mut padded, "padding", std.codec.key_u64(), std.codec.of_bytes())?
-        let Committed(_) = run(mut padded, Some(100000000), copy_env(fixture), fn(mut tx: Tx,
-            env: Table[u64, Bytes]) -> Result[(), Error] {
-            for key in 0u64 .. 64 {
-                let mut body: Bytes = list.with_capacity(2000)
-                list.fill(mut body, 2000, int.truncate(key))
-                put(mut tx, env, key, body)?
-            }
-            Ok(())
-        })? else {
+        let Committed(
+            _,
+        ) = run(
+            mut padded,
+            Some(100000000),
+            copy_env(fixture),
+            fn(mut tx: Tx, env: Table[u64, Bytes]) -> Result[(), Error] {
+                for key in 0u64 .. 64 {
+                    let mut body: Bytes = list.with_capacity(2000)
+                    list.fill(mut body, 2000, int.truncate(key))
+                    put(mut tx, env, key, body)?
+                }
+                Ok(())
+            },
+        )? else {
             fail("L87 (c): the padding rows commit")
         }
         let _ = checkpoint(mut padded)?
@@ -598,18 +768,30 @@ fn gate_queue_rows(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) 
     let mut db = open_funded(tasks, d, c, r, l87_options(floor, 0)?)?
     let (_, part) = l87_first_leaf(d, db, events.binding.id)?
     let partial: Log[Bytes] = clone(events)
-    let Committed(_) = run(mut db, Some(100000), copy_env((partial, part)), fn(mut tx: Tx, env: (
-        Log[Bytes], u64)) -> Result[(), Error] {
-        trim_before(mut tx, env.0, env.1)
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        Some(100000),
+        copy_env((partial, part)),
+        fn(mut tx: Tx, env: (Log[Bytes], u64)) -> Result[(), Error] {
+            trim_before(mut tx, env.0, env.1)
+        },
+    )? else {
         fail("L87 (c): the served trim commits")
     }
     let _ = checkpoint(mut db)?
     let whole: Log[Bytes] = clone(events)
-    let Committed(_) = run(mut db, Some(100000), copy_env(whole), fn(mut tx: Tx, env: Log[Bytes]) ->
-        Result[(), Error] {
-        trim_before(mut tx, env, 300)
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        Some(100000),
+        copy_env(whole),
+        fn(mut tx: Tx, env: Log[Bytes]) -> Result[(), Error] {
+            trim_before(mut tx, env, 300)
+        },
+    )? else {
         fail("L87 (c): the whole-Log trim commits")
     }
     close(take db)?
@@ -645,7 +827,10 @@ fn gate_queue_rows(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) 
     let reached = gate_walk_queue(d, probing)?
     let mut old: List[u64] = list.new()
     let mut inventory = std.omap.range(
-        manifest.pack_locations(disk_state(probing).packs).packs.values, Unbounded, Unbounded)
+        manifest.pack_locations(disk_state(probing).packs).packs.values,
+        Unbounded,
+        Unbounded,
+    )
     // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, pack)) = std.omap.next(mut inventory) forever {
         if pack.class == 3 || pack.class == 4 {
@@ -657,13 +842,19 @@ fn gate_queue_rows(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) 
     cut_options.compact_permille = 1001
     if let Some(_) = padding {
         let rows = table(mut probing, "padding", std.codec.key_u64(), std.codec.of_bytes())?
-        let Committed(_) = run(mut probing, Some(100000000), copy_env(rows), fn(mut tx: Tx,
-            env: Table[u64, Bytes]) -> Result[(), Error] {
-            for key in 1u64 .. 64 {
-                let _ = delete(mut tx, env, key)?
-            }
-            Ok(())
-        })? else {
+        let Committed(
+            _,
+        ) = run(
+            mut probing,
+            Some(100000000),
+            copy_env(rows),
+            fn(mut tx: Tx, env: Table[u64, Bytes]) -> Result[(), Error] {
+                for key in 1u64 .. 64 {
+                    let _ = delete(mut tx, env, key)?
+                }
+                Ok(())
+            },
+        )? else {
             fail("L87 (c): the padding deletes commit")
         }
     }
@@ -726,9 +917,9 @@ fn gate_queue_rows(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) 
     let mut db_drained = open_funded(tasks, d, c, r, draining)?
     let mut rounds = 0u64
     // Unbounded: follows a linked chain until its zero end.
-    while page_layout.count(
-        page_layout.image_of(manifest.pack_lists(disk_state(db_drained).packs).deferred)) !=
-        0 forever {
+    while page_layout
+        .count(page_layout.image_of(manifest.pack_lists(disk_state(db_drained).packs).deferred))
+        != 0 forever {
         if rounds == 16 {
             fail("L87 (c): the drain consumes every moved row")
         }
@@ -736,8 +927,11 @@ fn gate_queue_rows(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) 
         rounds += 1
     }
     let _ = checkpoint(mut db_drained)?
-    let mut left = std.omap.range(manifest.pack_locations(disk_state(
-        db_drained).packs).packs.values, Unbounded, Unbounded)
+    let mut left = std.omap.range(
+        manifest.pack_locations(disk_state(db_drained).packs).packs.values,
+        Unbounded,
+        Unbounded,
+    )
     // Unbounded: walks a cursor until its rows run out.
     while let Some((_, pack)) = std.omap.next(mut left) forever {
         if (pack.class == 3 || pack.class == 4) && pack.live != 0 {
@@ -760,8 +954,11 @@ fn gate_walk_queue(d: Dir, db: Db) -> Result[CompactWalk, Error] waits {
         }
     }
     for (seq, _) in walk.live {
-        if !compact_listed(db, seq) || !failure_result_from_rep(
-            journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(seq))?))? {
+        if !compact_listed(db, seq)
+            || !failure_result_from_rep(journal.disk_exists(
+                d,
+                failure_result_from_rep(manifest.paged_pack_path(seq))?,
+            ))? {
             fail("L87 (c): every queue row reaches its frames in listed packs on disk")
         }
     }
@@ -769,26 +966,42 @@ fn gate_walk_queue(d: Dir, db: Db) -> Result[CompactWalk, Error] waits {
 }
 
 @test
-fn test_l87_queue_rows_move_as_roots(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l87_queue_rows_move_as_roots(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_queue_rows(d, c, r, tasks, NoCrash)
 }
 
 @test
-fn test_l87_queue_rows_move_as_roots_refused_cut(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn test_l87_queue_rows_move_as_roots_refused_cut(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_queue_rows(d, c, r, tasks, SealRefused)
 }
 
 @test
-fn test_l87_queue_rows_move_as_roots_crash_before_rename(d: Dir, c: Clock, r: Random,
-    tasks: Tasks) -> Result[(), Error] waits {
+fn test_l87_queue_rows_move_as_roots_crash_before_rename(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_queue_rows(d, c, r, tasks, BeforeRename)
 }
 
 @test
-fn test_l87_queue_rows_move_as_roots_crash_after_rename(d: Dir, c: Clock, r: Random,
-    tasks: Tasks) -> Result[(), Error] waits {
+fn test_l87_queue_rows_move_as_roots_crash_after_rename(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_queue_rows(d, c, r, tasks, AfterRename)
 }
 
@@ -796,7 +1009,11 @@ fn test_l87_queue_rows_move_as_roots_crash_after_rename(d: Dir, c: Clock, r: Ran
 // staged Tiered steps (§13.6a T8, v2.114): the queue rows' rewrites ride with
 // the retirements, so the published queue reaches only listed packs.
 @test
-fn test_l87_queue_rows_move_as_roots_retry_after_rename(d: Dir, c: Clock, r: Random,
-    tasks: Tasks) -> Result[(), Error] waits {
+fn test_l87_queue_rows_move_as_roots_retry_after_rename(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_queue_rows(d, c, r, tasks, RetryAfterRename)
 }

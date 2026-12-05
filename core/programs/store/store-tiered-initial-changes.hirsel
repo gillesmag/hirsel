@@ -1,10 +1,19 @@
-fn tiered_initial_changes(attempt: core.Cell[pager.TieredTouchSet], visible: Map[
-    pager.TieredCacheKey, Arc[format.TieredFrame]], data: pages.PageTree, low: Bytes, high: Bytes,
-    limits: Limits) -> Result[ChangePage, Error] {
+fn tiered_initial_changes(
+    attempt: core.Cell[pager.TieredTouchSet],
+    visible: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+    data: pages.PageTree,
+    low: Bytes,
+    high: Bytes,
+    limits: Limits,
+) -> Result[ChangePage, Error] {
     let mut out = change_output(Some(limits))
     let beginning = list.slice(low, 0, order.min(4, list.len(low)))
-    let mut collections = page_layout.cursor_open(data.root, Some(failure_result_from_rep(
-        types.copied(beginning))?), true, false)
+    let mut collections = page_layout.cursor_open(
+        data.root,
+        Some(failure_result_from_rep(types.copied(beginning))?),
+        true,
+        false,
+    )
     let no_prefix: Bytes = list.new()
     let mut id: Bytes = list.new()
     // Unbounded: runs until an exit inside the body.
@@ -37,9 +46,18 @@ fn tiered_initial_changes(attempt: core.Cell[pager.TieredTouchSet], visible: Map
         }
         let mut start = failure_result_from_rep(types.copied(from))?
         // Unbounded: walks a cursor until its rows run out.
-        while let Some((take key, take value)) = failure_result_from_rep(
-            pager.tiered_span_collection(attempt, visible, data, edge, descriptor, collection,
-            start, until))? forever {
+        while let Some(
+            (take key, take value),
+        ) = failure_result_from_rep(pager.tiered_span_collection(
+            attempt,
+            visible,
+            data,
+            edge,
+            descriptor,
+            collection,
+            start,
+            until,
+        ))? forever {
             if !admit_change(mut out, key, list.len(key) + list.len(value))? {
                 break
             }
@@ -50,19 +68,46 @@ fn tiered_initial_changes(attempt: core.Cell[pager.TieredTouchSet], visible: Map
             break
         }
     }
-    let read.ChangeOutput(rows: take rows, trimmed: take trimmed, bounds: take changed_bounds,
-        incarnations: take incarnations, next: take resume, ..) = take out
-    Ok(ChangePage(changes: take rows, trimmed: take trimmed, bounds: take changed_bounds,
-        incarnations: take incarnations, next: take resume))
+    let read.ChangeOutput(
+        rows: take rows,
+        trimmed: take trimmed,
+        bounds: take changed_bounds,
+        incarnations: take incarnations,
+        next: take resume,
+        ..,
+    ) = take out
+    Ok(ChangePage(
+        changes: take rows,
+        trimmed: take trimmed,
+        bounds: take changed_bounds,
+        incarnations: take incarnations,
+        next: take resume,
+    ))
 }
 
-fn snapshot_tiered_initial_changes(r: Reader, s: Snapshot, inventory: pages.TieredReadInventory,
-    low: Bytes, high: Bytes, limits: Limits) -> Result[ChangePage, Error] waits {
+fn snapshot_tiered_initial_changes(
+    r: Reader,
+    s: Snapshot,
+    inventory: pages.TieredReadInventory,
+    low: Bytes,
+    high: Bytes,
+    limits: Limits,
+) -> Result[ChangePage, Error] waits {
     let (take source, take witness, take grant, root) = snapshot_pager(r, s, inventory)?
     let empty_hint: Bytes = list.new()
-    retry_tiered_read(source, witness, grant, root, empty_hint, None, TieredForward, scoped fn(
-        attempt: core.Cell[pager.TieredTouchSet], visible: Map[pager.TieredCacheKey, Arc[
-        format.TieredFrame]]) -> Result[ChangePage, Error] {
-        tiered_initial_changes(attempt, visible, s.roots.collections, low, high, limits)
-    })
+    retry_tiered_read(
+        source,
+        witness,
+        grant,
+        root,
+        empty_hint,
+        None,
+        TieredForward,
+        scoped fn(
+            attempt: core.Cell[pager.TieredTouchSet],
+            visible: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+        ) -> Result[ChangePage, Error] {
+            tiered_initial_changes(attempt, visible, s.roots.collections, low, high, limits)
+        },
+    )
 }

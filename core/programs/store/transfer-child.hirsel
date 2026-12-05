@@ -4,20 +4,33 @@
 // Emits every Hot Tiered page and blob in `tree` into class-4/class-3 scratch
 // packs in the child's export directory `d`, seals `tree` to ColdPage slots,
 // and updates `tree.paging` so PagerDirect can read them back.
-pub fn child_cut_tiered(mut tree: pages.PageTree, d: Dir, id: types.StoreKey, mut next_pack: u64,
-    pack_bytes: u64, next_stamp: u64) -> Result[(), types.Failure] waits {
+pub fn child_cut_tiered(
+    mut tree: pages.PageTree,
+    d: Dir,
+    id: types.StoreKey,
+    mut next_pack: u64,
+    pack_bytes: u64,
+    next_stamp: u64,
+) -> Result[(), types.Failure] waits {
     let mut roots: List[pages.Roots] = list.with_capacity(1)
     let mut empty = pages.empty_roots()
     empty.collections = pages.share_page_tree(tree)
     list.push(mut roots, take empty)
-    let pager.TieredCutFrames(pages: take staged_page_frames, blobs: take blobs, ..) =
-        pager.tiered_cut_frames(roots)?
+    let pager.TieredCutFrames(
+        pages: take staged_page_frames,
+        blobs: take blobs,
+        ..,
+    ) = pager.tiered_cut_frames(roots)?
     if list.len(staged_page_frames) == 0 && list.len(blobs) == 0 {
         return Ok(())
     }
     let blob_run = pager.layout_tiered_packs(take blobs, 4, next_pack, pack_bytes)?
-    let page_run = pager.layout_tiered_packs(take staged_page_frames, 3, blob_run.next_pack,
-        pack_bytes)?
+    let page_run = pager.layout_tiered_packs(
+        take staged_page_frames,
+        3,
+        blob_run.next_pack,
+        pack_bytes,
+    )?
     let following = page_run.next_pack
     let mut emitted: Map[u64, page_layout.PagePtr] = map.new()
     let mut packs: List[pager.TieredCutPack] = list.new()
@@ -49,8 +62,15 @@ pub fn child_cut_tiered(mut tree: pages.PageTree, d: Dir, id: types.StoreKey, mu
         Some(inv) => order.max(inv.next_stamp, next_stamp + 1),
         None => next_stamp + 1,
     }
-    sealed.paging = Some(arc.new(pages.TieredReadInventory(checkpoint: None, directory: None,
-        packs: take existing, generation: gen, next_stamp: highest)))
+    sealed
+        .paging = Some(arc
+        .new(pages.TieredReadInventory(
+        checkpoint: None,
+        directory: None,
+        packs: take existing,
+        generation: gen,
+        next_stamp: highest,
+    )))
     tree = take sealed
     next_pack = following
     Ok(())
@@ -65,50 +85,103 @@ pub fn clone_replay_value(val: pages.ReplayValue) -> pages.ReplayValue {
 }
 
 // Applies a single Tiered point edit on the child using PagerDirect (`d`).
-pub fn child_apply_tiered_op(d: Dir, id: types.StoreKey, writer_pin_bytes: u64, opened: u64,
-    mut tree: pages.PageTree, key: Bytes, value: pages.ReplayValue, private_from: u64,
-    mut next_stamp: u64) -> Result[(), types.Failure] waits {
+pub fn child_apply_tiered_op(
+    d: Dir,
+    id: types.StoreKey,
+    writer_pin_bytes: u64,
+    opened: u64,
+    mut tree: pages.PageTree,
+    key: Bytes,
+    value: pages.ReplayValue,
+    private_from: u64,
+    mut next_stamp: u64,
+) -> Result[(), types.Failure] waits {
     let inventory = match view tree.paging {
         Some(inv) => arc.share(inv),
         None => return Error(Io(Closed)),
     }
     let collection_bytes = types.copied(list.slice(key, 0, 4))?
     let suffix = types.copied(list.slice(key, 4, list.len(key)))?
-    let grant = manifest.disk_allocation(scoped fn() -> Result[Arc[pager.TieredReaderGrant],
-        types.Failure] {
-        Ok(arc.new(pager.TieredReaderGrant(store: id, opened: opened, pin_bytes: writer_pin_bytes)))
-    })?
+    let grant = manifest.disk_allocation(
+        scoped fn() -> Result[Arc[pager.TieredReaderGrant], types.Failure] {
+            Ok(arc
+                .new(pager.TieredReaderGrant(
+                store: id,
+                opened: opened,
+                pin_bytes: writer_pin_bytes,
+            )))
+        },
+    )?
     let root = txn.tiered_pin_root(opened, 0u32, tree)
-    let (take updated, draw) = read.retry_tiered_read_with(PagerDirect(d, id), std.omap.snapshot(
-        inventory.packs), inventory.next_stamp, 0, grant, root, suffix, None, TieredPoint,
-        scoped fn(attempt: core.Cell[pager.TieredTouchSet], visible: Map[pager.TieredCacheKey, Arc[
-        format.TieredFrame]]) -> Result[(pages.PageTree, u64), types.Failure] {
-        let mut staged = pages.share_page_tree(tree)
-        let staged_inline = staged.inline
-        let (take ready, kind_byte, draw0) = {
-            let Some((edge, desc)) = page_layout.collection_slot(staged.root, collection_bytes) else {
-                return Error(Stale(list.word_be(collection_bytes, 0)))
+    let (
+        take updated,
+        draw,
+    ) = read.retry_tiered_read_with(
+        PagerDirect(d, id),
+        std.omap.snapshot(inventory.packs),
+        inventory.next_stamp,
+        0,
+        grant,
+        root,
+        suffix,
+        None,
+        TieredPoint,
+        scoped fn(
+            attempt: core.Cell[pager.TieredTouchSet],
+            visible: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+        ) -> Result[(pages.PageTree, u64), types.Failure] {
+            let mut staged = pages.share_page_tree(tree)
+            let staged_inline = staged.inline
+            let (take ready, kind_byte, draw0) = {
+                let Some(
+                    (edge, desc),
+                ) = page_layout.collection_slot(staged.root, collection_bytes) else {
+                    return Error(Stale(list.word_be(collection_bytes, 0)))
+                }
+                let fields = pages.collection_descriptor(desc)
+                pager.tiered_seek(attempt, SeekKey(types.copied(suffix)?))
+                let _ = pager.tiered_plan_prior(attempt, visible, staged, key)?
+                let Some(empty_root) = view staged.empty_collection else {
+                    fail("store: missing empty collection page")
+                }
+                let mut stamp_draw = next_stamp
+                let ready = pager.stage_tiered_row(
+                    attempt,
+                    visible,
+                    edge,
+                    empty_root,
+                    suffix,
+                    clone_replay_value(value),
+                    staged_inline,
+                    fields.kind == LogCollection,
+                    private_from,
+                    mut stamp_draw,
+                )?
+                (take ready, pages.descriptor_kind_byte(fields.kind), stamp_draw)
             }
-            let fields = pages.collection_descriptor(desc)
-            pager.tiered_seek(attempt, SeekKey(types.copied(suffix)?))
-            let _ = pager.tiered_plan_prior(attempt, visible, staged, key)?
-            let Some(empty_root) = view staged.empty_collection else {
-                fail("store: missing empty collection page")
-            }
-            let mut stamp_draw = next_stamp
-            let ready = pager.stage_tiered_row(attempt, visible, edge, empty_root, suffix,
-                clone_replay_value(value), staged_inline, fields.kind == LogCollection,
-                private_from, mut stamp_draw)?
-            (take ready, pages.descriptor_kind_byte(fields.kind), stamp_draw)
-        }
-        let mut draw = draw0
-        let revised = pages.rooted_collection_record(ready, kind_byte, ResidentTiered)?
-        pages.page_result(page_layout.insert(mut staged.root, collection_bytes, revised, Some(
-            take ready), staged_inline, private_from, mut draw))?
-        pager.restore_planned_root(mut staged.root, collection_bytes, suffix, private_from,
-            visible, mut draw)?
-        Ok((take staged, draw))
-    })?
+            let mut draw = draw0
+            let revised = pages.rooted_collection_record(ready, kind_byte, ResidentTiered)?
+            pages
+                .page_result(page_layout.insert(
+                mut staged.root,
+                collection_bytes,
+                revised,
+                Some(take ready),
+                staged_inline,
+                private_from,
+                mut draw,
+            ))?
+            pager.restore_planned_root(
+                mut staged.root,
+                collection_bytes,
+                suffix,
+                private_from,
+                visible,
+                mut draw,
+            )?
+            Ok((take staged, draw))
+        },
+    )?
     tree = take updated
     next_stamp = draw
     Ok(())
@@ -116,8 +189,14 @@ pub fn child_apply_tiered_op(d: Dir, id: types.StoreKey, writer_pin_bytes: u64, 
 
 // Point lookup on `tree` that works for both Memory and Tiered collections
 // via PagerDirect on `d`.
-pub fn child_get_row(d: Dir, id: types.StoreKey, writer_pin_bytes: u64, opened: u64,
-    tree: pages.PageTree, logical: Bytes) -> Result[Option[Bytes], types.Failure] waits {
+pub fn child_get_row(
+    d: Dir,
+    id: types.StoreKey,
+    writer_pin_bytes: u64,
+    opened: u64,
+    tree: pages.PageTree,
+    logical: Bytes,
+) -> Result[Option[Bytes], types.Failure] waits {
     if list.len(logical) < 4 {
         return Ok(None)
     }
@@ -131,95 +210,195 @@ pub fn child_get_row(d: Dir, id: types.StoreKey, writer_pin_bytes: u64, opened: 
     let Some(inventory) = view tree.paging else {
         return Error(Io(Closed))
     }
-    let grant = manifest.disk_allocation(scoped fn() -> Result[Arc[pager.TieredReaderGrant],
-        types.Failure] {
-        Ok(arc.new(pager.TieredReaderGrant(store: id, opened: opened, pin_bytes: writer_pin_bytes)))
-    })?
-    let root = pager.TieredPinRoot(domain: opened, branch: 0u32, generation: inventory.generation,
-        root_stamp: pages.tree_stamp(tree), tails: list.new())
-    read.read_tiered_point_with(PagerDirect(d, id), inventory.packs, inventory.next_stamp, 0, grant,
-        root, tree, logical, scoped fn(found: Option[View[Bytes]]) -> Result[Option[Bytes],
-        types.Failure] {
-        match found {
-            Some(raw) => Ok(Some(types.copied(raw)?)),
-            None => Ok(None),
-        }
-    })
+    let grant = manifest.disk_allocation(
+        scoped fn() -> Result[Arc[pager.TieredReaderGrant], types.Failure] {
+            Ok(arc
+                .new(pager.TieredReaderGrant(
+                store: id,
+                opened: opened,
+                pin_bytes: writer_pin_bytes,
+            )))
+        },
+    )?
+    let root = pager.TieredPinRoot(
+        domain: opened,
+        branch: 0u32,
+        generation: inventory.generation,
+        root_stamp: pages.tree_stamp(tree),
+        tails: list.new(),
+    )
+    read.read_tiered_point_with(
+        PagerDirect(d, id),
+        inventory.packs,
+        inventory.next_stamp,
+        0,
+        grant,
+        root,
+        tree,
+        logical,
+        scoped fn(found: Option[View[Bytes]]) -> Result[Option[Bytes], types.Failure] {
+            match found {
+                Some(raw) => Ok(Some(types.copied(raw)?)),
+                None => Ok(None),
+            }
+        },
+    )
 }
 
-fn apply_tiered_rewrite_backend(take backend: pager.TieredPageBackend, id: types.StoreKey,
-    writer_pin_bytes: u64, opened: u64, tree: pages.PageTree, logical: Bytes, take raw: Bytes,
-    private_from: u64, mut next_stamp: u64) -> Result[pages.PageTree, types.Failure] waits {
+fn apply_tiered_rewrite_backend(
+    take backend: pager.TieredPageBackend,
+    id: types.StoreKey,
+    writer_pin_bytes: u64,
+    opened: u64,
+    tree: pages.PageTree,
+    logical: Bytes,
+    take raw: Bytes,
+    private_from: u64,
+    mut next_stamp: u64,
+) -> Result[pages.PageTree, types.Failure] waits {
     let Some(inventory) = view tree.paging else {
         return Error(Io(Closed))
     }
     let collection_bytes = types.copied(list.slice(logical, 0, 4))?
     let suffix = types.copied(list.slice(logical, 4, list.len(logical)))?
-    let grant = manifest.disk_allocation(scoped fn() -> Result[Arc[pager.TieredReaderGrant],
-        types.Failure] {
-        Ok(arc.new(pager.TieredReaderGrant(store: id, opened: opened, pin_bytes: writer_pin_bytes)))
-    })?
+    let grant = manifest.disk_allocation(
+        scoped fn() -> Result[Arc[pager.TieredReaderGrant], types.Failure] {
+            Ok(arc
+                .new(pager.TieredReaderGrant(
+                store: id,
+                opened: opened,
+                pin_bytes: writer_pin_bytes,
+            )))
+        },
+    )?
     let root = txn.tiered_pin_root(opened, 0u32, tree)
     let value: pages.ReplayValue = ReplayPut(arc.new(take raw))
-    let (take updated, draw) = read.retry_tiered_read_with(take backend, std.omap.snapshot(
-        inventory.packs), inventory.next_stamp, 0, grant, root, suffix, None, TieredPoint,
-        scoped fn(attempt: core.Cell[pager.TieredTouchSet], visible: Map[pager.TieredCacheKey, Arc[
-        format.TieredFrame]]) -> Result[(pages.PageTree, u64), types.Failure] {
-        let mut staged = pages.share_page_tree(tree)
-        let staged_inline = staged.inline
-        let (take ready, kind_byte, draw0) = {
-            let Some((edge, desc)) = page_layout.collection_slot(staged.root, collection_bytes) else {
-                return Error(Missing("row"))
+    let (
+        take updated,
+        draw,
+    ) = read.retry_tiered_read_with(
+        take backend,
+        std.omap.snapshot(inventory.packs),
+        inventory.next_stamp,
+        0,
+        grant,
+        root,
+        suffix,
+        None,
+        TieredPoint,
+        scoped fn(
+            attempt: core.Cell[pager.TieredTouchSet],
+            visible: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+        ) -> Result[(pages.PageTree, u64), types.Failure] {
+            let mut staged = pages.share_page_tree(tree)
+            let staged_inline = staged.inline
+            let (take ready, kind_byte, draw0) = {
+                let Some(
+                    (edge, desc),
+                ) = page_layout.collection_slot(staged.root, collection_bytes) else {
+                    return Error(Missing("row"))
+                }
+                let fields = pages.collection_descriptor(desc)
+                pager.tiered_seek(attempt, SeekKey(types.copied(suffix)?))
+                let _ = pager.tiered_plan_prior(attempt, visible, staged, logical)?
+                let Some(empty_root) = view staged.empty_collection else {
+                    fail("store: missing empty collection page")
+                }
+                let mut stamp_draw = next_stamp
+                let ready = pager.stage_tiered_row(
+                    attempt,
+                    visible,
+                    edge,
+                    empty_root,
+                    suffix,
+                    clone_replay_value(value),
+                    staged_inline,
+                    fields.kind == LogCollection,
+                    private_from,
+                    mut stamp_draw,
+                )?
+                (take ready, pages.descriptor_kind_byte(fields.kind), stamp_draw)
             }
-            let fields = pages.collection_descriptor(desc)
-            pager.tiered_seek(attempt, SeekKey(types.copied(suffix)?))
-            let _ = pager.tiered_plan_prior(attempt, visible, staged, logical)?
-            let Some(empty_root) = view staged.empty_collection else {
-                fail("store: missing empty collection page")
-            }
-            let mut stamp_draw = next_stamp
-            let ready = pager.stage_tiered_row(attempt, visible, edge, empty_root, suffix,
-                clone_replay_value(value), staged_inline, fields.kind == LogCollection,
-                private_from, mut stamp_draw)?
-            (take ready, pages.descriptor_kind_byte(fields.kind), stamp_draw)
-        }
-        let mut draw = draw0
-        let revised = pages.rooted_collection_record(ready, kind_byte, ResidentTiered)?
-        pages.page_result(page_layout.insert(mut staged.root, collection_bytes, revised, Some(
-            take ready), staged_inline, private_from, mut draw))?
-        pager.restore_planned_root(mut staged.root, collection_bytes, suffix, private_from,
-            visible, mut draw)?
-        Ok((take staged, draw))
-    })?
+            let mut draw = draw0
+            let revised = pages.rooted_collection_record(ready, kind_byte, ResidentTiered)?
+            pages
+                .page_result(page_layout.insert(
+                mut staged.root,
+                collection_bytes,
+                revised,
+                Some(take ready),
+                staged_inline,
+                private_from,
+                mut draw,
+            ))?
+            pager.restore_planned_root(
+                mut staged.root,
+                collection_bytes,
+                suffix,
+                private_from,
+                visible,
+                mut draw,
+            )?
+            Ok((take staged, draw))
+        },
+    )?
     next_stamp = draw
     Ok(take updated)
 }
 
-pub fn apply_queued_rewrites(take backend: pager.TieredPageBackend, writer_pin_bytes: u64,
-    opened: u64, store_id: types.StoreKey, mut collections: pages.PageTree, mut next_node: u64,
-    queued: List[QueuedRewrite], mut child_cut: Option[ChildCutContext]) -> Result[List[
-    ActivationRewrite], types.Failure] waits {
+pub fn apply_queued_rewrites(
+    take backend: pager.TieredPageBackend,
+    writer_pin_bytes: u64,
+    opened: u64,
+    store_id: types.StoreKey,
+    mut collections: pages.PageTree,
+    mut next_node: u64,
+    queued: List[QueuedRewrite],
+    mut child_cut: Option[ChildCutContext],
+) -> Result[List[ActivationRewrite], types.Failure] waits {
     let mut frame_rows: List[ActivationRewrite] = list.new()
     for qr in queued {
         if qr.staged_range {
             if let Some(mut ctx) = child_cut {
                 let private_from = catalog.stamp_after(next_node)?
                 let mut draw = private_from
-                child_apply_tiered_op(ctx.dir, ctx.store, ctx.writer_pin_bytes, opened,
-                    mut collections, types.copied(qr.logical)?, ReplayPut(arc.new(types.copied(
-                    qr.raw)?)), private_from, mut draw)?
+                child_apply_tiered_op(
+                    ctx.dir,
+                    ctx.store,
+                    ctx.writer_pin_bytes,
+                    opened,
+                    mut collections,
+                    types.copied(qr.logical)?,
+                    ReplayPut(arc.new(types.copied(qr.raw)?)),
+                    private_from,
+                    mut draw,
+                )?
                 pages.canonical_tree(mut collections)?
                 next_node = draw - 1
                 if tiered_tree_hot_bytes(collections)? >= ctx.dirty_bytes {
-                    child_cut_tiered(mut collections, ctx.dir, ctx.store, mut ctx.next_pack,
-                        ctx.pack_bytes, next_node)?
+                    child_cut_tiered(
+                        mut collections,
+                        ctx.dir,
+                        ctx.store,
+                        mut ctx.next_pack,
+                        ctx.pack_bytes,
+                        next_node,
+                    )?
                 }
             } else {
                 let private_from = catalog.stamp_after(next_node)?
                 let mut draw = private_from
-                collections = apply_tiered_rewrite_backend(clone_pager_backend(backend), store_id,
-                    writer_pin_bytes, opened, pages.share_page_tree(collections), types.copied(
-                    qr.logical)?, types.copied(qr.raw)?, private_from, mut draw)?
+                collections = apply_tiered_rewrite_backend(
+                    clone_pager_backend(backend),
+                    store_id,
+                    writer_pin_bytes,
+                    opened,
+                    pages.share_page_tree(collections),
+                    types.copied(qr.logical)?,
+                    types.copied(qr.raw)?,
+                    private_from,
+                    mut draw,
+                )?
                 pages.canonical_tree(mut collections)?
                 next_node = draw - 1
             }
@@ -227,14 +406,29 @@ pub fn apply_queued_rewrites(take backend: pager.TieredPageBackend, writer_pin_b
             if let None = child_cut {
                 let private_from = catalog.stamp_after(next_node)?
                 let mut draw = private_from
-                collections = apply_tiered_rewrite_backend(clone_pager_backend(backend), store_id,
-                    writer_pin_bytes, opened, pages.share_page_tree(collections), types.copied(
-                    qr.logical)?, types.copied(qr.raw)?, private_from, mut draw)?
+                collections = apply_tiered_rewrite_backend(
+                    clone_pager_backend(backend),
+                    store_id,
+                    writer_pin_bytes,
+                    opened,
+                    pages.share_page_tree(collections),
+                    types.copied(qr.logical)?,
+                    types.copied(qr.raw)?,
+                    private_from,
+                    mut draw,
+                )?
                 pages.canonical_tree(mut collections)?
                 next_node = draw - 1
             }
-            list.push(mut frame_rows, ActivationRewrite(catalog_key: types.copied(qr.catalog_key)?,
-                id: qr.id, key: types.copied(qr.key)?, value: types.copied(qr.raw)?))
+            list.push(
+                mut frame_rows,
+                ActivationRewrite(
+                    catalog_key: types.copied(qr.catalog_key)?,
+                    id: qr.id,
+                    key: types.copied(qr.key)?,
+                    value: types.copied(qr.raw)?,
+                ),
+            )
         }
     }
     Ok(take frame_rows)

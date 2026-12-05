@@ -4,20 +4,22 @@
 // expect: run failed() = 16 used 32
 // expect: run success() = 19
 fn failed() -> u64 {
-    let outer = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 0 {
-            let a: u64 = 7
-            let b: u8 = 3
-            let cb: own[send] fn() -> u64 = fn() -> u64 {
-                if b == 3 {
-                    a + 12
-                } else {
-                    0
+    let outer = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 0 {
+                let a: u64 = 7
+                let b: u8 = 3
+                let cb: own[send] fn() -> u64 = fn() -> u64 {
+                    if b == 3 {
+                        a + 12
+                    } else {
+                        0
+                    }
                 }
+                cb()
             }
-            cb()
-        }
-    })
+        },
+    )
     match caught(take outer) {
         Some(c) => c.requested + c.available,
         None => 0

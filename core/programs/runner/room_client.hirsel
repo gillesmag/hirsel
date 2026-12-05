@@ -7,7 +7,10 @@ pub type Incarnation: key + send = Incarnation(Inline[u8, 16])
 
 // Gap counts missed inbound messages. Dropped counts this member's values and messages
 // whose decode ran out of capacity at the place. Both precede the Part head. Lost ends the membership. Message retains the wire's direct flag.
-pub type RoomIn[S, M]: send =
+pub type RoomIn[
+    S,
+    M,
+]: send =
     Part(Incarnation, u64, runner.PartKind, bool)
     | PartEnd
     | Joined(u32, store.Caller)
@@ -141,16 +144,22 @@ pub fn incarnation_of(words: (u64, u64)) -> Incarnation {
 }
 
 fn peer_at[S](entries: List[Peer[S]], peer: u32) -> Option[u64] {
-    list.position(entries, scoped fn(entry: Peer[S]) -> bool {
-        entry.id == peer
-    })
+    list.position(
+        entries,
+        scoped fn(entry: Peer[S]) -> bool {
+            entry.id == peer
+        },
+    )
 }
 
 fn forget(mut pending: Option[List[u32]], peer: u32) {
     if let Some(mut waiting) = pending {
-        list.retain(mut waiting, scoped fn(p: u32) -> bool {
-            p != peer
-        })
+        list.retain(
+            mut waiting,
+            scoped fn(p: u32) -> bool {
+                p != peer
+            },
+        )
     }
 }
 
@@ -159,8 +168,11 @@ fn forget(mut pending: Option[List[u32]], peer: u32) {
 // already told is out of order, and nothing of it is applied. A Complete Part starts a new
 // membership's image, which may count a lower revision (a Join regranted Spoke is told only the
 // public seats).
-fn apply_decoded[S: codec](mut r: Roster[S], part: runner.Part, states: List[(u32, Option[S])]) ->
-    Result[Change, RoomError] {
+fn apply_decoded[S: codec](
+    mut r: Roster[S],
+    part: runner.Part,
+    states: List[(u32, Option[S])],
+) -> Result[Change, RoomError] {
     let mut change = Change(renewed: false, joined: list.new(), left: list.new())
     if let Waiting(_) = part.kind {
         return Ok(take change)
@@ -226,8 +238,10 @@ fn apply_decoded[S: codec](mut r: Roster[S], part: runner.Part, states: List[(u3
     Ok(take change)
 }
 
-fn decode_states[S: codec](state: std.codec.Codec[S], part: runner.Part) -> Result[List[(u32,
-    Option[S])], RoomError] {
+fn decode_states[S: codec](
+    state: std.codec.Codec[S],
+    part: runner.Part,
+) -> Result[List[(u32, Option[S])], RoomError] {
     let mut states: List[(u32, Option[S])] = list.with_capacity(list.len(part.states))
     for (peer, raw) in part.states {
         let value = match raw {
@@ -247,16 +261,26 @@ pub fn apply[S: codec](mut r: Roster[S], part: runner.Part) -> Result[Change, Ro
 }
 
 // Decode the entire Part before changing the roster or exposing any events.
-pub fn take_part[S: codec, M: codec](mut m: Member[S], state: std.codec.Codec[S],
-    message: std.codec.Codec[M], part: runner.Part, mut into: List[RoomIn[S, M]]) -> Result[(),
-    RoomError] {
+pub fn take_part[S: codec, M: codec](
+    mut m: Member[S],
+    state: std.codec.Codec[S],
+    message: std.codec.Codec[M],
+    part: runner.Part,
+    mut into: List[RoomIn[S, M]],
+) -> Result[(), RoomError] {
     let mut inactive: Option[Playback[S]] = None
     timed_part(mut m, state, message, part, mut into, mut inactive, 0u64)
 }
 
-fn timed_part[S: codec, M: codec](mut m: Member[S], state: std.codec.Codec[S],
-    message: std.codec.Codec[M], part: runner.Part, mut into: List[RoomIn[S, M]],
-    mut active: Option[Playback[S]], arrival_us: u64) -> Result[(), RoomError] {
+fn timed_part[S: codec, M: codec](
+    mut m: Member[S],
+    state: std.codec.Codec[S],
+    message: std.codec.Codec[M],
+    part: runner.Part,
+    mut into: List[RoomIn[S, M]],
+    mut active: Option[Playback[S]],
+    arrival_us: u64,
+) -> Result[(), RoomError] {
     if let Waiting(reason) = part.kind {
         clear_playback(mut active)
         m.full = true
@@ -284,8 +308,10 @@ fn timed_part[S: codec, M: codec](mut m: Member[S], state: std.codec.Codec[S],
     if part.lost != 0u32 {
         list.push(mut into, Dropped(part.lost))
     }
-    list.push(mut into,
-        Part(incarnation_of(part.incarnation), part.revision, part.kind, part.snapshot))
+    list.push(
+        mut into,
+        Part(incarnation_of(part.incarnation), part.revision, part.kind, part.snapshot),
+    )
     for (peer, caller) in part.joined {
         list.push(mut into, Joined(peer, clone(caller)))
     }
@@ -303,15 +329,35 @@ fn timed_part[S: codec, M: codec](mut m: Member[S], state: std.codec.Codec[S],
     Ok(())
 }
 
-fn connect(d: Dial, mut auth: credential.Session, expired: bool, bookmark: Option[store.Position],
-    mut close_code: Option[u16], take notes: Receiver[wire_client.Note]) -> Result[wire_client.Conn,
-    RoomError] waits {
+fn connect(
+    d: Dial,
+    mut auth: credential.Session,
+    expired: bool,
+    bookmark: Option[store.Position],
+    mut close_code: Option[u16],
+    take notes: Receiver[wire_client.Note],
+) -> Result[wire_client.Conn, RoomError] waits {
     let destination = wire_client.Destination(
-        route: Tcp(d.net, d.address, b"127.0.0.1", string.from("/hirsel")), clock: d.clock,
-        random: d.random, socket: clone(d.socket), within_ms: d.within_ms, idle_ms: d.idle_ms)
+        route: Tcp(d.net, d.address, b"127.0.0.1", string.from("/hirsel")),
+        clock: d.clock,
+        random: d.random,
+        socket: clone(d.socket),
+        within_ms: d.within_ms,
+        idle_ms: d.idle_ms,
+    )
     let mut inbox: Option[wire_client.Mailbox] = Some(channel.new(64u64))
-    let conn = match wire_client.establish(d.tasks, destination, d.keys, mut auth, expired,
-        d.within_ms, bookmark, mut inbox, mut close_code, Some(take notes)) {
+    let conn = match wire_client.establish(
+        d.tasks,
+        destination,
+        d.keys,
+        mut auth,
+        expired,
+        d.within_ms,
+        bookmark,
+        mut inbox,
+        mut close_code,
+        Some(take notes),
+    ) {
         Ok(take c) => take c,
         Error(Unbound(_)) => return Error(Unbound),
         Error(Fenced) => return Error(CallerChanged),
@@ -323,8 +369,9 @@ fn connect(d: Dial, mut auth: credential.Session, expired: bool, bookmark: Optio
         Error(Transport(_)) if close_code == Some(4402u16) => return Error(BindingRevoked),
         Error(Transport(e)) => return Error(Connect(e)),
     }
-    if let Error(_) = channel.send(conn.to,
-        Send(Subscribe(ROOM_SUB, d.entry, clone(d.arg), None, None, None))) {
+    if let Error(
+        _,
+    ) = channel.send(conn.to, Send(Subscribe(ROOM_SUB, d.entry, clone(d.arg), None, None, None))) {
         let _ = wire_client.close(take conn)
         return Error(Closed)
     }
@@ -342,12 +389,26 @@ pub fn join[S: codec, M: codec](take dial: Dial) -> Result[Membership[S, M], Roo
 // rejoin on this same membership before it has ever reached Welcome.
 pub fn membership[S: codec, M: codec](take dial: Dial) -> Result[Membership[S, M], RoomError] {
     let mut d = take dial
-    let auth = credential.session(d.tasks, d.budget, replace(mut d.credential,
-        Anonymous)) ?=> Underfunded
-    Ok(Membership(conn: None, dial: take d, auth: take auth, last_close_code: None, caller: None,
-        bookmark: None, message: std.codec.of(), state: std.codec.of(), grant: None,
-        member: new_member(), playback: None, stored: None, pending: None, note: None, noting: None,
-        tick: None))
+    let auth = credential.session(d.tasks, d.budget, replace(mut d.credential, Anonymous))
+        ?=> Underfunded
+    Ok(Membership(
+        conn: None,
+        dial: take d,
+        auth: take auth,
+        last_close_code: None,
+        caller: None,
+        bookmark: None,
+        message: std.codec.of(),
+        state: std.codec.of(),
+        grant: None,
+        member: new_member(),
+        playback: None,
+        stored: None,
+        pending: None,
+        note: None,
+        noting: None,
+        tick: None,
+    ))
 }
 
 pub fn last_close_code[S, M](room: Membership[S, M]) -> Option[u16] {
@@ -359,8 +420,10 @@ pub fn rejoin[S: codec, M: codec](mut room: Membership[S, M]) -> Result[(), Room
     reopen(mut room, false)
 }
 
-fn reopen[S: codec, M: codec](mut room: Membership[S, M], expired: bool) -> Result[(),
-    RoomError] waits {
+fn reopen[S: codec, M: codec](
+    mut room: Membership[S, M],
+    expired: bool,
+) -> Result[(), RoomError] waits {
     if let Some(old) = replace(mut room.conn, None) {
         let _ = wire_client.close(take old)
     }
@@ -371,12 +434,20 @@ fn reopen[S: codec, M: codec](mut room: Membership[S, M], expired: bool) -> Resu
     // Each session's reader gets the registration before it reads a frame.
     let (noting, notes): (Sender[wire_client.Note], Receiver[wire_client.Note]) = channel.new(1u64)
     if let Some(note) = room.note {
-        let _ = channel.try_send(noting,
-            wire_client.Note(to: channel.sender(note.to), value: note.value))
+        let _ = channel.try_send(
+            noting,
+            wire_client.Note(to: channel.sender(note.to), value: note.value),
+        )
     }
     room.noting = Some(take noting)
-    let conn = connect(room.dial, mut room.auth, expired, room.bookmark, mut room.last_close_code,
-        take notes)?
+    let conn = connect(
+        room.dial,
+        mut room.auth,
+        expired,
+        room.bookmark,
+        mut room.last_close_code,
+        take notes,
+    )?
     if let Some(previous) = room.caller {
         if previous != conn.caller {
             room.stored = None
@@ -409,8 +480,10 @@ pub fn notify[S, M](mut room: Membership[S, M], to: Sender[u64], note: u64) -> b
 // the place never drops it for want of a block. With no credit left it waits for the
 // place to return one; frames that arrive meanwhile stay queued for `next` and `try_next`.
 // Closed when the session or the membership has ended; the next `next` then says Lost.
-pub fn send[S: codec, M: codec](mut room: Membership[S, M], take out: RoomOut[S, M]) -> Result[(),
-    RoomError] waits {
+pub fn send[S: codec, M: codec](
+    mut room: Membership[S, M],
+    take out: RoomOut[S, M],
+) -> Result[(), RoomError] waits {
     let (to, take value) = match take out {
         ToPeer(peer, take m) => (Some(peer), take m),
         ToRoom(take m) => (None, take m),
@@ -431,8 +504,10 @@ pub fn send[S: codec, M: codec](mut room: Membership[S, M], take out: RoomOut[S,
 
 // Retain the newest encoded value through admission and rejoin. While the writer owns a
 // wake, later calls replace its value without putting another frame on the command queue.
-pub fn set[S: codec, M](mut room: Membership[S, M], take state: Option[S]) -> Result[(),
-    RoomError] waits {
+pub fn set[S: codec, M](
+    mut room: Membership[S, M],
+    take state: Option[S],
+) -> Result[(), RoomError] waits {
     let value: Option[Bytes] = match take state {
         Some(take v) => {
             let mut raw: Bytes = list.new()
@@ -517,8 +592,12 @@ pub fn wait_tick[S, M](mut room: Membership[S, M]) -> u64 waits {
         return 0u64
     }
     let n = tick_after(declared.origin_ns, declared.period_ns, host.mono_ns(c), declared.waited)
-    room.tick = Some(
-        Tick(origin_ns: declared.origin_ns, period_ns: declared.period_ns, waited: Some(n)))
+    room
+        .tick = Some(Tick(
+        origin_ns: declared.origin_ns,
+        period_ns: declared.period_ns,
+        waited: Some(n),
+    ))
     host.sleep_until(c, declared.origin_ns + n * declared.period_ns)
     n
 }
@@ -540,8 +619,10 @@ fn ended[S, M](mut room: Membership[S, M], mut into: List[RoomIn[S, M]]) waits {
 // Reads the session's next frame and appends what it says of the room (take_part). Returns
 // A Denied grant appends Lost and keeps the subscription open. A terminal Ended returns
 // false after Lost. Malformed data ends the session and returns the error after Lost.
-pub fn next[S: codec, M: codec](mut room: Membership[S, M], mut into: List[RoomIn[S, M]]) -> Result[
-    bool, RoomError] waits {
+pub fn next[S: codec, M: codec](
+    mut room: Membership[S, M],
+    mut into: List[RoomIn[S, M]],
+) -> Result[bool, RoomError] waits {
     let Some(conn) = replace(mut room.conn, None) else {
         return Ok(false)
     }
@@ -552,8 +633,10 @@ pub fn next[S: codec, M: codec](mut room: Membership[S, M], mut into: List[RoomI
 
 // `next` without waiting for a frame: None when no frame has come, else what `next` says. A
 // waiter drains with it until None after each note (notify).
-pub fn try_next[S: codec, M: codec](mut room: Membership[S, M], mut into: List[RoomIn[S, M]]) ->
-    Result[Option[bool], RoomError] waits {
+pub fn try_next[S: codec, M: codec](
+    mut room: Membership[S, M],
+    mut into: List[RoomIn[S, M]],
+) -> Result[Option[bool], RoomError] waits {
     let Some(conn) = replace(mut room.conn, None) else {
         return Ok(Some(false))
     }
@@ -571,8 +654,11 @@ fn room_remember[S, M](mut room: Membership[S, M], version: u64) {
     }
 }
 
-fn took[S: codec, M: codec](mut room: Membership[S, M], take frame: Result[runner.Frame,
-    ReceiveError], mut into: List[RoomIn[S, M]]) -> Result[bool, RoomError] waits {
+fn took[S: codec, M: codec](
+    mut room: Membership[S, M],
+    take frame: Result[runner.Frame, ReceiveError],
+    mut into: List[RoomIn[S, M]],
+) -> Result[bool, RoomError] waits {
     let parts = match take frame {
         Ok(Live(take parts)) => take parts,
         Ok(Batch(version, _, _, take groups, _, _)) => {
@@ -595,8 +681,9 @@ fn took[S: codec, M: codec](mut room: Membership[S, M], take frame: Result[runne
                 }
             }
             if grant == Some(Denied) && room.grant != grant {
-                if room.grant != None || room.member.roster.incarnation != None ||
-                    room.member.full {
+                if room.grant != None
+                    || room.member.roster.incarnation != None
+                    || room.member.full {
                     list.push(mut into, Lost)
                 }
                 room.member = new_member()
@@ -646,8 +733,17 @@ fn took[S: codec, M: codec](mut room: Membership[S, M], take frame: Result[runne
         } else {
             0u64
         }
-        if let Error(e) = timed_part(mut room.member, room.state, room.message, part, mut into,
-            mut room.playback, arrival_us) {
+        if let Error(
+            e,
+        ) = timed_part(
+            mut room.member,
+            room.state,
+            room.message,
+            part,
+            mut into,
+            mut room.playback,
+            arrival_us,
+        ) {
             ended(mut room, mut into)
             return Error(e)
         }

@@ -37,11 +37,13 @@ pub fn worker_cost(form: WorkerForm) -> WorkerBudget {
 }
 
 pub fn client_cost(source: credential.Credential) -> WorkerBudget {
-    worker_cost(match source {
-        Provider(_) => SocketWithProvider,
-        Anonymous => SocketWorkers,
-        Shared(_) => SocketWorkers,
-    })
+    worker_cost(
+        match source {
+            Provider(_) => SocketWithProvider,
+            Anonymous => SocketWorkers,
+            Shared(_) => SocketWorkers,
+        },
+    )
 }
 
 pub fn admit_workers(needed: WorkerBudget, available: WorkerBudget) -> Result[(), WorkerShortage] {
@@ -204,13 +206,22 @@ pub fn entry_key[A, R](e: Callee[A, R]) -> Bytes {
     clone(e.key)
 }
 
-fn callee[F, A, R](f: StaticFn[F], kind: runner.Kind, args: std.codec.Codec[A],
-    reply: std.codec.Codec[R]) -> Callee[A, R] {
+fn callee[F, A, R](
+    f: StaticFn[F],
+    kind: runner.Kind,
+    args: std.codec.Codec[A],
+    reply: std.codec.Codec[R],
+) -> Callee[A, R] {
     recovery_callee(f, kind, Recovered, args, reply)
 }
 
-fn recovery_callee[F, A, R](f: StaticFn[F], kind: runner.Kind, recovery: runner.Recovery,
-    args: std.codec.Codec[A], reply: std.codec.Codec[R]) -> Callee[A, R] {
+fn recovery_callee[F, A, R](
+    f: StaticFn[F],
+    kind: runner.Kind,
+    recovery: runner.Recovery,
+    args: std.codec.Codec[A],
+    reply: std.codec.Codec[R],
+) -> Callee[A, R] {
     let derived = if kind == Transact {
         runner.transact_key(f, recovery, args, reply)
     } else {
@@ -227,49 +238,58 @@ fn recovery_callee[F, A, R](f: StaticFn[F], kind: runner.Kind, recovery: runner.
     Callee(key: take key, kind: kind, local: local, args: args, reply: reply)
 }
 
-pub fn compute_entry[A: codec, R: codec](f: StaticFn[fn(take A) -> Result[R, Capacity]]) -> Callee[
-    A, R] {
+pub fn compute_entry[A: codec, R: codec](
+    f: StaticFn[fn(take A) -> Result[R, Capacity]],
+) -> Callee[A, R] {
     callee(f, Compute, std.codec.of(), std.codec.of())
 }
 
-pub fn granted_entry[G, A: codec, R: codec](f: StaticFn[fn(G, runner.Caller, take A) -> Result[R,
-    Capacity] waits]) -> Callee[A, R] {
+pub fn granted_entry[G, A: codec, R: codec](
+    f: StaticFn[fn(G, runner.Caller, take A) -> Result[R, Capacity] waits],
+) -> Callee[A, R] {
     callee(f, Granted, std.codec.of(), std.codec.of())
 }
 
-pub fn transact_entry[H, A: codec, R: codec, E: codec](f: StaticFn[fn(mut store.Tx, H,
-    runner.Caller, take A) -> Result[R, E]]) -> Callee[A, Result[R, E]] {
+pub fn transact_entry[H, A: codec, R: codec, E: codec](
+    f: StaticFn[fn(mut store.Tx, H, runner.Caller, take A) -> Result[R, E]],
+) -> Callee[A, Result[R, E]] {
     callee(f, Transact, std.codec.of(), std.codec.of())
 }
 
-pub fn unrecovered_entry[H, A: codec, R: codec, E: codec](f: StaticFn[fn(mut store.Tx, H,
-    runner.Caller, take A) -> Result[R, E]]) -> Callee[A, Result[R, E]] {
+pub fn unrecovered_entry[H, A: codec, R: codec, E: codec](
+    f: StaticFn[fn(mut store.Tx, H, runner.Caller, take A) -> Result[R, E]],
+) -> Callee[A, Result[R, E]] {
     recovery_callee(f, Transact, Unrecovered, std.codec.of(), std.codec.of())
 }
 
 // A `transact_via_*` or `query_as_via` registration is named by its `definition`, whose type
 // says nothing of A or R, so each via form also takes the registration's `run`, which fixes them.
 // The descriptor and `Env` do not enter the key.
-pub fn transact_via_entry[F, H, Env, A: codec, R: codec, E: codec](definition: StaticFn[F], run: fn(
-    mut store.Tx, H, runner.Caller, take A, Env) -> Result[R, E]) -> Callee[A, Result[R, E]] {
+pub fn transact_via_entry[F, H, Env, A: codec, R: codec, E: codec](
+    definition: StaticFn[F],
+    run: fn(mut store.Tx, H, runner.Caller, take A, Env) -> Result[R, E],
+) -> Callee[A, Result[R, E]] {
     callee(definition, Transact, std.codec.of(), std.codec.of())
 }
 
-pub fn unrecovered_via_entry[F, H, Env, A: codec, R: codec, E: codec](definition: StaticFn[F],
-    run: fn(mut store.Tx, H, runner.Caller, take A, Env) -> Result[R, E]) -> Callee[A, Result[R,
-    E]] {
+pub fn unrecovered_via_entry[F, H, Env, A: codec, R: codec, E: codec](
+    definition: StaticFn[F],
+    run: fn(mut store.Tx, H, runner.Caller, take A, Env) -> Result[R, E],
+) -> Callee[A, Result[R, E]] {
     recovery_callee(definition, Transact, Unrecovered, std.codec.of(), std.codec.of())
 }
 
-pub fn participating_via_entry[F, H, S, Env, A: codec, R: codec, E: codec](definition: StaticFn[F],
-    run: fn(mut store.Tx, H, runner.Caller, u64, S, take A, Env) -> Result[R, E]) -> Callee[A,
-    Result[R, E]] {
+pub fn participating_via_entry[F, H, S, Env, A: codec, R: codec, E: codec](
+    definition: StaticFn[F],
+    run: fn(mut store.Tx, H, runner.Caller, u64, S, take A, Env) -> Result[R, E],
+) -> Callee[A, Result[R, E]] {
     recovery_callee(definition, Transact, Participating, std.codec.of(), std.codec.of())
 }
 
 // The head supplies the boot stamp and the session; the caller sends only A (H6).
-pub fn participating_entry[H, S, A: codec, R: codec, E: codec](f: StaticFn[fn(mut store.Tx, H,
-    runner.Caller, u64, S, take A) -> Result[R, E]]) -> Callee[A, Result[R, E]] {
+pub fn participating_entry[H, S, A: codec, R: codec, E: codec](
+    f: StaticFn[fn(mut store.Tx, H, runner.Caller, u64, S, take A) -> Result[R, E]],
+) -> Callee[A, Result[R, E]] {
     recovery_callee(f, Transact, Participating, std.codec.of(), std.codec.of())
 }
 
@@ -284,37 +304,52 @@ pub fn view_entry_key[A, R](e: ViewEntry[A, R]) -> Bytes {
     entry_key(e.callee)
 }
 
-fn view_entry[F, H: send, A: codec, R: codec](f: StaticFn[F], declared: runner.Slots[H]) ->
-    ViewEntry[A, R] {
+fn view_entry[F, H: send, A: codec, R: codec](
+    f: StaticFn[F],
+    declared: runner.Slots[H],
+) -> ViewEntry[A, R] {
     let args: std.codec.Codec[A] = std.codec.of()
     let reply: std.codec.Codec[R] = std.codec.of()
     let schema = result.unwrap(runner.query_result_schema(reply, declared))
     let identity = code.identity(f)
-    let key = runner.entry_key(identity, result.unwrap(std.codec.schema_fingerprint(args)),
-        std.codec.fingerprint_of(schema), None)
-    ViewEntry(callee: Callee(key: take key, kind: Query, local: false, args: args, reply: reply),
-        row_checks: runner.row_checks(declared))
+    let key = runner.entry_key(
+        identity,
+        result.unwrap(std.codec.schema_fingerprint(args)),
+        std.codec.fingerprint_of(schema),
+        None,
+    )
+    ViewEntry(
+        callee: Callee(key: take key, kind: Query, local: false, args: args, reply: reply),
+        row_checks: runner.row_checks(declared),
+    )
 }
 
-pub fn query_entry[H: send, A: codec, R: codec](f: StaticFn[fn(store.Tx, H, take A) -> Result[
-    runner.Answer[R], Capacity]], declared: runner.Slots[H]) -> ViewEntry[A, R] {
+pub fn query_entry[H: send, A: codec, R: codec](
+    f: StaticFn[fn(store.Tx, H, take A) -> Result[runner.Answer[R], Capacity]],
+    declared: runner.Slots[H],
+) -> ViewEntry[A, R] {
     view_entry(f, declared)
 }
 
-pub fn query_as_entry[H: send, A: codec, R: codec](f: StaticFn[fn(store.Tx, H, runner.Caller,
-    take A) -> Result[runner.Answer[R], Capacity]], declared: runner.Slots[H]) -> ViewEntry[A, R] {
+pub fn query_as_entry[H: send, A: codec, R: codec](
+    f: StaticFn[fn(store.Tx, H, runner.Caller, take A) -> Result[runner.Answer[R], Capacity]],
+    declared: runner.Slots[H],
+) -> ViewEntry[A, R] {
     view_entry(f, declared)
 }
 
-pub fn query_as_via_entry[H: send, F, Env, A: codec, R: codec](definition: StaticFn[F], run: fn(
-    store.Tx, H, runner.Caller, take A, Env) -> Result[runner.Answer[R], Capacity],
-    declared: runner.Slots[H]) -> ViewEntry[A, R] {
+pub fn query_as_via_entry[H: send, F, Env, A: codec, R: codec](
+    definition: StaticFn[F],
+    run: fn(store.Tx, H, runner.Caller, take A, Env) -> Result[runner.Answer[R], Capacity],
+    declared: runner.Slots[H],
+) -> ViewEntry[A, R] {
     view_entry(definition, declared)
 }
 
 // The place's entry keys in registration order, as its Hello lists them.
-pub fn entry_keys[G: send, H: shareable + inert + send](place: StaticFn[fn(mut runner.Registry[G,
-    H]) -> Result[(), runner.RegisterError]]) -> Result[List[Bytes], runner.StartError] {
+pub fn entry_keys[G: send, H: shareable + inert + send](
+    place: StaticFn[fn(mut runner.Registry[G, H]) -> Result[(), runner.RegisterError]],
+) -> Result[List[Bytes], runner.StartError] {
     let mut r: runner.Registry[G, H] = runner.registry()
     let run = code.callable(place)
     if let Error(e) = run(mut r) {
@@ -331,42 +366,93 @@ pub fn entry_keys[G: send, H: shareable + inert + send](place: StaticFn[fn(mut r
     }
     let mut keys: List[Bytes] = list.with_capacity(list.len(entries))
     for d in entries {
-        list.push(mut keys, runner.entry_key(view d.identity, std.codec.fingerprint_of(d.args),
-            std.codec.fingerprint_of(d.result), d.recovery))
+        list.push(
+            mut keys,
+            runner.entry_key(
+                view d.identity,
+                std.codec.fingerprint_of(d.args),
+                std.codec.fingerprint_of(d.result),
+                d.recovery,
+            ),
+        )
     }
     Ok(take keys)
 }
 
 // A client on a fresh stream, or with `resume` (from `resume_at`) on the stream an earlier
 // connection of the same Caller called on, at that stream's next position.
-pub fn client_at(tasks: Tasks, budget: WorkerBudget, net: Net, clock: Clock, random: Random,
-    keys: List[Bytes], socket: std.wsock.Config, address: Addr, authority: Bytes,
-    take source: credential.Credential, resume: Option[wire_client.Resume], within_ms: u64) ->
-    Result[Client, CallError] waits {
+pub fn client_at(
+    tasks: Tasks,
+    budget: WorkerBudget,
+    net: Net,
+    clock: Clock,
+    random: Random,
+    keys: List[Bytes],
+    socket: std.wsock.Config,
+    address: Addr,
+    authority: Bytes,
+    take source: credential.Credential,
+    resume: Option[wire_client.Resume],
+    within_ms: u64,
+) -> Result[Client, CallError] waits {
     let auth = credential.session(tasks, budget, take source) ?=> Underfunded
     let d = wire_client.Destination(
-        route: Tcp(net, address, clone(authority), string.from("/hirsel")), clock, random,
-        socket: clone(socket), within_ms, idle_ms: socket.idle_ms)
+        route: Tcp(net, address, clone(authority), string.from("/hirsel")),
+        clock,
+        random,
+        socket: clone(socket),
+        within_ms,
+        idle_ms: socket.idle_ms,
+    )
     new_client(tasks, take d, keys, take auth, resume)
 }
 
 /// A client over any route (`wire_client.route` reads one from a `ws://` or `wss://` URL).
 /// A TLS refusal of the route's server name or trust is `Tls` with its failure.
-pub fn client_route(tasks: Tasks, budget: WorkerBudget, take route: wire_client.Route, clock: Clock,
-    random: Random, keys: List[Bytes], socket: std.wsock.Config, take source: credential.Credential,
-    resume: Option[wire_client.Resume], within_ms: u64) -> Result[Client, CallError] waits {
+pub fn client_route(
+    tasks: Tasks,
+    budget: WorkerBudget,
+    take route: wire_client.Route,
+    clock: Clock,
+    random: Random,
+    keys: List[Bytes],
+    socket: std.wsock.Config,
+    take source: credential.Credential,
+    resume: Option[wire_client.Resume],
+    within_ms: u64,
+) -> Result[Client, CallError] waits {
     let auth = credential.session(tasks, budget, take source) ?=> Underfunded
-    let d = wire_client.Destination(route: take route, clock, random, socket: clone(socket),
-        within_ms, idle_ms: socket.idle_ms)
+    let d = wire_client.Destination(
+        route: take route,
+        clock,
+        random,
+        socket: clone(socket),
+        within_ms,
+        idle_ms: socket.idle_ms,
+    )
     new_client(tasks, take d, keys, take auth, resume)
 }
 
-pub fn client_dial(tasks: Tasks, budget: WorkerBudget, dialer: std.wsock.Dialer, clock: Clock,
-    random: Random, keys: List[Bytes], socket: std.wsock.Config, take source: credential.Credential,
-    resume: Option[wire_client.Resume]) -> Result[Client, CallError] waits {
+pub fn client_dial(
+    tasks: Tasks,
+    budget: WorkerBudget,
+    dialer: std.wsock.Dialer,
+    clock: Clock,
+    random: Random,
+    keys: List[Bytes],
+    socket: std.wsock.Config,
+    take source: credential.Credential,
+    resume: Option[wire_client.Resume],
+) -> Result[Client, CallError] waits {
     let auth = credential.session(tasks, budget, take source) ?=> Underfunded
-    let d = wire_client.Destination(route: InProcess(std.wsock.copy_dialer(dialer)), clock, random,
-        socket: clone(socket), within_ms: socket.hello_ms, idle_ms: socket.idle_ms)
+    let d = wire_client.Destination(
+        route: InProcess(std.wsock.copy_dialer(dialer)),
+        clock,
+        random,
+        socket: clone(socket),
+        within_ms: socket.hello_ms,
+        idle_ms: socket.idle_ms,
+    )
     new_client(tasks, take d, keys, take auth, resume)
 }
 
@@ -392,8 +478,9 @@ fn open_error(take e: wire_client.OpenError, close_code: Option[u16]) -> CallErr
         Transport(_) if close_code == Some(4402u16) => BindingRevoked,
         // 4404: the place's binding names the reserved issuer. 4405: the place serves another
         // wire revision. No reconnect can succeed, so neither is retried.
-        Transport(Protocol(code)) if close_code == Some(code) && (code == 4404u16 || code ==
-            4405u16) => Incompatible(code),
+        Transport(
+            Protocol(code),
+        ) if close_code == Some(code) && (code == 4404u16 || code == 4405u16) => Incompatible(code),
         Transport(Protocol(1013u16)) => ConnectUnavailable(close_code),
         Transport(Http(503u16)) => ConnectUnavailable(None),
         Transport(Network(Tls(failure))) => Tls(failure),
@@ -405,15 +492,30 @@ fn open_error(take e: wire_client.OpenError, close_code: Option[u16]) -> CallErr
     }
 }
 
-fn new_client(tasks: Tasks, take d: wire_client.Destination, keys: List[Bytes],
-    take session: credential.Session, resume: Option[wire_client.Resume]) -> Result[Client,
-    CallError] waits {
+fn new_client(
+    tasks: Tasks,
+    take d: wire_client.Destination,
+    keys: List[Bytes],
+    take session: credential.Session,
+    resume: Option[wire_client.Resume],
+) -> Result[Client, CallError] waits {
     let mut auth = take session
     let mut inbox: Option[wire_client.Mailbox] = Some(channel.new(64u64))
     let mut close_code: Option[u16] = None
     let (noting, notes): (Sender[wire_client.Note], Receiver[wire_client.Note]) = channel.new(1u64)
-    let conn = wire_client.establish(tasks, d, keys, mut auth, false, d.within_ms, None, mut inbox,
-        mut close_code, Some(take notes)) ?=> |e| open_error(e, close_code)
+    let conn = wire_client.establish(
+        tasks,
+        d,
+        keys,
+        mut auth,
+        false,
+        d.within_ms,
+        None,
+        mut inbox,
+        mut close_code,
+        Some(take notes),
+    )
+        ?=> |e| open_error(e, close_code)
     let sig = channel.sender(conn.wake)
     let caller: store.Caller = clone(conn.caller)
     let clock = d.clock
@@ -427,11 +529,32 @@ fn new_client(tasks: Tasks, take d: wire_client.Destination, keys: List[Bytes],
         next_p = r.next
     }
     let window = cell.get(conn.window)
-    Ok(Client(conn: Some(take conn), mailbox: None, sig: take sig, pending_wake: false,
-        expired: false, last_close_code: close_code, tasks, destination: take d, auth: take auth,
-        caller: take caller, keys: clone(keys), stream, next_p, next_local: 0u64,
-        images: publications(), bookmark: None, clock, window, head: None, queue: deque.new(),
-        landed: deque.new(), held: None, note: None, noting: Some(take noting)))
+    Ok(Client(
+        conn: Some(take conn),
+        mailbox: None,
+        sig: take sig,
+        pending_wake: false,
+        expired: false,
+        last_close_code: close_code,
+        tasks,
+        destination: take d,
+        auth: take auth,
+        caller: take caller,
+        keys: clone(keys),
+        stream,
+        next_p,
+        next_local: 0u64,
+        images: publications(),
+        bookmark: None,
+        clock,
+        window,
+        head: None,
+        queue: deque.new(),
+        landed: deque.new(),
+        held: None,
+        note: None,
+        noting: Some(take noting),
+    ))
 }
 
 pub fn last_close_code(c: Client) -> Option[u16] {
@@ -493,8 +616,12 @@ fn receive(c: Client) -> wire_client.Incoming waits {
     }
 }
 
-fn direct(mut c: Client, until: u64, within_ms: u64, visit: EventVisitor) -> Result[runner.Frame,
-    CallError] waits {
+fn direct(
+    mut c: Client,
+    until: u64,
+    within_ms: u64,
+    visit: EventVisitor,
+) -> Result[runner.Frame, CallError] waits {
     let Some(conn) = view c.conn else {
         return Error(Closed)
     }
@@ -514,8 +641,11 @@ fn direct(mut c: Client, until: u64, within_ms: u64, visit: EventVisitor) -> Res
     }
 }
 
-fn consume(mut c: Client, take next: wire_client.Incoming, visit: EventVisitor) -> Result[bool,
-    CallError] waits {
+fn consume(
+    mut c: Client,
+    take next: wire_client.Incoming,
+    visit: EventVisitor,
+) -> Result[bool, CallError] waits {
     match take next {
         Got(take f, _) => {
             absorb(mut c, take f, visit)?
@@ -549,8 +679,12 @@ fn disconnect(mut c: Client, visit: EventVisitor) waits {
     }
     c.last_close_code = wire_client.shut_code(conn)
     c.expired = c.last_close_code == Some(4401u16)
-    let wire_client.Conn(from: take inbox, reading: take reader, writing: take writer, ..) =
-        take conn
+    let wire_client.Conn(
+        from: take inbox,
+        reading: take reader,
+        writing: take writer,
+        ..,
+    ) = take conn
     let _ = task.cancel_join(take reader)
     let _ = task.cancel_join(take writer)
     while let Ok(take old) = channel.try_receive(inbox) {
@@ -577,13 +711,25 @@ fn reconnect(mut c: Client, within_ms: u64) -> Result[(), CallError] waits {
     // Each connection's reader gets the registration before it reads a frame.
     let (noting, notes): (Sender[wire_client.Note], Receiver[wire_client.Note]) = channel.new(1u64)
     if let Some(note) = c.note {
-        let _ = channel.try_send(noting,
-            wire_client.Note(to: channel.sender(note.to), value: note.value))
+        let _ = channel.try_send(
+            noting,
+            wire_client.Note(to: channel.sender(note.to), value: note.value),
+        )
     }
     c.noting = Some(take noting)
-    let conn = wire_client.establish(c.tasks, c.destination, c.keys, mut c.auth, expired, within_ms,
-        c.bookmark, mut c.mailbox, mut c.last_close_code, Some(take notes)) ?=> |e| open_error(e,
-        c.last_close_code)
+    let conn = wire_client.establish(
+        c.tasks,
+        c.destination,
+        c.keys,
+        mut c.auth,
+        expired,
+        within_ms,
+        c.bookmark,
+        mut c.mailbox,
+        mut c.last_close_code,
+        Some(take notes),
+    )
+        ?=> |e| open_error(e, c.last_close_code)
     let moved = conn.caller != c.caller
     if moved {
         c.stream = conn.stream
@@ -618,8 +764,11 @@ fn publication_error(take issue: PublicationError) -> CallError {
     }
 }
 
-fn accept_reply(mut c: Client, want: ReplyTarget, take reply: Option[runner.Outcome]) -> Option[
-    Landed] {
+fn accept_reply(
+    mut c: Client,
+    want: ReplyTarget,
+    take reply: Option[runner.Outcome],
+) -> Option[Landed] {
     let Some(take answer) = take reply else {
         return None
     }
@@ -631,14 +780,21 @@ fn accept_reply(mut c: Client, want: ReplyTarget, take reply: Option[runner.Outc
     Some(Landed(outcome: take answer, version: c.images.version))
 }
 
-fn step(mut c: Client, take f: runner.Frame, want: ReplyTarget, visit: EventVisitor) -> Result[
-    Option[Landed], CallError] waits {
+fn step(
+    mut c: Client,
+    take f: runner.Frame,
+    want: ReplyTarget,
+    visit: EventVisitor,
+) -> Result[Option[Landed], CallError] waits {
     if let Credit(epoch, grant) = f {
         wire_client.grant(mut c.window, epoch, grant)
-        if c.window.grant.calls > c.window.spent_calls || c.window.grant.byte_count >
-            c.window.spent_bytes {
-            let idle = wire_client.report_window(mut c.window, wire_client.IDLE_WINDOW,
-                wire_client.IDLE_WINDOW)
+        if c.window.grant.calls > c.window.spent_calls
+            || c.window.grant.byte_count > c.window.spent_bytes {
+            let idle = wire_client.report_window(
+                mut c.window,
+                wire_client.IDLE_WINDOW,
+                wire_client.IDLE_WINDOW,
+            )
             write(mut c, take idle)?
         }
         return Ok(None)
@@ -683,8 +839,12 @@ pub fn wait_for(mut c: Client, tasks: Tasks, at: u64) -> Result[bool, CallError]
     wait_visiting(mut c, tasks, at, ignore_event)
 }
 
-pub fn wait_visiting(mut c: Client, tasks: Tasks, at: u64, visit: EventVisitor) -> Result[bool,
-    CallError] waits {
+pub fn wait_visiting(
+    mut c: Client,
+    tasks: Tasks,
+    at: u64,
+    visit: EventVisitor,
+) -> Result[bool, CallError] waits {
     if replace(mut c.pending_wake, false) {
         return Ok(true)
     }
@@ -716,13 +876,22 @@ fn encoded[A](codec: std.codec.Codec[A], a: A) -> Result[Bytes, CallError] {
     }
 }
 
-pub fn call[A: codec, R: codec](mut c: Client, e: Callee[A, R], take a: A, deadline_ms: u32) ->
-    Result[Replied[R], CallError] waits {
+pub fn call[A: codec, R: codec](
+    mut c: Client,
+    e: Callee[A, R],
+    take a: A,
+    deadline_ms: u32,
+) -> Result[Replied[R], CallError] waits {
     call_visiting(mut c, e, take a, deadline_ms, ignore_event)
 }
 
-pub fn call_visiting[A: codec, R: codec](mut c: Client, e: Callee[A, R], take a: A,
-    deadline_ms: u32, visit: EventVisitor) -> Result[Replied[R], CallError] waits {
+pub fn call_visiting[A: codec, R: codec](
+    mut c: Client,
+    e: Callee[A, R],
+    take a: A,
+    deadline_ms: u32,
+    visit: EventVisitor,
+) -> Result[Replied[R], CallError] waits {
     let Some(slot) = slot_of(c, e.key) else {
         return Ok(Replied(answer: Refused(NoEntry), version: c.images.version))
     }
@@ -735,13 +904,22 @@ pub fn call_visiting[A: codec, R: codec](mut c: Client, e: Callee[A, R], take a:
 // Ask again for a call that ended `Unsettled`: the same Caller, stream, position and bytes,
 // so the place returns the saved reply or runs a call that never committed, once. The client's
 // own stream and next position do not move.
-pub fn settle[A: codec, R: codec](mut c: Client, e: Callee[A, R], take pending: Pending,
-    deadline_ms: u32) -> Result[Replied[R], CallError] waits {
+pub fn settle[A: codec, R: codec](
+    mut c: Client,
+    e: Callee[A, R],
+    take pending: Pending,
+    deadline_ms: u32,
+) -> Result[Replied[R], CallError] waits {
     settle_visiting(mut c, e, take pending, deadline_ms, ignore_event)
 }
 
-pub fn settle_visiting[A: codec, R: codec](mut c: Client, e: Callee[A, R], take pending: Pending,
-    deadline_ms: u32, visit: EventVisitor) -> Result[Replied[R], CallError] waits {
+pub fn settle_visiting[A: codec, R: codec](
+    mut c: Client,
+    e: Callee[A, R],
+    take pending: Pending,
+    deadline_ms: u32,
+    visit: EventVisitor,
+) -> Result[Replied[R], CallError] waits {
     if pending.caller != c.caller {
         return Error(CallerChanged)
     }
@@ -762,15 +940,24 @@ pub fn settle_visiting[A: codec, R: codec](mut c: Client, e: Callee[A, R], take 
 // it. The deadline runs from here. `Backlog`: STARTED_MAX calls already await `finished`.
 // `Closed`: the connection is lost, and `reopen` or a waiting call restores it. A refused start
 // queued nothing.
-pub fn start[A: codec, R: codec](mut c: Client, e: Callee[A, R], take a: A, deadline_ms: u32,
-    tag: u64) -> Result[(), CallError] waits {
+pub fn start[A: codec, R: codec](
+    mut c: Client,
+    e: Callee[A, R],
+    take a: A,
+    deadline_ms: u32,
+    tag: u64,
+) -> Result[(), CallError] waits {
     if e.kind != Transact {
         return Error(Protocol("start: not a transact entry"))
     }
-    let waiting = deque.len(c.queue) + deque.len(c.landed) + (match c.head {
-        Some(_) => 1u64,
-        None => 0u64,
-    })
+    let waiting = deque.len(c.queue)
+        + deque.len(c.landed)
+        + (
+            match c.head {
+                Some(_) => 1u64,
+                None => 0u64,
+            }
+        )
     if waiting >= STARTED_MAX {
         return Error(Backlog(STARTED_MAX))
     }
@@ -854,15 +1041,41 @@ pub fn reopen(mut c: Client, within_ms: u64) -> Result[(), CallError] waits {
     reconnect(mut c, within_ms)
 }
 
-fn enqueue[A, R](mut c: Client, e: Callee[A, R], slot: Option[u32], take arg: Bytes,
-    deadline_ms: u32, tag: u64, held: bool, take caller: store.Caller, at: Option[(store.StreamId,
-    u64)]) {
+fn enqueue[A, R](
+    mut c: Client,
+    e: Callee[A, R],
+    slot: Option[u32],
+    take arg: Bytes,
+    deadline_ms: u32,
+    tag: u64,
+    held: bool,
+    take caller: store.Caller,
+    at: Option[(store.StreamId, u64)],
+) {
     let ms: u64 = int.widen(deadline_ms)
     let until = std.clock.deadline_after_ms(host.mono_ns(c.clock), ms)
     let fixed = at != None
-    deque.push_back(mut c.queue, Flight(validate: validator(e.reply), tag, held, key: clone(e.key),
-        slot, kind: e.kind, local: e.local, arg: take arg, ms, until, caller: take caller, fixed,
-        at, local_id: 0u64, phase: Unsent, sent: false))
+    deque.push_back(
+        mut c.queue,
+        Flight(
+            validate: validator(e.reply),
+            tag,
+            held,
+            key: clone(e.key),
+            slot,
+            kind: e.kind,
+            local: e.local,
+            arg: take arg,
+            ms,
+            until,
+            caller: take caller,
+            fixed,
+            at,
+            local_id: 0u64,
+            phase: Unsent,
+            sent: false,
+        ),
+    )
 }
 
 fn land(mut c: Client, take f: Flight, take result: Result[Landed, CallError]) {
@@ -870,8 +1083,13 @@ fn land(mut c: Client, take f: Flight, take result: Result[Landed, CallError]) {
     let settled: Result[Landed, CallError] = match take result {
         Error(_) if fixed => {
             let (stream, p) = option.unwrap(at)
-            Error(
-                Unsettled(Pending(caller: take caller, stream, p, key: clone(key), arg: take arg)))
+            Error(Unsettled(Pending(
+                caller: take caller,
+                stream,
+                p,
+                key: clone(key),
+                arg: take arg,
+            )))
         },
         take other => take other,
     }
@@ -894,24 +1112,35 @@ fn unresolved(mut c: Client, f: Flight) -> CallError {
     c.next_p = 0u64
     if f.kind == Transact && !f.local && f.caller.issuer != 1u8 {
         if let Some((stream, p)) = f.at {
-            return Unsettled(
-                Pending(caller: clone(f.caller), stream, p, key: clone(f.key), arg: clone(f.arg)))
+            return Unsettled(Pending(
+                caller: clone(f.caller),
+                stream,
+                p,
+                key: clone(f.key),
+                arg: clone(f.arg),
+            ))
         }
     }
     LocallyUnknown
 }
 
 fn item_bytes(f: Flight) -> u64 {
-    (if f.local {
-        runner.LOCAL_ITEM_HEADER_BYTES
-    } else {
-        runner.CALL_ITEM_HEADER_BYTES
-    }) + list.len(f.arg)
+    (
+        if f.local {
+            runner.LOCAL_ITEM_HEADER_BYTES
+        } else {
+            runner.CALL_ITEM_HEADER_BYTES
+        }
+    )
+        + list.len(f.arg)
 }
 
 fn withdraw(mut c: Client) waits {
-    let idle = wire_client.report_window(mut c.window, wire_client.IDLE_WINDOW,
-        wire_client.IDLE_WINDOW)
+    let idle = wire_client.report_window(
+        mut c.window,
+        wire_client.IDLE_WINDOW,
+        wire_client.IDLE_WINDOW,
+    )
     let _ = write(mut c, take idle)
 }
 
@@ -970,8 +1199,14 @@ fn advance(mut c: Client) -> bool waits {
         let amount = item_bytes(f)
         let maximum: u64 = int.widen(c.window.frame_max)
         if amount + runner.CALL_FRAME_HEADER_BYTES > maximum {
-            land(mut c, take f, Error(WindowRefused(int.narrow(order.min(amount, 4294967295u64)),
-                int.narrow(int.saturating_sub(maximum, runner.CALL_FRAME_HEADER_BYTES)))))
+            land(
+                mut c,
+                take f,
+                Error(WindowRefused(
+                    int.narrow(order.min(amount, 4294967295u64)),
+                    int.narrow(int.saturating_sub(maximum, runner.CALL_FRAME_HEADER_BYTES)),
+                )),
+            )
             continue
         }
         let want = wire_client.one_call(amount)
@@ -1006,8 +1241,16 @@ fn advance(mut c: Client) -> bool waits {
             c.next_local += 1u64
             let id = c.next_local
             let mut items: List[runner.LocalItem] = list.with_capacity(1u64)
-            list.push(mut items, runner.LocalItem(id: id, slot: slot, deadline_ms: deadline_ms,
-                arg: clone(f.arg), trace: None))
+            list.push(
+                mut items,
+                runner.LocalItem(
+                    id: id,
+                    slot: slot,
+                    deadline_ms: deadline_ms,
+                    arg: clone(f.arg),
+                    trace: None,
+                ),
+            )
             if let Error(_) = write(mut c, Call(list.new(), take items)) {
                 c.head = Some(take f)
                 return false
@@ -1018,8 +1261,9 @@ fn advance(mut c: Client) -> bool waits {
                 Some(place) => place,
                 None => (c.stream, c.next_p),
             }
-            if let Error(_) = write(mut c,
-                runner.single_call(on, p, slot, deadline_ms, clone(f.arg))) {
+            if let Error(
+                _,
+            ) = write(mut c, runner.single_call(on, p, slot, deadline_ms, clone(f.arg))) {
                 c.head = Some(take f)
                 return false
             }
@@ -1041,8 +1285,11 @@ fn tend(mut c: Client, visit: EventVisitor) waits {
 
 // Applies one frame. The head call takes its credit, its refusal or its outcome. An error no
 // call took is the caller's.
-fn absorb(mut c: Client, take frame: runner.Frame, visit: EventVisitor) -> Result[(),
-    CallError] waits {
+fn absorb(
+    mut c: Client,
+    take frame: runner.Frame,
+    visit: EventVisitor,
+) -> Result[(), CallError] waits {
     let Some(take flight) = replace(mut c.head, None) else {
         return match step(mut c, take frame, NoReply, visit) {
             Error(Closed) => {
@@ -1060,8 +1307,14 @@ fn absorb(mut c: Client, take frame: runner.Frame, visit: EventVisitor) -> Resul
                 wire_client.grant(mut c.window, epoch, value)
                 Ok(None)
             },
-            WindowRefused(epoch, size, limit) if epoch == c.window.epoch && size ==
-                wire_client.one_call(item_bytes(f)).head_bytes => Error(WindowRefused(size, limit)),
+            WindowRefused(
+                epoch,
+                size,
+                limit,
+            ) if epoch == c.window.epoch
+                && size
+                    == wire_client.one_call(item_bytes(f))
+                        .head_bytes => Error(WindowRefused(size, limit)),
             take next => step(mut c, take next, NoReply, visit),
         },
         OnWire => {
@@ -1081,8 +1334,9 @@ fn absorb(mut c: Client, take frame: runner.Frame, visit: EventVisitor) -> Resul
         Ok(None) => {
             c.head = Some(take f)
         },
-        Ok(Some(Landed(outcome: Abandoned, ..))) if f.local => land(mut c, take f,
-            Error(LocallyUnknown)),
+        Ok(
+            Some(Landed(outcome: Abandoned, ..)),
+        ) if f.local => land(mut c, take f, Error(LocallyUnknown)),
         Ok(Some(take answer)) => land(mut c, take f, Ok(take answer)),
         Error(Closed) => {
             c.head = Some(take f)
@@ -1206,8 +1460,11 @@ fn pump(mut c: Client, visit: EventVisitor) waits {
     }
 }
 
-fn replied[A, R](e: Callee[A, R], take outcome: runner.Outcome, version: u64) -> Result[Replied[R],
-    CallError] {
+fn replied[A, R](
+    e: Callee[A, R],
+    take outcome: runner.Outcome,
+    version: u64,
+) -> Result[Replied[R], CallError] {
     let answer = match take outcome {
         Returned(b) => match std.codec.decode(e.reply, b) {
             Ok(take value) => Returned(take value),
@@ -1221,8 +1478,13 @@ fn replied[A, R](e: Callee[A, R], take outcome: runner.Outcome, version: u64) ->
     Ok(Replied(answer: take answer, version))
 }
 
-fn wait_until(mut c: Client, sub: u32, after: Option[u64], within_ms: u64, visit: EventVisitor) ->
-    Result[(), CallError] waits {
+fn wait_until(
+    mut c: Client,
+    sub: u32,
+    after: Option[u64],
+    within_ms: u64,
+    visit: EventVisitor,
+) -> Result[(), CallError] waits {
     let until = std.clock.deadline_after_ms(host.mono_ns(c.clock), within_ms)
     while !(opened(c.images, sub, after) ?=> publication_error) {
         tend(mut c, visit)
@@ -1234,8 +1496,10 @@ fn wait_until(mut c: Client, sub: u32, after: Option[u64], within_ms: u64, visit
                 if left == 0u64 {
                     return Error(Deadline(within_ms))
                 }
-                reconnect(mut c,
-                    order.min((left + 999999u64) / 1000000u64, c.destination.within_ms))?
+                reconnect(
+                    mut c,
+                    order.min((left + 999999u64) / 1000000u64, c.destination.within_ms),
+                )?
             },
             Error(take why) => return Error(take why),
         }
@@ -1243,13 +1507,22 @@ fn wait_until(mut c: Client, sub: u32, after: Option[u64], within_ms: u64, visit
     Ok(())
 }
 
-pub fn subscribe[A: codec, R](mut c: Client, e: ViewEntry[A, R], take a: A, within_ms: u64) ->
-    Result[Subscription[R], CallError] waits {
+pub fn subscribe[A: codec, R](
+    mut c: Client,
+    e: ViewEntry[A, R],
+    take a: A,
+    within_ms: u64,
+) -> Result[Subscription[R], CallError] waits {
     subscribe_visiting(mut c, e.callee, take a, e.row_checks, None, within_ms, ignore_event)
 }
 
-fn begin_subscription[A: codec, R](mut c: Client, e: Callee[A, R], take a: A, row_checks: List[
-    runner.RowCheck], take payload: Option[Validator]) -> Result[Subscription[R], CallError] waits {
+fn begin_subscription[A: codec, R](
+    mut c: Client,
+    e: Callee[A, R],
+    take a: A,
+    row_checks: List[runner.RowCheck],
+    take payload: Option[Validator],
+) -> Result[Subscription[R], CallError] waits {
     let Some(slot) = slot_of(c, e.key) else {
         return Error(Protocol("entry not in the place"))
     }
@@ -1262,9 +1535,15 @@ fn begin_subscription[A: codec, R](mut c: Client, e: Callee[A, R], take a: A, ro
     Ok(Subscription(id: id, key: clone(e.key), reply: e.reply))
 }
 
-fn subscribe_visiting[A: codec, R](mut c: Client, e: Callee[A, R], take a: A, row_checks: List[
-    runner.RowCheck], take payload: Option[Validator], within_ms: u64, visit: EventVisitor) ->
-    Result[Subscription[R], CallError] waits {
+fn subscribe_visiting[A: codec, R](
+    mut c: Client,
+    e: Callee[A, R],
+    take a: A,
+    row_checks: List[runner.RowCheck],
+    take payload: Option[Validator],
+    within_ms: u64,
+    visit: EventVisitor,
+) -> Result[Subscription[R], CallError] waits {
     let handle = begin_subscription(mut c, e, take a, row_checks, take payload)?
     if let Error(take problem) = wait_until(mut c, handle.id, None, within_ms, visit) {
         unsubscribe(mut c, handle)
@@ -1285,8 +1564,11 @@ pub fn unsubscribe[R](mut c: Client, handle: Subscription[R]) -> () waits {
     }
 }
 
-pub fn current[R](c: Client, handle: Subscription[R], version: u64) -> Result[Option[Seen[R]],
-    CallError] {
+pub fn current[R](
+    c: Client,
+    handle: Subscription[R],
+    version: u64,
+) -> Result[Option[Seen[R]], CallError] {
     let Some(s) = map.get(c.images.subs, handle.id) else {
         return Error(publication_error(gone(c.images, handle.id)))
     }
@@ -1309,15 +1591,24 @@ pub fn current[R](c: Client, handle: Subscription[R], version: u64) -> Result[Op
 /// `after`. A change already applied when the call starts returns at once. The resubscribe after a
 /// reconnect sends a `Complete`, which counts as a change. `Ended` gives `SubscriptionEnded` with
 /// the place's outcome; `within_ms` passing gives `Deadline(within_ms)`.
-pub fn changed[R](mut c: Client, sub: Subscription[R], after: u64, within_ms: u64) -> Result[Seen[
-    R], CallError] waits {
+pub fn changed[R](
+    mut c: Client,
+    sub: Subscription[R],
+    after: u64,
+    within_ms: u64,
+) -> Result[Seen[R], CallError] waits {
     wait_until(mut c, sub.id, Some(after), within_ms, ignore_event)?
     Ok(option.unwrap(current(c, sub, 0u64)?))
 }
 
 // A one-shot read: the query's complete image at the publisher's base, then Unsubscribe.
-pub fn fence[A: codec, R](mut c: Client, e: ViewEntry[A, R], take a: A, tasks: Tasks,
-    within_ms: u64) -> Result[Seen[R], CallError] waits {
+pub fn fence[A: codec, R](
+    mut c: Client,
+    e: ViewEntry[A, R],
+    take a: A,
+    tasks: Tasks,
+    within_ms: u64,
+) -> Result[Seen[R], CallError] waits {
     let handle = begin_subscription(mut c, e.callee, take a, e.row_checks, None)?
     let until = std.clock.deadline_after_ms(host.mono_ns(c.clock), within_ms)
     let alarm = schedule(c, tasks, until)
@@ -1331,8 +1622,13 @@ pub fn fence[A: codec, R](mut c: Client, e: ViewEntry[A, R], take a: A, tasks: T
     image
 }
 
-fn fenced[R](mut c: Client, sub: Subscription[R], until: u64, within_ms: u64, mut pending: bool) ->
-    Result[Seen[R], CallError] waits {
+fn fenced[R](
+    mut c: Client,
+    sub: Subscription[R],
+    until: u64,
+    within_ms: u64,
+    mut pending: bool,
+) -> Result[Seen[R], CallError] waits {
     loop {
         if let Some(take s) = current(c, sub, 0u64)? {
             return Ok(take s)
@@ -1357,23 +1653,57 @@ pub fn edge_names_entry() -> Callee[runner.EdgeNames, Result[(), runner.EdgeName
 // Live-actor transport helpers: construct a disconnected Client inside the actor task, perform
 // non-blocking connect attempts via `wire_client.handshake_once`, attach connections with `notify`
 // already installed, and tear down every worker cleanly on disconnect/close.
-pub fn client_offline(tasks: Tasks, budget: WorkerBudget, take d: wire_client.Destination,
-    keys: List[Bytes], take source: credential.Credential) -> Result[Client, CallError] {
+pub fn client_offline(
+    tasks: Tasks,
+    budget: WorkerBudget,
+    take d: wire_client.Destination,
+    keys: List[Bytes],
+    take source: credential.Credential,
+) -> Result[Client, CallError] {
     let auth = credential.session(tasks, budget, take source) ?=> Underfunded
     let (take wake_tx, take inbox_rx): wire_client.Mailbox = channel.new(64u64)
     let sig = channel.sender(wake_tx)
     let clock = d.clock
     let empty_caller = store.Caller(issuer: 0u8, subject: list.new())
     let empty_stream = store.StreamId(t: 0u64, n: 0u64)
-    let empty_window = wire_client.ClientWindow(epoch: 0u64, grant: runner.CallCredit(calls: 0u64,
-        byte_count: 0u64, share_calls: 0u32, share_bytes: 0u64), frame_max: 0u32, spent_calls: 0u64,
-        spent_bytes: 0u64)
-    Ok(Client(conn: None, mailbox: Some((take wake_tx, take inbox_rx)), sig: take sig,
-        pending_wake: false, expired: false, last_close_code: None, tasks, destination: take d,
-        auth: take auth, caller: take empty_caller, keys: clone(keys), stream: empty_stream,
-        next_p: 0u64, next_local: 0u64, images: publications(), bookmark: None, clock,
-        window: empty_window, head: None, queue: deque.new(), landed: deque.new(), held: None,
-        note: None, noting: None))
+    let empty_window = wire_client.ClientWindow(
+        epoch: 0u64,
+        grant: runner.CallCredit(
+            calls: 0u64,
+            byte_count: 0u64,
+            share_calls: 0u32,
+            share_bytes: 0u64,
+        ),
+        frame_max: 0u32,
+        spent_calls: 0u64,
+        spent_bytes: 0u64,
+    )
+    Ok(Client(
+        conn: None,
+        mailbox: Some((take wake_tx, take inbox_rx)),
+        sig: take sig,
+        pending_wake: false,
+        expired: false,
+        last_close_code: None,
+        tasks,
+        destination: take d,
+        auth: take auth,
+        caller: take empty_caller,
+        keys: clone(keys),
+        stream: empty_stream,
+        next_p: 0u64,
+        next_local: 0u64,
+        images: publications(),
+        bookmark: None,
+        clock,
+        window: empty_window,
+        head: None,
+        queue: deque.new(),
+        landed: deque.new(),
+        held: None,
+        note: None,
+        noting: None,
+    ))
 }
 
 pub fn client_destination(c: Client) -> wire_client.Destination {
@@ -1385,9 +1715,15 @@ pub fn client_keys(c: Client) -> List[Bytes] {
 }
 
 pub fn client_set_route(mut c: Client, take route: wire_client.Route) {
-    c.destination = wire_client.Destination(route: take route, clock: c.destination.clock,
-        random: c.destination.random, socket: clone(c.destination.socket),
-        within_ms: c.destination.within_ms, idle_ms: c.destination.idle_ms)
+    c
+        .destination = wire_client.Destination(
+        route: take route,
+        clock: c.destination.clock,
+        random: c.destination.random,
+        socket: clone(c.destination.socket),
+        within_ms: c.destination.within_ms,
+        idle_ms: c.destination.idle_ms,
+    )
 }
 
 pub fn client_begin_token(mut c: Client) -> Result[Option[credential.Token], CallError] waits {
@@ -1402,12 +1738,17 @@ pub fn client_begin_token(mut c: Client) -> Result[Option[credential.Token], Cal
         credential.refused(mut c.auth)
     } else {
         credential.current(mut c.auth)
-    } ?=> |_| Unbound(c.last_close_code)
+    }
+        ?=> |_| Unbound(c.last_close_code)
     Ok(take token)
 }
 
-pub fn client_handshake_failed(mut c: Client, take err: wire_client.OpenError, close_code: Option[
-    u16], welcomed: bool) -> (CallError, bool) waits {
+pub fn client_handshake_failed(
+    mut c: Client,
+    take err: wire_client.OpenError,
+    close_code: Option[u16],
+    welcomed: bool,
+) -> (CallError, bool) waits {
     if welcomed {
         let _ = credential.welcomed(mut c.auth)
     }
@@ -1415,8 +1756,9 @@ pub fn client_handshake_failed(mut c: Client, take err: wire_client.OpenError, c
         c.last_close_code = Some(code)
     }
     let refresh = match err {
-        Transport(_) if (!welcomed && close_code == Some(1008u16)) || close_code == Some(4401u16) =>
-            true,
+        Transport(
+            _,
+        ) if (!welcomed && close_code == Some(1008u16)) || close_code == Some(4401u16) => true,
         _ => false,
     }
     if refresh {
@@ -1425,8 +1767,10 @@ pub fn client_handshake_failed(mut c: Client, take err: wire_client.OpenError, c
     (open_error(take err, close_code), refresh)
 }
 
-pub fn client_attach(mut c: Client, take handshaked: wire_client.Handshaked) -> Result[bool,
-    CallError] waits {
+pub fn client_attach(
+    mut c: Client,
+    take handshaked: wire_client.Handshaked,
+) -> Result[bool, CallError] waits {
     c.last_close_code = wire_client.handshaked_close_code(handshaked)
     let _ = credential.welcomed(mut c.auth) ?=> |_| Unbound(None)
     let next_caller = wire_client.handshaked_caller(handshaked)
@@ -1435,12 +1779,20 @@ pub fn client_attach(mut c: Client, take handshaked: wire_client.Handshaked) -> 
     }
     let (noting, notes): (Sender[wire_client.Note], Receiver[wire_client.Note]) = channel.new(1u64)
     if let Some(note) = c.note {
-        let _ = channel.try_send(noting,
-            wire_client.Note(to: channel.sender(note.to), value: note.value))
+        let _ = channel.try_send(
+            noting,
+            wire_client.Note(to: channel.sender(note.to), value: note.value),
+        )
     }
     c.noting = Some(take noting)
-    let conn = wire_client.attach_handshaked(c.tasks, take handshaked, c.destination, mut c.mailbox,
-        Some(take notes)) ?=> |e| open_error(Transport(e), c.last_close_code)
+    let conn = wire_client.attach_handshaked(
+        c.tasks,
+        take handshaked,
+        c.destination,
+        mut c.mailbox,
+        Some(take notes),
+    )
+        ?=> |e| open_error(Transport(e), c.last_close_code)
     let had_caller = c.caller.issuer != 0u8
     let moved = had_caller && conn.caller != c.caller
     if !had_caller || moved {
@@ -1461,8 +1813,12 @@ pub fn client_disconnect(mut c: Client) -> Option[u16] waits {
     let code = wire_client.shut_code(conn)
     c.last_close_code = code
     c.expired = code == Some(4401u16)
-    let wire_client.Conn(from: take inbox, reading: take reader, writing: take writer, ..) =
-        take conn
+    let wire_client.Conn(
+        from: take inbox,
+        reading: take reader,
+        writing: take writer,
+        ..,
+    ) = take conn
     let _ = task.cancel_join(take reader)
     let _ = task.cancel_join(take writer)
     while let Ok(_) = channel.try_receive(inbox) {}

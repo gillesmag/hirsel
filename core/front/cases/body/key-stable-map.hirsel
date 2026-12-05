@@ -9,17 +9,28 @@ type Doc: key {
 }
 
 fn write[in r](take w: Writer[Doc, in r], s: String) -> Result[Child[Doc], BuildError] {
-    emit(take w, Doc(text: emit(fn(take t: Writer[Text, in r]) -> Result[Child[Text], BuildError] {
-        writer.push(mut t, s)?
-        writer.close(take t)
-    })))
+    emit(
+        take w,
+        Doc(
+            text: emit(
+                fn(take t: Writer[Text, in r]) -> Result[Child[Text], BuildError] {
+                    writer.push(mut t, s)?
+                    writer.close(take t)
+                },
+            ),
+        ),
+    )
 }
 
 fn make(r: Region, s: String) -> Doc in r {
-    let b = result.unwrap(build_stream_in(r, bytes 128, fn(take w: Writer[Doc, in r]) -> Result[
-        Child[Doc], BuildError] {
-        write(take w, s)
-    }))
+    let b = result
+        .unwrap(build_stream_in(
+        r,
+        bytes 128,
+        fn(take w: Writer[Doc, in r]) -> Result[Child[Doc], BuildError] {
+            write(take w, s)
+        },
+    ))
     finish(take b)
 }
 

@@ -1,7 +1,10 @@
 fn demand() -> u64 {
     region r {
-        text.len(text.copy_in(r,
-            "abcdefghijklmnopqrstuvwxyABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijkl"))
+        text
+            .len(text.copy_in(
+            r,
+            "abcdefghijklmnopqrstuvwxyABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijkl",
+        ))
     }
 }
 // expect: run demand() = 73

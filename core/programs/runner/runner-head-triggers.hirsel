@@ -19,11 +19,22 @@ pub opaque type TriggerInput: send {
     action: TriggerAction
 }
 
-fn trigger_request[P, R: send](ctx: TriggerContext, take payload: P, message: fn(triggers.Attempt,
-    take P, take Sender[Result[R, TriggerCallError]]) -> TriggerAction) -> Result[R,
-    TriggerCallError] waits {
-    let (to, from): (Sender[Result[R, TriggerCallError]], Receiver[Result[R, TriggerCallError]]) =
-        channel.new(1u64)
+fn trigger_request[P, R: send](
+    ctx: TriggerContext,
+    take payload: P,
+    message: fn(
+        triggers.Attempt,
+        take P,
+        take Sender[Result[R, TriggerCallError]],
+    ) -> TriggerAction,
+) -> Result[R, TriggerCallError] waits {
+    let (
+        to,
+        from,
+    ): (
+        Sender[Result[R, TriggerCallError]],
+        Receiver[Result[R, TriggerCallError]],
+    ) = channel.new(1u64)
     let request = TriggerInput(action: message(ctx.attempt, take payload, take to))
     let msg = box.new(take request)
     if let Error(_) = channel.send(ctx.to, TriggerMessage(take msg)) {
@@ -35,40 +46,76 @@ fn trigger_request[P, R: send](ctx: TriggerContext, take payload: P, message: fn
     }
 }
 
-pub fn trigger_call(ctx: TriggerContext, take key: Bytes, take arg: Bytes) -> Result[Outcome,
-    TriggerCallError] waits {
-    trigger_request(ctx, (take key, take arg), fn(a: triggers.Attempt, take p: (Bytes, Bytes),
-        take to: Sender[Result[Outcome, TriggerCallError]]) -> TriggerAction {
-        let (take wanted, take value) = take p
-        Invoke(a, take wanted, take value, take to)
-    })
+pub fn trigger_call(
+    ctx: TriggerContext,
+    take key: Bytes,
+    take arg: Bytes,
+) -> Result[Outcome, TriggerCallError] waits {
+    trigger_request(
+        ctx,
+        (take key, take arg),
+        fn(
+            a: triggers.Attempt,
+            take p: (Bytes, Bytes),
+            take to: Sender[Result[Outcome, TriggerCallError]],
+        ) -> TriggerAction {
+            let (take wanted, take value) = take p
+            Invoke(a, take wanted, take value, take to)
+        },
+    )
 }
 
 pub fn trigger_boundary(ctx: TriggerContext) -> Result[(), TriggerCallError] waits {
-    trigger_request(ctx, (), fn(a: triggers.Attempt, take p: (), take to: Sender[Result[(),
-        TriggerCallError]]) -> TriggerAction {
-        Boundary(a, take to)
-    })
+    trigger_request(
+        ctx,
+        (),
+        fn(
+            a: triggers.Attempt,
+            take p: (),
+            take to: Sender[Result[(), TriggerCallError]],
+        ) -> TriggerAction {
+            Boundary(a, take to)
+        },
+    )
 }
 
 // A granted run reads the store through a read-only snapshot taken by the
 // head after the release gate and the attempt fence. A fenced-out attempt
 // gets StaleAttempt and never sees a snapshot.
-pub fn trigger_snapshot(ctx: TriggerContext) -> Result[(store.Reader, store.Snapshot),
-    TriggerCallError] waits {
-    trigger_request(ctx, (), fn(a: triggers.Attempt, take p: (), take to: Sender[Result[(
-        store.Reader, store.Snapshot), TriggerCallError]]) -> TriggerAction {
-        Snap(a, take to)
-    })
+pub fn trigger_snapshot(
+    ctx: TriggerContext,
+) -> Result[(store.Reader, store.Snapshot), TriggerCallError] waits {
+    trigger_request(
+        ctx,
+        (),
+        fn(
+            a: triggers.Attempt,
+            take p: (),
+            take to: Sender[Result[(store.Reader, store.Snapshot), TriggerCallError]],
+        ) -> TriggerAction {
+            Snap(a, take to)
+        },
+    )
 }
 
-pub fn trigger_hold(ctx: TriggerContext, step_index: u64, take expected: Bytes,
-    take actual: Bytes) -> Result[(), TriggerCallError] waits {
-    trigger_request(ctx, (step_index, take expected, take actual), fn(a: triggers.Attempt, take p: (
-        u64, Bytes, Bytes), take to: Sender[Result[(), TriggerCallError]]) -> TriggerAction {
-        let (position, take wanted, take observed) = take p
-        MarkHold(a, position, take wanted, take observed, take to)
-    })
+pub fn trigger_hold(
+    ctx: TriggerContext,
+    step_index: u64,
+    take expected: Bytes,
+    take actual: Bytes,
+) -> Result[(), TriggerCallError] waits {
+    trigger_request(
+        ctx,
+        (step_index, take expected, take actual),
+        fn(
+            a: triggers.Attempt,
+            take p: (u64, Bytes, Bytes),
+            take to: Sender[Result[(), TriggerCallError]],
+        ) -> TriggerAction {
+            let (position, take wanted, take observed) = take p
+            MarkHold(a, position, take wanted, take observed, take to)
+        },
+    )
 }
 
 type ArmedTimer {
@@ -94,20 +141,40 @@ type TriggerDrive[G: send] {
     timer: Option[ArmedTimer]
 }
 
-fn make_trigger_drive[G: send](take tables: triggers.Tables, clock: Clock, tasks: Tasks,
-    take to: Sender[HeadInput], revision: Bytes, take config: TriggerConfig, take grants: Option[
-    Sender[MintRequest[TriggerContext, G]]]) -> Result[Box[TriggerDrive[G]], store.Error] {
+fn make_trigger_drive[G: send](
+    take tables: triggers.Tables,
+    clock: Clock,
+    tasks: Tasks,
+    take to: Sender[HeadInput],
+    revision: Bytes,
+    take config: TriggerConfig,
+    take grants: Option[Sender[MintRequest[TriggerContext, G]]],
+) -> Result[Box[TriggerDrive[G]], store.Error] {
     let stamp = copy_bytes(revision)?
     let TriggerConfig(entries: take entries, author: take author) = take config
-    let drive = TriggerDrive(tables: take tables, revision: take stamp, clock: clock, tasks: tasks,
-        to: take to, entries: take entries, author: take author, grants: take grants,
-        active: map.new(), fires: map.new(), deferred: map.new(), retries: deque.new(),
-        retry_alarm: None, timer: None)
+    let drive = TriggerDrive(
+        tables: take tables,
+        revision: take stamp,
+        clock: clock,
+        tasks: tasks,
+        to: take to,
+        entries: take entries,
+        author: take author,
+        grants: take grants,
+        active: map.new(),
+        fires: map.new(),
+        deferred: map.new(),
+        retries: deque.new(),
+        retry_alarm: None,
+        timer: None,
+    )
     Ok(box.new(take drive))
 }
 
-fn arm_trigger_timer[G: send](mut drive: Box[TriggerDrive[G]], at: u64) -> Result[(),
-    store.Error] waits {
+fn arm_trigger_timer[G: send](
+    mut drive: Box[TriggerDrive[G]],
+    at: u64,
+) -> Result[(), store.Error] waits {
     let prior = replace(mut drive.timer, None)
     drive.timer = Some(arm_wall_timer(take prior, drive.tasks, drive.clock, drive.to, at))
     Ok(())
@@ -115,8 +182,13 @@ fn arm_trigger_timer[G: send](mut drive: Box[TriggerDrive[G]], at: u64) -> Resul
 
 // One absolute wall-time wait: no wakeup before `at`. The head still samples
 // wall time when TriggerWake arrives, before it starts a trigger.
-fn arm_wall_timer(take prior: Option[ArmedTimer], tasks: Tasks, c: Clock, to: Sender[HeadInput],
-    at: u64) -> ArmedTimer waits {
+fn arm_wall_timer(
+    take prior: Option[ArmedTimer],
+    tasks: Tasks,
+    c: Clock,
+    to: Sender[HeadInput],
+    at: u64,
+) -> ArmedTimer waits {
     if let Some(take armed) = take prior {
         if armed.at == at {
             return take armed
@@ -128,8 +200,10 @@ fn arm_wall_timer(take prior: Option[ArmedTimer], tasks: Tasks, c: Clock, to: Se
     ArmedTimer(at: at, task_handle: take waiting)
 }
 
-fn clear_trigger_timer[G: send, H: shareable + inert + send](mut hd: Head[G, H], at: u64) ->
-    () waits {
+fn clear_trigger_timer[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    at: u64,
+) -> () waits {
     let Some(take drive) = replace(mut hd.trigger_drive, None) else {
         return ()
     }
@@ -147,8 +221,13 @@ fn clear_trigger_timer[G: send, H: shareable + inert + send](mut hd: Head[G, H],
 }
 
 fn stop_triggers[G: send](take drive: Box[TriggerDrive[G]]) -> triggers.Tables waits {
-    let TriggerDrive(tables: take tables, active: take active, timer: take timer,
-        grants: take grants, ..) = box.unbox(take drive)
+    let TriggerDrive(
+        tables: take tables,
+        active: take active,
+        timer: take timer,
+        grants: take grants,
+        ..,
+    ) = box.unbox(take drive)
     if let Some(ArmedTimer(at: _, task_handle: take armed)) = take timer {
         let _ = task.cancel_join(take armed)
     }
@@ -168,16 +247,26 @@ fn trigger_matches(p: triggers.Pending, entry: Described) -> bool {
     matches_kind && triggers.matches(p, entry.identity, entry.args)
 }
 
-fn trigger_key[G: send, H: shareable + inert + send](r: Registry[G, H], p: triggers.Pending,
-    choices: triggers.Entries) -> Result[Option[(Bytes, u64)], store.Error] {
+fn trigger_key[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    p: triggers.Pending,
+    choices: triggers.Entries,
+) -> Result[Option[(Bytes, u64)], store.Error] {
     if !triggers.is_allowed(p, choices) {
         return Ok(None)
     }
     for index in 0u64 .. list.len(r.t.exported) {
         let entry = view r.t.exported[index]
         if trigger_matches(p, entry.described) {
-            return Ok(Some((entry_key(view entry.described.identity, entry.args_fp, entry.result_fp,
-                entry.described.recovery), index)))
+            return Ok(Some((
+                entry_key(
+                    view entry.described.identity,
+                    entry.args_fp,
+                    entry.result_fp,
+                    entry.described.recovery,
+                ),
+                index,
+            )))
         }
     }
     Ok(None)
@@ -191,32 +280,42 @@ fn trigger_store_error(take problem: triggers.Error) -> store.Error {
     }
 }
 
-fn trigger_commit[R](take ran: Result[store.Outcome[R, triggers.Error], store.Error]) -> Result[
-    store.Done[R], store.Error] {
+fn trigger_commit[R](
+    take ran: Result[store.Outcome[R, triggers.Error], store.Error],
+) -> Result[store.Done[R], store.Error] {
     match take ran {
         Ok(Committed(take committed)) => Ok(take committed),
-        Ok(Aborted(store.Undone(value: take problem, ..))) => Error(
-            trigger_store_error(take problem)),
+        Ok(
+            Aborted(store.Undone(value: take problem, ..)),
+        ) => Error(trigger_store_error(take problem)),
         Ok(Refused(cap)) => Error(Full(cap)),
         Error(take problem) => Error(take problem),
         _ => Error(Missing("trigger commit")),
     }
 }
 
-fn publish_trigger[G: send, H: shareable + inert + send](mut hd: Head[G, H],
-    ticket: store.Ticket) -> Result[(), store.Error] waits {
+fn publish_trigger[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    ticket: store.Ticket,
+) -> Result[(), store.Error] waits {
     hd.last = Some(ticket)
     gate(mut hd)
 }
 
 // A commit with no writes: it observes its call info, so it commits and its commit time passes
 // the instant a view's `store.is_due` waits on. The publisher's round reruns that view.
-fn clock_tick[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[(),
-    store.Error] waits {
-    let ran = store.run(mut hd.db, None, (), fn(mut tx: store.Tx, _nothing: ()) -> Result[(), ()] {
-        let _ = store.info(mut tx)
-        Ok(())
-    })
+fn clock_tick[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+) -> Result[(), store.Error] waits {
+    let ran = store.run(
+        mut hd.db,
+        None,
+        (),
+        fn(mut tx: store.Tx, _nothing: ()) -> Result[(), ()] {
+            let _ = store.info(mut tx)
+            Ok(())
+        },
+    )
     match take ran {
         Ok(Committed(take done)) => publish_trigger(mut hd, done.ticket),
         Ok(Refused(cap)) => Error(Full(cap)),
@@ -241,17 +340,31 @@ fn trigger_terminal(take outcome: Outcome) -> triggers.Terminal {
     }
 }
 
-fn run_trigger_transaction[G: send, H: shareable + inert + send](mut hd: Head[G, H], mut drive: Box[
-    TriggerDrive[G]], p: triggers.Pending, take key: Option[Bytes], facts: FireFacts) -> Result[
-    bool, store.Error] waits {
+fn run_trigger_transaction[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    mut drive: Box[TriggerDrive[G]],
+    p: triggers.Pending,
+    take key: Option[Bytes],
+    facts: FireFacts,
+) -> Result[bool, store.Error] waits {
     let (fire, _) = open_fire(mut hd.tel, facts)
     let admission = match key {
         Some(entry) if !triggers.is_alarm(p) => reserve_event_turn(mut hd, entry),
         _ => Ok(()),
     }
     let attempt = match take admission {
-        Ok(()) => invoke_trigger_transaction(mut hd.db, hd.r, hd.h, drive.tables, drive.entries,
-            drive.author, p, key),
+        Ok(
+            (),
+        ) => invoke_trigger_transaction(
+            mut hd.db,
+            hd.r,
+            hd.h,
+            drive.tables,
+            drive.entries,
+            drive.author,
+            p,
+            key,
+        ),
         Error(take problem) => Error(take problem),
     }
     let completed = match take attempt {
@@ -276,8 +389,10 @@ fn run_trigger_transaction[G: send, H: shareable + inert + send](mut hd: Head[G,
         },
         TriggerRetry => {
             end_fire(take fire, Retry, hd.r.trigger_retry_ms)
-            let retry = std.clock.deadline_after_ms(host.mono_ns(drive.clock),
-                hd.r.trigger_retry_ms)
+            let retry = std.clock.deadline_after_ms(
+                host.mono_ns(drive.clock),
+                hd.r.trigger_retry_ms,
+            )
             let id = triggers.pending_id(p)
             map.insert(mut drive.deferred, id, ())
             deque.push_back(mut drive.retries, (retry, id))
@@ -319,8 +434,10 @@ fn body_tag(outcome: Outcome) -> FireTag {
 }
 
 // The registration ordinal of a trigger's entry; None for a gone one.
-fn trigger_ordinal[G: send, H: shareable + inert + send](r: Registry[G, H], key: Option[Bytes]) ->
-    Option[u64] {
+fn trigger_ordinal[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    key: Option[Bytes],
+) -> Option[u64] {
     match key {
         Some(wanted) => registered_ordinal(r, wanted),
         None => None,
@@ -328,44 +445,67 @@ fn trigger_ordinal[G: send, H: shareable + inert + send](r: Registry[G, H], key:
 }
 
 // The one transaction that runs a non-granted trigger: the head's and `run_due_triggers`'s.
-fn invoke_trigger_transaction[G: send, H: shareable + inert + send](mut db: store.Db, r: Registry[G,
-    H], h: H, tables: triggers.Tables, entries: triggers.Entries, author: Caller,
-    p: triggers.Pending, key: Option[Bytes]) -> Result[TriggerDraft, store.Error] waits {
+fn invoke_trigger_transaction[G: send, H: shareable + inert + send](
+    mut db: store.Db,
+    r: Registry[G, H],
+    h: H,
+    tables: triggers.Tables,
+    entries: triggers.Entries,
+    author: Caller,
+    p: triggers.Pending,
+    key: Option[Bytes],
+) -> Result[TriggerDraft, store.Error] waits {
     let wire_slot = match key {
         Some(wanted) => registered_entry(r, wanted),
         None => None
     }
     let mut emitted: Option[(store.Snapshot, Arc[Emission])] = None
-    let ran: Result[store.Outcome[TriggerSettlement, TriggerBodyError], store.Error] =
-        if triggers.is_alarm(p) && option.is_some(key) {
+    let ran: Result[
+        store.Outcome[TriggerSettlement, TriggerBodyError],
+        store.Error,
+    ] = if triggers.is_alarm(p) && option.is_some(key) {
         let Some(run_alarm) = view r.settle_alarm else {
             return Error(Missing("schedule table selector"))
         }
         run_alarm(mut db, h, entries, p)
     } else {
         match wire_slot {
-            Some(Checked(Transact(_, s, _, go))) => store.run_draft_scoped(mut db, Some(s),
-                scoped fn(mut draft: store.BodyDraft, writes: store.WriteIndexes) -> Result[
-                TriggerSettlement, TriggerBodyError] {
-                (go.trigger)(mut draft, writes, h, author, tables, p)
-            }),
+            Some(
+                Checked(Transact(_, s, _, go)),
+            ) => store.run_draft_scoped(
+                mut db,
+                Some(s),
+                scoped fn(
+                    mut draft: store.BodyDraft,
+                    writes: store.WriteIndexes,
+                ) -> Result[TriggerSettlement, TriggerBodyError] {
+                    (go.trigger)(mut draft, writes, h, author, tables, p)
+                },
+            ),
             Some(WriterOwned(Emitting(_, _, go))) if go.recovery != Participating => {
                 let before = store.snapshot(db)
                 let result = (go.trigger)(mut db, writer_directory(go), h, author, tables, p)?
                 Ok(unpack_event_local(take result, take before, mut emitted))
             },
-            _ => store.run(mut db, None, (store.copy_env(tables), store.copy_env(p)), fn(
-                mut tx: store.Tx, env: (triggers.Tables, triggers.Pending)) -> Result[
-                TriggerSettlement, TriggerBodyError] {
-                triggers.finish_transact(mut tx, env.0, env.1, Gone) ?=> Store
-                Ok(TargetGone)
-            }),
+            _ => store.run(
+                mut db,
+                None,
+                (store.copy_env(tables), store.copy_env(p)),
+                fn(
+                    mut tx: store.Tx,
+                    env: (triggers.Tables, triggers.Pending),
+                ) -> Result[TriggerSettlement, TriggerBodyError] {
+                    triggers.finish_transact(mut tx, env.0, env.1, Gone) ?=> Store
+                    Ok(TargetGone)
+                },
+            ),
         }
     }
     match take ran {
         Ok(Committed(committed)) => return match take emitted {
-            Some((take before, take tail)) => Ok(
-                TriggerPublished(committed.ticket, take before, take tail)),
+            Some(
+                (take before, take tail),
+            ) => Ok(TriggerPublished(committed.ticket, take before, take tail)),
             None => Ok(TriggerApplied(committed.ticket, committed.value)),
         },
         Ok(Aborted(store.Undone(value: Retry, ..))) => Ok(TriggerRetry),
@@ -376,8 +516,9 @@ fn invoke_trigger_transaction[G: send, H: shareable + inert + send](mut db: stor
         Ok(Aborted(store.Undone(value: Store(Store(Full(_))), ..))) => Ok(TriggerRetry),
         Ok(Aborted(store.Undone(value: Store(NotDue), ..))) => Ok(TriggerNotDue),
         Ok(Aborted(store.Undone(value: NotDue, ..))) => Ok(TriggerNotDue),
-        Ok(Aborted(store.Undone(value: Store(take problem), ..))) => return Error(
-            trigger_store_error(take problem)),
+        Ok(
+            Aborted(store.Undone(value: Store(take problem), ..)),
+        ) => return Error(trigger_store_error(take problem)),
         Ok(Failed(Raised(_))) => Ok(TriggerRetry),
         Ok(Failed(Conflict(take name))) => Error(Conflict(take name)),
         Ok(Failed(Drift(take name))) => Error(Drift(take name)),
@@ -387,31 +528,48 @@ fn invoke_trigger_transaction[G: send, H: shareable + inert + send](mut db: stor
     }
 }
 
-fn cancel_trigger(mut db: store.Db, tables: triggers.Tables, p: triggers.Pending) -> Result[
-    store.Ticket, store.Error] waits {
-    let settled = store.run(mut db, None, (store.copy_env(tables), store.copy_env(p)), fn(mut tx,
-        call_env) -> Result[(), triggers.Error] {
-        triggers.finish_cancel(mut tx, call_env.0, call_env.1)
-    })
+fn cancel_trigger(
+    mut db: store.Db,
+    tables: triggers.Tables,
+    p: triggers.Pending,
+) -> Result[store.Ticket, store.Error] waits {
+    let settled = store.run(
+        mut db,
+        None,
+        (store.copy_env(tables), store.copy_env(p)),
+        fn(mut tx, call_env) -> Result[(), triggers.Error] {
+            triggers.finish_cancel(mut tx, call_env.0, call_env.1)
+        },
+    )
     Ok(trigger_commit(take settled)?.ticket)
 }
 
 // A due queue row that is not exhausted becomes claimable. None when the Store's clock
 // has not reached its due time.
-fn requeue_trigger(mut db: store.Db, tables: triggers.Tables, p: triggers.Pending) -> Result[Option[
-    store.Ticket], store.Error] waits {
-    let moved = store.run(mut db, None, (store.copy_env(tables), store.copy_env(p)), fn(mut tx,
-        call_env) -> Result[(), triggers.Error] {
-        triggers.requeue(mut tx, call_env.0, call_env.1)
-    })
+fn requeue_trigger(
+    mut db: store.Db,
+    tables: triggers.Tables,
+    p: triggers.Pending,
+) -> Result[Option[store.Ticket], store.Error] waits {
+    let moved = store.run(
+        mut db,
+        None,
+        (store.copy_env(tables), store.copy_env(p)),
+        fn(mut tx, call_env) -> Result[(), triggers.Error] {
+            triggers.requeue(mut tx, call_env.0, call_env.1)
+        },
+    )
     match take moved {
         Ok(Aborted(store.Undone(value: NotDue, ..))) => Ok(None),
         other => Ok(Some(trigger_commit(take other)?.ticket)),
     }
 }
 
-fn trigger_entry_key[G: send, H: shareable + inert + send](r: Registry[G, H], p: triggers.Pending,
-    choices: triggers.Entries) -> Result[Option[Bytes], store.Error] {
+fn trigger_entry_key[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    p: triggers.Pending,
+    choices: triggers.Entries,
+) -> Result[Option[Bytes], store.Error] {
     match trigger_key(r, p, choices)? {
         Some((take key, _)) => Ok(Some(take key)),
         None => Ok(None),
@@ -429,28 +587,63 @@ fn trigger_entry_key[G: send, H: shareable + inert + send](r: Registry[G, H], p:
 /// call; a granted row held by a revision change stays parked. An emitting target's events are
 /// not published. The registry must name its trigger tables (`use_trigger_tables`). Hands back
 /// the Store and the registry with how many rows settled.
-pub fn run_due_triggers[G: send, H: shareable + inert + send](take db: store.Db, take r: Registry[G,
-    H], h: H, take config: TriggerConfig, revision: Bytes, clock: Clock, tasks: Tasks,
-    take attempts: Option[Sender[MintRequest[TriggerContext, G]]], tel: HeadTelemetry) -> (store.Db,
-    Registry[G, H], Result[u64, store.Error]) waits {
+pub fn run_due_triggers[G: send, H: shareable + inert + send](
+    take db: store.Db,
+    take r: Registry[G, H],
+    h: H,
+    take config: TriggerConfig,
+    revision: Bytes,
+    clock: Clock,
+    tasks: Tasks,
+    take attempts: Option[Sender[MintRequest[TriggerContext, G]]],
+    tel: HeadTelemetry,
+) -> (store.Db, Registry[G, H], Result[u64, store.Error]) waits {
     let found = registry_tables(r, h)
     let Some(tables) = take found else {
         return (take db, take r, Error(Missing("trigger tables")))
     }
     let (to, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(DUE_INBOX)
-    let drive = match make_trigger_drive(clone(tables), clock, tasks, take to, revision,
-        take config, take attempts) {
+    let drive = match make_trigger_drive(
+        clone(tables),
+        clock,
+        tasks,
+        take to,
+        revision,
+        take config,
+        take attempts,
+    ) {
         Ok(take made) => take made,
         Error(take problem) => return (take db, take r, Error(take problem)),
     }
-    let (out, published): (PublisherPost, PublisherInbox) = publisher_channel(DUE_PUBLISHED,
-        RowsOnly)
-    let mut hd = Head(publisher_funded: false, db: take db, publish_images: false,
-        anonymous: anonymous_streams(), r: take r, h: arc.new(clone(h)), out: take out,
-        busy: map.new(), waiting: list.new(), group: list.new(), last: None, held: list.new(),
-        wakes: false, minted: 0u64, ports: head_ports(), cut: false, trigger_drive: Some(
-        take drive), parked: list.new(), recovery: None, session: None, desk: no_desk(),
-        upkeep: upkeep(operator.upkeep_defaults()), tel)
+    let (
+        out,
+        published,
+    ): (PublisherPost, PublisherInbox) = publisher_channel(DUE_PUBLISHED, RowsOnly)
+    let mut hd = Head(
+        publisher_funded: false,
+        db: take db,
+        publish_images: false,
+        anonymous: anonymous_streams(),
+        r: take r,
+        h: arc.new(clone(h)),
+        out: take out,
+        busy: map.new(),
+        waiting: list.new(),
+        group: list.new(),
+        last: None,
+        held: list.new(),
+        wakes: false,
+        minted: 0u64,
+        ports: head_ports(),
+        cut: false,
+        trigger_drive: Some(take drive),
+        parked: list.new(),
+        recovery: None,
+        session: None,
+        desk: no_desk(),
+        upkeep: upkeep(operator.upkeep_defaults()),
+        tel,
+    )
     let settled = run_due_rows(mut hd, tables, inbox, published)
     if let Some(take stopping) = replace(mut hd.trigger_drive, None) {
         let _ = stop_triggers(take stopping)
@@ -459,8 +652,10 @@ pub fn run_due_triggers[G: send, H: shareable + inert + send](take db: store.Db,
     (take kept, take kept_r, take settled)
 }
 
-fn registry_tables[G: send, H: shareable + inert + send](r: Registry[G, H], h: H) -> Option[
-    triggers.Tables] {
+fn registry_tables[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    h: H,
+) -> Option[triggers.Tables] {
     match r.trigger_tables {
         Some(select) => Some(select(h)),
         None => None,
@@ -480,8 +675,12 @@ fn drain_published(inbox: PublisherInbox) {
     }
 }
 
-fn run_due_rows[G: send, H: shareable + inert + send](mut hd: Head[G, H], tables: triggers.Tables,
-    inbox: Receiver[HeadInput], published: PublisherInbox) -> Result[u64, store.Error] waits {
+fn run_due_rows[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    tables: triggers.Tables,
+    inbox: Receiver[HeadInput],
+    published: PublisherInbox,
+) -> Result[u64, store.Error] waits {
     let mut tried: Map[triggers.Id, ()] = map.new()
     let mut settled = 0u64
     loop {
@@ -489,10 +688,14 @@ fn run_due_rows[G: send, H: shareable + inert + send](mut hd: Head[G, H], tables
         if hd.cut {
             return Error(Missing("trigger publisher"))
         }
-        let next = triggers.next_pending(store.reader(hd.db, store.READER_PIN_MIN)?,
-            store.snapshot(hd.db), tables, scoped fn(id: triggers.Id) -> bool {
-            map.contains(tried, id)
-        })?
+        let next = triggers.next_pending(
+            store.reader(hd.db, store.READER_PIN_MIN)?,
+            store.snapshot(hd.db),
+            tables,
+            scoped fn(id: triggers.Id) -> bool {
+                map.contains(tried, id)
+            },
+        )?
         let Some(take p) = take next else {
             return Ok(settled)
         }
@@ -518,10 +721,28 @@ fn run_due_rows[G: send, H: shareable + inert + send](mut hd: Head[G, H], tables
                 return Error(Missing("trigger drive"))
             }
             let key = trigger_entry_key(hd.r, p, drive.entries)?
-            let (fire, _) = open_fire(mut hd.tel, fire_facts(trigger_ordinal(hd.r, key),
-                triggers.attempts(p), triggers.due_time(p), now_ms))
-            match invoke_trigger_transaction(mut hd.db, hd.r, hd.h, tables, drive.entries,
-                drive.author, p, key)? {
+            let (
+                fire,
+                _,
+            ) = open_fire(
+                mut hd.tel,
+                fire_facts(
+                    trigger_ordinal(hd.r, key),
+                    triggers.attempts(p),
+                    triggers.due_time(p),
+                    now_ms,
+                ),
+            )
+            match invoke_trigger_transaction(
+                mut hd.db,
+                hd.r,
+                hd.h,
+                tables,
+                drive.entries,
+                drive.author,
+                p,
+                key,
+            )? {
                 TriggerPublished(ticket, _, _) => {
                     end_fire(take fire, Settled, 0)
                     ticket
@@ -547,17 +768,25 @@ fn run_due_rows[G: send, H: shareable + inert + send](mut hd: Head[G, H], tables
 
 // One due granted row through the head's start, then the head's answers to its body until
 // the body's watcher reports it done. True when the row settled.
-fn run_due_granted[G: send, H: shareable + inert + send](mut hd: Head[G, H], p: triggers.Pending,
-    inbox: Receiver[HeadInput], published: PublisherInbox, now_ms: u64) -> Result[bool,
-    store.Error] waits {
+fn run_due_granted[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    p: triggers.Pending,
+    inbox: Receiver[HeadInput],
+    published: PublisherInbox,
+    now_ms: u64,
+) -> Result[bool, store.Error] waits {
     let Some(take selected) = replace(mut hd.trigger_drive, None) else {
         return Error(Missing("trigger drive"))
     }
     let mut drive = take selected
     let started = match trigger_entry_key(hd.r, p, drive.entries) {
         Ok(take key) => {
-            let facts = fire_facts(trigger_ordinal(hd.r, key), triggers.attempts(p),
-                triggers.due_time(p), now_ms)
+            let facts = fire_facts(
+                trigger_ordinal(hd.r, key),
+                triggers.attempts(p),
+                triggers.due_time(p),
+                now_ms,
+            )
             start_granted(mut hd, mut drive, p, take key, facts)
         },
         Error(take problem) => Error(take problem),
@@ -614,8 +843,13 @@ type WatchedJob[J: send]: send {
 }
 
 fn watch_granted[J: send](take watched: WatchedJob[J]) -> Outcome waits {
-    let WatchedJob(job: take work, run, report: take report, tasks: tasks, allowance: n) =
-        take watched
+    let WatchedJob(
+        job: take work,
+        run,
+        report: take report,
+        tasks: tasks,
+        allowance: n,
+    ) = take watched
     let finished: Option[Outcome] = match task.spawn(tasks, bytes n, take work, run) {
         take running => match task.join(take running) {
             Ok(take outcome) => Some(take outcome),
@@ -628,8 +862,12 @@ fn watch_granted[J: send](take watched: WatchedJob[J]) -> Outcome waits {
             let _ = channel.send(note.to, TriggerDone(note.attempt, take finished))
         },
         WireGrant(take note) => {
-            let WireGrantReport(tick: take tick, to: take to, clock: clock, deadline: deadline) =
-                take note
+            let WireGrantReport(
+                tick: take tick,
+                to: take to,
+                clock: clock,
+                deadline: deadline,
+            ) = take note
             let outcome: Outcome = if host.mono_ns(clock) >= deadline {
                 Abandoned
             } else {
@@ -644,9 +882,15 @@ fn watch_granted[J: send](take watched: WatchedJob[J]) -> Outcome waits {
     Abandoned
 }
 
-fn launch_trigger[G: send, H: shareable + inert + send](r: Registry[G, H], mut drive: Box[
-    TriggerDrive[G]], p: triggers.Pending, a: triggers.Attempt, key: Bytes, t: Option[Telemetry],
-    at: std.telemetry.Context) -> Result[(), Refusal] {
+fn launch_trigger[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    mut drive: Box[TriggerDrive[G]],
+    p: triggers.Pending,
+    a: triggers.Attempt,
+    key: Bytes,
+    t: Option[Telemetry],
+    at: std.telemetry.Context,
+) -> Result[(), Refusal] {
     let Some(Granted(launch)) = registered_adapter(r, key) else {
         return Error(NoEntry)
     }
@@ -675,12 +919,20 @@ fn launch_trigger[G: send, H: shareable + inert + send](r: Registry[G, H], mut d
     }
 }
 
-fn finish_trigger[G: send, H: shareable + inert + send](mut hd: Head[G, H], drive: Box[TriggerDrive[
-    G]], a: triggers.Attempt, outcome: triggers.Terminal) -> Result[(), store.Error] waits {
-    let settled = store.run(mut hd.db, None, (store.copy_env(a), store.copy_env(drive.tables),
-        store.copy_env(outcome)), fn(mut tx, call_env) -> Result[(), triggers.Error] {
-        triggers.finish(mut tx, call_env.1, call_env.0, call_env.2)
-    })
+fn finish_trigger[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    drive: Box[TriggerDrive[G]],
+    a: triggers.Attempt,
+    outcome: triggers.Terminal,
+) -> Result[(), store.Error] waits {
+    let settled = store.run(
+        mut hd.db,
+        None,
+        (store.copy_env(a), store.copy_env(drive.tables), store.copy_env(outcome)),
+        fn(mut tx, call_env) -> Result[(), triggers.Error] {
+            triggers.finish(mut tx, call_env.1, call_env.0, call_env.2)
+        },
+    )
     match take settled {
         Ok(Aborted(store.Undone(value: StaleAttempt, ..))) => Ok(()),
         other => {
@@ -690,8 +942,10 @@ fn finish_trigger[G: send, H: shareable + inert + send](mut hd: Head[G, H], driv
     }
 }
 
-fn advance_trigger[G: send, H: shareable + inert + send](mut hd: Head[G, H], mut drive: Box[
-    TriggerDrive[G]]) -> Result[bool, store.Error] waits {
+fn advance_trigger[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    mut drive: Box[TriggerDrive[G]],
+) -> Result[bool, store.Error] waits {
     let snapshot = store.snapshot(hd.db)
     // The retry delay is fixed for this head, so its monotonic deadlines are FIFO.
     // They advance even if a wall clock jumps back or has no later timestamp.
@@ -699,21 +953,36 @@ fn advance_trigger[G: send, H: shareable + inert + send](mut hd: Head[G, H], mut
     while let Some((at, id)) = deque.pop_front(mut drive.retries) {
         if at > now {
             deque.push_front(mut drive.retries, (at, id))
-            if (match drive.retry_alarm {
-                Some(armed) => armed.at != at,
-                None => true
-            }) {
-                drive.retry_alarm = Some(ArmedTimer(at: at, task_handle: std.clock.alarm(
-                    drive.tasks, drive.clock, at, drive.to, HeadContinue)))
+            if (
+                match drive.retry_alarm {
+                    Some(armed) => armed.at != at,
+                    None => true
+                }
+            ) {
+                drive
+                    .retry_alarm = Some(ArmedTimer(
+                    at: at,
+                    task_handle: std.clock.alarm(
+                        drive.tasks,
+                        drive.clock,
+                        at,
+                        drive.to,
+                        HeadContinue,
+                    ),
+                ))
             }
             break
         }
         let _ = map.remove(mut drive.deferred, id)
     }
-    let next = triggers.next_pending(store.reader(hd.db, store.READER_PIN_MIN)?, snapshot,
-        drive.tables, scoped fn(id: triggers.Id) -> bool {
-        map.contains(drive.active, id) || map.contains(drive.deferred, id)
-    })?
+    let next = triggers.next_pending(
+        store.reader(hd.db, store.READER_PIN_MIN)?,
+        snapshot,
+        drive.tables,
+        scoped fn(id: triggers.Id) -> bool {
+            map.contains(drive.active, id) || map.contains(drive.deferred, id)
+        },
+    )?
     let Some(take p) = take next else {
         return Ok(false)
     }
@@ -762,16 +1031,24 @@ type GrantedStart = GrantedNotDue | GrantedCut | GrantedHeld | GrantedRunning | 
 // opens an attempt, then the body launches under the attempt mint. A launch the mint or
 // the task budget refuses, or a row whose entry is gone, settles at once (a refused
 // launch as `OutOfBytes`, like a body that failed for bytes).
-fn start_granted[G: send, H: shareable + inert + send](mut hd: Head[G, H], mut drive: Box[
-    TriggerDrive[G]], p: triggers.Pending, take key: Option[Bytes], facts: FireFacts) -> Result[
-    GrantedStart, store.Error] waits {
+fn start_granted[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    mut drive: Box[TriggerDrive[G]],
+    p: triggers.Pending,
+    take key: Option[Bytes],
+    facts: FireFacts,
+) -> Result[GrantedStart, store.Error] waits {
     let (fire, at) = open_fire(mut hd.tel, facts)
     let due = triggers.due_time(p)
     let revision: Bytes = clone(drive.revision)
-    let ran = store.run(mut hd.db, None, (store.copy_env(drive.tables), store.copy_env(p),
-        take revision), fn(mut tx, call_env) -> Result[triggers.Started, triggers.Error] {
-        triggers.start(mut tx, call_env.0, call_env.1, call_env.2)
-    })
+    let ran = store.run(
+        mut hd.db,
+        None,
+        (store.copy_env(drive.tables), store.copy_env(p), take revision),
+        fn(mut tx, call_env) -> Result[triggers.Started, triggers.Error] {
+            triggers.start(mut tx, call_env.0, call_env.1, call_env.2)
+        },
+    )
     let committed = match take ran {
         Ok(Aborted(store.Undone(value: NotDue, ..))) => {
             end_fire(take fire, NotDue, 0)
@@ -791,8 +1068,9 @@ fn start_granted[G: send, H: shareable + inert + send](mut hd: Head[G, H], mut d
         },
         Body(a) => {
             if let Some(wanted) = key {
-                if let Error(take problem) = launch_trigger(hd.r, mut drive, p, a, wanted, hd.tel.t,
-                    at) {
+                if let Error(
+                    take problem,
+                ) = launch_trigger(hd.r, mut drive, p, a, wanted, hd.tel.t, at) {
                     finish_trigger(mut hd, drive, a, trigger_terminal(Refused(take problem)))?
                     end_fire(take fire, Refused, 0)
                     return Ok(GrantedSettled)
@@ -808,8 +1086,9 @@ fn start_granted[G: send, H: shareable + inert + send](mut hd: Head[G, H], mut d
     }
 }
 
-fn advance_triggers[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[bool,
-    store.Error] waits {
+fn advance_triggers[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+) -> Result[bool, store.Error] waits {
     let Some(take selected) = replace(mut hd.trigger_drive, None) else {
         return Ok(false)
     }
@@ -819,8 +1098,12 @@ fn advance_triggers[G: send, H: shareable + inert + send](mut hd: Head[G, H]) ->
     take advanced
 }
 
-fn trigger_done[G: send, H: shareable + inert + send](mut hd: Head[G, H], a: triggers.Attempt,
-    take outcome: Option[Outcome], closed: bool) -> Result[(), store.Error] waits {
+fn trigger_done[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    a: triggers.Attempt,
+    take outcome: Option[Outcome],
+    closed: bool,
+) -> Result[(), store.Error] waits {
     let Some(take selected) = replace(mut hd.trigger_drive, None) else {
         return Ok(())
     }
@@ -848,8 +1131,11 @@ fn trigger_done[G: send, H: shareable + inert + send](mut hd: Head[G, H], a: tri
     take completed
 }
 
-fn trigger_message[G: send, H: shareable + inert + send](mut hd: Head[G, H], take pending: Box[
-    TriggerInput], closed: bool) -> Result[(), store.Error] waits {
+fn trigger_message[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    take pending: Box[TriggerInput],
+    closed: bool,
+) -> Result[(), store.Error] waits {
     let TriggerInput(action: take action) = box.unbox(take pending)
     let Some(take drive) = replace(mut hd.trigger_drive, None) else {
         return Ok(())
@@ -868,8 +1154,12 @@ fn checked_boundary(take seen: Result[bool, triggers.Error]) -> Result[(), Trigg
     }
 }
 
-fn answer_trigger[G: send, H: shareable + inert + send](mut hd: Head[G, H], drive: Box[TriggerDrive[
-    G]], take action: TriggerAction, closed: bool) -> Result[(), store.Error] waits {
+fn answer_trigger[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    drive: Box[TriggerDrive[G]],
+    take action: TriggerAction,
+    closed: bool,
+) -> Result[(), store.Error] waits {
     if unreleased(hd) {
         gate(mut hd)?
     }
@@ -887,8 +1177,12 @@ fn answer_trigger[G: send, H: shareable + inert + send](mut hd: Head[G, H], driv
             let reply: Result[(), TriggerCallError] = if stopped {
                 Error(Closed)
             } else {
-                checked_boundary(triggers.boundary(store.reader(hd.db, store.READER_PIN_MIN)?,
-                    store.snapshot(hd.db), drive.tables, a))
+                checked_boundary(triggers.boundary(
+                    store.reader(hd.db, store.READER_PIN_MIN)?,
+                    store.snapshot(hd.db),
+                    drive.tables,
+                    a,
+                ))
             }
             let _ = channel.send(answer, take reply)
         },
@@ -906,8 +1200,14 @@ fn answer_trigger[G: send, H: shareable + inert + send](mut hd: Head[G, H], driv
             } else {
                 let seen = store.snapshot(hd.db)
                 match store.reader(hd.db, store.VALUE_LIMIT + 1048576u64) {
-                    Ok(take read_handle) => match checked_boundary(
-                        triggers.boundary(read_handle, seen, drive.tables, a)) {
+                    Ok(
+                        take read_handle,
+                    ) => match checked_boundary(triggers.boundary(
+                        read_handle,
+                        seen,
+                        drive.tables,
+                        a,
+                    )) {
                         Ok(()) => Ok((take read_handle, seen)),
                         Error(take problem) => Error(take problem),
                     },
@@ -920,19 +1220,40 @@ fn answer_trigger[G: send, H: shareable + inert + send](mut hd: Head[G, H], driv
     Ok(())
 }
 
-fn mark_trigger_hold[G: send, H: shareable + inert + send](mut hd: Head[G, H], drive: Box[
-    TriggerDrive[G]], a: triggers.Attempt, position: u64, expected: Bytes, actual: Bytes) -> Result[
-    Result[(), TriggerCallError], store.Error] waits {
-    let written = store.run(mut hd.db, None, (store.copy_env(a), store.copy_env(actual),
-        store.copy_env(drive.tables), store.copy_env(expected), store.copy_env(position)), fn(
-        mut tx, call_env) -> Result[(), TriggerCallError] {
-        match triggers.hold(mut tx, call_env.2, call_env.0, call_env.4, call_env.3, call_env.1) {
-            Ok(()) => Ok(()),
-            Error(Store(take problem)) => Error(Store(take problem)),
-            Error(CancelRequested) => Error(Cancelled),
-            Error(_) => Error(StaleAttempt),
-        }
-    })
+fn mark_trigger_hold[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    drive: Box[TriggerDrive[G]],
+    a: triggers.Attempt,
+    position: u64,
+    expected: Bytes,
+    actual: Bytes,
+) -> Result[Result[(), TriggerCallError], store.Error] waits {
+    let written = store.run(
+        mut hd.db,
+        None,
+        (
+            store.copy_env(a),
+            store.copy_env(actual),
+            store.copy_env(drive.tables),
+            store.copy_env(expected),
+            store.copy_env(position),
+        ),
+        fn(mut tx, call_env) -> Result[(), TriggerCallError] {
+            match triggers.hold(
+                mut tx,
+                call_env.2,
+                call_env.0,
+                call_env.4,
+                call_env.3,
+                call_env.1,
+            ) {
+                Ok(()) => Ok(()),
+                Error(Store(take problem)) => Error(Store(take problem)),
+                Error(CancelRequested) => Error(Cancelled),
+                Error(_) => Error(StaleAttempt),
+            }
+        },
+    )
     match take written {
         Ok(Committed(done)) => {
             publish_trigger(mut hd, done.ticket)?;
@@ -945,17 +1266,31 @@ fn mark_trigger_hold[G: send, H: shareable + inert + send](mut hd: Head[G, H], d
     }
 }
 
-fn trigger_effect[G: send, H: shareable + inert + send](mut hd: Head[G, H],
-    trigger_tables: triggers.Tables, author: Caller, a: triggers.Attempt, key: Bytes, arg: Bytes) ->
-    Result[Result[Outcome, TriggerCallError], store.Error] waits {
+fn trigger_effect[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    trigger_tables: triggers.Tables,
+    author: Caller,
+    a: triggers.Attempt,
+    key: Bytes,
+    arg: Bytes,
+) -> Result[Result[Outcome, TriggerCallError], store.Error] waits {
     reserve_event_turn(mut hd, key)?
     let mut emitted: Option[(store.Snapshot, Arc[Emission])] = None
-    let invoked: Result[store.Outcome[Outcome, FencedRefusal], store.Error] =
-        match registered_writer(hd.r, key) {
+    let invoked: Result[
+        store.Outcome[Outcome, FencedRefusal],
+        store.Error,
+    ] = match registered_writer(hd.r, key) {
         Some(Emitting(_, _, go)) if go.recovery != Participating => {
             let before = store.snapshot(hd.db)
-            let ran = (go.attempt)(mut hd.db, writer_directory(go), hd.h, author, trigger_tables, a,
-                arg)?
+            let ran = (go.attempt)(
+                mut hd.db,
+                writer_directory(go),
+                hd.h,
+                author,
+                trigger_tables,
+                a,
+                arg,
+            )?
             Ok(unpack_event_local(take ran, take before, mut emitted))
         },
         _ => apply_attempt(mut hd.db, hd.r, hd.h, trigger_tables, author, a, key, arg),
@@ -985,44 +1320,99 @@ fn trigger_effect[G: send, H: shareable + inert + send](mut hd: Head[G, H],
 
 // The W2 fixture calls the same release gate as trigger_message. It owns the
 // database and reads the volatile head separately from the answer.
-pub fn journal_attempt_gate[H: shareable + inert + send](take db: store.Db,
-    take registered: Registry[(), H], take handles: H, t: triggers.Tables, a: triggers.Attempt,
-    key: Bytes, arg: Bytes, trace_sink: Telemetry) -> (store.Db, u64, Result[Result[Outcome,
-    TriggerCallError], store.Error]) waits {
+pub fn journal_attempt_gate[H: shareable + inert + send](
+    take db: store.Db,
+    take registered: Registry[(), H],
+    take handles: H,
+    t: triggers.Tables,
+    a: triggers.Attempt,
+    key: Bytes,
+    arg: Bytes,
+    trace_sink: Telemetry,
+) -> (store.Db, u64, Result[Result[Outcome, TriggerCallError], store.Error]) waits {
     let (to, from): (PublisherPost, PublisherInbox) = publisher_channel(2u64, RowsOnly)
-    let mut head = Head(publisher_funded: store.reader_pins_active(db), db: take db,
-        publish_images: true, anonymous: anonymous_streams(), r: take registered,
-        h: arc.new(take handles), out: take to, busy: map.new(), waiting: list.new(),
-        group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64,
-        ports: head_ports(), cut: false, trigger_drive: None, parked: list.new(), recovery: None,
-        session: None, desk: no_desk(), upkeep: upkeep(operator.upkeep_defaults()),
-        tel: HeadTelemetry(t: Some(trace_sink), ids: trace_ids(1, 1, 1000000)))
-    let response = trigger_effect(mut head, t, store.Caller(issuer: 0u8, subject: list.new()), a,
-        key, arg)
+    let mut head = Head(
+        publisher_funded: store.reader_pins_active(db),
+        db: take db,
+        publish_images: true,
+        anonymous: anonymous_streams(),
+        r: take registered,
+        h: arc.new(take handles),
+        out: take to,
+        busy: map.new(),
+        waiting: list.new(),
+        group: list.new(),
+        last: None,
+        held: list.new(),
+        wakes: false,
+        minted: 0u64,
+        ports: head_ports(),
+        cut: false,
+        trigger_drive: None,
+        parked: list.new(),
+        recovery: None,
+        session: None,
+        desk: no_desk(),
+        upkeep: upkeep(operator.upkeep_defaults()),
+        tel: HeadTelemetry(t: Some(trace_sink), ids: trace_ids(1, 1, 1000000)),
+    )
+    let response = trigger_effect(
+        mut head,
+        t,
+        store.Caller(issuer: 0u8, subject: list.new()),
+        a,
+        key,
+        arg,
+    )
     let at = store.version(store.snapshot(head.db))
     let Head(db: take kept, ..) = take head
     let _ = take from
     (take kept, at, take response)
 }
 
-pub fn apply_attempt[G: send, H: shareable + inert + send](mut db: store.Db, registered: Registry[G,
-    H], h: H, trigger_tables: triggers.Tables, author: Caller, a: triggers.Attempt, key: Bytes,
-    arg: Bytes) -> Result[store.Outcome[Outcome, FencedRefusal], store.Error] waits {
+pub fn apply_attempt[G: send, H: shareable + inert + send](
+    mut db: store.Db,
+    registered: Registry[G, H],
+    h: H,
+    trigger_tables: triggers.Tables,
+    author: Caller,
+    a: triggers.Attempt,
+    key: Bytes,
+    arg: Bytes,
+) -> Result[store.Outcome[Outcome, FencedRefusal], store.Error] waits {
     match registered_adapter(registered, key) {
-        Some(Transact(_, s, _, go)) => store.run_draft_scoped(mut db, Some(s), scoped fn(
-            mut draft: store.BodyDraft, writes: store.WriteIndexes) -> Result[Outcome,
-            FencedRefusal] {
-            (go.attempt)(mut draft, writes, h, author, trigger_tables, a, arg)
-        }),
-        Some(Fenced(_, s, go)) => store.run_draft_scoped(mut db, Some(s), scoped fn(
-            mut draft: store.BodyDraft, writes: store.WriteIndexes) -> Result[Outcome,
-            FencedRefusal] {
-            go(mut draft, writes, h, trigger_tables, a, arg)
-        }),
-        _ => store.run(mut db, None, (store.copy_env(trigger_tables), store.copy_env(a)), fn(mut tx,
-            env) -> Result[Outcome, FencedRefusal] {
-            check_attempt(mut tx, env.0, env.1)?
-            Error(BodyOutcome(Refused(NoEntry)))
-        }),
+        Some(
+            Transact(_, s, _, go),
+        ) => store.run_draft_scoped(
+            mut db,
+            Some(s),
+            scoped fn(
+                mut draft: store.BodyDraft,
+                writes: store.WriteIndexes,
+            ) -> Result[Outcome, FencedRefusal] {
+                (go.attempt)(mut draft, writes, h, author, trigger_tables, a, arg)
+            },
+        ),
+        Some(
+            Fenced(_, s, go),
+        ) => store.run_draft_scoped(
+            mut db,
+            Some(s),
+            scoped fn(
+                mut draft: store.BodyDraft,
+                writes: store.WriteIndexes,
+            ) -> Result[Outcome, FencedRefusal] {
+                go(mut draft, writes, h, trigger_tables, a, arg)
+            },
+        ),
+        _ => store.run(
+            mut db,
+            None,
+            (store.copy_env(trigger_tables), store.copy_env(a)),
+            fn(mut tx, env) -> Result[Outcome, FencedRefusal] {
+                check_attempt(mut tx, env.0, env.1)?
+                Error(BodyOutcome(Refused(NoEntry)))
+            },
+        ),
     }
 }

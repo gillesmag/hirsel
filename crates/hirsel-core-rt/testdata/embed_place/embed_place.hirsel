@@ -30,8 +30,12 @@ fn items_slots() -> Result[runner.Slots[PlaceTables], runner.RegisterError] {
     runner.table_slot("items", code.describe(items_table))
 }
 
-fn put(mut tx: store.Tx, h: PlaceTables, _caller: store.Caller, take req: PutReq) -> Result[u64,
-    u64] {
+fn put(
+    mut tx: store.Tx,
+    h: PlaceTables,
+    _caller: store.Caller,
+    take req: PutReq,
+) -> Result[u64, u64] {
     let PutReq(key: k, val: take v) = take req
     match store.put(mut tx, h.items, k, take v) {
         Ok(()) => Ok(k),
@@ -39,8 +43,12 @@ fn put(mut tx: store.Tx, h: PlaceTables, _caller: store.Caller, take req: PutReq
     }
 }
 
-fn get(mut tx: store.Tx, h: PlaceTables, _caller: store.Caller, take key: u64) -> Result[Option[
-    Bytes], u64] {
+fn get(
+    mut tx: store.Tx,
+    h: PlaceTables,
+    _caller: store.Caller,
+    take key: u64,
+) -> Result[Option[Bytes], u64] {
     match store.fetch(tx, h.items, key) {
         Ok(take found) => Ok(take found),
         Error(_) => Error(1u64),
@@ -51,15 +59,24 @@ fn list_items(tx: store.Tx, h: PlaceTables, take _arg: ()) -> Result[runner.Answ
     runner.table_answer("items", h.items, Unbounded, Unbounded)
 }
 
-fn chat(_tx: store.Tx, h: PlaceTables, _caller: store.Caller, take _arg: ()) -> Result[
-    runner.Answer[runner.Grant], Capacity] {
-    let runner.Answer(value: _, covers: take cov) = runner.table_answer("items", h.items, Unbounded,
-        Unbounded)?
+fn chat(
+    _tx: store.Tx,
+    h: PlaceTables,
+    _caller: store.Caller,
+    take _arg: (),
+) -> Result[runner.Answer[runner.Grant], Capacity] {
+    let runner.Answer(
+        value: _,
+        covers: take cov,
+    ) = runner.table_answer("items", h.items, Unbounded, Unbounded)?
     Ok(runner.Answer(value: Join, covers: take cov))
 }
 
-fn write_dirs(g: PlaceGrant, _caller: store.Caller, take payload: Bytes) -> Result[u64,
-    Capacity] waits {
+fn write_dirs(
+    g: PlaceGrant,
+    _caller: store.Caller,
+    take payload: Bytes,
+) -> Result[u64, Capacity] waits {
     let Call(data_dir, cache_dir) = view g else {
         return Ok(0u64)
     }
@@ -88,12 +105,15 @@ fn mint_bind(_seed: PlaceSeed, _h: PlaceTables, _i: ()) -> Result[PlaceGrant, Ca
     Ok(Bound)
 }
 
-fn bind_caller(_g: PlaceGrant, supplied: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
-    runner.BindRefusal] {
+fn bind_caller(
+    _g: PlaceGrant,
+    supplied: Bytes,
+) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
     let n = list.len(supplied)
     let mut token: Bytes = list.with_capacity(16u64)
-    if n != 39u64 || list.slice(supplied, 0u64, 7u64) != b"Bearer " || !std.hex.decode(mut token,
-        list.slice(supplied, 7u64, n)) {
+    if n != 39u64
+        || list.slice(supplied, 0u64, 7u64) != b"Bearer "
+        || !std.hex.decode(mut token, list.slice(supplied, 7u64, n)) {
         return Error(Rejected)
     }
     let digest = std.sha256.hash(token)
@@ -101,21 +121,30 @@ fn bind_caller(_g: PlaceGrant, supplied: Bytes) -> Result[runner.BindAnswer[runn
     for i in 0u64 .. 16u64 {
         list.push(mut subject, digest[i])
     }
-    Ok(Named(runner.BoundCaller(caller: store.Caller(issuer: 2u8, subject: take subject),
-        expires_at_ms: None)))
+    Ok(Named(runner.BoundCaller(
+        caller: store.Caller(issuer: 2u8, subject: take subject),
+        expires_at_ms: None,
+    )))
 }
 
 fn call_entries() -> runner.triggers.Entries {
     let mut listed = runner.triggers.empty_entries()
-    result.unwrap(runner.triggers.allow(mut listed, result.unwrap(runner.triggers.granted(
-        code.describe(write_dirs)))))
-    result.unwrap(runner.triggers.allow(mut listed, result.unwrap(runner.triggers.granted(
-        code.describe(read_data)))))
+    result
+        .unwrap(runner.triggers.allow(
+        mut listed,
+        result.unwrap(runner.triggers.granted(code.describe(write_dirs))),
+    ))
+    result
+        .unwrap(runner.triggers.allow(
+        mut listed,
+        result.unwrap(runner.triggers.granted(code.describe(read_data))),
+    ))
     take listed
 }
 
-fn place_registration(mut r: runner.Registry[PlaceGrant, PlaceTables]) -> Result[(),
-    runner.RegisterError] {
+fn place_registration(
+    mut r: runner.Registry[PlaceGrant, PlaceTables],
+) -> Result[(), runner.RegisterError] {
     runner.transact_recovered(mut r, code.describe(put), 131072u64, runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut r, code.describe(get), 131072u64, runner.DEFAULT_STEPS)?
     runner.query(mut r, code.describe(list_items), items_slots()?, 262144u64, runner.DEFAULT_STEPS)?
@@ -164,48 +193,105 @@ pub fn main(
 ) -> Result[(), Exit] waits {
     let reg = code.describe(place_registration)
     let schema = code.describe(place_schema)
-    runner.launch_server(a, c, reg, schema, scoped fn() -> Result[(), Exit] waits {
-        let configure = scoped fn() -> Result[runner.PlaceSetup[PlaceGrant, PlaceTables, ()],
-            runner.MainError] {
-            let listen_port = match args.get(a, 0u64) {
-                Some(p) => parse_port(string.from(p)),
-                None => 0u16,
+    runner.launch_server(
+        a,
+        c,
+        reg,
+        schema,
+        scoped fn() -> Result[(), Exit] waits {
+            let configure = scoped fn() -> Result[
+                runner.PlaceSetup[PlaceGrant, PlaceTables, ()],
+                runner.MainError,
+            ] {
+                let listen_port = match args.get(a, 0u64) {
+                    Some(p) => parse_port(string.from(p)),
+                    None => 0u16,
+                }
+                let mut sess = runner.wire_defaults(131072u64, std.http_origin.native_origin())
+                sess.n_relay = 262144u64
+                let cfg: runner.PlaceSetup[
+                    PlaceGrant,
+                    PlaceTables,
+                    (),
+                ] = runner.PlaceSetup(
+                    startup: None,
+                    backing: runner.disk_backing(store_dir),
+                    sizes: store.default_settings(),
+                    selection: runner.launch_selection(a) ?=> Usage,
+                    place: reg,
+                    n_place: 16777216u64,
+                    schema: schema,
+                    session: sess,
+                    max_sessions: 4u64,
+                    proxies: list.new(),
+                    publisher_bytes: Some(8388608u64),
+                    listen: Network(Addr(ip: V4(127, 0, 0, 1), port: listen_port)),
+                    net: n,
+                    tasks: tasks,
+                    clock: c,
+                    random: random,
+                    telemetry: trace_sink,
+                    stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+                    triggers: None,
+                    idle: None,
+                    http: None,
+                    members: None,
+                )
+                Ok(take cfg)
             }
-            let mut sess = runner.wire_defaults(131072u64, std.http_origin.native_origin())
-            sess.n_relay = 262144u64
-            let cfg: runner.PlaceSetup[PlaceGrant, PlaceTables, ()] = runner.PlaceSetup(
-                startup: None, backing: runner.disk_backing(store_dir),
-                sizes: store.default_settings(), selection: runner.launch_selection(a) ?=> Usage,
-                place: reg, n_place: 16777216u64, schema: schema, session: sess, max_sessions: 4u64,
-                proxies: list.new(), publisher_bytes: Some(8388608u64), listen: Network(Addr(ip: V4(
-                127, 0, 0, 1), port: listen_port)), net: n, tasks: tasks, clock: c, random: random,
-                telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
-                triggers: None, idle: None, http: None, members: None)
-            Ok(take cfg)
-        }
-        let serve = scoped fn(take cfg: runner.PlaceSetup[PlaceGrant, PlaceTables, ()],
-            take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
-            let call_mint = runner.CallMint(
-                mint: runner.Mint(seed: PlaceSeed(data: data_dir, cache: cache_dir),
-                    mint: mint_call, mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS),
-                entries: call_entries(),
+            let serve = scoped fn(
+                take cfg: runner.PlaceSetup[PlaceGrant, PlaceTables, ()],
+                take stop: Receiver[()],
+            ) -> Result[runner.Ended, runner.MainError] waits {
+                let call_mint = runner.CallMint(
+                    mint: runner.Mint(
+                        seed: PlaceSeed(data: data_dir, cache: cache_dir),
+                        mint: mint_call,
+                        mint_bytes: 65536u64,
+                        mint_steps: runner.DEFAULT_STEPS,
+                    ),
+                    entries: call_entries(),
+                )
+                let grants: runner.Grants[
+                    PlaceGrant,
+                    PlaceTables,
+                    PlaceSeed,
+                ] = runner.Grants(
+                    attempt: None,
+                    call: Some(take call_mint),
+                    claim: None,
+                    bind: Some(runner.Mint(
+                        seed: PlaceSeed(data: data_dir, cache: cache_dir),
+                        mint: mint_bind,
+                        mint_bytes: 4096u64,
+                        mint_steps: runner.DEFAULT_STEPS,
+                    )),
+                )
+                let served = runner.place_config(
+                    take cfg,
+                    Some(runner.wire(code.describe(bind_caller), 4096u64, 65536u64)),
+                    Some(take grants),
+                )
+                Ok(
+                    runner.operate_report(
+                        take served,
+                        take stop,
+                        result.unwrap(runner.status_root()),
+                        None,
+                        errors,
+                    )
+                        ?=> Start,
+                )
+            }
+            runner.serve_main(
+                process,
+                errors,
+                tasks,
+                scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+                    let configured = configure()?
+                    serve(take configured, take stop)
+                },
             )
-            let grants: runner.Grants[PlaceGrant, PlaceTables, PlaceSeed] = runner.Grants(
-                attempt: None,
-                call: Some(take call_mint),
-                claim: None,
-                bind: Some(runner.Mint(seed: PlaceSeed(data: data_dir, cache: cache_dir),
-                    mint: mint_bind, mint_bytes: 4096u64, mint_steps: runner.DEFAULT_STEPS)),
-            )
-            let served = runner.place_config(take cfg, Some(runner.wire(code.describe(bind_caller),
-                4096u64, 65536u64)), Some(take grants))
-            Ok(runner.operate_report(take served, take stop, result.unwrap(runner.status_root()),
-                None, errors) ?=> Start)
-        }
-        runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
-            runner.Ended, runner.MainError] waits {
-            let configured = configure()?
-            serve(take configured, take stop)
-        })
-    })
+        },
+    )
 }

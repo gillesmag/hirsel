@@ -1,5 +1,10 @@
-fn http_reply(status: u16, take body: String, close: bool, retry: Option[u64], replayed: bool) ->
-    Result[std.http.Response, std.http.HandlerError] {
+fn http_reply(
+    status: u16,
+    take body: String,
+    close: bool,
+    retry: Option[u64],
+    replayed: bool,
+) -> Result[std.http.Response, std.http.HandlerError] {
     let has_body = string.byte_len(body) != 0u64
     let mut response = std.http.response(status, std.http.copy_bytes(string.as_bytes(body)), close)?
     if has_body {
@@ -16,35 +21,62 @@ fn http_reply(status: u16, take body: String, close: bool, retry: Option[u64], r
     Ok(take response)
 }
 
-fn http_bind_retry_reply(policy: operator.HttpPolicy) -> Result[std.http.Response,
-    std.http.HandlerError] {
+fn http_bind_retry_reply(
+    policy: operator.HttpPolicy,
+) -> Result[std.http.Response, std.http.HandlerError] {
     http_reply(503u16, "", false, Some(policy.binding_retry_s), false)
 }
 
-fn http_bind_refusal(why: BindRefusal, policy: operator.HttpPolicy) -> Result[std.http.Response,
-    std.http.HandlerError] {
+fn http_bind_refusal(
+    why: BindRefusal,
+    policy: operator.HttpPolicy,
+) -> Result[std.http.Response, std.http.HandlerError] {
     match why {
         Rejected => http_reply(401u16, "", false, None, false),
         Unavailable => http_bind_retry_reply(policy),
         Underfunded(_) => http_bind_retry_reply(policy),
         SubjectTooLong(limit, actual) => {
             let mut body = string.new()
-            std.json.write(mut body, false, scoped fn(w: std.json.Writer, mut root_out: String) {
-                std.json.object(w, mut root_out, 0u64, scoped fn(w2, mut obj_out, mut items) {
-                    std.json.field_string(w2, mut obj_out, mut items, "refused", "subject_too_long")
-                    std.json.field_u64(w2, mut obj_out, mut items, "limit", limit)
-                    std.json.field_u64(w2, mut obj_out, mut items, "actual", actual)
-                })
-            })
+            std.json.write(
+                mut body,
+                false,
+                scoped fn(w: std.json.Writer, mut root_out: String) {
+                    std.json.object(
+                        w,
+                        mut root_out,
+                        0u64,
+                        scoped fn(w2, mut obj_out, mut items) {
+                            std.json.field_string(
+                                w2,
+                                mut obj_out,
+                                mut items,
+                                "refused",
+                                "subject_too_long",
+                            )
+                            std.json.field_u64(w2, mut obj_out, mut items, "limit", limit)
+                            std.json.field_u64(w2, mut obj_out, mut items, "actual", actual)
+                        },
+                    )
+                },
+            )
             http_reply(400u16, take body, false, None, false)
         },
-        ReservedIssuer => http_reply(500u16, "{\"refused\":\"reserved_issuer\",\"issuer\":1}",
-            false, None, false),
+        ReservedIssuer => http_reply(
+            500u16,
+            "{\"refused\":\"reserved_issuer\",\"issuer\":1}",
+            false,
+            None,
+            false,
+        ),
     }
 }
 
-fn http_binding_reply(req: std.http.Request, stream: bool, why: BindRefusal,
-    policy: operator.HttpPolicy) -> Result[std.http.Response, std.http.HandlerError] {
+fn http_binding_reply(
+    req: std.http.Request,
+    stream: bool,
+    why: BindRefusal,
+    policy: operator.HttpPolicy,
+) -> Result[std.http.Response, std.http.HandlerError] {
     let mut reply = http_bind_refusal(why, policy)?
     if let SubjectTooLong(..) = why {
         if stream {
@@ -56,38 +88,79 @@ fn http_binding_reply(req: std.http.Request, stream: bool, why: BindRefusal,
     Ok(take reply)
 }
 
-fn http_refusal(take why: Refusal, retry_s: u64) -> Result[std.http.Response,
-    std.http.HandlerError] {
+fn http_refusal(
+    take why: Refusal,
+    retry_s: u64,
+) -> Result[std.http.Response, std.http.HandlerError] {
     match take why {
         NoEntry => http_reply(404u16, "", false, None, false),
         NotAllowed => http_reply(403u16, "", false, None, false),
         Malformed(detail) => {
             let mut body_text = string.new()
-            std.json.write(mut body_text, false, scoped fn(w: std.json.Writer,
-                mut root_out: String) {
-                std.json.object(w, mut root_out, 0u64, scoped fn(w2, mut obj_out, mut items) {
-                    std.json.field_string(w2, mut obj_out, mut items, "refused", "malformed")
-                    std.json.field_u64(w2, mut obj_out, mut items, "kind", int.widen(detail.kind))
-                })
-            })
+            std.json.write(
+                mut body_text,
+                false,
+                scoped fn(w: std.json.Writer, mut root_out: String) {
+                    std.json.object(
+                        w,
+                        mut root_out,
+                        0u64,
+                        scoped fn(w2, mut obj_out, mut items) {
+                            std.json.field_string(
+                                w2,
+                                mut obj_out,
+                                mut items,
+                                "refused",
+                                "malformed",
+                            )
+                            std.json.field_u64(
+                                w2,
+                                mut obj_out,
+                                mut items,
+                                "kind",
+                                int.widen(detail.kind),
+                            )
+                        },
+                    )
+                },
+            )
             http_reply(400u16, take body_text, false, None, false)
         },
         Overloaded => http_reply(503u16, "", false, Some(retry_s), false),
         Budget(_) => http_reply(503u16, "", false, Some(retry_s), false),
         Behind(_) => http_reply(503u16, "", false, Some(retry_s), false),
         Deadline => http_reply(504u16, "", false, None, false),
-        RequestMismatch => http_reply(422u16, "{\"refused\":\"request_mismatch\"}", false, None,
-            false),
+        RequestMismatch => http_reply(
+            422u16,
+            "{\"refused\":\"request_mismatch\"}",
+            false,
+            None,
+            false,
+        ),
         HistoryUnavailable => http_reply(410u16, "", false, None, false),
         StreamFuture(at) => {
             let mut body_text = string.new()
-            std.json.write(mut body_text, false, scoped fn(w: std.json.Writer,
-                mut root_out: String) {
-                std.json.object(w, mut root_out, 0u64, scoped fn(w2, mut obj_out, mut items) {
-                    std.json.field_string(w2, mut obj_out, mut items, "refused", "stream_future")
-                    std.json.field_u64(w2, mut obj_out, mut items, "now", at)
-                })
-            })
+            std.json.write(
+                mut body_text,
+                false,
+                scoped fn(w: std.json.Writer, mut root_out: String) {
+                    std.json.object(
+                        w,
+                        mut root_out,
+                        0u64,
+                        scoped fn(w2, mut obj_out, mut items) {
+                            std.json.field_string(
+                                w2,
+                                mut obj_out,
+                                mut items,
+                                "refused",
+                                "stream_future",
+                            )
+                            std.json.field_u64(w2, mut obj_out, mut items, "now", at)
+                        },
+                    )
+                },
+            )
             let mut response = http_reply(400u16, take body_text, false, None, false)?
             let mut now = string.new()
             string.push_u64(mut now, at)
@@ -99,54 +172,107 @@ fn http_refusal(take why: Refusal, retry_s: u64) -> Result[std.http.Response,
 
 fn http_fault(detail: Fault, replayed: bool) -> Result[std.http.Response, std.http.HandlerError] {
     let mut text = string.new()
-    std.json.write(mut text, false, scoped fn(w: std.json.Writer, mut root_out: String) {
-        std.json.object(w, mut root_out, 0u64, scoped fn(w2, mut obj_out, mut items) {
-            match detail {
-                Raised(kind) => {
-                    std.json.field_string(w2, mut obj_out, mut items, "fault", "raised")
-                    std.json.field_u64(w2, mut obj_out, mut items, "kind", int.widen(kind))
+    std.json.write(
+        mut text,
+        false,
+        scoped fn(w: std.json.Writer, mut root_out: String) {
+            std.json.object(
+                w,
+                mut root_out,
+                0u64,
+                scoped fn(w2, mut obj_out, mut items) {
+                    match detail {
+                        Raised(kind) => {
+                            std.json.field_string(w2, mut obj_out, mut items, "fault", "raised")
+                            std.json.field_u64(w2, mut obj_out, mut items, "kind", int.widen(kind))
+                        },
+                        OutOfBytes(cap) => {
+                            std.json.field_string(
+                                w2,
+                                mut obj_out,
+                                mut items,
+                                "fault",
+                                "out_of_bytes",
+                            )
+                            std.json.field_u64(
+                                w2,
+                                mut obj_out,
+                                mut items,
+                                "requested",
+                                cap.requested,
+                            )
+                            std.json.field_u64(
+                                w2,
+                                mut obj_out,
+                                mut items,
+                                "available",
+                                cap.available,
+                            )
+                        },
+                        ReplyMax(over) => {
+                            std.json.field_string(w2, mut obj_out, mut items, "fault", "reply_max")
+                            std.json.field_u64(
+                                w2,
+                                mut obj_out,
+                                mut items,
+                                "reply_max",
+                                over.reply_max,
+                            )
+                            std.json.field_u64(w2, mut obj_out, mut items, "size", over.size)
+                        },
+                        OutOfTime(steps_used) => {
+                            std.json.field_string(
+                                w2,
+                                mut obj_out,
+                                mut items,
+                                "fault",
+                                "out_of_time",
+                            )
+                            std.json.field_u64(w2, mut obj_out, mut items, "steps", steps_used)
+                        },
+                        Gone => std.json.field_string(w2, mut obj_out, mut items, "fault", "gone"),
+                        Conflict(name) => {
+                            std.json.field_string(w2, mut obj_out, mut items, "fault", "conflict")
+                            std.json.field_string(w2, mut obj_out, mut items, "name", name)
+                        },
+                    }
                 },
-                OutOfBytes(cap) => {
-                    std.json.field_string(w2, mut obj_out, mut items, "fault", "out_of_bytes")
-                    std.json.field_u64(w2, mut obj_out, mut items, "requested", cap.requested)
-                    std.json.field_u64(w2, mut obj_out, mut items, "available", cap.available)
-                },
-                ReplyMax(over) => {
-                    std.json.field_string(w2, mut obj_out, mut items, "fault", "reply_max")
-                    std.json.field_u64(w2, mut obj_out, mut items, "reply_max", over.reply_max)
-                    std.json.field_u64(w2, mut obj_out, mut items, "size", over.size)
-                },
-                OutOfTime(steps_used) => {
-                    std.json.field_string(w2, mut obj_out, mut items, "fault", "out_of_time")
-                    std.json.field_u64(w2, mut obj_out, mut items, "steps", steps_used)
-                },
-                Gone => std.json.field_string(w2, mut obj_out, mut items, "fault", "gone"),
-                Conflict(name) => {
-                    std.json.field_string(w2, mut obj_out, mut items, "fault", "conflict")
-                    std.json.field_string(w2, mut obj_out, mut items, "name", name)
-                },
-            }
-        })
-    })
+            )
+        },
+    )
     http_reply(500u16, take text, false, None, replayed)
 }
 
-fn http_assembly_error(take problem: HttpAssemblyError, retry_s: u64) -> Result[std.http.Response,
-    std.http.HandlerError] {
+fn http_assembly_error(
+    take problem: HttpAssemblyError,
+    retry_s: u64,
+) -> Result[std.http.Response, std.http.HandlerError] {
     match take problem {
-        RequestBody(e) => http_reply(e.status, "", e.close, if e.status == 503u16 {
-            Some(retry_s)
-        } else {
-            None
-        }, false),
+        RequestBody(e) => http_reply(
+            e.status,
+            "",
+            e.close,
+            if e.status == 503u16 {
+                Some(retry_s)
+            } else {
+                None
+            },
+            false,
+        ),
         MediaType => http_reply(415u16, "", true, None, false),
         BadArgument(kind) => http_refusal(Malformed(Bad(kind: kind, at: 0u64)), retry_s),
         ArgumentCapacity => http_reply(503u16, "", false, Some(retry_s), false),
     }
 }
 
-fn http_json_reply(status: u16, take data: Bytes, offset: u64, plan: Arc[std.json.JsonPlan],
-    root: u64, replayed: bool) -> Result[std.http.Response, std.http.HandlerError] {
+fn http_json_reply(
+    status: u16,
+    take data: Bytes,
+    offset: u64,
+    plan: Arc[std.json.JsonPlan],
+    root: u64,
+    replayed: bool,
+) -> Result[std.http.Response, std.http.HandlerError] {
     match std.http.response_json(status, take data, offset, arc.share(plan), root) {
         Ok(take response) => {
             let mut reply = take response
@@ -156,16 +282,23 @@ fn http_json_reply(status: u16, take data: Bytes, offset: u64, plan: Arc[std.jso
             }
             Ok(take reply)
         },
-        Error(JsonEncoding(DepthLimit)) => http_reply(500u16, "{\"fault\":\"depth\"}", false, None,
-            replayed),
-        Error(JsonEncoding(_)) => http_reply(500u16, "{\"fault\":\"codec\"}", false, None,
-            replayed),
+        Error(
+            JsonEncoding(DepthLimit),
+        ) => http_reply(500u16, "{\"fault\":\"depth\"}", false, None, replayed),
+        Error(
+            JsonEncoding(_),
+        ) => http_reply(500u16, "{\"fault\":\"codec\"}", false, None, replayed),
         Error(JsonResponse(e)) => Error(e),
     }
 }
 
-fn http_mark_outcome(mut reply: std.http.Response, req: std.http.Request, mode: Mode,
-    expires: Option[u64], position: Option[String]) -> Result[(), std.http.ResponseError] {
+fn http_mark_outcome(
+    mut reply: std.http.Response,
+    req: std.http.Request,
+    mode: Mode,
+    expires: Option[u64],
+    position: Option[String],
+) -> Result[(), std.http.ResponseError] {
     if let Some(text) = position {
         std.http.header(mut reply, b"Hirsel-Position", std.http.copy_bytes(string.as_bytes(text)))?
     }
@@ -184,11 +317,20 @@ fn http_mark_outcome(mut reply: std.http.Response, req: std.http.Request, mode: 
     std.http.mark_committed(mut reply, req)
 }
 
-fn http_render_stream(req: std.http.Request, binding: HttpBinding, plan: Arc[std.json.JsonPlan],
-    take delivered: RelayOutcome, held: Option[store.StoreId], retry_s: u64) -> Result[
-    std.http.Response, std.http.HandlerError] {
-    let RelayOutcome(payload: take payload, replayed: replayed, expires: expires, at: at) =
-        take delivered
+fn http_render_stream(
+    req: std.http.Request,
+    binding: HttpBinding,
+    plan: Arc[std.json.JsonPlan],
+    take delivered: RelayOutcome,
+    held: Option[store.StoreId],
+    retry_s: u64,
+) -> Result[std.http.Response, std.http.HandlerError] {
+    let RelayOutcome(
+        payload: take payload,
+        replayed: replayed,
+        expires: expires,
+        at: at,
+    ) = take delivered
     let position = match (held, at) {
         (Some(id), Some(version)) => Some(http_position(id, version)),
         _ => None,
@@ -235,8 +377,11 @@ fn http_render_stream(req: std.http.Request, binding: HttpBinding, plan: Arc[std
     }
 }
 
-fn http_refused_attempt(req: std.http.Request, take why: Refusal, retry_s: u64) -> Result[
-    std.http.Response, std.http.HandlerError] {
+fn http_refused_attempt(
+    req: std.http.Request,
+    take why: Refusal,
+    retry_s: u64,
+) -> Result[std.http.Response, std.http.HandlerError] {
     if let None = std.http.field(req, b"idempotency-key") {
         return http_refusal(take why, retry_s)
     }
@@ -257,12 +402,18 @@ fn http_refused_attempt(req: std.http.Request, take why: Refusal, retry_s: u64) 
     Ok(take response)
 }
 
-fn http_render_delivery(req: std.http.Request, binding: HttpBinding, plan: Arc[std.json.JsonPlan],
-    take delivery: RelayDelivery, held: Option[store.StoreId], retry_s: u64) -> Result[
-    std.http.Response, std.http.HandlerError] {
+fn http_render_delivery(
+    req: std.http.Request,
+    binding: HttpBinding,
+    plan: Arc[std.json.JsonPlan],
+    take delivery: RelayDelivery,
+    held: Option[store.StoreId],
+    retry_s: u64,
+) -> Result[std.http.Response, std.http.HandlerError] {
     match take delivery {
-        Answered(take delivered) => http_render_stream(req, binding, plan, take delivered, held,
-            retry_s),
+        Answered(
+            take delivered,
+        ) => http_render_stream(req, binding, plan, take delivered, held, retry_s),
         RefusedBeforePost(take why) => http_refused_attempt(req, take why, retry_s),
         Unanswered(take why) => http_refusal(take why, retry_s),
     }

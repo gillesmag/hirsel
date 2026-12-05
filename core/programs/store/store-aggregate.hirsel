@@ -10,8 +10,9 @@ fn by_group(a: GroupPart, b: GroupPart) -> Order {
 
 // Sorts parts by group and merges each group's parts: the distinct keys,
 // how many parts each had, and the sum of their values, by position.
-pub fn merged_groups(take parts: List[GroupPart]) -> Result[(List[Bytes], List[u64], List[u64]),
-    types.Failure] {
+pub fn merged_groups(
+    take parts: List[GroupPart],
+) -> Result[(List[Bytes], List[u64], List[u64]), types.Failure] {
     let mut sorted = take parts
     list.sort_stable(mut sorted, by_group)
     let mut keys: List[Bytes] = list.new()

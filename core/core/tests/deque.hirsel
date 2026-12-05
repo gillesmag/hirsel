@@ -135,23 +135,27 @@ fn wrapped_front_growth() -> u64 {
 // A deque admits nothing until its first push, whose slot charge is size(T).
 // expect: run slot_bytes_u64() = 8
 fn slot_bytes_u64() -> u64 {
-    refused_request(isolate(fn() -> Result[(), Capacity] {
-        let mut d: Deque[u64] = deque.new()
-        bound bytes 0 {
-            deque.push_back(mut d, 7)
-        }
-    }))
+    refused_request(isolate(
+        fn() -> Result[(), Capacity] {
+            let mut d: Deque[u64] = deque.new()
+            bound bytes 0 {
+                deque.push_back(mut d, 7)
+            }
+        },
+    ))
 }
 
 // expect: run slot_bytes_string() = 24
 fn slot_bytes_string() -> u64 {
-    refused_request(isolate(fn() -> Result[(), Capacity] {
-        let mut d: Deque[String] = deque.new()
-        let x = string.from("abc")
-        bound bytes 0 {
-            deque.push_back(mut d, take x)
-        }
-    }))
+    refused_request(isolate(
+        fn() -> Result[(), Capacity] {
+            let mut d: Deque[String] = deque.new()
+            let x = string.from("abc")
+            bound bytes 0 {
+                deque.push_back(mut d, take x)
+            }
+        },
+    ))
 }
 
 type Triple {
@@ -162,12 +166,14 @@ type Triple {
 
 // expect: run slot_bytes_record24() = 24
 fn slot_bytes_record24() -> u64 {
-    refused_request(isolate(fn() -> Result[(), Capacity] {
-        let mut d: Deque[Triple] = deque.new()
-        bound bytes 0 {
-            deque.push_back(mut d, Triple(a: 1, b: 2, c: 3))
-        }
-    }))
+    refused_request(isolate(
+        fn() -> Result[(), Capacity] {
+            let mut d: Deque[Triple] = deque.new()
+            bound bytes 0 {
+                deque.push_back(mut d, Triple(a: 1, b: 2, c: 3))
+            }
+        },
+    ))
 }
 
 // expect: run zero_sized_ring() = true
@@ -191,11 +197,13 @@ fn zero_sized_ring() -> bool {
 // The carrier occupies32 bytes independently of its element type.
 // expect: run carrier_bytes() = 32
 fn carrier_bytes() -> u64 {
-    refused_request(isolate(fn() -> Result[List[Deque[u64]], Capacity] {
-        bound bytes 0 {
-            list.with_capacity(1)
-        }
-    }))
+    refused_request(isolate(
+        fn() -> Result[List[Deque[u64]], Capacity] {
+            bound bytes 0 {
+                list.with_capacity(1)
+            }
+        },
+    ))
 }
 
 // Sharing copies only the counted holder, preserving a wrapped live interval.

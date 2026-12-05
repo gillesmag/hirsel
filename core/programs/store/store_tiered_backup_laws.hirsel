@@ -1,7 +1,10 @@
 // M3b-S4 Tiered export, backup, restore and L100 (c) laws
 // (STORE-SPEC §13.10a, §15.3, L96, L100 (c)).
-fn l96_tiered_options(floor: u64, probe_budget: u64, compact_permille: u64) -> Result[OpenPlan,
-    Error] {
+fn l96_tiered_options(
+    floor: u64,
+    probe_budget: u64,
+    compact_permille: u64,
+) -> Result[OpenPlan, Error] {
     let mut options = l70_open_options(floor)?
     options.pack_bytes = 65536
     options.probe_budget = probe_budget
@@ -9,14 +12,24 @@ fn l96_tiered_options(floor: u64, probe_budget: u64, compact_permille: u64) -> R
     Ok(take options)
 }
 
-fn l96_put_bytes(mut db: Db, t: Table[u64, Bytes], k: u64, value: Bytes) -> Result[(),
-    Error] waits {
+fn l96_put_bytes(
+    mut db: Db,
+    t: Table[u64, Bytes],
+    k: u64,
+    value: Bytes,
+) -> Result[(), Error] waits {
     let handle: Table[u64, Bytes] = clone(t)
     let body: Bytes = clone(value)
-    let Committed(_) = run(mut db, Some(10000000), copy_env((handle, k, body)), fn(mut tx: Tx,
-        env: (Table[u64, Bytes], u64, Bytes)) -> Result[(), Error] {
-        put(mut tx, env.0, env.1, env.2)
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        Some(10000000),
+        copy_env((handle, k, body)),
+        fn(mut tx: Tx, env: (Table[u64, Bytes], u64, Bytes)) -> Result[(), Error] {
+            put(mut tx, env.0, env.1, env.2)
+        },
+    )? else {
         fail("L96: put did not commit")
     }
     Ok(())
@@ -24,11 +37,17 @@ fn l96_put_bytes(mut db: Db, t: Table[u64, Bytes], k: u64, value: Bytes) -> Resu
 
 fn l96_delete_bytes(mut db: Db, t: Table[u64, Bytes], k: u64) -> Result[(), Error] waits {
     let handle: Table[u64, Bytes] = clone(t)
-    let Committed(_) = run(mut db, Some(10000000), copy_env((handle, k)), fn(mut tx: Tx, env: (
-        Table[u64, Bytes], u64)) -> Result[(), Error] {
-        let _ = delete(mut tx, env.0, env.1)?
-        Ok(())
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        Some(10000000),
+        copy_env((handle, k)),
+        fn(mut tx: Tx, env: (Table[u64, Bytes], u64)) -> Result[(), Error] {
+            let _ = delete(mut tx, env.0, env.1)?
+            Ok(())
+        },
+    )? else {
         fail("L96: delete did not commit")
     }
     Ok(())
@@ -45,8 +64,11 @@ fn l96_blob_value(tag: u8, size: u64) -> Bytes {
 
 fn l96_listed_tiered_packs(db: Db) -> List[(u64, u8)] {
     let mut found: List[(u64, u8)] = list.new()
-    let mut cursor = std.omap.range(manifest.pack_locations(disk_state(db).packs).packs.values,
-        Unbounded, Unbounded)
+    let mut cursor = std.omap.range(
+        manifest.pack_locations(disk_state(db).packs).packs.values,
+        Unbounded,
+        Unbounded,
+    )
     // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, pack)) = std.omap.next(mut cursor) forever {
         if pack.class >= 3 {
@@ -56,8 +78,14 @@ fn l96_listed_tiered_packs(db: Db) -> List[(u64, u8)] {
     take found
 }
 
-fn l96_same_bytes_table(left: Db, at_left: Snapshot, right: Db, at_right: Snapshot, t: Table[u64,
-    Bytes], child_rows: Table[u64, Bytes]) -> Result[u64, Error] waits {
+fn l96_same_bytes_table(
+    left: Db,
+    at_left: Snapshot,
+    right: Db,
+    at_right: Snapshot,
+    t: Table[u64, Bytes],
+    child_rows: Table[u64, Bytes],
+) -> Result[u64, Error] waits {
     let left_reader = reader(left, VALUE_LIMIT + 1048576)?
     let right_reader = reader(right, VALUE_LIMIT + 1048576)?
     let mut expected = scan(left_reader, at_left, t, Unbounded, Unbounded)?
@@ -84,8 +112,14 @@ fn l96_len_keys(_k: u64, v: Bytes) -> Result[List[u64], Capacity] {
 }
 
 // Every entry of the index, with its primary row, read from each side.
-fn l96_same_index(left: Db, at_left: Snapshot, right: Db, at_right: Snapshot, ix: Index[u64, u64,
-    Bytes, ()], child_idx: Index[u64, u64, Bytes, ()]) -> Result[u64, Error] waits {
+fn l96_same_index(
+    left: Db,
+    at_left: Snapshot,
+    right: Db,
+    at_right: Snapshot,
+    ix: Index[u64, u64, Bytes, ()],
+    child_idx: Index[u64, u64, Bytes, ()],
+) -> Result[u64, Error] waits {
     let left_reader = reader(left, READER_PIN_MIN)?
     let right_reader = reader(right, READER_PIN_MIN)?
     let mut expected = find(left_reader, at_left, ix, Unbounded, Unbounded)?
@@ -124,8 +158,12 @@ fn l96_full_scrub_clean(mut db: Db) -> Result[(), Error] waits {
 // (class-3 page packs and class-4 BLOB packs) reads equal to Snapshot at H and
 // keeps every leased class-3/4 pack byte-identical.
 @test
-fn test_l96_a_tiered_table_backup_restore_and_offline(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn test_l96_a_tiered_table_backup_restore_and_offline(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let source = disk_test_directory(d)
     let target = disk_test_directory(d)
@@ -136,8 +174,14 @@ fn test_l96_a_tiered_table_backup_restore_and_offline(d: Dir, c: Clock, r: Rando
     let mut db = open_funded(tasks, source, c, r, l70_source_plan(options, 32768))?
     let mut schema = declare(db, Migrate)?
     let mut d_rows = declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_bytes())?
-    let by_len = index(mut schema, mut d_rows, "by_len", Many, code.describe(l96_len_keys),
-        std.codec.key_u64())?
+    let by_len = index(
+        mut schema,
+        mut d_rows,
+        "by_len",
+        Many,
+        code.describe(l96_len_keys),
+        std.codec.key_u64(),
+    )?
     let rows = finish(mut schema, take d_rows)?
     let d_meta = declare_table(mut schema, "meta", std.codec.key_u64(), std.codec.of_u64())?
     let meta = finish(mut schema, take d_meta)?
@@ -174,8 +218,8 @@ fn test_l96_a_tiered_table_backup_restore_and_offline(d: Dir, c: Clock, r: Rando
     }
     let leased = snapshot(db)
     let attempt = b"l96a-backup-0001"
-    let job = result.unwrap(
-        begin_backup(mut db, target, failure_result_from_rep(types.copied(attempt))?))
+    let job = result
+        .unwrap(begin_backup(mut db, target, failure_result_from_rep(types.copied(attempt))?))
     // Post-lease mutations and cut must not appear in the restored backup.
     l96_put_bytes(mut db, rows, 0, l96_blob_value(200, 32))?
     l96_put_bytes(mut db, rows, 42, l96_blob_value(201, 2000))?
@@ -193,20 +237,43 @@ fn test_l96_a_tiered_table_backup_restore_and_offline(d: Dir, c: Clock, r: Rando
             fail("L96 (a): copied class-3/4 pack is not byte-identical")
         }
     }
-    let stamp = result.unwrap(
-        restore_funded(tasks, target, restored, c, r, clone(options), Latest, restore_attempt(r)))
+    let stamp = result
+        .unwrap(restore_funded(
+        tasks,
+        target,
+        restored,
+        c,
+        r,
+        clone(options),
+        Latest,
+        restore_attempt(r),
+    ))
     if stamp.point.main_version != version(leased) || stamp.child == db.store {
         fail("L96 (a): restored stamp head differs from leased snapshot")
     }
     let mut twin = open_funded(tasks, restored, c, r, clone(options))?
     let mut child_schema = declare(twin, Open)?
-    let mut child_decl = declare_table(mut child_schema, "rows", std.codec.key_u64(),
-        std.codec.of_bytes())?
-    let child_idx = index(mut child_schema, mut child_decl, "by_len", Many,
-        code.describe(l96_len_keys), std.codec.key_u64())?
+    let mut child_decl = declare_table(
+        mut child_schema,
+        "rows",
+        std.codec.key_u64(),
+        std.codec.of_bytes(),
+    )?
+    let child_idx = index(
+        mut child_schema,
+        mut child_decl,
+        "by_len",
+        Many,
+        code.describe(l96_len_keys),
+        std.codec.key_u64(),
+    )?
     let child_rows = finish(mut child_schema, take child_decl)?
-    let child_meta_decl = declare_table(mut child_schema, "meta", std.codec.key_u64(),
-        std.codec.of_u64())?
+    let child_meta_decl = declare_table(
+        mut child_schema,
+        "meta",
+        std.codec.key_u64(),
+        std.codec.of_u64(),
+    )?
     let child_meta = finish(mut child_schema, take child_meta_decl)?
     let _ = seal(mut twin, take child_schema)?
     let now = snapshot(twin)
@@ -250,8 +317,17 @@ fn test_l96_a_tiered_table_backup_restore_and_offline(d: Dir, c: Clock, r: Rando
     if off_stamp.head != closed_head {
         fail("L96 (a): offline backup head mismatch")
     }
-    let _ = result.unwrap(restore_funded(tasks, offline_target, offline_restored, c, r,
-        clone(options), Latest, restore_attempt(r)))
+    let _ = result
+        .unwrap(restore_funded(
+        tasks,
+        offline_target,
+        offline_restored,
+        c,
+        r,
+        clone(options),
+        Latest,
+        restore_attempt(r),
+    ))
     let reopened = open_funded(tasks, offline_restored, c, r, clone(options))?
     if version(snapshot(reopened)) != closed_head {
         fail("L96 (a): offline restored head mismatch")
@@ -263,8 +339,12 @@ fn test_l96_a_tiered_table_backup_restore_and_offline(d: Dir, c: Clock, r: Rando
 // and reading-probe retirement) until release_export, then is removed at the
 // next cut.
 @test
-fn test_l96_b_leased_tiered_pack_survives_retiring_cut(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn test_l96_b_leased_tiered_pack_survives_retiring_cut(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     residency_export_law(d, c, r, tasks)?
     let floor = 182375272u64
     // Path 1: Tiered-idle retirement while export lease holds pack P.
@@ -288,8 +368,8 @@ fn test_l96_b_leased_tiered_pack_survives_retiring_cut(d: Dir, c: Clock, r: Rand
     close(take db)?
     let mut db2 = open_funded(tasks, s1, c, r, clone(run_opts))?
     let attempt = b"l96b-lease-00001"
-    let job = result.unwrap(
-        begin_backup(mut db2, b1, failure_result_from_rep(types.copied(attempt))?))
+    let job = result
+        .unwrap(begin_backup(mut db2, b1, failure_result_from_rep(types.copied(attempt))?))
     // First cut after reopen is Tiered-idle: retires every listed class-3/4 pack
     // from MANIFEST while the export lease keeps their files on disk.
     let _ = checkpoint(mut db2)?
@@ -297,8 +377,10 @@ fn test_l96_b_leased_tiered_pack_survives_retiring_cut(d: Dir, c: Clock, r: Rand
         if compact_listed(db2, seq) {
             fail("L96 (b): Tiered-idle cut did not retire leased pack from MANIFEST")
         }
-        if !failure_result_from_rep(
-            journal.disk_exists(s1, failure_result_from_rep(manifest.paged_pack_path(seq))?))? {
+        if !failure_result_from_rep(journal.disk_exists(
+            s1,
+            failure_result_from_rep(manifest.paged_pack_path(seq))?,
+        ))? {
             fail("L96 (b): retiring cut deleted a class-3/4 pack still held by an export lease")
         }
     }
@@ -308,8 +390,10 @@ fn test_l96_b_leased_tiered_pack_survives_retiring_cut(d: Dir, c: Clock, r: Rand
         if compact_listed(db2, seq) {
             fail("L96 (b): second cut under export lease re-listed a retired Tiered pack")
         }
-        if !failure_result_from_rep(
-            journal.disk_exists(s1, failure_result_from_rep(manifest.paged_pack_path(seq))?))? {
+        if !failure_result_from_rep(journal.disk_exists(
+            s1,
+            failure_result_from_rep(manifest.paged_pack_path(seq))?,
+        ))? {
             fail("L96 (b): second cut deleted a pack still held by an export lease")
         }
     }
@@ -317,20 +401,22 @@ fn test_l96_b_leased_tiered_pack_survives_retiring_cut(d: Dir, c: Clock, r: Rand
     release_export(mut db2, attempt)
     let _ = checkpoint(mut db2)?
     for (seq, _) in leased_packs {
-        if failure_result_from_rep(
-            journal.disk_exists(s1, failure_result_from_rep(manifest.paged_pack_path(seq))?))? {
+        if failure_result_from_rep(journal.disk_exists(
+            s1,
+            failure_result_from_rep(manifest.paged_pack_path(seq))?,
+        ))? {
             fail("L96 (b): pack was not removed at the first cut after release_export")
         }
     }
     close(take db2)?
-    let _ = result.unwrap(
-        restore_funded(tasks, b1, r1, c, r, clone(run_opts), Latest, restore_attempt(r)))
+    let _ = result
+        .unwrap(restore_funded(tasks, b1, r1, c, r, clone(run_opts), Latest, restore_attempt(r)))
     let mut restored_db = open_funded(tasks, r1, c, r, clone(run_opts))?
     let restored_rows = table(mut restored_db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rd = reader(restored_db, VALUE_LIMIT + 1048576)?
     let snap = snapshot(restored_db)
-    if get(rd, snap, restored_rows, 0u64)? != Some(l96_blob_value(1, 32)) || get(rd, snap,
-        restored_rows, 1u64)? != Some(l96_blob_value(2, 2000)) {
+    if get(rd, snap, restored_rows, 0u64)? != Some(l96_blob_value(1, 32))
+        || get(rd, snap, restored_rows, 1u64)? != Some(l96_blob_value(2, 2000)) {
         fail("L96 (b): restored backup lost rows after leased pack retired on source")
     }
     drop(take rd)
@@ -350,18 +436,23 @@ fn test_l96_b_leased_tiered_pack_survives_retiring_cut(d: Dir, c: Clock, r: Rand
     close(take db3)?
     let mut db4 = open_funded(tasks, s2, c, r, clone(run_opts))?
     let attempt2 = b"l96b-lease-00002"
-    let job2 = result.unwrap(
-        begin_backup(mut db4, b2, failure_result_from_rep(types.copied(attempt2))?))
+    let job2 = result
+        .unwrap(begin_backup(mut db4, b2, failure_result_from_rep(types.copied(attempt2))?))
     let _ = checkpoint(mut db4)?
-    if compact_listed(db4, old_pack) || !failure_result_from_rep(
-        journal.disk_exists(s2, failure_result_from_rep(manifest.paged_pack_path(old_pack))?))? {
+    if compact_listed(db4, old_pack)
+        || !failure_result_from_rep(journal.disk_exists(
+            s2,
+            failure_result_from_rep(manifest.paged_pack_path(old_pack))?,
+        ))? {
         fail("L96 (b): reading-probe retirement did not defer unlink of leased pack")
     }
     let _ = result.unwrap(export_copy(take job2))
     release_export(mut db4, attempt2)
     let _ = checkpoint(mut db4)?
-    if failure_result_from_rep(
-        journal.disk_exists(s2, failure_result_from_rep(manifest.paged_pack_path(old_pack))?))? {
+    if failure_result_from_rep(journal.disk_exists(
+        s2,
+        failure_result_from_rep(manifest.paged_pack_path(old_pack))?,
+    ))? {
         fail("L96 (b): reading-probe pack was not removed after release_export")
     }
     close(take db4)
@@ -369,8 +460,12 @@ fn test_l96_b_leased_tiered_pack_survives_retiring_cut(d: Dir, c: Clock, r: Rand
 
 // L96 (c): every row of DESIGN-v2 §2.5 crash table (E1, E2, E3, R3, R5).
 @test
-fn test_l96_c_export_restore_crash_table(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l96_c_export_restore_crash_table(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let source = disk_test_directory(d)
     let target = disk_test_directory(d)
@@ -390,8 +485,8 @@ fn test_l96_c_export_restore_crash_table(d: Dir, c: Clock, r: Random, tasks: Tas
     // E1: crash after begin_backup (drop without close). Reopen has no lease,
     // and the next cut retires and removes P.
     let attempt = b"l96c-crash-00001"
-    let _dropped_job = result.unwrap(
-        begin_backup(mut db, target, failure_result_from_rep(types.copied(attempt))?))
+    let _dropped_job = result
+        .unwrap(begin_backup(mut db, target, failure_result_from_rep(types.copied(attempt))?))
     if !export_leased(db) {
         fail("L96 (c) E1: lease not active")
     }
@@ -401,15 +496,18 @@ fn test_l96_c_export_restore_crash_table(d: Dir, c: Clock, r: Random, tasks: Tas
         fail("L96 (c) E1: lease survived a crash")
     }
     let _ = checkpoint(mut after_e1)?
-    if compact_listed(after_e1, pack_p) || failure_result_from_rep(
-        journal.disk_exists(source, failure_result_from_rep(manifest.paged_pack_path(pack_p))?))? {
+    if compact_listed(after_e1, pack_p)
+        || failure_result_from_rep(journal.disk_exists(
+            source,
+            failure_result_from_rep(manifest.paged_pack_path(pack_p))?,
+        ))? {
         fail("L96 (c) E1: next cut after E1 crash did not erase P")
     }
     // Re-Tier for E2/E3/R3/R5.
     set_residency(mut after_e1, rows.id, Tiered)?
     let head_h = version(snapshot(after_e1))
-    let job = result.unwrap(
-        begin_backup(mut after_e1, target, failure_result_from_rep(types.copied(attempt))?))
+    let job = result
+        .unwrap(begin_backup(mut after_e1, target, failure_result_from_rep(types.copied(attempt))?))
     let _ = result.unwrap(export_copy(take job))
     release_export(mut after_e1, attempt)
     close(take after_e1)?
@@ -418,12 +516,24 @@ fn test_l96_c_export_restore_crash_table(d: Dir, c: Clock, r: Random, tasks: Tas
     result.unwrap(std.dir.list(target, mut exported, None))
     for listed in exported {
         if listed.name != "EXPORT" {
-            failure_result_from_rep(
-                transfer.copy_export_file(target, partial_copy, listed.name, None))?
+            failure_result_from_rep(transfer.copy_export_file(
+                target,
+                partial_copy,
+                listed.name,
+                None,
+            ))?
         }
     }
-    match restore_funded(tasks, partial_copy, disk_test_directory(d), c, r, clone(run_opts), Latest,
-        restore_attempt(r)) {
+    match restore_funded(
+        tasks,
+        partial_copy,
+        disk_test_directory(d),
+        c,
+        r,
+        clone(run_opts),
+        Latest,
+        restore_attempt(r),
+    ) {
         Error(Scratch(Io(NotFound))) => (),
         _ => fail("L96 (c) E2: restore accepted an image without EXPORT"),
     }
@@ -431,18 +541,31 @@ fn test_l96_c_export_restore_crash_table(d: Dir, c: Clock, r: Random, tasks: Tas
     let mut restored: List[std.dir.Entry] = list.new()
     result.unwrap(std.dir.list(target, mut restored, None))
     for listed in restored {
-        failure_result_from_rep(
-            transfer.copy_export_file(target, partial_restore, listed.name, None))?
+        failure_result_from_rep(transfer.copy_export_file(
+            target,
+            partial_restore,
+            listed.name,
+            None,
+        ))?
     }
     match open_funded(tasks, partial_restore, c, r, clone(run_opts)) {
         Error(ExportDirectory) => (),
         _ => fail("L96 (c) R3: ordinary open accepted a directory holding EXPORT"),
     }
     // E3 + R5: complete restore removes EXPORT and opens cleanly at H.
-    let restored_stamp = result.unwrap(restore_funded(tasks, target, full_restore, c, r,
-        clone(run_opts), Latest, restore_attempt(r)))
-    if restored_stamp.point.main_version != head_h || failure_result_from_rep(
-        journal.disk_exists(full_restore, "EXPORT"))? {
+    let restored_stamp = result
+        .unwrap(restore_funded(
+        tasks,
+        target,
+        full_restore,
+        c,
+        r,
+        clone(run_opts),
+        Latest,
+        restore_attempt(r),
+    ))
+    if restored_stamp.point.main_version != head_h
+        || failure_result_from_rep(journal.disk_exists(full_restore, "EXPORT"))? {
         fail("L96 (c) R5: restore head mismatch or EXPORT survived")
     }
     let twin = open_funded(tasks, full_restore, c, r, clone(run_opts))?
@@ -476,16 +599,20 @@ fn l96_find_bytes(haystack: Bytes, needle: Bytes) -> Option[u64] {
 // Re-seals the class-0 CollectionMap frame and updates MANIFEST so the class-0
 // pack and MANIFEST are completely valid, while the incoming Cold PagePtr
 // mismatches the internally consistent class-3 frame (either checksum or stamp).
-fn l96_corrupt_cold_incoming_ptr(dir: Dir, id: StoreId, target_ptr: page_layout.PagePtr,
-    mutate_stamp: bool) -> Result[(), Error] waits {
+fn l96_corrupt_cold_incoming_ptr(
+    dir: Dir,
+    id: StoreId,
+    target_ptr: page_layout.PagePtr,
+    mutate_stamp: bool,
+) -> Result[(), Error] waits {
     let raw_manifest = failure_result_from_rep(manifest.read_page_manifest_bytes(dir))?
     let (_, page_record) = disk_read_page_manifest("MANIFEST", raw_manifest)?
     let col_ptr = page_record.branches[0].roots.collections
     let col_path = failure_result_from_rep(manifest.paged_pack_path(col_ptr.pack))?
     let mut pack_raw = failure_result_from_rep(manifest.disk_read_file(dir, col_path, 1048576))?
     let width: u64 = int.widen(col_ptr.len)
-    let mut page_payload = failure_result_from_rep(
-        types.copied(list.slice(pack_raw, col_ptr.offset + 16, col_ptr.offset + 16 + width)))?
+    let mut page_payload = failure_result_from_rep(types
+        .copied(list.slice(pack_raw, col_ptr.offset + 16, col_ptr.offset + 16 + width)))?
     let mut needle: Bytes = list.new()
     page_layout.encode_ptr(mut needle, target_ptr)
     let Some(at) = l96_find_bytes(page_payload, needle) else {
@@ -499,8 +626,8 @@ fn l96_corrupt_cold_incoming_ptr(dir: Dir, id: StoreId, target_ptr: page_layout.
     }
     page_layout.put_ptr(mut page_payload, at, broken)
     let ctx = format.DiskContext(store: store_key_to_rep(id), role: 3, seq: col_ptr.pack)
-    let resealed = failure_result_from_rep(
-        types.capacity(format.disk_seal(ctx, col_ptr.offset, 0x0021, 1, page_payload)))?
+    let resealed = failure_result_from_rep(types
+        .capacity(format.disk_seal(ctx, col_ptr.offset, 0x0021, 1, page_payload)))?
     list.copy_from_slice(mut pack_raw, col_ptr.offset, resealed)
     failure_result_from_rep(manifest.disk_write_synced(dir, col_path, pack_raw))?
     let mut updated_col = col_ptr
@@ -512,8 +639,11 @@ fn l96_corrupt_cold_incoming_ptr(dir: Dir, id: StoreId, target_ptr: page_layout.
     }
     let mut next_manifest = failure_result_from_rep(types.copied(raw_manifest))?
     page_layout.put_ptr(mut next_manifest, m_at, updated_col)
-    let m_ctx = format.DiskContext(store: store_key_to_rep(id), role: 1,
-        seq: page_record.generation)
+    let m_ctx = format.DiskContext(
+        store: store_key_to_rep(id),
+        role: 1,
+        seq: page_record.generation,
+    )
     seal_page_manifest_file(mut next_manifest, m_ctx, page_record.fence)?
     failure_result_from_rep(manifest.write_manifest_slots_synced(dir, next_manifest))
 }
@@ -521,8 +651,12 @@ fn l96_corrupt_cold_incoming_ptr(dir: Dir, id: StoreId, target_ptr: page_layout.
 // L96 (d): an internally consistent class-3 pack with a mismatched incoming
 // pointer (checksum, then stamp) is Corrupt at R4, and EXPORT survives in `to`.
 @test
-fn test_l96_d_corrupt_incoming_cold_pointer_at_r4(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn test_l96_d_corrupt_incoming_cold_pointer_at_r4(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let source = disk_test_directory(d)
     let options = l96_tiered_options(floor, 65536, 500)?
@@ -537,13 +671,25 @@ fn test_l96_d_corrupt_incoming_cold_pointer_at_r4(d: Dir, c: Clock, r: Random, t
         let backup_dir = disk_test_directory(d)
         let restore_dir = disk_test_directory(d)
         let attempt = b"l96d-corrupt-001"
-        let job = result.unwrap(
-            begin_backup(mut db, backup_dir, failure_result_from_rep(types.copied(attempt))?))
+        let job = result
+            .unwrap(begin_backup(
+            mut db,
+            backup_dir,
+            failure_result_from_rep(types.copied(attempt))?,
+        ))
         let _ = result.unwrap(export_copy(take job))
         release_export(mut db, attempt)
         l96_corrupt_cold_incoming_ptr(backup_dir, id, cold_ptr, mutate_stamp)?
-        match restore_funded(tasks, backup_dir, restore_dir, c, r, clone(options), Latest,
-            restore_attempt(r)) {
+        match restore_funded(
+            tasks,
+            backup_dir,
+            restore_dir,
+            c,
+            r,
+            clone(options),
+            Latest,
+            restore_attempt(r),
+        ) {
             Error(Store(Corrupt(_))) => (),
             _ => fail("L96 (d): R4 did not reject mismatched incoming Cold pointer as Corrupt"),
         }
@@ -566,14 +712,27 @@ fn test_l96_f_cold_walk_allocation(d: Dir) -> Result[(), Error] waits {
     let body = arc.new(b"blob")
     for stamp in 1u64 .. frame_total + 1 {
         let frame = manifest.PackFrame(stamp: stamp, size: 12, body: BlobBody(arc.share(body)))
-        let Some(ptr) = failure_result_from_rep(pager.add_tiered_pack_frame(mut draft, frame, 1,
-            b"key", scoped fn(_stamp: u64) -> page_layout.PagePtr {
-            fail("L96 (f): a BLOB cannot have a child")
-        }))? else {
+        let Some(
+            ptr,
+        ) = failure_result_from_rep(pager.add_tiered_pack_frame(
+            mut draft,
+            frame,
+            1,
+            b"key",
+            scoped fn(_stamp: u64) -> page_layout.PagePtr {
+                fail("L96 (f): a BLOB cannot have a child")
+            },
+        ))? else {
             fail("L96 (f): fixture did not fit one pack")
         }
-        let reference = page_layout.BlobRef(stamp: stamp, len: 4, checksum: ptr.checksum, pack: seq,
-            offset: ptr.offset, body: 0)
+        let reference = page_layout.BlobRef(
+            stamp: stamp,
+            len: 4,
+            checksum: ptr.checksum,
+            pack: seq,
+            offset: ptr.offset,
+            body: 0,
+        )
         list.push(mut deferred, manifest.DeferredFree(branch_id: 0, target: TieredBlob(reference)))
     }
     // Visit the physical rows in reverse order so the join with the index needs the sort.
@@ -603,10 +762,20 @@ fn test_l96_f_cold_walk_allocation(d: Dir) -> Result[(), Error] waits {
     }
     let mut short_stamps: Map[u64, page_layout.PagePtr] = map.new()
     map.reserve(mut short_stamps, frame_total)
-    match (bound bytes 5120 {
-        pager.walk_cold_reachable(d, id, packs, next_stamp, 0, list.new(), deferred,
-            mut short_stamps)
-    }) {
+    match (
+        bound bytes 5120 {
+            pager.walk_cold_reachable(
+                d,
+                id,
+                packs,
+                next_stamp,
+                0,
+                list.new(),
+                deferred,
+                mut short_stamps,
+            )
+        }
+    ) {
         Ok(Error(Full(Allocation(_)))) => Ok(()),
         _ => fail("L96 (f): a short walk budget must give a typed allocation refusal"),
     }
@@ -619,8 +788,12 @@ fn test_l96_f_cold_walk_allocation(d: Dir) -> Result[(), Error] waits {
 //   copy includes P, R4 takes no Tiered plan reserve (exact vs exact-1 Capacity),
 //   and restored store holds P and runs a Tiered-idle probe + full scrub clean.
 @test
-fn test_l96_e_tiered_and_last_conversion_admission(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn test_l96_e_tiered_and_last_conversion_admission(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let source = disk_test_directory(d)
     let tiered_backup = disk_test_directory(d)
@@ -635,16 +808,28 @@ fn test_l96_e_tiered_and_last_conversion_admission(d: Dir, c: Clock, r: Random, 
     set_residency(mut db, rows.id, Tiered)?
     let pack_p = compact_branch_root(db, 0, rows.id)?.pack
     let attempt = b"l96e-admit-00001"
-    let job = result.unwrap(
-        begin_backup(mut db, tiered_backup, failure_result_from_rep(types.copied(attempt))?))
+    let job = result
+        .unwrap(begin_backup(
+        mut db,
+        tiered_backup,
+        failure_result_from_rep(types.copied(attempt))?,
+    ))
     let _ = result.unwrap(export_copy(take job))
     release_export(mut db, attempt)
     // Unfunded options on a Tiered image must refuse Missing("cache_bytes") at R4.
     let mut unfunded = result.unwrap(bind_settings(Directory, 268435456u64, default_settings()))
     unfunded.cache_bytes = 0
     unfunded.writer_pin_bytes = 0
-    match restore_funded(tasks, tiered_backup, disk_test_directory(d), c, r, unfunded, Latest,
-        restore_attempt(r)) {
+    match restore_funded(
+        tasks,
+        tiered_backup,
+        disk_test_directory(d),
+        c,
+        r,
+        unfunded,
+        Latest,
+        restore_attempt(r),
+    ) {
         Error(Store(Missing(what))) if what == "cache_bytes" => (),
         _ => fail("L96 (e): Tiered image R4 did not refuse unfunded plan"),
     }
@@ -654,32 +839,54 @@ fn test_l96_e_tiered_and_last_conversion_admission(d: Dir, c: Clock, r: Random, 
     let _ = checkpoint(mut db)?
     let live_only = manifest.live_pack_sequences(manifest.pack_locations(disk_state(db).packs))
     let leased = export_lease_pack_sequences(manifest.pack_locations(disk_state(db).packs))
-    if list.len(leased) != list.len(live_only) + 1 || !list.contains(leased, pack_p) ||
-        list.contains(live_only, pack_p) {
+    if list.len(leased) != list.len(live_only) + 1
+        || !list.contains(leased, pack_p)
+        || list.contains(live_only, pack_p) {
         fail(
-            "L96 (e) D-ZL-2: last-conversion lease must be positive-live plus the one zero-live class-3 pack")
+            "L96 (e) D-ZL-2: last-conversion lease must be positive-live plus the one zero-live class-3 pack",
+        )
     }
     let resident_exact = db.accounting.resident
-    let job2 = result.unwrap(
-        begin_backup(mut db, conv_backup, failure_result_from_rep(types.copied(attempt))?))
+    let job2 = result
+        .unwrap(begin_backup(mut db, conv_backup, failure_result_from_rep(types.copied(attempt))?))
     let _ = result.unwrap(export_copy(take job2))
     release_export(mut db, attempt)
-    if !failure_result_from_rep(journal.disk_exists(conv_backup,
-        failure_result_from_rep(manifest.paged_pack_path(pack_p))?))? {
+    if !failure_result_from_rep(journal.disk_exists(
+        conv_backup,
+        failure_result_from_rep(manifest.paged_pack_path(pack_p))?,
+    ))? {
         fail("L96 (e) D-ZL-2: backup of last-conversion store omitted listed zero-live pack P")
     }
     // R4 on the last-conversion store takes NO Tiered plan reserve: exact
     // resident_limit passes, exact - 1 refuses Full(Resident(Capacity)).
     let mut exact_opts: OpenPlan = clone(zero_opts)
     exact_opts.resident_limit = resident_exact
-    let _ = result.unwrap(restore_funded(tasks, conv_backup, conv_restored, c, r, exact_opts,
-        Latest, restore_attempt(r)))
+    let _ = result
+        .unwrap(restore_funded(
+        tasks,
+        conv_backup,
+        conv_restored,
+        c,
+        r,
+        exact_opts,
+        Latest,
+        restore_attempt(r),
+    ))
     let mut below_opts: OpenPlan = clone(zero_opts)
     below_opts.resident_limit = resident_exact - 1
-    match restore_funded(tasks, conv_backup, disk_test_directory(d), c, r, below_opts, Latest,
-        restore_attempt(r)) {
-        Error(Store(Full(Resident(Capacity(requested, available))))) if requested ==
-            resident_exact && available == resident_exact - 1 => (),
+    match restore_funded(
+        tasks,
+        conv_backup,
+        disk_test_directory(d),
+        c,
+        r,
+        below_opts,
+        Latest,
+        restore_attempt(r),
+    ) {
+        Error(
+            Store(Full(Resident(Capacity(requested, available)))),
+        ) if requested == resident_exact && available == resident_exact - 1 => (),
         _ => fail("L96 (e): last-conversion R4 did not match exact resident_limit admission"),
     }
     close(take db)?
@@ -688,8 +895,11 @@ fn test_l96_e_tiered_and_last_conversion_admission(d: Dir, c: Clock, r: Random, 
         fail("L96 (e): restored last-conversion store lost listed pack P before probe")
     }
     let _ = checkpoint(mut twin)?
-    if compact_listed(twin, pack_p) || failure_result_from_rep(journal.disk_exists(conv_restored,
-        failure_result_from_rep(manifest.paged_pack_path(pack_p))?))? {
+    if compact_listed(twin, pack_p)
+        || failure_result_from_rep(journal.disk_exists(
+            conv_restored,
+            failure_result_from_rep(manifest.paged_pack_path(pack_p))?,
+        ))? {
         fail("L96 (e): restored last-conversion store failed to retire P via Tiered-idle probe")
     }
     l96_full_scrub_clean(mut twin)?
@@ -699,8 +909,12 @@ fn test_l96_e_tiered_and_last_conversion_admission(d: Dir, c: Clock, r: Random, 
 // L100 (c): backup + restore of (a) after pin and of (b) before reopen, plus
 // R4 refusal Unsupported(0x0023) when P's file is absent from the image.
 @test
-fn test_l100_c_backup_restore_zero_live_pin_and_idle(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn test_l100_c_backup_restore_zero_live_pin_and_idle(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let v1 = compact_value(1, 0)
     let v2 = compact_value(2, 1)
@@ -719,19 +933,35 @@ fn test_l100_c_backup_restore_zero_live_pin_and_idle(d: Dir, c: Clock, r: Random
     let _ = pin(mut db_a, "s", snap_s)?
     drop(take snap_s)
     let attempt_a = b"l100c-case-a-001"
-    let job_a = result.unwrap(
-        begin_backup(mut db_a, bak_a, failure_result_from_rep(types.copied(attempt_a))?))
+    let job_a = result
+        .unwrap(begin_backup(mut db_a, bak_a, failure_result_from_rep(types.copied(attempt_a))?))
     let _ = result.unwrap(export_copy(take job_a))
     release_export(mut db_a, attempt_a)
-    let want_pa = failure_result_from_rep(manifest.disk_read_file(src_a,
-        failure_result_from_rep(manifest.paged_pack_path(pack_a))?, 1048576))?
-    if failure_result_from_rep(manifest.disk_read_file(bak_a,
-        failure_result_from_rep(manifest.paged_pack_path(pack_a))?, 1048576))? != want_pa {
+    let want_pa = failure_result_from_rep(manifest.disk_read_file(
+        src_a,
+        failure_result_from_rep(manifest.paged_pack_path(pack_a))?,
+        1048576,
+    ))?
+    if failure_result_from_rep(manifest.disk_read_file(
+        bak_a,
+        failure_result_from_rep(manifest.paged_pack_path(pack_a))?,
+        1048576,
+    ))?
+        != want_pa {
         fail("L100 (c) (a): pack P missing or altered in backup")
     }
     close(take db_a)?
-    let _ = result.unwrap(
-        restore_funded(tasks, bak_a, res_a, c, r, clone(run_opts), Latest, restore_attempt(r)))
+    let _ = result
+        .unwrap(restore_funded(
+        tasks,
+        bak_a,
+        res_a,
+        c,
+        r,
+        clone(run_opts),
+        Latest,
+        restore_attempt(r),
+    ))
     let mut twin_a = open_funded(tasks, res_a, c, r, clone(run_opts))?
     let child_rows_a = table(mut twin_a, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     l100_pin_check_reads(twin_a, child_rows_a, clone(v1), clone(v2))?
@@ -758,23 +988,42 @@ fn test_l100_c_backup_restore_zero_live_pin_and_idle(d: Dir, c: Clock, r: Random
     set_residency(mut db_b, rows_b.id, Memory)?
     let _ = checkpoint(mut db_b)?
     let attempt_b = b"l100c-case-b-002"
-    let job_b = result.unwrap(
-        begin_backup(mut db_b, bak_b, failure_result_from_rep(types.copied(attempt_b))?))
+    let job_b = result
+        .unwrap(begin_backup(mut db_b, bak_b, failure_result_from_rep(types.copied(attempt_b))?))
     let _ = result.unwrap(export_copy(take job_b))
     release_export(mut db_b, attempt_b)
-    let want_pb = failure_result_from_rep(manifest.disk_read_file(src_b,
-        failure_result_from_rep(manifest.paged_pack_path(pack_b))?, 1048576))?
-    if failure_result_from_rep(manifest.disk_read_file(bak_b,
-        failure_result_from_rep(manifest.paged_pack_path(pack_b))?, 1048576))? != want_pb {
+    let want_pb = failure_result_from_rep(manifest.disk_read_file(
+        src_b,
+        failure_result_from_rep(manifest.paged_pack_path(pack_b))?,
+        1048576,
+    ))?
+    if failure_result_from_rep(manifest.disk_read_file(
+        bak_b,
+        failure_result_from_rep(manifest.paged_pack_path(pack_b))?,
+        1048576,
+    ))?
+        != want_pb {
         fail("L100 (c) (b): pack P missing or altered in backup")
     }
     close(take db_b)?
-    let _ = result.unwrap(
-        restore_funded(tasks, bak_b, res_b, c, r, clone(run_opts), Latest, restore_attempt(r)))
+    let _ = result
+        .unwrap(restore_funded(
+        tasks,
+        bak_b,
+        res_b,
+        c,
+        r,
+        clone(run_opts),
+        Latest,
+        restore_attempt(r),
+    ))
     let mut twin_b = open_funded(tasks, res_b, c, r, clone(run_opts))?
     let _ = checkpoint(mut twin_b)?
-    if compact_listed(twin_b, pack_b) || failure_result_from_rep(
-        journal.disk_exists(res_b, failure_result_from_rep(manifest.paged_pack_path(pack_b))?))? {
+    if compact_listed(twin_b, pack_b)
+        || failure_result_from_rep(journal.disk_exists(
+            res_b,
+            failure_result_from_rep(manifest.paged_pack_path(pack_b))?,
+        ))? {
         fail("L100 (c) (b): restored idle store did not retire P")
     }
     l96_full_scrub_clean(mut twin_b)?
@@ -788,11 +1037,17 @@ fn test_l100_c_backup_restore_zero_live_pin_and_idle(d: Dir, c: Clock, r: Random
             failure_result_from_rep(transfer.copy_export_file(bak_b, missing_p, listed.name, None))?
         }
     }
-    match open_copied(missing_p, c, failure_result_from_rep(types.copied(attempt_b))?,
-        clone(run_opts), false) {
+    match open_copied(
+        missing_p,
+        c,
+        failure_result_from_rep(types.copied(attempt_b))?,
+        clone(run_opts),
+        false,
+    ) {
         Error(Store(Unsupported(0x0023))) => Ok(()),
         _ => fail(
-            "L100 (c): R4 did not refuse image missing listed class-3 pack P with Unsupported(0x0023)"),
+            "L100 (c): R4 did not refuse image missing listed class-3 pack P with Unsupported(0x0023)",
+        ),
     }
 }
 
@@ -800,14 +1055,18 @@ fn residency_export_law(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     let sim = df_complete_expired_sim(tasks, c, 37589)
     let auth = bucket_law_authority(sim, tasks, "spare.test", 72)?
     let opts = exit_open_opts(true, 1)
-    let mut db = open_authority_funded(tasks, take auth, sim.time, r, opts) ?=> |Refusal(
-        error: take e, ..)| take e
+    let mut db = open_authority_funded(tasks, take auth, sim.time, r, opts)
+        ?=> |Refusal(error: take e, ..)| take e
     let rows = residency_rows(mut db, 20)?
     let mut schema = declare(db, Migrate)?
     let old_rows = declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let _ = finish(mut schema, take old_rows)?
-    let files = declare_blobs(mut schema, "direct", std.codec.key_u64(),
-        BlobLimits(chunk: 4096, max: 8192))?
+    let files = declare_blobs(
+        mut schema,
+        "direct",
+        std.codec.key_u64(),
+        BlobLimits(chunk: 4096, max: 8192),
+    )?
     let _ = seal(mut db, take schema)?
     let upload = blob_law_begin(mut db, files)?
     let held = checkpoint(mut db)?
@@ -840,18 +1099,35 @@ fn residency_export_law(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
             exported.dir
         }
         let child_dir = disk_test_directory(d)
-        let _ = result.unwrap(
-            restore_funded(tasks, source, child_dir, c, r, opts, Latest, restore_attempt(r)))
+        let _ = result
+            .unwrap(restore_funded(
+            tasks,
+            source,
+            child_dir,
+            c,
+            r,
+            opts,
+            Latest,
+            restore_attempt(r),
+        ))
         let mut child = open_funded(tasks, child_dir, c, r, opts)?
         let rebuilt = table(mut child, "rows", std.codec.key_u64(), std.codec.of_bytes())?
         if (residency_mode(child, rebuilt.id)? == (TableCollection, ResidentTiered)) != tiered {
             fail("copy across a residency cut lost its captured descriptor")
         }
         let mut check_schema = declare(child, Open)?
-        let checked_files = declare_blobs(mut check_schema, "direct", std.codec.key_u64(),
-            BlobLimits(chunk: 4096, max: 8192))?
-        let rows_schema = declare_table(mut check_schema, "rows", std.codec.key_u64(),
-            std.codec.of_bytes())?
+        let checked_files = declare_blobs(
+            mut check_schema,
+            "direct",
+            std.codec.key_u64(),
+            BlobLimits(chunk: 4096, max: 8192),
+        )?
+        let rows_schema = declare_table(
+            mut check_schema,
+            "rows",
+            std.codec.key_u64(),
+            std.codec.of_bytes(),
+        )?
         let _ = finish(mut check_schema, take rows_schema)?
         let _ = seal(mut child, take check_schema)?
         let rd = reader(child, READER_PIN_MIN)?

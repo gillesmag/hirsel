@@ -20,8 +20,10 @@ fn session_catalog_bytes() -> Option[u64] {
     if let Error(_) = std.codec.encode(ids, mut id_value, max) {
         return None
     }
-    let catalog_rows = int.checked_add(store.resident_row_bytes(list.len(id_key), list.len(
-        key_value)), store.resident_row_bytes(store.ROW_KEY_LIMIT, list.len(id_value)))?
+    let catalog_rows = int.checked_add(
+        store.resident_row_bytes(list.len(id_key), list.len(key_value)),
+        store.resident_row_bytes(store.ROW_KEY_LIMIT, list.len(id_value)),
+    )?
     int.checked_add(catalog_rows, platform.undeployed_group_bytes(group_spec(name_of(max)))?)
 }
 
@@ -41,8 +43,11 @@ fn catalog_options(options: store.Opening, max_places: u64) -> Option[store.Open
     let Ok(sizes) = store.writer_sizes(options) else {
         return None
     }
-    o.settings.resident_limit = Some(int.checked_add(sizes.resident_limit, int.checked_mul(
-        per_session, max_places)?)?)
+    o
+        .settings
+        .resident_limit = Some(
+        int.checked_add(sizes.resident_limit, int.checked_mul(per_session, max_places)?)?,
+    )
     o.share = store.directory_writer_need(o.settings)
     Some(take o)
 }
@@ -79,8 +84,9 @@ fn partition_bytes(options: store.Opening, partition: Partition) -> Result[u64, 
     let Some(maps) = session_maps_bytes(max_places) else {
         return Error(Full)
     }
-    let Some(stores) = int.checked_add(store.writer_bytes(catalog_plan), store.writer_bytes(
-        session_plan)) else {
+    let Some(
+        stores,
+    ) = int.checked_add(store.writer_bytes(catalog_plan), store.writer_bytes(session_plan)) else {
         return Error(Full)
     }
     let mut stream_extra = 0u64
@@ -123,8 +129,9 @@ fn partition_bytes(options: store.Opening, partition: Partition) -> Result[u64, 
     let Some(need) = int.checked_add(placed, owned) else {
         return Error(Full)
     }
-    let Some(helpers) = int.checked_mul(shard_overhead(max_places, partition.shard)?,
-        partition.units) else {
+    let Some(
+        helpers,
+    ) = int.checked_mul(shard_overhead(max_places, partition.shard)?, partition.units) else {
         return Error(Full)
     }
     let Some(total) = int.checked_add(need, helpers) else {
@@ -180,20 +187,38 @@ fn resolve_partition(take input: Settings) -> Result[Partition, Refused] {
             Some(take plan)
         },
     }
-    Ok(Partition(shard, place_bytes: place_bytes, front_bytes: front_bytes, units: units,
-        sessions: sessions, backing: take backing, journal: take journal, host: host))
+    Ok(Partition(
+        shard,
+        place_bytes: place_bytes,
+        front_bytes: front_bytes,
+        units: units,
+        sessions: sessions,
+        backing: take backing,
+        journal: take journal,
+        host: host,
+    ))
 }
 
-pub fn local[T: cross](take way: Doorway, take settings: Settings, take config: Config[T]) ->
-    Result[Local, Refused] waits {
+pub fn local[T: cross](
+    take way: Doorway,
+    take settings: Settings,
+    take config: Config[T],
+) -> Result[Local, Refused] waits {
     let partition = resolve_partition(take settings)?
     let tasks = config.tasks
     let need = partition_bytes(config.options, partition)?
     let Doorway(to: take to, inbox: take inbox) = take way
-    let (ready, started): (Sender[Result[(), Refused]], Receiver[Result[(), Refused]]) =
-        channel.new(1u64)
-    let begin = Begin(config: take config, partition: take partition, inbox: take inbox,
-        me: channel.sender(to), ready: take ready)
+    let (
+        ready,
+        started,
+    ): (Sender[Result[(), Refused]], Receiver[Result[(), Refused]]) = channel.new(1u64)
+    let begin = Begin(
+        config: take config,
+        partition: take partition,
+        inbox: take inbox,
+        me: channel.sender(to),
+        ready: take ready,
+    )
     let run: fn(take Begin[T]) -> () waits = run_local
     let actor = match task.try_spawn(tasks, bytes need, take begin, run) {
         Ok(take spawned) => take spawned,
@@ -246,16 +271,20 @@ fn ask[A: send](d: Door, take m: In, answer: Receiver[A], take stopped: A) -> A 
 // Creates the session `key` names, or finds it: a new one's store is migrated and seeded
 // before its group is added, and its id is the one its commit takes.
 pub fn create(d: Door, take key: Bytes, take seed: Seed) -> Result[u64, Refused] waits {
-    let (reply, answer): (Sender[Result[u64, Refused]], Receiver[Result[u64, Refused]]) =
-        channel.new(1u64)
+    let (
+        reply,
+        answer,
+    ): (Sender[Result[u64, Refused]], Receiver[Result[u64, Refused]]) = channel.new(1u64)
     ask(d, Create(take key, take seed, take reply), answer, Error(Stopping))
 }
 
 // Unlists a session and removes its group, and answers once its child, if any, has
 // drained and its store is deleted.
 pub fn delete(d: Door, id: u64) -> Result[(), Refused] waits {
-    let (reply, answer): (Sender[Result[(), Refused]], Receiver[Result[(), Refused]]) = channel.new(
-        1u64)
+    let (
+        reply,
+        answer,
+    ): (Sender[Result[(), Refused]], Receiver[Result[(), Refused]]) = channel.new(1u64)
     ask(d, Delete(id, take reply), answer, Error(Stopping))
 }
 
@@ -276,23 +305,31 @@ pub fn route(d: Door, id: u64) -> Result[Lease, Refused] waits {
 // A running child returns a lease for the caller's live authorization. For a
 // cold child, check its durable state before optionally starting it. None
 // acknowledges an allowed cold read that did not request a wake.
-pub fn access(d: Door, id: u64, take check: ColdCheck, wake: bool) -> Result[Option[Lease],
-    Refused] waits {
+pub fn access(
+    d: Door,
+    id: u64,
+    take check: ColdCheck,
+    wake: bool,
+) -> Result[Option[Lease], Refused] waits {
     let (reply, answer): (AccessReply, Receiver[Result[Option[Lease], Refused]]) = channel.new(1u64)
     ask(d, Access(id, take check, wake, take reply), answer, Error(Stopping))
 }
 
 // A lease on the session's child only if it is Ready now; it never starts one (`Busy`).
 pub fn peek(d: Door, id: u64) -> Result[Lease, Refused] waits {
-    let (reply, answer): (Sender[Result[Lease, Refused]], Receiver[Result[Lease, Refused]]) =
-        channel.new(1u64)
+    let (
+        reply,
+        answer,
+    ): (Sender[Result[Lease, Refused]], Receiver[Result[Lease, Refused]]) = channel.new(1u64)
     ask(d, Peek(id, take reply), answer, Error(Stopping))
 }
 
 // Drains the session's live child now, as an operator would, and answers how it ended.
 pub fn unload(d: Door, id: u64) -> Result[Unloaded, Refused] waits {
-    let (reply, answer): (Sender[Result[Unloaded, Refused]], Receiver[Result[Unloaded, Refused]]) =
-        channel.new(1u64)
+    let (
+        reply,
+        answer,
+    ): (Sender[Result[Unloaded, Refused]], Receiver[Result[Unloaded, Refused]]) = channel.new(1u64)
     ask(d, Unload(id, take reply), answer, Error(Stopping))
 }
 
@@ -339,25 +376,39 @@ pub fn read_cold(d: Door, id: u64, take r: ColdRead) -> Result[Bytes, Refused] w
 // Durably sets (or replaces) the named application pin `name` at the live Place's current
 // head snapshot without cold-reopening the Store (RUNNER-SPEC §14.9).
 pub fn set_pin(d: Door, id: u64, take name: String) -> Result[PinProof, Refused] waits {
-    let (reply, answer): (Sender[Result[PinProof, Refused]], Receiver[Result[PinProof, Refused]]) =
-        channel.new(1u64)
+    let (
+        reply,
+        answer,
+    ): (Sender[Result[PinProof, Refused]], Receiver[Result[PinProof, Refused]]) = channel.new(1u64)
     ask(d, SetPin(id, take name, take reply), answer, Error(Stopping))
 }
 
 // Durably removes the named application pin `name` from the live Place's Store.
 pub fn unpin(d: Door, id: u64, take name: String) -> Result[(), Refused] waits {
-    let (reply, answer): (Sender[Result[(), Refused]], Receiver[Result[(), Refused]]) = channel.new(
-        1u64)
+    let (
+        reply,
+        answer,
+    ): (Sender[Result[(), Refused]], Receiver[Result[(), Refused]]) = channel.new(1u64)
     ask(d, Unpin(id, take name, take reply), answer, Error(Stopping))
 }
 
 // Runs a bounded projection `r` over the live Place's named pin `name` in a budgeted task
 // (`budget` bytes charged to the child's shard and refunded on completion).
-pub fn project_pin(d: Door, id: u64, take name: String, expected_version: Option[u64], budget: u64,
-    take r: PinRead) -> Result[Bytes, Refused] waits {
+pub fn project_pin(
+    d: Door,
+    id: u64,
+    take name: String,
+    expected_version: Option[u64],
+    budget: u64,
+    take r: PinRead,
+) -> Result[Bytes, Refused] waits {
     let (reply, answer): (ReadReply, Receiver[Result[Bytes, Refused]]) = channel.new(1u64)
-    ask(d, ProjectPin(id, take name, expected_version, budget, take r, take reply), answer, Error(
-        Stopping))
+    ask(
+        d,
+        ProjectPin(id, take name, expected_version, budget, take r, take reply),
+        answer,
+        Error(Stopping),
+    )
 }
 
 // Drains every live child through its graceful stop, applies each end to the host's

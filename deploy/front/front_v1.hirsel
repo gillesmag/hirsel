@@ -203,8 +203,8 @@ pub const ID_BYTES_MAX: u64 = 64
 /// client, never configurable. Lowercase.
 pub fn reserved(name: String) -> bool noalloc {
     let raw = string.as_bytes(name)
-    if list.len(raw) >= 12 && std.http1.equal_ascii(list.slice(raw, 0, 12),
-        string.as_bytes("x-forwarded-")) {
+    if list.len(raw) >= 12
+        && std.http1.equal_ascii(list.slice(raw, 0, 12), string.as_bytes("x-forwarded-")) {
         return true
     }
     for r in [
@@ -270,15 +270,21 @@ fn canonical_path(raw: Bytes, pattern: bool) -> bool noalloc {
     for i in 1u64 .. n + 1 {
         if i == n || raw[i] == b'/' {
             let size = i - start
-            if size == 0 || (size == 1 && raw[start] == b'.') || (size == 2 && raw[start] == b'.' &&
-                raw[start + 1] == b'.') {
+            if size == 0
+                || (size == 1 && raw[start] == b'.')
+                || (size == 2 && raw[start] == b'.' && raw[start + 1] == b'.') {
                 return false
             }
             start = i + 1
         } else {
             let b = raw[i]
-            if b == b'%' || b == b'\\' || (!pattern && (b == b'{' || b == b'}')) || b == b'?' ||
-                b == b'#' || b <= 0x20 || b >= 0x7f {
+            if b == b'%'
+                || b == b'\\'
+                || (!pattern && (b == b'{' || b == b'}'))
+                || b == b'?'
+                || b == b'#'
+                || b <= 0x20
+                || b >= 0x7f {
                 return false
             }
         }
@@ -313,8 +319,13 @@ pub fn path_text(p: Path) -> String {
 
 fn check_config(cfg: Config, mut c: std.data.Check[Config]) -> () {
     if !literal_host(cfg.host) {
-        std.data.issue(mut c, "host.invalid", "Use a lowercase DNS host name",
-            std.data.path(cfg, "host"), None)
+        std.data.issue(
+            mut c,
+            "host.invalid",
+            "Use a lowercase DNS host name",
+            std.data.path(cfg, "host"),
+            None,
+        )
     }
     check_intakes(cfg, mut c)
     check_upstreams(cfg, mut c)
@@ -342,8 +353,9 @@ fn literal_host(h: String) -> bool noalloc {
             }
             label = 0
         } else {
-            if !((b >= b'a' && b <= b'z') || (b >= b'0' && b <= b'9') || b == b'-') || (label ==
-                0 && b == b'-') || label == 63 {
+            if !((b >= b'a' && b <= b'z') || (b >= b'0' && b <= b'9') || b == b'-')
+                || (label == 0 && b == b'-')
+                || label == 63 {
                 return false
             }
             label += 1
@@ -355,32 +367,60 @@ fn literal_host(h: String) -> bool noalloc {
 
 fn check_intakes(cfg: Config, mut c: std.data.Check[Config]) {
     if map.len(cfg.intakes) == 0 {
-        std.data.issue(mut c, "intakes.empty", "Declare at least one intake",
-            std.data.path(cfg, "intakes"), None)
+        std.data.issue(
+            mut c,
+            "intakes.empty",
+            "Declare at least one intake",
+            std.data.path(cfg, "intakes"),
+            None,
+        )
     }
     let mut i = 0u64
     for (id, intake) in cfg.intakes {
         if !id_ok(id) {
-            std.data.issue(mut c, "intake.id", "Use a short lowercase id",
-                std.data.path_at(cfg, "intakes.[]", i), None)
+            std.data.issue(
+                mut c,
+                "intake.id",
+                "Use a short lowercase id",
+                std.data.path_at(cfg, "intakes.[]", i),
+                None,
+            )
         }
         if !id_ok(intake.table) {
-            std.data.issue(mut c, "intake.table", "Use a short lowercase table id",
-                std.data.path_at(cfg, "intakes.[].table", i), None)
+            std.data.issue(
+                mut c,
+                "intake.table",
+                "Use a short lowercase table id",
+                std.data.path_at(cfg, "intakes.[].table", i),
+                None,
+            )
         }
         match intake.listener {
             Unix(grant, path, backlog) => {
-                if !id_ok(grant) || string.byte_len(path) == 0 || !literal_path("/\(path)") ||
-                    string.contains(path, "/") || string.byte_len(path) > 107 || backlog == 0 {
-                    std.data.issue(mut c, "intake.unix",
+                if !id_ok(grant)
+                    || string.byte_len(path) == 0
+                    || !literal_path("/\(path)")
+                    || string.contains(path, "/")
+                    || string.byte_len(path) > 107
+                    || backlog == 0 {
+                    std.data.issue(
+                        mut c,
+                        "intake.unix",
                         "Name a Unix grant, a socket file and a backlog",
-                        std.data.path_at(cfg, "intakes.[].listener", i), None)
+                        std.data.path_at(cfg, "intakes.[].listener", i),
+                        None,
+                    )
                 }
             },
             TcpPair(port, backlog) => {
                 if port == 0 || backlog == 0 {
-                    std.data.issue(mut c, "intake.tcp", "Use a fixed port and a backlog",
-                        std.data.path_at(cfg, "intakes.[].listener", i), None)
+                    std.data.issue(
+                        mut c,
+                        "intake.tcp",
+                        "Use a fixed port and a backlog",
+                        std.data.path_at(cfg, "intakes.[].listener", i),
+                        None,
+                    )
                 }
             },
         }
@@ -391,40 +431,72 @@ fn check_intakes(cfg: Config, mut c: std.data.Check[Config]) {
                     _ => false,
                 }
                 if !unix {
-                    std.data.issue(mut c, "source.connector.unix",
+                    std.data.issue(
+                        mut c,
+                        "source.connector.unix",
                         "A restricted connector needs a Unix listener",
-                        std.data.path_at(cfg, "intakes.[].source", i), None)
+                        std.data.path_at(cfg, "intakes.[].source", i),
+                        None,
+                    )
                 }
                 if !field_name(field) {
-                    std.data.issue(mut c, "source.connector.field", "Use a lowercase field name",
-                        std.data.path_at(cfg, "intakes.[].source", i), None)
+                    std.data.issue(
+                        mut c,
+                        "source.connector.field",
+                        "Use a lowercase field name",
+                        std.data.path_at(cfg, "intakes.[].source", i),
+                        None,
+                    )
                 }
                 if pending_heads == 0 || pending_heads > intake.limits.sockets {
-                    std.data.issue(mut c, "source.connector.pending",
+                    std.data.issue(
+                        mut c,
+                        "source.connector.pending",
                         "Bound pending heads between 1 and the intake's sockets",
-                        std.data.path_at(cfg, "intakes.[].source", i), None)
+                        std.data.path_at(cfg, "intakes.[].source", i),
+                        None,
+                    )
                 }
             },
             TransportPeer => {
                 if let Unix(..) = intake.listener {
-                    std.data.issue(mut c, "source.transport.unix",
+                    std.data.issue(
+                        mut c,
+                        "source.transport.unix",
                         "A Unix intake has no transport address; name its connector",
-                        std.data.path_at(cfg, "intakes.[].source", i), None)
+                        std.data.path_at(cfg, "intakes.[].source", i),
+                        None,
+                    )
                 }
             },
         }
         if let ExactHost(host) = intake.authority {
             if !literal_host(host) {
-                std.data.issue(mut c, "intake.authority", "Use a lowercase DNS host name",
-                    std.data.path_at(cfg, "intakes.[].authority", i), None)
+                std.data.issue(
+                    mut c,
+                    "intake.authority",
+                    "Use a lowercase DNS host name",
+                    std.data.path_at(cfg, "intakes.[].authority", i),
+                    None,
+                )
             }
         }
         let l = intake.limits
-        if l.sockets == 0 || l.per_source == 0 || l.per_source > l.sockets || l.body_ms == 0 ||
-            l.handler_ms == 0 || l.handler_bytes == 0 || l.streams == 0 || l.streams > l.sockets {
-            std.data.issue(mut c, "intake.limits",
+        if l.sockets == 0
+            || l.per_source == 0
+            || l.per_source > l.sockets
+            || l.body_ms == 0
+            || l.handler_ms == 0
+            || l.handler_bytes == 0
+            || l.streams == 0
+            || l.streams > l.sockets {
+            std.data.issue(
+                mut c,
+                "intake.limits",
                 "Use nonzero limits with per_source and streams within sockets",
-                std.data.path_at(cfg, "intakes.[].limits", i), None)
+                std.data.path_at(cfg, "intakes.[].limits", i),
+                None,
+            )
         }
         i += 1
     }
@@ -434,9 +506,13 @@ fn check_intakes(cfg: Config, mut c: std.data.Check[Config]) {
         let mut b = 0u64
         for (_, y) in cfg.intakes {
             if b < a && same_listener(x.listener, y.listener) {
-                std.data.issue(mut c, "intake.listener.duplicate", "Bind each listener once",
+                std.data.issue(
+                    mut c,
+                    "intake.listener.duplicate",
+                    "Bind each listener once",
                     std.data.path_at(cfg, "intakes.[].listener", a),
-                    Some(std.data.path_at(cfg, "intakes.[].listener", b)))
+                    Some(std.data.path_at(cfg, "intakes.[].listener", b)),
+                )
             }
             b += 1
         }
@@ -456,16 +532,31 @@ fn check_upstreams(cfg: Config, mut c: std.data.Check[Config]) {
     let mut i = 0u64
     for (id, up) in cfg.upstreams {
         if !id_ok(id) {
-            std.data.issue(mut c, "upstream.id", "Use a short lowercase id",
-                std.data.path_at(cfg, "upstreams.[]", i), None)
+            std.data.issue(
+                mut c,
+                "upstream.id",
+                "Use a short lowercase id",
+                std.data.path_at(cfg, "upstreams.[]", i),
+                None,
+            )
         }
         if up.port == 0 {
-            std.data.issue(mut c, "upstream.port", "Use a fixed port",
-                std.data.path_at(cfg, "upstreams.[].port", i), None)
+            std.data.issue(
+                mut c,
+                "upstream.port",
+                "Use a fixed port",
+                std.data.path_at(cfg, "upstreams.[].port", i),
+                None,
+            )
         }
         if !literal_host(up.authority) {
-            std.data.issue(mut c, "upstream.authority", "Use a lowercase host name",
-                std.data.path_at(cfg, "upstreams.[].authority", i), None)
+            std.data.issue(
+                mut c,
+                "upstream.authority",
+                "Use a lowercase host name",
+                std.data.path_at(cfg, "upstreams.[].authority", i),
+                None,
+            )
         }
         i += 1
     }
@@ -482,8 +573,13 @@ fn check_queries(cfg: Config, mut c: std.data.Check[Config]) {
             ok = ok && query_key(k)
         }
         if !ok {
-            std.data.issue(mut c, "query.keys", "List nonempty query keys without '=', '&' or '%'",
-                std.data.path_at(cfg, "queries.[]", i), None)
+            std.data.issue(
+                mut c,
+                "query.keys",
+                "List nonempty query keys without '=', '&' or '%'",
+                std.data.path_at(cfg, "queries.[]", i),
+                None,
+            )
         }
         i += 1
     }
@@ -509,44 +605,74 @@ fn valid_bucket(b: Bucket) -> bool noalloc {
 
 fn check_admission(cfg: Config, mut c: std.data.Check[Config]) {
     if cfg.admission.clients_max == 0 {
-        std.data.issue(mut c, "admission.clients_max", "Bound tracked clients",
-            std.data.path(cfg, "admission.clients_max"), None)
+        std.data.issue(
+            mut c,
+            "admission.clients_max",
+            "Bound tracked clients",
+            std.data.path(cfg, "admission.clients_max"),
+            None,
+        )
     }
     let mut i = 0u64
     for (_, b) in cfg.admission.clients {
         if !valid_bucket(b) {
-            std.data.issue(mut c, "admission.bucket",
+            std.data.issue(
+                mut c,
+                "admission.bucket",
                 "Use a nonzero interval and burst whose window fits u64",
-                std.data.path_at(cfg, "admission.clients.[]", i), None)
+                std.data.path_at(cfg, "admission.clients.[]", i),
+                None,
+            )
         }
         i += 1
     }
     let mut j = 0u64
     for (_, class) in cfg.admission.classes {
         if !map.contains(cfg.admission.clients, class.client) {
-            std.data.issue(mut c, "admission.class.client", "Name a declared client bucket",
-                std.data.path_at(cfg, "admission.classes.[].client", j), None)
+            std.data.issue(
+                mut c,
+                "admission.class.client",
+                "Name a declared client bucket",
+                std.data.path_at(cfg, "admission.classes.[].client", j),
+                None,
+            )
         }
         if let Some(g) = class.global {
             if !valid_bucket(g) {
-                std.data.issue(mut c, "admission.bucket",
+                std.data.issue(
+                    mut c,
+                    "admission.bucket",
                     "Use a nonzero interval and burst whose window fits u64",
-                    std.data.path_at(cfg, "admission.classes.[].global", j), None)
+                    std.data.path_at(cfg, "admission.classes.[].global", j),
+                    None,
+                )
             }
         }
         if class.active == Some(0) {
-            std.data.issue(mut c, "admission.class.active", "Omit active or allow at least one",
-                std.data.path_at(cfg, "admission.classes.[].active", j), None)
+            std.data.issue(
+                mut c,
+                "admission.class.active",
+                "Omit active or allow at least one",
+                std.data.path_at(cfg, "admission.classes.[].active", j),
+                None,
+            )
         }
         if let Some(cap) = class.active_per_client {
-            if cap == 0 || (if let Some(total) = class.active {
-                cap > total
-            } else {
-                false
-            }) {
-                std.data.issue(mut c, "admission.class.per_client",
+            if cap == 0
+                || (
+                    if let Some(total) = class.active {
+                        cap > total
+                    } else {
+                        false
+                    }
+                ) {
+                std.data.issue(
+                    mut c,
+                    "admission.class.per_client",
                     "Use a positive per-client cap within the class cap",
-                    std.data.path_at(cfg, "admission.classes.[].active_per_client", j), None)
+                    std.data.path_at(cfg, "admission.classes.[].active_per_client", j),
+                    None,
+                )
             }
         }
         j += 1
@@ -556,11 +682,18 @@ fn check_admission(cfg: Config, mut c: std.data.Check[Config]) {
 fn check_transforms(cfg: Config, mut c: std.data.Check[Config]) {
     let mut i = 0u64
     for (_, g) in cfg.transforms {
-        if g.min_bytes > g.max_bytes || g.max_bytes == 0 || g.level == 0 || g.level > 9 || list.len(
-            g.media_prefixes) == 0 {
-            std.data.issue(mut c, "transform.gzip",
+        if g.min_bytes > g.max_bytes
+            || g.max_bytes == 0
+            || g.level == 0
+            || g.level > 9
+            || list.len(g.media_prefixes) == 0 {
+            std.data.issue(
+                mut c,
+                "transform.gzip",
                 "Use min_bytes <= max_bytes, level 1..9 and at least one media prefix",
-                std.data.path_at(cfg, "transforms.[]", i), None)
+                std.data.path_at(cfg, "transforms.[]", i),
+                None,
+            )
         }
         i += 1
     }
@@ -569,27 +702,43 @@ fn check_transforms(cfg: Config, mut c: std.data.Check[Config]) {
 fn check_cache(cfg: Config, mut c: std.data.Check[Config]) {
     for f in cfg.cache.private_request_fields {
         if !field_name(f) {
-            std.data.issue(mut c, "cache.field", "Use lowercase field names",
-                std.data.path(cfg, "cache.private_request_fields"), None)
+            std.data.issue(
+                mut c,
+                "cache.field",
+                "Use lowercase field names",
+                std.data.path(cfg, "cache.private_request_fields"),
+                None,
+            )
         }
     }
     for f in cfg.cache.private_upstream_fields {
         if !field_name(f) {
-            std.data.issue(mut c, "cache.field", "Use lowercase field names",
-                std.data.path(cfg, "cache.private_upstream_fields"), None)
+            std.data.issue(
+                mut c,
+                "cache.field",
+                "Use lowercase field names",
+                std.data.path(cfg, "cache.private_upstream_fields"),
+                None,
+            )
         }
     }
     let mut i = 0u64
     for o in cfg.cache.overrides {
-        let mut ok = list.len(o.prefixes) != 0 && header_value(o.upstream) && header_value(
-            o.browser) && header_value(o.cdn)
+        let mut ok = list.len(o.prefixes) != 0
+            && header_value(o.upstream)
+            && header_value(o.browser)
+            && header_value(o.cdn)
         for p in o.prefixes {
             ok = ok && string.starts_with(p, "/") && string.ends_with(p, "/")
         }
         if !ok {
-            std.data.issue(mut c, "cache.override.prefix",
+            std.data.issue(
+                mut c,
+                "cache.override.prefix",
                 "Use '/'-delimited path prefixes and valid cache field values",
-                std.data.path_at(cfg, "cache.overrides.[]", i), None)
+                std.data.path_at(cfg, "cache.overrides.[]", i),
+                None,
+            )
         }
         i += 1
     }
@@ -619,18 +768,31 @@ fn check_resources(cfg: Config, mut c: std.data.Check[Config]) {
     let mut i = 0u64
     for (id, asset) in cfg.assets {
         if !id_ok(id) || !id_ok(asset.dir) || !literal_path(asset.mount) || asset.mount == "/" {
-            std.data.issue(mut c, "asset.binding", "Name a directory grant and a canonical mount",
-                std.data.path_at(cfg, "assets.[]", i), None)
+            std.data.issue(
+                mut c,
+                "asset.binding",
+                "Name a directory grant and a canonical mount",
+                std.data.path_at(cfg, "assets.[]", i),
+                None,
+            )
         }
         i += 1
     }
     i = 0
     for (id, file) in cfg.files {
-        if !id_ok(id) || !id_ok(file.dir) || string.byte_len(file.path) == 0 || !literal_path(
-            "/\(file.path)") || !header_value(file.media) || file.cap == 0 {
-            std.data.issue(mut c, "file.binding",
+        if !id_ok(id)
+            || !id_ok(file.dir)
+            || string.byte_len(file.path) == 0
+            || !literal_path("/\(file.path)")
+            || !header_value(file.media)
+            || file.cap == 0 {
+            std.data.issue(
+                mut c,
+                "file.binding",
                 "Name a grant, relative file path, byte cap and valid media type",
-                std.data.path_at(cfg, "files.[]", i), None)
+                std.data.path_at(cfg, "files.[]", i),
+                None,
+            )
         }
         i += 1
     }
@@ -640,12 +802,21 @@ fn check_forwarding(cfg: Config, mut c: std.data.Check[Config]) {
     let mut i = 0u64
     for f in cfg.forwarding.strip {
         if !field_name(f) {
-            std.data.issue(mut c, "forwarding.field", "Use a lowercase field name",
-                std.data.path_at(cfg, "forwarding.strip.[]", i), None)
+            std.data.issue(
+                mut c,
+                "forwarding.field",
+                "Use a lowercase field name",
+                std.data.path_at(cfg, "forwarding.strip.[]", i),
+                None,
+            )
         } else if reserved(f) {
-            std.data.issue(mut c, "forwarding.reserved",
+            std.data.issue(
+                mut c,
+                "forwarding.reserved",
                 "Reserved identity fields are always stripped; remove it",
-                std.data.path_at(cfg, "forwarding.strip.[]", i), None)
+                std.data.path_at(cfg, "forwarding.strip.[]", i),
+                None,
+            )
         }
         i += 1
     }
@@ -654,16 +825,31 @@ fn check_forwarding(cfg: Config, mut c: std.data.Check[Config]) {
 fn check_defaults(cfg: Config, mut c: std.data.Check[Config]) {
     let d = view cfg.route_defaults
     if list.len(d.methods) == 0 {
-        std.data.issue(mut c, "defaults.methods", "Allow at least one method",
-            std.data.path(cfg, "route_defaults.methods"), None)
+        std.data.issue(
+            mut c,
+            "defaults.methods",
+            "Allow at least one method",
+            std.data.path(cfg, "route_defaults.methods"),
+            None,
+        )
     }
     if !cache_value(d.cache) {
-        std.data.issue(mut c, "defaults.cache", "Use a valid cache field value",
-            std.data.path(cfg, "route_defaults.cache"), None)
+        std.data.issue(
+            mut c,
+            "defaults.cache",
+            "Use a valid cache field value",
+            std.data.path(cfg, "route_defaults.cache"),
+            None,
+        )
     }
     if d.deadline_ms == 0 {
-        std.data.issue(mut c, "defaults.deadline", "Use a nonzero deadline",
-            std.data.path(cfg, "route_defaults.deadline_ms"), None)
+        std.data.issue(
+            mut c,
+            "defaults.deadline",
+            "Use a nonzero deadline",
+            std.data.path(cfg, "route_defaults.deadline_ms"),
+            None,
+        )
     }
 }
 
@@ -677,8 +863,13 @@ pub fn body_max(cfg: Config, r: Route) -> u64 noalloc {
 
 fn check_tables(cfg: Config, mut c: std.data.Check[Config]) {
     if map.len(cfg.routes) == 0 || map.len(cfg.routes) > ROUTES_MAX {
-        std.data.issue(mut c, "routes.count", "Declare 1 to 256 routes",
-            std.data.path(cfg, "routes"), None)
+        std.data.issue(
+            mut c,
+            "routes.count",
+            "Declare 1 to 256 routes",
+            std.data.path(cfg, "routes"),
+            None,
+        )
     }
     let mut i = 0u64
     for (id, r) in cfg.routes {
@@ -692,8 +883,13 @@ fn check_tables(cfg: Config, mut c: std.data.Check[Config]) {
             }
         }
         if !served {
-            std.data.issue(mut c, "route.table", "Name a table an intake serves",
-                std.data.path_at(cfg, "routes.[].table", i), None)
+            std.data.issue(
+                mut c,
+                "route.table",
+                "Name a table an intake serves",
+                std.data.path_at(cfg, "routes.[].table", i),
+                None,
+            )
         }
         check_route(cfg, mut c, i, id, r, intake_max, served)
         i += 1
@@ -701,20 +897,37 @@ fn check_tables(cfg: Config, mut c: std.data.Check[Config]) {
     check_ambiguity(cfg, mut c)
 }
 
-fn check_route(cfg: Config, mut c: std.data.Check[Config], i: u64, id: String, r: Route,
-    intake_max: u64, served: bool) {
+fn check_route(
+    cfg: Config,
+    mut c: std.data.Check[Config],
+    i: u64,
+    id: String,
+    r: Route,
+    intake_max: u64,
+    served: bool,
+) {
     let at = std.data.path_at(cfg, "routes.[]", i)
     if !id_ok(id) {
         std.data.issue(mut c, "route.id", "Use a short lowercase route id", at, None)
     }
     let refined = option.is_some(r.refines)
     if list.len(r.paths) == 0 && !refined {
-        std.data.issue(mut c, "route.paths", "Give the route a path",
-            std.data.path_at(cfg, "routes.[].paths", i), None)
+        std.data.issue(
+            mut c,
+            "route.paths",
+            "Give the route a path",
+            std.data.path_at(cfg, "routes.[].paths", i),
+            None,
+        )
     }
     if refined && list.len(r.paths) != 0 {
-        std.data.issue(mut c, "route.refine.paths", "A refinement takes its parent's paths",
-            std.data.path_at(cfg, "routes.[].paths", i), None)
+        std.data.issue(
+            mut c,
+            "route.refine.paths",
+            "A refinement takes its parent's paths",
+            std.data.path_at(cfg, "routes.[].paths", i),
+            None,
+        )
     }
     for p in r.paths {
         let ok = match p {
@@ -722,32 +935,57 @@ fn check_route(cfg: Config, mut c: std.data.Check[Config], i: u64, id: String, r
             Pattern(s) => pattern_ok(s) && !literal_path(s),
         }
         if !ok {
-            std.data.issue(mut c, "route.path", "Use a canonical literal or a {capture} pattern",
-                std.data.path_at(cfg, "routes.[].paths", i), None)
+            std.data.issue(
+                mut c,
+                "route.path",
+                "Use a canonical literal or a {capture} pattern",
+                std.data.path_at(cfg, "routes.[].paths", i),
+                None,
+            )
         }
     }
     if let Some(ms) = r.methods {
         if list.len(ms) == 0 {
-            std.data.issue(mut c, "route.methods", "Allow at least one method",
-                std.data.path_at(cfg, "routes.[].methods", i), None)
+            std.data.issue(
+                mut c,
+                "route.methods",
+                "Allow at least one method",
+                std.data.path_at(cfg, "routes.[].methods", i),
+                None,
+            )
         }
     }
     if let Some(Named(q)) = r.query {
         if !map.contains(cfg.queries, q) {
-            std.data.issue(mut c, "route.query", "Name a declared query rule",
-                std.data.path_at(cfg, "routes.[].query", i), None)
+            std.data.issue(
+                mut c,
+                "route.query",
+                "Name a declared query rule",
+                std.data.path_at(cfg, "routes.[].query", i),
+                None,
+            )
         }
     }
     if let Some(a) = r.admission {
         if !map.contains(cfg.admission.classes, a) {
-            std.data.issue(mut c, "route.admission", "Name a declared admission class",
-                std.data.path_at(cfg, "routes.[].admission", i), None)
+            std.data.issue(
+                mut c,
+                "route.admission",
+                "Name a declared admission class",
+                std.data.path_at(cfg, "routes.[].admission", i),
+                None,
+            )
         }
     }
     if let Some(g) = r.transform {
         if !map.contains(cfg.transforms, g) {
-            std.data.issue(mut c, "route.transform", "Name a declared transform",
-                std.data.path_at(cfg, "routes.[].transform", i), None)
+            std.data.issue(
+                mut c,
+                "route.transform",
+                "Name a declared transform",
+                std.data.path_at(cfg, "routes.[].transform", i),
+                None,
+            )
         }
     }
     if r.deadline_ms == Some(0) || r.response_body_max == Some(0) {
@@ -755,14 +993,23 @@ fn check_route(cfg: Config, mut c: std.data.Check[Config], i: u64, id: String, r
     }
     if let Some(cache) = r.cache {
         if !cache_value(cache) {
-            std.data.issue(mut c, "route.cache", "Use a valid cache field value",
-                std.data.path_at(cfg, "routes.[].cache", i), None)
+            std.data.issue(
+                mut c,
+                "route.cache",
+                "Use a valid cache field value",
+                std.data.path_at(cfg, "routes.[].cache", i),
+                None,
+            )
         }
     }
     if served && body_max(cfg, r) > intake_max {
-        std.data.issue(mut c, "route.body.intake",
+        std.data.issue(
+            mut c,
+            "route.body.intake",
             "The request body cap exceeds an intake serving this table",
-            std.data.path_at(cfg, "routes.[].request_body_max", i), None)
+            std.data.path_at(cfg, "routes.[].request_body_max", i),
+            None,
+        )
     }
     let action = std.data.path_at(cfg, "routes.[].action", i)
     match r.action {
@@ -772,29 +1019,48 @@ fn check_route(cfg: Config, mut c: std.data.Check[Config], i: u64, id: String, r
             } else if let Unavailable(finals, ..) = failure {
                 for s in finals {
                     if s < 500 || s > 599 {
-                        std.data.issue(mut c, "route.failure.finals", "Replace only 5xx finals",
-                            std.data.path_at(cfg, "routes.[].action", i), None)
+                        std.data.issue(
+                            mut c,
+                            "route.failure.finals",
+                            "Replace only 5xx finals",
+                            std.data.path_at(cfg, "routes.[].action", i),
+                            None,
+                        )
                     }
                 }
             }
         },
         Refuse(s) => {
             if s < 400 || s > 599 {
-                std.data.issue(mut c, "route.refuse", "Refuse with a 4xx or 5xx status", action,
-                    None)
+                std.data.issue(
+                    mut c,
+                    "route.refuse",
+                    "Refuse with a 4xx or 5xx status",
+                    action,
+                    None,
+                )
             }
         },
         Assets(name) => {
             match map.get(cfg.assets, name) {
-                None => std.data.issue(mut c, "route.assets", "Name a declared asset mount", action,
-                    None),
+                None => std.data.issue(
+                    mut c,
+                    "route.assets",
+                    "Name a declared asset mount",
+                    action,
+                    None,
+                ),
                 Some(mount) => {
                     for p in r.paths {
                         let prefix = "\(mount.mount)/{"
                         if !string.starts_with(path_text(p), prefix) {
-                            std.data.issue(mut c, "route.assets.mount",
+                            std.data.issue(
+                                mut c,
+                                "route.assets.mount",
                                 "Serve the mount's tail pattern",
-                                std.data.path_at(cfg, "routes.[].paths", i), None)
+                                std.data.path_at(cfg, "routes.[].paths", i),
+                                None,
+                            )
                         }
                     }
                 },
@@ -808,8 +1074,13 @@ fn check_route(cfg: Config, mut c: std.data.Check[Config], i: u64, id: String, r
         Sitemap(paths) => {
             for p in paths {
                 if !literal_path(p) {
-                    std.data.issue(mut c, "route.sitemap", "List canonical literal paths", action,
-                        None)
+                    std.data.issue(
+                        mut c,
+                        "route.sitemap",
+                        "List canonical literal paths",
+                        action,
+                        None,
+                    )
                 }
             }
         },
@@ -817,21 +1088,35 @@ fn check_route(cfg: Config, mut c: std.data.Check[Config], i: u64, id: String, r
     if let Some((parent, refinement)) = r.refines {
         let refines = std.data.path_at(cfg, "routes.[].refines", i)
         match map.get(cfg.routes, parent) {
-            None => std.data.issue(mut c, "route.refine.parent", "Refine a declared route", refines,
-                None),
+            None => std.data.issue(
+                mut c,
+                "route.refine.parent",
+                "Refine a declared route",
+                refines,
+                None,
+            ),
             Some(p) => {
                 let mut tail = list.len(p.paths) != 0
                 for pp in p.paths {
-                    tail = tail && (match pp {
-                        Pattern(s) => string.ends_with(s, "...}"),
-                        _ => false,
-                    })
+                    tail = tail
+                        && (
+                            match pp {
+                                Pattern(s) => string.ends_with(s, "...}"),
+                                _ => false,
+                            }
+                        )
                 }
-                if p.table != r.table || option.is_some(p.refines) || !tail || !same_proxy(r.action,
-                    p.action) {
-                    std.data.issue(mut c, "route.refine.parent",
+                if p.table != r.table
+                    || option.is_some(p.refines)
+                    || !tail
+                    || !same_proxy(r.action, p.action) {
+                    std.data.issue(
+                        mut c,
+                        "route.refine.parent",
                         "Refine a tail-pattern route to the same proxy endpoint in this table",
-                        std.data.path_at(cfg, "routes.[].refines", i), None)
+                        std.data.path_at(cfg, "routes.[].refines", i),
+                        None,
+                    )
                 }
             },
         }
@@ -840,8 +1125,13 @@ fn check_route(cfg: Config, mut c: std.data.Check[Config], i: u64, id: String, r
             ok = ok && string.byte_len(s) != 0 && !string.contains(s, "/")
         }
         if !ok {
-            std.data.issue(mut c, "route.refine.suffix", "List one-segment suffixes",
-                std.data.path_at(cfg, "routes.[].refines", i), None)
+            std.data.issue(
+                mut c,
+                "route.refine.suffix",
+                "List one-segment suffixes",
+                std.data.path_at(cfg, "routes.[].refines", i),
+                None,
+            )
         }
     }
 }
@@ -860,18 +1150,26 @@ fn check_ambiguity(cfg: Config, mut c: std.data.Check[Config]) {
         let mut b = 0u64
         for (_, y) in cfg.routes {
             if b < a && x.table == y.table && overlap(x, y) {
-                std.data.issue(mut c, "route.ambiguous",
+                std.data.issue(
+                    mut c,
+                    "route.ambiguous",
                     "Two routes of one table can match the same request",
                     std.data.path_at(cfg, "routes.[].paths", a),
-                    Some(std.data.path_at(cfg, "routes.[].paths", b)))
+                    Some(std.data.path_at(cfg, "routes.[].paths", b)),
+                )
             }
             b += 1
         }
         for i in 0u64 .. list.len(x.paths) {
             for j in 0u64 .. i {
                 if paths_overlap(x.paths[i], x.paths[j]) {
-                    std.data.issue(mut c, "route.ambiguous", "Two paths of one route overlap",
-                        std.data.path_at(cfg, "routes.[].paths", a), None)
+                    std.data.issue(
+                        mut c,
+                        "route.ambiguous",
+                        "Two paths of one route overlap",
+                        std.data.path_at(cfg, "routes.[].paths", a),
+                        None,
+                    )
                 }
             }
         }

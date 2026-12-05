@@ -15,6 +15,8 @@ fn byte_count_too_high() -> runner.EventLimits {
 const ZERO_BYTES: runner.EventLimits = runner.EventLimits(count: 1u32, byte_count: 0u64)
 
 fn endpoints() -> (runner.EventLimits, runner.EventLimits) {
-    (runner.EventLimits(count: 1u32, byte_count: 1u64),
-        runner.EventLimits(count: 64u32, byte_count: 65536u64))
+    (
+        runner.EventLimits(count: 1u32, byte_count: 1u64),
+        runner.EventLimits(count: 64u32, byte_count: 65536u64),
+    )
 }

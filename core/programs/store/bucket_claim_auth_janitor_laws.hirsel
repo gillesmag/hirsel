@@ -5,8 +5,13 @@
 // distinct outcomes, each with zero writes to the Place's head.
 // Sets up X on S_A with no head task and B's Held row for (X, e), and returns
 // the orphan ask Host A's service raises at `hold_ms`.
-fn janitor_bind_orphan(s: s3.bucket.Bucket, tasks: Tasks, r: Random, mut svc_a: JournalService,
-    token: StoreId) -> Result[JanitorAsk, Error] waits {
+fn janitor_bind_orphan(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    mut svc_a: JournalService,
+    token: StoreId,
+) -> Result[JanitorAsk, Error] waits {
     stream_gc_make_place(s, tasks, r, 83, string.from("pX/"))?
     let mut x_a = stream_janitor_open_attached(s, tasks, r, mut svc_a, 87, string.from("pX/"))?
     bucket_law_commit(mut x_a, 1)?
@@ -49,40 +54,69 @@ fn janitor_bind_head_puts(report: s3.sim.Report, start: String, end: String) -> 
 // ask is `JanitorCleaned` and sends no PUT of X's head. Red for a janitor that
 // acts on the pair alone: it claims X (a head PUT) for a cleanup already done.
 @test
-fn bucket_claim_auth_janitor_cleanup_done(c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn bucket_claim_auth_janitor_cleanup_done(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let s = s3.bucket.start(tasks, c, s3.bucket.spec(151))
     let outcome = janitor_cleanup_done_run(s, tasks, r)
     let report = s3.bucket.finish(take s)
     outcome?
-    if janitor_bind_head_puts(report, string.from("a2-cleaned-start"),
-        string.from("a2-cleaned-end")) != 0 {
+    if janitor_bind_head_puts(
+        report,
+        string.from("a2-cleaned-start"),
+        string.from("a2-cleaned-end"),
+    )
+        != 0 {
         fail("A4 binding: the janitor sent a PUT of X's head for a finished cleanup")
     }
     Ok(())
 }
 
-fn janitor_cleanup_done_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
-    Error] waits {
+fn janitor_cleanup_done_run(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+) -> Result[(), Error] waits {
     let mut svc_a = stream_janitor_service(s, tasks, r, 81, stream_law_sid(), 3, 8, 86400)?
     let token = StoreId(hi: 99, lo: 1)
     let ask = janitor_bind_orphan(s, tasks, r, mut svc_a, token)?
     // B's Abandon arrives late; the service's next polls remove the row.
     let mut client = stream_service_client(s, tasks, 90, "", "us-east-1")?
     let mut lane = failure_result_from_rep(host_stream.stream_lane(
-        host_stream_id_to_rep(stream_law_sid()), 1, 8, store_key_to_rep(token)))?
-    lane.dir = host_stream.stream_key(host_stream.stream_root_dir(string.from(STREAM_SERVICE_ROOT)),
-        host_stream.stream_dir(host_stream_id_to_rep(stream_law_sid())))
+        host_stream_id_to_rep(stream_law_sid()),
+        1,
+        8,
+        store_key_to_rep(token),
+    ))?
+    lane
+        .dir = host_stream.stream_key(
+        host_stream.stream_root_dir(string.from(STREAM_SERVICE_ROOT)),
+        host_stream.stream_dir(host_stream_id_to_rep(stream_law_sid())),
+    )
     let due = s3.deadline_after_ms(client, JANITOR_OP_MS)
     failure_result_from_rep(host_stream.stream_reg_read(mut lane, mut client, due))?
-    let _ = failure_result_from_rep(
-        host_stream.stream_reg_write(mut lane, mut client, Abandon(store_key_to_rep(token)), due))?
+    let _ = failure_result_from_rep(host_stream.stream_reg_write(
+        mut lane,
+        mut client,
+        Abandon(store_key_to_rep(token)),
+        due,
+    ))?
     std.clock.sleep_ns(s.time, 4 * JANITOR_IDLE_MS * 1000000)
     stream_service_marker(s, tasks, string.from("a2-cleaned-start"))?
     let jclient = stream_service_client(s, tasks, 91, "pX/", "us-east-1")?
     let jauth = object_authority(take jclient, "bucket", JANITOR_OP_MS)
-    match stream_janitor_close_place(tasks, mut svc_a, take jauth, s.time, r,
-        stream_janitor_options(false), claim_law_attempt(0x70), ask) {
+    match stream_janitor_close_place(
+        tasks,
+        mut svc_a,
+        take jauth,
+        s.time,
+        r,
+        stream_janitor_options(false),
+        claim_law_attempt(0x70),
+        ask,
+    ) {
         Ok(JanitorCleaned) => (),
         Ok(JanitorClosed) => fail("A4 binding: the janitor closed X after its cleanup was done"),
         Error(_) => fail("A4 binding: a finished cleanup was not JanitorCleaned"),
@@ -97,21 +131,31 @@ fn janitor_cleanup_done_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Res
 // the prefix's head. Red for a poll that pairs the ask's StoreId with the
 // observed pair, or a janitor open without the expected StoreId.
 @test
-fn bucket_claim_auth_janitor_wrong_store(c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn bucket_claim_auth_janitor_wrong_store(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let s = s3.bucket.start(tasks, c, s3.bucket.spec(152))
     let outcome = janitor_wrong_store_run(s, tasks, r)
     let report = s3.bucket.finish(take s)
     outcome?
-    if janitor_bind_head_puts(report, string.from("a2-foreign-start"),
-        string.from("a2-foreign-end")) != 0 {
+    if janitor_bind_head_puts(
+        report,
+        string.from("a2-foreign-start"),
+        string.from("a2-foreign-end"),
+    )
+        != 0 {
         fail("A4 binding: the janitor sent a PUT of another Store's head")
     }
     Ok(())
 }
 
-fn janitor_wrong_store_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
-    Error] waits {
+fn janitor_wrong_store_run(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+) -> Result[(), Error] waits {
     let mut svc_a = stream_janitor_service(s, tasks, r, 81, stream_law_sid(), 3, 8, 86400)?
     let token = StoreId(hi: 99, lo: 1)
     let ask = janitor_bind_orphan(s, tasks, r, mut svc_a, token)?
@@ -134,14 +178,22 @@ fn janitor_wrong_store_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Resu
         }
     }
     let rows = stream_q4_rows(s, tasks, stream_service_key(string.from("reg")))?
-    if stream_q4_one(rows, false, string.from(
-        "A4 binding: another Store's head cleared B's row"))? != token {
+    if stream_q4_one(rows, false, string.from("A4 binding: another Store's head cleared B's row"))?
+        != token {
         fail("A4 binding: B's row changed under another Store's head")
     }
     let jclient = stream_service_client(s, tasks, 94, "pX/", "us-east-1")?
     let jauth = object_authority(take jclient, "bucket", JANITOR_OP_MS)
-    match stream_janitor_close_place(tasks, mut svc_a, take jauth, s.time, r,
-        stream_janitor_options(false), claim_law_attempt(0x70), ask) {
+    match stream_janitor_close_place(
+        tasks,
+        mut svc_a,
+        take jauth,
+        s.time,
+        r,
+        stream_janitor_options(false),
+        claim_law_attempt(0x70),
+        ask,
+    ) {
         Error(Foreign) => (),
         Ok(_) => fail("A4 binding: the janitor acted on another Store's head"),
         Error(_) => fail("A4 binding: another Store's head was not refused Foreign"),
@@ -162,26 +214,37 @@ fn fleet_stream_missing_pinned_head(c: Clock, r: Random, tasks: Tasks) -> Result
     Ok(())
 }
 
-fn fleet_missing_pin_run(sim: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
-    Error] waits {
+fn fleet_missing_pin_run(
+    sim: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+) -> Result[(), Error] waits {
     let mut service = stream_janitor_service(sim, tasks, r, 81, stream_law_sid(), 4, 8, 86400)?
     let ask = janitor_bind_orphan(sim, tasks, r, mut service, StoreId(hi: 99, lo: 1))?
     let mut eraser = stream_service_client(sim, tasks, 242, "pX/", "us-east-1")?
     let due = s3.deadline_after_ms(eraser, JANITOR_OP_MS)
     let mut attached_raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
-    let _ = failure_result_from_rep(
-        history.history_fetch(mut eraser, "head", mut attached_raw, due))?
+    let _ = failure_result_from_rep(history.history_fetch(
+        mut eraser,
+        "head",
+        mut attached_raw,
+        due,
+    ))?
     let request = fleet_stream_request(mut eraser, r, "pX/")?
     let mut detached_raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
-    let _ = failure_result_from_rep(
-        history.history_fetch(mut eraser, "head", mut detached_raw, due))?
+    let _ = failure_result_from_rep(history.history_fetch(
+        mut eraser,
+        "head",
+        mut detached_raw,
+        due,
+    ))?
     let _ = s3.erase(mut eraser, "head", due) ?=> Remote
     if let Error(Remote(NotFound)) = journal_clear_stream(mut service, clone(request)) {} else {
         fail("a missing pinned head produced clearance")
     }
     let (reg, retained) = fleet_stream_index(sim, tasks)?
-    if list.len(retained.pins) != 1 || retained.pins[0u64].store != store_key_to_rep(
-        request.store) {
+    if list.len(retained.pins) != 1
+        || retained.pins[0u64].store != store_key_to_rep(request.store) {
         fail("a missing head lost its published pin")
     }
     let (take reconsider, _) = s3.store(mut eraser, "head", take attached_raw, due)
@@ -191,9 +254,16 @@ fn fleet_missing_pin_run(sim: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Resu
     }
     stream_service_marker(sim, tasks, "stale-ask")?
     let client = stream_service_client(sim, tasks, 94, "pX/", "us-east-1")?
-    let answer = stream_janitor_close_place(tasks, mut service,
-        object_authority(take client, "bucket", JANITOR_OP_MS), sim.time, r,
-        stream_janitor_options(false), claim_law_attempt(0x70), ask)?
+    let answer = stream_janitor_close_place(
+        tasks,
+        mut service,
+        object_authority(take client, "bucket", JANITOR_OP_MS),
+        sim.time,
+        r,
+        stream_janitor_options(false),
+        claim_law_attempt(0x70),
+        ask,
+    )?
     let JanitorCleaned = answer else {
         fail("a stale janitor reopened the fenced Place")
     }

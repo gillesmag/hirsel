@@ -1,9 +1,17 @@
 type AbortA = A(AbortB)
+
 type AbortB = B(AbortC)
+
 type AbortC = C(AbortD)
+
 type AbortD = D(AbortE)
+
 type AbortE = E(String)
-pub opaque type AbortPrivate { value: String }
+
+pub opaque type AbortPrivate {
+    value: String
+}
+
 type AbortProblem = NotFound(String) | Deep(AbortA) | Private(AbortPrivate)
 
 fn abort_unwrap[E](take problem: E) -> u32 {

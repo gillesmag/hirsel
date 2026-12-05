@@ -1,6 +1,17 @@
-fn replay_tiered_op(file: String, mut tree: pages.PageTree, mut next_stamp: u64,
-    mut account: pager.ReplayTieredAccount, before: pager.ReplayDescriptor, op: format.JournalOp) ->
-    Result[(), Error] {
-    failure_result_from_rep(txn.replay_tiered_op(file, mut tree, mut next_stamp, mut account,
-        before, op))
+fn replay_tiered_op(
+    file: String,
+    mut tree: pages.PageTree,
+    mut next_stamp: u64,
+    mut account: pager.ReplayTieredAccount,
+    before: pager.ReplayDescriptor,
+    op: format.JournalOp,
+) -> Result[(), Error] {
+    failure_result_from_rep(txn.replay_tiered_op(
+        file,
+        mut tree,
+        mut next_stamp,
+        mut account,
+        before,
+        op,
+    ))
 }

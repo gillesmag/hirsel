@@ -13,8 +13,9 @@ pub const BLOB_LIMIT: u64 = types.VALUE_LIMIT + bytes[u64]
 
 pub const UNKNOWN_ROOM: u64 = 1048576
 
-pub fn disk_allocation[T](operation: scoped[view] fn() -> Result[T, types.Failure]) -> Result[T,
-    types.Failure] {
+pub fn disk_allocation[T](
+    operation: scoped[view] fn() -> Result[T, types.Failure],
+) -> Result[T, types.Failure] {
     match isolate(operation) {
         Ok(Ok(take output)) => take output,
         Ok(Error(causes)) => Error(disk_allocation_failure(causes)),
@@ -30,16 +31,27 @@ cold fn disk_allocation_failure(causes: Causes) -> types.Failure {
 }
 
 pub fn paged_pack_path(seq: u64) -> Result[String, types.Failure] {
-    disk_allocation(scoped fn() -> Result[String, types.Failure] {
-        types.capacity(disk_path("p-", seq, ""))
-    })
+    disk_allocation(
+        scoped fn() -> Result[String, types.Failure] {
+            types.capacity(disk_path("p-", seq, ""))
+        },
+    )
 }
 
-pub const PAGE_MANIFEST_FILE_LIMIT: u64 = 72 + 16 + MANIFEST_LIMIT + 20 + RESTORE_ORIGIN_FRAME +
-    UNKNOWN_ROOM
+pub const PAGE_MANIFEST_FILE_LIMIT: u64 = 72
+    + 16
+    + MANIFEST_LIMIT
+    + 20
+    + RESTORE_ORIGIN_FRAME
+    + UNKNOWN_ROOM
 
-fn disk_page_kind(path: String, at: u64, kind: u16, expected: u16, flags: u16) -> Result[(),
-    types.Failure] {
+fn disk_page_kind(
+    path: String,
+    at: u64,
+    kind: u16,
+    expected: u16,
+    flags: u16,
+) -> Result[(), types.Failure] {
     if kind == 0x0001 {
         return Error(format.disk_fault(path, at, Header))
     }
@@ -71,8 +83,10 @@ fn disk_page_kind(path: String, at: u64, kind: u16, expected: u16, flags: u16) -
     Ok(())
 }
 
-pub fn disk_read_page_manifest(path: String, raw: Bytes) -> Result[(types.StoreKey, PageManifest),
-    types.Failure] {
+pub fn disk_read_page_manifest(
+    path: String,
+    raw: Bytes,
+) -> Result[(types.StoreKey, PageManifest), types.Failure] {
     let header = disk_read_header(path, raw, 1, None, None)?
     let mut origin: Option[RestoreOrigin] = None
     let mut found: Option[PageManifest] = None
@@ -123,20 +137,26 @@ pub fn disk_read_page_manifest(path: String, raw: Bytes) -> Result[(types.StoreK
     Ok((header.context.store, take manifest))
 }
 
-pub fn disk_page_manifest_bytes(id: types.StoreKey, m: PageManifest) -> Result[Bytes,
-    types.Failure] {
+pub fn disk_page_manifest_bytes(
+    id: types.StoreKey,
+    m: PageManifest,
+) -> Result[Bytes, types.Failure] {
     let size = page_manifest_size(m)
     if size > manifest_limit(m.limits) {
         return Error(Limit(Manifest))
     }
-    let mut raw: Bytes = list.with_capacity(page_manifest_file_size(size, m.fence) +
-        restore_origin_bytes(m.origin))
+    let mut raw: Bytes = list.with_capacity(
+        page_manifest_file_size(size, m.fence) + restore_origin_bytes(m.origin),
+    )
     fill_page_manifest_file(mut raw, id, m)?
     Ok(take raw)
 }
 
-pub fn fill_page_manifest_file(mut raw: Bytes, id: types.StoreKey, m: PageManifest) -> Result[(),
-    types.Failure] {
+pub fn fill_page_manifest_file(
+    mut raw: Bytes,
+    id: types.StoreKey,
+    m: PageManifest,
+) -> Result[(), types.Failure] {
     let size = page_manifest_size(m)
     if size > manifest_limit(m.limits) {
         return Error(Limit(Manifest))
@@ -148,11 +168,15 @@ pub fn fill_page_manifest_file(mut raw: Bytes, id: types.StoreKey, m: PageManife
     append_restore_origin(mut raw, context, m.origin)
 }
 
-pub fn begin_page_manifest_file(mut raw: Bytes, context: format.DiskContext) -> Result[(),
-    types.Failure] {
-    let header = disk_allocation(scoped fn() -> Result[Bytes, types.Failure] {
-        types.capacity(format.disk_header_bytes(context, 0, 0))
-    })?
+pub fn begin_page_manifest_file(
+    mut raw: Bytes,
+    context: format.DiskContext,
+) -> Result[(), types.Failure] {
+    let header = disk_allocation(
+        scoped fn() -> Result[Bytes, types.Failure] {
+            types.capacity(format.disk_header_bytes(context, 0, 0))
+        },
+    )?
     list.clear(mut raw)
     list.append(mut raw, header)
     list.put_word_le(mut raw, 0x0031u16)
@@ -162,18 +186,28 @@ pub fn begin_page_manifest_file(mut raw: Bytes, context: format.DiskContext) -> 
     Ok(())
 }
 
-pub fn seal_page_manifest_file(mut raw: Bytes, context: format.DiskContext, level_number: u32) ->
-    Result[(), types.Failure] {
+pub fn seal_page_manifest_file(
+    mut raw: Bytes,
+    context: format.DiskContext,
+    level_number: u32,
+) -> Result[(), types.Failure] {
     let size = list.len(raw) - 88
     if size > MANIFEST_LIMIT {
         return Error(Limit(Manifest))
     }
     let width: u32 = int.truncate(size)
     list.set_word_le(mut raw, 76, width)
-    let check = disk_allocation(scoped fn() -> Result[u64, types.Failure] {
-        types.capacity(format.disk_check(context, 72, list.slice(raw, 72, 80),
-            list.slice(raw, 88, list.len(raw))))
-    })?
+    let check = disk_allocation(
+        scoped fn() -> Result[u64, types.Failure] {
+            types
+                .capacity(format.disk_check(
+                context,
+                72,
+                list.slice(raw, 72, 80),
+                list.slice(raw, 88, list.len(raw)),
+            ))
+        },
+    )?
     list.set_word_le(mut raw, 80, check)
     if level_number != 0 {
         let at = list.len(raw)
@@ -182,10 +216,17 @@ pub fn seal_page_manifest_file(mut raw: Bytes, context: format.DiskContext, leve
         list.put_word_le(mut raw, 4u32)
         list.put_word_le(mut raw, 0u64)
         list.put_word_le(mut raw, level_number)
-        let fence = disk_allocation(scoped fn() -> Result[u64, types.Failure] {
-            types.capacity(format.disk_check(context, at, list.slice(raw, at, at + 8),
-                list.slice(raw, at + 16, at + 20)))
-        })?
+        let fence = disk_allocation(
+            scoped fn() -> Result[u64, types.Failure] {
+                types
+                    .capacity(format.disk_check(
+                    context,
+                    at,
+                    list.slice(raw, at, at + 8),
+                    list.slice(raw, at + 16, at + 20),
+                ))
+            },
+        )?
         list.set_word_le(mut raw, at + 8, fence)
     }
     Ok(())
@@ -200,9 +241,18 @@ pub fn pack_record(path: String, at: u64, raw: Bytes) -> Result[pages.PagePack, 
     let payload_bytes: u64 = list.word_le(raw, 13)
     let class = raw[0u64]
     let index_offset: u64 = list.word_le(raw, 21)
-    if live_bytes > payload_bytes || class == 2 || class > 4 || (class < 3 && index_offset != 0) ||
-        (class >= 3 && (index_offset < 72 || index_offset >= payload_bytes || payload_bytes -
-        index_offset < 28)) {
+    if live_bytes > payload_bytes
+        || class == 2
+        || class > 4
+        || (class < 3 && index_offset != 0)
+        || (
+            class >= 3
+                && (
+                    index_offset < 72
+                        || index_offset >= payload_bytes
+                        || payload_bytes - index_offset < 28
+                )
+        ) {
         return Error(format.disk_fault(path, at, Malformed))
     }
     let foreign: Option[pages.ForeignPack] = match raw[29u64] {
@@ -218,13 +268,24 @@ pub fn pack_record(path: String, at: u64, raw: Bytes) -> Result[pages.PagePack, 
             if incarnation == [0u8; 16] || len < minimum || (class >= 3 && len != minimum) {
                 return Error(format.disk_fault(path, at, Malformed))
             }
-            Some(pages.ForeignPack(parent, incarnation, epoch: list.word_le(raw, 62), len,
-                digest: list.word_le(raw, 78)))
+            Some(pages.ForeignPack(
+                parent,
+                incarnation,
+                epoch: list.word_le(raw, 62),
+                len,
+                digest: list.word_le(raw, 78),
+            ))
         },
         _ => return Error(format.disk_fault(path, at, Malformed)),
     }
-    Ok(pages.PagePack(foreign: foreign, class: class, frames: frames, live: live_bytes,
-        payload_bytes: payload_bytes, index: index_offset))
+    Ok(pages.PagePack(
+        foreign: foreign,
+        class: class,
+        frames: frames,
+        live: live_bytes,
+        payload_bytes: payload_bytes,
+        index: index_offset,
+    ))
 }
 
 pub type LoadedPack {
@@ -233,8 +294,11 @@ pub type LoadedPack {
     raw: Bytes
 }
 
-pub fn disk_read_paged_file(d: Dir, path: String, limit: u64) -> Result[Bytes,
-    types.Failure] waits {
+pub fn disk_read_paged_file(
+    d: Dir,
+    path: String,
+    limit: u64,
+) -> Result[Bytes, types.Failure] waits {
     let mut handle = disk_io(host.open(d, path, Read))?
     let size = disk_io(host.stat_file(mut handle))?.size
     if size > limit {
@@ -290,17 +354,23 @@ pub fn disk_read_buffer(size: u64) -> Result[Bytes, types.Failure] {
     // Empty-list growth is exact from four elements up. A shorter I/O
     // probe must preserve its width, since host.read uses the spare capacity.
     if size != 0 && size < 4 {
-        return disk_allocation(scoped fn() -> Result[Bytes, types.Failure] {
-            Ok(list.with_capacity(size))
-        })
+        return disk_allocation(
+            scoped fn() -> Result[Bytes, types.Failure] {
+                Ok(list.with_capacity(size))
+            },
+        )
     }
     let mut raw: Bytes = list.new()
     types.capacity(list.try_reserve(mut raw, size))?
     Ok(take raw)
 }
 
-pub fn read_disk_bytes(mut handle: HostFile, path: String, offset: u64, size: u64) -> Result[Bytes,
-    types.Failure] waits {
+pub fn read_disk_bytes(
+    mut handle: HostFile,
+    path: String,
+    offset: u64,
+    size: u64,
+) -> Result[Bytes, types.Failure] waits {
     let mut raw = disk_read_buffer(size)?
     while list.len(raw) < size limit size {
         let at = offset + list.len(raw)
@@ -354,17 +424,23 @@ pub fn check_page_manifest_header(mut handle: HostFile) -> Result[(), types.Fail
     check_page_manifest_header_at(mut handle, MANIFEST_A)
 }
 
-fn check_page_manifest_header_at(mut handle: HostFile, path: String) -> Result[(),
-    types.Failure] waits {
+fn check_page_manifest_header_at(
+    mut handle: HostFile,
+    path: String,
+) -> Result[(), types.Failure] waits {
     let header = read_disk_bytes(mut handle, path, 0, 72)?
-    let _ = disk_allocation(scoped fn() -> Result[format.DiskHeader, types.Failure] {
-        disk_read_header(path, header, 1, None, None)
-    })?
+    let _ = disk_allocation(
+        scoped fn() -> Result[format.DiskHeader, types.Failure] {
+            disk_read_header(path, header, 1, None, None)
+        },
+    )?
     Ok(())
 }
 
-fn check_manifest_slot_header(d: Dir, slot: String) -> Result[Option[Result[(), types.Failure]],
-    types.Failure] waits {
+fn check_manifest_slot_header(
+    d: Dir,
+    slot: String,
+) -> Result[Option[Result[(), types.Failure]], types.Failure] waits {
     let mut handle = match host.open(d, slot, Read) {
         Ok(take opened) => take opened,
         Error(NotFound) => return Ok(None),
@@ -434,10 +510,11 @@ fn read_manifest_slot(d: Dir, slot: String) -> Result[ManifestSlotRead, types.Fa
         },
     }
     disk_io(host.close(take handle))?
-    let decoded = disk_allocation(scoped fn() -> Result[(types.StoreKey, PageManifest),
-        types.Failure] {
-        disk_read_page_manifest(slot, raw)
-    })
+    let decoded = disk_allocation(
+        scoped fn() -> Result[(types.StoreKey, PageManifest), types.Failure] {
+            disk_read_page_manifest(slot, raw)
+        },
+    )
     match take decoded {
         Ok((id, take parsed)) => Ok(SlotValid(take raw, id, take parsed)),
         Error(Corrupt(take fault)) => Ok(SlotCorrupt(Corrupt(take fault))),
@@ -470,17 +547,43 @@ fn select_manifest_slot(d: Dir) -> Result[SelectedSlot, types.Failure] waits {
         (SlotValid(take raw_a, id_a, take m_a), SlotValid(take raw_b, id_b, take m_b)) => {
             let mirrored = raw_a == raw_b
             if m_b.generation > m_a.generation {
-                Ok(SelectedSlot(raw: take raw_b, id: id_b, manifest: take m_b, other: MANIFEST_A,
-                    mirrored))
+                Ok(SelectedSlot(
+                    raw: take raw_b,
+                    id: id_b,
+                    manifest: take m_b,
+                    other: MANIFEST_A,
+                    mirrored,
+                ))
             } else {
-                Ok(SelectedSlot(raw: take raw_a, id: id_a, manifest: take m_a, other: MANIFEST_B,
-                    mirrored))
+                Ok(SelectedSlot(
+                    raw: take raw_a,
+                    id: id_a,
+                    manifest: take m_a,
+                    other: MANIFEST_B,
+                    mirrored,
+                ))
             }
         },
-        (SlotValid(take raw_a, id_a, take m_a), _) => Ok(SelectedSlot(raw: take raw_a, id: id_a,
-            manifest: take m_a, other: MANIFEST_B, mirrored: false)),
-        (_, SlotValid(take raw_b, id_b, take m_b)) => Ok(SelectedSlot(raw: take raw_b, id: id_b,
-            manifest: take m_b, other: MANIFEST_A, mirrored: false)),
+        (
+            SlotValid(take raw_a, id_a, take m_a),
+            _,
+        ) => Ok(SelectedSlot(
+            raw: take raw_a,
+            id: id_a,
+            manifest: take m_a,
+            other: MANIFEST_B,
+            mirrored: false,
+        )),
+        (
+            _,
+            SlotValid(take raw_b, id_b, take m_b),
+        ) => Ok(SelectedSlot(
+            raw: take raw_b,
+            id: id_b,
+            manifest: take m_b,
+            other: MANIFEST_A,
+            mirrored: false,
+        )),
         (SlotCorrupt(take err_a), _) => Error(take err_a),
         (SlotAbsent, SlotCorrupt(take err_b)) => Error(take err_b),
         (SlotAbsent, SlotAbsent) => Error(Io(NotFound)),
@@ -492,8 +595,9 @@ pub fn read_page_manifest_bytes(d: Dir) -> Result[Bytes, types.Failure] waits {
     Ok(take raw)
 }
 
-pub fn read_page_manifest_file(d: Dir) -> Result[(types.StoreKey, PageManifest),
-    types.Failure] waits {
+pub fn read_page_manifest_file(
+    d: Dir,
+) -> Result[(types.StoreKey, PageManifest), types.Failure] waits {
     let SelectedSlot(id, manifest: take parsed, ..) = select_manifest_slot(d)?
     Ok((id, take parsed))
 }
@@ -501,18 +605,29 @@ pub fn read_page_manifest_file(d: Dir) -> Result[(types.StoreKey, PageManifest),
 /// The writable recovery's selection under LOCK: the selected MANIFEST and,
 /// only when the slots differ, the mirror its counted cleanup must complete
 /// before the first unlink.
-pub fn select_page_manifest_file(d: Dir) -> Result[(types.StoreKey, PageManifest, Option[
-    ManifestMirror]), types.Failure] waits {
-    let SelectedSlot(raw: take raw, id, manifest: take parsed, other, mirrored) =
-        select_manifest_slot(d)?
+pub fn select_page_manifest_file(
+    d: Dir,
+) -> Result[(types.StoreKey, PageManifest, Option[ManifestMirror]), types.Failure] waits {
+    let SelectedSlot(
+        raw: take raw,
+        id,
+        manifest: take parsed,
+        other,
+        mirrored,
+    ) = select_manifest_slot(d)?
     if mirrored {
         return Ok((id, take parsed, None))
     }
     Ok((id, take parsed, Some(ManifestMirror(slot: other, raw: take raw))))
 }
 
-fn disk_check_stamp(path: String, at: u64, raw: Bytes, slot_order: u64, next_stamp: u64) -> Result[
-    (), types.Failure] {
+fn disk_check_stamp(
+    path: String,
+    at: u64,
+    raw: Bytes,
+    slot_order: u64,
+    next_stamp: u64,
+) -> Result[(), types.Failure] {
     let stamp: u64 = list.word_le(raw, slot_order)
     if stamp == 0 || stamp >= next_stamp {
         return Error(format.disk_fault(path, at, Malformed))
@@ -520,8 +635,13 @@ fn disk_check_stamp(path: String, at: u64, raw: Bytes, slot_order: u64, next_sta
     Ok(())
 }
 
-pub fn disk_load_page_pack(d: Dir, id: types.StoreKey, seq: u64, pack: pages.PagePack,
-    next_stamp: u64) -> Result[LoadedPack, types.Failure] waits {
+pub fn disk_load_page_pack(
+    d: Dir,
+    id: types.StoreKey,
+    seq: u64,
+    pack: pages.PagePack,
+    next_stamp: u64,
+) -> Result[LoadedPack, types.Failure] waits {
     let path = paged_pack_path(seq)?
     let limit = if pack.class == 0 {
         PAGE_LIMIT
@@ -531,10 +651,11 @@ pub fn disk_load_page_pack(d: Dir, id: types.StoreKey, seq: u64, pack: pages.Pag
     let expected_frames: u64 = int.widen(pack.frames)
     // frames is u32. Even the larger BLOB limit gives a product below 2^56.
     let raw = disk_read_paged_file(d, path, 72 + expected_frames * (16 + limit) + UNKNOWN_ROOM)?
-    let payloads = disk_allocation(scoped fn() -> Result[Map[u64, format.DiskFrame],
-        types.Failure] {
-        index_page_pack(path, id, seq, pack, next_stamp, raw)
-    })?
+    let payloads = disk_allocation(
+        scoped fn() -> Result[Map[u64, format.DiskFrame], types.Failure] {
+            index_page_pack(path, id, seq, pack, next_stamp, raw)
+        },
+    )?
     Ok(LoadedPack(class: pack.class, payloads: take payloads, raw: take raw))
 }
 
@@ -561,14 +682,26 @@ pub fn pack_scan_indexed(class: u8, next_stamp: u64, index_at: u64) -> PackScan 
     } else {
         (0x0021u16, 8u64)
     }
-    PackScan(class, kind, stamp_at, next_stamp, index: index_at, data_end: 72, index_frames: 0,
-        frames: 0, payload_bytes: 0, unknown_bytes: 0)
+    PackScan(
+        class,
+        kind,
+        stamp_at,
+        next_stamp,
+        index: index_at,
+        data_end: 72,
+        index_frames: 0,
+        frames: 0,
+        payload_bytes: 0,
+        unknown_bytes: 0,
+    )
 }
 
 pub fn pack_scan_finished(checked: PackScan, frames: u64, payload_bytes: u64, at: u64) -> bool {
     if checked.class >= 3 {
-        return checked.frames == frames && checked.data_end == checked.index &&
-            checked.index_frames != 0 && at == payload_bytes
+        return checked.frames == frames
+            && checked.data_end == checked.index
+            && checked.index_frames != 0
+            && at == payload_bytes
     }
     if checked.class == 2 {
         return checked.frames <= 4294967295
@@ -576,8 +709,15 @@ pub fn pack_scan_finished(checked: PackScan, frames: u64, payload_bytes: u64, at
     checked.frames == frames && checked.payload_bytes == payload_bytes
 }
 
-pub fn scan_pack_frame(mut checked_pack: PackScan, path: String, at: u64, kind: u16, flags: u16,
-    size: u64, stamp_bytes: Bytes) -> Result[Option[u64], types.Failure] {
+pub fn scan_pack_frame(
+    mut checked_pack: PackScan,
+    path: String,
+    at: u64,
+    kind: u16,
+    flags: u16,
+    size: u64,
+    stamp_bytes: Bytes,
+) -> Result[Option[u64], types.Failure] {
     if checked_pack.class >= 3 && at >= checked_pack.index {
         if checked_pack.data_end != checked_pack.index {
             return Error(format.disk_fault(path, at, Malformed))
@@ -615,14 +755,25 @@ pub fn scan_pack_frame(mut checked_pack: PackScan, path: String, at: u64, kind: 
     Ok(Some(list.word_le(stamp_bytes, checked_pack.stamp_at)))
 }
 
-fn index_page_pack(path: String, id: types.StoreKey, seq: u64, pack: pages.PagePack,
-    next_stamp: u64, raw: Bytes) -> Result[Map[u64, format.DiskFrame], types.Failure] {
+fn index_page_pack(
+    path: String,
+    id: types.StoreKey,
+    seq: u64,
+    pack: pages.PagePack,
+    next_stamp: u64,
+    raw: Bytes,
+) -> Result[Map[u64, format.DiskFrame], types.Failure] {
     let header = disk_read_header(path, raw, 3, Some(seq), Some(id))?
     index_pack_frames(path, header.context, pack, next_stamp, raw)
 }
 
-pub fn index_pack_frames(path: String, ctx: format.DiskContext, pack: pages.PagePack,
-    next_stamp: u64, raw: Bytes) -> Result[Map[u64, format.DiskFrame], types.Failure] {
+pub fn index_pack_frames(
+    path: String,
+    ctx: format.DiskContext,
+    pack: pages.PagePack,
+    next_stamp: u64,
+    raw: Bytes,
+) -> Result[Map[u64, format.DiskFrame], types.Failure] {
     let expected_frames: u64 = int.widen(pack.frames)
     let mut frames: Map[u64, format.DiskFrame] = map.new()
     let mut checked_pack = pack_scan_indexed(pack.class, next_stamp, pack.index)
@@ -633,16 +784,30 @@ pub fn index_pack_frames(path: String, ctx: format.DiskContext, pack: pages.Page
     while at < list.len(raw) limit list.len(raw) {
         let frame = disk_frame_bytes(path, ctx, raw, at)?
         let size = frame.end - frame.payload
-        let stamp_bytes = list.slice(raw, frame.payload,
-            frame.payload + order.min(size, checked_pack.stamp_at + 8))
-        let _ = scan_pack_frame(mut checked_pack, path, at, frame.kind, frame.flags, size,
-            stamp_bytes)?
+        let stamp_bytes = list.slice(
+            raw,
+            frame.payload,
+            frame.payload + order.min(size, checked_pack.stamp_at + 8),
+        )
+        let _ = scan_pack_frame(
+            mut checked_pack,
+            path,
+            at,
+            frame.kind,
+            frame.flags,
+            size,
+            stamp_bytes,
+        )?
         if checked_pack.frames > expected_frames {
             return Error(format.disk_fault(path, at, Malformed))
         }
         if pack.class >= 3 && at >= pack.index {
-            let index = decode_pack_index(path, at, list.slice(raw, frame.payload, frame.end),
-                mut prior_row)?
+            let index = decode_pack_index(
+                path,
+                at,
+                list.slice(raw, frame.payload, frame.end),
+                mut prior_row,
+            )?
             if index.prev != prior_index {
                 return Error(format.disk_fault(path, at, Order))
             }
@@ -651,9 +816,9 @@ pub fn index_pack_frames(path: String, ctx: format.DiskContext, pack: pages.Page
                 let Some(data) = map.get(frames, row.offset) else {
                     return Error(format.disk_fault(path, row.offset, Malformed))
                 }
-                if data.kind != int.widen(row.kind) || data.end - data.payload != int.widen(
-                    row.len) || list.word_le(raw, data.payload + checked_pack.stamp_at) !=
-                    row.stamp {
+                if data.kind != int.widen(row.kind)
+                    || data.end - data.payload != int.widen(row.len)
+                    || list.word_le(raw, data.payload + checked_pack.stamp_at) != row.stamp {
                     return Error(format.disk_fault(path, row.offset, Checksum))
                 }
                 indexed += 1
@@ -664,12 +829,12 @@ pub fn index_pack_frames(path: String, ctx: format.DiskContext, pack: pages.Page
         at = frame.end
     }
     if pack.class >= 3 {
-        if indexed != expected_frames || !pack_scan_finished(checked_pack, expected_frames,
-            pack.payload_bytes, at) {
+        if indexed != expected_frames
+            || !pack_scan_finished(checked_pack, expected_frames, pack.payload_bytes, at) {
             return Error(format.disk_fault(path, at, Malformed))
         }
-    } else if checked_pack.payload_bytes != pack.payload_bytes || checked_pack.frames !=
-        expected_frames {
+    } else if checked_pack.payload_bytes != pack.payload_bytes
+        || checked_pack.frames != expected_frames {
         return Error(format.disk_fault(path, at, Malformed))
     }
     Ok(take frames)
@@ -685,8 +850,11 @@ pub type PageGraph {
     postorder: List[u64]
 }
 
-pub fn graph_add(mut graph: PageGraph, stamp: u64, take frame: ReadFrame) -> Result[(),
-    types.Failure] {
+pub fn graph_add(
+    mut graph: PageGraph,
+    stamp: u64,
+    take frame: ReadFrame,
+) -> Result[(), types.Failure] {
     types.capacity(map.try_reserve(mut graph.frames, 1))?
     types.capacity(list.try_reserve(mut graph.postorder, 1))?
     map.insert(mut graph.frames, stamp, take frame)
@@ -694,14 +862,24 @@ pub fn graph_add(mut graph: PageGraph, stamp: u64, take frame: ReadFrame) -> Res
     Ok(())
 }
 
-fn resolve_blob(packs: Map[u64, LoadedPack], inventory: RecoveryInventory, settled: SettledPacks,
-    reference: page_layout.BlobRef, mut pending: List[page_layout.BlobRef], mut graph: PageGraph) ->
-    Result[(), types.Failure] {
+fn resolve_blob(
+    packs: Map[u64, LoadedPack],
+    inventory: RecoveryInventory,
+    settled: SettledPacks,
+    reference: page_layout.BlobRef,
+    mut pending: List[page_layout.BlobRef],
+    mut graph: PageGraph,
+) -> Result[(), types.Failure] {
     let path = types.capacity(disk_path("p-", reference.pack, ""))?
     let Some(pack) = map.get(packs, reference.pack) else {
         let width = 8 + reference.len
-        let loc = page_layout.PagePtr(pack: reference.pack, offset: reference.offset,
-            len: int.truncate(width), checksum: reference.checksum, stamp: reference.stamp)
+        let loc = page_layout.PagePtr(
+            pack: reference.pack,
+            offset: reference.offset,
+            len: int.truncate(width),
+            checksum: reference.checksum,
+            stamp: reference.stamp,
+        )
         let class = match map.get(inventory.packs, reference.pack) {
             Some(row) if row.class == 4 => 4u8,
             _ => 1u8,
@@ -720,19 +898,31 @@ fn resolve_blob(packs: Map[u64, LoadedPack], inventory: RecoveryInventory, settl
     resolve_blob_frame(path, pack, reference, mut graph)
 }
 
-pub fn resolve_blob_frame(path: String, pack: LoadedPack, reference: page_layout.BlobRef,
-    mut graph: PageGraph) -> Result[(), types.Failure] {
+pub fn resolve_blob_frame(
+    path: String,
+    pack: LoadedPack,
+    reference: page_layout.BlobRef,
+    mut graph: PageGraph,
+) -> Result[(), types.Failure] {
     let value = verified_blob_body(path, pack, reference)?
-    let loc = page_layout.PagePtr(pack: reference.pack, offset: reference.offset,
-        len: int.truncate(8 + reference.len), checksum: reference.checksum, stamp: reference.stamp)
+    let loc = page_layout.PagePtr(
+        pack: reference.pack,
+        offset: reference.offset,
+        len: int.truncate(8 + reference.len),
+        checksum: reference.checksum,
+        stamp: reference.stamp,
+    )
     if !mark_reached(mut graph.stamps, path, loc)? {
         return Ok(())
     }
     graph_add(mut graph, loc.stamp, ReadBlob(take value))
 }
 
-pub fn verified_blob_body(path: String, pack: LoadedPack, reference: page_layout.BlobRef) -> Result[
-    Bytes, types.Failure] {
+pub fn verified_blob_body(
+    path: String,
+    pack: LoadedPack,
+    reference: page_layout.BlobRef,
+) -> Result[Bytes, types.Failure] {
     if pack.class != 1 && pack.class != 4 {
         return Error(format.disk_fault(path, reference.offset, Malformed))
     }
@@ -745,8 +935,8 @@ pub fn verified_blob_body(path: String, pack: LoadedPack, reference: page_layout
     }
     let stamp: u64 = list.word_le(pack.raw, frame.payload)
     let start = frame.payload + 8
-    if stamp != reference.stamp || std.check.xxh3(pack.raw, start, frame.end) !=
-        reference.checksum {
+    if stamp != reference.stamp
+        || std.check.xxh3(pack.raw, start, frame.end) != reference.checksum {
         return Error(format.disk_fault(path, reference.offset, Checksum))
     }
     types.copied(list.slice(pack.raw, start, frame.end))
@@ -765,8 +955,14 @@ pub scoped type SettledPacks {
 // A frame in a settled pack ends the descent: NEW must list the pack with the
 // frame's class, and the published record map must hold the frame at exactly
 // this place.
-fn settled_frame(inventory: RecoveryInventory, settled: SettledPacks, path: String,
-    ptr: page_layout.PagePtr, class: u8, mut graph: PageGraph) -> Result[(), types.Failure] {
+fn settled_frame(
+    inventory: RecoveryInventory,
+    settled: SettledPacks,
+    path: String,
+    ptr: page_layout.PagePtr,
+    class: u8,
+    mut graph: PageGraph,
+) -> Result[(), types.Failure] {
     if ptr.pack >= settled.below {
         return Error(format.disk_fault(path, ptr.offset, Dangling(ptr.stamp)))
     }
@@ -792,8 +988,10 @@ pub scoped type RecoveryInventory {
     allow_tiered: bool
 }
 
-pub fn validate_cold_root(inventory: RecoveryInventory, ptr: page_layout.PagePtr) -> Result[(),
-    types.Failure] {
+pub fn validate_cold_root(
+    inventory: RecoveryInventory,
+    ptr: page_layout.PagePtr,
+) -> Result[(), types.Failure] {
     if ptr.stamp == 0 {
         return Ok(())
     }
@@ -802,17 +1000,30 @@ pub fn validate_cold_root(inventory: RecoveryInventory, ptr: page_layout.PagePtr
         return Error(format.disk_fault(path, ptr.offset, Dangling(ptr.stamp)))
     }
     let width: u64 = int.widen(ptr.len)
-    if pack.class != 3 || ptr.stamp >= inventory.next_stamp || width < 24 || width > PAGE_LIMIT ||
-        ptr.offset < 72 || ptr.offset >= pack.index || 16 + width > pack.index - ptr.offset {
+    if pack.class != 3
+        || ptr.stamp >= inventory.next_stamp
+        || width < 24
+        || width > PAGE_LIMIT
+        || ptr.offset < 72
+        || ptr.offset >= pack.index
+        || 16 + width > pack.index - ptr.offset {
         return Error(format.disk_fault(path, ptr.offset, Malformed))
     }
     Ok(())
 }
 
-fn resolve_data_page(packs: Map[u64, LoadedPack], inventory: RecoveryInventory,
-    settled: SettledPacks, ptr: page_layout.PagePtr, domain: page_layout.Domain,
-    expected_level: Option[u8], collect_cold: bool, mut cold_roots: List[page_layout.PagePtr],
-    mut pending: List[page_layout.BlobRef], mut graph: PageGraph) -> Result[(), types.Failure] {
+fn resolve_data_page(
+    packs: Map[u64, LoadedPack],
+    inventory: RecoveryInventory,
+    settled: SettledPacks,
+    ptr: page_layout.PagePtr,
+    domain: page_layout.Domain,
+    expected_level: Option[u8],
+    collect_cold: bool,
+    mut cold_roots: List[page_layout.PagePtr],
+    mut pending: List[page_layout.BlobRef],
+    mut graph: PageGraph,
+) -> Result[(), types.Failure] {
     if ptr.stamp == 0 {
         return Ok(())
     }
@@ -846,8 +1057,13 @@ fn resolve_data_page(packs: Map[u64, LoadedPack], inventory: RecoveryInventory,
         }
         return Error(format.disk_fault(path, ptr.offset, Malformed))
     }
-    let image = decode_manifest_page(path, ptr.offset, types.copied(payload)?, domain,
-        inventory.allow_tiered)?
+    let image = decode_manifest_page(
+        path,
+        ptr.offset,
+        types.copied(payload)?,
+        domain,
+        inventory.allow_tiered,
+    )?
     let height = page_layout.level(image)
     if let Some(wanted) = expected_level {
         if height != wanted {
@@ -871,11 +1087,31 @@ fn resolve_data_page(packs: Map[u64, LoadedPack], inventory: RecoveryInventory,
                     list.push(mut kids, 0u64)
                 } else {
                     if height == 0 {
-                        resolve_data_page(packs, inventory, settled, child, Collection, None,
-                            collect_cold, mut cold_roots, mut pending, mut graph)?
+                        resolve_data_page(
+                            packs,
+                            inventory,
+                            settled,
+                            child,
+                            Collection,
+                            None,
+                            collect_cold,
+                            mut cold_roots,
+                            mut pending,
+                            mut graph,
+                        )?
                     } else {
-                        resolve_data_page(packs, inventory, settled, child, domain, Some(height -
-                            1), collect_cold, mut cold_roots, mut pending, mut graph)?
+                        resolve_data_page(
+                            packs,
+                            inventory,
+                            settled,
+                            child,
+                            domain,
+                            Some(height - 1),
+                            collect_cold,
+                            mut cold_roots,
+                            mut pending,
+                            mut graph,
+                        )?
                     }
                     list.push(mut kids, child.stamp)
                 }
@@ -890,19 +1126,65 @@ fn resolve_data_page(packs: Map[u64, LoadedPack], inventory: RecoveryInventory,
     graph_add(mut graph, ptr.stamp, ReadPage(take image, take kids, take blobs))
 }
 
-pub fn resolve_data_roots(packs: Map[u64, LoadedPack], inventory: RecoveryInventory,
-    settled: SettledPacks, roots: pages.LocatedRoots, collect_cold: bool, mut cold_roots: List[
-    page_layout.PagePtr], mut pending: List[page_layout.BlobRef], mut graph: PageGraph) -> Result[
-    (), types.Failure] {
-    resolve_data_page(packs, inventory, settled, roots.collections, CollectionMap, None,
-        collect_cold, mut cold_roots, mut pending, mut graph)?
-    resolve_data_page(packs, inventory, settled, roots.streams, Unprefixed, None, false,
-        mut cold_roots, mut pending, mut graph)?
-    resolve_data_page(packs, inventory, settled, roots.catalog, Unprefixed, None, false,
-        mut cold_roots, mut pending, mut graph)?
+pub fn resolve_data_roots(
+    packs: Map[u64, LoadedPack],
+    inventory: RecoveryInventory,
+    settled: SettledPacks,
+    roots: pages.LocatedRoots,
+    collect_cold: bool,
+    mut cold_roots: List[page_layout.PagePtr],
+    mut pending: List[page_layout.BlobRef],
+    mut graph: PageGraph,
+) -> Result[(), types.Failure] {
+    resolve_data_page(
+        packs,
+        inventory,
+        settled,
+        roots.collections,
+        CollectionMap,
+        None,
+        collect_cold,
+        mut cold_roots,
+        mut pending,
+        mut graph,
+    )?
+    resolve_data_page(
+        packs,
+        inventory,
+        settled,
+        roots.streams,
+        Unprefixed,
+        None,
+        false,
+        mut cold_roots,
+        mut pending,
+        mut graph,
+    )?
+    resolve_data_page(
+        packs,
+        inventory,
+        settled,
+        roots.catalog,
+        Unprefixed,
+        None,
+        false,
+        mut cold_roots,
+        mut pending,
+        mut graph,
+    )?
     for ptr in roots.keyed {
-        resolve_data_page(packs, inventory, settled, ptr, Unprefixed, None, false, mut cold_roots,
-            mut pending, mut graph)?
+        resolve_data_page(
+            packs,
+            inventory,
+            settled,
+            ptr,
+            Unprefixed,
+            None,
+            false,
+            mut cold_roots,
+            mut pending,
+            mut graph,
+        )?
     }
     Ok(())
 }
@@ -921,8 +1203,11 @@ fn parse_pack_filename(raw: Bytes, from: u64, end: u64) -> Option[(u64, bool)] {
     if total < 3 || raw[from] != 112u8 || raw[from + 1] != 45u8 {
         return None
     }
-    let temporary = total >= 7 && raw[end - 4] == 46u8 && raw[end - 3] == 116u8 && raw[end - 2] ==
-        109u8 && raw[end - 1] == 112u8
+    let temporary = total >= 7
+        && raw[end - 4] == 46u8
+        && raw[end - 3] == 116u8
+        && raw[end - 2] == 109u8
+        && raw[end - 1] == 112u8
     let digits_end = if temporary {
         end - 4
     } else {
@@ -958,25 +1243,38 @@ fn parse_pack_filename(raw: Bytes, from: u64, end: u64) -> Option[(u64, bool)] {
 // Reclaim every canonical p-<seq>.tmp and every canonical p-<seq> absent from
 // the validated positive inventory (L ∪ C) in O(1) memory, closing the
 // directory stream before unlinking each sorted batch (v2.145, AP21 step 5).
-fn cleanup_dead_packs(d: Dir, inventory: Map[u64, pages.PagePack], mut name: String) -> Result[(),
-    types.Failure] waits {
+fn cleanup_dead_packs(
+    d: Dir,
+    inventory: Map[u64, pages.PagePack],
+    mut name: String,
+) -> Result[(), types.Failure] waits {
     cleanup_dead_packs_keeping(d, inventory, None, mut name)
 }
 
-pub fn cleanup_dead_packs_keeping(d: Dir, inventory: Map[u64, pages.PagePack],
-    extra_protected: Option[View[Map[u64, ()]]], mut name: String) -> Result[(),
-    types.Failure] waits {
+pub fn cleanup_dead_packs_keeping(
+    d: Dir,
+    inventory: Map[u64, pages.PagePack],
+    extra_protected: Option[View[Map[u64, ()]]],
+    mut name: String,
+) -> Result[(), types.Failure] waits {
     let _ = cleanup_dead_packs_keeping_counted(d, inventory, extra_protected, mut name)?
     Ok(())
 }
 
-pub fn cleanup_dead_packs_keeping_counted(d: Dir, inventory: Map[u64, pages.PagePack],
-    extra_protected: Option[View[Map[u64, ()]]], mut name: String) -> Result[u64,
-    types.Failure] waits {
-    let (take buf_init, take batch_init) = disk_allocation(fn() -> Result[(Bytes, List[(u64,
-        bool)]), types.Failure] {
-        Ok((list.with_capacity(1024), list.with_capacity(64)))
-    })?
+pub fn cleanup_dead_packs_keeping_counted(
+    d: Dir,
+    inventory: Map[u64, pages.PagePack],
+    extra_protected: Option[View[Map[u64, ()]]],
+    mut name: String,
+) -> Result[u64, types.Failure] waits {
+    let (
+        take buf_init,
+        take batch_init,
+    ) = disk_allocation(
+        fn() -> Result[(Bytes, List[(u64, bool)]), types.Failure] {
+            Ok((list.with_capacity(1024), list.with_capacity(64)))
+        },
+    )?
     let mut buf = take buf_init
     let mut batch = take batch_init
     let mut scanned = 0u64
@@ -1004,11 +1302,14 @@ pub fn cleanup_dead_packs_keeping_counted(d: Dir, inventory: Map[u64, pages.Page
                     continue
                 }
                 if let Some((seq, temporary)) = parse_pack_filename(buf, from, offset) {
-                    let protected = !temporary && (map.contains(inventory, seq) ||
-                        match extra_protected {
-                        Some(held) => map.contains(held, seq),
-                        None => false,
-                    })
+                    let protected = !temporary
+                        && (
+                            map.contains(inventory, seq)
+                                || match extra_protected {
+                                    Some(held) => map.contains(held, seq),
+                                    None => false,
+                                }
+                        )
                     if !protected {
                         list.push(mut batch, (seq, temporary))
                         if list.len(batch) == 64 {
@@ -1026,12 +1327,15 @@ pub fn cleanup_dead_packs_keeping_counted(d: Dir, inventory: Map[u64, pages.Page
         if list.len(batch) == 0 {
             break
         }
-        list.sort(mut batch, fn(a: (u64, bool), b: (u64, bool)) -> Order {
-            match order.compare(a.0, b.0) {
-                Equal => order.compare(a.1, b.1),
-                other => other,
-            }
-        })
+        list.sort(
+            mut batch,
+            fn(a: (u64, bool), b: (u64, bool)) -> Order {
+                match order.compare(a.0, b.0) {
+                    Equal => order.compare(a.1, b.1),
+                    other => other,
+                }
+            },
+        )
         let mut removed_any = false
         for (seq, temporary) in batch {
             string.truncate(mut name, 0)
@@ -1074,8 +1378,10 @@ fn replace_manifest_slot(d: Dir, slot: String, raw: Bytes) -> Result[(), types.F
 
 /// Completes a writable recovery's missing mirror (§3.4 step 2b). Until its
 /// barrier returns, both generations' recovery inputs stay on disk.
-pub fn complete_manifest_mirror(d: Dir, mirror: Option[ManifestMirror]) -> Result[(),
-    types.Failure] waits {
+pub fn complete_manifest_mirror(
+    d: Dir,
+    mirror: Option[ManifestMirror],
+) -> Result[(), types.Failure] waits {
     match mirror {
         Some(m) => replace_manifest_slot(d, m.slot, m.raw),
         None => Ok(()),
@@ -1096,15 +1402,21 @@ pub fn publish_page_manifest_bytes(d: Dir, raw: Bytes) -> Result[(), types.Failu
 }
 
 pub fn journal_path(seq: u64, suffix: String) -> Result[String, types.Failure] {
-    disk_allocation(scoped fn() -> Result[String, types.Failure] {
-        types.capacity(disk_path("j-", seq, suffix))
-    })
+    disk_allocation(
+        scoped fn() -> Result[String, types.Failure] {
+            types.capacity(disk_path("j-", seq, suffix))
+        },
+    )
 }
 
 // The lookahead needs only the next HEADER's prev_end. Read that prefix, not
 // a second whole segment, while the current segment's buffer is retained.
-pub fn journal_header(d: Dir, id: types.StoreKey, seq: u64, flush: Option[(Clock, u64)]) -> Result[
-    Option[format.DiskHeader], types.Failure] waits {
+pub fn journal_header(
+    d: Dir,
+    id: types.StoreKey,
+    seq: u64,
+    flush: Option[(Clock, u64)],
+) -> Result[Option[format.DiskHeader], types.Failure] waits {
     let path = journal_path(seq, "")?
     let mut file = match host.open(d, path, Read) {
         Ok(take file) => take file,

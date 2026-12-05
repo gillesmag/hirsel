@@ -68,8 +68,14 @@ fn export_has_parquet_magic(raw: Bytes) -> bool {
     if n < 12 {
         return false
     }
-    raw[0] == b'P' && raw[1] == b'A' && raw[2] == b'R' && raw[3] == b'1' && raw[n - 4] == b'P' &&
-        raw[n - 3] == b'A' && raw[n - 2] == b'R' && raw[n - 1] == b'1'
+    raw[0] == b'P'
+        && raw[1] == b'A'
+        && raw[2] == b'R'
+        && raw[3] == b'1'
+        && raw[n - 4] == b'P'
+        && raw[n - 3] == b'A'
+        && raw[n - 2] == b'R'
+        && raw[n - 1] == b'1'
 }
 
 fn export_json_text(doc: std.json.Json, path: String) -> String {
@@ -93,8 +99,11 @@ fn export_json_raw(doc: std.json.Json, path: String) -> String {
 
 // Verifies manifest.json parses, has schema_version 1, and every listed file matches its exact
 // byte length and SHA-256 digest in `files`.
-fn export_verify_manifest(files: Map[String, Bytes], expected_mode: String,
-    expected_format: String) -> String {
+fn export_verify_manifest(
+    files: Map[String, Bytes],
+    expected_mode: String,
+    expected_format: String,
+) -> String {
     let text = export_file_text(files, "manifest.json")
     region r {
         let Ok(doc) = std.json.parse(r, text) else {
@@ -145,14 +154,19 @@ fn export_verify_manifest(files: Map[String, Bytes], expected_mode: String,
     take text
 }
 
-fn export_run_dir(ro: Dir, c: Clock, format: ExportFormat, take scope: List[String]) -> Result[Map[
-    String, Bytes], String] waits {
+fn export_run_dir(
+    ro: Dir,
+    c: Clock,
+    format: ExportFormat,
+    take scope: List[String],
+) -> Result[Map[String, Bytes], String] waits {
     let source = match open_source(ro, c) {
         Ok(take s) => take s,
         Error(e) => return Error(store.refusal_name(e)),
     }
-    let ask = scoped fn(request: store.desk_frame.Request) -> Result[store.desk_frame.Reply,
-        store.desk_frame.Refusal] waits {
+    let ask = scoped fn(
+        request: store.desk_frame.Request,
+    ) -> Result[store.desk_frame.Reply, store.desk_frame.Refusal] waits {
         exchange(ro, c, source, request)
     }
     let mut cap = export_capture_new()
@@ -171,9 +185,15 @@ fn export_run_dir(ro: Dir, c: Clock, format: ExportFormat, take scope: List[Stri
     }
 }
 
-fn export_run_archive(d: Dir, sim: s3.bucket.Bucket, r: Random, mut src: s3.Client,
-    parent: store.StoreId, selector: DeskSelector, a: ExportArgs) -> (Result[(), Exit], Map[String,
-    Bytes], List[String], bool) waits {
+fn export_run_archive(
+    d: Dir,
+    sim: s3.bucket.Bucket,
+    r: Random,
+    mut src: s3.Client,
+    parent: store.StoreId,
+    selector: DeskSelector,
+    a: ExportArgs,
+) -> (Result[(), Exit], Map[String, Bytes], List[String], bool) waits {
     let work = desk_law_scratch(d)
     let mut cap = export_capture_new()
     let mut complaints: List[String] = list.new()
@@ -243,8 +263,8 @@ fn export_sum_u64_csv(text: String) -> u64 {
                 break
             }
         }
-        let val_str = result.unwrap(
-            string.from_utf8(clone(list.slice(raw, comma + 1, list.len(raw)))))
+        let val_str = result
+            .unwrap(string.from_utf8(clone(list.slice(raw, comma + 1, list.len(raw)))))
         let Ok(v) = std.int.parse_uint(val_str, 10) else {
             fail("non-u64 value in csv line: \(line)")
         }
@@ -271,14 +291,14 @@ fn export_reader_worker(take job: ExportReaderJob) -> Result[(), String] waits {
         let files = export_run_dir(ro, clock, fmt, list.new())?
         let _ = export_verify_manifest(files, "full", export_format_name(fmt))
         if fmt == ExportJsonl {
-            let sum = export_sum_u64_jsonl(export_file_text(files, "part-0000.jsonl")) +
-                export_sum_u64_jsonl(export_file_text(files, "part-0001.jsonl"))
+            let sum = export_sum_u64_jsonl(export_file_text(files, "part-0000.jsonl"))
+                + export_sum_u64_jsonl(export_file_text(files, "part-0001.jsonl"))
             if sum != 10000u64 {
                 return Error("L-D10: cross-table JSONL sum drifted to \(sum)")
             }
         } else if fmt == ExportCsv {
-            let sum = export_sum_u64_csv(export_file_text(files, "part-0000.csv")) +
-                export_sum_u64_csv(export_file_text(files, "part-0001.csv"))
+            let sum = export_sum_u64_csv(export_file_text(files, "part-0000.csv"))
+                + export_sum_u64_csv(export_file_text(files, "part-0001.csv"))
             if sum != 10000u64 {
                 return Error("L-D10: cross-table CSV sum drifted to \(sum)")
             }
@@ -339,8 +359,12 @@ type ExportRowV1: codec was store_desk.ExportRowV0 {
 // L-D10: cross-table atomic snapshot consistency under concurrent transfers across JSONL, CSV and
 // Parquet, plus lossless rich-type encoding and multi-schema evolution without invented defaults.
 @test
-fn export_consistency_and_formats(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    store.Error] waits {
+fn export_consistency_and_formats(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), store.Error] waits {
     // Part 1: concurrent cross-table transfer invariant (sum(acct_a) + sum(acct_b) == 10000).
     let mut name = string.with_capacity(64)
     string.push(mut name, "export-l10-")
@@ -353,44 +377,61 @@ fn export_consistency_and_formats(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     let cb = store.declare_table(mut schema, "acct_b", std.codec.key_u64(), std.codec.of_u64())?
     let acct_b = store.finish(mut schema, take cb)?
     let _ = store.seal(mut db, take schema)?
-    let seeded = store.run(mut db, None, (clone(acct_a), clone(acct_b)), fn(mut tx: store.Tx, env: (
-        store.Table[u64, u64], store.Table[u64, u64])) -> Result[(), store.Error] {
-        for k in 0u64 .. 10u64 {
-            store.put(mut tx, env.0, k, 1000u64)?
-            store.put(mut tx, env.1, k, 0u64)?
-        }
-        Ok(())
-    })?
+    let seeded = store.run(
+        mut db,
+        None,
+        (clone(acct_a), clone(acct_b)),
+        fn(
+            mut tx: store.Tx,
+            env: (store.Table[u64, u64], store.Table[u64, u64]),
+        ) -> Result[(), store.Error] {
+            for k in 0u64 .. 10u64 {
+                store.put(mut tx, env.0, k, 1000u64)?
+                store.put(mut tx, env.1, k, 0u64)?
+            }
+            Ok(())
+        },
+    )?
     desk_law_ticket(mut db, seeded)?
     let _ = store.checkpoint(mut db)?
     let ro = host.read_only(dir)
-    let reader_task = task.spawn(tasks, bytes 67108864, ExportReaderJob(ro, clock: c),
-        export_reader_worker)
+    let reader_task = task.spawn(
+        tasks,
+        bytes 67108864,
+        ExportReaderJob(ro, clock: c),
+        export_reader_worker,
+    )
     for step in 0u64 .. 40u64 {
         let k = step % 10u64
         let amount = (step % 7u64) + 1u64
         let a_ref: store.Table[u64, u64] = clone(acct_a)
         let b_ref: store.Table[u64, u64] = clone(acct_b)
-        let outcome = store.run(mut db, None, (take a_ref, take b_ref, k, amount), fn(
-            mut tx: store.Tx, env: (store.Table[u64, u64], store.Table[u64, u64], u64, u64)) ->
-            Result[(), store.Error] {
-            let va = match store.fetch(tx, env.0, env.2)? {
-                Some(n) => n,
-                None => 0u64,
-            }
-            let vb = match store.fetch(tx, env.1, env.2)? {
-                Some(n) => n,
-                None => 0u64,
-            }
-            if va >= env.3 {
-                store.put(mut tx, env.0, env.2, va - env.3)?
-                store.put(mut tx, env.1, env.2, vb + env.3)?
-            } else if vb >= env.3 {
-                store.put(mut tx, env.0, env.2, va + env.3)?
-                store.put(mut tx, env.1, env.2, vb - env.3)?
-            }
-            Ok(())
-        })?
+        let outcome = store.run(
+            mut db,
+            None,
+            (take a_ref, take b_ref, k, amount),
+            fn(
+                mut tx: store.Tx,
+                env: (store.Table[u64, u64], store.Table[u64, u64], u64, u64),
+            ) -> Result[(), store.Error] {
+                let va = match store.fetch(tx, env.0, env.2)? {
+                    Some(n) => n,
+                    None => 0u64,
+                }
+                let vb = match store.fetch(tx, env.1, env.2)? {
+                    Some(n) => n,
+                    None => 0u64,
+                }
+                if va >= env.3 {
+                    store.put(mut tx, env.0, env.2, va - env.3)?
+                    store.put(mut tx, env.1, env.2, vb + env.3)?
+                } else if vb >= env.3 {
+                    store.put(mut tx, env.0, env.2, va + env.3)?
+                    store.put(mut tx, env.1, env.2, vb - env.3)?
+                }
+                Ok(())
+            },
+        )?
         desk_law_ticket(mut db, outcome)?
         if step == 15u64 || step == 30u64 {
             let _ = store.checkpoint(mut db)?
@@ -406,8 +447,13 @@ fn export_consistency_and_formats(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     let mut rname = string.with_capacity(64)
     string.push(mut rname, "export-rich-")
     let rdir = result.unwrap(host.mkdtemp(d, mut rname))
-    let mut rdb = store.open(tasks, rdir, c, r,
-        store.writer_opening(Directory, 268435456, store.default_settings()))?
+    let mut rdb = store.open(
+        tasks,
+        rdir,
+        c,
+        r,
+        store.writer_opening(Directory, 268435456, store.default_settings()),
+    )?
     let mut sc0 = store.declare(rdb, Migrate)?
     let codec0: std.codec.Codec[ExportRowV0] = std.codec.of()
     let cr0 = store.declare_table(mut sc0, "records", std.codec.key_u64(), take codec0)?
@@ -423,27 +469,81 @@ fn export_consistency_and_formats(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     let mut kids: List[ExportTree] = list.new()
     list.push(mut kids, Leaf(1u64))
     list.push(mut kids, Leaf(2u64))
-    let row1 = ExportRowV0(sub: ExportSub(label: "r1", count: 1u32), opt_u: None, opt_sub: None,
-        opt_opt: None, tag: Empty, res: Ok(42u64), big_u: 18446744073709551615u64,
-        big_i: -9223372036854775808i64, num_f: -0.0, flag: true, ch: 'Z', text: "a,\"b\"\nc",
-        raw: b"\x00\x01\xff", items: take l1, dict: take d1, tree: Node(take kids))
-    let row2 = ExportRowV0(sub: ExportSub(label: "r2", count: 2u32), opt_u: Some(7u64),
-        opt_sub: Some(ExportSub(label: "inner", count: 9u32)), opt_opt: Some(None), tag: One(99u64),
-        res: Error("boom"), big_u: 0u64, big_i: 9223372036854775807i64, num_f: 3.5, flag: false,
-        ch: 'a', text: "plain", raw: b"", items: list.new(), dict: map.new(), tree: Leaf(0u64))
-    let row3 = ExportRowV0(sub: ExportSub(label: "r3", count: 3u32), opt_u: Some(0u64),
-        opt_sub: None, opt_opt: Some(Some(5u64)), tag: Pair("xy", true), res: Ok(0u64),
-        big_u: 1234567890123456789u64, big_i: -1i64, num_f: 0.25, flag: true, ch: '!',
-        text: "utf8-\u{00e9}", raw: b"hi", items: list.new(), dict: map.new(), tree: Leaf(8u64))
-    let w0 = store.run(mut rdb, None, (records0, cell_h, take row1, take row2, take row3), fn(
-        mut tx: store.Tx, env: (store.Table[u64, ExportRowV0], store.Cell[u64], ExportRowV0,
-        ExportRowV0, ExportRowV0)) -> Result[(), store.Error] {
-        store.put(mut tx, env.0, 1u64, env.2)?
-        store.put(mut tx, env.0, 2u64, env.3)?
-        store.put(mut tx, env.0, 3u64, env.4)?
-        store.cell_set(mut tx, env.1, 77u64)?
-        Ok(())
-    })?
+    let row1 = ExportRowV0(
+        sub: ExportSub(label: "r1", count: 1u32),
+        opt_u: None,
+        opt_sub: None,
+        opt_opt: None,
+        tag: Empty,
+        res: Ok(42u64),
+        big_u: 18446744073709551615u64,
+        big_i: -9223372036854775808i64,
+        num_f: -0.0,
+        flag: true,
+        ch: 'Z',
+        text: "a,\"b\"\nc",
+        raw: b"\x00\x01\xff",
+        items: take l1,
+        dict: take d1,
+        tree: Node(take kids),
+    )
+    let row2 = ExportRowV0(
+        sub: ExportSub(label: "r2", count: 2u32),
+        opt_u: Some(7u64),
+        opt_sub: Some(ExportSub(label: "inner", count: 9u32)),
+        opt_opt: Some(None),
+        tag: One(99u64),
+        res: Error("boom"),
+        big_u: 0u64,
+        big_i: 9223372036854775807i64,
+        num_f: 3.5,
+        flag: false,
+        ch: 'a',
+        text: "plain",
+        raw: b"",
+        items: list.new(),
+        dict: map.new(),
+        tree: Leaf(0u64),
+    )
+    let row3 = ExportRowV0(
+        sub: ExportSub(label: "r3", count: 3u32),
+        opt_u: Some(0u64),
+        opt_sub: None,
+        opt_opt: Some(Some(5u64)),
+        tag: Pair("xy", true),
+        res: Ok(0u64),
+        big_u: 1234567890123456789u64,
+        big_i: -1i64,
+        num_f: 0.25,
+        flag: true,
+        ch: '!',
+        text: "utf8-\u{00e9}",
+        raw: b"hi",
+        items: list.new(),
+        dict: map.new(),
+        tree: Leaf(8u64),
+    )
+    let w0 = store.run(
+        mut rdb,
+        None,
+        (records0, cell_h, take row1, take row2, take row3),
+        fn(
+            mut tx: store.Tx,
+            env: (
+                store.Table[u64, ExportRowV0],
+                store.Cell[u64],
+                ExportRowV0,
+                ExportRowV0,
+                ExportRowV0,
+            ),
+        ) -> Result[(), store.Error] {
+            store.put(mut tx, env.0, 1u64, env.2)?
+            store.put(mut tx, env.0, 2u64, env.3)?
+            store.put(mut tx, env.0, 3u64, env.4)?
+            store.cell_set(mut tx, env.1, 77u64)?
+            Ok(())
+        },
+    )?
     desk_law_ticket(mut rdb, w0)?
     // Evolve `records` to schema 1 with added field `added: String`.
     let mut sc1 = store.declare(rdb, Migrate)?
@@ -452,15 +552,37 @@ fn export_consistency_and_formats(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     let records1 = store.finish(mut sc1, take cr1)?
     let _ = store.declare_cell(mut sc1, "meta", std.codec.of_u64())?
     let _ = store.seal(mut rdb, take sc1)?
-    let row4 = ExportRowV1(sub: ExportSub(label: "r4", count: 4u32), opt_u: Some(8u64),
-        opt_sub: None, opt_opt: None, tag: Empty, res: Ok(1u64), big_u: 4u64, big_i: 4i64,
-        num_f: 1.5, flag: false, ch: 'k', text: "v1", raw: b"ok", items: list.new(),
-        dict: map.new(), tree: Leaf(4u64), added: "v1-only")
-    let w1 = store.run(mut rdb, None, (records1, take row4), fn(mut tx: store.Tx, env: (store.Table[
-        u64, ExportRowV1], ExportRowV1)) -> Result[(), store.Error] {
-        store.put(mut tx, env.0, 4u64, env.1)?
-        Ok(())
-    })?
+    let row4 = ExportRowV1(
+        sub: ExportSub(label: "r4", count: 4u32),
+        opt_u: Some(8u64),
+        opt_sub: None,
+        opt_opt: None,
+        tag: Empty,
+        res: Ok(1u64),
+        big_u: 4u64,
+        big_i: 4i64,
+        num_f: 1.5,
+        flag: false,
+        ch: 'k',
+        text: "v1",
+        raw: b"ok",
+        items: list.new(),
+        dict: map.new(),
+        tree: Leaf(4u64),
+        added: "v1-only",
+    )
+    let w1 = store.run(
+        mut rdb,
+        None,
+        (records1, take row4),
+        fn(
+            mut tx: store.Tx,
+            env: (store.Table[u64, ExportRowV1], ExportRowV1),
+        ) -> Result[(), store.Error] {
+            store.put(mut tx, env.0, 4u64, env.1)?
+            Ok(())
+        },
+    )?
     desk_law_ticket(mut rdb, w1)?
     let _ = store.checkpoint(mut rdb)?
     store.close(take rdb)?
@@ -478,18 +600,20 @@ fn export_consistency_and_formats(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     if list.len(rec_lines) != 4 {
         fail("L-D10: expected 4 record JSONL rows, got \(list.len(rec_lines))")
     }
-    if !string.contains(rec_lines[0], "\"18446744073709551615\"") || !string.contains(rec_lines[0],
-        "\"-9223372036854775808\"") || !string.contains(rec_lines[0], "{\"Empty\":[]}") ||
-        !string.contains(rec_lines[0], "{\"Ok\":[\"42\"]}") || !string.contains(rec_lines[0],
-        "\"AAH/\"") || string.contains(rec_lines[0], "\"added\"") {
+    if !string.contains(rec_lines[0], "\"18446744073709551615\"")
+        || !string.contains(rec_lines[0], "\"-9223372036854775808\"")
+        || !string.contains(rec_lines[0], "{\"Empty\":[]}")
+        || !string.contains(rec_lines[0], "{\"Ok\":[\"42\"]}")
+        || !string.contains(rec_lines[0], "\"AAH/\"")
+        || string.contains(rec_lines[0], "\"added\"") {
         fail("L-D10: schema-0 row 1 JSONL mismatch: \(rec_lines[0])")
     }
-    if !string.contains(rec_lines[1], "{\"Some\":[{\"None\":[]}]}") || !string.contains(
-        rec_lines[1], "{\"Error\":[\"boom\"]}") {
+    if !string.contains(rec_lines[1], "{\"Some\":[{\"None\":[]}]}")
+        || !string.contains(rec_lines[1], "{\"Error\":[\"boom\"]}") {
         fail("L-D10: schema-0 row 2 JSONL mismatch: \(rec_lines[1])")
     }
-    if !string.contains(rec_lines[2], "{\"Some\":[{\"Some\":[\"5\"]}]}") || !string.contains(
-        rec_lines[2], "{\"Pair\":[\"xy\",true]}") {
+    if !string.contains(rec_lines[2], "{\"Some\":[{\"Some\":[\"5\"]}]}")
+        || !string.contains(rec_lines[2], "{\"Pair\":[\"xy\",true]}") {
         fail("L-D10: schema-0 row 3 JSONL mismatch: \(rec_lines[2])")
     }
     if !string.contains(rec_lines[3], "\"added\":\"v1-only\"") {
@@ -501,11 +625,13 @@ fn export_consistency_and_formats(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     }
     let _ = export_verify_manifest(cfiles, "full", "csv")
     let csv_text = export_file_text(cfiles, "part-0001.csv")
-    if !string.contains(csv_text, "value.sub.label") || !string.contains(csv_text,
-        "value.opt_sub.$present") || !string.contains(csv_text, "value.opt_opt.Some") ||
-        !string.contains(csv_text, "value.tag.$tag") || !string.contains(csv_text,
-        "value.tag.Pair.0") || !string.contains(csv_text, "value.res.$tag") || !string.contains(
-        csv_text, "value.added") {
+    if !string.contains(csv_text, "value.sub.label")
+        || !string.contains(csv_text, "value.opt_sub.$present")
+        || !string.contains(csv_text, "value.opt_opt.Some")
+        || !string.contains(csv_text, "value.tag.$tag")
+        || !string.contains(csv_text, "value.tag.Pair.0")
+        || !string.contains(csv_text, "value.res.$tag")
+        || !string.contains(csv_text, "value.added") {
         fail("L-D10: CSV missing expected flattened columns: \(csv_text)")
     }
     if !string.contains(csv_text, "\"v1-only\"") {
@@ -516,8 +642,10 @@ fn export_consistency_and_formats(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
         fail("L-D10: rich Parquet export failed")
     }
     let pmanifest = export_verify_manifest(pfiles, "full", "parquet")
-    if !string.contains(pmanifest,
-        "{\"name\":\"value.added\",\"hirsel_type\":\"String\",\"encoding\":\"utf8\",\"nullable\":true}") {
+    if !string.contains(
+        pmanifest,
+        "{\"name\":\"value.added\",\"hirsel_type\":\"String\",\"encoding\":\"utf8\",\"nullable\":true}",
+    ) {
         fail("L-D10: Parquet manifest did not mark schema-1 column nullable: \(pmanifest)")
     }
     // Explicit scope: single collection and unknown collection refusal.
@@ -568,8 +696,10 @@ fn export_jsonl_map(text: String) -> Map[String, String] {
     take out
 }
 
-fn export_apply_jsonl_since(base: Map[String, String], delta_text: String) -> (Map[String, String],
-    u64, u64) {
+fn export_apply_jsonl_since(
+    base: Map[String, String],
+    delta_text: String,
+) -> (Map[String, String], u64, u64) {
     let mut state: Map[String, String] = clone(base)
     let mut upserts = 0u64
     let mut deletes = 0u64
@@ -598,8 +728,12 @@ fn export_apply_jsonl_since(base: Map[String, String], delta_text: String) -> (M
     (take state, upserts, deletes)
 }
 
-fn export_require_present(mut src: s3.Client, parent: store.StoreId, v: u64, label: String) ->
-    Result[store.RestorePoint, store.Error] waits {
+fn export_require_present(
+    mut src: s3.Client,
+    parent: store.StoreId,
+    v: u64,
+    label: String,
+) -> Result[store.RestorePoint, store.Error] waits {
     let why = match store.plan_archive_restore(mut src, parent, Version(0, v), DESK_OP_MS)? {
         RestorePresent(take p) => return Ok(take p),
         Past(_) => "Past",
@@ -661,8 +795,11 @@ fn export_csv_full_map(text: String) -> (String, Map[String, String]) {
 
 // Applies an incremental CSV delta (`op,key,...`) onto a full CSV map (adding empty trailing columns
 // if `extra_cols > 0` due to schema evolution adding new fields).
-fn export_apply_csv_since(base: Map[String, String], delta_text: String, extra_cols: u64) -> Map[
-    String, String] {
+fn export_apply_csv_since(
+    base: Map[String, String],
+    delta_text: String,
+    extra_cols: u64,
+) -> Map[String, String] {
     let mut state: Map[String, String] = map.new()
     for (k, v) in base {
         let mut padded = string.from(v)
@@ -699,8 +836,12 @@ fn export_apply_csv_since(base: Map[String, String], delta_text: String, extra_c
 // (`desk_diff_changes`) and cross-base (`desk_diff_merge`) paths, Foreign refusal, and L-D7 zero
 // archive writes.
 @test
-fn export_incremental_since(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    store.Error] waits {
+fn export_incremental_since(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), store.Error] waits {
     let mut spec = s3.bucket.spec(30059)
     spec.max_body = 1048576
     spec.server_bytes = 33554432
@@ -728,15 +869,25 @@ fn export_incremental_since(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result
     Ok(())
 }
 
-fn export_incremental_since_body(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result[
-    (), store.Error] waits {
+fn export_incremental_since_body(
+    d: Dir,
+    sim: s3.bucket.Bucket,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), store.Error] waits {
     let mut name = string.with_capacity(64)
     string.push(mut name, "export-l11-")
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     let mut settings = store.default_settings()
-    settings.archive = Some(store.ArchiveSettings(probe_deadline_ns: None, binding: Some(1u64),
-        op_ms: Some(30000u64), tick_ms: Some(60000u64), hold_bytes: Some(1048576u64),
-        task_bytes: None))
+    settings
+        .archive = Some(store.ArchiveSettings(
+        probe_deadline_ns: None,
+        binding: Some(1u64),
+        op_ms: Some(30000u64),
+        tick_ms: Some(60000u64),
+        hold_bytes: Some(1048576u64),
+        task_bytes: None,
+    ))
     let opening = store.writer_opening(Directory, 2147483648u64, settings)
     let auth = store.archived(store.log_authority(dir), desk_law_archive_client(sim, tasks, 10), 1)?
     let mut db = match store.open_authority(tasks, take auth, sim.time, r, opening) {
@@ -754,21 +905,27 @@ fn export_incremental_since_body(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks
     let config = store.declare_cell(mut sc0, "config", std.codec.of_u64())?
     let sealed0 = store.seal(mut db, take sc0)?
     store.durable(mut db, sealed0)?
-    let wa = store.run(mut db, None, (clone(items0), clone(events), clone(config)), fn(
-        mut tx: store.Tx, env: (store.Table[u64, ExportIncV0], store.Log[String], store.Cell[
-        u64])) -> Result[(), store.Error] {
-        store.put(mut tx, env.0, 1u64, ExportIncV0(label: "one", val: 10u64))?
-        store.put(mut tx, env.0, 2u64, ExportIncV0(label: "two", val: 20u64))?
-        store.put(mut tx, env.0, 3u64, ExportIncV0(label: "three", val: 30u64))?
-        store.put(mut tx, env.0, 4u64, ExportIncV0(label: "four", val: 40u64))?
-        let _ = store.append(mut tx, env.1, "e0")?
-        let _ = store.append(mut tx, env.1, "e1")?
-        let _ = store.append(mut tx, env.1, "e2")?
-        let _ = store.append(mut tx, env.1, "e3")?
-        let _ = store.append(mut tx, env.1, "e4")?
-        store.cell_set(mut tx, env.2, 10u64)?
-        Ok(())
-    })?
+    let wa = store.run(
+        mut db,
+        None,
+        (clone(items0), clone(events), clone(config)),
+        fn(
+            mut tx: store.Tx,
+            env: (store.Table[u64, ExportIncV0], store.Log[String], store.Cell[u64]),
+        ) -> Result[(), store.Error] {
+            store.put(mut tx, env.0, 1u64, ExportIncV0(label: "one", val: 10u64))?
+            store.put(mut tx, env.0, 2u64, ExportIncV0(label: "two", val: 20u64))?
+            store.put(mut tx, env.0, 3u64, ExportIncV0(label: "three", val: 30u64))?
+            store.put(mut tx, env.0, 4u64, ExportIncV0(label: "four", val: 40u64))?
+            let _ = store.append(mut tx, env.1, "e0")?
+            let _ = store.append(mut tx, env.1, "e1")?
+            let _ = store.append(mut tx, env.1, "e2")?
+            let _ = store.append(mut tx, env.1, "e3")?
+            let _ = store.append(mut tx, env.1, "e4")?
+            store.cell_set(mut tx, env.2, 10u64)?
+            Ok(())
+        },
+    )?
     desk_law_ticket(mut db, wa)?
     let ver_a = store.version(store.snapshot(db))
     let _ = store.archive_step(mut db)?
@@ -777,18 +934,24 @@ fn export_incremental_since_body(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks
     // Boundary b (same base -> shared timeline `desk_diff_changes`):
     // update key 1, delete key 2, insert key 5, trim events before 3 (Trimmed span covering
     // 0, 1, 2!), append e5 & e6, cell = 20.
-    let wb = store.run(mut db, None, (items0, events, config), fn(mut tx: store.Tx, env: (
-        store.Table[u64, ExportIncV0], store.Log[String], store.Cell[u64])) -> Result[(),
-        store.Error] {
-        store.put(mut tx, env.0, 1u64, ExportIncV0(label: "one-updated", val: 11u64))?
-        let _ = store.delete(mut tx, env.0, 2u64)?
-        store.put(mut tx, env.0, 5u64, ExportIncV0(label: "five", val: 50u64))?
-        store.trim_before(mut tx, env.1, 3u64)?
-        let _ = store.append(mut tx, env.1, "e5")?
-        let _ = store.append(mut tx, env.1, "e6")?
-        store.cell_set(mut tx, env.2, 20u64)?
-        Ok(())
-    })?
+    let wb = store.run(
+        mut db,
+        None,
+        (items0, events, config),
+        fn(
+            mut tx: store.Tx,
+            env: (store.Table[u64, ExportIncV0], store.Log[String], store.Cell[u64]),
+        ) -> Result[(), store.Error] {
+            store.put(mut tx, env.0, 1u64, ExportIncV0(label: "one-updated", val: 11u64))?
+            let _ = store.delete(mut tx, env.0, 2u64)?
+            store.put(mut tx, env.0, 5u64, ExportIncV0(label: "five", val: 50u64))?
+            store.trim_before(mut tx, env.1, 3u64)?
+            let _ = store.append(mut tx, env.1, "e5")?
+            let _ = store.append(mut tx, env.1, "e6")?
+            store.cell_set(mut tx, env.2, 20u64)?
+            Ok(())
+        },
+    )?
     desk_law_ticket(mut db, wb)?
     let ver_b = store.version(store.snapshot(db))
     let _ = store.archive_step(mut db)?
@@ -807,16 +970,22 @@ fn export_incremental_since_body(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks
     store.durable(mut db, sealed1)?
     let cut = store.checkpoint(mut db)?
     store.durable(mut db, cut)?
-    let wc = store.run(mut db, None, (items1, events1, config1), fn(mut tx: store.Tx, env: (
-        store.Table[u64, ExportIncV1], store.Log[String], store.Cell[u64])) -> Result[(),
-        store.Error] {
-        let _ = store.delete(mut tx, env.0, 3u64)?
-        store.put(mut tx, env.0, 6u64, ExportIncV1(label: "six", val: 60u64, note: "base2"))?
-        store.trim_before(mut tx, env.1, 5u64)?
-        let _ = store.append(mut tx, env.1, "e7")?
-        store.cell_set(mut tx, env.2, 30u64)?
-        Ok(())
-    })?
+    let wc = store.run(
+        mut db,
+        None,
+        (items1, events1, config1),
+        fn(
+            mut tx: store.Tx,
+            env: (store.Table[u64, ExportIncV1], store.Log[String], store.Cell[u64]),
+        ) -> Result[(), store.Error] {
+            let _ = store.delete(mut tx, env.0, 3u64)?
+            store.put(mut tx, env.0, 6u64, ExportIncV1(label: "six", val: 60u64, note: "base2"))?
+            store.trim_before(mut tx, env.1, 5u64)?
+            let _ = store.append(mut tx, env.1, "e7")?
+            store.cell_set(mut tx, env.2, 30u64)?
+            Ok(())
+        },
+    )?
     desk_law_ticket(mut db, wc)?
     let ver_c = store.version(store.snapshot(db))
     let _ = store.archive_step(mut db)?
@@ -832,36 +1001,108 @@ fn export_incremental_since_body(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks
     let sel_a = DeskTarget(Boundary(pt_a.token), 0)
     let sel_b = DeskTarget(Boundary(pt_b.token), 0)
     let sel_c = DeskTarget(Boundary(pt_c.token), 0)
-    let since_a = ExportSince(store_id: clone(store_id), token: Some(clone(tok_a)), branch: 0,
-        version: ver_a)
-    let since_b = ExportSince(store_id: clone(store_id), token: Some(clone(tok_b)), branch: 0,
-        version: ver_b)
+    let since_a = ExportSince(
+        store_id: clone(store_id),
+        token: Some(clone(tok_a)),
+        branch: 0,
+        version: ver_a,
+    )
+    let since_b = ExportSince(
+        store_id: clone(store_id),
+        token: Some(clone(tok_b)),
+        branch: 0,
+        version: ver_b,
+    )
     let mut marker = desk_law_archive_client(sim, tasks, 12)
-    let _ = s3.fetch(mut marker, "export-verbs-start", list.new(),
-        s3.deadline_after_ms(marker, 30000))
+    let _ = s3.fetch(
+        mut marker,
+        "export-verbs-start",
+        list.new(),
+        s3.deadline_after_ms(marker, 30000),
+    )
     // 1. JSONL: full a + (--since a at b) == full b; full b + (--since b at c) == full c.
-    let (ea, fa, ca, _) = export_run_archive(d, sim, r, mut src, parent, clone(sel_a),
-        ExportArgs(format: ExportJsonl, since: None, scope: list.new()))
+    let (
+        ea,
+        fa,
+        ca,
+        _,
+    ) = export_run_archive(
+        d,
+        sim,
+        r,
+        mut src,
+        parent,
+        clone(sel_a),
+        ExportArgs(format: ExportJsonl, since: None, scope: list.new()),
+    )
     if let Error(_) = ea {
         fail("L-D11: JSONL full a failed: \(desk_law_lines(ca))")
     }
-    let (eab, fab, cab, _) = export_run_archive(d, sim, r, mut src, parent, clone(sel_b),
-        ExportArgs(format: ExportJsonl, since: Some(clone(since_a)), scope: list.new()))
+    let (
+        eab,
+        fab,
+        cab,
+        _,
+    ) = export_run_archive(
+        d,
+        sim,
+        r,
+        mut src,
+        parent,
+        clone(sel_b),
+        ExportArgs(format: ExportJsonl, since: Some(clone(since_a)), scope: list.new()),
+    )
     if let Error(_) = eab {
         fail("L-D11: JSONL since a->b failed: \(desk_law_lines(cab))")
     }
-    let (eb, fb, cb, _) = export_run_archive(d, sim, r, mut src, parent, clone(sel_b),
-        ExportArgs(format: ExportJsonl, since: None, scope: list.new()))
+    let (
+        eb,
+        fb,
+        cb,
+        _,
+    ) = export_run_archive(
+        d,
+        sim,
+        r,
+        mut src,
+        parent,
+        clone(sel_b),
+        ExportArgs(format: ExportJsonl, since: None, scope: list.new()),
+    )
     if let Error(_) = eb {
         fail("L-D11: JSONL full b failed: \(desk_law_lines(cb))")
     }
-    let (ebc, fbc, cbc, _) = export_run_archive(d, sim, r, mut src, parent, clone(sel_c),
-        ExportArgs(format: ExportJsonl, since: Some(clone(since_b)), scope: list.new()))
+    let (
+        ebc,
+        fbc,
+        cbc,
+        _,
+    ) = export_run_archive(
+        d,
+        sim,
+        r,
+        mut src,
+        parent,
+        clone(sel_c),
+        ExportArgs(format: ExportJsonl, since: Some(clone(since_b)), scope: list.new()),
+    )
     if let Error(_) = ebc {
         fail("L-D11: JSONL since b->c failed: \(desk_law_lines(cbc))")
     }
-    let (ec, fc, cc, _) = export_run_archive(d, sim, r, mut src, parent, clone(sel_c),
-        ExportArgs(format: ExportJsonl, since: None, scope: list.new()))
+    let (
+        ec,
+        fc,
+        cc,
+        _,
+    ) = export_run_archive(
+        d,
+        sim,
+        r,
+        mut src,
+        parent,
+        clone(sel_c),
+        ExportArgs(format: ExportJsonl, since: None, scope: list.new()),
+    )
     if let Error(_) = ec {
         fail("L-D11: JSONL full c failed: \(desk_law_lines(cc))")
     }
@@ -874,8 +1115,16 @@ fn export_incremental_since_body(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks
         fail("L-D11: incremental manifest did not record base token \(tok_a)")
     }
     // Collections in sorted order: part-0000 = config (Cell), part-0001 = events (Log), part-0002 = items (Table).
-    for (part, label, exp_up_ab, exp_del_ab) in [("part-0000.jsonl", "config", 1u64, 0u64), (
-        "part-0001.jsonl", "events", 2u64, 3u64), ("part-0002.jsonl", "items", 2u64, 1u64)] {
+    for (
+        part,
+        label,
+        exp_up_ab,
+        exp_del_ab,
+    ) in [
+        ("part-0000.jsonl", "config", 1u64, 0u64),
+        ("part-0001.jsonl", "events", 2u64, 3u64),
+        ("part-0002.jsonl", "items", 2u64, 1u64),
+    ] {
         let base_a = export_jsonl_map(export_file_text(fa, part))
         let (applied_b, ups, dels) = export_apply_jsonl_since(base_a, export_file_text(fab, part))
         if ups != exp_up_ab || dels != exp_del_ab {
@@ -888,16 +1137,76 @@ fn export_incremental_since_body(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks
         export_maps_equal(applied_c, full_c, "jsonl \(label) b->c")
     }
     // 2. CSV: full a + (--since a at b) == full b; full b + (--since b at c) == full c.
-    let (cea, cfa, _, _) = export_run_archive(d, sim, r, mut src, parent, clone(sel_a),
-        ExportArgs(format: ExportCsv, since: None, scope: list.new()))
-    let (ceab, cfab, _, _) = export_run_archive(d, sim, r, mut src, parent, clone(sel_b),
-        ExportArgs(format: ExportCsv, since: Some(clone(since_a)), scope: list.new()))
-    let (ceb, cfb, _, _) = export_run_archive(d, sim, r, mut src, parent, clone(sel_b),
-        ExportArgs(format: ExportCsv, since: None, scope: list.new()))
-    let (cebc, cfbc, _, _) = export_run_archive(d, sim, r, mut src, parent, clone(sel_c),
-        ExportArgs(format: ExportCsv, since: Some(clone(since_b)), scope: list.new()))
-    let (cec, cfc, _, _) = export_run_archive(d, sim, r, mut src, parent, clone(sel_c),
-        ExportArgs(format: ExportCsv, since: None, scope: list.new()))
+    let (
+        cea,
+        cfa,
+        _,
+        _,
+    ) = export_run_archive(
+        d,
+        sim,
+        r,
+        mut src,
+        parent,
+        clone(sel_a),
+        ExportArgs(format: ExportCsv, since: None, scope: list.new()),
+    )
+    let (
+        ceab,
+        cfab,
+        _,
+        _,
+    ) = export_run_archive(
+        d,
+        sim,
+        r,
+        mut src,
+        parent,
+        clone(sel_b),
+        ExportArgs(format: ExportCsv, since: Some(clone(since_a)), scope: list.new()),
+    )
+    let (
+        ceb,
+        cfb,
+        _,
+        _,
+    ) = export_run_archive(
+        d,
+        sim,
+        r,
+        mut src,
+        parent,
+        clone(sel_b),
+        ExportArgs(format: ExportCsv, since: None, scope: list.new()),
+    )
+    let (
+        cebc,
+        cfbc,
+        _,
+        _,
+    ) = export_run_archive(
+        d,
+        sim,
+        r,
+        mut src,
+        parent,
+        clone(sel_c),
+        ExportArgs(format: ExportCsv, since: Some(clone(since_b)), scope: list.new()),
+    )
+    let (
+        cec,
+        cfc,
+        _,
+        _,
+    ) = export_run_archive(
+        d,
+        sim,
+        r,
+        mut src,
+        parent,
+        clone(sel_c),
+        ExportArgs(format: ExportCsv, since: None, scope: list.new()),
+    )
     if let Error(_) = cea {
         fail("L-D11: CSV full a failed")
     }
@@ -918,8 +1227,15 @@ fn export_incremental_since_body(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks
     let _ = export_verify_manifest(cfb, "full", "csv")
     let _ = export_verify_manifest(cfbc, "since", "csv")
     let _ = export_verify_manifest(cfc, "full", "csv")
-    for (part, label, extra_bc) in [("part-0000.csv", "config", 0u64), ("part-0001.csv", "events",
-        0u64), ("part-0002.csv", "items", 1u64)] {
+    for (
+        part,
+        label,
+        extra_bc,
+    ) in [
+        ("part-0000.csv", "config", 0u64),
+        ("part-0001.csv", "events", 0u64),
+        ("part-0002.csv", "items", 1u64),
+    ] {
         let (_, base_a) = export_csv_full_map(export_file_text(cfa, part))
         let applied_b = export_apply_csv_since(base_a, export_file_text(cfab, part), 0u64)
         let (_, full_b) = export_csv_full_map(export_file_text(cfb, part))
@@ -929,12 +1245,48 @@ fn export_incremental_since_body(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks
         export_maps_equal(applied_c, full_c, "csv \(label) b->c")
     }
     // 3. Parquet: full and incremental manifests + PAR1 framing + exact counts.
-    let (pea, pfa, _, _) = export_run_archive(d, sim, r, mut src, parent, clone(sel_a),
-        ExportArgs(format: ExportParquet, since: None, scope: list.new()))
-    let (peab, pfab, _, _) = export_run_archive(d, sim, r, mut src, parent, clone(sel_b),
-        ExportArgs(format: ExportParquet, since: Some(clone(since_a)), scope: list.new()))
-    let (pebc, pfbc, _, _) = export_run_archive(d, sim, r, mut src, parent, clone(sel_c),
-        ExportArgs(format: ExportParquet, since: Some(clone(since_b)), scope: list.new()))
+    let (
+        pea,
+        pfa,
+        _,
+        _,
+    ) = export_run_archive(
+        d,
+        sim,
+        r,
+        mut src,
+        parent,
+        clone(sel_a),
+        ExportArgs(format: ExportParquet, since: None, scope: list.new()),
+    )
+    let (
+        peab,
+        pfab,
+        _,
+        _,
+    ) = export_run_archive(
+        d,
+        sim,
+        r,
+        mut src,
+        parent,
+        clone(sel_b),
+        ExportArgs(format: ExportParquet, since: Some(clone(since_a)), scope: list.new()),
+    )
+    let (
+        pebc,
+        pfbc,
+        _,
+        _,
+    ) = export_run_archive(
+        d,
+        sim,
+        r,
+        mut src,
+        parent,
+        clone(sel_c),
+        ExportArgs(format: ExportParquet, since: Some(clone(since_b)), scope: list.new()),
+    )
     if let Error(_) = pea {
         fail("L-D11: Parquet full a failed")
     }
@@ -951,19 +1303,40 @@ fn export_incremental_since_body(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks
         fail("L-D11: Parquet manifest missing trimmed log delete count: \(mab_p)")
     }
     // 4. Foreign store_id in `--since` is refused without staging any mount.
-    let foreign = ExportSince(store_id: "00000000000000000000000000000000",
-        token: Some(clone(tok_a)), branch: 0, version: ver_a)
-    let (fend, ffiles, fcomp, funtouched) = export_run_archive(d, sim, r, mut src, parent,
-        clone(sel_b), ExportArgs(format: ExportJsonl, since: Some(take foreign), scope: list.new()))
+    let foreign = ExportSince(
+        store_id: "00000000000000000000000000000000",
+        token: Some(clone(tok_a)),
+        branch: 0,
+        version: ver_a,
+    )
+    let (
+        fend,
+        ffiles,
+        fcomp,
+        funtouched,
+    ) = export_run_archive(
+        d,
+        sim,
+        r,
+        mut src,
+        parent,
+        clone(sel_b),
+        ExportArgs(format: ExportJsonl, since: Some(take foreign), scope: list.new()),
+    )
     match fend {
         Error(stop) if stop.status == 1u8 => {},
         _ => fail("L-D11: Foreign --since did not exit 1"),
     }
-    if map.len(ffiles) != 0 || !funtouched || desk_law_lines(fcomp) !=
-        "hirsel store: refused: Foreign\n" {
+    if map.len(ffiles) != 0
+        || !funtouched
+        || desk_law_lines(fcomp) != "hirsel store: refused: Foreign\n" {
         fail("L-D11: Foreign --since refusal mismatch: \(desk_law_lines(fcomp))")
     }
-    let _ = s3.fetch(mut marker, "export-verbs-end", list.new(),
-        s3.deadline_after_ms(marker, 30000))
+    let _ = s3.fetch(
+        mut marker,
+        "export-verbs-end",
+        list.new(),
+        s3.deadline_after_ms(marker, 30000),
+    )
     Ok(())
 }

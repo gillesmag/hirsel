@@ -9,8 +9,12 @@ type AnonymousStreams {
 }
 
 fn anonymous_streams() -> AnonymousStreams {
-    AnonymousStreams(callers: map.new(), retiring: deque.new(),
-        startup: Some(store.anonymous_cursor()), blocked: false)
+    AnonymousStreams(
+        callers: map.new(),
+        retiring: deque.new(),
+        startup: Some(store.anonymous_cursor()),
+        blocked: false,
+    )
 }
 
 fn see_anonymous(mut state: AnonymousStreams, caller: Caller) {
@@ -57,8 +61,9 @@ fn anonymous_quiet[G: send, H: shareable + inert + send](hd: Head[G, H], caller:
 
 // Tries each retiring caller at most once and reclaims the first quiet one whose streams are
 // free. Busy and Held callers go to the back of the queue.
-fn advance_stream_retirement[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[
-    bool, store.Error] waits {
+fn advance_stream_retirement[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+) -> Result[bool, store.Error] waits {
     if hd.anonymous.blocked {
         return Ok(false)
     }
@@ -92,13 +97,19 @@ fn advance_stream_retirement[G: send, H: shareable + inert + send](mut hd: Head[
     scan_anonymous_streams(mut hd.db, mut hd.anonymous)
 }
 
-fn scan_anonymous_streams(mut db: store.Db, mut state: AnonymousStreams) -> Result[bool,
-    store.Error] waits {
+fn scan_anonymous_streams(
+    mut db: store.Db,
+    mut state: AnonymousStreams,
+) -> Result[bool, store.Error] waits {
     let seen = view state.callers
     let next = match state.startup {
-        Some(cursor) => store.reclaim_startup_streams(mut db, cursor, fn(caller: Caller) -> bool {
-            map.contains(seen, caller)
-        }),
+        Some(cursor) => store.reclaim_startup_streams(
+            mut db,
+            cursor,
+            fn(caller: Caller) -> bool {
+                map.contains(seen, caller)
+            },
+        ),
         None => return Ok(false),
     }
     match take next {
@@ -121,8 +132,9 @@ pub opaque type WireRetirement: send {
 
 fn wire_retirement(head: WireHead, caller: Arc[Caller]) -> Option[WireRetirement] {
     match head {
-        LifecycleHead(to) => Some(
-            WireRetirement(head: channel.sender(to), caller: arc.share(caller))),
+        LifecycleHead(
+            to,
+        ) => Some(WireRetirement(head: channel.sender(to), caller: arc.share(caller))),
         ReaderHead(_) => None,
     }
 }

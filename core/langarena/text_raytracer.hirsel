@@ -79,8 +79,12 @@ fn shade(dir: Vec3, obj: Sphere, t: f64) -> u64 {
     result.unwrap(index)
 }
 
-pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: u64) -> Result[u32,
-    helper.Error] {
+pub fn dispatch(
+    config: helper.Settings,
+    name: String,
+    warmup: u64,
+    iterations: u64,
+) -> Result[u32, helper.Error] {
     if name != "Etc::TextRaytracer" {
         return Error(UnknownTask)
     }
@@ -93,11 +97,15 @@ pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: 
     let h: u64 = int.narrow(hi)
     let fw: f64 = float.from_int(w)
     let fh: f64 = float.from_int(h)
-    let scene: Inline[Sphere, 3] =[Sphere(center: vector(-1.0, 0.0, 3.0), radius: 0.3,
-        color: vector(1.0, 0.0, 0.0)), Sphere(center: vector(0.0, 0.0, 3.0), radius: 0.8,
-        color: vector(0.0, 1.0, 0.0)), Sphere(center: vector(1.0, 0.0, 3.0), radius: 0.4,
-        color: vector(0.0, 0.0, 1.0))]
-    let lut: Inline[u32, 6] =[46u32, 45u32, 43u32, 42u32, 88u32, 77u32]
+    let scene: Inline[
+        Sphere,
+        3,
+    ] = [
+        Sphere(center: vector(-1.0, 0.0, 3.0), radius: 0.3, color: vector(1.0, 0.0, 0.0)),
+        Sphere(center: vector(0.0, 0.0, 3.0), radius: 0.8, color: vector(0.0, 1.0, 0.0)),
+        Sphere(center: vector(1.0, 0.0, 3.0), radius: 0.4, color: vector(0.0, 0.0, 1.0)),
+    ]
+    let lut: Inline[u32, 6] = [46u32, 45u32, 43u32, 42u32, 88u32, 77u32]
     let mut total: u32 = 0
     for _ in 0 .. warmup + iterations {
         for j in 0 .. h {
@@ -123,8 +131,12 @@ pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: 
 }
 
 pub fn main(out: Stdout, d: Dir, argv: Args) -> Result[(), Exit] waits {
-    harness.main(out, d, argv, fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32,
-        helper.Error] {
-        dispatch(c, n, w, i)
-    })
+    harness.main(
+        out,
+        d,
+        argv,
+        fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32, helper.Error] {
+            dispatch(c, n, w, i)
+        },
+    )
 }

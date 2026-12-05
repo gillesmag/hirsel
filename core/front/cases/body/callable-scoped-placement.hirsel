@@ -12,9 +12,11 @@ fn invoke(f: scoped fn(u64) -> u64) -> u64 {
 fn nested() -> u64 {
     let n: u64 = 7
     let work = scoped fn() -> u64 {
-        invoke(scoped fn(x: u64) -> u64 {
-            n + x + 10
-        })
+        invoke(
+            scoped fn(x: u64) -> u64 {
+                n + x + 10
+            },
+        )
     }
     work()
 }
@@ -23,9 +25,11 @@ fn twice_nested() -> u64 {
     let n: u64 = 7
     let work = scoped fn() -> u64 {
         let inner = scoped fn() -> u64 {
-            invoke(scoped fn(x: u64) -> u64 {
-                n + x + 10
-            })
+            invoke(
+                scoped fn(x: u64) -> u64 {
+                    n + x + 10
+                },
+            )
         }
         inner()
     }
@@ -77,9 +81,12 @@ fn reentered() -> u64 {
         cb()
     }
     let inner = scoped fn(x: u64) -> u64 {
-        work(x, fn(z: u64) -> u64 {
-            0
-        })
+        work(
+            x,
+            fn(z: u64) -> u64 {
+                0
+            },
+        )
     }
     work(1, inner)
 }

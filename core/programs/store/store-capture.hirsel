@@ -23,14 +23,24 @@ fn capture_need_part(mut n: Need, name: String, amount: u64) {
 pub fn capture_need(p: PreparedCapture) -> Need {
     let mut n = Need(total: 0, parts: list.with_capacity(8))
     capture_need_part(mut n, "bootstrap", capture.capture_bootstrap(p.state))
-    capture_need_part(mut n, "segments", capture.capture_mul(capture.SEG,
-        capture.prepared_segment_count(p.state)))
+    capture_need_part(
+        mut n,
+        "segments",
+        capture.capture_mul(capture.SEG, capture.prepared_segment_count(p.state)),
+    )
     if p.purpose != Describe {
-        capture_need_part(mut n, "lists", capture.capture_mul(capture.CAPTURE_LIST_ROW,
-            capture.capture_list_slots(p.state)))
+        capture_need_part(
+            mut n,
+            "lists",
+            capture.capture_mul(capture.CAPTURE_LIST_ROW, capture.capture_list_slots(p.state)),
+        )
         capture_need_part(mut n, "bitmaps", 2 * capture.capture_bitmap_bytes(p.state))
-        capture_need_part(mut n, "branches", capture.CAPTURE_BRANCH * capture.capture_branch_slots(
-            capture.prepared_manifest(p.state).limits))
+        capture_need_part(
+            mut n,
+            "branches",
+            capture.CAPTURE_BRANCH
+                * capture.capture_branch_slots(capture.prepared_manifest(p.state).limits),
+        )
         capture_need_part(mut n, "journal and direct pack chunks", 2 * format.REPLAY_CHUNK_CHARGE)
         if p.purpose == Copy {
             capture_need_part(mut n, "copy chunk", format.REPLAY_CHUNK_CHARGE)
@@ -38,12 +48,30 @@ pub fn capture_need(p: PreparedCapture) -> Need {
         capture_need_part(mut n, "scratch", capture.CAPTURE_PATH + capture.CAPTURE_SCRATCH)
         return take n
     }
-    capture_need_part(mut n, "held", capture.capture_mul(capture.PACK_HELD, capture.capture_add(
-        capture.prepared_lists(p.state).pack_rows, capture.prepared_lists(p.state).pages)))
-    capture_need_part(mut n, "deltas", capture.capture_mul(32, int.widen(capture.prepared_manifest(
-        p.state).next_table)))
-    capture_need_part(mut n, "catalog", capture.capture_add(capture.capture_mul(capture.NAME_SLOT,
-        capture.prepared_names(p.state)), capture.prepared_name_bytes(p.state)))
+    capture_need_part(
+        mut n,
+        "held",
+        capture.capture_mul(
+            capture.PACK_HELD,
+            capture.capture_add(
+                capture.prepared_lists(p.state).pack_rows,
+                capture.prepared_lists(p.state).pages,
+            ),
+        ),
+    )
+    capture_need_part(
+        mut n,
+        "deltas",
+        capture.capture_mul(32, int.widen(capture.prepared_manifest(p.state).next_table)),
+    )
+    capture_need_part(
+        mut n,
+        "catalog",
+        capture.capture_add(
+            capture.capture_mul(capture.NAME_SLOT, capture.prepared_names(p.state)),
+            capture.prepared_name_bytes(p.state),
+        ),
+    )
     capture_need_part(mut n, "chunk", format.REPLAY_CHUNK_CHARGE)
     capture_need_part(mut n, "catalog record", capture.CATALOG_RECORD)
     capture_need_part(mut n, "scratch", capture.CAPTURE_SCRATCH)

@@ -19,16 +19,23 @@ fn resolver_ok(resolver: String) -> bool noalloc {
     let Some(scheme) = u.scheme else {
         return false
     }
-    http1.equal_ascii(list.slice(data, scheme.start, scheme.end), string.as_bytes("https")) &&
-        u.host != None && u.userinfo == None && u.query == None && u.fragment == None
+    http1.equal_ascii(list.slice(data, scheme.start, scheme.end), string.as_bytes("https"))
+        && u.host != None
+        && u.userinfo == None
+        && u.query == None
+        && u.fragment == None
 }
 
 /// Appends resolver, "?dns=" and the unpadded base64url of the ID-0 query.
 /// Returns the bytes appended. Fails: Resolver unless resolver is an absolute
 /// https URI without query, fragment or userinfo, with out unchanged.
 /// Alloc: GROWTH of out. Cost: O(resolver + name).
-pub fn request_url(resolver: String, n: dns.Name, kind: dns.RrType, mut out: String) -> Result[u64,
-    DohError] {
+pub fn request_url(
+    resolver: String,
+    n: dns.Name,
+    kind: dns.RrType,
+    mut out: String,
+) -> Result[u64, DohError] {
     if !resolver_ok(resolver) {
         return Error(Resolver)
     }
@@ -44,8 +51,13 @@ pub fn request_url(resolver: String, n: dns.Name, kind: dns.RrType, mut out: Str
 /// Gates a DoH response: Status, ContentType, TooLarge, Dns, then Mismatch
 /// unless the answer has ID 0 and the asked name and type. Any rcode passes.
 /// Alloc: the decoded answer. Cost: O(len(body)).
-pub fn check(status: u16, content_type: Option[Bytes], body: Bytes, n: dns.Name,
-    kind: dns.RrType) -> Result[dns.Answer, DohError] {
+pub fn check(
+    status: u16,
+    content_type: Option[Bytes],
+    body: Bytes,
+    n: dns.Name,
+    kind: dns.RrType,
+) -> Result[dns.Answer, DohError] {
     if status != 200 {
         return Error(Status(status))
     }
@@ -96,16 +108,27 @@ fn content_type_field(r: http_client.Response) -> Option[Bytes] {
 /// at most MAX_RESPONSE + 1 body bytes, then applies check. A fetch failure is
 /// Fetch(e) unchanged. Alloc: the URL and a MAX_RESPONSE + 1 buffer before the
 /// request is sent. Authority: c's Net and trust.
-pub fn query(c: http_client.Client, resolver: String, name: dns.Name, kind: dns.RrType,
-    deadline_ns: u64) -> Result[dns.Answer, DohError] waits {
+pub fn query(
+    c: http_client.Client,
+    resolver: String,
+    name: dns.Name,
+    kind: dns.RrType,
+    deadline_ns: u64,
+) -> Result[dns.Answer, DohError] waits {
     let mut url = string.new()
     let _ = request_url(resolver, name, kind, mut url)?
     let mut body: Bytes = list.with_capacity(MAX_RESPONSE + 1)
     let mut headers: List[http_client.Header] = list.new()
-    list.push(mut headers, http_client.Header(name: "accept", value: Public(
-        b"application/dns-message")))
-    let req = http_client.Fetch(method: "GET", url: take url, headers: take headers,
-        body: list.new())
+    list.push(
+        mut headers,
+        http_client.Header(name: "accept", value: Public(b"application/dns-message")),
+    )
+    let req = http_client.Fetch(
+        method: "GET",
+        url: take url,
+        headers: take headers,
+        body: list.new(),
+    )
     let mut r = match http_client.fetch(c, req, deadline_ns) {
         Ok(take r) => take r,
         Error(take e) => return Error(Fetch(take e)),

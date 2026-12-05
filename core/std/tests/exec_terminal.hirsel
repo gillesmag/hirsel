@@ -1,6 +1,12 @@
 fn terminal_denied(e: Exec, take name: String) -> bool waits {
-    let l = Launch(program: take name, args: list.new(), env: list.new(), dir: "work", path: "",
-        io: Terminal(size: TermSize(cols: 80, rows: 24)))
+    let l = Launch(
+        program: take name,
+        args: list.new(),
+        env: list.new(),
+        dir: "work",
+        path: "",
+        io: Terminal(size: TermSize(cols: 80, rows: 24)),
+    )
     let attempt = bound bytes 0 {
         match exec.spawn(e, l) {
             Error(Denied) => true,
@@ -15,12 +21,21 @@ fn count_spawn_issues(take served: Served[ExecOp]) -> u64 waits {
     let mut count: u64 = 0
     while let Some(take call) = provide.next(mut port) {
         let expected = match provide.exec_op(call) {
-            Spawn(program: 3, io: Streams(stdin: Discard, stdout: Piped, stderr: Piped), ..) =>
-                count == 0,
-            Spawn(program: 6, io: Streams(stdin: Piped, stdout: Piped, stderr: Discard), ..) =>
-                count == 1,
-            Spawn(program: 6, io: Terminal(size: size), ..) => count == 2 && size.cols == 300 &&
-                size.rows == 70,
+            Spawn(
+                program: 3,
+                io: Streams(stdin: Discard, stdout: Piped, stderr: Piped),
+                ..,
+            ) => count == 0,
+            Spawn(
+                program: 6,
+                io: Streams(stdin: Piped, stdout: Piped, stderr: Discard),
+                ..,
+            ) => count == 1,
+            Spawn(
+                program: 6,
+                io: Terminal(size: size),
+                ..,
+            ) => count == 2 && size.cols == 300 && size.rows == 70,
             _ => false,
         }
         assert(expected)
@@ -35,12 +50,16 @@ fn terminal_denial_precedes_handle_admission(tasks: Tasks) -> Result[(), ()] wai
     let (parent, port) = provide.exec(bytes 64)
     let server = task.spawn(tasks, bytes 512, take port, count_spawn_issues)
     let rule = NoTerminal(program: "git")
-    let first = result.unwrap(bound bytes 80 {
-        result.unwrap(exec.narrow(parent, rule))
-    })
-    let again = result.unwrap(bound bytes 80 {
-        result.unwrap(exec.narrow(first, rule))
-    })
+    let first = result.unwrap(
+        bound bytes 80 {
+            result.unwrap(exec.narrow(parent, rule))
+        },
+    )
+    let again = result.unwrap(
+        bound bytes 80 {
+            result.unwrap(exec.narrow(first, rule))
+        },
+    )
     let selected = result.unwrap(exec.narrow(again, Programs(names: "git,parity")))
     match exec.narrow(parent, NoTerminal(program: "a,b")) {
         Error(Invalid) => (),
@@ -51,20 +70,38 @@ fn terminal_denial_precedes_handle_admission(tasks: Tasks) -> Result[(), ()] wai
     let after = result.unwrap(exec.narrow(named, rule))
     assert(terminal_denied(after, "git"))
     assert(terminal_denied(again, "git"))
-    let git = Launch(program: "git", args: list.new(), env: list.new(), dir: "work", path: "",
-        io: Streams(stdin: Discard, stdout: Piped, stderr: Piped))
+    let git = Launch(
+        program: "git",
+        args: list.new(),
+        env: list.new(),
+        dir: "work",
+        path: "",
+        io: Streams(stdin: Discard, stdout: Piped, stderr: Piped),
+    )
     match exec.spawn(selected, git) {
         Error(Other(99)) => (),
         _ => fail("NoTerminal removed stream authority"),
     }
-    let stream = Launch(program: "parity", args: list.new(), env: list.new(), dir: "work", path: "",
-        io: Streams(stdin: Piped, stdout: Piped, stderr: Discard))
+    let stream = Launch(
+        program: "parity",
+        args: list.new(),
+        env: list.new(),
+        dir: "work",
+        path: "",
+        io: Streams(stdin: Piped, stdout: Piped, stderr: Discard),
+    )
     match exec.spawn(selected, stream) {
         Error(Other(99)) => (),
         _ => fail("second profile lost stream authority"),
     }
-    let term = Launch(program: "parity", args: list.new(), env: list.new(), dir: "work", path: "",
-        io: Terminal(size: TermSize(cols: 300, rows: 70)))
+    let term = Launch(
+        program: "parity",
+        args: list.new(),
+        env: list.new(),
+        dir: "work",
+        path: "",
+        io: Terminal(size: TermSize(cols: 300, rows: 70)),
+    )
     match exec.spawn(selected, term) {
         Error(Other(99)) => (),
         _ => fail("second profile lost terminal authority"),

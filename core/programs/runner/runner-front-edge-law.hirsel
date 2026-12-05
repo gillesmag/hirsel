@@ -16,12 +16,21 @@ fn edge_law_setup(r: Random) -> (Edge, Bytes) waits {
     let v = provide.random(30087u64)
     let mut ca_public: Bytes = list.with_capacity(65u64)
     let ca_key = result.unwrap(secret.sign_key(P256, v, "sign(p256)", mut ca_public))
-    let issuer = std.x509_build.Issuer(key: take ca_key, public: take ca_public,
-        common_name: string.from("edge law CA"))
+    let issuer = std.x509_build.Issuer(
+        key: take ca_key,
+        public: take ca_public,
+        common_name: string.from("edge law CA"),
+    )
     let mut ca: Bytes = list.new()
-    result.unwrap(std.x509_build.ca_p256(mut ca, issuer, v, 1u64,
+    result
+        .unwrap(std.x509_build.ca_p256(
+        mut ca,
+        issuer,
+        v,
+        1u64,
         option.unwrap(std.time.from_unix_ms(0u64)),
-        option.unwrap(std.time.from_unix_ms(4102444800000u64))))
+        option.unwrap(std.time.from_unix_ms(4102444800000u64)),
+    ))
     let mut roots: Bytes = list.new()
     result.unwrap(std.pem.write(mut roots, Certificate, ca, 65536u64))
     let mut public: Bytes = list.with_capacity(65u64)
@@ -29,24 +38,44 @@ fn edge_law_setup(r: Random) -> (Edge, Bytes) waits {
     let mut sans: List[std.x509_build.San] = list.new()
     list.push(mut sans, Dns(string.from("web.test")))
     let mut leaf: Bytes = list.new()
-    result.unwrap(std.x509_build.leaf_p256(mut leaf, issuer, v, public, 2u64,
-        string.from("web.test"), sans, option.unwrap(std.time.from_unix_ms(0u64)),
-        option.unwrap(std.time.from_unix_ms(4102444800000u64))))
+    result
+        .unwrap(std.x509_build.leaf_p256(
+        mut leaf,
+        issuer,
+        v,
+        public,
+        2u64,
+        string.from("web.test"),
+        sans,
+        option.unwrap(std.time.from_unix_ms(0u64)),
+        option.unwrap(std.time.from_unix_ms(4102444800000u64)),
+    ))
     let mut chain: Bytes = list.new()
     result.unwrap(std.pem.write(mut chain, Certificate, leaf, 65536u64))
     let mut blob: Bytes = list.with_capacity(256u64)
     let _ = result.unwrap(secret.wrap(kek, key, mut blob))
-    let row = std.https.Row(name: string.from("web.test"), chain: take chain, key_wrap: take blob,
-        kek_gen: 1u32, not_after_ns: 4102444800000000000u64)
+    let row = std.https.Row(
+        name: string.from("web.test"),
+        chain: take chain,
+        key_wrap: take blob,
+        kek_gen: 1u32,
+        not_after_ns: 4102444800000000000u64,
+    )
     let mut keks: List[std.https.Kek] = list.new()
     list.push(mut keks, std.https.Kek(generation: 1u32, key: secret.share(kek)))
     let certs = std.https.edge(take keks)
     result.unwrap(std.https.install(certs, take row, v, 1000u64))
     let e = front_edge(take certs)
     let mut routes: List[EdgeFeedRow] = list.new()
-    list.push(mut routes, EdgeFeedRow(group: "web", incarnation: 1u64,
-        names: [EdgeFeedName(name: "web.test", challenge: TlsAlpn01)],
-        forward: EdgeFeedHttp("web", edge_default_routes())))
+    list.push(
+        mut routes,
+        EdgeFeedRow(
+            group: "web",
+            incarnation: 1u64,
+            names: [EdgeFeedName(name: "web.test", challenge: TlsAlpn01)],
+            forward: EdgeFeedHttp("web", edge_default_routes()),
+        ),
+    )
     assert(publish_edge_routes(e, routes))
     (take e, take roots)
 }
@@ -106,13 +135,18 @@ fn edge_law_sim_net(tasks: Tasks, clock: Clock, queue_bytes: u64, budget: u64) -
     std.sim.net.accept_tls(mut net_spec)
     let (n, take served) = provide.net(bytes 1048576u64)
     let plan = std.sim.world.plan(30087u64)
-    let driver = task.spawn(tasks, bytes budget, (take net_spec, plan, clock, take served, tasks,
-        n), fn(take job: (std.sim.net.Network, std.sim.world.Plan, Clock, Served[NetOp], Tasks,
-        Net)) -> u64 waits {
-        let (take spec, p0, c, take port, t, link) = take job
-        let mut p = p0
-        std.sim.net.serve(t, link, spec, mut p, c, take port)
-    })
+    let driver = task.spawn(
+        tasks,
+        bytes budget,
+        (take net_spec, plan, clock, take served, tasks, n),
+        fn(
+            take job: (std.sim.net.Network, std.sim.world.Plan, Clock, Served[NetOp], Tasks, Net),
+        ) -> u64 waits {
+            let (take spec, p0, c, take port, t, link) = take job
+            let mut p = p0
+            std.sim.net.serve(t, link, spec, mut p, c, take port)
+        },
+    )
     (n, take driver)
 }
 
@@ -130,8 +164,18 @@ type EdgeLawHttpsJob: send {
 }
 
 fn run_edge_law_https(take job: EdgeLawHttpsJob) waits {
-    let EdgeLawHttpsJob(listener: take l, edge: take e, directory: take d, handoff: take h, limits,
-        stop: take s, n, r, clock, tasks) = take job
+    let EdgeLawHttpsJob(
+        listener: take l,
+        edge: take e,
+        directory: take d,
+        handoff: take h,
+        limits,
+        stop: take s,
+        n,
+        r,
+        clock,
+        tasks,
+    ) = take job
     serve_edge_https(take l, e, d, h, limits, take s, n, r, clock, tasks)
 }
 
@@ -145,8 +189,14 @@ type EdgeLawHttpJob: send {
 }
 
 fn run_edge_law_http(take job: EdgeLawHttpJob) waits {
-    let EdgeLawHttpJob(listener: take l, directory: take d, limits, stop: take s, clock, tasks) =
-        take job
+    let EdgeLawHttpJob(
+        listener: take l,
+        directory: take d,
+        limits,
+        stop: take s,
+        clock,
+        tasks,
+    ) = take job
     serve_edge_http(take l, d, limits, take s, clock, tasks)
 }
 
@@ -160,15 +210,26 @@ type EdgeLawPlainJob: send {
 }
 
 fn run_edge_law_plain(take job: EdgeLawPlainJob) waits {
-    let EdgeLawPlainJob(listener: take l, edge: take e, handoff: take h, limits, clock, tasks) =
-        take job
+    let EdgeLawPlainJob(
+        listener: take l,
+        edge: take e,
+        handoff: take h,
+        limits,
+        clock,
+        tasks,
+    ) = take job
     serve_edge_plain(take l, e, h, limits, None, clock, tasks)
 }
 
 type EdgeLawReply = Reach(Bytes) | RefusedWith(Bytes)
 
-fn edge_law_plain_case(n: Net, addr: Addr, arrivals: Receiver[EdgeArrival], request: Bytes,
-    want: EdgeLawReply) -> bool waits {
+fn edge_law_plain_case(
+    n: Net,
+    addr: Addr,
+    arrivals: Receiver[EdgeArrival],
+    request: Bytes,
+    want: EdgeLawReply,
+) -> bool waits {
     let Ok(take socket) = host.connect(n, addr, Never) else {
         return false
     }
@@ -203,10 +264,18 @@ fn edge_names_cover_each_front_of_one_owner() -> Result[(), u64] {
     let catalog = store.StoreId(hi: 4u64, lo: 3u64)
     let signal = EdgeFeedName(name: "media.example.org", challenge: TlsAlpn01)
     let relay = EdgeFeedName(name: "turn.example.org", challenge: Dns01)
-    let http = EdgeFeedRow(group: "media", incarnation: 7u64, names: [clone(signal)],
-        forward: EdgeFeedHttp("media", edge_default_routes()))
-    let mut turn = EdgeFeedRow(group: "media", incarnation: 7u64, names: [clone(relay)],
-        forward: EdgeFeedTurn("127.0.0.1:0", 14400u32))
+    let http = EdgeFeedRow(
+        group: "media",
+        incarnation: 7u64,
+        names: [clone(signal)],
+        forward: EdgeFeedHttp("media", edge_default_routes()),
+    )
+    let mut turn = EdgeFeedRow(
+        group: "media",
+        incarnation: 7u64,
+        names: [clone(relay)],
+        forward: EdgeFeedTurn("127.0.0.1:0", 14400u32),
+    )
     let pending = EdgeRoutesTable(catalog, position: 11u64, rows: [clone(http), clone(turn)])
     let declarations = edge_names(pending)
     let Some(routes) = decode_edge_routes(option.unwrap(encode_edge_routes(pending))) else {
@@ -216,9 +285,13 @@ fn edge_names_cover_each_front_of_one_owner() -> Result[(), u64] {
         return Error(2u64)
     }
     let owner = declarations.groups[0u64]
-    if owner.group != "media" || owner.incarnation != 7u64 || list.len(owner.names) != 2u64 ||
-        owner.names[0u64].name != signal.name || owner.names[0u64].challenge != TlsAlpn01 ||
-        owner.names[1u64].name != relay.name || owner.names[1u64].challenge != Dns01 {
+    if owner.group != "media"
+        || owner.incarnation != 7u64
+        || list.len(owner.names) != 2u64
+        || owner.names[0u64].name != signal.name
+        || owner.names[0u64].challenge != TlsAlpn01
+        || owner.names[1u64].name != relay.name
+        || owner.names[1u64].challenge != Dns01 {
         return Error(3u64)
     }
     turn.forward = EdgeFeedTurn("127.0.0.1:5349", 14400u32)
@@ -227,10 +300,13 @@ fn edge_names_cover_each_front_of_one_owner() -> Result[(), u64] {
         return Error(4u64)
     }
     let next = edge_names(active_table)
-    if list.len(live) != 2u64 || next.catalog != declarations.catalog || next.position !=
-        declarations.position || list.len(next.groups) != 1u64 || list.len(
-        next.groups[0u64].names) != 2u64 || next.groups[0u64].names[1u64].name != relay.name ||
-        next.groups[0u64].names[1u64].challenge != Dns01 {
+    if list.len(live) != 2u64
+        || next.catalog != declarations.catalog
+        || next.position != declarations.position
+        || list.len(next.groups) != 1u64
+        || list.len(next.groups[0u64].names) != 2u64
+        || next.groups[0u64].names[1u64].name != relay.name
+        || next.groups[0u64].names[1u64].challenge != Dns01 {
         return Error(5u64)
     }
     Ok(())
@@ -255,82 +331,176 @@ fn edge_plain_routes_by_host(r: Random, tasks: Tasks) -> Result[(), u64] waits {
     internal.prefix = Some("/internal")
     internal.exposure = Private
     list.push(mut paths, take internal)
-    list.push(mut candidate_rows, EdgeFeedRow(group: "preview", incarnation: 1u64,
-        names: clone(names), forward: EdgeFeedHttp("preview", take paths)))
-    list.push(mut candidate_rows, EdgeFeedRow(group: "web", incarnation: 2u64, names: clone(names),
-        forward: EdgeFeedHttp("web", edge_default_routes())))
-    let Some((_, take routes)) = accept_edge_candidate(mut serial, 2u64, option.unwrap(
-        encode_edge_routes(EdgeRoutesTable(catalog, position: 2u64, rows: clone(
-        candidate_rows))))) else {
+    list.push(
+        mut candidate_rows,
+        EdgeFeedRow(
+            group: "preview",
+            incarnation: 1u64,
+            names: clone(names),
+            forward: EdgeFeedHttp("preview", take paths),
+        ),
+    )
+    list.push(
+        mut candidate_rows,
+        EdgeFeedRow(
+            group: "web",
+            incarnation: 2u64,
+            names: clone(names),
+            forward: EdgeFeedHttp("web", edge_default_routes()),
+        ),
+    )
+    let Some(
+        (_, take routes),
+    ) = accept_edge_candidate(
+        mut serial,
+        2u64,
+        option
+            .unwrap(encode_edge_routes(EdgeRoutesTable(
+            catalog,
+            position: 2u64,
+            rows: clone(candidate_rows),
+        ))),
+    ) else {
         return Error(4u64)
     }
     install_edge_routes(e, take routes)
     let mut invalid_peer = edge_default_policy()
-    invalid_peer.trusted_peer = Some(
-        EdgePeer(cidrs: ["127.0.0.0/8", "127.0.0.1/33"], header: "x-real-ip"))
+    invalid_peer
+        .trusted_peer = Some(EdgePeer(cidrs: ["127.0.0.0/8", "127.0.0.1/33"], header: "x-real-ip"))
     let mut mixed_challenge = edge_default_policy()
     mixed_challenge.prefix = Some("/other")
     let mut under_private = edge_default_policy()
     under_private.prefix = Some("/internal/escape")
-    let rejected: List[EdgeFeedRow] = [
-        EdgeFeedRow(group: "ambiguous", incarnation: 3u64,
+    let rejected: List[
+        EdgeFeedRow,
+    ] = [
+        EdgeFeedRow(
+            group: "ambiguous",
+            incarnation: 3u64,
             names: [EdgeFeedName(name: "WEB.test", challenge: TlsAlpn01)],
-            forward: EdgeFeedHttp("ambiguous", edge_default_routes())),
-        EdgeFeedRow(group: "stream", incarnation: 4u64,
+            forward: EdgeFeedHttp("ambiguous", edge_default_routes()),
+        ),
+        EdgeFeedRow(
+            group: "stream",
+            incarnation: 4u64,
             names: [EdgeFeedName(name: "WEB.test", challenge: TlsAlpn01)],
-            forward: EdgeFeedStream("127.0.0.1:8081", 60000000000u64)),
-        EdgeFeedRow(group: "invalid", incarnation: 5u64,
+            forward: EdgeFeedStream("127.0.0.1:8081", 60000000000u64),
+        ),
+        EdgeFeedRow(
+            group: "invalid",
+            incarnation: 5u64,
             names: [EdgeFeedName(name: "other.test", challenge: TlsAlpn01)],
-            forward: EdgeFeedHttp("invalid", [take invalid_peer])),
-        EdgeFeedRow(group: "challenge", incarnation: 6u64,
+            forward: EdgeFeedHttp("invalid", [take invalid_peer]),
+        ),
+        EdgeFeedRow(
+            group: "challenge",
+            incarnation: 6u64,
             names: [EdgeFeedName(name: "web.test", challenge: Http01)],
-            forward: EdgeFeedHttp("challenge", [take mixed_challenge])),
-        EdgeFeedRow(group: "escape", incarnation: 7u64, names: clone(names),
-            forward: EdgeFeedHttp("escape", [take under_private])),
+            forward: EdgeFeedHttp("challenge", [take mixed_challenge]),
+        ),
+        EdgeFeedRow(
+            group: "escape",
+            incarnation: 7u64,
+            names: clone(names),
+            forward: EdgeFeedHttp("escape", [take under_private]),
+        ),
     ]
     for extra in rejected {
         let mut invalid_rows: List[EdgeFeedRow] = clone(candidate_rows)
         list.push(mut invalid_rows, clone(extra))
-        if option.is_some(accept_edge_candidate(mut serial, 3u64, option.unwrap(
-            encode_edge_routes(EdgeRoutesTable(catalog, position: 3u64,
-            rows: take invalid_rows))))) || serial != 2u64 {
+        if option
+            .is_some(accept_edge_candidate(
+            mut serial,
+            3u64,
+            option
+                .unwrap(encode_edge_routes(EdgeRoutesTable(
+                catalog,
+                position: 3u64,
+                rows: take invalid_rows,
+            ))),
+        ))
+            || serial != 2u64 {
             return Error(5u64)
         }
     }
     let (handoff, arrivals): (Sender[EdgeArrival], Receiver[EdgeArrival]) = channel.new(8u64)
     let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(80u16), 16u16))
     let limits = EdgeLimits(connections_max: 16u64, handshakes_max: 4u64)
-    let server = task.spawn(tasks, bytes option.unwrap(edge_http_task_bytes(limits)),
-        EdgeLawPlainJob(listener: take listener, edge: take e, handoff: take handoff, limits, clock,
-        tasks), run_edge_law_plain)
-    if !edge_law_plain_case(n, addr, arrivals, b"GET /a HTTP/1.1\r\nHost: web.test:80\r\n\r\n",
-        Reach(clone(b"web"))) {
+    let server = task.spawn(
+        tasks,
+        bytes option.unwrap(edge_http_task_bytes(limits)),
+        EdgeLawPlainJob(
+            listener: take listener,
+            edge: take e,
+            handoff: take handoff,
+            limits,
+            clock,
+            tasks,
+        ),
+        run_edge_law_plain,
+    )
+    if !edge_law_plain_case(
+        n,
+        addr,
+        arrivals,
+        b"GET /a HTTP/1.1\r\nHost: web.test:80\r\n\r\n",
+        Reach(clone(b"web")),
+    ) {
         return Error(1u64)
     }
-    if !edge_law_plain_case(n, addr, arrivals, b"GET /a HTTP/1.1\r\nHost: other.test\r\n\r\n",
-        RefusedWith(clone(b"HTTP/1.1 421 "))) {
+    if !edge_law_plain_case(
+        n,
+        addr,
+        arrivals,
+        b"GET /a HTTP/1.1\r\nHost: other.test\r\n\r\n",
+        RefusedWith(clone(b"HTTP/1.1 421 ")),
+    ) {
         return Error(3u64)
     }
-    if !edge_law_plain_case(n, addr, arrivals,
+    if !edge_law_plain_case(
+        n,
+        addr,
+        arrivals,
         b"POST /place/abc/x HTTP/1.1\r\nHost: other.test\r\nContent-Length: 0\r\n\r\n",
-        RefusedWith(clone(b"HTTP/1.1 421 "))) {
+        RefusedWith(clone(b"HTTP/1.1 421 ")),
+    ) {
         return Error(2u64)
     }
-    if !edge_law_plain_case(n, addr, arrivals,
-        b"GET /preview/page HTTP/1.1\r\nHost: web.test\r\n\r\n", Reach(clone(b"preview"))) ||
-        !edge_law_plain_case(n, addr, arrivals,
-        b"GET /previewish HTTP/1.1\r\nHost: web.test\r\n\r\n", Reach(clone(b"web"))) {
+    if !edge_law_plain_case(
+        n,
+        addr,
+        arrivals,
+        b"GET /preview/page HTTP/1.1\r\nHost: web.test\r\n\r\n",
+        Reach(clone(b"preview")),
+    )
+        || !edge_law_plain_case(
+            n,
+            addr,
+            arrivals,
+            b"GET /previewish HTTP/1.1\r\nHost: web.test\r\n\r\n",
+            Reach(clone(b"web")),
+        ) {
         return Error(6u64)
     }
     for target in ["/internal", "/internal/config?token=1"] {
         let request = "GET \(target) HTTP/1.1\r\nHost: web.test\r\n\r\n"
-        if !edge_law_plain_case(n, addr, arrivals, string.as_bytes(request),
-            RefusedWith(clone(b"HTTP/1.1 404 "))) {
+        if !edge_law_plain_case(
+            n,
+            addr,
+            arrivals,
+            string.as_bytes(request),
+            RefusedWith(clone(b"HTTP/1.1 404 ")),
+        ) {
             return Error(7u64)
         }
     }
-    if !edge_law_plain_case(n, addr, arrivals,
-        b"GET /internalish HTTP/1.1\r\nHost: web.test\r\n\r\n", Reach(clone(b"web"))) {
+    if !edge_law_plain_case(
+        n,
+        addr,
+        arrivals,
+        b"GET /internalish HTTP/1.1\r\nHost: web.test\r\n\r\n",
+        Reach(clone(b"web")),
+    ) {
         return Error(8u64)
     }
     let _ = task.cancel_join(take server)
@@ -342,8 +512,12 @@ fn edge_law_dial_tls(n: Net, addr: Addr, roots: Bytes) -> Option[(ReadHalf, Writ
     edge_law_dial_alpn(n, addr, roots, "http/1.1")
 }
 
-fn edge_law_dial_alpn(n: Net, addr: Addr, roots: Bytes, protocol: String) -> Option[(ReadHalf,
-    WriteHalf)] waits {
+fn edge_law_dial_alpn(
+    n: Net,
+    addr: Addr,
+    roots: Bytes,
+    protocol: String,
+) -> Option[(ReadHalf, WriteHalf)] waits {
     let Ok(take socket) = host.connect(n, addr, Never) else {
         return None
     }
@@ -374,8 +548,10 @@ fn edge_law_h2_settings(mut r: ReadHalf, mut w: WriteHalf, preface: Bytes) -> bo
     let Ok(f) = h2_law_read_frame(mut r, Never) else {
         return false
     }
-    f.kind == 4u8 && f.flags == 0u8 && f.stream == 0u32 && edge_law_send_all(mut w,
-        h2_law_raw_frame(4u8, 1u8, 0u32, b""), Never)
+    f.kind == 4u8
+        && f.flags == 0u8
+        && f.stream == 0u32
+        && edge_law_send_all(mut w, h2_law_raw_frame(4u8, 1u8, 0u32, b""), Never)
 }
 
 // Hold 10,000 live handoffs in the serving FrontGroup, past TLS and SETTINGS.
@@ -390,40 +566,78 @@ fn edge_h2_serves_10000_idle_connections(r: Random, tasks: Tasks) -> Result[(), 
     let (take _place_in, take place_out) = split_front_link(take place)
     let mut place_output = take place_out
     let routes: List[(String, String)] = list.new()
-    let _ = write_front_frame(mut place_output,
-        option.unwrap(encode_front_output(Routes(take routes))), 16384u64)
+    let _ = write_front_frame(
+        mut place_output,
+        option.unwrap(encode_front_output(Routes(take routes))),
+        16384u64,
+    )
     let (take control, take commands) = front_group_control(64u64)
-    let group = task.spawn(tasks, bytes EDGE_LAW_H2_GROUP_BYTES, (take front, take commands, tasks,
-        clock), fn(take job) -> Result[(), NetError] waits {
-        let (take link, take inbox, t, c) = take job
-        let mut cfg = std.http.defaults()
-        cfg.sockets_max = EDGE_LAW_H2_CONNECTIONS
-        run_front_group(RoutedOnly, take link, t, c, take cfg, GroupLimits(generation: 1u64,
-            frame: 16384u64, reader_bytes: 131072u64, writer_bytes: 65536u64, scratch: 65536u64),
-            Some(take inbox), None)
-    })
+    let group = task.spawn(
+        tasks,
+        bytes EDGE_LAW_H2_GROUP_BYTES,
+        (take front, take commands, tasks, clock),
+        fn(take job) -> Result[(), NetError] waits {
+            let (take link, take inbox, t, c) = take job
+            let mut cfg = std.http.defaults()
+            cfg.sockets_max = EDGE_LAW_H2_CONNECTIONS
+            run_front_group(
+                RoutedOnly,
+                take link,
+                t,
+                c,
+                take cfg,
+                GroupLimits(
+                    generation: 1u64,
+                    frame: 16384u64,
+                    reader_bytes: 131072u64,
+                    writer_bytes: 65536u64,
+                    scratch: 65536u64,
+                ),
+                Some(take inbox),
+                None,
+            )
+        },
+    )
     let (handoff, arrivals): (Sender[EdgeArrival], Receiver[EdgeArrival]) = channel.new(16u64)
-    let dispatch_task = task.spawn(tasks, bytes 16384u64,
-        H2EdgeDispatchJob(arrivals: take arrivals, control: take control), h2_edge_dispatch_loop)
+    let dispatch_task = task.spawn(
+        tasks,
+        bytes 16384u64,
+        H2EdgeDispatchJob(arrivals: take arrivals, control: take control),
+        h2_edge_dispatch_loop,
+    )
     let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(443u16), 128u16))
     let (_stop_tx, stop_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     let limits = EdgeLimits(connections_max: EDGE_LAW_H2_CONNECTIONS, handshakes_max: 64u64)
-    let server = task.spawn(tasks, bytes option.unwrap(edge_https_task_bytes(limits)),
-        EdgeLawHttpsJob(listener: take listener, edge: take e, directory: share_directory(
-        directory), handoff: take handoff, limits, stop: Some(take stop_rx), n, r, clock, tasks),
-        run_edge_law_https)
+    let server = task.spawn(
+        tasks,
+        bytes option.unwrap(edge_https_task_bytes(limits)),
+        EdgeLawHttpsJob(
+            listener: take listener,
+            edge: take e,
+            directory: share_directory(directory),
+            handoff: take handoff,
+            limits,
+            stop: Some(take stop_rx),
+            n,
+            r,
+            clock,
+            tasks,
+        ),
+        run_edge_law_https,
+    )
     let mut preface: Bytes = clone(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
     list.append(mut preface, h2_law_raw_frame(4u8, 0u8, 0u32, b""))
     let mut clients: List[(ReadHalf, WriteHalf)] = list.with_capacity(EDGE_LAW_H2_CONNECTIONS)
     for i in 0u64 .. EDGE_LAW_H2_CONNECTIONS {
-        let Some((take read_half, take write_half)) = edge_law_dial_alpn(n, addr, roots,
-            "h2") else {
+        let Some(
+            (take read_half, take write_half),
+        ) = edge_law_dial_alpn(n, addr, roots, "h2") else {
             return Error(10000u64 + i)
         }
         let mut reader = take read_half
         let mut writer = take write_half
-        if !edge_law_h2_settings(mut reader, mut writer, preface) || !edge_law_h2_ping(mut reader,
-            mut writer, b"open-h2!") {
+        if !edge_law_h2_settings(mut reader, mut writer, preface)
+            || !edge_law_h2_ping(mut reader, mut writer, b"open-h2!") {
             return Error(20000u64 + i)
         }
         list.push(mut clients, (take reader, take writer))
@@ -442,10 +656,18 @@ fn edge_h2_serves_10000_idle_connections(r: Random, tasks: Tasks) -> Result[(), 
     Ok(())
 }
 
-fn edge_law_answer_one(take arrival: EdgeArrival, take release: Option[Receiver[()]],
-    clock: Clock) waits {
-    let EdgeArrival(reader: take r, writer: take w, transport: take transport, lease: take _lease,
-        ..) = take arrival
+fn edge_law_answer_one(
+    take arrival: EdgeArrival,
+    take release: Option[Receiver[()]],
+    clock: Clock,
+) waits {
+    let EdgeArrival(
+        reader: take r,
+        writer: take w,
+        transport: take transport,
+        lease: take _lease,
+        ..,
+    ) = take arrival
     let EdgeTlsHttp1(take stop, _) = take transport else {
         fail("expected a TLS HTTP/1 arrival")
     }
@@ -513,10 +735,23 @@ fn edge_slim_idle_connections_and_cap(r: Random, tasks: Tasks) -> Result[(), u64
     let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(443u16), 128u16))
     let (handoff, arrivals): (Sender[EdgeArrival], Receiver[EdgeArrival]) = channel.new(16u64)
     let (stop_tx, stop_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
-    let server = task.spawn(tasks, bytes EDGE_LAW_BUDGET_180M, EdgeLawHttpsJob(
-        listener: take listener, edge: share_edge(e), directory: share_directory(directory),
-        handoff: take handoff, limits: cap_10k, stop: Some(take stop_rx), n, r, clock, tasks),
-        run_edge_law_https)
+    let server = task.spawn(
+        tasks,
+        bytes EDGE_LAW_BUDGET_180M,
+        EdgeLawHttpsJob(
+            listener: take listener,
+            edge: share_edge(e),
+            directory: share_directory(directory),
+            handoff: take handoff,
+            limits: cap_10k,
+            stop: Some(take stop_rx),
+            n,
+            r,
+            clock,
+            tasks,
+        ),
+        run_edge_law_https,
+    )
     let mut idle_conns: List[(ReadHalf, WriteHalf)] = list.with_capacity(10000u64)
     for _ in 0u64 .. 10000u64 {
         let Some(take pair) = edge_law_dial_tls(n, addr, roots) else {
@@ -534,18 +769,25 @@ fn edge_slim_idle_connections_and_cap(r: Random, tasks: Tasks) -> Result[(), u64
     }
     let mut req_r = take live_r
     let mut req_w = take live_w
-    if !edge_law_send_all(mut req_w,
-        b"GET /ping HTTP/1.1\r\nHost: web.test\r\nConnection: close\r\n\r\n", Never) {
+    if !edge_law_send_all(
+        mut req_w,
+        b"GET /ping HTTP/1.1\r\nHost: web.test\r\nConnection: close\r\n\r\n",
+        Never,
+    ) {
         return Error(13u64)
     }
     let Ok(take arrival) = channel.receive(arrivals) else {
         return Error(14u64)
     }
-    let responder = task.spawn(tasks, bytes 16384u64, (take arrival, clock), fn(take job: (
-        EdgeArrival, Clock)) waits {
-        let (take a, c) = take job
-        edge_law_answer_one(take a, None, c)
-    })
+    let responder = task.spawn(
+        tasks,
+        bytes 16384u64,
+        (take arrival, clock),
+        fn(take job: (EdgeArrival, Clock)) waits {
+            let (take a, c) = take job
+            edge_law_answer_one(take a, None, c)
+        },
+    )
     let reply = edge_law_read_all(mut req_r, 1024u64, Never)
     let _ = task.join(take responder)
     if !edge_law_has(reply, b"200 OK") || !edge_law_has(reply, b"\r\n\r\nok") {
@@ -565,13 +807,29 @@ fn edge_slim_idle_connections_and_cap(r: Random, tasks: Tasks) -> Result[(), u64
     let Some(hs_budget) = edge_https_task_bytes(hs_limits) else {
         return Error(20u64)
     }
-    let (take hs_listener, hs_addr) = result.unwrap(
-        host.listen(n, std.net.localhost(8443u16), 16u16))
+    let (
+        take hs_listener,
+        hs_addr,
+    ) = result.unwrap(host.listen(n, std.net.localhost(8443u16), 16u16))
     let (hs_handoff, _hs_arrivals): (Sender[EdgeArrival], Receiver[EdgeArrival]) = channel.new(8u64)
     let (hs_stop_tx, hs_stop_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
-    let hs_server = task.spawn(tasks, bytes hs_budget, EdgeLawHttpsJob(listener: take hs_listener,
-        edge: share_edge(e), directory: share_directory(directory), handoff: take hs_handoff,
-        limits: hs_limits, stop: Some(take hs_stop_rx), n, r, clock, tasks), run_edge_law_https)
+    let hs_server = task.spawn(
+        tasks,
+        bytes hs_budget,
+        EdgeLawHttpsJob(
+            listener: take hs_listener,
+            edge: share_edge(e),
+            directory: share_directory(directory),
+            handoff: take hs_handoff,
+            limits: hs_limits,
+            stop: Some(take hs_stop_rx),
+            n,
+            r,
+            clock,
+            tasks,
+        ),
+        run_edge_law_https,
+    )
     // Establish 3 idle connections (> handshakes_max = 2) to prove established != handshake slots.
     let mut hs_idle: List[(ReadHalf, WriteHalf)] = list.with_capacity(3u64)
     for _ in 0u64 .. 3u64 {
@@ -610,12 +868,24 @@ fn edge_slim_idle_connections_and_cap(r: Random, tasks: Tasks) -> Result[(), u64
     let Some(http_budget) = edge_http_task_bytes(http_limits) else {
         return Error(30u64)
     }
-    let (take p80_listener, p80_addr) = result.unwrap(
-        host.listen(n, std.net.localhost(80u16), 16u16))
+    let (
+        take p80_listener,
+        p80_addr,
+    ) = result.unwrap(host.listen(n, std.net.localhost(80u16), 16u16))
     let (p80_stop_tx, p80_stop_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
-    let p80_server = task.spawn(tasks, bytes http_budget, EdgeLawHttpJob(
-        listener: take p80_listener, directory: share_directory(directory), limits: http_limits,
-        stop: Some(take p80_stop_rx), clock, tasks), run_edge_law_http)
+    let p80_server = task.spawn(
+        tasks,
+        bytes http_budget,
+        EdgeLawHttpJob(
+            listener: take p80_listener,
+            directory: share_directory(directory),
+            limits: http_limits,
+            stop: Some(take p80_stop_rx),
+            clock,
+            tasks,
+        ),
+        run_edge_law_http,
+    )
     let p80_idle1 = result.unwrap(host.connect(n, p80_addr, Never))
     let p80_idle2 = result.unwrap(host.connect(n, p80_addr, Never))
     // 3rd connection exceeds connections_max = 2 and must close without stalling.
@@ -651,8 +921,8 @@ fn edge_slim_idle_connections_and_cap(r: Random, tasks: Tasks) -> Result[(), u64
         return Error(32u64)
     }
     let big_reply = edge_law_read_all(mut big_r, 1024u64, Never)
-    if !edge_law_has(big_reply, b"308 Permanent Redirect") || !edge_law_has(big_reply,
-        b"Location: https://web.test/big\r\n") {
+    if !edge_law_has(big_reply, b"308 Permanent Redirect")
+        || !edge_law_has(big_reply, b"Location: https://web.test/big\r\n") {
         return Error(33u64)
     }
     let _ = take p80_idle2
@@ -684,9 +954,23 @@ fn edge_stop_drain_https_and_http(r: Random, tasks: Tasks) -> Result[(), u64] wa
     let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(443u16), 16u16))
     let (handoff, arrivals): (Sender[EdgeArrival], Receiver[EdgeArrival]) = channel.new(8u64)
     let (stop_tx, stop_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
-    let server = task.spawn(tasks, bytes https_budget, EdgeLawHttpsJob(listener: take listener,
-        edge: share_edge(e), directory: share_directory(directory), handoff: take handoff, limits,
-        stop: Some(take stop_rx), n, r, clock, tasks), run_edge_law_https)
+    let server = task.spawn(
+        tasks,
+        bytes https_budget,
+        EdgeLawHttpsJob(
+            listener: take listener,
+            edge: share_edge(e),
+            directory: share_directory(directory),
+            handoff: take handoff,
+            limits,
+            stop: Some(take stop_rx),
+            n,
+            r,
+            clock,
+            tasks,
+        ),
+        run_edge_law_https,
+    )
     // Idle TLS connection (sends nothing).
     let Some((take idle_r0, take idle_w0)) = edge_law_dial_tls(n, addr, roots) else {
         return Error(2u64)
@@ -706,11 +990,15 @@ fn edge_stop_drain_https_and_http(r: Random, tasks: Tasks) -> Result[(), u64] wa
         return Error(5u64)
     }
     let (release_tx, release_rx): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let inflight = task.spawn(tasks, bytes 16384u64, (take arrival, take release_rx, clock), fn(
-        take job: (EdgeArrival, Receiver[()], Clock)) waits {
-        let (take a, take release_gate, c) = take job
-        edge_law_answer_one(take a, Some(take release_gate), c)
-    })
+    let inflight = task.spawn(
+        tasks,
+        bytes 16384u64,
+        (take arrival, take release_rx, clock),
+        fn(take job: (EdgeArrival, Receiver[()], Clock)) waits {
+            let (take a, take release_gate, c) = take job
+            edge_law_answer_one(take a, Some(take release_gate), c)
+        },
+    )
     // A live h2 connection handed off before Stop: the same Stop(D) reaches it as D on its
     // h2 stop, which serve_h2_front_connection turns into the two-phase GOAWAY.
     let Some((take h2_r0, take h2_w0)) = edge_law_dial_alpn(n, addr, roots, "h2") else {
@@ -757,9 +1045,10 @@ fn edge_stop_drain_https_and_http(r: Random, tasks: Tasks) -> Result[(), u64] wa
     result.unwrap(channel.send(release_tx, ()))
     let live_reply = edge_law_read_all(mut live_r, 1024u64, Never)
     let _ = task.join(take inflight)
-    if !edge_law_has(live_reply, b"200 OK") || !edge_law_has(live_reply,
-        b"Connection: close\r\n") || !edge_law_has(live_reply, b"\r\n\r\nok") || host.mono_ns(
-        clock) >= deadline {
+    if !edge_law_has(live_reply, b"200 OK")
+        || !edge_law_has(live_reply, b"Connection: close\r\n")
+        || !edge_law_has(live_reply, b"\r\n\r\nok")
+        || host.mono_ns(clock) >= deadline {
         return Error(8u64)
     }
     // Phase 2 at D closes the stalled connection and stops the acceptor.
@@ -773,12 +1062,24 @@ fn edge_stop_drain_https_and_http(r: Random, tasks: Tasks) -> Result[(), u64] wa
     let Some(http_budget) = edge_http_task_bytes(limits) else {
         return Error(10u64)
     }
-    let (take p80_listener, p80_addr) = result.unwrap(
-        host.listen(n, std.net.localhost(80u16), 16u16))
+    let (
+        take p80_listener,
+        p80_addr,
+    ) = result.unwrap(host.listen(n, std.net.localhost(80u16), 16u16))
     let (p80_stop_tx, p80_stop_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
-    let p80_server = task.spawn(tasks, bytes http_budget, EdgeLawHttpJob(
-        listener: take p80_listener, directory: share_directory(directory), limits,
-        stop: Some(take p80_stop_rx), clock, tasks), run_edge_law_http)
+    let p80_server = task.spawn(
+        tasks,
+        bytes http_budget,
+        EdgeLawHttpJob(
+            listener: take p80_listener,
+            directory: share_directory(directory),
+            limits,
+            stop: Some(take p80_stop_rx),
+            clock,
+            tasks,
+        ),
+        run_edge_law_http,
+    )
     // Idle port-80 connection (0 bytes).
     let p80_idle = result.unwrap(host.connect(n, p80_addr, Never))
     let (take p80_idle_r0, take _p80_idle_w0) = net.split(take p80_idle)
@@ -825,8 +1126,9 @@ fn edge_stop_drain_https_and_http(r: Random, tasks: Tasks) -> Result[(), u64] wa
         return Error(16u64)
     }
     let p80_live_reply = edge_law_read_all(mut p80_live_r, 1024u64, Never)
-    if !edge_law_has(p80_live_reply, b"308 Permanent Redirect") || !edge_law_has(p80_live_reply,
-        b"Connection: close\r\n") || host.mono_ns(clock) >= p80_deadline {
+    if !edge_law_has(p80_live_reply, b"308 Permanent Redirect")
+        || !edge_law_has(p80_live_reply, b"Connection: close\r\n")
+        || host.mono_ns(clock) >= p80_deadline {
         return Error(17u64)
     }
     // Phase 2 at D closes the stalled port-80 request and stops the acceptor.
@@ -854,26 +1156,53 @@ fn front_h2_ingress_edge_default_route(c: Clock, n: Net, tasks: Tasks) -> Result
     let mut h2 = result.unwrap(start_ingress_h2(directory, tasks, c, 16u64, funding, to))
     let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 8u16))
     let mut lis = take listener
-    let client_task = task.spawn(tasks, bytes 262144u64, (n, addr), fn(take job: (Net, Addr)) ->
-        Result[Socket, NetError] waits {
-        let (net_cap, target) = take job
-        host.connect(net_cap, target, Never)
-    })
+    let client_task = task.spawn(
+        tasks,
+        bytes 262144u64,
+        (n, addr),
+        fn(take job: (Net, Addr)) -> Result[Socket, NetError] waits {
+            let (net_cap, target) = take job
+            host.connect(net_cap, target, Never)
+        },
+    )
     let (take server_stream, peer) = result.unwrap(host.accept(mut lis, Never))
     let take client_stream = result.unwrap(result.unwrap(task.join(take client_task)))
     let (take srv_r, take srv_w) = net.split(take server_stream)
     let (take cli_r, take cli_w) = net.split(take client_stream)
-    let routes = option.unwrap(compile_edge_routes([EdgeFeedRow(group: "default", incarnation: 1u64,
-        names: [EdgeFeedName(name: "*.test", challenge: Dns01)],
-        forward: EdgeFeedHttp("default", edge_default_routes()))]))
-    let binding = EdgeBinding(routes: arc.new(take routes), sni: Some(string.from("web.test")),
-        owner: clone(b"default"), attached: false)
+    let routes = option
+        .unwrap(compile_edge_routes([
+        EdgeFeedRow(
+            group: "default",
+            incarnation: 1u64,
+            names: [EdgeFeedName(name: "*.test", challenge: Dns01)],
+            forward: EdgeFeedHttp("default", edge_default_routes()),
+        ),
+    ]))
+    let binding = EdgeBinding(
+        routes: arc.new(take routes),
+        sni: Some(string.from("web.test")),
+        owner: clone(b"default"),
+        attached: false,
+    )
     let (closed_tx, _closed_rx): (Sender[u64], Receiver[u64]) = channel.new(4u64)
     let (wake_tx, _wake_rx): (Sender[EdgeEvent], Receiver[EdgeEvent]) = channel.new(4u64)
-    let lease = result.unwrap(EdgeLease(id: 1u64, binding: take binding, closed: take closed_tx,
-        wake: HttpsWake(take wake_tx)))
-    if !hand_front_h2_client(h2.control, take srv_r, take srv_w, peer, host.mono_ns(c), None, None,
-        Some(take lease)) {
+    let lease = result
+        .unwrap(EdgeLease(
+        id: 1u64,
+        binding: take binding,
+        closed: take closed_tx,
+        wake: HttpsWake(take wake_tx),
+    ))
+    if !hand_front_h2_client(
+        h2.control,
+        take srv_r,
+        take srv_w,
+        peer,
+        host.mono_ns(c),
+        None,
+        None,
+        Some(take lease),
+    ) {
         return Error("hand_front_h2_client refused")
     }
     let mut cli_w_mut = take cli_w
@@ -919,22 +1248,44 @@ fn front_h2_ingress_edge_default_route(c: Clock, n: Net, tasks: Tasks) -> Result
 }
 
 @test
-fn edge_tls_handoff_waits_for_room(watchdog: Clock, r: Random, tasks: Tasks) -> Result[(),
-    String] waits {
+fn edge_tls_handoff_waits_for_room(
+    watchdog: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), String] waits {
     let (clock, take clock_hand) = provide.clock(1000000u64, 1700000000000u64)
     let mut time = take clock_hand
-    let hold_clock = task.spawn(tasks, bytes 1024u64, clock, fn(take c: Clock) waits {
-        host.sleep_until(c, 1000000000u64)
-    })
+    let hold_clock = task.spawn(
+        tasks,
+        bytes 1024u64,
+        clock,
+        fn(take c: Clock) waits {
+            host.sleep_until(c, 1000000000u64)
+        },
+    )
     let (n, take sim_driver) = edge_law_sim_net(tasks, clock, 4096u64, 8388608u64)
     let (take e, roots) = edge_law_setup(r)
     let (take directory, take dir_task) = result.unwrap(front_directory(tasks, None))
     let limits = EdgeLimits(connections_max: 4u64, handshakes_max: 2u64)
     let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(443u16), 4u16))
     let (handoff, arrivals): (Sender[EdgeArrival], Receiver[EdgeArrival]) = channel.new(1u64)
-    let server = task.spawn(tasks, bytes option.unwrap(edge_https_task_bytes(limits)),
-        EdgeLawHttpsJob(listener: take listener, edge: take e, directory: take directory,
-        handoff: take handoff, limits, stop: None, n, r, clock, tasks), run_edge_law_https)
+    let server = task.spawn(
+        tasks,
+        bytes option.unwrap(edge_https_task_bytes(limits)),
+        EdgeLawHttpsJob(
+            listener: take listener,
+            edge: take e,
+            directory: take directory,
+            handoff: take handoff,
+            limits,
+            stop: None,
+            n,
+            r,
+            clock,
+            tasks,
+        ),
+        run_edge_law_https,
+    )
     let Some((take first_read, take first_write)) = edge_law_dial_tls(n, addr, roots) else {
         return Error("the first TLS connection did not open")
     }
@@ -975,8 +1326,11 @@ fn edge_tls_handoff_waits_for_room(watchdog: Clock, r: Random, tasks: Tasks) -> 
 }
 
 @test
-fn edge_tls_full_returns_empty_503(watchdog: Clock, r: Random, tasks: Tasks) -> Result[(),
-    String] waits {
+fn edge_tls_full_returns_empty_503(
+    watchdog: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), String] waits {
     let (clock, _clock_hand) = provide.clock(1000000u64, 1700000000000u64)
     let (n, take sim_driver) = edge_law_sim_net(tasks, clock, 4096u64, 8388608u64)
     let (take e, roots) = edge_law_setup(r)
@@ -989,33 +1343,70 @@ fn edge_tls_full_returns_empty_503(watchdog: Clock, r: Random, tasks: Tasks) -> 
     list.push(mut table, ("GET", "/first"))
     list.push(mut table, ("GET", "/second"))
     list.push(mut table, ("GET", "/third"))
-    let _ = write_front_frame(mut place_out, option.unwrap(encode_front_output(Routes(take table))),
-        16384u64)
+    let _ = write_front_frame(
+        mut place_out,
+        option.unwrap(encode_front_output(Routes(take table))),
+        16384u64,
+    )
     let (take control, take commands) = front_group_control(8u64)
-    let group = task.spawn(tasks, bytes 4194304u64, (take front, take commands, tasks, clock), fn(
-        take job) -> Result[(), NetError] waits {
-        let (take link, take inbox, t, c) = take job
-        let mut cfg = std.http.defaults()
-        cfg.sockets_max = 1u64
-        cfg.refuse_max = 1u64
-        run_front_group(RoutedOnly, take link, t, c, take cfg, GroupLimits(generation: 1u64,
-            frame: 16384u64, reader_bytes: 131072u64, writer_bytes: 65536u64, scratch: 16384u64),
-            Some(take inbox), None)
-    })
+    let group = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        (take front, take commands, tasks, clock),
+        fn(take job) -> Result[(), NetError] waits {
+            let (take link, take inbox, t, c) = take job
+            let mut cfg = std.http.defaults()
+            cfg.sockets_max = 1u64
+            cfg.refuse_max = 1u64
+            run_front_group(
+                RoutedOnly,
+                take link,
+                t,
+                c,
+                take cfg,
+                GroupLimits(
+                    generation: 1u64,
+                    frame: 16384u64,
+                    reader_bytes: 131072u64,
+                    writer_bytes: 65536u64,
+                    scratch: 16384u64,
+                ),
+                Some(take inbox),
+                None,
+            )
+        },
+    )
     let (handoff, arrivals): (Sender[EdgeArrival], Receiver[EdgeArrival]) = channel.new(4u64)
-    let handoff_task = task.spawn(tasks, bytes 65536u64, (take arrivals, take control), fn(
-        take job: (Receiver[EdgeArrival], FrontControl)) waits {
-        let (take incoming, take target) = take job
-        while let Ok(take arrival) = channel.receive(incoming) {
-            let _ = hand_front_edge_client(target, take arrival)
-        }
-    })
+    let handoff_task = task.spawn(
+        tasks,
+        bytes 65536u64,
+        (take arrivals, take control),
+        fn(take job: (Receiver[EdgeArrival], FrontControl)) waits {
+            let (take incoming, take target) = take job
+            while let Ok(take arrival) = channel.receive(incoming) {
+                let _ = hand_front_edge_client(target, take arrival)
+            }
+        },
+    )
     let limits = EdgeLimits(connections_max: 4u64, handshakes_max: 4u64)
     let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(443u16), 4u16))
-    let server = task.spawn(tasks, bytes option.unwrap(edge_https_task_bytes(limits)),
-        EdgeLawHttpsJob(listener: take listener, edge: take e, directory: share_directory(
-        directory), handoff: take handoff, limits, stop: None, n, r, clock, tasks),
-        run_edge_law_https)
+    let server = task.spawn(
+        tasks,
+        bytes option.unwrap(edge_https_task_bytes(limits)),
+        EdgeLawHttpsJob(
+            listener: take listener,
+            edge: take e,
+            directory: share_directory(directory),
+            handoff: take handoff,
+            limits,
+            stop: None,
+            n,
+            r,
+            clock,
+            tasks,
+        ),
+        run_edge_law_https,
+    )
     let until = At(watchdog, std.clock.deadline_after_ms(host.mono_ns(watchdog), 5000u64))
     let Some((take held_read, take held_write)) = edge_law_dial_tls(n, addr, roots) else {
         return Error("first TLS client did not connect")
@@ -1025,8 +1416,9 @@ fn edge_tls_full_returns_empty_503(watchdog: Clock, r: Random, tasks: Tasks) -> 
     if !edge_law_send_all(mut held_w, b"GET /first HTTP/1.1\r\nHost: web.test\r\n\r\n", until) {
         return Error("first TLS client failed to send")
     }
-    let Some(Open(session: first_session, ..)) = decode_front_input(
-        option.unwrap(next_front_frame(mut place_in, 16384u64))) else {
+    let Some(
+        Open(session: first_session, ..),
+    ) = decode_front_input(option.unwrap(next_front_frame(mut place_in, 16384u64))) else {
         return Error("first TLS request did not occupy the sole seat")
     }
     let Some((take refused_read, take refused_write)) = edge_law_dial_tls(n, addr, roots) else {
@@ -1040,8 +1432,8 @@ fn edge_tls_full_returns_empty_503(watchdog: Clock, r: Random, tasks: Tasks) -> 
     let expected_503 =
         b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
     let mut got_503: Bytes = list.with_capacity(list.len(expected_503))
-    if !read_exact(mut refused_r, mut got_503, list.len(expected_503), until) || got_503 !=
-        expected_503 {
+    if !read_exact(mut refused_r, mut got_503, list.len(expected_503), until)
+        || got_503 != expected_503 {
         return Error("full TLS Front did not return exact empty 503")
     }
     let mut trailing: Bytes = list.with_capacity(8u64)
@@ -1052,11 +1444,17 @@ fn edge_tls_full_returns_empty_503(watchdog: Clock, r: Random, tasks: Tasks) -> 
     let ok_reply = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
     let mut spans: List[(u64, u64)] = list.with_capacity(1u64)
     list.push(mut spans, (first_session, list.len(ok_reply)))
-    let _ = write_front_frame(mut place_out,
-        option.unwrap(encode_front_output(Frames(take spans, clone(ok_reply)))), 16384u64)
+    let _ = write_front_frame(
+        mut place_out,
+        option.unwrap(encode_front_output(Frames(take spans, clone(ok_reply)))),
+        16384u64,
+    )
     let _ = next_front_frame(mut place_in, 16384u64)
-    let _ = write_front_frame(mut place_out,
-        option.unwrap(encode_front_output(Close(first_session, 0u16))), 16384u64)
+    let _ = write_front_frame(
+        mut place_out,
+        option.unwrap(encode_front_output(Close(first_session, 0u16))),
+        16384u64,
+    )
     let mut held_ans: Bytes = list.with_capacity(list.len(ok_reply))
     if !read_exact(mut held_r, mut held_ans, list.len(ok_reply), until) || held_ans != ok_reply {
         return Error("first TLS client did not receive its 200 OK")
@@ -1074,8 +1472,9 @@ fn edge_tls_full_returns_empty_503(watchdog: Clock, r: Random, tasks: Tasks) -> 
     if !edge_law_send_all(mut third_w, b"GET /third HTTP/1.1\r\nHost: web.test\r\n\r\n", until) {
         return Error("third TLS client failed to send")
     }
-    let Some(Open(session: next_session, uri: target, ..)) = decode_front_input(
-        option.unwrap(next_front_frame(mut place_in, 16384u64))) else {
+    let Some(
+        Open(session: next_session, uri: target, ..),
+    ) = decode_front_input(option.unwrap(next_front_frame(mut place_in, 16384u64))) else {
         return Error("released TLS seat did not admit third request")
     }
     if next_session != first_session + 1u64 || target != b"/third" {
@@ -1083,8 +1482,11 @@ fn edge_tls_full_returns_empty_503(watchdog: Clock, r: Random, tasks: Tasks) -> 
     }
     let mut spans3: List[(u64, u64)] = list.with_capacity(1u64)
     list.push(mut spans3, (next_session, list.len(ok_reply)))
-    let _ = write_front_frame(mut place_out,
-        option.unwrap(encode_front_output(Frames(take spans3, clone(ok_reply)))), 16384u64)
+    let _ = write_front_frame(
+        mut place_out,
+        option.unwrap(encode_front_output(Frames(take spans3, clone(ok_reply)))),
+        16384u64,
+    )
     let _ = next_front_frame(mut place_in, 16384u64)
     let mut third_ans: Bytes = list.with_capacity(list.len(ok_reply))
     if !read_exact(mut third_r, mut third_ans, list.len(ok_reply), until) || third_ans != ok_reply {
@@ -1122,27 +1524,59 @@ type SupervisedEdgeLawJob: send {
 }
 
 fn run_supervised_edge_law(take job: SupervisedEdgeLawJob) -> Result[(), StartError] waits {
-    let SupervisedEdgeLawJob(session: take session, directory: take directory, to: take to,
-        from: take from, https_listener: take https_listener, http_listener: take http_listener,
-        quic_socket: take quic_socket, certs: take certs, limits, planned, tasks, clock, n, r) =
-        take job
-    supervise_ingress_loop(take session, take directory, take to, take from, take https_listener,
-        take http_listener, take quic_socket, tasks, clock, n, r, take certs, true, false, limits,
-        planned, None)
+    let SupervisedEdgeLawJob(
+        session: take session,
+        directory: take directory,
+        to: take to,
+        from: take from,
+        https_listener: take https_listener,
+        http_listener: take http_listener,
+        quic_socket: take quic_socket,
+        certs: take certs,
+        limits,
+        planned,
+        tasks,
+        clock,
+        n,
+        r,
+    ) = take job
+    supervise_ingress_loop(
+        take session,
+        take directory,
+        take to,
+        take from,
+        take https_listener,
+        take http_listener,
+        take quic_socket,
+        tasks,
+        clock,
+        n,
+        r,
+        take certs,
+        true,
+        false,
+        limits,
+        planned,
+        None,
+    )
 }
 
 // P0-1: Port-80 ACME HTTP-01 and 308 redirects must serve immediately on supervised ingress
 // startup without blocking behind `rows_ready` from the certificate rows feed.
 @test
-fn edge_supervised_http01_responds_before_rows_ready(r: Random, tasks: Tasks) -> Result[(),
-    String] waits {
+fn edge_supervised_http01_responds_before_rows_ready(
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), String] waits {
     let (clock, take clock_hand0) = provide.clock(1000000u64, 1700000000000u64)
     let mut clock_hand = take clock_hand0
     let (n, take sim_driver) = edge_law_sim_net(tasks, clock, 4096u64, 8388608u64)
     let (take directory, take dir_task) = result.unwrap(front_directory(tasks, None))
     register_challenge(directory, clone(b"cold_tok_1"), clone(b"cold_tok_1.thumb"))
-    let (take ctrl_listener, ctrl_addr) = result.unwrap(
-        host.listen(n, std.net.localhost(9001u16), 4u16))
+    let (
+        take ctrl_listener,
+        ctrl_addr,
+    ) = result.unwrap(host.listen(n, std.net.localhost(9001u16), 4u16))
     let mut ctrl_l = take ctrl_listener
     let ctrl_client = result.unwrap(host.connect(n, ctrl_addr, Never))
     let (take ctrl_server, _) = result.unwrap(host.accept(mut ctrl_l, Never))
@@ -1155,16 +1589,40 @@ fn edge_supervised_http01_responds_before_rows_ready(r: Random, tasks: Tasks) ->
     let (to, from): (Sender[IngressEvent], Receiver[IngressEvent]) = channel.new(64u64)
     let rows_ready_tx = channel.sender(to)
     let limits = EdgeLimits(connections_max: 8u64, handshakes_max: 4u64)
-    let supervisor = task.spawn(tasks, bytes 33554432u64, SupervisedEdgeLawJob(
-        session: take ctrl_server, directory: share_directory(directory), to: take to,
-        from: take from, https_listener: Some(take https_l), http_listener: Some(take http_l),
-        quic_socket: None, certs: take certs, limits, planned: None, tasks, clock, n, r),
-        run_supervised_edge_law)
+    let supervisor = task.spawn(
+        tasks,
+        bytes 33554432u64,
+        SupervisedEdgeLawJob(
+            session: take ctrl_server,
+            directory: share_directory(directory),
+            to: take to,
+            from: take from,
+            https_listener: Some(take https_l),
+            http_listener: Some(take http_l),
+            quic_socket: None,
+            certs: take certs,
+            limits,
+            planned: None,
+            tasks,
+            clock,
+            n,
+            r,
+        ),
+        run_supervised_edge_law,
+    )
     // Deliver a routes table while `rows_ready` stays false (no `certs@1` Place registered).
-    let table = EdgeRoutesTable(catalog: store.StoreId(hi: 1u64, lo: 1u64), position: 1u64, rows: [
-        EdgeFeedRow(group: "web", incarnation: 1u64,
-        names: [EdgeFeedName(name: "web.test", challenge: Http01)],
-        forward: EdgeFeedHttp("web", edge_default_routes()))])
+    let table = EdgeRoutesTable(
+        catalog: store.StoreId(hi: 1u64, lo: 1u64),
+        position: 1u64,
+        rows: [
+            EdgeFeedRow(
+                group: "web",
+                incarnation: 1u64,
+                names: [EdgeFeedName(name: "web.test", challenge: Http01)],
+                forward: EdgeFeedHttp("web", edge_default_routes()),
+            ),
+        ],
+    )
     let encoded_table = option.unwrap(encode_edge_routes(table))
     let mut routes_order: Bytes = list.with_capacity(9u64 + list.len(encoded_table))
     std.codec.put_u8(mut routes_order, INGRESS_ROUTES)
@@ -1179,21 +1637,28 @@ fn edge_supervised_http01_responds_before_rows_ready(r: Random, tasks: Tasks) ->
     let (take acme_r0, take acme_w0) = net.split(take acme_sock)
     let mut acme_r = take acme_r0
     let mut acme_w = take acme_w0
-    if !edge_law_send_all(mut acme_w,
-        b"GET /.well-known/acme-challenge/cold_tok_1 HTTP/1.1\r\nHost: web.test\r\n\r\n", Never) {
+    if !edge_law_send_all(
+        mut acme_w,
+        b"GET /.well-known/acme-challenge/cold_tok_1 HTTP/1.1\r\nHost: web.test\r\n\r\n",
+        Never,
+    ) {
         return Error("failed to send port-80 HTTP-01 request")
     }
-    let reply_task = task.spawn(tasks, bytes 16384u64, (take acme_r, clock), fn(take job: (ReadHalf,
-        Clock)) -> Bytes waits {
-        let (take reader0, clk) = take job
-        let mut reader = take reader0
-        edge_law_read_all(mut reader, 1024u64, At(clk, host.mono_ns(clk) + 1000000000u64))
-    })
+    let reply_task = task.spawn(
+        tasks,
+        bytes 16384u64,
+        (take acme_r, clock),
+        fn(take job: (ReadHalf, Clock)) -> Bytes waits {
+            let (take reader0, clk) = take job
+            let mut reader = take reader0
+            edge_law_read_all(mut reader, 1024u64, At(clk, host.mono_ns(clk) + 1000000000u64))
+        },
+    )
     let _ = core.clock.idle(mut clock_hand)
     core.clock.advance_to(mut clock_hand, host.mono_ns(clock) + 1000000000u64)
     let acme_reply = result.unwrap(task.join(take reply_task))
-    if !edge_law_has(acme_reply, b"HTTP/1.1 200 OK\r\n") || !edge_law_has(acme_reply,
-        b"\r\n\r\ncold_tok_1.thumb") {
+    if !edge_law_has(acme_reply, b"HTTP/1.1 200 OK\r\n")
+        || !edge_law_has(acme_reply, b"\r\n\r\ncold_tok_1.thumb") {
         let _ = take ctrl_w
         let _ = task.cancel_join(take supervisor)
         let _ = task.cancel_join(take dir_task)
@@ -1208,10 +1673,13 @@ fn edge_supervised_http01_responds_before_rows_ready(r: Random, tasks: Tasks) ->
     if !edge_law_send_all(mut rw, b"GET /start HTTP/1.1\r\nHost: web.test:80\r\n\r\n", Never) {
         return Error("failed to send port-80 redirect request")
     }
-    let redir_reply = edge_law_read_all(mut rr, 1024u64, At(clock, host.mono_ns(clock) +
-        1000000000u64))
-    if !edge_law_has(redir_reply, b"308 Permanent Redirect") || !edge_law_has(redir_reply,
-        b"Location: https://web.test/start\r\n") {
+    let redir_reply = edge_law_read_all(
+        mut rr,
+        1024u64,
+        At(clock, host.mono_ns(clock) + 1000000000u64),
+    )
+    if !edge_law_has(redir_reply, b"308 Permanent Redirect")
+        || !edge_law_has(redir_reply, b"Location: https://web.test/start\r\n") {
         let _ = take ctrl_w
         let _ = task.cancel_join(take supervisor)
         let _ = task.cancel_join(take dir_task)
@@ -1243,10 +1711,13 @@ fn edge_supervised_http01_responds_before_rows_ready(r: Random, tasks: Tasks) ->
 // HTTP/3 task allowance inside platform_main's 1 GiB root budget so `IngressRowsReady`
 // never crashes `supervise_ingress_loop` with `Error(Full(_))`.
 @test
-fn edge_supervised_h3_budget_fits_platform_root_and_survives_rows_ready(r: Random, tasks: Tasks) ->
-    Result[(), String] waits {
-    let Some((h3_limits, h3_bytes)) = ingress_h3_limits(INGRESS_H3_BUDGET_CAP,
-        edge_limits().connections_max) else {
+fn edge_supervised_h3_budget_fits_platform_root_and_survives_rows_ready(
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), String] waits {
+    let Some(
+        (h3_limits, h3_bytes),
+    ) = ingress_h3_limits(INGRESS_H3_BUDGET_CAP, edge_limits().connections_max) else {
         return Error("ingress_h3_limits returned None for INGRESS_H3_BUDGET_CAP")
     }
     if h3_bytes > INGRESS_H3_BUDGET_CAP || h3_limits.connections_max == 0u32 {
@@ -1265,8 +1736,10 @@ fn edge_supervised_h3_budget_fits_platform_root_and_survives_rows_ready(r: Rando
 }
 
 @test
-fn sizing_ingress_uses_planned_listener_grants(r: Random, tasks: Tasks) -> Result[(),
-    String] waits {
+fn sizing_ingress_uses_planned_listener_grants(
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), String] waits {
     let root = 1073741824u64
     if runtime.root_limit() != root {
         return Error("the ingress executable must run at the reviewed root limit")
@@ -1299,15 +1772,21 @@ fn sizing_ingress_uses_planned_listener_grants(r: Random, tasks: Tasks) -> Resul
     edge_law_supervised_rows_ready(r, tasks, grant, Some(selected))
 }
 
-fn edge_law_supervised_rows_ready(r: Random, tasks: Tasks, grant: u64, planned: Option[
-    EffectiveIngressSizes]) -> Result[(), String] waits {
+fn edge_law_supervised_rows_ready(
+    r: Random,
+    tasks: Tasks,
+    grant: u64,
+    planned: Option[EffectiveIngressSizes],
+) -> Result[(), String] waits {
     let (clock, take clock_hand0) = provide.clock(1000000u64, 1700000000000u64)
     let mut clock_hand = take clock_hand0
     let (n, take sim_driver) = edge_law_sim_net(tasks, clock, 4096u64, 8388608u64)
     let h3_env = h3_sim_env(tasks, 9232u64, 0u64)
     let (take directory, take dir_task) = result.unwrap(front_directory(tasks, None))
-    let (take ctrl_listener, ctrl_addr) = result.unwrap(
-        host.listen(n, std.net.localhost(9002u16), 4u16))
+    let (
+        take ctrl_listener,
+        ctrl_addr,
+    ) = result.unwrap(host.listen(n, std.net.localhost(9002u16), 4u16))
     let mut ctrl_l = take ctrl_listener
     let ctrl_client = result.unwrap(host.connect(n, ctrl_addr, Never))
     let (take ctrl_server, _) = result.unwrap(host.accept(mut ctrl_l, Never))
@@ -1315,8 +1794,10 @@ fn edge_law_supervised_rows_ready(r: Random, tasks: Tasks, grant: u64, planned: 
     let mut ctrl_w = take ctrl_w0
     let (take https_l, https_addr) = result.unwrap(host.listen(n, std.net.localhost(443u16), 8u16))
     let (take http_l, _) = result.unwrap(host.listen(n, std.net.localhost(80u16), 8u16))
-    let (take quic_udp, _) = result.unwrap(
-        host.udp_bind(h3_env.udp_net, std.net.localhost(443u16), h3_law_udp_opts()))
+    let (
+        take quic_udp,
+        _,
+    ) = result.unwrap(host.udp_bind(h3_env.udp_net, std.net.localhost(443u16), h3_law_udp_opts()))
     let (take e, roots) = edge_law_setup(r)
     let certs = edge_certificates(e)
     let (to, from): (Sender[IngressEvent], Receiver[IngressEvent]) = channel.new(64u64)
@@ -1325,15 +1806,39 @@ fn edge_law_supervised_rows_ready(r: Random, tasks: Tasks, grant: u64, planned: 
         Some(selected) => selected.limits,
         None => EdgeLimits(connections_max: 4u64, handshakes_max: 2u64),
     }
-    let supervisor = task.spawn(tasks, bytes grant, SupervisedEdgeLawJob(session: take ctrl_server,
-        directory: share_directory(directory), to: take to, from: take from,
-        https_listener: Some(take https_l), http_listener: Some(take http_l),
-        quic_socket: Some(take quic_udp), certs: take certs, limits, planned, tasks, clock, n, r),
-        run_supervised_edge_law)
-    let table = EdgeRoutesTable(catalog: store.StoreId(hi: 1u64, lo: 1u64), position: 1u64, rows: [
-        EdgeFeedRow(group: "web", incarnation: 1u64,
-        names: [EdgeFeedName(name: "web.test", challenge: TlsAlpn01)],
-        forward: EdgeFeedHttp("web", edge_default_routes()))])
+    let supervisor = task.spawn(
+        tasks,
+        bytes grant,
+        SupervisedEdgeLawJob(
+            session: take ctrl_server,
+            directory: share_directory(directory),
+            to: take to,
+            from: take from,
+            https_listener: Some(take https_l),
+            http_listener: Some(take http_l),
+            quic_socket: Some(take quic_udp),
+            certs: take certs,
+            limits,
+            planned,
+            tasks,
+            clock,
+            n,
+            r,
+        ),
+        run_supervised_edge_law,
+    )
+    let table = EdgeRoutesTable(
+        catalog: store.StoreId(hi: 1u64, lo: 1u64),
+        position: 1u64,
+        rows: [
+            EdgeFeedRow(
+                group: "web",
+                incarnation: 1u64,
+                names: [EdgeFeedName(name: "web.test", challenge: TlsAlpn01)],
+                forward: EdgeFeedHttp("web", edge_default_routes()),
+            ),
+        ],
+    )
     let encoded_table = option.unwrap(encode_edge_routes(table))
     let mut routes_order: Bytes = list.with_capacity(9u64 + list.len(encoded_table))
     std.codec.put_u8(mut routes_order, INGRESS_ROUTES)
@@ -1362,8 +1867,9 @@ fn edge_law_supervised_rows_ready(r: Random, tasks: Tasks, grant: u64, planned: 
     h3_sim_env_stop(take h3_env)
     match take outcome {
         Ok(Ok(())) => Ok(()),
-        Ok(Error(Full(_))) => Error(
-            "supervise_ingress_loop exited with Full(capacity) when spawning H3"),
+        Ok(
+            Error(Full(_)),
+        ) => Error("supervise_ingress_loop exited with Full(capacity) when spawning H3"),
         _ => Error("supervise_ingress_loop did not drain cleanly"),
     }
 }
@@ -1371,8 +1877,10 @@ fn edge_law_supervised_rows_ready(r: Random, tasks: Tasks, grant: u64, planned: 
 // P0-2: TLS-ALPN-01 must accept `"acme-tls/1"` anywhere in the client's ALPN offer list
 // (RFC 8737 §3), even when offered alongside `"h2"` or `"http/1.1"`.
 @test
-fn edge_tls_alpn01_accepts_acme_among_multiple_offers(r: Random, tasks: Tasks) -> Result[(),
-    String] waits {
+fn edge_tls_alpn01_accepts_acme_among_multiple_offers(
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), String] waits {
     let (clock, _clock_hand) = provide.clock(1000000u64, 1700000000000u64)
     let (n, take sim_driver) = edge_law_sim_net(tasks, clock, 4096u64, 8388608u64)
     let (take e, roots) = edge_law_setup(r)
@@ -1383,15 +1891,36 @@ fn edge_tls_alpn01_accepts_acme_among_multiple_offers(r: Random, tasks: Tasks) -
     let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(443u16), 16u16))
     let (handoff, arrivals): (Sender[EdgeArrival], Receiver[EdgeArrival]) = channel.new(8u64)
     let limits = EdgeLimits(connections_max: 16u64, handshakes_max: 8u64)
-    let server = task.spawn(tasks, bytes option.unwrap(edge_https_task_bytes(limits)),
-        EdgeLawHttpsJob(listener: take listener, edge: share_edge(e),
-        directory: share_directory(directory), handoff: take handoff, limits, stop: None, n, r,
-        clock, tasks), run_edge_law_https)
+    let server = task.spawn(
+        tasks,
+        bytes option.unwrap(edge_https_task_bytes(limits)),
+        EdgeLawHttpsJob(
+            listener: take listener,
+            edge: share_edge(e),
+            directory: share_directory(directory),
+            handoff: take handoff,
+            limits,
+            stop: None,
+            n,
+            r,
+            clock,
+            tasks,
+        ),
+        run_edge_law_https,
+    )
     // 1. Unrouted name offering ["h2", "acme-tls/1"] selects index 1 ("acme-tls/1") and closes.
     let sock1 = result.unwrap(host.connect(n, addr, Never))
     let alpn1: List[String] = [string.from("h2"), string.from("acme-tls/1")]
-    let Ok((take r1_0, take _w1, hs1)) = tls.connect(n, take sock1, string.from("acme.test"),
-        Roots(clone(roots)), alpn1, Never) else {
+    let Ok(
+        (take r1_0, take _w1, hs1),
+    ) = tls.connect(
+        n,
+        take sock1,
+        string.from("acme.test"),
+        Roots(clone(roots)),
+        alpn1,
+        Never,
+    ) else {
         return Error("acme.test with [h2, acme-tls/1] was rejected")
     }
     if hs1.protocol != Some(1u64) {
@@ -1404,13 +1933,22 @@ fn edge_tls_alpn01_accepts_acme_among_multiple_offers(r: Random, tasks: Tasks) -
     // 2. Routed name offering ["h2", "acme-tls/1"] still answers TLS-ALPN-01, never normal h2.
     let sock2 = result.unwrap(host.connect(n, addr, Never))
     let alpn2: List[String] = [string.from("h2"), string.from("acme-tls/1")]
-    let Ok((take r2_0, take _w2, hs2)) = tls.connect(n, take sock2, string.from("web.test"),
-        Roots(clone(roots)), alpn2, Never) else {
+    let Ok(
+        (take r2_0, take _w2, hs2),
+    ) = tls.connect(
+        n,
+        take sock2,
+        string.from("web.test"),
+        Roots(clone(roots)),
+        alpn2,
+        Never,
+    ) else {
         return Error("web.test with [h2, acme-tls/1] was rejected")
     }
     if hs2.protocol != Some(1u64) {
         return Error(
-            "web.test with [h2, acme-tls/1] fell through to normal h2 instead of acme-tls/1")
+            "web.test with [h2, acme-tls/1] fell through to normal h2 instead of acme-tls/1",
+        )
     }
     let mut r2 = take r2_0
     if list.len(edge_law_read_all(mut r2, 64u64, Never)) != 0u64 {
@@ -1422,8 +1960,16 @@ fn edge_tls_alpn01_accepts_acme_among_multiple_offers(r: Random, tasks: Tasks) -
     // 3. ["acme-tls/1", "http/1.1"] selects index 0 ("acme-tls/1").
     let sock3 = result.unwrap(host.connect(n, addr, Never))
     let alpn3: List[String] = [string.from("acme-tls/1"), string.from("http/1.1")]
-    let Ok((take _r3, take _w3, hs3)) = tls.connect(n, take sock3, string.from("web.test"),
-        Roots(clone(roots)), alpn3, Never) else {
+    let Ok(
+        (take _r3, take _w3, hs3),
+    ) = tls.connect(
+        n,
+        take sock3,
+        string.from("web.test"),
+        Roots(clone(roots)),
+        alpn3,
+        Never,
+    ) else {
         return Error("web.test with [acme-tls/1, http/1.1] was rejected")
     }
     if hs3.protocol != Some(0u64) {
@@ -1432,8 +1978,16 @@ fn edge_tls_alpn01_accepts_acme_among_multiple_offers(r: Random, tasks: Tasks) -
     // 4. Normal traffic ["h2", "http/1.1"] still selects h2 and reaches handoff.
     let sock4 = result.unwrap(host.connect(n, addr, Never))
     let alpn4: List[String] = [string.from("h2"), string.from("http/1.1")]
-    let Ok((take _r4, take w4_0, hs4)) = tls.connect(n, take sock4, string.from("web.test"),
-        Roots(clone(roots)), alpn4, Never) else {
+    let Ok(
+        (take _r4, take w4_0, hs4),
+    ) = tls.connect(
+        n,
+        take sock4,
+        string.from("web.test"),
+        Roots(clone(roots)),
+        alpn4,
+        Never,
+    ) else {
         return Error("web.test normal [h2, http/1.1] handshake failed")
     }
     if hs4.protocol != Some(0u64) {
@@ -1449,8 +2003,9 @@ fn edge_tls_alpn01_accepts_acme_among_multiple_offers(r: Random, tasks: Tasks) -
     // 5. Unknown name offering ["h2", "acme-tls/1"] with no registered challenge is declined.
     let sock5 = result.unwrap(host.connect(n, addr, Never))
     let alpn5: List[String] = [string.from("h2"), string.from("acme-tls/1")]
-    if let Ok(_) = tls.connect(n, take sock5, string.from("missing.test"), Roots(clone(roots)),
-        alpn5, Never) {
+    if let Ok(
+        _,
+    ) = tls.connect(n, take sock5, string.from("missing.test"), Roots(clone(roots)), alpn5, Never) {
         return Error("unregistered ALPN challenge was accepted")
     }
     let _ = task.cancel_join(take server)
@@ -1470,22 +2025,46 @@ fn edge_port80_redirect_strips_port_80_and_trailing_dot(tasks: Tasks) -> Result[
     register_challenge(directory, clone(b"tok_q"), clone(b"tok_q.auth"))
     let limits = EdgeLimits(connections_max: 16u64, handshakes_max: 8u64)
     let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(80u16), 16u16))
-    let server = task.spawn(tasks, bytes option.unwrap(edge_http_task_bytes(limits)),
-        EdgeLawHttpJob(listener: take listener, directory: share_directory(directory), limits,
-        stop: None, clock, tasks), run_edge_law_http)
-    let cases: List[(Bytes, Bytes)] = [
-        (clone(b"GET /path?a=1 HTTP/1.1\r\nHost: web.test:80\r\n\r\n"), clone(
-            b"Location: https://web.test/path?a=1\r\n")),
-        (clone(b"GET /dot HTTP/1.1\r\nHost: web.test.:80\r\n\r\n"), clone(
-            b"Location: https://web.test/dot\r\n")),
-        (clone(b"GET /dot2 HTTP/1.1\r\nHost: web.test.\r\n\r\n"), clone(
-            b"Location: https://web.test/dot2\r\n")),
-        (clone(b"GET /v6 HTTP/1.1\r\nHost: [::1]:80\r\n\r\n"), clone(
-            b"Location: https://[::1]/v6\r\n")),
-        (clone(b"GET /v6keep HTTP/1.1\r\nHost: [2001:db8::80]\r\n\r\n"), clone(
-            b"Location: https://[2001:db8::80]/v6keep\r\n")),
-        (clone(b"GET /alt HTTP/1.1\r\nHost: web.test:8443\r\n\r\n"), clone(
-            b"Location: https://web.test:8443/alt\r\n")),
+    let server = task.spawn(
+        tasks,
+        bytes option.unwrap(edge_http_task_bytes(limits)),
+        EdgeLawHttpJob(
+            listener: take listener,
+            directory: share_directory(directory),
+            limits,
+            stop: None,
+            clock,
+            tasks,
+        ),
+        run_edge_law_http,
+    )
+    let cases: List[
+        (Bytes, Bytes),
+    ] = [
+        (
+            clone(b"GET /path?a=1 HTTP/1.1\r\nHost: web.test:80\r\n\r\n"),
+            clone(b"Location: https://web.test/path?a=1\r\n"),
+        ),
+        (
+            clone(b"GET /dot HTTP/1.1\r\nHost: web.test.:80\r\n\r\n"),
+            clone(b"Location: https://web.test/dot\r\n"),
+        ),
+        (
+            clone(b"GET /dot2 HTTP/1.1\r\nHost: web.test.\r\n\r\n"),
+            clone(b"Location: https://web.test/dot2\r\n"),
+        ),
+        (
+            clone(b"GET /v6 HTTP/1.1\r\nHost: [::1]:80\r\n\r\n"),
+            clone(b"Location: https://[::1]/v6\r\n"),
+        ),
+        (
+            clone(b"GET /v6keep HTTP/1.1\r\nHost: [2001:db8::80]\r\n\r\n"),
+            clone(b"Location: https://[2001:db8::80]/v6keep\r\n"),
+        ),
+        (
+            clone(b"GET /alt HTTP/1.1\r\nHost: web.test:8443\r\n\r\n"),
+            clone(b"Location: https://web.test:8443/alt\r\n"),
+        ),
     ]
     for (req, want_loc) in cases {
         let sock = result.unwrap(host.connect(n, addr, Never))
@@ -1496,8 +2075,8 @@ fn edge_port80_redirect_strips_port_80_and_trailing_dot(tasks: Tasks) -> Result[
             return Error("failed to send port-80 redirect probe")
         }
         let reply = edge_law_read_all(mut r, 1024u64, Never)
-        if !edge_law_has(reply, b"HTTP/1.1 308 Permanent Redirect\r\n") || !edge_law_has(reply,
-            want_loc) {
+        if !edge_law_has(reply, b"HTTP/1.1 308 Permanent Redirect\r\n")
+            || !edge_law_has(reply, want_loc) {
             let _ = task.cancel_join(take server)
             let _ = task.cancel_join(take dir_task)
             let _ = task.cancel_join(take sim_driver)
@@ -1505,8 +2084,12 @@ fn edge_port80_redirect_strips_port_80_and_trailing_dot(tasks: Tasks) -> Result[
         }
     }
     // Degenerate dot-only Host must be refused 400.
-    let bad_reqs: List[Bytes] = [clone(b"GET / HTTP/1.1\r\nHost: .\r\n\r\n"), clone(
-        b"GET / HTTP/1.1\r\nHost: .:80\r\n\r\n")]
+    let bad_reqs: List[
+        Bytes,
+    ] = [
+        clone(b"GET / HTTP/1.1\r\nHost: .\r\n\r\n"),
+        clone(b"GET / HTTP/1.1\r\nHost: .:80\r\n\r\n"),
+    ]
     for bad_req in bad_reqs {
         let sock = result.unwrap(host.connect(n, addr, Never))
         let (take r0, take w0) = net.split(take sock)
@@ -1526,11 +2109,14 @@ fn edge_port80_redirect_strips_port_80_and_trailing_dot(tasks: Tasks) -> Result[
     let (take qr0, take qw0) = net.split(take q_sock)
     let mut qr = take qr0
     let mut qw = take qw0
-    let _ = edge_law_send_all(mut qw,
-        b"GET /.well-known/acme-challenge/tok_q?probe=1 HTTP/1.1\r\nHost: web.test\r\n\r\n", Never)
+    let _ = edge_law_send_all(
+        mut qw,
+        b"GET /.well-known/acme-challenge/tok_q?probe=1 HTTP/1.1\r\nHost: web.test\r\n\r\n",
+        Never,
+    )
     let q_reply = edge_law_read_all(mut qr, 1024u64, Never)
-    if !edge_law_has(q_reply, b"HTTP/1.1 200 OK\r\n") || !edge_law_has(q_reply,
-        b"\r\n\r\ntok_q.auth") {
+    if !edge_law_has(q_reply, b"HTTP/1.1 200 OK\r\n")
+        || !edge_law_has(q_reply, b"\r\n\r\ntok_q.auth") {
         let _ = task.cancel_join(take server)
         let _ = task.cancel_join(take dir_task)
         let _ = task.cancel_join(take sim_driver)
@@ -1546,37 +2132,63 @@ fn edge_port80_redirect_strips_port_80_and_trailing_dot(tasks: Tasks) -> Result[
 // P1-2: ACME challenge lookups must respect a bounded deadline (and non-blocking queue send)
 // so a stalled directory returns 503 and releases worker slots instead of wedging port 80 / 443.
 @test
-fn edge_acme_challenge_lookup_respects_deadline(r: Random, tasks: Tasks) -> Result[(),
-    String] waits {
+fn edge_acme_challenge_lookup_respects_deadline(
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), String] waits {
     let (clock, take clock_hand0) = provide.clock(1000000u64, 1700000000000u64)
     let mut clock_hand = take clock_hand0
-    let hold_clock = task.spawn(tasks, bytes 1024u64, clock, fn(take c: Clock) waits {
-        host.sleep_until(c, 100000000000u64)
-    })
+    let hold_clock = task.spawn(
+        tasks,
+        bytes 1024u64,
+        clock,
+        fn(take c: Clock) waits {
+            host.sleep_until(c, 100000000000u64)
+        },
+    )
     let (n, take sim_driver) = edge_law_sim_net(tasks, clock, 4096u64, 8388608u64)
     // A stalled FrontDirectory whose orders channel is never drained.
-    let (stalled_tx, _stalled_rx): (Sender[DirectoryOrder], Receiver[DirectoryOrder]) = channel.new(
-        2u64)
+    let (
+        stalled_tx,
+        _stalled_rx,
+    ): (Sender[DirectoryOrder], Receiver[DirectoryOrder]) = channel.new(2u64)
     let stalled_dir = FrontDirectory(orders: take stalled_tx)
     let limits = EdgeLimits(connections_max: 2u64, handshakes_max: 1u64)
     let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(80u16), 8u16))
-    let server = task.spawn(tasks, bytes option.unwrap(edge_http_task_bytes(limits)),
-        EdgeLawHttpJob(listener: take listener, directory: share_directory(stalled_dir), limits,
-        stop: None, clock, tasks), run_edge_law_http)
+    let server = task.spawn(
+        tasks,
+        bytes option.unwrap(edge_http_task_bytes(limits)),
+        EdgeLawHttpJob(
+            listener: take listener,
+            directory: share_directory(stalled_dir),
+            limits,
+            stop: None,
+            clock,
+            tasks,
+        ),
+        run_edge_law_http,
+    )
     // 1. Stalled directory reply times out cleanly with 503 and frees the sole worker slot.
     let s1 = result.unwrap(host.connect(n, addr, Never))
     let (take r1_0, take w1_0) = net.split(take s1)
     let mut w1 = take w1_0
-    if !edge_law_send_all(mut w1,
-        b"GET /.well-known/acme-challenge/stalled_tok HTTP/1.1\r\nHost: web.test\r\n\r\n", Never) {
+    if !edge_law_send_all(
+        mut w1,
+        b"GET /.well-known/acme-challenge/stalled_tok HTTP/1.1\r\nHost: web.test\r\n\r\n",
+        Never,
+    ) {
         return Error("failed to send stalled HTTP-01 request")
     }
-    let read1 = task.spawn(tasks, bytes 16384u64, (take r1_0, clock), fn(take job: (ReadHalf,
-        Clock)) -> Bytes waits {
-        let (take reader0, clk) = take job
-        let mut reader = take reader0
-        edge_law_read_all(mut reader, 1024u64, At(clk, host.mono_ns(clk) + 12000000000u64))
-    })
+    let read1 = task.spawn(
+        tasks,
+        bytes 16384u64,
+        (take r1_0, clock),
+        fn(take job: (ReadHalf, Clock)) -> Bytes waits {
+            let (take reader0, clk) = take job
+            let mut reader = take reader0
+            edge_law_read_all(mut reader, 1024u64, At(clk, host.mono_ns(clk) + 12000000000u64))
+        },
+    )
     let _ = core.clock.idle(mut clock_hand)
     core.clock.advance_to(mut clock_hand, host.mono_ns(clock) + EDGE_CHALLENGE_NS + 1000000u64)
     let _ = core.clock.idle(mut clock_hand)
@@ -1607,8 +2219,11 @@ fn edge_acme_challenge_lookup_respects_deadline(r: Random, tasks: Tasks) -> Resu
     let (take r3_0, take w3_0) = net.split(take s3)
     let mut r3 = take r3_0
     let mut w3 = take w3_0
-    if !edge_law_send_all(mut w3,
-        b"GET /.well-known/acme-challenge/full_q HTTP/1.1\r\nHost: web.test\r\n\r\n", Never) {
+    if !edge_law_send_all(
+        mut w3,
+        b"GET /.well-known/acme-challenge/full_q HTTP/1.1\r\nHost: web.test\r\n\r\n",
+        Never,
+    ) {
         return Error("failed to send full-queue HTTP-01 request")
     }
     let reply3 = edge_law_read_all(mut r3, 1024u64, At(clock, host.mono_ns(clock) + 1000000000u64))
@@ -1621,13 +2236,32 @@ fn edge_acme_challenge_lookup_respects_deadline(r: Random, tasks: Tasks) -> Resu
     let (take e, roots) = edge_law_setup(r)
     let (take tls_l, tls_addr) = result.unwrap(host.listen(n, std.net.localhost(443u16), 8u16))
     let (handoff, _arrivals): (Sender[EdgeArrival], Receiver[EdgeArrival]) = channel.new(4u64)
-    let tls_server = task.spawn(tasks, bytes option.unwrap(edge_https_task_bytes(limits)),
-        EdgeLawHttpsJob(listener: take tls_l, edge: share_edge(e),
-        directory: share_directory(stalled_dir), handoff: take handoff, limits, stop: None, n, r,
-        clock, tasks), run_edge_law_https)
+    let tls_server = task.spawn(
+        tasks,
+        bytes option.unwrap(edge_https_task_bytes(limits)),
+        EdgeLawHttpsJob(
+            listener: take tls_l,
+            edge: share_edge(e),
+            directory: share_directory(stalled_dir),
+            handoff: take handoff,
+            limits,
+            stop: None,
+            n,
+            r,
+            clock,
+            tasks,
+        ),
+        run_edge_law_https,
+    )
     let alpn_sock = result.unwrap(host.connect(n, tls_addr, Never))
-    let alpn_res = tls.connect(n, take alpn_sock, string.from("acme.test"), Roots(clone(roots)), [
-        string.from("acme-tls/1")], At(clock, host.mono_ns(clock) + 1000000000u64))
+    let alpn_res = tls.connect(
+        n,
+        take alpn_sock,
+        string.from("acme.test"),
+        Roots(clone(roots)),
+        [string.from("acme-tls/1")],
+        At(clock, host.mono_ns(clock) + 1000000000u64),
+    )
     if let Ok(_) = alpn_res {
         return Error("stalled TLS-ALPN-01 lookup unexpectedly succeeded")
     }
@@ -1649,8 +2283,9 @@ fn edge_acme_challenge_lookup_respects_deadline(r: Random, tasks: Tasks) -> Resu
 // ONLY that stream with HTTP_1_1_REQUIRED (0x0d) without sending GOAWAY or tearing down
 // sibling in-flight or subsequent streams on the same H2 connection.
 @test
-fn front_h2_status_101_resets_stream_only_and_keeps_siblings(tasks: Tasks) -> Result[(),
-    String] waits {
+fn front_h2_status_101_resets_stream_only_and_keeps_siblings(
+    tasks: Tasks,
+) -> Result[(), String] waits {
     let world = h2_sim_world(tasks, 301910u64, false)
     let (take host_link, take place_link) = local_front_link()
     let (take place_in, take place_out0) = split_front_link(take place_link)
@@ -1659,39 +2294,71 @@ fn front_h2_status_101_resets_stream_only_and_keeps_siblings(tasks: Tasks) -> Re
     list.push(mut pub_routes, ("GET", "/upgrade"))
     list.push(mut pub_routes, ("GET", "/sibling"))
     list.push(mut pub_routes, ("GET", "/after"))
-    assert(write_front_frame(mut place_out,
-        option.unwrap(encode_front_output(Routes(take pub_routes))), 16384u64))
+    assert(write_front_frame(
+        mut place_out,
+        option.unwrap(encode_front_output(Routes(take pub_routes))),
+        16384u64,
+    ))
     let (take control, take commands) = front_group_control(64u64)
     let mut http_cfg = std.http.defaults()
     http_cfg.sockets_max = 8u64
-    let group_task = task.spawn(tasks, bytes 4194304u64, (take host_link, take commands, tasks,
-        world.clock, take http_cfg), fn(take s) -> Result[(), NetError] waits {
-        let (take link, take cmds, t, c, take cfg) = take s
-        run_front_group(RoutedOnly, take link, t, c, take cfg, GroupLimits(generation: 1u64,
-            frame: 16384u64, reader_bytes: 262144u64, writer_bytes: 131072u64, scratch: 16384u64),
-            Some(take cmds), None)
-    })
+    let group_task = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        (take host_link, take commands, tasks, world.clock, take http_cfg),
+        fn(take s) -> Result[(), NetError] waits {
+            let (take link, take cmds, t, c, take cfg) = take s
+            run_front_group(
+                RoutedOnly,
+                take link,
+                t,
+                c,
+                take cfg,
+                GroupLimits(
+                    generation: 1u64,
+                    frame: 16384u64,
+                    reader_bytes: 262144u64,
+                    writer_bytes: 131072u64,
+                    scratch: 16384u64,
+                ),
+                Some(take cmds),
+                None,
+            )
+        },
+    )
     let (ev_tx, ev_rx): (Sender[A4PlaceEvent], Receiver[A4PlaceEvent]) = channel.new(64u64)
-    let reader = task.spawn(tasks, bytes 65536u64, (take place_in, take ev_tx), fn(take job: (
-        FrontInput, Sender[A4PlaceEvent])) waits {
-        let (take inp0, take tx) = take job
-        let mut inp = take inp0
-        while let Some(raw) = next_front_frame(mut inp, 16384u64) {
-            if let Some(take msg) = decode_front_input(raw) {
-                if let Error(_) = channel.send(tx, A4FromFront(take msg)) {
-                    return
+    let reader = task.spawn(
+        tasks,
+        bytes 65536u64,
+        (take place_in, take ev_tx),
+        fn(take job: (FrontInput, Sender[A4PlaceEvent])) waits {
+            let (take inp0, take tx) = take job
+            let mut inp = take inp0
+            while let Some(raw) = next_front_frame(mut inp, 16384u64) {
+                if let Some(take msg) = decode_front_input(raw) {
+                    if let Error(_) = channel.send(tx, A4FromFront(take msg)) {
+                        return
+                    }
                 }
             }
-        }
-    })
+        },
+    )
     host.sleep_until(world.clock, int.saturating_add(host.mono_ns(world.clock), 1000000u64))
     let (take listener, addr) = result.unwrap(host.listen(world.net, std.net.localhost(0u16), 4u16))
     let client_sock = result.unwrap(host.connect(world.net, addr, Never))
     let mut l = take listener
     let (take server_sock, peer) = result.unwrap(host.accept(mut l, Never))
     let (take srv_r, take srv_w) = net.split(take server_sock)
-    if !hand_front_h2_client(control, take srv_r, take srv_w, peer, host.mono_ns(world.clock), None,
-        None, None) {
+    if !hand_front_h2_client(
+        control,
+        take srv_r,
+        take srv_w,
+        peer,
+        host.mono_ns(world.clock),
+        None,
+        None,
+        None,
+    ) {
         return Error("h2 handoff refused")
     }
     let (take cli_r0, take cli_w0) = net.split(take client_sock)
@@ -1746,8 +2413,11 @@ fn front_h2_status_101_resets_stream_only_and_keeps_siblings(tasks: Tasks) -> Re
         b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n"
     let mut spans1: List[(u64, u64)] = list.with_capacity(1u64)
     list.push(mut spans1, (up_sess, list.len(resp_101)))
-    assert(write_front_frame(mut place_out,
-        option.unwrap(encode_front_output(Frames(take spans1, clone(resp_101)))), 16384u64))
+    assert(write_front_frame(
+        mut place_out,
+        option.unwrap(encode_front_output(Frames(take spans1, clone(resp_101)))),
+        16384u64,
+    ))
     // Expect RST_STREAM(stream=1, code=HTTP_1_1_REQUIRED=0x0d) and NO GOAWAY.
     let mut got_reset_1: Option[u32] = None
     while option.is_none(got_reset_1) {
@@ -1776,16 +2446,25 @@ fn front_h2_status_101_resets_stream_only_and_keeps_siblings(tasks: Tasks) -> Re
             }
         }
     }
-    assert(write_front_frame(mut place_out, option.unwrap(encode_front_output(Close(up_sess,
-        0u16))), 16384u64))
+    assert(write_front_frame(
+        mut place_out,
+        option.unwrap(encode_front_output(Close(up_sess, 0u16))),
+        16384u64,
+    ))
     // Sibling stream 3 completes 200 OK with full body on the SAME H2 connection.
     let resp_sib = b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nsibling-ok"
     let mut spans3: List[(u64, u64)] = list.with_capacity(1u64)
     list.push(mut spans3, (sib_sess, list.len(resp_sib)))
-    assert(write_front_frame(mut place_out,
-        option.unwrap(encode_front_output(Frames(take spans3, clone(resp_sib)))), 16384u64))
-    assert(write_front_frame(mut place_out, option.unwrap(encode_front_output(Reusable(sib_sess))),
-        16384u64))
+    assert(write_front_frame(
+        mut place_out,
+        option.unwrap(encode_front_output(Frames(take spans3, clone(resp_sib)))),
+        16384u64,
+    ))
+    assert(write_front_frame(
+        mut place_out,
+        option.unwrap(encode_front_output(Reusable(sib_sess))),
+        16384u64,
+    ))
     let mut sib_body: Bytes = list.new()
     let mut sib_ended = false
     while !sib_ended {
@@ -1828,10 +2507,16 @@ fn front_h2_status_101_resets_stream_only_and_keeps_siblings(tasks: Tasks) -> Re
     let resp_after = b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\nafter-ok"
     let mut spans5: List[(u64, u64)] = list.with_capacity(1u64)
     list.push(mut spans5, (after_sess, list.len(resp_after)))
-    assert(write_front_frame(mut place_out,
-        option.unwrap(encode_front_output(Frames(take spans5, clone(resp_after)))), 16384u64))
-    assert(write_front_frame(mut place_out, option.unwrap(encode_front_output(Reusable(
-        after_sess))), 16384u64))
+    assert(write_front_frame(
+        mut place_out,
+        option.unwrap(encode_front_output(Frames(take spans5, clone(resp_after)))),
+        16384u64,
+    ))
+    assert(write_front_frame(
+        mut place_out,
+        option.unwrap(encode_front_output(Reusable(after_sess))),
+        16384u64,
+    ))
     let mut after_body: Bytes = list.new()
     let mut after_ended = false
     while !after_ended {

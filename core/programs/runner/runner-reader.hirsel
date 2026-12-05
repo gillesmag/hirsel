@@ -110,9 +110,17 @@ fn tail_release(mut t: Tail, take snapshot: store.Snapshot, observed_ns: u64) ->
     if version == t.released && target.checkpoint == t.checkpoint {
         return true
     }
-    if let Error(_) = send_input(t.out, ReaderReleased(
-        box.new(ReaderRelease(snapshot: take snapshot, checkpoint: target.checkpoint,
-        observed_ns)))) {
+    if let Error(
+        _,
+    ) = send_input(
+        t.out,
+        ReaderReleased(box
+            .new(ReaderRelease(
+            snapshot: take snapshot,
+            checkpoint: target.checkpoint,
+            observed_ns,
+        ))),
+    ) {
         return false
     }
     t.released = version
@@ -122,13 +130,20 @@ fn tail_release(mut t: Tail, take snapshot: store.Snapshot, observed_ns: u64) ->
 
 fn tail_hold(mut t: Tail, target: store.ReaderHoldScope) {
     let floor = latest.read(t.published).seq
-    std.list.retain(mut t.needed, scoped fn(item: store.CheckpointTuple) -> bool {
-        item.seq >= floor
-    })
+    std.list.retain(
+        mut t.needed,
+        scoped fn(item: store.CheckpointTuple) -> bool {
+            item.seq >= floor
+        },
+    )
     if let Some(front) = t.holder {
         if list.len(t.needed) <= store.READER_HOLD_MAX {
-            if let Some(take frame) = encode_front_output(
-                ReaderHold(store.ReaderHoldRequest(scope: target, captures: clone(t.needed)))) {
+            if let Some(
+                take frame,
+            ) = encode_front_output(ReaderHold(store.ReaderHoldRequest(
+                scope: target,
+                captures: clone(t.needed),
+            ))) {
                 let _ = channel.try_send(front, take frame)
             }
         }
@@ -161,8 +176,8 @@ fn tail_age_ms(t: Tail) -> u64 {
 }
 
 fn tail_within(t: Tail, bound_ms: u64) -> bool {
-    int.saturating_sub(host.mono_ns(t.clock), t.observed_ns) <= int.saturating_mul(bound_ms,
-        1000000u64)
+    int.saturating_sub(host.mono_ns(t.clock), t.observed_ns)
+        <= int.saturating_mul(bound_ms, 1000000u64)
 }
 
 // A read whose position is applied: the bound is checked at the moment the read is taken, and
@@ -181,8 +196,12 @@ fn same_line(here: store.Position, p: store.Position) -> bool {
     here.store.hi == p.store.hi && here.store.lo == p.store.lo && here.branch == p.branch
 }
 
-fn tail_deliver(take reply: TailReply, take answer: ReadAnswer, applied: store.Position,
-    age_ms: u64) waits {
+fn tail_deliver(
+    take reply: TailReply,
+    take answer: ReadAnswer,
+    applied: store.Position,
+    age_ms: u64,
+) waits {
     match take reply {
         ChannelRead(to) => {
             let _ = channel.try_send(to, take answer)
@@ -192,25 +211,40 @@ fn tail_deliver(take reply: TailReply, take answer: ReadAnswer, applied: store.P
         },
         WireVersion(wanted, to) => match answer {
             Serve(_) => {
-                let _ = port_send(to,
-                    reader_wire_event(ReaderVersionReached(applied.version, age_ms)))
+                let _ = port_send(
+                    to,
+                    reader_wire_event(ReaderVersionReached(applied.version, age_ms)),
+                )
             },
             _ => {
-                let _ = port_send(to,
-                    reader_wire_event(ReaderVersionMissed(wanted, applied.version, age_ms)))
+                let _ = port_send(
+                    to,
+                    reader_wire_event(ReaderVersionMissed(wanted, applied.version, age_ms)),
+                )
             },
         },
     }
 }
 
 fn tail_ask(mut t: Tail, take ask: ReadAsk) waits {
-    let ReadAsk(reads: reads, freshness: take freshness, bookmark: take bookmark,
-        deadline_ns: deadline_ns, to: take to) = take ask
+    let ReadAsk(
+        reads: reads,
+        freshness: take freshness,
+        bookmark: take bookmark,
+        deadline_ns: deadline_ns,
+        to: take to,
+    ) = take ask
     tail_ask_reply(mut t, reads, take freshness, take bookmark, deadline_ns, ChannelRead(take to))
 }
 
-fn tail_ask_reply(mut t: Tail, reads: Reads, take freshness: Option[Freshness],
-    take bookmark: Option[store.Position], deadline_ns: u64, take reply: TailReply) waits {
+fn tail_ask_reply(
+    mut t: Tail,
+    reads: Reads,
+    take freshness: Option[Freshness],
+    take bookmark: Option[store.Position],
+    deadline_ns: u64,
+    take reply: TailReply,
+) waits {
     let Follower(max_stale_ms) = reads else {
         tail_deliver(take reply, Forward, tail_applied(t), tail_age_ms(t))
         return
@@ -249,8 +283,10 @@ fn tail_ask_reply(mut t: Tail, reads: Reads, take freshness: Option[Freshness],
                 let applied = tail_applied(t)
                 tail_deliver(take reply, Behind(applied), applied, tail_age_ms(t))
             } else {
-                list.push(mut t.waiting,
-                    ParkedRead(version: wanted, bound_ms, deadline_ns, reply: take reply))
+                list.push(
+                    mut t.waiting,
+                    ParkedRead(version: wanted, bound_ms, deadline_ns, reply: take reply),
+                )
             }
             return
         }
@@ -262,24 +298,37 @@ fn tail_ask_reply(mut t: Tail, reads: Reads, take freshness: Option[Freshness],
 fn tail_await_version(mut t: Tail, wanted: u64, deadline_ns: u64, take to: WirePort) waits {
     if tail_applied(t).version >= wanted {
         let applied = tail_applied(t)
-        let _ = port_send(to,
-            reader_wire_event(ReaderVersionReached(applied.version, tail_age_ms(t))))
+        let _ = port_send(
+            to,
+            reader_wire_event(ReaderVersionReached(applied.version, tail_age_ms(t))),
+        )
         return
     }
     tail_observe(mut t, deadline_ns)
     let applied = tail_applied(t)
     if applied.version >= wanted {
-        let _ = port_send(to,
-            reader_wire_event(ReaderVersionReached(applied.version, tail_age_ms(t))))
+        let _ = port_send(
+            to,
+            reader_wire_event(ReaderVersionReached(applied.version, tail_age_ms(t))),
+        )
         return
     }
     if host.mono_ns(t.clock) >= deadline_ns || option.is_some(t.stopped) {
-        let _ = port_send(to,
-            reader_wire_event(ReaderVersionMissed(wanted, applied.version, tail_age_ms(t))))
+        let _ = port_send(
+            to,
+            reader_wire_event(ReaderVersionMissed(wanted, applied.version, tail_age_ms(t))),
+        )
         return
     }
-    list.push(mut t.waiting, ParkedRead(version: wanted, bound_ms: 18446744073709551615u64,
-        deadline_ns, reply: WireVersion(wanted, take to)))
+    list.push(
+        mut t.waiting,
+        ParkedRead(
+            version: wanted,
+            bound_ms: 18446744073709551615u64,
+            deadline_ns,
+            reply: WireVersion(wanted, take to),
+        ),
+    )
 }
 
 // A Hello takes at most one observation before it chooses its home.
@@ -310,8 +359,12 @@ fn tail_settle(mut t: Tail) waits {
             i += 1u64
             continue
         }
-        let ParkedRead(bound_ms: bound_ms, deadline_ns: deadline_ns, reply: take reply, ..) =
-            list.remove(mut t.waiting, i)
+        let ParkedRead(
+            bound_ms: bound_ms,
+            deadline_ns: deadline_ns,
+            reply: take reply,
+            ..,
+        ) = list.remove(mut t.waiting, i)
         let answer = if reached {
             tail_serve(mut t, bound_ms, deadline_ns)
         } else {
@@ -341,8 +394,14 @@ fn tail_run(mut t: Tail, inbox: Receiver[TailInput]) waits {
                 false
             },
             Ok(AskWire(sub, reads, take freshness, take bookmark, deadline_ns, take to)) => {
-                tail_ask_reply(mut t, reads, take freshness, take bookmark, deadline_ns,
-                    WireRead(sub, take to))
+                tail_ask_reply(
+                    mut t,
+                    reads,
+                    take freshness,
+                    take bookmark,
+                    deadline_ns,
+                    WireRead(sub, take to),
+                )
                 false
             },
             Ok(AwaitVersion(wanted, deadline_ns, take to)) => {
@@ -374,18 +433,34 @@ fn tail_run(mut t: Tail, inbox: Receiver[TailInput]) waits {
     }
 }
 
-fn reader_publisher[G: send, H: shareable + inert + send](f: store.Follower,
-    take base: PublisherBase, place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
-    n_place: u64, take shared: Arc[H], take mail: Mailbox, tasks: Tasks, n_publisher: u64) ->
-    Result[(PublisherPost, Task[()]), ReaderError] waits {
+fn reader_publisher[G: send, H: shareable + inert + send](
+    f: store.Follower,
+    take base: PublisherBase,
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    n_place: u64,
+    take shared: Arc[H],
+    take mail: Mailbox,
+    tasks: Tasks,
+    n_publisher: u64,
+) -> Result[(PublisherPost, Task[()]), ReaderError] waits {
     let Mailbox(to: take out, from: take from, rounds: take rounds) = take mail
-    let (ready, readied): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
-        channel.new(1u64)
+    let (
+        ready,
+        readied,
+    ): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) = channel.new(1u64)
     let source = placed(place, n_place) ?=> |take problem| Registered(take problem)
-    let p = Publish(registration: take source, staging: n_publisher / 2u64, h: take shared,
+    let p = Publish(
+        registration: take source,
+        staging: n_publisher / 2u64,
+        h: take shared,
         read_handle: (store.follower_reader(f, store.VALUE_LIMIT + 1048576u64) ?=> Follow),
-        base: take base, from: take from, rounds: take rounds, ready: take ready, generations: None,
-        waker: None)
+        base: take base,
+        from: take from,
+        rounds: take rounds,
+        ready: take ready,
+        generations: None,
+        waker: None,
+    )
     let funded = n_publisher
     let publishing = task.spawn(tasks, bytes funded, take p, publish)
     match channel.receive(readied) {
@@ -405,11 +480,18 @@ fn reader_publisher[G: send, H: shareable + inert + send](f: store.Follower,
 // being lost. The first observation is taken before any read is answered, so a reader that
 // answers has caught up once (§16.1). The publisher ends with the tail, and its sessions end
 // with it: a reader that cannot observe the head serves nothing.
-pub fn run_reader[G: send, H: shareable + inert + send](take f: store.Follower, place: StaticFn[fn(
-    mut Registry[G, H]) -> Result[(), RegisterError]], n_place: u64, schema: StaticFn[fn(
-    mut store.Declare) -> Result[H, store.Error]], take inbox: Receiver[TailInput],
-    take mail: Mailbox, c: Clock, tasks: Tasks, n_publisher: u64, config: ReaderConfig) -> Result[
-    (), ReaderError] waits {
+pub fn run_reader[G: send, H: shareable + inert + send](
+    take f: store.Follower,
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    n_place: u64,
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+    take inbox: Receiver[TailInput],
+    take mail: Mailbox,
+    c: Clock,
+    tasks: Tasks,
+    n_publisher: u64,
+    config: ReaderConfig,
+) -> Result[(), ReaderError] waits {
     let mut follower = take f
     let began = host.mono_ns(c)
     let first = store.fresh(mut follower, clock.deadline_after_ms(began, config.op_ms)) ?=> Follow
@@ -428,15 +510,45 @@ pub fn run_reader[G: send, H: shareable + inert + send](take f: store.Follower, 
     }
     let released = store.version(first)
     let published = latest.new(arc.new(checkpoint))
-    let carrier = ReaderPublisher(witness: take witness, published: latest.handle(published),
-        clock: c, op_ms: config.op_ms, wait_ms: config.wait_ms, checkpoint, observed_ns: began)
-    let (out, publishing) = reader_publisher(follower, FollowerAt(take first, box.new(
-        take carrier)), place, n_place, arc.new(take h), take mail, tasks, n_publisher)?
+    let carrier = ReaderPublisher(
+        witness: take witness,
+        published: latest.handle(published),
+        clock: c,
+        op_ms: config.op_ms,
+        wait_ms: config.wait_ms,
+        checkpoint,
+        observed_ns: began,
+    )
+    let (
+        out,
+        publishing,
+    ) = reader_publisher(
+        follower,
+        FollowerAt(take first, box.new(take carrier)),
+        place,
+        n_place,
+        arc.new(take h),
+        take mail,
+        tasks,
+        n_publisher,
+    )?
     let mut needed: List[store.CheckpointTuple] = list.with_capacity(1u64)
     list.push(mut needed, checkpoint)
-    let mut t = Tail(f: take follower, trunk: trunk, out: take out, clock: c, config: clone(config),
-        observed_ns: began, released, checkpoint, needed: take needed, published: take published,
-        holder: None, waiting: list.new(), stopped: None)
+    let mut t = Tail(
+        f: take follower,
+        trunk: trunk,
+        out: take out,
+        clock: c,
+        config: clone(config),
+        observed_ns: began,
+        released,
+        checkpoint,
+        needed: take needed,
+        published: take published,
+        holder: None,
+        waiting: list.new(),
+        stopped: None,
+    )
     tail_run(mut t, inbox)
     let _ = send_input(t.out, Halt)
     let _ = task.join(take publishing)

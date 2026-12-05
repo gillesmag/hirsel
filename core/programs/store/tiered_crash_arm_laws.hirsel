@@ -47,23 +47,35 @@ fn crash_arm_width(arm: CrashArm) -> u64 {
 // during a probe: it loses the cursor (§13.6 "Progress"), so until the
 // restarted probe retires the pack it still counts the old copies of the
 // frames moved before the crash.
-fn crash_arm_check(d: Dir, db: Db, rows: Table[u64, Bytes], row_count: u64, width: u64,
-    retired: u64, exact: bool) -> Result[(), Error] waits {
+fn crash_arm_check(
+    d: Dir,
+    db: Db,
+    rows: Table[u64, Bytes],
+    row_count: u64,
+    width: u64,
+    retired: u64,
+    exact: bool,
+) -> Result[(), Error] waits {
     let unlisted = !compact_listed(db, retired)
     let read_handle = reader(db, VALUE_LIMIT + 1048576)?
     for slot in 0u64 .. list.len(pages.holder_heads(db.holders)) {
         let walk = compact_walk_from(d, db, compact_branch_root(db, slot, rows.id)?)?
         for (seq, _) in walk.live {
-            if !compact_listed(db, seq) || !failure_result_from_rep(
-                journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(seq))?))? {
+            if !compact_listed(db, seq)
+                || !failure_result_from_rep(journal.disk_exists(
+                    d,
+                    failure_result_from_rep(manifest.paged_pack_path(seq))?,
+                ))? {
                 fail("§13.6 crash: every branch reaches its frames in listed packs on disk")
             }
         }
         if unlisted && map.contains(walk.live, retired) {
             fail("§13.6 crash: no branch reaches the retired pack")
         }
-        let s = snapshot_of(db,
-            Branch(store: db.store, id: pages.holder_heads(db.holders)[slot].id))?
+        let s = snapshot_of(
+            db,
+            Branch(store: db.store, id: pages.holder_heads(db.holders)[slot].id),
+        )?
         for key in 0u64 .. row_count {
             if get(read_handle, s, rows, key)? != Some(compact_value_of(key, 0, width)) {
                 fail("§13.6 crash: every branch reads every row")
@@ -76,8 +88,11 @@ fn crash_arm_check(d: Dir, db: Db, rows: Table[u64, Bytes], row_count: u64, widt
         return compact_check_published(d, db, rows.id)
     }
     let walk = compact_walk_from(d, db, compact_branch_root(db, 0, rows.id)?)?
-    let mut inventory = std.omap.range(manifest.pack_locations(disk_state(db).packs).packs.values,
-        Unbounded, Unbounded)
+    let mut inventory = std.omap.range(
+        manifest.pack_locations(disk_state(db).packs).packs.values,
+        Unbounded,
+        Unbounded,
+    )
     // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, listed)) = std.omap.next(mut inventory) forever {
         if listed.class >= 3 && listed.live < map.get_or(walk.live, seq, 0) {
@@ -87,8 +102,14 @@ fn crash_arm_check(d: Dir, db: Db, rows: Table[u64, Bytes], row_count: u64, widt
     Ok(())
 }
 
-fn crash_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, arm: CrashArm, relabelled: bool) -> Result[
-    (), Error] waits {
+fn crash_arm(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    arm: CrashArm,
+    relabelled: bool,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let row_count = 160u64
     let width = crash_arm_width(arm)
@@ -105,8 +126,8 @@ fn crash_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, arm: CrashArm, relabelle
         },
         MidProbe => {
             let _ = checkpoint(mut db)?
-            if !compact_listed(db, probed) || map.len(
-                pager.disk_compaction(disk_state(db).tiered).probes) == 0 {
+            if !compact_listed(db, probed)
+                || map.len(pager.disk_compaction(disk_state(db).tiered).probes) == 0 {
                 fail("§13.6 crash: the probe is still running after its first cut")
             }
         },
@@ -119,13 +140,15 @@ fn crash_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, arm: CrashArm, relabelle
     let first_output = manifest.pack_next(disk_state(db).packs)
     let sealed = compact_refused_retiring_cut(mut db)?
     if let MidProbe = arm {
-        if gate_probe_rows(db, probed) != 1 || map.len(
-            pager.disk_compaction(disk_state(db).tiered).probes) != 1 {
+        if gate_probe_rows(db, probed) != 1
+            || map.len(pager.disk_compaction(disk_state(db).tiered).probes) != 1 {
             fail("a refused publication preserves the installed cohort and its cursor")
         }
     }
-    if !failure_result_from_rep(
-        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(first_output))?))? {
+    if !failure_result_from_rep(journal.disk_exists(
+        d,
+        failure_result_from_rep(manifest.paged_pack_path(first_output))?,
+    ))? {
         fail("§13.6 crash: the cut wrote its packs before the rename")
     }
     if let Some(take reading) = take held {
@@ -142,14 +165,20 @@ fn crash_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, arm: CrashArm, relabelle
         fail("§13.6 crash: open removes an unpublished MANIFEST.tmp")
     }
     if !relabelled {
-        if failure_result_from_rep(journal.disk_exists(d,
-            failure_result_from_rep(manifest.paged_pack_path(first_output))?))? {
+        if failure_result_from_rep(journal.disk_exists(
+            d,
+            failure_result_from_rep(manifest.paged_pack_path(first_output))?,
+        ))? {
             fail("§13.6 crash: open removes an unpublished cut's packs")
         }
-        if !compact_listed(reopened, probed) || !failure_result_from_rep(
-            journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(probed))?))? {
+        if !compact_listed(reopened, probed)
+            || !failure_result_from_rep(journal.disk_exists(
+                d,
+                failure_result_from_rep(manifest.paged_pack_path(probed))?,
+            ))? {
             fail(
-                "§13.6 crash: the previous generation recovers with the probed pack listed and on disk")
+                "§13.6 crash: the previous generation recovers with the probed pack listed and on disk",
+            )
         }
     } else {
         if let MidProbe = arm {
@@ -157,9 +186,11 @@ fn crash_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, arm: CrashArm, relabelle
                 fail("§13.6 crash: a mid-probe cut does not retire the pack")
             }
         } else {
-            if compact_listed(reopened, probed) || failure_result_from_rep(
-                journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(
-                probed))?))? {
+            if compact_listed(reopened, probed)
+                || failure_result_from_rep(journal.disk_exists(
+                    d,
+                    failure_result_from_rep(manifest.paged_pack_path(probed))?,
+                ))? {
                 fail("§13.6 crash: the new generation retired the pack, and Remove resumes at open")
             }
         }
@@ -186,8 +217,10 @@ fn crash_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, arm: CrashArm, relabelle
     }
     let _ = checkpoint(mut reopened)?
     let _ = checkpoint(mut reopened)?
-    if failure_result_from_rep(
-        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(probed))?))? {
+    if failure_result_from_rep(journal.disk_exists(
+        d,
+        failure_result_from_rep(manifest.paged_pack_path(probed))?,
+    ))? {
         fail("§13.6 crash: the retired pack's file is removed")
     }
     crash_arm_check(d, reopened, rows, row_count, width, probed, !lost_cursors)?
@@ -206,50 +239,82 @@ fn crash_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, arm: CrashArm, relabelle
 }
 
 @test
-fn test_crash_arm_class4_before_rename(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_crash_arm_class4_before_rename(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     crash_arm(d, c, r, tasks, Blobs, false)
 }
 
 @test
-fn test_crash_arm_class4_after_rename(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_crash_arm_class4_after_rename(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     crash_arm(d, c, r, tasks, Blobs, true)
 }
 
 @test
-fn test_crash_arm_second_branch_before_rename(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
-    (), Error] waits {
+fn test_crash_arm_second_branch_before_rename(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     crash_arm(d, c, r, tasks, SecondBranch, false)
 }
 
 @test
-fn test_crash_arm_second_branch_after_rename(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
-    (), Error] waits {
+fn test_crash_arm_second_branch_after_rename(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     crash_arm(d, c, r, tasks, SecondBranch, true)
 }
 
 @test
-fn test_crash_arm_snapshot_lease_before_rename(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
-    (), Error] waits {
+fn test_crash_arm_snapshot_lease_before_rename(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     crash_arm(d, c, r, tasks, SnapshotLease, false)
 }
 
 @test
-fn test_crash_arm_snapshot_lease_after_rename(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
-    (), Error] waits {
+fn test_crash_arm_snapshot_lease_after_rename(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     crash_arm(d, c, r, tasks, SnapshotLease, true)
 }
 
 @test
-fn test_crash_arm_mid_probe_before_rename(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_crash_arm_mid_probe_before_rename(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     crash_arm(d, c, r, tasks, MidProbe, false)
 }
 
 @test
-fn test_crash_arm_mid_probe_after_rename(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_crash_arm_mid_probe_after_rename(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     crash_arm(d, c, r, tasks, MidProbe, true)
 }
 
@@ -257,35 +322,57 @@ fn test_crash_arm_mid_probe_after_rename(d: Dir, c: Clock, r: Random, tasks: Tas
 fn residency_wire_ref(raw: Bytes, at: u64, mark: bool) -> pages.HistoryRef {
     let a: u64 = list.word_le(raw, at + 16)
     let b: u64 = list.word_le(raw, at + 24)
-    pages.HistoryRef(seq: list.word_le(raw, at), epoch: list.word_le(raw, at + 8), len: if mark {
-        b
-    } else {
-        a
-    }, digest: if mark {
-        a
-    } else {
-        b
-    })
+    pages.HistoryRef(
+        seq: list.word_le(raw, at),
+        epoch: list.word_le(raw, at + 8),
+        len: if mark {
+            b
+        } else {
+            a
+        },
+        digest: if mark {
+            a
+        } else {
+            b
+        },
+    )
 }
 
-fn residency_wire_object(report: s3.sim.Report, store: Bytes, reference: pages.HistoryRef,
-    prefix: String, lead: String, role: u8) -> Bytes {
+fn residency_wire_object(
+    report: s3.sim.Report,
+    store: Bytes,
+    reference: pages.HistoryRef,
+    prefix: String,
+    lead: String,
+    role: u8,
+) -> Bytes {
     let mut name = string.from(prefix)
     string.push(mut name, history.history_key(lead, reference))
     let Some(obj) = map.get(report.objects, name) else {
         fail(take name)
     }
     let raw = view obj.data
-    if list.len(raw) != reference.len || std.check.xxh3(raw, 0, list.len(raw)) !=
-        reference.digest || raw[28] != role || list.slice(raw, 32, 48) != store || format.read_le(
-        raw, 48, 8) != reference.epoch || format.read_le(raw, 56, 8) != reference.seq {
+    if list.len(raw) != reference.len
+        || std.check.xxh3(raw, 0, list.len(raw)) != reference.digest
+        || raw[28] != role
+        || list.slice(raw, 32, 48) != store
+        || format.read_le(raw, 48, 8) != reference.epoch
+        || format.read_le(raw, 56, 8) != reference.seq {
         fail("object does not match its history reference")
     }
     clone(raw)
 }
 
-fn residency_locator_walk(report: s3.sim.Report, store: Bytes, d: Dir, raw: Bytes, at: u64,
-    depth: u8, prefix: String, mut located: List[u64]) -> Result[(), Error] waits {
+fn residency_locator_walk(
+    report: s3.sim.Report,
+    store: Bytes,
+    d: Dir,
+    raw: Bytes,
+    at: u64,
+    depth: u8,
+    prefix: String,
+    mut located: List[u64],
+) -> Result[(), Error] waits {
     let width = format.read_le(raw, at + 4, 4)
     if format.read_le(raw, at, 2) != 0x00c0 || width % 32 != 0 || at + 16 + width != list.len(raw) {
         fail("incorrect LOCATE extent")
@@ -308,29 +395,52 @@ fn residency_locator_walk(report: s3.sim.Report, store: Bytes, d: Dir, raw: Byte
     Ok(())
 }
 
-fn residency_checkpoint_walk(report: s3.sim.Report, store: Bytes, d: Dir, entry: Bytes,
-    prefix: String, expected_fence: Option[u32], mut receipt: String) -> Result[(), Error] waits {
+fn residency_checkpoint_walk(
+    report: s3.sim.Report,
+    store: Bytes,
+    d: Dir,
+    entry: Bytes,
+    prefix: String,
+    expected_fence: Option[u32],
+    mut receipt: String,
+) -> Result[(), Error] waits {
     if format.read_le(entry, 72, 2) != 0x00b0 || format.read_le(entry, 112, 2) != 0x0090 {
         fail("the selected checkpoint has no LINK and MARK")
     }
     let mark = 128u64
-    let record = residency_wire_object(report, store, residency_wire_ref(entry, mark, true), prefix,
-        "m-", 1)
+    let record = residency_wire_object(
+        report,
+        store,
+        residency_wire_ref(entry, mark, true),
+        prefix,
+        "m-",
+        1,
+    )
     let mark_width = format.read_le(entry, 116, 4)
     if mark_width != 85 + 32 * format.read_le(entry, mark + 41, 4) || entry[mark + 40] > 3 {
         fail("invalid retained MARK or locator depth")
     }
     let mut located: List[u64] = list.new()
-    residency_locator_walk(report, store, d, entry, mark + mark_width, entry[mark + 40], prefix,
-        mut located)?
+    residency_locator_walk(
+        report,
+        store,
+        d,
+        entry,
+        mark + mark_width,
+        entry[mark + 40],
+        prefix,
+        mut located,
+    )?
     let graph = law_parse_locations(d, record, expected_fence)?
     if list.len(located) != map.len(graph.packs) {
         fail("the locator and the MANIFEST name different pack sets")
     }
-    string.push(mut receipt,
-        " MANIFEST=\(history.history_key("m-", residency_wire_ref(entry, mark, true))) memory=\(format.read_le(record, 152, 8))")
-    string.push(mut receipt,
-        " tiered=\(format.read_le(record, 160, 8)) deferred_root=\(format.read_le(record, 204, 8)) packs=")
+    string.push(
+        mut receipt, " MANIFEST=\(history.history_key("m-", residency_wire_ref(entry, mark, true))) memory=\(format.read_le(record, 152, 8))",
+    )
+    string.push(
+        mut receipt, " tiered=\(format.read_le(record, 160, 8)) deferred_root=\(format.read_le(record, 204, 8)) packs=",
+    )
     for seq in located {
         string.push_u64(mut receipt, seq)
         string.push(mut receipt, ",")
@@ -341,18 +451,25 @@ fn residency_checkpoint_walk(report: s3.sim.Report, store: Bytes, d: Dir, entry:
     Ok(())
 }
 
-fn residency_history_walk(report: s3.sim.Report, scratch: Dir, attached: bool,
-    mut receipt: String) -> Result[(), Error] waits {
+fn residency_history_walk(
+    report: s3.sim.Report,
+    scratch: Dir,
+    attached: bool,
+    mut receipt: String,
+) -> Result[(), Error] waits {
     let prefix = if attached {
         "place/"
     } else {
         ""
     }
-    let Some(obj) = map.get(report.objects, if attached {
-        "place/head"
-    } else {
-        "head"
-    }) else {
+    let Some(obj) = map.get(
+        report.objects,
+        if attached {
+            "place/head"
+        } else {
+            "head"
+        },
+    ) else {
         fail("missing head")
     }
     let head = view obj.data
@@ -364,8 +481,12 @@ fn residency_history_walk(report: s3.sim.Report, scratch: Dir, attached: bool,
         if format.read_le(raw, 72, 2) != 0xb0 || format.read_le(raw, 76, 4) != 24 {
             fail("suffix has no predecessor LINK")
         }
-        suffix = pages.HistoryRef(seq: suffix.seq - 1, epoch: list.word_le(raw, 88),
-            len: list.word_le(raw, 96), digest: list.word_le(raw, 104))
+        suffix = pages.HistoryRef(
+            seq: suffix.seq - 1,
+            epoch: list.word_le(raw, 88),
+            len: list.word_le(raw, 96),
+            digest: list.word_le(raw, 104),
+        )
     }
     if suffix != selected {
         fail("suffix did not reach its selected MARK")
@@ -378,8 +499,15 @@ fn residency_history_walk(report: s3.sim.Report, scratch: Dir, attached: bool,
     }
     string.push(mut receipt, " MARK=")
     string.push(mut receipt, history.history_key("e-", selected))
-    residency_checkpoint_walk(report, store, disk_test_directory(scratch), entry, prefix, Some(
-        2u32), mut receipt)?
+    residency_checkpoint_walk(
+        report,
+        store,
+        disk_test_directory(scratch),
+        entry,
+        prefix,
+        Some(2u32),
+        mut receipt,
+    )?
     let mut previous = 0u64
     for i in 0u64 .. retained {
         let row = residency_wire_ref(entry, 213 + 32 * i, true)
@@ -389,8 +517,15 @@ fn residency_history_walk(report: s3.sim.Report, scratch: Dir, attached: bool,
         let old = residency_wire_object(report, store, row, prefix, "e-", 2)
         string.push(mut receipt, " retained=")
         string.push(mut receipt, history.history_key("e-", row))
-        residency_checkpoint_walk(report, store, disk_test_directory(scratch), old, prefix, None,
-            mut receipt)?
+        residency_checkpoint_walk(
+            report,
+            store,
+            disk_test_directory(scratch),
+            old,
+            prefix,
+            None,
+            mut receipt,
+        )?
         previous = row.seq
     }
     Ok(())
@@ -403,8 +538,15 @@ fn residency_cut_error(point: String, after: u64, e: Error) -> Error {
     fail(take message)
 }
 
-fn residency_crash_open(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, dir: Dir, host_name: String,
-    create: bool, take slot: Option[JournalSlot]) -> Result[Db, Error] waits {
+fn residency_crash_open(
+    sim: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    dir: Dir,
+    host_name: String,
+    create: bool,
+    take slot: Option[JournalSlot],
+) -> Result[Db, Error] waits {
     let prefix = match slot {
         Some(_) => "place/",
         None => ""
@@ -423,17 +565,33 @@ fn residency_crash_open(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, dir: Dir
         Some(take link) => streamed(take auth, take link)?,
         None => take auth,
     }
-    Ok(open_authority_funded(tasks, take backing, sim.time, r, options) ?=> |Refusal(error: take e,
-        ..)| take e)
+    Ok(
+        open_authority_funded(tasks, take backing, sim.time, r, options)
+            ?=> |Refusal(error: take e, ..)| take e,
+    )
 }
 
-fn residency_crash_service(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, host_name: String,
-    attached: bool) -> Result[(Option[JournalService], Option[JournalSlot]), Error] waits {
+fn residency_crash_service(
+    sim: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    host_name: String,
+    attached: bool,
+) -> Result[(Option[JournalService], Option[JournalSlot]), Error] waits {
     if !attached {
         return Ok((None, None))
     }
-    let mut service = df_start_service_host(sim, tasks, r, host_name, 3759, df_sid_a(), 2, 0,
-        DF_OP_MS)?
+    let mut service = df_start_service_host(
+        sim,
+        tasks,
+        r,
+        host_name,
+        3759,
+        df_sid_a(),
+        2,
+        0,
+        DF_OP_MS,
+    )?
     let slot = journal_slot(mut service)?
     Ok((Some(take service), Some(take slot)))
 }
@@ -447,15 +605,35 @@ type ResidencyClaim: send {
 
 fn residency_overtake(take claim: ResidencyClaim) -> Result[(), Error] waits {
     result.unwrap(s3.sim.requested(claim.endpoint, "PUT", "head", claim.nth))
-    let mut client = df_client_host(claim.endpoint, claim.time, claim.tasks, "spare.test", 17, "",
-        1)?
+    let mut client = df_client_host(
+        claim.endpoint,
+        claim.time,
+        claim.tasks,
+        "spare.test",
+        17,
+        "",
+        1,
+    )?
     let mut buffers = failure_result_from_rep(history.history_buffers(1024))?
     let due = s3.deadline_after_ms(client, BUCKET_LAW_OP_MS)
-    let _ = failure_result_from_rep(
-        history.history_fetch(mut client, "head", mut buffers.witness, due))?
+    let _ = failure_result_from_rep(history.history_fetch(
+        mut client,
+        "head",
+        mut buffers.witness,
+        due,
+    ))?
     let captured = failure_result_from_rep(history.history_decode_head(buffers.witness))?
-    let HistoryClaimed(_) = history_replace_claim(mut client, captured.head, StoreId(hi: 13,
-        lo: 14), bucket_law_adopt_auth(), mut buffers, due, None)? else {
+    let HistoryClaimed(
+        _,
+    ) = history_replace_claim(
+        mut client,
+        captured.head,
+        StoreId(hi: 13, lo: 14),
+        bucket_law_adopt_auth(),
+        mut buffers,
+        due,
+        None,
+    )? else {
         return Error(Missing("second holder failed to claim"))
     }
     Ok(())
@@ -467,35 +645,53 @@ fn residency_crash_index(id: u64, value: Bytes) -> Result[List[u64], Capacity] {
     Ok(take keys)
 }
 
-fn residency_crash_bind(mut db: Db, mode: Mode) -> Result[(SeqTable[Bytes], Index[u64, u64, Bytes,
-    ()]), Error] waits {
+fn residency_crash_bind(
+    mut db: Db,
+    mode: Mode,
+) -> Result[(SeqTable[Bytes], Index[u64, u64, Bytes, ()]), Error] waits {
     let mut schema = declare(db, mode)?
     let mut builder = declare_seq_table(mut schema, "rows", std.codec.of_bytes())?
-    let by_size = index(mut schema, mut builder, "by_size", Unique,
-        code.describe(residency_crash_index), std.codec.key_u64())?
+    let by_size = index(
+        mut schema,
+        mut builder,
+        "by_size",
+        Unique,
+        code.describe(residency_crash_index),
+        std.codec.key_u64(),
+    )?
     let rows = finish_seq(mut schema, take builder)?
     let _ = seal(mut db, take schema)?
     Ok((rows, by_size))
 }
 
 fn residency_crash_seed(mut db: Db, rows: SeqTable[Bytes]) -> Result[(), Error] waits {
-    let outcome = run(mut db, Some(CSIM_TX_STEPS), copy_env(rows), fn(mut tx: Tx,
-        sequence: SeqTable[Bytes]) -> Result[(), Error] {
-        for id in 0u64 .. 21 {
-            if put_next(mut tx, sequence, residency_value(id))? != id {
-                fail("sequence crash fixture allocated the wrong ID")
+    let outcome = run(
+        mut db,
+        Some(CSIM_TX_STEPS),
+        copy_env(rows),
+        fn(mut tx: Tx, sequence: SeqTable[Bytes]) -> Result[(), Error] {
+            for id in 0u64 .. 21 {
+                if put_next(mut tx, sequence, residency_value(id))? != id {
+                    fail("sequence crash fixture allocated the wrong ID")
+                }
             }
-        }
-        if !seq_delete(mut tx, sequence, 20)? {
-            fail("sequence crash fixture failed to retire its last row")
-        }
-        Ok(())
-    })?
+            if !seq_delete(mut tx, sequence, 20)? {
+                fail("sequence crash fixture failed to retire its last row")
+            }
+            Ok(())
+        },
+    )?
     durable(mut db, trim_law_receipt(take outcome)?)
 }
 
-fn residency_check_recovered_sequence(db: Db, rows: SeqTable[Bytes], by_size: Index[u64, u64, Bytes,
-    ()], attached: bool, mode: page_descriptor.Residency, next_id: u64) -> Result[(), Error] waits {
+fn residency_check_recovered_sequence(
+    db: Db,
+    rows: SeqTable[Bytes],
+    by_size: Index[u64, u64, Bytes, ()],
+    attached: bool,
+    mode: page_descriptor.Residency,
+    next_id: u64,
+) -> Result[(), Error] waits {
     let r = reader(db, VALUE_LIMIT + 1048576)?
     let s = snapshot(db)
     seq_check_residency(r, s, rows, mode, next_id)?
@@ -504,8 +700,9 @@ fn residency_check_recovered_sequence(db: Db, rows: SeqTable[Bytes], by_size: In
         let expected = residency_value(id)
         let key = id + list.len(expected)
         let mut indexed = find(r, s, by_size, Included(key), Included(key))?
-        if next(r, mut all)? != Some((id, clone(expected))) || next(r, mut indexed)? != Some((id,
-            take expected)) || next(r, mut indexed)? != None {
+        if next(r, mut all)? != Some((id, clone(expected)))
+            || next(r, mut indexed)? != Some((id, take expected))
+            || next(r, mut indexed)? != None {
             fail("sequence crash recovered mixed rows and index")
         }
     }
@@ -513,8 +710,9 @@ fn residency_check_recovered_sequence(db: Db, rows: SeqTable[Bytes], by_size: In
         let expected = bucket_law_value(21)
         let key = 21 + list.len(expected)
         let mut indexed = find(r, s, by_size, Included(key), Included(key))?
-        if next(r, mut all)? != Some((21u64, clone(expected))) || next(r, mut indexed)? != Some((
-            21u64, take expected)) || next(r, mut indexed)? != None {
+        if next(r, mut all)? != Some((21u64, clone(expected)))
+            || next(r, mut indexed)? != Some((21u64, take expected))
+            || next(r, mut indexed)? != None {
             fail("sequence crash lost the acknowledged attached suffix")
         }
     }
@@ -535,38 +733,55 @@ fn residency_check_recovered_sequence(db: Db, rows: SeqTable[Bytes], by_size: In
     Ok(())
 }
 
-fn residency_crash_case(c: Clock, tasks: Tasks, promote: bool, after: u64, take cut_holds: List[
-    s3.sim.Hold], overtake: Option[u64], attached: bool, local_boundary: Option[bool]) -> Result[
-    s3.sim.Report, Error] waits {
+fn residency_crash_case(
+    c: Clock,
+    tasks: Tasks,
+    promote: bool,
+    after: u64,
+    take cut_holds: List[s3.sim.Hold],
+    overtake: Option[u64],
+    attached: bool,
+    local_boundary: Option[bool],
+) -> Result[s3.sim.Report, Error] waits {
     let seed = 3758u64
     let mut sim_spec = s3.bucket.spec(seed)
     sim_spec.cut = Some(bucket_law_wire_cut(0xffffffffffffffffu64, false))
     sim_spec.holds = take cut_holds
     let sim = s3.bucket.start(tasks, c, take sim_spec)
     let r = provide.random(seed)
-    let (cache, server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(seed),
-        4194304)
+    let (
+        cache,
+        server,
+    ) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(seed), 4194304)
     let (take service, take slot) = residency_crash_service(sim, tasks, r, "s3.test", attached)?
-    let mut db = residency_crash_open(sim, tasks, r, cache, "s3.test", true,
-        take slot) ?=> |e| residency_cut_error("genesis ", after, e)
-    let (rows, _) = residency_crash_bind(mut db, Migrate) ?=> |e| residency_cut_error("fixture ",
-        after, e)
+    let mut db = residency_crash_open(sim, tasks, r, cache, "s3.test", true, take slot)
+        ?=> |e| residency_cut_error("genesis ", after, e)
+    let (
+        rows,
+        _,
+    ) = residency_crash_bind(mut db, Migrate) ?=> |e| residency_cut_error("fixture ", after, e)
     residency_crash_seed(mut db, rows)?
     if !promote {
-        set_residency(mut db, rows.rows.id, Tiered) ?=> |e| residency_cut_error("prepare demotion ",
-            after, e)
+        set_residency(mut db, rows.rows.id, Tiered)
+            ?=> |e| residency_cut_error("prepare demotion ", after, e)
     }
     let ticket = checkpoint(mut db) ?=> |e| residency_cut_error("checkpoint ", after, e)
     durable(mut db, ticket) ?=> |e| residency_cut_error("durable ", after, e)
     reclaim_barrier(db)?
     if attached {
-        let Committed(done) = run(mut db, Some(100000), copy_env(rows), fn(mut tx: Tx,
-            handle: SeqTable[Bytes]) -> Result[(), Error] {
-            if put_next(mut tx, handle, bucket_law_value(21))? != 21 {
-                fail("attached sequence allocated the wrong IDs")
-            }
-            Ok(())
-        })? else {
+        let Committed(
+            done,
+        ) = run(
+            mut db,
+            Some(100000),
+            copy_env(rows),
+            fn(mut tx: Tx, handle: SeqTable[Bytes]) -> Result[(), Error] {
+                if put_next(mut tx, handle, bucket_law_value(21))? != 21 {
+                    fail("attached sequence allocated the wrong IDs")
+                }
+                Ok(())
+            },
+        )? else {
             fail("attached row did not commit")
         }
         durable(mut db, done.ticket)?
@@ -576,10 +791,14 @@ fn residency_crash_case(c: Clock, tasks: Tasks, promote: bool, after: u64, take 
     } else {
         21u64
     }
-    let aborted = run(mut db, Some(CSIM_TX_STEPS), copy_env(rows), fn(mut tx: Tx, handle: SeqTable[
-        Bytes]) -> Result[(), Result[u64, Error]] {
-        Error(put_next(mut tx, handle, residency_value(23)))
-    })?
+    let aborted = run(
+        mut db,
+        Some(CSIM_TX_STEPS),
+        copy_env(rows),
+        fn(mut tx: Tx, handle: SeqTable[Bytes]) -> Result[(), Result[u64, Error]] {
+            Error(put_next(mut tx, handle, residency_value(23)))
+        },
+    )?
     if let Aborted(Undone(value: Ok(candidate), ticket: None)) = aborted {
         if candidate != next_id {
             fail("sequence crash fixture rolled back the wrong candidate")
@@ -588,12 +807,17 @@ fn residency_crash_case(c: Clock, tasks: Tasks, promote: bool, after: u64, take 
         fail("sequence crash fixture acknowledged an aborted candidate")
     }
     let base = version(snapshot(db))
-    df_marker(sim, tasks, "s3.test", "before-change") ?=> |e| residency_cut_error("start marker ",
-        after, e)
+    df_marker(sim, tasks, "s3.test", "before-change")
+        ?=> |e| residency_cut_error("start marker ", after, e)
     let contender = match overtake {
-        Some(nth) => Some(task.spawn(tasks, bytes 8388608,
+        Some(
+            nth,
+        ) => Some(task.spawn(
+            tasks,
+            bytes 8388608,
             ResidencyClaim(tasks, time: sim.time, endpoint: sim.endpoint, nth),
-            residency_overtake)),
+            residency_overtake,
+        )),
         None => None,
     }
     let desired: Residency = if promote {
@@ -637,8 +861,10 @@ fn residency_crash_case(c: Clock, tasks: Tasks, promote: bool, after: u64, take 
         if let Some(take deferred) = take report_pause {
             host_stream.finish_law_report(take deferred, store_key_to_rep(db.store), after_local)
         }
-        failure_result_from_rep(
-            object_writer.residency_cache_eviction(object_state(db), after_local))?
+        failure_result_from_rep(object_writer.residency_cache_eviction(
+            object_state(db),
+            after_local,
+        ))?
     }
     if ack && local_boundary == None {
         let _ = reclaim_barrier(db)
@@ -654,22 +880,41 @@ fn residency_crash_case(c: Clock, tasks: Tasks, promote: bool, after: u64, take 
     if after != 0xffffffffffffffffu64 {
         image = std.sim.fs.new()
     }
-    let (next_cache, next_server) = sim_disk_mount(tasks, c, take image, std.sim.world.plan(seed),
-        4194304)
+    let (
+        next_cache,
+        next_server,
+    ) = sim_disk_mount(tasks, c, take image, std.sim.world.plan(seed), 4194304)
     let restart = df_complete_expired_sim(tasks, c, seed)
     {
-        let mut client = df_client_host(restart.endpoint, restart.time, tasks, "spare.test", seed,
-            "", 1)?
+        let mut client = df_client_host(
+            restart.endpoint,
+            restart.time,
+            tasks,
+            "spare.test",
+            seed,
+            "",
+            1,
+        )?
         for (key, object) in report.objects {
             let due = s3.deadline_after_ms(client, DF_OP_MS)
             let (take stored, _) = s3.store(mut client, key, clone(object.data), due)
             let _ = (take stored) ?=> Remote
         }
     }
-    let (take restarted, take recovered_slot) = residency_crash_service(restart, tasks, r,
-        "spare.test", attached)?
-    let mut recovered = residency_crash_open(restart, tasks, r, next_cache, "spare.test", false,
-        take recovered_slot) ?=> |e| residency_cut_error("reopen ", after, e)
+    let (
+        take restarted,
+        take recovered_slot,
+    ) = residency_crash_service(restart, tasks, r, "spare.test", attached)?
+    let mut recovered = residency_crash_open(
+        restart,
+        tasks,
+        r,
+        next_cache,
+        "spare.test",
+        false,
+        take recovered_slot,
+    )
+        ?=> |e| residency_cut_error("reopen ", after, e)
     let (restored, by_size) = residency_crash_bind(mut recovered, Open)?
     let changed = version(snapshot(recovered)) == base + 1
     if version(snapshot(recovered)) != base && !changed || ack && !changed {
@@ -686,10 +931,14 @@ fn residency_crash_case(c: Clock, tasks: Tasks, promote: bool, after: u64, take 
     if report_version != version(snapshot(recovered)) {
         fail("recovering an interrupted residency change advanced main twice")
     }
-    let after_restart = run(mut recovered, Some(CSIM_TX_STEPS), copy_env(restored), fn(mut tx: Tx,
-        handle: SeqTable[Bytes]) -> Result[u64, Error] {
-        put_next(mut tx, handle, residency_value(23))
-    })?
+    let after_restart = run(
+        mut recovered,
+        Some(CSIM_TX_STEPS),
+        copy_env(restored),
+        fn(mut tx: Tx, handle: SeqTable[Bytes]) -> Result[u64, Error] {
+            put_next(mut tx, handle, residency_value(23))
+        },
+    )?
     let Committed(issued) = after_restart else {
         fail("recovered sequence refused to allocate")
     }
@@ -697,8 +946,13 @@ fn residency_crash_case(c: Clock, tasks: Tasks, promote: bool, after: u64, take 
         fail("recovered sequence reused an acknowledged ID or skipped the rolled-back candidate")
     }
     durable(mut recovered, issued.ticket)?
-    seq_check_residency(reader(recovered, READER_PIN_MIN)?, snapshot(recovered), restored,
-        descriptor, next_id + 1)?
+    seq_check_residency(
+        reader(recovered, READER_PIN_MIN)?,
+        snapshot(recovered),
+        restored,
+        descriptor,
+        next_id + 1,
+    )?
     close(take recovered)?
     if let Some(take service_handle) = take restarted {
         close_journal_service(take service_handle)?
@@ -761,18 +1015,38 @@ fn residency_crash_case(c: Clock, tasks: Tasks, promote: bool, after: u64, take 
 }
 
 @test
-fn tiered_residency_object_crash(d: Dir, c: Clock, tasks: Tasks, out: Stdout) -> Result[(),
-    Error] waits {
+fn tiered_residency_object_crash(
+    d: Dir,
+    c: Clock,
+    tasks: Tasks,
+    out: Stdout,
+) -> Result[(), Error] waits {
     csim_index_conversion_scenario(tasks) ?=> |why| Missing(take why)
     for attached in [false, true] {
         for promote in [true, false] {
-            let trace = residency_crash_case(c, tasks, promote, 0xffffffffffffffffu64, list.new(),
-                None, attached, None)?
+            let trace = residency_crash_case(
+                c,
+                tasks,
+                promote,
+                0xffffffffffffffffu64,
+                list.new(),
+                None,
+                attached,
+                None,
+            )?
             // Both runs lose the process after install. Interrupt the real cache evictor
             // and the attached service's receipt of the cut report on opposite sides.
             for delivered in [false, true] {
-                let local = residency_crash_case(c, tasks, promote, 0xffffffffffffffffu64,
-                    list.new(), None, attached, Some(delivered))?
+                let local = residency_crash_case(
+                    c,
+                    tasks,
+                    promote,
+                    0xffffffffffffffffu64,
+                    list.new(),
+                    None,
+                    attached,
+                    Some(delivered),
+                )?
                 let mut local_witness = string.new()
                 residency_history_walk(local, d, attached, mut local_witness)?
             }
@@ -782,8 +1056,8 @@ fn tiered_residency_object_crash(d: Dir, c: Clock, tasks: Tasks, out: Stdout) ->
             for req in trace.requests {
                 if req.key == "before-change" {
                     inside = true
-                } else if inside && (req.method == "POST" || req.method == "PUT" || req.method ==
-                    "DELETE") {
+                } else if inside
+                    && (req.method == "POST" || req.method == "PUT" || req.method == "DELETE") {
                     list.push(mut cuts, prior)
                 }
                 prior += 1
@@ -791,11 +1065,13 @@ fn tiered_residency_object_crash(d: Dir, c: Clock, tasks: Tasks, out: Stdout) ->
             if list.len(cuts) < 4 {
                 fail("residency crash control missed its immutable writes and head advance")
             }
-            let mut receipt = string.from(if promote {
-                "promotion"
-            } else {
-                "demotion"
-            })
+            let mut receipt = string.from(
+                if promote {
+                    "promotion"
+                } else {
+                    "demotion"
+                },
+            )
             if attached {
                 string.push(mut receipt, " attached")
             }
@@ -815,36 +1091,70 @@ fn tiered_residency_object_crash(d: Dir, c: Clock, tasks: Tasks, out: Stdout) ->
                 if !attached && expected.key == "head" && expected.method == "PUT" {
                     for race in [false, true] {
                         let mut holds: List[s3.sim.Hold] = list.new()
-                        list.push(mut holds, s3.sim.Hold(method: "PUT", key: "head", from: nth,
-                            count: 1, until: if race {
-                            Applied("PUT", "head", nth + 1)
-                        } else {
-                            At(0)
-                        }, then: if race {
-                            Apply
-                        } else {
-                            ApplyLoseReply
-                        }))
-                        let result = residency_crash_case(c, tasks, promote, if race {
-                            at
-                        } else {
-                            0xffffffffffffffffu64
-                        }, take holds, if race {
-                            Some(nth)
-                        } else {
-                            None
-                        }, false, None)?
+                        list.push(
+                            mut holds,
+                            s3.sim.Hold(
+                                method: "PUT",
+                                key: "head",
+                                from: nth,
+                                count: 1,
+                                until: if race {
+                                    Applied("PUT", "head", nth + 1)
+                                } else {
+                                    At(0)
+                                },
+                                then: if race {
+                                    Apply
+                                } else {
+                                    ApplyLoseReply
+                                },
+                            ),
+                        )
+                        let result = residency_crash_case(
+                            c,
+                            tasks,
+                            promote,
+                            if race {
+                                at
+                            } else {
+                                0xffffffffffffffffu64
+                            },
+                            take holds,
+                            if race {
+                                Some(nth)
+                            } else {
+                                None
+                            },
+                            false,
+                            None,
+                        )?
                         let mut witness = string.from("")
                         residency_history_walk(result, d, false, mut witness)?
                     }
                 }
                 for apply in [false, true] {
                     let mut holds: List[s3.sim.Hold] = list.new()
-                    list.push(mut holds, s3.sim.Hold(method: clone(expected.method),
-                        key: clone(expected.key), from: nth, count: 1, until: At(0),
-                        then: CutWire(apply)))
-                    let cut = residency_crash_case(c, tasks, promote, at, take holds, None,
-                        attached, None)?
+                    list.push(
+                        mut holds,
+                        s3.sim.Hold(
+                            method: clone(expected.method),
+                            key: clone(expected.key),
+                            from: nth,
+                            count: 1,
+                            until: At(0),
+                            then: CutWire(apply),
+                        ),
+                    )
+                    let cut = residency_crash_case(
+                        c,
+                        tasks,
+                        promote,
+                        at,
+                        take holds,
+                        None,
+                        attached,
+                        None,
+                    )?
                     let mut occurrences = 0u64
                     let mut reached = false
                     for witness in cut.requests {
@@ -867,11 +1177,14 @@ fn tiered_residency_object_crash(d: Dir, c: Clock, tasks: Tasks, out: Stdout) ->
                     string.push(mut receipt, expected.method)
                     string.push(mut receipt, " ")
                     string.push(mut receipt, expected.key)
-                    string.push(mut receipt, if apply {
-                        " applied"
-                    } else {
-                        " dropped"
-                    })
+                    string.push(
+                        mut receipt,
+                        if apply {
+                            " applied"
+                        } else {
+                            " dropped"
+                        },
+                    )
                     residency_history_walk(cut, d, attached, mut receipt)?
                     string.push(mut receipt, "\n")
                 }

@@ -113,13 +113,17 @@ fn pick(c: bool, a: u64) -> u64 {
     let x = a + 1
     let y = a + 2
     if c {
-        apply_view(fn(k: u64) -> u64 {
-            x * 2 * k + y
-        })
+        apply_view(
+            fn(k: u64) -> u64 {
+                x * 2 * k + y
+            },
+        )
     } else {
-        apply_view(fn(k: u64) -> u64 {
-            x * 3 * k + y
-        })
+        apply_view(
+            fn(k: u64) -> u64 {
+                x * 3 * k + y
+            },
+        )
     }
 }
 
@@ -128,8 +132,13 @@ fn sibling() -> u64 {
 }
 
 pub fn main() -> Result[(), Exit] {
-    if arm() == 14 && joined() == 16 && looped() == 19 && owning() == 8 && owning_record() == 8 &&
-        nested() == 8 && sibling() == 66 {
+    if arm() == 14
+        && joined() == 16
+        && looped() == 19
+        && owning() == 8
+        && owning_record() == 8
+        && nested() == 8
+        && sibling() == 66 {
         Ok(())
     } else {
         Error(Exit(status: 1))

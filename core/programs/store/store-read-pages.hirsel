@@ -10,13 +10,29 @@ pub fn page_limits(rows: u64, byte_limit: u64) -> Result[(), types.Failure] noal
 
 type SnapshotPagePlan =
     PlanEmpty
-    | PlanTiered(pager.TieredPageSource, Option[ColdWitness], Arc[pager.TieredReaderGrant],
-        pager.TieredPinRoot, page_layout.Slot, bool, bool, Bytes)
+    | PlanTiered(
+        pager.TieredPageSource,
+        Option[ColdWitness],
+        Arc[pager.TieredReaderGrant],
+        pager.TieredPinRoot,
+        page_layout.Slot,
+        bool,
+        bool,
+        Bytes,
+    )
     | PlanMemory(pages.CollectionCursor, Bytes)
 
-fn plan_snapshot_collection_page(r: ReaderState, lease: Option[Arc[pages.CaptureLease]],
-    data: pages.PageTree, opened: u64, branch: u32, source: u32, table: u32, low: std.omap.Bound[
-    Bytes], high: Bytes) -> Result[SnapshotPagePlan, types.Failure] {
+fn plan_snapshot_collection_page(
+    r: ReaderState,
+    lease: Option[Arc[pages.CaptureLease]],
+    data: pages.PageTree,
+    opened: u64,
+    branch: u32,
+    source: u32,
+    table: u32,
+    low: std.omap.Bound[Bytes],
+    high: Bytes,
+) -> Result[SnapshotPagePlan, types.Failure] {
     if let Some(inventory) = view data.paging {
         let id = catalog.prefix(source)?
         if let Some((edge, descriptor)) = page_layout.collection_slot(data.root, id) {
@@ -31,14 +47,26 @@ fn plan_snapshot_collection_page(r: ReaderState, lease: Option[Arc[pages.Capture
                 }
             }
             if tiered_rows || tiered_owner {
-                let (take input, take witness, take grant, root) = snapshot_pager(r, lease,
-                    inventory, opened, branch, pages.tree_stamp(data))?
+                let (
+                    take input,
+                    take witness,
+                    take grant,
+                    root,
+                ) = snapshot_pager(r, lease, inventory, opened, branch, pages.tree_stamp(data))?
                 let start = scan_page_start(low, id)?
                 if list.len(start) < 4 || start >= high {
                     return Ok(PlanEmpty)
                 }
-                return Ok(PlanTiered(take input, take witness, take grant, root, clone(edge),
-                    tiered_rows, tiered_owner, take start))
+                return Ok(PlanTiered(
+                    take input,
+                    take witness,
+                    take grant,
+                    root,
+                    clone(edge),
+                    tiered_rows,
+                    tiered_owner,
+                    take start,
+                ))
             }
         }
     }
@@ -50,10 +78,18 @@ fn plan_snapshot_collection_page(r: ReaderState, lease: Option[Arc[pages.Capture
     Ok(PlanMemory(take initial, take leading))
 }
 
-fn tiered_page_next_raw(attempt: core.Cell[pager.TieredTouchSet], visible: Map[pager.TieredCacheKey,
-    Arc[format.TieredFrame]], data: pages.PageTree, edge: page_layout.Slot, source: u32,
-    tiered_rows: bool, edits: Option[View[Arc[pages.ReplayOverlay]]], start: Bytes, high: Bytes,
-    previous: Option[Bytes]) -> Result[Option[(Bytes, Arc[Bytes])], types.Failure] {
+fn tiered_page_next_raw(
+    attempt: core.Cell[pager.TieredTouchSet],
+    visible: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+    data: pages.PageTree,
+    edge: page_layout.Slot,
+    source: u32,
+    tiered_rows: bool,
+    edits: Option[View[Arc[pages.ReplayOverlay]]],
+    start: Bytes,
+    high: Bytes,
+    previous: Option[Bytes],
+) -> Result[Option[(Bytes, Arc[Bytes])], types.Failure] {
     if tiered_rows {
         if let Some(last_key) = previous {
             let after = pager.scan_page_after(last_key)?
@@ -67,70 +103,169 @@ fn tiered_page_next_raw(attempt: core.Cell[pager.TieredTouchSet], visible: Map[p
     }
 }
 
-pub fn read_snapshot_collection_page[K, V, R: shareable + send](r: ReaderState, lease: Option[Arc[
-    pages.CaptureLease]], data: pages.PageTree, opened: u64, branch: u32, source: u32,
-    decoder: RowDecoder[K, R], take low: std.omap.Bound[Bytes], take high: Bytes, row_limit: u64,
-    byte_limit: u64, decode: fn(R, u32, Bytes) -> Result[V, types.Failure]) -> Result[SnapshotPage[
-    K, V], types.Failure] waits {
-    match plan_snapshot_collection_page(r, lease, data, opened, branch, source, decoder.table, low,
-        high)? {
+pub fn read_snapshot_collection_page[K, V, R: shareable + send](
+    r: ReaderState,
+    lease: Option[Arc[pages.CaptureLease]],
+    data: pages.PageTree,
+    opened: u64,
+    branch: u32,
+    source: u32,
+    decoder: RowDecoder[K, R],
+    take low: std.omap.Bound[Bytes],
+    take high: Bytes,
+    row_limit: u64,
+    byte_limit: u64,
+    decode: fn(R, u32, Bytes) -> Result[V, types.Failure],
+) -> Result[SnapshotPage[K, V], types.Failure] waits {
+    match plan_snapshot_collection_page(
+        r,
+        lease,
+        data,
+        opened,
+        branch,
+        source,
+        decoder.table,
+        low,
+        high,
+    )? {
         PlanEmpty => Ok(SnapshotPage(rows: list.new(), byte_count: 0, next: None)),
-        PlanTiered(take input, take witness, take grant, root, edge, tiered_rows, tiered_owner,
-            take start) => {
+        PlanTiered(
+            take input,
+            take witness,
+            take grant,
+            root,
+            edge,
+            tiered_rows,
+            tiered_owner,
+            take start,
+        ) => {
             let hint = list.slice(start, 4, list.len(start))
             let edits = match data.replay {
                 Some(replay) => std.omap.get(replay.collections, source),
                 None => None,
             }
-            retry_tiered_read(input, witness, grant, root, hint, None, TieredForward, scoped fn(
-                attempt: core.Cell[pager.TieredTouchSet], visible: Map[pager.TieredCacheKey, Arc[
-                format.TieredFrame]]) -> Result[SnapshotPage[K, V], types.Failure] {
-                let mut walk = ()
-                read_snapshot_page(types.copied(high)?, row_limit, byte_limit, mut walk, scoped fn(
-                    mut _walk: (), previous: Option[Bytes], full: bool, remaining: Option[u64]) ->
-                    Result[SnapshotPageStep[K, V], types.Failure] {
-                    let Some((take key, raw)) = tiered_page_next_raw(attempt, visible, data, edge,
-                        source, tiered_rows, edits, start, high, previous)? else {
-                        return Ok(PageEnd)
-                    }
-                    if full {
-                        return Ok(PageLimit)
-                    }
-                    let resolved = tiered_snapshot_row(attempt, visible, data, decoder, key, raw,
-                        remaining, decode)
-                    // A missed Cold primary demands the primaries of the
-                    // index rows the attempt can see with it (§13.3
-                    // "Batched index primaries").
-                    if let Error(Missed) = view resolved {
-                        if tiered_owner {
-                            gather_snapshot_index(attempt, visible, data, edge, source, tiered_rows,
-                                edits, key, high, decoder.table, decoder.unique, decoder.skip)?
-                        }
-                    }
-                    let row = (take resolved)?
-                    Ok(snapshot_page_step(take key, take row))
-                })
-            })
+            retry_tiered_read(
+                input,
+                witness,
+                grant,
+                root,
+                hint,
+                None,
+                TieredForward,
+                scoped fn(
+                    attempt: core.Cell[pager.TieredTouchSet],
+                    visible: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+                ) -> Result[SnapshotPage[K, V], types.Failure] {
+                    let mut walk = ()
+                    read_snapshot_page(
+                        types.copied(high)?,
+                        row_limit,
+                        byte_limit,
+                        mut walk,
+                        scoped fn(
+                            mut _walk: (),
+                            previous: Option[Bytes],
+                            full: bool,
+                            remaining: Option[u64],
+                        ) -> Result[SnapshotPageStep[K, V], types.Failure] {
+                            let Some(
+                                (take key, raw),
+                            ) = tiered_page_next_raw(
+                                attempt,
+                                visible,
+                                data,
+                                edge,
+                                source,
+                                tiered_rows,
+                                edits,
+                                start,
+                                high,
+                                previous,
+                            )? else {
+                                return Ok(PageEnd)
+                            }
+                            if full {
+                                return Ok(PageLimit)
+                            }
+                            let resolved = tiered_snapshot_row(
+                                attempt,
+                                visible,
+                                data,
+                                decoder,
+                                key,
+                                raw,
+                                remaining,
+                                decode,
+                            )
+                            // A missed Cold primary demands the primaries of the
+                            // index rows the attempt can see with it (§13.3
+                            // "Batched index primaries").
+                            if let Error(Missed) = view resolved {
+                                if tiered_owner {
+                                    gather_snapshot_index(
+                                        attempt,
+                                        visible,
+                                        data,
+                                        edge,
+                                        source,
+                                        tiered_rows,
+                                        edits,
+                                        key,
+                                        high,
+                                        decoder.table,
+                                        decoder.unique,
+                                        decoder.skip,
+                                    )?
+                                }
+                            }
+                            let row = (take resolved)?
+                            Ok(snapshot_page_step(take key, take row))
+                        },
+                    )
+                },
+            )
         },
         PlanMemory(take initial, take leading) => {
             let mut cursor = take initial
-            read_snapshot_page(take high, row_limit, byte_limit, mut cursor, scoped fn(
-                mut current: pages.CollectionCursor, previous: Option[Bytes], full: bool,
-                remaining: Option[u64]) -> Result[SnapshotPageStep[K, V], types.Failure] {
-                let stepped = page_layout.cursor_read(mut current.walk, scoped fn(suffix: Bytes,
-                    raw: Bytes) -> Result[SnapshotPageStep[K, V], types.Failure] {
-                    if full {
-                        return Ok(PageLimit)
+            read_snapshot_page(
+                take high,
+                row_limit,
+                byte_limit,
+                mut cursor,
+                scoped fn(
+                    mut current: pages.CollectionCursor,
+                    previous: Option[Bytes],
+                    full: bool,
+                    remaining: Option[u64],
+                ) -> Result[SnapshotPageStep[K, V], types.Failure] {
+                    let stepped = page_layout.cursor_read(
+                        mut current.walk,
+                        scoped fn(
+                            suffix: Bytes,
+                            raw: Bytes,
+                        ) -> Result[SnapshotPageStep[K, V], types.Failure] {
+                            if full {
+                                return Ok(PageLimit)
+                            }
+                            let key = pages.collection_row_key(leading, suffix)
+                            let row = advance_rows(
+                                decoder,
+                                data,
+                                key,
+                                raw,
+                                remaining,
+                                decode,
+                                ignore_seen,
+                            )?
+                            Ok(snapshot_page_step(take key, take row))
+                        },
+                    )
+                    match take stepped {
+                        Some(take step) => take step,
+                        None => Ok(PageEnd),
                     }
-                    let key = pages.collection_row_key(leading, suffix)
-                    let row = advance_rows(decoder, data, key, raw, remaining, decode, ignore_seen)?
-                    Ok(snapshot_page_step(take key, take row))
-                })
-                match take stepped {
-                    Some(take step) => take step,
-                    None => Ok(PageEnd),
-                }
-            })
+                },
+            )
         },
     }
 }
@@ -145,17 +280,28 @@ fn scan_page_start(low: std.omap.Bound[Bytes], id: Bytes) -> Result[Bytes, types
 
 type SnapshotPageStep[K, V] = PageEnd | PageLimit | PageValue(Bytes, (K, V), u64)
 
-fn snapshot_page_step[K, V](take key: Bytes, take row: Option[((K, V), u64)]) -> SnapshotPageStep[K,
-    V] {
+fn snapshot_page_step[K, V](
+    take key: Bytes,
+    take row: Option[((K, V), u64)],
+) -> SnapshotPageStep[K, V] {
     match take row {
         Some((take value, size)) => PageValue(take key, take value, size),
         None => PageLimit,
     }
 }
 
-fn read_snapshot_page[K, V, W](take high: Bytes, row_limit: u64, byte_limit: u64, mut walk: W,
-    advance: scoped[view] fn(mut W, Option[Bytes], bool, Option[u64]) -> Result[SnapshotPageStep[K,
-    V], types.Failure]) -> Result[SnapshotPage[K, V], types.Failure] {
+fn read_snapshot_page[K, V, W](
+    take high: Bytes,
+    row_limit: u64,
+    byte_limit: u64,
+    mut walk: W,
+    advance: scoped[view] fn(
+        mut W,
+        Option[Bytes],
+        bool,
+        Option[u64],
+    ) -> Result[SnapshotPageStep[K, V], types.Failure],
+) -> Result[SnapshotPage[K, V], types.Failure] {
     let mut page: List[(K, V)] = list.new()
     let mut byte_count = 0u64
     let mut final_item: Option[Bytes] = None

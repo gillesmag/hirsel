@@ -64,25 +64,27 @@ fn reinsert_order() -> u64 {
 // 1 + 2 + 33 + 4 = 40.
 // expect: run insert_upsert() = 1234040
 fn upserted(grow: bool) -> Result[Result[Result[u64, Capacity], Causes], Capacity] {
-    isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 128 {
-            let mut m: Map[u64, u64] = map.new()
-            for i in 1u64 .. 5 {
-                map.insert(mut m, i, i)
+    isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 128 {
+                let mut m: Map[u64, u64] = map.new()
+                for i in 1u64 .. 5 {
+                    map.insert(mut m, i, i)
+                }
+                map.insert(mut m, 3, 33)
+                if grow {
+                    map.insert(mut m, 5, 55)
+                }
+                let mut order: u64 = 0
+                let mut sum: u64 = 0
+                for (k, v) in m {
+                    order = order * 10 + k
+                    sum += v
+                }
+                order * 1000 + sum
             }
-            map.insert(mut m, 3, 33)
-            if grow {
-                map.insert(mut m, 5, 55)
-            }
-            let mut order: u64 = 0
-            let mut sum: u64 = 0
-            for (k, v) in m {
-                order = order * 10 + k
-                sum += v
-            }
-            order * 1000 + sum
-        }
-    })
+        },
+    )
 }
 
 fn insert_upsert() -> u64 {
@@ -138,8 +140,8 @@ fn get_or_insert_capacity() -> bool {
                 return false
             }
             let mut retry: Map[String, u64] = map.new()
-            result.unwrap(map.get_or_insert(mut retry, take returned_key, value)) == 7 &&
-                map.get_or(retry, "abc", 0) == 7
+            result.unwrap(map.get_or_insert(mut retry, take returned_key, value)) == 7
+                && map.get_or(retry, "abc", 0) == 7
         },
         _ => false,
     }
@@ -159,10 +161,14 @@ fn get_or_insert_present_bound() -> u64 {
 // expect: run update_present_result() = 1122
 fn update_present_result() -> u64 {
     let mut m = one_entry()
-    let r = map.update(mut m, 1, fn(mut v: u64) -> u64 {
-        v += 1;
-        v * 2
-    })
+    let r = map.update(
+        mut m,
+        1,
+        fn(mut v: u64) -> u64 {
+            v += 1;
+            v * 2
+        },
+    )
     option.unwrap(r) + map.get_or(m, 1, 0) * 100
 }
 
@@ -170,9 +176,13 @@ fn update_present_result() -> u64 {
 // expect: run update_absent() = true
 fn update_absent() -> bool {
     let mut m = one_entry()
-    let r = map.update(mut m, 2, fn(mut v: u64) -> u64 {
-        fail("absent callback")
-    })
+    let r = map.update(
+        mut m,
+        2,
+        fn(mut v: u64) -> u64 {
+            fail("absent callback")
+        },
+    )
     let absent = match r {
         None => true,
         _ => false
@@ -188,9 +198,13 @@ fn update_owned_no_admission() -> u64 {
     list.push(mut xs, 2)
     map.insert(mut m, 1, take xs)
     let r = bound bytes 0 {
-        map.update(mut m, 1, fn(mut v: List[u64]) -> u64 {
-            option.unwrap(list.pop(mut v))
-        })
+        map.update(
+            mut m,
+            1,
+            fn(mut v: List[u64]) -> u64 {
+                option.unwrap(list.pop(mut v))
+            },
+        )
     }
     option.unwrap(result.unwrap(r))
 }
@@ -202,9 +216,13 @@ fn update_keeps_order() -> u64 {
     for i in 1u64 .. 4 {
         map.insert(mut m, i, i)
     }
-    let _ = map.update(mut m, 2, fn(mut v: u64) {
-        v += 10
-    })
+    let _ = map.update(
+        mut m,
+        2,
+        fn(mut v: u64) {
+            v += 10
+        },
+    )
     let mut n: u64 = 0
     for (k, _) in m {
         n = n * 10 + k
@@ -216,9 +234,13 @@ fn update_keeps_order() -> u64 {
 // expect: run update_empty() = true
 fn update_empty() -> bool {
     let mut m: Map[u64, u64] = map.new()
-    let r = map.update(mut m, 1, fn(mut v: u64) -> u64 {
-        fail("empty callback")
-    })
+    let r = map.update(
+        mut m,
+        1,
+        fn(mut v: u64) -> u64 {
+            fail("empty callback")
+        },
+    )
     match r {
         None => map.len(m) == 0,
         _ => false
@@ -229,10 +251,14 @@ fn update_empty() -> bool {
 // expect: run update_owning_result() = 114
 fn update_owning_result() -> u64 {
     let mut m = one_entry()
-    let returned = option.unwrap(map.update(mut m, 1, fn(mut v: u64) -> String {
-        v += 1
-        string.from("done")
-    }))
+    let returned = option.unwrap(map.update(
+        mut m,
+        1,
+        fn(mut v: u64) -> String {
+            v += 1
+            string.from("done")
+        },
+    ))
     let noise = string.from("xxxx")
     if returned != "done" || noise != "xxxx" {
         return 99
@@ -291,8 +317,9 @@ fn reserve_churn() -> bool {
         }
         let _ = map.remove(mut m, 0)
         match map.try_reserve(mut m, 1) {
-            Error(c) => c.requested == 512 && map.get_or(m, 1, 0) == 11 && map.get_or(m, 7, 0) ==
-                17,
+            Error(
+                c,
+            ) => c.requested == 512 && map.get_or(m, 1, 0) == 11 && map.get_or(m, 7, 0) == 17,
             Ok(()) => false,
         }
     }
@@ -363,8 +390,10 @@ fn reserve_churn() -> bool {
         }
         next == 17
     }
-    result.unwrap(dense) && result.unwrap(half_compacts) && result.unwrap(repeated) &&
-        result.unwrap(larger)
+    result.unwrap(dense)
+        && result.unwrap(half_compacts)
+        && result.unwrap(repeated)
+        && result.unwrap(larger)
 }
 
 // Growth from empty is max(len + n, 4, 2 x 0) = 4 entries: 4 x 32 = 128 bytes, refused
@@ -372,13 +401,17 @@ fn reserve_churn() -> bool {
 // expect: run reserve_charge() = 11
 fn reserve_charge() -> u64 {
     let mut a: Map[u64, u64] = map.new()
-    let under = result.unwrap(bound bytes 127 {
-        map.try_reserve(mut a, 3)
-    })
+    let under = result.unwrap(
+        bound bytes 127 {
+            map.try_reserve(mut a, 3)
+        },
+    )
     let mut b: Map[u64, u64] = map.new()
-    let exact = result.unwrap(bound bytes 128 {
-        map.try_reserve(mut b, 3)
-    })
+    let exact = result.unwrap(
+        bound bytes 128 {
+            map.try_reserve(mut b, 3)
+        },
+    )
     let refused: u64 = match under {
         Error(_) => 1,
         Ok(()) => 0

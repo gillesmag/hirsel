@@ -2,8 +2,10 @@
 // RUNNER-SPEC §Telemetry. Nothing here reads the sink.
 // W3C Trace Context version 00. The header has fixed length, lower-case hex and nonzero ids.
 fn parse_traceparent(value: Bytes) -> Option[std.telemetry.Context] noalloc {
-    if list.len(value) != 55 || list.slice(value, 0, 3) != string.as_bytes("00-") || value[35] !=
-        b'-' || value[52] != b'-' {
+    if list.len(value) != 55
+        || list.slice(value, 0, 3) != string.as_bytes("00-")
+        || value[35] != b'-'
+        || value[52] != b'-' {
         return None
     }
     let mut raw: Inline[u8, 25] = [0; 25]
@@ -195,8 +197,12 @@ resource type CallSpan: send {
     id: u64,
     name: u32
 } drop(s) {
-    telemetry.close(s.t, telemetry.SpanId(id: s.id),
-        std.telemetry.failed(telemetry.Name(id: s.name)), Dropped(result: ABANDONED))
+    telemetry.close(
+        s.t,
+        telemetry.SpanId(id: s.id),
+        std.telemetry.failed(telemetry.Name(id: s.name)),
+        Dropped(result: ABANDONED),
+    )
 }
 
 // Opens a span named name with context at. A refused span block leaves it unrecorded.
@@ -206,8 +212,11 @@ fn open_span(sink: Option[Telemetry], at: std.telemetry.Context, name: u32) -> O
     match CallSpan(t, id: id.id, name) {
         Ok(span) => {
             telemetry.open(t, id)
-            std.telemetry.annotate(std.telemetry.scope(t, Some(at)), telemetry.Name(id: name),
-                Uint(0))
+            std.telemetry.annotate(
+                std.telemetry.scope(t, Some(at)),
+                telemetry.Name(id: name),
+                Uint(0),
+            )
             Some(span)
         },
         Error(_) => None,
@@ -269,8 +278,14 @@ fn stop_tag(stop: store.Stop) -> (CallTag, u32) noalloc {
 
 // Counts a settled call and closes its span with its record. number is the Raised reason
 // or the Refusal's variant ordinal. A call with no span is still counted.
-fn end_call(t: Option[Telemetry], take span: Option[CallSpan], facts: CallFacts, tag: CallTag,
-    number: u32, version: u64) {
+fn end_call(
+    t: Option[Telemetry],
+    take span: Option[CallSpan],
+    facts: CallFacts,
+    tag: CallTag,
+    number: u32,
+    version: u64,
+) {
     if let Some(sink) = t {
         telemetry.add(sink, telemetry.Cell(index: int.narrow(telemetry.dim(tag))), 1)
     }
@@ -282,9 +297,20 @@ fn end_call(t: Option[Telemetry], take span: Option[CallSpan], facts: CallFacts,
         Returned => name,
         _ => std.telemetry.failed(name),
     }
-    telemetry.close(sink, id, named, CallRecord(result: int.narrow(telemetry.dim(tag)), number,
-        entry: facts.entry, arg_bytes: facts.arg_bytes, version, deadline: facts.deadline,
-        replayed: false))
+    telemetry.close(
+        sink,
+        id,
+        named,
+        CallRecord(
+            result: int.narrow(telemetry.dim(tag)),
+            number,
+            entry: facts.entry,
+            arg_bytes: facts.arg_bytes,
+            version,
+            deadline: facts.deadline,
+            replayed: false,
+        ),
+    )
 }
 
 // A park or unpark point record: the call's span id and entry ordinal.
@@ -362,8 +388,18 @@ fn end_fire(take fire: Fire, tag: FireTag, retry_ms: u64) {
         Held => name,
         _ => std.telemetry.failed(name),
     }
-    telemetry.close(sink, id, named, FireRecord(result: int.narrow(telemetry.dim(tag)),
-        entry: facts.entry, attempt: facts.attempt, lateness_ms: facts.lateness_ms, retry_ms))
+    telemetry.close(
+        sink,
+        id,
+        named,
+        FireRecord(
+            result: int.narrow(telemetry.dim(tag)),
+            entry: facts.entry,
+            attempt: facts.attempt,
+            lateness_ms: facts.lateness_ms,
+            retry_ms,
+        ),
+    )
 }
 
 // A Room value a session owner lost: the pen's subscription id (a Room key is application
@@ -411,8 +447,11 @@ fn open_wake(mut tel: HeadTelemetry, woken: bool) -> Wake {
 // A phase mark under the wake span: one keyed record, stamped when the phase is reached.
 fn mark_wake(w: Wake, phase: u64) {
     if let Some(s) = w.span {
-        std.telemetry.annotate(std.telemetry.scope(s.t, Some(w.at)), telemetry.Name(id: PLACE_WAKE),
-            Uint(phase))
+        std.telemetry.annotate(
+            std.telemetry.scope(s.t, Some(w.at)),
+            telemetry.Name(id: PLACE_WAKE),
+            Uint(phase),
+        )
     }
 }
 

@@ -1,11 +1,24 @@
 fn unreserved(x: u8) -> bool noalloc {
-    int.is_ascii_alpha(x) || int.is_ascii_digit(x) || x == b'-' || x == b'.' || x == b'_' || x ==
-        b'~'
+    int.is_ascii_alpha(x)
+        || int.is_ascii_digit(x)
+        || x == b'-'
+        || x == b'.'
+        || x == b'_'
+        || x == b'~'
 }
 
 fn sub_delim(x: u8) -> bool noalloc {
-    x == b'!' || x == b'$' || x == b'&' || x == 39 || x == b'(' || x == b')' || x == b'*' || x ==
-        b'+' || x == b',' || x == b';' || x == b'='
+    x == b'!'
+        || x == b'$'
+        || x == b'&'
+        || x == 39
+        || x == b'('
+        || x == b')'
+        || x == b'*'
+        || x == b'+'
+        || x == b','
+        || x == b';'
+        || x == b'='
 }
 
 // RFC 3986 IP-literal accepts every IPv6 spelling (including an embedded
@@ -46,8 +59,9 @@ pub fn relay_fields(mut out: List[(Bytes, Bytes)], input: Bytes, head: View[http
     for i in 0u64 .. head.count {
         let field = head.fields[i]
         let name = list.slice(input, field.name.start, field.name.end)
-        if http_request.reserved(name) || is_hop_by_hop(name) || connection_names(input, head,
-            connections, name) {
+        if http_request.reserved(name)
+            || is_hop_by_hop(name)
+            || connection_names(input, head, connections, name) {
             continue
         }
         let value = list.slice(input, field.value.start, field.value.end)
@@ -67,17 +81,23 @@ pkg fn connection_mask(input: Bytes, head: View[http1.Head]) -> u64 {
 }
 
 pkg fn is_hop_by_hop(name: Bytes) -> bool noalloc {
-    http1.equal_ascii(name, string.as_bytes("connection")) || http1.equal_ascii(name,
-        string.as_bytes("keep-alive")) || http1.equal_ascii(name, string.as_bytes(
-        "proxy-authenticate")) || http1.equal_ascii(name, string.as_bytes("proxy-authorization")) ||
-        http1.equal_ascii(name, string.as_bytes("proxy-connection")) || http1.equal_ascii(name,
-        string.as_bytes("te")) || http1.equal_ascii(name, string.as_bytes("trailer")) ||
-        http1.equal_ascii(name, string.as_bytes("transfer-encoding")) || http1.equal_ascii(name,
-        string.as_bytes("upgrade"))
+    http1.equal_ascii(name, string.as_bytes("connection"))
+        || http1.equal_ascii(name, string.as_bytes("keep-alive"))
+        || http1.equal_ascii(name, string.as_bytes("proxy-authenticate"))
+        || http1.equal_ascii(name, string.as_bytes("proxy-authorization"))
+        || http1.equal_ascii(name, string.as_bytes("proxy-connection"))
+        || http1.equal_ascii(name, string.as_bytes("te"))
+        || http1.equal_ascii(name, string.as_bytes("trailer"))
+        || http1.equal_ascii(name, string.as_bytes("transfer-encoding"))
+        || http1.equal_ascii(name, string.as_bytes("upgrade"))
 }
 
-pkg fn connection_names(input: Bytes, head: View[http1.Head], connections: u64, name: Bytes) ->
-    bool noalloc {
+pkg fn connection_names(
+    input: Bytes,
+    head: View[http1.Head],
+    connections: u64,
+    name: Bytes,
+) -> bool noalloc {
     let mut fields = connections
     while fields != 0 {
         let i: u64 = int.widen(int.trailing_zeros(fields))
@@ -141,8 +161,9 @@ pub fn valid_authority(b: Bytes) -> bool noalloc {
         while at < n && b[at] != b':' {
             let c = b[at]
             if c == b'%' {
-                if n - at < 3 || int.ascii_digit(b[at + 1], 16) == None || int.ascii_digit(b[at +
-                    2], 16) == None {
+                if n - at < 3
+                    || int.ascii_digit(b[at + 1], 16) == None
+                    || int.ascii_digit(b[at + 2], 16) == None {
                     return false
                 }
                 at += 3
@@ -190,11 +211,12 @@ pub fn authority_port(b: Bytes) -> Option[(u64, u16)] noalloc {
 }
 
 pub fn reserved_field(name: Bytes) -> bool noalloc {
-    http1.equal_ascii(name, string.as_bytes("content-length")) || http1.equal_ascii(name,
-        string.as_bytes("transfer-encoding")) || http1.equal_ascii(name, string.as_bytes(
-        "connection")) || http1.equal_ascii(name, string.as_bytes("idempotent-outcome")) ||
-        http1.equal_ascii(name, string.as_bytes("hirsel-refused")) || http1.equal_ascii(name,
-        string.as_bytes("hirsel-budget"))
+    http1.equal_ascii(name, string.as_bytes("content-length"))
+        || http1.equal_ascii(name, string.as_bytes("transfer-encoding"))
+        || http1.equal_ascii(name, string.as_bytes("connection"))
+        || http1.equal_ascii(name, string.as_bytes("idempotent-outcome"))
+        || http1.equal_ascii(name, string.as_bytes("hirsel-refused"))
+        || http1.equal_ascii(name, string.as_bytes("hirsel-budget"))
 }
 
 pub fn valid_field(name: Bytes, value: Bytes) -> bool noalloc {
@@ -317,8 +339,11 @@ fn transfer_parameters_end(b: Bytes, start: u64, end: u64) -> Result[u64, http.B
 
 // The field mask preserves order without scanning unrelated fields again.
 // A comma inside a quoted parameter does not separate transfer codings.
-pub fn transfer_framing(b: Bytes, h: View[http1.Head], fields: u64) -> Result[http.Framing,
-    http.BodyError] noalloc {
+pub fn transfer_framing(
+    b: Bytes,
+    h: View[http1.Head],
+    fields: u64,
+) -> Result[http.Framing, http.BodyError] noalloc {
     let mut remaining = fields
     let mut chunked = false
     let mut unknown = false
@@ -394,8 +419,12 @@ fn framing_fields() -> FramingFields noalloc {
     FramingFields(lengths: 0, encoding_fields: 0, length: empty)
 }
 
-fn count_framing(mut fields: FramingFields, kind: RequestField, value: http1.Span,
-    index: u64) noalloc {
+fn count_framing(
+    mut fields: FramingFields,
+    kind: RequestField,
+    value: http1.Span,
+    index: u64,
+) noalloc {
     match kind {
         LengthField => {
             fields.lengths += 1
@@ -420,8 +449,10 @@ fn connection_upgrade(b: Bytes, h: View[http1.Head], connections: u64) -> bool n
     false
 }
 
-pub fn request_policy(b: Bytes, h: View[http1.Head]) -> Result[(RequestHead, FramingFields),
-    u16] noalloc {
+pub fn request_policy(
+    b: Bytes,
+    h: View[http1.Head],
+) -> Result[(RequestHead, FramingFields), u16] noalloc {
     let verb = part(b, h.method)
     let mut host: Option[http1.Span] = None
     let mut expect = false
@@ -441,8 +472,9 @@ pub fn request_policy(b: Bytes, h: View[http1.Head]) -> Result[(RequestHead, Fra
                 host = Some(f.value)
             },
             ExpectField => {
-                if expect || h.version == 0 || !http1.equal_ascii(part(b, f.value), string.as_bytes(
-                    "100-continue")) {
+                if expect
+                    || h.version == 0
+                    || !http1.equal_ascii(part(b, f.value), string.as_bytes("100-continue")) {
                     return Error(417)
                 }
                 expect = true
@@ -469,9 +501,15 @@ pub fn request_policy(b: Bytes, h: View[http1.Head]) -> Result[(RequestHead, Fra
             return Error(400)
         }
         let end = h.target.end
-        let head = RequestHead(authority: Some(h.target), path: http1.Span(start: end, end),
-            query: http1.Span(start: end, end), expect_continue: expect, upgrade_requested: false,
-            connect: true, close: close || h.version == 0 && !keep_alive)
+        let head = RequestHead(
+            authority: Some(h.target),
+            path: http1.Span(start: end, end),
+            query: http1.Span(start: end, end),
+            expect_continue: expect,
+            upgrade_requested: false,
+            connect: true,
+            close: close || h.version == 0 && !keep_alive,
+        )
         return Ok((head, wire_fields))
     }
     let mut start = h.target.start
@@ -492,8 +530,13 @@ pub fn request_policy(b: Bytes, h: View[http1.Head]) -> Result[(RequestHead, Fra
         }
         for i in start + 1 .. colon {
             let x = b[i]
-            if !(int.is_ascii_alpha(x) || int.is_ascii_digit(x) || x == b'+' || x == b'-' || x ==
-                b'.') {
+            if !(
+                int.is_ascii_alpha(x)
+                    || int.is_ascii_digit(x)
+                    || x == b'+'
+                    || x == b'-'
+                    || x == b'.'
+            ) {
                 return Error(400)
             }
         }
@@ -522,10 +565,15 @@ pub fn request_policy(b: Bytes, h: View[http1.Head]) -> Result[(RequestHead, Fra
     } else {
         path_end + 1
     }
-    let head = RequestHead(authority: host, path: http1.Span(start, end: path_end),
-        query: http1.Span(start: query_at, end), expect_continue: expect,
+    let head = RequestHead(
+        authority: host,
+        path: http1.Span(start, end: path_end),
+        query: http1.Span(start: query_at, end),
+        expect_continue: expect,
         upgrade_requested: h.version == 1 && upgrade_field && connection_upgrade(b, h, connections),
-        connect: false, close: close || h.version == 0 && !keep_alive)
+        connect: false,
+        close: close || h.version == 0 && !keep_alive,
+    )
     Ok((head, wire_fields))
 }
 
@@ -539,17 +587,27 @@ pub fn collect_framing(b: Bytes, h: View[http1.Head]) -> FramingFields noalloc {
 }
 
 // The connection checks policy first, then interprets the recorded framing spans.
-pub fn frame_fields(b: Bytes, h: View[http1.Head], fields: FramingFields, body_max: u64) -> Result[
-    http.Framing, http.BodyError] noalloc {
-    if fields.length.end - fields.length.start > 19 && fields.lengths == 1 &&
-        fields.encoding_fields == 0 {
+pub fn frame_fields(
+    b: Bytes,
+    h: View[http1.Head],
+    fields: FramingFields,
+    body_max: u64,
+) -> Result[http.Framing, http.BodyError] noalloc {
+    if fields.length.end - fields.length.start > 19
+        && fields.lengths == 1
+        && fields.encoding_fields == 0 {
         return Error(http.BodyError(status: 400, close: true))
     }
     message_framing(b, h, fields, body_max, Empty)
 }
 
-pub fn message_framing(b: Bytes, h: View[http1.Head], fields: FramingFields, body_max: u64,
-    absent: http.Framing) -> Result[http.Framing, http.BodyError] noalloc {
+pub fn message_framing(
+    b: Bytes,
+    h: View[http1.Head],
+    fields: FramingFields,
+    body_max: u64,
+    absent: http.Framing,
+) -> Result[http.Framing, http.BodyError] noalloc {
     let FramingFields(lengths, encoding_fields, length) = fields
     if lengths > 0 && encoding_fields != 0 || lengths > 1 {
         return Error(http.BodyError(status: 400, close: true))
@@ -575,8 +633,12 @@ pub fn message_framing(b: Bytes, h: View[http1.Head], fields: FramingFields, bod
     Ok(ContentLength(size))
 }
 
-pkg fn response_metadata(b: Bytes, h: View[http1.Head], head_request: bool, body_max: u64) ->
-    Result[(http.Framing, Option[u64]), http.BodyError] noalloc {
+pkg fn response_metadata(
+    b: Bytes,
+    h: View[http1.Head],
+    head_request: bool,
+    body_max: u64,
+) -> Result[(http.Framing, Option[u64]), http.BodyError] noalloc {
     let empty = head_request || h.status == 204 || h.status == 304 || h.status < 200
     let fields = collect_framing(b, h)
     if empty && fields.lengths == 0 {
@@ -592,9 +654,12 @@ pkg fn response_metadata(b: Bytes, h: View[http1.Head], head_request: bool, body
         ContentLength(n) => Some(n),
         _ => None,
     }
-    Ok((if empty {
-        Empty
-    } else {
-        frame
-    }, length))
+    Ok((
+        if empty {
+            Empty
+        } else {
+            frame
+        },
+        length,
+    ))
 }

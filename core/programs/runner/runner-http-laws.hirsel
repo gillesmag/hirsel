@@ -69,8 +69,12 @@ type HttpLawHandles: shareable + send {
     blobs: store.Table[u64, Bytes]
 }
 
-fn http_law_increment(mut tx: store.Tx, tables: HttpLawHandles, _author: Caller,
-    take request: HttpLawArg) -> Result[u64, HttpLawError] {
+fn http_law_increment(
+    mut tx: store.Tx,
+    tables: HttpLawHandles,
+    _author: Caller,
+    take request: HttpLawArg,
+) -> Result[u64, HttpLawError] {
     if let RejectSame = request.request {
         return Error(HttpLawError(refused: "request_mismatch"))
     }
@@ -82,16 +86,27 @@ fn http_law_increment(mut tx: store.Tx, tables: HttpLawHandles, _author: Caller,
     Ok(prior + 1u64)
 }
 
-fn http_law_query(_tx: store.Tx, _tables: HttpLawHandles, take _input: HttpLawArg) -> Result[Answer[
-    ()], Capacity] {
+fn http_law_query(
+    _tx: store.Tx,
+    _tables: HttpLawHandles,
+    take _input: HttpLawArg,
+) -> Result[Answer[()], Capacity] {
     Ok(Answer(value: (), covers: covers()))
 }
 
 fn http_law_schema(mut declared: store.Declare) -> Result[HttpLawHandles, store.Error] {
-    let table = store.declare_table(mut declared, "counter", std.codec.key_u64(),
-        std.codec.of_u64())?
-    let blobs = store.declare_table(mut declared, "blobs", std.codec.key_u64(),
-        std.codec.of_bytes())?
+    let table = store.declare_table(
+        mut declared,
+        "counter",
+        std.codec.key_u64(),
+        std.codec.of_u64(),
+    )?
+    let blobs = store.declare_table(
+        mut declared,
+        "blobs",
+        std.codec.key_u64(),
+        std.codec.of_bytes(),
+    )?
     let counter = store.finish(mut declared, take table)?
     Ok(HttpLawHandles(counter: take counter, blobs: store.finish(mut declared, take blobs)?))
 }
@@ -102,9 +117,23 @@ fn http_law_place(mut reg: Registry[(), HttpLawHandles]) -> Result[(), RegisterE
     let mut fields: List[FieldSource] = list.with_capacity(1u64)
     list.push(mut fields, FieldSource(field: "request", source: Body))
     let entry = http_law_key(reg.t.exported[0u64])
-    bind(mut reg, HttpBinding(op: "increment", method: Post, path: "/generated", entry: take entry,
-        fields: take fields, mode: Stream, ok_status: 200u16, error_status: 422u16,
-        body_max: HTTP_LAW_ARG_MAX, arg_max: 65536u64, deadline_ms: 1000u64, steps: DEFAULT_STEPS))
+    bind(
+        mut reg,
+        HttpBinding(
+            op: "increment",
+            method: Post,
+            path: "/generated",
+            entry: take entry,
+            fields: take fields,
+            mode: Stream,
+            ok_status: 200u16,
+            error_status: 422u16,
+            body_max: HTTP_LAW_ARG_MAX,
+            arg_max: 65536u64,
+            deadline_ms: 1000u64,
+            steps: DEFAULT_STEPS,
+        ),
+    )
 }
 
 fn http_law_binding(_seed: (), offered: Bytes) -> Result[BindAnswer[BoundCaller], BindRefusal] {
@@ -116,8 +145,10 @@ fn http_law_binding(_seed: (), offered: Bytes) -> Result[BindAnswer[BoundCaller]
         return Error(Unavailable)
     }
     if credential == b"anonymous" {
-        return Ok(Named(BoundCaller(caller: store.Caller(issuer: 1u8, subject: b"anonymous"),
-            expires_at_ms: None)))
+        return Ok(Named(BoundCaller(
+            caller: store.Caller(issuer: 1u8, subject: b"anonymous"),
+            expires_at_ms: None,
+        )))
     }
     if credential == b"expired" {
         let mut expired = ingress_fixture.named_caller(b"h5-law-token-123")?
@@ -125,8 +156,10 @@ fn http_law_binding(_seed: (), offered: Bytes) -> Result[BindAnswer[BoundCaller]
         return Ok(Named(take expired))
     }
     if let Some(subject) = subject_law_credential(credential) {
-        return Ok(Named(BoundCaller(caller: store.Caller(issuer: 2u8, subject: take subject),
-            expires_at_ms: None)))
+        return Ok(Named(BoundCaller(
+            caller: store.Caller(issuer: 2u8, subject: take subject),
+            expires_at_ms: None,
+        )))
     }
     ingress_fixture.caller((), credential)
 }
@@ -161,14 +194,37 @@ fn subject_law_place(mut reg: Registry[(), HttpLawHandles]) -> Result[(), Regist
     list.push(mut fields, FieldSource(field: "request", source: Body))
     let mut headers: List[String] = list.new()
     list.push(mut headers, "authorization")
-    let claim = Claim(f: code.describe(subject_law_claim), headers: take headers,
-        claim_bytes: 8192u64, claim_steps: DEFAULT_STEPS)
+    let claim = Claim(
+        f: code.describe(subject_law_claim),
+        headers: take headers,
+        claim_bytes: 8192u64,
+        claim_steps: DEFAULT_STEPS,
+    )
     let key = http_law_key(reg.t.exported[0u64])
-    let binding = HttpBinding(op: "webhook", method: Post, path: "/webhook", entry: take key,
-        fields: take fields, mode: Keyed, ok_status: 200u16, error_status: 422u16,
-        body_max: HTTP_LAW_ARG_MAX, arg_max: 65536u64, deadline_ms: 1000u64, steps: DEFAULT_STEPS)
-    bind_keyed(mut reg, take binding, KeyedRule(claim: take claim, retention_ms: 10000u64,
-        keys_max: 4u64, principal_keys_max: 4u64))
+    let binding = HttpBinding(
+        op: "webhook",
+        method: Post,
+        path: "/webhook",
+        entry: take key,
+        fields: take fields,
+        mode: Keyed,
+        ok_status: 200u16,
+        error_status: 422u16,
+        body_max: HTTP_LAW_ARG_MAX,
+        arg_max: 65536u64,
+        deadline_ms: 1000u64,
+        steps: DEFAULT_STEPS,
+    )
+    bind_keyed(
+        mut reg,
+        take binding,
+        KeyedRule(
+            claim: take claim,
+            retention_ms: 10000u64,
+            keys_max: 4u64,
+            principal_keys_max: 4u64,
+        ),
+    )
 }
 
 // The law's binding with the unit bind mint `running` serves.
@@ -194,13 +250,23 @@ type HttpLawRoute[H: shareable + inert + send]: send {
     reg: Registry[(), H]
 }
 
-fn http_law_route[H: shareable + inert + send](clock: Clock, random: Random, tasks: Tasks,
-    relay: Relay, definition: StaticFn[fn(mut Registry[(), H]) -> Result[(), RegisterError]]) ->
-    HttpLawRoute[H] {
+fn http_law_route[H: shareable + inert + send](
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    relay: Relay,
+    definition: StaticFn[fn(mut Registry[(), H]) -> Result[(), RegisterError]],
+) -> HttpLawRoute[H] {
     let reg = result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES))
-    HttpLawRoute(clock: clock, random: random, tasks: tasks, relay: relay_endpoint(relay),
-        writes: http_law_key(reg.t.exported[0u64]), reads: http_law_key(reg.t.exported[1u64]),
-        reg: take reg)
+    HttpLawRoute(
+        clock: clock,
+        random: random,
+        tasks: tasks,
+        relay: relay_endpoint(relay),
+        writes: http_law_key(reg.t.exported[0u64]),
+        reads: http_law_key(reg.t.exported[1u64]),
+        reg: take reg,
+    )
 }
 
 fn http_law_log() -> Stderr {
@@ -209,14 +275,37 @@ fn http_law_log() -> Stderr {
 }
 
 fn http_law_config() -> std.http.Config {
-    std.http.Config(sockets_max: 2u64, http_max: 2u64, upgrades_max: 0u64, conns_max: 2u64,
-        ip_sockets_max: 2u64, refuse_max: 1u64, refuse_ms: 1000u64, inbox_cap: 8u64,
-        head_max: 8192u64, fields_max: 64u64, pipeline_max: 8192u64, body_inline: 16384u64,
-        body_max: HTTP_LAW_ARG_MAX, out_cap: 1024u64, handler_bytes: 262144u64,
-        first_head_ms: 1000u64, idle_ms: 2000u64, head_ms: 1000u64, body_ms: 1000u64,
-        handler_ms: 2000u64, write_ms: 1000u64, drain_ms: 100u64, linger_ms: 5u64,
-        drain_max: 1024u64, streams_max: 0u64, state_max: 0u64, reads_max: 0u64, heartbeat_ms: 0u64,
-        lease: std.stream.DEFAULT_LEASE)
+    std.http.Config(
+        sockets_max: 2u64,
+        http_max: 2u64,
+        upgrades_max: 0u64,
+        conns_max: 2u64,
+        ip_sockets_max: 2u64,
+        refuse_max: 1u64,
+        refuse_ms: 1000u64,
+        inbox_cap: 8u64,
+        head_max: 8192u64,
+        fields_max: 64u64,
+        pipeline_max: 8192u64,
+        body_inline: 16384u64,
+        body_max: HTTP_LAW_ARG_MAX,
+        out_cap: 1024u64,
+        handler_bytes: 262144u64,
+        first_head_ms: 1000u64,
+        idle_ms: 2000u64,
+        head_ms: 1000u64,
+        body_ms: 1000u64,
+        handler_ms: 2000u64,
+        write_ms: 1000u64,
+        drain_ms: 100u64,
+        linger_ms: 5u64,
+        drain_max: 1024u64,
+        streams_max: 0u64,
+        state_max: 0u64,
+        reads_max: 0u64,
+        heartbeat_ms: 0u64,
+        lease: std.stream.DEFAULT_LEASE,
+    )
 }
 
 fn http_law_decimal(b: Bytes) -> Option[u64] {
@@ -249,25 +338,37 @@ fn http_law_refused(why: Refusal) -> u16 {
     }
 }
 
-fn http_law_reply(status: u16, take body: Bytes, replayed: bool) -> Result[std.http.Outcome,
-    std.http.HandlerError] {
+fn http_law_reply(
+    status: u16,
+    take body: Bytes,
+    replayed: bool,
+) -> Result[std.http.Outcome, std.http.HandlerError] {
     let mut response = std.http.response(status, take body, true)?
     if replayed {
-        std.http.header(mut response, std.http.copy_bytes(b"Idempotent-Replayed"),
-            std.http.copy_bytes(b"true"))?
+        std.http.header(
+            mut response,
+            std.http.copy_bytes(b"Idempotent-Replayed"),
+            std.http.copy_bytes(b"true"),
+        )?
     }
     if status == 503u16 || status == 409u16 {
-        std.http.header(mut response, std.http.copy_bytes(b"Retry-After"),
-            std.http.copy_bytes(b"1"))?
+        std.http.header(
+            mut response,
+            std.http.copy_bytes(b"Retry-After"),
+            std.http.copy_bytes(b"1"),
+        )?
     }
     Ok(Reply(take response))
 }
 
 // The H5 raw arm forwards the original codec bytes. The route does not
 // decode a typed argument, make a Req, or build a digest.
-fn http_law_raw[H: shareable + inert + send](req: std.http.Request, _scratch: Region,
-    mut resp: std.http.Responder, state: HttpLawRoute[H]) -> Result[std.http.Outcome,
-    std.http.HandlerError] waits {
+fn http_law_raw[H: shareable + inert + send](
+    req: std.http.Request,
+    _scratch: Region,
+    mut resp: std.http.Responder,
+    state: HttpLawRoute[H],
+) -> Result[std.http.Outcome, std.http.HandlerError] waits {
     let id = match std.http.field(req, b"idempotency-key") {
         Some(value) => http_identity(value),
         None => None,
@@ -294,8 +395,17 @@ fn http_law_raw[H: shareable + inert + send](req: std.http.Request, _scratch: Re
     list.push(mut entries, clone(state.writes))
     let handler_deadline = std.http.handler_deadline(req)
     let binds = ingress_fixture.bind_task(state.tasks)
-    let bound_http = bind_http(http_law_bind(binds), take credential, take entries, state.random,
-        state.clock, state.tasks, handler_deadline, 65536u64, HTTP_LAW_ARG_MAX)
+    let bound_http = bind_http(
+        http_law_bind(binds),
+        take credential,
+        take entries,
+        state.random,
+        state.clock,
+        state.tasks,
+        handler_deadline,
+        65536u64,
+        HTTP_LAW_ARG_MAX,
+    )
     stop_grants(Some(take binds))
     let admit = match take bound_http {
         Ok(take context) => take context,
@@ -306,20 +416,32 @@ fn http_law_raw[H: shareable + inert + send](req: std.http.Request, _scratch: Re
         return http_law_reply(504u16, list.new(), false)
     }
     let denied = std.http.path(req) == b"/denied"
-    let want = CallWant(key: if denied {
-        clone(state.reads)
-    } else {
-        clone(state.writes)
-    }, stream: stream, p: p, arg: take input, deadline_ms: ms)
+    let want = CallWant(
+        key: if denied {
+            clone(state.reads)
+        } else {
+            clone(state.writes)
+        },
+        stream: stream,
+        p: p,
+        arg: take input,
+        deadline_ms: ms,
+    )
     let send = match prepare(state.reg, admit, take want) {
         Ok(take sent) => take sent,
         Error(take why) => return http_law_reply(http_law_refused(why), list.new(), false),
     }
-    let delivered = match relay_call(state.relay, take send, state.clock, state.tasks,
-        handler_deadline) {
+    let delivered = match relay_call(
+        state.relay,
+        take send,
+        state.clock,
+        state.tasks,
+        handler_deadline,
+    ) {
         Answered(take reply) => take reply,
-        RefusedBeforePost(take why) => return http_law_reply(http_law_refused(why), list.new(),
-            false),
+        RefusedBeforePost(
+            take why,
+        ) => return http_law_reply(http_law_refused(why), list.new(), false),
         Unanswered(take why) => return http_law_reply(http_law_refused(why), list.new(), false),
     }
     let RelayOutcome(payload: take body, replayed: replayed, ..) = take delivered
@@ -347,8 +469,15 @@ type HttpLawServer: send {
 }
 
 fn http_law_serve(take job: HttpLawServer) waits {
-    let HttpLawServer(relay: take endpoint, intake: take intake, place: definition, claim_mint,
-        clock, random, tasks) = take job
+    let HttpLawServer(
+        relay: take endpoint,
+        intake: take intake,
+        place: definition,
+        claim_mint,
+        clock,
+        random,
+        tasks,
+    ) = take job
     let listener = match take intake {
         Raw(take listener) => take listener,
         Managed(take http_front) => {
@@ -358,22 +487,47 @@ fn http_law_serve(take job: HttpLawServer) waits {
             }
             let binds = grant_task(tasks, (), take grants)
             let reg = result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES))
-            let builder: std.router.Builder[HttpConnection[(), HttpLawHandles, ()]] =
-                std.router.builder()
-            let (take router, take prepared_routes) = result.unwrap(
-                http_router(reg, None, take builder))
-            let connection: scoped[view] fn() -> HttpConnection[(), HttpLawHandles, ()] = fn() ->
-                HttpConnection[(), HttpLawHandles, ()] {
+            let builder: std.router.Builder[
+                HttpConnection[(), HttpLawHandles, ()],
+            ] = std.router.builder()
+            let (
+                take router,
+                take prepared_routes,
+            ) = result.unwrap(http_router(reg, None, take builder))
+            let connection: scoped[view] fn() -> HttpConnection[
+                (),
+                HttpLawHandles,
+                (),
+            ] = fn() -> HttpConnection[(), HttpLawHandles, ()] {
                 let registry_copy = result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES))
-                let mut conn = http_connection(take registry_copy, arc.share(prepared_routes), (),
-                    http_law_bind(binds), relay_endpoint(endpoint), random, clock, tasks, 65536u64)
+                let mut conn = http_connection(
+                    take registry_copy,
+                    arc.share(prepared_routes),
+                    (),
+                    http_law_bind(binds),
+                    relay_endpoint(endpoint),
+                    random,
+                    clock,
+                    tasks,
+                    65536u64,
+                )
                 if let Some(take claims) = grant_claims_of(binds) {
                     http_grant_claims(mut conn, take claims)
                 }
                 take conn
             }
-            result.unwrap(http_serve_connections(take http_front, clock, tasks, http_law_log(),
-                http_law_config(), take router, 2097152u64, connection, None))
+            result
+                .unwrap(http_serve_connections(
+                take http_front,
+                clock,
+                tasks,
+                http_law_log(),
+                http_law_config(),
+                take router,
+                2097152u64,
+                connection,
+                None,
+            ))
             stop_grants(Some(take binds))
             return
         },
@@ -381,9 +535,14 @@ fn http_law_serve(take job: HttpLawServer) waits {
     http_law_serve_raw(take listener, clock, random, tasks, endpoint, definition)
 }
 
-fn http_law_serve_raw[H: shareable + inert + send](take listener: Listener, clock: Clock,
-    random: Random, tasks: Tasks, endpoint: Relay, definition: StaticFn[fn(mut Registry[(), H]) ->
-    Result[(), RegisterError]]) waits {
+fn http_law_serve_raw[H: shareable + inert + send](
+    take listener: Listener,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    endpoint: Relay,
+    definition: StaticFn[fn(mut Registry[(), H]) -> Result[(), RegisterError]],
+) waits {
     let mut listeners: List[Listener] = list.with_capacity(1u64)
     list.push(mut listeners, take listener)
     let mut routes: std.router.Builder[HttpLawRoute[H]] = std.router.builder()
@@ -392,15 +551,25 @@ fn http_law_serve_raw[H: shareable + inert + send](take listener: Listener, cloc
     let make: scoped[view] fn() -> HttpLawRoute[H] = fn() -> HttpLawRoute[H] {
         http_law_route(clock, random, tasks, endpoint, definition)
     }
-    result.unwrap(std.http.serve_with_factory(take listeners, clock, tasks, http_law_log(),
-        http_law_config(), result.unwrap(std.router.build(take routes)), 2097152u64, make, None))
+    result
+        .unwrap(std.http.serve_with_factory(
+        take listeners,
+        clock,
+        tasks,
+        http_law_log(),
+        http_law_config(),
+        result.unwrap(std.router.build(take routes)),
+        2097152u64,
+        make,
+        None,
+    ))
 }
 
 fn http_law_write(mut writer: WriteHalf, input: Bytes, until: Until) waits {
     let mut at = 0u64
     while at < list.len(input) {
-        let sent = result.unwrap(
-            host.send_pair(mut writer, list.slice(input, at, list.len(input)), b"", until))
+        let sent = result
+            .unwrap(host.send_pair(mut writer, list.slice(input, at, list.len(input)), b"", until))
         if sent == 0u64 {
             fail("HTTP law request did not write")
         }
@@ -456,34 +625,98 @@ fn http_law_position_version(text: Bytes) -> u64 {
     version
 }
 
-fn http_law_post(n: Net, clock: Clock, addr: Addr, path: String, credential: Bytes,
-    stream: store.StreamId, p: u64, data: Bytes, deadline_ms: u32) -> HttpLawReply waits {
+fn http_law_post(
+    n: Net,
+    clock: Clock,
+    addr: Addr,
+    path: String,
+    credential: Bytes,
+    stream: store.StreamId,
+    p: u64,
+    data: Bytes,
+    deadline_ms: u32,
+) -> HttpLawReply waits {
     http_law_post_with_caller(n, clock, addr, path, credential, stream, p, data, deadline_ms, None)
 }
 
-fn http_law_post_with_caller(n: Net, clock: Clock, addr: Addr, path: String, credential: Bytes,
-    stream: store.StreamId, p: u64, data: Bytes, deadline_ms: u32, expected: Option[String]) ->
-    HttpLawReply waits {
-    http_law_request("POST", n, clock, addr, path, credential, stream, p, data, deadline_ms,
-        expected)
+fn http_law_post_with_caller(
+    n: Net,
+    clock: Clock,
+    addr: Addr,
+    path: String,
+    credential: Bytes,
+    stream: store.StreamId,
+    p: u64,
+    data: Bytes,
+    deadline_ms: u32,
+    expected: Option[String],
+) -> HttpLawReply waits {
+    http_law_request(
+        "POST",
+        n,
+        clock,
+        addr,
+        path,
+        credential,
+        stream,
+        p,
+        data,
+        deadline_ms,
+        expected,
+    )
 }
 
-fn http_law_request(method: String, n: Net, clock: Clock, addr: Addr, path: String,
-    credential: Bytes, stream: store.StreamId, p: u64, data: Bytes, deadline_ms: u32,
-    expected: Option[String]) -> HttpLawReply waits {
-    http_law_request_with(method, n, clock, addr, path, credential, stream, p, data, deadline_ms,
-        expected, b"")
+fn http_law_request(
+    method: String,
+    n: Net,
+    clock: Clock,
+    addr: Addr,
+    path: String,
+    credential: Bytes,
+    stream: store.StreamId,
+    p: u64,
+    data: Bytes,
+    deadline_ms: u32,
+    expected: Option[String],
+) -> HttpLawReply waits {
+    http_law_request_with(
+        method,
+        n,
+        clock,
+        addr,
+        path,
+        credential,
+        stream,
+        p,
+        data,
+        deadline_ms,
+        expected,
+        b"",
+    )
 }
 
 // `fields` is zero or more whole header lines, each ending in CRLF.
-fn http_law_request_with(method: String, n: Net, clock: Clock, addr: Addr, path: String,
-    credential: Bytes, stream: store.StreamId, p: u64, data: Bytes, deadline_ms: u32,
-    expected: Option[String], fields: Bytes) -> HttpLawReply waits {
+fn http_law_request_with(
+    method: String,
+    n: Net,
+    clock: Clock,
+    addr: Addr,
+    path: String,
+    credential: Bytes,
+    stream: store.StreamId,
+    p: u64,
+    data: Bytes,
+    deadline_ms: u32,
+    expected: Option[String],
+    fields: Bytes,
+) -> HttpLawReply waits {
     let mut head = string.from(method)
-    string.push(mut head,
-        " \(path) HTTP/1.1\r\nHost: a\r\nConnection: close\r\nIdempotency-Key: \"\(stream.t:016x)\(stream.n:016x).\(p)")
-    string.push(mut head,
-        "\"\r\nX-Law-Deadline: \(deadline_ms)\r\nContent-Length: \(list.len(data))\r\nAuthorization: ")
+    string.push(
+        mut head, " \(path) HTTP/1.1\r\nHost: a\r\nConnection: close\r\nIdempotency-Key: \"\(stream.t:016x)\(stream.n:016x).\(p)",
+    )
+    string.push(
+        mut head, "\"\r\nX-Law-Deadline: \(deadline_ms)\r\nContent-Length: \(list.len(data))\r\nAuthorization: ",
+    )
     let mut request = std.http.copy_bytes(string.as_bytes(head))
     list.append(mut request, credential)
     if let Some(encoded_caller) = expected {
@@ -537,19 +770,22 @@ fn http_law_exchange(n: Net, clock: Clock, addr: Addr, request: Bytes) -> HttpLa
             retry_after = http_law_decimal(list.slice(received, field.value.start, field.value.end))
         }
         if std.http1.equal_ascii(name, b"Hirsel-Dedup-Until") {
-            dedup_until = Some(
-                std.http.copy_bytes(list.slice(received, field.value.start, field.value.end)))
+            dedup_until = Some(std
+                .http
+                .copy_bytes(list.slice(received, field.value.start, field.value.end)))
         }
         if std.http1.equal_ascii(name, b"Hirsel-Served") {
             served = list.slice(received, field.value.start, field.value.end) == b"holder"
         }
         if std.http1.equal_ascii(name, b"Hirsel-Position") {
-            position = Some(
-                std.http.copy_bytes(list.slice(received, field.value.start, field.value.end)))
+            position = Some(std
+                .http
+                .copy_bytes(list.slice(received, field.value.start, field.value.end)))
         }
         if std.http1.equal_ascii(name, b"Hirsel-Refused") {
-            marker = Some(
-                std.http.copy_bytes(list.slice(received, field.value.start, field.value.end)))
+            marker = Some(std
+                .http
+                .copy_bytes(list.slice(received, field.value.start, field.value.end)))
         }
     }
     let codec: std.codec.Codec[Outcome] = std.codec.of()
@@ -558,9 +794,18 @@ fn http_law_exchange(n: Net, clock: Clock, addr: Addr, request: Bytes) -> HttpLa
         Ok(take value) => Some(take value),
         _ => None
     }
-    HttpLawReply(status: parsed.status, outcome: take decoded, replayed: replayed,
-        committed: committed, retry_after: retry_after, body: std.http.copy_bytes(payload),
-        dedup_until: take dedup_until, refused: take marker, position: take position, served)
+    HttpLawReply(
+        status: parsed.status,
+        outcome: take decoded,
+        replayed: replayed,
+        committed: committed,
+        retry_after: retry_after,
+        body: std.http.copy_bytes(payload),
+        dedup_until: take dedup_until,
+        refused: take marker,
+        position: take position,
+        served,
+    )
 }
 
 type HttpLawCase: key + send =
@@ -585,21 +830,46 @@ type HttpLawDrive: send {
 fn http_law_drive(take d: HttpLawDrive) waits {
     let definition = http_law_definition(d.case)
     let reg = result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES))
-    let (take relay, take relay_task) = result.unwrap(start_relay(reg, d.head, d.publisher_out,
-        d.clock, d.tasks, RelayConfig(http_max: 2u64, sends_max: 2u64, positions_max: 1u64,
-        arg_max: HTTP_LAW_ARG_MAX)))
+    let (
+        take relay,
+        take relay_task,
+    ) = result
+        .unwrap(start_relay(
+        reg,
+        d.head,
+        d.publisher_out,
+        d.clock,
+        d.tasks,
+        RelayConfig(
+            http_max: 2u64,
+            sends_max: 2u64,
+            positions_max: 1u64,
+            arg_max: HTTP_LAW_ARG_MAX,
+        ),
+    ))
     let (take listener, addr) = result.unwrap(host.listen(d.net, std.net.localhost(0u16), 8u16))
-    let generated = d.case == GeneratedParity || d.case == BindCodes || d.case == SubjectLengths ||
-        d.case == WorkerShortageBinding
+    let generated = d.case == GeneratedParity
+        || d.case == BindCodes
+        || d.case == SubjectLengths
+        || d.case == WorkerShortageBinding
     let (take intake, take _owner): (HttpLawIntake, Option[LocalHttpFront]) = if generated {
-        let (take http_front, take owner) = http_law_front(take listener, d.tasks, d.clock,
-            http_law_config())
+        let (
+            take http_front,
+            take owner,
+        ) = http_law_front(take listener, d.tasks, d.clock, http_law_config())
         (Managed(take http_front), Some(take owner))
     } else {
         (Raw(take listener), None)
     }
-    let job = HttpLawServer(relay: take relay, intake: take intake, place: definition,
-        claim_mint: d.case == SubjectLengths, clock: d.clock, random: d.random, tasks: d.tasks)
+    let job = HttpLawServer(
+        relay: take relay,
+        intake: take intake,
+        place: definition,
+        claim_mint: d.case == SubjectLengths,
+        clock: d.clock,
+        random: d.random,
+        tasks: d.tasks,
+    )
     let server = task.spawn(d.tasks, bytes 4194304u64, take job, http_law_serve)
     let keys = http_law_keys(reg)
     if d.case == BindCodes || d.case == WorkerShortageBinding {
@@ -608,8 +878,10 @@ fn http_law_drive(take d: HttpLawDrive) waits {
     } else if d.case == SubjectLengths {
         subject_law_http(d, addr)
     } else {
-        let (take socket, take wire_task) = result.unwrap(
-            http_law_socket(d, keys, http_law_credential()))
+        let (
+            take socket,
+            take wire_task,
+        ) = result.unwrap(http_law_socket(d, keys, http_law_credential()))
         match d.case {
             RawParity => http_law_parity(d, addr, socket),
             RawRefusals => http_law_refusals(d, addr, socket, keys),
@@ -633,24 +905,49 @@ fn http_law_keys(reg: Registry[(), HttpLawHandles]) -> List[Bytes] {
     take keys
 }
 
-fn http_law_socket(d: HttpLawDrive, keys: List[Bytes], take credential: Bytes) -> Result[(
-    wire_client.Conn, Task[Result[(), std.wsock.Error]]), wire_client.ConnectError] waits {
+fn http_law_socket(
+    d: HttpLawDrive,
+    keys: List[Bytes],
+    take credential: Bytes,
+) -> Result[(wire_client.Conn, Task[Result[(), std.wsock.Error]]), wire_client.ConnectError] waits {
     http_law_pair(d, keys, take credential, code.describe(http_law_place), 4194304u64)
 }
 
-fn http_law_pair(d: HttpLawDrive, keys: List[Bytes], take credential: Bytes, place: HttpOpPlace,
-    session_bytes: u64) -> Result[(wire_client.Conn, Task[Result[(), std.wsock.Error]]),
-    wire_client.ConnectError] waits {
+fn http_law_pair(
+    d: HttpLawDrive,
+    keys: List[Bytes],
+    take credential: Bytes,
+    place: HttpOpPlace,
+    session_bytes: u64,
+) -> Result[(wire_client.Conn, Task[Result[(), std.wsock.Error]]), wire_client.ConnectError] waits {
     let binds = ingress_fixture.bind_task(d.tasks)
-    let paired = wire_client.pair(d.tasks, d.net, HostSockets, d.clock, d.random,
-        http_law_bind(binds), d.head, d.publisher_out, place, keys, Some(fixture.token(credential)),
-        2u64, session_bytes)
+    let paired = wire_client.pair(
+        d.tasks,
+        d.net,
+        HostSockets,
+        d.clock,
+        d.random,
+        http_law_bind(binds),
+        d.head,
+        d.publisher_out,
+        place,
+        keys,
+        Some(fixture.token(credential)),
+        2u64,
+        session_bytes,
+    )
     stop_grants(Some(take binds))
     paired
 }
 
-fn http_law_wire(s: wire_client.Conn, stream: store.StreamId, p: u64, index: u32, deadline_ms: u32,
-    data: Bytes) -> Outcome waits {
+fn http_law_wire(
+    s: wire_client.Conn,
+    stream: store.StreamId,
+    p: u64,
+    index: u32,
+    deadline_ms: u32,
+    data: Bytes,
+) -> Outcome waits {
     wire_client.send_call(s, stream, p, index, deadline_ms, clone(data))
     loop {
         match result.unwrap(wire_client.next(s)) {
@@ -709,21 +1006,55 @@ fn http_law_parity(d: HttpLawDrive, addr: Addr, socket: wire_client.Conn) waits 
     ] {
         let expected = p + 1u64
         if p % 2u64 == 0u64 {
-            let first = http_law_post(d.net, d.clock, addr, "/run", credential,
-                http_law_stream(d.birth, 7u32), p, payload, 1000u32)
-            if first.status != 200u16 || first.replayed || http_law_reply_count(first) !=
-                expected || http_law_count(
-                http_law_wire(socket, http_law_stream(d.birth, 7u32), p, 0u32, 1000u32, payload)) !=
-                expected {
+            let first = http_law_post(
+                d.net,
+                d.clock,
+                addr,
+                "/run",
+                credential,
+                http_law_stream(d.birth, 7u32),
+                p,
+                payload,
+                1000u32,
+            )
+            if first.status != 200u16
+                || first.replayed
+                || http_law_reply_count(first) != expected
+                || http_law_count(http_law_wire(
+                    socket,
+                    http_law_stream(d.birth, 7u32),
+                    p,
+                    0u32,
+                    1000u32,
+                    payload,
+                ))
+                    != expected {
                 fail("L10 HTTP-first pair disagreed with the single counter increment")
             }
         } else {
-            let first = http_law_wire(socket, http_law_stream(d.birth, 7u32), p, 0u32, 1000u32,
-                payload)
-            let second = http_law_post(d.net, d.clock, addr, "/run", credential,
-                http_law_stream(d.birth, 7u32), p, payload, 1000u32)
-            if http_law_count(first) != expected || second.status != 200u16 || !second.replayed ||
-                http_law_reply_count(second) != expected {
+            let first = http_law_wire(
+                socket,
+                http_law_stream(d.birth, 7u32),
+                p,
+                0u32,
+                1000u32,
+                payload,
+            )
+            let second = http_law_post(
+                d.net,
+                d.clock,
+                addr,
+                "/run",
+                credential,
+                http_law_stream(d.birth, 7u32),
+                p,
+                payload,
+                1000u32,
+            )
+            if http_law_count(first) != expected
+                || second.status != 200u16
+                || !second.replayed
+                || http_law_reply_count(second) != expected {
                 fail("L10 wire-first pair disagreed with the single counter increment")
             }
         }
@@ -731,16 +1062,34 @@ fn http_law_parity(d: HttpLawDrive, addr: Addr, socket: wire_client.Conn) waits 
     }
 }
 
-fn http_law_binding_refusal(d: HttpLawDrive, address: Addr, keys: List[Bytes], credential: Bytes,
-    close_code: u16, status: u16, retry_after: Option[u64]) waits {
+fn http_law_binding_refusal(
+    d: HttpLawDrive,
+    address: Addr,
+    keys: List[Bytes],
+    credential: Bytes,
+    close_code: u16,
+    status: u16,
+    retry_after: Option[u64],
+) waits {
     match http_law_socket(d, keys, std.http.copy_bytes(credential)) {
         Error(Transport(Protocol(code))) if code == close_code => (),
         _ => fail("L67 the Hello got the wrong binding close code"),
     }
-    let reply = http_law_post(d.net, d.clock, address, "/generated", credential,
-        http_law_stream(d.birth, 7u32), 0u64, b"{\"request\":\"Unit\"}", 1000u32)
-    if reply.status != status || reply.retry_after != retry_after || reply.committed ||
-        reply.replayed {
+    let reply = http_law_post(
+        d.net,
+        d.clock,
+        address,
+        "/generated",
+        credential,
+        http_law_stream(d.birth, 7u32),
+        0u64,
+        b"{\"request\":\"Unit\"}",
+        1000u32,
+    )
+    if reply.status != status
+        || reply.retry_after != retry_after
+        || reply.committed
+        || reply.replayed {
         fail("L67 the HTTP bind refusal got the wrong status or headers")
     }
 }
@@ -748,22 +1097,44 @@ fn http_law_binding_refusal(d: HttpLawDrive, address: Addr, keys: List[Bytes], c
 // The call entry at the ceiling; its view keeps the default bound, because a view at the
 // ceiling is refused at registration (RUNNER-SPEC §1.1 "Unservable bounds").
 fn large_reply_place(mut reg: Registry[(), HttpLawHandles]) -> Result[(), RegisterError] {
-    with_reply_max(mut reg, REPLY_CEILING, scoped fn(mut r: Registry[(), HttpLawHandles]) -> Result[
-        (), RegisterError] {
-        transact_recovered(mut r, code.describe(http_law_increment), 65536u64, DEFAULT_STEPS)
-    })?
+    with_reply_max(
+        mut reg,
+        REPLY_CEILING,
+        scoped fn(mut r: Registry[(), HttpLawHandles]) -> Result[(), RegisterError] {
+            transact_recovered(mut r, code.describe(http_law_increment), 65536u64, DEFAULT_STEPS)
+        },
+    )?
     query(mut reg, code.describe(http_law_query), slots(), 65536u64, DEFAULT_STEPS)?
     let mut fields: List[FieldSource] = list.with_capacity(1u64)
     list.push(mut fields, FieldSource(field: "request", source: Body))
     let entry = http_law_key(reg.t.exported[0u64])
-    bind(mut reg, HttpBinding(op: "increment", method: Post, path: "/generated", entry: take entry,
-        fields: take fields, mode: Stream, ok_status: 200u16, error_status: 422u16,
-        body_max: HTTP_LAW_ARG_MAX, arg_max: 65536u64, deadline_ms: 1000u64, steps: DEFAULT_STEPS))
+    bind(
+        mut reg,
+        HttpBinding(
+            op: "increment",
+            method: Post,
+            path: "/generated",
+            entry: take entry,
+            fields: take fields,
+            mode: Stream,
+            ok_status: 200u16,
+            error_status: 422u16,
+            body_max: HTTP_LAW_ARG_MAX,
+            arg_max: 65536u64,
+            deadline_ms: 1000u64,
+            steps: DEFAULT_STEPS,
+        ),
+    )
 }
 
 fn http_law_pairing_refusals(d: HttpLawDrive, keys: List[Bytes]) waits {
-    match http_law_pair(d, keys, http_law_credential(), code.describe(large_reply_place),
-        4194304u64) {
+    match http_law_pair(
+        d,
+        keys,
+        http_law_credential(),
+        code.describe(large_reply_place),
+        4194304u64,
+    ) {
         Error(Transport(Protocol(1009u16))) => (),
         _ => fail("L67 the peer did not receive the pairing refusal"),
     }
@@ -792,10 +1163,21 @@ fn http_law_binding_codes(d: HttpLawDrive, address: Addr, keys: List[Bytes]) wai
         }
         http_law_pairing_refusals(d, keys)
     }
-    let accepted = http_law_post(d.net, d.clock, address, "/generated", http_law_credential(),
-        http_law_stream(d.birth, 7u32), 0u64, b"{\"request\":\"Unit\"}", 1000u32)
-    if accepted.status != 200u16 || !accepted.committed || accepted.replayed || accepted.body !=
-        b"\"1\"" {
+    let accepted = http_law_post(
+        d.net,
+        d.clock,
+        address,
+        "/generated",
+        http_law_credential(),
+        http_law_stream(d.birth, 7u32),
+        0u64,
+        b"{\"request\":\"Unit\"}",
+        1000u32,
+    )
+    if accepted.status != 200u16
+        || !accepted.committed
+        || accepted.replayed
+        || accepted.body != b"\"1\"" {
         fail("L67 a refused bind consumed the call's position")
     }
 }
@@ -805,17 +1187,26 @@ fn http_law_lexical(d: HttpLawDrive, addr: Addr, socket: wire_client.Conn) waits
     let mut position = 0u64
     // These are L10's hand-derived codec bytes. The single record field
     // changes the HTTP shape without adding any bytes to the codec value.
-    for (text, binary) in [
+    for (
+        text,
+        binary,
+    ) in [
         (b"{\"request\":\"Unit\"}", b"\x00\x00\x00\x00"),
-        (b"{\"request\":{\"Scalars\":{\"text\":\"h\\u00e9\",\"double\":\"NaN\",\"single\":-0,\"h\":\"-4\",\"g\":-3,\"f\":-2,\"e\":-1,\"d\":\"9007199254740993\",\"c\":305419896,\"b\":4660,\"a\":255,\"scalar\":\"\\u03bb\",\"flag\":true,\"unit\":null}}}",
-            b"\x01\x00\x00\x00\x01\xbb\x03\x00\x00\xff\x34\x12\x78\x56\x34\x12\x01\x00\x00\x00\x00\x00\x20\x00\xff\xfe\xff\xfd\xff\xff\xff\xfc\xff\xff\xff\xff\xff\xff\xff\x00\x00\x00\x80\x00\x00\x00\x00\x00\x00\xf8\x7f\x03\x00\x00\x00h\xc3\xa9"),
-        (b"{\"request\":{\"Collections\":[\"AP8=\",[1,256],[[\"9\",null],[\"-0\",null],[\"2\",null]]]}}",
-            b"\x02\x00\x00\x00\x02\x00\x00\x00\x00\xff\x02\x00\x00\x00\x01\x00\x00\x01\x03\x00\x00\x00\x01\x00\x00\x009\x02\x00\x00\x00-0\x01\x00\x00\x002"),
+        (
+            b"{\"request\":{\"Scalars\":{\"text\":\"h\\u00e9\",\"double\":\"NaN\",\"single\":-0,\"h\":\"-4\",\"g\":-3,\"f\":-2,\"e\":-1,\"d\":\"9007199254740993\",\"c\":305419896,\"b\":4660,\"a\":255,\"scalar\":\"\\u03bb\",\"flag\":true,\"unit\":null}}}",
+            b"\x01\x00\x00\x00\x01\xbb\x03\x00\x00\xff\x34\x12\x78\x56\x34\x12\x01\x00\x00\x00\x00\x00\x20\x00\xff\xfe\xff\xfd\xff\xff\xff\xfc\xff\xff\xff\xff\xff\xff\xff\x00\x00\x00\x80\x00\x00\x00\x00\x00\x00\xf8\x7f\x03\x00\x00\x00h\xc3\xa9",
+        ),
+        (
+            b"{\"request\":{\"Collections\":[\"AP8=\",[1,256],[[\"9\",null],[\"-0\",null],[\"2\",null]]]}}",
+            b"\x02\x00\x00\x00\x02\x00\x00\x00\x00\xff\x02\x00\x00\x00\x01\x00\x00\x01\x03\x00\x00\x00\x01\x00\x00\x009\x02\x00\x00\x00-0\x01\x00\x00\x002",
+        ),
         (b"{\"request\":{\"Optional\":null}}", b"\x03\x00\x00\x00\x00\x00\x00\x00"),
         (b"{\"request\":{\"Optional\":\"\"}}", b"\x03\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00"),
         (b"{\"request\":{\"ResultValue\":{\"ok\":7}}}", b"\x04\x00\x00\x00\x00\x00\x00\x00\x07"),
-        (b"{\"request\":{\"ResultValue\":{\"error\":\"x\"}}}",
-            b"\x04\x00\x00\x00\x01\x00\x00\x00\x01\x00\x00\x00x"),
+        (
+            b"{\"request\":{\"ResultValue\":{\"error\":\"x\"}}}",
+            b"\x04\x00\x00\x00\x01\x00\x00\x00\x01\x00\x00\x00x",
+        ),
         (b"{\"request\":{\"Validated\":9}}", b"\x05\x00\x00\x00\x09"),
     ] {
         let expect = position + 1u64
@@ -824,44 +1215,104 @@ fn http_law_lexical(d: HttpLawDrive, addr: Addr, socket: wire_client.Conn) waits
         } else {
             "/.hirsel/op/increment"
         }
-        let response = http_law_post(d.net, d.clock, addr, route, credential,
-            http_law_stream(d.birth, 7u32), position, text, 1000u32)
+        let response = http_law_post(
+            d.net,
+            d.clock,
+            addr,
+            route,
+            credential,
+            http_law_stream(d.birth, 7u32),
+            position,
+            text,
+            1000u32,
+        )
         let mut expected_body = string.from("\"")
         string.push_u64(mut expected_body, expect)
         string.push(mut expected_body, "\"")
-        if response.status != 200u16 || !response.committed || response.replayed || response.body !=
-            string.as_bytes(expected_body) || http_law_count(
-            http_law_wire(socket, http_law_stream(d.birth, 7u32), position, 0u32, 1000u32,
-            binary)) != expect {
+        if response.status != 200u16
+            || !response.committed
+            || response.replayed
+            || response.body != string.as_bytes(expected_body)
+            || http_law_count(http_law_wire(
+                socket,
+                http_law_stream(d.birth, 7u32),
+                position,
+                0u32,
+                1000u32,
+                binary,
+            ))
+                != expect {
             fail("L10j JSON and WebSocket bytes disagree")
         }
         position += 1u64
     }
     let body = b"{\"request\":\"RejectSame\"}"
-    let committed_error = http_law_post(d.net, d.clock, addr, "/.hirsel/op/increment", credential,
-        http_law_stream(d.birth, 8u32), 0u64, body, 1000u32)
-    let refusal = http_law_post(d.net, d.clock, addr, "/.hirsel/op/increment", credential,
-        http_law_stream(d.birth, 8u32), 0u64, b"{\"request\":\"Unit\"}", 1000u32)
-    if committed_error.status != 422u16 || !committed_error.committed || refusal.status != 422u16 ||
-        refusal.committed || committed_error.body != b"{\"refused\":\"request_mismatch\"}" ||
-        refusal.body != committed_error.body {
+    let committed_error = http_law_post(
+        d.net,
+        d.clock,
+        addr,
+        "/.hirsel/op/increment",
+        credential,
+        http_law_stream(d.birth, 8u32),
+        0u64,
+        body,
+        1000u32,
+    )
+    let refusal = http_law_post(
+        d.net,
+        d.clock,
+        addr,
+        "/.hirsel/op/increment",
+        credential,
+        http_law_stream(d.birth, 8u32),
+        0u64,
+        b"{\"request\":\"Unit\"}",
+        1000u32,
+    )
+    if committed_error.status != 422u16
+        || !committed_error.committed
+        || refusal.status != 422u16
+        || refusal.committed
+        || committed_error.body != b"{\"refused\":\"request_mismatch\"}"
+        || refusal.body != committed_error.body {
         fail("L10j the committed 422 and protocol 422 lacked distinct authoritative markers")
     }
     let duplicate = b"{\"request\":{\"Normalized\":[[\"A\",null],[\"a\",null]]}}"
-    let response = http_law_post(d.net, d.clock, addr, "/generated", credential,
-        http_law_stream(d.birth, 7u32), position, duplicate, 1000u32)
-    if response.status != 400u16 || response.committed || response.body !=
-        b"{\"refused\":\"malformed\",\"kind\":3}" {
+    let response = http_law_post(
+        d.net,
+        d.clock,
+        addr,
+        "/generated",
+        credential,
+        http_law_stream(d.birth, 7u32),
+        position,
+        duplicate,
+        1000u32,
+    )
+    if response.status != 400u16
+        || response.committed
+        || response.body != b"{\"refused\":\"malformed\",\"kind\":3}" {
         fail("L10j the live codec accepted keys equal after via decoding")
     }
-    if http_law_count(http_law_wire(socket, http_law_stream(d.birth, 7u32), position, 0u32, 1000u32,
-        b"\x00\x00\x00\x00")) != position + 1u64 {
+    if http_law_count(http_law_wire(
+        socket,
+        http_law_stream(d.birth, 7u32),
+        position,
+        0u32,
+        1000u32,
+        b"\x00\x00\x00\x00",
+    ))
+        != position + 1u64 {
         fail("L10j a duplicate key consumed a position")
     }
 }
 
-fn http_law_refusals(d: HttpLawDrive, addr: Addr, socket: wire_client.Conn, keys: List[
-    Bytes]) waits {
+fn http_law_refusals(
+    d: HttpLawDrive,
+    addr: Addr,
+    socket: wire_client.Conn,
+    keys: List[Bytes],
+) waits {
     let credential = http_law_credential()
     match http_law_socket(d, keys, std.http.copy_bytes(b"bad")) {
         Error(Transport(Protocol(1008u16))) => (),
@@ -870,47 +1321,155 @@ fn http_law_refusals(d: HttpLawDrive, addr: Addr, socket: wire_client.Conn, keys
         _ => fail("L11 the wire binding did not refuse the credential"),
     }
     let unit_arg = b"\x00\x00\x00\x00"
-    if http_law_post(d.net, d.clock, addr, "/run", b"bad", http_law_stream(d.birth, 4u32), 0u64,
-        unit_arg, 1000u32).status != 401u16 || http_law_post(d.net, d.clock, addr, "/denied",
-        credential, http_law_stream(d.birth, 4u32), 0u64, unit_arg, 1000u32).status != 403u16 ||
-        http_law_post(d.net, d.clock, addr, "/run", credential, http_law_stream(d.birth, 4u32),
-        0u64, b"\xff", 1000u32).status != 400u16 || http_law_post(d.net, d.clock, addr, "/run",
-        credential, http_law_stream(d.birth, 4u32), 0u64, unit_arg, 0u32).status != 504u16 {
+    if http_law_post(
+        d.net,
+        d.clock,
+        addr,
+        "/run",
+        b"bad",
+        http_law_stream(d.birth, 4u32),
+        0u64,
+        unit_arg,
+        1000u32,
+    )
+        .status
+        != 401u16
+        || http_law_post(
+            d.net,
+            d.clock,
+            addr,
+            "/denied",
+            credential,
+            http_law_stream(d.birth, 4u32),
+            0u64,
+            unit_arg,
+            1000u32,
+        )
+            .status
+            != 403u16
+        || http_law_post(
+            d.net,
+            d.clock,
+            addr,
+            "/run",
+            credential,
+            http_law_stream(d.birth, 4u32),
+            0u64,
+            b"\xff",
+            1000u32,
+        )
+            .status
+            != 400u16
+        || http_law_post(
+            d.net,
+            d.clock,
+            addr,
+            "/run",
+            credential,
+            http_law_stream(d.birth, 4u32),
+            0u64,
+            unit_arg,
+            0u32,
+        )
+            .status
+            != 504u16 {
         fail("L11 an HTTP refusal had the wrong status")
     }
-    if let Refused(NotAllowed) = http_law_wire(socket, http_law_stream(d.birth, 4u32), 0u64, 1u32,
-        1000u32, unit_arg) {} else {
+    if let Refused(
+        NotAllowed,
+    ) = http_law_wire(
+        socket,
+        http_law_stream(d.birth, 4u32),
+        0u64,
+        1u32,
+        1000u32,
+        unit_arg,
+    ) {} else {
         fail("L11 wire allowed a query as Call")
     }
-    if let Refused(Malformed(_)) = http_law_wire(socket, http_law_stream(d.birth, 4u32), 0u64, 0u32,
-        1000u32, b"\xff") {} else {
+    if let Refused(
+        Malformed(_),
+    ) = http_law_wire(
+        socket,
+        http_law_stream(d.birth, 4u32),
+        0u64,
+        0u32,
+        1000u32,
+        b"\xff",
+    ) {} else {
         fail("L11 wire allowed malformed arguments")
     }
-    if let Refused(Deadline) = http_law_wire(socket, http_law_stream(d.birth, 4u32), 0u64, 0u32,
-        0u32, unit_arg) {} else {
+    if let Refused(
+        Deadline,
+    ) = http_law_wire(socket, http_law_stream(d.birth, 4u32), 0u64, 0u32, 0u32, unit_arg) {} else {
         fail("L11 wire allowed a zero send deadline")
     }
-    if http_law_count(
-        http_law_wire(socket, http_law_stream(d.birth, 4u32), 0u64, 0u32, 1000u32, unit_arg)) !=
-        1u64 {
+    if http_law_count(http_law_wire(
+        socket,
+        http_law_stream(d.birth, 4u32),
+        0u64,
+        0u32,
+        1000u32,
+        unit_arg,
+    ))
+        != 1u64 {
         fail("L11 a refusal ran the body or closed the position")
     }
     // Stream 9 commits p0 as the counter's second increment. Its p2, sent before p1, waits
     // in the head's FIFO (S7: Rejected(0)). The send can expire (409), but release of its
     // one relay position must wait for the head, so stream 10's p0 finds none (503). A new
     // stream admits only p0 (STORE-SPEC §1.8), so the held successor follows a committed p0.
-    if http_law_reply_count(http_law_post(d.net, d.clock, addr, "/run", credential,
-        http_law_stream(d.birth, 9u32), 0u64, unit_arg, 1000u32)) != 2u64 {
+    if http_law_reply_count(http_law_post(
+        d.net,
+        d.clock,
+        addr,
+        "/run",
+        credential,
+        http_law_stream(d.birth, 9u32),
+        0u64,
+        unit_arg,
+        1000u32,
+    ))
+        != 2u64 {
         fail("L11 stream 9's p0 was not the second increment")
     }
-    if http_law_post(d.net, d.clock, addr, "/run", credential, http_law_stream(d.birth, 9u32), 2u64,
-        unit_arg, 100u32).status != 409u16 || http_law_post(d.net, d.clock, addr, "/run",
-        credential, http_law_stream(d.birth, 10u32), 0u64, unit_arg, 1000u32).status != 503u16 {
+    if http_law_post(
+        d.net,
+        d.clock,
+        addr,
+        "/run",
+        credential,
+        http_law_stream(d.birth, 9u32),
+        2u64,
+        unit_arg,
+        100u32,
+    )
+        .status
+        != 409u16
+        || http_law_post(
+            d.net,
+            d.clock,
+            addr,
+            "/run",
+            credential,
+            http_law_stream(d.birth, 10u32),
+            0u64,
+            unit_arg,
+            1000u32,
+        )
+            .status
+            != 503u16 {
         fail("L11 the expired send released the held position")
     }
-    if http_law_count(
-        http_law_wire(socket, http_law_stream(d.birth, 10u32), 0u64, 0u32, 1000u32, unit_arg)) !=
-        3u64 {
+    if http_law_count(http_law_wire(
+        socket,
+        http_law_stream(d.birth, 10u32),
+        0u64,
+        0u32,
+        1000u32,
+        unit_arg,
+    ))
+        != 3u64 {
         fail("L11 the relay capacity refusal forwarded the request")
     }
 }
@@ -923,20 +1482,43 @@ fn http_law_definition(case: HttpLawCase) -> HttpOpPlace {
     }
 }
 
-fn http_law_run(c: Clock, r: Random, tasks: Tasks, n: Net, case: HttpLawCase,
-    trace_sink: Telemetry) -> Result[(), ()] waits {
+fn http_law_run(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    case: HttpLawCase,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     let info = store.writer_opening(Memory, 33554432u64, store.default_settings())
     let db = result.unwrap(store.memory(c, r, info))
     let (head, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(32u64)
     let mail = result.unwrap(mailbox(16u64, RowsOnly))
-    let drive = HttpLawDrive(head: take head, publisher_out: post(mail), net: n, clock: c,
-        random: r, tasks: tasks, case: case, birth: host.wall_ms(c))
+    let drive = HttpLawDrive(
+        head: take head,
+        publisher_out: post(mail),
+        net: n,
+        clock: c,
+        random: r,
+        tasks: tasks,
+        case: case,
+        birth: host.wall_ms(c),
+    )
     // The drive holds the HTTP server and one paired session, each 4 MiB, and that session's
     // client workers while a refusal case pairs a second session and funds its client.
     let work = task.spawn(tasks, bytes 33554432u64, take drive, http_law_drive)
-    result.unwrap(place_head(take db, http_law_definition(case), HTTP_LAW_PLACE_BYTES,
-        code.describe(http_law_schema), take inbox, take mail, tasks, 1048576u64,
-        head_telemetry(trace_sink, r, 1000000)))
+    result
+        .unwrap(place_head(
+        take db,
+        http_law_definition(case),
+        HTTP_LAW_PLACE_BYTES,
+        code.describe(http_law_schema),
+        take inbox,
+        take mail,
+        tasks,
+        1048576u64,
+        head_telemetry(trace_sink, r, 1000000),
+    ))
     match task.join(take work) {
         Ok(()) => Ok(()),
         Error(Failed(causes)) => fail(http_law_cause(causes)),
@@ -955,19 +1537,51 @@ fn subject_law_http(d: HttpLawDrive, addr: Addr) waits {
         list.append(mut key, list.slice(token, 1u64, size + 1u64))
         let mut caller_header: Bytes = list.new()
         std.base64.encode_bytes(mut caller_header, key)
-        let auth = http_law_post(d.net, d.clock, addr, "/generated", token, stream, 0u64, body,
-            1000u32)
-        let expected = http_law_post_with_caller(d.net, d.clock, addr, "/generated", if size <=
-            64u64 {
-            clone(token)
-        } else {
-            subject_law_token(64u64)
-        }, stream, 0u64, body, 1000u32, Some(result.unwrap(string.from_utf8(take caller_header))))
-        let claim = http_law_post(d.net, d.clock, addr, "/webhook", token, stream, 0u64, body,
-            1000u32)
+        let auth = http_law_post(
+            d.net,
+            d.clock,
+            addr,
+            "/generated",
+            token,
+            stream,
+            0u64,
+            body,
+            1000u32,
+        )
+        let expected = http_law_post_with_caller(
+            d.net,
+            d.clock,
+            addr,
+            "/generated",
+            if size <= 64u64 {
+                clone(token)
+            } else {
+                subject_law_token(64u64)
+            },
+            stream,
+            0u64,
+            body,
+            1000u32,
+            Some(result.unwrap(string.from_utf8(take caller_header))),
+        )
+        let claim = http_law_post(
+            d.net,
+            d.clock,
+            addr,
+            "/webhook",
+            token,
+            stream,
+            0u64,
+            body,
+            1000u32,
+        )
         if size <= 64u64 {
-            if auth.status != 200u16 || !auth.committed || expected.status != 200u16 ||
-                !expected.replayed || claim.status != 200u16 || !claim.committed {
+            if auth.status != 200u16
+                || !auth.committed
+                || expected.status != 200u16
+                || !expected.replayed
+                || claim.status != 200u16
+                || !claim.committed {
                 fail("Caller subject boundary did not admit on HTTP")
             }
         } else {
@@ -977,8 +1591,10 @@ fn subject_law_http(d: HttpLawDrive, addr: Addr) waits {
                 b"{\"refused\":\"subject_too_long\",\"limit\":64,\"actual\":255}"
             }
             for reply in [take auth, take expected, take claim] {
-                if reply.status != 400u16 || reply.body != oracle || reply.committed ||
-                    option.is_some(reply.retry_after) {
+                if reply.status != 400u16
+                    || reply.body != oracle
+                    || reply.committed
+                    || option.is_some(reply.retry_after) {
                     fail("Caller subject length did not give the same terminal HTTP 400")
                 }
             }
@@ -986,8 +1602,13 @@ fn subject_law_http(d: HttpLawDrive, addr: Addr) waits {
     }
 }
 
-pub fn law_subject_length_ingress(c: Clock, r: Random, tasks: Tasks, n: Net,
-    trace_sink: Telemetry) -> bool waits {
+pub fn law_subject_length_ingress(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> bool waits {
     subject_law_attaches(c, r, tasks, n, trace_sink)
     match http_law_run(c, r, tasks, n, SubjectLengths, trace_sink) {
         Ok(()) => true,
@@ -996,8 +1617,13 @@ pub fn law_subject_length_ingress(c: Clock, r: Random, tasks: Tasks, n: Net,
 }
 
 @test
-fn test_subject_length_ingress(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
-    Result[(), ()] waits {
+fn test_subject_length_ingress(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     if law_subject_length_ingress(c, r, tasks, n, trace_sink) {
         Ok(())
     } else {
@@ -1032,20 +1658,35 @@ fn http_law_cause(causes: Causes) -> String {
 }
 
 @test
-fn test_l10(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[(),
-    ()] waits {
+fn test_l10(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     http_law_run(c, r, tasks, n, RawParity, trace_sink)
 }
 
 @test
-fn test_l11(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[(),
-    ()] waits {
+fn test_l11(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     http_law_run(c, r, tasks, n, RawRefusals, trace_sink)
 }
 
 @test
-fn test_l10j(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[(),
-    ()] waits {
+fn test_l10j(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     http_law_run(c, r, tasks, n, GeneratedParity, trace_sink)
 }
 
@@ -1059,12 +1700,30 @@ type BindStall: send {
 }
 
 fn bind_stall_run(take job: BindStall) -> () waits {
-    let BindStall(mint: take mint, told: take told, clock: clock, random: random, tasks: tasks,
-        deadline: deadline) = take job
-    let supplied = Some(BindGrant(wire: wire(code.describe(http_law_binding), 4096u64, 65536u64),
-        to: take mint, probes: None))
-    let expired = match bind_http(supplied, Some(b"stalled"), list.new(), random, clock, tasks,
-        deadline, 65536u64, HTTP_LAW_ARG_MAX) {
+    let BindStall(
+        mint: take mint,
+        told: take told,
+        clock: clock,
+        random: random,
+        tasks: tasks,
+        deadline: deadline,
+    ) = take job
+    let supplied = Some(BindGrant(
+        wire: wire(code.describe(http_law_binding), 4096u64, 65536u64),
+        to: take mint,
+        probes: None,
+    ))
+    let expired = match bind_http(
+        supplied,
+        Some(b"stalled"),
+        list.new(),
+        random,
+        clock,
+        tasks,
+        deadline,
+        65536u64,
+        HTTP_LAW_ARG_MAX,
+    ) {
         Error(BindingDeadline) => true,
         _ => false,
     }
@@ -1074,16 +1733,34 @@ fn bind_stall_run(take job: BindStall) -> () waits {
 // A bind mint that never answers holds an HTTP bind no longer than the request's deadline,
 // which then ends it with BindingDeadline (§3 "Binding": the bind runs under the deadline).
 @test
-fn bind_waits_on_a_stalled_mint_only_until_its_deadline(c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), String] waits {
-    let (mint, stalled): (Sender[MintRequest[(), ()]], Receiver[MintRequest[(), ()]]) = channel.new(
-        1u64)
+fn bind_waits_on_a_stalled_mint_only_until_its_deadline(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), String] waits {
+    let (
+        mint,
+        stalled,
+    ): (Sender[MintRequest[(), ()]], Receiver[MintRequest[(), ()]]) = channel.new(1u64)
     let (told, answers): (Sender[bool], Receiver[bool]) = channel.new(1u64)
     let deadline = std.clock.deadline_after_ms(host.mono_ns(c), 50u64)
-    let binding = task.spawn(tasks, bytes 262144, BindStall(mint: take mint, told: take told,
-        clock: c, random: r, tasks: tasks, deadline: deadline), bind_stall_run)
-    let ended = channel.receive_until(answers,
-        At(c, std.clock.deadline_after_ms(deadline, 2000u64)))
+    let binding = task.spawn(
+        tasks,
+        bytes 262144,
+        BindStall(
+            mint: take mint,
+            told: take told,
+            clock: c,
+            random: r,
+            tasks: tasks,
+            deadline: deadline,
+        ),
+        bind_stall_run,
+    )
+    let ended = channel.receive_until(
+        answers,
+        At(c, std.clock.deadline_after_ms(deadline, 2000u64)),
+    )
     let _ = take stalled
     let _ = task.cancel_join(take binding)
     match ended {
@@ -1096,27 +1773,61 @@ fn bind_waits_on_a_stalled_mint_only_until_its_deadline(c: Clock, r: Random, tas
 fn http_anonymous_callers(c: Clock, r: Random, tasks: Tasks) -> bool waits {
     let unbound: Option[BindGrant[()]] = None
     let deadline = std.clock.deadline_after_ms(host.mono_ns(c), 1000u64)
-    let a = result.unwrap(bind_http(unbound, Some(b"rejected"), list.new(), r, c, tasks, deadline,
-        65536u64, HTTP_LAW_ARG_MAX))
-    let b = result.unwrap(bind_http(unbound, Some(b"rejected"), list.new(), r, c, tasks, deadline,
-        65536u64, HTTP_LAW_ARG_MAX))
-    a.caller.issuer == 1u8 && b.caller.issuer == 1u8 && list.len(a.caller.subject) == 16u64 &&
-        list.len(b.caller.subject) == 16u64 && a.caller.subject != b.caller.subject &&
-        a.expires_at_ms == None && b.expires_at_ms == None
+    let a = result
+        .unwrap(bind_http(
+        unbound,
+        Some(b"rejected"),
+        list.new(),
+        r,
+        c,
+        tasks,
+        deadline,
+        65536u64,
+        HTTP_LAW_ARG_MAX,
+    ))
+    let b = result
+        .unwrap(bind_http(
+        unbound,
+        Some(b"rejected"),
+        list.new(),
+        r,
+        c,
+        tasks,
+        deadline,
+        65536u64,
+        HTTP_LAW_ARG_MAX,
+    ))
+    a.caller.issuer == 1u8
+        && b.caller.issuer == 1u8
+        && list.len(a.caller.subject) == 16u64
+        && list.len(b.caller.subject) == 16u64
+        && a.caller.subject != b.caller.subject
+        && a.expires_at_ms == None
+        && b.expires_at_ms == None
 }
 
-pub fn law_j2_binding(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
-    bool waits {
-    runner_calls.law_granted_copied(c, r, tasks, n, HostSockets, trace_sink) &&
-        runner_calls.law_bind_granted(c, r, tasks, n, trace_sink) && match http_law_run(c, r, tasks,
-        n, BindCodes, trace_sink) {
-        Ok(()) => true,
-        Error(()) => false
-    }
+pub fn law_j2_binding(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> bool waits {
+    runner_calls.law_granted_copied(c, r, tasks, n, HostSockets, trace_sink)
+        && runner_calls.law_bind_granted(c, r, tasks, n, trace_sink)
+        && match http_law_run(c, r, tasks, n, BindCodes, trace_sink) {
+            Ok(()) => true,
+            Error(()) => false
+        }
 }
 
-pub fn law_bind_worker_transport(c: Clock, r: Random, tasks: Tasks, n: Net,
-    trace_sink: Telemetry) -> bool waits {
+pub fn law_bind_worker_transport(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> bool waits {
     match http_law_run(c, r, tasks, n, WorkerShortageBinding, trace_sink) {
         Ok(()) => true,
         Error(()) => false,
@@ -1142,16 +1853,26 @@ fn watch_law_mint(_seed: (), h: WatchLawTables, _bind: ()) -> Result[WatchLawTab
     Ok(clone(h))
 }
 
-fn watch_law_bind(_g: WatchLawTables, offered: Bytes) -> Result[BindAnswer[WatchedCaller],
-    BindRefusal] {
+fn watch_law_bind(
+    _g: WatchLawTables,
+    offered: Bytes,
+) -> Result[BindAnswer[WatchedCaller], BindRefusal] {
     let credential = fixture.presented(offered)
-    Ok(Named(WatchedCaller(binding: BoundCaller(
-        caller: store.Caller(issuer: 2u8, subject: clone(credential)), expires_at_ms: None),
-        key: clone(credential))))
+    Ok(Named(WatchedCaller(
+        binding: BoundCaller(
+            caller: store.Caller(issuer: 2u8, subject: clone(credential)),
+            expires_at_ms: None,
+        ),
+        key: clone(credential),
+    )))
 }
 
-fn watch_law_live(g: WatchLawTables, reader: store.Reader, snap: store.Snapshot, key: Bytes) ->
-    bool waits {
+fn watch_law_live(
+    g: WatchLawTables,
+    reader: store.Reader,
+    snap: store.Snapshot,
+    key: Bytes,
+) -> bool waits {
     if list.len(key) != 1u64 {
         return false
     }
@@ -1163,10 +1884,15 @@ fn watch_law_live(g: WatchLawTables, reader: store.Reader, snap: store.Snapshot,
 
 fn watch_law_set(mut db: store.Db, h: WatchLawTables, value: u64) waits {
     let env: (WatchLawTables, u64) = (clone(h), value)
-    let wrote = result.unwrap(store.run(mut db, None, env, fn(mut tx, given) -> Result[(),
-        store.Error] {
-        store.put(mut tx, given.0.live, 7u64, given.1)
-    }))
+    let wrote = result
+        .unwrap(store.run(
+        mut db,
+        None,
+        env,
+        fn(mut tx, given) -> Result[(), store.Error] {
+            store.put(mut tx, given.0.live, 7u64, given.1)
+        },
+    ))
     if let Committed(_) = wrote {} else {
         fail("watched bind law: the row did not commit")
     }
@@ -1177,24 +1903,54 @@ fn watch_law_probe(take job: (Option[std.stream_watch.Guard], Clock)) -> bool wa
 }
 
 pub fn law_bind_watched(c: Clock, r: Random, tasks: Tasks) -> Result[(), String] waits {
-    let mut db = result.unwrap(
-        store.memory(c, r, store.writer_opening(Memory, 268435456u64, store.default_settings())))
+    let mut db = result
+        .unwrap(store.memory(
+        c,
+        r,
+        store.writer_opening(Memory, 268435456u64, store.default_settings()),
+    ))
     let h = result.unwrap(store.bind_declaration(mut db, Migrate, watch_law_schema))
     watch_law_set(mut db, h, 1u64)
     let served = store.main_branch(db)
     let head = result.unwrap(store.follow(mut db, served))
     let mint: fn((), WatchLawTables, ()) -> Result[WatchLawTables, Capacity] = watch_law_mint
-    let given: Grants[WatchLawTables, WatchLawTables, ()] = Grants(attempt: None, call: None,
+    let given: Grants[
+        WatchLawTables,
+        WatchLawTables,
+        (),
+    ] = Grants(
+        attempt: None,
+        call: None,
         claim: None,
-        bind: Some(Mint(seed: (), mint: mint, mint_bytes: 65536u64, mint_steps: DEFAULT_STEPS)))
-    let watched = watched_wire(code.describe(watch_law_bind), code.describe(watch_law_live),
-        65536u64, 65536u64)
-    let running = watched_grant_task(tasks, clone(h), take given, watched,
-        result.unwrap(store.reader(db, store.READER_PIN_MIN)), head)
+        bind: Some(Mint(seed: (), mint: mint, mint_bytes: 65536u64, mint_steps: DEFAULT_STEPS)),
+    )
+    let watched = watched_wire(
+        code.describe(watch_law_bind),
+        code.describe(watch_law_live),
+        65536u64,
+        65536u64,
+    )
+    let running = watched_grant_task(
+        tasks,
+        clone(h),
+        take given,
+        watched,
+        result.unwrap(store.reader(db, store.READER_PIN_MIN)),
+        head,
+    )
     let supplied = grant_binds_of(running, take watched)
     let deadline = std.clock.deadline_after_ms(host.mono_ns(c), 5000u64)
-    let admission = match bind_http(supplied, Some(b"\x07"), list.new(), r, c, tasks, deadline,
-        65536u64, 1024u64) {
+    let admission = match bind_http(
+        supplied,
+        Some(b"\x07"),
+        list.new(),
+        r,
+        c,
+        tasks,
+        deadline,
+        65536u64,
+        1024u64,
+    ) {
         Ok(take entered) => take entered,
         Error(_) => return Error("a live row refused its watched bind"),
     }
@@ -1204,8 +1960,15 @@ pub fn law_bind_watched(c: Clock, r: Random, tasks: Tasks) -> Result[(), String]
     let run: fn(take (Option[std.stream_watch.Guard], Clock)) -> bool waits = watch_law_probe
     let mut probing: List[Task[bool]] = list.new()
     for _ in 0u64 .. 100u64 {
-        list.push(mut probing, task.spawn(tasks, bytes 8192u64,
-            (std.stream_watch.copy_guard(admission.guard), c), run))
+        list.push(
+            mut probing,
+            task.spawn(
+                tasks,
+                bytes 8192u64,
+                (std.stream_watch.copy_guard(admission.guard), c),
+                run,
+            ),
+        )
     }
     let mut late = 0u64
     for take probe in take probing {
@@ -1220,8 +1983,17 @@ pub fn law_bind_watched(c: Clock, r: Random, tasks: Tasks) -> Result[(), String]
     if !std.stream_watch.revoked(admission.guard, c) {
         return Error("a probe after the committed revocation was allowed")
     }
-    let again = bind_http(supplied, Some(b"\x07"), list.new(), r, c, tasks,
-        std.clock.deadline_after_ms(host.mono_ns(c), 5000u64), 65536u64, 1024u64)
+    let again = bind_http(
+        supplied,
+        Some(b"\x07"),
+        list.new(),
+        r,
+        c,
+        tasks,
+        std.clock.deadline_after_ms(host.mono_ns(c), 5000u64),
+        65536u64,
+        1024u64,
+    )
     if let Error(BindingRefused(Rejected)) = again {} else {
         return Error("a bind after the committed revocation was not Rejected")
     }
@@ -1231,13 +2003,19 @@ pub fn law_bind_watched(c: Clock, r: Random, tasks: Tasks) -> Result[(), String]
 }
 
 @test
-fn test_j2_binding(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[(),
-    ()] waits {
+fn test_j2_binding(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     if let Error(why) = law_bind_watched(c, r, tasks) {
         fail(take why)
     }
-    if http_anonymous_callers(c, r, tasks) && runner_calls.law_anonymous_fresh(c, r, tasks, n,
-        HostSockets, trace_sink) && law_j2_binding(c, r, tasks, n, trace_sink) {
+    if http_anonymous_callers(c, r, tasks)
+        && runner_calls.law_anonymous_fresh(c, r, tasks, n, HostSockets, trace_sink)
+        && law_j2_binding(c, r, tasks, n, trace_sink) {
         Ok(())
     } else {
         Error(())

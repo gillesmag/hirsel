@@ -3,13 +3,16 @@
 fn checked() -> u64 {
     let mut a: u64 = 1
     let mut b: u64 = 10
-    let mut p = (scoped fn(x: u64) -> u64 {
-        a += x;
-        a
-    }, scoped fn(x: u64) -> u64 {
-        b += x;
-        b
-    })
+    let mut p = (
+        scoped fn(x: u64) -> u64 {
+            a += x;
+            a
+        },
+        scoped fn(x: u64) -> u64 {
+            b += x;
+            b
+        },
+    )
     p.0 = scoped fn(x: u64) -> u64 {
         b += x;
         b

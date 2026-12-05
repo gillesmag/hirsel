@@ -58,12 +58,14 @@ fn publish_releases_old_root() -> bool {
 fn new_refused_raises() -> bool {
     let mut ok = true
     for i in 0u64 .. 20 {
-        match refusal(isolate(fn() -> Result[u64, Capacity] {
-            bound bytes 47 {
-                let h = latest.new(arc.new(i))
-                number(latest.read(h))
-            }
-        })) {
+        match refusal(isolate(
+            fn() -> Result[u64, Capacity] {
+                bound bytes 47 {
+                    let h = latest.new(arc.new(i))
+                    number(latest.read(h))
+                }
+            },
+        )) {
             Some(c) => {
                 ok = ok && c.requested == 32 && c.available == 31
             },

@@ -13,8 +13,9 @@ fn playout_target_by_hand() -> Result[(), ()] {
         playout.observe(mut low, ts, arrival)
         playout.observe(mut high, ts, arrival)
     }
-    if playout.target_us(p) != 95000 || playout.target_us(low) != 120000 ||
-        playout.target_us(high) != 60000 {
+    if playout.target_us(p) != 95000
+        || playout.target_us(low) != 120000
+        || playout.target_us(high) != 60000 {
         fail("95th percentile of 0..99 ms, or its bounds")
     }
     for i in 100u64 .. 200 {

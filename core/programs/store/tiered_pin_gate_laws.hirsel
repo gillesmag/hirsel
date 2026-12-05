@@ -36,14 +36,18 @@ fn gate_l88_fixture(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[GateFix
         fail("L88: the fixture table has at least three leaves")
     }
     for k in 0u64 .. list.len(leaves) {
-        if leaves[k].at.pack != pack || (k != 0 && leaves[k].at.offset <= leaves[0u64].at.offset) ||
-            root.offset <= leaves[0u64].at.offset {
+        if leaves[k].at.pack != pack
+            || (k != 0 && leaves[k].at.offset <= leaves[0u64].at.offset)
+            || root.offset <= leaves[0u64].at.offset {
             fail("L88: the fixture's leaves and root are in P, with A at PACK_INDEX row 0")
         }
     }
     let mut frames = 0u64
-    let mut inventory = std.omap.range(manifest.pack_locations(disk_state(
-        probing).packs).packs.values, Unbounded, Unbounded)
+    let mut inventory = std.omap.range(
+        manifest.pack_locations(disk_state(probing).packs).packs.values,
+        Unbounded,
+        Unbounded,
+    )
     // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, listed)) = std.omap.next(mut inventory) forever {
         if listed.class < 3 {
@@ -57,24 +61,44 @@ fn gate_l88_fixture(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[GateFix
         }
     }
     close(take probing)?
-    Ok(GateFixture(rows: rows, options: gate_l88_options(floor)?, pack: pack, frames: frames,
-        leaves: take leaves))
+    Ok(GateFixture(
+        rows: rows,
+        options: gate_l88_options(floor)?,
+        pack: pack,
+        frames: frames,
+        leaves: take leaves,
+    ))
 }
 
 fn gate_put(mut db: Db, rows: Table[u64, Bytes], key: u64, edit: u8) -> Result[(), Error] waits {
     let fixture: Table[u64, Bytes] = clone(rows)
-    let Committed(_) = run(mut db, Some(100000000), copy_env((fixture, key, edit)), fn(mut tx: Tx,
-        env: (Table[u64, Bytes], u64, u8)) -> Result[(), Error] {
-        put(mut tx, env.0, env.1, compact_value_of(env.1, env.2, 48))
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        Some(100000000),
+        copy_env((fixture, key, edit)),
+        fn(mut tx: Tx, env: (Table[u64, Bytes], u64, u8)) -> Result[(), Error] {
+            put(mut tx, env.0, env.1, compact_value_of(env.1, env.2, 48))
+        },
+    )? else {
         fail("L88: the overwrite commits")
     }
     Ok(())
 }
 
 // The pin's cut, crashed at `crash`'s row of the §13.6 table.
-fn gate_pin_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan, take db: Db,
-    name: String, take s: Snapshot, crash: GateCrash) -> Result[Db, Error] waits {
+fn gate_pin_cut(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    options: OpenPlan,
+    take db: Db,
+    name: String,
+    take s: Snapshot,
+    crash: GateCrash,
+) -> Result[Db, Error] waits {
     let mut carried = take db
     if let NoCrash = crash {
         let _ = pin(mut carried, clone(name), s)?
@@ -88,8 +112,17 @@ fn gate_pin_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan, ta
     if let Some(_) = pinned(carried, clone(name)) {
         fail("§13.6 crash: a refused cut installs no pin")
     }
-    let reopened = gate_crash_reopen(d, c, r, tasks, options, take carried, sealed, first_output,
-        crash)?
+    let reopened = gate_crash_reopen(
+        d,
+        c,
+        r,
+        tasks,
+        options,
+        take carried,
+        sealed,
+        first_output,
+        crash,
+    )?
     if !gate_published(crash) {
         if let Some(_) = pinned(reopened, name) {
             fail("§13.6 crash: the previous generation recovers without the pin")
@@ -100,8 +133,13 @@ fn gate_pin_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan, ta
 
 // Every row of `s` reads as written: 0 means the fixture's value, and
 // `deleted` rows are absent.
-fn gate_snapshot_rows(db: Db, s: Snapshot, rows: Table[u64, Bytes], edits: Map[u64, u8],
-    deleted: Map[u64, ()]) -> Result[(), Error] waits {
+fn gate_snapshot_rows(
+    db: Db,
+    s: Snapshot,
+    rows: Table[u64, Bytes],
+    edits: Map[u64, u8],
+    deleted: Map[u64, ()],
+) -> Result[(), Error] waits {
     let read_handle = reader(db, VALUE_LIMIT + 1048576)?
     for key in 0u64 .. 160 {
         let wanted: Option[Bytes] = if map.contains(deleted, key) {
@@ -117,8 +155,12 @@ fn gate_snapshot_rows(db: Db, s: Snapshot, rows: Table[u64, Bytes], edits: Map[u
     Ok(())
 }
 
-fn gate_pin_rows(db: Db, name: String, rows: Table[u64, Bytes], edits: Map[u64, u8]) -> Result[(),
-    Error] waits {
+fn gate_pin_rows(
+    db: Db,
+    name: String,
+    rows: Table[u64, Bytes],
+    edits: Map[u64, u8],
+) -> Result[(), Error] waits {
     let Some(held) = pinned(db, name) else {
         fail("§13.6 crash: the new generation recovers with the pin")
     }
@@ -129,8 +171,13 @@ fn gate_pin_rows(db: Db, name: String, rows: Table[u64, Bytes], edits: Map[u64, 
 
 // Runs cuts until P retires, at most `bound`, walking every root after
 // each. Returns the cuts it ran.
-fn gate_settle(d: Dir, mut db: Db, collection: u32, pack: u64, cut_limit: u64) -> Result[u64,
-    Error] waits {
+fn gate_settle(
+    d: Dir,
+    mut db: Db,
+    collection: u32,
+    pack: u64,
+    cut_limit: u64,
+) -> Result[u64, Error] waits {
     let mut cuts = 0u64
     // Unbounded: checkpoints until compaction reaches the state the law waits for.
     while compact_listed(db, pack) forever {
@@ -166,8 +213,13 @@ fn gate_probe_rows(db: Db, pack: u64) -> u64 {
 // moved copies. A's stamp has one location in every generation. Seeded bug
 // `promote_in_place` (no lookup): the pin re-copies A, so its stamp is at
 // A′ and at the pin's copy.
-fn gate_l88_moved_leaf(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) -> Result[(),
-    Error] waits {
+fn gate_l88_moved_leaf(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    crash: GateCrash,
+) -> Result[(), Error] waits {
     let fixture = gate_l88_fixture(d, c, r, tasks)?
     let rows: Table[u64, Bytes] = clone(fixture.rows)
     let mut db = open_funded(tasks, d, c, r, fixture.options)?
@@ -176,23 +228,45 @@ fn gate_l88_moved_leaf(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCra
     gate_put(mut db, rows, edited, 1)?
     let _ = checkpoint(mut db)?
     let (_, moved) = gate_leaves(d, db, 0, rows.id)?
-    if !compact_listed(db, fixture.pack) || moved[0u64].at.pack == fixture.pack ||
-        moved[0u64].at.stamp != fixture.leaves[0u64].at.stamp {
+    if !compact_listed(db, fixture.pack)
+        || moved[0u64].at.pack == fixture.pack
+        || moved[0u64].at.stamp != fixture.leaves[0u64].at.stamp {
         fail("L88 (a): cut 1 moves A out of P with its stamp, and P stays listed")
     }
     let mut pinned_db = gate_pin_cut(d, c, r, tasks, fixture.options, take db, "s", take s, crash)?
     let _ = gate_walk_all(d, pinned_db, rows.id)?
     let mut head_edits: Map[u64, u8] = map.new()
     map.insert(mut head_edits, edited, 1u8)
-    gate_l88_finish(d, c, r, tasks, fixture, take pinned_db, "s", head_edits, map.new(), map.new(),
-        gate_pin_kept(crash))
+    gate_l88_finish(
+        d,
+        c,
+        r,
+        tasks,
+        fixture,
+        take pinned_db,
+        "s",
+        head_edits,
+        map.new(),
+        map.new(),
+        gate_pin_kept(crash),
+    )
 }
 
 // Settles P, then reads the pin and the head, closes, reopens, walks and
 // reads again.
-fn gate_l88_finish(d: Dir, c: Clock, r: Random, tasks: Tasks, fixture: GateFixture, take db: Db,
-    name: String, head_edits: Map[u64, u8], deleted: Map[u64, ()], pin_edits: Map[u64, u8],
-    published: bool) -> Result[(), Error] waits {
+fn gate_l88_finish(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    fixture: GateFixture,
+    take db: Db,
+    name: String,
+    head_edits: Map[u64, u8],
+    deleted: Map[u64, ()],
+    pin_edits: Map[u64, u8],
+    published: bool,
+) -> Result[(), Error] waits {
     let mut settling = take db
     let _ = gate_settle(d, mut settling, fixture.rows.id, fixture.pack, 4 * fixture.frames + 8)?
     gate_l88_reads(settling, clone(name), fixture.rows, head_edits, deleted, pin_edits, published)?
@@ -203,8 +277,15 @@ fn gate_l88_finish(d: Dir, c: Clock, r: Random, tasks: Tasks, fixture: GateFixtu
     close(take reopened)
 }
 
-fn gate_l88_reads(db: Db, name: String, rows: Table[u64, Bytes], head_edits: Map[u64, u8],
-    deleted: Map[u64, ()], pin_edits: Map[u64, u8], published: bool) -> Result[(), Error] waits {
+fn gate_l88_reads(
+    db: Db,
+    name: String,
+    rows: Table[u64, Bytes],
+    head_edits: Map[u64, u8],
+    deleted: Map[u64, ()],
+    pin_edits: Map[u64, u8],
+    published: bool,
+) -> Result[(), Error] waits {
     let head = snapshot(db)
     gate_snapshot_rows(db, head, rows, head_edits, deleted)?
     drop(take head)
@@ -223,26 +304,42 @@ fn gate_pin_kept(crash: GateCrash) -> bool {
 }
 
 @test
-fn test_l88_pin_takes_the_moved_leaf(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l88_pin_takes_the_moved_leaf(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_l88_moved_leaf(d, c, r, tasks, NoCrash)
 }
 
 @test
-fn test_l88_pin_takes_the_moved_leaf_refused_cut(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn test_l88_pin_takes_the_moved_leaf_refused_cut(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_l88_moved_leaf(d, c, r, tasks, SealRefused)
 }
 
 @test
-fn test_l88_pin_takes_the_moved_leaf_crash_before_rename(d: Dir, c: Clock, r: Random,
-    tasks: Tasks) -> Result[(), Error] waits {
+fn test_l88_pin_takes_the_moved_leaf_crash_before_rename(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_l88_moved_leaf(d, c, r, tasks, BeforeRename)
 }
 
 @test
-fn test_l88_pin_takes_the_moved_leaf_crash_after_rename(d: Dir, c: Clock, r: Random,
-    tasks: Tasks) -> Result[(), Error] waits {
+fn test_l88_pin_takes_the_moved_leaf_crash_after_rename(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_l88_moved_leaf(d, c, r, tasks, AfterRename)
 }
 
@@ -253,8 +350,13 @@ fn test_l88_pin_takes_the_moved_leaf_crash_after_rename(d: Dir, c: Clock, r: Ran
 // rest and retire P, and the pin reads A after P's Remove and after a
 // reopen. Seeded bug `promote_behind_cursor` (`promotion_can_keep` ignores
 // the cursor): the pin keeps A in P, and P retires under it.
-fn gate_l88_behind_cursor(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) -> Result[(),
-    Error] waits {
+fn gate_l88_behind_cursor(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    crash: GateCrash,
+) -> Result[(), Error] waits {
     let fixture = gate_l88_fixture(d, c, r, tasks)?
     let rows: Table[u64, Bytes] = clone(fixture.rows)
     let mut db = open_funded(tasks, d, c, r, fixture.options)?
@@ -267,8 +369,19 @@ fn gate_l88_behind_cursor(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: Gate
     }
     let pinned_db = gate_pin_cut(d, c, r, tasks, fixture.options, take db, "s", take s, crash)?
     let _ = gate_walk_all(d, pinned_db, rows.id)?
-    gate_l88_finish(d, c, r, tasks, fixture, take pinned_db, "s", map.new(), gate_leaf_rows(first),
-        map.new(), gate_pin_kept(crash))
+    gate_l88_finish(
+        d,
+        c,
+        r,
+        tasks,
+        fixture,
+        take pinned_db,
+        "s",
+        map.new(),
+        gate_leaf_rows(first),
+        map.new(),
+        gate_pin_kept(crash),
+    )
 }
 
 // L88 (d): main deletes A's and F's rows, and P's probe moves the other
@@ -278,8 +391,13 @@ fn gate_l88_behind_cursor(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: Gate
 // P1's copies. Stamps 30 and 31 each have one location. Seeded bug
 // `promote_copies_each` (a promotion's lookups skip the other holders): P2
 // copies A and F again.
-fn gate_l88_two_pins(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) -> Result[(),
-    Error] waits {
+fn gate_l88_two_pins(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    crash: GateCrash,
+) -> Result[(), Error] waits {
     let fixture = gate_l88_fixture(d, c, r, tasks)?
     let rows: Table[u64, Bytes] = clone(fixture.rows)
     let mut db = open_funded(tasks, d, c, r, fixture.options)?
@@ -297,8 +415,19 @@ fn gate_l88_two_pins(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash
     let pinned_db = gate_pin_cut(d, c, r, tasks, fixture.options, take db, "p2", take s, crash)?
     let _ = gate_walk_all(d, pinned_db, rows.id)?
     gate_pin_rows(pinned_db, "p1", rows, map.new())?
-    gate_l88_finish(d, c, r, tasks, fixture, take pinned_db, "p2", map.new(), take deleted,
-        map.new(), gate_pin_kept(crash))
+    gate_l88_finish(
+        d,
+        c,
+        r,
+        tasks,
+        fixture,
+        take pinned_db,
+        "p2",
+        map.new(),
+        take deleted,
+        map.new(),
+        gate_pin_kept(crash),
+    )
 }
 
 // L88 (e), trace (e): S0 is captured while R is main's root; main
@@ -308,8 +437,13 @@ fn gate_l88_two_pins(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash
 // stamp 30. pin(S1), at the next cut, finds stamp 30 in S0's pin and takes
 // A″, so A′ is reached by no root. Seeded bug `promote_shortcut` (no
 // lookup): S1 keeps A′, and stamp 30 is at A″ and A′.
-fn gate_l88_two_generations(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) -> Result[
-    (), Error] waits {
+fn gate_l88_two_generations(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    crash: GateCrash,
+) -> Result[(), Error] waits {
     let fixture = gate_l88_fixture(d, c, r, tasks)?
     let rows: Table[u64, Bytes] = clone(fixture.rows)
     let mut db = open_funded(tasks, d, c, r, fixture.options)?
@@ -319,9 +453,10 @@ fn gate_l88_two_generations(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: Ga
     gate_put(mut db, rows, f_row, 1)?
     let _ = checkpoint(mut db)?
     let (_, moved) = gate_leaves(d, db, 0, rows.id)?
-    if !compact_listed(db, fixture.pack) || moved[0u64].at.pack == fixture.pack ||
-        moved[0u64].at.stamp != fixture.leaves[0u64].at.stamp || gate_probe_rows(db,
-        fixture.pack) != 1 {
+    if !compact_listed(db, fixture.pack)
+        || moved[0u64].at.pack == fixture.pack
+        || moved[0u64].at.stamp != fixture.leaves[0u64].at.stamp
+        || gate_probe_rows(db, fixture.pack) != 1 {
         fail("L88 (e): cut 1 moves A out of P with its stamp, and P's cursor is 1")
     }
     let s1 = snapshot(db)
@@ -337,8 +472,19 @@ fn gate_l88_two_generations(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: Ga
     let mut head_edits: Map[u64, u8] = map.new()
     map.insert(mut head_edits, f_row, 1u8)
     map.insert(mut head_edits, a_row, 2u8)
-    gate_l88_finish(d, c, r, tasks, fixture, take pinned_db, "s1", head_edits, map.new(), s1_edits,
-        gate_pin_kept(crash))
+    gate_l88_finish(
+        d,
+        c,
+        r,
+        tasks,
+        fixture,
+        take pinned_db,
+        "s1",
+        head_edits,
+        map.new(),
+        s1_edits,
+        gate_pin_kept(crash),
+    )
 }
 
 // L88 (f), trace (f): main deletes A's rows, and cut 1 probes A with no
@@ -349,8 +495,13 @@ fn gate_l88_two_generations(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: Ga
 // the probe, so only the bound is checked there. Seeded bugs
 // `promote_resets_cursor` (P never retires while pins keep coming) and
 // `promote_behind_cursor` (P retires under the pins' A).
-fn gate_l88_pin_every_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) -> Result[(),
-    Error] waits {
+fn gate_l88_pin_every_cut(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    crash: GateCrash,
+) -> Result[(), Error] waits {
     let fixture = gate_l88_fixture(d, c, r, tasks)?
     let rows: Table[u64, Bytes] = clone(fixture.rows)
     let mut db = open_funded(tasks, d, c, r, fixture.options)?
@@ -367,7 +518,8 @@ fn gate_l88_pin_every_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: Gate
         while compact_listed(db, fixture.pack) forever {
             if pins == fixture.frames {
                 fail(
-                    "L88 (f): P retires within its PACK_INDEX rows while a pin publishes at every cut")
+                    "L88 (f): P retires within its PACK_INDEX rows while a pin publishes at every cut",
+                )
             }
             let mut name = string.from("p")
             string.push_u64(mut name, pins)
@@ -380,108 +532,194 @@ fn gate_l88_pin_every_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: Gate
         if pins + 1 != fixture.frames {
             fail("L88 (f): a probe of N rows at budget one retires P at cut N")
         }
-        return gate_l88_finish(d, c, r, tasks, fixture, take db, "p0", map.new(), gate_leaf_rows(
-            first), map.new(), true)
+        return gate_l88_finish(
+            d,
+            c,
+            r,
+            tasks,
+            fixture,
+            take db,
+            "p0",
+            map.new(),
+            gate_leaf_rows(first),
+            map.new(),
+            true,
+        )
     }
     let pinned_db = gate_pin_cut(d, c, r, tasks, fixture.options, take db, "p0", take s, crash)?
     let _ = gate_walk_all(d, pinned_db, rows.id)?
-    gate_l88_finish(d, c, r, tasks, fixture, take pinned_db, "p0", map.new(), gate_leaf_rows(first),
-        map.new(), gate_pin_kept(crash))
+    gate_l88_finish(
+        d,
+        c,
+        r,
+        tasks,
+        fixture,
+        take pinned_db,
+        "p0",
+        map.new(),
+        gate_leaf_rows(first),
+        map.new(),
+        gate_pin_kept(crash),
+    )
 }
 
 @test
-fn test_l88_pin_copies_behind_the_cursor(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l88_pin_copies_behind_the_cursor(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_l88_behind_cursor(d, c, r, tasks, NoCrash)
 }
 
 @test
-fn test_l88_pin_copies_behind_the_cursor_refused_cut(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn test_l88_pin_copies_behind_the_cursor_refused_cut(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_l88_behind_cursor(d, c, r, tasks, SealRefused)
 }
 
 @test
-fn test_l88_pin_copies_behind_the_cursor_crash_before_rename(d: Dir, c: Clock, r: Random,
-    tasks: Tasks) -> Result[(), Error] waits {
+fn test_l88_pin_copies_behind_the_cursor_crash_before_rename(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_l88_behind_cursor(d, c, r, tasks, BeforeRename)
 }
 
 @test
-fn test_l88_pin_copies_behind_the_cursor_crash_after_rename(d: Dir, c: Clock, r: Random,
-    tasks: Tasks) -> Result[(), Error] waits {
+fn test_l88_pin_copies_behind_the_cursor_crash_after_rename(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_l88_behind_cursor(d, c, r, tasks, AfterRename)
 }
 
 @test
-fn test_l88_two_pins_share_one_copy(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l88_two_pins_share_one_copy(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_l88_two_pins(d, c, r, tasks, NoCrash)
 }
 
 @test
-fn test_l88_two_pins_share_one_copy_refused_cut(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn test_l88_two_pins_share_one_copy_refused_cut(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_l88_two_pins(d, c, r, tasks, SealRefused)
 }
 
 @test
-fn test_l88_two_pins_share_one_copy_crash_before_rename(d: Dir, c: Clock, r: Random,
-    tasks: Tasks) -> Result[(), Error] waits {
+fn test_l88_two_pins_share_one_copy_crash_before_rename(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_l88_two_pins(d, c, r, tasks, BeforeRename)
 }
 
 @test
-fn test_l88_two_pins_share_one_copy_crash_after_rename(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn test_l88_two_pins_share_one_copy_crash_after_rename(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_l88_two_pins(d, c, r, tasks, AfterRename)
 }
 
 @test
-fn test_l88_two_generations_share_one_copy(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l88_two_generations_share_one_copy(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_l88_two_generations(d, c, r, tasks, NoCrash)
 }
 
 @test
-fn test_l88_two_generations_share_one_copy_refused_cut(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn test_l88_two_generations_share_one_copy_refused_cut(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_l88_two_generations(d, c, r, tasks, SealRefused)
 }
 
 @test
-fn test_l88_two_generations_share_one_copy_crash_before_rename(d: Dir, c: Clock, r: Random,
-    tasks: Tasks) -> Result[(), Error] waits {
+fn test_l88_two_generations_share_one_copy_crash_before_rename(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_l88_two_generations(d, c, r, tasks, BeforeRename)
 }
 
 @test
-fn test_l88_two_generations_share_one_copy_crash_after_rename(d: Dir, c: Clock, r: Random,
-    tasks: Tasks) -> Result[(), Error] waits {
+fn test_l88_two_generations_share_one_copy_crash_after_rename(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_l88_two_generations(d, c, r, tasks, AfterRename)
 }
 
 @test
-fn test_l88_pin_every_cut_restarts_no_probe(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l88_pin_every_cut_restarts_no_probe(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_l88_pin_every_cut(d, c, r, tasks, NoCrash)
 }
 
 @test
-fn test_l88_pin_every_cut_restarts_no_probe_refused_cut(d: Dir, c: Clock, r: Random,
-    tasks: Tasks) -> Result[(), Error] waits {
+fn test_l88_pin_every_cut_restarts_no_probe_refused_cut(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_l88_pin_every_cut(d, c, r, tasks, SealRefused)
 }
 
 @test
-fn test_l88_pin_every_cut_restarts_no_probe_crash_before_rename(d: Dir, c: Clock, r: Random,
-    tasks: Tasks) -> Result[(), Error] waits {
+fn test_l88_pin_every_cut_restarts_no_probe_crash_before_rename(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_l88_pin_every_cut(d, c, r, tasks, BeforeRename)
 }
 
 @test
-fn test_l88_pin_every_cut_restarts_no_probe_crash_after_rename(d: Dir, c: Clock, r: Random,
-    tasks: Tasks) -> Result[(), Error] waits {
+fn test_l88_pin_every_cut_restarts_no_probe_crash_after_rename(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_l88_pin_every_cut(d, c, r, tasks, AfterRename)
 }
 
@@ -494,8 +732,13 @@ fn test_l88_pin_every_cut_restarts_no_probe_crash_after_rename(d: Dir, c: Clock,
 // overwritten leaf are not found and T2 emits them. Seeded bug
 // `hot_promote_twice` (Hot slots skip the lookup): T2 emits S′'s first leaf
 // again under its stamp, which main already reaches at its sealed place.
-fn gate_l88_hot_slots(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) -> Result[(),
-    Error] waits {
+fn gate_l88_hot_slots(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    crash: GateCrash,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let options = gate_l88_options(floor)?
     let mut db = open_funded(tasks, d, c, r, l70_source_plan(options, 260))?
@@ -503,18 +746,26 @@ fn gate_l88_hot_slots(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCras
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     set_residency(mut db, rows.id, Tiered)?
     let fixture: Table[u64, Bytes] = clone(rows)
-    let Committed(_) = run(mut db, Some(100000000), copy_env(fixture), fn(mut tx: Tx, env: Table[
-        u64, Bytes]) -> Result[(), Error] {
-        for key in 0u64 .. 160 {
-            put(mut tx, env, key, compact_value_of(key, 0, 48))?
-        }
-        Ok(())
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        Some(100000000),
+        copy_env(fixture),
+        fn(mut tx: Tx, env: Table[u64, Bytes]) -> Result[(), Error] {
+            for key in 0u64 .. 160 {
+                put(mut tx, env, key, compact_value_of(key, 0, 48))?
+            }
+            Ok(())
+        },
+    )? else {
         fail("L88 (c): the puts commit")
     }
     let s = snapshot(db)
-    match page_layout.collection_slot(s.roots.collections.root, failure_result_from_rep(
-        catalog.prefix(rows.id))?) {
+    match page_layout.collection_slot(
+        s.roots.collections.root,
+        failure_result_from_rep(catalog.prefix(rows.id))?,
+    ) {
         Some((HotPage(_), _)) => (),
         _ => fail("L88 (c): puts before any cut leave the captured Tiered root Hot"),
     }
@@ -535,26 +786,42 @@ fn gate_l88_hot_slots(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCras
 }
 
 @test
-fn test_l88_hot_slot_takes_the_sealed_copy(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l88_hot_slot_takes_the_sealed_copy(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_l88_hot_slots(d, c, r, tasks, NoCrash)
 }
 
 @test
-fn test_l88_hot_slot_takes_the_sealed_copy_refused_cut(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn test_l88_hot_slot_takes_the_sealed_copy_refused_cut(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_l88_hot_slots(d, c, r, tasks, SealRefused)
 }
 
 @test
-fn test_l88_hot_slot_takes_the_sealed_copy_crash_before_rename(d: Dir, c: Clock, r: Random,
-    tasks: Tasks) -> Result[(), Error] waits {
+fn test_l88_hot_slot_takes_the_sealed_copy_crash_before_rename(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_l88_hot_slots(d, c, r, tasks, BeforeRename)
 }
 
 @test
-fn test_l88_hot_slot_takes_the_sealed_copy_crash_after_rename(d: Dir, c: Clock, r: Random,
-    tasks: Tasks) -> Result[(), Error] waits {
+fn test_l88_hot_slot_takes_the_sealed_copy_crash_after_rename(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     gate_l88_hot_slots(d, c, r, tasks, AfterRename)
 }
 
@@ -587,16 +854,24 @@ fn idle_walk_holders(d: Dir, db: Db, collection: u32) -> Result[CompactWalk, Err
         }
     }
     for (seq, _) in walk.live {
-        if !compact_listed(db, seq) || !failure_result_from_rep(journal.disk_exists(d,
-            failure_result_from_rep(manifest.paged_pack_path(seq))?))? {
+        if !compact_listed(db, seq)
+            || !failure_result_from_rep(journal.disk_exists(
+                d,
+                failure_result_from_rep(manifest.paged_pack_path(seq))?,
+            ))? {
             fail("L100 (d): every holder reaches its frames in listed packs on disk")
         }
     }
     Ok(take walk)
 }
 
-fn idle_l100_pin_after_idle(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) -> Result[
-    (), Error] waits {
+fn idle_l100_pin_after_idle(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    crash: GateCrash,
+) -> Result[(), Error] waits {
     let fixture = gate_l88_fixture(d, c, r, tasks)?
     let rows: Table[u64, Bytes] = clone(fixture.rows)
     let mut options: OpenPlan = clone(fixture.options)
@@ -641,25 +916,42 @@ fn idle_l100_pin_after_idle(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: Ga
 }
 
 @test
-fn test_l100_pin_after_idle_probe(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l100_pin_after_idle_probe(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     idle_l100_pin_after_idle(d, c, r, tasks, NoCrash)
 }
 
 @test
-fn test_l100_pin_after_idle_probe_crash_before_rename(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn test_l100_pin_after_idle_probe_crash_before_rename(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     idle_l100_pin_after_idle(d, c, r, tasks, BeforeRename)
 }
 
 @test
-fn test_l100_pin_after_idle_probe_crash_after_rename(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn test_l100_pin_after_idle_probe_crash_after_rename(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     idle_l100_pin_after_idle(d, c, r, tasks, AfterRename)
 }
 
-fn idle_l100_five_leaf_fixture(d: Dir, c: Clock, r: Random, tasks: Tasks, row_count: u64) -> Result[
-    (Table[u64, Bytes], u64, u64), Error] waits {
+fn idle_l100_five_leaf_fixture(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    row_count: u64,
+) -> Result[(Table[u64, Bytes], u64, u64), Error] waits {
     let floor = 182375272u64
     let rows = compact_cold_table_of(d, c, r, tasks, floor, row_count, 48)?
     let probing = open_funded(tasks, d, c, r, l69_options(floor)?)?
@@ -673,8 +965,10 @@ fn idle_l100_five_leaf_fixture(d: Dir, c: Clock, r: Random, tasks: Tasks, row_co
             fail("L100 (d1)/(d2): all five leaves live in class-3 pack P")
         }
     }
-    let frames: u64 = match manifest.disk_index_get(manifest.pack_locations(disk_state(
-        probing).packs).packs, pack) {
+    let frames: u64 = match manifest.disk_index_get(
+        manifest.pack_locations(disk_state(probing).packs).packs,
+        pack,
+    ) {
         Some(listed) => int.widen(listed.frames),
         None => fail("L100 (d1)/(d2): P is listed"),
     }
@@ -682,8 +976,11 @@ fn idle_l100_five_leaf_fixture(d: Dir, c: Clock, r: Random, tasks: Tasks, row_co
     Ok((rows, pack, frames))
 }
 
-fn idle_l100_check_pin_rows(db: Db, rows: Table[u64, Bytes], row_count: u64) -> Result[(),
-    Error] waits {
+fn idle_l100_check_pin_rows(
+    db: Db,
+    rows: Table[u64, Bytes],
+    row_count: u64,
+) -> Result[(), Error] waits {
     let Some(held) = pinned(db, "s") else {
         fail("L100 (d1)/(d2): pin s is present")
     }
@@ -705,8 +1002,12 @@ fn idle_l100_check_pin_rows(db: Db, rows: Table[u64, Bytes], row_count: u64) -> 
 // through S's locator; reopen reads all rows and every stamp lives in one
 // listed pack on disk.
 @test
-fn test_l100_idle_retires_whole_pack_over_budget_then_pin(d: Dir, c: Clock, r: Random,
-    tasks: Tasks) -> Result[(), Error] waits {
+fn test_l100_idle_retires_whole_pack_over_budget_then_pin(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let row_count = 320u64
     let (rows, pack, frames) = idle_l100_five_leaf_fixture(d, c, r, tasks, row_count)?
@@ -748,8 +1049,11 @@ fn test_l100_idle_retires_whole_pack_over_budget_then_pin(d: Dir, c: Clock, r: R
 }
 
 fn idle_l100_has_tiered_pack(db: Db) -> bool {
-    let mut inventory = std.omap.range(manifest.pack_locations(disk_state(db).packs).packs.values,
-        Unbounded, Unbounded)
+    let mut inventory = std.omap.range(
+        manifest.pack_locations(disk_state(db).packs).packs.values,
+        Unbounded,
+        Unbounded,
+    )
     // Unbounded: walks a cursor until its rows run out.
     while let Some((_, listed)) = std.omap.next(mut inventory) forever {
         if listed.class == 3 || listed.class == 4 {
@@ -766,8 +1070,12 @@ fn idle_l100_has_tiered_pack(db: Db) -> bool {
 // removes P's file; reopen reads all rows; after unpin("s") and one cut, no
 // class-3/4 pack is listed (catches `idle_selected_only`).
 @test
-fn test_l100_idle_retire_lease_defers_remove_until_pin(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn test_l100_idle_retire_lease_defers_remove_until_pin(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let row_count = 320u64
     let (rows, pack, _) = idle_l100_five_leaf_fixture(d, c, r, tasks, row_count)?
@@ -792,15 +1100,19 @@ fn test_l100_idle_retire_lease_defers_remove_until_pin(d: Dir, c: Clock, r: Rand
     if compact_listed(db, pack) {
         fail("L100 (d2): idle cut retires P whole")
     }
-    if !failure_result_from_rep(journal.disk_exists(d, failure_result_from_rep(
-        manifest.paged_pack_path(pack))?))? {
+    if !failure_result_from_rep(journal.disk_exists(
+        d,
+        failure_result_from_rep(manifest.paged_pack_path(pack))?,
+    ))? {
         fail("L100 (d2): S's lease defers Remove of P's file")
     }
     let _ = pin(mut db, "s", s)?
     drop(take s)
     let _ = checkpoint(mut db)?
-    if failure_result_from_rep(journal.disk_exists(d, failure_result_from_rep(
-        manifest.paged_pack_path(pack))?))? {
+    if failure_result_from_rep(journal.disk_exists(
+        d,
+        failure_result_from_rep(manifest.paged_pack_path(pack))?,
+    ))? {
         fail("L100 (d2): P's file is removed at the first cut after S's lease ends")
     }
     let _ = idle_walk_holders(d, db, rows.id)?

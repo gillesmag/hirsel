@@ -97,31 +97,45 @@ fn length_bound_refused() -> bool {
     let grown = bound bytes 64 {
         list.try_reserve(mut xs, 18446744073709551615)
     }
-    maximal(isolate(fn() -> Result[List[u64], Capacity] {
-        bound bytes 64 {
-            list.with_capacity(2305843009213693952)
+    maximal(isolate(
+        fn() -> Result[List[u64], Capacity] {
+            bound bytes 64 {
+                list.with_capacity(2305843009213693952)
+            }
+        },
+    ))
+        && match refusal(isolate(
+            fn() -> Result[List[u64], Capacity] {
+                bound bytes 64 {
+                    list.with_capacity(2305843009213693951)
+                }
+            },
+        )) {
+            Some(c) => c.requested == 18446744073709551608 && c.available == 64,
+            None => false,
         }
-    })) && match refusal(isolate(fn() -> Result[List[u64], Capacity] {
-        bound bytes 64 {
-            list.with_capacity(2305843009213693951)
+        && maximal(isolate(
+            fn() -> Result[List[(u64, u64)], Capacity] {
+                bound bytes 64 {
+                    list.with_capacity(1152921504606846976)
+                }
+            },
+        ))
+        && maximal(isolate(
+            fn() -> Result[u64, Capacity] {
+                bound bytes 64 {
+                    let mut ys: List[u64] = list.new()
+                    list.fill(mut ys, 2305843009213693952, 0)
+                    list.len(ys)
+                }
+            },
+        ))
+        && match grown {
+            Ok(Error(c)) => c.requested == 18446744073709551615 && c.available == 64,
+            _ => false,
         }
-    })) {
-        Some(c) => c.requested == 18446744073709551608 && c.available == 64,
-        None => false,
-    } && maximal(isolate(fn() -> Result[List[(u64, u64)], Capacity] {
-        bound bytes 64 {
-            list.with_capacity(1152921504606846976)
-        }
-    })) && maximal(isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 64 {
-            let mut ys: List[u64] = list.new()
-            list.fill(mut ys, 2305843009213693952, 0)
-            list.len(ys)
-        }
-    })) && match grown {
-        Ok(Error(c)) => c.requested == 18446744073709551615 && c.available == 64,
-        _ => false,
-    } && list.len(xs) == 0 && list.capacity(xs) == 0
+        && list.len(xs) == 0
+        && list.capacity(xs) == 0
 }
 
 fn maximal[R](r: Result[Result[R, Causes], Capacity]) -> bool {
@@ -143,8 +157,12 @@ fn copy_from_slice_list() -> bool {
     let capacity = list.capacity(dst)
     list.copy_from_slice(mut dst, 1, list.slice(src, 1, 3))
     list.copy_from_slice(mut dst, 4, (list.new() : List[(u8, u64)]))
-    list.len(dst) == 4 && list.capacity(dst) == capacity && dst[0] == (10u8, 29u64) && dst[1] == (
-        4u8, 67u64) && dst[2] == (6u8, 12u64) && dst[3] == (10u8, 29u64)
+    list.len(dst) == 4
+        && list.capacity(dst) == capacity
+        && dst[0] == (10u8, 29u64)
+        && dst[1] == (4u8, 67u64)
+        && dst[2] == (6u8, 12u64)
+        && dst[3] == (10u8, 29u64)
 }
 
 // expect: run copy_from_slice_inline_step() = true
@@ -204,8 +222,11 @@ fn word_widths_unaligned() -> bool {
             return false
         }
     }
-    little16 == 0x0201 && big16 == 0x0304 && little32 == 0x08070605 && big32 == 0x090a0b0c &&
-        big64 == 0x0d0e0f1011121314
+    little16 == 0x0201
+        && big16 == 0x0304
+        && little32 == 0x08070605
+        && big32 == 0x090a0b0c
+        && big64 == 0x0d0e0f1011121314
 }
 
 // Signed words are two's complement: -1 : i16 is ff ff, -2 : i32 is fe ff ff ff
@@ -220,8 +241,10 @@ fn signed_word_widths() -> bool {
     list.put_word_le(mut b, (-1 : i16))
     list.put_word_le(mut b, (-2 : i32))
     list.put_word_be(mut b, (-0x0102030405060708 : i64))
-    let wanted: Inline[u8, 14] = [0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xfd, 0xfc, 0xfb, 0xfa,
-        0xf9, 0xf8, 0xf8]
+    let wanted: Inline[
+        u8,
+        14,
+    ] = [0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xfd, 0xfc, 0xfb, 0xfa, 0xf9, 0xf8, 0xf8]
     if list.len(b) != 14 {
         return false
     }
@@ -235,8 +258,12 @@ fn signed_word_widths() -> bool {
     let big64: i64 = list.word_be(b, 6)
     let big16: i16 = list.word_be(b, 2)
     list.set_word_le(mut b, 0, (-3 : i16))
-    little16 == -1 && little32 == -2 && big64 == -0x0102030405060708 && big16 == -257 && b[0] ==
-        0xfd && b[1] == 0xff
+    little16 == -1
+        && little32 == -2
+        && big64 == -0x0102030405060708
+        && big16 == -257
+        && b[0] == 0xfd
+        && b[1] == 0xff
 }
 
 // With one byte left only a one-byte read would fit.
@@ -249,13 +276,15 @@ fn word_widths_truncated() -> u16 {
 // four, also charged as eight, and there are zero bytes left to admit it.
 // expect: run word_widths_capacity() = true
 fn word_widths_capacity() -> bool {
-    match refusal(isolate(fn() -> Result[(), Capacity] {
-        bound bytes 8 {
-            let mut b: Bytes = list.with_capacity(1)
-            list.push(mut b, 0xa5)
-            list.put_word_be(mut b, 0x1234u16)
-        }
-    })) {
+    match refusal(isolate(
+        fn() -> Result[(), Capacity] {
+            bound bytes 8 {
+                let mut b: Bytes = list.with_capacity(1)
+                list.push(mut b, 0xa5)
+                list.put_word_be(mut b, 0x1234u16)
+            }
+        },
+    )) {
         Some(c) => c.requested == 8 && c.available == 0,
         None => false,
     }
@@ -304,8 +333,12 @@ fn fill_slice_end() -> bool {
     let capacity = list.capacity(xs)
     list.fill_slice(mut xs, 3, 2, (9u8, 99u64))
     list.fill_slice(mut xs, 5, 0, (7u8, 77u64))
-    list.len(xs) == 5 && list.capacity(xs) == capacity && xs[1] == (1u8, 10u64) && xs[2] == (3u8,
-        30u64) && xs[3] == (9u8, 99u64) && xs[4] == (9u8, 99u64)
+    list.len(xs) == 5
+        && list.capacity(xs) == capacity
+        && xs[1] == (1u8, 10u64)
+        && xs[2] == (3u8, 30u64)
+        && xs[3] == (9u8, 99u64)
+        && xs[4] == (9u8, 99u64)
 }
 
 fn fill_slice_plain[T: plain](mut xs: List[T], at: u64, n: u64, x: T) {
@@ -323,8 +356,12 @@ fn fill_slice_generic_plain() -> bool {
     let mut xs: List[(u8, u64)] = list.new()
     list.fill(mut xs, 4, (1u8, 10u64))
     fill_slice_plain(mut xs, 1, 2, (9u8, 99u64))
-    list.len(units) == 5 && list.len(xs) == 4 && xs[0] == (1u8, 10u64) && xs[1] == (9u8, 99u64) &&
-        xs[2] == (9u8, 99u64) && xs[3] == (1u8, 10u64)
+    list.len(units) == 5
+        && list.len(xs) == 4
+        && xs[0] == (1u8, 10u64)
+        && xs[1] == (9u8, 99u64)
+        && xs[2] == (9u8, 99u64)
+        && xs[3] == (1u8, 10u64)
 }
 
 // One element past the end: 4 + 2 > 5.
@@ -357,8 +394,15 @@ fn set_word_round_trip() -> bool {
     list.set_word_le(mut b, 5, 0xbbaau16)
     let big: u32 = list.word_be(b, 1)
     let little: u32 = list.word_le(b, 1)
-    list.len(b) == 7 && list.capacity(b) == capacity && b[0] == 0 && b[1] == 1 && b[4] == 4 &&
-        b[5] == 0xaa && b[6] == 0xbb && big == 0x01020304 && little == 0x04030201
+    list.len(b) == 7
+        && list.capacity(b) == capacity
+        && b[0] == 0
+        && b[1] == 1
+        && b[4] == 4
+        && b[5] == 0xaa
+        && b[6] == 0xbb
+        && big == 0x01020304
+        && little == 0x04030201
 }
 
 // Eight bytes from offset 0 of a seven-byte list end one byte past len.
@@ -410,12 +454,15 @@ fn compare_bytes_orders() -> bool {
     list.push(mut low, 0x7f)
     let empty: Bytes = list.new()
     let abc = string.as_bytes("abc")
-    list.compare_bytes(abc, string.as_bytes("abd")) == Less && list.compare_bytes(
-        string.as_bytes("abd"), abc) == Greater && list.compare_bytes(string.as_bytes("ab"), abc) ==
-        Less && list.compare_bytes(abc, string.as_bytes("ab")) == Greater && list.compare_bytes(
-        high, low) == Greater && list.compare_bytes(low, high) == Less && list.compare_bytes(empty,
-        empty) == Equal && list.compare_bytes(abc, string.as_bytes("abc")) == Equal &&
-        list.compare_bytes(empty, low) == Less
+    list.compare_bytes(abc, string.as_bytes("abd")) == Less
+        && list.compare_bytes(string.as_bytes("abd"), abc) == Greater
+        && list.compare_bytes(string.as_bytes("ab"), abc) == Less
+        && list.compare_bytes(abc, string.as_bytes("ab")) == Greater
+        && list.compare_bytes(high, low) == Greater
+        && list.compare_bytes(low, high) == Less
+        && list.compare_bytes(empty, empty) == Equal
+        && list.compare_bytes(abc, string.as_bytes("abc")) == Equal
+        && list.compare_bytes(empty, low) == Less
 }
 
 // Overlap with dst after src: a forward element loop would smear 1 over the range.
@@ -432,8 +479,13 @@ fn copy_within_overlap_forward() -> bool {
     xs[4] = 5
     let capacity = list.capacity(xs)
     list.copy_within(mut xs, 0, 1, 3)
-    list.len(xs) == 5 && list.capacity(xs) == capacity && xs[0] == 1 && xs[1] == 1 && xs[2] == 2 &&
-        xs[3] == 3 && xs[4] == 5
+    list.len(xs) == 5
+        && list.capacity(xs) == capacity
+        && xs[0] == 1
+        && xs[1] == 1
+        && xs[2] == 2
+        && xs[3] == 3
+        && xs[4] == 5
 }
 
 // Overlap with dst before src: [1, 2, 3, 4, 5] with (src 2, dst 0, count 3) gives
@@ -586,8 +638,8 @@ fn seal_refusal_keeps_buffer_payer() -> bool {
                 return false
             }
             let refused = c.requested == 40 && c.available == 32
-            let intact = list.capacity(returned) == 24 && list.compare_bytes(returned,
-                string.as_bytes("pencil")) == Equal
+            let intact = list.capacity(returned) == 24
+                && list.compare_bytes(returned, string.as_bytes("pencil")) == Equal
             let after_refusal = bound bytes 72 {
                 true
             }

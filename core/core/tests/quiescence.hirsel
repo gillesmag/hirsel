@@ -47,10 +47,18 @@ fn independent_quiescence(tasks: Tasks) -> bool waits {
     let (_db, sb) = provide.dir(bytes 64)
     let (stop_a, stopping_a): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (stop_b, stopping_b): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let driver_a = task.spawn(tasks, bytes 65536, IdleDriver(hand: take ha, stop: take stopping_a),
-        idle_driver)
-    let driver_b = task.spawn(tasks, bytes 65536, IdleDriver(hand: take hb, stop: take stopping_b),
-        idle_driver)
+    let driver_a = task.spawn(
+        tasks,
+        bytes 65536,
+        IdleDriver(hand: take ha, stop: take stopping_a),
+        idle_driver,
+    )
+    let driver_b = task.spawn(
+        tasks,
+        bytes 65536,
+        IdleDriver(hand: take hb, stop: take stopping_b),
+        idle_driver,
+    )
     let server_a = task.spawn(tasks, bytes 65536, take sa, idle_server)
     let server_b = task.spawn(tasks, bytes 65536, take sb, idle_server)
     result.unwrap(channel.send(stop_a, ()))
@@ -78,8 +86,12 @@ fn conn_waiter(take i: Inbox[u32]) -> u32 waits {
 fn idle_past_a_local_connection_wait(tasks: Tasks) -> u32 waits {
     let (c, h) = provide.clock(0, 0)
     let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let driver = task.spawn(tasks, bytes 65536, IdleDriver(hand: take h, stop: take stopping),
-        idle_driver)
+    let driver = task.spawn(
+        tasks,
+        bytes 65536,
+        IdleDriver(hand: take h, stop: take stopping),
+        idle_driver,
+    )
     let made: Result[(Client[u32], Inbox[u32]), Capacity] = conn.new(1, bytes 0)
     let (client, take inbox) = result.unwrap(take made)
     let waiter = task.spawn(tasks, bytes 65536, take inbox, conn_waiter)
@@ -129,15 +141,24 @@ fn send_last(take to: Client[u32], n: u32) waits {
 fn idle_past_connection_waits_across_units(tasks: Tasks) -> u32 waits {
     let (c, h) = provide.clock(0, 0)
     let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let driver = task.spawn(tasks, bytes 65536, IdleDriver(hand: take h, stop: take stopping),
-        idle_driver)
+    let driver = task.spawn(
+        tasks,
+        bytes 65536,
+        IdleDriver(hand: take h, stop: take stopping),
+        idle_driver,
+    )
     let made: Result[(Client[u32], Inbox[u32]), Capacity] = conn.new(1, bytes 0)
     let (poke, take poked) = result.unwrap(take made)
     let waiter = task.spawn(tasks, bytes 65536, take poked, conn_waiter)
     let backs: Result[(Client[Client[u32]], Inbox[Client[u32]]), Capacity] = conn.new(1, bytes 0)
     let (back, take answers) = result.unwrap(take backs)
-    let helper = result.unwrap(
-        task.spawn_unit(tasks, bytes 4096, Across(back: take back, poke: take poke), across_helper))
+    let helper = result
+        .unwrap(task.spawn_unit(
+        tasks,
+        bytes 4096,
+        Across(back: take back, poke: take poke),
+        across_helper,
+    ))
     let there = result.unwrap(conn.receive(answers))
     host.sleep_until(c, 1000000)
     send_last(take there, 7u32)

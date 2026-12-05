@@ -29,8 +29,15 @@ pub fn get_or[T: plain](xs: List[T], i: u64, x: T) -> T noalloc {
 // ADAPTED from memchr 2.8.3 src/arch/generic/memchr.rs:143-230.
 // Scan 128-byte groups and finish with in-range 32-byte loads.
 // Requires len(hay) - from >= 32.
-fn find_byte_lanes(hay: Bytes, from: u64, n0: u8, n1: u8, n2: u8, n3: u8, multi: bool) -> Option[
-    u64] noalloc {
+fn find_byte_lanes(
+    hay: Bytes,
+    from: u64,
+    n0: u8,
+    n1: u8,
+    n2: u8,
+    n3: u8,
+    multi: bool,
+) -> Option[u64] noalloc {
     let end = list.len(hay)
     let v0: Simd[u8, 32] = simd.splat(n0)
     let v1: Simd[u8, 32] = simd.splat(n1)
@@ -96,8 +103,14 @@ fn find_byte_lanes(hay: Bytes, from: u64, n0: u8, n1: u8, n2: u8, n3: u8, multi:
     None
 }
 
-fn byte_mask32(block: Simd[u8, 32], v0: Simd[u8, 32], v1: Simd[u8, 32], v2: Simd[u8, 32], v3: Simd[
-    u8, 32], multi: bool) -> u64 noalloc {
+fn byte_mask32(
+    block: Simd[u8, 32],
+    v0: Simd[u8, 32],
+    v1: Simd[u8, 32],
+    v2: Simd[u8, 32],
+    v3: Simd[u8, 32],
+    multi: bool,
+) -> u64 noalloc {
     let first_match = simd.eq(block, v0)
     if multi {
         simd.bitmask(first_match | other_byte_matches(block, v1, v2, v3))
@@ -106,8 +119,12 @@ fn byte_mask32(block: Simd[u8, 32], v0: Simd[u8, 32], v1: Simd[u8, 32], v2: Simd
     }
 }
 
-fn other_byte_matches(block: Simd[u8, 32], v1: Simd[u8, 32], v2: Simd[u8, 32], v3: Simd[u8, 32]) ->
-    Simd[u8, 32] noalloc {
+fn other_byte_matches(
+    block: Simd[u8, 32],
+    v1: Simd[u8, 32],
+    v2: Simd[u8, 32],
+    v3: Simd[u8, 32],
+) -> Simd[u8, 32] noalloc {
     simd.eq(block, v1) | (simd.eq(block, v2) | simd.eq(block, v3))
 }
 
@@ -120,7 +137,8 @@ fn find_byte4_lanes16(hay: Bytes, n0: u8, n1: u8, n2: u8, n3: u8) -> Option[u64]
     let v3: Simd[u8, 16] = simd.splat(n3)
     let head: Simd[u8, 16] = list.lanes(hay, 0)
     let mask = simd.bitmask(
-        (simd.eq(head, v0) | simd.eq(head, v1)) | (simd.eq(head, v2) | simd.eq(head, v3)))
+        (simd.eq(head, v0) | simd.eq(head, v1)) | (simd.eq(head, v2) | simd.eq(head, v3)),
+    )
     if mask != 0 {
         let offset: u64 = int.widen(int.trailing_zeros(mask))
         return Some(offset)
@@ -128,8 +146,9 @@ fn find_byte4_lanes16(hay: Bytes, n0: u8, n1: u8, n2: u8, n3: u8) -> Option[u64]
     if n > 16 {
         let at = n - 16
         let tail: Simd[u8, 16] = list.lanes(hay, at)
-        let tail_mask = simd.bitmask((simd.eq(tail, v0) | simd.eq(tail, v1)) | (simd.eq(tail, v2) |
-            simd.eq(tail, v3)))
+        let tail_mask = simd.bitmask(
+            (simd.eq(tail, v0) | simd.eq(tail, v1)) | (simd.eq(tail, v2) | simd.eq(tail, v3)),
+        )
         if tail_mask != 0 {
             let offset: u64 = int.widen(int.trailing_zeros(tail_mask))
             return Some(at + offset)
@@ -154,11 +173,13 @@ pub fn find_byte(xs: Bytes, start: u64, end: u64, byte: u8) -> Option[u64] noall
             if low | high != 0 {
                 let low_bit: u64 = int.widen(int.trailing_zeros(low))
                 let high_bit: u64 = int.widen(int.trailing_zeros(high))
-                return Some(if low != 0 {
-                    start + at + (low_bit >> 3)
-                } else {
-                    start + at + 8 + (high_bit >> 3)
-                })
+                return Some(
+                    if low != 0 {
+                        start + at + (low_bit >> 3)
+                    } else {
+                        start + at + 8 + (high_bit >> 3)
+                    },
+                )
             }
             at += 16
         }
@@ -175,11 +196,13 @@ pub fn find_byte(xs: Bytes, start: u64, end: u64, byte: u8) -> Option[u64] noall
             if low | high != 0 {
                 let low_bit: u64 = int.widen(int.trailing_zeros(low))
                 let high_bit: u64 = int.widen(int.trailing_zeros(high))
-                return Some(if low != 0 {
-                    start + at + (low_bit >> 3)
-                } else {
-                    start + at + 8 + (high_bit >> 3)
-                })
+                return Some(
+                    if low != 0 {
+                        start + at + (low_bit >> 3)
+                    } else {
+                        start + at + 8 + (high_bit >> 3)
+                    },
+                )
             }
             at += 16
         }
@@ -212,8 +235,15 @@ pub fn find_byte3(xs: Bytes, start: u64, end: u64, a: u8, b: u8, c: u8) -> Optio
 }
 
 /// As find_byte, matching any of four bytes. Repeated needles are equivalent to one.
-pub fn find_byte4(xs: Bytes, start: u64, end: u64, a: u8, b: u8, c: u8, d: u8) -> Option[
-    u64] noalloc {
+pub fn find_byte4(
+    xs: Bytes,
+    start: u64,
+    end: u64,
+    a: u8,
+    b: u8,
+    c: u8,
+    d: u8,
+) -> Option[u64] noalloc {
     let hay = list.slice(xs, start, end)
     let n = list.len(hay)
     if n >= 32 {
@@ -421,8 +451,13 @@ fn less[T](xs: List[T], i: u64, j: u64, before: scoped fn(T, T) -> Order) -> boo
 
 /// Sorts xs[start..end]; recurses into the smaller part and loops on the larger, so the
 /// depth is at most log2(len).
-fn sort_range[T](mut xs: List[T], start: u64, end: u64, limit: u64, before: scoped fn(T, T) ->
-    Order) {
+fn sort_range[T](
+    mut xs: List[T],
+    start: u64,
+    end: u64,
+    limit: u64,
+    before: scoped fn(T, T) -> Order,
+) {
     let mut a = start
     let mut b = end
     let mut depth = limit
@@ -513,11 +548,17 @@ fn insertion_sort[T](mut xs: List[T], a: u64, b: u64, before: scoped fn(T, T) ->
 }
 
 fn heapsort[T](mut xs: List[T], a: u64, b: u64, before: scoped fn(T, T) -> Order) {
-    heap_sort_by_index(mut xs, a, b, scoped fn(items: List[T], i: u64, j: u64) -> Order {
-        before(items[i], items[j])
-    }, fn(mut items: List[T], i: u64, j: u64) {
-        list.swap(mut items, i, j)
-    })
+    heap_sort_by_index(
+        mut xs,
+        a,
+        b,
+        scoped fn(items: List[T], i: u64, j: u64) -> Order {
+            before(items[i], items[j])
+        },
+        fn(mut items: List[T], i: u64, j: u64) {
+            list.swap(mut items, i, j)
+        },
+    )
 }
 
 /// Sorts entries at start .. end in place, without preserving the order of equal entries.
@@ -525,8 +566,13 @@ fn heapsort[T](mut xs: List[T], a: u64, b: u64, before: scoped fn(T, T) -> Order
 /// Both callbacks must accept every position in the range and cannot escape the call.
 /// Fails: Overflow if end is below start, or a failure from a callback.
 /// Alloc: nothing outside the callbacks. Cost: O(n log n) for n = end - start.
-pub fn heap_sort_by_index[C](mut storage: C, start: u64, end: u64, compare_at: scoped fn(C, u64,
-    u64) -> Order, swap_at: scoped fn(mut C, u64, u64)) {
+pub fn heap_sort_by_index[C](
+    mut storage: C,
+    start: u64,
+    end: u64,
+    compare_at: scoped fn(C, u64, u64) -> Order,
+    swap_at: scoped fn(mut C, u64, u64),
+) {
     let n = end - start
     let mut i = n / 2
     while i > 0 {
@@ -542,8 +588,14 @@ pub fn heap_sort_by_index[C](mut storage: C, start: u64, end: u64, compare_at: s
 }
 
 /// Restores the max-heap below root relative to base.
-fn sift_down_by_index[C](mut storage: C, base: u64, root: u64, n: u64, compare_at: scoped fn(C, u64,
-    u64) -> Order, swap_at: scoped fn(mut C, u64, u64)) {
+fn sift_down_by_index[C](
+    mut storage: C,
+    base: u64,
+    root: u64,
+    n: u64,
+    compare_at: scoped fn(C, u64, u64) -> Order,
+    swap_at: scoped fn(mut C, u64, u64),
+) {
     let mut r = root
     while r < n / 2 {
         let mut child = 2 * r + 1
@@ -571,9 +623,12 @@ pub fn contains[T: key](xs: List[T], x: T) -> bool noalloc {
 /// First equal index, or Error(insertion index), in an ascending sorted list.
 /// Alloc: nothing. Cost: O(log len) comparisons. Ex: `list.binary_search(ids, id)`
 pub fn binary_search[T: ordered](xs: List[T], x: T) -> Result[u64, u64] {
-    binary_search_by(xs, scoped fn(item: T) -> Order {
-        order.compare(item, x)
-    })
+    binary_search_by(
+        xs,
+        scoped fn(item: T) -> Order {
+            order.compare(item, x)
+        },
+    )
 }
 
 /// Keeps the first of each consecutive run of equal elements, preserving order.
@@ -610,8 +665,11 @@ pub fn map[T, U](mut out: List[U], xs: List[T], f: scoped fn(T) -> U) {
 /// truncated back to its entry length. Reserves room for len(xs) more elements before calling f.
 /// A refused reservation raises Capacity with out unchanged.
 /// A scoped fn cannot wait. A ? in f exits only f (LANG-18).
-pub fn try_map[T, U, E](mut out: List[U], xs: List[T], f: scoped fn(T) -> Result[U, E]) -> Result[
-    (), E] {
+pub fn try_map[T, U, E](
+    mut out: List[U],
+    xs: List[T],
+    f: scoped fn(T) -> Result[U, E],
+) -> Result[(), E] {
     let start = list.len(out)
     list.reserve(mut out, list.len(xs))
     for x in xs {

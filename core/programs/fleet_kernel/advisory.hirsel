@@ -73,8 +73,12 @@ pub fn merge(a: AdvisoryState, b: AdvisoryState) -> AdvisoryState {
     } else {
         order.max(a.seq, b.seq)
     }
-    let mut out = AdvisoryState(issuer_epoch: issuer_epoch, seq: seq, heartbeats: clone(
-        a.heartbeats), routes: clone(a.routes))
+    let mut out = AdvisoryState(
+        issuer_epoch: issuer_epoch,
+        seq: seq,
+        heartbeats: clone(a.heartbeats),
+        routes: clone(a.routes),
+    )
     for (node, beat) in b.heartbeats {
         set_heartbeat(mut out, node, beat)
     }
@@ -85,8 +89,10 @@ pub fn merge(a: AdvisoryState, b: AdvisoryState) -> AdvisoryState {
 }
 
 pub fn equal(a: AdvisoryState, b: AdvisoryState) -> bool {
-    if a.issuer_epoch != b.issuer_epoch || a.seq != b.seq || map.len(a.heartbeats) != map.len(
-        b.heartbeats) || map.len(a.routes) != map.len(b.routes) {
+    if a.issuer_epoch != b.issuer_epoch
+        || a.seq != b.seq
+        || map.len(a.heartbeats) != map.len(b.heartbeats)
+        || map.len(a.routes) != map.len(b.routes) {
         return false
     }
     for (node, beat) in a.heartbeats {

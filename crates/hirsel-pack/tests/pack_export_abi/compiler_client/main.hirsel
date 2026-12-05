@@ -4,11 +4,17 @@ fn one_source(take path: String, take text: String) -> List[compiler.Source] {
     sources
 }
 
-fn compile_edit(c: Compiler, take source: String) -> Result[compiler.ExportRef[fn(u64) -> u64],
-    compiler.CompileError] waits {
+fn compile_edit(
+    c: Compiler,
+    take source: String,
+) -> Result[compiler.ExportRef[fn(u64) -> u64], compiler.CompileError] waits {
     let k = compiler.closure(c, b"ARCHIVE_BYTES")?
-    let guest = compiler.Guest(sources: one_source("bot.hirsel", take source),
-        module: "bot", export: "tick", source_limit: 128)
+    let guest = compiler.Guest(
+        sources: one_source("bot.hirsel", take source),
+        module: "bot",
+        export: "tick",
+        source_limit: 128,
+    )
     let abi: compiler.ExportAbi[fn(u64) -> u64] = compiler.export_abi()
     compiler.compile_module(k, guest, abi)
 }
@@ -25,21 +31,31 @@ fn build(c: Compiler, take source: String) -> compiler.ExportRef[fn(u64) -> u64]
 }
 
 @test
-fn compiled_edit(c: Compiler, pool: Loader, scouts: Loader, bots_again: Loader) -> Result[(), ()] waits {
+fn compiled_edit(
+    c: Compiler,
+    pool: Loader,
+    scouts: Loader,
+    bots_again: Loader,
+) -> Result[(), ()] waits {
     let built = build(c, "pub fn tick(m: u64) -> u64 { m + 12 }")
     let mut slot: CodeSlot[fn(u64) -> u64] = code.slot(bots_again)
     let first = result.unwrap(exports.load_tick(c, pool, built))
-    let separate: Result[Code[fn(u64) -> u64], code.LoadError] = code.load(scouts, built.key,
-        built.entry)
-    let Error(NotAdmitted) = separate else { fail("admitted into a sibling pool") }
+    let separate: Result[
+        Code[fn(u64) -> u64],
+        code.LoadError,
+    ] = code.load(scouts, built.key, built.entry)
+    let Error(NotAdmitted) = separate else {
+        fail("admitted into a sibling pool")
+    }
     if result.unwrap(code.activate(mut slot, 0, first)) != 1 {
         fail("initial compiled generation")
     }
     let Error(Diagnostics(report)) = compile_edit(c, "pub fn tick(m: u64) -> u64 { true }") else {
         fail("type error accepted")
     }
-    if list.len(report.rows) == 0 || report.rows[0u64].at.file != "bot.hirsel" || result.unwrap(code.dispatch(slot,
-        30u64)) != 42 {
+    if list.len(report.rows) == 0
+        || report.rows[0u64].at.file != "bot.hirsel"
+        || result.unwrap(code.dispatch(slot, 30u64)) != 42 {
         fail("compile error lost the live generation")
     }
     let mut mismatch: compiler.ExportRef[fn(u64) -> u64] = clone(built)

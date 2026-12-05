@@ -43,12 +43,28 @@ fn seeded_bytes() -> bool {
     let r = provide.random(0)
     let mut b: Bytes = list.with_capacity(10)
     host.random(r, mut b)
-    let first = list.len(b) == 10 && b[0] == 0xaf && b[1] == 0xcd && b[2] == 0x1d && b[3] == 0x7b &&
-        b[4] == 0x39 && b[5] == 0xa8 && b[6] == 0x20 && b[7] == 0xe2 && b[8] == 0xf4 && b[9] == 0x65
+    let first = list.len(b) == 10
+        && b[0] == 0xaf
+        && b[1] == 0xcd
+        && b[2] == 0x1d
+        && b[3] == 0x7b
+        && b[4] == 0x39
+        && b[5] == 0xa8
+        && b[6] == 0x20
+        && b[7] == 0xe2
+        && b[8] == 0xf4
+        && b[9] == 0x65
     let mut c: Bytes = list.with_capacity(8)
     host.random(r, mut c)
-    first && c[0] == 0x4f && c[1] == 0x45 && c[2] == 0x09 && c[3] == 0x80 && c[4] == 0x18 && c[5] ==
-        0x5d && c[6] == 0xc4 && c[7] == 0x06
+    first
+        && c[0] == 0x4f
+        && c[1] == 0x45
+        && c[2] == 0x09
+        && c[3] == 0x80
+        && c[4] == 0x18
+        && c[5] == 0x5d
+        && c[6] == 0xc4
+        && c[7] == 0x06
 }
 
 fn watcher(take p: Process) -> u64 waits {
@@ -80,8 +96,8 @@ fn peer(take p: Peer) -> WriteHalf waits {
     let mut w = take wh
     let mut hand = take h
     host.sleep_until(real, host.mono_ns(real) + 20000000)
-    let sent = result.unwrap(
-        host.send_pair(mut w, string.as_bytes("x"), string.as_bytes(""), Never))
+    let sent = result
+        .unwrap(host.send_pair(mut w, string.as_bytes("x"), string.as_bytes(""), Never))
     let _ = result.unwrap(channel.receive(go))
     clock.advance_to(mut hand, 100 + sent - 1)
     take w
@@ -101,8 +117,12 @@ fn virtual_deadline(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let (rh, unused_w) = net.split(take server)
     let mut r = take rh
     let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(1)
-    let job = task.spawn(tasks, bytes 65536, Peer(w: take w, hand: take hand, real: c, go: take rx),
-        peer)
+    let job = task.spawn(
+        tasks,
+        bytes 65536,
+        Peer(w: take w, hand: take hand, real: c, go: take rx),
+        peer,
+    )
     let mut b: Bytes = list.with_capacity(4)
     let first = host.recv_bounded(mut r, mut b, 4, At(v, 100))
     result.unwrap(channel.send(tx, 1))
@@ -132,22 +152,26 @@ fn cell_charge() -> bool {
         Ok(v) => v,
         _ => false
     }
-    let second = match refusal(isolate(fn() -> Result[bool, Capacity] {
-        bound bytes 32 {
-            let r = provide.random(1)
-            let s = provide.random(2)
-            true
-        }
-    })) {
+    let second = match refusal(isolate(
+        fn() -> Result[bool, Capacity] {
+            bound bytes 32 {
+                let r = provide.random(1)
+                let s = provide.random(2)
+                true
+            }
+        },
+    )) {
         Some(c) => c.requested == 32 && c.available == 0,
         None => false
     }
-    let first = match refusal(isolate(fn() -> Result[bool, Capacity] {
-        bound bytes 24 {
-            let (c, h) = provide.clock(0, 0)
-            true
-        }
-    })) {
+    let first = match refusal(isolate(
+        fn() -> Result[bool, Capacity] {
+            bound bytes 24 {
+                let (c, h) = provide.clock(0, 0)
+                true
+            }
+        },
+    )) {
         Some(c) => c.requested == 32 && c.available == 24,
         None => false
     }
@@ -179,10 +203,11 @@ fn echo_writer(take o: Stdout) -> bool waits {
         _ => false
     }
     let second = match stdout.write(o, "abc") {
-        Error(e) => e.written == 1 && match e.error {
-            Other(code) => code == 5,
-            _ => false
-        },
+        Error(e) => e.written == 1
+            && match e.error {
+                Other(code) => code == 5,
+                _ => false
+            },
         _ => false
     }
     first && second
@@ -267,10 +292,11 @@ fn withdrawn(tasks: Tasks) -> bool waits {
 
 fn closed_writer(take o: Stdout) -> bool waits {
     match stdout.write(o, "x") {
-        Error(e) => e.written == 0 && match e.error {
-            Closed => true,
-            _ => false
-        },
+        Error(e) => e.written == 0
+            && match e.error {
+                Closed => true,
+                _ => false
+            },
         _ => false
     }
 }
@@ -343,8 +369,9 @@ fn dir_client(take d: Dir) -> bool waits {
                 _ => false
             }
             let stat = match host.stat_file(mut file) {
-                Ok(Stat(kind: File, size, modified_ns, inode)) => size == 7 && modified_ns == -1 &&
-                    inode == 4294967297,
+                Ok(
+                    Stat(kind: File, size, modified_ns, inode),
+                ) => size == 7 && modified_ns == -1 && inode == 4294967297,
                 _ => false
             }
             let closed = match host.close(take file) {
@@ -376,10 +403,12 @@ fn dir_echo(tasks: Tasks) -> bool waits {
     let opened = match provide.next(mut served) {
         Some(take call) => {
             let op = match provide.dir_op(call) {
-                Open(dir, path, mode) => dir == 0 && path == 1 && match mode {
-                    CreateNew => true,
-                    _ => false
-                },
+                Open(dir, path, mode) => dir == 0
+                    && path == 1
+                    && match mode {
+                        CreateNew => true,
+                        _ => false
+                    },
                 _ => false
             }
             let mut p: Bytes = list.with_capacity(4)
@@ -423,8 +452,11 @@ fn dir_echo(tasks: Tasks) -> bool waits {
                 StatFile(file) => file == 5,
                 _ => false
             }
-            let ok = answer(mut served, take call,
-                Stat(Stat(kind: File, size: 7, modified_ns: -1, inode: 4294967297)))
+            let ok = answer(
+                mut served,
+                take call,
+                Stat(Stat(kind: File, size: 7, modified_ns: -1, inode: 4294967297)),
+            )
             op && ok
         },
         None => false
@@ -651,13 +683,15 @@ fn dir_room(tasks: Tasks) -> bool waits {
         Ok(v) => v,
         _ => false
     }
-    let refused = match refusal(isolate(fn() -> Result[bool, Capacity] {
-        bound bytes 39 {
-            let (d, s) = provide.dir(bytes 8)
-            let _ = take s
-            true
-        }
-    })) {
+    let refused = match refusal(isolate(
+        fn() -> Result[bool, Capacity] {
+            bound bytes 39 {
+                let (d, s) = provide.dir(bytes 8)
+                let _ = take s
+                true
+            }
+        },
+    )) {
         Some(c) => c.requested == 40 && c.available == 39,
         None => false
     }
@@ -717,13 +751,14 @@ fn provided_terminals() -> bool waits {
             let _ = take call
             false
         },
-    } && match provide.next(mut served_err) {
-        None => true,
-        Some(take call) => {
-            let _ = take call
-            false
-        },
     }
+        && match provide.next(mut served_err) {
+            None => true,
+            Some(take call) => {
+                let _ = take call
+                false
+            },
+        }
     seal(take served_out)
     seal(take served_err)
     before && quiet && stdout.is_terminal(o) && !stderr.is_terminal(e)
@@ -743,14 +778,16 @@ fn provided_terminal_size() -> bool waits {
         Some(TermSize(cols: c, rows: r)) => c == 100 && r == 30,
         None => false,
     }
-    let unsized = stderr.is_terminal(e) && match stderr.size(e) {
-        None => true,
-        Some(_) => false,
-    }
-    let plain = !stdout.is_terminal(p) && match stdout.size(p) {
-        None => true,
-        Some(_) => false,
-    }
+    let unsized = stderr.is_terminal(e)
+        && match stderr.size(e) {
+            None => true,
+            Some(_) => false,
+        }
+    let plain = !stdout.is_terminal(p)
+        && match stdout.size(p) {
+            None => true,
+            Some(_) => false,
+        }
     let quiet = idle(mut served_out) && idle(mut served_err) && idle(mut served_plain)
     seal(take served_out)
     seal(take served_err)
@@ -824,11 +861,12 @@ fn net_released(mut s: Served[NetOp], id: u64, part: u64) -> bool waits {
     match provide.next(mut s) {
         Some(take call) => {
             let op = match provide.net_op(call) {
-                Released(id: h, part: p) => h == id && match p {
-                    Whole => part == 0,
-                    Read => part == 1,
-                    Write => part == 2,
-                },
+                Released(id: h, part: p) => h == id
+                    && match p {
+                        Whole => part == 0,
+                        Read => part == 1,
+                        Write => part == 2,
+                    },
                 _ => false
             }
             op && net_answer(mut s, take call, Done)
@@ -872,8 +910,12 @@ fn net_echo(tasks: Tasks) -> bool waits {
                 Listen(addr, backlog) => loopback(addr, 80) && backlog == 4,
                 _ => false
             }
-            op && net_answer(mut served, take call,
-                Listener(7, Addr(ip: V4(127, 0, 0, 1), port: 8080)))
+            op
+                && net_answer(
+                    mut served,
+                    take call,
+                    Listener(7, Addr(ip: V4(127, 0, 0, 1), port: 8080)),
+                )
         },
         None => false
     }
@@ -884,8 +926,12 @@ fn net_echo(tasks: Tasks) -> bool waits {
                 Accept(listener) => listener == 7,
                 _ => false
             }
-            op && net_answer(mut served, take call,
-                Socket(9, Addr(ip: V4(127, 0, 0, 1), port: 5000)))
+            op
+                && net_answer(
+                    mut served,
+                    take call,
+                    Socket(9, Addr(ip: V4(127, 0, 0, 1), port: 5000)),
+                )
         },
         None => false
     }
@@ -926,8 +972,16 @@ fn net_echo(tasks: Tasks) -> bool waits {
         },
         None => true
     }
-    listened && connected && accepted && sent && received && halves && wholes && again && client &&
-        quiet
+    listened
+        && connected
+        && accepted
+        && sent
+        && received
+        && halves
+        && wholes
+        && again
+        && client
+        && quiet
 }
 
 // Consumes a handshake's result: true when it is Error(Denied).
@@ -1007,18 +1061,32 @@ fn net_tls(tasks: Tasks) -> bool waits {
     let shaken = match provide.next(mut served) {
         Some(take call) => {
             let op = match provide.net_op(call) {
-                Handshake(socket, name, alpn, system) => socket == 8 && name == 10 && alpn == 12 &&
+                Handshake(
+                    socket,
+                    name,
+                    alpn,
                     system,
+                ) => socket == 8 && name == 10 && alpn == 12 && system,
                 _ => false
             }
             let mut p: Bytes = list.with_capacity(32)
             provide.payload(call, 1, mut p)
             provide.payload(call, 2, mut p)
-            let data = list.len(p) == 22 && p[0] == 0x61 && p[9] == 0x74 && p[10] == 2 && p[11] ==
-                0x68 && p[13] == 8 && p[21] == 0x31
+            let data = list.len(p) == 22
+                && p[0] == 0x61
+                && p[9] == 0x74
+                && p[10] == 2
+                && p[11] == 0x68
+                && p[13] == 8
+                && p[21] == 0x31
             let digest: (u64, u64, u64, u64) = (1, 2, 3, 0xffffffffffffffff)
-            op && data && net_answer(mut served, take call,
-                Secured(Handshake(protocol: Some(1), peer: digest)))
+            op
+                && data
+                && net_answer(
+                    mut served,
+                    take call,
+                    Secured(Handshake(protocol: Some(1), peer: digest)),
+                )
         },
         None => false
     }
@@ -1027,8 +1095,12 @@ fn net_tls(tasks: Tasks) -> bool waits {
     let failed = match provide.next(mut served) {
         Some(take call) => {
             let op = match provide.net_op(call) {
-                Handshake(socket, name, alpn, system) => socket == 9 && name == 9 && alpn == 0 &&
+                Handshake(
+                    socket,
+                    name,
+                    alpn,
                     system,
+                ) => socket == 9 && name == 9 && alpn == 0 && system,
                 _ => false
             }
             op && net_answer(mut served, take call, Failed(Tls(Alpn)))
@@ -1059,13 +1131,25 @@ fn crossing_client(take c: Crossing) -> bool waits {
     let mut l = take listener
     let plain = result.unwrap(host.connect(c.model, at, Never))
     let none: List[String] = list.new()
-    let model_socket = tls_denied(
-        tls.connect(c.served, take plain, string.from("alpha.test"), System, none, Never))
-    let virtual = result.unwrap(
-        host.connect(c.served, Addr(ip: V4(127, 0, 0, 1), port: 8080), Never))
+    let model_socket = tls_denied(tls.connect(
+        c.served,
+        take plain,
+        string.from("alpha.test"),
+        System,
+        none,
+        Never,
+    ))
+    let virtual = result
+        .unwrap(host.connect(c.served, Addr(ip: V4(127, 0, 0, 1), port: 8080), Never))
     let empty: List[String] = list.new()
-    let served_socket = tls_denied(
-        tls.connect(c.model, take virtual, string.from("alpha.test"), System, empty, Never))
+    let served_socket = tls_denied(tls.connect(
+        c.model,
+        take virtual,
+        string.from("alpha.test"),
+        System,
+        empty,
+        Never,
+    ))
     let _ = take l
     model_socket && served_socket
 }
@@ -1131,8 +1215,12 @@ fn bad_secured(take s: Served[NetOp]) -> bool waits {
     match provide.next(mut served) {
         Some(take call) => {
             let digest: (u64, u64, u64, u64) = (0, 0, 0, 0)
-            dialed && net_answer(mut served, take call,
-                Secured(Handshake(protocol: Some(0), peer: digest)))
+            dialed
+                && net_answer(
+                    mut served,
+                    take call,
+                    Secured(Handshake(protocol: Some(0), peer: digest)),
+                )
         },
         None => false
     }
@@ -1167,8 +1255,12 @@ fn answer_handshake(mut s: Served[NetOp], socket: u64) -> bool waits {
     match provide.next(mut s) {
         Some(take call) => {
             let op = match provide.net_op(call) {
-                Handshake(socket: h, name, alpn, system) => h == socket && name == 10 && alpn ==
-                    0 && system,
+                Handshake(
+                    socket: h,
+                    name,
+                    alpn,
+                    system,
+                ) => h == socket && name == 10 && alpn == 0 && system,
                 _ => false
             }
             let digest: (u64, u64, u64, u64) = (0, 0, 0, 0)
@@ -1187,8 +1279,8 @@ fn seal_invalid_returns_bytes() -> bool {
         let Error((Invalid, take returned)) = secret.seal(take b, "*bad") else {
             return false
         }
-        let intact = list.capacity(returned) == 24 && list.compare_bytes(returned,
-            string.as_bytes("pencil")) == Equal
+        let intact = list.capacity(returned) == 24
+            && list.compare_bytes(returned, string.as_bytes("pencil")) == Equal
         let before_drop = bound bytes 64 {
             true
         }
@@ -1348,18 +1440,29 @@ fn secret_client(take n: Net) -> bool waits {
     let empty: Bytes = list.new()
     let client_first = string.as_bytes("n,,n=user,r=rOprNGfwEbeRWgbNEkqO")
     let server_first = string.as_bytes(
-        "r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096")
+        "r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096",
+    )
     match tls.connect(n, take socket, string.from("alpha.test"), System, none, Never) {
         Ok(take stream) => {
             let (take r, take w, _) = take stream
             let mut wh = take w
-            let sent = match send_between(mut wh, string.as_bytes("Auth "), alpha,
-                string.as_bytes("\r\n"), Never) {
+            let sent = match send_between(
+                mut wh,
+                string.as_bytes("Auth "),
+                alpha,
+                string.as_bytes("\r\n"),
+                Never,
+            ) {
                 Ok(_) => true,
                 Error(_) => false
             }
-            let other_name = match send_between(mut wh, string.as_bytes("Auth "), beta, empty,
-                Never) {
+            let other_name = match send_between(
+                mut wh,
+                string.as_bytes("Auth "),
+                beta,
+                empty,
+                Never,
+            ) {
                 Error(Denied) => true,
                 _ => false
             }
@@ -1379,8 +1482,15 @@ fn secret_client(take n: Net) -> bool waits {
                 Error(Denied) => true,
                 _ => false
             }
-            let other_scram = match secret.scram_sha256(mut wh, beta, client_first, server_first,
-                empty, empty, Never) {
+            let other_scram = match secret.scram_sha256(
+                mut wh,
+                beta,
+                client_first,
+                server_first,
+                empty,
+                empty,
+                Never,
+            ) {
                 Ok(take c) => {
                     let _ = take c
                     false
@@ -1397,8 +1507,15 @@ fn secret_client(take n: Net) -> bool waits {
                 Error(Denied) => true,
                 _ => false
             }
-            let plain_scram = match secret.scram_sha256(mut ph, alpha, client_first, server_first,
-                empty, empty, Never) {
+            let plain_scram = match secret.scram_sha256(
+                mut ph,
+                alpha,
+                client_first,
+                server_first,
+                empty,
+                empty,
+                Never,
+            ) {
                 Ok(take c) => {
                     let _ = take c
                     false
@@ -1430,11 +1547,23 @@ fn forward(onward: Net, s: Secret) -> bool waits {
             let empty: Bytes = list.new()
             let client_first = string.as_bytes("n,,n=user,r=rOprNGfwEbeRWgbNEkqO")
             let server_first = string.as_bytes(
-                "r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096")
-            let verified = match secret.scram_sha256(mut wh, s, client_first, server_first, empty,
-                empty, Never) {
-                Ok(take c) => secret.scram_verify(take c,
-                    string.as_bytes("v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=")),
+                "r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096",
+            )
+            let verified = match secret.scram_sha256(
+                mut wh,
+                s,
+                client_first,
+                server_first,
+                empty,
+                empty,
+                Never,
+            ) {
+                Ok(
+                    take c,
+                ) => secret.scram_verify(
+                    take c,
+                    string.as_bytes("v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4="),
+                ),
                 Error(_) => false
             }
             let _ = take r
@@ -1525,8 +1654,12 @@ fn net_secret(tasks: Tasks) -> bool waits {
     let relayed = match provide.next(mut served) {
         Some(take call) => {
             let op = match provide.net_op(call) {
-                SendSecret(socket, wire, secrets, marks) => socket == 8 && wire == 7 && secrets ==
-                    1 && marks == 4,
+                SendSecret(
+                    socket,
+                    wire,
+                    secrets,
+                    marks,
+                ) => socket == 8 && wire == 7 && secrets == 1 && marks == 4,
                 _ => false
             }
             let mut p: Bytes = list.with_capacity(8)
@@ -1548,8 +1681,11 @@ fn net_secret(tasks: Tasks) -> bool waits {
                 Ok(_) => false,
                 Error(_) => true
             }
-            op && data && narrowed && forward(onward, given) && net_answer(mut served, take call,
-                Done)
+            op
+                && data
+                && narrowed
+                && forward(onward, given)
+                && net_answer(mut served, take call, Done)
         },
         None => false
     }
@@ -1602,8 +1738,15 @@ fn granted_denied(token: Secret, tasks: Tasks) -> bool waits {
                 Error(Denied) => true,
                 _ => false
             }
-            let scram = match secret.scram_sha256(mut wh, token, string.as_bytes("n,,n=user,r=abc"),
-                string.as_bytes("r=abcd,s=c2FsdA==,i=4096"), empty, empty, Never) {
+            let scram = match secret.scram_sha256(
+                mut wh,
+                token,
+                string.as_bytes("n,,n=user,r=abc"),
+                string.as_bytes("r=abcd,s=c2FsdA==,i=4096"),
+                empty,
+                empty,
+                Never,
+            ) {
                 Ok(take c) => {
                     let _ = take c
                     false
@@ -1660,16 +1803,20 @@ fn resolve_client(take n: Net) -> bool waits {
     let mut out: List[Ip] = list.with_capacity(3)
     list.push(mut out, V4(0, 0, 0, 1))
     let two = match host.resolve(n, string.from("Alpha.Test"), mut out, Never) {
-        Ok(k) => k == 2 && list.len(out) == 3 && match out[0] {
-            V4(0, 0, 0, 1) => true,
-            _ => false
-        } && match out[1] {
-            V4(10, 0, 0, 1) => true,
-            _ => false
-        } && match out[2] {
-            V6(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1) => true,
-            _ => false
-        },
+        Ok(k) => k == 2
+            && list.len(out) == 3
+            && match out[0] {
+                V4(0, 0, 0, 1) => true,
+                _ => false
+            }
+            && match out[1] {
+                V4(10, 0, 0, 1) => true,
+                _ => false
+            }
+            && match out[2] {
+                V6(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1) => true,
+                _ => false
+            },
         _ => false
     }
     let mut none: List[Ip] = list.with_capacity(2)
@@ -1920,8 +2067,13 @@ fn ten_443(a: Addr) -> bool {
 // 443) refuses alpha.test, consuming the dialed socket, and secures a second
 // socket as beta.test.
 fn narrowed_client(take n: Net) -> bool waits {
-    let ten: Rule = Rule(dir: Connect, prefix: V4(10, 0, 0, 0), bits: 8, ports: (443, 443),
-        reach: Any)
+    let ten: Rule = Rule(
+        dir: Connect,
+        prefix: V4(10, 0, 0, 0),
+        bits: 8,
+        ports: (443, 443),
+        reach: Any,
+    )
     let near = result.unwrap(net.narrow(n, one_rule(take ten)))
     let refused = match host.connect(near, Addr(ip: V4(127, 0, 0, 1), port: 443), Never) {
         Ok(take s) => {
@@ -1932,15 +2084,30 @@ fn narrowed_client(take n: Net) -> bool waits {
         Error(_) => false
     }
     let first = result.unwrap(host.connect(near, Addr(ip: V4(10, 0, 0, 1), port: 443), Never))
-    let beta = result.unwrap(
-        net.narrow(n, one_rule(Tls(names: "beta.test", ports: (443, 443), trust: SystemPin))))
+    let beta = result
+        .unwrap(net.narrow(
+        n,
+        one_rule(Tls(names: "beta.test", ports: (443, 443), trust: SystemPin)),
+    ))
     let none: List[String] = list.new()
-    let other = tls_denied(
-        tls.connect(beta, take first, string.from("alpha.test"), System, none, Never))
+    let other = tls_denied(tls.connect(
+        beta,
+        take first,
+        string.from("alpha.test"),
+        System,
+        none,
+        Never,
+    ))
     let second = result.unwrap(host.connect(n, Addr(ip: V4(10, 0, 0, 1), port: 443), Never))
     let empty: List[String] = list.new()
-    let secured = match tls.connect(beta, take second, string.from("beta.test"), System, empty,
-        Never) {
+    let secured = match tls.connect(
+        beta,
+        take second,
+        string.from("beta.test"),
+        System,
+        empty,
+        Never,
+    ) {
         Ok(take stream) => {
             let (take r, take w, _) = take stream
             let _ = take r
@@ -1987,13 +2154,21 @@ fn narrowed_net(tasks: Tasks) -> bool waits {
     let shaken = match provide.next(mut served) {
         Some(take call) => {
             let op = match provide.net_op(call) {
-                Handshake(socket, name, alpn, system) => socket == 9 && name == 9 && alpn == 0 &&
+                Handshake(
+                    socket,
+                    name,
+                    alpn,
                     system,
+                ) => socket == 9 && name == 9 && alpn == 0 && system,
                 _ => false
             }
             let digest: (u64, u64, u64, u64) = (0, 0, 0, 0)
-            op && net_answer(mut served, take call,
-                Secured(Handshake(protocol: None, peer: digest)))
+            op
+                && net_answer(
+                    mut served,
+                    take call,
+                    Secured(Handshake(protocol: None, peer: digest)),
+                )
         },
         None => false
     }
@@ -2018,18 +2193,32 @@ fn timeout_then_spent(take timed: Timed) -> bool waits {
     let mut writer = take w
     let token = sealed_pencil("tls_send(alpha.test)")
     let empty: Bytes = list.new()
-    let expired = match send_between(mut writer, string.as_bytes("not queued"), token, empty,
-        At(v, host.mono_ns(v))) {
+    let expired = match send_between(
+        mut writer,
+        string.as_bytes("not queued"),
+        token,
+        empty,
+        At(v, host.mono_ns(v)),
+    ) {
         Error(TimedOut) => true,
         _ => false
     }
-    let issued = match send_between(mut writer, string.as_bytes("A"), token, string.as_bytes("E"),
-        Never) {
+    let issued = match send_between(
+        mut writer,
+        string.as_bytes("A"),
+        token,
+        string.as_bytes("E"),
+        Never,
+    ) {
         Error(Refused) => true,
         _ => false
     }
-    let spent_plain = match host.send_pair(mut writer, string.as_bytes("unreachable"), empty,
-        Never) {
+    let spent_plain = match host.send_pair(
+        mut writer,
+        string.as_bytes("unreachable"),
+        empty,
+        Never,
+    ) {
         Error(Reset) => true,
         _ => false
     }
@@ -2039,8 +2228,15 @@ fn timeout_then_spent(take timed: Timed) -> bool waits {
     }
     let client_first = string.as_bytes("n,,n=user,r=abc")
     let server_first = string.as_bytes("r=abcd,s=c2FsdA==,i=4096")
-    let spent_scram = match secret.scram_sha256(mut writer, token, client_first, server_first,
-        empty, empty, Never) {
+    let spent_scram = match secret.scram_sha256(
+        mut writer,
+        token,
+        client_first,
+        server_first,
+        empty,
+        empty,
+        Never,
+    ) {
         Error(Net(Reset)) => true,
         _ => false
     }
@@ -2065,8 +2261,12 @@ fn net_secret_spends_after_issue(tasks: Tasks) -> bool waits {
         return false
     }
     let shape = match provide.net_op(call) {
-        SendSecret(socket, wire, secrets, marks) => socket == 11 && wire == 2 && secrets == 1 &&
-            marks == 4,
+        SendSecret(
+            socket,
+            wire,
+            secrets,
+            marks,
+        ) => socket == 11 && wire == 2 && secrets == 1 && marks == 4,
         _ => false
     }
     let mut p: Bytes = list.with_capacity(16)
@@ -2108,8 +2308,12 @@ fn settled_handshake(tasks: Tasks, cancel: bool) -> bool waits {
     let mut h = take hand
     let (n, s) = provide.net(bytes 128)
     let mut port = take s
-    let mut client = task.spawn(tasks, bytes 65536, HandshakeWait(net: n, clock: c, cancel: cancel),
-        pending_handshake)
+    let mut client = task.spawn(
+        tasks,
+        bytes 65536,
+        HandshakeWait(net: n, clock: c, cancel: cancel),
+        pending_handshake,
+    )
     let dialed = net_connect(mut port, 12, 443)
     let Some(take call) = provide.next(mut port) else {
         return false
@@ -2127,8 +2331,11 @@ fn settled_handshake(tasks: Tasks, cancel: bool) -> bool waits {
         registered
     }
     let ended = result.unwrap(task.join(take client))
-    let rejected_reply = match provide.reply(mut port, take call,
-        provide.net_reply(Failed(Tls(Certificate(NameMismatch))))) {
+    let rejected_reply = match provide.reply(
+        mut port,
+        take call,
+        provide.net_reply(Failed(Tls(Certificate(NameMismatch)))),
+    ) {
         Error(Withdrawn()) => true,
         _ => false
     }
@@ -2147,8 +2354,10 @@ fn net_tls_withdrawal(tasks: Tasks) -> bool waits {
 // with no room and no payload, and Done reports readiness without consuming
 // bytes, so the following receive still takes the staged "hi" whole.
 fn ready_client(take n: Net) -> bool waits {
-    let (rh, wh) = net.split(
-        result.unwrap(host.connect(n, Addr(ip: V4(127, 0, 0, 1), port: 80), Never)))
+    let (
+        rh,
+        wh,
+    ) = net.split(result.unwrap(host.connect(n, Addr(ip: V4(127, 0, 0, 1), port: 80), Never)))
     let mut r = take rh
     let ready = match host.recv_ready(mut r, Never) {
         Ok(_) => true,
@@ -2201,8 +2410,11 @@ fn net_ready(tasks: Tasks) -> bool waits {
 // [ciphertext][tag 16] (tls.md), so a 6-byte pencil bound to "mac" wraps to
 // 1 + 4 + 3 + 32 + 6 + 16 = 62 bytes.
 fn kek(uses: String) -> Secret {
-    result.unwrap(
-        secret.seal(string.into_bytes(string.from("0123456789abcdef0123456789abcdef")), uses))
+    result
+        .unwrap(secret.seal(
+        string.into_bytes(string.from("0123456789abcdef0123456789abcdef")),
+        uses,
+    ))
 }
 
 fn wrapped_pencil(uses: String, mut blob: Bytes) {
@@ -2228,8 +2440,12 @@ fn mac_of(s: Secret) -> Bytes {
 fn wrap_round_trip() -> bool {
     let mut blob: Bytes = list.with_capacity(62)
     wrapped_pencil(string.from("mac"), mut blob)
-    let header = list.len(blob) == 62 && blob[0] == 2u8 && blob[1] == 3u8 && blob[2] == 0u8 &&
-        blob[5] == b'm' && blob[7] == b'c'
+    let header = list.len(blob) == 62
+        && blob[0] == 2u8
+        && blob[1] == 3u8
+        && blob[2] == 0u8
+        && blob[5] == b'm'
+        && blob[7] == b'c'
     let k = kek(string.from("wrap"))
     let checked = bound bytes 4392 {
         let back = result.unwrap(secret.unwrap(k, blob, string.from("mac")))
@@ -2260,8 +2476,11 @@ fn unwrap_widened_denied() -> bool {
     wrapped_pencil(string.from("tls_send(*.example.test) verify"), mut blob)
     let use_widened = unwrap_denied(blob, string.from("tls_send(*.example.test) mac"))
     let send_widened = unwrap_denied(blob, string.from("tls_send(*.test) verify"))
-    let narrower = match secret.unwrap(kek(string.from("wrap")), blob,
-        string.from("tls_send(a.example.test) verify")) {
+    let narrower = match secret.unwrap(
+        kek(string.from("wrap")),
+        blob,
+        string.from("tls_send(a.example.test) verify"),
+    ) {
         Ok(take s) => {
             let _ = take s
             true
@@ -2290,17 +2509,21 @@ fn unwrap_tampered() -> bool {
         let mut t: Bytes = list.with_capacity(62)
         list.append(mut t, blob)
         let _ = list.set(mut t, i, blob[i] ^ 1u8)
-        all = all && match secret.unwrap(kek(string.from("wrap")), t, string.from("mac")) {
-            Error(Tampered) => true,
-            Ok(take s) => {
-                let _ = take s
-                false
-            },
-            Error(_) => false
-        }
+        all = all
+            && match secret.unwrap(kek(string.from("wrap")), t, string.from("mac")) {
+                Error(Tampered) => true,
+                Ok(take s) => {
+                    let _ = take s
+                    false
+                },
+                Error(_) => false
+            }
     }
-    let other = result.unwrap(
-        secret.seal(string.into_bytes(string.from("0123456789abcdef0123456789abcdeF")), "wrap"))
+    let other = result
+        .unwrap(secret.seal(
+        string.into_bytes(string.from("0123456789abcdef0123456789abcdeF")),
+        "wrap",
+    ))
     let wrong_kek = match secret.unwrap(other, blob, string.from("mac")) {
         Error(Tampered) => true,
         Ok(take s) => {
@@ -2318,8 +2541,11 @@ fn unwrap_tampered() -> bool {
 // expect: run kek_without_wrap_denied() = true
 fn kek_without_wrap_denied() -> bool {
     let mut blob: Bytes = list.with_capacity(62)
-    let wrap_denied = match secret.wrap(kek(string.from("mac")), sealed_pencil(string.from("mac")),
-        mut blob) {
+    let wrap_denied = match secret.wrap(
+        kek(string.from("mac")),
+        sealed_pencil(string.from("mac")),
+        mut blob,
+    ) {
         Error(Denied) => list.len(blob) == 0,
         _ => false
     }
@@ -2332,16 +2558,22 @@ fn kek_without_wrap_denied() -> bool {
         },
         Error(_) => false
     }
-    let short = result.unwrap(
-        secret.seal(string.into_bytes(string.from("0123456789abcdef0123456789abcde")), "wrap"))
+    let short = result
+        .unwrap(secret.seal(
+        string.into_bytes(string.from("0123456789abcdef0123456789abcde")),
+        "wrap",
+    ))
     let mut out: Bytes = list.with_capacity(62)
     let invalid = match secret.wrap(short, sealed_pencil(string.from("mac")), mut out) {
         Error(Invalid) => list.len(out) == 0,
         _ => false
     }
     let mut small: Bytes = list.with_capacity(61)
-    let capacity = match secret.wrap(kek(string.from("wrap")), sealed_pencil(string.from("mac")),
-        mut small) {
+    let capacity = match secret.wrap(
+        kek(string.from("wrap")),
+        sealed_pencil(string.from("mac")),
+        mut small,
+    ) {
         Error(Capacity(c)) => c.requested == 62 && c.available == 61 && list.len(small) == 0,
         _ => false
     }
@@ -2380,13 +2612,15 @@ fn sign_denied(key: Secret, alg: SignAlg) -> bool {
 // expect: run sign_ed25519_rfc8032() = true
 fn sign_ed25519_rfc8032() -> bool {
     let pkcs8 = string.from(
-        "302e020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+        "302e020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+    )
     let key = result.unwrap(secret.seal(unhex(pkcs8), "sign(ed25519)"))
     let mut sig: Bytes = list.with_capacity(64)
     let empty: Bytes = list.new()
     let n = result.unwrap(secret.sign(key, Ed25519, provide.random(0), empty, mut sig))
     let expected = unhex(string.from(
-        "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"))
+        "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b",
+    ))
     let exact = n == 64 && sig == expected
     let wrong_alg = sign_denied(key, P256) && sign_denied(key, Rs256)
     let no_use = sign_denied(sealed_pencil(string.from("mac")), Ed25519)
@@ -2404,12 +2638,15 @@ fn sign_ed25519_rfc8032() -> bool {
 // expect: run sign_rs256_rfc7515() = true
 fn sign_rs256_rfc7515() -> bool {
     let pkcs8 = unhex(
-        "308204bd020100300d06092a864886f70d0101010500048204a7308204a30201000282010100a1f8160ae2e3c9b465ce8d2d656263362b927dbe29e1f02477fc1625cc90a136e38bd93497c5b6ea63dd7711e67c7429f956b0fb8a8f089adc4b69893cc1333f53edd019b87784252fec914fe4857769594bea4280d32c0f55bf62944f130396bc6e9bdf6ebdd2bda3678eeca0c668f701b38dbffb38c8342ce2fe6d27fade4a5a4874979dd4b9cf9adec4c75b05852c2c0f5ef8a5c1750392f944e8ed64c110c6b647609aa4783aeb9c6c9ad755313050638b83665c6f6f7a82a396702a1f641b82d3ebf2392219491fb686872c5716f50af8358d9a8b9d17c340728f7f87d89a18d8fcab67ad84590c2ecf759339363c07034d6f606f9e21e05456cae5e9a102030100010282010012ae71a469cd0a2bc37e526c4500571f1d61751d64e949707b62590f9d0ba57c963c401e3fcf2f2cd3bdec88e503bfc6439b0b28c82f7d3797671f5213eed8c15a25d8d5cea0025ee3ab2e8b7f79216fc63bea562753b40644c6a15127d9b2954540a0bbe1a30556982d4e9fde5f6425f14d4b713441b55dc73b9b4aedcc92ace3927e37f57d0cfd5e7581fa512c8f4961a9eb0b80f8a80746728a55ff46471f3425063b9d53642f5ede1e84d613081afa5c22d051285bd63b943b565d898a05685413e53c3c6c6525ff1fe34e3ddc70f0d56450fda48ba12e104e9deb9fb81881e1c4bdf25d9247f450c865927968e77334f4414f75a750e139546e3a8a739d02818100e01cc410eb48a6655d54464d0aa4bb6da0b872b774a6a9d11ffe480778f0ddb7311a7e902ef9c4b5f75476262ba8176cb35979f014372a1a2829e4136bd001d07c3f3f2e4f25d4c934f63c7109fba2e67628a0dc9a73c6058e6def22dcd50950e711ddc16d5586f2a7fa75ea8494c18083e0b65742f8a0d5e73fb2d970f0194702818100b903c47e0995b632f4532cb1f3c199145d5f3ae9c7dfeedc7a92a6b47e29c61b42a07aa95a64fc600999c5a7b01e01c08cb62ca756527bbcc56078fb0baba5ed38de2d07990ff6300faeadeb6c039a97bf1e507e4e7040fa78db8257c8b112ed5e59c3cd092fe5d4e5b51275d41281072a5e785ebaf3dae3709203133f5159d702818007029f577024ab9fcc1590c56429d6fb0ce5f820a8f375a866f9cb430093783bfcbb396e4529e6ef52374022dd86ba84d9ef58931beec5d05fa53fcf23b633f8538a9eed51e87b097830a39f5d92937be6024b55db36f7e0c09dcbb72975387f615afbb6cb36bbabe7793c2b03ceab66dbb931baf50b55ec9af9311d001d628d0281810087ff7afa62b547fee0961b2e9bcd5d6718d39d8ca73db6691f38998de78771762c5da68cc243a5383b166bb23dc570e84706ca801ef5f6bae6236a0aafa3770e8f54d1a8da1c5f8d2899f082331ddb0f5c8f3dfffa4c8d97102bdafe082a118da6633988880e4b55599ce67af26ebfa5b2c14a9de7b2c4dd96abddd2d2224c7502818021877b0c73a1ad6bf19303d0b11336b4e82b8db72b7efb50262a5df8395cc7256eb8cf6c40b7608d5936a32dba174126a527062ead8ca305fb7e177f409437c9dcb9718ed82018bcef0f7720a2c475f9db26da0e3cb516d084eb25178e828d5cabd49bb3161ac0181fa7f821e80e7ad37936f9943054ad092921ee2c592e4375")
+        "308204bd020100300d06092a864886f70d0101010500048204a7308204a30201000282010100a1f8160ae2e3c9b465ce8d2d656263362b927dbe29e1f02477fc1625cc90a136e38bd93497c5b6ea63dd7711e67c7429f956b0fb8a8f089adc4b69893cc1333f53edd019b87784252fec914fe4857769594bea4280d32c0f55bf62944f130396bc6e9bdf6ebdd2bda3678eeca0c668f701b38dbffb38c8342ce2fe6d27fade4a5a4874979dd4b9cf9adec4c75b05852c2c0f5ef8a5c1750392f944e8ed64c110c6b647609aa4783aeb9c6c9ad755313050638b83665c6f6f7a82a396702a1f641b82d3ebf2392219491fb686872c5716f50af8358d9a8b9d17c340728f7f87d89a18d8fcab67ad84590c2ecf759339363c07034d6f606f9e21e05456cae5e9a102030100010282010012ae71a469cd0a2bc37e526c4500571f1d61751d64e949707b62590f9d0ba57c963c401e3fcf2f2cd3bdec88e503bfc6439b0b28c82f7d3797671f5213eed8c15a25d8d5cea0025ee3ab2e8b7f79216fc63bea562753b40644c6a15127d9b2954540a0bbe1a30556982d4e9fde5f6425f14d4b713441b55dc73b9b4aedcc92ace3927e37f57d0cfd5e7581fa512c8f4961a9eb0b80f8a80746728a55ff46471f3425063b9d53642f5ede1e84d613081afa5c22d051285bd63b943b565d898a05685413e53c3c6c6525ff1fe34e3ddc70f0d56450fda48ba12e104e9deb9fb81881e1c4bdf25d9247f450c865927968e77334f4414f75a750e139546e3a8a739d02818100e01cc410eb48a6655d54464d0aa4bb6da0b872b774a6a9d11ffe480778f0ddb7311a7e902ef9c4b5f75476262ba8176cb35979f014372a1a2829e4136bd001d07c3f3f2e4f25d4c934f63c7109fba2e67628a0dc9a73c6058e6def22dcd50950e711ddc16d5586f2a7fa75ea8494c18083e0b65742f8a0d5e73fb2d970f0194702818100b903c47e0995b632f4532cb1f3c199145d5f3ae9c7dfeedc7a92a6b47e29c61b42a07aa95a64fc600999c5a7b01e01c08cb62ca756527bbcc56078fb0baba5ed38de2d07990ff6300faeadeb6c039a97bf1e507e4e7040fa78db8257c8b112ed5e59c3cd092fe5d4e5b51275d41281072a5e785ebaf3dae3709203133f5159d702818007029f577024ab9fcc1590c56429d6fb0ce5f820a8f375a866f9cb430093783bfcbb396e4529e6ef52374022dd86ba84d9ef58931beec5d05fa53fcf23b633f8538a9eed51e87b097830a39f5d92937be6024b55db36f7e0c09dcbb72975387f615afbb6cb36bbabe7793c2b03ceab66dbb931baf50b55ec9af9311d001d628d0281810087ff7afa62b547fee0961b2e9bcd5d6718d39d8ca73db6691f38998de78771762c5da68cc243a5383b166bb23dc570e84706ca801ef5f6bae6236a0aafa3770e8f54d1a8da1c5f8d2899f082331ddb0f5c8f3dfffa4c8d97102bdafe082a118da6633988880e4b55599ce67af26ebfa5b2c14a9de7b2c4dd96abddd2d2224c7502818021877b0c73a1ad6bf19303d0b11336b4e82b8db72b7efb50262a5df8395cc7256eb8cf6c40b7608d5936a32dba174126a527062ead8ca305fb7e177f409437c9dcb9718ed82018bcef0f7720a2c475f9db26da0e3cb516d084eb25178e828d5cabd49bb3161ac0181fa7f821e80e7ad37936f9943054ad092921ee2c592e4375",
+    )
     let key = result.unwrap(secret.seal(take pkcs8, "sign(rs256)"))
     let message = string.as_bytes(
-        "eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ")
+        "eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ",
+    )
     let expected = unhex(
-        "702e218943e88fd11eb5d82dbf7845f34106ae1b81fff7731116add1717d83656d420afd3c96eedd73a2663e5166687b000b87226e0187ed1073f945e582adfcef16d85a798ee8c66ddb3db8975b17d09402beedd5d9d97007108db28160d5f8040ca7445762b81fbe7ff9d92e0ae76f24f25b33bbe6f44ae61eb1040acb20044d3ef9128ed40130795bd4bd3b41eecad066ab651981fde48df77f372dc38b9fafdd3befb18b5da3cc3c2eb02f9e3a41d612caad15911273a05f23b9e838faaf849d698429ef5a1e88798236c3d40e604522a544c8f27a7a2db80663d16cf7caea56de405cb2215a45b2c25566b55ac1a748a070dfc8a32a469543d019eefb47")
+        "702e218943e88fd11eb5d82dbf7845f34106ae1b81fff7731116add1717d83656d420afd3c96eedd73a2663e5166687b000b87226e0187ed1073f945e582adfcef16d85a798ee8c66ddb3db8975b17d09402beedd5d9d97007108db28160d5f8040ca7445762b81fbe7ff9d92e0ae76f24f25b33bbe6f44ae61eb1040acb20044d3ef9128ed40130795bd4bd3b41eecad066ab651981fde48df77f372dc38b9fafdd3befb18b5da3cc3c2eb02f9e3a41d612caad15911273a05f23b9e838faaf849d698429ef5a1e88798236c3d40e604522a544c8f27a7a2db80663d16cf7caea56de405cb2215a45b2c25566b55ac1a748a070dfc8a32a469543d019eefb47",
+    )
     let mut sig: Bytes = list.with_capacity(256)
     let n = result.unwrap(secret.sign(key, Rs256, provide.random(0), message, mut sig))
     n == 256 && sig == expected
@@ -2420,16 +2657,19 @@ fn sign_rs256_rfc7515() -> bool {
 // expect: run sign_p256_rfc6979() = true
 fn sign_p256_rfc6979() -> bool {
     let pkcs8 = unhex(
-        "308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721a1440342000460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299")
+        "308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721a1440342000460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299",
+    )
     let key = result.unwrap(secret.seal(take pkcs8, "sign(p256)"))
     let point = unhex(
-        "0460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299")
+        "0460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299",
+    )
     let message = string.as_bytes("sample")
     let mut sig: Bytes = list.with_capacity(64)
     let n = result.unwrap(secret.sign(key, P256, provide.random(7), message, mut sig))
     // 'r' differs from 's' in its low bit.
-    n == 64 && p256.verify(point, message, sig) && !p256.verify(point, string.as_bytes("rample"),
-        sig)
+    n == 64
+        && p256.verify(point, message, sig)
+        && !p256.verify(point, string.as_bytes("rample"), sig)
 }
 
 // A program holds a sealed KEK's bytes and could open the blob itself, so
@@ -2443,8 +2683,13 @@ fn granted_wrap_denied(token: Secret, _tasks: Tasks) -> bool {
     }
     // A key derived from a grant is opaque too (TLS-5): wrapping it under a
     // sealed KEK would hand the program its bytes.
-    let child = result.unwrap(
-        secret.derive_hmac_sha256(token, string.as_bytes(""), string.as_bytes("child"), "mac"))
+    let child = result
+        .unwrap(secret.derive_hmac_sha256(
+        token,
+        string.as_bytes(""),
+        string.as_bytes("child"),
+        "mac",
+    ))
     let derived = match secret.wrap(kek(string.from("wrap")), child, mut blob) {
         Error(Denied) => list.len(blob) == 0,
         _ => false
@@ -2453,8 +2698,13 @@ fn granted_wrap_denied(token: Secret, _tasks: Tasks) -> bool {
 }
 
 /// One secret sent between a public prefix and suffix.
-fn send_between(mut w: WriteHalf, before: Bytes, s: Secret, after: Bytes, until: Until) -> Result[
-    (), NetError] waits {
+fn send_between(
+    mut w: WriteHalf,
+    before: Bytes,
+    s: Secret,
+    after: Bytes,
+    until: Until,
+) -> Result[(), NetError] waits {
     let mut wire: Bytes = list.with_capacity(list.len(before) + list.len(after))
     list.append(mut wire, before)
     list.append(mut wire, after)

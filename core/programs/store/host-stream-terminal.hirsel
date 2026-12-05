@@ -1,11 +1,27 @@
 // The callback owns recovery through the final Place GET. Only a successful
 // issue transfers the head request to the transport and disarms abandonment.
-pkg fn terminal_live(take stream: s3.Client, take lane: StreamLane, take scratch: TailBuffers,
-    take token: Option[types.StoreKey], store: types.StoreKey, epoch: u64, inc: u64, op_ms: u64,
-    witness: Bytes, mut compare: Bytes, mut body: Bytes, deadline: u64, issue: scoped fn(
-    mut s3.Client, mut StreamLane, mut TailBuffers, Option[u64], mut Bytes, mut Bytes) -> Result[
-    Option[s3.PendingStore], types.Failure] waits) -> Result[(s3.Client, TailBuffers, bool),
-    types.Failure] waits {
+pkg fn terminal_live(
+    take stream: s3.Client,
+    take lane: StreamLane,
+    take scratch: TailBuffers,
+    take token: Option[types.StoreKey],
+    store: types.StoreKey,
+    epoch: u64,
+    inc: u64,
+    op_ms: u64,
+    witness: Bytes,
+    mut compare: Bytes,
+    mut body: Bytes,
+    deadline: u64,
+    issue: scoped fn(
+        mut s3.Client,
+        mut StreamLane,
+        mut TailBuffers,
+        Option[u64],
+        mut Bytes,
+        mut Bytes,
+    ) -> Result[Option[s3.PendingStore], types.Failure] waits,
+) -> Result[(s3.Client, TailBuffers, bool), types.Failure] waits {
     let pair: (Armed, Option[u64]) = match token {
         None => (Unguarded(take stream, take lane, take scratch), None),
         Some(id) => {
@@ -38,8 +54,9 @@ pkg fn terminal_live(take stream: s3.Client, take lane: StreamLane, take scratch
     let (take owned, stop) = take pair
     let mut armed = take owned
     let launched = match armed {
-        Guarded(mut g) => issue(mut g.client, mut g.lane, mut g.buffers, stop, mut compare,
-            mut body),
+        Guarded(
+            mut g,
+        ) => issue(mut g.client, mut g.lane, mut g.buffers, stop, mut compare, mut body),
         Unguarded(mut c, mut l, mut b) => issue(mut c, mut l, mut b, stop, mut compare, mut body),
     }
     let pending = match take launched {
@@ -52,17 +69,38 @@ pkg fn terminal_live(take stream: s3.Client, take lane: StreamLane, take scratch
     }
     let mut done = match take armed {
         Guarded(take guard) => {
-            let HoldGuard(client: take client, lane: take l, buffers: take b, token: id,
-                cleanup: take cleanup, cleanup_ms, ..) = take guard
-            Disarmed(client: take client, lane: take l, buffers: take b, hold: Some((id,
-                take cleanup, cleanup_ms)))
+            let HoldGuard(
+                client: take client,
+                lane: take l,
+                buffers: take b,
+                token: id,
+                cleanup: take cleanup,
+                cleanup_ms,
+                ..,
+            ) = take guard
+            Disarmed(
+                client: take client,
+                lane: take l,
+                buffers: take b,
+                hold: Some((id, take cleanup, cleanup_ms)),
+            )
         },
-        Unguarded(take c, take l, take b) => Disarmed(client: take c, lane: take l, buffers: take b,
-            hold: None),
+        Unguarded(
+            take c,
+            take l,
+            take b,
+        ) => Disarmed(client: take c, lane: take l, buffers: take b, hold: None),
     }
     let outcome = match done.buffers.place {
-        Some(mut place) => history.history_write_head_finish(mut place, Ok(take pending), mut body,
-            mut compare, deadline),
+        Some(
+            mut place,
+        ) => history.history_write_head_finish(
+            mut place,
+            Ok(take pending),
+            mut body,
+            mut compare,
+            deadline,
+        ),
         None => fail("terminal publication requires its Place client"),
     }
     let applied = match take outcome {
@@ -71,7 +109,7 @@ pkg fn terminal_live(take stream: s3.Client, take lane: StreamLane, take scratch
             let _ = hold_conflict_abandon(mut done)
             false
         },
-        HistoryUndecided | HistoryRefused(Retriable(Status(409, _))) => return Error(Undecided),
+            HistoryUndecided | HistoryRefused(Retriable(Status(409, _))) => return Error(Undecided),
         HistoryRefused(take why) => return Error(Remote(take why)),
     }
     let Disarmed(client: take c, buffers: take b, ..) = take done

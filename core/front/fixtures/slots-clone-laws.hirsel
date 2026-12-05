@@ -1,9 +1,16 @@
-
 clone[T](t: TestCopy[T]) {
     TestCopy(xs: clone(t.xs), n: test_bump(t))
 }
-fn test_bump[T](t: TestCopy[T]) -> u64 { t.n + 100 }
-type TestPair { a: TestCopy[u64], b: TestCopy[String] }
+
+fn test_bump[T](t: TestCopy[T]) -> u64 {
+    t.n + 100
+}
+
+type TestPair {
+    a: TestCopy[u64],
+    b: TestCopy[String]
+}
+
 fn test_dup[T: plain](seed: T, n: u64) -> u64 {
     let x: TestCopy[T] = TestCopy(xs: list.new(), n: n)
     let y: TestCopy[T] = clone(x)
@@ -28,17 +35,23 @@ fn clone_body_refusal_law() -> bool {
     let mut right: List[String] = list.with_capacity(1)
     list.push(mut right, "right")
     let p = TestPair(a: TestCopy(xs: take left, n: 5), b: TestCopy(xs: take right, n: 7))
-    let r = isolate(fn() -> Result[(), Capacity] {
-        bound bytes 8 {
-            let _: TestPair = clone(p)
-        }
-    })
+    let r = isolate(
+        fn() -> Result[(), Capacity] {
+            bound bytes 8 {
+                let _: TestPair = clone(p)
+            }
+        },
+    )
     match take r {
         Ok(Error(take causes)) => {
             for cause in causes {
                 return match cause.kind {
-                    Capacity(c) => c.requested == 24 && c.available == 0 &&
-                        p.a.xs[0] == 4 && p.b.xs[0] == "right",
+                    Capacity(
+                        c,
+                    ) => c.requested == 24
+                        && c.available == 0
+                        && p.a.xs[0] == 4
+                        && p.b.xs[0] == "right",
                     _ => false,
                 }
             }
@@ -48,11 +61,19 @@ fn clone_body_refusal_law() -> bool {
     }
 }
 
-type TestSlotCopy[T] { s: Slots[T], n: u64 }
+type TestSlotCopy[T] {
+    s: Slots[T],
+    n: u64
+}
+
 clone[T](t: TestSlotCopy[T]) {
     TestSlotCopy(s: slots_empty(), n: t.n + 100)
 }
-type TestSlotPair { value: TestSlotCopy[u64] }
+
+type TestSlotPair {
+    value: TestSlotCopy[u64]
+}
+
 // A declared body stops the structural walk before its private Slots field.
 // expect: run clone_kernel_hook_law() = 1050
 fn clone_kernel_hook_law() -> u64 {
@@ -62,4 +83,3 @@ fn clone_kernel_hook_law() -> u64 {
     let q: TestSlotPair = clone(p)
     q.value.n * 10 + list.len(q.value.s.raw)
 }
-

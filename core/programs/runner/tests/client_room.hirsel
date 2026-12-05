@@ -8,8 +8,11 @@ fn room_sample(value: u8) -> List[Bytes] {
     take state
 }
 
-fn publish_samples(clock: Clock, mut membership: room_client.Membership[List[Bytes], Bytes],
-    first: u8) waits {
+fn publish_samples(
+    clock: Clock,
+    mut membership: room_client.Membership[List[Bytes], Bytes],
+    first: u8,
+) waits {
     for i in 0u8 .. 10u8 {
         result.unwrap(room_client.set(mut membership, Some(room_sample(first + i))))
         std.clock.sleep_ns(clock, 100000000u64)
@@ -72,23 +75,68 @@ fn room_status_parts(out: Stdout) waits {
     let mut joined: List[(u32, store.Caller)] = list.new()
     list.push(mut joined, (1u32, store.Caller(issuer: 2u8, subject: b"reader")))
     list.push(mut joined, (7u32, store.Caller(issuer: 2u8, subject: b"sender")))
-    list.push(mut parts, Part(sub: 0, kind: Complete(Some(1)), incarnation: (1, 0), revision: 2,
-        snapshot: true, joined: take joined, states: list.new(), msgs: list.new(), left: list.new(),
-        gap: 0, lost: 0))
+    list.push(
+        mut parts,
+        Part(
+            sub: 0,
+            kind: Complete(Some(1)),
+            incarnation: (1, 0),
+            revision: 2,
+            snapshot: true,
+            joined: take joined,
+            states: list.new(),
+            msgs: list.new(),
+            left: list.new(),
+            gap: 0,
+            lost: 0,
+        ),
+    )
     let mut messages: List[(u32, bool, Bytes)] = list.new()
     list.push(mut messages, (7u32, false, b"\x0b\x00\x00\x00"))
     list.push(mut messages, (7u32, true, b"\x16\x00\x00\x00"))
-    list.push(mut parts, Part(sub: 0, kind: Delta, incarnation: (1, 0), revision: 2,
-        snapshot: false, joined: list.new(), states: list.new(), msgs: take messages,
-        left: list.new(), gap: 2, lost: 3))
-    list.push(mut parts, Part(sub: 0, kind: Waiting(RoomSeats), incarnation: (0, 0), revision: 0,
-        snapshot: false, joined: list.new(), states: list.new(), msgs: list.new(), left: list.new(),
-        gap: 0, lost: 0))
+    list.push(
+        mut parts,
+        Part(
+            sub: 0,
+            kind: Delta,
+            incarnation: (1, 0),
+            revision: 2,
+            snapshot: false,
+            joined: list.new(),
+            states: list.new(),
+            msgs: take messages,
+            left: list.new(),
+            gap: 2,
+            lost: 3,
+        ),
+    )
+    list.push(
+        mut parts,
+        Part(
+            sub: 0,
+            kind: Waiting(RoomSeats),
+            incarnation: (0, 0),
+            revision: 0,
+            snapshot: false,
+            joined: list.new(),
+            states: list.new(),
+            msgs: list.new(),
+            left: list.new(),
+            gap: 0,
+            lost: 0,
+        ),
+    )
     let mut m: room_client.Member[u32] = room_client.new_member()
     let mut items: List[room_client.RoomIn[u32, u32]] = list.new()
     for part in parts {
-        result.unwrap(
-            room_client.take_part(mut m, std.codec.of_u32(), std.codec.of_u32(), part, mut items))
+        result
+            .unwrap(room_client.take_part(
+            mut m,
+            std.codec.of_u32(),
+            std.codec.of_u32(),
+            part,
+            mut items,
+        ))
     }
     if !m.full || m.you != None || m.roster.revision != Some(2u64) {
         fail("loss or full changed the image")
@@ -120,31 +168,46 @@ fn room_status_parts(out: Stdout) waits {
     result.unwrap(stdout.write(out, line))
 }
 
-pub fn room_sdk_main(args: Args, clock: Clock, random: Random, tasks: Tasks, net: Net, input: Stdin,
-    out: Stdout, trace_sink: Telemetry) -> Result[(), Exit] waits {
-    launch_server(args, clock, code.describe(room_sdk_entries), code.describe(empty_schema),
+pub fn room_sdk_main(
+    args: Args,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    input: Stdin,
+    out: Stdout,
+    trace_sink: Telemetry,
+) -> Result[(), Exit] waits {
+    launch_server(
+        args,
+        clock,
+        code.describe(room_sdk_entries),
+        code.describe(empty_schema),
         scoped fn() -> Result[(), Exit] waits {
-        let mut initial = room_law_settings(clock, random, tasks, net, true, trace_sink)
-        initial.place = code.describe(room_sdk_entries)
-        let running = result.unwrap(fixture.start(take initial, 5000u64))
-        let dial = client_dial(tasks, net, clock, random, running)
-        let mut port = string.with_capacity(8u64)
-        string.push_u64(mut port, int.widen(dial.address.port))
-        string.push(mut port, "\n")
-        let mut membership: room_client.Membership[List[Bytes], Bytes] = result.unwrap(
-            room_client.join(take dial))
-        result.unwrap(stdout.write(out, port))
-        room_status_parts(out)
-        let mut ready: Bytes = list.with_capacity(1u64)
-        if result.unwrap(stdin.read(input, mut ready, Never)) != 1u64 {
-            return Error(Exit(status: 1u8))
-        }
-        room_exchange(clock, mut membership)
-        let _ = room_client.leave(take membership)
-        let _ = result.unwrap(fixture.end(take running, 5000u64))
-        room_sdk_renew(clock, random, tasks, net, input, out, trace_sink)
-        Ok(())
-    })
+            let mut initial = room_law_settings(clock, random, tasks, net, true, trace_sink)
+            initial.place = code.describe(room_sdk_entries)
+            let running = result.unwrap(fixture.start(take initial, 5000u64))
+            let dial = client_dial(tasks, net, clock, random, running)
+            let mut port = string.with_capacity(8u64)
+            string.push_u64(mut port, int.widen(dial.address.port))
+            string.push(mut port, "\n")
+            let mut membership: room_client.Membership[
+                List[Bytes],
+                Bytes,
+            ] = result.unwrap(room_client.join(take dial))
+            result.unwrap(stdout.write(out, port))
+            room_status_parts(out)
+            let mut ready: Bytes = list.with_capacity(1u64)
+            if result.unwrap(stdin.read(input, mut ready, Never)) != 1u64 {
+                return Error(Exit(status: 1u8))
+            }
+            room_exchange(clock, mut membership)
+            let _ = room_client.leave(take membership)
+            let _ = result.unwrap(fixture.end(take running, 5000u64))
+            room_sdk_renew(clock, random, tasks, net, input, out, trace_sink)
+            Ok(())
+        },
+    )
 }
 
 fn room_sdk_entries(mut reg: Registry[(), ()]) -> Result[(), RegisterError] {
@@ -157,15 +220,19 @@ fn room_sdk_entries(mut reg: Registry[(), ()]) -> Result[(), RegisterError] {
 fn sdk_bind(_g: (), offered: Bytes) -> Result[BindAnswer[BoundCaller], BindRefusal] {
     let raw = fixture.presented(offered)
     if raw == b"device" {
-        return Ok(Named(
-            BoundCaller(caller: store.Caller(issuer: 2u8, subject: b"device"), expires_at_ms: None)))
+        return Ok(Named(BoundCaller(
+            caller: store.Caller(issuer: 2u8, subject: b"device"),
+            expires_at_ms: None,
+        )))
     }
     if list.len(raw) != 8u64 {
         return Error(Rejected)
     }
     let expires = list.word_le(raw, 0u64)
-    Ok(Named(BoundCaller(caller: store.Caller(issuer: 2u8, subject: b"renew"),
-        expires_at_ms: Some(expires))))
+    Ok(Named(BoundCaller(
+        caller: store.Caller(issuer: 2u8, subject: b"renew"),
+        expires_at_ms: Some(expires),
+    )))
 }
 
 type RenewSeed: send {
@@ -190,12 +257,22 @@ fn sdk_device(asks: Sender[()]) -> Option[credential.Issued] waits {
 
 fn sdk_stable(tasks: Tasks, take dial: room_client.Dial) waits {
     let (asks, observed): (Sender[()], Receiver[()]) = channel.new(8u64)
-    let (take handle, take owner) = result.unwrap(
-        credential.source(tasks, client.worker_cost(CredentialSource), take asks, sdk_device))
+    let (
+        take handle,
+        take owner,
+    ) = result
+        .unwrap(credential.source(
+        tasks,
+        client.worker_cost(CredentialSource),
+        take asks,
+        sdk_device,
+    ))
     let mut d = take dial
     d.credential = credential.shared(handle)
-    let mut m: room_client.Membership[List[Bytes], Bytes] = result.unwrap(
-        room_client.membership(take d))
+    let mut m: room_client.Membership[
+        List[Bytes],
+        Bytes,
+    ] = result.unwrap(room_client.membership(take d))
     for _ in 0u64 .. 4u64 {
         result.unwrap(room_client.rejoin(mut m))
         while room_client.member(m).you == None {
@@ -230,20 +307,45 @@ fn sdk_rejected(seed: RejectSource) -> Option[credential.Issued] waits {
     }
 }
 
-fn sdk_source_ends(tasks: Tasks, net: Net, clock: Clock, random: Random, keys: List[Bytes],
-    address: Addr) waits {
+fn sdk_source_ends(
+    tasks: Tasks,
+    net: Net,
+    clock: Clock,
+    random: Random,
+    keys: List[Bytes],
+    address: Addr,
+) waits {
     for ending in [1u8, 2u8, 3u8, 0u8, 4u8] {
         let (to, replies): (Sender[u8], Receiver[u8]) = channel.new(2u64)
         let (asks, observed): (Sender[()], Receiver[()]) = channel.new(3u64)
         result.unwrap(channel.try_send(to, 0u8))
         result.unwrap(channel.try_send(to, ending))
-        let (take handle, take refresh_task) = result.unwrap(credential.source(tasks,
+        let (
+            take handle,
+            take refresh_task,
+        ) = result
+            .unwrap(credential.source(
+            tasks,
             client.worker_cost(CredentialSource),
-            RejectSource(replies: take replies, asks: take asks), sdk_rejected))
-        if let Error(Unbound(Some(1008u16))) = client.client_at(tasks,
-            client.worker_cost(SocketWorkers), net, clock, random, keys,
-            std.wsock.defaults(std.http_origin.native_origin()), address, b"127.0.0.1",
-            credential.shared(handle), None, 5000u64) {} else {
+            RejectSource(replies: take replies, asks: take asks),
+            sdk_rejected,
+        ))
+        if let Error(
+            Unbound(Some(1008u16)),
+        ) = client.client_at(
+            tasks,
+            client.worker_cost(SocketWorkers),
+            net,
+            clock,
+            random,
+            keys,
+            std.wsock.defaults(std.http_origin.native_origin()),
+            address,
+            b"127.0.0.1",
+            credential.shared(handle),
+            None,
+            5000u64,
+        ) {} else {
             fail("credential refusal did not end in Unbound")
         }
         result.unwrap(channel.try_receive(observed))
@@ -255,8 +357,15 @@ fn sdk_source_ends(tasks: Tasks, net: Net, clock: Clock, random: Random, keys: L
     }
 }
 
-fn room_sdk_renew(clock: Clock, random: Random, tasks: Tasks, net: Net, input: Stdin, out: Stdout,
-    trace_sink: Telemetry) waits {
+fn room_sdk_renew(
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    input: Stdin,
+    out: Stdout,
+    trace_sink: Telemetry,
+) waits {
     let mut settings = room_law_settings(clock, random, tasks, net, true, trace_sink)
     settings.place = code.describe(room_sdk_entries)
     settings.wire = Some(wire(code.describe(sdk_bind), 4096u64, DEFAULT_STEPS))
@@ -271,15 +380,36 @@ fn room_sdk_renew(clock: Clock, random: Random, tasks: Tasks, net: Net, input: S
     result.unwrap(stdout.write(out, port))
     sdk_stable(tasks, client_dial(tasks, net, clock, random, running))
     let (asks, observed): (Sender[()], Receiver[()]) = channel.new(32u64)
-    let (take handle, take refresh_task) = result.unwrap(credential.source(tasks,
+    let (
+        take handle,
+        take refresh_task,
+    ) = result
+        .unwrap(credential.source(
+        tasks,
         client.worker_cost(CredentialSource),
-        RenewSeed(clock, start: host.wall_ms(clock), asks: take asks), sdk_fetch))
+        RenewSeed(clock, start: host.wall_ms(clock), asks: take asks),
+        sdk_fetch,
+    ))
     dial.credential = credential.shared(handle)
-    let mut membership: room_client.Membership[List[Bytes], Bytes] = result.unwrap(
-        room_client.join(take dial))
-    let mut c = result.unwrap(client.client_at(tasks, client.worker_cost(SocketWorkers), net, clock,
-        random, keys, std.wsock.defaults(std.http_origin.native_origin()), address, b"127.0.0.1",
-        credential.shared(handle), None, 5000u64))
+    let mut membership: room_client.Membership[
+        List[Bytes],
+        Bytes,
+    ] = result.unwrap(room_client.join(take dial))
+    let mut c = result
+        .unwrap(client.client_at(
+        tasks,
+        client.worker_cost(SocketWorkers),
+        net,
+        clock,
+        random,
+        keys,
+        std.wsock.defaults(std.http_origin.native_origin()),
+        address,
+        b"127.0.0.1",
+        credential.shared(handle),
+        None,
+        5000u64,
+    ))
     let barrier = client.compute_entry(code.describe(room_law_barrier))
     result.unwrap(room_client.set(mut membership, Some(room_sample(33u8))))
     for generation in 0u32 .. 4u32 {
@@ -298,8 +428,9 @@ fn room_sdk_renew(clock: Clock, random: Random, tasks: Tasks, net: Net, input: S
                 }
             }
         }
-        if let Ok(client.Replied(answer: Returned(value), ..)) = client.call(mut c, barrier,
-            generation, 5000u32) {
+        if let Ok(
+            client.Replied(answer: Returned(value), ..),
+        ) = client.call(mut c, barrier, generation, 5000u32) {
             if value != generation {
                 fail("wrong call after credential renewal")
             }
@@ -319,12 +450,15 @@ fn room_sdk_renew(clock: Clock, random: Random, tasks: Tasks, net: Net, input: S
                 if !result.unwrap(room_client.next(mut membership, mut events)) {
                     fail("credential expired")
                 }
-                if list.any(events, scoped fn(e: room_client.RoomIn[List[Bytes], Bytes]) -> bool {
-                    match e {
-                        Lost => true,
-                        _ => false
-                    }
-                }) {
+                if list.any(
+                    events,
+                    scoped fn(e: room_client.RoomIn[List[Bytes], Bytes]) -> bool {
+                        match e {
+                            Lost => true,
+                            _ => false
+                        }
+                    },
+                ) {
                     break
                 }
             }

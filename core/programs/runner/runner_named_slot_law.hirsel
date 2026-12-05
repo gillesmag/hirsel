@@ -15,8 +15,11 @@ fn slot_law_schema(mut d: store.Declare) -> Result[SlotLawHandles, store.Error] 
     Ok(SlotLawHandles(primary: take primary, other: take other))
 }
 
-fn slot_law_answer(tx: store.Tx, h: SlotLawHandles, take wrong: bool) -> Result[Answer[u64],
-    Capacity] {
+fn slot_law_answer(
+    tx: store.Tx,
+    h: SlotLawHandles,
+    take wrong: bool,
+) -> Result[Answer[u64], Capacity] {
     let mut selected = covers()
     let chosen: store.Table[u64, u64] = if wrong {
         clone(h.other)
@@ -38,32 +41,50 @@ fn slot_law_place(mut r: Registry[(), SlotLawHandles]) -> Result[(), RegisterErr
 
 @test
 fn test_named_slots(clock: Clock, random: Random) -> Result[(), String] waits {
-    let mut db = result.unwrap(store.memory(clock, random,
-        store.writer_opening(Memory, 67108864u64, store.default_settings())))
+    let mut db = result
+        .unwrap(store.memory(
+        clock,
+        random,
+        store.writer_opening(Memory, 67108864u64, store.default_settings()),
+    ))
     let mut d = result.unwrap(store.declare(db, Migrate))
     let h = result.unwrap(slot_law_schema(mut d))
     let _ = result.unwrap(store.seal(mut db, take d))
-    let committed = store.run(mut db, None, store.copy_env(h.primary), fn(mut tx, table) -> Result[
-        (), store.Error] {
-        store.put(mut tx, table, 1u64, 8u64)?
-        store.put(mut tx, table, 2u64, 9u64)
-    })
+    let committed = store.run(
+        mut db,
+        None,
+        store.copy_env(h.primary),
+        fn(mut tx, table) -> Result[(), store.Error] {
+            store.put(mut tx, table, 1u64, 8u64)?
+            store.put(mut tx, table, 2u64, 9u64)
+        },
+    )
     if let Ok(Committed(_)) = committed {} else {
         return Error("fixture write refused")
     }
     let mut r = result.unwrap(placed(code.describe(slot_law_place), 1048576u64))
     result.unwrap(bind_query_slots(mut r, h))
     let entry = view r.t.exported[0u64]
-    let key = entry_key(entry.described.identity, entry.args_fp, entry.result_fp,
-        entry.described.recovery)
+    let key = entry_key(
+        entry.described.identity,
+        entry.args_fp,
+        entry.result_fp,
+        entry.described.recovery,
+    )
     let base = store.snapshot(db)
     let read_handle = result.unwrap(store.reader(db, 0u64))
     let access = publisher_reads()
     let output = result.unwrap(row_log())
     let mut arg: Bytes = list.new()
     list.push(mut arg, 0u8)
-    let good = SubscriptionInput(required: None, grants: None, room: None, key: arc.new(clone(key)),
-        arg: take arg, caller: arc.new(store.Caller(issuer: 1u8, subject: list.new())))
+    let good = SubscriptionInput(
+        required: None,
+        grants: None,
+        room: None,
+        key: arc.new(clone(key)),
+        arg: take arg,
+        caller: arc.new(store.Caller(issuer: 1u8, subject: list.new())),
+    )
     let observed = run_query(r, h, access, read_handle, base, good, base, None, output)
     let Covered(projected) = observed else {
         return Error("matching slots did not project")
@@ -88,8 +109,14 @@ fn test_named_slots(clock: Clock, random: Random) -> Result[(), String] waits {
     }
     let mut bad_arg: Bytes = list.new()
     list.push(mut bad_arg, 1u8)
-    let wrong = SubscriptionInput(required: None, grants: None, room: None, key: arc.new(take key),
-        arg: take bad_arg, caller: arc.new(store.Caller(issuer: 1u8, subject: list.new())))
+    let wrong = SubscriptionInput(
+        required: None,
+        grants: None,
+        room: None,
+        key: arc.new(take key),
+        arg: take bad_arg,
+        caller: arc.new(store.Caller(issuer: 1u8, subject: list.new())),
+    )
     let refused = result.unwrap(row_log())
     match run_query(r, h, access, read_handle, base, wrong, base, None, refused) {
         Faulted(Failed(Raised(5u32)), _) => (),

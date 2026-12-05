@@ -5,7 +5,11 @@
 // task, 3 registry call through the head task (two channel hops per call).
 pub type Kind: send = Compute | Transact | Query
 
-pub type Refusal: send = NoEntry | Malformed(std.codec.DecodeError) | Overloaded | Deadline
+pub type Refusal: send =
+    NoEntry
+    | Malformed(std.codec.DecodeError)
+    | Overloaded
+    | Deadline
     | Budget(Capacity)
 
 pub type Fault: send = Raised(u32) | OutOfBytes(Capacity)
@@ -57,8 +61,13 @@ fn cause_number(cs: Causes) -> u32 {
 
 // The one generic adapter of R13: decode A, call f under a byte budget inside isolate,
 // encode R. Capacity anywhere is the call's own refusal or fault, never a failure.
-fn adapt[A, R](f: StaticFn[fn(take A) -> Result[R, Capacity]], ca: std.codec.Codec[A],
-    cr: std.codec.Codec[R], arg: Bytes, budget: u64) -> Outcome {
+fn adapt[A, R](
+    f: StaticFn[fn(take A) -> Result[R, Capacity]],
+    ca: std.codec.Codec[A],
+    cr: std.codec.Codec[R],
+    arg: Bytes,
+    budget: u64,
+) -> Outcome {
     let body = code.callable(f)
     // Decode inside the domain: the argument is built under the call's budget.
     let ran = bound bytes budget {
@@ -86,8 +95,11 @@ fn adapt[A, R](f: StaticFn[fn(take A) -> Result[R, Capacity]], ca: std.codec.Cod
     }
 }
 
-fn key_of[A, R](f: StaticFn[fn(take A) -> Result[R, Capacity]], ca: std.codec.Codec[A],
-    cr: std.codec.Codec[R]) -> Result[(Bytes, Described), std.codec.EncodeError] {
+fn key_of[A, R](
+    f: StaticFn[fn(take A) -> Result[R, Capacity]],
+    ca: std.codec.Codec[A],
+    cr: std.codec.Codec[R],
+) -> Result[(Bytes, Described), std.codec.EncodeError] {
     let id = code.identity(f)
     let mut identity: Bytes = list.with_capacity(list.len(id))
     list.append(mut identity, id)
@@ -101,12 +113,25 @@ fn key_of[A, R](f: StaticFn[fn(take A) -> Result[R, Capacity]], ca: std.codec.Co
     list.append(mut key, identity)
     std.codec.put_u64(mut key, args)
     std.codec.put_u64(mut key, result)
-    Ok((take key, Described(kind: Compute, identity: take identity, args_schema: take args_schema,
-        result_schema: take result_schema, args: args, result: result)))
+    Ok((
+        take key,
+        Described(
+            kind: Compute,
+            identity: take identity,
+            args_schema: take args_schema,
+            result_schema: take result_schema,
+            args: args,
+            result: result,
+        ),
+    ))
 }
 
-pub fn register[A, R](mut r: Registry, f: StaticFn[fn(take A) -> Result[R, Capacity]],
-    take ca: std.codec.Codec[A], take cr: std.codec.Codec[R]) -> Result[(), std.codec.EncodeError] {
+pub fn register[A, R](
+    mut r: Registry,
+    f: StaticFn[fn(take A) -> Result[R, Capacity]],
+    take ca: std.codec.Codec[A],
+    take cr: std.codec.Codec[R],
+) -> Result[(), std.codec.EncodeError] {
     let (take key, take d) = key_of(f, ca, cr)?
     let made = fn(arg: Bytes, budget: u64) -> Outcome {
         adapt(f, ca, cr, arg, budget)
@@ -139,13 +164,17 @@ fn null_body(take x: u64) -> u64 {
 // inside byte and step bounds and isolate. The body is null so the row is the
 // containment machinery, not user work.
 fn typed_contained(x: u64) -> u64 {
-    match (bound bytes 4096u64 {
-        bound steps 64u64 {
-            isolate(scoped fn() -> u64 {
-                null_body(x)
-            })
+    match (
+        bound bytes 4096u64 {
+            bound steps 64u64 {
+                isolate(
+                    scoped fn() -> u64 {
+                        null_body(x)
+                    },
+                )
+            }
         }
-    }) {
+    ) {
         Ok(Ok(Ok(Ok(v)))) => v,
         _ => 18446744073709551615u64,
     }
@@ -250,8 +279,12 @@ pub fn main(tasks: Tasks, argv: Args) -> Result[(), Exit] waits {
         let (qtx, qrx) = take q
         let o: (Sender[Outcome], Receiver[Outcome]) = channel.new(64u64)
         let (otx, orx) = take o
-        let h = task.spawn(tasks, bytes 1048576u64, Head(r: take r, rx: take qrx, tx: take otx),
-            head)
+        let h = task.spawn(
+            tasks,
+            bytes 1048576u64,
+            Head(r: take r, rx: take qrx, tx: take otx),
+            head,
+        )
         for i in 0u64 .. n {
             let mut k: Bytes = list.new()
             list.append(mut k, key)

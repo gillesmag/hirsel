@@ -22,8 +22,8 @@ fn factorial(n: u64) -> u64 {
 
 fn chunk(take job: Job) -> Score {
     let n = job.n
-    let mut perm: Inline[u64, 16] =[0u64; 16]
-    let mut count: Inline[u64, 16] =[0u64; 16]
+    let mut perm: Inline[u64, 16] = [0u64; 16]
+    let mut count: Inline[u64, 16] = [0u64; 16]
     for i in 0 .. n {
         perm[i] = i
     }

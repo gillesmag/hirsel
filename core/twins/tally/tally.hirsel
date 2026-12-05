@@ -17,9 +17,12 @@ fn worker(take h0: std.tally.Handle[u64]) {
     let mut h = take h0
     let mut i: u64 = 0
     while i < N {
-        std.tally.update(mut h, fn(mut n: u64) {
-            n += 1
-        })
+        std.tally.update(
+            mut h,
+            fn(mut n: u64) {
+                n += 1
+            },
+        )
         i += 1
     }
 }

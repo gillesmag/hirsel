@@ -1,37 +1,61 @@
-pub fn read_tiered_bucket_window(client: s3.Opener, pack_ref: pages.HistoryRef,
-    window: pager.TieredRange, deadline: u64) -> Result[Bytes, types.Failure] waits {
+pub fn read_tiered_bucket_window(
+    client: s3.Opener,
+    pack_ref: pages.HistoryRef,
+    window: pager.TieredRange,
+    deadline: u64,
+) -> Result[Bytes, types.Failure] waits {
     if window.lo >= window.hi || window.hi > pack_ref.len {
         return Error(format.disk_fault(history_key("p-", pack_ref), window.lo, Malformed))
     }
     let raw = manifest.disk_read_buffer(window.hi - window.lo)?
-    let range = s3.GetRange(key: history_key("p-", pack_ref), lo: window.lo, hi: window.hi,
-        buffer: take raw, deadline)
+    let range = s3.GetRange(
+        key: history_key("p-", pack_ref),
+        lo: window.lo,
+        hi: window.hi,
+        buffer: take raw,
+        deadline,
+    )
     let (take status, take response) = s3.read_range(client, take range)
     match take status {
-        Ok(meta) if meta.size == pack_ref.len && list.len(response) == window.hi - window.lo => Ok(
-            take response),
+        Ok(
+            meta,
+        ) if meta.size == pack_ref.len
+            && list.len(response) == window.hi - window.lo => Ok(take response),
         Ok(_) => Error(format.disk_fault(history_key("p-", pack_ref), window.lo, Truncated)),
-        Error(NotFound) => Error(pager.history_missing_object(history_key("p-", pack_ref),
-            pack_ref)),
+        Error(
+            NotFound,
+        ) => Error(pager.history_missing_object(history_key("p-", pack_ref), pack_ref)),
         Error(take problem) => Error(Remote(take problem)),
     }
 }
 
-pub fn read_tiered_bucket_windows(client: s3.Opener, gets: List[pager.TieredBucketGet],
-    streams: u64) -> Result[List[Result[Bytes, types.Failure]], types.Failure] waits {
+pub fn read_tiered_bucket_windows(
+    client: s3.Opener,
+    gets: List[pager.TieredBucketGet],
+    streams: u64,
+) -> Result[List[Result[Bytes, types.Failure]], types.Failure] waits {
     let width = list.len(gets)
-    let prepared = manifest.disk_allocation(scoped fn() -> Result[List[s3.GetRange],
-        types.Failure] {
-        let mut requests: List[s3.GetRange] = list.with_capacity(width)
-        for read in gets {
-            let window = read.window
-            let target_name = history_key("p-", read.pack_ref)
-            let out: Bytes = list.with_capacity(window.hi - window.lo)
-            list.push(mut requests, s3.GetRange(key: take target_name, lo: window.lo, hi: window.hi,
-                buffer: take out, deadline: read.deadline))
-        }
-        Ok(take requests)
-    })?
+    let prepared = manifest.disk_allocation(
+        scoped fn() -> Result[List[s3.GetRange], types.Failure] {
+            let mut requests: List[s3.GetRange] = list.with_capacity(width)
+            for read in gets {
+                let window = read.window
+                let target_name = history_key("p-", read.pack_ref)
+                let out: Bytes = list.with_capacity(window.hi - window.lo)
+                list.push(
+                    mut requests,
+                    s3.GetRange(
+                        key: take target_name,
+                        lo: window.lo,
+                        hi: window.hi,
+                        buffer: take out,
+                        deadline: read.deadline,
+                    ),
+                )
+            }
+            Ok(take requests)
+        },
+    )?
     let responses = s3.read_ranges(client, take prepared, streams)
     let mut outcomes: List[Result[Bytes, types.Failure]] = list.new()
     types.capacity(list.try_reserve(mut outcomes, width))?
@@ -42,8 +66,8 @@ pub fn read_tiered_bucket_windows(client: s3.Opener, gets: List[pager.TieredBuck
         let path = history_key("p-", read.pack_ref)
         let item: Result[Bytes, types.Failure] = match take status {
             Ok(meta) => {
-                if meta.size != read.pack_ref.len || list.len(raw) != read.window.hi -
-                    read.window.lo {
+                if meta.size != read.pack_ref.len
+                    || list.len(raw) != read.window.hi - read.window.lo {
                     Error(format.disk_fault(path, read.window.lo, Truncated))
                 } else {
                     Ok(take raw)
@@ -61,8 +85,10 @@ pub fn read_tiered_bucket_windows(client: s3.Opener, gets: List[pager.TieredBuck
 // The cached bytes of a window: the whole pack, the exact span, or a span
 // that covers it (§13.2). An exact file checks its digest or trailer; a slice
 // of a covering file is checked by the caller's frame checks.
-pub fn tiered_window_cached(mut index: pager.PackCacheIndex, request: pager.TieredBucketGet) ->
-    Option[(Bytes, pager.PackCacheKey)] waits {
+pub fn tiered_window_cached(
+    mut index: pager.PackCacheIndex,
+    request: pager.TieredBucketGet,
+) -> Option[(Bytes, pager.PackCacheKey)] waits {
     let item = request.pack_ref
     let (lo, hi) = (request.window.lo, request.window.hi)
     let width = hi - lo
@@ -105,8 +131,14 @@ pub fn tiered_window_cached(mut index: pager.PackCacheIndex, request: pager.Tier
     }
 }
 
-fn pack_cache_slice(cache: pager.ObjectsCache, path: String, stored: u64, offset: u64, width: u64,
-    mut raw: Bytes) -> bool waits {
+fn pack_cache_slice(
+    cache: pager.ObjectsCache,
+    path: String,
+    stored: u64,
+    offset: u64,
+    width: u64,
+    mut raw: Bytes,
+) -> bool waits {
     if let Some(take opened) = pack_cache_open(cache, path, stored) {
         let mut file = take opened
         if pack_cache_span(mut file, offset, width, mut raw) {

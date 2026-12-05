@@ -212,9 +212,13 @@ fn cloned(b: u64, neg: bool) -> u64 {
 }
 
 fn build_sized(r: Region, x: f64, n: u64) -> Result[C in r, BuildError] {
-    let c = build_in(r, bytes n, fn(mut d: Dest[C]) -> Result[Child[C], BuildError] {
-        dest.put(mut d, C(v: x, k: 1))
-    })?
+    let c = build_in(
+        r,
+        bytes n,
+        fn(mut d: Dest[C]) -> Result[Child[C], BuildError] {
+            dest.put(mut d, C(v: x, k: 1))
+        },
+    )?
     Ok(finish(take c))
 }
 

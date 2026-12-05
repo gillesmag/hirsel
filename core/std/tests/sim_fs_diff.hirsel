@@ -26,8 +26,18 @@ type DiffStep =
     | DiffRename(from: u64, to: u64)
     | DiffRemove(slot: u64)
     | DiffSyncDir
-    | DiffDirectSession(slot: u64, first_blocks: u64, second_at: u64, second_blocks: u64,
-        zero_at: u64, zero_len: u64, overwrite_at: u64, tag: u64, bad_align: bool, sync: bool)
+    | DiffDirectSession(
+        slot: u64,
+        first_blocks: u64,
+        second_at: u64,
+        second_blocks: u64,
+        zero_at: u64,
+        zero_len: u64,
+        overwrite_at: u64,
+        tag: u64,
+        bad_align: bool,
+        sync: bool,
+    )
     | DiffOpenRename(from: u64, to: u64, tag: u64)
 
 type DiffOutcome {
@@ -159,8 +169,10 @@ fn diff_exec_step(d: Dir, step: DiffStep, mut out: List[DiffOutcome]) waits {
                         DiffDirect => true,
                         DiffBuffered => false
                     }
-                    let (wcode, written) = diff_write_code(
-                        host.write_at(mut file, 0, diff_payload(len, tag, aligned)))
+                    let (
+                        wcode,
+                        written,
+                    ) = diff_write_code(host.write_at(mut file, 0, diff_payload(len, tag, aligned)))
                     let ccode = diff_result_code(host.close(take file))
                     diff_push(mut out, wcode * 1000 + ccode, written, list.new())
                 },
@@ -179,8 +191,14 @@ fn diff_exec_step(d: Dir, step: DiffStep, mut out: List[DiffOutcome]) waits {
                         DiffDirect => true,
                         DiffBuffered => false
                     }
-                    let (wcode, written) = diff_write_code(
-                        host.write_at(mut file, at, diff_payload(len, tag, aligned)))
+                    let (
+                        wcode,
+                        written,
+                    ) = diff_write_code(host.write_at(
+                        mut file,
+                        at,
+                        diff_payload(len, tag, aligned),
+                    ))
                     let scode = if sync {
                         diff_result_code(host.sync(mut file))
                     } else {
@@ -221,8 +239,14 @@ fn diff_exec_step(d: Dir, step: DiffStep, mut out: List[DiffOutcome]) waits {
                     let mut file = take f
                     let pcode: u64 = match mode {
                         DiffDirect => {
-                            let (wc, _) = diff_write_code(
-                                host.write_at(mut file, 0, diff_payload(4096, 7 + slot, true)))
+                            let (
+                                wc,
+                                _,
+                            ) = diff_write_code(host.write_at(
+                                mut file,
+                                0,
+                                diff_payload(4096, 7 + slot, true),
+                            ))
                             wc
                         },
                         DiffBuffered => 0
@@ -234,8 +258,12 @@ fn diff_exec_step(d: Dir, step: DiffStep, mut out: List[DiffOutcome]) waits {
                         0
                     }
                     let ccode = diff_result_code(host.close(take file))
-                    diff_push(mut out, ((pcode * 1000 + zcode) * 1000 + scode) * 1000 + ccode, 0,
-                        list.new())
+                    diff_push(
+                        mut out,
+                        ((pcode * 1000 + zcode) * 1000 + scode) * 1000 + ccode,
+                        0,
+                        list.new(),
+                    )
                 },
                 Error(e) => diff_push(mut out, diff_io_code(e), 0, list.new())
             }
@@ -267,24 +295,54 @@ fn diff_exec_step(d: Dir, step: DiffStep, mut out: List[DiffOutcome]) waits {
             let code = diff_result_code(host.sync_dir(d))
             diff_push(mut out, code, 0, list.new())
         },
-        DiffDirectSession(slot, first_blocks, second_at, second_blocks, zero_at, zero_len,
-            overwrite_at, tag, bad_align, sync) => {
+        DiffDirectSession(
+            slot,
+            first_blocks,
+            second_at,
+            second_blocks,
+            zero_at,
+            zero_len,
+            overwrite_at,
+            tag,
+            bad_align,
+            sync,
+        ) => {
             let mut file = result.unwrap(host.open(d, diff_slot_name(slot), Direct))
-            let (w1, _) = diff_write_code(host.write_at(mut file, 0, diff_payload(first_blocks *
-                4096, tag, true)))
-            let (w2, _) = diff_write_code(host.write_at(mut file, second_at,
-                diff_payload(second_blocks * 4096, tag + 1, true)))
+            let (
+                w1,
+                _,
+            ) = diff_write_code(host.write_at(
+                mut file,
+                0,
+                diff_payload(first_blocks * 4096, tag, true),
+            ))
+            let (
+                w2,
+                _,
+            ) = diff_write_code(host.write_at(
+                mut file,
+                second_at,
+                diff_payload(second_blocks * 4096, tag + 1, true),
+            ))
             let z1 = diff_result_code(host.zero_at(mut file, zero_at, zero_len))
             let bad = if bad_align {
-                let (bw, _) = diff_write_code(host.write_at(mut file, 512, diff_payload(4096, tag +
-                    2, true)))
+                let (
+                    bw,
+                    _,
+                ) = diff_write_code(host.write_at(mut file, 512, diff_payload(4096, tag + 2, true)))
                 let bz = diff_result_code(host.zero_at(mut file, 0, 512))
                 bw * 1000 + bz
             } else {
                 0
             }
-            let (w3, _) = diff_write_code(
-                host.write_at(mut file, overwrite_at, diff_payload(4096, tag + 3, true)))
+            let (
+                w3,
+                _,
+            ) = diff_write_code(host.write_at(
+                mut file,
+                overwrite_at,
+                diff_payload(4096, tag + 3, true),
+            ))
             let sc = if sync {
                 diff_result_code(host.sync(mut file))
             } else {
@@ -305,8 +363,10 @@ fn diff_exec_step(d: Dir, step: DiffStep, mut out: List[DiffOutcome]) waits {
             let mut file = result.unwrap(host.open(d, diff_slot_name(from), ReadWrite))
             let (w1, _) = diff_write_code(host.write_at(mut file, 0, diff_payload(16, tag, false)))
             let ren = diff_result_code(host.rename(d, diff_slot_name(from), diff_slot_name(to)))
-            let (w2, _) = diff_write_code(
-                host.write_at(mut file, 12, diff_payload(12, tag + 1, false)))
+            let (
+                w2,
+                _,
+            ) = diff_write_code(host.write_at(mut file, 12, diff_payload(12, tag + 1, false)))
             let z1 = diff_result_code(host.zero_at(mut file, 4, 5))
             let mut seen: Bytes = list.with_capacity(32)
             let (r1, n1) = match host.read_at(mut file, 0, mut seen) {
@@ -336,12 +396,18 @@ fn diff_edge_script() -> List[DiffStep] {
     list.push(mut ops, DiffReadAt(slot: 0, at: 0, room: 16))
     list.push(mut ops, DiffCreate(slot: 0, mode: DiffBuffered, create_new: true, len: 0, tag: 1))
     list.push(mut ops, DiffCreate(slot: 0, mode: DiffBuffered, create_new: true, len: 5, tag: 2))
-    list.push(mut ops,
-        DiffWriteAt(slot: 0, mode: DiffBuffered, at: 10, len: 0, tag: 3, sync: false))
-    list.push(mut ops,
-        DiffWriteAt(slot: 0, mode: DiffBuffered, at: 4, len: 12, tag: 4, sync: false))
-    list.push(mut ops,
-        DiffWriteAt(slot: 0, mode: DiffBuffered, at: 10, len: 10, tag: 5, sync: true))
+    list.push(
+        mut ops,
+        DiffWriteAt(slot: 0, mode: DiffBuffered, at: 10, len: 0, tag: 3, sync: false),
+    )
+    list.push(
+        mut ops,
+        DiffWriteAt(slot: 0, mode: DiffBuffered, at: 4, len: 12, tag: 4, sync: false),
+    )
+    list.push(
+        mut ops,
+        DiffWriteAt(slot: 0, mode: DiffBuffered, at: 10, len: 10, tag: 5, sync: true),
+    )
     list.push(mut ops, DiffZeroAt(slot: 0, mode: DiffBuffered, at: 30, len: 0, sync: false))
     list.push(mut ops, DiffZeroAt(slot: 0, mode: DiffBuffered, at: 6, len: 5, sync: false))
     list.push(mut ops, DiffZeroAt(slot: 0, mode: DiffBuffered, at: 17, len: 8, sync: false))
@@ -355,9 +421,21 @@ fn diff_edge_script() -> List[DiffStep] {
     list.push(mut ops, DiffRename(from: 1, to: 1))
     list.push(mut ops, DiffRename(from: 0, to: 2))
     list.push(mut ops, DiffSyncDir)
-    list.push(mut ops, DiffDirectSession(slot: 2, first_blocks: 2, second_at: 12288,
-        second_blocks: 1, zero_at: 4096, zero_len: 4096, overwrite_at: 8192, tag: 11,
-        bad_align: true, sync: true))
+    list.push(
+        mut ops,
+        DiffDirectSession(
+            slot: 2,
+            first_blocks: 2,
+            second_at: 12288,
+            second_blocks: 1,
+            zero_at: 4096,
+            zero_len: 4096,
+            overwrite_at: 8192,
+            tag: 11,
+            bad_align: true,
+            sync: true,
+        ),
+    )
     list.push(mut ops, DiffZeroAt(slot: 2, mode: DiffBuffered, at: 4090, len: 16, sync: false))
     list.push(mut ops, DiffReadAt(slot: 2, at: 4088, room: 32))
     list.push(mut ops, DiffZeroAt(slot: 3, mode: DiffDirect, at: 8192, len: 4096, sync: true))
@@ -402,11 +480,20 @@ fn diff_seeded_script(seed: u64) -> List[DiffStep] {
             } else {
                 sim.world.pick(mut plan, 80)
             }
-            list.push(mut ops, DiffCreate(slot: slot, mode: if direct {
-                DiffDirect
-            } else {
-                DiffBuffered
-            }, create_new: sim.world.pick(mut plan, 2) == 0, len: len, tag: tag))
+            list.push(
+                mut ops,
+                DiffCreate(
+                    slot: slot,
+                    mode: if direct {
+                        DiffDirect
+                    } else {
+                        DiffBuffered
+                    },
+                    create_new: sim.world.pick(mut plan, 2) == 0,
+                    len: len,
+                    tag: tag,
+                ),
+            )
         } else if kind == 1 || kind == 2 {
             let direct = sim.world.pick(mut plan, 3) == 0
             let bad = direct && sim.world.pick(mut plan, 4) == 0
@@ -424,11 +511,21 @@ fn diff_seeded_script(seed: u64) -> List[DiffStep] {
             } else {
                 sim.world.pick(mut plan, 96)
             }
-            list.push(mut ops, DiffWriteAt(slot: slot, mode: if direct {
-                DiffDirect
-            } else {
-                DiffBuffered
-            }, at: at, len: len, tag: tag, sync: sync))
+            list.push(
+                mut ops,
+                DiffWriteAt(
+                    slot: slot,
+                    mode: if direct {
+                        DiffDirect
+                    } else {
+                        DiffBuffered
+                    },
+                    at: at,
+                    len: len,
+                    tag: tag,
+                    sync: sync,
+                ),
+            )
         } else if kind == 3 || kind == 4 {
             let direct = sim.world.pick(mut plan, 3) == 0
             let bad = direct && sim.world.pick(mut plan, 4) == 0
@@ -446,11 +543,20 @@ fn diff_seeded_script(seed: u64) -> List[DiffStep] {
             } else {
                 sim.world.pick(mut plan, 64)
             }
-            list.push(mut ops, DiffZeroAt(slot: slot, mode: if direct {
-                DiffDirect
-            } else {
-                DiffBuffered
-            }, at: at, len: len, sync: sync))
+            list.push(
+                mut ops,
+                DiffZeroAt(
+                    slot: slot,
+                    mode: if direct {
+                        DiffDirect
+                    } else {
+                        DiffBuffered
+                    },
+                    at: at,
+                    len: len,
+                    sync: sync,
+                ),
+            )
         } else if kind == 5 {
             let at = sim.world.pick(mut plan, 140)
             let room: u64 = if sim.world.pick(mut plan, 8) == 0 {
@@ -476,12 +582,21 @@ fn diff_seeded_script(seed: u64) -> List[DiffStep] {
                 list.push(mut ops, DiffSync(slot: slot, mode: mode))
             }
         } else {
-            list.push(mut ops, DiffDirectSession(slot: slot,
-                first_blocks: sim.world.pick(mut plan, 3), second_at: sim.world.pick(mut plan, 4) *
-                4096, second_blocks: sim.world.pick(mut plan, 3),
-                zero_at: sim.world.pick(mut plan, 4) * 4096, zero_len: sim.world.pick(mut plan, 3) *
-                4096, overwrite_at: sim.world.pick(mut plan, 3) * 4096, tag: tag,
-                bad_align: sim.world.pick(mut plan, 2) == 0, sync: sync))
+            list.push(
+                mut ops,
+                DiffDirectSession(
+                    slot: slot,
+                    first_blocks: sim.world.pick(mut plan, 3),
+                    second_at: sim.world.pick(mut plan, 4) * 4096,
+                    second_blocks: sim.world.pick(mut plan, 3),
+                    zero_at: sim.world.pick(mut plan, 4) * 4096,
+                    zero_len: sim.world.pick(mut plan, 3) * 4096,
+                    overwrite_at: sim.world.pick(mut plan, 3) * 4096,
+                    tag: tag,
+                    bad_align: sim.world.pick(mut plan, 2) == 0,
+                    sync: sync,
+                ),
+            )
         }
     }
     take ops
@@ -541,8 +656,12 @@ fn sim_fs_real_differential(dir: Dir, tasks: Tasks) -> bool waits {
         let d2 = result.unwrap(host.open_dir(dir, "r2"))
         let run_r1 = diff_run(d1, ops)
         let (sim_d, port) = provide.dir(bytes 65536)
-        let server = task.spawn(tasks, bytes 4194304,
-            DiffSimMount(fs: sim.fs.new(), port: take port, clock: c), serve_diff_sim)
+        let server = task.spawn(
+            tasks,
+            bytes 4194304,
+            DiffSimMount(fs: sim.fs.new(), port: take port, clock: c),
+            serve_diff_sim,
+        )
         let run_sim = diff_run(sim_d, ops)
         drop(take sim_d)
         let _ = result.unwrap(task.join(take server))

@@ -6,11 +6,15 @@ fn code[T: ordered](a: T, b: T) -> u64 {
 }
 
 fn make_text(r: Region, s: String) -> Text in r {
-    let b = result.unwrap(build_stream_in(r, bytes 128, fn(take w: Writer[Text, in r]) -> Result[
-        Child[Text], BuildError] {
-        writer.push(mut w, s)?
-        writer.close(take w)
-    }))
+    let b = result
+        .unwrap(build_stream_in(
+        r,
+        bytes 128,
+        fn(take w: Writer[Text, in r]) -> Result[Child[Text], BuildError] {
+            writer.push(mut w, s)?
+            writer.close(take w)
+        },
+    ))
     finish(take b)
 }
 

@@ -7,8 +7,16 @@ fn input(n: u64, salt: u64) -> List[f32] {
     take xs
 }
 
-fn batch(kernel: fn(score.Metric, List[f32], List[f32]) -> f32, metric: score.Metric, a: List[f32],
-    b: List[f32], n: u64, candidates: u64, reps: u64, offset: u64) -> u32 {
+fn batch(
+    kernel: fn(score.Metric, List[f32], List[f32]) -> f32,
+    metric: score.Metric,
+    a: List[f32],
+    b: List[f32],
+    n: u64,
+    candidates: u64,
+    reps: u64,
+    offset: u64,
+) -> u32 {
     let x = list.slice(a, offset, offset + n)
     let mut checksum = 0u32
     for i in 0u64 .. reps {

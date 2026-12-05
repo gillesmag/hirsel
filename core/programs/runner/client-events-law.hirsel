@@ -5,9 +5,13 @@ type EventClientPeer: send {
 }
 
 // Mock peers ignore the client's background RTT Ping frames while waiting for protocol frames.
-fn event_client_receive(mut r: std.wsock.Reader, mut w: std.wsock.Writer,
-    mut out: std.wsock.Outbound, c: Clock, until: Until) -> Result[runner.Frame,
-    std.wsock.Error] waits {
+fn event_client_receive(
+    mut r: std.wsock.Reader,
+    mut w: std.wsock.Writer,
+    mut out: std.wsock.Outbound,
+    c: Clock,
+    until: Until,
+) -> Result[runner.Frame, std.wsock.Error] waits {
     loop {
         let frame = wire_client.receive(mut r, mut w, mut out, c, until)?
         if let Ping(_) = frame {
@@ -17,8 +21,12 @@ fn event_client_receive(mut r: std.wsock.Reader, mut w: std.wsock.Writer,
     }
 }
 
-fn event_client_send(mut writer: std.wsock.Writer, mut output: std.wsock.Outbound, clock: Clock,
-    frame: runner.Frame) waits {
+fn event_client_send(
+    mut writer: std.wsock.Writer,
+    mut output: std.wsock.Outbound,
+    clock: Clock,
+    frame: runner.Frame,
+) waits {
     let bytes_out = result.unwrap(encoded((std.codec.of() : std.codec.Codec[runner.Frame]), frame))
     result.unwrap(wire_client.send(mut writer, mut output, 2u8, bytes_out, clock))
 }
@@ -28,13 +36,27 @@ fn event_client_peer(take seed: EventClientPeer) waits {
     let pool = result.unwrap(std.wsock.pending(config))
     let pending = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
     let dial = result.unwrap(conn.receive(seed.inbox))
-    let std.wsock.Upgraded(reader: take input, writer: take writer, pending: take opening, ..) =
-        result.unwrap(std.wsock.local_server(take dial, take pending, config, seed.clock))
+    let std.wsock.Upgraded(
+        reader: take input,
+        writer: take writer,
+        pending: take opening,
+        ..,
+    ) = result.unwrap(std.wsock.local_server(take dial, take pending, config, seed.clock))
     let mut incoming = take input
     let mut outgoing = take writer
     let mut output = result.unwrap(std.wsock.outbound(Server, config, None))
-    let Hello(wants, _, _) = result.unwrap(
-        wire_client.receive(mut incoming, mut outgoing, mut output, seed.clock, Never)) else {
+    let Hello(
+        wants,
+        _,
+        _,
+    ) = result
+        .unwrap(wire_client.receive(
+        mut incoming,
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Never,
+    )) else {
         fail("E6 expected Hello")
     }
     if list.len(wants) != 4u64 {
@@ -42,17 +64,50 @@ fn event_client_peer(take seed: EventClientPeer) waits {
     }
     std.wsock.hello_accepted(take opening)
     let caller = store.Caller(issuer: 2u8, subject: b"e6")
-    let credit = runner.CallCredit(calls: 0u64, byte_count: 0u64, share_calls: 0u32,
-        share_bytes: 0u64)
-    event_client_send(mut outgoing, mut output, seed.clock, Welcome(take caller, 1u64, credit,
-        65536u32, 65536u64, b"", "e6", 1048576u64, 1u64, 10000u64, store.StoreId(hi: 0u64,
-        lo: 0u64), 0u32))
+    let credit = runner.CallCredit(
+        calls: 0u64,
+        byte_count: 0u64,
+        share_calls: 0u32,
+        share_bytes: 0u64,
+    )
+    event_client_send(
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Welcome(
+            take caller,
+            1u64,
+            credit,
+            65536u32,
+            65536u64,
+            b"",
+            "e6",
+            1048576u64,
+            1u64,
+            10000u64,
+            store.StoreId(hi: 0u64, lo: 0u64),
+            0u32,
+        ),
+    )
     for i in 0u64 .. 4u64 {
         event_client_send(mut outgoing, mut output, seed.clock, Placed(Ready(int.narrow(i))))
     }
     for i in 0u64 .. 2u64 {
-        let Subscribe(id, slot, _, _, _, _) = result.unwrap(
-            wire_client.receive(mut incoming, mut outgoing, mut output, seed.clock, Never)) else {
+        let Subscribe(
+            id,
+            slot,
+            _,
+            _,
+            _,
+            _,
+        ) = result
+            .unwrap(wire_client.receive(
+            mut incoming,
+            mut outgoing,
+            mut output,
+            seed.clock,
+            Never,
+        )) else {
             fail("E6 expected Subscribe")
         }
         let wanted: u32 = int.narrow(i)
@@ -61,11 +116,28 @@ fn event_client_peer(take seed: EventClientPeer) waits {
         }
         let mut groups: List[runner.Group] = list.new()
         list.push(mut groups, Complete(id, list.new(), list.new()))
-        event_client_send(mut outgoing, mut output, seed.clock,
-            Batch(1u64, Holder, 0u64, take groups, list.new(), list.new()))
+        event_client_send(
+            mut outgoing,
+            mut output,
+            seed.clock,
+            Batch(1u64, Holder, 0u64, take groups, list.new(), list.new()),
+        )
     }
-    let Subscribe(query, 3u32, argument, None, _, _) = result.unwrap(
-        wire_client.receive(mut incoming, mut outgoing, mut output, seed.clock, Never)) else {
+    let Subscribe(
+        query,
+        3u32,
+        argument,
+        None,
+        _,
+        _,
+    ) = result
+        .unwrap(wire_client.receive(
+        mut incoming,
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Never,
+    )) else {
         fail("expected snapshot query")
     }
     if argument != b"Q" {
@@ -73,29 +145,69 @@ fn event_client_peer(take seed: EventClientPeer) waits {
     }
     let mut initial: List[runner.Group] = list.new()
     let mut initial_rows: List[runner.Row] = list.new()
-    list.push(mut initial_rows,
-        runner.Row(slot: 0u16, key: b"\x00\x00\x00\x01A", value: Some(text_bytes(b"old"))))
+    list.push(
+        mut initial_rows,
+        runner.Row(slot: 0u16, key: b"\x00\x00\x00\x01A", value: Some(text_bytes(b"old"))),
+    )
     list.push(mut initial, Complete(query, b"\x01", take initial_rows))
-    event_client_send(mut outgoing, mut output, seed.clock,
-        Batch(1u64, Holder, 0u64, take initial, list.new(), list.new()))
-    let Window(epoch, demand, _, _) = result.unwrap(
-        wire_client.receive(mut incoming, mut outgoing, mut output, seed.clock, Never)) else {
+    event_client_send(
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Batch(1u64, Holder, 0u64, take initial, list.new(), list.new()),
+    )
+    let Window(
+        epoch,
+        demand,
+        _,
+        _,
+    ) = result
+        .unwrap(wire_client.receive(
+        mut incoming,
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Never,
+    )) else {
         fail("E6 expected call demand")
     }
-    let grant = runner.CallCredit(calls: int.widen(demand.calls), byte_count: demand.byte_count,
-        share_calls: demand.calls, share_bytes: demand.byte_count)
+    let grant = runner.CallCredit(
+        calls: int.widen(demand.calls),
+        byte_count: demand.byte_count,
+        share_calls: demand.calls,
+        share_bytes: demand.byte_count,
+    )
     event_client_send(mut outgoing, mut output, seed.clock, Credit(epoch, grant))
-    let Window(..) = result.unwrap(
-        wire_client.receive(mut incoming, mut outgoing, mut output, seed.clock, Never)) else {
+    let Window(
+        ..,
+    ) = result
+        .unwrap(wire_client.receive(
+        mut incoming,
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Never,
+    )) else {
         fail("E6 expected demand withdrawal")
     }
-    let Call(stored, _) = result.unwrap(
-        wire_client.receive(mut incoming, mut outgoing, mut output, seed.clock, Never)) else {
+    let Call(
+        stored,
+        _,
+    ) = result
+        .unwrap(wire_client.receive(
+        mut incoming,
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Never,
+    )) else {
         fail("E6 expected held call")
     }
     let mut rows: List[runner.Row] = list.new()
-    list.push(mut rows,
-        runner.Row(slot: 0u16, key: b"\x00\x00\x00\x01A", value: Some(text_bytes(b"\x01"))))
+    list.push(
+        mut rows,
+        runner.Row(slot: 0u16, key: b"\x00\x00\x00\x01A", value: Some(text_bytes(b"\x01"))),
+    )
     let mut groups: List[runner.Group] = list.new()
     let mut later: List[runner.GroupEvent] = list.new()
     list.push(mut later, runner.GroupEvent(order: 1u32, payload: b"B"))
@@ -105,12 +217,18 @@ fn event_client_peer(take seed: EventClientPeer) waits {
     list.push(mut outer, runner.GroupEvent(order: 2u32, payload: b"A"))
     list.push(mut groups, Delta(0u32, None, take rows, take outer))
     let mut slot_rows: List[runner.Row] = list.new()
-    list.push(mut slot_rows,
-        runner.Row(slot: 1u16, key: b"\x00\x00\x00\x01A", value: Some(b"\x00\x00\x00\x00")))
+    list.push(
+        mut slot_rows,
+        runner.Row(slot: 1u16, key: b"\x00\x00\x00\x01A", value: Some(b"\x00\x00\x00\x00")),
+    )
     list.push(mut groups, Delta(query, Some(b"\x02"), list.new(), list.new()))
     list.push(mut groups, Delta(query, None, take slot_rows, list.new()))
-    event_client_send(mut outgoing, mut output, seed.clock,
-        Batch(2u64, Holder, 0u64, take groups, list.new(), list.new()))
+    event_client_send(
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Batch(2u64, Holder, 0u64, take groups, list.new(), list.new()),
+    )
     for expected in [(0u32, 65u8), (1u32, 66u8), (2u32, 65u8)] {
         if result.unwrap(channel.receive(seed.inspected)) != expected {
             fail("E6 visitor did not observe both feeds in commit order")
@@ -121,10 +239,27 @@ fn event_client_peer(take seed: EventClientPeer) waits {
     list.push(mut replies, runner.Done(stream: item.stream, p: item.p, outcome: Returned(b"\x09")))
     let mut repair: List[runner.Group] = list.new()
     list.push(mut repair, Complete(query, b"\x03", list.new()))
-    event_client_send(mut outgoing, mut output, seed.clock,
-        Batch(2u64, Holder, 0u64, take repair, take replies, list.new()))
-    let Subscribe(once, 3u32, once_argument, None, _, _) = result.unwrap(
-        wire_client.receive(mut incoming, mut outgoing, mut output, seed.clock, Never)) else {
+    event_client_send(
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Batch(2u64, Holder, 0u64, take repair, take replies, list.new()),
+    )
+    let Subscribe(
+        once,
+        3u32,
+        once_argument,
+        None,
+        _,
+        _,
+    ) = result
+        .unwrap(wire_client.receive(
+        mut incoming,
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Never,
+    )) else {
         fail("expected the one-shot read's Subscribe")
     }
     if once == query || once_argument != b"R" {
@@ -132,15 +267,31 @@ fn event_client_peer(take seed: EventClientPeer) waits {
     }
     let mut image: List[runner.Group] = list.new()
     let mut image_rows: List[runner.Row] = list.new()
-    list.push(mut image_rows,
-        runner.Row(slot: 0u16, key: b"\x00\x00\x00\x01A", value: Some(text_bytes(b"one"))))
-    list.push(mut image_rows,
-        runner.Row(slot: 0u16, key: b"\x00\x00\x00\x01B", value: Some(text_bytes(b"two"))))
+    list.push(
+        mut image_rows,
+        runner.Row(slot: 0u16, key: b"\x00\x00\x00\x01A", value: Some(text_bytes(b"one"))),
+    )
+    list.push(
+        mut image_rows,
+        runner.Row(slot: 0u16, key: b"\x00\x00\x00\x01B", value: Some(text_bytes(b"two"))),
+    )
     list.push(mut image, Complete(once, b"\x05", take image_rows))
-    event_client_send(mut outgoing, mut output, seed.clock,
-        Batch(2u64, Holder, 0u64, take image, list.new(), list.new()))
-    let Unsubscribe(ended) = result.unwrap(
-        wire_client.receive(mut incoming, mut outgoing, mut output, seed.clock, Never)) else {
+    event_client_send(
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Batch(2u64, Holder, 0u64, take image, list.new(), list.new()),
+    )
+    let Unsubscribe(
+        ended,
+    ) = result
+        .unwrap(wire_client.receive(
+        mut incoming,
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Never,
+    )) else {
         fail("the one-shot read left its subscription open")
     }
     if ended != once {
@@ -151,52 +302,196 @@ fn event_client_peer(take seed: EventClientPeer) waits {
     let optional = runner.Row(slot: 1u16, key: clone(key), value: Some(take none_value))
     let text_row = runner.Row(slot: 0u16, key: clone(key), value: Some(text_bytes(b"again")))
     let deletion = runner.Row(slot: 0u16, key: clone(key), value: None)
-    event_client_send(mut outgoing, mut output, seed.clock, Batch(3u64, Holder, 0u64, [Complete(
-        query, b"\x04", [take optional, clone(text_row)]), Delta(query, None, [take deletion],
-        list.new())], list.new(), list.new()))
-    event_client_send(mut outgoing, mut output, seed.clock, Batch(4u64, Holder, 0u64,
-        [Complete(query, b"\x07", [clone(text_row)])], list.new(), list.new()))
-    for bad in [runner.Row(slot: 1u16, key: clone(key), value: Some(b"\xff")), runner.Row(
-        slot: 0u16, key: b"\x01", value: None), runner.Row(slot: 0u16, key: b"\x00\x00\x00\x01AB",
-        value: None), runner.Row(slot: 2u16, key: clone(key), value: None)] {
-        event_client_send(mut outgoing, mut output, seed.clock, Batch(5u64, Holder, 0u64, [Complete(
-            query, b"\x05", [clone(text_row), clone(bad)]), Complete(query, b"\x06", list.new())],
-            list.new(), list.new()))
+    event_client_send(
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Batch(
+            3u64,
+            Holder,
+            0u64,
+            [
+                Complete(query, b"\x04", [take optional, clone(text_row)]),
+                Delta(query, None, [take deletion], list.new()),
+            ],
+            list.new(),
+            list.new(),
+        ),
+    )
+    event_client_send(
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Batch(
+            4u64,
+            Holder,
+            0u64,
+            [Complete(query, b"\x07", [clone(text_row)])],
+            list.new(),
+            list.new(),
+        ),
+    )
+    for bad in [
+        runner.Row(slot: 1u16, key: clone(key), value: Some(b"\xff")),
+        runner.Row(slot: 0u16, key: b"\x01", value: None),
+        runner.Row(slot: 0u16, key: b"\x00\x00\x00\x01AB", value: None),
+        runner.Row(slot: 2u16, key: clone(key), value: None),
+    ] {
+        event_client_send(
+            mut outgoing,
+            mut output,
+            seed.clock,
+            Batch(
+                5u64,
+                Holder,
+                0u64,
+                [
+                    Complete(query, b"\x05", [clone(text_row), clone(bad)]),
+                    Complete(query, b"\x06", list.new()),
+                ],
+                list.new(),
+                list.new(),
+            ),
+        )
     }
-    event_client_send(mut outgoing, mut output, seed.clock, Batch(5u64, Holder, 0u64,
-        [Complete(query, b"\x05", list.new()), Delta(query, Some(b""), list.new(), list.new())],
-        list.new(), list.new()))
-    event_client_send(mut outgoing, mut output, seed.clock, Batch(5u64, Holder, 0u64, [Complete(
-        query, b"\x05", list.new()), Delta(0u32, None, list.new(), [runner.GroupEvent(order: 0u32,
-        payload: b"A"), runner.GroupEvent(order: 1u32, payload: b"")])], list.new(), list.new()))
-    event_client_send(mut outgoing, mut output, seed.clock,
-        Batch(3u64, Holder, 0u64, [Complete(query, b"\x05", list.new())], list.new(), list.new()))
-    event_client_send(mut outgoing, mut output, seed.clock,
-        Reset(3u64, Reader, 0u64, list.new(), list.new()))
+    event_client_send(
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Batch(
+            5u64,
+            Holder,
+            0u64,
+            [Complete(query, b"\x05", list.new()), Delta(query, Some(b""), list.new(), list.new())],
+            list.new(),
+            list.new(),
+        ),
+    )
+    event_client_send(
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Batch(
+            5u64,
+            Holder,
+            0u64,
+            [
+                Complete(query, b"\x05", list.new()),
+                Delta(
+                    0u32,
+                    None,
+                    list.new(),
+                    [
+                        runner.GroupEvent(order: 0u32, payload: b"A"),
+                        runner.GroupEvent(order: 1u32, payload: b""),
+                    ],
+                ),
+            ],
+            list.new(),
+            list.new(),
+        ),
+    )
+    event_client_send(
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Batch(3u64, Holder, 0u64, [Complete(query, b"\x05", list.new())], list.new(), list.new()),
+    )
+    event_client_send(
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Reset(3u64, Reader, 0u64, list.new(), list.new()),
+    )
     event_client_send(mut outgoing, mut output, seed.clock, Ended(1000u32, Abandoned))
     let occurrence = runner.GroupEvent(order: 0u32, payload: b"A")
-    event_client_send(mut outgoing, mut output, seed.clock, Batch(5u64, Holder, 0u64, [Delta(0u32,
-        None, list.new(), [clone(occurrence)]), Delta(0u32, None, list.new(), [take occurrence])],
-        list.new(), list.new()))
-    let Window(last_epoch, _, _, _) = result.unwrap(
-        wire_client.receive(mut incoming, mut outgoing, mut output, seed.clock, Never)) else {
+    event_client_send(
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Batch(
+            5u64,
+            Holder,
+            0u64,
+            [
+                Delta(0u32, None, list.new(), [clone(occurrence)]),
+                Delta(0u32, None, list.new(), [take occurrence]),
+            ],
+            list.new(),
+            list.new(),
+        ),
+    )
+    let Window(
+        last_epoch,
+        _,
+        _,
+        _,
+    ) = result
+        .unwrap(wire_client.receive(
+        mut incoming,
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Never,
+    )) else {
         fail("expected demand for the final call")
     }
-    event_client_send(mut outgoing, mut output, seed.clock, Credit(last_epoch, runner.CallCredit(
-        calls: 2u64, byte_count: 4096u64, share_calls: 1u32, share_bytes: 4096u64)))
-    let Window(..) = result.unwrap(
-        wire_client.receive(mut incoming, mut outgoing, mut output, seed.clock, Never)) else {
+    event_client_send(
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Credit(
+            last_epoch,
+            runner.CallCredit(
+                calls: 2u64,
+                byte_count: 4096u64,
+                share_calls: 1u32,
+                share_bytes: 4096u64,
+            ),
+        ),
+    )
+    let Window(
+        ..,
+    ) = result
+        .unwrap(wire_client.receive(
+        mut incoming,
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Never,
+    )) else {
         fail("expected the final call's credit withdrawal")
     }
-    let Call(last, _) = result.unwrap(
-        wire_client.receive(mut incoming, mut outgoing, mut output, seed.clock, Never)) else {
+    let Call(
+        last,
+        _,
+    ) = result
+        .unwrap(wire_client.receive(
+        mut incoming,
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Never,
+    )) else {
         fail("expected the final call")
     }
     let head = view last[0u64]
-    event_client_send(mut outgoing, mut output, seed.clock, Batch(5u64, Holder, 0u64, [Complete(
-        query, b"\x05", list.new()), Delta(0u32, None, list.new(),
-        [runner.GroupEvent(order: 0u32, payload: b"A")])],
-        [runner.Done(stream: head.stream, p: head.p, outcome: Returned(b""))], list.new()))
+    event_client_send(
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Batch(
+            5u64,
+            Holder,
+            0u64,
+            [
+                Complete(query, b"\x05", list.new()),
+                Delta(0u32, None, list.new(), [runner.GroupEvent(order: 0u32, payload: b"A")]),
+            ],
+            [runner.Done(stream: head.stream, p: head.p, outcome: Returned(b""))],
+            list.new(),
+        ),
+    )
 }
 
 type LawTables: shareable + send {
@@ -223,13 +518,21 @@ fn text_bytes(raw: Bytes) -> Bytes {
     result.unwrap(encoded((std.codec.of() : std.codec.Codec[Bytes]), raw))
 }
 
-fn event_client_board(_tx: store.Tx, _h: LawTables, _c: runner.Caller, take _topic: ()) -> Result[
-    runner.Access[()], Capacity] {
+fn event_client_board(
+    _tx: store.Tx,
+    _h: LawTables,
+    _c: runner.Caller,
+    take _topic: (),
+) -> Result[runner.Access[()], Capacity] {
     Ok(Allow(runner.Answer(value: (), covers: runner.covers())))
 }
 
-fn event_client_other(tx: store.Tx, handles: LawTables, caller: runner.Caller, take topic: ()) ->
-    Result[runner.Access[()], Capacity] {
+fn event_client_other(
+    tx: store.Tx,
+    handles: LawTables,
+    caller: runner.Caller,
+    take topic: (),
+) -> Result[runner.Access[()], Capacity] {
     event_client_board(tx, handles, caller, topic)
 }
 
@@ -237,8 +540,11 @@ fn event_client_unrelated(take _arg: ()) -> Result[u8, Capacity] {
     Ok(9u8)
 }
 
-fn client_snapshot_query(_tx: store.Tx, _handles: LawTables, take argument: u8) -> Result[
-    runner.Answer[u8], Capacity] {
+fn client_snapshot_query(
+    _tx: store.Tx,
+    _handles: LawTables,
+    take argument: u8,
+) -> Result[runner.Answer[u8], Capacity] {
     Ok(runner.Answer(value: argument, covers: runner.covers()))
 }
 
@@ -247,9 +553,16 @@ fn held_event_row(applied: Client, feed: Subscription[()], version: u64) -> bool
     list.len(image.rows) == 1u64 && image.rows[0u64].value == Some(text_bytes(b"\x01"))
 }
 
-fn visit_held_batch(applied: Client, notice: EventNotice, record: Sender[(u32, u8)],
-    first: EventEntry[(), (), u8], second: EventEntry[(), (), u8], a: Subscription[()],
-    b: Subscription[()], query: Subscription[u8]) {
+fn visit_held_batch(
+    applied: Client,
+    notice: EventNotice,
+    record: Sender[(u32, u8)],
+    first: EventEntry[(), (), u8],
+    second: EventEntry[(), (), u8],
+    a: Subscription[()],
+    b: Subscription[()],
+    query: Subscription[u8],
+) {
     if let Occurrence(sub, version, ordinal, raw) = notice {
         let payload = if sub == subscription_id(a) {
             result.unwrap(event_payload(first, raw))
@@ -260,10 +573,13 @@ fn visit_held_batch(applied: Client, notice: EventNotice, record: Sender[(u32, u
             fail("E6 visitor saw a partial image")
         }
         let snapshot = option.unwrap(result.unwrap(current(applied, query, version)))
-        if snapshot.version != 2u64 || snapshot.value != 2u8 || list.len(snapshot.rows) != 2u64 ||
-            snapshot.rows[0u64].slot != 0u16 || snapshot.rows[0u64].value != Some(
-            text_bytes(b"old")) || snapshot.rows[1u64].slot != 1u16 || snapshot.rows[1u64].value !=
-            Some(b"\x00\x00\x00\x00") {
+        if snapshot.version != 2u64
+            || snapshot.value != 2u8
+            || list.len(snapshot.rows) != 2u64
+            || snapshot.rows[0u64].slot != 0u16
+            || snapshot.rows[0u64].value != Some(text_bytes(b"old"))
+            || snapshot.rows[1u64].slot != 1u16
+            || snapshot.rows[1u64].value != Some(b"\x00\x00\x00\x00") {
             fail("query delta lost its value or a slot row")
         }
         result.unwrap(channel.try_send(record, (ordinal, payload)))
@@ -276,13 +592,22 @@ fn event_client_held_call(clock: Clock, random: Random, tasks: Tasks) -> Result[
     // both updated images and all three occurrences.
     let (dialer, inbox) = result.unwrap(std.wsock.dials(1u64))
     let (record, inspected): (Sender[(u32, u8)], Receiver[(u32, u8)]) = channel.new(4u64)
-    let peer = task.spawn(tasks, bytes 1048576u64,
+    let peer = task.spawn(
+        tasks,
+        bytes 1048576u64,
         EventClientPeer(inbox: take inbox, clock: clock, inspected: take inspected),
-        event_client_peer)
-    let first = result.unwrap(
-        event_entry(runner.feed(code.describe(event_client_board), std.codec.of_u8()), law_slots()))
-    let second = result.unwrap(
-        event_entry(runner.feed(code.describe(event_client_other), std.codec.of_u8()), law_slots()))
+        event_client_peer,
+    )
+    let first = result
+        .unwrap(event_entry(
+        runner.feed(code.describe(event_client_board), std.codec.of_u8()),
+        law_slots(),
+    ))
+    let second = result
+        .unwrap(event_entry(
+        runner.feed(code.describe(event_client_other), std.codec.of_u8()),
+        law_slots(),
+    ))
     let request = compute_entry(code.describe(event_client_unrelated))
     let query = query_entry(code.describe(client_snapshot_query), law_slots())
     let mut keys: List[Bytes] = list.new()
@@ -290,12 +615,22 @@ fn event_client_held_call(clock: Clock, random: Random, tasks: Tasks) -> Result[
     list.push(mut keys, event_entry_key(second))
     list.push(mut keys, entry_key(request))
     list.push(mut keys, view_entry_key(query))
-    let mut connected = result.unwrap(client_dial(tasks, worker_cost(SocketWorkers), dialer, clock,
-        random, keys, std.wsock.defaults(std.http_origin.native_origin()), Anonymous, None))
+    let mut connected = result
+        .unwrap(client_dial(
+        tasks,
+        worker_cost(SocketWorkers),
+        dialer,
+        clock,
+        random,
+        keys,
+        std.wsock.defaults(std.http_origin.native_origin()),
+        Anonymous,
+        None,
+    ))
     let a = result.unwrap(subscribe_event(mut connected, first, (), 2000u64))
     let b = result.unwrap(subscribe_event(mut connected, second, (), 2000u64))
-    if option.unwrap(result.unwrap(current(connected, a, 1u64))).value != () || option.unwrap(
-        result.unwrap(current(connected, b, 1u64))).value != () {
+    if option.unwrap(result.unwrap(current(connected, a, 1u64))).value != ()
+        || option.unwrap(result.unwrap(current(connected, b, 1u64))).value != () {
         fail("E6 lost the zero-byte complete value")
     }
     let snapshot = result.unwrap(subscribe(mut connected, query, 81u8, 2000u64))
@@ -315,8 +650,10 @@ fn event_client_held_call(clock: Clock, random: Random, tasks: Tasks) -> Result[
         fail("query repair retained delta rows")
     }
     let read = result.unwrap(fence(mut connected, query, 82u8, tasks, 2000u64))
-    if read.value != 5u8 || list.len(read.rows) != 2u64 || read.rows[0u64].key !=
-        b"\x00\x00\x00\x01A" || read.rows[1u64].value != Some(text_bytes(b"two")) {
+    if read.value != 5u8
+        || list.len(read.rows) != 2u64
+        || read.rows[0u64].key != b"\x00\x00\x00\x01A"
+        || read.rows[1u64].value != Some(text_bytes(b"two")) {
         fail("a one-shot query read lost its value or rows")
     }
     if option.unwrap(result.unwrap(current(connected, snapshot, 2u64))).value != 3u8 {
@@ -327,29 +664,37 @@ fn event_client_held_call(clock: Clock, random: Random, tasks: Tasks) -> Result[
         let Got(frame, length) = view delivered else {
             fail("expected the replacement batch from the wire reader")
         }
-        let bytes_out = result.unwrap(
-            encoded((std.codec.of() : std.codec.Codec[runner.Frame]), frame))
+        let bytes_out = result
+            .unwrap(encoded((std.codec.of() : std.codec.Codec[runner.Frame]), frame))
         if length != list.len(bytes_out) {
             fail("Got lost the encoded WebSocket payload length")
         }
     }
     let _ = result.unwrap(consume(mut connected, take delivered, ignore_event))
     let deleted = result.unwrap(changed(mut connected, snapshot, 2u64, 2000u64))
-    if deleted.value != 4u8 || list.len(deleted.rows) != 1u64 || deleted.rows[0u64].slot != 1u16 ||
-        deleted.rows[0u64].value != Some(b"\x00\x00\x00\x00") {
+    if deleted.value != 4u8
+        || list.len(deleted.rows) != 1u64
+        || deleted.rows[0u64].slot != 1u16
+        || deleted.rows[0u64].value != Some(b"\x00\x00\x00\x00") {
         fail("tombstone and Complete lost a present optional value")
     }
     let readded = result.unwrap(changed(mut connected, snapshot, 3u64, 2000u64))
-    if readded.value != 7u8 || list.len(readded.rows) != 1u64 || readded.rows[0u64].slot != 0u16 ||
-        readded.rows[0u64].value != Some(text_bytes(b"again")) {
+    if readded.value != 7u8
+        || list.len(readded.rows) != 1u64
+        || readded.rows[0u64].slot != 0u16
+        || readded.rows[0u64].value != Some(text_bytes(b"again")) {
         fail("Complete failed to replace from empty and re-add the deleted key")
     }
     let reject_event: EventVisitor = fn(_c: Client, _n: EventNotice) {
         fail("invalid unit delivered an event")
     }
     for _ in 0u64 .. 10u64 {
-        match wait_visiting(mut connected, tasks,
-            std.clock.deadline_after_ms(host.mono_ns(clock), 2000u64), reject_event) {
+        match wait_visiting(
+            mut connected,
+            tasks,
+            std.clock.deadline_after_ms(host.mono_ns(clock), 2000u64),
+            reject_event,
+        ) {
             Error(Decode(_)) => (),
             Error(Protocol(_)) => (),
             _ => fail("invalid publication accepted"),
@@ -359,8 +704,9 @@ fn event_client_held_call(clock: Clock, random: Random, tasks: Tasks) -> Result[
             fail("malformed publication changed the image")
         }
     }
-    if let Error(LocallyUnknown) = call_visiting(mut connected, request, (), 2000u32,
-        reject_event) {} else {
+    if let Error(
+        LocallyUnknown,
+    ) = call_visiting(mut connected, request, (), 2000u32, reject_event) {} else {
         fail("malformed reply settled the call")
     }
     let retained = option.unwrap(result.unwrap(current(connected, snapshot, 0u64)))
@@ -382,20 +728,34 @@ fn bookmark_peer(take seed: BookmarkPeer) waits {
     let pool = result.unwrap(std.wsock.pending(config))
     let store_id = store.StoreId(hi: 44u64, lo: 23u64)
     let caller = store.Caller(issuer: 2u8, subject: b"bookmark")
-    let credit = runner.CallCredit(calls: 0u64, byte_count: 0u64, share_calls: 0u32,
-        share_bytes: 0u64)
-    let expected_versions: Inline[Option[u64], 5] = [None, Some(11u64), Some(11u64), Some(11u64),
-        Some(12u64)]
+    let credit = runner.CallCredit(
+        calls: 0u64,
+        byte_count: 0u64,
+        share_calls: 0u32,
+        share_bytes: 0u64,
+    )
+    let expected_versions: Inline[
+        Option[u64],
+        5,
+    ] = [None, Some(11u64), Some(11u64), Some(11u64), Some(12u64)]
     for index in 0u64 .. 5u64 {
         let pending = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
         let dial = result.unwrap(conn.receive(seed.inbox))
-        let std.wsock.Upgraded(reader: take incoming, writer: take outgoing, pending: take opening,
-            ..) = result.unwrap(std.wsock.local_server(take dial, take pending, config, seed.clock))
+        let std.wsock.Upgraded(
+            reader: take incoming,
+            writer: take outgoing,
+            pending: take opening,
+            ..,
+        ) = result.unwrap(std.wsock.local_server(take dial, take pending, config, seed.clock))
         let mut input = take incoming
         let mut writer = take outgoing
         let mut out = result.unwrap(std.wsock.outbound(Server, config, None))
-        let Hello(_, _, presented) = result.unwrap(
-            wire_client.receive(mut input, mut writer, mut out, seed.clock, Never)) else {
+        let Hello(
+            _,
+            _,
+            presented,
+        ) = result
+            .unwrap(wire_client.receive(mut input, mut writer, mut out, seed.clock, Never)) else {
             fail("expected Hello")
         }
         let expected = match expected_versions[index] {
@@ -407,25 +767,57 @@ fn bookmark_peer(take seed: BookmarkPeer) waits {
         }
         std.wsock.hello_accepted(take opening)
         if index == 1u64 {
-            event_client_send(mut writer, mut out, seed.clock,
-                Reset(1u64, Holder, 0u64, list.new(), list.new()))
+            event_client_send(
+                mut writer,
+                mut out,
+                seed.clock,
+                Reset(1u64, Holder, 0u64, list.new(), list.new()),
+            )
             continue
         }
         if index == 2u64 {
-            event_client_send(mut writer, mut out, seed.clock,
-                RefusedOpen(Behind(store.Position(store: store_id, branch: 7u32, version: 9u64))))
+            event_client_send(
+                mut writer,
+                mut out,
+                seed.clock,
+                RefusedOpen(Behind(store.Position(store: store_id, branch: 7u32, version: 9u64))),
+            )
             continue
         }
-        event_client_send(mut writer, mut out, seed.clock, Welcome(clone(caller), index + 1u64,
-            credit, 65536u32, 65536u64, b"", "bookmark", 1048576u64, 1u64, 10000u64, store_id,
-            7u32))
+        event_client_send(
+            mut writer,
+            mut out,
+            seed.clock,
+            Welcome(
+                clone(caller),
+                index + 1u64,
+                credit,
+                65536u32,
+                65536u64,
+                b"",
+                "bookmark",
+                1048576u64,
+                1u64,
+                10000u64,
+                store_id,
+                7u32,
+            ),
+        )
         if index == 0u64 {
-            event_client_send(mut writer, mut out, seed.clock,
-                Batch(11u64, Reader, 8u64, list.new(), list.new(), list.new()))
+            event_client_send(
+                mut writer,
+                mut out,
+                seed.clock,
+                Batch(11u64, Reader, 8u64, list.new(), list.new(), list.new()),
+            )
         }
         if index == 3u64 {
-            event_client_send(mut writer, mut out, seed.clock,
-                Reset(12u64, Reader, 9u64, list.new(), list.new()))
+            event_client_send(
+                mut writer,
+                mut out,
+                seed.clock,
+                Reset(12u64, Reader, 9u64, list.new(), list.new()),
+            )
         }
     }
 }
@@ -443,10 +835,24 @@ fn law_same_bookmark(a: Option[store.Position], b: Option[store.Position]) -> bo
 @test
 fn reconnect_bookmark(clock: Clock, random: Random, tasks: Tasks) -> Result[(), String] waits {
     let (dialer, inbox) = result.unwrap(std.wsock.dials(1u64))
-    let peer = task.spawn(tasks, bytes 1048576u64, BookmarkPeer(inbox: take inbox, clock),
-        bookmark_peer)
-    let mut c = result.unwrap(client_dial(tasks, worker_cost(SocketWorkers), dialer, clock, random,
-        list.new(), std.wsock.defaults(std.http_origin.native_origin()), Anonymous, None))
+    let peer = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        BookmarkPeer(inbox: take inbox, clock),
+        bookmark_peer,
+    )
+    let mut c = result
+        .unwrap(client_dial(
+        tasks,
+        worker_cost(SocketWorkers),
+        dialer,
+        clock,
+        random,
+        list.new(),
+        std.wsock.defaults(std.http_origin.native_origin()),
+        Anonymous,
+        None,
+    ))
     let until = std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64)
     let _ = result.unwrap(wait_for(mut c, tasks, until))
     let store_id = store.StoreId(hi: 44u64, lo: 23u64)
@@ -472,8 +878,10 @@ fn reconnect_bookmark(clock: Clock, random: Random, tasks: Tasks) -> Result[(), 
     }
     result.unwrap(reopen(mut c, 5000u64))
     let _ = result.unwrap(wait_for(mut c, tasks, until))
-    if !law_same_bookmark(bookmark(c),
-        Some(store.Position(store: store_id, branch: 7u32, version: 12u64))) {
+    if !law_same_bookmark(
+        bookmark(c),
+        Some(store.Position(store: store_id, branch: 7u32, version: 12u64)),
+    ) {
         return Error("admitted Reset did not set a bookmark")
     }
     let _ = result.unwrap(wait_for(mut c, tasks, until))
@@ -501,82 +909,204 @@ fn changed_peer(take seed: ChangedPeer) waits {
     let pool = result.unwrap(std.wsock.pending(config))
     let pending = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
     let dial = result.unwrap(conn.receive(seed.inbox))
-    let std.wsock.Upgraded(reader: take input, writer: take writer, pending: take opening, ..) =
-        result.unwrap(std.wsock.local_server(take dial, take pending, config, seed.clock))
+    let std.wsock.Upgraded(
+        reader: take input,
+        writer: take writer,
+        pending: take opening,
+        ..,
+    ) = result.unwrap(std.wsock.local_server(take dial, take pending, config, seed.clock))
     let mut incoming = take input
     let mut outgoing = take writer
     let mut output = result.unwrap(std.wsock.outbound(Server, config, None))
-    let Hello(..) = result.unwrap(
-        wire_client.receive(mut incoming, mut outgoing, mut output, seed.clock, Never)) else {
+    let Hello(
+        ..,
+    ) = result
+        .unwrap(wire_client.receive(
+        mut incoming,
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Never,
+    )) else {
         fail("expected Hello")
     }
     std.wsock.hello_accepted(take opening)
     let caller = store.Caller(issuer: 2u8, subject: b"changed")
-    let credit = runner.CallCredit(calls: 0u64, byte_count: 0u64, share_calls: 0u32,
-        share_bytes: 0u64)
-    event_client_send(mut outgoing, mut output, seed.clock, Welcome(take caller, 1u64, credit,
-        65536u32, 65536u64, b"", "changed", 1048576u64, 1u64, 10000u64,
-        store.StoreId(hi: 0u64, lo: 0u64), 0u32))
+    let credit = runner.CallCredit(
+        calls: 0u64,
+        byte_count: 0u64,
+        share_calls: 0u32,
+        share_bytes: 0u64,
+    )
+    event_client_send(
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Welcome(
+            take caller,
+            1u64,
+            credit,
+            65536u32,
+            65536u64,
+            b"",
+            "changed",
+            1048576u64,
+            1u64,
+            10000u64,
+            store.StoreId(hi: 0u64, lo: 0u64),
+            0u32,
+        ),
+    )
     event_client_send(mut outgoing, mut output, seed.clock, Placed(Ready(0u32)))
     let mut ids: List[u32] = list.new()
     for _ in 0u64 .. 2u64 {
-        let Subscribe(id, 0u32, _, None, _, _) = result.unwrap(
-            wire_client.receive(mut incoming, mut outgoing, mut output, seed.clock, Never)) else {
+        let Subscribe(
+            id,
+            0u32,
+            _,
+            None,
+            _,
+            _,
+        ) = result
+            .unwrap(wire_client.receive(
+            mut incoming,
+            mut outgoing,
+            mut output,
+            seed.clock,
+            Never,
+        )) else {
             fail("expected a query Subscribe")
         }
         let mut groups: List[runner.Group] = list.new()
         list.push(mut groups, Complete(id, b"\x01", changed_rows(b"\x00\x00\x00\x01K", b"old")))
-        event_client_send(mut outgoing, mut output, seed.clock,
-            Batch(1u64, Holder, 0u64, take groups, list.new(), list.new()))
+        event_client_send(
+            mut outgoing,
+            mut output,
+            seed.clock,
+            Batch(1u64, Holder, 0u64, take groups, list.new(), list.new()),
+        )
         list.push(mut ids, id)
     }
     result.unwrap(channel.receive(seed.go))
     let mut only_b: List[runner.Group] = list.new()
-    list.push(mut only_b,
-        Delta(ids[1u64], None, changed_rows(b"\x00\x00\x00\x01K", b"b2"), list.new()))
-    event_client_send(mut outgoing, mut output, seed.clock,
-        Batch(2u64, Holder, 0u64, take only_b, list.new(), list.new()))
+    list.push(
+        mut only_b,
+        Delta(ids[1u64], None, changed_rows(b"\x00\x00\x00\x01K", b"b2"), list.new()),
+    )
+    event_client_send(
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Batch(2u64, Holder, 0u64, take only_b, list.new(), list.new()),
+    )
     let mut only_a: List[runner.Group] = list.new()
-    list.push(mut only_a,
-        Delta(ids[0u64], None, changed_rows(b"\x00\x00\x00\x01K", b"a3"), list.new()))
-    event_client_send(mut outgoing, mut output, seed.clock,
-        Batch(3u64, Holder, 0u64, take only_a, list.new(), list.new()))
-    let Subscribe(over, 0u32, _, None, _, _) = result.unwrap(
-        wire_client.receive(mut incoming, mut outgoing, mut output, seed.clock, Never)) else {
+    list.push(
+        mut only_a,
+        Delta(ids[0u64], None, changed_rows(b"\x00\x00\x00\x01K", b"a3"), list.new()),
+    )
+    event_client_send(
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Batch(3u64, Holder, 0u64, take only_a, list.new(), list.new()),
+    )
+    let Subscribe(
+        over,
+        0u32,
+        _,
+        None,
+        _,
+        _,
+    ) = result
+        .unwrap(wire_client.receive(
+        mut incoming,
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Never,
+    )) else {
         fail("expected the third Subscribe")
     }
-    event_client_send(mut outgoing, mut output, seed.clock,
-        Ended(over, Refused(Budget(runner.Room(requested: 1048600u64, available: 1048576u64)))))
-    let Subscribe(third, 0u32, _, None, _, _) = result.unwrap(
-        wire_client.receive(mut incoming, mut outgoing, mut output, seed.clock, Never)) else {
+    event_client_send(
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Ended(over, Refused(Budget(runner.Room(requested: 1048600u64, available: 1048576u64)))),
+    )
+    let Subscribe(
+        third,
+        0u32,
+        _,
+        None,
+        _,
+        _,
+    ) = result
+        .unwrap(wire_client.receive(
+        mut incoming,
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Never,
+    )) else {
         fail("expected the third live query")
     }
     let mut before: List[runner.Group] = list.new()
     list.push(mut before, Complete(third, b"\x03", changed_rows(b"\x00\x00\x00\x01O", b"three")))
-    event_client_send(mut outgoing, mut output, seed.clock,
-        Batch(3u64, Holder, 0u64, take before, list.new(), list.new()))
+    event_client_send(
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Batch(3u64, Holder, 0u64, take before, list.new(), list.new()),
+    )
     result.unwrap(channel.receive(seed.go))
-    event_client_send(mut outgoing, mut output, seed.clock,
-        Reset(5u64, Reader, 0u64, list.new(), list.new()))
+    event_client_send(
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Reset(5u64, Reader, 0u64, list.new(), list.new()),
+    )
     let mut repair: List[runner.Group] = list.new()
     let mut previous = third
     for argument in [1u8, 2u8, 4u8] {
-        let Subscribe(id, 0u32, raw, None, None, None) = result.unwrap(
-            wire_client.receive(mut incoming, mut outgoing, mut output, seed.clock, Never)) else {
+        let Subscribe(
+            id,
+            0u32,
+            raw,
+            None,
+            None,
+            None,
+        ) = result
+            .unwrap(wire_client.receive(
+            mut incoming,
+            mut outgoing,
+            mut output,
+            seed.clock,
+            Never,
+        )) else {
             fail("expected a fresh Subscribe")
         }
         if raw != [argument] || id <= previous {
             fail("Reset changed the subscription order, argument or instance")
         }
         previous = id
-        list.push(mut repair, Complete(id, [argument], changed_rows(b"\x00\x00\x00\x01N", [
-            argument])))
+        list.push(
+            mut repair,
+            Complete(id, [argument], changed_rows(b"\x00\x00\x00\x01N", [argument])),
+        )
     }
-    event_client_send(mut outgoing, mut output, seed.clock,
-        Batch(6u64, Reader, 0u64, take repair, list.new(), list.new()))
+    event_client_send(
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Batch(6u64, Reader, 0u64, take repair, list.new(), list.new()),
+    )
     result.unwrap(channel.receive(seed.go))
-    event_client_send(mut outgoing, mut output, seed.clock,
-        Ended(previous, Refused(Budget(runner.Room(requested: 33u64, available: 12u64)))))
+    event_client_send(
+        mut outgoing,
+        mut output,
+        seed.clock,
+        Ended(previous, Refused(Budget(runner.Room(requested: 33u64, available: 12u64)))),
+    )
 }
 
 // A wait on A sleeps through a Batch that changes only B and returns A's rows from the next one.
@@ -584,32 +1114,51 @@ fn changed_peer(take seed: ChangedPeer) waits {
 // by name with its size and the room, not a bare Closed. Mutant: the client drops Ended's outcome
 // (the subscribe answers Closed).
 @test
-fn changed_waits_for_its_own_subscription(clock: Clock, random: Random, tasks: Tasks) -> Result[(),
-    ()] waits {
+fn changed_waits_for_its_own_subscription(
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
     let (dialer, inbox) = result.unwrap(std.wsock.dials(1u64))
     let (go, gate): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let peer = task.spawn(tasks, bytes 1048576u64,
-        ChangedPeer(inbox: take inbox, clock: clock, go: take gate), changed_peer)
+    let peer = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        ChangedPeer(inbox: take inbox, clock: clock, go: take gate),
+        changed_peer,
+    )
     let query = query_entry(code.describe(client_snapshot_query), law_slots())
     let mut keys: List[Bytes] = list.new()
     list.push(mut keys, view_entry_key(query))
-    let mut connected = result.unwrap(client_dial(tasks, worker_cost(SocketWorkers), dialer, clock,
-        random, keys, std.wsock.defaults(std.http_origin.native_origin()), Anonymous, None))
+    let mut connected = result
+        .unwrap(client_dial(
+        tasks,
+        worker_cost(SocketWorkers),
+        dialer,
+        clock,
+        random,
+        keys,
+        std.wsock.defaults(std.http_origin.native_origin()),
+        Anonymous,
+        None,
+    ))
     let a = result.unwrap(subscribe(mut connected, query, 1u8, 2000u64))
     let b = result.unwrap(subscribe(mut connected, query, 2u8, 2000u64))
     result.unwrap(channel.send(go, ()))
     let seen = result.unwrap(changed(mut connected, a, 1u64, 2000u64))
-    if seen.version != 3u64 || list.len(seen.rows) != 1u64 || seen.rows[0u64].value != Some(
-        text_bytes(b"a3")) {
+    if seen.version != 3u64
+        || list.len(seen.rows) != 1u64
+        || seen.rows[0u64].value != Some(text_bytes(b"a3")) {
         fail("the wait on A returned on a Batch that changed only B")
     }
-    if option.unwrap(result.unwrap(current(connected, b, 3u64))).rows[0u64].value != Some(
-        text_bytes(b"b2")) {
+    if option.unwrap(result.unwrap(current(connected, b, 3u64))).rows[0u64].value
+        != Some(text_bytes(b"b2")) {
         fail("B lost its change")
     }
     match subscribe(mut connected, query, 3u8, 2000u64) {
-        Error(SubscriptionEnded(Refused(Budget(room)))) if room.requested == 1048600u64 &&
-            room.available == 1048576u64 => (),
+        Error(
+            SubscriptionEnded(Refused(Budget(room))),
+        ) if room.requested == 1048600u64 && room.available == 1048576u64 => (),
         _ => fail("a view over the session ledger did not end with its Budget refusal"),
     }
     let third = result.unwrap(subscribe(mut connected, query, 4u8, 2000u64))
@@ -627,8 +1176,13 @@ fn changed_waits_for_its_own_subscription(clock: Clock, random: Random, tasks: T
         result.unwrap(channel.try_send(observed, id))
     }
     result.unwrap(channel.send(go, ()))
-    let _ = result.unwrap(wait_visiting(mut connected, tasks,
-        std.clock.deadline_after_ms(host.mono_ns(clock), 2000u64), visit))
+    let _ = result
+        .unwrap(wait_visiting(
+        mut connected,
+        tasks,
+        std.clock.deadline_after_ms(host.mono_ns(clock), 2000u64),
+        visit,
+    ))
     for handle in handles {
         if let Ok(None) = current(connected, handle, 0u64) {} else {
             fail("Reset lost the query handle or retained its old image")
@@ -640,19 +1194,26 @@ fn changed_waits_for_its_own_subscription(clock: Clock, random: Random, tasks: T
     let _ = result.unwrap(changed(mut connected, a, 5u64, 2000u64))
     for (handle, value) in [(a, 1u8), (b, 2u8), (third, 4u8)] {
         let image = option.unwrap(result.unwrap(current(connected, handle, 6u64)))
-        if image.version != 6u64 || image.value != value || list.len(image.rows) != 1u64 ||
-            image.rows[0u64].key != b"\x00\x00\x00\x01N" || image.rows[0u64].value != Some(
-            text_bytes([value])) {
+        if image.version != 6u64
+            || image.value != value
+            || list.len(image.rows) != 1u64
+            || image.rows[0u64].key != b"\x00\x00\x00\x01N"
+            || image.rows[0u64].value != Some(text_bytes([value])) {
             fail("the original handle did not repair from empty")
         }
     }
     result.unwrap(channel.send(go, ()))
-    let _ = result.unwrap(
-        wait_for(mut connected, tasks, std.clock.deadline_after_ms(host.mono_ns(clock), 2000u64)))
+    let _ = result
+        .unwrap(wait_for(
+        mut connected,
+        tasks,
+        std.clock.deadline_after_ms(host.mono_ns(clock), 2000u64),
+    ))
     for _ in 0u64 .. 2u64 {
         match current(connected, handles[2u64], 0u64) {
-            Error(SubscriptionEnded(Refused(Budget(room)))) if room.requested == 33u64 &&
-                room.available == 12u64 => (),
+            Error(
+                SubscriptionEnded(Refused(Budget(room))),
+            ) if room.requested == 33u64 && room.available == 12u64 => (),
             _ => fail("Ended on the new wire instance lost its retained Budget")
         }
     }
@@ -694,19 +1255,35 @@ fn cut_peer(take job: CutPeer) waits {
     for connection_no in 0u64 .. connections {
         let pending = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
         let (take socket, remote) = result.unwrap(host.accept(mut server.listener, Never))
-        let std.wsock.Upgraded(reader: take input, writer: take writer, pending: take opening, ..) =
-            result.unwrap(std.wsock.server(take socket, take pending, remote.ip, config,
-            server.clock, host.mono_ns(server.clock)))
+        let std.wsock.Upgraded(
+            reader: take input,
+            writer: take writer,
+            pending: take opening,
+            ..,
+        ) = result
+            .unwrap(std.wsock.server(
+            take socket,
+            take pending,
+            remote.ip,
+            config,
+            server.clock,
+            host.mono_ns(server.clock),
+        ))
         let mut r = take input
         let mut w = take writer
         let mut out = result.unwrap(std.wsock.outbound(Server, config, None))
-        let Hello(..) = result.unwrap(
-            wire_client.receive(mut r, mut w, mut out, server.clock, Never)) else {
+        let Hello(
+            ..,
+        ) = result.unwrap(wire_client.receive(mut r, mut w, mut out, server.clock, Never)) else {
             fail("expected Hello on both connections")
         }
         std.wsock.hello_accepted(take opening)
-        let credit = runner.CallCredit(calls: 0u64, byte_count: 0u64, share_calls: 0u32,
-            share_bytes: 0u64)
+        let credit = runner.CallCredit(
+            calls: 0u64,
+            byte_count: 0u64,
+            share_calls: 0u32,
+            share_bytes: 0u64,
+        )
         let swapped = match server.point {
             ChangedCaller => connection_no == 1u64,
             _ => false
@@ -716,10 +1293,25 @@ fn cut_peer(take job: CutPeer) waits {
         } else {
             b"cut"
         }
-        event_client_send(mut w, mut out, server.clock, Welcome(
-            store.Caller(issuer: 2u8, subject: take subject), connection_no + 1u64, credit,
-            65536u32, 65536u64, b"", "cut", 1048576u64, 1u64, 10000u64,
-            store.StoreId(hi: 0u64, lo: 0u64), 0u32))
+        event_client_send(
+            mut w,
+            mut out,
+            server.clock,
+            Welcome(
+                store.Caller(issuer: 2u8, subject: take subject),
+                connection_no + 1u64,
+                credit,
+                65536u32,
+                65536u64,
+                b"",
+                "cut",
+                1048576u64,
+                1u64,
+                10000u64,
+                store.StoreId(hi: 0u64, lo: 0u64),
+                0u32,
+            ),
+        )
         event_client_send(mut w, mut out, server.clock, Placed(Ready(0u32)))
         if swapped {
             if let Ok(_) = wire_client.receive(mut r, mut w, mut out, server.clock, Never) {
@@ -739,8 +1331,10 @@ fn cut_peer(take job: CutPeer) waits {
             let mut probes = 0u64
             let frame_codec: std.codec.Codec[runner.Frame] = std.codec.of()
             while probes < 3u64 {
-                let ping_until = At(server.clock,
-                    std.clock.deadline_after_ms(host.mono_ns(server.clock), 5000u64))
+                let ping_until = At(
+                    server.clock,
+                    std.clock.deadline_after_ms(host.mono_ns(server.clock), 5000u64),
+                )
                 match result.unwrap(std.wsock.read(mut r, ping_until)) {
                     Ping(payload) => {
                         let mut pong: Bytes = list.new()
@@ -763,8 +1357,12 @@ fn cut_peer(take job: CutPeer) waits {
                 continue
             }
         }
-        let Window(epoch, demand, _, _) = result.unwrap(
-            event_client_receive(mut r, mut w, mut out, server.clock, Never)) else {
+        let Window(
+            epoch,
+            demand,
+            _,
+            _,
+        ) = result.unwrap(event_client_receive(mut r, mut w, mut out, server.clock, Never)) else {
             fail("expected demand before dispatch")
         }
         if connection_no == 0u64 {
@@ -772,15 +1370,22 @@ fn cut_peer(take job: CutPeer) waits {
                 continue
             }
         }
-        let grant = runner.CallCredit(calls: 1u64, byte_count: demand.byte_count, share_calls: 1u32,
-            share_bytes: demand.byte_count)
+        let grant = runner.CallCredit(
+            calls: 1u64,
+            byte_count: demand.byte_count,
+            share_calls: 1u32,
+            share_bytes: demand.byte_count,
+        )
         event_client_send(mut w, mut out, server.clock, Credit(epoch, grant))
-        let Window(..) = result.unwrap(
-            event_client_receive(mut r, mut w, mut out, server.clock, Never)) else {
+        let Window(
+            ..,
+        ) = result.unwrap(event_client_receive(mut r, mut w, mut out, server.clock, Never)) else {
             fail("expected demand withdrawal")
         }
-        let Call(items, locals) = result.unwrap(
-            event_client_receive(mut r, mut w, mut out, server.clock, Never)) else {
+        let Call(
+            items,
+            locals,
+        ) = result.unwrap(event_client_receive(mut r, mut w, mut out, server.clock, Never)) else {
             fail("expected Call")
         }
         let mut done: List[runner.Done] = list.new()
@@ -806,10 +1411,16 @@ fn cut_peer(take job: CutPeer) waits {
                     fail("settle changed the stream, position or argument")
                 }
             }
-            list.push(mut done,
-                runner.Done(stream: item.stream, p: item.p, outcome: Returned(b"\x09")))
-            event_client_send(mut w, mut out, server.clock,
-                Batch(1u64, Holder, 0u64, list.new(), take done, list.new()))
+            list.push(
+                mut done,
+                runner.Done(stream: item.stream, p: item.p, outcome: Returned(b"\x09")),
+            )
+            event_client_send(
+                mut w,
+                mut out,
+                server.clock,
+                Batch(1u64, Holder, 0u64, list.new(), take done, list.new()),
+            )
             if connection_no == 2u64 {
                 return
             }
@@ -826,8 +1437,10 @@ fn cut_peer(take job: CutPeer) waits {
                 }
             }
             previous = Some((item.stream, item.p))
-            list.push(mut done,
-                runner.Done(stream: item.stream, p: item.p, outcome: Returned(b"\x09")))
+            list.push(
+                mut done,
+                runner.Done(stream: item.stream, p: item.p, outcome: Returned(b"\x09")),
+            )
         } else {
             if list.len(locals) != 1u64 || locals[0u64].arg != b"\x07" {
                 fail("expected local item")
@@ -840,8 +1453,12 @@ fn cut_peer(take job: CutPeer) waits {
             }
             continue
         }
-        event_client_send(mut w, mut out, server.clock,
-            Batch(1u64, Holder, 0u64, list.new(), take done, take local))
+        event_client_send(
+            mut w,
+            mut out,
+            server.clock,
+            Batch(1u64, Holder, 0u64, list.new(), take done, take local),
+        )
         return
     }
 }
@@ -850,11 +1467,15 @@ fn cut_peer(take job: CutPeer) waits {
 /// oracle: both pre-dispatch cuts resume every kind. After dispatch only recovered and pure calls repeat with the original identity. The peer's capture of an unanswered recovered Call: the next call carries another stream at p = 0, and `settle` on a new socket carries byte-equal stream, p and argument.
 @test
 fn call_socket_cuts(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(), ()] waits {
-    let kinds: Inline[(runner.Kind, bool), 5] = [(Compute, false), (Granted, false), (Transact,
-        false), (Transact, true), (Query, false)]
+    let kinds: Inline[
+        (runner.Kind, bool),
+        5,
+    ] = [(Compute, false), (Granted, false), (Transact, false), (Transact, true), (Query, false)]
     for (kind, local) in kinds {
-        let cuts: Inline[CutPoint, 6] = [Quiet, BeforeDemand, BeforeCredit, AfterDispatch,
-            ChangedCaller, Unanswered]
+        let cuts: Inline[
+            CutPoint,
+            6,
+        ] = [Quiet, BeforeDemand, BeforeCredit, AfterDispatch, ChangedCaller, Unanswered]
         for point in cuts {
             if let ChangedCaller = point {
                 if local || kind == Granted {
@@ -866,22 +1487,49 @@ fn call_socket_cuts(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Res
                     continue
                 }
             }
-            let (take listener, address) = result.unwrap(
-                host.listen(net, std.net.localhost(0u16), 2u16))
+            let (
+                take listener,
+                address,
+            ) = result.unwrap(host.listen(net, std.net.localhost(0u16), 2u16))
             let (ready, heard): (Sender[()], Receiver[()]) = channel.new(1u64)
             let once = local || kind == Granted
-            let peer = task.spawn(tasks, bytes 1048576u64,
-                CutPeer(listener: take listener, ready: take ready, clock, point, once), cut_peer)
+            let peer = task.spawn(
+                tasks,
+                bytes 1048576u64,
+                CutPeer(listener: take listener, ready: take ready, clock, point, once),
+                cut_peer,
+            )
             let base = compute_entry(code.describe(event_client_unrelated))
             let key = entry_key(base)
             let mut keys: List[Bytes] = list.new()
             list.push(mut keys, clone(key))
-            let entry: Callee[u8, u8] = Callee(key: take key, kind, local, args: std.codec.of_u8(),
-                reply: std.codec.of_u8())
+            let entry: Callee[
+                u8,
+                u8,
+            ] = Callee(
+                key: take key,
+                kind,
+                local,
+                args: std.codec.of_u8(),
+                reply: std.codec.of_u8(),
+            )
             let mut socket = std.wsock.defaults(std.http_origin.native_origin())
             socket.idle_ms = 200u64
-            let mut c = result.unwrap(client_at(tasks, worker_cost(SocketWorkers), net, clock,
-                random, keys, socket, address, b"127.0.0.1", Anonymous, None, 5000u64))
+            let mut c = result
+                .unwrap(client_at(
+                tasks,
+                worker_cost(SocketWorkers),
+                net,
+                clock,
+                random,
+                keys,
+                socket,
+                address,
+                b"127.0.0.1",
+                Anonymous,
+                None,
+                5000u64,
+            ))
             if let Quiet = point {
                 result.unwrap(channel.receive(heard))
             }
@@ -889,15 +1537,30 @@ fn call_socket_cuts(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Res
                 let Error(Unsettled(take pending)) = call(mut c, entry, 7u8, 1000u32) else {
                     fail("an unanswered recovered call under a bound Caller was not Unsettled")
                 }
-                if let Ok(Replied(answer: Returned(9u8), ..)) = call(mut c, entry, 8u8,
-                    5000u32) {} else {
+                if let Ok(
+                    Replied(answer: Returned(9u8), ..),
+                ) = call(mut c, entry, 8u8, 5000u32) {} else {
                     fail("the call after an unsettled one failed")
                 }
                 close(take c)
-                let mut again = result.unwrap(client_at(tasks, worker_cost(SocketWorkers), net,
-                    clock, random, keys, socket, address, b"127.0.0.1", Anonymous, None, 5000u64))
-                if let Ok(Replied(answer: Returned(9u8), ..)) = settle(mut again, entry,
-                    take pending, 5000u32) {} else {
+                let mut again = result
+                    .unwrap(client_at(
+                    tasks,
+                    worker_cost(SocketWorkers),
+                    net,
+                    clock,
+                    random,
+                    keys,
+                    socket,
+                    address,
+                    b"127.0.0.1",
+                    Anonymous,
+                    None,
+                    5000u64,
+                ))
+                if let Ok(
+                    Replied(answer: Returned(9u8), ..),
+                ) = settle(mut again, entry, take pending, 5000u32) {} else {
                     fail("settle did not return the call's one outcome")
                 }
                 close(take again)
@@ -945,38 +1608,81 @@ fn start_peer(take job: StartPeer) waits {
     for connection_no in 0u64 .. 2u64 {
         let pending = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
         let (take socket, remote) = result.unwrap(host.accept(mut server.listener, Never))
-        let std.wsock.Upgraded(reader: take input, writer: take writer, pending: take opening, ..) =
-            result.unwrap(std.wsock.server(take socket, take pending, remote.ip, config,
-            server.clock, host.mono_ns(server.clock)))
+        let std.wsock.Upgraded(
+            reader: take input,
+            writer: take writer,
+            pending: take opening,
+            ..,
+        ) = result
+            .unwrap(std.wsock.server(
+            take socket,
+            take pending,
+            remote.ip,
+            config,
+            server.clock,
+            host.mono_ns(server.clock),
+        ))
         let mut r = take input
         let mut w = take writer
         let mut out = result.unwrap(std.wsock.outbound(Server, config, None))
-        let Hello(..) = result.unwrap(
-            wire_client.receive(mut r, mut w, mut out, server.clock, Never)) else {
+        let Hello(
+            ..,
+        ) = result.unwrap(wire_client.receive(mut r, mut w, mut out, server.clock, Never)) else {
             fail("expected Hello")
         }
         std.wsock.hello_accepted(take opening)
-        let none = runner.CallCredit(calls: 0u64, byte_count: 0u64, share_calls: 0u32,
-            share_bytes: 0u64)
-        event_client_send(mut w, mut out, server.clock, Welcome(
-            store.Caller(issuer: 2u8, subject: b"start"), connection_no + 1u64, none, 65536u32,
-            65536u64, b"", "start", 1048576u64, 1u64, 10000u64, store.StoreId(hi: 0u64, lo: 0u64),
-            0u32))
+        let none = runner.CallCredit(
+            calls: 0u64,
+            byte_count: 0u64,
+            share_calls: 0u32,
+            share_bytes: 0u64,
+        )
+        event_client_send(
+            mut w,
+            mut out,
+            server.clock,
+            Welcome(
+                store.Caller(issuer: 2u8, subject: b"start"),
+                connection_no + 1u64,
+                none,
+                65536u32,
+                65536u64,
+                b"",
+                "start",
+                1048576u64,
+                1u64,
+                10000u64,
+                store.StoreId(hi: 0u64, lo: 0u64),
+                0u32,
+            ),
+        )
         event_client_send(mut w, mut out, server.clock, Placed(Ready(0u32)))
         let mut seen = 0u64
         let mut on: Option[store.StreamId] = None
         let mut open = true
         while open {
-            let Ok(take frame) = wire_client.receive(mut r, mut w, mut out, server.clock,
-                Never) else {
+            let Ok(
+                take frame,
+            ) = wire_client.receive(mut r, mut w, mut out, server.clock, Never) else {
                 return
             }
             match take frame {
                 Window(epoch, want, spent_calls, spent_bytes) => {
                     if want.calls != 0u32 {
-                        event_client_send(mut w, mut out, server.clock, Credit(epoch,
-                            runner.CallCredit(calls: spent_calls + 1u64, byte_count: spent_bytes +
-                            want.byte_count, share_calls: 1u32, share_bytes: want.byte_count)))
+                        event_client_send(
+                            mut w,
+                            mut out,
+                            server.clock,
+                            Credit(
+                                epoch,
+                                runner.CallCredit(
+                                    calls: spent_calls + 1u64,
+                                    byte_count: spent_bytes + want.byte_count,
+                                    share_calls: 1u32,
+                                    share_bytes: want.byte_count,
+                                ),
+                            ),
+                        )
                     }
                 },
                 Call(items, _) => {
@@ -1007,10 +1713,20 @@ fn start_peer(take job: StartPeer) waits {
                         open = false
                     } else {
                         let mut done: List[runner.Done] = list.new()
-                        list.push(mut done, runner.Done(stream: item.stream, p: item.p,
-                            outcome: Returned(clone(item.arg))))
-                        event_client_send(mut w, mut out, server.clock,
-                            Batch(1u64, Holder, 0u64, list.new(), take done, list.new()))
+                        list.push(
+                            mut done,
+                            runner.Done(
+                                stream: item.stream,
+                                p: item.p,
+                                outcome: Returned(clone(item.arg)),
+                            ),
+                        )
+                        event_client_send(
+                            mut w,
+                            mut out,
+                            server.clock,
+                            Batch(1u64, Holder, 0u64, list.new(), take done, list.new()),
+                        )
                         seen += 1u64
                     }
                 },
@@ -1024,22 +1740,51 @@ fn start_entry() -> (Callee[u8, u8], List[Bytes]) {
     let key = entry_key(compute_entry(code.describe(event_client_unrelated)))
     let mut keys: List[Bytes] = list.new()
     list.push(mut keys, clone(key))
-    (Callee(key: take key, kind: Transact, local: false, args: std.codec.of_u8(),
-        reply: std.codec.of_u8()), take keys)
+    (
+        Callee(
+            key: take key,
+            kind: Transact,
+            local: false,
+            args: std.codec.of_u8(),
+            reply: std.codec.of_u8(),
+        ),
+        take keys,
+    )
 }
 
 /// bug: a started call's result is dropped, delivered twice, tagged as another call's, or handed out ahead of an earlier call's.
 /// oracle: the peer answers each Call with its own argument byte and fails a position out of start order. Eight calls started with tag 100 + i and argument i, then a waiting call with argument 8: the waiting call returns 8, the caller's channel holds the note, and `finished` yields tags 100..108 in order, each Returned(i), then None.
 @test
-fn started_calls_finish_in_start_order(clock: Clock, random: Random, tasks: Tasks, net: Net) ->
-    Result[(), ()] waits {
+fn started_calls_finish_in_start_order(
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+) -> Result[(), ()] waits {
     let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0u16), 2u16))
-    let peer = task.spawn(tasks, bytes 1048576u64,
-        StartPeer(listener: take listener, clock, answers: 1000u64), start_peer)
+    let peer = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        StartPeer(listener: take listener, clock, answers: 1000u64),
+        start_peer,
+    )
     let (entry, keys) = start_entry()
     let socket = std.wsock.defaults(std.http_origin.native_origin())
-    let mut c = result.unwrap(client_at(tasks, worker_cost(SocketWorkers), net, clock, random, keys,
-        socket, address, b"127.0.0.1", Anonymous, None, 5000u64))
+    let mut c = result
+        .unwrap(client_at(
+        tasks,
+        worker_cost(SocketWorkers),
+        net,
+        clock,
+        random,
+        keys,
+        socket,
+        address,
+        b"127.0.0.1",
+        Anonymous,
+        None,
+        5000u64,
+    ))
     let (nudge, woken): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     if !notify(mut c, nudge, 7u64) {
         fail("the client refused its first note registration")
@@ -1080,15 +1825,36 @@ fn started_calls_finish_in_start_order(clock: Clock, random: Random, tasks: Task
 /// bug: a connection lost with calls started drops one silently, or reports a sent call as a plain failure and leaves its position asked for nothing.
 /// oracle: the peer answers two calls and closes on the third Call. Five started: tags 0 and 1 Returned, tag 2 Unsettled, tags 3 and 4 Closed as never sent, then None, and a start on the lost connection is Closed. After `reopen`, `settle` on the handle reaches the peer with the stream, position and argument bytes it captured from the third Call.
 @test
-fn started_calls_end_at_connection_loss(clock: Clock, random: Random, tasks: Tasks, net: Net) ->
-    Result[(), ()] waits {
+fn started_calls_end_at_connection_loss(
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+) -> Result[(), ()] waits {
     let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0u16), 2u16))
-    let peer = task.spawn(tasks, bytes 1048576u64,
-        StartPeer(listener: take listener, clock, answers: 2u64), start_peer)
+    let peer = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        StartPeer(listener: take listener, clock, answers: 2u64),
+        start_peer,
+    )
     let (entry, keys) = start_entry()
     let socket = std.wsock.defaults(std.http_origin.native_origin())
-    let mut c = result.unwrap(client_at(tasks, worker_cost(SocketWorkers), net, clock, random, keys,
-        socket, address, b"127.0.0.1", Anonymous, None, 5000u64))
+    let mut c = result
+        .unwrap(client_at(
+        tasks,
+        worker_cost(SocketWorkers),
+        net,
+        clock,
+        random,
+        keys,
+        socket,
+        address,
+        b"127.0.0.1",
+        Anonymous,
+        None,
+        5000u64,
+    ))
     let (nudge, woken): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     let _ = notify(mut c, nudge, 7u64)
     for i in 0u64 .. 5u64 {
@@ -1142,15 +1908,36 @@ fn started_calls_end_at_connection_loss(clock: Clock, random: Random, tasks: Tas
 /// bug: started calls pile up without limit behind a caller that is not draining, or a result is lost when the caller's channel is full and the note cannot be queued.
 /// oracle: the caller's one-slot channel already holds the caller's own message, so no note fits. STARTED_MAX starts are accepted and the next is refused Backlog(STARTED_MAX). The caller then takes its own message and each later note, draining `finished` after each: exactly STARTED_MAX results in start order, each Returned its own argument. One more start is accepted and its result is the next one out, so the refused start queued nothing.
 @test
-fn started_calls_are_bounded(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(),
-    ()] waits {
+fn started_calls_are_bounded(
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+) -> Result[(), ()] waits {
     let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0u16), 2u16))
-    let peer = task.spawn(tasks, bytes 1048576u64,
-        StartPeer(listener: take listener, clock, answers: 1000u64), start_peer)
+    let peer = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        StartPeer(listener: take listener, clock, answers: 1000u64),
+        start_peer,
+    )
     let (entry, keys) = start_entry()
     let socket = std.wsock.defaults(std.http_origin.native_origin())
-    let mut c = result.unwrap(client_at(tasks, worker_cost(SocketWorkers), net, clock, random, keys,
-        socket, address, b"127.0.0.1", Anonymous, None, 5000u64))
+    let mut c = result
+        .unwrap(client_at(
+        tasks,
+        worker_cost(SocketWorkers),
+        net,
+        clock,
+        random,
+        keys,
+        socket,
+        address,
+        b"127.0.0.1",
+        Anonymous,
+        None,
+        5000u64,
+    ))
     let (nudge, woken): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     result.unwrap(channel.send(nudge, 99u64))
     let _ = notify(mut c, nudge, 7u64)
@@ -1203,12 +1990,21 @@ fn tls_peer(take job: TlsPeer) waits {
     let v = provide.random(6455u64)
     let mut ca_public: Bytes = list.with_capacity(65u64)
     let ca_key = result.unwrap(secret.sign_key(P256, v, "sign(p256)", mut ca_public))
-    let issuer = std.x509_build.Issuer(key: take ca_key, public: take ca_public,
-        common_name: string.from("wss law CA"))
+    let issuer = std.x509_build.Issuer(
+        key: take ca_key,
+        public: take ca_public,
+        common_name: string.from("wss law CA"),
+    )
     let mut ca: Bytes = list.new()
-    result.unwrap(std.x509_build.ca_p256(mut ca, issuer, v, 1u64,
+    result
+        .unwrap(std.x509_build.ca_p256(
+        mut ca,
+        issuer,
+        v,
+        1u64,
         option.unwrap(std.time.from_unix_ms(0u64)),
-        option.unwrap(std.time.from_unix_ms(4102444800000u64))))
+        option.unwrap(std.time.from_unix_ms(4102444800000u64)),
+    ))
     let mut roots: Bytes = list.new()
     result.unwrap(std.pem.write(mut roots, Certificate, ca, 65536u64))
     let mut public: Bytes = list.with_capacity(65u64)
@@ -1216,9 +2012,18 @@ fn tls_peer(take job: TlsPeer) waits {
     let mut sans: List[std.x509_build.San] = list.new()
     list.push(mut sans, Dns(string.from("wire.test")))
     let mut leaf: Bytes = list.new()
-    result.unwrap(std.x509_build.leaf_p256(mut leaf, issuer, v, public, 2u64,
-        string.from("wire.test"), sans, option.unwrap(std.time.from_unix_ms(0u64)),
-        option.unwrap(std.time.from_unix_ms(4102444800000u64))))
+    result
+        .unwrap(std.x509_build.leaf_p256(
+        mut leaf,
+        issuer,
+        v,
+        public,
+        2u64,
+        string.from("wire.test"),
+        sans,
+        option.unwrap(std.time.from_unix_ms(0u64)),
+        option.unwrap(std.time.from_unix_ms(4102444800000u64)),
+    ))
     let mut chain: List[Bytes] = list.new()
     list.push(mut chain, take leaf)
     result.unwrap(channel.send(server.roots, take roots))
@@ -1231,8 +2036,9 @@ fn tls_peer(take job: TlsPeer) waits {
         let Ok(take hello) = tls.hello(take socket, until) else {
             continue
         }
-        let Ok((take tls_reader, take tls_writer, _)) = tls.accept(take hello, chain, key, none,
-            until) else {
+        let Ok(
+            (take tls_reader, take tls_writer, _),
+        ) = tls.accept(take hello, chain, key, none, until) else {
             continue
         }
         let mut reader = take tls_reader
@@ -1271,32 +2077,73 @@ fn tls_peer(take job: TlsPeer) waits {
         let _ = channel.send(server.seen, take offered)
         result.unwrap(std.wsock_site.send_response(mut writer, head, b"", until))
         let slot = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
-        let std.wsock.Upgraded(reader: take sr, writer: take sw, pending: take opening, ..) =
-            std.wsock.local_upgrade(Stream(take reader), Stream(take writer), take slot, config,
-            server.clock, None)
+        let std.wsock.Upgraded(
+            reader: take sr,
+            writer: take sw,
+            pending: take opening,
+            ..,
+        ) = std.wsock.local_upgrade(
+            Stream(take reader),
+            Stream(take writer),
+            take slot,
+            config,
+            server.clock,
+            None,
+        )
         let mut r = take sr
         let mut w = take sw
         let mut out = result.unwrap(std.wsock.outbound(Server, config, None))
-        let Hello(..) = result.unwrap(
-            wire_client.receive(mut r, mut w, mut out, server.clock, Never)) else {
+        let Hello(
+            ..,
+        ) = result.unwrap(wire_client.receive(mut r, mut w, mut out, server.clock, Never)) else {
             fail("expected Hello over TLS")
         }
         std.wsock.hello_accepted(take opening)
-        let grant = runner.CallCredit(calls: 1u64, byte_count: 4096u64, share_calls: 1u32,
-            share_bytes: 4096u64)
-        event_client_send(mut w, mut out, server.clock, Welcome(
-            store.Caller(issuer: 2u8, subject: b"tls"), 1u64, grant, 65536u32, 65536u64, b"", "tls",
-            1048576u64, 1u64, 10000u64, store.StoreId(hi: 0u64, lo: 0u64), 0u32))
+        let grant = runner.CallCredit(
+            calls: 1u64,
+            byte_count: 4096u64,
+            share_calls: 1u32,
+            share_bytes: 4096u64,
+        )
+        event_client_send(
+            mut w,
+            mut out,
+            server.clock,
+            Welcome(
+                store.Caller(issuer: 2u8, subject: b"tls"),
+                1u64,
+                grant,
+                65536u32,
+                65536u64,
+                b"",
+                "tls",
+                1048576u64,
+                1u64,
+                10000u64,
+                store.StoreId(hi: 0u64, lo: 0u64),
+                0u32,
+            ),
+        )
         event_client_send(mut w, mut out, server.clock, Placed(Ready(0u32)))
         loop {
             match result.unwrap(wire_client.receive(mut r, mut w, mut out, server.clock, Never)) {
                 Call(items, _) => {
                     let item = view items[0u64]
                     let mut done: List[runner.Done] = list.new()
-                    list.push(mut done, runner.Done(stream: item.stream, p: item.p,
-                        outcome: Returned(clone(item.arg))))
-                    event_client_send(mut w, mut out, server.clock,
-                        Batch(1u64, Holder, 0u64, list.new(), take done, list.new()))
+                    list.push(
+                        mut done,
+                        runner.Done(
+                            stream: item.stream,
+                            p: item.p,
+                            outcome: Returned(clone(item.arg)),
+                        ),
+                    )
+                    event_client_send(
+                        mut w,
+                        mut out,
+                        server.clock,
+                        Batch(1u64, Holder, 0u64, list.new(), take done, list.new()),
+                    )
                     return
                 },
                 _ => (),
@@ -1312,30 +2159,69 @@ fn tls_until(c: Clock, ms: u64) -> Until {
 /// bug: a client cannot reach a Place behind TLS (`wss://`), or accepts a certificate that does not name the server it asked for.
 /// oracle: TLS-9 and RFC 6455 §4.1: a Tls route is `tls.connect` then the hirsel.11 upgrade on its halves. Against a TLS server whose leaf names only wire.test, the route under other.test is refused `Tls(Certificate(NameMismatch))` (the test's Tls rule admits both names, so the refusal is the certificate's); under wire.test the client completes Hello and one call, which returns its own argument 5.
 @test
-fn client_calls_over_tls_route(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(),
-    ()] waits {
+fn client_calls_over_tls_route(
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+) -> Result[(), ()] waits {
     let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0u16), 2u16))
     let (roots_out, roots_in): (Sender[Bytes], Receiver[Bytes]) = channel.new(1u64)
     let (seen_out, _seen): (Sender[Option[Bytes]], Receiver[Option[Bytes]]) = channel.new(1u64)
-    let peer = task.spawn(tasks, bytes 2097152u64,
-        TlsPeer(listener: take listener, clock, roots: roots_out, seen: seen_out), tls_peer)
+    let peer = task.spawn(
+        tasks,
+        bytes 2097152u64,
+        TlsPeer(listener: take listener, clock, roots: roots_out, seen: seen_out),
+        tls_peer,
+    )
     let roots = result.unwrap(channel.receive(roots_in))
     let (entry, keys) = start_entry()
     let socket = std.wsock.defaults(std.http_origin.native_origin())
     let wrong_roots: Bytes = clone(roots)
-    let wrong: wire_client.Route = Tls(wire_client.TlsRoute(net, address,
-        server_name: string.from("other.test"), trust: Roots(take wrong_roots),
-        authority: b"other.test", target: string.from("/hirsel")))
-    match client_route(tasks, worker_cost(SocketWorkers), take wrong, clock, random, keys, socket,
-        Anonymous, None, 5000u64) {
+    let wrong: wire_client.Route = Tls(wire_client.TlsRoute(
+        net,
+        address,
+        server_name: string.from("other.test"),
+        trust: Roots(take wrong_roots),
+        authority: b"other.test",
+        target: string.from("/hirsel"),
+    ))
+    match client_route(
+        tasks,
+        worker_cost(SocketWorkers),
+        take wrong,
+        clock,
+        random,
+        keys,
+        socket,
+        Anonymous,
+        None,
+        5000u64,
+    ) {
         Error(Tls(Certificate(NameMismatch))) => (),
         _ => fail("a certificate for another name was not refused as a name mismatch"),
     }
-    let right: wire_client.Route = Tls(wire_client.TlsRoute(net, address,
-        server_name: string.from("wire.test"), trust: Roots(take roots), authority: b"wire.test",
-        target: string.from("/hirsel")))
-    let mut c = result.unwrap(client_route(tasks, worker_cost(SocketWorkers), take right, clock,
-        random, keys, socket, Anonymous, None, 5000u64))
+    let right: wire_client.Route = Tls(wire_client.TlsRoute(
+        net,
+        address,
+        server_name: string.from("wire.test"),
+        trust: Roots(take roots),
+        authority: b"wire.test",
+        target: string.from("/hirsel"),
+    ))
+    let mut c = result
+        .unwrap(client_route(
+        tasks,
+        worker_cost(SocketWorkers),
+        take right,
+        clock,
+        random,
+        keys,
+        socket,
+        Anonymous,
+        None,
+        5000u64,
+    ))
     match call(mut c, entry, 5u8, 5000u32) {
         Ok(Replied(answer: Returned(5u8), ..)) => (),
         _ => fail("the call over the Tls route did not return its own argument"),
@@ -1352,20 +2238,39 @@ fn sealed_issue(seed: Secret) -> Option[credential.Issued] {
 /// bug: a Sealed credential leaves on a route that is not TLS, where a plain socket or another Place's binding would hold its bytes, or the Tls route drops it and binds the client as anonymous.
 /// oracle: RUNNER-SPEC "Upgrade credential": a Sealed token rides only `Route.Tls`, as the upgrade's `Authorization: Bearer`. The law seals `sealed-30072-token` to wire.test. On Tcp the client returns SealedOffTls and the listener it was aimed at accepts nothing for 300 ms; on InProcess it returns SealedOffTls and the dial inbox holds no Dial. Over Tls to wire.test the peer reads `Bearer sealed-30072-token` from the decrypted upgrade and the call returns its own argument 5.
 @test
-fn sealed_token_rides_tls_only(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(),
-    ()] waits {
+fn sealed_token_rides_tls_only(
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+) -> Result[(), ()] waits {
     let sealed = match secret.seal(clone(b"sealed-30072-token"), "tls_send(wire.test)") {
         Ok(take made) => take made,
         Error(_) => fail("the law's token did not seal"),
     }
-    let (handle, take owner) = result.unwrap(
-        credential.source(tasks, worker_cost(CredentialSource), take sealed, sealed_issue))
+    let (
+        handle,
+        take owner,
+    ) = result
+        .unwrap(credential.source(tasks, worker_cost(CredentialSource), take sealed, sealed_issue))
     let (entry, keys) = start_entry()
     let socket = std.wsock.defaults(std.http_origin.native_origin())
     let (take plain, plain_address) = result.unwrap(host.listen(net, std.net.localhost(0u16), 2u16))
     let mut plain_listener = take plain
-    match client_at(tasks, worker_cost(SocketWorkers), net, clock, random, keys, socket,
-        plain_address, b"127.0.0.1", credential.shared(handle), None, 5000u64) {
+    match client_at(
+        tasks,
+        worker_cost(SocketWorkers),
+        net,
+        clock,
+        random,
+        keys,
+        socket,
+        plain_address,
+        b"127.0.0.1",
+        credential.shared(handle),
+        None,
+        5000u64,
+    ) {
         Error(SealedOffTls) => (),
         _ => fail("a Sealed token on a Tcp route was not refused as SealedOffTls"),
     }
@@ -1374,8 +2279,18 @@ fn sealed_token_rides_tls_only(clock: Clock, random: Random, tasks: Tasks, net: 
     }
     let (dialer, dials) = result.unwrap(std.wsock.dials(1u64))
     let local: wire_client.Route = InProcess(std.wsock.copy_dialer(dialer))
-    match client_route(tasks, worker_cost(SocketWorkers), take local, clock, random, keys, socket,
-        credential.shared(handle), None, 5000u64) {
+    match client_route(
+        tasks,
+        worker_cost(SocketWorkers),
+        take local,
+        clock,
+        random,
+        keys,
+        socket,
+        credential.shared(handle),
+        None,
+        5000u64,
+    ) {
         Error(SealedOffTls) => (),
         _ => fail("a Sealed token on an InProcess route was not refused as SealedOffTls"),
     }
@@ -1385,14 +2300,34 @@ fn sealed_token_rides_tls_only(clock: Clock, random: Random, tasks: Tasks, net: 
     let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0u16), 2u16))
     let (roots_out, roots_in): (Sender[Bytes], Receiver[Bytes]) = channel.new(1u64)
     let (seen_out, seen): (Sender[Option[Bytes]], Receiver[Option[Bytes]]) = channel.new(1u64)
-    let peer = task.spawn(tasks, bytes 2097152u64,
-        TlsPeer(listener: take listener, clock, roots: roots_out, seen: seen_out), tls_peer)
+    let peer = task.spawn(
+        tasks,
+        bytes 2097152u64,
+        TlsPeer(listener: take listener, clock, roots: roots_out, seen: seen_out),
+        tls_peer,
+    )
     let roots = result.unwrap(channel.receive(roots_in))
-    let over_tls: wire_client.Route = Tls(wire_client.TlsRoute(net, address,
-        server_name: string.from("wire.test"), trust: Roots(take roots), authority: b"wire.test",
-        target: string.from("/hirsel")))
-    let mut c = result.unwrap(client_route(tasks, worker_cost(SocketWorkers), take over_tls, clock,
-        random, keys, socket, credential.shared(handle), None, 5000u64))
+    let over_tls: wire_client.Route = Tls(wire_client.TlsRoute(
+        net,
+        address,
+        server_name: string.from("wire.test"),
+        trust: Roots(take roots),
+        authority: b"wire.test",
+        target: string.from("/hirsel"),
+    ))
+    let mut c = result
+        .unwrap(client_route(
+        tasks,
+        worker_cost(SocketWorkers),
+        take over_tls,
+        clock,
+        random,
+        keys,
+        socket,
+        credential.shared(handle),
+        None,
+        5000u64,
+    ))
     if result.unwrap(channel.receive(seen)) != Some(b"Bearer sealed-30072-token") {
         fail("the Tls route's upgrade did not carry the Sealed token as Authorization: Bearer")
     }
@@ -1430,14 +2365,26 @@ fn refusing_peer(take job: RefusingPeer) waits {
         }
         accepted += 1u64
         let pending = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
-        let std.wsock.Upgraded(reader: take input, writer: take writer, pending: take opening, ..) =
-            result.unwrap(std.wsock.server(take socket, take pending, remote.ip, config,
-            server.clock, host.mono_ns(server.clock)))
+        let std.wsock.Upgraded(
+            reader: take input,
+            writer: take writer,
+            pending: take opening,
+            ..,
+        ) = result
+            .unwrap(std.wsock.server(
+            take socket,
+            take pending,
+            remote.ip,
+            config,
+            server.clock,
+            host.mono_ns(server.clock),
+        ))
         let mut r = take input
         let mut w = take writer
         let mut out = result.unwrap(std.wsock.outbound(Server, config, None))
-        let Hello(..) = result.unwrap(
-            wire_client.receive(mut r, mut w, mut out, server.clock, Never)) else {
+        let Hello(
+            ..,
+        ) = result.unwrap(wire_client.receive(mut r, mut w, mut out, server.clock, Never)) else {
             fail("expected Hello before the refusal")
         }
         std.wsock.hello_accepted(take opening)
@@ -1454,19 +2401,41 @@ fn same_serial(asks: Sender[()]) -> Option[credential.Issued] waits {
 /// bug: a source that answers a refusal with the token just refused is taken as a refresh, so the client presents a revoked token again, and again on every refusal.
 /// oracle: RUNNER-SPEC "Upgrade credential": an equal serial is the same token, and a refused serial returned again ends the source. The peer refuses every Hello with Close 1008 and counts its accepted connections until 300 ms pass with no new one; the source always issues serial 7. The client returns Unbound(Some(1008)), the source ran exactly twice (the first token and the one refresh), and the peer accepted exactly one connection.
 @test
-fn refused_serial_again_ends_source(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[
-    (), ()] waits {
+fn refused_serial_again_ends_source(
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+) -> Result[(), ()] waits {
     let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0u16), 2u16))
     let (accepted_out, accepted): (Sender[u64], Receiver[u64]) = channel.new(1u64)
-    let peer = task.spawn(tasks, bytes 1048576u64,
-        RefusingPeer(listener: take listener, clock, accepted: accepted_out), refusing_peer)
+    let peer = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        RefusingPeer(listener: take listener, clock, accepted: accepted_out),
+        refusing_peer,
+    )
     let (asks, asked): (Sender[()], Receiver[()]) = channel.new(4u64)
-    let (handle, take owner) = result.unwrap(
-        credential.source(tasks, worker_cost(CredentialSource), take asks, same_serial))
+    let (
+        handle,
+        take owner,
+    ) = result
+        .unwrap(credential.source(tasks, worker_cost(CredentialSource), take asks, same_serial))
     let (_, keys) = start_entry()
-    match client_at(tasks, worker_cost(SocketWorkers), net, clock, random, keys,
-        std.wsock.defaults(std.http_origin.native_origin()), address, b"127.0.0.1",
-        credential.shared(handle), None, 5000u64) {
+    match client_at(
+        tasks,
+        worker_cost(SocketWorkers),
+        net,
+        clock,
+        random,
+        keys,
+        std.wsock.defaults(std.http_origin.native_origin()),
+        address,
+        b"127.0.0.1",
+        credential.shared(handle),
+        None,
+        5000u64,
+    ) {
         Error(Unbound(Some(1008u16))) => (),
         _ => fail("a refused serial returned again did not end the client as Unbound(1008)"),
     }
@@ -1520,26 +2489,46 @@ fn prefixed_row(slot: u16, suffix: Bytes, take value: Option[Bytes]) -> runner.R
 fn remote_client_slots_and_pending_book() -> Result[(), String] {
     // 1. Remote entry keys match server-constructed Callee/ViewEntry/EventEntry byte-for-byte.
     let srv_compute = compute_entry(code.describe(event_client_unrelated))
-    let rem_compute: Callee[(), u8] = remote_callee(
+    let rem_compute: Callee[
+        (),
+        u8,
+    ] = remote_callee(
         code.identity(code.describe(event_client_unrelated)),
         result.unwrap(std.codec.schema_fingerprint((std.codec.of() : std.codec.Codec[()]))),
         result.unwrap(std.codec.schema_fingerprint((std.codec.of() : std.codec.Codec[u8]))),
-        Compute, None)
+        Compute,
+        None,
+    )
     if entry_key(rem_compute) != entry_key(srv_compute) {
         return Error("remote_callee key diverged from compute_entry")
     }
     let srv_query = query_entry(code.describe(client_snapshot_query), law_slots())
-    let query_schema = result.unwrap(runner.query_result_schema((std.codec.of() : std.codec.Codec[
-        u8]), law_slots()))
+    let query_schema = result
+        .unwrap(runner.query_result_schema((std.codec.of() : std.codec.Codec[u8]), law_slots()))
     let mut checks: List[runner.RowCheck] = list.new()
-    list.push(mut checks, keyed_row_check((std.codec.key_of() : std.codec.Key[u8]),
-        (std.codec.of() : std.codec.Codec[Bytes])))
-    list.push(mut checks, keyed_row_check((std.codec.key_of() : std.codec.Key[u8]),
-        (std.codec.of() : std.codec.Codec[Option[u8]])))
-    let rem_query: ViewEntry[u8, u8] = remote_view_entry(
+    list.push(
+        mut checks,
+        keyed_row_check(
+            (std.codec.key_of() : std.codec.Key[u8]),
+            (std.codec.of() : std.codec.Codec[Bytes]),
+        ),
+    )
+    list.push(
+        mut checks,
+        keyed_row_check(
+            (std.codec.key_of() : std.codec.Key[u8]),
+            (std.codec.of() : std.codec.Codec[Option[u8]]),
+        ),
+    )
+    let rem_query: ViewEntry[
+        u8,
+        u8,
+    ] = remote_view_entry(
         code.identity(code.describe(client_snapshot_query)),
         result.unwrap(std.codec.schema_fingerprint((std.codec.of() : std.codec.Codec[u8]))),
-        std.codec.fingerprint_of(query_schema), take checks)
+        std.codec.fingerprint_of(query_schema),
+        take checks,
+    )
     if view_entry_key(rem_query) != view_entry_key(srv_query) {
         return Error("remote_view_entry key diverged from query_entry")
     }
@@ -1557,8 +2546,10 @@ fn remote_client_slots_and_pending_book() -> Result[(), String] {
     let mut rows: List[runner.Row] = list.new()
     list.push(mut rows, prefixed_row(0u16, clone(ka), Some(clone(enc_some))))
     list.push(mut rows, prefixed_row(0u16, clone(kz), Some(clone(enc_none))))
-    let keyed: KeyedSlot[(u32, std.codec.Desc[String]), Option[String]] = result.unwrap(
-        decode_keyed_slot(rows, 0u16))
+    let keyed: KeyedSlot[
+        (u32, std.codec.Desc[String]),
+        Option[String],
+    ] = result.unwrap(decode_keyed_slot(rows, 0u16))
     let rlist = keyed_slot_rows(keyed)
     if list.len(rlist) != 2u64 {
         return Error("expected two decoded rows")
@@ -1570,8 +2561,9 @@ fn remote_client_slots_and_pending_book() -> Result[(), String] {
     if rlist[1u64].key.1.value != "alpha" || rlist[1u64].value != Some(string.from("present")) {
         return Error("second Desc row failed")
     }
-    let Some(found_zeta) = keyed_slot_get(keyed, (1u32, std.codec.Desc(value: string.from(
-        "zeta")))) else {
+    let Some(
+        found_zeta,
+    ) = keyed_slot_get(keyed, (1u32, std.codec.Desc(value: string.from("zeta")))) else {
         return Error("keyed_slot_get missed present Option::None row")
     }
     if found_zeta != None {
@@ -1583,15 +2575,23 @@ fn remote_client_slots_and_pending_book() -> Result[(), String] {
     }
     // 3. Deletion removes a row while bad prefix is rejected.
     list.push(mut rows, prefixed_row(0u16, clone(ka), None))
-    let after_delete: KeyedSlot[(u32, std.codec.Desc[String]), Option[String]] = result.unwrap(
-        decode_keyed_slot(rows, 0u16))
+    let after_delete: KeyedSlot[
+        (u32, std.codec.Desc[String]),
+        Option[String],
+    ] = result.unwrap(decode_keyed_slot(rows, 0u16))
     if list.len(keyed_slot_rows(after_delete)) != 1u64 {
         return Error("deletion row did not remove alpha")
     }
     let mut bad_rows: List[runner.Row] = list.new()
     list.push(mut bad_rows, runner.Row(slot: 0u16, key: b"\x01\x02", value: None))
-    if let Ok(_) = (decode_keyed_slot(bad_rows, 0u16) : Result[KeyedSlot[(u32, std.codec.Desc[
-        String]), Option[String]], std.codec.DecodeError]) {
+    if let Ok(
+        _,
+    ) = (
+        decode_keyed_slot(
+            bad_rows,
+            0u16,
+        ) : Result[KeyedSlot[(u32, std.codec.Desc[String]), Option[String]], std.codec.DecodeError]
+    ) {
         return Error("short prefix row was not rejected")
     }
     // 4. SuffixSlot for non-key composite type (String, f64): no `key` bound on NonKeyScore!
@@ -1605,10 +2605,12 @@ fn remote_client_slots_and_pending_book() -> Result[(), String] {
     let mut suffix_rows: List[runner.Row] = list.new()
     list.push(mut suffix_rows, prefixed_row(1u16, encode_non_key_score(k1), Some(take v1)))
     list.push(mut suffix_rows, prefixed_row(1u16, encode_non_key_score(k2), Some(take v2)))
-    let suffix_slot: SuffixSlot[NonKeyScore, String] = result.unwrap(
-        decode_suffix_slot(suffix_rows, 1u16, decode_non_key_score))
-    if list.len(suffix_slot_rows(suffix_slot)) != 2u64 || map.len(suffix_slot_map(suffix_slot)) !=
-        2u64 {
+    let suffix_slot: SuffixSlot[
+        NonKeyScore,
+        String,
+    ] = result.unwrap(decode_suffix_slot(suffix_rows, 1u16, decode_non_key_score))
+    if list.len(suffix_slot_rows(suffix_slot)) != 2u64
+        || map.len(suffix_slot_map(suffix_slot)) != 2u64 {
         return Error("SuffixSlot lost rows")
     }
     let Some(hot_val) = suffix_slot_get(suffix_slot, encode_non_key_score(k1)) else {

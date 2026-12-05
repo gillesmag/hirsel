@@ -1,6 +1,8 @@
 // The fixtures' binding: every accepted credential names its Caller.
-pub fn caller(_seed: (), supplied: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
-    runner.BindRefusal] {
+pub fn caller(
+    _seed: (),
+    supplied: Bytes,
+) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
     Ok(Named(named_caller(runner.fixture.presented(supplied))?))
 }
 
@@ -19,8 +21,10 @@ pub fn named_caller(supplied: Bytes) -> Result[runner.BoundCaller, runner.BindRe
     for i in 0u64 .. 16u64 {
         list.push(mut subject, digest[i])
     }
-    Ok(runner.BoundCaller(caller: store.Caller(issuer: 2u8, subject: take subject),
-        expires_at_ms: None))
+    Ok(runner.BoundCaller(
+        caller: store.Caller(issuer: 2u8, subject: take subject),
+        expires_at_ms: None,
+    ))
 }
 
 pub fn binding() -> runner.Wire[()] {
@@ -29,8 +33,11 @@ pub fn binding() -> runner.Wire[()] {
 
 // The unit G each bind of `binding` takes (RUNNER-SPEC v2.70 F4): this binding
 // needs no authority, so its bind mint makes ().
-fn unit_grant[H: shareable + inert + send](_seed: (), _handles: H, _input: ()) -> Result[(),
-    Capacity] {
+fn unit_grant[H: shareable + inert + send](
+    _seed: (),
+    _handles: H,
+    _input: (),
+) -> Result[(), Capacity] {
     Ok(())
 }
 
@@ -45,8 +52,9 @@ pub fn bind_grants[H: shareable + inert + send]() -> runner.Grants[(), H, ()] {
 }
 
 // The serving config of `setup` with `binding` and `bind_grants`.
-pub fn serving[H: shareable + inert + send, A: send](take setup: runner.PlaceSetup[(), H, A]) ->
-    runner.PlaceConfig[(), H, (), A] {
+pub fn serving[H: shareable + inert + send, A: send](
+    take setup: runner.PlaceSetup[(), H, A],
+) -> runner.PlaceConfig[(), H, (), A] {
     runner.place_config(take setup, Some(binding()), Some(bind_grants()))
 }
 
@@ -81,19 +89,44 @@ pub fn source(random: Random) -> runner.credential.Credential {
 
 // `pair` bound by ingress's binding. Its unit bind mint serves only this
 // connection's Hello, so it stops once the pair is welcomed or refused.
-pub fn pair[H: shareable + inert + send](tasks: Tasks, n: Net, sockets: runner.WireSockets,
-    c: Clock, random: Random, head: Sender[runner.HeadInput], post: runner.PublisherPost,
-    place: StaticFn[fn(mut runner.Registry[(), H]) -> Result[(), runner.RegisterError]], keys: List[
-    Bytes], token: Option[Bytes], q: u64, n_session: u64) -> Result[(runner.wire_client.Conn, Task[
-    Result[(), std.wsock.Error]]), runner.wire_client.ConnectError] waits {
+pub fn pair[H: shareable + inert + send](
+    tasks: Tasks,
+    n: Net,
+    sockets: runner.WireSockets,
+    c: Clock,
+    random: Random,
+    head: Sender[runner.HeadInput],
+    post: runner.PublisherPost,
+    place: StaticFn[fn(mut runner.Registry[(), H]) -> Result[(), runner.RegisterError]],
+    keys: List[Bytes],
+    token: Option[Bytes],
+    q: u64,
+    n_session: u64,
+) -> Result[
+    (runner.wire_client.Conn, Task[Result[(), std.wsock.Error]]),
+    runner.wire_client.ConnectError,
+] waits {
     let binds = bind_task(tasks)
     // `token` is the law's credential bytes: the upgrade carries their hex token.
     let offered = match token {
         Some(raw) => Some(runner.fixture.token(raw)),
         None => None,
     }
-    let paired = runner.wire_client.pair(tasks, n, sockets, c, random, bound_wire(binds), head,
-        post, place, keys, take offered, q, n_session)
+    let paired = runner.wire_client.pair(
+        tasks,
+        n,
+        sockets,
+        c,
+        random,
+        bound_wire(binds),
+        head,
+        post,
+        place,
+        keys,
+        take offered,
+        q,
+        n_session,
+    )
     runner.stop_grants(Some(take binds))
     paired
 }

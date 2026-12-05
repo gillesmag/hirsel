@@ -3,15 +3,17 @@
 // expect: run refused() = 24 used 32
 // expect: run success() = 0
 fn refused() -> u64 {
-    let outer = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 0 {
-            let xs: List[u64] = list.new()
-            let cb: own[send] fn() -> u64 = fn() -> u64 {
-                list.len(xs)
+    let outer = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 0 {
+                let xs: List[u64] = list.new()
+                let cb: own[send] fn() -> u64 = fn() -> u64 {
+                    list.len(xs)
+                }
+                cb()
             }
-            cb()
-        }
-    })
+        },
+    )
     match caught(take outer) {
         Some(c) => c.requested,
         None => 0

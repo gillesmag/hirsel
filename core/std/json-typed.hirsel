@@ -80,8 +80,11 @@ pub fn interop[T: codec]() -> Result[Format[T], TypedError] {
 pub type SchemaWriteError = json_schema.SchemaWriteError
 
 /// Appends draft 2020-12 JSON Schema for the wire shape. Annotation errors leave `out` intact.
-pub fn schema[T](mut out: Bytes, format: Format[T], annotations: List[(String, String)]) -> Result[
-    (), SchemaWriteError] {
+pub fn schema[T](
+    mut out: Bytes,
+    format: Format[T],
+    annotations: List[(String, String)],
+) -> Result[(), SchemaWriteError] {
     json_schema.write(format.plan, mut out, annotations)
 }
 
@@ -112,8 +115,10 @@ fn uses_codec_key_check(plan: JsonPlan) -> bool noalloc {
 }
 
 /// Prepares a schema and its encoded defaults for B-4 wire values.
-pub fn prepare_schema(take description: codec.Schema, profile: Profile) -> Result[JsonPlan,
-    TypedError] {
+pub fn prepare_schema(
+    take description: codec.Schema,
+    profile: Profile,
+) -> Result[JsonPlan, TypedError] {
     json_schema.prepare(take description, profile)
 }
 
@@ -149,8 +154,11 @@ pkg type SourceMark {
 
 /// Decodes one UTF-8 JSON value under format. The byte bound accounts for
 /// scratch codec bytes, source locations and the actual codec decoder.
-pub fn decode_typed[T](format: Format[T], take input: Bytes, byte_limit: u64) -> Result[T,
-    TypedError] {
+pub fn decode_typed[T](
+    format: Format[T],
+    take input: Bytes,
+    byte_limit: u64,
+) -> Result[T, TypedError] {
     let s = match string.from_utf8(take input) {
         Ok(take s) => take s,
         Error(b) => match utf8.validate(b) {
@@ -173,9 +181,12 @@ pub fn from_string[T](format: Format[T], input: String, byte_limit: u64) -> Resu
     }
     // Recheck keys in input order before reporting a JSON, codec or byte-bound
     // error. The successful fast pass uses the codec's map for this check.
-    let decoded = (bound bytes byte_limit {
-        from_string_in_scope(format, input)
-    }) ?=> Capacity
+    let decoded = (
+        bound bytes byte_limit {
+            from_string_in_scope(format, input)
+        }
+    )
+        ?=> Capacity
     take decoded
 }
 
@@ -200,11 +211,23 @@ pub fn wire_bytes(mut out: Bytes, plan: JsonPlan, input: String) -> Result[(), T
     Ok(())
 }
 
-fn read_wire(mut out: Bytes, plan: JsonPlan, s: String, mode: ReadMode) -> Result[(TypedLocations,
-    u64), TypedError] {
-    let mut d = ReadTyped(pos: 0, path: list.new(), declarations: list.new(),
-        mark_tokens: list.new(), marks: list.new(), mode, parts: list.new(),
-        seen_fields: bitset.new(0), reordered: list.new())
+fn read_wire(
+    mut out: Bytes,
+    plan: JsonPlan,
+    s: String,
+    mode: ReadMode,
+) -> Result[(TypedLocations, u64), TypedError] {
+    let mut d = ReadTyped(
+        pos: 0,
+        path: list.new(),
+        declarations: list.new(),
+        mark_tokens: list.new(),
+        marks: list.new(),
+        mode,
+        parts: list.new(),
+        seen_fields: bitset.new(0),
+        reordered: list.new(),
+    )
     skip(s, mut d.pos)
     let start = d.pos
     read_shape(plan, plan.root, s, 0, mut d, mut out)?
@@ -212,10 +235,20 @@ fn read_wire(mut out: Bytes, plan: JsonPlan, s: String, mode: ReadMode) -> Resul
     if d.pos != string.byte_len(s) {
         return Error(typed_input_issue(s, d, d.pos, ExpectedValue))
     }
-    let ReadTyped(declarations: take declarations, mark_tokens: take mark_tokens, marks: take marks,
-        ..) = take d
-    Ok((TypedLocations(declarations: take declarations, mark_tokens: take mark_tokens,
-        marks: take marks), start))
+    let ReadTyped(
+        declarations: take declarations,
+        mark_tokens: take mark_tokens,
+        marks: take marks,
+        ..,
+    ) = take d
+    Ok((
+        TypedLocations(
+            declarations: take declarations,
+            mark_tokens: take mark_tokens,
+            marks: take marks,
+        ),
+        start,
+    ))
 }
 
 fn codec_input_error(s: String, d: TypedLocations, start: u64, e: codec.DecodeError) -> TypedError {
@@ -226,8 +259,11 @@ fn codec_input_error(s: String, d: TypedLocations, start: u64, e: codec.DecodeEr
     }
     for mark in d.marks {
         if mark.pos == pos && mark.key == key {
-            let path = render_pointer(s, d.declarations,
-                list.slice(d.mark_tokens, mark.path_start, mark.path_end))
+            let path = render_pointer(
+                s,
+                d.declarations,
+                list.slice(d.mark_tokens, mark.path_start, mark.path_end),
+            )
             return Input(mark.source, take path, CodecValue(e))
         }
     }
@@ -293,8 +329,10 @@ fn source_mark(mut d: ReadTyped, pos: u64, key: bool) {
     }
     let path_start = list.len(d.mark_tokens)
     list.append(mut d.mark_tokens, d.path)
-    list.push(mut d.marks,
-        SourceMark(pos, source: d.pos, path_start, path_end: list.len(d.mark_tokens), key))
+    list.push(
+        mut d.marks,
+        SourceMark(pos, source: d.pos, path_start, path_end: list.len(d.mark_tokens), key),
+    )
 }
 
 const TYPED_DEPTH: u64 = 64
@@ -328,8 +366,11 @@ fn text_input(s: String) -> TypedInput in s noalloc {
     TypedInput(source: view s, decoded: string.new())
 }
 
-fn typed_string[in a](mut input: TypedInput in a, colon: bool, mut d: ReadTyped) -> Result[View[
-    String], TypedError] in input {
+fn typed_string[in a](
+    mut input: TypedInput in a,
+    colon: bool,
+    mut d: ReadTyped,
+) -> Result[View[String], TypedError] in input {
     if at(input.source, d.pos) != b'"' {
         return Error(typed_input_issue(input.source, d, d.pos, ExpectedValue))
     }
@@ -347,8 +388,13 @@ fn typed_string[in a](mut input: TypedInput in a, colon: bool, mut d: ReadTyped)
     Ok(view input.decoded)
 }
 
-fn remember_member(s: String, mut seen: Map[String, ()], take name: String, pos: u64,
-    d: ReadTyped) -> Result[(), TypedError] {
+fn remember_member(
+    s: String,
+    mut seen: Map[String, ()],
+    take name: String,
+    pos: u64,
+    d: ReadTyped,
+) -> Result[(), TypedError] {
     if let Some(_) = map.get(seen, name) {
         return Error(typed_input_issue(s, d, pos, DuplicateMember))
     }
@@ -417,8 +463,14 @@ fn patch_typed_count(mut out: Bytes, start: u64, n: u64) -> Result[(), TypedErro
     Ok(())
 }
 
-fn read_shape(plan: JsonPlan, shape: u64, s: String, depth: u64, mut d: ReadTyped,
-    mut out: Bytes) -> Result[(), TypedError] {
+fn read_shape(
+    plan: JsonPlan,
+    shape: u64,
+    s: String,
+    depth: u64,
+    mut d: ReadTyped,
+    mut out: Bytes,
+) -> Result[(), TypedError] {
     skip(s, mut d.pos)
     let form = plan.facts[shape].form
     if form != shape {
@@ -466,8 +518,15 @@ fn read_base64(s: String, mut d: ReadTyped, mut out: Bytes) -> Result[(), TypedE
     Ok(list.append(mut out, decoded))
 }
 
-fn read_sequence(plan: JsonPlan, item: u64, value: Option[u64], s: String, depth: u64,
-    mut d: ReadTyped, mut out: Bytes) -> Result[(), TypedError] {
+fn read_sequence(
+    plan: JsonPlan,
+    item: u64,
+    value: Option[u64],
+    s: String,
+    depth: u64,
+    mut d: ReadTyped,
+    mut out: Bytes,
+) -> Result[(), TypedError] {
     open_typed(s, depth, b'[', mut d)?
     let start = list.len(out)
     codec.put_u32(mut out, 0)
@@ -529,14 +588,21 @@ fn read_sequence(plan: JsonPlan, item: u64, value: Option[u64], s: String, depth
 }
 
 pub fn string_map(plan: JsonPlan, key: u64) -> bool noalloc {
-    plan.profile == Interop && match plan.shapes[key] {
-        Atom(13) => true,
-        _ => false,
-    }
+    plan.profile == Interop
+        && match plan.shapes[key] {
+            Atom(13) => true,
+            _ => false,
+        }
 }
 
-fn read_string_map(plan: JsonPlan, value: u64, s: String, depth: u64, mut d: ReadTyped,
-    mut out: Bytes) -> Result[(), TypedError] {
+fn read_string_map(
+    plan: JsonPlan,
+    value: u64,
+    s: String,
+    depth: u64,
+    mut d: ReadTyped,
+    mut out: Bytes,
+) -> Result[(), TypedError] {
     open_typed(s, depth, b'{', mut d)?
     let start = list.len(out)
     codec.put_u32(mut out, 0)
@@ -580,8 +646,15 @@ fn single_member_end(s: String, name: String, mut d: ReadTyped) -> Result[(), Ty
     Error(typed_input_issue(s, d, start, UnknownMember))
 }
 
-fn read_outcome(plan: JsonPlan, ok: u64, err: u64, s: String, depth: u64, mut d: ReadTyped,
-    mut out: Bytes) -> Result[(), TypedError] {
+fn read_outcome(
+    plan: JsonPlan,
+    ok: u64,
+    err: u64,
+    s: String,
+    depth: u64,
+    mut d: ReadTyped,
+    mut out: Bytes,
+) -> Result[(), TypedError] {
     open_typed(s, depth, b'{', mut d)?
     skip(s, mut d.pos)
     let start = d.pos
@@ -620,8 +693,15 @@ fn field_index(fields: List[Field], name: String) -> Option[u64] noalloc {
 
 // Append field runs in input order. Only records that need reordering or defaults
 // copy their bytes. The scratch slot and bit ranges nest with read_record calls.
-fn read_record(plan: JsonPlan, definition: u64, fields: List[Field], s: String, depth: u64,
-    mut d: ReadTyped, mut out: Bytes) -> Result[(), TypedError] {
+fn read_record(
+    plan: JsonPlan,
+    definition: u64,
+    fields: List[Field],
+    s: String,
+    depth: u64,
+    mut d: ReadTyped,
+    mut out: Bytes,
+) -> Result[(), TypedError] {
     open_typed(s, depth, b'{', mut d)?
     let count = list.len(fields)
     let start = list.len(out)
@@ -650,8 +730,14 @@ fn read_record(plan: JsonPlan, definition: u64, fields: List[Field], s: String, 
                 let field_start = list.len(out)
                 let marks = list.len(d.marks)
                 read_shape(plan, fields[i].shape, s, depth + 1, mut d, mut out)?
-                d.parts[parts + i] = RecordPart(start: field_start, end: list.len(out), marks,
-                    mark_end: list.len(d.marks))
+                d.parts[
+                    parts + i
+                ] = RecordPart(
+                    start: field_start,
+                    end: list.len(out),
+                    marks,
+                    mark_end: list.len(d.marks),
+                )
             } else {
                 if plan.profile == Strict {
                     return Error(typed_input_issue(s, d, member_at, UnknownMember))
@@ -673,8 +759,17 @@ fn read_record(plan: JsonPlan, definition: u64, fields: List[Field], s: String, 
     Ok(())
 }
 
-fn reorder_record(plan: JsonPlan, definition: u64, fields: List[Field], s: String, start: u64,
-    parts: u64, bits: u64, mut d: ReadTyped, mut out: Bytes) -> Result[(), TypedError] {
+fn reorder_record(
+    plan: JsonPlan,
+    definition: u64,
+    fields: List[Field],
+    s: String,
+    start: u64,
+    parts: u64,
+    bits: u64,
+    mut d: ReadTyped,
+    mut out: Bytes,
+) -> Result[(), TypedError] {
     list.clear(mut d.reordered)
     list.append(mut d.reordered, list.slice(out, start, list.len(out)))
     list.truncate(mut out, start)
@@ -687,8 +782,9 @@ fn reorder_record(plan: JsonPlan, definition: u64, fields: List[Field], s: Strin
             for mark in part.marks .. part.mark_end {
                 d.marks[mark].pos = dest + (d.marks[mark].pos - part.start)
             }
-        } else if let Some(value) = codec.schema_default(plan.description, definition,
-            fields[i].name) {
+        } else if let Some(
+            value,
+        ) = codec.schema_default(plan.description, definition, fields[i].name) {
             list.append(mut out, value)
         } else if let Optional(_) = plan.shapes[plan.facts[fields[i].shape].form] {
             if fields[i].shape != plan.facts[fields[i].shape].form {
@@ -705,8 +801,14 @@ fn reorder_record(plan: JsonPlan, definition: u64, fields: List[Field], s: Strin
     Ok(())
 }
 
-fn read_fixed_array(plan: JsonPlan, fields: List[u64], s: String, depth: u64, mut d: ReadTyped,
-    mut out: Bytes) -> Result[(), TypedError] {
+fn read_fixed_array(
+    plan: JsonPlan,
+    fields: List[u64],
+    s: String,
+    depth: u64,
+    mut d: ReadTyped,
+    mut out: Bytes,
+) -> Result[(), TypedError] {
     skip(s, mut d.pos)
     open_typed(s, depth, b'[', mut d)?
     let path = list.len(d.path)
@@ -721,8 +823,14 @@ fn read_fixed_array(plan: JsonPlan, fields: List[u64], s: String, depth: u64, mu
     close_typed(s, b']', mut d)
 }
 
-fn read_sum(plan: JsonPlan, variants: List[Variant], s: String, depth: u64, mut d: ReadTyped,
-    mut out: Bytes) -> Result[(), TypedError] {
+fn read_sum(
+    plan: JsonPlan,
+    variants: List[Variant],
+    s: String,
+    depth: u64,
+    mut d: ReadTyped,
+    mut out: Bytes,
+) -> Result[(), TypedError] {
     let wrapped = at(s, d.pos) == b'{'
     if wrapped {
         open_typed(s, depth, b'{', mut d)?
@@ -757,8 +865,13 @@ fn read_sum(plan: JsonPlan, variants: List[Variant], s: String, depth: u64, mut 
     Error(typed_input_issue(s, d, start, UnknownMember))
 }
 
-fn read_atom(profile: Profile, op: u8, s: String, mut d: ReadTyped, mut out: Bytes) -> Result[(),
-    TypedError] {
+fn read_atom(
+    profile: Profile,
+    op: u8,
+    s: String,
+    mut d: ReadTyped,
+    mut out: Bytes,
+) -> Result[(), TypedError] {
     let start = d.pos
     match op {
         0 => {
@@ -766,11 +879,15 @@ fn read_atom(profile: Profile, op: u8, s: String, mut d: ReadTyped, mut out: Byt
         },
         1 => {
             let yes = at(s, start) == b't'
-            let parsed = literal(s, mut d.pos, if yes {
-                "true"
-            } else {
-                "false"
-            })
+            let parsed = literal(
+                s,
+                mut d.pos,
+                if yes {
+                    "true"
+                } else {
+                    "false"
+                },
+            )
             read_error(s, take parsed, d)?
             codec.put_bool(mut out, yes)
             Ok(())
@@ -836,8 +953,13 @@ fn canonical_decimal(s: String) -> bool noalloc {
     start < n && (b[start] != b'0' || n == 1)
 }
 
-fn read_integer(profile: Profile, op: u8, s: String, mut d: ReadTyped, mut out: Bytes) -> Result[(),
-    TypedError] {
+fn read_integer(
+    profile: Profile,
+    op: u8,
+    s: String,
+    mut d: ReadTyped,
+    mut out: Bytes,
+) -> Result[(), TypedError] {
     let start = d.pos
     if profile == Strict && (op == 6 || op == 10) {
         let mut input = text_input(s)
@@ -883,15 +1005,25 @@ fn read_small_unsigned(s: String, limit: u64, mut d: ReadTyped) -> Result[u64, T
     Ok(value)
 }
 
-fn put_integer(s: String, op: u8, spelling: String, start: u64, d: ReadTyped, mut out: Bytes) ->
-    Result[(), TypedError] {
+fn put_integer(
+    s: String,
+    op: u8,
+    spelling: String,
+    start: u64,
+    d: ReadTyped,
+    mut out: Bytes,
+) -> Result[(), TypedError] {
     if !canonical_decimal(spelling) {
         return Error(typed_input_issue(s, d, start, InvalidNumber))
     }
     match op {
         6 => {
-            let n = read_integer_value(s, (int.parse(spelling) : Result[u64, ParseError]), start,
-                d)?
+            let n = read_integer_value(
+                s,
+                (int.parse(spelling) : Result[u64, ParseError]),
+                start,
+                d,
+            )?
             codec.put_u64(mut out, n)
         },
         7 => {
@@ -899,34 +1031,55 @@ fn put_integer(s: String, op: u8, spelling: String, start: u64, d: ReadTyped, mu
             codec.put_i8(mut out, n)
         },
         8 => {
-            let n = read_integer_value(s, (int.parse(spelling) : Result[i16, ParseError]), start,
-                d)?
+            let n = read_integer_value(
+                s,
+                (int.parse(spelling) : Result[i16, ParseError]),
+                start,
+                d,
+            )?
             codec.put_i16(mut out, n)
         },
         9 => {
-            let n = read_integer_value(s, (int.parse(spelling) : Result[i32, ParseError]), start,
-                d)?
+            let n = read_integer_value(
+                s,
+                (int.parse(spelling) : Result[i32, ParseError]),
+                start,
+                d,
+            )?
             codec.put_i32(mut out, n)
         },
         _ => {
-            let n = read_integer_value(s, (int.parse(spelling) : Result[i64, ParseError]), start,
-                d)?
+            let n = read_integer_value(
+                s,
+                (int.parse(spelling) : Result[i64, ParseError]),
+                start,
+                d,
+            )?
             codec.put_i64(mut out, n)
         },
     }
     Ok(())
 }
 
-fn read_integer_value[T](s: String, take parsed: Result[T, ParseError], start: u64, d: ReadTyped) ->
-    Result[T, TypedError] {
+fn read_integer_value[T](
+    s: String,
+    take parsed: Result[T, ParseError],
+    start: u64,
+    d: ReadTyped,
+) -> Result[T, TypedError] {
     match take parsed {
         Ok(take n) => Ok(take n),
         Error(_) => Error(typed_input_issue(s, d, start, InvalidNumber)),
     }
 }
 
-fn read_float(profile: Profile, op: u8, s: String, mut d: ReadTyped, mut out: Bytes) -> Result[(),
-    TypedError] {
+fn read_float(
+    profile: Profile,
+    op: u8,
+    s: String,
+    mut d: ReadTyped,
+    mut out: Bytes,
+) -> Result[(), TypedError] {
     let start = d.pos
     if profile == Strict && at(s, start) == b'"' {
         let mut input = text_input(s)
@@ -991,8 +1144,10 @@ pub fn typed_length[T](format: Format[T], binary: Bytes) -> Result[u64, TypedWri
 pub type DecodeBudgetError = UnsupportedFormat | Write(TypedWriteError) | Overflow
 
 /// Quotes the grant for reading canonical output of the value encoded in binary.
-pub fn typed_decode_budget[T](format: Format[T], binary: Bytes) -> Result[u64,
-    DecodeBudgetError] noalloc {
+pub fn typed_decode_budget[T](
+    format: Format[T],
+    binary: Bytes,
+) -> Result[u64, DecodeBudgetError] noalloc {
     match format.slots {
         Ok(slots) => json.budget.quote(format.plan, slots, binary),
         Error(e) => Error(e),
@@ -1001,24 +1156,39 @@ pub fn typed_decode_budget[T](format: Format[T], binary: Bytes) -> Result[u64,
 
 /// Streams a codec value to send, one byte at a time, and returns its length.
 /// Run typed_length first to check depth and obtain the length before writing.
-pub fn write_typed[T](format: Format[T], binary: Bytes, send: scoped fn(u8)) -> Result[u64,
-    TypedWriteError] {
+pub fn write_typed[T](
+    format: Format[T],
+    binary: Bytes,
+    send: scoped fn(u8),
+) -> Result[u64, TypedWriteError] {
     stream_typed(format, binary, send, CheckAndWrite)
 }
 
-fn stream_typed[T](format: Format[T], binary: Bytes, send: scoped fn(u8), pass: WritePass) ->
-    Result[u64, TypedWriteError] {
-    let w = TypedWriter(byte: scoped fn(x: u8) {
-        send(x)
-    }, pass)
+fn stream_typed[T](
+    format: Format[T],
+    binary: Bytes,
+    send: scoped fn(u8),
+    pass: WritePass,
+) -> Result[u64, TypedWriteError] {
+    let w = TypedWriter(
+        byte: scoped fn(x: u8) {
+            send(x)
+        },
+        pass,
+    )
     write_profile(format.plan, binary, w)
 }
 
 /// Encodes value into caller-owned scratch, measures it, then streams it. A
 /// caller can reserve scratch ahead of time and reuse it across calls. The
 /// length pass runs before start or send. No JSON buffer is allocated.
-pub fn encode_typed[T](format: Format[T], value: T, mut scratch: Bytes, start: scoped fn(u64),
-    send: scoped fn(u8)) -> Result[u64, TypedWriteError] {
+pub fn encode_typed[T](
+    format: Format[T],
+    value: T,
+    mut scratch: Bytes,
+    start: scoped fn(u64),
+    send: scoped fn(u8),
+) -> Result[u64, TypedWriteError] {
     let length = measure_typed(format, value, mut scratch)?
     start(length)
     stream_typed(format, scratch, send, WriteMeasured)
@@ -1028,8 +1198,12 @@ pub fn encode_typed[T](format: Format[T], value: T, mut scratch: Bytes, start: s
 /// before changing the contents of out, so an error leaves out at its entry length.
 /// Scratch holds the value's codec bytes; its contents are unspecified on entry and exit.
 /// Alloc: GROWTH of out by typed_length of the value, and of scratch by its codec bytes.
-pub fn push_typed[T](mut out: String, format: Format[T], value: T, mut scratch: Bytes) -> Result[(),
-    TypedWriteError] {
+pub fn push_typed[T](
+    mut out: String,
+    format: Format[T],
+    value: T,
+    mut scratch: Bytes,
+) -> Result[(), TypedWriteError] {
     let length = measure_typed(format, value, mut scratch)?
     if let None = int.checked_add(string.byte_len(out), length) {
         return Error(LengthOverflow)
@@ -1038,9 +1212,14 @@ pub fn push_typed[T](mut out: String, format: Format[T], value: T, mut scratch: 
     let mut raw = string.into_bytes(replace(mut out, string.new()))
     // The reservation covers length, so no push admits anything. The measured
     // pass already checked the value, so streaming it cannot fail part-way.
-    let _ = stream_typed(format, scratch, scoped fn(byte: u8) {
-        list.push(mut raw, byte)
-    }, WriteMeasured)
+    let _ = stream_typed(
+        format,
+        scratch,
+        scoped fn(byte: u8) {
+            list.push(mut raw, byte)
+        },
+        WriteMeasured,
+    )
     out = match string.from_utf8(take raw) {
         Ok(take text) => take text,
         Error(_) => fail("typed JSON output is UTF-8"),
@@ -1049,8 +1228,11 @@ pub fn push_typed[T](mut out: String, format: Format[T], value: T, mut scratch: 
 }
 
 /// Appends a value's codec bytes for the wire writer. Errors leave `out` unchanged.
-pub fn encode_wire[T](mut out: Bytes, format: Format[T], value: T) -> Result[Arc[JsonPlan],
-    TypedWriteError] {
+pub fn encode_wire[T](
+    mut out: Bytes,
+    format: Format[T],
+    value: T,
+) -> Result[Arc[JsonPlan], TypedWriteError] {
     let from = list.len(out)
     if let Error(e) = encode_binary(format, value, mut out) {
         list.truncate(mut out, from)
@@ -1064,15 +1246,19 @@ fn encode_binary[T](format: Format[T], value: T, mut binary: Bytes) -> Result[()
     Ok(())
 }
 
-fn measure_typed[T](format: Format[T], value: T, mut scratch: Bytes) -> Result[u64,
-    TypedWriteError] {
+fn measure_typed[T](
+    format: Format[T],
+    value: T,
+    mut scratch: Bytes,
+) -> Result[u64, TypedWriteError] {
     list.clear(mut scratch)
     encode_binary(format, value, mut scratch)?
     typed_length(format, scratch)
 }
 
-pkg fn binary_read[T: noalloc_drop](take r: Result[T, codec.DecodeError]) -> Result[T,
-    TypedWriteError] noalloc {
+pkg fn binary_read[T: noalloc_drop](
+    take r: Result[T, codec.DecodeError],
+) -> Result[T, TypedWriteError] noalloc {
     match take r {
         Ok(take value) => Ok(take value),
         Error(e) => Error(Binary(e)),
@@ -1154,8 +1340,11 @@ fn emit_frame(mut cursor: WriteCursor, node: u64, kind: u64, state: u64) noalloc
     cursor.top += 1
 }
 
-fn next_piece(plan: JsonPlan, binary: Bytes, mut cursor: WriteCursor) -> Result[Option[WritePiece],
-    TypedWriteError] noalloc {
+fn next_piece(
+    plan: JsonPlan,
+    binary: Bytes,
+    mut cursor: WriteCursor,
+) -> Result[Option[WritePiece], TypedWriteError] noalloc {
     loop {
         if let Some(node) = cursor.pending {
             cursor.pending = None
@@ -1199,11 +1388,13 @@ fn next_piece(plan: JsonPlan, binary: Bytes, mut cursor: WriteCursor) -> Result[
                     let is_ok = binary_read(codec.take_tag(binary, mut cursor.pos, 2))? == 0
                     open_write(mut cursor)?
                     emit_frame(mut cursor, id, FRAME_OBJECT, 0)
-                    cursor.pending = Some(if is_ok {
-                        ok
-                    } else {
-                        err
-                    })
+                    cursor.pending = Some(
+                        if is_ok {
+                            ok
+                        } else {
+                            err
+                        },
+                    )
                     return Ok(Some(OutcomeKey(is_ok)))
                 },
                 Tuple(_) => {
@@ -1218,8 +1409,13 @@ fn next_piece(plan: JsonPlan, binary: Bytes, mut cursor: WriteCursor) -> Result[
                 },
                 Sum(variants) => {
                     let tag_at = cursor.pos
-                    let tag: u64 = int.widen(binary_read(
-                        codec.take_tag(binary, mut cursor.pos, int.narrow(list.len(variants))))?)
+                    let tag: u64 = int.widen(
+                        binary_read(codec.take_tag(
+                            binary,
+                            mut cursor.pos,
+                            int.narrow(list.len(variants)),
+                        ))?,
+                    )
                     let variant = variants[tag]
                     if !variant.live {
                         return Error(Binary(Invalid(tag_at)))
@@ -1280,11 +1476,13 @@ fn next_piece(plan: JsonPlan, binary: Bytes, mut cursor: WriteCursor) -> Result[
                     },
                     _ => {
                         cursor.depth -= 1
-                        return Ok(Some(if state > 1 {
-                            Two(b']', b',')
-                        } else {
-                            One(b']')
-                        }))
+                        return Ok(Some(
+                            if state > 1 {
+                                Two(b']', b',')
+                            } else {
+                                One(b']')
+                            },
+                        ))
                     },
                 }
             },
@@ -1354,8 +1552,11 @@ fn next_piece(plan: JsonPlan, binary: Bytes, mut cursor: WriteCursor) -> Result[
     }
 }
 
-fn end_piece(mut cursor: WriteCursor, piece: WritePiece, levels: u64) -> Result[Option[WritePiece],
-    TypedWriteError] noalloc {
+fn end_piece(
+    mut cursor: WriteCursor,
+    piece: WritePiece,
+    levels: u64,
+) -> Result[Option[WritePiece], TypedWriteError] noalloc {
     cursor.top -= 1
     cursor.depth -= levels
     Ok(Some(piece))
@@ -1373,8 +1574,12 @@ fn write_profile(plan: JsonPlan, binary: Bytes, w: TypedWriter) -> Result[u64, T
     Ok(length)
 }
 
-fn measure_wire_value(plan: JsonPlan, root: u64, binary: Bytes, mut offset: u64) -> Result[u64,
-    TypedWriteError] noalloc {
+fn measure_wire_value(
+    plan: JsonPlan,
+    root: u64,
+    binary: Bytes,
+    mut offset: u64,
+) -> Result[u64, TypedWriteError] noalloc {
     let mut cursor = write_cursor(root)
     cursor.pos = offset
     let mut length: u64 = 0
@@ -1386,17 +1591,23 @@ fn measure_wire_value(plan: JsonPlan, root: u64, binary: Bytes, mut offset: u64)
     Ok(length)
 }
 
-fn piece_size(plan: JsonPlan, binary: Bytes, mut pos: u64, piece: WritePiece) -> Result[u64,
-    TypedWriteError] noalloc {
+fn piece_size(
+    plan: JsonPlan,
+    binary: Bytes,
+    mut pos: u64,
+    piece: WritePiece,
+) -> Result[u64, TypedWriteError] noalloc {
     match piece {
         One(_) => Ok(1),
         Two(_, _) => Ok(2),
         NullPiece => Ok(4),
-        OutcomeKey(ok) => Ok(if ok {
-            6
-        } else {
-            9
-        }),
+        OutcomeKey(ok) => Ok(
+            if ok {
+                6
+            } else {
+                9
+            },
+        ),
         Scalar(op) => {
             if text_atom(op) {
                 let (lo, hi) = wire_text(binary, mut pos, true)?
@@ -1408,21 +1619,27 @@ fn piece_size(plan: JsonPlan, binary: Bytes, mut pos: u64, piece: WritePiece) ->
         TextBytes(lo, hi) => Ok(((hi - lo + 2) / 3) * 4 + 2),
         InteropKey(comma) => {
             let (lo, hi) = wire_text(binary, mut pos, true)?
-            json.glyphs.quoted_size(list.slice(binary, lo, hi), if comma {
-                2
-            } else {
-                1
-            })
+            json.glyphs.quoted_size(
+                list.slice(binary, lo, hi),
+                if comma {
+                    2
+                } else {
+                    1
+                },
+            )
         },
         RecordKey(id, field, comma) => {
             let Record(fields) = plan.shapes[id] else {
                 fail("record frame has a record shape")
             }
-            json.glyphs.quoted_size(string.as_bytes(fields[field].name), if comma {
-                2
-            } else {
-                1
-            })
+            json.glyphs.quoted_size(
+                string.as_bytes(fields[field].name),
+                if comma {
+                    2
+                } else {
+                    1
+                },
+            )
         },
         VariantKey(id, tag, count) => {
             let Sum(variants) = plan.shapes[id] else {
@@ -1440,8 +1657,14 @@ fn piece_size(plan: JsonPlan, binary: Bytes, mut pos: u64, piece: WritePiece) ->
     }
 }
 
-fn render_piece(plan: JsonPlan, binary: Bytes, mut pos: u64, piece: WritePiece, w: TypedWriter,
-    mut length: u64) -> Result[(), TypedWriteError] {
+fn render_piece(
+    plan: JsonPlan,
+    binary: Bytes,
+    mut pos: u64,
+    piece: WritePiece,
+    w: TypedWriter,
+    mut length: u64,
+) -> Result[(), TypedWriteError] {
     match piece {
         One(c) => output_byte(w, mut length, c),
         Two(a, b) => {
@@ -1449,11 +1672,15 @@ fn render_piece(plan: JsonPlan, binary: Bytes, mut pos: u64, piece: WritePiece, 
             output_byte(w, mut length, b)
         },
         NullPiece => output_literal(w, mut length, "null"),
-        OutcomeKey(ok) => output_literal(w, mut length, if ok {
-            "{\"ok\":"
-        } else {
-            "{\"error\":"
-        }),
+        OutcomeKey(ok) => output_literal(
+            w,
+            mut length,
+            if ok {
+                "{\"ok\":"
+            } else {
+                "{\"error\":"
+            },
+        ),
         Scalar(op) => write_atom(plan.profile, op, binary, mut pos, w, mut length),
         TextBytes(lo, hi) => write_base64(w, mut length, list.slice(binary, lo, hi)),
         InteropKey(comma) => {
@@ -1533,8 +1760,11 @@ fn write_base64(w: TypedWriter, mut length: u64, b: Bytes) -> Result[(), TypedWr
 }
 
 /// Measures the JSON representation of codec bytes using a prepared schema.
-pub fn wire_length(plan: JsonPlan, root: u64, binary: Bytes) -> Result[u64,
-    TypedWriteError] noalloc {
+pub fn wire_length(
+    plan: JsonPlan,
+    root: u64,
+    binary: Bytes,
+) -> Result[u64, TypedWriteError] noalloc {
     let mut offset = 0u64
     let length = measure_wire_value(plan, root, binary, mut offset)?
     if offset != list.len(binary) {
@@ -1544,15 +1774,24 @@ pub fn wire_length(plan: JsonPlan, root: u64, binary: Bytes) -> Result[u64,
 }
 
 /// Measures one codec value at the cursor and advances to its end.
-pub fn wire_value_length(plan: JsonPlan, root: u64, binary: Bytes, mut offset: u64) -> Result[u64,
-    TypedWriteError] noalloc {
+pub fn wire_value_length(
+    plan: JsonPlan,
+    root: u64,
+    binary: Bytes,
+    mut offset: u64,
+) -> Result[u64, TypedWriteError] noalloc {
     measure_wire_value(plan, root, binary, mut offset)
 }
 
 /// Writes JSON measured by wire_length, reusing the caller's output buffer.
 /// Stops on the first rejected chunk. The depth stack uses 1024 bytes.
-pub fn write_wire(plan: JsonPlan, root: u64, binary: Bytes, mut chunk: Bytes, flush: scoped fn(
-    Bytes) -> bool waits) -> Result[bool, TypedWriteError] waits {
+pub fn write_wire(
+    plan: JsonPlan,
+    root: u64,
+    binary: Bytes,
+    mut chunk: Bytes,
+    flush: scoped fn(Bytes) -> bool waits,
+) -> Result[bool, TypedWriteError] waits {
     list.clear(mut chunk)
     if list.capacity(chunk) == 0u64 {
         return Ok(false)
@@ -1583,10 +1822,16 @@ pub fn write_walked(s: codec.Schema, binary: Bytes, mut out: Bytes) -> Result[()
     // The open JSON containers, counted as the typed writer counts them.
     let mut depth = 0u64
     let mut length = 0u64
-    let walked = codec_walk.walk(s, codec.schema_root(s), 0, binary, mut pos, scoped fn(
-        step: codec_walk.Step) -> Result[(), TypedWriteError] {
-        walked_step(s, binary, step, mut frames, mut depth, mut length, mut out)
-    })
+    let walked = codec_walk.walk(
+        s,
+        codec.schema_root(s),
+        0,
+        binary,
+        mut pos,
+        scoped fn(step: codec_walk.Step) -> Result[(), TypedWriteError] {
+            walked_step(s, binary, step, mut frames, mut depth, mut length, mut out)
+        },
+    )
     match walked {
         Ok(()) => {},
         Error(Malformed(e)) => return Error(Binary(e)),
@@ -1598,11 +1843,21 @@ pub fn write_walked(s: codec.Schema, binary: Bytes, mut out: Bytes) -> Result[()
     Ok(())
 }
 
-fn walked_step(s: codec.Schema, binary: Bytes, step: codec_walk.Step, mut frames: List[(Walking,
-    u64)], mut depth: u64, mut length: u64, mut out: Bytes) -> Result[(), TypedWriteError] {
-    let w = TypedWriter(byte: scoped fn(x: u8) {
-        list.push(mut out, x)
-    }, pass: CheckAndWrite)
+fn walked_step(
+    s: codec.Schema,
+    binary: Bytes,
+    step: codec_walk.Step,
+    mut frames: List[(Walking, u64)],
+    mut depth: u64,
+    mut length: u64,
+    mut out: Bytes,
+) -> Result[(), TypedWriteError] {
+    let w = TypedWriter(
+        byte: scoped fn(x: u8) {
+            list.push(mut out, x)
+        },
+        pass: CheckAndWrite,
+    )
     match step {
         Close => {
             let Some((open, _)) = list.pop(mut frames) else {
@@ -1686,11 +1941,15 @@ fn walked_step(s: codec.Schema, binary: Bytes, step: codec_walk.Step, mut frames
         },
         Present => WalkWrap,
         Outcome(ok) => {
-            output_literal(w, mut length, if ok {
-                "{\"ok\":"
-            } else {
-                "{\"error\":"
-            })?
+            output_literal(
+                w,
+                mut length,
+                if ok {
+                    "{\"ok\":"
+                } else {
+                    "{\"error\":"
+                },
+            )?
             WalkObject
         },
         Group(_) => {
@@ -1742,8 +2001,12 @@ fn walked_containers(open: Walking) -> u64 noalloc {
 }
 
 // A value ended: a map entry closes after its value.
-fn walked_end(mut frames: List[(Walking, u64)], mut depth: u64, w: TypedWriter, mut length: u64) ->
-    Result[(), TypedWriteError] {
+fn walked_end(
+    mut frames: List[(Walking, u64)],
+    mut depth: u64,
+    w: TypedWriter,
+    mut length: u64,
+) -> Result[(), TypedWriteError] {
     let n = list.len(frames)
     if n != 0 {
         let (open, written) = frames[n - 1]
@@ -1756,8 +2019,11 @@ fn walked_end(mut frames: List[(Walking, u64)], mut depth: u64, w: TypedWriter, 
 }
 
 // A String's bytes at pos, checked UTF-8 as write_atom checks them; pos moves past them.
-fn wire_text(binary: Bytes, mut pos: u64, validate: bool) -> Result[(u64, u64),
-    TypedWriteError] noalloc {
+fn wire_text(
+    binary: Bytes,
+    mut pos: u64,
+    validate: bool,
+) -> Result[(u64, u64), TypedWriteError] noalloc {
     let n: u64 = int.widen(binary_read(codec.take_u32(binary, mut pos))?)
     let lo = pos
     binary_read(codec.need(binary, lo, n))?
@@ -1770,8 +2036,14 @@ fn wire_text(binary: Bytes, mut pos: u64, validate: bool) -> Result[(u64, u64),
     Ok((lo, pos))
 }
 
-fn stream_piece(plan: JsonPlan, binary: Bytes, mut pos: u64, piece: WritePiece, mut chunk: Bytes,
-    flush: scoped fn(Bytes) -> bool waits) -> Result[bool, TypedWriteError] waits {
+fn stream_piece(
+    plan: JsonPlan,
+    binary: Bytes,
+    mut pos: u64,
+    piece: WritePiece,
+    mut chunk: Bytes,
+    flush: scoped fn(Bytes) -> bool waits,
+) -> Result[bool, TypedWriteError] waits {
     match piece {
         TextBytes(lo, hi) => Ok(stream_base64(list.slice(binary, lo, hi), mut chunk, flush)),
         Scalar(13u8) => {
@@ -1783,8 +2055,10 @@ fn stream_piece(plan: JsonPlan, binary: Bytes, mut pos: u64, piece: WritePiece, 
             if comma && !stream_byte(b',', mut chunk, flush) {
                 return Ok(false)
             }
-            Ok(stream_quoted(list.slice(binary, lo, hi), mut chunk, flush) && stream_byte(b':',
-                mut chunk, flush))
+            Ok(
+                stream_quoted(list.slice(binary, lo, hi), mut chunk, flush)
+                    && stream_byte(b':', mut chunk, flush),
+            )
         },
         RecordKey(id, field, comma) => {
             let Record(fields) = plan.shapes[id] else {
@@ -1793,8 +2067,10 @@ fn stream_piece(plan: JsonPlan, binary: Bytes, mut pos: u64, piece: WritePiece, 
             if comma && !stream_byte(b',', mut chunk, flush) {
                 return Ok(false)
             }
-            Ok(stream_quoted(string.as_bytes(fields[field].name), mut chunk, flush) && stream_byte(
-                b':', mut chunk, flush))
+            Ok(
+                stream_quoted(string.as_bytes(fields[field].name), mut chunk, flush)
+                    && stream_byte(b':', mut chunk, flush),
+            )
         },
         VariantKey(id, tag, count) => {
             let Sum(variants) = plan.shapes[id] else {
@@ -1817,10 +2093,13 @@ fn stream_piece(plan: JsonPlan, binary: Bytes, mut pos: u64, piece: WritePiece, 
             let mut glyphs: Inline[u8, 25] = [0; 25]
             let mut n = 0u64
             let mut measured = 0u64
-            let writer = TypedWriter(byte: scoped fn(x: u8) {
-                glyphs[n] = x
-                n += 1
-            }, pass: WriteMeasured)
+            let writer = TypedWriter(
+                byte: scoped fn(x: u8) {
+                    glyphs[n] = x
+                    n += 1
+                },
+                pass: WriteMeasured,
+            )
             render_piece(plan, binary, mut pos, piece, writer, mut measured)?
             for i in 0u64 .. n {
                 if !stream_byte(glyphs[i], mut chunk, flush) {
@@ -1843,17 +2122,23 @@ fn stream_byte(byte: u8, mut chunk: Bytes, flush: scoped fn(Bytes) -> bool waits
     true
 }
 
-fn stream_quoted(text: Bytes, mut chunk: Bytes, flush: scoped fn(Bytes) -> bool waits) ->
-    bool waits {
+fn stream_quoted(
+    text: Bytes,
+    mut chunk: Bytes,
+    flush: scoped fn(Bytes) -> bool waits,
+) -> bool waits {
     if !stream_byte(b'"', mut chunk, flush) {
         return false
     }
     for byte in text {
         if byte < 32u8 {
             let (a, b) = hex.encode_byte(byte, true)
-            if !stream_byte(b'\\', mut chunk, flush) || !stream_byte(b'u', mut chunk, flush) ||
-                !stream_byte(b'0', mut chunk, flush) || !stream_byte(b'0', mut chunk, flush) ||
-                !stream_byte(a, mut chunk, flush) || !stream_byte(b, mut chunk, flush) {
+            if !stream_byte(b'\\', mut chunk, flush)
+                || !stream_byte(b'u', mut chunk, flush)
+                || !stream_byte(b'0', mut chunk, flush)
+                || !stream_byte(b'0', mut chunk, flush)
+                || !stream_byte(a, mut chunk, flush)
+                || !stream_byte(b, mut chunk, flush) {
                 return false
             }
         } else {
@@ -1868,15 +2153,20 @@ fn stream_quoted(text: Bytes, mut chunk: Bytes, flush: scoped fn(Bytes) -> bool 
     stream_byte(b'"', mut chunk, flush)
 }
 
-fn stream_base64(binary: Bytes, mut chunk: Bytes, flush: scoped fn(Bytes) -> bool waits) ->
-    bool waits {
+fn stream_base64(
+    binary: Bytes,
+    mut chunk: Bytes,
+    flush: scoped fn(Bytes) -> bool waits,
+) -> bool waits {
     if !stream_byte(b'"', mut chunk, flush) {
         return false
     }
     for i in 0u64 .. (list.len(binary) + 2u64) / 3u64 {
         let (a, b, c, d) = base64.encode_group(binary, i * 3u64)
-        if !stream_byte(a, mut chunk, flush) || !stream_byte(b, mut chunk, flush) || !stream_byte(c,
-            mut chunk, flush) || !stream_byte(d, mut chunk, flush) {
+        if !stream_byte(a, mut chunk, flush)
+            || !stream_byte(b, mut chunk, flush)
+            || !stream_byte(c, mut chunk, flush)
+            || !stream_byte(d, mut chunk, flush) {
             return false
         }
     }
@@ -1887,8 +2177,14 @@ fn text_atom(op: u8) -> bool noalloc {
     op > 12 && op != 20
 }
 
-fn write_atom(profile: Profile, op: u8, binary: Bytes, mut pos: u64, w: TypedWriter,
-    mut length: u64) -> Result[(), TypedWriteError] {
+fn write_atom(
+    profile: Profile,
+    op: u8,
+    binary: Bytes,
+    mut pos: u64,
+    w: TypedWriter,
+    mut length: u64,
+) -> Result[(), TypedWriteError] {
     if text_atom(op) {
         let (lo, hi) = wire_text(binary, mut pos, w.pass != WriteMeasured)?
         return write_quoted(w, mut length, list.slice(binary, lo, hi))

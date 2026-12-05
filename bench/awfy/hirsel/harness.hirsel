@@ -66,8 +66,12 @@ pub fn next_number(input: String, mut at: u64, limit: u64) -> Option[u64] {
     }
 }
 
-fn repeat_number(inner: u64, input: String, limit: u64, check: scoped fn(u64) -> Result[bool,
-    Capacity]) -> Result[bool, Capacity] {
+fn repeat_number(
+    inner: u64,
+    input: String,
+    limit: u64,
+    check: scoped fn(u64) -> Result[bool, Capacity],
+) -> Result[bool, Capacity] {
     let mut at = 0u64
     for _ in 0 .. inner {
         let Some(n) = next_number(input, mut at, limit) else {
@@ -143,9 +147,14 @@ fn run_cd(inner: u64, _input: String) -> Result[bool, Capacity] {
 }
 
 fn run_bounce(inner: u64, input: String) -> Result[bool, Capacity] {
-    repeat_number(inner, input, 50, fn(steps: u64) -> Result[bool, Capacity] {
-        Ok(small.bounce(steps) == 1331)
-    })
+    repeat_number(
+        inner,
+        input,
+        50,
+        fn(steps: u64) -> Result[bool, Capacity] {
+            Ok(small.bounce(steps) == 1331)
+        },
+    )
 }
 
 fn run_deltablue(inner: u64, _input: String) -> Result[bool, Capacity] {
@@ -166,9 +175,14 @@ fn run_json(inner: u64, input: String) -> Result[bool, Capacity] {
 }
 
 fn run_list(inner: u64, input: String) -> Result[bool, Capacity] {
-    repeat_number(inner, input, 15, fn(first: u64) -> Result[bool, Capacity] {
-        Ok(lists.list_benchmark(first)? == 10)
-    })
+    repeat_number(
+        inner,
+        input,
+        15,
+        fn(first: u64) -> Result[bool, Capacity] {
+            Ok(lists.list_benchmark(first)? == 10)
+        },
+    )
 }
 
 fn run_mandelbrot(inner: u64, _input: String) -> Result[bool, Capacity] {
@@ -180,9 +194,14 @@ fn run_nbody(inner: u64, _input: String) -> Result[bool, Capacity] {
 }
 
 fn run_permute(inner: u64, input: String) -> Result[bool, Capacity] {
-    repeat_number(inner, input, 6, fn(size: u64) -> Result[bool, Capacity] {
-        Ok(small.permute(size) == 8660)
-    })
+    repeat_number(
+        inner,
+        input,
+        6,
+        fn(size: u64) -> Result[bool, Capacity] {
+            Ok(small.permute(size) == 8660)
+        },
+    )
 }
 
 fn run_queens(inner: u64, input: String) -> Result[bool, Capacity] {
@@ -190,25 +209,45 @@ fn run_queens(inner: u64, input: String) -> Result[bool, Capacity] {
 }
 
 fn run_richards(inner: u64, input: String) -> Result[bool, Capacity] {
-    repeat_number(inner, input, 10000, fn(count: u64) -> Result[bool, Capacity] {
-        richards.benchmark(count)
-    })
+    repeat_number(
+        inner,
+        input,
+        10000,
+        fn(count: u64) -> Result[bool, Capacity] {
+            richards.benchmark(count)
+        },
+    )
 }
 
 fn run_sieve(inner: u64, input: String) -> Result[bool, Capacity] {
-    repeat_number(inner, input, 5000, fn(size: u64) -> Result[bool, Capacity] {
-        Ok(small.sieve(size) == 669)
-    })
+    repeat_number(
+        inner,
+        input,
+        5000,
+        fn(size: u64) -> Result[bool, Capacity] {
+            Ok(small.sieve(size) == 669)
+        },
+    )
 }
 
 fn run_storage(inner: u64, input: String) -> Result[bool, Capacity] {
-    repeat_number(inner, input, 7, fn(depth: u64) -> Result[bool, Capacity] {
-        Ok(trees.storage(depth)? == 5461)
-    })
+    repeat_number(
+        inner,
+        input,
+        7,
+        fn(depth: u64) -> Result[bool, Capacity] {
+            Ok(trees.storage(depth)? == 5461)
+        },
+    )
 }
 
 fn run_towers(inner: u64, input: String) -> Result[bool, Capacity] {
-    repeat_number(inner, input, 13, fn(disks: u64) -> Result[bool, Capacity] {
-        Ok(trees.towers_benchmark(disks)? == 8191)
-    })
+    repeat_number(
+        inner,
+        input,
+        13,
+        fn(disks: u64) -> Result[bool, Capacity] {
+            Ok(trees.towers_benchmark(disks)? == 8191)
+        },
+    )
 }

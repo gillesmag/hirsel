@@ -7,8 +7,10 @@ pub opaque type OriginPolicy: shareable + send {
 pub type OriginError: key = InvalidOrigin(u64)
 
 /// Validates each allowlist entry as a serialized scheme://host[:port] origin.
-pub fn origin_policy(take origins: List[String], require_origin: bool) -> Result[OriginPolicy,
-    OriginError] {
+pub fn origin_policy(
+    take origins: List[String],
+    require_origin: bool,
+) -> Result[OriginPolicy, OriginError] {
     for i in 0u64 .. list.len(origins) {
         let text = origins[i]
         let Ok(parsed) = uri.parse(text) else {
@@ -17,8 +19,11 @@ pub fn origin_policy(take origins: List[String], require_origin: bool) -> Result
         let Some(host) = parsed.host else {
             return Error(InvalidOrigin(i))
         }
-        if parsed.scheme == None || parsed.userinfo != None || parsed.path.start !=
-            parsed.path.end || parsed.query != None || parsed.fragment != None {
+        if parsed.scheme == None
+            || parsed.userinfo != None
+            || parsed.path.start != parsed.path.end
+            || parsed.query != None
+            || parsed.fragment != None {
             return Error(InvalidOrigin(i))
         }
         let raw = string.as_bytes(text)
@@ -28,8 +33,13 @@ pub fn origin_policy(take origins: List[String], require_origin: bool) -> Result
             }
             for at in name.start .. name.end {
                 let b = raw[at]
-                if !(int.is_ascii_alpha(b) || int.is_ascii_digit(b) || b == b'.' || b == b'-' ||
-                    b == b'_') {
+                if !(
+                    int.is_ascii_alpha(b)
+                        || int.is_ascii_digit(b)
+                        || b == b'.'
+                        || b == b'-'
+                        || b == b'_'
+                ) {
                     return Error(InvalidOrigin(i))
                 }
             }
@@ -71,13 +81,18 @@ pub fn origin_allowed(policy: OriginPolicy, origin: Option[View[Bytes]]) -> bool
 }
 
 /// Extracts a single Origin from a parsed HTTP/1 head. Repeated fields refuse.
-pkg fn upgrade_origin_allowed(policy: OriginPolicy, input: Bytes, head: View[http1.Head]) ->
-    bool noalloc {
+pkg fn upgrade_origin_allowed(
+    policy: OriginPolicy,
+    input: Bytes,
+    head: View[http1.Head],
+) -> bool noalloc {
     let mut origin: Option[http1.Span] = None
     for i in 0u64 .. head.count {
         let field = head.fields[i]
-        if http1.equal_ascii(list.slice(input, field.name.start, field.name.end), string.as_bytes(
-            "origin")) {
+        if http1.equal_ascii(
+            list.slice(input, field.name.start, field.name.end),
+            string.as_bytes("origin"),
+        ) {
             if origin != None {
                 return false
             }

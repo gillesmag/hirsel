@@ -43,12 +43,20 @@ pub fn config(trusted: List[net.Prefix], header_max: u64, header_ms: u64) -> Res
 /// Reads the required PROXY v2 header from an accepted plain TCP socket.
 /// Checks the peer before reading and closes the socket on every refusal.
 /// Waits under one deadline from accepted_ns. Allocates the header buffer.
-pub fn accept(take s: Socket, peer: Addr, c: Config, time: Clock, accepted_ns: u64) -> Result[(
-    Socket, Header), Refusal] waits {
+pub fn accept(
+    take s: Socket,
+    peer: Addr,
+    c: Config,
+    time: Clock,
+    accepted_ns: u64,
+) -> Result[(Socket, Header), Refusal] waits {
     let unmapped = net.unmap_v4(peer.ip)
-    if !list.any(c.trusted, scoped fn(prefix: net.Prefix) -> bool {
-        net.contains(prefix, peer.ip) || net.contains(prefix, unmapped)
-    }) {
+    if !list.any(
+        c.trusted,
+        scoped fn(prefix: net.Prefix) -> bool {
+            net.contains(prefix, peer.ip) || net.contains(prefix, unmapped)
+        },
+    ) {
         return Error(Untrusted)
     }
     let deadline = clock.deadline_after_ms(accepted_ns, c.header_ms)
@@ -145,10 +153,14 @@ pub fn step(b: Bytes, header_max: u64) -> Result[Step, Refusal] noalloc {
         let destination = Addr(ip: net.from_v4_bits(list.word_be(b, 20)), port: list.word_be(b, 26))
         Header(source: source, destination: destination)
     } else {
-        let source = Addr(ip: net.from_v6_bits(list.word_be(b, 16), list.word_be(b, 24)),
-            port: list.word_be(b, 48))
-        let destination = Addr(ip: net.from_v6_bits(list.word_be(b, 32), list.word_be(b, 40)),
-            port: list.word_be(b, 50))
+        let source = Addr(
+            ip: net.from_v6_bits(list.word_be(b, 16), list.word_be(b, 24)),
+            port: list.word_be(b, 48),
+        )
+        let destination = Addr(
+            ip: net.from_v6_bits(list.word_be(b, 32), list.word_be(b, 40)),
+            port: list.word_be(b, 50),
+        )
         Header(source: source, destination: destination)
     }
     Ok(Done(header, end))

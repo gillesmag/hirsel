@@ -37,9 +37,17 @@ const CO_REPAIRED: u64 = 5
 const CO_ALL: u64 = 63
 
 fn csim_outcome_name(outcome: u64) -> String {
-    let names: Inline[String, 6] = ["recovery from a power cut", "recovery above the durable floor",
-        "D6 suffix loss", "Tiered backup and restore", "empty Tiered-to-Memory conversion",
-        "scrub repair"]
+    let names: Inline[
+        String,
+        6,
+    ] = [
+        "recovery from a power cut",
+        "recovery above the durable floor",
+        "D6 suffix loss",
+        "Tiered backup and restore",
+        "empty Tiered-to-Memory conversion",
+        "scrub repair",
+    ]
     string.from(names[outcome])
 }
 
@@ -89,8 +97,24 @@ type CsimSlot = Needs(u64, u64, u64) | Around(u64, u64)
 
 // The first five write only journal frames or nothing, so no cut-level point
 // forgives a damaged frame. The last ten change no row of main and no residency.
-const CSIM_AROUND: Inline[u64, 13] = [CS_PUT, CS_DURABLE, CS_DELETE, CS_CAPTURE, CS_RELEASE, CS_CUT,
-    CS_PIN, CS_PIN_HELD, CS_UNPIN, CS_FORK, CS_DROP_BRANCH, CS_CRASH, CS_REOPEN]
+const CSIM_AROUND: Inline[
+    u64,
+    13,
+] = [
+    CS_PUT,
+    CS_DURABLE,
+    CS_DELETE,
+    CS_CAPTURE,
+    CS_RELEASE,
+    CS_CUT,
+    CS_PIN,
+    CS_PIN_HELD,
+    CS_UNPIN,
+    CS_FORK,
+    CS_DROP_BRANCH,
+    CS_CRASH,
+    CS_REOPEN,
+]
 
 const CSIM_SHAPE_SEEDS: Inline[u64, 3] = [7, 96, 145]
 
@@ -179,9 +203,14 @@ fn csim_shaped(mut src: std.prop.Source, take drawn: CsimPlan, shape: CsimShape)
             Needs(op, a, b) => list.push(mut steps, CsimStep(op, a, b)),
             Around(first, n) => {
                 for _ in 0u64 .. std.prop.below(mut src, 4) {
-                    list.push(mut steps, CsimStep(
-                        op: CSIM_AROUND[first + std.prop.below(mut src, n)],
-                        a: std.prop.below(mut src, 64), b: std.prop.below(mut src, 64)))
+                    list.push(
+                        mut steps,
+                        CsimStep(
+                            op: CSIM_AROUND[first + std.prop.below(mut src, n)],
+                            a: std.prop.below(mut src, 64),
+                            b: std.prop.below(mut src, 64),
+                        ),
+                    )
                 }
             },
         }
@@ -249,8 +278,14 @@ fn csim_unreached(seed: u64, outcome: u64) -> String {
 fn csim_gated_case(take case: std.prop.Case[CsimGated]) -> Result[(), String] waits {
     let std.prop.Case(value: take gated, index: nth, world_seed, tasks) = take case
     let CsimGated(seed, plan: take plan, need) = take gated
-    let (_, reached) = csim_run_outcomes(
-        std.prop.Case(value: take plan, index: nth, world_seed, tasks), None, false)?
+    let (
+        _,
+        reached,
+    ) = csim_run_outcomes(
+        std.prop.Case(value: take plan, index: nth, world_seed, tasks),
+        None,
+        false,
+    )?
     for outcome in 0u64 .. 6 {
         if need & (1u64 << outcome) != 0 && reached[outcome] == 0 {
             return Error(csim_unreached(seed, outcome))
@@ -272,10 +307,22 @@ fn csim_gate(take gate: CsimGate) -> Result[(), ()] waits {
     let CsimGate(tasks, seed, shape, need, off) = take gate
     let mut cfg = csim_config(seed)
     cfg.max_shrinks = 0
-    std.prop.check_tasks(tasks, cfg, std.prop.make(fn(mut src: std.prop.Source) -> CsimGated {
-        let drawn = csim_draw(mut src)
-        CsimGated(seed, plan: csim_disabled(csim_shaped(mut src, take drawn, shape), off), need)
-    }, csim_show_gated), csim_gated_case)
+    std.prop.check_tasks(
+        tasks,
+        cfg,
+        std.prop.make(
+            fn(mut src: std.prop.Source) -> CsimGated {
+                let drawn = csim_draw(mut src)
+                CsimGated(
+                    seed,
+                    plan: csim_disabled(csim_shaped(mut src, take drawn, shape), off),
+                    need,
+                )
+            },
+            csim_show_gated,
+        ),
+        csim_gated_case,
+    )
 }
 
 fn csim_gate_rows() -> List[(u64, CsimShape, u64)] {
@@ -325,8 +372,12 @@ fn test_store_crash_outcome_coverage_negative(tasks: Tasks) -> Result[(), String
                 continue
             }
             ran = true
-            let child = task.spawn(tasks, bytes 402653184,
-                CsimGate(tasks, seed, shape, need: 1u64 << off, off), csim_gate)
+            let child = task.spawn(
+                tasks,
+                bytes 402653184,
+                CsimGate(tasks, seed, shape, need: 1u64 << off, off),
+                csim_gate,
+            )
             let wanted = csim_unreached(seed, off)
             let mut text = string.from("outcome gate: with no generator for ")
             string.push(mut text, csim_outcome_name(off))

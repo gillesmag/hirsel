@@ -40,8 +40,10 @@ pub fn common_frames() -> u64 {
     bad_operations[9] = 0xff
     malformed_doc(args(base, bad_operations), list.len(base))
     patch_frame(valid, returned)
-    patch_frame(args(base, late_test),
-        b"\x01\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x06\x00\x00\x00/title")
+    patch_frame(
+        args(base, late_test),
+        b"\x01\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x06\x00\x00\x00/title",
+    )
     patch_frame(valid, returned)
     7
 }

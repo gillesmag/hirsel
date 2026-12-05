@@ -33,13 +33,23 @@ pub type ComputeTransportPolicy {
 }
 
 pub fn compute_transport_defaults() -> ComputeTransportSettings {
-    ComputeTransportSettings(control_slack_ms: None, send_bytes: None, streams: None,
-        frame_bytes: None, stream_window: None, link_window: None, max_idle_ms: None,
-        max_gaps: None, congestion_controller: None)
+    ComputeTransportSettings(
+        control_slack_ms: None,
+        send_bytes: None,
+        streams: None,
+        frame_bytes: None,
+        stream_window: None,
+        link_window: None,
+        max_idle_ms: None,
+        max_gaps: None,
+        congestion_controller: None,
+    )
 }
 
-pub fn read_compute_transport_settings(input: Bytes, limits: std.data.Limits) -> Result[
-    ComputeTransportSettings, std.data.Report] {
+pub fn read_compute_transport_settings(
+    input: Bytes,
+    limits: std.data.Limits,
+) -> Result[ComputeTransportSettings, std.data.Report] {
     let witness: std.data.Witness[ComputeTransportSettings] = std.data.witness("host_compute")
     std.data.decode(witness, input, limits)
 }
@@ -47,8 +57,10 @@ pub fn read_compute_transport_settings(input: Bytes, limits: std.data.Limits) ->
 pub type ComputeTransportError = ControlSlack | IdleTime | Transport(quic.QuicError)
 
 /// `members` is the live member bound of host.fleet.transport.members, at least 2.
-pub fn bind_compute_transport(cfg: ComputeTransportSettings, members: u64) -> Result[
-    ComputeTransportPolicy, ComputeTransportError] {
+pub fn bind_compute_transport(
+    cfg: ComputeTransportSettings,
+    members: u64,
+) -> Result[ComputeTransportPolicy, ComputeTransportError] {
     let control_slack_ms = transport_setting(cfg.control_slack_ms, 50u32)
     if control_slack_ms == 0 {
         return Error(ControlSlack)
@@ -59,15 +71,23 @@ pub fn bind_compute_transport(cfg: ComputeTransportSettings, members: u64) -> Re
     }
     let stream_window = transport_setting(cfg.stream_window, 256u64 * 1024)
     let link_window = transport_setting(cfg.link_window, 1024u64 * 1024)
-    let flow = quic.bind_flow(quic.FlowSettings(
+    let flow = quic
+        .bind_flow(quic.FlowSettings(
         max_gaps: Some(transport_setting(cfg.max_gaps, 8u16)),
-        congestion_controller: cfg.congestion_controller))
+        congestion_controller: cfg.congestion_controller,
+    ))
     let _ = quic.receive_backing_bytes(link_window, stream_window, flow) ?=> |e| Transport(e)
-    Ok(ComputeTransportPolicy(control_slack_ms,
+    Ok(ComputeTransportPolicy(
+        control_slack_ms,
         send_bytes: transport_setting(cfg.send_bytes, 1024u64 * 1024),
         streams: int.widen(transport_setting(cfg.streams, 256u32)),
-        frame_bytes: transport_setting(cfg.frame_bytes, 64u32 * 1024), stream_window, link_window,
-        max_idle_ms, flow, incoming: members - 1))
+        frame_bytes: transport_setting(cfg.frame_bytes, 64u32 * 1024),
+        stream_window,
+        link_window,
+        max_idle_ms,
+        flow,
+        incoming: members - 1,
+    ))
 }
 
 pub type ComputeRateRefusal: key = MissingRate | BelowPacket | BurstRange
@@ -98,8 +118,12 @@ fn scaled_rate(ms: u64, bps: u64, divisor: u64) -> Result[u64, ComputeRateRefusa
     Ok(quotient)
 }
 
-fn compute_burst(slack_ms: u32, egress: u64, ingress: u64, incoming: u64) -> Result[u64,
-    ComputeRateRefusal] noalloc {
+fn compute_burst(
+    slack_ms: u32,
+    egress: u64,
+    ingress: u64,
+    incoming: u64,
+) -> Result[u64, ComputeRateRefusal] noalloc {
     let ms: u64 = int.widen(slack_ms)
     // Divide the ingress share only in the final quotient so the cap has one floor.
     if egress <= ingress / incoming {
@@ -114,9 +138,12 @@ fn compute_burst(slack_ms: u32, egress: u64, ingress: u64, incoming: u64) -> Res
 
 /// A bidirectional Compute link needs a full packet of room in both directions.
 /// Return the local and peer burst caps respectively, or the reason to refuse the link.
-pub fn compute_link_budget(policy: ComputeTransportPolicy, local: fleet_kernel.roster.Member,
-    peer: fleet_kernel.roster.Member, packet_bytes: u16) -> Result[(u64, u64),
-    ComputeRateRefusal] noalloc {
+pub fn compute_link_budget(
+    policy: ComputeTransportPolicy,
+    local: fleet_kernel.roster.Member,
+    peer: fleet_kernel.roster.Member,
+    packet_bytes: u16,
+) -> Result[(u64, u64), ComputeRateRefusal] noalloc {
     let Some(egress) = local.compute_egress_bps else {
         return Error(MissingRate)
     }
@@ -155,8 +182,11 @@ pub fn compute_uplink(egress_bps: u64) -> ComputeUplink noalloc {
 }
 
 /// `incoming` is the number of incoming links that share the receiver's ingress.
-pub fn compute_release(ingress_bps: u64, burst_bytes: u64, incoming: u64) ->
-    ComputeRelease noalloc {
+pub fn compute_release(
+    ingress_bps: u64,
+    burst_bytes: u64,
+    incoming: u64,
+) -> ComputeRelease noalloc {
     ComputeRelease(ingress_bps, burst_bytes, incoming, next_at: 0)
 }
 
@@ -185,18 +215,24 @@ fn compute_wire_time(count: u64, bit_nanos: u64, bps: u64) -> u64 noalloc {
             quotient = quotient | 1
         }
     }
-    int.saturating_add(quotient, if remainder == 0 {
-        0
-    } else {
-        1
-    })
+    int.saturating_add(
+        quotient,
+        if remainder == 0 {
+            0
+        } else {
+            1
+        },
+    )
 }
 
 /// Control never waits for this clock, but its accepted bytes still charge the uplink.
 pub fn compute_charge_uplink(mut clock: ComputeUplink, now: u64, count: u64) {
     if count != 0 {
-        clock.busy_until = int.saturating_add(order.max(now, clock.busy_until),
-            compute_wire_time(count, BIT_NANOS_PER_BYTE, clock.egress_bps))
+        clock
+            .busy_until = int.saturating_add(
+            order.max(now, clock.busy_until),
+            compute_wire_time(count, BIT_NANOS_PER_BYTE, clock.egress_bps),
+        )
     }
 }
 
@@ -211,20 +247,32 @@ pub fn compute_link_release_at(link: ComputeRelease) -> u64 noalloc {
 
 /// Advance the link clock from committed stream-packet bytes, not the grant or queued bytes.
 /// The uplink is charged separately for all accepted datagrams.
-pub fn compute_charge_link(mut link: ComputeRelease, clock: ComputeUplink, now: u64,
-    count: u64) noalloc {
+pub fn compute_charge_link(
+    mut link: ComputeRelease,
+    clock: ComputeUplink,
+    now: u64,
+    count: u64,
+) noalloc {
     if count != 0 {
         let egress = compute_wire_time(count, BIT_NANOS_PER_BYTE, clock.egress_bps)
-        let share = compute_wire_time(count, int.saturating_mul(BIT_NANOS_PER_BYTE, link.incoming),
-            link.ingress_bps)
+        let share = compute_wire_time(
+            count,
+            int.saturating_mul(BIT_NANOS_PER_BYTE, link.incoming),
+            link.ingress_bps,
+        )
         link.next_at = int.saturating_add(now, int.saturating_add(egress, share))
     }
 }
 
 /// The caller opens only this link, with all other Compute gates closed. Poll and commit
 /// before finishing the release; a staged or declined datagram never advances the clocks.
-fn open_compute_release(mut ep: quic.Endpoint, c: quic.ConnectionHandle, clock: ComputeUplink,
-    link: ComputeRelease, now: u64) -> Result[bool, quic.QuicError] {
+fn open_compute_release(
+    mut ep: quic.Endpoint,
+    c: quic.ConnectionHandle,
+    clock: ComputeUplink,
+    link: ComputeRelease,
+    now: u64,
+) -> Result[bool, quic.QuicError] {
     if now < compute_release_at(clock, link) {
         return Ok(false)
     }
@@ -232,8 +280,14 @@ fn open_compute_release(mut ep: quic.Endpoint, c: quic.ConnectionHandle, clock: 
     Ok(true)
 }
 
-fn finish_compute_release(mut ep: quic.Endpoint, c: quic.ConnectionHandle, mut clock: ComputeUplink,
-    mut link: ComputeRelease, now: u64, udp_bytes: u64) -> Result[(), quic.QuicError] {
+fn finish_compute_release(
+    mut ep: quic.Endpoint,
+    c: quic.ConnectionHandle,
+    mut clock: ComputeUplink,
+    mut link: ComputeRelease,
+    now: u64,
+    udp_bytes: u64,
+) -> Result[(), quic.QuicError] {
     compute_charge_uplink(mut clock, now, udp_bytes)
     let unspent = quic.release_grant(ep, c)
     quic.release_gate(mut ep, c, now, 0)?
@@ -296,21 +350,42 @@ const RECEIVE_SLOT: u64 = 1280
 
 fn compute_links(policy: ComputeTransportPolicy, funded: bool, packet_bytes: u16) -> ComputeLinks {
     let mtu: u64 = int.widen(packet_bytes)
-    ComputeLinks(policy, funded, packet_bytes, links: map.new(), retry: map.new(),
-        refused: map.new(), uplink: None, cursor: 0, events: list.new(),
-        wire: list.with_capacity(SEND_BATCH * mtu), tx: list.with_capacity(SEND_BATCH + 1),
-        udp: list.with_capacity(SEND_BATCH), rx: list.with_capacity(SEND_BATCH * RECEIVE_SLOT +
-        mtu), rx_packets: list.with_capacity(SEND_BATCH))
+    ComputeLinks(
+        policy,
+        funded,
+        packet_bytes,
+        links: map.new(),
+        retry: map.new(),
+        refused: map.new(),
+        uplink: None,
+        cursor: 0,
+        events: list.new(),
+        wire: list.with_capacity(SEND_BATCH * mtu),
+        tx: list.with_capacity(SEND_BATCH + 1),
+        udp: list.with_capacity(SEND_BATCH),
+        rx: list.with_capacity(SEND_BATCH * RECEIVE_SLOT + mtu),
+        rx_packets: list.with_capacity(SEND_BATCH),
+    )
 }
 
-fn compute_transport(policy: ComputeTransportPolicy, take accepted: Option[List[
-    quic.handshake.Pin]]) -> quic.TransportConfig {
+fn compute_transport(
+    policy: ComputeTransportPolicy,
+    take accepted: Option[List[quic.handshake.Pin]],
+) -> quic.TransportConfig {
     let mut alpn: List[String] = list.new()
     list.push(mut alpn, COMPUTE_ALPN)
-    quic.TransportConfig(max_idle_ms: policy.max_idle_ms, initial_max_data: policy.link_window,
-        initial_max_stream_data: policy.stream_window, max_streams_bidi: policy.streams,
-        max_streams_uni: 0, max_datagram_frame: 0, send_bytes: policy.send_bytes, flow: policy.flow,
-        alpn: take alpn, client_pins: take accepted)
+    quic.TransportConfig(
+        max_idle_ms: policy.max_idle_ms,
+        initial_max_data: policy.link_window,
+        initial_max_stream_data: policy.stream_window,
+        max_streams_bidi: policy.streams,
+        max_streams_uni: 0,
+        max_datagram_frame: 0,
+        send_bytes: policy.send_bytes,
+        flow: policy.flow,
+        alpn: take alpn,
+        client_pins: take accepted,
+    )
 }
 
 /// Move the Compute events gathered since the last call into `out`.
@@ -347,8 +422,12 @@ pub fn compute_open(mut h: HostLinks, node: u64) -> Result[quic.StreamId, LinkEr
 }
 
 /// Admit one whole encoded frame or refuse it with `Transport(Limit)`, queueing nothing.
-pub fn compute_send(mut h: HostLinks, node: u64, s: quic.StreamId, take frame: Bytes) -> Result[(),
-    LinkError] {
+pub fn compute_send(
+    mut h: HostLinks,
+    node: u64,
+    s: quic.StreamId,
+    take frame: Bytes,
+) -> Result[(), LinkError] {
     let link = ready_compute(h, node)?
     let data = quic.payload_whole(shared.new(take frame))
     if !(quic.write_shared(mut h.ep, link.handle, s, take data, false) ?=> |e| Transport(e)) {
@@ -363,8 +442,12 @@ pub fn compute_send(mut h: HostLinks, node: u64, s: quic.StreamId, take frame: B
 }
 
 /// Read received stream bytes, at most one receive burst per link in each round.
-pub fn compute_read(mut h: HostLinks, node: u64, s: quic.StreamId, mut into: Bytes) -> Result[(u64,
-    bool), LinkError] {
+pub fn compute_read(
+    mut h: HostLinks,
+    node: u64,
+    s: quic.StreamId,
+    mut into: Bytes,
+) -> Result[(u64, bool), LinkError] {
     let link = ready_compute(h, node)?
     let spare = list.capacity(into) - list.len(into)
     if link.read_left == 0 && spare > 0 {
@@ -389,8 +472,12 @@ pub fn compute_read(mut h: HostLinks, node: u64, s: quic.StreamId, mut into: Byt
 }
 
 /// Reset both directions of a Compute stream.
-pub fn compute_reset(mut h: HostLinks, node: u64, s: quic.StreamId, code: u64) -> Result[(),
-    LinkError] {
+pub fn compute_reset(
+    mut h: HostLinks,
+    node: u64,
+    s: quic.StreamId,
+    code: u64,
+) -> Result[(), LinkError] {
     let link = ready_compute(h, node)?
     quic.reset(mut h.ep, link.handle, s, code, 0) ?=> |e| Transport(e)
     quic.stop(mut h.ep, link.handle, s, code) ?=> |e| Transport(e)
@@ -439,9 +526,12 @@ fn compute_nodes(h: HostLinks) -> List[u64] {
     for (node, _) in h.compute.links {
         list.push(mut nodes, node)
     }
-    list.sort(mut nodes, fn(a, b) {
-        order.compare(a, b)
-    })
+    list.sort(
+        mut nodes,
+        fn(a, b) {
+            order.compare(a, b)
+        },
+    )
     nodes
 }
 
@@ -459,8 +549,10 @@ fn close_invalid_compute(mut h: HostLinks) {
     }
 }
 
-fn compute_budget(h: HostLinks, m: fleet_kernel.roster.Member) -> Result[(u64, u64),
-    ComputeRateRefusal] {
+fn compute_budget(
+    h: HostLinks,
+    m: fleet_kernel.roster.Member,
+) -> Result[(u64, u64), ComputeRateRefusal] {
     let Some(me) = member(h, h.local.node) else {
         return Error(MissingRate)
     }
@@ -523,14 +615,32 @@ fn compute_maintain(mut h: HostLinks, now: u64) {
         }
         let mut expected: List[quic.handshake.Pin] = list.new()
         list.push(mut expected, Spki(fleet_kernel.roster.pin_digest(m.pin)))
-        if let Ok(handle) = quic.connect(mut h.ep, now, fleet_kernel.roster.socket_addr(m.listen),
-            "fleet", take expected, Some(identity_copy(h.identity)),
-            compute_transport(h.compute.policy, None)) {
+        if let Ok(
+            handle,
+        ) = quic.connect(
+            mut h.ep,
+            now,
+            fleet_kernel.roster.socket_addr(m.listen),
+            "fleet",
+            take expected,
+            Some(identity_copy(h.identity)),
+            compute_transport(h.compute.policy, None),
+        ) {
             let _ = quic.release_gate(mut h.ep, handle, GATE_CLOSED, 0)
-            map.insert(mut h.compute.links, m.node, ComputeLink(handle, node: m.node, ready: false,
-                incarnation: m.incarnation,
-                release: compute_release(0, 0, h.compute.policy.incoming), receive_burst: 0,
-                read_left: 0, pending: false))
+            map.insert(
+                mut h.compute.links,
+                m.node,
+                ComputeLink(
+                    handle,
+                    node: m.node,
+                    ready: false,
+                    incarnation: m.incarnation,
+                    release: compute_release(0, 0, h.compute.policy.incoming),
+                    receive_burst: 0,
+                    read_left: 0,
+                    pending: false,
+                ),
+            )
         }
     }
 }
@@ -563,10 +673,20 @@ fn accept_compute(mut h: HostLinks, c: quic.ConnectionHandle) -> bool {
     }
     let _ = quic.release_gate(mut h.ep, c, GATE_CLOSED, 0)
     let previous = compute_link(h, m.node)
-    map.insert(mut h.compute.links, m.node, ComputeLink(handle: c, node: m.node, ready: true,
-        incarnation: m.incarnation,
-        release: compute_release(ingress, send, h.compute.policy.incoming), receive_burst: receive,
-        read_left: receive, pending: false))
+    map.insert(
+        mut h.compute.links,
+        m.node,
+        ComputeLink(
+            handle: c,
+            node: m.node,
+            ready: true,
+            incarnation: m.incarnation,
+            release: compute_release(ingress, send, h.compute.policy.incoming),
+            receive_burst: receive,
+            read_left: receive,
+            pending: false,
+        ),
+    )
     if !compute_link_valid(h, m.node) {
         match previous {
             Some(old) => map.insert(mut h.compute.links, m.node, old),
@@ -609,16 +729,30 @@ fn compute_event(mut h: HostLinks, event: quic.Event, at: u64) {
                 }
             }
         },
-        Reset(c: c, s: s, code: code, early_data: false, ..) => compute_stream_event(mut h, c, s,
-            Some((code, true)), false),
-        Stopped(c: c, s: s, code: code, early_data: false) => compute_stream_event(mut h, c, s,
-            Some((code, false)), false),
+        Reset(
+            c: c,
+            s: s,
+            code: code,
+            early_data: false,
+            ..,
+        ) => compute_stream_event(mut h, c, s, Some((code, true)), false),
+        Stopped(
+            c: c,
+            s: s,
+            code: code,
+            early_data: false,
+        ) => compute_stream_event(mut h, c, s, Some((code, false)), false),
         _ => (),
     }
 }
 
-fn compute_stream_event(mut h: HostLinks, c: quic.ConnectionHandle, s: quic.StreamId, ended: Option[
-    (u64, bool)], readable: bool) {
+fn compute_stream_event(
+    mut h: HostLinks,
+    c: quic.ConnectionHandle,
+    s: quic.StreamId,
+    ended: Option[(u64, bool)],
+    readable: bool,
+) {
     let Some(node) = compute_node(h, c) else {
         return
     }
@@ -642,8 +776,12 @@ fn compute_stream_event(mut h: HostLinks, c: quic.ConnectionHandle, s: quic.Stre
 
 // Poll and commit one batch with every Compute gate as it stands. Returns the UDP bytes
 // the socket accepted, the endpoint's next deadline and whether the batch was full.
-fn flush(mut h: HostLinks, clock: Clock, mut socket: UdpSocket, now: u64) -> Result[(u64, Option[
-    u64], bool), NetError] waits {
+fn flush(
+    mut h: HostLinks,
+    clock: Clock,
+    mut socket: UdpSocket,
+    now: u64,
+) -> Result[(u64, Option[u64], bool), NetError] waits {
     let mut out = replace(mut h.compute.wire, b"")
     let mut tx = replace(mut h.compute.tx, list.new())
     let mut udp = replace(mut h.compute.udp, list.new())
@@ -730,10 +868,12 @@ fn next_release(h: HostLinks) -> Option[u64] {
     for (_, link) in h.compute.links {
         if link.ready && link.pending {
             let at = compute_release_at(up, link.release)
-            next = Some(match next {
-                Some(t) => order.min(t, at),
-                None => at,
-            })
+            next = Some(
+                match next {
+                    Some(t) => order.min(t, at),
+                    None => at,
+                },
+            )
         }
     }
     next
@@ -742,8 +882,12 @@ fn next_release(h: HostLinks) -> Option[u64] {
 /// COMP-10 send round: commit control (and every exempt packet) with all Compute gates
 /// closed and charge the egress clock, then release at most one Compute burst, to the
 /// next due link, only into an empty uplink. Returns when the endpoint next needs a turn.
-fn send_round(mut h: HostLinks, clock: Clock, mut socket: UdpSocket, now: u64) -> Result[u64,
-    NetError] waits {
+fn send_round(
+    mut h: HostLinks,
+    clock: Clock,
+    mut socket: UdpSocket,
+    now: u64,
+) -> Result[u64, NetError] waits {
     let (control, deadline, full) = flush(mut h, clock, mut socket, now)?
     if let Some(mut up) = h.compute.uplink {
         compute_charge_uplink(mut up, now, control)
@@ -770,8 +914,14 @@ fn send_round(mut h: HostLinks, clock: Clock, mut socket: UdpSocket, now: u64) -
             if let Some(found) = compute_link(h, node) {
                 let mut live = found
                 if let Some(mut clock_state) = h.compute.uplink {
-                    let _ = finish_compute_release(mut h.ep, live.handle, mut clock_state,
-                        mut live.release, at, burst)
+                    let _ = finish_compute_release(
+                        mut h.ep,
+                        live.handle,
+                        mut clock_state,
+                        mut live.release,
+                        at,
+                        burst,
+                    )
                     let _ = quic.release_gate(mut h.ep, live.handle, GATE_CLOSED, 0)
                     if burst == 0 {
                         live.pending = false
@@ -787,8 +937,13 @@ fn send_round(mut h: HostLinks, clock: Clock, mut socket: UdpSocket, now: u64) -
     Ok(wake)
 }
 
-fn receive_round(mut h: HostLinks, clock: Clock, mut socket: UdpSocket, wake: u64, mut events: List[
-    quic.Event]) -> Result[(), NetError] waits {
+fn receive_round(
+    mut h: HostLinks,
+    clock: Clock,
+    mut socket: UdpSocket,
+    wake: u64,
+    mut events: List[quic.Event],
+) -> Result[(), NetError] waits {
     let mut buf = replace(mut h.compute.rx, b"")
     let mut packets = replace(mut h.compute.rx_packets, list.new())
     list.clear(mut buf)

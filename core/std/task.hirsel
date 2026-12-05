@@ -17,8 +17,9 @@ pub fn causes_text(cs: Causes) -> String {
                 string.push(mut line, m)
                 line
             },
-            Capacity(k) => string.from(
-                "Capacity: requested \(k.requested), available \(k.available)"),
+            Capacity(
+                k,
+            ) => string.from("Capacity: requested \(k.requested), available \(k.available)"),
             Overflow => string.from("Overflow"),
             Bounds => string.from("Bounds"),
             Division => string.from("Division"),

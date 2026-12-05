@@ -6,11 +6,14 @@
 // finish_trim keeps 16 and refunds 48, and a List[u64] of capacity 8 (64 bytes) then
 // fits in exactly 16 + 48. After finish it is refused. The text reads back as 5 bytes.
 fn make(r: Region, trim: u64) -> Result[Text in r, BuildError] {
-    match build_stream_in(r, bytes 64, fn(take t: Writer[Text, in r]) -> Result[Child[Text],
-        BuildError] {
-        writer.push(mut t, "hello")?
-        writer.close(take t)
-    }) {
+    match build_stream_in(
+        r,
+        bytes 64,
+        fn(take t: Writer[Text, in r]) -> Result[Child[Text], BuildError] {
+            writer.push(mut t, "hello")?
+            writer.close(take t)
+        },
+    ) {
         Ok(take b) => if trim == 1 {
             Ok(finish_trim(take b))
         } else {

@@ -62,8 +62,9 @@ pub fn refused_text(e: Refused) -> String {
         FrontConfig(NoNames) => "a front needs at least one SNI name",
         FrontConfig(InvalidListener(addr)) => "invalid front listener: \(addr)",
         FrontConfig(InvalidPolicy) => "an HTTP front requires at least one valid route policy",
-        FrontConfig(ChallengeForIp(name)) =>
-            "DNS-01 challenge is not valid for IP address: \(name)",
+        FrontConfig(
+            ChallengeForIp(name),
+        ) => "DNS-01 challenge is not valid for IP address: \(name)",
         FrontConfig(TableFull) => "the edge routing table is full",
         WrongIncarnation(_) => "signed for another incarnation of this node",
         Stale(_) => "a stale assignment generation",
@@ -72,8 +73,13 @@ pub fn refused_text(e: Refused) -> String {
     }
 }
 
-fn refused(mut h: Host, c: launcher.Child, why: launcher.Refusal, now: Now, mut out: List[
-    launcher.Request]) waits {
+fn refused(
+    mut h: Host,
+    c: launcher.Child,
+    why: launcher.Refusal,
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
     let Some(_) = current(h, c) else {
         return
     }
@@ -149,7 +155,9 @@ fn refusal_text(why: launcher.Refusal) -> String {
         Image(e) => string.from(e),
         Spawn(e) => string.from(e),
         Unbuilt(e) => string.from(e),
-        FrontCapacity(requested, available) =>
-            "Front capacity: \(requested) bytes requested, \(available) available",
+        FrontCapacity(
+            requested,
+            available,
+        ) => "Front capacity: \(requested) bytes requested, \(available) available",
     }
 }

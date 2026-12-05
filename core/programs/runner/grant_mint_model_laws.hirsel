@@ -42,8 +42,14 @@ fn just(law: Law) -> List[Law] {
 fn grant_mints_v269_closed() -> Result[(), ()] {
     let mut calls = three(Plain, Faults, Plain)
     list.push(mut calls, Loops)
-    let start = place(false, one_each(), two(Plain, Plain), calls, two(Faults, Plain), two(Refuses,
-        Plain))
+    let start = place(
+        false,
+        one_each(),
+        two(Plain, Plain),
+        calls,
+        two(Faults, Plain),
+        two(Refuses, Plain),
+    )
     std.model.check(grant_model(take start, all_laws()), grant_bounds())
 }
 
@@ -55,8 +61,14 @@ fn failed_as(take outcome: std.model.Outcome, expected: std.model.Kind) -> bool 
 }
 
 fn v267_place() -> Place {
-    place(true, one_each(), two(Plain, Plain), three(Plain, Faults, Plain), two(Faults, Plain),
-        list.new())
+    place(
+        true,
+        one_each(),
+        two(Plain, Plain),
+        three(Plain, Faults, Plain),
+        two(Faults, Plain),
+        list.new(),
+    )
 }
 
 // Each law runs alone, so each shows its own counterexample: explore stops at the
@@ -65,12 +77,18 @@ fn v267_place() -> Place {
 /// oracle: CHANGES-v2.67 item 1 (one task, arrival order, a waiting mint delays the next, one `bytes`) against v2.69 F1 and F3.
 @test
 fn grant_mints_v267_shared_fails() -> Result[(), ()] {
-    let contained = failed_as(std.model.explore(grant_model(v267_place(), just(Contained)),
-        grant_bounds()), Violated(string.from("mint_fault_fails_only_its_own_request")))
-    let unblocked = failed_as(std.model.explore(grant_model(v267_place(), just(Unblocked)),
-        grant_bounds()), Violated(string.from("due_attempt_never_blocked_by_call")))
-    let stuck = failed_as(std.model.explore(grant_model(v267_place(), list.new()), grant_bounds()),
-        Stuck)
+    let contained = failed_as(
+        std.model.explore(grant_model(v267_place(), just(Contained)), grant_bounds()),
+        Violated(string.from("mint_fault_fails_only_its_own_request")),
+    )
+    let unblocked = failed_as(
+        std.model.explore(grant_model(v267_place(), just(Unblocked)), grant_bounds()),
+        Violated(string.from("due_attempt_never_blocked_by_call")),
+    )
+    let stuck = failed_as(
+        std.model.explore(grant_model(v267_place(), list.new()), grant_bounds()),
+        Stuck,
+    )
     if contained && unblocked && stuck {
         Ok(())
     } else {
@@ -92,8 +110,12 @@ fn grant_trace_v267_diverges() -> Result[(), ()] {
     list.push(mut events, MintStart(102))
     list.push(mut events, MintAnswer(102, SawOther))
     let MintCase(start: take start, trace: take trace) = mint_case(false, events)
-    match std.model.conforms(grant_model(take start, all_laws()), grant_bounds(), grant_boundary(),
-        trace) {
+    match std.model.conforms(
+        grant_model(take start, all_laws()),
+        grant_bounds(),
+        grant_boundary(),
+        trace,
+    ) {
         Diverged(2, _, NoTransition) => Ok(()),
         _ => Error(()),
     }
@@ -120,15 +142,25 @@ fn refused_log(answer: Saw) -> List[MintEvent] {
 @test
 fn grant_trace_refused_as_gone_diverges() -> Result[(), ()] {
     let MintCase(start: take start, trace: take trace) = mint_case(false, refused_log(SawNoBytes))
-    let conforms = match std.model.conforms(grant_model(take start, all_laws()), grant_bounds(),
-        grant_boundary(), trace) {
+    let conforms = match std.model.conforms(
+        grant_model(take start, all_laws()),
+        grant_bounds(),
+        grant_boundary(),
+        trace,
+    ) {
         Conforms(_, _) => true,
         _ => false,
     }
-    let MintCase(start: take gone_start, trace: take gone_trace) = mint_case(false, refused_log(
-        SawOther))
-    let diverges = match std.model.conforms(grant_model(take gone_start, all_laws()),
-        grant_bounds(), grant_boundary(), gone_trace) {
+    let MintCase(
+        start: take gone_start,
+        trace: take gone_trace,
+    ) = mint_case(false, refused_log(SawOther))
+    let diverges = match std.model.conforms(
+        grant_model(take gone_start, all_laws()),
+        grant_bounds(),
+        grant_boundary(),
+        gone_trace,
+    ) {
         Diverged(2, _, NoTransition) => true,
         _ => false,
     }

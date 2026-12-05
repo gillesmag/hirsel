@@ -42,11 +42,14 @@ fn place(mut r: Spans) -> Result[(), runner.RegisterError] {
 
 // identity ++ fingerprint(A) ++ fingerprint(row schemas), as a client builds a query's key.
 fn k_span() -> Bytes {
-    let result_schema = result.unwrap(
-        runner.query_result_schema(std.codec.of_unit(), result.unwrap(query_slots())))
-    runner.entry_key(code.identity(code.describe(span)),
+    let result_schema = result
+        .unwrap(runner.query_result_schema(std.codec.of_unit(), result.unwrap(query_slots())))
+    runner.entry_key(
+        code.identity(code.describe(span)),
         result.unwrap(std.codec.schema_fingerprint(std.codec.of_u64())),
-        std.codec.fingerprint_of(result_schema), None)
+        std.codec.fingerprint_of(result_schema),
+        None,
+    )
 }
 
 fn arg(n: u64) -> Bytes {
@@ -89,9 +92,26 @@ fn drive(take d: D) -> () waits {
     // The session task funds the connection owner's floor and its pool, which at 128 KiB
     // frames is above 2 MiB.
     let unbound: Option[runner.BindGrant[()]] = None
-    let (cn, session) = result.unwrap(wire_client.pair_config(d.tasks, d.net, HostSockets, d.clock,
-        d.random, take unbound, None, d.head, d.post, code.describe(place), keys, None, config,
-        8388608u64))
+    let (
+        cn,
+        session,
+    ) = result
+        .unwrap(wire_client.pair_config(
+        d.tasks,
+        d.net,
+        HostSockets,
+        d.clock,
+        d.random,
+        take unbound,
+        None,
+        d.head,
+        d.post,
+        code.describe(place),
+        keys,
+        None,
+        config,
+        8388608u64,
+    ))
     wire_client.send_frame(cn, Subscribe(1u32, 0u32, arg(d.covered), None, None, None))
     initial(cn, 1u32, d.covered)
     wire_client.send_frame(cn, Subscribe(2u32, 0u32, arg(0u64), None, None, None))
@@ -103,13 +123,17 @@ fn drive(take d: D) -> () waits {
 }
 
 fn fill(mut db: store.Db, t: store.Table[u64, u64], from: u64, to: u64) -> () waits {
-    let done = store.run(mut db, None, (store.copy_env(from), store.copy_env(t), store.copy_env(
-        to)), fn(mut tx, call_env) -> Result[(), store.Error] {
-        for k in call_env.0 .. call_env.2 {
-            store.put(mut tx, call_env.1, k, k)?
-        }
-        Ok(())
-    })
+    let done = store.run(
+        mut db,
+        None,
+        (store.copy_env(from), store.copy_env(t), store.copy_env(to)),
+        fn(mut tx, call_env) -> Result[(), store.Error] {
+            for k in call_env.0 .. call_env.2 {
+                store.put(mut tx, call_env.1, k, k)?
+            }
+            Ok(())
+        },
+    )
     match take done {
         Ok(Committed(_)) => (),
         _ => fail("runner_cover: a fixture put"),
@@ -120,8 +144,14 @@ pub fn replay() -> runner.ReplayEntry[(), Hc] {
     runner.replay_entry(code.describe(place), code.describe(schema), 1048576u64)
 }
 
-pub fn main(clock: Clock, random: Random, tasks: Tasks, net: Net, argv: Args,
-    trace_sink: Telemetry) -> Result[(), Exit] waits {
+pub fn main(
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    argv: Args,
+    trace_sink: Telemetry,
+) -> Result[(), Exit] waits {
     let Some(m) = args.get(argv, 0) else {
         return Error(Exit(status: 2))
     }
@@ -130,8 +160,12 @@ pub fn main(clock: Clock, random: Random, tasks: Tasks, net: Net, argv: Args,
     } else {
         10u64
     }
-    let mut db = result.unwrap(store.memory(clock, random,
-        store.writer_opening(Memory, 1074790400u64, store.default_settings())))
+    let mut db = result
+        .unwrap(store.memory(
+        clock,
+        random,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+    ))
     let h = match store.bind_declaration(mut db, Migrate, schema) {
         Ok(take h) => take h,
         Error(_) => return Error(Exit(status: 5)),
@@ -148,12 +182,27 @@ pub fn main(clock: Clock, random: Random, tasks: Tasks, net: Net, argv: Args,
     }
     let (head, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(64u64)
     let mail = result.unwrap(runner.mailbox(4u64, RowsOnly))
-    let d = D(head: take head, post: runner.post(mail), clock: clock, tasks: tasks, net: net,
-        random: random, covered: covered)
+    let d = D(
+        head: take head,
+        post: runner.post(mail),
+        clock: clock,
+        tasks: tasks,
+        net: net,
+        random: random,
+        covered: covered,
+    )
     let driving = task.spawn(tasks, bytes 33554432u64, take d, drive)
-    match runner.place_head(take db, code.describe(place), 1048576u64, code.describe(schema),
-        take inbox, take mail, tasks, 1048576u64,
-        runner.head_telemetry(trace_sink, random, 1000000u64)) {
+    match runner.place_head(
+        take db,
+        code.describe(place),
+        1048576u64,
+        code.describe(schema),
+        take inbox,
+        take mail,
+        tasks,
+        1048576u64,
+        runner.head_telemetry(trace_sink, random, 1000000u64),
+    ) {
         Ok(()) => (),
         Error(_) => return Error(Exit(status: 4)),
     }

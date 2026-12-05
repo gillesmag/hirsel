@@ -19,26 +19,42 @@ fn num(j: J) -> u64 {
 }
 
 fn w_val[in r](take w: Writer[J, in r]) -> Result[Child[J], BuildError] {
-    emit(take w, Arr(emit(fn(take xs: Writer[SeqSpan[J], in r]) -> Result[Child[SeqSpan[J]],
-        BuildError] {
-        writer.append(mut xs, fn(take x: Writer[J, in r]) -> Result[Child[J], BuildError] {
-            emit(take x, Num(4))
-        })?
-        writer.append(mut xs, fn(take x: Writer[J, in r]) -> Result[Child[J], BuildError] {
-            emit(take x, Str("abc"))
-        })?
-        writer.append(mut xs, fn(take x: Writer[J, in r]) -> Result[Child[J], BuildError] {
-            emit(take x, Num(7))
-        })?
-        writer.close(take xs)
-    })))
+    emit(
+        take w,
+        Arr(emit(
+            fn(take xs: Writer[SeqSpan[J], in r]) -> Result[Child[SeqSpan[J]], BuildError] {
+                writer.append(
+                    mut xs,
+                    fn(take x: Writer[J, in r]) -> Result[Child[J], BuildError] {
+                        emit(take x, Num(4))
+                    },
+                )?
+                writer.append(
+                    mut xs,
+                    fn(take x: Writer[J, in r]) -> Result[Child[J], BuildError] {
+                        emit(take x, Str("abc"))
+                    },
+                )?
+                writer.append(
+                    mut xs,
+                    fn(take x: Writer[J, in r]) -> Result[Child[J], BuildError] {
+                        emit(take x, Num(7))
+                    },
+                )?
+                writer.close(take xs)
+            },
+        )),
+    )
 }
 
 fn make(r: Region) -> Result[J in r, BuildError] {
-    match build_stream_in(r, bytes 200, fn(take w: Writer[J, in r]) -> Result[Child[J],
-        BuildError] {
-        w_val(take w)
-    }) {
+    match build_stream_in(
+        r,
+        bytes 200,
+        fn(take w: Writer[J, in r]) -> Result[Child[J], BuildError] {
+            w_val(take w)
+        },
+    ) {
         Ok(take b) => Ok(finish(take b)),
         Error(e) => Error(e),
     }
@@ -71,19 +87,21 @@ fn go() -> u64 {
 }
 
 fn refused() -> u64 {
-    let got = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 216 {
-            region r {
-                match make(r) {
-                    Ok(Arr(xs)) => {
-                        let _ = seq.index_in(r, xs)
-                        1u64
-                    },
-                    _ => 4u64,
+    let got = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 216 {
+                region r {
+                    match make(r) {
+                        Ok(Arr(xs)) => {
+                            let _ = seq.index_in(r, xs)
+                            1u64
+                        },
+                        _ => 4u64,
+                    }
                 }
             }
-        }
-    })
+        },
+    )
     match caught(take got) {
         Some(e) => e.requested,
         None => 5u64

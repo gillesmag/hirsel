@@ -43,8 +43,14 @@ type Object {
     hash_index: Inline[MemberRef, 32]
 }
 
-type Value = Null | True | False | Number(Text) | Str(Text) | Array(Elements) | ObjectValue(
-    ObjectRef)
+type Value =
+    Null
+    | True
+    | False
+    | Number(Text)
+    | Str(Text)
+    | Array(Elements)
+    | ObjectValue(ObjectRef)
 
 type Document {
     nodes: List[Value],
@@ -362,8 +368,13 @@ fn checksum(doc: Document, input: Bytes, root: NodeRef) -> u64 {
 
 pub fn benchmark(text: String) -> Result[u64, Capacity] {
     let input = string.as_bytes(text)
-    let mut doc = Document(nodes: list.new(), elements: list.new(), members: list.new(),
-        objects: list.new(), decoded: list.new())
+    let mut doc = Document(
+        nodes: list.new(),
+        elements: list.new(),
+        members: list.new(),
+        objects: list.new(),
+        decoded: list.new(),
+    )
     let mut c = Cursor(index: 0, line: 1, column: 0)
     skip_whitespace(input, mut c)
     match read_node(mut doc, input, mut c) {
@@ -371,11 +382,13 @@ pub fn benchmark(text: String) -> Result[u64, Capacity] {
         Error(Memory(capacity)) => Error(capacity),
         Ok(root) => {
             skip_whitespace(input, mut c)
-            Ok(if c.index == list.len(input) {
-                checksum(doc, input, root)
-            } else {
-                0
-            })
+            Ok(
+                if c.index == list.len(input) {
+                    checksum(doc, input, root)
+                } else {
+                    0
+                },
+            )
         },
     }
 }

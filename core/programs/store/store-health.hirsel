@@ -25,13 +25,20 @@ pub fn on_unhealthy[M: send](mut db: Db, take to: Sender[M], take m: M) -> Resul
     if !object_writer_open(db) {
         return Error(Missing("head"))
     }
-    write_disk(mut db.disk, (take to, take m), scoped fn(mut state: DiskState, take supplied: (
-        Sender[M], M)) -> Result[(), Error] {
-        if let ObjectBackend(mut writer) = state.backend {
-            let (take destination, take message) = take supplied
-            return failure_result_from_rep(object_writer.watch_unhealthy(mut writer, state.tasks,
-                take destination, take message))
-        }
-        Error(Missing("head"))
-    })
+    write_disk(
+        mut db.disk,
+        (take to, take m),
+        scoped fn(mut state: DiskState, take supplied: (Sender[M], M)) -> Result[(), Error] {
+            if let ObjectBackend(mut writer) = state.backend {
+                let (take destination, take message) = take supplied
+                return failure_result_from_rep(object_writer.watch_unhealthy(
+                    mut writer,
+                    state.tasks,
+                    take destination,
+                    take message,
+                ))
+            }
+            Error(Missing("head"))
+        },
+    )
 }

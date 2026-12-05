@@ -1,26 +1,45 @@
 fn copy_block_bank[I: plain + shareable + send](bank: BlockBank[I]) -> BlockBank[I] {
-    BlockBank(rows: directory_blocks.snapshot(bank.rows), row_count: bank.row_count,
-        mask: bank.mask, introduced: 0)
+    BlockBank(
+        rows: directory_blocks.snapshot(bank.rows),
+        row_count: bank.row_count,
+        mask: bank.mask,
+        introduced: 0,
+    )
 }
 
-fn set_next[I: plain + shareable + send](mut bank: BlockBank[I], previous: u64, bucket: u64,
-    value: I) {
+fn set_next[I: plain + shareable + send](
+    mut bank: BlockBank[I],
+    previous: u64,
+    bucket: u64,
+    value: I,
+) {
     if previous == 0 {
-        directory_blocks.edit(mut bank.rows, bucket / SLOT_GROUP, scoped fn(mut group: RowGroup[
-            I]) {
-            group.buckets[bucket % SLOT_GROUP] = value
-        })
+        directory_blocks.edit(
+            mut bank.rows,
+            bucket / SLOT_GROUP,
+            scoped fn(mut group: RowGroup[I]) {
+                group.buckets[bucket % SLOT_GROUP] = value
+            },
+        )
     } else {
         let at = previous - 1
-        directory_blocks.edit(mut bank.rows, at / SLOT_GROUP, scoped fn(mut group: RowGroup[I]) {
-            group.links[at % SLOT_GROUP] = value
-        })
+        directory_blocks.edit(
+            mut bank.rows,
+            at / SLOT_GROUP,
+            scoped fn(mut group: RowGroup[I]) {
+                group.links[at % SLOT_GROUP] = value
+            },
+        )
     }
 }
 
 // The row before `row` in its bucket, or zero when `row` is first.
-fn row_before[I: plain + shareable + send](bank: BlockBank[I], bucket: u64, row: u64, decode: fn(
-    I) -> u64 noalloc) -> u64 noalloc {
+fn row_before[I: plain + shareable + send](
+    bank: BlockBank[I],
+    bucket: u64,
+    row: u64,
+    decode: fn(I) -> u64 noalloc,
+) -> u64 noalloc {
     let mut previous = 0u64
     let mut at = first_row(bank, bucket, decode)
     // Unbounded: follows a row chain to its end.
@@ -32,8 +51,12 @@ fn row_before[I: plain + shareable + send](bank: BlockBank[I], bucket: u64, row:
 }
 
 // Rows stay dense: the last row moves into the place of the removed one.
-fn block_remove[I: plain + shareable + send](mut bank: BlockBank[I], hash: u64, encode: fn(u64) ->
-    I, decode: fn(I) -> u64 noalloc) {
+fn block_remove[I: plain + shareable + send](
+    mut bank: BlockBank[I],
+    hash: u64,
+    encode: fn(u64) -> I,
+    decode: fn(I) -> u64 noalloc,
+) {
     let mark = decode(encode(hash))
     let bucket = block_bucket(bank, hash)
     let mut previous = 0u64
@@ -56,18 +79,26 @@ fn block_remove[I: plain + shareable + send](mut bank: BlockBank[I], hash: u64, 
         set_next(mut bank, before, home, encode(row))
         let next = encode(block_next(bank, last, decode))
         let at = row - 1
-        directory_blocks.edit(mut bank.rows, at / SLOT_GROUP, scoped fn(mut group: RowGroup[I]) {
-            group.links[at % SLOT_GROUP] = next
-            group.hashes[at % SLOT_GROUP] = encode(moved)
-        })
+        directory_blocks.edit(
+            mut bank.rows,
+            at / SLOT_GROUP,
+            scoped fn(mut group: RowGroup[I]) {
+                group.links[at % SLOT_GROUP] = next
+                group.hashes[at % SLOT_GROUP] = encode(moved)
+            },
+        )
     }
     bank.row_count = last - 1
 }
 
 // Split the 256 lower partners into their old and new buckets by the hash each
 // row keeps. Both sides keep their traversal order.
-fn grow_blocks[I: plain + shareable + send](mut bank: BlockBank[I], capacity: u64, encode: fn(
-    u64) -> I, decode: fn(I) -> u64 noalloc) {
+fn grow_blocks[I: plain + shareable + send](
+    mut bank: BlockBank[I],
+    capacity: u64,
+    encode: fn(u64) -> I,
+    decode: fn(I) -> u64 noalloc,
+) {
     let zero = encode(0)
     while directory_blocks.count(bank.rows) < capacity / SLOT_GROUP limit capacity / SLOT_GROUP {
         let start = directory_blocks.count(bank.rows) * SLOT_GROUP
@@ -99,10 +130,14 @@ fn grow_blocks[I: plain + shareable + send](mut bank: BlockBank[I], capacity: u6
 
 // The reverse of a split: each bucket of the last group joins its lower
 // partner. The caller has left no row in the last group.
-fn shrink_blocks[I: plain + shareable + send](mut bank: BlockBank[I], capacity: u64, encode: fn(
-    u64) -> I, decode: fn(I) -> u64 noalloc) {
-    while directory_blocks.count(bank.rows) > capacity / SLOT_GROUP limit directory_blocks.count(
-        bank.rows) {
+fn shrink_blocks[I: plain + shareable + send](
+    mut bank: BlockBank[I],
+    capacity: u64,
+    encode: fn(u64) -> I,
+    decode: fn(I) -> u64 noalloc,
+) {
+    while directory_blocks.count(bank.rows)
+        > capacity / SLOT_GROUP limit directory_blocks.count(bank.rows) {
         let start = (directory_blocks.count(bank.rows) - 1) * SLOT_GROUP
         for upper in start .. start + SLOT_GROUP {
             let head = first_row(bank, upper, decode)
@@ -125,19 +160,31 @@ fn shrink_blocks[I: plain + shareable + send](mut bank: BlockBank[I], capacity: 
     }
 }
 
-fn finish_blocks[I: plain + shareable + send](base: BlockBank[I], take draft: BlockBank[I]) -> Arc[
-    BlockBank[I]] {
+fn finish_blocks[I: plain + shareable + send](
+    base: BlockBank[I],
+    take draft: BlockBank[I],
+) -> Arc[BlockBank[I]] {
     let mut bank = take draft
-    bank.introduced = option.unwrap(charge.counted(bytes[BlockBank[I]])) +
-        directory_blocks.introduced(bank.rows, base.rows, option.unwrap(charge.counted(
-        bytes[RowGroup[I]])))
+    bank
+        .introduced = option.unwrap(charge.counted(bytes[BlockBank[I]]))
+        + directory_blocks.introduced(
+            bank.rows,
+            base.rows,
+            option.unwrap(charge.counted(bytes[RowGroup[I]])),
+        )
     arc.new(take bank)
 }
 
 // The table grows before it takes rows and shrinks after it loses them, so a
 // patch never both adds a group and drops one.
-fn patch_blocks[I: plain + shareable + send](base: BlockBank[I], removed: List[u64], added: List[
-    u64], capacity: u64, encode: fn(u64) -> I, decode: fn(I) -> u64 noalloc) -> Arc[BlockBank[I]] {
+fn patch_blocks[I: plain + shareable + send](
+    base: BlockBank[I],
+    removed: List[u64],
+    added: List[u64],
+    capacity: u64,
+    encode: fn(u64) -> I,
+    decode: fn(I) -> u64 noalloc,
+) -> Arc[BlockBank[I]] {
     let mut bank = copy_block_bank(base)
     grow_blocks(mut bank, capacity, encode, decode)
     for hash in removed {
@@ -197,8 +244,12 @@ fn flat_copy(flat: FlatRows) -> FlatRows {
     list.extend(mut buckets, flat.buckets)
     list.extend(mut links, flat.links)
     list.extend(mut hashes, flat.hashes)
-    FlatRows(buckets: take buckets, links: take links, hashes: take hashes,
-        row_count: flat.row_count)
+    FlatRows(
+        buckets: take buckets,
+        links: take links,
+        hashes: take hashes,
+        row_count: flat.row_count,
+    )
 }
 
 // A private copy of the bank's rows without the removed ones.
@@ -229,8 +280,11 @@ fn remaining_rows(bank: Bank, removed: List[u64]) -> Draft {
     }
 }
 
-fn pour_blocks[I: plain + shareable + send](mut into: Draft, from: BlockBank[I], decode: fn(I) ->
-    u64 noalloc) {
+fn pour_blocks[I: plain + shareable + send](
+    mut into: Draft,
+    from: BlockBank[I],
+    decode: fn(I) -> u64 noalloc,
+) {
     for row in 1u64 ..= from.row_count {
         draft_insert(mut into, row_hash(from, row, decode))
     }
@@ -283,8 +337,12 @@ fn tree_holds(tree: Option[Arc[page_layout.Page]], key: Bytes) -> bool {
 
 // A Log trim removes the lowest keys of its collection. Walk them in key
 // order and return the first key that the commit kept.
-fn trimmed_rows(page: Arc[page_layout.Page], after: Option[Arc[page_layout.Page]], id: u32,
-    mut removed: List[u64]) -> Option[Bytes] {
+fn trimmed_rows(
+    page: Arc[page_layout.Page],
+    after: Option[Arc[page_layout.Page]],
+    id: u32,
+    mut removed: List[u64],
+) -> Option[Bytes] {
     let image = page_layout.image_of(page)
     if page_layout.level(image) != 0 {
         for slot in 0u64 .. page_layout.count(image) {
@@ -343,8 +401,11 @@ type Changes {
 // The hashes of the keys that the commit's rows removed from, and added to,
 // the collections held in memory. Both trees answer for each key, so the
 // result does not depend on how the commit staged or placed its rows.
-fn changes(base_root: Arc[page_layout.Page], root: Arc[page_layout.Page], rows: pages.DataRows) ->
-    Changes {
+fn changes(
+    base_root: Arc[page_layout.Page],
+    root: Arc[page_layout.Page],
+    rows: pages.DataRows,
+) -> Changes {
     let mut out = Changes(gone: list.new(), added: list.new())
     let mut trims: List[Trim] = list.new()
     let count = pages.data_row_count(rows)
@@ -388,8 +449,12 @@ fn changes(base_root: Arc[page_layout.Page], root: Arc[page_layout.Page], rows: 
 // The bank of `root`, given the bank of `base_root` and the rows that turn one
 // head into the other. The inner None keeps the bank: no key came or went.
 // The outer None is a row count that no bank can hold.
-pub fn patch(bank: Bank, base_root: Arc[page_layout.Page], root: Arc[page_layout.Page],
-    rows: pages.DataRows) -> Option[Option[Replacement]] {
+pub fn patch(
+    bank: Bank,
+    base_root: Arc[page_layout.Page],
+    root: Arc[page_layout.Page],
+    rows: pages.DataRows,
+) -> Option[Option[Replacement]] {
     let Changes(gone: take removed, added: take added) = changes(base_root, root, rows)
     if list.len(removed) == 0 && list.len(added) == 0 {
         return Some(None)
@@ -398,12 +463,24 @@ pub fn patch(bank: Bank, base_root: Arc[page_layout.Page], root: Arc[page_layout
     let capacity = capacity_for(count)?
     match bank {
         NarrowBlocks(base) if capacity > SLOT_GROUP && narrow_capacity(capacity) => {
-            return Some(Some(Patched(NarrowBlocks(patch_blocks(base, removed, added, capacity,
-                narrow_index, widen_index)))))
+            return Some(Some(Patched(NarrowBlocks(patch_blocks(
+                base,
+                removed,
+                added,
+                capacity,
+                narrow_index,
+                widen_index,
+            )))))
         },
         WideBlocks(base) if !narrow_capacity(capacity) => {
-            return Some(Some(Patched(WideBlocks(patch_blocks(base, removed, added, capacity,
-                wide_index, wide_index)))))
+            return Some(Some(Patched(WideBlocks(patch_blocks(
+                base,
+                removed,
+                added,
+                capacity,
+                wide_index,
+                wide_index,
+            )))))
         },
         FlatBank(base) if list.len(base.buckets) == capacity => {
             let mut flat = flat_copy(base)
@@ -444,8 +521,11 @@ pub fn row_hashes(bank: Bank) -> List[u64] {
             }
         },
     }
-    list.sort(mut out, scoped fn(a, b) {
-        order.compare(a, b)
-    })
+    list.sort(
+        mut out,
+        scoped fn(a, b) {
+            order.compare(a, b)
+        },
+    )
     take out
 }

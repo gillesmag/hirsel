@@ -11,8 +11,14 @@ const WALK_LAW_LATENCY_NS: u64 = 80000000
 // budget is a little over three of them.
 const WALK_LAW_PLAN_OP_MS: u64 = 250
 
-fn walk_budget_sim(tasks: Tasks, c: Clock, seed: u64, take holds: List[s3.sim.Hold],
-    latency_ns: u64, original: s3.sim.Report) -> Result[s3.bucket.Bucket, Error] waits {
+fn walk_budget_sim(
+    tasks: Tasks,
+    c: Clock,
+    seed: u64,
+    take holds: List[s3.sim.Hold],
+    latency_ns: u64,
+    original: s3.sim.Report,
+) -> Result[s3.bucket.Bucket, Error] waits {
     let uncut = bucket_law_wire_cut(0xffffffffffffffffu64, false)
     let mut sim_spec = s3.bucket.spec(seed)
     sim_spec.cut = Some(uncut)
@@ -29,8 +35,12 @@ fn walk_budget_sim(tasks: Tasks, c: Clock, seed: u64, take holds: List[s3.sim.Ho
 }
 
 @test
-fn test_archive_walk_outlasts_op_ms(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    DeployError] waits {
+fn test_archive_walk_outlasts_op_ms(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
     let setup = df_complete_expired_sim(tasks, c, 39721)
     let (point, opts, take keys) = deploy_result(restore_parallel_fixture(d, setup, r, tasks))?
     let original = s3.bucket.finish(take setup)
@@ -42,11 +52,20 @@ fn test_archive_walk_outlasts_op_ms(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     list.push(mut holds, take hold)
     let stalled = deploy_result(walk_budget_sim(tasks, c, 39722, take holds, 0, original))?
     {
-        let mut sink = deploy_result(arch_law_sink_client(stalled, tasks, 39724,
-            RESTORE_LAW_PREFIX))?
+        let mut sink = deploy_result(arch_law_sink_client(
+            stalled,
+            tasks,
+            39724,
+            RESTORE_LAW_PREFIX,
+        ))?
         let began = host.mono_ns(stalled.time)
-        let outcome = review_archive(mut sink, parent, VerifyGraphs, disk_test_directory(d),
-            WALK_LAW_OP_MS)
+        let outcome = review_archive(
+            mut sink,
+            parent,
+            VerifyGraphs,
+            disk_test_directory(d),
+            WALK_LAW_OP_MS,
+        )
         let took = host.mono_ns(stalled.time) - began
         match take outcome {
             Error(Remote(_)) => (),
@@ -57,16 +76,27 @@ fn test_archive_walk_outlasts_op_ms(d: Dir, c: Clock, r: Random, tasks: Tasks) -
         }
     }
     let _ = s3.bucket.finish(take stalled)
-    let slow = deploy_result(walk_budget_sim(tasks, c, 39726, list.new(), WALK_LAW_LATENCY_NS,
-        original))?
+    let slow = deploy_result(walk_budget_sim(
+        tasks,
+        c,
+        39726,
+        list.new(),
+        WALK_LAW_LATENCY_NS,
+        original,
+    ))?
     let mut failed = string.new()
     let verify_from = host.mono_ns(slow.time)
     let mut verify_to = verify_from
     let mut plan_took = 0u64
     {
         let mut sink = deploy_result(arch_law_sink_client(slow, tasks, 39728, RESTORE_LAW_PREFIX))?
-        let reviewed = review_archive(mut sink, parent, VerifyGraphs, disk_test_directory(d),
-            WALK_LAW_OP_MS)
+        let reviewed = review_archive(
+            mut sink,
+            parent,
+            VerifyGraphs,
+            disk_test_directory(d),
+            WALK_LAW_OP_MS,
+        )
         verify_to = host.mono_ns(slow.time)
         match take reviewed {
             Ok(take seen) => if list.len(seen.intervals) == 0 {
@@ -84,11 +114,28 @@ fn test_archive_walk_outlasts_op_ms(d: Dir, c: Clock, r: Random, tasks: Tasks) -
         }
     }
     let dest = disk_test_directory(d)
-    let client = deploy_result(df_client_host(slow.endpoint, slow.time, tasks, "spare.test", 39729,
-        RESTORE_LAW_PREFIX, 8))?
+    let client = deploy_result(df_client_host(
+        slow.endpoint,
+        slow.time,
+        tasks,
+        "spare.test",
+        39729,
+        RESTORE_LAW_PREFIX,
+        8,
+    ))?
     let restore_from = host.mono_ns(slow.time)
-    let restored = restore_from_archive_funded(tasks, take client, parent, dest, slow.time, r, opts,
-        Boundary(point.token),[83; 16], WALK_LAW_OP_MS)
+    let restored = restore_from_archive_funded(
+        tasks,
+        take client,
+        parent,
+        dest,
+        slow.time,
+        r,
+        opts,
+        Boundary(point.token),
+        [83; 16],
+        WALK_LAW_OP_MS,
+    )
     let restore_took = host.mono_ns(slow.time) - restore_from
     let report = s3.bucket.finish(take slow)
     let child = match take restored {
@@ -103,11 +150,13 @@ fn test_archive_walk_outlasts_op_ms(d: Dir, c: Clock, r: Random, tasks: Tasks) -
         string.push(mut message, failed)
         fail(take message)
     }
-    if verify_to - verify_from <= budget_ns || plan_took <= WALK_LAW_PLAN_OP_MS * 1000000 ||
-        restore_took <= budget_ns {
+    if verify_to - verify_from <= budget_ns
+        || plan_took <= WALK_LAW_PLAN_OP_MS * 1000000
+        || restore_took <= budget_ns {
         let mut message = string.from(
-            "the law's archive is too small for op_ms: verify, plan, restore took ns")
-        for took in[verify_to - verify_from, plan_took, restore_took] {
+            "the law's archive is too small for op_ms: verify, plan, restore took ns",
+        )
+        for took in [verify_to - verify_from, plan_took, restore_took] {
             string.push(mut message, " ")
             string.push_u64(mut message, took)
         }
@@ -137,27 +186,56 @@ fn test_archive_walk_outlasts_op_ms(d: Dir, c: Clock, r: Random, tasks: Tasks) -
 // far more than one `op_ms` in all. Every request answers inside `op_ms`, so
 // both succeed: the budget bounds each destination request, never the walk.
 @test
-fn test_archive_bucket_walk_outlasts_op_ms(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    DeployError] waits {
+fn test_archive_bucket_walk_outlasts_op_ms(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
     let setup = df_complete_expired_sim(tasks, c, 39741)
     let (point, opts, _) = deploy_result(restore_parallel_fixture(d, setup, r, tasks))?
     let original = s3.bucket.finish(take setup)
     let parent = point.token.parent
     let budget_ns = WALK_LAW_OP_MS * 1000000
-    let slow = deploy_result(walk_budget_sim(tasks, c, 39742, list.new(), WALK_LAW_LATENCY_NS,
-        original))?
+    let slow = deploy_result(walk_budget_sim(
+        tasks,
+        c,
+        39742,
+        list.new(),
+        WALK_LAW_LATENCY_NS,
+        original,
+    ))?
     let names = RestoreNamespaces(source_place: None, host_stream: None)
     let mut failed = string.new()
     let mut restore_took = 0u64
     let mut preview_took = 0u64
     {
-        let source = deploy_result(df_client_host(slow.endpoint, slow.time, tasks, "spare.test",
-            39743, RESTORE_LAW_PREFIX, 8))?
+        let source = deploy_result(df_client_host(
+            slow.endpoint,
+            slow.time,
+            tasks,
+            "spare.test",
+            39743,
+            RESTORE_LAW_PREFIX,
+            8,
+        ))?
         let mut dst = deploy_result(arch_law_sink_client(slow, tasks, 39744, "walk-restore/"))?
         let from = host.mono_ns(slow.time)
-        let restored = restore_to_bucket_funded(tasks, ArchivedStore(take source, parent,
-            WALK_LAW_OP_MS), mut dst, "bucket", names, disk_test_directory(d), slow.time, r, opts,
-            Boundary(point.token),[84; 16], WALK_LAW_OP_MS, plain_restore_release)
+        let restored = restore_to_bucket_funded(
+            tasks,
+            ArchivedStore(take source, parent, WALK_LAW_OP_MS),
+            mut dst,
+            "bucket",
+            names,
+            disk_test_directory(d),
+            slow.time,
+            r,
+            opts,
+            Boundary(point.token),
+            [84; 16],
+            WALK_LAW_OP_MS,
+            plain_restore_release,
+        )
         restore_took = host.mono_ns(slow.time) - from
         match take restored {
             Ok(done) => if done.point.main_version != point.main_version || done.child == parent {
@@ -167,19 +245,43 @@ fn test_archive_bucket_walk_outlasts_op_ms(d: Dir, c: Clock, r: Random, tasks: T
         }
     }
     {
-        let mut sink = deploy_result(df_client_host(slow.endpoint, slow.time, tasks, "spare.test",
-            39745, RESTORE_LAW_PREFIX, 8))?
+        let mut sink = deploy_result(df_client_host(
+            slow.endpoint,
+            slow.time,
+            tasks,
+            "spare.test",
+            39745,
+            RESTORE_LAW_PREFIX,
+            8,
+        ))?
         let child = StoreId(hi: 39746, lo: 1)
-        let hold = match preview_admit(mut sink, child, point.token, PreviewSettings(
-            until_ms: 18446744073709551615u64), WALK_LAW_OP_MS) {
+        let hold = match preview_admit(
+            mut sink,
+            child,
+            point.token,
+            PreviewSettings(until_ms: 18446744073709551615u64),
+            WALK_LAW_OP_MS,
+        ) {
             Ok(take admitted) => take admitted,
             Error(_) => fail("the slow archive refused a Preview hold"),
         }
         let mut dst = deploy_result(arch_law_sink_client(slow, tasks, 39747, "walk-preview/"))?
         let from = host.mono_ns(slow.time)
-        let mounted = mount_preview_bucket_funded(tasks, preview_archive(sink), hold, point,
-            mut dst, "bucket", names, disk_test_directory(d),[85; 16], slow.time, r, opts,
-            WALK_LAW_OP_MS)
+        let mounted = mount_preview_bucket_funded(
+            tasks,
+            preview_archive(sink),
+            hold,
+            point,
+            mut dst,
+            "bucket",
+            names,
+            disk_test_directory(d),
+            [85; 16],
+            slow.time,
+            r,
+            opts,
+            WALK_LAW_OP_MS,
+        )
         preview_took = host.mono_ns(slow.time) - from
         match take mounted {
             Ok(done) => if done.child != child {
@@ -196,8 +298,9 @@ fn test_archive_bucket_walk_outlasts_op_ms(d: Dir, c: Clock, r: Random, tasks: T
     }
     if restore_took <= budget_ns || preview_took <= budget_ns {
         let mut message = string.from(
-            "the law's archive is too small for op_ms: restore, preview took ns")
-        for took in[restore_took, preview_took] {
+            "the law's archive is too small for op_ms: restore, preview took ns",
+        )
+        for took in [restore_took, preview_took] {
             string.push(mut message, " ")
             string.push_u64(mut message, took)
         }

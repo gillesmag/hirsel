@@ -9,8 +9,13 @@ fn same_grants(a: launcher.Grants, b: launcher.Grants) -> bool {
 // The decision a request awaits: its source tree's digest (None for an attested or
 // publication input), the H its law gate ran against (None when ungated), and the facts
 // computed so far.
-fn decision_of(input: operator.Input, gate: Option[launcher.Green], stage: operator.DecisionStage,
-    grants: launcher.Grants, triggers: runner.TriggerReport) -> operator.Decision {
+fn decision_of(
+    input: operator.Input,
+    gate: Option[launcher.Green],
+    stage: operator.DecisionStage,
+    grants: launcher.Grants,
+    triggers: runner.TriggerReport,
+) -> operator.Decision {
     let root: Option[Bytes] = match gate {
         Some(green) => Some(clone(green.root)),
         None => None,
@@ -23,9 +28,18 @@ fn decision_of(input: operator.Input, gate: Option[launcher.Green], stage: opera
         Some(green) => Some(clone(green.toolchain)),
         None => None
     }
-    operator.Decision(gate_toolchain: toolchain, tree: tree, root: root, stage: stage,
-        grants: clone(grants), approvals: None, migration: None, triggers: clone(triggers),
-        classes: list.new(), sizing: None)
+    operator.Decision(
+        gate_toolchain: toolchain,
+        tree: tree,
+        root: root,
+        stage: stage,
+        grants: clone(grants),
+        approvals: None,
+        migration: None,
+        triggers: clone(triggers),
+        classes: list.new(),
+        sizing: None,
+    )
 }
 
 // Request d waits for the operator's decision on grant diff `diff`, durably and with no
@@ -34,20 +48,24 @@ fn hold(mut h: Host, d: Bytes, facts: operator.Decision) waits {
     let made = {
         let t = view h.t
         let shown = view facts
-        store.run(mut h.db, None, (store.copy_env(d), store.copy_env(t), store.copy_env(shown)), fn(
-            mut tx, call_env) -> Result[(), Refused] {
-            let Some(found) = st(store.fetch(tx, call_env.1.requests, call_env.0))? else {
-                return Ok(())
-            }
-            let mut row = found
-            if let Done(_) = row.status {
-                return Ok(())
-            }
-            row.status = Held(clone(call_env.2))
-            row.entries = None
-            st(store.put(mut tx, call_env.1.requests, call_env.0, row))?
-            Ok(())
-        })
+        store.run(
+            mut h.db,
+            None,
+            (store.copy_env(d), store.copy_env(t), store.copy_env(shown)),
+            fn(mut tx, call_env) -> Result[(), Refused] {
+                let Some(found) = st(store.fetch(tx, call_env.1.requests, call_env.0))? else {
+                    return Ok(())
+                }
+                let mut row = found
+                if let Done(_) = row.status {
+                    return Ok(())
+                }
+                row.status = Held(clone(call_env.2))
+                row.entries = None
+                st(store.put(mut tx, call_env.1.requests, call_env.0, row))?
+                Ok(())
+            },
+        )
     }
     if let Error(e) = decided(mut h, take made) {
         fail_request(mut h, d, class_of(e), refused_text(e))
@@ -57,8 +75,12 @@ fn hold(mut h: Host, d: Bytes, facts: operator.Decision) waits {
 // Request d's deploy ended at prepare on a report that needs the operator (RUNNER-SPEC
 // §14.6 "No default"): it holds on the Prepared-stage decision, in the transaction that
 // ends the attempt, and stays the group's active request.
-fn hold_prepared(mut tx: store.Tx, t: Tables, d: Bytes, preview: operator.Preview) -> Result[(),
-    Refused] {
+fn hold_prepared(
+    mut tx: store.Tx,
+    t: Tables,
+    d: Bytes,
+    preview: operator.Preview,
+) -> Result[(), Refused] {
     let Some(found) = st(store.fetch(tx, t.requests, d))? else {
         return Ok(())
     }
@@ -66,8 +88,13 @@ fn hold_prepared(mut tx: store.Tx, t: Tables, d: Bytes, preview: operator.Previe
     if let Done(_) = row.status {
         return Ok(())
     }
-    let mut facts = decision_of(row.input, row.gate, PreparedStage, preview.grants,
-        preview.triggers)
+    let mut facts = decision_of(
+        row.input,
+        row.gate,
+        PreparedStage,
+        preview.grants,
+        preview.triggers,
+    )
     if let Some(admission) = row.admission_plan {
         facts.root = clone(admission.root)
         facts.approvals = clone(admission.approvals)
@@ -86,17 +113,26 @@ fn needs_decision(h: Host, name: String, report: runner.TriggerReport) -> bool w
     if runner.trigger_report_unsettled(report) {
         return true
     }
-    let Ok(Some(row)) = store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db),
-        h.t.deploys, name) else {
+    let Ok(
+        Some(row),
+    ) = store.get(
+        result.unwrap(store.reader(h.db, 0u64)),
+        store.snapshot(h.db),
+        h.t.deploys,
+        name,
+    ) else {
         return false
     }
     let Some(request) = view row.request else {
-        return list.any(report.rows, fn(item: runner.TriggerScanRow) -> bool {
-            match item.class {
-                Held => true,
-                _ => false,
-            }
-        })
+        return list.any(
+            report.rows,
+            fn(item: runner.TriggerScanRow) -> bool {
+                match item.class {
+                    Held => true,
+                    _ => false,
+                }
+            },
+        )
     }
     let Ok(Some(r)) = request_row(h, request) else {
         return true
@@ -197,8 +233,15 @@ fn exact_fates(report: runner.TriggerReport, choices: places.Fates) -> bool {
 // otherwise they must be `fate.none()`), then repeats d's admission under them, with a
 // fresh attempt and deadline and `conn` as its owner; an admission or prepare that then
 // needs another decision waits again.
-fn decide(mut h: Host, conn: u64, d: Bytes, submitted_digest: Bytes, verdict: operator.Verdict,
-    now: Now, mut out: List[launcher.Request]) waits {
+fn decide(
+    mut h: Host,
+    conn: u64,
+    d: Bytes,
+    submitted_digest: Bytes,
+    verdict: operator.Verdict,
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
     let r = match request_row(h, d) {
         Ok(Some(r)) => r,
         Ok(None) => {
@@ -291,40 +334,51 @@ fn decide(mut h: Host, conn: u64, d: Bytes, submitted_digest: Bytes, verdict: op
         let approved = view diff
         let gave = view given
         let saw = view shown
-        store.run(mut h.db, None, (store.copy_env(d), deadline, store.copy_env(t), store.copy_env(
-            approved), store.copy_env(gave), store.copy_env(saw), store.copy_env(decision)), fn(
-            mut tx, call_env) -> Result[launcher.Attempt, Refused] {
-            let found = st(store.fetch(tx, call_env.2.requests, call_env.0))? ?=> |_| Missing(
-                "request")
-            if let Some(x) = st(store.fetch(tx, call_env.2.active, found.group.name))? {
-                if x != call_env.0 {
-                    return Error(Busy(0u64))
+        store.run(
+            mut h.db,
+            None,
+            (
+                store.copy_env(d),
+                deadline,
+                store.copy_env(t),
+                store.copy_env(approved),
+                store.copy_env(gave),
+                store.copy_env(saw),
+                store.copy_env(decision),
+            ),
+            fn(mut tx, call_env) -> Result[launcher.Attempt, Refused] {
+                let found = st(store.fetch(tx, call_env.2.requests, call_env.0))?
+                    ?=> |_| Missing("request")
+                if let Some(x) = st(store.fetch(tx, call_env.2.active, found.group.name))? {
+                    if x != call_env.0 {
+                        return Error(Busy(0u64))
+                    }
                 }
-            }
-            let mut row = found
-            let a = fresh_attempt(mut tx, call_env.2)?
-            row.attempt = a
-            row.deadline_ms = call_env.1
-            row.status = Open
-            row.approved = clone(call_env.3)
-            if let AdmissionStage = call_env.6.stage {
-                row.admission_plan = Some(clone(call_env.6))
-                row.prepared_plan = None
-                row.approved_entries = None
-            } else {
-                row.prepared_plan = Some(clone(call_env.6))
-                row.approved_entries = clone(row.entries)
-            }
-            if let PreparedStage = call_env.6.stage {
-                row.fates = clone(call_env.4)
-                row.shown = clone(call_env.5)
-            } else {
-                row.fates = None
-                row.shown = list.new()
-            }
-            st(store.put(mut tx, call_env.2.requests, call_env.0, row))?
-            Ok(a)
-        })
+                let mut row = found
+                let a = fresh_attempt(mut tx, call_env.2)?
+                row.attempt = a
+                row.deadline_ms = call_env.1
+                row.status = Open
+                row.approved = clone(call_env.3)
+                if let AdmissionStage = call_env.6.stage {
+                    row.admission_plan = Some(clone(call_env.6))
+                    row.prepared_plan = None
+                    row.approved_entries = None
+                } else {
+                    row.prepared_plan = Some(clone(call_env.6))
+                    row.approved_entries = clone(row.entries)
+                }
+                if let PreparedStage = call_env.6.stage {
+                    row.fates = clone(call_env.4)
+                    row.shown = clone(call_env.5)
+                } else {
+                    row.fates = None
+                    row.shown = list.new()
+                }
+                st(store.put(mut tx, call_env.2.requests, call_env.0, row))?
+                Ok(a)
+            },
+        )
     }
     let a = match decided(mut h, take made) {
         Ok(a) => a,
@@ -339,8 +393,12 @@ fn decide(mut h: Host, conn: u64, d: Bytes, submitted_digest: Bytes, verdict: op
 
 // The group's unresolved deploy row, if it runs request d.
 fn deploy_of(h: Host, name: String, d: Bytes) -> Option[DeployRow] waits {
-    match store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db), h.t.deploys,
-        name) {
+    match store.get(
+        result.unwrap(store.reader(h.db, 0u64)),
+        store.snapshot(h.db),
+        h.t.deploys,
+        name,
+    ) {
         Ok(Some(row)) if row.request == Some(clone(d)) => match row.outcome {
             Preparing => Some(clone(row)),
             Pending => Some(clone(row)),
@@ -378,10 +436,12 @@ fn open_phase(h: Host, name: String, d: Bytes, attempt: launcher.Attempt) -> ope
     if let Some(row) = deploy_of(h, name, d) {
         return match row.outcome {
             Pending => PendingPhase(row.attempt, row.activation),
-            Undecided(ProbeNew) => UndecidedPhase(row.attempt, row.activation,
-                "reconciling: probing NEW"),
-            Undecided(ProbeOld) => UndecidedPhase(row.attempt, row.activation,
-                "reconciling: probing OLD"),
+            Undecided(
+                ProbeNew,
+            ) => UndecidedPhase(row.attempt, row.activation, "reconciling: probing NEW"),
+            Undecided(
+                ProbeOld,
+            ) => UndecidedPhase(row.attempt, row.activation, "reconciling: probing OLD"),
             _ => PreparingPhase(row.attempt),
         }
     }
@@ -419,8 +479,15 @@ fn entry_diff(old: List[runner.Exported], new: List[runner.Exported]) -> List[op
                 break
             }
         }
-        list.push(mut lines, operator.EntryLine(identity: clone(o.described.identity),
-            change: change, previous_revision: Some(clone(o.revision)), revision: take revision))
+        list.push(
+            mut lines,
+            operator.EntryLine(
+                identity: clone(o.described.identity),
+                change: change,
+                previous_revision: Some(clone(o.revision)),
+                revision: take revision,
+            ),
+        )
     }
     for n in new {
         let mut known = false
@@ -431,13 +498,23 @@ fn entry_diff(old: List[runner.Exported], new: List[runner.Exported]) -> List[op
             }
         }
         if !known {
-            list.push(mut lines, operator.EntryLine(identity: clone(n.described.identity),
-                change: EntryAdded, previous_revision: None, revision: Some(clone(n.revision))))
+            list.push(
+                mut lines,
+                operator.EntryLine(
+                    identity: clone(n.described.identity),
+                    change: EntryAdded,
+                    previous_revision: None,
+                    revision: Some(clone(n.revision)),
+                ),
+            )
         }
     }
-    list.sort(mut lines, fn(a: operator.EntryLine, b: operator.EntryLine) -> Order {
-        order.compare(a.identity, b.identity)
-    })
+    list.sort(
+        mut lines,
+        fn(a: operator.EntryLine, b: operator.EntryLine) -> Order {
+            order.compare(a.identity, b.identity)
+        },
+    )
     lines
 }
 
@@ -461,8 +538,10 @@ fn deploy_held(h: Host, d: Bytes) -> Result[places.Fates, Refused] waits {
 }
 
 // Read the contract from the original Begin, including after a grant decision or reconnect.
-fn deploy_required_entries(h: Host, d: Bytes) -> Result[List[launcher.RequiredEntry],
-    Refused] waits {
+fn deploy_required_entries(
+    h: Host,
+    d: Bytes,
+) -> Result[List[launcher.RequiredEntry], Refused] waits {
     let row = request_row(h, d)? ?=> |_| Missing("deploy request")
     if let SourceInput(b) = row.input {
         let Some(m) = launcher.recorded_manifest(b) else {
@@ -530,16 +609,23 @@ fn old_entries(b: Bytes) -> Result[(Bytes, List[runner.Exported], Binding), Stri
 }
 
 // Preview can answer with a catalog refusal before it describes the candidate.
-fn previewed(b: Bytes, p: Prep, count: u64) -> Result[(Bytes, Bytes, List[runner.Exported], Option[
-    operator.SizingReview]), String] {
+fn previewed(
+    b: Bytes,
+    p: Prep,
+    count: u64,
+) -> Result[(Bytes, Bytes, List[runner.Exported], Option[operator.SizingReview]), String] {
     if let Some(take refusal) = runner.decode_preview_refusal(b) {
         return Error(take refusal)
     }
-    let runner.Preview(describe: take description, release: take release, answers: take answers) =
-        runner.decode_preview(b) ?=> |problem| describe_refusal(problem,
-        "preview: a malformed answer")
-    if description.digest != p.image || description.target != p.target || description.n_place !=
-        p.n_place {
+    let runner.Preview(
+        describe: take description,
+        release: take release,
+        answers: take answers,
+    ) = runner.decode_preview(b)
+        ?=> |problem| describe_refusal(problem, "preview: a malformed answer")
+    if description.digest != p.image
+        || description.target != p.target
+        || description.n_place != p.n_place {
         return Error("preview does not describe the selected assembly")
     }
     if list.len(description.revision) != 32u64 {
@@ -552,8 +638,8 @@ fn previewed(b: Bytes, p: Prep, count: u64) -> Result[(Bytes, Bytes, List[runner
         return Error("preview answer count")
     }
     let sizing = if let Some(declaration) = view description.sizing {
-        let evidence = runner.fit_declared_sizing(declaration, p.target,
-            p.root_limit) ?=> |take problem| runner.sizing_error(problem)
+        let evidence = runner.fit_declared_sizing(declaration, p.target, p.root_limit)
+            ?=> |take problem| runner.sizing_error(problem)
         let complete = match evidence {
             SizingFit(_) => true,
             SizingRequires(_) => false,
@@ -572,8 +658,12 @@ fn previewed(b: Bytes, p: Prep, count: u64) -> Result[(Bytes, Bytes, List[runner
 fn settlement_bytes(f: places.Fates, shown: List[runner.TriggerScanRow]) -> Bytes {
     let codec: std.codec.Codec[runner.Settlement] = std.codec.of()
     let mut raw: Bytes = list.new()
-    result.unwrap(
-        std.codec.encode(codec, mut raw, runner.Settlement(choices: clone(f), rows: clone(shown))))
+    result
+        .unwrap(std.codec.encode(
+        codec,
+        mut raw,
+        runner.Settlement(choices: clone(f), rows: clone(shown)),
+    ))
     raw
 }
 
@@ -597,13 +687,21 @@ fn migration_of(m: runner.ImportedMigration) -> operator.Migration {
             },
         }
     }
-    operator.Migration(digest: clone(m.digest), changes: take changes,
-        plan_digest: clone(m.plan_digest))
+    operator.Migration(
+        digest: clone(m.digest),
+        changes: take changes,
+        plan_digest: clone(m.plan_digest),
+    )
 }
 
 fn report_of(row: DeployRow, pause: operator.Pause) -> operator.Report {
-    operator.Report(fetch_ns: row.fetch_ns, assemble_ns: row.assemble_ns, pause: clone(pause),
-        preview: clone(row.preview), archive: None)
+    operator.Report(
+        fetch_ns: row.fetch_ns,
+        assemble_ns: row.assemble_ns,
+        pause: clone(pause),
+        preview: clone(row.preview),
+        archive: None,
+    )
 }
 
 fn same_attempt(a: launcher.Attempt, b: launcher.Attempt) -> bool {

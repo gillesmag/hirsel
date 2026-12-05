@@ -1,64 +1,137 @@
-fn l84_write_blob_pack(mut client: s3.Client, owner: StoreId, pack_seq: u64, first: u64,
-    frame_count: u64, value_bytes: u64) -> Result[(pages.HistoryRef, pages.PagePack, List[
-    format.TieredTarget]), Error] waits {
-    let mut draft = failure_result_from_rep(pager.begin_tiered_pack(store_key_to_rep(owner),
-        pack_seq, 4, frame_count * (value_bytes + 64) + 4096))?
+fn l84_write_blob_pack(
+    mut client: s3.Client,
+    owner: StoreId,
+    pack_seq: u64,
+    first: u64,
+    frame_count: u64,
+    value_bytes: u64,
+) -> Result[(pages.HistoryRef, pages.PagePack, List[format.TieredTarget]), Error] waits {
+    let mut draft = failure_result_from_rep(pager.begin_tiered_pack(
+        store_key_to_rep(owner),
+        pack_seq,
+        4,
+        frame_count * (value_bytes + 64) + 4096,
+    ))?
     let mut written: List[format.TieredTarget] = list.new()
     for offset in 0u64 .. frame_count {
         let stamp = first + offset
         let mut value: Bytes = list.with_capacity(value_bytes)
         list.fill(mut value, value_bytes, int.truncate(stamp))
-        let frame = manifest.PackFrame(stamp: stamp, size: value_bytes + 8, body: BlobBody(arc.new(
-            take value)))
-        let Some(ptr) = failure_result_from_rep(pager.add_tiered_pack_frame(mut draft, frame, 9,
-            failure_result_from_rep(pager.log_key(9, stamp))?, scoped fn(expected: u64) ->
-            page_layout.PagePtr {
-            fail("L84: a BLOB has no owning page edge")
-        }))? else {
+        let frame = manifest.PackFrame(
+            stamp: stamp,
+            size: value_bytes + 8,
+            body: BlobBody(arc.new(take value)),
+        )
+        let Some(
+            ptr,
+        ) = failure_result_from_rep(pager.add_tiered_pack_frame(
+            mut draft,
+            frame,
+            9,
+            failure_result_from_rep(pager.log_key(9, stamp))?,
+            scoped fn(expected: u64) -> page_layout.PagePtr {
+                fail("L84: a BLOB has no owning page edge")
+            },
+        ))? else {
             fail("L84: the fixture BLOBs fit in one pack")
         }
-        let reference = page_layout.BlobRef(stamp: stamp, len: value_bytes, checksum: ptr.checksum,
-            pack: pack_seq, offset: ptr.offset, body: 0)
+        let reference = page_layout.BlobRef(
+            stamp: stamp,
+            len: value_bytes,
+            checksum: ptr.checksum,
+            pack: pack_seq,
+            offset: ptr.offset,
+            body: 0,
+        )
         list.push(mut written, TieredBlob(reference))
     }
     let (take raw, pack) = failure_result_from_rep(pager.finish_tiered_pack(take draft))?
     let object_ref = history.history_new_ref(pack_seq, 1, raw)
     let deadline = s3.deadline_after_ms(client, BUCKET_LAW_OP_MS)
-    let (take stored, _) = s3.store(mut client, history.history_key("p-", object_ref), take raw,
-        deadline)
+    let (
+        take stored,
+        _,
+    ) = s3.store(mut client, history.history_key("p-", object_ref), take raw, deadline)
     let _ = stored ?=> |problem| Remote(problem)
     Ok((object_ref, pack, take written))
 }
 
-fn l84_bucket_pager_batch(model: s3.bucket.Bucket, tasks: Tasks, cache: Option[
-    pager.ObjectsCache]) -> Result[(), Error] waits {
+fn l84_bucket_pager_batch(
+    model: s3.bucket.Bucket,
+    tasks: Tasks,
+    cache: Option[pager.ObjectsCache],
+) -> Result[(), Error] waits {
     let owner = StoreId(hi: 1, lo: 2)
     let mut client = bucket_law_client_lanes(model, tasks, "s3.test", 802, true, 2)?
-    let (first, first_pack, take first_blobs) = l84_write_blob_pack(mut client, owner, 8, 40, 2,
-        1025)?
-    let (second, second_pack, take second_blobs) = l84_write_blob_pack(mut client, owner, 9, 42, 1,
-        1025)?
-    let (large, large_pack, take large_blobs) = l84_write_blob_pack(mut client, owner, 10, 43, 1,
-        262144)?
+    let (
+        first,
+        first_pack,
+        take first_blobs,
+    ) = l84_write_blob_pack(mut client, owner, 8, 40, 2, 1025)?
+    let (
+        second,
+        second_pack,
+        take second_blobs,
+    ) = l84_write_blob_pack(mut client, owner, 9, 42, 1, 1025)?
+    let (
+        large,
+        large_pack,
+        take large_blobs,
+    ) = l84_write_blob_pack(mut client, owner, 10, 43, 1, 262144)?
     let mut ids = 0u64
     let blank: std.omap.OMap[u64, pages.TieredPagerPack] = std.omap.new()
-    let (take first_listed, _) = std.omap.insert(mut ids, blank, first.seq, pages.TieredPagerPack(
-        inventory: first_pack, object: Some(first)))
-    let (take both, _) = std.omap.insert(mut ids, first_listed, second.seq, pages.TieredPagerPack(
-        inventory: second_pack, object: Some(second)))
-    let (take packs, _) = std.omap.insert(mut ids, both, large.seq, pages.TieredPagerPack(
-        inventory: large_pack, object: Some(large)))
+    let (
+        take first_listed,
+        _,
+    ) = std.omap.insert(
+        mut ids,
+        blank,
+        first.seq,
+        pages.TieredPagerPack(inventory: first_pack, object: Some(first)),
+    )
+    let (
+        take both,
+        _,
+    ) = std.omap.insert(
+        mut ids,
+        first_listed,
+        second.seq,
+        pages.TieredPagerPack(inventory: second_pack, object: Some(second)),
+    )
+    let (
+        take packs,
+        _,
+    ) = std.omap.insert(
+        mut ids,
+        both,
+        large.seq,
+        pages.TieredPagerPack(inventory: large_pack, object: Some(large)),
+    )
     let mut siblings: List[format.TieredTarget] = list.with_capacity(4)
     list.push(mut siblings, clone(first_blobs[1u64]))
     list.push(mut siblings, clone(first_blobs[0u64]))
     list.push(mut siblings, clone(large_blobs[0u64]))
     list.push(mut siblings, clone(large_blobs[0u64]))
-    let demand = pager.TieredPointDemand(target: clone(second_blobs[0u64]), key: types.key_word(42),
-        values: ValuesNone, room: 0, direction: TieredBackward, paths: list.new(),
-        siblings: take siblings, ahead: NoAhead, packs: take packs, next_stamp: 44, deadline: 0,
-        grant: None)
-    let mut input: pager.TieredPagerInput = PagerObjects(s3.opener(client), BUCKET_LAW_OP_MS,
-        object_writer.pack_cache_open_index(history.pack_cache_directory(cache)), None)
+    let demand = pager.TieredPointDemand(
+        target: clone(second_blobs[0u64]),
+        key: types.key_word(42),
+        values: ValuesNone,
+        room: 0,
+        direction: TieredBackward,
+        paths: list.new(),
+        siblings: take siblings,
+        ahead: NoAhead,
+        packs: take packs,
+        next_stamp: 44,
+        deadline: 0,
+        grant: None,
+    )
+    let mut input: pager.TieredPagerInput = PagerObjects(
+        s3.opener(client),
+        BUCKET_LAW_OP_MS,
+        object_writer.pack_cache_open_index(history.pack_cache_directory(cache)),
+        None,
+    )
     let runs = if let None = cache {
         2u64
     } else {
@@ -72,15 +145,21 @@ fn l84_bucket_pager_batch(model: s3.bucket.Bucket, tasks: Tasks, cache: Option[
                 corrupt_one_cached_pack(local.dir, true)
             }
         }
-        let delivered = failure_result_from_rep(object_writer.tiered_pager_point(mut input,
-            mut cache_state, store_key_to_rep(owner), demand))?
+        let delivered = failure_result_from_rep(object_writer.tiered_pager_point(
+            mut input,
+            mut cache_state,
+            store_key_to_rep(owner),
+            demand,
+        ))?
         if let Some(_) = delivered.failure {
             fail("L84: all requested frames exist")
         }
-        if list.len(delivered.frames) != 5 || delivered.frames[0u64].identity.stamp != 42 ||
-            delivered.frames[1u64].identity.stamp != 41 || delivered.frames[2u64].identity.stamp !=
-            40 || delivered.frames[3u64].identity.stamp != 43 ||
-            delivered.frames[4u64].identity.stamp != 43 {
+        if list.len(delivered.frames) != 5
+            || delivered.frames[0u64].identity.stamp != 42
+            || delivered.frames[1u64].identity.stamp != 41
+            || delivered.frames[2u64].identity.stamp != 40
+            || delivered.frames[3u64].identity.stamp != 43
+            || delivered.frames[4u64].identity.stamp != 43 {
             fail("L84: the pager must deliver the requested target and siblings in logical order")
         }
     }
@@ -93,38 +172,96 @@ fn l84_bucket_pager_batch(model: s3.bucket.Bucket, tasks: Tasks, cache: Option[
 fn l84_bucket_pager_paths(model: s3.bucket.Bucket, tasks: Tasks) -> Result[(), Error] waits {
     let owner = StoreId(hi: 1, lo: 2)
     let mut client = bucket_law_client_lanes(model, tasks, "s3.test", 802, true, 2)?
-    let (first, first_pack, take first_blobs) = l84_write_blob_pack(mut client, owner, 8, 40, 2,
-        1025)?
-    let (second, second_pack, take second_blobs) = l84_write_blob_pack(mut client, owner, 9, 42, 1,
-        1025)?
+    let (
+        first,
+        first_pack,
+        take first_blobs,
+    ) = l84_write_blob_pack(mut client, owner, 8, 40, 2, 1025)?
+    let (
+        second,
+        second_pack,
+        take second_blobs,
+    ) = l84_write_blob_pack(mut client, owner, 9, 42, 1, 1025)?
     let mut ids = 0u64
     let blank: std.omap.OMap[u64, pages.TieredPagerPack] = std.omap.new()
-    let (take first_listed, _) = std.omap.insert(mut ids, blank, first.seq, pages.TieredPagerPack(
-        inventory: first_pack, object: Some(first)))
-    let (take packs, _) = std.omap.insert(mut ids, first_listed, second.seq, pages.TieredPagerPack(
-        inventory: second_pack, object: Some(second)))
+    let (
+        take first_listed,
+        _,
+    ) = std.omap.insert(
+        mut ids,
+        blank,
+        first.seq,
+        pages.TieredPagerPack(inventory: first_pack, object: Some(first)),
+    )
+    let (
+        take packs,
+        _,
+    ) = std.omap.insert(
+        mut ids,
+        first_listed,
+        second.seq,
+        pages.TieredPagerPack(inventory: second_pack, object: Some(second)),
+    )
     let mut paths: List[pager.TieredPath] = list.with_capacity(3)
-    list.push(mut paths, pager.TieredPath(target: clone(first_blobs[1u64]), key: types.key_word(41),
-        values: ValuesNone))
-    list.push(mut paths, pager.TieredPath(target: clone(second_blobs[0u64]), key: types.key_word(
-        42), values: ValuesNone))
-    list.push(mut paths, pager.TieredPath(target: clone(first_blobs[0u64]), key: types.key_word(40),
-        values: ValuesNone))
-    let demand = pager.TieredPointDemand(target: clone(second_blobs[0u64]), key: types.key_word(42),
-        values: ValuesNone, room: 0, direction: TieredForward, paths: take paths,
-        siblings: list.new(), ahead: NoAhead, packs: take packs, next_stamp: 43, deadline: 0,
-        grant: None)
-    let mut input: pager.TieredPagerInput = PagerObjects(s3.opener(client), BUCKET_LAW_OP_MS, None,
-        None)
+    list.push(
+        mut paths,
+        pager.TieredPath(
+            target: clone(first_blobs[1u64]),
+            key: types.key_word(41),
+            values: ValuesNone,
+        ),
+    )
+    list.push(
+        mut paths,
+        pager.TieredPath(
+            target: clone(second_blobs[0u64]),
+            key: types.key_word(42),
+            values: ValuesNone,
+        ),
+    )
+    list.push(
+        mut paths,
+        pager.TieredPath(
+            target: clone(first_blobs[0u64]),
+            key: types.key_word(40),
+            values: ValuesNone,
+        ),
+    )
+    let demand = pager.TieredPointDemand(
+        target: clone(second_blobs[0u64]),
+        key: types.key_word(42),
+        values: ValuesNone,
+        room: 0,
+        direction: TieredForward,
+        paths: take paths,
+        siblings: list.new(),
+        ahead: NoAhead,
+        packs: take packs,
+        next_stamp: 43,
+        deadline: 0,
+        grant: None,
+    )
+    let mut input: pager.TieredPagerInput = PagerObjects(
+        s3.opener(client),
+        BUCKET_LAW_OP_MS,
+        None,
+        None,
+    )
     let mut cache_state = pager.new_tiered_cache(1048576)
-    let delivered = failure_result_from_rep(object_writer.tiered_pager_point(mut input,
-        mut cache_state, store_key_to_rep(owner), demand))?
+    let delivered = failure_result_from_rep(object_writer.tiered_pager_point(
+        mut input,
+        mut cache_state,
+        store_key_to_rep(owner),
+        demand,
+    ))?
     if let Some(_) = delivered.failure {
         fail("L84: every path's frame exists")
     }
-    if list.len(delivered.frames) != 4 || delivered.frames[0u64].identity.stamp != 42 ||
-        delivered.frames[1u64].identity.stamp != 41 || delivered.frames[2u64].identity.stamp !=
-        42 || delivered.frames[3u64].identity.stamp != 40 {
+    if list.len(delivered.frames) != 4
+        || delivered.frames[0u64].identity.stamp != 42
+        || delivered.frames[1u64].identity.stamp != 41
+        || delivered.frames[2u64].identity.stamp != 42
+        || delivered.frames[3u64].identity.stamp != 40 {
         fail("L84: a multi-path demand delivers each path's frames in path order")
     }
     Ok(())
@@ -143,40 +280,77 @@ fn l84_bucket_pager_values(model: s3.bucket.Bucket, tasks: Tasks) -> Result[(), 
             fail("L84: the fixture writes BLOBs")
         }
         // A leaf numbers its BLOB bodies in slot order.
-        let numbered = page_layout.BlobRef(stamp: reference.stamp, len: reference.len,
-            checksum: reference.checksum, pack: reference.pack, offset: reference.offset,
-            body: int.truncate(row))
-        list.push(mut rows, page_layout.Entry(key: types.key_word(row + 1), cell: BlobValue(
-            numbered)))
+        let numbered = page_layout.BlobRef(
+            stamp: reference.stamp,
+            len: reference.len,
+            checksum: reference.checksum,
+            pack: reference.pack,
+            offset: reference.offset,
+            body: int.truncate(row),
+        )
+        list.push(
+            mut rows,
+            page_layout.Entry(key: types.key_word(row + 1), cell: BlobValue(numbered)),
+        )
     }
-    let image = failure_result_from_rep(pages.page_result(page_layout.encode(rows, 0, 43,
-        Collection)))?
+    let image = failure_result_from_rep(pages
+        .page_result(page_layout.encode(rows, 0, 43, Collection)))?
     let page = failure_result_from_rep(pages.page_result(page_layout.attach_cold(take image)))?
-    let mut draft = failure_result_from_rep(pager.begin_tiered_pack(store_key_to_rep(owner), 9, 3,
-        8192))?
+    let mut draft = failure_result_from_rep(pager.begin_tiered_pack(
+        store_key_to_rep(owner),
+        9,
+        3,
+        8192,
+    ))?
     let width = page_layout.sealed_size(page_layout.image_of(page))
     let frame = manifest.PackFrame(stamp: 43, size: width, body: PageBody(take page))
-    let Some(leaf) = failure_result_from_rep(pager.add_tiered_pack_frame(mut draft, frame, 9,
-        failure_result_from_rep(catalog.logical_key(9, types.key_word(1)))?, fn(stamp: u64) ->
-        page_layout.PagePtr {
-        page_layout.unlocated(stamp)
-    }))? else {
+    let Some(
+        leaf,
+    ) = failure_result_from_rep(pager.add_tiered_pack_frame(
+        mut draft,
+        frame,
+        9,
+        failure_result_from_rep(catalog.logical_key(9, types.key_word(1)))?,
+        fn(stamp: u64) -> page_layout.PagePtr {
+            page_layout.unlocated(stamp)
+        },
+    ))? else {
         fail("L84: the leaf fits its pack")
     }
     let (take raw, leaf_pack) = failure_result_from_rep(pager.finish_tiered_pack(take draft))?
     let leaves = pages.HistoryRef(seq: 9, epoch: 1, len: list.len(raw), digest: 88)
     let deadline = s3.deadline_after_ms(client, BUCKET_LAW_OP_MS)
-    let (take stored, _) = s3.store(mut client, history.history_key("p-", leaves), take raw,
-        deadline)
+    let (
+        take stored,
+        _,
+    ) = s3.store(mut client, history.history_key("p-", leaves), take raw, deadline)
     let _ = stored ?=> |problem| Remote(problem)
     let mut ids = 0u64
     let blank: std.omap.OMap[u64, pages.TieredPagerPack] = std.omap.new()
-    let (take one, _) = std.omap.insert(mut ids, blank, blobs.seq, pages.TieredPagerPack(
-        inventory: blob_pack, object: Some(blobs)))
-    let (take packs, _) = std.omap.insert(mut ids, one, leaves.seq, pages.TieredPagerPack(
-        inventory: leaf_pack, object: Some(leaves)))
-    let mut input: pager.TieredPagerInput = PagerObjects(s3.opener(client), BUCKET_LAW_OP_MS, None,
-        None)
+    let (
+        take one,
+        _,
+    ) = std.omap.insert(
+        mut ids,
+        blank,
+        blobs.seq,
+        pages.TieredPagerPack(inventory: blob_pack, object: Some(blobs)),
+    )
+    let (
+        take packs,
+        _,
+    ) = std.omap.insert(
+        mut ids,
+        one,
+        leaves.seq,
+        pages.TieredPagerPack(inventory: leaf_pack, object: Some(leaves)),
+    )
+    let mut input: pager.TieredPagerInput = PagerObjects(
+        s3.opener(client),
+        BUCKET_LAW_OP_MS,
+        None,
+        None,
+    )
     let mut cache_state = pager.new_tiered_cache(1048576)
     // (values, room, the delivered frames: the leaf (43), then the BLOBs of
     // keys 2 (41) and 3 (42) while delivered, held)
@@ -188,23 +362,40 @@ fn l84_bucket_pager_values(model: s3.bucket.Bucket, tasks: Tasks) -> Result[(), 
     for (values, room, delivered_count, held) in cases {
         let mut stamps: List[u64] = list.new()
         for at in 0u64 .. delivered_count {
-            list.push(mut stamps, if at == 0 {
-                43u64
-            } else {
-                40 + at
-            })
+            list.push(
+                mut stamps,
+                if at == 0 {
+                    43u64
+                } else {
+                    40 + at
+                },
+            )
         }
         let direction: pager.TieredDirection = if let ValuesFrom = values {
             TieredForward
         } else {
             TieredPoint
         }
-        let demand = pager.TieredPointDemand(target: TieredPage(clone(leaf)), key: types.key_word(
-            2), values: clone(values), room: room, direction: direction, paths: list.new(),
-            siblings: list.new(), ahead: NoAhead, packs: std.omap.snapshot(packs), next_stamp: 44,
-            deadline: 0, grant: None)
-        let delivered = failure_result_from_rep(object_writer.tiered_pager_point(mut input,
-            mut cache_state, store_key_to_rep(owner), demand))?
+        let demand = pager.TieredPointDemand(
+            target: TieredPage(clone(leaf)),
+            key: types.key_word(2),
+            values: clone(values),
+            room: room,
+            direction: direction,
+            paths: list.new(),
+            siblings: list.new(),
+            ahead: NoAhead,
+            packs: std.omap.snapshot(packs),
+            next_stamp: 44,
+            deadline: 0,
+            grant: None,
+        )
+        let delivered = failure_result_from_rep(object_writer.tiered_pager_point(
+            mut input,
+            mut cache_state,
+            store_key_to_rep(owner),
+            demand,
+        ))?
         if let Some(_) = delivered.failure {
             fail("L84: every value's BLOB exists")
         }
@@ -214,7 +405,8 @@ fn l84_bucket_pager_values(model: s3.bucket.Bucket, tasks: Tasks) -> Result[(), 
         }
         if got != stamps || delivered.held != held {
             fail(
-                "L84: a demand delivers its leaf, the value at its key, then later values within its room")
+                "L84: a demand delivers its leaf, the value at its key, then later values within its room",
+            )
         }
     }
     Ok(())
@@ -228,19 +420,37 @@ fn l84_branch_scan_demands(reverse: bool) -> Result[(), Error] {
         } else {
             types.key_word(child + 1)
         }
-        let ptr = page_layout.PagePtr(pack: 8 + child, offset: 72, len: 80, checksum: child,
-            stamp: 40 + child)
-        list.push(mut children, page_layout.Entry(key: take separator, cell: Child(
-            page_layout.Branch(child: ptr, rows: 1, charge: 86))))
+        let ptr = page_layout.PagePtr(
+            pack: 8 + child,
+            offset: 72,
+            len: 80,
+            checksum: child,
+            stamp: 40 + child,
+        )
+        list.push(
+            mut children,
+            page_layout.Entry(
+                key: take separator,
+                cell: Child(page_layout.Branch(child: ptr, rows: 1, charge: 86)),
+            ),
+        )
     }
-    let image = failure_result_from_rep(pages.page_result(page_layout.encode(children, 1, 43,
-        Collection)))?
-    let root: page_layout.Slot = HotPage(failure_result_from_rep(pages.page_result(
-        page_layout.attach_cold(take image)))?)
+    let image = failure_result_from_rep(pages
+        .page_result(page_layout.encode(children, 1, 43, Collection)))?
+    let root: page_layout.Slot = HotPage(
+        failure_result_from_rep(pages.page_result(page_layout.attach_cold(take image)))?,
+    )
     let visible: Map[pager.TieredCacheKey, Arc[format.TieredFrame]] = map.new()
     let attempt = pager.tiered_attempt(4096, 8)
-    let failed = failure_result_from_rep(pager.tiered_scan_edge(attempt, visible, root, None,
-        types.key_word(1), None, reverse))
+    let failed = failure_result_from_rep(pager.tiered_scan_edge(
+        attempt,
+        visible,
+        root,
+        None,
+        types.key_word(1),
+        None,
+        reverse,
+    ))
     let Error(Missed) = failed else {
         fail("L84: the selected child is Cold")
     }
@@ -257,10 +467,10 @@ fn l84_branch_scan_demands(reverse: bool) -> Result[(), Error] {
     } else {
         42u64
     }
-    if format.tiered_frame_id(target).stamp != begin || list.len(tiered_attempt_state(
-        attempt).siblings) != 2 || format.tiered_frame_id(tiered_attempt_state(
-        attempt).siblings[0u64]).stamp != 41 || format.tiered_frame_id(tiered_attempt_state(
-        attempt).siblings[1u64]).stamp != end {
+    if format.tiered_frame_id(target).stamp != begin
+        || list.len(tiered_attempt_state(attempt).siblings) != 2
+        || format.tiered_frame_id(tiered_attempt_state(attempt).siblings[0u64]).stamp != 41
+        || format.tiered_frame_id(tiered_attempt_state(attempt).siblings[1u64]).stamp != end {
         fail("L84: the demanded siblings must follow the scan direction")
     }
     Ok(())

@@ -49,8 +49,14 @@ type Planner {
 }
 
 fn planner() -> Planner {
-    Planner(vars: list.new(), constraints: list.new(), edges: list.new(), pending: list.new(),
-        mark: 1, valid: true)
+    Planner(
+        vars: list.new(),
+        constraints: list.new(),
+        edges: list.new(),
+        pending: list.new(),
+        mark: 1,
+        valid: true,
+    )
 }
 
 fn not_selected(c: Constraint) -> bool {
@@ -95,8 +101,15 @@ fn input(c: Constraint) -> u64 {
 
 fn add_variable(mut p: Planner, value: i32) -> Result[u64, Capacity] {
     let index = list.len(p.vars)
-    let variable = Variable(value: value, first_edge: NONE, last_edge: NONE, source: None, mark: 0,
-        walk: WEAKEST, stay: true)
+    let variable = Variable(
+        value: value,
+        first_edge: NONE,
+        last_edge: NONE,
+        source: None,
+        mark: 0,
+        walk: WEAKEST,
+        stay: true,
+    )
     list.push(mut p.vars, take variable)
     Ok(index)
 }
@@ -333,11 +346,22 @@ fn incremental_add(mut p: Planner, id: u64) -> Result[(), Capacity] {
     Ok(())
 }
 
-fn add_constraint(mut p: Planner, kind: Kind, strength: i32, first: u64, second: u64) -> Result[u64,
-    Capacity] {
+fn add_constraint(
+    mut p: Planner,
+    kind: Kind,
+    strength: i32,
+    first: u64,
+    second: u64,
+) -> Result[u64, Capacity] {
     let id = list.len(p.constraints)
-    let c = Constraint(kind: kind, strength: strength, first: first, second: second,
-        direction: Unchosen, satisfied: false)
+    let c = Constraint(
+        kind: kind,
+        strength: strength,
+        first: first,
+        second: second,
+        direction: Unchosen,
+        satisfied: false,
+    )
     list.push(mut p.constraints, c)
     add_to_graph(mut p, id)?
     incremental_add(mut p, id)?
@@ -376,9 +400,16 @@ fn remove_propagate(mut p: Planner, start: u64) -> Result[(), Capacity] {
     }
     // AWFY Vector.sort's swap path is unimplemented. Preserve its precondition.
     let count = list.len(p.pending) - pending_start
-    p.valid = p.valid && (count <= 1 || (count == 2 &&
-        p.constraints[p.pending[pending_start]].strength < p.constraints[p.pending[pending_start +
-        1]].strength))
+    p
+        .valid = p.valid
+        && (
+            count <= 1
+                || (
+                    count == 2
+                        && p.constraints[p.pending[pending_start]].strength
+                            < p.constraints[p.pending[pending_start + 1]].strength
+                )
+        )
     Ok(())
 }
 

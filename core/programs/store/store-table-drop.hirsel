@@ -1,7 +1,10 @@
 // Dropping a named table: its rows, its indexes and a sequence table's counter
 // leave the collection map and the catalog in one schema plan.
-fn stage_drop_table_key(mut plan: SchemaPlan, catalog_key: Bytes, table_id: u32) -> Result[(),
-    Error] {
+fn stage_drop_table_key(
+    mut plan: SchemaPlan,
+    catalog_key: Bytes,
+    table_id: u32,
+) -> Result[(), Error] {
     let indexes = index_catalog_in(plan.schema.roots.catalog, table_id)?
     let mut ids: List[u32] = list.new()
     list.push(mut ids, table_id)
@@ -14,11 +17,14 @@ fn stage_drop_table_key(mut plan: SchemaPlan, catalog_key: Bytes, table_id: u32)
     }
     let mut roots = pages.share_roots(plan.schema.roots)
     let mut live_bytes = plan.schema.live
-    failure_result_from_rep(types.capacity(list.try_reserve(mut plan.schema.superseded, list.len(
-        ids))))?
+    failure_result_from_rep(types
+        .capacity(list.try_reserve(mut plan.schema.superseded, list.len(ids))))?
     for id in ids {
-        let charge = failure_result_from_rep(catalog.remove_store_collection(mut roots.collections,
-            id, mut plan.schema.next_node))?
+        let charge = failure_result_from_rep(catalog.remove_store_collection(
+            mut roots.collections,
+            id,
+            mut plan.schema.next_node,
+        ))?
         // 3150 F2: a dropped table and its indexes supersede their ids.
         failure_result_from_rep(transfer.discard_replayed_collection(mut roots.collections, id))?
         list.push(mut plan.schema.superseded, id)
@@ -34,16 +40,22 @@ fn stage_drop_table_key(mut plan: SchemaPlan, catalog_key: Bytes, table_id: u32)
         if !plan.schema.retained {
             live_bytes = int.saturating_sub(live_bytes, txn.entry(k, v))
         }
-        failure_result_from_rep(catalog.remove_store_row(mut roots.catalog, k,
-            mut plan.schema.next_node))?
+        failure_result_from_rep(catalog.remove_store_row(
+            mut roots.catalog,
+            k,
+            mut plan.schema.next_node,
+        ))?
     }
     if let Some(raw) = pages.get_page_row(plan.schema.roots.catalog, catalog_key) {
         if !plan.schema.retained {
             live_bytes = int.saturating_sub(live_bytes, txn.entry(catalog_key, raw))
         }
     }
-    failure_result_from_rep(catalog.remove_store_row(mut roots.catalog, catalog_key,
-        mut plan.schema.next_node))?
+    failure_result_from_rep(catalog.remove_store_row(
+        mut roots.catalog,
+        catalog_key,
+        mut plan.schema.next_node,
+    ))?
     drop_migrate_source(mut plan, table_id)
     plan.step_drift = true
     let next_id = plan.schema.next_table

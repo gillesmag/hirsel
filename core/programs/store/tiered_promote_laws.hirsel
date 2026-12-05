@@ -1,30 +1,44 @@
 fn l88_leaf_pack(d: Dir, owner: StoreId, seq: u64) -> Result[page_layout.PagePtr, Error] waits {
     let mut rows: List[page_layout.Entry] = list.with_capacity(3)
     for row in 0u64 .. 3 {
-        list.push(mut rows, page_layout.Entry(key: types.key_word(row), cell: InlineValue(
-            string.into_bytes(string.from("stored")))))
+        list.push(
+            mut rows,
+            page_layout.Entry(
+                key: types.key_word(row),
+                cell: InlineValue(string.into_bytes(string.from("stored"))),
+            ),
+        )
     }
-    let image = failure_result_from_rep(pages.page_result(page_layout.encode(rows, 0, 40,
-        Collection)))?
+    let image = failure_result_from_rep(pages
+        .page_result(page_layout.encode(rows, 0, 40, Collection)))?
     l68_write_page_pack(d, owner, seq, 40, page_layout.payload(image))
 }
 
-fn l88_converges_locations(captured: pager.TieredPageSource, parent: page_layout.PagePtr,
-    old: page_layout.PagePtr, moved: page_layout.PagePtr, sibling: page_layout.PagePtr) -> Result[(),
-    Error] waits {
+fn l88_converges_locations(
+    captured: pager.TieredPageSource,
+    parent: page_layout.PagePtr,
+    old: page_layout.PagePtr,
+    moved: page_layout.PagePtr,
+    sibling: page_layout.PagePtr,
+) -> Result[(), Error] waits {
     let mut map_stamp = 80u64
     let head = l79_cut_table(moved, 3, 258, mut map_stamp)?
-    let Some(take lookup_root) = failure_result_from_rep(pager.promotion_collection_root(
-        head.collections, 9))? else {
+    let Some(
+        take lookup_root,
+    ) = failure_result_from_rep(pager.promotion_collection_root(head.collections, 9))? else {
         fail("L88(a): the candidate must include the head's Tiered collection")
     }
     let mut lookup_roots: List[pager.TieredPromotionRoot] = list.with_capacity(1)
     list.push(mut lookup_roots, PromotionPage(take lookup_root))
-    let cut = pager.TieredPromotion(installed: pager.share_page_source(captured),
-        captured: pager.share_page_source(captured), lookup: take lookup_roots,
-        probed_through: map.new())
-    let HotPage(take revised) = failure_result_from_rep(pager.promotion_resolve_page(cut, 9,
-        ColdPage(parent)))? else {
+    let cut = pager.TieredPromotion(
+        installed: pager.share_page_source(captured),
+        captured: pager.share_page_source(captured),
+        lookup: take lookup_roots,
+        probed_through: map.new(),
+    )
+    let HotPage(
+        take revised,
+    ) = failure_result_from_rep(pager.promotion_resolve_page(cut, 9, ColdPage(parent)))? else {
         fail("L88(a): moving one child must re-emit the captured parent")
     }
     let image = page_layout.image_of(revised)
@@ -38,24 +52,35 @@ fn l88_converges_locations(captured: pager.TieredPageSource, parent: page_layout
         fail("L88(a): the parent must keep its stamp and name the installed copy")
     }
     let input = failure_result_from_rep(pager.fold_frame_at(captured, TieredPage(old)))?
-    let ColdPage(converged) = failure_result_from_rep(pager.promotion_resolve_page(cut, 9, HotPage(
-        arc.share(manifest.fold_page(input)))))? else {
+    let ColdPage(
+        converged,
+    ) = failure_result_from_rep(pager.promotion_resolve_page(
+        cut,
+        9,
+        HotPage(arc.share(manifest.fold_page(input))),
+    ))? else {
         fail("L88(c): a Hot capture slot must match the already sealed stamp")
     }
     if converged != moved {
         fail("L88(c): the Hot page resolves to the installed Cold copy")
     }
     let mut ids = 0u64
-    let mut retired = pager.TieredPromotion(installed: pager.share_page_source(captured),
-        captured: pager.share_page_source(captured), lookup: list.new(), probed_through: map.new())
+    let mut retired = pager.TieredPromotion(
+        installed: pager.share_page_source(captured),
+        captured: pager.share_page_source(captured),
+        lookup: list.new(),
+        probed_through: map.new(),
+    )
     retired.installed.packs = std.omap.remove(mut ids, retired.installed.packs, 8u64)
-    let HotPage(take first) = failure_result_from_rep(pager.promotion_resolve_page(retired, 9,
-        ColdPage(old)))? else {
+    let HotPage(
+        take first,
+    ) = failure_result_from_rep(pager.promotion_resolve_page(retired, 9, ColdPage(old)))? else {
         fail("L88(d): the first promotion must copy from the leased pack")
     }
     list.push(mut retired.lookup, PromotionPage(HotPage(arc.share(first))))
-    let HotPage(take second) = failure_result_from_rep(pager.promotion_resolve_page(retired, 9,
-        ColdPage(old)))? else {
+    let HotPage(
+        take second,
+    ) = failure_result_from_rep(pager.promotion_resolve_page(retired, 9, ColdPage(old)))? else {
         fail("L88(d): the second promotion must use the first copy")
     }
     list.clear(mut retired.lookup)
@@ -65,20 +90,30 @@ fn l88_converges_locations(captured: pager.TieredPageSource, parent: page_layout
     if page_layout.stamp(page_layout.image_of(second)) != 40 {
         fail("L88(d): promotion must keep the copied page's stamp")
     }
-    let mut prefix_only = pager.TieredPromotion(installed: pager.share_page_source(captured),
-        captured: pager.share_page_source(captured), lookup: list.new(), probed_through: map.new())
+    let mut prefix_only = pager.TieredPromotion(
+        installed: pager.share_page_source(captured),
+        captured: pager.share_page_source(captured),
+        lookup: list.new(),
+        probed_through: map.new(),
+    )
     map.insert(mut prefix_only.probed_through, old.pack, old.offset)
-    let HotPage(take copied_leaf) = failure_result_from_rep(pager.promotion_resolve_page(
-        prefix_only, 9, ColdPage(old)))? else {
+    let HotPage(
+        take copied_leaf,
+    ) = failure_result_from_rep(pager.promotion_resolve_page(prefix_only, 9, ColdPage(old)))? else {
         fail("L88(b): a listed page behind the installed cursor must still be copied")
     }
-    if page_layout.stamp(page_layout.image_of(copied_leaf)) != old.stamp || map.get_or(
-        prefix_only.probed_through, old.pack, 0u64) != old.offset {
+    if page_layout.stamp(page_layout.image_of(copied_leaf)) != old.stamp
+        || map.get_or(prefix_only.probed_through, old.pack, 0u64) != old.offset {
         fail("L88(b): promotion must retain the stamp and leave the installed cursor in place")
     }
     list.push(mut prefix_only.lookup, PromotionPage(HotPage(arc.share(copied_leaf))))
-    let HotPage(take later_leaf) = failure_result_from_rep(pager.promotion_resolve_page(prefix_only,
-        9, ColdPage(moved)))? else {
+    let HotPage(
+        take later_leaf,
+    ) = failure_result_from_rep(pager.promotion_resolve_page(
+        prefix_only,
+        9,
+        ColdPage(moved),
+    ))? else {
         fail("L88(e): a second capture must take the earlier promotion's location")
     }
     list.clear(mut prefix_only.lookup)
@@ -101,22 +136,60 @@ fn test_l88_promotion_converges_tiered_stamps(d: Dir, tasks: Tasks) -> Result[()
     let (probe_pack, probed_leaf) = l88_probe_pack(fixtures, owner, 7, 30, 4)?
     let mut ids = 0u64
     let mut packs: std.omap.OMap[u64, pages.TieredPagerPack] = std.omap.new()
-    for ptr in[old, moved, parent, sibling] {
+    for ptr in [old, moved, parent, sibling] {
         let width: u64 = int.widen(ptr.len)
-        let metadata = pages.PagePack(foreign: None, class: 3, frames: 1, live: width,
-            payload_bytes: 116 + width, index: 88 + width)
-        let (take revised, _) = std.omap.insert(mut ids, packs, ptr.pack, pages.TieredPagerPack(
-            inventory: metadata, object: None))
+        let metadata = pages.PagePack(
+            foreign: None,
+            class: 3,
+            frames: 1,
+            live: width,
+            payload_bytes: 116 + width,
+            index: 88 + width,
+        )
+        let (
+            take revised,
+            _,
+        ) = std.omap.insert(
+            mut ids,
+            packs,
+            ptr.pack,
+            pages.TieredPagerPack(inventory: metadata, object: None),
+        )
         packs = take revised
     }
-    let (take with_probe, _) = std.omap.insert(mut ids, packs, 7u64, pages.TieredPagerPack(
-        inventory: probe_pack, object: None))
-    let funding = pager.TieredPagerFunding(queue_slots: DEFAULT_PAGER_QUEUE, cache_bytes: 89,
-        writer_pin_bytes: 89, pager_task_bytes: 1048576, cut_pins: true)
-    let (take requests, take worker) = failure_result_from_rep(object_writer.start_tiered_pager(
-        tasks, store_key_to_rep(owner), 0, PagerDirectory(fixtures), funding))?
-    let captured = pager.TieredPageSource(pager: Some(take requests), direct: None,
-        packs: take with_probe, next_stamp: 43, deadline: 0)
+    let (
+        take with_probe,
+        _,
+    ) = std.omap.insert(
+        mut ids,
+        packs,
+        7u64,
+        pages.TieredPagerPack(inventory: probe_pack, object: None),
+    )
+    let funding = pager.TieredPagerFunding(
+        queue_slots: DEFAULT_PAGER_QUEUE,
+        cache_bytes: 89,
+        writer_pin_bytes: 89,
+        pager_task_bytes: 1048576,
+        cut_pins: true,
+    )
+    let (
+        take requests,
+        take worker,
+    ) = failure_result_from_rep(object_writer.start_tiered_pager(
+        tasks,
+        store_key_to_rep(owner),
+        0,
+        PagerDirectory(fixtures),
+        funding,
+    ))?
+    let captured = pager.TieredPageSource(
+        pager: Some(take requests),
+        direct: None,
+        packs: take with_probe,
+        next_stamp: 43,
+        deadline: 0,
+    )
     let first_check = l88_converges_locations(captured, parent, old, moved, sibling)
     let checked = match take first_check {
         Ok(()) => l88_probe_keeps_progress(captured, probe_pack, probed_leaf),
@@ -127,30 +200,47 @@ fn test_l88_promotion_converges_tiered_stamps(d: Dir, tasks: Tasks) -> Result[()
     checked
 }
 
-fn l88_probe_keeps_progress(captured: pager.TieredPageSource, pack: pages.PagePack,
-    original: page_layout.PagePtr) -> Result[(), Error] waits {
+fn l88_probe_keeps_progress(
+    captured: pager.TieredPageSource,
+    pack: pages.PagePack,
+    original: page_layout.PagePtr,
+) -> Result[(), Error] waits {
     let mut cursor = pager.start_tiered_probe(pack)
-    let mut promotion = pager.TieredPromotion(installed: pager.share_page_source(captured),
-        captured: pager.share_page_source(captured), lookup: list.new(), probed_through: map.new())
+    let mut promotion = pager.TieredPromotion(
+        installed: pager.share_page_source(captured),
+        captured: pager.share_page_source(captured),
+        lookup: list.new(),
+        probed_through: map.new(),
+    )
     for cut in 0u64 .. 4 {
         if cut != 0 {
-            let HotPage(take copied_leaf) = failure_result_from_rep(pager.promotion_resolve_page(
-                promotion, 9, ColdPage(original)))? else {
+            let HotPage(
+                take copied_leaf,
+            ) = failure_result_from_rep(pager.promotion_resolve_page(
+                promotion,
+                9,
+                ColdPage(original),
+            ))? else {
                 fail("L88(f): a historical pin may not reference the first frame behind the cursor")
             }
             list.clear(mut promotion.lookup)
             list.push(mut promotion.lookup, PromotionPage(HotPage(take copied_leaf)))
         }
         let mut visits = 0u64
-        let finished = failure_result_from_rep(pager.probe_tiered_index(captured, 7, mut cursor, 1,
-            mut visits, scoped fn(mut seen: u64, row: manifest.PackIndexRow) -> Result[bool,
-            types.Failure] {
-            if row.stamp != 30 + cut {
-                fail("L88(f): the probe must visit the next index row after each promotion")
-            }
-            seen += 1
-            Ok(true)
-        }))?
+        let finished = failure_result_from_rep(pager.probe_tiered_index(
+            captured,
+            7,
+            mut cursor,
+            1,
+            mut visits,
+            scoped fn(mut seen: u64, row: manifest.PackIndexRow) -> Result[bool, types.Failure] {
+                if row.stamp != 30 + cut {
+                    fail("L88(f): the probe must visit the next index row after each promotion")
+                }
+                seen += 1
+                Ok(true)
+            },
+        ))?
         if finished != (cut == 3) || cursor.rows != cut + 1 {
             fail("L88(f): a four-row probe at budget one must finish at cut four")
         }
@@ -159,8 +249,12 @@ fn l88_probe_keeps_progress(captured: pager.TieredPageSource, pack: pages.PagePa
     Ok(())
 }
 
-fn l88_assert_current_pin(mut db: Db, name: String, captured: Snapshot,
-    current: page_layout.PagePtr) -> Result[(), Error] waits {
+fn l88_assert_current_pin(
+    mut db: Db,
+    name: String,
+    captured: Snapshot,
+    current: page_layout.PagePtr,
+) -> Result[(), Error] waits {
     let _ = pin(mut db, name, captured)?
     let retained = option.unwrap(pinned(db, name))
     let key = failure_result_from_rep(catalog.prefix(9))?
@@ -179,54 +273,97 @@ fn l88_assert_current_pin(mut db: Db, name: String, captured: Snapshot,
 
 @test
 fn test_l88_stamp_equal_pin_takes_current_head(c: Clock) -> Result[(), Error] waits {
-    let mut db = memory_at(c, StoreId(hi: 3, lo: 4), result.unwrap(bind_settings(Memory,
-        1074790400u64, default_settings())))
+    let mut db = memory_at(
+        c,
+        StoreId(hi: 3, lo: 4),
+        result.unwrap(bind_settings(Memory, 1074790400u64, default_settings())),
+    )
     let old = page_layout.PagePtr(pack: 7, offset: 72, len: 128, checksum: 19, stamp: 40)
-    let current_location = page_layout.PagePtr(pack: 11, offset: 72, len: 128, checksum: 19, stamp: 40)
+    let current_location = page_layout.PagePtr(
+        pack: 11,
+        offset: 72,
+        len: 128,
+        checksum: 19,
+        stamp: 40,
+    )
     let mut draw = 80u64
     let cut = l79_cut_table(old, 3, 258, mut draw)?
-    let old_bytes_cut = manifest.keyed_root_record_bytes(pages.holder_heads(
-        db.holders)[0u64].roots.keyed)
+    let old_bytes_cut = manifest.keyed_root_record_bytes(
+        pages.holder_heads(db.holders)[0u64].roots.keyed,
+    )
     let count_bytes_cut = manifest.keyed_root_record_bytes(cut.keyed)
     let head_cut = pages.holder_heads(db.holders)[0u64].head
     let at_cut = pages.holder_heads(db.holders)[0u64].at
-    pages.replace_head(mut db.holders, 0u64, take cut, head_cut, at_cut, old_bytes_cut,
-        count_bytes_cut)
+    pages.replace_head(
+        mut db.holders,
+        0u64,
+        take cut,
+        head_cut,
+        at_cut,
+        old_bytes_cut,
+        count_bytes_cut,
+    )
     pages.set_next_node(mut db.holders, draw - 1)
     let old_capture = snapshot(db)
     draw = 80
     let current = l79_cut_table(current_location, 3, 258, mut draw)?
     let shared = pages.share_roots(current)
-    let old_bytes_shared = manifest.keyed_root_record_bytes(pages.holder_heads(
-        db.holders)[0u64].roots.keyed)
+    let old_bytes_shared = manifest.keyed_root_record_bytes(
+        pages.holder_heads(db.holders)[0u64].roots.keyed,
+    )
     let count_bytes_shared = manifest.keyed_root_record_bytes(shared.keyed)
     let head_shared = pages.holder_heads(db.holders)[0u64].head
     let at_shared = pages.holder_heads(db.holders)[0u64].at
-    pages.replace_head(mut db.holders, 0u64, take shared, head_shared, at_shared, old_bytes_shared,
-        count_bytes_shared)
+    pages.replace_head(
+        mut db.holders,
+        0u64,
+        take shared,
+        head_shared,
+        at_shared,
+        old_bytes_shared,
+        count_bytes_shared,
+    )
     l88_assert_current_pin(mut db, "relocated", old_capture, current_location)?
     let mut rows: List[page_layout.Entry] = list.with_capacity(3)
     for slot in 0u64 .. 3 {
-        list.push(mut rows, page_layout.Entry(key: types.key_word(slot), cell: InlineValue(
-            string.into_bytes(string.from("stored")))))
+        list.push(
+            mut rows,
+            page_layout.Entry(
+                key: types.key_word(slot),
+                cell: InlineValue(string.into_bytes(string.from("stored"))),
+            ),
+        )
     }
-    let image = failure_result_from_rep(pages.page_result(page_layout.encode(rows, 0, old.stamp,
-        Collection)))?
-    let page = failure_result_from_rep(pages.page_result(page_layout.attach(take image, list.new(),
-        list.new())))?
+    let image = failure_result_from_rep(pages
+        .page_result(page_layout.encode(rows, 0, old.stamp, Collection)))?
+    let page = failure_result_from_rep(pages
+        .page_result(page_layout.attach(take image, list.new(), list.new())))?
     draw = 80
     let mut tree = pages.share_page_tree(pages.holder_heads(db.holders)[0u64].roots.collections)
-    failure_result_from_rep(pages.page_result(page_layout.install_tiered_root(mut tree.root,
-        failure_result_from_rep(catalog.prefix(9))?, HotPage(take page), mut draw)))?
+    failure_result_from_rep(pages
+        .page_result(page_layout.install_tiered_root(
+        mut tree.root,
+        failure_result_from_rep(catalog.prefix(9))?,
+        HotPage(take page),
+        mut draw,
+    )))?
     pages.set_head_collection(mut db.holders, 0, take tree)
     let hot_capture = snapshot(db)
-    let old_bytes_current = manifest.keyed_root_record_bytes(pages.holder_heads(
-        db.holders)[0u64].roots.keyed)
+    let old_bytes_current = manifest.keyed_root_record_bytes(
+        pages.holder_heads(db.holders)[0u64].roots.keyed,
+    )
     let count_bytes_current = manifest.keyed_root_record_bytes(current.keyed)
     let head_current = pages.holder_heads(db.holders)[0u64].head
     let at_current = pages.holder_heads(db.holders)[0u64].at
-    pages.replace_head(mut db.holders, 0u64, take current, head_current, at_current,
-        old_bytes_current, count_bytes_current)
+    pages.replace_head(
+        mut db.holders,
+        0u64,
+        take current,
+        head_current,
+        at_current,
+        old_bytes_current,
+        count_bytes_current,
+    )
     l88_assert_current_pin(mut db, "sealed", hot_capture, current_location)?
     close(take db)
 }
@@ -236,8 +373,12 @@ fn test_l88_stamp_equal_pin_takes_current_head(c: Clock) -> Result[(), Error] wa
 // overlay before installing the root, so `install_tiered_root` checks totals
 // against the materialized tree rather than the empty base.
 @test
-fn test_l88_pin_overlaid_empty_tiered_base(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l88_pin_overlaid_empty_tiered_base(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let mut db = open_funded(tasks, d, c, r, l70_source_plan(l70_open_options(floor)?, 260))?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
@@ -246,13 +387,19 @@ fn test_l88_pin_overlaid_empty_tiered_base(d: Dir, c: Clock, r: Random, tasks: T
     // Commit rows into the empty Tiered table without a cut, so reopening
     // replays them as an overlay over the stamp-0 empty base.
     let first_write: Table[u64, Bytes] = clone(rows)
-    let Committed(_) = run(mut db, Some(100000000), copy_env(first_write), fn(mut tx: Tx,
-        handle: Table[u64, Bytes]) -> Result[(), Error] {
-        for key in 0u64 .. 4 {
-            put(mut tx, handle, key, residency_value(key))?
-        }
-        Ok(())
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        Some(100000000),
+        copy_env(first_write),
+        fn(mut tx: Tx, handle: Table[u64, Bytes]) -> Result[(), Error] {
+            for key in 0u64 .. 4 {
+                put(mut tx, handle, key, residency_value(key))?
+            }
+            Ok(())
+        },
+    )? else {
         fail("L88: initial puts into empty Tiered table must commit")
     }
     close(take db)?
@@ -263,11 +410,17 @@ fn test_l88_pin_overlaid_empty_tiered_base(d: Dir, c: Clock, r: Random, tasks: T
     let held = snapshot(reopened)
     // Fold and advance main past the held Snapshot so pin promotes `held`.
     let later_write: Table[u64, Bytes] = clone(rows)
-    let Committed(_) = run(mut reopened, Some(100000000), copy_env(later_write), fn(mut tx: Tx,
-        handle: Table[u64, Bytes]) -> Result[(), Error] {
-        put(mut tx, handle, 0u64, residency_value(99))?
-        put(mut tx, handle, 4u64, residency_value(4))
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut reopened,
+        Some(100000000),
+        copy_env(later_write),
+        fn(mut tx: Tx, handle: Table[u64, Bytes]) -> Result[(), Error] {
+            put(mut tx, handle, 0u64, residency_value(99))?
+            put(mut tx, handle, 4u64, residency_value(4))
+        },
+    )? else {
         fail("L88: post-reopen writes must commit")
     }
     let _ = checkpoint(mut reopened)?
@@ -287,8 +440,8 @@ fn test_l88_pin_overlaid_empty_tiered_base(d: Dir, c: Clock, r: Random, tasks: T
             fail("L88: the pin must not see rows written after its Snapshot")
         }
         let head = snapshot(reopened)
-        if get(read_handle, head, rows, 0u64)? != Some(residency_value(99)) || get(read_handle,
-            head, rows, 4u64)? != Some(residency_value(4)) {
+        if get(read_handle, head, rows, 0u64)? != Some(residency_value(99))
+            || get(read_handle, head, rows, 4u64)? != Some(residency_value(4)) {
             fail("L88: main must retain its post-snapshot writes")
         }
         drop(take head)

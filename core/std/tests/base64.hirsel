@@ -33,26 +33,35 @@ fn url(raw: Bytes, padded: bool) -> String {
 fn vector(raw: Bytes, coded: Bytes) -> bool {
     let mut out: Bytes = list.new()
     base64.encode_bytes(mut out, raw)
-    out == coded && string.as_bytes(text(raw)) == coded && match decoded(coded) {
-        Some(b) => b == raw,
-        None => false
-    }
+    out == coded
+        && string.as_bytes(text(raw)) == coded
+        && match decoded(coded) {
+            Some(b) => b == raw,
+            None => false
+        }
 }
 
 // RFC 4648 section 10. Mutant: pad_wrong writes A instead of '='.
 // expect: run rfc4648() = true
 fn rfc4648() -> bool {
-    vector(b"", b"") && vector(b"f", b"Zg==") && vector(b"fo", b"Zm8=") && vector(b"foo",
-        b"Zm9v") && vector(b"foob", b"Zm9vYg==") && vector(b"fooba", b"Zm9vYmE=") && vector(
-        b"foobar", b"Zm9vYmFy")
+    vector(b"", b"")
+        && vector(b"f", b"Zg==")
+        && vector(b"fo", b"Zm8=")
+        && vector(b"foo", b"Zm9v")
+        && vector(b"foob", b"Zm9vYg==")
+        && vector(b"fooba", b"Zm9vYmE=")
+        && vector(b"foobar", b"Zm9vYmFy")
 }
 
 // RFC 4648 sections 3.2, 3.3 and 3.5. Mutant: skip pad-bit validation.
 // expect: run canonical() = true
 fn canonical() -> bool {
-    decoded(b"Zh==") == None && decoded(b"Zm9=") == None && decoded(b"Zg") ==
-        None && decoded(b"Z g=") == None && decoded(b"====") == None && decoded(
-        b"Zg==AAAA") == None
+    decoded(b"Zh==") == None
+        && decoded(b"Zm9=") == None
+        && decoded(b"Zg") == None
+        && decoded(b"Z g=") == None
+        && decoded(b"====") == None
+        && decoded(b"Zg==AAAA") == None
 }
 
 // RFC 4648 alphabet on a vector long enough to fill several output words.
@@ -63,9 +72,9 @@ fn word_boundaries() -> bool {
     let coded = b"MDEyMzQ1Njc4OUFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaPj8/Pj4+IQ=="
     let mut out = b"prefix:"
     base64.encode_bytes(mut out, raw)
-    out == b"prefix:MDEyMzQ1Njc4OUFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaPj8/Pj4+IQ==" && decoded(
-        coded) == Some(raw) && decoded(
-        b"/DEyMzQ@Njc4OUFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaPj8/Pj4+IQ==") == None
+    out == b"prefix:MDEyMzQ1Njc4OUFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaPj8/Pj4+IQ=="
+        && decoded(coded) == Some(raw)
+        && decoded(b"/DEyMzQ@Njc4OUFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaPj8/Pj4+IQ==") == None
 }
 
 // RFC 4648's arithmetic alphabet is independent of the vector offset tables.
@@ -106,16 +115,22 @@ fn reference_base64(raw: Bytes) -> Bytes {
         let word = (a << 16) | (b << 8) | c
         list.push(mut out, reference_digit(int.truncate(word >> 18)))
         list.push(mut out, reference_digit(int.truncate((word >> 12) & 63)))
-        list.push(mut out, if left > 1 {
-            reference_digit(int.truncate((word >> 6) & 63))
-        } else {
-            b'='
-        })
-        list.push(mut out, if left > 2 {
-            reference_digit(int.truncate(word & 63))
-        } else {
-            b'='
-        })
+        list.push(
+            mut out,
+            if left > 1 {
+                reference_digit(int.truncate((word >> 6) & 63))
+            } else {
+                b'='
+            },
+        )
+        list.push(
+            mut out,
+            if left > 2 {
+                reference_digit(int.truncate(word & 63))
+            } else {
+                b'='
+            },
+        )
         at += 3
     }
     take out
@@ -202,7 +217,10 @@ fn vector_blocks_match_rfc4648() -> bool {
 // The existing canonical cases already check forbidden characters and tail bits.
 // expect: run rust_base64_rejects_bad_quanta() = true
 fn rust_base64_rejects_bad_quanta() -> bool {
-    let cases: Inline[String, 6] =[
+    let cases: Inline[
+        String,
+        6,
+    ] = [
         "A",
         "AAAAA",
         "A===",
@@ -226,13 +244,15 @@ fn encode_capacity_and_steps() -> bool {
     for i in 0u64 .. 256 {
         list.push(mut raw, int.truncate(i * 17 + 3))
     }
-    let cap_refused = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 0 {
-            let mut out: Bytes = list.new()
-            base64.encode_bytes(mut out, raw)
-            list.len(out)
-        }
-    })
+    let cap_refused = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 0 {
+                let mut out: Bytes = list.new()
+                base64.encode_bytes(mut out, raw)
+                list.len(out)
+            }
+        },
+    )
     let ok_cap = match caught(take cap_refused) {
         Some(_) => true,
         None => false,
@@ -270,19 +290,25 @@ fn url_vector(raw: Bytes, padded: String, unpadded: String) -> bool {
     let Some(without_pad) = decoded_url(string.as_bytes(unpadded), false) else {
         return false
     }
-    with_pad == raw && without_pad == raw && url(raw, true) == padded &&
-        url(raw, false) == unpadded
+    with_pad == raw && without_pad == raw && url(raw, true) == padded && url(raw, false) == unpadded
 }
 
 // Section 10 inputs, plus 0xfb 0xff (sextets 62, 63, 60).
 // expect: run micro_base64url() = true
 fn micro_base64url() -> bool {
-    url_vector(b"", "", "") && url_vector(b"f", "Zg==", "Zg") && url_vector(b"fo", "Zm8=", "Zm8") &&
-        url_vector(b"foo", "Zm9v", "Zm9v") && url_vector(b"foob", "Zm9vYg==", "Zm9vYg") &&
-        url_vector(b"fooba", "Zm9vYmE=", "Zm9vYmE") && url_vector(b"foobar", "Zm9vYmFy",
-        "Zm9vYmFy") && url_vector(b"\xfb\xff", "-_8=", "-_8") && decoded_url(b"+/8=", true) ==
-        None && decoded_url(b"-_8", true) == None && decoded_url(b"-_8=", false) ==
-        None && decoded_url(b"-_9", false) == None && decoded_url(b"-", false) == None
+    url_vector(b"", "", "")
+        && url_vector(b"f", "Zg==", "Zg")
+        && url_vector(b"fo", "Zm8=", "Zm8")
+        && url_vector(b"foo", "Zm9v", "Zm9v")
+        && url_vector(b"foob", "Zm9vYg==", "Zm9vYg")
+        && url_vector(b"fooba", "Zm9vYmE=", "Zm9vYmE")
+        && url_vector(b"foobar", "Zm9vYmFy", "Zm9vYmFy")
+        && url_vector(b"\xfb\xff", "-_8=", "-_8")
+        && decoded_url(b"+/8=", true) == None
+        && decoded_url(b"-_8", true) == None
+        && decoded_url(b"-_8=", false) == None
+        && decoded_url(b"-_9", false) == None
+        && decoded_url(b"-", false) == None
 }
 
 // Output-buffer law (core/std/API.md): encoding or decoding into a sink that already holds
@@ -317,8 +343,9 @@ fn sink_prefix_law() -> bool {
                 expected_url[i] = b'_'
             }
         }
-        if sunk != expected || string.as_bytes(padded) != expected || string.as_bytes(
-            padded_url) != expected_url {
+        if sunk != expected
+            || string.as_bytes(padded) != expected
+            || string.as_bytes(padded_url) != expected_url {
             return false
         }
         let mut out: Bytes = clone(prefix)

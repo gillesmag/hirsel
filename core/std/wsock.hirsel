@@ -15,8 +15,15 @@ pub type Config: send {
 
 /// WIRE 2.3 defaults. Limits are validated before any connection allocation.
 pub fn defaults(take origin: http_origin.OriginPolicy) -> Config noalloc {
-    Config(max_frame: 262144, upgrade_ms: 5000, hello_ms: 10000, pending_max: 1024, close_ms: 5000,
-        idle_ms: 30000, origin: take origin)
+    Config(
+        max_frame: 262144,
+        upgrade_ms: 5000,
+        hello_ms: 10000,
+        pending_max: 1024,
+        close_ms: 5000,
+        idle_ms: 30000,
+        origin: take origin,
+    )
 }
 
 pub type Error: send =
@@ -29,10 +36,15 @@ pub type Error: send =
     | Busy
 
 fn valid(config: Config) -> bool noalloc {
-    config.max_frame != 0 && config.max_frame & (config.max_frame - 1) == 0 && config.max_frame <=
-        0xfffffffffffffff1 && config.pending_max != 0 && config.upgrade_ms <= 18446744073709 &&
-        config.hello_ms <= 18446744073709 && config.close_ms <= 18446744073709 && config.idle_ms !=
-        0 && config.idle_ms <= 18446744073709
+    config.max_frame != 0
+        && config.max_frame & (config.max_frame - 1) == 0
+        && config.max_frame <= 0xfffffffffffffff1
+        && config.pending_max != 0
+        && config.upgrade_ms <= 18446744073709
+        && config.hello_ms <= 18446744073709
+        && config.close_ms <= 18446744073709
+        && config.idle_ms != 0
+        && config.idle_ms <= 18446744073709
 }
 
 fn after(now: u64, ms: u64) -> u64 noalloc {
@@ -97,9 +109,16 @@ pub type Due: key + send = Wait | SendPing | SendClose | Expired
 
 /// Absolute Hello and idle deadlines begin at completion of the 101 response.
 pub fn timers(config: Config, now: u64) -> Timers noalloc {
-    Timers(idle_ms: config.idle_ms, close_ms: config.close_ms,
-        hello: Some(after(now, config.hello_ms)), idle: after(now, config.idle_ms), probing: false,
-        close: None, peer_closed: false, close_sent: false)
+    Timers(
+        idle_ms: config.idle_ms,
+        close_ms: config.close_ms,
+        hello: Some(after(now, config.hello_ms)),
+        idle: after(now, config.idle_ms),
+        probing: false,
+        close: None,
+        peer_closed: false,
+        close_sent: false,
+    )
 }
 
 /// Called only after Hello is accepted; unrelated frames never extend Hello.
@@ -223,8 +242,11 @@ pub opaque type Outbound: send {
 
 /// Owner-side encoder. Client role needs a granted Random, consumed fresh on
 /// every frame, including control frames. Encoded buffers stay owner-funded.
-pub fn outbound(role: websocket.Role, config: Config, random: Option[Random]) -> Result[Outbound,
-    Error] noalloc {
+pub fn outbound(
+    role: websocket.Role,
+    config: Config,
+    random: Option[Random],
+) -> Result[Outbound, Error] noalloc {
     if !valid(config) {
         return Error(Configuration)
     }
@@ -242,8 +264,13 @@ pub fn outbound(role: websocket.Role, config: Config, random: Option[Random]) ->
 /// buffer stays within WIRE's round8(max_frame+14) writer-buffer bound.
 /// An Error leaves out at its entry length.
 /// Ex: `wsock.encode(mut o, mut out, true, 2, payload)?`.
-pub fn encode(mut o: Outbound, mut out: Bytes, fin: bool, opcode: u8, payload: Bytes) -> Result[(),
-    Error] {
+pub fn encode(
+    mut o: Outbound,
+    mut out: Bytes,
+    fin: bool,
+    opcode: u8,
+    payload: Bytes,
+) -> Result[(), Error] {
     let n = list.len(payload)
     if n > o.max {
         return Error(Protocol(1009))
@@ -268,20 +295,34 @@ pub fn encode(mut o: Outbound, mut out: Bytes, fin: bool, opcode: u8, payload: B
 /// length. A length mismatch returns Protocol(1011). Server role only.
 /// Reserves n+14 bytes. An Error leaves out at its entry length.
 /// Ex: `wsock.encode_with(o, mut out, codec, frame, size)?`.
-pub fn encode_with[T](o: Outbound, mut out: Bytes, coding: codec.Codec[T], x: T, n: u64) -> Result[
-    (), Error] {
-    encode_parts(o, mut out, n, scoped fn(mut bytes_out: Bytes) -> Result[(), u16] {
-        codec.encode(coding, mut bytes_out, x) ?=> |_| 1011u16
-        Ok(())
-    })
+pub fn encode_with[T](
+    o: Outbound,
+    mut out: Bytes,
+    coding: codec.Codec[T],
+    x: T,
+    n: u64,
+) -> Result[(), Error] {
+    encode_parts(
+        o,
+        mut out,
+        n,
+        scoped fn(mut bytes_out: Bytes) -> Result[(), u16] {
+            codec.encode(coding, mut bytes_out, x) ?=> |_| 1011u16
+            Ok(())
+        },
+    )
 }
 
 /// Appends one binary frame whose payload append writes after the header. n
 /// is the payload's exact length; a mismatch returns Protocol(1011). Server
 /// role only. Reserves n+14 bytes. An Error leaves out at its entry length.
 /// Ex: `wsock.encode_parts(o, mut out, n, scoped fn(mut b: Bytes) -> Result[(), u16] { ... })?`.
-pub fn encode_parts(o: Outbound, mut out: Bytes, n: u64, append: scoped fn(mut Bytes) -> Result[(),
-    u16]) -> Result[(), Error] {
+pub fn encode_parts(
+    o: Outbound,
+    mut out: Bytes,
+    n: u64,
+    append: scoped fn(mut Bytes) -> Result[(), u16],
+) -> Result[(), Error] {
     if n > o.max {
         return Error(Protocol(1009))
     }
@@ -362,10 +403,11 @@ pub fn wrote(mut b: WriteBuffer, count: u64) {
 
 /// Whether both the pending frame and control debt have drained.
 pub fn idle(b: WriteBuffer) -> bool noalloc {
-    b.cursor == list.len(b.pending) && match b.pong {
-        None => true,
-        Some(_) => false
-    }
+    b.cursor == list.len(b.pending)
+        && match b.pong {
+            None => true,
+            Some(_) => false
+        }
 }
 
 /// Retire a completed frame, then encode the owed Pong. Never interrupt a
@@ -410,19 +452,27 @@ pub fn awaiting_message(r: Reader) -> bool noalloc {
 /// Decodes bytes already received into scratch. None means the caller must
 /// refill the scratch before polling again. This step never waits on I/O.
 pub fn decode_buffered(mut r: Reader) -> Result[Option[websocket.Event], Error] {
-    decode_available(mut r, false, scoped fn(_prefix: u64, _have: u64, _total: u64, _text: bool) ->
-        Result[u64, u16] {
-        Ok(0u64)
-    })
+    decode_available(
+        mut r,
+        false,
+        scoped fn(_prefix: u64, _have: u64, _total: u64, _text: bool) -> Result[u64, u16] {
+            Ok(0u64)
+        },
+    )
 }
 
-pub fn decode_buffered_admitted(mut r: Reader, admit: scoped fn(u64, u64, u64, bool) -> Result[u64,
-    u16]) -> Result[Option[websocket.Event], Error] {
+pub fn decode_buffered_admitted(
+    mut r: Reader,
+    admit: scoped fn(u64, u64, u64, bool) -> Result[u64, u16],
+) -> Result[Option[websocket.Event], Error] {
     decode_available(mut r, true, admit)
 }
 
-fn decode_available(mut r: Reader, checked: bool, admit: scoped fn(u64, u64, u64, bool) -> Result[
-    u64, u16]) -> Result[Option[websocket.Event], Error] {
+fn decode_available(
+    mut r: Reader,
+    checked: bool,
+    admit: scoped fn(u64, u64, u64, bool) -> Result[u64, u16],
+) -> Result[Option[websocket.Event], Error] {
     let now = host.mono_ns(r.clock)
     if message_expired(r, now) {
         return Error(Protocol(1001u16))
@@ -522,8 +572,13 @@ pub fn refill(mut r: Reader, deadline: Until) -> Result[(), Error] waits {
     }
 }
 
-fn refill_socket(mut half: ReadHalf, mut input: Bytes, read_until: Until, clock: Clock,
-    late: u64) -> Result[(), Error] waits {
+fn refill_socket(
+    mut half: ReadHalf,
+    mut input: Bytes,
+    read_until: Until,
+    clock: Clock,
+    late: u64,
+) -> Result[(), Error] waits {
     loop {
         input = list.new()
         let ready = match host.recv_ready(mut half, read_until) {
@@ -616,8 +671,12 @@ pub fn refusal_head(code: u16) -> String noalloc {
 
 /// Bounded HTTP refusal. It is sent before releasing the socket halves.
 pub fn refuse(mut w: WriteHalf, code: u16, deadline: Until) -> Result[(), Error] waits {
-    wsock_site.send_response(mut w, string.as_bytes(refusal_head(code)), string.as_bytes(""),
-        deadline)
+    wsock_site.send_response(
+        mut w,
+        string.as_bytes(refusal_head(code)),
+        string.as_bytes(""),
+        deadline,
+    )
 }
 
 /// Refuses an accepted socket without exposing its halves to a transport caller.
@@ -630,17 +689,37 @@ pub fn refuse_socket(take socket: Socket, code: u16, deadline: Until) -> Result[
 /// Accept-to-head absolute deadline with preserved read-ahead.
 /// The lease is consumed on every error path and returned with success until
 /// Hello acceptance. The accept loop acquires it before spawning session state.
-pub fn server(take socket: Socket, take slot: Pending, peer: Ip, config: Config, clock: Clock,
-    accepted_ns: u64) -> Result[Upgraded, Error] waits {
-    server_with(take socket, take slot, peer, config, clock, accepted_ns, scoped fn(ip: Ip) ->
-        bool {
-        true
-    })
+pub fn server(
+    take socket: Socket,
+    take slot: Pending,
+    peer: Ip,
+    config: Config,
+    clock: Clock,
+    accepted_ns: u64,
+) -> Result[Upgraded, Error] waits {
+    server_with(
+        take socket,
+        take slot,
+        peer,
+        config,
+        clock,
+        accepted_ns,
+        scoped fn(ip: Ip) -> bool {
+            true
+        },
+    )
 }
 
 /// Checks admission for the transport peer before writing 101.
-pub fn server_with(take socket: Socket, take slot: Pending, peer: Ip, config: Config, clock: Clock,
-    accepted_ns: u64, admit: scoped fn(Ip) -> bool waits) -> Result[Upgraded, Error] waits {
+pub fn server_with(
+    take socket: Socket,
+    take slot: Pending,
+    peer: Ip,
+    config: Config,
+    clock: Clock,
+    accepted_ns: u64,
+    admit: scoped fn(Ip) -> bool waits,
+) -> Result[Upgraded, Error] waits {
     let request = receive_request(take socket, config, clock, accepted_ns)?
     upgrade_request(take request, take slot, peer, config, clock, admit)
 }
@@ -678,8 +757,12 @@ fn route_end(input: Bytes, target: http1.Span) -> u64 noalloc {
     target.end
 }
 
-fn receive_request(take socket: Socket, config: Config, clock: Clock, accepted_ns: u64) -> Result[
-    Request, Error] waits {
+fn receive_request(
+    take socket: Socket,
+    config: Config,
+    clock: Clock,
+    accepted_ns: u64,
+) -> Result[Request, Error] waits {
     if !valid(config) {
         return Error(Configuration)
     }
@@ -697,8 +780,14 @@ fn receive_request(take socket: Socket, config: Config, clock: Clock, accepted_n
         let status: u16 = match http1.resume(input, mut head, mut cursor) {
             Complete => {
                 let path_end = route_end(input, head.target)
-                return Ok(Request(reader: take reader, writer: take writer, input: take input,
-                    head: take head, path_end, deadline))
+                return Ok(Request(
+                    reader: take reader,
+                    writer: take writer,
+                    input: take input,
+                    head: take head,
+                    path_end,
+                    deadline,
+                ))
             },
             Partial => 0,
             Bad => 400,
@@ -719,19 +808,44 @@ fn receive_request(take socket: Socket, config: Config, clock: Clock, accepted_n
 
 /// Serve one request. The raw GET and HEAD handler runs before the upgrade's admission check.
 /// Raw and static responses close the connection.
-pub fn server_with_site(take socket: Socket, take slot: Pending, peer: Ip, config: Config,
-    clock: Clock, accepted_ns: u64, site: Option[Site], raw: scoped fn(Bytes) -> Result[Option[(
-    bool, String)], Capacity], admit: scoped fn(Ip) -> bool waits) -> Result[Option[Upgraded],
-    Error] waits {
-    server_with_site_report(take socket, take slot, peer, config, clock, accepted_ns, site, raw,
-        admit, None)
+pub fn server_with_site(
+    take socket: Socket,
+    take slot: Pending,
+    peer: Ip,
+    config: Config,
+    clock: Clock,
+    accepted_ns: u64,
+    site: Option[Site],
+    raw: scoped fn(Bytes) -> Result[Option[(bool, String)], Capacity],
+    admit: scoped fn(Ip) -> bool waits,
+) -> Result[Option[Upgraded], Error] waits {
+    server_with_site_report(
+        take socket,
+        take slot,
+        peer,
+        config,
+        clock,
+        accepted_ns,
+        site,
+        raw,
+        admit,
+        None,
+    )
 }
 
 /// As server_with_site, with optional stderr authority for static response failures.
-pub fn server_with_site_report(take socket: Socket, take slot: Pending, peer: Ip, config: Config,
-    clock: Clock, accepted_ns: u64, site: Option[Site], raw: scoped fn(Bytes) -> Result[Option[(
-    bool, String)], Capacity], admit: scoped fn(Ip) -> bool waits, report: Option[Stderr]) ->
-    Result[Option[Upgraded], Error] waits {
+pub fn server_with_site_report(
+    take socket: Socket,
+    take slot: Pending,
+    peer: Ip,
+    config: Config,
+    clock: Clock,
+    accepted_ns: u64,
+    site: Option[Site],
+    raw: scoped fn(Bytes) -> Result[Option[(bool, String)], Capacity],
+    admit: scoped fn(Ip) -> bool waits,
+    report: Option[Stderr],
+) -> Result[Option[Upgraded], Error] waits {
     let request = receive_request(take socket, config, clock, accepted_ns)?
     let (head_only, fetch) = {
         let method = list.slice(request.input, request.head.method.start, request.head.method.end)
@@ -739,33 +853,58 @@ pub fn server_with_site_report(take socket: Socket, take slot: Pending, peer: Ip
         (head_only, head_only || method == string.as_bytes("GET"))
     }
     if fetch {
-        let response = match raw(
-            list.slice(request.input, request.head.target.start, request.head.target.end)) {
+        let response = match raw(list.slice(
+            request.input,
+            request.head.target.start,
+            request.head.target.end,
+        )) {
             Ok(take value) => take value,
             Error(c) => return Error(Allocation(c)),
         }
         if let Some((ready, take body)) = take response {
             let mut header: Bytes = list.new()
-            wsock_site.static_head(mut header, ready, "application/json",
-                list.len(string.as_bytes(body)))
+            wsock_site.static_head(
+                mut header,
+                ready,
+                "application/json",
+                list.len(string.as_bytes(body)),
+            )
             let Request(writer: take output, deadline, ..) = take request
             let mut writer = take output
-            wsock_site.send_response(mut writer, header, if head_only {
-                string.as_bytes("")
-            } else {
-                string.as_bytes(body)
-            }, deadline)?
+            wsock_site.send_response(
+                mut writer,
+                header,
+                if head_only {
+                    string.as_bytes("")
+                } else {
+                    string.as_bytes(body)
+                },
+                deadline,
+            )?
             return Ok(None)
         }
     }
     if let Some(files) = view site {
         if list.slice(request.input, request.head.target.start, request.path_end) != b"/hirsel" {
-            let Request(writer: take output, input: take input, head: take head, path_end, deadline,
-                ..) = take request
+            let Request(
+                writer: take output,
+                input: take input,
+                head: take head,
+                path_end,
+                deadline,
+                ..,
+            ) = take request
             let mut writer = take output
-            wsock_site.serve(mut writer, deadline, files,
-                list.slice(input, head.target.start, path_end), fetch, head_only,
-                order.min(RECEIVE_LOAN_BYTES, config.max_frame), report)?
+            wsock_site.serve(
+                mut writer,
+                deadline,
+                files,
+                list.slice(input, head.target.start, path_end),
+                fetch,
+                head_only,
+                order.min(RECEIVE_LOAN_BYTES, config.max_frame),
+                report,
+            )?
             return Ok(None)
         }
     }
@@ -775,8 +914,11 @@ pub fn server_with_site_report(take socket: Socket, take slot: Pending, peer: Ip
 
 /// Checks a complete request head before its owner commits a response. A revision-neutral
 /// offer receives the revision close after the 101.
-pub fn upgrade_head(input: Bytes, take parsed: http1.Head, origin: http_origin.OriginPolicy) ->
-    Result[(bool, Bytes), u16] {
+pub fn upgrade_head(
+    input: Bytes,
+    take parsed: http1.Head,
+    origin: http_origin.OriginPolicy,
+) -> Result[(bool, Bytes), u16] {
     let mut head = take parsed
     head.target.end = route_end(input, head.target)
     let (current, response) = match websocket.server_head(input, head) {
@@ -791,10 +933,22 @@ pub fn upgrade_head(input: Bytes, take parsed: http1.Head, origin: http_origin.O
     Ok((current, take response))
 }
 
-fn upgrade_request(take request: Request, take slot: Pending, peer: Ip, config: Config,
-    clock: Clock, admit: scoped fn(Ip) -> bool waits) -> Result[Upgraded, Error] waits {
-    let Request(reader: take reader, writer: take output, input: take input, head: take parsed,
-        deadline, ..) = take request
+fn upgrade_request(
+    take request: Request,
+    take slot: Pending,
+    peer: Ip,
+    config: Config,
+    clock: Clock,
+    admit: scoped fn(Ip) -> bool waits,
+) -> Result[Upgraded, Error] waits {
+    let Request(
+        reader: take reader,
+        writer: take output,
+        input: take input,
+        head: take parsed,
+        deadline,
+        ..,
+    ) = take request
     let mut writer = take output
     let end = parsed.end
     let (current, take response) = match upgrade_head(input, clone(parsed), config.origin) {
@@ -813,8 +967,12 @@ fn upgrade_request(take request: Request, take slot: Pending, peer: Ip, config: 
         // An older client offered the revision-neutral entry: it learns the revision
         // changed from Close 4405 `WireRevision`, which follows the 101 with no Welcome.
         // The stream then ends as a refusal's does.
-        let _ = wsock_site.send_response(mut writer, response, b"\x88\x0e\x11\x35WireRevision",
-            deadline)
+        let _ = wsock_site.send_response(
+            mut writer,
+            response,
+            b"\x88\x0e\x11\x35WireRevision",
+            deadline,
+        )
         return Error(Protocol(4405))
     }
     let credential = match websocket.upgrade_credential(input, parsed) {
@@ -826,11 +984,22 @@ fn upgrade_request(take request: Request, take slot: Pending, peer: Ip, config: 
     }
     wsock_site.send_response(mut writer, response, string.as_bytes(""), deadline)?
     let kept = unread(input, end)?
-    Ok(Upgraded(credential: take credential, read_ahead: list.len(kept), reader: Reader(
-        half: Stream(take reader), input: take kept, cursor: 0,
-        decoder: websocket.decoder(Server, config.max_frame), clock, message_end: None),
-        writer: Writer(half: Stream(take writer), buffer: write_buffer()), source: ip,
-        timers: timers(config, host.mono_ns(clock)), pending: take slot))
+    Ok(Upgraded(
+        credential: take credential,
+        read_ahead: list.len(kept),
+        reader: Reader(
+            half: Stream(take reader),
+            input: take kept,
+            cursor: 0,
+            decoder: websocket.decoder(Server, config.max_frame),
+            clock,
+            message_end: None,
+        ),
+        writer: Writer(half: Stream(take writer), buffer: write_buffer()),
+        source: ip,
+        timers: timers(config, host.mono_ns(clock)),
+        pending: take slot,
+    ))
 }
 
 pub type Connected: send {
@@ -850,32 +1019,64 @@ pub type Connected: send {
 /// it does not hold. A bounded response's tail becomes the first frame input.
 /// A 4xx or 5xx answer is `Http` with its status, other failed openings `Http(400)`,
 /// or `Http(431)` for a response head over http1.HEAD_MAX.
-pub fn client(take incoming: ReadHalf, take outgoing: WriteHalf, host_name: Bytes, target: String,
-    config: Config, clock: Clock, random: Random, take bearer: Option[Bytes]) -> Result[Connected,
-    Error] waits {
-    let (take opening, deadline) = client_offer(host_name, target, config, clock, random, bearer,
-        false)?
-    let opened = websocket.open(take incoming, take outgoing, take opening, clock,
-        deadline) ?=> opening_error
+pub fn client(
+    take incoming: ReadHalf,
+    take outgoing: WriteHalf,
+    host_name: Bytes,
+    target: String,
+    config: Config,
+    clock: Clock,
+    random: Random,
+    take bearer: Option[Bytes],
+) -> Result[Connected, Error] waits {
+    let (
+        take opening,
+        deadline,
+    ) = client_offer(host_name, target, config, clock, random, bearer, false)?
+    let opened = websocket.open(take incoming, take outgoing, take opening, clock, deadline)
+        ?=> opening_error
     client_opened(take opened, config, clock, random)
 }
 
 /// `client` with a bearer token the program cannot read: `tls.send_secret` places it
 /// in the request, which gives `Network(Denied)` before any byte on a half that is not
 /// TLS under a name the secret covers.
-pub fn client_sealed(take incoming: ReadHalf, take outgoing: WriteHalf, host_name: Bytes,
-    target: String, config: Config, clock: Clock, random: Random, take token: Secret) -> Result[
-    Connected, Error] waits {
-    let (take opening, deadline) = client_offer(host_name, target, config, clock, random, None,
-        true)?
-    let opened = websocket.open_sealed(take incoming, take outgoing, take opening, take token,
-        clock, deadline) ?=> opening_error
+pub fn client_sealed(
+    take incoming: ReadHalf,
+    take outgoing: WriteHalf,
+    host_name: Bytes,
+    target: String,
+    config: Config,
+    clock: Clock,
+    random: Random,
+    take token: Secret,
+) -> Result[Connected, Error] waits {
+    let (
+        take opening,
+        deadline,
+    ) = client_offer(host_name, target, config, clock, random, None, true)?
+    let opened = websocket.open_sealed(
+        take incoming,
+        take outgoing,
+        take opening,
+        take token,
+        clock,
+        deadline,
+    )
+        ?=> opening_error
     client_opened(take opened, config, clock, random)
 }
 
 // `sealed` reserves the Authorization field `websocket.open_sealed` fills.
-fn client_offer(host_name: Bytes, target: String, config: Config, clock: Clock, random: Random,
-    bearer: Option[Bytes], sealed: bool) -> Result[(websocket.Offer, u64), Error] {
+fn client_offer(
+    host_name: Bytes,
+    target: String,
+    config: Config,
+    clock: Clock,
+    random: Random,
+    bearer: Option[Bytes],
+    sealed: bool,
+) -> Result[(websocket.Offer, u64), Error] {
     if !valid(config) {
         return Error(Configuration)
     }
@@ -889,28 +1090,52 @@ fn client_offer(host_name: Bytes, target: String, config: Config, clock: Clock, 
     list.push(mut protocols, "hirsel.11")
     list.push(mut protocols, "hirsel")
     let opening = match bearer {
-        Some(token) => websocket.offer_bearer(authority, target, take protocols, list.new(), nonce,
-            token),
-        None if sealed => websocket.offer_sealed(authority, target, take protocols, list.new(),
-            nonce),
+        Some(
+            token,
+        ) => websocket.offer_bearer(authority, target, take protocols, list.new(), nonce, token),
+        None if sealed => websocket.offer_sealed(
+            authority,
+            target,
+            take protocols,
+            list.new(),
+            nonce,
+        ),
         None => websocket.offer(authority, target, take protocols, list.new(), nonce),
-    } ?=> opening_error
+    }
+        ?=> opening_error
     Ok((take opening, deadline))
 }
 
-fn client_opened(take opened: websocket.Opened, config: Config, clock: Clock, random: Random) ->
-    Result[Connected, Error] {
-    let websocket.Opened(input: take input_half, output: take output_half, read_ahead: take input,
-        cursor: end, protocol: take protocol) = take opened
+fn client_opened(
+    take opened: websocket.Opened,
+    config: Config,
+    clock: Clock,
+    random: Random,
+) -> Result[Connected, Error] {
+    let websocket.Opened(
+        input: take input_half,
+        output: take output_half,
+        read_ahead: take input,
+        cursor: end,
+        protocol: take protocol,
+    ) = take opened
     if protocol == None {
         return Error(Http(400))
     }
     let kept = unread(input, end)?
-    Ok(Connected(reader: Reader(half: Stream(take input_half), input: take kept, cursor: 0,
-        decoder: websocket.decoder(Client, config.max_frame), clock, message_end: None),
+    Ok(Connected(
+        reader: Reader(
+            half: Stream(take input_half),
+            input: take kept,
+            cursor: 0,
+            decoder: websocket.decoder(Client, config.max_frame),
+            clock,
+            message_end: None,
+        ),
         writer: Writer(half: Stream(take output_half), buffer: write_buffer()),
         outgoing: outbound(Client, config, Some(random))?,
-        timers: timers(config, host.mono_ns(clock))))
+        timers: timers(config, host.mono_ns(clock)),
+    ))
 }
 
 fn opening_error(take failure: websocket.Error) -> Error noalloc {
@@ -989,11 +1214,17 @@ fn put_local(c: Client[Bytes], take item: Bytes, deadline: Until) -> Result[u64,
 /// After Close is flushed and the reader has returned ownership, drain raw TCP
 /// under the same absolute close deadline. Reader assembly and scratch are
 /// released before net.finish allocates its bounded scratch.
-pub fn finish(take writer: Writer, take reader: Reader, clock: Clock, deadline_ns: u64) -> Result[
-    (), Error] waits {
+pub fn finish(
+    take writer: Writer,
+    take reader: Reader,
+    clock: Clock,
+    deadline_ns: u64,
+) -> Result[(), Error] waits {
     match (read_half(take reader), write_half(take writer)) {
-        (Stream(take input), Stream(take output)) => match net.finish(take output, take input,
-            clock, deadline_ns) {
+        (
+            Stream(take input),
+            Stream(take output),
+        ) => match net.finish(take output, take input, clock, deadline_ns) {
             Ok(_) => Ok(()),
             Error(Network(e)) => Error(Network(e))
         },
@@ -1008,8 +1239,12 @@ pub fn hello_deadline(t: Timers) -> Option[u64] noalloc {
 }
 
 /// Write from a buffer owned by the transport. The cursor records partial sends.
-pub fn flush_bytes(mut w: Writer, payload: Bytes, mut cursor: u64, deadline: Until) -> Result[bool,
-    Error] waits {
+pub fn flush_bytes(
+    mut w: Writer,
+    payload: Bytes,
+    mut cursor: u64,
+    deadline: Until,
+) -> Result[bool, Error] waits {
     let total = list.len(payload)
     if cursor == total {
         return Ok(true)
@@ -1059,15 +1294,25 @@ pub fn local_session_bytes() -> u64 noalloc {
 
 /// The place's side of an admitted dial. The source is loopback, so no binding
 /// trusts an in-process session more than a local TCP client.
-pub fn local_server(take dial: Dial, take slot: Pending, config: Config, clock: Clock) -> Result[
-    Upgraded, Error] waits {
+pub fn local_server(
+    take dial: Dial,
+    take slot: Pending,
+    config: Config,
+    clock: Clock,
+) -> Result[Upgraded, Error] waits {
     let (to, inbox) = local_conn(config)?
     let Dial(back: take back, accept: take accept, credential: take credential) = take dial
     if let Error(_) = conn.send(accept, Accepted(code: 101, to: take to)) {
         return Error(Eof)
     }
-    Ok(local_upgrade(Local(take inbox), Local(take back), take slot, config, clock,
-        dial_credential(take credential)))
+    Ok(local_upgrade(
+        Local(take inbox),
+        Local(take back),
+        take slot,
+        config,
+        clock,
+        dial_credential(take credential),
+    ))
 }
 
 /// A dial's credential as an upgrade's: none when empty.
@@ -1081,12 +1326,30 @@ pub fn dial_credential(take credential: Bytes) -> Option[Bytes] {
 
 // A local Dial has the same loopback authentication policy whether its bytes
 // arrive on the bounded connection or across the Place's virtual Front stream.
-pub fn local_upgrade(take input: In, take output: Out, take slot: Pending, config: Config,
-    clock: Clock, take credential: Option[Bytes]) -> Upgraded {
-    Upgraded(credential: take credential, read_ahead: 0, reader: Reader(half: take input,
-        input: list.new(), cursor: 0, decoder: websocket.decoder(Server, config.max_frame), clock,
-        message_end: None), writer: Writer(half: take output, buffer: write_buffer()),
-        source: net.LOCALHOST_V4, timers: timers(config, host.mono_ns(clock)), pending: take slot)
+pub fn local_upgrade(
+    take input: In,
+    take output: Out,
+    take slot: Pending,
+    config: Config,
+    clock: Clock,
+    take credential: Option[Bytes],
+) -> Upgraded {
+    Upgraded(
+        credential: take credential,
+        read_ahead: 0,
+        reader: Reader(
+            half: take input,
+            input: list.new(),
+            cursor: 0,
+            decoder: websocket.decoder(Server, config.max_frame),
+            clock,
+            message_end: None,
+        ),
+        writer: Writer(half: take output, buffer: write_buffer()),
+        source: net.LOCALHOST_V4,
+        timers: timers(config, host.mono_ns(clock)),
+        pending: take slot,
+    )
 }
 
 /// Refuses a dial with `code`, as a TCP upgrade refusal does.
@@ -1138,8 +1401,13 @@ pub fn copy_dialer(d: Dialer) -> Dialer noalloc {
 /// `credential` is checked as `client` checks a `Clear` bearer's field, so a dial and
 /// a TCP upgrade refuse the same bytes: `Http(400)` for bytes no field value may
 /// hold, `Http(431)` over `DIAL_CREDENTIAL_MAX`.
-pub fn local_client(dialer: Dialer, config: Config, clock: Clock, random: Random,
-    take credential: Option[Bytes]) -> Result[Connected, Error] waits {
+pub fn local_client(
+    dialer: Dialer,
+    config: Config,
+    clock: Clock,
+    random: Random,
+    take credential: Option[Bytes],
+) -> Result[Connected, Error] waits {
     let offered = match take credential {
         Some(take value) => {
             if list.len(value) == 0 || !http1.valid_field(b"authorization", value) {
@@ -1155,8 +1423,10 @@ pub fn local_client(dialer: Dialer, config: Config, clock: Clock, random: Random
     let (back, inbox) = local_conn(config)?
     let opened: Result[(Client[Accepted], Inbox[Accepted]), Capacity] = conn.new(1u64, bytes 0u64)
     let (answer, answers) = opened ?=> Allocation
-    let sent: Result[(), Closed[Dial]] = conn.send(dialer.to,
-        Dial(back: take back, accept: take answer, credential: take offered))
+    let sent: Result[
+        (),
+        Closed[Dial],
+    ] = conn.send(dialer.to, Dial(back: take back, accept: take answer, credential: take offered))
     if let Error(_) = sent {
         return Error(Eof)
     }
@@ -1174,14 +1444,27 @@ pub fn local_client(dialer: Dialer, config: Config, clock: Clock, random: Random
 
 /// Start client framing on an already admitted Wire transport (a local dial or
 /// a reader's launcher-stream write leg). Each client frame gets a fresh mask.
-pub fn admitted_client(take input: In, take output: Out, config: Config, clock: Clock,
-    random: Random) -> Result[Connected, Error] {
+pub fn admitted_client(
+    take input: In,
+    take output: Out,
+    config: Config,
+    clock: Clock,
+    random: Random,
+) -> Result[Connected, Error] {
     if !valid(config) {
         return Error(Configuration)
     }
-    Ok(Connected(reader: Reader(half: take input, input: list.new(), cursor: 0,
-        decoder: websocket.decoder(Client, config.max_frame), clock, message_end: None),
+    Ok(Connected(
+        reader: Reader(
+            half: take input,
+            input: list.new(),
+            cursor: 0,
+            decoder: websocket.decoder(Client, config.max_frame),
+            clock,
+            message_end: None,
+        ),
         writer: Writer(half: take output, buffer: write_buffer()),
         outgoing: outbound(Client, config, Some(random))?,
-        timers: timers(config, host.mono_ns(clock))))
+        timers: timers(config, host.mono_ns(clock)),
+    ))
 }

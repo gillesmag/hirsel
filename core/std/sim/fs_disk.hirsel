@@ -35,8 +35,13 @@ pub fn empty() -> Version noalloc {
 
 /// A copy of `v` made by operation `seq`.
 pub fn revised(v: Version, seq: u64, modified: i64) -> Version {
-    Version(sequence: seq, modified: modified, data: clone(v.data), overlay: clone(v.overlay),
-        names: clone(v.names))
+    Version(
+        sequence: seq,
+        modified: modified,
+        data: clone(v.data),
+        overlay: clone(v.overlay),
+        names: clone(v.names),
+    )
 }
 
 /// The bytes reads and stats see.
@@ -56,8 +61,13 @@ pub fn place(mut dst: Bytes, at: u64, data: Bytes) {
 
 /// Applies one write to a version's intended bytes and, under a write
 /// fault, to the bytes its disk presents. Returns where the bytes landed.
-pub fn write(mut v: Version, at: u64, input: Bytes, fault: Option[sim.world.Fault],
-    mut plan: sim.world.Plan) -> u64 {
+pub fn write(
+    mut v: Version,
+    at: u64,
+    input: Bytes,
+    fault: Option[sim.world.Fault],
+    mut plan: sim.world.Plan,
+) -> u64 {
     let mut landed = at
     if let Some(_) = fault {
         if let None = v.overlay {
@@ -178,8 +188,12 @@ fn land(mut image: Bytes, new: Bytes, kept: List[(u64, u64)]) {
 /// subset, and a subset takes one `pick(2)` per candidate in ascending
 /// order, keeping it on 1. A kept sector past the end extends the file and
 /// a hole before it reads as zeros.
-pub fn tear(mut history: List[Version], p: Pending, mut at: u64, mut plan: sim.world.Plan) ->
-    Option[sim.world.Tear] {
+pub fn tear(
+    mut history: List[Version],
+    p: Pending,
+    mut at: u64,
+    mut plan: sim.world.Plan,
+) -> Option[sim.world.Tear] {
     let mut j = list.len(history) - 1
     while j > 0 && history[j].sequence != p.sequence {
         j -= 1

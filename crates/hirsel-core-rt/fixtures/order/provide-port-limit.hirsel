@@ -163,9 +163,11 @@ fn stale_net() -> u64 {
         Error(_) => return 4
     }
     let _ = provide.net(bytes 64)
-    match isolate(fn() -> u64 {
-        net.denials(n).not_public
-    }) {
+    match isolate(
+        fn() -> u64 {
+            net.denials(n).not_public
+        },
+    ) {
         Ok(Error(causes)) => bounds(causes),
         _ => 5
     }
@@ -182,11 +184,13 @@ fn stale_exec() -> u64 {
         Error(_) => return 4
     }
     let _ = provide.exec(bytes 64)
-    match isolate(fn() -> u64 {
-        let form: List[ArgToken] = list.new()
-        let _ = exec.narrow(e, Form(program: "git", form: take form))
-        0
-    }) {
+    match isolate(
+        fn() -> u64 {
+            let form: List[ArgToken] = list.new()
+            let _ = exec.narrow(e, Form(program: "git", form: take form))
+            0
+        },
+    ) {
         Ok(Error(causes)) => bounds(causes),
         _ => 5
     }
@@ -195,32 +199,42 @@ fn stale_exec() -> u64 {
 pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
     // Each tick's bound fits its parent only while earlier ticks gave all
     // their bytes back; one tick's 20 ports leaked would refuse the next.
-    let admitted = match (bound bytes 66560 {
-        let mut n = 0u64
-        for _ in 0u64 .. 20 {
-            match (bound bytes 65536 {
-                isolate(fn() -> u64 {
-                    faulting_tick()
-                })
-            }) {
-                Ok(_) => {
-                    n = n + 1
-                },
-                Error(_) => {}
+    let admitted = match (
+        bound bytes 66560 {
+            let mut n = 0u64
+            for _ in 0u64 .. 20 {
+                match (
+                    bound bytes 65536 {
+                        isolate(
+                            fn() -> u64 {
+                                faulting_tick()
+                            },
+                        )
+                    }
+                ) {
+                    Ok(_) => {
+                        n = n + 1
+                    },
+                    Error(_) => {}
+                }
+                match (
+                    bound bytes 65536 {
+                        isolate(
+                            fn() -> u64 {
+                                tick()
+                            },
+                        )
+                    }
+                ) {
+                    Ok(_) => {
+                        n = n + 1
+                    },
+                    Error(_) => {}
+                }
             }
-            match (bound bytes 65536 {
-                isolate(fn() -> u64 {
-                    tick()
-                })
-            }) {
-                Ok(_) => {
-                    n = n + 1
-                },
-                Error(_) => {}
-            }
+            n
         }
-        n
-    }) {
+    ) {
         Ok(n) => n,
         Error(_) => 0
     }

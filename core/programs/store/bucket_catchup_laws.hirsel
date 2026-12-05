@@ -1,23 +1,41 @@
-fn bucket_catchup_open(sim: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: Random, seed: u64,
-    create: bool, retain: u8) -> Result[Db, DeployError] waits {
+fn bucket_catchup_open(
+    sim: s3.bucket.Bucket,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    seed: u64,
+    create: bool,
+    retain: u8,
+) -> Result[Db, DeployError] waits {
     let authority = deploy_result(bucket_law_authority(sim, tasks, "s3.test", seed))?
     let mut options = bucket_law_options(create)
     options.group_bytes = 65536
     options.head_poll_ms = 10000
     options.retain = retain
-    let db = open_authority_funded(tasks, take authority, c, r, options) ?=> |Refusal(
-        error: take problem, ..)| Store(take problem)
+    let db = open_authority_funded(tasks, take authority, c, r, options)
+        ?=> |Refusal(error: take problem, ..)| Store(take problem)
     Ok(take db)
 }
 
 fn bucket_catchup_target() -> PreparedTarget {
-    PreparedTarget(describe: install_fixture_bytes(32, 66), release: install_fixture_bytes(32, 67),
-        digest: install_fixture_bytes(32, 68), resident_limit: 4194304, pack_bytes: 1048576,
-        checkpoint_bytes: 4096, journal_limit: 16781392, limits: None)
+    PreparedTarget(
+        describe: install_fixture_bytes(32, 66),
+        release: install_fixture_bytes(32, 67),
+        digest: install_fixture_bytes(32, 68),
+        resident_limit: 4194304,
+        pack_bytes: 1048576,
+        checkpoint_bytes: 4096,
+        journal_limit: 16781392,
+        limits: None,
+    )
 }
 
-fn bucket_catchup_ship(mut db: Db, mut source: Preparation, staged: StagedMigration, d: Dir) ->
-    Result[Inline[u8, 32], DeployError] waits {
+fn bucket_catchup_ship(
+    mut db: Db,
+    mut source: Preparation,
+    staged: StagedMigration,
+    d: Dir,
+) -> Result[Inline[u8, 32], DeployError] waits {
     write_prepared(mut source, staged, d, bucket_catchup_target(), install_fixture_bytes(32, 24))?
     let checked = validate_prepared(d)?
     let work = reserve_import(mut db, take checked)?
@@ -27,30 +45,46 @@ fn bucket_catchup_ship(mut db: Db, mut source: Preparation, staged: StagedMigrat
     Ok(digest)
 }
 
-fn bucket_catchup_setup_ev6(mut writer: Db) -> Result[(Table[u64, u64], Table[u64, EvOne], Bytes),
-    DeployError] waits {
+fn bucket_catchup_setup_ev6(
+    mut writer: Db,
+) -> Result[(Table[u64, u64], Table[u64, EvOne], Bytes), DeployError] waits {
     let mut old = deploy_result(declare(writer, Migrate))?
     let (orgs, users) = deploy_result(rd_rows_before(mut old))?
     let mut initial = deploy_result(finish_migration(writer, take old))?
     let description = install_fixture_bytes(32, 65)
-    deploy_result(
-        stage_activation(mut initial, 1, None, description, std.codec.of_bytes(), description))?
+    deploy_result(stage_activation(
+        mut initial,
+        1,
+        None,
+        description,
+        std.codec.of_bytes(),
+        description,
+    ))?
     deploy_result(install_bound_activation(mut writer, take initial, 1, description))?
     deploy_result(ev_put(mut writer, orgs, 1, 100))?
-    let Committed(_) = deploy_result(run(mut writer, None, copy_env(users), fn(mut tx: Tx, t: Table[
-        u64, EvOne]) -> Result[(), Error] {
-        for k in 0u64 .. LCU_ROWS {
-            put(mut tx, t, k, EvOne(a: 1 + k % 2))?
-        }
-        Ok(())
-    }))? else {
+    let Committed(
+        _,
+    ) = deploy_result(run(
+        mut writer,
+        None,
+        copy_env(users),
+        fn(mut tx: Tx, t: Table[u64, EvOne]) -> Result[(), Error] {
+            for k in 0u64 .. LCU_ROWS {
+                put(mut tx, t, k, EvOne(a: 1 + k % 2))?
+            }
+            Ok(())
+        },
+    ))? else {
         fail("SE-R5b: initial Bucket source rows refused")
     }
     Ok((orgs, users, take description))
 }
 
-fn bucket_ev6_expect_rows(mut db: Db, expected_even: u64, expected_odd: u64) -> Result[(),
-    Error] waits {
+fn bucket_ev6_expect_rows(
+    mut db: Db,
+    expected_even: u64,
+    expected_odd: u64,
+) -> Result[(), Error] waits {
     let rows = bind_declaration(mut db, Open, rd_evolved)?
     let at = snapshot(db)
     let rd = reader(db, 0)?
@@ -72,8 +106,13 @@ fn bucket_ev6_expect_rows(mut db: Db, expected_even: u64, expected_odd: u64) -> 
 
 // SE-R5b law 1: Bucket prepared catch-up with live writes, Hot dirty-count
 // budget refusal and release, ROUND apply, bound cutover, and reopen/follower parity.
-fn bucket_se_r5b_catchup_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s3.bucket.Bucket) ->
-    Result[(), DeployError] waits {
+fn bucket_se_r5b_catchup_law(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    sim: s3.bucket.Bucket,
+) -> Result[(), DeployError] waits {
     let scratch = disk_test_directory(d)
     let mut writer = bucket_catchup_open(sim, tasks, c, r, 1, true, 2)?
     let (orgs, _, description) = bucket_catchup_setup_ev6(mut writer)?
@@ -85,8 +124,11 @@ fn bucket_se_r5b_catchup_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s3.
     let mut source = open_export_funded(exported.dir, c, attempt, prep_options)?
     let mut declaration = deploy_result(declare_export(source))?
     let _ = deploy_result(rd_evolved(mut declaration))?
-    let mut staged = deploy_result(
-        finish_export_declaration(source, take declaration, install_fixture_bytes(32, 4)))?
+    let mut staged = deploy_result(finish_export_declaration(
+        source,
+        take declaration,
+        install_fixture_bytes(32, 4),
+    ))?
     let digest = bucket_catchup_ship(mut writer, mut source, staged, exported.dir)?
     // Live writes after export + keep_import (which already cut a Bucket checkpoint).
     deploy_result(ev_put(mut writer, orgs, 1, 22))?
@@ -104,11 +146,16 @@ fn bucket_se_r5b_catchup_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s3.
     if over.applied || over.dirty != LCU_ROWS || over.fan_in != LCU_ROWS / 2 {
         fail("SE-R5b: Bucket Hot budget must count hit+miss readers before running the hop")
     }
-    let weighted_key = deploy_result(failure_result_from_rep(catalog.logical_key(orgs.id,
-        deploy_result(failure_result_from_rep(catalog.encode_key(orgs.key, 1u64)))?)))?
-    if !list.any(over.readers, scoped fn(entry: (Bytes, u64)) -> bool {
-        entry.0 == weighted_key && entry.1 == LCU_ROWS
-    }) {
+    let weighted_key = deploy_result(failure_result_from_rep(catalog.logical_key(
+        orgs.id,
+        deploy_result(failure_result_from_rep(catalog.encode_key(orgs.key, 1u64)))?,
+    )))?
+    if !list.any(
+        over.readers,
+        scoped fn(entry: (Bytes, u64)) -> bool {
+            entry.0 == weighted_key && entry.1 == LCU_ROWS
+        },
+    ) {
         fail("SE-R5b: Bucket Hot key weight must include both live writes")
     }
     let followed = catch_up_rows(exported.dir, mut source, mut staged, Some(LCU_ROWS))?
@@ -122,10 +169,18 @@ fn bucket_se_r5b_catchup_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s3.
     }
     let expected_release = pages.holder_heads(writer.holders)[0].head + 1
     let request = Cutover(attempt: take attempt, digest, deadline: 0xffffffffffffffffu64)
-    let installed = perform_bound_cutover(mut writer, request, 1, description, std.codec.of_bytes(),
-        prepared_release_witness, [66; 32], fn() -> bool {
-        true
-    })?
+    let installed = perform_bound_cutover(
+        mut writer,
+        request,
+        1,
+        description,
+        std.codec.of_bytes(),
+        prepared_release_witness,
+        [66; 32],
+        fn() -> bool {
+            true
+        },
+    )?
     if installed != expected_release || !lcu_no_import_pin(writer) {
         fail("SE-R5b: Bucket install version wrong or import pin survived")
     }
@@ -140,8 +195,12 @@ fn bucket_se_r5b_catchup_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s3.
 }
 
 @test
-fn bucket_test_se_r5b_prepared_catchup_and_install(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), DeployError] waits {
+fn bucket_test_se_r5b_prepared_catchup_and_install(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
     let sim = s3.bucket.start(tasks, c, s3.bucket.spec(7301))
     let outcome = bucket_se_r5b_catchup_law(d, c, r, tasks, sim)
     let _ = bucket_law_finish(take sim)
@@ -151,8 +210,13 @@ fn bucket_test_se_r5b_prepared_catchup_and_install(d: Dir, c: Clock, r: Random, 
 // SE-R5b law 2: Multiple checkpoints + active reclaim under retain=1 mid-catch-up,
 // including a direct blob written and overwritten before a checkpoint + reclaim,
 // multiple rounds, and a >1% bulk renewal cutting away the orphan import pin.
-fn bucket_se_r5b_cross_checkpoint_law(d: Dir, c: Clock, r: Random, tasks: Tasks,
-    sim: s3.bucket.Bucket) -> Result[(), DeployError] waits {
+fn bucket_se_r5b_cross_checkpoint_law(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    sim: s3.bucket.Bucket,
+) -> Result[(), DeployError] waits {
     let scratch = disk_test_directory(d)
     let mut writer = bucket_catchup_open(sim, tasks, c, r, 1, true, 1)?
     let mut old = deploy_result(declare(writer, Migrate))?
@@ -161,17 +225,29 @@ fn bucket_se_r5b_cross_checkpoint_law(d: Dir, c: Clock, r: Random, tasks: Tasks,
     let blobs = deploy_result(declare_blobs(mut old, "blobs", std.codec.key_u64(), b_limits))?
     let mut initial = deploy_result(finish_migration(writer, take old))?
     let description = install_fixture_bytes(32, 65)
-    deploy_result(
-        stage_activation(mut initial, 1, None, description, std.codec.of_bytes(), description))?
+    deploy_result(stage_activation(
+        mut initial,
+        1,
+        None,
+        description,
+        std.codec.of_bytes(),
+        description,
+    ))?
     deploy_result(install_bound_activation(mut writer, take initial, 1, description))?
     deploy_result(ev_put(mut writer, orgs, 1, 100))?
-    let Committed(_) = deploy_result(run(mut writer, None, copy_env(users), fn(mut tx: Tx, t: Table[
-        u64, EvOne]) -> Result[(), Error] {
-        for k in 0u64 .. LCU_ROWS {
-            put(mut tx, t, k, EvOne(a: 1 + k % 2))?
-        }
-        Ok(())
-    }))? else {
+    let Committed(
+        _,
+    ) = deploy_result(run(
+        mut writer,
+        None,
+        copy_env(users),
+        fn(mut tx: Tx, t: Table[u64, EvOne]) -> Result[(), Error] {
+            for k in 0u64 .. LCU_ROWS {
+                put(mut tx, t, k, EvOne(a: 1 + k % 2))?
+            }
+            Ok(())
+        },
+    ))? else {
         fail("SE-R5b cross-cp: initial rows refused")
     }
     let attempt = install_fixture_bytes(16, 42)
@@ -183,8 +259,11 @@ fn bucket_se_r5b_cross_checkpoint_law(d: Dir, c: Clock, r: Random, tasks: Tasks,
     let mut declaration = deploy_result(declare_export(source))?
     let _ = deploy_result(rd_evolved(mut declaration))?
     let _ = deploy_result(declare_blobs(mut declaration, "blobs", std.codec.key_u64(), b_limits))?
-    let mut staged = deploy_result(
-        finish_export_declaration(source, take declaration, install_fixture_bytes(32, 4)))?
+    let mut staged = deploy_result(finish_export_declaration(
+        source,
+        take declaration,
+        install_fixture_bytes(32, 4),
+    ))?
     let mut digest = bucket_catchup_ship(mut writer, mut source, staged, exported.dir)?
     // Write a real DirectBlob chunk pack, attach & erase it so the checkpoint
     // retires its p- pack while the export lease must still protect it from reclaim.
@@ -234,13 +313,19 @@ fn bucket_se_r5b_cross_checkpoint_law(d: Dir, c: Clock, r: Random, tasks: Tasks,
     }
     let _ = apply_round(mut writer, validate_round(exported.dir)?)?
     // Bulk rewrite exceeds 1% of resident bytes -> Full renewal cuts away orphan import pin.
-    let Committed(_) = deploy_result(run(mut writer, None, copy_env(users), fn(mut tx: Tx, t: Table[
-        u64, EvOne]) -> Result[(), Error] {
-        for k in 0u64 .. LCU_ROWS {
-            put(mut tx, t, k, EvOne(a: 1 + k % 2))?
-        }
-        Ok(())
-    }))? else {
+    let Committed(
+        _,
+    ) = deploy_result(run(
+        mut writer,
+        None,
+        copy_env(users),
+        fn(mut tx: Tx, t: Table[u64, EvOne]) -> Result[(), Error] {
+            for k in 0u64 .. LCU_ROWS {
+                put(mut tx, t, k, EvOne(a: 1 + k % 2))?
+            }
+            Ok(())
+        },
+    ))? else {
         fail("SE-R5b cross-cp: bulk renewal writes refused")
     }
     let Full(take renewed_job) = advance_export(mut writer, scratch, attempt)? else {
@@ -254,8 +339,11 @@ fn bucket_se_r5b_cross_checkpoint_law(d: Dir, c: Clock, r: Random, tasks: Tasks,
     let mut renewed_decl = deploy_result(declare_export(source))?
     let _ = deploy_result(rd_evolved(mut renewed_decl))?
     let _ = deploy_result(declare_blobs(mut renewed_decl, "blobs", std.codec.key_u64(), b_limits))?
-    staged = deploy_result(
-        finish_export_declaration(source, take renewed_decl, install_fixture_bytes(32, 4)))?
+    staged = deploy_result(finish_export_declaration(
+        source,
+        take renewed_decl,
+        install_fixture_bytes(32, 4),
+    ))?
     digest = bucket_catchup_ship(mut writer, mut source, staged, exported.dir)?
     deploy_result(ev_put(mut writer, orgs, 2, 77))?
     let _ = deploy_result(checkpoint(mut writer))?
@@ -270,17 +358,29 @@ fn bucket_se_r5b_cross_checkpoint_law(d: Dir, c: Clock, r: Random, tasks: Tasks,
     }
     let _ = apply_round(mut writer, validate_round(exported.dir)?)?
     let request = Cutover(attempt: take attempt, digest, deadline: 0xffffffffffffffffu64)
-    let _ = perform_bound_cutover(mut writer, request, 1, description, std.codec.of_bytes(),
-        prepared_release_witness, [66; 32], fn() -> bool {
-        true
-    })?
+    let _ = perform_bound_cutover(
+        mut writer,
+        request,
+        1,
+        description,
+        std.codec.of_bytes(),
+        prepared_release_witness,
+        [66; 32],
+        fn() -> bool {
+            true
+        },
+    )?
     deploy_result(reclaim_barrier(writer))?
     deploy_result(close(take writer))?
     let mut reopened = bucket_catchup_open(sim, tasks, c, r, 2, false, 1)?
     let mut reopened_decl = deploy_result(declare(reopened, Open))?
     let rows_after = deploy_result(rd_evolved(mut reopened_decl))?
-    let blobs_after = deploy_result(
-        declare_blobs(mut reopened_decl, "blobs", std.codec.key_u64(), b_limits))?
+    let blobs_after = deploy_result(declare_blobs(
+        mut reopened_decl,
+        "blobs",
+        std.codec.key_u64(),
+        b_limits,
+    ))?
     let _ = deploy_result(seal(mut reopened, take reopened_decl))?
     let rd = deploy_result(reader(reopened, 0))?
     let snap = snapshot(reopened)
@@ -308,8 +408,12 @@ fn bucket_se_r5b_cross_checkpoint_law(d: Dir, c: Clock, r: Random, tasks: Tasks,
 }
 
 @test
-fn bucket_test_se_r5b_cross_checkpoint_and_reclaim(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), DeployError] waits {
+fn bucket_test_se_r5b_cross_checkpoint_and_reclaim(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
     let sim = s3.bucket.start(tasks, c, s3.bucket.spec(7302))
     let outcome = bucket_se_r5b_cross_checkpoint_law(d, c, r, tasks, sim)
     let _ = bucket_law_finish(take sim)
@@ -343,25 +447,42 @@ fn bucket_corrupt_latest_entry(sim: s3.bucket.Bucket, tasks: Tasks) -> Result[()
 // SE-R5b law 3: Bucket STEPS transport (unique lookup demotion -> Drift) and
 // fail-closed refusals (wrong attempt, truncated scratch tail, corrupt S3 tail,
 // schema drift, and uncaught-up cutover head mismatch).
-fn bucket_se_r5b_steps_and_refusals_law(d: Dir, c: Clock, r: Random, tasks: Tasks,
-    sim: s3.bucket.Bucket) -> Result[(), DeployError] waits {
+fn bucket_se_r5b_steps_and_refusals_law(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    sim: s3.bucket.Bucket,
+) -> Result[(), DeployError] waits {
     let scratch = disk_test_directory(d)
     let mut writer = bucket_catchup_open(sim, tasks, c, r, 1, true, 2)?
     let mut old = deploy_result(declare(writer, Migrate))?
     let base = deploy_result(rd_base(mut old))?
     let mut initial = deploy_result(finish_migration(writer, take old))?
     let description = install_fixture_bytes(32, 65)
-    deploy_result(
-        stage_activation(mut initial, 1, None, description, std.codec.of_bytes(), description))?
+    deploy_result(stage_activation(
+        mut initial,
+        1,
+        None,
+        description,
+        std.codec.of_bytes(),
+        description,
+    ))?
     deploy_result(install_bound_activation(mut writer, take initial, 1, description))?
     deploy_result(ev_put(mut writer, base.orgs, 1, 100))?
-    let Committed(_) = deploy_result(run(mut writer, None, copy_env(base.users), fn(mut tx,
-        users) -> Result[(), Error] {
-        for user in 0u64 .. LCU_ROWS {
-            put(mut tx, users, user, 1u64)?
-        }
-        Ok(())
-    }))? else {
+    let Committed(
+        _,
+    ) = deploy_result(run(
+        mut writer,
+        None,
+        copy_env(base.users),
+        fn(mut tx, users) -> Result[(), Error] {
+            for user in 0u64 .. LCU_ROWS {
+                put(mut tx, users, user, 1u64)?
+            }
+            Ok(())
+        },
+    ))? else {
         fail("SE-R5b refusals: fixture write refused")
     }
     let attempt = install_fixture_bytes(16, 43)
@@ -372,8 +493,11 @@ fn bucket_se_r5b_steps_and_refusals_law(d: Dir, c: Clock, r: Random, tasks: Task
     let mut source = open_export_funded(exported.dir, c, attempt, prep_options)?
     let mut decl = deploy_result(declare_export(source))?
     let _ = deploy_result(rd_unique(mut decl))?
-    let mut staged = deploy_result(
-        finish_export_declaration(source, take decl, install_fixture_bytes(32, 4)))?
+    let mut staged = deploy_result(finish_export_declaration(
+        source,
+        take decl,
+        install_fixture_bytes(32, 4),
+    ))?
     let digest = bucket_catchup_ship(mut writer, mut source, staged, exported.dir)?
     // 1. Mismatched attempt refuses ExportMismatch.
     let wrong_attempt = install_fixture_bytes(16, 99)
@@ -394,10 +518,18 @@ fn bucket_se_r5b_steps_and_refusals_law(d: Dir, c: Clock, r: Random, tasks: Task
     // 3. Uncaught-up live write refuses Drift on cutover.
     deploy_result(ev_put(mut writer, base.orgs, 1, 101))?
     let stale_req = Cutover(attempt: clone(attempt), digest, deadline: 0xffffffffffffffffu64)
-    match perform_bound_cutover(mut writer, stale_req, 1, description, std.codec.of_bytes(),
-        prepared_release_witness, [66; 32], fn() -> bool {
-        true
-    }) {
+    match perform_bound_cutover(
+        mut writer,
+        stale_req,
+        1,
+        description,
+        std.codec.of_bytes(),
+        prepared_release_witness,
+        [66; 32],
+        fn() -> bool {
+            true
+        },
+    ) {
         Error(Drift) => (),
         _ => fail("SE-R5b refusals: uncaught-up cutover must refuse Drift"),
     }
@@ -407,8 +539,12 @@ fn bucket_se_r5b_steps_and_refusals_law(d: Dir, c: Clock, r: Random, tasks: Task
     let drift_img = export_copy(take drift_job)?
     let mut drift_decl = deploy_result(declare(writer, Migrate))?
     let _ = deploy_result(rd_base(mut drift_decl))?
-    let extra = deploy_result(
-        declare_table(mut drift_decl, "extra", std.codec.key_u64(), std.codec.of_u64()))?
+    let extra = deploy_result(declare_table(
+        mut drift_decl,
+        "extra",
+        std.codec.key_u64(),
+        std.codec.of_u64(),
+    ))?
     let _ = deploy_result(finish(mut drift_decl, take extra))?
     let _ = deploy_result(seal(mut writer, take drift_decl))?
     match advance_export(mut writer, scratch, drift_attempt) {
@@ -425,10 +561,12 @@ fn bucket_se_r5b_steps_and_refusals_law(d: Dir, c: Clock, r: Random, tasks: Task
     let Tail(take trunc_tail) = advance_export(mut writer, scratch, trunc_attempt)? else {
         fail("SE-R5b refusals: single write should return Tail")
     }
-    let seg_name = deploy_result(
-        failure_result_from_rep(manifest.journal_path(export_before_trunc.terminal, "")))?
-    let mut seg_file = scratch_result(
-        failure_result_from_rep(manifest.disk_io(host.open(trunc_img.dir, seg_name, Write))))?
+    let seg_name = deploy_result(failure_result_from_rep(manifest.journal_path(
+        export_before_trunc.terminal,
+        "",
+    )))?
+    let mut seg_file = scratch_result(failure_result_from_rep(manifest
+        .disk_io(host.open(trunc_img.dir, seg_name, Write))))?
     scratch_result(failure_result_from_rep(manifest.disk_io(host.sync(mut seg_file))))?
     scratch_result(failure_result_from_rep(manifest.disk_io(host.close(take seg_file))))?
     match copy_export_tail(take trunc_tail, trunc_img.dir) {
@@ -462,8 +600,12 @@ fn bucket_se_r5b_steps_and_refusals_law(d: Dir, c: Clock, r: Random, tasks: Task
 }
 
 @test
-fn bucket_test_se_r5b_steps_and_refusals(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    DeployError] waits {
+fn bucket_test_se_r5b_steps_and_refusals(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
     let sim = s3.bucket.start(tasks, c, s3.bucket.spec(7303))
     let outcome = bucket_se_r5b_steps_and_refusals_law(d, c, r, tasks, sim)
     let _ = bucket_law_finish(take sim)

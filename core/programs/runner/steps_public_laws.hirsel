@@ -60,8 +60,10 @@ fn lookup(control: Control, take value: u64) -> Result[u64, LawError] waits {
     Ok(result.unwrap(channel.receive(inbox)))
 }
 
-fn process(mut ctx: steps.Ctx[Control], take arg: RunArg) -> Result[u64, steps.StepError[
-    LawError]] waits {
+fn process(
+    mut ctx: steps.Ctx[Control],
+    take arg: RunArg,
+) -> Result[u64, steps.StepError[LawError]] waits {
     let send = code.describe(effect)
     let Error(InDoubt(id)) = steps.step(mut ctx, arg.value, send) else {
         fail("steps public law: expected an in-doubt step on reentry")
@@ -82,8 +84,11 @@ type Grants: send {
     control: Control
 }
 
-fn make_grants(seed: Control, _handles: LawHandles, ctx: runner.TriggerContext) -> Result[Grants,
-    Capacity] {
+fn make_grants(
+    seed: Control,
+    _handles: LawHandles,
+    ctx: runner.TriggerContext,
+) -> Result[Grants, Capacity] {
     Ok(Grants(context: runner.share_trigger_context(ctx), control: control_copy(seed)))
 }
 
@@ -91,11 +96,18 @@ fn run(g: Grants, _caller: runner.Caller, take arg: RunArg) -> Result[u64, Capac
     if let Park = arg.recovery {
         if triggers.number(runner.trigger_attempt(g.context)) == 1 {
             let none: Map[u64, Control] = map.new()
-            let probe = steps.run(g.context, take none, arg.value, fn(mut ctx: steps.Ctx[Control],
-                take value: u64) -> Result[u64, steps.StepError[LawError]] waits {
-                let id = steps.next_id(ctx)
-                steps.resend(mut ctx, id, 60000, value, code.describe(effect))
-            })
+            let probe = steps.run(
+                g.context,
+                take none,
+                arg.value,
+                fn(
+                    mut ctx: steps.Ctx[Control],
+                    take value: u64,
+                ) -> Result[u64, steps.StepError[LawError]] waits {
+                    let id = steps.next_id(ctx)
+                    steps.resend(mut ctx, id, 60000, value, code.describe(effect))
+                },
+            )
             if let Error(InDoubt(_)) = probe {} else {
                 fail("resend before a step starts must return InDoubt")
             }
@@ -120,8 +132,10 @@ fn place(mut registry: runner.Registry[Grants, LawHandles]) -> Result[(), runner
     runner.granted(mut registry, code.describe(run), 131072u64, runner.DEFAULT_STEPS)
 }
 
-fn commit[R, E](mut db: store.Db, take attempted: Result[store.Outcome[R, E], store.Error]) ->
-    R waits {
+fn commit[R, E](
+    mut db: store.Db,
+    take attempted: Result[store.Outcome[R, E], store.Error],
+) -> R waits {
     match take attempted {
         Ok(Committed(store.Done(value: take value, ticket: ticket, ..))) => {
             result.unwrap(store.durable(mut db, ticket))
@@ -137,12 +151,22 @@ fn arm(dir: Dir, c: Clock, r: Random, tasks: Tasks, take arg: RunArg) -> trigger
     let target: triggers.Entry[RunArg] = result.unwrap(triggers.granted(code.describe(run)))
     let mut entries = triggers.empty_entries()
     result.unwrap(triggers.allow(mut entries, target))
-    let made = store.run(mut db, None,
+    let made = store.run(
+        mut db,
+        None,
         (store.copy_env(h), store.copy_env(entries), store.copy_env(target), store.copy_env(arg)),
         fn(mut tx, call_env) -> Result[triggers.Id, triggers.Error] {
-        steps.schedule(mut tx, law_step_tables(call_env.0), call_env.1, call_env.2, call_env.3,
-            4u64, AfterCommit)
-    })
+            steps.schedule(
+                mut tx,
+                law_step_tables(call_env.0),
+                call_env.1,
+                call_env.2,
+                call_env.3,
+                4u64,
+                AfterCommit,
+            )
+        },
+    )
     let id = commit(mut db, take made)
     result.unwrap(store.close(take db))
     id
@@ -156,8 +180,12 @@ type Demo: send {
 }
 
 fn operate(take demo: Demo) -> Result[runner.Ended, runner.StartError] waits {
-    let Demo(config: take config, stop: take stop, status: take status, watch: take watch) =
-        take demo
+    let Demo(
+        config: take config,
+        stop: take stop,
+        status: take status,
+        watch: take watch,
+    ) = take demo
     runner.operate(take config, take stop, status, Some(take watch))
 }
 
@@ -166,39 +194,87 @@ type Running {
     stop: Sender[()],
 }
 
-fn settings_for(dir: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, take seed: Control,
-    trace_sink: Telemetry) -> runner.PlaceConfig[Grants, LawHandles, Control, ()] {
+fn settings_for(
+    dir: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    take seed: Control,
+    trace_sink: Telemetry,
+) -> runner.PlaceConfig[Grants, LawHandles, Control, ()] {
     let target: triggers.Entry[RunArg] = result.unwrap(triggers.granted(code.describe(run)))
     let mut entries = triggers.empty_entries()
     result.unwrap(triggers.allow(mut entries, target))
-    let trigger_config = runner.TriggerConfig(entries: take entries,
-        author: store.Caller(issuer: 0u8, subject: list.new()))
-    let trigger_config_grants: runner.Grants[Grants, LawHandles, Control] = runner.Grants(
-        attempt: Some(runner.Mint(seed: take seed, mint: make_grants, mint_bytes: 65536u64,
-        mint_steps: runner.DEFAULT_STEPS)), call: None, claim: None, bind: None)
+    let trigger_config = runner.TriggerConfig(
+        entries: take entries,
+        author: store.Caller(issuer: 0u8, subject: list.new()),
+    )
+    let trigger_config_grants: runner.Grants[
+        Grants,
+        LawHandles,
+        Control,
+    ] = runner.Grants(
+        attempt: Some(runner.Mint(
+            seed: take seed,
+            mint: make_grants,
+            mint_bytes: 65536u64,
+            mint_steps: runner.DEFAULT_STEPS,
+        )),
+        call: None,
+        claim: None,
+        bind: None,
+    )
     let mut wire = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     wire.n_pool = 4194304u64
     let options = triggers.law_options()
-    runner.PlaceConfig(startup: None, backing: runner.disk_backing(dir), sizes: {
-        clone(options.settings)
-    }, selection: Reopen, place: code.describe(place), n_place: 1048576u64,
-        schema: code.describe(law_schema), session: wire, max_sessions: 1u64, proxies: list.new(),
-        publisher_bytes: Some(1048576u64), listen: Network(std.net.localhost(0u16)), net: n,
-        tasks: tasks, clock: c, random: r, telemetry: trace_sink,
-        stop: runner.Stop(lag_ms: 0u64, grace_ms: 100u64), wire: None,
-        grants: Some(take trigger_config_grants), triggers: Some(take trigger_config), idle: None,
-        http: None, members: None)
+    runner.PlaceConfig(
+        startup: None,
+        backing: runner.disk_backing(dir),
+        sizes: {
+            clone(options.settings)
+        },
+        selection: Reopen,
+        place: code.describe(place),
+        n_place: 1048576u64,
+        schema: code.describe(law_schema),
+        session: wire,
+        max_sessions: 1u64,
+        proxies: list.new(),
+        publisher_bytes: Some(1048576u64),
+        listen: Network(std.net.localhost(0u16)),
+        net: n,
+        tasks: tasks,
+        clock: c,
+        random: r,
+        telemetry: trace_sink,
+        stop: runner.Stop(lag_ms: 0u64, grace_ms: 100u64),
+        wire: None,
+        grants: Some(take trigger_config_grants),
+        triggers: Some(take trigger_config),
+        idle: None,
+        http: None,
+        members: None,
+    )
 }
 
-fn start_place(tasks: Tasks, take settings: runner.PlaceConfig[Grants, LawHandles, Control, ()]) ->
-    Running waits {
+fn start_place(
+    tasks: Tasks,
+    take settings: runner.PlaceConfig[Grants, LawHandles, Control, ()],
+) -> Running waits {
     let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let (watch, watching): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) =
-        channel.new(1u64)
+    let (
+        watch,
+        watching,
+    ): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) = channel.new(1u64)
     let status = result.unwrap(runner.status_root())
     let allowance = result.unwrap(runner.operate_task_bytes(settings))
-    let demo = Demo(config: take settings, stop: take stopping, status: latest.handle(status),
-        watch: take watch)
+    let demo = Demo(
+        config: take settings,
+        stop: take stopping,
+        status: latest.handle(status),
+        watch: take watch,
+    )
     let running = task.spawn(tasks, bytes allowance, take demo, operate)
     let phases = result.unwrap(channel.receive(watching))
     loop {
@@ -253,14 +329,22 @@ fn receive_within[T: send](inbox: Receiver[T], c: Clock, within_ms: u64) -> Opti
     }
 }
 
-fn recorded_step(dir: Dir, c: Clock, r: Random, tasks: Tasks, run_id: triggers.Id, index: u64) ->
-    Option[u64] waits {
+fn recorded_step(
+    dir: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    run_id: triggers.Id,
+    index: u64,
+) -> Option[u64] waits {
     let mut options = triggers.law_options()
     options.settings.create = Some(false)
     let mut db = result.unwrap(store.open(tasks, dir, c, r, options))
     let h = result.unwrap(store.bind_declaration(mut db, Open, law_schema))
-    let found: Result[Option[Result[u64, LawError]], store.Error] = steps.recorded(db, h.steps,
-        steps.StepId(run: run_id, index: index))
+    let found: Result[
+        Option[Result[u64, LawError]],
+        store.Error,
+    ] = steps.recorded(db, h.steps, steps.StepId(run: run_id, index: index))
     let answer = match result.unwrap(take found) {
         Some(Ok(value)) => Some(value),
         _ => None,
@@ -269,8 +353,15 @@ fn recorded_step(dir: Dir, c: Clock, r: Random, tasks: Tasks, run_id: triggers.I
     answer
 }
 
-fn public_api_law(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, recovery: Recovery,
-    trace_sink: Telemetry) -> bool waits {
+fn public_api_law(
+    parent: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    recovery: Recovery,
+    trace_sink: Telemetry,
+) -> bool waits {
     let mut name = string.with_capacity(64u64)
     string.push(mut name, "steps-public-")
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
@@ -278,8 +369,15 @@ fn public_api_law(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, recove
     let (lookups, lookup_in): (Sender[LookupCall], Receiver[LookupCall]) = channel.new(4u64)
     let arg = RunArg(recovery: recovery, value: 7u64)
     let run_id = arm(dir, c, r, tasks, arg)
-    let first_settings = settings_for(dir, c, r, tasks, n,
-        Control(effects: channel.sender(effects), lookups: channel.sender(lookups)), trace_sink)
+    let first_settings = settings_for(
+        dir,
+        c,
+        r,
+        tasks,
+        n,
+        Control(effects: channel.sender(effects), lookups: channel.sender(lookups)),
+        trace_sink,
+    )
     let first_place = start_place(tasks, take first_settings)
     let Some(first_call) = receive_within(effect_in, c, 5000u64) else {
         fail("steps public law: first step did not call")
@@ -291,8 +389,15 @@ fn public_api_law(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, recove
     // the place leaves exactly the in-doubt cut of the runner spec.
     stop_place(take first_place)
     let _ = take first_call
-    let second_settings = settings_for(dir, c, r, tasks, n,
-        Control(effects: channel.sender(effects), lookups: channel.sender(lookups)), trace_sink)
+    let second_settings = settings_for(
+        dir,
+        c,
+        r,
+        tasks,
+        n,
+        Control(effects: channel.sender(effects), lookups: channel.sender(lookups)),
+        trace_sink,
+    )
     let second_place = start_place(tasks, take second_settings)
     let expected = match recovery {
         Park => {
@@ -351,8 +456,14 @@ fn public_api_law(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, recove
 }
 
 @test
-fn steps_public_resolve(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
-    Result[(), ()] waits {
+fn steps_public_resolve(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     if public_api_law(d, c, r, tasks, n, Resolve, trace_sink) {
         Ok(())
     } else {
@@ -361,8 +472,14 @@ fn steps_public_resolve(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, trace
 }
 
 @test
-fn steps_public_resend(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
-    Result[(), ()] waits {
+fn steps_public_resend(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     if public_api_law(d, c, r, tasks, n, Resend, trace_sink) {
         Ok(())
     } else {
@@ -371,8 +488,14 @@ fn steps_public_resend(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, trace_
 }
 
 @test
-fn steps_public_in_doubt_parks(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
-    trace_sink: Telemetry) -> Result[(), ()] waits {
+fn steps_public_in_doubt_parks(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     if public_api_law(d, c, r, tasks, n, Park, trace_sink) {
         Ok(())
     } else {

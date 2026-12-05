@@ -349,8 +349,11 @@ pub opaque type Host {
 // The host's tables, declared into the caller's declaration: one store may hold the host
 // beside the caller's own tables, and the caller seals once before `open`.
 // A store holding only the host: declares its tables, seals, and opens.
-pub fn open(take opened: store.Db, random: Random, input: Settings) -> Result[(Host, List[
-    launcher.Request]), Refused] waits {
+pub fn open(
+    take opened: store.Db,
+    random: Random,
+    input: Settings,
+) -> Result[(Host, List[launcher.Request]), Refused] waits {
     let first = resolve(input) ?=> Missing
     let events = reserve_events(first)?
     let mut db = take opened
@@ -411,10 +414,20 @@ fn child_of(name: String, incarnation: u64, gen: u64) -> launcher.Child {
 
 // The one cutover command an attempt sends to OLD, first and on every re-send. A retry's
 // cutover keeps the deadline of OLD's original write pause.
-fn cutover_command(name: String, incarnation: u64, old: u64, control: bool,
-    attempt: launcher.Attempt, digest: Bytes, pause_ms: u64, retry: bool) -> launcher.Request {
-    Command(deploy_owner(name, incarnation, old, control),
-        HostCutover(attempt_bytes(attempt), clone(digest), pause_ms, retry))
+fn cutover_command(
+    name: String,
+    incarnation: u64,
+    old: u64,
+    control: bool,
+    attempt: launcher.Attempt,
+    digest: Bytes,
+    pause_ms: u64,
+    retry: bool,
+) -> launcher.Request {
+    Command(
+        deploy_owner(name, incarnation, old, control),
+        HostCutover(attempt_bytes(attempt), clone(digest), pause_ms, retry),
+    )
 }
 
 // The decision on the attempt is durable: the launcher forgets OLD's saved answer.
@@ -485,19 +498,27 @@ fn enqueue(mut h: Host, name: String, since: u64) {
     }
     dequeue(mut h, name)
     list.push(mut h.queue, Queued(name: string.from(name), since: at))
-    list.sort_stable(mut h.queue, scoped fn(a: Queued, b: Queued) -> Order {
-        match order.compare(a.since, b.since) {
-            Equal => order.compare(a.name, b.name),
-            other => other
-        }
-    })
+    list.sort_stable(
+        mut h.queue,
+        scoped fn(a: Queued, b: Queued) -> Order {
+            match order.compare(a.since, b.since) {
+                Equal => order.compare(a.name, b.name),
+                other => other
+            }
+        },
+    )
 }
 
 fn usage_of(tx: store.Tx, t: Tables, tenant: String) -> Result[Usage, Refused] {
     match st(store.fetch(tx, t.usage, tenant))? {
         Some(u) => Ok(u),
-        None => Ok(Usage(groups: 0u64, live: 0u64, template_bytes: 0u64, deploy_until_ms: 0u64,
-            deploy_calls: 0u64))
+        None => Ok(Usage(
+            groups: 0u64,
+            live: 0u64,
+            template_bytes: 0u64,
+            deploy_until_ms: 0u64,
+            deploy_calls: 0u64,
+        ))
     }
 }
 
@@ -554,8 +575,12 @@ fn mark_dirty(mut tx: store.Tx, t: Tables, name: String) -> Result[(GroupRow, u6
 // readable end, a backoff retry): no check, because `dirty` does not change.
 // The pair a serving launch of an already Dirty row opens: the group's recorded assembly
 // and activation, or while its deploy is Undecided, the pair that deploy's probe selects.
-fn probe_pair(tx: store.Tx, t: Tables, name: String, g: GroupRow) -> Result[(Bytes, u64, Option[
-    u64]), Refused] {
+fn probe_pair(
+    tx: store.Tx,
+    t: Tables,
+    name: String,
+    g: GroupRow,
+) -> Result[(Bytes, u64, Option[u64]), Refused] {
     if let Some(d) = st(store.fetch(tx, t.deploys, name))? {
         match d.outcome {
             Undecided(ProbeNew) => return Ok((clone(d.assembly), d.activation, Some(d.activation))),
@@ -582,8 +607,13 @@ fn remark(mut tx: store.Tx, t: Tables, name: String) -> Result[(GroupRow, u64), 
 }
 
 // §14.4 "Only a clean Stopped writes Clean": the row must be Dirty(g) with the report's g.
-fn mark_clean(mut tx: store.Tx, t: Tables, name: String, g: u64, next_due: Option[u64]) -> Result[
-    bool, Refused] {
+fn mark_clean(
+    mut tx: store.Tx,
+    t: Tables,
+    name: String,
+    g: u64,
+    next_due: Option[u64],
+) -> Result[bool, Refused] {
     let Some(grp) = st(store.fetch(tx, t.groups, name))? else {
         return Ok(false)
     }
@@ -610,8 +640,12 @@ fn mark_clean(mut tx: store.Tx, t: Tables, name: String, g: u64, next_due: Optio
     Ok(true)
 }
 
-fn launch_dirty(mut h: Host, name: String, probe: bool, mut out: List[launcher.Request]) -> Result[
-    (), Refused] waits {
+fn launch_dirty(
+    mut h: Host,
+    name: String,
+    probe: bool,
+    mut out: List[launcher.Request],
+) -> Result[(), Refused] waits {
     if let Some(g) = group_row(h, name)? {
         if option.is_some(g.class_template) {
             if let Some(d) = class_deploy_row(h, name)? {
@@ -635,35 +669,63 @@ fn launch_dirty(mut h: Host, name: String, probe: bool, mut out: List[launcher.R
     let now_s = h.clock_s
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(name), store.copy_env(now_s), store.copy_env(t),
-            h.policy.publication_grace_s), fn(mut tx, call_env) -> Result[(GroupRow, u64, Bytes,
-            u64, Option[u64]), Refused] {
-            let (found, gen) = remark(mut tx, call_env.2, call_env.0)?
-            let mut g = found
-            if let Some(recorded) = g.capture_gen {
-                let id = recording_id(g.incarnation, recorded)
-                if let Some(pin) = st(store.fetch(tx, call_env.2.pins, id))? {
-                    st(store.put(mut tx, call_env.2.pins, id, Pin(assembly: clone(pin.assembly),
-                        expires: int.saturating_add(call_env.1, call_env.3))))?
+        store.run(
+            mut h.db,
+            None,
+            (
+                store.copy_env(name),
+                store.copy_env(now_s),
+                store.copy_env(t),
+                h.policy.publication_grace_s,
+            ),
+            fn(mut tx, call_env) -> Result[(GroupRow, u64, Bytes, u64, Option[u64]), Refused] {
+                let (found, gen) = remark(mut tx, call_env.2, call_env.0)?
+                let mut g = found
+                if let Some(recorded) = g.capture_gen {
+                    let id = recording_id(g.incarnation, recorded)
+                    if let Some(pin) = st(store.fetch(tx, call_env.2.pins, id))? {
+                        st(store.put(
+                            mut tx,
+                            call_env.2.pins,
+                            id,
+                            Pin(
+                                assembly: clone(pin.assembly),
+                                expires: int.saturating_add(call_env.1, call_env.3),
+                            ),
+                        ))?
+                    }
+                    g.capture_gen = None
+                    st(store.put(mut tx, call_env.2.groups, call_env.0, g))?
                 }
-                g.capture_gen = None
-                st(store.put(mut tx, call_env.2.groups, call_env.0, g))?
-            }
-            let (assembly, activation, witness) = probe_pair(tx, call_env.2, call_env.0, g)?
-            pin_start(mut tx, call_env.2, g, gen, assembly, call_env.1)?
-            Ok((g, gen, assembly, activation, witness))
-        })
+                let (assembly, activation, witness) = probe_pair(tx, call_env.2, call_env.0, g)?
+                pin_start(mut tx, call_env.2, g, gen, assembly, call_env.1)?
+                Ok((g, gen, assembly, activation, witness))
+            },
+        )
     }
     let (g, gen, assembly, activation, witness) = decided(mut h, take made)?
     let c = host_config(h)?
-    let req = serving_launch(name, g, gen, activation, assembly, c.idle_ms, None, witness,
-        serving_seat(h, name, g.incarnation)?)
+    let req = serving_launch(
+        name,
+        g,
+        gen,
+        activation,
+        assembly,
+        c.idle_ms,
+        None,
+        witness,
+        serving_seat(h, name, g.incarnation)?,
+    )
     if let Some(take selected) = archive_start(mut h, name, gen, g, take req)? {
         list.push(mut out, take selected)
     }
     let mut v = vol_read(h, name)
-    v.run = Some(Run(gen: gen, phase: Requested,
-        selected: launcher.Selection(activation: activation, assembly: clone(assembly))))
+    v
+        .run = Some(Run(
+        gen: gen,
+        phase: Requested,
+        selected: launcher.Selection(activation: activation, assembly: clone(assembly)),
+    ))
     v.retry_at = None
     v.failing = v.failing && option.is_some(g.recovery)
     v.reprobe = false
@@ -677,8 +739,11 @@ fn launch_dirty(mut h: Host, name: String, probe: bool, mut out: List[launcher.R
 }
 
 // A cold group's wake (§14.3, the Cold row): the check, `Dirty(gen + 1)`, a launch.
-fn activate(mut h: Host, name: String, mut out: List[launcher.Request]) -> Result[(),
-    Refused] waits {
+fn activate(
+    mut h: Host,
+    name: String,
+    mut out: List[launcher.Request],
+) -> Result[(), Refused] waits {
     if let Some(w) = wake_row(h, name) {
         if w.gen != 0u64 && start_cold_class_install(mut h, name, false, mut out)? {
             return Ok(())
@@ -687,27 +752,47 @@ fn activate(mut h: Host, name: String, mut out: List[launcher.Request]) -> Resul
     let now_s = h.clock_s
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(name), store.copy_env(now_s), store.copy_env(t)),
+        store.run(
+            mut h.db,
+            None,
+            (store.copy_env(name), store.copy_env(now_s), store.copy_env(t)),
             fn(mut tx, call_env) -> Result[(GroupRow, u64), Refused] {
-            let (prior, gen) = mark_dirty(mut tx, call_env.2, call_env.0)?
-            let g = if gen == 1u64 {
-                class_first_start(mut tx, call_env.2, call_env.0, take prior)?
-            } else {
-                take prior
-            }
-            pin_start(mut tx, call_env.2, g, gen, g.assembly, call_env.1)?
-            Ok((g, gen))
-        })
+                let (prior, gen) = mark_dirty(mut tx, call_env.2, call_env.0)?
+                let g = if gen == 1u64 {
+                    class_first_start(mut tx, call_env.2, call_env.0, take prior)?
+                } else {
+                    take prior
+                }
+                pin_start(mut tx, call_env.2, g, gen, g.assembly, call_env.1)?
+                Ok((g, gen))
+            },
+        )
     }
     let (g, gen) = decided(mut h, take made)?
     let c = host_config(h)?
-    let req = serving_launch(name, g, gen, g.activation, g.assembly, c.idle_ms, None, None,
-        serving_seat(h, name, g.incarnation)?)
+    let req = serving_launch(
+        name,
+        g,
+        gen,
+        g.activation,
+        g.assembly,
+        c.idle_ms,
+        None,
+        None,
+        serving_seat(h, name, g.incarnation)?,
+    )
     if let Some(take selected) = archive_start(mut h, name, gen, g, take req)? {
         list.push(mut out, take selected)
     }
-    set_run(mut h, name, Some(Run(gen: gen, phase: Requested,
-        selected: launcher.Selection(activation: g.activation, assembly: clone(g.assembly)))))
+    set_run(
+        mut h,
+        name,
+        Some(Run(
+            gen: gen,
+            phase: Requested,
+            selected: launcher.Selection(activation: g.activation, assembly: clone(g.assembly)),
+        )),
+    )
     dequeue(mut h, name)
     Ok(())
 }
@@ -715,20 +800,27 @@ fn activate(mut h: Host, name: String, mut out: List[launcher.Request]) -> Resul
 type Cause = Arrival | Due(u64) | Operator
 
 // What a wake does by the group's state (§14.3, the table).
-fn wake_cause(mut h: Host, name: String, cause: Cause, now: Now, mut out: List[launcher.Request]) ->
-    Result[(), Refused] waits {
+fn wake_cause(
+    mut h: Host,
+    name: String,
+    cause: Cause,
+    now: Now,
+    mut out: List[launcher.Request],
+) -> Result[(), Refused] waits {
     let g = group_row(h, name)? ?=> |_| Unknown
     let reader = st(store.reader(h.db, 0u64))?
     if option.is_some(
-        st(store.get(reader, store.snapshot(h.db), h.t.bucket_places, g.incarnation))?) &&
-        option.is_none(group_place(h, name)?) {
+        st(store.get(reader, store.snapshot(h.db), h.t.bucket_places, g.incarnation))?,
+    )
+        && option.is_none(group_place(h, name)?) {
         return Ok(())
     }
     if !open_child_runnable(h, g)? {
         return Error(Denied("the class no longer holds the child's template"))
     }
-    if option.is_some(fleet_bucket(h)) && option.is_none(g.store_id) && option.is_none(
-        group_place(h, name)?) {
+    if option.is_some(fleet_bucket(h))
+        && option.is_none(g.store_id)
+        && option.is_none(group_place(h, name)?) {
         return Ok(())
     }
     let operator = match cause {
@@ -827,8 +919,14 @@ fn retry_queue(mut h: Host, now: Now, mut out: List[launcher.Request]) waits {
 
 // An unsuccessful start (§14.5 "Failing and backoff"): retried at once the first time,
 // then after the configured doubling delay. The row stays Dirty and keeps its slot.
-fn unsuccessful(mut h: Host, name: String, why: String, retry: bool, now: Now, mut out: List[
-    launcher.Request]) waits {
+fn unsuccessful(
+    mut h: Host,
+    name: String,
+    why: String,
+    retry: bool,
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
     let mut v = vol_read(h, name)
     v.run = None
     v.count += 1u64
@@ -854,8 +952,15 @@ fn clean_report(e: launcher.End) -> Option[Option[u64]] {
 }
 
 // The authoritative child ended (§14.3 table, the last two columns; §14.4, §14.5).
-fn apply_end(mut h: Host, name: String, g: GroupRow, gen: u64, e: launcher.End, now: Now,
-    mut out: List[launcher.Request]) waits {
+fn apply_end(
+    mut h: Host,
+    name: String,
+    g: GroupRow,
+    gen: u64,
+    e: launcher.End,
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
     let mut v = vol_read(h, name)
     let cause = replace(mut v.cause, None)
     let ready_ns: Option[u64] = match v.run {
@@ -866,8 +971,12 @@ fn apply_end(mut h: Host, name: String, g: GroupRow, gen: u64, e: launcher.End, 
         None => None
     }
     v.run = None
-    v.last_exit = Some(
-        operator.WorkloadExit(generation: gen, status: e.status, oom_kills: e.oom_kills))
+    v
+        .last_exit = Some(operator.WorkloadExit(
+        generation: gen,
+        status: e.status,
+        oom_kills: e.oom_kills,
+    ))
     v.failed_before_ready = if option.is_none(ready_ns) {
         Some(gen)
     } else {
@@ -903,10 +1012,14 @@ fn apply_end(mut h: Host, name: String, g: GroupRow, gen: u64, e: launcher.End, 
             }
             let made = {
                 let t = view h.t
-                store.run(mut h.db, None, (gen, store.copy_env(name), store.copy_env(t), next_due),
+                store.run(
+                    mut h.db,
+                    None,
+                    (gen, store.copy_env(name), store.copy_env(t), next_due),
                     fn(mut tx, call_env) -> Result[bool, Refused] {
-                    mark_clean(mut tx, call_env.2, call_env.1, call_env.0, call_env.3)
-                })
+                        mark_clean(mut tx, call_env.2, call_env.1, call_env.0, call_env.3)
+                    },
+                )
             }
             if let Ok(true) = decided(mut h, take made) {
                 retry_queue(mut h, now, mut out)
@@ -941,8 +1054,13 @@ fn current(h: Host, c: launcher.Child) -> Option[GroupRow] waits {
     }
 }
 
-fn ended(mut h: Host, c: launcher.Child, e: launcher.End, now: Now, mut out: List[
-    launcher.Request]) waits {
+fn ended(
+    mut h: Host,
+    c: launcher.Child,
+    e: launcher.End,
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
     let Some(g) = current(h, c) else {
         list.push(mut out, Acknowledge(clone(c)));
         return
@@ -977,8 +1095,14 @@ fn ended(mut h: Host, c: launcher.Child, e: launcher.End, now: Now, mut out: Lis
             vol_put(mut h, name, take v)
             if let Ok(Some(d)) = class_deploy_row(h, name) {
                 if let Undecided(_) = d.outcome {
-                    unsuccessful(mut h, name, "Store control did not prove the cutover", true, now,
-                        mut out)
+                    unsuccessful(
+                        mut h,
+                        name,
+                        "Store control did not prove the cutover",
+                        true,
+                        now,
+                        mut out,
+                    )
                 } else if reprobe {
                     let _ = launch_dirty(mut h, name, true, mut out)
                 }
@@ -1051,23 +1175,31 @@ fn adopt_genesis(mut h: Host, name: String, incarnation: u64, version: u64) -> b
     }
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(incarnation), store.copy_env(name),
-            store.copy_env(version), store.copy_env(t)), fn(mut tx, call_env) -> Result[bool,
-            Refused] {
-            let Some(found) = st(store.fetch(tx, call_env.3.groups, call_env.1))? else {
-                return Ok(false)
-            }
-            if found.incarnation != call_env.0 || found.activation != 0u64 {
-                return Ok(false)
-            }
-            if let Some(_) = found.retiring {
-                return Ok(false)
-            }
-            let mut g = found
-            g.activation = call_env.2
-            st(store.put(mut tx, call_env.3.groups, call_env.1, g))?
-            Ok(true)
-        })
+        store.run(
+            mut h.db,
+            None,
+            (
+                store.copy_env(incarnation),
+                store.copy_env(name),
+                store.copy_env(version),
+                store.copy_env(t),
+            ),
+            fn(mut tx, call_env) -> Result[bool, Refused] {
+                let Some(found) = st(store.fetch(tx, call_env.3.groups, call_env.1))? else {
+                    return Ok(false)
+                }
+                if found.incarnation != call_env.0 || found.activation != 0u64 {
+                    return Ok(false)
+                }
+                if let Some(_) = found.retiring {
+                    return Ok(false)
+                }
+                let mut g = found
+                g.activation = call_env.2
+                st(store.put(mut tx, call_env.3.groups, call_env.1, g))?
+                Ok(true)
+            },
+        )
     }
     match decided(mut h, take made) {
         Ok(true) => true,
@@ -1086,8 +1218,9 @@ fn stop_or_ack(c: launcher.Child, p: launcher.Phase, mut out: List[launcher.Requ
 fn dirty_names(h: Host) -> List[String] waits {
     let read_handle = result.unwrap(store.reader(h.db, 0u64))
     let mut names: List[String] = list.new()
-    let Ok(take scanned) = store.scan(read_handle, store.snapshot(h.db), h.t.dirty, Unbounded,
-        Unbounded) else {
+    let Ok(
+        take scanned,
+    ) = store.scan(read_handle, store.snapshot(h.db), h.t.dirty, Unbounded, Unbounded) else {
         return names
     }
     let mut rows = take scanned
@@ -1099,8 +1232,9 @@ fn dirty_names(h: Host) -> List[String] waits {
 
 fn binds(h: Host, mut out: List[launcher.Request]) waits {
     let read_handle = result.unwrap(store.reader(h.db, 0u64))
-    let Ok(take scanned) = store.scan(read_handle, store.snapshot(h.db), h.t.groups, Unbounded,
-        Unbounded) else {
+    let Ok(
+        take scanned,
+    ) = store.scan(read_handle, store.snapshot(h.db), h.t.groups, Unbounded, Unbounded) else {
         return
     }
     let mut rows = take scanned
@@ -1115,8 +1249,11 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
     h.observed_mono_ns = now.mono_ns
     let mut out: List[launcher.Request] = list.new()
     match take e {
-        Inventory(children, readable, held) => reconcile(mut h, children, readable, held, now,
-            mut out),
+        Inventory(
+            children,
+            readable,
+            held,
+        ) => reconcile(mut h, children, readable, held, now, mut out),
         Launched(_, Pending) => (),
         Launched(c, Started) => launched(mut h, c),
         Launched(c, Exited(fin)) => ended(mut h, c, fin, now, mut out),
@@ -1139,8 +1276,12 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
         StoreDeleted(name) => {
             let _ = store_deleted(mut h, name)
         },
-        PlacesAsked(c, n, param, take frame) => places_asked(mut h, c, n, param, take frame,
-            mut out),
+        PlacesAsked(
+            c,
+            n,
+            param,
+            take frame,
+        ) => places_asked(mut h, c, n, param, take frame, mut out),
         PlaceSought(key) => sought(mut h, key, now, mut out),
         Placed(c, reply) => {
             if let Install(gen) = c.role {
@@ -1172,10 +1313,20 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
         } else {
             assembled(mut h, a, key, digest, fetch, asm, None, now, mut out)
         },
-        RecoveredAssembly(a, key, digest, fetch, asm, description) => assembled(mut h, a, key,
-            digest, fetch, asm, Some(clone(description)), now, mut out),
-        CapturePart(a, offset, take part, final_part) => capture_part(mut h, a, offset, take part,
-            final_part),
+        RecoveredAssembly(
+            a,
+            key,
+            digest,
+            fetch,
+            asm,
+            description,
+        ) => assembled(mut h, a, key, digest, fetch, asm, Some(clone(description)), now, mut out),
+        CapturePart(
+            a,
+            offset,
+            take part,
+            final_part,
+        ) => capture_part(mut h, a, offset, take part, final_part),
         CaptureFailed(a, why) => if let Some(name) = capture_attempt(h, a) {
             capture_fail(mut h, name, StoreClass, why, mut out)
         },
@@ -1187,10 +1338,19 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
             unadmitted(mut h, a, why, now)
             retry_queue(mut h, now, mut out)
         },
-        PublishAdmitted(a, recipe, summary, roots) => publish_admitted(mut h, a, recipe, summary,
-            roots, mut out),
-        PublishAssembled(a, assembly, image_bytes, recipe_bytes, describe) => publish_assembled(
-            mut h, a, assembly, image_bytes, recipe_bytes, describe, mut out),
+        PublishAdmitted(
+            a,
+            recipe,
+            summary,
+            roots,
+        ) => publish_admitted(mut h, a, recipe, summary, roots, mut out),
+        PublishAssembled(
+            a,
+            assembly,
+            image_bytes,
+            recipe_bytes,
+            describe,
+        ) => publish_assembled(mut h, a, assembly, image_bytes, recipe_bytes, describe, mut out),
         Fenced => fenced(mut h, now, mut out),
         Collected(_) => {
             if let Fencing = h.collecting {
@@ -1202,8 +1362,10 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
             h.journal.plan = None
             h.journal.predecessor_needs = map.new()
         },
-        JournalOffered(transfer, take child) => list.push(mut h.journal.offers, (transfer,
-            take child)),
+        JournalOffered(
+            transfer,
+            take child,
+        ) => list.push(mut h.journal.offers, (transfer, take child)),
         JournalEnded(incarnation, _) => journal_ended(mut h, incarnation, now.mono_ns),
         WorkerBucketInstalled(conn, opened) => worker_bucket_installed(mut h, conn, opened),
         AssetsNeed(a, digests, done) => assets_needed(mut h, a, digests, done),
@@ -1263,29 +1425,39 @@ fn wake_turn(mut h: Host, name: String, now: Now) -> Result[List[launcher.Reques
 
 // §14.2 "Lowering the bound": below the current `dirty` is refused `Busy(dirty)`. A raise
 // retries the queue.
-pub fn set_max_places(mut h: Host, n: u64, now: Now) -> Result[List[launcher.Request],
-    Refused] waits {
+pub fn set_max_places(
+    mut h: Host,
+    n: u64,
+    now: Now,
+) -> Result[List[launcher.Request], Refused] waits {
     let r = set_max_places_turn(mut h, n, now)
     turned_result(mut h, take r)
 }
 
-fn set_max_places_turn(mut h: Host, n: u64, now: Now) -> Result[List[launcher.Request],
-    Refused] waits {
+fn set_max_places_turn(
+    mut h: Host,
+    n: u64,
+    now: Now,
+) -> Result[List[launcher.Request], Refused] waits {
     if n == 0u64 {
         return Error(Missing("max_places"))
     }
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(n), store.copy_env(t)), fn(mut tx, call_env) ->
-            Result[(), Refused] {
-            let held = meta_of(tx, call_env.1)?.dirty + reserved_except(tx, call_env.1, "")?
-            if call_env.0 < held {
-                return Error(Busy(held))
-            }
-            let mut c = config_of(tx, call_env.1)?
-            c.max_places = call_env.0
-            st(store.put(mut tx, call_env.1.config, 0u64, c))
-        })
+        store.run(
+            mut h.db,
+            None,
+            (store.copy_env(n), store.copy_env(t)),
+            fn(mut tx, call_env) -> Result[(), Refused] {
+                let held = meta_of(tx, call_env.1)?.dirty + reserved_except(tx, call_env.1, "")?
+                if call_env.0 < held {
+                    return Error(Busy(held))
+                }
+                let mut c = config_of(tx, call_env.1)?
+                c.max_places = call_env.0
+                st(store.put(mut tx, call_env.1.config, 0u64, c))
+            },
+        )
     }
     decided(mut h, take made)?
     let mut out: List[launcher.Request] = list.new()
@@ -1293,37 +1465,49 @@ fn set_max_places_turn(mut h: Host, n: u64, now: Now) -> Result[List[launcher.Re
     Ok(take out)
 }
 
-pub fn set_quota(mut h: Host, tenant: String, q: Quota, now: Now) -> Result[List[launcher.Request],
-    Refused] waits {
+pub fn set_quota(
+    mut h: Host,
+    tenant: String,
+    q: Quota,
+    now: Now,
+) -> Result[List[launcher.Request], Refused] waits {
     let r = set_quota_turn(mut h, tenant, q, now)
     turned_result(mut h, take r)
 }
 
-fn set_quota_turn(mut h: Host, tenant: String, q: Quota, now: Now) -> Result[List[launcher.Request],
-    Refused] waits {
+fn set_quota_turn(
+    mut h: Host,
+    tenant: String,
+    q: Quota,
+    now: Now,
+) -> Result[List[launcher.Request], Refused] waits {
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(q), store.copy_env(tenant), store.copy_env(t)),
+        store.run(
+            mut h.db,
+            None,
+            (store.copy_env(q), store.copy_env(tenant), store.copy_env(t)),
             fn(mut tx, call_env) -> Result[(), Refused] {
-            let u = usage_of(tx, call_env.2, call_env.1)?
-            if call_env.0.live < u.live {
-                return Error(Busy(u.live))
-            }
-            if call_env.0.groups < u.groups {
-                return Error(Busy(u.groups))
-            }
-            if let Some(cap) = call_env.0.template_bytes {
-                if cap < u.template_bytes {
-                    return Error(Busy(u.template_bytes))
+                let u = usage_of(tx, call_env.2, call_env.1)?
+                if call_env.0.live < u.live {
+                    return Error(Busy(u.live))
                 }
-            }
-            if let Some(rate) = call_env.0.deploy_rate {
-                if rate.window_ms == 0u64 {
-                    return Error(Denied("the deploy rate window must be positive"))
+                if call_env.0.groups < u.groups {
+                    return Error(Busy(u.groups))
                 }
-            }
-            st(store.put(mut tx, call_env.2.quotas, call_env.1, call_env.0))
-        })
+                if let Some(cap) = call_env.0.template_bytes {
+                    if cap < u.template_bytes {
+                        return Error(Busy(u.template_bytes))
+                    }
+                }
+                if let Some(rate) = call_env.0.deploy_rate {
+                    if rate.window_ms == 0u64 {
+                        return Error(Denied("the deploy rate window must be positive"))
+                    }
+                }
+                st(store.put(mut tx, call_env.2.quotas, call_env.1, call_env.0))
+            },
+        )
     }
     decided(mut h, take made)?
     let mut out: List[launcher.Request] = list.new()
@@ -1334,8 +1518,9 @@ fn set_quota_turn(mut h: Host, tenant: String, q: Quota, now: Now) -> Result[Lis
 // Whether a catalog group already holds store directory `path`.
 fn store_owned(h: Host, path: String) -> bool waits {
     let read_handle = result.unwrap(store.reader(h.db, 0u64))
-    let Ok(take scanned) = store.scan(read_handle, store.snapshot(h.db), h.t.groups, Unbounded,
-        Unbounded) else {
+    let Ok(
+        take scanned,
+    ) = store.scan(read_handle, store.snapshot(h.db), h.t.groups, Unbounded, Unbounded) else {
         return true
     }
     let mut rows = take scanned

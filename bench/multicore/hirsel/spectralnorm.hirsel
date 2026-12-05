@@ -37,8 +37,12 @@ fn multiply(tasks: Tasks, take values: List[f64], transpose: bool) -> List[f64] 
     let mut jobs: List[Task[List[f64]]] = list.with_capacity(BLOCKS)
     for index in 0 .. BLOCKS {
         let block = BLOCKS - index - 1
-        let job = Job(vector: arc.share(vector), transpose: transpose, start: block * n / BLOCKS,
-            end: (block + 1) * n / BLOCKS)
+        let job = Job(
+            vector: arc.share(vector),
+            transpose: transpose,
+            start: block * n / BLOCKS,
+            end: (block + 1) * n / BLOCKS,
+        )
         let h = task.spawn(tasks, bytes 65536, take job, multiply_rows)
         list.push(mut jobs, take h)
     }

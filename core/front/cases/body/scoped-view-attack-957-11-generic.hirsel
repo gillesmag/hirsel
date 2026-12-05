@@ -1,7 +1,9 @@
 fn generic[T](x: T) -> Result[Result[u64, Causes], Capacity] {
-    isolate(fn() -> u64 {
-        1u64
-    })
+    isolate(
+        fn() -> u64 {
+            1u64
+        },
+    )
 }
 
 pub fn main() -> Result[(), ()] {

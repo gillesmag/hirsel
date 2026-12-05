@@ -46,13 +46,16 @@ fn copy_part(mut dst: Pair) {
 fn part_run() -> u64 {
     let mut n: u64 = 1
     let mut m: u64 = 10
-    let mut p = Pair(a: scoped fn(x: u64) -> u64 {
-        n += x;
-        n
-    }, b: scoped fn(x: u64) -> u64 {
-        m += x;
-        m
-    })
+    let mut p = Pair(
+        a: scoped fn(x: u64) -> u64 {
+            n += x;
+            n
+        },
+        b: scoped fn(x: u64) -> u64 {
+            m += x;
+            m
+        },
+    )
     copy_part(mut p)
     let b = p.b(2)
     let a = p.a(3)
@@ -70,13 +73,18 @@ fn copy_tuple(mut dst: (scoped fn(u64) -> u64, scoped fn(u64) -> u64, u64, fn(u6
 fn destructured_run() -> u64 {
     let mut n: u64 = 1
     let mut m: u64 = 10
-    let mut p = (scoped fn(x: u64) -> u64 {
-        n += x;
-        n
-    }, scoped fn(x: u64) -> u64 {
-        m += x;
-        m
-    }, 7u64, identity)
+    let mut p = (
+        scoped fn(x: u64) -> u64 {
+            n += x;
+            n
+        },
+        scoped fn(x: u64) -> u64 {
+            m += x;
+            m
+        },
+        7u64,
+        identity,
+    )
     copy_tuple(mut p)
     let (a, b, count, plain) = take p
     let from_plain = plain(n)
@@ -85,8 +93,10 @@ fn destructured_run() -> u64 {
 }
 
 pub fn main() -> Result[(), Exit] {
-    if reset_run() == 12u64 && self_run() == 24u64 && part_run() == 25u64 && destructured_run() ==
-        24u64 {
+    if reset_run() == 12u64
+        && self_run() == 24u64
+        && part_run() == 25u64
+        && destructured_run() == 24u64 {
         Ok(())
     } else {
         Error(Exit(status: 1))

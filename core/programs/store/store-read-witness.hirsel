@@ -1,8 +1,12 @@
 pub type ColdWitness =
     DirectoryCapture(DirectoryWitness)
     | BucketCapture(pages.BucketObservations, pages.HistoryRef, Sender[pager.TieredPagerMessage])
-    | HolderCapture(Arc[pages.CaptureLease], Clock, Latest[pages.LeaseFloor], Sender[
-        object_writer.JournalMsg])
+    | HolderCapture(
+        Arc[pages.CaptureLease],
+        Clock,
+        Latest[pages.LeaseFloor],
+        Sender[object_writer.JournalMsg],
+    )
 
 pub type DirectoryWitness {
     directory: Dir,
@@ -19,31 +23,47 @@ pub type DirectoryWitness {
 // this many the read reports contention.
 const WITNESS_RESTARTS: u64 = 4
 
-pub fn tiered_witness(inventory: pages.TieredReadInventory, directory: Option[View[Dir]]) -> Option[
-    ColdWitness] {
+pub fn tiered_witness(
+    inventory: pages.TieredReadInventory,
+    directory: Option[View[Dir]],
+) -> Option[ColdWitness] {
     let Some(d) = directory else {
         return None
     }
     let Some((store, digest)) = inventory.directory else {
         return None
     }
-    Some(DirectoryCapture(DirectoryWitness(directory: d, store: store, digest: digest,
-        generation: inventory.generation)))
+    Some(DirectoryCapture(DirectoryWitness(
+        directory: d,
+        store: store,
+        digest: digest,
+        generation: inventory.generation,
+    )))
 }
 
-pub fn reader_witness(r: ReaderState, inventory: pages.TieredReadInventory, lease: Option[Arc[
-    pages.CaptureLease]]) -> Option[ColdWitness] {
+pub fn reader_witness(
+    r: ReaderState,
+    inventory: pages.TieredReadInventory,
+    lease: Option[Arc[pages.CaptureLease]],
+) -> Option[ColdWitness] {
     if let Some(token) = view lease {
         if let Some(holder) = r.holder {
-            return Some(HolderCapture(arc.share(token), holder.clock, latest.handle(holder.floor),
-                channel.sender(holder.journal)))
+            return Some(HolderCapture(
+                arc.share(token),
+                holder.clock,
+                latest.handle(holder.floor),
+                channel.sender(holder.journal),
+            ))
         }
     }
     if let Some(shared) = r.observed {
         if let Some(reference) = inventory.checkpoint {
             if let Some(pool) = r.pool {
-                return Some(BucketCapture(pages.share_observations(shared), reference,
-                    channel.sender(pool.requests)))
+                return Some(BucketCapture(
+                    pages.share_observations(shared),
+                    reference,
+                    channel.sender(pool.requests),
+                ))
             }
         }
     }
@@ -87,9 +107,12 @@ pub fn directory_witness(w: DirectoryWitness) -> Result[(), types.Failure] waits
 // (after the failed open, never before it): NotFound there is the evidence of
 // absence, `Corrupt(Absent)` at that pack and offset when g still matches. A
 // present pack keeps its own fault.
-pub fn decide_cold[R](evidence: ColdWitness, packs: std.omap.OMap[u64, pages.TieredPagerPack],
-    frame: Option[format.TieredFrameId], take staged: Result[R, types.Failure]) -> Result[R,
-    types.Failure] waits {
+pub fn decide_cold[R](
+    evidence: ColdWitness,
+    packs: std.omap.OMap[u64, pages.TieredPagerPack],
+    frame: Option[format.TieredFrameId],
+    take staged: Result[R, types.Failure],
+) -> Result[R, types.Failure] waits {
     let replaced = match staged {
         Error(problem) => cold_verdict(evidence, packs, frame, Some(problem))?,
         Ok(_) => cold_verdict(evidence, packs, frame, None)?,
@@ -104,16 +127,20 @@ pub fn decide_cold[R](evidence: ColdWitness, packs: std.omap.OMap[u64, pages.Tie
 // `problem`: an error the witness raises, Some(fault) to report in place of
 // the staged result, or None to release it. Kept apart from decide_cold so
 // its instances per result type share this code.
-fn cold_verdict(evidence: ColdWitness, packs: std.omap.OMap[u64, pages.TieredPagerPack],
-    frame: Option[format.TieredFrameId], problem: Option[View[types.Failure]]) -> Result[Option[
-    types.Failure], types.Failure] waits {
+fn cold_verdict(
+    evidence: ColdWitness,
+    packs: std.omap.OMap[u64, pages.TieredPagerPack],
+    frame: Option[format.TieredFrameId],
+    problem: Option[View[types.Failure]],
+) -> Result[Option[types.Failure], types.Failure] waits {
     if let HolderCapture(token, c, floor, probe) = view evidence {
         check_holder_lease(token, c, floor)?
         if let Some(edge) = frame {
             if let Some(failed) = problem {
                 if let Some(pack) = std.omap.get(packs, edge.pack) {
-                    if let Some(take absent) = pager.holder_frame_fault(failed, pack.object,
-                        edge.offset) {
+                    if let Some(
+                        take absent,
+                    ) = pager.holder_frame_fault(failed, pack.object, edge.offset) {
                         let observed = probe_holder(probe)
                         check_holder_lease(token, c, floor)?
                         observed?
@@ -135,10 +162,13 @@ fn cold_verdict(evidence: ColdWitness, packs: std.omap.OMap[u64, pages.TieredPag
             Ok(())
         }
         let current = pages.newest_observation(shared)?
-        if current.checkpoint != reference && !std.list.any(current.older, scoped fn(
-            held: pages.HistoryRef) -> bool {
-            held == reference
-        }) {
+        if current.checkpoint != reference
+            && !std.list.any(
+                current.older,
+                scoped fn(held: pages.HistoryRef) -> bool {
+                    held == reference
+                },
+            ) {
             return Error(Reclaimed(current.floor))
         }
         refreshed?
@@ -153,16 +183,21 @@ fn cold_verdict(evidence: ColdWitness, packs: std.omap.OMap[u64, pages.TieredPag
         fail("unknown Cold witness")
     }
     let absent = match problem {
-        Some(Corrupt(types.FaultRep(file: file, offset: at, why: Dangling(_)))) => missing_pack(
-            w.directory, packs, file, at)?,
+        Some(
+            Corrupt(types.FaultRep(file: file, offset: at, why: Dangling(_))),
+        ) => missing_pack(w.directory, packs, file, at)?,
         _ => None,
     }
     directory_witness(w)?
     Ok(take absent)
 }
 
-fn missing_pack(d: Dir, packs: std.omap.OMap[u64, pages.TieredPagerPack], file: String, at: u64) ->
-    Result[Option[types.Failure], types.Failure] waits {
+fn missing_pack(
+    d: Dir,
+    packs: std.omap.OMap[u64, pages.TieredPagerPack],
+    file: String,
+    at: u64,
+) -> Result[Option[types.Failure], types.Failure] waits {
     let mut listed = std.omap.range(packs, Unbounded, Unbounded)
     // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, _)) = std.omap.next(mut listed) forever {
@@ -177,15 +212,23 @@ fn missing_pack(d: Dir, packs: std.omap.OMap[u64, pages.TieredPagerPack], file: 
     Ok(None)
 }
 
-fn refresh_bucket(requests: Sender[pager.TieredPagerMessage], observed: pages.BucketObservations) ->
-    Result[(), types.Failure] waits {
-    let (send, reply): (Sender[Result[(), types.Failure]], Receiver[Result[(), types.Failure]]) =
-        types.capacity(bound bytes option.unwrap(charge.channel(bytes[Result[(), types.Failure]],
-        1)) {
-        channel.new(1)
-    })?
-    channel.send(requests, PagerWitness(pages.share_observations(observed), take send)) ?=> |_| Io(
-        Closed)
+fn refresh_bucket(
+    requests: Sender[pager.TieredPagerMessage],
+    observed: pages.BucketObservations,
+) -> Result[(), types.Failure] waits {
+    let (
+        send,
+        reply,
+    ): (
+        Sender[Result[(), types.Failure]],
+        Receiver[Result[(), types.Failure]],
+    ) = types.capacity(
+        bound bytes option.unwrap(charge.channel(bytes[Result[(), types.Failure]], 1)) {
+            channel.new(1)
+        },
+    )?
+    channel.send(requests, PagerWitness(pages.share_observations(observed), take send))
+        ?=> |_| Io(Closed)
     channel.receive(reply) ?=> |_| Io(Closed)
 }
 
@@ -195,14 +238,25 @@ type HolderRead: send {
     journal: Sender[object_writer.JournalMsg]
 }
 
-pub fn witness_holder(mut r: ReaderState, c: Clock, floor: Latest[pages.LeaseFloor],
-    journal: Sender[object_writer.JournalMsg]) {
-    r.holder = Some(HolderRead(clock: c, floor: latest.handle(floor), journal: channel.sender(
-        journal)))
+pub fn witness_holder(
+    mut r: ReaderState,
+    c: Clock,
+    floor: Latest[pages.LeaseFloor],
+    journal: Sender[object_writer.JournalMsg],
+) {
+    r
+        .holder = Some(HolderRead(
+        clock: c,
+        floor: latest.handle(floor),
+        journal: channel.sender(journal),
+    ))
 }
 
-pub fn check_holder_lease(token: pages.CaptureLease, c: Clock, floor: Latest[pages.LeaseFloor]) ->
-    Result[(), types.Failure] {
+pub fn check_holder_lease(
+    token: pages.CaptureLease,
+    c: Clock,
+    floor: Latest[pages.LeaseFloor],
+) -> Result[(), types.Failure] {
     let current: u64 = latest.read(floor).generation
     if token.generation < current || host.mono_ns(c) >= token.deadline {
         return Error(Reclaimed(current))
@@ -211,11 +265,17 @@ pub fn check_holder_lease(token: pages.CaptureLease, c: Clock, floor: Latest[pag
 }
 
 fn probe_holder(journal: Sender[object_writer.JournalMsg]) -> Result[(), types.Failure] waits {
-    let (send, reply): (Sender[Result[(), types.Failure]], Receiver[Result[(), types.Failure]]) =
-        types.capacity(bound bytes option.unwrap(charge.channel(bytes[Result[(), types.Failure]],
-        1)) {
-        channel.new(1)
-    })?
+    let (
+        send,
+        reply,
+    ): (
+        Sender[Result[(), types.Failure]],
+        Receiver[Result[(), types.Failure]],
+    ) = types.capacity(
+        bound bytes option.unwrap(charge.channel(bytes[Result[(), types.Failure]], 1)) {
+            channel.new(1)
+        },
+    )?
     channel.send(journal, ObjectSkipFence(take send)) ?=> |_| Io(Closed)
     channel.receive(reply) ?=> |_| Io(Closed)
 }

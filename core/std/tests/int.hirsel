@@ -112,9 +112,10 @@ fn int_past_min() -> u64 {
 // At the signed limit the x is instead the first error.
 // expect: run signed_overflow_before_bad_byte() = true
 fn signed_overflow_before_bad_byte() -> bool {
-    signed_error(int.parse_int("9223372036854775808x", 10)) == 3 && signed_error(int.parse_int(
-        "-9223372036854775809x", 10)) == 3 && signed_error(int.parse_int("9223372036854775807x",
-        10)) == 119 && signed_error(int.parse_int("-9223372036854775808x", 10)) == 120
+    signed_error(int.parse_int("9223372036854775808x", 10)) == 3
+        && signed_error(int.parse_int("-9223372036854775809x", 10)) == 3
+        && signed_error(int.parse_int("9223372036854775807x", 10)) == 119
+        && signed_error(int.parse_int("-9223372036854775808x", 10)) == 120
 }
 
 // expect: run int_sign_alone() = 101
@@ -160,17 +161,26 @@ fn parsed_i8(s: String) -> i64 {
 // Invalid(0) (100), no sign for an unsigned T; "" is Empty (1); "1-" is Invalid(1) (101).
 // expect: run parse_u8_cases() = true
 fn parse_u8_cases() -> bool {
-    parsed_u8("0255") == 255 && parsed_u8("256") == 1003 && parsed_u8("-5") == 1100 && parsed_u8(
-        "+5") == 1100 && parsed_u8("") == 1001 && parsed_u8("1-") == 1101
+    parsed_u8("0255") == 255
+        && parsed_u8("256") == 1003
+        && parsed_u8("-5") == 1100
+        && parsed_u8("+5") == 1100
+        && parsed_u8("") == 1001
+        && parsed_u8("1-") == 1101
 }
 
 // i8: "-128" and "127" are the limits; "128" and "-129" are OutOfRange; "-" alone is
 // Invalid(0); "--1" is Invalid(1); "-0" is 0; "-007" is -7.
 // expect: run parse_i8_cases() = true
 fn parse_i8_cases() -> bool {
-    parsed_i8("-128") == -128 && parsed_i8("127") == 127 && parsed_i8("128") == 1003 && parsed_i8(
-        "-129") == 1003 && parsed_i8("-") == 1100 && parsed_i8("--1") == 1101 && parsed_i8("-0") ==
-        0 && parsed_i8("-007") == -7
+    parsed_i8("-128") == -128
+        && parsed_i8("127") == 127
+        && parsed_i8("128") == 1003
+        && parsed_i8("-129") == 1003
+        && parsed_i8("-") == 1100
+        && parsed_i8("--1") == 1101
+        && parsed_i8("-0") == 0
+        && parsed_i8("-007") == -7
 }
 
 // u64's maximum, then one past it.
@@ -207,9 +217,12 @@ fn parse_u64_accumulator_edge() -> bool {
     let d: Result[u64, ParseError] = int.parse("0000000000000000000000000042")
     let e: Result[u64, ParseError] = int.parse("184467440737095516160000000000x")
     let f: Result[u64, ParseError] = int.parse("18446744073709551619")
-    result.unwrap(a) == 18446744073709551609 && result.unwrap(b) == 18446744073709551610 &&
-        unsigned_error(c) == 3 && result.unwrap(d) == 42 && unsigned_error(e) == 130 &&
-        unsigned_error(f) == 3
+    result.unwrap(a) == 18446744073709551609
+        && result.unwrap(b) == 18446744073709551610
+        && unsigned_error(c) == 3
+        && result.unwrap(d) == 42
+        && unsigned_error(e) == 130
+        && unsigned_error(f) == 3
 }
 
 // i64 on both sides of its range: one past MIN and one past MAX are OutOfRange (3); -1 is
@@ -278,8 +291,11 @@ fn parse_u64_decimal_lengths() -> bool {
     let (Error(OutOfRange), Error(Invalid(at))) = (past, invalid) else {
         return false
     }
-    largest == 18446744073709551615 && fast == 9999999999999999999 && long == 9999999999999999999 &&
-        zeros == 42 && at == 21
+    largest == 18446744073709551615
+        && fast == 9999999999999999999
+        && long == 9999999999999999999
+        && zeros == 42
+        && at == 21
 }
 
 // expect: run parse_i8_decimal_lengths() = true
@@ -335,8 +351,11 @@ fn parse_i64_decimal_lengths() -> bool {
     let (Error(OutOfRange), Error(Invalid(at))) = (past, invalid) else {
         return false
     }
-    largest == 9223372036854775807 && fast == 999999999999999999 && long == -999999999999999999 &&
-        zeros == 42 && at == 21
+    largest == 9223372036854775807
+        && fast == 999999999999999999
+        && long == -999999999999999999
+        && zeros == 42
+        && at == 21
 }
 
 // expect: run radix_parser_decimal_lengths() = true
@@ -347,8 +366,12 @@ fn radix_parser_decimal_lengths() -> bool {
     let fast_i = result.unwrap(int.parse_int("-999999999999999999", 10))
     let long_i = result.unwrap(int.parse_int("-0999999999999999999", 10))
     let zeros_i = result.unwrap(int.parse_int("-00000000000000000000042", 10))
-    fast_u == 9999999999999999999 && long_u == fast_u && zeros_u == 42 && fast_i ==
-        -999999999999999999 && long_i == fast_i && zeros_i == -42
+    fast_u == 9999999999999999999
+        && long_u == fast_u
+        && zeros_u == 42
+        && fast_i == -999999999999999999
+        && long_i == fast_i
+        && zeros_i == -42
 }
 
 // The core parse call takes one step and its MEM-30 work steps, one per 16 input
@@ -377,10 +400,11 @@ fn parse_decimal_step_boundary() -> bool {
 // expect: run decimal_span_errors() = true
 fn decimal_span_errors() -> bool {
     let b = string.as_bytes("x65536!42")
-    result.unwrap(int.parse_decimal_span(b, 7, 9, 42)) == 42 && result.unwrap(
-        int.parse_decimal_span(b, 9, 9, 0)) == 0 && unsigned_error(int.parse_decimal_span(b, 1, 7,
-        65535)) == 3 && unsigned_error(int.parse_decimal_span(b, 1, 7, 65536)) == 106 &&
-        unsigned_error(int.parse_decimal_span(b, 7, 6, 42)) == 107
+    result.unwrap(int.parse_decimal_span(b, 7, 9, 42)) == 42
+        && result.unwrap(int.parse_decimal_span(b, 9, 9, 0)) == 0
+        && unsigned_error(int.parse_decimal_span(b, 1, 7, 65535)) == 3
+        && unsigned_error(int.parse_decimal_span(b, 1, 7, 65536)) == 106
+        && unsigned_error(int.parse_decimal_span(b, 7, 6, 42)) == 107
 }
 
 // expect: run decimal_span_bounds() = fail Bounds
@@ -419,7 +443,10 @@ fn byte_ascii_matches_char() -> u64 {
 // test_from_str and test_from_str_radix, a7c37f9f0ee5e93396106e9de20f4a86b4154e63, MIT.
 // expect: run rust_integer_radix_cases() = true
 fn rust_integer_radix_cases() -> bool {
-    let valid: Inline[(String, u32, i64), 8] =[
+    let valid: Inline[
+        (String, u32, i64),
+        8,
+    ] = [
         ("00100", 10, 100),
         ("-00100", 10, -100),
         ("1001", 2, 9),
@@ -435,11 +462,7 @@ fn rust_integer_radix_cases() -> bool {
             return false
         }
     }
-    let invalid: Inline[(String, u32, u64), 3] =[
-        ("Z", 35, 100),
-        ("-9", 2, 101),
-        ("10_0", 10, 102),
-    ]
+    let invalid: Inline[(String, u32, u64), 3] = [("Z", 35, 100), ("-9", 2, 101), ("10_0", 10, 102)]
     for row in invalid {
         let (input, radix, error) = row
         if signed_error(int.parse_int(input, radix)) != error {
@@ -453,7 +476,7 @@ fn rust_integer_radix_cases() -> bool {
 // the punctuation around each range, against those ranges at four radices.
 // expect: run ascii_digit_values() = true
 fn ascii_digit_values() -> bool {
-    let bases: Inline[u32, 4] =[2, 10, 16, 36]
+    let bases: Inline[u32, 4] = [2, 10, 16, 36]
     for n in 0u32 .. 256u32 {
         let b: u8 = int.narrow(n)
         let value: u32 = if n >= 48 && n <= 57 {
@@ -483,7 +506,7 @@ fn ascii_digit_values() -> bool {
 // The maximum u64 uses the whole buffer in base two.
 // expect: run radix_digits_buffer() = true
 fn radix_digits_buffer() -> bool {
-    let mut digits: Inline[u8, 64] =[0xa5; 64]
+    let mut digits: Inline[u8, 64] = [0xa5; 64]
     let suffix = int.radix_digits(1295, 36, mut digits)
     if suffix != 62 || digits[61] != 0xa5 || digits[62] != b'z' || digits[63] != b'z' {
         return false
@@ -503,7 +526,7 @@ fn radix_digits_buffer() -> bool {
 
 // expect: run radix_digits_invalid() = fail Fail
 fn radix_digits_invalid() -> u64 {
-    let mut digits: Inline[u8, 64] =[0; 64]
+    let mut digits: Inline[u8, 64] = [0; 64]
     int.radix_digits(1, 37, mut digits)
 }
 

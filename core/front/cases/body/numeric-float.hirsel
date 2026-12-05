@@ -145,9 +145,10 @@ fn folded_fma_split() -> bool {
     let b64: f64 = 1.0 - 0.000000007450580596923828125
     let rounded32 = (1.0001220703125f32 * 0.9998779296875) - 1.0
     let rounded64 = (1.000000007450580596923828125f64 * 0.999999992549419403076171875) - 1.0
-    float.to_bits32(rounded32) == 0 && float.to_bits64(rounded64) == 0 && float.to_bits32(
-        float.mul_add(a32, b32, -1.0)) == 0xb2800000 && float.to_bits64(float.mul_add(a64, b64,
-        -1.0)) == 0xbc90000000000000
+    float.to_bits32(rounded32) == 0
+        && float.to_bits64(rounded64) == 0
+        && float.to_bits32(float.mul_add(a32, b32, -1.0)) == 0xb2800000
+        && float.to_bits64(float.mul_add(a64, b64, -1.0)) == 0xbc90000000000000
 }
 
 fn subtract32(a: u32, b: u32) -> u32 {

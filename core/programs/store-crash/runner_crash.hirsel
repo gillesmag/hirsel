@@ -92,8 +92,12 @@ pub fn disk_replay() -> runner.ReplayEntry[(), Hd] {
 
 fn key_of(id: View[Bytes]) -> Bytes {
     let carried: std.codec.Codec[Result[u64, u32]] = std.codec.of()
-    runner.entry_key(id, result.unwrap(std.codec.schema_fingerprint(std.codec.of_u64())),
-        result.unwrap(std.codec.schema_fingerprint(carried)), Some(Recovered))
+    runner.entry_key(
+        id,
+        result.unwrap(std.codec.schema_fingerprint(std.codec.of_u64())),
+        result.unwrap(std.codec.schema_fingerprint(carried)),
+        Some(Recovered),
+    )
 }
 
 fn u64_bytes(x: u64) -> Bytes {
@@ -115,110 +119,254 @@ fn hold_install(mut d: store.Declare) -> Result[Hd, store.Error] {
 }
 
 // H4 uses the same registry and durable counter as the W2 crash scenarios.
-pub fn host_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net, process: Process,
-    errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
-    let serve = scoped fn(take setup: runner.PlaceSetup[(), Hd, ()], take stopping: Receiver[()]) ->
-        Result[runner.Ended, runner.MainError] waits {
-        let ended = runner.operate_report(runner_fixtures.ingress.serving(take setup),
-            take stopping, result.unwrap(runner.status_root()), None, errors) ?=> Start
+pub fn host_main(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    argv: Args,
+    n: Net,
+    process: Process,
+    errors: Stderr,
+    trace_sink: Telemetry,
+) -> Result[(), Exit] waits {
+    let serve = scoped fn(
+        take setup: runner.PlaceSetup[(), Hd, ()],
+        take stopping: Receiver[()],
+    ) -> Result[runner.Ended, runner.MainError] waits {
+        let ended = runner.operate_report(
+            runner_fixtures.ingress.serving(take setup),
+            take stopping,
+            result.unwrap(runner.status_root()),
+            None,
+            errors,
+        )
+            ?=> Start
         Ok(ended)
     }
-    runner.launch_server(argv, c, code.describe(place), code.describe(schema), scoped fn() ->
-        Result[(), Exit] waits {
-        runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
-            runner.Ended, runner.MainError] waits {
-            let configured = host_setup(d, c, r, tasks, argv, n, trace_sink)?
-            serve(take configured, take stop)
-        })
-    })
+    runner.launch_server(
+        argv,
+        c,
+        code.describe(place),
+        code.describe(schema),
+        scoped fn() -> Result[(), Exit] waits {
+            runner.serve_main(
+                process,
+                errors,
+                tasks,
+                scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+                    let configured = host_setup(d, c, r, tasks, argv, n, trace_sink)?
+                    serve(take configured, take stop)
+                },
+            )
+        },
+    )
 }
 
-fn host_setup(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net,
-    trace_sink: Telemetry) -> Result[runner.PlaceSetup[(), Hd, ()], runner.MainError] {
+fn host_setup(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    argv: Args,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[runner.PlaceSetup[(), Hd, ()], runner.MainError] {
     let mut wire = runner.wire_defaults(131072u64, std.http_origin.native_origin())
     wire.n_pool = 4194304u64
     wire.socket.max_frame = 131072u64
     let mut disk = options()
     disk.settings.lock_wait_ms = Some(10000u64)
-    let declared: StaticFn[fn(mut store.Declare) -> Result[Hd, store.Error]] = match args.get(argv,
-        0u64) {
+    let declared: StaticFn[
+        fn(mut store.Declare) -> Result[Hd, store.Error],
+    ] = match args.get(argv, 0u64) {
         Some(arg) if arg == "hold-install" => code.describe(hold_install),
         _ => code.describe(schema),
     }
-    let config: runner.PlaceSetup[(), Hd, ()] = runner.PlaceSetup(startup: None,
-        backing: runner.disk_backing(d), sizes: {
-        clone(disk.settings)
-    }, selection: (runner.launch_selection(argv) ?=> Usage), place: code.describe(place),
-        n_place: N_PLACE, schema: declared, session: wire, max_sessions: 4u64, proxies: list.new(),
-        publisher_bytes: Some(3145728u64), listen: Network(std.net.localhost(0u16)), net: n,
-        tasks: tasks, clock: c, random: r, telemetry: trace_sink,
-        stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), triggers: None, idle: None, http: None,
-        members: None)
+    let config: runner.PlaceSetup[
+        (),
+        Hd,
+        (),
+    ] = runner.PlaceSetup(
+        startup: None,
+        backing: runner.disk_backing(d),
+        sizes: {
+            clone(disk.settings)
+        },
+        selection: (runner.launch_selection(argv) ?=> Usage),
+        place: code.describe(place),
+        n_place: N_PLACE,
+        schema: declared,
+        session: wire,
+        max_sessions: 4u64,
+        proxies: list.new(),
+        publisher_bytes: Some(3145728u64),
+        listen: Network(std.net.localhost(0u16)),
+        net: n,
+        tasks: tasks,
+        clock: c,
+        random: r,
+        telemetry: trace_sink,
+        stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+        triggers: None,
+        idle: None,
+        http: None,
+        members: None,
+    )
     Ok(take config)
 }
 
 // Use the launcher's Front so the client reaches the selected generation.
-pub fn capture_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net, process: Process,
-    errors: Stderr, trace_sink: Telemetry, key: Secret) -> Result[(), Exit] waits {
-    let Some(_) = runner.launch_factory(c, code.describe(place), code.describe(schema),
-        code.describe(capture_serve))? else {
+pub fn capture_main(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    argv: Args,
+    n: Net,
+    process: Process,
+    errors: Stderr,
+    trace_sink: Telemetry,
+    key: Secret,
+) -> Result[(), Exit] waits {
+    let Some(
+        _,
+    ) = runner.launch_factory(
+        c,
+        code.describe(place),
+        code.describe(schema),
+        code.describe(capture_serve),
+    )? else {
         return Ok(())
     }
-    runner.store_place(process, errors, tasks, scoped fn() -> Result[runner.PlaceSetup[(), Hd, ()],
-        runner.MainError] {
-        host_setup(d, c, r, tasks, argv, n, trace_sink)
-    })
+    runner.store_place(
+        process,
+        errors,
+        tasks,
+        scoped fn() -> Result[runner.PlaceSetup[(), Hd, ()], runner.MainError] {
+            host_setup(d, c, r, tasks, argv, n, trace_sink)
+        },
+    )
 }
 
-fn capture_serve(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net, process: Process,
-    errors: Stderr, trace_sink: Telemetry, key: Secret) -> Result[(), Exit] waits {
+fn capture_serve(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    argv: Args,
+    n: Net,
+    process: Process,
+    errors: Stderr,
+    trace_sink: Telemetry,
+    key: Secret,
+) -> Result[(), Exit] waits {
     let mut tag: Bytes = list.new()
     list.fill(mut tag, 32u64, 0u8)
     let Ok(false) = secret.verify_hmac_sha256(key, b"capture", tag) else {
         return Error(Exit(status: 1u8))
     }
-    runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
-        runner.Ended, runner.MainError] waits {
-        let setup = host_setup(d, c, r, tasks, argv, n, trace_sink)?
-        Ok(runner.serve_installed(argv, runner_fixtures.ingress.serving(take setup), take stop,
-            result.unwrap(runner.status_root()), errors) ?=> Start)
-    })
+    runner.serve_main(
+        process,
+        errors,
+        tasks,
+        scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+            let setup = host_setup(d, c, r, tasks, argv, n, trace_sink)?
+            Ok(
+                runner.serve_installed(
+                    argv,
+                    runner_fixtures.ingress.serving(take setup),
+                    take stop,
+                    result.unwrap(runner.status_root()),
+                    errors,
+                )
+                    ?=> Start,
+            )
+        },
+    )
 }
 
 // T1's executable uses a smaller configured allowance than its hosted recipe.
-pub fn identity_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net,
-    process: Process, errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
+pub fn identity_main(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    argv: Args,
+    n: Net,
+    process: Process,
+    errors: Stderr,
+    trace_sink: Telemetry,
+) -> Result[(), Exit] waits {
     let configure = scoped fn() -> Result[runner.PlaceSetup[(), Hd, ()], runner.MainError] {
         let n_place = 524288u64
         let mut wire = runner.wire_defaults(65536u64, std.http_origin.native_origin())
         wire.n_pool = 4194304u64
         let mut disk = options()
         disk.settings.lock_wait_ms = Some(10000u64)
-        let config: runner.PlaceSetup[(), Hd, ()] = runner.PlaceSetup(startup: None,
-            backing: runner.disk_backing(d), sizes: {
-            clone(disk.settings)
-        }, selection: (runner.launch_selection(argv) ?=> Usage), place: code.describe(place),
-            n_place: n_place, schema: code.describe(schema), session: wire, max_sessions: 4u64,
-            proxies: list.new(), publisher_bytes: Some(3145728u64),
-            listen: Network(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c, random: r,
-            telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
-            triggers: None, idle: None, http: None, members: None)
+        let config: runner.PlaceSetup[
+            (),
+            Hd,
+            (),
+        ] = runner.PlaceSetup(
+            startup: None,
+            backing: runner.disk_backing(d),
+            sizes: {
+                clone(disk.settings)
+            },
+            selection: (runner.launch_selection(argv) ?=> Usage),
+            place: code.describe(place),
+            n_place: n_place,
+            schema: code.describe(schema),
+            session: wire,
+            max_sessions: 4u64,
+            proxies: list.new(),
+            publisher_bytes: Some(3145728u64),
+            listen: Network(std.net.localhost(0u16)),
+            net: n,
+            tasks: tasks,
+            clock: c,
+            random: r,
+            telemetry: trace_sink,
+            stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+            triggers: None,
+            idle: None,
+            http: None,
+            members: None,
+        )
         Ok(take config)
     }
-    let serve = scoped fn(take setup: runner.PlaceSetup[(), Hd, ()], take stopping: Receiver[()]) ->
-        Result[runner.Ended, runner.MainError] waits {
-        let ended = runner.operate_report(runner_fixtures.ingress.serving(take setup),
-            take stopping, result.unwrap(runner.status_root()), None, errors) ?=> Start
+    let serve = scoped fn(
+        take setup: runner.PlaceSetup[(), Hd, ()],
+        take stopping: Receiver[()],
+    ) -> Result[runner.Ended, runner.MainError] waits {
+        let ended = runner.operate_report(
+            runner_fixtures.ingress.serving(take setup),
+            take stopping,
+            result.unwrap(runner.status_root()),
+            None,
+            errors,
+        )
+            ?=> Start
         Ok(ended)
     }
-    runner.launch_server(argv, c, code.describe(place), code.describe(schema), scoped fn() ->
-        Result[(), Exit] waits {
-        runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
-            runner.Ended, runner.MainError] waits {
-            let configured = configure()?
-            serve(take configured, take stop)
-        })
-    })
+    runner.launch_server(
+        argv,
+        c,
+        code.describe(place),
+        code.describe(schema),
+        scoped fn() -> Result[(), Exit] waits {
+            runner.serve_main(
+                process,
+                errors,
+                tasks,
+                scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+                    let configured = configure()?
+                    serve(take configured, take stop)
+                },
+            )
+        },
+    )
 }
 
 // A client verdict: empty when every call was answered as expected.
@@ -325,12 +473,31 @@ type SecretClient: send {
 }
 
 fn secret_client(take d: SecretClient) -> String waits {
-    let SecretClient(tasks: tasks, net: n, clock: c, random: r, head: take head, post: take post,
-        token: take token) = take d
+    let SecretClient(
+        tasks: tasks,
+        net: n,
+        clock: c,
+        random: r,
+        head: take head,
+        post: take post,
+        token: take token,
+    ) = take d
     let mut keys: List[Bytes] = list.new()
     list.push(mut keys, body_key(0u64))
-    let pair = runner_fixtures.ingress.pair(tasks, n, HostSockets, c, r, head, post,
-        code.describe(place), keys, Some(take token), 1u64, 2097152u64)
+    let pair = runner_fixtures.ingress.pair(
+        tasks,
+        n,
+        HostSockets,
+        c,
+        r,
+        head,
+        post,
+        code.describe(place),
+        keys,
+        Some(take token),
+        1u64,
+        2097152u64,
+    )
     let (take wire, take server) = match take pair {
         Ok(take connected) => take connected,
         Error(Transport(Allocation(_))) => return "L31: client allocation refused",
@@ -342,12 +509,21 @@ fn secret_client(take d: SecretClient) -> String waits {
     let birth = host.wall_ms(c)
     let mut answered = true
     for p in 0u64 .. 2u64 {
-        runner.wire_client.send_call(wire, store.StreamId(t: birth, n: 7u64), p, 0u32, 5000u32,
-            u64_bytes(p))
+        runner.wire_client.send_call(
+            wire,
+            store.StreamId(t: birth, n: 7u64),
+            p,
+            0u32,
+            5000u32,
+            u64_bytes(p),
+        )
         let ok = match runner.wire_client.next(wire) {
-            Ok(Batch(_, _, _, _, ds, _)) => list.len(ds) == 1u64 && ds[0u64].stream ==
-                store.StreamId(t: birth, n: 7u64) && ds[0u64].p == p && same(ds[0u64].outcome,
-                returned(Ok(p))),
+            Ok(
+                Batch(_, _, _, _, ds, _),
+            ) => list.len(ds) == 1u64
+                && ds[0u64].stream == store.StreamId(t: birth, n: 7u64)
+                && ds[0u64].p == p
+                && same(ds[0u64].outcome, returned(Ok(p))),
             _ => false,
         }
         answered = answered && ok
@@ -366,8 +542,15 @@ fn secret_client(take d: SecretClient) -> String waits {
     ""
 }
 
-pub fn no_secret_at_rest(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net,
-    trace_sink: Telemetry) -> Result[(), Exit] waits {
+pub fn no_secret_at_rest(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    argv: Args,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), Exit] waits {
     let encoded = option.unwrap(args.get(argv, 0u64))
     let mut token: Bytes = list.new()
     assert(std.base64.decode(mut token, string.as_bytes(encoded)))
@@ -375,18 +558,40 @@ pub fn no_secret_at_rest(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, 
     result.unwrap(install_data(mut db))
     let (head, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(64u64)
     let mail = result.unwrap(runner.mailbox(4u64, RowsOnly))
-    let seed = SecretClient(tasks: tasks, net: n, clock: c, random: r, head: take head,
-        post: runner.post(mail), token: take token)
+    let seed = SecretClient(
+        tasks: tasks,
+        net: n,
+        clock: c,
+        random: r,
+        head: take head,
+        post: runner.post(mail),
+        token: take token,
+    )
     let driving = task.spawn(tasks, bytes 33554432u64, take seed, secret_client)
-    result.unwrap(runner.place_head(take db, code.describe(place), N_PLACE, code.describe(schema),
-        take inbox, take mail, tasks, 1048576u64, runner.head_telemetry(trace_sink, r, 1000000)))
+    result
+        .unwrap(runner.place_head(
+        take db,
+        code.describe(place),
+        N_PLACE,
+        code.describe(schema),
+        take inbox,
+        take mail,
+        tasks,
+        1048576u64,
+        runner.head_telemetry(trace_sink, r, 1000000),
+    ))
     clean(result.unwrap(task.join(take driving)))
     let mut o = options()
     o.settings.create = Some(false)
     let mut again = result.unwrap(store.open(tasks, d, c, r, o))
     let h = result.unwrap(open_data(again))
-    let total = result.unwrap(
-        store.get(result.unwrap(store.reader(again, 0u64)), store.snapshot(again), h.t, 0u64))
+    let total = result
+        .unwrap(store.get(
+        result.unwrap(store.reader(again, 0u64)),
+        store.snapshot(again),
+        h.t,
+        0u64,
+    ))
     want(total == Some(2u64), "L31: two effects must be durable")
     let ticket = result.unwrap(store.checkpoint(mut again))
     result.unwrap(store.durable(mut again, ticket))
@@ -438,8 +643,14 @@ fn send_call(cn: runner.wire_client.Conn, birth: u64, x: Pos, mut t: Tally) wait
     let stream: u32 = int.narrow(x.stream)
     let slot: u32 = int.narrow(x.body)
     list.push(mut t.pending, clone(x))
-    match runner.wire_client.try_send_call(cn, store.StreamId(t: birth, n: int.widen(stream)), x.p,
-        slot, 4294967295u32, u64_bytes(x.k)) {
+    match runner.wire_client.try_send_call(
+        cn,
+        store.StreamId(t: birth, n: int.widen(stream)),
+        x.p,
+        slot,
+        4294967295u32,
+        u64_bytes(x.k),
+    ) {
         Ok(()) => (),
         Error(Gone) => (),
         Error(WindowRefused(_, _)) => if t.bad == "" {
@@ -448,8 +659,12 @@ fn send_call(cn: runner.wire_client.Conn, birth: u64, x: Pos, mut t: Tally) wait
     }
 }
 
-fn accept_answer(mut pending: List[Pos], calls: List[Pos], session: u64, answer: runner.Done) ->
-    bool {
+fn accept_answer(
+    mut pending: List[Pos],
+    calls: List[Pos],
+    session: u64,
+    answer: runner.Done,
+) -> bool {
     for at in 0u64 .. list.len(pending) {
         let x = pending[at]
         if x.from == session && x.stream == answer.stream.n && x.p == answer.p {
@@ -473,20 +688,33 @@ fn runner_crash_answer_oracle() {
     list.push(mut pending, clone(calls[0u64]))
     list.push(mut pending, clone(calls[1u64]))
     list.push(mut pending, clone(calls[3u64]))
-    let both = runner.Done(stream: store.StreamId(t: 0u64, n: 0u64), p: 0u64,
-        outcome: returned(Ok(1u64)))
+    let both = runner.Done(
+        stream: store.StreamId(t: 0u64, n: 0u64),
+        p: 0u64,
+        outcome: returned(Ok(1u64)),
+    )
     want(accept_answer(mut pending, calls, 0u64, both), "oracle: first session's p0 was rejected")
     want(accept_answer(mut pending, calls, 1u64, both), "oracle: second session's p0 was rejected")
     want(!accept_answer(mut pending, calls, 0u64, both), "oracle: a repeated p0 answered p1")
-    let next = runner.Done(stream: store.StreamId(t: 0u64, n: 0u64), p: 1u64,
-        outcome: returned(Ok(3u64)))
-    want(accept_answer(mut pending, calls, 0u64, next) && list.len(pending) == 0u64,
-        "oracle: p1 did not clear the remaining send")
+    let next = runner.Done(
+        stream: store.StreamId(t: 0u64, n: 0u64),
+        p: 1u64,
+        outcome: returned(Ok(3u64)),
+    )
+    want(
+        accept_answer(mut pending, calls, 0u64, next) && list.len(pending) == 0u64,
+        "oracle: p1 did not clear the remaining send",
+    )
 }
 
 // One Batch from session i, or false once it ends or sends another frame.
-fn heard(cn: runner.wire_client.Conn, i: u64, calls: List[Pos], out: Stdout, mut t: Tally) ->
-    bool waits {
+fn heard(
+    cn: runner.wire_client.Conn,
+    i: u64,
+    calls: List[Pos],
+    out: Stdout,
+    mut t: Tally,
+) -> bool waits {
     let (v, done) = match runner.wire_client.next(cn) {
         Ok(Batch(version, _, _, _, take done, _)) => (version, take done),
         Ok(_) => {
@@ -522,8 +750,13 @@ fn owes(pending: List[Pos], session: u64) -> bool {
 }
 
 fn client(take c: Client) -> String waits {
-    let Client(connections: take connections, calls: take calls, out: out, birth: birth,
-        armed: armed) = take c
+    let Client(
+        connections: take connections,
+        calls: take calls,
+        out: out,
+        birth: birth,
+        armed: armed,
+    ) = take c
     let mut t = Tally(floor: 0u64, pending: list.with_capacity(list.len(calls)), bad: "")
     if armed {
         result.unwrap(stdout.write(out, "ARM"))
@@ -585,8 +818,15 @@ type Accept: send {
 
 // Serves the scenario's sessions through a local Front and returns when each has ended.
 fn accept(take seed: Accept) -> () waits {
-    let Accept(listener: take listener, tasks: tasks, clock: c, random: random, head: take head,
-        post: take post, sessions: sessions) = take seed
+    let Accept(
+        listener: take listener,
+        tasks: tasks,
+        clock: c,
+        random: random,
+        head: take head,
+        post: take post,
+        sessions: sessions,
+    ) = take seed
     let mut config = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     // The replay sends up to three calls per owner. Reserve those outcomes
     // within the fixture's frame limit.
@@ -597,31 +837,75 @@ fn accept(take seed: Accept) -> () waits {
     let crash_wire = runner_fixtures.ingress.bound_wire(binds)
     let bind_term = runner.bind_owner_bytes(crash_wire)
     let allocate = result.unwrap(runner.wire_place_allocator(code.describe(place), N_PLACE))
-    let make: scoped[view] fn() -> runner.Service[runner.WireSession[()]] = fn() -> runner.Service[
-        runner.WireSession[()]] {
+    let make: scoped[view] fn() -> runner.Service[
+        runner.WireSession[()],
+    ] = fn() -> runner.Service[runner.WireSession[()]] {
         let no_grants: Option[runner.CallGrant[()]] = None
-        runner.wire_target_service(random, runner.copy_bind_grant(crash_wire), take no_grants, head,
-            c, tasks, config, "crash fixture")
+        runner.wire_target_service(
+            random,
+            runner.copy_bind_grant(crash_wire),
+            take no_grants,
+            head,
+            c,
+            tasks,
+            config,
+            "crash fixture",
+        )
     }
-    let _ = runner.serve_wire_sessions(take listener, HostSockets, tasks, c, post, config, sessions,
-        bind_term, make, take allocate)
+    let _ = runner.serve_wire_sessions(
+        take listener,
+        HostSockets,
+        tasks,
+        c,
+        post,
+        config,
+        sessions,
+        bind_term,
+        make,
+        take allocate,
+    )
     runner.stop_grants(Some(take binds))
 }
 
-fn served(take db: store.Db, selection: runner.Selection, c: Clock, r: Random, tasks: Tasks, n: Net,
-    out: Stdout, sessions: u64, trace_sink: Telemetry) -> Result[(), runner.OpenError] waits {
+fn served(
+    take db: store.Db,
+    selection: runner.Selection,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    out: Stdout,
+    sessions: u64,
+    trace_sink: Telemetry,
+) -> Result[(), runner.OpenError] waits {
     let (listener, address) = result.unwrap(host.listen(n, std.net.localhost(0u16), 16u16))
     let mut port = string.from("PORT ")
     string.push_u64(mut port, int.widen(address.port))
     result.unwrap(stdout.write(out, port))
     let (head, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(64u64)
     let mail = result.unwrap(runner.mailbox(4u64, RowsOnly))
-    let seed = Accept(listener: take listener, tasks: tasks, clock: c, random: r, head: take head,
-        post: runner.post(mail), sessions: sessions)
+    let seed = Accept(
+        listener: take listener,
+        tasks: tasks,
+        clock: c,
+        random: r,
+        head: take head,
+        post: runner.post(mail),
+        sessions: sessions,
+    )
     let mut driving = task.spawn(tasks, bytes 33554432u64, take seed, accept)
-    let opened = runner.place_head_selected(take db, selection, code.describe(place), N_PLACE,
-        code.describe(schema), take inbox, take mail, tasks, 1048576u64,
-        runner.head_telemetry(trace_sink, r, 1000000))
+    let opened = runner.place_head_selected(
+        take db,
+        selection,
+        code.describe(place),
+        N_PLACE,
+        code.describe(schema),
+        take inbox,
+        take mail,
+        tasks,
+        1048576u64,
+        runner.head_telemetry(trace_sink, r, 1000000),
+    )
     if let Error(_) = opened {
         task.cancel(mut driving)
     }
@@ -647,15 +931,30 @@ fn decode_fixture_token(text: View[String]) -> Option[Bytes] {
 
 fn remember(out: Stdout, principal: Bytes) waits {
     let mut line = string.into_bytes("TOKEN ")
-    std.hex.append_from(mut line, list.len(principal), scoped fn(i: u64) -> u8 {
-        principal[i]
-    })
+    std.hex.append_from(
+        mut line,
+        list.len(principal),
+        scoped fn(i: u64) -> u8 {
+            principal[i]
+        },
+    )
     result.unwrap(stdout.write(out, result.unwrap(string.from_utf8(take line))))
 }
 
-fn drive(c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdout, port: u16, sessions: u64,
-    take calls: List[Pos], take principal: Option[Bytes], birth: u64, armed: bool,
-    allow_disconnect: bool) -> String waits {
+fn drive(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    out: Stdout,
+    port: u16,
+    sessions: u64,
+    take calls: List[Pos],
+    take principal: Option[Bytes],
+    birth: u64,
+    armed: bool,
+    allow_disconnect: bool,
+) -> String waits {
     let mut connections: List[runner.wire_client.Conn] = list.new()
     let credential = match take principal {
         Some(take given) => take given,
@@ -678,10 +977,18 @@ fn drive(c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdout, port: u16, sess
                 fail("runner_crash: client socket connect failed")
             },
         }
-        let cn = match runner.wire_client.connect_socket(tasks,
-            runner.client.worker_cost(SocketWorkers), take socket, c, r, keys,
+        let cn = match runner.wire_client.connect_socket(
+            tasks,
+            runner.client.worker_cost(SocketWorkers),
+            take socket,
+            c,
+            r,
+            keys,
             Some(runner_fixtures.ingress.presented_token(credential)),
-            std.wsock.defaults(std.http_origin.native_origin()), until, 5000u64) {
+            std.wsock.defaults(std.http_origin.native_origin()),
+            until,
+            5000u64,
+        ) {
             Ok(take connected) => take connected,
             Error(_) => if allow_disconnect {
                 for take open in connections {
@@ -695,8 +1002,13 @@ fn drive(c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdout, port: u16, sess
         remember(out, credential)
         list.push(mut connections, take cn)
     }
-    client(Client(connections: take connections, calls: take calls, out: out, birth: birth,
-        armed: armed))
+    client(Client(
+        connections: take connections,
+        calls: take calls,
+        out: out,
+        birth: birth,
+        armed: armed,
+    ))
 }
 
 fn arg_u64(text: View[String]) -> u64 {
@@ -713,8 +1025,8 @@ fn count(d: Dir, c: Clock, r: Random, tasks: Tasks) -> (u64, u64) waits {
     let mut db = result.unwrap(store.open(tasks, d, c, r, o))
     let h = result.unwrap(open_data(db))
     let v = store.version(store.snapshot(db))
-    let n = match result.unwrap(
-        store.get(result.unwrap(store.reader(db, 0u64)), store.snapshot(db), h.t, 0u64)) {
+    let n = match result
+        .unwrap(store.get(result.unwrap(store.reader(db, 0u64)), store.snapshot(db), h.t, 0u64)) {
         Some(n) => n,
         None => 0u64,
     }
@@ -730,8 +1042,12 @@ type DeadlinePlace: send {
 }
 
 fn deadline_place(take fixture: DeadlinePlace) -> Result[runner.Ended, runner.StartError] waits {
-    let DeadlinePlace(config: take config, stop: take stop, status: take status,
-        watch: take watch) = take fixture
+    let DeadlinePlace(
+        config: take config,
+        stop: take stop,
+        status: take status,
+        watch: take watch,
+    ) = take fixture
     runner.operate(take config, take stop, status, Some(take watch))
 }
 
@@ -745,14 +1061,30 @@ fn prior_place(mut r: Calls) -> Result[(), runner.RegisterError] {
 
 fn check_prior_activation(description: Bytes, row: runner.ReleaseRecord) {
     let decoded = result.unwrap(runner.decode_description(description))
-    want(list.len(decoded.exported) == 1u64 && decoded.exported[0u64].described.identity ==
-        code.identity(code.describe(bump)), "activation: incorrect prior release")
-    want(row.release == result.unwrap(runner.release_digest(decoded.exported)) && row.digest ==
-        decoded.digest, "activation: prior release history differs from its description")
+    want(
+        list.len(decoded.exported) == 1u64
+            && decoded.exported[0u64].described.identity == code.identity(code.describe(bump)),
+        "activation: incorrect prior release",
+    )
+    want(
+        row.release == result.unwrap(runner.release_digest(decoded.exported))
+            && row.digest == decoded.digest,
+        "activation: prior release history differs from its description",
+    )
 }
 
-fn activation_pairs(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdout, phase: String,
-    uncut: bool, genesis: bool, trace_sink: Telemetry) -> () waits {
+fn activation_pairs(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    out: Stdout,
+    phase: String,
+    uncut: bool,
+    genesis: bool,
+    trace_sink: Telemetry,
+) -> () waits {
     let codec: std.codec.Codec[Bytes] = std.codec.of_list()
     if phase == "init" {
         let mut db = result.unwrap(store.open(tasks, d, c, r, options()))
@@ -784,47 +1116,91 @@ fn activation_pairs(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdo
         let version = store.version(snap)
         let activated = version == base + 1u64
         let fence = store.fence_level(db)
-        want((activated && fence == 1) || (!uncut && version == base && fence == (if genesis {
-            0u32
-        } else {
-            1u32
-        })), "activation and fence disagree")
+        want(
+            (activated && fence == 1)
+                || (
+                    !uncut
+                        && version == base
+                        && fence
+                            == (
+                                if genesis {
+                                    0u32
+                                } else {
+                                    1u32
+                                }
+                            )
+                ),
+            "activation and fence disagree",
+        )
         if activated || !genesis {
-            let table = result.unwrap(
-                store.system_table(db, "hirsel.runner.activation", std.codec.key_u8(), codec))
-            let current = option.unwrap(
-                result.unwrap(store.get(result.unwrap(store.reader(db, 0u64)), snap, table, 0u8)))
-            let previous = result.unwrap(
-                store.get(result.unwrap(store.reader(db, 0u64)), snap, table, 1u8))
-            let releases: store.Table[u64, runner.ReleaseRecord] = result.unwrap(store.system_table(
-                db, "hirsel.runner.releases", std.codec.key_u64(), std.codec.of()))
-            let history = result.unwrap(
-                store.get(result.unwrap(store.reader(db, 0u64)), snap, releases, base + 1u64))
+            let table = result
+                .unwrap(store.system_table(
+                db,
+                "hirsel.runner.activation",
+                std.codec.key_u8(),
+                codec,
+            ))
+            let current = option
+                .unwrap(result
+                .unwrap(store.get(result.unwrap(store.reader(db, 0u64)), snap, table, 0u8)))
+            let previous = result
+                .unwrap(store.get(result.unwrap(store.reader(db, 0u64)), snap, table, 1u8))
+            let releases: store.Table[
+                u64,
+                runner.ReleaseRecord,
+            ] = result
+                .unwrap(store.system_table(
+                db,
+                "hirsel.runner.releases",
+                std.codec.key_u64(),
+                std.codec.of(),
+            ))
+            let history = result
+                .unwrap(store.get(
+                result.unwrap(store.reader(db, 0u64)),
+                snap,
+                releases,
+                base + 1u64,
+            ))
             if activated {
                 if genesis {
                     if let Some(_) = previous {
                         fail("genesis: unexpected previous release")
                     }
                 } else {
-                    let prior = option.unwrap(result.unwrap(
-                        store.get(result.unwrap(store.reader(db, 0u64)), snap, releases, base)))
+                    let prior = option
+                        .unwrap(result
+                        .unwrap(store.get(
+                        result.unwrap(store.reader(db, 0u64)),
+                        snap,
+                        releases,
+                        base,
+                    )))
                     check_prior_activation(option.unwrap(take previous), prior)
                 }
                 let decoded = result.unwrap(runner.decode_description(current))
-                want(list.len(decoded.exported) == 3u64 &&
-                    decoded.exported[0u64].described.identity == code.identity(code.describe(
-                    bump)) && decoded.exported[1u64].described.identity == code.identity(
-                    code.describe(deny)) && decoded.exported[2u64].described.identity ==
-                    code.identity(code.describe(trip)), "activation: incorrect new release")
+                want(
+                    list.len(decoded.exported) == 3u64
+                        && decoded.exported[0u64].described.identity
+                            == code.identity(code.describe(bump))
+                        && decoded.exported[1u64].described.identity
+                            == code.identity(code.describe(deny))
+                        && decoded.exported[2u64].described.identity
+                            == code.identity(code.describe(trip)),
+                    "activation: incorrect new release",
+                )
                 let row = option.unwrap(take history)
-                want(row.release == result.unwrap(runner.release_digest(decoded.exported)) &&
-                    row.digest == decoded.digest,
-                    "activation: new release history differs from current")
+                want(
+                    row.release == result.unwrap(runner.release_digest(decoded.exported))
+                        && row.digest == decoded.digest,
+                    "activation: new release history differs from current",
+                )
                 let _ = result.unwrap(store.checkpoint(mut db))
                 chosen = Current(version)
             } else {
-                let prior = option.unwrap(result.unwrap(
-                    store.get(result.unwrap(store.reader(db, 0u64)), snap, releases, base)))
+                let prior = option
+                    .unwrap(result
+                    .unwrap(store.get(result.unwrap(store.reader(db, 0u64)), snap, releases, base)))
                 check_prior_activation(current, prior)
                 want(previous == None, "activation: previous changed without a new activation")
                 if let Some(_) = history {
@@ -844,13 +1220,23 @@ fn activation_pairs(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdo
         }
         if activated {
             refused_open(d, c, r, tasks, Current(base), N_PLACE, base + 1u64, trace_sink)
-            refused_open(d, c, r, tasks, Current(base + 1u64), N_PLACE + 1u64, base + 1u64,
-                trace_sink)
+            refused_open(
+                d,
+                c,
+                r,
+                tasks,
+                Current(base + 1u64),
+                N_PLACE + 1u64,
+                base + 1u64,
+                trace_sink,
+            )
         }
     }
     let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let (watch, watcher): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) =
-        channel.new(1u64)
+    let (
+        watch,
+        watcher,
+    ): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) = channel.new(1u64)
     let mut wire = runner.wire_defaults(131072u64, std.http_origin.native_origin())
     wire.n_pool = 4194304u64
     wire.socket.max_frame = runner.wire_socket_frame_floor()
@@ -859,22 +1245,48 @@ fn activation_pairs(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdo
     } else {
         code.describe(place)
     }
-    let settings: runner.PlaceConfig[(), Hd, (), ()] = runner.PlaceConfig(startup: None,
-        backing: runner.disk_backing(d), sizes: clone(existing.settings), selection: take chosen,
-        place: placing, n_place: N_PLACE, schema: code.describe(schema), session: wire,
-        max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(1048576u64),
-        listen: Network(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c, random: r,
-        telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+    let settings: runner.PlaceConfig[
+        (),
+        Hd,
+        (),
+        (),
+    ] = runner.PlaceConfig(
+        startup: None,
+        backing: runner.disk_backing(d),
+        sizes: clone(existing.settings),
+        selection: take chosen,
+        place: placing,
+        n_place: N_PLACE,
+        schema: code.describe(schema),
+        session: wire,
+        max_sessions: 1u64,
+        proxies: list.new(),
+        publisher_bytes: Some(1048576u64),
+        listen: Network(std.net.localhost(0u16)),
+        net: n,
+        tasks: tasks,
+        clock: c,
+        random: r,
+        telemetry: trace_sink,
+        stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
         wire: Some(runner_fixtures.ingress.binding()),
-        grants: Some(runner_fixtures.ingress.bind_grants()), triggers: None, idle: None, http: None,
-        members: None)
+        grants: Some(runner_fixtures.ingress.bind_grants()),
+        triggers: None,
+        idle: None,
+        http: None,
+        members: None,
+    )
     let installing = match settings.selection {
         Install(_) => true,
         _ => false
     }
     let allowance = deadline_disk_bytes(settings)
-    let seed = DeadlinePlace(config: take settings, stop: take stopping,
-        status: result.unwrap(runner.status_root()), watch: take watch)
+    let seed = DeadlinePlace(
+        config: take settings,
+        stop: take stopping,
+        status: result.unwrap(runner.status_root()),
+        watch: take watch,
+    )
     let running = task.spawn(tasks, bytes allowance, take seed, deadline_place)
     // A standalone install completes durably without publishing a serving phase.
     if installing {
@@ -903,8 +1315,10 @@ fn activation_pairs(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdo
     }
     if phase == "read" {
         let db = result.unwrap(store.open(tasks, d, c, r, existing))
-        want(store.version(store.snapshot(db)) == expected_version,
-            "activation: wrong write count on restart")
+        want(
+            store.version(store.snapshot(db)) == expected_version,
+            "activation: wrong write count on restart",
+        )
         want(store.fence_level(db) == 1, "activation: a later cut lost the fence")
         result.unwrap(store.close(take db))
     }
@@ -914,17 +1328,35 @@ fn unreachable_schema(mut _catalog: store.Declare) -> Result[Hd, store.Error] {
     fail("a refused opener called handles")
 }
 
-fn refused_open(d: Dir, c: Clock, r: Random, tasks: Tasks, selected: runner.Selection,
-    allowance: u64, v: u64, trace_sink: Telemetry) -> () waits {
+fn refused_open(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    selected: runner.Selection,
+    allowance: u64,
+    v: u64,
+    trace_sink: Telemetry,
+) -> () waits {
     let db = result.unwrap(store.open(tasks, d, c, r, options()))
     let (_sender, from): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(1u64)
     let mail = result.unwrap(runner.mailbox(1u64, RowsOnly))
-    let tried = runner.place_head_selected(take db, selected, code.describe(place), allowance,
-        code.describe(unreachable_schema), take from, take mail, tasks, 1048576u64,
-        runner.head_telemetry(trace_sink, r, 1000000))
+    let tried = runner.place_head_selected(
+        take db,
+        selected,
+        code.describe(place),
+        allowance,
+        code.describe(unreachable_schema),
+        take from,
+        take mail,
+        tasks,
+        1048576u64,
+        runner.head_telemetry(trace_sink, r, 1000000),
+    )
     match take tried {
-        Error(NotCurrent(Active(found, _, _))) => want(found == v,
-            "activation: wrong active version"),
+        Error(
+            NotCurrent(Active(found, _, _)),
+        ) => want(found == v, "activation: wrong active version"),
         _ => fail("activation: unexpected selection result")
     }
     let reopened = result.unwrap(store.open(tasks, d, c, r, options()))
@@ -932,8 +1364,16 @@ fn refused_open(d: Dir, c: Clock, r: Random, tasks: Tasks, selected: runner.Sele
     result.unwrap(store.close(take reopened))
 }
 
-fn unavailable_identity(d: Dir, c: Clock, r: Random, tasks: Tasks, grow: bool, phase: String,
-    out: Stdout, trace_sink: Telemetry) -> () waits {
+fn unavailable_identity(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    grow: bool,
+    phase: String,
+    out: Stdout,
+    trace_sink: Telemetry,
+) -> () waits {
     if phase == "init" {
         let db = result.unwrap(store.open(tasks, d, c, r, options()))
         result.unwrap(store.close(take db))
@@ -946,19 +1386,31 @@ fn unavailable_identity(d: Dir, c: Clock, r: Random, tasks: Tasks, grow: bool, p
         } else {
             Current(0u64)
         }
-        let (_sender, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(
-            1u64)
-        let attempted = runner.place_head_selected(take db, chosen, code.describe(place), N_PLACE,
-            code.describe(unreachable_schema), take inbox,
-            result.unwrap(runner.mailbox(1u64, RowsOnly)), tasks, 1048576u64,
-            runner.head_telemetry(trace_sink, r, 1000000))
+        let (
+            _sender,
+            inbox,
+        ): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(1u64)
+        let attempted = runner.place_head_selected(
+            take db,
+            chosen,
+            code.describe(place),
+            N_PLACE,
+            code.describe(unreachable_schema),
+            take inbox,
+            result.unwrap(runner.mailbox(1u64, RowsOnly)),
+            tasks,
+            1048576u64,
+            runner.head_telemetry(trace_sink, r, 1000000),
+        )
         match take attempted {
             Error(IdentityUnknown) => result.unwrap(stdout.write(out, "DONE")),
             _ => fail("disk install accepted an unavailable identity"),
         }
     } else {
-        want(store.version(store.snapshot(db)) == 0u64 && store.fence_level(db) == 0,
-            "identity refusal committed the install")
+        want(
+            store.version(store.snapshot(db)) == 0u64 && store.fence_level(db) == 0,
+            "identity refusal committed the install",
+        )
         result.unwrap(store.close(take db))
     }
 }
@@ -969,35 +1421,72 @@ fn deadline_disk_bytes(config: runner.PlaceConfig[(), Hd, (), ()]) -> u64 waits 
     result.unwrap(runner.operate_task_bytes(config)) + 1048576u64
 }
 
-fn freeze_until_stop(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: Net,
-    take stopping: Receiver[()], twice: bool, trace_sink: Telemetry) -> runner.Ended waits {
-    let (watch, watcher): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) =
-        channel.new(1u64)
+fn freeze_until_stop(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    out: Stdout,
+    n: Net,
+    take stopping: Receiver[()],
+    twice: bool,
+    trace_sink: Telemetry,
+) -> runner.Ended waits {
+    let (
+        watch,
+        watcher,
+    ): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) = channel.new(1u64)
     let status = result.unwrap(runner.status_root())
     let mut wire = runner.wire_defaults(131072u64, std.http_origin.native_origin())
     wire.n_pool = 4194304u64
     wire.socket.max_frame = 65536u64
     let client_config: std.wsock.Config = clone(wire.socket)
-    let config: runner.PlaceConfig[(), Hd, (), ()] = runner.PlaceConfig(startup: None,
-        backing: runner.disk_backing(d), sizes: {
-        let mut supplied_store = store.default_settings()
-        supplied_store.resident_limit = Some(1048576u64)
-        supplied_store.checkpoint_bytes = Some(4194304u64)
-        supplied_store.pack_bytes = Some(512u64)
-        supplied_store.group_bytes = Some(1048576u64)
-        supplied_store.group_commits = Some(2u32)
-        take supplied_store
-    }, selection: Current(0u64), place: code.describe(place), n_place: N_PLACE,
-        schema: code.describe(schema), session: wire, max_sessions: 1u64, proxies: list.new(),
-        publisher_bytes: Some(1048576u64), listen: Network(std.net.localhost(0u16)), net: n,
-        tasks: tasks, clock: c, random: r, telemetry: trace_sink,
+    let config: runner.PlaceConfig[
+        (),
+        Hd,
+        (),
+        (),
+    ] = runner.PlaceConfig(
+        startup: None,
+        backing: runner.disk_backing(d),
+        sizes: {
+            let mut supplied_store = store.default_settings()
+            supplied_store.resident_limit = Some(1048576u64)
+            supplied_store.checkpoint_bytes = Some(4194304u64)
+            supplied_store.pack_bytes = Some(512u64)
+            supplied_store.group_bytes = Some(1048576u64)
+            supplied_store.group_commits = Some(2u32)
+            take supplied_store
+        },
+        selection: Current(0u64),
+        place: code.describe(place),
+        n_place: N_PLACE,
+        schema: code.describe(schema),
+        session: wire,
+        max_sessions: 1u64,
+        proxies: list.new(),
+        publisher_bytes: Some(1048576u64),
+        listen: Network(std.net.localhost(0u16)),
+        net: n,
+        tasks: tasks,
+        clock: c,
+        random: r,
+        telemetry: trace_sink,
         stop: runner.Stop(lag_ms: 10000u64, grace_ms: 100u64),
         wire: Some(runner_fixtures.ingress.binding()),
-        grants: Some(runner_fixtures.ingress.bind_grants()), triggers: None, idle: None, http: None,
-        members: None)
+        grants: Some(runner_fixtures.ingress.bind_grants()),
+        triggers: None,
+        idle: None,
+        http: None,
+        members: None,
+    )
     let allowance = deadline_disk_bytes(config)
-    let seed = DeadlinePlace(config: take config, stop: take stopping, status: latest.handle(
-        status), watch: take watch)
+    let seed = DeadlinePlace(
+        config: take config,
+        stop: take stopping,
+        status: latest.handle(status),
+        watch: take watch,
+    )
     let running = task.spawn(tasks, bytes allowance, take seed, deadline_place)
     let phases = result.unwrap(channel.receive(watcher))
     loop {
@@ -1010,13 +1499,28 @@ fn freeze_until_stop(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: 
     let mut keys: List[Bytes] = list.new()
     list.push(mut keys, body_key(0u64))
     let credential = runner_fixtures.ingress.credential(r)
-    let connection = result.unwrap(runner.wire_client.connect(tasks,
-        runner.client.worker_cost(SocketWorkers), n, status_address(latest.read(status)), c, r,
-        keys, Some(runner_fixtures.ingress.presented_token(credential)), client_config))
+    let connection = result
+        .unwrap(runner.wire_client.connect(
+        tasks,
+        runner.client.worker_cost(SocketWorkers),
+        n,
+        status_address(latest.read(status)),
+        c,
+        r,
+        keys,
+        Some(runner_fixtures.ingress.presented_token(credential)),
+        client_config,
+    ))
     remember(out, credential)
     result.unwrap(stdout.write(out, "FREEZE WRITE"))
-    runner.wire_client.send_call(connection, store.StreamId(t: host.wall_ms(c), n: 0u64), 0u64,
-        0u32, 10000u32, u64_bytes(9u64))
+    runner.wire_client.send_call(
+        connection,
+        store.StreamId(t: host.wall_ms(c), n: 0u64),
+        0u64,
+        0u32,
+        10000u32,
+        u64_bytes(9u64),
+    )
     let watchdog = host.mono_ns(c) + 5000000000u64
     while let Error(_) = stdout.write(out, "FROZEN?") {
         let now = host.mono_ns(c)
@@ -1061,13 +1565,23 @@ fn deadline_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args) -> () 
     let data = result.unwrap(open_data(db))
     let named = option.unwrap(decode_fixture_token(option.unwrap(args.get(argv, 4u64))))
     let given = result.unwrap(runner_fixtures.ingress.named_caller(named))
-    let stream = store.StreamKey(caller: clone(given.caller),
-        id: store.StreamId(t: store.keyed_time(db), n: 0u64))
-    want(match result.unwrap(
-        store.get(result.unwrap(store.reader(db, 0u64)), store.snapshot(db), data.t, 0u64)) {
-        None => true,
-        _ => false
-    }, "runner-deadline: frozen effect reached disk")
+    let stream = store.StreamKey(
+        caller: clone(given.caller),
+        id: store.StreamId(t: store.keyed_time(db), n: 0u64),
+    )
+    want(
+        match result
+            .unwrap(store.get(
+            result.unwrap(store.reader(db, 0u64)),
+            store.snapshot(db),
+            data.t,
+            0u64,
+        )) {
+            None => true,
+            _ => false
+        },
+        "runner-deadline: frozen effect reached disk",
+    )
     let digest = store.request_digest(body_key(0u64), u64_bytes(9u64))
     match result.unwrap(store.admit(mut db, stream, 0u64, digest)) {
         Admitted(_) => (),
@@ -1094,8 +1608,8 @@ fn draw_provider_bytes(take seed: (Random, core.Client[()])) -> () waits {
 fn concurrent_provider(d: Dir, r: Random, tasks: Tasks) -> () waits {
     let mut file = result.unwrap(host.open(d, "provider-rpc", ReadWrite))
     let (ready, started): (core.Client[()], Inbox[()]) = result.unwrap(conn.new(1u64, bytes 0))
-    let worker = result.unwrap(
-        task.spawn_unit(tasks, bytes 65536u64, (r, take ready), draw_provider_bytes))
+    let worker = result
+        .unwrap(task.spawn_unit(tasks, bytes 65536u64, (r, take ready), draw_provider_bytes))
     result.unwrap(conn.receive(started))
     for i in 0u64 .. 128u64 {
         let payload = u64_bytes(i)
@@ -1109,8 +1623,16 @@ fn concurrent_provider(d: Dir, r: Random, tasks: Tasks) -> () waits {
     result.unwrap(host.close(take file))
 }
 
-pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout, n: Net,
-    trace_sink: Telemetry) -> Result[(), Exit] waits {
+pub fn main(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    argv: Args,
+    out: Stdout,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), Exit] waits {
     let phase = option.unwrap(args.get(argv, 0u64))
     let scenario = option.unwrap(args.get(argv, 1u64))
     if scenario == "provider-concurrent" {
@@ -1121,14 +1643,31 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout, 
         return Ok(())
     }
     if scenario == "runner-activation" || scenario == "runner-activation-genesis" {
-        activation_pairs(d, c, r, tasks, n, out, string.from(phase),
-            option.unwrap(args.get(argv, 2u64)) == "new", scenario == "runner-activation-genesis",
-            trace_sink)
+        activation_pairs(
+            d,
+            c,
+            r,
+            tasks,
+            n,
+            out,
+            string.from(phase),
+            option.unwrap(args.get(argv, 2u64)) == "new",
+            scenario == "runner-activation-genesis",
+            trace_sink,
+        )
         return Ok(())
     }
     if scenario == "runner-unavailable-genesis" || scenario == "runner-unavailable-install" {
-        unavailable_identity(d, c, r, tasks, scenario == "runner-unavailable-install", phase, out,
-            trace_sink)
+        unavailable_identity(
+            d,
+            c,
+            r,
+            tasks,
+            scenario == "runner-unavailable-install",
+            phase,
+            out,
+            trace_sink,
+        )
         return Ok(())
     }
     if phase == "client" {
@@ -1146,11 +1685,35 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout, 
                 // Establish stream 0 at p = 0 so p = 2 can wait behind p = 1 (STORE-SPEC §1.8).
                 list.push(mut seed, Pos(from: 0u64, stream: 0u64, p: 0u64, body: 0u64, k: 4u64))
             }
-            clean(drive(c, r, tasks, n, out, port, 1u64, take seed, take principal, birth, false,
-                false))
+            clean(drive(
+                c,
+                r,
+                tasks,
+                n,
+                out,
+                port,
+                1u64,
+                take seed,
+                take principal,
+                birth,
+                false,
+                false,
+            ))
         } else if mode == "write" {
-            let verdict = drive(c, r, tasks, n, out, port, 2u64, positions(scenario),
-                take principal, birth, scenario == "poison-segment", scenario != "poison-segment")
+            let verdict = drive(
+                c,
+                r,
+                tasks,
+                n,
+                out,
+                port,
+                2u64,
+                positions(scenario),
+                take principal,
+                birth,
+                scenario == "poison-segment",
+                scenario != "poison-segment",
+            )
             if verdict != "unanswered" {
                 clean(take verdict)
             } else if scenario != "poison-segment" {
@@ -1158,8 +1721,20 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout, 
             }
         } else {
             let (again, _) = resends(scenario)
-            clean(drive(c, r, tasks, n, out, port, 1u64, take again, take principal, birth, false,
-                false))
+            clean(drive(
+                c,
+                r,
+                tasks,
+                n,
+                out,
+                port,
+                1u64,
+                take again,
+                take principal,
+                birth,
+                false,
+                false,
+            ))
         }
         result.unwrap(stdout.write(out, "DONE"))
         return Ok(())
@@ -1168,10 +1743,13 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout, 
         let mut db = result.unwrap(store.open(tasks, d, c, r, options()))
         result.unwrap(install_data(mut db))
         let opened = served(take db, Current(0u64), c, r, tasks, n, out, 1u64, trace_sink)
-        want(match opened {
-            Ok(()) => true,
-            Error(_) => false
-        }, "runner_crash: the first head failed")
+        want(
+            match opened {
+                Ok(()) => true,
+                Error(_) => false
+            },
+            "runner_crash: the first head failed",
+        )
         return Ok(())
     }
     if phase == "write" {
@@ -1192,8 +1770,12 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout, 
         // The data table is version 1 and the initial activation is version 2.
         let opened = served(take db, Current(2u64), c, r, tasks, n, out, 2u64, trace_sink)
         match opened {
-            Ok(()) => want(scenario != "poison-segment",
-                "runner_crash: a failed journal sync did not stop the head"),
+            Ok(
+                (),
+            ) => want(
+                scenario != "poison-segment",
+                "runner_crash: a failed journal sync did not stop the head",
+            ),
             Error(_) => (),
         }
         return Ok(())
@@ -1206,10 +1788,13 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout, 
     o.settings.create = Some(false)
     let db = result.unwrap(store.open(tasks, d, c, r, o))
     let opened = served(take db, Current(2u64), c, r, tasks, n, out, 1u64, trace_sink)
-    want(match opened {
-        Ok(()) => true,
-        Error(_) => false
-    }, "runner_crash: the re-send head failed")
+    want(
+        match opened {
+            Ok(()) => true,
+            Error(_) => false
+        },
+        "runner_crash: the re-send head failed",
+    )
     let (_, total) = resends(scenario)
     let (after, value) = count(d, c, r, tasks)
     want(value == total, "runner_crash: an effect ran other than once (C1)")

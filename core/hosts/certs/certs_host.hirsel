@@ -26,8 +26,14 @@ type Carry: send {
 
 // The carrier ending stops the Place, so the entry ends and the host starts it again.
 fn carry(take c: Carry) waits {
-    let Carry(line: take line, tasks: tasks, ca: take ca, dns: take dns, halt: take halt,
-        ended: take ended) = take c
+    let Carry(
+        line: take line,
+        tasks: tasks,
+        ca: take ca,
+        dns: take dns,
+        halt: take halt,
+        ended: take ended,
+    ) = take c
     certs.carrier(take line, tasks, take ca, take dns)
     let _ = channel.send(ended, ())
     let _ = channel.send(halt, ())
@@ -46,9 +52,7 @@ fn relay(take r: Relay) waits {
     }
 }
 
-type DnsGrantError: send =
-    MissingCredential(String, u64)
-    | InvalidSpec(String)
+type DnsGrantError: send = MissingCredential(String, u64) | InvalidSpec(String)
 
 fn dns_grant_error_text(problem: DnsGrantError) -> String {
     match problem {
@@ -76,8 +80,10 @@ fn kek_of(rights: List[runner.SecretRight]) -> List[certs.Kek] {
     let mut keks: List[certs.Kek] = list.new()
     for right in rights {
         if right.set == runner.EDGE_KEK_RIGHTS {
-            list.push(mut keks,
-                certs.Kek(gen: int.truncate(right.number), key: secret.share(right.secret)))
+            list.push(
+                mut keks,
+                certs.Kek(gen: int.truncate(right.number), key: secret.share(right.secret)),
+            )
         }
     }
     take keks
@@ -114,9 +120,12 @@ fn launch_config(a: Args) -> Result[(certs.Config, List[runner.DnsGrantSpec]), E
     Ok((take config, take found))
 }
 
-fn grants_of(take specs: List[runner.DnsGrantSpec], rights: List[runner.SecretRight],
-    carrier: Sender[certs.DnsExchange], clock: Clock) -> Result[List[certs.DnsGrant],
-    DnsGrantError] {
+fn grants_of(
+    take specs: List[runner.DnsGrantSpec],
+    rights: List[runner.SecretRight],
+    carrier: Sender[certs.DnsExchange],
+    clock: Clock,
+) -> Result[List[certs.DnsGrant], DnsGrantError] {
     let mut grants: List[certs.DnsGrant] = list.new()
     let mut seen: List[String] = list.new()
     for take spec in take specs {
@@ -138,8 +147,11 @@ fn grants_of(take specs: List[runner.DnsGrantSpec], rights: List[runner.SecretRi
                 if zone_id == "" {
                     return Error(InvalidSpec(string.from("empty Cloudflare zone_id")))
                 }
-                Cloudflare(
-                    dns_cloudflare.Provider(zone_id: take zone_id, token: take held, ttl: TTL))
+                Cloudflare(dns_cloudflare.Provider(
+                    zone_id: take zone_id,
+                    token: take held,
+                    ttl: TTL,
+                ))
             },
             Route53(take hosted_zone, take access_key_id) => {
                 if hosted_zone == "" || access_key_id == "" {
@@ -147,36 +159,71 @@ fn grants_of(take specs: List[runner.DnsGrantSpec], rights: List[runner.SecretRi
                 }
                 Route53(dns_route53.Provider(
                     hosted_zone: take hosted_zone,
-                    credentials: std.cred.from_secret(take access_key_id, take held, ""), ttl: TTL,
-                    poll_ms: POLL_MS))
+                    credentials: std.cred.from_secret(take access_key_id, take held, ""),
+                    ttl: TTL,
+                    poll_ms: POLL_MS,
+                ))
             },
         }
-        list.push(mut grants,
-            certs.txt_grant(name, certs.txt_provider(take api, channel.sender(carrier), clock)))
+        list.push(
+            mut grants,
+            certs.txt_grant(name, certs.txt_provider(take api, channel.sender(carrier), clock)),
+        )
     }
     Ok(take grants)
 }
 
 // Describe answers here, then the launches that only work on the store. The host serves
 // through `serve`.
-pub fn main(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: Args,
-    process: Process, errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
-    let Some(_) = runner.launch_factory(c, code.describe(place), code.describe(schema),
-        code.describe(serve))? else {
+pub fn main(
+    n: Net,
+    directory: Dir,
+    c: Clock,
+    random: Random,
+    tasks: Tasks,
+    a: Args,
+    process: Process,
+    errors: Stderr,
+    trace_sink: Telemetry,
+) -> Result[(), Exit] waits {
+    let Some(
+        _,
+    ) = runner.launch_factory(
+        c,
+        code.describe(place),
+        code.describe(schema),
+        code.describe(serve),
+    )? else {
         return Ok(())
     }
-    runner.store_place(process, errors, tasks, scoped fn() -> Result[runner.PlaceSetup[certs.Grants,
-        certs.Tables, ()], runner.MainError] waits {
-        let mut made = certs.certs_host.setup(n, directory, c, random, tasks, a, errors,
-            trace_sink)?
-        made.place = code.describe(place)
-        made.schema = code.describe(schema)
-        Ok(take made)
-    })
+    runner.store_place(
+        process,
+        errors,
+        tasks,
+        scoped fn() -> Result[
+            runner.PlaceSetup[certs.Grants, certs.Tables, ()],
+            runner.MainError,
+        ] waits {
+            let mut made = certs.certs_host.setup(
+                n,
+                directory,
+                c,
+                random,
+                tasks,
+                a,
+                errors,
+                trace_sink,
+            )?
+            made.place = code.describe(place)
+            made.schema = code.describe(schema)
+            Ok(take made)
+        },
+    )
 }
 
-fn place(mut registry: runner.Registry[certs.Grants, certs.Tables]) -> Result[(),
-    runner.RegisterError] {
+fn place(
+    mut registry: runner.Registry[certs.Grants, certs.Tables],
+) -> Result[(), runner.RegisterError] {
     certs.place(mut registry)
 }
 
@@ -184,13 +231,22 @@ fn schema(mut declaration: store.Declare) -> Result[certs.Tables, store.Error] {
     certs.schema(mut declaration)
 }
 
-fn supervise(tasks: Tasks, take stop: Receiver[()], take halt: Sender[()],
-    take halting: Receiver[()], take carrying: Task[()], take losing: Receiver[()],
-    run_place: scoped fn(take Receiver[()]) -> Result[runner.Ended, runner.StartError] waits) ->
-    Result[runner.Ended, runner.MainError] waits {
+fn supervise(
+    tasks: Tasks,
+    take stop: Receiver[()],
+    take halt: Sender[()],
+    take halting: Receiver[()],
+    take carrying: Task[()],
+    take losing: Receiver[()],
+    run_place: scoped fn(take Receiver[()]) -> Result[runner.Ended, runner.StartError] waits,
+) -> Result[runner.Ended, runner.MainError] waits {
     let (mark_stop, was_stopped): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let mut relaying = task.spawn(tasks, bytes 4096u64, Relay(from: take stop, to: take halt,
-        stopped: take mark_stop), relay)
+    let mut relaying = task.spawn(
+        tasks,
+        bytes 4096u64,
+        Relay(from: take stop, to: take halt, stopped: take mark_stop),
+        relay,
+    )
     let raw_ended = run_place(take halting)
     // Sample before cancelling the carrier so a carrier that returns during shutdown
     // cannot turn a graceful stop into exit 75.
@@ -220,48 +276,105 @@ fn supervise(tasks: Tasks, take stop: Receiver[()], take halt: Sender[()],
     Ok(take ended)
 }
 
-fn serve(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: Args, process: Process,
-    errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
-    let (to_ca, from_ca): (Sender[certs.Exchange], Receiver[certs.Exchange]) = channel.new(
-        EXCHANGES)
-    let (to_dns, from_dns): (Sender[certs.DnsExchange], Receiver[certs.DnsExchange]) = channel.new(
-        EXCHANGES)
+fn serve(
+    n: Net,
+    directory: Dir,
+    c: Clock,
+    random: Random,
+    tasks: Tasks,
+    a: Args,
+    process: Process,
+    errors: Stderr,
+    trace_sink: Telemetry,
+) -> Result[(), Exit] waits {
+    let (
+        to_ca,
+        from_ca,
+    ): (Sender[certs.Exchange], Receiver[certs.Exchange]) = channel.new(EXCHANGES)
+    let (
+        to_dns,
+        from_dns,
+    ): (Sender[certs.DnsExchange], Receiver[certs.DnsExchange]) = channel.new(EXCHANGES)
     let mut ends: Option[Ends] = Some(Ends(ca: take from_ca, dns: take from_dns))
-    runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
-        runner.Ended, runner.MainError] waits {
-        let mut made = certs.certs_host.setup(n, directory, c, random, tasks, a, errors,
-            trace_sink)?
-        made.place = code.describe(place)
-        made.schema = code.describe(schema)
-        let mut configured: Option[runner.PlaceConfig[certs.Grants, certs.Tables, certs.Seed,
-            ()]] = Some(serving_config(take made, c, random, a, to_ca, to_dns, errors)?)
-        let Some(take held) = replace(mut ends, None) else {
-            return Error(Usage(Exit(status: 70u8)))
-        }
-        let (halt, halting): (Sender[()], Receiver[()]) = channel.new(2u64)
-        let (lost, losing): (Sender[()], Receiver[()]) = channel.new(1u64)
-        let Ends(ca: take ca, dns: take dns) = take held
-        let line = certs.Line(net: n, clock: c, trust: System, wait_ms: WAIT_MS)
-        let carrying = task.spawn(tasks, bytes CARRIER_BYTES, Carry(line: take line,
-            tasks: tasks, ca: take ca, dns: take dns, halt: channel.sender(halt), ended: take lost),
-            carry)
-        supervise(tasks, take stop, take halt, take halting, take carrying, take losing,
-            scoped fn(take place_halt: Receiver[()]) -> Result[runner.Ended,
-                runner.StartError] waits {
-                let Some(take ready) = replace(mut configured, None) else {
-                    return Error(Missing("certs serving config"))
-                }
-                runner.serve_installed_reattaching_front(a, take ready, take place_halt,
-                    result.unwrap(runner.status_root()), errors)
-            })
-    })
+    runner.serve_main(
+        process,
+        errors,
+        tasks,
+        scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+            let mut made = certs.certs_host.setup(
+                n,
+                directory,
+                c,
+                random,
+                tasks,
+                a,
+                errors,
+                trace_sink,
+            )?
+            made.place = code.describe(place)
+            made.schema = code.describe(schema)
+            let mut configured: Option[
+                runner.PlaceConfig[certs.Grants, certs.Tables, certs.Seed, ()],
+            ] = Some(serving_config(take made, c, random, a, to_ca, to_dns, errors)?)
+            let Some(take held) = replace(mut ends, None) else {
+                return Error(Usage(Exit(status: 70u8)))
+            }
+            let (halt, halting): (Sender[()], Receiver[()]) = channel.new(2u64)
+            let (lost, losing): (Sender[()], Receiver[()]) = channel.new(1u64)
+            let Ends(ca: take ca, dns: take dns) = take held
+            let line = certs.Line(net: n, clock: c, trust: System, wait_ms: WAIT_MS)
+            let carrying = task.spawn(
+                tasks,
+                bytes CARRIER_BYTES,
+                Carry(
+                    line: take line,
+                    tasks: tasks,
+                    ca: take ca,
+                    dns: take dns,
+                    halt: channel.sender(halt),
+                    ended: take lost,
+                ),
+                carry,
+            )
+            supervise(
+                tasks,
+                take stop,
+                take halt,
+                take halting,
+                take carrying,
+                take losing,
+                scoped fn(
+                    take place_halt: Receiver[()],
+                ) -> Result[runner.Ended, runner.StartError] waits {
+                    let Some(take ready) = replace(mut configured, None) else {
+                        return Error(Missing("certs serving config"))
+                    }
+                    runner.serve_installed_reattaching_front(
+                        a,
+                        take ready,
+                        take place_halt,
+                        result.unwrap(runner.status_root()),
+                        errors,
+                    )
+                },
+            )
+        },
+    )
 }
 
 // The serving mints, over the carrier's exchanges and the launch's DNS credentials.
-fn serving_config(take made: runner.PlaceSetup[certs.Grants, certs.Tables, ()], c: Clock,
-    random: Random, a: Args, to_ca: Sender[certs.Exchange], to_dns: Sender[certs.DnsExchange],
-    errors: Stderr) -> Result[runner.PlaceConfig[certs.Grants, certs.Tables, certs.Seed, ()],
-    runner.MainError] waits {
+fn serving_config(
+    take made: runner.PlaceSetup[certs.Grants, certs.Tables, ()],
+    c: Clock,
+    random: Random,
+    a: Args,
+    to_ca: Sender[certs.Exchange],
+    to_dns: Sender[certs.DnsExchange],
+    errors: Stderr,
+) -> Result[
+    runner.PlaceConfig[certs.Grants, certs.Tables, certs.Seed, ()],
+    runner.MainError,
+] waits {
     let rights = runner.secret_rights()
     let (take config, take specs) = launch_config(a) ?=> Usage
     let dns = match grants_of(take specs, rights, to_dns, c) {
@@ -271,7 +384,13 @@ fn serving_config(take made: runner.PlaceSetup[certs.Grants, certs.Tables, ()], 
             return Error(Usage(Exit(status: 78u8)))
         },
     }
-    let seed = certs.Seed(carrier: channel.sender(to_ca), dns: take dns, keks: kek_of(rights),
-        random: random, clock: c, config: take config)
+    let seed = certs.Seed(
+        carrier: channel.sender(to_ca),
+        dns: take dns,
+        keks: kek_of(rights),
+        random: random,
+        clock: c,
+        config: take config,
+    )
     Ok(certs.serve_config(take made, take seed) ?=> |_| Usage(Exit(status: 78u8)))
 }

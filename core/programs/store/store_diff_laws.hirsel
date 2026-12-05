@@ -4,11 +4,15 @@ fn diff_oracle_key(k: u64) -> Bytes {
 
 fn diff_oracle_value(seed: u64) -> Bytes {
     let mut raw = types.key_word(seed)
-    list.fill(mut raw, if seed % 5 == 0 {
-        120
-    } else {
-        4
-    }, int.truncate(seed))
+    list.fill(
+        mut raw,
+        if seed % 5 == 0 {
+            120
+        } else {
+            4
+        },
+        int.truncate(seed),
+    )
     take raw
 }
 
@@ -46,10 +50,14 @@ fn diff_oracle_pair(seed: u64) -> Result[(), Error] {
     // Distinct page layouts put unchanged 12-byte rows inline on one side
     // and out of line on the other.
     let mut stamp = 1u64
-    let a = option.unwrap(failure_result_from_rep(pages.page_result(page_layout.bulk(before,
-        Unprefixed, 16, mut stamp)))?)
-    let b = option.unwrap(failure_result_from_rep(pages.page_result(page_layout.bulk(after,
-        Unprefixed, 8, mut stamp)))?)
+    let a = option.unwrap(
+        failure_result_from_rep(pages
+            .page_result(page_layout.bulk(before, Unprefixed, 16, mut stamp)))?,
+    )
+    let b = option.unwrap(
+        failure_result_from_rep(pages
+            .page_result(page_layout.bulk(after, Unprefixed, 8, mut stamp)))?,
+    )
     let mut resume: Option[Bytes] = Some(clone(low))
     let mut seen = 0u64
     // Unbounded: ends at a break when the law has walked every row or step.
@@ -97,8 +105,9 @@ fn budget_tail_rows(tx: Tx, env: (ProjectionDecl, Table[u64, u64])) -> Result[u6
     let mut total = 0u64
     // Unbounded: ends at a break when the law has walked every row or step.
     loop forever {
-        let Some(Tail(rows: take rows, next: take after)) = read_tail(tx, env.0, env.1, take resume,
-            Limits(rows: 256, byte_limit: 1048576))? else {
+        let Some(
+            Tail(rows: take rows, next: take after),
+        ) = read_tail(tx, env.0, env.1, take resume, Limits(rows: 256, byte_limit: 1048576))? else {
             fail("step budget fixture has no published projection")
         }
         total += list.len(rows)
@@ -115,25 +124,34 @@ fn read_tail_step_budget(c: Clock) -> Result[(), Error] waits {
     let fixture = projector_fixture(mut db, Migrate, Own, cadence())?
     let source = view fixture.source_table
     for start in 0u64 .. 20 {
-        let filled = run(mut db, None, (copy_env(source), start * 1000), fn(mut tx, env) -> Result[
-            (), Error] {
-            for key in env.1 .. env.1 + 1000 {
-                put(mut tx, env.0, key, key)?
-            }
-            Ok(())
-        })?
+        let filled = run(
+            mut db,
+            None,
+            (copy_env(source), start * 1000),
+            fn(mut tx, env) -> Result[(), Error] {
+                for key in env.1 .. env.1 + 1000 {
+                    put(mut tx, env.0, key, key)?
+                }
+                Ok(())
+            },
+        )?
         let Committed(_) = filled else {
             fail("step budget fixture fill did not commit")
         }
     }
     project_until_idle(mut db, Limits(rows: 1024, byte_limit: 1048576))?
-    let changed = run(mut db, None, copy_env(source), fn(mut tx, rows) -> Result[(), Error] {
-        for i in 0u64 .. 1000 {
-            let key = (7919 * i) % 20000
-            put(mut tx, rows, key, key + 1)?
-        }
-        Ok(())
-    })?
+    let changed = run(
+        mut db,
+        None,
+        copy_env(source),
+        fn(mut tx, rows) -> Result[(), Error] {
+            for i in 0u64 .. 1000 {
+                let key = (7919 * i) % 20000
+                put(mut tx, rows, key, key + 1)?
+            }
+            Ok(())
+        },
+    )?
     let Committed(_) = changed else {
         fail("step budget fixture updates did not commit")
     }

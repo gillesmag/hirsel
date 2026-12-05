@@ -19,20 +19,30 @@ fn residency_rows(mut db: Db, row_count: u64) -> Result[Table[u64, Bytes], Error
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let fixture: Table[u64, Bytes] = clone(rows)
-    let Committed(_) = run(mut db, None, copy_env((fixture, row_count)), fn(mut tx: Tx, env: (Table[
-        u64, Bytes], u64)) -> Result[(), Error] {
-        for key in 0u64 .. env.1 {
-            put(mut tx, env.0, key, residency_value(key))?
-        }
-        Ok(())
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        None,
+        copy_env((fixture, row_count)),
+        fn(mut tx: Tx, env: (Table[u64, Bytes], u64)) -> Result[(), Error] {
+            for key in 0u64 .. env.1 {
+                put(mut tx, env.0, key, residency_value(key))?
+            }
+            Ok(())
+        },
+    )? else {
         fail("residency: fixture puts did not commit")
     }
     Ok(rows)
 }
 
-fn residency_check_rows(db: Db, s: Snapshot, rows: Table[u64, Bytes], row_count: u64) -> Result[(),
-    Error] waits {
+fn residency_check_rows(
+    db: Db,
+    s: Snapshot,
+    rows: Table[u64, Bytes],
+    row_count: u64,
+) -> Result[(), Error] waits {
     let read_handle = reader(db, VALUE_LIMIT + 1048576)?
     for key in 0u64 .. row_count {
         if get(read_handle, s, rows, key)? != Some(residency_value(key)) {
@@ -56,17 +66,27 @@ fn residency_memory_stamps(page: Arc[page_layout.Page], mut stamps: List[u64]) {
     }
 }
 
-fn residency_mode(db: Db, id: u32) -> Result[(page_descriptor.CollectionKind,
-    page_descriptor.Residency), Error] {
-    let Some(mode) = pages.collection_by_key(pages.holder_heads(db.holders)[0u64].roots.collections,
-        failure_result_from_rep(catalog.prefix(id))?) else {
+fn residency_mode(
+    db: Db,
+    id: u32,
+) -> Result[(page_descriptor.CollectionKind, page_descriptor.Residency), Error] {
+    let Some(
+        mode,
+    ) = pages.collection_by_key(
+        pages.holder_heads(db.holders)[0u64].roots.collections,
+        failure_result_from_rep(catalog.prefix(id))?,
+    ) else {
         fail("residency: the table is in main's collection map")
     }
     Ok((mode.kind, mode.residency))
 }
 
-fn residency_check_published(d: Dir, db: Db, id: u32, held_stamps: List[u64]) -> Result[(),
-    Error] waits {
+fn residency_check_published(
+    d: Dir,
+    db: Db,
+    id: u32,
+    held_stamps: List[u64],
+) -> Result[(), Error] waits {
     let walk = compact_walk(d, db, id)?
     for stamp in held_stamps {
         if map.contains(walk.places, stamp) {
@@ -77,8 +97,11 @@ fn residency_check_published(d: Dir, db: Db, id: u32, held_stamps: List[u64]) ->
     let mut reached = 0u64
     let mut pages = false
     let mut blobs = false
-    let mut inventory = std.omap.range(manifest.pack_locations(disk_state(db).packs).packs.values,
-        Unbounded, Unbounded)
+    let mut inventory = std.omap.range(
+        manifest.pack_locations(disk_state(db).packs).packs.values,
+        Unbounded,
+        Unbounded,
+    )
     // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, listed)) = std.omap.next(mut inventory) forever {
         if let Some(_) = map.get(walk.live, seq) {
@@ -100,12 +123,21 @@ fn residency_check_published(d: Dir, db: Db, id: u32, held_stamps: List[u64]) ->
 }
 
 @test
-fn test_set_residency_moves_a_table_to_tiered(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
-    (), Error] waits {
+fn test_set_residency_moves_a_table_to_tiered(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let row_count = 200u64
-    let mut db = open_funded(tasks, d, c, r, l70_source_plan(l70_open_options(floor)?, 260 +
-        row_count * 1200))?
+    let mut db = open_funded(
+        tasks,
+        d,
+        c,
+        r,
+        l70_source_plan(l70_open_options(floor)?, 260 + row_count * 1200),
+    )?
     let rows = residency_rows(mut db, row_count)?
     if let Some(_) = pager.pager_requests(db.pager) {
         fail("residency: a store with no Tiered collection starts no pager")
@@ -114,8 +146,12 @@ fn test_set_residency_moves_a_table_to_tiered(d: Dir, c: Clock, r: Random, tasks
     let _ = pin(mut db, "before", before)?
     let mut held_stamps: List[u64] = list.new()
     {
-        let Some((page, _)) = page_layout.collection_entry(before.roots.collections.root,
-            failure_result_from_rep(catalog.prefix(rows.id))?) else {
+        let Some(
+            (page, _),
+        ) = page_layout.collection_entry(
+            before.roots.collections.root,
+            failure_result_from_rep(catalog.prefix(rows.id))?,
+        ) else {
             fail("residency: the pinned holder has the table")
         }
         residency_memory_stamps(arc.share(page), mut held_stamps)
@@ -150,8 +186,12 @@ fn test_set_residency_moves_a_table_to_tiered(d: Dir, c: Clock, r: Random, tasks
 // On a store sized below its floor it is `Full(Resident(..))` and changes
 // nothing: no pager, no cut, no pack, and the table stays Memory.
 @test
-fn test_set_residency_refused_admission_changes_nothing(d: Dir, c: Clock, r: Random,
-    tasks: Tasks) -> Result[(), Error] waits {
+fn test_set_residency_refused_admission_changes_nothing(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let mut db = open_funded(tasks, d, c, r, l70_open_options(182375271u64)?)?
     let rows = residency_rows(mut db, 20)?
     let generation = db.accounting.checkpointed
@@ -162,8 +202,8 @@ fn test_set_residency_refused_admission_changes_nothing(d: Dir, c: Clock, r: Ran
     if let Some(_) = pager.pager_requests(db.pager) {
         fail("residency: a refused change leaves no pager")
     }
-    if db.accounting.checkpointed != generation || manifest.pack_next(disk_state(db).packs) !=
-        next_pack {
+    if db.accounting.checkpointed != generation
+        || manifest.pack_next(disk_state(db).packs) != next_pack {
         fail("residency: a refused change publishes nothing")
     }
     if residency_mode(db, rows.id)? != (TableCollection, ResidentMemory) {
@@ -178,12 +218,21 @@ fn test_set_residency_refused_admission_changes_nothing(d: Dir, c: Clock, r: Ran
 // the frame walker taken before the change is the oracle. A pin of the old
 // descriptor still reads its Tiered tree, and the change survives a reopen.
 @test
-fn test_set_residency_moves_a_table_back_to_memory(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn test_set_residency_moves_a_table_back_to_memory(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let row_count = 200u64
-    let mut db = open_funded(tasks, d, c, r, l70_source_plan(l70_open_options(floor)?, 260 +
-        row_count * 1200))?
+    let mut db = open_funded(
+        tasks,
+        d,
+        c,
+        r,
+        l70_source_plan(l70_open_options(floor)?, 260 + row_count * 1200),
+    )?
     let rows = residency_rows(mut db, row_count)?
     set_residency(mut db, rows.id, Tiered)?
     let _ = checkpoint(mut db)?
@@ -207,9 +256,12 @@ fn test_set_residency_moves_a_table_back_to_memory(d: Dir, c: Clock, r: Random, 
     }
     let mut loaded: List[u64] = list.new()
     {
-        let Some((page, _)) = page_layout.collection_entry(pages.holder_heads(
-            db.holders)[0u64].roots.collections.root, failure_result_from_rep(catalog.prefix(
-            rows.id))?) else {
+        let Some(
+            (page, _),
+        ) = page_layout.collection_entry(
+            pages.holder_heads(db.holders)[0u64].roots.collections.root,
+            failure_result_from_rep(catalog.prefix(rows.id))?,
+        ) else {
             fail("residency: main has the table")
         }
         residency_memory_stamps(arc.share(page), mut loaded)
@@ -244,8 +296,12 @@ fn test_set_residency_moves_a_table_back_to_memory(d: Dir, c: Clock, r: Random, 
 // and must receive a pack inventory at Step 5. A subsequent Tiered -> Memory,
 // point read and reopen then succeed (store-cold-edge-panic-3181, R1).
 @test
-fn test_set_residency_empty_table_tiered_to_memory(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn test_set_residency_empty_table_tiered_to_memory(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let mut db = open_funded(tasks, d, c, r, l70_source_plan(l70_open_options(floor)?, 260))?
     let rows = residency_rows(mut db, 0)?
@@ -283,35 +339,57 @@ fn test_set_residency_empty_table_tiered_to_memory(d: Dir, c: Clock, r: Random, 
 // Memory tree places (seeded bug: a Hot page is shared into the Memory tree
 // with its stamp).
 @test
-fn test_set_residency_restamps_hot_pages_back_to_memory(d: Dir, c: Clock, r: Random,
-    tasks: Tasks) -> Result[(), Error] waits {
+fn test_set_residency_restamps_hot_pages_back_to_memory(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
     let row_count = 200u64
-    let mut db = open_funded(tasks, d, c, r, l70_source_plan(l70_open_options(floor)?, 260 +
-        row_count * 1200))?
+    let mut db = open_funded(
+        tasks,
+        d,
+        c,
+        r,
+        l70_source_plan(l70_open_options(floor)?, 260 + row_count * 1200),
+    )?
     let rows = residency_rows(mut db, row_count)?
     set_residency(mut db, rows.id, Tiered)?
     let _ = checkpoint(mut db)?
     let fixture: Table[u64, Bytes] = clone(rows)
-    let Committed(_) = run(mut db, Some(100000000), copy_env(fixture), fn(mut tx: Tx, t: Table[u64,
-        Bytes]) -> Result[(), Error] {
-        put(mut tx, t, 7, residency_value(7))
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        Some(100000000),
+        copy_env(fixture),
+        fn(mut tx: Tx, t: Table[u64, Bytes]) -> Result[(), Error] {
+            put(mut tx, t, 7, residency_value(7))
+        },
+    )? else {
         fail("residency: the unsealed write commits")
     }
     let before = snapshot(db)
     {
-        let Some((HotPage(_), _)) = page_layout.collection_slot(before.roots.collections.root,
-            failure_result_from_rep(catalog.prefix(rows.id))?) else {
+        let Some(
+            (HotPage(_), _),
+        ) = page_layout.collection_slot(
+            before.roots.collections.root,
+            failure_result_from_rep(catalog.prefix(rows.id))?,
+        ) else {
             fail("residency: the Snapshot holds a Hot Tiered root")
         }
     }
     set_residency(mut db, rows.id, Memory)?
     let mut loaded: List[u64] = list.new()
     {
-        let Some((page, _)) = page_layout.collection_entry(pages.holder_heads(
-            db.holders)[0u64].roots.collections.root, failure_result_from_rep(catalog.prefix(
-            rows.id))?) else {
+        let Some(
+            (page, _),
+        ) = page_layout.collection_entry(
+            pages.holder_heads(db.holders)[0u64].roots.collections.root,
+            failure_result_from_rep(catalog.prefix(rows.id))?,
+        ) else {
             fail("residency: main has the table")
         }
         residency_memory_stamps(arc.share(page), mut loaded)
@@ -321,8 +399,12 @@ fn test_set_residency_restamps_hot_pages_back_to_memory(d: Dir, c: Clock, r: Ran
     let Some(held) = pinned(db, "hot") else {
         fail("residency: the pin publishes")
     }
-    let Some((ColdPage(sealed), _)) = page_layout.collection_slot(held.roots.collections.root,
-        failure_result_from_rep(catalog.prefix(rows.id))?) else {
+    let Some(
+        (ColdPage(sealed), _),
+    ) = page_layout.collection_slot(
+        held.roots.collections.root,
+        failure_result_from_rep(catalog.prefix(rows.id))?,
+    ) else {
         fail("residency: the pin's cut seals the Snapshot's Hot Tiered tree")
     }
     let walk = compact_walk_from(d, db, sealed)?
@@ -348,8 +430,12 @@ fn test_set_residency_restamps_hot_pages_back_to_memory(d: Dir, c: Clock, r: Ran
 // at the Tiered floor leaves Memory rows, so the change is
 // `Full(Resident(..))` and nothing changes.
 @test
-fn test_set_residency_refused_load_changes_nothing(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn test_set_residency_refused_load_changes_nothing(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let mut db = open_funded(tasks, d, c, r, l70_source_plan(l70_open_options(182375272u64)?, 260))?
     let rows = residency_rows(mut db, 0)?
     set_residency(mut db, rows.id, Tiered)?
@@ -358,10 +444,16 @@ fn test_set_residency_refused_load_changes_nothing(d: Dir, c: Clock, r: Random, 
         let mut body: Bytes = list.with_capacity(16000000)
         list.fill(mut body, 16000000, int.truncate(key))
         // A Tiered body is step-bounded (§13.3); this one reads no row.
-        let Committed(_) = run(mut db, Some(1099511627776u64), copy_env((fixture, key, take body)),
+        let Committed(
+            _,
+        ) = run(
+            mut db,
+            Some(1099511627776u64),
+            copy_env((fixture, key, take body)),
             fn(mut tx: Tx, env: (Table[u64, Bytes], u64, Bytes)) -> Result[(), Error] {
-            put(mut tx, env.0, env.1, clone(env.2))
-        })? else {
+                put(mut tx, env.0, env.1, clone(env.2))
+            },
+        )? else {
             fail("residency: a large Tiered row commits")
         }
         let _ = checkpoint(mut db)?
@@ -371,8 +463,8 @@ fn test_set_residency_refused_load_changes_nothing(d: Dir, c: Clock, r: Random, 
     let Error(Full(Resident(_))) = set_residency(mut db, rows.id, Memory) else {
         fail("residency: a collection larger than the Memory room refuses the load")
     }
-    if db.accounting.checkpointed != generation || manifest.pack_next(disk_state(db).packs) !=
-        next_pack {
+    if db.accounting.checkpointed != generation
+        || manifest.pack_next(disk_state(db).packs) != next_pack {
         fail("residency: a refused load publishes nothing")
     }
     if residency_mode(db, rows.id)? != (TableCollection, ResidentTiered) {
@@ -398,8 +490,14 @@ fn log_entry(seq: u64) -> Bytes {
 
 // The rows `log_range(lo, hi)` must yield: every seq of [first, next) inside
 // the bounds, ascending, each with the value appended at it.
-fn log_range_matches(tx: Tx, events: Log[Bytes], lo: Bound[u64], hi: Bound[u64], first: u64,
-    end: u64) -> Result[u64, Error] {
+fn log_range_matches(
+    tx: Tx,
+    events: Log[Bytes],
+    lo: Bound[u64],
+    hi: Bound[u64],
+    first: u64,
+    end: u64,
+) -> Result[u64, Error] {
     let low = match lo {
         Unbounded => first,
         Included(n) => order.max(n, first),
@@ -440,10 +538,17 @@ fn log_ranges_look(db: Db, events: Log[Bytes], first: u64, end: u64) -> Result[(
     let read_handle = reader(db, VALUE_LIMIT + 1048576)?
     let s = snapshot(db)
     let fixture: Log[Bytes] = clone(events)
-    let Seen(seen) = look(read_handle, s, Some(10000000), copy_env((fixture, first, end)), fn(
-        tx: Tx, env: (Log[Bytes], u64, u64)) -> Result[u64, Error] {
-        log_ranges_check(tx, env.0, env.1, env.2)
-    })? else {
+    let Seen(
+        seen,
+    ) = look(
+        read_handle,
+        s,
+        Some(10000000),
+        copy_env((fixture, first, end)),
+        fn(tx: Tx, env: (Log[Bytes], u64, u64)) -> Result[u64, Error] {
+            log_ranges_check(tx, env.0, env.1, env.2)
+        },
+    )? else {
         fail("Tiered Log: the look runs")
     }
     let Ok(0) = view seen.value else {
@@ -454,18 +559,28 @@ fn log_ranges_look(db: Db, events: Log[Bytes], first: u64, end: u64) -> Result[(
     Ok(())
 }
 
-fn log_append_entries(mut db: Db, events: Log[Bytes], from: u64, to: u64) -> Result[(),
-    Error] waits {
+fn log_append_entries(
+    mut db: Db,
+    events: Log[Bytes],
+    from: u64,
+    to: u64,
+) -> Result[(), Error] waits {
     let fixture: Log[Bytes] = clone(events)
-    let Committed(_) = run(mut db, Some(100000000), copy_env((fixture, from, to)), fn(mut tx: Tx,
-        env: (Log[Bytes], u64, u64)) -> Result[(), Error] {
-        for seq in env.1 .. env.2 {
-            if append(mut tx, env.0, log_entry(seq))? != seq {
-                fail("Tiered Log: appends take dense sequence numbers")
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        Some(100000000),
+        copy_env((fixture, from, to)),
+        fn(mut tx: Tx, env: (Log[Bytes], u64, u64)) -> Result[(), Error] {
+            for seq in env.1 .. env.2 {
+                if append(mut tx, env.0, log_entry(seq))? != seq {
+                    fail("Tiered Log: appends take dense sequence numbers")
+                }
             }
-        }
-        Ok(())
-    })? else {
+            Ok(())
+        },
+    )? else {
         fail("Tiered Log: the appends commit")
     }
     Ok(())
@@ -477,19 +592,31 @@ fn log_append_entries(mut db: Db, events: Log[Bytes], from: u64, to: u64) -> Res
 // own staged appends. A trim raises `first`. After reopen the ranges read
 // the Cold tree plus replay's overlay of the appends after the last cut.
 @test
-fn test_tiered_log_range_reads_cold_leaves_and_staged_tail(d: Dir, c: Clock, r: Random,
-    tasks: Tasks) -> Result[(), Error] waits {
+fn test_tiered_log_range_reads_cold_leaves_and_staged_tail(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let floor = 182375272u64
-    let mut db = open_funded(tasks, d, c, r, l70_source_plan(l70_open_options(floor)?, 512 + 300 *
-        144))?
+    let mut db = open_funded(
+        tasks,
+        d,
+        c,
+        r,
+        l70_source_plan(l70_open_options(floor)?, 512 + 300 * 144),
+    )?
     let mut declaring = declare(db, Migrate)?
     let events = declare_log(mut declaring, "events", std.codec.of_bytes(), Forever)?
     let _ = seal(mut db, take declaring)?
     log_append_entries(mut db, events, 0, 300)?
     {
-        let Some((root, _)) = page_layout.collection_entry(pages.holder_heads(
-            db.holders)[0u64].roots.collections.root, failure_result_from_rep(catalog.prefix(
-            events.binding.id))?) else {
+        let Some(
+            (root, _),
+        ) = page_layout.collection_entry(
+            pages.holder_heads(db.holders)[0u64].roots.collections.root,
+            failure_result_from_rep(catalog.prefix(events.binding.id))?,
+        ) else {
             fail("Tiered Log: main has the Log")
         }
         if page_layout.level(page_layout.image_of(root)) == 0 {
@@ -501,25 +628,34 @@ fn test_tiered_log_range_reads_cold_leaves_and_staged_tail(d: Dir, c: Clock, r: 
         fail("Tiered Log: main's descriptor names the Log Tiered")
     }
     {
-        let Some((ColdPage(_), _)) = page_layout.collection_slot(pages.holder_heads(
-            db.holders)[0u64].roots.collections.root, failure_result_from_rep(catalog.prefix(
-            events.binding.id))?) else {
+        let Some(
+            (ColdPage(_), _),
+        ) = page_layout.collection_slot(
+            pages.holder_heads(db.holders)[0u64].roots.collections.root,
+            failure_result_from_rep(catalog.prefix(events.binding.id))?,
+        ) else {
             fail("Tiered Log: the residency cut leaves the Log's root Cold")
         }
     }
     log_ranges_look(db, events, 0, 300)?
     // A write Tx reads its committed Cold rows, then its staged tail.
     let fixture: Log[Bytes] = clone(events)
-    let Committed(_) = run(mut db, Some(100000000), copy_env(fixture), fn(mut tx: Tx, l: Log[
-        Bytes]) -> Result[(), Error] {
-        for seq in 300u64 .. 303 {
-            let _ = append(mut tx, l, log_entry(seq))?
-        }
-        if log_range_matches(tx, l, Included(290), Unbounded, 0, 303)? != 0 {
-            fail("Tiered Log: a write Tx's range reads Cold rows and then its staged appends")
-        }
-        trim_before(mut tx, l, 150)
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        Some(100000000),
+        copy_env(fixture),
+        fn(mut tx: Tx, l: Log[Bytes]) -> Result[(), Error] {
+            for seq in 300u64 .. 303 {
+                let _ = append(mut tx, l, log_entry(seq))?
+            }
+            if log_range_matches(tx, l, Included(290), Unbounded, 0, 303)? != 0 {
+                fail("Tiered Log: a write Tx's range reads Cold rows and then its staged appends")
+            }
+            trim_before(mut tx, l, 150)
+        },
+    )? else {
         fail("Tiered Log: the append and trim commit")
     }
     let _ = checkpoint(mut db)?
@@ -532,14 +668,22 @@ fn test_tiered_log_range_reads_cold_leaves_and_staged_tail(d: Dir, c: Clock, r: 
     close(take reopened)
 }
 
-fn parked_bucket_read(take job: (Reader, Snapshot, Table[u64, Bytes])) -> Result[Option[Bytes],
-    Error] waits {
+fn parked_bucket_read(
+    take job: (Reader, Snapshot, Table[u64, Bytes]),
+) -> Result[Option[Bytes], Error] waits {
     let (take handle, take at, take rows) = take job
     get(handle, at, rows, 7)
 }
 
-fn restored_bucket_delivery(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks, rows: Table[u64,
-    Bytes], key: String, take objects: s3.sim.Report) -> Result[(), DeployError] waits {
+fn restored_bucket_delivery(
+    d: Dir,
+    sim: s3.bucket.Bucket,
+    r: Random,
+    tasks: Tasks,
+    rows: Table[u64, Bytes],
+    key: String,
+    take objects: s3.sim.Report,
+) -> Result[(), DeployError] waits {
     let mut seed = deploy_result(arch_law_sink_client(sim, tasks, 37313, ""))?
     deploy_result(restore_parallel_seed(take objects, mut seed, ""))?
     let (time, take controller) = provide.clock(0, 1369353600000)
@@ -549,8 +693,15 @@ fn restored_bucket_delivery(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tas
     opts.expect = Some(rows.store)
     opts.lease_ms = 10
     for pass in 0u64 .. 3 {
-        let peer = deploy_result(df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 37314 +
-            pass, "first-cold/", 1))?
+        let peer = deploy_result(df_client_host(
+            sim.endpoint,
+            sim.time,
+            tasks,
+            "spare.test",
+            37314 + pass,
+            "first-cold/",
+            1,
+        ))?
         let remote = object_authority(take peer, "bucket", DF_OP_MS)
         let authority = if pass == 0 {
             take remote
@@ -564,8 +715,11 @@ fn restored_bucket_delivery(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tas
         let reading = deploy_result(reader(db, READER_PIN_MIN))?
         let captured = snapshot(db)
         if pass == 0 {
-            let work: (Reader, Snapshot, Table[u64, Bytes]) = (take reading, take captured, clone(
-                rows))
+            let work: (
+                Reader,
+                Snapshot,
+                Table[u64, Bytes],
+            ) = (take reading, take captured, clone(rows))
             let call = task.spawn(tasks, bytes 4194304u64, take work, parked_bucket_read)
             result.unwrap(s3.sim.requested(sim.endpoint, "GET", key, 1))
             clock.advance_to(mut ticks, 10000000)
@@ -578,14 +732,14 @@ fn restored_bucket_delivery(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tas
             if pass == 1 {
                 let edge = deploy_result(captured_cold_root(captured, rows.id))?
                 match get(reading, captured, rows, 7) {
-                    Error(Corrupt(Fault(file: name, offset: offset,
-                        why: Absent))) if string.ends_with(key, name) && offset == edge.offset =>
-                        (),
+                    Error(
+                        Corrupt(Fault(file: name, offset: offset, why: Absent)),
+                    ) if string.ends_with(key, name) && offset == edge.offset => (),
                     _ => fail("403 on live holder did not take the journal witness"),
                 }
             }
-            if deploy_result(get(reading, captured, rows, 7))? != Some(b"new main") ||
-                deploy_result(get(reading, captured, rows, 7))? != Some(b"new main") {
+            if deploy_result(get(reading, captured, rows, 7))? != Some(b"new main")
+                || deploy_result(get(reading, captured, rows, 7))? != Some(b"new main") {
                 fail("stored and cached frames disagree with the source row")
             }
             clock.advance_to(mut ticks, host.mono_ns(time) + 10000000)
@@ -609,8 +763,15 @@ fn l70_pack_room() -> Result[(), Error] {
     for i in 0u64 .. 32 {
         let key = failure_result_from_rep(catalog.logical_key(9, types.key_word(i)))?
         let frame = manifest.PackFrame(stamp: i + 1, size: 32776, body: BlobBody(arc.share(body)))
-        list.push(mut frames, pager.TieredEmitFrame(collection: 9, stamp_in_image: i + 1,
-            key: take key, frame: take frame))
+        list.push(
+            mut frames,
+            pager.TieredEmitFrame(
+                collection: 9,
+                stamp_in_image: i + 1,
+                key: take key,
+                frame: take frame,
+            ),
+        )
     }
     let mut locations: Map[u64, page_layout.PagePtr] = map.new()
     let mut packs: List[pager.TieredCutPack] = list.new()
@@ -636,8 +797,9 @@ fn l70_pack_room() -> Result[(), Error] {
             result.unwrap(pager.write_tiered_body(owner, packs[i], locations, mut wire))
             // 72 HEADER, 16 envelope, 8 stamp, 32768 value, then one
             // PACK_INDEX frame with a 12-byte prefixed key.
-            if list.len(wire) != 72 + 16 + 8 + 32768 + 16 + 12 + 29 + 12 || list.word_le(wire,
-                88) != i + 1 || list.compare_bytes(list.slice(wire, 96, 32864), body) != Equal {
+            if list.len(wire) != 72 + 16 + 8 + 32768 + 16 + 12 + 29 + 12
+                || list.word_le(wire, 88) != i + 1
+                || list.compare_bytes(list.slice(wire, 96, 32864), body) != Equal {
                 fail("streamed pack differs from the admitted source frame")
             }
         }
@@ -652,18 +814,33 @@ fn l70_collection_ids() -> Result[(), Error] {
     for i in 1u64 .. 641 {
         let id: u32 = int.narrow(i * 65536)
         let key = failure_result_from_rep(catalog.prefix(id))?
-        let desc = failure_result_from_rep(pages.collection_header(0, 0, 0, 1, if i % 2 == 0 {
-            ResidentTiered
-        } else {
-            ResidentMemory
-        }))?
-        failure_result_from_rep(pages.page_result(page_layout.insert(mut root, take key, take desc,
-            Some(arc.share(empty)), 1024, 1, mut stamp)))?
+        let desc = failure_result_from_rep(pages.collection_header(
+            0,
+            0,
+            0,
+            1,
+            if i % 2 == 0 {
+                ResidentTiered
+            } else {
+                ResidentMemory
+            },
+        ))?
+        failure_result_from_rep(pages
+            .page_result(page_layout.insert(
+            mut root,
+            take key,
+            take desc,
+            Some(arc.share(empty)),
+            1024,
+            1,
+            mut stamp,
+        )))?
     }
     let image = page_layout.image_of(root)
     let mut divider: Bytes = list.new()
-    if page_layout.level(image) == 0 || !page_layout.key_at(mut divider, image, 1) || list.len(
-        divider) >= 4 {
+    if page_layout.level(image) == 0
+        || !page_layout.key_at(mut divider, image, 1)
+        || list.len(divider) >= 4 {
         fail("collection map did not split at a shortened separator")
     }
     let checked = bound bytes 0 {
@@ -686,13 +863,24 @@ fn l70_collection_ids() -> Result[(), Error] {
     failure_result_from_rep(types.capacity(checked))
 }
 
-fn l70_bucket_open(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, mode: u64, mut world: LevelWorld,
-    mut service: JournalService, create: bool) -> Result[(Db, s3.RequestMonitor), Error] waits {
+fn l70_bucket_open(
+    sim: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    mode: u64,
+    mut world: LevelWorld,
+    mut service: JournalService,
+    create: bool,
+) -> Result[(Db, s3.RequestMonitor), Error] waits {
     let client = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 73, "residency/", 2)?
     let monitor = s3.request_monitor(client)
     let auth = if mode >= 2 {
-        sim_authority(take client, SimLevels(weak: list.new(), strongest: "bucket"), level_sync(
-            mut world)?, DF_OP_MS)
+        sim_authority(
+            take client,
+            SimLevels(weak: list.new(), strongest: "bucket"),
+            level_sync(mut world)?,
+            DF_OP_MS,
+        )
     } else {
         object_authority(take client, "bucket", DF_OP_MS)
     }
@@ -711,27 +899,55 @@ fn l70_bucket_open(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, mode: u64, mu
         opts.probe_budget = 0;
         opts.free_budget = 0
     }
-    let db = open_authority_funded(tasks, take writer, sim.time, r, opts) ?=> |Refusal(
-        error: take e, ..)| take e
+    let db = open_authority_funded(tasks, take writer, sim.time, r, opts)
+        ?=> |Refusal(error: take e, ..)| take e
     Ok((take db, take monitor))
 }
 
 fn l70_request_jobs(monitor: s3.RequestMonitor) -> u64 {
-    let operations: Inline[s3.Operation, 17] =[S3Open, S3Fetch, S3FetchRange, S3FetchChanged, S3Put,
-        S3PutConditional, S3PutIf, S3ListObjects, S3Erase, S3Upload, S3Part, S3Complete,
-        S3CompleteConditional, S3Abort, S3Head, S3ListUploads, S3GetBucketLocation]
+    let operations: Inline[
+        s3.Operation,
+        17,
+    ] = [
+        S3Open,
+        S3Fetch,
+        S3FetchRange,
+        S3FetchChanged,
+        S3Put,
+        S3PutConditional,
+        S3PutIf,
+        S3ListObjects,
+        S3Erase,
+        S3Upload,
+        S3Part,
+        S3Complete,
+        S3CompleteConditional,
+        S3Abort,
+        S3Head,
+        S3ListUploads,
+        S3GetBucketLocation,
+    ]
     let mut jobs = 0u64
     for op in operations {
         jobs += s3.request_counts(monitor, ObjectRequest(op)).jobs
     }
-    jobs + s3.request_counts(monitor, ReconcileWrite).jobs + s3.request_counts(monitor,
-        ValidateCredentials).jobs
+    jobs
+        + s3.request_counts(monitor, ReconcileWrite).jobs
+        + s3.request_counts(monitor, ValidateCredentials).jobs
 }
 
-fn l70_bucket_cycle(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, mode: u64,
-    mut world: LevelWorld, mut service: JournalService) -> Result[(), Error] waits {
-    let (take opened, take writer_monitor) = l70_bucket_open(sim, tasks, r, mode, mut world,
-        mut service, true)?
+fn l70_bucket_cycle(
+    sim: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    mode: u64,
+    mut world: LevelWorld,
+    mut service: JournalService,
+) -> Result[(), Error] waits {
+    let (
+        take opened,
+        take writer_monitor,
+    ) = l70_bucket_open(sim, tasks, r, mode, mut world, mut service, true)?
     let mut db = take opened
     match set_residency(mut db, 4294967295, Tiered) {
         Error(Stale(id)) if id == 4294967295 => (),
@@ -743,15 +959,29 @@ fn l70_bucket_cycle(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, mode: u64,
     let old_reader = reader(db, 0)?
     let main = main_branch(db)
     let subscription = follow(mut db, main)?
-    let plan = result.unwrap(follower_plan_funded(Bucket(bucket_law_lanes(1)),
-        directory_cold_follower_options()?))
+    let plan = result
+        .unwrap(follower_plan_funded(
+        Bucket(bucket_law_lanes(1)),
+        directory_cold_follower_options()?,
+    ))
     let pool = follower_law_service(tasks, plan, 1)?
     let mut registry = followers()
-    let independent = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 79, "residency/",
-        1)?
+    let independent = df_client_host(
+        sim.endpoint,
+        sim.time,
+        tasks,
+        "spare.test",
+        79,
+        "residency/",
+        1,
+    )?
     let authority = if mode >= 2 {
-        sim_authority(take independent, SimLevels(weak: list.new(), strongest: "bucket"),
-            level_sync(mut world)?, DF_OP_MS)
+        sim_authority(
+            take independent,
+            SimLevels(weak: list.new(), strongest: "bucket"),
+            level_sync(mut world)?,
+            DF_OP_MS,
+        )
     } else {
         object_authority(take independent, "bucket", DF_OP_MS)
     }
@@ -760,8 +990,13 @@ fn l70_bucket_cycle(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, mode: u64,
     } else {
         take authority
     }
-    let mut mirror = follower(mut registry, follower_slot(follower_owner(pool)?, plan)?,
-        take reading_authority, sim.time, Some(db.store))?
+    let mut mirror = follower(
+        mut registry,
+        follower_slot(follower_owner(pool)?, plan)?,
+        take reading_authority,
+        sim.time,
+        Some(db.store),
+    )?
     let place = db.store
     let (sibling, born) = fork(mut db, "sibling", before)?
     durable(mut db, born)?
@@ -770,8 +1005,12 @@ fn l70_bucket_cycle(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, mode: u64,
         let _ = replace_projector_pin(mut db, "hirsel.projector.residency.0", before)?
     }
     if mode == 0 {
-        let Some((edge, _)) = page_layout.collection_slot(before.roots.collections.root,
-            failure_result_from_rep(catalog.prefix(rows.id))?) else {
+        let Some(
+            (edge, _),
+        ) = page_layout.collection_slot(
+            before.roots.collections.root,
+            failure_result_from_rep(catalog.prefix(rows.id))?,
+        ) else {
             fail("missing restamp fixture")
         }
         let mut stamp = 1000000u64
@@ -782,8 +1021,15 @@ fn l70_bucket_cycle(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, mode: u64,
             Ok(Error(Full(Allocation(cap)))) if cap.requested > cap.available => (),
             _ => fail("restamp map escaped its allocation refusal"),
         }
-        let mut sender = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 86,
-            "transfer/", 2)?
+        let mut sender = df_client_host(
+            sim.endpoint,
+            sim.time,
+            tasks,
+            "spare.test",
+            86,
+            "transfer/",
+            2,
+        )?
         let mut body: Bytes = list.with_capacity(131072)
         list.fill(mut body, 131072, 17u8)
         let mut packet: Bytes = list.new()
@@ -792,30 +1038,37 @@ fn l70_bucket_cycle(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, mode: u64,
             history.history_upload_pack(mut sender, "unpublished", body, mut packet, until)
         }
         match take transfer {
-            Ok(Error(Full(Allocation(cap)))) if cap.requested >= 131072 && cap.available < 65536 =>
-                (),
+            Ok(
+                Error(Full(Allocation(cap))),
+            ) if cap.requested >= 131072 && cap.available < 65536 => (),
             _ => fail("object transfer escaped its allocation refusal"),
         }
     }
     set_residency(mut db, rows.id, Tiered)?
-    if residency_mode(db, rows.id)? != (TableCollection, ResidentTiered) || version(snapshot(db)) !=
-        initial + 1 {
+    if residency_mode(db, rows.id)? != (TableCollection, ResidentTiered)
+        || version(snapshot(db)) != initial + 1 {
         fail("promotion must commit the Tiered descriptor once")
     }
     {
         let selected = latest.read(subscription)
-        let Some(desc) = pages.collection_by_key(selected.roots.collections,
-            failure_result_from_rep(catalog.prefix(rows.id))?) else {
+        let Some(
+            desc,
+        ) = pages.collection_by_key(
+            selected.roots.collections,
+            failure_result_from_rep(catalog.prefix(rows.id))?,
+        ) else {
             fail("missing subscribed table")
         }
-        if version(selected) != initial + 1 || desc.residency != ResidentTiered || version(
-            snapshot_of(db, sibling)?) != sibling_version {
+        if version(selected) != initial + 1
+            || desc.residency != ResidentTiered
+            || version(snapshot_of(db, sibling)?) != sibling_version {
             fail("promotion published an unsealed event or moved a sibling")
         }
         let funded_reader = reader(db, READER_PIN_MIN)?
         let diff = changes(funded_reader, before, selected)?
-        if list.len(diff.rows) != 0 || get(funded_reader, selected, rows, 2)? != Some(
-            residency_value(2)) || get(old_reader, before, rows, 2)? != Some(residency_value(2)) {
+        if list.len(diff.rows) != 0
+            || get(funded_reader, selected, rows, 2)? != Some(residency_value(2))
+            || get(old_reader, before, rows, 2)? != Some(residency_value(2)) {
             fail("promotion changed the logical rows of a capture")
         }
         match get(old_reader, selected, rows, 2) {
@@ -823,26 +1076,34 @@ fn l70_bucket_cycle(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, mode: u64,
             _ => fail("a pre-promotion Reader delivered an unfunded Cold value"),
         }
     }
-    let cold_seen = at_least(mut mirror, Position(store: place, branch: 0, version: initial + 1),
-        clock.deadline_after_ms(host.mono_ns(sim.time), DF_OP_MS))?
-    if captured_cold_root(cold_seen, rows.id)?.stamp == 0 || get(follower_reader(mirror,
-        READER_PIN_MIN)?, cold_seen, rows, 2)? != Some(residency_value(2)) {
+    let cold_seen = at_least(
+        mut mirror,
+        Position(store: place, branch: 0, version: initial + 1),
+        clock.deadline_after_ms(host.mono_ns(sim.time), DF_OP_MS),
+    )?
+    if captured_cold_root(cold_seen, rows.id)?.stamp == 0
+        || get(follower_reader(mirror, READER_PIN_MIN)?, cold_seen, rows, 2)?
+            != Some(residency_value(2)) {
         fail("independent Follower missed the sealed promotion")
     }
     residency_check_rows(db, snapshot(db), rows, 144)?
     let db_jobs = l70_request_jobs(writer_monitor)
-    failure_result_from_rep(types.capacity(bound bytes 0 {
-        set_residency(mut db, rows.id, Tiered)
-    }))??
+    failure_result_from_rep(types.capacity(
+        bound bytes 0 {
+            set_residency(mut db, rows.id, Tiered)
+        },
+    ))??
     if db_jobs != l70_request_jobs(writer_monitor) {
         fail("same-mode residency issued a Bucket request")
     }
     close(take db)?
-    let (take on_disk, take cold_monitor) = l70_bucket_open(sim, tasks, r, mode, mut world,
-        mut service, false)?
+    let (
+        take on_disk,
+        take cold_monitor,
+    ) = l70_bucket_open(sim, tasks, r, mode, mut world, mut service, false)?
     let mut cold = take on_disk
-    if residency_mode(cold, rows.id)? != (TableCollection, ResidentTiered) || version(snapshot(
-        cold)) != initial + 1 {
+    if residency_mode(cold, rows.id)? != (TableCollection, ResidentTiered)
+        || version(snapshot(cold)) != initial + 1 {
         fail("Bucket reopened at the wrong promotion version or residency")
     }
     residency_check_rows(cold, snapshot(cold), rows, 144)?
@@ -864,9 +1125,11 @@ fn l70_bucket_cycle(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, mode: u64,
             Ok(Error(Full(Allocation(cap)))) if cap.requested > cap.available => (),
             _ => fail("demotion escaped its allocation refusal"),
         }
-        if cold.accounting.checkpointed != gen || cold.accounting.resident != cost ||
-            cold.accounting.tiered_reserve != reserve || version(snapshot(cold)) != initial + 1 ||
-            get(held_reader, prior, rows, 2)? != Some(residency_value(2)) {
+        if cold.accounting.checkpointed != gen
+            || cold.accounting.resident != cost
+            || cold.accounting.tiered_reserve != reserve
+            || version(snapshot(cold)) != initial + 1
+            || get(held_reader, prior, rows, 2)? != Some(residency_value(2)) {
             fail("unfunded demotion changed a live reader, head or reservation")
         }
     }
@@ -879,42 +1142,58 @@ fn l70_bucket_cycle(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, mode: u64,
         let Some(images) = view delivered.bases else {
             fail("subscription lost projector bases")
         }
-        if list.len(images) != 1 || images[0u64].version != initial + 1 || captured_cold_root(
-            projected, rows.id)? != captured_cold_root(prior, rows.id)? || get(held_reader,
-            projected, rows, 2)? != Some(residency_value(2)) {
+        if list.len(images) != 1
+            || images[0u64].version != initial + 1
+            || captured_cold_root(projected, rows.id)? != captured_cold_root(prior, rows.id)?
+            || get(held_reader, projected, rows, 2)? != Some(residency_value(2)) {
             fail("demotion changed the sealed projector capture")
         }
     }
     {
         let event = latest.read(cold_feed)
-        let Some(desc) = pages.collection_by_key(event.roots.collections, failure_result_from_rep(
-            catalog.prefix(rows.id))?) else {
+        let Some(
+            desc,
+        ) = pages.collection_by_key(
+            event.roots.collections,
+            failure_result_from_rep(catalog.prefix(rows.id))?,
+        ) else {
             fail("missing subscribed table")
         }
-        if version(event) != initial + 2 || desc.residency != ResidentMemory || get(held_reader,
-            event, rows, 2)? != Some(residency_value(2)) || get(held_reader, prior, rows, 2)? !=
-            Some(residency_value(2)) {
+        if version(event) != initial + 2
+            || desc.residency != ResidentMemory
+            || get(held_reader, event, rows, 2)? != Some(residency_value(2))
+            || get(held_reader, prior, rows, 2)? != Some(residency_value(2)) {
             fail("demotion lost a retained Cold capture or published the wrong descriptor")
         }
     }
     let cold_jobs = l70_request_jobs(cold_monitor)
-    failure_result_from_rep(types.capacity(bound bytes 0 {
-        set_residency(mut cold, rows.id, Memory)
-    }))??
+    failure_result_from_rep(types.capacity(
+        bound bytes 0 {
+            set_residency(mut cold, rows.id, Memory)
+        },
+    ))??
     if cold_jobs != l70_request_jobs(cold_monitor) {
         fail("same-mode residency issued a Bucket request")
     }
     if version(snapshot(cold)) != initial + 2 {
         fail("demotion must commit exactly once")
     }
-    let observed = at_least(mut mirror, Position(store: place, branch: 0, version: initial + 2),
-        clock.deadline_after_ms(host.mono_ns(sim.time), DF_OP_MS))?
-    let Some(desc) = pages.collection_by_key(observed.roots.collections, failure_result_from_rep(
-        catalog.prefix(rows.id))?) else {
+    let observed = at_least(
+        mut mirror,
+        Position(store: place, branch: 0, version: initial + 2),
+        clock.deadline_after_ms(host.mono_ns(sim.time), DF_OP_MS),
+    )?
+    let Some(
+        desc,
+    ) = pages.collection_by_key(
+        observed.roots.collections,
+        failure_result_from_rep(catalog.prefix(rows.id))?,
+    ) else {
         fail("Follower lost the demoted table")
     }
-    if desc.residency != ResidentMemory || get(follower_reader(mirror, READER_PIN_MIN)?, observed,
-        rows, 2)? != Some(residency_value(2)) {
+    if desc.residency != ResidentMemory
+        || get(follower_reader(mirror, READER_PIN_MIN)?, observed, rows, 2)?
+            != Some(residency_value(2)) {
         fail("independent Follower missed the demotion")
     }
     let _ = take mirror
@@ -923,14 +1202,14 @@ fn l70_bucket_cycle(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, mode: u64,
     close(take cold)?
     let (take final_open, _) = l70_bucket_open(sim, tasks, r, mode, mut world, mut service, false)?
     let mut again = take final_open
-    if residency_mode(again, rows.id)? != (TableCollection, ResidentMemory) || version(snapshot(
-        again)) != initial + 3 {
+    if residency_mode(again, rows.id)? != (TableCollection, ResidentMemory)
+        || version(snapshot(again)) != initial + 3 {
         fail("Bucket lost the demotion or its following commit")
     }
     if mode == 2 {
         let pending = manifest.pack_lists(disk_state(again).packs).deferred
-        if !pager.has_requests(again.pager) || page_layout.count(page_layout.image_of(pending)) ==
-            0 {
+        if !pager.has_requests(again.pager)
+            || page_layout.count(page_layout.image_of(pending)) == 0 {
             fail("a deferred-only Bucket reopened without its queue and pager")
         }
     }
@@ -952,8 +1231,13 @@ fn l70_sequence_cycle(mut db: Db) -> Result[(), Error] waits {
     let sequence: SeqTable[u64] = clone(fixture.events)
     let main = main_branch(db)
     let mut model = seq_model()
-    let seeded = seq_model_commit(mut db, main, sequence, mut model,[SeqInsert(10), SeqInsert(11),
-        SeqInsert(12), SeqRemove(2)])?
+    let seeded = seq_model_commit(
+        mut db,
+        main,
+        sequence,
+        mut model,
+        [SeqInsert(10), SeqInsert(11), SeqInsert(12), SeqRemove(2)],
+    )?
     durable(mut db, seeded)?
     let before = snapshot(db)
     let (sibling, born) = fork(mut db, "sequence-before-promotion", before)?
@@ -993,12 +1277,23 @@ fn l70_sequence_cycle(mut db: Db) -> Result[(), Error] waits {
     seq_check_residency(r, promoted, sequence, ResidentTiered, 3)
 }
 
-fn l70_plain_bucket_commit(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, prefix: String,
-    sequence: bool) -> Result[(u64, Bytes), Error] waits {
+fn l70_plain_bucket_commit(
+    sim: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    prefix: String,
+    sequence: bool,
+) -> Result[(u64, Bytes), Error] waits {
     let client = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 75, prefix, 2)?
     let opts = exit_open_opts(true, 1)
-    let mut db = open_authority_funded(tasks, object_authority(take client, "bucket", DF_OP_MS),
-        sim.time, r, opts) ?=> |Refusal(error: take e, ..)| take e
+    let mut db = open_authority_funded(
+        tasks,
+        object_authority(take client, "bucket", DF_OP_MS),
+        sim.time,
+        r,
+        opts,
+    )
+        ?=> |Refusal(error: take e, ..)| take e
     let mut schema = declare(db, Migrate)?
     let plain_builder = declare_table(mut schema, "plain", std.codec.key_u64(), std.codec.of_u64())?
     let plain = finish(mut schema, take plain_builder)?
@@ -1013,10 +1308,14 @@ fn l70_plain_bucket_commit(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, prefi
     set_residency(mut db, converted, Tiered)?
     set_residency(mut db, converted, Memory)?
     let offset = file_end(db)
-    let outcome = run(mut db, Some(CSIM_TX_STEPS), copy_env(plain), fn(mut tx: Tx, handle: Table[
-        u64, u64]) -> Result[(), Error] {
-        put(mut tx, handle, 7u64, 42u64)
-    })?
+    let outcome = run(
+        mut db,
+        Some(CSIM_TX_STEPS),
+        copy_env(plain),
+        fn(mut tx: Tx, handle: Table[u64, u64]) -> Result[(), Error] {
+            put(mut tx, handle, 7u64, 42u64)
+        },
+    )?
     durable(mut db, trim_law_receipt(take outcome)?)?
     let journal_bytes = file_end(db) - offset
     let mut inspect = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 76, prefix, 1)?
@@ -1025,8 +1324,12 @@ fn l70_plain_bucket_commit(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, prefi
     let _ = history.history_fetch_head(mut inspect, mut head, due) ?=> Remote
     let capture = failure_result_from_rep(history.history_decode_head(head))?
     let key = history.history_key("e-", capture.head.entry)
-    let group = failure_result_from_rep(history.history_read_object(mut inspect, key,
-        capture.head.entry, due))?
+    let group = failure_result_from_rep(history.history_read_object(
+        mut inspect,
+        key,
+        capture.head.entry,
+        due,
+    ))?
     let at = 112u64
     let end = list.len(group)
     if end != at + journal_bytes {
@@ -1057,12 +1360,27 @@ fn l70_bucket_collections(mut db: Db) -> Result[(), Error] waits {
     let unchanged = declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let _ = finish(mut schema, take unchanged)?
     let _ = seq_bind_named_fixture(mut schema, "sequence-events")?
-    let mut building = declare_table(mut schema, "indexed", std.codec.key_u64(),
-        std.codec.of_u64())?
-    let sparse = index(mut schema, mut building, "sparse", Many, code.describe(l70_sparse_keys),
-        std.codec.key_u64())?
-    let bands = aggregate(mut schema, mut building, "by_band", code.describe(l102_band),
-        std.codec.key_u64())?
+    let mut building = declare_table(
+        mut schema,
+        "indexed",
+        std.codec.key_u64(),
+        std.codec.of_u64(),
+    )?
+    let sparse = index(
+        mut schema,
+        mut building,
+        "sparse",
+        Many,
+        code.describe(l70_sparse_keys),
+        std.codec.key_u64(),
+    )?
+    let bands = aggregate(
+        mut schema,
+        mut building,
+        "by_band",
+        code.describe(l102_band),
+        std.codec.key_u64(),
+    )?
     let indexed = finish(mut schema, take building)?
     let events = declare_log(mut schema, "events", std.codec.of_bytes(), Forever)?
     let cell_handle = declare_cell(mut schema, "counter", std.codec.of_u64())?
@@ -1077,20 +1395,32 @@ fn l70_bucket_collections(mut db: Db) -> Result[(), Error] waits {
         fail("empty Bucket table did not acquire its Tiered descriptor")
     }
     set_residency(mut db, indexed.id, Memory)?
-    let Committed(_) = run(mut db, Some(10000000), copy_env(indexed), fn(mut tx: Tx, rows: Table[
-        u64, u64]) -> Result[(), Error] {
-        for k in 0u64 .. 36 {
-            put(mut tx, rows, k, k + 2)?
-        }
-        Ok(())
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        Some(10000000),
+        copy_env(indexed),
+        fn(mut tx: Tx, rows: Table[u64, u64]) -> Result[(), Error] {
+            for k in 0u64 .. 36 {
+                put(mut tx, rows, k, k + 2)?
+            }
+            Ok(())
+        },
+    )? else {
         fail("sparse fixture rows did not commit")
     }
     log_append_entries(mut db, events, 0, 60)?
-    let Committed(_) = run(mut db, Some(1000000), copy_env(events), fn(mut tx: Tx, log: Log[
-        Bytes]) -> Result[(), Error] {
-        trim_before(mut tx, log, 17)
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        Some(1000000),
+        copy_env(events),
+        fn(mut tx: Tx, log: Log[Bytes]) -> Result[(), Error] {
+            trim_before(mut tx, log, 17)
+        },
+    )? else {
         fail("fixture trim did not commit")
     }
     for direction in 0u64 .. 2 {
@@ -1112,11 +1442,17 @@ fn l70_bucket_collections(mut db: Db) -> Result[(), Error] waits {
                 list.push(mut expected, ((k + 2) % 5, k))
             }
         }
-        let Seen(Seen(value: Ok(true), ..)) = look(reader(db, READER_PIN_MIN)?, snapshot(db), Some(
-            1000000), (copy_env(sparse), take expected), fn(tx: Tx, env: (Index[u64, u64, u64, ()],
-            List[(u64, u64)])) -> Result[bool, Error] {
-            exact_index_entries(tx, env.0, clone(env.1))
-        })? else {
+        let Seen(
+            Seen(value: Ok(true), ..),
+        ) = look(
+            reader(db, READER_PIN_MIN)?,
+            snapshot(db),
+            Some(1000000),
+            (copy_env(sparse), take expected),
+            fn(tx: Tx, env: (Index[u64, u64, u64, ()], List[(u64, u64)])) -> Result[bool, Error] {
+                exact_index_entries(tx, env.0, clone(env.1))
+            },
+        )? else {
             fail("sparse extraction changed across residency cut")
         }
         l102_bands(db, bands, 36)?
@@ -1125,14 +1461,28 @@ fn l70_bucket_collections(mut db: Db) -> Result[(), Error] waits {
     Ok(())
 }
 
-fn l70_direct_cycle(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, checkpointed: bool) -> Result[
-    (), Error] waits {
+fn l70_direct_cycle(
+    sim: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    checkpointed: bool,
+) -> Result[(), Error] waits {
     let client = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 76, "chunks/", 2)?
-    let mut db = open_authority_funded(tasks, object_authority(take client, "bucket", DF_OP_MS),
-        sim.time, r, df_options(true)) ?=> |Refusal(error: take e, ..)| take e
+    let mut db = open_authority_funded(
+        tasks,
+        object_authority(take client, "bucket", DF_OP_MS),
+        sim.time,
+        r,
+        df_options(true),
+    )
+        ?=> |Refusal(error: take e, ..)| take e
     let mut schema = declare(db, Migrate)?
-    let files = declare_blobs(mut schema, "direct", std.codec.key_u64(), BlobLimits(chunk: 4096,
-        max: 8192))?
+    let files = declare_blobs(
+        mut schema,
+        "direct",
+        std.codec.key_u64(),
+        BlobLimits(chunk: 4096, max: 8192),
+    )?
     let _ = seal(mut db, take schema)?
     let (_, collection) = blobs_identity(files)
     let upload = blob_law_begin(mut db, files)?
@@ -1158,8 +1508,9 @@ fn l70_direct_cycle(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, checkpointed
     let funded = reader(db, READER_PIN_MIN)?
     blob_law_reads(funded, snapshot(db), files, value, widths)?
     for seq in start .. start + 2 {
-        let Some(row) = manifest.disk_index_get(manifest.pack_locations(disk_state(db).packs).packs,
-            seq) else {
+        let Some(
+            row,
+        ) = manifest.disk_index_get(manifest.pack_locations(disk_state(db).packs).packs, seq) else {
             fail("promotion dropped an adopted class-4 pack")
         }
         if row.class != 4 || row.live != 4110 || row.frames != 1 || row.index != 4198 {
@@ -1172,8 +1523,10 @@ fn l70_direct_cycle(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, checkpointed
         let Some(requests) = pager.pager_requests(db.pager) else {
             fail("missing direct pager")
         }
-        let source = failure_result_from_rep(pager.tx_page_source(Some(view requests),
-            cold.roots.collections))?
+        let source = failure_result_from_rep(pager.tx_page_source(
+            Some(view requests),
+            cold.roots.collections,
+        ))?
         let frame = failure_result_from_rep(pager.fold_frame_at(source, TieredPage(root)))?
         let image = page_layout.image_of(manifest.fold_page(frame))
         for row in original.rows {
@@ -1181,8 +1534,11 @@ fn l70_direct_cycle(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, checkpointed
             let Some(BlobEdge(edge)) = page_layout.owning_edge(image, slot) else {
                 fail("missing direct edge")
             }
-            if !hit || edge.stamp != row.reference.stamp || edge.pack != row.reference.pack ||
-                edge.offset != row.reference.offset || edge.checksum != row.reference.checksum {
+            if !hit
+                || edge.stamp != row.reference.stamp
+                || edge.pack != row.reference.pack
+                || edge.offset != row.reference.offset
+                || edge.checksum != row.reference.checksum {
                 fail("promoted leaf rewrote a direct frame")
             }
         }
@@ -1199,8 +1555,9 @@ fn l70_direct_cycle(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, checkpointed
     }
     set_residency(mut db, collection, Memory)?
     for seq in start .. start + 2 {
-        let Some(pack) = manifest.disk_index_get(manifest.pack_locations(disk_state(
-            db).packs).packs, seq) else {
+        let Some(
+            pack,
+        ) = manifest.disk_index_get(manifest.pack_locations(disk_state(db).packs).packs, seq) else {
             fail("last demotion delisted a reachable direct pack")
         }
         if pack.live != 4110 {
@@ -1210,8 +1567,9 @@ fn l70_direct_cycle(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, checkpointed
     let mut holders: List[pages.Roots] = list.new()
     list.push(mut holders, pages.share_roots(snapshot(db).roots))
     let chunks = failure_result_from_rep(pager.resident_chunks(holders, disk_state(db).packs))?
-    if list.len(chunks.rows) != 2 || !map.contains(chunks.packs, start) || !map.contains(
-        chunks.packs, start + 1) {
+    if list.len(chunks.rows) != 2
+        || !map.contains(chunks.packs, start)
+        || !map.contains(chunks.packs, start + 1) {
         fail("demotion replaced a direct coordinate")
     }
     for i in 0u64 .. 2 {
@@ -1226,8 +1584,14 @@ fn l70_direct_cycle(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, checkpointed
     let mut options = df_options(false)
     options.probe_budget = 0
     options.free_budget = 0
-    let mut reopened = open_authority_funded(tasks, object_authority(take again, "bucket",
-        DF_OP_MS), sim.time, r, options) ?=> |Refusal(error: take e, ..)| take e
+    let mut reopened = open_authority_funded(
+        tasks,
+        object_authority(take again, "bucket", DF_OP_MS),
+        sim.time,
+        r,
+        options,
+    )
+        ?=> |Refusal(error: take e, ..)| take e
     blob_law_reads(reader(reopened, READER_PIN_MIN)?, snapshot(reopened), files, value, widths)?
     if checkpointed {
         let kept = option.unwrap(pinned(reopened, "cold-chunks"))
@@ -1244,8 +1608,12 @@ fn l70_direct_cycle(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, checkpointed
             fail(take note)
         }
         for seq in start .. start + 2 {
-            let Some(pack) = manifest.disk_index_get(manifest.pack_locations(disk_state(
-                reopened).packs).packs, seq) else {
+            let Some(
+                pack,
+            ) = manifest.disk_index_get(
+                manifest.pack_locations(disk_state(reopened).packs).packs,
+                seq,
+            ) else {
                 fail("removing the last resident edge delisted the Cold pin's pack")
             }
             if pack.live != 4110 {
@@ -1253,15 +1621,24 @@ fn l70_direct_cycle(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, checkpointed
             }
         }
         blob_law_reads(reader(reopened, READER_PIN_MIN)?, kept, files, value, widths)?
-        blob_law_reads(reader(reopened, READER_PIN_MIN)?, snapshot_of(reopened, cold_branch)?,
-            files, value, widths)?
+        blob_law_reads(
+            reader(reopened, READER_PIN_MIN)?,
+            snapshot_of(reopened, cold_branch)?,
+            files,
+            value,
+            widths,
+        )?
         let dropped = delete_branch(mut reopened, cold_branch)?
         durable(mut reopened, dropped)?
         let released = unpin(mut reopened, "cold-chunks")?
         durable(mut reopened, released)?
         for seq in start .. start + 2 {
-            let Some(pack) = manifest.disk_index_get(manifest.pack_locations(disk_state(
-                reopened).packs).packs, seq) else {
+            let Some(
+                pack,
+            ) = manifest.disk_index_get(
+                manifest.pack_locations(disk_state(reopened).packs).packs,
+                seq,
+            ) else {
                 fail("a direct pack was delisted while its probe budget was zero")
             }
             if pack.class != 4 || pack.live != 0 {
@@ -1273,12 +1650,25 @@ fn l70_direct_cycle(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, checkpointed
         let again_memory = pin(mut reopened, "returned-memory", memory_copy)?
         durable(mut reopened, again_memory)?
         close(take reopened)?
-        let maintenance = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 78, "chunks/",
-            2)?
+        let maintenance = df_client_host(
+            sim.endpoint,
+            sim.time,
+            tasks,
+            "spare.test",
+            78,
+            "chunks/",
+            2,
+        )?
         let mut progress = df_options(false)
         progress.probe_budget = 32
-        let mut moving = open_authority_funded(tasks, object_authority(take maintenance, "bucket",
-            DF_OP_MS), sim.time, r, progress) ?=> |Refusal(error: take e, ..)| take e
+        let mut moving = open_authority_funded(
+            tasks,
+            object_authority(take maintenance, "bucket", DF_OP_MS),
+            sim.time,
+            r,
+            progress,
+        )
+            ?=> |Refusal(error: take e, ..)| take e
         let relocated = checkpoint(mut moving)?
         durable(mut moving, relocated)?
         let cold_pin = option.unwrap(pinned(moving, "returned-cold"))
@@ -1287,29 +1677,40 @@ fn l70_direct_cycle(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, checkpointed
         blob_law_reads(reader(moving, READER_PIN_MIN)?, hot_pin, files, value, widths)?
         let mut hot_roots: List[pages.Roots] = list.new()
         list.push(mut hot_roots, pages.share_roots(hot_pin.roots))
-        let hot_chunks = failure_result_from_rep(pager.resident_chunks(hot_roots, disk_state(
-            moving).packs))?
+        let hot_chunks = failure_result_from_rep(pager.resident_chunks(
+            hot_roots,
+            disk_state(moving).packs,
+        ))?
         {
             let Some(requests) = pager.pager_requests(moving.pager) else {
                 fail("missing reopened pager")
             }
-            let source = failure_result_from_rep(pager.tx_page_source(Some(view requests),
-                cold_pin.roots.collections))?
-            let page = failure_result_from_rep(pager.fold_frame_at(source, TieredPage(
-                captured_cold_root(cold_pin, collection)?)))?
+            let source = failure_result_from_rep(pager.tx_page_source(
+                Some(view requests),
+                cold_pin.roots.collections,
+            ))?
+            let page = failure_result_from_rep(pager.fold_frame_at(
+                source,
+                TieredPage(captured_cold_root(cold_pin, collection)?),
+            ))?
             let image = page_layout.image_of(manifest.fold_page(page))
             if list.len(hot_chunks.rows) != 2 {
                 fail("re-pinned Memory chunks lost their coordinates")
             }
             for item in hot_chunks.rows {
-                let (slot, hit) = page_layout.search(image, list.slice(item.key, 4, list.len(
-                    item.key)))
+                let (
+                    slot,
+                    hit,
+                ) = page_layout.search(image, list.slice(item.key, 4, list.len(item.key)))
                 let Some(BlobEdge(edge)) = page_layout.owning_edge(image, slot) else {
                     fail("re-pinned Cold edge missing")
                 }
-                if !hit || edge.pack == start || edge.pack == start + 1 || edge.pack !=
-                    item.reference.pack || edge.offset != item.reference.offset || edge.stamp !=
-                    item.reference.stamp {
+                if !hit
+                    || edge.pack == start
+                    || edge.pack == start + 1
+                    || edge.pack != item.reference.pack
+                    || edge.offset != item.reference.offset
+                    || edge.stamp != item.reference.stamp {
                     fail("compaction split a physical direct frame shared by Memory and Cold pins")
                 }
             }
@@ -1323,15 +1724,25 @@ fn l70_direct_cycle(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, checkpointed
         let _ = blob_law_sweep(mut moving, files, 18446744073709551615u64, 20)?
         let published = checkpoint(mut moving)?
         durable(mut moving, published)?
-        blob_law_reads(reader(moving, READER_PIN_MIN)?, snapshot_of(moving, last_owner)?, files,
-            late_value, blob_law_widths(1, 4096, 0))?
+        blob_law_reads(
+            reader(moving, READER_PIN_MIN)?,
+            snapshot_of(moving, last_owner)?,
+            files,
+            late_value,
+            blob_law_widths(1, 4096, 0),
+        )?
         let deleted = delete_branch(mut moving, last_owner)?
         durable(mut moving, deleted)?
-        if let Some(pack) = manifest.disk_index_get(manifest.pack_locations(disk_state(
-            moving).packs).packs, fresh_pack) {
+        if let Some(
+            pack,
+        ) = manifest.disk_index_get(
+            manifest.pack_locations(disk_state(moving).packs).packs,
+            fresh_pack,
+        ) {
             if pack.live != 0 {
                 fail(
-                    "a chunk first covered under its fork kept its charge after the fork was deleted")
+                    "a chunk first covered under its fork kept its charge after the fork was deleted",
+                )
             }
         }
         return close(take moving)
@@ -1339,8 +1750,12 @@ fn l70_direct_cycle(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, checkpointed
     close(take reopened)
 }
 
-fn l70_bucket_funding(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, mode: u64) -> Result[(),
-    Error] waits {
+fn l70_bucket_funding(
+    sim: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    mode: u64,
+) -> Result[(), Error] waits {
     let keyed = mode >= 2
     let short = mode % 2 == 1
     // "rows" and its descriptor charge 260. One u64 -> u64 row is
@@ -1362,8 +1777,13 @@ fn l70_bucket_funding(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, mode: u64)
     }
     // HTTP K-7 and AP1a: frame, COMMIT and section headers, three puts and
     // a delete. The policy's reply_max is the Store's encoded Outcome bound.
-    let frame = 16 + 21 + 5 + (10 + 387 + claim_header + policy.reply_max) + (10 + 460) + (10 +
-        526) + (6 + 387)
+    let frame = 16
+        + 21
+        + 5
+        + (10 + 387 + claim_header + policy.reply_max)
+        + (10 + 460)
+        + (10 + 526)
+        + (6 + 387)
     // The keyed arm's ceiling lies between 70 * 2^21 and 70 * (2^22 - 1),
     // so h = 1 + ceil(log2(floor(r / 70) + 1)) = 23.
     let reserved = if keyed {
@@ -1403,30 +1823,50 @@ fn l70_bucket_funding(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, mode: u64)
         let empty = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 74, "empty/", 2)?
         let mut exact: OpenPlan = clone(opts)
         exact.resident_limit = b + 64 * 1048576
-        let genesis = open_authority_funded(tasks, object_authority(take empty, "bucket", DF_OP_MS),
-            sim.time, r, exact) ?=> |Refusal(error: take e, ..)| take e
+        let genesis = open_authority_funded(
+            tasks,
+            object_authority(take empty, "bucket", DF_OP_MS),
+            sim.time,
+            r,
+            exact,
+        )
+            ?=> |Refusal(error: take e, ..)| take e
         if genesis.accounting.resident != 0 || pager.has_requests(genesis.pager) {
             fail("all-Memory empty Bucket reserved a live Tiered worker")
         }
         close(take genesis)?
     }
     let client = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 75, "funding/", 2)?
-    let mut db = open_authority_funded(tasks, object_authority(take client, "bucket", DF_OP_MS),
-        sim.time, r, opts) ?=> |Refusal(error: take e, ..)| take e
+    let mut db = open_authority_funded(
+        tasks,
+        object_authority(take client, "bucket", DF_OP_MS),
+        sim.time,
+        r,
+        opts,
+    )
+        ?=> |Refusal(error: take e, ..)| take e
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let pending = if keyed {
-        let Accepted(take claim) = admit_claim(mut db, claim_law_key(b"one"), request_digest(
-            b"charge", args), args, Some(clone(policy)))? else {
+        let Accepted(
+            take claim,
+        ) = admit_claim(
+            mut db,
+            claim_law_key(b"one"),
+            request_digest(b"charge", args),
+            args,
+            Some(clone(policy)),
+        )? else {
             fail("expected an open claim")
         }
         Some(take claim)
     } else {
         None
     }
-    if !typed_put(mut db, rows, 1, 10) || db.accounting.resident != m ||
-        db.call_streams.keyed_credit.resident != reserved || db.call_streams.keyed_credit.padding !=
-        padding {
+    if !typed_put(mut db, rows, 1, 10)
+        || db.accounting.resident != m
+        || db.call_streams.keyed_credit.resident != reserved
+        || db.call_streams.keyed_credit.padding != padding {
         fail("first-promotion fixture has the wrong Memory charge")
     }
     let head = version(snapshot(db))
@@ -1435,13 +1875,15 @@ fn l70_bucket_funding(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, mode: u64)
         let ack = Ticket(store: db.store, open: open_number(db), mark: Journal(db.frame_seq, 0, 0))
         durable(mut db, ack)?
         let grant = 52232192u64 + 19944296 + 8617984
-        for room in[65536u64, grant + 65536] {
+        for room in [65536u64, grant + 65536] {
             let denied = bound bytes room {
                 // A failed isolate exchanges the task's prepaid 32-byte
                 // cause cell. Price both cells in this measurement's scope.
-                let Ok(Error(_)) = isolate(scoped fn() -> () {
-                    fail("fund cause cell")
-                }) else {
+                let Ok(Error(_)) = isolate(
+                    scoped fn() -> () {
+                        fail("fund cause cell")
+                    },
+                ) else {
                     fail("could not fund the caller's cause cell")
                 }
                 let Error(before) = (bound bytes 18446744073709551615u64 {}) else {
@@ -1455,9 +1897,12 @@ fn l70_bucket_funding(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, mode: u64)
                 }
                 if cap.requested <= cap.available || before.available != after.available {
                     let mut note = string.from(
-                        "promotion grant, before, after, requested, available")
-                    let sizes: Inline[u64, 5] =[room, before.available, after.available,
-                        cap.requested, cap.available]
+                        "promotion grant, before, after, requested, available",
+                    )
+                    let sizes: Inline[
+                        u64,
+                        5,
+                    ] = [room, before.available, after.available, cap.requested, cap.available]
                     for n in sizes {
                         string.push(mut note, " ")
                         string.push_u64(mut note, n)
@@ -1471,9 +1916,11 @@ fn l70_bucket_funding(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, mode: u64)
             let Ok(()) = denied else {
                 fail("mandatory promotion escaped its allocation boundary")
             }
-            if pager.has_requests(db.pager) || version(snapshot(db)) != head ||
-                db.accounting.checkpointed != cut || db.accounting.resident != m ||
-                db.accounting.tiered_reserve != 0 {
+            if pager.has_requests(db.pager)
+                || version(snapshot(db)) != head
+                || db.accounting.checkpointed != cut
+                || db.accounting.resident != m
+                || db.accounting.tiered_reserve != 0 {
                 fail("refused first promotion retained a worker or changed the checkpoint")
             }
         }
@@ -1481,36 +1928,46 @@ fn l70_bucket_funding(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, mode: u64)
     let changed = set_residency(mut db, rows.id, Tiered)
     if short {
         match changed {
-            Error(Full(Resident(c))) if c.requested == required && c.available == required - 1 =>
-                (),
+            Error(
+                Full(Resident(c)),
+            ) if c.requested == required && c.available == required - 1 => (),
             _ => fail("first Bucket promotion one byte short must report the whole resident grant"),
         }
-        if version(snapshot(db)) != head || db.accounting.checkpointed != cut ||
-            db.accounting.tiered_reserve != 0 || pager.has_requests(db.pager) ||
-            db.accounting.resident != m || get(reader(db, 0)?, snapshot(db), rows, 1)? != Some(
-            10u64) {
+        if version(snapshot(db)) != head
+            || db.accounting.checkpointed != cut
+            || db.accounting.tiered_reserve != 0
+            || pager.has_requests(db.pager)
+            || db.accounting.resident != m
+            || get(reader(db, 0)?, snapshot(db), rows, 1)? != Some(10u64) {
             fail("unfunded promotion spent the grant or changed the row or checkpoint")
         }
     } else {
         changed?
-        if version(snapshot(db)) != head + 1 || db.accounting.tiered_reserve != installed ||
-            db.accounting.tiered != 94 || db.accounting.resident != m - 94 || get(reader(db,
-            READER_PIN_MIN)?, snapshot(db), rows, 1)? != Some(10u64) {
+        if version(snapshot(db)) != head + 1
+            || db.accounting.tiered_reserve != installed
+            || db.accounting.tiered != 94
+            || db.accounting.resident != m - 94
+            || get(reader(db, READER_PIN_MIN)?, snapshot(db), rows, 1)? != Some(10u64) {
             fail("exactly funded promotion lost a charge or row")
         }
         {
             let shared = 52232192u64 - 34471936
             let full = reader(db, shared)?
             match reader(db, READER_PIN_MIN) {
-                Error(Full(Cache(cap))) if cap.requested == READER_PIN_MIN && cap.available == 0 =>
-                    (),
+                Error(
+                    Full(Cache(cap)),
+                ) if cap.requested == READER_PIN_MIN && cap.available == 0 => (),
                 _ => fail("Reader consumed the writer partition"),
             }
             if keyed {
-                let attempt = run(mut db, Some(1000000), copy_env(rows), fn(mut tx: Tx, t: Table[
-                    u64, u64]) -> Result[(), Error] {
-                    put(mut tx, t, 1, 20)
-                })?
+                let attempt = run(
+                    mut db,
+                    Some(1000000),
+                    copy_env(rows),
+                    fn(mut tx: Tx, t: Table[u64, u64]) -> Result[(), Error] {
+                        put(mut tx, t, 1, 20)
+                    },
+                )?
                 match attempt {
                     Refused(Resident(cap)) if cap.requested > 1 && cap.available == 1 => (),
                     _ => fail("writer exceeded an exhausted dirty partition"),
@@ -1523,18 +1980,19 @@ fn l70_bucket_funding(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, mode: u64)
         let paid = reader(db, 52232192u64 - 34471936)?
         set_residency(mut db, rows.id, Memory)?
         set_residency(mut db, rows.id, Tiered)?
-        if get(paid, snapshot(db), rows, 1)? != Some(10u64) || db.accounting.tiered_reserve !=
-            installed {
+        if get(paid, snapshot(db), rows, 1)? != Some(10u64)
+            || db.accounting.tiered_reserve != installed {
             fail("repeat promotion replaced the installed slot or charged the pager twice")
         }
         set_residency(mut db, rows.id, Memory)?
-        if db.accounting.tiered_reserve != installed || db.accounting.resident != m ||
-            db.accounting.tiered != 0 {
+        if db.accounting.tiered_reserve != installed
+            || db.accounting.resident != m
+            || db.accounting.tiered != 0 {
             fail("last demotion must retain this open's pager grant")
         }
     }
-    if db.call_streams.keyed_credit.resident != reserved || db.call_streams.keyed_credit.padding !=
-        padding {
+    if db.call_streams.keyed_credit.resident != reserved
+        || db.call_streams.keyed_credit.padding != padding {
         fail("residency consumed a promised keyed partition")
     }
     if let Some(take claim) = take pending {
@@ -1544,10 +2002,22 @@ fn l70_bucket_funding(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, mode: u64)
     close(take db)
 }
 
-fn residency_cache_open(model: s3.bucket.Bucket, tasks: Tasks, r: Random, cache: Option[Dir],
-    create: bool) -> Result[Db, Error] waits {
-    let client = df_client_host(model.endpoint, model.time, tasks, "spare.test", 37581,
-        "cache-place/", 2)?
+fn residency_cache_open(
+    model: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    cache: Option[Dir],
+    create: bool,
+) -> Result[Db, Error] waits {
+    let client = df_client_host(
+        model.endpoint,
+        model.time,
+        tasks,
+        "spare.test",
+        37581,
+        "cache-place/",
+        2,
+    )?
     let source = object_authority(take client, "bucket", DF_OP_MS)
     let auth = match cache {
         Some(dir) => objects_cache(take source, dir, 1048576, 0),
@@ -1558,12 +2028,19 @@ fn residency_cache_open(model: s3.bucket.Bucket, tasks: Tasks, r: Random, cache:
     options.probe_budget = 65536
     options.free_budget = 65536
     options.lease_generations = 32
-    Ok(open_authority_funded(tasks, take auth, model.time, r, options) ?=> |Refusal(error: take e,
-        ..)| take e)
+    Ok(
+        open_authority_funded(tasks, take auth, model.time, r, options)
+            ?=> |Refusal(error: take e, ..)| take e,
+    )
 }
 
-fn residency_cache_case(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: u64) -> Result[(),
-    Error] waits {
+fn residency_cache_case(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    mode: u64,
+) -> Result[(), Error] waits {
     let model = df_complete_expired_sim(tasks, c, 375820 + mode)
     let cache: Option[Dir] = if mode == 0 {
         None
@@ -1624,8 +2101,8 @@ fn residency_cache_case(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: u64) ->
     residency_check_rows(cold, at, rows, 20)?
     df_marker(model, tasks, "spare.test", "cache-read")?
     set_residency(mut cold, rows.id, Memory)?
-    if version(snapshot(cold)) != start + 2 || residency_mode(cold, rows.id)? != (TableCollection,
-        ResidentMemory) {
+    if version(snapshot(cold)) != start + 2
+        || residency_mode(cold, rows.id)? != (TableCollection, ResidentMemory) {
         fail("cache changed conversion outcome")
     }
     residency_check_rows(cold, snapshot(cold), rows, 20)?
@@ -1657,8 +2134,15 @@ fn residency_cache_case(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: u64) ->
         let _ = checkpoint(mut cold)?
     }
     reclaim_barrier(cold)?
-    let mut probe = df_client_host(model.endpoint, model.time, tasks, "spare.test", 37582,
-        "cache-place/", 1)?
+    let mut probe = df_client_host(
+        model.endpoint,
+        model.time,
+        tasks,
+        "spare.test",
+        37582,
+        "cache-place/",
+        1,
+    )?
     match s3.stat(s3.opener(probe), key, s3.deadline_after_ms(probe, DF_OP_MS)) {
         Error(NotFound) => (),
         _ => fail("retired pack survived its last lease and reclaim"),
@@ -1672,8 +2156,12 @@ fn residency_cache_case(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: u64) ->
     close(take cold)?
     let damaged_name = history.history_key("p-", authoritative)
     let due = s3.deadline_after_ms(probe, DF_OP_MS)
-    let mut raw = failure_result_from_rep(history.history_read_object(mut probe, damaged_name,
-        authoritative, due))?
+    let mut raw = failure_result_from_rep(history.history_read_object(
+        mut probe,
+        damaged_name,
+        authoritative,
+        due,
+    ))?
     raw[damaged_root.offset + 16] ^= 1u8
     let (take written, _) = s3.store(mut probe, damaged_name, take raw, due)
     let _ = (take written) ?=> Remote
@@ -1689,8 +2177,8 @@ fn residency_cache_case(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: u64) ->
         Error(Corrupt(Fault(why: Checksum, ..))) => (),
         _ => fail("demotion accepted a damaged authoritative frame"),
     }
-    if version(snapshot(broken)) != prior_version || residency_mode(broken, rows.id)? != (
-        TableCollection, ResidentTiered) {
+    if version(snapshot(broken)) != prior_version
+        || residency_mode(broken, rows.id)? != (TableCollection, ResidentTiered) {
         fail("damage published a partial demotion")
     }
     drop(take broken)

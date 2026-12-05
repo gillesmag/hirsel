@@ -18,8 +18,9 @@ pub fn tiered_root_at(image: Image, slot: u64) -> Option[PagePtr] noalloc {
     }
     let at = entry_at(image, slot)
     let descriptor = at + 5 + u16_at(image.raw, at)
-    let Ok(fields) = page_descriptor.fields(image.raw, descriptor, u16_at(image.raw, descriptor -
-        2)) else {
+    let Ok(
+        fields,
+    ) = page_descriptor.fields(image.raw, descriptor, u16_at(image.raw, descriptor - 2)) else {
         fail("unwrap of error")
     }
     if fields.residency == ResidentTiered {
@@ -38,8 +39,12 @@ pub fn visit_recent_leaves(root: Arc[Page], first: u64, visit: scoped fn(Arc[Pag
     }
 }
 
-fn walk_recent_leaves(root: Arc[Page], first: u64, start_rank: u64, visit: scoped fn(Arc[Page],
-    u64)) {
+fn walk_recent_leaves(
+    root: Arc[Page],
+    first: u64,
+    start_rank: u64,
+    visit: scoped fn(Arc[Page], u64),
+) {
     let head: u64 = list.word_le(root.image.raw, 0)
     if head & 255 == 0 {
         if (head >> 16) & 65535 != 0 {
@@ -94,8 +99,10 @@ pub fn collection_child(root: Arc[Page], key: Bytes) -> Option[View[Arc[Page]]] 
 }
 
 /// Find a collection descriptor and its root slot without resolving it.
-pub fn collection_slot(root: Arc[Page], key: Bytes) -> Option[(View[Slot], View[
-    Bytes])] in root noalloc {
+pub fn collection_slot(
+    root: Arc[Page],
+    key: Bytes,
+) -> Option[(View[Slot], View[Bytes])] in root noalloc {
     if let Some(slot) = descend(root.image, key) {
         return collection_slot(hot_child(root.kids[slot]), key)
     }
@@ -111,8 +118,10 @@ pub fn collection_slot(root: Arc[Page], key: Bytes) -> Option[(View[Slot], View[
 
 /// Find a collection's root slot and its descriptor's residency byte (offset 53)
 /// in one map search, without building a descriptor view.
-pub fn collection_residency(root: Arc[Page], key: Bytes) -> Option[(View[Slot],
-    u8)] in root noalloc {
+pub fn collection_residency(
+    root: Arc[Page],
+    key: Bytes,
+) -> Option[(View[Slot], u8)] in root noalloc {
     if let Some(slot) = descend(root.image, key) {
         return collection_residency(hot_child(root.kids[slot]), key)
     }
@@ -122,8 +131,10 @@ pub fn collection_residency(root: Arc[Page], key: Bytes) -> Option[(View[Slot],
     }
     // Each u16 is read as the top quarter of the u64 ending at it: every offset is at least HEADER.
     let head: u64 = list.word_le(root.image.raw, 0)
-    let slot_word: u64 = list.word_le(root.image.raw, list.len(root.image.raw) - 2 * ((head >> 16) &
-        65535) + 2 * slot - 6)
+    let slot_word: u64 = list.word_le(
+        root.image.raw,
+        list.len(root.image.raw) - 2 * ((head >> 16) & 65535) + 2 * slot - 6,
+    )
     let width: u64 = list.word_le(root.image.raw, (slot_word >> 48) - 6)
     let value = (slot_word >> 48) + 2 + (width >> 48)
     let residency = if root.image.raw[value] == 0 {
@@ -134,8 +145,10 @@ pub fn collection_residency(root: Arc[Page], key: Bytes) -> Option[(View[Slot],
     Some((view root.kids[slot], residency))
 }
 
-pub fn collection_entry(root: Arc[Page], key: Bytes) -> Option[(View[Arc[Page]], View[
-    Bytes])] in root noalloc {
+pub fn collection_entry(
+    root: Arc[Page],
+    key: Bytes,
+) -> Option[(View[Arc[Page]], View[Bytes])] in root noalloc {
     let Some((edge, descriptor)) = collection_slot(root, key) else {
         return None
     }
@@ -185,11 +198,14 @@ pub fn leaf_at_rank(root: Arc[Page], ordinal: u64) -> Option[View[Arc[Page]]] in
             let HotPage(kid) = view root.kids[slot] else {
                 return None
             }
-            return leaf_at_rank(kid, if forward {
-                remaining
-            } else {
-                rows - 1 - remaining
-            })
+            return leaf_at_rank(
+                kid,
+                if forward {
+                    remaining
+                } else {
+                    rows - 1 - remaining
+                },
+            )
         }
         remaining -= rows
     }
@@ -229,8 +245,14 @@ fn head_word(b: Bytes, end: u64, width: u64) -> u64 noalloc {
 }
 
 // Return the first unequal words or an equal pair. The final word may overlap.
-fn probe_words(a: Bytes, at: u64, b: Bytes, bt: u64, width: u64, matched: u64) -> (u64,
-    u64) noalloc {
+fn probe_words(
+    a: Bytes,
+    at: u64,
+    b: Bytes,
+    bt: u64,
+    width: u64,
+    matched: u64,
+) -> (u64, u64) noalloc {
     if width <= 8 {
         return (head_word(a, at + width, width), head_word(b, bt + width, width))
     }
@@ -321,8 +343,8 @@ fn leaf_cells_equal(left: Arc[Page], a: u64, right: Arc[Page], b: u64) -> bool n
     if raw_a[a] == 0 && raw_b[b] == 0 {
         let a_end = a + 3 + u16_at(raw_a, a + 1)
         let b_end = b + 3 + u16_at(raw_b, b + 1)
-        return list.compare_bytes(list.slice(raw_a, a + 3, a_end), list.slice(raw_b, b + 3,
-            b_end)) == Equal
+        return list.compare_bytes(list.slice(raw_a, a + 3, a_end), list.slice(raw_b, b + 3, b_end))
+            == Equal
     }
     if raw_a[a] == 1 && raw_b[b] == 1 {
         let sa: u64 = list.word_le(raw_a, a + 1)
@@ -348,8 +370,12 @@ fn leaf_cells_equal(left: Arc[Page], a: u64, right: Arc[Page], b: u64) -> bool n
 
 /// Skip equal rows in two resident leaves, returning the first differing slots
 /// and their key order, or None for the order when either leaf is exhausted.
-pub fn diff_leaves(left: Arc[Page], a: u64, right: Arc[Page], b: u64) -> (u64, u64, Option[
-    Order]) noalloc {
+pub fn diff_leaves(
+    left: Arc[Page],
+    a: u64,
+    right: Arc[Page],
+    b: u64,
+) -> (u64, u64, Option[Order]) noalloc {
     let raw_a = view left.image.raw
     let raw_b = view right.image.raw
     let na = count(left.image)
@@ -385,8 +411,11 @@ pub fn diff_leaves(left: Arc[Page], a: u64, right: Arc[Page], b: u64) -> (u64, u
 
 fn cell_at(image: Image, at: u64) -> Cell {
     if level(image) != 0 {
-        return Child(Branch(child: ptr_at(image.raw, at), rows: list.word_le(image.raw, at +
-            PTR_BYTES), charge: list.word_le(image.raw, at + PTR_BYTES + 8)))
+        return Child(Branch(
+            child: ptr_at(image.raw, at),
+            rows: list.word_le(image.raw, at + PTR_BYTES),
+            charge: list.word_le(image.raw, at + PTR_BYTES + 8),
+        ))
     }
     if image.raw[at] == 0 {
         let n = u16_at(image.raw, at + 1)

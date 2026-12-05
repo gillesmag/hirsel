@@ -13,7 +13,7 @@ type Raise: send =
     | RaiseSpin(u64)
 
 fn deep(n: u64) -> u64 {
-    let mut pad: Inline[u64, 512] =[0u64; 512]
+    let mut pad: Inline[u64, 512] = [0u64; 512]
     pad[n % 512u64] = n
     if n == 0u64 {
         pad[0u64]
@@ -98,8 +98,9 @@ fn text_capacity(tasks: Tasks) -> bool waits {
             let mut wanted = string.new()
             for c in cs {
                 if let Capacity(k) = c.kind {
-                    string.push(mut wanted,
-                        "Capacity: requested \(k.requested), available \(k.available)")
+                    string.push(
+                        mut wanted, "Capacity: requested \(k.requested), available \(k.available)",
+                    )
                 }
                 break
             }
@@ -113,12 +114,17 @@ fn text_capacity(tasks: Tasks) -> bool waits {
 // expect: run text_cancelled(tasks) = true
 fn text_cancelled(tasks: Tasks) -> bool waits {
     let (to, from): (Sender[u64], Receiver[u64]) = channel.new(1u64)
-    let waiting = task.spawn(tasks, bytes 65536, take from, fn(take r: Receiver[u64]) -> u64 waits {
-        match channel.receive(r) {
-            Ok(n) => n,
-            Error(_) => 0u64,
-        }
-    })
+    let waiting = task.spawn(
+        tasks,
+        bytes 65536,
+        take from,
+        fn(take r: Receiver[u64]) -> u64 waits {
+            match channel.receive(r) {
+                Ok(n) => n,
+                Error(_) => 0u64,
+            }
+        },
+    )
     let text = match task.cancel_join(take waiting) {
         Error(Cancelled(cs)) => task.causes_text(cs),
         _ => string.from("not cancelled"),

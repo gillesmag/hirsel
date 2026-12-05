@@ -18,23 +18,34 @@ fn item[in r](take x: Writer[J, in r], k: u64, s: String) -> Result[Child[J], Bu
 }
 
 fn w_val[in r](take w: Writer[J, in r], s: String) -> Result[Child[J], BuildError] {
-    emit(take w, Arr(emit(fn(take xs: Writer[IndexedSpan[J], in r]) -> Result[Child[IndexedSpan[J]],
-        BuildError] {
-        let mut k: u64 = 0
-        while k < 3 {
-            writer.append(mut xs, fn(take x: Writer[J, in r]) -> Result[Child[J], BuildError] {
-                item(take x, k, s)
-            })?
-            k += 1
-        }
-        writer.close(take xs)
-    })))
+    emit(
+        take w,
+        Arr(emit(
+            fn(take xs: Writer[IndexedSpan[J], in r]) -> Result[Child[IndexedSpan[J]], BuildError] {
+                let mut k: u64 = 0
+                while k < 3 {
+                    writer.append(
+                        mut xs,
+                        fn(take x: Writer[J, in r]) -> Result[Child[J], BuildError] {
+                            item(take x, k, s)
+                        },
+                    )?
+                    k += 1
+                }
+                writer.close(take xs)
+            },
+        )),
+    )
 }
 
 fn make(r: Region, n: u64, s: String) -> Result[J in r, BuildError] {
-    match build_stream_in(r, bytes n, fn(take w: Writer[J, in r]) -> Result[Child[J], BuildError] {
-        w_val(take w, s)
-    }) {
+    match build_stream_in(
+        r,
+        bytes n,
+        fn(take w: Writer[J, in r]) -> Result[Child[J], BuildError] {
+            w_val(take w, s)
+        },
+    ) {
         Ok(take b) => Ok(finish(take b)),
         Error(e) => Error(e),
     }

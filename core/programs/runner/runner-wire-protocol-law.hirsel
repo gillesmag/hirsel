@@ -6,18 +6,31 @@ fn protocol_asset(_path: Bytes) -> Option[std.wsock.Asset] {
 
 @test
 fn frame_sizer_matches_vectors() -> Result[(), u64] {
-    let outcome: Outcome = Refused(
-        Budget(Room(requested: 0x4142434445464748u64, available: 0x5152535455565758u64)))
+    let outcome: Outcome = Refused(Budget(Room(
+        requested: 0x4142434445464748u64,
+        available: 0x5152535455565758u64,
+    )))
     let done_size = wire_done_size(outcome)
     if done_size != 48u64 {
         return Error(done_size)
     }
     let mut outcomes: List[Done] = list.new()
-    list.push(mut outcomes, Done(
-        stream: store.StreamId(t: 0x0102030405060708u64, n: 0x2122232425262728u64),
-        p: 0x3132333435363742u64, outcome: take outcome))
-    let size = wire_output_size(
-        Batch(0x6162636465666768u64, Holder, 0u64, list.new(), take outcomes, list.new()))
+    list.push(
+        mut outcomes,
+        Done(
+            stream: store.StreamId(t: 0x0102030405060708u64, n: 0x2122232425262728u64),
+            p: 0x3132333435363742u64,
+            outcome: take outcome,
+        ),
+    )
+    let size = wire_output_size(Batch(
+        0x6162636465666768u64,
+        Holder,
+        0u64,
+        list.new(),
+        take outcomes,
+        list.new(),
+    ))
     // batch_one_refusal: the 36-byte Batch envelope and one 48-byte Done.
     if size != 84u64 {
         return Error(size)
@@ -48,11 +61,14 @@ fn call_charge(hex: Bytes, charge: u64) -> bool {
 fn call_charge_matches_vectors() -> Result[(), u64] {
     if !call_charge(
         b"0100000001000000080706050403020128272625242322213837363534333231141312112423222102000000aabb0000000000000000",
-        42u64) {
+        42u64,
+    ) {
         return Error(42u64)
     }
-    if !call_charge(b"0100000000000000010000000700000000000000030000000a00000002000000aabb00000000",
-        26u64) {
+    if !call_charge(
+        b"0100000000000000010000000700000000000000030000000a00000002000000aabb00000000",
+        26u64,
+    ) {
         return Error(26u64)
     }
     Ok(())
@@ -75,10 +91,20 @@ fn protocol_stream_time(mut requests: Receiver[HeadInput], clock: Clock) -> () w
     while let Ok(take input) = channel.receive(requests) {
         match take input {
             ReadStreamTime(to, _) => {
-                let _ = channel.try_send(to, StreamTime(now_ms: host.wall_ms(clock),
-                    retention_ms: store.STREAM_RETENTION_MS, stream_max: 4096u64,
-                    caller_max: 256u64, position: store.Position(
-                    store: store.StoreId(hi: 0u64, lo: 0u64), branch: 0u32, version: 0u64)))
+                let _ = channel.try_send(
+                    to,
+                    StreamTime(
+                        now_ms: host.wall_ms(clock),
+                        retention_ms: store.STREAM_RETENTION_MS,
+                        stream_max: 4096u64,
+                        caller_max: 256u64,
+                        position: store.Position(
+                            store: store.StoreId(hi: 0u64, lo: 0u64),
+                            branch: 0u32,
+                            version: 0u64,
+                        ),
+                    ),
+                )
             },
             RunRequests(_) => fail("a protocol refusal reached the head"),
             _ => (),
@@ -98,25 +124,53 @@ type ProtocolServing: send {
 
 // The Place side of the exchange: one listener behind a local Front.
 fn protocol_serve(take job: ProtocolServing) -> Result[(), std.wsock.Error] waits {
-    let ProtocolServing(listener: take listener, tasks, clock, random, post: take pub_to,
-        head: take head, config: take config) = take job
+    let ProtocolServing(
+        listener: take listener,
+        tasks,
+        clock,
+        random,
+        post: take pub_to,
+        head: take head,
+        config: take config,
+    ) = take job
     let held: Registry[(), ()] = registry()
-    let allocate = fn(mut context: WireSession[()], take plan: ServiceAllocation) -> Result[
-        ServicePlan, u16] {
+    let allocate = fn(
+        mut context: WireSession[()],
+        take plan: ServiceAllocation,
+    ) -> Result[ServicePlan, u16] {
         wire_service_allocate(mut context, held, take plan)
     }
     let make: scoped[view] fn() -> Service[WireSession[()]] = fn() -> Service[WireSession[()]] {
         wire_service_seed(random, no_wire(), head, clock, tasks, config, string.new())
     }
-    serve_wire(take listener, tasks, clock, pub_to, config, 1u64, list.new(), 0u64, make,
-        take allocate)
+    serve_wire(
+        take listener,
+        tasks,
+        clock,
+        pub_to,
+        config,
+        1u64,
+        list.new(),
+        0u64,
+        make,
+        take allocate,
+    )
 }
 
 // What an offer earns: hirsel.11 selected, the neutral hirsel selected and Close 4405, or 400.
 type ProtocolAnswer: key = Current | Revision | BadRequest | ResetBookmark(u64, u32, u64)
 
-fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network: Net, routed: bool,
-    offered: Bytes, answer: ProtocolAnswer, bad_call: bool) -> bool waits {
+fn protocol_exchange(
+    d: Dir,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    network: Net,
+    routed: bool,
+    offered: Bytes,
+    answer: ProtocolAnswer,
+    bad_call: bool,
+) -> bool waits {
     let bookmark = match answer {
         ResetBookmark(store_hi, branch, version) => Some((store_hi, branch, version)),
         _ => None,
@@ -124,27 +178,49 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
     let current = answer == Current || option.is_some(bookmark)
     let mut config = wire_defaults(65536u64, std.http_origin.native_origin())
     if routed {
-        config.site = Some(
-            SiteMount(dir: d, path: "site", sdk: false, lookup: FixedLookup(protocol_asset)))
+        config
+            .site = Some(SiteMount(
+            dir: d,
+            path: "site",
+            sdk: false,
+            lookup: FixedLookup(protocol_asset),
+        ))
     }
     // One session's work fits a pool far below the Place default.
     config.n_pool = order.min(config.n_pool, 3145728u64)
-    let (take listener, address) = result.unwrap(
-        host.listen(network, std.net.localhost(0u16), 1u16))
-    let deadline = At(clock,
-        std.clock.deadline_after_ms(host.mono_ns(clock), config.socket.upgrade_ms))
+    let (
+        take listener,
+        address,
+    ) = result.unwrap(host.listen(network, std.net.localhost(0u16), 1u16))
+    let deadline = At(
+        clock,
+        std.clock.deadline_after_ms(host.mono_ns(clock), config.socket.upgrade_ms),
+    )
     let client = result.unwrap(host.connect(network, address, deadline))
     let (pub_input, published): (PublisherPost, PublisherInbox) = publisher_channel(1u64, RowsOnly)
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
-    let time_answers = task.spawn(tasks, bytes 4096u64,
-        ProtocolTimeAnswers(requests: take requests, clock: clock), protocol_answer_time)
+    let time_answers = task.spawn(
+        tasks,
+        bytes 4096u64,
+        ProtocolTimeAnswers(requests: take requests, clock: clock),
+        protocol_answer_time,
+    )
     // The serving bytes, plus room for the task's own registry and closures.
-    let allowance = result.unwrap(
-        serve_wire_bytes(config, bytes[Service[WireSession[()]]], 1u64, 0u64)) + 1048576u64
-    let job = ProtocolServing(listener: take listener, tasks, clock, random, post: take pub_input,
-        head: take head, config: clone(config))
+    let allowance = result
+        .unwrap(serve_wire_bytes(config, bytes[Service[WireSession[()]]], 1u64, 0u64))
+        + 1048576u64
+    let job = ProtocolServing(
+        listener: take listener,
+        tasks,
+        clock,
+        random,
+        post: take pub_input,
+        head: take head,
+        config: clone(config),
+    )
     let mut request: Bytes = clone(
-        b"GET /hirsel HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n")
+        b"GET /hirsel HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n",
+    )
     if list.len(offered) != 0u64 {
         list.append(mut request, b"Sec-WebSocket-Protocol: ")
         list.append(mut request, offered)
@@ -166,22 +242,45 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
     } else {
         std.codec.put_u32(mut hello, 0u32)
     }
-    result.unwrap(std.websocket.encode_client(mut encoder, mut request, true, 2u8, hello, [1u8, 2u8,
-        3u8, 4u8]))
+    result
+        .unwrap(std.websocket.encode_client(
+        mut encoder,
+        mut request,
+        true,
+        2u8,
+        hello,
+        [1u8, 2u8, 3u8, 4u8],
+    ))
     if bad_call {
         let codec: std.codec.Codec[Frame] = std.codec.of()
         let mut call_payload: Bytes = list.new()
-        result.unwrap(std.codec.encode(codec, mut call_payload,
-            single_call(store.StreamId(t: 0u64, n: 0u64), 0u64, 0u32, 1000u32, b"x")))
-        result.unwrap(std.websocket.encode_client(mut encoder, mut request, true, 2u8, call_payload,
-            [5u8, 6u8, 7u8, 8u8]))
+        result
+            .unwrap(std.codec.encode(
+            codec,
+            mut call_payload,
+            single_call(store.StreamId(t: 0u64, n: 0u64), 0u64, 0u32, 1000u32, b"x"),
+        ))
+        result
+            .unwrap(std.websocket.encode_client(
+            mut encoder,
+            mut request,
+            true,
+            2u8,
+            call_payload,
+            [5u8, 6u8, 7u8, 8u8],
+        ))
     }
     let (take input, take output) = net.split(take client)
     let mut writer = take output
     let mut sent = 0u64
     while sent < list.len(request) {
-        sent += result.unwrap(
-            host.send_pair(mut writer, list.slice(request, sent, list.len(request)), b"", deadline))
+        sent += result
+            .unwrap(host.send_pair(
+            mut writer,
+            list.slice(request, sent, list.len(request)),
+            b"",
+            deadline,
+        ))
     }
     // A refusal may close as soon as it has the HTTP head. Queue the full pipeline first.
     let mut owner = task.spawn(tasks, bytes allowance, take job, protocol_serve)
@@ -195,15 +294,18 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
     }
     let mut reader = take input
     let mut response: Bytes = list.with_capacity(1024u64)
-    let complete = list.len(expected) + (if bad_call {
-        1024u64
-    } else if option.is_some(bookmark) {
-        34u64
-    } else if current {
-        8u64
-    } else {
-        1u64
-    })
+    let complete = list.len(expected)
+        + (
+            if bad_call {
+                1024u64
+            } else if option.is_some(bookmark) {
+                34u64
+            } else if current {
+                8u64
+            } else {
+                1u64
+            }
+        )
     while list.len(response) < complete {
         let remaining = complete - list.len(response)
         match host.recv_bounded(mut reader, mut response, remaining, deadline) {
@@ -226,19 +328,24 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
     let _ = take published
     let at = list.len(expected)
     if bad_call {
-        return time_ok && list.len(response) >= at && list.slice(response, 0u64, at) == expected &&
-            protocol_policy_close(response, at)
+        return time_ok
+            && list.len(response) >= at
+            && list.slice(response, 0u64, at) == expected
+            && protocol_policy_close(response, at)
     }
     if !current {
         return response == expected
     }
     if option.is_some(bookmark) {
-        return time_ok && list.len(response) == complete && list.slice(response, 0u64, at) ==
-            expected && list.slice(response, at, complete) ==
-            b"\x82\x20\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+        return time_ok
+            && list.len(response) == complete
+            && list.slice(response, 0u64, at) == expected
+            && list.slice(response, at, complete)
+                == b"\x82\x20\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
     }
-    if list.len(response) != complete || list.slice(response, 0u64, at) != expected ||
-        response[at] != 130u8 {
+    if list.len(response) != complete
+        || list.slice(response, 0u64, at) != expected
+        || response[at] != 130u8 {
         return false
     }
     let body = if response[at + 1u64] == 126u8 {
@@ -274,11 +381,35 @@ fn protocol_policy_close(response: Bytes, at: u64) -> bool {
 }
 
 @test
-fn test_refuse_hirsel_10(d: Dir, tasks: Tasks, clock: Clock, random: Random, network: Net) ->
-    Result[(), ()] waits {
-    if protocol_exchange(d, tasks, clock, random, network, false, b"hirsel.10, hirsel", Revision,
-        false) && protocol_exchange(d, tasks, clock, random, network, true, b"hirsel.10",
-        BadRequest, false) {
+fn test_refuse_hirsel_10(
+    d: Dir,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    network: Net,
+) -> Result[(), ()] waits {
+    if protocol_exchange(
+        d,
+        tasks,
+        clock,
+        random,
+        network,
+        false,
+        b"hirsel.10, hirsel",
+        Revision,
+        false,
+    )
+        && protocol_exchange(
+            d,
+            tasks,
+            clock,
+            random,
+            network,
+            true,
+            b"hirsel.10",
+            BadRequest,
+            false,
+        ) {
         Ok(())
     } else {
         Error(())
@@ -288,13 +419,30 @@ fn test_refuse_hirsel_10(d: Dir, tasks: Tasks, clock: Clock, random: Random, net
 /// bug: the holder admits a Hello whose bookmark is ahead of the holder's head.
 /// oracle: RUNNER-SPEC §16.3 R2 requires an empty Reset before Welcome.
 @test
-fn test_refuse_future_bookmark(d: Dir, tasks: Tasks, clock: Clock, random: Random, network: Net) ->
-    Result[(), ()] waits {
+fn test_refuse_future_bookmark(
+    d: Dir,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    network: Net,
+) -> Result[(), ()] waits {
     // The head is at store (0, 0), branch 0, version 0. Check each way a bookmark can miss.
-    for bookmark in [ResetBookmark(0u64, 0u32, 1u64), ResetBookmark(0u64, 1u32, 0u64),
-        ResetBookmark(1u64, 0u32, 0u64)] {
-        if !protocol_exchange(d, tasks, clock, random, network, false, b"hirsel.11", bookmark,
-            false) {
+    for bookmark in [
+        ResetBookmark(0u64, 0u32, 1u64),
+        ResetBookmark(0u64, 1u32, 0u64),
+        ResetBookmark(1u64, 0u32, 0u64),
+    ] {
+        if !protocol_exchange(
+            d,
+            tasks,
+            clock,
+            random,
+            network,
+            false,
+            b"hirsel.11",
+            bookmark,
+            false,
+        ) {
             return Error(())
         }
     }
@@ -302,18 +450,44 @@ fn test_refuse_future_bookmark(d: Dir, tasks: Tasks, clock: Clock, random: Rando
 }
 
 @test
-fn test_upgrade_protocol(d: Dir, tasks: Tasks, clock: Clock, random: Random, network: Net) ->
-    Result[(), (bool, u64)] waits {
-    let cases = [(b"hirsel.1, hirsel.11, hirsel.2", Current), (b"hirsel.11, hirsel.2", Current), (
-        b"hirsel.2, hirsel.11", Current), (b"hirsel.11, hirsel", Current), (b"hirsel, hirsel.11",
-        Current), (b"hirsel.10, hirsel", Revision), (b"hirsel", Revision), (b"", BadRequest), (
-        b"unrelated", BadRequest), (b"hirsel.3", BadRequest), (b"hirsel.1", BadRequest), (
-        b"hirsel.5", BadRequest), (b"hirsel.6", BadRequest), (b"hirsel.7", BadRequest), (
-        b"hirsel.10", BadRequest), (b"Hirsel, hirsel.12", BadRequest)]
+fn test_upgrade_protocol(
+    d: Dir,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    network: Net,
+) -> Result[(), (bool, u64)] waits {
+    let cases = [
+        (b"hirsel.1, hirsel.11, hirsel.2", Current),
+        (b"hirsel.11, hirsel.2", Current),
+        (b"hirsel.2, hirsel.11", Current),
+        (b"hirsel.11, hirsel", Current),
+        (b"hirsel, hirsel.11", Current),
+        (b"hirsel.10, hirsel", Revision),
+        (b"hirsel", Revision),
+        (b"", BadRequest),
+        (b"unrelated", BadRequest),
+        (b"hirsel.3", BadRequest),
+        (b"hirsel.1", BadRequest),
+        (b"hirsel.5", BadRequest),
+        (b"hirsel.6", BadRequest),
+        (b"hirsel.7", BadRequest),
+        (b"hirsel.10", BadRequest),
+        (b"Hirsel, hirsel.12", BadRequest),
+    ]
     for routed in [false, true] {
         for i in 0u64 .. 16u64 {
-            if !protocol_exchange(d, tasks, clock, random, network, routed, cases[i].0, cases[i].1,
-                false) {
+            if !protocol_exchange(
+                d,
+                tasks,
+                clock,
+                random,
+                network,
+                routed,
+                cases[i].0,
+                cases[i].1,
+                false,
+            ) {
                 return Error((routed, i))
             }
         }
@@ -330,8 +504,12 @@ fn conflict_key(_key: u64, value: u32) -> Result[List[u32], Capacity] {
     Ok(take keys)
 }
 
-fn conflict_call(mut tx: store.Tx, data: store.Table[u64, u32], caller: Caller, take value: u32) ->
-    Result[(), u32] {
+fn conflict_call(
+    mut tx: store.Tx,
+    data: store.Table[u64, u32],
+    caller: Caller,
+    take value: u32,
+) -> Result[(), u32] {
     store.put(mut tx, data, 1u64, value) ?=> |_| 1u32
     if let Error(Conflict(name)) = store.put(mut tx, data, 2u64, value) {
         if name == "unique_value" {
@@ -344,21 +522,45 @@ fn conflict_call(mut tx: store.Tx, data: store.Table[u64, u32], caller: Caller, 
 // The call's reply-only commit may advance the version. The writes in its
 // failed transaction must be absent at that version, including the first put.
 @test
-fn test_unique_conflict_wire(clock: Clock, random: Random, trace_sink: Telemetry) -> Result[(),
-    String] waits {
-    let mut db = result.unwrap(store.memory(clock, random,
-        store.writer_opening(Memory, 1074790400u64, store.default_settings())))
+fn test_unique_conflict_wire(
+    clock: Clock,
+    random: Random,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
+    let mut db = result
+        .unwrap(store.memory(
+        clock,
+        random,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+    ))
     let mut declarations = result.unwrap(store.declare(db, Migrate))
-    let mut data_def = result.unwrap(
-        store.declare_table(mut declarations, "conflicts", std.codec.key_u64(), std.codec.of_u32()))
-    let _ = result.unwrap(store.index(mut declarations, mut data_def, "unique_value", Unique,
-        code.describe(conflict_key), std.codec.key_u32()))
+    let mut data_def = result
+        .unwrap(store.declare_table(
+        mut declarations,
+        "conflicts",
+        std.codec.key_u64(),
+        std.codec.of_u32(),
+    ))
+    let _ = result
+        .unwrap(store.index(
+        mut declarations,
+        mut data_def,
+        "unique_value",
+        Unique,
+        code.describe(conflict_key),
+        std.codec.key_u32(),
+    ))
     let data = result.unwrap(store.finish(mut declarations, take data_def))
     let _ = result.unwrap(store.seal(mut db, take declarations))
-    let attempt = result.unwrap(store.run(mut db, None, data, fn(mut tx, bound_data) -> Result[(),
-        u32] {
-        conflict_call(mut tx, bound_data, store.Caller(issuer: 1u8, subject: list.new()), 7u32)
-    }))
+    let attempt = result
+        .unwrap(store.run(
+        mut db,
+        None,
+        data,
+        fn(mut tx, bound_data) -> Result[(), u32] {
+            conflict_call(mut tx, bound_data, store.Caller(issuer: 1u8, subject: list.new()), 7u32)
+        },
+    ))
     if let Failed(Conflict(name)) = attempt {
         if name != "unique_value" {
             return Error("store.run conflict name")
@@ -370,25 +572,58 @@ fn test_unique_conflict_wire(clock: Clock, random: Random, trace_sink: Telemetry
     let mut entries: Registry[(), store.Table[u64, u32]] = registry()
     result.unwrap(transact_recovered(mut entries, run, 65536u64, DEFAULT_STEPS))
     let reply_codec: std.codec.Codec[Result[(), u32]] = std.codec.of()
-    let (take key, _) = result.unwrap(describe_transact(code.identity(run), code.revision(run),
-        Recovered, std.codec.of_u32(), reply_codec))
+    let (
+        take key,
+        _,
+    ) = result
+        .unwrap(describe_transact(
+        code.identity(run),
+        code.revision(run),
+        Recovered,
+        std.codec.of_u32(),
+        reply_codec,
+    ))
     let (release_to, releases): (PublisherPost, PublisherInbox) = publisher_channel(1u64, RowsOnly)
-    let mut head = Head(publisher_funded: store.reader_pins_active(db), db: take db,
-        publish_images: true, anonymous: anonymous_streams(), r: take entries,
-        h: arc.new(clone(data)), out: take release_to, busy: map.new(), waiting: list.new(),
-        group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64,
-        ports: head_ports(), cut: false, trigger_drive: None, parked: list.new(), recovery: None,
-        session: None, desk: no_desk(), upkeep: upkeep(operator.upkeep_defaults()),
-        tel: head_telemetry(trace_sink, random, 1000000))
+    let mut head = Head(
+        publisher_funded: store.reader_pins_active(db),
+        db: take db,
+        publish_images: true,
+        anonymous: anonymous_streams(),
+        r: take entries,
+        h: arc.new(clone(data)),
+        out: take release_to,
+        busy: map.new(),
+        waiting: list.new(),
+        group: list.new(),
+        last: None,
+        held: list.new(),
+        wakes: false,
+        minted: 0u64,
+        ports: head_ports(),
+        cut: false,
+        trigger_drive: None,
+        parked: list.new(),
+        recovery: None,
+        session: None,
+        desk: no_desk(),
+        upkeep: upkeep(operator.upkeep_defaults()),
+        tel: head_telemetry(trace_sink, random, 1000000),
+    )
     let (to, heard): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
-    let request = head_request(store.Caller(issuer: 1u8, subject: list.new()),
-        store.StreamId(t: store.keyed_time(head.db), n: 1u64), 0u64, take key,
-        clone(b"\x07\x00\x00\x00"), wire_port(take to))
+    let request = head_request(
+        store.Caller(issuer: 1u8, subject: list.new()),
+        store.StreamId(t: store.keyed_time(head.db), n: 1u64),
+        0u64,
+        take key,
+        clone(b"\x07\x00\x00\x00"),
+        wire_port(take to),
+    )
     result.unwrap(head_batch(mut head, take request, false, false))
     result.unwrap(gate(mut head))
     let Command(take message) = result.unwrap(channel.receive(plain_messages(releases)))
-    let Released(Release(version: Some(version), snapshot: Some(take snapshot),
-        owed: take answers)) = take message else {
+    let Released(
+        Release(version: Some(version), snapshot: Some(take snapshot), owed: take answers),
+    ) = take message else {
         return Error("missing reply-only release")
     }
     if store.version(snapshot) != version || owed_rows(answers) != 1u64 {
@@ -417,22 +652,40 @@ fn placed_call_serve(take job: (PlaceFront, Tasks, Clock)) waits {
     let (take place, tasks, time) = take job
     let mut config = wire_defaults(65536u64, std.http_origin.native_origin())
     config.n_pool = 3145728u64
-    let (to, inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(
-        serve_inbox_capacity(1u64))
+    let (
+        to,
+        inbox,
+    ): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(serve_inbox_capacity(1u64))
     let (pub_to, _rounds) = publisher_channel(4u64, RowsOnly)
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
-    let _answers = task.spawn(tasks, bytes 4096u64,
-        ProtocolTimeAnswers(requests: take requests, clock: time), protocol_answer_time)
-    let transport = ServeTransport(listener: take place, config: clone(config),
-        window: operator.call_window(operator.defaults()), tasks, clock: time, limit: 1u64,
-        room_owner_bytes: 0u64, bind_owner_bytes: 0u64, proxies: list.new(), publisher: take pub_to,
-        inbox: take inbox, to: take to, only: None)
-    let make: scoped[view] fn(bool) -> Service[WireSession[()]] = fn(_ingress: bool) -> Service[
-        WireSession[()]] {
+    let _answers = task.spawn(
+        tasks,
+        bytes 4096u64,
+        ProtocolTimeAnswers(requests: take requests, clock: time),
+        protocol_answer_time,
+    )
+    let transport = ServeTransport(
+        listener: take place,
+        config: clone(config),
+        window: operator.call_window(operator.defaults()),
+        tasks,
+        clock: time,
+        limit: 1u64,
+        room_owner_bytes: 0u64,
+        bind_owner_bytes: 0u64,
+        proxies: list.new(),
+        publisher: take pub_to,
+        inbox: take inbox,
+        to: take to,
+        only: None,
+    )
+    let make: scoped[view] fn(
+        bool,
+    ) -> Service[WireSession[()]] = fn(_ingress: bool) -> Service[WireSession[()]] {
         wire_service_seed(provide.random(1u64), no_wire(), head, time, tasks, config, string.new())
     }
-    let allocate = result.unwrap(
-        wire_place_allocator(code.describe(placing_law_single), 1048576u64))
+    let allocate = result
+        .unwrap(wire_place_allocator(code.describe(placing_law_single), 1048576u64))
     let _ = result.unwrap(serve_sockets(take transport, None, make, take allocate, None, None))
 }
 
@@ -463,8 +716,11 @@ fn placed_call_unit(mut owner: FrontInput, mut front: FramedLaw, session: u64) -
     }
 }
 
-fn placed_call_deliver(mut front: FramedLaw, mut peer: ReadHalf, take unit: FrontOut) ->
-    Frame waits {
+fn placed_call_deliver(
+    mut front: FramedLaw,
+    mut peer: ReadHalf,
+    take unit: FrontOut,
+) -> Frame waits {
     let size = match unit {
         Unit(_, _, data) => list.len(data),
         _ => fail("expected a frame unit"),
@@ -486,8 +742,15 @@ fn placed_call_send(mut peer: WriteHalf, msg: Frame) waits {
     result.unwrap(std.codec.encode((std.codec.of() : std.codec.Codec[Frame]), mut body, msg))
     let mut encoder = std.websocket.client_encoder(65536u64)
     let mut packet: Bytes = list.new()
-    result.unwrap(std.websocket.encode_client(mut encoder, mut packet, true, 2u8, body, [1u8, 2u8,
-        3u8, 4u8]))
+    result
+        .unwrap(std.websocket.encode_client(
+        mut encoder,
+        mut packet,
+        true,
+        2u8,
+        body,
+        [1u8, 2u8, 3u8, 4u8],
+    ))
     assert(edge_law_send_all(mut peer, packet, Never))
 }
 
@@ -515,8 +778,12 @@ fn placed_call_trial(tasks: Tasks, early: bool) waits {
     let (time, take control) = provide.clock(0u64, 0u64)
     let mut timer = take control
     let (network, take port) = provide.net(bytes 65536u64)
-    let serving_net = task.spawn(tasks, bytes 4194304u64, (take port, time, tasks, network),
-        event_law_net)
+    let serving_net = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        (take port, time, tasks, network),
+        event_law_net,
+    )
     let mut front = framed_law(network, time, tasks)
     let (session, take reader, take writer) = framed_law_client(mut front, network)
     let mut peer = take reader
@@ -525,14 +792,35 @@ fn placed_call_trial(tasks: Tasks, early: bool) waits {
     let (take input, take output) = split_front_link(take relay)
     let mut owner_in = take input
     let mut owner_out = take output
-    let (take place, take _handles) = result.unwrap(start_front_sessions(take link, tasks, 1u64,
-        2u64, result.unwrap(wire_front_funding(2u64, 65536u64, false))))
+    let (
+        take place,
+        take _handles,
+    ) = result
+        .unwrap(start_front_sessions(
+        take link,
+        tasks,
+        1u64,
+        2u64,
+        result.unwrap(wire_front_funding(2u64, 65536u64, false)),
+    ))
     let server = task.spawn(tasks, bytes 16777216u64, (take place, tasks, time), placed_call_serve)
     let Routes(_) = opening_law_next(mut owner_in) else {
         fail("missing routes")
     }
-    opening_law_send(mut owner_out, Open(session, peer: Local, method: b"GET", uri: b"/hirsel",
-        route_key: Some(0u64), accepted_ns: 0u64, trace: None, caller: None, credential: b""))
+    opening_law_send(
+        mut owner_out,
+        Open(
+            session,
+            peer: Local,
+            method: b"GET",
+            uri: b"/hirsel",
+            route_key: Some(0u64),
+            accepted_ns: 0u64,
+            trace: None,
+            caller: None,
+            credential: b"",
+        ),
+    )
     let Framed(id, ..) = opening_law_next(mut owner_in) else {
         fail("missing framed session")
     }
@@ -544,12 +832,30 @@ fn placed_call_trial(tasks: Tasks, early: bool) waits {
     assert(credited == session && count >= 2u64)
     framed_law_send(mut front, Credit(credited, count))
     let keys = result.unwrap(fixture.entry_keys(code.describe(placing_law_single)))
-    placed_call_send(mut client_out, Hello(wire_client.wants(keys),
-        WindowWant(calls: 1u32, byte_count: 48u64, head_bytes: 48u32), None))
+    placed_call_send(
+        mut client_out,
+        Hello(
+            wire_client.wants(keys),
+            WindowWant(calls: 1u32, byte_count: 48u64, head_bytes: 48u32),
+            None,
+        ),
+    )
     placed_call_messages(mut front, mut owner_out, session)
     let welcome = placed_call_unit(mut owner_in, mut front, session)
-    let Welcome(_, _, grant, _, _, _, _, _, birth, _, _, _) = placed_call_deliver(mut front,
-        mut peer, take welcome) else {
+    let Welcome(
+        _,
+        _,
+        grant,
+        _,
+        _,
+        _,
+        _,
+        _,
+        birth,
+        _,
+        _,
+        _,
+    ) = placed_call_deliver(mut front, mut peer, take welcome) else {
         fail("missing Welcome")
     }
     assert(grant.calls >= 1u64 && grant.byte_count >= 48u64)

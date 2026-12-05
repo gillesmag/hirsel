@@ -231,8 +231,15 @@ fn encoded[R](cr: std.codec.Codec[R], r: R, reply_max: u64) -> Outcome {
 // The compute adapter: decode A, call f and encode R, all inside `bound bytes n` and
 // `isolate`. A budget the place cannot grant is Refused(Budget); exhaustion after entry
 // is Failed(OutOfBytes); a fault is Failed(Raised).
-fn adapt_compute[A, R](f: StaticFn[fn(take A) -> Result[R, Capacity]], ca: std.codec.Codec[A],
-    cr: std.codec.Codec[R], arg: Bytes, n: u64, s: u64, reply_max: u64) -> Outcome {
+fn adapt_compute[A, R](
+    f: StaticFn[fn(take A) -> Result[R, Capacity]],
+    ca: std.codec.Codec[A],
+    cr: std.codec.Codec[R],
+    arg: Bytes,
+    n: u64,
+    s: u64,
+    reply_max: u64,
+) -> Outcome {
     let body = code.callable(f)
     let ran = bound bytes n {
         let run = scoped fn() -> Result[Result[Outcome, DecodeFail], OutOfTime] {
@@ -268,17 +275,26 @@ fn adapt_compute[A, R](f: StaticFn[fn(take A) -> Result[R, Capacity]], ca: std.c
 
 // Key = identity ++ fingerprint(A) ++ fingerprint(result), each fingerprint u64 little-endian.
 // Calls describe their Returned payload. Queries describe the ordered key and current value.
-fn described[A, R](identity: View[Bytes], revision: Option[View[Bytes]], kind: Kind,
-    ca: std.codec.Codec[A], cr: std.codec.Codec[R]) -> Result[(Bytes, Exported),
-    std.codec.EncodeError] {
+fn described[A, R](
+    identity: View[Bytes],
+    revision: Option[View[Bytes]],
+    kind: Kind,
+    ca: std.codec.Codec[A],
+    cr: std.codec.Codec[R],
+) -> Result[(Bytes, Exported), std.codec.EncodeError] {
     let mut result: Bytes = list.new()
     std.codec.schema(cr, mut result)?
     described_result(identity, revision, kind, None, ca, take result)
 }
 
-fn described_result[A](identity: View[Bytes], revision: Option[View[Bytes]], kind: Kind,
-    recovery: Option[Recovery], ca: std.codec.Codec[A], take result: Bytes) -> Result[(Bytes,
-    Exported), std.codec.EncodeError] {
+fn described_result[A](
+    identity: View[Bytes],
+    revision: Option[View[Bytes]],
+    kind: Kind,
+    recovery: Option[Recovery],
+    ca: std.codec.Codec[A],
+    take result: Bytes,
+) -> Result[(Bytes, Exported), std.codec.EncodeError] {
     let mut args: Bytes = list.new()
     std.codec.schema(ca, mut args)?
     let args_fp = std.codec.fingerprint_of(args)
@@ -290,29 +306,57 @@ fn described_result[A](identity: View[Bytes], revision: Option[View[Bytes]], kin
     if let Some(digest) = revision {
         list.append(mut rev, digest)
     }
-    let d = Described(kind: kind, identity: take id, args: take args, result: take result,
-        recovery: recovery, reply_max: DEFAULT_REPLY_MAX, reads: None)
-    Ok((take key, Exported(described: take d, args_fp: args_fp, result_fp: result_fp,
-        revision: take rev)))
+    let d = Described(
+        kind: kind,
+        identity: take id,
+        args: take args,
+        result: take result,
+        recovery: recovery,
+        reply_max: DEFAULT_REPLY_MAX,
+        reads: None,
+    )
+    Ok((
+        take key,
+        Exported(described: take d, args_fp: args_fp, result_fp: result_fp, revision: take rev),
+    ))
 }
 
-pub fn compute[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: Registry[G, H],
-    f: StaticFn[fn(take A) -> Result[R, Capacity]], n: u64, s: u64) -> Result[(), RegisterError] {
+pub fn compute[G: send, H: shareable + inert + send, A: codec, R: codec](
+    mut r: Registry[G, H],
+    f: StaticFn[fn(take A) -> Result[R, Capacity]],
+    n: u64,
+    s: u64,
+) -> Result[(), RegisterError] {
     let ca: std.codec.Codec[A] = std.codec.of()
     let cr: std.codec.Codec[R] = std.codec.of()
-    let (take key, take d) = entry_described(scoped fn() -> Result[(Bytes, Exported),
-        RegisterError] {
-        Ok(described(code.identity(f), code.revision(f), Compute, ca, cr) ?=> |_| Bounds)
-    })?
+    let (
+        take key,
+        take d,
+    ) = entry_described(
+        scoped fn() -> Result[(Bytes, Exported), RegisterError] {
+            Ok(described(code.identity(f), code.revision(f), Compute, ca, cr) ?=> |_| Bounds)
+        },
+    )?
     let reply_max = r.reply_max
     let made = fn(arg: Bytes) -> Outcome {
         adapt_compute(f, ca, cr, arg, n, s, reply_max)
     }
     let adapter: StaticFn[fn(BoundCompute[A, R], Bytes) -> Outcome] = bound_adapter(bound_compute)
-    let row = packed_row(ComputeAdapter(descriptor_word(adapter)),
-        BoundCompute(f: f, ca: ca, cr: cr, reply_max, n: n, s: s), n, s)
-    insert(mut r, take key, code.identity(f), take d, Compute(made),
-        Some(checked_argument(ca, n, s)), take row)
+    let row = packed_row(
+        ComputeAdapter(descriptor_word(adapter)),
+        BoundCompute(f: f, ca: ca, cr: cr, reply_max, n: n, s: s),
+        n,
+        s,
+    )
+    insert(
+        mut r,
+        take key,
+        code.identity(f),
+        take d,
+        Compute(made),
+        Some(checked_argument(ca, n, s)),
+        take row,
+    )
 }
 
 pub fn current_description(db: store.Db) -> Result[Option[Bytes], store.Error] waits {
@@ -325,10 +369,15 @@ pub fn current_description(db: store.Db) -> Result[Option[Bytes], store.Error] w
 }
 
 fn activation_description_at(db: store.Db, key: u8) -> Result[Option[Bytes], store.Error] waits {
-    match store.system_table(db, "hirsel.runner.activation", std.codec.key_u8(),
-        std.codec.of_bytes()) {
-        Ok(take table) => store.get(store.reader(db, store.READER_PIN_MIN)?, store.snapshot(db),
-            table, key),
+    match store.system_table(
+        db,
+        "hirsel.runner.activation",
+        std.codec.key_u8(),
+        std.codec.of_bytes(),
+    ) {
+        Ok(
+            take table,
+        ) => store.get(store.reader(db, store.READER_PIN_MIN)?, store.snapshot(db), table, key),
         Error(Missing(_)) => Ok(None),
         Error(take problem) => Error(take problem),
     }
@@ -353,17 +402,23 @@ pub type MainError: send = Usage(Exit) | Start(StartError)
 
 // The first branch precedes the caller's ordinary serve callback, including its
 // store open, listener and every capability use. No n_place runtime argument.
-pub fn launch_server[G: send, H: shareable + inert + send](_a: Args, clock: Clock, place: StaticFn[
-    fn(mut Registry[G, H]) -> Result[(), RegisterError]], schema: StaticFn[fn(mut store.Declare) ->
-    Result[H, store.Error]], start_server: scoped fn() -> Result[(), Exit] waits) -> Result[(),
-    Exit] waits {
+pub fn launch_server[G: send, H: shareable + inert + send](
+    _a: Args,
+    clock: Clock,
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+    start_server: scoped fn() -> Result[(), Exit] waits,
+) -> Result[(), Exit] waits {
     launch_with(launch_env(), place, clock, schema, start_server)
 }
 
-fn launch_with[G: send, H: shareable + inert + send](launch: LaunchEnv, place: StaticFn[fn(
-    mut Registry[G, H]) -> Result[(), RegisterError]], clock: Clock, schema: StaticFn[fn(
-    mut store.Declare) -> Result[H, store.Error]], start_server: scoped fn() -> Result[(),
-    Exit] waits) -> Result[(), Exit] waits {
+fn launch_with[G: send, H: shareable + inert + send](
+    launch: LaunchEnv,
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    clock: Clock,
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+    start_server: scoped fn() -> Result[(), Exit] waits,
+) -> Result[(), Exit] waits {
     if !launch.describe {
         return start_server()
     }
@@ -372,8 +427,11 @@ fn launch_with[G: send, H: shareable + inert + send](launch: LaunchEnv, place: S
 
 // A compute call in the caller's task, under the entry's n. A key that names no compute
 // entry is NoEntry.
-pub fn call[G: send, H: shareable + inert + send](r: Registry[G, H], key: Bytes, arg: Bytes) ->
-    Outcome {
+pub fn call[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    key: Bytes,
+    arg: Bytes,
+) -> Outcome {
     match registered_adapter(r, key) {
         Some(Compute(run)) => run(arg),
         _ => Refused(NoEntry),
@@ -382,11 +440,18 @@ pub fn call[G: send, H: shareable + inert + send](r: Registry[G, H], key: Bytes,
 
 // A granted call: a task under the entry's `bytes n` holding g. A key that names no
 // granted entry is NoEntry; a task the place cannot grant is Budget.
-pub fn start[G: send, H: shareable + inert + send](r: Registry[G, H], tasks: Tasks, take g: G,
-    take caller: Caller, key: Bytes, take arg: Bytes) -> Result[Task[Outcome], Refusal] {
+pub fn start[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    tasks: Tasks,
+    take g: G,
+    take caller: Caller,
+    key: Bytes,
+    take arg: Bytes,
+) -> Result[Task[Outcome], Refusal] {
     match registered_adapter(r, key) {
-        Some(Granted(launch)) => match (launch().go)(tasks, Direct(take g), take caller, take arg,
-            None) {
+        Some(
+            Granted(launch),
+        ) => match (launch().go)(tasks, Direct(take g), take caller, take arg, None) {
             Ok(take t) => Ok(take t),
             Error(c) => Error(Budget(capacity_room(c))),
         },
@@ -541,8 +606,13 @@ pub fn mailbox(n: u64, mode: PublicationMode) -> Result[Mailbox, Capacity] {
     let next = arc.new(std.http.ReleaseRound(at: 0u64))
     let mut spares: List[Arc[RoundAt]] = list.new()
     list.push(mut spares, take next)
-    let rounds = RoundRegister(round: take register, halted: take halted, current: take first,
-        spares: take spares) ?=> |(c, _)| c
+    let rounds = RoundRegister(
+        round: take register,
+        halted: take halted,
+        current: take first,
+        spares: take spares,
+    )
+        ?=> |(c, _)| c
     Ok(Mailbox(to: take to, from: take from, rounds: take rounds))
 }
 
@@ -557,8 +627,11 @@ type FenceSet: send {
 }
 
 // A join reserves two fence spares and ensures the round has room for its writer.
-fn fence_reserve(mut rounds: RoundRegister, take root: Latest[Fence], live: u64) -> Result[FenceSet,
-    Capacity] {
+fn fence_reserve(
+    mut rounds: RoundRegister,
+    take root: Latest[Fence],
+    live: u64,
+) -> Result[FenceSet, Capacity] {
     let a = arc.new(std.http.ReleaseFence(prior: 0u64, latest: 0u64))
     let b = arc.new(std.http.ReleaseFence(prior: 0u64, latest: 0u64))
     if list.len(rounds.spares) <= live {
@@ -576,18 +649,24 @@ fn fence_advance(mut fences: FenceSet, b: u64) -> bool {
     if prior >= b {
         return true
     }
-    let in_a = arc.with_unique(mut fences.a, scoped fn(mut f: Fence) {
-        f.prior = prior;
-        f.latest = b
-    })
+    let in_a = arc.with_unique(
+        mut fences.a,
+        scoped fn(mut f: Fence) {
+            f.prior = prior;
+            f.latest = b
+        },
+    )
     let fresh = if let Some(_) = in_a {
         let kept = arc.share(fences.current)
         replace(mut fences.a, take kept)
     } else {
-        let in_b = arc.with_unique(mut fences.b, scoped fn(mut f: Fence) {
-            f.prior = prior;
-            f.latest = b
-        })
+        let in_b = arc.with_unique(
+            mut fences.b,
+            scoped fn(mut f: Fence) {
+                f.prior = prior;
+                f.latest = b
+            },
+        )
         if let Some(_) = in_b {
             let kept = arc.share(fences.current)
             replace(mut fences.b, take kept)
@@ -607,9 +686,12 @@ fn round_advance(mut rounds: RoundRegister, at: u64, live: u64) -> bool {
     let mut chosen: Option[u64] = None
     let mut i = 0u64
     while i < list.len(rounds.spares) {
-        let unique = match arc.with_unique(mut rounds.spares[i], scoped fn(mut v: RoundAt) {
-            v.at = at
-        }) {
+        let unique = match arc.with_unique(
+            mut rounds.spares[i],
+            scoped fn(mut v: RoundAt) {
+                v.at = at
+            },
+        ) {
             Some(_) => true,
             None => false
         }
@@ -706,8 +788,11 @@ type Head[G: send, H: shareable + inert + send] {
 // H1: a request for its stream's worker position joins the waiters if its digest equals the
 // worker's, and is otherwise answered Refused(RequestMismatch) as V3 without running (v2.11.3);
 // another position waits.
-fn route_admission[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request,
-    closed: bool) -> Result[(), store.Error] waits {
+fn route_admission[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    take q: Request,
+    closed: bool,
+) -> Result[(), store.Error] waits {
     if option.is_some(q.claim) {
         if closed {
             return commitless(mut hd, take q, Refused(Overloaded))
@@ -757,12 +842,15 @@ fn route_admission[G: send, H: shareable + inert + send](mut hd: Head[G, H], tak
 }
 
 // The first unparked waiting request whose stream has no worker starts.
-fn next_waiting[G: send, H: shareable + inert + send](mut hd: Head[G, H], drain: Option[
-    HeadDrain]) -> Result[bool, store.Error] waits {
+fn next_waiting[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    drain: Option[HeadDrain],
+) -> Result[bool, store.Error] waits {
     let mut i = 0u64
     while i < list.len(hd.waiting) {
-        if !hd.waiting[i].parked && !map.contains(hd.busy, hd.waiting[i].req.stream) &&
-            !parked_stream(hd, hd.waiting[i].req.stream) {
+        if !hd.waiting[i].parked
+            && !map.contains(hd.busy, hd.waiting[i].req.stream)
+            && !parked_stream(hd, hd.waiting[i].req.stream) {
             let Waiting(req: take q, held_by_pause: held, ..) = list.remove(mut hd.waiting, i)
             if held {
                 if let Some(control) = drain {
@@ -770,8 +858,13 @@ fn next_waiting[G: send, H: shareable + inert + send](mut hd: Head[G, H], drain:
                         if let Relayed(_) = q.origin {
                             commitless(mut hd, take q, Refused(Deadline))?
                         } else {
-                            flight_complete(mut hd.ports.recorder, q.flight, q.deadline, false,
-                                true)
+                            flight_complete(
+                                mut hd.ports.recorder,
+                                q.flight,
+                                q.deadline,
+                                false,
+                                true,
+                            )
                         }
                         continue
                     }
@@ -799,8 +892,12 @@ type Effect =
     | Unregistered(store.Pending)
     | EventDecision(store.Snapshot, EventServe)
 
-fn reply_only[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request,
-    take pending_run: store.Pending, take outcome: Outcome) -> Result[(), store.Error] waits {
+fn reply_only[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    take q: Request,
+    take pending_run: store.Pending,
+    take outcome: Outcome,
+) -> Result[(), store.Error] waits {
     let wire_bytes = encode_runner_reply(outcome)?
     let settled = store.conclude(mut hd.db, take pending_run, take wire_bytes, Resident)
     match take settled {
@@ -816,8 +913,11 @@ fn reply_only[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: 
     }
 }
 
-fn duplicate_reply[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request,
-    stored: store.Stored) -> Result[(), store.Error] waits {
+fn duplicate_reply[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    take q: Request,
+    stored: store.Stored,
+) -> Result[(), store.Error] waits {
     let co: std.codec.Codec[Outcome] = std.codec.of()
     let outcome = match std.codec.decode(co, stored.reply) {
         Ok(take value) => take value,
@@ -857,8 +957,13 @@ fn fence_round(mut joined: List[Joiner], take fenced: Fenced, b: u64, mut rounds
     fence_before_round(mut joined, take fenced, b, mut rounds, fn() {})
 }
 
-fn fence_before_round(mut joined: List[Joiner], take fenced: Fenced, b: u64,
-    mut rounds: RoundRegister, before_release: scoped fn()) {
+fn fence_before_round(
+    mut joined: List[Joiner],
+    take fenced: Fenced,
+    b: u64,
+    mut rounds: RoundRegister,
+    before_release: scoped fn(),
+) {
     let mut i = 0u64
     while i < list.len(joined) {
         if map.contains(fenced.sessions, joined[i].who) {
@@ -887,9 +992,15 @@ fn retire_read_failure(mut j: Joiner) {
     publish_session_fence(mut j, ROUND_HALTED)
 }
 
-fn publish_wire_subscription[G: send, H: shareable + inert + send](mut b: Board[G, H],
-    mut joined: List[Joiner], mut owes: Owes, who: u64, sub: u32, generation: u64,
-    take input: SubscriptionInput) waits {
+fn publish_wire_subscription[G: send, H: shareable + inert + send](
+    mut b: Board[G, H],
+    mut joined: List[Joiner],
+    mut owes: Owes,
+    who: u64,
+    sub: u32,
+    generation: u64,
+    take input: SubscriptionInput,
+) waits {
     if let Some(i) = joiner(joined, who) {
         unend_joiner(mut joined[i], sub)
         if !reserve_sub_room_grants(mut joined[i], input) {
@@ -939,8 +1050,9 @@ fn overloaded(mut subs: Subscriptions, mut j: Joiner, take o: Owe) {
     match take body {
         Reset(reset) => {
             let failed = reset_failed(reset) || joiner_read_failed(j)
-            j.pending = Some(box.new(
-                JoinPending(ended: list.new(), reset: Some(bounced_reset(reset, j, failed)))))
+            j
+                .pending = Some(box
+                .new(JoinPending(ended: list.new(), reset: Some(bounced_reset(reset, j, failed)))))
         },
         Content(take content) => {
             if joiner_is_reset(j) {
@@ -962,8 +1074,11 @@ fn overloaded(mut subs: Subscriptions, mut j: Joiner, take o: Owe) {
 // channel) reruns each due sub at the base, with its generation and input, into its owe as a
 // complete. Removing the sub drops its old read set: any commit since that read set's run
 // that hit it has fenced the session, and if none did the rerun reads the same keys.
-fn repair[G: send, H: shareable + inert + send](mut b: Board[G, H], mut joined: List[Joiner],
-    mut owes: Owes) waits {
+fn repair[G: send, H: shareable + inert + send](
+    mut b: Board[G, H],
+    mut joined: List[Joiner],
+    mut owes: Owes,
+) waits {
     let at = published_version(b.base)
     let mut i = 0u64
     while i < list.len(joined) {
@@ -971,8 +1086,10 @@ fn repair[G: send, H: shareable + inert + send](mut b: Board[G, H], mut joined: 
         if took {
             joined[i].progressed = true
         }
-        if joined[i].due && joined[i].progressed && !joiner_is_reset(joined[i]) && caught_up(
-            joined[i]) {
+        if joined[i].due
+            && joined[i].progressed
+            && !joiner_is_reset(joined[i])
+            && caught_up(joined[i]) {
             joined[i].due = false
             joined[i].progressed = false
             let who = joined[i].who
@@ -1024,8 +1141,12 @@ fn joiner(joined: List[Joiner], who: u64) -> Option[u64] {
 // v2.14: after every message but Halt, in join order, a marked session whose mark answers
 // Closed has ended, and is retired: its subscriptions, its ledger and mark (in its Joiner)
 // go. The retry pass that follows drops its waiting replies, whose inbox is closed (Shut).
-fn sweep_retiring[T](mut subs: Subscriptions, mut joined: List[Joiner], mut mode: T, leaving: fn(
-    mut T, Subscriptions, u64)) {
+fn sweep_retiring[T](
+    mut subs: Subscriptions,
+    mut joined: List[Joiner],
+    mut mode: T,
+    leaving: fn(mut T, Subscriptions, u64),
+) {
     let mut i = 0u64
     while i < list.len(joined) {
         let ended = match joined[i].signals {
@@ -1067,8 +1188,14 @@ fn forget(mut subs: Subscriptions, mut joined: List[Joiner], who: u64) {
     }
 }
 
-pub fn head_request(take author: Caller, stream_id: StreamId, p: u64, take key: Bytes,
-    take arg: Bytes, take reply_to: WirePort) -> Requests {
+pub fn head_request(
+    take author: Caller,
+    stream_id: StreamId,
+    p: u64,
+    take key: Bytes,
+    take arg: Bytes,
+    take reply_to: WirePort,
+) -> Requests {
     let stream = wire_stream(author, stream_id)
     let digest = store.request_digest(key, arg)
     let alive = arc.new(HeadLife(active: true))
@@ -1077,10 +1204,25 @@ pub fn head_request(take author: Caller, stream_id: StreamId, p: u64, take key: 
     let identity = latest.new(take blank)
     let seed = arc.new(OwnerNumber(number: 0u64))
     let mut items: List[HeadIn] = list.new()
-    list.push(mut items, Requested(Request(flight: flight_dispatched(None), caller: take author,
-        stream: take stream, stream_id: stream_id, p: p, key: take key, arg: take arg,
-        digest: digest, deadline: 18446744073709551615u64, claim: None, origin: Wire(None),
-        live: take live, identity: take identity, seed: Some(take seed))))
+    list.push(
+        mut items,
+        Requested(Request(
+            flight: flight_dispatched(None),
+            caller: take author,
+            stream: take stream,
+            stream_id: stream_id,
+            p: p,
+            key: take key,
+            arg: take arg,
+            digest: digest,
+            deadline: 18446744073709551615u64,
+            claim: None,
+            origin: Wire(None),
+            live: take live,
+            identity: take identity,
+            seed: Some(take seed),
+        )),
+    )
     Requests(to: Some(take reply_to), items: take items)
 }
 
@@ -1160,13 +1302,17 @@ fn head_lease(take head: WireHead) -> Result[HeadLease, Capacity] {
     head_lease_with_identity(take head, latest.new(arc.new(OwnerNumber(number: 0u64))))
 }
 
-fn head_lease_with_identity(take head: WireHead, take identity: Latest[OwnerNumber]) -> Result[
-    HeadLease, Capacity] {
+fn head_lease_with_identity(
+    take head: WireHead,
+    take identity: Latest[OwnerNumber],
+) -> Result[HeadLease, Capacity] {
     let alive = arc.new(HeadLife(active: true))
     let dead = arc.new(HeadLife(active: false))
     let live = latest.new(take alive)
-    Ok(HeadLease(head: take head, live: take live, dead: take dead, identity: take identity) ?=> |(
-        c, _)| c)
+    Ok(
+        HeadLease(head: take head, live: take live, dead: take dead, identity: take identity)
+            ?=> |(c, _)| c,
+    )
 }
 
 fn owner_seed(lease: HeadLease) -> Result[Option[Arc[OwnerNumber]], Capacity] {
@@ -1183,8 +1329,10 @@ pub opaque type Notice: send {
 
 // v2.14: a marked session's joiner. A failed or cancelled session skipped its own end, so
 // whatever the outcome, the joiner offers the publisher one Drained, never waiting.
-pub fn join_marked[R: send](take t: Task[R], to_publisher: PublisherPost) -> Result[R,
-    JoinError] waits {
+pub fn join_marked[R: send](
+    take t: Task[R],
+    to_publisher: PublisherPost,
+) -> Result[R, JoinError] waits {
     let got = task.join(take t)
     let _ = try_input(to_publisher, Drained)
     got
@@ -1202,8 +1350,12 @@ fn slot_key(stream: Bytes, p: u64) -> Bytes {
 // `dropped` holds the subs whose Unsubscribe met a full PubIn (v2.12 item 3): the publisher
 // keeps them, and the owner drops their rows and Endeds until a Batch completes the sub's
 // resubscription, an Ended ends it, or a Reset ends them all.
-fn hand(to: Sender[Down], take o: Owe, mut dropped: List[u32], take outcomes: List[KeyedDone]) ->
-    () waits {
+fn hand(
+    to: Sender[Down],
+    take o: Owe,
+    mut dropped: List[u32],
+    take outcomes: List[KeyedDone],
+) -> () waits {
     let Owe(session: _, version: v, body: take body) = take o
     match take body {
         Reset(_) => {
@@ -1218,8 +1370,15 @@ fn hand(to: Sender[Down], take o: Owe, mut dropped: List[u32], take outcomes: Li
             }
             let heard = unheard(take rows, dropped)
             if list.len(complete) > 0u64 || list.len(heard) > 0u64 || list.len(outcomes) > 0u64 {
-                let _ = channel.send(to, Batched(KeyedBatch(version: v, complete: take complete,
-                    rows: take heard, outcomes: take outcomes)))
+                let _ = channel.send(
+                    to,
+                    Batched(KeyedBatch(
+                        version: v,
+                        complete: take complete,
+                        rows: take heard,
+                        outcomes: take outcomes,
+                    )),
+                )
             }
             for take e in take ended {
                 let TerminalUpdate(sub: sub, outcome: take why, ..) = take e
@@ -1277,10 +1436,14 @@ fn word(v: u8) -> Bytes {
 }
 
 fn set(mut db: store.Db, t: store.Table[u64, u64], k: u64, v: u64) -> () waits {
-    let done = store.run(mut db, None, (store.copy_env(k), store.copy_env(t), store.copy_env(v)),
+    let done = store.run(
+        mut db,
+        None,
+        (store.copy_env(k), store.copy_env(t), store.copy_env(v)),
         fn(mut tx, call_env) -> Result[(), store.Error] {
-        store.put(mut tx, call_env.1, call_env.0, call_env.2)
-    })
+            store.put(mut tx, call_env.1, call_env.0, call_env.2)
+        },
+    )
     match take done {
         Ok(Committed(_)) => (),
         _ => fail("subs: a fixture put"),
@@ -1380,8 +1543,14 @@ fn first_of(c: Client, who: u64) -> Option[u64] {
 
 // The cache of (who, sub) holds exactly row0 and row1 (keys[1], keys[2]) with these values;
 // None leaves a row out.
-fn holds(c: Client, keys: List[Bytes], who: u64, sub: u32, row0: Option[u8], row1: Option[u8]) ->
-    bool {
+fn holds(
+    c: Client,
+    keys: List[Bytes],
+    who: u64,
+    sub: u32,
+    row0: Option[u8],
+    row1: Option[u8],
+) -> bool {
     let k = match cached(c, who, sub) {
         Some(k) => k,
         None => return false,

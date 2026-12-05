@@ -14,8 +14,12 @@ fn serve(take disk: Disk) -> std.sim.fs.Fs waits {
 
 fn mount(tasks: Tasks, c: Clock, take image: std.sim.fs.Fs) -> (Dir, Task[std.sim.fs.Fs]) {
     let (dir, port) = provide.dir(bytes 65536)
-    let server = task.spawn(tasks, bytes 8388608, Disk(image: take image, clock: c,
-        port: take port), serve)
+    let server = task.spawn(
+        tasks,
+        bytes 8388608,
+        Disk(image: take image, clock: c, port: take port),
+        serve,
+    )
     (dir, take server)
 }
 
@@ -41,8 +45,19 @@ fn crash_after_each_ack(tasks: Tasks) -> Result[(), store.Error] waits {
     let mut expected_a: List[shadow_log.Event[Bytes]] = list.new()
     let mut expected_b: List[shadow_log.Event[Bytes]] = list.new()
     let mut parents: List[Bytes] = list.new()
-    let script: Inline[Append, 8] =[ToParent(b"p"), ToChild(0, b"a", 1, 0), ToChild(0, b"b", 1, 1),
-        ToParent(b"q"), ToChild(1, b"sibling", 2, 0), ToChild(0, b"c", 2, 2), ToParent(b"r"), End]
+    let script: Inline[
+        Append,
+        8,
+    ] = [
+        ToParent(b"p"),
+        ToChild(0, b"a", 1, 0),
+        ToChild(0, b"b", 1, 1),
+        ToParent(b"q"),
+        ToChild(1, b"sibling", 2, 0),
+        ToChild(0, b"c", 2, 2),
+        ToParent(b"r"),
+        End,
+    ]
     for i in 0u64 .. 8 {
         let (dir, server) = mount(tasks, c, take image)
         let mut db = store.open(tasks, dir, c, r, options)?
@@ -50,8 +65,8 @@ fn crash_after_each_ack(tasks: Tasks) -> Result[(), store.Error] waits {
         if i == 0 {
             admit(mut db, h, 2)?
         }
-        if encoded(replay(mut db, h, 0)) != encoded(expected_a) || encoded(replay(mut db, h, 1)) !=
-            encoded(expected_b) {
+        if encoded(replay(mut db, h, 0)) != encoded(expected_a)
+            || encoded(replay(mut db, h, 1)) != encoded(expected_b) {
             fail("recovered interleaving or sibling changed")
         }
         {

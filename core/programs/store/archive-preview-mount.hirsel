@@ -1,31 +1,65 @@
-fn read_preview_list(source: pager.PreviewRead, m: manifest.PageManifest, parent: types.StoreKey,
-    ptr: page_layout.PagePtr, kind: manifest.ListKind, mut lists: manifest.ListedPages) -> Result[
-    (), Error] waits {
+fn read_preview_list(
+    source: pager.PreviewRead,
+    m: manifest.PageManifest,
+    parent: types.StoreKey,
+    ptr: page_layout.PagePtr,
+    kind: manifest.ListKind,
+    mut lists: manifest.ListedPages,
+) -> Result[(), Error] waits {
     let mut previous: Option[u64] = None
     let mut unused = ()
-    failure_result_from_rep(manifest.read_page_list(mut unused, parent, m, ptr, None, kind,
-        mut previous, mut lists, scoped fn(mut _unit: (), id: types.StoreKey,
-        p: page_layout.PagePtr) -> Result[(String, page_layout.Image), types.Failure] waits {
-        let row = pager.preview_pack_ref(source, p.pack)?
-        let path = pager.preview_pack_key(source, p.pack, row)?
-        let width: u64 = int.widen(p.len)
-        if width > manifest.PAGE_LIMIT || p.offset > row.len || row.len - p.offset < 16 + width {
-            return Error(format.disk_fault(path, p.offset, Malformed))
-        }
-        let raw = pager.preview_pack_range(source, p.pack, row, p.offset, p.offset + 16 + width, 0)?
-        let image = manifest.decode_list_page(path, id, p, take raw)?
-        Ok((take path, take image))
-    }))
+    failure_result_from_rep(manifest.read_page_list(
+        mut unused,
+        parent,
+        m,
+        ptr,
+        None,
+        kind,
+        mut previous,
+        mut lists,
+        scoped fn(
+            mut _unit: (),
+            id: types.StoreKey,
+            p: page_layout.PagePtr,
+        ) -> Result[(String, page_layout.Image), types.Failure] waits {
+            let row = pager.preview_pack_ref(source, p.pack)?
+            let path = pager.preview_pack_key(source, p.pack, row)?
+            let width: u64 = int.widen(p.len)
+            if width > manifest.PAGE_LIMIT
+                || p.offset > row.len
+                || row.len - p.offset < 16 + width {
+                return Error(format.disk_fault(path, p.offset, Malformed))
+            }
+            let raw = pager.preview_pack_range(
+                source,
+                p.pack,
+                row,
+                p.offset,
+                p.offset + 16 + width,
+                0,
+            )?
+            let image = manifest.decode_list_page(path, id, p, take raw)?
+            Ok((take path, take image))
+        },
+    ))
 }
 
 fn preview_lists() -> manifest.ListedPages {
-    manifest.empty_listed_pages(true,
-        manifest.PageGraph(stamps: map.new(), frames: map.new(), postorder: list.new()))
+    manifest.empty_listed_pages(
+        true,
+        manifest.PageGraph(stamps: map.new(), frames: map.new(), postorder: list.new()),
+    )
 }
 
-fn preview_foundation_lists(source: pager.PreviewRead, foundation: Dir, scratch: Dir,
-    parent: types.StoreKey, child: types.StoreKey, mut m: manifest.PageManifest, pack_bytes: u64) ->
-    Result[(), Error] waits {
+fn preview_foundation_lists(
+    source: pager.PreviewRead,
+    foundation: Dir,
+    scratch: Dir,
+    parent: types.StoreKey,
+    child: types.StoreKey,
+    mut m: manifest.PageManifest,
+    pack_bytes: u64,
+) -> Result[(), Error] waits {
     let mut data = preview_lists()
     read_preview_list(source, m, parent, m.pack_root, PackList, mut data)?
     let mut metadata = preview_lists()
@@ -38,36 +72,69 @@ fn preview_foundation_lists(source: pager.PreviewRead, foundation: Dir, scratch:
         }
         let mut imported: pages.PagePack = clone(pack)
         imported.foreign = Some(failure_result_from_rep(pager.preview_pack_ref(source, seq))?)
-        failure_result_from_rep(types.capacity(
-            manifest.disk_index_put(mut locations.packs, seq, imported,
-            manifest.pack_edge_charge)))?
+        failure_result_from_rep(types
+            .capacity(manifest.disk_index_put(
+            mut locations.packs,
+            seq,
+            imported,
+            manifest.pack_edge_charge,
+        )))?
     }
     // The child keeps the actual queue keys and stamps. Rebind only the
     // class-2 packs reached by the queue and lineage to the child seal.
     for (seq, _) in metadata.class_two {
         let ref = failure_result_from_rep(pager.preview_pack_ref(source, seq))?
-        let mut raw = failure_result_from_rep(
-            pager.preview_pack_range(source, seq, ref, 0, ref.len, 0))?
-        let header = failure_result_from_rep(types.capacity(
-            format.disk_header_bytes(format.DiskContext(store: parent, role: 3, seq), 0, 0)))?
+        let mut raw = failure_result_from_rep(pager.preview_pack_range(
+            source,
+            seq,
+            ref,
+            0,
+            ref.len,
+            0,
+        ))?
+        let header = failure_result_from_rep(types
+            .capacity(format.disk_header_bytes(
+            format.DiskContext(store: parent, role: 3, seq),
+            0,
+            0,
+        )))?
         for i in 0u64 .. 72 {
             raw[i] = header[i]
         }
         let path = failure_result_from_rep(manifest.paged_pack_path(seq))?
         failure_result_from_rep(manifest.disk_write_synced(scratch, path, raw))?
-        failure_result_from_rep(
-            manifest.reseal_restore_pack(scratch, foundation, parent, child, seq))?
+        failure_result_from_rep(manifest.reseal_restore_pack(
+            scratch,
+            foundation,
+            parent,
+            child,
+            seq,
+        ))?
     }
     let (first_pack, first_stamp) = pager.preview_frontier(source)
     let issued = cell.new(first_stamp)
-    let lists = plan_paged_lists(mut locations, manifest.empty_paged_lists(),
-        manifest.no_cut_queue(), manifest.empty_lineage(), None, first_pack, pack_bytes, issued,
-        None, map.new())?
+    let lists = plan_paged_lists(
+        mut locations,
+        manifest.empty_paged_lists(),
+        manifest.no_cut_queue(),
+        manifest.empty_lineage(),
+        None,
+        first_pack,
+        pack_bytes,
+        issued,
+        None,
+        map.new(),
+    )?
     for plan in lists.run_packs.packs {
         let path = failure_result_from_rep(manifest.paged_pack_path(plan.seq))?
         let mut raw: Bytes = failure_result_from_rep(manifest.disk_read_buffer(plan.size))?
-        failure_result_from_rep(
-            manifest.encode_pack(child, lists.run_packs, plan, mut locations, mut raw))?
+        failure_result_from_rep(manifest.encode_pack(
+            child,
+            lists.run_packs,
+            plan,
+            mut locations,
+            mut raw,
+        ))?
         failure_result_from_rep(manifest.disk_write_synced(foundation, path, raw))?
     }
     m.pack_root = manifest.published_tree_pointer(locations, lists.roots.packs)
@@ -78,12 +145,21 @@ fn preview_foundation_lists(source: pager.PreviewRead, foundation: Dir, scratch:
 
 // The private child replays only frames through the named boundary. Both
 // the parent segment envelope and the new child envelope bind the offset.
-fn preview_journal(scratch: Dir, foundation: Dir, parent: types.StoreKey, child: types.StoreKey,
-    first: u64, terminal: u64, end: u64) -> Result[(), Error] waits {
+fn preview_journal(
+    scratch: Dir,
+    foundation: Dir,
+    parent: types.StoreKey,
+    child: types.StoreKey,
+    first: u64,
+    terminal: u64,
+    end: u64,
+) -> Result[(), Error] waits {
     let target = format.DiskContext(store: child, role: 2, seq: 1)
     let mut file = failure_result_from_rep(manifest.disk_io(host.open(foundation, "j-1", Write)))?
-    restore_output(mut file,
-        failure_result_from_rep(types.capacity(format.disk_header_bytes(target, 0, 0)))?)?
+    restore_output(
+        mut file,
+        failure_result_from_rep(types.capacity(format.disk_header_bytes(target, 0, 0)))?,
+    )?
     let mut offset = 72u64
     let mut previous = 0u64
     for seq in first ..= terminal {
@@ -93,9 +169,13 @@ fn preview_journal(scratch: Dir, foundation: Dir, parent: types.StoreKey, child:
         if seq == terminal && size != end {
             return Error(failure_from_rep(format.disk_fault(path, end, Truncated)))
         }
-        let header = failure_result_from_rep(manifest.disk_read_header(path,
-            failure_result_from_rep(manifest.read_disk_bytes(mut input, path, 0, 72))?, 2, Some(
-            seq), Some(parent)))?
+        let header = failure_result_from_rep(manifest.disk_read_header(
+            path,
+            failure_result_from_rep(manifest.read_disk_bytes(mut input, path, 0, 72))?,
+            2,
+            Some(seq),
+            Some(parent),
+        ))?
         if seq != first && header.prev_end != previous {
             return Error(failure_from_rep(format.disk_fault(path, 0, Order)))
         }
@@ -106,20 +186,29 @@ fn preview_journal(scratch: Dir, foundation: Dir, parent: types.StoreKey, child:
             }
             let raw = failure_result_from_rep(manifest.read_disk_bytes(mut input, path, pos, 16))?
             let frame = failure_result_from_rep(manifest.disk_read_frame_head(path, raw, pos))?
-            failure_result_from_rep(
-                manifest.disk_check_frame_kind(path, header.context, frame.kind, frame.flags, pos))?
+            failure_result_from_rep(manifest.disk_check_frame_kind(
+                path,
+                header.context,
+                frame.kind,
+                frame.flags,
+                pos,
+            ))?
             if frame.size > size - pos - 16 {
                 return Error(failure_from_rep(format.disk_fault(path, pos, Truncated)))
             }
-            let payload = failure_result_from_rep(manifest.read_disk_bytes(mut input, path, pos +
-                16, frame.size))?
-            if failure_result_from_rep(
-                types.capacity(format.disk_check(header.context, pos, raw, payload)))? !=
-                frame.checksum {
+            let payload = failure_result_from_rep(manifest.read_disk_bytes(
+                mut input,
+                path,
+                pos + 16,
+                frame.size,
+            ))?
+            if failure_result_from_rep(types
+                .capacity(format.disk_check(header.context, pos, raw, payload)))?
+                != frame.checksum {
                 return Error(failure_from_rep(format.disk_fault(path, pos, Checksum)))
             }
-            let bytes_out = failure_result_from_rep(
-                types.capacity(format.disk_seal(target, offset, frame.kind, frame.flags, payload)))?
+            let bytes_out = failure_result_from_rep(types
+                .capacity(format.disk_seal(target, offset, frame.kind, frame.flags, payload)))?
             restore_output(mut file, bytes_out)?
             offset += list.len(bytes_out)
             pos += list.len(bytes_out)
@@ -131,15 +220,43 @@ fn preview_journal(scratch: Dir, foundation: Dir, parent: types.StoreKey, child:
     failure_result_from_rep(manifest.disk_io(host.close(take file)))
 }
 
-fn preview_stage(tasks: Tasks, archive: s3.Opener, source: pager.PreviewRead, foundation: Dir,
-    scratch: Dir, hold: PreviewHold, point: RestorePoint, origin: manifest.RestoreOrigin, c: Clock,
-    r: Random, options: RestoreFunding, op_ms: u64) -> Result[(), Error] waits {
-    let plan = preview_stage_files(archive, source, foundation, scratch, hold.parent,
-        hold.incarnation, hold.record.child, point, origin, options, op_ms)?
+fn preview_stage(
+    tasks: Tasks,
+    archive: s3.Opener,
+    source: pager.PreviewRead,
+    foundation: Dir,
+    scratch: Dir,
+    hold: PreviewHold,
+    point: RestorePoint,
+    origin: manifest.RestoreOrigin,
+    c: Clock,
+    r: Random,
+    options: RestoreFunding,
+    op_ms: u64,
+) -> Result[(), Error] waits {
+    let plan = preview_stage_files(
+        archive,
+        source,
+        foundation,
+        scratch,
+        hold.parent,
+        hold.incarnation,
+        hold.record.child,
+        point,
+        origin,
+        options,
+        op_ms,
+    )?
     let b = hold.record.boundary
-    let mut db = open_directory_with_mode(tasks, foundation, c, r, plan,
+    let mut db = open_directory_with_mode(
+        tasks,
+        foundation,
+        c,
+        r,
+        plan,
         journal.directory_cadence(plan.bulk_bytes, plan.small_groups, plan.group_commits),
-        ServingPreview(pager.share_preview(source)))?
+        ServingPreview(pager.share_preview(source)),
+    )?
     {
         // A branch id is an identity: dropped heads compact the list.
         let Ok(slot) = branch_slot(db, point.branch) else {
@@ -147,8 +264,10 @@ fn preview_stage(tasks: Tasks, archive: s3.Opener, source: pager.PreviewRead, fo
         }
         let heads = pages.holder_heads(db.holders)
         let main = heads[0u64]
-        if main.head != point.main_version || main.at != point.main_at || heads[slot].head !=
-            point.version || heads[slot].at != point.at {
+        if main.head != point.main_version
+            || main.at != point.main_at
+            || heads[slot].head != point.version
+            || heads[slot].at != point.at {
             return Error(Lost)
         }
     }
@@ -162,21 +281,39 @@ fn preview_stage(tasks: Tasks, archive: s3.Opener, source: pager.PreviewRead, fo
 // The files a Preview or Timeline child opens on: the parent's base lists
 // rebound to the child, its journal through the boundary as `j-1`, and the
 // child MANIFEST. Every archive read is a GET.
-fn preview_stage_files(archive: s3.Opener, source: pager.PreviewRead, foundation: Dir, scratch: Dir,
-    parent: StoreId, inc: Inline[u8, 16], child: types.StoreKey, point: RestorePoint,
-    origin: manifest.RestoreOrigin, options: RestoreFunding, op_ms: u64) -> Result[OpenPlan,
-    Error] waits {
+fn preview_stage_files(
+    archive: s3.Opener,
+    source: pager.PreviewRead,
+    foundation: Dir,
+    scratch: Dir,
+    parent: StoreId,
+    inc: Inline[u8, 16],
+    child: types.StoreKey,
+    point: RestorePoint,
+    origin: manifest.RestoreOrigin,
+    options: RestoreFunding,
+    op_ms: u64,
+) -> Result[OpenPlan, Error] waits {
     let b = origin.boundary
     let base = pager.preview_base(source)
-    let (take initial, release) = restore_archive_manifest_read(archive, parent, inc, b.source_kind,
-        base, op_ms)?
+    let (
+        take initial,
+        release,
+    ) = restore_archive_manifest_read(archive, parent, inc, b.source_kind, base, op_ms)?
     if release.number != point.activation || release.binding != point.binding {
         return Error(Foreign)
     }
     let plan = restore_plan(options, parent, initial)?
     let mut m = take initial
-    preview_foundation_lists(source, foundation, scratch, store_key_to_rep(parent), child, mut m,
-        plan.pack_bytes)?
+    preview_foundation_lists(
+        source,
+        foundation,
+        scratch,
+        store_key_to_rep(parent),
+        child,
+        mut m,
+        plan.pack_bytes,
+    )?
     m.generation = 1
     m.first_live = 1
     m.prev_first = 1
@@ -189,8 +326,15 @@ fn preview_stage_files(archive: s3.Opener, source: pager.PreviewRead, foundation
     } else {
         restore_copy_entries_read(archive, scratch, parent, inc, base, b, op_ms)?
     }
-    preview_journal(scratch, foundation, store_key_to_rep(parent), child, base.first_unit, terminal,
-        end)?
+    preview_journal(
+        scratch,
+        foundation,
+        store_key_to_rep(parent),
+        child,
+        base.first_unit,
+        terminal,
+        end,
+    )?
     failure_result_from_rep(manifest.disk_publish_manifest(foundation, child, m))?
     Ok(take plan)
 }
@@ -199,15 +343,26 @@ fn preview_stage_files(archive: s3.Opener, source: pager.PreviewRead, foundation
 /// no hold (§15.7 "Timeline reads"): the staged child is opened only by
 /// `open_read_only_timeline`. Every archive request is a GET. A floor past
 /// the boundary's base is `BelowFloor`; any other missing object is `Lost`.
-pub fn mount_timeline_directory(archive: s3.Opener, point: RestorePoint, to: Dir, r: Random,
-    input: Opening, op_ms: u64) -> Result[(), Error] waits {
+pub fn mount_timeline_directory(
+    archive: s3.Opener,
+    point: RestorePoint,
+    to: Dir,
+    r: Random,
+    input: Opening,
+    op_ms: u64,
+) -> Result[(), Error] waits {
     require_writable_directory(to, "Store timeline scratch")?
     if point.token.capture_attempt != [0u8; 16] {
         return Error(Foreign)
     }
     let parent = store_key_to_rep(point.token.parent)
-    let inc = failure_result_from_rep(pager.timeline_incarnation(archive, parent,
-        point.token.binding_id, point.token.boundary, op_ms))?
+    let inc = failure_result_from_rep(pager.timeline_incarnation(
+        archive,
+        parent,
+        point.token.binding_id,
+        point.token.boundary,
+        op_ms,
+    ))?
     let mut drawn: Bytes = list.with_capacity(16)
     host.random(r, mut drawn)
     let mut attempt: Inline[u8, 16] = [0; 16]
@@ -222,8 +377,19 @@ pub fn mount_timeline_directory(archive: s3.Opener, point: RestorePoint, to: Dir
     let scratch = failure_result_from_rep(manifest.disk_io(host.open_dir(to, "w")))?
     failure_result_from_rep(manifest.disk_io(host.mkdir(scratch, "child")))?
     let foundation = failure_result_from_rep(manifest.disk_io(host.open_dir(scratch, "child")))?
-    match preview_stage_files(archive, source, foundation, scratch, point.token.parent, inc, child,
-        point, origin, SelectedOpening(clone(input)), op_ms) {
+    match preview_stage_files(
+        archive,
+        source,
+        foundation,
+        scratch,
+        point.token.parent,
+        inc,
+        child,
+        point,
+        origin,
+        SelectedOpening(clone(input)),
+        op_ms,
+    ) {
         Ok(_) => (),
         Error(Remote(NotFound)) => {
             failure_result_from_rep(pager.preview_recheck(source))?
@@ -237,11 +403,15 @@ pub fn mount_timeline_directory(archive: s3.Opener, point: RestorePoint, to: Dir
     failure_result_from_rep(manifest.disk_io(host.sync_dir(to)))
 }
 
-fn preview_origin(hold: PreviewHold, point: RestorePoint, attempt: Inline[u8, 16]) -> Result[
-    manifest.RestoreOrigin, Error] {
-    if point.token.parent != hold.parent || point.token.boundary != hold.record.boundary ||
-        point.token.binding_id != hold.record.binding_id || point.token.capture_attempt !=
-        [0u8; 16] {
+fn preview_origin(
+    hold: PreviewHold,
+    point: RestorePoint,
+    attempt: Inline[u8, 16],
+) -> Result[manifest.RestoreOrigin, Error] {
+    if point.token.parent != hold.parent
+        || point.token.boundary != hold.record.boundary
+        || point.token.binding_id != hold.record.binding_id
+        || point.token.capture_attempt != [0u8; 16] {
         return Error(Foreign)
     }
     let mut origin = restore_origin_for(point, attempt)
@@ -251,13 +421,15 @@ fn preview_origin(hold: PreviewHold, point: RestorePoint, attempt: Inline[u8, 16
 
 fn preview_publish_files(to: Dir, work: String, foundation: Dir) -> Result[(), Error] waits {
     let mut names: List[std.dir.Entry] = list.new()
-    std.dir.list(foundation, mut names, None) ?=> |problem| match problem {
-        Io(e) => Io(e),
-        NotUtf8 => Lost,
-    }
+    std.dir.list(foundation, mut names, None)
+        ?=> |problem| match problem {
+            Io(e) => Io(e),
+            NotUtf8 => Lost,
+        }
     for entry in names {
-        if entry.name == "LOCK" || entry.name == manifest.MANIFEST_A || entry.name ==
-            manifest.MANIFEST_B {
+        if entry.name == "LOCK"
+            || entry.name == manifest.MANIFEST_A
+            || entry.name == manifest.MANIFEST_B {
             continue
         }
         let mut path = string.from(work)
@@ -278,23 +450,70 @@ fn preview_publish_files(to: Dir, work: String, foundation: Dir) -> Result[(), E
     failure_result_from_rep(manifest.disk_io(host.sync_dir(to)))
 }
 
-pub fn mount_preview_directory(tasks: Tasks, archive: s3.Opener, hold: PreviewHold,
-    point: RestorePoint, to: Dir, attempt: Inline[u8, 16], c: Clock, r: Random, input: Opening,
-    op_ms: u64) -> Result[Restored, DeployError] waits {
-    mount_preview_directory_selected(tasks, archive, hold, point, to, attempt, c, r,
-        SelectedOpening(clone(input)), op_ms)
+pub fn mount_preview_directory(
+    tasks: Tasks,
+    archive: s3.Opener,
+    hold: PreviewHold,
+    point: RestorePoint,
+    to: Dir,
+    attempt: Inline[u8, 16],
+    c: Clock,
+    r: Random,
+    input: Opening,
+    op_ms: u64,
+) -> Result[Restored, DeployError] waits {
+    mount_preview_directory_selected(
+        tasks,
+        archive,
+        hold,
+        point,
+        to,
+        attempt,
+        c,
+        r,
+        SelectedOpening(clone(input)),
+        op_ms,
+    )
 }
 
-fn mount_preview_directory_funded(tasks: Tasks, archive: s3.Opener, hold: PreviewHold,
-    point: RestorePoint, to: Dir, attempt: Inline[u8, 16], c: Clock, r: Random, options: OpenPlan,
-    op_ms: u64) -> Result[Restored, DeployError] waits {
-    mount_preview_directory_selected(tasks, archive, hold, point, to, attempt, c, r,
-        FundedRestore(clone(options)), op_ms)
+fn mount_preview_directory_funded(
+    tasks: Tasks,
+    archive: s3.Opener,
+    hold: PreviewHold,
+    point: RestorePoint,
+    to: Dir,
+    attempt: Inline[u8, 16],
+    c: Clock,
+    r: Random,
+    options: OpenPlan,
+    op_ms: u64,
+) -> Result[Restored, DeployError] waits {
+    mount_preview_directory_selected(
+        tasks,
+        archive,
+        hold,
+        point,
+        to,
+        attempt,
+        c,
+        r,
+        FundedRestore(clone(options)),
+        op_ms,
+    )
 }
 
-fn mount_preview_directory_selected(tasks: Tasks, archive: s3.Opener, hold: PreviewHold,
-    point: RestorePoint, to: Dir, attempt: Inline[u8, 16], c: Clock, r: Random,
-    options: RestoreFunding, op_ms: u64) -> Result[Restored, DeployError] waits {
+fn mount_preview_directory_selected(
+    tasks: Tasks,
+    archive: s3.Opener,
+    hold: PreviewHold,
+    point: RestorePoint,
+    to: Dir,
+    attempt: Inline[u8, 16],
+    c: Clock,
+    r: Random,
+    options: RestoreFunding,
+    op_ms: u64,
+) -> Result[Restored, DeployError] waits {
     scratch_result(require_writable_directory(to, "Store preview target"))?
     let origin = deploy_result(preview_origin(hold, point, attempt))?
     let source = deploy_result(preview_source(archive, hold.record.child, origin, op_ms))?
@@ -314,8 +533,10 @@ fn mount_preview_directory_selected(tasks: Tasks, archive: s3.Opener, hold: Prev
             Error(e) => return Error(Scratch(Io(e))),
         }
     }
-    let (child, published) = reserve_restore_child(to, work, point, origin, r,
-        Some(hold.record.child))?
+    let (
+        child,
+        published,
+    ) = reserve_restore_child(to, work, point, origin, r, Some(hold.record.child))?
     if !published {
         match host.remove_tree(to, work) {
             Ok(_) => (),
@@ -323,13 +544,25 @@ fn mount_preview_directory_selected(tasks: Tasks, archive: s3.Opener, hold: Prev
             Error(e) => return Error(Scratch(Io(e))),
         }
         scratch_result(failure_result_from_rep(manifest.disk_io(host.mkdir(to, work))))?
-        let scratch = scratch_result(
-            failure_result_from_rep(manifest.disk_io(host.open_dir(to, work))))?
+        let scratch = scratch_result(failure_result_from_rep(manifest
+            .disk_io(host.open_dir(to, work))))?
         scratch_result(failure_result_from_rep(manifest.disk_io(host.mkdir(scratch, "child"))))?
-        let foundation = scratch_result(
-            failure_result_from_rep(manifest.disk_io(host.open_dir(scratch, "child"))))?
-        match preview_stage(tasks, archive, source, foundation, scratch, hold, point, origin, c, r,
-            options, op_ms) {
+        let foundation = scratch_result(failure_result_from_rep(manifest
+            .disk_io(host.open_dir(scratch, "child"))))?
+        match preview_stage(
+            tasks,
+            archive,
+            source,
+            foundation,
+            scratch,
+            hold,
+            point,
+            origin,
+            c,
+            r,
+            options,
+            op_ms,
+        ) {
             Ok(()) => (),
             Error(Remote(NotFound)) => {
                 deploy_result(failure_result_from_rep(pager.preview_recheck(source)))?
@@ -347,14 +580,24 @@ fn mount_preview_directory_selected(tasks: Tasks, archive: s3.Opener, hold: Prev
     Ok(Restored(child, point, attempt))
 }
 
-fn preview_source(archive: s3.Opener, child: types.StoreKey, origin: manifest.RestoreOrigin,
-    op_ms: u64) -> Result[pager.PreviewRead, Error] waits {
+fn preview_source(
+    archive: s3.Opener,
+    child: types.StoreKey,
+    origin: manifest.RestoreOrigin,
+    op_ms: u64,
+) -> Result[pager.PreviewRead, Error] waits {
     let mut source = failure_result_from_rep(pager.preview_open(archive, child, origin, op_ms))?
     let Some((inc, _)) = manifest.origin_archive(origin) else {
         return Error(Foreign)
     }
-    let parsed = restore_archive_manifest_read(archive, store_key_from_rep(origin.parent), inc,
-        origin.boundary.source_kind, pager.preview_base(source), op_ms)
+    let parsed = restore_archive_manifest_read(
+        archive,
+        store_key_from_rep(origin.parent),
+        inc,
+        origin.boundary.source_kind,
+        pager.preview_base(source),
+        op_ms,
+    )
     let (take m, _) = match take parsed {
         Ok(take found) => take found,
         Error(Remote(NotFound)) => {
@@ -366,9 +609,20 @@ fn preview_source(archive: s3.Opener, child: types.StoreKey, origin: manifest.Re
     let mut lists = preview_lists()
     read_preview_list(source, m, origin.parent, m.pack_root, PackList, mut lists)?
     let manifest.ListedPages(packs: take data, ..) = take lists
-    let refs = preview_prefix(archive, store_key_from_rep(origin.parent), inc,
-        pager.preview_base(source), origin.boundary, op_ms)?
-    failure_result_from_rep(
-        pager.preview_data_inventory(mut source, take data, refs, m.next_pack, m.next_stamp))?
+    let refs = preview_prefix(
+        archive,
+        store_key_from_rep(origin.parent),
+        inc,
+        pager.preview_base(source),
+        origin.boundary,
+        op_ms,
+    )?
+    failure_result_from_rep(pager.preview_data_inventory(
+        mut source,
+        take data,
+        refs,
+        m.next_pack,
+        m.next_stamp,
+    ))?
     Ok(take source)
 }

@@ -64,14 +64,16 @@ fn prepared_schema_valid(key: Bytes, c: indexes.Catalog) -> bool {
     }
     if !is_index {
         let total_count = list.len(c.schemas)
-        if c.owner != 0 || c.next == 0 || total_count == 0 || c.schemas[total_count -
-            1u64].number != c.next - 1u16 {
+        if c.owner != 0
+            || c.next == 0
+            || total_count == 0
+            || c.schemas[total_count - 1u64].number != c.next - 1u16 {
             return false
         }
         for i in 0u64 .. total_count {
             let schema = c.schemas[i]
-            if (i > 0 && schema.number <= c.schemas[i - 1u64].number) || std.codec.fingerprint_of(
-                schema.schema) != schema.fingerprint {
+            if (i > 0 && schema.number <= c.schemas[i - 1u64].number)
+                || std.codec.fingerprint_of(schema.schema) != schema.fingerprint {
                 return false
             }
         }
@@ -92,19 +94,29 @@ fn catalog_bytes_equal(a: Bytes, b: Bytes) -> bool {
     a == b
 }
 
-pub fn catalog_changes(base: pages.Roots, target: pages.Roots) -> Result[List[CatalogChange],
-    types.Failure] {
+pub fn catalog_changes(
+    base: pages.Roots,
+    target: pages.Roots,
+) -> Result[List[CatalogChange], types.Failure] {
     let mut edits: List[CatalogChange] = list.new()
     let mut before = pages.open_page_range(base.catalog, None, true, false, None)?
     // Unbounded: walks a cursor until its rows run out.
     while let Some((take key, old_arc)) = catalog.next_page_range(mut before)? forever {
         match pages.get_page_row(target.catalog, key) {
             Some(new) => if list.compare_bytes(new, old_arc) != Equal {
-                list.push(mut edits, CatalogChange(key: take key,
-                    before: Some(types.copied(old_arc)?), after: Some(types.copied(new)?)))
+                list.push(
+                    mut edits,
+                    CatalogChange(
+                        key: take key,
+                        before: Some(types.copied(old_arc)?),
+                        after: Some(types.copied(new)?),
+                    ),
+                )
             },
-            None => list.push(mut edits,
-                CatalogChange(key: take key, before: Some(types.copied(old_arc)?), after: None)),
+            None => list.push(
+                mut edits,
+                CatalogChange(key: take key, before: Some(types.copied(old_arc)?), after: None),
+            ),
         }
     }
     let mut after = pages.open_page_range(target.catalog, None, true, false, None)?
@@ -115,19 +127,26 @@ pub fn catalog_changes(base: pages.Roots, target: pages.Roots) -> Result[List[Ca
             None => false
         }
         if !exists {
-            list.push(mut edits,
-                CatalogChange(key: take key, before: None, after: Some(types.copied(new)?)))
+            list.push(
+                mut edits,
+                CatalogChange(key: take key, before: None, after: Some(types.copied(new)?)),
+            )
         }
     }
-    list.sort(mut edits, fn(a: CatalogChange, b: CatalogChange) -> Order {
-        std.order.compare(a.key, b.key)
-    })
+    list.sort(
+        mut edits,
+        fn(a: CatalogChange, b: CatalogChange) -> Order {
+            std.order.compare(a.key, b.key)
+        },
+    )
     Ok(take edits)
 }
 
 // A rename moves the catalog record while the row range stays in OLD.
-fn sequence_renames(edits: List[CatalogChange], initial: u32) -> Result[Map[u32, ()],
-    types.Failure] {
+fn sequence_renames(
+    edits: List[CatalogChange],
+    initial: u32,
+) -> Result[Map[u32, ()], types.Failure] {
     let mut removed: Map[u32, Bytes] = map.new()
     let mut retained: Map[u32, ()] = map.new()
     for edit in edits {
@@ -167,8 +186,11 @@ fn sequence_renames(edits: List[CatalogChange], initial: u32) -> Result[Map[u32,
         if catalog.catalog_prefix(edit.key)? != SequencePrefix || map.contains(retained, id) {
             return Error(pages.malformed(0))
         }
-        let moved = CatalogChange(key: types.copied(edit.key)?, before: Some(types.copied(prior)?),
-            after: Some(types.copied(after)?))
+        let moved = CatalogChange(
+            key: types.copied(edit.key)?,
+            before: Some(types.copied(prior)?),
+            after: Some(types.copied(after)?),
+        )
         validate_delta(moved, initial) ?=> |_| pages.malformed(0)
         map.insert(mut retained, id, ())
     }
@@ -222,8 +244,11 @@ pub fn validate_table_lines(edits: List[CatalogChange], initial: u32) -> Result[
     Ok(())
 }
 
-pub fn changed_ranges(edits: List[CatalogChange], initial: u32, advanced: u32) -> Result[List[
-    RangeChange], types.Failure] {
+pub fn changed_ranges(
+    edits: List[CatalogChange],
+    initial: u32,
+    advanced: u32,
+) -> Result[List[RangeChange], types.Failure] {
     validate_table_lines(edits, initial)?
     let renamed = sequence_renames(edits, initial)?
     let mut changes_by_id: List[RangeChange] = list.new()
@@ -240,10 +265,12 @@ pub fn changed_ranges(edits: List[CatalogChange], initial: u32, advanced: u32) -
             // An index OLD left Backfilling or Failed that the preparation
             // finished under the same id: its entries ship as a replaced range.
             if let (Some(before), Some(after)) = (change.before, change.after) {
-                if indexes.catalog_kind(indexes.decode_catalog(after)?.record) == IndexCollection &&
-                    !catalog.record_public(before) {
-                    list.push(mut changes_by_id,
-                        RangeChange(id: new, catalog: Some(types.copied(after)?)))
+                if indexes.catalog_kind(indexes.decode_catalog(after)?.record) == IndexCollection
+                    && !catalog.record_public(before) {
+                    list.push(
+                        mut changes_by_id,
+                        RangeChange(id: new, catalog: Some(types.copied(after)?)),
+                    )
                 }
             }
             continue
@@ -265,15 +292,20 @@ pub fn changed_ranges(edits: List[CatalogChange], initial: u32, advanced: u32) -
                 if counter < initial {
                     return Error(pages.malformed(0))
                 }
-                list.push(mut changes_by_id,
-                    RangeChange(id: counter, catalog: Some(types.copied(raw)?)))
+                list.push(
+                    mut changes_by_id,
+                    RangeChange(id: counter, catalog: Some(types.copied(raw)?)),
+                )
             }
             list.push(mut changes_by_id, RangeChange(id: new, catalog: Some(types.copied(raw)?)))
         }
     }
-    list.sort(mut changes_by_id, fn(a: RangeChange, b: RangeChange) -> Order {
-        std.order.compare(a.id, b.id)
-    })
+    list.sort(
+        mut changes_by_id,
+        fn(a: RangeChange, b: RangeChange) -> Order {
+            std.order.compare(a.id, b.id)
+        },
+    )
     let mut previous = 0u32
     let mut expected = initial
     for change in changes_by_id {
@@ -301,8 +333,11 @@ pub fn entries_of(data: pages.PageTree, id: u32) -> Result[pages.PageRange, type
     read.byte_cursor(data, Included(catalog.prefix(id)?), catalog.prefix(id + 1u32)?)
 }
 
-pub fn checksum_row(mut checksum: std.check.Xxh3, key: Bytes, encoded: Bytes) -> Result[(),
-    types.Failure] {
+pub fn checksum_row(
+    mut checksum: std.check.Xxh3,
+    key: Bytes,
+    encoded: Bytes,
+) -> Result[(), types.Failure] {
     let mut lengths: Bytes = list.with_capacity(8u64)
     types.capacity(format.le(mut lengths, list.len(key), 4u64))?
     types.capacity(format.le(mut lengths, list.len(encoded), 4u64))?
@@ -312,8 +347,10 @@ pub fn checksum_row(mut checksum: std.check.Xxh3, key: Bytes, encoded: Bytes) ->
     Ok(())
 }
 
-fn range_inventory(data: pages.PageTree, ranges: List[RangeChange]) -> Result[List[Inventory],
-    types.Failure] {
+fn range_inventory(
+    data: pages.PageTree,
+    ranges: List[RangeChange],
+) -> Result[List[Inventory], types.Failure] {
     let mut inventory: List[Inventory] = list.with_capacity(list.len(ranges))
     for desc in ranges {
         let mut cursor = entries_of(data, desc.id)?
@@ -324,8 +361,10 @@ fn range_inventory(data: pages.PageTree, ranges: List[RangeChange]) -> Result[Li
             checksum_row(mut checksum, key, value)?
             row_total += 1
         }
-        list.push(mut inventory,
-            Inventory(id: desc.id, count: row_total, digest: std.check.finish(checksum)))
+        list.push(
+            mut inventory,
+            Inventory(id: desc.id, count: row_total, digest: std.check.finish(checksum)),
+        )
     }
     Ok(take inventory)
 }
@@ -356,17 +395,22 @@ pub fn validate_delta(change: CatalogChange, initial: u32) -> Result[(), DeployF
                         return Error(ImportMalformed)
                     }
                 }
-                if indexes.catalog_kind(c.record) != indexes.catalog_kind(before.record) ||
-                    c.owner != before.owner || c.epoch < before.epoch || c.key != before.key ||
-                    c.next < before.next || c.by != before.by || c.revision != before.revision ||
-                    list.len(c.schemas) < list.len(before.schemas) {
+                if indexes.catalog_kind(c.record) != indexes.catalog_kind(before.record)
+                    || c.owner != before.owner
+                    || c.epoch < before.epoch
+                    || c.key != before.key
+                    || c.next < before.next
+                    || c.by != before.by
+                    || c.revision != before.revision
+                    || list.len(c.schemas) < list.len(before.schemas) {
                     return Error(ImportMalformed)
                 }
                 for i in 0u64 .. list.len(before.schemas) {
                     let left = before.schemas[i]
                     let right = c.schemas[i]
-                    if left.number != right.number || left.fingerprint != right.fingerprint ||
-                        left.schema != right.schema {
+                    if left.number != right.number
+                        || left.fingerprint != right.fingerprint
+                        || left.schema != right.schema {
                         return Error(ImportMalformed)
                     }
                 }
@@ -391,9 +435,15 @@ fn range_kind(id: u32, record: indexes.Catalog) -> page_descriptor.CollectionKin
     indexes.catalog_kind(record.record)
 }
 
-pub fn read_valid_range(mut input: PreparedInput, expected: RangeChange, desc: Inventory,
-    residency: page_descriptor.Residency, inline_threshold: u64, codec: std.codec.Codec[
-    PreparedRow], mut charge: u64) -> Result[ValidatedRange, DeployFailure] waits {
+pub fn read_valid_range(
+    mut input: PreparedInput,
+    expected: RangeChange,
+    desc: Inventory,
+    residency: page_descriptor.Residency,
+    inline_threshold: u64,
+    codec: std.codec.Codec[PreparedRow],
+    mut charge: u64,
+) -> Result[ValidatedRange, DeployFailure] waits {
     if desc.id != expected.id {
         return Error(ImportMalformed)
     }
@@ -428,8 +478,10 @@ pub fn read_valid_range(mut input: PreparedInput, expected: RangeChange, desc: I
     let mut range_row_bytes = 0u64
     let mut over_inline = 0u64
     for i in 0u64 .. desc.count {
-        let PreparedRow(key: take key, value: take encoded) = prepared_frame(mut input, 0x0084,
-            codec)?
+        let PreparedRow(
+            key: take key,
+            value: take encoded,
+        ) = prepared_frame(mut input, 0x0084, codec)?
         if list.len(key) < 4 || list.len(key) > 4096 || list.len(encoded) > types.VALUE_LIMIT {
             return Error(ImportMalformed)
         }
@@ -447,8 +499,8 @@ pub fn read_valid_range(mut input: PreparedInput, expected: RangeChange, desc: I
             return Error(ImportMalformed)
         }
         if kind == 1 {
-            if list.len(encoded) < 2 || format.read_le(encoded, 0, 2) + 1 != int.widen(
-                schema_number) {
+            if list.len(encoded) < 2
+                || format.read_le(encoded, 0, 2) + 1 != int.widen(schema_number) {
                 return Error(ImportMalformed)
             }
         } else if kind == 2 {
@@ -471,8 +523,14 @@ pub fn read_valid_range(mut input: PreparedInput, expected: RangeChange, desc: I
         }
         if keep_rows {
             charge = int.saturating_add(charge, row_charge)
-            list.push(mut rows, page_layout.Row(key: deploy_result(types.copied(suffix))?,
-                value: take encoded, charge: row_charge))
+            list.push(
+                mut rows,
+                page_layout.Row(
+                    key: deploy_result(types.copied(suffix))?,
+                    value: take encoded,
+                    charge: row_charge,
+                ),
+            )
         } else {
             prev_suffix = Some(deploy_result(types.copied(suffix))?)
         }
@@ -483,9 +541,16 @@ pub fn read_valid_range(mut input: PreparedInput, expected: RangeChange, desc: I
     if kind != 0 {
         charge = int.saturating_add(charge, 126)
     }
-    Ok(ValidatedRange(id: desc.id, kind: kind, rows: take rows, count: desc.count,
-        digest: desc.digest, row_bytes: range_row_bytes, over_inline: over_inline,
-        residency: residency))
+    Ok(ValidatedRange(
+        id: desc.id,
+        kind: kind,
+        rows: take rows,
+        count: desc.count,
+        digest: desc.digest,
+        row_bytes: range_row_bytes,
+        over_inline: over_inline,
+        residency: residency,
+    ))
 }
 
 pub type PreparedMeta: codec + send {
@@ -509,8 +574,10 @@ pub type PreparedTargetRep: codec + send {
     limits: Option[types.LimitsRep]
 }
 
-pub fn planned_catalog(mut plan: catalog.SchemaPlan, delta: List[CatalogChange]) -> Result[(),
-    DeployFailure] {
+pub fn planned_catalog(
+    mut plan: catalog.SchemaPlan,
+    delta: List[CatalogChange],
+) -> Result[(), DeployFailure] {
     for changed in delta {
         let agrees = {
             let current = pages.get_page_row(plan.roots.catalog, changed.key)
@@ -529,19 +596,28 @@ pub fn planned_catalog(mut plan: catalog.SchemaPlan, delta: List[CatalogChange])
             return Error(ImportMalformed)
         }
         if let Some(raw) = changed.after {
-            let roots = deploy_result(
-                catalog.catalog_insert(mut plan.next_node, plan.roots, changed.key, raw))?
+            let roots = deploy_result(catalog.catalog_insert(
+                mut plan.next_node,
+                plan.roots,
+                changed.key,
+                raw,
+            ))?
             plan.roots = take roots
         } else {
-            deploy_result(
-                catalog.remove_store_row(mut plan.roots.catalog, changed.key, mut plan.next_node))?
+            deploy_result(catalog.remove_store_row(
+                mut plan.roots.catalog,
+                changed.key,
+                mut plan.next_node,
+            ))?
         }
     }
     Ok(())
 }
 
-pub fn planned_ranges(mut plan: catalog.SchemaPlan, imported: List[ImportedRange]) -> Result[(),
-    DeployFailure] {
+pub fn planned_ranges(
+    mut plan: catalog.SchemaPlan,
+    imported: List[ImportedRange],
+) -> Result[(), DeployFailure] {
     let private_from = deploy_result(catalog.stamp_after(plan.next_node))?
     let mut next_stamp = private_from
     for replaced in imported {
@@ -552,8 +628,12 @@ pub fn planned_ranges(mut plan: catalog.SchemaPlan, imported: List[ImportedRange
             list.push(mut plan.superseded, replaced.id)
         }
         if replaced.kind == 0 {
-            let _ = deploy_result(catalog.drop_collection(mut plan.roots.collections, replaced.id,
-                private_from, mut next_stamp))?
+            let _ = deploy_result(catalog.drop_collection(
+                mut plan.roots.collections,
+                replaced.id,
+                private_from,
+                mut next_stamp,
+            ))?
         } else {
             let key = deploy_result(catalog.prefix(replaced.id))?
             let slot: Option[page_layout.Slot] = if replaced.residency == ResidentMemory {
@@ -564,9 +644,17 @@ pub fn planned_ranges(mut plan: catalog.SchemaPlan, imported: List[ImportedRange
             } else {
                 clone(replaced.slot)
             }
-            deploy_result(put_collection_with_residency(mut plan.roots.collections, key, take slot,
-                replaced.rows, replaced.charge, replaced.kind, replaced.residency, private_from,
-                mut next_stamp))?
+            deploy_result(put_collection_with_residency(
+                mut plan.roots.collections,
+                key,
+                take slot,
+                replaced.rows,
+                replaced.charge,
+                replaced.kind,
+                replaced.residency,
+                private_from,
+                mut next_stamp,
+            ))?
         }
     }
     deploy_result(pages.canonical_tree(mut plan.roots.collections))?

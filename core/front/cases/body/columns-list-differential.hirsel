@@ -236,8 +236,14 @@ type Tagged[P] {
     p: P
 }
 
-fn tagged_step[P](mut ys: List[Tagged[P]], mut xs: Columns[Tagged[P]], op: u64, v: u64, take a: P,
-    take b: P) -> (u64, u64) {
+fn tagged_step[P](
+    mut ys: List[Tagged[P]],
+    mut xs: Columns[Tagged[P]],
+    op: u64,
+    v: u64,
+    take a: P,
+    take b: P,
+) -> (u64, u64) {
     let len = list.len(ys)
     if op < 4u64 {
         list.push(mut ys, Tagged(k: v, p: a))

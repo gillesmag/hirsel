@@ -7,13 +7,17 @@ fn fork_history(mut db: Db) -> Result[Branch, Error] waits {
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let mut value: Bytes = list.with_capacity(994)
     list.fill(mut value, 994, 0u8)
-    let first = run(mut db, None, (copy_env(rows), copy_env(value)), fn(mut tx, call_env) -> Result[
-        (), Error] {
-        for slot_order in 0u64 .. 6 {
-            put(mut tx, call_env.0, 6 - slot_order, call_env.1)?
-        }
-        Ok(())
-    })?
+    let first = run(
+        mut db,
+        None,
+        (copy_env(rows), copy_env(value)),
+        fn(mut tx, call_env) -> Result[(), Error] {
+            for slot_order in 0u64 .. 6 {
+                put(mut tx, call_env.0, 6 - slot_order, call_env.1)?
+            }
+            Ok(())
+        },
+    )?
     let Committed(_) = first else {
         return Error(Foreign)
     }
@@ -26,10 +30,15 @@ fn fork_history(mut db: Db) -> Result[Branch, Error] waits {
         return Error(Foreign)
     }
     let _ = list.set(mut value, 0, 1u8)
-    let updated = run_on(mut db, beta, None, (copy_env(rows), copy_env(value)), fn(mut tx,
-        call_env) -> Result[(), Error] {
-        put(mut tx, call_env.0, 6, call_env.1)
-    })?
+    let updated = run_on(
+        mut db,
+        beta,
+        None,
+        (copy_env(rows), copy_env(value)),
+        fn(mut tx, call_env) -> Result[(), Error] {
+            put(mut tx, call_env.0, 6, call_env.1)
+        },
+    )?
     let Committed(done) = updated else {
         return Error(Foreign)
     }
@@ -41,8 +50,12 @@ fn fork_history(mut db: Db) -> Result[Branch, Error] waits {
 }
 
 @test
-fn journal_test_fork_history(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    DeployError] waits {
+fn journal_test_fork_history(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
     let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     options.pack_bytes = 1048576
     options.resident_limit = 7806
@@ -56,8 +69,12 @@ fn journal_test_fork_history(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     let beta = deploy_result(fork_history(mut db))?
     let mut attempt: Bytes = list.with_capacity(16)
     list.fill(mut attempt, 16, 17u8)
-    let captured = begin_export_copy(mut db, scratch, result.unwrap(failure_result_from_rep(
-        types.copied(attempt))), 0)?
+    let captured = begin_export_copy(
+        mut db,
+        scratch,
+        result.unwrap(failure_result_from_rep(types.copied(attempt))),
+        0,
+    )?
     let exported = export_copy(take captured)?
     let from_export = open_export_funded(exported.dir, c, attempt, options)?
     if accounts(from_export.db).logical != 7806 {
@@ -71,8 +88,9 @@ fn journal_test_fork_history(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     }
     let rows = deploy_result(table(mut again, "rows", std.codec.key_u64(), std.codec.of_bytes()))?
     let sibling = deploy_result(snapshot_of(again, beta))?
-    let Some(old) = deploy_result(get(result.unwrap(reader(again, 0u64)), snapshot(again), rows,
-        6))? else {
+    let Some(
+        old,
+    ) = deploy_result(get(result.unwrap(reader(again, 0u64)), snapshot(again), rows, 6))? else {
         return Error(ExportMismatch)
     }
     let Some(new) = deploy_result(get(result.unwrap(reader(again, 0u64)), sibling, rows, 6))? else {
@@ -89,15 +107,21 @@ fn journal_test_fork_history(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
 }
 
 @test
-fn stream_age_refusal_survives_longer_retention(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), u64] waits {
+fn stream_age_refusal_survives_longer_retention(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), u64] waits {
     let dir = disk_test_directory(d)
     let mut options = journal_crash_options()
     options.stream_retention_ms = 3600000u64
     let mut before = result.unwrap(open_funded(tasks, dir, c, r, options))
     let time = keyed_time(before)
-    let name = StreamKey(caller: Caller(issuer: 2u8, subject: clone(b"age")), id: StreamId(t: time,
-        n: 1u64))
+    let name = StreamKey(
+        caller: Caller(issuer: 2u8, subject: clone(b"age")),
+        id: StreamId(t: time, n: 1u64),
+    )
     let raw = result.unwrap(stream_key_bytes(name))
     let digest = digest_for("age")
     let Admitted(take complete) = result.unwrap(admit(mut before, name, 0u64, digest)) else {
@@ -106,11 +130,18 @@ fn stream_age_refusal_survives_longer_retention(d: Dir, c: Clock, r: Random, tas
     let saved = law_settle_reply(mut before, take complete, b"reply")
     result.unwrap(durable(mut before, saved))
     let no_reply: Option[fn(Error) -> bool] = None
-    let advanced = result.unwrap(store_body_at(mut before, 0u64, time + 3600000u64, None, no_reply,
+    let advanced = result
+        .unwrap(store_body_at(
+        mut before,
+        0u64,
+        time + 3600000u64,
+        None,
+        no_reply,
         fn(mut tx: Tx) -> Result[(), Error] {
-        let _ = info(mut tx)
-        Ok(())
-    }))
+            let _ = info(mut tx)
+            Ok(())
+        },
+    ))
     if let Committed(_) = advanced {} else {
         return Error(3u64)
     }
@@ -144,43 +175,64 @@ fn stream_age_refusal_survives_longer_retention(d: Dir, c: Clock, r: Random, tas
 // §1.8 "Sweep schedule". A clean cycle records the earliest deletable time; a row admitted
 // after it with an older stamp must lower it, or the sweep skips past the row's expiry.
 @test
-fn stream_sweep_due_lowered_by_older_admission(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
-    (), u64] waits {
+fn stream_sweep_due_lowered_by_older_admission(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), u64] waits {
     let dir = disk_test_directory(d)
     let mut options = journal_crash_options()
     options.stream_retention_ms = 3600000u64
     let mut db = result.unwrap(open_funded(tasks, dir, c, r, options))
     let time = keyed_time(db)
-    let late = StreamKey(caller: Caller(issuer: 2u8, subject: clone(b"late")), id: StreamId(t: time,
-        n: 1u64))
-    let early = StreamKey(caller: Caller(issuer: 2u8, subject: clone(b"early")), id: StreamId(
-        t: time - 1000u64, n: 1u64))
+    let late = StreamKey(
+        caller: Caller(issuer: 2u8, subject: clone(b"late")),
+        id: StreamId(t: time, n: 1u64),
+    )
+    let early = StreamKey(
+        caller: Caller(issuer: 2u8, subject: clone(b"early")),
+        id: StreamId(t: time - 1000u64, n: 1u64),
+    )
     let digest = digest_for("due")
     let Admitted(take late_held) = result.unwrap(admit(mut db, late, 0u64, digest)) else {
         return Error(1u64)
     }
     let _ = law_settle_reply(mut db, take late_held, b"late")
     // Three rows fit one run, so this run wraps a clean cycle: due at time + retention.
-    result.unwrap(sweep_streams(mut db, fn(StreamKey) -> bool {
-        false
-    }))
+    result.unwrap(sweep_streams(
+        mut db,
+        fn(StreamKey) -> bool {
+            false
+        },
+    ))
     let Admitted(take early_held) = result.unwrap(admit(mut db, early, 0u64, digest)) else {
         return Error(2u64)
     }
     let _ = law_settle_reply(mut db, take early_held, b"early")
     // Keyed time past the early row's expiry and before the late row's.
     let no_reply: Option[fn(Error) -> bool] = None
-    let advanced = result.unwrap(store_body_at(mut db, 0u64, time + 3600000u64 - 500u64, None,
-        no_reply, fn(mut tx: Tx) -> Result[(), Error] {
-        let _ = info(mut tx)
-        Ok(())
-    }))
+    let advanced = result
+        .unwrap(store_body_at(
+        mut db,
+        0u64,
+        time + 3600000u64 - 500u64,
+        None,
+        no_reply,
+        fn(mut tx: Tx) -> Result[(), Error] {
+            let _ = info(mut tx)
+            Ok(())
+        },
+    ))
     if let Committed(_) = advanced {} else {
         return Error(3u64)
     }
-    result.unwrap(sweep_streams(mut db, fn(StreamKey) -> bool {
-        false
-    }))
+    result.unwrap(sweep_streams(
+        mut db,
+        fn(StreamKey) -> bool {
+            false
+        },
+    ))
     if let Some(_) = result.unwrap(stream_latest(db, early)) {
         return Error(4u64)
     }
@@ -193,17 +245,29 @@ fn stream_sweep_due_lowered_by_older_admission(d: Dir, c: Clock, r: Random, task
 
 fn count_stream_effect(mut db: Db, take complete: Completion, effect: u64) -> Ticket waits {
     let plan = Plan(n_e: 65536u64, s_e: 1048576u64, reply_max: 8u64, trace: None)
-    let effect_result = result.unwrap(serve(mut db, take complete, plan, effect, fn(mut tx,
-        value) -> Result[Bytes, Bytes] {
-        let row = result.unwrap(failure_result_from_rep(catalog.logical_key(1u32, types.key_word(
-            value))))
-        let prior = match pages.get_page_row(txn.tx_roots(tx.inner).collections, row) {
-            Some(raw) => decode_word(raw),
-            None => 0u64,
-        }
-        result.unwrap(put_bytes(mut tx, 1u32, types.key_word(value), types.key_word(prior + 1u64)))
-        Ok(types.key_word(value))
-    }))
+    let effect_result = result
+        .unwrap(serve(
+        mut db,
+        take complete,
+        plan,
+        effect,
+        fn(mut tx, value) -> Result[Bytes, Bytes] {
+            let row = result
+                .unwrap(failure_result_from_rep(catalog.logical_key(1u32, types.key_word(value))))
+            let prior = match pages.get_page_row(txn.tx_roots(tx.inner).collections, row) {
+                Some(raw) => decode_word(raw),
+                None => 0u64,
+            }
+            result
+                .unwrap(put_bytes(
+                mut tx,
+                1u32,
+                types.key_word(value),
+                types.key_word(prior + 1u64),
+            ))
+            Ok(types.key_word(value))
+        },
+    ))
     let Committed(done) = effect_result else {
         fail("stream effect did not commit")
     }
@@ -211,8 +275,12 @@ fn count_stream_effect(mut db: Db, take complete: Completion, effect: u64) -> Ti
 }
 
 @test
-fn stream_quota_reopen_lost_response(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    u64] waits {
+fn stream_quota_reopen_lost_response(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), u64] waits {
     let dir = disk_test_directory(d)
     let mut options = journal_crash_options()
     options.streams_per_caller_max = 1u64
@@ -225,8 +293,9 @@ fn stream_quota_reopen_lost_response(d: Dir, c: Clock, r: Random, tasks: Tasks) 
     let second = StreamKey(caller: take caller, id: StreamId(t: birth, n: 2u64))
     let first_digest = digest_for("logical X")
     let second_digest = digest_for("logical Y")
-    let Admitted(take first_held) = result.unwrap(admit(mut before, first, 0u64,
-        first_digest)) else {
+    let Admitted(
+        take first_held,
+    ) = result.unwrap(admit(mut before, first, 0u64, first_digest)) else {
         return Error(1u64)
     }
     let x = count_stream_effect(mut before, take first_held, 10u64)
@@ -249,8 +318,9 @@ fn stream_quota_reopen_lost_response(d: Dir, c: Clock, r: Random, tasks: Tasks) 
         Duplicate(saved) if saved.reply == types.key_word(10u64) => (),
         _ => return Error(2u64),
     }
-    let Admitted(take second_held) = result.unwrap(admit(mut reopened, second, 0u64,
-        second_digest)) else {
+    let Admitted(
+        take second_held,
+    ) = result.unwrap(admit(mut reopened, second, 0u64, second_digest)) else {
         return Error(3u64)
     }
     let y = count_stream_effect(mut reopened, take second_held, 20u64)
@@ -265,9 +335,9 @@ fn stream_quota_reopen_lost_response(d: Dir, c: Clock, r: Random, tasks: Tasks) 
         Duplicate(saved) if saved.reply == types.key_word(20u64) => (),
         _ => return Error(5u64),
     }
-    for effect in[10u64, 20u64] {
-        let row = result.unwrap(failure_result_from_rep(catalog.logical_key(1u32, types.key_word(
-            effect))))
+    for effect in [10u64, 20u64] {
+        let row = result
+            .unwrap(failure_result_from_rep(catalog.logical_key(1u32, types.key_word(effect))))
         match pages.get_page_row(pages.holder_heads(after.holders)[0].roots.collections, row) {
             Some(value) if decode_word(value) == 1u64 => (),
             _ => return Error(effect),
@@ -278,8 +348,12 @@ fn stream_quota_reopen_lost_response(d: Dir, c: Clock, r: Random, tasks: Tasks) 
 }
 
 @test
-fn anonymous_startup_scan_keeps_current_open_caller(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), u64] waits {
+fn anonymous_startup_scan_keeps_current_open_caller(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), u64] waits {
     let dir = disk_test_directory(d)
     let options = journal_crash_options()
     let mut initial = result.unwrap(open_funded(tasks, dir, c, r, options))
@@ -302,24 +376,33 @@ fn anonymous_startup_scan_keeps_current_open_caller(d: Dir, c: Clock, r: Random,
     let _ = law_settle_reply(mut initial, take reserved, b"")
     result.unwrap(close(take initial))
     let mut reopened = result.unwrap(open_funded(tasks, dir, c, r, options))
-    let mut cursor = result.unwrap(reclaim_startup_streams(mut reopened, anonymous_cursor(), fn(
-        _name: Caller) -> bool {
-        false
-    }))
+    let mut cursor = result
+        .unwrap(reclaim_startup_streams(
+        mut reopened,
+        anonymous_cursor(),
+        fn(_name: Caller) -> bool {
+            false
+        },
+    ))
     if result.unwrap(stream_control(reopened)).count != 1u64 {
         return Error(3u64)
     }
     let current = StreamKey(caller: clone(active), id: StreamId(t: birth, n: 1u64))
-    let Admitted(take current_held) = result.unwrap(admit(mut reopened, current, 0u64,
-        digest)) else {
+    let Admitted(
+        take current_held,
+    ) = result.unwrap(admit(mut reopened, current, 0u64, digest)) else {
         return Error(4u64)
     }
     let _ = law_settle_reply(mut reopened, take current_held, b"")
     // Unbounded: walks a cursor until its rows run out.
     while let Some(take at) = replace(mut cursor, None) forever {
-        cursor = result.unwrap(reclaim_startup_streams(mut reopened, at, fn(name: Caller) -> bool {
-            name == active
-        }))
+        cursor = result.unwrap(reclaim_startup_streams(
+            mut reopened,
+            at,
+            fn(name: Caller) -> bool {
+                name == active
+            },
+        ))
     }
     if result.unwrap(stream_control(reopened)).count != 1u64 {
         return Error(5u64)
@@ -341,7 +424,7 @@ fn journal_test_direct_alignment(d: Dir) -> Result[(), ()] waits {
     let bad_offset = host.write_at(mut file, 1, list.slice(raw, 0, 4096))
     let bad_length = host.write_at(mut file, 0, list.slice(raw, 0, 4095))
     let bad_address = host.write_at(mut file, 0, list.slice(raw, 1, 4097))
-    for outcome in[bad_offset, bad_length, bad_address] {
+    for outcome in [bad_offset, bad_length, bad_address] {
         match outcome {
             Error(WriteError(written: 0, error: Other(22))) => (),
             _ => return Error(()),
@@ -374,8 +457,8 @@ fn journal_test_shared_segment_fences(d: Dir) -> Result[(), ()] waits {
     let mut writer = result.unwrap(host.open(d, "fence", ReadWrite))
     let mut first = result.unwrap(host.open(d, "fence", Read))
     let mut second = result.unwrap(host.open(d, "fence", Read))
-    if !result.unwrap(host.try_lock_shared(mut first)) || !result.unwrap(host.try_lock_shared(
-        mut second)) {
+    if !result.unwrap(host.try_lock_shared(mut first))
+        || !result.unwrap(host.try_lock_shared(mut second)) {
         return Error(())
     }
     if result.unwrap(host.try_lock(mut writer)) {
@@ -421,8 +504,16 @@ fn journal_crash_retry(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), 
 // BL14 (d3) holds a creation block instead: `late-cut` a checkpoint cut's new
 // segment, `late-genesis` the first segment of a store's genesis. The new owner
 // then re-creates that segment, and the dead block must not land over it.
-fn journal_late_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout,
-    phase: String, scenario: String) -> Result[(), Exit] waits {
+fn journal_late_main(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    argv: Args,
+    out: Stdout,
+    phase: String,
+    scenario: String,
+) -> Result[(), Exit] waits {
     let genesis = scenario == "late-genesis"
     if phase == "init" && genesis {
         return Ok(())
@@ -461,8 +552,14 @@ fn journal_late_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out:
     }
 }
 
-fn journal_late_write(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, cut: bool) -> Result[
-    (), Error] waits {
+fn journal_late_write(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    out: Stdout,
+    cut: bool,
+) -> Result[(), Error] waits {
     let mut db = open_funded(tasks, d, c, r, journal_crash_options())?
     let t = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let acked = journal_put_ticket(mut db, t, 0)?
@@ -479,16 +576,27 @@ fn journal_late_write(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, cu
     fail("the held group write was acknowledged")
 }
 
-fn journal_late_genesis(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout) -> Result[(),
-    Error] waits {
+fn journal_late_genesis(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    out: Stdout,
+) -> Result[(), Error] waits {
     result.unwrap(stdout.write(out, "ARM"))
     let db = open_funded(tasks, d, c, r, journal_crash_options())?
     close(take db)?
     fail("the held genesis opened")
 }
 
-fn journal_late_owner(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, genesis: bool) ->
-    Result[(), Error] waits {
+fn journal_late_owner(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    out: Stdout,
+    genesis: bool,
+) -> Result[(), Error] waits {
     let mut options = journal_crash_options()
     options.create = genesis
     let mut db = open_funded(tasks, d, c, r, options)?
@@ -509,8 +617,18 @@ fn journal_late_owner(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, ge
 fn journal_late_follow(d: Dir, c: Clock, out: Stdout) -> Result[(), Error] waits {
     let mut progress = object_writer.LogCaptureProgress(next_id: 1, last: None)
     let forever = 18446744073709551615u64
-    let Some(captured) = log_follow_capture(d, c, DEFAULT_LOCK_POLL_NS, forever, mut progress, None,
-        forever, None)? else {
+    let Some(
+        captured,
+    ) = log_follow_capture(
+        d,
+        c,
+        DEFAULT_LOCK_POLL_NS,
+        forever,
+        mut progress,
+        None,
+        forever,
+        None,
+    )? else {
         fail("G1: the follower captured nothing")
     }
     journal_note(out, captured.state.tips[0u64].head)
@@ -520,8 +638,13 @@ fn journal_late_follow(d: Dir, c: Clock, out: Stdout) -> Result[(), Error] waits
 // Head 1 is the table; each later head h put key h - 2. The writer issued at
 // most head 3, and the new owner adds one commit (a genesis owner: the table
 // and key 0).
-fn journal_late_read(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64) -> Result[bool,
-    Error] waits {
+fn journal_late_read(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    floor: u64,
+) -> Result[bool, Error] waits {
     let mut options = journal_crash_options()
     options.create = false
     if floor == 0 {

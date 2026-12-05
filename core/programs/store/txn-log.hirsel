@@ -36,8 +36,14 @@ pub fn log_endpoint(limit: std.omap.Bound[u64], high: bool) -> u64 {
     }
 }
 
-pub fn trim_log_page(mut tree: pages.PageTree, key: Bytes, floor: u64, expected: Option[u64],
-    first: u64, mut ids: u64) -> Result[u64, types.Failure] {
+pub fn trim_log_page(
+    mut tree: pages.PageTree,
+    key: Bytes,
+    floor: u64,
+    expected: Option[u64],
+    first: u64,
+    mut ids: u64,
+) -> Result[u64, types.Failure] {
     let (take kept, next_seq, dropped) = {
         let Some((old, descriptor)) = page_layout.collection_entry(tree.root, key) else {
             return Error(pages.malformed(0))
@@ -78,13 +84,23 @@ pub fn trim_log_page(mut tree: pages.PageTree, key: Bytes, floor: u64, expected:
         }
     }
     let descriptor = pages.log_record(kept, floor, next_seq, ResidentMemory)?
-    pages.page_result(page_layout.insert(mut tree.root, key, descriptor, Some(take kept),
-        tree.inline, first, mut ids))?
+    pages
+        .page_result(page_layout.insert(
+        mut tree.root,
+        key,
+        descriptor,
+        Some(take kept),
+        tree.inline,
+        first,
+        mut ids,
+    ))?
     Ok(dropped)
 }
 
-fn staged_log_state[Event: inert + shareable + send](tx: TxState[Event], id: u32) -> Option[
-    pages.LogState] {
+fn staged_log_state[Event: inert + shareable + send](
+    tx: TxState[Event],
+    id: u32,
+) -> Option[pages.LogState] {
     if let Some(existing) = map.get(tx.ops.logs, id) {
         return Some(existing)
     }
@@ -98,8 +114,10 @@ fn staged_log_state[Event: inert + shareable + send](tx: TxState[Event], id: u32
     None
 }
 
-fn transaction_log_state[Event: inert + shareable + send](tx: TxState[Event], id: u32) -> Result[
-    pages.LogState, types.Failure] {
+fn transaction_log_state[Event: inert + shareable + send](
+    tx: TxState[Event],
+    id: u32,
+) -> Result[pages.LogState, types.Failure] {
     if let Some(existing) = staged_log_state(tx, id) {
         return Ok(existing)
     }
@@ -119,8 +137,10 @@ fn transaction_log_state[Event: inert + shareable + send](tx: TxState[Event], id
     Ok(pages.LogState(head: staged_bounds, limits: staged_bounds, height: height))
 }
 
-pub fn next_log_range_tail[Event: inert + shareable + send](tx: TxState[Event],
-    mut tail: LogRangeTail) -> Result[Option[(Bytes, Arc[Bytes])], types.Failure] {
+pub fn next_log_range_tail[Event: inert + shareable + send](
+    tx: TxState[Event],
+    mut tail: LogRangeTail,
+) -> Result[Option[(Bytes, Arc[Bytes])], types.Failure] {
     if tail.seq >= tail.end {
         return Ok(None)
     }
@@ -131,8 +151,11 @@ pub fn next_log_range_tail[Event: inert + shareable + send](tx: TxState[Event],
     Ok(Some((take key, take body)))
 }
 
-pub fn trim_log_floor[Event: inert + shareable + send](mut tx: TxState[Event], id: u32, seq: u64) ->
-    Result[(), types.Failure] {
+pub fn trim_log_floor[Event: inert + shareable + send](
+    mut tx: TxState[Event],
+    id: u32,
+    seq: u64,
+) -> Result[(), types.Failure] {
     let mut current = transaction_log_state(tx, id)?
     let floor = order.min(order.max(seq, current.limits.first), current.limits.next)
     if floor == current.limits.first {
@@ -177,8 +200,10 @@ pub fn trim_log_floor[Event: inert + shareable + send](mut tx: TxState[Event], i
     Ok(())
 }
 
-fn seal_log_trims[Event: inert + shareable + send](mut tx: TxState[Event], mut draw: u64) -> Result[
-    pages.DataRows, types.Failure] {
+fn seal_log_trims[Event: inert + shareable + send](
+    mut tx: TxState[Event],
+    mut draw: u64,
+) -> Result[pages.DataRows, types.Failure] {
     let mut operations = pages.new_data_rows()
     let first = draw
     let states = replace(mut tx.ops.logs, map.new())
@@ -194,8 +219,16 @@ fn seal_log_trims[Event: inert + shareable + send](mut tx: TxState[Event], mut d
         } else {
             own_tx_roots(mut tx)
             let removed = match tx.roots {
-                Some(mut roots) => trim_log_page(mut roots.collections, key, state.limits.first,
-                    None, first, mut draw)?,
+                Some(
+                    mut roots,
+                ) => trim_log_page(
+                    mut roots.collections,
+                    key,
+                    state.limits.first,
+                    None,
+                    first,
+                    mut draw,
+                )?,
                 None => fail("store: private trim roots"),
             }
             if !tx.retain_old {
@@ -203,9 +236,15 @@ fn seal_log_trims[Event: inert + shareable + send](mut tx: TxState[Event], mut d
             }
             removed
         }
-        pages.push_data_row(mut operations, format.DataOp(key: take key, value: None,
-            trim: Some(format.JournalTrim(floor: state.limits.first, dropped: dropped)),
-            prior: None))
+        pages.push_data_row(
+            mut operations,
+            format.DataOp(
+                key: take key,
+                value: None,
+                trim: Some(format.JournalTrim(floor: state.limits.first, dropped: dropped)),
+                prior: None,
+            ),
+        )
     }
     if pages.data_row_count(operations) == 0 {
         return Ok(replace(mut tx.ops.rows, pages.new_data_rows()))
@@ -223,8 +262,13 @@ fn seal_log_trims[Event: inert + shareable + send](mut tx: TxState[Event], mut d
     Ok(take operations)
 }
 
-pub fn append_log[Event: inert + shareable + send, V](mut tx: TxState[Event], id: u32, schema: u16,
-    codec: std.codec.Codec[V], v: V) -> Result[u64, types.Failure] {
+pub fn append_log[Event: inert + shareable + send, V](
+    mut tx: TxState[Event],
+    id: u32,
+    schema: u16,
+    codec: std.codec.Codec[V],
+    v: V,
+) -> Result[u64, types.Failure] {
     let mut current = transaction_log_state(tx, id)?
     let seq = current.limits.next
     let Some(following) = int.checked_add(seq, 1u64) else {
@@ -250,8 +294,15 @@ pub fn append_log[Event: inert + shareable + send, V](mut tx: TxState[Event], id
     let _ = reserve_ids(mut tx, current.height)?
     let charge = memory_data_charge(tx, key, raw)
     let staged = pages.stage_value(take raw, tx_roots(tx).collections.inline)
-    let _ = save_data_op(mut tx.ops, tx.below, false, mut tx.rows, take key, Some(take staged),
-        None)
+    let _ = save_data_op(
+        mut tx.ops,
+        tx.below,
+        false,
+        mut tx.rows,
+        take key,
+        Some(take staged),
+        None,
+    )
     current.limits.next = following
     map.insert(mut tx.ops.logs, id, current)
     tx.frame_bytes = frame
@@ -260,8 +311,10 @@ pub fn append_log[Event: inert + shareable + send, V](mut tx: TxState[Event], id
     Ok(seq)
 }
 
-pub fn committed_log_bounds(tree: pages.PageTree, id: u32) -> Result[pages.LogBoundsRep,
-    types.Failure] {
+pub fn committed_log_bounds(
+    tree: pages.PageTree,
+    id: u32,
+) -> Result[pages.LogBoundsRep, types.Failure] {
     let key = catalog.prefix(id)?
     let Some(descriptor) = page_layout.lookup(tree.root, key) else {
         return Error(Stale(id))
@@ -270,16 +323,23 @@ pub fn committed_log_bounds(tree: pages.PageTree, id: u32) -> Result[pages.LogBo
     Ok(pages.LogBoundsRep(first: window.first, next: window.next))
 }
 
-pub fn transaction_log_bounds[Event: inert + shareable + send](tx: TxState[Event], id: u32) ->
-    Result[pages.LogBoundsRep, types.Failure] {
+pub fn transaction_log_bounds[Event: inert + shareable + send](
+    tx: TxState[Event],
+    id: u32,
+) -> Result[pages.LogBoundsRep, types.Failure] {
     if let Some(existing) = staged_log_state(tx, id) {
         return Ok(pages.LogBoundsRep(first: existing.limits.first, next: existing.limits.next))
     }
     committed_log_bounds(tx_roots(tx).collections, id)
 }
 
-pub fn window_deletions[Row, Trim](mut out: read.ChangeOutput[Row, Trim], id: u32, lo: u64, hi: u64,
-    change: fn(take Bytes, take Option[Arc[Bytes]]) -> Row) -> Result[(), types.Failure] {
+pub fn window_deletions[Row, Trim](
+    mut out: read.ChangeOutput[Row, Trim],
+    id: u32,
+    lo: u64,
+    hi: u64,
+    change: fn(take Bytes, take Option[Arc[Bytes]]) -> Row,
+) -> Result[(), types.Failure] {
     for seq in lo .. hi {
         list.push(mut out.rows, change(pager.log_key(id, seq)?, None))
     }
@@ -288,9 +348,15 @@ pub fn window_deletions[Row, Trim](mut out: read.ChangeOutput[Row, Trim], id: u3
 
 // With a shared Cold Log root, only the retained suffix can differ. Dense
 // sequence bounds make the two overlay cursors advance in lockstep.
-pub fn shared_cold_window[Row, Trim](mut out: read.ChangeOutput[Row, Trim], before: pages.PageTree,
-    after: pages.PageTree, id: u32, lo: u64, hi: u64, change: fn(take Bytes, take Option[Arc[
-    Bytes]]) -> Row) -> Result[bool, types.Failure] {
+pub fn shared_cold_window[Row, Trim](
+    mut out: read.ChangeOutput[Row, Trim],
+    before: pages.PageTree,
+    after: pages.PageTree,
+    id: u32,
+    lo: u64,
+    hi: u64,
+    change: fn(take Bytes, take Option[Arc[Bytes]]) -> Row,
+) -> Result[bool, types.Failure] {
     let key = catalog.prefix(id)?
     let Some((ColdPage(left), _)) = page_layout.collection_slot(before.root, key) else {
         return Ok(false)
@@ -304,8 +370,10 @@ pub fn shared_cold_window[Row, Trim](mut out: read.ChangeOutput[Row, Trim], befo
     let (Some(old_branch), Some(new_branch)) = (view before.replay, view after.replay) else {
         return Ok(true)
     }
-    let (Some(old_log), Some(new_log)) = (std.omap.get(old_branch.collections, id), std.omap.get(
-        new_branch.collections, id)) else {
+    let (
+        Some(old_log),
+        Some(new_log),
+    ) = (std.omap.get(old_branch.collections, id), std.omap.get(new_branch.collections, id)) else {
         return Ok(true)
     }
     let path = manifest.paged_pack_path(left.pack)?
@@ -319,30 +387,40 @@ pub fn shared_cold_window[Row, Trim](mut out: read.ChangeOutput[Row, Trim], befo
     if start >= hi {
         return Ok(true)
     }
-    let rows = manifest.disk_allocation(scoped fn() -> Result[List[Row], types.Failure] {
-        let mut old = std.omap.range(old_log.entries, Included(pager.log_key(id, start)?),
-            Excluded(pager.log_key(id, hi)?))
-        let mut new = std.omap.range(new_log.entries, Included(pager.log_key(id, start)?),
-            Excluded(pager.log_key(id, hi)?))
-        let mut changed: List[Row] = list.new()
-        for seq in start .. hi {
-            let Some((take old_key, pages.ReplayRow(now: ReplayPut(old_value), ..))) =
-                std.omap.next(mut old) else {
-                return Error(format.disk_fault(path, left.offset, Malformed))
+    let rows = manifest.disk_allocation(
+        scoped fn() -> Result[List[Row], types.Failure] {
+            let mut old = std.omap.range(
+                old_log.entries,
+                Included(pager.log_key(id, start)?),
+                Excluded(pager.log_key(id, hi)?),
+            )
+            let mut new = std.omap.range(
+                new_log.entries,
+                Included(pager.log_key(id, start)?),
+                Excluded(pager.log_key(id, hi)?),
+            )
+            let mut changed: List[Row] = list.new()
+            for seq in start .. hi {
+                let Some(
+                    (take old_key, pages.ReplayRow(now: ReplayPut(old_value), ..)),
+                ) = std.omap.next(mut old) else {
+                    return Error(format.disk_fault(path, left.offset, Malformed))
+                }
+                let Some(
+                    (take new_key, pages.ReplayRow(now: ReplayPut(take new_value), ..)),
+                ) = std.omap.next(mut new) else {
+                    return Error(format.disk_fault(path, left.offset, Malformed))
+                }
+                if old_key != new_key || list.word_be(new_key, 4) != seq {
+                    return Error(format.disk_fault(path, left.offset, Malformed))
+                }
+                if old_value != new_value {
+                    list.push(mut changed, change(take new_key, Some(take new_value)))
+                }
             }
-            let Some((take new_key, pages.ReplayRow(now: ReplayPut(take new_value), ..))) =
-                std.omap.next(mut new) else {
-                return Error(format.disk_fault(path, left.offset, Malformed))
-            }
-            if old_key != new_key || list.word_be(new_key, 4) != seq {
-                return Error(format.disk_fault(path, left.offset, Malformed))
-            }
-            if old_value != new_value {
-                list.push(mut changed, change(take new_key, Some(take new_value)))
-            }
-        }
-        Ok(take changed)
-    })?
+            Ok(take changed)
+        },
+    )?
     types.capacity(list.try_reserve(mut out.rows, list.len(rows)))?
     for take row in take rows {
         list.push(mut out.rows, take row)
@@ -351,12 +429,21 @@ pub fn shared_cold_window[Row, Trim](mut out: read.ChangeOutput[Row, Trim], befo
 }
 
 pub fn log_decoder[R: shareable + send](id: u32, registered: Arc[R]) -> read.RowDecoder[u64, R] {
-    read.RowDecoder(table: id, key: std.codec.key_u64(), readers: arc.share(registered),
-        unique: false, skip: None)
+    read.RowDecoder(
+        table: id,
+        key: std.codec.key_u64(),
+        readers: arc.share(registered),
+        unique: false,
+        skip: None,
+    )
 }
 
-pub fn decode_log_row[V, R: shareable + send](id: u32, registered: Arc[R], raw: Option[View[Bytes]],
-    decode: fn(R, u32, Bytes) -> Result[V, types.Failure]) -> Result[Option[V], types.Failure] {
+pub fn decode_log_row[V, R: shareable + send](
+    id: u32,
+    registered: Arc[R],
+    raw: Option[View[Bytes]],
+    decode: fn(R, u32, Bytes) -> Result[V, types.Failure],
+) -> Result[Option[V], types.Failure] {
     match raw {
         Some(stored) => {
             let v = decode(registered, id, stored)?
@@ -366,9 +453,13 @@ pub fn decode_log_row[V, R: shareable + send](id: u32, registered: Arc[R], raw: 
     }
 }
 
-pub fn decode_log_last[V, R: shareable + send](id: u32, registered: Arc[R], seq: u64, raw: Option[
-    View[Bytes]], decode: fn(R, u32, Bytes) -> Result[V, types.Failure]) -> Result[Option[(u64, V)],
-    types.Failure] {
+pub fn decode_log_last[V, R: shareable + send](
+    id: u32,
+    registered: Arc[R],
+    seq: u64,
+    raw: Option[View[Bytes]],
+    decode: fn(R, u32, Bytes) -> Result[V, types.Failure],
+) -> Result[Option[(u64, V)], types.Failure] {
     match raw {
         Some(stored) => {
             let v = decode(registered, id, stored)?

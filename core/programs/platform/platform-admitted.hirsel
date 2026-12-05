@@ -4,8 +4,14 @@
 // The verifier admitted the release: the host checks its overlap memory and grants against
 // OLD's recipe, then assembles at once or sends the operator the approval text to confirm.
 // A refusal fails the request durably.
-fn admitted(mut h: Host, a: launcher.Attempt, root: Bytes, summary: launcher.Summary,
-    display: String, mut out: List[launcher.Request]) waits {
+fn admitted(
+    mut h: Host,
+    a: launcher.Attempt,
+    root: Bytes,
+    summary: launcher.Summary,
+    display: String,
+    mut out: List[launcher.Request],
+) waits {
     let Some(name) = admitting_group(h, a) else {
         return
     }
@@ -50,8 +56,13 @@ fn admitted(mut h: Host, a: launcher.Attempt, root: Bytes, summary: launcher.Sum
         return
     }
     let grants = seat_preview(h, name, summary.grants)
-    let mut facts = decision_of(row.input, summary.gate, AdmissionStage, grants,
-        operator.no_triggers())
+    let mut facts = decision_of(
+        row.input,
+        summary.gate,
+        AdmissionStage,
+        grants,
+        operator.no_triggers(),
+    )
     facts.root = Some(clone(root))
     if let Some(raw) = view summary.sizing {
         let Ok(review) = sizing_review(raw) else {
@@ -62,8 +73,13 @@ fn admitted(mut h: Host, a: launcher.Attempt, root: Bytes, summary: launcher.Sum
         facts.sizing = Some(take review)
     }
     if display != "" {
-        facts.approvals = Some(operator.Approvals(r: clone(root), foreign: take foreign,
-            exec: take exec, text: string.from(display)))
+        facts
+            .approvals = Some(operator.Approvals(
+            r: clone(root),
+            foreign: take foreign,
+            exec: take exec,
+            text: string.from(display),
+        ))
     }
     let approved = match row.admission_plan {
         Some(previous) => operator.decision_bytes(previous) == operator.decision_bytes(facts),
@@ -73,8 +89,16 @@ fn admitted(mut h: Host, a: launcher.Attempt, root: Bytes, summary: launcher.Sum
         Some(review) => !review.complete,
         None => false,
     }
-    let needs_consent = sizing_requires || (!approved && (!launcher.grants_empty(summary.grants) ||
-        stops_at_plan(row) || option.is_some(row.admission_plan) || display != ""))
+    let needs_consent = sizing_requires
+        || (
+            !approved
+                && (
+                    !launcher.grants_empty(summary.grants)
+                        || stops_at_plan(row)
+                        || option.is_some(row.admission_plan)
+                        || display != ""
+                )
+        )
     let baseline: Option[operator.Decision] = if !approved && !needs_consent && why == "" {
         Some(clone(facts))
     } else {
@@ -113,15 +137,28 @@ fn admitted(mut h: Host, a: launcher.Attempt, root: Bytes, summary: launcher.Sum
         fail_request(mut h, request, DeniedClass, why)
     } else if confirming {
         if let Some(conn) = owner {
-            say(mut h, conn, DisplayAnswer(clone(request), a, clone(root), string.from(display)),
-                false)
+            say(
+                mut h,
+                conn,
+                DisplayAnswer(clone(request), a, clone(root), string.from(display)),
+                false,
+            )
         }
     }
 }
 
 // NEW is assembled and its reservation held: the deploy goes on to Preparing.
-fn assembled(mut h: Host, a: launcher.Attempt, key: Bytes, digest: Bytes, fetch_ns: u64,
-    assemble_ns: u64, description: Option[Bytes], now: Now, mut out: List[launcher.Request]) waits {
+fn assembled(
+    mut h: Host,
+    a: launcher.Attempt,
+    key: Bytes,
+    digest: Bytes,
+    fetch_ns: u64,
+    assemble_ns: u64,
+    description: Option[Bytes],
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
     let Some(name) = admitting_group(h, a) else {
         return
     }
@@ -168,8 +205,21 @@ fn assembled(mut h: Host, a: launcher.Attempt, key: Bytes, digest: Bytes, fetch_
         return
     }
     let grants = seat_preview(h, name, summary.grants)
-    match prepare(mut h, name, d.request, a, key, digest, summary.target, summary.n_place,
-        summary.root_limit, summary.sizing, grants, Some(fetch_ns), Some(assemble_ns)) {
+    match prepare(
+        mut h,
+        name,
+        d.request,
+        a,
+        key,
+        digest,
+        summary.target,
+        summary.n_place,
+        summary.root_limit,
+        summary.sizing,
+        grants,
+        Some(fetch_ns),
+        Some(assemble_ns),
+    ) {
         Ok(more) => {
             for q in more {
                 list.push(mut out, clone(q))
@@ -177,10 +227,21 @@ fn assembled(mut h: Host, a: launcher.Attempt, key: Bytes, digest: Bytes, fetch_
         },
         Error(e) => {
             let mut w = vol_read(h, name)
-            w.admit = Some(Admitting(request: clone(d.request), attempt: a,
-                incarnation: d.incarnation, deadline_ms: d.deadline_ms, approved: clone(d.approved),
-                stage: Rejected(refused_text(e)), summary: Some(clone(summary)), ended: true,
-                genesis: false, receive: None, template: None, template_fetch: None))
+            w
+                .admit = Some(Admitting(
+                request: clone(d.request),
+                attempt: a,
+                incarnation: d.incarnation,
+                deadline_ms: d.deadline_ms,
+                approved: clone(d.approved),
+                stage: Rejected(refused_text(e)),
+                summary: Some(clone(summary)),
+                ended: true,
+                genesis: false,
+                receive: None,
+                template: None,
+                template_fetch: None,
+            ))
             vol_put(mut h, name, take w)
             list.push(mut out, Release(a))
             fail_request(mut h, d.request, class_of(e), refused_text(e))
@@ -190,28 +251,36 @@ fn assembled(mut h: Host, a: launcher.Attempt, key: Bytes, digest: Bytes, fetch_
 
 // Request d's gated source admitted green: its row records the tree, H and toolchain the
 // tests ran against (launch.md "The law gate" step 5), before any hold or assembly.
-fn record_admission(mut h: Host, d: Bytes, green: Option[launcher.Green], baseline: Option[
-    operator.Decision]) -> Result[(), Refused] waits {
+fn record_admission(
+    mut h: Host,
+    d: Bytes,
+    green: Option[launcher.Green],
+    baseline: Option[operator.Decision],
+) -> Result[(), Refused] waits {
     let made = {
         let t = view h.t
         let g = view green
         let approved = view baseline
-        store.run(mut h.db, None, (store.copy_env(d), store.copy_env(t), store.copy_env(g),
-            store.copy_env(approved)), fn(mut tx, call_env) -> Result[(), Refused] {
-            let Some(found) = st(store.fetch(tx, call_env.1.requests, call_env.0))? else {
-                return Ok(())
-            }
-            let mut row = found
-            if let Done(_) = row.status {
-                return Ok(())
-            }
-            row.gate = clone(call_env.2)
-            if let Some(facts) = call_env.3 {
-                row.admission_plan = Some(clone(facts))
-            }
-            st(store.put(mut tx, call_env.1.requests, call_env.0, row))?
-            Ok(())
-        })
+        store.run(
+            mut h.db,
+            None,
+            (store.copy_env(d), store.copy_env(t), store.copy_env(g), store.copy_env(approved)),
+            fn(mut tx, call_env) -> Result[(), Refused] {
+                let Some(found) = st(store.fetch(tx, call_env.1.requests, call_env.0))? else {
+                    return Ok(())
+                }
+                let mut row = found
+                if let Done(_) = row.status {
+                    return Ok(())
+                }
+                row.gate = clone(call_env.2)
+                if let Some(facts) = call_env.3 {
+                    row.admission_plan = Some(clone(facts))
+                }
+                st(store.put(mut tx, call_env.1.requests, call_env.0, row))?
+                Ok(())
+            },
+        )
     }
     decided(mut h, take made)
 }
@@ -307,8 +376,12 @@ fn unadmitted(mut h: Host, a: launcher.Attempt, why: launcher.Failure, now: Now)
                         let mut x = take adm
                         x.stage = Receiving
                         x.ended = false
-                        x.template_fetch = Some(
-                            TemplateFetch(hash: clone(tf.hash), recipe: list.new(), streamed: true))
+                        x
+                            .template_fetch = Some(TemplateFetch(
+                            hash: clone(tf.hash),
+                            recipe: list.new(),
+                            streamed: true,
+                        ))
                         v.admit = Some(take x)
                     }
                     vol_put(mut h, name, take v)
@@ -318,13 +391,21 @@ fn unadmitted(mut h: Host, a: launcher.Attempt, why: launcher.Failure, now: Now)
                     return
                 }
                 set_stage(mut h, name, Unadmitted(clone(why)))
-                fail_request(mut h, d.request, InvalidClass,
-                    "missing fixed-class template for Places `\(class.param)`: recipe \(hex) is not in the host code store")
+                fail_request(
+                    mut h,
+                    d.request,
+                    InvalidClass, "missing fixed-class template for Places `\(class.param)`: recipe \(hex) is not in the host code store",
+                )
                 return
             }
             set_stage(mut h, name, Unadmitted(clone(why)))
-            fail_request(mut h, d.request, failure_class(why),
-                "template of Places `\(class.param)` (recipe \(hex)): \(failure_text(why))")
+            fail_request(
+                mut h,
+                d.request,
+                failure_class(
+                    why,
+                ), "template of Places `\(class.param)` (recipe \(hex)): \(failure_text(why))",
+            )
             return
         }
     }
@@ -467,8 +548,16 @@ fn request_assets(body: Bytes) -> Option[operator.AssetManifest] {
 
 // Stage declared `deploy.assets` read-only under `workdir` via the launcher before the
 // release itself is admitted. Returns false when no assets remain to stage.
-fn asset_staging(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launcher.Attempt,
-    added: launcher.Grants, deadline_ms: u64, mut out: List[launcher.Request]) -> bool waits {
+fn asset_staging(
+    mut h: Host,
+    name: String,
+    g: GroupRow,
+    d: Bytes,
+    a: launcher.Attempt,
+    added: launcher.Grants,
+    deadline_ms: u64,
+    mut out: List[launcher.Request],
+) -> bool waits {
     let Ok(Some(row)) = request_row(h, d) else {
         return false
     }
@@ -484,11 +573,19 @@ fn asset_staging(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launcher.A
     }
     let mut files: List[launcher.ManifestFile] = list.with_capacity(list.len(manifest.files))
     for f in manifest.files {
-        list.push(mut files,
-            launcher.ManifestFile(path: string.from(f.path), digest: clone(f.digest), len: f.len))
+        list.push(
+            mut files,
+            launcher.ManifestFile(path: string.from(f.path), digest: clone(f.digest), len: f.len),
+        )
     }
-    let req: launcher.Request = StageAssets(group_of(name, g.incarnation), a, string.from(
-        g.workdir), clone(manifest.roots), take files, deadline_ms)
+    let req: launcher.Request = StageAssets(
+        group_of(name, g.incarnation),
+        a,
+        string.from(g.workdir),
+        clone(manifest.roots),
+        take files,
+        deadline_ms,
+    )
     let codec: std.codec.Codec[launcher.Request] = std.codec.of()
     match std.codec.encoded_len(codec, req) {
         Ok(n) if n <= launcher.MAX_FRAME => list.push(mut out, take req),
@@ -498,10 +595,21 @@ fn asset_staging(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launcher.A
         },
     }
     let mut v = vol_read(h, name)
-    v.admit = Some(Admitting(request: clone(d), attempt: a, incarnation: g.incarnation,
-        deadline_ms: deadline_ms, approved: clone(added), stage: StagingAssets, summary: None,
-        ended: false, genesis: registering(h, name), receive: None, template: None,
-        template_fetch: None))
+    v
+        .admit = Some(Admitting(
+        request: clone(d),
+        attempt: a,
+        incarnation: g.incarnation,
+        deadline_ms: deadline_ms,
+        approved: clone(added),
+        stage: StagingAssets,
+        summary: None,
+        ended: false,
+        genesis: registering(h, name),
+        receive: None,
+        template: None,
+        template_fetch: None,
+    ))
     vol_put(mut h, name, take v)
     true
 }
@@ -525,8 +633,12 @@ fn assets_needed(mut h: Host, a: launcher.Attempt, digests: List[Bytes], done: b
     }
 }
 
-fn assets_staged(mut h: Host, a: launcher.Attempt, now: Now, mut out: List[
-    launcher.Request]) waits {
+fn assets_staged(
+    mut h: Host,
+    a: launcher.Attempt,
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
     let Some(name) = admitting_group(h, a) else {
         return
     }
@@ -550,19 +662,23 @@ fn assets_staged(mut h: Host, a: launcher.Attempt, now: Now, mut out: List[
     }
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(d.request), store.copy_env(t), deadline), fn(
-            mut tx, env) -> Result[(launcher.Attempt, RequestRow), Refused] {
-            let pending = st(store.fetch(tx, env.1.requests, env.0))? ?=> |_| Missing("request")
-            let mut row: RequestRow = clone(pending)
-            if let Done(_) = row.status {
-                return Error(Missing("request"))
-            }
-            row.assets_staged = true
-            row.attempt = fresh_attempt(mut tx, env.1)?
-            row.deadline_ms = env.2
-            st(store.put(mut tx, env.1.requests, env.0, clone(row)))?
-            Ok((row.attempt, row))
-        })
+        store.run(
+            mut h.db,
+            None,
+            (store.copy_env(d.request), store.copy_env(t), deadline),
+            fn(mut tx, env) -> Result[(launcher.Attempt, RequestRow), Refused] {
+                let pending = st(store.fetch(tx, env.1.requests, env.0))? ?=> |_| Missing("request")
+                let mut row: RequestRow = clone(pending)
+                if let Done(_) = row.status {
+                    return Error(Missing("request"))
+                }
+                row.assets_staged = true
+                row.attempt = fresh_attempt(mut tx, env.1)?
+                row.deadline_ms = env.2
+                st(store.put(mut tx, env.1.requests, env.0, clone(row)))?
+                Ok((row.attempt, row))
+            },
+        )
     }
     let (next_attempt, row) = match decided(mut h, take made) {
         Ok(pair) => pair,
@@ -579,8 +695,21 @@ fn assets_staged(mut h: Host, a: launcher.Attempt, now: Now, mut out: List[
         fail_request(mut h, d.request, StoreClass, "the recorded request does not decode")
         return
     }
-    open_input(mut h, name, g, d.request, next_attempt, input, gate, foreign, exec, d.approved,
-        row.deadline_ms, now, mut out)
+    open_input(
+        mut h,
+        name,
+        g,
+        d.request,
+        next_attempt,
+        input,
+        gate,
+        foreign,
+        exec,
+        d.approved,
+        row.deadline_ms,
+        now,
+        mut out,
+    )
 }
 
 fn assets_failed(mut h: Host, a: launcher.Attempt, why: String) waits {
@@ -625,8 +754,11 @@ fn received_template(mut h: Host, name: String, d: Bytes, chunk: Bytes) waits {
         }
         let hex = hex_of(next.hash)
         vol_put(mut h, name, take v)
-        fail_request(mut h, d, InvalidClass,
-            "template of Places `\(param)` (recipe \(hex)) exceeds the host recipe limit")
+        fail_request(
+            mut h,
+            d,
+            InvalidClass, "template of Places `\(param)` (recipe \(hex)) exceeds the host recipe limit",
+        )
         return
     }
     list.append(mut next.recipe, chunk)
@@ -635,8 +767,13 @@ fn received_template(mut h: Host, name: String, d: Bytes, chunk: Bytes) waits {
     vol_put(mut h, name, take v)
 }
 
-fn end_received_template(mut h: Host, name: String, d: Bytes, now: Now, mut out: List[
-    launcher.Request]) waits {
+fn end_received_template(
+    mut h: Host,
+    name: String,
+    d: Bytes,
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
     let mut v = vol_read(h, name)
     let Some(take adm) = replace(mut v.admit, None) else {
         vol_put(mut h, name, take v)
@@ -655,14 +792,20 @@ fn end_received_template(mut h: Host, name: String, d: Bytes, now: Now, mut out:
     let hex = hex_of(tf.hash)
     if list.len(tf.recipe) == 0u64 {
         vol_put(mut h, name, take v)
-        fail_request(mut h, d, InvalidClass,
-            "missing fixed-class template for Places `\(param)`: recipe \(hex) is not in the host or operator code store")
+        fail_request(
+            mut h,
+            d,
+            InvalidClass, "missing fixed-class template for Places `\(param)`: recipe \(hex) is not in the host or operator code store",
+        )
         return
     }
     if now.wall_ms >= x.deadline_ms {
         vol_put(mut h, name, take v)
-        fail_request(mut h, d, InvalidClass,
-            "template of Places `\(param)` (recipe \(hex)) passed the admission deadline")
+        fail_request(
+            mut h,
+            d,
+            InvalidClass, "template of Places `\(param)` (recipe \(hex)) passed the admission deadline",
+        )
         return
     }
     let Ok(Some(g)) = group_row(h, name) else {
@@ -670,17 +813,32 @@ fn end_received_template(mut h: Host, name: String, d: Bytes, now: Now, mut out:
         fail_request(mut h, d, UnknownGroupClass, "the group was removed")
         return
     }
-    let approvals = launcher.Approvals(recording: false, foreign: list.new(), exec: list.new(),
-        workdir: string.from(g.workdir), old: None, packages: clone(g.packages), publish: None)
-    let request: launcher.Request = Admit(group_of(name, g.incarnation), x.attempt,
-        Attested(clone(tf.hash), clone(tf.recipe)), take approvals, x.deadline_ms)
+    let approvals = launcher.Approvals(
+        recording: false,
+        foreign: list.new(),
+        exec: list.new(),
+        workdir: string.from(g.workdir),
+        old: None,
+        packages: clone(g.packages),
+        publish: None,
+    )
+    let request: launcher.Request = Admit(
+        group_of(name, g.incarnation),
+        x.attempt,
+        Attested(clone(tf.hash), clone(tf.recipe)),
+        take approvals,
+        x.deadline_ms,
+    )
     let codec: std.codec.Codec[launcher.Request] = std.codec.of()
     match std.codec.encoded_len(codec, request) {
         Ok(n) if n <= launcher.MAX_FRAME => list.push(mut out, take request),
         _ => {
             vol_put(mut h, name, take v)
-            fail_request(mut h, d, InvalidClass,
-                "template of Places `\(param)` (recipe \(hex)) exceeds the launcher frame")
+            fail_request(
+                mut h,
+                d,
+                InvalidClass, "template of Places `\(param)` (recipe \(hex)) exceeds the launcher frame",
+            )
             return
         },
     }
@@ -694,9 +852,20 @@ fn end_received_template(mut h: Host, name: String, d: Bytes, now: Now, mut out:
 // Opens the launcher's admission of request d's input under attempt `a` (launch.md "Publish
 // and assemble"), with the group's working directory, OLD's assembly and the operator's
 // Foreign and Exec lines. A publication's input is complete at once.
-fn start_admission(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launcher.Attempt,
-    input: launcher.Input, foreign: List[String], exec: List[String], approved: launcher.Grants,
-    genesis: bool, deadline_ms: u64, mut out: List[launcher.Request]) waits {
+fn start_admission(
+    mut h: Host,
+    name: String,
+    g: GroupRow,
+    d: Bytes,
+    a: launcher.Attempt,
+    input: launcher.Input,
+    foreign: List[String],
+    exec: List[String],
+    approved: launcher.Grants,
+    genesis: bool,
+    deadline_ms: u64,
+    mut out: List[launcher.Request],
+) waits {
     let complete = match input {
         Attested(_, _) => false,
         _ => true,
@@ -712,25 +881,51 @@ fn start_admission(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launcher
         Some(_) => true,
         None => false,
     }
-    let approvals = launcher.Approvals(recording: recording, foreign: clone(foreign),
-        exec: clone(exec), workdir: string.from(g.workdir), old: take old,
-        packages: clone(g.packages), publish: None)
-    let request: launcher.Request = Admit(group_of(name, g.incarnation), a, clone(input),
-        take approvals, deadline_ms)
+    let approvals = launcher.Approvals(
+        recording: recording,
+        foreign: clone(foreign),
+        exec: clone(exec),
+        workdir: string.from(g.workdir),
+        old: take old,
+        packages: clone(g.packages),
+        publish: None,
+    )
+    let request: launcher.Request = Admit(
+        group_of(name, g.incarnation),
+        a,
+        clone(input),
+        take approvals,
+        deadline_ms,
+    )
     let codec: std.codec.Codec[launcher.Request] = std.codec.of()
     match std.codec.encoded_len(codec, request) {
         Ok(n) if n <= launcher.MAX_FRAME => list.push(mut out, take request),
         _ => {
-            fail_request(mut h, d, InvalidClass,
-                "the complete admission exceeds the launcher frame")
+            fail_request(
+                mut h,
+                d,
+                InvalidClass,
+                "the complete admission exceeds the launcher frame",
+            )
             return
         },
     }
     let mut w = vol_read(h, name)
-    w.admit = Some(Admitting(request: clone(d), attempt: a, incarnation: g.incarnation,
-        deadline_ms: deadline_ms, approved: clone(approved), stage: Uploading(0u64, false),
-        summary: None, ended: complete, genesis: genesis, receive: None, template: None,
-        template_fetch: None))
+    w
+        .admit = Some(Admitting(
+        request: clone(d),
+        attempt: a,
+        incarnation: g.incarnation,
+        deadline_ms: deadline_ms,
+        approved: clone(approved),
+        stage: Uploading(0u64, false),
+        summary: None,
+        ended: complete,
+        genesis: genesis,
+        receive: None,
+        template: None,
+        template_fetch: None,
+    ))
     vol_put(mut h, name, take w)
 }
 
@@ -745,8 +940,16 @@ fn admission_deadline(h: Host, now: Now) -> Option[u64] noalloc {
 // image is admitted as a second admission of the Hub's group, under its author class and
 // admission limits, and assembled. Returns false when every class has its image; true when
 // one template's admission opened or d failed.
-fn template_admission(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launcher.Attempt,
-    added: launcher.Grants, deadline_ms: u64, mut out: List[launcher.Request]) -> bool waits {
+fn template_admission(
+    mut h: Host,
+    name: String,
+    g: GroupRow,
+    d: Bytes,
+    a: launcher.Attempt,
+    added: launcher.Grants,
+    deadline_ms: u64,
+    mut out: List[launcher.Request],
+) -> bool waits {
     let (class, template) = match unassembled_class(h, name, d) {
         Ok(Some(found)) => found,
         Ok(None) => return false,
@@ -755,28 +958,62 @@ fn template_admission(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launc
             return true
         },
     }
-    let approvals = launcher.Approvals(recording: false, foreign: list.new(), exec: list.new(),
-        workdir: string.from(g.workdir), old: None, packages: clone(g.packages), publish: None)
-    let request: launcher.Request = Admit(group_of(name, g.incarnation), a,
-        Publication(clone(template)), take approvals, deadline_ms)
+    let approvals = launcher.Approvals(
+        recording: false,
+        foreign: list.new(),
+        exec: list.new(),
+        workdir: string.from(g.workdir),
+        old: None,
+        packages: clone(g.packages),
+        publish: None,
+    )
+    let request: launcher.Request = Admit(
+        group_of(name, g.incarnation),
+        a,
+        Publication(clone(template)),
+        take approvals,
+        deadline_ms,
+    )
     list.push(mut out, take request)
     let mut v = vol_read(h, name)
-    v.admit = Some(Admitting(request: clone(d), attempt: a, incarnation: g.incarnation,
-        deadline_ms: deadline_ms, approved: clone(added), stage: Uploading(0u64, false),
-        summary: None, ended: true, genesis: registering(h, name), receive: None,
-        template: Some(take class), template_fetch: Some(
-        TemplateFetch(hash: take template, recipe: list.new(), streamed: false))))
+    v
+        .admit = Some(Admitting(
+        request: clone(d),
+        attempt: a,
+        incarnation: g.incarnation,
+        deadline_ms: deadline_ms,
+        approved: clone(added),
+        stage: Uploading(0u64, false),
+        summary: None,
+        ended: true,
+        genesis: registering(h, name),
+        receive: None,
+        template: Some(take class),
+        template_fetch: Some(TemplateFetch(
+            hash: take template,
+            recipe: list.new(),
+            streamed: false,
+        )),
+    ))
     vol_put(mut h, name, take v)
     true
 }
 
 // The first live fixed class of Hub `hub` whose template has no image, and that template. An
 // open class has no template to admit at approval.
-fn unassembled_class(h: Host, hub: String, request: Bytes) -> Result[Option[(ClassId, Bytes)],
-    Refused] waits {
+fn unassembled_class(
+    h: Host,
+    hub: String,
+    request: Bytes,
+) -> Result[Option[(ClassId, Bytes)], Refused] waits {
     let reader = st(store.reader(h.db, 0u64))?
-    let mut rows = st(store.scan(reader, store.snapshot(h.db), h.t.classes,
-        Included(ClassId(hub: string.from(hub), param: string.new())), Unbounded))?
+    let mut rows = st(store.scan(
+        reader,
+        store.snapshot(h.db),
+        h.t.classes,
+        Included(ClassId(hub: string.from(hub), param: string.new())),
+        Unbounded,
+    ))?
     while let Some((k, c)) = st(store.next(reader, mut rows))? {
         if k.hub != hub {
             break
@@ -802,27 +1039,35 @@ fn unassembled_class(h: Host, hub: String, request: Bytes) -> Result[Option[(Cla
 // The verifier admitted class `class`'s template. A template that itself declares a `Places`
 // parameter is refused ("No nesting"), as is one whose admission needs an approval the class
 // line cannot carry. Any other is assembled at once.
-fn template_admitted(mut h: Host, name: String, take d: Admitting, class: ClassId,
-    summary: launcher.Summary, display: String, mut out: List[launcher.Request]) waits {
+fn template_admitted(
+    mut h: Host,
+    name: String,
+    take d: Admitting,
+    class: ClassId,
+    summary: launcher.Summary,
+    display: String,
+    mut out: List[launcher.Request],
+) waits {
     let mut adm = take d
     let a = adm.attempt
     let request: Bytes = clone(adm.request)
     let mut why = string.new()
-    if list.any(summary.bindings, fn(b: launcher.Binding) -> bool {
-        b.kind == Places
-    }) {
+    if list.any(
+        summary.bindings,
+        fn(b: launcher.Binding) -> bool {
+            b.kind == Places
+        },
+    ) {
         why = "the template of Places `\(class.param)` itself declares a Places parameter"
     } else if display != "" {
-        why =
-            "the template of Places `\(class.param)` needs an approval its class line cannot carry"
+        why = "the template of Places `\(class.param)` needs an approval its class line cannot carry"
     } else if let Ok(Some(line)) = class_record(h, class) {
         let (template, memory): (operator.ClassTemplate, Option[u64]) = match line.pending {
             Some((_, next)) => (clone(next.template), next.memory),
             None => (clone(line.template), line.memory),
         }
         if let Some(b) = unapproved_binding(template, summary.bindings) {
-            why =
-                "the template of Places `\(class.param)` uses an unapproved grant: \(binding_text(b))"
+            why = "the template of Places `\(class.param)` uses an unapproved grant: \(binding_text(b))"
         }
         if let Some(limit) = memory {
             if summary.root_limit > limit {
@@ -851,8 +1096,13 @@ fn template_admitted(mut h: Host, name: String, take d: Admitting, class: ClassI
 // The template of admission d is assembled as `key`. The host runs its describe check once
 // (launch.md "Approval assembles the template"), as a describe child of the Hub's group under
 // the template admission's attempt, which keeps the assembly reserved until it answers.
-fn template_describe(mut h: Host, name: String, take d: Admitting, key: Bytes, mut out: List[
-    launcher.Request]) waits {
+fn template_describe(
+    mut h: Host,
+    name: String,
+    take d: Admitting,
+    key: Bytes,
+    mut out: List[launcher.Request],
+) waits {
     let mut adm = take d
     let Ok(Some(g)) = group_row(h, name) else {
         list.push(mut out, Release(adm.attempt))
@@ -877,8 +1127,9 @@ fn template_describing(h: Host, c: launcher.Child) -> Option[(Admitting, Bytes)]
     let Describing(key) = d.stage else {
         return None
     }
-    if option.is_none(d.template) || !same_attempt(d.attempt, a) || d.incarnation !=
-        c.group.incarnation {
+    if option.is_none(d.template)
+        || !same_attempt(d.attempt, a)
+        || d.incarnation != c.group.incarnation {
         return None
     }
     Some((clone(d), clone(key)))
@@ -888,8 +1139,14 @@ fn template_describing(h: Host, c: launcher.Child) -> Option[(Admitting, Bytes)]
 // (launch.md "Approval assembles the template"). An answer that is a Describe records the
 // class's image; anything else refuses the approval as Invalid, naming the class parameter,
 // and records nothing. False when `c` is no template's describe child.
-fn template_described(mut h: Host, c: launcher.Child, said: Option[Bytes], why: String, now: Now,
-    mut out: List[launcher.Request]) -> bool waits {
+fn template_described(
+    mut h: Host,
+    c: launcher.Child,
+    said: Option[Bytes],
+    why: String,
+    now: Now,
+    mut out: List[launcher.Request],
+) -> bool waits {
     let Some((take d, take key)) = template_describing(h, c) else {
         return false
     }
@@ -906,16 +1163,27 @@ fn template_described(mut h: Host, c: launcher.Child, said: Option[Bytes], why: 
         Some(reply) => match runner.decode_description(reply) {
             Ok(description) => {
                 let Ok(binding) = runner.identity_digest(description) else {
-                    fail_request(mut h, d.request, InvalidClass,
-                        "the template has no release identity")
+                    fail_request(
+                        mut h,
+                        d.request,
+                        InvalidClass,
+                        "the template has no release identity",
+                    )
                     list.push(mut out, Release(d.attempt))
                     return true
                 }
-                let built = ClassImage(assembly: clone(key), executor: executor_of(
-                    summary.bindings), digest: clone(description.digest),
-                    target: string.from(summary.target), n_place: summary.n_place,
-                    selection: ClassSelection(revision: d.attempt, root_limit: summary.root_limit,
-                    binding: take binding))
+                let built = ClassImage(
+                    assembly: clone(key),
+                    executor: executor_of(summary.bindings),
+                    digest: clone(description.digest),
+                    target: string.from(summary.target),
+                    n_place: summary.n_place,
+                    selection: ClassSelection(
+                        revision: d.attempt,
+                        root_limit: summary.root_limit,
+                        binding: take binding,
+                    ),
+                )
                 let mut v = vol_read(h, name)
                 v.admit = None
                 vol_put(mut h, name, take v)
@@ -944,8 +1212,15 @@ fn template_described(mut h: Host, c: launcher.Child, said: Option[Bytes], why: 
 // class's image, with the executor the template's own grants select, and gives request d a
 // fresh attempt and admission deadline; the template's reservation then ends and d's next
 // template or own admission opens with a full `admission_ms` budget.
-fn template_assembled(mut h: Host, name: String, d: Admitting, class: ClassId, built: ClassImage,
-    now: Now, mut out: List[launcher.Request]) waits {
+fn template_assembled(
+    mut h: Host,
+    name: String,
+    d: Admitting,
+    class: ClassId,
+    built: ClassImage,
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
     let Some(deadline) = admission_deadline(h, now) else {
         list.push(mut out, Release(d.attempt))
         fail_request(mut h, d.request, InvalidClass, "host.operator.admission_ms exceeds the clock")
@@ -953,33 +1228,42 @@ fn template_assembled(mut h: Host, name: String, d: Admitting, class: ClassId, b
     }
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(class), store.copy_env(built), store.copy_env(
-            d.request), store.copy_env(t), deadline), fn(mut tx, env) -> Result[(launcher.Attempt,
-            RequestRow), Refused] {
-            let found = st(store.fetch(tx, env.3.classes, env.0))? ?=> |_| Retiring
-            let mut c: ClassRow = clone(found)
-            if option.is_some(c.ending) {
-                return Error(Retiring)
-            }
-            if let Some((id, line)) = c.pending {
-                if id != env.2 {
-                    return Error(Missing("class approval"))
+        store.run(
+            mut h.db,
+            None,
+            (
+                store.copy_env(class),
+                store.copy_env(built),
+                store.copy_env(d.request),
+                store.copy_env(t),
+                deadline,
+            ),
+            fn(mut tx, env) -> Result[(launcher.Attempt, RequestRow), Refused] {
+                let found = st(store.fetch(tx, env.3.classes, env.0))? ?=> |_| Retiring
+                let mut c: ClassRow = clone(found)
+                if option.is_some(c.ending) {
+                    return Error(Retiring)
                 }
-                class_put(mut tx, env.3, env.0, line, c.secret, Some(clone(env.1)))?
-            } else {
-                c.image = Some(clone(env.1))
-                st(store.put(mut tx, env.3.classes, env.0, c))?
-            }
-            let pending = st(store.fetch(tx, env.3.requests, env.2))? ?=> |_| Missing("request")
-            let mut row: RequestRow = clone(pending)
-            if let Done(_) = row.status {
-                return Error(Missing("request"))
-            }
-            row.attempt = fresh_attempt(mut tx, env.3)?
-            row.deadline_ms = env.4
-            st(store.put(mut tx, env.3.requests, env.2, clone(row)))?
-            Ok((row.attempt, row))
-        })
+                if let Some((id, line)) = c.pending {
+                    if id != env.2 {
+                        return Error(Missing("class approval"))
+                    }
+                    class_put(mut tx, env.3, env.0, line, c.secret, Some(clone(env.1)))?
+                } else {
+                    c.image = Some(clone(env.1))
+                    st(store.put(mut tx, env.3.classes, env.0, c))?
+                }
+                let pending = st(store.fetch(tx, env.3.requests, env.2))? ?=> |_| Missing("request")
+                let mut row: RequestRow = clone(pending)
+                if let Done(_) = row.status {
+                    return Error(Missing("request"))
+                }
+                row.attempt = fresh_attempt(mut tx, env.3)?
+                row.deadline_ms = env.4
+                st(store.put(mut tx, env.3.requests, env.2, clone(row)))?
+                Ok((row.attempt, row))
+            },
+        )
     }
     let recorded = decided(mut h, take made)
     list.push(mut out, Release(d.attempt))
@@ -1001,8 +1285,21 @@ fn template_assembled(mut h: Host, name: String, d: Admitting, class: ClassId, b
         fail_request(mut h, d.request, StoreClass, "the recorded request does not decode")
         return
     }
-    open_input(mut h, name, g, d.request, a, input, gate, foreign, exec, d.approved,
-        row.deadline_ms, now, mut out)
+    open_input(
+        mut h,
+        name,
+        g,
+        d.request,
+        a,
+        input,
+        gate,
+        foreign,
+        exec,
+        d.approved,
+        row.deadline_ms,
+        now,
+        mut out,
+    )
 }
 
 // The executor a template's own verified bindings select (launch.md "Serving executor"): the
@@ -1014,9 +1311,12 @@ fn executor_of(bindings: List[launcher.Binding]) -> Executor {
     list.push(mut kinds, Exec)
     list.push(mut kinds, Foreign)
     for kind in kinds {
-        if list.any(bindings, fn(b: launcher.Binding) -> bool {
-            b.kind == kind
-        }) {
+        if list.any(
+            bindings,
+            fn(b: launcher.Binding) -> bool {
+                b.kind == kind
+            },
+        ) {
             return Dedicated(kind_name(kind))
         }
     }

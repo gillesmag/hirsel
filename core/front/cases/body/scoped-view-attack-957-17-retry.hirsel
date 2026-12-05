@@ -25,9 +25,11 @@ pub type Outcome = Done(u64) | GaveUp(u64) | Stopped(u64) | NoRoom
 fn with_retry(start: u64, limit: u64) -> Outcome {
     let mut n = start
     loop {
-        let caught = isolate(fn() -> u64 {
-            attempt(n)
-        })
+        let caught = isolate(
+            fn() -> u64 {
+                attempt(n)
+            },
+        )
         match take caught {
             Error(_) => return NoRoom,
             Ok(Ok(v)) => return Done(v),

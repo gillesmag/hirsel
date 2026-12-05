@@ -8,27 +8,59 @@ fn dev_vector_bytes(byte: u8) -> Bytes {
 
 fn dev_vector_description(which: u64) -> Describe {
     let mut schemas: List[SlotSchema] = list.new()
-    list.push(mut schemas, SlotSchema(name: "rows", kind: Table(), key: b"key", key_json: b"json",
-        value: if which == 3u64 {
-        b"u32"
-    } else {
-        b"u64"
-    }))
+    list.push(
+        mut schemas,
+        SlotSchema(
+            name: "rows",
+            kind: Table(),
+            key: b"key",
+            key_json: b"json",
+            value: if which == 3u64 {
+                b"u32"
+            } else {
+                b"u64"
+            },
+        ),
+    )
     let result_schema = result.unwrap(encode_query_schema(b"value schema", take schemas))
     let result_fp = std.codec.fingerprint_of(result_schema)
-    let entry_shape = Described(kind: Query, identity: b"example/query", args: b"request",
-        result: take result_schema, recovery: None, reply_max: DEFAULT_REPLY_MAX,
-        reads: Some(Primary))
+    let entry_shape = Described(
+        kind: Query,
+        identity: b"example/query",
+        args: b"request",
+        result: take result_schema,
+        recovery: None,
+        reply_max: DEFAULT_REPLY_MAX,
+        reads: Some(Primary),
+    )
     let mut exported: List[Exported] = list.new()
-    list.push(mut exported, Exported(described: take entry_shape, args_fp: 11u64,
-        result_fp: result_fp, revision: dev_vector_bytes(3u8)))
-    let route = HttpBinding(op: "read", method: Get, path: if which == 2u64 {
-        "/changed"
-    } else {
-        "/read"
-    }, entry: b"example/query", fields: list.new(), mode: Read, ok_status: 200u16,
-        error_status: 422u16, body_max: 0u64, arg_max: 4096u64, deadline_ms: 1000u64,
-        steps: DEFAULT_STEPS)
+    list.push(
+        mut exported,
+        Exported(
+            described: take entry_shape,
+            args_fp: 11u64,
+            result_fp: result_fp,
+            revision: dev_vector_bytes(3u8),
+        ),
+    )
+    let route = HttpBinding(
+        op: "read",
+        method: Get,
+        path: if which == 2u64 {
+            "/changed"
+        } else {
+            "/read"
+        },
+        entry: b"example/query",
+        fields: list.new(),
+        mode: Read,
+        ok_status: 200u16,
+        error_status: 422u16,
+        body_max: 0u64,
+        arg_max: 4096u64,
+        deadline_ms: 1000u64,
+        steps: DEFAULT_STEPS,
+    )
     let mut bindings: List[HttpDescribe] = list.new()
     list.push(mut bindings, HttpDescribe(binding: take route, defaults: list.new()))
     let (image, target) = if which == 4u64 {
@@ -36,16 +68,30 @@ fn dev_vector_description(which: u64) -> Describe {
     } else {
         (1u8, "cranelift")
     }
-    Describe(digest: dev_vector_bytes(image), target: target, n_place: if which == 1u64 {
-        8388608u64
-    } else {
-        16777216u64
-    }, revision: dev_vector_bytes(7u8), exported: take exported, tables: list.new(),
-        bindings: take bindings, hooks: list.new(), bucket_cutover: false, sizing: None)
+    Describe(
+        digest: dev_vector_bytes(image),
+        target: target,
+        n_place: if which == 1u64 {
+            8388608u64
+        } else {
+            16777216u64
+        },
+        revision: dev_vector_bytes(7u8),
+        exported: take exported,
+        tables: list.new(),
+        bindings: take bindings,
+        hooks: list.new(),
+        bucket_cutover: false,
+        sizing: None,
+    )
 }
 
-fn recovery_law_body(mut tx: store.Tx, unused: (), caller: Caller, take arg: u32) -> Result[u32,
-    u32] {
+fn recovery_law_body(
+    mut tx: store.Tx,
+    unused: (),
+    caller: Caller,
+    take arg: u32,
+) -> Result[u32, u32] {
     Ok(arg)
 }
 
@@ -56,8 +102,12 @@ fn recovery_in_key() -> bool {
     result.unwrap(transact_recovered(mut old, definition, 65536u64, DEFAULT_STEPS))
     result.unwrap(transact_unrecovered(mut replacement, definition, 65536u64, DEFAULT_STEPS))
     let entry = old.t.exported[0u64]
-    let old_want = Want(identity: clone(entry.described.identity), args_fp: entry.args_fp,
-        result_fp: entry.result_fp, recovery: entry.described.recovery)
+    let old_want = Want(
+        identity: clone(entry.described.identity),
+        args_fp: entry.args_fp,
+        result_fp: entry.result_fp,
+        recovery: entry.described.recovery,
+    )
     let key = wire_key(old_want)
     if let Ready(0u32) = answer_want(old, key, 0u32) {} else {
         return false
@@ -69,8 +119,9 @@ fn recovery_in_key() -> bool {
     let mut new_description: Bytes = list.new()
     result.unwrap(describe(old, mut old_description))
     result.unwrap(describe(replacement, mut new_description))
-    old_description != new_description && result.unwrap(release_digest(old.t.exported)) !=
-        result.unwrap(release_digest(replacement.t.exported))
+    old_description != new_description
+        && result.unwrap(release_digest(old.t.exported))
+            != result.unwrap(release_digest(replacement.t.exported))
 }
 
 fn describe_law_version(raw: Bytes, version: u32) -> Bytes {
@@ -101,26 +152,34 @@ fn describe_version_refuses() -> bool {
     let mut configurable: Describe = clone(description)
     configurable.bucket_cutover = true
     let restored = result.unwrap(decode_description(result.unwrap(encode_describe(configurable))))
-    if !restored.bucket_cutover || empty.bucket_cutover || result.unwrap(identity_digest(
-        restored)) == result.unwrap(identity_digest(empty)) {
+    if !restored.bucket_cutover
+        || empty.bucket_cutover
+        || result.unwrap(identity_digest(restored)) == result.unwrap(identity_digest(empty)) {
         fail("cutover capability absent from release identity")
     }
-    let hook = HookContract(role: Connect, identity: b"example/connect", revision: list.new(),
-        byte_limit: 1024u64, step_limit: 100u64)
+    let hook = HookContract(
+        role: Connect,
+        identity: b"example/connect",
+        revision: list.new(),
+        byte_limit: 1024u64,
+        step_limit: 100u64,
+    )
     let mut hooked = dev_vector_description(0u64)
     list.push(mut hooked.hooks, clone(hook))
     let hooked_payload = result.unwrap(encode_describe(hooked))
     let Ok(decoded) = decode_description(hooked_payload) else {
         return false
     }
-    if list.len(decoded.hooks) != 1u64 || decoded.hooks[0u64] != hook || result.unwrap(
-        identity_digest(decoded)) == result.unwrap(identity_digest(empty)) {
+    if list.len(decoded.hooks) != 1u64
+        || decoded.hooks[0u64] != hook
+        || result.unwrap(identity_digest(decoded)) == result.unwrap(identity_digest(empty)) {
         return false
     }
     for found in [3u32, 4u32, 5u32, 6u32, 7u32, 8u32, supported + 1u32] {
         match decode_description(describe_law_version(hooked_payload, found)) {
-            Error(UnsupportedDescribeVersion(actual, expected)) if actual == found && expected ==
-                supported => (),
+            Error(
+                UnsupportedDescribeVersion(actual, expected),
+            ) if actual == found && expected == supported => (),
             _ => return false,
         }
     }
@@ -160,24 +219,28 @@ fn identity_place[G: send](mut _reg: Registry[G, ()]) -> Result[(), RegisterErro
     Ok(())
 }
 
-fn identity_registration[G: send]() -> StaticFn[fn(mut Registry[G, ()]) -> Result[(),
-    RegisterError]] {
+fn identity_registration[G: send]() -> StaticFn[
+    fn(mut Registry[G, ()]) -> Result[(), RegisterError],
+] {
     code.describe(identity_place)
 }
 
 type IdentityWaitFor[T] = fn() -> T waits
 
-fn identity_waiting_registration[T]() -> StaticFn[fn(mut Registry[IdentityWaitFor[T], ()]) ->
-    Result[(), RegisterError]] {
+fn identity_waiting_registration[T]() -> StaticFn[
+    fn(mut Registry[IdentityWaitFor[T], ()]) -> Result[(), RegisterError],
+] {
     identity_registration()
 }
 
 @test
 fn nested_waits_entry_keys() -> Result[(), u64] {
-    let outer: StaticFn[fn(mut Registry[IdentityOuterWaits, ()]) -> Result[(), RegisterError]] =
-        code.describe(identity_place)
-    let inner: StaticFn[fn(mut Registry[IdentityInnerWaits, ()]) -> Result[(), RegisterError]] =
-        code.describe(identity_place)
+    let outer: StaticFn[
+        fn(mut Registry[IdentityOuterWaits, ()]) -> Result[(), RegisterError],
+    ] = code.describe(identity_place)
+    let inner: StaticFn[
+        fn(mut Registry[IdentityInnerWaits, ()]) -> Result[(), RegisterError],
+    ] = code.describe(identity_place)
     let a = code.identity(outer)
     let b = code.identity(inner)
     if a == b {
@@ -199,33 +262,58 @@ fn nested_waits_entry_keys() -> Result[(), u64] {
 }
 
 fn incident_effects(mut declaration: store.Declare) -> Result[store.Table[u64, u64], store.Error] {
-    let table = store.declare_table(mut declaration, "effects", std.codec.key_u64(),
-        std.codec.of_u64())?
+    let table = store.declare_table(
+        mut declaration,
+        "effects",
+        std.codec.key_u64(),
+        std.codec.of_u64(),
+    )?
     store.finish(mut declaration, take table)
 }
 
-fn incident_recovered_effect(mut tx: store.Tx, table: store.Table[u64, u64], _caller: Caller,
-    take value: u64) -> Result[u64, u32] {
+fn incident_recovered_effect(
+    mut tx: store.Tx,
+    table: store.Table[u64, u64],
+    _caller: Caller,
+    take value: u64,
+) -> Result[u64, u32] {
     store.put(mut tx, table, value, value) ?=> |_| 1u32
     Ok(value)
 }
 
-fn incident_unrecovered_effect(mut tx: store.Tx, table: store.Table[u64, u64], caller: Caller,
-    take value: u64) -> Result[u64, u32] {
+fn incident_unrecovered_effect(
+    mut tx: store.Tx,
+    table: store.Table[u64, u64],
+    caller: Caller,
+    take value: u64,
+) -> Result[u64, u32] {
     incident_recovered_effect(mut tx, table, caller, value)
 }
 
-fn incident_ordinary_place(mut entries: Registry[(), store.Table[u64, u64]]) -> Result[(),
-    RegisterError] {
-    transact_recovered(mut entries, code.describe(incident_recovered_effect), 65536u64,
-        DEFAULT_STEPS)?
-    transact_unrecovered(mut entries, code.describe(incident_unrecovered_effect), 65536u64,
-        DEFAULT_STEPS)
+fn incident_ordinary_place(
+    mut entries: Registry[(), store.Table[u64, u64]],
+) -> Result[(), RegisterError] {
+    transact_recovered(
+        mut entries,
+        code.describe(incident_recovered_effect),
+        65536u64,
+        DEFAULT_STEPS,
+    )?
+    transact_unrecovered(
+        mut entries,
+        code.describe(incident_unrecovered_effect),
+        65536u64,
+        DEFAULT_STEPS,
+    )
 }
 
 fn incident_request_key(entry: Exported) -> Bytes {
-    wire_key(Want(identity: clone(entry.described.identity), args_fp: entry.args_fp,
-        result_fp: entry.result_fp, recovery: entry.described.recovery))
+    wire_key(Want(
+        identity: clone(entry.described.identity),
+        args_fp: entry.args_fp,
+        result_fp: entry.result_fp,
+        recovery: entry.described.recovery,
+    ))
 }
 
 fn incident_request_arg(value: u64) -> Bytes {
@@ -234,32 +322,55 @@ fn incident_request_arg(value: u64) -> Bytes {
     take incident_bytes
 }
 
-fn incident_ordinary_requests(clock: Clock, inbox: Sender[HeadInput], replies: WirePort) ->
-    () waits {
+fn incident_ordinary_requests(
+    clock: Clock,
+    inbox: Sender[HeadInput],
+    replies: WirePort,
+) -> () waits {
     let mut entries: Registry[(), store.Table[u64, u64]] = registry()
     result.unwrap(incident_ordinary_place(mut entries))
     let caller = store.Caller(issuer: 2u8, subject: b"incident-law")
-    let recovered = head_request(clone(caller), store.StreamId(t: host.wall_ms(clock), n: 1u64),
-        0u64, incident_request_key(entries.t.exported[0u64]), incident_request_arg(40u64),
-        copy_port(replies))
+    let recovered = head_request(
+        clone(caller),
+        store.StreamId(t: host.wall_ms(clock), n: 1u64),
+        0u64,
+        incident_request_key(entries.t.exported[0u64]),
+        incident_request_arg(40u64),
+        copy_port(replies),
+    )
     result.unwrap(channel.send(inbox, RunRequests(take recovered)))
-    let local = LocalRequest(dispatch_ns: 0, id: 1u64, clock: clock,
-        deadline: 18446744073709551615u64, origin: Wire(None), caller: take caller,
-        key: incident_request_key(entries.t.exported[1u64]), arg: incident_request_arg(41u64),
+    let local = LocalRequest(
+        dispatch_ns: 0,
+        id: 1u64,
+        clock: clock,
+        deadline: 18446744073709551615u64,
+        origin: Wire(None),
+        caller: take caller,
+        key: incident_request_key(entries.t.exported[1u64]),
+        arg: incident_request_arg(41u64),
         lease: latest.new(arc.new(HeadLife(active: true))),
         identity: latest.new(arc.new(OwnerNumber(number: 0u64))),
-        seed: Some(arc.new(OwnerNumber(number: 0u64))))
+        seed: Some(arc.new(OwnerNumber(number: 0u64))),
+    )
     let mut items: List[HeadIn] = list.new()
     list.push(mut items, LocalRequested(take local))
-    result.unwrap(
-        channel.send(inbox, RunRequests(Requests(to: Some(copy_port(replies)), items: take items))))
+    result
+        .unwrap(channel.send(
+        inbox,
+        RunRequests(Requests(to: Some(copy_port(replies)), items: take items)),
+    ))
 }
 
 // CAC-5. Ordinary recovered and unrecovered calls commit their effects without
 // creating the Store table that would hold an incident tape or its reference.
 @test
-fn ordinary_serving_keeps_no_incident(parent: Dir, c: Clock, r: Random, tasks: Tasks,
-    trace_sink: Telemetry) -> Result[(), ()] waits {
+fn ordinary_serving_keeps_no_incident(
+    parent: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
     let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
@@ -270,9 +381,18 @@ fn ordinary_serving_keeps_no_incident(parent: Dir, c: Clock, r: Random, tasks: T
     incident_ordinary_requests(c, to, wire_port(channel.sender(answer)))
     let _ = take to
     let mail = result.unwrap(mailbox(4u64, RowsOnly))
-    result.unwrap(place_head(take first, code.describe(incident_ordinary_place), 65536u64,
-        code.describe(incident_effects), take inbox, take mail, tasks, 1048576u64,
-        head_telemetry(trace_sink, r, 1000000)))
+    result
+        .unwrap(place_head(
+        take first,
+        code.describe(incident_ordinary_place),
+        65536u64,
+        code.describe(incident_effects),
+        take inbox,
+        take mail,
+        tasks,
+        1048576u64,
+        head_telemetry(trace_sink, r, 1000000),
+    ))
     let _ = take received
     options.settings.create = Some(false)
     let mut reopened = result.unwrap(store.open(tasks, dir, c, r, options))

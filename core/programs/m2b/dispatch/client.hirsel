@@ -65,8 +65,13 @@ fn frame(name: String) -> Result[Option[Bytes], m2b.spool.Failure] {
     Ok(None)
 }
 
-fn send(d: Dir, c: Clock, seq: u64, name: String, mut s: m2b.spool.Stats) -> Result[Option[
-    m2b.spool.Reply], m2b.spool.Failure] waits {
+fn send(
+    d: Dir,
+    c: Clock,
+    seq: u64,
+    name: String,
+    mut s: m2b.spool.Stats,
+) -> Result[Option[m2b.spool.Reply], m2b.spool.Failure] waits {
     let Some(f) = frame(name)? else {
         return Ok(None)
     }

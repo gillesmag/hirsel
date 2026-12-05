@@ -4,8 +4,11 @@ pub fn schema(mut declaration: store.Declare) -> Result[store.Table[u64, u64], s
     store.finish(mut declaration, take table)
 }
 
-pub fn step(mut tx: store.Tx, table: store.Table[u64, u64], delta: u64) -> Result[u64,
-    store.Error] {
+pub fn step(
+    mut tx: store.Tx,
+    table: store.Table[u64, u64],
+    delta: u64,
+) -> Result[u64, store.Error] {
     let current = match store.fetch(tx, table, 0u64)? {
         Some(value) => value,
         None => 0u64,

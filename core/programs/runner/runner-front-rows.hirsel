@@ -5,8 +5,15 @@
 // Tell the Place the session ended and send the peer the Close frame. With `last`
 // the writer ends the connection after the frame; otherwise the row waits for the
 // peer's end or its close deadline. False when the connection has to go now.
-fn front_dismiss(mut group: FrontGroup, session: u64, mut row: FrontRow, take cause: FrontCause,
-    code: Option[u16], last: bool, out: Sender[FrontIn]) -> Option[bool] waits {
+fn front_dismiss(
+    mut group: FrontGroup,
+    session: u64,
+    mut row: FrontRow,
+    take cause: FrontCause,
+    code: Option[u16],
+    last: bool,
+    out: Sender[FrontIn],
+) -> Option[bool] waits {
     if row.state == Live {
         row.state = Dismissed
         row.told = true
@@ -19,18 +26,27 @@ fn front_dismiss(mut group: FrontGroup, session: u64, mut row: FrontRow, take ca
     let Some(sent) = code else {
         return Some(false)
     }
-    let queued = front_conn_write(mut group, row.connection,
-        CloseFrame(front_close_frame(sent), last))
+    let queued = front_conn_write(
+        mut group,
+        row.connection,
+        CloseFrame(front_close_frame(sent), last),
+    )
     if queued && !last {
-        deque.push_back(mut group.closing,
-            (std.clock.deadline_after_ms(host.mono_ns(group.clock), row.close_ms), session))
+        deque.push_back(
+            mut group.closing,
+            (std.clock.deadline_after_ms(host.mono_ns(group.clock), row.close_ms), session),
+        )
     }
     Some(queued)
 }
 
 // The connection writer has stopped serving application data.
-fn front_binding_ended(mut group: FrontGroup, session: u64, take cause: FrontCause, out: Sender[
-    FrontIn]) -> bool waits {
+fn front_binding_ended(
+    mut group: FrontGroup,
+    session: u64,
+    take cause: FrontCause,
+    out: Sender[FrontIn],
+) -> bool waits {
     let _ = map.remove(mut group.relayed_probes, session)
     let Some(take held) = map.remove(mut group.rows, session) else {
         return true
@@ -44,8 +60,13 @@ fn front_binding_ended(mut group: FrontGroup, session: u64, take cause: FrontCau
 // The peer's Close: the Place learns it at once and undelivered input is dropped. The
 // row writes what the Place still owes, and the Place's Close carries the echo; the
 // close deadline bounds the wait.
-fn front_echoing(mut group: FrontGroup, session: u64, mut row: FrontRow, code: u16, out: Sender[
-    FrontIn]) -> Option[bool] waits {
+fn front_echoing(
+    mut group: FrontGroup,
+    session: u64,
+    mut row: FrontRow,
+    code: u16,
+    out: Sender[FrontIn],
+) -> Option[bool] waits {
     if row.state != Live {
         return Some(true)
     }
@@ -57,8 +78,10 @@ fn front_echoing(mut group: FrontGroup, session: u64, mut row: FrontRow, code: u
     if !front_send(mut group, out, Closed(session, PeerClose(code))) {
         return None
     }
-    deque.push_back(mut group.closing,
-        (std.clock.deadline_after_ms(host.mono_ns(group.clock), row.close_ms), session))
+    deque.push_back(
+        mut group.closing,
+        (std.clock.deadline_after_ms(host.mono_ns(group.clock), row.close_ms), session),
+    )
     Some(true)
 }
 
@@ -85,8 +108,12 @@ fn front_row_state(group: FrontGroup, session: u64) -> Option[RowState] noalloc 
     }
 }
 
-fn front_row_flush(mut group: FrontGroup, session: u64, mut row: FrontRow, out: Sender[FrontIn]) ->
-    bool waits {
+fn front_row_flush(
+    mut group: FrontGroup,
+    session: u64,
+    mut row: FrontRow,
+    out: Sender[FrontIn],
+) -> bool waits {
     while row.credit > 0u64 {
         let Some((kind, take payload)) = deque.pop_front(mut row.backlog) else {
             break
@@ -132,8 +159,10 @@ fn front_forfeit(mut row: FrontRow, window: Bytes) -> bool noalloc {
     if list.len(window) != 44u64 {
         return false
     }
-    let spent = CreditAmount(calls: list.word_le(window, 28u64),
-        byte_count: list.word_le(window, 36u64))
+    let spent = CreditAmount(
+        calls: list.word_le(window, 28u64),
+        byte_count: list.word_le(window, 36u64),
+    )
     if !credit_within(row.spent, spent) || !credit_within(spent, row.granted) {
         return false
     }
@@ -144,8 +173,13 @@ fn front_forfeit(mut row: FrontRow, window: Bytes) -> bool noalloc {
 // Decode this session's next bytes. A message the grant does not cover, a text
 // or malformed frame and an unknown tag end this session alone; the bytes of
 // other sessions in the same take are untouched. None when the Place is gone.
-fn front_row_decode(mut group: FrontGroup, session: u64, mut row: FrontRow, data: Bytes,
-    out: Sender[FrontIn]) -> Option[bool] waits {
+fn front_row_decode(
+    mut group: FrontGroup,
+    session: u64,
+    mut row: FrontRow,
+    data: Bytes,
+    out: Sender[FrontIn],
+) -> Option[bool] waits {
     let mut cursor = 0u64
     let maximum = row.maximum
     let fixed = order.min(maximum, std.wsock.RECEIVE_LOAN_BYTES)
@@ -172,33 +206,41 @@ fn front_row_decode(mut group: FrontGroup, session: u64, mut row: FrontRow, data
         let remaining = if !row.hello {
             NO_CREDIT
         } else if stated {
-            CreditAmount(calls: int.saturating_sub(row.granted.calls, row.spent.calls),
-                byte_count: int.saturating_sub(row.granted.byte_count, row.spent.byte_count))
+            CreditAmount(
+                calls: int.saturating_sub(row.granted.calls, row.spent.calls),
+                byte_count: int.saturating_sub(row.granted.byte_count, row.spent.byte_count),
+            )
         } else {
-            CreditAmount(calls: int.widen(CALLS_MAX),
-                byte_count: int.saturating_sub(fixed, CALL_FRAME_HEADER_BYTES))
+            CreditAmount(
+                calls: int.widen(CALLS_MAX),
+                byte_count: int.saturating_sub(fixed, CALL_FRAME_HEADER_BYTES),
+            )
         }
         let held = row.scratch
         let spare = group.scratch_left
         let mut reserve = false
-        let decoded = std.websocket.next_admitted(mut row.decoder, data, mut cursor, scoped fn(
-            prefix: u64, have: u64, total: u64, text: bool) -> Result[u64, u16] {
-            let limit = wire_preflight(prefix, have, total, text, remaining, maximum)?
-            let tag: u32 = int.truncate(prefix)
-            if have >= 4u64 && tag != 1u32 {
-                if total <= fixed {
-                    return Ok(fixed)
-                }
-                if !held && !reserve {
-                    if spare < maximum {
-                        return Error(1013u16)
+        let decoded = std.websocket.next_admitted(
+            mut row.decoder,
+            data,
+            mut cursor,
+            scoped fn(prefix: u64, have: u64, total: u64, text: bool) -> Result[u64, u16] {
+                let limit = wire_preflight(prefix, have, total, text, remaining, maximum)?
+                let tag: u32 = int.truncate(prefix)
+                if have >= 4u64 && tag != 1u32 {
+                    if total <= fixed {
+                        return Ok(fixed)
                     }
-                    reserve = true
+                    if !held && !reserve {
+                        if spare < maximum {
+                            return Error(1013u16)
+                        }
+                        reserve = true
+                    }
+                    return Ok(maximum)
                 }
-                return Ok(maximum)
-            }
-            Ok(limit)
-        })
+                Ok(limit)
+            },
+        )
         if reserve {
             row.scratch = true
             group.scratch_left -= maximum
@@ -208,8 +250,9 @@ fn front_row_decode(mut group: FrontGroup, session: u64, mut row: FrontRow, data
             Ended => break,
             Text(_) => 1003u16,
             Reject(code) => code,
-            Closed(control) => return front_echoing(mut group, session, mut row,
-                front_close_code(control), out),
+            Closed(
+                control,
+            ) => return front_echoing(mut group, session, mut row, front_close_code(control), out),
             Ping(control) => {
                 let mut payload: Bytes = list.with_capacity(control.len)
                 std.websocket.control(control, mut payload)
@@ -242,8 +285,11 @@ fn front_row_decode(mut group: FrontGroup, session: u64, mut row: FrontRow, data
                     } else if tag == 1u32 {
                         match wire_call_cost(payload, remaining) {
                             Ok(cost) => {
-                                row.spent = CreditAmount(calls: row.spent.calls + cost.calls,
-                                    byte_count: row.spent.byte_count + cost.byte_count)
+                                row
+                                    .spent = CreditAmount(
+                                    calls: row.spent.calls + cost.calls,
+                                    byte_count: row.spent.byte_count + cost.byte_count,
+                                )
                                 deque.push_back(mut row.backlog, (1u8, take payload))
                                 0u16
                             },
@@ -259,15 +305,29 @@ fn front_row_decode(mut group: FrontGroup, session: u64, mut row: FrontRow, data
                 }
             },
         }
-        if refusal == 0u16 && row.uncovered > maximum + FRONT_ITEM_BYTES + row.credit *
-            FRONT_ITEM_BYTES {
+        if refusal == 0u16
+            && row.uncovered > maximum + FRONT_ITEM_BYTES + row.credit * FRONT_ITEM_BYTES {
             // A peer that exceeds the Place's grant and the row's allowance is refused.
-            return front_dismiss(mut group, session, mut row, Violation(1013u16), Some(1013u16),
-                false, out)
+            return front_dismiss(
+                mut group,
+                session,
+                mut row,
+                Violation(1013u16),
+                Some(1013u16),
+                false,
+                out,
+            )
         }
         if refusal != 0u16 {
-            return front_dismiss(mut group, session, mut row, Violation(refusal), Some(refusal),
-                false, out)
+            return front_dismiss(
+                mut group,
+                session,
+                mut row,
+                Violation(refusal),
+                Some(refusal),
+                false,
+                out,
+            )
         }
         if !front_row_flush(mut group, session, mut row, out) {
             return None
@@ -277,8 +337,14 @@ fn front_row_decode(mut group: FrontGroup, session: u64, mut row: FrontRow, data
         if !row.assembling {
             row.assembling = true
             row.serial += 1u64
-            deque.push_back(mut group.slow, (int.saturating_add(host.mono_ns(group.clock),
-                std.wsock.MESSAGE_NS), session, row.serial))
+            deque.push_back(
+                mut group.slow,
+                (
+                    int.saturating_add(host.mono_ns(group.clock), std.wsock.MESSAGE_NS),
+                    session,
+                    row.serial,
+                ),
+            )
         }
     } else {
         row.assembling = false
@@ -289,8 +355,13 @@ fn front_row_decode(mut group: FrontGroup, session: u64, mut row: FrontRow, data
 type FrontPieceSource = SharedPiece | RelayedPiece | LocalPiece
 
 // Return the next transport loan for a surviving row after it decodes this piece.
-fn front_row_bytes(mut group: FrontGroup, session: u64, data: Bytes, source: FrontPieceSource,
-    out: Sender[FrontIn]) -> bool waits {
+fn front_row_bytes(
+    mut group: FrontGroup,
+    session: u64,
+    data: Bytes,
+    source: FrontPieceSource,
+    out: Sender[FrontIn],
+) -> bool waits {
     let Some(take held) = map.remove(mut group.rows, session) else {
         return true
     }
@@ -348,8 +419,12 @@ fn front_row_end(mut group: FrontGroup, session: u64, out: Sender[FrontIn]) -> b
     }
 }
 
-fn front_on_writable(mut group: FrontGroup, key: u64, committed: u64, out: Option[Sender[
-    FrontIn]]) -> bool waits {
+fn front_on_writable(
+    mut group: FrontGroup,
+    key: u64,
+    committed: u64,
+    out: Option[Sender[FrontIn]],
+) -> bool waits {
     if h2_is_shared_key(key) {
         h2_shared_writable(mut group, h2_conn_id_from_key(key), committed)
     } else if (key & FRONT_LOCAL_WRITE_BIT) != 0u64 {
@@ -389,8 +464,9 @@ fn front_shared_ready(mut group: FrontGroup, out: Option[Sender[FrontIn]]) -> bo
             taken = 0u64
         }
         taken += 1u64
-        let writable = if map.len(group.local_inputs) == 0u64 && map.len(group.local_dials) ==
-            0u64 && group.blocked_writers == 0u64 {
+        let writable = if map.len(group.local_inputs) == 0u64
+            && map.len(group.local_dials) == 0u64
+            && group.blocked_writers == 0u64 {
             Error(TimedOut)
         } else {
             match group.shared {
@@ -452,8 +528,12 @@ fn front_shared_ready(mut group: FrontGroup, out: Option[Sender[FrontIn]]) -> bo
     }
 }
 
-fn front_local_handed(mut group: FrontGroup, session: u64, take input: Inbox[Bytes], out: Sender[
-    FrontIn]) -> bool waits {
+fn front_local_handed(
+    mut group: FrontGroup,
+    session: u64,
+    take input: Inbox[Bytes],
+    out: Sender[FrontIn],
+) -> bool waits {
     if !map.contains(group.rows, session) {
         return true
     }
@@ -505,10 +585,17 @@ fn front_local_ready(mut group: FrontGroup, session: u64, out: Sender[FrontIn]) 
 
 // Framed(session, frame maximum, close wait): the Place wrote the 101 and from
 // here the Front owns this session's WebSocket decoding.
-fn front_framed(mut group: FrontGroup, session: u64, maximum: u64, close_ms: u64, out: Sender[
-    FrontIn]) -> bool waits {
-    if session == 0u64 || session > group.last_session || maximum < 125u64 || maximum >
-        group.limits.frame - 128u64 {
+fn front_framed(
+    mut group: FrontGroup,
+    session: u64,
+    maximum: u64,
+    close_ms: u64,
+    out: Sender[FrontIn],
+) -> bool waits {
+    if session == 0u64
+        || session > group.last_session
+        || maximum < 125u64
+        || maximum > group.limits.frame - 128u64 {
         return false
     }
     let Some(id) = front_connection_of(group, session) else {
@@ -517,11 +604,32 @@ fn front_framed(mut group: FrontGroup, session: u64, maximum: u64, close_ms: u64
     if let Some(_) = map.get(group.rows, session) {
         return false
     }
-    map.insert(mut group.rows, session, box.new(FrontRow(connection: id,
-        decoder: std.websocket.decoder(Server, maximum), maximum, close_ms, granted: NO_CREDIT,
-        spent: NO_CREDIT, credit: 0u64, backlog: deque.new(), uncovered: 0u64, scratch: false,
-        shared: false, shared_key: 0u64, assembling: false, serial: 0u64, state: Live, told: false,
-        cause: None, stated: false, hello: false)))
+    map.insert(
+        mut group.rows,
+        session,
+        box
+            .new(FrontRow(
+            connection: id,
+            decoder: std.websocket.decoder(Server, maximum),
+            maximum,
+            close_ms,
+            granted: NO_CREDIT,
+            spent: NO_CREDIT,
+            credit: 0u64,
+            backlog: deque.new(),
+            uncovered: 0u64,
+            scratch: false,
+            shared: false,
+            shared_key: 0u64,
+            assembling: false,
+            serial: 0u64,
+            state: Live,
+            told: false,
+            cause: None,
+            stated: false,
+            hello: false,
+        )),
+    )
     if map.contains(group.h1_readers, id) {
         return h1_on_direct_frame(mut group, id, session, out)
     }
@@ -533,8 +641,13 @@ fn front_framed(mut group: FrontGroup, session: u64, maximum: u64, close_ms: u64
 
 // The grant is the cumulative total the Place has issued, so a repeated or late
 // Bound never gives back what arrived messages already spent.
-fn front_bound(mut group: FrontGroup, session: u64, calls: u64, byte_count: u64, out: Sender[
-    FrontIn]) -> bool waits {
+fn front_bound(
+    mut group: FrontGroup,
+    session: u64,
+    calls: u64,
+    byte_count: u64,
+    out: Sender[FrontIn],
+) -> bool waits {
     if session == 0u64 || session > group.last_session {
         return false
     }
@@ -542,8 +655,11 @@ fn front_bound(mut group: FrontGroup, session: u64, calls: u64, byte_count: u64,
         return option.is_none(front_connection_of(group, session))
     }
     let mut row = box.unbox(take held)
-    row.granted = CreditAmount(calls: order.max(row.granted.calls, calls),
-        byte_count: order.max(row.granted.byte_count, byte_count))
+    row
+        .granted = CreditAmount(
+        calls: order.max(row.granted.calls, calls),
+        byte_count: order.max(row.granted.byte_count, byte_count),
+    )
     let first = !row.stated
     row.stated = true
     let id = row.connection
@@ -557,11 +673,15 @@ fn front_bound(mut group: FrontGroup, session: u64, calls: u64, byte_count: u64,
             }
             let remaining = CreditAmount(
                 calls: int.saturating_sub(row.granted.calls, row.spent.calls),
-                byte_count: int.saturating_sub(row.granted.byte_count, row.spent.byte_count))
+                byte_count: int.saturating_sub(row.granted.byte_count, row.spent.byte_count),
+            )
             match wire_call_cost(payload, remaining) {
                 Ok(cost) => {
-                    row.spent = CreditAmount(calls: row.spent.calls + cost.calls,
-                        byte_count: row.spent.byte_count + cost.byte_count)
+                    row
+                        .spent = CreditAmount(
+                        calls: row.spent.calls + cost.calls,
+                        byte_count: row.spent.byte_count + cost.byte_count,
+                    )
                     row.uncovered -= list.len(payload) + FRONT_ITEM_BYTES
                     deque.push_back(mut row.backlog, (1u8, take payload))
                 },
@@ -591,8 +711,12 @@ fn front_bound(mut group: FrontGroup, session: u64, calls: u64, byte_count: u64,
     }
 }
 
-fn front_row_credit(mut group: FrontGroup, session: u64, grant: u64, out: Sender[FrontIn]) ->
-    bool waits {
+fn front_row_credit(
+    mut group: FrontGroup,
+    session: u64,
+    grant: u64,
+    out: Sender[FrontIn],
+) -> bool waits {
     let Some(take held) = map.remove(mut group.rows, session) else {
         return true
     }
@@ -613,8 +737,12 @@ fn front_row_credit(mut group: FrontGroup, session: u64, grant: u64, out: Sender
 // connection ends once it is written. Code 0 drops a Live row's transport at once. A
 // row already closing keeps what it owes the peer. The close deadline, the peer's end
 // or the writer's end finishes the connection.
-fn front_place_close(mut group: FrontGroup, session: u64, code: u16, out: Sender[FrontIn]) ->
-    bool waits {
+fn front_place_close(
+    mut group: FrontGroup,
+    session: u64,
+    code: u16,
+    out: Sender[FrontIn],
+) -> bool waits {
     let Some(id) = front_connection_of(group, session) else {
         return true
     }
@@ -633,8 +761,15 @@ fn front_place_close(mut group: FrontGroup, session: u64, code: u16, out: Sender
                 row.backlog = deque.new()
                 row.uncovered = 0u64
                 row.assembling = false
-                kept = match front_dismiss(mut group, session, mut row, Lost, Some(code), last,
-                    out) {
+                kept = match front_dismiss(
+                    mut group,
+                    session,
+                    mut row,
+                    Lost,
+                    Some(code),
+                    last,
+                    out,
+                ) {
                     Some(sent) => sent,
                     None => false,
                 }
@@ -655,8 +790,14 @@ fn front_place_close(mut group: FrontGroup, session: u64, code: u16, out: Sender
                 match map.get(group.connections, id) {
                     Some(client) => match view client.relay {
                         Some(rel) => match rel.writes {
-                            H1Write(conn, serial, tx) => match channel.try_send(tx,
-                                H1WriteOrder(conn, serial, FinishHttp1)) {
+                            H1Write(
+                                conn,
+                                serial,
+                                tx,
+                            ) => match channel.try_send(
+                                tx,
+                                H1WriteOrder(conn, serial, FinishHttp1),
+                            ) {
                                 Ok(()) => true,
                                 Error(_) => false,
                             },
@@ -816,8 +957,15 @@ fn front_release_staged(mut group: FrontGroup, out: Sender[FrontIn]) -> bool wai
     true
 }
 
-fn front_gate_unit(mut group: FrontGroup, generation: u64, session: u64, dep: u64,
-    release: FrontRelease, take data: Bytes, out: Sender[FrontIn]) -> bool waits {
+fn front_gate_unit(
+    mut group: FrontGroup,
+    generation: u64,
+    session: u64,
+    dep: u64,
+    release: FrontRelease,
+    take data: Bytes,
+    out: Sender[FrontIn],
+) -> bool waits {
     if generation != group.limits.generation {
         return true
     }
@@ -832,19 +980,53 @@ fn front_gate_unit(mut group: FrontGroup, generation: u64, session: u64, dep: u6
     true
 }
 
-fn new_front_group(tasks: Tasks, clock: Clock, take cfg: std.http.Config, limits: GroupLimits,
-    take index: std.router.RouteIndex, take routing: Option[FrontRouting], take shared: Option[
-    SharedReceive], take events: Sender[FrontEvent]) -> Result[FrontGroup, NetError] {
-    Ok(FrontGroup(connections: map.new(), h1_readers: map.new(), h1_writers: map.new(),
-        local_dials: map.new(), write_ready: deque.new(), active_writers: 0u64,
-        blocked_writers: 0u64, relayed_probes: map.new(), sessions: map.new(), rows: map.new(),
-        local_inputs: map.new(), shared: take shared,
-        piece: list.with_capacity(std.wsock.RECEIVE_LOAN_BYTES), scratch_left: limits.scratch,
-        spans: list.new(), batch: list.new(), closing: deque.new(), slow: deque.new(),
-        last_connection: 0u64, last_session: 0u64, cfg: take cfg, limits, index: arc.new(
-        take index), clock, tasks, events: take events, legs: map.new(), routing: take routing,
-        h2: None, draining_work: map.new(), refusals: list.new(), refusing: 0u64, watermark: 0u64,
-        staged: deque.new(), staged_sessions: map.new()))
+fn new_front_group(
+    tasks: Tasks,
+    clock: Clock,
+    take cfg: std.http.Config,
+    limits: GroupLimits,
+    take index: std.router.RouteIndex,
+    take routing: Option[FrontRouting],
+    take shared: Option[SharedReceive],
+    take events: Sender[FrontEvent],
+) -> Result[FrontGroup, NetError] {
+    Ok(FrontGroup(
+        connections: map.new(),
+        h1_readers: map.new(),
+        h1_writers: map.new(),
+        local_dials: map.new(),
+        write_ready: deque.new(),
+        active_writers: 0u64,
+        blocked_writers: 0u64,
+        relayed_probes: map.new(),
+        sessions: map.new(),
+        rows: map.new(),
+        local_inputs: map.new(),
+        shared: take shared,
+        piece: list.with_capacity(std.wsock.RECEIVE_LOAN_BYTES),
+        scratch_left: limits.scratch,
+        spans: list.new(),
+        batch: list.new(),
+        closing: deque.new(),
+        slow: deque.new(),
+        last_connection: 0u64,
+        last_session: 0u64,
+        cfg: take cfg,
+        limits,
+        index: arc.new(take index),
+        clock,
+        tasks,
+        events: take events,
+        legs: map.new(),
+        routing: take routing,
+        h2: None,
+        draining_work: map.new(),
+        refusals: list.new(),
+        refusing: 0u64,
+        watermark: 0u64,
+        staged: deque.new(),
+        staged_sessions: map.new(),
+    ))
 }
 
 fn relay_front_readiness(take job: (Receiver[u64], Sender[FrontEvent])) waits {
@@ -856,8 +1038,12 @@ fn relay_front_readiness(take job: (Receiver[u64], Sender[FrontEvent])) waits {
     }
 }
 
-fn read_front_head(mut input: ReadHalf, mut data: Bytes, cfg: std.http.Config, until: Until) ->
-    Result[std.http1.Head, u16] waits {
+fn read_front_head(
+    mut input: ReadHalf,
+    mut data: Bytes,
+    cfg: std.http.Config,
+    until: Until,
+) -> Result[std.http1.Head, u16] waits {
     let mut cursor = std.http1.cursor()
     let mut head = std.http1.head()
     loop {
@@ -871,8 +1057,10 @@ fn read_front_head(mut input: ReadHalf, mut data: Bytes, cfg: std.http.Config, u
         if visible == cfg.head_max {
             return Error(431u16)
         }
-        let allowance = order.min(cfg.head_max - visible, order.min(8192u64, cfg.pipeline_max +
-            1u64))
+        let allowance = order.min(
+            cfg.head_max - visible,
+            order.min(8192u64, cfg.pipeline_max + 1u64),
+        )
         if let Error(_) = list.try_reserve(mut data, allowance) {
             return Error(503u16)
         }
@@ -916,33 +1104,61 @@ fn front_refusal_worker_bytes(cfg: std.http.Config) -> u64 noalloc {
 
 fn front_refusal_pool_bytes(cfg: std.http.Config) -> u64 {
     let count = cfg.refuse_max
-    let row = option.unwrap(charge.channel(bytes[FrontRefusalJob], 1u64)) + charged_task(
-        front_refusal_worker_bytes(cfg))
+    let row = option.unwrap(charge.channel(bytes[FrontRefusalJob], 1u64))
+        + charged_task(front_refusal_worker_bytes(cfg))
     option.unwrap(charge.seq(bytes[FrontRefusalSlot], count)) + count * row
 }
 
-fn front_refusal_pool(cfg: std.http.Config, tasks: Tasks, clock: Clock, events: Sender[
-    FrontEvent]) -> Result[List[FrontRefusalSlot], NetError] {
+fn front_refusal_pool(
+    cfg: std.http.Config,
+    tasks: Tasks,
+    clock: Clock,
+    events: Sender[FrontEvent],
+) -> Result[List[FrontRefusalSlot], NetError] {
     let mut pool: List[FrontRefusalSlot] = list.new()
     list.try_reserve(mut pool, cfg.refuse_max) ?=> |_| Exhausted
     for position in 0u64 .. cfg.refuse_max {
-        let (take to, take jobs): (Sender[FrontRefusalJob], Receiver[FrontRefusalJob]) =
-            channel.new(1u64)
-        let running = task.try_spawn(tasks, bytes front_refusal_worker_bytes(cfg),
-            FrontRefusalWorker(jobs: take jobs, events: channel.sender(events), cfg: clone(cfg),
-            clock, position: position), run_front_refusals) ?=> |_| Exhausted
+        let (
+            take to,
+            take jobs,
+        ): (Sender[FrontRefusalJob], Receiver[FrontRefusalJob]) = channel.new(1u64)
+        let running = task.try_spawn(
+            tasks,
+            bytes front_refusal_worker_bytes(cfg),
+            FrontRefusalWorker(
+                jobs: take jobs,
+                events: channel.sender(events),
+                cfg: clone(cfg),
+                clock,
+                position: position,
+            ),
+            run_front_refusals,
+        )
+            ?=> |_| Exhausted
         list.push(mut pool, FrontRefusalSlot(to: take to, running: take running, busy: false))
     }
     Ok(take pool)
 }
 
-fn front_refuse_halves(mut pool: List[FrontRefusalSlot], take reader: ReadHalf,
-    take writer: WriteHalf, take prior: Bytes, accepted: u64) -> bool {
+fn front_refuse_halves(
+    mut pool: List[FrontRefusalSlot],
+    take reader: ReadHalf,
+    take writer: WriteHalf,
+    take prior: Bytes,
+    accepted: u64,
+) -> bool {
     for position in 0u64 .. list.len(pool) {
         if !pool[position].busy {
             pool[position].busy = true
-            return match channel.try_send(pool[position].to, FrontRefusalJob(reader: take reader,
-                writer: take writer, prior: take prior, accepted)) {
+            return match channel.try_send(
+                pool[position].to,
+                FrontRefusalJob(
+                    reader: take reader,
+                    writer: take writer,
+                    prior: take prior,
+                    accepted,
+                ),
+            ) {
                 Ok(()) => true,
                 Error(_) => false,
             }
@@ -951,8 +1167,13 @@ fn front_refuse_halves(mut pool: List[FrontRefusalSlot], take reader: ReadHalf,
     false
 }
 
-fn front_try_refuse_halves(mut group: FrontGroup, take reader: ReadHalf, take writer: WriteHalf,
-    take prior: Bytes, accepted: u64) -> bool {
+fn front_try_refuse_halves(
+    mut group: FrontGroup,
+    take reader: ReadHalf,
+    take writer: WriteHalf,
+    take prior: Bytes,
+    accepted: u64,
+) -> bool {
     if group.refusing >= list.len(group.refusals) {
         return false
     }
@@ -973,17 +1194,23 @@ fn front_refusal_status(raw: Bytes, head: std.http1.Head, maximum: u64) -> Resul
     if meta.connect {
         return Error(501u16)
     }
-    let _ = std.http_connection_fields.frame_fields(raw, view head, fields,
-        maximum) ?=> |problem| problem.status
+    let _ = std.http_connection_fields.frame_fields(raw, view head, fields, maximum)
+        ?=> |problem| problem.status
     Ok(())
 }
 
 fn run_front_refusals(take job: FrontRefusalWorker) waits {
-    let FrontRefusalWorker(jobs: take jobs, events: take events, cfg: take cfg, clock, position) =
-        take job
+    let FrontRefusalWorker(
+        jobs: take jobs,
+        events: take events,
+        cfg: take cfg,
+        clock,
+        position,
+    ) = take job
     let mut raw: Bytes = list.with_capacity(cfg.head_max)
-    while let Ok(FrontRefusalJob(reader: take source, writer: take sink, prior: take prior,
-        accepted)) = channel.receive(jobs) {
+    while let Ok(
+        FrontRefusalJob(reader: take source, writer: take sink, prior: take prior, accepted),
+    ) = channel.receive(jobs) {
         let mut reader = take source
         let mut writer = take sink
         let end = std.clock.deadline_after_ms(accepted, cfg.refuse_ms)

@@ -6,27 +6,63 @@ fn schema(mut _declaration: store.Declare) -> Result[(), store.Error] {
     Ok(())
 }
 
-fn place_setup(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args) -> Result[
-    runner.HostedConfig[(), (), (), ()], Exit] {
-    Ok(runner.HostedConfig(directory: dir, sizes: store.default_settings(),
-        selection: runner.launch_selection(args)?, place: code.describe(register),
-        n_place: 1048576u64, schema: code.describe(schema),
+fn place_setup(
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+) -> Result[runner.HostedConfig[(), (), (), ()], Exit] {
+    Ok(runner.HostedConfig(
+        directory: dir,
+        sizes: store.default_settings(),
+        selection: runner.launch_selection(args)?,
+        place: code.describe(register),
+        n_place: 1048576u64,
+        schema: code.describe(schema),
         session: runner.wire_defaults(65536u64, std.http_origin.native_origin()),
-        max_sessions: 2u64, proxies: list.new(), publisher_bytes: Some(8388608u64), tasks: tasks,
-        clock: clock, random: random, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
-        wire: None, grants: None, triggers: None, idle: None, http: None, members: None))
+        max_sessions: 2u64,
+        proxies: list.new(),
+        publisher_bytes: Some(8388608u64),
+        tasks: tasks,
+        clock: clock,
+        random: random,
+        stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+        wire: None,
+        grants: None,
+        triggers: None,
+        idle: None,
+        http: None,
+        members: None,
+    ))
 }
 
-pub fn main(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args) -> Result[(),
-    Exit] waits {
-    let Some(_) = runner.launch_factory(clock, code.describe(register), code.describe(schema),
-        code.describe(serve))? else {
+pub fn main(
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+) -> Result[(), Exit] waits {
+    let Some(
+        _,
+    ) = runner.launch_factory(
+        clock,
+        code.describe(register),
+        code.describe(schema),
+        code.describe(serve),
+    )? else {
         return Ok(())
     }
     runner.store_hosted(place_setup(dir, clock, random, tasks, args)?)
 }
 
-fn serve(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args) -> Result[(),
-    Exit] waits {
+fn serve(
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+) -> Result[(), Exit] waits {
     runner.serve_hosted(args, place_setup(dir, clock, random, tasks, args)?)
 }

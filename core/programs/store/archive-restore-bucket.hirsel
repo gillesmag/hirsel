@@ -3,8 +3,11 @@ pub type RestoreNamespaces: send {
     host_stream: Option[s3.Bucket]
 }
 
-fn restore_disjoint(dest: s3.Bucket, source: RestoreSource, names: RestoreNamespaces) -> Result[(),
-    Error] {
+fn restore_disjoint(
+    dest: s3.Bucket,
+    source: RestoreSource,
+    names: RestoreNamespaces,
+) -> Result[(), Error] {
     if dest.prefix == "" {
         return Error(Missing("destination prefix"))
     }
@@ -31,8 +34,11 @@ fn restore_disjoint(dest: s3.Bucket, source: RestoreSource, names: RestoreNamesp
 
 // Says whether the destination holds a warm hint, which is advice and never
 // a reason to refuse (§13.2).
-fn restore_check_keys(mut dst: s3.Client, held: Map[String, ()], op_ms: u64) -> Result[bool,
-    Error] waits {
+fn restore_check_keys(
+    mut dst: s3.Client,
+    held: Map[String, ()],
+    op_ms: u64,
+) -> Result[bool, Error] waits {
     let mut hinted = false
     let mut batch: List[s3.Entry] = list.with_capacity(int.widen(s3.LIST_PAGE_MAX))
     let mut after = string.new()
@@ -65,14 +71,24 @@ fn restore_check_keys(mut dst: s3.Client, held: Map[String, ()], op_ms: u64) -> 
 
 const RESTORE_RESERVATION: String = "restore-reservation"
 
-fn restore_bucket_reservation(mut dst: s3.Client, origin: manifest.RestoreOrigin, exact_retry: bool,
-    r: Random, op_ms: u64) -> Result[(StoreId, manifest.RestoreOrigin), Error] waits {
+fn restore_bucket_reservation(
+    mut dst: s3.Client,
+    origin: manifest.RestoreOrigin,
+    exact_retry: bool,
+    r: Random,
+    op_ms: u64,
+) -> Result[(StoreId, manifest.RestoreOrigin), Error] waits {
     reserve_bucket_child(mut dst, origin, exact_retry, r, op_ms, None)
 }
 
-fn reserve_bucket_child(mut dst: s3.Client, origin: manifest.RestoreOrigin, exact_retry: bool,
-    r: Random, op_ms: u64, expected: Option[types.StoreKey]) -> Result[(StoreId,
-    manifest.RestoreOrigin), Error] waits {
+fn reserve_bucket_child(
+    mut dst: s3.Client,
+    origin: manifest.RestoreOrigin,
+    exact_retry: bool,
+    r: Random,
+    op_ms: u64,
+    expected: Option[types.StoreKey],
+) -> Result[(StoreId, manifest.RestoreOrigin), Error] waits {
     let mut raw: Bytes = list.with_capacity(4096)
     let fetching = s3.deadline_after_ms(dst, op_ms)
     match history.history_fetch(mut dst, RESTORE_RESERVATION, mut raw, fetching) {
@@ -94,16 +110,22 @@ fn reserve_bucket_child(mut dst: s3.Client, origin: manifest.RestoreOrigin, exac
             fence.origin = Some(origin)
             let data = failure_result_from_rep(manifest.disk_page_manifest_bytes(child, fence))?
             let storing = s3.deadline_after_ms(dst, op_ms)
-            let (result_put, _) = s3.store_if_retry(mut dst, RESTORE_RESERVATION, Absent, take data,
-                storing)
+            let (
+                result_put,
+                _,
+            ) = s3.store_if_retry(mut dst, RESTORE_RESERVATION, Absent, take data, storing)
             match take result_put {
                 Ok(_) => (),
                 Error(Uncertain(_)) => (),
                 Error(take problem) => return Error(Remote(take problem)),
             }
             let rereading = s3.deadline_after_ms(dst, op_ms)
-            let _ = failure_result_from_rep(
-                history.history_fetch(mut dst, RESTORE_RESERVATION, mut raw, rereading))?
+            let _ = failure_result_from_rep(history.history_fetch(
+                mut dst,
+                RESTORE_RESERVATION,
+                mut raw,
+                rereading,
+            ))?
         },
         Error(take other) => return Error(failure_from_rep(take other)),
     }
@@ -111,15 +133,18 @@ fn reserve_bucket_child(mut dst: s3.Client, origin: manifest.RestoreOrigin, exac
     let Some(saved) = fence.origin else {
         return Error(Exists("restore destination"))
     }
-    if (expected != None && expected != Some(store_key_to_rep(id))) || id == store_key_from_rep(
-        origin.parent) || !restore_matches(saved, origin, exact_retry) {
+    if (expected != None && expected != Some(store_key_to_rep(id)))
+        || id == store_key_from_rep(origin.parent)
+        || !restore_matches(saved, origin, exact_retry) {
         return Error(Exists("restore destination"))
     }
     Ok((id, saved))
 }
 
-fn read_restore_bucket_head(mut dst: s3.Client, op_ms: u64) -> Result[Option[history.HistoryHead],
-    Error] waits {
+fn read_restore_bucket_head(
+    mut dst: s3.Client,
+    op_ms: u64,
+) -> Result[Option[history.HistoryHead], Error] waits {
     let mut body = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_LIMIT))?
     let fetching = s3.deadline_after_ms(dst, op_ms)
     match history.history_fetch_head(mut dst, mut body, fetching) {
@@ -133,19 +158,33 @@ fn read_restore_bucket_head(mut dst: s3.Client, op_ms: u64) -> Result[Option[his
     Ok(Some(capture.head))
 }
 
-fn read_restore_bucket_checkpoint(mut dst: s3.Client, head: history.HistoryHead, op_ms: u64) ->
-    Result[(history.HistoryMark, Bytes, manifest.PageManifest), Error] waits {
+fn read_restore_bucket_checkpoint(
+    mut dst: s3.Client,
+    head: history.HistoryHead,
+    op_ms: u64,
+) -> Result[(history.HistoryMark, Bytes, manifest.PageManifest), Error] waits {
     let marking = s3.deadline_after_ms(dst, op_ms)
-    let (take mark, take entry) = failure_result_from_rep(
-        history.history_checkpoint(mut dst, head, marking))?
+    let (
+        take mark,
+        take entry,
+    ) = failure_result_from_rep(history.history_checkpoint(mut dst, head, marking))?
     let reading = s3.deadline_after_ms(dst, op_ms)
-    let take m = failure_result_from_rep(
-        history.history_read_manifest(mut dst, head.store, mark, head.checkpoint.seq, reading))?
+    let take m = failure_result_from_rep(history.history_read_manifest(
+        mut dst,
+        head.store,
+        mark,
+        head.checkpoint.seq,
+        reading,
+    ))?
     Ok((take mark, take entry, take m))
 }
 
-fn restore_bucket_published(mut dst: s3.Client, origin: manifest.RestoreOrigin, exact_retry: bool,
-    op_ms: u64) -> Result[Option[(StoreId, manifest.RestoreOrigin)], Error] waits {
+fn restore_bucket_published(
+    mut dst: s3.Client,
+    origin: manifest.RestoreOrigin,
+    exact_retry: bool,
+    op_ms: u64,
+) -> Result[Option[(StoreId, manifest.RestoreOrigin)], Error] waits {
     let Some(head) = read_restore_bucket_head(mut dst, op_ms)? else {
         return Ok(None)
     }
@@ -161,14 +200,19 @@ fn restore_bucket_published(mut dst: s3.Client, origin: manifest.RestoreOrigin, 
 
 // Verify the published successor without taking a writer claim. Enrollment must use this
 // exact predecessor in its first claim CAS, which closes the race with a concurrent opener.
-pub fn verify_restored_bucket(mut dst: s3.Client, receipt: Restored, op_ms: u64) -> Result[Claim,
-    Error] waits {
+pub fn verify_restored_bucket(
+    mut dst: s3.Client,
+    receipt: Restored,
+    op_ms: u64,
+) -> Result[Claim, Error] waits {
     if s3.bucket_config(dst).prefix == "" {
         return Error(Missing("destination prefix"))
     }
     let head = read_restore_bucket_head(mut dst, op_ms)? ?=> |_| NotFound
-    if head.pair.epoch != 1 || head.authority_kind != 1 || head.entry.seq != 1 ||
-        !history.history_ref_matches(head.entry, head.checkpoint) {
+    if head.pair.epoch != 1
+        || head.authority_kind != 1
+        || head.entry.seq != 1
+        || !history.history_ref_matches(head.entry, head.checkpoint) {
         return Error(Exists("Bucket child is already claimed"))
     }
     if let Some(_) = head.origin {
@@ -189,22 +233,51 @@ pub fn verify_restored_bucket(mut dst: s3.Client, receipt: Restored, op_ms: u64)
         return Error(NotCurrent(point.main_version))
     }
     let finding = s3.deadline_after_ms(dst, op_ms)
-    let locator = failure_result_from_rep(
-        history.history_locator(mut dst, head, mark, entry, finding))?
+    let locator = failure_result_from_rep(history.history_locator(
+        mut dst,
+        head,
+        mark,
+        entry,
+        finding,
+    ))?
     let name = failure_result_from_rep(history.history_read_key("m-", mark.manifest))?
-    let _ = failure_result_from_rep(object_writer.validate_bucket_graph(mut dst, locator,
-        EachRequest(op_ms), head.store, name, take m, true, None))?
+    let _ = failure_result_from_rep(object_writer.validate_bucket_graph(
+        mut dst,
+        locator,
+        EachRequest(op_ms),
+        head.store,
+        name,
+        take m,
+        true,
+        None,
+    ))?
     claim_from_pair(head.pair)
 }
 
-fn restore_emit_bucket(mut dst: s3.Client, d: Dir, child: StoreId, origin: manifest.RestoreOrigin,
-    release: RestoreRelease, level_name: String, r: Random, op_ms: u64) -> Result[(), Error] waits {
+fn restore_emit_bucket(
+    mut dst: s3.Client,
+    d: Dir,
+    child: StoreId,
+    origin: manifest.RestoreOrigin,
+    release: RestoreRelease,
+    level_name: String,
+    r: Random,
+    op_ms: u64,
+) -> Result[(), Error] waits {
     emit_bucket_foundation(mut dst, d, child, origin, release, level_name, r, op_ms, None)
 }
 
-fn emit_bucket_foundation(mut dst: s3.Client, d: Dir, child: StoreId,
-    origin: manifest.RestoreOrigin, release: RestoreRelease, level_name: String, r: Random,
-    op_ms: u64, preview: Option[View[pager.PreviewRead]]) -> Result[(), Error] waits {
+fn emit_bucket_foundation(
+    mut dst: s3.Client,
+    d: Dir,
+    child: StoreId,
+    origin: manifest.RestoreOrigin,
+    release: RestoreRelease,
+    level_name: String,
+    r: Random,
+    op_ms: u64,
+    preview: Option[View[pager.PreviewRead]],
+) -> Result[(), Error] waits {
     let (owner, take selected) = read_page_manifest_file(d)?
     let mut m = take selected
     if owner != child || !restore_same_origin(m, origin) {
@@ -223,8 +296,16 @@ fn emit_bucket_foundation(mut dst: s3.Client, d: Dir, child: StoreId,
         list.push(mut refs, item)
     }
     let locating = s3.deadline_after_ms(dst, op_ms)
-    let root = failure_result_from_rep(
-        history.history_make_locator(mut dst, id, 1, 1, 1, take refs, mut workspace, locating))?
+    let root = failure_result_from_rep(history.history_make_locator(
+        mut dst,
+        id,
+        1,
+        1,
+        1,
+        take refs,
+        mut workspace,
+        locating,
+    ))?
     // The staging Directory may have cut after suffix replay. The first
     // Bucket MARK owns these roots at its own checkpoint coordinates.
     m.generation = 1
@@ -232,45 +313,99 @@ fn emit_bucket_foundation(mut dst: s3.Client, d: Dir, child: StoreId,
     m.prev_first = 1
     m.main_transition = false
     let manifesting = s3.deadline_after_ms(dst, op_ms)
-    let mref = failure_result_from_rep(
-        history.history_create_manifest(mut dst, id, 1, 1, m, mut workspace, manifesting))?
+    let mref = failure_result_from_rep(history.history_create_manifest(
+        mut dst,
+        id,
+        1,
+        1,
+        m,
+        mut workspace,
+        manifesting,
+    ))?
     let ctx = format.DiskContext(store: id, role: 2, seq: 1)
     let pred = pages.HistoryRef(seq: 0, epoch: 0, len: 0, digest: 0)
     let act = history.HistoryActivation(number: release.activation, binding: release.binding)
     let size = 229 + 32 * list.len(root.rows)
-    failure_result_from_rep(types.capacity(list.try_reserve(mut workspace.packet, size +
-        format.BINDING_BYTES)))?
+    failure_result_from_rep(types
+        .capacity(list.try_reserve(mut workspace.packet, size + format.BINDING_BYTES)))?
     failure_result_from_rep(types.capacity(list.try_reserve(mut workspace.compare, size)))?
-    let base = failure_result_from_rep(history.history_checkpoint_packet(mut workspace.packet, ctx,
-        1, 1, pred, mref, history.HistoryRetention(floor: 1, earlier: list.new()), root, act))?
+    let base = failure_result_from_rep(history.history_checkpoint_packet(
+        mut workspace.packet,
+        ctx,
+        1,
+        1,
+        pred,
+        mref,
+        history.HistoryRetention(floor: 1, earlier: list.new()),
+        root,
+        act,
+    ))?
     let ekey = failure_result_from_rep(history.history_read_key("e-", base))?
     let creating = s3.deadline_after_ms(dst, op_ms)
-    failure_result_from_rep(history.history_create(mut dst, ekey, mut workspace.packet,
-        mut workspace.compare, creating))?
+    failure_result_from_rep(history.history_create(
+        mut dst,
+        ekey,
+        mut workspace.packet,
+        mut workspace.compare,
+        creating,
+    ))?
     let checking = s3.deadline_after_ms(dst, op_ms)
-    failure_result_from_rep(
-        history.history_check_conditions(mut dst, ekey, mut workspace.packet, checking))?
+    failure_result_from_rep(history.history_check_conditions(
+        mut dst,
+        ekey,
+        mut workspace.packet,
+        checking,
+    ))?
     let holder = failure_result_from_rep(types.capacity(types.disk_identity(r)))?
-    let head = history.HistoryHead(authority_kind: 1, store: id,
-        pair: history.HistoryPair(epoch: 1, holder), activation: release.activation, entry: base,
-        checkpoint: base, floor: 1, binding: release.binding, origin: None)
+    let head = history.HistoryHead(
+        authority_kind: 1,
+        store: id,
+        pair: history.HistoryPair(epoch: 1, holder),
+        activation: release.activation,
+        entry: base,
+        checkpoint: base,
+        floor: 1,
+        binding: release.binding,
+        origin: None,
+    )
     let marking = s3.deadline_after_ms(dst, op_ms)
-    let (take mark, take entry) = failure_result_from_rep(
-        history.history_checkpoint(mut dst, head, marking))?
+    let (
+        take mark,
+        take entry,
+    ) = failure_result_from_rep(history.history_checkpoint(mut dst, head, marking))?
     let reading = s3.deadline_after_ms(dst, op_ms)
-    let checked = failure_result_from_rep(
-        history.history_read_manifest(mut dst, id, mark, 1, reading))?
+    let checked = failure_result_from_rep(history.history_read_manifest(
+        mut dst,
+        id,
+        mark,
+        1,
+        reading,
+    ))?
     let finding = s3.deadline_after_ms(dst, op_ms)
-    let located = failure_result_from_rep(
-        history.history_locator(mut dst, head, mark, entry, finding))?
+    let located = failure_result_from_rep(history.history_locator(
+        mut dst,
+        head,
+        mark,
+        entry,
+        finding,
+    ))?
     for chunk in history.locator_chunks(located) {
         expiry_hold(mut held, failure_result_from_rep(history.history_read_key("l-", chunk))?)?
     }
     let mname = failure_result_from_rep(history.history_read_key("m-", mref))?
     expiry_hold(mut held, mname)?
     expiry_hold(mut held, ekey)?
-    let _ = failure_result_from_rep(object_writer.validate_bucket_preview(mut dst, located,
-        EachRequest(op_ms), id, mname, take checked, true, None, preview))?
+    let _ = failure_result_from_rep(object_writer.validate_bucket_preview(
+        mut dst,
+        located,
+        EachRequest(op_ms),
+        id,
+        mname,
+        take checked,
+        true,
+        None,
+        preview,
+    ))?
     match restore_check_keys(mut dst, held, op_ms) {
         Ok(_) => (),
         Error(Exists(_)) => {
@@ -285,16 +420,25 @@ fn emit_bucket_foundation(mut dst: s3.Client, d: Dir, child: StoreId,
     }
     let config = history.object_history_config(s3.bucket_config(dst), string.from(level_name))
     let metadata = failure_result_from_rep(history.history_config_bytes(config))?
-    failure_result_from_rep(
-        history.history_encode_register_head(mut workspace.body, head, metadata, None))?
+    failure_result_from_rep(history.history_encode_register_head(
+        mut workspace.body,
+        head,
+        metadata,
+        None,
+    ))?
     if let Some(source) = preview {
         failure_result_from_rep(pager.preview_recheck(source))?
     }
     let issuing = s3.deadline_after_ms(dst, op_ms)
     let sent = history.history_write_head_issue(mut dst, Absent, mut workspace.body, issuing)
     let finishing = s3.deadline_after_ms(dst, op_ms)
-    let written = history.history_write_head_finish(mut dst, take sent, mut workspace.body,
-        mut workspace.witness, finishing)
+    let written = history.history_write_head_finish(
+        mut dst,
+        take sent,
+        mut workspace.body,
+        mut workspace.witness,
+        finishing,
+    )
     if let HistoryConflict(_) = written {
         failure_result_from_rep(history.history_require_serving_head(workspace.witness, dst))?
     }

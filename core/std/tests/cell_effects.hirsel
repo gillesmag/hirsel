@@ -10,10 +10,12 @@ fn add_then_spin(mut n: u64, take by: u64) {
 // expect: run persists_across_caught_stops() = 111
 fn persists_across_caught_stops() -> u64 {
     let c = cell.new(0u64)
-    let failed = isolate(fn() {
-        cell.set(c, 1);
-        fail("after the set")
-    })
+    let failed = isolate(
+        fn() {
+            cell.set(c, 1);
+            fail("after the set")
+        },
+    )
     if let Ok(Ok(())) = take failed {
         return 0
     }

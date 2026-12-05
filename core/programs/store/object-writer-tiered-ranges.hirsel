@@ -1,5 +1,8 @@
-fn tiered_window_cache_store(mut index: pager.PackCacheIndex, request: pager.TieredBucketGet,
-    raw: Bytes) -> pager.PackCacheKey waits {
+fn tiered_window_cache_store(
+    mut index: pager.PackCacheIndex,
+    request: pager.TieredBucketGet,
+    raw: Bytes,
+) -> pager.PackCacheKey waits {
     let item = request.pack_ref
     let key = pager.pack_cache_key(item, request.window.lo, request.window.hi)
     let (_, _, _, _, hi) = key
@@ -10,9 +13,12 @@ fn tiered_window_cache_store(mut index: pager.PackCacheIndex, request: pager.Tie
     key
 }
 
-pub fn read_checked_bucket_window[T](client: s3.Opener, mut cache: Option[pager.PackCacheIndex],
-    request: pager.TieredBucketGet, check: scoped[view] fn(Bytes) -> Result[T, types.Failure]) ->
-    Result[(Bytes, T), types.Failure] waits {
+pub fn read_checked_bucket_window[T](
+    client: s3.Opener,
+    mut cache: Option[pager.PackCacheIndex],
+    request: pager.TieredBucketGet,
+    check: scoped[view] fn(Bytes) -> Result[T, types.Failure],
+) -> Result[(Bytes, T), types.Failure] waits {
     if let Some(mut local) = cache {
         if let Some((take raw, key)) = history.tiered_window_cached(mut local, request) {
             if let Ok(take checked_frame) = check(raw) {
@@ -21,8 +27,12 @@ pub fn read_checked_bucket_window[T](client: s3.Opener, mut cache: Option[pager.
             history.tiered_window_cache_discard(mut local, key)
         }
     }
-    let raw = history.read_tiered_bucket_window(client, request.pack_ref, request.window,
-        request.deadline)?
+    let raw = history.read_tiered_bucket_window(
+        client,
+        request.pack_ref,
+        request.window,
+        request.deadline,
+    )?
     let checked_frame = check(raw)?
     if let Some(mut local) = cache {
         let _ = tiered_window_cache_store(mut local, request, raw)

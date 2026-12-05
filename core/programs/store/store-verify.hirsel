@@ -55,11 +55,14 @@ pub type IndexCoverage: send {
 /// this release binds no extractor to is passed by.
 pub fn walk_coverage(db: Db) -> Result[List[IndexCoverage], Error] {
     let mut out: List[IndexCoverage] = list.new()
-    let mut records = failure_result_from_rep(catalog.named_catalog(pages.holder_heads(
-        db.holders)[0].roots.catalog, IndexPrefix))?
+    let mut records = failure_result_from_rep(catalog.named_catalog(
+        pages.holder_heads(db.holders)[0].roots.catalog,
+        IndexPrefix,
+    ))?
     // Unbounded: walks a cursor until its rows run out.
-    while let Some((take key, raw)) = failure_result_from_rep(catalog.next_bytes(
-        mut records))? forever {
+    while let Some(
+        (take key, raw),
+    ) = failure_result_from_rep(catalog.next_bytes(mut records))? forever {
         let record = failure_result_from_rep(indexes.decode_catalog_row(key, raw))?
         let coverage = if !catalog.record_public(raw) {
             NotPublic
@@ -69,8 +72,14 @@ pub fn walk_coverage(db: Db) -> Result[List[IndexCoverage], Error] {
             Walked
         }
         failure_result_from_rep(types.capacity(list.try_reserve(mut out, 1)))?
-        list.push(mut out, IndexCoverage(table: record.owner, index: failure_result_from_rep(
-            catalog.declaration_index_name(key))?, coverage: coverage))
+        list.push(
+            mut out,
+            IndexCoverage(
+                table: record.owner,
+                index: failure_result_from_rep(catalog.declaration_index_name(key))?,
+                coverage: coverage,
+            ),
+        )
     }
     Ok(take out)
 }
@@ -90,17 +99,32 @@ pub fn verify_step(mut db: Db, mut walk: IndexWalk, limit: u64) -> Result[WalkRe
     Ok(take report)
 }
 
-fn verify_step_read(db: Db, mut walk: IndexWalk, limit: u64, direct: bool) -> Result[(WalkReport,
-    Option[(u32, u32)]), Error] waits {
+fn verify_step_read(
+    db: Db,
+    mut walk: IndexWalk,
+    limit: u64,
+    direct: bool,
+) -> Result[(WalkReport, Option[(u32, u32)]), Error] waits {
     healthy(db)?
     if limit == 0 {
         return Error(Limit(Transaction))
     }
-    let Some((take key, take record)) = failure_result_from_rep(maintenance.walk_index(
-        pages.holder_heads(db.holders)[0].roots.catalog, db.indexes, mut walk.inner))? else {
+    let Some(
+        (take key, take record),
+    ) = failure_result_from_rep(maintenance.walk_index(
+        pages.holder_heads(db.holders)[0].roots.catalog,
+        db.indexes,
+        mut walk.inner,
+    ))? else {
         maintenance.clear_walk_position(mut walk.inner)
-        return Ok((WalkReport(checked: maintenance.walk_checked(walk.inner), done: true,
-            findings: list.new()), None))
+        return Ok((
+            WalkReport(
+                checked: maintenance.walk_checked(walk.inner),
+                done: true,
+                findings: list.new(),
+            ),
+            None,
+        ))
     }
     let name = failure_result_from_rep(catalog.declaration_index_name(key))?
     let mut findings: List[WalkFinding] = list.new()
@@ -116,15 +140,31 @@ fn verify_step_read(db: Db, mut walk: IndexWalk, limit: u64, direct: bool) -> Re
     } else {
         None
     }
-    Ok((WalkReport(checked: maintenance.walk_checked(walk.inner), done: false,
-        findings: take findings), demote))
+    Ok((
+        WalkReport(
+            checked: maintenance.walk_checked(walk.inner),
+            done: false,
+            findings: take findings,
+        ),
+        demote,
+    ))
 }
 
-fn walk_finding(mut findings: List[WalkFinding], name: String, entry_key: Bytes,
-    fault: WalkFault) -> Result[(), Error] {
+fn walk_finding(
+    mut findings: List[WalkFinding],
+    name: String,
+    entry_key: Bytes,
+    fault: WalkFault,
+) -> Result[(), Error] {
     failure_result_from_rep(types.capacity(list.try_reserve(mut findings, 1)))?
-    list.push(mut findings, WalkFinding(index: clone(name), entry: failure_result_from_rep(
-        types.copied(entry_key))?, fault: fault))
+    list.push(
+        mut findings,
+        WalkFinding(
+            index: clone(name),
+            entry: failure_result_from_rep(types.copied(entry_key))?,
+            fault: fault,
+        ),
+    )
     Ok(())
 }
 
@@ -137,25 +177,46 @@ fn walk_resume(walk: IndexWalk) -> Result[Option[Bytes], Error] {
 
 // The fold may span slices. Restart it if a commit changed the head,
 // so comparisons and repair never use totals from different versions.
-fn walk_sums(db: Db, mut walk: IndexWalk, record: indexes.Catalog, encoding: indexes.GroupFormat,
-    name: String, limit: u64, mut findings: List[WalkFinding], direct: bool) -> Result[(),
-    Error] waits {
+fn walk_sums(
+    db: Db,
+    mut walk: IndexWalk,
+    record: indexes.Catalog,
+    encoding: indexes.GroupFormat,
+    name: String,
+    limit: u64,
+    mut findings: List[WalkFinding],
+    direct: bool,
+) -> Result[(), Error] waits {
     let head = pages.holder_heads(db.holders)[0].head
     maintenance.begin_sum_walk(mut walk.inner, head)
     if maintenance.walking_entries(walk.inner) {
         return walk_sum_entries(db, mut walk, record, encoding, name, limit, mut findings, direct)
     }
-    let Some(extractor) = indexes.walk_extractor(db.indexes, record, !maintenance.walk_repairs(
-        walk.inner)) else {
+    let Some(
+        extractor,
+    ) = indexes.walk_extractor(db.indexes, record, !maintenance.walk_repairs(walk.inner)) else {
         return Error(Stale(record.id))
     }
-    let (take rows, done) = tiered_rows_after_mode(db, record.owner, maintenance.copy_walk_cursor(
-        walk.inner), limit, direct)?
+    let (
+        take rows,
+        done,
+    ) = tiered_rows_after_mode(
+        db,
+        record.owner,
+        maintenance.copy_walk_cursor(walk.inner),
+        limit,
+        direct,
+    )?
     failure_result_from_rep(maintenance.fold_sum_rows(mut walk.inner, extractor, rows, done))
 }
 
-fn open_verify_entries(db: Db, id: u32, cursor: Option[Bytes], limit: u64, direct: bool) -> Result[
-    maintenance.VerifyEntries, Error] waits {
+fn open_verify_entries(
+    db: Db,
+    id: u32,
+    cursor: Option[Bytes],
+    limit: u64,
+    direct: bool,
+) -> Result[maintenance.VerifyEntries, Error] waits {
     let data = pages.holder_heads(db.holders)[0].roots.collections
     if failure_result_from_rep(transfer.table_is_tiered(data, id))? {
         let (take rows, _) = tiered_rows_after_mode(db, id, clone(cursor), limit, direct)?
@@ -165,8 +226,9 @@ fn open_verify_entries(db: Db, id: u32, cursor: Option[Bytes], limit: u64, direc
         Some(after) => Excluded(failure_result_from_rep(catalog.logical_key(id, after))?),
         None => Included(failure_result_from_rep(catalog.prefix(id))?),
     }
-    Ok(VerifyMemoryEntries(byte_cursor(data, take start, failure_result_from_rep(catalog.prefix(id +
-        1))?)?))
+    Ok(VerifyMemoryEntries(
+        byte_cursor(data, take start, failure_result_from_rep(catalog.prefix(id + 1))?)?,
+    ))
 }
 
 type WalkPoint = WalkResident | WalkReader(Reader) | WalkDirect(Dir)
@@ -188,8 +250,13 @@ fn walk_point_source(db: Db, s: Snapshot, id: u32, direct: bool) -> Result[WalkP
     Ok(WalkReader(reader(db, READER_PIN_MIN)?))
 }
 
-fn walk_point[R](db: Db, s: Snapshot, source: WalkPoint, key: Bytes, visit: scoped[view] fn(Option[
-    View[Bytes]]) -> Result[R, Error]) -> Result[R, Error] waits {
+fn walk_point[R](
+    db: Db,
+    s: Snapshot,
+    source: WalkPoint,
+    key: Bytes,
+    visit: scoped[view] fn(Option[View[Bytes]]) -> Result[R, Error],
+) -> Result[R, Error] waits {
     let tree = view s.roots.collections
     match source {
         WalkResident => visit(pages.get_page_row(tree, key)),
@@ -198,21 +265,40 @@ fn walk_point[R](db: Db, s: Snapshot, source: WalkPoint, key: Bytes, visit: scop
             let Some(inventory) = view tree.paging else {
                 return Error(Io(Closed))
             }
-            read_tiered_point_direct(d, db.store, inventory, s.open, s.branch, pager.pin_partition(
-                db.pager), tree, key, visit)
+            read_tiered_point_direct(
+                d,
+                db.store,
+                inventory,
+                s.open,
+                s.branch,
+                pager.pin_partition(db.pager),
+                tree,
+                key,
+                visit,
+            )
         },
     }
 }
 
 // Merge the sorted expected groups and stored entries so a missing group
 // is found even when the aggregate has no entries.
-fn walk_sum_entries(db: Db, mut walk: IndexWalk, record: indexes.Catalog,
-    encoding: indexes.GroupFormat, name: String, limit: u64, mut findings: List[WalkFinding],
-    direct: bool) -> Result[(), Error] waits {
+fn walk_sum_entries(
+    db: Db,
+    mut walk: IndexWalk,
+    record: indexes.Catalog,
+    encoding: indexes.GroupFormat,
+    name: String,
+    limit: u64,
+    mut findings: List[WalkFinding],
+    direct: bool,
+) -> Result[(), Error] waits {
     let mut groups = failure_result_from_rep(maintenance.sum_groups(walk.inner))?
     let after = match maintenance.walk_cursor(walk.inner) {
-        Some(final_key) => Some(failure_result_from_rep(types.copied(list.slice(final_key, 4,
-            list.len(final_key))))?),
+        Some(
+            final_key,
+        ) => Some(
+            failure_result_from_rep(types.copied(list.slice(final_key, 4, list.len(final_key))))?,
+        ),
         None => None,
     }
     let mut indexed = open_verify_entries(db, record.id, after, limit, direct)?
@@ -239,8 +325,11 @@ fn walk_sum_entries(db: Db, mut walk: IndexWalk, record: indexes.Catalog,
                 walk_finding(mut findings, name, key, Extra)?
             } else {
                 let (_, wanted) = option.unwrap(replace(mut expected, None))
-                if !failure_result_from_rep(maintenance.sum_payload_matches(encoding, raw,
-                    wanted))? {
+                if !failure_result_from_rep(maintenance.sum_payload_matches(
+                    encoding,
+                    raw,
+                    wanted,
+                ))? {
                     walk_finding(mut findings, name, key, Payload)?
                 }
             }
@@ -261,28 +350,43 @@ fn walk_sum_entries(db: Db, mut walk: IndexWalk, record: indexes.Catalog,
 
 // Rows phase: up to `limit` rows after the cursor, each extracted with the
 // bound extractor and looked up by the index collection's residency.
-fn walk_rows(db: Db, mut walk: IndexWalk, record: indexes.Catalog, name: String, limit: u64,
-    mut findings: List[WalkFinding], direct: bool) -> Result[(), Error] waits {
+fn walk_rows(
+    db: Db,
+    mut walk: IndexWalk,
+    record: indexes.Catalog,
+    name: String,
+    limit: u64,
+    mut findings: List[WalkFinding],
+    direct: bool,
+) -> Result[(), Error] waits {
     let cursor = walk_resume(walk)?
     let (take rows, done) = tiered_rows_after_mode(db, record.owner, cursor, limit, direct)?
     let s = snapshot(db)
     let source = walk_point_source(db, s, record.id, direct)?
-    let Some(extractor) = indexes.walk_extractor(db.indexes, record, !maintenance.walk_repairs(
-        walk.inner)) else {
+    let Some(
+        extractor,
+    ) = indexes.walk_extractor(db.indexes, record, !maintenance.walk_repairs(walk.inner)) else {
         return Error(Stale(record.id))
     }
     for (logical, raw) in rows {
         let primary = list.slice(logical, 4, list.len(logical))
         let values = extract_index(extractor, raw, primary)?
         for entry_key in values.keys {
-            let fault = walk_point(db, s, source, entry_key, scoped fn(found: Option[View[
-                Bytes]]) -> Result[Option[WalkFault], Error] {
-                Ok(match found {
-                    None => Some(Missing),
-                    Some(stored) if stored != values.payload => Some(Payload),
-                    _ => None,
-                })
-            })?
+            let fault = walk_point(
+                db,
+                s,
+                source,
+                entry_key,
+                scoped fn(found: Option[View[Bytes]]) -> Result[Option[WalkFault], Error] {
+                    Ok(
+                        match found {
+                            None => Some(Missing),
+                            Some(stored) if stored != values.payload => Some(Payload),
+                            _ => None,
+                        },
+                    )
+                },
+            )?
             if let Some(found) = fault {
                 walk_finding(mut findings, name, entry_key, found)?
             }
@@ -296,28 +400,50 @@ fn walk_rows(db: Db, mut walk: IndexWalk, record: indexes.Catalog, name: String,
 // Entries phase: up to `limit` entries after the cursor. A Unique entry names
 // its row in its payload; a Many entry ends with it. The row is read as a
 // point read, through the pager when the table is Tiered.
-fn walk_entries(db: Db, mut walk: IndexWalk, record: indexes.Catalog, name: String, limit: u64,
-    mut findings: List[WalkFinding], direct: bool) -> Result[(), Error] waits {
+fn walk_entries(
+    db: Db,
+    mut walk: IndexWalk,
+    record: indexes.Catalog,
+    name: String,
+    limit: u64,
+    mut findings: List[WalkFinding],
+    direct: bool,
+) -> Result[(), Error] waits {
     let s = snapshot(db)
     // A Tiered index's entries come back as a list, so its scan Reader is
     // returned before the owner's point Reader is reserved: both take the one
     // Reader partition the derived plan funds.
-    let mut indexed = open_verify_entries(db, record.id, maintenance.copy_walk_cursor(walk.inner),
-        limit, direct)?
+    let mut indexed = open_verify_entries(
+        db,
+        record.id,
+        maintenance.copy_walk_cursor(walk.inner),
+        limit,
+        direct,
+    )?
     let source = walk_point_source(db, s, record.owner, direct)?
-    let Some(extractor) = indexes.walk_extractor(db.indexes, record, !maintenance.walk_repairs(
-        walk.inner)) else {
+    let Some(
+        extractor,
+    ) = indexes.walk_extractor(db.indexes, record, !maintenance.walk_repairs(walk.inner)) else {
         return Error(Stale(record.id))
     }
     let mut read = 0u64
     while read < limit limit limit {
-        let Some((take entry_key, raw)) = failure_result_from_rep(maintenance.next_verify_entry(
-            mut indexed))? else {
+        let Some(
+            (take entry_key, raw),
+        ) = failure_result_from_rep(maintenance.next_verify_entry(mut indexed))? else {
             failure_result_from_rep(maintenance.walk_past(mut walk.inner))?
             break
         }
-        let (unique, start, end) = failure_result_from_rep(maintenance.entry_primary_range(record,
-            extractor, entry_key, raw))?
+        let (
+            unique,
+            start,
+            end,
+        ) = failure_result_from_rep(maintenance.entry_primary_range(
+            record,
+            extractor,
+            entry_key,
+            raw,
+        ))?
         let primary = if unique {
             list.slice(raw, start, end)
         } else {
@@ -325,20 +451,34 @@ fn walk_entries(db: Db, mut walk: IndexWalk, record: indexes.Catalog, name: Stri
         }
         let mut logical = failure_result_from_rep(catalog.prefix(record.owner))?
         list.append(mut logical, primary)
-        let fault = walk_point(db, s, source, logical, scoped fn(stored: Option[View[Bytes]]) ->
-            Result[Option[WalkFault], Error] {
-            Ok(match failure_result_from_rep(maintenance.walk_check_entry_row(extractor, entry_key,
-                raw, primary, stored))? {
-                Some(Extra) => Some(Extra),
-                Some(Payload) => Some(Payload),
-                None => None,
-            })
-        })?
+        let fault = walk_point(
+            db,
+            s,
+            source,
+            logical,
+            scoped fn(stored: Option[View[Bytes]]) -> Result[Option[WalkFault], Error] {
+                Ok(
+                    match failure_result_from_rep(maintenance.walk_check_entry_row(
+                        extractor,
+                        entry_key,
+                        raw,
+                        primary,
+                        stored,
+                    ))? {
+                        Some(Extra) => Some(Extra),
+                        Some(Payload) => Some(Payload),
+                        None => None,
+                    },
+                )
+            },
+        )?
         if let Some(found) = fault {
             walk_finding(mut findings, name, entry_key, found)?
         }
-        maintenance.set_walk_cursor(mut walk.inner, failure_result_from_rep(types.copied(list.slice(
-            entry_key, 4, list.len(entry_key))))?)
+        maintenance.set_walk_cursor(
+            mut walk.inner,
+            failure_result_from_rep(types.copied(list.slice(entry_key, 4, list.len(entry_key))))?,
+        )
         read += 1
     }
     maintenance.count_checked(mut walk.inner, read)
@@ -398,12 +538,23 @@ fn teardown_check_bucket(db: Db) -> Result[(), Error] waits {
     if object_writer.recovered_checkpoint(ow).seq == 0 {
         return Ok(())
     }
-    let (handover, paused): (Sender[object_writer.ObjectJournalStart], Receiver[
-        object_writer.ObjectJournalStart]) = channel.new(1)
-    let (resume, resuming): (Sender[object_writer.ObjectJournalStart], Receiver[
-        object_writer.ObjectJournalStart]) = channel.new(1)
-    if let Error(_) = channel.try_send(object_sender(state), ObjectPause(take handover,
-        take resuming)) {
+    let (
+        handover,
+        paused,
+    ): (
+        Sender[object_writer.ObjectJournalStart],
+        Receiver[object_writer.ObjectJournalStart],
+    ) = channel.new(1)
+    let (
+        resume,
+        resuming,
+    ): (
+        Sender[object_writer.ObjectJournalStart],
+        Receiver[object_writer.ObjectJournalStart],
+    ) = channel.new(1)
+    if let Error(
+        _,
+    ) = channel.try_send(object_sender(state), ObjectPause(take handover, take resuming)) {
         return Ok(())
     }
     let Ok(take owned_io) = channel.receive(paused) else {
@@ -427,22 +578,32 @@ fn verify_teardown(db: Db) waits {
         return
     }
     if let Some(state) = view db.disk {
-        assert(match queue_accounting(state).poison {
-            Some(_) => false,
-            None => true
-        })
+        assert(
+            match queue_accounting(state).poison {
+                Some(_) => false,
+                None => true
+            },
+        )
         if let Some(d) = disk_directory(state) {
             match failure_result_from_rep(capture.read_only_manifest(d)) {
-                Ok((_, id, take manifest)) => match validate_directory_graph(d, store_key_from_rep(
-                    id), take manifest, true) {
+                Ok(
+                    (_, id, take manifest),
+                ) => match validate_directory_graph(
+                    d,
+                    store_key_from_rep(id),
+                    take manifest,
+                    true,
+                ) {
                     Ok(_) => (),
-                    Error(Corrupt(fault)) => maintenance.teardown_fail_corrupt("directory",
-                        fault.file, fault.offset),
+                    Error(
+                        Corrupt(fault),
+                    ) => maintenance.teardown_fail_corrupt("directory", fault.file, fault.offset),
                     Error(Poisoned(_)) => fail("store trust teardown (directory): Poisoned"),
                     Error(_) => (),
                 },
-                Error(Corrupt(fault)) => maintenance.teardown_fail_corrupt("directory", fault.file,
-                    fault.offset),
+                Error(
+                    Corrupt(fault),
+                ) => maintenance.teardown_fail_corrupt("directory", fault.file, fault.offset),
                 Error(Poisoned(_)) => fail("store trust teardown (directory): Poisoned"),
                 Error(_) => (),
             }
@@ -450,16 +611,18 @@ fn verify_teardown(db: Db) waits {
         if let ObjectBackend(ow) = view state.backend {
             if let Some(problem) = object_writer.terminal_failure(ow) {
                 match problem {
-                    Corrupt(fault) => maintenance.teardown_fail_corrupt("bucket", fault.file,
-                        fault.offset),
+                    Corrupt(
+                        fault,
+                    ) => maintenance.teardown_fail_corrupt("bucket", fault.file, fault.offset),
                     Poisoned(_) => fail("store trust teardown (bucket): Poisoned"),
                     _ => (),
                 }
             }
             match failure_result_from_rep(object_writer.health_result(object_writer.health(ow))) {
                 Ok(()) => (),
-                Error(Corrupt(fault)) => maintenance.teardown_fail_corrupt("bucket", fault.file,
-                    fault.offset),
+                Error(
+                    Corrupt(fault),
+                ) => maintenance.teardown_fail_corrupt("bucket", fault.file, fault.offset),
                 Error(Poisoned(_)) => fail("store trust teardown (bucket): Poisoned"),
                 Error(_) => (),
             }
@@ -483,8 +646,9 @@ fn verify_teardown(db: Db) waits {
                     return
                 }
             },
-            Error(Corrupt(fault)) => maintenance.teardown_fail_corrupt("index walk", fault.file,
-                fault.offset),
+            Error(
+                Corrupt(fault),
+            ) => maintenance.teardown_fail_corrupt("index walk", fault.file, fault.offset),
             Error(Poisoned(_)) => fail("store trust teardown (index walk): Poisoned"),
             // Fenced/Lost/Closed (e.g. a mock pager or fenced Bucket writer): stop cleanly.
             Error(_) => return,

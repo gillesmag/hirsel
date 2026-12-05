@@ -9,7 +9,11 @@ pub fn attack(seed: u64) -> Bytes {
     let stale = list.get(grown, 0)
     list.reserve(mut grown, 1048576)
     match stale {
-        Some(v) => if v == seed { b"read-freed" } else { b"read-other" },
+        Some(v) => if v == seed {
+            b"read-freed"
+        } else {
+            b"read-other"
+        },
         None => b"none"
     }
 }

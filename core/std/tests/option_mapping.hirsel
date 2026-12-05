@@ -7,10 +7,11 @@ resource type Trace {
 
 fn transfer(tx: Sender[u8], take source: Result[Option[Bytes], u8]) -> Result[Bytes, u8] {
     let guard = result.unwrap(Trace(tx: channel.sender(tx), id: 2))
-    let body = source? ?=> |_| {
-        let _ = channel.try_send(tx, 1u8)
-        41u8
-    }
+    let body = source?
+        ?=> |_| {
+            let _ = channel.try_send(tx, 1u8)
+            41u8
+        }
     Ok(take body)
 }
 

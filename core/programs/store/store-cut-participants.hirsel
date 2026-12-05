@@ -43,21 +43,34 @@ fn cut_dropped_pins(change: CutChange) -> u64 {
 
 // The holders a cut publishes: every head and pin with the holder delta applied.
 pub fn note_held_roots(mut holders: List[HeldPage], kind: u8, owner: u64, roots: pages.Roots) {
-    list.push(mut holders,
-        HeldPage(source: HolderSource(kind, owner, 0), root: arc.share(roots.collections.root)))
-    list.push(mut holders,
-        HeldPage(source: HolderSource(kind, owner, 1), root: arc.share(roots.streams.root)))
-    list.push(mut holders,
-        HeldPage(source: HolderSource(kind, owner, 2), root: arc.share(roots.catalog.root)))
+    list.push(
+        mut holders,
+        HeldPage(source: HolderSource(kind, owner, 0), root: arc.share(roots.collections.root)),
+    )
+    list.push(
+        mut holders,
+        HeldPage(source: HolderSource(kind, owner, 1), root: arc.share(roots.streams.root)),
+    )
+    list.push(
+        mut holders,
+        HeldPage(source: HolderSource(kind, owner, 2), root: arc.share(roots.catalog.root)),
+    )
     for slot in 0u64 .. list.len(roots.keyed) {
-        list.push(mut holders, HeldPage(source: HolderSource(kind, owner, int.narrow(3 + slot)),
-            root: arc.share(roots.keyed[slot].root)))
+        list.push(
+            mut holders,
+            HeldPage(
+                source: HolderSource(kind, owner, int.narrow(3 + slot)),
+                root: arc.share(roots.keyed[slot].root),
+            ),
+        )
     }
 }
 
-pub fn visit_cut_heads[T, E, in installed, in proposed](input: CutInput[in installed, in proposed],
-    mut output: T, visit: scoped fn(mut T, pages.Head, pages.Roots, u64, u64) -> Result[(), E]) ->
-    Result[(), E] {
+pub fn visit_cut_heads[T, E, in installed, in proposed](
+    input: CutInput[in installed, in proposed],
+    mut output: T,
+    visit: scoped fn(mut T, pages.Head, pages.Roots, u64, u64) -> Result[(), E],
+) -> Result[(), E] {
     let removed: Option[u64] = match input.change {
         CutRemoveHead(slot) => Some(slot),
         CutReplaceMain(_, _, _, _, slot, _) => slot,
@@ -82,8 +95,11 @@ pub fn visit_cut_heads[T, E, in installed, in proposed](input: CutInput[in insta
     Ok(())
 }
 
-pub fn visit_cut_pins[T, E, in installed, in proposed](input: CutInput[in installed, in proposed],
-    mut output: T, visit: scoped fn(mut T, pages.Pin) -> Result[(), E]) -> Result[(), E] {
+pub fn visit_cut_pins[T, E, in installed, in proposed](
+    input: CutInput[in installed, in proposed],
+    mut output: T,
+    visit: scoped fn(mut T, pages.Pin) -> Result[(), E],
+) -> Result[(), E] {
     let mut inserted = false
     for slot in 0u64 .. list.len(input.pins) {
         if cut_drops_pin(input.change, slot) {
@@ -126,53 +142,82 @@ pub type CutParticipants {
     promote: Option[u64]
 }
 
-pub fn cut_participants[in installed, in proposed](input: CutInput[in installed, in proposed]) ->
-    Result[CutParticipants, types.Failure] {
+pub fn cut_participants[in installed, in proposed](
+    input: CutInput[in installed, in proposed],
+) -> Result[CutParticipants, types.Failure] {
     let n = list.len(input.heads) + list.len(input.pins) + 1
-    let mut participants = CutParticipants(holders: list.with_capacity(3 * n),
-        roots: list.with_capacity(n), branches: list.with_capacity(n), heads: 0, promote: None)
-    visit_cut_heads(input, mut participants, scoped fn(mut current: CutParticipants,
-        head: pages.Head, roots: pages.Roots, head_version: u64, at: u64) -> Result[(),
-        types.Failure] {
-        // A cut adds a head only for a fork of a Snapshot that is not the
-        // live head; `fork_live` journals the other forks.
-        if let CutAddHead(added, _) = input.change {
-            if added.id == head.id {
+    let mut participants = CutParticipants(
+        holders: list.with_capacity(3 * n),
+        roots: list.with_capacity(n),
+        branches: list.with_capacity(n),
+        heads: 0,
+        promote: None,
+    )
+    visit_cut_heads(
+        input,
+        mut participants,
+        scoped fn(
+            mut current: CutParticipants,
+            head: pages.Head,
+            roots: pages.Roots,
+            head_version: u64,
+            at: u64,
+        ) -> Result[(), types.Failure] {
+            // A cut adds a head only for a fork of a Snapshot that is not the
+            // live head; `fork_live` journals the other forks.
+            if let CutAddHead(added, _) = input.change {
+                if added.id == head.id {
+                    current.promote = Some(list.len(current.roots))
+                }
+            }
+            note_held_roots(mut current.holders, 0, int.widen(head.id), roots)
+            list.push(mut current.roots, pages.share_roots(roots))
+            list.push(mut current.branches, head.id)
+            current.heads += 1
+            Ok(())
+        },
+    )?
+    visit_cut_pins(
+        input,
+        mut participants,
+        scoped fn(mut current: CutParticipants, held: pages.Pin) -> Result[(), types.Failure] {
+            let added = match input.change {
+                CutAddPin(pinned_now, promotes) => promotes && pinned_now.serial == held.serial,
+                CutReplacePin(
+                    _,
+                    pinned_now,
+                    promotes,
+                ) => promotes && pinned_now.serial == held.serial,
+                _ => false,
+            }
+            if added {
                 current.promote = Some(list.len(current.roots))
             }
-        }
-        note_held_roots(mut current.holders, 0, int.widen(head.id), roots)
-        list.push(mut current.roots, pages.share_roots(roots))
-        list.push(mut current.branches, head.id)
-        current.heads += 1
-        Ok(())
-    })?
-    visit_cut_pins(input, mut participants, scoped fn(mut current: CutParticipants,
-        held: pages.Pin) -> Result[(), types.Failure] {
-        let added = match input.change {
-            CutAddPin(pinned_now, promotes) => promotes && pinned_now.serial == held.serial,
-            CutReplacePin(_, pinned_now, promotes) => promotes && pinned_now.serial == held.serial,
-            _ => false,
-        }
-        if added {
-            current.promote = Some(list.len(current.roots))
-        }
-        note_held_roots(mut current.holders, 1, held.serial, held.roots)
-        list.push(mut current.roots, pages.share_roots(held.roots))
-        list.push(mut current.branches, held.branch)
-        Ok(())
-    })?
+            note_held_roots(mut current.holders, 1, held.serial, held.roots)
+            list.push(mut current.roots, pages.share_roots(held.roots))
+            list.push(mut current.branches, held.branch)
+            Ok(())
+        },
+    )?
     Ok(take participants)
 }
 
 // AP16 item 9's MANIFEST. Each branch and pin names the root the cut
 // published for it: `published` holds the participants' roots in
 // `cut_participants` order, sealed or folded by the Tiered stage.
-pub fn fill_cut_manifest[in installed, in proposed](mut raw: Bytes, input: CutInput[in installed,
-    in proposed], published: List[pages.Roots], generation: u64, seq: u64, prev_first: u64,
-    layout: PagedCutLayout, next_stamp: u64, account: u64, account_tiered: u64,
-    write_seal: scoped fn(mut Bytes, format.DiskContext, u32) -> Result[(), types.Failure] waits) ->
-    Result[(), types.Failure] waits {
+pub fn fill_cut_manifest[in installed, in proposed](
+    mut raw: Bytes,
+    input: CutInput[in installed, in proposed],
+    published: List[pages.Roots],
+    generation: u64,
+    seq: u64,
+    prev_first: u64,
+    layout: PagedCutLayout,
+    next_stamp: u64,
+    account: u64,
+    account_tiered: u64,
+    write_seal: scoped fn(mut Bytes, format.DiskContext, u32) -> Result[(), types.Failure] waits,
+) -> Result[(), types.Failure] waits {
     let tables = match input.change {
         CutReplaceMain(_, _, _, tables, _, _) => tables,
         _ => input.next_table
@@ -181,17 +226,31 @@ pub fn fill_cut_manifest[in installed, in proposed](mut raw: Bytes, input: CutIn
         CutReplaceMain(_, _, _, _, _, _) => true,
         _ => false,
     }
-    let manifest = PageManifest(generation: generation, fence: input.fence,
-        inline: input.heads[0u64].roots.collections.inline, limits: input.limits,
-        streams_max: input.streams_max, next_stamp: next_stamp, next_branch: input.next_branch,
-        next_table: tables, next_pack: layout.lists.run_packs.next_pack, first_live: seq,
-        prev_first: prev_first, account_memory: account, account_tiered: account_tiered,
+    let manifest = PageManifest(
+        generation: generation,
+        fence: input.fence,
+        inline: input.heads[0u64].roots.collections.inline,
+        limits: input.limits,
+        streams_max: input.streams_max,
+        next_stamp: next_stamp,
+        next_branch: input.next_branch,
+        next_table: tables,
+        next_pack: layout.lists.run_packs.next_pack,
+        first_live: seq,
+        prev_first: prev_first,
+        account_memory: account,
+        account_tiered: account_tiered,
         lineage: published_tree_pointer(layout.locations, layout.lists.roots.lineage),
         deferred_frees: published_tree_pointer(layout.locations, layout.lists.roots.deferred),
-        deferred_next: layout.lists.roots.deferred_next, binding_id: input.binding_id,
-        main_transition, origin: input.origin, sweep: SweepCursor(position: 0, epoch: 0, digest: 0),
+        deferred_next: layout.lists.roots.deferred_next,
+        binding_id: input.binding_id,
+        main_transition,
+        origin: input.origin,
+        sweep: SweepCursor(position: 0, epoch: 0, digest: 0),
         pack_root: published_tree_pointer(layout.locations, layout.lists.roots.packs),
-        branches: list.new(), pins: list.new())
+        branches: list.new(),
+        pins: list.new(),
+    )
     let context = format.DiskContext(store: input.store, role: 1, seq: generation)
     begin_page_manifest_file(mut raw, context)?
     append_page_manifest_fields(mut raw, manifest)?
@@ -204,25 +263,52 @@ pub fn fill_cut_manifest[in installed, in proposed](mut raw: Bytes, input: CutIn
     }
     types.capacity(format.le(mut raw, branch_count, 4))?
     let mut slot = 0u64
-    visit_cut_heads(input, mut raw, scoped fn(mut buffer: Bytes, head: pages.Head,
-        _roots: pages.Roots, head_version: u64, at: u64) -> Result[(), types.Failure] {
-        slot += 1
-        append_page_manifest_branch(mut buffer, head.id, head.name, head.parent, head.forked_at,
-            head_version, at, published_page_roots(layout.locations, published[slot - 1]),
-            head.id == 0 && main_transition)
-    })?
+    visit_cut_heads(
+        input,
+        mut raw,
+        scoped fn(
+            mut buffer: Bytes,
+            head: pages.Head,
+            _roots: pages.Roots,
+            head_version: u64,
+            at: u64,
+        ) -> Result[(), types.Failure] {
+            slot += 1
+            append_page_manifest_branch(
+                mut buffer,
+                head.id,
+                head.name,
+                head.parent,
+                head.forked_at,
+                head_version,
+                at,
+                published_page_roots(layout.locations, published[slot - 1]),
+                head.id == 0 && main_transition,
+            )
+        },
+    )?
     let pins = list.len(input.pins)
     let pin_count = match input.change {
         CutAddPin(_, _) => pins + 1,
         _ => pins - cut_dropped_pins(input.change),
     }
     types.capacity(format.le(mut raw, pin_count, 4))?
-    visit_cut_pins(input, mut raw, scoped fn(mut buffer: Bytes, held: pages.Pin) -> Result[(),
-        types.Failure] {
-        slot += 1
-        append_page_manifest_pin(mut buffer, held.owner, held.name, held.branch, held.version,
-            published_page_roots(layout.locations, published[slot - 1]), held.watermark)
-    })?
+    visit_cut_pins(
+        input,
+        mut raw,
+        scoped fn(mut buffer: Bytes, held: pages.Pin) -> Result[(), types.Failure] {
+            slot += 1
+            append_page_manifest_pin(
+                mut buffer,
+                held.owner,
+                held.name,
+                held.branch,
+                held.version,
+                published_page_roots(layout.locations, published[slot - 1]),
+                held.watermark,
+            )
+        },
+    )?
     types.capacity(format.le(mut raw, input.streams_max, 8))?
     for order_slot in 0u64 .. list.len(published) {
         let keyed = view published[order_slot].keyed
@@ -275,31 +361,64 @@ pub type BgCutManifestMeta: send {
 }
 
 // Encodes and seals a Memory-only background cut MANIFEST identically to `fill_cut_manifest`.
-pub fn fill_bg_cut_manifest(mut raw: Bytes, meta: BgCutManifestMeta, layout: PagedCutLayout) ->
-    Result[(), types.Failure] {
-    let manifest = PageManifest(generation: meta.generation, fence: meta.fence, inline: meta.inline,
-        limits: meta.limits, streams_max: meta.streams_max, next_stamp: meta.next_stamp,
-        next_branch: meta.next_branch, next_table: meta.next_table,
-        next_pack: layout.lists.run_packs.next_pack, first_live: meta.seq,
-        prev_first: meta.prev_first, account_memory: meta.account, account_tiered: 0,
+pub fn fill_bg_cut_manifest(
+    mut raw: Bytes,
+    meta: BgCutManifestMeta,
+    layout: PagedCutLayout,
+) -> Result[(), types.Failure] {
+    let manifest = PageManifest(
+        generation: meta.generation,
+        fence: meta.fence,
+        inline: meta.inline,
+        limits: meta.limits,
+        streams_max: meta.streams_max,
+        next_stamp: meta.next_stamp,
+        next_branch: meta.next_branch,
+        next_table: meta.next_table,
+        next_pack: layout.lists.run_packs.next_pack,
+        first_live: meta.seq,
+        prev_first: meta.prev_first,
+        account_memory: meta.account,
+        account_tiered: 0,
         lineage: published_tree_pointer(layout.locations, layout.lists.roots.lineage),
         deferred_frees: published_tree_pointer(layout.locations, layout.lists.roots.deferred),
-        deferred_next: layout.lists.roots.deferred_next, binding_id: 0, main_transition: false,
-        origin: meta.origin, sweep: SweepCursor(position: 0, epoch: 0, digest: 0),
+        deferred_next: layout.lists.roots.deferred_next,
+        binding_id: 0,
+        main_transition: false,
+        origin: meta.origin,
+        sweep: SweepCursor(position: 0, epoch: 0, digest: 0),
         pack_root: published_tree_pointer(layout.locations, layout.lists.roots.packs),
-        branches: list.new(), pins: list.new())
+        branches: list.new(),
+        pins: list.new(),
+    )
     let context = format.DiskContext(store: meta.store, role: 1, seq: meta.generation)
     begin_page_manifest_file(mut raw, context)?
     append_page_manifest_fields(mut raw, manifest)?
     types.capacity(format.le(mut raw, list.len(meta.heads), 4))?
     for head in meta.heads {
-        append_page_manifest_branch(mut raw, head.id, head.name, head.parent, head.forked_at,
-            head.head, head.at, published_page_roots(layout.locations, head.roots), false)?
+        append_page_manifest_branch(
+            mut raw,
+            head.id,
+            head.name,
+            head.parent,
+            head.forked_at,
+            head.head,
+            head.at,
+            published_page_roots(layout.locations, head.roots),
+            false,
+        )?
     }
     types.capacity(format.le(mut raw, list.len(meta.pins), 4))?
     for held in meta.pins {
-        append_page_manifest_pin(mut raw, held.owner, held.name, held.branch, held.version,
-            published_page_roots(layout.locations, held.roots), held.watermark)?
+        append_page_manifest_pin(
+            mut raw,
+            held.owner,
+            held.name,
+            held.branch,
+            held.version,
+            published_page_roots(layout.locations, held.roots),
+            held.watermark,
+        )?
     }
     types.capacity(format.le(mut raw, meta.streams_max, 8))?
     let mut order_slot = 0u64

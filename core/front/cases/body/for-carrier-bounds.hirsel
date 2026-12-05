@@ -78,7 +78,7 @@ fn strings() -> u64 {
 }
 
 fn inline() -> u64 {
-    let xs: Inline[u64, 3] =[1u64, 2u64, 3u64]
+    let xs: Inline[u64, 3] = [1u64, 2u64, 3u64]
     let mut sum: u64 = 0
     for x in xs {
         sum += x

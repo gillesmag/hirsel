@@ -12,46 +12,91 @@ pub type CheckPack {
 }
 
 fn check_pack_row(seq: u64, class: u8, frames: u32, size: u64, index_at: u64) -> CheckPack {
-    CheckPack(seq: seq, payload_bytes: size, base: 0, size: index_at, head: 72, frames: frames,
-        class: class)
+    CheckPack(
+        seq: seq,
+        payload_bytes: size,
+        base: 0,
+        size: index_at,
+        head: 72,
+        frames: frames,
+        class: class,
+    )
 }
 
-pub fn check_inventory(d: Dir, id: types.StoreKey, m: manifest.PageManifest, slots: u64) -> Result[
-    List[CheckPack], types.Failure] waits {
+pub fn check_inventory(
+    d: Dir,
+    id: types.StoreKey,
+    m: manifest.PageManifest,
+    slots: u64,
+) -> Result[List[CheckPack], types.Failure] waits {
     let mut inventory: List[CheckPack] = list.with_capacity(slots)
     let mut packs = capture_packs(d, id, m, false, 0)
     let mut pages = 0u64
-    for (kind, root) in[(manifest.list_kind_pack(), m.pack_root), (manifest.list_kind_deferred(),
-        m.deferred_frees), (manifest.list_kind_lineage(), m.lineage)] {
-        capture_walk_list(mut packs, root, 2, None, mut inventory, mut pages, fn(mut rows: List[
-            CheckPack], ptr: page_layout.PagePtr) {
-            list.push(mut rows, check_pack_row(ptr.pack, 2, 0, 0, 0))
-        }, scoped fn(mut _packs: CapturePacks, mut rows: List[CheckPack], path: String, at: u64,
-            key: Bytes, cell_value: page_layout.Cell) -> Result[(), types.Failure] {
-            match kind {
-                PackList => {
-                    let raw = match cell_value {
-                        InlineValue(found) => found,
-                        _ => return Error(format.disk_fault(path, at, Malformed)),
-                    }
-                    let pack = manifest.pack_record(path, at, raw)?
-                    list.push(mut rows, check_pack_row(list.word_be(key, 0), pack.class,
-                        pack.frames, pack.payload_bytes, pack.index))
-                },
-                _ => (),
-            }
-            Ok(())
-        })?
+    for (
+        kind,
+        root,
+    ) in [
+        (manifest.list_kind_pack(), m.pack_root),
+        (manifest.list_kind_deferred(), m.deferred_frees),
+        (manifest.list_kind_lineage(), m.lineage),
+    ] {
+        capture_walk_list(
+            mut packs,
+            root,
+            2,
+            None,
+            mut inventory,
+            mut pages,
+            fn(mut rows: List[CheckPack], ptr: page_layout.PagePtr) {
+                list.push(mut rows, check_pack_row(ptr.pack, 2, 0, 0, 0))
+            },
+            scoped fn(
+                mut _packs: CapturePacks,
+                mut rows: List[CheckPack],
+                path: String,
+                at: u64,
+                key: Bytes,
+                cell_value: page_layout.Cell,
+            ) -> Result[(), types.Failure] {
+                match kind {
+                    PackList => {
+                        let raw = match cell_value {
+                            InlineValue(found) => found,
+                            _ => return Error(format.disk_fault(path, at, Malformed)),
+                        }
+                        let pack = manifest.pack_record(path, at, raw)?
+                        list.push(
+                            mut rows,
+                            check_pack_row(
+                                list.word_be(key, 0),
+                                pack.class,
+                                pack.frames,
+                                pack.payload_bytes,
+                                pack.index,
+                            ),
+                        )
+                    },
+                    _ => (),
+                }
+                Ok(())
+            },
+        )?
     }
-    list.sort(mut inventory, fn(a: CheckPack, b: CheckPack) -> Order {
-        order.compare(a.seq, b.seq)
-    })
+    list.sort(
+        mut inventory,
+        fn(a: CheckPack, b: CheckPack) -> Order {
+            order.compare(a.seq, b.seq)
+        },
+    )
     let mut write = 0u64
     for read in 0u64 .. list.len(inventory) {
         if write != 0 && inventory[write - 1].seq == inventory[read].seq {
             if inventory[write - 1].class != 2 || inventory[read].class != 2 {
-                return Error(format.disk_fault(manifest.paged_pack_path(inventory[read].seq)?, 72,
-                    Malformed))
+                return Error(format.disk_fault(
+                    manifest.paged_pack_path(inventory[read].seq)?,
+                    72,
+                    Malformed,
+                ))
             }
         } else {
             list.swap(mut inventory, write, read)
@@ -70,22 +115,38 @@ pub fn check_open_pack(d: Dir, path: String) -> Result[HostFile, types.Failure] 
     }
 }
 
-pub fn check_envelope(p: PreparedState, mut pack: CheckPack, target: Option[Dir], mut spent: u64) ->
-    Result[(), types.Failure] waits {
+pub fn check_envelope(
+    p: PreparedState,
+    mut pack: CheckPack,
+    target: Option[Dir],
+    mut spent: u64,
+) -> Result[(), types.Failure] waits {
     let path = manifest.paged_pack_path(pack.seq)?
     let opened = check_open_pack(p.dir, path)?
     let mut input = journal.journal_input(take opened, false)?
     if let Some(to) = target {
         format.journal_input_copy_to(mut input, manifest.disk_io(host.open(to, path, Write))?)
     }
-    let header = manifest.disk_read_header(path, manifest.scrub_prefix(mut input, path, 0, 72,
-        mut spent)?, 3, Some(pack.seq), Some(p.id))?
+    let header = manifest.disk_read_header(
+        path,
+        manifest.scrub_prefix(mut input, path, 0, 72, mut spent)?,
+        3,
+        Some(pack.seq),
+        Some(p.id),
+    )?
     let index_at = pack.size
     let mut scanned = manifest.pack_scan_indexed(pack.class, p.manifest.next_stamp, index_at)
     let mut at = 72u64
     while at < format.journal_input_size(input) limit format.journal_input_size(input) {
-        let frame = match manifest.read_pack_frame(mut input, path, header.context, mut scanned, at,
-            false, mut spent) {
+        let frame = match manifest.read_pack_frame(
+            mut input,
+            path,
+            header.context,
+            mut scanned,
+            at,
+            false,
+            mut spent,
+        ) {
             Ok(found) => found,
             Error(Unsupported(kind)) => return Error(format.disk_fault(path, at, Kind(kind))),
             Error(take problem) => return Error(take problem),
@@ -106,8 +167,13 @@ pub fn check_envelope(p: PreparedState, mut pack: CheckPack, target: Option[Dir]
     Ok(())
 }
 
-pub fn check_pack_slot(packs: List[CheckPack], path: String, ptr: page_layout.PagePtr, class: u8,
-    next_stamp: u64) -> Result[u64, types.Failure] {
+pub fn check_pack_slot(
+    packs: List[CheckPack],
+    path: String,
+    ptr: page_layout.PagePtr,
+    class: u8,
+    next_stamp: u64,
+) -> Result[u64, types.Failure] {
     if ptr.stamp == 0 || ptr.stamp >= next_stamp || ptr.offset < 72 {
         return Error(format.disk_fault(path, ptr.offset, Malformed))
     }
@@ -137,8 +203,12 @@ pub fn check_pack_slot(packs: List[CheckPack], path: String, ptr: page_layout.Pa
 
 // The envelope pass checked the complete chain. Follow heads from a known
 // boundary to rule out a frame-shaped byte string inside another payload.
-pub fn check_at_head(mut input: format.JournalInput, mut pack: CheckPack, path: String,
-    ptr: page_layout.PagePtr) -> Result[(), types.Failure] waits {
+pub fn check_at_head(
+    mut input: format.JournalInput,
+    mut pack: CheckPack,
+    path: String,
+    ptr: page_layout.PagePtr,
+) -> Result[(), types.Failure] waits {
     if ptr.offset >= pack.size {
         return Error(format.disk_fault(path, ptr.offset, Dangling(ptr.stamp)))
     }
@@ -148,8 +218,11 @@ pub fn check_at_head(mut input: format.JournalInput, mut pack: CheckPack, path: 
         72u64
     }
     while at < ptr.offset limit ptr.offset {
-        let head = manifest.disk_read_frame_head(path, manifest.journal_prefix(mut input, path, at,
-            16)?, at)?
+        let head = manifest.disk_read_frame_head(
+            path,
+            manifest.journal_prefix(mut input, path, at, 16)?,
+            at,
+        )?
         at += 16 + head.size
     }
     if at != ptr.offset {
@@ -192,8 +265,12 @@ pub type CheckWalk {
     next_stamp: u64
 }
 
-pub fn check_arrive(mut walk: CheckWalk, path: String, ptr: page_layout.PagePtr, location: u64) ->
-    Result[bool, types.Failure] {
+pub fn check_arrive(
+    mut walk: CheckWalk,
+    path: String,
+    ptr: page_layout.PagePtr,
+    location: u64,
+) -> Result[bool, types.Failure] {
     let stamp = ptr.stamp
     let seen = check_bit(walk.visits.visited, stamp)
     if walk.locate {

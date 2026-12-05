@@ -63,9 +63,12 @@ fn forward_requests(take forward: Forward) -> () waits {
 
 // A journaled store's syncs wake the head through its inbox (Head.wakes). A store
 // without a journal is durable at commit, so its groups release at close.
-fn head_wakes[G: send, H: shareable + inert + send](mut hd: Head[G, H], take inbox: Receiver[
-    HeadInput], drain: Option[HeadDrain], tasks: Tasks) -> (Receiver[HeadInput], List[Task[()]],
-    Result[(), store.Error]) {
+fn head_wakes[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    take inbox: Receiver[HeadInput],
+    drain: Option[HeadDrain],
+    tasks: Tasks,
+) -> (Receiver[HeadInput], List[Task[()]], Result[(), store.Error]) {
     let mut helpers: List[Task[()]] = list.new()
     let notices = store.sync_notices(mut hd.db)
     let recovery = match view hd.recovery {
@@ -101,26 +104,34 @@ fn head_wakes[G: send, H: shareable + inert + send](mut hd: Head[G, H], take inb
             (take to, take from)
         },
     }
-    let health_setup: Result[(), store.Error] = match store.on_unhealthy(mut hd.db,
-        channel.sender(to), StoreUnhealthy) {
+    let health_setup: Result[
+        (),
+        store.Error,
+    ] = match store.on_unhealthy(mut hd.db, channel.sender(to), StoreUnhealthy) {
         Error(Missing(_)) => Ok(()),
         other => take other,
     }
     // Park notices wake the head to poll its parked calls (STORE-SPEC §13.3a).
     if let Some(take parks) = store.park_notices(mut hd.db) {
         let park_relay = ParkRelay(notices: take parks, to: channel.sender(to))
-        if let Ok(take running) = task.try_spawn(tasks, bytes 65536u64, take park_relay,
-            relay_parks) {
+        if let Ok(
+            take running,
+        ) = task.try_spawn(tasks, bytes 65536u64, take park_relay, relay_parks) {
             list.push(mut helpers, take running)
         }
     }
     if let Some((period_ns, first_tick)) = recovery {
-        let timer = ClaimRecoveryTimer(clock: store.claim_clock(hd.db), inbox: channel.sender(to),
-            period_ns, first_tick)
+        let timer = ClaimRecoveryTimer(
+            clock: store.claim_clock(hd.db),
+            inbox: channel.sender(to),
+            period_ns,
+            first_tick,
+        )
         match task.try_spawn(tasks, bytes 4096, take timer, tick_claim_recovery) {
             Ok(take running) => list.push(mut helpers, take running),
-            Error((problem, _)) => return (take woken, take helpers, Error(
-                Full(Allocation(problem)))),
+            Error(
+                (problem, _),
+            ) => return (take woken, take helpers, Error(Full(Allocation(problem)))),
         }
     }
     if let Some(take syncs) = take notices {

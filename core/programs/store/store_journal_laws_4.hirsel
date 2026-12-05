@@ -13,52 +13,80 @@ fn journal_cap_restart(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     let mut db = open_funded(tasks, d, c, r, options)?
     let initial_generation = db.accounting.checkpointed
     let initial_segment = file_seq(db)
-    let start = run(mut db, None, rows, fn(mut tx, call_env) -> Result[(), Error] {
-        let mut body: Bytes = list.with_capacity(4023)
-        list.fill(mut body, 4023, 7u8)
-        put(mut tx, call_env, 1, body)
-    })?
+    let start = run(
+        mut db,
+        None,
+        rows,
+        fn(mut tx, call_env) -> Result[(), Error] {
+            let mut body: Bytes = list.with_capacity(4023)
+            list.fill(mut body, 4023, 7u8)
+            put(mut tx, call_env, 1, body)
+        },
+    )?
     let Committed(_) = start else {
         return Error(Foreign)
     }
-    if queue_accounting(disk_state(db)).uncovered != 4096 || queue_accounting(disk_state(
-        db)).since_cut != 4096 || file_seq(db) != initial_segment {
+    if queue_accounting(disk_state(db)).uncovered != 4096
+        || queue_accounting(disk_state(db)).since_cut != 4096
+        || file_seq(db) != initial_segment {
         return Error(Foreign)
     }
     let keep_reply: Option[fn(Error) -> bool] = None
-    let final_frame = append_transaction_at(mut db, 0, host.wall_ms(c), None, keep_reply, fn(
-        mut tx: Tx) -> Result[(), Error] {
-        journal_full_frame(mut tx, rows)
-    })?
+    let final_frame = append_transaction_at(
+        mut db,
+        0,
+        host.wall_ms(c),
+        None,
+        keep_reply,
+        fn(mut tx: Tx) -> Result[(), Error] {
+            journal_full_frame(mut tx, rows)
+        },
+    )?
     let Committed(final_item) = final_frame else {
         return Error(Foreign)
     }
     durable(mut db, final_item.ticket)?
-    result.unwrap(bound bytes 1048576 {
-        maybe_checkpoint(mut db)
-    })?
-    if db.accounting.checkpointed != initial_generation || file_seq(db) != initial_segment ||
-        queue_accounting(disk_state(db)).uncovered != 16781392 || queue_accounting(disk_state(
-        db)).since_cut != 0 || queue_accounting(disk_state(db)).inflight != 0 {
+    result.unwrap(
+        bound bytes 1048576 {
+            maybe_checkpoint(mut db)
+        },
+    )?
+    if db.accounting.checkpointed != initial_generation
+        || file_seq(db) != initial_segment
+        || queue_accounting(disk_state(db)).uncovered != 16781392
+        || queue_accounting(disk_state(db)).since_cut != 0
+        || queue_accounting(disk_state(db)).inflight != 0 {
         return Error(Foreign)
     }
     let previous_head = version(snapshot(db))
-    let refused = run(mut db, None, rows, fn(mut tx, call_env) -> Result[bool, Error] {
-        delete(mut tx, call_env, 1)
-    })?
+    let refused = run(
+        mut db,
+        None,
+        rows,
+        fn(mut tx, call_env) -> Result[bool, Error] {
+            delete(mut tx, call_env, 1)
+        },
+    )?
     match refused {
-        Refused(Journal(problem)) if problem.requested == 16781455 && problem.available ==
-            16781392 => (),
+        Refused(
+            Journal(problem),
+        ) if problem.requested == 16781455 && problem.available == 16781392 => (),
         _ => return Error(Foreign),
     }
-    let overwritten = run(mut db, None, rows, fn(mut tx, call_env) -> Result[bool, Error] {
-        let replacement: Bytes = list.new()
-        put(mut tx, call_env, 1, replacement)?
-        delete(mut tx, call_env, 1)
-    })?
+    let overwritten = run(
+        mut db,
+        None,
+        rows,
+        fn(mut tx, call_env) -> Result[bool, Error] {
+            let replacement: Bytes = list.new()
+            put(mut tx, call_env, 1, replacement)?
+            delete(mut tx, call_env, 1)
+        },
+    )?
     match overwritten {
-        Refused(Journal(problem)) if problem.requested == 16781455 && problem.available ==
-            16781392 => (),
+        Refused(
+            Journal(problem),
+        ) if problem.requested == 16781455 && problem.available == 16781392 => (),
         _ => return Error(Foreign),
     }
     let empty_args: Bytes = list.new()
@@ -69,8 +97,9 @@ fn journal_cap_restart(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     }
     let terminal = untried(take reserved)
     match conclude(mut db, take terminal, list.new(), Resident) {
-        Error(Before(Full(Journal(problem)), Some(_))) if problem.requested == 16781580 &&
-            problem.available == 16781392 => (),
+        Error(
+            Before(Full(Journal(problem)), Some(_)),
+        ) if problem.requested == 16781580 && problem.available == 16781392 => (),
         _ => return Error(Foreign),
     }
     release_stream_admit(mut db, extra_stream, 0u64)?
@@ -79,39 +108,53 @@ fn journal_cap_restart(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     let bytes_before = pages.holder_record_bytes(db.holders)
     let from = snapshot(db)
     match fork(mut db, "beta", from) {
-        Error(Full(Journal(problem))) if problem.requested == 16781438 && problem.available ==
-            16781392 => (),
+        Error(
+            Full(Journal(problem)),
+        ) if problem.requested == 16781438 && problem.available == 16781392 => (),
         _ => return Error(Foreign),
     }
-    if pages.holder_next_branch(db.holders) != id_before || db.frame_seq != frame_before ||
-        pages.holder_record_bytes(db.holders) != bytes_before {
+    if pages.holder_next_branch(db.holders) != id_before
+        || db.frame_seq != frame_before
+        || pages.holder_record_bytes(db.holders) != bytes_before {
         return Error(Foreign)
     }
-    if queue_accounting(disk_state(db)).uncovered != 16781392 || version(snapshot(db)) !=
-        previous_head {
+    if queue_accounting(disk_state(db)).uncovered != 16781392
+        || version(snapshot(db)) != previous_head {
         return Error(Foreign)
     }
     close(take db)?
     let mut recovered = open_funded(tasks, d, c, r, options)?
-    if accounts(recovered).journal != 16781392 || queue_accounting(disk_state(
-        recovered)).since_cut != 0 || version(snapshot(recovered)) != previous_head {
+    if accounts(recovered).journal != 16781392
+        || queue_accounting(disk_state(recovered)).since_cut != 0
+        || version(snapshot(recovered)) != previous_head {
         return Error(Foreign)
     }
-    let refused_again = run(mut recovered, None, rows, fn(mut tx, call_env) -> Result[bool, Error] {
-        delete(mut tx, call_env, 1)
-    })?
+    let refused_again = run(
+        mut recovered,
+        None,
+        rows,
+        fn(mut tx, call_env) -> Result[bool, Error] {
+            delete(mut tx, call_env, 1)
+        },
+    )?
     match refused_again {
-        Refused(Journal(problem)) if problem.requested == 16781455 && problem.available ==
-            16781392 => (),
+        Refused(
+            Journal(problem),
+        ) if problem.requested == 16781455 && problem.available == 16781392 => (),
         _ => return Error(Foreign),
     }
     let _ = checkpoint(mut recovered)?
     if accounts(recovered).journal != 0 {
         return Error(Foreign)
     }
-    let retry = run(mut recovered, None, rows, fn(mut tx, call_env) -> Result[bool, Error] {
-        delete(mut tx, call_env, 1)
-    })?
+    let retry = run(
+        mut recovered,
+        None,
+        rows,
+        fn(mut tx, call_env) -> Result[bool, Error] {
+            delete(mut tx, call_env, 1)
+        },
+    )?
     match retry {
         Committed(done) if done.value => (),
         _ => return Error(Foreign),
@@ -142,27 +185,40 @@ fn journal_test_cap_calls(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
     let first_stream = law_stream_bytes(b"stream01", keyed_time(db))
     let other_stream = law_stream_bytes(b"stream02", keyed_time(db))
     let digest = digest_for("call")
-    let Admitted(take first) = result.unwrap(admit_law_stream(mut db, first_stream, 0,
-        digest)) else {
+    let Admitted(
+        take first,
+    ) = result.unwrap(admit_law_stream(mut db, first_stream, 0, digest)) else {
         return Error(())
     }
-    let Admitted(take second) = result.unwrap(admit_law_stream(mut db, other_stream, 0,
-        digest)) else {
+    let Admitted(
+        take second,
+    ) = result.unwrap(admit_law_stream(mut db, other_stream, 0, digest)) else {
         return Error(())
     }
     let plan = Plan(n_e: 65536, s_e: 1048576, reply_max: 8, trace: None)
-    let failed = result.unwrap(serve(mut db, take second, plan, (), fn(mut tx, unused_env) ->
-        Result[Bytes, Bytes] {
-        fail("body intentionally stopped before its reply")
-    }))
+    let failed = result
+        .unwrap(serve(
+        mut db,
+        take second,
+        plan,
+        (),
+        fn(mut tx, unused_env) -> Result[Bytes, Bytes] {
+            fail("body intentionally stopped before its reply")
+        },
+    ))
     let Failed(take pend, Raised(5)) = take failed else {
         return Error(())
     }
-    let padding = result.unwrap(run(mut db, None, rows, fn(mut tx, call_env) -> Result[(), Error] {
-        let mut body: Bytes = list.with_capacity(4023)
-        list.fill(mut body, 4023, 7u8)
-        put(mut tx, call_env, 1, body)
-    }))
+    let padding = result.unwrap(run(
+        mut db,
+        None,
+        rows,
+        fn(mut tx, call_env) -> Result[(), Error] {
+            let mut body: Bytes = list.with_capacity(4023)
+            list.fill(mut body, 4023, 7u8)
+            put(mut tx, call_env, 1, body)
+        },
+    ))
     let Committed(_) = padding else {
         return Error(())
     }
@@ -171,18 +227,26 @@ fn journal_test_cap_calls(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
     }
     let keep_reply: Option[fn(Error) -> bool] = None
     let crossing = bound bytes 134217728 {
-        append_transaction_at(mut db, 0, host.wall_ms(c), None, keep_reply, fn(mut tx: Tx) ->
-            Result[(), Error] {
-            journal_full_frame(mut tx, rows)
-        })
+        append_transaction_at(
+            mut db,
+            0,
+            host.wall_ms(c),
+            None,
+            keep_reply,
+            fn(mut tx: Tx) -> Result[(), Error] {
+                journal_full_frame(mut tx, rows)
+            },
+        )
     }
     let Ok(Ok(Committed(final_item))) = crossing else {
         return Error(())
     }
     result.unwrap(durable(mut db, final_item.ticket))
-    result.unwrap(result.unwrap(bound bytes 1048576 {
-        maybe_checkpoint(mut db)
-    }))
+    result.unwrap(result.unwrap(
+        bound bytes 1048576 {
+            maybe_checkpoint(mut db)
+        },
+    ))
     let before = version(snapshot(db))
     let frames = db.frame_seq
     if accounts(db).journal != 16781392 || queue_accounting(disk_state(db)).since_cut != 0 {
@@ -197,25 +261,33 @@ fn journal_test_cap_calls(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
     // The serving frame also carries the section and the data put, including
     // a prior word and the six-byte encoding of the empty Bytes value.
     let data_section: u64 = 5 + 1 + 4 + 12 + 4 + 4 + 6
-    let refused = serve(mut db, take first, plan, rows, fn(mut tx, call_env) -> Result[Bytes,
-        Bytes] {
-        let empty: Bytes = list.new()
-        if let Error(_) = put(mut tx, call_env, 4, empty) {
-            return Error(types.key_word(0))
-        }
-        Ok(types.key_word(7))
-    })
+    let refused = serve(
+        mut db,
+        take first,
+        plan,
+        rows,
+        fn(mut tx, call_env) -> Result[Bytes, Bytes] {
+            let empty: Bytes = list.new()
+            if let Error(_) = put(mut tx, call_env, 4, empty) {
+                return Error(types.key_word(0))
+            }
+            Ok(types.key_word(7))
+        },
+    )
     match take refused {
-        Error(Before(Full(Journal(problem)), None)) if problem.requested == options.journal_limit +
-            terminal_frame + data_section && problem.available == options.journal_limit => (),
+        Error(
+            Before(Full(Journal(problem)), None),
+        ) if problem.requested == options.journal_limit + terminal_frame + data_section
+            && problem.available == options.journal_limit => (),
         _ => return Error(()),
     }
-    let first_name = option.unwrap(
-        optional_stream_key_from_rep(format.parse_stream_key(first_stream)))
+    let first_name = option
+        .unwrap(optional_stream_key_from_rep(format.parse_stream_key(first_stream)))
     result.unwrap(release_stream_admit(mut db, first_name, 0u64))
     let alternative = digest_for("replacement")
-    let Admitted(take replacement) = result.unwrap(admit(mut db, first_name, 0u64,
-        alternative)) else {
+    let Admitted(
+        take replacement,
+    ) = result.unwrap(admit(mut db, first_name, 0u64, alternative)) else {
         return Error(())
     }
     // The concluded fault's terminal frame uses the same journal limit.
@@ -223,8 +295,10 @@ fn journal_test_cap_calls(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
     let Error(Before(Full(Journal(problem)), Some(take retry))) = take settle_refusal else {
         return Error(())
     }
-    if problem.requested != options.journal_limit + terminal_frame || problem.available !=
-        options.journal_limit || db.frame_seq != frames || version(snapshot(db)) != before {
+    if problem.requested != options.journal_limit + terminal_frame
+        || problem.available != options.journal_limit
+        || db.frame_seq != frames
+        || version(snapshot(db)) != before {
         return Error(())
     }
     result.unwrap(checkpoint(mut db))
@@ -266,8 +340,8 @@ pub fn journal_law_drop(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits
     let sh = view t
     let _ = take db
     let reopened = result.unwrap(open_funded(tasks, d, c, r, options))
-    if pages.holder_heads(reopened.holders)[0].head != 1 && pages.holder_heads(
-        reopened.holders)[0].head != 2 {
+    if pages.holder_heads(reopened.holders)[0].head != 1
+        && pages.holder_heads(reopened.holders)[0].head != 2 {
         return false
     }
     let expected: Option[u64] = if pages.holder_heads(reopened.holders)[0].head == 2 {
@@ -275,8 +349,8 @@ pub fn journal_law_drop(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits
     } else {
         None
     }
-    if result.unwrap(get(result.unwrap(reader(reopened, 0u64)), snapshot(reopened), sh, 7)) !=
-        expected {
+    if result.unwrap(get(result.unwrap(reader(reopened, 0u64)), snapshot(reopened), sh, 7))
+        != expected {
         return false
     }
     result.unwrap(close(take reopened))
@@ -353,12 +427,17 @@ pub fn law_step_bounds(c: Clock) -> bool waits {
     let t = result.unwrap(table(mut db, "steps", std.codec.key_u64(), std.codec.of_u64()))
     let before = pages.holder_heads(db.holders)[0].head
     let live_bytes = db.accounting.resident
-    let ran = result.unwrap(run(mut db, Some(65536u64), t, fn(mut tx, call_env) -> Result[(),
-        Error] {
-        put(mut tx, call_env, 1u64, 91u64)?
-        // Unbounded: runs until the step bound stops it.
-        loop forever {}
-    }))
+    let ran = result
+        .unwrap(run(
+        mut db,
+        Some(65536u64),
+        t,
+        fn(mut tx, call_env) -> Result[(), Error] {
+            put(mut tx, call_env, 1u64, 91u64)?
+            // Unbounded: runs until the step bound stops it.
+            loop forever {}
+        },
+    ))
     match take ran {
         Stopped(e) => if e.steps != 65536 {
             return false
@@ -370,31 +449,49 @@ pub fn law_step_bounds(c: Clock) -> bool waits {
     }
     let source = snapshot(db)
     let read = result.unwrap(reader(db, 0u64))
-    let stopped = result.unwrap(look(read, source, Some(65536u64), t, fn(tx, handle) -> u64 {
-        let _ = fetch(tx, handle, 7u64)
-        // Unbounded: runs until the step bound stops it.
-        loop forever {}
-    }))
+    let stopped = result.unwrap(look(
+        read,
+        source,
+        Some(65536u64),
+        t,
+        fn(tx, handle) -> u64 {
+            let _ = fetch(tx, handle, 7u64)
+            // Unbounded: runs until the step bound stops it.
+            loop forever {}
+        },
+    ))
     match take stopped {
         Stopped(e, reads) => if e.steps != 65536 || !steps_point(reads) {
             return false
         },
         _ => return false
     }
-    let raised = result.unwrap(look(read, source, None, t, fn(tx, handle) -> u64 {
-        let _ = fetch(tx, handle, 7u64)
-        fail("after read")
-    }))
+    let raised = result.unwrap(look(
+        read,
+        source,
+        None,
+        t,
+        fn(tx, handle) -> u64 {
+            let _ = fetch(tx, handle, 7u64)
+            fail("after read")
+        },
+    ))
     match take raised {
         Failed(_, reads) => if !steps_point(reads) {
             return false
         },
         _ => return false
     }
-    let inspected = result.unwrap(look(result.unwrap(reader(db, 0u64)), snapshot(db), None, t, fn(
-        tx, call_env) -> Result[Option[u64], Error] {
-        fetch(tx, call_env, 1u64)
-    }))
+    let inspected = result
+        .unwrap(look(
+        result.unwrap(reader(db, 0u64)),
+        snapshot(db),
+        None,
+        t,
+        fn(tx, call_env) -> Result[Option[u64], Error] {
+            fetch(tx, call_env, 1u64)
+        },
+    ))
     match take inspected {
         Seen(v) => match v.value {
             Ok(None) => pages.holder_heads(db.holders)[0].head == before,
@@ -445,11 +542,17 @@ pub fn law_reserve_latches(c: Clock) -> bool waits {
     let mut high = 65536u64
     while low < high limit int.saturating_sub(high, low) {
         let mid = (low + high) / 2
-        let drafted = draft_call(db, complete, ci,
-            Plan(n_e: mid, s_e: s_e, reply_max: 64, trace: None), None, no_pins, scoped fn(
-            mut tx: Tx) -> Result[Bytes, Bytes] {
-            latch_body(mut tx, k, 0)
-        })
+        let drafted = draft_call(
+            db,
+            complete,
+            ci,
+            Plan(n_e: mid, s_e: s_e, reply_max: 64, trace: None),
+            None,
+            no_pins,
+            scoped fn(mut tx: Tx) -> Result[Bytes, Bytes] {
+                latch_body(mut tx, k, 0)
+            },
+        )
         match drafted.stage {
             Ran(_) => {
                 high = mid
@@ -472,10 +575,17 @@ pub fn law_reserve_latches(c: Clock) -> bool waits {
     let mut most = s_e
     while least < most limit int.saturating_sub(most, least) {
         let mid = (least + most + 1) / 2
-        let drafted = draft_call(db, complete, ci, plan, None, no_pins, scoped fn(mut tx: Tx) ->
-            Result[Bytes, Bytes] {
-            latch_body(mut tx, k, mid)
-        })
+        let drafted = draft_call(
+            db,
+            complete,
+            ci,
+            plan,
+            None,
+            no_pins,
+            scoped fn(mut tx: Tx) -> Result[Bytes, Bytes] {
+                latch_body(mut tx, k, mid)
+            },
+        )
         match drafted.stage {
             Ran(_) => {
                 least = mid
@@ -486,10 +596,17 @@ pub fn law_reserve_latches(c: Clock) -> bool waits {
         }
     }
     let saturated = least
-    let full = draft_call(db, complete, ci, plan, None, no_pins, scoped fn(mut tx: Tx) -> Result[
-        Bytes, Bytes] {
-        latch_body(mut tx, k, saturated)
-    })
+    let full = draft_call(
+        db,
+        complete,
+        ci,
+        plan,
+        None,
+        no_pins,
+        scoped fn(mut tx: Tx) -> Result[Bytes, Bytes] {
+            latch_body(mut tx, k, saturated)
+        },
+    )
     match full.stage {
         Ran(_) => (),
         _ => return false,
@@ -497,10 +614,18 @@ pub fn law_reserve_latches(c: Clock) -> bool waits {
     // The outer scope also pays the metered_draft entry.
     let short_grant = CallReserve(retained: grant.retained, steps: attempt_steps - 1u64)
     let short = bound steps attempt_steps {
-        metered_draft(db, complete, ci, plan, short_grant, None, no_pins, scoped fn(mut tx: Tx) ->
-            Result[Bytes, Bytes] {
-            latch_body(mut tx, k, saturated)
-        })
+        metered_draft(
+            db,
+            complete,
+            ci,
+            plan,
+            short_grant,
+            None,
+            no_pins,
+            scoped fn(mut tx: Tx) -> Result[Bytes, Bytes] {
+                latch_body(mut tx, k, saturated)
+            },
+        )
     }
     match take short {
         Ok(Error(DraftStopped(OutOfSteps(used)))) if used == short_grant.steps => (),
@@ -508,10 +633,18 @@ pub fn law_reserve_latches(c: Clock) -> bool waits {
     }
     let wide_grant = CallReserve(retained: grant.retained, steps: plan.s_e + 7u64)
     let granted = bound steps attempt_steps + 200u64 {
-        metered_draft(db, complete, ci, plan, wide_grant, None, no_pins, scoped fn(mut tx: Tx) ->
-            Result[Bytes, Bytes] {
-            latch_body(mut tx, k, saturated)
-        })
+        metered_draft(
+            db,
+            complete,
+            ci,
+            plan,
+            wide_grant,
+            None,
+            no_pins,
+            scoped fn(mut tx: Tx) -> Result[Bytes, Bytes] {
+                latch_body(mut tx, k, saturated)
+            },
+        )
     }
     match take granted {
         Ok(Ok(draft)) => match draft.stage {
@@ -543,45 +676,56 @@ fn refused_reply(mut db: Db) -> bool waits {
     // Fund the staged input, retained writes and frame workspace. The body
     // must return before the terminal frame's wire limit can refuse it.
     let plan = Plan(n_e: 3 * db.limits.frame, s_e: 1048576u64, reply_max: 8u64, trace: None)
-    match serve(mut db, take reserved, plan, (), fn(mut tx, unused_env) -> Result[Bytes, Bytes] {
-        for k in 1u64 .. 17u64 {
-            let size = if k == 16u64 {
-                1048086u64
-            } else {
-                1048576u64
+    match serve(
+        mut db,
+        take reserved,
+        plan,
+        (),
+        fn(mut tx, unused_env) -> Result[Bytes, Bytes] {
+            for k in 1u64 .. 17u64 {
+                let size = if k == 16u64 {
+                    1048086u64
+                } else {
+                    1048576u64
+                }
+                let mut item: Bytes = list.with_capacity(size)
+                list.fill(mut item, size, 0u8)
+                result.unwrap(put_bytes(mut tx, 1u32, types.key_word(k), item))
             }
-            let mut item: Bytes = list.with_capacity(size)
-            list.fill(mut item, size, 0u8)
-            result.unwrap(put_bytes(mut tx, 1u32, types.key_word(k), item))
-        }
-        Ok(types.key_word(7u64))
-    }) {
+            Ok(types.key_word(7u64))
+        },
+    ) {
         Error(Before(Limit(Transaction), _)) => (),
         _ => return false,
     }
-    if main_commit_version(db) != before || db.frame_seq != frames || result.unwrap(
-        get_raw(snapshot(db), 1u32, types.key_word(1u64))) != None {
+    if main_commit_version(db) != before
+        || db.frame_seq != frames
+        || result.unwrap(get_raw(snapshot(db), 1u32, types.key_word(1u64))) != None {
         return false
     }
     result.unwrap(release_stream_admit(mut db, name, 0u64))
-    let Admitted(take retry) = result.unwrap(admit(mut db, name, 0u64, digest_for(
-        "replacement"))) else {
+    let Admitted(
+        take retry,
+    ) = result.unwrap(admit(mut db, name, 0u64, digest_for("replacement"))) else {
         return false
     }
     // The Caller and control edits precede the reply. An oversized conclude
     // must discard them with the reply and leave the position available.
     let mut oversized: Bytes = list.with_capacity(history.MIB)
     list.fill(mut oversized, history.MIB, 0u8)
-    let Error(Before(Limit(Value), Some(take refused))) = conclude(mut db, untried(take retry),
-        take oversized, Resident) else {
+    let Error(
+        Before(Limit(Value), Some(take refused)),
+    ) = conclude(mut db, untried(take retry), take oversized, Resident) else {
         return false
     }
     if main_commit_version(db) != before || db.frame_seq != frames {
         return false
     }
     match conclude(mut db, take refused, clone(b"ok"), Resident) {
-        Ok(Committed(receipt)) if receipt.reply == b"ok" => main_commit_version(db) == before + 1 &&
-            db.frame_seq == frames + 1,
+        Ok(
+            Committed(receipt),
+        ) if receipt.reply
+            == b"ok" => main_commit_version(db) == before + 1 && db.frame_seq == frames + 1,
         _ => false,
     }
 }
@@ -591,19 +735,39 @@ fn refused_reply(mut db: Db) -> bool waits {
 fn stage_refusal_rows(mut tx: Tx, complete: Completion, streams_max: u64) -> Result[(), Error] {
     let full = view complete.stream
     let caller = list.slice(full, 0, list.len(full) - 16)
-    failure_result_from_rep(
-        txn.stream_edit(mut tx.inner, failure_result_from_rep(types.copied(full))?, None, 0))?
-    failure_result_from_rep(txn.write_caller_streams(mut tx.inner,
-        failure_result_from_rep(types.copied(caller))?, txn.CallerStreams(count: 1, floor: None)))?
-    failure_result_from_rep(txn.write_stream_control(mut tx.inner,
-        txn.StreamControl(max: streams_max, count: 1, expiry_floor: None)))?
-    failure_result_from_rep(txn.stage_reply(mut tx.inner, full, complete.p, complete.request.b,
-        complete.entry, complete.reply_max, b"discard"))?
+    failure_result_from_rep(txn.stream_edit(
+        mut tx.inner,
+        failure_result_from_rep(types.copied(full))?,
+        None,
+        0,
+    ))?
+    failure_result_from_rep(txn.write_caller_streams(
+        mut tx.inner,
+        failure_result_from_rep(types.copied(caller))?,
+        txn.CallerStreams(count: 1, floor: None),
+    ))?
+    failure_result_from_rep(txn.write_stream_control(
+        mut tx.inner,
+        txn.StreamControl(max: streams_max, count: 1, expiry_floor: None),
+    ))?
+    failure_result_from_rep(txn.stage_reply(
+        mut tx.inner,
+        full,
+        complete.p,
+        complete.request.b,
+        complete.entry,
+        complete.reply_max,
+        b"discard",
+    ))?
     let mut edits: List[format.KeyedEdit] = list.with_capacity(1)
-    list.push(mut edits,
-        format.KeyedEdit(tree: format.CLAIMS, key: clone(b"draft"), value: Some(clone(b"discard"))))
-    txn.set_tx_keyed(mut tx.inner,
-        Some(format.KeyedDraft(edits: take edits, after: format.no_keyed_credit())))
+    list.push(
+        mut edits,
+        format.KeyedEdit(tree: format.CLAIMS, key: clone(b"draft"), value: Some(clone(b"discard"))),
+    )
+    txn.set_tx_keyed(
+        mut tx.inner,
+        Some(format.KeyedDraft(edits: take edits, after: format.no_keyed_credit())),
+    )
     Ok(())
 }
 
@@ -635,10 +799,27 @@ fn stage_refusal_kind(problem: Error) -> u64 {
 
 fn refuse_stream_drafts(mut db: Db, d: Dir) -> Result[(), Error] waits {
     let cap = Capacity(requested: 1, available: 0)
-    let errors: Inline[Error, 16] = [Limit(Key), Limit(Value), Limit(Transaction), Limit(Name),
-        Limit(Ids), Limit(Manifest), Limit(Triggers), Full(Journal(cap)), Full(Resident(cap)), Full(
-        Allocation(cap)), Full(Cache(cap)), Full(Slots(cap)), Full(Pins(cap)), Full(Register(cap)),
-        Full(OpeningShare(cap)), Corrupt(Fault(file: "streams", offset: 0, why: Malformed))]
+    let errors: Inline[
+        Error,
+        16,
+    ] = [
+        Limit(Key),
+        Limit(Value),
+        Limit(Transaction),
+        Limit(Name),
+        Limit(Ids),
+        Limit(Manifest),
+        Limit(Triggers),
+        Full(Journal(cap)),
+        Full(Resident(cap)),
+        Full(Allocation(cap)),
+        Full(Cache(cap)),
+        Full(Slots(cap)),
+        Full(Pins(cap)),
+        Full(Register(cap)),
+        Full(OpeningShare(cap)),
+        Corrupt(Fault(file: "streams", offset: 0, why: Malformed)),
+    ]
     for i in 0u64 .. 16 {
         let mut name = law_stream_name(b"staged refusal", keyed_time(db))
         name.id.n = i
@@ -656,26 +837,38 @@ fn refuse_stream_drafts(mut db: Db, d: Dir) -> Result[(), Error] waits {
         let resident = db.accounting.resident
         let streams_max = db.call_streams.streams_max
         let no_reply: Option[fn(Error) -> bool] = None
-        let attempted = store_body_at(mut db, 0, at, None, no_reply, scoped fn(mut tx: Tx) ->
-            Result[(), Error] {
-            stage_refusal_rows(mut tx, ready, streams_max)?
-            Error(clone(errors[i]))
-        })?
+        let attempted = store_body_at(
+            mut db,
+            0,
+            at,
+            None,
+            no_reply,
+            scoped fn(mut tx: Tx) -> Result[(), Error] {
+                stage_refusal_rows(mut tx, ready, streams_max)?
+                Error(clone(errors[i]))
+            },
+        )?
         let Aborted(Undone(value: take reason, ticket: None)) = take attempted else {
             fail("a refused terminal draft must have no commit ticket")
         }
-        if stage_refusal_kind(reason) != i || before != version(snapshot(db)) || frames !=
-            db.frame_seq || end != file_end(db) || seq != file_seq(db) || resident !=
-            db.accounting.resident || raw != disk_read_synced(d, path, end + 65536)? {
+        if stage_refusal_kind(reason) != i
+            || before != version(snapshot(db))
+            || frames != db.frame_seq
+            || end != file_end(db)
+            || seq != file_seq(db)
+            || resident != db.accounting.resident
+            || raw != disk_read_synced(d, path, end + 65536)? {
             fail("a refused terminal draft changed the head or journal bytes")
         }
-        let Ok(Committed(reply)) = conclude(mut db, untried(take ready), clone(b"committed"),
-            Resident) else {
+        let Ok(
+            Committed(reply),
+        ) = conclude(mut db, untried(take ready), clone(b"committed"), Resident) else {
             fail("a refused terminal draft consumed the original reservation")
         }
         durable(mut db, reply.ticket)?
-        if version(snapshot(db)) != before + 1 || db.frame_seq != frames + 1 || reply.reply !=
-            b"committed" {
+        if version(snapshot(db)) != before + 1
+            || db.frame_seq != frames + 1
+            || reply.reply != b"committed" {
             fail("retry must publish the reply in one commit")
         }
         let Duplicate(saved) = admit(mut db, name, 0, request)? else {
@@ -714,15 +907,27 @@ fn window_law_commit(ctx: format.DiskContext, offset: u64, head: u64, width: u64
     list.fill(mut value, width, 119u8)
     let key = result.unwrap(failure_result_from_rep(catalog.logical_key(1, types.key_word(head))))
     let mut data = pages.new_data_rows()
-    pages.push_data_row(mut data,
-        format.DataOp(key: take key, value: Some(PageValue(take value)), trim: None, prior: None))
-    let ci = CallInfo(id: CallId(store: store_key_from_rep(ctx.store), branch: 0, version: head),
-        at: head + 100, seed: 0, trace: None)
+    pages.push_data_row(
+        mut data,
+        format.DataOp(key: take key, value: Some(PageValue(take value)), trim: None, prior: None),
+    )
+    let ci = CallInfo(
+        id: CallId(store: store_key_from_rep(ctx.store), branch: 0, version: head),
+        at: head + 100,
+        seed: 0,
+        trace: None,
+    )
     result.unwrap(encode_commit(ci, mut data, ctx.seq, offset))
 }
 
-fn window_law_image(d: Dir, c: Clock, id: StoreId, raw: Bytes, start: u64, frames: Inline[Bytes,
-    3]) -> Result[(), Error] waits {
+fn window_law_image(
+    d: Dir,
+    c: Clock,
+    id: StoreId,
+    raw: Bytes,
+    start: u64,
+    frames: Inline[Bytes, 3],
+) -> Result[(), Error] waits {
     let mut expected_end = start
     let mut expected_head = 1u64
     for frame in frames {
@@ -736,10 +941,15 @@ fn window_law_image(d: Dir, c: Clock, id: StoreId, raw: Bytes, start: u64, frame
     failure_result_from_rep(manifest.disk_write_synced(d, "j-7", raw))?
     let mut initial = journal_initial()
     failure_result_from_rep(catalog.define_store_collection(
-        mut initial.state.tips[0].roots.collections, 1, 1, mut initial.next_node))?
+        mut initial.state.tips[0].roots.collections,
+        1,
+        1,
+        mut initial.next_node,
+    ))?
     let recovered = journal_recover(d, id, 7, c, take initial)?
-    if recovered.end != expected_end || recovered.uncovered != expected_end - 72 ||
-        recovered.replay.state.tips[0].head != expected_head {
+    if recovered.end != expected_end
+        || recovered.uncovered != expected_end - 72
+        || recovered.replay.state.tips[0].head != expected_head {
         return Error(Missing("window commit prefix"))
     }
     Ok(())
@@ -750,8 +960,8 @@ fn journal_window_prefix(d: Dir, c: Clock) -> Result[(), Error] waits {
     let dir = disk_test_directory(d)
     let id = StoreId(hi: 1, lo: 2)
     let ctx = format.DiskContext(store: store_key_to_rep(id), role: 2, seq: 7)
-    let mut acked_image = failure_result_from_rep(
-        types.capacity(format.disk_header_bytes(ctx, 0, 0)))?
+    let mut acked_image = failure_result_from_rep(types
+        .capacity(format.disk_header_bytes(ctx, 0, 0)))?
     list.append(mut acked_image, journal_empty_commit(ctx, 72, 1))
     let acked_end = list.len(acked_image)
     let empty = journal_empty_commit(ctx, acked_end, 2)
@@ -782,8 +992,11 @@ fn journal_window_prefix(d: Dir, c: Clock) -> Result[(), Error] waits {
     }
     for with_end in [false, true] {
         if with_end {
-            failure_result_from_rep(
-                manifest.disk_write_synced(dir, "j-7.end", journal_end_bytes(id, 7, acked_end)))?
+            failure_result_from_rep(manifest.disk_write_synced(
+                dir,
+                "j-7.end",
+                journal_end_bytes(id, 7, acked_end),
+            ))?
         }
         for cut in cuts {
             for room in [0u64, 1u64, length - 1, 4096u64, 8192u64, 4194304u64] {
@@ -805,11 +1018,18 @@ fn journal_window_prefix(d: Dir, c: Clock) -> Result[(), Error] waits {
     Ok(())
 }
 
-fn journal_main(take roots: pages.Roots, head: u64, at: u64, next_node: u64) ->
-    pager.JournalReplay {
-    result.unwrap(failure_result_from_rep(pager.journal_replay(
-        result.unwrap(pages.main_state(take roots, head, at)), next_node,
-        limits_to_rep(default_limits()))))
+fn journal_main(
+    take roots: pages.Roots,
+    head: u64,
+    at: u64,
+    next_node: u64,
+) -> pager.JournalReplay {
+    result
+        .unwrap(failure_result_from_rep(pager.journal_replay(
+        result.unwrap(pages.main_state(take roots, head, at)),
+        next_node,
+        limits_to_rep(default_limits()),
+    )))
 }
 
 fn disk_window_width(commit_number: u64) -> u64 {
@@ -827,12 +1047,16 @@ fn disk_window_work(mut db: Db, t: Table[u64, Bytes], out: Stdout) -> Result[(),
         let width = disk_window_width(commit_number)
         let start_end = file_end(db)
         result.unwrap(stdout.write(out, "ISSUE"))
-        let edit = run(mut db, None, (copy_env(t), copy_env(commit_number), copy_env(width)), fn(
-            mut tx, input) -> Result[(), Error] {
-            let mut value: Bytes = list.with_capacity(input.2 - 73)
-            list.fill(mut value, input.2 - 73, int.truncate(input.1 + 1))
-            put(mut tx, input.0, input.1, value)
-        })?
+        let edit = run(
+            mut db,
+            None,
+            (copy_env(t), copy_env(commit_number), copy_env(width)),
+            fn(mut tx, input) -> Result[(), Error] {
+                let mut value: Bytes = list.with_capacity(input.2 - 73)
+                list.fill(mut value, input.2 - 73, int.truncate(input.1 + 1))
+                put(mut tx, input.0, input.1, value)
+            },
+        )?
         let Committed(done) = edit else {
             return Error(Missing("window commit"))
         }
@@ -846,8 +1070,15 @@ fn disk_window_work(mut db: Db, t: Table[u64, Bytes], out: Stdout) -> Result[(),
     Ok(())
 }
 
-fn disk_window_read(d: Dir, c: Clock, r: Random, tasks: Tasks, issued: u64, acknowledged: u64,
-    poisoned: bool) -> Result[(), Error] waits {
+fn disk_window_read(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    issued: u64,
+    acknowledged: u64,
+    poisoned: bool,
+) -> Result[(), Error] waits {
     let mut options = disk_crash_options("window")
     options.create = false
     let mut db = open_funded(tasks, d, c, r, options)?
@@ -877,8 +1108,14 @@ fn disk_window_read(d: Dir, c: Clock, r: Random, tasks: Tasks, issued: u64, ackn
             return Error(Missing("window unissued row"))
         }
     }
-    let header = option.unwrap(failure_result_from_rep(
-        manifest.journal_header(d, store_key_to_rep(db.store), file_seq(db), None))?)
+    let header = option.unwrap(
+        failure_result_from_rep(manifest.journal_header(
+            d,
+            store_key_to_rep(db.store),
+            file_seq(db),
+            None,
+        ))?,
+    )
     let segment = failure_result_from_rep(manifest.journal_path(file_seq(db) - 1, ""))?
     let mut previous = failure_result_from_rep(manifest.disk_io(host.open(d, segment, Read)))?
     let size = failure_result_from_rep(manifest.disk_io(host.stat_file(mut previous)))?.size
@@ -898,26 +1135,40 @@ fn disk_window_read(d: Dir, c: Clock, r: Random, tasks: Tasks, issued: u64, ackn
     close(take db)
 }
 
-fn disk_window_crash(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout,
-    phase: String, poisoned: bool) -> Result[(), Exit] waits {
+fn disk_window_crash(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    argv: Args,
+    out: Stdout,
+    phase: String,
+    poisoned: bool,
+) -> Result[(), Exit] waits {
     let mut options = disk_crash_options("window")
     if phase == "init" {
         let mut db = open_funded(tasks, d, c, r, options) ?=> |_| Exit(status: 71)
-        let _ = law_table(mut db, "window", std.codec.key_u64(), std.codec.of_bytes()) ?=> |_| Exit(
-            status: 71)
+        let _ = law_table(mut db, "window", std.codec.key_u64(), std.codec.of_bytes())
+            ?=> |_| Exit(status: 71)
         close(take db) ?=> |_| Exit(status: 71)
         return Ok(())
     }
     if phase == "write" {
         options.create = false
-        let mut db = match open_directory(tasks, d, c, r, options,
-            journal.directory_cadence(DEFAULT_BULK_BYTES, 1, 1)) {
+        let mut db = match open_directory(
+            tasks,
+            d,
+            c,
+            r,
+            options,
+            journal.directory_cadence(DEFAULT_BULK_BYTES, 1, 1),
+        ) {
             Ok(take opened) => take opened,
             Error(Io(_)) => return Ok(()),
             Error(_) => return Error(Exit(status: 72)),
         }
-        let t = table(mut db, "window", std.codec.key_u64(), std.codec.of_bytes()) ?=> |_| Exit(
-            status: 72)
+        let t = table(mut db, "window", std.codec.key_u64(), std.codec.of_bytes())
+            ?=> |_| Exit(status: 72)
         let worked = disk_window_work(mut db, t, out)
         let closed = close(take db)
         if poisoned {
@@ -944,8 +1195,8 @@ fn disk_window_crash(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out:
     let acked_arg = option.unwrap(args.get(argv, 3))
     let issued: u64 = result.unwrap(int.parse(issued_arg))
     let floor: u64 = result.unwrap(int.parse(acked_arg))
-    disk_window_read(d, c, r, tasks, issued, int.saturating_sub(floor, 1), poisoned) ?=> |_| Exit(
-        status: 74)
+    disk_window_read(d, c, r, tasks, issued, int.saturating_sub(floor, 1), poisoned)
+        ?=> |_| Exit(status: 74)
     Ok(())
 }
 
@@ -955,8 +1206,12 @@ fn disk_window_crash(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out:
 // stays true), a skipped run writes 0 bytes and performs no cut, and the next
 // real write performs the cut.
 @test
-fn journal_test_empty_commit_at_limit_and_due_cut(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn journal_test_empty_commit_at_limit_and_due_cut(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     // Part (a): Directory store at uncovered == journal_limit.
     let dir = disk_test_directory(d)
     let mut options = journal_crash_options()
@@ -969,18 +1224,31 @@ fn journal_test_empty_commit_at_limit_and_due_cut(d: Dir, c: Clock, r: Random, t
     close(take first)?
     options.create = false
     let mut db = open_funded(tasks, dir, c, r, options)?
-    let Committed(_) = run(mut db, None, copy_env(rows), fn(mut tx, call_env) -> Result[(), Error] {
-        let mut body: Bytes = list.with_capacity(4023)
-        list.fill(mut body, 4023, 7u8)
-        put(mut tx, call_env, 1u64, body)
-    })? else {
+    let Committed(_) = run(
+        mut db,
+        None,
+        copy_env(rows),
+        fn(mut tx, call_env) -> Result[(), Error] {
+            let mut body: Bytes = list.with_capacity(4023)
+            list.fill(mut body, 4023, 7u8)
+            put(mut tx, call_env, 1u64, body)
+        },
+    )? else {
         fail("L91 E2: initial put failed")
     }
     let keep_reply: Option[fn(Error) -> bool] = None
-    let Committed(final_item) = append_transaction_at(mut db, 0, host.wall_ms(c), None, keep_reply,
+    let Committed(
+        final_item,
+    ) = append_transaction_at(
+        mut db,
+        0,
+        host.wall_ms(c),
+        None,
+        keep_reply,
         fn(mut tx: Tx) -> Result[(), Error] {
-        journal_full_frame(mut tx, rows)
-    })? else {
+            journal_full_frame(mut tx, rows)
+        },
+    )? else {
         fail("L91 E2: full frame failed")
     }
     durable(mut db, final_item.ticket)?
@@ -991,15 +1259,24 @@ fn journal_test_empty_commit_at_limit_and_due_cut(d: Dir, c: Clock, r: Random, t
     let end_before = file_end(db)
     let seq_before = db.frame_seq
     let v_before = version(snapshot(db))
-    let Committed(skipped_at_limit) = run(mut db, None, copy_env(rows), fn(mut tx, call_env) ->
-        Result[bool, Error] {
-        Ok(fetch(tx, call_env, 1u64)? != None)
-    })? else {
+    let Committed(
+        skipped_at_limit,
+    ) = run(
+        mut db,
+        None,
+        copy_env(rows),
+        fn(mut tx, call_env) -> Result[bool, Error] {
+            Ok(fetch(tx, call_env, 1u64)? != None)
+        },
+    )? else {
         fail("L91 E2: zero-mutation run was refused at journal_limit")
     }
-    if !skipped_at_limit.value || db.accounting.checkpointed != gen_before || file_seq(db) !=
-        seg_before || file_end(db) != end_before || db.frame_seq != seq_before || version(
-        snapshot(db)) != v_before {
+    if !skipped_at_limit.value
+        || db.accounting.checkpointed != gen_before
+        || file_seq(db) != seg_before
+        || file_end(db) != end_before
+        || db.frame_seq != seq_before
+        || version(snapshot(db)) != v_before {
         fail("L91 E2/F3: skipped run at journal_limit wrote bytes or triggered a cut")
     }
     if let Some(_) = skipped_at_limit.info {
@@ -1009,20 +1286,38 @@ fn journal_test_empty_commit_at_limit_and_due_cut(d: Dir, c: Clock, r: Random, t
     // Part (b): F3 — cut is due and previously refused Full, then a skipped run
     // writes 0 bytes and takes no cut, and the next write performs the cut.
     let sim = s3.bucket.start(tasks, c, s3.bucket.spec(9103))
-    let client = bucket_endpoint_client(sim.endpoint, s3.sim.endpoint_network(sim.endpoint),
-        sim.time, tasks, "s3.test", 1, true, 0)?
+    let client = bucket_endpoint_client(
+        sim.endpoint,
+        s3.sim.endpoint_network(sim.endpoint),
+        sim.time,
+        tasks,
+        "s3.test",
+        1,
+        true,
+        0,
+    )?
     let mut b_opts = bucket_order_options(true)
     b_opts.checkpoint_entries = 1
-    let mut bdb = open_authority_funded(tasks,
-        object_authority(take client, "bucket", BUCKET_LAW_OP_MS), sim.time, r,
-        b_opts) ?=> |Refusal(error: take problem, ..)| take problem
+    let mut bdb = open_authority_funded(
+        tasks,
+        object_authority(take client, "bucket", BUCKET_LAW_OP_MS),
+        sim.time,
+        r,
+        b_opts,
+    )
+        ?=> |Refusal(error: take problem, ..)| take problem
     let _ = law_table(mut bdb, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let brows = table(mut bdb, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let b_gen_0 = bdb.accounting.checkpointed
     // Commit one row, durable so object_writer.entries == 1 >= checkpoint_entries.
-    let Committed(bw1) = run(mut bdb, None, copy_env(brows), fn(mut tx, t) -> Result[(), Error] {
-        put(mut tx, t, 1u64, 11u64)
-    })? else {
+    let Committed(bw1) = run(
+        mut bdb,
+        None,
+        copy_env(brows),
+        fn(mut tx, t) -> Result[(), Error] {
+            put(mut tx, t, 1u64, 11u64)
+        },
+    )? else {
         fail("L91 F3: bucket write 1 failed")
     }
     durable(mut bdb, bw1.ticket)?
@@ -1044,24 +1339,38 @@ fn journal_test_empty_commit_at_limit_and_due_cut(d: Dir, c: Clock, r: Random, t
     let b_seq_before = bdb.frame_seq
     let b_end_before = file_end(bdb)
     let b_v_before = version(snapshot(bdb))
-    let Committed(bskip) = run(mut bdb, None, copy_env(brows), fn(mut tx, t) -> Result[Option[u64],
-        Error] {
-        fetch(tx, t, 1u64)
-    })? else {
+    let Committed(
+        bskip,
+    ) = run(
+        mut bdb,
+        None,
+        copy_env(brows),
+        fn(mut tx, t) -> Result[Option[u64], Error] {
+            fetch(tx, t, 1u64)
+        },
+    )? else {
         fail("L91 F3: bucket skipped run failed")
     }
-    if bskip.value != Some(11u64) || bdb.accounting.checkpointed != b_gen_0 || !object_cut_due(
-        bdb) || bdb.frame_seq != b_seq_before || file_end(bdb) != b_end_before || version(
-        snapshot(bdb)) != b_v_before {
+    if bskip.value != Some(11u64)
+        || bdb.accounting.checkpointed != b_gen_0
+        || !object_cut_due(bdb)
+        || bdb.frame_seq != b_seq_before
+        || file_end(bdb) != b_end_before
+        || version(snapshot(bdb)) != b_v_before {
         fail("L91 F3: skipped run performed a due cut or wrote bytes")
     }
     if let Some(_) = bskip.info {
         fail("L91 F3/F2: skipped run returned Some(CallInfo)")
     }
     // The next real write retries and performs the due cut.
-    let Committed(bw2) = run(mut bdb, None, copy_env(brows), fn(mut tx, t) -> Result[(), Error] {
-        put(mut tx, t, 2u64, 22u64)
-    })? else {
+    let Committed(bw2) = run(
+        mut bdb,
+        None,
+        copy_env(brows),
+        fn(mut tx, t) -> Result[(), Error] {
+            put(mut tx, t, 2u64, 22u64)
+        },
+    )? else {
         fail("L91 F3: bucket write 2 failed")
     }
     durable(mut bdb, bw2.ticket)?
@@ -1075,9 +1384,16 @@ fn journal_test_empty_commit_at_limit_and_due_cut(d: Dir, c: Clock, r: Random, t
 
 // Keep the acknowledged END, then replay the same real commits with and
 // without the last byte of a frame. The model chooses the next ID as well as rows.
-fn seq_prefix_cuts(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, take root: Dir,
-    take server: Task[std.sim.fs.Fs], take writer: Db, fixture: SeqFixture) -> Result[(),
-    Error] waits {
+fn seq_prefix_cuts(
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    options: OpenPlan,
+    take root: Dir,
+    take server: Task[std.sim.fs.Fs],
+    take writer: Db,
+    fixture: SeqFixture,
+) -> Result[(), Error] waits {
     let mut db = take writer
     let mut model = seq_model()
     let main = main_branch(db)
@@ -1086,8 +1402,13 @@ fn seq_prefix_cuts(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, take ro
         fail("sequence prefix fixture needs caller-sealed groups")
     }
     let start = file_end(db)
-    let first = seq_model_commit(mut db, main, fixture.other, mut model,
-        [SeqInsert(80), SeqInsert(81), SeqNoop, SeqNoop])?
+    let first = seq_model_commit(
+        mut db,
+        main,
+        fixture.other,
+        mut model,
+        [SeqInsert(80), SeqInsert(81), SeqNoop, SeqNoop],
+    )?
     durable(mut db, first)?
     journal_law_await_end(db)?
     let acked_end = file_end(db)
@@ -1099,8 +1420,13 @@ fn seq_prefix_cuts(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, take ro
     let second_end = file_end(db)
     let second_version = version(snapshot(db))
     let second: SeqModel = clone(model)
-    let coalesced = seq_model_commit(mut db, main, fixture.other, mut model, [SeqInsert(83),
-        SeqRemove(3), SeqNoop, SeqNoop])?
+    let coalesced = seq_model_commit(
+        mut db,
+        main,
+        fixture.other,
+        mut model,
+        [SeqInsert(83), SeqRemove(3), SeqNoop, SeqNoop],
+    )?
     if durable_groups(mut db, coalesced)? != 1 || durable_groups(mut db, second_ticket)? != 0 {
         fail("the row/counter COMMIT and the insert-and-delete COMMIT did not sync together")
     }
@@ -1134,8 +1460,9 @@ fn seq_prefix_cuts(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, take ro
                 let Some(raw) = op.value else {
                     fail("sequence frame deleted its counter")
                 }
-                if list.len(raw) != 10 || format.read_le(raw, 0, 2) != 0 || format.read_le(raw, 2,
-                    8) != high_water {
+                if list.len(raw) != 10
+                    || format.read_le(raw, 0, 2) != 0
+                    || format.read_le(raw, 2, 8) != high_water {
                     fail("sequence frame contains the wrong counter value")
                 }
                 counters += 1
@@ -1146,28 +1473,52 @@ fn seq_prefix_cuts(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, take ro
         }
         high_water += 1
     }
-    for (cut, want) in [(second_end - 1, take acknowledged), (last_end - 1, take second), (last_end,
-        take model)] {
-        let (mounted, worker) = sim_disk_mount(tasks, c, clone(image), std.sim.world.plan(3738),
-            CSIM_ROOM)
+    for (
+        cut,
+        want,
+    ) in [
+        (second_end - 1, take acknowledged),
+        (last_end - 1, take second),
+        (last_end, take model),
+    ] {
+        let (
+            mounted,
+            worker,
+        ) = sim_disk_mount(tasks, c, clone(image), std.sim.world.plan(3738), CSIM_ROOM)
         let trial = host.open_dir(mounted, "sequence") ?=> |problem| Io(problem)
         if failure_result_from_rep(manifest.disk_remove_optional(trial, path))? {
-            failure_result_from_rep(
-                manifest.disk_write_synced(trial, path, list.slice(wire, 0, cut)))?
+            failure_result_from_rep(manifest.disk_write_synced(
+                trial,
+                path,
+                list.slice(wire, 0, cut),
+            ))?
         } else {
             fail("sequence journal fixture lost its segment")
         }
-        failure_result_from_rep(manifest.disk_write_synced(trial, end_path,
-            journal_end_bytes(store_id, file, acked_end)))?
-        let mut recovered = open_directory(tasks, trial, c, r, options,
-            JOURNAL_LAW_NAMED_END_CADENCE)?
+        failure_result_from_rep(manifest.disk_write_synced(
+            trial,
+            end_path,
+            journal_end_bytes(store_id, file, acked_end),
+        ))?
+        let mut recovered = open_directory(
+            tasks,
+            trial,
+            c,
+            r,
+            options,
+            JOURNAL_LAW_NAMED_END_CADENCE,
+        )?
         let recovered_tables = seq_fixture(mut recovered, Open)?
         let capture = snapshot(recovered)
         seq_model_rows(reader(recovered, 0)?, capture, recovered_tables.other, want)?
-        let next_id = run(mut recovered, None, copy_env(recovered_tables.other), fn(mut tx: Tx,
-            seq: SeqTable[u64]) -> Result[(), u64] {
-            Error(result.unwrap(put_next(mut tx, seq, 85)))
-        })?
+        let next_id = run(
+            mut recovered,
+            None,
+            copy_env(recovered_tables.other),
+            fn(mut tx: Tx, seq: SeqTable[u64]) -> Result[(), u64] {
+                Error(result.unwrap(put_next(mut tx, seq, 85)))
+            },
+        )?
         if let Aborted(Undone(value: candidate, ticket: None)) = next_id {
             if candidate != want.next {
                 fail("recovered sequence did not allocate the selected prefix's next ID")
@@ -1200,24 +1551,39 @@ fn seq_journal_boundary(tasks: Tasks, root: Dir, c: Clock, r: Random) -> Result[
         let keep: Option[fn(Error) -> bool] = None
         for slot in 0u64 .. 24 {
             let width = remaining / (24 - slot) - 73
-            let wrote = append_transaction_at(mut db, 0, host.wall_ms(c), None, keep, scoped fn(
-                mut tx: Tx) -> Result[(), Error] {
-                let mut raw: Bytes = list.with_capacity(width)
-                list.fill(mut raw, width, 97u8)
-                put(mut tx, fill, 0u64, raw)
-            })?
+            let wrote = append_transaction_at(
+                mut db,
+                0,
+                host.wall_ms(c),
+                None,
+                keep,
+                scoped fn(mut tx: Tx) -> Result[(), Error] {
+                    let mut raw: Bytes = list.with_capacity(width)
+                    list.fill(mut raw, width, 97u8)
+                    put(mut tx, fill, 0u64, raw)
+                },
+            )?
             durable(mut db, trim_law_receipt(take wrote)?)?
             remaining -= 73 + width
         }
         let before = file_end(db)
-        let tried = append_transaction_at(mut db, 0, host.wall_ms(c), None, keep, scoped fn(
-            mut tx: Tx) -> Result[u64, Error] {
-            seq_limit_insert(mut tx, seq)
-        })?
+        let tried = append_transaction_at(
+            mut db,
+            0,
+            host.wall_ms(c),
+            None,
+            keep,
+            scoped fn(mut tx: Tx) -> Result[u64, Error] {
+                seq_limit_insert(mut tx, seq)
+            },
+        )?
         match tried {
-            Refused(Journal(Capacity(requested: total, available: ceiling))) if room == 103 &&
-                total == options.journal_limit + 1 && ceiling == options.journal_limit && file_end(
-                db) == before => {
+            Refused(
+                Journal(Capacity(requested: total, available: ceiling)),
+            ) if room == 103
+                && total == options.journal_limit + 1
+                && ceiling == options.journal_limit
+                && file_end(db) == before => {
                 let _ = checkpoint(mut db)?
                 let mut model = seq_model()
                 let main = main_branch(db)
@@ -1241,18 +1607,24 @@ fn seq_journal_boundary(tasks: Tasks, root: Dir, c: Clock, r: Random) -> Result[
 // A body that puts one `size`-byte value, built inside the body's byte bound.
 fn sized_put(db: Db, complete: Completion, t: Table[u64, Bytes], size: u64, n: u64) -> bool {
     let no_pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]] = map.new()
-    let drafted = draft_call(db, complete, next_call_info(db),
-        Plan(n_e: n, s_e: 1073741824, reply_max: 64, trace: None), None, no_pins, scoped fn(
-        mut tx: Tx) -> Result[Bytes, Bytes] {
-        let mut value: Bytes = list.with_capacity(size)
-        for _ in 0u64 .. size {
-            list.push(mut value, 7u8)
-        }
-        match put(mut tx, t, 1u64, value) {
-            Ok(()) => Ok(types.key_word(0)),
-            Error(_) => Error(types.key_word(1)),
-        }
-    })
+    let drafted = draft_call(
+        db,
+        complete,
+        next_call_info(db),
+        Plan(n_e: n, s_e: 1073741824, reply_max: 64, trace: None),
+        None,
+        no_pins,
+        scoped fn(mut tx: Tx) -> Result[Bytes, Bytes] {
+            let mut value: Bytes = list.with_capacity(size)
+            for _ in 0u64 .. size {
+                list.push(mut value, 7u8)
+            }
+            match put(mut tx, t, 1u64, value) {
+                Ok(()) => Ok(types.key_word(0)),
+                Error(_) => Error(types.key_word(1)),
+            }
+        },
+    )
     match drafted.stage {
         Ran(tx) => match tx.value {
             Ok(_) => true,
@@ -1273,8 +1645,9 @@ pub fn law_put_row_presized(c: Clock) -> bool waits {
     let t = result.unwrap(table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes()))
     let key = types.key_word(31)
     let stream = law_stream_name(key, keyed_time(db))
-    let Admitted(take complete) = result.unwrap(admit(mut db, stream, 0, request_digest(key,
-        key))) else {
+    let Admitted(
+        take complete,
+    ) = result.unwrap(admit(mut db, stream, 0, request_digest(key, key))) else {
         return false
     }
     let v = 262144u64
@@ -1295,8 +1668,12 @@ fn test_put_row_presized(c: Clock) -> Result[(), ()] waits {
 // call path. Commits made while the cut is in flight survive install and reopen
 // with exact uncovered journal and resident accounting.
 @test
-fn journal_test_bg_cut_preserves_newer_commits(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
-    (), Error] waits {
+fn journal_test_bg_cut_preserves_newer_commits(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let child = disk_test_directory(d)
     let mut options = journal_crash_options()
     options.checkpoint_bytes = 128
@@ -1313,21 +1690,46 @@ fn journal_test_bg_cut_preserves_newer_commits(d: Dir, c: Clock, r: Random, task
     if second_in_prefix && !typed_put(mut db, rows, 2, 20) {
         return Error(Missing("background cut crossing"))
     }
-    let Some(BgCutRunning(worker: take worker, result: take actual, unlink: take unlink,
-        cut_uncovered, cut_resident_before, cut_changes)) = take_bg_cut(mut db) else {
+    let Some(
+        BgCutRunning(
+            worker: take worker,
+            result: take actual,
+            unlink: take unlink,
+            cut_uncovered,
+            cut_resident_before,
+            cut_changes,
+        ),
+    ) = take_bg_cut(mut db) else {
         return Error(Missing("threshold did not start a worker"))
     }
     let captured_seq = db.frame_seq
     let start = file_end(db)
     // Keep the worker waiting for permission to reclaim. The writer polls an
     // empty result channel until its next commit has crossed the threshold.
-    let (release, gated): (Sender[Result[BgCutDone, types.Failure]], Receiver[Result[BgCutDone,
-        types.Failure]]) = channel.new(1)
-    put_bg_cut(mut db, BgCutRunning(worker: take worker, result: take gated, unlink: take unlink,
-        cut_uncovered, cut_resident_before, cut_changes))
-    edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-        state.options.checkpoint_bytes = 1
-    })
+    let (
+        release,
+        gated,
+    ): (
+        Sender[Result[BgCutDone, types.Failure]],
+        Receiver[Result[BgCutDone, types.Failure]],
+    ) = channel.new(1)
+    put_bg_cut(
+        mut db,
+        BgCutRunning(
+            worker: take worker,
+            result: take gated,
+            unlink: take unlink,
+            cut_uncovered,
+            cut_resident_before,
+            cut_changes,
+        ),
+    )
+    edit_disk(
+        mut db.disk,
+        scoped fn(mut state: DiskState) {
+            state.options.checkpoint_bytes = 1
+        },
+    )
     let first_later = if second_in_prefix {
         3u64
     } else {
@@ -1341,16 +1743,18 @@ fn journal_test_bg_cut_preserves_newer_commits(d: Dir, c: Clock, r: Random, task
     let suffix = journal_put_ticket(mut db, rows, 15)?
     durable(mut db, suffix)?
     let suffix_bytes = file_end(db) - start
-    if suffix_bytes == 0 || db.frame_seq != captured_seq + (16 - first_later) || file_seq(db) !=
-        seg0 + 1 || db.accounting.checkpointed != gen0 || queue_accounting(disk_state(
-        db)).uncovered != cut_uncovered + suffix_bytes {
+    if suffix_bytes == 0
+        || db.frame_seq != captured_seq + (16 - first_later)
+        || file_seq(db) != seg0 + 1
+        || db.accounting.checkpointed != gen0
+        || queue_accounting(disk_state(db)).uncovered != cut_uncovered + suffix_bytes {
         return Error(Missing("a crossing with the worker in flight changed the captured prefix"))
     }
     let built = channel.receive(actual) ?=> |_| Missing("background result closed")
     let _ = channel.send(release, take built)
     finish_bg_cut(mut db)?
-    if db.accounting.checkpointed != gen0 + 1 || queue_accounting(disk_state(db)).uncovered !=
-        suffix_bytes {
+    if db.accounting.checkpointed != gen0 + 1
+        || queue_accounting(disk_state(db)).uncovered != suffix_bytes {
         return Error(Missing("install charged a different suffix"))
     }
     let resident_live = db.accounting.resident
@@ -1359,18 +1763,23 @@ fn journal_test_bg_cut_preserves_newer_commits(d: Dir, c: Clock, r: Random, task
     options.create = false
     let mut reopened = open_funded(tasks, child, c, r, options)?
     let rows2 = table(mut reopened, "rows", std.codec.key_u64(), std.codec.of_u64())?
-    if reopened.accounting.resident != resident_live || queue_accounting(disk_state(
-        reopened)).uncovered != uncovered_live {
+    if reopened.accounting.resident != resident_live
+        || queue_accounting(disk_state(reopened)).uncovered != uncovered_live {
         return Error(Foreign)
     }
-    let checked = run(mut reopened, None, rows2, fn(mut tx, tbl) -> Result[bool, Error] {
-        for k in 1u64 .. 15 {
-            if fetch(tx, tbl, k)? != Some(k * 10) {
-                return Ok(false)
+    let checked = run(
+        mut reopened,
+        None,
+        rows2,
+        fn(mut tx, tbl) -> Result[bool, Error] {
+            for k in 1u64 .. 15 {
+                if fetch(tx, tbl, k)? != Some(k * 10) {
+                    return Ok(false)
+                }
             }
-        }
-        Ok(fetch(tx, tbl, 15)? == Some(25))
-    })?
+            Ok(fetch(tx, tbl, 15)? == Some(25))
+        },
+    )?
     let Committed(done) = checked else {
         return Error(Foreign)
     }

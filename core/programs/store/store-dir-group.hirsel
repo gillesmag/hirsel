@@ -26,40 +26,53 @@ pub fn log_chunk_bytes(reserve: u64) -> u64 {
 }
 
 pub fn log_inbox_bytes(reserve: u64) -> u64 {
-    option.unwrap(charge.channel(bytes[DirJournalMsg], 2)) + option.unwrap(
-        charge.seq(bytes[u8], log_chunk_bytes(reserve)))
+    option.unwrap(charge.channel(bytes[DirJournalMsg], 2))
+        + option.unwrap(charge.seq(bytes[u8], log_chunk_bytes(reserve)))
 }
 
 pub fn group_head_storage(reserve: u64) -> u64 {
-    option.unwrap(charge.seq(bytes[u8], group_payload(reserve))) + option.unwrap(
-        charge.boxed(bytes[Bytes])) + option.unwrap(charge.boxed(bytes[bool])) + option.unwrap(
-        charge.boxed(bytes[GroupMark]))
+    option.unwrap(charge.seq(bytes[u8], group_payload(reserve)))
+        + option.unwrap(charge.boxed(bytes[Bytes]))
+        + option.unwrap(charge.boxed(bytes[bool]))
+        + option.unwrap(charge.boxed(bytes[GroupMark]))
 }
 
 pub fn log_unit_grant(reserve: u64) -> u64 {
     let limit = group_payload(reserve)
     let chunk = option.unwrap(charge.seq(bytes[u8], log_chunk_bytes(reserve)))
-    2 * journal_group_room(limit) + option.unwrap(charge.seq(bytes[u8], 4096)) + log_inbox_bytes(
-        reserve) + chunk + JOURNAL_WORKER_SLACK
+    2 * journal_group_room(limit)
+        + option.unwrap(charge.seq(bytes[u8], 4096))
+        + log_inbox_bytes(reserve)
+        + chunk
+        + JOURNAL_WORKER_SLACK
 }
 
 pub fn group_storage(reserve: u64) -> u64 {
-    group_head_storage(reserve) + option.unwrap(
-        charge.task(bytes[Result[(), types.Failure]], log_unit_grant(reserve)))
+    group_head_storage(reserve)
+        + option.unwrap(charge.task(bytes[Result[(), types.Failure]], log_unit_grant(reserve)))
 }
 
-pub fn group_head_cells(group_bytes: u32) -> (core.Cell[Bytes], core.Cell[bool], core.Cell[
-    GroupMark]) {
+pub fn group_head_cells(
+    group_bytes: u32,
+) -> (core.Cell[Bytes], core.Cell[bool], core.Cell[GroupMark]) {
     let limit = group_payload(int.widen(group_bytes))
     let active: Bytes = list.with_capacity(limit)
     (cell.new(take active), cell.new(true), cell.new(GroupMark(frames: 0, size: 0, last_frame: 0)))
 }
 
-pub fn group_head_from_cells(group_bytes: u32, take cells: (core.Cell[Bytes], core.Cell[bool],
-    core.Cell[GroupMark]), take returned: Inbox[()]) -> GroupHead {
+pub fn group_head_from_cells(
+    group_bytes: u32,
+    take cells: (core.Cell[Bytes], core.Cell[bool], core.Cell[GroupMark]),
+    take returned: Inbox[()],
+) -> GroupHead {
     let (take active, take idle, take mark) = take cells
-    GroupHead(active: take active, idle: take idle, returned: take returned,
-        max_bytes: group_payload(int.widen(group_bytes)), mark: take mark)
+    GroupHead(
+        active: take active,
+        idle: take idle,
+        returned: take returned,
+        max_bytes: group_payload(int.widen(group_bytes)),
+        mark: take mark,
+    )
 }
 
 pub fn group_head(group_bytes: u32, take returned: Inbox[()]) -> GroupHead {
@@ -94,8 +107,11 @@ fn acquire_ready(group: GroupHead, wait: bool) -> Result[bool, types.Failure] wa
     }
 }
 
-pub fn seal_group(group: GroupHead, sender: core.Client[DirJournalMsg], wait: bool) -> Result[(),
-    types.Failure] waits {
+pub fn seal_group(
+    group: GroupHead,
+    sender: core.Client[DirJournalMsg],
+    wait: bool,
+) -> Result[(), types.Failure] waits {
     seal_group_keep(group, sender, wait, 0)
 }
 
@@ -114,8 +130,12 @@ fn take_group_batch(mut active: Bytes, take span: (u64, u64)) -> Bytes {
     take batch
 }
 
-pub fn seal_group_keep(group: GroupHead, sender: core.Client[DirJournalMsg], wait: bool,
-    draft: u64) -> Result[(), types.Failure] waits {
+pub fn seal_group_keep(
+    group: GroupHead,
+    sender: core.Client[DirJournalMsg],
+    wait: bool,
+    draft: u64,
+) -> Result[(), types.Failure] waits {
     let mark = cell.get(group.mark)
     if mark.frames == 0 {
         return Ok(())
@@ -175,12 +195,15 @@ pub fn group_buffer(group: GroupHead) -> View[core.Cell[Bytes]] in group {
 }
 
 pub fn copy_draft(group: GroupHead, size: u64) -> Result[Bytes, Capacity] {
-    cell.with(group.active, (cell.get(group.mark).size, size), fn(mut active: Bytes, take at: (u64,
-        u64)) -> Result[Bytes, Capacity] {
-        let mut frame: Bytes = list.with_capacity(at.1 + format.BINDING_BYTES)
-        list.append(mut frame, list.slice(active, at.0, at.0 + at.1))
-        Ok(take frame)
-    })
+    cell.with(
+        group.active,
+        (cell.get(group.mark).size, size),
+        fn(mut active: Bytes, take at: (u64, u64)) -> Result[Bytes, Capacity] {
+            let mut frame: Bytes = list.with_capacity(at.1 + format.BINDING_BYTES)
+            list.append(mut frame, list.slice(active, at.0, at.0 + at.1))
+            Ok(take frame)
+        },
+    )
 }
 
 fn append_bytes(mut into: Bytes, take input: (u64, Bytes)) {
@@ -188,8 +211,12 @@ fn append_bytes(mut into: Bytes, take input: (u64, Bytes)) {
     list.append(mut into, input.1)
 }
 
-pub fn append_frame(group: GroupHead, sender: core.Client[DirJournalMsg], take raw: Bytes,
-    number: u64) -> Result[(), types.Failure] waits {
+pub fn append_frame(
+    group: GroupHead,
+    sender: core.Client[DirJournalMsg],
+    take raw: Bytes,
+    number: u64,
+) -> Result[(), types.Failure] waits {
     let size = list.len(raw)
     if prefix_full(group, size) {
         seal_group(group, sender, true)?
@@ -219,8 +246,12 @@ pub fn append_frame(group: GroupHead, sender: core.Client[DirJournalMsg], take r
     publish_frame(group, sender, size, number)
 }
 
-pub fn publish_frame(group: GroupHead, sender: core.Client[DirJournalMsg], size: u64,
-    number: u64) -> Result[(), types.Failure] waits {
+pub fn publish_frame(
+    group: GroupHead,
+    sender: core.Client[DirJournalMsg],
+    size: u64,
+    number: u64,
+) -> Result[(), types.Failure] waits {
     let prior = cell.get(group.mark)
     let mark = GroupMark(frames: prior.frames + 1, size: prior.size + size, last_frame: number)
     cell.set(group.mark, mark)

@@ -9,8 +9,11 @@ type MixedRows = List[(u64, Option[Bytes])]
 
 // The image folds each row to its length: the tail compares source rows, so
 // the fold's own output does not matter here.
-fn mixed_apply(mut tx: Tx, image_table: Table[(u32, u64), Slot], delta: Delta[u64, Bytes]) ->
-    Result[(), Error] {
+fn mixed_apply(
+    mut tx: Tx,
+    image_table: Table[(u32, u64), Slot],
+    delta: Delta[u64, Bytes],
+) -> Result[(), Error] {
     let slot = match delta.value {
         Some(value) => Present(list.len(value)),
         None => Masked,
@@ -21,16 +24,28 @@ fn mixed_apply(mut tx: Tx, image_table: Table[(u32, u64), Slot], delta: Delta[u6
 fn mixed_fixture(mut db: Db, mode: Mode) -> Result[MixedFixture, Error] waits {
     let mut d = declare(db, mode)?
     let cursor = projection(mut d, "fixture")?
-    let source_decl = declare_table(mut d, "mixed_source", std.codec.key_u64(),
-        std.codec.of_bytes())?
+    let source_decl = declare_table(
+        mut d,
+        "mixed_source",
+        std.codec.key_u64(),
+        std.codec.of_bytes(),
+    )?
     let source = finish(mut d, take source_decl)?
     let generation_key: std.codec.Key[(u32, u64)] = std.codec.key_of()
     let slots: std.codec.Codec[Slot] = std.codec.of()
     let image_decl = declare_table(mut d, "mixed_image", generation_key, slots)?
     let image_table = finish(mut d, take image_decl)?
-    let folds: Fold[Table[(u32, u64), Slot], u64, Bytes, Error] = Fold(env: clone(image_table),
-        apply: code.describe(mixed_apply), merge: code.describe(projector_merge_law),
-        drop: code.describe(projector_drop_law))
+    let folds: Fold[
+        Table[(u32, u64), Slot],
+        u64,
+        Bytes,
+        Error,
+    ] = Fold(
+        env: clone(image_table),
+        apply: code.describe(mixed_apply),
+        merge: code.describe(projector_merge_law),
+        drop: code.describe(projector_drop_law),
+    )
     projector(mut d, cursor, source, Local, folds, cadence(), PROJECTOR_LAW_STEPS)?
     let _ = seal(mut db, take d)?
     Ok(MixedFixture(decl: take cursor, source: take source))
@@ -46,18 +61,26 @@ fn mixed_value(byte: u8, len: u64) -> Bytes {
 // Cold BLOB.
 const MIXED_BLOB_BYTES: u64 = 1500
 
-fn mixed_write(mut db: Db, t: Table[u64, Bytes], k: u64, take v: Option[Bytes]) -> Result[(),
-    Error] waits {
-    let ran = run(mut db, Some(PROJECTOR_LAW_STEPS), (copy_env(t), k, take v), fn(mut tx, env) ->
-        Result[(), Error] {
-        match env.2 {
-            Some(value) => put(mut tx, env.0, env.1, clone(value)),
-            None => {
-                let _ = delete(mut tx, env.0, env.1)?
-                Ok(())
-            },
-        }
-    })?
+fn mixed_write(
+    mut db: Db,
+    t: Table[u64, Bytes],
+    k: u64,
+    take v: Option[Bytes],
+) -> Result[(), Error] waits {
+    let ran = run(
+        mut db,
+        Some(PROJECTOR_LAW_STEPS),
+        (copy_env(t), k, take v),
+        fn(mut tx, env) -> Result[(), Error] {
+            match env.2 {
+                Some(value) => put(mut tx, env.0, env.1, clone(value)),
+                None => {
+                    let _ = delete(mut tx, env.0, env.1)?
+                    Ok(())
+                },
+            }
+        },
+    )?
     let Committed(_) = ran else {
         fail("mixed tail: a source write commits")
     }
@@ -65,15 +88,18 @@ fn mixed_write(mut db: Db, t: Table[u64, Bytes], k: u64, take v: Option[Bytes]) 
 }
 
 // The tail in one-row pages, and the first page's resume.
-fn mixed_pages(tx: Tx, env: (ProjectionDecl, Table[u64, Bytes])) -> Result[(MixedRows, Option[
-    Bytes]), Error] {
+fn mixed_pages(
+    tx: Tx,
+    env: (ProjectionDecl, Table[u64, Bytes]),
+) -> Result[(MixedRows, Option[Bytes]), Error] {
     let mut rows: MixedRows = list.new()
     let mut first: Option[Bytes] = None
     let mut resume: Option[Bytes] = None
     // Unbounded: ends at a break when the law has walked every row or step.
     loop forever {
-        let Some(take page) = read_tail(tx, env.0, env.1, take resume, Limits(rows: 1,
-            byte_limit: 4096))? else {
+        let Some(
+            take page,
+        ) = read_tail(tx, env.0, env.1, take resume, Limits(rows: 1, byte_limit: 4096))? else {
             fail("mixed tail: the published image is a base")
         }
         let Tail(rows: take found, next: take after) = take page
@@ -99,11 +125,12 @@ fn mixed_check(db: Db, fixture: MixedFixture, expected: MixedRows) -> Result[(),
     let Some(bases) = view s.bases else {
         fail("mixed tail: the published image has no retained pin")
     }
-    let slot = option.unwrap(pages.tail_base(bases, fixture.decl.name, image.slot, image.position,
-        s.branch))
+    let slot = option
+        .unwrap(pages.tail_base(bases, fixture.decl.name, image.slot, image.position, s.branch))
     let key = failure_result_from_rep(catalog.prefix(fixture.source.id))?
-    let Some((ColdPage(_), _)) = page_layout.collection_slot(bases[slot].roots.collections.root,
-        key) else {
+    let Some(
+        (ColdPage(_), _),
+    ) = page_layout.collection_slot(bases[slot].roots.collections.root, key) else {
         fail("mixed tail: the pin must hold a Cold source")
     }
     if bases[slot].roots.collections.inline >= MIXED_BLOB_BYTES {
@@ -112,14 +139,22 @@ fn mixed_check(db: Db, fixture: MixedFixture, expected: MixedRows) -> Result[(),
     let r = reader(db, VALUE_LIMIT + 1048576)?
     let input: (ProjectionDecl, Table[u64, Bytes]) = (clone(fixture.decl), clone(fixture.source))
     // The image's Tiered side makes the capture retry-capable (L106).
-    let Error(Missing(_)) = look(r, s, None, copy_env(input), fn(tx, handles) -> Result[(MixedRows,
-        Option[Bytes]), Error] {
-        mixed_pages(tx, handles)
-    }) else {
+    let Error(
+        Missing(_),
+    ) = look(
+        r,
+        s,
+        None,
+        copy_env(input),
+        fn(tx, handles) -> Result[(MixedRows, Option[Bytes]), Error] {
+            mixed_pages(tx, handles)
+        },
+    ) else {
         fail("mixed tail: an unbounded look over a Tiered image is refused before its body")
     }
-    let Seen(Seen(value: Ok((take rows, take first)), ..)) = look(r, s, Some(PROJECTOR_LAW_STEPS),
-        input, mixed_pages)? else {
+    let Seen(
+        Seen(value: Ok((take rows, take first)), ..),
+    ) = look(r, s, Some(PROJECTOR_LAW_STEPS), input, mixed_pages)? else {
         fail("mixed tail: the bounded look reads the tail")
     }
     if rows != expected {
@@ -152,11 +187,23 @@ fn tail_image_of(db: Db, decl: ProjectionDecl) -> Result[Image, Error] waits {
 // source Tiered before the image is published, `head_tiered` leaves it
 // Tiered at the end; L104's case is image Tiered, head Memory. It returns
 // the image and the hand difference of image and head.
-fn mixed_capture(directory: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan,
-    image_tiered: bool, head_tiered: bool, changed: bool) -> Result[(Image, MixedRows),
-    Error] waits {
-    let mut db = open_funded(tasks, directory, c, r, l70_source_plan(options, 8192 +
-        MIXED_BLOB_BYTES))?
+fn mixed_capture(
+    directory: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    options: OpenPlan,
+    image_tiered: bool,
+    head_tiered: bool,
+    changed: bool,
+) -> Result[(Image, MixedRows), Error] waits {
+    let mut db = open_funded(
+        tasks,
+        directory,
+        c,
+        r,
+        l70_source_plan(options, 8192 + MIXED_BLOB_BYTES),
+    )?
     let fixture = mixed_fixture(mut db, Migrate)?
     mixed_write(mut db, fixture.source, 10, Some(mixed_value(65, 1)))?
     mixed_write(mut db, fixture.source, 20, Some(mixed_value(66, 1)))?
@@ -184,8 +231,14 @@ fn mixed_capture(directory: Dir, c: Clock, r: Random, tasks: Tasks, options: Ope
     Ok((image, take expected))
 }
 
-fn mixed_reopen(directory: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan,
-    image: Image) -> Result[(Db, MixedFixture), Error] waits {
+fn mixed_reopen(
+    directory: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    options: OpenPlan,
+    image: Image,
+) -> Result[(Db, MixedFixture), Error] waits {
     let mut reopened = open_funded(tasks, directory, c, r, options)?
     let rebound = mixed_fixture(mut reopened, Open)?
     if tail_image_of(reopened, rebound.decl)? != image {
@@ -206,8 +259,9 @@ fn mixed_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, changed: bool) -> Result
 
 // Forwards every request to the store's pager and counts the point demands
 // it carried: the deliveries a Reader's `look` asked for.
-fn mixed_count_proxy(take link: (Receiver[pager.TieredPagerMessage], Sender[
-    pager.TieredPagerMessage])) -> u64 waits {
+fn mixed_count_proxy(
+    take link: (Receiver[pager.TieredPagerMessage], Sender[pager.TieredPagerMessage]),
+) -> u64 waits {
     let (take inbox, take outlet) = take link
     let mut points = 0u64
     // Unbounded: serves until its inbox closes.
@@ -228,15 +282,25 @@ fn mixed_count_proxy(take link: (Receiver[pager.TieredPagerMessage], Sender[
 // reads the tail through a Reader whose pager link counts each point demand
 // its own loop delivers. A body that drove a copied pager loop would leave it
 // at zero.
-fn mixed_counted(db: Db, fixture: MixedFixture, expected: MixedRows, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn mixed_counted(
+    db: Db,
+    fixture: MixedFixture,
+    expected: MixedRows,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let Some(real) = pager.pager_requests(db.pager) else {
         fail("mixed tail: the store has a pager")
     }
-    let (proxy, inbox): (Sender[pager.TieredPagerMessage], Receiver[pager.TieredPagerMessage]) =
-        channel.new(1)
-    let counter = task.spawn(tasks, bytes 1048576, (take inbox, channel.sender(real)),
-        mixed_count_proxy)
+    let (
+        proxy,
+        inbox,
+    ): (Sender[pager.TieredPagerMessage], Receiver[pager.TieredPagerMessage]) = channel.new(1)
+    let counter = task.spawn(
+        tasks,
+        bytes 1048576,
+        (take inbox, channel.sender(real)),
+        mixed_count_proxy,
+    )
     let input: (ProjectionDecl, Table[u64, Bytes]) = (clone(fixture.decl), clone(fixture.source))
     let looked = {
         let r = open_reader(db.store, open_number(db), Some(take proxy), VALUE_LIMIT + 1048576)?
@@ -267,8 +331,9 @@ fn test_l104_mixed_tail(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
 
 // The tail in one page of up to 16 rows.
 fn mixed_one_page(tx: Tx, env: (ProjectionDecl, Table[u64, Bytes])) -> Result[MixedRows, Error] {
-    let Some(take page) = read_tail(tx, env.0, env.1, None, Limits(rows: 16,
-        byte_limit: 4096))? else {
+    let Some(
+        take page,
+    ) = read_tail(tx, env.0, env.1, None, Limits(rows: 16, byte_limit: 4096))? else {
         fail("mixed tail: the published image is a base")
     }
     let Tail(rows: take rows, next: None) = take page else {
@@ -279,26 +344,41 @@ fn mixed_one_page(tx: Tx, env: (ProjectionDecl, Table[u64, Bytes])) -> Result[Mi
 
 // On the capture, a run puts 10 back to A, then in a nested layer deletes
 // base key 30 and puts then deletes fresh key 40, and reads the tail.
-fn mixed_staged_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, image_tiered: bool,
-    head_tiered: bool) -> Result[(), Error] waits {
+fn mixed_staged_arm(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    image_tiered: bool,
+    head_tiered: bool,
+) -> Result[(), Error] waits {
     let directory = disk_test_directory(d)
     let options = l70_open_options(300000000)?
-    let (image, _) = mixed_capture(directory, c, r, tasks, options, image_tiered, head_tiered,
-        true)?
+    let (
+        image,
+        _,
+    ) = mixed_capture(directory, c, r, tasks, options, image_tiered, head_tiered, true)?
     let (opened, fixture) = mixed_reopen(directory, c, r, tasks, options, image)?
     let mut db = take opened
     let input: (ProjectionDecl, Table[u64, Bytes]) = (clone(fixture.decl), clone(fixture.source))
-    let ran = run(mut db, Some(PROJECTOR_LAW_STEPS), input, fn(mut tx, env) -> Result[MixedRows,
-        Error] {
-        put(mut tx, env.1, 10, mixed_value(65, 1))?
-        rollback_writes_on_error(mut tx, scoped fn(mut layer: Tx) -> Result[(), Error] {
-            let _ = delete(mut layer, env.1, 30)?
-            put(mut layer, env.1, 40, mixed_value(69, 1))?
-            let _ = delete(mut layer, env.1, 40)?
-            Ok(())
-        })?
-        mixed_one_page(tx, env)
-    })?
+    let ran = run(
+        mut db,
+        Some(PROJECTOR_LAW_STEPS),
+        input,
+        fn(mut tx, env) -> Result[MixedRows, Error] {
+            put(mut tx, env.1, 10, mixed_value(65, 1))?
+            rollback_writes_on_error(
+                mut tx,
+                scoped fn(mut layer: Tx) -> Result[(), Error] {
+                    let _ = delete(mut layer, env.1, 30)?
+                    put(mut layer, env.1, 40, mixed_value(69, 1))?
+                    let _ = delete(mut layer, env.1, 40)?
+                    Ok(())
+                },
+            )?
+            mixed_one_page(tx, env)
+        },
+    )?
     let Committed(Done(value: take rows, reads: take reads, ..)) = take ran else {
         fail("mixed tail: the staged run commits")
     }
@@ -312,12 +392,21 @@ fn mixed_staged_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, image_tiered: boo
     // The projection row's Point and the whole source Span the one page
     // covered; the writes read nothing.
     let mut log: List[Read] = list.new()
-    let row_key = failure_result_from_rep(catalog.encode_key(fixture.decl.rows.key,
-        fixture.decl.name))?
-    list.push(mut log, Point(failure_result_from_rep(catalog.logical_key(fixture.decl.rows.id,
-        row_key))?))
-    list.push(mut log, Span(failure_result_from_rep(catalog.prefix(fixture.source.id))?,
-        failure_result_from_rep(catalog.prefix(fixture.source.id + 1))?))
+    let row_key = failure_result_from_rep(catalog.encode_key(
+        fixture.decl.rows.key,
+        fixture.decl.name,
+    ))?
+    list.push(
+        mut log,
+        Point(failure_result_from_rep(catalog.logical_key(fixture.decl.rows.id, row_key))?),
+    )
+    list.push(
+        mut log,
+        Span(
+            failure_result_from_rep(catalog.prefix(fixture.source.id))?,
+            failure_result_from_rep(catalog.prefix(fixture.source.id + 1))?,
+        ),
+    )
     if !mixed_same_reads(reads, log) {
         fail("mixed tail: the staged run's read log is the row Point and the source Span")
     }
@@ -332,10 +421,20 @@ const MIXED_BUDGET_BYTES: u64 = 9000000
 const MIXED_SHARED_BYTES: u64 = 2000
 
 // Image {10: A, 20: Z, 30: X} with the source Tiered, then 30 becomes Y.
-fn mixed_budget_capture(directory: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan) ->
-    Result[Image, Error] waits {
-    let mut db = open_funded(tasks, directory, c, r, l70_source_plan(options, 4096 +
-        MIXED_SHARED_BYTES + MIXED_BUDGET_BYTES))?
+fn mixed_budget_capture(
+    directory: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    options: OpenPlan,
+) -> Result[Image, Error] waits {
+    let mut db = open_funded(
+        tasks,
+        directory,
+        c,
+        r,
+        l70_source_plan(options, 4096 + MIXED_SHARED_BYTES + MIXED_BUDGET_BYTES),
+    )?
     let fixture = mixed_fixture(mut db, Migrate)?
     mixed_write(mut db, fixture.source, 10, Some(mixed_value(65, 1)))?
     mixed_write(mut db, fixture.source, 20, Some(mixed_value(90, MIXED_SHARED_BYTES)))?
@@ -377,8 +476,16 @@ fn mixed_blob_charge(len: u64) -> Result[u64, Error] {
 
 fn mixed_budget_look(db: Db, fixture: MixedFixture) -> Result[Capacity, Error] waits {
     let input: (ProjectionDecl, Table[u64, Bytes]) = (clone(fixture.decl), clone(fixture.source))
-    let Refused(Cache(problem), _) = look(reader(db, READER_PIN_MIN)?, snapshot(db), Some(
-        PROJECTOR_LAW_STEPS), input, mixed_one_page)? else {
+    let Refused(
+        Cache(problem),
+        _,
+    ) = look(
+        reader(db, READER_PIN_MIN)?,
+        snapshot(db),
+        Some(PROJECTOR_LAW_STEPS),
+        input,
+        mixed_one_page,
+    )? else {
         fail("L105 budget: a look past the Reader partition is Looked.Refused(Cache)")
     }
     Ok(problem)
@@ -387,10 +494,14 @@ fn mixed_budget_look(db: Db, fixture: MixedFixture) -> Result[Capacity, Error] w
 fn mixed_budget_run(mut db: Db, fixture: MixedFixture) -> Result[Capacity, Error] waits {
     let partition = pager.replace_writer_pin_bytes(mut db.pager, READER_PIN_MIN)
     let input: (ProjectionDecl, Table[u64, Bytes]) = (clone(fixture.decl), clone(fixture.source))
-    let ran = run(mut db, Some(PROJECTOR_LAW_STEPS), input, fn(mut tx, env) -> Result[MixedRows,
-        Error] {
-        mixed_one_page(tx, env)
-    })
+    let ran = run(
+        mut db,
+        Some(PROJECTOR_LAW_STEPS),
+        input,
+        fn(mut tx, env) -> Result[MixedRows, Error] {
+            mixed_one_page(tx, env)
+        },
+    )
     let _ = pager.replace_writer_pin_bytes(mut db.pager, partition)
     let Refused(Cache(problem)) = ran? else {
         fail("L105 budget: a run past the writer partition is Refused(Cache)")
@@ -408,17 +519,22 @@ fn mixed_budget_arm(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Err
     let Some(held) = view s.bases else {
         fail("L105 budget: the head carries its tail bases")
     }
-    let Some(k) = pages.tail_base(held, fixture.decl.name, image.slot, image.position,
-        s.branch) else {
+    let Some(
+        k,
+    ) = pages.tail_base(held, fixture.decl.name, image.slot, image.position, s.branch) else {
         fail("L105 budget: the image's base is held")
     }
     // Both leaves, Z once, X, then Y, whose touch passes the partition.
-    let requested = mixed_leaf_charge(held[k].roots.collections, fixture.source.id)? +
-        mixed_leaf_charge(s.roots.collections, fixture.source.id)? + mixed_blob_charge(
-        MIXED_SHARED_BYTES)? + 2 * mixed_blob_charge(MIXED_BUDGET_BYTES)?
+    let requested = mixed_leaf_charge(held[k].roots.collections, fixture.source.id)?
+        + mixed_leaf_charge(s.roots.collections, fixture.source.id)?
+        + mixed_blob_charge(MIXED_SHARED_BYTES)?
+        + 2 * mixed_blob_charge(MIXED_BUDGET_BYTES)?
     // Cold, then warm with the pages, Z and X the first look delivered.
-    for problem in[mixed_budget_look(db, fixture)?, mixed_budget_look(db, fixture)?,
-        mixed_budget_run(mut db, fixture)?] {
+    for problem in [
+        mixed_budget_look(db, fixture)?,
+        mixed_budget_look(db, fixture)?,
+        mixed_budget_run(mut db, fixture)?,
+    ] {
         if problem.requested != requested || problem.available != READER_PIN_MIN {
             fail("L105 budget: the refusal reports the hand-counted charges against the partition")
         }
@@ -429,8 +545,12 @@ fn mixed_budget_arm(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Err
 /// bug: an enclosing write lost under an inner layer, raw base rows compared under a replay overlay, a side read through the other side's residency, a look's cache refusal raised as Error(Full(Cache)) instead of Looked.Refused, a shared frame charged twice, or a refusal that depends on the cache.
 /// oracle: the hand difference of image {10: A, 20: B, 30: C} and the run's view {10: A}, and the read log the tail's contract names, for image Tiered and head Memory, the reverse, and both Tiered; and the §13.3 step 1 charges of both leaves, Z once, X and Y against READER_PIN_MIN.
 @test
-fn test_l105_mixed_tail_staged(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l105_mixed_tail_staged(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     mixed_staged_arm(d, c, r, tasks, true, false)?
     mixed_staged_arm(d, c, r, tasks, false, true)?
     mixed_staged_arm(d, c, r, tasks, true, true)?
@@ -463,8 +583,12 @@ fn mixed_same_reads(a: List[Read], b: List[Read]) -> bool {
 // still on disk. A read of the old primary that uses only Hot slots still
 // succeeds.
 @test
-fn test_l107_directory_follower_image_ends_capture(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), Error] waits {
+fn test_l107_directory_follower_image_ends_capture(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let options = l70_open_options(300000000)?
     let (image, expected) = mixed_capture(d, c, r, tasks, options, true, false, true)?
     let (take writing, take fixture) = mixed_reopen(d, c, r, tasks, options, image)?
@@ -473,14 +597,22 @@ fn test_l107_directory_follower_image_ends_capture(d: Dir, c: Clock, r: Random, 
     let service = follower_law_service(tasks, plan, 1)?
     let mut ids = followers()
     {
-        let mirror = follower(mut ids, follower_slot(follower_owner(service)?, plan)?,
-            log_authority(d), c, None)?
+        let mirror = follower(
+            mut ids,
+            follower_slot(follower_owner(service)?, plan)?,
+            log_authority(d),
+            c,
+            None,
+        )?
         let old = snapshot_follower(mirror, follower_main(mirror))?
         let reading = follower_reader(mirror, VALUE_LIMIT + 1048576)?
-        let first: (ProjectionDecl, Table[u64, Bytes]) = (clone(fixture.decl), clone(
-            fixture.source))
-        let Seen(Seen(value: Ok((take seen, _)), ..)) = look(reading, old, Some(
-            PROJECTOR_LAW_STEPS), take first, mixed_pages)? else {
+        let first: (
+            ProjectionDecl,
+            Table[u64, Bytes],
+        ) = (clone(fixture.decl), clone(fixture.source))
+        let Seen(
+            Seen(value: Ok((take seen, _)), ..),
+        ) = look(reading, old, Some(PROJECTOR_LAW_STEPS), take first, mixed_pages)? else {
             fail("L107: the follower reads its tail through the Cold image")
         }
         if seen != expected {
@@ -500,10 +632,15 @@ fn test_l107_directory_follower_image_ends_capture(d: Dir, c: Clock, r: Random, 
         if published <= g {
             fail("L107: the cut publishes a newer generation")
         }
-        let again: (ProjectionDecl, Table[u64, Bytes]) = (clone(fixture.decl), clone(
-            fixture.source))
-        expect_reclaimed(look(reading, old, Some(PROJECTOR_LAW_STEPS), take again, mixed_pages),
-            published, "L107: a completed look through the replaced image gets Reclaimed(G)")
+        let again: (
+            ProjectionDecl,
+            Table[u64, Bytes],
+        ) = (clone(fixture.decl), clone(fixture.source))
+        expect_reclaimed(
+            look(reading, old, Some(PROJECTOR_LAW_STEPS), take again, mixed_pages),
+            published,
+            "L107: a completed look through the replaced image gets Reclaimed(G)",
+        )
         if get(reading, old, fixture.source, 10u64)? != Some(mixed_value(68, 1)) {
             fail("L107: a Hot-only read of the old primary still succeeds")
         }

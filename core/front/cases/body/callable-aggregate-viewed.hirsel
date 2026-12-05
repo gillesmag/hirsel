@@ -3,10 +3,12 @@
 // expect: run view_kinds() = 5
 fn checked() -> u64 {
     let mut n: u64 = 1
-    let p: Option[scoped fn(u64) -> u64] = Some(scoped fn(x: u64) -> u64 {
-        n += x;
-        n
-    })
+    let p: Option[scoped fn(u64) -> u64] = Some(
+        scoped fn(x: u64) -> u64 {
+            n += x;
+            n
+        },
+    )
     match p {
         Some(cb) => cb(2),
         None => 0

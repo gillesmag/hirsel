@@ -116,10 +116,11 @@ fn fallible(n: u64) -> Result[Bytes, Failure] {
 }
 
 fn build(maximum: u64) -> Result[Bytes, Failure] {
-    let value = fallible(maximum) ?=> |e| match e {
-        Size(limit: _) => Size(limit: maximum),
-        _ => e,
-    }
+    let value = fallible(maximum)
+        ?=> |e| match e {
+            Size(limit: _) => Size(limit: maximum),
+            _ => e,
+        }
     Ok(take value)
 }
 

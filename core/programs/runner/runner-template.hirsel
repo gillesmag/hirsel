@@ -25,25 +25,43 @@ pub type UnservableBound: shareable + cross {
 // (RUNNER-SPEC v2.4 §1.1). A compute slot runs in the caller's task; a granted slot
 // starts a task under `bytes n` that holds the grant. A transact slot has two: the
 // session's argument check and the head's run, with the entry's step bound.
-type Slot[G: send, H: shareable + inert + send]: send =
+type Slot[
+    G: send,
+    H: shareable + inert + send,
+]: send =
     Compute(own[send] fn(Bytes) -> Outcome)
     | Granted(own[send] fn() -> GrantedLaunch[G])
     | Transact(u64, u64, own[send] fn(Bytes) -> Option[Refusal], TransactAdapters[H])
     | Query(u64, u64, QueryEntry[H])
-    | Fenced(u64, u64, own[send] fn(mut store.BodyDraft, store.WriteIndexes, H, triggers.Tables,
-        triggers.Attempt, Bytes) -> Result[Outcome, FencedRefusal])
+    | Fenced(
+        u64,
+        u64,
+        own[send] fn(
+            mut store.BodyDraft,
+            store.WriteIndexes,
+            H,
+            triggers.Tables,
+            triggers.Attempt,
+            Bytes,
+        ) -> Result[Outcome, FencedRefusal],
+    )
     | SessionQuery(Option[Box[RoomEntry]])
 
-type WriterHook[H: shareable + inert + send]: send =
-    Participating(u64, u64, StampedRun[H])
-    | Emitting(u64, u64, Box[EmittingWriter[H]])
+type WriterHook[
+    H: shareable + inert + send,
+]: send = Participating(u64, u64, StampedRun[H]) | Emitting(u64, u64, Box[EmittingWriter[H]])
 
 // One granted call's launcher, made from its slot where the Registry is and called by the
 // task that holds the grant (§3 "One Registry").
 type GrantedLaunch[G: send]: send {
     allowance: u64,
-    go: own[send] fn(Tasks, take JobGrant[G], take Caller, take Bytes, take Option[JobReport]) ->
-        Result[Task[Outcome], Capacity]
+    go: own[send] fn(
+        Tasks,
+        take JobGrant[G],
+        take Caller,
+        take Bytes,
+        take Option[JobReport],
+    ) -> Result[Task[Outcome], Capacity]
 }
 
 // What registration derives from a place's `place` fn under `bytes n_place`: plain data,
@@ -65,12 +83,14 @@ type RegisteredSlot[G: send, H: shareable + inert + send]: send {
     ordinal: u64,
 }
 
-type RegistrySlots[G: send, H: shareable + inert + send]: send =
-    CapturedRows(List[RegisteredSlot[G, H]])
-    | TaskRows(RoomPlan, List[Option[Slot[G, H]]])
+type RegistrySlots[
+    G: send,
+    H: shareable + inert + send,
+]: send = CapturedRows(List[RegisteredSlot[G, H]]) | TaskRows(RoomPlan, List[Option[Slot[G, H]]])
 
-fn captured_rows[G: send, H: shareable + inert + send](r: Registry[G, H]) -> View[List[
-    RegisteredSlot[G, H]]] in r {
+fn captured_rows[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+) -> View[List[RegisteredSlot[G, H]]] in r {
     let CapturedRows(rows) = view r.slots else {
         fail("runner: registration has been handed off")
     }
@@ -148,7 +168,10 @@ pub opaque type BoundTable[G: send, H: shareable + inert + send]: send {
     release: u64,
 }
 
-type RegistrationState[G: send, H: shareable + inert + send]: send =
+type RegistrationState[
+    G: send,
+    H: shareable + inert + send,
+]: send =
     Registered(Registry[G, H])
     | RefusedRegistration(RegisterError)
     | Transferred(List[BoundRow])
@@ -169,8 +192,12 @@ fn capture_word[C](_capture: C) -> u64 {
     0u64
 }
 
-fn packed_row[C: inert + send](take adapters: BoundAdapters, take capture: C, n: u64, s: u64) ->
-    BoundRow {
+fn packed_row[C: inert + send](
+    take adapters: BoundAdapters,
+    take capture: C,
+    n: u64,
+    s: u64,
+) -> BoundRow {
     let mut held: List[C] = list.with_capacity(1u64)
     list.push(mut held, take capture)
     let at: own[send] fn() -> u64 = fn() -> u64 {
@@ -195,8 +222,10 @@ fn refusal_code(e: RegisterError) -> u64 {
 
 // A packed Place's activation: `place` registered once under `bytes n_place`, each
 // registration kept as a row. The table outlives the call and owns every capture.
-fn bound_place[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Registry[G, H]) ->
-    Result[(), RegisterError]], n_place: u64) -> BoundTable[G, H] {
+fn bound_place[G: send, H: shareable + inert + send](
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    n_place: u64,
+) -> BoundTable[G, H] {
     let fact: StaticFn[fn(BoundTable[G, H], u64, u64) -> u64] = bound_adapter(bound_fact)
     let key: StaticFn[fn(BoundTable[G, H], u64, u64) -> u64] = bound_adapter(bound_key)
     let release: StaticFn[fn(take BoundTable[G, H])] = bound_adapter(bound_release)
@@ -204,16 +233,25 @@ fn bound_place[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Regi
         Ok(take r) => Registered(take r),
         Error(take e) => RefusedRegistration(take e),
     }
-    BoundTable(registered: take registered, place, n_place, fact: descriptor_word(fact),
-        key: descriptor_word(key), release: descriptor_word(release))
+    BoundTable(
+        registered: take registered,
+        place,
+        n_place,
+        fact: descriptor_word(fact),
+        key: descriptor_word(key),
+        release: descriptor_word(release),
+    )
 }
 
 // Field 0 is the refusal code and 1 the row count. For a row: 2 its kind, 3 its adapter's
 // descriptor address, 4 its capture's address, 5 its byte bound, 6 its step bound and 7 its
 // key's length. Field 8 lends the query's slot declarations. Field 9 belongs to
 // the whole registration, including registrations with no checked rows.
-fn bound_fact[G: send, H: shareable + inert + send](t: BoundTable[G, H], row: u64, field: u64) ->
-    u64 {
+fn bound_fact[G: send, H: shareable + inert + send](
+    t: BoundTable[G, H],
+    row: u64,
+    field: u64,
+) -> u64 {
     let Registered(registered) = view t.registered else {
         if let RefusedRegistration(problem) = view t.registered {
             if field == 0u64 {
@@ -232,11 +270,14 @@ fn bound_fact[G: send, H: shareable + inert + send](t: BoundTable[G, H], row: u6
         return list.len(captured_rows(registered))
     }
     if field == 9u64 {
-        let keeps_registration = list.len(registered.writers) != 0u64 || list.len(
-            registered.t.bindings) != 0u64 || map.len(registered.t.keyed) != 0u64 || map.len(
-            registered.t.gone) != 0u64 || option.is_some(registered.trigger_tables) ||
-            option.is_some(registered.settle_alarm) || option.is_some(registered.takeover) ||
-            option.is_some(registered.lifecycle)
+        let keeps_registration = list.len(registered.writers) != 0u64
+            || list.len(registered.t.bindings) != 0u64
+            || map.len(registered.t.keyed) != 0u64
+            || map.len(registered.t.gone) != 0u64
+            || option.is_some(registered.trigger_tables)
+            || option.is_some(registered.settle_alarm)
+            || option.is_some(registered.takeover)
+            || option.is_some(registered.lifecycle)
         return if keeps_registration {
             1u64
         } else {
@@ -323,13 +364,35 @@ fn bound_release[G: send, H: shareable + inert + send](take t: BoundTable[G, H])
 }
 
 pub fn registry[G: send, H: shareable + inert + send]() -> Registry[G, H] {
-    let empty: Template[G] = Template(exported: list.new(), rows: list.new(), by_key: map.new(),
-        bindings: list.new(), keyed: map.new(), gone: map.new(), ingress_only: map.new())
-    Registry(t: arc.new(take empty), reply_max: DEFAULT_REPLY_MAX, slots: CapturedRows(list.new()),
-        writers: list.new(), arguments: list.new(),
-        emission_limits: EventLimits(count: 0u32, byte_count: 0u64), event_width: 0u64,
-        event_bytes: 0u64, trigger_tables: None, settle_alarm: None, trigger_retry_ms: 1000,
-        takeover: None, lifecycle: None, bucket_cutover: false, sizing: None, site_lookup: None)
+    let empty: Template[
+        G,
+    ] = Template(
+        exported: list.new(),
+        rows: list.new(),
+        by_key: map.new(),
+        bindings: list.new(),
+        keyed: map.new(),
+        gone: map.new(),
+        ingress_only: map.new(),
+    )
+    Registry(
+        t: arc.new(take empty),
+        reply_max: DEFAULT_REPLY_MAX,
+        slots: CapturedRows(list.new()),
+        writers: list.new(),
+        arguments: list.new(),
+        emission_limits: EventLimits(count: 0u32, byte_count: 0u64),
+        event_width: 0u64,
+        event_bytes: 0u64,
+        trigger_tables: None,
+        settle_alarm: None,
+        trigger_retry_ms: 1000,
+        takeover: None,
+        lifecycle: None,
+        bucket_cutover: false,
+        sizing: None,
+        site_lookup: None,
+    )
 }
 
 /// Select the files a site mount can serve for this activation.
@@ -344,33 +407,45 @@ pub fn allow_bucket_cutover[G: send, H: shareable + inert + send](mut r: Registr
 
 // Changes the Template; a shared one is copied first (arc.update), so no other Registry
 // sees the change.
-fn edit_template[G: send, H: shareable + inert + send](mut r: Registry[G, H], f: scoped fn(
-    mut Template[G])) {
+fn edit_template[G: send, H: shareable + inert + send](
+    mut r: Registry[G, H],
+    f: scoped fn(mut Template[G]),
+) {
     arc.update(mut r.t, f)
 }
 
 /// Restrict this entry to the supervised ingress's own Wire session.
-fn require_ingress[G: send, H: shareable + inert + send](mut r: Registry[G, H], key: Bytes) ->
-    Result[(), RegisterError] {
+fn require_ingress[G: send, H: shareable + inert + send](
+    mut r: Registry[G, H],
+    key: Bytes,
+) -> Result[(), RegisterError] {
     if option.is_none(registered_ordinal(r, key)) {
         return Error(Bounds)
     }
-    edit_template(mut r, scoped fn(mut t: Template[G]) {
-        map.insert(mut t.ingress_only, clone(key), ())
-    })
+    edit_template(
+        mut r,
+        scoped fn(mut t: Template[G]) {
+            map.insert(mut t.ingress_only, clone(key), ())
+        },
+    )
     Ok(())
 }
 
-fn wire_origin_allows[G: send, H: shareable + inert + send](r: Registry[G, H], key: Bytes,
-    ingress: bool) -> bool {
+fn wire_origin_allows[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    key: Bytes,
+    ingress: bool,
+) -> bool {
     ingress == map.contains(r.t.ingress_only, key)
 }
 
 /// Declare the Done-row bound for the registrations in `register`. Outside this scope
 /// entries use the enclosing declaration (8 KiB at the root).
-pub fn with_reply_max[G: send, H: shareable + inert + send](mut r: Registry[G, H], maximum: u64,
-    register: scoped fn(mut Registry[G, H]) -> Result[(), RegisterError]) -> Result[(),
-    RegisterError] {
+pub fn with_reply_max[G: send, H: shareable + inert + send](
+    mut r: Registry[G, H],
+    maximum: u64,
+    register: scoped fn(mut Registry[G, H]) -> Result[(), RegisterError],
+) -> Result[(), RegisterError] {
     if maximum < MIN_REPLY_MAX || maximum > REPLY_CEILING {
         return Error(Bounds)
     }
@@ -412,15 +487,18 @@ fn exported_count[G: send, H: shareable + inert + send](r: Registry[G, H]) -> u6
 }
 
 // The next slot's key and its description.
-fn entry_described(derive: scoped fn() -> Result[(Bytes, Exported), RegisterError]) -> Result[(
-    Bytes, Option[Exported]), RegisterError] {
+fn entry_described(
+    derive: scoped fn() -> Result[(Bytes, Exported), RegisterError],
+) -> Result[(Bytes, Option[Exported]), RegisterError] {
     let (take key, take d) = derive()?
     Ok((take key, Some(take d)))
 }
 
 // Registration order indexes both the installation's route table and its adapters.
-fn registered_ordinal[G: send, H: shareable + inert + send](r: Registry[G, H], key: Bytes) ->
-    Option[u64] {
+fn registered_ordinal[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    key: Bytes,
+) -> Option[u64] {
     let at = map.get(r.t.by_key, key)?
     if at < list.len(r.arguments) {
         Some(at)
@@ -429,14 +507,18 @@ fn registered_ordinal[G: send, H: shareable + inert + send](r: Registry[G, H], k
     }
 }
 
-fn registered_adapter[G: send, H: shareable + inert + send](r: Registry[G, H], key: Bytes) ->
-    Option[View[Slot[G, H]]] in r {
+fn registered_adapter[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    key: Bytes,
+) -> Option[View[Slot[G, H]]] in r {
     adapter_at(r, registered_ordinal(r, key)?)
 }
 
 // The adapter of the entry registered at ordinal `at`.
-fn adapter_at[G: send, H: shareable + inert + send](r: Registry[G, H], at: u64) -> Option[View[Slot[
-    G, H]]] in r {
+fn adapter_at[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    at: u64,
+) -> Option[View[Slot[G, H]]] in r {
     let CheckedSlot(index) = r.t.rows[at].index else {
         return None
     }
@@ -450,19 +532,24 @@ fn adapter_at[G: send, H: shareable + inert + send](r: Registry[G, H], at: u64) 
     }
 }
 
-scoped type RegisteredEntry[G: send, H: shareable + inert + send] =
-    Checked(View[Slot[G, H]])
-    | WriterOwned(View[WriterHook[H]])
+scoped type RegisteredEntry[
+    G: send,
+    H: shareable + inert + send,
+] = Checked(View[Slot[G, H]]) | WriterOwned(View[WriterHook[H]])
 
-fn registered_entry[G: send, H: shareable + inert + send](r: Registry[G, H], key: Bytes) -> Option[
-    RegisteredEntry[G, H]] in r {
+fn registered_entry[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    key: Bytes,
+) -> Option[RegisteredEntry[G, H]] in r {
     ordinal_entry(r, registered_ordinal(r, key))
 }
 
 // The entry registered at ordinal `at`, so one key lookup serves a call's entry, reply
 // bound and record.
-fn ordinal_entry[G: send, H: shareable + inert + send](r: Registry[G, H], ordinal: Option[u64]) ->
-    Option[RegisteredEntry[G, H]] in r {
+fn ordinal_entry[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    ordinal: Option[u64],
+) -> Option[RegisteredEntry[G, H]] in r {
     let at = ordinal?
     match r.t.rows[at].index {
         CheckedSlot(_) => Some(Checked(adapter_at(r, at)?)),
@@ -471,8 +558,10 @@ fn ordinal_entry[G: send, H: shareable + inert + send](r: Registry[G, H], ordina
     }
 }
 
-fn registered_writer[G: send, H: shareable + inert + send](r: Registry[G, H], key: Bytes) -> Option[
-    View[WriterHook[H]]] in r {
+fn registered_writer[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    key: Bytes,
+) -> Option[View[WriterHook[H]]] in r {
     let at = registered_ordinal(r, key)?
     let Writer(index) = r.t.rows[at].index else {
         return None
@@ -483,22 +572,30 @@ fn registered_writer[G: send, H: shareable + inert + send](r: Registry[G, H], ke
     Some(view r.writers[index])
 }
 
-fn argument_check[G: send, H: shareable + inert + send](r: Registry[G, H], key: Bytes) -> Option[
-    CheckedArgument] {
+fn argument_check[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    key: Bytes,
+) -> Option[CheckedArgument] {
     let at = registered_ordinal(r, key)?
     r.arguments[at]
 }
 
-fn entry_recovery[G: send, H: shareable + inert + send](r: Registry[G, H], key: Bytes) -> Option[
-    Recovery] {
+fn entry_recovery[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    key: Bytes,
+) -> Option[Recovery] {
     let at = registered_ordinal(r, key)?
     let exported = r.t.rows[at].exported?
     r.t.exported[exported].described.recovery
 }
 
-fn register_index[G: send, H: shareable + inert + send](mut r: Registry[G, H], take key: Bytes,
-    take d: Option[Exported], index: EntryIndex, argument: Option[CheckedArgument]) -> Result[(),
-    RegisterError] {
+fn register_index[G: send, H: shareable + inert + send](
+    mut r: Registry[G, H],
+    take key: Bytes,
+    take d: Option[Exported],
+    index: EntryIndex,
+    argument: Option[CheckedArgument],
+) -> Result[(), RegisterError] {
     if map.contains(r.t.by_key, key) {
         return Error(AlreadyRegistered(take key))
     }
@@ -513,27 +610,39 @@ fn register_index[G: send, H: shareable + inert + send](mut r: Registry[G, H], t
         Some(list.len(r.t.exported))
     }
     let mut row = Some(SlotRow(key: arc.new(take key), reply_max: maximum, index, exported))
-    edit_template(mut r, scoped fn(mut t: Template[G]) {
-        if let Some(take e) = replace(mut carried, None) {
-            list.push(mut t.exported, take e)
-        }
-        if let Some(take entry) = replace(mut row, None) {
-            map.insert(mut t.by_key, clone(entry.key), list.len(t.rows))
-            list.push(mut t.rows, take entry)
-        }
-    })
+    edit_template(
+        mut r,
+        scoped fn(mut t: Template[G]) {
+            if let Some(take e) = replace(mut carried, None) {
+                list.push(mut t.exported, take e)
+            }
+            if let Some(take entry) = replace(mut row, None) {
+                map.insert(mut t.by_key, clone(entry.key), list.len(t.rows))
+                list.push(mut t.rows, take entry)
+            }
+        },
+    )
     list.push(mut r.arguments, argument)
     Ok(())
 }
 
-fn insert[G: send, H: shareable + inert + send](mut r: Registry[G, H], take key: Bytes, mark: Bytes,
-    take d: Option[Exported], take s: Slot[G, H], take argument: Option[CheckedArgument],
-    take binding: BoundRow) -> Result[(), RegisterError] {
+fn insert[G: send, H: shareable + inert + send](
+    mut r: Registry[G, H],
+    take key: Bytes,
+    mark: Bytes,
+    take d: Option[Exported],
+    take s: Slot[G, H],
+    take argument: Option[CheckedArgument],
+    take binding: BoundRow,
+) -> Result[(), RegisterError] {
     if is_view(s) {
         let available = view_group_allowance(r.reply_max)
         if available < COMPLETE_HEADER_BYTES {
-            return Error(Unservable(
-                UnservableBound(entry: clone(mark), requested: COMPLETE_HEADER_BYTES, available)))
+            return Error(Unservable(UnservableBound(
+                entry: clone(mark),
+                requested: COMPLETE_HEADER_BYTES,
+                available,
+            )))
         }
     }
     let index: EntryIndex = CheckedSlot(list.len(captured_rows(r)))
@@ -550,8 +659,10 @@ fn insert[G: send, H: shareable + inert + send](mut r: Registry[G, H], take key:
 // RUNNER-SPEC §1.1 "Unfunded views": every view query runs under its declared `bytes`
 // allowance nested in the publisher's staging bound, `place.publisher_bytes / 2`. The view with
 // the largest allowance (the first registered among equals) is refused when it exceeds that.
-fn unfunded_view[G: send, H: shareable + inert + send](r: Registry[G, H], staging: u64) -> Option[
-    RegisterError] {
+fn unfunded_view[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    staging: u64,
+) -> Option[RegisterError] {
     let mut largest = 0u64
     let mut entry: Option[Bytes] = None
     for row in r.t.rows {
@@ -582,13 +693,19 @@ fn is_view[G: send, H: shareable + inert + send](s: Slot[G, H]) -> bool {
 // can subscribe to it, so the session that negotiates only the view has the most room any
 // session can give its Complete: the largest frame less the outcome reserve and Batch envelope.
 fn view_group_allowance(reply_max: u64) -> u64 {
-    int.saturating_sub(WIRE_FRAME_MAX, done_frame_reserve(order.max(REFUSAL_ROW_BYTES, reply_max)) +
-        BATCH_HEADER_BYTES)
+    int.saturating_sub(
+        WIRE_FRAME_MAX,
+        done_frame_reserve(order.max(REFUSAL_ROW_BYTES, reply_max)) + BATCH_HEADER_BYTES,
+    )
 }
 
-fn insert_writer[G: send, H: shareable + inert + send](mut r: Registry[G, H], take key: Bytes,
-    take d: Option[Exported], take hook: WriterHook[H], take argument: Option[CheckedArgument]) ->
-    Result[(), RegisterError] {
+fn insert_writer[G: send, H: shareable + inert + send](
+    mut r: Registry[G, H],
+    take key: Bytes,
+    take d: Option[Exported],
+    take hook: WriterHook[H],
+    take argument: Option[CheckedArgument],
+) -> Result[(), RegisterError] {
     let index: EntryIndex = Writer(list.len(r.writers))
     register_index(mut r, take key, take d, index, argument)?
     list.push(mut r.writers, take hook)
@@ -598,21 +715,26 @@ fn insert_writer[G: send, H: shareable + inert + send](mut r: Registry[G, H], ta
 // Rule 10: `placed` is the one execution of a place's `place` function. It derives every
 // entry key, schema, binding and adapter under `bytes n_place`; an activation keeps the
 // result in its table (`bound_place`) and no task registers again.
-fn placed[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Registry[G, H]) -> Result[(),
-    RegisterError]], n_place: u64) -> Result[Registry[G, H], RegisterError] {
+fn placed[G: send, H: shareable + inert + send](
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    n_place: u64,
+) -> Result[Registry[G, H], RegisterError] {
     let go = code.callable(place)
-    let ran = isolate(scoped fn() -> Result[Result[Registry[G, H], RegisterError], Capacity] {
-        bound bytes n_place {
-            let mut r: Registry[G, H] = registry()
-            match go(mut r) {
-                Ok(()) => Ok(take r),
-                Error(take e) => Error(take e),
+    let ran = isolate(
+        scoped fn() -> Result[Result[Registry[G, H], RegisterError], Capacity] {
+            bound bytes n_place {
+                let mut r: Registry[G, H] = registry()
+                match go(mut r) {
+                    Ok(()) => Ok(take r),
+                    Error(take e) => Error(take e),
+                }
             }
-        }
-    })
+        },
+    )
     match take ran {
-        Ok(Ok(Ok(Error(Full(c))))) => Error(
-            GrantFull(grant_shortage(PlaceRegistration, n_place, c))),
+        Ok(
+            Ok(Ok(Error(Full(c)))),
+        ) => Error(GrantFull(grant_shortage(PlaceRegistration, n_place, c))),
         Ok(Ok(Ok(take x))) => take x,
         Ok(Ok(Error(c))) => Error(GrantFull(hosting_grant(c))),
         Ok(Error(causes)) => {
@@ -642,8 +764,9 @@ fn launch_n_place(configured: u64) -> u64 {
 // its entries fold to before any WireConfig, or the refusal registration met.
 type Shape[G: send]: send = Shaped(Arc[Template[G]], RoomPlan) | Unshaped(RegisterError)
 
-fn shape_of[G: send, H: shareable + inert + send](made: Result[Registry[G, H], RegisterError]) ->
-    Shape[G] {
+fn shape_of[G: send, H: shareable + inert + send](
+    made: Result[Registry[G, H], RegisterError],
+) -> Shape[G] {
     match made {
         Ok(r) => Shaped(arc.share(r.t), fold_rooms(r)),
         Error(problem) => Unshaped(clone(problem)),
@@ -687,47 +810,107 @@ pub opaque type PackedGrant[G: send]: send {
     argument: Bytes,
 }
 
-pub fn packed_grant[G: send](take grant: G, take author: Caller, take raw: Bytes) -> PackedGrant[
-    G] {
+pub fn packed_grant[G: send](
+    take grant: G,
+    take author: Caller,
+    take raw: Bytes,
+) -> PackedGrant[G] {
     PackedGrant(source: Direct(take grant), caller: take author, argument: take raw)
 }
 
 // The granted caller owns the grant task and its byte allowance.
-fn bound_granted[G: send, A, R](capture: BoundGranted[G, A, R], take job: PackedGrant[G]) ->
-    Outcome waits {
+fn bound_granted[G: send, A, R](
+    capture: BoundGranted[G, A, R],
+    take job: PackedGrant[G],
+) -> Outcome waits {
     let PackedGrant(source: take grant, caller: take author, argument: take raw) = take job
-    adapt_granted(Job(f: capture.f, ca: capture.ca, cr: capture.cr, grant: take grant,
-        caller: take author, arg: take raw, steps: capture.s, reply_max: capture.reply_max))
+    adapt_granted(Job(
+        f: capture.f,
+        ca: capture.ca,
+        cr: capture.cr,
+        grant: take grant,
+        caller: take author,
+        arg: take raw,
+        steps: capture.s,
+        reply_max: capture.reply_max,
+    ))
 }
 
-pub fn granted[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: Registry[G, H],
-    f: StaticFn[fn(G, Caller, take A) -> Result[R, Capacity] waits], n: u64, s: u64) -> Result[(),
-    RegisterError] {
+pub fn granted[G: send, H: shareable + inert + send, A: codec, R: codec](
+    mut r: Registry[G, H],
+    f: StaticFn[fn(G, Caller, take A) -> Result[R, Capacity] waits],
+    n: u64,
+    s: u64,
+) -> Result[(), RegisterError] {
     let ca: std.codec.Codec[A] = std.codec.of()
     let cr: std.codec.Codec[R] = std.codec.of()
-    let (take key, take d) = entry_described(scoped fn() -> Result[(Bytes, Exported),
-        RegisterError] {
-        Ok(described(code.identity(f), code.revision(f), Granted, ca, cr) ?=> |_| Bounds)
-    })?
+    let (
+        take key,
+        take d,
+    ) = entry_described(
+        scoped fn() -> Result[(Bytes, Exported), RegisterError] {
+            Ok(described(code.identity(f), code.revision(f), Granted, ca, cr) ?=> |_| Bounds)
+        },
+    )?
     let reply_max = r.reply_max
     let made = fn() -> GrantedLaunch[G] {
-        GrantedLaunch(allowance: n, go: fn(tasks: Tasks, take g: JobGrant[G], take caller: Caller,
-            take arg: Bytes, take notice: Option[JobReport]) -> Result[Task[Outcome], Capacity] {
-            let j = Job(f: f, ca: ca, cr: cr, grant: take g, caller: take caller, arg: take arg,
-                steps: s, reply_max)
-            if let Some(take report) = take notice {
-                let watched = WatchedJob(job: take j, run: adapt_granted, report: take report,
-                    tasks: tasks, allowance: n)
-                return Ok(task.try_spawn(tasks, bytes int.saturating_add(n, GRANTED_WATCH_BYTES),
-                    take watched, watch_granted) ?=> |(cap, _)| cap)
-            }
-            Ok(task.try_spawn(tasks, bytes n, take j, adapt_granted) ?=> |(cap, _)| cap)
-        })
+        GrantedLaunch(
+            allowance: n,
+            go: fn(
+                tasks: Tasks,
+                take g: JobGrant[G],
+                take caller: Caller,
+                take arg: Bytes,
+                take notice: Option[JobReport],
+            ) -> Result[Task[Outcome], Capacity] {
+                let j = Job(
+                    f: f,
+                    ca: ca,
+                    cr: cr,
+                    grant: take g,
+                    caller: take caller,
+                    arg: take arg,
+                    steps: s,
+                    reply_max,
+                )
+                if let Some(take report) = take notice {
+                    let watched = WatchedJob(
+                        job: take j,
+                        run: adapt_granted,
+                        report: take report,
+                        tasks: tasks,
+                        allowance: n,
+                    )
+                    return Ok(
+                        task.try_spawn(
+                            tasks,
+                            bytes int.saturating_add(n, GRANTED_WATCH_BYTES),
+                            take watched,
+                            watch_granted,
+                        )
+                            ?=> |(cap, _)| cap,
+                    )
+                }
+                Ok(task.try_spawn(tasks, bytes n, take j, adapt_granted) ?=> |(cap, _)| cap)
+            },
+        )
     }
-    let adapter: StaticFn[fn(BoundGranted[G, A, R], take PackedGrant[G]) -> Outcome waits] =
-        bound_adapter(bound_granted)
-    let row = packed_row(GrantedAdapter(descriptor_word(adapter)),
-        BoundGranted(f: f, ca: ca, cr: cr, reply_max, s: s), n, s)
-    insert(mut r, take key, code.identity(f), take d, Granted(made),
-        Some(checked_argument(ca, n, s)), take row)
+    let adapter: StaticFn[
+        fn(BoundGranted[G, A, R], take PackedGrant[G]) -> Outcome waits,
+    ] = bound_adapter(bound_granted)
+    let row = packed_row(
+        GrantedAdapter(descriptor_word(adapter)),
+        BoundGranted(f: f, ca: ca, cr: cr, reply_max, s: s),
+        n,
+        s,
+    )
+    insert(
+        mut r,
+        take key,
+        code.identity(f),
+        take d,
+        Granted(made),
+        Some(checked_argument(ca, n, s)),
+        take row,
+    )
 }

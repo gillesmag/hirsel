@@ -17,8 +17,10 @@ type TieredPromotionHit: shareable + send =
     PromotedPage(page_layout.Slot)
     | PromotedBlob(page_layout.BlobSlot)
 
-pub fn promotion_collection_root(tree: pages.PageTree, collection: u32) -> Result[Option[
-    page_layout.Slot], types.Failure] {
+pub fn promotion_collection_root(
+    tree: pages.PageTree,
+    collection: u32,
+) -> Result[Option[page_layout.Slot], types.Failure] {
     let key = catalog.prefix(collection)?
     let Some((edge, descriptor)) = page_layout.collection_slot(tree.root, key) else {
         return Ok(None)
@@ -36,8 +38,10 @@ fn promotion_page_stamp(edge: page_layout.Slot) -> u64 {
     }
 }
 
-fn promotion_load_page(source: TieredPageSource, edge: page_layout.Slot) -> Result[Arc[
-    page_layout.Page], types.Failure] waits {
+fn promotion_load_page(
+    source: TieredPageSource,
+    edge: page_layout.Slot,
+) -> Result[Arc[page_layout.Page], types.Failure] waits {
     match edge {
         ColdPage(ptr) => {
             let frame = fold_frame_at(source, TieredPage(ptr))?
@@ -47,8 +51,12 @@ fn promotion_load_page(source: TieredPageSource, edge: page_layout.Slot) -> Resu
     }
 }
 
-fn promotion_find_path(cut: TieredPageSource, root: page_layout.Slot, need: TieredPromotionNeed,
-    key: Bytes) -> Result[Option[TieredPromotionHit], types.Failure] waits {
+fn promotion_find_path(
+    cut: TieredPageSource,
+    root: page_layout.Slot,
+    need: TieredPromotionNeed,
+    key: Bytes,
+) -> Result[Option[TieredPromotionHit], types.Failure] waits {
     let mut edge: page_layout.Slot = clone(root)
     // Unbounded: runs until an exit inside the body.
     loop forever {
@@ -74,8 +82,11 @@ fn promotion_find_path(cut: TieredPageSource, root: page_layout.Slot, need: Tier
     }
 }
 
-fn promotion_find(cut: TieredPromotion, need: TieredPromotionNeed, key: Bytes) -> Result[Option[
-    TieredPromotionHit], types.Failure] waits {
+fn promotion_find(
+    cut: TieredPromotion,
+    need: TieredPromotionNeed,
+    key: Bytes,
+) -> Result[Option[TieredPromotionHit], types.Failure] waits {
     for root in cut.lookup {
         match root {
             PromotionPage(edge) => {
@@ -102,11 +113,15 @@ fn promotion_can_keep(cut: TieredPromotion, pack: u64, offset: u64) -> bool {
     offset > map.get_or(cut.probed_through, pack, 0u64)
 }
 
-fn promotion_resolve_blob(cut: TieredPromotion, reference: page_layout.BlobRef,
-    current: page_layout.BlobSlot, key: Bytes) -> Result[page_layout.BlobSlot,
-    types.Failure] waits {
-    if let Some(PromotedBlob(take found)) = promotion_find(cut, PromotionBlobStamp(reference.stamp),
-        key)? {
+fn promotion_resolve_blob(
+    cut: TieredPromotion,
+    reference: page_layout.BlobRef,
+    current: page_layout.BlobSlot,
+    key: Bytes,
+) -> Result[page_layout.BlobSlot, types.Failure] waits {
+    if let Some(
+        PromotedBlob(take found),
+    ) = promotion_find(cut, PromotionBlobStamp(reference.stamp), key)? {
         return Ok(take found)
     }
     if let ColdBlob(ptr) = view current {
@@ -115,29 +130,44 @@ fn promotion_resolve_blob(cut: TieredPromotion, reference: page_layout.BlobRef,
             let TieredValue(body) = view frame.payload else {
                 fail("store: a BLOB reference resolved to a PAGE")
             }
-            return manifest.disk_allocation(scoped fn() -> Result[page_layout.BlobSlot,
-                types.Failure] {
-                Ok(HotBlob(arc.new(types.copied(body)?)))
-            })
+            return manifest.disk_allocation(
+                scoped fn() -> Result[page_layout.BlobSlot, types.Failure] {
+                    Ok(HotBlob(arc.new(types.copied(body)?)))
+                },
+            )
         }
     }
     Ok(clone(current))
 }
 
-fn promotion_ref(reference: page_layout.BlobRef, mut slot: page_layout.BlobSlot, ordinal: u16) ->
-    page_layout.BlobRef {
+fn promotion_ref(
+    reference: page_layout.BlobRef,
+    mut slot: page_layout.BlobSlot,
+    ordinal: u16,
+) -> page_layout.BlobRef {
     match slot {
         ColdBlob(mut ptr) => {
             ptr.body = ordinal
             ptr
         },
-        HotBlob(_) => page_layout.BlobRef(stamp: reference.stamp, len: reference.len,
-            checksum: reference.checksum, pack: 0, offset: 0, body: ordinal),
+        HotBlob(
+            _,
+        ) => page_layout.BlobRef(
+            stamp: reference.stamp,
+            len: reference.len,
+            checksum: reference.checksum,
+            pack: 0,
+            offset: 0,
+            body: ordinal,
+        ),
     }
 }
 
-pub fn promotion_resolve_page(cut: TieredPromotion, collection: u32, root: page_layout.Slot) ->
-    Result[page_layout.Slot, types.Failure] waits {
+pub fn promotion_resolve_page(
+    cut: TieredPromotion,
+    collection: u32,
+    root: page_layout.Slot,
+) -> Result[page_layout.Slot, types.Failure] waits {
     let stamp = promotion_page_stamp(root)
     if stamp == 0 {
         return Ok(clone(root))
@@ -146,17 +176,21 @@ pub fn promotion_resolve_page(cut: TieredPromotion, collection: u32, root: page_
     let page = {
         let source = promotion_load_page(cut.captured, root)?
         let key = tiered_page_index_key(collection, page_layout.image_of(source))?
-        if let Some(PromotedPage(take found)) = promotion_find(cut, need, list.slice(key, 4,
-            list.len(key)))? {
+        if let Some(
+            PromotedPage(take found),
+        ) = promotion_find(cut, need, list.slice(key, 4, list.len(key)))? {
             return Ok(take found)
         }
         // The walk itself owns the ancestor image. Do not hold a cut pin
         // across the visits to its children.
         match root {
-            ColdPage(_) => manifest.disk_allocation(scoped fn() -> Result[Arc[page_layout.Page],
-                types.Failure] {
-                Ok(page_layout.copy_with_stamp(source, stamp))
-            })?,
+            ColdPage(
+                _,
+            ) => manifest.disk_allocation(
+                scoped fn() -> Result[Arc[page_layout.Page], types.Failure] {
+                    Ok(page_layout.copy_with_stamp(source, stamp))
+                },
+            )?,
             HotPage(_) => arc.share(source),
         }
     }
@@ -170,10 +204,11 @@ pub fn promotion_resolve_page(cut: TieredPromotion, collection: u32, root: page_
         HotPage(_) => true,
     }
     for slot in 0u64 .. page_layout.count(image) {
-        let mut row = manifest.disk_allocation(scoped fn() -> Result[page_layout.Entry,
-            types.Failure] {
-            Ok(option.unwrap(page_layout.entry(image, slot)))
-        })?
+        let mut row = manifest.disk_allocation(
+            scoped fn() -> Result[page_layout.Entry, types.Failure] {
+                Ok(option.unwrap(page_layout.entry(image, slot)))
+            },
+        )?
         match row.cell {
             Child(mut child) => {
                 let original = option.unwrap(page_layout.child_slot(page, slot))
@@ -204,33 +239,42 @@ pub fn promotion_resolve_page(cut: TieredPromotion, collection: u32, root: page_
     if !reemit {
         return Ok(clone(root))
     }
-    manifest.disk_allocation(scoped fn() -> Result[page_layout.Slot, types.Failure] {
-        let ready = pages.page_result(page_layout.encode(rows, height, stamp, Collection))?
-        let winner = pages.page_result(page_layout.attach(take ready, clone(children), clone(
-            bodies)))?
-        Ok(HotPage(take winner))
-    })
+    manifest.disk_allocation(
+        scoped fn() -> Result[page_layout.Slot, types.Failure] {
+            let ready = pages.page_result(page_layout.encode(rows, height, stamp, Collection))?
+            let winner = pages
+                .page_result(page_layout.attach(take ready, clone(children), clone(bodies)))?
+            Ok(HotPage(take winner))
+        },
+    )
 }
 
 pub fn share_page_source(source: TieredPageSource) -> TieredPageSource {
-    TieredPageSource(pager: share_page_requests(source), direct: match source.direct {
-        Some(direct) => Some(share_direct_pages(direct)),
-        None => None,
-    }, packs: std.omap.snapshot(source.packs), next_stamp: source.next_stamp,
-        deadline: source.deadline)
+    TieredPageSource(
+        pager: share_page_requests(source),
+        direct: match source.direct {
+            Some(direct) => Some(share_direct_pages(direct)),
+            None => None,
+        },
+        packs: std.omap.snapshot(source.packs),
+        next_stamp: source.next_stamp,
+        deadline: source.deadline,
+    )
 }
 
 // Each Tiered collection of a collection map, with its root slot.
-pub fn promotion_tiered_collections(root: Arc[page_layout.Page], mut found: List[(u32,
-    page_layout.Slot)]) -> Result[(), types.Failure] {
+pub fn promotion_tiered_collections(
+    root: Arc[page_layout.Page],
+    mut found: List[(u32, page_layout.Slot)],
+) -> Result[(), types.Failure] {
     let image = page_layout.image_of(root)
     for slot in 0u64 .. page_layout.count(image) {
         if page_layout.level(image) != 0 {
             promotion_tiered_collections(option.unwrap(page_layout.child(root, slot)), mut found)?
             continue
         }
-        if pages.unwrap_collection_descriptor(page_layout.value_at(root, slot)).residency !=
-            ResidentTiered {
+        if pages.unwrap_collection_descriptor(page_layout.value_at(root, slot)).residency
+            != ResidentTiered {
             continue
         }
         let mut key: Bytes = list.new()
@@ -242,8 +286,11 @@ pub fn promotion_tiered_collections(root: Arc[page_layout.Page], mut found: List
     Ok(())
 }
 
-pub fn promotion_queue_root(source: TieredPageSource, row: manifest.DeferredFree,
-    mut roots_found: List[TieredPromotionRoot]) -> Result[(), types.Failure] {
+pub fn promotion_queue_root(
+    source: TieredPageSource,
+    row: manifest.DeferredFree,
+    mut roots_found: List[TieredPromotionRoot],
+) -> Result[(), types.Failure] {
     let (pack, root) = match row.target {
         TieredPage(ptr) => (ptr.pack, PromotionPage(ColdPage(ptr))),
         TieredBlob(reference) => (reference.pack, PromotionBlob(reference)),
@@ -265,9 +312,14 @@ pub fn promotion_queue_root(source: TieredPageSource, row: manifest.DeferredFree
 // same logical content. The materialization records nothing: the fold of
 // the Snapshot's own branch already queued what the overlay detaches and
 // filed what it replaces (mandatory candidate steps 2 and 3).
-pub fn promotion_materialize(captured: TieredPageSource, installed: TieredPageSource,
-    captured_root: Arc[page_layout.Page], resolved_bases: Map[u32, page_layout.Slot],
-    mut tree: pages.PageTree, mut next_stamp: u64) -> Result[bool, types.Failure] waits {
+pub fn promotion_materialize(
+    captured: TieredPageSource,
+    installed: TieredPageSource,
+    captured_root: Arc[page_layout.Page],
+    resolved_bases: Map[u32, page_layout.Slot],
+    mut tree: pages.PageTree,
+    mut next_stamp: u64,
+) -> Result[bool, types.Failure] waits {
     let replayed: Option[Arc[pages.ReplayBranch]] = clone(tree.replay)
     let Some(take overlay) = take replayed else {
         return Ok(false)
@@ -278,17 +330,35 @@ pub fn promotion_materialize(captured: TieredPageSource, installed: TieredPageSo
     let inline = tree.inline
     let mut folded = FoldMap(root: arc.share(tree.root), next_stamp: next_stamp, effects: None)
     let materialized = if let Some(collections) = std.omap.root(overlay.collections) {
-        visit_fold_records(collections, mut folded, scoped fn(mut working: FoldMap, id: u32,
-            edits: Arc[pages.ReplayOverlay]) -> Result[(), types.Failure] waits {
-            let inherited = match overlay.fork_time {
-                Some(forked) => std.omap.get(forked, id),
-                None => None,
-            }
-            working.root = promotion_materialize_collection(captured, installed, captured_root,
-                resolved_bases, working.root, empty_root, id, edits, inherited, inline,
-                mut working.next_stamp)?
-            Ok(())
-        })
+        visit_fold_records(
+            collections,
+            mut folded,
+            scoped fn(
+                mut working: FoldMap,
+                id: u32,
+                edits: Arc[pages.ReplayOverlay],
+            ) -> Result[(), types.Failure] waits {
+                let inherited = match overlay.fork_time {
+                    Some(forked) => std.omap.get(forked, id),
+                    None => None,
+                }
+                working
+                    .root = promotion_materialize_collection(
+                    captured,
+                    installed,
+                    captured_root,
+                    resolved_bases,
+                    working.root,
+                    empty_root,
+                    id,
+                    edits,
+                    inherited,
+                    inline,
+                    mut working.next_stamp,
+                )?
+                Ok(())
+            },
+        )
     } else {
         Ok(())
     }
@@ -300,14 +370,24 @@ pub fn promotion_materialize(captured: TieredPageSource, installed: TieredPageSo
     Ok(true)
 }
 
-fn promotion_materialize_collection(captured: TieredPageSource, installed: TieredPageSource,
-    captured_root: Arc[page_layout.Page], resolved_bases: Map[u32, page_layout.Slot], root: Arc[
-    page_layout.Page], empty_root: Arc[page_layout.Page], id: u32, edits: Arc[pages.ReplayOverlay],
-    inherited: Option[View[Arc[pages.ReplayOverlay]]], inline: u64, mut next_stamp: u64) -> Result[
-    Arc[page_layout.Page], types.Failure] waits {
-    let key = manifest.disk_allocation(scoped fn() -> Result[Bytes, types.Failure] {
-        catalog.prefix(id)
-    })?
+fn promotion_materialize_collection(
+    captured: TieredPageSource,
+    installed: TieredPageSource,
+    captured_root: Arc[page_layout.Page],
+    resolved_bases: Map[u32, page_layout.Slot],
+    root: Arc[page_layout.Page],
+    empty_root: Arc[page_layout.Page],
+    id: u32,
+    edits: Arc[pages.ReplayOverlay],
+    inherited: Option[View[Arc[pages.ReplayOverlay]]],
+    inline: u64,
+    mut next_stamp: u64,
+) -> Result[Arc[page_layout.Page], types.Failure] waits {
+    let key = manifest.disk_allocation(
+        scoped fn() -> Result[Bytes, types.Failure] {
+            catalog.prefix(id)
+        },
+    )?
     let location = match option.unwrap(page_layout.collection_slot(captured_root, key)) {
         (ColdPage(ptr), _) => ptr,
         (HotPage(_), _) => page_layout.unlocated(0),
@@ -324,18 +404,38 @@ fn promotion_materialize_collection(captured: TieredPageSource, installed: Tiere
     let mut starting: page_layout.Slot = clone(base)
     if let Some(previous) = inherited {
         verify_tiered_fold(captured, location, previous)?
-        starting = fold_apply_overlay(installed, base, empty_root, previous, None, inline,
-            mut next_stamp, mut ignored)?
+        starting = fold_apply_overlay(
+            installed,
+            base,
+            empty_root,
+            previous,
+            None,
+            inline,
+            mut next_stamp,
+            mut ignored,
+        )?
     }
-    let ready = fold_apply_overlay(installed, starting, empty_root, edits, inherited, inline,
-        mut next_stamp, mut ignored)?
-    let (take mapped, following) = manifest.disk_allocation(scoped fn() -> Result[(Arc[
-        page_layout.Page], u64), types.Failure] {
-        let mut candidate = arc.share(root)
-        let mut draw = next_stamp
-        pages.page_result(page_layout.install_tiered_root(mut candidate, key, ready, mut draw))?
-        Ok((take candidate, draw))
-    })?
+    let ready = fold_apply_overlay(
+        installed,
+        starting,
+        empty_root,
+        edits,
+        inherited,
+        inline,
+        mut next_stamp,
+        mut ignored,
+    )?
+    let (
+        take mapped,
+        following,
+    ) = manifest.disk_allocation(
+        scoped fn() -> Result[(Arc[page_layout.Page], u64), types.Failure] {
+            let mut candidate = arc.share(root)
+            let mut draw = next_stamp
+            pages.page_result(page_layout.install_tiered_root(mut candidate, key, ready, mut draw))?
+            Ok((take candidate, draw))
+        },
+    )?
     next_stamp = following
     Ok(take mapped)
 }

@@ -44,8 +44,14 @@ fn verify_snapshot(snapshot: Arc[CostSeed], supplied: Bytes) -> Result[BoundCall
     }
     let wall_ms = host.wall_ms(snapshot.clock)
     let now_secs = wall_ms / 1000u64
-    let rules = std.jwt.Rules(allow: std.jwt.allow(Es256), now_secs: now_secs, leeway_secs: 60u64,
-        iss: Some(string.from(ISSUER)), aud: Some(string.from(AUDIENCE)), require_exp: true)
+    let rules = std.jwt.Rules(
+        allow: std.jwt.allow(Es256),
+        now_secs: now_secs,
+        leeway_secs: 60u64,
+        iss: Some(string.from(ISSUER)),
+        aud: Some(string.from(AUDIENCE)),
+        require_exp: true,
+    )
     let jwt = match std.jwt.verify_jwt_public(token, rules, snapshot.keys) {
         Ok(take j) => take j,
         Error(_) => return Error(Rejected),
@@ -68,8 +74,10 @@ fn verify_snapshot(snapshot: Arc[CostSeed], supplied: Bytes) -> Result[BoundCall
         return Error(Rejected)
     }
     let subject: Bytes = clone(string.as_bytes(sub))
-    Ok(BoundCaller(caller: store.Caller(issuer: 9u8, subject: take subject), expires_at_ms: Some(
-        expires_at_ms)))
+    Ok(BoundCaller(
+        caller: store.Caller(issuer: 9u8, subject: take subject),
+        expires_at_ms: Some(expires_at_ms),
+    ))
 }
 
 fn cost_binding(seed: Latest[CostSeed], supplied: Bytes) -> Result[BoundCaller, BindRefusal] {
@@ -79,27 +87,40 @@ fn cost_binding(seed: Latest[CostSeed], supplied: Bytes) -> Result[BoundCaller, 
 // v2.60's direct arm: the requester reads the Latest and the child receives
 // the snapshot, with no mint queue. The minted arm reads the mint-copied handle
 // inside its bind child.
-fn cost_direct_binding(snapshot: Arc[CostSeed], supplied: Bytes) -> Result[BoundCaller,
-    BindRefusal] {
+fn cost_direct_binding(
+    snapshot: Arc[CostSeed],
+    supplied: Bytes,
+) -> Result[BoundCaller, BindRefusal] {
     verify_snapshot(snapshot, supplied)
 }
 
-fn cost_mint(seed: Latest[CostSeed], unused_handles: (), _input: ()) -> Result[Latest[CostSeed],
-    Capacity] {
+fn cost_mint(
+    seed: Latest[CostSeed],
+    unused_handles: (),
+    _input: (),
+) -> Result[Latest[CostSeed], Capacity] {
     Ok(latest.handle(seed))
 }
 
 fn one_direct(tasks: Tasks, clock: Clock, root: Latest[CostSeed], credential: Bytes) -> bool waits {
-    let job = BindingJob(grant: latest.read(root), bind: code.describe(cost_direct_binding),
-        credential: clone(credential), steps: COST_BIND_STEPS)
+    let job = BindingJob(
+        grant: latest.read(root),
+        bind: code.describe(cost_direct_binding),
+        credential: clone(credential),
+        steps: COST_BIND_STEPS,
+    )
     match unexpired(clock, bound_caller(tasks, take job, COST_BIND_BYTES)) {
         Ok(_) => true,
         Error(_) => false,
     }
 }
 
-fn one_minted(tasks: Tasks, clock: Clock, supplied: Option[BindGrant[Latest[CostSeed]]],
-    credential: Bytes) -> bool waits {
+fn one_minted(
+    tasks: Tasks,
+    clock: Clock,
+    supplied: Option[BindGrant[Latest[CostSeed]]],
+    credential: Bytes,
+) -> bool waits {
     let Some(take ask) = bind_ask(supplied, Some(clone(credential))) else {
         return false
     }
@@ -118,8 +139,13 @@ fn print_line(out: Stdout, mut line: String) -> () waits {
     result.unwrap(stdout.write(out, line))
 }
 
-pub fn mint_cost_main(clock: Clock, tasks: Tasks, argv: Args, input: Stdin, out: Stdout) -> Result[
-    (), Exit] waits {
+pub fn mint_cost_main(
+    clock: Clock,
+    tasks: Tasks,
+    argv: Args,
+    input: Stdin,
+    out: Stdout,
+) -> Result[(), Exit] waits {
     let Some(mode) = args.get(argv, 0) else {
         return Error(Exit(status: 2))
     }
@@ -134,12 +160,26 @@ pub fn mint_cost_main(clock: Clock, tasks: Tasks, argv: Args, input: Stdin, out:
     let mut supplied: Option[BindGrant[Latest[CostSeed]]] = None
     if minted {
         let mint: fn(Latest[CostSeed], (), ()) -> Result[Latest[CostSeed], Capacity] = cost_mint
-        let grants: Grants[Latest[CostSeed], (), Latest[CostSeed]] = Grants(attempt: None,
-            call: None, claim: None, bind: Some(Mint(seed: latest.handle(root), mint: mint,
-            mint_bytes: COST_MINT_BYTES, mint_steps: DEFAULT_STEPS)))
+        let grants: Grants[
+            Latest[CostSeed],
+            (),
+            Latest[CostSeed],
+        ] = Grants(
+            attempt: None,
+            call: None,
+            claim: None,
+            bind: Some(Mint(
+                seed: latest.handle(root),
+                mint: mint,
+                mint_bytes: COST_MINT_BYTES,
+                mint_steps: DEFAULT_STEPS,
+            )),
+        )
         let started = grant_task(tasks, (), take grants)
-        supplied = grant_binds_of(started, wire(code.describe(cost_binding), COST_BIND_BYTES,
-            COST_BIND_STEPS))
+        supplied = grant_binds_of(
+            started,
+            wire(code.describe(cost_binding), COST_BIND_BYTES, COST_BIND_STEPS),
+        )
         running = Some(take started)
     }
     let mut ready = string.from("READY")

@@ -68,10 +68,14 @@ fn other_pool_is_wrong() -> u64 {
 fn update_in_place() -> u64 {
     let mut p: pool.Pool[u64] = pool.new()
     let b = pool.insert(mut p, 20)
-    let r = result.unwrap(pool.update(mut p, b, fn(mut x: u64) -> u64 {
-        x += 1
-        x
-    }))
+    let r = result.unwrap(pool.update(
+        mut p,
+        b,
+        fn(mut x: u64) -> u64 {
+            x += 1
+            x
+        },
+    ))
     r * 100 + pool.get_or(p, b, 0)
 }
 
@@ -80,9 +84,13 @@ fn update_stale() -> bool {
     let mut p: pool.Pool[u64] = pool.new()
     let b = pool.insert(mut p, 20)
     let _ = pool.remove(mut p, b)
-    match pool.update(mut p, b, fn(mut x: u64) -> u64 {
-        x
-    }) {
+    match pool.update(
+        mut p,
+        b,
+        fn(mut x: u64) -> u64 {
+            x
+        },
+    ) {
         Ok(_) => false,
         Error(Removed) => true,
         Error(WrongPool) => false,
@@ -94,10 +102,14 @@ fn update_stale() -> bool {
 fn update_failure_retires() -> u64 {
     let mut p: pool.Pool[u64] = pool.new()
     let b = pool.insert(mut p, 18446744073709551615)
-    let r = pool.update(mut p, b, fn(mut x: u64) -> u64 {
-        x += 1
-        x
-    })
+    let r = pool.update(
+        mut p,
+        b,
+        fn(mut x: u64) -> u64 {
+            x += 1
+            x
+        },
+    )
     let _ = r
     0
 }
@@ -109,9 +121,13 @@ fn update_failure_cleans_once() -> u64 {
     let mut p: pool.Pool[String] = pool.new()
     let b = pool.insert(mut p, string.from("taken"))
     let top: u64 = 18446744073709551615
-    let r = pool.update(mut p, b, fn(mut s: String) -> u64 {
-        string.byte_len(s) + top
-    })
+    let r = pool.update(
+        mut p,
+        b,
+        fn(mut s: String) -> u64 {
+            string.byte_len(s) + top
+        },
+    )
     let _ = r
     0
 }
@@ -135,8 +151,12 @@ fn clear_invalidates_every_handle() -> bool {
     let empty = pool.len(p) == 0
     pool.clear(mut p)
     let d = pool.insert(mut p, 40)
-    empty && pool.len(p) == 1 && !pool.contains(p, a) && !pool.contains(p, b) && !pool.contains(p,
-        c) && pool.get_or(p, d, 0) == 40
+    empty
+        && pool.len(p) == 1
+        && !pool.contains(p, a)
+        && !pool.contains(p, b)
+        && !pool.contains(p, c)
+        && pool.get_or(p, d, 0) == 40
 }
 
 // Insertion order 10,20,30 then replace slot 0 by 40: slot order is 40,30.
@@ -180,10 +200,12 @@ fn iteration_empty_and_past_end() -> bool {
         _ => false
     }
     pool.clear(mut p)
-    empty && past && match pool.next(p, 0) {
-        None => true,
-        _ => false
-    }
+    empty
+        && past
+        && match pool.next(p, 0) {
+            None => true,
+            _ => false
+        }
 }
 
 // The primary cause of a caught failure, when it is a refused admission.

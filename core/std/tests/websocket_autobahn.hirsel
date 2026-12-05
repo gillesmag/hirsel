@@ -238,9 +238,13 @@ fn emit(mut r: Run, head: Bytes, pattern: Bytes, n: u64) -> Result[(), String] {
 }
 
 fn play(take reads: List[Op], take wants: List[Op]) -> Result[(), String] {
-    let mut r = Run(decoder: websocket.decoder(Client, MAX_PAYLOAD), wants: take wants,
-        expected: Cursor(at: 0, start: 0, left: 0), chunk: list.with_capacity(READ_BYTES),
-        chop: READ_BYTES)
+    let mut r = Run(
+        decoder: websocket.decoder(Client, MAX_PAYLOAD),
+        wants: take wants,
+        expected: Cursor(at: 0, start: 0, left: 0),
+        chunk: list.with_capacity(READ_BYTES),
+        chop: READ_BYTES,
+    )
     let mut c = Cursor(at: 0, start: 0, left: 0)
     loop {
         let at = current(mut c, reads)

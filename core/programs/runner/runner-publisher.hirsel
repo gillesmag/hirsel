@@ -13,9 +13,18 @@ type Publish[G: send, H: shareable + inert + send]: send {
 
 // The publisher binds its query selectors before it reports readiness to the head.
 fn publish[G: send, H: shareable + inert + send](take p: Publish[G, H]) -> () waits {
-    let Publish(registration: take source, staging: staging, h: take h,
-        read_handle: take read_handle, base: take base, from: take from, rounds: take rounds,
-        ready: take ready, generations: take generations, waker: take waker) = take p
+    let Publish(
+        registration: take source,
+        staging: staging,
+        h: take h,
+        read_handle: take read_handle,
+        base: take base,
+        from: take from,
+        rounds: take rounds,
+        ready: take ready,
+        generations: take generations,
+        waker: take waker,
+    ) = take p
     let mut r = take source
     if let Some(take e) = unfunded_view(r, staging) {
         let _ = channel.send(ready, Some(take e))
@@ -28,46 +37,141 @@ fn publish[G: send, H: shareable + inert + send](take p: Publish[G, H]) -> () wa
     if let Error(_) = channel.send(ready, None) {
         return
     }
-    publisher_of(take r, take h, take read_handle, take base, take from, take rounds, staging,
-        take generations, take waker)
+    publisher_of(
+        take r,
+        take h,
+        take read_handle,
+        take base,
+        take from,
+        take rounds,
+        staging,
+        take generations,
+        take waker,
+    )
 }
 
-fn publisher[G: send, H: shareable + inert + send](take r: Registry[G, H], take h: Arc[H],
-    take read_handle: store.Reader, take base: PublisherBase, take from: PublisherInbox,
-    take register: RoundRegister, staging: u64) -> () waits {
-    publisher_of(take r, take h, take read_handle, take base, take from, take register, staging,
-        None, None)
+fn publisher[G: send, H: shareable + inert + send](
+    take r: Registry[G, H],
+    take h: Arc[H],
+    take read_handle: store.Reader,
+    take base: PublisherBase,
+    take from: PublisherInbox,
+    take register: RoundRegister,
+    staging: u64,
+) -> () waits {
+    publisher_of(
+        take r,
+        take h,
+        take read_handle,
+        take base,
+        take from,
+        take register,
+        staging,
+        None,
+        None,
+    )
 }
 
-fn publisher_of[G: send, H: shareable + inert + send](take r: Registry[G, H], take h: Arc[H],
-    take read_handle: store.Reader, take base: PublisherBase, take from: PublisherInbox,
-    take register: RoundRegister, staging: u64, take generations: Option[PublisherGenerations[G,
-    H]], take waker: Option[ClockWaker]) -> () waits {
+fn publisher_of[G: send, H: shareable + inert + send](
+    take r: Registry[G, H],
+    take h: Arc[H],
+    take read_handle: store.Reader,
+    take base: PublisherBase,
+    take from: PublisherInbox,
+    take register: RoundRegister,
+    staging: u64,
+    take generations: Option[PublisherGenerations[G, H]],
+    take waker: Option[ClockWaker],
+) -> () waits {
     match take from {
         EventInbox(take events) => {
             let topics = publication_topics(r, staging)
-            run_publisher(take r, take h, take read_handle, take base, take events, take register,
-                staging, take topics, event_join, event_unsubscribe, event_left, event_forget,
-                event_settle, publish_event_boundary, take generations, take waker)
+            run_publisher(
+                take r,
+                take h,
+                take read_handle,
+                take base,
+                take events,
+                take register,
+                staging,
+                take topics,
+                event_join,
+                event_unsubscribe,
+                event_left,
+                event_forget,
+                event_settle,
+                publish_event_boundary,
+                take generations,
+                take waker,
+            )
         },
         PlainInbox(take plain) => {
-            run_publisher(take r, take h, take read_handle, take base, take plain, take register,
-                staging, (), plain_join, plain_unsubscribe, plain_left, plain_forget, plain_settle,
-                no_event_release, take generations, take waker)
+            run_publisher(
+                take r,
+                take h,
+                take read_handle,
+                take base,
+                take plain,
+                take register,
+                staging,
+                (),
+                plain_join,
+                plain_unsubscribe,
+                plain_left,
+                plain_forget,
+                plain_settle,
+                no_event_release,
+                take generations,
+                take waker,
+            )
         },
     }
 }
 
-fn run_publisher[G: send, H: shareable + inert + send, T, E: send](take r: Registry[G, H],
-    take h: Arc[H], take read_handle: store.Reader, take base: PublisherBase, take from: Receiver[
-    PublisherMessage[E]], take register: RoundRegister, staging: u64, take selected: T,
-    subscribe: fn(mut T, mut Board[G, H], mut List[Joiner], mut Owes, u64, u32, u64,
-    take SubscriptionInput) waits, unsubscribe: fn(mut T, mut Subscriptions, u64, u32), left: fn(
-    mut T, mut Subscriptions, mut List[Joiner], u64), leaving: fn(mut T, Subscriptions, u64),
-    settle_round: fn(mut T, mut Board[G, H], mut List[Joiner], mut List[Replies], take List[Owe],
-    u64, Option[u64]), release: fn(mut T, mut Board[G, H], mut List[Joiner], mut List[Replies],
-    mut List[Option[RelayTell]], mut RoundRegister, take E, u64) -> u64 waits,
-    take generations: Option[PublisherGenerations[G, H]], take waker: Option[ClockWaker]) waits {
+fn run_publisher[G: send, H: shareable + inert + send, T, E: send](
+    take r: Registry[G, H],
+    take h: Arc[H],
+    take read_handle: store.Reader,
+    take base: PublisherBase,
+    take from: Receiver[PublisherMessage[E]],
+    take register: RoundRegister,
+    staging: u64,
+    take selected: T,
+    subscribe: fn(
+        mut T,
+        mut Board[G, H],
+        mut List[Joiner],
+        mut Owes,
+        u64,
+        u32,
+        u64,
+        take SubscriptionInput,
+    ) waits,
+    unsubscribe: fn(mut T, mut Subscriptions, u64, u32),
+    left: fn(mut T, mut Subscriptions, mut List[Joiner], u64),
+    leaving: fn(mut T, Subscriptions, u64),
+    settle_round: fn(
+        mut T,
+        mut Board[G, H],
+        mut List[Joiner],
+        mut List[Replies],
+        take List[Owe],
+        u64,
+        Option[u64],
+    ),
+    release: fn(
+        mut T,
+        mut Board[G, H],
+        mut List[Joiner],
+        mut List[Replies],
+        mut List[Option[RelayTell]],
+        mut RoundRegister,
+        take E,
+        u64,
+    ) -> u64 waits,
+    take generations: Option[PublisherGenerations[G, H]],
+    take waker: Option[ClockWaker],
+) waits {
     let mut mode = take selected
     let mut reader: Option[Box[ReaderPublisher]] = None
     let current = match take base {
@@ -78,8 +182,15 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](take r: Regis
         take ordinary => take ordinary,
     }
     let mut at = published_version(current)
-    let mut b = Board(r: take r, h: take h, read_handle: take read_handle, reads: publisher_reads(),
-        base: take current, newest: None, subs: subscriptions())
+    let mut b = Board(
+        r: take r,
+        h: take h,
+        read_handle: take read_handle,
+        reads: publisher_reads(),
+        base: take current,
+        newest: None,
+        subs: subscriptions(),
+    )
     let mut joined: List[Joiner] = list.new()
     let mut waiting: List[Replies] = list.new()
     let mut relay: List[Option[RelayTell]] = list.new()
@@ -106,8 +217,16 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](take r: Regis
         let e = match take got {
             Command(take cmd) => take cmd,
             EventReleased(take boxed) => {
-                at = release(mut mode, mut b, mut joined, mut waiting, mut relay, mut rounds,
-                    take boxed, staging)
+                at = release(
+                    mut mode,
+                    mut b,
+                    mut joined,
+                    mut waiting,
+                    mut relay,
+                    mut rounds,
+                    take boxed,
+                    staging,
+                )
                 continue
             },
         }
@@ -117,8 +236,10 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](take r: Regis
         match take e {
             MeasurePublisher(reply) => {
                 staged = take previous
-                let _ = channel.try_send(reply,
-                    (place_charge_free(), list.len(joined), list.len(b.subs.by_session.rows)))
+                let _ = channel.try_send(
+                    reply,
+                    (place_charge_free(), list.len(joined), list.len(b.subs.by_session.rows)),
+                )
                 continue
             },
             RebindReader(take funded) => {
@@ -153,8 +274,10 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](take r: Regis
                 let _ = take previous
                 if let Some(next) = generations {
                     if let Ok(take boxed) = channel.try_receive(next) {
-                        let PublisherGeneration(registry: take activated, retire: take retired) =
-                            box.unbox(take boxed)
+                        let PublisherGeneration(
+                            registry: take activated,
+                            retire: take retired,
+                        ) = box.unbox(take boxed)
                         b.r = take activated
                         reset_subscriptions(mut b.subs, mut owes, at)
                         retire_generation(take retired)
@@ -169,8 +292,11 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](take r: Regis
                 return
             },
             ReaderReleased(take ready) => {
-                let ReaderRelease(snapshot: take snapshot, checkpoint, observed_ns) = box.unbox(
-                    take ready)
+                let ReaderRelease(
+                    snapshot: take snapshot,
+                    checkpoint,
+                    observed_ns,
+                ) = box.unbox(take ready)
                 if let Some(mut tracked) = reader {
                     at = store.version(snapshot)
                     b.newest = Some(take snapshot)
@@ -218,9 +344,13 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](take r: Regis
                     let mut fenced = Fenced(sessions: map.new())
                     if let Some(take s) = take newest {
                         owes = match take previous {
-                            Some(take planned) if planned.version == version && planned.base ==
-                                published_version(b.base) => install_staged(mut b, mut fenced,
-                                take s, take planned),
+                            Some(
+                                take planned,
+                            ) if planned.version == version
+                                && planned.base
+                                    == published_version(
+                                        b.base,
+                                    ) => install_staged(mut b, mut fenced, take s, take planned),
                             _ => {
                                 b.newest = Some(take s)
                                 round(mut b, mut fenced)
@@ -242,50 +372,118 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](take r: Regis
                 let _ = channel.try_send(to, latest.handle(rounds.round))
             },
             Joined(take j) => {
-                let Join(to: take to, told: take told, mark: take mark, closed: take closed,
-                    identity: take id, fence: take fence, progress: take progress,
-                    taken: take taken, first: take first, http_credit: take http_credit) = take j
-                let wake: Option[WirePort] = if option.is_some(closed) || (option.is_none(mark) &&
-                    option.is_some(taken)) {
+                let Join(
+                    to: take to,
+                    told: take told,
+                    mark: take mark,
+                    closed: take closed,
+                    identity: take id,
+                    fence: take fence,
+                    progress: take progress,
+                    taken: take taken,
+                    first: take first,
+                    http_credit: take http_credit,
+                ) = take j
+                let wake: Option[
+                    WirePort,
+                ] = if option.is_some(closed) || (option.is_none(mark) && option.is_some(taken)) {
                     Some(copy_port(to))
                 } else {
                     None
                 }
                 sweep_retiring(mut b.subs, mut joined, mut mode, leaving)
-                let reserved = reserve_join(mut rounds, mut joined, take fence, take mark,
-                    take closed, take progress)
+                let reserved = reserve_join(
+                    mut rounds,
+                    mut joined,
+                    take fence,
+                    take mark,
+                    take closed,
+                    take progress,
+                )
                 match take reserved {
                     Ok((take seats, take fences, take signals)) => {
                         minted += 1u64
-                        list.push(mut joined, Joiner(grants: None, who: minted, slots: take seats,
-                            to: take to, pending: None, identity: take id, fence: take fences,
-                            due: false, progressed: false, taken: take taken, handed: 0u64,
-                            http_credit: take http_credit, signals: take signals))
-                        let _ = channel.try_send(told,
-                            Admit(who: minted, round: latest.handle(rounds.round)))
+                        list.push(
+                            mut joined,
+                            Joiner(
+                                grants: None,
+                                who: minted,
+                                slots: take seats,
+                                to: take to,
+                                pending: None,
+                                identity: take id,
+                                fence: take fences,
+                                due: false,
+                                progressed: false,
+                                taken: take taken,
+                                handed: 0u64,
+                                http_credit: take http_credit,
+                                signals: take signals,
+                            ),
+                        )
+                        let _ = channel.try_send(
+                            told,
+                            Admit(who: minted, round: latest.handle(rounds.round)),
+                        )
                         // v2.22: the Subscribe that made the owner join, at this base (G3).
                         if let Some(take f) = take first {
-                            let JoinSubscribe(sub: sub, generation: generation, input: take input) =
-                                take f
-                            subscribe(mut mode, mut b, mut joined, mut owes, minted, sub,
-                                generation, take input)
+                            let JoinSubscribe(
+                                sub: sub,
+                                generation: generation,
+                                input: take input,
+                            ) = take f
+                            subscribe(
+                                mut mode,
+                                mut b,
+                                mut joined,
+                                mut owes,
+                                minted,
+                                sub,
+                                generation,
+                                take input,
+                            )
                         }
                     },
                     Error(_) => {
-                        let _ = channel.try_send(told,
-                            Admit(who: 0u64, round: latest.handle(rounds.round)))
+                        let _ = channel.try_send(
+                            told,
+                            Admit(who: 0u64, round: latest.handle(rounds.round)),
+                        )
                     },
                 }
                 if let Some(sender) = wake {
                     let _ = port_try(sender, wire_event(JoinReady))
                 }
             },
-            Subscribed(who, sub, take caller, take key, take arg) => subscribe(mut mode, mut b,
-                mut joined, mut owes, who, sub, 0u64, SubscriptionInput(required: None,
-                grants: None, room: None, key: arc.new(take key), arg: take arg,
-                caller: arc.new(take caller))),
-            WireSubscribed(who, sub, generation, take input) => subscribe(mut mode, mut b,
-                mut joined, mut owes, who, sub, generation, take input),
+            Subscribed(
+                who,
+                sub,
+                take caller,
+                take key,
+                take arg,
+            ) => subscribe(
+                mut mode,
+                mut b,
+                mut joined,
+                mut owes,
+                who,
+                sub,
+                0u64,
+                SubscriptionInput(
+                    required: None,
+                    grants: None,
+                    room: None,
+                    key: arc.new(take key),
+                    arg: take arg,
+                    caller: arc.new(take caller),
+                ),
+            ),
+            WireSubscribed(
+                who,
+                sub,
+                generation,
+                take input,
+            ) => subscribe(mut mode, mut b, mut joined, mut owes, who, sub, generation, take input),
             Unsubscribed(who, sub) => unsubscribe(mut mode, mut b.subs, who, sub),
             Left(who) => left(mut mode, mut b.subs, mut joined, who),
             // An owner made room (v2.13), or a marked session ended (v2.14): the sweep and the
@@ -296,15 +494,24 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](take r: Regis
         repair(mut b, mut joined, mut owes)
         if let Some(tracked) = reader {
             let older = match reader_round {
-                Some((checkpoint, _)) if list.len(b.subs.by_session.rows) != 0u64 || list.len(
-                    owes.rows) != 0u64 => Some(checkpoint),
+                Some(
+                    (checkpoint, _),
+                ) if list.len(b.subs.by_session.rows) != 0u64
+                    || list.len(owes.rows) != 0u64 => Some(checkpoint),
                 _ => None,
             }
             let mut retired_now = false
-            if (option.is_some(older) || list.len(owes.rows) != 0u64 || option.is_some(sync_who)) &&
-                !reader_capture_retained(tracked, older) {
-                owes = retire_reader_content(mut b.subs, mut joined, owes, at, tracked.clock,
-                    tracked.observed_ns, sync_who)
+            if (option.is_some(older) || list.len(owes.rows) != 0u64 || option.is_some(sync_who))
+                && !reader_capture_retained(tracked, older) {
+                owes = retire_reader_content(
+                    mut b.subs,
+                    mut joined,
+                    owes,
+                    at,
+                    tracked.clock,
+                    tracked.observed_ns,
+                    sync_who,
+                )
                 retired_now = true
             }
             if let Some((_, take fenced)) = take reader_round {
@@ -314,12 +521,17 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](take r: Regis
             if !retired_now {
                 if let Some(who) = sync_who {
                     if !map.contains(owes.at, who) {
-                        let age = int.saturating_sub(host.mono_ns(tracked.clock),
-                            tracked.observed_ns) / 1000000u64
+                        let age = int.saturating_sub(
+                            host.mono_ns(tracked.clock),
+                            tracked.observed_ns,
+                        )
+                            / 1000000u64
                         for i in 0u64 .. list.len(joined) {
                             if joined[i].who == who {
-                                let _ = offer_joined(mut joined[i],
-                                    update_delivery(at, None, list.new(), false, Some(age)))
+                                let _ = offer_joined(
+                                    mut joined[i],
+                                    update_delivery(at, None, list.new(), false, Some(age)),
+                                )
                                 break
                             }
                         }
@@ -330,8 +542,11 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](take r: Regis
         stage_room_grants(b.subs, mut joined, at)
         wake_room_grants(mut joined)
         let reader_age = match reader {
-            Some(tracked) => Some(
-                int.saturating_sub(host.mono_ns(tracked.clock), tracked.observed_ns) / 1000000u64),
+            Some(
+                tracked,
+            ) => Some(
+                int.saturating_sub(host.mono_ns(tracked.clock), tracked.observed_ns) / 1000000u64,
+            ),
             None => None,
         }
         settle_round(mut mode, mut b, mut joined, mut waiting, owe_rows(take owes), at, reader_age)
@@ -339,10 +554,14 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](take r: Regis
     }
 }
 
-fn reserve_join(mut rounds: RoundRegister, mut joined: List[Joiner], take fence: Option[Latest[
-    Fence]], take mark: Option[Receiver[()]], take closed: Option[Receiver[()]],
-    take progress: Option[JoinProgress]) -> Result[(List[Arc[()]], Option[FenceSet], JoinSignals),
-    Capacity] {
+fn reserve_join(
+    mut rounds: RoundRegister,
+    mut joined: List[Joiner],
+    take fence: Option[Latest[Fence]],
+    take mark: Option[Receiver[()]],
+    take closed: Option[Receiver[()]],
+    take progress: Option[JoinProgress],
+) -> Result[(List[Arc[()]], Option[FenceSet], JoinSignals), Capacity] {
     if list.capacity(joined) == 0u64 {
         joined = list.with_capacity(1u64)
     } else {
@@ -394,12 +613,21 @@ fn reply_joiner(joined: List[Joiner], owner: u64) -> Option[u64] {
     None
 }
 
-fn publish_event_boundary[G: send, H: shareable + inert + send](mut topics: EventTopics,
-    mut b: Board[G, H], mut joined: List[Joiner], mut waiting: List[Replies], mut relay: List[
-    Option[RelayTell]], mut rounds: RoundRegister, take boxed: Box[EventBoundary], staging: u64) ->
-    u64 waits {
-    let EventBoundary(image: take committed, tail: take tail, owed: take answers) = box.unbox(
-        take boxed)
+fn publish_event_boundary[G: send, H: shareable + inert + send](
+    mut topics: EventTopics,
+    mut b: Board[G, H],
+    mut joined: List[Joiner],
+    mut waiting: List[Replies],
+    mut relay: List[Option[RelayTell]],
+    mut rounds: RoundRegister,
+    take boxed: Box[EventBoundary],
+    staging: u64,
+) -> u64 waits {
+    let EventBoundary(
+        image: take committed,
+        tail: take tail,
+        owed: take answers,
+    ) = box.unbox(take boxed)
     let at = store.version(committed)
     collect_answers(mut waiting, mut relay, take answers)
     b.newest = Some(take committed)
@@ -418,29 +646,53 @@ fn publish_event_boundary[G: send, H: shareable + inert + send](mut topics: Even
     }
     let mut owed = owe_rows(take owes)
     http_project_owes(mut b, mut owed)
-    settle_retiring(mut b.subs, mut joined, mut waiting, take owed, at, exact, event_recipient,
+    settle_retiring(
+        mut b.subs,
+        mut joined,
+        mut waiting,
+        take owed,
+        at,
+        exact,
+        event_recipient,
         scoped fn(all: Subscriptions, who: u64) {
-        event_forget(mut topics, all, who)
-    }, None)
+            event_forget(mut topics, all, who)
+        },
+        None,
+    )
     tell_relay(mut relay, at)
     at
 }
 
 // Reserve storage at join. Every element consumes a held relay position, so
 // gathering releases needs no more slots than the relay published at startup.
-fn collect_answers(mut waiting: List[Replies], mut relay: List[Option[RelayTell]],
-    take owed: Owed) {
+fn collect_answers(
+    mut waiting: List[Replies],
+    mut relay: List[Option[RelayTell]],
+    take owed: Owed,
+) {
     let Owed(spans: take spans, outcomes: take outcomes, relay: take done) = take owed
     keep_owed(mut waiting, take spans, take outcomes)
     for take answer in done {
-        let RelayDone(recipient: take recipient, outcome: take outcome, replayed: replayed,
-            expires: expires) = take answer
-        let RelayRecipient(to: take to, position: position, backing: take storage, ..) =
-            take recipient
+        let RelayDone(
+            recipient: take recipient,
+            outcome: take outcome,
+            replayed: replayed,
+            expires: expires,
+        ) = take answer
+        let RelayRecipient(
+            to: take to,
+            position: position,
+            backing: take storage,
+            ..,
+        ) = take recipient
         let mut backing = take storage
         fill_delivery(outcome, mut backing)
-        let result = RelayOutcome(payload: take backing, replayed: replayed, expires: expires,
-            at: None)
+        let result = RelayOutcome(
+            payload: take backing,
+            replayed: replayed,
+            expires: expires,
+            at: None,
+        )
         list.push(mut relay, Some(RelayTell(to: take to, position: position, result: take result)))
     }
 }
@@ -448,8 +700,9 @@ fn collect_answers(mut waiting: List[Replies], mut relay: List[Option[RelayTell]
 // Every answer leaves after the round at `at`, so a later read's base is at or past it.
 fn tell_relay(mut relay: List[Option[RelayTell]], at: u64) {
     for i in 0u64 .. list.len(relay) {
-        if let Some(RelayTell(to: take to, position: id, result: take answer)) = list.set(mut relay,
-            i, None) {
+        if let Some(
+            RelayTell(to: take to, position: id, result: take answer),
+        ) = list.set(mut relay, i, None) {
             let mut released = take answer
             released.at = Some(at)
             let _ = channel.try_send(to, RelayTold(id, take released))
@@ -481,8 +734,10 @@ type ReaderPublisher: send {
     observed_ns: u64,
 }
 
-fn reader_capture_retained(p: ReaderPublisher, earlier: Option[store.CheckpointTuple]) ->
-    bool waits {
+fn reader_capture_retained(
+    p: ReaderPublisher,
+    earlier: Option[store.CheckpointTuple],
+) -> bool waits {
     let mut required: List[store.CheckpointTuple] = list.with_capacity(2u64)
     list.push(mut required, p.checkpoint)
     if let Some(prior) = earlier {
@@ -530,15 +785,20 @@ fn first_clock_read(root: Option[Box[Route]], floor: Bytes) -> Option[u64] {
 // One wall alarm for the earliest instant after the published commit time at which a view's
 // `store.is_due` answer changes. It wakes the head, whose tick commit moves the time (§4 "Clock
 // reads"). The alarm stays as it is while that instant does.
-fn arm_clock_wake(waker: Option[ClockWaker], subs: Subscriptions, base: PublisherBase,
-    take prior: Option[ArmedTimer]) -> Option[ArmedTimer] waits {
+fn arm_clock_wake(
+    waker: Option[ClockWaker],
+    subs: Subscriptions,
+    base: PublisherBase,
+    take prior: Option[ArmedTimer],
+) -> Option[ArmedTimer] waits {
     let Some(wake) = view waker else {
         return take prior
     }
     let due = match view base {
         RowsAt(image) => match store.commit_time(image) {
-            Some(now) if now != ROUND_HALTED => first_clock_read(subs.root, store.clock_key(now +
-                1)),
+            Some(
+                now,
+            ) if now != ROUND_HALTED => first_clock_read(subs.root, store.clock_key(now + 1)),
             _ => None,
         },
         VersionAt(_) => None,
@@ -556,8 +816,12 @@ fn arm_clock_wake(waker: Option[ClockWaker], subs: Subscriptions, base: Publishe
         let _ = task.cancel_join(take running)
     }
     match due {
-        Some(at) => Some(ArmedTimer(at: at,
-            task_handle: std.clock.wall_alarm(wake.tasks, wake.clock, at, wake.to, ClockWake(at)))),
+        Some(
+            at,
+        ) => Some(ArmedTimer(
+            at: at,
+            task_handle: std.clock.wall_alarm(wake.tasks, wake.clock, at, wake.to, ClockWake(at)),
+        )),
         None => None,
     }
 }
@@ -596,26 +860,45 @@ type ClockWaker: send {
     to: Sender[HeadInput]
 }
 
-fn clock_waker(tasks: Tasks, owned: store.Db, take wake_to: Option[Sender[HeadInput]]) -> Option[
-    ClockWaker] {
+fn clock_waker(
+    tasks: Tasks,
+    owned: store.Db,
+    take wake_to: Option[Sender[HeadInput]],
+) -> Option[ClockWaker] {
     let Some(take to) = take wake_to else {
         return None
     }
     Some(ClockWaker(tasks: tasks, clock: store.claim_clock(owned), to: take to))
 }
 
-fn start_publisher[G: send, H: shareable + inert + send](owned: store.Db, images: bool,
-    take source: Registry[G, H], take shared: Arc[H], take mail: Mailbox, tasks: Tasks,
-    n_publisher: u64, take generations: Option[PublisherGenerations[G, H]], take wake_to: Option[
-    Sender[HeadInput]]) -> Result[(PublisherPost, Task[()]), OpenError] waits {
+fn start_publisher[G: send, H: shareable + inert + send](
+    owned: store.Db,
+    images: bool,
+    take source: Registry[G, H],
+    take shared: Arc[H],
+    take mail: Mailbox,
+    tasks: Tasks,
+    n_publisher: u64,
+    take generations: Option[PublisherGenerations[G, H]],
+    take wake_to: Option[Sender[HeadInput]],
+) -> Result[(PublisherPost, Task[()]), OpenError] waits {
     let Mailbox(to: take out, from: take from, rounds: take rounds) = take mail
-    let (ready, readied): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
-        channel.new(1u64)
-    let p = Publish(registration: take source, staging: n_publisher / 2u64, h: take shared,
+    let (
+        ready,
+        readied,
+    ): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) = channel.new(1u64)
+    let p = Publish(
+        registration: take source,
+        staging: n_publisher / 2u64,
+        h: take shared,
         read_handle: (store.reader(owned, store.VALUE_LIMIT + 1048576u64) ?=> Store),
-        base: publisher_base(owned, images), from: take from, rounds: take rounds,
-        ready: take ready, generations: take generations,
-        waker: clock_waker(tasks, owned, take wake_to))
+        base: publisher_base(owned, images),
+        from: take from,
+        rounds: take rounds,
+        ready: take ready,
+        generations: take generations,
+        waker: clock_waker(tasks, owned, take wake_to),
+    )
     let funded = n_publisher
     let publishing = task.spawn(tasks, bytes funded, take p, publish)
     match channel.receive(readied) {
@@ -633,14 +916,22 @@ fn start_publisher[G: send, H: shareable + inert + send](owned: store.Db, images
     Ok((take out, take publishing))
 }
 
-fn retire_reader_content(mut subs: Subscriptions, mut joined: List[Joiner], owes: Owes, at: u64,
-    clock: Clock, observed_ns: u64, sync_who: Option[u64]) -> Owes {
+fn retire_reader_content(
+    mut subs: Subscriptions,
+    mut joined: List[Joiner],
+    owes: Owes,
+    at: u64,
+    clock: Clock,
+    observed_ns: u64,
+    sync_who: Option[u64],
+) -> Owes {
     let age = int.saturating_sub(host.mono_ns(clock), observed_ns) / 1000000u64
     let mut reset = owes_new()
     for i in 0u64 .. list.len(joined) {
         let who = joined[i].who
-        if option.is_some(seat_position(subs.by_session, who)) || map.contains(owes.at, who) ||
-            sync_who == Some(who) {
+        if option.is_some(seat_position(subs.by_session, who))
+            || map.contains(owes.at, who)
+            || sync_who == Some(who) {
             retire_read_failure(mut joined[i])
             end_session(mut subs, who)
             let mut reason = reset_reasons(false, true)
@@ -652,20 +943,45 @@ fn retire_reader_content(mut subs: Subscriptions, mut joined: List[Joiner], owes
 }
 
 // Fold the ledger and this round into the same attempt as the owner's pending outcomes.
-fn settle(mut subs: Subscriptions, mut joined: List[Joiner], mut waiting: List[Replies],
-    take owes: List[Owe], at: u64) {
-    settle_retiring(mut subs, mut joined, mut waiting, take owes, at, (), ordinary_recipient,
-        scoped fn(_all: Subscriptions, _who: u64) {}, None)
+fn settle(
+    mut subs: Subscriptions,
+    mut joined: List[Joiner],
+    mut waiting: List[Replies],
+    take owes: List[Owe],
+    at: u64,
+) {
+    settle_retiring(
+        mut subs,
+        mut joined,
+        mut waiting,
+        take owes,
+        at,
+        (),
+        ordinary_recipient,
+        scoped fn(_all: Subscriptions, _who: u64) {},
+        None,
+    )
 }
 
-fn settle_retiring[A](mut subs: Subscriptions, mut joined: List[Joiner], mut waiting: List[Replies],
-    take owes: List[Owe], at: u64, audience: A, exact: fn(A, u64) -> bool, leaving: scoped fn(
-    Subscriptions, u64), reader_age: Option[u64]) {
+fn settle_retiring[A](
+    mut subs: Subscriptions,
+    mut joined: List[Joiner],
+    mut waiting: List[Replies],
+    take owes: List[Owe],
+    at: u64,
+    audience: A,
+    exact: fn(A, u64) -> bool,
+    leaving: scoped fn(Subscriptions, u64),
+    reader_age: Option[u64],
+) {
     let mut contents = take owes
     // There is one entry per owner. The joined list walks increasing owner numbers.
-    list.sort(mut contents, scoped fn(a: Owe, b: Owe) -> Order {
-        std.order.compare(a.session, b.session)
-    })
+    list.sort(
+        mut contents,
+        scoped fn(a: Owe, b: Owe) -> Order {
+            std.order.compare(a.session, b.session)
+        },
+    )
     let mut content_index = 0u64
     let mut bounced: List[Replies] = list.new()
     let mut i = 0u64
@@ -694,8 +1010,8 @@ fn settle_retiring[A](mut subs: Subscriptions, mut joined: List[Joiner], mut wai
         while content_index < list.len(contents) && contents[content_index].session < who {
             content_index += 1u64
         }
-        let mut next = if content_index < list.len(contents) && contents[content_index].session ==
-            who {
+        let mut next = if content_index < list.len(contents)
+            && contents[content_index].session == who {
             let found = list.set(mut contents, content_index, take empty)
             content_index += 1u64
             take found
@@ -729,8 +1045,14 @@ fn settle_retiring[A](mut subs: Subscriptions, mut joined: List[Joiner], mut wai
         }
         let (has_content, handing) = match next.body {
             Reset(_) => (true, 0u64),
-            Content(content) => (list.len(content.rows) > 0u64 || list.len(content.groups) > 0u64 ||
-                list.len(content.ended) > 0u64, list.len(owe_completes(content))),
+            Content(
+                content,
+            ) => (
+                list.len(content.rows) > 0u64
+                    || list.len(content.groups) > 0u64
+                    || list.len(content.ended) > 0u64,
+                list.len(owe_completes(content)),
+            ),
         }
         let terminal = match next.body {
             Reset(reason) => option.is_some(reason.reader_age_ms),
@@ -746,8 +1068,10 @@ fn settle_retiring[A](mut subs: Subscriptions, mut joined: List[Joiner], mut wai
         } else {
             None
         }
-        match offer_joined(mut joined[i],
-            update_delivery(at, take content, take rows, indivisible, reader_age)) {
+        match offer_joined(
+            mut joined[i],
+            update_delivery(at, take content, take rows, indivisible, reader_age),
+        ) {
             Took => {
                 if terminal {
                     leaving(subs, who)
@@ -770,8 +1094,13 @@ fn settle_retiring[A](mut subs: Subscriptions, mut joined: List[Joiner], mut wai
                     continue
                 }
             },
-            Bounced(Notice(e: Updated(Update(content: take back, outcomes: take outcomes,
-                exact: was_exact, ..)))) => {
+            Bounced(
+                Notice(
+                    e: Updated(
+                        Update(content: take back, outcomes: take outcomes, exact: was_exact, ..),
+                    ),
+                ),
+            ) => {
                 if let Some(take r) = take recipient {
                     list.push(mut bounced, Replies(recipient: take r, rows: take outcomes))
                 }
@@ -780,9 +1109,12 @@ fn settle_retiring[A](mut subs: Subscriptions, mut joined: List[Joiner], mut wai
                         end_session(mut subs, who)
                         joined[i].progressed = false
                         joined[i].due = false
-                        joined[i].pending = Some(box.new(
-                            JoinPending(ended: list.new(), reset: Some(reset_reasons(true,
-                            false)))))
+                        joined[i]
+                            .pending = Some(box
+                            .new(JoinPending(
+                            ended: list.new(),
+                            reset: Some(reset_reasons(true, false)),
+                        )))
                     } else {
                         overloaded(mut subs, mut joined[i], take o)
                     }
@@ -800,8 +1132,10 @@ fn settle_retiring[A](mut subs: Subscriptions, mut joined: List[Joiner], mut wai
                 list.push(mut waiting, Replies(recipient: take recipient, rows: take rows))
                 continue
             }
-            offer_joined(mut joined[joined_at],
-                update_delivery(at, None, take rows, false, reader_age))
+            offer_joined(
+                mut joined[joined_at],
+                update_delivery(at, None, take rows, false, reader_age),
+            )
         } else {
             offer(recipient.to, update_delivery(at, None, take rows, false, reader_age))
         }

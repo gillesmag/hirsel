@@ -5,9 +5,15 @@
 const STREAM_SERVICE_ROOT: String = "streams"
 
 fn stream_limits() -> StreamSettings {
-    StreamSettings(max_slots: Some(512), max_pins: Some(4096), hold_ms: Some(2000),
-        idle_poll_ms: Some(1000), index_every: Some(512), pin_ttl_s: Some(86400),
-        slot_bytes: Some(65536))
+    StreamSettings(
+        max_slots: Some(512),
+        max_pins: Some(4096),
+        hold_ms: Some(2000),
+        idle_poll_ms: Some(1000),
+        index_every: Some(512),
+        pin_ttl_s: Some(86400),
+        slot_bytes: Some(65536),
+    )
 }
 
 fn stream_service_plan(max_slots: u32) -> StreamPlan {
@@ -15,18 +21,32 @@ fn stream_service_plan(max_slots: u32) -> StreamPlan {
     limits.max_slots = Some(max_slots)
     // BUCKET_LAW_OP_MS is 30 s, so hold_ms is its floor, 4 x 30 s.
     limits.hold_ms = Some(120000)
-    StreamPlan(sid: stream_law_sid(), prefix: string.from(STREAM_SERVICE_ROOT),
+    StreamPlan(
+        sid: stream_law_sid(),
+        prefix: string.from(STREAM_SERVICE_ROOT),
         batching: Batching(max_wait_ms: Some(0), max_batch_bytes: Some(FRAME_LIMIT + 4096)),
-        stream: take limits)
+        stream: take limits,
+    )
 }
 
-fn stream_service_client(s: s3.bucket.Bucket, tasks: Tasks, seed: u64, key_prefix: String,
-    zone: String) -> Result[s3.Client, Error] waits {
+fn stream_service_client(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    seed: u64,
+    key_prefix: String,
+    zone: String,
+) -> Result[s3.Client, Error] waits {
     stream_endpoint_client(s.endpoint, s.time, tasks, seed, key_prefix, zone)
 }
 
-fn stream_endpoint_client(endpoint: s3.sim.Endpoint, time: Clock, tasks: Tasks, seed: u64,
-    key_prefix: String, zone: String) -> Result[s3.Client, Error] waits {
+fn stream_endpoint_client(
+    endpoint: s3.sim.Endpoint,
+    time: Clock,
+    tasks: Tasks,
+    seed: u64,
+    key_prefix: String,
+    zone: String,
+) -> Result[s3.Client, Error] waits {
     let secret_bytes = string.into_bytes(string.from("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"))
     let root = result.unwrap(secret.seal(take secret_bytes, "kdf"))
     let credentials_set = std.cred.from_secret("AKIAIOSFODNN7EXAMPLE", take root, "")
@@ -37,27 +57,56 @@ fn stream_endpoint_client(endpoint: s3.sim.Endpoint, time: Clock, tasks: Tasks, 
     // place is the same bucket name in another region.
     place.aws_region = string.from(zone)
     let random = provide.random(seed)
-    match s3.start_simulated(endpoint, tasks, take place, take credentials_set, time, random,
-        bucket_law_lanes(0), deadline) {
+    match s3.start_simulated(
+        endpoint,
+        tasks,
+        take place,
+        take credentials_set,
+        time,
+        random,
+        bucket_law_lanes(0),
+        deadline,
+    ) {
         Ok(take client) => Ok(take client),
         Error(take e) => Error(Remote(take e)),
     }
 }
 
-fn stream_service_start(s: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: Random, plan: StreamPlan) ->
-    Result[JournalService, Error] waits {
+fn stream_service_start(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    plan: StreamPlan,
+) -> Result[JournalService, Error] waits {
     let client = stream_service_client(s, tasks, 81, "", "us-east-1")?
     let authority = object_authority(take client, "bucket", BUCKET_LAW_OP_MS)
-    Ok(journal_service(tasks, take authority, plan, stream_service_bytes(plan, BUCKET_LAW_OP_MS)?,
-        s.time, r) ?=> |Refusal(error: take problem, ..)| take problem)
+    Ok(
+        journal_service(
+            tasks,
+            take authority,
+            plan,
+            stream_service_bytes(plan, BUCKET_LAW_OP_MS)?,
+            s.time,
+            r,
+        )
+            ?=> |Refusal(error: take problem, ..)| take problem,
+    )
 }
 
-fn stream_service_marker(s: s3.bucket.Bucket, tasks: Tasks, take key: String) -> Result[(),
-    Error] waits {
+fn stream_service_marker(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    take key: String,
+) -> Result[(), Error] waits {
     let mut client = stream_service_client(s, tasks, 99, "", "us-east-1")?
     let mut raw: Bytes = list.with_capacity(64)
-    match failure_result_from_rep(history.history_fetch(mut client, key, mut raw,
-        s3.deadline_after_ms(client, BUCKET_LAW_OP_MS))) {
+    match failure_result_from_rep(history.history_fetch(
+        mut client,
+        key,
+        mut raw,
+        s3.deadline_after_ms(client, BUCKET_LAW_OP_MS),
+    )) {
         Error(Remote(NotFound)) => Ok(()),
         _ => fail("a marker key was found"),
     }
@@ -95,8 +144,15 @@ fn stream_service_expected(commits: u64) -> List[ServiceStep] {
     list.push(mut steps, service_step("PUT", "p1/m-00000000000000000001-", false, 200))
     list.push(mut steps, service_step("PUT", "p1/e-00000000000000000001-", false, 200))
     list.push(mut steps, service_step("PUT", "p1/head", true, 200))
-    list.push(mut steps, service_step("PUT",
-        stream_service_key("b-00000000000000000001-00000000000000000001"), true, 200))
+    list.push(
+        mut steps,
+        service_step(
+            "PUT",
+            stream_service_key("b-00000000000000000001-00000000000000000001"),
+            true,
+            200,
+        ),
+    )
     list.push(mut steps, service_step("GET", stream_service_key("reg"), true, 200))
     list.push(mut steps, service_step("GET", "marker-1", true, 404))
     for k in 0u64 .. commits {
@@ -165,8 +221,10 @@ fn bucket_stream_streamed_genesis(c: Clock, r: Random, tasks: Tasks) -> Result[(
     if list.len(report.head_writes) != 2 {
         fail("expected genesis head write and close settle head write")
     }
-    let (_, take attach) = failure_result_from_rep(
-        history.history_decode_head_attach(report.head_writes[0u64].data))?
+    let (
+        _,
+        take attach,
+    ) = failure_result_from_rep(history.history_decode_head_attach(report.head_writes[0u64].data))?
     let Some(a) = attach else {
         fail("the streamed genesis head has no ATTACH")
     }
@@ -174,21 +232,32 @@ fn bucket_stream_streamed_genesis(c: Clock, r: Random, tasks: Tasks) -> Result[(
         fail("the streamed genesis head names no live tail")
     }
     // Incarnation 1 is the stream's first election; its first batch is seq 1.
-    if a.settles != 0 || list.len(a.sealed) != 0 || !format.stream_same(tail.sid,
-        host_stream_id_to_rep(stream_law_sid())) || tail.inc != 1 || tail.from_seq != 1 ||
-        tail.from_frame != 0 {
+    if a.settles != 0
+        || list.len(a.sealed) != 0
+        || !format.stream_same(tail.sid, host_stream_id_to_rep(stream_law_sid()))
+        || tail.inc != 1
+        || tail.from_seq != 1
+        || tail.from_frame != 0 {
         fail("the streamed genesis ATTACH is not {0, (S, 1, (1, 0)), []}")
     }
-    let (_, take closed_attach) = failure_result_from_rep(
-        history.history_decode_head_attach(report.head_writes[1u64].data))?
+    let (
+        _,
+        take closed_attach,
+    ) = failure_result_from_rep(history.history_decode_head_attach(report.head_writes[1u64].data))?
     if let Some(_) = closed_attach {
         fail("the close settle head still carries ATTACH")
     }
     Ok(())
 }
 
-fn stream_service_genesis_run(s: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: Random,
-    plan: StreamPlan, commits: u64) -> Result[(), Error] waits {
+fn stream_service_genesis_run(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    plan: StreamPlan,
+    commits: u64,
+) -> Result[(), Error] waits {
     let mut service = stream_service_start(s, tasks, c, r, plan)?
     let slot = journal_slot(mut service)?
     let client = stream_service_client(s, tasks, 85, "p1/", "us-east-1")?
@@ -196,8 +265,8 @@ fn stream_service_genesis_run(s: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: Ra
     let mut options = bucket_order_options(true)
     options.head_poll_ms = 1000
     options.limits = Some(small_place_limits())
-    let mut db = open_authority_funded(tasks, take attached, s.time, r, options) ?=> |Refusal(
-        error: take problem, ..)| take problem
+    let mut db = open_authority_funded(tasks, take attached, s.time, r, options)
+        ?=> |Refusal(error: take problem, ..)| take problem
     stream_service_marker(s, tasks, string.from("marker-1"))?
     for _ in 0u64 .. commits {
         let receipt = bucket_order_commit(mut db)?
@@ -210,14 +279,25 @@ fn stream_service_genesis_run(s: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: Ra
     close_journal_service(take service)
 }
 
-fn stream_service_refused(s: s3.bucket.Bucket, tasks: Tasks, r: Random, plan: StreamPlan,
-    budget: u64) -> Error waits {
+fn stream_service_refused(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    plan: StreamPlan,
+    budget: u64,
+) -> Error waits {
     let client = match stream_service_client(s, tasks, 87, "", "us-east-1") {
         Ok(take made) => take made,
         Error(_) => fail("the law's client did not start"),
     }
-    match journal_service(tasks, object_authority(take client, "bucket", BUCKET_LAW_OP_MS), plan,
-        budget, s.time, r) {
+    match journal_service(
+        tasks,
+        object_authority(take client, "bucket", BUCKET_LAW_OP_MS),
+        plan,
+        budget,
+        s.time,
+        r,
+    ) {
         Ok(_) => fail("a plan out of range started a service"),
         Error(Refusal(error: take problem, ..)) => take problem,
     }
@@ -305,8 +385,10 @@ fn bucket_stream_plan_refusals(c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     let mut failures = 0u64
     for case in cases {
         let (plan, budget, want) = case
-        if !stream_service_same_refusal(stream_service_refused(s, tasks, r, plan, budget),
-            clone(want)) {
+        if !stream_service_same_refusal(
+            stream_service_refused(s, tasks, r, plan, budget),
+            clone(want),
+        ) {
             failures += 1
         }
     }
@@ -316,8 +398,9 @@ fn bucket_stream_plan_refusals(c: Clock, r: Random, tasks: Tasks) -> Result[(), 
         fail("a plan out of range was not refused with its own field")
     }
     match small {
-        Full(Allocation(Capacity(requested, available))) if requested == fits && available == fits -
-            1 => (),
+        Full(
+            Allocation(Capacity(requested, available)),
+        ) if requested == fits && available == fits - 1 => (),
         _ => fail("a budget below the service's bytes was not Full(Allocation)"),
     }
     if list.len(report.requests) != 0 {
@@ -352,8 +435,12 @@ fn stream_service_is_batch(key: String) -> bool {
     string.starts_with(key, stream_service_key(string.from("b-")))
 }
 
-fn stream_service_slot_run(s: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: Random) -> Result[(),
-    Error] waits {
+fn stream_service_slot_run(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+) -> Result[(), Error] waits {
     let mut plan = stream_service_plan(2)
     plan.batching.max_batch_bytes = Some(69932u64)
     let mut service = stream_service_start(s, tasks, c, r, plan)?
@@ -364,20 +451,23 @@ fn stream_service_slot_run(s: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: Rando
     }
     let mut refused = 0u64
     let inside = stream_service_client(s, tasks, 93, "streams/p/", "us-east-1")?
-    if let Error(Stream(Overlap)) = streamed(
-        object_authority(take inside, "bucket", BUCKET_LAW_OP_MS), take first) {
+    if let Error(
+        Stream(Overlap),
+    ) = streamed(object_authority(take inside, "bucket", BUCKET_LAW_OP_MS), take first) {
         refused += 1
     }
     let second = journal_slot(mut service)?
     let whole = stream_service_client(s, tasks, 94, "", "us-east-1")?
-    if let Error(Stream(Overlap)) = streamed(
-        object_authority(take whole, "bucket", BUCKET_LAW_OP_MS), take second) {
+    if let Error(
+        Stream(Overlap),
+    ) = streamed(object_authority(take whole, "bucket", BUCKET_LAW_OP_MS), take second) {
         refused += 1
     }
     let third = journal_slot(mut service)?
     let other = stream_service_client(s, tasks, 95, "p1/", "eu-west-1")?
-    if let Error(Foreign) = streamed(object_authority(take other, "bucket", BUCKET_LAW_OP_MS),
-        take third) {
+    if let Error(
+        Foreign,
+    ) = streamed(object_authority(take other, "bucket", BUCKET_LAW_OP_MS), take third) {
         refused += 1
     }
     let fourth = journal_slot(mut service)?
@@ -386,9 +476,12 @@ fn stream_service_slot_run(s: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: Rando
     let mut weak: List[String] = list.with_capacity(1)
     list.push(mut weak, string.from("replicated"))
     let grant = SimLevels(weak: take weak, strongest: "durable")
-    if let Error(Stream(WeakLevels)) = streamed(
+    if let Error(
+        Stream(WeakLevels),
+    ) = streamed(
         sim_authority(take weak_client, grant, level_sync(mut world)?, BUCKET_LAW_OP_MS),
-        take fourth) {
+        take fourth,
+    ) {
         refused += 1
     }
     let _ = level_log(take world)?
@@ -435,13 +528,19 @@ fn stream_cost_place(take p: CostPlace) -> Result[(), Error] waits {
     let mut place_prefix = string.from("p")
     string.push_u64(mut place_prefix, nth)
     string.push_char(mut place_prefix, '/')
-    let client = stream_endpoint_client(endpoint, clock, tasks, 200 + nth, place_prefix,
-        "us-east-1")?
+    let client = stream_endpoint_client(
+        endpoint,
+        clock,
+        tasks,
+        200 + nth,
+        place_prefix,
+        "us-east-1",
+    )?
     let attached = streamed(object_authority(take client, "bucket", BUCKET_LAW_OP_MS), take slot)?
     let mut options = bucket_order_options(true)
     options.head_poll_ms = 1000
-    let mut db = open_authority_funded(tasks, take attached, clock, r, options) ?=> |Refusal(
-        error: take problem, ..)| take problem
+    let mut db = open_authority_funded(tasks, take attached, clock, r, options)
+        ?=> |Refusal(error: take problem, ..)| take problem
     let mut i = nth
     while i < STREAM_COST_COMMITS limit STREAM_COST_COMMITS {
         host.sleep_until(clock, std.clock.deadline_after_ms(start, i * STREAM_COST_SPACING_MS))
@@ -450,8 +549,10 @@ fn stream_cost_place(take p: CostPlace) -> Result[(), Error] waits {
         i += STREAM_COST_PLACES
     }
     // Close after the measurement window ends so close settles stay outside it.
-    host.sleep_until(clock, std.clock.deadline_after_ms(start, STREAM_COST_COMMITS *
-        STREAM_COST_SPACING_MS + 1000))
+    host.sleep_until(
+        clock,
+        std.clock.deadline_after_ms(start, STREAM_COST_COMMITS * STREAM_COST_SPACING_MS + 1000),
+    )
     close(take db)
 }
 
@@ -470,8 +571,13 @@ fn bucket_stream_cost_window(c: Clock, r: Random, tasks: Tasks) -> Result[(), Er
     stream_cost_law(c, r, tasks, 100, 250)
 }
 
-fn stream_cost_law(c: Clock, r: Random, tasks: Tasks, wait_ms: u64, batches: u64) -> Result[(),
-    Error] waits {
+fn stream_cost_law(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    wait_ms: u64,
+    batches: u64,
+) -> Result[(), Error] waits {
     let s = s3.bucket.start(tasks, c, s3.bucket.spec(87))
     // Start strictly between two 1 s idle reg polls so the pre-window poll does
     // not land at `start` itself.
@@ -487,8 +593,9 @@ fn stream_cost_law(c: Clock, r: Random, tasks: Tasks, wait_ms: u64, batches: u64
     let mut expect_ckpt_reg = false
     for request in report.requests {
         if request.at_ns < start {
-            if request.method == "PUT" && stream_service_is_batch(request.key) && request.status ==
-                200 {
+            if request.method == "PUT"
+                && stream_service_is_batch(request.key)
+                && request.status == 200 {
                 pre_batches += 1
             }
             continue
@@ -496,22 +603,26 @@ fn stream_cost_law(c: Clock, r: Random, tasks: Tasks, wait_ms: u64, batches: u64
         if request.at_ns >= end {
             continue
         }
-        if expect_ckpt_reg && request.method == "PUT" && request.key == stream_service_key(
-            string.from("reg")) {
+        if expect_ckpt_reg
+            && request.method == "PUT"
+            && request.key == stream_service_key(string.from("reg")) {
             expect_ckpt_reg = false
-        } else if expect_put && request.method == "PUT" && string.starts_with(request.key,
-            stream_service_key(string.from("x-"))) {
+        } else if expect_put
+            && request.method == "PUT"
+            && string.starts_with(request.key, stream_service_key(string.from("x-"))) {
             xindex_puts += 1
             expect_ckpt_reg = true
         } else if expect_put && request.method == "PUT" && stream_service_is_batch(request.key) {
             puts += 1
             expect_put = false
-        } else if !expect_put && request.method == "GET" && request.key == stream_service_key(
-            string.from("reg")) {
+        } else if !expect_put
+            && request.method == "GET"
+            && request.key == stream_service_key(string.from("reg")) {
             expect_put = true
         } else {
             fail(
-                "the commit window sent other than one batch PUT then one reg GET per batch (and index checkpoints)")
+                "the commit window sent other than one batch PUT then one reg GET per batch (and index checkpoints)",
+            )
         }
     }
     if puts != batches || !expect_put || expect_ckpt_reg {
@@ -524,16 +635,28 @@ fn stream_cost_law(c: Clock, r: Random, tasks: Tasks, wait_ms: u64, batches: u64
     Ok(())
 }
 
-fn stream_cost_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random, wait_ms: u64, start: u64) ->
-    Result[(), Error] waits {
+fn stream_cost_run(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    wait_ms: u64,
+    start: u64,
+) -> Result[(), Error] waits {
     let mut plan = stream_service_plan(33)
     plan.batching.max_wait_ms = Some(wait_ms)
     let mut service = stream_service_start(s, tasks, s.time, r, plan)?
     let mut places: List[Task[Result[(), Error]]] = list.with_capacity(STREAM_COST_PLACES)
     for nth in 0u64 .. STREAM_COST_PLACES {
         let slot = journal_slot(mut service)?
-        let place = CostPlace(endpoint: s.endpoint, clock: s.time, tasks, r, slot: take slot, nth,
-            start)
+        let place = CostPlace(
+            endpoint: s.endpoint,
+            clock: s.time,
+            tasks,
+            r,
+            slot: take slot,
+            nth,
+            start,
+        )
         list.push(mut places, task.spawn(tasks, bytes 16777216, take place, stream_cost_place))
     }
     let mut failed: Option[Error] = None
@@ -570,46 +693,82 @@ fn bucket_stream_empty_commit_fenced(c: Clock, r: Random, tasks: Tasks) -> Resul
     Ok(())
 }
 
-fn stream_empty_commit_fenced_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
-    Error] waits {
+fn stream_empty_commit_fenced_run(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+) -> Result[(), Error] waits {
     let mut history = std.sim.history.new(9102)
     let plan = stream_service_plan(4)
     let mut service = stream_service_start(s, tasks, s.time, r, plan)?
     // Create standalone Place with table declared, then attach A to the stream.
     let client_init = stream_service_client(s, tasks, 911, "p1/", "us-east-1")?
-    let mut init_db = open_authority_funded(tasks,
-        object_authority(take client_init, "bucket", BUCKET_LAW_OP_MS), s.time, r,
-        bucket_order_options(true)) ?=> |Refusal(error: take problem, ..)| take problem
+    let mut init_db = open_authority_funded(
+        tasks,
+        object_authority(take client_init, "bucket", BUCKET_LAW_OP_MS),
+        s.time,
+        r,
+        bucket_order_options(true),
+    )
+        ?=> |Refusal(error: take problem, ..)| take problem
     let _ = law_table(mut init_db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     close(take init_db)?
     let slot_a = journal_slot(mut service)?
     let client_a = stream_service_client(s, tasks, 912, "p1/", "us-east-1")?
-    let attached_a = streamed(object_authority(take client_a, "bucket", BUCKET_LAW_OP_MS),
-        take slot_a)?
+    let attached_a = streamed(
+        object_authority(take client_a, "bucket", BUCKET_LAW_OP_MS),
+        take slot_a,
+    )?
     let mut opts_a = bucket_order_options(false)
     opts_a.head_poll_ms = 600000
-    let mut a = open_authority_funded(tasks, take attached_a, s.time, r, opts_a) ?=> |Refusal(
-        error: take problem, ..)| take problem
+    let mut a = open_authority_funded(tasks, take attached_a, s.time, r, opts_a)
+        ?=> |Refusal(error: take problem, ..)| take problem
     let rows_a = table(mut a, "rows", std.codec.key_u64(), std.codec.of_u64())?
-    let Committed(w1) = run(mut a, None, copy_env(rows_a), fn(mut tx, t) -> Result[(), Error] {
-        put(mut tx, t, 1u64, 10u64)
-    })? else {
+    let Committed(w1) = run(
+        mut a,
+        None,
+        copy_env(rows_a),
+        fn(mut tx, t) -> Result[(), Error] {
+            put(mut tx, t, 1u64, 10u64)
+        },
+    )? else {
         fail("L91 F1 (stream): A initial write failed")
     }
     durable(mut a, w1.ticket)?
     let v_a = version(snapshot(a))
     std.sim.history.model(mut history, v_a, types.key_word(10u64))
-    std.sim.history.check(
-        std.sim.history.committed(mut history, types.key_word(1u64), v_a, types.key_word(10u64)))
-    std.sim.history.check(std.sim.history.reply(mut history, 1, types.key_word(1u64), v_a,
-        Some(types.key_word(10u64))))
+    std
+        .sim
+        .history
+        .check(std.sim.history.committed(
+        mut history,
+        types.key_word(1u64),
+        v_a,
+        types.key_word(10u64),
+    ))
+    std
+        .sim
+        .history
+        .check(std.sim.history.reply(
+        mut history,
+        1,
+        types.key_word(1u64),
+        v_a,
+        Some(types.key_word(10u64)),
+    ))
     // Unfenced zero-mutation run on attached A succeeds via 304 head GET with 0 stream frames.
     let seq_before = a.frame_seq
     let req_ok = std.sim.history.request(history, 1, Fresh)
-    let Committed(r_ok) = run(mut a, None, copy_env(rows_a), fn(mut tx, t) -> Result[Option[u64],
-        Error] {
-        fetch(tx, t, 1u64)
-    })? else {
+    let Committed(
+        r_ok,
+    ) = run(
+        mut a,
+        None,
+        copy_env(rows_a),
+        fn(mut tx, t) -> Result[Option[u64], Error] {
+            fetch(tx, t, 1u64)
+        },
+    )? else {
         fail("L91 F1 (stream): unfenced zero-mutation run failed")
     }
     if r_ok.value != Some(10u64) || version(snapshot(a)) != v_a || a.frame_seq != seq_before {
@@ -622,36 +781,70 @@ fn stream_empty_commit_fenced_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) 
     // B claims the attached Place and commits k = 20.
     let slot_b = journal_slot(mut service)?
     let client_b = stream_service_client(s, tasks, 913, "p1/", "us-east-1")?
-    let attached_b = streamed(object_authority(take client_b, "bucket", BUCKET_LAW_OP_MS),
-        take slot_b)?
+    let attached_b = streamed(
+        object_authority(take client_b, "bucket", BUCKET_LAW_OP_MS),
+        take slot_b,
+    )?
     let mut opts_b = bucket_order_options(false)
     opts_b.head_poll_ms = 600000
-    let mut b = open_authority_funded(tasks, take attached_b, s.time, r, opts_b) ?=> |Refusal(
-        error: take problem, ..)| take problem
+    let mut b = open_authority_funded(tasks, take attached_b, s.time, r, opts_b)
+        ?=> |Refusal(error: take problem, ..)| take problem
     let rows_b = table(mut b, "rows", std.codec.key_u64(), std.codec.of_u64())?
-    let Committed(w2) = run(mut b, None, copy_env(rows_b), fn(mut tx, t) -> Result[(), Error] {
-        put(mut tx, t, 1u64, 20u64)
-    })? else {
+    let Committed(w2) = run(
+        mut b,
+        None,
+        copy_env(rows_b),
+        fn(mut tx, t) -> Result[(), Error] {
+            put(mut tx, t, 1u64, 20u64)
+        },
+    )? else {
         fail("L91 F1 (stream): B write failed")
     }
     durable(mut b, w2.ticket)?
     let v_b = version(snapshot(b))
     std.sim.history.model(mut history, v_b, types.key_word(20u64))
-    std.sim.history.check(
-        std.sim.history.committed(mut history, types.key_word(2u64), v_b, types.key_word(20u64)))
-    std.sim.history.check(std.sim.history.reply(mut history, 2, types.key_word(2u64), v_b,
-        Some(types.key_word(20u64))))
+    std
+        .sim
+        .history
+        .check(std.sim.history.committed(
+        mut history,
+        types.key_word(2u64),
+        v_b,
+        types.key_word(20u64),
+    ))
+    std
+        .sim
+        .history
+        .check(std.sim.history.reply(
+        mut history,
+        2,
+        types.key_word(2u64),
+        v_b,
+        Some(types.key_word(20u64)),
+    ))
     close(take b)?
     // Idle deposed A runs a zero-mutation run reading k: must return and latch Fenced.
     let req_stale = std.sim.history.request(history, 1, Fresh)
-    match run(mut a, None, copy_env(rows_a), fn(mut tx, t) -> Result[Option[u64], Error] {
-        fetch(tx, t, 1u64)
-    }) {
+    match run(
+        mut a,
+        None,
+        copy_env(rows_a),
+        fn(mut tx, t) -> Result[Option[u64], Error] {
+            fetch(tx, t, 1u64)
+        },
+    ) {
         Error(Fenced(_)) => (),
         Ok(Committed(done)) => {
             let _ = durable(mut a, done.ticket)
-            std.sim.history.check(std.sim.history.read(mut history, req_stale, version(snapshot(a)),
-                types.key_word(option.unwrap(done.value))))
+            std
+                .sim
+                .history
+                .check(std.sim.history.read(
+                mut history,
+                req_stale,
+                version(snapshot(a)),
+                types.key_word(option.unwrap(done.value)),
+            ))
             fail("L91 F1 (stream): deposed attached holder committed stale zero-mutation run")
         },
         _ => fail("L91 F1 (stream): deposed attached holder did not return Fenced"),
@@ -660,9 +853,14 @@ fn stream_empty_commit_fenced_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) 
         Fenced(_) => (),
         _ => fail("L91 F1 (stream): Fenced was not latched in health(a)"),
     }
-    match run(mut a, None, copy_env(rows_a), fn(mut tx, t) -> Result[Option[u64], Error] {
-        fetch(tx, t, 1u64)
-    }) {
+    match run(
+        mut a,
+        None,
+        copy_env(rows_a),
+        fn(mut tx, t) -> Result[Option[u64], Error] {
+            fetch(tx, t, 1u64)
+        },
+    ) {
         Error(Fenced(_)) => (),
         _ => fail("L91 F1 (stream): second zero-mutation run was not refused"),
     }
@@ -671,8 +869,11 @@ fn stream_empty_commit_fenced_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) 
 }
 
 @test
-fn bucket_stream_reissues_overwritten_settle(c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn bucket_stream_reissues_overwritten_settle(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let s = s3.bucket.start(tasks, c, s3.bucket.spec(3134))
     let outcome = stream_reissue_settle(s, tasks, r)
     let _ = s3.bucket.finish(take s)
@@ -686,20 +887,42 @@ fn stream_reissue_settle(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result
     let first = stream_unhold_commit_ticket(mut place, 1)?
     durable(mut place, first)?
     let epoch = claim_of(place)?.epoch
-    let (take handover, take paused): (Sender[object_writer.ObjectJournalStart], Receiver[
-        object_writer.ObjectJournalStart]) = channel.new(1)
-    let (take resume, take resuming): (Sender[object_writer.ObjectJournalStart], Receiver[
-        object_writer.ObjectJournalStart]) = channel.new(1)
-    result.unwrap(
-        channel.send(object_sender(disk_state(place)), ObjectPause(take handover, take resuming)))
+    let (
+        take handover,
+        take paused,
+    ): (
+        Sender[object_writer.ObjectJournalStart],
+        Receiver[object_writer.ObjectJournalStart],
+    ) = channel.new(1)
+    let (
+        take resume,
+        take resuming,
+    ): (
+        Sender[object_writer.ObjectJournalStart],
+        Receiver[object_writer.ObjectJournalStart],
+    ) = channel.new(1)
+    result
+        .unwrap(channel.send(
+        object_sender(disk_state(place)),
+        ObjectPause(take handover, take resuming),
+    ))
     let mut parked = result.unwrap(channel.receive(paused))
     // One answer fits behind the blocked relay. Both are occupied before hold_ms.
-    let made: Result[(Client[journal.SlotAck], Inbox[journal.SlotAck]), Capacity] = conn.new(1,
-        bytes 0)
+    let made: Result[
+        (Client[journal.SlotAck], Inbox[journal.SlotAck]),
+        Capacity,
+    ] = conn.new(1, bytes 0)
     let (take answer_client, take answers) = failure_result_from_rep(types.capacity(take made))?
-    let running = failure_result_from_rep(object_writer.rewire_relay_law(tasks, mut parked,
-        store_key_to_rep(place.store), epoch, limits_to_rep(place.limits), take answer_client,
-        take answers, object_sender(disk_state(place))))?
+    let running = failure_result_from_rep(object_writer.rewire_relay_law(
+        tasks,
+        mut parked,
+        store_key_to_rep(place.store),
+        epoch,
+        limits_to_rep(place.limits),
+        take answer_client,
+        take answers,
+        object_sender(disk_state(place)),
+    ))?
     let stalled = stream_unhold_commit_ticket(mut place, 2)?
     // Unbounded: fills the journal channel until it is full.
     while let Ok(()) = channel.try_send(object_sender(disk_state(place)), Barrier) forever {}
@@ -711,9 +934,16 @@ fn stream_reissue_settle(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result
     std.clock.sleep_ns(s.time, UNHOLD_HOLD_MS * 1000000)
     let mut client = stream_service_client(s, tasks, 241, "", "us-east-1")?
     let mut lane = failure_result_from_rep(host_stream.stream_lane(
-        host_stream_id_to_rep(stream_law_sid()), 1, 8, store_key_to_rep(StoreId(hi: 3134, lo: 2))))?
-    lane.dir = host_stream.stream_key(host_stream.stream_root_dir(string.from(STREAM_SERVICE_ROOT)),
-        host_stream.stream_dir(host_stream_id_to_rep(stream_law_sid())))
+        host_stream_id_to_rep(stream_law_sid()),
+        1,
+        8,
+        store_key_to_rep(StoreId(hi: 3134, lo: 2)),
+    ))?
+    lane
+        .dir = host_stream.stream_key(
+        host_stream.stream_root_dir(string.from(STREAM_SERVICE_ROOT)),
+        host_stream.stream_dir(host_stream_id_to_rep(stream_law_sid())),
+    )
     let deadline = s3.deadline_after_ms(client, UNHOLD_OP_MS)
     failure_result_from_rep(host_stream.stream_reg_read(mut lane, mut client, deadline))?
     if list.len(lane.reg.rows) != 0 {
@@ -731,31 +961,61 @@ fn stream_reissue_settle(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result
 }
 
 @test
-fn fleet_stream_hold_fenced_by_clearance(c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn fleet_stream_hold_fenced_by_clearance(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     fleet_hold_clear_run(c, r, tasks, false)
 }
 
-fn fleet_hold_clear_run(c: Clock, r: Random, tasks: Tasks, terminal: bool) -> Result[(),
-    Error] waits {
+fn fleet_hold_clear_run(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    terminal: bool,
+) -> Result[(), Error] waits {
     let reg = stream_service_key(string.from("reg"))
     let mut spec = s3.bucket.spec(30215)
-    list.push(mut spec.holds, s3.sim.Hold(method: "PUT", key: clone(reg), from: 3, count: 1,
-        until: Requested("GET", "release-old-hold", 1), then: Apply))
+    list.push(
+        mut spec.holds,
+        s3.sim.Hold(
+            method: "PUT",
+            key: clone(reg),
+            from: 3,
+            count: 1,
+            until: Requested("GET", "release-old-hold", 1),
+            then: Apply,
+        ),
+    )
     let sim = s3.bucket.start(tasks, c, take spec)
     let mut service = stream_unhold_service(sim, tasks, r, 4)?
     stream_unhold_make_place(sim, tasks, r)?
     let mut incumbent = stream_unhold_open_attached(sim, tasks, r, mut service, 85)?
     bucket_law_commit(mut incumbent, 1)?
     let slot = journal_slot(mut service)?
-    let job = UnholdClaimant(endpoint: sim.endpoint, clock: sim.time, tasks, r, slot: take slot,
-        seed: 241, expect_rows: None, close_after: false)
+    let job = UnholdClaimant(
+        endpoint: sim.endpoint,
+        clock: sim.time,
+        tasks,
+        r,
+        slot: take slot,
+        seed: 241,
+        expect_rows: None,
+        close_after: false,
+    )
     let challenger = task.spawn(tasks, bytes 33554432, take job, stream_unhold_claim_task)
     result.unwrap(s3.sim.requested(sim.endpoint, "PUT", reg, 3))
     let mut eraser = stream_service_client(sim, tasks, 242, "p1/", "us-east-1")?
     if terminal {
-        let request = terminal_law_install(sim, tasks, r, "p1/", terminal_law_exact(),
-            Some("streams/"))?
+        let request = terminal_law_install(
+            sim,
+            tasks,
+            r,
+            "p1/",
+            terminal_law_exact(),
+            Some("streams/"),
+        )?
         let _ = journal_clear_terminal_stream(mut service, take request)?
     } else {
         let removal = fleet_stream_request(mut eraser, r, "p1/")?
@@ -792,25 +1052,50 @@ fn fleet_hold_clear_run(c: Clock, r: Random, tasks: Tasks, terminal: bool) -> Re
     }
 }
 
-fn fleet_stream_request(mut eraser: s3.Client, r: Random, prefix: String) -> Result[
-    StreamClearRequest, Error] waits {
+fn fleet_stream_request(
+    mut eraser: s3.Client,
+    r: Random,
+    prefix: String,
+) -> Result[StreamClearRequest, Error] waits {
     let before = head_view(mut eraser, None, UNHOLD_OP_MS)?
-    let order = ClaimAuth(expect: Some(clone(before.claim)), expect_progress: None,
-        attempt: claim_law_attempt(0x71), class: Permit)
+    let order = ClaimAuth(
+        expect: Some(clone(before.claim)),
+        expect_progress: None,
+        attempt: claim_law_attempt(0x71),
+        class: Permit,
+    )
     prepare_erase(mut eraser, r, Some(before.store), order, UNHOLD_OP_MS)?
     let head = head_view(mut eraser, Some(before.store), UNHOLD_OP_MS)?
-    Ok(StreamClearRequest(generation: 7, root: string.from(STREAM_SERVICE_ROOT),
-        sid: stream_law_sid(), prefix: string.from(prefix), store: head.store,
-        detached: clone(head.claim), origin: option.unwrap(clone(head.origin))))
+    Ok(StreamClearRequest(
+        generation: 7,
+        root: string.from(STREAM_SERVICE_ROOT),
+        sid: stream_law_sid(),
+        prefix: string.from(prefix),
+        store: head.store,
+        detached: clone(head.claim),
+        origin: option.unwrap(clone(head.origin)),
+    ))
 }
 
 @test
-fn fleet_stream_clearance_without_row_or_pin(c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn fleet_stream_clearance_without_row_or_pin(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let mut spec = s3.bucket.spec(30216)
     let reg_key = stream_service_key(string.from("reg"))
-    list.push(mut spec.holds, s3.sim.Hold(method: "PUT", key: clone(reg_key), from: 4, count: 1,
-        until: At(0), then: DenyAccess))
+    list.push(
+        mut spec.holds,
+        s3.sim.Hold(
+            method: "PUT",
+            key: clone(reg_key),
+            from: 4,
+            count: 1,
+            until: At(0),
+            then: DenyAccess,
+        ),
+    )
     let sim = s3.bucket.start(tasks, c, take spec)
     let mut service = stream_unhold_service(sim, tasks, r, 4)?
     stream_unhold_make_place(sim, tasks, r)?
@@ -865,8 +1150,11 @@ fn fleet_stream_clearance_without_row_or_pin(c: Clock, r: Random, tasks: Tasks) 
     let Some(body) = map.get(report.objects, key) else {
         fail("the cleared register is absent")
     }
-    let reg = failure_result_from_rep(
-        manifest.stream_register_decode(body.data, host_stream_id_to_rep(stream_law_sid()), 0))?
+    let reg = failure_result_from_rep(manifest.stream_register_decode(
+        body.data,
+        host_stream_id_to_rep(stream_law_sid()),
+        0,
+    ))?
     if reg.rev != repeated.revision || reg.inc != repeated.incarnation {
         fail("the holder reported the wrong checkpoint or wrote one after the 404")
     }
@@ -882,10 +1170,15 @@ fn fleet_stream_clearance_without_row_or_pin(c: Clock, r: Random, tasks: Tasks) 
     let Some(x) = map.get(report.objects, key_x) else {
         fail("the register points at an absent checkpoint")
     }
-    let observed_index = failure_result_from_rep(
-        manifest.stream_xindex_decode(key_x, x.data, reg.sid, idx))?
-    if list.len(observed_index.pins) != 0 || observed_index.covers_inc != reg.inc ||
-        observed_index.covers_seq != 0 {
+    let observed_index = failure_result_from_rep(manifest.stream_xindex_decode(
+        key_x,
+        x.data,
+        reg.sid,
+        idx,
+    ))?
+    if list.len(observed_index.pins) != 0
+        || observed_index.covers_inc != reg.inc
+        || observed_index.covers_seq != 0 {
         fail("a stream with no batches published the wrong coverage or pin set")
     }
     Ok(())

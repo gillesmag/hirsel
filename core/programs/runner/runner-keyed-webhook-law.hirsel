@@ -25,20 +25,30 @@ type WebhookLawGrant: send {
     mode: Latest[WebhookMintMode]
 }
 
-fn webhook_law_mint(seed: WebhookLawGrant, _handles: (), _input: ()) -> Result[WebhookLawGrant,
-    Capacity] {
+fn webhook_law_mint(
+    seed: WebhookLawGrant,
+    _handles: (),
+    _input: (),
+) -> Result[WebhookLawGrant, Capacity] {
     if latest.read(seed.mode).refuse {
         return Error(Capacity(requested: 8192, available: 0))
     }
-    Ok(WebhookLawGrant(secret: secret.share(seed.secret), github: secret.share(seed.github),
-        clock: seed.clock, seen: channel.sender(seed.seen), mode: latest.handle(seed.mode)))
+    Ok(WebhookLawGrant(
+        secret: secret.share(seed.secret),
+        github: secret.share(seed.github),
+        clock: seed.clock,
+        seen: channel.sender(seed.seen),
+        mode: latest.handle(seed.mode),
+    ))
 }
 
 fn webhook_law_claim(grant: WebhookLawGrant, request: ClaimRequest) -> Result[Claimed, ()] {
     let fields = view request.headers
     let _ = channel.try_send(grant.seen, ClaimHeaders(list.len(fields)))
-    if list.len(fields) != 3 || fields[0].0 != "webhook-timestamp" || fields[1].0 != "webhook-id" ||
-        fields[2].0 != "webhook-signature" {
+    if list.len(fields) != 3
+        || fields[0].0 != "webhook-timestamp"
+        || fields[1].0 != "webhook-id"
+        || fields[2].0 != "webhook-signature" {
         return Error(())
     }
     let time = view fields[0].1
@@ -88,14 +98,18 @@ fn webhook_law_signature(key: Secret, data: Bytes, signatures: Bytes) -> bool {
     false
 }
 
-fn webhook_law_wire(grant: WebhookLawGrant, _credential: Bytes) -> Result[BindAnswer[BoundCaller],
-    BindRefusal] {
+fn webhook_law_wire(
+    grant: WebhookLawGrant,
+    _credential: Bytes,
+) -> Result[BindAnswer[BoundCaller], BindRefusal] {
     let _ = channel.try_send(grant.seen, CalledWire)
     Error(Rejected)
 }
 
-fn webhook_law_refusing_claim(grant: WebhookLawGrant, request: ClaimRequest) -> Result[Claimed,
-    ()] {
+fn webhook_law_refusing_claim(
+    grant: WebhookLawGrant,
+    request: ClaimRequest,
+) -> Result[Claimed, ()] {
     if request.body == b"fault" {
         let _ = channel.try_send(grant.seen, ClaimFault)
         fail("claim fixture fault")
@@ -111,8 +125,9 @@ fn webhook_law_refusing_claim(grant: WebhookLawGrant, request: ClaimRequest) -> 
 
 fn github_law_claim(grant: WebhookLawGrant, request: ClaimRequest) -> Result[Claimed, ()] {
     let fields = view request.headers
-    if list.len(fields) != 2 || fields[0].0 != "x-github-delivery" || fields[1].0 !=
-        "x-hub-signature-256" {
+    if list.len(fields) != 2
+        || fields[0].0 != "x-github-delivery"
+        || fields[1].0 != "x-hub-signature-256" {
         return Error(())
     }
     let signature = view fields[1].1
@@ -130,8 +145,10 @@ fn github_law_claim(grant: WebhookLawGrant, request: ClaimRequest) -> Result[Cla
     match secret.verify_hmac_sha256(grant.github, request.body, tag) {
         Ok(true) => {
             let _ = channel.try_send(grant.seen, VerifiedGithub)
-            Ok(Claimed(caller: store.Caller(issuer: 9u8, subject: b"github"),
-                key: std.http.copy_bytes(fields[0].1)))
+            Ok(Claimed(
+                caller: store.Caller(issuer: 9u8, subject: b"github"),
+                key: std.http.copy_bytes(fields[0].1),
+            ))
         },
         _ => Error(()),
     }
@@ -141,26 +158,41 @@ type WebhookLawInput: codec {
     test: u32
 }
 
-fn webhook_law_entry(mut tx: store.Tx, handles: HttpLawHandles, _caller: Caller,
-    take input: WebhookLawInput) -> Result[u64, ()] {
+fn webhook_law_entry(
+    mut tx: store.Tx,
+    handles: HttpLawHandles,
+    _caller: Caller,
+    take input: WebhookLawInput,
+) -> Result[u64, ()] {
     if input.test != 2432232314u32 {
         return Error(())
     }
     http_op_increment(mut tx, handles, _caller, HttpOpInput(name: "saved"))
 }
 
-fn webhook_law_place(mut r: Registry[WebhookLawGrant, HttpLawHandles]) -> Result[(),
-    RegisterError] {
+fn webhook_law_place(
+    mut r: Registry[WebhookLawGrant, HttpLawHandles],
+) -> Result[(), RegisterError] {
     transact_recovered(mut r, code.describe(webhook_law_entry), 65536, DEFAULT_STEPS)?
     let mut fields: List[FieldSource] = list.new()
     list.push(mut fields, FieldSource(field: "test", source: Body))
     for op in ["hook", "tiny", "github", "fault", "steps"] {
         let mut route = string.from("/")
         string.push(mut route, op)
-        let binding = HttpBinding(op: string.from(op), method: Post, path: take route,
-            entry: http_law_key(r.t.exported[0u64]), fields: clone(fields), mode: Keyed,
-            ok_status: 201u16, error_status: 422u16, body_max: 1024, arg_max: 65536,
-            deadline_ms: 1000, steps: DEFAULT_STEPS)
+        let binding = HttpBinding(
+            op: string.from(op),
+            method: Post,
+            path: take route,
+            entry: http_law_key(r.t.exported[0u64]),
+            fields: clone(fields),
+            mode: Keyed,
+            ok_status: 201u16,
+            error_status: 422u16,
+            body_max: 1024,
+            arg_max: 65536,
+            deadline_ms: 1000,
+            steps: DEFAULT_STEPS,
+        )
         let rule = if op == "github" {
             github_law_rule()
         } else if op == "tiny" {
@@ -178,8 +210,12 @@ fn webhook_law_place(mut r: Registry[WebhookLawGrant, HttpLawHandles]) -> Result
 }
 
 fn webhook_law_refusal_rule(steps: u64) -> KeyedRule[WebhookLawGrant] {
-    let claim = Claim(f: code.describe(webhook_law_refusing_claim), headers: list.new(),
-        claim_bytes: 8192, claim_steps: steps)
+    let claim = Claim(
+        f: code.describe(webhook_law_refusing_claim),
+        headers: list.new(),
+        claim_bytes: 8192,
+        claim_steps: steps,
+    )
     KeyedRule(claim: take claim, retention_ms: 2000, keys_max: 1, principal_keys_max: 1)
 }
 
@@ -188,8 +224,12 @@ fn webhook_law_rule(claim_bytes: u64) -> KeyedRule[WebhookLawGrant] {
     list.push(mut headers, "webhook-id")
     list.push(mut headers, "webhook-timestamp")
     list.push(mut headers, "webhook-signature")
-    let claim = Claim(f: code.describe(webhook_law_claim), headers: take headers, claim_bytes,
-        claim_steps: DEFAULT_STEPS)
+    let claim = Claim(
+        f: code.describe(webhook_law_claim),
+        headers: take headers,
+        claim_bytes,
+        claim_steps: DEFAULT_STEPS,
+    )
     KeyedRule(claim: take claim, retention_ms: 2000, keys_max: 1, principal_keys_max: 1)
 }
 
@@ -197,8 +237,12 @@ fn github_law_rule() -> KeyedRule[WebhookLawGrant] {
     let mut headers: List[String] = list.new()
     list.push(mut headers, "x-hub-signature-256")
     list.push(mut headers, "x-github-delivery")
-    let claim = Claim(f: code.describe(github_law_claim), headers: take headers, claim_bytes: 8192,
-        claim_steps: DEFAULT_STEPS)
+    let claim = Claim(
+        f: code.describe(github_law_claim),
+        headers: take headers,
+        claim_bytes: 8192,
+        claim_steps: DEFAULT_STEPS,
+    )
     KeyedRule(claim: take claim, retention_ms: 2000, keys_max: 2, principal_keys_max: 2)
 }
 
@@ -213,46 +257,99 @@ type WebhookLawServer: send {
 }
 
 fn webhook_law_serve(take job: WebhookLawServer) waits {
-    let WebhookLawServer(front: take http_front, relay: take relay, clock, random, tasks,
-        seed: take seed, stop: take stop) = take job
+    let WebhookLawServer(
+        front: take http_front,
+        relay: take relay,
+        clock,
+        random,
+        tasks,
+        seed: take seed,
+        stop: take stop,
+    ) = take job
     let bind_seed = result.unwrap(webhook_law_mint(seed, (), ()))
-    let claim = Mint(seed: take seed, mint: webhook_law_mint, mint_bytes: 8192,
-        mint_steps: DEFAULT_STEPS)
-    let bind_mint = Mint(seed: take bind_seed, mint: webhook_law_mint, mint_bytes: 8192,
-        mint_steps: DEFAULT_STEPS)
-    let cfg: Grants[WebhookLawGrant, (), WebhookLawGrant] = Grants(attempt: None, call: None,
-        claim: Some(take claim), bind: Some(take bind_mint))
+    let claim = Mint(
+        seed: take seed,
+        mint: webhook_law_mint,
+        mint_bytes: 8192,
+        mint_steps: DEFAULT_STEPS,
+    )
+    let bind_mint = Mint(
+        seed: take bind_seed,
+        mint: webhook_law_mint,
+        mint_bytes: 8192,
+        mint_steps: DEFAULT_STEPS,
+    )
+    let cfg: Grants[
+        WebhookLawGrant,
+        (),
+        WebhookLawGrant,
+    ] = Grants(attempt: None, call: None, claim: Some(take claim), bind: Some(take bind_mint))
     let grants = grant_task(tasks, (), take cfg)
     let place = code.describe(webhook_law_place)
     let reg = result.unwrap(placed(place, HTTP_LAW_PLACE_BYTES))
-    let raw: std.router.Builder[HttpConnection[WebhookLawGrant, HttpLawHandles, ()]] =
-        std.router.builder()
+    let raw: std.router.Builder[
+        HttpConnection[WebhookLawGrant, HttpLawHandles, ()],
+    ] = std.router.builder()
     let (take routes, take plan) = result.unwrap(http_router(reg, None, take raw))
     let bind_plan = wire(code.describe(webhook_law_wire), 8192, DEFAULT_STEPS)
-    let make: scoped[view] fn() -> HttpConnection[WebhookLawGrant, HttpLawHandles, ()] = fn() ->
-        HttpConnection[WebhookLawGrant, HttpLawHandles, ()] {
+    let make: scoped[view] fn() -> HttpConnection[
+        WebhookLawGrant,
+        HttpLawHandles,
+        (),
+    ] = fn() -> HttpConnection[WebhookLawGrant, HttpLawHandles, ()] {
         webhook_law_connection(grants, bind_plan, plan, relay, random, clock, tasks)
     }
-    result.unwrap(http_serve_connections(take http_front, clock, tasks, http_law_log(),
-        http_law_config(), take routes, 2097152, make, Some(take stop)))
+    result
+        .unwrap(http_serve_connections(
+        take http_front,
+        clock,
+        tasks,
+        http_law_log(),
+        http_law_config(),
+        take routes,
+        2097152,
+        make,
+        Some(take stop),
+    ))
     stop_grants(Some(take grants))
 }
 
-fn webhook_law_connection(grants: PlaceGrants[WebhookLawGrant], binding: Wire[WebhookLawGrant],
-    plan: Arc[HttpRoutes], relay: Relay, random: Random, time: Clock, tasks: Tasks) ->
-    HttpConnection[WebhookLawGrant, HttpLawHandles, ()] {
+fn webhook_law_connection(
+    grants: PlaceGrants[WebhookLawGrant],
+    binding: Wire[WebhookLawGrant],
+    plan: Arc[HttpRoutes],
+    relay: Relay,
+    random: Random,
+    time: Clock,
+    tasks: Tasks,
+) -> HttpConnection[WebhookLawGrant, HttpLawHandles, ()] {
     let reg = result.unwrap(placed(code.describe(webhook_law_place), HTTP_LAW_PLACE_BYTES))
     let wired = grant_binds_of(grants, binding)
-    let mut connection = http_connection(take reg, arc.share(plan), (), take wired,
-        relay_endpoint(relay), random, time, tasks, 65536)
+    let mut connection = http_connection(
+        take reg,
+        arc.share(plan),
+        (),
+        take wired,
+        relay_endpoint(relay),
+        random,
+        time,
+        tasks,
+        65536,
+    )
     if let Some(take claims) = grant_claims_of(grants) {
         http_grant_claims(mut connection, take claims)
     }
     take connection
 }
 
-fn webhook_law_post(n: Net, clock: Clock, address: Addr, path: Bytes, id: Bytes,
-    signature: Bytes) -> HttpLawReply waits {
+fn webhook_law_post(
+    n: Net,
+    clock: Clock,
+    address: Addr,
+    path: Bytes,
+    id: Bytes,
+    signature: Bytes,
+) -> HttpLawReply waits {
     let mut headers = std.http.copy_bytes(b"Webhook-Timestamp: 1614265330\r\nWebhook-ID: ")
     list.append(mut headers, id)
     list.append(mut headers, b"\r\nWebhook-Signature: ")
@@ -261,8 +358,14 @@ fn webhook_law_post(n: Net, clock: Clock, address: Addr, path: Bytes, id: Bytes,
     webhook_law_request(n, clock, address, path, headers, b"{\"test\": 2432232314}")
 }
 
-fn github_law_post(n: Net, clock: Clock, address: Addr, delivery: Bytes, signature: Bytes,
-    data: Bytes) -> HttpLawReply waits {
+fn github_law_post(
+    n: Net,
+    clock: Clock,
+    address: Addr,
+    delivery: Bytes,
+    signature: Bytes,
+    data: Bytes,
+) -> HttpLawReply waits {
     let mut headers = std.http.copy_bytes(b"X-GitHub-Delivery: ")
     list.append(mut headers, delivery)
     list.append(mut headers, b"\r\nX-Hub-Signature-256: sha256=")
@@ -271,14 +374,21 @@ fn github_law_post(n: Net, clock: Clock, address: Addr, delivery: Bytes, signatu
     webhook_law_request(n, clock, address, b"/github", headers, data)
 }
 
-fn webhook_law_request(n: Net, clock: Clock, address: Addr, path: Bytes, headers: Bytes,
-    data: Bytes) -> HttpLawReply waits {
+fn webhook_law_request(
+    n: Net,
+    clock: Clock,
+    address: Addr,
+    path: Bytes,
+    headers: Bytes,
+    data: Bytes,
+) -> HttpLawReply waits {
     let mut raw = std.http.copy_bytes(b"POST ")
     list.append(mut raw, path)
     list.append(mut raw, b" HTTP/1.1\r\nHost: a\r\nConnection: close\r\n")
     list.append(mut raw, headers)
     let mut length = string.from(
-        "Unlisted: ignored\r\nContent-Type: application/json\r\nContent-Length: ")
+        "Unlisted: ignored\r\nContent-Type: application/json\r\nContent-Length: ",
+    )
     string.push_u64(mut length, list.len(data))
     list.append(mut raw, string.as_bytes(length))
     list.append(mut raw, b"\r\n\r\n")
@@ -296,14 +406,30 @@ type WebhookLawHistory: send {
 }
 
 fn webhook_law_history(take job: WebhookLawHistory) waits {
-    let WebhookLawHistory(head: take head, publisher: take pub_to, wall: take clock_hand, random,
-        tasks, net) = take job
+    let WebhookLawHistory(
+        head: take head,
+        publisher: take pub_to,
+        wall: take clock_hand,
+        random,
+        tasks,
+        net,
+    ) = take job
     let mut wall = take clock_hand
     let (time, take response_time) = provide.clock(0u64, WEBHOOK_TIME)
     let place = code.describe(webhook_law_place)
     let reg = result.unwrap(placed(place, HTTP_LAW_PLACE_BYTES))
-    let (take relay, take relaying) = result.unwrap(start_relay(reg, head, pub_to, time, tasks,
-        RelayConfig(http_max: 2, sends_max: 2, positions_max: 2, arg_max: 1024)))
+    let (
+        take relay,
+        take relaying,
+    ) = result
+        .unwrap(start_relay(
+        reg,
+        head,
+        pub_to,
+        time,
+        tasks,
+        RelayConfig(http_max: 2, sends_max: 2, positions_max: 2, arg_max: 1024),
+    ))
     let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0u16), 8u16))
     let (stop, stopping): (Sender[u64], Receiver[u64]) = channel.new(1)
     let (trace, observed): (Sender[WebhookLawEvent], Receiver[WebhookLawEvent]) = channel.new(32)
@@ -314,109 +440,309 @@ fn webhook_law_history(take job: WebhookLawHistory) waits {
     let key = result.unwrap(secret.seal(take raw, "verify"))
     let github_key = result.unwrap(secret.seal(b"It's a Secret to Everybody", "verify"))
     let mode = latest.new(arc.new(WebhookMintMode(refuse: false)))
-    let (take http_front, take _front_owner) = http_law_front(take listener, tasks, time,
-        http_law_config())
-    let server = task.spawn(tasks, bytes 4194304, WebhookLawServer(front: take http_front,
-        relay: take relay, clock: time, random, tasks, seed: WebhookLawGrant(secret: take key,
-        github: take github_key, clock: claim_clock, seen: take trace, mode: latest.handle(mode)),
-        stop: take stopping), webhook_law_serve)
+    let (
+        take http_front,
+        take _front_owner,
+    ) = http_law_front(take listener, tasks, time, http_law_config())
+    let server = task.spawn(
+        tasks,
+        bytes 4194304,
+        WebhookLawServer(
+            front: take http_front,
+            relay: take relay,
+            clock: time,
+            random,
+            tasks,
+            seed: WebhookLawGrant(
+                secret: take key,
+                github: take github_key,
+                clock: claim_clock,
+                seen: take trace,
+                mode: latest.handle(mode),
+            ),
+            stop: take stopping,
+        ),
+        webhook_law_serve,
+    )
     let first_key = b"msg_p5jXN8AQM9LWM0D4loKWxJek"
     let second_key = b"another-message"
     let second_tag = b"v1,Hx1eMVodqGXc2drKIqQR+KlF+YFFqZcyt4G0VtNx/7o="
-    let first = webhook_law_post(net, time, address, b"/hook", first_key,
-        string.as_bytes(WEBHOOK_SIGNATURE))
-    keyed_http_expect(first, 201u16, false, b"\"1\"", Some(b"1614265332000"),
-        "first signed delivery")
+    let first = webhook_law_post(
+        net,
+        time,
+        address,
+        b"/hook",
+        first_key,
+        string.as_bytes(WEBHOOK_SIGNATURE),
+    )
+    keyed_http_expect(
+        first,
+        201u16,
+        false,
+        b"\"1\"",
+        Some(b"1614265332000"),
+        "first signed delivery",
+    )
     let full = webhook_law_post(net, time, address, b"/hook", second_key, second_tag)
     keyed_http_expect(full, 503u16, false, full.body, None, "live claim fills the only quota slot")
     clock.set_wall(mut freshness, 1614265630999)
     clock.set_wall(mut wall, 1614265331999)
-    let before = webhook_law_post(net, time, address, b"/.hirsel/op/hook", first_key,
-        string.as_bytes(WEBHOOK_SIGNATURE))
-    keyed_http_expect(before, 201u16, true, b"\"1\"", Some(b"1614265332000"),
-        "duplicate one ms before expiry")
+    let before = webhook_law_post(
+        net,
+        time,
+        address,
+        b"/.hirsel/op/hook",
+        first_key,
+        string.as_bytes(WEBHOOK_SIGNATURE),
+    )
+    keyed_http_expect(
+        before,
+        201u16,
+        true,
+        b"\"1\"",
+        Some(b"1614265332000"),
+        "duplicate one ms before expiry",
+    )
     clock.set_wall(mut freshness, 1614265631000)
-    let late = webhook_law_post(net, time, address, b"/hook", first_key,
-        string.as_bytes(WEBHOOK_SIGNATURE))
+    let late = webhook_law_post(
+        net,
+        time,
+        address,
+        b"/hook",
+        first_key,
+        string.as_bytes(WEBHOOK_SIGNATURE),
+    )
     keyed_http_expect(late, 401u16, false, b"", None, "signed delivery outside tolerance")
     clock.set_wall(mut freshness, WEBHOOK_TIME)
-    let changed_id = webhook_law_post(net, time, address, b"/hook", second_key,
-        string.as_bytes(WEBHOOK_SIGNATURE))
+    let changed_id = webhook_law_post(
+        net,
+        time,
+        address,
+        b"/hook",
+        second_key,
+        string.as_bytes(WEBHOOK_SIGNATURE),
+    )
     keyed_http_expect(changed_id, 401u16, false, b"", None, "HMAC refuses a changed message id")
     clock.set_wall(mut wall, 1614265332000)
     let at = webhook_law_post(net, time, address, b"/hook", second_key, second_tag)
-    keyed_http_expect(at, 201u16, false, b"\"2\"", Some(b"1614265334000"),
-        "quota reclaimed at expiry")
+    keyed_http_expect(
+        at,
+        201u16,
+        false,
+        b"\"2\"",
+        Some(b"1614265334000"),
+        "quota reclaimed at expiry",
+    )
     clock.set_wall(mut wall, 1614265332001)
     let after = webhook_law_post(net, time, address, b"/hook", second_key, second_tag)
-    keyed_http_expect(after, 201u16, true, b"\"2\"", Some(b"1614265334000"),
-        "duplicate one ms after reclaim")
+    keyed_http_expect(
+        after,
+        201u16,
+        true,
+        b"\"2\"",
+        Some(b"1614265334000"),
+        "duplicate one ms after reclaim",
+    )
     clock.set_wall(mut wall, 100)
     let rollback = webhook_law_post(net, time, address, b"/hook", second_key, second_tag)
-    keyed_http_expect(rollback, 201u16, true, b"\"2\"", Some(b"1614265334000"),
-        "wall rollback preserved the reply")
+    keyed_http_expect(
+        rollback,
+        201u16,
+        true,
+        b"\"2\"",
+        Some(b"1614265334000"),
+        "wall rollback preserved the reply",
+    )
     clock.set_wall(mut wall, 18446744073709551615u64)
-    let never = webhook_law_post(net, time, address, b"/hook", first_key,
-        string.as_bytes(WEBHOOK_SIGNATURE))
-    keyed_http_expect(never, 201u16, false, b"\"3\"", Some(b"never"),
-        "reply at max time does not wrap")
-    let duplicate = webhook_law_post(net, time, address, b"/hook", first_key,
-        string.as_bytes(WEBHOOK_SIGNATURE))
-    keyed_http_expect(duplicate, 201u16, true, b"\"3\"", Some(b"never"),
-        "never expires at max time")
-    let empty = webhook_law_post(net, time, address, b"/hook", b"",
-        b"v1,BbrBopkxy1IaPTmLxhGOIjtynRWNh3UqphKDPFaJ1cU=")
+    let never = webhook_law_post(
+        net,
+        time,
+        address,
+        b"/hook",
+        first_key,
+        string.as_bytes(WEBHOOK_SIGNATURE),
+    )
+    keyed_http_expect(
+        never,
+        201u16,
+        false,
+        b"\"3\"",
+        Some(b"never"),
+        "reply at max time does not wrap",
+    )
+    let duplicate = webhook_law_post(
+        net,
+        time,
+        address,
+        b"/hook",
+        first_key,
+        string.as_bytes(WEBHOOK_SIGNATURE),
+    )
+    keyed_http_expect(
+        duplicate,
+        201u16,
+        true,
+        b"\"3\"",
+        Some(b"never"),
+        "never expires at max time",
+    )
+    let empty = webhook_law_post(
+        net,
+        time,
+        address,
+        b"/hook",
+        b"",
+        b"v1,BbrBopkxy1IaPTmLxhGOIjtynRWNh3UqphKDPFaJ1cU=",
+    )
     keyed_http_expect(empty, 400u16, false, b"", None, "a signed empty key still gives 400")
-    let spaced = webhook_law_post(net, time, address, b"/hook", b"bad key",
-        b"v1,GNSyYghsMgvPCsONYPWCJmU4TTva8LswgIu6UqARG7o=")
-    keyed_http_expect(spaced, 400u16, false, b"", None,
-        "a signed key containing space still gives 400")
-    let repeated = webhook_law_request(net, time, address, b"/hook",
+    let spaced = webhook_law_post(
+        net,
+        time,
+        address,
+        b"/hook",
+        b"bad key",
+        b"v1,GNSyYghsMgvPCsONYPWCJmU4TTva8LswgIu6UqARG7o=",
+    )
+    keyed_http_expect(
+        spaced,
+        400u16,
+        false,
+        b"",
+        None,
+        "a signed key containing space still gives 400",
+    )
+    let repeated = webhook_law_request(
+        net,
+        time,
+        address,
+        b"/hook",
         b"Webhook-Timestamp: 1614265330\r\nWebhook-ID: first\r\nWEBHOOK-id: second\r\nWebhook-Signature: v1,AAAA\r\n",
-        b"{")
-    keyed_http_expect(repeated, 401u16, false, b"", None,
-        "claim sees repeated headers before malformed JSON is decoded")
+        b"{",
+    )
+    keyed_http_expect(
+        repeated,
+        401u16,
+        false,
+        b"",
+        None,
+        "claim sees repeated headers before malformed JSON is decoded",
+    )
     // GitHub's documented signed body passes the claim and then fails this
     // application's JSON schema. The JSON example signs the same body twice.
-    let example = github_law_post(net, time, address, b"example",
-        b"757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17", b"Hello, World!")
-    keyed_http_expect(example, 400u16, false, example.body, None,
-        "GitHub's signed raw example reaches JSON preparation")
+    let example = github_law_post(
+        net,
+        time,
+        address,
+        b"example",
+        b"757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17",
+        b"Hello, World!",
+    )
+    keyed_http_expect(
+        example,
+        400u16,
+        false,
+        example.body,
+        None,
+        "GitHub's signed raw example reaches JSON preparation",
+    )
     let github_data = b"{\"test\": 2432232314}"
     let github_sig = b"e6416d07bfe8709e7df1eac7ac9684b962b42f921b04f5ee467d3cb77d53713a"
     let delivery = github_law_post(net, time, address, b"delivery-1", github_sig, github_data)
-    keyed_http_expect(delivery, 201u16, false, b"\"4\"", Some(b"never"),
-        "GitHub delivery id identifies the first claim")
+    keyed_http_expect(
+        delivery,
+        201u16,
+        false,
+        b"\"4\"",
+        Some(b"never"),
+        "GitHub delivery id identifies the first claim",
+    )
     let resent = github_law_post(net, time, address, b"delivery-2", github_sig, github_data)
-    keyed_http_expect(resent, 201u16, false, b"\"5\"", Some(b"never"),
-        "GitHub does not sign the delivery id")
-    let limited = webhook_law_post(net, time, address, b"/tiny", first_key,
-        string.as_bytes(WEBHOOK_SIGNATURE))
+    keyed_http_expect(
+        resent,
+        201u16,
+        false,
+        b"\"5\"",
+        Some(b"never"),
+        "GitHub does not sign the delivery id",
+    )
+    let limited = webhook_law_post(
+        net,
+        time,
+        address,
+        b"/tiny",
+        first_key,
+        string.as_bytes(WEBHOOK_SIGNATURE),
+    )
     if limited.status != 401u16 || limited.committed {
         fail("a request that exceeds the claim allowance should give 401")
     }
     // Both bodies would fail JSON preparation if the router ran it first.
     let fault = webhook_law_request(net, time, address, b"/fault", b"", b"fault")
-    keyed_http_expect(fault, 401u16, false, b"", None,
-        "a claim function fault did not give an uncommitted 401")
+    keyed_http_expect(
+        fault,
+        401u16,
+        false,
+        b"",
+        None,
+        "a claim function fault did not give an uncommitted 401",
+    )
     let steps = webhook_law_request(net, time, address, b"/steps", b"", b"steps")
-    keyed_http_expect(steps, 401u16, false, b"", None,
-        "an exhausted claim step bound did not give an uncommitted 401")
+    keyed_http_expect(
+        steps,
+        401u16,
+        false,
+        b"",
+        None,
+        "an exhausted claim step bound did not give an uncommitted 401",
+    )
     latest.publish(mode, arc.new(WebhookMintMode(refuse: true)))
-    let mint_failed = webhook_law_post(net, time, address, b"/tiny", first_key,
-        string.as_bytes(WEBHOOK_SIGNATURE))
-    if mint_failed.status != 503u16 || mint_failed.retry_after != Some(5u64) ||
-        mint_failed.committed {
+    let mint_failed = webhook_law_post(
+        net,
+        time,
+        address,
+        b"/tiny",
+        first_key,
+        string.as_bytes(WEBHOOK_SIGNATURE),
+    )
+    if mint_failed.status != 503u16
+        || mint_failed.retry_after != Some(5u64)
+        || mint_failed.committed {
         fail("a failed claim mint must take precedence over the claim-input bound")
     }
-    let reads: Inline[WebhookLawEvent, 29] = [ClaimHeaders(3), FreshnessRead(WEBHOOK_TIME),
-        ClaimHeaders(3), FreshnessRead(WEBHOOK_TIME), ClaimHeaders(3), FreshnessRead(1614265630999),
-        ClaimHeaders(3), FreshnessRead(1614265631000), ClaimHeaders(3), ClaimHeaders(3),
-        FreshnessRead(WEBHOOK_TIME), ClaimHeaders(3), FreshnessRead(WEBHOOK_TIME), ClaimHeaders(3),
-        FreshnessRead(WEBHOOK_TIME), ClaimHeaders(3), FreshnessRead(WEBHOOK_TIME), ClaimHeaders(3),
-        FreshnessRead(WEBHOOK_TIME), ClaimHeaders(3), FreshnessRead(WEBHOOK_TIME), ClaimHeaders(3),
-        FreshnessRead(WEBHOOK_TIME), ClaimHeaders(4), VerifiedGithub, VerifiedGithub,
-        VerifiedGithub, ClaimFault, ClaimStepping]
+    let reads: Inline[
+        WebhookLawEvent,
+        29,
+    ] = [
+        ClaimHeaders(3),
+        FreshnessRead(WEBHOOK_TIME),
+        ClaimHeaders(3),
+        FreshnessRead(WEBHOOK_TIME),
+        ClaimHeaders(3),
+        FreshnessRead(1614265630999),
+        ClaimHeaders(3),
+        FreshnessRead(1614265631000),
+        ClaimHeaders(3),
+        ClaimHeaders(3),
+        FreshnessRead(WEBHOOK_TIME),
+        ClaimHeaders(3),
+        FreshnessRead(WEBHOOK_TIME),
+        ClaimHeaders(3),
+        FreshnessRead(WEBHOOK_TIME),
+        ClaimHeaders(3),
+        FreshnessRead(WEBHOOK_TIME),
+        ClaimHeaders(3),
+        FreshnessRead(WEBHOOK_TIME),
+        ClaimHeaders(3),
+        FreshnessRead(WEBHOOK_TIME),
+        ClaimHeaders(3),
+        FreshnessRead(WEBHOOK_TIME),
+        ClaimHeaders(4),
+        VerifiedGithub,
+        VerifiedGithub,
+        VerifiedGithub,
+        ClaimFault,
+        ClaimStepping,
+    ]
     for i in 0u64 .. 29 {
         match channel.try_receive(observed) {
             Ok(value) if value == reads[i] => (),
@@ -438,24 +764,63 @@ fn webhook_law_history(take job: WebhookLawHistory) waits {
 // Run this law with hirsel test --replay on each native engine. It checks
 // the signed request and the stored outcomes under the same assertions on replay.
 @test
-fn keyed_http_webhook_history(d: Dir, random: Random, tasks: Tasks, net: Net,
-    trace_sink: Telemetry) -> Result[(), ()] waits {
+fn keyed_http_webhook_history(
+    d: Dir,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
     let (clock, take wall) = provide.clock(0u64, WEBHOOK_TIME)
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, options))
     let place = code.describe(webhook_law_place)
-    let (take reg, take handles, _) = result.unwrap(head_prepare(mut db, Install(fate.none()),
-        false, place, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
+    let (
+        take reg,
+        take handles,
+        _,
+    ) = result
+        .unwrap(head_prepare(
+        mut db,
+        Install(fate.none()),
+        false,
+        place,
+        code.describe(http_law_schema),
+        HTTP_LAW_PLACE_BYTES,
+        tasks,
+    ))
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16)
     let mail = result.unwrap(mailbox(16, RowsOnly))
-    let history = task.spawn(tasks, bytes 16777216, WebhookLawHistory(head: take head,
-        publisher: post(mail), wall: take wall, random, tasks, net), webhook_law_history)
-    let started = run_head(take db, take reg, take handles,
-        result.unwrap(placed(place, HTTP_LAW_PLACE_BYTES)), operator.defaults(),
-        HTTP_LAW_PLACE_BYTES, take requests, take mail, tasks, 1048576, None, None,
-        head_telemetry(trace_sink, random, 1000000))
+    let history = task.spawn(
+        tasks,
+        bytes 16777216,
+        WebhookLawHistory(
+            head: take head,
+            publisher: post(mail),
+            wall: take wall,
+            random,
+            tasks,
+            net,
+        ),
+        webhook_law_history,
+    )
+    let started = run_head(
+        take db,
+        take reg,
+        take handles,
+        result.unwrap(placed(place, HTTP_LAW_PLACE_BYTES)),
+        operator.defaults(),
+        HTTP_LAW_PLACE_BYTES,
+        take requests,
+        take mail,
+        tasks,
+        1048576,
+        None,
+        None,
+        head_telemetry(trace_sink, random, 1000000),
+    )
     if let Error(take problem) = started {
         fail(start_text(Open(take problem)))
     }
@@ -467,11 +832,12 @@ fn keyed_http_webhook_history(d: Dir, random: Random, tasks: Tasks, net: Net,
     let mut reopened = options
     reopened.settings.create = Some(false)
     let stored = result.unwrap(store.open(tasks, dir, clock, random, reopened))
-    if option.is_some(
-        result.unwrap(store.keyed_policy(stored, claim_operation(claim_origin(stored), b"fault")))) ||
-        option.is_some(
-        result.unwrap(store.keyed_policy(stored, claim_operation(claim_origin(stored),
-        b"steps")))) {
+    if option
+        .is_some(result
+        .unwrap(store.keyed_policy(stored, claim_operation(claim_origin(stored), b"fault"))))
+        || option
+            .is_some(result
+            .unwrap(store.keyed_policy(stored, claim_operation(claim_origin(stored), b"steps")))) {
         fail("a failed claim function left a keyed operation in the store")
     }
     result.unwrap(store.close(take stored))

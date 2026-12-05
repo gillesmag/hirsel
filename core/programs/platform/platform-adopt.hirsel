@@ -2,8 +2,9 @@ fn restore_listener_available(h: Host, listen: String) -> bool waits {
     let Ok(rd) = store.reader(h.db, 0u64) else {
         return false
     }
-    let Ok(take scanned) = store.scan(rd, store.snapshot(h.db), h.t.groups, Unbounded,
-        Unbounded) else {
+    let Ok(
+        take scanned,
+    ) = store.scan(rd, store.snapshot(h.db), h.t.groups, Unbounded, Unbounded) else {
         return false
     }
     let mut rows = take scanned
@@ -17,12 +18,17 @@ fn restore_listener_available(h: Host, listen: String) -> bool waits {
     }
 }
 
-fn check_restored_peers(tx: store.Tx, tables: Tables, name: String, listener: String,
-    child: store.StoreId) -> Result[(), Refused] {
+fn check_restored_peers(
+    tx: store.Tx,
+    tables: Tables,
+    name: String,
+    listener: String,
+    child: store.StoreId,
+) -> Result[(), Refused] {
     let mut peers = store.range(tx, tables.groups, Unbounded, Unbounded) ?=> |e| Store(take e)
     while let Some((peer_name, peer)) = st(store.next_in(tx, mut peers))? {
-        if peer_name != name && (peer.listen == listener || peer.store_id == Some((child.hi,
-            child.lo))) {
+        if peer_name != name
+            && (peer.listen == listener || peer.store_id == Some((child.hi, child.lo))) {
             return Error(Exists)
         }
     }
@@ -35,8 +41,12 @@ type AdoptedLaunch: send {
     bucket: Option[(launcher.Seat, store.Claim, store.StoreId)],
 }
 
-fn prepare_adopted_launch(input: operator.Input, key: Bytes, digest: Bytes, witness: Option[
-    Bytes]) -> Result[Option[AdoptedLaunch], Refused] {
+fn prepare_adopted_launch(
+    input: operator.Input,
+    key: Bytes,
+    digest: Bytes,
+    witness: Option[Bytes],
+) -> Result[Option[AdoptedLaunch], Refused] {
     let RecoveredInput(recovered) = view input else {
         if let Some(_) = witness {
             return Error(Denied("unexpected recovery evidence"))
@@ -65,8 +75,10 @@ fn prepare_adopted_launch(input: operator.Input, key: Bytes, digest: Bytes, witn
         return Error(Denied("invalid approved boundary"))
     }
     let child = store.StoreId(hi: recovered.child.hi, lo: recovered.child.lo)
-    if desc.digest != digest || child == token.parent || token.parent.hi != recovered.parent.hi ||
-        token.parent.lo != recovered.parent.lo {
+    if desc.digest != digest
+        || child == token.parent
+        || token.parent.hi != recovered.parent.hi
+        || token.parent.lo != recovered.parent.lo {
         return Error(Denied("restored assembly or provenance"))
     }
     let mut hash: Bytes = list.new()
@@ -81,33 +93,54 @@ fn prepare_adopted_launch(input: operator.Input, key: Bytes, digest: Bytes, witn
         binding[i] = hash[i]
     }
     let intent = restored_launch(key, recovered.activation, recovered.activation, binding, desc)?
-    let bucket: Option[(launcher.Seat, store.Claim, store.StoreId)] = if let Some(
-        coords) = recovered.bucket {
+    let bucket: Option[
+        (launcher.Seat, store.Claim, store.StoreId),
+    ] = if let Some(coords) = recovered.bucket {
         if recovered.activation == 0u64 || coords.prefix == "" {
-            return Error(
-                Denied("standalone Bucket adoption requires an activated child and a prefix"))
+            return Error(Denied(
+                "standalone Bucket adoption requires an activated child and a prefix",
+            ))
         }
         let Some(take pair) = take claim else {
             return Error(Denied("missing restored Bucket claim"))
         }
-        Some((launcher.Seat(endpoint: string.from(coords.endpoint),
-            aws_region: string.from(coords.aws_region), bucket: string.from(coords.name),
-            prefix: string.from(coords.prefix)), take pair, token.parent))
+        Some((
+            launcher.Seat(
+                endpoint: string.from(coords.endpoint),
+                aws_region: string.from(coords.aws_region),
+                bucket: string.from(coords.name),
+                prefix: string.from(coords.prefix),
+            ),
+            take pair,
+            token.parent,
+        ))
     } else {
         None
     }
     Ok(Some(AdoptedLaunch(child: child, intent: take intent, bucket: take bucket)))
 }
 
-fn install_first(mut h: Host, name: String, d: Admitting, key: Bytes, fetch_ns: u64,
-    assemble_ns: u64, restored: Option[AdoptedLaunch], now: Now, mut out: List[
-    launcher.Request]) waits {
+fn install_first(
+    mut h: Host,
+    name: String,
+    d: Admitting,
+    key: Bytes,
+    fetch_ns: u64,
+    assemble_ns: u64,
+    restored: Option[AdoptedLaunch],
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
     let attempt = match restored {
         Some(adopted) if option.is_some(adopted.bucket) => {
             if option.is_some(fleet_bucket(h)) {
                 list.push(mut out, Release(d.attempt))
-                fail_request(mut h, d.request, DeniedClass,
-                    "use a signed Fleet seat for Bucket adoption on this host")
+                fail_request(
+                    mut h,
+                    d.request,
+                    DeniedClass,
+                    "use a signed Fleet seat for Bucket adoption on this host",
+                )
                 return
             }
             fresh_claim_attempt(h)
@@ -116,56 +149,85 @@ fn install_first(mut h: Host, name: String, d: Admitting, key: Bytes, fetch_ns: 
     }
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(assemble_ns), store.copy_env(d), store.copy_env(
-            fetch_ns), store.copy_env(key), store.copy_env(name), store.copy_env(t), store.copy_env(
-            restored), store.copy_env(attempt)), fn(mut tx, call_env) -> Result[(), Refused] {
-            let found = st(store.fetch(tx, call_env.5.groups, call_env.4))? ?=> |_| Unknown
-            if found.incarnation != call_env.1.incarnation {
-                return Error(Unknown)
-            }
-            if let Some(_) = st(store.fetch(tx, call_env.5.wake, call_env.4))? {
-                return Error(Exists)
-            }
-            let mut g = found
-            g.assembly = clone(call_env.3)
-            g.activation = 0u64
-            if let Some(adopted) = call_env.6 {
-                let child = adopted.child
-                let intent = view adopted.intent
-                check_restored_peers(tx, call_env.5, call_env.4, g.listen, child)?
-                if let Some((seat, claim, parent)) = adopted.bucket {
-                    match check_bucket_predecessor(tx, call_env.5, parent) {
-                        Ok(()) => (),
-                        Error(Conflict(detail)) => return Error(Denied(string.from(detail))),
-                        Error(take error) => return Error(Store(take error)),
-                    }
-                    st(store.put(mut tx, call_env.5.standalone_buckets, g.incarnation, seat))?
-                    g.store_claim = Some((0u64, (claim.epoch, clone(claim.holder))))
-                    g.claim_attempt = clone(call_env.7)
-                }
-                g.activation = intent.activation
-                g.store_id = Some((child.hi, child.lo))
-                st(store.put(mut tx, call_env.5.restored_groups, g.incarnation, intent))?
-            }
-            select_input(mut g, tx, call_env.5, call_env.1.request)?
-            st(store.put(mut tx, call_env.5.groups, call_env.4, g))?
-            st(store.put(mut tx, call_env.5.wake, call_env.4, WakeRow(wake: Clean(None),
-                gen: 0u64)))?
-            let report = operator.Report(fetch_ns: Some(call_env.2), assemble_ns: Some(call_env.0),
-                pause: NotStarted, preview: operator.no_preview(), archive: None)
-            if option.is_some(call_env.6) || option.is_some(
-                st(store.fetch(tx, call_env.5.archive_intents, g.incarnation))?) {
-                let Some(found_request) = st(
-                    store.fetch(tx, call_env.5.requests, call_env.1.request))? else {
+        store.run(
+            mut h.db,
+            None,
+            (
+                store.copy_env(assemble_ns),
+                store.copy_env(d),
+                store.copy_env(fetch_ns),
+                store.copy_env(key),
+                store.copy_env(name),
+                store.copy_env(t),
+                store.copy_env(restored),
+                store.copy_env(attempt),
+            ),
+            fn(mut tx, call_env) -> Result[(), Refused] {
+                let found = st(store.fetch(tx, call_env.5.groups, call_env.4))? ?=> |_| Unknown
+                if found.incarnation != call_env.1.incarnation {
                     return Error(Unknown)
                 }
-                let mut saved = found_request
-                saved.status = Done(AwaitStorePhase(report))
-                return st(store.put(mut tx, call_env.5.requests, call_env.1.request, saved))
-            }
-            finish_request(mut tx, call_env.5, call_env.4, call_env.1.request,
-                InstalledPhase(g.activation, clone(call_env.3), report))
-        })
+                if let Some(_) = st(store.fetch(tx, call_env.5.wake, call_env.4))? {
+                    return Error(Exists)
+                }
+                let mut g = found
+                g.assembly = clone(call_env.3)
+                g.activation = 0u64
+                if let Some(adopted) = call_env.6 {
+                    let child = adopted.child
+                    let intent = view adopted.intent
+                    check_restored_peers(tx, call_env.5, call_env.4, g.listen, child)?
+                    if let Some((seat, claim, parent)) = adopted.bucket {
+                        match check_bucket_predecessor(tx, call_env.5, parent) {
+                            Ok(()) => (),
+                            Error(Conflict(detail)) => return Error(Denied(string.from(detail))),
+                            Error(take error) => return Error(Store(take error)),
+                        }
+                        st(store.put(mut tx, call_env.5.standalone_buckets, g.incarnation, seat))?
+                        g.store_claim = Some((0u64, (claim.epoch, clone(claim.holder))))
+                        g.claim_attempt = clone(call_env.7)
+                    }
+                    g.activation = intent.activation
+                    g.store_id = Some((child.hi, child.lo))
+                    st(store.put(mut tx, call_env.5.restored_groups, g.incarnation, intent))?
+                }
+                select_input(mut g, tx, call_env.5, call_env.1.request)?
+                st(store.put(mut tx, call_env.5.groups, call_env.4, g))?
+                st(store.put(
+                    mut tx,
+                    call_env.5.wake,
+                    call_env.4,
+                    WakeRow(wake: Clean(None), gen: 0u64),
+                ))?
+                let report = operator.Report(
+                    fetch_ns: Some(call_env.2),
+                    assemble_ns: Some(call_env.0),
+                    pause: NotStarted,
+                    preview: operator.no_preview(),
+                    archive: None,
+                )
+                if option.is_some(call_env.6)
+                    || option.is_some(
+                        st(store.fetch(tx, call_env.5.archive_intents, g.incarnation))?,
+                    ) {
+                    let Some(
+                        found_request,
+                    ) = st(store.fetch(tx, call_env.5.requests, call_env.1.request))? else {
+                        return Error(Unknown)
+                    }
+                    let mut saved = found_request
+                    saved.status = Done(AwaitStorePhase(report))
+                    return st(store.put(mut tx, call_env.5.requests, call_env.1.request, saved))
+                }
+                finish_request(
+                    mut tx,
+                    call_env.5,
+                    call_env.4,
+                    call_env.1.request,
+                    InstalledPhase(g.activation, clone(call_env.3), report),
+                )
+            },
+        )
     }
     list.push(mut out, Release(d.attempt))
     match decided(mut h, take made) {

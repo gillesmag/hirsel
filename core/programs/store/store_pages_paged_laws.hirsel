@@ -19,31 +19,69 @@ fn test_paged_row_account() -> Result[(), Error] {
     let mut collections = pages.new_page_tree(CollectionMap, 0)
     failure_result_from_rep(catalog.define_collection(mut collections, 8, 1, 1, mut next_stamp))?
     let key = failure_result_from_rep(catalog.logical_key(8, types.key_word(1)))?
-    failure_result_from_rep(pages.put_page_row(mut collections, key, string.as_bytes("A"), 1,
-        mut next_stamp))?
+    failure_result_from_rep(pages.put_page_row(
+        mut collections,
+        key,
+        string.as_bytes("A"),
+        1,
+        mut next_stamp,
+    ))?
     let mut participants: List[pages.PageRoots] = list.with_capacity(3)
-    list.push(mut participants, pages.PageRoots(collections: pages.share_page_tree(collections),
-        streams: pages.new_page_tree(Unprefixed, 0), catalog: pages.new_page_tree(Unprefixed, 0),
-        keyed: list.new()))
+    list.push(
+        mut participants,
+        pages.PageRoots(
+            collections: pages.share_page_tree(collections),
+            streams: pages.new_page_tree(Unprefixed, 0),
+            catalog: pages.new_page_tree(Unprefixed, 0),
+            keyed: list.new(),
+        ),
+    )
     // One descriptor at 126, one logical 12-byte key and a one-byte value.
     if pages.page_row_account(participants) != 212 {
         return Error(Foreign)
     }
     let changed_from = next_stamp
-    failure_result_from_rep(pages.put_page_row(mut collections, key, string.as_bytes("B"),
-        changed_from, mut next_stamp))?
-    failure_result_from_rep(catalog.define_collection(mut collections, 9, 2, changed_from,
-        mut next_stamp))?
-    list.push(mut participants, pages.PageRoots(collections: pages.share_page_tree(collections),
-        streams: pages.new_page_tree(Unprefixed, 0), catalog: pages.new_page_tree(Unprefixed, 0),
-        keyed: list.new()))
+    failure_result_from_rep(pages.put_page_row(
+        mut collections,
+        key,
+        string.as_bytes("B"),
+        changed_from,
+        mut next_stamp,
+    ))?
+    failure_result_from_rep(catalog.define_collection(
+        mut collections,
+        9,
+        2,
+        changed_from,
+        mut next_stamp,
+    ))?
+    list.push(
+        mut participants,
+        pages.PageRoots(
+            collections: pages.share_page_tree(collections),
+            streams: pages.new_page_tree(Unprefixed, 0),
+            catalog: pages.new_page_tree(Unprefixed, 0),
+            keyed: list.new(),
+        ),
+    )
     // The same value is written under a new blob stamp.
     let rewritten_from = next_stamp
-    failure_result_from_rep(pages.put_page_row(mut collections, key, string.as_bytes("B"),
-        rewritten_from, mut next_stamp))?
-    list.push(mut participants, pages.PageRoots(collections: take collections,
-        streams: pages.new_page_tree(Unprefixed, 0), catalog: pages.new_page_tree(Unprefixed, 0),
-        keyed: list.new()))
+    failure_result_from_rep(pages.put_page_row(
+        mut collections,
+        key,
+        string.as_bytes("B"),
+        rewritten_from,
+        mut next_stamp,
+    ))?
+    list.push(
+        mut participants,
+        pages.PageRoots(
+            collections: take collections,
+            streams: pages.new_page_tree(Unprefixed, 0),
+            catalog: pages.new_page_tree(Unprefixed, 0),
+            keyed: list.new(),
+        ),
+    )
     // Two distinct descriptors and two byte-distinct versions of key 1.
     if pages.page_row_account(participants) != 424 {
         return Error(Foreign)
@@ -62,14 +100,23 @@ fn test_paged_collection_paths() -> Result[(), Error] {
     let mut small: Bytes = list.with_capacity(64)
     list.fill(mut small, 64, 7u8)
     for row in 0u64 .. 160 {
-        failure_result_from_rep(pages.put_page_row(mut tree, failure_result_from_rep(
-            catalog.logical_key(7, types.key_word(row)))?, small, 1, mut stamps))?
+        failure_result_from_rep(pages.put_page_row(
+            mut tree,
+            failure_result_from_rep(catalog.logical_key(7, types.key_word(row)))?,
+            small,
+            1,
+            mut stamps,
+        ))?
     }
     let earlier = pages.share_page_tree(tree)
     let floor = stamps
     for row in 0u64 .. 40 {
-        if !failure_result_from_rep(pages.remove_page_row(mut tree, failure_result_from_rep(
-            catalog.logical_key(7, types.key_word(row)))?, floor, mut stamps))? {
+        if !failure_result_from_rep(pages.remove_page_row(
+            mut tree,
+            failure_result_from_rep(catalog.logical_key(7, types.key_word(row)))?,
+            floor,
+            mut stamps,
+        ))? {
             return Error(Missing("present row"))
         }
     }
@@ -92,12 +139,13 @@ fn test_paged_collection_paths() -> Result[(), Error] {
         }
         let prefix = failure_result_from_rep(catalog.prefix(7))?
         let collection = option.unwrap(page_layout.collection_child(tree.root, prefix))
-        let Some((leaf, slot, location)) = head_directory.lookup(bank, collection, 7,
-            types.key_word(100)) else {
+        let Some(
+            (leaf, slot, location),
+        ) = head_directory.lookup(bank, collection, 7, types.key_word(100)) else {
             return Error(Missing("directory overflow row"))
         }
-        if page_layout.value_at(leaf, slot) != Some(view large) || page_layout.slot_prior(
-            page_layout.image_of(leaf), slot) != 1026 {
+        if page_layout.value_at(leaf, slot) != Some(view large)
+            || page_layout.slot_prior(page_layout.image_of(leaf), slot) != 1026 {
             return Error(Missing("directory overflow value and prior"))
         }
         let image = page_layout.image_of(collection)
@@ -105,12 +153,22 @@ fn test_paged_collection_paths() -> Result[(), Error] {
         let Some(child) = page_layout.descend(image, inner) else {
             return Error(Missing("branched collection"))
         }
-        let Below(located, _, Some(remaining_path)) = page_inline.locate(image, prefix, inner, Some(
-            location.path)) else {
+        let Below(
+            located,
+            _,
+            Some(remaining_path),
+        ) = page_inline.locate(image, prefix, inner, Some(location.path)) else {
             return Error(Missing("directory ancestor route"))
         }
-        let AtRow(row, true) = page_inline.locate(page_layout.image_of(leaf), prefix, inner, Some(
-            remaining_path)) else {
+        let AtRow(
+            row,
+            true,
+        ) = page_inline.locate(
+            page_layout.image_of(leaf),
+            prefix,
+            inner,
+            Some(remaining_path),
+        ) else {
             return Error(Missing("directory row route"))
         }
         if located != child || row != slot {
@@ -118,8 +176,12 @@ fn test_paged_collection_paths() -> Result[(), Error] {
         }
     }
     {
-        let Some(subtree) = page_layout.collection_child(tree.root, failure_result_from_rep(
-            catalog.prefix(7))?) else {
+        let Some(
+            subtree,
+        ) = page_layout.collection_child(
+            tree.root,
+            failure_result_from_rep(catalog.prefix(7))?,
+        ) else {
             return Error(Missing("collection"))
         }
         let (row_count, _) = page_layout.totals(subtree)
@@ -139,8 +201,13 @@ fn test_paged_collection_paths() -> Result[(), Error] {
     if let Some(_) = failure_result_from_rep(catalog.next_page_range(mut forward))? {
         return Error(Foreign)
     }
-    let mut reverse = failure_result_from_rep(pages.open_page_range(tree, Some(
-        failure_result_from_rep(catalog.logical_key(7, types.key_word(111)))?), false, true, None))?
+    let mut reverse = failure_result_from_rep(pages.open_page_range(
+        tree,
+        Some(failure_result_from_rep(catalog.logical_key(7, types.key_word(111)))?),
+        false,
+        true,
+        None,
+    ))?
     let Some((key, _)) = failure_result_from_rep(catalog.next_page_range(mut reverse))? else {
         return Error(Missing("reverse row"))
     }
@@ -152,8 +219,8 @@ fn test_paged_collection_paths() -> Result[(), Error] {
         return Error(Foreign)
     }
     for row in 0u64 .. 40 {
-        if delta[row].tree_key != failure_result_from_rep(catalog.logical_key(7, types.key_word(
-            row)))? {
+        if delta[row].tree_key
+            != failure_result_from_rep(catalog.logical_key(7, types.key_word(row)))? {
             return Error(Foreign)
         }
         if let Some(_) = delta[row].value {
@@ -172,8 +239,10 @@ fn test_paged_collection_paths() -> Result[(), Error] {
     if !failure_result_from_rep(catalog.drop_collection(mut tree, 9, floor, mut stamps))? {
         return Error(Missing("empty index"))
     }
-    if let None = page_layout.collection_child(earlier.root, failure_result_from_rep(catalog.prefix(
-        9))?) {
+    if let None = page_layout.collection_child(
+        earlier.root,
+        failure_result_from_rep(catalog.prefix(9))?,
+    ) {
         return Error(Missing("held index"))
     }
     Ok(())
@@ -184,17 +253,21 @@ fn check_head_directory_prices() -> Result[(), Error] {
     // At capacity 1 the vectors cost 3*8 + 2*8 + 16 + 8 + 8 = 72.
     // At capacity 2 they cost 3*8 + 2*8 + 32 + 8 + 16 = 96.
     // At capacity 4 the bucket/row vectors cost 64 and the leaf vectors cost 112.
-    if head_directory.credit(0) != Some(0u64) || head_directory.credit(1) != Some(304u64) ||
-        head_directory.credit(2) != Some(328u64) || head_directory.credit(3) != Some(408u64) ||
-        head_directory.credit(4) != Some(408u64) || head_directory.credit(5) != Some(584u64) {
+    if head_directory.credit(0) != Some(0u64)
+        || head_directory.credit(1) != Some(304u64)
+        || head_directory.credit(2) != Some(328u64)
+        || head_directory.credit(3) != Some(408u64)
+        || head_directory.credit(4) != Some(408u64)
+        || head_directory.credit(5) != Some(584u64) {
         return Error(Missing("directory price at small capacities"))
     }
     // The next group above 2^31 keeps its 44-byte slots. A group that
     // needs 2^32 slots widens the three indices, to 56 bytes per slot.
-    if head_directory.credit(2147483648) != Some(94489280744u64) || head_directory.credit(
-        2147483649) != Some(94489292008u64) || head_directory.credit(4294967296) != Some(
-        240518168808u64) || head_directory.credit(576460752303423488) != None ||
-        head_directory.credit(9223372036854775809) != None {
+    if head_directory.credit(2147483648) != Some(94489280744u64)
+        || head_directory.credit(2147483649) != Some(94489292008u64)
+        || head_directory.credit(4294967296) != Some(240518168808u64)
+        || head_directory.credit(576460752303423488) != None
+        || head_directory.credit(9223372036854775809) != None {
         return Error(Missing("directory price at width and overflow boundaries"))
     }
     Ok(())
@@ -204,15 +277,24 @@ fn head_directory_collision(_collection: u32, _prefix: Bytes, _suffix: Bytes) ->
     42
 }
 
-fn check_head_directory_value(tree: pages.PageTree, bank: head_directory.Bank, collection: u32,
-    key: Bytes, expected: Bytes, prior: u32) -> Result[(), Error] {
-    let root = option.unwrap(page_layout.collection_child(tree.root, failure_result_from_rep(
-        catalog.prefix(collection))?))
+fn check_head_directory_value(
+    tree: pages.PageTree,
+    bank: head_directory.Bank,
+    collection: u32,
+    key: Bytes,
+    expected: Bytes,
+    prior: u32,
+) -> Result[(), Error] {
+    let root = option
+        .unwrap(page_layout.collection_child(
+        tree.root,
+        failure_result_from_rep(catalog.prefix(collection))?,
+    ))
     let Some((leaf, slot, _)) = head_directory.lookup_hashed(bank, root, key, 42) else {
         return Error(Missing("colliding directory key"))
     }
-    if page_layout.value_at(leaf, slot) != Some(view expected) || page_layout.slot_prior(
-        page_layout.image_of(leaf), slot) != prior {
+    if page_layout.value_at(leaf, slot) != Some(view expected)
+        || page_layout.slot_prior(page_layout.image_of(leaf), slot) != prior {
         return Error(Missing("colliding directory value and prior"))
     }
     Ok(())
@@ -228,34 +310,64 @@ fn check_head_directory_collisions() -> Result[(), Error] {
     let first = failure_result_from_rep(catalog.logical_key(7, a))?
     let neighbour = failure_result_from_rep(catalog.logical_key(7, b))?
     let other = failure_result_from_rep(catalog.logical_key(9, a))?
-    failure_result_from_rep(pages.put_page_row(mut tree, first, string.as_bytes("a"), 1,
-        mut stamps))?
-    failure_result_from_rep(pages.put_page_row(mut tree, neighbour, string.as_bytes("bb"), 1,
-        mut stamps))?
-    failure_result_from_rep(pages.put_page_row(mut tree, other, string.as_bytes("ccc"), 1,
-        mut stamps))?
+    failure_result_from_rep(pages.put_page_row(
+        mut tree,
+        first,
+        string.as_bytes("a"),
+        1,
+        mut stamps,
+    ))?
+    failure_result_from_rep(pages.put_page_row(
+        mut tree,
+        neighbour,
+        string.as_bytes("bb"),
+        1,
+        mut stamps,
+    ))?
+    failure_result_from_rep(pages.put_page_row(
+        mut tree,
+        other,
+        string.as_bytes("ccc"),
+        1,
+        mut stamps,
+    ))?
     let floor = stamps
     let mut original = pages.share_page_tree(tree)
     let mut old_stamps = stamps
-    failure_result_from_rep(pages.put_page_row(mut original, neighbour, string.as_bytes("old"),
-        floor, mut old_stamps))?
-    let Some(old_bank) = head_directory.build_with_hash(original.root,
-        head_directory_collision) else {
+    failure_result_from_rep(pages.put_page_row(
+        mut original,
+        neighbour,
+        string.as_bytes("old"),
+        floor,
+        mut old_stamps,
+    ))?
+    let Some(
+        old_bank,
+    ) = head_directory.build_with_hash(original.root, head_directory_collision) else {
         return Error(Missing("original directory"))
     }
     check_head_directory_value(original, old_bank, 7, a, string.as_bytes("a"), 2)?
     check_head_directory_value(original, old_bank, 7, b, string.as_bytes("old"), 4)?
     check_head_directory_value(original, old_bank, 9, a, string.as_bytes("ccc"), 4)?
-    let old_bank_root = option.unwrap(page_layout.collection_child(original.root,
-        failure_result_from_rep(catalog.prefix(7))?))
-    if let Some(_) = head_directory.lookup_hashed(old_bank, old_bank_root, string.as_bytes(
-        "prefix-c"), 42) {
+    let old_bank_root = option
+        .unwrap(page_layout.collection_child(
+        original.root,
+        failure_result_from_rep(catalog.prefix(7))?,
+    ))
+    if let Some(
+        _,
+    ) = head_directory.lookup_hashed(old_bank, old_bank_root, string.as_bytes("prefix-c"), 42) {
         return Error(Missing("absence through colliding directory chain"))
     }
     // The second root and its edited leaf use the same stamps as the first.
     // Their pages and the stored width of the neighbour have changed.
-    failure_result_from_rep(pages.put_page_row(mut tree, neighbour, string.as_bytes("newer"), floor,
-        mut stamps))?
+    failure_result_from_rep(pages.put_page_row(
+        mut tree,
+        neighbour,
+        string.as_bytes("newer"),
+        floor,
+        mut stamps,
+    ))?
     if pages.tree_stamp(original) != pages.tree_stamp(tree) {
         return Error(Missing("same-stamp replacement fixture"))
     }
@@ -269,12 +381,16 @@ fn check_head_directory_collisions() -> Result[(), Error] {
     if !failure_result_from_rep(pages.remove_page_row(mut tree, first, remove_floor, mut stamps))? {
         return Error(Missing("removed directory key"))
     }
-    let Some(after_delete) = head_directory.build_with_hash(tree.root,
-        head_directory_collision) else {
+    let Some(
+        after_delete,
+    ) = head_directory.build_with_hash(tree.root, head_directory_collision) else {
         return Error(Missing("directory after deletion"))
     }
-    let after_delete_root = option.unwrap(page_layout.collection_child(tree.root,
-        failure_result_from_rep(catalog.prefix(7))?))
+    let after_delete_root = option
+        .unwrap(page_layout.collection_child(
+        tree.root,
+        failure_result_from_rep(catalog.prefix(7))?,
+    ))
     if let Some(_) = head_directory.lookup_hashed(after_delete, after_delete_root, a, 42) {
         return Error(Missing("deleted directory key remained visible"))
     }
@@ -282,17 +398,26 @@ fn check_head_directory_collisions() -> Result[(), Error] {
     check_head_directory_value(tree, after_delete, 9, a, string.as_bytes("ccc"), 4)
 }
 
-fn check_shrunk_collection(mut db: Db, rows: Table[u64, Bytes], wide: Bytes, short: Bytes) ->
-    Result[(), Error] waits {
+fn check_shrunk_collection(
+    mut db: Db,
+    rows: Table[u64, Bytes],
+    wide: Bytes,
+    short: Bytes,
+) -> Result[(), Error] waits {
     {
         let tree = pages.holder_heads(db.holders)[0u64].roots.collections
-        let Some(root) = page_layout.collection_child(tree.root, failure_result_from_rep(
-            catalog.prefix(rows.id))?) else {
+        let Some(
+            root,
+        ) = page_layout.collection_child(
+            tree.root,
+            failure_result_from_rep(catalog.prefix(rows.id))?,
+        ) else {
             return Error(Missing("collection"))
         }
         let image = page_layout.image_of(root)
-        if page_layout.level(image) != 0 || page_layout.count(image) != 5 ||
-            page_layout.sealed_size(image) != 3758 {
+        if page_layout.level(image) != 0
+            || page_layout.count(image) != 5
+            || page_layout.sealed_size(image) != 3758 {
             return Error(Missing("merged root leaf"))
         }
         let s = snapshot(db)
@@ -306,26 +431,30 @@ fn check_shrunk_collection(mut db: Db, rows: Table[u64, Bytes], wide: Bytes, sho
             }
         }
     }
-    let seen = run(mut db, None, (copy_env(rows), copy_env(wide), copy_env(short)), fn(mut tx: Tx,
-        env: (Table[u64, Bytes], Bytes, Bytes)) -> Result[(), Error] {
-        let values = view env.0
-        let large = view env.1
-        let small = view env.2
-        for k in 0u64 .. 5 {
-            let want = if k == 0 {
-                view small
-            } else {
-                view large
+    let seen = run(
+        mut db,
+        None,
+        (copy_env(rows), copy_env(wide), copy_env(short)),
+        fn(mut tx: Tx, env: (Table[u64, Bytes], Bytes, Bytes)) -> Result[(), Error] {
+            let values = view env.0
+            let large = view env.1
+            let small = view env.2
+            for k in 0u64 .. 5 {
+                let want = if k == 0 {
+                    view small
+                } else {
+                    view large
+                }
+                if fetch(tx, values, k)? != Some(clone(want)) {
+                    return Error(Missing("writer read after leaf merge"))
+                }
             }
-            if fetch(tx, values, k)? != Some(clone(want)) {
-                return Error(Missing("writer read after leaf merge"))
+            if fetch(tx, values, 5)? != None {
+                return Error(Missing("absent row after leaf merge"))
             }
-        }
-        if fetch(tx, values, 5)? != None {
-            return Error(Missing("absent row after leaf merge"))
-        }
-        Ok(())
-    })?
+            Ok(())
+        },
+    )?
     if let Committed(_) = seen {} else {
         return Error(Missing("writer directory after merge"))
     }
@@ -333,8 +462,12 @@ fn check_shrunk_collection(mut db: Db, rows: Table[u64, Bytes], wide: Bytes, sho
 }
 
 @test
-fn test_paged_shrinking_overwrite(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_paged_shrinking_overwrite(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let dir = disk_test_directory(d)
     let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     options.pack_bytes = 4096
@@ -351,27 +484,38 @@ fn test_paged_shrinking_overwrite(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     // Inserting key 2 between them makes a five-entry leaf over 4096, which
     // N6 cuts at the leftmost minimax cut 2/3: 1887 and 2815 bytes. (A five-row
     // commit on the empty table would pack greedily instead, AP13 by v2.163.)
-    let filled = run(mut db, None, (copy_env(rows), copy_env(wide)), fn(mut tx, call_env) -> Result[
-        (), Error] {
-        for key in[0u64, 1u64, 3u64, 4u64] {
-            put(mut tx, call_env.0, key, call_env.1)?
-        }
-        Ok(())
-    })?
+    let filled = run(
+        mut db,
+        None,
+        (copy_env(rows), copy_env(wide)),
+        fn(mut tx, call_env) -> Result[(), Error] {
+            for key in [0u64, 1u64, 3u64, 4u64] {
+                put(mut tx, call_env.0, key, call_env.1)?
+            }
+            Ok(())
+        },
+    )?
     if let Committed(_) = take filled {} else {
         return Error(Missing("initial commit"))
     }
-    let inserted = run(mut db, None, (copy_env(rows), copy_env(wide)), fn(mut tx, call_env) ->
-        Result[(), Error] {
-        put(mut tx, call_env.0, 2u64, call_env.1)
-    })?
+    let inserted = run(
+        mut db,
+        None,
+        (copy_env(rows), copy_env(wide)),
+        fn(mut tx, call_env) -> Result[(), Error] {
+            put(mut tx, call_env.0, 2u64, call_env.1)
+        },
+    )?
     if let Committed(_) = take inserted {} else {
         return Error(Missing("middle insert"))
     }
     {
-        let Some(root) = page_layout.collection_child(pages.holder_heads(
-            db.holders)[0u64].roots.collections.root, failure_result_from_rep(catalog.prefix(
-            rows.id))?) else {
+        let Some(
+            root,
+        ) = page_layout.collection_child(
+            pages.holder_heads(db.holders)[0u64].roots.collections.root,
+            failure_result_from_rep(catalog.prefix(rows.id))?,
+        ) else {
             return Error(Missing("collection"))
         }
         let image = page_layout.image_of(root)
@@ -380,18 +524,22 @@ fn test_paged_shrinking_overwrite(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
         }
         let left = option.unwrap(page_layout.child(root, 0))
         let right = option.unwrap(page_layout.child(root, 1))
-        if page_layout.sealed_size(page_layout.image_of(left)) != 1887 || page_layout.sealed_size(
-            page_layout.image_of(right)) != 2815 {
+        if page_layout.sealed_size(page_layout.image_of(left)) != 1887
+            || page_layout.sealed_size(page_layout.image_of(right)) != 2815 {
             return Error(Missing("2/3 split"))
         }
     }
     // The overwrite leaves the left leaf at 31 + 2*8 + 920 + 7 = 974,
     // below 1024. AP3 joins it with the right leaf and collapses the root:
     // 31 + 5*8 + 4*920 + 7 = 3758 bytes, within 4096.
-    let shrunk = run(mut db, None, (copy_env(rows), copy_env(short)), fn(mut tx, call_env) ->
-        Result[(), Error] {
-        put(mut tx, call_env.0, 0, call_env.1)
-    })?
+    let shrunk = run(
+        mut db,
+        None,
+        (copy_env(rows), copy_env(short)),
+        fn(mut tx, call_env) -> Result[(), Error] {
+            put(mut tx, call_env.0, 0, call_env.1)
+        },
+    )?
     let Committed(done) = take shrunk else {
         return Error(Missing("overwrite commit"))
     }
@@ -416,32 +564,48 @@ fn directory_parity(db: Db) -> Result[u64, Error] {
     if rows != head_directory.row_hashes(oracle) {
         return Error(Missing("patched directory rows differ from a rebuild of the head"))
     }
-    if head_directory.reserved(head.bank) != head_directory.reserved(oracle) ||
-        head_directory.allocated(head.bank) != head_directory.allocated(oracle) {
+    if head_directory.reserved(head.bank) != head_directory.reserved(oracle)
+        || head_directory.allocated(head.bank) != head_directory.allocated(oracle) {
         return Error(Missing("patched directory size differs from a rebuild of the head"))
     }
     Ok(list.len(rows))
 }
 
 // One transaction of random Table puts and deletes and Log appends.
-fn directory_parity_commit(mut db: Db, rows: Table[u64, Bytes], events: Log[u64], seed: u64,
-    puts: u64, deletes: u64, appends: u64) -> Result[(), Error] waits {
-    blob_law_done(run(mut db, Some(BLOB_LAW_STEPS), (copy_env(rows), copy_env(events), seed, puts,
-        deletes, appends), fn(mut tx: Tx, env: (Table[u64, Bytes], Log[u64], u64, u64, u64, u64)) ->
-        Result[(), Error] {
-        let mut g = std.rand.new(env.2, 0x9e3779b97f4a7c15)
-        for _i in 0u64 .. env.3 {
-            let key = std.rand.below(mut g, 2048)
-            put(mut tx, env.0, key, types.key_word(std.rand.next(mut g)))?
-        }
-        for _i in 0u64 .. env.4 {
-            let _ = delete(mut tx, env.0, std.rand.below(mut g, 2048))?
-        }
-        for _i in 0u64 .. env.5 {
-            let _ = append(mut tx, env.1, std.rand.next(mut g))?
-        }
-        Ok(())
-    })?, "directory parity commit")
+fn directory_parity_commit(
+    mut db: Db,
+    rows: Table[u64, Bytes],
+    events: Log[u64],
+    seed: u64,
+    puts: u64,
+    deletes: u64,
+    appends: u64,
+) -> Result[(), Error] waits {
+    blob_law_done(
+        run(
+            mut db,
+            Some(BLOB_LAW_STEPS),
+            (copy_env(rows), copy_env(events), seed, puts, deletes, appends),
+            fn(
+                mut tx: Tx,
+                env: (Table[u64, Bytes], Log[u64], u64, u64, u64, u64),
+            ) -> Result[(), Error] {
+                let mut g = std.rand.new(env.2, 0x9e3779b97f4a7c15)
+                for _i in 0u64 .. env.3 {
+                    let key = std.rand.below(mut g, 2048)
+                    put(mut tx, env.0, key, types.key_word(std.rand.next(mut g)))?
+                }
+                for _i in 0u64 .. env.4 {
+                    let _ = delete(mut tx, env.0, std.rand.below(mut g, 2048))?
+                }
+                for _i in 0u64 .. env.5 {
+                    let _ = append(mut tx, env.1, std.rand.next(mut g))?
+                }
+                Ok(())
+            },
+        )?,
+        "directory parity commit",
+    )
 }
 
 /// bug: a commit patches the head directory from the rows it changed, and leaves a row for a
@@ -449,8 +613,12 @@ fn directory_parity_commit(mut db: Db, rows: Table[u64, Bytes], events: Log[u64]
 /// delete, a Log trim, a cut, or a change of the bank's size or representation.
 /// oracle: the directory built from the pages of the same committed head.
 @test
-fn head_directory_patch_matches_rebuild(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn head_directory_patch_matches_rebuild(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let dir = disk_test_directory(d)
     let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     let mut db = open_funded(tasks, dir, c, r, options)?
@@ -458,8 +626,12 @@ fn head_directory_patch_matches_rebuild(d: Dir, c: Clock, r: Random, tasks: Task
     let declared = declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = finish(mut schema, take declared)?
     let events = declare_log(mut schema, "events", std.codec.of_u64(), Keep(8))?
-    let files = declare_blobs(mut schema, "chunks", std.codec.key_u64(), BlobLimits(chunk: 4096,
-        max: 16384))?
+    let files = declare_blobs(
+        mut schema,
+        "chunks",
+        std.codec.key_u64(),
+        BlobLimits(chunk: 4096, max: 16384),
+    )?
     let _ = seal(mut db, take schema)?
     let mut g = std.rand.new(30005, 0x9e3779b97f4a7c15)
     let mut upload: Option[(BlobUpload, u64)] = None
@@ -474,12 +646,19 @@ fn head_directory_patch_matches_rebuild(d: Dir, c: Clock, r: Random, tasks: Task
             let pick = std.rand.below(mut g, 4)
             let small = std.rand.below(mut g, 3)
             let (puts, deletes) = if shrinking {
-                (small,[48u64, 400u64, 400u64, 800u64][pick])
+                (small, [48u64, 400u64, 400u64, 800u64][pick])
             } else {
                 ([1u64, 2u64, 48u64, 400u64][pick], small)
             }
-            directory_parity_commit(mut db, rows, events, std.rand.next(mut g), puts, deletes,
-                std.rand.below(mut g, 4))?
+            directory_parity_commit(
+                mut db,
+                rows,
+                events,
+                std.rand.next(mut g),
+                puts,
+                deletes,
+                std.rand.below(mut g, 4),
+            )?
         } else if roll < 9 {
             match upload {
                 None => {

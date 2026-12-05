@@ -7,8 +7,11 @@
 // sweep must see both, so cuts land on both sides of the head replace that
 // publishes the activation commit.
 fn fate_bucket_options(create: bool) -> store.Opening {
-    let mut options = store.writer_opening(Bucket(s3.LaneConfig(requested_lanes: 1u64,
-        lane_bytes: 1048576u64)), 2147483648u64, store.default_settings())
+    let mut options = store.writer_opening(
+        Bucket(s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)),
+        2147483648u64,
+        store.default_settings(),
+    )
     options.settings.create = Some(create)
     options.settings.group_commits = Some(2u32)
     options.settings.head_poll_ms = Some(600000u64)
@@ -18,16 +21,26 @@ fn fate_bucket_options(create: bool) -> store.Opening {
 
 // A client of the simulated bucket through `host_name` ("s3.test" may be cut; "spare.test"
 // never is).
-fn fate_bucket_client(endpoint: s3.sim.Endpoint, time: Clock, tasks: Tasks, r: Random,
-    host_name: String) -> Result[s3.Client, store.Error] waits {
+fn fate_bucket_client(
+    endpoint: s3.sim.Endpoint,
+    time: Clock,
+    tasks: Tasks,
+    r: Random,
+    host_name: String,
+) -> Result[s3.Client, store.Error] waits {
     let raw = string.into_bytes(string.from("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"))
     let key = result.unwrap(secret.seal(take raw, "kdf"))
     let credentials = std.cred.from_secret("AKIAIOSFODNN7EXAMPLE", take key, "")
     let mut address = string.from("http://")
     string.push(mut address, host_name)
     string.push(mut address, ":8080")
-    let place = s3.Bucket(endpoint: take address, aws_region: "us-east-1", bucket: "bucket",
-        prefix: "", style: Virtual)
+    let place = s3.Bucket(
+        endpoint: take address,
+        aws_region: "us-east-1",
+        bucket: "bucket",
+        prefix: "",
+        style: Virtual,
+    )
     let lane = s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)
     let due = clock.deadline_after_ms(host.mono_ns(time), 30000u64)
     match s3.start_simulated(endpoint, tasks, take place, take credentials, time, r, lane, due) {
@@ -37,27 +50,55 @@ fn fate_bucket_client(endpoint: s3.sim.Endpoint, time: Clock, tasks: Tasks, r: R
 }
 
 // Opens the Place through `host_name`.
-fn fate_bucket_open(s: s3.bucket.Bucket, tasks: Tasks, r: Random, host_name: String,
-    create: bool) -> Result[store.Db, store.Error] waits {
+fn fate_bucket_open(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    host_name: String,
+    create: bool,
+) -> Result[store.Db, store.Error] waits {
     let client = fate_bucket_client(s.endpoint, s.time, tasks, r, host_name)?
     let authority = store.object_authority(take client, "bucket", 30000u64)
-    Ok(store.open_authority(tasks, take authority, s.time, r, fate_bucket_options(
-        create)) ?=> |store.Refusal(error: take problem, ..)| take problem)
+    Ok(
+        store.open_authority(tasks, take authority, s.time, r, fate_bucket_options(create))
+            ?=> |store.Refusal(error: take problem, ..)| take problem,
+    )
 }
 
 // One cut: the install's `after + 1`th request to `s3.test` is cut (applied
 // unanswered when `apply`). CutBeyond: the install and its close finished
 // before the cut.
-fn fate_bucket_case(c: Clock, r: Random, tasks: Tasks, after: u64, applied: bool) ->
-    FateCrashCut waits {
+fn fate_bucket_case(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    after: u64,
+    applied: bool,
+) -> FateCrashCut waits {
     let n_place = 1048576u64
     let mut spec = s3.bucket.spec(70u64)
-    spec.cut = Some(s3.sim.Cut(after, apply: applied, spare: Addr(ip: V4(127, 0, 0, 2),
-        port: 8080u16)))
+    spec
+        .cut = Some(s3.sim.Cut(
+        after,
+        apply: applied,
+        spare: Addr(ip: V4(127, 0, 0, 2), port: 8080u16),
+    ))
     let s = s3.bucket.start(tasks, c, take spec)
     let mut db = result.unwrap(fate_bucket_open(s, tasks, r, "spare.test", true))
-    let (take reg1, take h, _) = result.unwrap(head_prepare(mut db, Install(fate.none()), false,
-        code.describe(fate_law_r1), code.describe(trigger_law_schema), n_place, tasks))
+    let (
+        take reg1,
+        take h,
+        _,
+    ) = result
+        .unwrap(head_prepare(
+        mut db,
+        Install(fate.none()),
+        false,
+        code.describe(fate_law_r1),
+        code.describe(trigger_law_schema),
+        n_place,
+        tasks,
+    ))
     let t: triggers.Tables = clone(h.triggers)
     let r1 = result.unwrap(trigger_stamp(reg1, n_place))
     let r2 = {
@@ -73,8 +114,15 @@ fn fate_bucket_case(c: Clock, r: Random, tasks: Tasks, after: u64, applied: bool
     let mut beyond = false
     if let Ok(take opened) = fate_bucket_open(s, tasks, r, "s3.test", false) {
         let mut installing = take opened
-        let installed = head_prepare(mut installing, Install(fate_crash_flags()), false,
-            code.describe(fate_law_r2), code.describe(trigger_law_schema), n_place, tasks)
+        let installed = head_prepare(
+            mut installing,
+            Install(fate_crash_flags()),
+            false,
+            code.describe(fate_law_r2),
+            code.describe(trigger_law_schema),
+            n_place,
+            tasks,
+        )
         store.allow_unverified_teardown(mut installing)
         if let Ok(_) = installed {
             beyond = match store.close(take installing) {
@@ -98,19 +146,24 @@ fn fate_bucket_case(c: Clock, r: Random, tasks: Tasks, after: u64, applied: bool
     } else {
         if at != version + 1u64 || now == activation {
             fail(
-                "L70 (d) Bucket: a cut after the head replace did not recover the activation commit")
+                "L70 (d) Bucket: a cut after the head replace did not recover the activation commit",
+            )
         }
-        for (id, attempt) in[(rows.a, 1u64), (rows.b, 2u64), (rows.f, 1u64)] {
+        for (id, attempt) in [(rows.a, 1u64), (rows.b, 2u64), (rows.f, 1u64)] {
             let row = fate_law_row(db3, t3, id)
-            if !triggers.waiting(row) || !triggers.stamped(row, r2) || triggers.attempts(row) !=
-                attempt || triggers.cancelling(row) {
+            if !triggers.waiting(row)
+                || !triggers.stamped(row, r2)
+                || triggers.attempts(row) != attempt
+                || triggers.cancelling(row) {
                 fail("L70 (d) Bucket: a released row is not Waiting at r2 with its attempt")
             }
         }
         let cancelled = fate_law_row(db3, t3, rows.c)
-        if !triggers.waiting(cancelled) || !triggers.cancelling(cancelled) || triggers.stamped(
-            cancelled, r1) || triggers.stamped(cancelled, r2) || triggers.attempts(cancelled) !=
-            1u64 {
+        if !triggers.waiting(cancelled)
+            || !triggers.cancelling(cancelled)
+            || triggers.stamped(cancelled, r1)
+            || triggers.stamped(cancelled, r2)
+            || triggers.attempts(cancelled) != 1u64 {
             fail("L70 (d) Bucket: C is not a Waiting cancel with its r0 stamp")
         }
         let after_rows = fate_law_bytes(db3, t3, rows)
@@ -128,8 +181,11 @@ fn fate_bucket_case(c: Clock, r: Random, tasks: Tasks, after: u64, applied: bool
 }
 
 @test
-fn activation_fate_survives_bucket_crash(c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    ()] waits {
+fn activation_fate_survives_bucket_crash(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
     let mut old = 0u64
     let mut new = 0u64
     let mut after = 0u64
@@ -137,7 +193,7 @@ fn activation_fate_survives_bucket_crash(c: Clock, r: Random, tasks: Tasks) -> R
         let unanswered = fate_bucket_case(c, r, tasks, after, true)
         let dropped = fate_bucket_case(c, r, tasks, after, false)
         let mut done = 0u64
-        for cut in[unanswered, dropped] {
+        for cut in [unanswered, dropped] {
             match cut {
                 CutAtR1 => {
                     old += 1u64

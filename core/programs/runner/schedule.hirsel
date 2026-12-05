@@ -48,8 +48,11 @@ pub fn present(snap: store.Snapshot) -> Result[bool, store.Error] {
     store.has_table(snap, "runner.schedules")
 }
 
-pub fn declare_tables(mut d: store.Declare, take pending: triggers.Tables, settings: Settings) ->
-    Result[Tables, store.Error] {
+pub fn declare_tables(
+    mut d: store.Declare,
+    take pending: triggers.Tables,
+    settings: Settings,
+) -> Result[Tables, store.Error] {
     let history = match settings.history {
         Some(n) => n,
         None => 16u64
@@ -62,10 +65,21 @@ pub fn declare_tables(mut d: store.Declare, take pending: triggers.Tables, setti
     Ok(Tables(rows: store.finish(mut d, take declared)?, triggers: take pending, history))
 }
 
-fn arm(mut tx: store.Tx, t: Tables, entries: triggers.Entries, target: triggers.Entry[Tick],
-    name: String, anchor: u64) -> Result[triggers.Id, triggers.Error] {
-    triggers.write_alarm(mut tx, t.triggers, entries, target,
-        Tick(name: clone(name), anchor: anchor))
+fn arm(
+    mut tx: store.Tx,
+    t: Tables,
+    entries: triggers.Entries,
+    target: triggers.Entry[Tick],
+    name: String,
+    anchor: u64,
+) -> Result[triggers.Id, triggers.Error] {
+    triggers.write_alarm(
+        mut tx,
+        t.triggers,
+        entries,
+        target,
+        Tick(name: clone(name), anchor: anchor),
+    )
 }
 
 fn cancel(mut tx: store.Tx, t: Tables, id: triggers.Id) -> Result[(), triggers.Error] {
@@ -76,9 +90,16 @@ fn cancel(mut tx: store.Tx, t: Tables, id: triggers.Id) -> Result[(), triggers.E
     }
 }
 
-fn upsert(mut tx: store.Tx, t: Tables, entries: triggers.Entries, name: String, cadence: Cadence,
-    target: triggers.Entry[Tick], take work: triggers.Work, next: u64) -> Result[triggers.Id,
-    Error] {
+fn upsert(
+    mut tx: store.Tx,
+    t: Tables,
+    entries: triggers.Entries,
+    name: String,
+    cadence: Cadence,
+    target: triggers.Entry[Tick],
+    take work: triggers.Work,
+    next: u64,
+) -> Result[triggers.Id, Error] {
     let saved = store.fetch(tx, t.rows, name) ?=> Store
     let id = arm(mut tx, t, entries, target, name, next) ?=> Trigger
     let (last_run, take history) = match take saved {
@@ -88,14 +109,27 @@ fn upsert(mut tx: store.Tx, t: Tables, entries: triggers.Entries, name: String, 
         },
         None => (None, list.new()),
     }
-    let row = Row(cadence: cadence, work: take work, next: next, tick: id, last_run: last_run,
-        history: take history)
+    let row = Row(
+        cadence: cadence,
+        work: take work,
+        next: next,
+        tick: id,
+        last_run: last_run,
+        history: take history,
+    )
     store.put(mut tx, t.rows, name, row) ?=> Store
     Ok(id)
 }
 
-pub fn every(mut tx: store.Tx, t: Tables, entries: triggers.Entries, name: String, period_ms: u64,
-    target: triggers.Entry[Tick], take work: triggers.Work) -> Result[triggers.Id, Error] {
+pub fn every(
+    mut tx: store.Tx,
+    t: Tables,
+    entries: triggers.Entries,
+    name: String,
+    period_ms: u64,
+    target: triggers.Entry[Tick],
+    take work: triggers.Work,
+) -> Result[triggers.Id, Error] {
     if period_ms == 0u64 {
         return Error(InvalidInterval)
     }
@@ -105,9 +139,16 @@ pub fn every(mut tx: store.Tx, t: Tables, entries: triggers.Entries, name: Strin
     upsert(mut tx, t, entries, name, Every(period_ms), target, take work, next)
 }
 
-pub fn cron(mut tx: store.Tx, t: Tables, entries: triggers.Entries, name: String,
-    expression: String, utc_offset: i32, target: triggers.Entry[Tick], take work: triggers.Work) ->
-    Result[triggers.Id, Error] {
+pub fn cron(
+    mut tx: store.Tx,
+    t: Tables,
+    entries: triggers.Entries,
+    name: String,
+    expression: String,
+    utc_offset: i32,
+    target: triggers.Entry[Tick],
+    take work: triggers.Work,
+) -> Result[triggers.Id, Error] {
     let Some(fields) = parse_cron(expression, utc_offset) else {
         return Error(InvalidCron)
     }
@@ -131,8 +172,13 @@ pub fn status(tx: store.Tx, t: Tables, name: String) -> Result[Option[Status], s
     }
     let Row(next: next, tick: alarm_id, last_run: last_run, history: take history, ..) = take row
     let outcome = triggers.fetch_outcome(tx, t.triggers, alarm_id)?
-    Ok(Some(Status(next: next, tick: alarm_id, tick_outcome: take outcome, last_run: last_run,
-        history: take history)))
+    Ok(Some(Status(
+        next: next,
+        tick: alarm_id,
+        tick_outcome: take outcome,
+        last_run: last_run,
+        history: take history,
+    )))
 }
 
 fn following(cadence: Cadence, anchor: u64, at: u64) -> Option[u64] {
@@ -153,12 +199,16 @@ fn overlap(tx: store.Tx, t: Tables, previous: Option[triggers.Id]) -> Result[boo
 }
 
 /// The head's settlement transaction. There is no user tick body and no second settlement.
-pub fn settle(mut tx: store.Tx, env: (Tables, triggers.Entries, triggers.Pending)) -> Result[(),
-    triggers.Error] {
+pub fn settle(
+    mut tx: store.Tx,
+    env: (Tables, triggers.Entries, triggers.Pending),
+) -> Result[(), triggers.Error] {
     let (t, entries, p) = view env
     let codec: std.codec.Codec[Tick] = std.codec.of()
-    let Tick(name: take name, anchor: anchor) = std.codec.decode(codec, triggers.argument(
-        p)) ?=> |_| StaleAttempt
+    let Tick(
+        name: take name,
+        anchor: anchor,
+    ) = std.codec.decode(codec, triggers.argument(p)) ?=> |_| StaleAttempt
     let at = store.info(mut tx).at
     if at < anchor {
         return Error(NotDue)
@@ -175,8 +225,15 @@ pub fn settle(mut tx: store.Tx, env: (Tables, triggers.Entries, triggers.Pending
     let event = if overlap(tx, t, row.last_run) ?=> Store {
         Skipped(anchor)
     } else {
-        let run = triggers.write_for(mut tx, t.triggers, entries, target,
-            Tick(name: clone(name), anchor: anchor), AfterCommit, clone(row.work))?
+        let run = triggers.write_for(
+            mut tx,
+            t.triggers,
+            entries,
+            target,
+            Tick(name: clone(name), anchor: anchor),
+            AfterCommit,
+            clone(row.work),
+        )?
         row.last_run = Some(run)
         Ran(anchor, run)
     }

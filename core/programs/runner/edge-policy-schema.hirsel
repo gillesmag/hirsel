@@ -34,15 +34,22 @@ pub type EdgePolicy: codec + shareable + send {
 }
 
 fn h2_is_hop_by_hop(lower_name: Bytes) -> bool noalloc {
-    lower_name == string.as_bytes("connection") || lower_name == string.as_bytes("keep-alive") ||
-        lower_name == string.as_bytes("proxy-connection") || lower_name == string.as_bytes(
-        "transfer-encoding") || lower_name == string.as_bytes("upgrade") || lower_name ==
-        string.as_bytes("te")
+    lower_name == string.as_bytes("connection")
+        || lower_name == string.as_bytes("keep-alive")
+        || lower_name == string.as_bytes("proxy-connection")
+        || lower_name == string.as_bytes("transfer-encoding")
+        || lower_name == string.as_bytes("upgrade")
+        || lower_name == string.as_bytes("te")
 }
 
 fn place_key_byte(b: u8) -> bool noalloc {
-    (b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z') || (b >= b'0' && b <= b'9') || b == b'-' ||
-        b == b'.' || b == b'_' || b == b'~'
+    (b >= b'a' && b <= b'z')
+        || (b >= b'A' && b <= b'Z')
+        || (b >= b'0' && b <= b'9')
+        || b == b'-'
+        || b == b'.'
+        || b == b'_'
+        || b == b'~'
 }
 
 fn canonical_edge_path(path: Bytes) -> bool {
@@ -59,8 +66,14 @@ fn canonical_edge_path(path: Bytes) -> bool {
             let Ok((byte, end)) = std.uri.decode_next(path, at, list.len(path)) else {
                 return false
             }
-            if byte == b'/' || byte == b'\\' || byte == b'%' || byte < 32u8 || byte == 127u8 ||
-                place_key_byte(byte) || path[at + 1u64] >= b'a' || path[at + 2u64] >= b'a' {
+            if byte == b'/'
+                || byte == b'\\'
+                || byte == b'%'
+                || byte < 32u8
+                || byte == 127u8
+                || place_key_byte(byte)
+                || path[at + 1u64] >= b'a'
+                || path[at + 2u64] >= b'a' {
                 return false
             }
             at = end
@@ -84,10 +97,18 @@ fn edge_field_allowed(name: Bytes) -> bool {
             return false
         }
     }
-    !std.http_connection_fields.reserved_field(name) && !h2_is_hop_by_hop(name) && name !=
-        b"host" && name != b"expect" && name != b"upgrade" && name != b"trailer" && name !=
-        b"cookie" && name != b"authorization" && name != b"set-cookie" && name !=
-        b"content-encoding" && name != b"content-range" && name != b"retry-after"
+    !std.http_connection_fields.reserved_field(name)
+        && !h2_is_hop_by_hop(name)
+        && name != b"host"
+        && name != b"expect"
+        && name != b"upgrade"
+        && name != b"trailer"
+        && name != b"cookie"
+        && name != b"authorization"
+        && name != b"set-cookie"
+        && name != b"content-encoding"
+        && name != b"content-range"
+        && name != b"retry-after"
 }
 
 type CompiledEdgePeer: shareable + send {
@@ -131,9 +152,11 @@ fn compile_edge_policy(p: EdgePolicy) -> Option[CompiledEdgePolicy] {
         None
     }
     if let Some(rate) = p.rate {
-        if rate.requests == 0u64 || rate.window_ms == 0u64 || rate.clients_max == 0u64 ||
-            rate.requests > 0xffffffffffffffffu64 - rate.burst || rate.window_ms >
-            0xffffffffffffffffu64 / 1000000u64 {
+        if rate.requests == 0u64
+            || rate.window_ms == 0u64
+            || rate.clients_max == 0u64
+            || rate.requests > 0xffffffffffffffffu64 - rate.burst
+            || rate.window_ms > 0xffffffffffffffffu64 / 1000000u64 {
             return None
         }
         if rate.burst + 1u64 > 0xffffffffffffffffu64 / (rate.window_ms * 1000000u64) {
@@ -145,16 +168,26 @@ fn compile_edge_policy(p: EdgePolicy) -> Option[CompiledEdgePolicy] {
     }
     let mut fields: Map[String, ()] = map.new()
     for f in p.headers {
-        if !edge_field_allowed(string.as_bytes(f.name)) || !std.http1.valid_field(
-            string.as_bytes(f.name), string.as_bytes(f.value)) || map.contains(fields, f.name) {
+        if !edge_field_allowed(string.as_bytes(f.name))
+            || !std.http1.valid_field(string.as_bytes(f.name), string.as_bytes(f.value))
+            || map.contains(fields, f.name) {
             return None
         }
         map.insert(mut fields, clone(f.name), ())
     }
-    Some(CompiledEdgePolicy(prefix: clone(p.prefix), exposure: p.exposure, methods: clone(
-        p.methods), allow_query: p.allow_query, trusted_peer: take peer, rate: clone(p.rate),
-        concurrent_max: p.concurrent_max, body_max: p.body_max, body_timeout_ms: p.body_timeout_ms,
-        headers: clone(p.headers), strip_cookie: p.strip_cookie))
+    Some(CompiledEdgePolicy(
+        prefix: clone(p.prefix),
+        exposure: p.exposure,
+        methods: clone(p.methods),
+        allow_query: p.allow_query,
+        trusted_peer: take peer,
+        rate: clone(p.rate),
+        concurrent_max: p.concurrent_max,
+        body_max: p.body_max,
+        body_timeout_ms: p.body_timeout_ms,
+        headers: clone(p.headers),
+        strip_cookie: p.strip_cookie,
+    ))
 }
 
 fn is_compilable_policy(p: EdgePolicy) -> bool {
@@ -167,8 +200,8 @@ fn is_compilable_policy(p: EdgePolicy) -> bool {
 fn edge_prefix_valid(prefix: Option[String]) -> bool {
     if let Some(path) = prefix {
         let raw = string.as_bytes(path)
-        return canonical_edge_path(raw) && (list.len(raw) == 1u64 || raw[list.len(raw) - 1u64] !=
-            b'/')
+        return canonical_edge_path(raw)
+            && (list.len(raw) == 1u64 || raw[list.len(raw) - 1u64] != b'/')
     }
     true
 }
@@ -195,8 +228,10 @@ fn edge_name_valid(name: String) -> bool {
             width = 0u64
         } else {
             let hyphen = b == b'-'
-            if width == 63u64 || (!(int.is_ascii_alpha(b) || int.is_ascii_digit(b)) && !(hyphen &&
-                width > 0u64)) {
+            if width == 63u64
+                || (
+                    !(int.is_ascii_alpha(b) || int.is_ascii_digit(b)) && !(hyphen && width > 0u64)
+                ) {
                 return false
             }
             width += 1u64
@@ -206,8 +241,12 @@ fn edge_name_valid(name: String) -> bool {
     width > 0u64 && !last_hyphen
 }
 
-fn edge_route_shadows(left: String, left_private: bool, right: String, right_private: bool) ->
-    bool {
+fn edge_route_shadows(
+    left: String,
+    left_private: bool,
+    right: String,
+    right_private: bool,
+) -> bool {
     if left_private == right_private {
         return false
     }

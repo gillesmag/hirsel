@@ -1,8 +1,20 @@
-fn upload_cut_pack(mut client: s3.Client, id: types.StoreKey, epoch: u64, kind: u8, seq: u64,
-    mut wire: Bytes, mut cache: Option[pager.PackCacheIndex], mut workspace: history.HistoryBuffers,
-    deadline: u64) -> Result[pages.HistoryRef, types.Failure] waits {
-    history.history_copy_header(mut wire, format.DiskContext(store: id, role: 3, seq: seq), epoch,
-        kind)?
+fn upload_cut_pack(
+    mut client: s3.Client,
+    id: types.StoreKey,
+    epoch: u64,
+    kind: u8,
+    seq: u64,
+    mut wire: Bytes,
+    mut cache: Option[pager.PackCacheIndex],
+    mut workspace: history.HistoryBuffers,
+    deadline: u64,
+) -> Result[pages.HistoryRef, types.Failure] waits {
+    history.history_copy_header(
+        mut wire,
+        format.DiskContext(store: id, role: 3, seq: seq),
+        epoch,
+        kind,
+    )?
     let item = history.history_new_ref(seq, epoch, wire)
     pager.history_fill_key(mut workspace.key, "p-", item)
     history.history_upload_pack(mut client, workspace.key, wire, mut workspace.compare, deadline)?
@@ -14,47 +26,103 @@ fn upload_cut_pack(mut client: s3.Client, id: types.StoreKey, epoch: u64, kind: 
     Ok(item)
 }
 
-fn history_write_pack_run(mut client: s3.Client, id: types.StoreKey, epoch: u64, kind: u8,
-    mut cache: Option[pager.PackCacheIndex], pack_layout: manifest.PackRun,
-    mut known: manifest.PageLocations, mut pack_objects: Map[u64, pages.HistoryRef],
-    mut buffers: manifest.PackBuffers, mut workspace: history.HistoryBuffers, deadline: u64) ->
-    Result[(), types.Failure] waits {
+fn history_write_pack_run(
+    mut client: s3.Client,
+    id: types.StoreKey,
+    epoch: u64,
+    kind: u8,
+    mut cache: Option[pager.PackCacheIndex],
+    pack_layout: manifest.PackRun,
+    mut known: manifest.PageLocations,
+    mut pack_objects: Map[u64, pages.HistoryRef],
+    mut buffers: manifest.PackBuffers,
+    mut workspace: history.HistoryBuffers,
+    deadline: u64,
+) -> Result[(), types.Failure] waits {
     for pack in pack_layout.packs {
         manifest.encode_pack(id, pack_layout, pack, mut known, mut buffers.out)?
-        let item = upload_cut_pack(mut client, id, epoch, kind, pack.seq, mut buffers.out,
-            mut cache, mut workspace, deadline)?
+        let item = upload_cut_pack(
+            mut client,
+            id,
+            epoch,
+            kind,
+            pack.seq,
+            mut buffers.out,
+            mut cache,
+            mut workspace,
+            deadline,
+        )?
         map.insert(mut pack_objects, pack.seq, item)
     }
     Ok(())
 }
 
-pub fn history_write_page_cut(mut client: s3.Client, id: types.StoreKey, epoch: u64, kind: u8,
-    take prepared: manifest.PagedCutLayout, inherited: history.HistoryLocator, cache: Option[
-    pager.ObjectsCache], mut buffers: manifest.PackBuffers, mut workspace: history.HistoryBuffers,
-    deadline: u64) -> Result[(manifest.PagedCutLayout, List[pages.HistoryRef]),
-    types.Failure] waits {
-    history_write_page_cut_direct(mut client, id, epoch, kind, take prepared, list.new(), map.new(),
-        inherited, None, cache, mut buffers, mut workspace, deadline)
+pub fn history_write_page_cut(
+    mut client: s3.Client,
+    id: types.StoreKey,
+    epoch: u64,
+    kind: u8,
+    take prepared: manifest.PagedCutLayout,
+    inherited: history.HistoryLocator,
+    cache: Option[pager.ObjectsCache],
+    mut buffers: manifest.PackBuffers,
+    mut workspace: history.HistoryBuffers,
+    deadline: u64,
+) -> Result[(manifest.PagedCutLayout, List[pages.HistoryRef]), types.Failure] waits {
+    history_write_page_cut_direct(
+        mut client,
+        id,
+        epoch,
+        kind,
+        take prepared,
+        list.new(),
+        map.new(),
+        inherited,
+        None,
+        cache,
+        mut buffers,
+        mut workspace,
+        deadline,
+    )
 }
 
-fn history_write_page_cut_direct(mut client: s3.Client, id: types.StoreKey, epoch: u64, kind: u8,
-    take prepared: manifest.PagedCutLayout, tiered: List[pager.TieredCutPack], emitted: Map[u64,
-    page_layout.PagePtr], inherited: history.HistoryLocator, direct: Option[View[
-    manifest.DirectPacks]], cache: Option[pager.ObjectsCache], mut buffers: manifest.PackBuffers,
-    mut workspace: history.HistoryBuffers, deadline: u64) -> Result[(manifest.PagedCutLayout, List[
-    pages.HistoryRef]), types.Failure] waits {
-    let (take uploaded, take covered_packs) = manifest.disk_allocation(scoped fn() -> Result[(Map[
-        u64, pages.HistoryRef], List[pages.HistoryRef]), types.Failure] {
-        let new_packs = list.len(tiered) + list.len(prepared.blobs.packs) + list.len(
-            prepared.data_pages.packs) + list.len(prepared.lists.run_packs.packs)
-        let mut refs: Map[u64, pages.HistoryRef] = map.new()
-        types.capacity(map.try_reserve(mut refs, new_packs))?
-        Ok((take refs, list.with_capacity(std.omap.len(prepared.locations.packs.values))))
-    })?
+fn history_write_page_cut_direct(
+    mut client: s3.Client,
+    id: types.StoreKey,
+    epoch: u64,
+    kind: u8,
+    take prepared: manifest.PagedCutLayout,
+    tiered: List[pager.TieredCutPack],
+    emitted: Map[u64, page_layout.PagePtr],
+    inherited: history.HistoryLocator,
+    direct: Option[View[manifest.DirectPacks]],
+    cache: Option[pager.ObjectsCache],
+    mut buffers: manifest.PackBuffers,
+    mut workspace: history.HistoryBuffers,
+    deadline: u64,
+) -> Result[(manifest.PagedCutLayout, List[pages.HistoryRef]), types.Failure] waits {
+    let (
+        take uploaded,
+        take covered_packs,
+    ) = manifest.disk_allocation(
+        scoped fn() -> Result[(Map[u64, pages.HistoryRef], List[pages.HistoryRef]), types.Failure] {
+            let new_packs = list.len(tiered)
+                + list.len(prepared.blobs.packs)
+                + list.len(prepared.data_pages.packs)
+                + list.len(prepared.lists.run_packs.packs)
+            let mut refs: Map[u64, pages.HistoryRef] = map.new()
+            types.capacity(map.try_reserve(mut refs, new_packs))?
+            Ok((take refs, list.with_capacity(std.omap.len(prepared.locations.packs.values))))
+        },
+    )?
     list.clear(mut workspace.compare)
     types.capacity(list.try_reserve(mut workspace.compare, 65536))?
-    let manifest.PagedCutLayout(locations: take locations, blobs: take blobs,
-        data_pages: take data_pages, lists: take lists) = take prepared
+    let manifest.PagedCutLayout(
+        locations: take locations,
+        blobs: take blobs,
+        data_pages: take data_pages,
+        lists: take lists,
+    ) = take prepared
     let mut known = take locations
     let mut packs = take uploaded
     let mut rows = take covered_packs
@@ -62,16 +130,58 @@ fn history_write_page_cut_direct(mut client: s3.Client, id: types.StoreKey, epoc
     let mut index = pack_cache_open_index(cache)
     for pack in tiered {
         pager.write_tiered_body(id, pack, emitted, mut buffers.out)?
-        let item = upload_cut_pack(mut client, id, epoch, kind, pack.seq, mut buffers.out,
-            mut index, mut workspace, deadline)?
+        let item = upload_cut_pack(
+            mut client,
+            id,
+            epoch,
+            kind,
+            pack.seq,
+            mut buffers.out,
+            mut index,
+            mut workspace,
+            deadline,
+        )?
         map.insert(mut packs, pack.seq, item)
     }
-    history_write_pack_run(mut client, id, epoch, kind, mut index, blobs, mut known, mut packs,
-        mut buffers, mut workspace, deadline)?
-    history_write_pack_run(mut client, id, epoch, kind, mut index, data_pages, mut known, mut packs,
-        mut buffers, mut workspace, deadline)?
-    history_write_pack_run(mut client, id, epoch, kind, mut index, lists.run_packs, mut known,
-        mut packs, mut buffers, mut workspace, deadline)?
+    history_write_pack_run(
+        mut client,
+        id,
+        epoch,
+        kind,
+        mut index,
+        blobs,
+        mut known,
+        mut packs,
+        mut buffers,
+        mut workspace,
+        deadline,
+    )?
+    history_write_pack_run(
+        mut client,
+        id,
+        epoch,
+        kind,
+        mut index,
+        data_pages,
+        mut known,
+        mut packs,
+        mut buffers,
+        mut workspace,
+        deadline,
+    )?
+    history_write_pack_run(
+        mut client,
+        id,
+        epoch,
+        kind,
+        mut index,
+        lists.run_packs,
+        mut known,
+        mut packs,
+        mut buffers,
+        mut workspace,
+        deadline,
+    )?
     let mut cursor = std.omap.range(known.packs.values, Unbounded, Unbounded)
     // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, record)) = std.omap.next(mut cursor) forever {
@@ -108,8 +218,15 @@ fn history_write_page_cut_direct(mut client: s3.Client, id: types.StoreKey, epoc
         }
         list.push(mut rows, item)
     }
-    Ok((manifest.PagedCutLayout(locations: take known, blobs: take blobs,
-        data_pages: take data_pages, lists: take lists), take rows))
+    Ok((
+        manifest.PagedCutLayout(
+            locations: take known,
+            blobs: take blobs,
+            data_pages: take data_pages,
+            lists: take lists,
+        ),
+        take rows,
+    ))
 }
 
 pub opaque type PublishedCut {
@@ -119,11 +236,16 @@ pub opaque type PublishedCut {
     dropped_attach: bool
 }
 
-pub fn publish_cut(mut lane: ObjectJournalSession, candidate: history.HistoryHead,
-    take candidate_locator: history.HistoryLocator, drop_on_cut: bool,
-    mut workspace: history.HistoryBuffers, now: u64, mut observed: Option[
-    host_stream.DeferredSlotReport], mut completion: Option[host_stream.DeferredSlotReport]) ->
-    Result[PublishedCut, types.Failure] waits {
+pub fn publish_cut(
+    mut lane: ObjectJournalSession,
+    candidate: history.HistoryHead,
+    take candidate_locator: history.HistoryLocator,
+    drop_on_cut: bool,
+    mut workspace: history.HistoryBuffers,
+    now: u64,
+    mut observed: Option[host_stream.DeferredSlotReport],
+    mut completion: Option[host_stream.DeferredSlotReport],
+) -> Result[PublishedCut, types.Failure] waits {
     let old = history.register_head(lane.register)
     // A cut of an attached Place consumes every sealed tail and the live
     // tail into the checkpoint (§12.11.11): a normal cut resets ATTACH to
@@ -134,25 +256,46 @@ pub fn publish_cut(mut lane: ObjectJournalSession, candidate: history.HistoryHea
             None
         } else {
             match lane.stream {
-                Some(link) => Some(format.Attach(settles: old_attach.settles, live: Some(
-                    format.StreamRef(sid: host_stream.slot_sid(link), inc: host_stream.slot_inc(
-                    link), from_seq: host_stream.slot_last_batch(link) + 1, from_frame: 0)),
-                    sealed: list.new())),
+                Some(
+                    link,
+                ) => Some(format.Attach(
+                    settles: old_attach.settles,
+                    live: Some(format.StreamRef(
+                        sid: host_stream.slot_sid(link),
+                        inc: host_stream.slot_inc(link),
+                        from_seq: host_stream.slot_last_batch(link) + 1,
+                        from_frame: 0,
+                    )),
+                    sealed: list.new(),
+                )),
                 None => Some(clone(old_attach)),
             }
         },
         None => None,
     }
-    let advanced = history.history_advance_checkpoint(mut lane.client, mut lane.register, candidate,
-        lane.authority, take cut_attach, mut workspace, now)
+    let advanced = history.history_advance_checkpoint(
+        mut lane.client,
+        mut lane.register,
+        candidate,
+        lane.authority,
+        take cut_attach,
+        mut workspace,
+        now,
+    )
     match take advanced {
         Ok(HistoryApplied(_)) => {
             if let Some(link) = lane.stream {
-                observed = Some(host_stream.defer_slot_head(link, old.store,
-                    history.register_attach(lane.register), host_stream.slot_last_batch(link)))
+                observed = Some(host_stream.defer_slot_head(
+                    link,
+                    old.store,
+                    history.register_attach(lane.register),
+                    host_stream.slot_last_batch(link),
+                ))
                 if drop_on_cut {
-                    completion = Some(host_stream.defer_slot_report(link, ReportDetached(
-                        host_stream.slot_number(link), old.store, old.pair.epoch)))
+                    completion = Some(host_stream.defer_slot_report(
+                        link,
+                        ReportDetached(host_stream.slot_number(link), old.store, old.pair.epoch),
+                    ))
                 }
             }
             let sid = match history.register_attach(lane.register) {
@@ -163,8 +306,12 @@ pub fn publish_cut(mut lane: ObjectJournalSession, candidate: history.HistoryHea
                 None => None,
             }
             let checkpoint = history.register_head(lane.register).checkpoint
-            Ok(PublishedCut(checkpoint, locator: take candidate_locator, sid,
-                dropped_attach: drop_on_cut))
+            Ok(PublishedCut(
+                checkpoint,
+                locator: take candidate_locator,
+                sid,
+                dropped_attach: drop_on_cut,
+            ))
         },
         Ok(_) => Error(Undecided),
         Error(take problem) => Error(take problem),
@@ -175,41 +322,82 @@ pub fn cut_next_pack(lane: ObjectJournalSession) -> u64 {
     lane.next_pack
 }
 
-pub fn read_checkpoint(mut lane: ObjectJournalSession, head: history.HistoryHead, deadline: u64) ->
-    Result[(history.HistoryMark, Bytes), types.Failure] waits {
+pub fn read_checkpoint(
+    mut lane: ObjectJournalSession,
+    head: history.HistoryHead,
+    deadline: u64,
+) -> Result[(history.HistoryMark, Bytes), types.Failure] waits {
     history.history_checkpoint(mut lane.client, head, deadline)
 }
 
-pub fn write_cut_packs(mut lane: ObjectJournalSession, old: history.HistoryHead,
-    take cut_plan: manifest.PagedCutLayout, tiered: List[pager.TieredCutPack], emitted: Map[u64,
-    page_layout.PagePtr], inherited: history.HistoryLocator, direct: manifest.DirectPacks,
-    cache: Option[pager.ObjectsCache], mut buffers: manifest.PackBuffers,
-    mut workspace: history.HistoryBuffers, now: u64) -> Result[(u64, manifest.PagedCutLayout, List[
-    pages.HistoryRef]), types.Failure] waits {
+pub fn write_cut_packs(
+    mut lane: ObjectJournalSession,
+    old: history.HistoryHead,
+    take cut_plan: manifest.PagedCutLayout,
+    tiered: List[pager.TieredCutPack],
+    emitted: Map[u64, page_layout.PagePtr],
+    inherited: history.HistoryLocator,
+    direct: manifest.DirectPacks,
+    cache: Option[pager.ObjectsCache],
+    mut buffers: manifest.PackBuffers,
+    mut workspace: history.HistoryBuffers,
+    now: u64,
+) -> Result[(u64, manifest.PagedCutLayout, List[pages.HistoryRef]), types.Failure] waits {
     // Refused cuts can leave orphaned objects, so this epoch does not reuse their numbers.
     let generation = history.history_next_id(lane.issued_generation)?
     lane.issued_generation = generation
     lane.next_pack = cut_plan.lists.run_packs.next_pack
-    let (take layout, take refs) = history_write_page_cut_direct(mut lane.client, old.store,
-        old.pair.epoch, old.authority_kind, take cut_plan, tiered, emitted, inherited, Some(
-        view direct), cache, mut buffers, mut workspace, now)?
+    let (
+        take layout,
+        take refs,
+    ) = history_write_page_cut_direct(
+        mut lane.client,
+        old.store,
+        old.pair.epoch,
+        old.authority_kind,
+        take cut_plan,
+        tiered,
+        emitted,
+        inherited,
+        Some(view direct),
+        cache,
+        mut buffers,
+        mut workspace,
+        now,
+    )?
     Ok((generation, take layout, take refs))
 }
 
-pub fn prepare_page_publication(mut lane: ObjectJournalSession, old: history.HistoryHead, seq: u64,
-    take candidate: manifest.PageManifest, take refs: List[pages.HistoryRef],
-    inherited: history.HistoryLocator, mut candidate_locator: history.HistoryLocator,
-    check_target: bool, mut workspace: history.HistoryBuffers, now: u64) -> Result[(
-    pages.HistoryRef, history.HistoryLocateRoot), types.Failure] waits {
+pub fn prepare_page_publication(
+    mut lane: ObjectJournalSession,
+    old: history.HistoryHead,
+    seq: u64,
+    take candidate: manifest.PageManifest,
+    take refs: List[pages.HistoryRef],
+    inherited: history.HistoryLocator,
+    mut candidate_locator: history.HistoryLocator,
+    check_target: bool,
+    mut workspace: history.HistoryBuffers,
+    now: u64,
+) -> Result[(pages.HistoryRef, history.HistoryLocateRoot), types.Failure] waits {
     let mut page_record = take candidate
     page_record.sweep = lane.sweep
     if check_target {
-        let checked = manifest.disk_allocation(scoped fn() -> Result[manifest.PageManifest,
-            types.Failure] {
-            Ok(clone(page_record))
-        })?
-        match validate_bucket_graph(mut lane.client, candidate_locator, StepUntil(now), old.store,
-            "prepared MANIFEST", take checked, true, None) {
+        let checked = manifest.disk_allocation(
+            scoped fn() -> Result[manifest.PageManifest, types.Failure] {
+                Ok(clone(page_record))
+            },
+        )?
+        match validate_bucket_graph(
+            mut lane.client,
+            candidate_locator,
+            StepUntil(now),
+            old.store,
+            "prepared MANIFEST",
+            take checked,
+            true,
+            None,
+        ) {
             Ok(_) => (),
             Error(HistoryMissing(take name, _)) => {
                 history_probe_writer(mut lane.client, mut lane.register, mut lane.buffers, now)?
@@ -218,19 +406,39 @@ pub fn prepare_page_publication(mut lane: ObjectJournalSession, old: history.His
             Error(take problem) => return Error(take problem),
         }
     }
-    let locate_root = history.history_make_locator_reusing(mut lane.client, old.store, seq,
-        old.pair.epoch, old.authority_kind, take refs, inherited, mut candidate_locator,
-        mut workspace, now)?
-    let installed = history.history_create_manifest(mut lane.client, old.store, old.pair.epoch,
-        old.authority_kind, page_record, mut workspace, now)?
+    let locate_root = history.history_make_locator_reusing(
+        mut lane.client,
+        old.store,
+        seq,
+        old.pair.epoch,
+        old.authority_kind,
+        take refs,
+        inherited,
+        mut candidate_locator,
+        mut workspace,
+        now,
+    )?
+    let installed = history.history_create_manifest(
+        mut lane.client,
+        old.store,
+        old.pair.epoch,
+        old.authority_kind,
+        page_record,
+        mut workspace,
+        now,
+    )?
     Ok((installed, take locate_root))
 }
 
 // Pausing the journal hands the caller its authority and current epoch.
 // Completion checks Exists and uncertain multipart replies against the
 // sealed bytes before the caller can submit the introducing frame.
-pub fn install_direct_pack(mut lane: ObjectJournalSession, place: format.DirectBlob, wire: Bytes,
-    deadline: u64) -> Result[pages.HistoryRef, types.Failure] waits {
+pub fn install_direct_pack(
+    mut lane: ObjectJournalSession,
+    place: format.DirectBlob,
+    wire: Bytes,
+    deadline: u64,
+) -> Result[pages.HistoryRef, types.Failure] waits {
     let held = history.register_head(lane.register)
     if held.pair.epoch != place.epoch {
         return Error(Fenced(held.pair.epoch))
@@ -239,10 +447,19 @@ pub fn install_direct_pack(mut lane: ObjectJournalSession, place: format.DirectB
         return Error(format.disk_fault("direct BLOB", 0, Order))
     }
     lane.next_pack = catalog.stamp_after(place.pack)?
-    let item = pages.HistoryRef(seq: place.pack, epoch: place.epoch, len: place.pack_len,
-        digest: place.digest)
+    let item = pages.HistoryRef(
+        seq: place.pack,
+        epoch: place.epoch,
+        len: place.pack_len,
+        digest: place.digest,
+    )
     pager.history_fill_key(mut lane.buffers.key, "p-", item)
-    history.history_upload_pack(mut lane.client, lane.buffers.key, wire, mut lane.buffers.compare,
-        deadline)?
+    history.history_upload_pack(
+        mut lane.client,
+        lane.buffers.key,
+        wire,
+        mut lane.buffers.compare,
+        deadline,
+    )?
     Ok(item)
 }

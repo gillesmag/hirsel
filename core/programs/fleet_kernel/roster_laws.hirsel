@@ -5,8 +5,8 @@ fn roster_reordered_revocation() -> Result[(), ()] {
     let mut r = roster.empty()
     let a = roster.listen_addr(std.net.localhost(9101))
     let pin = roster.spki([1u8; 32])
-    let permitted = result.unwrap(roster.enroll(mut r, 64, 1, pin, a, Some(1000000000), Some(
-        2000000000)))
+    let permitted = result
+        .unwrap(roster.enroll(mut r, 64, 1, pin, a, Some(1000000000), Some(2000000000)))
     if let Ok(_) = roster.enroll(mut r, 64, 2, pin, a, None, None) {
         fail("one pin enrolled under two node identities")
     }
@@ -14,12 +14,12 @@ fn roster_reordered_revocation() -> Result[(), ()] {
     let draining = result.unwrap(roster.drain(mut r, 1, true))
     let revoked = result.unwrap(roster.revoke(mut r, 1))
     let codec: std.codec.Codec[roster.Member] = std.codec.of()
-    for row in[permitted, joined, draining, revoked] {
+    for row in [permitted, joined, draining, revoked] {
         let mut wire: Bytes = list.new()
         result.unwrap(std.codec.encode(codec, mut wire, row))
         let decoded = result.unwrap(std.codec.decode(codec, wire))
-        if decoded.compute_egress_bps != Some(1000000000) || decoded.compute_ingress_bps != Some(
-            2000000000) {
+        if decoded.compute_egress_bps != Some(1000000000)
+            || decoded.compute_ingress_bps != Some(2000000000) {
             fail("membership edit or wire round trip changed the enrolled rates")
         }
         // Omit the two new Option[u64] fields from the end of the row.
@@ -51,8 +51,8 @@ fn check_health_boundaries(addr: roster.Listen) {
     let mut state = health.empty()
     health.heard(mut state, 3, 100)
     let suspect_at = 6000000100u64
-    if health.health(members, state, controller, 3, suspect_at - 1) != Healthy || health.health(
-        members, state, controller, 3, suspect_at) != Suspect {
+    if health.health(members, state, controller, 3, suspect_at - 1) != Healthy
+        || health.health(members, state, controller, 3, suspect_at) != Suspect {
         fail("controller must mark a peer suspect at six seconds")
     }
     let sample = health.observation(members, state, controller, 3, suspect_at)
@@ -61,21 +61,25 @@ fn check_health_boundaries(addr: roster.Listen) {
     }
     let received_at = 7000000000u64
     health.observe(mut state, 3, sample, 1, received_at)
-    let self_sample = health.Observation(controller_incarnation: 1, stamp: suspect_at,
-        state: Healthy)
+    let self_sample = health.Observation(
+        controller_incarnation: 1,
+        stamp: suspect_at,
+        state: Healthy,
+    )
     health.observe(mut state, 2, self_sample, 1, received_at + 1)
     let expired_at = received_at + 30000000000u64
-    if health.health(members, state, follower, 3, expired_at - 1) != Suspect || !health.peer_fresh(
-        state, follower, 3, expired_at - 1) || !health.may_rpc(members, state, follower, 3,
-        expired_at - 1) {
+    if health.health(members, state, follower, 3, expired_at - 1) != Suspect
+        || !health.peer_fresh(state, follower, 3, expired_at - 1)
+        || !health.may_rpc(members, state, follower, 3, expired_at - 1) {
         fail("peer observation must be fresh one nanosecond before expiry")
     }
-    if health.health(members, state, follower, 3, expired_at) != UnknownHealth || health.peer_fresh(
-        state, follower, 3, expired_at) || health.may_rpc(members, state, follower, 3, expired_at) {
+    if health.health(members, state, follower, 3, expired_at) != UnknownHealth
+        || health.peer_fresh(state, follower, 3, expired_at)
+        || health.may_rpc(members, state, follower, 3, expired_at) {
         fail("expired peer observation must stop authorizing RPC")
     }
-    if !health.may_rpc(members, state, follower, 1, expired_at) || health.may_rpc(members, state,
-        follower, 1, expired_at + 1) {
+    if !health.may_rpc(members, state, follower, 1, expired_at)
+        || health.may_rpc(members, state, follower, 1, expired_at + 1) {
         fail("RPC to the controller requires the local observation to remain fresh")
     }
     let _ = result.unwrap(roster.revoke(mut members, 3))
@@ -95,8 +99,9 @@ fn roster_enrolls_past_64_distinct_hosts() -> Result[(), ()] {
         let _ = result.unwrap(roster.enroll(mut r, 64, node, pin, a, None, None))
         let _ = result.unwrap(roster.revoke(mut r, node))
     }
-    if let Error(Removed) = roster.enroll(mut r, 64, 1, roster.Pin(a: 1000, b: 0, c: 0, d: 0), a,
-        None, None) {} else {
+    if let Error(
+        Removed,
+    ) = roster.enroll(mut r, 64, 1, roster.Pin(a: 1000, b: 0, c: 0, d: 0), a, None, None) {} else {
         fail("a revoked node must not enroll again")
     }
     for node in 200u64 .. 264 {

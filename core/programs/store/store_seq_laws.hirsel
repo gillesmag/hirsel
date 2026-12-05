@@ -21,8 +21,12 @@ fn test_seq_discarded_declaration_identity(c: Clock) -> Result[(), Error] waits 
     }
     law_stage_seq_pair(mut db)?
     let snap = snapshot(db)
-    match failure_result_from_rep(
-        catalog.readable(snap.roots, prior.catalog_key, prior.catalog_page, prior.id)) {
+    match failure_result_from_rep(catalog.readable(
+        snap.roots,
+        prior.catalog_key,
+        prior.catalog_page,
+        prior.id,
+    )) {
         Error(Stale(_)) => Ok(()),
         Ok(()) => fail("discarded ordinary handle still matches the sequence row catalog identity"),
         Error(take problem) => Error(take problem),
@@ -82,8 +86,9 @@ fn seq_incomplete(db: Db) -> Result[(), Error] {
     let mut existing = declare(db, Migrate)?
     let ordinary = declare_table(mut existing, "events", std.codec.key_u64(), std.codec.of_u64())?
     let _ = finish(mut existing, take ordinary)?
-    if let Error(Exists(_)) = declare_seq_table(mut existing, "events",
-        std.codec.of_u64()) {} else {
+    if let Error(
+        Exists(_),
+    ) = declare_seq_table(mut existing, "events", std.codec.of_u64()) {} else {
         fail("sequence declaration converted an ordinary table")
     }
     Ok(())
@@ -96,8 +101,9 @@ fn test_seq_declaration_migration(c: Clock, tasks: Tasks) -> Result[(), Error] w
     for first in [4294967295u32, 4294967294u32] {
         let mut exhausted = declare(db, Migrate)?
         exhausted.plan.schema.next_table = first
-        if let Error(Limit(Ids)) = declare_seq_table(mut exhausted, "events",
-            std.codec.of_u64()) {} else {
+        if let Error(
+            Limit(Ids),
+        ) = declare_seq_table(mut exhausted, "events", std.codec.of_u64()) {} else {
             fail("sequence declaration did not check both ID draws")
         }
         if let Ok(()) = complete_declaration(exhausted) {
@@ -112,8 +118,10 @@ fn test_seq_declaration_migration(c: Clock, tasks: Tasks) -> Result[(), Error] w
         fail("schema cut admitted without room")
     }
     db.accounting.ceiling = room
-    if version(snapshot(db)) != 0 || fence_level(db) != 0 || catalog.next_table_id(db.schema) !=
-        1 || page_row_count(snapshot(db).roots.catalog) != 0 {
+    if version(snapshot(db)) != 0
+        || fence_level(db) != 0
+        || catalog.next_table_id(db.schema) != 1
+        || page_row_count(snapshot(db).roots.catalog) != 0 {
         fail("refused cut leaked sequence state")
     }
     law_stage_seq_pair(mut db)?
@@ -123,13 +131,15 @@ fn test_seq_declaration_migration(c: Clock, tasks: Tasks) -> Result[(), Error] w
     let historical = snapshot(db)
     let mut duplicate = declare(db, Migrate)?
     let _ = law_bind_seq(mut duplicate, "events")?
-    if let Error(Exists(_)) = declare_seq_table(mut duplicate, "events",
-        std.codec.of_u64()) {} else {
+    if let Error(
+        Exists(_),
+    ) = declare_seq_table(mut duplicate, "events", std.codec.of_u64()) {} else {
         fail("duplicate sequence declaration accepted")
     }
     let mut alternate = declare(db, Open)?
-    if let Error(Missing(_)) = declare_seq_table(mut alternate, "events",
-        std.codec.of_bytes()) {} else {
+    if let Error(
+        Missing(_),
+    ) = declare_seq_table(mut alternate, "events", std.codec.of_bytes()) {} else {
         fail("wrong value codec bound")
     }
     let mut wrong = declare(db, Open)?
@@ -172,8 +182,12 @@ fn test_seq_declaration_migration(c: Clock, tasks: Tasks) -> Result[(), Error] w
 }
 
 @test
-fn test_seq_prepared_install(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    DeployError] waits {
+fn test_seq_prepared_install(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
     let options = disk_crash_options("install")
     let location = disk_test_directory(d)
     let mut db = deploy_result(open_funded(tasks, location, c, r, options))?
@@ -181,13 +195,25 @@ fn test_seq_prepared_install(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     let original = deploy_result(law_bind_seq(mut declaration, "events"))?
     let mut staging = deploy_result(finish_migration(db, take declaration))?
     let description = install_fixture_bytes(32, 65)
-    deploy_result(
-        stage_activation(mut staging, 1, None, description, std.codec.of_bytes(), description))?
+    deploy_result(stage_activation(
+        mut staging,
+        1,
+        None,
+        description,
+        std.codec.of_bytes(),
+        description,
+    ))?
     deploy_result(install_activation(mut db, take staging))?
-    let Committed(_) = deploy_result(run(mut db, None, copy_env(original.counter), fn(mut tx: Tx,
-        counter: SeqCounter) -> Result[(), Error] {
-        set_seq_counter(mut tx, counter, 17)
-    }))? else {
+    let Committed(
+        _,
+    ) = deploy_result(run(
+        mut db,
+        None,
+        copy_env(original.counter),
+        fn(mut tx: Tx, counter: SeqCounter) -> Result[(), Error] {
+            set_seq_counter(mut tx, counter, 17)
+        },
+    ))? else {
         fail("counter fixture did not commit")
     }
     let attempt = install_fixture_bytes(16, 7)
@@ -200,10 +226,18 @@ fn test_seq_prepared_install(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     deploy_result(renamed(mut dec, "events", "renamed"))?
     let _ = deploy_result(law_bind_seq(mut dec, "renamed"))?
     let _ = deploy_result(law_bind_seq(mut dec, "new"))?
-    let staged = deploy_result(
-        finish_export_declaration(source, take dec, install_fixture_bytes(32, 4)))?
-    write_prepared(mut source, staged, scratch, rewrite_law_target(), install_fixture_bytes(32,
-        24))?
+    let staged = deploy_result(finish_export_declaration(
+        source,
+        take dec,
+        install_fixture_bytes(32, 4),
+    ))?
+    write_prepared(
+        mut source,
+        staged,
+        scratch,
+        rewrite_law_target(),
+        install_fixture_bytes(32, 24),
+    )?
     let work = reserve_import(mut db, validate_prepared(scratch)?)?
     let ready = import_trees(take work)?
     let digest = imported_digest(ready)
@@ -217,10 +251,11 @@ fn test_seq_prepared_install(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     let _ = deploy_result(seal(mut reopened, take reopened_schema))?
     let snap = snapshot(reopened)
     let read = deploy_result(reader(reopened, 0))?
-    if kept.rows.id != original.rows.id || deploy_result(
-        law_counter_value(read, snap, kept.counter))? != Some(17u64) || new_domain.rows.id ==
-        kept.rows.id || deploy_result(law_counter_value(read, snap, new_domain.counter))? != None ||
-        fence_level(reopened) != 2 {
+    if kept.rows.id != original.rows.id
+        || deploy_result(law_counter_value(read, snap, kept.counter))? != Some(17u64)
+        || new_domain.rows.id == kept.rows.id
+        || deploy_result(law_counter_value(read, snap, new_domain.counter))? != None
+        || fence_level(reopened) != 2 {
         fail("PREPARED install lost sequence state")
     }
     deploy_result(close(take reopened))
@@ -240,14 +275,16 @@ fn test_seq_refused_manifest(c: Clock, r: Random, tasks: Tasks, d: Dir) -> Resul
         fail("sequence cut accepted an exhausted MANIFEST generation")
     }
     db.accounting.checkpointed = previous_generation
-    if fence_level(db) != 0 || has_table(snapshot(db), "events")? || catalog.next_table_id(
-        db.schema) != 1 {
+    if fence_level(db) != 0
+        || has_table(snapshot(db), "events")?
+        || catalog.next_table_id(db.schema) != 1 {
         fail("refused MANIFEST published an in-memory pair or fence")
     }
     close(take db)?
     let reopened = open_funded(tasks, directory, c, r, disk_crash_options("install"))?
-    if fence_level(reopened) != 0 || page_row_count(snapshot(reopened).roots.catalog) != 0 ||
-        catalog.next_table_id(reopened.schema) != 1 {
+    if fence_level(reopened) != 0
+        || page_row_count(snapshot(reopened).roots.catalog) != 0
+        || catalog.next_table_id(reopened.schema) != 1 {
         fail("refused MANIFEST published a durable pair or fence")
     }
     close(take reopened)
@@ -284,8 +321,11 @@ fn seq_model_apply(mut model: SeqModel, edit: SeqEdit) -> (Option[u64], bool) {
     }
 }
 
-fn seq_store_apply(mut tx: Tx, seq: SeqTable[u64], edit: SeqEdit) -> Result[(Option[u64], bool),
-    Error] {
+fn seq_store_apply(
+    mut tx: Tx,
+    seq: SeqTable[u64],
+    edit: SeqEdit,
+) -> Result[(Option[u64], bool), Error] {
     match edit {
         SeqNoop => Ok((None, false)),
         SeqInsert(value) => Ok((Some(put_next(mut tx, seq, value)?), true)),
@@ -294,30 +334,49 @@ fn seq_store_apply(mut tx: Tx, seq: SeqTable[u64], edit: SeqEdit) -> Result[(Opt
     }
 }
 
-fn seq_model_commit(mut db: Db, b: Branch, seq: SeqTable[u64], mut model: SeqModel, edits: Inline[
-    SeqEdit, 4]) -> Result[Ticket, Error] waits {
+fn seq_model_commit(
+    mut db: Db,
+    b: Branch,
+    seq: SeqTable[u64],
+    mut model: SeqModel,
+    edits: Inline[SeqEdit, 4],
+) -> Result[Ticket, Error] waits {
     let mut expected: List[(SeqEdit, (Option[u64], bool))] = list.new()
     for edit in edits {
         let answer = seq_model_apply(mut model, edit)
         list.push(mut expected, (clone(edit), answer))
     }
     let job = (copy_env(seq), take expected)
-    let Committed(done) = run_on(mut db, b, Some(CSIM_TX_STEPS), take job, fn(mut tx: Tx, env: (
-        SeqTable[u64], List[(SeqEdit, (Option[u64], bool))])) -> Result[(), Error] {
-        for (edit, wanted) in env.1 {
-            if seq_store_apply(mut tx, env.0, edit)? != wanted {
-                fail("sequence edit disagrees with reference model")
+    let Committed(
+        done,
+    ) = run_on(
+        mut db,
+        b,
+        Some(CSIM_TX_STEPS),
+        take job,
+        fn(
+            mut tx: Tx,
+            env: (SeqTable[u64], List[(SeqEdit, (Option[u64], bool))]),
+        ) -> Result[(), Error] {
+            for (edit, wanted) in env.1 {
+                if seq_store_apply(mut tx, env.0, edit)? != wanted {
+                    fail("sequence edit disagrees with reference model")
+                }
             }
-        }
-        Ok(())
-    })? else {
+            Ok(())
+        },
+    )? else {
         fail("sequence edit transaction did not commit")
     }
     Ok(done.ticket)
 }
 
-fn seq_model_rows(r: Reader, s: Snapshot, seq: SeqTable[u64], model: SeqModel) -> Result[(),
-    Error] waits {
+fn seq_model_rows(
+    r: Reader,
+    s: Snapshot,
+    seq: SeqTable[u64],
+    model: SeqModel,
+) -> Result[(), Error] waits {
     let mut rows = seq_scan(r, s, seq, Unbounded, Unbounded)?
     let mut num_rows = 0u64
     // Unbounded: walks a cursor until its rows run out.
@@ -329,8 +388,9 @@ fn seq_model_rows(r: Reader, s: Snapshot, seq: SeqTable[u64], model: SeqModel) -
     }
     if num_rows != map.len(model.rows) {
         let mut problem = string.from("missing sequence rows for collection ")
-        string.push(mut problem,
-            "\(seq.rows.id) at version \(version(s)) with next ID \(model.next), expected \(map.len(model.rows)), read \(num_rows)")
+        string.push(
+            mut problem, "\(seq.rows.id) at version \(version(s)) with next ID \(model.next), expected \(map.len(model.rows)), read \(num_rows)",
+        )
         fail(take problem)
     }
     Ok(())
@@ -362,8 +422,14 @@ fn seq_bind_fixture(mut d: Declare) -> Result[SeqFixture, Error] {
 
 fn seq_bind_named_fixture(mut d: Declare, name: String) -> Result[SeqFixture, Error] {
     let mut builder = declare_seq_table(mut d, name, std.codec.of_u64())?
-    let by_value = index(mut d, mut builder, "by_value", Unique, code.describe(seq_value_index),
-        std.codec.key_u64())?
+    let by_value = index(
+        mut d,
+        mut builder,
+        "by_value",
+        Unique,
+        code.describe(seq_value_index),
+        std.codec.key_u64(),
+    )?
     expire_rows(mut d, mut builder, code.describe(seq_expiry))?
     let events = finish_seq(mut d, take builder)?
     let other = law_bind_seq(mut d, "other")?
@@ -392,12 +458,18 @@ fn seq_follower_plan(kind: Kind) -> Result[FollowerPlan, Error] {
     settings.pack_bytes = Some(65536)
     settings.checkpoint_bytes = Some(65536)
     settings.group_bytes = Some(65536)
-    Ok(follower_plan(kind, writer_opening(kind, 536870912, settings)) ?=> |room| Full(
-        Allocation(Capacity(requested: room.need, available: room.have))))
+    Ok(
+        follower_plan(kind, writer_opening(kind, 536870912, settings))
+            ?=> |room| Full(Allocation(Capacity(requested: room.need, available: room.have))),
+    )
 }
 
-fn seq_model_index(r: Reader, s: Snapshot, ix: Index[u64, u64, u64, ()], model: SeqModel) -> Result[
-    (), Error] waits {
+fn seq_model_index(
+    r: Reader,
+    s: Snapshot,
+    ix: Index[u64, u64, u64, ()],
+    model: SeqModel,
+) -> Result[(), Error] waits {
     for (id, value) in model.rows {
         let mut matches = find(r, s, ix, Included(value), Included(value))?
         if next(r, mut matches)? != Some((id, value)) || next(r, mut matches)? != None {
@@ -416,15 +488,24 @@ fn seq_model_index(r: Reader, s: Snapshot, ix: Index[u64, u64, u64, ()], model: 
     Ok(())
 }
 
-fn seq_model_fixture(r: Reader, s: Snapshot, fixture: SeqFixture, model: SeqModel) -> Result[(),
-    Error] waits {
+fn seq_model_fixture(
+    r: Reader,
+    s: Snapshot,
+    fixture: SeqFixture,
+    model: SeqModel,
+) -> Result[(), Error] waits {
     seq_check_counter(r, s, fixture.events, model.next)?
     seq_model_rows(r, s, fixture.events, model)?
     seq_model_index(r, s, fixture.by_value, model)
 }
 
-fn seq_model_one(mut db: Db, b: Branch, seq: SeqTable[u64], mut model: SeqModel, value: u64) ->
-    Result[Ticket, Error] waits {
+fn seq_model_one(
+    mut db: Db,
+    b: Branch,
+    seq: SeqTable[u64],
+    mut model: SeqModel,
+    value: u64,
+) -> Result[Ticket, Error] waits {
     seq_model_commit(mut db, b, seq, mut model, [SeqInsert(value), SeqNoop, SeqNoop, SeqNoop])
 }
 
@@ -436,14 +517,29 @@ fn test_seq_transactions(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[()
     let main = main_branch(db)
     let mut model = seq_model()
     let mut independent = seq_model()
-    let _ = seq_model_commit(mut db, main, fixture.events, mut model, [SeqInsert(10), SeqInsert(11),
-        SeqRemove(1), SeqNoop])?
+    let _ = seq_model_commit(
+        mut db,
+        main,
+        fixture.events,
+        mut model,
+        [SeqInsert(10), SeqInsert(11), SeqRemove(1), SeqNoop],
+    )?
     seq_unique_case(mut db, fixture, model)?
     let _ = seq_model_one(mut db, main, fixture.other, mut independent, 20)?
-    let _ = seq_model_commit(mut db, main, fixture.events, mut model, [SeqInsert(12), SeqRemove(0),
-        SeqRemove(2), SeqChange(1, 31)])?
-    let _ = seq_model_commit(mut db, main, fixture.events, mut model,
-        [SeqInsert(13), SeqChange(3, 33), SeqInsert(14), SeqRemove(4)])?
+    let _ = seq_model_commit(
+        mut db,
+        main,
+        fixture.events,
+        mut model,
+        [SeqInsert(12), SeqRemove(0), SeqRemove(2), SeqChange(1, 31)],
+    )?
+    let _ = seq_model_commit(
+        mut db,
+        main,
+        fixture.events,
+        mut model,
+        [SeqInsert(13), SeqChange(3, 33), SeqInsert(14), SeqRemove(4)],
+    )?
     let swept = sweep_expired(mut db, Limits(rows: 1, byte_limit: 4096))?
     if swept.rows != 1 || seq_model_apply(mut model, SeqRemove(3)) != (None, true) {
         fail("sequence fixture did not expire the replaced row")

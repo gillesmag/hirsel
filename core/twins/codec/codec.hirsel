@@ -24,14 +24,20 @@ fn floats_decode(b: Bytes, mut at: u64) -> Result[List[f64], std.codec.DecodeErr
     std.codec.take_list(b, mut at, std.codec.of_f64())
 }
 
-fn floats_schema(mut s: std.codec.Schema, c: std.codec.Codec[List[f64]]) -> Result[(),
-    std.codec.EncodeError] {
+fn floats_schema(
+    mut s: std.codec.Schema,
+    c: std.codec.Codec[List[f64]],
+) -> Result[(), std.codec.EncodeError] {
     std.codec.schema_list(mut s, std.codec.of_f64())
 }
 
 fn floats() -> std.codec.Codec[List[f64]] {
-    std.codec.make(code.describe(floats_encode), code.describe(floats_decode), code.describe(
-        floats_schema), 4)
+    std.codec.make(
+        code.describe(floats_encode),
+        code.describe(floats_decode),
+        code.describe(floats_schema),
+        4,
+    )
 }
 
 fn strings_encode(x: List[String], out: std.codec.Sink) -> Result[(), std.codec.EncodeError] {
@@ -42,14 +48,20 @@ fn strings_decode(b: Bytes, mut at: u64) -> Result[List[String], std.codec.Decod
     std.codec.take_list(b, mut at, std.codec.of_string())
 }
 
-fn strings_schema(mut s: std.codec.Schema, c: std.codec.Codec[List[String]]) -> Result[(),
-    std.codec.EncodeError] {
+fn strings_schema(
+    mut s: std.codec.Schema,
+    c: std.codec.Codec[List[String]],
+) -> Result[(), std.codec.EncodeError] {
     std.codec.schema_list(mut s, std.codec.of_string())
 }
 
 fn strings() -> std.codec.Codec[List[String]] {
-    std.codec.make(code.describe(strings_encode), code.describe(strings_decode), code.describe(
-        strings_schema), 4)
+    std.codec.make(
+        code.describe(strings_encode),
+        code.describe(strings_decode),
+        code.describe(strings_schema),
+        4,
+    )
 }
 
 type BenchError = Build(Capacity) | Encode(std.codec.EncodeError)
@@ -61,8 +73,13 @@ fn owner_of(k: u64) -> Result[String, Capacity] {
     Ok(take s)
 }
 
-fn run[T](c: std.codec.Codec[T], xs: T, mode: u64, r: u64, check: fn(T) -> u64) -> Result[u64,
-    BenchError] {
+fn run[T](
+    c: std.codec.Codec[T],
+    xs: T,
+    mode: u64,
+    r: u64,
+    check: fn(T) -> u64,
+) -> Result[u64, BenchError] {
     let mut out: Bytes = list.new()
     std.codec.encode(c, mut out, xs) ?=> Encode
     let mut sum: u64 = list.len(out)
@@ -147,8 +164,12 @@ fn number(s: String) -> u64 {
 }
 
 pub fn main(out: Stdout, argv: Args) -> Result[(), Exit] waits {
-    let (Some(w), Some(m), Some(n), Some(r)) = (args.get(argv, 0), args.get(argv, 1), args.get(argv,
-        2), args.get(argv, 3)) else {
+    let (
+        Some(w),
+        Some(m),
+        Some(n),
+        Some(r),
+    ) = (args.get(argv, 0), args.get(argv, 1), args.get(argv, 2), args.get(argv, 3)) else {
         return Error(Exit(status: 2))
     }
     let v = match bench(number(w), number(m), number(n), number(r)) {

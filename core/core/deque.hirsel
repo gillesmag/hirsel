@@ -72,8 +72,8 @@ pub fn push_back[T](mut d: Deque[T], take x: T) {
         grow(mut d)
     }
     // Opaque ring invariants make the masked index arithmetic non-failing.
-    let i = int.wrapping_add(d.head, list.len(d.ring.raw)) & int.wrapping_sub(list.capacity(
-        d.ring.raw), 1)
+    let i = int.wrapping_add(d.head, list.len(d.ring.raw))
+        & int.wrapping_sub(list.capacity(d.ring.raw), 1)
     slots_put(mut d.ring, i, take x)
 }
 
@@ -205,8 +205,8 @@ pub fn pop_back[T](mut d: Deque[T]) -> Option[T] noalloc {
     if list.len(d.ring.raw) == 0 {
         return None
     }
-    let i = int.wrapping_add(d.head, int.wrapping_sub(list.len(d.ring.raw), 1)) & int.wrapping_sub(
-        list.capacity(d.ring.raw), 1)
+    let i = int.wrapping_add(d.head, int.wrapping_sub(list.len(d.ring.raw), 1))
+        & int.wrapping_sub(list.capacity(d.ring.raw), 1)
     Some(slots_take(mut d.ring, i))
 }
 

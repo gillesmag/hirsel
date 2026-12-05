@@ -6,17 +6,17 @@
 // expect: run update(2) = 31
 // expect: run once(0) = 12
 fn read(i: u64) -> u64 {
-    let xs: Inline[u64, 3] =[7, 11, 13];
+    let xs: Inline[u64, 3] = [7, 11, 13];
     xs[i]
 }
 
 fn nested(i: u64) -> u64 {
-    let xs: Inline[Inline[u64, 2], 2] =[[3, 5],[17, 19]]
+    let xs: Inline[Inline[u64, 2], 2] = [[3, 5], [17, 19]]
     xs[i][1]
 }
 
 fn update(i: u64) -> u64 {
-    let mut xs: Inline[u64, 3] =[7, 11, 13]
+    let mut xs: Inline[u64, 3] = [7, 11, 13]
     xs[i] += 18
     xs[i]
 }
@@ -29,11 +29,11 @@ fn next(mut n: u64) -> u64 {
 
 fn once(i: u64) -> u64 {
     let mut n: u64 = i
-    let xs: Inline[u64, 2] =[11, 13]
+    let xs: Inline[u64, 2] = [11, 13]
     xs[next(mut n)] + n
 }
 
 fn unit(i: u64) {
-    let xs: Inline[(), 0] =[];
+    let xs: Inline[(), 0] = [];
     xs[i]
 }

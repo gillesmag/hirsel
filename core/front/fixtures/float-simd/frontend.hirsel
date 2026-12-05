@@ -6,8 +6,12 @@ fn arithmetic(x: Simd[f32, 8], y: Simd[f32, 8]) -> f32 {
     let a = simd.abs(simd.neg(simd.add(x, y)))
     let b = simd.sqrt(simd.div(simd.sub(x, y), simd.mul(x, y)))
     let c = simd.min(simd.max(a, b), x)
-    let mask = simd.eq(x, y) | simd.lt(x, y) | simd.le(x, y) | simd.ge(x, y) | simd.ne(x, y) |
-        simd.gt(x, y)
+    let mask = simd.eq(x, y)
+        | simd.lt(x, y)
+        | simd.le(x, y)
+        | simd.ge(x, y)
+        | simd.ne(x, y)
+        | simd.gt(x, y)
     let d = simd.select(mask & simd.is_finite(x) | simd.is_nan(y), c, y)
     simd.sum(d) + simd.reduce_min(d) + simd.reduce_max(d) + simd.dot(x, y)
 }

@@ -1,7 +1,19 @@
 fn l69_pack() -> Result[DiskIndex[u64, pages.PagePack], types.Failure] {
     let mut packs: DiskIndex[u64, pages.PagePack] = disk_index()
-    types.capacity(disk_index_put(mut packs, 7, pages.PagePack(foreign: None, class: 3, frames: 3,
-        live: 12000, payload_bytes: 13000, index: 12500), pack_edge_charge))?
+    types
+        .capacity(disk_index_put(
+        mut packs,
+        7,
+        pages.PagePack(
+            foreign: None,
+            class: 3,
+            frames: 3,
+            live: 12000,
+            payload_bytes: 13000,
+            index: 12500,
+        ),
+        pack_edge_charge,
+    ))?
     Ok(take packs)
 }
 
@@ -51,14 +63,18 @@ fn l69_ghost_watermark(frame: ReplacedFrame) -> Result[(), types.Failure] {
     let mut packs = l69_pack()?
     let mut pins: List[(u32, u64)] = list.new()
     list.push(mut pins, (1u32, 70u64))
-    map.insert(mut lineage.forks, 1u32, LineageFork(child: 1, parent: 0, watermark: 60,
-        adopted: false))
+    map.insert(
+        mut lineage.forks,
+        1u32,
+        LineageFork(child: 1, parent: 0, watermark: 60, adopted: false),
+    )
     let holders = lineage_holders(lineage.forks, pins)
     file_lineage_kill(mut lineage, holders, mut packs, 0, frame)?
     file_lineage_kill(mut lineage, holders, mut packs, 1, frame)?
     prune_lineage_forks(mut lineage.forks, list.new(), pins, list.new())
-    if l69_live(packs) != 12000 || !map.contains(lineage.forks, 1u32) || map.len(lineage.cells) !=
-        2 {
+    if l69_live(packs) != 12000
+        || !map.contains(lineage.forks, 1u32)
+        || map.len(lineage.cells) != 2 {
         fail("L69(b): a pinned ghost keeps both cells and all 12000 bytes")
     }
     prune_lineage_forks(mut lineage.forks, list.new(), list.new(), list.new())
@@ -73,8 +89,11 @@ fn l69_ghost_watermark(frame: ReplacedFrame) -> Result[(), types.Failure] {
 fn l69_adopt_origin(frame: ReplacedFrame) -> Result[(), types.Failure] {
     let mut lineage = Lineage(forks: map.new(), cells: map.new())
     let mut packs = l69_pack()?
-    map.insert(mut lineage.forks, 1u32, LineageFork(child: 1, parent: 0, watermark: 60,
-        adopted: false))
+    map.insert(
+        mut lineage.forks,
+        1u32,
+        LineageFork(child: 1, parent: 0, watermark: 60, adopted: false),
+    )
     let holders = lineage_holders(lineage.forks, list.new())
     file_lineage_kill(mut lineage, holders, mut packs, 1, frame)?
     prune_lineage_forks(mut lineage.forks, list.new(), list.new(), list.new())

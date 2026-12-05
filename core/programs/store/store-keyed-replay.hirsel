@@ -1,13 +1,17 @@
-fn decode_keyed_edits(file: String, raw: Bytes, mut at: u64) -> Result[List[format.KeyedEdit],
-    Error] {
+fn decode_keyed_edits(
+    file: String,
+    raw: Bytes,
+    mut at: u64,
+) -> Result[List[format.KeyedEdit], Error] {
     let edit_count = failure_result_from_rep(format.disk_count(file, raw, mut at, 7))?
     if edit_count == 0 {
         return Error(failure_from_rep(format.disk_fault(file, at, Malformed)))
     }
     let mut edits: List[format.KeyedEdit] = list.new()
     for _ in 0u64 .. edit_count {
-        let tree: u8 = int.truncate(failure_result_from_rep(format.disk_number(file, raw, mut at,
-            1))?)
+        let tree: u8 = int.truncate(
+            failure_result_from_rep(format.disk_number(file, raw, mut at, 1))?,
+        )
         let width = match tree {
             0 => 65u64,
             4 => 65u64,

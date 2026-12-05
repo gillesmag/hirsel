@@ -57,8 +57,14 @@ fn query(mut out: String, j: std.json.Json, path: String, at: u64) -> Result[(),
     }
 }
 
-fn document(out: Stdout, s: String, path: String, variant: String, number: u64, tx: Sender[
-    String]) -> Result[(u64, u64), m1.support.Error] waits {
+fn document(
+    out: Stdout,
+    s: String,
+    path: String,
+    variant: String,
+    number: u64,
+    tx: Sender[String],
+) -> Result[(u64, u64), m1.support.Error] waits {
     let owner = m1.support.marker(tx, m1.support.name("document", number, ""))?
     region doc {
         // Only the injection run sizes here. Ordinary runs let parse do exactly its
@@ -84,8 +90,15 @@ fn document(out: Stdout, s: String, path: String, variant: String, number: u64, 
     }
 }
 
-fn documents(out: Stdout, input: String, variant: String, tx: Sender[String], mut count: u64,
-    mut total: u64, mut checksum: u64) -> Result[(), m1.support.Error] waits {
+fn documents(
+    out: Stdout,
+    input: String,
+    variant: String,
+    tx: Sender[String],
+    mut count: u64,
+    mut total: u64,
+    mut checksum: u64,
+) -> Result[(), m1.support.Error] waits {
     let mut at: u64 = 0
     let path = m1.support.line(input, mut at)
     while at < string.byte_len(input) {
@@ -98,8 +111,12 @@ fn documents(out: Stdout, input: String, variant: String, tx: Sender[String], mu
     Ok(())
 }
 
-fn run(out: Stdout, input: String, variant: String, take tx: Sender[String]) -> Result[(),
-    m1.support.Error] waits {
+fn run(
+    out: Stdout,
+    input: String,
+    variant: String,
+    take tx: Sender[String],
+) -> Result[(), m1.support.Error] waits {
     let mut count: u64 = 0
     let mut total: u64 = 0
     let mut checksum: u64 = 0

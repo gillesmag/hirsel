@@ -32,8 +32,10 @@ fn cell_matches(before: Option[View[Bytes]], after: Option[Bytes]) -> bool {
     }
 }
 
-fn lower_cell_edit(layers: List[Arc[pages.Staged]], id: u32) -> Option[View[
-    pages.CellEdit]] in layers {
+fn lower_cell_edit(
+    layers: List[Arc[pages.Staged]],
+    id: u32,
+) -> Option[View[pages.CellEdit]] in layers {
     let mut layer = list.len(layers)
     while layer > 0 limit layer {
         layer -= 1
@@ -54,8 +56,11 @@ fn remove_cell_edit(mut cells: Map[u32, pages.CellEdit], layers: List[Arc[pages.
     }
 }
 
-fn fold_cell_edits(mut cells: Map[u32, pages.CellEdit], layers: List[Arc[pages.Staged]], newer: Map[
-    u32, pages.CellEdit]) {
+fn fold_cell_edits(
+    mut cells: Map[u32, pages.CellEdit],
+    layers: List[Arc[pages.Staged]],
+    newer: Map[u32, pages.CellEdit],
+) {
     for (id, edit) in newer {
         match edit {
             CellRevert => remove_cell_edit(mut cells, layers, id),
@@ -68,10 +73,16 @@ pub fn seal_cell_edits(mut rows: pages.DataRows, cells: Map[u32, pages.CellEdit]
     for (id, edit) in cells {
         let key = result.unwrap(catalog.prefix(id))
         match edit {
-            CellPut(value) => pages.push_data_row(mut rows, format.DataOp(key: take key,
-                value: Some(clone(value)), trim: None, prior: None)),
-            CellDelete => pages.push_data_row(mut rows, format.DataOp(key: take key, value: None,
-                trim: None, prior: None)),
+            CellPut(
+                value,
+            ) => pages.push_data_row(
+                mut rows,
+                format.DataOp(key: take key, value: Some(clone(value)), trim: None, prior: None),
+            ),
+            CellDelete => pages.push_data_row(
+                mut rows,
+                format.DataOp(key: take key, value: None, trim: None, prior: None),
+            ),
             CellRevert => (),
         }
     }
@@ -79,8 +90,14 @@ pub fn seal_cell_edits(mut rows: pages.DataRows, cells: Map[u32, pages.CellEdit]
 
 pub const CELL_INLINE: u64 = 256
 
-fn apply_cell(mut tree: pages.PageTree, key: Bytes, raw: Option[View[Bytes]], shared: Option[View[
-    Arc[Bytes]]], first: u64, mut ids: u64) -> Result[(), types.Failure] {
+fn apply_cell(
+    mut tree: pages.PageTree,
+    key: Bytes,
+    raw: Option[View[Bytes]],
+    shared: Option[View[Arc[Bytes]]],
+    first: u64,
+    mut ids: u64,
+) -> Result[(), types.Failure] {
     let mut root = {
         let Some(empty) = view tree.empty_collection else {
             fail("store: missing empty collection page")
@@ -91,31 +108,59 @@ fn apply_cell(mut tree: pages.PageTree, key: Bytes, raw: Option[View[Bytes]], sh
         Some(value) if list.len(value) <= CELL_INLINE => Some(value),
         Some(value) => {
             if let Some(contents) = shared {
-                pages.page_result(page_layout.insert_shared(mut root, list.new(), contents,
-                    tree.inline, first, mut ids))?
+                pages
+                    .page_result(page_layout.insert_shared(
+                    mut root,
+                    list.new(),
+                    contents,
+                    tree.inline,
+                    first,
+                    mut ids,
+                ))?
             } else {
-                pages.page_result(page_layout.insert(mut root, list.new(), value, None, tree.inline,
-                    first, mut ids))?
+                pages
+                    .page_result(page_layout.insert(
+                    mut root,
+                    list.new(),
+                    value,
+                    None,
+                    tree.inline,
+                    first,
+                    mut ids,
+                ))?
             }
             None
         },
         None => None,
     }
     let descriptor = pages.cell_record(root, inline)?
-    pages.page_result(page_layout.insert(mut tree.root, key, descriptor, Some(take root),
-        tree.inline, first, mut ids))
+    pages
+        .page_result(page_layout.insert(
+        mut tree.root,
+        key,
+        descriptor,
+        Some(take root),
+        tree.inline,
+        first,
+        mut ids,
+    ))
 }
 
-fn cell_edit[Event: inert + shareable + send](tx: TxState[Event], id: u32) -> Option[View[
-    pages.CellEdit]] in tx {
+fn cell_edit[Event: inert + shareable + send](
+    tx: TxState[Event],
+    id: u32,
+) -> Option[View[pages.CellEdit]] in tx {
     if let Some(edit) = map.get(tx.ops.cells, id) {
         return Some(edit)
     }
     lower_cell_edit(tx.below, id)
 }
 
-fn base_cell[Event: inert + shareable + send](tx: TxState[Event], id: u32, key: Bytes) -> Option[
-    View[Bytes]] in tx {
+fn base_cell[Event: inert + shareable + send](
+    tx: TxState[Event],
+    id: u32,
+    key: Bytes,
+) -> Option[View[Bytes]] in tx {
     let roots = tx_roots(tx)
     let (root, descriptor) = page_layout.collection_entry(roots.collections.root, key)?
     if let Some(value) = pages.inline_cell(descriptor) {
@@ -128,8 +173,11 @@ fn base_cell[Event: inert + shareable + send](tx: TxState[Event], id: u32, key: 
     page_layout.lookup(root, b"")
 }
 
-pub fn cell_current[Event: inert + shareable + send](tx: TxState[Event], id: u32, key: Bytes) ->
-    Option[View[Bytes]] in tx {
+pub fn cell_current[Event: inert + shareable + send](
+    tx: TxState[Event],
+    id: u32,
+    key: Bytes,
+) -> Option[View[Bytes]] in tx {
     match cell_edit(tx, id) {
         Some(CellPut(value)) => Some(format.staged_bytes(value)),
         Some(CellDelete) => None,
@@ -137,8 +185,12 @@ pub fn cell_current[Event: inert + shareable + send](tx: TxState[Event], id: u32
     }
 }
 
-pub fn fetch_cell[Event: inert + shareable + send](tx: TxState[Event], id: u32, take key: Bytes,
-    point: fn(take Bytes) -> Event) -> Option[View[Bytes]] in tx {
+pub fn fetch_cell[Event: inert + shareable + send](
+    tx: TxState[Event],
+    id: u32,
+    take key: Bytes,
+    point: fn(take Bytes) -> Event,
+) -> Option[View[Bytes]] in tx {
     let stored = cell_current(tx, id, key)
     if let Some(reads) = tx.reads {
         log.append(reads, point(take key))
@@ -146,8 +198,11 @@ pub fn fetch_cell[Event: inert + shareable + send](tx: TxState[Event], id: u32, 
     stored
 }
 
-pub fn stage_cell[Event: inert + shareable + send](mut tx: TxState[Event], id: u32,
-    take wanted: Option[Bytes]) -> Result[(), types.Failure] {
+pub fn stage_cell[Event: inert + shareable + send](
+    mut tx: TxState[Event],
+    id: u32,
+    take wanted: Option[Bytes],
+) -> Result[(), types.Failure] {
     let key = catalog.prefix(id)?
     let (reverts, old_width, old_charge) = {
         let current = cell_current(tx, id, key)
@@ -194,8 +249,8 @@ pub fn stage_cell[Event: inert + shareable + send](mut tx: TxState[Event], id: u
             } else {
                 0u64
             }
-            if int.saturating_add(after, tx.extra_bytes) - 16 - data_head > types.transaction_limit(
-                tx.limits) {
+            if int.saturating_add(after, tx.extra_bytes) - 16 - data_head
+                > types.transaction_limit(tx.limits) {
                 return Error(Limit(Transaction))
             }
             Some(after)
@@ -223,8 +278,14 @@ pub fn stage_cell[Event: inert + shareable + send](mut tx: TxState[Event], id: u
     Ok(())
 }
 
-pub fn readable_value(store_id: types.StoreKey, roots: pages.Roots, expected: types.StoreKey,
-    catalog_key: Bytes, catalog_page: Bytes, id: u32) -> Result[(), types.Failure] {
+pub fn readable_value(
+    store_id: types.StoreKey,
+    roots: pages.Roots,
+    expected: types.StoreKey,
+    catalog_key: Bytes,
+    catalog_page: Bytes,
+    id: u32,
+) -> Result[(), types.Failure] {
     if store_id != expected {
         return Error(Foreign)
     }

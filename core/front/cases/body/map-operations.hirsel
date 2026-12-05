@@ -99,16 +99,18 @@ fn strings() -> u64 {
 }
 
 fn refused_growth() -> u64 {
-    let r = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 383 {
-            let mut m: Map[u64, u64] = map.new()
-            for i in 0u64 .. 4u64 {
-                map.insert(mut m, i, i * 10)
+    let r = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 383 {
+                let mut m: Map[u64, u64] = map.new()
+                for i in 0u64 .. 4u64 {
+                    map.insert(mut m, i, i * 10)
+                }
+                map.insert(mut m, 4, 40)
+                0
             }
-            map.insert(mut m, 4, 40)
-            0
-        }
-    })
+        },
+    )
     match caught(take r) {
         Some(c) => c.requested * 100 + c.available,
         None => 0
@@ -130,13 +132,15 @@ fn unit_entries() -> u64 {
 }
 
 fn unit_charge() -> u64 {
-    let r = isolate(fn() -> Result[u64, Capacity] {
-        bound bytes 63 {
-            let mut m: Map[(), ()] = map.new()
-            map.insert(mut m, (), ())
-            0
-        }
-    })
+    let r = isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 63 {
+                let mut m: Map[(), ()] = map.new()
+                map.insert(mut m, (), ())
+                0
+            }
+        },
+    )
     match caught(take r) {
         Some(c) => c.requested * 100 + c.available,
         None => 0
@@ -172,7 +176,10 @@ fn two_run_keys() -> u64 {
 }
 
 fn promotion_run() -> u64 {
-    let keys: Inline[u64, 129] = [
+    let keys: Inline[
+        u64,
+        129,
+    ] = [
         0,
         140883,
         151652,

@@ -37,8 +37,8 @@ fn is_field(b: Bytes, h: http1.Head, name: String, value: String) -> bool noallo
 fn connection(b: Bytes, h: http1.Head) -> bool noalloc {
     for i in 0u64 .. h.count {
         let f = h.fields[i]
-        if http1.equal_ascii(part(b, f.name), string.as_bytes("connection")) && http1.contains(
-            part(b, f.value), string.as_bytes("upgrade")) {
+        if http1.equal_ascii(part(b, f.name), string.as_bytes("connection"))
+            && http1.contains(part(b, f.value), string.as_bytes("upgrade")) {
             return true
         }
     }
@@ -75,8 +75,8 @@ fn offers_protocol(b: Bytes, wanted: Bytes) -> bool noalloc {
 
 fn require_protocol(b: Bytes, h: http1.Head, protocol: String) -> Result[(), u16] noalloc {
     if let Some(span) = field(b, h, "sec-websocket-protocol")? {
-        if list.len(string.as_bytes(protocol)) != 0 && offers_protocol(part(b, span),
-            string.as_bytes(protocol)) {
+        if list.len(string.as_bytes(protocol)) != 0
+            && offers_protocol(part(b, span), string.as_bytes(protocol)) {
             return Ok(())
         }
     }
@@ -122,8 +122,11 @@ fn server_key(b: Bytes, h: http1.Head) -> Result[http1.Span, u16] {
 /// Checks a parsed RFC 6455 request head and returns the challenge key span.
 /// The HTTP route owns the path and body-framing checks. Pass Some(protocol)
 /// to require an exact, case-sensitive subprotocol offer.
-pub fn accept_head(b: Bytes, h: http1.Head, subprotocol: Option[String]) -> Result[http1.Span,
-    u16] {
+pub fn accept_head(
+    b: Bytes,
+    h: http1.Head,
+    subprotocol: Option[String],
+) -> Result[http1.Span, u16] {
     let key = server_key(b, h)?
     if let Some(protocol) = subprotocol {
         require_protocol(b, h, protocol)?
@@ -184,8 +187,12 @@ pub fn server_head(b: Bytes, h: http1.Head) -> Upgrade {
         return Refused(code)
     }
     let mut out: Bytes = list.new()
-    list.append(mut out, string.as_bytes(
-        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "))
+    list.append(
+        mut out,
+        string.as_bytes(
+            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ",
+        ),
+    )
     accept(mut out, part(b, key))
     if current {
         list.append(mut out, b"\r\nSec-WebSocket-Protocol: hirsel.11\r\n\r\n")
@@ -222,8 +229,8 @@ fn bearer_entry(b: Bytes) -> Result[Option[Bytes], u16] {
                 return Error(400)
             }
             let mut token: Bytes = list.new()
-            if !base64.decode_url(mut token, list.slice(b, start + k, at), false) || list.len(
-                token) == 0u64 {
+            if !base64.decode_url(mut token, list.slice(b, start + k, at), false)
+                || list.len(token) == 0u64 {
                 return Error(400)
             }
             found = Some(take token)
@@ -305,10 +312,27 @@ fn check_max(max_frame: u64) noalloc {
 /// No allocation until payload bytes arrive. Ex: `websocket.decoder(Server, 262144)`.
 pub fn decoder(role: Role, max_frame: u64) -> Decoder noalloc {
     check_max(max_frame)
-    Decoder(role, max: max_frame, header: [0; 14], have: 0, need: 2, length_end: 2, ready: false,
-        length: 0, received: 0, opcode: 0, fin: false, masked: false, fragmented: false,
-        message: list.new(), text: false, utf8: fresh_utf8(),
-        control: Control(data: [0; 125], len: 0), frames: 0, ended: false)
+    Decoder(
+        role,
+        max: max_frame,
+        header: [0; 14],
+        have: 0,
+        need: 2,
+        length_end: 2,
+        ready: false,
+        length: 0,
+        received: 0,
+        opcode: 0,
+        fin: false,
+        masked: false,
+        fragmented: false,
+        message: list.new(),
+        text: false,
+        utf8: fresh_utf8(),
+        control: Control(data: [0; 125], len: 0),
+        frames: 0,
+        ended: false,
+    )
 }
 
 /// Completed physical frames, including non-final data fragments. O(1), no
@@ -357,13 +381,17 @@ fn validate_fragment(utf: Utf8, b: Bytes) -> Option[Utf8] noalloc {
         }
         let head = option.unwrap(string.utf8_head(utf.tail[0]))
         used = order.min(n, head.width - prior)
-        match string.utf8_tail(head, prior + used, fn(offset: u64) -> u8 {
-            if offset < prior {
-                utf.tail[offset]
-            } else {
-                b[offset - prior]
-            }
-        }) {
+        match string.utf8_tail(
+            head,
+            prior + used,
+            fn(offset: u64) -> u8 {
+                if offset < prior {
+                    utf.tail[offset]
+                } else {
+                    b[offset - prior]
+                }
+            },
+        ) {
             Ok(()) => {},
             Error(Some(_)) => return None,
             Error(None) => {
@@ -412,9 +440,13 @@ fn close_error(c: Control) -> u16 noalloc {
         let Some(head) = string.utf8_head(c.data[i]) else {
             return 1007
         }
-        if let Error(_) = string.utf8_tail(head, c.len - i, fn(offset: u64) -> u8 {
-            c.data[i + offset]
-        }) {
+        if let Error(_) = string.utf8_tail(
+            head,
+            c.len - i,
+            fn(offset: u64) -> u8 {
+                c.data[i + offset]
+            },
+        ) {
             return 1007
         }
         i += head.width
@@ -442,8 +474,12 @@ fn header_check(mut d: Decoder) -> u16 noalloc {
     if a & 112 != 0 || (d.role == Server && !d.masked) || (d.role == Client && d.masked) {
         return 1002
     }
-    if d.opcode != 0 && d.opcode != 1 && d.opcode != 2 && d.opcode != 8 && d.opcode != 9 &&
-        d.opcode != 10 {
+    if d.opcode != 0
+        && d.opcode != 1
+        && d.opcode != 2
+        && d.opcode != 8
+        && d.opcode != 9
+        && d.opcode != 10 {
         return 1002
     }
     if d.opcode >= 8 && (!d.fin || b & 127 > 125) {
@@ -463,11 +499,12 @@ fn header_check(mut d: Decoder) -> u16 noalloc {
     } else {
         2
     }
-    d.need = d.length_end + if d.masked {
-        4
-    } else {
-        0
-    }
+    d.need = d.length_end
+        + if d.masked {
+            4
+        } else {
+            0
+        }
     0
 }
 
@@ -588,22 +625,36 @@ fn finish_frame(mut d: Decoder) -> Event noalloc {
 /// the current frame and cursor so the caller can close the connection.
 /// Ex: `websocket.next(mut decoder, input, mut cursor)`.
 pub fn next(mut d: Decoder, b: Bytes, mut cursor: u64) -> Event {
-    decode_next(mut d, b, mut cursor, false, scoped fn(_prefix: u64, _have: u64, _total: u64,
-        _text: bool) -> Result[u64, u16] {
-        Ok(0u64)
-    })
+    decode_next(
+        mut d,
+        b,
+        mut cursor,
+        false,
+        scoped fn(_prefix: u64, _have: u64, _total: u64, _text: bool) -> Result[u64, u16] {
+            Ok(0u64)
+        },
+    )
 }
 
 /// Runs the caller's admission check before allocating space for data.
 /// The low bytes of prefix contain up to the first eight unmasked bytes of
 /// the assembled message. The returned limit bounds the assembly capacity.
-pub fn next_admitted(mut d: Decoder, b: Bytes, mut cursor: u64, admit: scoped fn(u64, u64, u64,
-    bool) -> Result[u64, u16]) -> Event {
+pub fn next_admitted(
+    mut d: Decoder,
+    b: Bytes,
+    mut cursor: u64,
+    admit: scoped fn(u64, u64, u64, bool) -> Result[u64, u16],
+) -> Event {
     decode_next(mut d, b, mut cursor, true, admit)
 }
 
-fn decode_next(mut d: Decoder, b: Bytes, mut cursor: u64, check_admission: bool, admit: scoped fn(
-    u64, u64, u64, bool) -> Result[u64, u16]) -> Event {
+fn decode_next(
+    mut d: Decoder,
+    b: Bytes,
+    mut cursor: u64,
+    check_admission: bool,
+    admit: scoped fn(u64, u64, u64, bool) -> Result[u64, u16],
+) -> Event {
     if d.ended {
         return Ended
     }
@@ -690,8 +741,10 @@ fn decode_next(mut d: Decoder, b: Bytes, mut cursor: u64, check_admission: bool,
                 list.append(mut d.message, input)
             }
             if d.text {
-                let checked = validate_fragment(d.utf8,
-                    list.slice(d.message, start, list.len(d.message)))
+                let checked = validate_fragment(
+                    d.utf8,
+                    list.slice(d.message, start, list.len(d.message)),
+                )
                 let Some(validated) = checked else {
                     return reject(mut d, 1007)
                 }
@@ -743,27 +796,50 @@ pub fn client_encoder(max_frame: u64) -> ClientEncoder noalloc {
 
 fn encoder_state(max_frame: u64) -> EncoderState noalloc {
     check_max(max_frame)
-    EncoderState(max: max_frame, fragmented: false, total: 0, text: false, utf8: fresh_utf8(),
-        closed: false)
+    EncoderState(
+        max: max_frame,
+        fragmented: false,
+        total: 0,
+        text: false,
+        utf8: fresh_utf8(),
+        closed: false,
+    )
 }
 
 /// Validates and appends one unmasked frame. Error carries the close code.
 /// Refused allocation raises Capacity. O(payload); at most max_frame + 10 output bytes.
-pub fn encode_server(mut e: ServerEncoder, mut out: Bytes, fin: bool, opcode: u8, payload: Bytes) ->
-    Result[(), u16] {
+pub fn encode_server(
+    mut e: ServerEncoder,
+    mut out: Bytes,
+    fin: bool,
+    opcode: u8,
+    payload: Bytes,
+) -> Result[(), u16] {
     encode_frame(mut e.state, mut out, fin, opcode, payload, None)
 }
 
 /// Validates and appends one masked frame. Supply a fresh, unpredictable four-byte mask
 /// for each frame. Error carries the close code. Refused allocation raises Capacity.
 /// O(payload); at most max_frame + 14 output bytes.
-pub fn encode_client(mut e: ClientEncoder, mut out: Bytes, fin: bool, opcode: u8, payload: Bytes,
-    mask: Inline[u8, 4]) -> Result[(), u16] {
+pub fn encode_client(
+    mut e: ClientEncoder,
+    mut out: Bytes,
+    fin: bool,
+    opcode: u8,
+    payload: Bytes,
+    mask: Inline[u8, 4],
+) -> Result[(), u16] {
     encode_frame(mut e.state, mut out, fin, opcode, payload, Some(mask))
 }
 
-fn encode_frame(mut e: EncoderState, mut out: Bytes, fin: bool, opcode: u8, payload: Bytes,
-    mask: Option[Inline[u8, 4]]) -> Result[(), u16] {
+fn encode_frame(
+    mut e: EncoderState,
+    mut out: Bytes,
+    fin: bool,
+    opcode: u8,
+    payload: Bytes,
+    mask: Option[Inline[u8, 4]],
+) -> Result[(), u16] {
     if e.closed {
         return Error(1002)
     }
@@ -839,18 +915,24 @@ fn write_head(mut out: Bytes, n: u64, fin: bool, opcode: u8, masked: bool) {
     } else {
         8
     }
-    let head: u64 = 2 + wide + if masked {
-        4
-    } else {
-        0
-    }
+    let head: u64 = 2
+        + wide
+        + if masked {
+            4
+        } else {
+            0
+        }
     let needed = n + head
     list.reserve(mut out, needed)
-    let _ = list.push(mut out, opcode | if fin {
-        128
-    } else {
-        0
-    })
+    let _ = list.push(
+        mut out,
+        opcode
+            | if fin {
+                128
+            } else {
+                0
+            },
+    )
     let tag: u8 = if wide == 0 {
         int.narrow(n)
     } else if wide == 2 {
@@ -858,11 +940,15 @@ fn write_head(mut out: Bytes, n: u64, fin: bool, opcode: u8, masked: bool) {
     } else {
         127
     }
-    let _ = list.push(mut out, tag | if masked {
-        128
-    } else {
-        0
-    })
+    let _ = list.push(
+        mut out,
+        tag
+            | if masked {
+                128
+            } else {
+                0
+            },
+    )
     for i in 0u64 .. wide {
         let x: u8 = int.truncate(n >> ((wide - i - 1) * 8))
         let _ = list.push(mut out, x)
@@ -954,8 +1040,9 @@ pub fn endpoint(url: String) -> Result[Endpoint, Error] {
     }
     let scheme_bytes = string.as_bytes(text_part(url, scheme))
     let secure = http1.equal_ascii(scheme_bytes, b"wss")
-    if (!secure && !http1.equal_ascii(scheme_bytes, b"ws")) || parsed.userinfo != None ||
-        parsed.fragment != None {
+    if (!secure && !http1.equal_ascii(scheme_bytes, b"ws"))
+        || parsed.userinfo != None
+        || parsed.fragment != None {
         return Error(InvalidUrl)
     }
     let Some(host) = parsed.host else {
@@ -1010,15 +1097,16 @@ fn append_head(mut out: Bytes, data: Bytes) -> Result[(), Error] {
 }
 
 fn reserved_header(name: Bytes) -> bool noalloc {
-    http1.equal_ascii(name, string.as_bytes("host")) || http1.equal_ascii(name,
-        string.as_bytes("connection")) || http1.equal_ascii(name, string.as_bytes("upgrade")) ||
-        http1.equal_ascii(name, string.as_bytes("content-length")) || http1.equal_ascii(name,
-        string.as_bytes("transfer-encoding")) || http1.equal_ascii(name,
-        string.as_bytes("sec-websocket-version")) || http1.equal_ascii(name,
-        string.as_bytes("sec-websocket-key")) || http1.equal_ascii(name,
-        string.as_bytes("sec-websocket-accept")) || http1.equal_ascii(name,
-        string.as_bytes("sec-websocket-protocol")) || http1.equal_ascii(name,
-        string.as_bytes("sec-websocket-extensions"))
+    http1.equal_ascii(name, string.as_bytes("host"))
+        || http1.equal_ascii(name, string.as_bytes("connection"))
+        || http1.equal_ascii(name, string.as_bytes("upgrade"))
+        || http1.equal_ascii(name, string.as_bytes("content-length"))
+        || http1.equal_ascii(name, string.as_bytes("transfer-encoding"))
+        || http1.equal_ascii(name, string.as_bytes("sec-websocket-version"))
+        || http1.equal_ascii(name, string.as_bytes("sec-websocket-key"))
+        || http1.equal_ascii(name, string.as_bytes("sec-websocket-accept"))
+        || http1.equal_ascii(name, string.as_bytes("sec-websocket-protocol"))
+        || http1.equal_ascii(name, string.as_bytes("sec-websocket-extensions"))
 }
 
 fn append_protocols(mut out: Bytes, protocols: List[String]) -> Result[(), Error] {
@@ -1053,16 +1141,27 @@ fn append_protocols(mut out: Bytes, protocols: List[String]) -> Result[(), Error
 /// Generate the HTTP request for one Host authority and origin-form target from a
 /// fresh 16-byte nonce. No I/O or entropy is acquired here. The caller retains the
 /// Offer while receiving the response. Ex: `websocket.offer(e.authority, e.target, protocols, headers, nonce)?`.
-pub fn offer(host: String, target: String, take protocols: List[String], headers: List[Header],
-    nonce: Bytes) -> Result[Offer, Error] {
+pub fn offer(
+    host: String,
+    target: String,
+    take protocols: List[String],
+    headers: List[Header],
+    nonce: Bytes,
+) -> Result[Offer, Error] {
     build_offer(host, target, take protocols, headers, nonce, None)
 }
 
 /// As `offer`, with `Authorization: Bearer <token>` for a token the program holds.
 /// `headers` may not name `Authorization`, and `token` must be a nonempty field value.
 /// Ex: `websocket.offer_bearer(e.authority, e.target, protocols, headers, nonce, token)?`.
-pub fn offer_bearer(host: String, target: String, take protocols: List[String], headers: List[
-    Header], nonce: Bytes, token: Bytes) -> Result[Offer, Error] {
+pub fn offer_bearer(
+    host: String,
+    target: String,
+    take protocols: List[String],
+    headers: List[Header],
+    nonce: Bytes,
+    token: Bytes,
+) -> Result[Offer, Error] {
     if list.len(token) == 0 || !http1.valid_field(b"authorization", token) {
         return Error(InvalidRequest)
     }
@@ -1072,14 +1171,25 @@ pub fn offer_bearer(host: String, target: String, take protocols: List[String], 
 /// As `offer`, with an `Authorization: Bearer` field whose token only `open_sealed`
 /// supplies, as a `Secret` this program never reads. `open` refuses this offer.
 /// Ex: `websocket.offer_sealed(e.authority, e.target, protocols, headers, nonce)?`.
-pub fn offer_sealed(host: String, target: String, take protocols: List[String], headers: List[
-    Header], nonce: Bytes) -> Result[Offer, Error] {
+pub fn offer_sealed(
+    host: String,
+    target: String,
+    take protocols: List[String],
+    headers: List[Header],
+    nonce: Bytes,
+) -> Result[Offer, Error] {
     build_offer(host, target, take protocols, headers, nonce, Some(b""))
 }
 
 // `bearer` is the Authorization token to write, empty where `open_sealed` places it.
-fn build_offer(host: String, target: String, take protocols: List[String], headers: List[Header],
-    nonce: Bytes, bearer: Option[Bytes]) -> Result[Offer, Error] {
+fn build_offer(
+    host: String,
+    target: String,
+    take protocols: List[String],
+    headers: List[Header],
+    nonce: Bytes,
+    bearer: Option[Bytes],
+) -> Result[Offer, Error] {
     let authority = string.as_bytes(host)
     if list.len(nonce) != 16 || list.len(authority) == 0 {
         return Error(InvalidRequest)
@@ -1096,11 +1206,12 @@ fn build_offer(host: String, target: String, take protocols: List[String], heade
         5u64
     } else {
         6u64
-    } + if let None = bearer {
-        0u64
-    } else {
-        1u64
     }
+        + if let None = bearer {
+            0u64
+        } else {
+            1u64
+        }
     if list.len(headers) > 64 - mandatory {
         return Error(HeadTooLarge)
     }
@@ -1111,8 +1222,10 @@ fn build_offer(host: String, target: String, take protocols: List[String], heade
     append_head(mut out, string.as_bytes(target))?
     append_head(mut out, b" HTTP/1.1\r\nHost: ")?
     append_head(mut out, authority)?
-    append_head(mut out,
-        b"\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ")?
+    append_head(
+        mut out,
+        b"\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ",
+    )?
     append_head(mut out, key)?
     append_head(mut out, b"\r\n")?
     append_protocols(mut out, protocols)?
@@ -1141,8 +1254,15 @@ fn build_offer(host: String, target: String, take protocols: List[String], heade
         append_head(mut out, b"\r\n")?
     }
     append_head(mut out, b"\r\n")?
-    Ok(Offer(request: take out, sealed_at, key: take key, protocols: take protocols,
-        head: http1.head(), cursor: http1.response_cursor(), finished: false))
+    Ok(Offer(
+        request: take out,
+        sealed_at,
+        key: take key,
+        protocols: take protocols,
+        head: http1.head(),
+        cursor: http1.response_cursor(),
+        finished: false,
+    ))
 }
 
 pub fn request(o: Offer) -> View[Bytes] in o noalloc {
@@ -1312,8 +1432,13 @@ fn check_deadline(c: Clock, deadline: u64) -> Result[(), Error] noalloc {
 /// stays in `read_ahead` from `cursor`. An `offer_sealed` offer is `InvalidRequest`
 /// before any byte. Alloc: http1.HEAD_MAX + 8192 bytes.
 /// Ex: `websocket.open(take r, take w, take offer, clock, deadline)?`.
-pub fn open(take input: ReadHalf, take output: WriteHalf, take opening: Offer, clock: Clock,
-    deadline: u64) -> Result[Opened, Error] waits {
+pub fn open(
+    take input: ReadHalf,
+    take output: WriteHalf,
+    take opening: Offer,
+    clock: Clock,
+    deadline: u64,
+) -> Result[Opened, Error] waits {
     let mut writer = take output
     if opening.sealed_at != None {
         return Error(InvalidRequest)
@@ -1330,8 +1455,14 @@ pub fn open(take input: ReadHalf, take output: WriteHalf, take opening: Offer, c
 /// (TLS-5). A half that is not TLS, or whose verified name the secret's `tls_send`
 /// patterns do not cover, is `Network(Denied)` before any byte.
 /// Ex: `websocket.open_sealed(take r, take w, take offer, take token, clock, deadline)?`.
-pub fn open_sealed(take input: ReadHalf, take output: WriteHalf, take opening: Offer,
-    take token: Secret, clock: Clock, deadline: u64) -> Result[Opened, Error] waits {
+pub fn open_sealed(
+    take input: ReadHalf,
+    take output: WriteHalf,
+    take opening: Offer,
+    take token: Secret,
+    clock: Clock,
+    deadline: u64,
+) -> Result[Opened, Error] waits {
     let mut writer = take output
     let Some(at) = opening.sealed_at else {
         return Error(InvalidRequest)
@@ -1344,15 +1475,21 @@ pub fn open_sealed(take input: ReadHalf, take output: WriteHalf, take opening: O
     list.push(mut marks, 0)
     list.push(mut marks, 0)
     list.push(mut marks, 0)
-    if let Error(e) = tls.send_secret(mut writer, opening.request, secrets, marks,
-        At(clock, deadline)) {
+    if let Error(
+        e,
+    ) = tls.send_secret(mut writer, opening.request, secrets, marks, At(clock, deadline)) {
         return Error(Network(e))
     }
     answered(take input, take writer, take opening, clock, deadline)
 }
 
-fn answered(take input: ReadHalf, take output: WriteHalf, take opening: Offer, clock: Clock,
-    deadline: u64) -> Result[Opened, Error] waits {
+fn answered(
+    take input: ReadHalf,
+    take output: WriteHalf,
+    take opening: Offer,
+    clock: Clock,
+    deadline: u64,
+) -> Result[Opened, Error] waits {
     let mut reader = take input
     let mut writer = take output
     let mut o = take opening
@@ -1367,8 +1504,16 @@ fn answered(take input: ReadHalf, take output: WriteHalf, take opening: Offer, c
         match response(mut o, buffer) {
             Pending => {},
             Refused(take error) => return Error(take error),
-            Accepted(cursor, take protocol) => return Ok(Opened(input: take reader,
-                output: take writer, read_ahead: take buffer, cursor, protocol: take protocol)),
+            Accepted(
+                cursor,
+                take protocol,
+            ) => return Ok(Opened(
+                input: take reader,
+                output: take writer,
+                read_ahead: take buffer,
+                cursor,
+                protocol: take protocol,
+            )),
         }
     }
 }
@@ -1377,10 +1522,12 @@ fn dial(n: Net, peer: Endpoint, c: Clock, deadline: u64) -> Result[Socket, Error
     check_deadline(c, deadline)?
     let until = At(c, deadline)
     if let Ok(ip) = net.parse_ip(peer.host) {
-        return result.map_err(host.connect(n, Addr(ip, port: peer.port), until), fn(
-            take error: NetError) -> Error {
-            Network(error)
-        })
+        return result.map_err(
+            host.connect(n, Addr(ip, port: peer.port), until),
+            fn(take error: NetError) -> Error {
+                Network(error)
+            },
+        )
     }
     let mut peers: List[Ip] = list.new()
     match net.lookup(n, mut peers, peer.host, until) {
@@ -1404,8 +1551,13 @@ fn dial(n: Net, peer: Endpoint, c: Clock, deadline: u64) -> Result[Socket, Error
     Error(Network(failure))
 }
 
-fn open_transport(n: Net, peer: Endpoint, trust: Option[Trust], c: Clock, deadline: u64) -> Result[(
-    ReadHalf, WriteHalf), Error] waits {
+fn open_transport(
+    n: Net,
+    peer: Endpoint,
+    trust: Option[Trust],
+    c: Clock,
+    deadline: u64,
+) -> Result[(ReadHalf, WriteHalf), Error] waits {
     if !peer.secure {
         let stream = dial(n, peer, c, deadline)?
         return Ok(net.split(take stream))
@@ -1428,16 +1580,27 @@ fn client_frames(max_payload: u64) -> Result[Frames, u16] noalloc {
     if max_payload < 128 || max_payload & (max_payload - 1) != 0 {
         return Error(1009)
     }
-    Ok(Frames(decoder: decoder(Client, max_payload), limit: max_payload, read_ended: false,
-        close_written: false))
+    Ok(Frames(
+        decoder: decoder(Client, max_payload),
+        limit: max_payload,
+        read_ended: false,
+        close_written: false,
+    ))
 }
 
 /// Opens TCP or verified TLS, sends the upgrade and preserves the first frame
 /// bytes. One absolute monotonic deadline covers DNS, TCP, TLS and the 101.
 /// `wss` needs `trust`; a `Net` needs Resolve for a name, Connect, and Tls for wss.
 /// Ex: `websocket.connect(n, Some(System), c, r, "wss://feed.example/s", take config, deadline)?`.
-pub fn connect(n: Net, trust: Option[Trust], clock: Clock, random: Random, url: String,
-    take config: Config, deadline: u64) -> Result[(Session, Option[String]), Error] waits {
+pub fn connect(
+    n: Net,
+    trust: Option[Trust],
+    clock: Clock,
+    random: Random,
+    url: String,
+    take config: Config,
+    deadline: u64,
+) -> Result[(Session, Option[String]), Error] waits {
     check_deadline(clock, deadline)?
     let peer = endpoint(url)?
     let Config(max_payload, protocols: take protocols, headers: take headers) = take config
@@ -1446,10 +1609,22 @@ pub fn connect(n: Net, trust: Option[Trust], clock: Clock, random: Random, url: 
     host.random(random, mut nonce)
     let opening = offer(peer.authority, peer.target, take protocols, headers, nonce)?
     let (take input, take output) = open_transport(n, peer, trust, clock, deadline)?
-    let Opened(input: take reader, output: take writer, read_ahead: take buffer, cursor,
-        protocol: take protocol) = open(take input, take output, take opening, clock, deadline)?
-    Ok((Session(transport: Some(Transport(input: take reader, output: take writer)),
-        input: take buffer, cursor, frames: take state), take protocol))
+    let Opened(
+        input: take reader,
+        output: take writer,
+        read_ahead: take buffer,
+        cursor,
+        protocol: take protocol,
+    ) = open(take input, take output, take opening, clock, deadline)?
+    Ok((
+        Session(
+            transport: Some(Transport(input: take reader, output: take writer)),
+            input: take buffer,
+            cursor,
+            frames: take state,
+        ),
+        take protocol,
+    ))
 }
 
 fn clear_input(mut session: Session) noalloc {
@@ -1471,10 +1646,14 @@ pkg fn fresh_mask(random: Random) -> Inline[u8, 4] {
 }
 
 // A Pong can still answer a Ping after a local Close and before the peer's Close.
-fn client_frame(mut state: Frames, kind: Kind, payload: Bytes, mask: Inline[u8, 4]) -> Result[Bytes,
-    u16] {
-    if state.close_written && (kind != PongFrame || state.read_ended) || state.read_ended && kind !=
-        CloseFrame {
+fn client_frame(
+    mut state: Frames,
+    kind: Kind,
+    payload: Bytes,
+    mask: Inline[u8, 4],
+) -> Result[Bytes, u16] {
+    if state.close_written && (kind != PongFrame || state.read_ended)
+        || state.read_ended && kind != CloseFrame {
         return Error(1002)
     }
     let opcode: u8 = match kind {
@@ -1495,12 +1674,18 @@ fn client_frame(mut state: Frames, kind: Kind, payload: Bytes, mask: Inline[u8, 
 
 /// Sends one complete masked frame with four fresh bytes from `random`, closing
 /// the stream on write failure. Ex: `websocket.send(mut s, TextFrame, b"hi", c, r, deadline)?`.
-pub fn send(mut session: Session, kind: Kind, payload: Bytes, clock: Clock, random: Random,
-    deadline: u64) -> Result[(), Error] waits {
+pub fn send(
+    mut session: Session,
+    kind: Kind,
+    payload: Bytes,
+    clock: Clock,
+    random: Random,
+    deadline: u64,
+) -> Result[(), Error] waits {
     let result = if let Some(mut transport) = session.transport {
         check_deadline(clock, deadline)?
-        let wire = client_frame(mut session.frames, kind, payload, fresh_mask(
-            random)) ?=> InvalidFrame
+        let wire = client_frame(mut session.frames, kind, payload, fresh_mask(random))
+            ?=> InvalidFrame
         http.write_wire(mut transport.output, wire, b"", clock, deadline)
     } else {
         return Error(Closed)
@@ -1570,8 +1755,12 @@ fn close_payload(code: u16) -> Bytes {
 /// A read timeout preserves partial input. A protocol failure sends Close
 /// under the same deadline, then releases both halves.
 /// Ex: `websocket.receive(mut s, c, r, deadline)?`.
-pub fn receive(mut session: Session, clock: Clock, random: Random, deadline: u64) -> Result[
-    Received, Error] waits {
+pub fn receive(
+    mut session: Session,
+    clock: Clock,
+    random: Random,
+    deadline: u64,
+) -> Result[Received, Error] waits {
     if let None = session.transport {
         return Error(Closed)
     }
@@ -1581,8 +1770,9 @@ pub fn receive(mut session: Session, clock: Clock, random: Random, deadline: u64
             Text(take b) => return Ok(Text(take b)),
             Message(take b) => return Ok(Binary(take b)),
             Ping(c) => {
-                if let Error(take error) = send(mut session, PongFrame, control_bytes(c), clock,
-                    random, deadline) {
+                if let Error(
+                    take error,
+                ) = send(mut session, PongFrame, control_bytes(c), clock, random, deadline) {
                     retire(mut session)
                     return Error(take error)
                 }
@@ -1592,8 +1782,9 @@ pub fn receive(mut session: Session, clock: Clock, random: Random, deadline: u64
                 session.frames.read_ended = true
                 let b = control_bytes(c)
                 if !session.frames.close_written {
-                    if let Error(take error) = send(mut session, CloseFrame, b, clock, random,
-                        deadline) {
+                    if let Error(
+                        take error,
+                    ) = send(mut session, CloseFrame, b, clock, random, deadline) {
                         retire(mut session)
                         return Error(take error)
                     }
@@ -1604,8 +1795,14 @@ pub fn receive(mut session: Session, clock: Clock, random: Random, deadline: u64
             Reject(code) => {
                 session.frames.read_ended = true
                 if !session.frames.close_written {
-                    let _ = send(mut session, CloseFrame, close_payload(code), clock, random,
-                        deadline)
+                    let _ = send(
+                        mut session,
+                        CloseFrame,
+                        close_payload(code),
+                        clock,
+                        random,
+                        deadline,
+                    )
                 }
                 retire(mut session)
                 return Error(Protocol(code))

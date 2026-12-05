@@ -50,8 +50,12 @@ pub opaque type Seed {
 /// `Migrate`, a store that holds `name` with this key schema and with stored
 /// value schemas that `V` reads gives the seed its rows, and the seed drops
 /// the table. Any other store gives a former table with no rows.
-pub fn former_table[K, V](mut d: Declare, name: String, take key: std.codec.Key[K],
-    take value: std.codec.Codec[V]) -> Result[FormerTable[K, V], Error] {
+pub fn former_table[K, V](
+    mut d: Declare,
+    name: String,
+    take key: std.codec.Key[K],
+    take value: std.codec.Codec[V],
+) -> Result[FormerTable[K, V], Error] {
     let Some((take lookup_key, c)) = former_table_lookup_bytes(mut d, name)? else {
         return Ok(FormerTable(name: clone(name), table: None))
     }
@@ -68,17 +72,32 @@ pub fn former_table[K, V](mut d: Declare, name: String, take key: std.codec.Key[
         d.plan.evolution.stopped = true
         return Error(Schema(0))
     }
-    let (take handle, take page) = named_table_handle_handles(d.plan.schema.roots.catalog,
-        take lookup_key)?
-    Ok(FormerTable(name: clone(name), table: Some(Table(store: d.plan.store, id: c.id,
-        catalog_key: take handle, catalog_page: take page, key: take key, readers: take resolved))))
+    let (
+        take handle,
+        take page,
+    ) = named_table_handle_handles(d.plan.schema.roots.catalog, take lookup_key)?
+    Ok(FormerTable(
+        name: clone(name),
+        table: Some(Table(
+            store: d.plan.store,
+            id: c.id,
+            catalog_key: take handle,
+            catalog_page: take page,
+            key: take key,
+            readers: take resolved,
+        )),
+    ))
 }
 
 /// States the table `name` as a seed's target (§1.2 "Seeding tables"), with
 /// the key and value its declaration below gives it. Exactly one seed owns
 /// it. A target stated below the declaration of `name` is refused (SE210).
-pub fn seed_target[K, V](mut d: Declare, name: String, take key: std.codec.Key[K],
-    take value: std.codec.Codec[V]) -> Result[Target[K, V], Error] {
+pub fn seed_target[K, V](
+    mut d: Declare,
+    name: String,
+    take key: std.codec.Key[K],
+    take value: std.codec.Codec[V],
+) -> Result[Target[K, V], Error] {
     let mut key_schema: Bytes = list.new()
     std.codec.key_schema(key, mut key_schema) ?=> |_| Schema(0)
     let mut schema: Bytes = list.new()
@@ -100,11 +119,17 @@ pub fn owns[K, V](t: Target[K, V]) -> Owned {
 /// holds some is refused (SE211).
 /// Two rows that emit one target key with different values are refused
 /// (SE303). A fold that returns an error fails the declaration.
-pub fn seed_from[K, V, E: inert + send, A](mut d: Declare, name: String, source: Table[K, V],
-    filled: List[Owned], reads: ReadList, env: E, fold: StaticFn[fn(mut Seed, mut Lookup, E, K,
-    take V) -> Result[(), A]]) -> Result[(), Error] {
-    if !types.same(d.plan.store.hi, d.plan.store.lo, source.store.hi, source.store.lo) ||
-        !map.contains(d.tables, source.id) {
+pub fn seed_from[K, V, E: inert + send, A](
+    mut d: Declare,
+    name: String,
+    source: Table[K, V],
+    filled: List[Owned],
+    reads: ReadList,
+    env: E,
+    fold: StaticFn[fn(mut Seed, mut Lookup, E, K, take V) -> Result[(), A]],
+) -> Result[(), Error] {
+    if !types.same(d.plan.store.hi, d.plan.store.lo, source.store.hi, source.store.lo)
+        || !map.contains(d.tables, source.id) {
         return Error(Foreign)
     }
     run_seed(mut d, name, Some(clone(source)), None, filled, reads, env, fold)
@@ -112,9 +137,15 @@ pub fn seed_from[K, V, E: inert + send, A](mut d: Declare, name: String, source:
 
 /// `seed_from` the rows of a former table, which the seed then drops. A
 /// target may have the former table's name: the seed rekeys it.
-pub fn seed_from_former[K, V, E: inert + send, A](mut d: Declare, name: String, source: FormerTable[
-    K, V], filled: List[Owned], reads: ReadList, env: E, fold: StaticFn[fn(mut Seed, mut Lookup, E,
-    K, take V) -> Result[(), A]]) -> Result[(), Error] {
+pub fn seed_from_former[K, V, E: inert + send, A](
+    mut d: Declare,
+    name: String,
+    source: FormerTable[K, V],
+    filled: List[Owned],
+    reads: ReadList,
+    env: E,
+    fold: StaticFn[fn(mut Seed, mut Lookup, E, K, take V) -> Result[(), A]],
+) -> Result[(), Error] {
     let dropped: Option[String] = match source.table {
         Some(_) => Some(clone(source.name)),
         None => None,
@@ -132,9 +163,16 @@ pub fn emit[K, V](mut out: Seed, t: Target[K, V], key: K, value: V) -> Result[()
     emit_bytes(mut out, at, take encoded, take raw)
 }
 
-fn run_seed[K, V, E: inert + send, A](mut d: Declare, name: String, take source: Option[Table[K,
-    V]], dropped: Option[String], filled: List[Owned], reads: ReadList, env: E, fold: StaticFn[fn(
-    mut Seed, mut Lookup, E, K, take V) -> Result[(), A]]) -> Result[(), Error] {
+fn run_seed[K, V, E: inert + send, A](
+    mut d: Declare,
+    name: String,
+    take source: Option[Table[K, V]],
+    dropped: Option[String],
+    filled: List[Owned],
+    reads: ReadList,
+    env: E,
+    fold: StaticFn[fn(mut Seed, mut Lookup, E, K, take V) -> Result[(), A]],
+) -> Result[(), Error] {
     failure_result_from_rep(catalog.declaration_name(name))?
     if d.failed {
         return Error(MigrationFault)
@@ -146,8 +184,9 @@ fn run_seed[K, V, E: inert + send, A](mut d: Declare, name: String, take source:
             return Error(Foreign)
         }
         if let Some(_) = d.targets[owned.slot].owner {
-            return Error(
-                Exists(failure_result_from_rep(catalog.named(d.targets[owned.slot].name))?))
+            return Error(Exists(
+                failure_result_from_rep(catalog.named(d.targets[owned.slot].name))?,
+            ))
         }
         d.targets[owned.slot].owner = Some(clone(name))
         list.push(mut slots, owned.slot)
@@ -199,8 +238,11 @@ fn run_seed[K, V, E: inert + send, A](mut d: Declare, name: String, take source:
     }
     if stored_rows(d.plan, t.id) == 0 && !recording {
         if let Some(_) = dropped {
-            stage_drop_table_key(mut d.plan, failure_result_from_rep(types.copied(t.catalog_key))?,
-                t.id)?
+            stage_drop_table_key(
+                mut d.plan,
+                failure_result_from_rep(types.copied(t.catalog_key))?,
+                t.id,
+            )?
         }
         d.failed = false
         return Ok(())
@@ -214,10 +256,14 @@ fn run_seed[K, V, E: inert + send, A](mut d: Declare, name: String, take source:
     let scope = lookup_scope(d, reads)
     let input = copy_env(t)
     let carried = copy_env(env)
-    let invoke: SeedFold = fn(mut output: Seed, mut pass: RowPass, key: Bytes, raw: Bytes) ->
-        Result[(), Error] {
-        let decoded = failure_result_from_rep(catalog.decoded(std.codec.decode_key(input.key,
-            key)))?
+    let invoke: SeedFold = fn(
+        mut output: Seed,
+        mut pass: RowPass,
+        key: Bytes,
+        raw: Bytes,
+    ) -> Result[(), Error] {
+        let decoded = failure_result_from_rep(catalog
+            .decoded(std.codec.decode_key(input.key, key)))?
         let value = row_value(input.readers, input.id, raw)?
         let mut l = run_lookup(scope, pass)
         output.source = clone(key)
@@ -246,9 +292,19 @@ fn run_seed[K, V, E: inert + send, A](mut d: Declare, name: String, take source:
         Ok(rows_read) => rows_read,
         Error(Changed(take key)) => {
             let rows = stored_rows(d.plan, t.id)
-            list.push(mut d.plan.evolution.refusals, EvolutionRefusal(reason: ReadsOver(take key),
-                collection: clone(name), index: None, path: string.new(), schema: None, rows: rows,
-                stored: string.new(), declared: string.new()))
+            list.push(
+                mut d.plan.evolution.refusals,
+                EvolutionRefusal(
+                    reason: ReadsOver(take key),
+                    collection: clone(name),
+                    index: None,
+                    path: string.new(),
+                    schema: None,
+                    rows: rows,
+                    stored: string.new(),
+                    declared: string.new(),
+                ),
+            )
             d.plan.evolution.stopped = true
             return Error(MigrationFault)
         },
@@ -256,25 +312,49 @@ fn run_seed[K, V, E: inert + send, A](mut d: Declare, name: String, take source:
     }
     if let Some((take target_name, take conflict)) = replace(mut out.conflict, None) {
         let rows = stored_rows(d.plan, t.id)
-        list.push(mut d.plan.evolution.refusals, EvolutionRefusal(
-            reason: SeedConflict(take conflict), collection: clone(target_name), index: None,
-            path: string.new(), schema: None, rows: rows, stored: string.new(),
-            declared: string.new()))
+        list.push(
+            mut d.plan.evolution.refusals,
+            EvolutionRefusal(
+                reason: SeedConflict(take conflict),
+                collection: clone(target_name),
+                index: None,
+                path: string.new(),
+                schema: None,
+                rows: rows,
+                stored: string.new(),
+                declared: string.new(),
+            ),
+        )
         d.plan.evolution.stopped = true
         return Error(Conflict(failure_result_from_rep(catalog.named(target_name))?))
     }
     if let Some(_) = dropped {
-        stage_drop_table_key(mut d.plan, failure_result_from_rep(types.copied(t.catalog_key))?,
-            t.id)?
+        stage_drop_table_key(
+            mut d.plan,
+            failure_result_from_rep(types.copied(t.catalog_key))?,
+            t.id,
+        )?
     }
     let mut cause = string.from("seed ")
     string.push(mut cause, name)
     stage_seed_targets(mut d.plan, d.base.catalog, d.targets, take out, cause, read)?
     if let Some(mut builds) = d.plan.row_builds {
-        let program = SeedProgram(fold: take invoke, names: take names, slots: take slots,
-            writes: empty_links())
-        list.push(mut builds, PreparedRows(name: clone(name), source: t.id, target: first_target,
-            program: FoldRows(take program), reads: empty_links()))
+        let program = SeedProgram(
+            fold: take invoke,
+            names: take names,
+            slots: take slots,
+            writes: empty_links(),
+        )
+        list.push(
+            mut builds,
+            PreparedRows(
+                name: clone(name),
+                source: t.id,
+                target: first_target,
+                program: FoldRows(take program),
+                reads: empty_links(),
+            ),
+        )
     }
     d.failed = false
     Ok(())
@@ -292,15 +372,33 @@ fn seed_output(names: List[String], slots: List[u64], plan: catalog.SchemaPlan) 
         list.push(mut sources, list.new())
         list.push(mut keys, map.new())
     }
-    Seed(names: clone(names), slots: clone(slots), written: take written, sources: take sources,
-        keys: take keys, source: list.new(), limit: plan.value_limit, workspace: plan.live,
-        ceiling: plan.ceiling, conflict: None)
+    Seed(
+        names: clone(names),
+        slots: clone(slots),
+        written: take written,
+        sources: take sources,
+        keys: take keys,
+        source: list.new(),
+        limit: plan.value_limit,
+        workspace: plan.live,
+        ceiling: plan.ceiling,
+        conflict: None,
+    )
 }
 
-fn fold_rows(plan: SchemaPlan, id: u32, mut out: Seed, invoke: SeedFold,
-    mut lookup_counts: LookupCounts) -> Result[u64, Error] {
-    let Some(source_root) = page_layout.collection_child(plan.schema.roots.collections.root,
-        failure_result_from_rep(catalog.prefix(id))?) else {
+fn fold_rows(
+    plan: SchemaPlan,
+    id: u32,
+    mut out: Seed,
+    invoke: SeedFold,
+    mut lookup_counts: LookupCounts,
+) -> Result[u64, Error] {
+    let Some(
+        source_root,
+    ) = page_layout.collection_child(
+        plan.schema.roots.collections.root,
+        failure_result_from_rep(catalog.prefix(id))?,
+    ) else {
         return Error(Stale(id))
     }
     let mut pass = row_pass(plan.staged_map, plan.schema.roots.collections, plan.first_table, false)
@@ -308,10 +406,12 @@ fn fold_rows(plan: SchemaPlan, id: u32, mut out: Seed, invoke: SeedFold,
     let mut rows = page_layout.cursor_open(source_root, None, true, false)
     loop forever {
         // Unbounded: folds each source row until rows run out.
-        let step = page_layout.cursor_read(mut rows, scoped fn(key: Bytes, raw: Bytes) -> Result[(
-            Bytes, Bytes), types.Failure] {
-            Ok((types.copied(key)?, types.copied(raw)?))
-        })
+        let step = page_layout.cursor_read(
+            mut rows,
+            scoped fn(key: Bytes, raw: Bytes) -> Result[(Bytes, Bytes), types.Failure] {
+                Ok((types.copied(key)?, types.copied(raw)?))
+            },
+        )
         let Some(take found) = take step else {
             break
         }
@@ -328,8 +428,14 @@ fn fold_rows(plan: SchemaPlan, id: u32, mut out: Seed, invoke: SeedFold,
 
 // Build each target the seed owns as a new table with one schema number,
 // from the rows its fold emitted (§6.6).
-fn stage_seed_targets(mut plan: SchemaPlan, base_catalog: pages.PageTree, targets: List[SeedTarget],
-    take out: Seed, cause: String, read: u64) -> Result[(), Error] {
+fn stage_seed_targets(
+    mut plan: SchemaPlan,
+    base_catalog: pages.PageTree,
+    targets: List[SeedTarget],
+    take out: Seed,
+    cause: String,
+    read: u64,
+) -> Result[(), Error] {
     let mut seeded = take out
     let mut roots = pages.share_roots(plan.schema.roots)
     let mut ids = plan.schema.next_node
@@ -347,8 +453,14 @@ fn stage_seed_targets(mut plan: SchemaPlan, base_catalog: pages.PageTree, target
         }
         next_id = after
         let mut schemas: List[catalog.ValueSchema] = list.new()
-        list.push(mut schemas, catalog.ValueSchema(number: 0,
-            fingerprint: std.codec.fingerprint_of(held.schema), schema: clone(held.schema)))
+        list.push(
+            mut schemas,
+            catalog.ValueSchema(
+                number: 0,
+                fingerprint: std.codec.fingerprint_of(held.schema),
+                schema: clone(held.schema),
+            ),
+        )
         let origin = match pages.get_page_row(base_catalog, k) {
             Some(original) => {
                 let prior = decode_catalog(original)?
@@ -359,9 +471,17 @@ fn stage_seed_targets(mut plan: SchemaPlan, base_catalog: pages.PageTree, target
             },
             None => id,
         }
-        let raw = encode_catalog(indexes.Catalog(record: CatalogTable, id: id, owner: 0, epoch: 1,
-            key: clone(held.key_schema), schemas: take schemas, next: 1,
-            by: failure_result_from_rep(catalog.prefix(origin))?, revision: list.new()))?
+        let raw = encode_catalog(indexes.Catalog(
+            record: CatalogTable,
+            id: id,
+            owner: 0,
+            epoch: 1,
+            key: clone(held.key_schema),
+            schemas: take schemas,
+            next: 1,
+            by: failure_result_from_rep(catalog.prefix(origin))?,
+            revision: list.new(),
+        ))?
         live_bytes = int.saturating_add(live_bytes, 126 + txn.entry(k, raw))
         let mut rows = replace(mut seeded.written[at], list.new())
         for row in rows {
@@ -371,17 +491,34 @@ fn stage_seed_targets(mut plan: SchemaPlan, base_catalog: pages.PageTree, target
         failure_result_from_rep(maintenance.sort_bulk_rows(mut rows))?
         let written = list.len(rows)
         if written == 0 {
-            failure_result_from_rep(
-                catalog.define_store_collection(mut roots.collections, id, 1, mut ids))?
+            failure_result_from_rep(catalog.define_store_collection(
+                mut roots.collections,
+                id,
+                1,
+                mut ids,
+            ))?
         } else {
-            failure_result_from_rep(
-                catalog.bulk_store_collection(mut roots.collections, id, 1, rows, mut ids))?
+            failure_result_from_rep(catalog.bulk_store_collection(
+                mut roots.collections,
+                id,
+                1,
+                rows,
+                mut ids,
+            ))?
         }
         roots = failure_result_from_rep(catalog.catalog_insert(mut ids, roots, k, raw))?
         if plan.evolution.planning {
-            list.push(mut plan.evolution.builds, Build(
-                table: failure_result_from_rep(catalog.named(held.name))?, index: None,
-                cause: Some(clone(cause)), read: read, written: written, deferred: None))
+            list.push(
+                mut plan.evolution.builds,
+                Build(
+                    table: failure_result_from_rep(catalog.named(held.name))?,
+                    index: None,
+                    cause: Some(clone(cause)),
+                    read: read,
+                    written: written,
+                    deferred: None,
+                ),
+            )
         }
     }
     if !plan.schema.retained {

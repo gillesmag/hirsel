@@ -55,8 +55,12 @@ pub fn armed(d: Driver) -> Timers {
 }
 
 // Applies one input and re-arms both waits. A due or retry alarm is a tick at `now`.
-pub fn step(mut h: Host, mut d: Driver, take input: Input, now: Now) -> List[
-    launcher.Request] waits {
+pub fn step(
+    mut h: Host,
+    mut d: Driver,
+    take input: Input,
+    now: Now,
+) -> List[launcher.Request] waits {
     let out = match take input {
         Got(take e) => event(mut h, take e, now),
         DueAt(_) => tick(mut h, now),
@@ -66,8 +70,11 @@ pub fn step(mut h: Host, mut d: Driver, take input: Input, now: Now) -> List[
             Error(_) => list.new()
         },
         Asked(conn, principal, body) => asked(mut h, conn, principal, body, now),
-        JournalAsked(session, take request, take reply) => journal_request(mut h, session,
-            take request, take reply),
+        JournalAsked(
+            session,
+            take request,
+            take reply,
+        ) => journal_request(mut h, session, take request, take reply),
         PlacementReply(conn, take reply) => {
             say(mut h, conn, take reply, true)
             list.new()
@@ -143,8 +150,9 @@ fn retry_allowed(h: Host, name: String) -> bool waits {
 pub fn timers(h: Host) -> Timers waits {
     let read_handle = result.unwrap(store.reader(h.db, 0u64))
     let mut wall: Option[u64] = None
-    if let Ok(take scanned) = store.scan(read_handle, store.snapshot(h.db), h.t.due, Unbounded,
-        Unbounded) {
+    if let Ok(
+        take scanned,
+    ) = store.scan(read_handle, store.snapshot(h.db), h.t.due, Unbounded, Unbounded) {
         let mut rows = take scanned
         while let Ok(Some((k, _))) = store.next(read_handle, mut rows) {
             if let None = queued_at(h, k.name) {
@@ -159,10 +167,12 @@ pub fn timers(h: Host) -> Timers waits {
     for (name, v) in h.vol {
         if let Some(adm) = v.admit {
             if let Some(deadline) = active_admission_deadline(adm) {
-                wall = Some(match wall {
-                    Some(at) => order.min(at, deadline),
-                    None => deadline,
-                })
+                wall = Some(
+                    match wall {
+                        Some(at) => order.min(at, deadline),
+                        None => deadline,
+                    },
+                )
             }
         }
         if let Some(at) = v.retry_at {
@@ -176,10 +186,12 @@ pub fn timers(h: Host) -> Timers waits {
         }
     }
     for admission in h.publishes {
-        wall = Some(match wall {
-            Some(at) => order.min(at, admission.deadline),
-            None => admission.deadline,
-        })
+        wall = Some(
+            match wall {
+                Some(at) => order.min(at, admission.deadline),
+                None => admission.deadline,
+            },
+        )
     }
     Timers(wall_ms: wall, mono_ns: journal_timer(h, link_timer(h, mono)))
 }
@@ -215,8 +227,10 @@ fn expire_admissions(mut h: Host, now_ms: u64, mut out: List[launcher.Request]) 
         }
         vol_put(mut h, name, take v)
         if let Describing(_) = adm.stage {
-            let child = launcher.Child(group: group_of(name, adm.incarnation),
-                role: Describe(adm.attempt))
+            let child = launcher.Child(
+                group: group_of(name, adm.incarnation),
+                role: Describe(adm.attempt),
+            )
             list.push(mut out, Kill(take child))
         }
         if !is_receiving(adm.stage) {
@@ -242,8 +256,9 @@ fn due_wakes(mut h: Host, now: Now, mut out: List[launcher.Request]) waits {
     let read_handle = result.unwrap(store.reader(h.db, 0u64))
     let mut due: List[DueKey] = list.new()
     {
-        let Ok(take scanned) = store.scan(read_handle, store.snapshot(h.db), h.t.due, Unbounded,
-            Unbounded) else {
+        let Ok(
+            take scanned,
+        ) = store.scan(read_handle, store.snapshot(h.db), h.t.due, Unbounded, Unbounded) else {
             return
         }
         let mut rows = take scanned

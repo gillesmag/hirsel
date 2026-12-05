@@ -35,8 +35,17 @@ fn wrote(r: Result[(), WriteError]) -> bool {
 // The file a/f after its writes: "hello" at 0, "xy" at 8 (5 to 7 zero filled),
 // then three zeros at 2: h e 0 0 0 0 0 0 x y.
 fn written(b: Bytes) -> bool {
-    list.len(b) == 10 && b[0] == b'h' && b[1] == b'e' && b[2] == 0 && b[3] == 0 && b[4] == 0 &&
-        b[5] == 0 && b[6] == 0 && b[7] == 0 && b[8] == b'x' && b[9] == b'y'
+    list.len(b) == 10
+        && b[0] == b'h'
+        && b[1] == b'e'
+        && b[2] == 0
+        && b[3] == 0
+        && b[4] == 0
+        && b[5] == 0
+        && b[6] == 0
+        && b[7] == 0
+        && b[8] == b'x'
+        && b[9] == b'y'
 }
 
 // The first step whose result differs from its contract, numbered in the
@@ -128,10 +137,12 @@ fn every_op(d: Dir) -> u64 waits {
     // Mkdtemp (2) and Mkstemp (21) each create a new name.
     let mut dir_name = string.with_capacity(1 + host.TEMP_NAME_SPARE_BYTES)
     string.push(mut dir_name, "t")
-    if !done(match host.mkdtemp(d, mut dir_name) {
-        Ok(_) => Ok(()),
-        Error(e) => Error(e)
-    }) {
+    if !done(
+        match host.mkdtemp(d, mut dir_name) {
+            Ok(_) => Ok(()),
+            Error(e) => Error(e)
+        },
+    ) {
         return 21
     }
     let mut file_name = string.with_capacity(1 + host.TEMP_NAME_SPARE_BYTES)
@@ -188,8 +199,12 @@ fn every_op(d: Dir) -> u64 waits {
 fn sim_served_dir_every_op(tasks: Tasks) -> u64 waits {
     let (c, _hand) = provide.clock(0, 0)
     let (d, port) = provide.dir(bytes 4096)
-    let server = task.spawn(tasks, bytes 65536, Mount(fs: sim.fs.new(), port: take port, clock: c),
-        serve)
+    let server = task.spawn(
+        tasks,
+        bytes 65536,
+        Mount(fs: sim.fs.new(), port: take port, clock: c),
+        serve,
+    )
     let first = every_op(d)
     match task.join(take server) {
         Ok(_) => first,
@@ -206,10 +221,12 @@ fn classify_mount(take port: Served[DirOp]) waits {
             DirWindowsBacked(dir: 0) => Failed(Other(5)),
             _ => Failed(Denied)
         }
-        assert(match provide.reply(mut served, take call, provide.dir_reply(reply)) {
-            Ok(()) => true,
-            Error(_) => false
-        })
+        assert(
+            match provide.reply(mut served, take call, provide.dir_reply(reply)) {
+                Ok(()) => true,
+                Error(_) => false
+            },
+        )
     }
 }
 
@@ -328,11 +345,22 @@ fn torn_read_back(d: Dir) -> Result[Bytes, u64] waits {
 // The first step that differs from its hand-worked result, or 0. `mode` is
 // the word of the cut's pick(3) and `keep` the candidate sectors, counted
 // from 0 in ascending order, whose pick(2) keeps them.
-fn torn_write(tasks: Tasks, c: Clock, mode: u64, keep: (u64, u64), sync: bool, want: Bytes,
-    kept: List[(u64, u64)]) -> u64 waits {
+fn torn_write(
+    tasks: Tasks,
+    c: Clock,
+    mode: u64,
+    keep: (u64, u64),
+    sync: bool,
+    want: Bytes,
+    kept: List[(u64, u64)],
+) -> u64 waits {
     let (d, port) = provide.dir(bytes 65536)
-    let server = task.spawn(tasks, bytes 1048576,
-        TearMount(fs: sim.fs.new(), port: take port, clock: c, refused: Some(3)), serve_tear)
+    let server = task.spawn(
+        tasks,
+        bytes 1048576,
+        TearMount(fs: sim.fs.new(), port: take port, clock: c, refused: Some(3)),
+        serve_tear,
+    )
     let before = torn_writes_before(d, sync)
     drop(take d)
     let mut image = match task.join(take server) {
@@ -347,11 +375,14 @@ fn torn_write(tasks: Tasks, c: Clock, mode: u64, keep: (u64, u64), sync: bool, w
     list.push(mut words, 0xffffffffffffffff)
     list.push(mut words, mode)
     for i in 0u64 .. 24 {
-        list.push(mut words, if i == keep.0 || i == keep.1 {
-            0xffffffffffffffffu64
-        } else {
-            0u64
-        })
+        list.push(
+            mut words,
+            if i == keep.0 || i == keep.1 {
+                0xffffffffffffffffu64
+            } else {
+                0u64
+            },
+        )
     }
     let mut streams: List[List[u64]] = list.new()
     list.push(mut streams, take words)
@@ -364,14 +395,19 @@ fn torn_write(tasks: Tasks, c: Clock, mode: u64, keep: (u64, u64), sync: bool, w
             return 8
         }
     } else {
-        if list.len(torn) != 1 || torn[0].mount != 1 || torn[0].site != 3 || torn[0].at != 0 ||
-            torn[0].len != 16384 || torn[0].crashes != 0 {
+        if list.len(torn) != 1
+            || torn[0].mount != 1
+            || torn[0].site != 3
+            || torn[0].at != 0
+            || torn[0].len != 16384
+            || torn[0].crashes != 0 {
             return 9
         }
         match torn[0].outcome {
             Torn(t) => {
-                if list.len(t.candidates) != 2 || t.candidates[0] != (0u64, 4096u64) ||
-                    t.candidates[1] != (8192u64, 8192u64) {
+                if list.len(t.candidates) != 2
+                    || t.candidates[0] != (0u64, 4096u64)
+                    || t.candidates[1] != (8192u64, 8192u64) {
                     return 10
                 }
                 if t.kept != kept {
@@ -382,8 +418,12 @@ fn torn_write(tasks: Tasks, c: Clock, mode: u64, keep: (u64, u64), sync: bool, w
         }
     }
     let (after, port2) = provide.dir(bytes 65536)
-    let reader = task.spawn(tasks, bytes 1048576,
-        TearMount(fs: take image, port: take port2, clock: c, refused: None), serve_tear)
+    let reader = task.spawn(
+        tasks,
+        bytes 1048576,
+        TearMount(fs: take image, port: take port2, clock: c, refused: None),
+        serve_tear,
+    )
     let read = torn_read_back(after)
     drop(take after)
     match task.join(take reader) {
@@ -420,8 +460,15 @@ fn sim_torn_write_keeps_none(tasks: Tasks) -> u64 waits {
 // expect: run sim_torn_write_keeps_all(tasks) = 0
 fn sim_torn_write_keeps_all(tasks: Tasks) -> u64 waits {
     let (c, _hand) = provide.clock(0, 0)
-    torn_write(tasks, c, 0x8000000000000000, (99, 99), false, blocks((0x33, 0x22, 0x44, 0x55), 4),
-        runs(Some((0, 4096)), Some((8192, 8192))))
+    torn_write(
+        tasks,
+        c,
+        0x8000000000000000,
+        (99, 99),
+        false,
+        blocks((0x33, 0x22, 0x44, 0x55), 4),
+        runs(Some((0, 4096)), Some((8192, 8192))),
+    )
 }
 
 // The first and the last candidate sector land: bytes [0, 512) and
@@ -436,8 +483,15 @@ fn sim_torn_write_keeps_noncontiguous(tasks: Tasks) -> u64 waits {
         want[i] = 0x33
         want[15872 + i] = 0x55
     }
-    torn_write(tasks, c, 0xffffffffffffffff, (0, 23), false, want, runs(Some((0, 512)), Some((15872,
-        512))))
+    torn_write(
+        tasks,
+        c,
+        0xffffffffffffffff,
+        (0, 23),
+        false,
+        want,
+        runs(Some((0, 512)), Some((15872, 512))),
+    )
 }
 
 // A sync after the refused write makes it durable whole: the same cut that
@@ -471,8 +525,12 @@ fn serve_rot(take mount: RotMount) -> sim.fs.Fs waits {
 fn sim_remove_tree_excludes_subtree_from_rot(tasks: Tasks) -> bool waits {
     let (c, _hand) = provide.clock(0, 0)
     let (d, port) = provide.dir(bytes 16384)
-    let server = task.spawn(tasks, bytes 1048576, Mount(fs: sim.fs.new(), port: take port,
-        clock: c), serve)
+    let server = task.spawn(
+        tasks,
+        bytes 1048576,
+        Mount(fs: sim.fs.new(), port: take port, clock: c),
+        serve,
+    )
     result.unwrap(host.mkdir(d, "a"))
     let sub = result.unwrap(host.open_dir(d, "a"))
     let mut f = result.unwrap(host.open(d, "a/f", CreateNew))
@@ -503,8 +561,12 @@ fn sim_remove_tree_excludes_subtree_from_rot(tasks: Tasks) -> bool waits {
     }
     let (tap_tx, tap_rx): (Sender[sim.world.Receipt], Receiver[sim.world.Receipt]) = channel.new(32)
     let (d2, port2) = provide.dir(bytes 16384)
-    let server2 = task.spawn(tasks, bytes 1048576,
-        RotMount(fs: take image, port: take port2, clock: c, tap: take tap_tx), serve_rot)
+    let server2 = task.spawn(
+        tasks,
+        bytes 1048576,
+        RotMount(fs: take image, port: take port2, clock: c, tap: take tap_tx),
+        serve_rot,
+    )
     for _ in 0u64 .. 16 {
         let _ = result.unwrap(host.stat(d2, "live"))
     }
@@ -536,8 +598,12 @@ fn dir_io_code(r: Result[(), IoError]) -> u64 {
 fn sim_rename_dir_check(tasks: Tasks, sync_after: bool, seed: u64) -> bool waits {
     let (c, _hand) = provide.clock(0, 0)
     let (d, port) = provide.dir(bytes 4096)
-    let server = task.spawn(tasks, bytes 65536, Mount(fs: sim.fs.new(), port: take port, clock: c),
-        serve)
+    let server = task.spawn(
+        tasks,
+        bytes 65536,
+        Mount(fs: sim.fs.new(), port: take port, clock: c),
+        serve,
+    )
     result.unwrap(host.mkdir(d, "src"))
     result.unwrap(host.mkdir(d, "src/inner"))
     let mut f = result.unwrap(host.open(d, "src/inner/v", CreateNew))
@@ -553,13 +619,15 @@ fn sim_rename_dir_check(tasks: Tasks, sync_after: bool, seed: u64) -> bool waits
     result.unwrap(host.close(take ef))
     result.unwrap(host.sync_dir(d))
     // Refusal invariants on sim.fs.
-    if dir_io_code(host.rename_dir(d, "src", "existing")) != 3 || dir_io_code(
-        host.rename_dir(d, "src", "file")) != 3 || dir_io_code(host.rename_dir(d, "src", "src")) !=
-        3 || dir_io_code(host.rename_dir(d, "file", "dst")) != 2 || dir_io_code(
-        host.rename_dir(d, "src", "src/child")) != 2 || dir_io_code(
-        host.rename_dir(d, "src", "src/inner/deep")) != 2 || dir_io_code(
-        host.rename_dir(d, ".", "dst")) != 2 || dir_io_code(host.rename_dir(d, "src", "../out")) !=
-        2 || dir_io_code(host.rename_dir(d, "missing", "dst")) != 1 {
+    if dir_io_code(host.rename_dir(d, "src", "existing")) != 3
+        || dir_io_code(host.rename_dir(d, "src", "file")) != 3
+        || dir_io_code(host.rename_dir(d, "src", "src")) != 3
+        || dir_io_code(host.rename_dir(d, "file", "dst")) != 2
+        || dir_io_code(host.rename_dir(d, "src", "src/child")) != 2
+        || dir_io_code(host.rename_dir(d, "src", "src/inner/deep")) != 2
+        || dir_io_code(host.rename_dir(d, ".", "dst")) != 2
+        || dir_io_code(host.rename_dir(d, "src", "../out")) != 2
+        || dir_io_code(host.rename_dir(d, "missing", "dst")) != 1 {
         let _ = take sub_inner
         let _ = take sub_src
         let _ = take d
@@ -577,8 +645,12 @@ fn sim_rename_dir_check(tasks: Tasks, sync_after: bool, seed: u64) -> bool waits
     let mut plan = sim.world.plan(seed)
     sim.fs.crash(mut image, mut plan)
     let (d2, port2) = provide.dir(bytes 4096)
-    let server2 = task.spawn(tasks, bytes 65536, Mount(fs: take image, port: take port2, clock: c),
-        serve)
+    let server2 = task.spawn(
+        tasks,
+        bytes 65536,
+        Mount(fs: take image, port: take port2, clock: c),
+        serve,
+    )
     let has_src = match host.stat(d2, "src") {
         Ok(_) => true,
         Error(NotFound) => false,
@@ -610,6 +682,8 @@ fn sim_rename_dir_check(tasks: Tasks, sync_after: bool, seed: u64) -> bool waits
 
 // expect: run sim_fs_rename_dir_laws(tasks) = true
 fn sim_fs_rename_dir_laws(tasks: Tasks) -> bool waits {
-    sim_rename_dir_check(tasks, true, 1) && sim_rename_dir_check(tasks, false, 1) &&
-        sim_rename_dir_check(tasks, false, 2) && sim_rename_dir_check(tasks, false, 3)
+    sim_rename_dir_check(tasks, true, 1)
+        && sim_rename_dir_check(tasks, false, 1)
+        && sim_rename_dir_check(tasks, false, 2)
+        && sim_rename_dir_check(tasks, false, 3)
 }

@@ -49,8 +49,8 @@ fn class_install_fields_view[T](anchor: T) -> View[Bytes] in anchor {
 
 fn class_install_fields[T](anchor: T) -> Result[ClassInstallFields, StartError] {
     let codec: std.codec.Codec[ClassInstallFields] = std.codec.of()
-    let fields = std.codec.decode(codec, class_install_fields_view(anchor)) ?=> |_| Missing(
-        "class Install fields")
+    let fields = std.codec.decode(codec, class_install_fields_view(anchor))
+        ?=> |_| Missing("class Install fields")
     Ok(take fields)
 }
 
@@ -86,9 +86,11 @@ fn serving_startup(a: Args, read: HostControlRead) -> Result[Option[ServingStart
     let Some(scratch) = startup_scratch() else {
         return Error(Missing("scratch"))
     }
-    Ok(Some(ServingStartup(front: take front,
+    Ok(Some(ServingStartup(
+        front: take front,
         lifecycle: LifecycleStartup(stream: take control, scratch, read_control: read),
-        fields: take fields)))
+        fields: take fields,
+    )))
 }
 
 // A Place configured without a startup record still answers its host when a launcher
@@ -101,14 +103,20 @@ fn execution_lifecycle() -> Result[Option[LifecycleStartup], StartError] {
     let Some(scratch) = startup_scratch() else {
         return Error(Missing("scratch"))
     }
-    Ok(Some(
-        LifecycleStartup(stream: take control, scratch, read_control: code.describe(read_control))))
+    Ok(Some(LifecycleStartup(
+        stream: take control,
+        scratch,
+        read_control: code.describe(read_control),
+    )))
 }
 
 // The image a serving generation's release names, from its startup fields.
 fn release_image(fields: ServingFields) -> ReleaseImage {
-    ReleaseImage(revision: clone(fields.revision), digest: clone(fields.digest),
-        target: string.from(fields.target))
+    ReleaseImage(
+        revision: clone(fields.revision),
+        digest: clone(fields.digest),
+        target: string.from(fields.target),
+    )
 }
 
 fn standalone_fields(launch: LaunchEnv) -> ServingFields {
@@ -116,13 +124,23 @@ fn standalone_fields(launch: LaunchEnv) -> ServingFields {
         Some(payload) => launch_bytes(payload),
         None => list.new(),
     }
-    ServingFields(n_place: launch.n_place, n_place_explicit: launch.n_place_explicit,
-        revision: launch_bytes(launch.revision), digest: launch_bytes(launch.digest),
-        target: owned_launch_target(launch.target), wake: launch.wake, idle_ms: match launch.idle {
-        Some(value) => value,
-        None => 0u64
-    }, store_id: launch.store_id, witness: launch.witness, move_envelope: take envelope,
-        generation: 1u64, seated: seat_text_len(0u64) != 0u64)
+    ServingFields(
+        n_place: launch.n_place,
+        n_place_explicit: launch.n_place_explicit,
+        revision: launch_bytes(launch.revision),
+        digest: launch_bytes(launch.digest),
+        target: owned_launch_target(launch.target),
+        wake: launch.wake,
+        idle_ms: match launch.idle {
+            Some(value) => value,
+            None => 0u64
+        },
+        store_id: launch.store_id,
+        witness: launch.witness,
+        move_envelope: take envelope,
+        generation: 1u64,
+        seated: seat_text_len(0u64) != 0u64,
+    )
 }
 
 fn predecessor_bytes(launch: LaunchEnv) -> Option[Bytes] {
@@ -132,8 +150,10 @@ fn predecessor_bytes(launch: LaunchEnv) -> Option[Bytes] {
     }
 }
 
-fn serving_grant_refusal[G: send, H: shareable + inert + send, S: send, A: send](made: Shape[G],
-    cfg: PlaceRun[G, H, S, A]) -> Option[OpenError] {
+fn serving_grant_refusal[G: send, H: shareable + inert + send, S: send, A: send](
+    made: Shape[G],
+    cfg: PlaceRun[G, H, S, A],
+) -> Option[OpenError] {
     if let Some(take problem) = check_keyed_grants(made, cfg.grants) {
         return Some(take problem)
     }
@@ -156,56 +176,98 @@ fn serving_shape[G: send, H: shareable + inert + send](a: ServingActivation[G, H
     Shaped(arc.share(a.template), a.rooms)
 }
 
-fn installed_bindings[G: send, H: shareable + inert + send](_transfer: StaticFn[fn(mut BoundTable[G,
-    H], u64) -> ServingActivation[G, H]]) -> ServingActivation[G, H] {
+fn installed_bindings[G: send, H: shareable + inert + send](
+    _transfer: StaticFn[fn(mut BoundTable[G, H], u64) -> ServingActivation[G, H]],
+) -> ServingActivation[G, H] {
     fail("NoEntry")
 }
 
 // The one owner of the handoff adapter. A factory links one handoff identity, so
 // the serving start and a later stage both take their registration here.
 fn installed_activation[G: send, H: shareable + inert + send]() -> ServingActivation[G, H] {
-    let transfer: StaticFn[fn(mut BoundTable[G, H], u64) -> ServingActivation[G, H]] =
-        bound_adapter(bound_handoff)
+    let transfer: StaticFn[
+        fn(mut BoundTable[G, H], u64) -> ServingActivation[G, H],
+    ] = bound_adapter(bound_handoff)
     installed_bindings(transfer)
 }
 
-pub fn serve_installed[G: send, H: shareable + inert + send, S: send, A: send](a: Args,
-    take cfg: PlaceConfig[G, H, S, A], take stop: Receiver[()], status: Latest[Status],
-    errors: Stderr) -> Result[Ended, StartError] waits {
+pub fn serve_installed[G: send, H: shareable + inert + send, S: send, A: send](
+    a: Args,
+    take cfg: PlaceConfig[G, H, S, A],
+    take stop: Receiver[()],
+    status: Latest[Status],
+    errors: Stderr,
+) -> Result[Ended, StartError] waits {
     serve_installed_with_reader(a, take cfg, take stop, status, errors, code.describe(read_control))
 }
 
 /// Serve the dedicated certificate Place with replacement Front rights from its launcher.
 pub fn serve_installed_reattaching_front[G: send, H: shareable + inert + send, S: send, A: send](
-    a: Args, take cfg: PlaceConfig[G, H, S, A], take stop: Receiver[()], status: Latest[Status],
-    errors: Stderr) -> Result[Ended, StartError] waits {
-    serve_installed_with_reader(a, take cfg, take stop, status, errors,
-        code.describe(read_reattach_control))
+    a: Args,
+    take cfg: PlaceConfig[G, H, S, A],
+    take stop: Receiver[()],
+    status: Latest[Status],
+    errors: Stderr,
+) -> Result[Ended, StartError] waits {
+    serve_installed_with_reader(
+        a,
+        take cfg,
+        take stop,
+        status,
+        errors,
+        code.describe(read_reattach_control),
+    )
 }
 
-fn serve_installed_with_reader[G: send, H: shareable + inert + send, S: send, A: send](a: Args,
-    take cfg: PlaceConfig[G, H, S, A], take stop: Receiver[()], status: Latest[Status],
-    errors: Stderr, read: HostControlRead) -> Result[Ended, StartError] waits {
+fn serve_installed_with_reader[G: send, H: shareable + inert + send, S: send, A: send](
+    a: Args,
+    take cfg: PlaceConfig[G, H, S, A],
+    take stop: Receiver[()],
+    status: Latest[Status],
+    errors: Stderr,
+    read: HostControlRead,
+) -> Result[Ended, StartError] waits {
     let startup = serving_startup(a, read)? ?=> |_| Missing("serving startup")
     let activation: ServingActivation[G, H] = installed_activation()
-    serve_registration(take activation, take startup, local_place_run(take cfg),
-        Some(InUnit(take stop)), status, Some(errors), flight_config(a)?)
+    serve_registration(
+        take activation,
+        take startup,
+        local_place_run(take cfg),
+        Some(InUnit(take stop)),
+        status,
+        Some(errors),
+        flight_config(a)?,
+    )
 }
 
 /// Serve an installed Place over its launcher's Front and lifecycle streams.
-pub fn serve_hosted[G: send, H: shareable + inert + send, S: send, A: send](a: Args,
-    take cfg: HostedConfig[G, H, S, A]) -> Result[(), Exit] waits {
+pub fn serve_hosted[G: send, H: shareable + inert + send, S: send, A: send](
+    a: Args,
+    take cfg: HostedConfig[G, H, S, A],
+) -> Result[(), Exit] waits {
     hosted_exit(hosted_run(a, take cfg), None)
 }
 
-fn hosted_run[G: send, H: shareable + inert + send, S: send, A: send](a: Args,
-    take cfg: HostedConfig[G, H, S, A]) -> Result[Ended, MainError] waits {
-    let startup = (serving_startup(a, code.describe(read_control)) ?=> Start) ?=> |_| Start(
-        Missing("serving startup"))
+fn hosted_run[G: send, H: shareable + inert + send, S: send, A: send](
+    a: Args,
+    take cfg: HostedConfig[G, H, S, A],
+) -> Result[Ended, MainError] waits {
+    let startup = (serving_startup(a, code.describe(read_control)) ?=> Start)
+        ?=> |_| Start(Missing("serving startup"))
     let activation: ServingActivation[G, H] = installed_activation()
     let status = status_root() ?=> |cap| Start(hosting_shortage(cap))
-    Ok(serve_registration(take activation, take startup, hosted_place_run(take cfg), None, status,
-        None, flight_config(a) ?=> Start) ?=> Start)
+    Ok(
+        serve_registration(
+            take activation,
+            take startup,
+            hosted_place_run(take cfg),
+            None,
+            status,
+            None,
+            flight_config(a) ?=> Start,
+        )
+            ?=> Start,
+    )
 }
 
 // A Place this Program starts itself (PACK-17 "adopted tables"): its one registration, made
@@ -218,13 +280,16 @@ pub opaque type Activation[G: send, H: shareable + inert + send]: send {
 }
 
 /// Register `p`'s place once, in this task, for one start of it.
-pub fn activate[G: send, H: shareable + inert + send, S: send, A: send](p: PlaceConfig[G, H, S,
-    A]) -> Activation[G, H] {
+pub fn activate[G: send, H: shareable + inert + send, S: send, A: send](
+    p: PlaceConfig[G, H, S, A],
+) -> Activation[G, H] {
     activate_place(p.place, launch_n_place(p.n_place))
 }
 
-fn activate_place[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Registry[G, H]) ->
-    Result[(), RegisterError]], n_place: u64) -> Activation[G, H] {
+fn activate_place[G: send, H: shareable + inert + send](
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    n_place: u64,
+) -> Activation[G, H] {
     let mut table = bound_place(place, n_place)
     if let RefusedRegistration(_) = table.registered {
         return Activation(table: take table, handle: None, serving: None)
@@ -245,8 +310,9 @@ fn activation_shape[G: send, H: shareable + inert + send](made: Activation[G, H]
 }
 
 // The task owners of an activation, once; a refused registration gives its refusal.
-fn activation_owners[G: send, H: shareable + inert + send](mut made: Activation[G, H]) -> Result[
-    ServingActivation[G, H], RegisterError] {
+fn activation_owners[G: send, H: shareable + inert + send](
+    mut made: Activation[G, H],
+) -> Result[ServingActivation[G, H], RegisterError] {
     if let Some(take serving) = replace(mut made.serving, None) {
         return Ok(take serving)
     }
@@ -257,8 +323,9 @@ fn activation_owners[G: send, H: shareable + inert + send](mut made: Activation[
 }
 
 // The head's owner for a launch that installs and starts no other task.
-fn head_owner[G: send, H: shareable + inert + send](take owners: Result[ServingActivation[G, H],
-    RegisterError]) -> Result[Registry[G, H], RegisterError] {
+fn head_owner[G: send, H: shareable + inert + send](
+    take owners: Result[ServingActivation[G, H], RegisterError],
+) -> Result[Registry[G, H], RegisterError] {
     let ServingActivation(registries: take registries, ..) = (take owners)?
     let ServingRegistries(head: take head, ..) = take registries
     Ok(take head)
@@ -302,60 +369,100 @@ fn installed_compute(handle: u64, ordinal: u64, raw: Bytes) -> Outcome {
     fail("NoEntry")
 }
 
-fn installed_granted[G: send](handle: u64, ordinal: u64, take job: PackedGrant[G]) ->
-    Outcome waits {
+fn installed_granted[G: send](
+    handle: u64,
+    ordinal: u64,
+    take job: PackedGrant[G],
+) -> Outcome waits {
     fail("NoEntry")
 }
 
-fn installed_query[H: shareable + inert + send](handle: u64, ordinal: u64, selectors: Slots[H],
-    operands: PackedRead[H]) -> Result[Queried, RegisterError] waits {
+fn installed_query[H: shareable + inert + send](
+    handle: u64,
+    ordinal: u64,
+    selectors: Slots[H],
+    operands: PackedRead[H],
+) -> Result[Queried, RegisterError] waits {
     fail("NoEntry")
 }
 
-fn installed_transact_local[H: shareable + inert + send](handle: u64, ordinal: u64,
-    mut draft: store.BodyDraft, writes: store.WriteIndexes, operands: PackedWrite[H]) -> Result[
-    Outcome, Outcome] {
+fn installed_transact_local[H: shareable + inert + send](
+    handle: u64,
+    ordinal: u64,
+    mut draft: store.BodyDraft,
+    writes: store.WriteIndexes,
+    operands: PackedWrite[H],
+) -> Result[Outcome, Outcome] {
     fail("NoEntry")
 }
 
-fn installed_transact_serve[H: shareable + inert + send](handle: u64, ordinal: u64,
-    mut draft: store.BodyDraft, writes: store.WriteIndexes, operands: PackedWrite[H]) -> Result[
-    Bytes, Bytes] {
+fn installed_transact_serve[H: shareable + inert + send](
+    handle: u64,
+    ordinal: u64,
+    mut draft: store.BodyDraft,
+    writes: store.WriteIndexes,
+    operands: PackedWrite[H],
+) -> Result[Bytes, Bytes] {
     fail("NoEntry")
 }
 
-fn installed_transact_resume[H: shareable + inert + send](handle: u64, ordinal: u64,
-    mut draft: store.BodyDraft, writes: store.WriteIndexes, operands: PackedWrite[H]) -> Result[
-    Bytes, Bytes] {
+fn installed_transact_resume[H: shareable + inert + send](
+    handle: u64,
+    ordinal: u64,
+    mut draft: store.BodyDraft,
+    writes: store.WriteIndexes,
+    operands: PackedWrite[H],
+) -> Result[Bytes, Bytes] {
     fail("NoEntry")
 }
 
-fn installed_transact_trigger[H: shareable + inert + send](handle: u64, ordinal: u64,
-    mut draft: store.BodyDraft, writes: store.WriteIndexes, operands: PackedTrigger[H]) -> Result[
-    TriggerSettlement, TriggerBodyError] {
+fn installed_transact_trigger[H: shareable + inert + send](
+    handle: u64,
+    ordinal: u64,
+    mut draft: store.BodyDraft,
+    writes: store.WriteIndexes,
+    operands: PackedTrigger[H],
+) -> Result[TriggerSettlement, TriggerBodyError] {
     fail("NoEntry")
 }
 
-fn installed_transact_attempt[H: shareable + inert + send](handle: u64, ordinal: u64,
-    mut draft: store.BodyDraft, writes: store.WriteIndexes, operands: PackedTransactAttempt[H]) ->
-    Result[Outcome, FencedRefusal] {
+fn installed_transact_attempt[H: shareable + inert + send](
+    handle: u64,
+    ordinal: u64,
+    mut draft: store.BodyDraft,
+    writes: store.WriteIndexes,
+    operands: PackedTransactAttempt[H],
+) -> Result[Outcome, FencedRefusal] {
     fail("NoEntry")
 }
 
-fn installed_fenced_attempt[H: shareable + inert + send](handle: u64, ordinal: u64,
-    mut draft: store.BodyDraft, writes: store.WriteIndexes, operands: PackedAttempt[H]) -> Result[
-    Outcome, FencedRefusal] {
+fn installed_fenced_attempt[H: shareable + inert + send](
+    handle: u64,
+    ordinal: u64,
+    mut draft: store.BodyDraft,
+    writes: store.WriteIndexes,
+    operands: PackedAttempt[H],
+) -> Result[Outcome, FencedRefusal] {
     fail("NoEntry")
 }
 
 fn serve_registration[G: send, H: shareable + inert + send, S: send, A: send](
-    take activation: ServingActivation[G, H], take startup: ServingStartup, take cfg: PlaceRun[G, H,
-    S, A], take stop: Option[StopInput], status: Latest[Status], report: Option[Stderr],
-    flight: Option[FlightConfig]) -> Result[Ended, StartError] waits {
+    take activation: ServingActivation[G, H],
+    take startup: ServingStartup,
+    take cfg: PlaceRun[G, H, S, A],
+    take stop: Option[StopInput],
+    status: Latest[Status],
+    report: Option[Stderr],
+    flight: Option[FlightConfig],
+) -> Result[Ended, StartError] waits {
     let made = serving_shape(activation)
     let settings = operator.defaults()
-    let ServingActivation(place: place, n_place: registered_under, registries: take registries,
-        ..) = take activation
+    let ServingActivation(
+        place: place,
+        n_place: registered_under,
+        registries: take registries,
+        ..,
+    ) = take activation
     if let Some(take problem) = serving_grant_refusal(made, cfg) {
         return Error(Open(take problem))
     }
@@ -371,22 +478,53 @@ fn serve_registration[G: send, H: shareable + inert + send, S: send, A: send](
     let mut config = take cfg
     config.startup = InstalledStartup(take startup)
     select_serving_archive(mut config)?
-    let (take options, _, store_bytes, take follower_plan, (claims, rooms)) = reserve_place_store(
-        made, settings, config, n_place, 0u64, true, scoped fn(short: store.Shortage,
-        cap: Capacity) -> () waits {
-        report_store_shortage(report, short, cap)
-    })?
-    let result = serve_managed_place(take registries, settings, take config, take stop, status,
-        None, None, report, None, n_place, take supplied, take options, store_bytes,
-        take follower_plan, claims, rooms, flight, scoped fn(_frame_limit: u64) {})
+    let (
+        take options,
+        _,
+        store_bytes,
+        take follower_plan,
+        (claims, rooms),
+    ) = reserve_place_store(
+        made,
+        settings,
+        config,
+        n_place,
+        0u64,
+        true,
+        scoped fn(short: store.Shortage, cap: Capacity) -> () waits {
+            report_store_shortage(report, short, cap)
+        },
+    )?
+    let result = serve_managed_place(
+        take registries,
+        settings,
+        take config,
+        take stop,
+        status,
+        None,
+        None,
+        report,
+        None,
+        n_place,
+        take supplied,
+        take options,
+        store_bytes,
+        take follower_plan,
+        claims,
+        rooms,
+        flight,
+        scoped fn(_frame_limit: u64) {},
+    )
     match take result {
         Error(Open(Store(Full(OpeningShare(cap))))) => Error(hosting_shortage(cap)),
         take answer => take answer,
     }
 }
 
-fn task_projection[G: send, H: shareable + inert + send](reg: Registry[G, H], plan: RoomPlan) ->
-    Registry[G, H] {
+fn task_projection[G: send, H: shareable + inert + send](
+    reg: Registry[G, H],
+    plan: RoomPlan,
+) -> Registry[G, H] {
     let mut projected: Registry[G, H] = registry()
     projected.t = arc.share(reg.t)
     projected.slots = TaskRows(plan, list.new())
@@ -400,8 +538,10 @@ fn task_projection[G: send, H: shareable + inert + send](reg: Registry[G, H], pl
 
 // One more session owner of an activation, for a connection of a Place whose calls other
 // than Compute run on its head: the shared Template and this task's own Compute adapters.
-fn session_owner[G: send, H: shareable + inert + send](handle: u64, seed: Registry[G, H]) ->
-    Registry[G, H] {
+fn session_owner[G: send, H: shareable + inert + send](
+    handle: u64,
+    seed: Registry[G, H],
+) -> Registry[G, H] {
     let TaskRows(plan, rows) = view seed.slots else {
         fail("runner: task registration")
     }
@@ -410,9 +550,11 @@ fn session_owner[G: send, H: shareable + inert + send](handle: u64, seed: Regist
     for row in rows {
         let ordinal = next
         let member: Option[Slot[G, H]] = match row {
-            Some(Compute(_)) => Some(Compute(fn(raw: Bytes) -> Outcome {
-                installed_compute(handle, ordinal, raw)
-            })),
+            Some(Compute(_)) => Some(Compute(
+                fn(raw: Bytes) -> Outcome {
+                    installed_compute(handle, ordinal, raw)
+                },
+            )),
             _ => None,
         }
         push_task_slot(mut owner, take member)
@@ -421,8 +563,10 @@ fn session_owner[G: send, H: shareable + inert + send](handle: u64, seed: Regist
     take owner
 }
 
-fn push_task_slot[G: send, H: shareable + inert + send](mut reg: Registry[G, H],
-    take member: Option[Slot[G, H]]) {
+fn push_task_slot[G: send, H: shareable + inert + send](
+    mut reg: Registry[G, H],
+    take member: Option[Slot[G, H]],
+) {
     if let TaskRows(_, mut rows) = reg.slots {
         list.push(mut rows, take member)
     } else {
@@ -430,8 +574,10 @@ fn push_task_slot[G: send, H: shareable + inert + send](mut reg: Registry[G, H],
     }
 }
 
-fn bound_handoff[G: send, H: shareable + inert + send](mut table: BoundTable[G, H], handle: u64) ->
-    ServingActivation[G, H] {
+fn bound_handoff[G: send, H: shareable + inert + send](
+    mut table: BoundTable[G, H],
+    handle: u64,
+) -> ServingActivation[G, H] {
     let Registered(take reg) = replace(mut table.registered, Transferred(list.new())) else {
         fail("NoEntry")
     }
@@ -453,9 +599,11 @@ fn bound_handoff[G: send, H: shareable + inert + send](mut table: BoundTable[G, 
         let mut session: Option[Slot[G, H]] = None
         match take adapter {
             Compute(_) => {
-                session = Some(Compute(fn(raw: Bytes) -> Outcome {
-                    installed_compute(handle, ordinal, raw)
-                }))
+                session = Some(Compute(
+                    fn(raw: Bytes) -> Outcome {
+                        installed_compute(handle, ordinal, raw)
+                    },
+                ))
             },
             Granted(_) => {
                 writer = Some(installed_grant_slot(handle, ordinal, held.room))
@@ -464,18 +612,39 @@ fn bound_handoff[G: send, H: shareable + inert + send](mut table: BoundTable[G, 
             Query(n, s, take entry) => {
                 let mut q = take entry
                 session = Some(SessionQuery(replace(mut q.ephemeral, None)))
-                q.run = Installed(fn(selectors: Slots[H], _bound: List[BoundSlot],
-                    access: PublisherReads, reader_handle: store.Reader, h: H, author: Caller,
-                    raw: Bytes, newest: store.Snapshot, prior: store.Snapshot, rows_log: Log[Row],
-                    old: Option[View[List[Cover]]]) -> Queried waits {
-                    let operands = PackedRead(access: view access, reader: view reader_handle,
-                        handles: view h, author: view author, raw: view raw, newest: view newest,
-                        prior: view prior, rows: view rows_log, old, execute: execute_packed_query)
-                    match installed_query(handle, ordinal, selectors, operands) {
-                        Ok(take projected) => take projected,
-                        Error(_) => Stopped(Refused(NoEntry)),
-                    }
-                })
+                q
+                    .run = Installed(
+                    fn(
+                        selectors: Slots[H],
+                        _bound: List[BoundSlot],
+                        access: PublisherReads,
+                        reader_handle: store.Reader,
+                        h: H,
+                        author: Caller,
+                        raw: Bytes,
+                        newest: store.Snapshot,
+                        prior: store.Snapshot,
+                        rows_log: Log[Row],
+                        old: Option[View[List[Cover]]],
+                    ) -> Queried waits {
+                        let operands = PackedRead(
+                            access: view access,
+                            reader: view reader_handle,
+                            handles: view h,
+                            author: view author,
+                            raw: view raw,
+                            newest: view newest,
+                            prior: view prior,
+                            rows: view rows_log,
+                            old,
+                            execute: execute_packed_query,
+                        )
+                        match installed_query(handle, ordinal, selectors, operands) {
+                            Ok(take projected) => take projected,
+                            Error(_) => Stopped(Refused(NoEntry)),
+                        }
+                    },
+                )
                 reader = Some(Query(n, s, take q))
             },
             Transact(n, s, take check, take drafts) => {
@@ -483,12 +652,31 @@ fn bound_handoff[G: send, H: shareable + inert + send](mut table: BoundTable[G, 
                 writer = Some(Transact(n, s, take check, installed_writes(handle, ordinal, local)))
             },
             Fenced(n, s, _) => {
-                writer = Some(Fenced(n, s, fn(mut draft: store.BodyDraft,
-                    indexes: store.WriteIndexes, h: H, tables: triggers.Tables,
-                    active: triggers.Attempt, raw: Bytes) -> Result[Outcome, FencedRefusal] {
-                    installed_fenced_attempt(handle, ordinal, mut draft, indexes, PackedAttempt(
-                        handles: view h, tables: view tables, active: view active, raw: view raw))
-                }))
+                writer = Some(Fenced(
+                    n,
+                    s,
+                    fn(
+                        mut draft: store.BodyDraft,
+                        indexes: store.WriteIndexes,
+                        h: H,
+                        tables: triggers.Tables,
+                        active: triggers.Attempt,
+                        raw: Bytes,
+                    ) -> Result[Outcome, FencedRefusal] {
+                        installed_fenced_attempt(
+                            handle,
+                            ordinal,
+                            mut draft,
+                            indexes,
+                            PackedAttempt(
+                                handles: view h,
+                                tables: view tables,
+                                active: view active,
+                                raw: view raw,
+                            ),
+                        )
+                    },
+                ))
             },
             SessionQuery(_) => fail("runner: expected a registered query"),
         }
@@ -498,9 +686,19 @@ fn bound_handoff[G: send, H: shareable + inert + send](mut table: BoundTable[G, 
         list.push(mut owners, take held)
     }
     table.registered = Transferred(take owners)
-    ServingActivation(place: table.place, n_place: table.n_place, handle, template: take template,
-        rooms: plan, registries: ServingRegistries(head: take head, publisher: take publisher_owner,
-        sessions: take sessions, handle))
+    ServingActivation(
+        place: table.place,
+        n_place: table.n_place,
+        handle,
+        template: take template,
+        rooms: plan,
+        registries: ServingRegistries(
+            head: take head,
+            publisher: take publisher_owner,
+            sessions: take sessions,
+            handle,
+        ),
+    )
 }
 
 fn run_installed_job[G: send](take work: (u64, u64, PackedGrant[G])) -> Outcome waits {
@@ -508,73 +706,196 @@ fn run_installed_job[G: send](take work: (u64, u64, PackedGrant[G])) -> Outcome 
     installed_granted(handle, ordinal, take job)
 }
 
-fn installed_grant_slot[G: send, H: shareable + inert + send](handle: u64, ordinal: u64, n: u64) ->
-    Slot[G, H] {
-    Granted(fn() -> GrantedLaunch[G] {
-        GrantedLaunch(allowance: n, go: fn(tasks: Tasks, take grant: JobGrant[G],
-            take author: Caller, take raw: Bytes, take notice: Option[JobReport]) -> Result[Task[
-            Outcome], Capacity] {
-            let work = (handle, ordinal, PackedGrant(source: take grant, caller: take author,
-                argument: take raw))
-            if let Some(take report) = take notice {
-                let watched = WatchedJob(job: take work, run: run_installed_job,
-                    report: take report, tasks, allowance: n)
-                return Ok(task.try_spawn(tasks, bytes int.saturating_add(n, GRANTED_WATCH_BYTES),
-                    take watched, watch_granted) ?=> |(cap, _)| cap)
-            }
-            Ok(task.try_spawn(tasks, bytes n, take work, run_installed_job) ?=> |(cap, _)| cap)
-        })
-    })
+fn installed_grant_slot[G: send, H: shareable + inert + send](
+    handle: u64,
+    ordinal: u64,
+    n: u64,
+) -> Slot[G, H] {
+    Granted(
+        fn() -> GrantedLaunch[G] {
+            GrantedLaunch(
+                allowance: n,
+                go: fn(
+                    tasks: Tasks,
+                    take grant: JobGrant[G],
+                    take author: Caller,
+                    take raw: Bytes,
+                    take notice: Option[JobReport],
+                ) -> Result[Task[Outcome], Capacity] {
+                    let work = (
+                        handle,
+                        ordinal,
+                        PackedGrant(source: take grant, caller: take author, argument: take raw),
+                    )
+                    if let Some(take report) = take notice {
+                        let watched = WatchedJob(
+                            job: take work,
+                            run: run_installed_job,
+                            report: take report,
+                            tasks,
+                            allowance: n,
+                        )
+                        return Ok(
+                            task.try_spawn(
+                                tasks,
+                                bytes int.saturating_add(n, GRANTED_WATCH_BYTES),
+                                take watched,
+                                watch_granted,
+                            )
+                                ?=> |(cap, _)| cap,
+                        )
+                    }
+                    Ok(
+                        task.try_spawn(tasks, bytes n, take work, run_installed_job)
+                            ?=> |(cap, _)| cap,
+                    )
+                },
+            )
+        },
+    )
 }
 
-fn installed_writes[H: shareable + inert + send](handle: u64, ordinal: u64, unrecovered: bool) ->
-    TransactAdapters[H] {
-    let local_run: own[send] fn(mut store.BodyDraft, store.WriteIndexes, H, Caller, Option[
-        SessionId], Bytes) -> Result[Outcome, Outcome] = fn(mut draft: store.BodyDraft,
-        indexes: store.WriteIndexes, h: H, author: Caller, sent_by: Option[SessionId],
-        raw: Bytes) -> Result[Outcome, Outcome] {
-        installed_transact_local(handle, ordinal, mut draft, indexes,
-            PackedWrite(handles: view h, author: view author, sent_by: view sent_by, raw: view raw))
+fn installed_writes[H: shareable + inert + send](
+    handle: u64,
+    ordinal: u64,
+    unrecovered: bool,
+) -> TransactAdapters[H] {
+    let local_run: own[send] fn(
+        mut store.BodyDraft,
+        store.WriteIndexes,
+        H,
+        Caller,
+        Option[SessionId],
+        Bytes,
+    ) -> Result[
+        Outcome,
+        Outcome,
+    ] = fn(
+        mut draft: store.BodyDraft,
+        indexes: store.WriteIndexes,
+        h: H,
+        author: Caller,
+        sent_by: Option[SessionId],
+        raw: Bytes,
+    ) -> Result[Outcome, Outcome] {
+        installed_transact_local(
+            handle,
+            ordinal,
+            mut draft,
+            indexes,
+            PackedWrite(handles: view h, author: view author, sent_by: view sent_by, raw: view raw),
+        )
     }
     let local = if unrecovered {
         Some(take local_run)
     } else {
         None
     }
-    let serve_entry = fn(mut draft: store.BodyDraft, indexes: store.WriteIndexes, h: H,
-        author: Caller, sent_by: Option[SessionId], raw: Bytes) -> Result[Bytes, Bytes] {
-        installed_transact_serve(handle, ordinal, mut draft, indexes,
-            PackedWrite(handles: view h, author: view author, sent_by: view sent_by, raw: view raw))
+    let serve_entry = fn(
+        mut draft: store.BodyDraft,
+        indexes: store.WriteIndexes,
+        h: H,
+        author: Caller,
+        sent_by: Option[SessionId],
+        raw: Bytes,
+    ) -> Result[Bytes, Bytes] {
+        installed_transact_serve(
+            handle,
+            ordinal,
+            mut draft,
+            indexes,
+            PackedWrite(handles: view h, author: view author, sent_by: view sent_by, raw: view raw),
+        )
     }
-    let resume_entry = fn(mut draft: store.BodyDraft, indexes: store.WriteIndexes, h: H,
-        author: Caller, sent_by: Option[SessionId], raw: Bytes) -> Result[Bytes, Bytes] {
-        installed_transact_resume(handle, ordinal, mut draft, indexes,
-            PackedWrite(handles: view h, author: view author, sent_by: view sent_by, raw: view raw))
+    let resume_entry = fn(
+        mut draft: store.BodyDraft,
+        indexes: store.WriteIndexes,
+        h: H,
+        author: Caller,
+        sent_by: Option[SessionId],
+        raw: Bytes,
+    ) -> Result[Bytes, Bytes] {
+        installed_transact_resume(
+            handle,
+            ordinal,
+            mut draft,
+            indexes,
+            PackedWrite(handles: view h, author: view author, sent_by: view sent_by, raw: view raw),
+        )
     }
-    let trigger = fn(mut draft: store.BodyDraft, indexes: store.WriteIndexes, h: H, author: Caller,
-        tables: triggers.Tables, pending: triggers.Pending) -> Result[TriggerSettlement,
-        TriggerBodyError] {
-        installed_transact_trigger(handle, ordinal, mut draft, indexes, PackedTrigger(
-            handles: view h, author: view author, tables: view tables, pending: view pending))
+    let trigger = fn(
+        mut draft: store.BodyDraft,
+        indexes: store.WriteIndexes,
+        h: H,
+        author: Caller,
+        tables: triggers.Tables,
+        pending: triggers.Pending,
+    ) -> Result[TriggerSettlement, TriggerBodyError] {
+        installed_transact_trigger(
+            handle,
+            ordinal,
+            mut draft,
+            indexes,
+            PackedTrigger(
+                handles: view h,
+                author: view author,
+                tables: view tables,
+                pending: view pending,
+            ),
+        )
     }
-    let attempt = fn(mut draft: store.BodyDraft, indexes: store.WriteIndexes, h: H, author: Caller,
-        tables: triggers.Tables, active: triggers.Attempt, raw: Bytes) -> Result[Outcome,
-        FencedRefusal] {
-        installed_transact_attempt(handle, ordinal, mut draft, indexes, PackedTransactAttempt(
-            handles: view h, author: view author, tables: view tables, active: view active,
-            raw: view raw))
+    let attempt = fn(
+        mut draft: store.BodyDraft,
+        indexes: store.WriteIndexes,
+        h: H,
+        author: Caller,
+        tables: triggers.Tables,
+        active: triggers.Attempt,
+        raw: Bytes,
+    ) -> Result[Outcome, FencedRefusal] {
+        installed_transact_attempt(
+            handle,
+            ordinal,
+            mut draft,
+            indexes,
+            PackedTransactAttempt(
+                handles: view h,
+                author: view author,
+                tables: view tables,
+                active: view active,
+                raw: view raw,
+            ),
+        )
     }
-    TransactAdapters(local: take local, serve: take serve_entry, resume: take resume_entry,
-        trigger: take trigger, attempt: take attempt)
+    TransactAdapters(
+        local: take local,
+        serve: take serve_entry,
+        resume: take resume_entry,
+        trigger: take trigger,
+        attempt: take attempt,
+    )
 }
 
-pub fn operate[G: send, H: shareable + inert + send, S: send, A: send](take p: PlaceConfig[G, H, S,
-    A], take stop: Receiver[()], status: Latest[Status], take watching: Option[Sender[Receiver[
-    Phase]]]) -> Result[Ended, StartError] waits {
+pub fn operate[G: send, H: shareable + inert + send, S: send, A: send](
+    take p: PlaceConfig[G, H, S, A],
+    take stop: Receiver[()],
+    status: Latest[Status],
+    take watching: Option[Sender[Receiver[Phase]]],
+) -> Result[Ended, StartError] waits {
     let mut made = activate(p)
     let held = launch_n_place(p.n_place)
-    let ended = operate_with_report(mut made, take p, InUnit(take stop), status, take watching,
-        None, None, None, held, operator.defaults())
+    let ended = operate_with_report(
+        mut made,
+        take p,
+        InUnit(take stop),
+        status,
+        take watching,
+        None,
+        None,
+        None,
+        held,
+        operator.defaults(),
+    )
     release_activation(take made)
     take ended
 }
@@ -582,11 +903,25 @@ pub fn operate[G: send, H: shareable + inert + send, S: send, A: send](take p: P
 // A local shard gets its stop from the owning unit and reports every status publication.
 // Its host made the activation (`activate`) and holds the registration's bytes.
 pub fn operate_sharded[G: send, H: shareable + inert + send, S: send, A: send](
-    take made: Activation[G, H], take p: PlaceConfig[G, H, S, A], take stop: Inbox[()],
-    status: Latest[Status], take observer: StatusObserver) -> Result[Ended, StartError] waits {
+    take made: Activation[G, H],
+    take p: PlaceConfig[G, H, S, A],
+    take stop: Inbox[()],
+    status: Latest[Status],
+    take observer: StatusObserver,
+) -> Result[Ended, StartError] waits {
     let mut owned = take made
-    let ended = operate_with_report(mut owned, take p, FromUnit(take stop), status, None,
-        Some(take observer), None, None, 0u64, operator.defaults())
+    let ended = operate_with_report(
+        mut owned,
+        take p,
+        FromUnit(take stop),
+        status,
+        None,
+        Some(take observer),
+        None,
+        None,
+        0u64,
+        operator.defaults(),
+    )
     release_activation(take owned)
     take ended
 }

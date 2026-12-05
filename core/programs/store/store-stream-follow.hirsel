@@ -3,15 +3,32 @@ const FOLLOW_ROUNDS: u64 = 32
 
 // Applies any remaining slices of a sealed `(sid, inc)` tail in `[from_seq, cutoff]`
 // that landed after step 1 stopped and before the claim's cutoff (Case B).
-fn stream_follow_apply_sealed_range(domain: core.Cell[u64], mut client: s3.Client,
-    mut buffers: host_stream.TailBuffers, root: String, place_prefix: String, head_witness: Bytes,
-    authority_kind: u8, st: format.SealedTail, from_seq: u64, store: StoreId, epoch: u64,
-    mut replay: pager.JournalReplay, ceiling: u64, deadline: u64) -> Result[bool, Error] waits {
-    let dir = host_stream.stream_key(root,
-        host_stream.stream_dir(host_stream_id_to_rep(host_stream_id_from_rep(st.tail.sid))))
+fn stream_follow_apply_sealed_range(
+    domain: core.Cell[u64],
+    mut client: s3.Client,
+    mut buffers: host_stream.TailBuffers,
+    root: String,
+    place_prefix: String,
+    head_witness: Bytes,
+    authority_kind: u8,
+    st: format.SealedTail,
+    from_seq: u64,
+    store: StoreId,
+    epoch: u64,
+    mut replay: pager.JournalReplay,
+    ceiling: u64,
+    deadline: u64,
+) -> Result[bool, Error] waits {
+    let dir = host_stream.stream_key(
+        root,
+        host_stream.stream_dir(host_stream_id_to_rep(host_stream_id_from_rep(st.tail.sid))),
+    )
     let mut seal_lane = failure_result_from_rep(host_stream.stream_lane(
-        host_stream_id_to_rep(host_stream_id_from_rep(st.tail.sid)), authority_kind, 2,
-        store_key_to_rep(store)))?
+        host_stream_id_to_rep(host_stream_id_from_rep(st.tail.sid)),
+        authority_kind,
+        2,
+        store_key_to_rep(store),
+    ))?
     seal_lane.dir = string.from(dir)
     let mut seq = from_seq
     while seq <= st.cutoff limit int.saturating_add(st.cutoff, 1) {
@@ -20,16 +37,35 @@ fn stream_follow_apply_sealed_range(domain: core.Cell[u64], mut client: s3.Clien
         } else {
             0
         }
-        let ok = host_stream.stream_at_root(mut client, scoped fn(mut c: s3.Client) -> Result[bool,
-            Error] waits {
-            match stream_tail_batch(domain, mut c, mut seal_lane, mut buffers, place_prefix,
-                head_witness, host_stream_id_from_rep(st.tail.sid), st.tail.inc, seq, store, epoch,
-                skip, 18446744073709551615u64, true, false, mut replay, Some(ceiling), deadline)? {
-                TailRead(_) => Ok(true),
-                TailHeadMoved => Ok(false),
-                _ => Error(failure_from_rep(format.disk_fault("batch", 0, Absent))),
-            }
-        })?
+        let ok = host_stream.stream_at_root(
+            mut client,
+            scoped fn(mut c: s3.Client) -> Result[bool, Error] waits {
+                match stream_tail_batch(
+                    domain,
+                    mut c,
+                    mut seal_lane,
+                    mut buffers,
+                    place_prefix,
+                    head_witness,
+                    host_stream_id_from_rep(st.tail.sid),
+                    st.tail.inc,
+                    seq,
+                    store,
+                    epoch,
+                    skip,
+                    18446744073709551615u64,
+                    true,
+                    false,
+                    mut replay,
+                    Some(ceiling),
+                    deadline,
+                )? {
+                    TailRead(_) => Ok(true),
+                    TailHeadMoved => Ok(false),
+                    _ => Error(failure_from_rep(format.disk_fault("batch", 0, Absent))),
+                }
+            },
+        )?
         if !ok {
             return Ok(false)
         }
@@ -38,40 +74,92 @@ fn stream_follow_apply_sealed_range(domain: core.Cell[u64], mut client: s3.Clien
     Ok(true)
 }
 
-fn stream_follow_wrap_capture(domain: u64, head: history.HistoryHead, tag: s3.ETag,
-    take attach: Option[format.Attach], take head_bytes: Bytes, live_next_seq: u64,
-    take replay: pager.JournalReplay) -> Result[Option[Arc[object_writer.FollowCapture]], Error] {
-    let material = failure_result_from_rep(host_stream.stream_follow_make_capture(head, tag,
-        take attach, take head_bytes, live_next_seq, take replay))?
-    let (store, take state, resident, take remote, watermark) = host_stream.stream_follow_parts(
-        take material)
-    Ok(Some(failure_result_from_rep(object_writer.follow_capture(
-        store_key_to_rep(store_key_from_rep(store)), take state, resident, Some(take remote),
-        domain, watermark))?))
+fn stream_follow_wrap_capture(
+    domain: u64,
+    head: history.HistoryHead,
+    tag: s3.ETag,
+    take attach: Option[format.Attach],
+    take head_bytes: Bytes,
+    live_next_seq: u64,
+    take replay: pager.JournalReplay,
+) -> Result[Option[Arc[object_writer.FollowCapture]], Error] {
+    let material = failure_result_from_rep(host_stream.stream_follow_make_capture(
+        head,
+        tag,
+        take attach,
+        take head_bytes,
+        live_next_seq,
+        take replay,
+    ))?
+    let (
+        store,
+        take state,
+        resident,
+        take remote,
+        watermark,
+    ) = host_stream.stream_follow_parts(take material)
+    Ok(Some(
+        failure_result_from_rep(object_writer.follow_capture(
+            store_key_to_rep(store_key_from_rep(store)),
+            take state,
+            resident,
+            Some(take remote),
+            domain,
+            watermark,
+        ))?,
+    ))
 }
 
 // Loads a head's settled history in §12.11.9 order, restarting if a sealed-tail
 // 404 observes that `head` moved.
-fn stream_follow_load_fresh(mut source: history.ObjectPackRead, root: String, place_prefix: String,
-    expected: Option[StoreId], mut buffers: host_stream.TailBuffers, mut scratch: Bytes,
-    ceiling: u64, initial: bool) -> Result[(history.HistoryHead, s3.ETag, Option[format.Attach],
-    Bytes, pager.JournalReplay), Error] waits {
+fn stream_follow_load_fresh(
+    mut source: history.ObjectPackRead,
+    root: String,
+    place_prefix: String,
+    expected: Option[StoreId],
+    mut buffers: host_stream.TailBuffers,
+    mut scratch: Bytes,
+    ceiling: u64,
+    initial: bool,
+) -> Result[
+    (history.HistoryHead, s3.ETag, Option[format.Attach], Bytes, pager.JournalReplay),
+    Error,
+] waits {
     // Unbounded: refetches the head until a capture is consistent.
     loop forever {
-        let (take capture, take attach, tag) = failure_result_from_rep(
-            host_stream.stream_follow_fetch_head(mut source.client, source.authority_kind,
-            mut scratch, source.deadline, initial))?
+        let (
+            take capture,
+            take attach,
+            tag,
+        ) = failure_result_from_rep(host_stream.stream_follow_fetch_head(
+            mut source.client,
+            source.authority_kind,
+            mut scratch,
+            source.deadline,
+            initial,
+        ))?
         let head = capture.head
-        failure_result_from_rep(
-            manifest.check_expected_store(optional_store_key_to_rep(expected), head.store))?
+        failure_result_from_rep(manifest.check_expected_store(
+            optional_store_key_to_rep(expected),
+            head.store,
+        ))?
         match take attach {
             None => {
                 let replay = history_paged_capture(mut source, head, ceiling)?
                 return Ok((head, tag, None, list.new(), take replay))
             },
             Some(take a) => {
-                let loaded = stream_load_settled(mut source, head, a, root, place_prefix, scratch,
-                    source.authority_kind, mut buffers, Some(ceiling))?
+                let loaded = stream_load_settled(
+                    mut source,
+                    head,
+                    a,
+                    root,
+                    place_prefix,
+                    scratch,
+                    source.authority_kind,
+                    mut buffers,
+                    Some(ceiling),
+                )?
                 if let Some(take replay) = take loaded {
                     let saved = failure_result_from_rep(types.copied(scratch))?
                     return Ok((head, tag, Some(take a), take saved, take replay))
@@ -81,9 +169,13 @@ fn stream_follow_load_fresh(mut source: history.ObjectPackRead, root: String, pl
     }
 }
 
-fn stream_follow_capture(mut source: history.ObjectPackRead, previous: Option[Arc[
-    object_writer.FollowCapture]], expected: Option[StoreId], ceiling: u64, require_fresh: bool) ->
-    Result[Option[Arc[object_writer.FollowCapture]], Error] waits {
+fn stream_follow_capture(
+    mut source: history.ObjectPackRead,
+    previous: Option[Arc[object_writer.FollowCapture]],
+    expected: Option[StoreId],
+    ceiling: u64,
+    require_fresh: bool,
+) -> Result[Option[Arc[object_writer.FollowCapture]], Error] waits {
     let root = match view source.stream_root {
         Some(r) => string.from(r),
         None => return Error(Missing("stream_root")),
@@ -95,15 +187,22 @@ fn stream_follow_capture(mut source: history.ObjectPackRead, previous: Option[Ar
     }
     let avail = ceiling - old_charge
     let mut buffers = failure_result_from_rep(host_stream.stream_tail_buffers())?
-    let mut scratch = disk_allocation(fn() -> Result[Bytes, Error] {
-        Ok(list.with_capacity(history.HISTORY_HEAD_LIMIT))
-    })?
+    let mut scratch = disk_allocation(
+        fn() -> Result[Bytes, Error] {
+            Ok(list.with_capacity(history.HISTORY_HEAD_LIMIT))
+        },
+    )?
     let mut cur_head: history.HistoryHead = history.HistoryHead(
-        authority_kind: source.authority_kind, store: types.StoreKey(hi: 0, lo: 0),
-        pair: history.HistoryPair(epoch: 0, holder: types.StoreKey(hi: 0, lo: 0)), activation: 0,
+        authority_kind: source.authority_kind,
+        store: types.StoreKey(hi: 0, lo: 0),
+        pair: history.HistoryPair(epoch: 0, holder: types.StoreKey(hi: 0, lo: 0)),
+        activation: 0,
         entry: pages.HistoryRef(seq: 0, epoch: 0, len: 0, digest: 0u64),
-        checkpoint: pages.HistoryRef(seq: 0, epoch: 0, len: 0, digest: 0u64), floor: 0,
-        binding: [0u8; 32], origin: None)
+        checkpoint: pages.HistoryRef(seq: 0, epoch: 0, len: 0, digest: 0u64),
+        floor: 0,
+        binding: [0u8; 32],
+        origin: None,
+    )
     let mut cur_tag = s3.ETag(octets: [0u8; 64], len: 0)
     let mut cur_attach: Option[format.Attach] = None
     let mut cur_bytes: Bytes = list.new()
@@ -111,14 +210,42 @@ fn stream_follow_capture(mut source: history.ObjectPackRead, previous: Option[Ar
     let mut advanced_anything = false
     let mut replay: pager.JournalReplay = match previous {
         None => {
-            let (head, tag, take attach, take saved_bytes, take loaded) = stream_follow_load_fresh(
-                mut source, root, place_prefix, expected, mut buffers, mut scratch, avail, true)?
+            let (
+                head,
+                tag,
+                take attach,
+                take saved_bytes,
+                take loaded,
+            ) = stream_follow_load_fresh(
+                mut source,
+                root,
+                place_prefix,
+                expected,
+                mut buffers,
+                mut scratch,
+                avail,
+                true,
+            )?
             match take attach {
-                None => return stream_follow_wrap_capture(source.replay_domain, head, tag, None,
-                    list.new(), 0, take loaded),
+                None => return stream_follow_wrap_capture(
+                    source.replay_domain,
+                    head,
+                    tag,
+                    None,
+                    list.new(),
+                    0,
+                    take loaded,
+                ),
                 Some(take a) => match a.live {
-                    None => return stream_follow_wrap_capture(source.replay_domain, head, tag,
-                        Some(take a), take saved_bytes, 0, take loaded),
+                    None => return stream_follow_wrap_capture(
+                        source.replay_domain,
+                        head,
+                        tag,
+                        Some(take a),
+                        take saved_bytes,
+                        0,
+                        take loaded,
+                    ),
                     Some(tail) => {
                         cur_head = head
                         cur_tag = tag
@@ -144,10 +271,14 @@ fn stream_follow_capture(mut source: history.ObjectPackRead, previous: Option[Ar
             }
             match take reuse_live {
                 Some((take old_a, _)) => {
-                    let initial = failure_result_from_rep(
-                        host_stream.resume_follow_state(old_capture.state, old))?
+                    let initial = failure_result_from_rep(host_stream.resume_follow_state(
+                        old_capture.state,
+                        old,
+                    ))?
                     failure_result_from_rep(catalog.over_ceiling(
-                        failure_result_from_rep(journal.journal_account(initial))?, avail))?
+                        failure_result_from_rep(journal.journal_account(initial))?,
+                        avail,
+                    ))?
                     cur_head = old.current
                     cur_tag = old.tag
                     cur_attach = Some(take old_a)
@@ -159,12 +290,22 @@ fn stream_follow_capture(mut source: history.ObjectPackRead, previous: Option[Ar
                 None => {
                     // Direct service (`live == None`) or previously standalone:
                     // check `head` without touching `reg`.
-                    let (take capture, take attach, tag) = failure_result_from_rep(
-                        host_stream.stream_follow_fetch_head(mut source.client,
-                        source.authority_kind, mut scratch, source.deadline, false))?
+                    let (
+                        take capture,
+                        take attach,
+                        tag,
+                    ) = failure_result_from_rep(host_stream.stream_follow_fetch_head(
+                        mut source.client,
+                        source.authority_kind,
+                        mut scratch,
+                        source.deadline,
+                        false,
+                    ))?
                     let head = capture.head
                     failure_result_from_rep(manifest.check_expected_store(
-                        optional_store_key_to_rep(expected), head.store))?
+                        optional_store_key_to_rep(expected),
+                        head.store,
+                    ))?
                     failure_result_from_rep(history.observe_follow_head(mut source, head))?
                     if head.floor < old.current.floor || head.entry.seq < old.current.entry.seq {
                         return Error(failure_from_rep(format.disk_fault("head", 72, Order)))
@@ -180,33 +321,83 @@ fn stream_follow_capture(mut source: history.ObjectPackRead, previous: Option[Ar
                     if old_had_attach && scratch == old.head_bytes {
                         return Ok(None)
                     }
-                    if !old_had_attach && cur_no_attach && history.history_ref_matches(head.entry,
-                        old.current.entry) {
+                    if !old_had_attach
+                        && cur_no_attach
+                        && history.history_ref_matches(head.entry, old.current.entry) {
                         return Ok(None)
                     }
                     match take attach {
                         None => {
                             let loaded = history_paged_capture(mut source, head, avail)?
-                            return stream_follow_wrap_capture(source.replay_domain, head, tag, None,
-                                list.new(), 0, take loaded)
+                            return stream_follow_wrap_capture(
+                                source.replay_domain,
+                                head,
+                                tag,
+                                None,
+                                list.new(),
+                                0,
+                                take loaded,
+                            )
                         },
                         Some(take a) => {
-                            let loaded_opt = stream_load_settled(mut source, head, a, root,
-                                place_prefix, scratch, source.authority_kind, mut buffers,
-                                Some(avail))?
-                            let (h2, t2, take a2_opt, take b2, take loaded) =
-                                match take loaded_opt {
-                                Some(take r) => (head, tag, Some(take a), failure_result_from_rep(
-                                    types.copied(scratch))?, take r),
-                                None => stream_follow_load_fresh(mut source, root, place_prefix,
-                                    expected, mut buffers, mut scratch, avail, false)?,
+                            let loaded_opt = stream_load_settled(
+                                mut source,
+                                head,
+                                a,
+                                root,
+                                place_prefix,
+                                scratch,
+                                source.authority_kind,
+                                mut buffers,
+                                Some(avail),
+                            )?
+                            let (
+                                h2,
+                                t2,
+                                take a2_opt,
+                                take b2,
+                                take loaded,
+                            ) = match take loaded_opt {
+                                Some(
+                                    take r,
+                                ) => (
+                                    head,
+                                    tag,
+                                    Some(take a),
+                                    failure_result_from_rep(types.copied(scratch))?,
+                                    take r,
+                                ),
+                                None => stream_follow_load_fresh(
+                                    mut source,
+                                    root,
+                                    place_prefix,
+                                    expected,
+                                    mut buffers,
+                                    mut scratch,
+                                    avail,
+                                    false,
+                                )?,
                             }
                             match take a2_opt {
-                                None => return stream_follow_wrap_capture(source.replay_domain, h2,
-                                    t2, None, list.new(), 0, take loaded),
+                                None => return stream_follow_wrap_capture(
+                                    source.replay_domain,
+                                    h2,
+                                    t2,
+                                    None,
+                                    list.new(),
+                                    0,
+                                    take loaded,
+                                ),
                                 Some(take a2) => match a2.live {
-                                    None => return stream_follow_wrap_capture(source.replay_domain,
-                                        h2, t2, Some(take a2), take b2, 0, take loaded),
+                                    None => return stream_follow_wrap_capture(
+                                        source.replay_domain,
+                                        h2,
+                                        t2,
+                                        Some(take a2),
+                                        take b2,
+                                        0,
+                                        take loaded,
+                                    ),
                                     Some(tail) => {
                                         cur_head = h2
                                         cur_tag = t2
@@ -236,58 +427,129 @@ fn stream_follow_capture(mut source: history.ObjectPackRead, previous: Option[Ar
             None => None,
         }
         let Some(tail) = live_opt else {
-            return stream_follow_wrap_capture(source.replay_domain, cur_head, cur_tag,
-                take cur_attach, take cur_bytes, 0, take replay)
+            return stream_follow_wrap_capture(
+                source.replay_domain,
+                cur_head,
+                cur_tag,
+                take cur_attach,
+                take cur_bytes,
+                0,
+                take replay,
+            )
         }
         let store = cur_head.store
         let epoch = cur_head.pair.epoch
         let mut lane = failure_result_from_rep(host_stream.stream_lane(
-            host_stream_id_to_rep(host_stream_id_from_rep(tail.sid)), source.authority_kind, 2,
-            store_key_to_rep(store_key_from_rep(store))))?
-        lane.dir = host_stream.stream_key(root,
-            host_stream.stream_dir(host_stream_id_to_rep(host_stream_id_from_rep(tail.sid))))
+            host_stream_id_to_rep(host_stream_id_from_rep(tail.sid)),
+            source.authority_kind,
+            2,
+            store_key_to_rep(store_key_from_rep(store)),
+        ))?
+        lane
+            .dir = host_stream.stream_key(
+            root,
+            host_stream.stream_dir(host_stream_id_to_rep(host_stream_id_from_rep(tail.sid))),
+        )
         let deadline = source.deadline
         // Step 1: read X's slices from `scan_from` until first not-yet-created.
-        let (take slices, stop_seq, _) = host_stream.stream_at_root(mut source.client, scoped fn(
-            mut c: s3.Client) -> Result[(List[host_stream.FollowSlice], u64, bool), Error] waits {
-            failure_result_from_rep(host_stream.stream_follow_scan_slices(mut c, mut lane,
-                mut buffers, place_prefix, cur_bytes, tail,
-                store_key_to_rep(store_key_from_rep(store)), epoch, scan_from, deadline))
-        })?
+        let (
+            take slices,
+            stop_seq,
+            _,
+        ) = host_stream.stream_at_root(
+            mut source.client,
+            scoped fn(
+                mut c: s3.Client,
+            ) -> Result[(List[host_stream.FollowSlice], u64, bool), Error] waits {
+                failure_result_from_rep(host_stream.stream_follow_scan_slices(
+                    mut c,
+                    mut lane,
+                    mut buffers,
+                    place_prefix,
+                    cur_bytes,
+                    tail,
+                    store_key_to_rep(store_key_from_rep(store)),
+                    epoch,
+                    scan_from,
+                    deadline,
+                ))
+            },
+        )?
         // Step 2: GET `S/reg`, issued AFTER the last batch read completed.
-        host_stream.stream_at_root(mut source.client, scoped fn(mut c: s3.Client) -> Result[(),
-            Error] waits {
-            failure_result_from_rep(host_stream.stream_reg_read(mut lane, mut c, deadline))
-        })?
+        host_stream.stream_at_root(
+            mut source.client,
+            scoped fn(mut c: s3.Client) -> Result[(), Error] waits {
+                failure_result_from_rep(host_stream.stream_reg_read(mut lane, mut c, deadline))
+            },
+        )?
         // Step 3: GET X's `head`, issued AFTER step 2's response.
-        let (take after_cap, take after_attach, after_tag) = failure_result_from_rep(
-            host_stream.stream_follow_fetch_head(mut source.client, source.authority_kind,
-            mut scratch, source.deadline, false))?
-        failure_result_from_rep(manifest.check_expected_store(optional_store_key_to_rep(expected),
-            after_cap.head.store))?
+        let (
+            take after_cap,
+            take after_attach,
+            after_tag,
+        ) = failure_result_from_rep(host_stream.stream_follow_fetch_head(
+            mut source.client,
+            source.authority_kind,
+            mut scratch,
+            source.deadline,
+            false,
+        ))?
+        failure_result_from_rep(manifest.check_expected_store(
+            optional_store_key_to_rep(expected),
+            after_cap.head.store,
+        ))?
         failure_result_from_rep(history.observe_follow_head(mut source, after_cap.head))?
         // Step 4: decide by the four cases of §12.11.9.
         if scratch == cur_bytes {
-            let clean = lane.reg.inc == tail.inc && !lane.reg.collecting &&
-                !host_stream.stream_follow_reg_has_row(lane.reg,
-                store_key_to_rep(store_key_from_rep(store)), epoch)
+            let clean = lane.reg.inc == tail.inc
+                && !lane.reg.collecting
+                && !host_stream.stream_follow_reg_has_row(
+                    lane.reg,
+                    store_key_to_rep(store_key_from_rep(store)),
+                    epoch,
+                )
             if !clean {
                 // Case D: the hold or incarnation prevents publication.
                 if require_fresh {
-                    return Error(Behind(Position(store: store_key_from_rep(store), branch: 0,
-                        version: replay.state.tips[0].head)))
+                    return Error(Behind(Position(
+                        store: store_key_from_rep(store),
+                        branch: 0,
+                        version: replay.state.tips[0].head,
+                    )))
                 }
                 if advanced_anything {
-                    return stream_follow_wrap_capture(source.replay_domain, cur_head, cur_tag,
-                        take cur_attach, take cur_bytes, scan_from, take replay)
+                    return stream_follow_wrap_capture(
+                        source.replay_domain,
+                        cur_head,
+                        cur_tag,
+                        take cur_attach,
+                        take cur_bytes,
+                        scan_from,
+                        take replay,
+                    )
                 }
                 return Ok(None)
             }
             let mut current = true
             for item in slices {
-                current = option.is_none(stream_tail_apply(source.direct_floor, mut source.client,
-                    "", cur_bytes, source.deadline, item.key, item.slice, item.row, item.batch_seq,
-                    store_key_from_rep(store), epoch, item.skip, mut replay, Some(avail))?)
+                current = option.is_none(
+                    stream_tail_apply(
+                        source.direct_floor,
+                        mut source.client,
+                        "",
+                        cur_bytes,
+                        source.deadline,
+                        item.key,
+                        item.slice,
+                        item.row,
+                        item.batch_seq,
+                        store_key_from_rep(store),
+                        epoch,
+                        item.skip,
+                        mut replay,
+                        Some(avail),
+                    )?,
+                )
                 if !current {
                     break
                 }
@@ -296,8 +558,15 @@ fn stream_follow_capture(mut source: history.ObjectPackRead, previous: Option[Ar
                 if list.len(slices) == 0 && !advanced_anything && stop_seq == scan_from {
                     return Ok(None)
                 }
-                return stream_follow_wrap_capture(source.replay_domain, cur_head, cur_tag,
-                    take cur_attach, take cur_bytes, stop_seq, take replay)
+                return stream_follow_wrap_capture(
+                    source.replay_domain,
+                    cur_head,
+                    cur_tag,
+                    take cur_attach,
+                    take cur_bytes,
+                    stop_seq,
+                    take replay,
+                )
             }
         }
         // Head changed: check Case B (epoch > e with sealed containing (S, inc, ..., cutoff k)).
@@ -305,8 +574,11 @@ fn stream_follow_capture(mut source: history.ObjectPackRead, previous: Option[Ar
         let mut case_b_idx: Option[u64] = None
         if after_head.pair.epoch > epoch && after_head.checkpoint.seq <= cur_head.entry.seq {
             if let Some(na) = after_attach {
-                case_b_idx = host_stream.stream_follow_find_sealed(na,
-                    host_stream_id_to_rep(host_stream_id_from_rep(tail.sid)), tail.inc)
+                case_b_idx = host_stream.stream_follow_find_sealed(
+                    na,
+                    host_stream_id_to_rep(host_stream_id_from_rep(tail.sid)),
+                    tail.inc,
+                )
             }
         }
         if let Some(j) = case_b_idx {
@@ -319,23 +591,54 @@ fn stream_follow_capture(mut source: history.ObjectPackRead, previous: Option[Ar
             let mut case_b_ok = true
             for item in slices {
                 if item.batch_seq <= cutoff {
-                    case_b_ok = option.is_none(stream_tail_apply(source.direct_floor,
-                        mut source.client, "", after_bytes, source.deadline, item.key, item.slice,
-                        item.row, item.batch_seq, store_key_from_rep(store), epoch, item.skip,
-                        mut replay, Some(avail))?)
+                    case_b_ok = option.is_none(
+                        stream_tail_apply(
+                            source.direct_floor,
+                            mut source.client,
+                            "",
+                            after_bytes,
+                            source.deadline,
+                            item.key,
+                            item.slice,
+                            item.row,
+                            item.batch_seq,
+                            store_key_from_rep(store),
+                            epoch,
+                            item.skip,
+                            mut replay,
+                            Some(avail),
+                        )?,
+                    )
                     if !case_b_ok {
                         break
                     }
                 }
             }
             if case_b_ok && stop_seq <= cutoff {
-                case_b_ok = stream_follow_apply_sealed_range(source.direct_floor, mut source.client,
-                    mut buffers, root, place_prefix, after_bytes, source.authority_kind, st_j,
-                    stop_seq, store_key_from_rep(store), epoch, mut replay, avail, source.deadline)?
+                case_b_ok = stream_follow_apply_sealed_range(
+                    source.direct_floor,
+                    mut source.client,
+                    mut buffers,
+                    root,
+                    place_prefix,
+                    after_bytes,
+                    source.authority_kind,
+                    st_j,
+                    stop_seq,
+                    store_key_from_rep(store),
+                    epoch,
+                    mut replay,
+                    avail,
+                    source.deadline,
+                )?
             }
             if case_b_ok {
-                let chain = failure_result_from_rep(history.history_suffix(mut source.client,
-                    after_head, cur_head.entry, source.deadline))?
+                let chain = failure_result_from_rep(history.history_suffix(
+                    mut source.client,
+                    after_head,
+                    cur_head.entry,
+                    source.deadline,
+                ))?
                 let base_seq = cur_head.entry.seq
                 let mut done_seq = base_seq
                 let mut idx = j + 1
@@ -348,13 +651,32 @@ fn stream_follow_capture(mut source: history.ObjectPackRead, previous: Option[Ar
                         let lo = done_seq - base_seq
                         let hi = st.at - base_seq
                         let part = list.slice(chain, lo, hi)
-                        history_apply_suffix(source.direct_floor, mut source.client, after_head,
-                            done_seq, part, mut replay, Some(avail), source.deadline)?
+                        history_apply_suffix(
+                            source.direct_floor,
+                            mut source.client,
+                            after_head,
+                            done_seq,
+                            part,
+                            mut replay,
+                            Some(avail),
+                            source.deadline,
+                        )?
                         done_seq = st.at
                     }
-                    if !stream_apply_sealed_tail(source.direct_floor, mut source.client,
-                        mut buffers, root, place_prefix, after_bytes, source.authority_kind, st,
-                        store_key_from_rep(store), mut replay, Some(avail), source.deadline)? {
+                    if !stream_apply_sealed_tail(
+                        source.direct_floor,
+                        mut source.client,
+                        mut buffers,
+                        root,
+                        place_prefix,
+                        after_bytes,
+                        source.authority_kind,
+                        st,
+                        store_key_from_rep(store),
+                        mut replay,
+                        Some(avail),
+                        source.deadline,
+                    )? {
                         case_b_ok = false
                         break
                     }
@@ -364,8 +686,16 @@ fn stream_follow_capture(mut source: history.ObjectPackRead, previous: Option[Ar
                     let lo = done_seq - base_seq
                     let hi = after_head.entry.seq - base_seq
                     let rest = list.slice(chain, lo, hi)
-                    history_apply_suffix(source.direct_floor, mut source.client, after_head,
-                        done_seq, rest, mut replay, Some(avail), source.deadline)?
+                    history_apply_suffix(
+                        source.direct_floor,
+                        mut source.client,
+                        after_head,
+                        done_seq,
+                        rest,
+                        mut replay,
+                        Some(avail),
+                        source.deadline,
+                    )?
                 }
             }
             if case_b_ok {
@@ -383,14 +713,42 @@ fn stream_follow_capture(mut source: history.ObjectPackRead, previous: Option[Ar
             }
         }
         // Case C: re-follow from the new head in exact history order.
-        let (h3, t3, take a3_opt, take b3, take loaded3) = stream_follow_load_fresh(mut source,
-            root, place_prefix, expected, mut buffers, mut scratch, avail, false)?
+        let (
+            h3,
+            t3,
+            take a3_opt,
+            take b3,
+            take loaded3,
+        ) = stream_follow_load_fresh(
+            mut source,
+            root,
+            place_prefix,
+            expected,
+            mut buffers,
+            mut scratch,
+            avail,
+            false,
+        )?
         match take a3_opt {
-            None => return stream_follow_wrap_capture(source.replay_domain, h3, t3, None,
-                list.new(), 0, take loaded3),
+            None => return stream_follow_wrap_capture(
+                source.replay_domain,
+                h3,
+                t3,
+                None,
+                list.new(),
+                0,
+                take loaded3,
+            ),
             Some(take a3) => match a3.live {
-                None => return stream_follow_wrap_capture(source.replay_domain, h3, t3,
-                    Some(take a3), take b3, 0, take loaded3),
+                None => return stream_follow_wrap_capture(
+                    source.replay_domain,
+                    h3,
+                    t3,
+                    Some(take a3),
+                    take b3,
+                    0,
+                    take loaded3,
+                ),
                 Some(nl) => {
                     cur_head = h3
                     cur_tag = t3

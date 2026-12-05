@@ -7,16 +7,23 @@ pub opaque type PagerState {
 }
 
 pub fn pager_state(writer_pin_bytes: u64) -> PagerState {
-    PagerState(pager: None, pager_writer: None, park_notices: None, parked: empty_park_queue(),
-        writer_pin_bytes: writer_pin_bytes)
+    PagerState(
+        pager: None,
+        pager_writer: None,
+        park_notices: None,
+        parked: empty_park_queue(),
+        writer_pin_bytes: writer_pin_bytes,
+    )
 }
 
 pub fn pager_requests(state: PagerState) -> View[Option[Sender[TieredPagerMessage]]] in state {
     view state.pager
 }
 
-pub fn replace_requests(mut state: PagerState, take next: Option[Sender[TieredPagerMessage]]) ->
-    Option[Sender[TieredPagerMessage]] {
+pub fn replace_requests(
+    mut state: PagerState,
+    take next: Option[Sender[TieredPagerMessage]],
+) -> Option[Sender[TieredPagerMessage]] {
     replace(mut state.pager, take next)
 }
 
@@ -29,8 +36,12 @@ pub fn replace_writer_pin_bytes(mut state: PagerState, next: u64) -> u64 {
 }
 
 pub fn attach_pager(mut state: PagerState, take link: TieredPagerLink) -> Task[()] {
-    let TieredPagerLink(requests: take requests, writer: take writer, notices: take notices,
-        worker: take worker) = take link
+    let TieredPagerLink(
+        requests: take requests,
+        writer: take writer,
+        notices: take notices,
+        worker: take worker,
+    ) = take link
     state.pager = Some(take requests)
     state.pager_writer = Some(take writer)
     state.park_notices = Some(take notices)
@@ -83,9 +94,16 @@ pub fn reserve_parked(mut state: PagerState) -> bool {
     }
 }
 
-pub fn enqueue_parked(mut state: PagerState, kept: Option[u64], attempts: u64,
-    take pins: TieredPins, take stamps: Map[u64, ()], take demand: TieredPointDemand,
-    take pending: Option[(format.TieredTarget, types.Failure)], crowded: bool) -> u64 {
+pub fn enqueue_parked(
+    mut state: PagerState,
+    kept: Option[u64],
+    attempts: u64,
+    take pins: TieredPins,
+    take stamps: Map[u64, ()],
+    take demand: TieredPointDemand,
+    take pending: Option[(format.TieredTarget, types.Failure)],
+    crowded: bool,
+) -> u64 {
     let id = match kept {
         Some(id) => id,
         None => {
@@ -98,9 +116,22 @@ pub fn enqueue_parked(mut state: PagerState, kept: Option[u64], attempts: u64,
     while place != 0 && state.parked.entries[place - 1].id > id limit place {
         place -= 1
     }
-    list.insert(mut state.parked.entries, place, ParkEntry(id: id, ready: false, attempts: attempts,
-        pins: take pins, stamps: take stamps, demand: Some(take demand), answer: None,
-        pending: take pending, failed: None, crowded: crowded))
+    list.insert(
+        mut state.parked.entries,
+        place,
+        ParkEntry(
+            id: id,
+            ready: false,
+            attempts: attempts,
+            pins: take pins,
+            stamps: take stamps,
+            demand: Some(take demand),
+            answer: None,
+            pending: take pending,
+            failed: None,
+            crowded: crowded,
+        ),
+    )
     id
 }
 
@@ -112,10 +143,17 @@ pub fn send_parked_demand(mut state: PagerState) {
         return
     }
     let demand = option.unwrap(replace(mut state.parked.entries[k].demand, None))
-    let made = manifest.disk_allocation(fn() -> Result[(Sender[Result[TieredPointDelivery,
-        types.Failure]], Receiver[Result[TieredPointDelivery, types.Failure]]), types.Failure] {
-        Ok(channel.new(1))
-    })
+    let made = manifest.disk_allocation(
+        fn() -> Result[
+            (
+                Sender[Result[TieredPointDelivery, types.Failure]],
+                Receiver[Result[TieredPointDelivery, types.Failure]],
+            ),
+            types.Failure,
+        ] {
+            Ok(channel.new(1))
+        },
+    )
     let (take answer, take delivered) = match take made {
         Ok(take ends) => take ends,
         Error(take problem) => {
@@ -148,8 +186,12 @@ pub fn send_parked_demand(mut state: PagerState) {
     }
 }
 
-fn install_parked(mut state: PagerState, k: u64, root: TieredPinRoot, take answer: Result[
-    TieredPointDelivery, types.Failure]) {
+fn install_parked(
+    mut state: PagerState,
+    k: u64,
+    root: TieredPinRoot,
+    take answer: Result[TieredPointDelivery, types.Failure],
+) {
     let delivered = match take answer {
         Ok(take delivered) => take delivered,
         Error(take problem) => {
@@ -166,8 +208,13 @@ fn install_parked(mut state: PagerState, k: u64, root: TieredPinRoot, take answe
     state.parked.entries[k].pins.partition = int.saturating_sub(state.writer_pin_bytes, others)
     let touched = replace(mut state.parked.entries[k].stamps, map.new())
     let mut pending = replace(mut state.parked.entries[k].pending, None)
-    let installed = tiered_install_delivery(take delivered, root, touched,
-        mut state.parked.entries[k].pins, mut pending)
+    let installed = tiered_install_delivery(
+        take delivered,
+        root,
+        touched,
+        mut state.parked.entries[k].pins,
+        mut pending,
+    )
     state.parked.entries[k].pending = take pending
     match take installed {
         Ok(true) => (),
@@ -202,8 +249,9 @@ pub fn poll_parked(mut state: PagerState, root: TieredPinRoot) -> Result[List[u6
             revoke_entry(mut state.parked, k, root)
             continue
         }
-        let arrived: Option[Result[TieredPointDelivery, types.Failure]] =
-            match state.parked.entries[k].answer {
+        let arrived: Option[
+            Result[TieredPointDelivery, types.Failure],
+        ] = match state.parked.entries[k].answer {
             Some(receiver) => match channel.try_receive(receiver) {
                 Ok(take answer) => Some(take answer),
                 Error(Empty) => None,
@@ -235,8 +283,11 @@ pub opaque type DiskPagerState {
 }
 
 pub fn disk_pager_state(take worker: Option[Task[()]]) -> DiskPagerState {
-    DiskPagerState(worker: take worker, dirty: clean_tiered_cut(),
-        compaction: no_tiered_compaction())
+    DiskPagerState(
+        worker: take worker,
+        dirty: clean_tiered_cut(),
+        compaction: no_tiered_compaction(),
+    )
 }
 
 pub fn set_worker(mut state: DiskPagerState, take worker: Task[()]) {
@@ -258,8 +309,11 @@ pub fn dirty_cut(state: DiskPagerState) -> View[TieredDirty] in state {
     view state.dirty
 }
 
-pub fn reserve_dirty(mut state: DiskPagerState, freed: TieredFreed, limit: u64) -> Result[(),
-    types.Failure] {
+pub fn reserve_dirty(
+    mut state: DiskPagerState,
+    freed: TieredFreed,
+    limit: u64,
+) -> Result[(), types.Failure] {
     reserve_tiered_commit(mut state.dirty, freed, limit)
 }
 
@@ -290,10 +344,11 @@ pub fn ask_warm_hint(state: PagerState) -> Option[Receiver[Option[Bytes]]] {
     let Some(requests) = view state.pager else {
         return None
     }
-    let made = manifest.disk_allocation(fn() -> Result[(Sender[Option[Bytes]], Receiver[Option[
-        Bytes]]), types.Failure] {
-        Ok(channel.new(1))
-    })
+    let made = manifest.disk_allocation(
+        fn() -> Result[(Sender[Option[Bytes]], Receiver[Option[Bytes]]), types.Failure] {
+            Ok(channel.new(1))
+        },
+    )
     let (take answer, take body) = match take made {
         Ok(take ends) => take ends,
         Error(_) => return None,
@@ -310,10 +365,11 @@ pub fn await_warmup(state: PagerState) -> Warmup waits {
     let Some(requests) = view state.pager else {
         return nothing
     }
-    let made = manifest.disk_allocation(fn() -> Result[(Sender[Warmup], Receiver[Warmup]),
-        types.Failure] {
-        Ok(channel.new(1))
-    })
+    let made = manifest.disk_allocation(
+        fn() -> Result[(Sender[Warmup], Receiver[Warmup]), types.Failure] {
+            Ok(channel.new(1))
+        },
+    )
     let (take answer, take ended) = match take made {
         Ok(take ends) => take ends,
         Error(_) => return nothing,

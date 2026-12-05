@@ -11,8 +11,13 @@ pub type DescribeFold {
     value_limit: u64
 }
 
-fn describe_signed(path: String, at: u64, base: i64, add: u64, remove: u64) -> Result[i64,
-    types.Failure] {
+fn describe_signed(
+    path: String,
+    at: u64,
+    base: i64,
+    add: u64,
+    remove: u64,
+) -> Result[i64, types.Failure] {
     let amount = if add >= remove {
         add - remove
     } else {
@@ -32,8 +37,12 @@ fn describe_signed(path: String, at: u64, base: i64, add: u64, remove: u64) -> R
     Ok(value)
 }
 
-pub fn describe_adjust(path: String, at: u64, value: u64, delta: i64) -> Result[u64,
-    types.Failure] {
+pub fn describe_adjust(
+    path: String,
+    at: u64,
+    value: u64,
+    delta: i64,
+) -> Result[u64, types.Failure] {
     let shifted = if delta >= 0 {
         let magnitude: u64 = int.truncate(delta)
         int.checked_add(value, magnitude)
@@ -47,11 +56,19 @@ pub fn describe_adjust(path: String, at: u64, value: u64, delta: i64) -> Result[
     Ok(total)
 }
 
-fn describe_delta(mut folded: DescribeFold, path: String, at: u64, raw: Bytes,
-    op: format.CaptureOp) -> Result[(), types.Failure] {
+fn describe_delta(
+    mut folded: DescribeFold,
+    path: String,
+    at: u64,
+    raw: Bytes,
+    op: format.CaptureOp,
+) -> Result[(), types.Failure] {
     let (id, is_put, key_len, value_len, prior, observed_next, floor, dropped) = match op {
-        CaptureTrim(collection_id, boundary, amount) => (collection_id, false, 0u64, 0u64, 0u64,
-            0u64, boundary, amount),
+        CaptureTrim(
+            collection_id,
+            boundary,
+            amount,
+        ) => (collection_id, false, 0u64, 0u64, 0u64, 0u64, boundary, amount),
         CapturePut(key_at, width, value, before) => {
             let collection_id: u32 = list.word_be(raw, key_at)
             // Only a Log uses this field. The suffix of a 12-byte key in an
@@ -63,8 +80,12 @@ fn describe_delta(mut folded: DescribeFold, path: String, at: u64, raw: Bytes,
             }
             (collection_id, true, width, value, before, next_seq, 0u64, 0u64)
         },
-        CaptureDirect(key_at, width, before, place) => (list.word_be(raw, key_at), true, width,
-            place.len, before, 0u64, 0u64, 0u64),
+        CaptureDirect(
+            key_at,
+            width,
+            before,
+            place,
+        ) => (list.word_be(raw, key_at), true, width, place.len, before, 0u64, 0u64, 0u64),
         CaptureDelete(key_at, width, before) => {
             let collection_id: u32 = list.word_be(raw, key_at)
             (collection_id, false, width, 0u64, before, 0u64, 0u64, 0u64)
@@ -101,8 +122,13 @@ fn describe_delta(mut folded: DescribeFold, path: String, at: u64, raw: Bytes,
     Ok(())
 }
 
-pub fn describe_commit(mut folded: DescribeFold, path: String, at: u64, _kind: u16, raw: Bytes) ->
-    Result[(), types.Failure] {
+pub fn describe_commit(
+    mut folded: DescribeFold,
+    path: String,
+    at: u64,
+    _kind: u16,
+    raw: Bytes,
+) -> Result[(), types.Failure] {
     let mut pos = 0u64
     let branch_id = format.disk_number(path, raw, mut pos, 4)?
     if branch_id != 0 {
@@ -147,42 +173,65 @@ pub fn describe_owner(names: List[DescribeName], id: u32) -> Result[String, type
     Ok(string.from(names[lo].name))
 }
 
-fn describe_collect(mut packs: CapturePacks, p: PreparedState) -> Result[DescribeCatalogWalk,
-    types.Failure] waits {
+fn describe_collect(
+    mut packs: CapturePacks,
+    p: PreparedState,
+) -> Result[DescribeCatalogWalk, types.Failure] waits {
     let m = view p.manifest
     let collection_root = m.branches[0].roots.collections
     let mut walk = DescribeCatalogWalk(names: list.with_capacity(p.names))
     let mut pages = 0u64
-    capture_walk_pages(mut packs, m.branches[0].roots.catalog, 0, None, mut walk, mut pages,
-        scoped fn(mut source: CapturePacks, mut found: DescribeCatalogWalk, path: String, at: u64,
-        key: Bytes, value: page_layout.Cell) -> Result[(), types.Failure] waits {
-        let cat = capture_catalog_cell(mut source, path, at, key, value)?
-        if cat.id >= m.next_table {
-            return Error(format.disk_fault(path, at, Malformed))
-        }
-        let _ = describe_descriptor(mut source, collection_root, cat.id)?
-        match cat.record {
-            CatalogIndex(_) => {},
-            _ => {
-                let name = capture_catalog_name(path, at, key)?
-                list.push(mut found.names, DescribeName(id: cat.id, name: take name))
-            },
-        }
-        Ok(())
-    })?
-    list.sort(mut walk.names, fn(a: DescribeName, b: DescribeName) -> Order {
-        order.compare(a.id, b.id)
-    })
+    capture_walk_pages(
+        mut packs,
+        m.branches[0].roots.catalog,
+        0,
+        None,
+        mut walk,
+        mut pages,
+        scoped fn(
+            mut source: CapturePacks,
+            mut found: DescribeCatalogWalk,
+            path: String,
+            at: u64,
+            key: Bytes,
+            value: page_layout.Cell,
+        ) -> Result[(), types.Failure] waits {
+            let cat = capture_catalog_cell(mut source, path, at, key, value)?
+            if cat.id >= m.next_table {
+                return Error(format.disk_fault(path, at, Malformed))
+            }
+            let _ = describe_descriptor(mut source, collection_root, cat.id)?
+            match cat.record {
+                CatalogIndex(_) => {},
+                _ => {
+                    let name = capture_catalog_name(path, at, key)?
+                    list.push(mut found.names, DescribeName(id: cat.id, name: take name))
+                },
+            }
+            Ok(())
+        },
+    )?
+    list.sort(
+        mut walk.names,
+        fn(a: DescribeName, b: DescribeName) -> Order {
+            order.compare(a.id, b.id)
+        },
+    )
     Ok(take walk)
 }
 
-pub fn describe_descriptor(mut packs: CapturePacks, root: page_layout.PagePtr, id: u32) -> Result[
-    Option[Bytes], types.Failure] waits {
+pub fn describe_descriptor(
+    mut packs: CapturePacks,
+    root: page_layout.PagePtr,
+    id: u32,
+) -> Result[Option[Bytes], types.Failure] waits {
     capture_lookup(mut packs, root, CollectionMap, catalog.prefix(id)?)
 }
 
-pub fn describe_acquire(mut packs: CapturePacks, p: PreparedState) -> Result[DescribeCatalogWalk,
-    types.Failure] waits {
+pub fn describe_acquire(
+    mut packs: CapturePacks,
+    p: PreparedState,
+) -> Result[DescribeCatalogWalk, types.Failure] waits {
     let _ = capture_lists(mut packs, p.manifest)?
     let names = describe_collect(mut packs, p)?
     capture_pack_classes(mut packs, p.manifest)?

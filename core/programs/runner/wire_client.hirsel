@@ -26,17 +26,24 @@ pub type RoundTrip: shareable + send {
 // the smoothed value before this sample (RFC 6298 section 2.3).
 pub fn observe_round_trip(previous: RoundTrip, sample_us: u64) -> RoundTrip {
     if previous.samples == 0u64 {
-        return RoundTrip(srtt_us: sample_us, rttvar_us: sample_us / 2u64, min_us: sample_us,
-            samples: 1u64)
+        return RoundTrip(
+            srtt_us: sample_us,
+            rttvar_us: sample_us / 2u64,
+            min_us: sample_us,
+            samples: 1u64,
+        )
     }
     let apart = if previous.srtt_us > sample_us {
         previous.srtt_us - sample_us
     } else {
         sample_us - previous.srtt_us
     }
-    RoundTrip(srtt_us: (7u64 * previous.srtt_us + sample_us) / 8u64, rttvar_us: (3u64 *
-        previous.rttvar_us + apart) / 4u64, min_us: order.min(previous.min_us, sample_us),
-        samples: previous.samples + 1u64)
+    RoundTrip(
+        srtt_us: (7u64 * previous.srtt_us + sample_us) / 8u64,
+        rttvar_us: (3u64 * previous.rttvar_us + apart) / 4u64,
+        min_us: order.min(previous.min_us, sample_us),
+        samples: previous.samples + 1u64,
+    )
 }
 
 // The first probes come quickly so a new session has an estimate within a second.
@@ -135,8 +142,13 @@ fn within(c: Clock, ms: u64) -> Until {
     At(c, std.clock.deadline_after_ms(host.mono_ns(c), ms))
 }
 
-pub fn send(mut w: std.wsock.Writer, mut out: std.wsock.Outbound, opcode: u8, payload: Bytes,
-    c: Clock) -> Result[(), std.wsock.Error] waits {
+pub fn send(
+    mut w: std.wsock.Writer,
+    mut out: std.wsock.Outbound,
+    opcode: u8,
+    payload: Bytes,
+    c: Clock,
+) -> Result[(), std.wsock.Error] waits {
     let mut encoded: Bytes = list.new()
     std.wsock.encode(mut out, mut encoded, true, opcode, payload)?
     if let Error(_) = std.wsock.stage(mut w, take encoded) {
@@ -149,15 +161,25 @@ pub fn send(mut w: std.wsock.Writer, mut out: std.wsock.Outbound, opcode: u8, pa
     Ok(())
 }
 
-pub fn receive(mut r: std.wsock.Reader, mut w: std.wsock.Writer, mut out: std.wsock.Outbound,
-    c: Clock, until: Until) -> Result[runner.Frame, std.wsock.Error] waits {
+pub fn receive(
+    mut r: std.wsock.Reader,
+    mut w: std.wsock.Writer,
+    mut out: std.wsock.Outbound,
+    c: Clock,
+    until: Until,
+) -> Result[runner.Frame, std.wsock.Error] waits {
     let mut close_code: Option[u16] = None
     read_frame(mut r, mut w, mut out, c, until, mut close_code)
 }
 
-fn read_frame(mut r: std.wsock.Reader, mut w: std.wsock.Writer, mut out: std.wsock.Outbound,
-    c: Clock, until: Until, mut close_code: Option[u16]) -> Result[runner.Frame,
-    std.wsock.Error] waits {
+fn read_frame(
+    mut r: std.wsock.Reader,
+    mut w: std.wsock.Writer,
+    mut out: std.wsock.Outbound,
+    c: Clock,
+    until: Until,
+    mut close_code: Option[u16],
+) -> Result[runner.Frame, std.wsock.Error] waits {
     loop {
         match std.wsock.read(mut r, until)? {
             Message(take b) => {
@@ -196,17 +218,29 @@ fn read(take seed: Read) -> () waits {
 }
 
 fn read_frames(take seed: Read, mut noted: Noted) -> () waits {
-    let Read(reader: take input, to: take to, control: take control, credits: take credits,
-        clock: c, idle_ms: idle_ms, eager, shut: take shut, round_trip: take measured, ..) =
-        take seed
+    let Read(
+        reader: take input,
+        to: take to,
+        control: take control,
+        credits: take credits,
+        clock: c,
+        idle_ms: idle_ms,
+        eager,
+        shut: take shut,
+        round_trip: take measured,
+        ..,
+    ) = take seed
     let mut r = take input
     // The SDK leaves half its idle window for the peer's Pong. A fixture
     // supplies the interval between its two probes directly.
-    let interval_ns = int.saturating_mul(idle_ms, if eager {
-        500000u64
-    } else {
-        1000000u64
-    })
+    let interval_ns = int.saturating_mul(
+        idle_ms,
+        if eager {
+            500000u64
+        } else {
+            1000000u64
+        },
+    )
     let mut probing = false
     // The round-trip probe: one Ping outstanding at a time, sent and answered in this task. An
     // eager reader is always in a read, so the Pong's arrival is the link's. A credit-gated
@@ -259,16 +293,26 @@ fn read_frames(take seed: Read, mut noted: Noted) -> () waits {
                             let at = host.mono_ns(c)
                             if clean {
                                 estimate = observe_round_trip(estimate, (at - sent_ns) / 1000u64)
-                                latest.publish(measured, arc.new(RoundTrip(
-                                    srtt_us: estimate.srtt_us, rttvar_us: estimate.rttvar_us,
-                                    min_us: estimate.min_us, samples: estimate.samples)))
+                                latest.publish(
+                                    measured,
+                                    arc
+                                        .new(RoundTrip(
+                                        srtt_us: estimate.srtt_us,
+                                        rttvar_us: estimate.rttvar_us,
+                                        min_us: estimate.min_us,
+                                        samples: estimate.samples,
+                                    )),
+                                )
                             }
                             pinged = false;
-                            ping_at = at + (if estimate.samples < SETTLE_SAMPLES {
-                                SETTLE_NS
-                            } else {
-                                STEADY_NS
-                            })
+                            ping_at = at
+                                + (
+                                    if estimate.samples < SETTLE_SAMPLES {
+                                        SETTLE_NS
+                                    } else {
+                                        STEADY_NS
+                                    }
+                                )
                         }
                     } else {
                         match channel.try_send(to, Got(take f, length)) {
@@ -299,8 +343,12 @@ fn read_frames(take seed: Read, mut noted: Noted) -> () waits {
                 Ok(Need) => (),
                 Error(Network(TimedOut)) if !probing => {
                     probing = true;
-                    if let Error(_) = channel.send(control,
-                        Control(9u8, std.websocket.Control(data: [0u8; 125], len: 0u64))) {
+                    if let Error(
+                        _,
+                    ) = channel.send(
+                        control,
+                        Control(9u8, std.websocket.Control(data: [0u8; 125], len: 0u64)),
+                    ) {
                         return
                     }
                 },
@@ -375,15 +423,25 @@ pub fn wants(keys: List[Bytes]) -> List[runner.Want] {
             3u8 => Some(Participating),
             _ => fail("invalid entry recovery tag"),
         }
-        list.push(mut ws,
-            runner.Want(identity: take id, args_fp: af, result_fp: rf, recovery: recovery))
+        list.push(
+            mut ws,
+            runner.Want(identity: take id, args_fp: af, result_fp: rf, recovery: recovery),
+        )
     }
     ws
 }
 
-pub fn connect(tasks: Tasks, budget: client.WorkerBudget, n: Net, address: Addr, c: Clock,
-    random: Random, keys: List[Bytes], take token: Option[Bytes], config: std.wsock.Config) ->
-    Result[Conn, ConnectError] waits {
+pub fn connect(
+    tasks: Tasks,
+    budget: client.WorkerBudget,
+    n: Net,
+    address: Addr,
+    c: Clock,
+    random: Random,
+    keys: List[Bytes],
+    take token: Option[Bytes],
+    config: std.wsock.Config,
+) -> Result[Conn, ConnectError] waits {
     connect_for(tasks, budget, n, address, c, random, keys, take token, config, 5000u64, 5000u64)
 }
 
@@ -402,32 +460,46 @@ pub type ClientWindow: shareable + send {
 }
 
 pub fn grant(mut window: ClientWindow, epoch: u64, value: runner.CallCredit) {
-    if epoch == window.epoch && value.calls >= window.grant.calls && value.byte_count >=
-        window.grant.byte_count {
+    if epoch == window.epoch
+        && value.calls >= window.grant.calls
+        && value.byte_count >= window.grant.byte_count {
         window.grant = value
     }
 }
 
 pub fn can_send(window: ClientWindow, amount: u64) -> bool {
     let maximum: u64 = int.widen(window.frame_max)
-    window.spent_calls < window.grant.calls && amount <= window.grant.byte_count -
-        window.spent_bytes && amount + 12u64 <= maximum
+    window.spent_calls < window.grant.calls
+        && amount <= window.grant.byte_count - window.spent_bytes
+        && amount + 12u64 <= maximum
 }
 
-pub const IDLE_WINDOW: runner.WindowWant = runner.WindowWant(calls: 0u32, byte_count: 0u64,
-    head_bytes: 0u32)
+pub const IDLE_WINDOW: runner.WindowWant = runner.WindowWant(
+    calls: 0u32,
+    byte_count: 0u64,
+    head_bytes: 0u32,
+)
 
 pub fn one_call(amount: u64) -> runner.WindowWant {
     runner.WindowWant(calls: 1u32, byte_count: amount, head_bytes: int.narrow(amount))
 }
 
 // Report the queue and forfeit any unspent grant beyond the item we will send.
-pub fn report_window(mut w: ClientWindow, want: runner.WindowWant, keep: runner.WindowWant) ->
-    runner.Frame {
-    w.spent_calls = order.max(w.spent_calls,
-        int.saturating_sub(w.grant.calls, int.widen(keep.calls)))
-    w.spent_bytes = order.max(w.spent_bytes,
-        int.saturating_sub(w.grant.byte_count, keep.byte_count))
+pub fn report_window(
+    mut w: ClientWindow,
+    want: runner.WindowWant,
+    keep: runner.WindowWant,
+) -> runner.Frame {
+    w
+        .spent_calls = order.max(
+        w.spent_calls,
+        int.saturating_sub(w.grant.calls, int.widen(keep.calls)),
+    )
+    w
+        .spent_bytes = order.max(
+        w.spent_bytes,
+        int.saturating_sub(w.grant.byte_count, keep.byte_count),
+    )
     Window(w.epoch, want, w.spent_calls, w.spent_bytes)
 }
 
@@ -454,8 +526,15 @@ pub fn mint_stream(random: Random, keyed_ms: u64) -> store.StreamId {
     store.StreamId(t: keyed_ms, n: list.word_le(raw, 0))
 }
 
-type Opened = (std.wsock.Reader, std.wsock.Writer, std.wsock.Outbound, runner.Caller,
-    store.StreamId, ClientWindow, (store.StoreId, u32))
+type Opened = (
+    std.wsock.Reader,
+    std.wsock.Writer,
+    std.wsock.Outbound,
+    runner.Caller,
+    store.StreamId,
+    ClientWindow,
+    (store.StoreId, u32),
+)
 
 type Greeting {
     welcomed: bool,
@@ -481,8 +560,13 @@ fn clear(take token: Option[Bytes]) -> Option[credential.Token] {
 // The credential rides the opening: the upgrade request's `Authorization: Bearer`, or the
 // dial. A Sealed token is refused on Tcp and InProcess before the route is touched, since a
 // plain stream or a co-located place would hand its bytes back to the run.
-fn handshake(d: Destination, keys: List[Bytes], take token: Option[credential.Token],
-    within_ms: u64, mut greeting: Greeting) -> Result[Opened, ConnectError] waits {
+fn handshake(
+    d: Destination,
+    keys: List[Bytes],
+    take token: Option[credential.Token],
+    within_ms: u64,
+    mut greeting: Greeting,
+) -> Result[Opened, ConnectError] waits {
     let (take connected, until) = match d.route {
         Tcp(n, address, authority, target) => {
             let bearer: Option[Bytes] = match take token {
@@ -495,26 +579,74 @@ fn handshake(d: Destination, keys: List[Bytes], take token: Option[credential.To
             let (take input, take output) = std.net.split(take socket)
             let mut config: std.wsock.Config = clone(d.socket)
             config.upgrade_ms = order.min(config.upgrade_ms, within_ms)
-            (std.wsock.client(take input, take output, authority, target, config, d.clock, d.random,
-                take bearer) ?=> Transport, until)
+            (
+                std.wsock.client(
+                    take input,
+                    take output,
+                    authority,
+                    target,
+                    config,
+                    d.clock,
+                    d.random,
+                    take bearer,
+                )
+                    ?=> Transport,
+                until,
+            )
         },
         Tls(t) => {
             let until = within(d.clock, within_ms)
             let socket = host.connect(t.net, t.address, until) ?=> |e| Transport(Network(e))
             let mut alpn: List[String] = list.with_capacity(1u64)
             list.push(mut alpn, "http/1.1")
-            let (take input, take output, _) = tls.connect(t.net, take socket, t.server_name,
-                t.trust, alpn, until) ?=> |e| Transport(Network(e))
+            let (
+                take input,
+                take output,
+                _,
+            ) = tls.connect(t.net, take socket, t.server_name, t.trust, alpn, until)
+                ?=> |e| Transport(Network(e))
             let mut config: std.wsock.Config = clone(d.socket)
             config.upgrade_ms = order.min(config.upgrade_ms, within_ms)
-            (match take token {
-                Some(Sealed(take s)) => std.wsock.client_sealed(take input, take output,
-                    t.authority, t.target, config, d.clock, d.random, take s),
-                Some(Clear(take b)) => std.wsock.client(take input, take output, t.authority,
-                    t.target, config, d.clock, d.random, Some(take b)),
-                None => std.wsock.client(take input, take output, t.authority, t.target, config,
-                    d.clock, d.random, None),
-            } ?=> Transport, until)
+            (
+                match take token {
+                    Some(
+                        Sealed(take s),
+                    ) => std.wsock.client_sealed(
+                        take input,
+                        take output,
+                        t.authority,
+                        t.target,
+                        config,
+                        d.clock,
+                        d.random,
+                        take s,
+                    ),
+                    Some(
+                        Clear(take b),
+                    ) => std.wsock.client(
+                        take input,
+                        take output,
+                        t.authority,
+                        t.target,
+                        config,
+                        d.clock,
+                        d.random,
+                        Some(take b),
+                    ),
+                    None => std.wsock.client(
+                        take input,
+                        take output,
+                        t.authority,
+                        t.target,
+                        config,
+                        d.clock,
+                        d.random,
+                        None,
+                    ),
+                }
+                    ?=> Transport,
+                until,
+            )
         },
         InProcess(dialer) => {
             let offered = match take token {
@@ -522,43 +654,91 @@ fn handshake(d: Destination, keys: List[Bytes], take token: Option[credential.To
                 Some(Clear(b)) => Some(bearer_value(b)),
                 None => None,
             }
-            (std.wsock.local_client(dialer, d.socket, d.clock, d.random,
-                take offered) ?=> Transport, Never)
+            (
+                std.wsock.local_client(dialer, d.socket, d.clock, d.random, take offered)
+                    ?=> Transport,
+                Never,
+            )
         },
     }
     greet(take connected, d.clock, d.random, keys, until, mut greeting)
 }
 
-pub fn open(n: Net, address: Addr, authority: Bytes, c: Clock, random: Random, keys: List[Bytes],
-    take token: Option[Bytes], config: std.wsock.Config, within_ms: u64) -> Result[Opened,
-    ConnectError] waits {
+pub fn open(
+    n: Net,
+    address: Addr,
+    authority: Bytes,
+    c: Clock,
+    random: Random,
+    keys: List[Bytes],
+    take token: Option[Bytes],
+    config: std.wsock.Config,
+    within_ms: u64,
+) -> Result[Opened, ConnectError] waits {
     open_bookmarked(n, address, authority, c, random, keys, take token, None, config, within_ms)
 }
 
-pub fn open_bookmarked(n: Net, address: Addr, authority: Bytes, c: Clock, random: Random,
-    keys: List[Bytes], take token: Option[Bytes], bookmark: Option[store.Position],
-    config: std.wsock.Config, within_ms: u64) -> Result[Opened, ConnectError] waits {
-    let dest = Destination(route: Tcp(n, address, clone(authority), string.from("/hirsel")),
-        clock: c, random, socket: clone(config), within_ms, idle_ms: config.idle_ms)
+pub fn open_bookmarked(
+    n: Net,
+    address: Addr,
+    authority: Bytes,
+    c: Clock,
+    random: Random,
+    keys: List[Bytes],
+    take token: Option[Bytes],
+    bookmark: Option[store.Position],
+    config: std.wsock.Config,
+    within_ms: u64,
+) -> Result[Opened, ConnectError] waits {
+    let dest = Destination(
+        route: Tcp(n, address, clone(authority), string.from("/hirsel")),
+        clock: c,
+        random,
+        socket: clone(config),
+        within_ms,
+        idle_ms: config.idle_ms,
+    )
     let mut greeting = Greeting(welcomed: false, close_code: None, bookmark)
     handshake(dest, keys, clear(take token), within_ms, mut greeting)
 }
 
-fn open_socket(take socket: Socket, authority: Bytes, c: Clock, random: Random, keys: List[Bytes],
-    take token: Option[Bytes], config: std.wsock.Config, until: Until) -> Result[Opened,
-    ConnectError] waits {
+fn open_socket(
+    take socket: Socket,
+    authority: Bytes,
+    c: Clock,
+    random: Random,
+    keys: List[Bytes],
+    take token: Option[Bytes],
+    config: std.wsock.Config,
+    until: Until,
+) -> Result[Opened, ConnectError] waits {
     let (take input, take output) = std.net.split(take socket)
-    let connected = std.wsock.client(take input, take output, authority, "/hirsel", config, c,
-        random, take token) ?=> Transport
+    let connected = std.wsock.client(
+        take input,
+        take output,
+        authority,
+        "/hirsel",
+        config,
+        c,
+        random,
+        take token,
+    )
+        ?=> Transport
     let mut greeting = Greeting(welcomed: false, close_code: None, bookmark: None)
     greet(take connected, c, random, keys, until, mut greeting)
 }
 
 /// Open a reader's write leg on its group's Front stream and send the client's
 /// Hello. The session checks the returned Caller, store and branch before dispatch.
-pub fn open_write_leg(front: runner.FrontFence, c: Clock, random: Random, keys: List[Bytes],
-    take token: Option[Bytes], config: std.wsock.Config, until: Until) -> Result[Opened,
-    ConnectError] waits {
+pub fn open_write_leg(
+    front: runner.FrontFence,
+    c: Clock,
+    random: Random,
+    keys: List[Bytes],
+    take token: Option[Bytes],
+    config: std.wsock.Config,
+    until: Until,
+) -> Result[Opened, ConnectError] waits {
     let bearer = match token {
         Some(value) => bearer_value(value),
         None => list.new(),
@@ -569,26 +749,56 @@ pub fn open_write_leg(front: runner.FrontFence, c: Clock, random: Random, keys: 
 }
 
 /// The reader relays the original Authorization value and Wire Hello.
-pub fn write_leg_transport(front: runner.FrontFence, c: Clock, random: Random, authorization: Bytes,
-    config: std.wsock.Config, until: Until) -> Result[std.wsock.Connected, ConnectError] waits {
+pub fn write_leg_transport(
+    front: runner.FrontFence,
+    c: Clock,
+    random: Random,
+    authorization: Bytes,
+    config: std.wsock.Config,
+    until: Until,
+) -> Result[std.wsock.Connected, ConnectError] waits {
     let socket = runner.reader_write_leg(front, authorization, until) ?=> |e| Transport(Network(e))
     let (take input, take output) = net.split(take socket)
-    Ok(std.wsock.admitted_client(Stream(take input), Stream(take output), config, c,
-        random) ?=> Transport)
+    Ok(
+        std.wsock.admitted_client(Stream(take input), Stream(take output), config, c, random)
+            ?=> Transport,
+    )
 }
 
-pub fn open_dial(dialer: std.wsock.Dialer, c: Clock, random: Random, keys: List[Bytes],
-    take token: Option[Bytes], config: std.wsock.Config) -> Result[Opened, ConnectError] waits {
-    let dest = Destination(route: InProcess(std.wsock.copy_dialer(dialer)), clock: c, random,
-        socket: clone(config), within_ms: config.hello_ms, idle_ms: NO_IDLE_MS)
+pub fn open_dial(
+    dialer: std.wsock.Dialer,
+    c: Clock,
+    random: Random,
+    keys: List[Bytes],
+    take token: Option[Bytes],
+    config: std.wsock.Config,
+) -> Result[Opened, ConnectError] waits {
+    let dest = Destination(
+        route: InProcess(std.wsock.copy_dialer(dialer)),
+        clock: c,
+        random,
+        socket: clone(config),
+        within_ms: config.hello_ms,
+        idle_ms: NO_IDLE_MS,
+    )
     let mut greeting = Greeting(welcomed: false, close_code: None, bookmark: None)
     handshake(dest, keys, clear(take token), config.hello_ms, mut greeting)
 }
 
-fn greet(take connected: std.wsock.Connected, c: Clock, random: Random, keys: List[Bytes],
-    until: Until, mut greeting: Greeting) -> Result[Opened, ConnectError] waits {
-    let std.wsock.Connected(reader: take input, writer: take output, outgoing: take outgoing,
-        timers: _) = take connected
+fn greet(
+    take connected: std.wsock.Connected,
+    c: Clock,
+    random: Random,
+    keys: List[Bytes],
+    until: Until,
+    mut greeting: Greeting,
+) -> Result[Opened, ConnectError] waits {
+    let std.wsock.Connected(
+        reader: take input,
+        writer: take output,
+        outgoing: take outgoing,
+        timers: _,
+    ) = take connected
     let mut r = take input
     let mut w = take output
     let mut out = take outgoing
@@ -597,14 +807,37 @@ fn greet(take connected: std.wsock.Connected, c: Clock, random: Random, keys: Li
     let mut b: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, mut b, hello))
     send(mut w, mut out, 2u8, b, c) ?=> Transport
-    let (take who, keyed_ms, wire_epoch, initial_grant, maximum, domain) = match read_frame(mut r,
-        mut w, mut out, c, until, mut greeting.close_code) ?=> Transport {
-        Welcome(take p, epoch, credit, frame_bound, _, _, _, _, now_ms, _, store, branch) => (
-            take p, now_ms, epoch, credit, frame_bound, (store, branch)),
+    let (
+        take who,
+        keyed_ms,
+        wire_epoch,
+        initial_grant,
+        maximum,
+        domain,
+    ) = match read_frame(mut r, mut w, mut out, c, until, mut greeting.close_code) ?=> Transport {
+        Welcome(
+            take p,
+            epoch,
+            credit,
+            frame_bound,
+            _,
+            _,
+            _,
+            _,
+            now_ms,
+            _,
+            store,
+            branch,
+        ) => (take p, now_ms, epoch, credit, frame_bound, (store, branch)),
         SubjectTooLong(limit, actual) => return Error(SubjectTooLong(limit, actual)),
         RefusedOpen(Behind(applied)) => return Error(Behind(applied)),
-        Reset(_, _, _, done, local) if list.len(done) == 0u64 && list.len(local) == 0u64 =>
-            return Error(BookmarkReset),
+        Reset(
+            _,
+            _,
+            _,
+            done,
+            local,
+        ) if list.len(done) == 0u64 && list.len(local) == 0u64 => return Error(BookmarkReset),
         _ => return Error(Transport(Protocol(1008u16)))
     }
     greeting.welcomed = true
@@ -614,14 +847,36 @@ fn greet(take connected: std.wsock.Connected, c: Clock, random: Random, keys: Li
             _ => return Error(Transport(Protocol(1008u16)))
         }
     }
-    Ok((take r, take w, take out, take who, mint_stream(random, keyed_ms), ClientWindow(
-        epoch: wire_epoch, grant: initial_grant, frame_max: maximum, spent_calls: 0u64,
-        spent_bytes: 0u64), domain))
+    Ok((
+        take r,
+        take w,
+        take out,
+        take who,
+        mint_stream(random, keyed_ms),
+        ClientWindow(
+            epoch: wire_epoch,
+            grant: initial_grant,
+            frame_max: maximum,
+            spent_calls: 0u64,
+            spent_bytes: 0u64,
+        ),
+        domain,
+    ))
 }
 
-pub fn connect_for(tasks: Tasks, budget: client.WorkerBudget, n: Net, address: Addr, c: Clock,
-    random: Random, keys: List[Bytes], take token: Option[Bytes], config: std.wsock.Config,
-    within_ms: u64, idle_ms: u64) -> Result[Conn, ConnectError] waits {
+pub fn connect_for(
+    tasks: Tasks,
+    budget: client.WorkerBudget,
+    n: Net,
+    address: Addr,
+    c: Clock,
+    random: Random,
+    keys: List[Bytes],
+    take token: Option[Bytes],
+    config: std.wsock.Config,
+    within_ms: u64,
+    idle_ms: u64,
+) -> Result[Conn, ConnectError] waits {
     client.admit_workers(client.worker_cost(SocketWorkers), budget) ?=> Underfunded
     let until = within(c, within_ms)
     let socket = match host.connect(n, address, until) {
@@ -631,27 +886,59 @@ pub fn connect_for(tasks: Tasks, budget: client.WorkerBudget, n: Net, address: A
     funded_socket(tasks, take socket, c, random, keys, take token, config, until, idle_ms)
 }
 
-pub fn connect_socket(tasks: Tasks, budget: client.WorkerBudget, take socket: Socket, c: Clock,
-    random: Random, keys: List[Bytes], take token: Option[Bytes], config: std.wsock.Config,
-    until: Until, idle_ms: u64) -> Result[Conn, ConnectError] waits {
+pub fn connect_socket(
+    tasks: Tasks,
+    budget: client.WorkerBudget,
+    take socket: Socket,
+    c: Clock,
+    random: Random,
+    keys: List[Bytes],
+    take token: Option[Bytes],
+    config: std.wsock.Config,
+    until: Until,
+    idle_ms: u64,
+) -> Result[Conn, ConnectError] waits {
     client.admit_workers(client.worker_cost(SocketWorkers), budget) ?=> Underfunded
     funded_socket(tasks, take socket, c, random, keys, take token, config, until, idle_ms)
 }
 
-fn funded_socket(tasks: Tasks, take socket: Socket, c: Clock, random: Random, keys: List[Bytes],
-    take token: Option[Bytes], config: std.wsock.Config, until: Until, idle_ms: u64) -> Result[Conn,
-    ConnectError] waits {
-    let made = open_socket(take socket, string.as_bytes("127.0.0.1"), c, random, keys, take token,
-        config, until)?
+fn funded_socket(
+    tasks: Tasks,
+    take socket: Socket,
+    c: Clock,
+    random: Random,
+    keys: List[Bytes],
+    take token: Option[Bytes],
+    config: std.wsock.Config,
+    until: Until,
+    idle_ms: u64,
+) -> Result[Conn, ConnectError] waits {
+    let made = open_socket(
+        take socket,
+        string.as_bytes("127.0.0.1"),
+        c,
+        random,
+        keys,
+        take token,
+        config,
+        until,
+    )?
     let mut mailbox: Option[Mailbox] = Some(channel.new(64u64))
     Ok(conn_over(tasks, take made, c, idle_ms, false, mut mailbox, None) ?=> Transport)
 }
 
 /// `connect_socket` on an in-process place, through its dial client. Its reads have no
 /// idle bound (`open_dial`), so it takes none.
-pub fn connect_dial(tasks: Tasks, budget: client.WorkerBudget, dialer: std.wsock.Dialer, c: Clock,
-    random: Random, keys: List[Bytes], take token: Option[Bytes], config: std.wsock.Config) ->
-    Result[Conn, ConnectError] waits {
+pub fn connect_dial(
+    tasks: Tasks,
+    budget: client.WorkerBudget,
+    dialer: std.wsock.Dialer,
+    c: Clock,
+    random: Random,
+    keys: List[Bytes],
+    take token: Option[Bytes],
+    config: std.wsock.Config,
+) -> Result[Conn, ConnectError] waits {
     client.admit_workers(client.worker_cost(SocketWorkers), budget) ?=> Underfunded
     let made = open_dial(dialer, c, random, keys, take token, config)?
     let mut mailbox: Option[Mailbox] = Some(channel.new(64u64))
@@ -661,9 +948,15 @@ pub fn connect_dial(tasks: Tasks, budget: client.WorkerBudget, dialer: std.wsock
 // The idle bound of an in-process connection's reads: none, as CONC-17 has no timed receive.
 const NO_IDLE_MS: u64 = 0xffffffffffffffffu64
 
-fn conn_over(tasks: Tasks, take made: Opened, c: Clock, idle_ms: u64, eager: bool,
-    mut mailbox: Option[Mailbox], take notes: Option[Receiver[Note]]) -> Result[Conn,
-    std.wsock.Error] waits {
+fn conn_over(
+    tasks: Tasks,
+    take made: Opened,
+    c: Clock,
+    idle_ms: u64,
+    eager: bool,
+    mut mailbox: Option[Mailbox],
+    take notes: Option[Receiver[Note]],
+) -> Result[Conn, std.wsock.Error] waits {
     let (take r, take w, take out, take who, minted, window, domain) = take made
     let (to, commands): (Sender[Command], Receiver[Command]) = channel.new(64u64)
     let frames = match view mailbox {
@@ -672,13 +965,22 @@ fn conn_over(tasks: Tasks, take made: Opened, c: Clock, idle_ms: u64, eager: boo
     }
     let (credit, credits): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (shut_to, shut): (Sender[u16], Receiver[u16]) = channel.new(1u64)
-    let measured = latest.new(
-        arc.new(RoundTrip(srtt_us: 0u64, rttvar_us: 0u64, min_us: 0u64, samples: 0u64)))
-    let read_seed = Read(reader: take r, to: take frames, control: channel.sender(to),
-        credits: take credits, clock: c, idle_ms: idle_ms, eager, shut: take shut_to,
-        notes: take notes, round_trip: latest.handle(measured))
-    let reading = task.try_spawn(tasks, bytes client.READER_BYTES, take read_seed, read) ?=> |(cap,
-        _)| Allocation(cap)
+    let measured = latest
+        .new(arc.new(RoundTrip(srtt_us: 0u64, rttvar_us: 0u64, min_us: 0u64, samples: 0u64)))
+    let read_seed = Read(
+        reader: take r,
+        to: take frames,
+        control: channel.sender(to),
+        credits: take credits,
+        clock: c,
+        idle_ms: idle_ms,
+        eager,
+        shut: take shut_to,
+        notes: take notes,
+        round_trip: latest.handle(measured),
+    )
+    let reading = task.try_spawn(tasks, bytes client.READER_BYTES, take read_seed, read)
+        ?=> |(cap, _)| Allocation(cap)
     let write_seed = Write(writer: take w, outgoing: take out, from: take commands, clock: c)
     let writing = match task.try_spawn(tasks, bytes client.WRITER_BYTES, take write_seed, write) {
         Ok(take writer_task) => take writer_task,
@@ -689,11 +991,25 @@ fn conn_over(tasks: Tasks, take made: Opened, c: Clock, idle_ms: u64, eager: boo
         },
     }
     let (take wake, take from) = option.unwrap(replace(mut mailbox, None))
-    Ok(Conn(to: take to, from: take from, wake: take wake, credit: take credit, caller: take who,
-        domain, stream: minted, reading: take reading, writing: take writing, shut: take shut,
-        window: cell.new(window), eager, read_pending: cell.new(false),
-        deferred: cell.new(deque.new()), room_credit: cell.new(0u64), room_sent: cell.new(0u64),
-        round_trip: take measured))
+    Ok(Conn(
+        to: take to,
+        from: take from,
+        wake: take wake,
+        credit: take credit,
+        caller: take who,
+        domain,
+        stream: minted,
+        reading: take reading,
+        writing: take writing,
+        shut: take shut,
+        window: cell.new(window),
+        eager,
+        read_pending: cell.new(false),
+        deferred: cell.new(deque.new()),
+        room_credit: cell.new(0u64),
+        room_sent: cell.new(0u64),
+        round_trip: take measured,
+    ))
 }
 
 pub opaque type Handshaked: send {
@@ -709,17 +1025,22 @@ pub fn handshaked_close_code(h: Handshaked) -> Option[u16] noalloc {
     h.close_code
 }
 
-pub fn handshake_once(d: Destination, keys: List[Bytes], take token: Option[credential.Token],
-    within_ms: u64, bookmark: Option[store.Position]) -> Result[Handshaked, (OpenError, Option[u16],
-    bool)] waits {
+pub fn handshake_once(
+    d: Destination,
+    keys: List[Bytes],
+    take token: Option[credential.Token],
+    within_ms: u64,
+    bookmark: Option[store.Position],
+) -> Result[Handshaked, (OpenError, Option[u16], bool)] waits {
     if d.idle_ms == 0u64 {
         return Error((Transport(Configuration), None, false))
     }
     let mut greeting = Greeting(welcomed: false, close_code: None, bookmark)
     match handshake(d, keys, take token, within_ms, mut greeting) {
         Ok(take opened) => Ok(Handshaked(opened: take opened, close_code: greeting.close_code)),
-        Error(take err) => Error((connect_to_open(take err), greeting.close_code,
-            greeting.welcomed)),
+        Error(
+            take err,
+        ) => Error((connect_to_open(take err), greeting.close_code, greeting.welcomed)),
     }
 }
 
@@ -734,8 +1055,13 @@ fn connect_to_open(take err: ConnectError) -> OpenError {
     }
 }
 
-pub fn attach_handshaked(tasks: Tasks, take h: Handshaked, d: Destination, mut mailbox: Option[
-    Mailbox], take notes: Option[Receiver[Note]]) -> Result[Conn, std.wsock.Error] waits {
+pub fn attach_handshaked(
+    tasks: Tasks,
+    take h: Handshaked,
+    d: Destination,
+    mut mailbox: Option[Mailbox],
+    take notes: Option[Receiver[Note]],
+) -> Result[Conn, std.wsock.Error] waits {
     let Handshaked(opened: take opened, ..) = take h
     let interval = match d.route {
         InProcess(_) => NO_IDLE_MS,
@@ -756,8 +1082,12 @@ pub fn round_trip(c: Conn) -> Option[RoundTrip] {
     if seen.samples == 0u64 {
         return None
     }
-    Some(RoundTrip(srtt_us: seen.srtt_us, rttvar_us: seen.rttvar_us, min_us: seen.min_us,
-        samples: seen.samples))
+    Some(RoundTrip(
+        srtt_us: seen.srtt_us,
+        rttvar_us: seen.rttvar_us,
+        min_us: seen.min_us,
+        samples: seen.samples,
+    ))
 }
 
 // The code of the peer's Close, once the reader has seen it.
@@ -776,8 +1106,14 @@ pub fn send_frame(c: Conn, take f: runner.Frame) -> () waits {
 
 // A recovered call on the fixture socket. Waiting for credit may read outcomes
 // from earlier sends. Keep them in wire order for next, try_next or wait.
-pub fn send_call(c: Conn, name: store.StreamId, p: u64, index: u32, ms: u32, take arg: Bytes) ->
-    () waits {
+pub fn send_call(
+    c: Conn,
+    name: store.StreamId,
+    p: u64,
+    index: u32,
+    ms: u32,
+    take arg: Bytes,
+) -> () waits {
     result.unwrap(try_send_call(c, name, p, index, ms, take arg))
 }
 
@@ -785,20 +1121,33 @@ pub fn send_call(c: Conn, name: store.StreamId, p: u64, index: u32, ms: u32, tak
 // largest item the session admits (RUNNER-SPEC §3.1); the connection stays open.
 pub type SendError: send = Gone | WindowRefused(u32, u32)
 
-pub fn try_send_call(c: Conn, name: store.StreamId, p: u64, index: u32, ms: u32, take arg: Bytes) ->
-    Result[(), SendError] waits {
+pub fn try_send_call(
+    c: Conn,
+    name: store.StreamId,
+    p: u64,
+    index: u32,
+    ms: u32,
+    take arg: Bytes,
+) -> Result[(), SendError] waits {
     let amount = runner.CALL_ITEM_HEADER_BYTES + list.len(arg)
     try_send_item(c, amount, runner.single_call(name, p, index, ms, take arg))
 }
 
 // An unrecovered call (H5): one LocalItem with connection-local `id`, sent once under the same
 // call window as a stored call. Its outcome comes back as the LocalDone with that id.
-pub fn try_send_local(c: Conn, id: u64, index: u32, ms: u32, take arg: Bytes) -> Result[(),
-    SendError] waits {
+pub fn try_send_local(
+    c: Conn,
+    id: u64,
+    index: u32,
+    ms: u32,
+    take arg: Bytes,
+) -> Result[(), SendError] waits {
     let amount = runner.LOCAL_ITEM_HEADER_BYTES + list.len(arg)
     let mut items: List[runner.LocalItem] = list.with_capacity(1u64)
-    list.push(mut items,
-        runner.LocalItem(id: id, slot: index, deadline_ms: ms, arg: take arg, trace: None))
+    list.push(
+        mut items,
+        runner.LocalItem(id: id, slot: index, deadline_ms: ms, arg: take arg, trace: None),
+    )
     try_send_item(c, amount, Call(list.new(), take items))
 }
 
@@ -806,8 +1155,10 @@ fn try_send_item(c: Conn, amount: u64, take call: runner.Frame) -> Result[(), Se
     let mut window = cell.get(c.window)
     let maximum: u64 = int.widen(window.frame_max)
     if amount + runner.CALL_FRAME_HEADER_BYTES > maximum {
-        return Error(WindowRefused(int.narrow(order.min(amount, 4294967295u64)),
-            int.narrow(int.saturating_sub(maximum, runner.CALL_FRAME_HEADER_BYTES))))
+        return Error(WindowRefused(
+            int.narrow(order.min(amount, 4294967295u64)),
+            int.narrow(int.saturating_sub(maximum, runner.CALL_FRAME_HEADER_BYTES)),
+        ))
     }
     let head = one_call(amount)
     if !can_send(window, amount) {
@@ -819,11 +1170,17 @@ fn try_send_item(c: Conn, amount: u64, take call: runner.Frame) -> Result[(), Se
         while !can_send(window, amount) {
             match accept_wire(c, hear_wire(c)) {
                 Some(Gone) => return Error(Gone),
-                Some(Got(WindowRefused(epoch, size, limit), _)) if epoch == window.epoch && size ==
-                    head.head_bytes => return Error(WindowRefused(size, limit)),
-                Some(take event) => cell.with(c.deferred, take event, fn(mut saved, take item) {
-                    deque.push_back(mut saved, take item)
-                }),
+                Some(
+                    Got(WindowRefused(epoch, size, limit), _),
+                ) if epoch == window.epoch
+                    && size == head.head_bytes => return Error(WindowRefused(size, limit)),
+                Some(take event) => cell.with(
+                    c.deferred,
+                    take event,
+                    fn(mut saved, take item) {
+                        deque.push_back(mut saved, take item)
+                    },
+                ),
                 None => (),
             }
             window = cell.get(c.window)
@@ -846,8 +1203,12 @@ fn try_send_item(c: Conn, amount: u64, take call: runner.Frame) -> Result[(), Se
 // One Room message under the session's send credit. With none left it waits for the place's
 // next SendCredit, keeping every other frame in wire order for next, try_next or wait. It
 // ends with Eof when the session ends or `sub` is Ended, which no credit follows.
-pub fn room_send(c: Conn, sub: u32, to: Option[u32], take message: Bytes) -> Result[(),
-    std.wsock.Error] waits {
+pub fn room_send(
+    c: Conn,
+    sub: u32,
+    to: Option[u32],
+    take message: Bytes,
+) -> Result[(), std.wsock.Error] waits {
     while cell.get(c.room_sent) == cell.get(c.room_credit) {
         match accept_wire(c, hear_wire(c)) {
             Some(Gone) => return Error(Eof),
@@ -856,9 +1217,13 @@ pub fn room_send(c: Conn, sub: u32, to: Option[u32], take message: Bytes) -> Res
                     Got(Ended(ended, _), _) => ended == sub,
                     _ => false,
                 }
-                cell.with(c.deferred, take event, fn(mut saved, take item) {
-                    deque.push_back(mut saved, take item)
-                })
+                cell.with(
+                    c.deferred,
+                    take event,
+                    fn(mut saved, take item) {
+                        deque.push_back(mut saved, take item)
+                    },
+                )
                 if over {
                     return Error(Eof)
                 }
@@ -875,8 +1240,17 @@ pub fn room_send(c: Conn, sub: u32, to: Option[u32], take message: Bytes) -> Res
 
 pub fn close(take cn: Conn) -> bool waits {
     let _ = channel.send(cn.to, Close)
-    let Conn(to: _, from: _, wake: _, credit: _, caller: _, stream: _, reading: take reader_task,
-        writing: take writing, ..) = take cn
+    let Conn(
+        to: _,
+        from: _,
+        wake: _,
+        credit: _,
+        caller: _,
+        stream: _,
+        reading: take reader_task,
+        writing: take writing,
+        ..,
+    ) = take cn
     let mut reading = take reader_task
     let wrote = task.join(take writing)
     task.cancel(mut reading)
@@ -906,11 +1280,22 @@ type Server[G: send, H: shareable + inert + send]: send {
 
 const FIXTURE_REGISTRY_BYTES: u64 = 65536u64
 
-fn server[G: send, H: shareable + inert + send](take seed: Server[G, H]) -> Result[(),
-    std.wsock.Error] waits {
-    let Server(listener: take listener, sockets, tasks: tasks, clock: c, random: random,
-        wire: take session_wire, grants: take grants, head: take head, post: take post,
-        config: take supplied, place: place) = take seed
+fn server[G: send, H: shareable + inert + send](
+    take seed: Server[G, H],
+) -> Result[(), std.wsock.Error] waits {
+    let Server(
+        listener: take listener,
+        sockets,
+        tasks: tasks,
+        clock: c,
+        random: random,
+        wire: take session_wire,
+        grants: take grants,
+        head: take head,
+        post: take post,
+        config: take supplied,
+        place: place,
+    ) = take seed
     // One session's work fits a pool far below the Place default.
     let mut config = take supplied
     config.n_pool = order.min(config.n_pool, 3145728u64)
@@ -919,36 +1304,89 @@ fn server[G: send, H: shareable + inert + send](take seed: Server[G, H]) -> Resu
         Error(_) => return Error(Http(503u16))
     }
     let bind_term = runner.bind_owner_bytes(session_wire)
-    let make: scoped[view] fn() -> runner.Service[runner.WireSession[G]] = fn() -> runner.Service[
-        runner.WireSession[G]] {
-        runner.wire_target_service(random, runner.copy_bind_grant(session_wire),
-            runner.copy_call_grants(grants), head, c, tasks, config, "fixture")
+    let make: scoped[view] fn() -> runner.Service[
+        runner.WireSession[G],
+    ] = fn() -> runner.Service[runner.WireSession[G]] {
+        runner.wire_target_service(
+            random,
+            runner.copy_bind_grant(session_wire),
+            runner.copy_call_grants(grants),
+            head,
+            c,
+            tasks,
+            config,
+            "fixture",
+        )
     }
-    runner.serve_wire_sessions(take listener, sockets, tasks, c, post, config, 1u64, bind_term,
-        make, take allocate)
+    runner.serve_wire_sessions(
+        take listener,
+        sockets,
+        tasks,
+        c,
+        post,
+        config,
+        1u64,
+        bind_term,
+        make,
+        take allocate,
+    )
 }
 
-pub fn pair[G: send, H: shareable + inert + send](tasks: Tasks, n: Net, sockets: runner.WireSockets,
-    c: Clock, random: Random, take session_wire: Option[runner.BindGrant[G]], head: Sender[
-    runner.HeadInput], post: runner.PublisherPost, place: StaticFn[fn(mut runner.Registry[G, H]) ->
-    Result[(), runner.RegisterError]], keys: List[Bytes], take token: Option[Bytes], q: u64,
-    n_session: u64) -> Result[(Conn, Task[Result[(), std.wsock.Error]]), ConnectError] waits {
+pub fn pair[G: send, H: shareable + inert + send](
+    tasks: Tasks,
+    n: Net,
+    sockets: runner.WireSockets,
+    c: Clock,
+    random: Random,
+    take session_wire: Option[runner.BindGrant[G]],
+    head: Sender[runner.HeadInput],
+    post: runner.PublisherPost,
+    place: StaticFn[fn(mut runner.Registry[G, H]) -> Result[(), runner.RegisterError]],
+    keys: List[Bytes],
+    take token: Option[Bytes],
+    q: u64,
+    n_session: u64,
+) -> Result[(Conn, Task[Result[(), std.wsock.Error]]), ConnectError] waits {
     let mut config = runner.wire_defaults(524288u64, std.http_origin.native_origin())
     config.budget = 65536u64
     config.socket.max_frame = runner.wire_socket_frame_floor()
     let no_grants: Option[runner.CallGrant[G]] = None
-    pair_config(tasks, n, sockets, c, random, take session_wire, take no_grants, head, post, place,
-        keys, take token, config, n_session)
+    pair_config(
+        tasks,
+        n,
+        sockets,
+        c,
+        random,
+        take session_wire,
+        take no_grants,
+        head,
+        post,
+        place,
+        keys,
+        take token,
+        config,
+        n_session,
+    )
 }
 
 // Cover retention needs one whole initial Batch of 1,954 rows. Its fixture
 // selects the frame bound explicitly, using the same listener and owner.
-pub fn pair_config[G: send, H: shareable + inert + send](tasks: Tasks, n: Net,
-    sockets: runner.WireSockets, c: Clock, random: Random, take session_wire: Option[
-    runner.BindGrant[G]], take grants: Option[runner.CallGrant[G]], head: Sender[runner.HeadInput],
-    post: runner.PublisherPost, place: StaticFn[fn(mut runner.Registry[G, H]) -> Result[(),
-    runner.RegisterError]], keys: List[Bytes], take token: Option[Bytes], config: runner.WireConfig,
-    n_session: u64) -> Result[(Conn, Task[Result[(), std.wsock.Error]]), ConnectError] waits {
+pub fn pair_config[G: send, H: shareable + inert + send](
+    tasks: Tasks,
+    n: Net,
+    sockets: runner.WireSockets,
+    c: Clock,
+    random: Random,
+    take session_wire: Option[runner.BindGrant[G]],
+    take grants: Option[runner.CallGrant[G]],
+    head: Sender[runner.HeadInput],
+    post: runner.PublisherPost,
+    place: StaticFn[fn(mut runner.Registry[G, H]) -> Result[(), runner.RegisterError]],
+    keys: List[Bytes],
+    take token: Option[Bytes],
+    config: runner.WireConfig,
+    n_session: u64,
+) -> Result[(Conn, Task[Result[(), std.wsock.Error]]), ConnectError] waits {
     let (l, address) = match host.listen(n, std.net.localhost(0u16), 16u16) {
         Ok(take listening) => take listening,
         Error(e) => return Error(Transport(Network(e)))
@@ -960,19 +1398,47 @@ pub fn pair_config[G: send, H: shareable + inert + send](tasks: Tasks, n: Net,
     }
     let mut funded: runner.WireConfig = clone(config)
     funded.n_pool = order.min(funded.n_pool, 3145728u64)
-    let serving = match runner.serve_wire_bytes(funded, bytes[runner.Service[runner.WireSession[
-        G]]], 1u64, runner.bind_owner_bytes(session_wire)) {
+    let serving = match runner.serve_wire_bytes(
+        funded,
+        bytes[runner.Service[runner.WireSession[G]]],
+        1u64,
+        runner.bind_owner_bytes(session_wire),
+    ) {
         Ok(total) => total,
         Error(cap) => return Error(Transport(Allocation(cap)))
     }
-    let seed = Server(listener: take l, sockets, tasks: tasks, clock: c, random: random,
-        wire: take session_wire, grants: take grants, head: channel.sender(head),
-        post: runner.share_post(post), config: clone(config), place: place)
+    let seed = Server(
+        listener: take l,
+        sockets,
+        tasks: tasks,
+        clock: c,
+        random: random,
+        wire: take session_wire,
+        grants: take grants,
+        head: channel.sender(head),
+        post: runner.share_post(post),
+        config: clone(config),
+        place: place,
+    )
     let run: fn(take Server[G, H]) -> Result[(), std.wsock.Error] waits = server
-    let mut h = task.spawn(tasks, bytes order.max(n_session, serving + FIXTURE_REGISTRY_BYTES),
-        take seed, run)
-    match connect_socket(tasks, runner.client.worker_cost(SocketWorkers), take client, c, random,
-        keys, take token, config.socket, until, 5000u64) {
+    let mut h = task.spawn(
+        tasks,
+        bytes order.max(n_session, serving + FIXTURE_REGISTRY_BYTES),
+        take seed,
+        run,
+    )
+    match connect_socket(
+        tasks,
+        runner.client.worker_cost(SocketWorkers),
+        take client,
+        c,
+        random,
+        keys,
+        take token,
+        config.socket,
+        until,
+        5000u64,
+    ) {
         Ok(take cn) => Ok((take cn, take h)),
         Error(e) => {
             task.cancel(mut h)
@@ -1043,9 +1509,13 @@ fn accept_wire(c: Conn, take event: Incoming) -> Option[Incoming] {
 }
 
 fn deferred(c: Conn) -> Option[Incoming] {
-    cell.with(c.deferred, (), fn(mut saved, take _unused) -> Option[Incoming] {
-        deque.pop_front(mut saved)
-    })
+    cell.with(
+        c.deferred,
+        (),
+        fn(mut saved, take _unused) -> Option[Incoming] {
+            deque.pop_front(mut saved)
+        },
+    )
 }
 
 pub fn next(c: Conn) -> Result[runner.Frame, ReceiveError] waits {

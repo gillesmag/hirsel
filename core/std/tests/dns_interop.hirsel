@@ -51,8 +51,12 @@ type Peer: send {
     response: Bytes,
 }
 
-fn send_one(mut socket: UdpSocket, to: Addr, body: Bytes, until: Until) -> Result[(),
-    NetError] waits {
+fn send_one(
+    mut socket: UdpSocket,
+    to: Addr,
+    body: Bytes,
+    until: Until,
+) -> Result[(), NetError] waits {
     let mut packets: List[UdpTx] = list.with_capacity(1)
     list.push(mut packets, UdpTx(to: to, at: 0, len: list.len(body), ecn: 0, dscp: 0))
     let _ = host.udp_send(mut socket, body, packets, until)?
@@ -93,18 +97,38 @@ type Fixture {
 
 fn serve(tasks: Tasks, take response: Bytes) -> Fixture waits {
     let (take world, clock) = sim.world.new(0, 0, 0)
-    let (n, take provider) = sim.udp.start(tasks, sim.udp.defaults(), sim.world.plan(0), take world,
-        clock, list.new(), 1048576)
+    let (
+        n,
+        take provider,
+    ) = sim.udp.start(
+        tasks,
+        sim.udp.defaults(),
+        sim.world.plan(0),
+        take world,
+        clock,
+        list.new(),
+        1048576,
+    )
     let (take listen, _) = result.unwrap(host.udp_bind(n, RESOLVER, UDP))
-    let server = task.spawn(tasks, bytes 262144, Peer(socket: take listen, clock: clock,
-        response: take response), udp_peer)
+    let server = task.spawn(
+        tasks,
+        bytes 262144,
+        Peer(socket: take listen, clock: clock, response: take response),
+        udp_peer,
+    )
     let mut endpoints: List[Addr] = list.new()
     list.push(mut endpoints, RESOLVER)
     let mut cfg = dns.defaults(take endpoints)
     cfg.attempt_ns = 100
     cfg.attempts = 1
-    Fixture(net: n, clock: clock, cfg: take cfg, random: provide.random_tape(b"\x5a\x17"),
-        server: take server, provider: take provider)
+    Fixture(
+        net: n,
+        clock: clock,
+        cfg: take cfg,
+        random: provide.random_tape(b"\x5a\x17"),
+        server: take server,
+        provider: take provider,
+    )
 }
 
 // Joins the peer and the network before the fixture's Net, Random and Config,
@@ -116,32 +140,38 @@ fn finish(take server: Task[()], take provider: Task[()]) waits {
 
 fn app_a() -> Bytes {
     unhex(
-        b"00008500000100010001000103617070076669787475726504746573740000010001036170700766697874757265047465737400000100010000003c0004c000022a0766697874757265047465737400000200010000003c0011026e73076669787475726504746573740000002904d0000000000000")
+        b"00008500000100010001000103617070076669787475726504746573740000010001036170700766697874757265047465737400000100010000003c0004c000022a0766697874757265047465737400000200010000003c0011026e73076669787475726504746573740000002904d0000000000000",
+    )
 }
 
 fn app_aaaa() -> Bytes {
     unhex(
-        b"000085000001000100010001036170700766697874757265047465737400001c0001036170700766697874757265047465737400001c00010000003c001020010db80000000000000000000000420766697874757265047465737400000200010000003c0011026e73076669787475726504746573740000002904d0000000000000")
+        b"000085000001000100010001036170700766697874757265047465737400001c0001036170700766697874757265047465737400001c00010000003c001020010db80000000000000000000000420766697874757265047465737400000200010000003c0011026e73076669787475726504746573740000002904d0000000000000",
+    )
 }
 
 fn alias_a() -> Bytes {
     unhex(
-        b"00008500000100020001000105616c69617307666978747572650474657374000001000105616c6961730766697874757265047465737400000500010000003c0012036170700766697874757265047465737400036170700766697874757265047465737400000100010000003c0004c000022a0766697874757265047465737400000200010000003c0011026e73076669787475726504746573740000002904d0000000000000")
+        b"00008500000100020001000105616c69617307666978747572650474657374000001000105616c6961730766697874757265047465737400000500010000003c0012036170700766697874757265047465737400036170700766697874757265047465737400000100010000003c0004c000022a0766697874757265047465737400000200010000003c0011026e73076669787475726504746573740000002904d0000000000000",
+    )
 }
 
 fn fixture_mx() -> Bytes {
     unhex(
-        b"0000850000010002000100010766697874757265047465737400000f00010766697874757265047465737400000f00010000003c00170028066261636b757007666978747572650474657374000766697874757265047465737400000f00010000003c0015000a046d61696c07666978747572650474657374000766697874757265047465737400000200010000003c0011026e73076669787475726504746573740000002904d0000000000000")
+        b"0000850000010002000100010766697874757265047465737400000f00010766697874757265047465737400000f00010000003c00170028066261636b757007666978747572650474657374000766697874757265047465737400000f00010000003c0015000a046d61696c07666978747572650474657374000766697874757265047465737400000200010000003c0011026e73076669787475726504746573740000002904d0000000000000",
+    )
 }
 
 fn dmarc_txt() -> Bytes {
     unhex(
-        b"000085000001000100010001065f646d617263076669787475726504746573740000100001065f646d6172630766697874757265047465737400001000010000003c00140a763d444d415243313b2008703d72656a6563740766697874757265047465737400000200010000003c0011026e73076669787475726504746573740000002904d0000000000000")
+        b"000085000001000100010001065f646d617263076669787475726504746573740000100001065f646d6172630766697874757265047465737400001000010000003c00140a763d444d415243313b2008703d72656a6563740766697874757265047465737400000200010000003c0011026e73076669787475726504746573740000002904d0000000000000",
+    )
 }
 
 fn service_srv() -> Bytes {
     unhex(
-        b"000085000001000200010003085f73657276696365065f70726f746f076669787475726504746573740000210001085f73657276696365065f70726f746f0766697874757265047465737400002100010000003c001b0014000320fb066261636b75700766697874757265047465737400085f73657276696365065f70726f746f0766697874757265047465737400002100010000003c0018000a000101bb0361707007666978747572650474657374000766697874757265047465737400000200010000003c0011026e730766697874757265047465737400036170700766697874757265047465737400000100010000003c0004c000022a036170700766697874757265047465737400001c00010000003c001020010db800000000000000000000004200002904d0000000000000")
+        b"000085000001000200010003085f73657276696365065f70726f746f076669787475726504746573740000210001085f73657276696365065f70726f746f0766697874757265047465737400002100010000003c001b0014000320fb066261636b75700766697874757265047465737400085f73657276696365065f70726f746f0766697874757265047465737400002100010000003c0018000a000101bb0361707007666978747572650474657374000766697874757265047465737400000200010000003c0011026e730766697874757265047465737400036170700766697874757265047465737400000100010000003c0004c000022a036170700766697874757265047465737400001c00010000003c001020010db800000000000000000000004200002904d0000000000000",
+    )
 }
 
 // 192.0.2.42 as a host-order u32.
@@ -154,8 +184,14 @@ fn coredns_a(tasks: Tasks) -> bool waits {
 }
 
 fn coredns_a_case(tasks: Tasks) -> Result[(), String] waits {
-    let Fixture(net: n, clock, cfg: take cfg, random: take random, server: take server,
-        provider: take provider) = serve(tasks, app_a())
+    let Fixture(
+        net: n,
+        clock,
+        cfg: take cfg,
+        random: take random,
+        server: take server,
+        provider: take provider,
+    ) = serve(tasks, app_a())
     let got = dns.a(n, random, clock, cfg, name("app.fixture.test"), DEADLINE)
     finish(take server, take provider)
     let addresses = got ?=> |_| "dns.a refused the CoreDNS answer"
@@ -174,8 +210,14 @@ fn coredns_aaaa(tasks: Tasks) -> bool waits {
 }
 
 fn coredns_aaaa_case(tasks: Tasks) -> Result[(), String] waits {
-    let Fixture(net: n, clock, cfg: take cfg, random: take random, server: take server,
-        provider: take provider) = serve(tasks, app_aaaa())
+    let Fixture(
+        net: n,
+        clock,
+        cfg: take cfg,
+        random: take random,
+        server: take server,
+        provider: take provider,
+    ) = serve(tasks, app_aaaa())
     let got = dns.aaaa(n, random, clock, cfg, name("app.fixture.test"), DEADLINE)
     finish(take server, take provider)
     let addresses = got ?=> |_| "dns.aaaa refused the CoreDNS answer"
@@ -195,8 +237,14 @@ fn coredns_cname_a(tasks: Tasks) -> bool waits {
 }
 
 fn coredns_cname_a_case(tasks: Tasks) -> Result[(), String] waits {
-    let Fixture(net: n, clock, cfg: take cfg, random: take random, server: take server,
-        provider: take provider) = serve(tasks, alias_a())
+    let Fixture(
+        net: n,
+        clock,
+        cfg: take cfg,
+        random: take random,
+        server: take server,
+        provider: take provider,
+    ) = serve(tasks, alias_a())
     let got = dns.a(n, random, clock, cfg, name("alias.fixture.test"), DEADLINE)
     finish(take server, take provider)
     let addresses = got ?=> |_| "dns.a refused the CoreDNS CNAME answer"
@@ -216,8 +264,14 @@ fn coredns_mx(tasks: Tasks) -> bool waits {
 }
 
 fn coredns_mx_case(tasks: Tasks) -> Result[(), String] waits {
-    let Fixture(net: n, clock, cfg: take cfg, random: take random, server: take server,
-        provider: take provider) = serve(tasks, fixture_mx())
+    let Fixture(
+        net: n,
+        clock,
+        cfg: take cfg,
+        random: take random,
+        server: take server,
+        provider: take provider,
+    ) = serve(tasks, fixture_mx())
     let got = dns.mx(n, random, clock, cfg, name("fixture.test"), DEADLINE)
     finish(take server, take provider)
     let exchanges = got ?=> |_| "dns.mx refused the CoreDNS answer"
@@ -238,8 +292,14 @@ fn coredns_txt(tasks: Tasks) -> bool waits {
 }
 
 fn coredns_txt_case(tasks: Tasks) -> Result[(), String] waits {
-    let Fixture(net: n, clock, cfg: take cfg, random: take random, server: take server,
-        provider: take provider) = serve(tasks, dmarc_txt())
+    let Fixture(
+        net: n,
+        clock,
+        cfg: take cfg,
+        random: take random,
+        server: take server,
+        provider: take provider,
+    ) = serve(tasks, dmarc_txt())
     let got = dns.txt(n, random, clock, cfg, name("_dmarc.fixture.test"), DEADLINE)
     finish(take server, take provider)
     let texts = got ?=> |_| "dns.txt refused the CoreDNS answer"
@@ -260,11 +320,24 @@ fn coredns_srv(tasks: Tasks) -> bool waits {
 }
 
 fn coredns_srv_case(tasks: Tasks) -> Result[(), String] waits {
-    let Fixture(net: n, clock, cfg: take cfg, random: take random, server: take server,
-        provider: take provider) = serve(tasks, service_srv())
+    let Fixture(
+        net: n,
+        clock,
+        cfg: take cfg,
+        random: take random,
+        server: take server,
+        provider: take provider,
+    ) = serve(tasks, service_srv())
     let mut rng = rand.new(7, 11)
-    let got = dns.srv(n, random, clock, cfg, name("_service._proto.fixture.test"), DEADLINE,
-        mut rng)
+    let got = dns.srv(
+        n,
+        random,
+        clock,
+        cfg,
+        name("_service._proto.fixture.test"),
+        DEADLINE,
+        mut rng,
+    )
     finish(take server, take provider)
     let services = got ?=> |_| "dns.srv refused the CoreDNS answer"
     let mut want: List[(u16, u16, u16, dns.Name)] = list.new()
@@ -282,22 +355,26 @@ fn coredns_srv_case(tasks: Tasks) -> Result[(), String] waits {
 // byte fa (250) and 250 copies of one letter.
 fn large_query() -> Bytes {
     unhex(
-        b"000001000001000000000001056c6172676507666978747572650474657374000010000100002904d0000000000000")
+        b"000001000001000000000001056c6172676507666978747572650474657374000010000100002904d0000000000000",
+    )
 }
 
 fn large_udp() -> Bytes {
     unhex(
-        b"000087000001000000000001056c6172676507666978747572650474657374000010000100002904d0000000000000")
+        b"000087000001000000000001056c6172676507666978747572650474657374000010000100002904d0000000000000",
+    )
 }
 
 fn large_tcp_head() -> Bytes {
     unhex(
-        b"000085000001000100010001056c61726765076669787475726504746573740000100001056c617267650766697874757265047465737400001000010000003c0bc4")
+        b"000085000001000100010001056c61726765076669787475726504746573740000100001056c617267650766697874757265047465737400001000010000003c0bc4",
+    )
 }
 
 fn large_tcp_tail() -> Bytes {
     unhex(
-        b"0766697874757265047465737400000200010000003c0011026e73076669787475726504746573740000002904d0000000000000")
+        b"0766697874757265047465737400000200010000003c0011026e73076669787475726504746573740000002904d0000000000000",
+    )
 }
 
 fn large_tcp() -> Bytes {
@@ -321,8 +398,13 @@ type TcpProvider: send {
 }
 
 fn serve_tcp(take p: TcpProvider) waits {
-    let TcpProvider(served: take served, clock, plan: take source_plan, tasks, network: link) =
-        take p
+    let TcpProvider(
+        served: take served,
+        clock,
+        plan: take source_plan,
+        tasks,
+        network: link,
+    ) = take p
     let mut schedule = take source_plan
     let net = sim.net.new(sim.net.Config(queue_bytes: 4096, fragment_bytes: 512, latency_ns: 0))
     let _ = sim.net.serve(tasks, link, net, mut schedule, clock, take served)
@@ -350,8 +432,8 @@ fn tcp_peer(take listener: Listener) -> Result[(), String] waits {
     let length: u16 = list.word_be(request, 0)
     let total: u64 = 2u64 + int.widen(length)
     while list.len(request) < total {
-        if result.unwrap(host.recv_bounded(mut r, mut request, total - list.len(request), Never)) ==
-            0 {
+        if result.unwrap(host.recv_bounded(mut r, mut request, total - list.len(request), Never))
+            == 0 {
             return Error("client closed before the whole query")
         }
     }
@@ -363,8 +445,8 @@ fn tcp_peer(take listener: Listener) -> Result[(), String] waits {
     list.append(mut response, body)
     let mut at: u64 = 0
     while at < list.len(response) {
-        at += result.unwrap(host.send_pair(mut w, list.slice(response, at, list.len(response)), b"",
-            Never))
+        at += result
+            .unwrap(host.send_pair(mut w, list.slice(response, at, list.len(response)), b"", Never))
     }
     Ok(())
 }
@@ -389,8 +471,12 @@ fn coredns_truncated_txt_over_tcp_case(tasks: Tasks) -> Result[(), String] waits
     let schedule = sim.world.detach(mut world)
     let timer = task.spawn(tasks, bytes 65536, take world, drive_world)
     let (network, take served) = provide.net(bytes 8192)
-    let provider = task.spawn(tasks, bytes 4194304, TcpProvider(served: take served, clock: clock,
-        plan: take schedule, tasks, network), serve_tcp)
+    let provider = task.spawn(
+        tasks,
+        bytes 4194304,
+        TcpProvider(served: take served, clock: clock, plan: take schedule, tasks, network),
+        serve_tcp,
+    )
     let (take listener, addr) = result.unwrap(host.listen(network, RESOLVER, 1))
     let server = task.spawn(tasks, bytes 262144, take listener, tcp_peer)
     let mut reply: Bytes = list.with_capacity(65535)
@@ -400,8 +486,9 @@ fn coredns_truncated_txt_over_tcp_case(tasks: Tasks) -> Result[(), String] waits
     result.unwrap(task.join(take timer))
     let _ = exchanged ?=> |_| "exchange_tcp refused the CoreDNS TCP answer"
     let answer = dns.decode(reply) ?=> |_| "decode refused the CoreDNS TCP answer"
-    if answer.truncated || list.len(answer.records) != 1 || answer.records[0].owner != name(
-        "large.fixture.test") {
+    if answer.truncated
+        || list.len(answer.records) != 1
+        || answer.records[0].owner != name("large.fixture.test") {
         return Error("the TCP answer is not the one large record")
     }
     let mut want: List[Bytes] = list.new()

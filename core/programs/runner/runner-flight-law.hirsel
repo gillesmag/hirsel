@@ -4,11 +4,17 @@ fn flight_law_empty(samples: Receiver[HostReply]) noalloc {
     }
 }
 
-fn flight_law_recorder(to: Sender[HostReply], clock: Clock, enabled: bool) -> Option[
-    FlightRecorder] noalloc {
+fn flight_law_recorder(
+    to: Sender[HostReply],
+    clock: Clock,
+    enabled: bool,
+) -> Option[FlightRecorder] noalloc {
     if enabled {
-        Some(flight_reports(to, clock,
-            FlightConfig(threshold_ns: 1000000000, interval_ns: 60000000000)))
+        Some(flight_reports(
+            to,
+            clock,
+            FlightConfig(threshold_ns: 1000000000, interval_ns: 60000000000),
+        ))
     } else {
         flight_recorder(None, None, clock)
     }
@@ -18,31 +24,70 @@ fn flight_law_arm(random: Random, enabled: bool) -> (Bytes, Option[FlightSample]
     let (time, take control) = provide.clock(0, 100)
     let mut ticks = take control
     let (diagnostics, samples): (Sender[HostReply], Receiver[HostReply]) = channel.new(2)
-    let recorder = result.unwrap(bound bytes 0u64 {
-        flight_law_recorder(diagnostics, time, enabled)
-    })
-    let mut db = result.unwrap(store.memory(time, random,
-        store.writer_opening(Memory, 67108864u64, store.default_settings())))
+    let recorder = result.unwrap(
+        bound bytes 0u64 {
+            flight_law_recorder(diagnostics, time, enabled)
+        },
+    )
+    let mut db = result
+        .unwrap(store.memory(
+        time,
+        random,
+        store.writer_opening(Memory, 67108864u64, store.default_settings()),
+    ))
     let handles = result.unwrap(install_subs_data(mut db))
     let operation = code.describe(sim_release_tx)
     let codec: std.codec.Codec[Result[u64, u64]] = std.codec.of()
-    let (take key, _) = result.unwrap(describe_transact(code.identity(operation),
-        code.revision(operation), Recovered, std.codec.of_u64(), codec))
+    let (
+        take key,
+        _,
+    ) = result
+        .unwrap(describe_transact(
+        code.identity(operation),
+        code.revision(operation),
+        Recovered,
+        std.codec.of_u64(),
+        codec,
+    ))
     let mut entries: Registry[(), Qh] = registry()
     result.unwrap(transact_recovered(mut entries, operation, 65536, DEFAULT_STEPS))
     let (to, from): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(4)
     let (out, published): (PublisherPost, PublisherInbox) = publisher_channel(8, RowsOnly)
-    let mut head = Head(publisher_funded: store.reader_pins_active(db), db: take db,
-        publish_images: false, anonymous: anonymous_streams(), r: take entries,
-        h: arc.new(take handles), out: take out, busy: map.new(), waiting: list.new(),
-        group: list.new(), last: None, held: list.new(), wakes: false, minted: 0,
-        ports: head_ports(), cut: false, trigger_drive: None, parked: list.new(), recovery: None,
-        session: None, desk: no_desk(), upkeep: upkeep(operator.upkeep_defaults()),
-        tel: place_telemetry(None, random, 0))
+    let mut head = Head(
+        publisher_funded: store.reader_pins_active(db),
+        db: take db,
+        publish_images: false,
+        anonymous: anonymous_streams(),
+        r: take entries,
+        h: arc.new(take handles),
+        out: take out,
+        busy: map.new(),
+        waiting: list.new(),
+        group: list.new(),
+        last: None,
+        held: list.new(),
+        wakes: false,
+        minted: 0,
+        ports: head_ports(),
+        cut: false,
+        trigger_drive: None,
+        parked: list.new(),
+        recovery: None,
+        session: None,
+        desk: no_desk(),
+        upkeep: upkeep(operator.upkeep_defaults()),
+        tel: place_telemetry(None, random, 0),
+    )
     head.ports.recorder = take recorder
     let (reply, _replies): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1)
-    let mut request = head_request(law_caller(1), store.StreamId(t: 100, n: 1), 0, take key, word(
-        7), wire_port(take reply))
+    let mut request = head_request(
+        law_caller(1),
+        store.StreamId(t: 100, n: 1),
+        0,
+        take key,
+        word(7),
+        wire_port(take reply),
+    )
     if let Requested(mut sent) = request.items[0] {
         sent.flight = flight_dispatched(Some(host.mono_ns(time)))
     }
@@ -53,8 +98,9 @@ fn flight_law_arm(random: Random, enabled: bool) -> (Bytes, Option[FlightSample]
     let mut no_triggers: Option[triggers.Tables] = None
     let mut cleanup: Option[(SessionId, CloseCause)] = None
     result.unwrap(serve_head(mut head, take from, None, mut no_triggers, mut cleanup))
-    let Ok(Command(Released(Release(owed: take owed, ..)))) = channel.try_receive(
-        plain_messages(published)) else {
+    let Ok(
+        Command(Released(Release(owed: take owed, ..))),
+    ) = channel.try_receive(plain_messages(published)) else {
         fail("the Head did not publish the Store reply")
     }
     let DeliveryRow(outcome: EncodedOutcome(raw), ..) = owed.outcomes[0] else {
@@ -95,18 +141,25 @@ fn runner_slow_request_flight_paired(random: Random) -> Result[(), String] waits
 fn runner_flight_deadline_and_mailbox_loss() -> Result[(), String] {
     let (time, take control) = provide.clock(0, 0)
     let mut ticks = take control
-    let (to, samples) = result.unwrap(bound bytes 8192u64 {
-        let diagnostic: (Sender[HostReply], Receiver[HostReply]) = channel.new(2u64)
-        take diagnostic
-    })
+    let (to, samples) = result.unwrap(
+        bound bytes 8192u64 {
+            let diagnostic: (Sender[HostReply], Receiver[HostReply]) = channel.new(2u64)
+            take diagnostic
+        },
+    )
     let mut off: Option[FlightRecorder] = None
-    let mut on = Some(
-        flight_reports(to, time, FlightConfig(threshold_ns: 1000000000, interval_ns: 60000000000)))
+    let mut on = Some(flight_reports(
+        to,
+        time,
+        FlightConfig(threshold_ns: 1000000000, interval_ns: 60000000000),
+    ))
     let mut began = flight_dispatched(Some(0u64))
-    result.unwrap(bound bytes 0u64 {
-        flight_worker(off, mut began)
-        flight_complete(mut off, began, 1, false, true)
-    })
+    result.unwrap(
+        bound bytes 0u64 {
+            flight_worker(off, mut began)
+            flight_complete(mut off, began, 1, false, true)
+        },
+    )
     flight_law_empty(samples)
     assert(began.worker == None)
     clock.advance_to(mut ticks, 100000000)

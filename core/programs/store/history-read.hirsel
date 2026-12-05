@@ -14,13 +14,21 @@ pub type HistoryMark {
     locate_end: u64
 }
 
-pub fn history_object_context(path: String, id: types.StoreKey, role: u8,
-    reference: pages.HistoryRef, raw: Bytes) -> Result[format.DiskContext, types.Failure] {
+pub fn history_object_context(
+    path: String,
+    id: types.StoreKey,
+    role: u8,
+    reference: pages.HistoryRef,
+    raw: Bytes,
+) -> Result[format.DiskContext, types.Failure] {
     manifest.history_object_context(path, id, role, reference, raw)
 }
 
-pub fn history_object_digest(path: String, reference: pages.HistoryRef, raw: Bytes) -> Result[(),
-    types.Failure] {
+pub fn history_object_digest(
+    path: String,
+    reference: pages.HistoryRef,
+    raw: Bytes,
+) -> Result[(), types.Failure] {
     if list.len(raw) != reference.len {
         return Error(format.disk_fault(path, 0, Truncated))
     }
@@ -30,21 +38,30 @@ pub fn history_object_digest(path: String, reference: pages.HistoryRef, raw: Byt
     Ok(())
 }
 
-pub fn history_entry_context(path: String, id: types.StoreKey, reference: pages.HistoryRef,
-    raw: Bytes) -> Result[(format.DiskContext, HistoryLink), types.Failure] {
+pub fn history_entry_context(
+    path: String,
+    id: types.StoreKey,
+    reference: pages.HistoryRef,
+    raw: Bytes,
+) -> Result[(format.DiskContext, HistoryLink), types.Failure] {
     let ctx = history_object_context(path, id, 2, reference, raw)?
     let link = manifest.history_frame(path, ctx, raw, 72, 0x00B0)?
     if link.end != 112 {
         return Error(format.disk_fault(path, 72, Malformed))
     }
-    let prev = HistoryLink(epoch: format.read_le(raw, 88, 8), len: format.read_le(raw, 96, 8),
-        digest: format.read_le(raw, 104, 8))
+    let prev = HistoryLink(
+        epoch: format.read_le(raw, 88, 8),
+        len: format.read_le(raw, 96, 8),
+        digest: format.read_le(raw, 104, 8),
+    )
     if reference.seq == 1 {
         if prev.epoch != 0 || prev.len != 0 || prev.digest != 0 {
             return Error(format.disk_fault(path, 72, Malformed))
         }
-    } else if prev.epoch == 0 || prev.epoch > reference.epoch || prev.len < 112 || prev.len >
-        HISTORY_ENTRY_READ_LIMIT {
+    } else if prev.epoch == 0
+        || prev.epoch > reference.epoch
+        || prev.len < 112
+        || prev.len > HISTORY_ENTRY_READ_LIMIT {
         return Error(format.disk_fault(path, 72, Malformed))
     }
     Ok((ctx, prev))
@@ -54,11 +71,20 @@ pub fn history_length(link: HistoryLink, seq: u64) -> pages.HistoryRef {
     pages.HistoryRef(seq, epoch: link.epoch, len: link.len, digest: link.digest)
 }
 
-pub fn history_range(mut client: s3.Client, path: String, reference: pages.HistoryRef, lo: u64,
-    hi: u64, mut buffer: Bytes, deadline: u64) -> Result[(), types.Failure] waits {
+pub fn history_range(
+    mut client: s3.Client,
+    path: String,
+    reference: pages.HistoryRef,
+    lo: u64,
+    hi: u64,
+    mut buffer: Bytes,
+    deadline: u64,
+) -> Result[(), types.Failure] waits {
     list.clear(mut buffer)
-    let (take result, take raw) = s3.fetch_range(mut client, path, lo, hi, replace(mut buffer,
-        list.new()), deadline)
+    let (
+        take result,
+        take raw,
+    ) = s3.fetch_range(mut client, path, lo, hi, replace(mut buffer, list.new()), deadline)
     buffer = take raw
     match take result {
         Ok(meta) => {
@@ -72,25 +98,35 @@ pub fn history_range(mut client: s3.Client, path: String, reference: pages.Histo
     }
 }
 
-pub fn history_read_key(lead: String, reference: pages.HistoryRef) -> Result[String,
-    types.Failure] {
+pub fn history_read_key(
+    lead: String,
+    reference: pages.HistoryRef,
+) -> Result[String, types.Failure] {
     // The longest object key has 60 bytes. The String rounds up to 64.
-    types.capacity(bound bytes 64 {
-        history_key(lead, reference)
-    })
+    types.capacity(
+        bound bytes 64 {
+            history_key(lead, reference)
+        },
+    )
 }
 
 pub fn history_link_slots(rows: u64) -> Result[List[HistoryLink], types.Failure] {
     let charge = size_or(int.checked_mul(rows, 24), 18446744073709551615u64)
-    let mut refs: List[HistoryLink] = types.capacity(bound bytes charge {
-        list.with_capacity(rows)
-    })?
+    let mut refs: List[HistoryLink] = types.capacity(
+        bound bytes charge {
+            list.with_capacity(rows)
+        },
+    )?
     list.fill(mut refs, rows, HistoryLink(epoch: 0, len: 0, digest: 0))
     Ok(take refs)
 }
 
-pub fn history_suffix(mut client: s3.Client, head: HistoryHead, from: pages.HistoryRef,
-    deadline: u64) -> Result[List[HistoryLink], types.Failure] waits {
+pub fn history_suffix(
+    mut client: s3.Client,
+    head: HistoryHead,
+    from: pages.HistoryRef,
+    deadline: u64,
+) -> Result[List[HistoryLink], types.Failure] waits {
     let end = head.entry.seq
     if from.seq > end {
         return Error(format.disk_fault("head", 72, Malformed))
@@ -113,8 +149,12 @@ pub fn history_suffix(mut client: s3.Client, head: HistoryHead, from: pages.Hist
     Ok(take refs)
 }
 
-pub fn history_read_object(mut client: s3.Client, path: String, reference: pages.HistoryRef,
-    deadline: u64) -> Result[Bytes, types.Failure] waits {
+pub fn history_read_object(
+    mut client: s3.Client,
+    path: String,
+    reference: pages.HistoryRef,
+    deadline: u64,
+) -> Result[Bytes, types.Failure] waits {
     let mut raw = manifest.disk_read_buffer(reference.len)?
     match history_fetch(mut client, path, mut raw, deadline) {
         Ok(_) => (),
@@ -124,8 +164,12 @@ pub fn history_read_object(mut client: s3.Client, path: String, reference: pages
     Ok(take raw)
 }
 
-pub fn history_read_mark(path: String, id: types.StoreKey, reference: pages.HistoryRef,
-    raw: Bytes) -> Result[HistoryMark, types.Failure] {
+pub fn history_read_mark(
+    path: String,
+    id: types.StoreKey,
+    reference: pages.HistoryRef,
+    raw: Bytes,
+) -> Result[HistoryMark, types.Failure] {
     let (ctx, _) = history_entry_context(path, id, reference, raw)?
     history_object_digest(path, reference, raw)?
     let mark = manifest.history_frame(path, ctx, raw, 112, 0x0090)?
@@ -134,29 +178,42 @@ pub fn history_read_mark(path: String, id: types.StoreKey, reference: pages.Hist
         return Error(format.disk_fault(path, 112, Malformed))
     }
     let row = list.slice(raw, mark.payload, mark.end)
-    let page_record = pages.HistoryRef(seq: format.read_le(row, 0, 8), epoch: format.read_le(row, 8,
-        8), len: format.read_le(row, 24, 8), digest: format.read_le(row, 16, 8))
+    let page_record = pages.HistoryRef(
+        seq: format.read_le(row, 0, 8),
+        epoch: format.read_le(row, 8, 8),
+        len: format.read_le(row, 24, 8),
+        digest: format.read_le(row, 16, 8),
+    )
     let floor = format.read_le(row, 32, 8)
     let depth = row[40]
     let row_count = format.read_le(row, 41, 4)
-    if page_record.seq == 0 || page_record.epoch == 0 || page_record.epoch > reference.epoch ||
-        page_record.len < 88 || page_record.len > manifest.MANIFEST_LIMIT + 88 + 20 +
-        manifest.RESTORE_ORIGIN_FRAME || depth > 3 || row_count > 254 || size != 85 + 32 *
-        row_count {
+    if page_record.seq == 0
+        || page_record.epoch == 0
+        || page_record.epoch > reference.epoch
+        || page_record.len < 88
+        || page_record.len > manifest.MANIFEST_LIMIT + 88 + 20 + manifest.RESTORE_ORIGIN_FRAME
+        || depth > 3
+        || row_count > 254
+        || size != 85 + 32 * row_count {
         return Error(format.disk_fault(path, 112, Malformed))
     }
-    let mut retained = manifest.disk_allocation(scoped fn() -> Result[List[pages.HistoryRef],
-        types.Failure] {
-        Ok(list.with_capacity(row_count))
-    })?
+    let mut retained = manifest.disk_allocation(
+        scoped fn() -> Result[List[pages.HistoryRef], types.Failure] {
+            Ok(list.with_capacity(row_count))
+        },
+    )?
     let mut final_item = 0u64
     for i in 0u64 .. row_count {
         let at = 85 + 32 * i
-        let earlier = pages.HistoryRef(seq: format.read_le(row, at, 8), epoch: format.read_le(row,
-            at + 8, 8), len: format.read_le(row, at + 24, 8), digest: format.read_le(row, at + 16,
-            8))
-        if earlier.seq <= final_item || earlier.seq >= reference.seq || !history_entry_range(
-            earlier, reference.epoch) {
+        let earlier = pages.HistoryRef(
+            seq: format.read_le(row, at, 8),
+            epoch: format.read_le(row, at + 8, 8),
+            len: format.read_le(row, at + 24, 8),
+            digest: format.read_le(row, at + 16, 8),
+        )
+        if earlier.seq <= final_item
+            || earlier.seq >= reference.seq
+            || !history_entry_range(earlier, reference.epoch) {
             return Error(format.disk_fault(path, 112, Malformed))
         }
         final_item = earlier.seq
@@ -171,77 +228,116 @@ pub fn history_read_mark(path: String, id: types.StoreKey, reference: pages.Hist
         return Error(format.disk_fault(path, 112, Malformed))
     }
     let locator = manifest.history_frame(path, ctx, raw, mark.end, 0x00C0)?
-    if locator.end != list.len(raw) || (locator.end - locator.payload) > 1048576 || (locator.end -
-        locator.payload) % 32 != 0 {
+    if locator.end != list.len(raw)
+        || (locator.end - locator.payload) > 1048576
+        || (locator.end - locator.payload) % 32 != 0 {
         return Error(format.disk_fault(path, mark.end, Malformed))
     }
-    let mut binding: Inline[u8, 32] =[0; 32]
+    let mut binding: Inline[u8, 32] = [0; 32]
     for i in 0u64 .. 32 {
         binding[i] = row[53 + i]
     }
     let activation = HistoryActivation(number: format.read_le(row, 45, 8), binding)
-    Ok(HistoryMark(activation, manifest: page_record, floor, retained: take retained, depth,
-        locate_at: locator.payload, locate_end: locator.end))
+    Ok(HistoryMark(
+        activation,
+        manifest: page_record,
+        floor,
+        retained: take retained,
+        depth,
+        locate_at: locator.payload,
+        locate_end: locator.end,
+    ))
 }
 
-pub fn history_checkpoint(mut client: s3.Client, head: HistoryHead, deadline: u64) -> Result[(
-    HistoryMark, Bytes), types.Failure] waits {
+pub fn history_checkpoint(
+    mut client: s3.Client,
+    head: HistoryHead,
+    deadline: u64,
+) -> Result[(HistoryMark, Bytes), types.Failure] waits {
     let name = history_read_key("e-", head.checkpoint)?
     let raw = history_read_object(mut client, name, head.checkpoint, deadline)?
     let mark = checked_checkpoint(name, head, raw)?
     Ok((take mark, take raw))
 }
 
-fn checked_checkpoint(name: String, head: HistoryHead, raw: Bytes) -> Result[HistoryMark,
-    types.Failure] {
-    let mark = manifest.disk_allocation(scoped fn() -> Result[HistoryMark, types.Failure] {
-        history_read_mark(name, head.store, head.checkpoint, raw)
-    })?
-    if mark.floor != head.floor || mark.activation.number != head.activation ||
-        mark.activation.binding != head.binding {
+fn checked_checkpoint(
+    name: String,
+    head: HistoryHead,
+    raw: Bytes,
+) -> Result[HistoryMark, types.Failure] {
+    let mark = manifest.disk_allocation(
+        scoped fn() -> Result[HistoryMark, types.Failure] {
+            history_read_mark(name, head.store, head.checkpoint, raw)
+        },
+    )?
+    if mark.floor != head.floor
+        || mark.activation.number != head.activation
+        || mark.activation.binding != head.binding {
         return Error(format.disk_fault(name, 112, Malformed))
     }
     Ok(take mark)
 }
 
-pub fn history_decode_manifest(name: String, id: types.StoreKey, mark: HistoryMark,
-    checkpoint_seq: u64, take bytes_in: Bytes) -> Result[manifest.PageManifest, types.Failure] {
+pub fn history_decode_manifest(
+    name: String,
+    id: types.StoreKey,
+    mark: HistoryMark,
+    checkpoint_seq: u64,
+    take bytes_in: Bytes,
+) -> Result[manifest.PageManifest, types.Failure] {
     let mut raw = take bytes_in
-    let local = manifest.disk_allocation(scoped fn() -> Result[Bytes, types.Failure] {
-        let ctx = history_object_context(name, id, 1, mark.manifest, raw)?
-        history_object_digest(name, mark.manifest, raw)?
-        types.capacity(format.disk_header_bytes(ctx, 0, 0))
-    })?
+    let local = manifest.disk_allocation(
+        scoped fn() -> Result[Bytes, types.Failure] {
+            let ctx = history_object_context(name, id, 1, mark.manifest, raw)?
+            history_object_digest(name, mark.manifest, raw)?
+            types.capacity(format.disk_header_bytes(ctx, 0, 0))
+        },
+    )?
     // An AP14 directory HEADER has the same checksum binding, so its parser
     // can check the rest of the already authenticated object unchanged.
     for i in 0u64 .. 72 {
         raw[i] = local[i]
     }
-    manifest.disk_allocation(scoped fn() -> Result[manifest.PageManifest, types.Failure] {
-        let (_, take page_record) = manifest.disk_read_page_manifest(name, raw)?
-        if page_record.first_live != checkpoint_seq || page_record.prev_first != checkpoint_seq {
-            return Error(format.disk_fault(name, 72, Malformed))
-        }
-        let cursor = page_record.sweep
-        if cursor.position >= mark.floor || (cursor.position == 0 && (cursor.epoch != 0 ||
-            cursor.digest != 0)) || (cursor.position != 0 && cursor.epoch == 0) {
-            return Error(format.disk_fault(name, 72, Malformed))
-        }
-        Ok(take page_record)
-    })
+    manifest.disk_allocation(
+        scoped fn() -> Result[manifest.PageManifest, types.Failure] {
+            let (_, take page_record) = manifest.disk_read_page_manifest(name, raw)?
+            if page_record.first_live != checkpoint_seq
+                || page_record.prev_first != checkpoint_seq {
+                return Error(format.disk_fault(name, 72, Malformed))
+            }
+            let cursor = page_record.sweep
+            if cursor.position >= mark.floor
+                || (cursor.position == 0 && (cursor.epoch != 0 || cursor.digest != 0))
+                || (cursor.position != 0 && cursor.epoch == 0) {
+                return Error(format.disk_fault(name, 72, Malformed))
+            }
+            Ok(take page_record)
+        },
+    )
 }
 
-pub fn history_read_manifest(mut client: s3.Client, id: types.StoreKey, mark: HistoryMark,
-    checkpoint_seq: u64, deadline: u64) -> Result[manifest.PageManifest, types.Failure] waits {
+pub fn history_read_manifest(
+    mut client: s3.Client,
+    id: types.StoreKey,
+    mark: HistoryMark,
+    checkpoint_seq: u64,
+    deadline: u64,
+) -> Result[manifest.PageManifest, types.Failure] waits {
     let name = history_read_key("m-", mark.manifest)?
     let raw = history_read_object(mut client, name, mark.manifest, deadline)?
     history_decode_manifest(name, id, mark, checkpoint_seq, take raw)
 }
 
-pub fn history_check_claim(path: String, reference: pages.HistoryRef, raw: Bytes,
-    frame: format.DiskFrame) -> Result[(), types.Failure] {
-    if frame.flags != 1 || frame.end != list.len(raw) || frame.end - frame.payload != 24 ||
-        format.read_le(raw, frame.payload, 8) != reference.epoch {
+pub fn history_check_claim(
+    path: String,
+    reference: pages.HistoryRef,
+    raw: Bytes,
+    frame: format.DiskFrame,
+) -> Result[(), types.Failure] {
+    if frame.flags != 1
+        || frame.end != list.len(raw)
+        || frame.end - frame.payload != 24
+        || format.read_le(raw, frame.payload, 8) != reference.epoch {
         return Error(format.disk_fault(path, 112, Malformed))
     }
     Ok(())

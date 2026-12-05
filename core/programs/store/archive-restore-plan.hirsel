@@ -88,8 +88,16 @@ fn restore_note(mut walk: RestoreScan, token: RestoreToken, branch_id: u32, tran
         return
     }
     let main = option.unwrap(restore_tip(walk.tips, 0u32))
-    let point = RestorePoint(token, branch: b, version: tip.0, at: tip.1, main_version: main.0,
-        main_at: main.1, activation: walk.activation.number, binding: walk.activation.binding)
+    let point = RestorePoint(
+        token,
+        branch: b,
+        version: tip.0,
+        at: tip.1,
+        main_version: main.0,
+        main_at: main.1,
+        activation: walk.activation.number,
+        binding: walk.activation.binding,
+    )
     if let Some(exact) = exact_restore_token(walk.target) {
         if exact == token {
             walk.selected = Some(point)
@@ -121,16 +129,28 @@ fn restore_note(mut walk: RestoreScan, token: RestoreToken, branch_id: u32, tran
     }
 }
 
-fn restore_scan_base(mut walk: RestoreScan, token: RestoreToken, m: manifest.PageManifest,
-    activation: history.HistoryActivation, independent: bool) -> Result[(), Error] {
+fn restore_scan_base(
+    mut walk: RestoreScan,
+    token: RestoreToken,
+    m: manifest.PageManifest,
+    activation: history.HistoryActivation,
+    independent: bool,
+) -> Result[(), Error] {
     if let Some(mut window) = walk.window {
         expiry_branch_edge(mut window, m.next_branch)?
         for row in m.branches {
             expiry_query_times(mut window, row.id, row.at)?
-            if row.at >= window.cutoff && (token == walk.floor || (!independent && !map.contains(
-                walk.tips, row.id)) || (row.id == 0 && m.main_transition)) {
-                window.earliest_transition = order.min(window.earliest_transition,
-                    token.boundary.base_ordinal)
+            if row.at >= window.cutoff
+                && (
+                    token == walk.floor
+                        || (!independent && !map.contains(walk.tips, row.id))
+                        || (row.id == 0 && m.main_transition)
+                ) {
+                window
+                    .earliest_transition = order.min(
+                    window.earliest_transition,
+                    token.boundary.base_ordinal,
+                )
             }
         }
     }
@@ -146,45 +166,62 @@ fn restore_scan_base(mut walk: RestoreScan, token: RestoreToken, m: manifest.Pag
     }
     walk.tips = take tips
     walk.next_branch = m.next_branch
-    let changed = token == walk.floor || (!independent && added) || (wanted == 0 &&
-        m.main_transition)
+    let changed = token == walk.floor
+        || (!independent && added)
+        || (wanted == 0 && m.main_transition)
     restore_note(mut walk, token, wanted, changed)
     Ok(())
 }
 
-fn restore_scan_event(mut walk: RestoreScan, token: RestoreToken, file: String,
-    take ev: format.JournalEvent) -> Result[(), Error] {
+fn restore_scan_event(
+    mut walk: RestoreScan,
+    token: RestoreToken,
+    file: String,
+    take ev: format.JournalEvent,
+) -> Result[(), Error] {
     let id = match take ev {
         Commit(take commit) => {
             if walk.inspect_direct {
                 for op in commit.data {
                     if let Some(d) = view op.direct {
-                        failure_result_from_rep(
-                            types.capacity(list.try_reserve(mut walk.direct, 1)))?
+                        failure_result_from_rep(types
+                            .capacity(list.try_reserve(mut walk.direct, 1)))?
                         list.push(mut walk.direct, arc.share(d))
                     }
                 }
             }
             failure_result_from_rep(format.replay_within_limits(file, walk.limits, commit))?
             let Some(tip) = restore_tip(walk.tips, commit.branch) else {
-                return Error(
-                    failure_from_rep(format.disk_fault(file, token.boundary.frame_end, Malformed)))
+                return Error(failure_from_rep(format.disk_fault(
+                    file,
+                    token.boundary.frame_end,
+                    Malformed,
+                )))
             }
             if int.checked_add(tip.0, 1u64) != Some(commit.version) || commit.at < tip.1 {
-                return Error(
-                    failure_from_rep(format.disk_fault(file, token.boundary.frame_end, Order)))
+                return Error(failure_from_rep(format.disk_fault(
+                    file,
+                    token.boundary.frame_end,
+                    Order,
+                )))
             }
             map.insert(mut walk.tips, commit.branch, (commit.version, commit.at))
             commit.branch
         },
         Fork(take f) => {
             let Some(parent) = restore_tip(walk.tips, f.parent) else {
-                return Error(
-                    failure_from_rep(format.disk_fault(file, token.boundary.frame_end, Malformed)))
+                return Error(failure_from_rep(format.disk_fault(
+                    file,
+                    token.boundary.frame_end,
+                    Malformed,
+                )))
             }
             if f.id < walk.next_branch || f.id == 4294967295 || f.forked_at != parent.0 {
-                return Error(
-                    failure_from_rep(format.disk_fault(file, token.boundary.frame_end, Order)))
+                return Error(failure_from_rep(format.disk_fault(
+                    file,
+                    token.boundary.frame_end,
+                    Order,
+                )))
             }
             failure_result_from_rep(types.capacity(map.try_reserve(mut walk.tips, 1)))?
             map.insert(mut walk.tips, f.id, parent)
@@ -196,8 +233,11 @@ fn restore_scan_event(mut walk: RestoreScan, token: RestoreToken, file: String,
         let tip = option.unwrap(restore_tip(walk.tips, id))
         expiry_query_times(mut window, id, tip.1)?
         if tip.1 >= window.cutoff {
-            window.earliest_transition = order.min(window.earliest_transition,
-                token.boundary.base_ordinal)
+            window
+                .earliest_transition = order.min(
+                window.earliest_transition,
+                token.boundary.base_ordinal,
+            )
         }
         expiry_branch_edge(mut window, walk.next_branch)?
     }
@@ -239,20 +279,39 @@ fn restore_finish(take walk: RestoreScan) -> RestoreResolution {
     BelowFloor(walk.floor)
 }
 
-fn restore_scan_start(target: RestoreTarget, token: RestoreToken, m: manifest.PageManifest,
-    activation: history.HistoryActivation) -> Result[RestoreScan, Error] {
+fn restore_scan_start(
+    target: RestoreTarget,
+    token: RestoreToken,
+    m: manifest.PageManifest,
+    activation: history.HistoryActivation,
+) -> Result[RestoreScan, Error] {
     if let Some(exact) = exact_restore_token(target) {
-        if exact.parent != token.parent || exact.binding_id != token.binding_id ||
-            exact.capture_attempt != token.capture_attempt {
+        if exact.parent != token.parent
+            || exact.binding_id != token.binding_id
+            || exact.capture_attempt != token.capture_attempt {
             return Error(Foreign)
         }
     }
     let wanted = restore_wanted(target)
     let genesis = m.generation == 1 && m.branches[0u64].version == 0 && m.next_branch == 1
-    let mut walk = RestoreScan(window: None, inspect_direct: false, direct: list.new(), target,
-        tips: map.new(), next_branch: m.next_branch, physical: token, floor: token,
-        birth_covered: genesis || wanted >= m.next_branch, first: None, latest_point: None,
-        selected: None, gap: None, base: token, activation, limits: m.limits)
+    let mut walk = RestoreScan(
+        window: None,
+        inspect_direct: false,
+        direct: list.new(),
+        target,
+        tips: map.new(),
+        next_branch: m.next_branch,
+        physical: token,
+        floor: token,
+        birth_covered: genesis || wanted >= m.next_branch,
+        first: None,
+        latest_point: None,
+        selected: None,
+        gap: None,
+        base: token,
+        activation,
+        limits: m.limits,
+    )
     restore_scan_base(mut walk, token, m, activation, true)?
     Ok(take walk)
 }

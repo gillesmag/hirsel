@@ -1,21 +1,33 @@
 // Shared port entry. The application supplies a direct match/if dispatcher, not a table
 // of callable constants. A task prepares once, warms up and runs on the same state.
-pub fn main(out: Stdout, d: Dir, argv: Args, dispatch: scoped fn(helper.Settings, String, u64,
-    u64) -> Result[u32, helper.Error]) -> Result[(), Exit] waits {
+pub fn main(
+    out: Stdout,
+    d: Dir,
+    argv: Args,
+    dispatch: scoped fn(helper.Settings, String, u64, u64) -> Result[u32, helper.Error],
+) -> Result[(), Exit] waits {
     main_wait(out, d, argv, dispatch)
 }
 
 // Waiting dispatchers may borrow Tasks or other capabilities from their main.
-pub fn main_wait(out: Stdout, d: Dir, argv: Args, dispatch: scoped fn(helper.Settings, String, u64,
-    u64) -> Result[u32, helper.Error] waits) -> Result[(), Exit] waits {
+pub fn main_wait(
+    out: Stdout,
+    d: Dir,
+    argv: Args,
+    dispatch: scoped fn(helper.Settings, String, u64, u64) -> Result[u32, helper.Error] waits,
+) -> Result[(), Exit] waits {
     match execute(out, d, argv, dispatch) {
         Ok(()) => Ok(()),
         Error(_) => Error(Exit(status: 1)),
     }
 }
 
-fn execute(out: Stdout, d: Dir, argv: Args, dispatch: scoped fn(helper.Settings, String, u64,
-    u64) -> Result[u32, helper.Error] waits) -> Result[(), helper.Error] waits {
+fn execute(
+    out: Stdout,
+    d: Dir,
+    argv: Args,
+    dispatch: scoped fn(helper.Settings, String, u64, u64) -> Result[u32, helper.Error] waits,
+) -> Result[(), helper.Error] waits {
     let Some(path) = args.get(argv, 0) else {
         return Error(Config)
     }
@@ -52,11 +64,14 @@ fn execute(out: Stdout, d: Dir, argv: Args, dispatch: scoped fn(helper.Settings,
     string.push_u64(mut line, actual_word)
     string.push(mut line, " expected=")
     string.push_u64(mut line, expected_word)
-    string.push(mut line, if observed == expected {
-        " status=OK\n"
-    } else {
-        " status=ERR\n"
-    })
+    string.push(
+        mut line,
+        if observed == expected {
+            " status=OK\n"
+        } else {
+            " status=ERR\n"
+        },
+    )
     match stdout.write(out, line) {
         Ok(()) => {},
         Error(e) => return Error(Io(e.error))

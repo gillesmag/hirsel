@@ -25,8 +25,12 @@ pub fn zst_capacity_cycle() -> bool {
             Ok(()) => false,
             Error(c) => c.requested == 18446744073709551615u64 && c.available == 0
         }
-        popped && overflow && list.len(xs) == 1 && list.len(ys) == 0 && list.capacity(xs) ==
-            18446744073709551615u64 && list.capacity(ys) == 18446744073709551615u64
+        popped
+            && overflow
+            && list.len(xs) == 1
+            && list.len(ys) == 0
+            && list.capacity(xs) == 18446744073709551615u64
+            && list.capacity(ys) == 18446744073709551615u64
     }
     match outcome {
         Ok(ok) => ok,

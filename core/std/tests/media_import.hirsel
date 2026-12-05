@@ -27,8 +27,14 @@ fn only_import(send: String, receive: String) -> bool {
         Error(Invalid) => true,
         _ => false,
     }
-    let denied_aead = match secret.aead_seal(key, Aes128Gcm, Public(b"0123456789ab"), b"",
-        b"message", mut out) {
+    let denied_aead = match secret.aead_seal(
+        key,
+        Aes128Gcm,
+        Public(b"0123456789ab"),
+        b"",
+        b"message",
+        mut out,
+    ) {
         Error(Denied) => true,
         _ => false,
     }
@@ -37,10 +43,12 @@ fn only_import(send: String, receive: String) -> bool {
 
 // expect: run import_uses_stay_exclusive() = true
 fn import_uses_stay_exclusive() -> bool {
-    only_import("srtp_import(send)", "srtp_import(receive)") && only_import("srtp_import(receive)",
-        "srtp_import(send)") && only_import("traffic_import(send)", "traffic_import(receive)") &&
-        only_import("traffic_import(receive)", "traffic_import(send)") && refuses_mixed_policy(
-        "srtp_import(send) mac") && refuses_mixed_policy("traffic_import(send) kdf") &&
-        refuses_mixed_policy("srtp_import(send) traffic_import(send)") && refuses_mixed_policy(
-        "srtp_import(send) srtp_import(receive)")
+    only_import("srtp_import(send)", "srtp_import(receive)")
+        && only_import("srtp_import(receive)", "srtp_import(send)")
+        && only_import("traffic_import(send)", "traffic_import(receive)")
+        && only_import("traffic_import(receive)", "traffic_import(send)")
+        && refuses_mixed_policy("srtp_import(send) mac")
+        && refuses_mixed_policy("traffic_import(send) kdf")
+        && refuses_mixed_policy("srtp_import(send) traffic_import(send)")
+        && refuses_mixed_policy("srtp_import(send) srtp_import(receive)")
 }

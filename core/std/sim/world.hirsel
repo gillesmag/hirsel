@@ -119,8 +119,13 @@ pub fn initial_seed(w: World) -> u64 noalloc {
 
 /// An independent decision stream beginning at seed.
 pub fn plan(seed: u64) -> Plan noalloc {
-    Plan(state: seed, faults: map.new(), writes: no_write_faults(), rest: RestFaults(rot: 0),
-        scripted: None)
+    Plan(
+        state: seed,
+        faults: map.new(),
+        writes: no_write_faults(),
+        rest: RestFaults(rot: 0),
+        scripted: None,
+    )
 }
 
 fn mix(state: u64) -> u64 noalloc {
@@ -142,8 +147,13 @@ pub fn plan_from(s: Script, provider: u64) -> Plan {
     } else {
         list.new()
     }
-    Plan(state: mix(s.tail_seed ^ provider), faults: map.new(), writes: no_write_faults(),
-        rest: RestFaults(rot: 0), scripted: Some(Draws(words: take words, next: 0)))
+    Plan(
+        state: mix(s.tail_seed ^ provider),
+        faults: map.new(),
+        writes: no_write_faults(),
+        rest: RestFaults(rot: 0),
+        scripted: Some(Draws(words: take words, next: 0)),
+    )
 }
 
 fn show_word(word: u64, mut out: String) {
@@ -173,12 +183,15 @@ pub fn show_script(s: Script, mut out: String) {
 
 /// Generates a tail seed and one shrinkable prefix per provider.
 pub fn script_gen(providers: u64, max_draws: u64) -> prop.Gen[Script] {
-    prop.make(fn(mut s: prop.Source) -> Script {
-        let tail_seed = prop.word(mut s)
-        let words = prop.list_of(prop.make(prop.word, show_word), 0, max_draws)
-        let streams = prop.list_of(take words, providers, providers)
-        Script(tail_seed, streams: prop.draw(mut s, streams))
-    }, show_script)
+    prop.make(
+        fn(mut s: prop.Source) -> Script {
+            let tail_seed = prop.word(mut s)
+            let words = prop.list_of(prop.make(prop.word, show_word), 0, max_draws)
+            let streams = prop.list_of(take words, providers, providers)
+            Script(tail_seed, streams: prop.draw(mut s, streams))
+        },
+        show_script,
+    )
 }
 
 fn scripted_word(mut scripted: Draws, mut state: u64) -> u64 noalloc {
@@ -347,9 +360,14 @@ pub fn swarm_with_profile(seed: u64, kinds: List[Fault], profile: SwarmProfile) 
             },
         }
     }
-    Swarm(seed, profile, eio: rates[0], sync_unknown: rates[1],
+    Swarm(
+        seed,
+        profile,
+        eio: rates[0],
+        sync_unknown: rates[1],
         writes: WriteFaults(corrupt: rates[2], misdirect: rates[3], lost_write: rates[4]),
-        rest: RestFaults(rot: rates[5]))
+        rest: RestFaults(rot: rates[5]),
+    )
 }
 
 /// Whether the swarm turns `f` on.
@@ -372,8 +390,9 @@ pub fn show_swarm(s: Swarm, mut out: String) {
         SoakProfile => "soak",
         FaultProfile => "fault",
     }
-    string.push(mut out,
-        "swarm \(s.seed) profile=\(profile) eio=\(s.eio) sync_unknown=\(s.sync_unknown) corrupt=\(s.writes.corrupt) misdirect=\(s.writes.misdirect) lost_write=\(s.writes.lost_write) rot=\(s.rest.rot)")
+    string.push(
+        mut out, "swarm \(s.seed) profile=\(profile) eio=\(s.eio) sync_unknown=\(s.sync_unknown) corrupt=\(s.writes.corrupt) misdirect=\(s.writes.misdirect) lost_write=\(s.writes.lost_write) rot=\(s.rest.rot)",
+    )
 }
 
 /// A plan from `seed` with the swarm's rates. With chance `eio` (then
@@ -420,7 +439,8 @@ pub fn progress(mut l: Liveness, point: String) {
 pub fn tick(mut l: Liveness) -> Result[(), String] noalloc {
     if l.steps >= l.budget {
         return Error(
-            "liveness: not converged within \(l.budget) fault-free steps; last progress at step \(l.at): \(l.point)")
+            "liveness: not converged within \(l.budget) fault-free steps; last progress at step \(l.at): \(l.point)",
+        )
     }
     l.steps += 1
     Ok(())
@@ -505,13 +525,19 @@ pub fn clocks(mut w: World) -> Clocks {
 /// Adds a clock that reads `start_mono_ns` at the start of the timeline and
 /// gains `rate_ppm` parts per million of elapsed time (loses, when negative).
 /// Its index is the number of clocks added before it plus one.
-pub fn drifting(mut c: Clocks, start_mono_ns: u64, start_wall_ms: u64, rate_ppm: i64) -> (u64,
-    Clock) {
+pub fn drifting(
+    mut c: Clocks,
+    start_mono_ns: u64,
+    start_wall_ms: u64,
+    rate_ppm: i64,
+) -> (u64, Clock) {
     assert(rate_ppm > -1000000)
     assert(rate_ppm < 1000000)
     let (clock, take hand) = provide.clock(start_mono_ns, start_wall_ms)
-    list.push(mut c.hands,
-        Hand(hand: Some(take hand), start: start_mono_ns, rate_ppm, pauses: list.new()))
+    list.push(
+        mut c.hands,
+        Hand(hand: Some(take hand), start: start_mono_ns, rate_ppm, pauses: list.new()),
+    )
     (list.len(c.hands) - 1, clock)
 }
 
@@ -577,8 +603,10 @@ fn awake(h: Hand, t: u64) -> u64 noalloc {
 fn reading(c: Clocks, index: u64, t: u64, elapsed: u64) -> u64 noalloc {
     let h = c.hands[index]
     let rate: u64 = int.truncate(int.abs(h.rate_ppm))
-    let drift = int.saturating_add(int.saturating_mul(elapsed / ppm, rate), (elapsed % ppm) * rate /
-        ppm)
+    let drift = int.saturating_add(
+        int.saturating_mul(elapsed / ppm, rate),
+        (elapsed % ppm) * rate / ppm,
+    )
     let mut at = if h.rate_ppm >= 0 {
         int.saturating_add(h.start, int.saturating_add(elapsed, drift))
     } else {
@@ -663,8 +691,15 @@ pub fn drive_observed(take c: Clocks, tasks: Tasks, turn: scoped fn() -> ()) wai
     let mut idlers: List[Task[()]] = list.with_capacity(n)
     for index in 0u64 .. n {
         let (feed, hands): (Sender[ClockHand], Receiver[ClockHand]) = channel.new(1)
-        list.push(mut idlers, task.spawn(tasks, bytes 0,
-            Idler(index, hands: take hands, reports: channel.sender(report)), idler))
+        list.push(
+            mut idlers,
+            task.spawn(
+                tasks,
+                bytes 0,
+                Idler(index, hands: take hands, reports: channel.sender(report)),
+                idler,
+            ),
+        )
         list.push(mut feeds, take feed)
     }
     let _ = take report
@@ -790,8 +825,13 @@ pub type ScriptRun: send {
 }
 
 /// Records the consumed word and modeled outcome of a observation from a scripted plan.
-pub fn pick_observed(mut p: Plan, mut feedback: Feedback, provider: u64, site: u64, arity: u64) ->
-    u64 {
+pub fn pick_observed(
+    mut p: Plan,
+    mut feedback: Feedback,
+    provider: u64,
+    site: u64,
+    arity: u64,
+) -> u64 {
     assert(arity != 0)
     let word = if let Some(mut scripted) = p.scripted {
         scripted_word(mut scripted, mut p.state)
@@ -806,8 +846,10 @@ pub fn pick_observed(mut p: Plan, mut feedback: Feedback, provider: u64, site: u
                 slot += 1
             }
         }
-        list.push(mut feedback.draws,
-            Observation(point: DrawPoint(provider, site, slot, arity), word, outcome))
+        list.push(
+            mut feedback.draws,
+            Observation(point: DrawPoint(provider, site, slot, arity), word, outcome),
+        )
     } else {
         feedback.dropped_draws += 1
     }
@@ -876,8 +918,12 @@ fn next_mutation(mut pending: List[Mutation]) -> Option[Script] {
 
 /// Runs one candidate per case, mutating observed draws from successful cases.
 /// The callback records draws in provider order and supplies the law's verdict.
-pub fn campaign(tasks: Tasks, cfg: CampaignConfig, make: scoped fn(u64) -> Script, law: fn(
-    take ScriptRun) -> (bool, Feedback) waits) -> CampaignResult waits {
+pub fn campaign(
+    tasks: Tasks,
+    cfg: CampaignConfig,
+    make: scoped fn(u64) -> Script,
+    law: fn(take ScriptRun) -> (bool, Feedback) waits,
+) -> CampaignResult waits {
     let mut coverage: set.Set[(u64, u64, u64)] = set.new()
     let mut locations: set.Set[DrawPoint] = set.new()
     let mut pending: List[Mutation] = list.new()
@@ -892,8 +938,11 @@ pub fn campaign(tasks: Tasks, cfg: CampaignConfig, make: scoped fn(u64) -> Scrip
         }
         let sample = ScriptCase(script: take s, index, world_seed: prop.world_seed(cfg.seed, index))
         let saved: ScriptCase = clone(sample)
-        let input = ScriptRun(trial: take sample, tasks,
-            feedback: Feedback(draws: list.new(), max_draws, dropped_draws: 0))
+        let input = ScriptRun(
+            trial: take sample,
+            tasks,
+            feedback: Feedback(draws: list.new(), max_draws, dropped_draws: 0),
+        )
         let admitted = bound steps cfg.case_steps {
             task.try_spawn(tasks, bytes cfg.case_bytes, take input, law)
         }
@@ -906,8 +955,13 @@ pub fn campaign(tasks: Tasks, cfg: CampaignConfig, make: scoped fn(u64) -> Scrip
         dropped_draws += trace.dropped_draws
         let trial = take saved
         if !passed {
-            return CampaignResult(cases: index + 1, features: set.len(coverage), dropped_draws,
-                features_saturated, failure: Some(take trial))
+            return CampaignResult(
+                cases: index + 1,
+                features: set.len(coverage),
+                dropped_draws,
+                features_saturated,
+                failure: Some(take trial),
+            )
         }
         for observation in trace.draws {
             let key = feature(observation)
@@ -919,18 +973,29 @@ pub fn campaign(tasks: Tasks, cfg: CampaignConfig, make: scoped fn(u64) -> Scrip
                 continue
             }
             set.insert(mut coverage, key)
-            if observation.point.provider < cfg.providers && observation.point.provider < list.len(
-                trial.script.streams) && observation.point.slot < cfg.max_draws && !set.contains(
-                locations, observation.point) {
+            if observation.point.provider < cfg.providers
+                && observation.point.provider < list.len(trial.script.streams)
+                && observation.point.slot < cfg.max_draws
+                && !set.contains(locations, observation.point) {
                 set.insert(mut locations, observation.point)
-                list.push(mut pending, Mutation(
-                    script: witness(trial.script, trace, observation.point),
-                    point: observation.point, next: 0))
+                list.push(
+                    mut pending,
+                    Mutation(
+                        script: witness(trial.script, trace, observation.point),
+                        point: observation.point,
+                        next: 0,
+                    ),
+                )
             }
         }
     }
-    CampaignResult(cases: cfg.cases, features: set.len(coverage), dropped_draws, features_saturated,
-        failure: None)
+    CampaignResult(
+        cases: cfg.cases,
+        features: set.len(coverage),
+        dropped_draws,
+        features_saturated,
+        failure: None,
+    )
 }
 
 /// Appends the words and list continuations consumed by script_gen, reserved
@@ -940,11 +1005,12 @@ pub fn script_tape(mut out: List[u64], s: Script, providers: u64, max_draws: u64
     let mut len = 1u64
     for stream in s.streams {
         assert(list.len(stream) <= max_draws)
-        len += 2 * list.len(stream) + if list.len(stream) < max_draws {
-            1
-        } else {
-            0
-        }
+        len += 2 * list.len(stream)
+            + if list.len(stream) < max_draws {
+                1
+            } else {
+                0
+            }
     }
     list.reserve(mut out, len)
     list.push(mut out, s.tail_seed)

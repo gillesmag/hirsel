@@ -1,23 +1,52 @@
-fn plan_paged_lists(mut known: manifest.PageLocations, installed: manifest.PagedLists,
-    queue: manifest.CutQueue, rows: manifest.Lineage, carried: Option[View[List[u64]]],
-    first_pack: u64, cap: u64, issued: core.Cell[u64], relocated: Option[View[core.Log[bool]]],
-    damaged: Map[u64, ()]) -> Result[manifest.ListLayout, Error] {
+fn plan_paged_lists(
+    mut known: manifest.PageLocations,
+    installed: manifest.PagedLists,
+    queue: manifest.CutQueue,
+    rows: manifest.Lineage,
+    carried: Option[View[List[u64]]],
+    first_pack: u64,
+    cap: u64,
+    issued: core.Cell[u64],
+    relocated: Option[View[core.Log[bool]]],
+    damaged: Map[u64, ()],
+) -> Result[manifest.ListLayout, Error] {
     let mut pack_root = arc.share(installed.packs)
-    let data_retired = failure_result_from_rep(
-        manifest.edit_pack_list(mut pack_root, known, queue.retiring, issued))?
+    let data_retired = failure_result_from_rep(manifest.edit_pack_list(
+        mut pack_root,
+        known,
+        queue.retiring,
+        issued,
+    ))?
     failure_result_from_rep(manifest.change_list_root(mut known, installed.packs, pack_root, 0))?
     let mut deferred_root = arc.share(installed.deferred)
-    let deferred_next = failure_result_from_rep(
-        manifest.edit_deferred_list(mut deferred_root, installed.deferred_next, queue, issued))?
-    failure_result_from_rep(
-        manifest.change_list_root(mut known, installed.deferred, deferred_root, 2))?
+    let deferred_next = failure_result_from_rep(manifest.edit_deferred_list(
+        mut deferred_root,
+        installed.deferred_next,
+        queue,
+        issued,
+    ))?
+    failure_result_from_rep(manifest.change_list_root(
+        mut known,
+        installed.deferred,
+        deferred_root,
+        2,
+    ))?
     let lineage_root = failure_result_from_rep(manifest.plan_lineage_root(installed, rows, issued))?
-    failure_result_from_rep(
-        manifest.change_list_root(mut known, installed.lineage, lineage_root, 3))?
+    failure_result_from_rep(manifest.change_list_root(
+        mut known,
+        installed.lineage,
+        lineage_root,
+        3,
+    ))?
     let moves = if let Some(observed) = relocated {
-        let chosen = disk_allocation(scoped fn() -> Result[Map[u64, ()], Error] {
-            Ok(manifest.relocation_ancestors(known, manifest.moved_frames(known, true, damaged)))
-        })
+        let chosen = disk_allocation(
+            scoped fn() -> Result[Map[u64, ()], Error] {
+                Ok(manifest.relocation_ancestors(
+                    known,
+                    manifest.moved_frames(known, true, damaged),
+                ))
+            },
+        )
         match take chosen {
             Ok(take marks) => {
                 if map.len(marks) != 0 {
@@ -36,13 +65,25 @@ fn plan_paged_lists(mut known: manifest.PageLocations, installed: manifest.Paged
     manifest.plan_tree_frames(known, moves, deferred_root, mut emission)
     manifest.plan_tree_frames(known, moves, lineage_root, mut emission)
     let Some(carried_files) = carried else {
-        let pack_plan = failure_result_from_rep(
-            manifest.layout_packs(manifest.page_frames(emission), 2, first_pack, cap))?
+        let pack_plan = failure_result_from_rep(manifest.layout_packs(
+            manifest.page_frames(emission),
+            2,
+            first_pack,
+            cap,
+        ))?
         failure_result_from_rep(manifest.apply_pack_layout(mut known, pack_plan))?
-        let roots = manifest.PagedLists(packs: take pack_root, deferred: take deferred_root,
-            deferred_next: deferred_next, lineage: take lineage_root, rows: clone(rows))
-        return Ok(manifest.ListLayout(roots: take roots, run_packs: take pack_plan,
-            removals: take data_retired))
+        let roots = manifest.PagedLists(
+            packs: take pack_root,
+            deferred: take deferred_root,
+            deferred_next: deferred_next,
+            lineage: take lineage_root,
+            rows: clone(rows),
+        )
+        return Ok(manifest.ListLayout(
+            roots: take roots,
+            run_packs: take pack_plan,
+            removals: take data_retired,
+        ))
     }
     let mut retiring: Map[u64, ()] = map.new()
     for seq in data_retired {
@@ -57,52 +98,113 @@ fn plan_paged_lists(mut known: manifest.PageLocations, installed: manifest.Paged
         list.push(mut removals, seq)
     }
     list.sort_ordered(mut removals)
-    let pack_plan = failure_result_from_rep(
-        manifest.layout_packs(manifest.page_frames(emission), 2, first_pack, cap))?
+    let pack_plan = failure_result_from_rep(manifest.layout_packs(
+        manifest.page_frames(emission),
+        2,
+        first_pack,
+        cap,
+    ))?
     failure_result_from_rep(manifest.apply_pack_layout(mut known, pack_plan))?
-    Ok(manifest.ListLayout(roots: manifest.PagedLists(packs: take pack_root,
-        deferred: take deferred_root, deferred_next: deferred_next, lineage: take lineage_root,
-        rows: clone(rows)), run_packs: take pack_plan, removals: take removals))
+    Ok(manifest.ListLayout(
+        roots: manifest.PagedLists(
+            packs: take pack_root,
+            deferred: take deferred_root,
+            deferred_next: deferred_next,
+            lineage: take lineage_root,
+            rows: clone(rows),
+        ),
+        run_packs: take pack_plan,
+        removals: take removals,
+    ))
 }
 
-fn plan_page_cut(base: manifest.PageRetryBase, holders: List[manifest.HeldPage],
-    installed: manifest.PagedLists, queue: manifest.CutQueue, rows: manifest.Lineage,
-    carried: Option[View[List[u64]]], first_pack: u64, cap: u64, marks: Map[u64, ()],
-    relocated: Option[View[core.Log[bool]]], damaged: Map[u64, ()], mut next_stamp: u64) -> Result[
-    manifest.PagedCutLayout, Error] {
+fn plan_page_cut(
+    base: manifest.PageRetryBase,
+    holders: List[manifest.HeldPage],
+    installed: manifest.PagedLists,
+    queue: manifest.CutQueue,
+    rows: manifest.Lineage,
+    carried: Option[View[List[u64]]],
+    first_pack: u64,
+    cap: u64,
+    marks: Map[u64, ()],
+    relocated: Option[View[core.Log[bool]]],
+    damaged: Map[u64, ()],
+    mut next_stamp: u64,
+) -> Result[manifest.PagedCutLayout, Error] {
     let first_stamp = next_stamp
-    let issued = disk_allocation(fn() -> Result[core.Cell[u64], Error] {
-        Ok(cell.new(first_stamp))
-    })?
-    let proposed = disk_allocation(scoped fn() -> Result[manifest.PagedCutLayout, Error] {
-        let mut emission = manifest.empty_cut_frames()
-        for held in holders {
-            manifest.plan_tree_frames(base.locations, marks, held.root, mut emission)
-        }
-        let blobs = failure_result_from_rep(
-            manifest.layout_packs(manifest.blob_frames(emission), 1, first_pack, cap))?
-        let data_pages = failure_result_from_rep(
-            manifest.layout_packs(manifest.page_frames(emission), 0, blobs.next_pack, cap))?
-        let mut candidate = manifest.share_page_locations(base.locations)
-        failure_result_from_rep(manifest.apply_pack_layout(mut candidate, blobs))?
-        failure_result_from_rep(manifest.apply_pack_layout(mut candidate, data_pages))?
-        let lists = plan_paged_lists(mut candidate, installed, queue, rows, carried,
-            data_pages.next_pack, cap, issued, relocated, damaged)?
-        Ok(manifest.PagedCutLayout(locations: take candidate, blobs: take blobs,
-            data_pages: take data_pages, lists: take lists))
-    })
+    let issued = disk_allocation(
+        fn() -> Result[core.Cell[u64], Error] {
+            Ok(cell.new(first_stamp))
+        },
+    )?
+    let proposed = disk_allocation(
+        scoped fn() -> Result[manifest.PagedCutLayout, Error] {
+            let mut emission = manifest.empty_cut_frames()
+            for held in holders {
+                manifest.plan_tree_frames(base.locations, marks, held.root, mut emission)
+            }
+            let blobs = failure_result_from_rep(manifest.layout_packs(
+                manifest.blob_frames(emission),
+                1,
+                first_pack,
+                cap,
+            ))?
+            let data_pages = failure_result_from_rep(manifest.layout_packs(
+                manifest.page_frames(emission),
+                0,
+                blobs.next_pack,
+                cap,
+            ))?
+            let mut candidate = manifest.share_page_locations(base.locations)
+            failure_result_from_rep(manifest.apply_pack_layout(mut candidate, blobs))?
+            failure_result_from_rep(manifest.apply_pack_layout(mut candidate, data_pages))?
+            let lists = plan_paged_lists(
+                mut candidate,
+                installed,
+                queue,
+                rows,
+                carried,
+                data_pages.next_pack,
+                cap,
+                issued,
+                relocated,
+                damaged,
+            )?
+            Ok(manifest.PagedCutLayout(
+                locations: take candidate,
+                blobs: take blobs,
+                data_pages: take data_pages,
+                lists: take lists,
+            ))
+        },
+    )
     next_stamp = cell.into_inner(take issued)
     take proposed
 }
 
-fn prepare_page_cut[T](base: manifest.PageLocations, damaged: Map[u64, ()], mut next_stamp: u64,
-    attempt: scoped fn(Map[u64, ()], Option[View[core.Log[bool]]], mut u64) -> Result[T,
-    Error] waits) -> Result[T, Error] waits {
-    failure_result_from_rep(manifest.prepare_page_cut(base, damaged, mut next_stamp, scoped fn(
-        marks: Map[u64, ()], relocated: Option[View[core.Log[bool]]], mut stamp: u64) -> Result[T,
-        types.Failure] waits {
-        failure_result_to_rep(attempt(marks, relocated, mut stamp))
-    }))
+fn prepare_page_cut[T](
+    base: manifest.PageLocations,
+    damaged: Map[u64, ()],
+    mut next_stamp: u64,
+    attempt: scoped fn(
+        Map[u64, ()],
+        Option[View[core.Log[bool]]],
+        mut u64,
+    ) -> Result[T, Error] waits,
+) -> Result[T, Error] waits {
+    failure_result_from_rep(manifest.prepare_page_cut(
+        base,
+        damaged,
+        mut next_stamp,
+        scoped fn(
+            marks: Map[u64, ()],
+            relocated: Option[View[core.Log[bool]]],
+            mut stamp: u64,
+        ) -> Result[T, types.Failure] waits {
+            failure_result_to_rep(attempt(marks, relocated, mut stamp))
+        },
+    ))
 }
 
 fn disk_wait_cut(db: Db, generation: u64) -> Result[(), Error] {
@@ -117,8 +219,9 @@ fn disk_rotate(mut db: Db, _id: StoreId, seq: u64, previous: u64) -> Result[(), 
     let _ = submit_journal_group(mut db, true)?
     let closed = match db.disk {
         Some(mut storage) => match storage.backend {
-            DirBackend(mut directory) => failure_result_from_rep(
-                journal.rotate(mut directory, seq, previous))?,
+            DirBackend(
+                mut directory,
+            ) => failure_result_from_rep(journal.rotate(mut directory, seq, previous))?,
             ObjectBackend(_) => return Error(Unsupported(1)),
         },
         None => return Error(Foreign),
@@ -134,14 +237,23 @@ fn disk_rotate(mut db: Db, _id: StoreId, seq: u64, previous: u64) -> Result[(), 
     journal_poll(mut db)
 }
 
-fn cut_page_base(db: Db, holders: List[manifest.HeldPage], staged: pager.TieredCutStage) -> Result[
-    manifest.PageRetryBase, Error] {
+fn cut_page_base(
+    db: Db,
+    holders: List[manifest.HeldPage],
+    staged: pager.TieredCutStage,
+) -> Result[manifest.PageRetryBase, Error] {
     let emitted_blobs = failure_result_from_rep(pager.emitted_blob_packs(staged))?
-    let mut base = failure_result_from_rep(
-        manifest.direct_page_retry_base(disk_state(db).packs, holders, staged.roots,
-        emitted_blobs))?
-    failure_result_from_rep(
-        manifest.adopt_direct_packs(mut base.locations, disk_state(db).packs, staged.direct))?
+    let mut base = failure_result_from_rep(manifest.direct_page_retry_base(
+        disk_state(db).packs,
+        holders,
+        staged.roots,
+        emitted_blobs,
+    ))?
+    failure_result_from_rep(manifest.adopt_direct_packs(
+        mut base.locations,
+        disk_state(db).packs,
+        staged.direct,
+    ))?
     failure_result_from_rep(pager.list_tiered_cut(mut base.locations, staged))?
     Ok(take base)
 }
@@ -174,8 +286,11 @@ type BgCutOps {
     join: fn(take Task[Result[(), types.Failure]]) -> Result[(), types.Failure] waits
 }
 
-fn bg_cut_spawn(tasks: Tasks, grant: u64, take job: BgCutJob) -> Result[Task[Result[(),
-    types.Failure]], Capacity] {
+fn bg_cut_spawn(
+    tasks: Tasks,
+    grant: u64,
+    take job: BgCutJob,
+) -> Result[Task[Result[(), types.Failure]], Capacity] {
     match task.try_spawn(tasks, bytes grant, take job, bg_cut_worker) {
         Ok(take running) => Ok(take running),
         Error((problem, _)) => Error(problem),
@@ -212,9 +327,14 @@ fn bg_cut_join_error(mut db: Db, take joined: Result[(), types.Failure]) -> Resu
 }
 
 type PendingBgCut =
-    BgCutRunning(worker: Task[Result[(), types.Failure]], result: Receiver[Result[BgCutDone,
-        types.Failure]], unlink: Sender[Option[journal.DiskRemovals]], cut_uncovered: u64,
-        cut_resident_before: u64, cut_changes: u64)
+    BgCutRunning(
+        worker: Task[Result[(), types.Failure]],
+        result: Receiver[Result[BgCutDone, types.Failure]],
+        unlink: Sender[Option[journal.DiskRemovals]],
+        cut_uncovered: u64,
+        cut_resident_before: u64,
+        cut_changes: u64,
+    )
     | BgCutRemoving(worker: Task[Result[(), types.Failure]])
 
 fn bg_cut_eligible(db: Db) -> bool {
@@ -237,8 +357,8 @@ fn bg_cut_eligible(db: Db) -> bool {
     if let Some(_) = transfer.active_lease(state.transfer) {
         return false
     }
-    if list.len(manifest.pack_scrubs(state.packs)) != 0 || map.len(
-        manifest.pack_damaged(state.packs)) != 0 {
+    if list.len(manifest.pack_scrubs(state.packs)) != 0
+        || map.len(manifest.pack_damaged(state.packs)) != 0 {
         return false
     }
     if std.omap.len(manifest.direct_packs(state.packs).rows.values) != 0 {
@@ -253,37 +373,81 @@ fn bg_cut_eligible(db: Db) -> bool {
     true
 }
 
-fn bg_cut_manifest_meta(db: Db, generation: u64, seq: u64, prev_first: u64, next_stamp: u64,
-    account: u64) -> Result[manifest.BgCutManifestMeta, Error] {
-    disk_allocation(scoped fn() -> Result[manifest.BgCutManifestMeta, Error] {
-        let src_heads = pages.holder_heads(db.holders)
-        let src_pins = pages.holder_pins(db.holders)
-        let mut heads: List[manifest.BgCutHead] = list.with_capacity(list.len(src_heads))
-        for h in src_heads {
-            list.push(mut heads, manifest.BgCutHead(id: h.id, name: clone(h.name), parent: h.parent,
-                forked_at: h.forked_at, head: h.head, at: h.at, roots: clone(h.roots)))
-        }
-        let mut pins: List[manifest.BgCutPin] = list.with_capacity(list.len(src_pins))
-        for p in src_pins {
-            list.push(mut pins, manifest.BgCutPin(owner: p.owner, name: clone(p.name),
-                branch: p.branch, version: p.version, watermark: p.watermark, roots: clone(
-                p.roots)))
-        }
-        let inline = src_heads[0u64].roots.collections.inline
-        let origin = manifest.pack_restore_origin(disk_state(db).packs)
-        Ok(manifest.BgCutManifestMeta(store: store_key_to_rep(db.store),
-            limits: limits_to_rep(db.limits), streams_max: db.call_streams.streams_max,
-            fence: catalog.current_fence(db.schema), inline,
-            next_branch: pages.holder_next_branch(db.holders),
-            next_table: catalog.next_table_id(db.schema), generation, seq, prev_first, next_stamp,
-            account, origin, heads: take heads, pins: take pins))
-    })
+fn bg_cut_manifest_meta(
+    db: Db,
+    generation: u64,
+    seq: u64,
+    prev_first: u64,
+    next_stamp: u64,
+    account: u64,
+) -> Result[manifest.BgCutManifestMeta, Error] {
+    disk_allocation(
+        scoped fn() -> Result[manifest.BgCutManifestMeta, Error] {
+            let src_heads = pages.holder_heads(db.holders)
+            let src_pins = pages.holder_pins(db.holders)
+            let mut heads: List[manifest.BgCutHead] = list.with_capacity(list.len(src_heads))
+            for h in src_heads {
+                list.push(
+                    mut heads,
+                    manifest.BgCutHead(
+                        id: h.id,
+                        name: clone(h.name),
+                        parent: h.parent,
+                        forked_at: h.forked_at,
+                        head: h.head,
+                        at: h.at,
+                        roots: clone(h.roots),
+                    ),
+                )
+            }
+            let mut pins: List[manifest.BgCutPin] = list.with_capacity(list.len(src_pins))
+            for p in src_pins {
+                list.push(
+                    mut pins,
+                    manifest.BgCutPin(
+                        owner: p.owner,
+                        name: clone(p.name),
+                        branch: p.branch,
+                        version: p.version,
+                        watermark: p.watermark,
+                        roots: clone(p.roots),
+                    ),
+                )
+            }
+            let inline = src_heads[0u64].roots.collections.inline
+            let origin = manifest.pack_restore_origin(disk_state(db).packs)
+            Ok(manifest.BgCutManifestMeta(
+                store: store_key_to_rep(db.store),
+                limits: limits_to_rep(db.limits),
+                streams_max: db.call_streams.streams_max,
+                fence: catalog.current_fence(db.schema),
+                inline,
+                next_branch: pages.holder_next_branch(db.holders),
+                next_table: catalog.next_table_id(db.schema),
+                generation,
+                seq,
+                prev_first,
+                next_stamp,
+                account,
+                origin,
+                heads: take heads,
+                pins: take pins,
+            ))
+        },
+    )
 }
 
-fn bg_cut_prepare_and_publish(d: Dir, store: types.StoreKey, take cut_plan: manifest.PagedCutLayout,
-    take buffers_in: manifest.PackBuffers, holders: List[manifest.HeldPage],
-    meta: manifest.BgCutManifestMeta, prev_first: u64, seq: u64, rotate_wait: Inbox[
-    journal.WriteNotice]) -> Result[BgCutDone, types.Failure] waits {
+fn bg_cut_prepare_and_publish(
+    d: Dir,
+    store: types.StoreKey,
+    take cut_plan: manifest.PagedCutLayout,
+    take buffers_in: manifest.PackBuffers,
+    holders: List[manifest.HeldPage],
+    meta: manifest.BgCutManifestMeta,
+    prev_first: u64,
+    seq: u64,
+    rotate_wait: Inbox[journal.WriteNotice],
+) -> Result[BgCutDone, types.Failure] waits {
     let mut buffers = take buffers_in
     let layout = manifest.write_page_cut(d, store, take cut_plan, mut buffers)?
     match conn.receive(rotate_wait) {
@@ -291,25 +455,67 @@ fn bg_cut_prepare_and_publish(d: Dir, store: types.StoreKey, take cut_plan: mani
         Ok(WriteFailed(e)) => return Error(Io(e)),
         Error(_) => return Error(Poisoned(Closed)),
     }
-    let (take prepared_pages, _, take removals) = journal.cut_retirement_with_holds(layout, holders,
-        None, list.new(), pager.no_tiered_compaction(), None, None, None, prev_first, seq)?
+    let (
+        take prepared_pages,
+        _,
+        take removals,
+    ) = journal.cut_retirement_with_holds(
+        layout,
+        holders,
+        None,
+        list.new(),
+        pager.no_tiered_compaction(),
+        None,
+        None,
+        None,
+        prev_first,
+        seq,
+    )?
     let manifest.PackBuffers(out: take out, ..) = take buffers
     let mut page_record = take out
     list.clear(mut page_record)
     manifest.fill_bg_cut_manifest(mut page_record, meta, layout)?
     let resident_pages = manifest.resident_location_charge(manifest.pack_locations(prepared_pages))
-    manifest.publish_directory_cut_manifest(d, page_record,
-        manifest.empty_archive_cut_plan(0, seq, 0))?
-    Ok(BgCutDone(pages: take prepared_pages, removals: take removals, resident_pages,
-        generation: meta.generation, seq, account: meta.account))
+    manifest.publish_directory_cut_manifest(
+        d,
+        page_record,
+        manifest.empty_archive_cut_plan(0, seq, 0),
+    )?
+    Ok(BgCutDone(
+        pages: take prepared_pages,
+        removals: take removals,
+        resident_pages,
+        generation: meta.generation,
+        seq,
+        account: meta.account,
+    ))
 }
 
 fn bg_cut_worker(take job: BgCutJob) -> Result[(), types.Failure] waits {
-    let BgCutJob(d, store, cut_plan: take cut_plan, buffers: take buffers, holders: take holders,
-        meta: take meta, prev_first, seq, rotate_wait: take rotate_wait, result_to: take result_to,
-        unlink_from: take unlink_from) = take job
-    let built = bg_cut_prepare_and_publish(d, store, take cut_plan, take buffers, holders, meta,
-        prev_first, seq, take rotate_wait)
+    let BgCutJob(
+        d,
+        store,
+        cut_plan: take cut_plan,
+        buffers: take buffers,
+        holders: take holders,
+        meta: take meta,
+        prev_first,
+        seq,
+        rotate_wait: take rotate_wait,
+        result_to: take result_to,
+        unlink_from: take unlink_from,
+    ) = take job
+    let built = bg_cut_prepare_and_publish(
+        d,
+        store,
+        take cut_plan,
+        take buffers,
+        holders,
+        meta,
+        prev_first,
+        seq,
+        take rotate_wait,
+    )
     if let Error(_) = channel.try_send(result_to, take built) {
         return Ok(())
     }
@@ -319,39 +525,65 @@ fn bg_cut_worker(take job: BgCutJob) -> Result[(), types.Failure] waits {
     }
 }
 
-fn install_bg_cut_result(mut db: Db, take built: Result[BgCutDone, types.Failure], unlink: Sender[
-    Option[journal.DiskRemovals]], cut_uncovered: u64, cut_resident_before: u64,
-    cut_changes: u64) -> Result[(), Error] {
+fn install_bg_cut_result(
+    mut db: Db,
+    take built: Result[BgCutDone, types.Failure],
+    unlink: Sender[Option[journal.DiskRemovals]],
+    cut_uncovered: u64,
+    cut_resident_before: u64,
+    cut_changes: u64,
+) -> Result[(), Error] {
     match take built {
-        Ok(BgCutDone(pages: take installed, removals: take removals, resident_pages, generation,
-            seq, account)) => {
-            let can_unlink = write_disk(mut db.disk, take installed, scoped fn(mut state: DiskState,
-                take next_pages: manifest.PackDiskState) -> bool {
-                manifest.install_pack_cut(mut state.packs, take next_pages)
-                state.retention = journal.record_retention(seq)
-                edit_accounting(mut state, scoped fn(mut queue: journal.QueueAccounting) {
-                    queue.uncovered = int.saturating_sub(queue.uncovered, cut_uncovered)
-                })
-                list.len(manifest.pack_scrubs(state.packs)) == 0 && match transfer.active_lease(
-                    state.transfer) {
-                    None => true,
-                    Some(_) => false,
-                }
-            })
+        Ok(
+            BgCutDone(
+                pages: take installed,
+                removals: take removals,
+                resident_pages,
+                generation,
+                seq,
+                account,
+            ),
+        ) => {
+            let can_unlink = write_disk(
+                mut db.disk,
+                take installed,
+                scoped fn(mut state: DiskState, take next_pages: manifest.PackDiskState) -> bool {
+                    manifest.install_pack_cut(mut state.packs, take next_pages)
+                    state.retention = journal.record_retention(seq)
+                    edit_accounting(
+                        mut state,
+                        scoped fn(mut queue: journal.QueueAccounting) {
+                            queue.uncovered = int.saturating_sub(queue.uncovered, cut_uncovered)
+                        },
+                    )
+                    list.len(manifest.pack_scrubs(state.packs)) == 0
+                        && match transfer.active_lease(state.transfer) {
+                            None => true,
+                            Some(_) => false,
+                        }
+                },
+            )
             db.accounting.checkpointed = generation
             if db.accounting.resident >= cut_resident_before {
                 db.accounting.resident = account + (db.accounting.resident - cut_resident_before)
             } else {
-                db.accounting.resident = int.saturating_sub(account, cut_resident_before -
-                    db.accounting.resident)
+                db
+                    .accounting
+                    .resident = int.saturating_sub(
+                    account,
+                    cut_resident_before - db.accounting.resident,
+                )
             }
             db.accounting.page_resident = resident_pages
             db.accounting.settled = cut_changes
-            let _ = channel.try_send(unlink, if can_unlink {
-                Some(take removals)
-            } else {
-                None
-            })
+            let _ = channel.try_send(
+                unlink,
+                if can_unlink {
+                    Some(take removals)
+                } else {
+                    None
+                },
+            )
             Ok(())
         },
         Error(take rep) => {
@@ -364,18 +596,24 @@ fn install_bg_cut_result(mut db: Db, take built: Result[BgCutDone, types.Failure
 fn take_bg_cut(mut db: Db) -> Option[PendingBgCut] {
     let mut taken: Option[PendingBgCut] = None
     if is_disk(db) {
-        edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-            taken = replace(mut state.bg_cut, None)
-        })
+        edit_disk(
+            mut db.disk,
+            scoped fn(mut state: DiskState) {
+                taken = replace(mut state.bg_cut, None)
+            },
+        )
     }
     take taken
 }
 
 fn put_bg_cut(mut db: Db, take pending: PendingBgCut) {
     let mut held = Some(take pending)
-    edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-        state.bg_cut = replace(mut held, None)
-    })
+    edit_disk(
+        mut db.disk,
+        scoped fn(mut state: DiskState) {
+            state.bg_cut = replace(mut held, None)
+        },
+    )
 }
 
 fn poll_bg_cut(mut db: Db) -> Result[(), Error] {
@@ -383,17 +621,38 @@ fn poll_bg_cut(mut db: Db) -> Result[(), Error] {
         return Ok(())
     }
     match take pending {
-        BgCutRunning(worker: take worker, result: take result, unlink: take unlink, cut_uncovered,
-            cut_resident_before, cut_changes) => match channel.try_receive(result) {
+        BgCutRunning(
+            worker: take worker,
+            result: take result,
+            unlink: take unlink,
+            cut_uncovered,
+            cut_resident_before,
+            cut_changes,
+        ) => match channel.try_receive(result) {
             Ok(take built) => {
-                let installed = install_bg_cut_result(mut db, take built, take unlink,
-                    cut_uncovered, cut_resident_before, cut_changes)
+                let installed = install_bg_cut_result(
+                    mut db,
+                    take built,
+                    take unlink,
+                    cut_uncovered,
+                    cut_resident_before,
+                    cut_changes,
+                )
                 put_bg_cut(mut db, BgCutRemoving(worker: take worker))
                 installed
             },
             Error(Empty) => {
-                put_bg_cut(mut db, BgCutRunning(worker: take worker, result: take result,
-                    unlink: take unlink, cut_uncovered, cut_resident_before, cut_changes))
+                put_bg_cut(
+                    mut db,
+                    BgCutRunning(
+                        worker: take worker,
+                        result: take result,
+                        unlink: take unlink,
+                        cut_uncovered,
+                        cut_resident_before,
+                        cut_changes,
+                    ),
+                )
                 Ok(())
             },
             Error(Closed) => {
@@ -417,12 +676,26 @@ fn finish_bg_cut(mut db: Db) -> Result[(), Error] waits {
     }
     let join = ops.join
     match take pending {
-        BgCutRunning(worker: take worker, result: take result, unlink: take unlink, cut_uncovered,
-            cut_resident_before, cut_changes) => {
+        BgCutRunning(
+            worker: take worker,
+            result: take result,
+            unlink: take unlink,
+            cut_uncovered,
+            cut_resident_before,
+            cut_changes,
+        ) => {
             let received = channel.receive(result)
             let installed = match take received {
-                Ok(take built) => install_bg_cut_result(mut db, take built, take unlink,
-                    cut_uncovered, cut_resident_before, cut_changes),
+                Ok(
+                    take built,
+                ) => install_bg_cut_result(
+                    mut db,
+                    take built,
+                    take unlink,
+                    cut_uncovered,
+                    cut_resident_before,
+                    cut_changes,
+                ),
                 Error(_) => {
                     let _ = channel.try_send(unlink, None)
                     Error(cut_io_error(mut db, Poisoned(Closed)))
@@ -449,8 +722,11 @@ type ThresholdCut =
     | ThresholdWriter(spawn: Capacity, cut: Result[Ticket, Error])
 
 fn threshold_due(db: Db) -> bool {
-    is_disk(db) && (queue_accounting(disk_state(db)).since_cut > disk_state(
-        db).options.checkpoint_bytes || object_cut_due(db))
+    is_disk(db)
+        && (
+            queue_accounting(disk_state(db)).since_cut > disk_state(db).options.checkpoint_bytes
+                || object_cut_due(db)
+        )
 }
 
 fn threshold_cut(mut db: Db) -> ThresholdCut waits {
@@ -462,8 +738,9 @@ fn threshold_cut(mut db: Db) -> ThresholdCut waits {
     }
     match start_bg_cut(mut db) {
         Ok(BgCutHandled) => ThresholdBackground(started: Ok(())),
-        Ok(BgCutSpawnRefused(problem)) => ThresholdWriter(spawn: problem,
-            cut: cut_install(mut db, NoHolderChange)),
+        Ok(
+            BgCutSpawnRefused(problem),
+        ) => ThresholdWriter(spawn: problem, cut: cut_install(mut db, NoHolderChange)),
         Error(take problem) => ThresholdBackground(started: Error(take problem)),
     }
 }
@@ -506,11 +783,17 @@ fn start_bg_cut(mut db: Db) -> Result[BgCutStart, Error] waits {
         }
     }
     healthy(db)?
-    edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-        edit_accounting(mut state, scoped fn(mut queue: journal.QueueAccounting) {
-            queue.since_cut = 0
-        })
-    })
+    edit_disk(
+        mut db.disk,
+        scoped fn(mut state: DiskState) {
+            edit_accounting(
+                mut state,
+                scoped fn(mut queue: journal.QueueAccounting) {
+                    queue.since_cut = 0
+                },
+            )
+        },
+    )
     let Some(generation) = int.checked_add(db.accounting.checkpointed, 1) else {
         return Error(Limit(Ids))
     }
@@ -519,40 +802,81 @@ fn start_bg_cut(mut db: Db) -> Result[BgCutStart, Error] waits {
     }
     let pack_bytes = disk_state(db).options.pack_bytes
     let limit = cut_output_bytes(pack_bytes, db.limits)
-    let participants = disk_allocation(scoped fn() -> Result[manifest.CutParticipants, Error] {
-        cut_participants(db, NoHolderChange)
-    })?
-    let manifest.CutParticipants(holders: take participants_held, roots: take roots,
-        branches: take branches, heads: heads, promote: promote) = take participants
-    let mut staged = stage_tiered_cut(db, NoHolderChange, take roots, branches, heads, promote,
-        pack_bytes, manifest.pack_allocation_next(disk_state(db).packs))?
+    let participants = disk_allocation(
+        scoped fn() -> Result[manifest.CutParticipants, Error] {
+            cut_participants(db, NoHolderChange)
+        },
+    )?
+    let manifest.CutParticipants(
+        holders: take participants_held,
+        roots: take roots,
+        branches: take branches,
+        heads: heads,
+        promote: promote,
+    ) = take participants
+    let mut staged = stage_tiered_cut(
+        db,
+        NoHolderChange,
+        take roots,
+        branches,
+        heads,
+        promote,
+        pack_bytes,
+        manifest.pack_allocation_next(disk_state(db).packs),
+    )?
     pages.set_next_node(mut db.holders, staged.stamp_end - 1)
     let holders = failure_result_from_rep(pager.sealed_cut_holders(take participants_held, staged))?
     let mut base = cut_page_base(db, holders, staged)?
-    let lineage_rows = settle_cut_lineage(db, NoHolderChange, branches, mut staged,
-        mut base.locations)?
+    let lineage_rows = settle_cut_lineage(
+        db,
+        NoHolderChange,
+        branches,
+        mut staged,
+        mut base.locations,
+    )?
     let manifest_bytes = cut_manifest_size(db, NoHolderChange)
     let d = log_directory(db)?
-    let mut next_stamp = failure_result_from_rep(
-        catalog.stamp_after(pages.holder_next_node(db.holders)))?
+    let mut next_stamp = failure_result_from_rep(catalog
+        .stamp_after(pages.holder_next_node(db.holders)))?
     let prev_first = match manifest.pack_deferred(disk_state(db).packs) {
         Some(low) => low,
         None => journal.first_live(disk_state(db).retention),
     }
     let empty_damaged: Map[u64, ()] = map.new()
-    let cut_attempt = prepare_page_cut(base.locations, empty_damaged, mut next_stamp, scoped fn(
-        marks: Map[u64, ()], relocated: Option[View[core.Log[bool]]], mut stamp: u64) -> Result[(
-        manifest.PagedCutLayout, manifest.PackBuffers), Error] {
-        let cut_plan = {
-            let installed = disk_state(db).packs
-            plan_page_cut(base, holders, manifest.pack_lists(installed), staged.queue, lineage_rows,
-                Some(manifest.pack_carried(installed)), staged.next_pack, pack_bytes, marks,
-                relocated, empty_damaged, mut stamp)?
-        }
-        let buffers = failure_result_from_rep(
-            manifest.cut_output_buffers(cut_plan, manifest_bytes, limit))?
-        Ok((take cut_plan, take buffers))
-    })
+    let cut_attempt = prepare_page_cut(
+        base.locations,
+        empty_damaged,
+        mut next_stamp,
+        scoped fn(
+            marks: Map[u64, ()],
+            relocated: Option[View[core.Log[bool]]],
+            mut stamp: u64,
+        ) -> Result[(manifest.PagedCutLayout, manifest.PackBuffers), Error] {
+            let cut_plan = {
+                let installed = disk_state(db).packs
+                plan_page_cut(
+                    base,
+                    holders,
+                    manifest.pack_lists(installed),
+                    staged.queue,
+                    lineage_rows,
+                    Some(manifest.pack_carried(installed)),
+                    staged.next_pack,
+                    pack_bytes,
+                    marks,
+                    relocated,
+                    empty_damaged,
+                    mut stamp,
+                )?
+            }
+            let buffers = failure_result_from_rep(manifest.cut_output_buffers(
+                cut_plan,
+                manifest_bytes,
+                limit,
+            ))?
+            Ok((take cut_plan, take buffers))
+        },
+    )
     // A refused plan leaves its drawn stamps consumed (AP6), as inline.
     pages.set_next_node(mut db.holders, next_stamp - 1)
     let (take cut_plan, take buffers) = match take cut_attempt {
@@ -561,24 +885,54 @@ fn start_bg_cut(mut db: Db) -> Result[BgCutStart, Error] waits {
     }
     let meta = bg_cut_manifest_meta(db, generation, seq, prev_first, next_stamp, base.account)?
     let (take rotate_tx, take rotate_rx) = failure_result_from_rep(journal.rotate_bg_pair())?
-    let (take result_tx, take result_rx): (Sender[Result[BgCutDone, types.Failure]], Receiver[
-        Result[BgCutDone, types.Failure]]) = disk_allocation(fn() -> Result[(Sender[Result[
-        BgCutDone, types.Failure]], Receiver[Result[BgCutDone, types.Failure]]), Error] {
-        Ok(channel.new(1))
-    })?
-    let (take unlink_tx, take unlink_rx): (Sender[Option[journal.DiskRemovals]], Receiver[Option[
-        journal.DiskRemovals]]) = disk_allocation(fn() -> Result[(Sender[Option[
-        journal.DiskRemovals]], Receiver[Option[journal.DiskRemovals]]), Error] {
-        Ok(channel.new(1))
-    })?
+    let (
+        take result_tx,
+        take result_rx,
+    ): (
+        Sender[Result[BgCutDone, types.Failure]],
+        Receiver[Result[BgCutDone, types.Failure]],
+    ) = disk_allocation(
+        fn() -> Result[
+            (Sender[Result[BgCutDone, types.Failure]], Receiver[Result[BgCutDone, types.Failure]]),
+            Error,
+        ] {
+            Ok(channel.new(1))
+        },
+    )?
+    let (
+        take unlink_tx,
+        take unlink_rx,
+    ): (
+        Sender[Option[journal.DiskRemovals]],
+        Receiver[Option[journal.DiskRemovals]],
+    ) = disk_allocation(
+        fn() -> Result[
+            (Sender[Option[journal.DiskRemovals]], Receiver[Option[journal.DiskRemovals]]),
+            Error,
+        ] {
+            Ok(channel.new(1))
+        },
+    )?
     let _ = submit_journal_group(mut db, true)?
     let frontier = cut_plan.lists.run_packs.next_pack
-    let bg_grant = order.max(524288u64,
-        2u64 * manifest.resident_location_charge(cut_plan.locations) + 262144u64)
+    let bg_grant = order.max(
+        524288u64,
+        2u64 * manifest.resident_location_charge(cut_plan.locations) + 262144u64,
+    )
     let tasks = disk_state(db).tasks
-    let job = BgCutJob(d, store: store_key_to_rep(db.store), cut_plan: take cut_plan,
-        buffers: take buffers, holders: take holders, meta: take meta, prev_first, seq,
-        rotate_wait: take rotate_rx, result_to: take result_tx, unlink_from: take unlink_rx)
+    let job = BgCutJob(
+        d,
+        store: store_key_to_rep(db.store),
+        cut_plan: take cut_plan,
+        buffers: take buffers,
+        holders: take holders,
+        meta: take meta,
+        prev_first,
+        seq,
+        rotate_wait: take rotate_rx,
+        result_to: take result_tx,
+        unlink_from: take unlink_rx,
+    )
     let worker = match spawn(tasks, bg_grant, take job) {
         Ok(take running) => take running,
         Error(problem) => return Ok(BgCutSpawnRefused(problem)),
@@ -587,13 +941,22 @@ fn start_bg_cut(mut db: Db) -> Result[BgCutStart, Error] waits {
     let cut_uncovered = queue_accounting(disk_state(db)).uncovered
     let cut_resident_before = db.accounting.resident
     let cut_changes = db.accounting.changes
-    edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-        manifest.reserve_pack_frontier(mut state.packs, frontier)
-    })
+    edit_disk(
+        mut db.disk,
+        scoped fn(mut state: DiskState) {
+            manifest.reserve_pack_frontier(mut state.packs, frontier)
+        },
+    )
     let closed = match db.disk {
         Some(mut storage) => match storage.backend {
-            DirBackend(mut directory) => failure_result_from_rep(
-                journal.rotate_bg_send(mut directory, seq, previous, take rotate_tx))?,
+            DirBackend(
+                mut directory,
+            ) => failure_result_from_rep(journal.rotate_bg_send(
+                mut directory,
+                seq,
+                previous,
+                take rotate_tx,
+            ))?,
             ObjectBackend(_) => return Error(Unsupported(1)),
         },
         None => return Error(Foreign),
@@ -604,12 +967,24 @@ fn start_bg_cut(mut db: Db) -> Result[BgCutStart, Error] waits {
         failed_handoff(mut db)?
         return Ok(BgCutHandled)
     }
-    edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-        if let DirBackend(mut directory) = state.backend {
-            journal.set_segment(mut directory, seq)
-        }
-    })
-    put_bg_cut(mut db, BgCutRunning(worker: take worker, result: take result_rx,
-        unlink: take unlink_tx, cut_uncovered, cut_resident_before, cut_changes))
+    edit_disk(
+        mut db.disk,
+        scoped fn(mut state: DiskState) {
+            if let DirBackend(mut directory) = state.backend {
+                journal.set_segment(mut directory, seq)
+            }
+        },
+    )
+    put_bg_cut(
+        mut db,
+        BgCutRunning(
+            worker: take worker,
+            result: take result_rx,
+            unlink: take unlink_tx,
+            cut_uncovered,
+            cut_resident_before,
+            cut_changes,
+        ),
+    )
     Ok(BgCutHandled)
 }

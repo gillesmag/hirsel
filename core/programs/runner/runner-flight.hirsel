@@ -45,12 +45,15 @@ fn flight_config(a: Args) -> Result[Option[FlightConfig], StartError] noalloc {
             let Some((threshold, interval)) = std.string.split_once(value, ",") else {
                 return Error(InapplicableSetting("invalid Runner flight settings"))
             }
-            let t: u64 = int.parse(threshold) ?=> |_| InapplicableSetting(
-                "invalid Runner flight settings")
-            let i: u64 = int.parse(interval) ?=> |_| InapplicableSetting(
-                "invalid Runner flight settings")
-            if option.is_some(config) || t < 1000u64 || t > 18446744073709u64 || i < 60000u64 || i >
-                18446744073709u64 {
+            let t: u64 = int.parse(threshold)
+                ?=> |_| InapplicableSetting("invalid Runner flight settings")
+            let i: u64 = int.parse(interval)
+                ?=> |_| InapplicableSetting("invalid Runner flight settings")
+            if option.is_some(config)
+                || t < 1000u64
+                || t > 18446744073709u64
+                || i < 60000u64
+                || i > 18446744073709u64 {
                 return Error(InapplicableSetting("invalid Runner flight settings"))
             }
             config = Some(FlightConfig(threshold_ns: t * 1000000, interval_ns: i * 1000000))
@@ -59,8 +62,11 @@ fn flight_config(a: Args) -> Result[Option[FlightConfig], StartError] noalloc {
     Ok(config)
 }
 
-fn flight_recorder(config: Option[FlightConfig], host: Option[HostControl], clock: Clock) -> Option[
-    FlightRecorder] noalloc {
+fn flight_recorder(
+    config: Option[FlightConfig],
+    host: Option[HostControl],
+    clock: Clock,
+) -> Option[FlightRecorder] noalloc {
     let Some(limits) = config else {
         return None
     }
@@ -71,10 +77,20 @@ fn flight_recorder(config: Option[FlightConfig], host: Option[HostControl], cloc
     }
 }
 
-fn flight_reports(to: Sender[HostReply], clock: Clock, config: FlightConfig) ->
-    FlightRecorder noalloc {
-    FlightRecorder(to: channel.sender(to), clock, config, last: None, observed: 0, suppressed: 0,
-        lost: 0)
+fn flight_reports(
+    to: Sender[HostReply],
+    clock: Clock,
+    config: FlightConfig,
+) -> FlightRecorder noalloc {
+    FlightRecorder(
+        to: channel.sender(to),
+        clock,
+        config,
+        last: None,
+        observed: 0,
+        suppressed: 0,
+        lost: 0,
+    )
 }
 
 fn flight_worker(recorder: Option[FlightRecorder], mut stages: FlightStages) noalloc {
@@ -85,8 +101,13 @@ fn flight_worker(recorder: Option[FlightRecorder], mut stages: FlightStages) noa
     }
 }
 
-fn flight_complete(mut recorder: Option[FlightRecorder], stages: FlightStages, deadline: u64,
-    store_reply: bool, refused_deadline: bool) noalloc {
+fn flight_complete(
+    mut recorder: Option[FlightRecorder],
+    stages: FlightStages,
+    deadline: u64,
+    store_reply: bool,
+    refused_deadline: bool,
+) noalloc {
     if let Some(mut active) = recorder {
         let Some(dispatched) = stages.dispatched else {
             return
@@ -113,8 +134,15 @@ fn flight_complete(mut recorder: Option[FlightRecorder], stages: FlightStages, d
         } else {
             None
         }
-        let sample = FlightSample(deadline_miss, worker_ns, store_reply_ns, total_ns,
-            observed: active.observed, suppressed: active.suppressed, lost: active.lost)
+        let sample = FlightSample(
+            deadline_miss,
+            worker_ns,
+            store_reply_ns,
+            total_ns,
+            observed: active.observed,
+            suppressed: active.suppressed,
+            lost: active.lost,
+        )
         if let Ok(()) = channel.try_send(active.to, PlaceFlight(sample)) {
             active.last = Some(now)
             active.observed = 0

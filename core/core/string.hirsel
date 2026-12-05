@@ -35,11 +35,75 @@ pub fn view_utf8(b: Bytes) -> Option[View[String]] in b noalloc {
     }
 }
 
-const ALPHABET: Inline[u8, 64] =[b'A', b'B', b'C', b'D', b'E', b'F', b'G', b'H', b'I', b'J', b'K',
-    b'L', b'M', b'N', b'O', b'P', b'Q', b'R', b'S', b'T', b'U', b'V', b'W', b'X', b'Y', b'Z', b'a',
-    b'b', b'c', b'd', b'e', b'f', b'g', b'h', b'i', b'j', b'k', b'l', b'm', b'n', b'o', b'p', b'q',
-    b'r', b's', b't', b'u', b'v', b'w', b'x', b'y', b'z', b'0', b'1', b'2', b'3', b'4', b'5', b'6',
-    b'7', b'8', b'9', b'+', b'/']
+const ALPHABET: Inline[
+    u8,
+    64,
+] = [
+    b'A',
+    b'B',
+    b'C',
+    b'D',
+    b'E',
+    b'F',
+    b'G',
+    b'H',
+    b'I',
+    b'J',
+    b'K',
+    b'L',
+    b'M',
+    b'N',
+    b'O',
+    b'P',
+    b'Q',
+    b'R',
+    b'S',
+    b'T',
+    b'U',
+    b'V',
+    b'W',
+    b'X',
+    b'Y',
+    b'Z',
+    b'a',
+    b'b',
+    b'c',
+    b'd',
+    b'e',
+    b'f',
+    b'g',
+    b'h',
+    b'i',
+    b'j',
+    b'k',
+    b'l',
+    b'm',
+    b'n',
+    b'o',
+    b'p',
+    b'q',
+    b'r',
+    b's',
+    b't',
+    b'u',
+    b'v',
+    b'w',
+    b'x',
+    b'y',
+    b'z',
+    b'0',
+    b'1',
+    b'2',
+    b'3',
+    b'4',
+    b'5',
+    b'6',
+    b'7',
+    b'8',
+    b'9',
+    b'+',
+    b'/',
+]
 
 fn base64_symbol(x: u8) -> u8 noalloc {
     ALPHABET[int.widen(x & 63)]
@@ -49,19 +113,62 @@ fn base64_symbol(x: u8) -> u8 noalloc {
 // Load 32 bytes at src - 4 so each 128-bit half holds four complete triples
 // without crossing the 128-bit lane boundary: low half reads 4..15, high half
 // reads 16..27. Each triple a,b,c becomes b,a,c,b in a u32 lane.
-const ENCODE_PICK: Inline[u8, 32] =[5, 4, 6, 5, 8, 7, 9, 8, 11, 10, 12, 11, 14, 13, 15, 14, 17, 16,
-    18, 17, 20, 19, 21, 20, 23, 22, 24, 23, 26, 25, 27, 26]
+const ENCODE_PICK: Inline[
+    u8,
+    32,
+] = [
+    5,
+    4,
+    6,
+    5,
+    8,
+    7,
+    9,
+    8,
+    11,
+    10,
+    12,
+    11,
+    14,
+    13,
+    15,
+    14,
+    17,
+    16,
+    18,
+    17,
+    20,
+    19,
+    21,
+    20,
+    23,
+    22,
+    24,
+    23,
+    26,
+    25,
+    27,
+    26,
+]
 
 // Offsets for uppercase (0..25), lowercase (26..51), ten digits (52..61), '+', '/'.
-const ENCODE_ROLL: Inline[u8, 16] =[65, 71, 252, 252, 252, 252, 252, 252, 252, 252, 252, 252, 237,
-    240, 0, 0]
+const ENCODE_ROLL: Inline[
+    u8,
+    16,
+] = [65, 71, 252, 252, 252, 252, 252, 252, 252, 252, 252, 252, 237, 240, 0, 0]
 
 fn encode_base64_triple(b: Bytes, mut out: Bytes, src: u64, dst: u64) noalloc {
     let a = b[src]
     let c = b[src + 1]
     let d = b[src + 2]
-    base64_tail_quad(mut out, dst, base64_symbol(a >> 2), base64_symbol(((a & 3) << 4) | (c >> 4)),
-        base64_symbol(((c & 15) << 2) | (d >> 6)), base64_symbol(d & 63))
+    base64_tail_quad(
+        mut out,
+        dst,
+        base64_symbol(a >> 2),
+        base64_symbol(((a & 3) << 4) | (c >> 4)),
+        base64_symbol(((c & 15) << 2) | (d >> 6)),
+        base64_symbol(d & 63),
+    )
 }
 
 /// Appends RFC 4648's standard alphabet with '=' padding. O(n).
@@ -97,11 +204,15 @@ pub fn push_base64(mut s: String, b: Bytes) {
 }
 
 fn base64_len(n: u64) -> u64 noalloc {
-    (n / 3 + if n % 3 == 0 {
-        0
-    } else {
-        1
-    }) * 4
+    (
+        n / 3
+            + if n % 3 == 0 {
+                0
+            } else {
+                1
+            }
+    )
+        * 4
 }
 
 // out has size spare bytes; every failure point is behind the caller's reservation and charges.
@@ -145,10 +256,18 @@ fn write_base64(b: Bytes, mut out: Bytes, size: u64) noalloc {
             let i1: Simd[u8, 32] = list.lanes(chunk, 24)
             let t0: Simd[u32, 8] = simd.cast(simd.swizzle(i0, pick))
             let t1: Simd[u32, 8] = simd.cast(simd.swizzle(i1, pick))
-            let d0: Simd[u8, 32] = simd.cast(((t0 >> 10) & m_a) | ((t0 << 4) & m_b) | ((t0 >> 6) &
-                m_c) | ((t0 << 8) & m_d))
-            let d1: Simd[u8, 32] = simd.cast(((t1 >> 10) & m_a) | ((t1 << 4) & m_b) | ((t1 >> 6) &
-                m_c) | ((t1 << 8) & m_d))
+            let d0: Simd[
+                u8,
+                32,
+            ] = simd.cast(
+                ((t0 >> 10) & m_a) | ((t0 << 4) & m_b) | ((t0 >> 6) & m_c) | ((t0 << 8) & m_d),
+            )
+            let d1: Simd[
+                u8,
+                32,
+            ] = simd.cast(
+                ((t1 >> 10) & m_a) | ((t1 << 4) & m_b) | ((t1 >> 6) & m_c) | ((t1 << 8) & m_d),
+            )
             let s0: Simd[i8, 32] = simd.cast(d0)
             let s1: Simd[i8, 32] = simd.cast(d1)
             let u0: Simd[u8, 32] = simd.cast(simd.lt(edge, s0))
@@ -156,8 +275,11 @@ fn write_base64(b: Bytes, mut out: Bytes, size: u64) noalloc {
             let c0 = simd.wrapping_sub(simd.saturating_sub(d0, sub51), u0)
             let c1 = simd.wrapping_sub(simd.saturating_sub(d1, sub51), u1)
             base64_tail_lanes(mut out, dst, simd.wrapping_add(d0, simd.swizzle(roll, c0)))
-            base64_tail_lanes(mut out, int.wrapping_add(dst, 32), simd.wrapping_add(d1,
-                simd.swizzle(roll, c1)))
+            base64_tail_lanes(
+                mut out,
+                int.wrapping_add(dst, 32),
+                simd.wrapping_add(d1, simd.swizzle(roll, c1)),
+            )
             dst = int.wrapping_add(dst, 64)
             src = int.wrapping_add(at, 48)
         }
@@ -171,8 +293,15 @@ fn write_base64(b: Bytes, mut out: Bytes, size: u64) noalloc {
             let first = int.wrapping_sub(at, 4)
             let input: Simd[u8, 32] = list.lanes(b, first)
             let triples: Simd[u32, 8] = simd.cast(simd.swizzle(input, pick))
-            let digits: Simd[u8, 32] = simd.cast(((triples >> 10) & m_a) | ((triples << 4) & m_b) |
-                ((triples >> 6) & m_c) | ((triples << 8) & m_d))
+            let digits: Simd[
+                u8,
+                32,
+            ] = simd.cast(
+                ((triples >> 10) & m_a)
+                    | ((triples << 4) & m_b)
+                    | ((triples >> 6) & m_c)
+                    | ((triples << 8) & m_d),
+            )
             let signed_digits: Simd[i8, 32] = simd.cast(digits)
             let above_uppercase: Simd[u8, 32] = simd.cast(simd.lt(edge, signed_digits))
             let class = simd.wrapping_sub(simd.saturating_sub(digits, sub51), above_uppercase)
@@ -196,12 +325,18 @@ fn write_base64(b: Bytes, mut out: Bytes, size: u64) noalloc {
         } else {
             0
         }
-        base64_tail_quad(mut out, dst, base64_symbol(a >> 2), base64_symbol(((a & 3) << 4) | (c >>
-            4)), if tail == 2 {
-            base64_symbol((c & 15) << 2)
-        } else {
-            b'='
-        }, b'=')
+        base64_tail_quad(
+            mut out,
+            dst,
+            base64_symbol(a >> 2),
+            base64_symbol(((a & 3) << 4) | (c >> 4)),
+            if tail == 2 {
+                base64_symbol((c & 15) << 2)
+            } else {
+                b'='
+            },
+            b'=',
+        )
     }
     base64_tail_publish(mut out, out_len)
 }
@@ -210,12 +345,14 @@ fn write_base64(b: Bytes, mut out: Bytes, size: u64) noalloc {
 // Error bit masks: TOO_SHORT=1, TOO_LONG=2, OVERLONG_3=4, TOO_LARGE=8,
 // SURROGATE=16, OVERLONG_2=32, TOO_LARGE_1000/OVERLONG_4=64, TWO_CONTS=128.
 // CARRY = TOO_SHORT | TOO_LONG | TWO_CONTS = 131.
-const UTF8_BYTE1_HIGH: Inline[u8, 16] =[2, 2, 2, 2, 2, 2, 2, 2, 128, 128, 128, 128, 33, 1, 21, 73]
+const UTF8_BYTE1_HIGH: Inline[u8, 16] = [2, 2, 2, 2, 2, 2, 2, 2, 128, 128, 128, 128, 33, 1, 21, 73]
 
-const UTF8_BYTE1_LOW: Inline[u8, 16] =[231, 163, 131, 131, 139, 203, 203, 203, 203, 203, 203, 203,
-    203, 219, 203, 203]
+const UTF8_BYTE1_LOW: Inline[
+    u8,
+    16,
+] = [231, 163, 131, 131, 139, 203, 203, 203, 203, 203, 203, 203, 203, 219, 203, 203]
 
-const UTF8_BYTE2_HIGH: Inline[u8, 16] =[1, 1, 1, 1, 1, 1, 1, 1, 230, 174, 186, 186, 1, 1, 1, 1]
+const UTF8_BYTE2_HIGH: Inline[u8, 16] = [1, 1, 1, 1, 1, 1, 1, 1, 230, 174, 186, 186, 1, 1, 1, 1]
 
 // Scan the ASCII prefix in pairs of 128-byte runs. Charge one quantum per
 // complete pair and round the remaining prefix only once.
@@ -298,19 +435,25 @@ fn utf8_block_valid(b: Bytes, i: u64) -> bool noalloc {
     let p1_0: Simd[u8, 32] = list.lanes(win, 2)
     let p2_0: Simd[u8, 32] = list.lanes(win, 1)
     let p3_0: Simd[u8, 32] = list.lanes(win, 0)
-    let sc0 = simd.swizzle(t1h, p1_0 >> 4) & simd.swizzle(t1l, p1_0 & mask_0f) & simd.swizzle(t2h,
-        v0 >> 4)
-    let m23_0: Simd[i8, 32] = simd.cast(simd.saturating_sub(p2_0, sub_df) | simd.saturating_sub(
-        p3_0, sub_ef))
+    let sc0 = simd.swizzle(t1h, p1_0 >> 4)
+        & simd.swizzle(t1l, p1_0 & mask_0f)
+        & simd.swizzle(t2h, v0 >> 4)
+    let m23_0: Simd[
+        i8,
+        32,
+    ] = simd.cast(simd.saturating_sub(p2_0, sub_df) | simd.saturating_sub(p3_0, sub_ef))
     let c23_0: Simd[u8, 32] = simd.cast(simd.lt(zero_i8, m23_0))
     let e0 = (c23_0 & mask_80) ^ sc0
     let p1_1: Simd[u8, 32] = list.lanes(win, 34)
     let p2_1: Simd[u8, 32] = list.lanes(win, 33)
     let p3_1: Simd[u8, 32] = list.lanes(win, 32)
-    let sc1 = simd.swizzle(t1h, p1_1 >> 4) & simd.swizzle(t1l, p1_1 & mask_0f) & simd.swizzle(t2h,
-        v1 >> 4)
-    let m23_1: Simd[i8, 32] = simd.cast(simd.saturating_sub(p2_1, sub_df) | simd.saturating_sub(
-        p3_1, sub_ef))
+    let sc1 = simd.swizzle(t1h, p1_1 >> 4)
+        & simd.swizzle(t1l, p1_1 & mask_0f)
+        & simd.swizzle(t2h, v1 >> 4)
+    let m23_1: Simd[
+        i8,
+        32,
+    ] = simd.cast(simd.saturating_sub(p2_1, sub_df) | simd.saturating_sub(p3_1, sub_ef))
     let c23_1: Simd[u8, 32] = simd.cast(simd.lt(zero_i8, m23_1))
     let e1 = (c23_1 & mask_80) ^ sc1
     !simd.any(e0 | e1)
@@ -362,8 +505,11 @@ pub fn utf8_head(b: u8) -> Option[Utf8Head] noalloc {
 /// Validates the continuation bytes of one unit, with available bytes including
 /// its lead. An error counts the valid prefix of an invalid unit, or is None
 /// when the input ends in an otherwise valid prefix.
-pub fn utf8_tail(head: Utf8Head, available: u64, read: scoped fn(u64) -> u8 noalloc) -> Result[(),
-    Option[u64]] noalloc {
+pub fn utf8_tail(
+    head: Utf8Head,
+    available: u64,
+    read: scoped fn(u64) -> u8 noalloc,
+) -> Result[(), Option[u64]] noalloc {
     for i in 1u64 .. head.width {
         if i >= available {
             return Error(None)
@@ -425,9 +571,13 @@ pub fn validate_utf8(b: Bytes) -> Result[(), Utf8Error] noalloc {
         let Some(head) = utf8_head(x) else {
             return Error(Utf8Error(valid_up_to: i, error_len: Some(1)))
         }
-        if let Error(length) = utf8_tail(head, n - i, fn(delta: u64) -> u8 {
-            b[i + delta]
-        }) {
+        if let Error(length) = utf8_tail(
+            head,
+            n - i,
+            fn(delta: u64) -> u8 {
+                b[i + delta]
+            },
+        ) {
             return Error(Utf8Error(valid_up_to: i, error_len: length))
         }
         let continuations = head.width - 1
@@ -561,7 +711,7 @@ cold fn push_scalar(mut s: String, c: char) {
 }
 
 pub fn push_u64(mut s: String, n: u64) {
-    let mut digits: Inline[u8, 64] =[0; 64]
+    let mut digits: Inline[u8, 64] = [0; 64]
     let start = int.radix_digits(n, 10, mut digits)
     string.reserve(mut s, 64 - start)
     append_reserved_digits(mut s, digits, start)
@@ -630,9 +780,13 @@ pub opaque type IntegerField {
     negative: bool
 }
 
-pkg fn integer_field[T: integer](value: T, width: u64, base: u32, upper: bool) ->
-    IntegerField noalloc {
-    let mut digits: Inline[u8, 64] =[0; 64]
+pkg fn integer_field[T: integer](
+    value: T,
+    width: u64,
+    base: u32,
+    upper: bool,
+) -> IntegerField noalloc {
+    let mut digits: Inline[u8, 64] = [0; 64]
     let start = int.radix_digits(int.unsigned_abs(value), base, mut digits)
     let negative = value < 0
     if upper {
@@ -642,20 +796,25 @@ pkg fn integer_field[T: integer](value: T, width: u64, base: u32, upper: bool) -
             }
         }
     }
-    let used = 64 - start + if negative {
-        1u64
-    } else {
-        0
-    }
+    let used = 64 -
+        start
+        + if negative {
+            1u64
+        } else {
+            0
+        }
     IntegerField(digits, start, zeros: int.saturating_sub(width, used), negative)
 }
 
 pkg fn integer_size(field: IntegerField) -> u64 noalloc {
-    64 - field.start + field.zeros + if field.negative {
-        1u64
-    } else {
-        0
-    }
+    64 -
+        field.start
+        + field.zeros
+        + if field.negative {
+            1u64
+        } else {
+            0
+        }
 }
 
 pub fn integer_byte(field: IntegerField, at: u64) -> u8 noalloc {

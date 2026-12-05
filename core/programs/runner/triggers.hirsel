@@ -159,8 +159,14 @@ pub fn declare_tables(mut d: store.Declare) -> Result[Tables, store.Error] {
     let value: std.codec.Codec[SubRow] = std.codec.of()
     let terminal: std.codec.Codec[Terminal] = std.codec.of()
     let mut pending = store.declare_table(mut d, rows_name(), id_key(), value)?
-    let due = store.index(mut d, mut pending, "due", Many, code.describe(row_due),
-        std.codec.key_u64())?
+    let due = store.index(
+        mut d,
+        mut pending,
+        "due",
+        Many,
+        code.describe(row_due),
+        std.codec.key_u64(),
+    )?
     let rows = store.finish(mut d, take pending)?
     let completed = store.declare_table(mut d, outcomes_name(), id_key(), terminal)?
     let outcomes = store.finish(mut d, take completed)?
@@ -174,14 +180,21 @@ pub fn present(snap: store.Snapshot) -> Result[bool, store.Error] {
     store.has_table(snap, rows_name())
 }
 
-pub fn scan_pending(read_handle: store.Reader, s: store.Snapshot, t: Tables) -> Result[PendingRows,
-    store.Error] waits {
-    Ok(PendingRows(origin: store.snapshot_identity(s), rows: store.scan(read_handle, s, t.rows,
-        Unbounded, Unbounded)?))
+pub fn scan_pending(
+    read_handle: store.Reader,
+    s: store.Snapshot,
+    t: Tables,
+) -> Result[PendingRows, store.Error] waits {
+    Ok(PendingRows(
+        origin: store.snapshot_identity(s),
+        rows: store.scan(read_handle, s, t.rows, Unbounded, Unbounded)?,
+    ))
 }
 
-pub fn next_scanned(read_handle: store.Reader, mut cursor: PendingRows) -> Result[Option[Pending],
-    store.Error] waits {
+pub fn next_scanned(
+    read_handle: store.Reader,
+    mut cursor: PendingRows,
+) -> Result[Option[Pending], store.Error] waits {
     while let Some((id, take row)) = store.next(read_handle, mut cursor.rows)? {
         if serving_origin(id, cursor.origin) {
             return Ok(Some(Pending(id: id, row: take row)))
@@ -222,34 +235,43 @@ fn path[F](f: StaticFn[F]) -> Bytes {
     clone(definition_path(code.identity(f)))
 }
 
-fn entry[F, A: codec](f: StaticFn[F], carries_grants: bool) -> Result[Entry[A],
-    std.codec.EncodeError] {
+fn entry[F, A: codec](
+    f: StaticFn[F],
+    carries_grants: bool,
+) -> Result[Entry[A], std.codec.EncodeError] {
     let codec: std.codec.Codec[A] = std.codec.of()
     let mut schema: Bytes = list.new()
     std.codec.schema(codec, mut schema)?
-    Ok(Entry(ref: EntryRef(path: path(f), schema: take schema, granted: carries_grants),
-        codec: codec))
+    Ok(Entry(
+        ref: EntryRef(path: path(f), schema: take schema, granted: carries_grants),
+        codec: codec,
+    ))
 }
 
-pub fn transact[H, A: codec, R, E](f: StaticFn[fn(mut store.Tx, H, store.Caller, take A) -> Result[
-    R, E]]) -> Result[Entry[A], std.codec.EncodeError] {
+pub fn transact[H, A: codec, R, E](
+    f: StaticFn[fn(mut store.Tx, H, store.Caller, take A) -> Result[R, E]],
+) -> Result[Entry[A], std.codec.EncodeError] {
     entry(f, false)
 }
 
 /// The entry a `transact_via_*` registration names: `definition` with the argument `run`
 /// takes. The registration carries the descriptor and runs the body with the trigger's Caller.
-pub fn transact_via[F, H, Env, A: codec, R, E](definition: StaticFn[F], run: fn(mut store.Tx, H,
-    store.Caller, take A, Env) -> Result[R, E]) -> Result[Entry[A], std.codec.EncodeError] {
+pub fn transact_via[F, H, Env, A: codec, R, E](
+    definition: StaticFn[F],
+    run: fn(mut store.Tx, H, store.Caller, take A, Env) -> Result[R, E],
+) -> Result[Entry[A], std.codec.EncodeError] {
     entry(definition, false)
 }
 
-pub fn emitting[H, A: codec, R, E](f: StaticFn[fn(mut runner.EventTx, H, store.Caller, take A) ->
-    Result[R, E]]) -> Result[Entry[A], std.codec.EncodeError] {
+pub fn emitting[H, A: codec, R, E](
+    f: StaticFn[fn(mut runner.EventTx, H, store.Caller, take A) -> Result[R, E]],
+) -> Result[Entry[A], std.codec.EncodeError] {
     entry(f, false)
 }
 
-pub fn granted[G, A: codec, R](f: StaticFn[fn(G, store.Caller, take A) -> Result[R,
-    Capacity] waits]) -> Result[Entry[A], std.codec.EncodeError] {
+pub fn granted[G, A: codec, R](
+    f: StaticFn[fn(G, store.Caller, take A) -> Result[R, Capacity] waits],
+) -> Result[Entry[A], std.codec.EncodeError] {
     entry(f, true)
 }
 
@@ -288,8 +310,10 @@ pub fn lists_granted(entries: Entries, identity: Bytes, schema: Bytes) -> bool {
 
 /// The path of the first listed element `known` refuses, given its path,
 /// argument schema and whether it is granted.
-pub fn first_unlisted(entries: Entries, known: scoped[view] fn(Bytes, Bytes, bool) -> bool) ->
-    Option[Bytes] {
+pub fn first_unlisted(
+    entries: Entries,
+    known: scoped[view] fn(Bytes, Bytes, bool) -> bool,
+) -> Option[Bytes] {
     for ref in entries.listed {
         if !known(ref.path, ref.schema, ref.granted) {
             return Some(clone(ref.path))
@@ -303,28 +327,49 @@ pub fn names_path(identity: Bytes, path_bytes: Bytes) -> bool {
     definition_path(identity) == path_bytes
 }
 
-pub fn write[A](mut tx: store.Tx, t: Tables, entries: Entries, target: Entry[A], arg: A,
-    when: Due) -> Result[Id, Error] {
+pub fn write[A](
+    mut tx: store.Tx,
+    t: Tables,
+    entries: Entries,
+    target: Entry[A],
+    arg: A,
+    when: Due,
+) -> Result[Id, Error] {
     let (id, at) = allocate_id(mut tx, t, entries, target)?
     write_at(mut tx, t, target, id, arg, when, at, Run(Invocation))
 }
 
 /// Arm a supervisor transaction. Its error means the obligation is still open.
-pub fn write_for[A](mut tx: store.Tx, t: Tables, entries: Entries, target: Entry[A], arg: A,
-    when: Due, take work: Work) -> Result[Id, Error] {
+pub fn write_for[A](
+    mut tx: store.Tx,
+    t: Tables,
+    entries: Entries,
+    target: Entry[A],
+    arg: A,
+    when: Due,
+    take work: Work,
+) -> Result[Id, Error] {
     let (id, at) = allocate_id(mut tx, t, entries, target)?
     write_at(mut tx, t, target, id, arg, when, at, Run(take work))
 }
 
-pub fn write_alarm(mut tx: store.Tx, t: Tables, entries: Entries, target: Entry[schedule.Tick],
-    tick: schedule.Tick) -> Result[Id, Error] {
+pub fn write_alarm(
+    mut tx: store.Tx,
+    t: Tables,
+    entries: Entries,
+    target: Entry[schedule.Tick],
+    tick: schedule.Tick,
+) -> Result[Id, Error] {
     let (id, at) = allocate_id(mut tx, t, entries, target)?
     write_at(mut tx, t, target, id, tick, At(tick.anchor), at, NamedAlarm)
 }
 
 pub fn destination[A](target: Entry[A]) -> Destination {
-    Destination(path: clone(target.ref.path), schema: clone(target.ref.schema),
-        granted: target.ref.granted)
+    Destination(
+        path: clone(target.ref.path),
+        schema: clone(target.ref.schema),
+        granted: target.ref.granted,
+    )
 }
 
 pub fn saved_entry[A: codec](saved: Destination) -> Result[Entry[A], Error] {
@@ -334,22 +379,33 @@ pub fn saved_entry[A: codec](saved: Destination) -> Result[Entry[A], Error] {
     if schema != saved.schema {
         return Error(MissingEntry)
     }
-    Ok(Entry(ref: EntryRef(path: clone(saved.path), schema: take schema, granted: saved.granted),
-        codec: codec))
+    Ok(Entry(
+        ref: EntryRef(path: clone(saved.path), schema: take schema, granted: saved.granted),
+        codec: codec,
+    ))
 }
 
 pub fn pending_destination(p: Pending) -> Destination {
     Destination(path: clone(p.row.path), schema: clone(p.row.schema), granted: p.row.granted)
 }
 
-fn allocate_id[A](mut tx: store.Tx, t: Tables, entries: Entries, target: Entry[A]) -> Result[(Id,
-    u64), Error] {
+fn allocate_id[A](
+    mut tx: store.Tx,
+    t: Tables,
+    entries: Entries,
+    target: Entry[A],
+) -> Result[(Id, u64), Error] {
     if !listed(entries, target.ref.path, target.ref.schema, target.ref.granted) {
         return Error(MissingEntry)
     }
     let info = store.info(mut tx)
-    let mut id = Id(store_hi: info.id.store.hi, store_lo: info.id.store.lo, branch: info.id.branch,
-        version: info.id.version, index: 0u64)
+    let mut id = Id(
+        store_hi: info.id.store.hi,
+        store_lo: info.id.store.lo,
+        branch: info.id.branch,
+        version: info.id.version,
+        index: 0u64,
+    )
     while let Some(_) = stored(store.fetch(tx, t.rows, id))? {
         let Some(next) = int.checked_add(id.index, 1u64) else {
             return Error(IndexLimit)
@@ -359,26 +415,47 @@ fn allocate_id[A](mut tx: store.Tx, t: Tables, entries: Entries, target: Entry[A
     Ok((id, info.at))
 }
 
-fn write_at[A](mut tx: store.Tx, t: Tables, target: Entry[A], id: Id, arg: A, when: Due, at: u64,
-    take observer: Observer) -> Result[Id, Error] {
+fn write_at[A](
+    mut tx: store.Tx,
+    t: Tables,
+    target: Entry[A],
+    id: Id,
+    arg: A,
+    when: Due,
+    at: u64,
+    take observer: Observer,
+) -> Result[Id, Error] {
     let due = match when {
         AfterCommit => at,
         At(due) => due
     }
     let mut encoded: Bytes = list.new()
     std.codec.encode(target.codec, mut encoded, arg) ?=> |_| Store(Limit(Value))
-    let row = SubRow(path: copy_bytes(target.ref.path)?, schema: copy_bytes(target.ref.schema)?,
-        arg: take encoded, due: due, after_commit: when == AfterCommit, observer: take observer,
-        granted: target.ref.granted, attempt: 0u64, revision: list.new(), state: Waiting,
-        cancel: false)
+    let row = SubRow(
+        path: copy_bytes(target.ref.path)?,
+        schema: copy_bytes(target.ref.schema)?,
+        arg: take encoded,
+        due: due,
+        after_commit: when == AfterCommit,
+        observer: take observer,
+        granted: target.ref.granted,
+        attempt: 0u64,
+        revision: list.new(),
+        state: Waiting,
+        cancel: false,
+    )
     stored(store.put(mut tx, t.rows, id, row))?
     Ok(id)
 }
 
 // The place supplies its durable main snapshot. The index sorts by due time,
 // with the primary key as the tie breaker (store index order).
-pub fn next_pending(read_handle: store.Reader, s: store.Snapshot, t: Tables,
-    active: scoped[view] fn(Id) -> bool) -> Result[Option[Pending], store.Error] waits {
+pub fn next_pending(
+    read_handle: store.Reader,
+    s: store.Snapshot,
+    t: Tables,
+    active: scoped[view] fn(Id) -> bool,
+) -> Result[Option[Pending], store.Error] waits {
     let origin = store.snapshot_identity(s)
     let mut rows = store.find(read_handle, s, t.due, Unbounded, Unbounded)?
     while let Some((id, take row)) = store.next(read_handle, mut rows)? {
@@ -530,8 +607,12 @@ pub fn settled_value(p: Pending, value: Bytes, restamp: bool, image: Bytes) -> O
     Some(take raw)
 }
 
-pub fn pending_at(read_handle: store.Reader, s: store.Snapshot, t: Tables, id: Id) -> Result[Option[
-    Pending], store.Error] waits {
+pub fn pending_at(
+    read_handle: store.Reader,
+    s: store.Snapshot,
+    t: Tables,
+    id: Id,
+) -> Result[Option[Pending], store.Error] waits {
     match store.get(read_handle, s, t.rows, id)? {
         Some(take row) => Ok(Some(Pending(id: id, row: take row))),
         None => Ok(None),
@@ -541,8 +622,13 @@ pub fn pending_at(read_handle: store.Reader, s: store.Snapshot, t: Tables, id: I
 /// Stages the activation fate of a held row (RUNNER-SPEC §14.6): Release
 /// restamps it with `image`, Cancel requests its cancel. Either way the row is
 /// left `Waiting`, with its argument, due time and attempt unchanged.
-pub fn settle(mut staged: store.StagedMigration, t: Tables, p: Pending, restamp: bool,
-    image: Bytes) -> Result[(), store.Error] {
+pub fn settle(
+    mut staged: store.StagedMigration,
+    t: Tables,
+    p: Pending,
+    restamp: bool,
+    image: Bytes,
+) -> Result[(), store.Error] {
     let mut row: SubRow = clone(p.row)
     row.state = Waiting
     if restamp {
@@ -555,8 +641,9 @@ pub fn settle(mut staged: store.StagedMigration, t: Tables, p: Pending, restamp:
 
 fn read(mut tx: store.Tx, t: Tables, id: Id) -> Result[SubRow, Error] {
     let origin = store.info(mut tx).id
-    if id.store_hi != origin.store.hi || id.store_lo != origin.store.lo || id.branch !=
-        origin.branch {
+    if id.store_hi != origin.store.hi
+        || id.store_lo != origin.store.lo
+        || id.branch != origin.branch {
         return Error(StaleAttempt)
     }
     match stored(store.fetch(tx, t.rows, id))? {
@@ -596,16 +683,24 @@ pub fn fence(mut tx: store.Tx, t: Tables, a: Attempt) -> Result[bool, Error] {
     Ok(row.cancel)
 }
 
-pub fn hold_mark(read_handle: store.Reader, s: store.Snapshot, t: Tables, id: Id) -> Result[Option[
-    Hold], store.Error] waits {
+pub fn hold_mark(
+    read_handle: store.Reader,
+    s: store.Snapshot,
+    t: Tables,
+    id: Id,
+) -> Result[Option[Hold], store.Error] waits {
     match store.get(read_handle, s, t.rows, id)? {
         Some(SubRow(state: Parked(take mark), ..)) => Ok(Some(take mark)),
         _ => Ok(None),
     }
 }
 
-pub fn boundary(read_handle: store.Reader, s: store.Snapshot, t: Tables, a: Attempt) -> Result[bool,
-    Error] waits {
+pub fn boundary(
+    read_handle: store.Reader,
+    s: store.Snapshot,
+    t: Tables,
+    a: Attempt,
+) -> Result[bool, Error] waits {
     if !serving_origin(a.id, store.snapshot_identity(s)) {
         return Error(StaleAttempt)
     }
@@ -645,8 +740,14 @@ pub fn start(mut tx: store.Tx, t: Tables, p: Pending, revision: Bytes) -> Result
     Ok(Body(Attempt(id: p.id, number: n)))
 }
 
-pub fn hold(mut tx: store.Tx, t: Tables, a: Attempt, step: u64, expected: Bytes, actual: Bytes) ->
-    Result[(), Error] {
+pub fn hold(
+    mut tx: store.Tx,
+    t: Tables,
+    a: Attempt,
+    step: u64,
+    expected: Bytes,
+    actual: Bytes,
+) -> Result[(), Error] {
     let mut row = current(mut tx, t, a)?
     if row.cancel {
         return Error(CancelRequested)
@@ -655,8 +756,13 @@ pub fn hold(mut tx: store.Tx, t: Tables, a: Attempt, step: u64, expected: Bytes,
     stored(store.put(mut tx, t.rows, a.id, row))
 }
 
-pub fn park_doubt(mut tx: store.Tx, t: Tables, a: Attempt, index: u64, first_started: u64) ->
-    Result[(), Error] {
+pub fn park_doubt(
+    mut tx: store.Tx,
+    t: Tables,
+    a: Attempt,
+    index: u64,
+    first_started: u64,
+) -> Result[(), Error] {
     let mut row = current(mut tx, t, a)?
     if row.cancel {
         return Error(CancelRequested)
@@ -728,8 +834,12 @@ pub fn is_alarm(p: Pending) -> bool {
     alarm_owner(p.row.observer)
 }
 
-pub fn finish_transact(mut tx: store.Tx, t: Tables, p: Pending, terminal: Terminal) -> Result[(),
-    Error] {
+pub fn finish_transact(
+    mut tx: store.Tx,
+    t: Tables,
+    p: Pending,
+    terminal: Terminal,
+) -> Result[(), Error] {
     let row = read(mut tx, t, p.id)?
     if row.granted && !alarm_owner(row.observer) {
         return Error(StaleAttempt)
@@ -737,8 +847,12 @@ pub fn finish_transact(mut tx: store.Tx, t: Tables, p: Pending, terminal: Termin
     consume(mut tx, t, p.id, terminal)
 }
 
-pub fn outcome(read_handle: store.Reader, s: store.Snapshot, t: Tables, id: Id) -> Result[Option[
-    Terminal], store.Error] waits {
+pub fn outcome(
+    read_handle: store.Reader,
+    s: store.Snapshot,
+    t: Tables,
+    id: Id,
+) -> Result[Option[Terminal], store.Error] waits {
     store.get(read_handle, s, t.outcomes, id)
 }
 
@@ -770,8 +884,13 @@ fn done[R](take result: Result[store.Outcome[R, Error], store.Error]) -> store.D
 }
 
 fn first(db: store.Db, t: Tables) -> Option[Pending] waits {
-    result.unwrap(next_pending(result.unwrap(store.reader(db, store.READER_PIN_MIN)),
-        store.snapshot(db), t, fn(id: Id) -> bool {
-        false
-    }))
+    result
+        .unwrap(next_pending(
+        result.unwrap(store.reader(db, store.READER_PIN_MIN)),
+        store.snapshot(db),
+        t,
+        fn(id: Id) -> bool {
+            false
+        },
+    ))
 }

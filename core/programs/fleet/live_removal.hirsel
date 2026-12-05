@@ -14,11 +14,17 @@ pub fn genesis_history_complete(snap: store.Snapshot) -> Result[bool, store.Erro
     store.has_table(snap, GENESIS_HISTORY)
 }
 
-fn declare_genesis_history(mut d: store.Declare, before: store.Snapshot) -> Result[(),
-    store.Error] {
+fn declare_genesis_history(
+    mut d: store.Declare,
+    before: store.Snapshot,
+) -> Result[(), store.Error] {
     if store.version(before) == 0 || genesis_history_complete(before)? {
-        let marker = store.declare_table(mut d, GENESIS_HISTORY, std.codec.key_u8(),
-            std.codec.of_u8())?
+        let marker = store.declare_table(
+            mut d,
+            GENESIS_HISTORY,
+            std.codec.key_u8(),
+            std.codec.of_u8(),
+        )?
         let _ = store.finish(mut d, take marker)?
     }
     Ok(())
@@ -32,11 +38,17 @@ fn stream_history_complete(snap: store.Snapshot) -> Result[bool, store.Error] {
     store.has_table(snap, STREAM_HISTORY)
 }
 
-fn declare_streams(mut d: store.Declare, before: store.Snapshot) -> Result[store.Table[
-    platform.operator.StreamEntry, u64], store.Error] {
+fn declare_streams(
+    mut d: store.Declare,
+    before: store.Snapshot,
+) -> Result[store.Table[platform.operator.StreamEntry, u64], store.Error] {
     if store.version(before) == 0 || stream_history_complete(before)? {
-        let marker = store.declare_table(mut d, STREAM_HISTORY, std.codec.key_u8(),
-            std.codec.of_u8())?
+        let marker = store.declare_table(
+            mut d,
+            STREAM_HISTORY,
+            std.codec.key_u8(),
+            std.codec.of_u8(),
+        )?
         let _ = store.finish(mut d, take marker)?
     }
     let key: std.codec.Key[platform.operator.StreamEntry] = std.codec.key_of()
@@ -46,8 +58,12 @@ fn declare_streams(mut d: store.Declare, before: store.Snapshot) -> Result[store
 
 // Whether the controller ever assigned `request`'s Place to its node incarnation at its
 // generation: the deployed order, the serving incumbent, or an open move's destination.
-fn stream_assigned(tx: store.Tx, control: ControlTables, orders: DeliveryTables,
-    request: platform.operator.StreamGrant) -> Result[bool, store.Error] {
+fn stream_assigned(
+    tx: store.Tx,
+    control: ControlTables,
+    orders: DeliveryTables,
+    request: platform.operator.StreamGrant,
+) -> Result[bool, store.Error] {
     let entry = view request.entry
     let Some(row) = store.fetch(tx, control.places, entry.place)? else {
         return Ok(false)
@@ -60,15 +76,17 @@ fn stream_assigned(tx: store.Tx, control: ControlTables, orders: DeliveryTables,
             }
         } else if let Some(sent) = store.fetch(tx, orders.orders, entry.place)? {
             let o = view sent.order
-            if o.node == entry.node && o.incarnation == entry.incarnation && o.generation ==
-                request.generation {
+            if o.node == entry.node
+                && o.incarnation == entry.incarnation
+                && o.generation == request.generation {
                 return Ok(true)
             }
         }
     }
     for permit in k.open_permits {
-        if permit.target_node == entry.node && permit.target_incarnation == entry.incarnation &&
-            permit.generation == request.generation {
+        if permit.target_node == entry.node
+            && permit.target_incarnation == entry.incarnation
+            && permit.generation == request.generation {
             return Ok(true)
         }
     }
@@ -77,10 +95,19 @@ fn stream_assigned(tx: store.Tx, control: ControlTables, orders: DeliveryTables,
 
 // ATTACH names a SID within the deployment root. Use the complete grant inventory
 // as a durable root fence, including entries for past holders and incarnations.
-fn stream_root_matches(tx: store.Tx, orders: DeliveryTables,
-    entry: platform.operator.StreamEntry) -> Result[bool, store.Error] {
-    let first = platform.operator.StreamEntry(place: entry.place, node: 0, incarnation: 0,
-        root: string.new(), stream_hi: 0, stream_lo: 0)
+fn stream_root_matches(
+    tx: store.Tx,
+    orders: DeliveryTables,
+    entry: platform.operator.StreamEntry,
+) -> Result[bool, store.Error] {
+    let first = platform.operator.StreamEntry(
+        place: entry.place,
+        node: 0,
+        incarnation: 0,
+        root: string.new(),
+        stream_hi: 0,
+        stream_lo: 0,
+    )
     let mut inventory = store.range(tx, orders.streams, Included(take first), Unbounded)?
     while let Some((prior, _)) = store.next_in(tx, mut inventory)? {
         if prior.place != entry.place {
@@ -96,15 +123,23 @@ fn stream_root_matches(tx: store.Tx, orders: DeliveryTables,
 /// Record and sign the stream grant catalog `from` asks for. The entry commits in the
 /// transaction that reads the Place's removal row, so a grant either precedes `Removing`
 /// and is in the frozen inventory, or is refused. `None` is a refusal: no row, no signature.
-pub fn grant_stream(mut db: store.Db, control: ControlTables, orders: DeliveryTables, s: Signer,
-    from: u64, request: platform.operator.StreamGrant) -> Result[Option[
-    platform.operator.StreamGrant], MoveError] waits {
+pub fn grant_stream(
+    mut db: store.Db,
+    control: ControlTables,
+    orders: DeliveryTables,
+    s: Signer,
+    from: u64,
+    request: platform.operator.StreamGrant,
+) -> Result[Option[platform.operator.StreamGrant], MoveError] waits {
     let entry = view request.entry
     if entry.root != store.host_stream.stream_root_dir(entry.root) {
         return Ok(None)
     }
-    if entry.place == 0 || entry.node != from || entry.incarnation == 0 || request.generation ==
-        0 || list.len(request.signature) != 64 {
+    if entry.place == 0
+        || entry.node != from
+        || entry.incarnation == 0
+        || request.generation == 0
+        || list.len(request.signature) != 64 {
         return Ok(None)
     }
     let snap = store.snapshot(db)
@@ -115,25 +150,37 @@ pub fn grant_stream(mut db: store.Db, control: ControlTables, orders: DeliveryTa
     let Some(key) = store.get(reader, snap, orders.catalog_keys, from) ?=> |_| Storage else {
         return Ok(None)
     }
-    if !ed25519.verify(key, platform.operator.stream_request_message(entry, request.generation),
-        request.signature) {
+    if !ed25519.verify(
+        key,
+        platform.operator.stream_request_message(entry, request.generation),
+        request.signature,
+    ) {
         return Ok(None)
     }
-    let ran = store.run(mut db, None, (store.copy_env(control), store.copy_env(orders), (clone(
-        request) : platform.operator.StreamGrant)), fn(mut tx, e) -> Result[bool, store.Error] {
-        if let Some(_) = store.fetch(tx, e.0.removals, e.2.entry.place)? {
-            return Ok(false)
-        }
-        if !stream_assigned(tx, e.0, e.1, e.2)? || !stream_root_matches(tx, e.1, e.2.entry)? {
-            return Ok(false)
-        }
-        let prior = match store.fetch(tx, e.1.streams, clone(e.2.entry))? {
-            Some(generation) => generation,
-            None => 0u64,
-        }
-        store.put(mut tx, e.1.streams, clone(e.2.entry), std.order.max(prior, e.2.generation))?
-        Ok(true)
-    }) ?=> |_| Storage
+    let ran = store.run(
+        mut db,
+        None,
+        (
+            store.copy_env(control),
+            store.copy_env(orders),
+            (clone(request) : platform.operator.StreamGrant),
+        ),
+        fn(mut tx, e) -> Result[bool, store.Error] {
+            if let Some(_) = store.fetch(tx, e.0.removals, e.2.entry.place)? {
+                return Ok(false)
+            }
+            if !stream_assigned(tx, e.0, e.1, e.2)? || !stream_root_matches(tx, e.1, e.2.entry)? {
+                return Ok(false)
+            }
+            let prior = match store.fetch(tx, e.1.streams, clone(e.2.entry))? {
+                Some(generation) => generation,
+                None => 0u64,
+            }
+            store.put(mut tx, e.1.streams, clone(e.2.entry), std.order.max(prior, e.2.generation))?
+            Ok(true)
+        },
+    )
+        ?=> |_| Storage
     let Committed(store.Done(value: granted, ticket: ticket, ..)) = ran else {
         return Error(Storage)
     }
@@ -141,18 +188,28 @@ pub fn grant_stream(mut db: store.Db, control: ControlTables, orders: DeliveryTa
         return Ok(None)
     }
     let _ = store.durable(mut db, ticket) ?=> |_| Storage
-    let Some(take signature) = sign_bytes(s,
-        platform.operator.stream_grant_message(entry, request.generation)) else {
+    let Some(
+        take signature,
+    ) = sign_bytes(s, platform.operator.stream_grant_message(entry, request.generation)) else {
         return Error(Storage)
     }
-    Ok(Some(platform.operator.StreamGrant(entry: clone(entry), generation: request.generation,
-        signature: take signature)))
+    Ok(Some(platform.operator.StreamGrant(
+        entry: clone(entry),
+        generation: request.generation,
+        signature: take signature,
+    )))
 }
 
 /// A catalog's stream grant request from its link. Only the entry's own node is heard.
-pub fn stream_message(mut d: Deliveries, c: Control, mut db: store.Db,
-    mut hub: host_links.HostLinks, from: u64, incarnation: u64, data: Bytes) -> Result[(),
-    MoveError] waits {
+pub fn stream_message(
+    mut d: Deliveries,
+    c: Control,
+    mut db: store.Db,
+    mut hub: host_links.HostLinks,
+    from: u64,
+    incarnation: u64,
+    data: Bytes,
+) -> Result[(), MoveError] waits {
     let decoded = stream_frame(mut d.frames, from, incarnation, data)
     if let Some(StreamUnused(coverage, sig)) = decoded {
         let _ = record_nonuse(mut db, c.tables, d, from, coverage, sig)?
@@ -161,8 +218,9 @@ pub fn stream_message(mut d: Deliveries, c: Control, mut db: store.Db,
     let Some(StreamAsk(take request)) = take decoded else {
         return Ok(())
     }
-    if let Some(take grant) = grant_stream(mut db, c.tables, d.tables, d.signer, from,
-        take request)? {
+    if let Some(
+        take grant,
+    ) = grant_stream(mut db, c.tables, d.tables, d.signer, from, take request)? {
         send_stream(mut hub, from, StreamGranted(take grant))
     }
     Ok(())
@@ -170,8 +228,13 @@ pub fn stream_message(mut d: Deliveries, c: Control, mut db: store.Db,
 
 /// The controller's own node has no link. Ask its catalog for one missing grant and hand
 /// the signed grant back over the operator socket.
-pub fn stream_pump(mut d: Deliveries, c: Control, mut db: store.Db, hub: host_links.HostLinks,
-    clock: Clock) -> Result[(), MoveError] waits {
+pub fn stream_pump(
+    mut d: Deliveries,
+    c: Control,
+    mut db: store.Db,
+    hub: host_links.HostLinks,
+    clock: Clock,
+) -> Result[(), MoveError] waits {
     let now = host.mono_ns(clock)
     let Some(net) = d.local_catalog_net else {
         return Ok(())
@@ -180,28 +243,50 @@ pub fn stream_pump(mut d: Deliveries, c: Control, mut db: store.Db, hub: host_li
         return Ok(())
     }
     d.stream_asked_ns = now
-    let asked = platform.operator.exchange(net, "fleet", "operator.sock",
-        StreamNeedAsk(d.stream_cursor), REGISTRATION_FRAME,
-        At(clock, std.clock.deadline_after_ms(now, HEAD_OP_MS)))
+    let asked = platform.operator.exchange(
+        net,
+        "fleet",
+        "operator.sock",
+        StreamNeedAsk(d.stream_cursor),
+        REGISTRATION_FRAME,
+        At(clock, std.clock.deadline_after_ms(now, HEAD_OP_MS)),
+    )
     d.stream_cursor = 0
     let Some(StreamNeedAnswer(Some(take request))) = take asked else {
         return Ok(())
     }
     d.stream_cursor = request.entry.place
-    let Some(take grant) = grant_stream(mut db, c.tables, d.tables, d.signer,
-        host_links.local_node(hub), take request)? else {
+    let Some(
+        take grant,
+    ) = grant_stream(
+        mut db,
+        c.tables,
+        d.tables,
+        d.signer,
+        host_links.local_node(hub),
+        take request,
+    )? else {
         return Ok(())
     }
-    let _ = platform.operator.exchange(net, "fleet", "operator.sock", StreamGrantAsk(take grant),
-        REGISTRATION_FRAME, At(clock, std.clock.deadline_after_ms(now, HEAD_OP_MS)))
+    let _ = platform.operator.exchange(
+        net,
+        "fleet",
+        "operator.sock",
+        StreamGrantAsk(take grant),
+        REGISTRATION_FRAME,
+        At(clock, std.clock.deadline_after_ms(now, HEAD_OP_MS)),
+    )
     Ok(())
 }
 
 // The stream barrier of final erase: the inventory is complete from creation and holds no
 // entry for the Place. A removal row already refuses every later grant, so this read is of
 // the frozen inventory.
-fn streams_proven(db: store.Db, orders: DeliveryTables, place: u64) -> Result[bool,
-    MoveError] waits {
+fn streams_proven(
+    db: store.Db,
+    orders: DeliveryTables,
+    place: u64,
+) -> Result[bool, MoveError] waits {
     let snap = store.snapshot(db)
     if !(stream_history_complete(snap) ?=> |_| Storage) {
         return Ok(false)
@@ -211,18 +296,27 @@ fn streams_proven(db: store.Db, orders: DeliveryTables, place: u64) -> Result[bo
 
 // Seek by the full inventory key. A frozen Place cannot gain entries while a waiter
 // pages through it. Each response fits the same frame as the grant for that entry.
-fn next_stream(db: store.Db, orders: DeliveryTables, place: u64, after: Option[
-    platform.operator.StreamEntry]) -> Result[Option[platform.operator.StreamEntry],
-    MoveError] waits {
+fn next_stream(
+    db: store.Db,
+    orders: DeliveryTables,
+    place: u64,
+    after: Option[platform.operator.StreamEntry],
+) -> Result[Option[platform.operator.StreamEntry], MoveError] waits {
     let reader = store.reader(db, 1048576u64) ?=> |_| Storage
     let from: store.Bound[platform.operator.StreamEntry] = match after {
         Some(entry) if entry.place == place => Excluded(clone(entry)),
         Some(_) => return Error(UnknownPlace),
-        None => Included(platform.operator.StreamEntry(place, node: 0, incarnation: 0,
-            root: string.new(), stream_hi: 0, stream_lo: 0)),
+        None => Included(platform.operator.StreamEntry(
+            place,
+            node: 0,
+            incarnation: 0,
+            root: string.new(),
+            stream_hi: 0,
+            stream_lo: 0,
+        )),
     }
-    let mut entries = store.scan(reader, store.snapshot(db), orders.streams, from,
-        Unbounded) ?=> |_| Storage
+    let mut entries = store.scan(reader, store.snapshot(db), orders.streams, from, Unbounded)
+        ?=> |_| Storage
     match store.next(reader, mut entries) ?=> |_| Storage {
         Some((entry, _)) if entry.place == place => Ok(Some(clone(entry))),
         _ => Ok(None),
@@ -237,37 +331,61 @@ pub type NonUseEvidence: codec + send {
     signature: Bytes
 }
 
-fn record_nonuse(mut db: store.Db, control: ControlTables, d: Deliveries, from: u64,
-    coverage: platform.operator.StreamCoverage, sig: Bytes) -> Result[bool, MoveError] waits {
+fn record_nonuse(
+    mut db: store.Db,
+    control: ControlTables,
+    d: Deliveries,
+    from: u64,
+    coverage: platform.operator.StreamCoverage,
+    sig: Bytes,
+) -> Result[bool, MoveError] waits {
     let entry = view coverage.entry
-    if entry.node != from || coverage.fleet != d.signer.public || list.len(sig) != 64 ||
-        coverage.through == 0 || coverage.through >= coverage.removal {
+    if entry.node != from
+        || coverage.fleet != d.signer.public
+        || list.len(sig) != 64
+        || coverage.through == 0
+        || coverage.through >= coverage.removal {
         return Ok(false)
     }
     let message = platform.operator.stream_nonuse_message(coverage, true)
-    let ran = store.run(mut db, None, (store.copy_env(control.removals), store.copy_env(d.tables),
-        (clone(coverage) : platform.operator.StreamCoverage), store.copy_env(sig), take message),
+    let ran = store.run(
+        mut db,
+        None,
+        (
+            store.copy_env(control.removals),
+            store.copy_env(d.tables),
+            (clone(coverage) : platform.operator.StreamCoverage),
+            store.copy_env(sig),
+            take message,
+        ),
         fn(mut tx, e) -> Result[bool, store.Error] {
-        let item = view e.2.entry
-        let Some(removal) = store.fetch(tx, e.0, item.place)? else {
-            return Ok(false)
-        }
-        if removal.generation != e.2.removal || removal.phase == Removed || store.fetch(tx,
-            e.1.streams, clone(item))? != Some(e.2.through) {
-            return Ok(false)
-        }
-        let Some(key) = store.fetch(tx, e.1.catalog_keys, item.node)? else {
-            return Ok(false)
-        }
-        if !ed25519.verify(key, e.4, e.3) {
-            return Ok(false)
-        }
-        if let None = store.fetch(tx, e.1.nonuse, clone(item))? {
-            store.put(mut tx, e.1.nonuse, clone(item),
-                NonUseEvidence(coverage: clone(e.2), signer: clone(key), signature: clone(e.3)))?
-        }
-        Ok(true)
-    }) ?=> |_| Storage
+            let item = view e.2.entry
+            let Some(removal) = store.fetch(tx, e.0, item.place)? else {
+                return Ok(false)
+            }
+            if removal.generation != e.2.removal
+                || removal.phase == Removed
+                || store.fetch(tx, e.1.streams, clone(item))? != Some(e.2.through) {
+                return Ok(false)
+            }
+            let Some(key) = store.fetch(tx, e.1.catalog_keys, item.node)? else {
+                return Ok(false)
+            }
+            if !ed25519.verify(key, e.4, e.3) {
+                return Ok(false)
+            }
+            if let None = store.fetch(tx, e.1.nonuse, clone(item))? {
+                store.put(
+                    mut tx,
+                    e.1.nonuse,
+                    clone(item),
+                    NonUseEvidence(coverage: clone(e.2), signer: clone(key), signature: clone(e.3)),
+                )?
+            }
+            Ok(true)
+        },
+    )
+        ?=> |_| Storage
     let Committed(done) = ran else {
         return Error(Storage)
     }
@@ -275,9 +393,15 @@ fn record_nonuse(mut db: store.Db, control: ControlTables, d: Deliveries, from: 
     Ok(done.value)
 }
 
-fn request_nonuse(d: Deliveries, control: ControlTables, mut db: store.Db,
-    mut hub: host_links.HostLinks, clock: Clock, place: u64, generation: u64) -> Result[(),
-    MoveError] waits {
+fn request_nonuse(
+    d: Deliveries,
+    control: ControlTables,
+    mut db: store.Db,
+    mut hub: host_links.HostLinks,
+    clock: Clock,
+    place: u64,
+    generation: u64,
+) -> Result[(), MoveError] waits {
     let reader = store.reader(db, 1048576u64) ?=> |_| Storage
     let snap = store.snapshot(db)
     if let Some(row) = store.get(reader, snap, control.places, place) ?=> |_| Storage {
@@ -296,22 +420,34 @@ fn request_nonuse(d: Deliveries, control: ControlTables, mut db: store.Db,
         if !local && !host_links.connected(hub, node) {
             continue
         }
-        let Some(through) = store.get(reader, snap, d.tables.streams, clone(
-            entry)) ?=> |_| Storage else {
+        let Some(
+            through,
+        ) = store.get(reader, snap, d.tables.streams, clone(entry)) ?=> |_| Storage else {
             return Error(Storage)
         }
-        let coverage = platform.operator.StreamCoverage(fleet: fleet_key(d), entry: take entry,
-            through, removal: generation)
-        let Some(take sig) = sign_bytes(d.signer,
-            platform.operator.stream_nonuse_message(coverage, false)) else {
+        let coverage = platform.operator.StreamCoverage(
+            fleet: fleet_key(d),
+            entry: take entry,
+            through,
+            removal: generation,
+        )
+        let Some(
+            take sig,
+        ) = sign_bytes(d.signer, platform.operator.stream_nonuse_message(coverage, false)) else {
             return Error(Storage)
         }
         if local {
             if let Some(net) = d.local_catalog_net {
-                if let Some(StreamNonUseAnswer(take proof)) = platform.operator.exchange(net,
-                    "fleet", "operator.sock", StreamNonUseAsk(clone(coverage), take sig),
+                if let Some(
+                    StreamNonUseAnswer(take proof),
+                ) = platform.operator.exchange(
+                    net,
+                    "fleet",
+                    "operator.sock",
+                    StreamNonUseAsk(clone(coverage), take sig),
                     REGISTRATION_FRAME,
-                    At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), HEAD_OP_MS))) {
+                    At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), HEAD_OP_MS)),
+                ) {
                     let _ = record_nonuse(mut db, control, d, node, coverage, proof)?
                 }
             }
@@ -330,8 +466,12 @@ pub type Removal: codec + send {
     outstanding: u64
 }
 
-fn begin_removal(mut c: Control, mut d: Deliveries, mut db: store.Db, place: u64) -> Result[
-    OperatorAnswer, MoveError] waits {
+fn begin_removal(
+    mut c: Control,
+    mut d: Deliveries,
+    mut db: store.Db,
+    place: u64,
+) -> Result[OperatorAnswer, MoveError] waits {
     let answer = record_removal(mut db, c.tables, d.tables, place)?
     if let RemovalRecorded(generation, Fencing, _) = answer {
         map.insert(mut c.fencing, place, generation)
@@ -343,14 +483,18 @@ fn begin_removal(mut c: Control, mut d: Deliveries, mut db: store.Db, place: u64
     Ok(take answer)
 }
 
-pub fn record_removal(mut db: store.Db, control: ControlTables, orders: DeliveryTables,
-    place: u64) -> Result[OperatorAnswer, MoveError] waits {
+pub fn record_removal(
+    mut db: store.Db,
+    control: ControlTables,
+    orders: DeliveryTables,
+    place: u64,
+) -> Result[OperatorAnswer, MoveError] waits {
     if place == 0u64 {
         return Error(UnknownPlace)
     }
     let snap = store.snapshot(db)
-    if !(genesis_history_complete(snap) ?=> |_| Storage) || !(stream_history_complete(
-        snap) ?=> |_| Storage) {
+    if !(genesis_history_complete(snap) ?=> |_| Storage)
+        || !(stream_history_complete(snap) ?=> |_| Storage) {
         return Ok(HistoryUnavailable)
     }
     let reader = store.reader(db, 1048576u64) ?=> |_| Storage
@@ -367,10 +511,13 @@ pub fn record_removal(mut db: store.Db, control: ControlTables, orders: Delivery
         highest = std.order.max(highest, row.order.generation)
     }
     let first = GenesisRecipient(place, node: 0u64, incarnation: 0u64)
-    let last = GenesisRecipient(place, node: 18446744073709551615u64,
-        incarnation: 18446744073709551615u64)
-    let mut issued = store.scan(reader, snap, orders.genesis, Included(first), Included(
-        last)) ?=> |_| Storage
+    let last = GenesisRecipient(
+        place,
+        node: 18446744073709551615u64,
+        incarnation: 18446744073709551615u64,
+    )
+    let mut issued = store.scan(reader, snap, orders.genesis, Included(first), Included(last))
+        ?=> |_| Storage
     let mut count = 0u64
     while let Some((_, generation)) = store.next(reader, mut issued) ?=> |_| Storage {
         highest = std.order.max(highest, generation)
@@ -387,10 +534,15 @@ pub fn record_removal(mut db: store.Db, control: ControlTables, orders: Delivery
         Removed
     }
     let record = Removal(generation, phase, outstanding: count)
-    let ran = store.run(mut db, None, (store.copy_env(control.removals), place, take record), fn(
-        mut tx, e) -> Result[(), store.Error] {
-        store.put(mut tx, e.0, e.1, clone(e.2))
-    }) ?=> |_| Storage
+    let ran = store.run(
+        mut db,
+        None,
+        (store.copy_env(control.removals), place, take record),
+        fn(mut tx, e) -> Result[(), store.Error] {
+            store.put(mut tx, e.0, e.1, clone(e.2))
+        },
+    )
+        ?=> |_| Storage
     let Committed(take done) = take ran else {
         return Error(Storage)
     }
@@ -401,22 +553,37 @@ pub fn record_removal(mut db: store.Db, control: ControlTables, orders: Delivery
 // The catalog key is enrolled by the controller's join transaction. A relay can repeat
 // this datagram after a link restart. Only the first receipt for this recipient changes
 // the outstanding count, in the same commit that stores its signature.
-fn receive_fence(mut db: store.Db, mut c: Control, orders: DeliveryTables, who: GenesisRecipient,
-    generation: u64, sig: Bytes) -> Result[(), MoveError] waits {
+fn receive_fence(
+    mut db: store.Db,
+    mut c: Control,
+    orders: DeliveryTables,
+    who: GenesisRecipient,
+    generation: u64,
+    sig: Bytes,
+) -> Result[(), MoveError] waits {
     let snap = store.snapshot(db)
     let reader = store.reader(db, 0u64) ?=> |_| Storage
     let Some(key) = store.get(reader, snap, orders.catalog_keys, who.node) ?=> |_| Storage else {
         return Ok(())
     }
-    if !ed25519.verify(key,
-        platform.fence_receipt_message(who.place, who.node, who.incarnation, generation), sig) {
+    if !ed25519.verify(
+        key,
+        platform.fence_receipt_message(who.place, who.node, who.incarnation, generation),
+        sig,
+    ) {
         return Ok(())
     }
     finish_fence(mut db, mut c, orders, who, generation, CatalogFence(store.copy_env(sig)))
 }
 
-fn finish_fence(mut db: store.Db, mut c: Control, orders: DeliveryTables, who: GenesisRecipient,
-    generation: u64, take evidence: FenceEvidence) -> Result[(), MoveError] waits {
+fn finish_fence(
+    mut db: store.Db,
+    mut c: Control,
+    orders: DeliveryTables,
+    who: GenesisRecipient,
+    generation: u64,
+    take evidence: FenceEvidence,
+) -> Result[(), MoveError] waits {
     let snap = store.snapshot(db)
     let control = view c.tables
     let reader = store.reader(db, 0u64) ?=> |_| Storage
@@ -441,11 +608,16 @@ fn finish_fence(mut db: store.Db, mut c: Control, orders: DeliveryTables, who: G
     if next.outstanding == 0 {
         next.phase = ReadyToErase
     }
-    let ran = store.run(mut db, None, (store.copy_env(control), who, take evidence, take next), fn(
-        mut tx, e) -> Result[(), store.Error] {
-        store.put(mut tx, e.0.fences, e.1, clone(e.2))?
-        store.put(mut tx, e.0.removals, e.1.place, clone(e.3))
-    }) ?=> |_| Storage
+    let ran = store.run(
+        mut db,
+        None,
+        (store.copy_env(control), who, take evidence, take next),
+        fn(mut tx, e) -> Result[(), store.Error] {
+            store.put(mut tx, e.0.fences, e.1, clone(e.2))?
+            store.put(mut tx, e.0.removals, e.1.place, clone(e.3))
+        },
+    )
+        ?=> |_| Storage
     let Committed(take done) = take ran else {
         return Error(Storage)
     }
@@ -457,8 +629,13 @@ fn finish_fence(mut db: store.Db, mut c: Control, orders: DeliveryTables, who: G
     Ok(())
 }
 
-pub fn fence_pump(mut c: Control, d: Deliveries, mut db: store.Db, mut hub: host_links.HostLinks,
-    clock: Clock) -> Result[(), MoveError] waits {
+pub fn fence_pump(
+    mut c: Control,
+    d: Deliveries,
+    mut db: store.Db,
+    mut hub: host_links.HostLinks,
+    clock: Clock,
+) -> Result[(), MoveError] waits {
     let now = host.mono_ns(clock)
     if map.len(c.fencing) == 0 || now - c.fences_sent_ns < ASSIGN_RESEND_NS {
         return Ok(())
@@ -470,24 +647,32 @@ pub fn fence_pump(mut c: Control, d: Deliveries, mut db: store.Db, mut hub: host
     for (place, generation) in c.fencing {
         request_nonuse(d, c.tables, mut db, mut hub, clock, place, generation)?
         let first = GenesisRecipient(place, node: 0, incarnation: 0)
-        let last = GenesisRecipient(place, node: 18446744073709551615u64,
-            incarnation: 18446744073709551615u64)
-        let mut rows = store.scan(reader, snap, d.tables.genesis, Included(first), Included(
-            last)) ?=> |_| Storage
+        let last = GenesisRecipient(
+            place,
+            node: 18446744073709551615u64,
+            incarnation: 18446744073709551615u64,
+        )
+        let mut rows = store.scan(reader, snap, d.tables.genesis, Included(first), Included(last))
+            ?=> |_| Storage
         while let Some((who, _)) = store.next(reader, mut rows) ?=> |_| Storage {
             if let Some(_) = store.get(reader, snap, c.tables.fences, who) ?=> |_| Storage {
                 continue
             }
-            if let Some(revision) = store.get(reader, snap, c.tables.revoked_buckets,
-                who.node) ?=> |_| Storage {
+            if let Some(
+                revision,
+            ) = store.get(reader, snap, c.tables.revoked_buckets, who.node) ?=> |_| Storage {
                 list.push(mut evicted, (who, generation, revision))
                 continue
             }
             if !host_links.connected(hub, who.node) {
                 continue
             }
-            let message = platform.genesis_fence_message(place, who.node, who.incarnation,
-                generation)
+            let message = platform.genesis_fence_message(
+                place,
+                who.node,
+                who.incarnation,
+                generation,
+            )
             let Some(take sig) = sign_bytes(d.signer, message) else {
                 return Error(Storage)
             }
@@ -505,25 +690,33 @@ pub type FenceEvidence: codec + send = CatalogFence(Bytes) | RevokedBucket(u64)
 // Only the administrative listener can submit this request. A roster revocation
 // disconnects the Fleet link. The operator separately confirms that the external
 // Bucket authority for this node has been revoked.
-fn confirm_bucket_revoked(mut db: store.Db, tables: ControlTables, cell: store.Cell[
-    fleet_kernel.roster.Roster], node: u64) -> Result[OperatorAnswer, MoveError] waits {
-    let written = store.run(mut db, None,
-        (store.copy_env(cell), store.copy_env(tables.revoked_buckets), node), fn(mut tx, e) ->
-        Result[OperatorAnswer, store.Error] {
-        let Some(roster) = store.cell_fetch(tx, e.0)? else {
-            return Ok(UnknownNode(e.2))
-        }
-        let Some(member) = fleet_kernel.roster.lookup(roster, e.2) else {
-            return Ok(UnknownNode(e.2))
-        }
-        if member.status != Revoked {
-            return Ok(MustRevokeNode(e.2))
-        }
-        if store.fetch(tx, e.1, e.2)? != Some(member.revision) {
-            store.put(mut tx, e.1, e.2, member.revision)?
-        }
-        Ok(BucketRevocationRecorded(e.2, member.revision))
-    }) ?=> |_| Storage
+fn confirm_bucket_revoked(
+    mut db: store.Db,
+    tables: ControlTables,
+    cell: store.Cell[fleet_kernel.roster.Roster],
+    node: u64,
+) -> Result[OperatorAnswer, MoveError] waits {
+    let written = store.run(
+        mut db,
+        None,
+        (store.copy_env(cell), store.copy_env(tables.revoked_buckets), node),
+        fn(mut tx, e) -> Result[OperatorAnswer, store.Error] {
+            let Some(roster) = store.cell_fetch(tx, e.0)? else {
+                return Ok(UnknownNode(e.2))
+            }
+            let Some(member) = fleet_kernel.roster.lookup(roster, e.2) else {
+                return Ok(UnknownNode(e.2))
+            }
+            if member.status != Revoked {
+                return Ok(MustRevokeNode(e.2))
+            }
+            if store.fetch(tx, e.1, e.2)? != Some(member.revision) {
+                store.put(mut tx, e.1, e.2, member.revision)?
+            }
+            Ok(BucketRevocationRecorded(e.2, member.revision))
+        },
+    )
+        ?=> |_| Storage
     let Committed(take done) = take written else {
         return Error(Storage)
     }
@@ -533,8 +726,14 @@ fn confirm_bucket_revoked(mut db: store.Db, tables: ControlTables, cell: store.C
 
 // Keep the verified Finish receipt with exactly the designation it completes. Losing the
 // eraser after this commit does not lose the right to retry the independent Bucket read.
-fn receive_erased(mut db: store.Db, mut c: Control, orders: DeliveryTables, who: GenesisRecipient,
-    generation: u64, sig: Bytes) -> Result[(), MoveError] waits {
+fn receive_erased(
+    mut db: store.Db,
+    mut c: Control,
+    orders: DeliveryTables,
+    who: GenesisRecipient,
+    generation: u64,
+    sig: Bytes,
+) -> Result[(), MoveError] waits {
     let snap = store.snapshot(db)
     if !(genesis_history_complete(snap) ?=> |_| Storage) {
         return Ok(())
@@ -546,13 +745,16 @@ fn receive_erased(mut db: store.Db, mut c: Control, orders: DeliveryTables, who:
     if removal.phase != Erasing || removal.outstanding != 0 || removal.generation != generation {
         return Ok(())
     }
-    let Some(saved) = store.get(reader, snap, c.tables.erase_orders,
-        who.place) ?=> |_| Storage else {
+    let Some(
+        saved,
+    ) = store.get(reader, snap, c.tables.erase_orders, who.place) ?=> |_| Storage else {
         return Ok(())
     }
     let mut job = saved
-    if job.order.place != who.place || job.order.node != who.node || job.order.incarnation !=
-        who.incarnation || job.order.generation != generation {
+    if job.order.place != who.place
+        || job.order.node != who.node
+        || job.order.incarnation != who.incarnation
+        || job.order.generation != generation {
         return Ok(())
     }
     let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
@@ -563,24 +765,33 @@ fn receive_erased(mut db: store.Db, mut c: Control, orders: DeliveryTables, who:
     let Some(key) = store.get(reader, snap, orders.catalog_keys, who.node) ?=> |_| Storage else {
         return Ok(())
     }
-    if !ed25519.verify(key, platform.remove_receipt_message(host_assignment(job.order), job.claim),
-        sig) {
+    if !ed25519.verify(
+        key,
+        platform.remove_receipt_message(host_assignment(job.order), job.claim),
+        sig,
+    ) {
         return Ok(())
     }
     if option.is_none(job.receipt) {
         job.receipt = Some(clone(sig))
-        let written = store.run(mut db, None, (store.copy_env(c.tables.erase_orders), who.place,
-            (clone(job) : EraseDelivery)), fn(mut tx, e) -> Result[bool, store.Error] {
-            let Some(current) = store.fetch(tx, e.0, e.1)? else {
-                return Ok(false)
-            }
-            if current.order != e.2.order || current.claim != e.2.claim || option.is_some(
-                current.receipt) {
-                return Ok(false)
-            }
-            store.put(mut tx, e.0, e.1, clone(e.2))?
-            Ok(true)
-        }) ?=> |_| Storage
+        let written = store.run(
+            mut db,
+            None,
+            (store.copy_env(c.tables.erase_orders), who.place, (clone(job) : EraseDelivery)),
+            fn(mut tx, e) -> Result[bool, store.Error] {
+                let Some(current) = store.fetch(tx, e.0, e.1)? else {
+                    return Ok(false)
+                }
+                if current.order != e.2.order
+                    || current.claim != e.2.claim
+                    || option.is_some(current.receipt) {
+                    return Ok(false)
+                }
+                store.put(mut tx, e.0, e.1, clone(e.2))?
+                Ok(true)
+            },
+        )
+            ?=> |_| Storage
         let Committed(done) = written else {
             return Error(Storage)
         }
@@ -593,8 +804,12 @@ fn receive_erased(mut db: store.Db, mut c: Control, orders: DeliveryTables, who:
     Ok(())
 }
 
-fn settle_erased(mut db: store.Db, mut c: Control, removal: Removal, job: EraseDelivery) -> Result[
-    bool, MoveError] waits {
+fn settle_erased(
+    mut db: store.Db,
+    mut c: Control,
+    removal: Removal,
+    job: EraseDelivery,
+) -> Result[bool, MoveError] waits {
     if option.is_none(job.receipt) {
         return Ok(false)
     }
@@ -611,25 +826,32 @@ fn settle_erased(mut db: store.Db, mut c: Control, removal: Removal, job: EraseD
     }
     let mut completed: Removal = clone(removal)
     completed.phase = Removed
-    let ran = store.run(mut db, None, (store.copy_env(c.tables), place, take completed,
-        store.copy_env(job)), fn(mut tx, e) -> Result[bool, store.Error] {
-        let Some(current) = store.fetch(tx, e.0.erase_orders, e.1)? else {
-            return Ok(false)
-        }
-        if current.order != e.3.order || current.claim != e.3.claim || current.receipt !=
-            e.3.receipt {
-            return Ok(false)
-        }
-        let Some(pending) = store.fetch(tx, e.0.removals, e.1)? else {
-            return Ok(false)
-        }
-        if pending.phase != Erasing || pending.generation != e.2.generation ||
-            pending.outstanding != 0 {
-            return Ok(false)
-        }
-        store.put(mut tx, e.0.removals, e.1, clone(e.2))?
-        Ok(true)
-    }) ?=> |_| Storage
+    let ran = store.run(
+        mut db,
+        None,
+        (store.copy_env(c.tables), place, take completed, store.copy_env(job)),
+        fn(mut tx, e) -> Result[bool, store.Error] {
+            let Some(current) = store.fetch(tx, e.0.erase_orders, e.1)? else {
+                return Ok(false)
+            }
+            if current.order != e.3.order
+                || current.claim != e.3.claim
+                || current.receipt != e.3.receipt {
+                return Ok(false)
+            }
+            let Some(pending) = store.fetch(tx, e.0.removals, e.1)? else {
+                return Ok(false)
+            }
+            if pending.phase != Erasing
+                || pending.generation != e.2.generation
+                || pending.outstanding != 0 {
+                return Ok(false)
+            }
+            store.put(mut tx, e.0.removals, e.1, clone(e.2))?
+            Ok(true)
+        },
+    )
+        ?=> |_| Storage
     let Committed(take done) = take ran else {
         return Error(Storage)
     }
@@ -647,15 +869,21 @@ pub type EraseDelivery: codec + send {
     receipt: Option[Bytes]
 }
 
-fn eraser_node(c: Control, db: store.Db, hub: host_links.HostLinks, group: String, holder: u64) ->
-    Result[Option[(u64, u64)], MoveError] waits {
+fn eraser_node(
+    c: Control,
+    db: store.Db,
+    hub: host_links.HostLinks,
+    group: String,
+    holder: u64,
+) -> Result[Option[(u64, u64)], MoveError] waits {
     let mut other: Option[(u64, u64)] = None
     for m in host_links.member_rows(hub) {
         if m.status != Serving || !host_links.connected(hub, m.node) {
             continue
         }
-        let Some(row) = registered(db, c.tables, m.node, GroupRegistration(string.from(
-            group)))? else {
+        let Some(
+            row,
+        ) = registered(db, c.tables, m.node, GroupRegistration(string.from(group)))? else {
             continue
         }
         if row.incarnation != m.incarnation {
@@ -673,11 +901,18 @@ fn eraser_node(c: Control, db: store.Db, hub: host_links.HostLinks, group: Strin
     Ok(other)
 }
 
-fn record_erase_order(mut c: Control, d: Deliveries, mut db: store.Db, hub: host_links.HostLinks,
-    place: u64, removal: Removal) -> Result[Option[EraseDelivery], MoveError] waits {
+fn record_erase_order(
+    mut c: Control,
+    d: Deliveries,
+    mut db: store.Db,
+    hub: host_links.HostLinks,
+    place: u64,
+    removal: Removal,
+) -> Result[Option[EraseDelivery], MoveError] waits {
     let snap = store.snapshot(db)
-    if removal.phase != ReadyToErase || removal.outstanding != 0 || !(genesis_history_complete(
-        snap) ?=> |_| Storage) {
+    if removal.phase != ReadyToErase
+        || removal.outstanding != 0
+        || !(genesis_history_complete(snap) ?=> |_| Storage) {
         return Ok(None)
     }
     let reader = store.reader(db, 1048576u64) ?=> |_| Storage
@@ -703,8 +938,11 @@ fn record_erase_order(mut c: Control, d: Deliveries, mut db: store.Db, hub: host
     let mut client = take held
     let current = store.head_view(mut client, bound_store, HEAD_OP_MS)
     map.insert(mut c.heads, place, take client)
-    let (id, pair, step): (Option[store.StoreId], Option[store.Claim], platform.EraseStep) =
-        match current {
+    let (
+        id,
+        pair,
+        step,
+    ): (Option[store.StoreId], Option[store.Claim], platform.EraseStep) = match current {
         Ok(take seen) => (Some(seen.store), Some(clone(seen.claim)), Detach),
         Error(NotFound) if bound_store == None => {
             if !streams_proven(db, d.tables, place)? {
@@ -716,27 +954,44 @@ fn record_erase_order(mut c: Control, d: Deliveries, mut db: store.Db, hub: host
     }
     let mut attempt: Bytes = list.with_capacity(16)
     host.random(d.signer.random, mut attempt)
-    let auth = store.ClaimAuth(expect: take pair, expect_progress: None, attempt: take attempt,
-        class: Permit)
+    let auth = store.ClaimAuth(
+        expect: take pair,
+        expect_progress: None,
+        attempt: take attempt,
+        class: Permit,
+    )
     let claim = platform.EraseClaim(designation: 1u64, step, store: id, auth: take auth)
     let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
     let mut raw: Bytes = list.new()
     std.codec.encode(codec, mut raw, claim) ?=> |_| Storage
-    let order = Order(group: clone(last.order.group), place, node, incarnation,
-        generation: removal.generation)
+    let order = Order(
+        group: clone(last.order.group),
+        place,
+        node,
+        incarnation,
+        generation: removal.generation,
+    )
     let Some(take signature) = sign_remove(d.signer, order, raw) else {
         return Error(Storage)
     }
-    let dispatch = EraseDelivery(order: take order, claim: take raw, signature: take signature,
-        receipt: None)
+    let dispatch = EraseDelivery(
+        order: take order,
+        claim: take raw,
+        signature: take signature,
+        receipt: None,
+    )
     let mut next = removal
     next.phase = Erasing
-    let ran = store.run(mut db, None,
-        (store.copy_env(c.tables), place, take next, (clone(dispatch) : EraseDelivery)), fn(mut tx,
-        e) -> Result[(), store.Error] {
-        store.put(mut tx, e.0.removals, e.1, clone(e.2))?
-        store.put(mut tx, e.0.erase_orders, e.1, clone(e.3))
-    }) ?=> |_| Storage
+    let ran = store.run(
+        mut db,
+        None,
+        (store.copy_env(c.tables), place, take next, (clone(dispatch) : EraseDelivery)),
+        fn(mut tx, e) -> Result[(), store.Error] {
+            store.put(mut tx, e.0.removals, e.1, clone(e.2))?
+            store.put(mut tx, e.0.erase_orders, e.1, clone(e.3))
+        },
+    )
+        ?=> |_| Storage
     let Committed(take done) = take ran else {
         return Error(Storage)
     }
@@ -756,8 +1011,14 @@ pub type DetachedHead: codec + send {
 
 // One head read against the durable observation. The first read that finds the removal
 // head records it and authorizes nothing. A later read must find that exact pair.
-fn recheck_detached(mut c: Control, mut db: store.Db, place: u64, generation: u64,
-    id: store.StoreId, auth: store.ClaimAuth) -> Result[bool, MoveError] waits {
+fn recheck_detached(
+    mut c: Control,
+    mut db: store.Db,
+    place: u64,
+    generation: u64,
+    id: store.StoreId,
+    auth: store.ClaimAuth,
+) -> Result[bool, MoveError] waits {
     attach_head(mut c, place)?
     let Some(take held) = map.remove(mut c.heads, place) else {
         return Ok(false)
@@ -771,15 +1032,28 @@ fn recheck_detached(mut c: Control, mut db: store.Db, place: u64, generation: u6
     let reader = store.reader(db, 1048576u64) ?=> |_| Storage
     let snap = store.snapshot(db)
     if let Some(recorded) = store.get(reader, snap, c.tables.detached, place) ?=> |_| Storage {
-        return Ok(recorded.generation == generation && recorded.store == id && recorded.pair ==
-            pair && recorded.attempt == auth.attempt)
+        return Ok(
+            recorded.generation == generation
+                && recorded.store == id
+                && recorded.pair == pair
+                && recorded.attempt == auth.attempt,
+        )
     }
-    let observed = DetachedHead(generation, store: id, pair: take pair,
-        attempt: clone(auth.attempt))
-    let ran = store.run(mut db, None, (store.copy_env(c.tables.detached), place, take observed), fn(
-        mut tx, e) -> Result[(), store.Error] {
-        store.put(mut tx, e.0, e.1, clone(e.2))
-    }) ?=> |_| Storage
+    let observed = DetachedHead(
+        generation,
+        store: id,
+        pair: take pair,
+        attempt: clone(auth.attempt),
+    )
+    let ran = store.run(
+        mut db,
+        None,
+        (store.copy_env(c.tables.detached), place, take observed),
+        fn(mut tx, e) -> Result[(), store.Error] {
+            store.put(mut tx, e.0, e.1, clone(e.2))
+        },
+    )
+        ?=> |_| Storage
     let Committed(done) = ran else {
         return Error(Storage)
     }
@@ -789,8 +1063,13 @@ fn recheck_detached(mut c: Control, mut db: store.Db, place: u64, generation: u6
 
 // The exact detached head has been read twice. The final order waits for the stream
 // barrier over the frozen inventory, and Detach repeats until then.
-fn resume_erase_order(mut c: Control, d: Deliveries, mut db: store.Db, place: u64,
-    removal: Removal) -> Result[Option[EraseDelivery], MoveError] waits {
+fn resume_erase_order(
+    mut c: Control,
+    d: Deliveries,
+    mut db: store.Db,
+    place: u64,
+    removal: Removal,
+) -> Result[Option[EraseDelivery], MoveError] waits {
     let reader = store.reader(db, 1048576u64) ?=> |_| Storage
     let snap = store.snapshot(db)
     let Some(prior) = store.get(reader, snap, c.tables.erase_orders, place) ?=> |_| Storage else {
@@ -816,10 +1095,14 @@ fn resume_erase_order(mut c: Control, d: Deliveries, mut db: store.Db, place: u6
     let Some(active) = store.get(reader, snap, c.tables.places, place) ?=> |_| Storage else {
         return Ok(Some(take prior))
     }
-    let holder = GenesisRecipient(place, node: active.kernel.incumbent_node,
-        incarnation: active.kernel.incumbent_incarnation)
-    if active.kernel.next_attempt_seq != 1 || !(genesis_history_complete(snap) ?=> |_| Storage) ||
-        (store.get(reader, snap, d.tables.genesis, holder) ?=> |_| Storage) == None {
+    let holder = GenesisRecipient(
+        place,
+        node: active.kernel.incumbent_node,
+        incarnation: active.kernel.incumbent_incarnation,
+    )
+    if active.kernel.next_attempt_seq != 1
+        || !(genesis_history_complete(snap) ?=> |_| Storage)
+        || (store.get(reader, snap, d.tables.genesis, holder) ?=> |_| Storage) == None {
         return Ok(Some(take prior))
     }
     let mut final_claim = take claim
@@ -830,13 +1113,21 @@ fn resume_erase_order(mut c: Control, d: Deliveries, mut db: store.Db, place: u6
     let Some(take sig) = sign_remove(d.signer, prior.order, raw) else {
         return Error(Storage)
     }
-    let next = EraseDelivery(order: clone(prior.order), claim: take raw, signature: take sig,
-        receipt: None)
-    let ran = store.run(mut db, None,
-        (store.copy_env(c.tables.erase_orders), place, (clone(next) : EraseDelivery)), fn(mut tx,
-        e) -> Result[(), store.Error] {
-        store.put(mut tx, e.0, e.1, clone(e.2))
-    }) ?=> |_| Storage
+    let next = EraseDelivery(
+        order: clone(prior.order),
+        claim: take raw,
+        signature: take sig,
+        receipt: None,
+    )
+    let ran = store.run(
+        mut db,
+        None,
+        (store.copy_env(c.tables.erase_orders), place, (clone(next) : EraseDelivery)),
+        fn(mut tx, e) -> Result[(), store.Error] {
+            store.put(mut tx, e.0, e.1, clone(e.2))
+        },
+    )
+        ?=> |_| Storage
     let Committed(done) = ran else {
         return Error(Storage)
     }
@@ -844,8 +1135,13 @@ fn resume_erase_order(mut c: Control, d: Deliveries, mut db: store.Db, place: u6
     Ok(Some(take next))
 }
 
-pub fn erase_pump(mut c: Control, d: Deliveries, mut db: store.Db, mut hub: host_links.HostLinks,
-    clock: Clock) -> Result[(), MoveError] waits {
+pub fn erase_pump(
+    mut c: Control,
+    d: Deliveries,
+    mut db: store.Db,
+    mut hub: host_links.HostLinks,
+    clock: Clock,
+) -> Result[(), MoveError] waits {
     let now = host.mono_ns(clock)
     if map.len(c.erases) == 0 || now - c.erases_sent_ns < ASSIGN_RESEND_NS {
         return Ok(())
@@ -868,8 +1164,12 @@ pub fn erase_pump(mut c: Control, d: Deliveries, mut db: store.Db, mut hub: host
             _ => None,
         }
         if let Some(take dispatch) = take work {
-            let EraseDelivery(order: take order, claim: take claim, signature: take signature, ..) =
-                take dispatch
+            let EraseDelivery(
+                order: take order,
+                claim: take claim,
+                signature: take signature,
+                ..,
+            ) = take dispatch
             let dst = order.node
             send(mut hub, dst, 0, EraseOrder(take order, take claim, take signature))
         }

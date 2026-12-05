@@ -49,9 +49,13 @@ fn check_cut_resident(db: Db, delta: HolderDelta, account: u64) -> Result[(), Er
         RestoreFold => Ok(()),
         RemoveHead(_) => Ok(()),
         RemovePins(_) => Ok(()),
-        _ => failure_result_from_rep(catalog.over_ceiling(account, txn.resident_with_credit(
-            txn.memory_row_allowance(db.accounting.ceiling, cut_pager_reserve(db, delta)),
-            db.call_streams.keyed_credit))),
+        _ => failure_result_from_rep(catalog.over_ceiling(
+            account,
+            txn.resident_with_credit(
+                txn.memory_row_allowance(db.accounting.ceiling, cut_pager_reserve(db, delta)),
+                db.call_streams.keyed_credit,
+            ),
+        )),
     }
 }
 
@@ -63,10 +67,21 @@ fn cut_input(db: Db, delta: HolderDelta) -> manifest.CutInput[in db, in delta] {
         RemoveHead(slot) => CutRemoveHead(slot),
         AddPin(held) => CutAddPin(view held, held.owner != ImportPin && !pin_shares_head(db, held)),
         RemovePins(slots) => CutRemovePins(view slots),
-        ReplacePin(slot, held) => CutReplacePin(slot, view held, held.owner != ImportPin &&
-            !pin_shares_head(db, held)),
-        ReplaceMain(main, removed) => CutReplaceMain(view main.roots, main.head, main.at,
-            main.tables, removed, main.drop_pin),
+        ReplacePin(
+            slot,
+            held,
+        ) => CutReplacePin(slot, view held, held.owner != ImportPin && !pin_shares_head(db, held)),
+        ReplaceMain(
+            main,
+            removed,
+        ) => CutReplaceMain(
+            view main.roots,
+            main.head,
+            main.at,
+            main.tables,
+            removed,
+            main.drop_pin,
+        ),
     }
     // A catch-up round copies every segment OLD wrote from the lease's first;
     // an active scrub tour also leases the live segments it captured.
@@ -91,33 +106,67 @@ fn cut_input(db: Db, delta: HolderDelta) -> manifest.CutInput[in db, in delta] {
         Some(state) => manifest.pack_restore_origin(state.packs),
         None => None,
     }
-    manifest.CutInput(heads: pages.holder_heads(db.holders), pins: pages.holder_pins(db.holders),
-        change: change, record_bytes: pages.holder_record_bytes(db.holders), lease_span: lease_span,
-        store: store_key_to_rep(db.store), limits: limits_to_rep(db.limits),
-        streams_max: db.call_streams.streams_max, fence: catalog.current_fence(db.schema),
-        binding_id: binding_id, origin: origin, next_branch: pages.holder_next_branch(db.holders),
-        next_table: catalog.next_table_id(db.schema))
+    manifest.CutInput(
+        heads: pages.holder_heads(db.holders),
+        pins: pages.holder_pins(db.holders),
+        change: change,
+        record_bytes: pages.holder_record_bytes(db.holders),
+        lease_span: lease_span,
+        store: store_key_to_rep(db.store),
+        limits: limits_to_rep(db.limits),
+        streams_max: db.call_streams.streams_max,
+        fence: catalog.current_fence(db.schema),
+        binding_id: binding_id,
+        origin: origin,
+        next_branch: pages.holder_next_branch(db.holders),
+        next_table: catalog.next_table_id(db.schema),
+    )
 }
 
 fn cut_participants(db: Db, delta: HolderDelta) -> Result[manifest.CutParticipants, Error] {
     failure_result_from_rep(manifest.cut_participants(cut_input(db, delta)))
 }
 
-fn fill_cut_manifest(mut raw: Bytes, db: Db, delta: HolderDelta, published: List[pages.Roots],
-    generation: u64, seq: u64, prev_first: u64, layout: manifest.PagedCutLayout, next_stamp: u64,
-    account: u64, write_seal: scoped fn(mut Bytes, format.DiskContext, u32) -> Result[(),
-    Error] waits) -> Result[(), Error] waits {
+fn fill_cut_manifest(
+    mut raw: Bytes,
+    db: Db,
+    delta: HolderDelta,
+    published: List[pages.Roots],
+    generation: u64,
+    seq: u64,
+    prev_first: u64,
+    layout: manifest.PagedCutLayout,
+    next_stamp: u64,
+    account: u64,
+    write_seal: scoped fn(mut Bytes, format.DiskContext, u32) -> Result[(), Error] waits,
+) -> Result[(), Error] waits {
     let account_tiered = failure_result_from_rep(pager.cut_tiered_account(published))?
-    failure_result_from_rep(manifest.fill_cut_manifest(mut raw, cut_input(db, delta), published,
-        generation, seq, prev_first, layout, next_stamp, account, account_tiered, scoped fn(
-        mut output: Bytes, context: format.DiskContext, fence: u32) -> Result[(),
-        types.Failure] waits {
-        failure_result_to_rep(write_seal(mut output, context, fence))
-    }))
+    failure_result_from_rep(manifest.fill_cut_manifest(
+        mut raw,
+        cut_input(db, delta),
+        published,
+        generation,
+        seq,
+        prev_first,
+        layout,
+        next_stamp,
+        account,
+        account_tiered,
+        scoped fn(
+            mut output: Bytes,
+            context: format.DiskContext,
+            fence: u32,
+        ) -> Result[(), types.Failure] waits {
+            failure_result_to_rep(write_seal(mut output, context, fence))
+        },
+    ))
 }
 
-fn disk_cut_state(mut db: Db, take delta: HolderDelta, write_seal: scoped fn(mut Bytes,
-    format.DiskContext, u32) -> Result[(), Error] waits) -> Result[Ticket, Error] waits {
+fn disk_cut_state(
+    mut db: Db,
+    take delta: HolderDelta,
+    write_seal: scoped fn(mut Bytes, format.DiskContext, u32) -> Result[(), Error] waits,
+) -> Result[Ticket, Error] waits {
     let mut timing: Option[CutTiming] = None
     disk_cut_timed(mut db, take delta, write_seal, mut timing)
 }

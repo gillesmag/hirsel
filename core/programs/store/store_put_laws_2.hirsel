@@ -29,9 +29,12 @@ fn agg_row(id: u32, group: u64, members: u64, sum: u64) -> Result[(Bytes, Bytes)
 }
 
 // The fold: rows k <= `upto` (every row when `upto` is None) of the model.
-fn agg_expected(id: u32, model: List[Option[u64]], upto: Option[u64]) -> Result[List[(Bytes,
-    Bytes)], Error] {
-    let groups: Inline[u64, 7] =[0, 1, 2, 10, 11, 12, 13]
+fn agg_expected(
+    id: u32,
+    model: List[Option[u64]],
+    upto: Option[u64],
+) -> Result[List[(Bytes, Bytes)], Error] {
+    let groups: Inline[u64, 7] = [0, 1, 2, 10, 11, 12, 13]
     let mut out: List[(Bytes, Bytes)] = list.new()
     for group in groups {
         let mut members = 0u64
@@ -65,12 +68,16 @@ fn agg_expected(id: u32, model: List[Option[u64]], upto: Option[u64]) -> Result[
 
 fn agg_stored(db: Db, id: u32) -> Result[List[(Bytes, Bytes)], Error] {
     let s = snapshot(db)
-    let mut cursor = byte_cursor(s.roots.collections, Included(failure_result_from_rep(
-        catalog.prefix(id))?), failure_result_from_rep(catalog.prefix(id + 1))?)?
+    let mut cursor = byte_cursor(
+        s.roots.collections,
+        Included(failure_result_from_rep(catalog.prefix(id))?),
+        failure_result_from_rep(catalog.prefix(id + 1))?,
+    )?
     let mut out: List[(Bytes, Bytes)] = list.new()
     // Unbounded: walks a cursor until its rows run out.
-    while let Some((take key, value)) = failure_result_from_rep(catalog.next_bytes(
-        mut cursor))? forever {
+    while let Some(
+        (take key, value),
+    ) = failure_result_from_rep(catalog.next_bytes(mut cursor))? forever {
         list.push(mut out, (take key, failure_result_from_rep(types.copied(value))?))
     }
     Ok(take out)
@@ -79,8 +86,10 @@ fn agg_stored(db: Db, id: u32) -> Result[List[(Bytes, Bytes)], Error] {
 // The rows the aggregate claims: None for all (Public), Some(c) for rows
 // k <= c, and an empty model before the first chunk.
 fn agg_claimed(db: Db, a: Aggregate[u64]) -> Result[Option[Option[u64]], Error] {
-    let record = catalog_entry_in(pages.holder_heads(db.holders)[0].roots.catalog,
-        a.groups.catalog_key)?
+    let record = catalog_entry_in(
+        pages.holder_heads(db.holders)[0].roots.catalog,
+        a.groups.catalog_key,
+    )?
     match catalog_index(record)?.state {
         Public => Ok(None),
         Backfilling(Some(cursor)) => {
@@ -91,8 +100,12 @@ fn agg_claimed(db: Db, a: Aggregate[u64]) -> Result[Option[Option[u64]], Error] 
     }
 }
 
-fn agg_check(db: Db, a: Aggregate[u64], model: List[Option[u64]], take what: String) -> Result[(),
-    Error] {
+fn agg_check(
+    db: Db,
+    a: Aggregate[u64],
+    model: List[Option[u64]],
+    take what: String,
+) -> Result[(), Error] {
     let expected = match agg_claimed(db, a)? {
         None => agg_expected(a.groups.id, model, None)?,
         Some(Some(cursor_key)) => agg_expected(a.groups.id, model, Some(cursor_key))?,
@@ -116,15 +129,20 @@ fn agg_open(c: Clock) -> Result[(Db, Table[u64, u64], Aggregate[u64]), Error] wa
 }
 
 fn agg_write(mut db: Db, t: Table[u64, u64], k: u64, v: Option[u64]) -> Result[(), Error] waits {
-    let ran = run(mut db, None, (copy_env(t), k, v), fn(mut tx, input) -> Result[(), Error] {
-        match input.2 {
-            Some(value) => put(mut tx, input.0, input.1, value),
-            None => {
-                let _ = delete(mut tx, input.0, input.1)?
-                Ok(())
-            },
-        }
-    })?
+    let ran = run(
+        mut db,
+        None,
+        (copy_env(t), k, v),
+        fn(mut tx, input) -> Result[(), Error] {
+            match input.2 {
+                Some(value) => put(mut tx, input.0, input.1, value),
+                None => {
+                    let _ = delete(mut tx, input.0, input.1)?
+                    Ok(())
+                },
+            }
+        },
+    )?
     match take ran {
         Committed(_) => Ok(()),
         _ => Error(MigrationFault),
@@ -132,9 +150,14 @@ fn agg_write(mut db: Db, t: Table[u64, u64], k: u64, v: Option[u64]) -> Result[(
 }
 
 fn agg_totals(mut db: Db, a: Aggregate[u64], g: u64) -> Result[Result[Totals, Error], Error] waits {
-    let ran = run(mut db, None, (copy_env(a), g), fn(mut tx, input) -> Result[Totals, Error] {
-        totals(tx, input.0, input.1)
-    })?
+    let ran = run(
+        mut db,
+        None,
+        (copy_env(a), g),
+        fn(mut tx, input) -> Result[Totals, Error] {
+            totals(tx, input.0, input.1)
+        },
+    )?
     match take ran {
         Committed(Done(value: take found, ..)) => Ok(Ok(take found)),
         Aborted(Undone(value: take problem, ..)) => Ok(Error(take problem)),
@@ -230,7 +253,7 @@ fn agg_case(c: Clock, seed: u64, initial: u64) -> Result[(), Error] waits {
 
 @test
 fn test_aggregate_fold_law(c: Clock) -> Result[(), Error] waits {
-    let initials: Inline[u64, 4] =[0, 1, 17, 40]
+    let initials: Inline[u64, 4] = [0, 1, 17, 40]
     for initial in initials {
         for seed in 0u64 .. 8 {
             agg_case(c, seed * 7919 + initial, initial)?
@@ -261,8 +284,10 @@ fn test_aggregate_moves_and_empties_groups(c: Clock) -> Result[(), Error] waits 
     if agg_stored(db, a.groups.id)? != expected {
         fail("L-AG: moved and emptied groups hold the hand totals")
     }
-    let hand: Inline[(u64, u64, u64), 7] =[(0, 0, 0), (1, 1, 8), (2, 1, 3), (10, 0, 0), (11, 0, 0),
-        (12, 1, 1), (13, 1, 3)]
+    let hand: Inline[
+        (u64, u64, u64),
+        7,
+    ] = [(0, 0, 0), (1, 1, 8), (2, 1, 3), (10, 0, 0), (11, 0, 0), (12, 1, 1), (13, 1, 3)]
     for (g, members, sum) in hand {
         let Ok(found) = agg_totals(mut db, a, g)? else {
             fail("L-AG: a Public aggregate serves totals")
@@ -287,8 +312,13 @@ fn agg_hand(rows: Inline[(u64, u64, u64), 3]) -> List[(u64, Totals)] {
     take out
 }
 
-fn agg_scanned(r: Reader, s: Snapshot, a: Aggregate[u64], lo: Bound[u64], hi: Bound[u64]) -> Result[
-    List[(u64, Totals)], Error] waits {
+fn agg_scanned(
+    r: Reader,
+    s: Snapshot,
+    a: Aggregate[u64],
+    lo: Bound[u64],
+    hi: Bound[u64],
+) -> Result[List[(u64, Totals)], Error] waits {
     let mut rows = group_scan(r, s, a, lo, hi)?
     let mut out: List[(u64, Totals)] = list.new()
     // Unbounded: walks a cursor until its rows run out.
@@ -313,28 +343,34 @@ fn test_aggregate_range_and_reader_reads(c: Clock) -> Result[(), Error] waits {
     agg_write(mut db, t, 6, Some(1))?
     let r = reader(db, 0)?
     let before = snapshot(db)
-    let hand: Inline[(u64, u64, u64), 7] =[(0, 0, 0), (1, 2, 10), (2, 2, 12), (10, 1, 4), (11, 1,
-        6), (12, 1, 1), (13, 1, 3)]
+    let hand: Inline[
+        (u64, u64, u64),
+        7,
+    ] = [(0, 0, 0), (1, 2, 10), (2, 2, 12), (10, 1, 4), (11, 1, 6), (12, 1, 1), (13, 1, 3)]
     for (g, members, sum) in hand {
         if totals_at(r, before, a, g)? != Totals(count: members, sum: sum) {
             fail("L-AG: a Reader's totals is the fold of the rows at its Snapshot")
         }
     }
     let middle = agg_hand([(2, 2, 12), (10, 1, 4), (11, 1, 6)])
-    if agg_scanned(r, before, a, Included(2), Included(11))? != middle || agg_scanned(r, before, a,
-        Excluded(1), Excluded(12))? != middle {
+    if agg_scanned(r, before, a, Included(2), Included(11))? != middle
+        || agg_scanned(r, before, a, Excluded(1), Excluded(12))? != middle {
         fail("L-AG: a Reader's range read crosses group boundaries between its bounds")
     }
-    let ran = run(mut db, None, copy_env(a), fn(mut tx, input) -> Result[List[(u64, Totals)],
-        Error] {
-        let mut found = group_range(tx, input, Included(2), Excluded(12))?
-        let mut out: List[(u64, Totals)] = list.new()
-        // Unbounded: walks a cursor until its rows run out.
-        while let Some(row) = next_group(mut found)? forever {
-            list.push(mut out, row)
-        }
-        Ok(take out)
-    })?
+    let ran = run(
+        mut db,
+        None,
+        copy_env(a),
+        fn(mut tx, input) -> Result[List[(u64, Totals)], Error] {
+            let mut found = group_range(tx, input, Included(2), Excluded(12))?
+            let mut out: List[(u64, Totals)] = list.new()
+            // Unbounded: walks a cursor until its rows run out.
+            while let Some(row) = next_group(mut found)? forever {
+                list.push(mut out, row)
+            }
+            Ok(take out)
+        },
+    )?
     let Committed(Done(value: take in_tx, ..)) = take ran else {
         fail("L-AG: a Public aggregate serves a range read")
     }
@@ -344,8 +380,9 @@ fn test_aggregate_range_and_reader_reads(c: Clock) -> Result[(), Error] waits {
     agg_write(mut db, t, 3, None)?
     agg_write(mut db, t, 6, None)?
     let after = snapshot(db)
-    if agg_scanned(r, after, a, Unbounded, Unbounded)? != agg_hand([(2, 2, 12), (10, 1, 4), (12, 1,
-        1)]) || totals_at(r, after, a, 1)? != Totals(count: 0, sum: 0) {
+    if agg_scanned(r, after, a, Unbounded, Unbounded)?
+        != agg_hand([(2, 2, 12), (10, 1, 4), (12, 1, 1)])
+        || totals_at(r, after, a, 1)? != Totals(count: 0, sum: 0) {
         fail("L-AG: a group's last row takes the group out of a Reader's reads")
     }
     if totals_at(r, before, a, 1)? != Totals(count: 2, sum: 10) {
@@ -402,12 +439,17 @@ fn test_aggregate_declared_over_chunks(c: Clock) -> Result[(), Error] waits {
     let rows_decl = declare_table(mut first, "rows", key, std.codec.of_u64())?
     let t = finish(mut first, take rows_decl)?
     let _ = seal(mut db, take first)?
-    let filled = run(mut db, None, (copy_env(t), rows), fn(mut tx, input) -> Result[(), Error] {
-        for k in 0u64 .. input.1 {
-            put(mut tx, input.0, k, k % 997)?
-        }
-        Ok(())
-    })?
+    let filled = run(
+        mut db,
+        None,
+        (copy_env(t), rows),
+        fn(mut tx, input) -> Result[(), Error] {
+            for k in 0u64 .. input.1 {
+                put(mut tx, input.0, k, k % 997)?
+            }
+            Ok(())
+        },
+    )?
     if let Committed(_) = filled {} else {
         return Error(MigrationFault)
     }
@@ -431,33 +473,541 @@ fn test_aggregate_declared_over_chunks(c: Clock) -> Result[(), Error] waits {
 // external libxxhash, not encode_commit itself. Offsets72,73,1048576 plus
 // contrasting store/branch/version/time/segment values defeat constant fields.
 fn frame_boundary_points() -> bool {
-    let expected: Inline[Inline[u8, 101], 5] =[[17, 0, 1, 0, 85, 0, 0, 0, 224, 218, 201, 79, 101,
-        211, 225, 137, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 231, 3, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0,
-        0, 1, 12, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 34, 0, 0, 0, 0, 0, 0, 1,
-        2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
-        27, 28, 29, 30, 31],[17, 0, 1, 0, 85, 0, 0, 0, 234, 219, 139, 133, 186, 115, 232, 65, 0, 0,
-        0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 231, 3, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 12, 0, 0, 0, 0,
-        0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 34, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8,
-        9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31],[
-        17, 0, 1, 0, 85, 0, 0, 0, 125, 108, 137, 193, 75, 31, 101, 185, 0, 0, 0, 0, 1, 1, 0, 0, 0,
-        0, 0, 0, 231, 3, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 12, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0,
-        0, 0, 0, 7, 0, 0, 0, 0, 34, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
-        15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31],[17, 0, 1, 0, 85, 0, 0,
-        0, 164, 25, 64, 48, 189, 190, 101, 37, 7, 0, 0, 0, 2, 1, 0, 0, 0, 0, 0, 0, 233, 3, 0, 0, 0,
-        0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 12, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0,
-        34, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
-        21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31],[17, 0, 1, 0, 85, 0, 0, 0, 130, 27, 203, 252,
-        129, 147, 18, 165, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0,
-        0, 0, 1, 12, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 34, 0, 0, 0, 0, 0, 0,
-        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
-        26, 27, 28, 29, 30, 31]]
-    let stores: Inline[StoreId, 5] =[StoreId(hi: 1, lo: 2), StoreId(hi: 1, lo: 2), StoreId(hi: 1,
-        lo: 2), StoreId(hi: 3, lo: 4), StoreId(hi: 1, lo: 9)]
-    let branches: Inline[u32, 5] =[0, 0, 0, 7, 1]
-    let versions: Inline[u64, 5] =[257, 257, 257, 258, 65536]
-    let times: Inline[u64, 5] =[999, 999, 999, 1001, 0]
-    let segments: Inline[u64, 5] =[9, 9, 9, 10, 256]
-    let offsets: Inline[u64, 5] =[72, 73, 1048576, 73, 1048576]
+    let expected: Inline[
+        Inline[u8, 101],
+        5,
+    ] = [
+        [
+            17,
+            0,
+            1,
+            0,
+            85,
+            0,
+            0,
+            0,
+            224,
+            218,
+            201,
+            79,
+            101,
+            211,
+            225,
+            137,
+            0,
+            0,
+            0,
+            0,
+            1,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            231,
+            3,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            1,
+            0,
+            0,
+            0,
+            1,
+            12,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            7,
+            0,
+            0,
+            0,
+            0,
+            34,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+        ],
+        [
+            17,
+            0,
+            1,
+            0,
+            85,
+            0,
+            0,
+            0,
+            234,
+            219,
+            139,
+            133,
+            186,
+            115,
+            232,
+            65,
+            0,
+            0,
+            0,
+            0,
+            1,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            231,
+            3,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            1,
+            0,
+            0,
+            0,
+            1,
+            12,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            7,
+            0,
+            0,
+            0,
+            0,
+            34,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+        ],
+        [
+            17,
+            0,
+            1,
+            0,
+            85,
+            0,
+            0,
+            0,
+            125,
+            108,
+            137,
+            193,
+            75,
+            31,
+            101,
+            185,
+            0,
+            0,
+            0,
+            0,
+            1,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            231,
+            3,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            1,
+            0,
+            0,
+            0,
+            1,
+            12,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            7,
+            0,
+            0,
+            0,
+            0,
+            34,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+        ],
+        [
+            17,
+            0,
+            1,
+            0,
+            85,
+            0,
+            0,
+            0,
+            164,
+            25,
+            64,
+            48,
+            189,
+            190,
+            101,
+            37,
+            7,
+            0,
+            0,
+            0,
+            2,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            233,
+            3,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            1,
+            0,
+            0,
+            0,
+            1,
+            12,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            7,
+            0,
+            0,
+            0,
+            0,
+            34,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+        ],
+        [
+            17,
+            0,
+            1,
+            0,
+            85,
+            0,
+            0,
+            0,
+            130,
+            27,
+            203,
+            252,
+            129,
+            147,
+            18,
+            165,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            1,
+            0,
+            0,
+            0,
+            1,
+            12,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            7,
+            0,
+            0,
+            0,
+            0,
+            34,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+        ],
+    ]
+    let stores: Inline[
+        StoreId,
+        5,
+    ] = [
+        StoreId(hi: 1, lo: 2),
+        StoreId(hi: 1, lo: 2),
+        StoreId(hi: 1, lo: 2),
+        StoreId(hi: 3, lo: 4),
+        StoreId(hi: 1, lo: 9),
+    ]
+    let branches: Inline[u32, 5] = [0, 0, 0, 7, 1]
+    let versions: Inline[u64, 5] = [257, 257, 257, 258, 65536]
+    let times: Inline[u64, 5] = [999, 999, 999, 1001, 0]
+    let segments: Inline[u64, 5] = [9, 9, 9, 10, 256]
+    let offsets: Inline[u64, 5] = [72, 73, 1048576, 73, 1048576]
     let mut ops: pages.DataRows = pages.new_data_rows()
     let key = result.unwrap(failure_result_from_rep(catalog.logical_key(1, types.key_word(7))))
     let mut value: Bytes = list.new()
@@ -466,11 +1016,17 @@ fn frame_boundary_points() -> bool {
     for i in 0u64 .. 32 {
         list.push(mut value, int.truncate(i))
     }
-    pages.push_data_row(mut ops, format.DataOp(key: take key, value: Some(PageValue(take value)),
-        trim: None, prior: None))
+    pages.push_data_row(
+        mut ops,
+        format.DataOp(key: take key, value: Some(PageValue(take value)), trim: None, prior: None),
+    )
     for i in 0u64 .. 5 {
-        let ci = CallInfo(id: CallId(store: stores[i], branch: branches[i], version: versions[i]),
-            at: times[i], seed: 0, trace: None)
+        let ci = CallInfo(
+            id: CallId(store: stores[i], branch: branches[i], version: versions[i]),
+            at: times[i],
+            seed: 0,
+            trace: None,
+        )
         let raw = result.unwrap(encode_commit(ci, mut ops, segments[i], offsets[i]))
         if list.len(raw) != 101 {
             return false
@@ -485,20 +1041,31 @@ fn frame_boundary_points() -> bool {
 }
 
 fn seed_boundary_points() -> bool {
-    let versions: Inline[u64, 4] =[1, 256, 257, 258]
-    let expected: Inline[u64, 4] =[14418179372084732305u64, 5897679137105858605u64,
-        15310494363706394912u64, 17163838325734834816u64]
+    let versions: Inline[u64, 4] = [1, 256, 257, 258]
+    let expected: Inline[
+        u64,
+        4,
+    ] = [
+        14418179372084732305u64,
+        5897679137105858605u64,
+        15310494363706394912u64,
+        17163838325734834816u64,
+    ]
     for i in 0u64 .. 4 {
         let ci = call_info(StoreId(hi: 1, lo: 2), 0, versions[i], 8, 9)
         if ci.seed != expected[i] || ci.id.version != versions[i] || ci.at != 9 {
             return false
         }
     }
-    let stores: Inline[StoreId, 3] =[StoreId(hi: 9, lo: 2), StoreId(hi: 1, lo: 9), StoreId(hi: 1,
-        lo: 2)]
-    let branches: Inline[u32, 3] =[0, 0, 1]
-    let other: Inline[u64, 3] =[15407299455215397367u64, 15770638267073898971u64,
-        7822107688032465790u64]
+    let stores: Inline[
+        StoreId,
+        3,
+    ] = [StoreId(hi: 9, lo: 2), StoreId(hi: 1, lo: 9), StoreId(hi: 1, lo: 2)]
+    let branches: Inline[u32, 3] = [0, 0, 1]
+    let other: Inline[
+        u64,
+        3,
+    ] = [15407299455215397367u64, 15770638267073898971u64, 7822107688032465790u64]
     for i in 0u64 .. 3 {
         if call_info(stores[i], branches[i], 1, 8, 9).seed != other[i] {
             return false
@@ -508,8 +1075,8 @@ fn seed_boundary_points() -> bool {
 }
 
 fn resident_rounding_points() -> bool {
-    let sizes: Inline[u64, 8] =[0, 1, 7, 8, 9, 15, 16, 17]
-    let rounded: Inline[u64, 8] =[0, 8, 8, 8, 16, 16, 16, 24]
+    let sizes: Inline[u64, 8] = [0, 1, 7, 8, 9, 15, 16, 17]
+    let rounded: Inline[u64, 8] = [0, 8, 8, 8, 16, 16, 16, 24]
     for i in 0u64 .. 8 {
         let mut key: Bytes = list.with_capacity(sizes[i])
         list.fill(mut key, sizes[i], 0u8)
@@ -555,14 +1122,17 @@ pub fn law_changes_rewritten_equal(c: Clock) -> bool waits {
     for k in 0u64 .. 96 {
         let x = option.unwrap(result.unwrap(failure_result_from_rep(catalog.next_bytes(mut left))))
         let y = option.unwrap(result.unwrap(failure_result_from_rep(catalog.next_bytes(mut right))))
-        if x.0 != result.unwrap(failure_result_from_rep(catalog.logical_key(1, types.key_word(
-            k)))) || list.len(x.1) != 8 || decode_word(x.1) != k + 1 || x != y {
+        if x.0 != result.unwrap(failure_result_from_rep(catalog.logical_key(1, types.key_word(k))))
+            || list.len(x.1) != 8
+            || decode_word(x.1) != k + 1
+            || x != y {
             return false
         }
         sum += decode_word(x.1)
     }
-    sum == 4656 && result.unwrap(failure_result_from_rep(catalog.next_bytes(mut left))) == None &&
-        result.unwrap(failure_result_from_rep(catalog.next_bytes(mut right))) == None
+    sum == 4656
+        && result.unwrap(failure_result_from_rep(catalog.next_bytes(mut left))) == None
+        && result.unwrap(failure_result_from_rep(catalog.next_bytes(mut right))) == None
 }
 
 @test
@@ -582,9 +1152,14 @@ fn test_empty_commit_memory_ticket(c: Clock) -> Result[(), Error] waits {
     let mut db = test_db(c, 1073741824)
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let t = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
-    let Committed(w1) = run(mut db, None, copy_env(t), fn(mut tx, rows) -> Result[(), Error] {
-        put(mut tx, rows, 1u64, 10u64)
-    })? else {
+    let Committed(w1) = run(
+        mut db,
+        None,
+        copy_env(t),
+        fn(mut tx, rows) -> Result[(), Error] {
+            put(mut tx, rows, 1u64, 10u64)
+        },
+    )? else {
         fail("L91 E7: initial memory write did not commit")
     }
     let Some(w1_info) = w1.info else {
@@ -595,10 +1170,16 @@ fn test_empty_commit_memory_ticket(c: Clock) -> Result[(), Error] waits {
     if w1_info.id.version != v1 {
         fail("L91 E7: written commit info version mismatch")
     }
-    let Committed(skipped) = run(mut db, None, copy_env(t), fn(mut tx, rows) -> Result[Option[u64],
-        Error] {
-        fetch(tx, rows, 1u64)
-    })? else {
+    let Committed(
+        skipped,
+    ) = run(
+        mut db,
+        None,
+        copy_env(t),
+        fn(mut tx, rows) -> Result[Option[u64], Error] {
+            fetch(tx, rows, 1u64)
+        },
+    )? else {
         fail("L91 E7: zero-mutation memory run did not commit")
     }
     if skipped.value != Some(10u64) || version(snapshot(db)) != v1 || db.accounting.changes != c1 {
@@ -629,12 +1210,114 @@ fn test_empty_commit_memory_ticket(c: Clock) -> Result[(), Error] waits {
 // The first key is a cell. The checksum uses libxxhash over the binding,
 // frame header and payload.
 fn cell_and_table_frame() -> bool {
-    let expected: Inline[u8, 97] =[17, 0, 1, 0, 81, 0, 0, 0, 133, 115, 103, 32, 151, 58, 99, 70, 0,
-        0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 30, 0, 0, 0, 0, 0, 0, 0, 1, 0, 3, 0, 0, 0, 2, 4, 0, 0, 0,
-        0, 0, 0, 1, 0, 0, 0, 0, 2, 12, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 2,
-        12, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0]
-    let ci = CallInfo(id: CallId(store: StoreId(hi: 1, lo: 2), branch: 0, version: 1), at: 30,
-        seed: 0, trace: None)
+    let expected: Inline[
+        u8,
+        97,
+    ] = [
+        17,
+        0,
+        1,
+        0,
+        81,
+        0,
+        0,
+        0,
+        133,
+        115,
+        103,
+        32,
+        151,
+        58,
+        99,
+        70,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        30,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        3,
+        0,
+        0,
+        0,
+        2,
+        4,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        2,
+        12,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        2,
+        12,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+    ]
+    let ci = CallInfo(
+        id: CallId(store: StoreId(hi: 1, lo: 2), branch: 0, version: 1),
+        at: 30,
+        seed: 0,
+        trace: None,
+    )
     let mut cells: Map[u32, pages.CellEdit] = map.new()
     map.insert(mut cells, 1, CellDelete)
     for offset in 0u64 .. 2 {
@@ -643,10 +1326,12 @@ fn cell_and_table_frame() -> bool {
             txn.seal_cell_edits(mut ops, cells)
         }
         for k in 1u64 .. 3 {
-            let key = result.unwrap(failure_result_from_rep(catalog.logical_key(2, types.key_word(
-                k))))
-            pages.push_data_row(mut ops, format.DataOp(key: take key, value: None, trim: None,
-                prior: None))
+            let key = result
+                .unwrap(failure_result_from_rep(catalog.logical_key(2, types.key_word(k))))
+            pages.push_data_row(
+                mut ops,
+                format.DataOp(key: take key, value: None, trim: None, prior: None),
+            )
         }
         if offset == 1 {
             txn.seal_cell_edits(mut ops, cells)
@@ -668,30 +1353,175 @@ fn cell_and_table_frame() -> bool {
 // Trim sealing builds the rows in the opposite collection order.
 @test
 fn trim_and_table_frame(c: Clock) -> Result[(), Error] waits {
-    let expected: Inline[u8, 129] =[17, 0, 1, 0, 113, 0, 0, 0, 145, 76, 223, 3, 14, 125, 62, 6, 0,
-        0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 30, 0, 0, 0, 0, 0, 0, 0, 1, 0, 3, 0, 0, 0, 1, 12, 0, 0, 0,
-        0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 11, 1, 12,
-        0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        22, 3, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
+    let expected: Inline[
+        u8,
+        129,
+    ] = [
+        17,
+        0,
+        1,
+        0,
+        113,
+        0,
+        0,
+        0,
+        145,
+        76,
+        223,
+        3,
+        14,
+        125,
+        62,
+        6,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        30,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        3,
+        0,
+        0,
+        0,
+        1,
+        12,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        8,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        11,
+        1,
+        12,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        8,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        22,
+        3,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+    ]
     let mut db = test_db(c, 1048576)
     let mut schema = declare(db, Migrate)?
     let rows = declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let _ = finish(mut schema, take rows)?
     let events = declare_log(mut schema, "events", std.codec.of_bytes(), Forever)?
     let _ = seal(mut db, take schema)?
-    let ci = CallInfo(id: CallId(store: StoreId(hi: 1, lo: 2), branch: 0, version: 1), at: 30,
-        seed: 0, trace: None)
+    let ci = CallInfo(
+        id: CallId(store: StoreId(hi: 1, lo: 2), branch: 0, version: 1),
+        at: 30,
+        seed: 0,
+        trace: None,
+    )
     let reads: core.Log[Read] = log.new()
     let issued: core.Cell[u64] = cell.new(0)
     let keep: Option[fn(Error) -> bool] = None
-    let Prepared(take outcome, take candidate) = draft_body(db, indexes.index_registry(db.indexes),
-        pages.holder_heads(db.holders)[0], ci, keep, Some(view reads), issued, None, map.new(),
+    let Prepared(
+        take outcome,
+        take candidate,
+    ) = draft_body(
+        db,
+        indexes.index_registry(db.indexes),
+        pages.holder_heads(db.holders)[0],
+        ci,
+        keep,
+        Some(view reads),
+        issued,
+        None,
+        map.new(),
         scoped fn(mut tx: Tx) -> Result[(), Error] {
-        let _ = append(mut tx, events, types.key_word(3))?
-        trim_before(mut tx, events, 1)?
-        put_bytes(mut tx, 1, types.key_word(1), types.key_word(11))?
-        put_bytes(mut tx, 1, types.key_word(2), types.key_word(22))
-    }) else {
+            let _ = append(mut tx, events, types.key_word(3))?
+            trim_before(mut tx, events, 1)?
+            put_bytes(mut tx, 1, types.key_word(1), types.key_word(11))?
+            put_bytes(mut tx, 1, types.key_word(2), types.key_word(22))
+        },
+    ) else {
         return Error(Missing("trim and table draft"))
     }
     (take outcome)?

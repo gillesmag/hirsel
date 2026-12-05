@@ -27,8 +27,11 @@ const BENCH_SCAN_NS: u64 = 5000000
 
 const BENCH_WAIT_NS: u64 = 250000
 
-const BENCH_SESSION: compute.worker.Session = compute.worker.Session(caller: 1,
-    principal: BENCH_PRINCIPAL, id: 1)
+const BENCH_SESSION: compute.worker.Session = compute.worker.Session(
+    caller: 1,
+    principal: BENCH_PRINCIPAL,
+    id: 1,
+)
 
 /// `BenchAssume(host, run, owner_epoch)`, `BenchOffer(offer)`,
 /// `BenchWant(ask, grants_received)`, `BenchGrant(number, credit)`,
@@ -39,8 +42,13 @@ type BenchWire: codec + send =
     | BenchOffer(compute.protocol.Offer[u64, u64])
     | BenchWant(compute.desk.Ask, u64)
     | BenchGrant(u64, compute.protocol.Credit[u64, u64])
-    | BenchCreate(u64, compute.protocol.Credit[u64, u64], compute.protocol.Attempt,
-        compute.protocol.RetryClass, u64)
+    | BenchCreate(
+        u64,
+        compute.protocol.Credit[u64, u64],
+        compute.protocol.Attempt,
+        compute.protocol.RetryClass,
+        u64,
+    )
     | BenchCreated(u64, compute.protocol.Consumption[u64, u64])
     | BenchStop
 
@@ -78,8 +86,10 @@ type BenchUnacked {
     sent: u64
 }
 
-fn desk_event(mut desk: List[compute.desk.State[u64, u64]], take event: compute.desk.Event[u64,
-    u64]) -> List[compute.desk.Action[u64, u64]] {
+fn desk_event(
+    mut desk: List[compute.desk.State[u64, u64]],
+    take event: compute.desk.Event[u64, u64],
+) -> List[compute.desk.Action[u64, u64]] {
     let state = option.unwrap(list.pop(mut desk))
     let (next, actions) = compute.desk.step(take state, take event)
     list.push(mut desk, take next)
@@ -89,13 +99,27 @@ fn desk_event(mut desk: List[compute.desk.State[u64, u64]], take event: compute.
 // The credit desk. It prints `desk_mark grants step_ns io_rounds` when its grant count
 // first reaches the warm-up count and again `creates` grants later. The harness
 // reads the process CPU time at both lines.
-fn bench_desk(mut root: TestHost, mut db: store.Db, cell: store.Cell[fleet_kernel.roster.Roster],
-    clock: Clock, out: Stdout, creates: u64) waits {
+fn bench_desk(
+    mut root: TestHost,
+    mut db: store.Db,
+    cell: store.Cell[fleet_kernel.roster.Roster],
+    clock: Clock,
+    out: Stdout,
+    creates: u64,
+) waits {
     publish_seed(mut root, mut db, cell, out)
-    let cfg = compute.desk.Config(session: 1, workers: 1, slots_per_worker: BENCH_SLOTS, classes: 1,
-        connections: 1, pending_per_connection: 1024, pending_per_principal: 1024,
-        grants_per_connection: BENCH_SLOTS, grants_per_principal: BENCH_SLOTS,
-        shares: bench_one(compute.desk.Share(principal: BENCH_PRINCIPAL, weight: 1)))
+    let cfg = compute.desk.Config(
+        session: 1,
+        workers: 1,
+        slots_per_worker: BENCH_SLOTS,
+        classes: 1,
+        connections: 1,
+        pending_per_connection: 1024,
+        pending_per_principal: 1024,
+        grants_per_connection: BENCH_SLOTS,
+        grants_per_principal: BENCH_SLOTS,
+        shares: bench_one(compute.desk.Share(principal: BENCH_PRINCIPAL, weight: 1)),
+    )
     let mut desk: List[compute.desk.State[u64, u64]] = bench_one(compute.desk.init(take cfg))
     let _ = desk_event(mut desk, Connect(1))
     let mut unacked: List[BenchUnacked] = list.new()
@@ -105,8 +129,14 @@ fn bench_desk(mut root: TestHost, mut db: store.Db, cell: store.Cell[fleet_kerne
     let mut scanned: u64 = 0
     let mut rounds: u64 = 0
     while true {
-        result.unwrap(host_links.drive(mut root.hub, mut root.socket, clock, host.mono_ns(clock) +
-            BENCH_WAIT_NS, mut root.incoming))
+        result
+            .unwrap(host_links.drive(
+            mut root.hub,
+            mut root.socket,
+            clock,
+            host.mono_ns(clock) + BENCH_WAIT_NS,
+            mut root.incoming,
+        ))
         rounds += 1
         let mut stop = false
         for e in root.incoming {
@@ -145,9 +175,16 @@ fn bench_desk(mut root: TestHost, mut db: store.Db, cell: store.Cell[fleet_kerne
                                 } else {
                                     0u64
                                 }
-                                let _ = desk_event(mut desk, Demand(compute.desk.Ask(
-                                    connection: ask.connection, class_id: ask.class_id,
-                                    principal: ask.principal, version: ask.version, count)))
+                                let _ = desk_event(
+                                    mut desk,
+                                    Demand(compute.desk.Ask(
+                                        connection: ask.connection,
+                                        class_id: ask.class_id,
+                                        principal: ask.principal,
+                                        version: ask.version,
+                                        count,
+                                    )),
+                                )
                             }
                         },
                         Some(BenchStop) => {
@@ -162,10 +199,21 @@ fn bench_desk(mut root: TestHost, mut db: store.Db, cell: store.Cell[fleet_kerne
                             if let Grant(ask, credit) = a {
                                 issued += 1
                                 granted = true
-                                list.push(mut unacked, BenchUnacked(number: issued,
-                                    connection: ask.connection, credit, sent: began))
-                                bench_send(mut root.hub, ask.connection, 0,
-                                    BenchGrant(issued, credit))
+                                list.push(
+                                    mut unacked,
+                                    BenchUnacked(
+                                        number: issued,
+                                        connection: ask.connection,
+                                        credit,
+                                        sent: began,
+                                    ),
+                                )
+                                bench_send(
+                                    mut root.hub,
+                                    ask.connection,
+                                    0,
+                                    BenchGrant(issued, credit),
+                                )
                             }
                         }
                         if !granted {
@@ -173,8 +221,8 @@ fn bench_desk(mut root: TestHost, mut db: store.Db, cell: store.Cell[fleet_kerne
                         }
                     }
                     step_ns += host.mono_ns(clock) - began
-                    if (marks == 0 && issued >= BENCH_WARM) || (marks == 1 && issued >= BENCH_WARM +
-                        creates) {
+                    if (marks == 0 && issued >= BENCH_WARM)
+                        || (marks == 1 && issued >= BENCH_WARM + creates) {
                         marks += 1
                         bench_line(out, "desk_mark", issued, step_ns, rounds)
                     }
@@ -191,8 +239,12 @@ fn bench_desk(mut root: TestHost, mut db: store.Db, cell: store.Cell[fleet_kerne
             for i in 0u64 .. list.len(unacked) {
                 if now - unacked[i].sent > BENCH_RESEND_NS {
                     unacked[i].sent = now
-                    bench_send(mut root.hub, unacked[i].connection, 0,
-                        BenchGrant(unacked[i].number, unacked[i].credit))
+                    bench_send(
+                        mut root.hub,
+                        unacked[i].connection,
+                        0,
+                        BenchGrant(unacked[i].number, unacked[i].credit),
+                    )
                 }
             }
         }
@@ -209,8 +261,10 @@ type BenchOffered {
     wait: u64
 }
 
-fn worker_event(mut worker: List[compute.worker.State[u64, u64]], take event: compute.worker.Event[
-    u64, u64]) -> List[compute.worker.Action[u64, u64]] {
+fn worker_event(
+    mut worker: List[compute.worker.State[u64, u64]],
+    take event: compute.worker.Event[u64, u64],
+) -> List[compute.worker.Action[u64, u64]] {
     let state = option.unwrap(list.pop(mut worker))
     let (next, actions) = compute.worker.step(take state, take event)
     list.push(mut worker, take next)
@@ -218,17 +272,34 @@ fn worker_event(mut worker: List[compute.worker.State[u64, u64]], take event: co
 }
 
 fn bench_resources(n: u64) -> compute.resources.Vector {
-    compute.resources.Vector(memory_bytes: n, address_space: n, warm_stock: n, mappings: n, fds: n,
-        connections: n, starts: n, stacks: n, cpu: n, disk_iops: n)
+    compute.resources.Vector(
+        memory_bytes: n,
+        address_space: n,
+        warm_stock: n,
+        mappings: n,
+        fds: n,
+        connections: n,
+        starts: n,
+        stacks: n,
+        cpu: n,
+        disk_iops: n,
+    )
 }
 
 // Send each fresh offer to the desk and remember it until it is redeemed.
-fn bench_offer(mut hub: host_links.HostLinks, clock: Clock, mut offers: Map[u64, BenchOffered],
-    actions: List[compute.worker.Action[u64, u64]]) {
+fn bench_offer(
+    mut hub: host_links.HostLinks,
+    clock: Clock,
+    mut offers: Map[u64, BenchOffered],
+    actions: List[compute.worker.Action[u64, u64]],
+) {
     for a in actions {
         if let Offer(desk, offer) = a {
-            map.insert(mut offers, offer.credit.slot,
-                BenchOffered(offer: clone(offer), sent: host.mono_ns(clock), wait: BENCH_RESEND_NS))
+            map.insert(
+                mut offers,
+                offer.credit.slot,
+                BenchOffered(offer: clone(offer), sent: host.mono_ns(clock), wait: BENCH_RESEND_NS),
+            )
             bench_send(mut hub, desk, 0, BenchOffer(clone(offer)))
         }
     }
@@ -237,21 +308,42 @@ fn bench_offer(mut hub: host_links.HostLinks, clock: Clock, mut offers: Map[u64,
 fn bench_worker(mut h: TestHost, clock: Clock, out: Stdout) waits {
     let start = host.mono_ns(clock)
     while !joined(h, 2) {
-        result.unwrap(host_links.drive(mut h.hub, mut h.socket, clock, host.mono_ns(clock) +
-            BENCH_WAIT_NS, mut h.incoming))
+        result
+            .unwrap(host_links.drive(
+            mut h.hub,
+            mut h.socket,
+            clock,
+            host.mono_ns(clock) + BENCH_WAIT_NS,
+            mut h.incoming,
+        ))
         check_time(clock, start, "worker did not join")
     }
     let mut slot_classes: List[u64] = list.new()
     list.fill(mut slot_classes, BENCH_SLOTS, 0)
-    let class = compute.worker.Class(shard: 0, cost: bench_resources(1),
-        warm_cost: compute.resources.zero(), window: BENCH_SLOTS)
-    let cfg = compute.worker.Config(host: 2u64, pool: bench_resources(BENCH_SLOTS),
-        classes: bench_one(take class), slot_classes: take slot_classes,
-        owners: bench_one(compute.worker.DeskOwner(member: 0u64, session: 1)), escrows: bench_one(
-        compute.worker.Escrow(principal: BENCH_PRINCIPAL, rights: BENCH_SLOTS, epoch: 0,
-        installed_transfer: None)), max_sessions: 1, max_attempts: 4096)
-    let mut worker: List[compute.worker.State[u64, u64]] = bench_one(
-        compute.worker.init(take cfg, BENCH_RUN))
+    let class = compute.worker.Class(
+        shard: 0,
+        cost: bench_resources(1),
+        warm_cost: compute.resources.zero(),
+        window: BENCH_SLOTS,
+    )
+    let cfg = compute.worker.Config(
+        host: 2u64,
+        pool: bench_resources(BENCH_SLOTS),
+        classes: bench_one(take class),
+        slot_classes: take slot_classes,
+        owners: bench_one(compute.worker.DeskOwner(member: 0u64, session: 1)),
+        escrows: bench_one(compute.worker.Escrow(
+            principal: BENCH_PRINCIPAL,
+            rights: BENCH_SLOTS,
+            epoch: 0,
+            installed_transfer: None,
+        )),
+        max_sessions: 1,
+        max_attempts: 4096,
+    )
+    let mut worker: List[
+        compute.worker.State[u64, u64],
+    ] = bench_one(compute.worker.init(take cfg, BENCH_RUN))
     let _ = worker_event(mut worker, LauncherFenced(BENCH_RUN, BENCH_RUN))
     let mut epoch: u64 = 0
     for a in worker_event(mut worker, CustodyEmpty(BENCH_RUN, BENCH_RUN)) {
@@ -274,8 +366,14 @@ fn bench_worker(mut h: TestHost, clock: Clock, out: Stdout) waits {
     let mut asked: u64 = 0
     let mut answered: u64 = 0
     while true {
-        result.unwrap(host_links.drive(mut h.hub, mut h.socket, clock, host.mono_ns(clock) +
-            BENCH_WAIT_NS, mut h.incoming))
+        result
+            .unwrap(host_links.drive(
+            mut h.hub,
+            mut h.socket,
+            clock,
+            host.mono_ns(clock) + BENCH_WAIT_NS,
+            mut h.incoming,
+        ))
         let mut stop = false
         for e in h.incoming {
             let Message(node: from, nonce: id, data: data, ..) = e else {
@@ -286,11 +384,15 @@ fn bench_worker(mut h: TestHost, clock: Clock, out: Stdout) waits {
                     asked += 1
                     if attempt_floor >= floor + 64 {
                         floor = attempt_floor
-                        let _ = worker_event(mut worker,
-                            RetireAttempts(BENCH_RUN, BENCH_SESSION, floor))
+                        let _ = worker_event(
+                            mut worker,
+                            RetireAttempts(BENCH_RUN, BENCH_SESSION, floor),
+                        )
                     }
-                    let actions = worker_event(mut worker,
-                        Redeem(credit, attempt, retry, Authenticated(true)))
+                    let actions = worker_event(
+                        mut worker,
+                        Redeem(credit, attempt, retry, Authenticated(true)),
+                    )
                     for a in actions {
                         match a {
                             Launch(checkout, _) => {
@@ -298,8 +400,12 @@ fn bench_worker(mut h: TestHost, clock: Clock, out: Stdout) waits {
                                 for s in worker_event(mut worker, Started(checkout)) {
                                     if let Redeemed(done) = s {
                                         answered += 1
-                                        bench_send(mut h.hub, from, id,
-                                            BenchCreated(exchange, clone(done)))
+                                        bench_send(
+                                            mut h.hub,
+                                            from,
+                                            id,
+                                            BenchCreated(exchange, clone(done)),
+                                        )
                                     }
                                 }
                                 let _ = worker_event(mut worker, Retire(checkout))
@@ -373,8 +479,13 @@ type BenchCaller {
 }
 
 // Feed one event to one invocation and carry out what its kernel asks for.
-fn bench_advance(mut d: BenchCaller, mut hub: host_links.HostLinks, clock: Clock, seq: u64,
-    take event: compute.dispatcher.Event[u64, u64, u64]) {
+fn bench_advance(
+    mut d: BenchCaller,
+    mut hub: host_links.HostLinks,
+    clock: Clock,
+    seq: u64,
+    take event: compute.dispatcher.Event[u64, u64, u64],
+) {
     let Some(take state) = map.remove(mut d.states, seq) else {
         return
     }
@@ -427,21 +538,53 @@ fn bench_advance(mut d: BenchCaller, mut hub: host_links.HostLinks, clock: Clock
 
 // The dispatcher and its callers: a closed loop of `concurrency` invocations.
 // A sample runs from the invocation's first kernel step to its `Finish`.
-fn bench_dispatcher(mut h: TestHost, clock: Clock, out: Stdout, concurrency: u64,
-    creates: u64) waits {
+fn bench_dispatcher(
+    mut h: TestHost,
+    clock: Clock,
+    out: Stdout,
+    concurrency: u64,
+    creates: u64,
+) waits {
     let start = host.mono_ns(clock)
     while !joined(h, 1) {
-        result.unwrap(host_links.drive(mut h.hub, mut h.socket, clock, host.mono_ns(clock) +
-            BENCH_WAIT_NS, mut h.incoming))
+        result
+            .unwrap(host_links.drive(
+            mut h.hub,
+            mut h.socket,
+            clock,
+            host.mono_ns(clock) + BENCH_WAIT_NS,
+            mut h.incoming,
+        ))
         check_time(clock, start, "dispatcher did not join")
     }
     let total = BENCH_WARM + creates + BENCH_TAIL
-    let policy = compute.dispatcher.ReleasePolicy(no_grants: true, deterministic: true,
-        tolerates_duplicates: true, sinks_deduplicate: false, single_handle: false, has_net: false)
+    let policy = compute.dispatcher.ReleasePolicy(
+        no_grants: true,
+        deterministic: true,
+        tolerates_duplicates: true,
+        sinks_deduplicate: false,
+        single_handle: false,
+        has_net: false,
+    )
     let mut session = bench_one(compute.dispatcher.open_session(1, BENCH_PRINCIPAL, 1))
-    let mut d = BenchCaller(states: map.new(), calls: map.new(), placing: list.new(), placed: 0,
-        finds: 0, spare: list.new(), floor: 0, done: 0, failed: 0, repeats: 0, sends: 0, answers: 0,
-        creates, first: 0, last: 0, samples: list.with_capacity(creates))
+    let mut d = BenchCaller(
+        states: map.new(),
+        calls: map.new(),
+        placing: list.new(),
+        placed: 0,
+        finds: 0,
+        spare: list.new(),
+        floor: 0,
+        done: 0,
+        failed: 0,
+        repeats: 0,
+        sends: 0,
+        answers: 0,
+        creates,
+        first: 0,
+        last: 0,
+        samples: list.with_capacity(creates),
+    )
     let mut seen: Map[u64, ()] = map.new()
     let mut received: u64 = 0
     let mut next_seq: u64 = 1
@@ -454,27 +597,43 @@ fn bench_dispatcher(mut h: TestHost, clock: Clock, out: Stdout, concurrency: u64
         if d.done != progress.0 {
             progress = (d.done, host.mono_ns(clock))
         } else if host.mono_ns(clock) - progress.1 > 5000000000 {
-            bench_line(out, "stall_done_states_waiting", d.done, map.len(d.states),
-                list.len(d.placing) - d.placed)
+            bench_line(
+                out,
+                "stall_done_states_waiting",
+                d.done,
+                map.len(d.states),
+                list.len(d.placing) - d.placed,
+            )
             bench_line(out, "stall_spare_received_version", list.len(d.spare), received, version)
             fail("the benchmark made no progress for five seconds")
         }
         while map.len(d.states) < concurrency && next_seq <= total {
             let seq = next_seq
             next_seq += 1
-            let attempt = compute.protocol.Attempt(caller: 1, principal: BENCH_PRINCIPAL,
-                session: 1, seq, digest: (seq, 0))
+            let attempt = compute.protocol.Attempt(
+                caller: 1,
+                principal: BENCH_PRINCIPAL,
+                session: 1,
+                seq,
+                digest: (seq, 0),
+            )
             let caller = option.unwrap(list.pop(mut session))
             let (opened, accepted) = compute.dispatcher.session_step(take caller, Request(attempt))
             list.push(mut session, take opened)
             let Accepted(request) = accepted[0] else {
                 fail("the session refused a fresh sequence")
             }
-            let created: compute.dispatcher.State[u64, u64, u64] = compute.dispatcher.init(1u64, 0,
-                request, policy, false)
+            let created: compute.dispatcher.State[
+                u64,
+                u64,
+                u64,
+            ] = compute.dispatcher.init(1u64, 0, request, policy, false)
             map.insert(mut d.states, seq, take created)
-            map.insert(mut d.calls, seq,
-                BenchCall(began: host.mono_ns(clock), probe: 0, sent: 0, create: None))
+            map.insert(
+                mut d.calls,
+                seq,
+                BenchCall(began: host.mono_ns(clock), probe: 0, sent: 0, create: None),
+            )
             bench_advance(mut d, mut h.hub, clock, seq, Begin)
         }
         while list.len(d.spare) > 0 && d.placed < list.len(d.placing) {
@@ -497,8 +656,21 @@ fn bench_dispatcher(mut h: TestHost, clock: Clock, out: Stdout, concurrency: u64
             version += 1
             wanted = d.finds
             stated = now
-            bench_send(mut h.hub, 0, 0, BenchWant(compute.desk.Ask(connection: 1, class_id: 0,
-                principal: BENCH_PRINCIPAL, version, count: waiting), received))
+            bench_send(
+                mut h.hub,
+                0,
+                0,
+                BenchWant(
+                    compute.desk.Ask(
+                        connection: 1,
+                        class_id: 0,
+                        principal: BENCH_PRINCIPAL,
+                        version,
+                        count: waiting,
+                    ),
+                    received,
+                ),
+            )
         }
         if now - scanned > BENCH_SCAN_NS {
             scanned = now
@@ -517,14 +689,24 @@ fn bench_dispatcher(mut h: TestHost, clock: Clock, out: Stdout, concurrency: u64
                 d.repeats += 1
                 d.sends += 1
                 if let Some(BenchCreate(exchange, credit, attempt, retry, _)) = call.create {
-                    bench_send(mut h.hub, credit.host, seq,
-                        BenchCreate(exchange, credit, attempt, retry, d.floor))
+                    bench_send(
+                        mut h.hub,
+                        credit.host,
+                        seq,
+                        BenchCreate(exchange, credit, attempt, retry, d.floor),
+                    )
                 }
                 map.insert(mut d.calls, seq, take call)
             }
         }
-        result.unwrap(host_links.drive(mut h.hub, mut h.socket, clock, host.mono_ns(clock) +
-            BENCH_WAIT_NS, mut h.incoming))
+        result
+            .unwrap(host_links.drive(
+            mut h.hub,
+            mut h.socket,
+            clock,
+            host.mono_ns(clock) + BENCH_WAIT_NS,
+            mut h.incoming,
+        ))
         for e in h.incoming {
             let Message(node: from, nonce: id, data: data, ..) = e else {
                 continue
@@ -543,8 +725,13 @@ fn bench_dispatcher(mut h: TestHost, clock: Clock, out: Stdout, concurrency: u64
                 Some(BenchCreated(exchange, take answer)) => {
                     if from == 2 {
                         d.answers += 1
-                        bench_advance(mut d, mut h.hub, clock, id,
-                            WorkerReply(exchange, Answer(take answer)))
+                        bench_advance(
+                            mut d,
+                            mut h.hub,
+                            clock,
+                            id,
+                            WorkerReply(exchange, Answer(take answer)),
+                        )
                     }
                 },
                 _ => (),
@@ -564,8 +751,8 @@ fn bench_dispatcher(mut h: TestHost, clock: Clock, out: Stdout, concurrency: u64
     result.unwrap(stdout.write(out, line))
     let stop = host.mono_ns(clock)
     let mut told: u64 = 0
-    while (host_links.connected(h.hub, 0) || host_links.connected(h.hub, 2)) && host.mono_ns(
-        clock) - stop < 2000000000 {
+    while (host_links.connected(h.hub, 0) || host_links.connected(h.hub, 2))
+        && host.mono_ns(clock) - stop < 2000000000 {
         let now = host.mono_ns(clock)
         if now - told > BENCH_SCAN_NS {
             told = now
@@ -576,7 +763,13 @@ fn bench_dispatcher(mut h: TestHost, clock: Clock, out: Stdout, concurrency: u64
                 bench_send(mut h.hub, 2, 0, BenchStop)
             }
         }
-        result.unwrap(host_links.drive(mut h.hub, mut h.socket, clock, host.mono_ns(clock) +
-            BENCH_WAIT_NS, mut h.incoming))
+        result
+            .unwrap(host_links.drive(
+            mut h.hub,
+            mut h.socket,
+            clock,
+            host.mono_ns(clock) + BENCH_WAIT_NS,
+            mut h.incoming,
+        ))
     }
 }

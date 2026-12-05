@@ -17,30 +17,53 @@ pub type Settlement: codec + send {
     rows: List[TriggerScanRow],
 }
 
-fn host_import(head: Sender[HeadInput], exported: store.Exported, description: Bytes,
-    release: Bytes, digest: Bytes, fates: Bytes) -> Result[(Bytes, ImportedMigration, (Bytes,
-    Settlement)), store.DeployError] waits {
-    let (take checked, take image, take approved, take migration) = checked_host_import(exported,
-        description, release, digest, fates)?
+fn host_import(
+    head: Sender[HeadInput],
+    exported: store.Exported,
+    description: Bytes,
+    release: Bytes,
+    digest: Bytes,
+    fates: Bytes,
+) -> Result[(Bytes, ImportedMigration, (Bytes, Settlement)), store.DeployError] waits {
+    let (
+        take checked,
+        take image,
+        take approved,
+        take migration,
+    ) = checked_host_import(exported, description, release, digest, fates)?
     let mut awaiting = Some(take checked)
-    let reserved = host_head(head, scoped fn(take answer: Sender[Result[store.ImportWork,
-        store.DeployError]]) -> Result[HeadInput, Capacity] {
-        let payload = ReserveImport(checked: option.unwrap(replace(mut awaiting, None)),
-            image: clone(image), fates: clone(approved), answer: take answer)
-        let command = box.new(take payload)
-        Ok(ReserveImport(take command))
-    })
+    let reserved = host_head(
+        head,
+        scoped fn(
+            take answer: Sender[Result[store.ImportWork, store.DeployError]],
+        ) -> Result[HeadInput, Capacity] {
+            let payload = ReserveImport(
+                checked: option.unwrap(replace(mut awaiting, None)),
+                image: clone(image),
+                fates: clone(approved),
+                answer: take answer,
+            )
+            let command = box.new(take payload)
+            Ok(ReserveImport(take command))
+        },
+    )
     let Some(take reserved_work) = take reserved else {
         return Error(AttemptBusy)
     }
     let mut built = Some(store.import_trees(reserved_work?)?)
-    let kept = host_head(head, scoped fn(take answer: Sender[Result[Inline[u8, 32],
-        store.DeployError]]) -> Result[HeadInput, Capacity] {
-        let payload = KeepImport(built: option.unwrap(replace(mut built, None)),
-            answer: take answer)
-        let command = box.new(take payload)
-        Ok(KeepImport(take command))
-    })
+    let kept = host_head(
+        head,
+        scoped fn(
+            take answer: Sender[Result[Inline[u8, 32], store.DeployError]],
+        ) -> Result[HeadInput, Capacity] {
+            let payload = KeepImport(
+                built: option.unwrap(replace(mut built, None)),
+                answer: take answer,
+            )
+            let command = box.new(take payload)
+            Ok(KeepImport(take command))
+        },
+    )
     let hash = match take kept {
         Some(take answer) => answer?,
         None => return Error(AttemptBusy),
@@ -48,9 +71,16 @@ fn host_import(head: Sender[HeadInput], exported: store.Exported, description: B
     Ok((import_hash(hash), take migration, (take image, take approved)))
 }
 
-fn checked_host_import(exported: store.Exported, description: Bytes, release: Bytes, digest: Bytes,
-    fates: Bytes) -> Result[(store.ValidatedImport, Bytes, Settlement, ImportedMigration),
-    store.DeployError] waits {
+fn checked_host_import(
+    exported: store.Exported,
+    description: Bytes,
+    release: Bytes,
+    digest: Bytes,
+    fates: Bytes,
+) -> Result[
+    (store.ValidatedImport, Bytes, Settlement, ImportedMigration),
+    store.DeployError,
+] waits {
     let checked = store.validate_prepared(exported.dir)?
     if !store.prepared_matches(checked, description, release, digest) {
         return Error(ImportMalformed)
@@ -64,18 +94,32 @@ fn checked_host_import(exported: store.Exported, description: Bytes, release: By
     }
     let image = import_image(description)?
     let (take migrated, take changes, take plan_digest) = store.import_migration(checked)?
-    Ok((take checked, take image, take approved, ImportedMigration(digest: take migrated,
-        changes: take changes, plan_digest: take plan_digest)))
+    Ok((
+        take checked,
+        take image,
+        take approved,
+        ImportedMigration(
+            digest: take migrated,
+            changes: take changes,
+            plan_digest: take plan_digest,
+        ),
+    ))
 }
 
-fn reserve_host_import(mut db: store.Db, take checked: store.ValidatedImport, image: Bytes,
-    fates: Settlement) -> Result[store.ImportWork, store.DeployError] waits {
+fn reserve_host_import(
+    mut db: store.Db,
+    take checked: store.ValidatedImport,
+    image: Bytes,
+    fates: Settlement,
+) -> Result[store.ImportWork, store.DeployError] waits {
     settlement_check(db, checked, image, fates)?
     store.reserve_import(mut db, take checked)
 }
 
-fn keep_host_import(mut db: store.Db, take built: store.Imported) -> Result[Inline[u8, 32],
-    store.DeployError] waits {
+fn keep_host_import(
+    mut db: store.Db,
+    take built: store.Imported,
+) -> Result[Inline[u8, 32], store.DeployError] waits {
     let digest = store.imported_digest(built)
     store.keep_import(mut db, take built)?
     Ok(digest)
@@ -108,14 +152,22 @@ fn import_image(description: Bytes) -> Result[Bytes, store.DeployError] {
 // refuses the import `Unsettled` unless PREPARED applies exactly those values: as its
 // 0x0085 rewrites, or folded into the range it ships for the pending table. With no fate
 // for a held row there is no settlement, so a PREPARED that settles it is refused.
-fn settlement_check(db: store.Db, imported: store.ValidatedImport, image: Bytes,
-    approval: Settlement) -> Result[(), store.DeployError] waits {
+fn settlement_check(
+    db: store.Db,
+    imported: store.ValidatedImport,
+    image: Bytes,
+    approval: Settlement,
+) -> Result[(), store.DeployError] waits {
     let applied = store.import_settlement(db, imported, "store.triggers.pending")?
     verify_settlement(db, applied, image, approval)
 }
 
-fn verify_settlement(db: store.Db, applied: store.ImportSettlement, image: Bytes,
-    approval: Settlement) -> Result[(), store.DeployError] {
+fn verify_settlement(
+    db: store.Db,
+    applied: store.ImportSettlement,
+    image: Bytes,
+    approval: Settlement,
+) -> Result[(), store.DeployError] {
     let mut shown: Map[(bool, Bytes, Bytes, fate.HeldBy), (places.HeldFate, u64, u64)] = map.new()
     for row in approval.rows {
         if let Held = row.class {
@@ -130,16 +182,26 @@ fn verify_settlement(db: store.Db, applied: store.ImportSettlement, image: Bytes
                 Transact => false,
                 _ => return Error(Unsettled),
             }
-            let key: (bool, Bytes, Bytes, fate.HeldBy) = (is_grant, clone(row.path), clone(
-                row.schema), hold)
+            let key: (
+                bool,
+                Bytes,
+                Bytes,
+                fate.HeldBy,
+            ) = (is_grant, clone(row.path), clone(row.schema), hold)
             if map.contains(shown, key) {
                 return Error(Unsettled)
             }
             map.insert(mut shown, take key, (chosen, row.count, row.earliest_due))
         }
     }
-    let Some(expected) = fate.expected_settlement(store.snapshot_identity(store.snapshot(db)),
-        applied.base, image, shown) else {
+    let Some(
+        expected,
+    ) = fate.expected_settlement(
+        store.snapshot_identity(store.snapshot(db)),
+        applied.base,
+        image,
+        shown,
+    ) else {
         return Error(Unsettled)
     }
     let mut matched = 0u64
@@ -159,8 +221,9 @@ fn verify_settlement(db: store.Db, applied: store.ImportSettlement, image: Bytes
                 if !row.2 {
                     continue
                 }
-                if matched >= list.len(applied.rewrites) || applied.rewrites[matched].0 != row.0 ||
-                    applied.rewrites[matched].1 != row.1 {
+                if matched >= list.len(applied.rewrites)
+                    || applied.rewrites[matched].0 != row.0
+                    || applied.rewrites[matched].1 != row.1 {
                     return Error(Unsettled)
                 }
                 matched += 1u64

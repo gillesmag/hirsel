@@ -3,7 +3,7 @@
 const FINGERPRINT_TABLE: Inline[u64, 256] = fingerprint_table()
 
 fn fingerprint_table() -> Inline[u64, 256] noalloc {
-    let mut table: Inline[u64, 256] =[0; 256]
+    let mut table: Inline[u64, 256] = [0; 256]
     for i in 0u64 .. 256 {
         let mut entry = i
         for _ in 0u64 .. 8 {

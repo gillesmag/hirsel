@@ -8,37 +8,73 @@ type Bundle {
 }
 
 fn write[in r](take w: Writer[Bundle, in r]) -> Result[Child[Bundle], BuildError] {
-    emit(take w, Bundle(sequential: emit(fn(take s: Writer[SeqSpan[(u8, u64)], in r]) -> Result[
-        Child[SeqSpan[(u8, u64)]], BuildError] {
-        writer.append(mut s, fn(take e: Writer[(u8, u64), in r]) -> Result[Child[(u8, u64)],
-            BuildError] {
-            emit(take e, (1u8, 7u64))
-        })?
-        writer.append(mut s, fn(take e: Writer[(u8, u64), in r]) -> Result[Child[(u8, u64)],
-            BuildError] {
-            emit(take e, (2u8, 11u64))
-        })?
-        writer.append(mut s, fn(take e: Writer[(u8, u64), in r]) -> Result[Child[(u8, u64)],
-            BuildError] {
-            emit(take e, (3u8, 13u64))
-        })?
-        writer.close(take s)
-    }), indexed: emit(fn(take s: Writer[IndexedSpan[(u8, u64)], in r]) -> Result[Child[IndexedSpan[(
-        u8, u64)]], BuildError] {
-        writer.append(mut s, fn(take e: Writer[(u8, u64), in r]) -> Result[Child[(u8, u64)],
-            BuildError] {
-            emit(take e, (1u8, 7u64))
-        })?
-        writer.append(mut s, fn(take e: Writer[(u8, u64), in r]) -> Result[Child[(u8, u64)],
-            BuildError] {
-            emit(take e, (2u8, 11u64))
-        })?
-        writer.append(mut s, fn(take e: Writer[(u8, u64), in r]) -> Result[Child[(u8, u64)],
-            BuildError] {
-            emit(take e, (3u8, 13u64))
-        })?
-        writer.close(take s)
-    })))
+    emit(
+        take w,
+        Bundle(
+            sequential: emit(
+                fn(
+                    take s: Writer[SeqSpan[(u8, u64)], in r],
+                ) -> Result[Child[SeqSpan[(u8, u64)]], BuildError] {
+                    writer.append(
+                        mut s,
+                        fn(
+                            take e: Writer[(u8, u64), in r],
+                        ) -> Result[Child[(u8, u64)], BuildError] {
+                            emit(take e, (1u8, 7u64))
+                        },
+                    )?
+                    writer.append(
+                        mut s,
+                        fn(
+                            take e: Writer[(u8, u64), in r],
+                        ) -> Result[Child[(u8, u64)], BuildError] {
+                            emit(take e, (2u8, 11u64))
+                        },
+                    )?
+                    writer.append(
+                        mut s,
+                        fn(
+                            take e: Writer[(u8, u64), in r],
+                        ) -> Result[Child[(u8, u64)], BuildError] {
+                            emit(take e, (3u8, 13u64))
+                        },
+                    )?
+                    writer.close(take s)
+                },
+            ),
+            indexed: emit(
+                fn(
+                    take s: Writer[IndexedSpan[(u8, u64)], in r],
+                ) -> Result[Child[IndexedSpan[(u8, u64)]], BuildError] {
+                    writer.append(
+                        mut s,
+                        fn(
+                            take e: Writer[(u8, u64), in r],
+                        ) -> Result[Child[(u8, u64)], BuildError] {
+                            emit(take e, (1u8, 7u64))
+                        },
+                    )?
+                    writer.append(
+                        mut s,
+                        fn(
+                            take e: Writer[(u8, u64), in r],
+                        ) -> Result[Child[(u8, u64)], BuildError] {
+                            emit(take e, (2u8, 11u64))
+                        },
+                    )?
+                    writer.append(
+                        mut s,
+                        fn(
+                            take e: Writer[(u8, u64), in r],
+                        ) -> Result[Child[(u8, u64)], BuildError] {
+                            emit(take e, (3u8, 13u64))
+                        },
+                    )?
+                    writer.close(take s)
+                },
+            ),
+        ),
+    )
 }
 
 fn nth(s: SeqSpan[(u8, u64)]) -> Option[View[(u8, u64)]] in s {
@@ -58,7 +94,7 @@ fn get_again(s: IndexedSpan[(u8, u64)]) -> Option[View[(u8, u64)]] in s {
 }
 
 fn noise(x: u64) -> u64 {
-    let a =[x; 256];
+    let a = [x; 256];
     a[255]
 }
 
@@ -88,10 +124,13 @@ fn score(b: Bundle) -> u64 {
 }
 
 fn make(r: Region, n: u64) -> Result[Bundle in r, BuildError] {
-    match build_stream_in(r, bytes n, fn(take w: Writer[Bundle, in r]) -> Result[Child[Bundle],
-        BuildError] {
-        write(take w)
-    }) {
+    match build_stream_in(
+        r,
+        bytes n,
+        fn(take w: Writer[Bundle, in r]) -> Result[Child[Bundle], BuildError] {
+            write(take w)
+        },
+    ) {
         Ok(take b) => Ok(finish(take b)),
         Error(e) => Error(e)
     }

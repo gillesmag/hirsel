@@ -1,7 +1,9 @@
 // Build the replacement root from the same sealed image the cut writes.
 // The old root and its Hot slots still belong to prior captures.
-pub fn sealed_tiered_root(root: Arc[page_layout.Page], locate: scoped[view] fn(u64) ->
-    page_layout.PagePtr) -> Result[Arc[page_layout.Page], types.Failure] {
+pub fn sealed_tiered_root(
+    root: Arc[page_layout.Page],
+    locate: scoped[view] fn(u64) -> page_layout.PagePtr,
+) -> Result[Arc[page_layout.Page], types.Failure] {
     let image = page_layout.image_of(root)
     if page_layout.count(image) == 0 {
         return Ok(arc.share(root))
@@ -45,12 +47,17 @@ fn no_tiered_freed() -> TieredFreed {
 
 // Admission before the commit is decided: the lists' charge must fit
 // `dirty_bytes`, and the room is reserved so the apply cannot fail.
-pub fn reserve_tiered_commit(mut dirty: TieredDirty, freed: TieredFreed, limit: u64) -> Result[(),
-    types.Failure] {
+pub fn reserve_tiered_commit(
+    mut dirty: TieredDirty,
+    freed: TieredFreed,
+    limit: u64,
+) -> Result[(), types.Failure] {
     let replaced_rows = int.saturating_add(dirty.replaced_rows, list.len(freed.replaced))
     let dropped_rows = int.saturating_add(list.len(dirty.dropped), list.len(freed.dropped))
-    let requested = int.saturating_add(int.saturating_mul(replaced_rows, REPLACED_ROW),
-        int.saturating_mul(dropped_rows, DROPPED_ROW))
+    let requested = int.saturating_add(
+        int.saturating_mul(replaced_rows, REPLACED_ROW),
+        int.saturating_mul(dropped_rows, DROPPED_ROW),
+    )
     if requested > limit {
         return Error(Full(Resident(Capacity(requested: requested, available: limit))))
     }
@@ -65,8 +72,10 @@ pub fn admit_tiered_commit(mut dirty: TieredDirty, br: u32, take freed: TieredFr
     let TieredFreed(replaced: take replaced, dropped: take dropped) = take freed
     dirty.replaced_rows += list.len(replaced)
     if list.len(replaced) != 0 {
-        list.push(mut dirty.replaced, manifest.BranchReplacements(branch: br,
-            frames: take replaced))
+        list.push(
+            mut dirty.replaced,
+            manifest.BranchReplacements(branch: br, frames: take replaced),
+        )
     }
     for take target in take dropped {
         list.push(mut dirty.dropped, manifest.DeferredFree(branch_id: br, target: take target))

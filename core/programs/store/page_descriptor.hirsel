@@ -15,8 +15,11 @@ pub type CollectionDescriptor: send {
 }
 
 /// Decode the fixed fields at the start of a collection-map value.
-pub fn fields(raw: Bytes, at: u64, width: u64) -> Result[CollectionDescriptor,
-    page_layout.Error] noalloc {
+pub fn fields(
+    raw: Bytes,
+    at: u64,
+    width: u64,
+) -> Result[CollectionDescriptor, page_layout.Error] noalloc {
     if width < 56 || at > list.len(raw) || width > list.len(raw) - at {
         return Error(MalformedPage)
     }
@@ -33,13 +36,18 @@ pub fn fields(raw: Bytes, at: u64, width: u64) -> Result[CollectionDescriptor,
         1 => ResidentTiered,
         _ => return Error(MalformedPage),
     }
-    Ok(CollectionDescriptor(kind, residency, rows: list.word_le(raw, at + 36),
-        row_bytes: list.word_le(raw, at + 44)))
+    Ok(CollectionDescriptor(
+        kind,
+        residency,
+        rows: list.word_le(raw, at + 36),
+        row_bytes: list.word_le(raw, at + 44),
+    ))
 }
 
 /// Read the fixed fields of a collection-map value.
-pub fn collection_descriptor(value: Bytes) -> Result[CollectionDescriptor,
-    page_layout.Error] noalloc {
+pub fn collection_descriptor(
+    value: Bytes,
+) -> Result[CollectionDescriptor, page_layout.Error] noalloc {
     fields(value, 0, list.len(value))
 }
 
@@ -72,8 +80,8 @@ pub fn validate(raw: Bytes, at: u64, width: u64) -> Result[(), page_layout.Error
                 if ptr.stamp != 0 || rows != 1 || charge != page_layout.row_charge(4, ilen) {
                     return Error(MalformedPage)
                 }
-            } else if (ptr.stamp == 0 && (rows != 0 || charge != 0)) || (ptr.stamp != 0 && rows !=
-                1) {
+            } else if (ptr.stamp == 0 && (rows != 0 || charge != 0))
+                || (ptr.stamp != 0 && rows != 1) {
                 return Error(MalformedPage)
             }
         },

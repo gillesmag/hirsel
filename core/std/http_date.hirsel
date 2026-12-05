@@ -85,19 +85,23 @@ fn month(data: Bytes, i: u64) -> Result[u8, Error] noalloc {
 }
 
 fn short_day(data: Bytes) -> bool noalloc {
-    matches(data, 0, string.as_bytes("Mon")) || matches(data, 0, string.as_bytes("Tue")) || matches(
-        data, 0, string.as_bytes("Wed")) || matches(data, 0, string.as_bytes("Thu")) || matches(
-        data, 0, string.as_bytes("Fri")) || matches(data, 0, string.as_bytes("Sat")) || matches(
-        data, 0, string.as_bytes("Sun"))
+    matches(data, 0, string.as_bytes("Mon"))
+        || matches(data, 0, string.as_bytes("Tue"))
+        || matches(data, 0, string.as_bytes("Wed"))
+        || matches(data, 0, string.as_bytes("Thu"))
+        || matches(data, 0, string.as_bytes("Fri"))
+        || matches(data, 0, string.as_bytes("Sat"))
+        || matches(data, 0, string.as_bytes("Sun"))
 }
 
 fn full_day(data: Bytes, comma: u64) -> bool noalloc {
     match comma {
-        6 => matches(data, 0, string.as_bytes("Monday")) || matches(data, 0, string.as_bytes(
-            "Friday")) || matches(data, 0, string.as_bytes("Sunday")),
+        6 => matches(data, 0, string.as_bytes("Monday"))
+            || matches(data, 0, string.as_bytes("Friday"))
+            || matches(data, 0, string.as_bytes("Sunday")),
         7 => matches(data, 0, string.as_bytes("Tuesday")),
-        8 => matches(data, 0, string.as_bytes("Thursday")) || matches(data, 0, string.as_bytes(
-            "Saturday")),
+        8 => matches(data, 0, string.as_bytes("Thursday"))
+            || matches(data, 0, string.as_bytes("Saturday")),
         9 => matches(data, 0, string.as_bytes("Wednesday")),
         _ => false,
     }
@@ -112,8 +116,14 @@ fn clock(data: Bytes, i: u64) -> Result[(u8, u8, u8), Error] noalloc {
     Ok((int.narrow(h), int.narrow(m), int.narrow(s)))
 }
 
-fn make_time(y: u16, mon: u8, day: u8, h: u8, m: u8, s: u8) -> Result[time.Timestamp,
-    Error] noalloc {
+fn make_time(
+    y: u16,
+    mon: u8,
+    day: u8,
+    h: u8,
+    m: u8,
+    s: u8,
+) -> Result[time.Timestamp, Error] noalloc {
     if h > 23 || m > 59 || s > 60 {
         return Error(Range)
     }
@@ -169,8 +179,15 @@ fn after_fifty(y: u16, mon: u8, day: u8, h: u8, m: u8, s: u8, now: time.Civil) -
     ss > ns
 }
 
-fn rfc850_year(yy: u16, mon: u8, day: u8, h: u8, m: u8, s: u8, now: time.Timestamp) -> Result[u16,
-    Error] noalloc {
+fn rfc850_year(
+    yy: u16,
+    mon: u8,
+    day: u8,
+    h: u8,
+    m: u8,
+    s: u8,
+    now: time.Timestamp,
+) -> Result[u16, Error] noalloc {
     let Some(nc) = time.civil(now, 0) else {
         return Error(Range)
     }
@@ -315,32 +332,38 @@ pub fn push(mut out: Bytes, t: time.Timestamp) {
     }
     let d = time.date_of(c)
     list.reserve(mut out, DATE_BYTES)
-    push_text(mut out, match time.weekday(d) {
-        Monday => "Mon",
-        Tuesday => "Tue",
-        Wednesday => "Wed",
-        Thursday => "Thu",
-        Friday => "Fri",
-        Saturday => "Sat",
-        Sunday => "Sun",
-    })
+    push_text(
+        mut out,
+        match time.weekday(d) {
+            Monday => "Mon",
+            Tuesday => "Tue",
+            Wednesday => "Wed",
+            Thursday => "Thu",
+            Friday => "Fri",
+            Saturday => "Sat",
+            Sunday => "Sun",
+        },
+    )
     push_text(mut out, ", ")
     push_two(mut out, time.day(d))
     let _ = list.push(mut out, b' ')
-    push_text(mut out, match time.month(d) {
-        1 => "Jan",
-        2 => "Feb",
-        3 => "Mar",
-        4 => "Apr",
-        5 => "May",
-        6 => "Jun",
-        7 => "Jul",
-        8 => "Aug",
-        9 => "Sep",
-        10 => "Oct",
-        11 => "Nov",
-        _ => "Dec",
-    })
+    push_text(
+        mut out,
+        match time.month(d) {
+            1 => "Jan",
+            2 => "Feb",
+            3 => "Mar",
+            4 => "Apr",
+            5 => "May",
+            6 => "Jun",
+            7 => "Jul",
+            8 => "Aug",
+            9 => "Sep",
+            10 => "Oct",
+            11 => "Nov",
+            _ => "Dec",
+        },
+    )
     let _ = list.push(mut out, b' ')
     push_four(mut out, time.year(d))
     let _ = list.push(mut out, b' ')

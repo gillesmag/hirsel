@@ -1,7 +1,13 @@
 // AWFY JavaScript json.js. Keep the benchmark's own parser and hash-indexed
 // object representation, including the original first lookup path.
-type Value = Null | True | False | Number(String) | Str(String) | Array(List[Value]) | Object(
-    Members)
+type Value =
+    Null
+    | True
+    | False
+    | Number(String)
+    | Str(String)
+    | Array(List[Value])
+    | Object(Members)
 
 type Members {
     names: List[String],

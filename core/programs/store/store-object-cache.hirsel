@@ -1,5 +1,9 @@
-pub fn objects_cache(take a: Authority, d: Dir, capacity_bytes: u64, warmup_budget_bytes: u64) ->
-    Authority {
+pub fn objects_cache(
+    take a: Authority,
+    d: Dir,
+    capacity_bytes: u64,
+    warmup_budget_bytes: u64,
+) -> Authority {
     let cache = Some(pager.ObjectsCache(dir: d, capacity_bytes, warmup_budget_bytes))
     match take a {
         ObjectAuthority(take settings) => {

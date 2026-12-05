@@ -45,8 +45,11 @@ fn own_child(take f: Foreign[laws.Own]) -> u64 waits {
 }
 
 @test
-pub fn one_thread_for_every_entry(f: Foreign[laws.Initial], other: Foreign[laws.Own],
-    tasks: Tasks) -> Result[(), ()] waits {
+pub fn one_thread_for_every_entry(
+    f: Foreign[laws.Initial],
+    other: Foreign[laws.Own],
+    tasks: Tasks,
+) -> Result[(), ()] waits {
     let second_unit = result.unwrap(task.spawn_unit(tasks, bytes 65536, f, initial_child))
     let own_unit = result.unwrap(task.spawn_unit(tasks, bytes 65536, other, own_child))
     assert(initial.thread(f) == 17 && own.thread(other) == 17)
@@ -64,8 +67,11 @@ pub fn one_thread_for_every_entry(f: Foreign[laws.Initial], other: Foreign[laws.
 }
 
 @test
-fn test_run_initial(f: Foreign[laws.Initial], other: Foreign[laws.Own], tasks: Tasks) -> Result[(),
-    ()] waits {
+fn test_run_initial(
+    f: Foreign[laws.Initial],
+    other: Foreign[laws.Own],
+    tasks: Tasks,
+) -> Result[(), ()] waits {
     one_thread_for_every_entry(f, other, tasks)
 }
 
@@ -93,12 +99,15 @@ fn release_initial(take args: (Foreign[laws.Gate], u64, u64)) -> i32 waits {
 }
 
 @test
-fn held_initial_thread_holds_no_worker(f: Foreign[laws.Initial], g: Foreign[laws.Gate],
-    tasks: Tasks) -> Result[(), ()] waits {
+fn held_initial_thread_holds_no_worker(
+    f: Foreign[laws.Initial],
+    g: Foreign[laws.Gate],
+    tasks: Tasks,
+) -> Result[(), ()] waits {
     let ready = gate.pipe(g)
     let release = gate.pipe(g)
-    let other = result.unwrap(
-        task.spawn_unit(tasks, bytes 65536, (g, ready, release), release_initial))
+    let other = result
+        .unwrap(task.spawn_unit(tasks, bytes 65536, (g, ready, release), release_initial))
     assert(initial.hold(f, write_fd(ready), read_fd(release)) == 45)
     assert(result.unwrap(task.join(take other)) == 0)
     Ok(())
@@ -114,8 +123,11 @@ fn hold_initial(take args: (Foreign[laws.Initial], u64, u64)) -> i32 waits {
 }
 
 @test
-fn lanes_are_outside_the_shared_pool(f: Foreign[laws.Initial], g: Foreign[laws.Gate],
-    tasks: Tasks) -> Result[(), ()] waits {
+fn lanes_are_outside_the_shared_pool(
+    f: Foreign[laws.Initial],
+    g: Foreign[laws.Gate],
+    tasks: Tasks,
+) -> Result[(), ()] waits {
     assert(gate.shared_start(g) == 0)
     let shared1 = task.spawn(tasks, bytes 65536, g, hold_shared)
     let shared2 = task.spawn(tasks, bytes 65536, g, hold_shared)
@@ -161,8 +173,11 @@ fn competing_use(take box: InitialBox) -> i32 waits {
 }
 
 @test
-fn queue_order_and_cancellation(f: Foreign[laws.Initial], g: Foreign[laws.Gate], tasks: Tasks) ->
-    Result[(), ()] waits {
+fn queue_order_and_cancellation(
+    f: Foreign[laws.Initial],
+    g: Foreign[laws.Gate],
+    tasks: Tasks,
+) -> Result[(), ()] waits {
     let ready = gate.pipe(g)
     let release = gate.pipe(g)
     let (submitting, submitted): (Sender[()], Receiver[()]) = channel.new(4)
@@ -170,8 +185,12 @@ fn queue_order_and_cancellation(f: Foreign[laws.Initial], g: Foreign[laws.Gate],
     let box = box_initial(f, handle)
     let held = task.spawn(tasks, bytes 65536, (f, ready, release), hold_initial)
     assert(gate.read(g, read_fd(ready)) == 49)
-    let mut cancelled = task.spawn(tasks, bytes 65536, (take box, channel.sender(submitting)),
-        use_cancelled)
+    let mut cancelled = task.spawn(
+        tasks,
+        bytes 65536,
+        (take box, channel.sender(submitting)),
+        use_cancelled,
+    )
     result.unwrap(channel.receive(submitted))
     let a = task.spawn(tasks, bytes 65536, (f, 1u8, channel.sender(submitting)), tick)
     result.unwrap(channel.receive(submitted))

@@ -20,28 +20,38 @@ pub type FrontRequest {
     close: bool,
 }
 
-pub fn request(data: Bytes, head: std.http1.Head, index: std.router.RouteIndex, body_max: u64,
-    head_max: u64) -> Result[FrontRequest, u16] {
+pub fn request(
+    data: Bytes,
+    head: std.http1.Head,
+    index: std.router.RouteIndex,
+    body_max: u64,
+    head_max: u64,
+) -> Result[FrontRequest, u16] {
     let (meta, fields) = std.http_connection_fields.request_policy(data, view head)?
     if meta.connect {
         return Error(501)
     }
-    let wire = std.http_connection_fields.frame_fields(data, view head, fields,
-        body_max) ?=> |problem| problem.status
+    let wire = std.http_connection_fields.frame_fields(data, view head, fields, body_max)
+        ?=> |problem| problem.status
     let mut decoded_path: List[String] = list.new()
-    std.router.request_segments(mut decoded_path, part(data,
-        meta.path)) ?=> |problem| match problem {
-        BadTarget => 400u16,
-        TargetCapacity(_, _) => 503u16,
-    }
+    std.router.request_segments(mut decoded_path, part(data, meta.path))
+        ?=> |problem| match problem {
+            BadTarget => 400u16,
+            TargetCapacity(_, _) => 503u16,
+        }
     let key: Option[u64] = if part(data, meta.path) == b"*" {
         None
     } else {
         std.router.route_key(index, part(data, head.method), decoded_path)
     }
-    Ok(FrontRequest(method: clone(part(data, head.method)), target: clone(part(data, head.target)),
-        route_key: key, body: std.http.decoder(wire, head, body_max, head_max),
-        can_upgrade: meta.upgrade_requested, close: meta.close))
+    Ok(FrontRequest(
+        method: clone(part(data, head.method)),
+        target: clone(part(data, head.target)),
+        route_key: key,
+        body: std.http.decoder(wire, head, body_max, head_max),
+        can_upgrade: meta.upgrade_requested,
+        close: meta.close,
+    ))
 }
 
 fn part(data: Bytes, span: std.http1.Span) -> View[Bytes] in data noalloc {

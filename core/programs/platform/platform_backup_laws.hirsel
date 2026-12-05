@@ -30,9 +30,20 @@ fn stop_commands(r: Rig, name: String) -> u64 {
 fn host_online_backup_routes_through_serving_place(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 2u64)
     // Register a group with a store path; while cold, BackupAsk answers BackupOfflineAnswer.
-    let spec = NewGroup(name: "g", tenant: "t", workdir: "g", author: Trusted,
-        listen: "127.0.0.1:0", fronts: list.new(), store: "/var/hirsel/g", memory: None,
-        assembly: image(), activation: 1u64, args: list.new(), record: None)
+    let spec = NewGroup(
+        name: "g",
+        tenant: "t",
+        workdir: "g",
+        author: Trusted,
+        listen: "127.0.0.1:0",
+        fronts: list.new(),
+        store: "/var/hirsel/g",
+        memory: None,
+        assembly: image(),
+        activation: 1u64,
+        args: list.new(),
+        record: None,
+    )
     let reqs = must(add_group(mut r.h, spec), "add_group")
     pump(mut r, take reqs)
     r.conns += 1u64
@@ -41,16 +52,25 @@ fn host_online_backup_routes_through_serving_place(c: Clock, rnd: Random) -> Res
     let cold_got = got_on(r, cold_conn)
     expect(list.len(cold_got) == 1u64, "cold backup should get one answer")
     match cold_got[0u64] {
-        BackupOfflineAnswer(path) => expect(path == "/var/hirsel/g",
-            "cold backup should return registered store path"),
+        BackupOfflineAnswer(
+            path,
+        ) => expect(path == "/var/hirsel/g", "cold backup should return registered store path"),
         _ => fail("cold backup did not return BackupOfflineAnswer"),
     }
     // Wake the group and bring its serving place to Ready.
     op_wake(mut r, "g")
     let live = last(r, "g")
-    let ready = runner.PlaceReady(version: 1u64, store_hi: 11u64, store_lo: 22u64, release: image(),
-        ready_ns: SECOND_NS, ingress_sockets: 0u64, read: list.new(), describe: list.new(),
-        archive: None)
+    let ready = runner.PlaceReady(
+        version: 1u64,
+        store_hi: 11u64,
+        store_lo: 22u64,
+        release: image(),
+        ready_ns: SECOND_NS,
+        ingress_sockets: 0u64,
+        read: list.new(),
+        describe: list.new(),
+        archive: None,
+    )
     old_says(mut r, live, PlaceOpened(ready))
     // Send BackupAsk while Ready: host forwards HostBackup without stopping the child.
     r.conns += 1u64
@@ -70,8 +90,14 @@ fn host_online_backup_routes_through_serving_place(c: Clock, rnd: Random) -> Res
     expect(list.len(online_got) == 1u64, "online backup should get one answer")
     match online_got[0u64] {
         BackupAnswer(grp, hi, lo, head, name) => {
-            expect(grp.name == "g" && hi == 11u64 && lo == 22u64 && head == 42u64 && name ==
-                "backup-abc123", "BackupAnswer fields disagreed with PlaceBackedUp")
+            expect(
+                grp.name == "g"
+                    && hi == 11u64
+                    && lo == 22u64
+                    && head == 42u64
+                    && name == "backup-abc123",
+                "BackupAnswer fields disagreed with PlaceBackedUp",
+            )
         },
         _ => fail("online backup did not return BackupAnswer"),
     }
@@ -90,16 +116,23 @@ fn host_online_backup_routes_through_serving_place(c: Clock, rnd: Random) -> Res
     let final_got = got_on(r, after_drop)
     expect(list.len(final_got) == 1u64, "backup after hangup should get one answer")
     match final_got[0u64] {
-        BackupAnswer(_, _, _, head, name) => expect(head == 43u64 && name == "backup-def456",
-            "wrong BackupAnswer after hangup"),
+        BackupAnswer(
+            _,
+            _,
+            _,
+            head,
+            name,
+        ) => expect(head == 43u64 && name == "backup-def456", "wrong BackupAnswer after hangup"),
         _ => fail("backup after hangup did not return BackupAnswer"),
     }
     // Unknown group refuses UnknownGroupClass.
     r.conns += 1u64
     let missing_conn = r.conns
     send(mut r, missing_conn, BackupAsk("nope"))
-    expect(errored(r, missing_conn, UnknownGroupClass),
-        "unknown group backup was not refused UnknownGroup")
+    expect(
+        errored(r, missing_conn, UnknownGroupClass),
+        "unknown group backup was not refused UnknownGroup",
+    )
     let Rig(h: take h, ..) = take r
     let _ = close(take h)
     Ok(())
@@ -136,30 +169,59 @@ fn link_send(mut r: Rig, conn: u64, a: operator.Ask) waits {
 @test
 fn host_desk_answers_only_the_operator_socket(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 2u64)
-    let spec = NewGroup(name: "g", tenant: "t", workdir: "g", author: Trusted,
-        listen: "127.0.0.1:0", fronts: list.new(), store: "/var/hirsel/g", memory: None,
-        assembly: image(), activation: 1u64, args: list.new(), record: None)
+    let spec = NewGroup(
+        name: "g",
+        tenant: "t",
+        workdir: "g",
+        author: Trusted,
+        listen: "127.0.0.1:0",
+        fronts: list.new(),
+        store: "/var/hirsel/g",
+        memory: None,
+        assembly: image(),
+        activation: 1u64,
+        args: list.new(),
+        record: None,
+    )
     let reqs = must(add_group(mut r.h, spec), "add_group")
     pump(mut r, take reqs)
     op_wake(mut r, "g")
     let live = last(r, "g")
-    old_says(mut r, live, PlaceOpened(runner.PlaceReady(version: 1u64, store_hi: 11u64,
-        store_lo: 22u64, release: image(), ready_ns: SECOND_NS, ingress_sockets: 0u64,
-        read: list.new(), describe: list.new(), archive: None)))
+    old_says(
+        mut r,
+        live,
+        PlaceOpened(runner.PlaceReady(
+            version: 1u64,
+            store_hi: 11u64,
+            store_lo: 22u64,
+            release: image(),
+            ready_ns: SECOND_NS,
+            ingress_sockets: 0u64,
+            read: list.new(),
+            describe: list.new(),
+            archive: None,
+        )),
+    )
     let mut frame: Bytes = list.new()
     list.append(mut frame, b"a desk frame")
     r.conns += 1u64
     let link_conn = r.conns
     link_send(mut r, link_conn, DeskAsk("g", None, 0u64, clone(frame)))
-    expect(errored(r, link_conn, DeniedClass),
-        "a desk frame on the Fleet link listener was not Denied")
-    expect(list.len(desk_commands(r)) == 0u64,
-        "a desk frame on the Fleet link listener reached a place")
+    expect(
+        errored(r, link_conn, DeniedClass),
+        "a desk frame on the Fleet link listener was not Denied",
+    )
+    expect(
+        list.len(desk_commands(r)) == 0u64,
+        "a desk frame on the Fleet link listener reached a place",
+    )
     r.conns += 1u64
     let node_conn = r.conns
     link_send(mut r, node_conn, NodeAsk)
-    expect(!errored(r, node_conn, DeniedClass),
-        "the Fleet link listener refused its relay's NodeAsk")
+    expect(
+        !errored(r, node_conn, DeniedClass),
+        "the Fleet link listener refused its relay's NodeAsk",
+    )
     let mut pin = 0u64
     for (rows, read_bytes) in [(3u64, 40u64), (2u64, 25u64)] {
         r.conns += 1u64
@@ -167,26 +229,56 @@ fn host_desk_answers_only_the_operator_socket(c: Clock, rnd: Random) -> Result[(
         send(mut r, conn, DeskAsk("g", None, pin, clone(frame)))
         let sent = desk_commands(r)
         let (ask, by_operator, named, carried) = sent[list.len(sent) - 1u64]
-        expect(by_operator && named == pin && carried == frame,
-            "the place was not sent the operator's frame at its pin")
+        expect(
+            by_operator && named == pin && carried == frame,
+            "the place was not sent the operator's frame at its pin",
+        )
         let mut body: Bytes = list.new()
         list.append(mut body, b"a desk reply")
-        old_says(mut r, live, PlaceDesk(ask, 7u64, clone(body), runner.DeskNote(collection: "rows",
-            plan: PagePlan, rows: rows, read_bytes: read_bytes, refused: false)))
+        old_says(
+            mut r,
+            live,
+            PlaceDesk(
+                ask,
+                7u64,
+                clone(body),
+                runner.DeskNote(
+                    collection: "rows",
+                    plan: PagePlan,
+                    rows: rows,
+                    read_bytes: read_bytes,
+                    refused: false,
+                ),
+            ),
+        )
         let got = got_on(r, conn)
         expect(list.len(got) == 1u64, "a desk frame should get one answer")
         match got[0u64] {
-            DeskAnswer(grp, at, reply) => expect(grp.name == "g" && at == 7u64 && reply == body,
-                "DeskAnswer disagreed with PlaceDesk"),
+            DeskAnswer(
+                grp,
+                at,
+                reply,
+            ) => expect(
+                grp.name == "g" && at == 7u64 && reply == body,
+                "DeskAnswer disagreed with PlaceDesk",
+            ),
             _ => fail("a desk frame did not return DeskAnswer"),
         }
         pin = 7u64
     }
     expect(list.len(desk_commands(r)) == 2u64, "two desk frames did not send two HostDesk commands")
     match r.h.events[list.len(r.h.events) - 1u64].kind {
-        DeskLifecycle(read) => expect(read.collection == "rows" && read.pin == 7u64 &&
-            read.frames == 2u64 && read.rows == 5u64 && read.read_bytes == 65u64 && read.refused ==
-            0u64, "the desk record does not add its two frames' counts"),
+        DeskLifecycle(
+            read,
+        ) => expect(
+            read.collection == "rows"
+                && read.pin == 7u64
+                && read.frames == 2u64
+                && read.rows == 5u64
+                && read.read_bytes == 65u64
+                && read.refused == 0u64,
+            "the desk record does not add its two frames' counts",
+        ),
         _ => fail("the newest lifecycle record is not the desk read"),
     }
     Ok(())

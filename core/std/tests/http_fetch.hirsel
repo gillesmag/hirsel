@@ -62,20 +62,23 @@ fn request_matches(mut input: ReadHalf, row: Exchange, until: Until) -> bool wai
     let mut length: u64 = 0
     for i in 0u64 .. h.count {
         let field = h.fields[i]
-        if http1.equal_ascii(list.slice(wire, field.name.start, field.name.end),
-            b"content-length") {
-            length = result.unwrap(int.parse_decimal_span(wire, field.value.start, field.value.end,
-                2048))
+        if http1.equal_ascii(
+            list.slice(wire, field.name.start, field.name.end),
+            b"content-length",
+        ) {
+            length = result
+                .unwrap(int.parse_decimal_span(wire, field.value.start, field.value.end, 2048))
         }
     }
-    if length != list.len(row.body) || list.slice(wire, h.method.start, h.method.end) !=
-        string.as_bytes(row.method) || list.slice(wire, h.target.start, h.target.end) !=
-        string.as_bytes(row.path) {
+    if length != list.len(row.body)
+        || list.slice(wire, h.method.start, h.method.end) != string.as_bytes(row.method)
+        || list.slice(wire, h.target.start, h.target.end) != string.as_bytes(row.path) {
         return false
     }
-    if expect_field(wire, h, b"content-type") != row.content_type || expect_field(wire, h,
-        b"authorization") != row.credentials || expect_field(wire, h, b"proxy-authorization") !=
-        row.credentials || expect_field(wire, h, b"cookie") != row.credentials {
+    if expect_field(wire, h, b"content-type") != row.content_type
+        || expect_field(wire, h, b"authorization") != row.credentials
+        || expect_field(wire, h, b"proxy-authorization") != row.credentials
+        || expect_field(wire, h, b"cookie") != row.credentials {
         return false
     }
     while list.len(wire) < h.end + length {
@@ -120,14 +123,34 @@ fn reply(status: u16, fields: String, body: Bytes) -> Bytes {
     take wire
 }
 
-fn wire_exchange(method: String, path: String, body: Bytes, content_type: bool, credentials: bool,
-    take wire: Bytes) -> Exchange {
-    Exchange(method: string.from(method), path: string.from(path), body: clone(body), content_type,
-        credentials, may_close: false, response: take wire)
+fn wire_exchange(
+    method: String,
+    path: String,
+    body: Bytes,
+    content_type: bool,
+    credentials: bool,
+    take wire: Bytes,
+) -> Exchange {
+    Exchange(
+        method: string.from(method),
+        path: string.from(path),
+        body: clone(body),
+        content_type,
+        credentials,
+        may_close: false,
+        response: take wire,
+    )
 }
 
-fn fetch_case(n: Net, c: Clock, tasks: Tasks, status: u16, verb: String, next_verb: String,
-    keeps_body: bool) -> bool waits {
+fn fetch_case(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+    status: u16,
+    verb: String,
+    next_verb: String,
+    keeps_body: bool,
+) -> bool waits {
     let (site, address) = bind_fixture(n)
     let end = host.mono_ns(c) + 2000000000
     let mut script: List[Exchange] = list.new()
@@ -136,30 +159,51 @@ fn fetch_case(n: Net, c: Clock, tasks: Tasks, status: u16, verb: String, next_ve
     } else {
         b"moved"
     }
-    list.push(mut script, wire_exchange(verb, "/first?x=y", b"input", true, false, reply(status,
-        "Location: /second?ok#ignored\r\n", notice)))
+    list.push(
+        mut script,
+        wire_exchange(
+            verb,
+            "/first?x=y",
+            b"input",
+            true,
+            false,
+            reply(status, "Location: /second?ok#ignored\r\n", notice),
+        ),
+    )
     if keeps_body {
-        list.push(mut script, wire_exchange(next_verb, "/second?ok", b"input", true, false, reply(
-            200, "", b"")))
+        list.push(
+            mut script,
+            wire_exchange(next_verb, "/second?ok", b"input", true, false, reply(200, "", b"")),
+        )
     } else {
-        list.push(mut script, wire_exchange(next_verb, "/second?ok", b"", false, false, reply(200,
-            "", b"")))
+        list.push(
+            mut script,
+            wire_exchange(next_verb, "/second?ok", b"", false, false, reply(200, "", b"")),
+        )
     }
-    let server = task.spawn(tasks, bytes 65536, Peer(listener: take site, clock: c, deadline: end,
-        exchanges: take script), serve)
+    let server = task.spawn(
+        tasks,
+        bytes 65536,
+        Peer(listener: take site, clock: c, deadline: end, exchanges: take script),
+        serve,
+    )
     let p = result.unwrap(http_client.pool(n, c, tasks, System, http_client.limits(0)))
     let cl = http_client.handle(p)
     let mut fields: List[http_client.Header] = list.new()
     list.push(mut fields, http_client.Header(name: "Content-Type", value: Public(b"text/plain")))
     let mut segments: List[http_client.Segment] = list.new()
     list.push(mut segments, Plain(b"input"))
-    let req = http_client.Fetch(method: string.from(verb), url: fixture_url(address.port,
-        "/first?x=y#not-sent"), headers: take fields, body: take segments)
+    let req = http_client.Fetch(
+        method: string.from(verb),
+        url: fixture_url(address.port, "/first?x=y#not-sent"),
+        headers: take fields,
+        body: take segments,
+    )
     let mut r = result.unwrap(http_client.fetch(cl, req, end))
     let mut scratch: Bytes = list.with_capacity(1)
-    let valid = http_client.status(http_client.fetch_head(r)) == 200 && http_client.fetch_url(r) ==
-        fixture_url(address.port, "/second?ok#ignored") && result.unwrap(http_client.fetch_read(
-        mut r, mut scratch)) == 0
+    let valid = http_client.status(http_client.fetch_head(r)) == 200
+        && http_client.fetch_url(r) == fixture_url(address.port, "/second?ok#ignored")
+        && result.unwrap(http_client.fetch_read(mut r, mut scratch)) == 0
     result.unwrap(task.join(take server)) && valid
 }
 
@@ -167,11 +211,14 @@ fn fetch_case(n: Net, c: Clock, tasks: Tasks, status: u16, verb: String, next_ve
 // literal RFC 9110 rows and sees the redirect reuse the same connection.
 // expect: run fetch_redirect_table(network) = true
 fn fetch_redirect_table(n: Net, c: Clock, tasks: Tasks) -> bool waits {
-    fetch_case(n, c, tasks, 301, "POST", "GET", false) && fetch_case(n, c, tasks, 301, "PUT", "PUT",
-        true) && fetch_case(n, c, tasks, 302, "POST", "GET", false) && fetch_case(n, c, tasks, 302,
-        "DELETE", "DELETE", true) && fetch_case(n, c, tasks, 303, "POST", "GET", false) &&
-        fetch_case(n, c, tasks, 303, "HEAD", "HEAD", false) && fetch_case(n, c, tasks, 307, "POST",
-        "POST", true) && fetch_case(n, c, tasks, 308, "PATCH", "PATCH", true)
+    fetch_case(n, c, tasks, 301, "POST", "GET", false)
+        && fetch_case(n, c, tasks, 301, "PUT", "PUT", true)
+        && fetch_case(n, c, tasks, 302, "POST", "GET", false)
+        && fetch_case(n, c, tasks, 302, "DELETE", "DELETE", true)
+        && fetch_case(n, c, tasks, 303, "POST", "GET", false)
+        && fetch_case(n, c, tasks, 303, "HEAD", "HEAD", false)
+        && fetch_case(n, c, tasks, 307, "POST", "POST", true)
+        && fetch_case(n, c, tasks, 308, "PATCH", "PATCH", true)
 }
 
 fn coding_fields(name: String) -> String {
@@ -181,30 +228,52 @@ fn coding_fields(name: String) -> String {
     take fields
 }
 
-fn encoded_case(n: Net, c: Clock, tasks: Tasks, name: String, data: Bytes, expected_case: u8) ->
-    bool waits {
+fn encoded_case(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+    name: String,
+    data: Bytes,
+    expected_case: u8,
+) -> bool waits {
     let (site, address) = bind_fixture(n)
     let end = host.mono_ns(c) + 2000000000
-    let mut exchange = wire_exchange("GET", "/data", b"", false, false, reply(200, coding_fields(
-        name), data))
+    let mut exchange = wire_exchange(
+        "GET",
+        "/data",
+        b"",
+        false,
+        false,
+        reply(200, coding_fields(name), data),
+    )
     // A refused encoding can close while the peer is still writing its tail.
     exchange.may_close = expected_case != 0 && expected_case != 5
     let mut plan: List[Exchange] = list.new()
     list.push(mut plan, take exchange)
-    let peer = task.spawn(tasks, bytes 65536, Peer(listener: take site, clock: c, deadline: end,
-        exchanges: take plan), serve)
-    let mut cfg = http_client.limits(if expected_case >= 5 {
-        0
-    } else {
-        32768
-    })
+    let peer = task.spawn(
+        tasks,
+        bytes 65536,
+        Peer(listener: take site, clock: c, deadline: end, exchanges: take plan),
+        serve,
+    )
+    let mut cfg = http_client.limits(
+        if expected_case >= 5 {
+            0
+        } else {
+            32768
+        },
+    )
     if expected_case == 4 {
         cfg.max_window = 1023
     }
     let p = result.unwrap(http_client.pool(n, c, tasks, System, cfg))
     let cl = http_client.handle(p)
-    let request = http_client.Fetch(method: "GET", url: fixture_url(address.port, "/data"),
-        headers: list.new(), body: list.new())
+    let request = http_client.Fetch(
+        method: "GET",
+        url: fixture_url(address.port, "/data"),
+        headers: list.new(),
+        body: list.new(),
+    )
     let fetched = http_client.fetch(cl, request, end)
     if expected_case == 6 {
         let refused = match fetched {
@@ -269,11 +338,16 @@ fn encoded_case(n: Net, c: Clock, tasks: Tasks, name: String, data: Bytes, expec
     } else {
         total == 32768
     }
-    served && observed == (if expected_case == 5 {
-        0
-    } else {
-        expected_case
-    }) && right_size
+    served
+        && observed
+            == (
+                if expected_case == 5 {
+                    0
+                } else {
+                    expected_case
+                }
+            )
+        && right_size
 }
 
 fn skippable_frame(size: u64) -> Bytes {
@@ -295,8 +369,8 @@ fn fetch_bounded_codings(n: Net, c: Clock, tasks: Tasks) -> bool waits {
             return false
         }
     }
-    encoded_case(n, c, tasks, "zstd", skippable_frame(131072), 5) && encoded_case(n, c, tasks,
-        "zstd", skippable_frame(131073), 6)
+    encoded_case(n, c, tasks, "zstd", skippable_frame(131072), 5)
+        && encoded_case(n, c, tasks, "zstd", skippable_frame(131073), 6)
 }
 
 fn route_to(url: String) -> String {
@@ -313,12 +387,30 @@ fn fetch_cross_origin_fields(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let (site_a, a) = bind_fixture(n)
     let (site_b, b) = bind_fixture(n)
     let end = host.mono_ns(c) + 2000000000
-    let same = wire_exchange("GET", "/first", b"", false, true, reply(302, "Location: /same\r\n",
-        b""))
-    let cross = wire_exchange("GET", "/same", b"", false, true, reply(307, route_to(fixture_url(
-        b.port, "/cross")), b""))
-    let back = wire_exchange("GET", "/cross", b"", false, false, reply(308, route_to(fixture_url(
-        a.port, "/last")), b""))
+    let same = wire_exchange(
+        "GET",
+        "/first",
+        b"",
+        false,
+        true,
+        reply(302, "Location: /same\r\n", b""),
+    )
+    let cross = wire_exchange(
+        "GET",
+        "/same",
+        b"",
+        false,
+        true,
+        reply(307, route_to(fixture_url(b.port, "/cross")), b""),
+    )
+    let back = wire_exchange(
+        "GET",
+        "/cross",
+        b"",
+        false,
+        false,
+        reply(308, route_to(fixture_url(a.port, "/last")), b""),
+    )
     let last = wire_exchange("GET", "/last", b"", false, false, reply(200, "", b""))
     let mut first: List[Exchange] = list.new()
     list.push(mut first, take same)
@@ -326,23 +418,37 @@ fn fetch_cross_origin_fields(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     list.push(mut first, take last)
     let mut second: List[Exchange] = list.new()
     list.push(mut second, take back)
-    let first_peer = task.spawn(tasks, bytes 65536, Peer(listener: take site_a, clock: c,
-        deadline: end, exchanges: take first), serve)
-    let second_peer = task.spawn(tasks, bytes 65536, Peer(listener: take site_b, clock: c,
-        deadline: end, exchanges: take second), serve)
+    let first_peer = task.spawn(
+        tasks,
+        bytes 65536,
+        Peer(listener: take site_a, clock: c, deadline: end, exchanges: take first),
+        serve,
+    )
+    let second_peer = task.spawn(
+        tasks,
+        bytes 65536,
+        Peer(listener: take site_b, clock: c, deadline: end, exchanges: take second),
+        serve,
+    )
     let p = result.unwrap(http_client.pool(n, c, tasks, System, http_client.limits(0)))
     let cl = http_client.handle(p)
     let mut headers: List[http_client.Header] = list.new()
     list.push(mut headers, http_client.Header(name: "aUtHoRiZaTiOn", value: Public(b"private")))
-    list.push(mut headers, http_client.Header(name: "proxy-authorization", value: Public(
-        b"private")))
+    list.push(
+        mut headers,
+        http_client.Header(name: "proxy-authorization", value: Public(b"private")),
+    )
     list.push(mut headers, http_client.Header(name: "COOKie", value: Public(b"private")))
-    let req = http_client.Fetch(method: "GET", url: fixture_url(a.port, "/first"),
-        headers: take headers, body: list.new())
+    let req = http_client.Fetch(
+        method: "GET",
+        url: fixture_url(a.port, "/first"),
+        headers: take headers,
+        body: list.new(),
+    )
     let mut r = result.unwrap(http_client.fetch(cl, req, end))
     let mut out: Bytes = list.with_capacity(8)
-    let valid = result.unwrap(http_client.fetch_read(mut r, mut out)) == 0 && http_client.status(
-        http_client.fetch_head(r)) == 200
+    let valid = result.unwrap(http_client.fetch_read(mut r, mut out)) == 0
+        && http_client.status(http_client.fetch_head(r)) == 200
     result.unwrap(task.join(take first_peer)) && result.unwrap(task.join(take second_peer)) && valid
 }
 
@@ -385,12 +491,20 @@ fn fetch_redirect_drain_boundary(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut script: List[Exchange] = list.new()
     list.push(mut script, wire_exchange("GET", "/start", b"", false, false, take notice))
     list.push(mut script, wire_exchange("GET", "/next", b"", false, false, reply(200, "", b"")))
-    let peer = task.spawn(tasks, bytes 65536, Peer(listener: take site, clock: c, deadline: end,
-        exchanges: take script), redirect_close_peer)
+    let peer = task.spawn(
+        tasks,
+        bytes 65536,
+        Peer(listener: take site, clock: c, deadline: end, exchanges: take script),
+        redirect_close_peer,
+    )
     let p = result.unwrap(http_client.pool(n, c, tasks, System, http_client.limits(0)))
     let cl = http_client.handle(p)
-    let req = http_client.Fetch(method: "GET", url: fixture_url(address.port, "/start"),
-        headers: list.new(), body: list.new())
+    let req = http_client.Fetch(
+        method: "GET",
+        url: fixture_url(address.port, "/start"),
+        headers: list.new(),
+        body: list.new(),
+    )
     let r = result.unwrap(http_client.fetch(cl, req, end))
     http_client.status(http_client.fetch_head(r)) == 200 && result.unwrap(task.join(take peer))
 }
@@ -431,8 +545,12 @@ fn serve_conns(take job: Conns) -> bool waits {
 }
 
 fn get_request(port: u16, path: String) -> http_client.Fetch {
-    http_client.Fetch(method: "GET", url: fixture_url(port, path), headers: list.new(),
-        body: list.new())
+    http_client.Fetch(
+        method: "GET",
+        url: fixture_url(port, path),
+        headers: list.new(),
+        body: list.new(),
+    )
 }
 
 fn body_of(take response: http_client.Response) -> Bytes waits {
@@ -450,15 +568,25 @@ fn body_of(take response: http_client.Response) -> Bytes waits {
     take all
 }
 
-fn conns_peer(tasks: Tasks, take site: Listener, c: Clock, end: u64, take first: List[Exchange],
-    take second: List[Exchange]) -> Task[bool] {
+fn conns_peer(
+    tasks: Tasks,
+    take site: Listener,
+    c: Clock,
+    end: u64,
+    take first: List[Exchange],
+    take second: List[Exchange],
+) -> Task[bool] {
     let mut conns: List[List[Exchange]] = list.new()
     list.push(mut conns, take first)
     if list.len(second) != 0 {
         list.push(mut conns, take second)
     }
-    task.spawn(tasks, bytes 131072, Conns(listener: take site, clock: c, deadline: end,
-        conns: take conns), serve_conns)
+    task.spawn(
+        tasks,
+        bytes 131072,
+        Conns(listener: take site, clock: c, deadline: end, conns: take conns),
+        serve_conns,
+    )
 }
 
 type Stray: send {
@@ -499,8 +627,12 @@ fn stray_peer(take job: Stray) -> bool waits {
 fn stray_case(n: Net, c: Clock, tasks: Tasks, body: Bytes) -> bool waits {
     let (site, address) = bind_fixture(n)
     let end = host.mono_ns(c) + 2000000000
-    let peer = task.spawn(tasks, bytes 131072, Stray(listener: take site, clock: c, deadline: end,
-        body: clone(body)), stray_peer)
+    let peer = task.spawn(
+        tasks,
+        bytes 131072,
+        Stray(listener: take site, clock: c, deadline: end, body: clone(body)),
+        stray_peer,
+    )
     let p = result.unwrap(http_client.pool(n, c, tasks, System, http_client.limits(1024)))
     let cl = http_client.handle(p)
     let mut a: Bytes = list.new()
@@ -508,8 +640,11 @@ fn stray_case(n: Net, c: Clock, tasks: Tasks, body: Bytes) -> bool waits {
     let r = result.unwrap(http_client.fetch(cl, get_request(address.port, "/b"), end))
     let status = http_client.status(http_client.fetch_head(r))
     let b = body_of(take r)
-    first == 200 && a == body && status == 201 && b == b"fresh" && result.unwrap(task.join(
-        take peer))
+    first == 200
+        && a == body
+        && status == 201
+        && b == b"fresh"
+        && result.unwrap(task.join(take peer))
 }
 
 // FE5. A response with a pipelined response behind it never parks its
@@ -570,12 +705,26 @@ fn wait_for_lease(take w: Waiter) -> bool waits {
 // the parked connection with no new dial (the peer accepts once).
 // expect: run fetch_pool_waiters(network) = true
 fn fetch_pool_waiters(n: Net, c: Clock, tasks: Tasks) -> bool waits {
-    let budget = data.Limits(input_bytes: 4096, depth: 16, nodes: 128, collection: 16,
-        decoded_bytes: 4096, comparison_bytes: 4096, diagnostics: 1024, validation_steps: 0,
-        validation_bytes: 0)
-    for text in[b"redirects: Some(Follow(256))", b"redirects: Some(Skip)",
-        b"waiters_max: Some(65536)", b"conns_max: Some(65536)", b"idle_ns: Some(-1)",
-        b"decode: Some(1)", b"body_max: Some(-1)"] {
+    let budget = data.Limits(
+        input_bytes: 4096,
+        depth: 16,
+        nodes: 128,
+        collection: 16,
+        decoded_bytes: 4096,
+        comparison_bytes: 4096,
+        diagnostics: 1024,
+        validation_steps: 0,
+        validation_bytes: 0,
+    )
+    for text in [
+        b"redirects: Some(Follow(256))",
+        b"redirects: Some(Skip)",
+        b"waiters_max: Some(65536)",
+        b"conns_max: Some(65536)",
+        b"idle_ns: Some(-1)",
+        b"decode: Some(1)",
+        b"body_max: Some(-1)",
+    ] {
         let mut doc: Bytes = clone(b"host_http_client.PoolSettings(")
         list.append(mut doc, text)
         list.push(mut doc, b')')
@@ -587,10 +736,12 @@ fn fetch_pool_waiters(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let body_max: http_client.LimitError = BodyMax
     let window: http_client.LimitError = Window
     let connections: http_client.LimitError = Connections
-    let rejected =[(b"host_http_client.PoolSettings(body_max: Some(1025))", body_max), (
-        b"host_http_client.PoolSettings(max_window: Some(0))", window), (
-        b"host_http_client.PoolSettings(max_window: Some(4123168604161))", window), (
-        b"host_http_client.PoolSettings(conns_max: Some(0))", connections)]
+    let rejected = [
+        (b"host_http_client.PoolSettings(body_max: Some(1025))", body_max),
+        (b"host_http_client.PoolSettings(max_window: Some(0))", window),
+        (b"host_http_client.PoolSettings(max_window: Some(4123168604161))", window),
+        (b"host_http_client.PoolSettings(conns_max: Some(0))", connections),
+    ]
     for (document, expected) in rejected {
         let supplied = result.unwrap(http_client.read_pool_settings(document, budget))
         if let Error(actual) = http_client.bind_limits(author, supplied) {
@@ -601,11 +752,17 @@ fn fetch_pool_waiters(n: Net, c: Clock, tasks: Tasks) -> bool waits {
             return false
         }
     }
-    let custom = result.unwrap(http_client.read_pool_settings(
-        b"host_http_client.PoolSettings( conns_max: Some(1), waiters_max: Some(1))", budget))
+    let custom = result
+        .unwrap(http_client.read_pool_settings(
+        b"host_http_client.PoolSettings( conns_max: Some(1), waiters_max: Some(1))",
+        budget,
+    ))
     let cfg = result.unwrap(http_client.bind_limits(author, custom))
-    let expensive = result.unwrap(http_client.read_pool_settings(
-        b"host_http_client.PoolSettings(conns_max: Some(1), waiters_max: Some(65535))", budget))
+    let expensive = result
+        .unwrap(http_client.read_pool_settings(
+        b"host_http_client.PoolSettings(conns_max: Some(1), waiters_max: Some(65535))",
+        budget,
+    ))
     let expensive_cfg = result.unwrap(http_client.bind_limits(author, expensive))
     let refused = bound bytes 200000 {
         http_client.pool(n, c, tasks, System, expensive_cfg)
@@ -626,13 +783,20 @@ fn fetch_pool_waiters(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let p = result.unwrap(http_client.pool(n, c, tasks, System, cfg))
     let cl = http_client.handle(p)
     let held = result.unwrap(http_client.fetch(cl, get_request(address.port, "/a"), end))
-    let timed_out = match http_client.fetch(cl, get_request(address.port, "/x"), host.mono_ns(c) +
-        50000000) {
+    let timed_out = match http_client.fetch(
+        cl,
+        get_request(address.port, "/x"),
+        host.mono_ns(c) + 50000000,
+    ) {
         Error(Http(Deadline)) => true,
         _ => false,
     }
-    let waiter = task.spawn(tasks, bytes 65536, Waiter(client: http_client.handle(p),
-        port: address.port, deadline: end), wait_for_lease)
+    let waiter = task.spawn(
+        tasks,
+        bytes 65536,
+        Waiter(client: http_client.handle(p), port: address.port, deadline: end),
+        wait_for_lease,
+    )
     // Let the waiter's ask take the only queue place.
     host.sleep_until(c, host.mono_ns(c) + 10000000)
     let busy = match http_client.fetch(cl, get_request(address.port, "/x"), end) {
@@ -699,8 +863,12 @@ fn stale_peer(take job: Stale) -> u64 waits {
 fn stale_case(n: Net, c: Clock, tasks: Tasks, method: String) -> bool waits {
     let (site, address) = bind_fixture(n)
     let end = host.mono_ns(c) + 2000000000
-    let peer = task.spawn(tasks, bytes 131072, Stale(listener: take site, clock: c, deadline: end,
-        method: string.from(method)), stale_peer)
+    let peer = task.spawn(
+        tasks,
+        bytes 131072,
+        Stale(listener: take site, clock: c, deadline: end, method: string.from(method)),
+        stale_peer,
+    )
     let p = result.unwrap(http_client.pool(n, c, tasks, System, http_client.limits(1024)))
     let cl = http_client.handle(p)
     let mut a: Bytes = list.new()
@@ -709,8 +877,12 @@ fn stale_case(n: Net, c: Clock, tasks: Tasks, method: String) -> bool waits {
     if method != "GET" {
         list.push(mut segments, Plain(b"x"))
     }
-    let req = http_client.Fetch(method: string.from(method), url: fixture_url(address.port, "/b"),
-        headers: list.new(), body: take segments)
+    let req = http_client.Fetch(
+        method: string.from(method),
+        url: fixture_url(address.port, "/b"),
+        headers: list.new(),
+        body: take segments,
+    )
     let outcome = match http_client.fetch(cl, req, end) {
         Ok(take r) => if body_of(take r) == b"two" {
             2u64
@@ -742,16 +914,25 @@ fn fetch_endpoint_confined(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let (site_b, b) = bind_fixture(n)
     let end = host.mono_ns(c) + 2000000000
     let mut rows: List[Exchange] = list.new()
-    let mut away = wire_exchange("GET", "/go", b"", false, false, reply(302, route_to(fixture_url(
-        b.port, "/there")), b""))
+    let mut away = wire_exchange(
+        "GET",
+        "/go",
+        b"",
+        false,
+        false,
+        reply(302, route_to(fixture_url(b.port, "/there")), b""),
+    )
     away.may_close = true
     list.push(mut rows, take away)
     let peer = conns_peer(tasks, take site_a, c, end, take rows, list.new())
     let p = result.unwrap(http_client.pool(n, c, tasks, System, http_client.limits(1024)))
     let cl = http_client.handle(p)
     let e = result.unwrap(http_client.endpoint(cl, fixture_url(a.port, "/")))
-    let refused = match http_client.call(e, http_client.Call(method: "GET", target: "/go",
-        headers: list.new(), body: list.new()), end) {
+    let refused = match http_client.call(
+        e,
+        http_client.Call(method: "GET", target: "/go", headers: list.new(), body: list.new()),
+        end,
+    ) {
         Error(CrossOrigin) => true,
         _ => false,
     }
@@ -821,17 +1002,24 @@ fn upload_peer(take job: UploadPeer) -> (u64, u64) waits {
             }
             let row = rows[at]
             at += 1
-            if list.slice(wire, h.method.start, h.method.end) != string.as_bytes(row.method) ||
-                list.slice(wire, h.target.start, h.target.end) != string.as_bytes(row.path) {
+            if list.slice(wire, h.method.start, h.method.end) != string.as_bytes(row.method)
+                || list.slice(wire, h.target.start, h.target.end) != string.as_bytes(row.path) {
                 return (0, 0)
             }
             let mut length: u64 = 0
             for i in 0u64 .. h.count {
                 let field = h.fields[i]
-                if http1.equal_ascii(list.slice(wire, field.name.start, field.name.end),
-                    b"content-length") {
-                    length = result.unwrap(int.parse_decimal_span(wire, field.value.start,
-                        field.value.end, UPLOAD_BYTES))
+                if http1.equal_ascii(
+                    list.slice(wire, field.name.start, field.name.end),
+                    b"content-length",
+                ) {
+                    length = result
+                        .unwrap(int.parse_decimal_span(
+                        wire,
+                        field.value.start,
+                        field.value.end,
+                        UPLOAD_BYTES,
+                    ))
                 }
             }
             list.drop_prefix(mut wire, h.end)
@@ -895,8 +1083,15 @@ fn upload_pattern(mut u: http_client.Upload, count: u64) -> bool waits {
 }
 
 fn upload_then_get(cl: http_client.Client, port: u16, end: u64) -> bool waits {
-    let mut u = result.unwrap(http_client.upload(cl, "PUT", fixture_url(port, "/big"), list.new(),
-        Some(UPLOAD_BYTES), end))
+    let mut u = result
+        .unwrap(http_client.upload(
+        cl,
+        "PUT",
+        fixture_url(port, "/big"),
+        list.new(),
+        Some(UPLOAD_BYTES),
+        end,
+    ))
     if !upload_pattern(mut u, UPLOAD_BYTES) {
         return false
     }
@@ -917,8 +1112,12 @@ fn fetch_upload_reuses_connection(n: Net, c: Clock, tasks: Tasks) -> bool waits 
     let mut rows: List[UploadRow] = list.new()
     list.push(mut rows, upload_row("PUT", "/big", reply(201, "", b"stored")))
     list.push(mut rows, upload_row("GET", "/after", reply(200, "", b"after")))
-    let peer = task.spawn(tasks, bytes 131072, UploadPeer(listener: take site, clock: c,
-        deadline: end, rows: take rows), upload_peer)
+    let peer = task.spawn(
+        tasks,
+        bytes 131072,
+        UploadPeer(listener: take site, clock: c, deadline: end, rows: take rows),
+        upload_peer,
+    )
     let p = result.unwrap(http_client.pool(n, c, tasks, System, http_client.limits(1024)))
     let cl = http_client.handle(p)
     let within = bound bytes UPLOAD_BYTES / 4 {
@@ -937,20 +1136,31 @@ fn fetch_upload_abandoned_closes(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut rows: List[UploadRow] = list.new()
     list.push(mut rows, upload_row("PUT", "/big", reply(201, "", b"stored")))
     list.push(mut rows, upload_row("GET", "/after", reply(200, "", b"after")))
-    let peer = task.spawn(tasks, bytes 131072, UploadPeer(listener: take site, clock: c,
-        deadline: end, rows: take rows), upload_peer)
+    let peer = task.spawn(
+        tasks,
+        bytes 131072,
+        UploadPeer(listener: take site, clock: c, deadline: end, rows: take rows),
+        upload_peer,
+    )
     let mut cfg = http_client.limits(1024)
     cfg.conns_max = 1
     let p = result.unwrap(http_client.pool(n, c, tasks, System, cfg))
     let cl = http_client.handle(p)
-    let mut u = result.unwrap(http_client.upload(cl, "PUT", fixture_url(address.port, "/big"),
-        list.new(), Some(UPLOAD_BYTES), end))
+    let mut u = result
+        .unwrap(http_client.upload(
+        cl,
+        "PUT",
+        fixture_url(address.port, "/big"),
+        list.new(),
+        Some(UPLOAD_BYTES),
+        end,
+    ))
     let half = upload_pattern(mut u, UPLOAD_BYTES / 2)
     {
         let abandoned = take u
     }
-    let after = body_of(result.unwrap(http_client.fetch(cl, get_request(address.port, "/after"),
-        end)))
+    let after = body_of(result
+        .unwrap(http_client.fetch(cl, get_request(address.port, "/after"), end)))
     let (accepted, _) = result.unwrap(task.join(take peer))
     half && after == b"after" && accepted == 2
 }
@@ -965,19 +1175,30 @@ fn fetch_upload_redirect_returned(n: Net, c: Clock, tasks: Tasks) -> bool waits 
     let mut rows: List[UploadRow] = list.new()
     list.push(mut rows, upload_row("PUT", "/big", reply(307, "Location: /moved\r\n", b"")))
     list.push(mut rows, upload_row("GET", "/after", reply(200, "", b"after")))
-    let peer = task.spawn(tasks, bytes 131072, UploadPeer(listener: take site, clock: c,
-        deadline: end, rows: take rows), upload_peer)
+    let peer = task.spawn(
+        tasks,
+        bytes 131072,
+        UploadPeer(listener: take site, clock: c, deadline: end, rows: take rows),
+        upload_peer,
+    )
     let p = result.unwrap(http_client.pool(n, c, tasks, System, http_client.limits(1024)))
     let cl = http_client.handle(p)
-    let mut u = result.unwrap(http_client.upload(cl, "PUT", fixture_url(address.port, "/big"),
-        list.new(), Some(UPLOAD_PIECE), end))
+    let mut u = result
+        .unwrap(http_client.upload(
+        cl,
+        "PUT",
+        fixture_url(address.port, "/big"),
+        list.new(),
+        Some(UPLOAD_PIECE),
+        end,
+    ))
     let sent = upload_pattern(mut u, UPLOAD_PIECE)
     let moved = result.unwrap(http_client.upload_finish(take u))
-    let returned = http_client.status(http_client.fetch_head(moved)) == 307 &&
-        http_client.fetch_url(moved) == fixture_url(address.port, "/big")
+    let returned = http_client.status(http_client.fetch_head(moved)) == 307
+        && http_client.fetch_url(moved) == fixture_url(address.port, "/big")
     let _ = take moved
-    let after = body_of(result.unwrap(http_client.fetch(cl, get_request(address.port, "/after"),
-        end)))
+    let after = body_of(result
+        .unwrap(http_client.fetch(cl, get_request(address.port, "/after"), end)))
     let (accepted, _) = result.unwrap(task.join(take peer))
     sent && returned && after == b"after" && accepted == 1
 }
@@ -1086,8 +1307,13 @@ fn refusing_connection(mut accepting: Listener, status: u16, until: Until) -> (b
 // counting the bytes that arrive before it; without, it never sends 100. Then it reads
 // the body, answers 201 and counts the bytes after the body up to the client's close.
 // Returns (100-continue asked, bytes before the 100, body intact, bytes after the body).
-fn accepting_connection(mut accepting: Listener, hold: bool, hold_ns: u64, clock: Clock,
-    until: Until) -> (bool, u64, bool, u64) waits {
+fn accepting_connection(
+    mut accepting: Listener,
+    hold: bool,
+    hold_ns: u64,
+    clock: Clock,
+    until: Until,
+) -> (bool, u64, bool, u64) waits {
     let (sock, _) = result.unwrap(host.accept(mut accepting, until))
     let (rx, tx) = net.split(take sock)
     let mut input = take rx
@@ -1170,16 +1396,20 @@ fn stored_after(take started: http_client.Expected) -> bool waits {
 fn fetch_continue_redirect_unsent(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let (site, address) = bind_fixture(n)
     let end = host.mono_ns(c) + 600000000000
-    let peer = task.spawn(tasks, bytes 131072, ContinuePeer(listener: take site, clock: c,
-        deadline: end, hold_ns: 0), redirect_peer)
+    let peer = task.spawn(
+        tasks,
+        bytes 131072,
+        ContinuePeer(listener: take site, clock: c, deadline: end, hold_ns: 0),
+        redirect_peer,
+    )
     let p = continue_pool(n, c, tasks, 600000000000)
     let cl = http_client.handle(p)
     let url = fixture_url(address.port, "/big")
-    let answered = match result.unwrap(http_client.upload_continue(cl, "PUT", url, list.new(), Some(
-        UPLOAD_PIECE), end)) {
+    let answered = match result
+        .unwrap(http_client.upload_continue(cl, "PUT", url, list.new(), Some(UPLOAD_PIECE), end)) {
         Answered(take r) => {
-            let moved = http_client.status(http_client.fetch_head(r)) == 307 &&
-                http_client.fetch_url(r) == url
+            let moved = http_client.status(http_client.fetch_head(r)) == 307
+                && http_client.fetch_url(r) == url
             let _ = take r
             moved
         },
@@ -1199,12 +1429,23 @@ fn fetch_continue_redirect_unsent(n: Net, c: Clock, tasks: Tasks) -> bool waits 
 fn fetch_continue_body_once(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let (site, address) = bind_fixture(n)
     let end = host.mono_ns(c) + 600000000000
-    let peer = task.spawn(tasks, bytes 131072, ContinuePeer(listener: take site, clock: c,
-        deadline: end, hold_ns: 200000000), continue_peer)
+    let peer = task.spawn(
+        tasks,
+        bytes 131072,
+        ContinuePeer(listener: take site, clock: c, deadline: end, hold_ns: 200000000),
+        continue_peer,
+    )
     let p = continue_pool(n, c, tasks, 600000000000)
     let cl = http_client.handle(p)
-    let stored = stored_after(result.unwrap(http_client.upload_continue(cl, "PUT", fixture_url(
-        address.port, "/big"), list.new(), Some(UPLOAD_PIECE), end)))
+    let stored = stored_after(result
+        .unwrap(http_client.upload_continue(
+        cl,
+        "PUT",
+        fixture_url(address.port, "/big"),
+        list.new(),
+        Some(UPLOAD_PIECE),
+        end,
+    )))
     {
         let closing = take p
     }
@@ -1219,13 +1460,24 @@ fn fetch_continue_body_once(n: Net, c: Clock, tasks: Tasks) -> bool waits {
 fn fetch_continue_silent_bound(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let (site, address) = bind_fixture(n)
     let end = host.mono_ns(c) + 600000000000
-    let peer = task.spawn(tasks, bytes 131072, ContinuePeer(listener: take site, clock: c,
-        deadline: end, hold_ns: 0), continue_peer)
+    let peer = task.spawn(
+        tasks,
+        bytes 131072,
+        ContinuePeer(listener: take site, clock: c, deadline: end, hold_ns: 0),
+        continue_peer,
+    )
     let p = continue_pool(n, c, tasks, 300000000)
     let cl = http_client.handle(p)
     let before = host.mono_ns(c)
-    let started = result.unwrap(http_client.upload_continue(cl, "PUT", fixture_url(address.port,
-        "/big"), list.new(), Some(UPLOAD_PIECE), end))
+    let started = result
+        .unwrap(http_client.upload_continue(
+        cl,
+        "PUT",
+        fixture_url(address.port, "/big"),
+        list.new(),
+        Some(UPLOAD_PIECE),
+        end,
+    ))
     let waited = host.mono_ns(c) - before >= 300000000
     let stored = stored_after(take started)
     {
@@ -1242,12 +1494,23 @@ fn fetch_continue_silent_bound(n: Net, c: Clock, tasks: Tasks) -> bool waits {
 fn fetch_continue_expectation_failed(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let (site, address) = bind_fixture(n)
     let end = host.mono_ns(c) + 600000000000
-    let peer = task.spawn(tasks, bytes 131072, ContinuePeer(listener: take site, clock: c,
-        deadline: end, hold_ns: 0), expectation_peer)
+    let peer = task.spawn(
+        tasks,
+        bytes 131072,
+        ContinuePeer(listener: take site, clock: c, deadline: end, hold_ns: 0),
+        expectation_peer,
+    )
     let p = continue_pool(n, c, tasks, 600000000000)
     let cl = http_client.handle(p)
-    let stored = stored_after(result.unwrap(http_client.upload_continue(cl, "PUT", fixture_url(
-        address.port, "/big"), list.new(), Some(UPLOAD_PIECE), end)))
+    let stored = stored_after(result
+        .unwrap(http_client.upload_continue(
+        cl,
+        "PUT",
+        fixture_url(address.port, "/big"),
+        list.new(),
+        Some(UPLOAD_PIECE),
+        end,
+    )))
     {
         let closing = take p
     }
@@ -1283,15 +1546,30 @@ fn ips(a: Ip, b: Option[Ip]) -> List[Ip] {
     take out
 }
 
-fn site_peer(tasks: Tasks, root: Net, c: Clock, ip: Ip, take response: Bytes, may_close: bool) ->
-    Task[bool] waits {
+fn site_peer(
+    tasks: Tasks,
+    root: Net,
+    c: Clock,
+    ip: Ip,
+    take response: Bytes,
+    may_close: bool,
+) -> Task[bool] waits {
     let (site, _) = result.unwrap(host.listen(root, Addr(ip: ip, port: 80), 4))
     let mut row = wire_exchange("GET", "/", b"", false, false, take response)
     row.may_close = may_close
     let mut rows: List[Exchange] = list.new()
     list.push(mut rows, take row)
-    task.spawn(tasks, bytes 65536, Peer(listener: take site, clock: c,
-        deadline: 18446744073709551615u64, exchanges: take rows), serve)
+    task.spawn(
+        tasks,
+        bytes 65536,
+        Peer(
+            listener: take site,
+            clock: c,
+            deadline: 18446744073709551615u64,
+            exchanges: take rows,
+        ),
+        serve,
+    )
 }
 
 // A trap listener no dial may reach: after the asks its accept has nothing queued.
@@ -1318,8 +1596,9 @@ fn public_fetch_rebinding(tasks: Tasks) -> bool waits {
     let metadata = V4(169, 254, 169, 254)
     let (world, c) = sim.world.new(1, 0, 0)
     let (root, port) = provide.net(bytes 65536)
-    let mut network = sim.net.new(sim.net.Config(queue_bytes: 32768, fragment_bytes: 32768,
-        latency_ns: 0))
+    let mut network = sim
+        .net
+        .new(sim.net.Config(queue_bytes: 32768, fragment_bytes: 32768, latency_ns: 0))
     let mut answers: List[List[Ip]] = list.new()
     list.push(mut answers, ips(V4(8, 8, 8, 8), None))
     list.push(mut answers, ips(loopback, None))
@@ -1329,18 +1608,36 @@ fn public_fetch_rebinding(tasks: Tasks) -> bool waits {
     sim.net.resolve_as(mut network, "mixed.test", ips(loopback, Some(V4(1, 1, 1, 1))))
     sim.net.resolve_as(mut network, "dark.test", ips(V4(8, 8, 4, 4), Some(loopback)))
     let driver = task.spawn(tasks, bytes 65536, take world, rebind_clock)
-    let link = task.spawn(tasks, bytes 4194304, RebindLink(port: take port, clock: c,
-        network: take network, tasks, root), rebind_link)
-    let first_site = site_peer(tasks, root, c, V4(8, 8, 8, 8), reply(200, "Connection: close\r\n",
-        b"one"), false)
-    let hop_site = site_peer(tasks, root, c, V4(9, 9, 9, 9), reply(302,
-        "Location: http://meta.test/\r\n", b""), true)
+    let link = task.spawn(
+        tasks,
+        bytes 4194304,
+        RebindLink(port: take port, clock: c, network: take network, tasks, root),
+        rebind_link,
+    )
+    let first_site = site_peer(
+        tasks,
+        root,
+        c,
+        V4(8, 8, 8, 8),
+        reply(200, "Connection: close\r\n", b"one"),
+        false,
+    )
+    let hop_site = site_peer(
+        tasks,
+        root,
+        c,
+        V4(9, 9, 9, 9),
+        reply(302, "Location: http://meta.test/\r\n", b""),
+        true,
+    )
     let mixed_site = site_peer(tasks, root, c, V4(1, 1, 1, 1), reply(200, "", b"two"), false)
     let (trap_a, _) = result.unwrap(host.listen(root, Addr(ip: loopback, port: 80), 1))
     let (trap_b, _) = result.unwrap(host.listen(root, Addr(ip: metadata, port: 80), 1))
     let mut rules: List[Rule] = list.new()
-    list.push(mut rules, Rule(dir: Connect, prefix: net.UNSPECIFIED_V4, bits: 0, ports: (1, 65535),
-        reach: Public))
+    list.push(
+        mut rules,
+        Rule(dir: Connect, prefix: net.UNSPECIFIED_V4, bits: 0, ports: (1, 65535), reach: Public),
+    )
     list.push(mut rules, Resolve(names: "*"))
     let n = result.unwrap(net.narrow(root, rules))
     let p = result.unwrap(http_client.pool(n, c, tasks, System, http_client.limits(1024)))
@@ -1371,13 +1668,21 @@ fn public_fetch_rebinding(tasks: Tasks) -> bool waits {
     let counted = net.denials(n).not_public == 4
     let local_clean = untouched(take trap_a, c)
     let metadata_clean = untouched(take trap_b, c)
-    let served = result.unwrap(task.join(take first_site)) && result.unwrap(task.join(
-        take hop_site)) && result.unwrap(task.join(take mixed_site))
+    let served = result.unwrap(task.join(take first_site))
+        && result.unwrap(task.join(take hop_site))
+        && result.unwrap(task.join(take mixed_site))
     let _ = take p
     result.unwrap(task.join(take link))
     result.unwrap(task.join(take driver))
-    first && second && redirect && mixed && dark && counted && local_clean && metadata_clean &&
-        served
+    first
+        && second
+        && redirect
+        && mixed
+        && dark
+        && counted
+        && local_clean
+        && metadata_clean
+        && served
 }
 
 // HTTP-18 client identity (FE17-FE19). The client side is TLS-9's fixture in
@@ -1394,36 +1699,66 @@ fn unhex(mut out: Bytes, text: Bytes) {
 // TLS-9 fixture ca.pem.
 fn client_ca_pem() -> Bytes {
     let mut out: Bytes = list.new()
-    unhex(mut out,
-        b"2d2d2d2d2d424547494e2043455254494649434154452d2d2d2d2d0a4d4949427054434341557567")
-    unhex(mut out,
-        b"4177494241674955485a59642b354e7248697751724b33396a6f4b6c357255736b48737743675949")
-    unhex(mut out,
-        b"4b6f5a497a6a3045417749770a487a45644d427347413155454177775553476c7963325673494652")
-    unhex(mut out,
-        b"4d557930354948526c63335167513045774942634e4d6a59784d5449314d5455314e6a51320a5768")
-    unhex(mut out,
-        b"67504d6a45794e6a45784d4445784e5455324e445a614d4238784854416242674e5642414d4d4645")
-    unhex(mut out,
-        b"6870636e4e6c6243425554464d744f5342305a584e300a49454e424d466b77457759484b6f5a497a")
-    unhex(mut out,
-        b"6a3043415159494b6f5a497a6a3044415163445167414538576e735a5556436548724a3671564d75")
-    unhex(mut out,
-        b"544535746969490a504a43643357307447624675794e4c5957364f2b4533735a5a35663569343231")
-    unhex(mut out,
-        b"6147714661654b474f794d5953346b663738337257635068387642662b614e6a0a4d474577485159")
-    unhex(mut out,
-        b"445652304f424259454645535639324f584c6e48726b4d6b323553794e6761485a4a33314b4d4238")
-    unhex(mut out,
-        b"4741315564497751594d426141464553560a39324f584c6e48726b4d6b323553794e6761485a4a33")
-    unhex(mut out,
-        b"314b4d41384741315564457745422f7751464d414d424166387744675944565230504151482f4241")
-    unhex(mut out,
-        b"51440a416749454d416f4743437147534d343942414d43413067414d455543495144743965413062")
-    unhex(mut out,
-        b"5671736a4e4a767554482f776e6c66384f384e36563432547276510a5456694232464a3047774967")
-    unhex(mut out,
-        b"56442b7a3563796c5833324d416e504664555866415775616c4864446e6a6b664e5057426a485749")
+    unhex(
+        mut out,
+        b"2d2d2d2d2d424547494e2043455254494649434154452d2d2d2d2d0a4d4949427054434341557567",
+    )
+    unhex(
+        mut out,
+        b"4177494241674955485a59642b354e7248697751724b33396a6f4b6c357255736b48737743675949",
+    )
+    unhex(
+        mut out,
+        b"4b6f5a497a6a3045417749770a487a45644d427347413155454177775553476c7963325673494652",
+    )
+    unhex(
+        mut out,
+        b"4d557930354948526c63335167513045774942634e4d6a59784d5449314d5455314e6a51320a5768",
+    )
+    unhex(
+        mut out,
+        b"67504d6a45794e6a45784d4445784e5455324e445a614d4238784854416242674e5642414d4d4645",
+    )
+    unhex(
+        mut out,
+        b"6870636e4e6c6243425554464d744f5342305a584e300a49454e424d466b77457759484b6f5a497a",
+    )
+    unhex(
+        mut out,
+        b"6a3043415159494b6f5a497a6a3044415163445167414538576e735a5556436548724a3671564d75",
+    )
+    unhex(
+        mut out,
+        b"544535746969490a504a43643357307447624675794e4c5957364f2b4533735a5a35663569343231",
+    )
+    unhex(
+        mut out,
+        b"6147714661654b474f794d5953346b663738337257635068387642662b614e6a0a4d474577485159",
+    )
+    unhex(
+        mut out,
+        b"445652304f424259454645535639324f584c6e48726b4d6b323553794e6761485a4a33314b4d4238",
+    )
+    unhex(
+        mut out,
+        b"4741315564497751594d426141464553560a39324f584c6e48726b4d6b323553794e6761485a4a33",
+    )
+    unhex(
+        mut out,
+        b"314b4d41384741315564457745422f7751464d414d424166387744675944565230504151482f4241",
+    )
+    unhex(
+        mut out,
+        b"51440a416749454d416f4743437147534d343942414d43413067414d455543495144743965413062",
+    )
+    unhex(
+        mut out,
+        b"5671736a4e4a767554482f776e6c66384f384e36563432547276510a5456694232464a3047774967",
+    )
+    unhex(
+        mut out,
+        b"56442b7a3563796c5833324d416e504664555866415775616c4864446e6a6b664e5057426a485749",
+    )
     unhex(mut out, b"7843553d0a2d2d2d2d2d454e442043455254494649434154452d2d2d2d2d0a")
     take out
 }
@@ -1431,26 +1766,46 @@ fn client_ca_pem() -> Bytes {
 // TLS-9 fixture alpha.der: the alpha.test leaf, with no extended key usage.
 fn alpha_leaf() -> Bytes {
     let mut out: Bytes = list.new()
-    unhex(mut out,
-        b"3082018e30820134a0030201020203009aab300a06082a8648ce3d040302301f311d301b06035504")
-    unhex(mut out,
-        b"030c1448697273656c20544c532d3920746573742043413020170d3236313132353135353634365a")
-    unhex(mut out,
-        b"180f32313236313130313135353634365a30153113301106035504030c0a616c7068612e74657374")
-    unhex(mut out,
-        b"3059301306072a8648ce3d020106082a8648ce3d030107034200046dbfd6c4eb52456cefe4bbce6a")
-    unhex(mut out,
-        b"3f2437af260c42a92aea26c3e1c1a7e8cab7c48dac888cd20db55dece6bf5234e11566532ae54142")
-    unhex(mut out,
-        b"949d6d43692950509ce53fa367306530150603551d11040e300c820a616c7068612e74657374300c")
-    unhex(mut out,
-        b"0603551d130101ff04023000301d0603551d0e04160414e513b93e0c3f9d4b8be041ebb994cf1cf7")
-    unhex(mut out,
-        b"2b6be9301f0603551d230418301680144495f763972e71eb90c936e52c8d81a1d9277d4a300a0608")
-    unhex(mut out,
-        b"2a8648ce3d04030203480030450220565421c0b4ff2aa41d68bfadbffddf13e52f1072cc8099617c")
-    unhex(mut out,
-        b"eec9a9beb41fb30221008468b319c63a23c68c8998712cd5f03b8f8932d6922a13505ef87adbd6c0")
+    unhex(
+        mut out,
+        b"3082018e30820134a0030201020203009aab300a06082a8648ce3d040302301f311d301b06035504",
+    )
+    unhex(
+        mut out,
+        b"030c1448697273656c20544c532d3920746573742043413020170d3236313132353135353634365a",
+    )
+    unhex(
+        mut out,
+        b"180f32313236313130313135353634365a30153113301106035504030c0a616c7068612e74657374",
+    )
+    unhex(
+        mut out,
+        b"3059301306072a8648ce3d020106082a8648ce3d030107034200046dbfd6c4eb52456cefe4bbce6a",
+    )
+    unhex(
+        mut out,
+        b"3f2437af260c42a92aea26c3e1c1a7e8cab7c48dac888cd20db55dece6bf5234e11566532ae54142",
+    )
+    unhex(
+        mut out,
+        b"949d6d43692950509ce53fa367306530150603551d11040e300c820a616c7068612e74657374300c",
+    )
+    unhex(
+        mut out,
+        b"0603551d130101ff04023000301d0603551d0e04160414e513b93e0c3f9d4b8be041ebb994cf1cf7",
+    )
+    unhex(
+        mut out,
+        b"2b6be9301f0603551d230418301680144495f763972e71eb90c936e52c8d81a1d9277d4a300a0608",
+    )
+    unhex(
+        mut out,
+        b"2a8648ce3d04030203480030450220565421c0b4ff2aa41d68bfadbffddf13e52f1072cc8099617c",
+    )
+    unhex(
+        mut out,
+        b"eec9a9beb41fb30221008468b319c63a23c68c8998712cd5f03b8f8932d6922a13505ef87adbd6c0",
+    )
     unhex(mut out, b"6cf6")
     take out
 }
@@ -1458,12 +1813,18 @@ fn alpha_leaf() -> Bytes {
 // TLS-9 fixture alpha.p8: the alpha.test leaf's P-256 key.
 fn alpha_pkcs8() -> Bytes {
     let mut out: Bytes = list.new()
-    unhex(mut out,
-        b"308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b02010104205ce4d6fc")
-    unhex(mut out,
-        b"cd489c025e0fa82e9a1bab492dac3ada17ccc8cab68cd764e62b4b7ba144034200046dbfd6c4eb52")
-    unhex(mut out,
-        b"456cefe4bbce6a3f2437af260c42a92aea26c3e1c1a7e8cab7c48dac888cd20db55dece6bf5234e1")
+    unhex(
+        mut out,
+        b"308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b02010104205ce4d6fc",
+    )
+    unhex(
+        mut out,
+        b"cd489c025e0fa82e9a1bab492dac3ada17ccc8cab68cd764e62b4b7ba144034200046dbfd6c4eb52",
+    )
+    unhex(
+        mut out,
+        b"456cefe4bbce6a3f2437af260c42a92aea26c3e1c1a7e8cab7c48dac888cd20db55dece6bf5234e1",
+    )
     unhex(mut out, b"1566532ae54142949d6d43692950509ce53f")
     take out
 }
@@ -1482,8 +1843,15 @@ fn alpha_identity() -> http_client.Identity {
 fn presenting_pool(n: Net, c: Clock, tasks: Tasks, take roots: Bytes) -> http_client.Pool {
     let mut identities: List[http_client.Identity] = list.new()
     list.push(mut identities, alpha_identity())
-    result.unwrap(http_client.pool_presenting(n, c, tasks, Roots(take roots), take identities,
-        http_client.limits(1024)))
+    result
+        .unwrap(http_client.pool_presenting(
+        n,
+        c,
+        tasks,
+        Roots(take roots),
+        take identities,
+        http_client.limits(1024),
+    ))
 }
 
 // A server leaf for 127.0.0.1 and 127.0.0.2, its key, and the PEM of the CA that signed
@@ -1492,11 +1860,21 @@ fn loopback_server() -> (List[Bytes], Secret, Bytes) {
     let v = provide.random(6455)
     let mut ca_public: Bytes = list.with_capacity(65)
     let ca_key = result.unwrap(secret.sign_key(P256, v, "sign(p256)", mut ca_public))
-    let issuer = x509_build.Issuer(key: take ca_key, public: take ca_public,
-        common_name: string.from("wss law CA"))
+    let issuer = x509_build.Issuer(
+        key: take ca_key,
+        public: take ca_public,
+        common_name: string.from("wss law CA"),
+    )
     let mut ca: Bytes = list.new()
-    result.unwrap(x509_build.ca_p256(mut ca, issuer, v, 1, option.unwrap(time.from_unix_ms(0)),
-        option.unwrap(time.from_unix_ms(4102444800000))))
+    result
+        .unwrap(x509_build.ca_p256(
+        mut ca,
+        issuer,
+        v,
+        1,
+        option.unwrap(time.from_unix_ms(0)),
+        option.unwrap(time.from_unix_ms(4102444800000)),
+    ))
     let mut roots: Bytes = list.new()
     result.unwrap(pem.write(mut roots, Certificate, ca, 65536))
     let mut public: Bytes = list.with_capacity(65)
@@ -1505,8 +1883,18 @@ fn loopback_server() -> (List[Bytes], Secret, Bytes) {
     list.push(mut sans, Address(V4(127, 0, 0, 1)))
     list.push(mut sans, Address(V4(127, 0, 0, 2)))
     let mut leaf: Bytes = list.new()
-    result.unwrap(x509_build.leaf_p256(mut leaf, issuer, v, public, 2, string.from("loopback"),
-        sans, option.unwrap(time.from_unix_ms(0)), option.unwrap(time.from_unix_ms(4102444800000))))
+    result
+        .unwrap(x509_build.leaf_p256(
+        mut leaf,
+        issuer,
+        v,
+        public,
+        2,
+        string.from("loopback"),
+        sans,
+        option.unwrap(time.from_unix_ms(0)),
+        option.unwrap(time.from_unix_ms(4102444800000)),
+    ))
     let mut chain: List[Bytes] = list.new()
     list.push(mut chain, take leaf)
     (take chain, take key, take roots)
@@ -1551,8 +1939,16 @@ fn https_url(ip: String, port: u16, path: String) -> String {
 // or else 200 with the client's verified name (verifying) or "plain". It waits for the
 // first connection until the deadline and for each later one 200 ms.
 fn tls_peer(take job: TlsPeer) -> Seen waits {
-    let TlsPeer(net: n, listener: take site, clock, deadline, verify, chain: take chain,
-        key: take key, redirects: take redirects) = take job
+    let TlsPeer(
+        net: n,
+        listener: take site,
+        clock,
+        deadline,
+        verify,
+        chain: take chain,
+        key: take key,
+        redirects: take redirects,
+    ) = take job
     let mut accepting = take site
     let mut seen = Seen(conns: 0, read: 0, refused: None)
     let mut alpn: List[String] = list.new()
@@ -1619,11 +2015,31 @@ fn tls_listener(n: Net, a: u8) -> (Listener, Addr) waits {
     result.unwrap(host.listen(n, Addr(ip: V4(127, 0, 0, a), port: 0), 4))
 }
 
-fn spawn_peer(tasks: Tasks, n: Net, take site: Listener, c: Clock, end: u64, verify: bool,
-    take redirects: List[(String, String)]) -> Task[Seen] {
+fn spawn_peer(
+    tasks: Tasks,
+    n: Net,
+    take site: Listener,
+    c: Clock,
+    end: u64,
+    verify: bool,
+    take redirects: List[(String, String)],
+) -> Task[Seen] {
     let (chain, key, _) = loopback_server()
-    task.spawn(tasks, bytes 262144, TlsPeer(net: n, listener: take site, clock: c, deadline: end,
-        verify, chain: take chain, key: take key, redirects: take redirects), tls_peer)
+    task.spawn(
+        tasks,
+        bytes 262144,
+        TlsPeer(
+            net: n,
+            listener: take site,
+            clock: c,
+            deadline: end,
+            verify,
+            chain: take chain,
+            key: take key,
+            redirects: take redirects,
+        ),
+        tls_peer,
+    )
 }
 
 fn get_url(url: String) -> http_client.Fetch {
@@ -1688,8 +2104,11 @@ fn fetch_identity_off_pattern(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let p = presenting_pool(n, c, tasks, take roots)
     let cl = http_client.handle(p)
     let answered = fetched_body(cl, https_url("127.0.0.2", uncovered.port, "/"), end) == b"plain"
-    let unrequested = match http_client.fetch(cl, get_url(https_url("127.0.0.1", covered.port,
-        "/")), end) {
+    let unrequested = match http_client.fetch(
+        cl,
+        get_url(https_url("127.0.0.1", covered.port, "/")),
+        end,
+    ) {
         Error(Http(Connect(Tls(Unrequested)))) => true,
         _ => false,
     }
@@ -1698,8 +2117,11 @@ fn fetch_identity_off_pattern(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     }
     let plain_seen = result.unwrap(task.join(take plain))
     let refusing_seen = result.unwrap(task.join(take refusing))
-    answered && unrequested && plain_seen.conns == 1 && refusing_seen.conns == 1 &&
-        refusing_seen.read == 0
+    answered
+        && unrequested
+        && plain_seen.conns == 1
+        && refusing_seen.conns == 1
+        && refusing_seen.read == 0
 }
 
 // FE19. An identity does not follow a redirect. The verifying server answers 307 to the
@@ -1730,8 +2152,11 @@ fn fetch_identity_not_redirected(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let p = presenting_pool(n, c, tasks, take roots)
     let cl = http_client.handle(p)
     let followed = fetched_body(cl, https_url("127.0.0.1", first.port, "/plain"), end) == b"plain"
-    let uncertain = match http_client.fetch(cl, get_url(https_url("127.0.0.1", first.port,
-        "/verifier")), end) {
+    let uncertain = match http_client.fetch(
+        cl,
+        get_url(https_url("127.0.0.1", first.port, "/verifier")),
+        end,
+    ) {
         Error(Uncertain(Receive(Tls(Protocol(116))))) => true,
         _ => false,
     }
@@ -1790,8 +2215,12 @@ fn fetch_idle_expires_while_quiet(n: Net, c: Clock, tasks: Tasks) -> bool waits 
     // Part 1: idle_ns = 50 ms. Reuse works at 10 ms; staying quiet closes at ~50 ms.
     let (site1, addr1) = bind_fixture(n)
     let end = host.mono_ns(c) + 5000000000
-    let peer1 = task.spawn(tasks, bytes 131072, IdlePeerJob(listener: take site1, clock: c,
-        exchanges: 2, wait_ns: 200000000), idle_expiry_peer)
+    let peer1 = task.spawn(
+        tasks,
+        bytes 131072,
+        IdlePeerJob(listener: take site1, clock: c, exchanges: 2, wait_ns: 200000000),
+        idle_expiry_peer,
+    )
     let mut cfg1 = http_client.limits(1024)
     cfg1.conns_max = 2
     cfg1.waiters_max = 2
@@ -1807,8 +2236,12 @@ fn fetch_idle_expires_while_quiet(n: Net, c: Clock, tasks: Tasks) -> bool waits 
     let _ = take p1
     // Part 2: idle_ns = 0 closes immediately upon parking without waiting for pool traffic.
     let (site2, addr2) = bind_fixture(n)
-    let peer2 = task.spawn(tasks, bytes 131072, IdlePeerJob(listener: take site2, clock: c,
-        exchanges: 1, wait_ns: 150000000), idle_expiry_peer)
+    let peer2 = task.spawn(
+        tasks,
+        bytes 131072,
+        IdlePeerJob(listener: take site2, clock: c, exchanges: 1, wait_ns: 150000000),
+        idle_expiry_peer,
+    )
     let mut cfg2 = http_client.limits(1024)
     cfg2.conns_max = 2
     cfg2.waiters_max = 2
@@ -1818,6 +2251,12 @@ fn fetch_idle_expires_while_quiet(n: Net, c: Clock, tasks: Tasks) -> bool waits 
     let zero_body = fetched_body(cl2, fixture_url(addr2.port, "/idle"), end)
     let (closed2, elapsed2) = result.unwrap(task.join(take peer2))
     let _ = take p2
-    first == b"ok" && second == b"ok" && closed1 && elapsed1 >= 50000000 && elapsed1 < 180000000 &&
-        zero_body == b"ok" && closed2 && elapsed2 < 50000000
+    first == b"ok"
+        && second == b"ok"
+        && closed1
+        && elapsed1 >= 50000000
+        && elapsed1 < 180000000
+        && zero_body == b"ok"
+        && closed2
+        && elapsed2 < 50000000
 }

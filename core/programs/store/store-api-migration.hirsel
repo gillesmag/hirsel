@@ -12,12 +12,15 @@ fn listed_collections(tree: pages.PageTree) -> Result[List[CollectionInfo], Erro
     for tag in prefixes {
         let previous_count = list.len(collections)
         let mut rows = failure_result_from_rep(catalog.named_catalog(tree, tag))?
-        while let Some((take key, take raw)) = failure_result_from_rep(catalog.next_bytes(
-            mut rows))? forever {
+        while let Some(
+            (take key, take raw),
+        ) = failure_result_from_rep(catalog.next_bytes(mut rows))? forever {
             let name = failure_result_from_rep(catalog.catalog_collection_name(key))?
             if !std.string.starts_with(name, "hirsel.") {
-                let kind: CollectionKind = match failure_result_from_rep(
-                    catalog.checked_kind(key, raw))? {
+                let kind: CollectionKind = match failure_result_from_rep(catalog.checked_kind(
+                    key,
+                    raw,
+                ))? {
                     TableKind => Table(),
                     SequenceKind => SeqTable(),
                     CellKind => Cell(),
@@ -29,16 +32,22 @@ fn listed_collections(tree: pages.PageTree) -> Result[List[CollectionInfo], Erro
             }
         }
         if tag == SequencePrefix && previous_count != 0 && list.len(collections) != previous_count {
-            list.sort(mut collections, fn(a: CollectionInfo, b: CollectionInfo) -> Order {
-                order.compare(a.name, b.name)
-            })
+            list.sort(
+                mut collections,
+                fn(a: CollectionInfo, b: CollectionInfo) -> Order {
+                    order.compare(a.name, b.name)
+                },
+            )
         }
     }
     Ok(take collections)
 }
 
-type RowConverter = own[send] fn(mut RowPass, Bytes, Bytes) -> Result[Option[(Bytes, Bytes)],
-    types.Failure]
+type RowConverter = own[send] fn(
+    mut RowPass,
+    Bytes,
+    Bytes,
+) -> Result[Option[(Bytes, Bytes)], types.Failure]
 
 type SeedFold = own[send] fn(mut Seed, mut RowPass, Bytes, Bytes) -> Result[(), Error]
 
@@ -86,15 +95,30 @@ type SchemaPlan: send {
 }
 
 fn schema_plan(db: Db) -> SchemaPlan {
-    SchemaPlan(first_table: catalog.next_table_id(db.schema), row_builds: None,
-        read_indexes: map.new(), minimum_at: 0, schema: catalog.schema_plan(
-        pages.share_roots(pages.holder_heads(db.holders)[0].roots),
-        pages.holder_next_node(db.holders), catalog.next_table_id(db.schema),
-        db.accounting.resident, txn.available_resident(db.accounting, db.call_streams.keyed_credit),
-        retaining(db), db.limits.value), store: db.store, bindings: indexes.empty_bindings(),
-        chunk_freed: None, step_rows: list.new(), step_drift: false, migrate_sources: list.new(),
-        pending_indexes: list.new(), evolution: no_evolution(),
-        staged_map: pages.share_page_tree(pages.holder_heads(db.holders)[0].roots.collections))
+    SchemaPlan(
+        first_table: catalog.next_table_id(db.schema),
+        row_builds: None,
+        read_indexes: map.new(),
+        minimum_at: 0,
+        schema: catalog.schema_plan(
+            pages.share_roots(pages.holder_heads(db.holders)[0].roots),
+            pages.holder_next_node(db.holders),
+            catalog.next_table_id(db.schema),
+            db.accounting.resident,
+            txn.available_resident(db.accounting, db.call_streams.keyed_credit),
+            retaining(db),
+            db.limits.value,
+        ),
+        store: db.store,
+        bindings: indexes.empty_bindings(),
+        chunk_freed: None,
+        step_rows: list.new(),
+        step_drift: false,
+        migrate_sources: list.new(),
+        pending_indexes: list.new(),
+        evolution: no_evolution(),
+        staged_map: pages.share_page_tree(pages.holder_heads(db.holders)[0].roots.collections),
+    )
 }
 
 pub fn stage_migration(db: Db) -> Result[StagedMigration, Error] {
@@ -280,10 +304,13 @@ pub fn refusal_remedy(reason: RefusalReason) -> String {
             "write `store.former(mut d, NAME)` for each stored target, or remove the seed",
         TargetUnowned => "name the target in one seed's `filled` list, or remove the line",
         SeedConflict(_) => "make the fold emit one value for the key, or key the target apart",
-        ReadRefused(_) =>
+        ReadRefused(
+            _,
+        ) =>
             "read what the collection is built from: a table declared above the statement, its `store.former_table`, a cell or a Public Unique index",
-        ReadsOver(_) =>
-            "raise the statement's reads per row, or read fewer rows for each source row",
+        ReadsOver(
+            _,
+        ) => "raise the statement's reads per row, or read fewer rows for each source row",
     }
 }
 
@@ -366,16 +393,22 @@ fn push_headlines(mut text: String, found: List[EvolutionRefusal]) {
 pub fn rollback_line(verdict: Rollback) -> String {
     let mut text = string.new()
     match verdict {
-        Opens => string.push(mut text,
-            "rollback: the previous release opens this store after activation"),
+        Opens => string.push(
+            mut text,
+            "rollback: the previous release opens this store after activation",
+        ),
         Depends(fields) => {
-            string.push(mut text,
-                "rollback: the previous release opens this store after activation only if it declares a default for each of: ")
+            string.push(
+                mut text,
+                "rollback: the previous release opens this store after activation only if it declares a default for each of: ",
+            )
             push_headlines(mut text, fields)
         },
         Refused(reasons) => {
-            string.push(mut text,
-                "rollback: the previous release is refused this store after activation: ")
+            string.push(
+                mut text,
+                "rollback: the previous release is refused this store after activation: ",
+            )
             push_headlines(mut text, reasons)
         },
     }
@@ -429,9 +462,17 @@ type Evolution: send {
 }
 
 fn no_evolution() -> Evolution {
-    Evolution(planning: false, counts: None, builds: list.new(), refusals: list.new(),
-        unreadable: list.new(), stopped: false, validate: false, validators: list.new(),
-        lookup_counts: map.new())
+    Evolution(
+        planning: false,
+        counts: None,
+        builds: list.new(),
+        refusals: list.new(),
+        unreadable: list.new(),
+        stopped: false,
+        validate: false,
+        validators: list.new(),
+        lookup_counts: map.new(),
+    )
 }
 
 // What the declaration refused so far: after a failed `Migrate` declaration,
@@ -465,8 +506,12 @@ fn unreadable(plan: SchemaPlan, id: u32) -> bool {
     false
 }
 
-fn mismatch_refusal(found: std.codec.Mismatch, collection: String, number: u16, rows: u64) ->
-    EvolutionRefusal {
+fn mismatch_refusal(
+    found: std.codec.Mismatch,
+    collection: String,
+    number: u16,
+    rows: u64,
+) -> EvolutionRefusal {
     let reason: RefusalReason = match found.kind {
         FieldNotDeclared => FieldNotDeclared,
         FieldNotStored => FieldNotStored,
@@ -475,31 +520,62 @@ fn mismatch_refusal(found: std.codec.Mismatch, collection: String, number: u16, 
         AmbiguousRename => AmbiguousRename,
         _ => TypeChanged,
     }
-    EvolutionRefusal(reason: take reason, collection: clone(collection), index: None,
-        path: clone(found.path), schema: Some(number), rows: rows, stored: clone(found.stored),
-        declared: clone(found.declared))
+    EvolutionRefusal(
+        reason: take reason,
+        collection: clone(collection),
+        index: None,
+        path: clone(found.path),
+        schema: Some(number),
+        rows: rows,
+        stored: clone(found.stored),
+        declared: clone(found.declared),
+    )
 }
 
 // A refusal of a `former` or `renamed` statement about `name`. It ends the
 // declaration. `id`: the stored collection the statement met, if any.
-fn refuse_statement(mut plan: SchemaPlan, take reason: RefusalReason, name: String, id: Option[
-    u32]) {
+fn refuse_statement(
+    mut plan: SchemaPlan,
+    take reason: RefusalReason,
+    name: String,
+    id: Option[u32],
+) {
     let rows = match id {
         Some(held) => stored_rows(plan, held),
         None => 0,
     }
-    list.push(mut plan.evolution.refusals, EvolutionRefusal(reason: take reason,
-        collection: clone(name), index: None, path: string.new(), schema: None, rows: rows,
-        stored: string.new(), declared: string.new()))
+    list.push(
+        mut plan.evolution.refusals,
+        EvolutionRefusal(
+            reason: take reason,
+            collection: clone(name),
+            index: None,
+            path: string.new(),
+            schema: None,
+            rows: rows,
+            stored: string.new(),
+            declared: string.new(),
+        ),
+    )
     plan.evolution.stopped = true
 }
 
 // A refusal of the whole collection that ends the declaration.
 fn refuse_collection(mut plan: SchemaPlan, take reason: RefusalReason, name: String, id: u32) {
     let rows = stored_rows(plan, id)
-    list.push(mut plan.evolution.refusals, EvolutionRefusal(reason: take reason,
-        collection: clone(name), index: None, path: string.new(), schema: None, rows: rows,
-        stored: string.new(), declared: string.new()))
+    list.push(
+        mut plan.evolution.refusals,
+        EvolutionRefusal(
+            reason: take reason,
+            collection: clone(name),
+            index: None,
+            path: string.new(),
+            schema: None,
+            rows: rows,
+            stored: string.new(),
+            declared: string.new(),
+        ),
+    )
     plan.evolution.stopped = true
 }
 
@@ -507,18 +583,24 @@ fn refuse_collection(mut plan: SchemaPlan, take reason: RefusalReason, name: Str
 // ordinary migration operations against shared roots, keep every refusal
 // instead of stopping at the first, and return what activation would do. No
 // staged roots can be installed.
-pub fn plan_evolution[H](db: Db, schema: StaticFn[fn(mut Declare) -> Result[H, Error]]) -> Result[
-    EvolutionPlan, Error] {
+pub fn plan_evolution[H](
+    db: Db,
+    schema: StaticFn[fn(mut Declare) -> Result[H, Error]],
+) -> Result[EvolutionPlan, Error] {
     let (take plan, _) = planned_evolution(db, schema_plan(db), None, is_disk(db), schema)?
     Ok(take plan)
 }
 
-pub fn rehearse_evolution[H](db: Db, schema: StaticFn[fn(mut Declare) -> Result[H, Error]]) ->
-    Result[EvolutionPlan, Error] waits {
+pub fn rehearse_evolution[H](
+    db: Db,
+    schema: StaticFn[fn(mut Declare) -> Result[H, Error]],
+) -> Result[EvolutionPlan, Error] waits {
     let mut prepared = schema_plan(db)
     prepared.evolution.validate = true
-    let (take plan, take validators) = planned_evolution(db, take prepared, None, is_disk(db),
-        schema)?
+    let (
+        take plan,
+        take validators,
+    ) = planned_evolution(db, take prepared, None, is_disk(db), schema)?
     let mut report = take plan
     if let None = report.failure {
         if list.len(report.refusals) == 0u64 {
@@ -531,9 +613,13 @@ pub fn rehearse_evolution[H](db: Db, schema: StaticFn[fn(mut Declare) -> Result[
 // The one planner. `counts` None: the rows are the store's own; Some: a
 // snapshot's, loaded into `db` (`plan_snapshot`). `disk`: the store being
 // planned is a disk store.
-fn planned_evolution[H](db: Db, take prepared: SchemaPlan, counts: Option[Map[u32, u64]],
-    disk: bool, schema: StaticFn[fn(mut Declare) -> Result[H, Error]]) -> Result[(EvolutionPlan,
-    List[RowValidator]), Error] {
+fn planned_evolution[H](
+    db: Db,
+    take prepared: SchemaPlan,
+    counts: Option[Map[u32, u64]],
+    disk: bool,
+    schema: StaticFn[fn(mut Declare) -> Result[H, Error]],
+) -> Result[(EvolutionPlan, List[RowValidator]), Error] {
     healthy(db)?
     let mut plan = take prepared
     let before = pages.share_roots(plan.schema.roots)
@@ -595,14 +681,27 @@ fn planned_evolution[H](db: Db, take prepared: SchemaPlan, counts: Option[Map[u3
                 }
             }
             let previous = option.copied(map.get(old_lines, first))
-            list.push(mut observers, ObserverCut(table: clone(current.name), before: previous,
-                after: current.id, projectors: take projectors))
+            list.push(
+                mut observers,
+                ObserverCut(
+                    table: clone(current.name),
+                    before: previous,
+                    after: current.id,
+                    projectors: take projectors,
+                ),
+            )
         }
     }
     let rollback = rollback_verdict(before.catalog, declared.plan.schema.roots.catalog)?
     let Declare(plan: SchemaPlan(evolution: take kept, ..), ..) = take declared
-    let Evolution(builds: take builds, refusals: take refusals, stopped,
-        validators: take validators, lookup_counts: take counts_of_lookups, ..) = take kept
+    let Evolution(
+        builds: take builds,
+        refusals: take refusals,
+        stopped,
+        validators: take validators,
+        lookup_counts: take counts_of_lookups,
+        ..,
+    ) = take kept
     let refused = list.len(refusals) != 0
     let mut steps: List[EvolutionStep] = list.new()
     for current in new {
@@ -617,8 +716,14 @@ fn planned_evolution[H](db: Db, take prepared: SchemaPlan, counts: Option[Map[u3
                 }
             }
             if appended > stored && !refused_here {
-                list.push(mut steps, Resolves(clone(current.name), appended - 1,
-                    counted_rows(counts, before.collections, current.id)))
+                list.push(
+                    mut steps,
+                    Resolves(
+                        clone(current.name),
+                        appended - 1,
+                        counted_rows(counts, before.collections, current.id),
+                    ),
+                )
             }
         }
     }
@@ -632,8 +737,10 @@ fn planned_evolution[H](db: Db, take prepared: SchemaPlan, counts: Option[Map[u3
     }
     for previous in old {
         match map.get(new_positions, previous.id) {
-            None => list.push(mut steps,
-                Drops(clone(previous), counted_rows(counts, before.collections, previous.id))),
+            None => list.push(
+                mut steps,
+                Drops(clone(previous), counted_rows(counts, before.collections, previous.id)),
+            ),
             Some(i) => {
                 if previous.name != new[i].name {
                     list.push(mut steps, Renames(clone(previous), clone(new[i].name)))
@@ -650,9 +757,19 @@ fn planned_evolution[H](db: Db, take prepared: SchemaPlan, counts: Option[Map[u3
             Some(take problem)
         },
     }
-    Ok((EvolutionPlan(steps: take steps, observers: take observers, refusals: take refusals,
-        rollback: take rollback, partial: stopped, failure: take failure, validation: list.new(),
-        fan_in: lookup_fan_in(counts_of_lookups)), take validators))
+    Ok((
+        EvolutionPlan(
+            steps: take steps,
+            observers: take observers,
+            refusals: take refusals,
+            rollback: take rollback,
+            partial: stopped,
+            failure: take failure,
+            validation: list.new(),
+            fan_in: lookup_fan_in(counts_of_lookups),
+        ),
+        take validators,
+    ))
 }
 
 // The reverse classification (§1.2 "The rollback verdict"): the release the
@@ -665,14 +782,22 @@ fn rollback_verdict(before: pages.PageTree, after: pages.PageTree) -> Result[Rol
     let mut names: List[(String, u32)] = list.new()
     let mut latest: Map[u32, Bytes] = map.new()
     let mut numbers: Map[u32, u16] = map.new()
-    let mut old_rows = failure_result_from_rep(
-        pages.open_page_range(before, None, true, false, None))?
+    let mut old_rows = failure_result_from_rep(pages.open_page_range(
+        before,
+        None,
+        true,
+        false,
+        None,
+    ))?
     // Unbounded: walks a cursor until its rows run out.
-    while let Some((key, raw)) = failure_result_from_rep(catalog.next_page_range(
-        mut old_rows))? forever {
+    while let Some(
+        (key, raw),
+    ) = failure_result_from_rep(catalog.next_page_range(mut old_rows))? forever {
         let stored = decode_catalog(raw)?
-        list.push(mut names, (failure_result_from_rep(catalog.catalog_collection_name(key))?,
-            stored.id))
+        list.push(
+            mut names,
+            (failure_result_from_rep(catalog.catalog_collection_name(key))?, stored.id),
+        )
         map.insert(mut numbers, stored.id, stored.next)
         for schema in stored.schemas {
             if schema.number + 1 == stored.next {
@@ -682,15 +807,21 @@ fn rollback_verdict(before: pages.PageTree, after: pages.PageTree) -> Result[Rol
     }
     let mut refused: List[EvolutionRefusal] = list.new()
     let mut depends: List[EvolutionRefusal] = list.new()
-    let mut new_rows = failure_result_from_rep(
-        pages.open_page_range(after, None, true, false, None))?
+    let mut new_rows = failure_result_from_rep(pages.open_page_range(
+        after,
+        None,
+        true,
+        false,
+        None,
+    ))?
     // Unbounded: walks a cursor until its rows run out.
-    while let Some((key, raw)) = failure_result_from_rep(catalog.next_page_range(
-        mut new_rows))? forever {
+    while let Some(
+        (key, raw),
+    ) = failure_result_from_rep(catalog.next_page_range(mut new_rows))? forever {
         let stored = decode_catalog(raw)?
         let name = failure_result_from_rep(catalog.catalog_collection_name(key))?
-        if failure_result_from_rep(catalog.checked_kind(key, raw))? == IndexKind ||
-            std.string.starts_with(name, "hirsel.") {
+        if failure_result_from_rep(catalog.checked_kind(key, raw))? == IndexKind
+            || std.string.starts_with(name, "hirsel.") {
             continue
         }
         // A table written as a new incarnation keeps its name under a new id (I3),
@@ -702,9 +833,19 @@ fn rollback_verdict(before: pages.PageTree, after: pages.PageTree) -> Result[Rol
             }
         }
         let Some(old_id) = earlier else {
-            list.push(mut refused, EvolutionRefusal(reason: CollectionNotDeclared,
-                collection: take name, index: None, path: string.new(), schema: None, rows: 0,
-                stored: string.new(), declared: string.new()))
+            list.push(
+                mut refused,
+                EvolutionRefusal(
+                    reason: CollectionNotDeclared,
+                    collection: take name,
+                    index: None,
+                    path: string.new(),
+                    schema: None,
+                    rows: 0,
+                    stored: string.new(),
+                    declared: string.new(),
+                ),
+            )
             continue
         }
         let Some(previous) = map.get(latest, old_id) else {
@@ -739,18 +880,32 @@ fn rollback_verdict(before: pages.PageTree, after: pages.PageTree) -> Result[Rol
 }
 
 fn catalog_descriptions(catalog_tree: pages.PageTree) -> Result[List[DeclaredCollection], Error] {
-    let mut rows = failure_result_from_rep(
-        pages.open_page_range(catalog_tree, None, true, false, None))?
+    let mut rows = failure_result_from_rep(pages.open_page_range(
+        catalog_tree,
+        None,
+        true,
+        false,
+        None,
+    ))?
     let mut descriptions: List[DeclaredCollection] = list.new()
     // Unbounded: walks a cursor until its rows run out.
-    while let Some((key, raw)) = failure_result_from_rep(catalog.next_page_range(
-        mut rows))? forever {
+    while let Some(
+        (key, raw),
+    ) = failure_result_from_rep(catalog.next_page_range(mut rows))? forever {
         let stored = decode_catalog(raw)?
         let described_kind = catalog.kind_byte(
-            failure_result_from_rep(catalog.checked_kind(key, raw))?)
+            failure_result_from_rep(catalog.checked_kind(key, raw))?,
+        )
         let name = failure_result_from_rep(catalog.catalog_collection_name(key))?
-        list.push(mut descriptions, DeclaredCollection(name: take name, id: stored.id,
-            owner: stored.owner, kind: described_kind))
+        list.push(
+            mut descriptions,
+            DeclaredCollection(
+                name: take name,
+                id: stored.id,
+                owner: stored.owner,
+                kind: described_kind,
+            ),
+        )
     }
     Ok(take descriptions)
 }
@@ -764,8 +919,13 @@ fn schema_count(numbers: Map[u32, u16], id: u32) -> u16 {
 
 // Each collection's next value schema number.
 fn catalog_numbers(catalog_tree: pages.PageTree) -> Result[Map[u32, u16], Error] {
-    let mut rows = failure_result_from_rep(
-        pages.open_page_range(catalog_tree, None, true, false, None))?
+    let mut rows = failure_result_from_rep(pages.open_page_range(
+        catalog_tree,
+        None,
+        true,
+        false,
+        None,
+    ))?
     let mut numbers: Map[u32, u16] = map.new()
     // Unbounded: walks a cursor until its rows run out.
     while let Some((_, raw)) = failure_result_from_rep(catalog.next_page_range(mut rows))? forever {
@@ -783,10 +943,18 @@ fn catalog_positions(descriptions: List[DeclaredCollection]) -> Map[u32, u64] {
     take positions
 }
 
-fn keep_schema(mut plan: SchemaPlan, take roots: pages.Roots, live_bytes: u64, next_table: u32) ->
-    Result[(), Error] {
-    failure_result_from_rep(
-        catalog.keep_schema(mut plan.schema, take roots, live_bytes, next_table))
+fn keep_schema(
+    mut plan: SchemaPlan,
+    take roots: pages.Roots,
+    live_bytes: u64,
+    next_table: u32,
+) -> Result[(), Error] {
+    failure_result_from_rep(catalog.keep_schema(
+        mut plan.schema,
+        take roots,
+        live_bytes,
+        next_table,
+    ))
 }
 
 type RowValidator: send {
@@ -795,16 +963,23 @@ type RowValidator: send {
     decode: own[send] fn(Bytes) -> Result[(), Error]
 }
 
-fn record_row_validator[V](mut evolution: Evolution, value: std.codec.Codec[V], resolved: Arc[
-    Readers[V]], name: String, id: u32) -> Result[(), Error] {
+fn record_row_validator[V](
+    mut evolution: Evolution,
+    value: std.codec.Codec[V],
+    resolved: Arc[Readers[V]],
+    name: String,
+    id: u32,
+) -> Result[(), Error] {
     if evolution.validate && (std.codec.needs_validation(value) ?=> |_| Schema(0)) {
         let captured = arc.share(resolved)
         let decode: own[send] fn(Bytes) -> Result[(), Error] = fn(raw: Bytes) -> Result[(), Error] {
             let _ = row_value(captured, id, raw)?
             Ok(())
         }
-        list.push(mut evolution.validators,
-            RowValidator(id, name: clone(name), decode: take decode))
+        list.push(
+            mut evolution.validators,
+            RowValidator(id, name: clone(name), decode: take decode),
+        )
     }
     Ok(())
 }
@@ -816,8 +991,11 @@ pub type ValidationScan: send {
     first: Option[Bytes]
 }
 
-fn scan_validators(db: Db, validators: List[RowValidator], direct: Option[(Dir, u64)]) -> Result[
-    List[ValidationScan], Error] waits {
+fn scan_validators(
+    db: Db,
+    validators: List[RowValidator],
+    direct: Option[(Dir, u64)],
+) -> Result[List[ValidationScan], Error] waits {
     let mut reports: List[ValidationScan] = list.new()
     if list.len(validators) == 0u64 {
         return Ok(take reports)
@@ -830,8 +1008,10 @@ fn scan_validators(db: Db, validators: List[RowValidator], direct: Option[(Dir, 
         let lo = failure_result_from_rep(catalog.prefix(item.id))?
         let hi = failure_result_from_rep(catalog.prefix(item.id + 1u32))?
         let mut entry = ValidationScan(table: clone(item.name), scanned: 0, refused: 0, first: None)
-        let tiered = failure_result_from_rep(
-            transfer.table_is_tiered(snap.roots.collections, item.id))?
+        let tiered = failure_result_from_rep(transfer.table_is_tiered(
+            snap.roots.collections,
+            item.id,
+        ))?
         if let (true, Some((dir, pin_bytes))) = (tiered, direct) {
             let Some(inventory) = view snap.roots.collections.paging else {
                 return Error(Io(Closed))
@@ -839,8 +1019,17 @@ fn scan_validators(db: Db, validators: List[RowValidator], direct: Option[(Dir, 
             let mut previous: Option[Bytes] = None
             let mut batch = SPAN_BATCH
             loop forever {
-                let rows = snapshot_tiered_span_batch_direct(dir, db.store, pin_bytes, snap,
-                    inventory, lo, hi, previous, mut batch)?
+                let rows = snapshot_tiered_span_batch_direct(
+                    dir,
+                    db.store,
+                    pin_bytes,
+                    snap,
+                    inventory,
+                    lo,
+                    hi,
+                    previous,
+                    mut batch,
+                )?
                 let Some(take resume) = span_batch_resume(rows)? else {
                     break
                 }
@@ -859,10 +1048,13 @@ fn scan_validators(db: Db, validators: List[RowValidator], direct: Option[(Dir, 
                 validate_evolution_row(mut entry, item, row.tree_key, raw)?
             }
         } else {
-            let mut cursor = failure_result_from_rep(
-                transfer.entries_of(snap.roots.collections, item.id))?
-            while let Some((key, raw)) = failure_result_from_rep(catalog.next_bytes(
-                mut cursor))? forever {
+            let mut cursor = failure_result_from_rep(transfer.entries_of(
+                snap.roots.collections,
+                item.id,
+            ))?
+            while let Some(
+                (key, raw),
+            ) = failure_result_from_rep(catalog.next_bytes(mut cursor))? forever {
                 validate_evolution_row(mut entry, item, key, raw)?
             }
         }
@@ -871,16 +1063,22 @@ fn scan_validators(db: Db, validators: List[RowValidator], direct: Option[(Dir, 
     Ok(take reports)
 }
 
-fn validate_evolution_row(mut report: ValidationScan, item: RowValidator, key: Bytes, raw: Bytes) ->
-    Result[(), Error] {
+fn validate_evolution_row(
+    mut report: ValidationScan,
+    item: RowValidator,
+    key: Bytes,
+    raw: Bytes,
+) -> Result[(), Error] {
     report.scanned += 1
     match (item.decode)(raw) {
         Ok(()) => (),
         Error(Decode(_)) => {
             report.refused += 1
             if let None = report.first {
-                report.first = Some(
-                    failure_result_from_rep(types.copied(list.slice(key, 4, list.len(key))))?)
+                report
+                    .first = Some(
+                    failure_result_from_rep(types.copied(list.slice(key, 4, list.len(key))))?,
+                )
             }
         },
         Error(take problem) => return Error(take problem),
@@ -893,13 +1091,17 @@ pub fn evolution_validation_refusal(report: ValidationScan) -> Option[String] {
         return None
     }
     let mut text = string.from(
-        "table \(report.table) refused \(report.refused) of \(report.scanned) rows, first key 0x")
+        "table \(report.table) refused \(report.refused) of \(report.scanned) rows, first key 0x",
+    )
     std.hex.encode(mut text, key)
     Some(take text)
 }
 
-fn validate_staged_rows(db: Db, staging: StagedMigration, direct: Option[(Dir, u64)]) -> Result[(),
-    Error] waits {
+fn validate_staged_rows(
+    db: Db,
+    staging: StagedMigration,
+    direct: Option[(Dir, u64)],
+) -> Result[(), Error] waits {
     for report in scan_validators(db, staging.plan.evolution.validators, direct)? {
         if let Some(take text) = evolution_validation_refusal(report) {
             return Error(ValidationFailed(take text))
@@ -912,8 +1114,13 @@ pub fn validate_migration(db: Db, staging: StagedMigration) -> Result[(), Error]
     validate_staged_rows(db, staging, None)
 }
 
-pub fn validate_export_migration(source: Preparation, staging: StagedMigration) -> Result[(),
-    Error] waits {
-    validate_staged_rows(source.db, staging,
-        Some((source.dir, pager.pin_partition(source.db.pager))))
+pub fn validate_export_migration(
+    source: Preparation,
+    staging: StagedMigration,
+) -> Result[(), Error] waits {
+    validate_staged_rows(
+        source.db,
+        staging,
+        Some((source.dir, pager.pin_partition(source.db.pager))),
+    )
 }

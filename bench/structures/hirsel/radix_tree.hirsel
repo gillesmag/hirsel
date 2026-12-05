@@ -120,8 +120,10 @@ fn insert_at(mut t: Radix, x: u32, key: Bytes, value: i64) -> bool {
                 let suffix = tail_len - matched - 1
                 list.copy_within(mut t.nodes[c].tail, matched + 1, 0, suffix)
                 list.truncate(mut t.nodes[c].tail, suffix)
-                let branch = alloc(mut t, Node(tail: tail, edges: edges, count: count,
-                    value: 0, terminal: false))
+                let branch = alloc(
+                    mut t,
+                    Node(tail: tail, edges: edges, count: count, value: 0, terminal: false),
+                )
                 t.nodes[x].edges[slot].child = branch
                 branch
             }
@@ -129,8 +131,10 @@ fn insert_at(mut t: Radix, x: u32, key: Bytes, value: i64) -> bool {
         },
         None => {
             let tail = copy_bytes(rest, 0, list.len(rest))
-            let leaf = alloc(mut t, Node(tail: tail, edges: list.new(), count: 1,
-                value: value, terminal: true))
+            let leaf = alloc(
+                mut t,
+                Node(tail: tail, edges: list.new(), count: 1, value: value, terminal: true),
+            )
             std.list.insert(mut t.nodes[x].edges, slot, Edge(byte: byte, child: leaf))
             true
         }
@@ -154,8 +158,8 @@ fn remove_at(mut t: Radix, x: u32, key: Bytes) -> bool {
         }
         let rest = list.slice(key, 1, len)
         let tail_len = list.len(t.nodes[c].tail)
-        if common(t.nodes[c].tail, rest) != tail_len ||
-            !remove_at(mut t, c, list.slice(rest, tail_len, list.len(rest))) {
+        if common(t.nodes[c].tail, rest) != tail_len
+            || !remove_at(mut t, c, list.slice(rest, tail_len, list.len(rest))) {
             return false
         }
         if t.nodes[c].count == 0 {
@@ -292,11 +296,11 @@ fn node_count(t: Radix) -> u64 {
 }
 
 fn bytes_held(t: Radix) -> u64 {
-    let mut size = option.unwrap(charge.seq(bytes[Node], list.capacity(t.nodes))) +
-        option.unwrap(charge.seq(bytes[u32], list.capacity(t.free)))
+    let mut size = option.unwrap(charge.seq(bytes[Node], list.capacity(t.nodes)))
+        + option.unwrap(charge.seq(bytes[u32], list.capacity(t.free)))
     for i in 0u64 .. list.len(t.nodes) {
-        size += list.capacity(t.nodes[i].tail) +
-            option.unwrap(charge.seq(bytes[Edge], list.capacity(t.nodes[i].edges)))
+        size += list.capacity(t.nodes[i].tail)
+            + option.unwrap(charge.seq(bytes[Edge], list.capacity(t.nodes[i].edges)))
     }
     size
 }
@@ -340,13 +344,15 @@ fn segment(mut out: Bytes, bin: bool, level: u64, digit: u64) {
         } else {
             (r >> (5 * i + 3)) % 26
         }
-        let byte: u8 = int.narrow(if !bin {
-            97 + x
-        } else if (x & 1) == 0 {
-            x / 2
-        } else {
-            255 - x / 2
-        })
+        let byte: u8 = int.narrow(
+            if !bin {
+                97 + x
+            } else if (x & 1) == 0 {
+                x / 2
+            } else {
+                255 - x / 2
+            },
+        )
         list.push(mut out, byte)
     }
 }
@@ -470,8 +476,10 @@ fn fold_get(t: Radix, key: Bytes, mut h: u64) {
 // Hand-derived behavior checks in the existing Structures verify stream.
 fn small_tree() -> u64 {
     let mut t = new()
-    let words: Inline[String, 7] = ["romane", "romanus", "romulus", "rubens", "ruber", "rubicon",
-        "rubicundus"]
+    let words: Inline[
+        String,
+        7,
+    ] = ["romane", "romanus", "romulus", "rubens", "ruber", "rubicon", "rubicundus"]
     for i in 0u64 .. 7 {
         let _ = insert(mut t, string.as_bytes(words[i]), int.narrow(i + 1))
     }
@@ -495,8 +503,10 @@ fn small_tree() -> u64 {
     if option.unwrap(longest(t, string.as_bytes("romb"))) != (3u64, 10i64) {
         fail("longest prefix lost a terminal branch")
     }
-    let deletes: Inline[String, 8] = ["romulus", "rom", "ro", "ruber", "romane", "romanus",
-        "rubens", "rubicon"]
+    let deletes: Inline[
+        String,
+        8,
+    ] = ["romulus", "rom", "ro", "ruber", "romane", "romanus", "rubens", "rubicon"]
     for i in 0u64 .. 8 {
         let _ = remove(mut t, string.as_bytes(deletes[i]))
     }
@@ -519,7 +529,14 @@ fn small_tree() -> u64 {
     h
 }
 
-fn fold_values(t: Radix, k: Bytes, limit: u64, mut out: List[i64], include_count: bool, mut h: u64) {
+fn fold_values(
+    t: Radix,
+    k: Bytes,
+    limit: u64,
+    mut out: List[i64],
+    include_count: bool,
+    mut h: u64,
+) {
     let got = prefix_values(t, k, limit, mut out)
     if include_count {
         support.fold(mut h, got)
@@ -608,8 +625,10 @@ fn verify(mut t: Radix, n: u64) -> u64 {
     list.fill(mut zeros, MAX_KEY, 0u8)
     list.fill(mut ones, MAX_KEY, 255u8)
     let special = special_keys(zeros, ones)
-    let values: Inline[i64, 8] = [support.I64_MIN, support.I64_MAX, -1, 0, 1, support.I64_MIN + 1,
-        42, -42]
+    let values: Inline[
+        i64,
+        8,
+    ] = [support.I64_MIN, support.I64_MAX, -1, 0, 1, support.I64_MIN + 1, 42, -42]
     for i in 0u64 .. 8 {
         support.fold(mut h, support.bit(insert(mut t, at(special, i), values[i])))
     }
@@ -935,11 +954,13 @@ pub fn run(case: String, n: u64, mut g: support.Gate) -> support.Outcome waits {
     } else {
         n
     }
-    let keys = workload(if case == "mixed" || case == "churn" {
-        2 * seeds
-    } else {
-        seeds
-    })
+    let keys = workload(
+        if case == "mixed" || case == "churn" {
+            2 * seeds
+        } else {
+            seeds
+        },
+    )
     let mut t = new()
     if case != "insert" {
         fill(mut t, keys, seeds)

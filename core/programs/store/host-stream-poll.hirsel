@@ -33,8 +33,9 @@ fn stream_service_reports(mut s: StreamService) -> Result[(), types.Failure] wai
                 let Some(index) = stream_active_settle_index(s, settle_id) else {
                     continue
                 }
-                if s.active_settles[index].slot != slot || s.active_settles[index].store != store ||
-                    s.active_settles[index].epoch != epoch {
+                if s.active_settles[index].slot != slot
+                    || s.active_settles[index].store != store
+                    || s.active_settles[index].epoch != epoch {
                     continue
                 }
                 let ActiveSettle(tokens: take tokens, ..) = list.remove(mut s.active_settles, index)
@@ -45,8 +46,12 @@ fn stream_service_reports(mut s: StreamService) -> Result[(), types.Failure] wai
                     place.settled_from = order.max(place.settled_from, new_from_seq)
                 }
                 if !stream_is_latched(s.lane) {
-                    match stream_reg_write(mut s.lane, mut s.client, Unhold(take tokens),
-                        deadline) {
+                    match stream_reg_write(
+                        mut s.lane,
+                        mut s.client,
+                        Unhold(take tokens),
+                        deadline,
+                    ) {
                         Ok(Written) => {
                             s.last_reg_ns = host.mono_ns(s.clock)
                             stream_process_reg(mut s, deadline)?
@@ -82,9 +87,14 @@ fn stream_service_reports(mut s: StreamService) -> Result[(), types.Failure] wai
                 let mut has_unsettled = false
                 let mut i = 0u64
                 while i < list.len(s.tickets) limit list.len(s.tickets) {
-                    if s.tickets[i].slot == slot && types.same(s.tickets[i].store.hi,
-                        s.tickets[i].store.lo, store.hi, store.lo) && s.tickets[i].epoch ==
-                        old_epoch {
+                    if s.tickets[i].slot == slot
+                        && types.same(
+                            s.tickets[i].store.hi,
+                            s.tickets[i].store.lo,
+                            store.hi,
+                            store.lo,
+                        )
+                        && s.tickets[i].epoch == old_epoch {
                         let t = list.remove(mut s.tickets, i)
                         if t.batch_seq < settled_from {
                             ok_through = order.max(ok_through, t.through)
@@ -105,8 +115,12 @@ fn stream_service_reports(mut s: StreamService) -> Result[(), types.Failure] wai
                 }
                 stream_answer(mut s, slot, SlotFenced(old_epoch, ok_through, missing))
                 if !stream_is_latched(s.lane) {
-                    match stream_reg_write(mut s.lane, mut s.client, ClearEpoch(store, moved_epoch),
-                        deadline) {
+                    match stream_reg_write(
+                        mut s.lane,
+                        mut s.client,
+                        ClearEpoch(store, moved_epoch),
+                        deadline,
+                    ) {
                         Ok(Written) => {
                             s.last_reg_ns = host.mono_ns(s.clock)
                             stream_sync_observed(mut s, host.mono_ns(s.clock))
@@ -144,8 +158,17 @@ fn stream_service_reports(mut s: StreamService) -> Result[(), types.Failure] wai
                     continue
                 }
                 let now = host.mono_ns(s.clock)
-                stream_gc_record_head(mut s.gc, s.prefixes, s.lane.reg.low_inc, s.lane.reg.low_seq,
-                    store, obs_inc, obs_seq, ranges, now)?
+                stream_gc_record_head(
+                    mut s.gc,
+                    s.prefixes,
+                    s.lane.reg.low_inc,
+                    s.lane.reg.low_seq,
+                    store,
+                    obs_inc,
+                    obs_seq,
+                    ranges,
+                    now,
+                )?
             },
         }
     }
@@ -164,8 +187,8 @@ fn stream_report_matches(s: StreamService, slot: u64, store: types.StoreKey, epo
 fn stream_clear_place_tracking(mut s: StreamService, store: types.StoreKey, epoch: u64) {
     let mut i = 0u64
     while i < list.len(s.lane.stalled) limit list.len(s.lane.stalled) {
-        if types.same(s.lane.stalled[i].store.hi, s.lane.stalled[i].store.lo, store.hi, store.lo) &&
-            s.lane.stalled[i].epoch == epoch {
+        if types.same(s.lane.stalled[i].store.hi, s.lane.stalled[i].store.lo, store.hi, store.lo)
+            && s.lane.stalled[i].epoch == epoch {
             let _ = list.remove(mut s.lane.stalled, i)
         } else {
             i += 1
@@ -173,8 +196,13 @@ fn stream_clear_place_tracking(mut s: StreamService, store: types.StoreKey, epoc
     }
     i = 0
     while i < list.len(s.active_settles) limit list.len(s.active_settles) {
-        if types.same(s.active_settles[i].store.hi, s.active_settles[i].store.lo, store.hi,
-            store.lo) && s.active_settles[i].epoch == epoch {
+        if types.same(
+            s.active_settles[i].store.hi,
+            s.active_settles[i].store.lo,
+            store.hi,
+            store.lo,
+        )
+            && s.active_settles[i].epoch == epoch {
             let _ = list.remove(mut s.active_settles, i)
         } else {
             i += 1
@@ -182,8 +210,8 @@ fn stream_clear_place_tracking(mut s: StreamService, store: types.StoreKey, epoc
     }
     i = 0
     while i < list.len(s.stall_polls) limit list.len(s.stall_polls) {
-        if types.same(s.stall_polls[i].store.hi, s.stall_polls[i].store.lo, store.hi, store.lo) &&
-            s.stall_polls[i].epoch == epoch {
+        if types.same(s.stall_polls[i].store.hi, s.stall_polls[i].store.lo, store.hi, store.lo)
+            && s.stall_polls[i].epoch == epoch {
             let _ = list.remove(mut s.stall_polls, i)
         } else {
             i += 1
@@ -221,8 +249,15 @@ fn stream_sync_observed(mut s: StreamService, now: u64) {
         }
         if !seen {
             if let Ok(()) = list.try_reserve(mut s.observed_rows, 1) {
-                list.push(mut s.observed_rows, ObservedRow(store: row.store, epoch: row.epoch,
-                    token: row.token, first_seen_ns: now))
+                list.push(
+                    mut s.observed_rows,
+                    ObservedRow(
+                        store: row.store,
+                        epoch: row.epoch,
+                        token: row.token,
+                        first_seen_ns: now,
+                    ),
+                )
             }
         }
     }
@@ -300,8 +335,13 @@ fn stream_process_reg(mut s: StreamService, deadline: u64) -> Result[(), types.F
         return Ok(())
     }
     stream_reap_closed_slots(mut s)
-    if s.lane.reg.inc != s.lane.inc || !types.same(s.lane.reg.holder.hi, s.lane.reg.holder.lo,
-        s.lane.holder.hi, s.lane.holder.lo) {
+    if s.lane.reg.inc != s.lane.inc
+        || !types.same(
+            s.lane.reg.holder.hi,
+            s.lane.reg.holder.lo,
+            s.lane.holder.hi,
+            s.lane.holder.lo,
+        ) {
         s.lane.latched = Some(Superseded)
         stream_service_latched(mut s, Superseded)
         return Ok(())
@@ -382,19 +422,28 @@ fn stream_process_reg(mut s: StreamService, deadline: u64) -> Result[(), types.F
             if !stream_has_stall_poll(s, store, epoch) {
                 stream_answer(mut s, slot_i, SlotPollHead)
                 if let Ok(()) = list.try_reserve(mut s.stall_polls, 1) {
-                    list.push(mut s.stall_polls, StallPoll(slot: slot_i, store, epoch,
-                        next_poll_ns: int.saturating_add(now, stall_poll_ns)))
+                    list.push(
+                        mut s.stall_polls,
+                        StallPoll(
+                            slot: slot_i,
+                            store,
+                            epoch,
+                            next_poll_ns: int.saturating_add(now, stall_poll_ns),
+                        ),
+                    )
                 }
             }
-            if now >= int.saturating_add(oldest_ns, hold_ns) && !stream_has_active_settle(s, store,
-                epoch) {
+            if now >= int.saturating_add(oldest_ns, hold_ns)
+                && !stream_has_active_settle(s, store, epoch) {
                 // Rule (a): oldest Held row is hold_ms old -> request settle
                 // pinned to the fixed token set from this completed GET (M1).
                 let sid_num = s.next_settle_id
                 s.next_settle_id += 1
                 types.capacity(list.try_reserve(mut s.active_settles, 1))?
-                list.push(mut s.active_settles,
-                    ActiveSettle(id: sid_num, slot: slot_i, store, epoch, tokens: take tokens))
+                list.push(
+                    mut s.active_settles,
+                    ActiveSettle(id: sid_num, slot: slot_i, store, epoch, tokens: take tokens),
+                )
                 let through_seq = if s.lane.seq > 1 {
                     s.lane.seq - 1
                 } else {
@@ -407,8 +456,13 @@ fn stream_process_reg(mut s: StreamService, deadline: u64) -> Result[(), types.F
             // Orphan-row head poll (§12.11.6 A2, A4): apply rule (c) or (f),
             // or ask the host's janitor to open and close X if the oldest Held
             // row has reached `hold_ms` and X still names (S, inc) as live.
-            stream_orphan_head_poll(mut s, store, epoch,
-                now >= int.saturating_add(oldest_ns, hold_ns), deadline)?
+            stream_orphan_head_poll(
+                mut s,
+                store,
+                epoch,
+                now >= int.saturating_add(oldest_ns, hold_ns),
+                deadline,
+            )?
         }
     }
     Ok(())
@@ -428,8 +482,9 @@ fn stream_push_janitor_ask(mut s: StreamService, take ask: JanitorAsk) {
         return
     }
     for existing in s.janitor_asks {
-        if existing.cause == ask.cause && types.same(existing.store.hi, existing.store.lo,
-            ask.store.hi, ask.store.lo) && history.history_pair_matches(existing.pair, ask.pair) {
+        if existing.cause == ask.cause
+            && types.same(existing.store.hi, existing.store.lo, ask.store.hi, ask.store.lo)
+            && history.history_pair_matches(existing.pair, ask.pair) {
             return
         }
     }
@@ -444,19 +499,26 @@ fn stream_push_janitor_ask(mut s: StreamService, take ask: JanitorAsk) {
 // true (oldest Held row >= `hold_ms`) and `live` still names (S, inc), emits a
 // `JanitorOrphanHold` ask so the host's janitor opens and closes X on the
 // reserved slot.
-fn stream_orphan_head_poll(mut s: StreamService, store: types.StoreKey, epoch: u64, aged: bool,
-    deadline: u64) -> Result[(), types.Failure] waits {
+fn stream_orphan_head_poll(
+    mut s: StreamService,
+    store: types.StoreKey,
+    epoch: u64,
+    aged: bool,
+    deadline: u64,
+) -> Result[(), types.Failure] waits {
     let place_prefix = match map.get(s.prefixes, store) {
         Some(found) => string.from(found),
         None => return Ok(()),
     }
     let key = stream_key(place_prefix, "head")
     let mut scratch = replace(mut s.lane.compare, list.new())
-    let fetched = stream_at_root(mut s.client, scoped fn(mut c: s3.Client) -> Result[(),
-        types.Failure] waits {
-        let _ = history.history_fetch(mut c, key, mut scratch, deadline)?
-        Ok(())
-    })
+    let fetched = stream_at_root(
+        mut s.client,
+        scoped fn(mut c: s3.Client) -> Result[(), types.Failure] waits {
+            let _ = history.history_fetch(mut c, key, mut scratch, deadline)?
+            Ok(())
+        },
+    )
     s.lane.compare = take scratch
     if let Error(_) = fetched {
         return Ok(())
@@ -571,8 +633,8 @@ fn stream_service_poll(mut s: StreamService) -> Result[(), types.Failure] waits 
     let mut need_reg = now >= int.saturating_add(s.last_reg_ns, idle_ns)
     if !need_reg {
         for obs in s.observed_rows {
-            if !stream_has_active_settle(s, obs.store, obs.epoch) && now >= int.saturating_add(
-                obs.first_seen_ns, hold_ns) {
+            if !stream_has_active_settle(s, obs.store, obs.epoch)
+                && now >= int.saturating_add(obs.first_seen_ns, hold_ns) {
                 need_reg = true
                 break
             }
@@ -615,18 +677,22 @@ fn stream_service_unstall(mut s: StreamService, store: types.StoreKey, epoch: u6
     let mut acked_slot: Option[(u64, u64, u64)] = None
     let mut i = 0u64
     while i < list.len(s.tickets) limit list.len(s.tickets) {
-        if types.same(s.tickets[i].store.hi, s.tickets[i].store.lo, store.hi, store.lo) &&
-            s.tickets[i].epoch == epoch {
+        if types.same(s.tickets[i].store.hi, s.tickets[i].store.lo, store.hi, store.lo)
+            && s.tickets[i].epoch == epoch {
             let t = list.remove(mut s.tickets, i)
             let serving = match s.slots[t.slot].place {
-                Some(place) => !place.fenced && types.same(place.store.hi, place.store.lo, store.hi,
-                    store.lo) && place.epoch == epoch,
+                Some(
+                    place,
+                ) => !place.fenced
+                    && types.same(place.store.hi, place.store.lo, store.hi, store.lo)
+                    && place.epoch == epoch,
                 None => false,
             }
             if serving {
                 acked_slot = match acked_slot {
-                    Some((sl, th, bs)) => Some(
-                        (sl, order.max(th, t.through), order.max(bs, t.batch_seq))),
+                    Some(
+                        (sl, th, bs),
+                    ) => Some((sl, order.max(th, t.through), order.max(bs, t.batch_seq))),
                     None => Some((t.slot, t.through, t.batch_seq)),
                 }
             }
@@ -675,8 +741,9 @@ fn stream_janitor_cause_holds(s: StreamService, ask: JanitorAsk) -> bool {
         OrphanHold => {
             let pair = ask.pair
             for row in s.lane.reg.rows {
-                if types.same(row.store.hi, row.store.lo, store.hi, store.lo) && row.epoch ==
-                    pair.epoch && !row.abandoned {
+                if types.same(row.store.hi, row.store.lo, store.hi, store.lo)
+                    && row.epoch == pair.epoch
+                    && !row.abandoned {
                     return true
                 }
             }

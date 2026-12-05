@@ -17,8 +17,11 @@ type LawPub: send {
     unit: Unit,
 }
 
-fn law_project(prev: LawBook, take unit: Unit, _pending_items: List[PendingIntent]) -> Result[(
-    LawBook, LawPub), std.codec.DecodeError] {
+fn law_project(
+    prev: LawBook,
+    take unit: Unit,
+    _pending_items: List[PendingIntent],
+) -> Result[(LawBook, LawPub), std.codec.DecodeError] {
     let mut next_ver = prev.version
     let mut next_vals: Map[u32, u8] = clone(prev.values)
     let mut next_fates = prev.fates_seen
@@ -43,23 +46,35 @@ fn law_project(prev: LawBook, take unit: Unit, _pending_items: List[PendingInten
         },
         _ => (),
     }
-    Ok((LawBook(version: next_ver, values: take next_vals, fates_seen: next_fates), LawPub(
-        unit: take unit)))
+    Ok((
+        LawBook(version: next_ver, values: take next_vals, fates_seen: next_fates),
+        LawPub(unit: take unit),
+    ))
 }
 
 fn law_binding() -> Binding[LawBook, LawPub] {
-    let q_entry: client.ViewEntry[u8, u8] = client.remote_view_entry(b"law_q", 1u64, 2u64,
-        list.new())
-    let tx_entry: client.Callee[u8, Result[u8, u8]] = client.remote_callee(b"law_tx", 3u64, 4u64,
-        Transact, Some(Recovered))
+    let q_entry: client.ViewEntry[
+        u8,
+        u8,
+    ] = client.remote_view_entry(b"law_q", 1u64, 2u64, list.new())
+    let tx_entry: client.Callee[
+        u8,
+        Result[u8, u8],
+    ] = client.remote_callee(b"law_tx", 3u64, 4u64, Transact, Some(Recovered))
     let mut entries: List[EntryMeta] = list.new()
     list.push(mut entries, query_entry_meta(q_entry, list.new()))
     list.push(mut entries, transact_entry_meta(tx_entry, Recovered))
-    make_binding(take entries, LawBook(version: 0u64, values: map.new(), fates_seen: 0u64), fn(
-        prev: LawBook, take unit: Unit, pending_items: List[PendingIntent]) -> Result[(LawBook,
-        LawPub), std.codec.DecodeError] {
-        law_project(prev, take unit, pending_items)
-    })
+    make_binding(
+        take entries,
+        LawBook(version: 0u64, values: map.new(), fates_seen: 0u64),
+        fn(
+            prev: LawBook,
+            take unit: Unit,
+            pending_items: List[PendingIntent],
+        ) -> Result[(LawBook, LawPub), std.codec.DecodeError] {
+            law_project(prev, take unit, pending_items)
+        },
+    )
 }
 
 fn posted_wake() -> Wake {
@@ -74,16 +89,23 @@ fn failed_wake() -> Wake {
     }
 }
 
-fn send_wire_frame(mut w: std.wsock.Writer, mut out: std.wsock.Outbound, c: Clock,
-    frame: runner.Frame) waits {
+fn send_wire_frame(
+    mut w: std.wsock.Writer,
+    mut out: std.wsock.Outbound,
+    c: Clock,
+    frame: runner.Frame,
+) waits {
     let codec: std.codec.Codec[runner.Frame] = std.codec.of()
     let mut raw: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, mut raw, frame))
     result.unwrap(wire_client.send(mut w, mut out, 2u8, raw, c))
 }
 
-fn wait_until_ready[B: shareable + send, P: send](mut s: Session[B, P], woken: Receiver[u64],
-    clock: Clock) waits {
+fn wait_until_ready[B: shareable + send, P: send](
+    mut s: Session[B, P],
+    woken: Receiver[u64],
+    clock: Clock,
+) waits {
     let until = std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64)
     loop {
         match pull(mut s, Budget(byte_count: 1048576u64, work: 1024u64)) {
@@ -115,8 +137,12 @@ fn script_peer(take job: ScriptPeer) waits {
     let pool = result.unwrap(std.wsock.pending(cfg))
     let pending_slot = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
     let dialed = result.unwrap(conn.receive(inbox))
-    let std.wsock.Upgraded(reader: take input, writer: take writer, pending: take opening, ..) =
-        result.unwrap(std.wsock.local_server(take dialed, take pending_slot, cfg, clock))
+    let std.wsock.Upgraded(
+        reader: take input,
+        writer: take writer,
+        pending: take opening,
+        ..,
+    ) = result.unwrap(std.wsock.local_server(take dialed, take pending_slot, cfg, clock))
     let mut r = take input
     let mut w = take writer
     let mut out = result.unwrap(std.wsock.outbound(Server, cfg, None))
@@ -124,23 +150,53 @@ fn script_peer(take job: ScriptPeer) waits {
         fail("expected Hello")
     }
     std.wsock.hello_accepted(take opening)
-    let grant = runner.CallCredit(calls: 8u64, byte_count: 65536u64, share_calls: 8u32,
-        share_bytes: 65536u64)
-    send_wire_frame(mut w, mut out, clock, Welcome(store.Caller(issuer: 2u8, subject: b"live"),
-        1u64, grant, 65536u32, 65536u64, b"", "live-law", 1048576u64, 1u64, 10000u64,
-        store.StoreId(hi: 0u64, lo: 0u64), 0u32))
+    let grant = runner.CallCredit(
+        calls: 8u64,
+        byte_count: 65536u64,
+        share_calls: 8u32,
+        share_bytes: 65536u64,
+    )
+    send_wire_frame(
+        mut w,
+        mut out,
+        clock,
+        Welcome(
+            store.Caller(issuer: 2u8, subject: b"live"),
+            1u64,
+            grant,
+            65536u32,
+            65536u64,
+            b"",
+            "live-law",
+            1048576u64,
+            1u64,
+            10000u64,
+            store.StoreId(hi: 0u64, lo: 0u64),
+            0u32,
+        ),
+    )
     send_wire_frame(mut w, mut out, clock, Placed(Ready(0u32)))
     send_wire_frame(mut w, mut out, clock, Placed(Ready(1u32)))
     match mode {
         ModeNeedBudget => {
-            let Subscribe(0u32, 0u32, _, _, _, _) = result.unwrap(
-                wire_client.receive(mut r, mut w, mut out, clock, Never)) else {
+            let Subscribe(
+                0u32,
+                0u32,
+                _,
+                _,
+                _,
+                _,
+            ) = result.unwrap(wire_client.receive(mut r, mut w, mut out, clock, Never)) else {
                 fail("expected Subscribe 0")
             }
             let mut groups: List[runner.Group] = list.new()
             list.push(mut groups, Complete(0u32, b"\x2a", list.new()))
-            send_wire_frame(mut w, mut out, clock,
-                Batch(7u64, Holder, 0u64, take groups, list.new(), list.new()))
+            send_wire_frame(
+                mut w,
+                mut out,
+                clock,
+                Batch(7u64, Holder, 0u64, take groups, list.new(), list.new()),
+            )
             let _ = wire_client.receive(mut r, mut w, mut out, clock, Never)
         },
         ModeOverHard => {
@@ -167,17 +223,29 @@ fn script_peer(take job: ScriptPeer) waits {
             let ok_val: Result[u8, u8] = Ok(99u8)
             let ret_codec: std.codec.Codec[Result[u8, u8]] = std.codec.of()
             result.unwrap(std.codec.encode(ret_codec, mut ret, ok_val))
-            list.push(mut done,
-                runner.Done(stream: item.stream, p: item.p, outcome: Returned(take ret)))
+            list.push(
+                mut done,
+                runner.Done(stream: item.stream, p: item.p, outcome: Returned(take ret)),
+            )
             let mut groups: List[runner.Group] = list.new()
             list.push(mut groups, Complete(0u32, take big_payload, list.new()))
-            send_wire_frame(mut w, mut out, clock,
-                Batch(9u64, Holder, 0u64, take groups, take done, list.new()))
+            send_wire_frame(
+                mut w,
+                mut out,
+                clock,
+                Batch(9u64, Holder, 0u64, take groups, take done, list.new()),
+            )
             let _ = wire_client.receive(mut r, mut w, mut out, clock, Never)
         },
         ModeFullOutput => {
-            let Subscribe(0u32, 0u32, _, _, _, _) = result.unwrap(
-                wire_client.receive(mut r, mut w, mut out, clock, Never)) else {
+            let Subscribe(
+                0u32,
+                0u32,
+                _,
+                _,
+                _,
+                _,
+            ) = result.unwrap(wire_client.receive(mut r, mut w, mut out, clock, Never)) else {
                 fail("expected Subscribe 0")
             }
             let codec: std.codec.Codec[runner.Frame] = std.codec.of()
@@ -187,8 +255,12 @@ fn script_peer(take job: ScriptPeer) waits {
                 list.push(mut val, int.narrow(v))
                 list.push(mut groups, Complete(0u32, take val, list.new()))
                 let mut raw: Bytes = list.new()
-                result.unwrap(std.codec.encode(codec, mut raw,
-                    Batch(v, Holder, 0u64, take groups, list.new(), list.new())))
+                result
+                    .unwrap(std.codec.encode(
+                    codec,
+                    mut raw,
+                    Batch(v, Holder, 0u64, take groups, list.new(), list.new()),
+                ))
                 if let Error(_) = wire_client.send(mut w, mut out, 2u8, raw, clock) {
                     return
                 }
@@ -196,14 +268,24 @@ fn script_peer(take job: ScriptPeer) waits {
             let _ = wire_client.receive(mut r, mut w, mut out, clock, Never)
         },
         ModeReleaseAfterClose => {
-            let Subscribe(0u32, 0u32, _, _, _, _) = result.unwrap(
-                wire_client.receive(mut r, mut w, mut out, clock, Never)) else {
+            let Subscribe(
+                0u32,
+                0u32,
+                _,
+                _,
+                _,
+                _,
+            ) = result.unwrap(wire_client.receive(mut r, mut w, mut out, clock, Never)) else {
                 fail("expected Subscribe 0")
             }
             let mut groups: List[runner.Group] = list.new()
             list.push(mut groups, Complete(0u32, b"\x55", list.new()))
-            send_wire_frame(mut w, mut out, clock,
-                Batch(3u64, Holder, 0u64, take groups, list.new(), list.new()))
+            send_wire_frame(
+                mut w,
+                mut out,
+                clock,
+                Batch(3u64, Holder, 0u64, take groups, list.new(), list.new()),
+            )
             let _ = wire_client.receive(mut r, mut w, mut out, clock, Never)
         },
     }
@@ -212,16 +294,33 @@ fn script_peer(take job: ScriptPeer) waits {
 /// bug: NeedBudget exposes the post-state book early, misreports exact bytes/work, or delivers the head twice on retry.
 /// oracle: 1-byte short and 1-work-unit short ticks both return NeedBudget(exact_cost) while book(s) stays at version 0; an exact funded retry yields the page once and advances book(s) to version 7 with value 42; the next pull returns Empty.
 @test
-pub fn live_need_budget_exact_once(tasks: Tasks, clock: Clock, random: Random) -> Result[(),
-    ()] waits {
+pub fn live_need_budget_exact_once(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+) -> Result[(), ()] waits {
     let (dialer, take inbox) = result.unwrap(std.wsock.dials(1u64))
-    let peer = task.spawn(tasks, bytes 1048576u64,
-        ScriptPeer(inbox: take inbox, clock, mode: ModeNeedBudget), script_peer)
+    let peer = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        ScriptPeer(inbox: take inbox, clock, mode: ModeNeedBudget),
+        script_peer,
+    )
     let (wake_tx, wake_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     let access = default_access(Dial(dialer), Anonymous)
     let limits = default_limits(Anonymous)
-    let mut s = result.unwrap(open_notifying(tasks, clock, random, take access, limits,
-        law_binding(), wake_tx, 1u64, posted_wake()))
+    let mut s = result
+        .unwrap(open_notifying(
+        tasks,
+        clock,
+        random,
+        take access,
+        limits,
+        law_binding(),
+        wake_tx,
+        1u64,
+        posted_wake(),
+    ))
     wait_until_ready(mut s, wake_rx, clock)
     let _ = result.unwrap(submit_subscribe(mut s, 0u32, 0u32, b"\x01"))
     let until = std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64)
@@ -292,18 +391,35 @@ pub fn live_need_budget_exact_once(tasks: Tasks, clock: Clock, random: Random) -
 /// bug: an over-hard-cap frame drops owed Fates or recovery identities, or fails to publish a reserve-funded CapacityExceeded end.
 /// oracle: a session with usable byte cap 128 receives a >512-byte Batch carrying the reply for an in-flight transact intent; pulling with reserve budget yields UnitEnded(CapacityExceeded(cap), fates) accounting for the owed Fate and recovery identity.
 @test
-pub fn live_over_hard_accounts_owed_fates(tasks: Tasks, clock: Clock, random: Random) -> Result[(),
-    ()] waits {
+pub fn live_over_hard_accounts_owed_fates(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+) -> Result[(), ()] waits {
     let (dialer, take inbox) = result.unwrap(std.wsock.dials(1u64))
-    let peer = task.spawn(tasks, bytes 1048576u64,
-        ScriptPeer(inbox: take inbox, clock, mode: ModeOverHard), script_peer)
+    let peer = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        ScriptPeer(inbox: take inbox, clock, mode: ModeOverHard),
+        script_peer,
+    )
     let (wake_tx, wake_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     let access = default_access(Dial(dialer), Anonymous)
     let mut limits = default_limits(Anonymous)
     limits.hard = Budget(byte_count: 192u64, work: 64u64)
     limits.reserve = Budget(byte_count: 64u64, work: 16u64)
-    let mut s = result.unwrap(open_notifying(tasks, clock, random, take access, limits,
-        law_binding(), wake_tx, 1u64, posted_wake()))
+    let mut s = result
+        .unwrap(open_notifying(
+        tasks,
+        clock,
+        random,
+        take access,
+        limits,
+        law_binding(),
+        wake_tx,
+        1u64,
+        posted_wake(),
+    ))
     wait_until_ready(mut s, wake_rx, clock)
     let (_, intent) = result.unwrap(submit_call(mut s, 1u32, b"\x05", None, None))
     let until = std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64)
@@ -351,8 +467,11 @@ pub fn live_over_hard_accounts_owed_fates(tasks: Tasks, clock: Clock, random: Ra
 /// bug: bounded submit fails to enforce slot/byte limits cleanly or mutates ticket state on refusal; or close deadlocks when output is full; or Held[P] is invalidated by close.
 /// oracle: (1) command_slots=2 / command_bytes=8 refuses oversized arg with SubmitFullBytes while keeping ticket numbering contiguous on subsequent admitted submit; (2) full output closes cleanly without deadlock; (3) Held[P] held across close remains readable via publication(p) and releasable afterward; (4) WakeFailed is counted cleanly in CloseReport.
 @test
-pub fn live_submit_bounds_stop_and_release_after_close(tasks: Tasks, clock: Clock,
-    random: Random) -> Result[(), ()] waits {
+pub fn live_submit_bounds_stop_and_release_after_close(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+) -> Result[(), ()] waits {
     // Part 1: Bounded FIFO submit (slots & bytes) while offline (auto_connect: false) + WakeFailed accounting.
     let (dialer_off, _inbox_off) = result.unwrap(std.wsock.dials(1u64))
     let (wake_tx1, wake_rx1): (Sender[u64], Receiver[u64]) = channel.new(1u64)
@@ -361,8 +480,18 @@ pub fn live_submit_bounds_stop_and_release_after_close(tasks: Tasks, clock: Cloc
     let mut limits1 = default_limits(Anonymous)
     limits1.command_slots = 2u64
     limits1.command_bytes = 8u64
-    let mut s1 = result.unwrap(open_notifying(tasks, clock, random, take access1, limits1,
-        law_binding(), wake_tx1, 1u64, failed_wake()))
+    let mut s1 = result
+        .unwrap(open_notifying(
+        tasks,
+        clock,
+        random,
+        take access1,
+        limits1,
+        law_binding(),
+        wake_tx1,
+        1u64,
+        failed_wake(),
+    ))
     match submit_call(mut s1, 99u32, b"\x01", None, None) {
         Error(SubmitInvalid(_)) => (),
         _ => fail("unknown slot was not refused SubmitInvalid"),
@@ -404,18 +533,34 @@ pub fn live_submit_bounds_stop_and_release_after_close(tasks: Tasks, clock: Cloc
     }
     // Part 2: Stop under full output (tiny page_slots=2, server floods 20 Batch frames, UI never pulls).
     let (dialer2, take inbox2) = result.unwrap(std.wsock.dials(1u64))
-    let peer2 = task.spawn(tasks, bytes 1048576u64,
-        ScriptPeer(inbox: take inbox2, clock, mode: ModeFullOutput), script_peer)
+    let peer2 = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        ScriptPeer(inbox: take inbox2, clock, mode: ModeFullOutput),
+        script_peer,
+    )
     let (wake_tx2, wake_rx2): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     let access2 = default_access(Dial(dialer2), Anonymous)
     let mut limits2 = default_limits(Anonymous)
     limits2.page_slots = 2u64
-    let mut s2 = result.unwrap(open_notifying(tasks, clock, random, take access2, limits2,
-        law_binding(), wake_tx2, 1u64, posted_wake()))
+    let mut s2 = result
+        .unwrap(open_notifying(
+        tasks,
+        clock,
+        random,
+        take access2,
+        limits2,
+        law_binding(),
+        wake_tx2,
+        1u64,
+        posted_wake(),
+    ))
     wait_until_ready(mut s2, wake_rx2, clock)
     let _ = result.unwrap(submit_subscribe(mut s2, 0u32, 0u32, b"\x01"))
-    let _ = channel.receive_until(wake_rx2,
-        At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 2000u64)))
+    let _ = channel.receive_until(
+        wake_rx2,
+        At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 2000u64)),
+    )
     let report2 = close(take s2)
     if let StateClosed(SessionClosed) = report2.final_state {} else {
         fail("stop under full output did not end cleanly")
@@ -423,13 +568,27 @@ pub fn live_submit_bounds_stop_and_release_after_close(tasks: Tasks, clock: Cloc
     result.unwrap(task.join(take peer2))
     // Part 3: Release after close (Held[P] readable and releasable after close).
     let (dialer3, take inbox3) = result.unwrap(std.wsock.dials(1u64))
-    let peer3 = task.spawn(tasks, bytes 1048576u64,
-        ScriptPeer(inbox: take inbox3, clock, mode: ModeReleaseAfterClose), script_peer)
+    let peer3 = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        ScriptPeer(inbox: take inbox3, clock, mode: ModeReleaseAfterClose),
+        script_peer,
+    )
     let (wake_tx3, wake_rx3): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     let access3 = default_access(Dial(dialer3), Anonymous)
     let limits3 = default_limits(Anonymous)
-    let mut s3 = result.unwrap(open_notifying(tasks, clock, random, take access3, limits3,
-        law_binding(), wake_tx3, 1u64, posted_wake()))
+    let mut s3 = result
+        .unwrap(open_notifying(
+        tasks,
+        clock,
+        random,
+        take access3,
+        limits3,
+        law_binding(),
+        wake_tx3,
+        1u64,
+        posted_wake(),
+    ))
     wait_until_ready(mut s3, wake_rx3, clock)
     let _ = result.unwrap(submit_subscribe(mut s3, 0u32, 0u32, b"\x01"))
     let until3 = std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64)
@@ -466,8 +625,11 @@ pub fn live_submit_bounds_stop_and_release_after_close(tasks: Tasks, clock: Cloc
 /// bug: stale attempt/operation completions mutate state, CrashDurable is accepted, or insufficient worker admission fails to report exact shortage / leaks workers.
 /// oracle: (1) AttemptTracker rejects stale attempts & operations; (2) CrashDurable returns CapabilityUnavailable(CrashDurable); (3) 1-task-short and 1-byte-short worker budgets return Underfunded(WorkerShortage(needed, available)) with zero leaked workers.
 @test
-pub fn live_stale_attempts_crash_durable_and_worker_admission(tasks: Tasks, clock: Clock,
-    random: Random) -> Result[(), ()] waits {
+pub fn live_stale_attempts_crash_durable_and_worker_admission(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+) -> Result[(), ()] waits {
     let mut tracker = attempt_tracker()
     let a1 = begin_attempt(mut tracker)
     let op1 = begin_operation(mut tracker, a1)
@@ -491,8 +653,15 @@ pub fn live_stale_attempts_crash_durable_and_worker_admission(tasks: Tasks, cloc
     let (dialer, _inbox) = result.unwrap(std.wsock.dials(1u64))
     let mut durable_access = default_access(Dial(std.wsock.copy_dialer(dialer)), Anonymous)
     durable_access.storage = CrashDurable
-    match open(tasks, clock, random, take durable_access, default_limits(Anonymous), law_binding(),
-        posted_wake()) {
+    match open(
+        tasks,
+        clock,
+        random,
+        take durable_access,
+        default_limits(Anonymous),
+        law_binding(),
+        posted_wake(),
+    ) {
         Error(CapabilityUnavailable(CrashDurable)) => (),
         _ => fail("CrashDurable was not refused CapabilityUnavailable"),
     }
@@ -512,50 +681,67 @@ pub fn live_stale_attempts_crash_durable_and_worker_admission(tasks: Tasks, cloc
         if needed.tasks != want_tasks {
             fail("live_worker_cost task count wrong")
         }
-        let mut short_tasks = default_limits(if with_provider {
-            credential.fixed(b"tok")
-        } else {
-            Anonymous
-        })
+        let mut short_tasks = default_limits(
+            if with_provider {
+                credential.fixed(b"tok")
+            } else {
+                Anonymous
+            },
+        )
         short_tasks.workers.tasks = needed.tasks - 1u64
-        let mut acc_t = default_access(Dial(std.wsock.copy_dialer(dialer)), if with_provider {
-            credential.fixed(b"tok")
-        } else {
-            Anonymous
-        })
+        let mut acc_t = default_access(
+            Dial(std.wsock.copy_dialer(dialer)),
+            if with_provider {
+                credential.fixed(b"tok")
+            } else {
+                Anonymous
+            },
+        )
         acc_t.auto_connect = false
         match open(tasks, clock, random, take acc_t, short_tasks, law_binding(), posted_wake()) {
-            Error(Underfunded(shortage)) if shortage == client.WorkerShortage(needed,
-                available: short_tasks.workers) => (),
+            Error(
+                Underfunded(shortage),
+            ) if shortage == client.WorkerShortage(needed, available: short_tasks.workers) => (),
             _ => fail("1-task short worker admission did not report exact shortage"),
         }
-        let mut short_bytes = default_limits(if with_provider {
-            credential.fixed(b"tok")
-        } else {
-            Anonymous
-        })
+        let mut short_bytes = default_limits(
+            if with_provider {
+                credential.fixed(b"tok")
+            } else {
+                Anonymous
+            },
+        )
         short_bytes.workers.byte_count = needed.byte_count - 1u64
-        let mut acc_b = default_access(Dial(std.wsock.copy_dialer(dialer)), if with_provider {
-            credential.fixed(b"tok")
-        } else {
-            Anonymous
-        })
+        let mut acc_b = default_access(
+            Dial(std.wsock.copy_dialer(dialer)),
+            if with_provider {
+                credential.fixed(b"tok")
+            } else {
+                Anonymous
+            },
+        )
         acc_b.auto_connect = false
         match open(tasks, clock, random, take acc_b, short_bytes, law_binding(), posted_wake()) {
-            Error(Underfunded(shortage)) if shortage == client.WorkerShortage(needed,
-                available: short_bytes.workers) => (),
+            Error(
+                Underfunded(shortage),
+            ) if shortage == client.WorkerShortage(needed, available: short_bytes.workers) => (),
             _ => fail("1-byte short worker admission did not report exact shortage"),
         }
-        let exact_limits = default_limits(if with_provider {
-            credential.fixed(b"tok")
-        } else {
-            Anonymous
-        })
-        let mut acc_z = default_access(Dial(std.wsock.copy_dialer(dialer)), if with_provider {
-            credential.fixed(b"tok")
-        } else {
-            Anonymous
-        })
+        let exact_limits = default_limits(
+            if with_provider {
+                credential.fixed(b"tok")
+            } else {
+                Anonymous
+            },
+        )
+        let mut acc_z = default_access(
+            Dial(std.wsock.copy_dialer(dialer)),
+            if with_provider {
+                credential.fixed(b"tok")
+            } else {
+                Anonymous
+            },
+        )
         acc_z.auto_connect = false
         let binding_z = law_binding()
         let wake_z = posted_wake()
@@ -563,8 +749,11 @@ pub fn live_stale_attempts_crash_durable_and_worker_admission(tasks: Tasks, cloc
             open(tasks, clock, random, take acc_z, exact_limits, take binding_z, take wake_z)
         }
         if let Ok(Error(Underfunded(shortage))) = take probe {
-            if shortage != client.WorkerShortage(needed,
-                available: client.WorkerBudget(tasks: needed.tasks, byte_count: 0u64)) {
+            if shortage
+                != client.WorkerShortage(
+                    needed,
+                    available: client.WorkerBudget(tasks: needed.tasks, byte_count: 0u64),
+                ) {
                 fail("bound bytes 0 misreported available bytes")
             }
         } else {

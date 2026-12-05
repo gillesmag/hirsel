@@ -1,7 +1,11 @@
 // The bucket every law here runs against: 1 MiB request bodies and a 16 MiB
 // service task.
-fn recovery_bucket_with(tasks: Tasks, real: Clock, seed: u64, take request_holds: List[
-    s3.sim.Hold]) -> s3.bucket.Bucket waits {
+fn recovery_bucket_with(
+    tasks: Tasks,
+    real: Clock,
+    seed: u64,
+    take request_holds: List[s3.sim.Hold],
+) -> s3.bucket.Bucket waits {
     let mut spec = s3.bucket.spec(seed)
     spec.holds = take request_holds
     spec.max_body = 1048576
@@ -13,36 +17,75 @@ fn recovery_bucket_client(s: s3.bucket.Bucket, tasks: Tasks, seed: u64) -> store
     recovery_bucket_endpoint_client(s.endpoint, s.time, tasks, seed)
 }
 
-fn recovery_bucket_endpoint_client(endpoint: s3.sim.Endpoint, time: Clock, tasks: Tasks,
-    seed: u64) -> store.Authority waits {
-    store.object_authority(recovery_bucket_wire_client(endpoint, time, tasks, seed), "bucket",
-        30000)
+fn recovery_bucket_endpoint_client(
+    endpoint: s3.sim.Endpoint,
+    time: Clock,
+    tasks: Tasks,
+    seed: u64,
+) -> store.Authority waits {
+    store.object_authority(
+        recovery_bucket_wire_client(endpoint, time, tasks, seed),
+        "bucket",
+        30000,
+    )
 }
 
-fn recovery_bucket_wire_client(endpoint: s3.sim.Endpoint, time: Clock, tasks: Tasks, seed: u64) ->
-    s3.Client waits {
+fn recovery_bucket_wire_client(
+    endpoint: s3.sim.Endpoint,
+    time: Clock,
+    tasks: Tasks,
+    seed: u64,
+) -> s3.Client waits {
     let sample = string.into_bytes(string.from("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"))
     let root = result.unwrap(secret.seal(take sample, "kdf"))
     let credentials = std.cred.from_secret("AKIAIOSFODNN7EXAMPLE", take root, "")
-    let opts = s3.Bucket(endpoint: "http://s3.test:8080", aws_region: "us-east-1", bucket: "bucket",
-        prefix: "", style: Virtual)
+    let opts = s3.Bucket(
+        endpoint: "http://s3.test:8080",
+        aws_region: "us-east-1",
+        bucket: "bucket",
+        prefix: "",
+        style: Virtual,
+    )
     let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
     let deadline = clock.deadline_after_ms(host.mono_ns(time), 30000)
-    result.unwrap(s3.start_simulated(endpoint, tasks, take opts, take credentials, time,
-        provide.random(seed), lanes, deadline))
+    result
+        .unwrap(s3.start_simulated(
+        endpoint,
+        tasks,
+        take opts,
+        take credentials,
+        time,
+        provide.random(seed),
+        lanes,
+        deadline,
+    ))
 }
 
-fn object_install_at(mut db: store.Db, tasks: Tasks, activation: u64,
-    description: runner.Describe) -> Result[Bytes, store.Error] waits {
+fn object_install_at(
+    mut db: store.Db,
+    tasks: Tasks,
+    activation: u64,
+    description: runner.Describe,
+) -> Result[Bytes, store.Error] waits {
     object_install_record(mut db, tasks, activation, description, list.new())
 }
 
-fn object_install_record(mut db: store.Db, tasks: Tasks, activation: u64,
-    description: runner.Describe, take attempt_digest: Bytes) -> Result[Bytes, store.Error] waits {
+fn object_install_record(
+    mut db: store.Db,
+    tasks: Tasks,
+    activation: u64,
+    description: runner.Describe,
+    take attempt_digest: Bytes,
+) -> Result[Bytes, store.Error] waits {
     let identity = result.unwrap(runner.identity_digest(description))
     let encoded = runner.encode_describe(description) ?=> |_| Limit(Value)
-    let record = runner.ReleaseRecord(release: list.new(), digest: clone(description.digest),
-        binding: clone(identity), n_place: description.n_place, prepared: take attempt_digest)
+    let record = runner.ReleaseRecord(
+        release: list.new(),
+        digest: clone(description.digest),
+        binding: clone(identity),
+        n_place: description.n_place,
+        prepared: take attempt_digest,
+    )
     let mut staged = store.stage_migration(db)?
     let release_codec: std.codec.Codec[runner.ReleaseRecord] = std.codec.of()
     store.stage_activation(mut staged, activation, None, encoded, release_codec, record)?
@@ -50,46 +93,83 @@ fn object_install_record(mut db: store.Db, tasks: Tasks, activation: u64,
     Ok(take identity)
 }
 
-fn read_bucket_activation(mut readers: store.Followers, tasks: Tasks, fixture: s3.bucket.Bucket,
-    seed: u64, owner: store.FollowerOwner, plan: store.FollowerPlan, expected: Option[
-    store.StoreId]) -> Result[(u64, Bytes), store.Error] waits {
+fn read_bucket_activation(
+    mut readers: store.Followers,
+    tasks: Tasks,
+    fixture: s3.bucket.Bucket,
+    seed: u64,
+    owner: store.FollowerOwner,
+    plan: store.FollowerPlan,
+    expected: Option[store.StoreId],
+) -> Result[(u64, Bytes), store.Error] waits {
     let slot = store.follower_slot(owner, plan)?
-    let f = store.follower(mut readers, take slot, recovery_bucket_client(fixture, tasks, seed),
-        fixture.time, expected)?
+    let f = store.follower(
+        mut readers,
+        take slot,
+        recovery_bucket_client(fixture, tasks, seed),
+        fixture.time,
+        expected,
+    )?
     runner.follower_release(f, 10)
 }
 
-fn object_adoption_trace(c: Clock, rnd: Random, tasks: Tasks, sim: s3.bucket.Bucket) -> Result[(),
-    store.Error] waits {
+fn object_adoption_trace(
+    c: Clock,
+    rnd: Random,
+    tasks: Tasks,
+    sim: s3.bucket.Bucket,
+) -> Result[(), store.Error] waits {
     let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
-    let mut options = store.writer_opening(Bucket(lanes), 134217728u64, {
-        let mut supplied_store = store.default_settings()
-        supplied_store.resident_limit = Some(1048576)
-        supplied_store.checkpoint_bytes = Some(65536)
-        supplied_store.pack_bytes = Some(65536)
-        supplied_store.group_bytes = Some(65536)
-        take supplied_store
-    })
+    let mut options = store.writer_opening(
+        Bucket(lanes),
+        134217728u64,
+        {
+            let mut supplied_store = store.default_settings()
+            supplied_store.resident_limit = Some(1048576)
+            supplied_store.checkpoint_bytes = Some(65536)
+            supplied_store.pack_bytes = Some(65536)
+            supplied_store.group_bytes = Some(65536)
+            take supplied_store
+        },
+    )
     let plan = result.unwrap(store.follower_plan(Bucket(lanes), options))
     let mut plans: List[store.FollowerPlan] = list.with_capacity(1)
     list.push(mut plans, clone(plan))
     let service = store.follower_service(tasks, option.unwrap(store.service_bytes(plans)))?
     let owner = store.follower_owner(service)?
     options.settings.head_poll_ms = Some(10000)
-    options.claim_auth = Some(store.ClaimAuth(expect: None, expect_progress: None,
-        attempt: bytes_of(16u64, 1u8), class: Adopt))
-    let mut bare = store.open_authority(tasks, recovery_bucket_client(sim, tasks, 1), c, rnd,
-        options) ?=> |store.Refusal(error: take problem, ..)| take problem
-    let rows = store.bind_declaration(mut bare, Migrate, fn(mut d) -> Result[store.Table[u64, u64],
-        store.Error] {
-        let fresh = store.declare_table(mut d, "rows", std.codec.key_u64(), std.codec.of_u64())?
-        store.finish(mut d, take fresh)
-    })?
+    options
+        .claim_auth = Some(store.ClaimAuth(
+        expect: None,
+        expect_progress: None,
+        attempt: bytes_of(16u64, 1u8),
+        class: Adopt,
+    ))
+    let mut bare = store.open_authority(
+        tasks,
+        recovery_bucket_client(sim, tasks, 1),
+        c,
+        rnd,
+        options,
+    )
+        ?=> |store.Refusal(error: take problem, ..)| take problem
+    let rows = store.bind_declaration(
+        mut bare,
+        Migrate,
+        fn(mut d) -> Result[store.Table[u64, u64], store.Error] {
+            let fresh = store.declare_table(mut d, "rows", std.codec.key_u64(), std.codec.of_u64())?
+            store.finish(mut d, take fresh)
+        },
+    )?
     for k in 0u64 .. 9 {
-        let wrote = store.run(mut bare, None, (store.copy_env(rows), k), fn(mut tx, env) -> Result[
-            (), store.Error] {
-            store.put(mut tx, env.0, env.1, env.1)
-        })?
+        let wrote = store.run(
+            mut bare,
+            None,
+            (store.copy_env(rows), k),
+            fn(mut tx, env) -> Result[(), store.Error] {
+                store.put(mut tx, env.0, env.1, env.1)
+            },
+        )?
         if let Committed(_) = wrote {} else {
             fail("T1 bucket fixture put was refused")
         }
@@ -102,38 +182,67 @@ fn object_adoption_trace(c: Clock, rnd: Random, tasks: Tasks, sim: s3.bucket.Buc
     options.expect = Some(store_id)
     options.settings.create = Some(false)
     let mut readers = store.followers()
-    let (unmatched, take first_read) = read_bucket_activation(mut readers, tasks, sim, 2, owner,
-        plan, options.expect)?
+    let (
+        unmatched,
+        take first_read,
+    ) = read_bucket_activation(mut readers, tasks, sim, 2, owner, plan, options.expect)?
     description.n_place = 1048576
     let binding = result.unwrap(runner.identity_digest(description))
     // Preparing pinned OLD's claim. Neither hand-install writer holds it (their holders are
     // random), so each read's claim differs from it and an absent witness is final.
     let old_claim: Option[(u64, Bytes)] = Some((0u64, bytes_of(16u64, 0u8)))
-    let mut host_test = trace_probe_authority(c, rnd, (store_id.hi, store_id.lo), binding, binding,
-        old_claim, false)
+    let mut host_test = trace_probe_authority(
+        c,
+        rnd,
+        (store_id.hi, store_id.lo),
+        binding,
+        binding,
+        old_claim,
+        false,
+    )
     trace_current(mut host_test, unmatched, take first_read)
-    expect(unmatched == 11 && rooted_at(host_test, image(), 3),
-        "T1 bucket: the unmatched release moved the host")
-    expect(collection_keeps(mut host_test, true, true),
-        "T1 bucket: an unmatched release lost a candidate")
-    let mut hand = store.open_authority(tasks, recovery_bucket_client(sim, tasks, 3), c, rnd,
-        options) ?=> |store.Refusal(error: take problem, ..)| take problem
+    expect(
+        unmatched == 11 && rooted_at(host_test, image(), 3),
+        "T1 bucket: the unmatched release moved the host",
+    )
+    expect(
+        collection_keeps(mut host_test, true, true),
+        "T1 bucket: an unmatched release lost a candidate",
+    )
+    let mut hand = store.open_authority(
+        tasks,
+        recovery_bucket_client(sim, tasks, 3),
+        c,
+        rnd,
+        options,
+    )
+        ?=> |store.Refusal(error: take problem, ..)| take problem
     let _ = object_install_at(mut hand, tasks, 12, description)?
     store.close(take hand)?
-    let (adopted, take installed_read) = read_bucket_activation(mut readers, tasks, sim, 4, owner,
-        plan, options.expect)?
+    let (
+        adopted,
+        take installed_read,
+    ) = read_bucket_activation(mut readers, tasks, sim, 4, owner, plan, options.expect)?
     trace_current(mut host_test, adopted, take installed_read)
     expect(
-        adopted == 12 && rooted_at(host_test, image(), 12) && last_activation(host_test) == Some(12),
-        "T1 bucket: OLD was not relaunched at 12")
-    expect(collection_keeps(mut host_test, false, true),
-        "T1 bucket: adoption did not leave OLD as the only root")
+        adopted == 12
+            && rooted_at(host_test, image(), 12)
+            && last_activation(host_test) == Some(12),
+        "T1 bucket: OLD was not relaunched at 12",
+    )
+    expect(
+        collection_keeps(mut host_test, false, true),
+        "T1 bucket: adoption did not leave OLD as the only root",
+    )
     store.close_follower_service(take service)
 }
 
 @test
-fn bucket_hand_install_adopts_at_12(c: Clock, rnd: Random, tasks: Tasks) -> Result[(),
-    store.Error] waits {
+fn bucket_hand_install_adopts_at_12(
+    c: Clock,
+    rnd: Random,
+    tasks: Tasks,
+) -> Result[(), store.Error] waits {
     let fixture = recovery_bucket_with(tasks, c, 1123u64, list.new())
     let outcome = object_adoption_trace(c, rnd, tasks, fixture)
     let _ = s3.bucket.finish(take fixture)
@@ -160,18 +269,27 @@ fn witness_store_options() -> store.Opening {
     }
     let mut plan = store.writer_opening(Bucket(lanes), 134217728u64, limits)
     plan.settings.head_poll_ms = Some(600000u64)
-    plan.claim_auth = Some(store.ClaimAuth(expect: None, expect_progress: None,
-        attempt: bytes_of(16u64, 2u8), class: Adopt))
+    plan
+        .claim_auth = Some(store.ClaimAuth(
+        expect: None,
+        expect_progress: None,
+        attempt: bytes_of(16u64, 2u8),
+        class: Adopt,
+    ))
     take plan
 }
 
 fn witness_empty_commits(mut writer: store.Db, commits: u64) -> Result[(), store.Error] waits {
     for _ in 0u64 .. commits {
-        let put = store.run(mut writer, None, (), fn(mut tx, unused_env) -> Result[(),
-            store.Error] {
-            let _ = store.info(mut tx)
-            Ok(())
-        })?
+        let put = store.run(
+            mut writer,
+            None,
+            (),
+            fn(mut tx, unused_env) -> Result[(), store.Error] {
+                let _ = store.info(mut tx)
+                Ok(())
+            },
+        )?
         let Committed(store.Done(ticket: receipt, ..)) = put else {
             fail("L54-W: the fixture did not commit")
         }
@@ -180,14 +298,22 @@ fn witness_empty_commits(mut writer: store.Db, commits: u64) -> Result[(), store
     Ok(())
 }
 
-fn witness_law_case(c: Clock, rnd: Random, tasks: Tasks, sim: s3.bucket.Bucket,
-    wanted: WitnessHistory) -> Result[(), store.Error] waits {
+fn witness_law_case(
+    c: Clock,
+    rnd: Random,
+    tasks: Tasks,
+    sim: s3.bucket.Bucket,
+    wanted: WitnessHistory,
+) -> Result[(), store.Error] waits {
     if let EarlierPrepared = wanted {
         return witness_overtaken(c, rnd, tasks, sim)
     }
     let authority = recovery_bucket_client(sim, tasks, 1)
-    let (take opened, take base, take new_description) = witness_base(tasks, rnd, sim.time,
-        take authority, false)?
+    let (
+        take opened,
+        take base,
+        take new_description,
+    ) = witness_base(tasks, rnd, sim.time, take authority, false)?
     let mut writer = take opened
     match wanted {
         SameClaimAbsent => (),
@@ -196,16 +322,27 @@ fn witness_law_case(c: Clock, rnd: Random, tasks: Tasks, sim: s3.bucket.Bucket,
                 DifferentPrepared => bytes_of(32, 5u8),
                 _ => list.new(),
             }
-            let _ = object_install_record(mut writer, tasks, 10, new_description,
-                take prepared_digest)?
+            let _ = object_install_record(
+                mut writer,
+                tasks,
+                10,
+                new_description,
+                take prepared_digest,
+            )?
         },
     }
     store.close(take writer)?
     witness_observe(c, rnd, tasks, sim, base, wanted)
 }
 
-fn witness_observe(c: Clock, rnd: Random, tasks: Tasks, sim: s3.bucket.Bucket,
-    base: ActivationAttempt, wanted: WitnessHistory) -> Result[(), store.Error] waits {
+fn witness_observe(
+    c: Clock,
+    rnd: Random,
+    tasks: Tasks,
+    sim: s3.bucket.Bucket,
+    base: ActivationAttempt,
+    wanted: WitnessHistory,
+) -> Result[(), store.Error] waits {
     let options = witness_store_options()
     let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
     let plan = result.unwrap(store.follower_plan(Bucket(lanes), options))
@@ -213,47 +350,86 @@ fn witness_observe(c: Clock, rnd: Random, tasks: Tasks, sim: s3.bucket.Bucket,
     list.push(mut plans, clone(plan))
     let service = store.follower_service(tasks, option.unwrap(store.service_bytes(plans)))?
     let mut readers = store.followers()
-    let (actual, take encoded) = read_bucket_activation(mut readers, tasks, sim, 2,
-        store.follower_owner(service)?, plan, Some(base.id))?
+    let (
+        actual,
+        take encoded,
+    ) = read_bucket_activation(
+        mut readers,
+        tasks,
+        sim,
+        2,
+        store.follower_owner(service)?,
+        plan,
+        Some(base.id),
+    )?
     store.close_follower_service(take service)?
-    let mut host_test = trace_probe_authority(c, rnd, (base.id.hi, base.id.lo), base.old_binding,
-        base.new_binding, Some(clone(base.pair)), false)
+    let mut host_test = trace_probe_authority(
+        c,
+        rnd,
+        (base.id.hi, base.id.lo),
+        base.old_binding,
+        base.new_binding,
+        Some(clone(base.pair)),
+        false,
+    )
     trace_current(mut host_test, actual, take encoded)
     match wanted {
-        EarlierPrepared => expect(actual == 10 && installed_new(host_test, 10),
-            "L54-W: prepared D did not prove activation 10"),
+        EarlierPrepared => expect(
+            actual == 10 && installed_new(host_test, 10),
+            "L54-W: prepared D did not prove activation 10",
+        ),
         DifferentPrepared => expect(
             actual == 10 && failed_with(host_test, "not installed after recovery"),
-            "L54-W: prepared D prime proved D"),
+            "L54-W: prepared D prime proved D",
+        ),
         StandaloneAtTen => expect(
             actual == 10 && failed_with(host_test, "not installed after recovery"),
-            "L54-W: standalone at 10 proved D"),
+            "L54-W: standalone at 10 proved D",
+        ),
         SameClaimAbsent => {
             if let Some(Undecided(ProbeOld)) = deploy_outcome(host_test.h, "g") {} else {
                 fail("L54-W: absence under OLD's claim decided the attempt")
             }
-            expect(actual == 3 && rooted_at(host_test, image(), 3) && collection_keeps(
-                mut host_test, true, true), "L54-W: an unknown attempt lost a root")
+            expect(
+                actual == 3
+                    && rooted_at(host_test, image(), 3)
+                    && collection_keeps(mut host_test, true, true),
+                "L54-W: an unknown attempt lost a root",
+            )
         },
     }
     Ok(())
 }
 
 @test
-fn bucket_activation_witness_distinguishes_prepared(c: Clock, rnd: Random, tasks: Tasks,
-    env_seed: Env) -> Result[(), store.Error] waits {
+fn bucket_activation_witness_distinguishes_prepared(
+    c: Clock,
+    rnd: Random,
+    tasks: Tasks,
+    env_seed: Env,
+) -> Result[(), store.Error] waits {
     let seed = match std.sim.world.test_seed(env_seed) {
         Some(active) => active,
         None => 1123u64
     }
-    let histories: Inline[WitnessHistory, 4] = [EarlierPrepared, DifferentPrepared, StandaloneAtTen,
-        SameClaimAbsent]
+    let histories: Inline[
+        WitnessHistory,
+        4,
+    ] = [EarlierPrepared, DifferentPrepared, StandaloneAtTen, SameClaimAbsent]
     for history in histories {
         let mut request_holds: List[s3.sim.Hold] = list.with_capacity(1)
         if let EarlierPrepared = history {
-            list.push(mut request_holds, s3.sim.Hold(method: "PUT", key: "head",
-                from: WITNESS_ACTIVATION_PUT, count: 1,
-                until: Requested("GET", "head", WITNESS_PROBE_GET), then: ApplyLoseReply))
+            list.push(
+                mut request_holds,
+                s3.sim.Hold(
+                    method: "PUT",
+                    key: "head",
+                    from: WITNESS_ACTIVATION_PUT,
+                    count: 1,
+                    until: Requested("GET", "head", WITNESS_PROBE_GET),
+                    then: ApplyLoseReply,
+                ),
+            )
         }
         let sim = recovery_bucket_with(tasks, c, seed, take request_holds)
         let seen = witness_law_case(c, rnd, tasks, sim, history)
@@ -265,8 +441,8 @@ fn bucket_activation_witness_distinguishes_prepared(c: Clock, rnd: Random, tasks
             SameClaimAbsent => 3u64,
             _ => 10u64
         }
-        let authority_version = result.unwrap(
-            std.codec.decode(std.codec.of_u64(), list.slice(final_head.data, 112, 120)))
+        let authority_version = result
+            .unwrap(std.codec.decode(std.codec.of_u64(), list.slice(final_head.data, 112, 120)))
         if authority_version != want {
             fail("L54-W: the register missed the fixture activation")
         }
@@ -289,11 +465,15 @@ type ActivationWriter: send {
     ready: Sender[ActivationAttempt],
 }
 
-fn witness_base(tasks: Tasks, rnd: Random, time: Clock, take authority: store.Authority,
-    one_identity: bool) -> Result[(store.Db, ActivationAttempt, runner.Describe),
-    store.Error] waits {
-    let mut writer = store.open_authority(tasks, take authority, time, rnd,
-        witness_store_options()) ?=> |store.Refusal(error: take problem, ..)| take problem
+fn witness_base(
+    tasks: Tasks,
+    rnd: Random,
+    time: Clock,
+    take authority: store.Authority,
+    one_identity: bool,
+) -> Result[(store.Db, ActivationAttempt, runner.Describe), store.Error] waits {
+    let mut writer = store.open_authority(tasks, take authority, time, rnd, witness_store_options())
+        ?=> |store.Refusal(error: take problem, ..)| take problem
     let mut old_description = describe_of(image())
     old_description.n_place = 1048576
     witness_empty_commits(mut writer, 2)?
@@ -309,35 +489,59 @@ fn witness_base(tasks: Tasks, rnd: Random, time: Clock, take authority: store.Au
     next_description.digest = bytes_of(32, 3u8)
     let new_binding = result.unwrap(runner.identity_digest(next_description))
     let store.Claim(epoch, holder: take holder) = store.claim_of(writer)?
-    let base = ActivationAttempt(id: store.identity(writer), pair: (epoch, take holder),
-        old_binding: take old_binding, new_binding: take new_binding)
+    let base = ActivationAttempt(
+        id: store.identity(writer),
+        pair: (epoch, take holder),
+        old_binding: take old_binding,
+        new_binding: take new_binding,
+    )
     Ok((take writer, take base, take next_description))
 }
 
 fn write_prepared_ten(take trial: ActivationWriter) -> Result[(), store.Error] waits {
     let authority = recovery_bucket_endpoint_client(trial.endpoint, trial.time, trial.tasks, 1)
-    let (take opened, take base, take next_description) = witness_base(trial.tasks, trial.rnd,
-        trial.time, take authority, false)?
+    let (
+        take opened,
+        take base,
+        take next_description,
+    ) = witness_base(trial.tasks, trial.rnd, trial.time, take authority, false)?
     let mut writer = take opened
     result.unwrap(channel.send(trial.ready, take base))
     let _ = object_install_record(mut writer, trial.tasks, 10, next_description, image_two())?
     store.close(take writer)
 }
 
-fn witness_overtaken(c: Clock, rnd: Random, tasks: Tasks, sim: s3.bucket.Bucket) -> Result[(),
-    store.Error] waits {
-    let (report_ready, await_ready): (Sender[ActivationAttempt], Receiver[ActivationAttempt]) =
-        channel.new(1)
-    let trial = ActivationWriter(endpoint: sim.endpoint, time: sim.time, rnd, tasks,
-        ready: take report_ready)
+fn witness_overtaken(
+    c: Clock,
+    rnd: Random,
+    tasks: Tasks,
+    sim: s3.bucket.Bucket,
+) -> Result[(), store.Error] waits {
+    let (
+        report_ready,
+        await_ready,
+    ): (Sender[ActivationAttempt], Receiver[ActivationAttempt]) = channel.new(1)
+    let trial = ActivationWriter(
+        endpoint: sim.endpoint,
+        time: sim.time,
+        rnd,
+        tasks,
+        ready: take report_ready,
+    )
     let writer = task.spawn(tasks, bytes 33554432, take trial, write_prepared_ten)
     let base = result.unwrap(channel.receive(await_ready))
     result.unwrap(s3.sim.requested(sim.endpoint, "PUT", "head", WITNESS_ACTIVATION_PUT))
     let mut opts = witness_store_options()
     opts.settings.create = Some(false)
     opts.expect = Some(base.id)
-    let successor = store.open_authority(tasks, recovery_bucket_client(sim, tasks, 2), sim.time,
-        rnd, opts) ?=> |store.Refusal(error: take problem, ..)| take problem
+    let successor = store.open_authority(
+        tasks,
+        recovery_bucket_client(sim, tasks, 2),
+        sim.time,
+        rnd,
+        opts,
+    )
+        ?=> |store.Refusal(error: take problem, ..)| take problem
     if let Ok(Error(Fenced(1))) = task.join(take writer) {} else {
         fail("L54-W: the lost reply did not resolve against the overtaking claim")
     }
@@ -351,12 +555,20 @@ type MovedActivation {
     allow_other: bool,
 }
 
-fn moved_activation_case(c: Clock, rnd: Random, tasks: Tasks, sim: s3.bucket.Bucket,
-    schedule: MovedActivation) -> Result[(), store.Error] waits {
+fn moved_activation_case(
+    c: Clock,
+    rnd: Random,
+    tasks: Tasks,
+    sim: s3.bucket.Bucket,
+    schedule: MovedActivation,
+) -> Result[(), store.Error] waits {
     let options = witness_store_options()
     let authority = recovery_bucket_client(sim, tasks, 1)
-    let (take opened, take base, take new_description) = witness_base(tasks, rnd, sim.time,
-        take authority, schedule.one_identity)?
+    let (
+        take opened,
+        take base,
+        take new_description,
+    ) = witness_base(tasks, rnd, sim.time, take authority, schedule.one_identity)?
     let mut incumbent = take opened
     let store_id = base.id
     let tried = object_install_record(mut incumbent, tasks, 10, new_description, image_two())
@@ -369,8 +581,14 @@ fn moved_activation_case(c: Clock, rnd: Random, tasks: Tasks, sim: s3.bucket.Buc
     let mut reopen: store.Opening = clone(options)
     reopen.expect = Some(store_id)
     reopen.settings.create = Some(false)
-    let mut standalone = store.open_authority(tasks, recovery_bucket_client(sim, tasks, 2),
-        sim.time, rnd, reopen) ?=> |store.Refusal(error: take problem, ..)| take problem
+    let mut standalone = store.open_authority(
+        tasks,
+        recovery_bucket_client(sim, tasks, 2),
+        sim.time,
+        rnd,
+        reopen,
+    )
+        ?=> |store.Refusal(error: take problem, ..)| take problem
     let active = if schedule.allow_other {
         let mut bare: runner.Describe = clone(new_description)
         bare.n_place = 524288
@@ -384,14 +602,27 @@ fn moved_activation_case(c: Clock, rnd: Random, tasks: Tasks, sim: s3.bucket.Buc
         11u64
     }
     store.close(take standalone)?
-    let mut host_test = trace_probe_authority(c, rnd, (store_id.hi, store_id.lo), base.old_binding,
-        base.new_binding, Some(clone(base.pair)), false)
+    let mut host_test = trace_probe_authority(
+        c,
+        rnd,
+        (store_id.hi, store_id.lo),
+        base.old_binding,
+        base.new_binding,
+        Some(clone(base.pair)),
+        false,
+    )
     reopen.activation = Some(10u64)
     reopen.binding = Some(clone(base.new_binding))
-    let probed = store.open_authority(tasks, recovery_bucket_client(sim, tasks, 3), sim.time, rnd,
-        reopen)
-    let Error(store.Refusal(error: NotCurrent(observed), authority: take returned)) =
-        take probed else {
+    let probed = store.open_authority(
+        tasks,
+        recovery_bucket_client(sim, tasks, 3),
+        sim.time,
+        rnd,
+        reopen,
+    )
+    let Error(
+        store.Refusal(error: NotCurrent(observed), authority: take returned),
+    ) = take probed else {
         fail("L54-H: NEW's probe proceeded to claim")
     }
     expect(observed == active, "L54-H: the refused probe reported the wrong activation")
@@ -410,8 +641,11 @@ fn moved_activation_case(c: Clock, rnd: Random, tasks: Tasks, sim: s3.bucket.Buc
     }
     expect(at_ten == expected, "L54-H: the catalog index disagreed with the prepared outcome")
     if schedule.allow_other {
-        expect(failed_with(host_test, "not installed after recovery") && rooted_at(host_test,
-            image(), 3), "L54-H: an unmatched release changed the selection")
+        expect(
+            failed_with(host_test, "not installed after recovery")
+                && rooted_at(host_test, image(), 3),
+            "L54-H: an unmatched release changed the selection",
+        )
         if let Some(Unmatched(_, 10, _, Some(524288))) = group.recovery {} else {
             fail("L54-H: refusal did not record the unmatched binding")
         }
@@ -419,28 +653,47 @@ fn moved_activation_case(c: Clock, rnd: Random, tasks: Tasks, sim: s3.bucket.Buc
         bare.n_place = 524288
         let identity = result.unwrap(runner.identity_digest(bare))
         let expected_cause = moved_unmatched_cause(identity, base.old_binding, base.new_binding)
-        expect(failing_cause(host_test, "g") == Some(take expected_cause),
-            "L54-H: the unmatched status changed the probe's cause")
-        expect(collection_keeps(mut host_test, true, true),
-            "L54-H: wrong allowance lost a candidate")
+        expect(
+            failing_cause(host_test, "g") == Some(take expected_cause),
+            "L54-H: the unmatched status changed the probe's cause",
+        )
+        expect(
+            collection_keeps(mut host_test, true, true),
+            "L54-H: wrong allowance lost a candidate",
+        )
     } else if schedule.prepared_applies {
-        expect(last_activation(host_test) == Some(11),
-            "L54-H: the host relaunched below the applied activation")
-        expect(installed_new(host_test, 11) && collection_keeps(mut host_test, true, true),
-            "L54-H: the applied attempt did not select NEW at 11")
+        expect(
+            last_activation(host_test) == Some(11),
+            "L54-H: the host relaunched below the applied activation",
+        )
+        expect(
+            installed_new(host_test, 11) && collection_keeps(mut host_test, true, true),
+            "L54-H: the applied attempt did not select NEW at 11",
+        )
     } else if schedule.one_identity {
-        expect(last_activation(host_test) == Some(11),
-            "L54-H: the host relaunched the shared identity below 11")
-        expect(failed_with(host_test, "not installed after recovery") && rooted_at(host_test,
-            image(), 11),
-            "L54-H: shared identity did not follow the failed attempt's OLD selection")
-        expect(collection_keeps(mut host_test, false, true),
-            "L54-H: shared identity did not collect NEW")
+        expect(
+            last_activation(host_test) == Some(11),
+            "L54-H: the host relaunched the shared identity below 11",
+        )
+        expect(
+            failed_with(host_test, "not installed after recovery")
+                && rooted_at(host_test, image(), 11),
+            "L54-H: shared identity did not follow the failed attempt's OLD selection",
+        )
+        expect(
+            collection_keeps(mut host_test, false, true),
+            "L54-H: shared identity did not collect NEW",
+        )
     } else {
-        expect(last_activation(host_test) == Some(11),
-            "L54-H: the host relaunched the distinct identity below 11")
-        expect(failed_with(host_test, "not installed after recovery") && rooted_at(host_test,
-            image_two(), 11), "L54-H: distinct identity did not select NEW at 11")
+        expect(
+            last_activation(host_test) == Some(11),
+            "L54-H: the host relaunched the distinct identity below 11",
+        )
+        expect(
+            failed_with(host_test, "not installed after recovery")
+                && rooted_at(host_test, image_two(), 11),
+            "L54-H: distinct identity did not select NEW at 11",
+        )
         expect(collection_keeps(mut host_test, true, true), "L54-H: distinct identity lost OLD")
     }
     Ok(())
@@ -448,7 +701,8 @@ fn moved_activation_case(c: Clock, rnd: Random, tasks: Tasks, sim: s3.bucket.Buc
 
 fn moved_unmatched_cause(id: Bytes, old_binding: Bytes, new_binding: Bytes) -> String {
     let mut text = string.from(
-        "No recovery candidate matches the store at activation 10: its release identity is ")
+        "No recovery candidate matches the store at activation 10: its release identity is ",
+    )
     std.hex.encode(mut text, id)
     string.push(mut text, " at n_place 524288; candidates: ")
     std.hex.encode(mut text, image())
@@ -458,15 +712,22 @@ fn moved_unmatched_cause(id: Bytes, old_binding: Bytes, new_binding: Bytes) -> S
     std.hex.encode(mut text, image_two())
     string.push(mut text, " with identity ")
     std.hex.encode(mut text, new_binding)
-    string.push(mut text,
-        " at n_place 1048576; last start: NotCurrent: the store's release identity at activation 10 is not that of assembly ")
+    string.push(
+        mut text,
+        " at n_place 1048576; last start: NotCurrent: the store's release identity at activation 10 is not that of assembly ",
+    )
     std.hex.encode(mut text, image_two())
     string.push(mut text, ", which this start ran")
     take text
 }
 
-fn recovery_read_authority(tasks: Tasks, time: Clock, take authority: store.Authority,
-    options: store.Opening, id: store.StoreId) -> Result[(u64, Bytes), store.Error] waits {
+fn recovery_read_authority(
+    tasks: Tasks,
+    time: Clock,
+    take authority: store.Authority,
+    options: store.Opening,
+    id: store.StoreId,
+) -> Result[(u64, Bytes), store.Error] waits {
     let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
     let plan = result.unwrap(store.follower_plan(Bucket(lanes), options))
     let mut plans: List[store.FollowerPlan] = list.with_capacity(1)
@@ -482,15 +743,32 @@ fn recovery_read_authority(tasks: Tasks, time: Clock, take authority: store.Auth
     take read
 }
 
-fn observe_moved_activation(c: Clock, rnd: Random, tasks: Tasks, seed: u64,
-    schedule: MovedActivation) -> Result[(), store.Error] waits {
+fn observe_moved_activation(
+    c: Clock,
+    rnd: Random,
+    tasks: Tasks,
+    seed: u64,
+    schedule: MovedActivation,
+) -> Result[(), store.Error] waits {
     let mut request_holds: List[s3.sim.Hold] = list.with_capacity(1)
     let rule: s3.sim.Hold = if schedule.prepared_applies {
-        s3.sim.Hold(method: "PUT", key: "head", from: WITNESS_ACTIVATION_PUT, count: 1,
-            until: At(50000000), then: ApplyLoseReply)
+        s3.sim.Hold(
+            method: "PUT",
+            key: "head",
+            from: WITNESS_ACTIVATION_PUT,
+            count: 1,
+            until: At(50000000),
+            then: ApplyLoseReply,
+        )
     } else {
-        s3.sim.Hold(method: "PUT", key: "head", from: WITNESS_ACTIVATION_PUT, count: 1,
-            until: Never, then: Drop)
+        s3.sim.Hold(
+            method: "PUT",
+            key: "head",
+            from: WITNESS_ACTIVATION_PUT,
+            count: 1,
+            until: Never,
+            then: Drop,
+        )
     }
     list.push(mut request_holds, take rule)
     let sim = recovery_bucket_with(tasks, c, seed, take request_holds)
@@ -503,53 +781,119 @@ fn observe_moved_activation(c: Clock, rnd: Random, tasks: Tasks, seed: u64,
             prepared_at_ten = true
         }
     }
-    expect(prepared_at_ten == schedule.prepared_applies,
-        "L54-H: register history disagreed with the prepared outcome")
+    expect(
+        prepared_at_ten == schedule.prepared_applies,
+        "L54-H: register history disagreed with the prepared outcome",
+    )
     Ok(())
 }
 
 @test
-fn bucket_moved_activation_recovery(c: Clock, rnd: Random, tasks: Tasks, env_seed: Env) -> Result[
-    (), store.Error] waits {
+fn bucket_moved_activation_recovery(
+    c: Clock,
+    rnd: Random,
+    tasks: Tasks,
+    env_seed: Env,
+) -> Result[(), store.Error] waits {
     let seed = match std.sim.world.test_seed(env_seed) {
         Some(active) => active,
         None => 1123u64
     }
-    observe_moved_activation(c, rnd, tasks, seed,
-        MovedActivation(prepared_applies: true, one_identity: false, allow_other: false))?
-    observe_moved_activation(c, rnd, tasks, seed,
-        MovedActivation(prepared_applies: false, one_identity: false, allow_other: false))?
-    observe_moved_activation(c, rnd, tasks, seed,
-        MovedActivation(prepared_applies: false, one_identity: false, allow_other: true))?
-    observe_moved_activation(c, rnd, tasks, seed,
-        MovedActivation(prepared_applies: false, one_identity: true, allow_other: false))?
-    observe_moved_activation(c, rnd, tasks, seed,
-        MovedActivation(prepared_applies: true, one_identity: true, allow_other: false))?
+    observe_moved_activation(
+        c,
+        rnd,
+        tasks,
+        seed,
+        MovedActivation(prepared_applies: true, one_identity: false, allow_other: false),
+    )?
+    observe_moved_activation(
+        c,
+        rnd,
+        tasks,
+        seed,
+        MovedActivation(prepared_applies: false, one_identity: false, allow_other: false),
+    )?
+    observe_moved_activation(
+        c,
+        rnd,
+        tasks,
+        seed,
+        MovedActivation(prepared_applies: false, one_identity: false, allow_other: true),
+    )?
+    observe_moved_activation(
+        c,
+        rnd,
+        tasks,
+        seed,
+        MovedActivation(prepared_applies: false, one_identity: true, allow_other: false),
+    )?
+    observe_moved_activation(
+        c,
+        rnd,
+        tasks,
+        seed,
+        MovedActivation(prepared_applies: true, one_identity: true, allow_other: false),
+    )?
     refusal_write_follower(c, rnd, tasks, seed, false)?
     refusal_write_follower(c, rnd, tasks, seed, true)
 }
 
-fn refusal_write_follower(c: Clock, rnd: Random, tasks: Tasks, seed: u64, follower_fails: bool) ->
-    Result[(), store.Error] waits {
+fn refusal_write_follower(
+    c: Clock,
+    rnd: Random,
+    tasks: Tasks,
+    seed: u64,
+    follower_fails: bool,
+) -> Result[(), store.Error] waits {
     let mut request_holds: List[s3.sim.Hold] = list.with_capacity(2)
     if follower_fails {
-        list.push(mut request_holds, s3.sim.Hold(method: "GET", key: "head",
-            from: WITNESS_PROBE_GET + 1, count: 5, until: Requested("GET", "after-probe", 1),
-            then: Apply))
+        list.push(
+            mut request_holds,
+            s3.sim.Hold(
+                method: "GET",
+                key: "head",
+                from: WITNESS_PROBE_GET + 1,
+                count: 5,
+                until: Requested("GET", "after-probe", 1),
+                then: Apply,
+            ),
+        )
     }
-    list.push(mut request_holds, s3.sim.Hold(method: "PUT", key: "head",
-        from: WITNESS_ACTIVATION_PUT, count: 1, until: Requested("GET", "after-probe", 1),
-        then: ApplyLoseReply))
+    list.push(
+        mut request_holds,
+        s3.sim.Hold(
+            method: "PUT",
+            key: "head",
+            from: WITNESS_ACTIVATION_PUT,
+            count: 1,
+            until: Requested("GET", "after-probe", 1),
+            then: ApplyLoseReply,
+        ),
+    )
     let sim = recovery_bucket_with(tasks, c, seed, take request_holds)
-    let (report_ready, await_ready): (Sender[ActivationAttempt], Receiver[ActivationAttempt]) =
-        channel.new(1)
-    let trial = ActivationWriter(endpoint: sim.endpoint, time: sim.time, rnd, tasks,
-        ready: take report_ready)
+    let (
+        report_ready,
+        await_ready,
+    ): (Sender[ActivationAttempt], Receiver[ActivationAttempt]) = channel.new(1)
+    let trial = ActivationWriter(
+        endpoint: sim.endpoint,
+        time: sim.time,
+        rnd,
+        tasks,
+        ready: take report_ready,
+    )
     let writer = task.spawn(tasks, bytes 33554432, take trial, write_prepared_ten)
     let base = result.unwrap(channel.receive(await_ready))
     result.unwrap(s3.sim.requested(sim.endpoint, "PUT", "head", WITNESS_ACTIVATION_PUT))
-    let mut host_test = trace_probe_authority(c, rnd, (base.id.hi, base.id.lo), base.old_binding,
-        base.new_binding, Some(clone(base.pair)), false)
+    let mut host_test = trace_probe_authority(
+        c,
+        rnd,
+        (base.id.hi, base.id.lo),
+        base.old_binding,
+        base.new_binding,
+        Some(clone(base.pair)),
+        false,
+    )
     if follower_fails {
         trace_current(mut host_test, 3, list.new())
     }
@@ -559,11 +903,15 @@ fn refusal_write_follower(c: Clock, rnd: Random, tasks: Tasks, seed: u64, follow
     opts.binding = Some(clone(base.new_binding))
     opts.settings.create = Some(false)
     let client = recovery_bucket_wire_client(sim.endpoint, sim.time, tasks, 2)
-    let authority = store.object_authority(take client, "bucket", if follower_fails {
-        10u64
-    } else {
-        30000u64
-    })
+    let authority = store.object_authority(
+        take client,
+        "bucket",
+        if follower_fails {
+            10u64
+        } else {
+            30000u64
+        },
+    )
     let probe = store.open_authority(tasks, take authority, sim.time, rnd, opts)
     let Error(store.Refusal(error: NotCurrent(3), authority: take returned)) = take probe else {
         fail("L54-H: the held install did not leave the probe at activation 3")
@@ -571,19 +919,26 @@ fn refusal_write_follower(c: Clock, rnd: Random, tasks: Tasks, seed: u64, follow
     let mut recovery: Option[store.Authority] = Some(take returned)
     if follower_fails {
         let returned_probe = option.unwrap(replace(mut recovery, None))
-        let observed_read = recovery_read_authority(tasks, sim.time, take returned_probe, opts,
-            base.id)
+        let observed_read = recovery_read_authority(
+            tasks,
+            sim.time,
+            take returned_probe,
+            opts,
+            base.id,
+        )
         match take observed_read {
             Error(Remote(_)) => {
                 trace_current(mut host_test, 3, list.new())
                 if let Some(Undecided(_)) = deploy_outcome(host_test.h, "g") {} else {
                     fail("L54-H: a failed follower read decided the deploy")
                 }
-                expect(rooted_at(host_test, image(), 3),
-                    "L54-H: a failed follower read moved the group")
+                expect(
+                    rooted_at(host_test, image(), 3),
+                    "L54-H: a failed follower read moved the group",
+                )
                 let cause = failing_cause(host_test, "g")
-                if cause != Some(
-                    "NotCurrent: the store is at activation 3; this start requested 10") {
+                if cause
+                    != Some("NotCurrent: the store is at activation 3; this start requested 10") {
                     let found = match cause {
                         Some(text) => string.from(text),
                         None => string.from("no failing row")
@@ -605,16 +960,22 @@ fn refusal_write_follower(c: Clock, rnd: Random, tasks: Tasks, seed: u64, follow
     }
     result.unwrap(task.join(take writer))?
     if let Some(take remaining) = take recovery {
-        let (seen, take raw) = recovery_read_authority(tasks, sim.time, take remaining, opts,
-            base.id)?
+        let (
+            seen,
+            take raw,
+        ) = recovery_read_authority(tasks, sim.time, take remaining, opts, base.id)?
         expect(seen == 10, "L54-H: the separate follower read missed the activation")
         trace_current(mut host_test, seen, take raw)
-        expect(installed_new(host_test, 10) && collection_keeps(mut host_test, true, true),
-            "L54-H: the follower evidence did not decide the attempt")
+        expect(
+            installed_new(host_test, 10) && collection_keeps(mut host_test, true, true),
+            "L54-H: the follower evidence did not decide the attempt",
+        )
     }
     let report = s3.bucket.finish(take sim)
     let last_write = view report.head_writes[list.len(report.head_writes) - 1]
-    expect(last_write.data[88] == 1 && last_write.data[112] == 10,
-        "L54-H: the refused probe wrote a claim")
+    expect(
+        last_write.data[88] == 1 && last_write.data[112] == 10,
+        "L54-H: the refused probe wrote a claim",
+    )
     Ok(())
 }

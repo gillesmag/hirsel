@@ -6,18 +6,34 @@ fn expiry_hold(mut held: Map[String, ()], name: String) -> Result[(), Error] {
     Ok(())
 }
 
-fn expiry_object_mark(mut src: s3.Client, parent: StoreId, inc: Inline[u8, 16],
-    ref: pages.HistoryRef, scratch: Dir, mut held: Map[String, ()], deep: bool, op_ms: u64) ->
-    Result[List[pages.HistoryRef], Error] waits {
+fn expiry_object_mark(
+    mut src: s3.Client,
+    parent: StoreId,
+    inc: Inline[u8, 16],
+    ref: pages.HistoryRef,
+    scratch: Dir,
+    mut held: Map[String, ()],
+    deep: bool,
+    op_ms: u64,
+) -> Result[List[pages.HistoryRef], Error] waits {
     let id = store_key_to_rep(parent)
     let key = failure_result_from_rep(history.history_read_key("e-", ref))?
     let raw = restore_archive_bytes(mut src, format.archive_key(id, inc, key), ref, op_ms)?
     let mark = failure_result_from_rep(history.history_read_mark(key, id, ref, raw))?
     let mkey = failure_result_from_rep(history.history_read_key("m-", mark.manifest))?
-    let bytes_in = restore_archive_bytes(mut src, format.archive_key(id, inc, mkey), mark.manifest,
-        op_ms)?
-    let m = failure_result_from_rep(
-        history.history_decode_manifest(mkey, id, mark, ref.seq, take bytes_in))?
+    let bytes_in = restore_archive_bytes(
+        mut src,
+        format.archive_key(id, inc, mkey),
+        mark.manifest,
+        op_ms,
+    )?
+    let m = failure_result_from_rep(history.history_decode_manifest(
+        mkey,
+        id,
+        mark,
+        ref.seq,
+        take bytes_in,
+    ))?
     let old_prefix = expiry_push_namespace(mut src, id, inc)
     let locator = history.history_locator_at(mut src, id, ref, mark, raw, EachRequest(op_ms))
     let _ = s3.set_prefix(mut src, take old_prefix)
@@ -41,9 +57,17 @@ fn expiry_object_mark(mut src: s3.Client, parent: StoreId, inc: Inline[u8, 16],
     Ok(clone(mark.retained))
 }
 
-fn expiry_base_work(mut src: s3.Client, head: format.ArchiveHeadRep, idx: history.RestoreIndex,
-    parent: StoreId, row: format.ArchiveBaseRowRep, work: Dir, mut held: Map[String, ()],
-    deep: bool, op_ms: u64) -> Result[(), Error] waits {
+fn expiry_base_work(
+    mut src: s3.Client,
+    head: format.ArchiveHeadRep,
+    idx: history.RestoreIndex,
+    parent: StoreId,
+    row: format.ArchiveBaseRowRep,
+    work: Dir,
+    mut held: Map[String, ()],
+    deep: bool,
+    op_ms: u64,
+) -> Result[(), Error] waits {
     let inc = head.incarnation
     let objects = head.source_kind == format.ARCHIVE_SOURCE_OBJECTS
     let (take m, _) = restore_archive_manifest(mut src, parent, inc, head.source_kind, row, op_ms)?
@@ -51,8 +75,14 @@ fn expiry_base_work(mut src: s3.Client, head: format.ArchiveHeadRep, idx: histor
     let mut pos = idx.pages[0u64].ordinal - row.frontier.first_index_ordinal
     loop limit pos + 1 {
         let page_ref = idx.pages[pos]
-        let page = failure_result_from_rep(history.archive_index_page(mut src, head.store,
-            head.incarnation, head.source_kind, page_ref, EachRequest(op_ms)))?
+        let page = failure_result_from_rep(history.archive_index_page(
+            mut src,
+            head.store,
+            head.incarnation,
+            head.source_kind,
+            page_ref,
+            EachRequest(op_ms),
+        ))?
         let mut ended = false
         for part in page.bases {
             if part.base_ordinal < row.base_ordinal {
@@ -65,13 +95,20 @@ fn expiry_base_work(mut src: s3.Client, head: format.ArchiveHeadRep, idx: histor
             {
                 for p in part.packs {
                     if map.contains(listed, p.seq) {
-                        return Error(failure_from_rep(
-                            format.disk_fault("archive-index", page.ordinal, Order)))
+                        return Error(failure_from_rep(format.disk_fault(
+                            "archive-index",
+                            page.ordinal,
+                            Order,
+                        )))
                     }
                     failure_result_from_rep(types.capacity(map.try_reserve(mut listed, 1)))?
                     map.insert(mut listed, p.seq, ())
-                    let ref = pages.HistoryRef(seq: p.seq, epoch: p.epoch, len: p.len,
-                        digest: p.digest)
+                    let ref = pages.HistoryRef(
+                        seq: p.seq,
+                        epoch: p.epoch,
+                        len: p.len,
+                        digest: p.digest,
+                    )
                     restore_copy_pack(mut src, work, parent, inc, ref, objects, op_ms)?
                     let name = if objects {
                         failure_result_from_rep(history.history_read_key("p-", ref))?
@@ -87,8 +124,12 @@ fn expiry_base_work(mut src: s3.Client, head: format.ArchiveHeadRep, idx: histor
         }
         pos -= 1
     }
-    let refs = failure_result_from_rep(
-        manifest.validate_receipt_packs(work, head.store, "MANIFEST", m))?
+    let refs = failure_result_from_rep(manifest.validate_receipt_packs(
+        work,
+        head.store,
+        "MANIFEST",
+        m,
+    ))?
     if list.len(refs) != map.len(listed) {
         return Error(Lost)
     }
@@ -96,8 +137,16 @@ fn expiry_base_work(mut src: s3.Client, head: format.ArchiveHeadRep, idx: histor
         let _ = validate_export_manifest(work, parent, take m, true, true)?
     }
     if objects {
-        let earlier = expiry_object_mark(mut src, parent, inc, restore_base_ref(row), work,
-            mut held, deep, op_ms)?
+        let earlier = expiry_object_mark(
+            mut src,
+            parent,
+            inc,
+            restore_base_ref(row),
+            work,
+            mut held,
+            deep,
+            op_ms,
+        )?
         for retained in earlier {
             let _ = expiry_object_mark(mut src, parent, inc, retained, work, mut held, deep, op_ms)?
         }
@@ -107,21 +156,43 @@ fn expiry_base_work(mut src: s3.Client, head: format.ArchiveHeadRep, idx: histor
     Ok(())
 }
 
-fn expiry_verify_survivors(mut src: s3.Client, head: format.ArchiveHeadRep, parent: StoreId,
-    scratch: Dir, op_ms: u64) -> Result[Map[String, ()], Error] waits {
+fn expiry_verify_survivors(
+    mut src: s3.Client,
+    head: format.ArchiveHeadRep,
+    parent: StoreId,
+    scratch: Dir,
+    op_ms: u64,
+) -> Result[Map[String, ()], Error] waits {
     let mut verified: Option[List[VerifiedArchiveInterval]] = None
     verify_archive_bases(mut src, head, parent, scratch, true, op_ms, mut verified)
 }
 
-fn verify_archive_bases(mut src: s3.Client, head: format.ArchiveHeadRep, parent: StoreId,
-    scratch: Dir, deep: bool, op_ms: u64, mut verified: Option[List[VerifiedArchiveInterval]]) ->
-    Result[Map[String, ()], Error] waits {
+fn verify_archive_bases(
+    mut src: s3.Client,
+    head: format.ArchiveHeadRep,
+    parent: StoreId,
+    scratch: Dir,
+    deep: bool,
+    op_ms: u64,
+    mut verified: Option[List[VerifiedArchiveInterval]],
+) -> Result[Map[String, ()], Error] waits {
     let mut held: Map[String, ()] = map.new()
     let mut window: Option[WindowQueries] = None
-    let _ = scan_archive_window(mut src, head, Latest, op_ms, true, mut held, mut window,
-        mut verified)?
-    let idx = failure_result_from_rep(
-        history.archive_restore_index(mut src, head, EachRequest(op_ms)))?
+    let _ = scan_archive_window(
+        mut src,
+        head,
+        Latest,
+        op_ms,
+        true,
+        mut held,
+        mut window,
+        mut verified,
+    )?
+    let idx = failure_result_from_rep(history.archive_restore_index(
+        mut src,
+        head,
+        EachRequest(op_ms),
+    ))?
     let rows = restore_base_rows(mut src, head, idx, op_ms)?
     for row in rows {
         let mut name = string.with_capacity(64)

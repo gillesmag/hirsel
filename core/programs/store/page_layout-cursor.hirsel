@@ -26,8 +26,12 @@ pub fn leaf_key_matches(image: Image, slot: u64, key: Bytes) -> bool noalloc {
 }
 
 // Forward excludes the stop key. Reverse includes it.
-fn cursor_leaf_stop(image: Image, n: u64, stop: Option[Bytes], reverse: bool) -> (u64,
-    bool) noalloc {
+fn cursor_leaf_stop(
+    image: Image,
+    n: u64,
+    stop: Option[Bytes],
+    reverse: bool,
+) -> (u64, bool) noalloc {
     let edge = if reverse {
         0u64
     } else {
@@ -76,11 +80,15 @@ fn cursor_path(mut cursor: Cursor, root: Arc[Page], boundary: Option[Bytes], inc
                     }
                 },
             }
-            let (stop_slot, last_leaf) = cursor_leaf_stop(walking.image, n, cursor.stop,
-                cursor.reverse)
+            let (
+                stop_slot,
+                last_leaf,
+            ) = cursor_leaf_stop(walking.image, n, cursor.stop, cursor.reverse)
             cursor.last_leaf = last_leaf
-            list.push(mut cursor.path, CursorSlot(page: take walking, next_slot: position,
-                stop_slot: stop_slot))
+            list.push(
+                mut cursor.path,
+                CursorSlot(page: take walking, next_slot: position, stop_slot: stop_slot),
+            )
             return ()
         }
         let selected = match boundary {
@@ -102,22 +110,39 @@ fn cursor_path(mut cursor: Cursor, root: Arc[Page], boundary: Option[Bytes], inc
         } else {
             n
         }
-        list.push(mut cursor.path, CursorSlot(page: take walking, next_slot: following,
-            stop_slot: stop_slot))
+        list.push(
+            mut cursor.path,
+            CursorSlot(page: take walking, next_slot: following, stop_slot: stop_slot),
+        )
         walking = take descendant
     }
 }
 
-pub fn cursor_open(root: Arc[Page], boundary: Option[Bytes], inclusive: bool, reverse: bool) ->
-    Cursor {
+pub fn cursor_open(
+    root: Arc[Page],
+    boundary: Option[Bytes],
+    inclusive: bool,
+    reverse: bool,
+) -> Cursor {
     cursor_open_bounded(root, boundary, inclusive, reverse, None)
 }
 
 /// Seek from boundary and stop below the lower bound in reverse or at the exclusive upper bound forward.
-pub fn cursor_open_bounded(root: Arc[Page], boundary: Option[Bytes], inclusive: bool, reverse: bool,
-    take stop: Option[Bytes]) -> Cursor {
-    let mut cursor = Cursor(path: list.new(), key_buffer: list.new(), has_prefix: false,
-        reverse: reverse, stop: take stop, last_leaf: false)
+pub fn cursor_open_bounded(
+    root: Arc[Page],
+    boundary: Option[Bytes],
+    inclusive: bool,
+    reverse: bool,
+    take stop: Option[Bytes],
+) -> Cursor {
+    let mut cursor = Cursor(
+        path: list.new(),
+        key_buffer: list.new(),
+        has_prefix: false,
+        reverse: reverse,
+        stop: take stop,
+        last_leaf: false,
+    )
     cursor_path(mut cursor, root, boundary, inclusive)
     take cursor
 }

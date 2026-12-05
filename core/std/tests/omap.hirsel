@@ -105,8 +105,9 @@ fn nodes(n: Arc[omap.Node[u64, u64]], is_root: bool) -> bool {
             size += 1
         } else {
             let c = option.unwrap(omap.node_child(n, i))
-            if omap.node_id(c) >= omap.node_id(n) || omap.node_level(c) + 1 != level || !nodes(c,
-                false) {
+            if omap.node_id(c) >= omap.node_id(n)
+                || omap.node_level(c) + 1 != level
+                || !nodes(c, false) {
                 return false
             }
             if key_at(n, i) != key_at(c, 0) {
@@ -135,8 +136,10 @@ fn held_version_sequences() -> bool {
         list.push(mut models, list.new())
         let mut state = seed + 1
         for step in 0u64 .. 96 {
-            state = int.wrapping_add(int.wrapping_mul(state, 6364136223846793005u64),
-                1442695040888963407u64)
+            state = int.wrapping_add(
+                int.wrapping_mul(state, 6364136223846793005u64),
+                1442695040888963407u64,
+            )
             let key = (state / 65536) % 70
             let deleting = (state / 256) % 3 == 0
             m = if deleting {
@@ -195,8 +198,10 @@ fn nth_matches_ordered_iteration() -> bool {
     let mut state = 2975u64
     let mut end = size
     while end > 1 {
-        state = int.wrapping_add(int.wrapping_mul(state, 6364136223846793005u64),
-            1442695040888963407u64)
+        state = int.wrapping_add(
+            int.wrapping_mul(state, 6364136223846793005u64),
+            1442695040888963407u64,
+        )
         let at = (state / 65536) % end
         end -= 1
         let key = keys[at]
@@ -301,8 +306,8 @@ fn range_endpoints() -> bool {
             let mut c = omap.range(m, take lower, take upper)
             for i in 0u64 .. 160 {
                 let k = i * 2
-                let wanted = (lo == 0 || (lo == 1 && k >= 64) || (lo == 2 && k > 64)) && (hi == 0 ||
-                    (hi == 1 && k <= 130) || (hi == 2 && k < 130))
+                let wanted = (lo == 0 || (lo == 1 && k >= 64) || (lo == 2 && k > 64))
+                    && (hi == 0 || (hi == 1 && k <= 130) || (hi == 2 && k < 130))
                 if wanted {
                     match omap.next(mut c) {
                         Some((a, b)) => if a != k || b != i + 1 {
@@ -340,15 +345,19 @@ fn owned_payload_and_capacity() -> bool {
         let (take next_map, _) = omap.insert(mut ids, m, string.from("key"), take v)
         take next_map
     }
-    let pinned = result.unwrap(bound bytes 0 {
-        omap.snapshot(m)
-    })
-    let copy_refused = caught(isolate(fn() -> Result[Option[(String, List[String])], Capacity] {
-        let mut c = omap.range(m, Included(string.from("key")), Unbounded)
+    let pinned = result.unwrap(
         bound bytes 0 {
-            omap.next(mut c)
-        }
-    }))
+            omap.snapshot(m)
+        },
+    )
+    let copy_refused = caught(isolate(
+        fn() -> Result[Option[(String, List[String])], Capacity] {
+            let mut c = omap.range(m, Included(string.from("key")), Unbounded)
+            bound bytes 0 {
+                omap.next(mut c)
+            }
+        },
+    ))
     if let None = copy_refused {
         return false
     }
@@ -357,15 +366,19 @@ fn owned_payload_and_capacity() -> bool {
     if pair.0 != "key" || pair.1[0] != "row" || omap.len(pinned) != 1 {
         return false
     }
-    let denied = caught(isolate(fn() -> Result[(omap.OMap[String, List[String]], Option[
-        omap.Replaced[String, List[String]]]), Capacity] {
-        let mut local = ids
-        let key = string.from("kept")
-        let value: List[String] = list.new()
-        bound bytes 0 {
-            omap.insert(mut local, m, take key, take value)
-        }
-    }))
+    let denied = caught(isolate(
+        fn() -> Result[
+            (omap.OMap[String, List[String]], Option[omap.Replaced[String, List[String]]]),
+            Capacity,
+        ] {
+            let mut local = ids
+            let key = string.from("kept")
+            let value: List[String] = list.new()
+            bound bytes 0 {
+                omap.insert(mut local, m, take key, take value)
+            }
+        },
+    ))
     match denied {
         Some(_) => omap.len(m) == 1 && omap.len(pinned) == 1,
         None => false
@@ -416,11 +429,17 @@ fn checkpoint_rebuild_and_ids() -> bool {
     let rebuilt = omap.from_root(Some(reload(after)))
     let mut expected: List[(u64, u64)] = list.new()
     for i in 0u64 .. 1100 {
-        list.push(mut expected, (i, if i == 0 {
-            999u64
-        } else {
-            i + 7
-        }))
+        list.push(
+            mut expected,
+            (
+                i,
+                if i == 0 {
+                    999u64
+                } else {
+                    i + 7
+                },
+            ),
+        )
     }
     equal(rebuilt, expected) && nodes(option.unwrap(omap.root(rebuilt)), true)
 }
@@ -529,8 +548,14 @@ fn byte_rows() -> bool {
     let a = option.unwrap(omap.next(mut rows))
     let b = option.unwrap(omap.next(mut rows))
     let c = option.unwrap(omap.next(mut rows))
-    list.len(a.0) == 1 && a.0[0] == 1 && list.len(b.0) == 2 && b.0[1] == 0 && c.0[0] == 255 &&
-        a.1[0] == 111 && b.1[0] == 116 && c.1[0] == 116
+    list.len(a.0) == 1
+        && a.0[0] == 1
+        && list.len(b.0) == 2
+        && b.0[1] == 0
+        && c.0[0] == 255
+        && a.1[0] == 111
+        && b.1[0] == 116
+        && c.1[0] == 116
 }
 
 // Refuse at successive allocations throughout one multi-level path. Every
@@ -550,13 +575,14 @@ fn partial_capacity_rollback() -> bool {
     let mut succeeded: u64 = 0
     for i in 0u64 .. 48 {
         let budget = i * 64
-        let answer = isolate(fn() -> Result[(omap.OMap[u64, String], Option[omap.Replaced[u64,
-            String]]), Capacity] {
-            let mut local = ids
-            bound bytes budget {
-                omap.insert(mut local, m, 81, "new")
-            }
-        })
+        let answer = isolate(
+            fn() -> Result[(omap.OMap[u64, String], Option[omap.Replaced[u64, String]]), Capacity] {
+                let mut local = ids
+                bound bytes budget {
+                    omap.insert(mut local, m, 81, "new")
+                }
+            },
+        )
         match take answer {
             Ok(Ok(Ok((take changed, _)))) => {
                 if omap.len(changed) != 81 {
@@ -677,17 +703,21 @@ fn owned_capacity() -> bool {
     }
     let held = omap.snapshot(m)
     let old_id = omap.node_id(option.unwrap(omap.root(held)))
-    let refused = caught(isolate(fn() -> Result[(omap.OMap[u64, String], Option[omap.Replaced[u64,
-        String]]), Capacity] {
-        let mut local = ids
-        let (take draft, _) = omap.insert(mut local, held, 80, "draft")
-        bound bytes 0 {
-            omap.insert_owned(mut local, take draft, 81, "new")
-        }
-    }))
+    let refused = caught(isolate(
+        fn() -> Result[(omap.OMap[u64, String], Option[omap.Replaced[u64, String]]), Capacity] {
+            let mut local = ids
+            let (take draft, _) = omap.insert(mut local, held, 80, "draft")
+            bound bytes 0 {
+                omap.insert_owned(mut local, take draft, 81, "new")
+            }
+        },
+    ))
     match refused {
-        Some(_) => omap.len(held) == 80 && omap.node_id(option.unwrap(omap.root(held))) == old_id &&
-            option.unwrap(omap.get(held, 0)) == "old",
+        Some(
+            _,
+        ) => omap.len(held) == 80
+            && omap.node_id(option.unwrap(omap.root(held))) == old_id
+            && option.unwrap(omap.get(held, 0)) == "old",
         None => false
     }
 }
@@ -724,9 +754,11 @@ fn owned_splits() -> bool {
             list.push(mut old, (i, i + 5))
         }
     }
-    equal(m, expected) && equal(held, old) && omap.node_id(option.unwrap(omap.root(held))) ==
-        held_id && nodes(option.unwrap(omap.root(m)), true) && nodes(option.unwrap(omap.root(held)),
-        true)
+    equal(m, expected)
+        && equal(held, old)
+        && omap.node_id(option.unwrap(omap.root(held))) == held_id
+        && nodes(option.unwrap(omap.root(m)), true)
+        && nodes(option.unwrap(omap.root(held)), true)
 }
 
 // Every possible insertion position in a full leaf, including both sides of
@@ -765,8 +797,10 @@ fn byte_equal(m: omap.OMap[Bytes, Bytes], xs: List[(u64, u64)]) -> bool {
     let mut rows = omap.range(m, Unbounded, Unbounded)
     for pair in xs {
         let (k, v) = option.unwrap(omap.next(mut rows))
-        if list.len(k) != 1 || list.len(v) != 1 || k[0] != int.narrow(pair.0) || v[0] != int.narrow(
-            pair.1) {
+        if list.len(k) != 1
+            || list.len(v) != 1
+            || k[0] != int.narrow(pair.0)
+            || v[0] != int.narrow(pair.1) {
             return false
         }
         let found = option.unwrap(omap.get(m, byte_key(pair.0)))
@@ -878,8 +912,9 @@ fn replaced_entry() -> bool {
                 omap.insert_owned(mut ids, take m, 31, byte_key(200))
             }
             let replaced = option.unwrap(take old)
-            if omap.replaced_value(replaced) != prior || option.unwrap(omap.get(changed, 31)) !=
-                byte_key(200) || omap.len(changed) != 80 {
+            if omap.replaced_value(replaced) != prior
+                || option.unwrap(omap.get(changed, 31)) != byte_key(200)
+                || omap.len(changed) != 80 {
                 return false
             }
             if shared == 1 && option.unwrap(omap.get(held, 31)) != prior {
@@ -924,9 +959,11 @@ fn separator_payload_budget() -> bool {
     match take answer {
         Error(_) => false,
         Ok((take changed, take old)) => {
-            omap.replaced_value(option.unwrap(take old)) == 500 && option.unwrap(omap.get(changed,
-                separator_key(500))) == 9000 && option.unwrap(omap.get(m, separator_key(500))) ==
-                500 && omap.len(changed) == 1100 && omap.len(m) == 1100
+            omap.replaced_value(option.unwrap(take old)) == 500
+                && option.unwrap(omap.get(changed, separator_key(500))) == 9000
+                && option.unwrap(omap.get(m, separator_key(500))) == 500
+                && omap.len(changed) == 1100
+                && omap.len(m) == 1100
         }
     }
 }
@@ -947,12 +984,16 @@ fn owned_unique_reuses_nodes() -> bool {
         omap.insert_owned(mut ids, take previous, 40, 999)
     }
     match take changed {
-        Ok((take next_map, take old)) => omap.len(next_map) == 80 && option.unwrap(omap.get(
-            next_map, 40)) == 999 && option.unwrap(omap.get(next_map, 39)) == 44 && option.unwrap(
-            omap.get(next_map, 41)) == 46 && match take old {
-            Some(take replaced) => omap.replaced_value(replaced) == 45,
-            None => false
-        },
+        Ok(
+            (take next_map, take old),
+        ) => omap.len(next_map) == 80
+            && option.unwrap(omap.get(next_map, 40)) == 999
+            && option.unwrap(omap.get(next_map, 39)) == 44
+            && option.unwrap(omap.get(next_map, 41)) == 46
+            && match take old {
+                Some(take replaced) => omap.replaced_value(replaced) == 45,
+                None => false
+            },
         Error(_) => false
     }
 }
@@ -966,25 +1007,26 @@ fn owned_unique_reuses_nodes() -> bool {
 // expect: arc releases after capacity 01100001
 // expect: run owned_non_tail_capacity_unwind() = true
 fn owned_non_tail_capacity_unwind() -> bool {
-    let refused = caught(isolate(fn() -> Result[(omap.OMap[u64, u64], Option[omap.Replaced[u64,
-        u64]]), Capacity] {
-        let mut ids = 0u64
-        let mut keys: List[u64] = list.with_capacity(65)
-        for i in 0u64 .. 65 {
-            list.push(mut keys, 2 * i)
-        }
-        let m = omap.from_sorted(mut ids, keys, keys)
-        let (take left, take right) = {
-            let root = option.unwrap(omap.root(m))
-            (option.unwrap(omap.node_child(root, 0)), option.unwrap(omap.node_child(root, 2)))
-        }
-        let changed = bound bytes 24 {
-            omap.insert_owned(mut ids, take m, 45, 999)
-        }
-        drop(take right)
-        drop(take left)
-        take changed
-    }))
+    let refused = caught(isolate(
+        fn() -> Result[(omap.OMap[u64, u64], Option[omap.Replaced[u64, u64]]), Capacity] {
+            let mut ids = 0u64
+            let mut keys: List[u64] = list.with_capacity(65)
+            for i in 0u64 .. 65 {
+                list.push(mut keys, 2 * i)
+            }
+            let m = omap.from_sorted(mut ids, keys, keys)
+            let (take left, take right) = {
+                let root = option.unwrap(omap.root(m))
+                (option.unwrap(omap.node_child(root, 0)), option.unwrap(omap.node_child(root, 2)))
+            }
+            let changed = bound bytes 24 {
+                omap.insert_owned(mut ids, take m, 45, 999)
+            }
+            drop(take right)
+            drop(take left)
+            take changed
+        },
+    ))
     match refused {
         Some(c) => c.requested == 352 && c.available == 0,
         None => false
@@ -1040,8 +1082,12 @@ fn owned_replaced_checksums() -> bool {
         held_sum += old_value
         final_sum += new_value
     }
-    first_sum == 605550 && second_sum == 606650 && held_sum == 606650 && final_sum == 607750 &&
-        omap.len(m) == 1100 && omap.len(held) == 1100
+    first_sum == 605550
+        && second_sum == 606650
+        && held_sum == 606650
+        && final_sum == 607750
+        && omap.len(m) == 1100
+        && omap.len(held) == 1100
 }
 
 fn large_byte_row(i: u64) -> Bytes {
@@ -1075,8 +1121,13 @@ fn shared_payload_copy_budget() -> bool {
             let original = option.unwrap(omap.get(held, large_byte_row(16)))
             let changed = option.unwrap(omap.get(next_map, large_byte_row(16)))
             let old_value = omap.replaced_value(old_row)
-            original[0] == 16 && original[1023] == 16 && changed[0] == 99 && changed[1023] == 99 &&
-                old_value[0] == 16 && omap.len(held) == 32 && omap.len(next_map) == 32
+            original[0] == 16
+                && original[1023] == 16
+                && changed[0] == 99
+                && changed[1023] == 99
+                && old_value[0] == 16
+                && omap.len(held) == 32
+                && omap.len(next_map) == 32
         }
     }
 }
@@ -1095,8 +1146,10 @@ fn insert_moves_payloads() -> bool {
                 omap.insert(mut ids, m, take key, take value)
             }
             match take answer {
-                Ok((take changed, _)) => if omap.len(changed) != 1 || option.unwrap(omap.get(
-                    changed, large_byte_row(7)))[1023] != 9 {
+                Ok(
+                    (take changed, _),
+                ) => if omap.len(changed) != 1
+                    || option.unwrap(omap.get(changed, large_byte_row(7)))[1023] != 9 {
                     return false
                 },
                 Error(_) => return false
@@ -1106,8 +1159,10 @@ fn insert_moves_payloads() -> bool {
                 omap.insert_owned(mut ids, take m, take key, take value)
             }
             match take answer {
-                Ok((take changed, _)) => if omap.len(changed) != 1 || option.unwrap(omap.get(
-                    changed, large_byte_row(7)))[1023] != 9 {
+                Ok(
+                    (take changed, _),
+                ) => if omap.len(changed) != 1
+                    || option.unwrap(omap.get(changed, large_byte_row(7)))[1023] != 9 {
                     return false
                 },
                 Error(_) => return false
@@ -1131,21 +1186,23 @@ fn borrowed_branch_split_keeps_snapshot() -> bool {
     let old = omap.from_sorted(mut ids, take keys, take values)
     let old_id = omap.node_id(option.unwrap(omap.root(old)))
     let changed = put(mut ids, old, 1024, 1025)
-    if omap.len(old) != 1024 || omap.len(changed) != 1025 || omap.node_id(option.unwrap(omap.root(
-        old))) != old_id {
+    if omap.len(old) != 1024
+        || omap.len(changed) != 1025
+        || omap.node_id(option.unwrap(omap.root(old))) != old_id {
         return false
     }
     if let Some(_) = omap.get(old, 1024) {
         return false
     }
     for i in 0u64 .. 1024 {
-        if option.unwrap(omap.get(old, i)) != i + 1 || option.unwrap(omap.get(changed, i)) != i +
-            1 {
+        if option.unwrap(omap.get(old, i)) != i + 1
+            || option.unwrap(omap.get(changed, i)) != i + 1 {
             return false
         }
     }
-    option.unwrap(omap.get(changed, 1024)) == 1025 && nodes(option.unwrap(omap.root(old)), true) &&
-        nodes(option.unwrap(omap.root(changed)), true)
+    option.unwrap(omap.get(changed, 1024)) == 1025
+        && nodes(option.unwrap(omap.root(old)), true)
+        && nodes(option.unwrap(omap.root(changed)), true)
 }
 
 // An 8-byte key clone fits, then the 16-byte value clone is refused; the
@@ -1157,12 +1214,14 @@ fn next_value_clone_refusal_retries() -> bool {
     let key = string.from("key")
     let value = string.from("long value")
     let (take inserted, _) = omap.insert(mut ids, m, take key, take value)
-    let refused = caught(isolate(fn() -> Result[Option[(String, String)], Capacity] {
-        let mut c = omap.range(inserted, Unbounded, Unbounded)
-        bound bytes 8 {
-            omap.next(mut c)
-        }
-    }))
+    let refused = caught(isolate(
+        fn() -> Result[Option[(String, String)], Capacity] {
+            let mut c = omap.range(inserted, Unbounded, Unbounded)
+            bound bytes 8 {
+                omap.next(mut c)
+            }
+        },
+    ))
     let mut c = omap.range(inserted, Unbounded, Unbounded)
     let retried = match omap.next(mut c) {
         Some((k, v)) => k == "key" && v == "long value",
@@ -1200,8 +1259,14 @@ fn reverse_bound(kind: u64, key: u64) -> omap.Bound[u64] {
     }
 }
 
-fn reverse_matches_reference(m: omap.OMap[u64, u64], keys: List[u64], lower: u64, upper: u64,
-    lower_kind: u64, upper_kind: u64) -> bool {
+fn reverse_matches_reference(
+    m: omap.OMap[u64, u64],
+    keys: List[u64],
+    lower: u64,
+    upper: u64,
+    lower_kind: u64,
+    upper_kind: u64,
+) -> bool {
     let lo = reverse_bound(lower_kind, lower)
     let hi = reverse_bound(upper_kind, upper)
     let mut rows = omap.range_reverse(m, lo, hi)
@@ -1239,8 +1304,10 @@ fn reverse_ranges_and_counts_match_sorted_keys() -> bool {
     let ordered: List[u64] = clone(keys)
     let mut ids: u64 = 0
     let m = omap.from_sorted(mut ids, take keys, take values)
-    let limits: Inline[(u64, u64), 8] =[(0, 1), (63, 64), (63, 63), (65, 63), (31, 1167), (1203,
-        1207), (2397, 2500), (2500, 2600)]
+    let limits: Inline[
+        (u64, u64),
+        8,
+    ] = [(0, 1), (63, 64), (63, 63), (65, 63), (31, 1167), (1203, 1207), (2397, 2500), (2500, 2600)]
     for (low, high) in limits {
         for lower_kind in 0u64 .. 3 {
             for upper_kind in 0u64 .. 3 {

@@ -145,12 +145,17 @@ fn expect(mut j: Journal, code: Code, arg: Bytes) -> Result[u64, Diverged] {
 
 // Runs the call named by `s` under the journal's bound. A refused allocation is an
 // outcome, recorded and compared like a result; only a mismatch is Diverged.
-pub fn call(mut j: Journal, s: StaticFn[Recorded], arg: Bytes) -> Result[Result[Bytes, Capacity],
-    Diverged] {
+pub fn call(
+    mut j: Journal,
+    s: StaticFn[Recorded],
+    arg: Bytes,
+) -> Result[Result[Bytes, Capacity], Diverged] {
     let f = code.callable(s)
-    let r: Result[Bytes, Capacity] = match (bound bytes j.limit {
-        f(arg)
-    }) {
+    let r: Result[Bytes, Capacity] = match (
+        bound bytes j.limit {
+            f(arg)
+        }
+    ) {
         Ok(Ok(take o)) => Ok(take o),
         Ok(Error(c)) => Error(c),
         Error(c) => Error(c),
@@ -232,15 +237,20 @@ fn failure_bytes(causes: Causes) -> Result[Bytes, Diverged] {
 // `call` for a callee that may fail: the call runs inside `isolate` (FAIL-16), so a
 // failure is an outcome, recorded as its primary cause and compared like the others:
 // a replay that fails with another cause is Outcome. The caller gets the Causes.
-pub fn call_isolated(mut j: Journal, s: StaticFn[Recorded], arg: Bytes) -> Result[Result[Result[
-    Bytes, Capacity], Causes], Diverged] {
+pub fn call_isolated(
+    mut j: Journal,
+    s: StaticFn[Recorded],
+    arg: Bytes,
+) -> Result[Result[Result[Bytes, Capacity], Causes], Diverged] {
     let f = code.callable(s)
     let limit = j.limit
-    let caught = match isolate(fn() -> Result[Result[Bytes, Capacity], Capacity] {
-        bound bytes limit {
-            f(arg)
-        }
-    }) {
+    let caught = match isolate(
+        fn() -> Result[Result[Bytes, Capacity], Capacity] {
+            bound bytes limit {
+                f(arg)
+            }
+        },
+    ) {
         Ok(take x) => x,
         Error(c) => return Error(Full(c)),
     }

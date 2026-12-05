@@ -88,6 +88,9 @@ fn option_alias() -> u64 {
 }
 
 fn positive() -> bool {
-    total_run() == 6u64 && same() == 12u64 && fields() == 4u64 && copy_field() == 3u64 &&
-        option_alias() == 4u64
+    total_run() == 6u64
+        && same() == 12u64
+        && fields() == 4u64
+        && copy_field() == 3u64
+        && option_alias() == 4u64
 }

@@ -28,9 +28,20 @@ fn must[T](take r: Result[T, platform.Refused], take what: String) -> T {
 fn group(name: String) -> platform.NewGroup {
     let mut image: Bytes = list.with_capacity(32u64)
     list.fill(mut image, 32u64, 7u8)
-    platform.NewGroup(name: string.from(name), tenant: "t", workdir: string.from(name),
-        author: Trusted, listen: "127.0.0.1:0", fronts: list.new(), store: string.new(),
-        memory: None, assembly: take image, activation: 1u64, args: list.new(), record: None)
+    platform.NewGroup(
+        name: string.from(name),
+        tenant: "t",
+        workdir: string.from(name),
+        author: Trusted,
+        listen: "127.0.0.1:0",
+        fronts: list.new(),
+        store: string.new(),
+        memory: None,
+        assembly: take image,
+        activation: 1u64,
+        args: list.new(),
+        record: None,
+    )
 }
 
 fn has(h: platform.Host, name: String) -> bool waits {
@@ -72,8 +83,14 @@ fn crash_write(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, poisoned:
     let _ = store.close(platform.close(take h))
 }
 
-pub fn platform_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout) ->
-    Result[(), Exit] waits {
+pub fn platform_crash_main(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    argv: Args,
+    out: Stdout,
+) -> Result[(), Exit] waits {
     let phase = option.unwrap(args.get(argv, 0))
     let scenario = option.unwrap(args.get(argv, 1))
     let expected = option.unwrap(args.get(argv, 2))

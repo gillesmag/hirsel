@@ -32,10 +32,15 @@ pub fn refuse_upgrade(limit: u64, reports: Sender[Note]) -> bool noalloc {
 }
 
 fn report_budget(err: Stderr, cfg: http.Config, reason: HandlerBudget) waits {
-    let (name, limit, requested, available): (String, u64, Option[u64], Option[u64]) =
-        match reason {
-        TargetBytes(cap) => ("handler_bytes", cfg.handler_bytes, Some(cap.requested), Some(
-            cap.available)),
+    let (
+        name,
+        limit,
+        requested,
+        available,
+    ): (String, u64, Option[u64], Option[u64]) = match reason {
+        TargetBytes(
+            cap,
+        ) => ("handler_bytes", cfg.handler_bytes, Some(cap.requested), Some(cap.available)),
         HandlerTime(elapsed) => ("handler_ms", cfg.handler_ms, Some(elapsed), None),
         OutputBytes(n) => ("out_cap", cfg.out_cap, Some(n), None),
         StreamBytes(l, n) => ("stream_bytes", l, Some(n), None),
@@ -50,11 +55,14 @@ fn report_budget(err: Stderr, cfg: http.Config, reason: HandlerBudget) waits {
     string.push(mut word, " limit=")
     string.push_u64(mut word, limit)
     if let Some(n) = requested {
-        string.push(mut word, if name == "handler_ms" {
-            " elapsed="
-        } else {
-            " requested="
-        })
+        string.push(
+            mut word,
+            if name == "handler_ms" {
+                " elapsed="
+            } else {
+                " requested="
+            },
+        )
         string.push_u64(mut word, n)
     }
     if let Some(n) = available {

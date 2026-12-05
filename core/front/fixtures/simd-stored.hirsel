@@ -43,19 +43,31 @@ fn store_round_trip[V: plain + inert](v: V, other: V) -> (V, bool) {
     list.push(mut xs, other)
     list.push(mut xs, from_opt)
     let from_list = xs[1]
-    let cap_scoped = scoped fn() -> V { from_list }
+    let cap_scoped = scoped fn() -> V {
+        from_list
+    }
     let via_scoped = cap_scoped()
-    let cap_own: own fn() -> V = fn() -> V { via_scoped }
-    let pass: fn(V) -> V = fn(x: V) -> V { x }
+    let cap_own: own fn() -> V = fn() -> V {
+        via_scoped
+    }
+    let pass: fn(V) -> V = fn(x: V) -> V {
+        x
+    }
     (pass(cap_own()), tags_ok)
 }
 
 fn stored_int_128() -> bool {
-    let i8_in: Simd[i8, 16] = simd.from([-128, -65, -32, -1, 0, 1, 17, 42, 64, 99, 127, -100, 55, -2, 3, -9])
+    let i8_in: Simd[
+        i8,
+        16,
+    ] = simd.from([-128, -65, -32, -1, 0, 1, 17, 42, 64, 99, 127, -100, 55, -2, 3, -9])
     let i8_alt: Simd[i8, 16] = simd.splat(0)
     let (i8_out, i8_ok) = store_round_trip(i8_in, i8_alt)
 
-    let u8_in: Simd[u8, 16] = simd.from([0, 1, 2, 7, 15, 16, 31, 64, 127, 128, 192, 200, 222, 240, 254, 255])
+    let u8_in: Simd[
+        u8,
+        16,
+    ] = simd.from([0, 1, 2, 7, 15, 16, 31, 64, 127, 128, 192, 200, 222, 240, 254, 255])
     let u8_alt: Simd[u8, 16] = simd.splat(0)
     let (u8_out, u8_ok) = store_round_trip(u8_in, u8_alt)
 
@@ -83,78 +95,212 @@ fn stored_int_128() -> bool {
     let u64_alt: Simd[u64, 2] = simd.splat(0)
     let (u64_out, u64_ok) = store_round_trip(u64_in, u64_alt)
 
-    i8_ok && simd.bitmask(simd.eq(i8_out, i8_in)) == 65535
-        && u8_ok && simd.bitmask(simd.eq(u8_out, u8_in)) == 65535
-        && i16_ok && simd.bitmask(simd.eq(i16_out, i16_in)) == 255
-        && u16_ok && simd.bitmask(simd.eq(u16_out, u16_in)) == 255
-        && i32_ok && simd.bitmask(simd.eq(i32_out, i32_in)) == 15
-        && u32_ok && simd.bitmask(simd.eq(u32_out, u32_in)) == 15
-        && i64_ok && simd.bitmask(simd.eq(i64_out, i64_in)) == 3
-        && u64_ok && simd.bitmask(simd.eq(u64_out, u64_in)) == 3
+    i8_ok
+        && simd.bitmask(simd.eq(i8_out, i8_in)) == 65535
+        && u8_ok
+        && simd.bitmask(simd.eq(u8_out, u8_in)) == 65535
+        && i16_ok
+        && simd.bitmask(simd.eq(i16_out, i16_in)) == 255
+        && u16_ok
+        && simd.bitmask(simd.eq(u16_out, u16_in)) == 255
+        && i32_ok
+        && simd.bitmask(simd.eq(i32_out, i32_in)) == 15
+        && u32_ok
+        && simd.bitmask(simd.eq(u32_out, u32_in)) == 15
+        && i64_ok
+        && simd.bitmask(simd.eq(i64_out, i64_in)) == 3
+        && u64_ok
+        && simd.bitmask(simd.eq(u64_out, u64_in)) == 3
 }
 
 fn stored_int_256() -> bool {
-    let i8_in: Simd[i8, 32] = simd.from([
-        -128, -120, -100, -80, -64, -40, -20, -1, 0, 1, 2, 7, 15, 31, 63, 127,
-        126, 62, 30, 14, 6, 3, -2, -19, -39, -63, -79, -99, -119, -127, 42, -42,
+    let i8_in: Simd[
+        i8,
+        32,
+    ] = simd
+        .from([
+        -128,
+        -120,
+        -100,
+        -80,
+        -64,
+        -40,
+        -20,
+        -1,
+        0,
+        1,
+        2,
+        7,
+        15,
+        31,
+        63,
+        127,
+        126,
+        62,
+        30,
+        14,
+        6,
+        3,
+        -2,
+        -19,
+        -39,
+        -63,
+        -79,
+        -99,
+        -119,
+        -127,
+        42,
+        -42,
     ])
     let i8_alt: Simd[i8, 32] = simd.splat(0)
     let (i8_out, i8_ok) = store_round_trip(i8_in, i8_alt)
 
-    let u8_in: Simd[u8, 32] = simd.from([
-        0, 1, 2, 3, 4, 5, 6, 7, 128, 129, 130, 131, 200, 210, 220, 255,
-        254, 240, 224, 192, 160, 144, 136, 132, 127, 64, 32, 16, 8, 9, 10, 11,
+    let u8_in: Simd[
+        u8,
+        32,
+    ] = simd
+        .from([
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        128,
+        129,
+        130,
+        131,
+        200,
+        210,
+        220,
+        255,
+        254,
+        240,
+        224,
+        192,
+        160,
+        144,
+        136,
+        132,
+        127,
+        64,
+        32,
+        16,
+        8,
+        9,
+        10,
+        11,
     ])
     let u8_alt: Simd[u8, 32] = simd.splat(0)
     let (u8_out, u8_ok) = store_round_trip(u8_in, u8_alt)
 
-    let i16_in: Simd[i16, 16] = simd.from([
-        -32768, -20000, -10000, -1, 0, 1, 10000, 32767,
-        32766, 12345, 256, 2, -2, -256, -12345, -32767,
+    let i16_in: Simd[
+        i16,
+        16,
+    ] = simd
+        .from([
+        -32768,
+        -20000,
+        -10000,
+        -1,
+        0,
+        1,
+        10000,
+        32767,
+        32766,
+        12345,
+        256,
+        2,
+        -2,
+        -256,
+        -12345,
+        -32767,
     ])
     let i16_alt: Simd[i16, 16] = simd.splat(0)
     let (i16_out, i16_ok) = store_round_trip(i16_in, i16_alt)
 
-    let u16_in: Simd[u16, 16] = simd.from([
-        0, 1, 2, 255, 256, 4096, 32767, 32768,
-        40000, 50000, 60000, 65534, 65535, 1234, 5678, 9012,
+    let u16_in: Simd[
+        u16,
+        16,
+    ] = simd
+        .from([
+        0,
+        1,
+        2,
+        255,
+        256,
+        4096,
+        32767,
+        32768,
+        40000,
+        50000,
+        60000,
+        65534,
+        65535,
+        1234,
+        5678,
+        9012,
     ])
     let u16_alt: Simd[u16, 16] = simd.splat(0)
     let (u16_out, u16_ok) = store_round_trip(u16_in, u16_alt)
 
-    let i32_in: Simd[i32, 8] = simd.from([
-        -2147483648, -1000000, -1, 0, 1, 1000000, 2147483647, -42,
-    ])
+    let i32_in: Simd[
+        i32,
+        8,
+    ] = simd.from([-2147483648, -1000000, -1, 0, 1, 1000000, 2147483647, -42])
     let i32_alt: Simd[i32, 8] = simd.splat(0)
     let (i32_out, i32_ok) = store_round_trip(i32_in, i32_alt)
 
-    let u32_in: Simd[u32, 8] = simd.from([
-        0x01020304, 0x05060708, 0x80000001, 0xDEADBEEF,
-        0xCAFEBABE, 0x13579BDF, 0x2468ACE0, 0xFFFFFFFF,
+    let u32_in: Simd[
+        u32,
+        8,
+    ] = simd
+        .from([
+        0x01020304,
+        0x05060708,
+        0x80000001,
+        0xDEADBEEF,
+        0xCAFEBABE,
+        0x13579BDF,
+        0x2468ACE0,
+        0xFFFFFFFF,
     ])
     let u32_alt: Simd[u32, 8] = simd.splat(0)
     let (u32_out, u32_ok) = store_round_trip(u32_in, u32_alt)
 
-    let i64_in: Simd[i64, 4] = simd.from([
-        -9223372036854775808, -12345678901234567, 12345678901234567, 9223372036854775807,
-    ])
+    let i64_in: Simd[
+        i64,
+        4,
+    ] = simd
+        .from([-9223372036854775808, -12345678901234567, 12345678901234567, 9223372036854775807])
     let i64_alt: Simd[i64, 4] = simd.splat(0)
     let (i64_out, i64_ok) = store_round_trip(i64_in, i64_alt)
 
-    let u64_in: Simd[u64, 4] = simd.from([
-        0x0123456789ABCDEF, 0xFEDCBA9876543210, 0x8000000000000001, 0xDEADBEEFCAFEBABE,
-    ])
+    let u64_in: Simd[
+        u64,
+        4,
+    ] = simd.from([0x0123456789ABCDEF, 0xFEDCBA9876543210, 0x8000000000000001, 0xDEADBEEFCAFEBABE])
     let u64_alt: Simd[u64, 4] = simd.splat(0)
     let (u64_out, u64_ok) = store_round_trip(u64_in, u64_alt)
 
-    i8_ok && simd.bitmask(simd.eq(i8_out, i8_in)) == 4294967295
-        && u8_ok && simd.bitmask(simd.eq(u8_out, u8_in)) == 4294967295
-        && i16_ok && simd.bitmask(simd.eq(i16_out, i16_in)) == 65535
-        && u16_ok && simd.bitmask(simd.eq(u16_out, u16_in)) == 65535
-        && i32_ok && simd.bitmask(simd.eq(i32_out, i32_in)) == 255
-        && u32_ok && simd.bitmask(simd.eq(u32_out, u32_in)) == 255
-        && i64_ok && simd.bitmask(simd.eq(i64_out, i64_in)) == 15
-        && u64_ok && simd.bitmask(simd.eq(u64_out, u64_in)) == 15
+    i8_ok
+        && simd.bitmask(simd.eq(i8_out, i8_in)) == 4294967295
+        && u8_ok
+        && simd.bitmask(simd.eq(u8_out, u8_in)) == 4294967295
+        && i16_ok
+        && simd.bitmask(simd.eq(i16_out, i16_in)) == 65535
+        && u16_ok
+        && simd.bitmask(simd.eq(u16_out, u16_in)) == 65535
+        && i32_ok
+        && simd.bitmask(simd.eq(i32_out, i32_in)) == 255
+        && u32_ok
+        && simd.bitmask(simd.eq(u32_out, u32_in)) == 255
+        && i64_ok
+        && simd.bitmask(simd.eq(i64_out, i64_in)) == 15
+        && u64_ok
+        && simd.bitmask(simd.eq(u64_out, u64_in)) == 15
 }
 
 fn stored_float_all() -> bool {
@@ -168,25 +314,40 @@ fn stored_float_all() -> bool {
     let f64_2_alt: Simd[f64, 2] = simd.splat(0.0f64)
     let (f64_2_out, f64_2_ok) = store_round_trip(f64_2_in, f64_2_alt)
 
-    let f32_8_words: Simd[u32, 8] = simd.from([
-        0x3F800000, 0x80000000, 0x7FC00000, 0x00000001,
-        0x7F800000, 0xFF800000, 0xC0490FDB, 0x3E2AAAAB,
+    let f32_8_words: Simd[
+        u32,
+        8,
+    ] = simd
+        .from([
+        0x3F800000,
+        0x80000000,
+        0x7FC00000,
+        0x00000001,
+        0x7F800000,
+        0xFF800000,
+        0xC0490FDB,
+        0x3E2AAAAB,
     ])
     let f32_8_in: Simd[f32, 8] = simd.from_bits(f32_8_words)
     let f32_8_alt: Simd[f32, 8] = simd.splat(0.0f32)
     let (f32_8_out, f32_8_ok) = store_round_trip(f32_8_in, f32_8_alt)
 
-    let f64_4_words: Simd[u64, 4] = simd.from([
-        0x3FF0000000000000, 0x8000000000000000, 0x7FF8000000000000, 0xC00921FB54442D18,
-    ])
+    let f64_4_words: Simd[
+        u64,
+        4,
+    ] = simd.from([0x3FF0000000000000, 0x8000000000000000, 0x7FF8000000000000, 0xC00921FB54442D18])
     let f64_4_in: Simd[f64, 4] = simd.from_bits(f64_4_words)
     let f64_4_alt: Simd[f64, 4] = simd.splat(0.0f64)
     let (f64_4_out, f64_4_ok) = store_round_trip(f64_4_in, f64_4_alt)
 
-    f32_4_ok && simd.bitmask(simd.eq(simd.to_bits(f32_4_out), f32_4_words)) == 15
-        && f64_2_ok && simd.bitmask(simd.eq(simd.to_bits(f64_2_out), f64_2_words)) == 3
-        && f32_8_ok && simd.bitmask(simd.eq(simd.to_bits(f32_8_out), f32_8_words)) == 255
-        && f64_4_ok && simd.bitmask(simd.eq(simd.to_bits(f64_4_out), f64_4_words)) == 15
+    f32_4_ok
+        && simd.bitmask(simd.eq(simd.to_bits(f32_4_out), f32_4_words)) == 15
+        && f64_2_ok
+        && simd.bitmask(simd.eq(simd.to_bits(f64_2_out), f64_2_words)) == 3
+        && f32_8_ok
+        && simd.bitmask(simd.eq(simd.to_bits(f32_8_out), f32_8_words)) == 255
+        && f64_4_ok
+        && simd.bitmask(simd.eq(simd.to_bits(f64_4_out), f64_4_words)) == 15
 }
 
 // Inline[(u32, Simd[f32, 4]), 3]: elements have stride 20, placing the vectors at
@@ -198,7 +359,10 @@ fn stored_inline_f32x4() -> bool {
     let v0: Simd[f32, 4] = simd.from_bits(w0)
     let v1: Simd[f32, 4] = simd.from_bits(w1)
     let v2: Simd[f32, 4] = simd.from_bits(w2)
-    let arr: Inline[(u32, Simd[f32, 4]), 3] = [(0x11111111u32, v0), (0x22222222u32, v1), (0x33333333u32, v2)]
+    let arr: Inline[
+        (u32, Simd[f32, 4]),
+        3,
+    ] = [(0x11111111u32, v0), (0x22222222u32, v1), (0x33333333u32, v2)]
     let (t0, g0) = arr[0]
     let (t1, g1) = arr[1]
     let (t2, g2) = arr[2]
@@ -210,7 +374,9 @@ fn stored_inline_f32x4() -> bool {
         && simd.bitmask(simd.eq(simd.to_bits(g2), w2)) == 15
 }
 
-fn vector_item(x: Simd[u8, 16]) -> u64 { simd.bitmask(x) }
+fn vector_item(x: Simd[u8, 16]) -> u64 {
+    simd.bitmask(x)
+}
 
 fn vector_descriptor() -> StaticFn[fn(Simd[u8, 16]) -> u64] {
     code.describe(vector_item)

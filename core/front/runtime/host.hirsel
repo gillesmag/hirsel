@@ -66,8 +66,10 @@ fn positioned_io(d: Dir) waits {
         fail("positioned read did not return the zero gap and written byte")
     }
     list.clear(mut buf)
-    if result.unwrap(host.read(mut f, mut buf)) != 3 || buf[0] != 0 || buf[1] != 0 || buf[2] !=
-        b'Z' {
+    if result.unwrap(host.read(mut f, mut buf)) != 3
+        || buf[0] != 0
+        || buf[1] != 0
+        || buf[2] != b'Z' {
         fail("positioned I/O moved the ordinary cursor")
     }
     result.unwrap(host.close(take f))

@@ -1,18 +1,258 @@
 {
   "core/core/tests/provide.hirsel": {
-    "lines": 2475,
-    "raise_revision": 4,
-    "reason": "hirsel-fmt-width-wrap-3525"
+    "lines": 2725,
+    "raise_revision": 5,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/fleet/move_laws.hirsel": {
+    "lines": 2708,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/platform/local-laws.hirsel": {
+    "lines": 2166,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/platform/platform_laws.hirsel": {
+    "lines": 2282,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/platform/platform_preview_laws.hirsel": {
+    "lines": 2693,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/registry/commit.hirsel": {
+    "lines": 2045,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/registry/commit_laws.hirsel": {
+    "lines": 2694,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/registry/directory_web.hirsel": {
+    "lines": 2529,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/registry/publish_laws.hirsel": {
+    "lines": 3353,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/registry/web_laws.hirsel": {
+    "lines": 2776,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/runner/admission-laws.hirsel": {
+    "lines": 2152,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/runner/client-events-law.hirsel": {
+    "lines": 2631,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/runner/runner-app-http-law.hirsel": {
+    "lines": 2030,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/runner/runner-bind-law.hirsel": {
+    "lines": 2018,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/runner/runner-call-restart.hirsel": {
+    "lines": 2113,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/runner/runner-front-edge-law.hirsel": {
+    "lines": 2548,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/runner/runner-front-edge.hirsel": {
+    "lines": 2418,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/runner/runner-front-h2-law.hirsel": {
+    "lines": 2581,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/runner/runner-front-h2.hirsel": {
+    "lines": 2241,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/runner/runner-front-h3-law.hirsel": {
+    "lines": 2919,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/runner/runner-front-h3.hirsel": {
+    "lines": 2297,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/runner/runner-front-write.hirsel": {
+    "lines": 2117,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/runner/runner-http-laws.hirsel": {
+    "lines": 2023,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/runner/runner-managed-head.hirsel": {
+    "lines": 2254,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/runner/runner-reader-relay-law.hirsel": {
+    "lines": 2110,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/runner/runner-wire-listener.hirsel": {
+    "lines": 2716,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/runner/runner-wire-owner.hirsel": {
+    "lines": 2364,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/runner/runner-wire-service.hirsel": {
+    "lines": 2315,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/runner/runner_owner_laws.hirsel": {
+    "lines": 2641,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/runner/session-laws.hirsel": {
+    "lines": 2603,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/store/bucket_laws.hirsel": {
+    "lines": 2238,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/store/page_layout-mutate.hirsel": {
+    "lines": 2254,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/store/store.hirsel": {
+    "lines": 2675,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/store/store_crash_sim_laws.hirsel": {
+    "lines": 2369,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/store/store_declare_laws.hirsel": {
+    "lines": 2355,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/store/store_schema_laws.hirsel": {
+    "lines": 2429,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/store/store_scrub_laws.hirsel": {
+    "lines": 2246,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/programs/store/tiered_residency_laws.hirsel": {
+    "lines": 2207,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/std/char.hirsel": {
+    "lines": 3166,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/std/http-ingress.hirsel": {
+    "lines": 2460,
+    "raise_revision": 3,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns, and main's ingress growth lands under the same layout"
+  },
+  "core/std/json-typed.hirsel": {
+    "lines": 2198,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/std/prop.hirsel": {
+    "lines": 2141,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/std/stream.hirsel": {
+    "lines": 2114,
+    "raise_revision": 3,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns, and main's stream growth lands under the same layout"
+  },
+  "core/std/string.hirsel": {
+    "lines": 2005,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/std/tests/codec.hirsel": {
-    "lines": 3088,
-    "raise_revision": 8,
-    "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
+    "lines": 3552,
+    "raise_revision": 9,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/std/tests/http_connection.hirsel": {
-    "lines": 2229,
-    "raise_revision": 7,
-    "reason": "run-https-ingress-4218: the CONNECT over TLS lease law shares the server harness helpers"
+    "lines": 3065,
+    "raise_revision": 8,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/std/tests/http_fetch.hirsel": {
+    "lines": 2262,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/std/tests/json.hirsel": {
+    "lines": 2251,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/std/tests/net.hirsel": {
+    "lines": 2295,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/std/zstd.hirsel": {
+    "lines": 2584,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+  },
+  "core/std/zstd_encode.hirsel": {
+    "lines": 2009,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/twins/json/matched_float.rs": {
     "lines": 1263

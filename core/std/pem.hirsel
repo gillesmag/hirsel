@@ -33,8 +33,15 @@ fn spelling(label: Label) -> String noalloc {
 }
 
 fn public_label(raw: Bytes) -> Result[Label, Error] noalloc {
-    for label in[Certificate, X509Crl, CertificateRequest, Pkcs7, Cms, PublicKey,
-        AttributeCertificate] {
+    for label in [
+        Certificate,
+        X509Crl,
+        CertificateRequest,
+        Pkcs7,
+        Cms,
+        PublicKey,
+        AttributeCertificate,
+    ] {
         if raw == string.as_bytes(spelling(label)) {
             return Ok(label)
         }
@@ -61,16 +68,21 @@ fn line(raw: Bytes, mut at: u64) -> View[Bytes] in raw noalloc {
 fn boundary_label(text: Bytes, prefix: Bytes) -> Result[View[Bytes], Error] in text noalloc {
     let n = list.len(text)
     let start = list.len(prefix)
-    if n <= start + 5 || !list.starts_with(text, prefix) || !list.starts_with_at(text, n - 5,
-        string.as_bytes("-----")) {
+    if n <= start + 5
+        || !list.starts_with(text, prefix)
+        || !list.starts_with_at(text, n - 5, string.as_bytes("-----")) {
         return Error(InvalidPem)
     }
     Ok(list.slice(text, start, n - 5))
 }
 
 fn space(byte: u8) -> bool noalloc {
-    byte == b' ' || byte == b'\t' || byte == b'\r' || byte == b'\n' || byte == b'\x0b' || byte ==
-        b'\x0c'
+    byte == b' '
+        || byte == b'\t'
+        || byte == b'\r'
+        || byte == b'\n'
+        || byte == b'\x0b'
+        || byte == b'\x0c'
 }
 
 fn read_block(bundle: Bytes, mut at: u64, label: Label, max_der: u64) -> Result[Block, Error] {
@@ -84,8 +96,8 @@ fn read_block(bundle: Bytes, mut at: u64, label: Label, max_der: u64) -> Result[
         end = at
         let part = line(bundle, mut at)
         if list.starts_with(part, string.as_bytes("-----")) {
-            if boundary_label(part, string.as_bytes("-----END "))? != string.as_bytes(spelling(
-                label)) {
+            if boundary_label(part, string.as_bytes("-----END "))?
+                != string.as_bytes(spelling(label)) {
                 return Error(InvalidPem)
             }
             closed = true
@@ -154,17 +166,19 @@ pub fn next(mut r: Reader, max_der: u64) -> Result[Option[Block], Error] {
 }
 
 fn block_size(size: u64, label: u64) -> Option[u64] noalloc {
-    let groups = size / 3 + if size % 3 != 0 {
-        1
-    } else {
-        0
-    }
+    let groups = size / 3
+        + if size % 3 != 0 {
+            1
+        } else {
+            0
+        }
     let digits = int.checked_mul(groups, 4)?
-    let lines = digits / 64 + if digits % 64 != 0 {
-        1
-    } else {
-        0
-    }
+    let lines = digits / 64
+        + if digits % 64 != 0 {
+            1
+        } else {
+            0
+        }
     let body = int.checked_add(digits, lines)?
     int.checked_add(body, 32 + 2 * label)
 }

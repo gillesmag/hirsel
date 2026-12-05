@@ -23,10 +23,15 @@ type CounterSource {
 }
 
 fn put_counter(mut db: store.Db, table: store.Table[u64, u64], value: u64) waits {
-    let written = result.unwrap(store.run(mut db, None, (store.copy_env(table), store.copy_env(
-        value)), fn(mut tx, call_env) -> Result[(), store.Error] {
-        store.put(mut tx, call_env.0, 1u64, call_env.1)
-    }))
+    let written = result
+        .unwrap(store.run(
+        mut db,
+        None,
+        (store.copy_env(table), store.copy_env(value)),
+        fn(mut tx, call_env) -> Result[(), store.Error] {
+            store.put(mut tx, call_env.0, 1u64, call_env.1)
+        },
+    ))
     match take written {
         Committed(take done) => result.unwrap(store.durable(mut db, done.ticket)),
         _ => fail("counter transaction did not commit"),
@@ -34,18 +39,28 @@ fn put_counter(mut db: store.Db, table: store.Table[u64, u64], value: u64) waits
 }
 
 fn get_counter(db: store.Db, table: store.Table[u64, u64]) -> u64 waits {
-    let read = result.unwrap(store.look(result.unwrap(store.reader(db, 0u64)), store.snapshot(db),
-        None, table, fn(tx, call_env) -> u64 {
-        option.unwrap(result.unwrap(store.fetch(tx, call_env, 1u64)))
-    }))
+    let read = result
+        .unwrap(store.look(
+        result.unwrap(store.reader(db, 0u64)),
+        store.snapshot(db),
+        None,
+        table,
+        fn(tx, call_env) -> u64 {
+            option.unwrap(result.unwrap(store.fetch(tx, call_env, 1u64)))
+        },
+    ))
     match take read {
         Seen(take row) => row.value,
         _ => fail("counter read did not complete"),
     }
 }
 
-fn receive_counter(db: store.Db, table: store.Table[u64, u64], mut source: CounterSource,
-    wait: bool) -> Option[(Socket, u64)] waits {
+fn receive_counter(
+    db: store.Db,
+    table: store.Table[u64, u64],
+    mut source: CounterSource,
+    wait: bool,
+) -> Option[(Socket, u64)] waits {
     loop {
         let (take reader, take writer) = match list.pop(mut source.pending) {
             Some(take pair) => take pair,
@@ -100,8 +115,12 @@ fn deliver_counter(mut source: CounterSource, take request: (Socket, u64)) waits
     let deadline = int.saturating_add(host.mono_ns(source.clock), 5000000000u64)
     let mut sent = 0u64
     while sent < 8 && host.mono_ns(source.clock) < deadline {
-        match host.send_pair(mut output, list.slice(source.buffer, sent, 8), string.as_bytes(""),
-            At(source.clock, deadline)) {
+        match host.send_pair(
+            mut output,
+            list.slice(source.buffer, sent, 8),
+            string.as_bytes(""),
+            At(source.clock, deadline),
+        ) {
             Ok(0) => break,
             Ok(n) => {
                 sent += n
@@ -112,20 +131,38 @@ fn deliver_counter(mut source: CounterSource, take request: (Socket, u64)) waits
 }
 
 fn place_writer(take job: PlaceJob) waits {
-    let PlaceJob(dir: dir, clock: clock, random: random, tasks: tasks, listener: take listener,
-        ready: take ready, err: err) = take job
-    let mut db = result.unwrap(store.open(tasks, dir, clock, random, store.writer_opening(Directory,
-        2147483648u64, store.default_settings())))
+    let PlaceJob(
+        dir: dir,
+        clock: clock,
+        random: random,
+        tasks: tasks,
+        listener: take listener,
+        ready: take ready,
+        err: err,
+    ) = take job
+    let mut db = result
+        .unwrap(store.open(
+        tasks,
+        dir,
+        clock,
+        random,
+        store.writer_opening(Directory, 2147483648u64, store.default_settings()),
+    ))
     let codec: std.codec.Codec[u64] = std.codec.of()
     let mut declaration = result.unwrap(store.declare(db, Migrate))
-    let counter = result.unwrap(store.declare_table(mut declaration, "counter", std.codec.key_u64(),
-        codec))
+    let counter = result
+        .unwrap(store.declare_table(mut declaration, "counter", std.codec.key_u64(), codec))
     let table = result.unwrap(store.finish(mut declaration, take counter))
     let ticket = result.unwrap(store.seal(mut db, take declaration))
     result.unwrap(store.durable(mut db, ticket))
     put_counter(mut db, table, 0)
-    let mut source = CounterSource(listener: take listener, clock: clock, err: err,
-        buffer: list.with_capacity(8), pending: list.with_capacity(1))
+    let mut source = CounterSource(
+        listener: take listener,
+        clock: clock,
+        err: err,
+        buffer: list.with_capacity(8),
+        pending: list.with_capacity(1),
+    )
     result.unwrap(channel.send(ready, ()))
     // One write transaction per request; the replies of a group go out after
     // one durable covers its last commit.
@@ -135,10 +172,15 @@ fn place_writer(take job: PlaceJob) waits {
         let mut next = Some(take first)
         while let Some(take request) = replace(mut next, None) {
             let value = request.1
-            let written = result.unwrap(store.run(mut db, None, (store.copy_env(table),
-                store.copy_env(value)), fn(mut tx, call_env) -> Result[(), store.Error] {
-                store.put(mut tx, call_env.0, 1u64, call_env.1)
-            }))
+            let written = result
+                .unwrap(store.run(
+                mut db,
+                None,
+                (store.copy_env(table), store.copy_env(value)),
+                fn(mut tx, call_env) -> Result[(), store.Error] {
+                    store.put(mut tx, call_env.0, 1u64, call_env.1)
+                },
+            ))
             match take written {
                 Committed(take done) => {
                     last = Some(done.ticket)
@@ -161,8 +203,10 @@ fn place_writer(take job: PlaceJob) waits {
     result.unwrap(store.close(take db))
 }
 
-fn place_increment(place: PlaceEndpoint, deadline: u64) -> Result[Option[Bytes],
-    std.http.ResponseError] waits {
+fn place_increment(
+    place: PlaceEndpoint,
+    deadline: u64,
+) -> Result[Option[Bytes], std.http.ResponseError] waits {
     let connected = host.connect(place.net, place.address, At(place.clock, deadline))
     let socket = match take connected {
         Ok(take s) => take s,
@@ -195,27 +239,50 @@ fn place_increment(place: PlaceEndpoint, deadline: u64) -> Result[Option[Bytes],
     Ok(Some(take b))
 }
 
-fn message_document[in r](take w: Writer[std.json.Json, in r]) -> Result[Child[std.json.Json],
-    BuildError] {
-    emit(take w, Obj(emit(fn(take members: Writer[IndexedSpan[std.json.Member], in r]) -> Result[
-        Child[IndexedSpan[std.json.Member]], BuildError] {
-        writer.append(mut members, fn(take entry: Writer[std.json.Member, in r]) -> Result[Child[
-            std.json.Member], BuildError] {
-            emit(take entry, std.json.Member(key: "message", value: emit(fn(take v: Writer[
-                std.json.Json, in r]) -> Result[Child[std.json.Json], BuildError] {
-                emit(take v, Str("Hello, world"))
-            })))
-        })?
-        writer.close(take members)
-    })))
+fn message_document[in r](
+    take w: Writer[std.json.Json, in r],
+) -> Result[Child[std.json.Json], BuildError] {
+    emit(
+        take w,
+        Obj(emit(
+            fn(
+                take members: Writer[IndexedSpan[std.json.Member], in r],
+            ) -> Result[Child[IndexedSpan[std.json.Member]], BuildError] {
+                writer.append(
+                    mut members,
+                    fn(
+                        take entry: Writer[std.json.Member, in r],
+                    ) -> Result[Child[std.json.Member], BuildError] {
+                        emit(
+                            take entry,
+                            std.json.Member(
+                                key: "message",
+                                value: emit(
+                                    fn(
+                                        take v: Writer[std.json.Json, in r],
+                                    ) -> Result[Child[std.json.Json], BuildError] {
+                                        emit(take v, Str("Hello, world"))
+                                    },
+                                ),
+                            ),
+                        )
+                    },
+                )?
+                writer.close(take members)
+            },
+        )),
+    )
 }
 
 fn message_json(scratch: Region) -> Result[Bytes, std.http.ResponseError] {
     // Object tag and metadata, one member, and its offset in the member span.
-    let built = build_stream_in(scratch, bytes 41, fn(take w: Writer[std.json.Json, in scratch]) ->
-        Result[Child[std.json.Json], BuildError] {
-        message_document(take w)
-    })
+    let built = build_stream_in(
+        scratch,
+        bytes 41,
+        fn(take w: Writer[std.json.Json, in scratch]) -> Result[Child[std.json.Json], BuildError] {
+            message_document(take w)
+        },
+    )
     let document = match take built {
         Ok(take b) => finish(take b),
         Error(Overflow) => fail("message document exceeds its encoding"),
@@ -225,26 +292,41 @@ fn message_json(scratch: Region) -> Result[Bytes, std.http.ResponseError] {
     Ok(string.into_bytes(take body))
 }
 
-fn reply(status: u16, content_type: String, take body: Bytes) -> Result[std.http.Outcome,
-    std.http.ResponseError] {
+fn reply(
+    status: u16,
+    content_type: String,
+    take body: Bytes,
+) -> Result[std.http.Outcome, std.http.ResponseError] {
     let mut response = std.http.response(status, take body, false)?
     let field = std.http.copy_bytes(string.as_bytes(content_type))
     std.http.header(mut response, b"content-type", take field)?
     Ok(Reply(take response))
 }
 
-fn plaintext(request: std.http.Request, scratch: Region, mut out: std.http.Responder,
-    state: PlaceEndpoint) -> Result[std.http.Outcome, std.http.HandlerError] {
+fn plaintext(
+    request: std.http.Request,
+    scratch: Region,
+    mut out: std.http.Responder,
+    state: PlaceEndpoint,
+) -> Result[std.http.Outcome, std.http.HandlerError] {
     reply(200, "text/plain", b"Hello, world")
 }
 
-fn json(request: std.http.Request, scratch: Region, mut out: std.http.Responder,
-    state: PlaceEndpoint) -> Result[std.http.Outcome, std.http.HandlerError] {
+fn json(
+    request: std.http.Request,
+    scratch: Region,
+    mut out: std.http.Responder,
+    state: PlaceEndpoint,
+) -> Result[std.http.Outcome, std.http.HandlerError] {
     reply(200, "application/json", message_json(scratch)?)
 }
 
-fn stored_counter(request: std.http.Request, scratch: Region, mut out: std.http.Responder,
-    state: PlaceEndpoint) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+fn stored_counter(
+    request: std.http.Request,
+    scratch: Region,
+    mut out: std.http.Responder,
+    state: PlaceEndpoint,
+) -> Result[std.http.Outcome, std.http.HandlerError] waits {
     let stored = place_increment(state, std.http.handler_deadline(request))?
     match take stored {
         Some(take payload) => reply(200, "text/plain", take payload),
@@ -252,22 +334,60 @@ fn stored_counter(request: std.http.Request, scratch: Region, mut out: std.http.
     }
 }
 
-pub fn main(net: Net, clock: Clock, tasks: Tasks, out: Stdout, err: Stderr, dir: Dir,
-    random: Random) -> Result[(), Exit] waits {
+pub fn main(
+    net: Net,
+    clock: Clock,
+    tasks: Tasks,
+    out: Stdout,
+    err: Stderr,
+    dir: Dir,
+    random: Random,
+) -> Result[(), Exit] waits {
     let (place_listener, place_address) = result.unwrap(host.listen(net, std.net.localhost(0), 128))
     let (ready, opened): (Sender[()], Receiver[()]) = channel.new(1)
-    let job = PlaceJob(dir: dir, clock: clock, random: random, tasks: tasks,
-        listener: take place_listener, ready: take ready, err: err)
+    let job = PlaceJob(
+        dir: dir,
+        clock: clock,
+        random: random,
+        tasks: tasks,
+        listener: take place_listener,
+        ready: take ready,
+        err: err,
+    )
     let mut place = task.spawn(tasks, bytes 805306368u64, take job, place_writer)
     result.unwrap(channel.receive(opened))
     let state = PlaceEndpoint(net: net, clock: clock, address: place_address)
-    let cfg = std.http.Config(sockets_max: 128, http_max: 128, upgrades_max: 0,
-        conns_max: 128, ip_sockets_max: 128, refuse_max: 4, refuse_ms: 1000, inbox_cap: 256,
-        head_max: 8192, fields_max: 64, pipeline_max: 8192, body_inline: 16384, body_max: 1048576,
-        out_cap: 8192, handler_bytes: 262144, first_head_ms: 5000, idle_ms: 60000, head_ms: 10000,
-        body_ms: 30000, handler_ms: 30000, write_ms: 30000, drain_ms: 2000, linger_ms: 2000,
-        drain_max: 65536, streams_max: 0, state_max: 0, reads_max: 0, heartbeat_ms: 0,
-        lease: std.stream.DEFAULT_LEASE)
+    let cfg = std.http.Config(
+        sockets_max: 128,
+        http_max: 128,
+        upgrades_max: 0,
+        conns_max: 128,
+        ip_sockets_max: 128,
+        refuse_max: 4,
+        refuse_ms: 1000,
+        inbox_cap: 256,
+        head_max: 8192,
+        fields_max: 64,
+        pipeline_max: 8192,
+        body_inline: 16384,
+        body_max: 1048576,
+        out_cap: 8192,
+        handler_bytes: 262144,
+        first_head_ms: 5000,
+        idle_ms: 60000,
+        head_ms: 10000,
+        body_ms: 30000,
+        handler_ms: 30000,
+        write_ms: 30000,
+        drain_ms: 2000,
+        linger_ms: 2000,
+        drain_max: 65536,
+        streams_max: 0,
+        state_max: 0,
+        reads_max: 0,
+        heartbeat_ms: 0,
+        lease: std.stream.DEFAULT_LEASE,
+    )
     let (listener, address) = result.unwrap(host.listen(net, std.net.localhost(0), 128))
     let mut line = string.from("LISTEN 127.0.0.1:")
     string.push_u64(mut line, int.widen(address.port))
@@ -280,8 +400,15 @@ pub fn main(net: Net, clock: Clock, tasks: Tasks, out: Stdout, err: Stderr, dir:
     result.unwrap(std.router.add(mut routes, "GET", "/json", std.router.raw(json)))
     result.unwrap(std.router.add(mut routes, "GET", "/store", std.router.raw(stored_counter)))
     let routing = result.unwrap(std.router.build(take routes))
-    let served = std.http.serve(Listeners(take listeners, None), clock, tasks, err, take cfg,
-        take routing, state)
+    let served = std.http.serve(
+        Listeners(take listeners, None),
+        clock,
+        tasks,
+        err,
+        take cfg,
+        take routing,
+        state,
+    )
     task.cancel(mut place)
     let _ = task.join(take place)
     match served {

@@ -115,8 +115,15 @@ fn print_sample(out: Stdout, sample: Sample) waits {
     result.unwrap(stdout.write(out, line))
 }
 
-fn standalone(net: Net, clock: Clock, out: Stdout, to: Addr, stop: u64, epoch: u64,
-    high_rate: bool) waits {
+fn standalone(
+    net: Net,
+    clock: Clock,
+    out: Stdout,
+    to: Addr,
+    stop: u64,
+    epoch: u64,
+    high_rate: bool,
+) waits {
     let options = if high_rate {
         UdpOptions(slots: 8, slot_bytes: 65792, recv_bytes: 0, send_bytes: 0)
     } else {
@@ -124,11 +131,17 @@ fn standalone(net: Net, clock: Clock, out: Stdout, to: Addr, stop: u64, epoch: u
     }
     let (take socket, _) = result.unwrap(host.udp_bind(net, to, options))
     result.unwrap(stdout.write(out, "READY\n"))
-    let sample = receive(ReceiveJob(socket: take socket, clock, epoch, size: if high_rate {
-        S1_BYTES
-    } else {
-        S2_BYTES
-    }, stop))
+    let sample = receive(ReceiveJob(
+        socket: take socket,
+        clock,
+        epoch,
+        size: if high_rate {
+            S1_BYTES
+        } else {
+            S2_BYTES
+        },
+        stop,
+    ))
     print_sample(out, sample)
 }
 
@@ -136,8 +149,12 @@ fn standalone(net: Net, clock: Clock, out: Stdout, to: Addr, stop: u64, epoch: u
 // udp_try_recv until the queue is empty. A packet's delay is the time since its tick began,
 // so the largest delay of a tick is how long the server took to drain that burst.
 fn tick(net: Net, clock: Clock, out: Stdout, to: Addr, stop: u64, epoch: u64) waits {
-    let options = UdpOptions(slots: 32, slot_bytes: 1536, recv_bytes: TICK_RECV_BYTES,
-        send_bytes: 0)
+    let options = UdpOptions(
+        slots: 32,
+        slot_bytes: 1536,
+        recv_bytes: TICK_RECV_BYTES,
+        send_bytes: 0,
+    )
     let (take listener, _) = result.unwrap(host.udp_bind(net, to, options))
     let mut socket = take listener
     result.unwrap(stdout.write(out, "READY\n"))
@@ -238,10 +255,21 @@ fn group(net: Net, clock: Clock, tasks: Tasks, out: Stdout, to: Addr, stop: u64,
     host.sleep_until(clock, host.mono_ns(clock) + 5000000u64)
 }
 
-fn transmit(net: Net, clock: Clock, out: Stdout, to: Addr, start: u64, epoch: u64,
-    packets: u64) waits {
-    let mut socket = result.unwrap(host.udp_open(net, false, UdpOptions(slots: 1, slot_bytes: 1536,
-        recv_bytes: 0, send_bytes: 0)))
+fn transmit(
+    net: Net,
+    clock: Clock,
+    out: Stdout,
+    to: Addr,
+    start: u64,
+    epoch: u64,
+    packets: u64,
+) waits {
+    let mut socket = result
+        .unwrap(host.udp_open(
+        net,
+        false,
+        UdpOptions(slots: 1, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0),
+    ))
     let train_bytes = 64 * S1_BYTES
     let mut data: Bytes = list.with_capacity(train_bytes)
     list.fill(mut data, train_bytes, 0)
@@ -280,8 +308,14 @@ fn transmit(net: Net, clock: Clock, out: Stdout, to: Addr, start: u64, epoch: u6
     result.unwrap(stdout.write(out, line))
 }
 
-pub fn main(net: Net, clock: Clock, tasks: Tasks, input: Stdin, out: Stdout, argv: Args) -> Result[
-    (), Exit] waits {
+pub fn main(
+    net: Net,
+    clock: Clock,
+    tasks: Tasks,
+    input: Stdin,
+    out: Stdout,
+    argv: Args,
+) -> Result[(), Exit] waits {
     let Some(mode) = args.get(argv, 0) else {
         return Error(Exit(status: 2))
     }

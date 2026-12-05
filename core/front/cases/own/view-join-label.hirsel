@@ -68,48 +68,56 @@ fn arg_direct(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    id_of('done: {
-        if k == 1 {
-            break 'done view a
-        }
-        break 'done view b
-    })
+    id_of(
+        'done: {
+            if k == 1 {
+                break 'done view a
+            }
+            break 'done view b
+        },
+    )
 }
 
 fn arg_temp(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    id_of('done: {
-        if k == 1 {
-            break 'done me(mk(3))
-        }
-        break 'done me(mk(4))
-    })
+    id_of(
+        'done: {
+            if k == 1 {
+                break 'done me(mk(3))
+            }
+            break 'done me(mk(4))
+        },
+    )
 }
 
 fn arg_local(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    id_of('done: {
-        if k == 1 {
-            break 'done me(a)
-        }
-        break 'done me(b)
-    })
+    id_of(
+        'done: {
+            if k == 1 {
+                break 'done me(a)
+            }
+            break 'done me(b)
+        },
+    )
 }
 
 fn arg_bytes(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    last_byte('done: {
-        if k == 1 {
-            break 'done string.as_bytes(made("abc"))
-        }
-        break 'done string.as_bytes(made("abcde"))
-    })
+    last_byte(
+        'done: {
+            if k == 1 {
+                break 'done string.as_bytes(made("abc"))
+            }
+            break 'done string.as_bytes(made("abcde"))
+        },
+    )
 }
 
 fn let_temp(c: u64) -> u64 {
@@ -129,24 +137,29 @@ fn field(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    ('done: {
-        if k == 1 {
-            break 'done view a
+    (
+        'done: {
+            if k == 1 {
+                break 'done view a
+            }
+            break 'done me(mk(4))
         }
-        break 'done me(mk(4))
-    }).id
+    )
+        .id
 }
 
 fn holder(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    let h = Holder(m: 'done: {
-        if k == 1 {
-            break 'done view a
-        }
-        break 'done me(mk(4))
-    })
+    let h = Holder(
+        m: 'done: {
+            if k == 1 {
+                break 'done view a
+            }
+            break 'done me(mk(4))
+        },
+    )
     id_of(h.m)
 }
 
@@ -154,17 +167,20 @@ fn two(c: u64) -> u64 {
     let a = mk(1)
     let b = mk(2)
     let k = c
-    both('done: {
-        if k == 1 {
-            break 'done view a
-        }
-        break 'done me(mk(4))
-    }, 'done: {
-        if k == 1 {
-            break 'done me(mk(3))
-        }
-        break 'done view b
-    })
+    both(
+        'done: {
+            if k == 1 {
+                break 'done view a
+            }
+            break 'done me(mk(4))
+        },
+        'done: {
+            if k == 1 {
+                break 'done me(mk(3))
+            }
+            break 'done view b
+        },
+    )
 }
 
 fn option(c: u64) -> u64 {

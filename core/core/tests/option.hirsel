@@ -12,6 +12,8 @@ fn borrowed_option_tags() -> bool {
     let absent_tags = tags(absent)
     let mut owned = option.unwrap(take present)
     list.push(mut owned, b'b')
-    present_tags == (true, false) && absent_tags == (false, true) && tags(Some(0u8)) == (true,
-        false) && owned == b"ab"
+    present_tags == (true, false)
+        && absent_tags == (false, true)
+        && tags(Some(0u8)) == (true, false)
+        && owned == b"ab"
 }

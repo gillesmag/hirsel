@@ -31,9 +31,12 @@ fn consume(take s: String, callback: fn(take String) -> u64) -> u64 {
 }
 
 fn take_mode() -> u64 {
-    consume("text", fn(take s) {
-        string.byte_len(s)
-    })
+    consume(
+        "text",
+        fn(take s) {
+            string.byte_len(s)
+        },
+    )
 }
 
 fn after[T](value: T, callback: fn(T) -> u64) -> u64 {
@@ -41,9 +44,12 @@ fn after[T](value: T, callback: fn(T) -> u64) -> u64 {
 }
 
 fn from_earlier_argument() -> u64 {
-    after(7u64, fn(n) {
-        n + 1
-    })
+    after(
+        7u64,
+        fn(n) {
+            n + 1
+        },
+    )
 }
 
 fn fold[A, T](xs: List[T], combine: fn(A, T) -> A, take init: A) -> A {
@@ -51,9 +57,13 @@ fn fold[A, T](xs: List[T], combine: fn(A, T) -> A, take init: A) -> A {
 }
 
 fn from_result() -> u64 {
-    fold((list.new() : List[u64]), fn(acc, x) {
-        acc + x
-    }, 0)
+    fold(
+        (list.new() : List[u64]),
+        fn(acc, x) {
+            acc + x
+        },
+        0,
+    )
 }
 
 fn apply[R](callback: fn(u64) -> R) -> R {
@@ -61,15 +71,17 @@ fn apply[R](callback: fn(u64) -> R) -> R {
 }
 
 fn open_result(pick: bool) -> u64 {
-    let n = apply(if pick {
-        fn(x) -> u64 {
-            x + 1
-        }
-    } else {
-        fn(x) {
-            x + 2
-        }
-    })
+    let n = apply(
+        if pick {
+            fn(x) -> u64 {
+                x + 1
+            }
+        } else {
+            fn(x) {
+                x + 2
+            }
+        },
+    )
     n
 }
 
@@ -78,9 +90,12 @@ fn apply_pair[V](pair: (fn(u64) -> u64, V)) -> u64 {
 }
 
 fn nested_callback() -> u64 {
-    apply_pair((fn(x) {
-        x + 1
-    }, true))
+    apply_pair((
+        fn(x) {
+            x + 1
+        },
+        true,
+    ))
 }
 
 fn apply_array[R](callbacks: Inline[fn(u64) -> R, 1]) -> R {
@@ -88,8 +103,10 @@ fn apply_array[R](callbacks: Inline[fn(u64) -> R, 1]) -> R {
 }
 
 fn array_callback() -> u64 {
-    let n = apply_array([fn(x) -> u64 {
-        x + 1
-    }])
+    let n = apply_array([
+        fn(x) -> u64 {
+            x + 1
+        },
+    ])
     n
 }

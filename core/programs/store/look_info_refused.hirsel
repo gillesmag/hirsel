@@ -1,8 +1,14 @@
 // G2: CallInfo is available only through mut Tx, never in a look.
 pub fn rejected(read_handle: store.Reader, s: store.Snapshot) -> bool waits {
-    let answer = store.look(read_handle, s, None, (), fn(tx, unused_env) -> store.CallInfo {
-        store.info(mut tx)
-    })
+    let answer = store.look(
+        read_handle,
+        s,
+        None,
+        (),
+        fn(tx, unused_env) -> store.CallInfo {
+            store.info(mut tx)
+        },
+    )
     false
 }
 

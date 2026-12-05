@@ -29,14 +29,16 @@ fn unchanged() -> u64 {
 }
 
 fn rejected() -> u64 {
-    let r = isolate(fn() -> Result[u64, Capacity] {
-        let ys = b"01234567890123456789012345678901"
-        bound bytes 17 {
-            let mut xs = b"abcd"
-            append(mut xs, ys)
-            999u64
-        }
-    })
+    let r = isolate(
+        fn() -> Result[u64, Capacity] {
+            let ys = b"01234567890123456789012345678901"
+            bound bytes 17 {
+                let mut xs = b"abcd"
+                append(mut xs, ys)
+                999u64
+            }
+        },
+    )
     match caught(take r) {
         Some(e) => e.requested * 100 + e.available,
         None => 0

@@ -16,14 +16,14 @@ fn l102_g_options() -> Result[OpenPlan, Error] {
     overrides.writer_pin_bytes = Some(34471936u64)
     overrides.cache_bytes = Some(56u64 * 1048576u64)
     overrides.dirty_bytes = Some(262144u64)
-    let first = bind_settings(Directory, 2147483648u64, overrides) ?=> |_| Missing(
-        "L102 (g) sizing")
+    let first = bind_settings(Directory, 2147483648u64, overrides)
+        ?=> |_| Missing("L102 (g) sizing")
     overrides.pager_task_bytes = Some(first.pager_task_bytes)
     // First promotion needs the live seed in addition to the pager and 64 MiB.
     // Fund AP15's 12-byte keys and stored bytes, plus a page for the small
     // schema and its sparse index entry.
-    let seed_bytes = L102_G_SEED_ROWS * capture.stored_row_charge(12, L102_G_VALUE + 6) +
-        manifest.PAGE_LIMIT
+    let seed_bytes = L102_G_SEED_ROWS * capture.stored_row_charge(12, L102_G_VALUE + 6)
+        + manifest.PAGE_LIMIT
     overrides.resident_limit = Some(tiered_plan_reserve(first) + L102_G_ROOM + seed_bytes)
     Ok(bind_settings(Directory, 2147483648u64, overrides) ?=> |_| Missing("L102 (g) sizing"))
 }
@@ -44,15 +44,32 @@ fn l102_wide(k: u64, _v: Bytes) -> Result[List[u64], Capacity] {
     Ok(take keys)
 }
 
-fn l102_g_declare(mut db: Db, mode: Mode, with_wide: bool) -> Result[(Index[u64, u64, Bytes, ()],
-    Option[Index[u64, u64, Bytes, ()]]), Error] waits {
+fn l102_g_declare(
+    mut db: Db,
+    mode: Mode,
+    with_wide: bool,
+) -> Result[(Index[u64, u64, Bytes, ()], Option[Index[u64, u64, Bytes, ()]]), Error] waits {
     let mut decl = declare(db, mode)?
     let mut wide_decl = declare_table(mut decl, "wide", std.codec.key_u64(), std.codec.of_bytes())?
-    let sparse = index(mut decl, mut wide_decl, "by_s", Many, code.describe(l102_sparse),
-        std.codec.key_u64())?
+    let sparse = index(
+        mut decl,
+        mut wide_decl,
+        "by_s",
+        Many,
+        code.describe(l102_sparse),
+        std.codec.key_u64(),
+    )?
     let dense: Option[Index[u64, u64, Bytes, ()]] = if with_wide {
-        Some(index(mut decl, mut wide_decl, "by_w", Many, code.describe(l102_wide),
-            std.codec.key_u64())?)
+        Some(
+            index(
+                mut decl,
+                mut wide_decl,
+                "by_w",
+                Many,
+                code.describe(l102_wide),
+                std.codec.key_u64(),
+            )?,
+        )
     } else {
         None
     }
@@ -63,21 +80,31 @@ fn l102_g_declare(mut db: Db, mode: Mode, with_wide: bool) -> Result[(Index[u64,
 
 fn l102_g_put(mut db: Db, t: Table[u64, Bytes], from: u64, to: u64) -> Result[(), Error] waits {
     let fixture: Table[u64, Bytes] = clone(t)
-    let Committed(_) = run(mut db, Some(100000000u64), copy_env((fixture, from, to)), fn(mut tx: Tx,
-        env: (Table[u64, Bytes], u64, u64)) -> Result[(), Error] {
-        for k in env.1 .. env.2 {
-            put(mut tx, env.0, k, install_fixture_bytes(L102_G_VALUE, 120u8))?
-        }
-        Ok(())
-    })? else {
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        Some(100000000u64),
+        copy_env((fixture, from, to)),
+        fn(mut tx: Tx, env: (Table[u64, Bytes], u64, u64)) -> Result[(), Error] {
+            for k in env.1 .. env.2 {
+                put(mut tx, env.0, k, install_fixture_bytes(L102_G_VALUE, 120u8))?
+            }
+            Ok(())
+        },
+    )? else {
         fail("L102 (g): a seed write did not commit")
     }
     Ok(())
 }
 
 // `name` is Public, still Memory, and holds exactly the model's extraction.
-fn l102_g_index(db: Db, ix: Index[u64, u64, Bytes, ()], name: String, sparse: bool) -> Result[(),
-    Error] waits {
+fn l102_g_index(
+    db: Db,
+    ix: Index[u64, u64, Bytes, ()],
+    name: String,
+    sparse: bool,
+) -> Result[(), Error] waits {
     let Public = lix_state(db, name)? else {
         fail("L102 (g): the index is not Public")
     }
@@ -89,11 +116,17 @@ fn l102_g_index(db: Db, ix: Index[u64, u64, Bytes, ()], name: String, sparse: bo
             list.push(mut model, (k % 7u64, k))
         }
     }
-    let Seen(Seen(value: Ok(true), ..)) = look(reader(db, READER_PIN_MIN)?, snapshot(db), Some(
-        100000000u64), (copy_env(ix), take model), fn(tx: Tx, input: (Index[u64, u64, Bytes, ()],
-        List[(u64, u64)])) -> Result[bool, Error] {
-        exact_index_entries(tx, input.0, clone(input.1))
-    })? else {
+    let Seen(
+        Seen(value: Ok(true), ..),
+    ) = look(
+        reader(db, READER_PIN_MIN)?,
+        snapshot(db),
+        Some(100000000u64),
+        (copy_env(ix), take model),
+        fn(tx: Tx, input: (Index[u64, u64, Bytes, ()], List[(u64, u64)])) -> Result[bool, Error] {
+            exact_index_entries(tx, input.0, clone(input.1))
+        },
+    )? else {
         fail("L102 (g): the index differs from the model's extraction")
     }
     Ok(())
@@ -120,8 +153,10 @@ fn l102_g_seed(mut db: Db) -> Result[Index[u64, u64, Bytes, ()], Error] waits {
     let Backfilling(_) = lix_state(db, "by_s")? else {
         fail("L102 (g): the fixture must leave by_s Backfilling")
     }
-    if failure_result_from_rep(transfer.table_is_tiered(pages.holder_heads(
-        db.holders)[0].roots.collections, sparse.id))? {
+    if failure_result_from_rep(transfer.table_is_tiered(
+        pages.holder_heads(db.holders)[0].roots.collections,
+        sparse.id,
+    ))? {
         fail("L102 (g): by_s must stay Memory when wide is made Tiered")
     }
     Ok(sparse)
@@ -135,15 +170,21 @@ fn l102_g_seed(mut db: Db) -> Result[Index[u64, u64, Bytes, ()], Error] waits {
 // `by_s` is still Public and equal (F3), as is `by_w`, before and after
 // reopen. Red on main: `Tiered(Migrate)` at the declaration.
 @test
-fn test_l102_hot_memory_index(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l102_hot_memory_index(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let alone = disk_test_directory(d)
     let mut db = open_funded(tasks, alone, c, r, l102_g_options()?)?
     let _ = l102_g_seed(mut db)?
     let (rebuilt, _) = l102_g_declare(mut db, Migrate, false)?
     l102_g_index(db, rebuilt, string.from("by_s"), true)?
-    if failure_result_from_rep(transfer.table_is_tiered(pages.holder_heads(
-        db.holders)[0].roots.collections, rebuilt.id))? {
+    if failure_result_from_rep(transfer.table_is_tiered(
+        pages.holder_heads(db.holders)[0].roots.collections,
+        rebuilt.id,
+    ))? {
         fail("L102 (g): the rebuild made by_s Tiered")
     }
     close(take db)?
@@ -176,8 +217,14 @@ fn test_l102_hot_memory_index(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
 // The preview's release: `by_v` added on the Tiered `rows`.
 fn l102_preview_indexed(mut decl: Declare) -> Result[(), Error] {
     let mut rows_decl = declare_table(mut decl, "rows", std.codec.key_u64(), std.codec.of_u64())?
-    let _ = index(mut decl, mut rows_decl, "by_v", Many, code.describe(crash_value),
-        std.codec.key_u64())?
+    let _ = index(
+        mut decl,
+        mut rows_decl,
+        "by_v",
+        Many,
+        code.describe(crash_value),
+        std.codec.key_u64(),
+    )?
     let _ = finish(mut decl, take rows_decl)?
     let other_decl = declare_table(mut decl, "other", std.codec.key_u64(), std.codec.of_u64())?
     let _ = finish(mut decl, take other_decl)?
@@ -198,8 +245,11 @@ fn l102_deferred(plan: EvolutionPlan, name: String, ix: Option[String]) -> bool 
     for step in plan.steps {
         if let Builds(built) = step {
             builds = builds + 1
-            right = built.deferred == Some(500u64) && built.read == 0u64 && built.written == 0u64 &&
-                built.table == name && built.index == ix
+            right = built.deferred == Some(500u64)
+                && built.read == 0u64
+                && built.written == 0u64
+                && built.table == name
+                && built.index == ix
         }
     }
     builds == 1u64 && right
@@ -212,8 +262,12 @@ fn l102_deferred(plan: EvolutionPlan, name: String, ix: Option[String]) -> bool 
 // The preview does not move the head, list an owner-3 pin or change a file,
 // and `rows` still holds its model rows. Red on main: `Tiered(Migrate)`.
 @test
-fn test_l102_preview_deferred(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_l102_preview_deferred(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let directory = disk_test_directory(d)
     let mut db = open_funded(tasks, directory, c, r, hot_options(0)?)?
     let _ = hot_seed(mut db, 500)?
@@ -223,8 +277,9 @@ fn test_l102_preview_deferred(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     if !l102_deferred(indexed, string.from("rows"), Some(string.from("by_v"))) {
         fail("L102 preview: the index on the Tiered table is not one Deferred(500) backfill")
     }
-    if head != version(snapshot(db)) || l102_owner3_pin(db) || !refusal_directory_unchanged(
-        directory, before) {
+    if head != version(snapshot(db))
+        || l102_owner3_pin(db)
+        || !refusal_directory_unchanged(directory, before) {
         fail("L102 preview: the preview changed the store")
     }
     hot_rows(mut db, string.from("rows"), 500)?

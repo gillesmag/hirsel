@@ -1,8 +1,13 @@
 // Sealed-tail cursor rewrite (STORE-SPEC §12.11.11 M4/M6).
-fn stream_sealed_publish(mut client: s3.Client, mut register: history.HistoryRegister,
-    authority: Bytes, mut buffers: history.HistoryBuffers, has_entry: bool,
-    take next_attach: Option[format.Attach], deadline: u64) -> Result[SettleOutcome,
-    types.Failure] waits {
+fn stream_sealed_publish(
+    mut client: s3.Client,
+    mut register: history.HistoryRegister,
+    authority: Bytes,
+    mut buffers: history.HistoryBuffers,
+    has_entry: bool,
+    take next_attach: Option[format.Attach],
+    deadline: u64,
+) -> Result[SettleOutcome, types.Failure] waits {
     let mut candidate = history.register_head(register)
     if has_entry {
         let next_pos = history.history_next_id(candidate.entry.seq)?
@@ -10,17 +15,31 @@ fn stream_sealed_publish(mut client: s3.Client, mut register: history.HistoryReg
         pager.history_fill_key(mut buffers.key, "e-", candidate.entry)
         list.clear(mut buffers.compare)
         types.capacity(list.try_reserve(mut buffers.compare, list.len(buffers.packet)))?
-        history.history_create(mut client, buffers.key, mut buffers.packet, mut buffers.compare,
-            deadline)?
+        history.history_create(
+            mut client,
+            buffers.key,
+            mut buffers.packet,
+            mut buffers.compare,
+            deadline,
+        )?
     }
-    let written = history.publish_register_head(mut client, mut register, candidate, authority,
-        take next_attach, mut buffers, deadline)?
+    let written = history.publish_register_head(
+        mut client,
+        mut register,
+        candidate,
+        authority,
+        take next_attach,
+        mut buffers,
+        deadline,
+    )?
     match take written {
         HistoryApplied(_) => Ok(SettleApplied),
         HistoryConflict(_) => {
             history.history_require_serving_head(buffers.witness, client)?
-            let (take moved, take moved_attach) = history.history_decode_head_attach(
-                buffers.witness)?
+            let (
+                take moved,
+                take moved_attach,
+            ) = history.history_decode_head_attach(buffers.witness)?
             if moved.head.pair.epoch > history.register_head(register).pair.epoch {
                 let cutoff = match history.register_attach(register) {
                     Some(a) => match a.live {
@@ -38,19 +57,31 @@ fn stream_sealed_publish(mut client: s3.Client, mut register: history.HistoryReg
     }
 }
 
-fn stream_sealed_step_attach(base: format.Attach, cursor_seq: u64, cursor_frame: u32, next_pos: u64,
-    drop_first: bool) -> Result[format.Attach, types.Failure] {
-    let mut out: List[format.SealedTail] = manifest.disk_allocation(scoped fn() -> Result[List[
-        format.SealedTail], types.Failure] {
-        Ok(list.with_capacity(list.len(base.sealed)))
-    })?
+fn stream_sealed_step_attach(
+    base: format.Attach,
+    cursor_seq: u64,
+    cursor_frame: u32,
+    next_pos: u64,
+    drop_first: bool,
+) -> Result[format.Attach, types.Failure] {
+    let mut out: List[
+        format.SealedTail,
+    ] = manifest.disk_allocation(
+        scoped fn() -> Result[List[format.SealedTail], types.Failure] {
+            Ok(list.with_capacity(list.len(base.sealed)))
+        },
+    )?
     let n = list.len(base.sealed)
     for i in 0u64 .. n {
         let st = base.sealed[i]
         if i == 0 {
             if !drop_first {
-                let moved = format.StreamRef(sid: st.tail.sid, inc: st.tail.inc,
-                    from_seq: cursor_seq, from_frame: cursor_frame)
+                let moved = format.StreamRef(
+                    sid: st.tail.sid,
+                    inc: st.tail.inc,
+                    from_seq: cursor_seq,
+                    from_frame: cursor_frame,
+                )
                 list.push(mut out, format.SealedTail(tail: moved, cutoff: st.cutoff, at: next_pos))
             }
         } else {
@@ -60,82 +91,146 @@ fn stream_sealed_step_attach(base: format.Attach, cursor_seq: u64, cursor_frame:
     Ok(format.Attach(settles: base.settles + 1, live: base.live, sealed: take out))
 }
 
-fn stream_sealed_tail_epoch(mut client: s3.Client, mut buffers: TailBuffers, root: String,
-    st: format.SealedTail, store: types.StoreKey, deadline: u64) -> Result[u64,
-    types.Failure] waits {
+fn stream_sealed_tail_epoch(
+    mut client: s3.Client,
+    mut buffers: TailBuffers,
+    root: String,
+    st: format.SealedTail,
+    store: types.StoreKey,
+    deadline: u64,
+) -> Result[u64, types.Failure] waits {
     let dir = stream_key(root, stream_dir(st.tail.sid))
     let mut cut_name = string.with_capacity(48)
     format.stream_batch_key(mut cut_name, st.tail.inc, st.cutoff)
     let cut_key = stream_key(dir, cut_name)
-    stream_at_root(mut client, scoped fn(mut c: s3.Client) -> Result[u64, types.Failure] waits {
-        if let None = stream_tail_range(mut c, cut_key, 0, format.STREAM_INDEX_PROBE,
-            mut buffers.index, deadline)? {
-            return Error(format.disk_fault(cut_key, 0, Absent))
-        }
-        let mut batch_index = match manifest.stream_batch_head(cut_key, buffers.index, st.tail.sid,
-            st.tail.inc, st.cutoff)? {
-            Rows(take found) => take found,
-            Term(_, _) => return Error(format.disk_fault(cut_key, 72, Malformed)),
-        }
-        if list.len(buffers.index) < batch_index.byte_len {
-            if let None = stream_tail_range(mut c, cut_key, 0, batch_index.byte_len,
-                mut buffers.index, deadline)? {
+    stream_at_root(
+        mut client,
+        scoped fn(mut c: s3.Client) -> Result[u64, types.Failure] waits {
+            if let None = stream_tail_range(
+                mut c,
+                cut_key,
+                0,
+                format.STREAM_INDEX_PROBE,
+                mut buffers.index,
+                deadline,
+            )? {
                 return Error(format.disk_fault(cut_key, 0, Absent))
             }
-            batch_index = match manifest.stream_batch_head(cut_key, buffers.index, st.tail.sid,
-                st.tail.inc, st.cutoff)? {
+            let mut batch_index = match manifest.stream_batch_head(
+                cut_key,
+                buffers.index,
+                st.tail.sid,
+                st.tail.inc,
+                st.cutoff,
+            )? {
                 Rows(take found) => take found,
                 Term(_, _) => return Error(format.disk_fault(cut_key, 72, Malformed)),
             }
-        }
-        for row in batch_index.rows {
-            if types.same(row.store.hi, row.store.lo, store.hi, store.lo) {
-                return Ok(row.epoch)
+            if list.len(buffers.index) < batch_index.byte_len {
+                if let None = stream_tail_range(
+                    mut c,
+                    cut_key,
+                    0,
+                    batch_index.byte_len,
+                    mut buffers.index,
+                    deadline,
+                )? {
+                    return Error(format.disk_fault(cut_key, 0, Absent))
+                }
+                batch_index = match manifest.stream_batch_head(
+                    cut_key,
+                    buffers.index,
+                    st.tail.sid,
+                    st.tail.inc,
+                    st.cutoff,
+                )? {
+                    Rows(take found) => take found,
+                    Term(_, _) => return Error(format.disk_fault(cut_key, 72, Malformed)),
+                }
             }
-        }
-        Error(format.disk_fault(cut_key, 0, Malformed))
-    })
+            for row in batch_index.rows {
+                if types.same(row.store.hi, row.store.lo, store.hi, store.lo) {
+                    return Ok(row.epoch)
+                }
+            }
+            Error(format.disk_fault(cut_key, 0, Malformed))
+        },
+    )
 }
 
-fn stream_sealed_fetch_slice(mut client: s3.Client, mut buffers: TailBuffers, key: String,
-    sid: types.HostStreamIdRep, inc: u64, seq: u64, store: types.StoreKey, tail_epoch: u64,
-    deadline: u64) -> Result[Option[format.BatchRow], types.Failure] waits {
-    stream_at_root(mut client, scoped fn(mut c: s3.Client) -> Result[Option[format.BatchRow],
-        types.Failure] waits {
-        if let None = stream_tail_range(mut c, key, 0, format.STREAM_INDEX_PROBE, mut buffers.index,
-            deadline)? {
-            return Error(format.disk_fault(key, 0, Absent))
-        }
-        let mut batch_index = match manifest.stream_batch_head(key, buffers.index, sid, inc, seq)? {
-            Rows(take found) => take found,
-            Term(_, _) => return Error(format.disk_fault(key, 72, Malformed)),
-        }
-        if list.len(buffers.index) < batch_index.byte_len {
-            if let None = stream_tail_range(mut c, key, 0, batch_index.byte_len, mut buffers.index,
-                deadline)? {
+fn stream_sealed_fetch_slice(
+    mut client: s3.Client,
+    mut buffers: TailBuffers,
+    key: String,
+    sid: types.HostStreamIdRep,
+    inc: u64,
+    seq: u64,
+    store: types.StoreKey,
+    tail_epoch: u64,
+    deadline: u64,
+) -> Result[Option[format.BatchRow], types.Failure] waits {
+    stream_at_root(
+        mut client,
+        scoped fn(mut c: s3.Client) -> Result[Option[format.BatchRow], types.Failure] waits {
+            if let None = stream_tail_range(
+                mut c,
+                key,
+                0,
+                format.STREAM_INDEX_PROBE,
+                mut buffers.index,
+                deadline,
+            )? {
                 return Error(format.disk_fault(key, 0, Absent))
             }
-            batch_index = match manifest.stream_batch_head(key, buffers.index, sid, inc, seq)? {
+            let mut batch_index = match manifest.stream_batch_head(
+                key,
+                buffers.index,
+                sid,
+                inc,
+                seq,
+            )? {
                 Rows(take found) => take found,
                 Term(_, _) => return Error(format.disk_fault(key, 72, Malformed)),
             }
-        }
-        for row in batch_index.rows {
-            if types.same(row.store.hi, row.store.lo, store.hi, store.lo) && row.epoch ==
-                tail_epoch {
-                if row.len == 0 {
-                    return Error(format.disk_fault(key, row.offset, Malformed))
+            if list.len(buffers.index) < batch_index.byte_len {
+                if let None = stream_tail_range(
+                    mut c,
+                    key,
+                    0,
+                    batch_index.byte_len,
+                    mut buffers.index,
+                    deadline,
+                )? {
+                    return Error(format.disk_fault(key, 0, Absent))
                 }
-                if let None = stream_tail_range(mut c, key, row.offset, row.offset + row.len,
-                    mut buffers.slice, deadline)? {
-                    return Error(format.disk_fault(key, row.offset, Absent))
+                batch_index = match manifest.stream_batch_head(key, buffers.index, sid, inc, seq)? {
+                    Rows(take found) => take found,
+                    Term(_, _) => return Error(format.disk_fault(key, 72, Malformed)),
                 }
-                format.stream_slice_check(key, row, buffers.slice)?
-                return Ok(Some(row))
             }
-        }
-        Ok(None)
-    })
+            for row in batch_index.rows {
+                if types.same(row.store.hi, row.store.lo, store.hi, store.lo)
+                    && row.epoch == tail_epoch {
+                    if row.len == 0 {
+                        return Error(format.disk_fault(key, row.offset, Malformed))
+                    }
+                    if let None = stream_tail_range(
+                        mut c,
+                        key,
+                        row.offset,
+                        row.offset + row.len,
+                        mut buffers.slice,
+                        deadline,
+                    )? {
+                        return Error(format.disk_fault(key, row.offset, Absent))
+                    }
+                    format.stream_slice_check(key, row, buffers.slice)?
+                    return Ok(Some(row))
+                }
+            }
+            Ok(None)
+        },
+    )
 }
 
 // Rewrites every sealed tail in `history.register_attach(register).sealed` in order as GROUP
@@ -143,9 +238,16 @@ fn stream_sealed_fetch_slice(mut client: s3.Client, mut buffers: TailBuffers, ke
 // `sealed[0].tail.(from_seq, from_frame)` past the frames the entry holds, sets
 // `at` of every remaining sealed entry to the new head position, and drops
 // `sealed[0]` with its last frame.
-pub fn stream_settle_sealed_core(mut client: s3.Client, mut register: history.HistoryRegister,
-    authority: Bytes, mut buffers: history.HistoryBuffers, root: String, op_ms: u64,
-    group_bytes: u64, group_commits: u64) -> Result[SettleOutcome, types.Failure] waits {
+pub fn stream_settle_sealed_core(
+    mut client: s3.Client,
+    mut register: history.HistoryRegister,
+    authority: Bytes,
+    mut buffers: history.HistoryBuffers,
+    root: String,
+    op_ms: u64,
+    group_bytes: u64,
+    group_commits: u64,
+) -> Result[SettleOutcome, types.Failure] waits {
     let mut tail_bufs = stream_tail_buffers()?
     // Unbounded: settles sealed tails until none remain.
     loop forever {
@@ -158,8 +260,14 @@ pub fn stream_settle_sealed_core(mut client: s3.Client, mut register: history.Hi
         }
         let store = history.register_head(register).store
         let due_ep = s3.deadline_after_ms(client, op_ms)
-        let tail_epoch = stream_sealed_tail_epoch(mut client, mut tail_bufs, root, st, store,
-            due_ep)?
+        let tail_epoch = stream_sealed_tail_epoch(
+            mut client,
+            mut tail_bufs,
+            root,
+            st,
+            store,
+            due_ep,
+        )?
         let dir = stream_key(root, stream_dir(st.tail.sid))
         let mut entry_frames = 0u64
         let mut entry_bytes = 0u64
@@ -171,8 +279,17 @@ pub fn stream_settle_sealed_core(mut client: s3.Client, mut register: history.Hi
             format.stream_batch_key(mut name, st.tail.inc, seq)
             let key = stream_key(dir, name)
             let due = s3.deadline_after_ms(client, op_ms)
-            let fetched = stream_sealed_fetch_slice(mut client, mut tail_bufs, key, st.tail.sid,
-                st.tail.inc, seq, store, tail_epoch, due)?
+            let fetched = stream_sealed_fetch_slice(
+                mut client,
+                mut tail_bufs,
+                key,
+                st.tail.sid,
+                st.tail.inc,
+                seq,
+                store,
+                tail_epoch,
+                due,
+            )?
             if let Some(row) = fetched {
                 let skip: u64 = if seq == st.tail.from_seq {
                     int.widen(st.tail.from_frame)
@@ -186,24 +303,42 @@ pub fn stream_settle_sealed_core(mut client: s3.Client, mut register: history.Hi
                     let frame = manifest.disk_frame_bytes(key, batch_ctx, tail_bufs.slice, at)?
                     if fidx >= skip {
                         if frame.kind == 0x0040 {
-                            if frame.end - frame.payload != 24 || format.read_le(tail_bufs.slice,
-                                frame.payload, 8) != tail_epoch {
+                            if frame.end - frame.payload != 24
+                                || format.read_le(tail_bufs.slice, frame.payload, 8) != tail_epoch {
                                 return Error(format.disk_fault(key, row.offset + at, Malformed))
                             }
                         } else if frame.kind == 0x0011 || frame.kind == 0x0013 {
                             let width = frame.end - at
-                            if entry_frames > 0 && (entry_frames >= group_commits || entry_bytes +
-                                width > group_bytes) {
+                            if entry_frames > 0
+                                && (
+                                    entry_frames >= group_commits
+                                        || entry_bytes + width > group_bytes
+                                ) {
                                 let next_pos = history.history_next_id(
-                                    history.register_head(register).entry.seq)?
+                                    history.register_head(register).entry.seq,
+                                )?
                                 let step_attach = match history.register_attach(register) {
-                                    Some(cur) => stream_sealed_step_attach(cur, cursor_seq,
-                                        cursor_frame, next_pos, false)?,
+                                    Some(
+                                        cur,
+                                    ) => stream_sealed_step_attach(
+                                        cur,
+                                        cursor_seq,
+                                        cursor_frame,
+                                        next_pos,
+                                        false,
+                                    )?,
                                     None => return Ok(SettleNotApplied),
                                 }
                                 let pub_due = s3.deadline_after_ms(client, op_ms)
-                                match stream_sealed_publish(mut client, mut register, authority,
-                                    mut buffers, true, Some(take step_attach), pub_due)? {
+                                match stream_sealed_publish(
+                                    mut client,
+                                    mut register,
+                                    authority,
+                                    mut buffers,
+                                    true,
+                                    Some(take step_attach),
+                                    pub_due,
+                                )? {
                                     SettleApplied => (),
                                     other => return Ok(other),
                                 }
@@ -211,18 +346,28 @@ pub fn stream_settle_sealed_core(mut client: s3.Client, mut register: history.Hi
                                 entry_bytes = 0
                             }
                             if entry_frames == 0 {
-                                let group_ctx = history_group_context(
-                                    history.register_head(register))?
-                                history.history_packet_header(mut buffers.packet, group_ctx,
+                                let group_ctx = history_group_context(history.register_head(
+                                    register,
+                                ))?
+                                history.history_packet_header(
+                                    mut buffers.packet,
+                                    group_ctx,
                                     history.register_head(register).pair.epoch,
                                     history.register_head(register).authority_kind,
-                                    history.register_head(register).entry)?
+                                    history.register_head(register).entry,
+                                )?
                             }
                             let group_ctx = history_group_context(history.register_head(register))?
-                            types.capacity(list.try_reserve(mut buffers.packet, width +
-                                format.BINDING_BYTES))?
-                            history_group_append(mut buffers.packet, group_ctx,
-                                list.slice(tail_bufs.slice, at, frame.end))?
+                            types
+                                .capacity(list.try_reserve(
+                                mut buffers.packet,
+                                width + format.BINDING_BYTES,
+                            ))?
+                            history_group_append(
+                                mut buffers.packet,
+                                group_ctx,
+                                list.slice(tail_bufs.slice, at, frame.end),
+                            )?
                             entry_frames += 1
                             entry_bytes += width
                             if fidx + 1 < row.frames {
@@ -233,8 +378,11 @@ pub fn stream_settle_sealed_core(mut client: s3.Client, mut register: history.Hi
                                 cursor_frame = 0
                             }
                         } else {
-                            return Error(format.disk_fault(key, row.offset + at,
-                                Kind(int.widen(frame.kind))))
+                            return Error(format.disk_fault(
+                                key,
+                                row.offset + at,
+                                Kind(int.widen(frame.kind)),
+                            ))
                         }
                     }
                     fidx += 1
@@ -256,8 +404,15 @@ pub fn stream_settle_sealed_core(mut client: s3.Client, mut register: history.Hi
             None => return Ok(SettleNotApplied),
         }
         let pub_due = s3.deadline_after_ms(client, op_ms)
-        match stream_sealed_publish(mut client, mut register, authority, mut buffers, entry_frames >
-            0, Some(take done_attach), pub_due)? {
+        match stream_sealed_publish(
+            mut client,
+            mut register,
+            authority,
+            mut buffers,
+            entry_frames > 0,
+            Some(take done_attach),
+            pub_due,
+        )? {
             SettleApplied => (),
             other => return Ok(other),
         }
@@ -265,15 +420,32 @@ pub fn stream_settle_sealed_core(mut client: s3.Client, mut register: history.Hi
 }
 
 // Collect only this Place's frames after its settlement cursor in the batch.
-fn reclaim_batch_packs(mut client: s3.Client, mut buffers: TailBuffers, root: String,
-    tail: format.StreamRef, seq: u64, store: types.StoreKey, epoch: u64, mut keep: Map[String, ()],
-    deadline: u64) -> Result[(), types.Failure] waits {
+fn reclaim_batch_packs(
+    mut client: s3.Client,
+    mut buffers: TailBuffers,
+    root: String,
+    tail: format.StreamRef,
+    seq: u64,
+    store: types.StoreKey,
+    epoch: u64,
+    mut keep: Map[String, ()],
+    deadline: u64,
+) -> Result[(), types.Failure] waits {
     let dir = stream_key(root, stream_dir(tail.sid))
     let mut name = string.with_capacity(48)
     format.stream_batch_key(mut name, tail.inc, seq)
     let key = stream_key(dir, name)
-    let row = stream_sealed_fetch_slice(mut client, mut buffers, key, tail.sid, tail.inc, seq,
-        store, epoch, deadline)?
+    let row = stream_sealed_fetch_slice(
+        mut client,
+        mut buffers,
+        key,
+        tail.sid,
+        tail.inc,
+        seq,
+        store,
+        epoch,
+        deadline,
+    )?
     if let Some(found) = row {
         let skip: u64 = if seq == tail.from_seq {
             int.widen(tail.from_frame)
@@ -287,12 +459,18 @@ fn reclaim_batch_packs(mut client: s3.Client, mut buffers: TailBuffers, root: St
             let frame = manifest.disk_frame_bytes(key, ctx, buffers.slice, at)?
             if frame.kind == 0x0011 && i >= skip {
                 let mut refs: List[Arc[format.DirectBlob]] = list.new()
-                manifest.commit_direct_blobs(key,
-                    list.slice(buffers.slice, frame.payload, frame.end), mut refs)?
+                manifest.commit_direct_blobs(
+                    key,
+                    list.slice(buffers.slice, frame.payload, frame.end),
+                    mut refs,
+                )?
                 for place in refs {
                     types.capacity(map.try_reserve(mut keep, 1))?
-                    map.insert(mut keep,
-                        history.history_read_key("p-", manifest.direct_history_ref(place))?, ())
+                    map.insert(
+                        mut keep,
+                        history.history_read_key("p-", manifest.direct_history_ref(place))?,
+                        (),
+                    )
                 }
             }
             at = frame.end
@@ -305,20 +483,41 @@ fn reclaim_batch_packs(mut client: s3.Client, mut buffers: TailBuffers, root: St
     Ok(())
 }
 
-pub fn reclaim_attached_packs(mut client: s3.Client, head: history.HistoryHead,
-    attach: format.Attach, root: String, batches: List[u64], mut keep: Map[String, ()],
-    deadline: u64) -> Result[(), types.Failure] waits {
+pub fn reclaim_attached_packs(
+    mut client: s3.Client,
+    head: history.HistoryHead,
+    attach: format.Attach,
+    root: String,
+    batches: List[u64],
+    mut keep: Map[String, ()],
+    deadline: u64,
+) -> Result[(), types.Failure] waits {
     if list.len(attach.sealed) == 0 && list.len(batches) == 0 {
         return Ok(())
     }
     let mut buffers = stream_tail_buffers()?
     for st in attach.sealed {
-        let epoch = stream_sealed_tail_epoch(mut client, mut buffers, root, st, head.store,
-            deadline)?
+        let epoch = stream_sealed_tail_epoch(
+            mut client,
+            mut buffers,
+            root,
+            st,
+            head.store,
+            deadline,
+        )?
         let mut seq = st.tail.from_seq
         loop limit int.saturating_sub(st.cutoff, seq) + 1 {
-            reclaim_batch_packs(mut client, mut buffers, root, st.tail, seq, head.store, epoch,
-                mut keep, deadline)?
+            reclaim_batch_packs(
+                mut client,
+                mut buffers,
+                root,
+                st.tail,
+                seq,
+                head.store,
+                epoch,
+                mut keep,
+                deadline,
+            )?
             if seq == st.cutoff {
                 break
             }
@@ -328,8 +527,17 @@ pub fn reclaim_attached_packs(mut client: s3.Client, head: history.HistoryHead,
     if let Some(tail) = attach.live {
         for seq in batches {
             if seq >= tail.from_seq {
-                reclaim_batch_packs(mut client, mut buffers, root, tail, seq, head.store,
-                    head.pair.epoch, mut keep, deadline)?
+                reclaim_batch_packs(
+                    mut client,
+                    mut buffers,
+                    root,
+                    tail,
+                    seq,
+                    head.store,
+                    head.pair.epoch,
+                    mut keep,
+                    deadline,
+                )?
             }
         }
         // Undecided current-epoch writes are above the captured installed

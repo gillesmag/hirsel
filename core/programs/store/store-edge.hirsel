@@ -4,12 +4,23 @@ pub opaque type Edge[A, B]: shareable + send {
     source_key: std.codec.Key[A]
 }
 
-pub fn declare_edge[A, B: shareable](mut d: Declare, name: String, index_name: String,
-    take pair_key: std.codec.Key[(A, B)], take source_key: std.codec.Key[A],
-    take target_key: std.codec.Key[B]) -> Result[Edge[A, B], Error] {
+pub fn declare_edge[A, B: shareable](
+    mut d: Declare,
+    name: String,
+    index_name: String,
+    take pair_key: std.codec.Key[(A, B)],
+    take source_key: std.codec.Key[A],
+    take target_key: std.codec.Key[B],
+) -> Result[Edge[A, B], Error] {
     let mut t = declare_table(mut d, name, take pair_key, std.codec.of_unit())?
-    let targets = index(mut d, mut t, index_name, Many, code.describe(edge_target),
-        take target_key)?
+    let targets = index(
+        mut d,
+        mut t,
+        index_name,
+        Many,
+        code.describe(edge_target),
+        take target_key,
+    )?
     Ok(Edge(table: finish(mut d, take t)?, targets: take targets, source_key: take source_key))
 }
 
@@ -28,17 +39,27 @@ pub fn edge_delete[A, B](mut tx: Tx, edge: Edge[A, B], pair: (A, B)) -> Result[b
     delete(mut tx, edge.table, pair)
 }
 
-pub fn edge_out[A, B](tx: Tx, edge: Edge[A, B], source: A) -> Result[TxRows[(A, B), ()],
-    Error] in tx {
+pub fn edge_out[A, B](
+    tx: Tx,
+    edge: Edge[A, B],
+    source: A,
+) -> Result[TxRows[(A, B), ()], Error] in tx {
     edge_out_prefix(tx, edge, source, edge.source_key)
 }
 
-pub fn edge_out_prefix[A, B, Q](tx: Tx, edge: Edge[A, B], source: Q, take key: std.codec.Key[Q]) ->
-    Result[TxRows[(A, B), ()], Error] in tx {
+pub fn edge_out_prefix[A, B, Q](
+    tx: Tx,
+    edge: Edge[A, B],
+    source: Q,
+    take key: std.codec.Key[Q],
+) -> Result[TxRows[(A, B), ()], Error] in tx {
     range_prefix(tx, edge.table, source, key)
 }
 
-pub fn edge_in[A, B: shareable](tx: Tx, edge: Edge[A, B], target: B) -> Result[IndexRows[(A, B),
-    ()], Error] in tx {
+pub fn edge_in[A, B: shareable](
+    tx: Tx,
+    edge: Edge[A, B],
+    target: B,
+) -> Result[IndexRows[(A, B), ()], Error] in tx {
     lookup(tx, edge.targets, Included(clone(target)), Included(clone(target)))
 }

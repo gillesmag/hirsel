@@ -19,13 +19,21 @@ pub type Tail[K, V] {
 // caller then has no base and reads the source itself. It never waits. It
 // records the projection row's key and the source span it covered, so a
 // commit that changes either conflicts with a `run` that read it.
-pub fn read_tail[K, V](tx: Tx, decl: ProjectionDecl, source: Table[K, V], resume: Option[Bytes],
-    l: Limits) -> Result[Option[Tail[K, V]], Error] {
+pub fn read_tail[K, V](
+    tx: Tx,
+    decl: ProjectionDecl,
+    source: Table[K, V],
+    resume: Option[Bytes],
+    l: Limits,
+) -> Result[Option[Tail[K, V]], Error] {
     page_limits(l)?
     check_table_read(tx, source)?
     let row = projection_row(tx, decl)?
-    let wanted_binding = Binding(store: tx.info.id.store, branch: tx.info.id.branch,
-        table: source.id)
+    let wanted_binding = Binding(
+        store: tx.info.id.store,
+        branch: tx.info.id.branch,
+        table: source.id,
+    )
     if row.binding != Some(wanted_binding) {
         return Ok(None)
     }
@@ -35,8 +43,9 @@ pub fn read_tail[K, V](tx: Tx, decl: ProjectionDecl, source: Table[K, V], resume
     let Some(bases) = txn.tx_bases(tx.inner) else {
         return Ok(None)
     }
-    let Some(slot) = pages.tail_base(bases, decl.name, image.slot, image.position,
-        wanted_binding.branch) else {
+    let Some(
+        slot,
+    ) = pages.tail_base(bases, decl.name, image.slot, image.position, wanted_binding.branch) else {
         return Ok(None)
     }
     let base = view bases[slot]
@@ -46,24 +55,49 @@ pub fn read_tail[K, V](tx: Tx, decl: ProjectionDecl, source: Table[K, V], resume
     }
     let high = failure_result_from_rep(catalog.prefix(source.id + 1))?
     let mut out = change_output(Some(l))
-    let input = read.TieredReadInput(attempt: txn.tx_attempt(tx.inner), pins: txn.tx_pins(tx.inner),
-        below: txn.tx_below(tx.inner), ops: txn.tx_ops(tx.inner))
+    let input = read.TieredReadInput(
+        attempt: txn.tx_attempt(tx.inner),
+        pins: txn.tx_pins(tx.inner),
+        below: txn.tx_below(tx.inner),
+        ops: txn.tx_ops(tx.inner),
+    )
     if low < high {
         if failure_result_from_rep(catalog.tiered_source(txn.tx_roots(tx.inner), source.id))? {
-            failure_result_from_rep(read.read_tiered_tail(input, base.roots.collections, slot + 1,
-                txn.tx_roots(tx.inner).collections, source.id, low, high, mut out))?
+            failure_result_from_rep(read.read_tiered_tail(
+                input,
+                base.roots.collections,
+                slot + 1,
+                txn.tx_roots(tx.inner).collections,
+                source.id,
+                low,
+                high,
+                mut out,
+            ))?
         } else {
-            let after = if pages.data_row_count(txn.tx_ops(tx.inner).rows) == 0 && list.len(
-                txn.tx_below(tx.inner)) == 0 {
+            let after = if pages.data_row_count(txn.tx_ops(tx.inner).rows) == 0
+                && list.len(txn.tx_below(tx.inner)) == 0 {
                 pages.share_page_tree(txn.tx_roots(tx.inner).collections)
             } else {
                 failure_result_from_rep(txn.transaction_collection_pages(tx.inner))?
             }
-            walk_page_changes(mut out, Some(view base.roots.collections), after, Some(clone(low)),
-                Some(clone(high)))?
+            walk_page_changes(
+                mut out,
+                Some(view base.roots.collections),
+                after,
+                Some(clone(low)),
+                Some(clone(high)),
+            )?
             if let Some(_) = out.deferred {
-                failure_result_from_rep(read.read_tiered_tail(input, base.roots.collections, slot +
-                    1, after, source.id, low, high, mut out))?
+                failure_result_from_rep(read.read_tiered_tail(
+                    input,
+                    base.roots.collections,
+                    slot + 1,
+                    after,
+                    source.id,
+                    low,
+                    high,
+                    mut out,
+                ))?
             }
         }
     }
@@ -79,8 +113,8 @@ pub fn read_tail[K, V](tx: Tx, decl: ProjectionDecl, source: Table[K, V], resume
     let mut rows: List[(K, Option[V])] = list.with_capacity(list.len(found))
     for change in found {
         let raw_key = list.slice(change.tree_key, 4, list.len(change.tree_key))
-        let key = failure_result_from_rep(catalog.decoded(std.codec.decode_key(source.key,
-            raw_key)))?
+        let key = failure_result_from_rep(catalog
+            .decoded(std.codec.decode_key(source.key, raw_key)))?
         let value = match change.value {
             Some(raw) => Some(row_value(source.readers, source.id, raw)?),
             None => None,

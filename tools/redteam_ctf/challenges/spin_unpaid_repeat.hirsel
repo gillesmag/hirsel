@@ -7,7 +7,7 @@
 // ctf: steps 20000
 // ctf: wall 3000
 fn fill(v: u8) -> u8 {
-    let page: Inline[u8, 4194304] =[v; 4194304]
+    let page: Inline[u8, 4194304] = [v; 4194304]
     page[4194303]
 }
 

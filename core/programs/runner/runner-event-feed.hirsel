@@ -6,22 +6,30 @@ type FeedRead[H, K, R, P] {
     steps: u64,
 }
 
-pub fn feed_key[H: send, K: codec, R: codec, P](definition: Feed[H, K, R, P], declared: Slots[H]) ->
-    Result[Bytes, std.codec.EncodeError] {
+pub fn feed_key[H: send, K: codec, R: codec, P](
+    definition: Feed[H, K, R, P],
+    declared: Slots[H],
+) -> Result[Bytes, std.codec.EncodeError] {
     let topic: std.codec.Codec[K] = std.codec.of()
     let value: std.codec.Codec[R] = std.codec.of()
     let result_schema = event_result_schema(value, declared, definition.payload)?
     let args_fp = std.codec.schema_fingerprint(topic)?
-    Ok(entry_key(code.identity(definition.admit), args_fp, std.codec.fingerprint_of(result_schema),
-        None))
+    Ok(entry_key(
+        code.identity(definition.admit),
+        args_fp,
+        std.codec.fingerprint_of(result_schema),
+        None,
+    ))
 }
 
 pub fn feed_payload[H, K, R, P](definition: Feed[H, K, R, P]) -> std.codec.Codec[P] {
     definition.payload
 }
 
-fn read_feed[H: inert, K: codec, R: codec, P](tx: store.Tx, input: FeedRead[H, K, R, P]) -> Result[
-    Answer[Bytes], Outcome] {
+fn read_feed[H: inert, K: codec, R: codec, P](
+    tx: store.Tx,
+    input: FeedRead[H, K, R, P],
+) -> Result[Answer[Bytes], Outcome] {
     let key_codec: std.codec.Codec[K] = std.codec.of()
     let key = std.codec.decode(key_codec, input.topic) ?=> |e| Refused(Malformed(bad(e)))
     let size = std.codec.encoded_len(key_codec, key) ?=> |_| Failed(Raised(5u32))
@@ -33,8 +41,8 @@ fn read_feed[H: inert, K: codec, R: codec, P](tx: store.Tx, input: FeedRead[H, K
     if canonical != input.topic {
         return Error(Refused(Malformed(bad(Invalid(0u64)))))
     }
-    let access = code.callable(input.definition.admit)(tx, input.handles, input.caller,
-        take key) ?=> |problem| Failed(OutOfBytes(capacity_room(problem)))
+    let access = code.callable(input.definition.admit)(tx, input.handles, input.caller, take key)
+        ?=> |problem| Failed(OutOfBytes(capacity_room(problem)))
     let Allow(Answer(value: take value, covers: take selected)) = take access else {
         return Error(Refused(NotAllowed))
     }
@@ -43,36 +51,74 @@ fn read_feed[H: inert, K: codec, R: codec, P](tx: store.Tx, input: FeedRead[H, K
     Ok(Answer(value: take value_bytes, covers: take selected))
 }
 
-pub fn event[G: send, H: shareable + inert + send, K: codec, R: codec, P](mut r: Registry[G, H],
-    definition: Feed[H, K, R, P], take declared: Slots[H], n: u64, s: u64) -> Result[(),
-    RegisterError] {
+pub fn event[G: send, H: shareable + inert + send, K: codec, R: codec, P](
+    mut r: Registry[G, H],
+    definition: Feed[H, K, R, P],
+    take declared: Slots[H],
+    n: u64,
+    s: u64,
+) -> Result[(), RegisterError] {
     if n == 0u64 || s == 0u64 {
         return Error(Bounds)
     }
     let mark = code.identity(definition.admit)
     let ca: std.codec.Codec[K] = std.codec.of()
-    let (take key, take description) = entry_described(scoped fn() -> Result[(Bytes, Exported),
-        RegisterError] {
-        for existing in r.t.exported {
-            if existing.described.kind == Event && existing.described.identity == mark {
-                return Error(AlreadyRegistered(clone(mark)))
+    let (
+        take key,
+        take description,
+    ) = entry_described(
+        scoped fn() -> Result[(Bytes, Exported), RegisterError] {
+            for existing in r.t.exported {
+                if existing.described.kind == Event && existing.described.identity == mark {
+                    return Error(AlreadyRegistered(clone(mark)))
+                }
             }
-        }
-        let cr: std.codec.Codec[R] = std.codec.of()
-        let result_schema = event_result_schema(cr, declared, definition.payload) ?=> |_| Bounds
-        Ok(described_result(mark, code.revision(definition.admit), Event, None, ca,
-            take result_schema) ?=> |_| Bounds)
-    })?
+            let cr: std.codec.Codec[R] = std.codec.of()
+            let result_schema = event_result_schema(cr, declared, definition.payload) ?=> |_| Bounds
+            Ok(
+                described_result(
+                    mark,
+                    code.revision(definition.admit),
+                    Event,
+                    None,
+                    ca,
+                    take result_schema,
+                )
+                    ?=> |_| Bounds,
+            )
+        },
+    )?
     let go = fn(h: H, caller: Caller, arg: Bytes, steps: u64, look: QueryLook) -> Queried waits {
         run_feed_body(definition, h, caller, arg, steps, look)
     }
-    let adapter: StaticFn[fn(BoundEvent[H, K, R, P], Slots[H], PackedRead[H]) -> Result[Queried,
-        RegisterError] waits] = bound_adapter(bound_event)
-    let row = packed_row(QueryAdapter(descriptor_word(adapter)),
-        BoundEvent(feed: definition, n: n, s: s), n, s)
-    insert(mut r, take key, mark, take description, Query(n, s, QueryEntry(by_caller: true,
-        bindings: None, ephemeral: None, slots: box.new(take declared), run: Body(take go))),
-        Some(checked_argument(ca, n, s)), take row)
+    let adapter: StaticFn[
+        fn(BoundEvent[H, K, R, P], Slots[H], PackedRead[H]) -> Result[Queried, RegisterError] waits,
+    ] = bound_adapter(bound_event)
+    let row = packed_row(
+        QueryAdapter(descriptor_word(adapter)),
+        BoundEvent(feed: definition, n: n, s: s),
+        n,
+        s,
+    )
+    insert(
+        mut r,
+        take key,
+        mark,
+        take description,
+        Query(
+            n,
+            s,
+            QueryEntry(
+                by_caller: true,
+                bindings: None,
+                ephemeral: None,
+                slots: box.new(take declared),
+                run: Body(take go),
+            ),
+        ),
+        Some(checked_argument(ca, n, s)),
+        take row,
+    )
 }
 
 type BoundEvent[H, K, R, P]: send {
@@ -81,23 +127,50 @@ type BoundEvent[H, K, R, P]: send {
     s: u64,
 }
 
-fn bound_event[H: shareable + inert + send, K: codec, R: codec, P](capture: BoundEvent[H, K, R, P],
-    declared: Slots[H], operands: PackedRead[H]) -> Result[Queried, RegisterError] waits {
-    (operands.execute)(declared, operands.access, operands.reader, operands.handles,
-        operands.author, operands.raw, capture.n, capture.s, operands.newest, operands.prior,
-        operands.rows, operands.old, scoped fn(h: H, caller: Caller, raw: Bytes, steps: u64,
-        look: QueryLook) -> Queried waits {
-        run_feed_body(capture.feed, h, caller, raw, steps, look)
-    })
+fn bound_event[H: shareable + inert + send, K: codec, R: codec, P](
+    capture: BoundEvent[H, K, R, P],
+    declared: Slots[H],
+    operands: PackedRead[H],
+) -> Result[Queried, RegisterError] waits {
+    (operands.execute)(
+        declared,
+        operands.access,
+        operands.reader,
+        operands.handles,
+        operands.author,
+        operands.raw,
+        capture.n,
+        capture.s,
+        operands.newest,
+        operands.prior,
+        operands.rows,
+        operands.old,
+        scoped fn(h: H, caller: Caller, raw: Bytes, steps: u64, look: QueryLook) -> Queried waits {
+            run_feed_body(capture.feed, h, caller, raw, steps, look)
+        },
+    )
 }
 
-fn run_feed_body[H: shareable + inert + send, K: codec, R: codec, P](definition: Feed[H, K, R, P],
-    h: H, caller: Caller, raw: Bytes, steps: u64, look: QueryLook) -> Queried waits {
-    let env = FeedRead(definition: definition, handles: store.copy_env(h), caller: clone(caller),
-        topic: clone(raw), steps: steps)
-    look(scoped fn(tx: store.Tx) -> Result[Answer[Bytes], Outcome] {
-        read_feed(tx, env)
-    })
+fn run_feed_body[H: shareable + inert + send, K: codec, R: codec, P](
+    definition: Feed[H, K, R, P],
+    h: H,
+    caller: Caller,
+    raw: Bytes,
+    steps: u64,
+    look: QueryLook,
+) -> Queried waits {
+    let env = FeedRead(
+        definition: definition,
+        handles: store.copy_env(h),
+        caller: clone(caller),
+        topic: clone(raw),
+        steps: steps,
+    )
+    look(
+        scoped fn(tx: store.Tx) -> Result[Answer[Bytes], Outcome] {
+            read_feed(tx, env)
+        },
+    )
 }
 
 fn event_directory[G: send, H: shareable + inert + send](r: Registry[G, H]) -> EventDirectory {
@@ -107,8 +180,11 @@ fn event_directory[G: send, H: shareable + inert + send](r: Registry[G, H]) -> E
             let (_, _, _, take payload) = result.unwrap(decode_event_schema(row.described.result))
             let key = entry_key(row.described.identity, row.args_fp, row.result_fp, None)
             let number: u32 = int.narrow(option.unwrap(registered_ordinal(r, key)))
-            map.insert(mut entries, clone(row.described.identity),
-                EventDeclaration(number: number, schema: take payload))
+            map.insert(
+                mut entries,
+                clone(row.described.identity),
+                EventDeclaration(number: number, schema: take payload),
+            )
         }
     }
     arc.new(take entries)

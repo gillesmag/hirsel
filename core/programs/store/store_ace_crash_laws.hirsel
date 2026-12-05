@@ -43,14 +43,28 @@ fn ace_options(create: bool) -> OpenPlan {
     options
 }
 
-fn ace_declare(mut db: Db, mode: Mode, with_extra: bool) -> Result[(AceSchema, Ticket),
-    Error] waits {
+fn ace_declare(
+    mut db: Db,
+    mode: Mode,
+    with_extra: bool,
+) -> Result[(AceSchema, Ticket), Error] waits {
     let mut d = declare(db, mode)?
     let mut rows_decl = declare_table(mut d, "rows", std.codec.key_u64(), std.codec.of_bytes())?
-    let by_len = index(mut d, mut rows_decl, "by_len", Many, code.describe(ace_len_keys),
-        std.codec.key_u64())?
-    let by_parity = aggregate(mut d, mut rows_decl, "by_parity", code.describe(ace_parity_parts),
-        std.codec.key_u64())?
+    let by_len = index(
+        mut d,
+        mut rows_decl,
+        "by_len",
+        Many,
+        code.describe(ace_len_keys),
+        std.codec.key_u64(),
+    )?
+    let by_parity = aggregate(
+        mut d,
+        mut rows_decl,
+        "by_parity",
+        code.describe(ace_parity_parts),
+        std.codec.key_u64(),
+    )?
     let rows = finish(mut d, take rows_decl)?
     let counter = declare_cell(mut d, "counter", std.codec.of_u64())?
     let events = declare_log(mut d, "events", std.codec.of_u64(), Forever)?
@@ -84,9 +98,19 @@ fn ace_blob_val(step: u64) -> Bytes {
 }
 
 fn ace_empty_state() -> AceState {
-    AceState(row_a: None, row_b: None, counter: None, log_first: 0u64, log_next: 0u64,
-        log_vals: list.new(), has_pin: false, pin_row_a: None, has_branch: false,
-        branch_row_a: None, has_extra: false)
+    AceState(
+        row_a: None,
+        row_b: None,
+        counter: None,
+        log_first: 0u64,
+        log_next: 0u64,
+        log_vals: list.new(),
+        has_pin: false,
+        pin_row_a: None,
+        has_branch: false,
+        branch_row_a: None,
+        has_extra: false,
+    )
 }
 
 fn ace_copy_opt_bytes(value: Option[Bytes]) -> Option[Bytes] {
@@ -142,11 +166,17 @@ fn ace_model_step(mut state: AceState, op: String, step: u64) -> Result[(), Exit
 }
 
 fn ace_states_equal(left: AceState, right: AceState) -> bool {
-    left.row_a == right.row_a && left.row_b == right.row_b && left.counter == right.counter &&
-        left.log_first == right.log_first && left.log_next == right.log_next && left.log_vals ==
-        right.log_vals && left.has_pin == right.has_pin && left.pin_row_a == right.pin_row_a &&
-        left.has_branch == right.has_branch && left.branch_row_a == right.branch_row_a &&
-        left.has_extra == right.has_extra
+    left.row_a == right.row_a
+        && left.row_b == right.row_b
+        && left.counter == right.counter
+        && left.log_first == right.log_first
+        && left.log_next == right.log_next
+        && left.log_vals == right.log_vals
+        && left.has_pin == right.has_pin
+        && left.pin_row_a == right.pin_row_a
+        && left.has_branch == right.has_branch
+        && left.branch_row_a == right.branch_row_a
+        && left.has_extra == right.has_extra
 }
 
 fn ace_parse_ops(scenario: String) -> Result[List[String], Exit] {
@@ -201,8 +231,14 @@ fn ace_init(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] wait
     close(take db)
 }
 
-fn ace_write(d: Dir, c: Clock, r: Random, tasks: Tasks, ops: List[String], out: Stdout) -> Result[
-    (), Error] waits {
+fn ace_write(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    ops: List[String],
+    out: Stdout,
+) -> Result[(), Error] waits {
     let mut db = open_funded(tasks, d, c, r, ace_options(false))?
     let (take schema, _) = ace_declare(mut db, Open, false)?
     let mut last_ticket: Option[Ticket] = None
@@ -212,40 +248,56 @@ fn ace_write(d: Dir, c: Clock, r: Random, tasks: Tasks, ops: List[String], out: 
         let op = string.from(ops[idx])
         if op == "put_a" {
             let val = ace_inline_val(step, 1u8)
-            let res = run(mut db, None, (copy_env(schema.rows), copy_env(val)), fn(mut tx, env) ->
-                Result[(), Error] {
-                put(mut tx, env.0, 0u64, env.1)
-            })?
+            let res = run(
+                mut db,
+                None,
+                (copy_env(schema.rows), copy_env(val)),
+                fn(mut tx, env) -> Result[(), Error] {
+                    put(mut tx, env.0, 0u64, env.1)
+                },
+            )?
             let Committed(done) = take res else {
                 return Error(MigrationFault)
             }
             last_ticket = Some(done.ticket)
         } else if op == "put_b" {
             let val = ace_inline_val(step, 2u8)
-            let res = run(mut db, None, (copy_env(schema.rows), copy_env(val)), fn(mut tx, env) ->
-                Result[(), Error] {
-                put(mut tx, env.0, 1u64, env.1)
-            })?
+            let res = run(
+                mut db,
+                None,
+                (copy_env(schema.rows), copy_env(val)),
+                fn(mut tx, env) -> Result[(), Error] {
+                    put(mut tx, env.0, 1u64, env.1)
+                },
+            )?
             let Committed(done) = take res else {
                 return Error(MigrationFault)
             }
             last_ticket = Some(done.ticket)
         } else if op == "del_a" {
-            let res = run(mut db, None, copy_env(schema.rows), fn(mut tx, rows) -> Result[(),
-                Error] {
-                let _ = delete(mut tx, rows, 0u64)?
-                Ok(())
-            })?
+            let res = run(
+                mut db,
+                None,
+                copy_env(schema.rows),
+                fn(mut tx, rows) -> Result[(), Error] {
+                    let _ = delete(mut tx, rows, 0u64)?
+                    Ok(())
+                },
+            )?
             let Committed(done) = take res else {
                 return Error(MigrationFault)
             }
             last_ticket = Some(done.ticket)
         } else if op == "blob" {
             let val = ace_blob_val(step)
-            let res = run(mut db, None, (copy_env(schema.rows), copy_env(val)), fn(mut tx, env) ->
-                Result[(), Error] {
-                put(mut tx, env.0, 0u64, env.1)
-            })?
+            let res = run(
+                mut db,
+                None,
+                (copy_env(schema.rows), copy_env(val)),
+                fn(mut tx, env) -> Result[(), Error] {
+                    put(mut tx, env.0, 0u64, env.1)
+                },
+            )?
             let Committed(done) = take res else {
                 return Error(MigrationFault)
             }
@@ -275,10 +327,15 @@ fn ace_write(d: Dir, c: Clock, r: Random, tasks: Tasks, ops: List[String], out: 
         } else if op == "put_branch" {
             let b = option.unwrap(branch(db, "b"))
             let val = ace_inline_val(step, 3u8)
-            let res = run_on(mut db, b, None, (copy_env(schema.rows), copy_env(val)), fn(mut tx,
-                env) -> Result[(), Error] {
-                put(mut tx, env.0, 0u64, env.1)
-            })?
+            let res = run_on(
+                mut db,
+                b,
+                None,
+                (copy_env(schema.rows), copy_env(val)),
+                fn(mut tx, env) -> Result[(), Error] {
+                    put(mut tx, env.0, 0u64, env.1)
+                },
+            )?
             let Committed(done) = take res else {
                 return Error(MigrationFault)
             }
@@ -291,31 +348,43 @@ fn ace_write(d: Dir, c: Clock, r: Random, tasks: Tasks, ops: List[String], out: 
             ace_ack(out, step)
         } else if op == "cell" {
             let val = step * 10u64
-            let res = run(mut db, None, (copy_env(schema.counter), val), fn(mut tx, env) -> Result[
-                (), Error] {
-                cell_set(mut tx, env.0, env.1)
-            })?
+            let res = run(
+                mut db,
+                None,
+                (copy_env(schema.counter), val),
+                fn(mut tx, env) -> Result[(), Error] {
+                    cell_set(mut tx, env.0, env.1)
+                },
+            )?
             let Committed(done) = take res else {
                 return Error(MigrationFault)
             }
             last_ticket = Some(done.ticket)
         } else if op == "log" {
             let val = step * 100u64
-            let res = run(mut db, None, (copy_env(schema.events), val), fn(mut tx, env) -> Result[
-                (), Error] {
-                let _ = append(mut tx, env.0, env.1)?
-                Ok(())
-            })?
+            let res = run(
+                mut db,
+                None,
+                (copy_env(schema.events), val),
+                fn(mut tx, env) -> Result[(), Error] {
+                    let _ = append(mut tx, env.0, env.1)?
+                    Ok(())
+                },
+            )?
             let Committed(done) = take res else {
                 return Error(MigrationFault)
             }
             last_ticket = Some(done.ticket)
         } else if op == "trim" {
-            let res = run(mut db, None, copy_env(schema.events), fn(mut tx, events) -> Result[(),
-                Error] {
-                let b = bounds(tx, events)?
-                trim_before(mut tx, events, b.next)
-            })?
+            let res = run(
+                mut db,
+                None,
+                copy_env(schema.events),
+                fn(mut tx, events) -> Result[(), Error] {
+                    let b = bounds(tx, events)?
+                    trim_before(mut tx, events, b.next)
+                },
+            )?
             let Committed(done) = take res else {
                 return Error(MigrationFault)
             }
@@ -383,17 +452,31 @@ fn ace_observe(mut db: Db) -> Result[AceState, Error] waits {
     if ix_count != expected_rows {
         fail("ACE index by_len count mismatch")
     }
-    let Seen(Seen(value: take t0_res, ..)) = look(rd, main_snap, None, copy_env(schema.by_parity),
+    let Seen(
+        Seen(value: take t0_res, ..),
+    ) = look(
+        rd,
+        main_snap,
+        None,
+        copy_env(schema.by_parity),
         fn(tx, agg) -> Result[Totals, Error] {
-        totals(tx, agg, 0u64)
-    })? else {
+            totals(tx, agg, 0u64)
+        },
+    )? else {
         return Error(MigrationFault)
     }
     let t0 = t0_res?
-    let Seen(Seen(value: take t1_res, ..)) = look(rd, main_snap, None, copy_env(schema.by_parity),
+    let Seen(
+        Seen(value: take t1_res, ..),
+    ) = look(
+        rd,
+        main_snap,
+        None,
+        copy_env(schema.by_parity),
         fn(tx, agg) -> Result[Totals, Error] {
-        totals(tx, agg, 1u64)
-    })? else {
+            totals(tx, agg, 1u64)
+        },
+    )? else {
         return Error(MigrationFault)
     }
     let t1 = t1_res?
@@ -419,9 +502,19 @@ fn ace_observe(mut db: Db) -> Result[AceState, Error] waits {
         },
         None => (false, None),
     }
-    Ok(AceState(row_a: take row_a, row_b: take row_b, counter, log_first: lb.first,
-        log_next: lb.next, log_vals: take log_vals, has_pin, pin_row_a: take pin_row_a, has_branch,
-        branch_row_a: take branch_row_a, has_extra))
+    Ok(AceState(
+        row_a: take row_a,
+        row_b: take row_b,
+        counter,
+        log_first: lb.first,
+        log_next: lb.next,
+        log_vals: take log_vals,
+        has_pin,
+        pin_row_a: take pin_row_a,
+        has_branch,
+        branch_row_a: take branch_row_a,
+        has_extra,
+    ))
 }
 
 fn ace_check_prefix(actual: AceState, ops: List[String], min_k: u64) -> Result[bool, Exit] {
@@ -440,8 +533,14 @@ fn ace_check_prefix(actual: AceState, ops: List[String], min_k: u64) -> Result[b
     Ok(false)
 }
 
-pub fn ace_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout) -> Result[
-    (), Exit] waits {
+pub fn ace_crash_main(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    argv: Args,
+    out: Stdout,
+) -> Result[(), Exit] waits {
     let phase = option.unwrap(args.get(argv, 0u64))
     let scenario = option.unwrap(args.get(argv, 1u64))
     let ops = ace_parse_ops(scenario)?
@@ -479,17 +578,25 @@ pub fn ace_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out
 }
 
 @test
-fn test_ace_model_oracle_smoke(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn test_ace_model_oracle_smoke(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let dir = disk_test_directory(d)
     ace_init(dir, c, r, tasks)?
     let mut db = open_funded(tasks, dir, c, r, ace_options(false))?
     let (take schema, _) = ace_declare(mut db, Open, false)?
     let val = ace_inline_val(1u64, 1u8)
-    let res = run(mut db, None, (copy_env(schema.rows), copy_env(val)), fn(mut tx, env) -> Result[
-        (), Error] {
-        put(mut tx, env.0, 0u64, env.1)
-    })?
+    let res = run(
+        mut db,
+        None,
+        (copy_env(schema.rows), copy_env(val)),
+        fn(mut tx, env) -> Result[(), Error] {
+            put(mut tx, env.0, 0u64, env.1)
+        },
+    )?
     let Committed(done) = take res else {
         return Error(MigrationFault)
     }

@@ -7,8 +7,11 @@
 /// Fails: Error(BuildError), no batch published. Prefix: the full reservation stays in r
 /// on error; success retains round8(used). Alloc: round8(n) in r. Cost: f plus publication.
 /// Ex: `std.arena.batch(r, 1024, fn(take w: Writer[SeqSpan[u64], in r]) -> Result[Child[SeqSpan[u64]], BuildError] { writer.close(take w) })`
-pub fn batch[T: streamable](r: Region, n: u64, f: scoped fn(take Writer[SeqSpan[T], in r]) ->
-    Result[Child[SeqSpan[T]], BuildError]) -> Result[SeqSpan[T] in r, BuildError] {
+pub fn batch[T: streamable](
+    r: Region,
+    n: u64,
+    f: scoped fn(take Writer[SeqSpan[T], in r]) -> Result[Child[SeqSpan[T]], BuildError],
+) -> Result[SeqSpan[T] in r, BuildError] {
     let b = build_stream_in(r, bytes n, f)?
     Ok(finish_trim(take b))
 }

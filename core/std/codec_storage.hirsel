@@ -48,8 +48,10 @@ pub fn enter(mut g: Graph, framed: Bytes, offset: u64) -> Option[(u64, Option[u6
     if at < n {
         return None
     }
-    list.push(mut g.nodes, Node(identity: clone(key), descriptor: list.new(), edges: list.new(),
-        nominal: false))
+    list.push(
+        mut g.nodes,
+        Node(identity: clone(key), descriptor: list.new(), edges: list.new(), nominal: false),
+    )
     g.current = Some(at)
     Some((at, parent))
 }
@@ -159,8 +161,12 @@ fn components(nodes: List[Node]) -> List[List[u64]] {
     take groups
 }
 
-fn append_node(mut data: Bytes, node: Node, local: List[Option[u64]], hashes: List[Inline[u8,
-    32]]) {
+fn append_node(
+    mut data: Bytes,
+    node: Node,
+    local: List[Option[u64]],
+    hashes: List[Inline[u8, 32]],
+) {
     let mut at: u64 = 0
     for edge in node.edges {
         list.append(mut data, list.slice(node.descriptor, at, edge.offset))
@@ -197,7 +203,7 @@ pub fn finish(g: Graph) -> Option[Inline[u8, 32]] {
     let mut hashes: List[Inline[u8, 32]] = list.with_capacity(n)
     let mut local: List[Option[u64]] = list.with_capacity(n)
     for i in 0u64 .. n {
-        list.push(mut hashes,[0; 32])
+        list.push(mut hashes, [0; 32])
         list.push(mut local, None)
     }
     let mut groups = components(g.nodes)
@@ -212,9 +218,12 @@ pub fn finish(g: Graph) -> Option[Inline[u8, 32]] {
             let _ = list.set(mut hashes, first, hash(domain, data))
             continue
         }
-        list.sort(mut members, scoped fn(a: u64, b: u64) -> Order {
-            list.compare_bytes(g.nodes[a].identity, g.nodes[b].identity)
-        })
+        list.sort(
+            mut members,
+            scoped fn(a: u64, b: u64) -> Order {
+                list.compare_bytes(g.nodes[a].identity, g.nodes[b].identity)
+            },
+        )
         let count = list.len(members)
         let mut data: Bytes = list.new()
         word(mut data, count, 4)
@@ -247,8 +256,11 @@ fn has_self_edge(edges: List[Edge], i: u64) -> bool noalloc {
     false
 }
 
-pub fn opaque_fingerprint(rev: Option[Inline[u8, 96]], smallest: u64, empty: bool) -> Option[Inline[
-    u8, 32]] {
+pub fn opaque_fingerprint(
+    rev: Option[Inline[u8, 96]],
+    smallest: u64,
+    empty: bool,
+) -> Option[Inline[u8, 32]] {
     let Some(raw) = rev else {
         return None
     }
@@ -257,11 +269,14 @@ pub fn opaque_fingerprint(rev: Option[Inline[u8, 96]], smallest: u64, empty: boo
         list.push(mut data, raw[i])
     }
     list.put_word_le(mut data, smallest)
-    list.push(mut data, if empty {
-        1u8
-    } else {
-        0u8
-    })
+    list.push(
+        mut data,
+        if empty {
+            1u8
+        } else {
+            0u8
+        },
+    )
     Some(hash("hirsel.codec-opaque.v1", data))
 }
 
@@ -277,12 +292,15 @@ pub fn opaque_key_fingerprint(rev: Option[Inline[u8, 96]]) -> Option[Inline[u8, 
 }
 
 /// The three 32-byte code revisions in order, or None when any is unavailable.
-pub fn revisions(encoder: Option[View[Bytes]], decoder: Option[View[Bytes]], describer: Option[View[
-    Bytes]]) -> Option[Inline[u8, 96]] noalloc {
+pub fn revisions(
+    encoder: Option[View[Bytes]],
+    decoder: Option[View[Bytes]],
+    describer: Option[View[Bytes]],
+) -> Option[Inline[u8, 96]] noalloc {
     let (Some(e), Some(d), Some(w)) = (encoder, decoder, describer) else {
         return None
     }
-    let mut out: Inline[u8, 96] =[0; 96]
+    let mut out: Inline[u8, 96] = [0; 96]
     for i in 0u64 .. 32u64 {
         out[i] = e[i]
         out[32 + i] = d[i]

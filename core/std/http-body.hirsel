@@ -70,16 +70,19 @@ pub opaque resource type ReadPermit: send {
 /// Requests one read slot under the handler deadline.
 pub fn read_slot(b: Responder, tasks: Tasks) -> Option[ReadPermit] waits {
     let (to, from): (Sender[ReadSignal], Receiver[ReadSignal]) = channel.new(1u64)
-    let control = ReadControl(inbox: channel.sender(b.read_control.inbox),
-        slot: b.read_control.slot)
+    let control = ReadControl(
+        inbox: channel.sender(b.read_control.inbox),
+        slot: b.read_control.slot,
+    )
     let mut permit = match ReadPermit(control: take control, armed: false, mark: None) {
         Ok(take ready) => take ready,
         Error(_) => return None,
     }
     let deadline = clamp_deadline(b.stop, b.handler_deadline)
     let timer = clock.alarm(tasks, b.clock, deadline, to, ReadExpired)
-    let admitted = if let Ok(()) = channel.try_send(b.read_control.inbox,
-        ReadSlot(b.read_control.slot, take to)) {
+    let admitted = if let Ok(
+        (),
+    ) = channel.try_send(b.read_control.inbox, ReadSlot(b.read_control.slot, take to)) {
         match channel.receive(from) {
             Ok(ReadGranted(true)) => true,
             _ => false
@@ -129,8 +132,7 @@ pub fn send_credit(take returned: Sender[()]) -> Result[SendCredit, Sender[()]] 
 
 /// Attaches the credit to an ordinary response until its write settles. A
 /// duplicate attachment refuses and keeps both credits with their owners.
-pub fn hold_send_credit(mut reply: Response, take credit: SendCredit) -> Result[(),
-    SendCredit] {
+pub fn hold_send_credit(mut reply: Response, take credit: SendCredit) -> Result[(), SendCredit] {
     if option.is_some(reply.send_credit) {
         return Error(take credit)
     }
@@ -194,8 +196,12 @@ fn body_piece(mut b: WireBody, max: u64) -> BodyPiece noalloc {
     }
 }
 
-fn refill_body(mut b: WireBody, max: u64, deadline: u64, timeout_status: u16) -> Result[(),
-    BodyError] waits {
+fn refill_body(
+    mut b: WireBody,
+    max: u64,
+    deadline: u64,
+    timeout_status: u16,
+) -> Result[(), BodyError] waits {
     let until = clamp_deadline(b.stop, deadline)
     if host.mono_ns(b.clock) >= until {
         return Error(body_fault(mut b, timeout_status))
@@ -257,8 +263,14 @@ fn begin_body(mut b: WireBody) -> Result[(u64, u16), BodyError] waits {
     }
     if b.expect_continue {
         let write_end = order.min(until, clock.deadline_after_ms(host.mono_ns(b.clock), b.write_ms))
-        let result = write_wire_until(mut b.writer, string.as_bytes(
-            "HTTP/1.1 100 Continue\r\n\r\n"), string.as_bytes(""), b.clock, write_end, b.stop)
+        let result = write_wire_until(
+            mut b.writer,
+            string.as_bytes("HTTP/1.1 100 Continue\r\n\r\n"),
+            string.as_bytes(""),
+            b.clock,
+            write_end,
+            b.stop,
+        )
         b.expect_continue = false
         if let Error(_) = result {
             b.output_failed = true
@@ -332,16 +344,18 @@ fn drain(mut b: WireBody, remaining: u64, deadline: u64) -> bool waits {
     if b.decoder.state == Finished {
         return true
     }
-    if b.expect_continue || b.decoder.state == Fixed && b.decoder.remaining > remaining ||
-        host.mono_ns(b.clock) >= deadline {
+    if b.expect_continue
+        || b.decoder.state == Fixed && b.decoder.remaining > remaining
+        || host.mono_ns(b.clock) >= deadline {
         return false
     }
     let mut budget = remaining
-    let mut reads = remaining / 8192 + if remaining % 8192 == 0 {
-        1
-    } else {
-        2
-    }
+    let mut reads = remaining / 8192
+        + if remaining % 8192 == 0 {
+            1
+        } else {
+            2
+        }
     loop {
         let input_at = b.input_at
         let scratch_at = b.scratch_at
@@ -393,11 +407,20 @@ fn next_upload(mut source: UploadSource, mut into: Bytes) -> Result[u64, BodyErr
 
 /// Relays the admitted body on a started upstream connection. A final response
 /// ends an incomplete upload, including a blocked client read or upstream write.
-pub fn relay_upload(mut b: Body, take upstream: http_client.Connection, tasks: Tasks,
-    take block: Bytes, response_max: u64) -> Result[http_client.Connection,
-    http_client.RelayError] waits {
-    let (to, lent): (Sender[Result[UploadSource, BodyError]], Receiver[Result[UploadSource,
-        BodyError]]) = channel.new(1)
+pub fn relay_upload(
+    mut b: Body,
+    take upstream: http_client.Connection,
+    tasks: Tasks,
+    take block: Bytes,
+    response_max: u64,
+) -> Result[http_client.Connection, http_client.RelayError] waits {
+    let (
+        to,
+        lent,
+    ): (
+        Sender[Result[UploadSource, BodyError]],
+        Receiver[Result[UploadSource, BodyError]],
+    ) = channel.new(1)
     let (back, restored): (Sender[WireBody], Receiver[WireBody]) = channel.new(1)
     let loan = UploadSource(body: None, returned: take back) ?=> |(cap, _)| Reservation(cap)
     let request = BodyLoan(source: take loan, deliver: take to, restore: take restored)

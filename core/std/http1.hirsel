@@ -73,9 +73,23 @@ pub type Cursor {
 /// Starts a request scan beside a fresh head. examined counts actual byte reads.
 /// Ex: `let mut cur = http1.cursor()`.
 pub fn cursor() -> Cursor noalloc {
-    Cursor(state: Leading, response: false, offset: 0, line_end: 0, line_start: 0, start: 0,
-        name_end: 0, value_start: 0, value_end: 0, part: 0, utf8_left: 0, utf8_low: 128,
-        utf8_high: 191, examined: 0, result: Partial)
+    Cursor(
+        state: Leading,
+        response: false,
+        offset: 0,
+        line_end: 0,
+        line_start: 0,
+        start: 0,
+        name_end: 0,
+        value_start: 0,
+        value_end: 0,
+        part: 0,
+        utf8_left: 0,
+        utf8_low: 128,
+        utf8_high: 191,
+        examined: 0,
+        result: Partial,
+    )
 }
 
 /// Starts a response scan, including any leading empty lines.
@@ -87,8 +101,12 @@ pub fn response_cursor() -> Cursor noalloc {
 }
 
 fn finish_field(mut h: Head, mut cur: Cursor) noalloc {
-    h.fields[h.count] = Header(name: Span(start: cur.start, end: cur.name_end), value: Span(
-        start: cur.value_start, end: cur.value_end))
+    h.fields[
+        h.count
+    ] = Header(
+        name: Span(start: cur.start, end: cur.name_end),
+        value: Span(start: cur.value_start, end: cur.value_end),
+    )
     h.count += 1
 }
 
@@ -118,8 +136,13 @@ fn target_byte(c: u8, mut cur: Cursor) -> bool noalloc {
 
 // The component owns its ASCII run until a separator, invalid byte, or
 // fragment boundary. Other token bytes use the full RFC 9110 classifier.
-fn scan_token(b: Bytes, first: u8, start: u64, limit: u64, separator: u8) -> (u64,
-    Progress) noalloc {
+fn scan_token(
+    b: Bytes,
+    first: u8,
+    start: u64,
+    limit: u64,
+    separator: u8,
+) -> (u64, Progress) noalloc {
     let mut c = first
     let mut next = start
     loop {
@@ -466,8 +489,16 @@ pub fn resume(b: Bytes, mut h: Head, mut cur: Cursor) -> Progress noalloc {
 /// Ex: `let mut h = http1.head()`.
 pub fn head() -> Head noalloc {
     let z = Span(start: 0, end: 0)
-    Head(method: z, target: z, version: 0, status: 0, reason: z, fields: [Header(name: z,
-        value: z); 64], count: 0, end: 0)
+    Head(
+        method: z,
+        target: z,
+        version: 0,
+        status: 0,
+        reason: z,
+        fields: [Header(name: z, value: z); 64],
+        count: 0,
+        end: 0,
+    )
 }
 
 /// Checks an Upgrade token with an optional protocol version.
@@ -490,9 +521,23 @@ pub fn valid_upgrade_protocol(protocol: Bytes) -> bool noalloc {
 
 /// Whether c is an RFC 9110 field-name token byte.
 pub fn token(c: u8) -> bool noalloc {
-    int.is_ascii_alpha(c) || int.is_ascii_digit(c) || c == 33 || c == 35 || c == 36 || c == 37 ||
-        c == 38 || c == 39 || c == 42 || c == 43 || c == 45 || c == 46 || c == 94 || c == 95 || c ==
-        96 || c == 124 || c == 126
+    int.is_ascii_alpha(c)
+        || int.is_ascii_digit(c)
+        || c == 33
+        || c == 35
+        || c == 36
+        || c == 37
+        || c == 38
+        || c == 39
+        || c == 42
+        || c == 43
+        || c == 45
+        || c == 46
+        || c == 94
+        || c == 95
+        || c == 96
+        || c == 124
+        || c == 126
 }
 
 /// Checks a nonempty field name and an opaque HTTP field value.
@@ -597,8 +642,11 @@ pub fn trim_ows(raw: Bytes) -> View[Bytes] in raw noalloc {
 fn weight(parameter: Bytes) -> Option[u16] noalloc {
     let p = trim_ows(parameter)
     let n = list.len(p)
-    if n < 3 || n > 7 || (p[0] != b'q' && p[0] != b'Q') || p[1] != b'=' || (p[2] != b'0' && p[2] !=
-        b'1') {
+    if n < 3
+        || n > 7
+        || (p[0] != b'q' && p[0] != b'Q')
+        || p[1] != b'='
+        || (p[2] != b'0' && p[2] != b'1') {
         return None
     }
     let whole = p[2] == b'1'
@@ -833,8 +881,11 @@ fn chunk_line(c: u8, mut d: http.Decoder) noalloc {
 }
 
 fn in_trailers(d: http.Decoder) -> bool noalloc {
-    d.state == TrailerStart || d.state == TrailerName || d.state == TrailerValue || d.state ==
-        TrailerLf || d.state == TrailerEndLf
+    d.state == TrailerStart
+        || d.state == TrailerName
+        || d.state == TrailerValue
+        || d.state == TrailerLf
+        || d.state == TrailerEndLf
 }
 
 fn trailer(c: u8, mut d: http.Decoder) noalloc {

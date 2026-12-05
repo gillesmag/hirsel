@@ -39,8 +39,13 @@ pub type Package: codec {
 fn check_package(p: Package, mut c: std.data.Check[Package]) -> () {
     if let Some(d) = p.deploy {
         if let None = p.program {
-            std.data.issue(mut c, "deploy.program", "Deploy requires Program",
-                std.data.path(p, "program"), None)
+            std.data.issue(
+                mut c,
+                "deploy.program",
+                "Deploy requires Program",
+                std.data.path(p, "program"),
+                None,
+            )
         }
         if let Some(problem) = deploy_problem(d) {
             std.data.issue(mut c, "deploy.policy", problem, std.data.path(p, "deploy"), None)
@@ -48,8 +53,13 @@ fn check_package(p: Package, mut c: std.data.Check[Package]) -> () {
     }
     if let Some(text) = p.description {
         if !single_line(text) {
-            std.data.issue(mut c, "package.description",
-                "description is not a nonempty single line", std.data.path(p, "description"), None)
+            std.data.issue(
+                mut c,
+                "package.description",
+                "description is not a nonempty single line",
+                std.data.path(p, "description"),
+                None,
+            )
         }
     }
 }
@@ -103,8 +113,13 @@ pub type Charge: codec = ChargeV1 | WorkspaceCharge
 pub type Dependency: codec =
     Toolchain(package: String, major: u32, authority: List[Capability])
     | Path(package: String, major: u32, path: String, authority: List[Capability])
-    | Published(package: String, major: u32, root: String, locator: Locator, authority: List[
-        Capability])
+    | Published(
+        package: String,
+        major: u32,
+        root: String,
+        locator: Locator,
+        authority: List[Capability],
+    )
     | Inherit
 
 pub type Selection: codec {
@@ -262,10 +277,21 @@ pub type Deploy: codec {
 pub type Serve: codec = Http(List[String]) | Stream(List[String]) | Turn(List[String], u32)
 
 pub type DeployClass: codec =
-    Class(param: String, template: Option[String], children: u64, memory_bytes: Option[u64],
-        retire: Disposition)
-    | Open(param: String, template: Option[String], templates: u32, children: u64,
-        memory_bytes: Option[u64], retire: Disposition)
+    Class(
+        param: String,
+        template: Option[String],
+        children: u64,
+        memory_bytes: Option[u64],
+        retire: Disposition,
+    )
+    | Open(
+        param: String,
+        template: Option[String],
+        templates: u32,
+        children: u64,
+        memory_bytes: Option[u64],
+        retire: Disposition,
+    )
 
 pub type Disposition: codec = Keep | Delete
 
@@ -324,8 +350,12 @@ pub type LockRow: codec {
 pub type LockRowKind: codec =
     Toolchain
     | Member(version: String, dir: String, exact_root: Option[String])
-    | Published(version: String, root: String, source: LockSource, tested: Option[List[
-        TestedOverride]])
+    | Published(
+        version: String,
+        root: String,
+        source: LockSource,
+        tested: Option[List[TestedOverride]],
+    )
 
 pub type LockSource: codec =
     Via(String)
@@ -345,8 +375,12 @@ fn check_lock(lock: Lock, mut c: std.data.Check[Lock]) -> () {
     let mut ordinal: u64 = 0
     for (id, row) in lock.packages {
         if let Some(problem) = lock_row_problem(mut keys, id, row) {
-            std.data.issue(mut c, "lock.row", "\(id): \(problem)",
-                std.data.path_at(lock, "packages.[]", ordinal), None)
+            std.data.issue(
+                mut c,
+                "lock.row", "\(id): \(problem)",
+                std.data.path_at(lock, "packages.[]", ordinal),
+                None,
+            )
         }
         ordinal += 1
     }
@@ -505,8 +539,8 @@ fn lock_dns(host: String, scoped_name: bool) -> bool {
     }
     let mut at: u64 = 0
     while let Some((label, next)) = std.string.next_split(host, at, ".") {
-        if !lock_label(label, 63, scoped_name) || (scoped_name && next > len && lock_digits(
-            label)) {
+        if !lock_label(label, 63, scoped_name)
+            || (scoped_name && next > len && lock_digits(label)) {
             return false
         }
         at = next
@@ -539,8 +573,9 @@ fn lock_version(version: String, major: u64) -> bool {
     let Some((b, c)) = std.string.split_once(rest, ".") else {
         return false
     }
-    lock_version_number(a) == Some(major) && lock_version_number(b) != None && lock_version_number(
-        c) != None
+    lock_version_number(a) == Some(major)
+        && lock_version_number(b) != None
+        && lock_version_number(c) != None
 }
 
 fn lock_version_number(text: String) -> Option[u64] {
@@ -604,8 +639,11 @@ fn lock_relative_path(path: String, git: bool) -> bool {
                 return false
             }
             for b in raw {
-                if !int.is_ascii_alpha(b) && !int.is_ascii_digit(b) && b != b'_' && b != b'.' &&
-                    b != b'-' {
+                if !int.is_ascii_alpha(b)
+                    && !int.is_ascii_digit(b)
+                    && b != b'_'
+                    && b != b'.'
+                    && b != b'-' {
                     return false
                 }
             }
@@ -645,8 +683,9 @@ fn lock_git_url(url: String) -> bool {
     let Some((authority, _)) = std.string.split_once(rest, "/") else {
         return false
     }
-    if std.string.contains(authority, "@") || std.string.contains(url, "?") || std.string.contains(
-        url, "#") {
+    if std.string.contains(authority, "@")
+        || std.string.contains(url, "?")
+        || std.string.contains(url, "#") {
         return false
     }
     let host = match std.string.rsplit_once(authority, ":") {
@@ -758,7 +797,8 @@ fn assets_problem(assets: List[Asset]) -> Option[String] {
         }
         if !asset_rel_path(entry.to) {
             return Some(
-                "asset `to` must be a plain relative path without leading `/`, `..`, or `\\`")
+                "asset `to` must be a plain relative path without leading `/`, `..`, or `\\`",
+            )
         }
         for prior in seen {
             if asset_overlaps(prior, entry.to) {
@@ -795,8 +835,9 @@ fn deploy_problem(d: Deploy) -> Option[String] {
             return Some("spread needs at least one region")
         }
         for label in regions {
-            if string.byte_len(label) > 128 || std.string.contains(label, "\u{2028}") ||
-                std.string.contains(label, "\u{2029}") {
+            if string.byte_len(label) > 128
+                || std.string.contains(label, "\u{2028}")
+                || std.string.contains(label, "\u{2029}") {
                 return Some("spread region must be a single line of at most 128 UTF-8 bytes")
             }
             if !single_line(label) || map.contains(seen, label) {
@@ -847,8 +888,11 @@ fn deploy_problem(d: Deploy) -> Option[String] {
                 (string.from(p), n, m)
             },
         }
-        if children == 0 || children > 4294967295u64 || memory == Some(0u64) || !single_line(
-            param) || map.contains(params, param) {
+        if children == 0
+            || children > 4294967295u64
+            || memory == Some(0u64)
+            || !single_line(param)
+            || map.contains(params, param) {
             return Some("invalid or duplicate Place class")
         }
         map.insert(mut params, take param, true)
@@ -878,8 +922,8 @@ fn deploy_problem(d: Deploy) -> Option[String] {
                 return Some("duplicate edge route")
             }
             for ((host, prior), private) in seen {
-                if host == route.hostname && edge_route_shadows(prior, private, path,
-                    route.policy.exposure == Private) {
+                if host == route.hostname
+                    && edge_route_shadows(prior, private, path, route.policy.exposure == Private) {
                     return Some("public route shadows a private prefix")
                 }
             }
@@ -904,8 +948,14 @@ fn member_name(name: String) -> bool {
         return false
     }
     for b in string.as_bytes(name) {
-        if !(int.is_ascii_alpha(b) || int.is_ascii_digit(b) || b == b'-' || b == b'.' || b ==
-            b'_' || b == b'~') {
+        if !(
+            int.is_ascii_alpha(b)
+                || int.is_ascii_digit(b)
+                || b == b'-'
+                || b == b'.'
+                || b == b'_'
+                || b == b'~'
+        ) {
             return false
         }
     }
@@ -925,7 +975,8 @@ fn stack_problem(s: Stack) -> Option[String] {
         }
         if let Some(recipe) = member.recipe {
             let mut digest: Bytes = list.new()
-            if string.byte_len(recipe) != 64 || !std.hex.decode(mut digest, string.as_bytes(recipe)) {
+            if string.byte_len(recipe) != 64
+                || !std.hex.decode(mut digest, string.as_bytes(recipe)) {
                 return Some("invalid attested member recipe")
             }
         }
@@ -955,7 +1006,8 @@ fn stack_problem(s: Stack) -> Option[String] {
                 }
                 if !granted || !single_line(scoped_name) {
                     return Some(
-                        "secret binding must name the Program parameter and its sealed host name")
+                        "secret binding must name the Program parameter and its sealed host name",
+                    )
                 }
             }
         }
@@ -988,8 +1040,8 @@ fn stack_problem(s: Stack) -> Option[String] {
                     return Some("conflicting stack member and deploy assets")
                 }
                 for i in 0u64 .. list.len(member_assets) {
-                    if member_assets[i].from != deploy_assets[i].from || member_assets[i].to !=
-                        deploy_assets[i].to {
+                    if member_assets[i].from != deploy_assets[i].from
+                        || member_assets[i].to != deploy_assets[i].to {
                         return Some("conflicting stack member and deploy assets")
                     }
                 }
@@ -1060,7 +1112,7 @@ fn stack_problem(s: Stack) -> Option[String] {
                     if let Some(grants) = child_program.grants {
                         for grant in grants {
                             let unsupported = match grant {
-                                Clock | Random | Tasks => None,
+                                    Clock | Random | Tasks => None,
                                 Dir(_) => Some("Dir"),
                                 ScopedDir(..) => Some("ScopedDir"),
                                 ReadOnlyDir(_) => Some("ReadOnlyDir"),
@@ -1079,7 +1131,9 @@ fn stack_problem(s: Stack) -> Option[String] {
                                 Telemetry => Some("Telemetry"),
                             }
                             if let Some(kind) = unsupported {
-                                return Some("open class template \(id) requests unsupported grant \(kind)")
+                                return Some(
+                                    "open class template \(id) requests unsupported grant \(kind)",
+                                )
                             }
                         }
                     }
@@ -1091,8 +1145,8 @@ fn stack_problem(s: Stack) -> Option[String] {
     }
     for (name, member) in s.members {
         // A Fixed reference wins over Open. An unreferenced Template still requires a recipe.
-        let may_omit = member.role == Template && option.copied(map.get(open_only, name)) == Some(
-            true)
+        let may_omit = member.role == Template
+            && option.copied(map.get(open_only, name)) == Some(true)
         if option.is_none(member.recipe) && !may_omit {
             return Some("stack member \(name) requires an attested recipe")
         }

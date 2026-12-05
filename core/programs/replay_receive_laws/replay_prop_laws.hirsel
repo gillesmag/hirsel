@@ -206,7 +206,7 @@ fn end_at(mut ops: List[Offer], context: u64) {
 // Each offset at which a mark changes words or falls off one of the three widths.
 fn probes(width: u64) -> List[u64] {
     let mut out: List[u64] = list.new()
-    for d in[1u64, 63u64, 64u64, 65u64, 99u64, 100u64, 127u64, 128u64, 129u64] {
+    for d in [1u64, 63u64, 64u64, 65u64, 99u64, 100u64, 127u64, 128u64, 129u64] {
         list.push(mut out, d)
     }
     list.push(mut out, width - 1)
@@ -243,11 +243,12 @@ fn walk(mut ops: List[Offer], context: u64, from: u64, gaps: List[u64], width: u
 /// The steps every case runs. `floor` is KID 5's; KID 6 has floor 0.
 fn directed_ops(width: u64, floor: u64, jump: u64) -> List[Offer] {
     let mut ops: List[Offer] = list.new()
-    let start = floor + if jump == 0 {
-        100u64
-    } else {
-        jump
-    }
+    let start = floor
+        + if jump == 0 {
+            100u64
+        } else {
+            jump
+        }
     // First packets. SFrame anchors its bound at the floor: start + 1 is TooFar there.
     // DTLS holds two early records, overflows the third, and drops a forged one.
     offer(mut ops, 0, start + 1, true)
@@ -270,8 +271,23 @@ fn directed_ops(width: u64, floor: u64, jump: u64) -> List[Offer] {
     // Interleave a walk on context 0 with one from index zero on context 1.
     let mut long: List[Offer] = list.new()
     let mut gaps: List[u64] = list.new()
-    for g in[0u64, 1u64, 63u64, 64u64, 65u64, 100u64, 127u64, 128u64, 129u64, width - 1u64, width,
-        width + 1u64, 9000u64, 32000u64, 70000u64] {
+    for g in [
+        0u64,
+        1u64,
+        63u64,
+        64u64,
+        65u64,
+        100u64,
+        127u64,
+        128u64,
+        129u64,
+        width - 1u64,
+        width,
+        width + 1u64,
+        9000u64,
+        32000u64,
+        70000u64,
+    ] {
         list.push(mut gaps, g)
     }
     walk(mut long, 0, top, gaps, width)
@@ -279,7 +295,7 @@ fn directed_ops(width: u64, floor: u64, jump: u64) -> List[Offer] {
     offer(mut short, 1, 0, true)
     offer(mut short, 1, 0, true)
     let mut small: List[u64] = list.new()
-    for g in[1u64, 64u64, 63u64, 128u64, 129u64, width] {
+    for g in [1u64, 64u64, 63u64, 128u64, 129u64, width] {
         list.push(mut small, g)
     }
     walk(mut short, 1, 0, small, width)
@@ -310,66 +326,81 @@ fn directed_ops(width: u64, floor: u64, jump: u64) -> List[Offer] {
 }
 
 fn show_replay_case(c: ReplayCase, mut out: String) {
-    string.push(mut out,
-        "width \(c.width), floor \(c.floor), jump \(c.jump), ops \(list.len(c.ops))")
+    string.push(
+        mut out, "width \(c.width), floor \(c.floor), jump \(c.jump), ops \(list.len(c.ops))",
+    )
 }
 
-const WIDTHS: Inline[u64, 9] =[64, 65, 100, 128, 129, 191, 192, 4095, 4096]
+const WIDTHS: Inline[u64, 9] = [64, 65, 100, 128, 129, 191, 192, 4095, 4096]
 
-fn replay_case(width: u64, floor: u64, jump: u64, signal: Option[u64], take estimates: List[
-    EstimateDraw]) -> ReplayCase {
-    ReplayCase(estimates: take estimates, ops: directed_ops(width, floor, jump), width, floor, jump,
-        signal)
+fn replay_case(
+    width: u64,
+    floor: u64,
+    jump: u64,
+    signal: Option[u64],
+    take estimates: List[EstimateDraw],
+) -> ReplayCase {
+    ReplayCase(
+        estimates: take estimates,
+        ops: directed_ops(width, floor, jump),
+        width,
+        floor,
+        jump,
+        signal,
+    )
 }
 
 fn replay_case_gen() -> std.prop.Gen[ReplayCase] {
-    std.prop.make(fn(mut src: std.prop.Source) -> ReplayCase {
-        let width = WIDTHS[std.prop.below(mut src, 9)]
-        let floor = if std.prop.weighted(mut src, 1, 2) {
-            1024u64
-        } else {
-            0u64
-        }
-        let jump = if std.prop.weighted(mut src, 1, 2) {
-            width + std.prop.below(mut src, width + 1)
-        } else {
-            0u64
-        }
-        let signal = if std.prop.weighted(mut src, 1, 3) {
-            Some(std.prop.below(mut src, 200))
-        } else {
-            None
-        }
-        let mut estimates: List[EstimateDraw] = list.new()
-        for _ in 0u64 .. 8 {
-            let highest = highest_draw(mut src)
-            let seq: u16 = int.narrow(interesting_low(mut src))
-            list.push(mut estimates, EstimateDraw(highest, seq))
-        }
-        let mut c = replay_case(width, floor, jump, signal, take estimates)
-        // Reorder around indices already offered, with authentication drawn independently.
-        let offered = list.len(c.ops)
-        for _ in 0u64 .. 48 {
-            if std.prop.weighted(mut src, 1, 24) {
-                end_at(mut c.ops, std.prop.below(mut src, 6))
-                continue
-            }
-            let near = c.ops[std.prop.below(mut src, offered)]
-            let delta = std.prop.below(mut src, 2 * width + 1)
-            let index = if near.index + width >= delta {
-                near.index + width - delta
+    std.prop.make(
+        fn(mut src: std.prop.Source) -> ReplayCase {
+            let width = WIDTHS[std.prop.below(mut src, 9)]
+            let floor = if std.prop.weighted(mut src, 1, 2) {
+                1024u64
             } else {
-                0
+                0u64
             }
-            let context = if std.prop.weighted(mut src, 1, 2) {
-                near.context
+            let jump = if std.prop.weighted(mut src, 1, 2) {
+                width + std.prop.below(mut src, width + 1)
             } else {
-                std.prop.below(mut src, 6)
+                0u64
             }
-            offer(mut c.ops, context, index, std.prop.weighted(mut src, 3, 4))
-        }
-        take c
-    }, show_replay_case)
+            let signal = if std.prop.weighted(mut src, 1, 3) {
+                Some(std.prop.below(mut src, 200))
+            } else {
+                None
+            }
+            let mut estimates: List[EstimateDraw] = list.new()
+            for _ in 0u64 .. 8 {
+                let highest = highest_draw(mut src)
+                let seq: u16 = int.narrow(interesting_low(mut src))
+                list.push(mut estimates, EstimateDraw(highest, seq))
+            }
+            let mut c = replay_case(width, floor, jump, signal, take estimates)
+            // Reorder around indices already offered, with authentication drawn independently.
+            let offered = list.len(c.ops)
+            for _ in 0u64 .. 48 {
+                if std.prop.weighted(mut src, 1, 24) {
+                    end_at(mut c.ops, std.prop.below(mut src, 6))
+                    continue
+                }
+                let near = c.ops[std.prop.below(mut src, offered)]
+                let delta = std.prop.below(mut src, 2 * width + 1)
+                let index = if near.index + width >= delta {
+                    near.index + width - delta
+                } else {
+                    0
+                }
+                let context = if std.prop.weighted(mut src, 1, 2) {
+                    near.context
+                } else {
+                    std.prop.below(mut src, 6)
+                }
+                offer(mut c.ops, context, index, std.prop.weighted(mut src, 3, 4))
+            }
+            take c
+        },
+        show_replay_case,
+    )
 }
 
 fn sorted(take unsorted: List[u64]) -> List[u64] {
@@ -382,11 +413,14 @@ fn sorted(take unsorted: List[u64]) -> List[u64] {
 fn miss(path: String, rule: String, at: u64, op: Offer) -> String {
     let mut out = string.from(path)
     string.push(mut out, ": \(rule) at step \(at), context \(op.context), index \(op.index)")
-    string.push(mut out, if op.authentic {
-        ""
-    } else {
-        " (forged)"
-    })
+    string.push(
+        mut out,
+        if op.authentic {
+            ""
+        } else {
+            " (forged)"
+        },
+    )
     out
 }
 
@@ -480,8 +514,10 @@ fn dtls_trace(ops: List[Offer]) -> Result[(), String] {
             return Error(miss("DTLS", "record event differs from the model", at, op))
         }
         let d = dtls.record_discards(r)
-        if d.replayed != replayed || d.tampered != tampered || d.overflow != overflow ||
-            d.malformed != 0 {
+        if d.replayed != replayed
+            || d.tampered != tampered
+            || d.overflow != overflow
+            || d.malformed != 0 {
             return Error(miss("DTLS", "discard counts differ from the model", at, op))
         }
     }
@@ -533,8 +569,10 @@ fn srtp_trace(ops: List[Offer], signal: Option[u64]) -> Result[(), String] {
                 }
             }
             let ssrc = ssrc_of(2 * s)
-            let (take rtp_seal, take rtcp_seal) = result.unwrap(schedule.sealer_pair(mut send, Rtp,
-                Rtcp, int.widen(ssrc), 0, 0))
+            let (
+                take rtp_seal,
+                take rtcp_seal,
+            ) = result.unwrap(schedule.sealer_pair(mut send, Rtp, Rtcp, int.widen(ssrc), 0, 0))
             let mut rs = take rtp_seal
             let mut cs = take rtcp_seal
             for i in sorted(take rtp_indices) {
@@ -546,8 +584,13 @@ fn srtp_trace(ops: List[Offer], signal: Option[u64]) -> Result[(), String] {
         }
     }
     let other = srtp_key("srtp_import(send)", true)
-    let mut session = result.unwrap(srtp.session_pair(take other, srtp_key("srtp_import(receive)",
-        false), AeadAes128Gcm, SRTP_LIMITS))
+    let mut session = result
+        .unwrap(srtp.session_pair(
+        take other,
+        srtp_key("srtp_import(receive)", false),
+        AeadAes128Gcm,
+        SRTP_LIMITS,
+    ))
     let mut m = model(128, 6)
     let mut f = Floors(reference: list.new(), minimum: list.new(), live: list.new())
     for _ in 0u64 .. 6 {
@@ -576,7 +619,7 @@ fn srtp_trace(ops: List[Offer], signal: Option[u64]) -> Result[(), String] {
         let s = c / 2
         if op.end {
             if f.live[s] {
-                for k in[2 * s, 2 * s + 1] {
+                for k in [2 * s, 2 * s + 1] {
                     if let Some(top) = m.tops[k] {
                         f.reference[k] = Some(top)
                         f.minimum[k] = top + 1
@@ -665,11 +708,16 @@ fn srtp_trace(ops: List[Offer], signal: Option[u64]) -> Result[(), String] {
             }
         }
         if got != want {
-            return Error(miss(if rtcp {
-                "SRTCP"
-            } else {
-                "SRTP"
-            }, "receive result differs from the model", at, op))
+            return Error(miss(
+                if rtcp {
+                    "SRTCP"
+                } else {
+                    "SRTP"
+                },
+                "receive result differs from the model",
+                at,
+                op,
+            ))
         }
     }
     Ok(())
@@ -695,7 +743,7 @@ fn sframe_trace(ops: List[Offer], width: u64, floor: u64, jump: u64) -> Result[(
     let mut r = result.unwrap(sframe.receiver(Aes128GcmSha256_128(), Rfc, l))
     result.unwrap(sframe.install(mut r, 5, sframe_receiving(), floor))
     result.unwrap(sframe.install(mut r, 6, sframe_receiving(), 0))
-    let floors: Inline[u64, 2] =[floor, 0]
+    let floors: Inline[u64, 2] = [floor, 0]
     let mut m = model(width, 2)
     for at in 0u64 .. list.len(ops) {
         let op = ops[at]
@@ -747,21 +795,35 @@ fn boundary() -> Result[(), String] {
     if let Error(ZeroWidth) = replay.window(0) {} else {
         return Error(string.from("width zero was accepted"))
     }
-    let refused = result.unwrap(bound bytes 64 {
-        match replay.window(4096) {
-            Error(Capacity(_)) => true,
-            _ => false,
-        }
-    })
+    let refused = result.unwrap(
+        bound bytes 64 {
+            match replay.window(4096) {
+                Error(Capacity(_)) => true,
+                _ => false,
+            }
+        },
+    )
     if !refused {
         return Error(string.from("a 4096-bit window fit in 64 bytes"))
     }
     // Hand-derived receipts at the top of u64, width 4096.
     let max = 0xffffffffffffffffu64
     let mut w = result.unwrap(replay.window(4096))
-    let steps: Inline[(u64, replay.Receipt), 10] =[(max - 8192, Fresh), (max - 8191, Fresh), (
-        max - 4096, Fresh), (max - 4097, Fresh), (max, Fresh), (max - 4095, Fresh), (max,
-        Duplicate), (max - 4096, TooOld), (max - 4097, TooOld), (max - 4095, Duplicate)]
+    let steps: Inline[
+        (u64, replay.Receipt),
+        10,
+    ] = [
+        (max - 8192, Fresh),
+        (max - 8191, Fresh),
+        (max - 4096, Fresh),
+        (max - 4097, Fresh),
+        (max, Fresh),
+        (max - 4095, Fresh),
+        (max, Duplicate),
+        (max - 4096, TooOld),
+        (max - 4097, TooOld),
+        (max - 4095, Duplicate),
+    ]
     for (index, wanted) in steps {
         if replay.seen(w, index) != wanted || replay.mark(mut w, index) != wanted {
             return Error(string.from("a receipt near the top of u64"))
@@ -770,12 +832,14 @@ fn boundary() -> Result[(), String] {
     if replay.top(w) != Some(max) {
         return Error(string.from("top near the top of u64"))
     }
-    let copy_refused = result.unwrap(bound bytes 64 {
-        match replay.try_copy(w) {
-            Error(_) => true,
-            Ok(_) => false,
-        }
-    })
+    let copy_refused = result.unwrap(
+        bound bytes 64 {
+            match replay.try_copy(w) {
+                Error(_) => true,
+                Ok(_) => false,
+            }
+        },
+    )
     if !copy_refused || replay.seen(w, max - 4095) != Duplicate {
         return Error(string.from("a refused copy changed its source"))
     }
@@ -805,12 +869,18 @@ fn replay_reference_model(seed_grant: Env) -> Result[(), ()] {
         } else {
             1024u64
         }
-        for jump in[0u64, 2 * width] {
-            let c = replay_case(width, floor, jump, if i % 3 == 0 {
-                Some(int.widen(i))
-            } else {
-                None
-            }, list.new())
+        for jump in [0u64, 2 * width] {
+            let c = replay_case(
+                width,
+                floor,
+                jump,
+                if i % 3 == 0 {
+                    Some(int.widen(i))
+                } else {
+                    None
+                },
+                list.new(),
+            )
             if let Error(take reason) = replay_reference_law(c) {
                 fail(take reason)
             }

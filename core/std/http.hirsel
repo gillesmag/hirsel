@@ -51,48 +51,72 @@ pub type JsonResponseError = JsonEncoding(json.TypedWriteError) | JsonResponse(R
 pub type HandlerError = ResponseError
 
 /// Builds a final response. Only the connection may send informational statuses.
-pub fn response(status: u16, take body: Bytes, close: bool) -> Result[Response,
-    ResponseError] noalloc {
+pub fn response(
+    status: u16,
+    take body: Bytes,
+    close: bool,
+) -> Result[Response, ResponseError] noalloc {
     response_frozen(status, bytebuf.freeze(take body), close)
 }
 
 /// Builds a response with an immutable payload.
-pub fn response_frozen(status: u16, take body: FrozenBytes, close: bool) -> Result[Response,
-    ResponseError] noalloc {
+pub fn response_frozen(
+    status: u16,
+    take body: FrozenBytes,
+    close: bool,
+) -> Result[Response, ResponseError] noalloc {
     response_with(status, OwnedBody(take body), close)
 }
 
 /// Builds a fixed-length response from a whole shared payload.
-pub fn response_shared(status: u16, take body: Arc[Bytes], close: bool) -> Result[Response,
-    ResponseError] noalloc {
+pub fn response_shared(
+    status: u16,
+    take body: Arc[Bytes],
+    close: bool,
+) -> Result[Response, ResponseError] noalloc {
     response_with(status, SharedBody(WholeArc(take body)), close)
 }
 
 /// Builds a fixed-length response that borrows its bytes from the slice's backing.
-pub fn response_slice(status: u16, take body: stream.Slice, close: bool) -> Result[Response,
-    ResponseError] noalloc {
+pub fn response_slice(
+    status: u16,
+    take body: stream.Slice,
+    close: bool,
+) -> Result[Response, ResponseError] noalloc {
     response_with(status, SharedBody(SharedSlice(take body)), close)
 }
 
 /// Creates a fixed-length disk response. The connection opens the span for reading.
-pub fn response_file(status: u16, take span: http_writer.FileSpan) -> Result[Response,
-    ResponseError] noalloc {
+pub fn response_file(
+    status: u16,
+    take span: http_writer.FileSpan,
+) -> Result[Response, ResponseError] noalloc {
     response_with(status, FileBody(take span), false)
 }
 
 /// Checks and measures a codec payload before sending its JSON representation.
 /// The connection reuses its own output buffer to write the second pass.
-pub fn response_json(status: u16, take body: Bytes, offset: u64, take plan: Arc[json.JsonPlan],
-    root: u64) -> Result[Response, JsonResponseError] {
-    let length = json.wire_length(plan, root, list.slice(body, offset, list.len(
-        body))) ?=> JsonEncoding
-    Ok(response_with(status, JsonBody(take body, take plan, root, offset, length),
-        false) ?=> JsonResponse)
+pub fn response_json(
+    status: u16,
+    take body: Bytes,
+    offset: u64,
+    take plan: Arc[json.JsonPlan],
+    root: u64,
+) -> Result[Response, JsonResponseError] {
+    let length = json.wire_length(plan, root, list.slice(body, offset, list.len(body)))
+        ?=> JsonEncoding
+    Ok(
+        response_with(status, JsonBody(take body, take plan, root, offset, length), false)
+            ?=> JsonResponse,
+    )
 }
 
 /// Encodes a codec value once and sends JSON using a prepared format.
-pub fn response_typed[T](status: u16, format: json.Format[T], value: T) -> Result[Response,
-    JsonResponseError] {
+pub fn response_typed[T](
+    status: u16,
+    format: json.Format[T],
+    value: T,
+) -> Result[Response, JsonResponseError] {
     let mut binary: Bytes = list.new()
     let plan = json.encode_wire(mut binary, format, value) ?=> JsonEncoding
     let root = plan.root
@@ -102,8 +126,11 @@ pub fn response_typed[T](status: u16, format: json.Format[T], value: T) -> Resul
 }
 
 /// Creates a fixed-length response whose body uses the connection buffer.
-pub fn response_measured(status: u16, length: u64, take write: BodyWriter) -> Result[Response,
-    ResponseError] noalloc {
+pub fn response_measured(
+    status: u16,
+    length: u64,
+    take write: BodyWriter,
+) -> Result[Response, ResponseError] noalloc {
     response_with(status, MeasuredBody(length, take write), false)
 }
 
@@ -112,14 +139,27 @@ pub fn response_status(r: Response) -> u16 noalloc {
     r.status
 }
 
-fn response_with(status: u16, take body: ResponseBody, close: bool) -> Result[Response,
-    ResponseError] noalloc {
+fn response_with(
+    status: u16,
+    take body: ResponseBody,
+    close: bool,
+) -> Result[Response, ResponseError] noalloc {
     if status < 200 || status > 599 {
         return Error(StatusInvalid)
     }
-    Ok(Response(status, fields: list.new(), body: take body, close, invalid: false,
-        committed: false, release: None, auth_guard: None, auth_end: None, read_permit: None,
-        send_credit: None))
+    Ok(Response(
+        status,
+        fields: list.new(),
+        body: take body,
+        close,
+        invalid: false,
+        committed: false,
+        release: None,
+        auth_guard: None,
+        auth_end: None,
+        read_permit: None,
+        send_credit: None,
+    ))
 }
 
 fn response_length(r: Response) -> u64 noalloc {
@@ -167,14 +207,23 @@ pub fn content_type(mut r: Response, media: ContentType) -> Result[(), ResponseE
     push_field(mut r, take name, take value)
 }
 
-fn push_field(mut r: Response, take name: FrozenBytes, take value: FrozenBytes) -> Result[(),
-    ResponseError] {
+fn push_field(
+    mut r: Response,
+    take name: FrozenBytes,
+    take value: FrozenBytes,
+) -> Result[(), ResponseError] {
     list.push(mut r.fields, http_writer.ResponseField(name: take name, value: take value))
     Ok(())
 }
 
-fn response_head(mut out: Bytes, r: Response, version: u8, close: bool, wall_ms: u64,
-    mut cache: http_writer.DateCache) -> Result[(), ResponseError] {
+fn response_head(
+    mut out: Bytes,
+    r: Response,
+    version: u8,
+    close: bool,
+    wall_ms: u64,
+    mut cache: http_writer.DateCache,
+) -> Result[(), ResponseError] {
     if r.invalid {
         return Error(HeaderInvalid)
     }
@@ -247,13 +296,37 @@ pub type Config: cross + shareable + send {
 
 /// Standalone server ceilings. A connection reserves its bytes at spawn.
 pub fn defaults() -> Config noalloc {
-    Config(sockets_max: 512, http_max: 512, upgrades_max: 0, conns_max: 512, ip_sockets_max: 512,
-        refuse_max: 16, refuse_ms: 1000, inbox_cap: 64, head_max: http1.HEAD_MAX, fields_max: 64,
-        pipeline_max: 8192, body_inline: 16384, body_max: 1048576, out_cap: 8192,
-        handler_bytes: 262144, first_head_ms: 5000, idle_ms: 60000, head_ms: 10000, body_ms: 30000,
-        handler_ms: 30000, write_ms: 30000, drain_ms: 2000, linger_ms: 2000, drain_max: 65536,
-        streams_max: 0, state_max: 0, reads_max: 0, heartbeat_ms: 15000,
-        lease: stream.DEFAULT_LEASE)
+    Config(
+        sockets_max: 512,
+        http_max: 512,
+        upgrades_max: 0,
+        conns_max: 512,
+        ip_sockets_max: 512,
+        refuse_max: 16,
+        refuse_ms: 1000,
+        inbox_cap: 64,
+        head_max: http1.HEAD_MAX,
+        fields_max: 64,
+        pipeline_max: 8192,
+        body_inline: 16384,
+        body_max: 1048576,
+        out_cap: 8192,
+        handler_bytes: 262144,
+        first_head_ms: 5000,
+        idle_ms: 60000,
+        head_ms: 10000,
+        body_ms: 30000,
+        handler_ms: 30000,
+        write_ms: 30000,
+        drain_ms: 2000,
+        linger_ms: 2000,
+        drain_max: 65536,
+        streams_max: 0,
+        state_max: 0,
+        reads_max: 0,
+        heartbeat_ms: 15000,
+        lease: stream.DEFAULT_LEASE,
+    )
 }
 
 /// Immediate IP peer (including a Front exchange), or an owned Unix listener.
@@ -299,8 +372,11 @@ pub fn mark_committed(mut reply: Response, request: Request) -> Result[(), Respo
 }
 
 /// Marks a terminal no-commit decision for a valid stream attempt on a tagged route.
-pub fn mark_refused(mut reply: Response, request: Request, kind: Bytes) -> Result[(),
-    ResponseError] {
+pub fn mark_refused(
+    mut reply: Response,
+    request: Request,
+    kind: Bytes,
+) -> Result[(), ResponseError] {
     if request.route_tag == 0u64 || reply.committed {
         return Error(HeaderReserved)
     }
@@ -337,8 +413,12 @@ pub fn origin_target(r: Request) -> Option[String] {
     canonical_target(r.input, r.head, r.meta, r.segments)
 }
 
-fn canonical_target(input: Bytes, head: http1.Head, meta: http_connection_fields.RequestHead,
-    normalized: List[String]) -> Option[String] {
+fn canonical_target(
+    input: Bytes,
+    head: http1.Head,
+    meta: http_connection_fields.RequestHead,
+    normalized: List[String],
+) -> Option[String] {
     if meta.connect {
         return None
     }
@@ -403,8 +483,8 @@ pub fn query_param(r: Request, mut out: String, name: String) -> Result[bool, Qu
     let mut found: Option[http1.Span] = None
     while let Some((key, value, next)) = uri.next_pair(raw, at) {
         uri.form_decode_text(raw, key, mut out) ?=> query_error
-        let matched = list.slice(string.as_bytes(out), from, string.byte_len(out)) ==
-            string.as_bytes(name)
+        let matched = list.slice(string.as_bytes(out), from, string.byte_len(out))
+            == string.as_bytes(name)
         string.truncate(mut out, from)
         if matched {
             if found != None {
@@ -430,8 +510,9 @@ pub fn bearer_token(r: Request) -> Result[Option[View[Bytes]], ()] in r noalloc 
     let Some(raw) = field(r, string.as_bytes("authorization")) else {
         return Ok(None)
     }
-    if field_at(r, string.as_bytes("authorization"), 1) != None || list.len(raw) < 8 ||
-        !http1.equal_ascii(list.slice(raw, 0, 7), string.as_bytes("Bearer ")) {
+    if field_at(r, string.as_bytes("authorization"), 1) != None
+        || list.len(raw) < 8
+        || !http1.equal_ascii(list.slice(raw, 0, 7), string.as_bytes("Bearer ")) {
         return Error(())
     }
     let mut at = 7u64
@@ -446,8 +527,12 @@ pub fn bearer_token(r: Request) -> Result[Option[View[Bytes]], ()] in r noalloc 
     for byte in credential {
         if byte == b'=' {
             padding = true
-        } else if padding || !(int.is_ascii_alpha(byte) || int.is_ascii_digit(byte) ||
-            list.contains(string.as_bytes("-._~+/"), byte)) {
+        } else if padding
+            || !(
+                int.is_ascii_alpha(byte)
+                    || int.is_ascii_digit(byte)
+                    || list.contains(string.as_bytes("-._~+/"), byte)
+            ) {
             return Error(())
         }
     }
@@ -457,8 +542,8 @@ pub fn bearer_token(r: Request) -> Result[Option[View[Bytes]], ()] in r noalloc 
 /// Requires exactly one Origin equal to the supplied serialized origin.
 pub fn origin_matches(r: Request, expected: String) -> bool noalloc {
     if let Some(origin) = field(r, string.as_bytes("origin")) {
-        return origin == string.as_bytes(expected) && field_at(r, string.as_bytes("origin"), 1) ==
-            None
+        return origin == string.as_bytes(expected)
+            && field_at(r, string.as_bytes("origin"), 1) == None
     }
     false
 }
@@ -515,8 +600,8 @@ pub fn upgrade_offer(r: Request, protocol: String) -> Result[u64, HandlerError] 
     }
     for i in 0u64 .. r.head.count {
         let f = r.head.fields[i]
-        if http1.equal_ascii(part(r.input, f.name), string.as_bytes("upgrade")) && http1.contains(
-            part(r.input, f.value), offered) {
+        if http1.equal_ascii(part(r.input, f.name), string.as_bytes("upgrade"))
+            && http1.contains(part(r.input, f.value), offered) {
             return Ok(r.state_max)
         }
     }
@@ -560,8 +645,13 @@ pub fn handover_limits(r: Request) -> (u64, u64) noalloc {
 }
 
 /// Adapts RFC 6455 onto the handover after checking the request and Origin.
-pub fn websocket_upgrade(req: Request, origin: http_origin.OriginPolicy, subprotocol: Option[
-    String], reserve: u64, take session: upgrade.Target) -> Result[Outcome, HandlerError] {
+pub fn websocket_upgrade(
+    req: Request,
+    origin: http_origin.OriginPolicy,
+    subprotocol: Option[String],
+    reserve: u64,
+    take session: upgrade.Target,
+) -> Result[Outcome, HandlerError] {
     let key = match websocket.accept_head(req.input, req.head, subprotocol) {
         Ok(x) => x,
         Error(status) => {
@@ -580,8 +670,10 @@ pub fn websocket_upgrade(req: Request, origin: http_origin.OriginPolicy, subprot
     websocket.accept(mut challenge, part(req.input, key))
     list.push(mut spec.fields, (copy_bytes(b"Sec-WebSocket-Accept"), take challenge))
     if let Some(protocol) = subprotocol {
-        list.push(mut spec.fields,
-            (copy_bytes(b"Sec-WebSocket-Protocol"), copy_bytes(string.as_bytes(protocol))))
+        list.push(
+            mut spec.fields,
+            (copy_bytes(b"Sec-WebSocket-Protocol"), copy_bytes(string.as_bytes(protocol))),
+        )
     }
     Ok(Upgrade(take spec))
 }

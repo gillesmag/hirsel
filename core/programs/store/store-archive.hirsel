@@ -6,13 +6,19 @@ type ArchiveAttachConfig {
 
 /// Attaches a point-in-time archive sink to an Authority (§15.7).
 /// The grant names the binding independently of the requested settings.
-pub fn archived(take a: Authority, take sink: s3.Client, granted_id: u64) -> Result[Authority,
-    Error] {
+pub fn archived(
+    take a: Authority,
+    take sink: s3.Client,
+    granted_id: u64,
+) -> Result[Authority, Error] {
     attach_archive(take a, take sink, granted_id, None)
 }
 
-pub fn managed_archived(take a: Authority, take sink: s3.Client, grant: ServingArchiveGrant) ->
-    Result[Authority, Error] {
+pub fn managed_archived(
+    take a: Authority,
+    take sink: s3.Client,
+    grant: ServingArchiveGrant,
+) -> Result[Authority, Error] {
     let selected = serving_archive_open(grant)
     if !valid_archive_open(selected, selected.binding.group_incarnation, None) {
         return Error(Foreign)
@@ -23,16 +29,24 @@ pub fn managed_archived(take a: Authority, take sink: s3.Client, grant: ServingA
     attach_archive(take a, take sink, selected.binding.id, Some(clone(selected.binding)))
 }
 
-fn attach_archive(take a: Authority, take sink: s3.Client, granted_id: u64, take managed: Option[
-    ArchiveBinding]) -> Result[Authority, Error] {
+fn attach_archive(
+    take a: Authority,
+    take sink: s3.Client,
+    granted_id: u64,
+    take managed: Option[ArchiveBinding],
+) -> Result[Authority, Error] {
     if granted_id == 0 {
         return Error(Missing("store.archive.binding"))
     }
     let sink_bucket = s3.bucket_config(sink)
     match take a {
-        LogAuthority(d, _) => Ok(LogAuthority(d,
-            Some(ArchiveAttachConfig(sink: take sink, binding: granted_id,
-            managed: take managed)))),
+        LogAuthority(
+            d,
+            _,
+        ) => Ok(LogAuthority(
+            d,
+            Some(ArchiveAttachConfig(sink: take sink, binding: granted_id, managed: take managed)),
+        )),
         ObjectAuthority(take cfg) => {
             let mut oc = take cfg
             if format.archive_bucket_overlaps(s3.bucket_config(oc.client), sink_bucket) {
@@ -46,15 +60,23 @@ fn attach_archive(take a: Authority, take sink: s3.Client, granted_id: u64, take
             }
             if let Some(s_root_prefix) = view oc.stream_root {
                 let place_b = s3.bucket_config(oc.client)
-                let sr_b = s3.Bucket(endpoint: string.from(place_b.endpoint),
-                    aws_region: string.from(place_b.aws_region), bucket: string.from(
-                    place_b.bucket), prefix: string.from(s_root_prefix), style: place_b.style)
+                let sr_b = s3.Bucket(
+                    endpoint: string.from(place_b.endpoint),
+                    aws_region: string.from(place_b.aws_region),
+                    bucket: string.from(place_b.bucket),
+                    prefix: string.from(s_root_prefix),
+                    style: place_b.style,
+                )
                 if format.archive_bucket_overlaps(sr_b, sink_bucket) {
                     return Error(Stream(Overlap))
                 }
             }
-            oc.archive = Some(
-                ArchiveAttachConfig(sink: take sink, binding: granted_id, managed: take managed))
+            oc
+                .archive = Some(ArchiveAttachConfig(
+                sink: take sink,
+                binding: granted_id,
+                managed: take managed,
+            ))
             Ok(ObjectAuthority(take oc))
         },
         SimAuthority(take cfg) => {
@@ -68,8 +90,12 @@ fn attach_archive(take a: Authority, take sink: s3.Client, granted_id: u64, take
                     return Error(Stream(Overlap))
                 }
             }
-            oc.archive = Some(
-                ArchiveAttachConfig(sink: take sink, binding: granted_id, managed: take managed))
+            oc
+                .archive = Some(ArchiveAttachConfig(
+                sink: take sink,
+                binding: granted_id,
+                managed: take managed,
+            ))
             Ok(SimAuthority(take oc))
         },
     }
@@ -157,8 +183,13 @@ fn archive_wake_timer(take start: Receiver[ArchiveWakeTimerInput]) waits {
 }
 
 fn archive_progress_from_cursor(c: format.ArchiveCursorRep) -> ArchiveProgressView {
-    ArchiveProgressView(ordinal: c.ordinal, sub: c.sub, gen: c.gen, main_version: c.main_version,
-        main_at: c.main_at)
+    ArchiveProgressView(
+        ordinal: c.ordinal,
+        sub: c.sub,
+        gen: c.gen,
+        main_version: c.main_version,
+        main_at: c.main_at,
+    )
 }
 
 fn archive_error_summary(problem: types.Failure) -> String {
@@ -173,20 +204,41 @@ fn archive_error_summary(problem: types.Failure) -> String {
     }
 }
 
-fn archive_lane_step_once(r: Random, source: ArchiveLaneSource, store: types.StoreKey,
-    binding_id: u64, access: history.ArchiveShipAccess, mut sink: s3.Client, op_ms: u64) -> Result[
-    history.ArchiveStepResult, types.Failure] waits {
+fn archive_lane_step_once(
+    r: Random,
+    source: ArchiveLaneSource,
+    store: types.StoreKey,
+    binding_id: u64,
+    access: history.ArchiveShipAccess,
+    mut sink: s3.Client,
+    op_ms: u64,
+) -> Result[history.ArchiveStepResult, types.Failure] waits {
     let deadline = s3.deadline_after_ms(sink, op_ms)
     match source {
-        ArchiveDirSource(d) => history.archive_step_directory(r, d, store, binding_id, access,
-            mut sink, deadline),
-        ArchiveObjectSource(src_tx, holder_epoch) => history.archive_step_objects(r,
-            channel.sender(src_tx), store, binding_id, holder_epoch, access, mut sink, deadline),
+        ArchiveDirSource(
+            d,
+        ) => history.archive_step_directory(r, d, store, binding_id, access, mut sink, deadline),
+        ArchiveObjectSource(
+            src_tx,
+            holder_epoch,
+        ) => history.archive_step_objects(
+            r,
+            channel.sender(src_tx),
+            store,
+            binding_id,
+            holder_epoch,
+            access,
+            mut sink,
+            deadline,
+        ),
     }
 }
 
-fn archive_update_status(shared: Latest[ArchiveStatusSnapshot], mut snap: ArchiveStatusSnapshot,
-    outcome: Result[history.ArchiveStepResult, types.Failure]) {
+fn archive_update_status(
+    shared: Latest[ArchiveStatusSnapshot],
+    mut snap: ArchiveStatusSnapshot,
+    outcome: Result[history.ArchiveStepResult, types.Failure],
+) {
     snap.seq = int.saturating_add(snap.seq, 1)
     match outcome {
         Ok(step) => {
@@ -231,8 +283,13 @@ type ArchiveTask[T: send] {
 type ArchiveWorkerGrant {
     worker: ArchiveTask[ArchiveWorkerInput],
     wake: ArchiveTask[ArchiveWakeTimerInput],
-    bridge: Option[(ArchiveTask[ArchiveSourceBridgeInput], Sender[history.ArchiveFetchReq],
-        Receiver[history.ArchiveFetchReq])],
+    bridge: Option[
+        (
+            ArchiveTask[ArchiveSourceBridgeInput],
+            Sender[history.ArchiveFetchReq],
+            Receiver[history.ArchiveFetchReq],
+        ),
+    ],
     control: Sender[history.ArchiveLaneMsg],
     inbox: Receiver[history.ArchiveLaneMsg],
     status: Latest[ArchiveStatusSnapshot]
@@ -244,8 +301,11 @@ fn await_archive_start(take rx: Receiver[ArchiveWorkerInput]) waits {
     }
 }
 
-fn prepare_archive_task[T: send](tasks: Tasks, room: u64, body: fn(take Receiver[T]) waits) ->
-    Result[ArchiveTask[T], Error] {
+fn prepare_archive_task[T: send](
+    tasks: Tasks,
+    room: u64,
+    body: fn(take Receiver[T]) waits,
+) -> Result[ArchiveTask[T], Error] {
     let (take start, take rx): (Sender[T], Receiver[T]) = channel.new(1)
     match task.try_spawn(tasks, bytes room, take rx, body) {
         Ok(take worker) => Ok(ArchiveTask(start: take start, worker: take worker)),
@@ -253,27 +313,58 @@ fn prepare_archive_task[T: send](tasks: Tasks, room: u64, body: fn(take Receiver
     }
 }
 
-fn reserve_archive_worker(tasks: Tasks, config: ArchivePolicy, objects: bool) -> Result[
-    ArchiveWorkerGrant, Error] {
-    disk_allocation(scoped fn() -> Result[ArchiveWorkerGrant, Error] {
-        let worker = prepare_archive_task(tasks, config.task_bytes, await_archive_start)?
-        let wake = prepare_archive_task(tasks, ARCHIVE_AUX_BYTES, archive_wake_timer)?
-        let bridge = if objects {
-            let pending = prepare_archive_task(tasks, ARCHIVE_AUX_BYTES, archive_source_bridge)?
-            let (take tx, take rx): (Sender[history.ArchiveFetchReq], Receiver[
-                history.ArchiveFetchReq]) = channel.new(ARCHIVE_FETCH_SLOTS)
-            Some((take pending, take tx, take rx))
-        } else {
-            None
-        }
-        let (take control, take inbox): (Sender[history.ArchiveLaneMsg], Receiver[
-            history.ArchiveLaneMsg]) = channel.new(ARCHIVE_CONTROL_SLOTS)
-        let status = latest.new(arc.new(ArchiveStatusSnapshot(seq: 1, binding_id: config.binding_id,
-            state: ArchiveUnknown, archived_through: None, acked_gen: 0, acked_digest: 0,
-            acked_seg: 0, acked_entry: 0, last_error: None)))
-        Ok(ArchiveWorkerGrant(worker: take worker, wake: take wake, bridge: take bridge,
-            control: take control, inbox: take inbox, status: take status))
-    })
+fn reserve_archive_worker(
+    tasks: Tasks,
+    config: ArchivePolicy,
+    objects: bool,
+) -> Result[ArchiveWorkerGrant, Error] {
+    disk_allocation(
+        scoped fn() -> Result[ArchiveWorkerGrant, Error] {
+            let worker = prepare_archive_task(tasks, config.task_bytes, await_archive_start)?
+            let wake = prepare_archive_task(tasks, ARCHIVE_AUX_BYTES, archive_wake_timer)?
+            let bridge = if objects {
+                let pending = prepare_archive_task(tasks, ARCHIVE_AUX_BYTES, archive_source_bridge)?
+                let (
+                    take tx,
+                    take rx,
+                ): (
+                    Sender[history.ArchiveFetchReq],
+                    Receiver[history.ArchiveFetchReq],
+                ) = channel.new(ARCHIVE_FETCH_SLOTS)
+                Some((take pending, take tx, take rx))
+            } else {
+                None
+            }
+            let (
+                take control,
+                take inbox,
+            ): (
+                Sender[history.ArchiveLaneMsg],
+                Receiver[history.ArchiveLaneMsg],
+            ) = channel.new(ARCHIVE_CONTROL_SLOTS)
+            let status = latest
+                .new(arc
+                .new(ArchiveStatusSnapshot(
+                seq: 1,
+                binding_id: config.binding_id,
+                state: ArchiveUnknown,
+                archived_through: None,
+                acked_gen: 0,
+                acked_digest: 0,
+                acked_seg: 0,
+                acked_entry: 0,
+                last_error: None,
+            )))
+            Ok(ArchiveWorkerGrant(
+                worker: take worker,
+                wake: take wake,
+                bridge: take bridge,
+                control: take control,
+                inbox: take inbox,
+                status: take status,
+            ))
+        },
+    )
 }
 
 const ARCHIVE_AUX_BYTES: u64 = 4096
@@ -283,27 +374,44 @@ const ARCHIVE_FETCH_SLOTS: u64 = 8
 const ARCHIVE_CONTROL_SLOTS: u64 = 16
 
 fn archive_control_charge() -> u64 {
-    option.unwrap(charge.channel(bytes[ArchiveWorkerInput], 1)) + option.unwrap(
-        charge.channel(bytes[ArchiveWakeTimerInput], 1)) + option.unwrap(
-        charge.channel(bytes[history.ArchiveLaneMsg], ARCHIVE_CONTROL_SLOTS)) + option.unwrap(
-        charge.latest()) + option.unwrap(charge.counted(bytes[ArchiveStatusSnapshot])) +
-        option.unwrap(charge.task(bytes[()], ARCHIVE_AUX_BYTES))
+    option.unwrap(charge.channel(bytes[ArchiveWorkerInput], 1))
+        + option.unwrap(charge.channel(bytes[ArchiveWakeTimerInput], 1))
+        + option.unwrap(charge.channel(bytes[history.ArchiveLaneMsg], ARCHIVE_CONTROL_SLOTS))
+        + option.unwrap(charge.latest())
+        + option.unwrap(charge.counted(bytes[ArchiveStatusSnapshot]))
+        + option.unwrap(charge.task(bytes[()], ARCHIVE_AUX_BYTES))
 }
 
 fn archive_bridge_charge() -> u64 {
-    option.unwrap(charge.channel(bytes[history.ArchiveFetchReq], ARCHIVE_FETCH_SLOTS)) +
-        option.unwrap(charge.channel(bytes[ArchiveSourceBridgeInput], 1)) + option.unwrap(
-        charge.task(bytes[()], ARCHIVE_AUX_BYTES))
+    option.unwrap(charge.channel(bytes[history.ArchiveFetchReq], ARCHIVE_FETCH_SLOTS))
+        + option.unwrap(charge.channel(bytes[ArchiveSourceBridgeInput], 1))
+        + option.unwrap(charge.task(bytes[()], ARCHIVE_AUX_BYTES))
 }
 
 fn archive_lane_worker(take input: ArchiveWorkerInput) waits {
-    let ArchiveWorkerInput(random, store, binding_id, op_ms, access: take access,
-        source: take source, sink_requests: take sink_requests, control: take control,
-        status: take status) = take input
+    let ArchiveWorkerInput(
+        random,
+        store,
+        binding_id,
+        op_ms,
+        access: take access,
+        source: take source,
+        sink_requests: take sink_requests,
+        control: take control,
+        status: take status,
+    ) = take input
     let mut sink = s3.attach(take sink_requests, None)
-    let mut snap = ArchiveStatusSnapshot(seq: 0, binding_id, state: ArchiveUnknown,
-        archived_through: None, acked_gen: 0, acked_digest: 0, acked_seg: 0, acked_entry: 0,
-        last_error: None)
+    let mut snap = ArchiveStatusSnapshot(
+        seq: 0,
+        binding_id,
+        state: ArchiveUnknown,
+        archived_through: None,
+        acked_gen: 0,
+        acked_digest: 0,
+        acked_seg: 0,
+        acked_entry: 0,
+        last_error: None,
+    )
     let mut stopped = false
     let mut access_now = take access
     // Unbounded: serves until its channel closes.
@@ -311,19 +419,27 @@ fn archive_lane_worker(take input: ArchiveWorkerInput) waits {
         match take msg {
             ArchiveStop => return,
             ArchiveSinkGet(take get_req) => {
-                let history.ArchiveSinkGetReq(key: get_key, max_bytes: get_max, ms: get_ms,
-                    reply: take get_reply) = take get_req
+                let history.ArchiveSinkGetReq(
+                    key: get_key,
+                    max_bytes: get_max,
+                    ms: get_ms,
+                    reply: take get_reply,
+                ) = take get_req
                 let due = s3.deadline_after_ms(sink, get_ms)
                 let res = history.archive_sink_get(mut sink, get_key, get_max, due)
                 let _ = channel.send(get_reply, take res)
             },
             ArchiveSinkHeadProbe(take probe_req) => {
-                let history.ArchiveHeadProbeReq(store: probe_store, deadline: probe_due,
-                    reply: take probe_reply) = take probe_req
+                let history.ArchiveHeadProbeReq(
+                    store: probe_store,
+                    deadline: probe_due,
+                    reply: take probe_reply,
+                ) = take probe_req
                 let res = history.archive_head_fetch(mut sink, probe_store, probe_due)
                 let res_checked = match take res {
-                    Ok(Some((take h, tag))) => match history.archive_ship_head_matches(h,
-                        access_now) {
+                    Ok(
+                        Some((take h, tag)),
+                    ) => match history.archive_ship_head_matches(h, access_now) {
                         Ok(()) => Ok(Some((take h, tag))),
                         Error(take problem) => Error(take problem),
                     },
@@ -339,8 +455,15 @@ fn archive_lane_worker(take input: ArchiveWorkerInput) waits {
                 if stopped {
                     continue
                 }
-                let res = archive_lane_step_once(random, source, store, binding_id, access_now,
-                    mut sink, op_ms)
+                let res = archive_lane_step_once(
+                    random,
+                    source,
+                    store,
+                    binding_id,
+                    access_now,
+                    mut sink,
+                    op_ms,
+                )
                 if let Ok(step) = view res {
                     if step.advanced {
                         if let ArchiveRebind = access_now {
@@ -361,8 +484,15 @@ fn archive_lane_worker(take input: ArchiveWorkerInput) waits {
                     let _ = channel.send(reply_to, Error(Diverged(0)))
                     continue
                 }
-                let res = archive_lane_step_once(random, source, store, binding_id, access_now,
-                    mut sink, op_ms)
+                let res = archive_lane_step_once(
+                    random,
+                    source,
+                    store,
+                    binding_id,
+                    access_now,
+                    mut sink,
+                    op_ms,
+                )
                 if let Ok(step) = view res {
                     if step.advanced {
                         if let ArchiveRebind = access_now {
@@ -395,52 +525,108 @@ fn join_archive_tick(take tick: Option[Task[()]]) waits {
     }
 }
 
-fn start_archive_lane(mut db: Db, take sink: s3.Client, config: ArchivePolicy,
-    take grant: ArchiveWorkerGrant, take access: history.ArchiveShipAccess) waits {
+fn start_archive_lane(
+    mut db: Db,
+    take sink: s3.Client,
+    config: ArchivePolicy,
+    take grant: ArchiveWorkerGrant,
+    take access: history.ArchiveShipAccess,
+) waits {
     stop_archiver(mut db)
-    let ArchiveWorkerGrant(worker: ArchiveTask(start: take start, worker: take worker),
-        wake: ArchiveTask(start: take timer_start, worker: take wake_timer), bridge: take bridge,
-        control: take control_tx, inbox: take control_rx, status: take status) = take grant
+    let ArchiveWorkerGrant(
+        worker: ArchiveTask(start: take start, worker: take worker),
+        wake: ArchiveTask(start: take timer_start, worker: take wake_timer),
+        bridge: take bridge,
+        control: take control_tx,
+        inbox: take control_rx,
+        status: take status,
+    ) = take grant
     let (take sink_requests, take sink_workers) = s3.split(take sink)
-    let (take source, take source_tx_opt, take source_bridge, take settle): (ArchiveLaneSource,
-        Option[Sender[history.ArchiveFetchReq]], Option[Task[()]], Option[Sender[
-        object_writer.JournalMsg]]) = match disk_state(db).backend {
+    let (
+        take source,
+        take source_tx_opt,
+        take source_bridge,
+        take settle,
+    ): (
+        ArchiveLaneSource,
+        Option[Sender[history.ArchiveFetchReq]],
+        Option[Task[()]],
+        Option[Sender[object_writer.JournalMsg]],
+    ) = match disk_state(db).backend {
         DirBackend(directory) => (ArchiveDirSource(journal.directory(directory)), None, None, None),
         ObjectBackend(writer) => {
-            let (ArchiveTask(start: take bridge_start, worker: take bridge_worker), take tx,
-                take rx) = option.unwrap(take bridge)
+            let (
+                ArchiveTask(start: take bridge_start, worker: take bridge_worker),
+                take tx,
+                take rx,
+            ) = option.unwrap(take bridge)
             let journal_tx = object_sender(disk_state(db))
-            result.unwrap(channel.send(bridge_start,
-                ArchiveSourceBridgeInput(rx: take rx, journal: channel.sender(journal_tx))))
+            result
+                .unwrap(channel.send(
+                bridge_start,
+                ArchiveSourceBridgeInput(rx: take rx, journal: channel.sender(journal_tx)),
+            ))
             let (attached, _) = object_writer.attachment(writer)
-            (ArchiveObjectSource(channel.sender(tx), object_writer.claim_pair(writer).epoch), Some(
-                take tx), Some(take bridge_worker), if attached {
-                Some(channel.sender(journal_tx))
-            } else {
-                None
-            })
+            (
+                ArchiveObjectSource(channel.sender(tx), object_writer.claim_pair(writer).epoch),
+                Some(take tx),
+                Some(take bridge_worker),
+                if attached {
+                    Some(channel.sender(journal_tx))
+                } else {
+                    None
+                },
+            )
         },
     }
-    let worker_input = ArchiveWorkerInput(random: disk_state(db).random,
-        store: store_key_to_rep(db.store), binding_id: config.binding_id, op_ms: config.op_ms,
-        access: take access, source: take source, sink_requests: take sink_requests,
-        control: take control_rx, status: latest.handle(status))
+    let worker_input = ArchiveWorkerInput(
+        random: disk_state(db).random,
+        store: store_key_to_rep(db.store),
+        binding_id: config.binding_id,
+        op_ms: config.op_ms,
+        access: take access,
+        source: take source,
+        sink_requests: take sink_requests,
+        control: take control_rx,
+        status: latest.handle(status),
+    )
     result.unwrap(channel.send(start, take worker_input))
-    result.unwrap(channel.send(timer_start, ArchiveWakeTimerInput(clock: db.clock,
-        control: channel.sender(control_tx), interval_ns: config.tick_ms * 1000000,
-        settle: take settle)))
+    result
+        .unwrap(channel.send(
+        timer_start,
+        ArchiveWakeTimerInput(
+            clock: db.clock,
+            control: channel.sender(control_tx),
+            interval_ns: config.tick_ms * 1000000,
+            settle: take settle,
+        ),
+    ))
     let hold_limit = history.size_or(config.hold_bytes, 0)
-    let reclaim_cfg = object_writer.ObjectArchiveReclaimConfig(binding_id: config.binding_id,
-        hold_bytes: hold_limit, sink_control: channel.sender(control_tx), clock: db.clock,
-        probe_ns: order.min(config.probe_deadline_ns, config.op_ms * 1000000))
-    let lane = ArchiveLane(control: take control_tx, status: take status, worker: take worker,
-        wake_timer: Some(take wake_timer), source_tx: take source_tx_opt,
-        source_bridge: take source_bridge, sink_workers: take sink_workers)
+    let reclaim_cfg = object_writer.ObjectArchiveReclaimConfig(
+        binding_id: config.binding_id,
+        hold_bytes: hold_limit,
+        sink_control: channel.sender(control_tx),
+        clock: db.clock,
+        probe_ns: order.min(config.probe_deadline_ns, config.op_ms * 1000000),
+    )
+    let lane = ArchiveLane(
+        control: take control_tx,
+        status: take status,
+        worker: take worker,
+        wake_timer: Some(take wake_timer),
+        source_tx: take source_tx_opt,
+        source_bridge: take source_bridge,
+        sink_workers: take sink_workers,
+    )
     let is_obj = object_writer_open(db)
-    write_disk(mut db.disk, take lane, scoped fn(mut state: DiskState, take l: ArchiveLane) {
-        state.archive_hold.hold_bytes = hold_limit
-        state.archiver = Some(take l)
-    })
+    write_disk(
+        mut db.disk,
+        take lane,
+        scoped fn(mut state: DiskState, take l: ArchiveLane) {
+            state.archive_hold.hold_bytes = hold_limit
+            state.archiver = Some(take l)
+        },
+    )
     if is_obj {
         object_writer.send_archive_reclaim(object_state(db), Some(take reclaim_cfg))
     }
@@ -451,16 +637,25 @@ fn stop_archiver(mut db: Db) waits {
         return
     }
     let is_obj = object_writer_open(db)
-    let taken = edit_disk(mut db.disk, scoped fn(mut state: DiskState) -> Option[ArchiveLane] {
-        replace(mut state.archiver, None)
-    })
+    let taken = edit_disk(
+        mut db.disk,
+        scoped fn(mut state: DiskState) -> Option[ArchiveLane] {
+            replace(mut state.archiver, None)
+        },
+    )
     if is_obj {
         object_writer.send_archive_reclaim(object_state(db), None)
     }
     if let Some(take lane) = take taken {
-        let ArchiveLane(control: take control, worker: take worker, wake_timer: take wake_timer,
-            source_tx: take source_tx, source_bridge: take source_bridge,
-            sink_workers: take sink_workers, ..) = take lane
+        let ArchiveLane(
+            control: take control,
+            worker: take worker,
+            wake_timer: take wake_timer,
+            source_tx: take source_tx,
+            source_bridge: take source_bridge,
+            sink_workers: take sink_workers,
+            ..,
+        ) = take lane
         if let Some(take wt) = take wake_timer {
             let mut t = take wt
             task.cancel(mut t)
@@ -477,14 +672,18 @@ fn stop_archiver(mut db: Db) waits {
 
 /// Binds an open disk or Bucket store to an archive sink via an explicit cut
 /// and starts its background archiver lane (A3).
-pub fn bind_archive(mut db: Db, take sink: s3.Client, granted_binding: u64,
-    settings: ArchiveSettings) -> Result[Ticket, Error] waits {
+pub fn bind_archive(
+    mut db: Db,
+    take sink: s3.Client,
+    granted_binding: u64,
+    settings: ArchiveSettings,
+) -> Result[Ticket, Error] waits {
     healthy(db)?
     if !is_disk(db) {
         return Error(Unsupported(1))
     }
-    failure_result_from_rep(
-        manifest.independent_source(manifest.pack_restore_origin(disk_state(db).packs)))?
+    failure_result_from_rep(manifest
+        .independent_source(manifest.pack_restore_origin(disk_state(db).packs)))?
     let config = option.unwrap(granted_archive(Some(settings), Some(granted_binding))?)
     if config.binding_id == archive_binding_id(db) {
         return Error(Conflict("archive binding"))
@@ -535,8 +734,13 @@ fn archive_step_detailed(mut db: Db) -> Result[history.ArchiveStepResult, Error]
         return Error(Unsupported(1))
     }
     let control = archive_control_sender(db)?
-    let (reply_tx, reply_rx): (Sender[Result[history.ArchiveStepResult, types.Failure]], Receiver[
-        Result[history.ArchiveStepResult, types.Failure]]) = channel.new(1)
+    let (
+        reply_tx,
+        reply_rx,
+    ): (
+        Sender[Result[history.ArchiveStepResult, types.Failure]],
+        Receiver[Result[history.ArchiveStepResult, types.Failure]],
+    ) = channel.new(1)
     if let Error(_) = channel.send(control, ArchiveStepNow(take reply_tx)) {
         return Error(Io(Closed))
     }
@@ -574,26 +778,44 @@ pub fn archive_settle_now(mut db: Db) -> Result[(), Error] waits {
 }
 
 /// Reads the current `archive-head` for `store` by exact GET (zero LIST).
-pub fn archive_read_head(mut sink: s3.Client, store: StoreId, op_ms: u64) -> Result[Option[
-    format.ArchiveHeadRep], Error] waits {
+pub fn archive_read_head(
+    mut sink: s3.Client,
+    store: StoreId,
+    op_ms: u64,
+) -> Result[Option[format.ArchiveHeadRep], Error] waits {
     let deadline = s3.deadline_after_ms(sink, op_ms)
-    match failure_result_from_rep(
-        history.archive_head_fetch(mut sink, store_key_to_rep(store), deadline))? {
+    match failure_result_from_rep(history.archive_head_fetch(
+        mut sink,
+        store_key_to_rep(store),
+        deadline,
+    ))? {
         Some((take head, _)) => Ok(Some(take head)),
         None => Ok(None),
     }
 }
 
 /// Exact-GET-only verification of `archive-head` and its chained index/base closure.
-pub fn archive_verify_closure(mut sink: s3.Client, store: StoreId, op_ms: u64) -> Result[
-    format.ArchiveHeadRep, Error] waits {
+pub fn archive_verify_closure(
+    mut sink: s3.Client,
+    store: StoreId,
+    op_ms: u64,
+) -> Result[format.ArchiveHeadRep, Error] waits {
     let deadline = s3.deadline_after_ms(sink, op_ms)
-    let Some((take head, _)) = failure_result_from_rep(
-        history.archive_head_fetch(mut sink, store_key_to_rep(store), deadline))? else {
+    let Some(
+        (take head, _),
+    ) = failure_result_from_rep(history.archive_head_fetch(
+        mut sink,
+        store_key_to_rep(store),
+        deadline,
+    ))? else {
         return Error(NotFound)
     }
-    failure_result_from_rep(
-        history.archive_verify_head_closure(mut sink, store_key_to_rep(store), head, deadline))?
+    failure_result_from_rep(history.archive_verify_head_closure(
+        mut sink,
+        store_key_to_rep(store),
+        head,
+        deadline,
+    ))?
     Ok(take head)
 }
 
@@ -661,10 +883,15 @@ fn archive_attention(db: Db) -> Option[ArchiveAttention] {
             } else {
                 snap.state
             }
-            Some(ArchiveAttention(state: reported_state, binding_id: snap.binding_id,
-                archived_through: snap.archived_through, settled_through: settled_opt,
-                acked_unsettled: unsettled_opt, observation_age_ms: age_opt,
-                last_error: clone(snap.last_error)))
+            Some(ArchiveAttention(
+                state: reported_state,
+                binding_id: snap.binding_id,
+                archived_through: snap.archived_through,
+                settled_through: settled_opt,
+                acked_unsettled: unsettled_opt,
+                observation_age_ms: age_opt,
+                last_error: clone(snap.last_error),
+            ))
         },
         None => if bound_id != 0 {
             let st = if state.archive_hold.released_gap {
@@ -672,9 +899,15 @@ fn archive_attention(db: Db) -> Option[ArchiveAttention] {
             } else {
                 ArchiveUnknown
             }
-            Some(ArchiveAttention(state: st, binding_id: bound_id, archived_through: None,
-                settled_through: settled_opt, acked_unsettled: unsettled_opt,
-                observation_age_ms: age_opt, last_error: None))
+            Some(ArchiveAttention(
+                state: st,
+                binding_id: bound_id,
+                archived_through: None,
+                settled_through: settled_opt,
+                acked_unsettled: unsettled_opt,
+                observation_age_ms: age_opt,
+                last_error: None,
+            ))
         } else {
             None
         },

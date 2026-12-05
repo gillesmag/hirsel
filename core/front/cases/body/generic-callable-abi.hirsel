@@ -17,9 +17,12 @@ fn f() -> u8 {
 }
 
 fn direct() -> u64 {
-    apply(fn(x: u64) -> u64 {
-        x + 12
-    }, 7)
+    apply(
+        fn(x: u64) -> u64 {
+            x + 12
+        },
+        7,
+    )
 }
 
 fn unit(x: ()) {

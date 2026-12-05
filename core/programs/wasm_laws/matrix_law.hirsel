@@ -26,14 +26,18 @@ fn refusal[T: codec](c: std.codec.Codec[T], wire: Bytes, expected: std.codec.Dec
 }
 
 fn semantic_failures() {
-    let Error(OutOfTime(steps: 13)) = (bound steps 13 {
-        compute.abi1_steps()
-    }) else {
+    let Error(OutOfTime(steps: 13)) = (
+        bound steps 13 {
+            compute.abi1_steps()
+        }
+    ) else {
         fail("expected OutOfTime at step bound 13")
     }
-    let Ok(Error(capacity)) = isolate(fn() {
-        compute.abi2_capacity()
-    }) else {
+    let Ok(Error(capacity)) = isolate(
+        fn() {
+            compute.abi2_capacity()
+        },
+    ) else {
         fail("expected Capacity")
     }
     let mut count = 0u64
@@ -49,9 +53,11 @@ fn semantic_failures() {
     if count != 1 {
         fail("wrong number of Capacity causes")
     }
-    let Ok(Error(cleanup)) = isolate(fn() {
-        compute.abi3_cleanup()
-    }) else {
+    let Ok(Error(cleanup)) = isolate(
+        fn() {
+            compute.abi3_cleanup()
+        },
+    ) else {
         fail("expected Bounds and Division")
     }
     count = 0
@@ -99,18 +105,24 @@ pub fn common() -> u64 {
     let payload: Bytes = decoded(wire)
     returned(compute.abi8_bytes(take payload), wire)
     // Native stdout from compute.native_fingerprint, first checked in lane 3767.
-    returned(compute.abi9_fingerprint(),
-        b"\x20\x00\x00\x00\x5d\x18\xb8\x43\x4e\x11\xfc\xfc\xdc\xf9\xd3\xfa\xce\xa2\xc8\x88\x78\x36\x3f\x1d\x1f\x8e\x05\x0b\x1f\xa9\x6a\xeb\x53\x42\x02\x1e")
+    returned(
+        compute.abi9_fingerprint(),
+        b"\x20\x00\x00\x00\x5d\x18\xb8\x43\x4e\x11\xfc\xfc\xdc\xf9\xd3\xfa\xce\xa2\xc8\x88\x78\x36\x3f\x1d\x1f\x8e\x05\x0b\x1f\xa9\x6a\xeb\x53\x42\x02\x1e",
+    )
     bit_frame(b"\x00\x00\x00\x00", b"\x00\x00\x00\x00\x00\x00\x00\x00")
     bit_frame(b"\x3f\x42\x0f\x00", b"\x00\x00\x00\x00\x3f\x42\x0f\x00")
     bit_frame(b"\x40\x42\x0f\x00", b"\x01\x00\x00\x00\x00\x00\x00\x00")
     bit_frame(b"\xff\xff\xff\xff", b"\x01\x00\x00\x00\x00\x00\x00\x00")
-    decimal_frame(b"\x14\x00\x00\x0018446744073709551615",
-        b"\x00\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff")
+    decimal_frame(
+        b"\x14\x00\x00\x0018446744073709551615",
+        b"\x00\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff",
+    )
     decimal_frame(b"\x14\x00\x00\x0018446744073709551616", b"\x01\x00\x00\x00\x02\x00\x00\x00")
     decimal_frame(b"\x00\x00\x00\x00", b"\x01\x00\x00\x00\x00\x00\x00\x00")
-    decimal_frame(b"\x03\x00\x00\x0012x",
-        b"\x01\x00\x00\x00\x01\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00")
+    decimal_frame(
+        b"\x03\x00\x00\x0012x",
+        b"\x01\x00\x00\x00\x01\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00",
+    )
     22
 }
 

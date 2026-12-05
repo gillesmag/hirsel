@@ -23,11 +23,13 @@ fn slots_owned_law() -> bool {
 
 // expect: run slots_capacity_law() = 32
 fn slots_capacity_law() -> u64 {
-    refused_request(isolate(fn() -> Result[Slots[u64], Capacity] {
-        bound bytes 0 {
-            slots_new(4)
-        }
-    }))
+    refused_request(isolate(
+        fn() -> Result[Slots[u64], Capacity] {
+            bound bytes 0 {
+                slots_new(4)
+            }
+        },
+    ))
 }
 
 // expect: run slots_zero_size_law() = true

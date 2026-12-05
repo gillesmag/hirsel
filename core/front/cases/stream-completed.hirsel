@@ -23,40 +23,56 @@ fn seen(o: Option[View[J]]) -> u64 {
 }
 
 fn w_val[in r](take w: Writer[J, in r]) -> Result[Child[J], BuildError] {
-    emit(take w, Arr(emit(fn(take xs: Writer[IndexedSpan[J], in r]) -> Result[Child[IndexedSpan[J]],
-        BuildError] {
-        let before: Option[View[J]] = writer.last_completed(xs)
-        let b: u64 = match before {
-            Some(_) => 50000,
-            None => 0
-        }
-        writer.append(mut xs, fn(take x: Writer[J, in r]) -> Result[Child[J], BuildError] {
-            emit(take x, Num(4))
-        })?
-        writer.append(mut xs, fn(take x: Writer[J, in r]) -> Result[Child[J], BuildError] {
-            emit(take x, Str("abc"))
-        })?
-        let last: Option[View[J]] = writer.last_completed(xs)
-        let first: Option[View[J]] = writer.completed(xs, 0)
-        let second: Option[View[J]] = writer.completed(xs, 1)
-        let past: Option[View[J]] = writer.completed(xs, 2)
-        let p: u64 = match past {
-            Some(_) => 70000,
-            None => 0
-        }
-        let v = b + p + seen(last) * 10 + seen(first) + seen(second) * 100
-        writer.append(mut xs, fn(take x: Writer[J, in r]) -> Result[Child[J], BuildError] {
-            emit(take x, Num(v))
-        })?
-        writer.close(take xs)
-    })))
+    emit(
+        take w,
+        Arr(emit(
+            fn(take xs: Writer[IndexedSpan[J], in r]) -> Result[Child[IndexedSpan[J]], BuildError] {
+                let before: Option[View[J]] = writer.last_completed(xs)
+                let b: u64 = match before {
+                    Some(_) => 50000,
+                    None => 0
+                }
+                writer.append(
+                    mut xs,
+                    fn(take x: Writer[J, in r]) -> Result[Child[J], BuildError] {
+                        emit(take x, Num(4))
+                    },
+                )?
+                writer.append(
+                    mut xs,
+                    fn(take x: Writer[J, in r]) -> Result[Child[J], BuildError] {
+                        emit(take x, Str("abc"))
+                    },
+                )?
+                let last: Option[View[J]] = writer.last_completed(xs)
+                let first: Option[View[J]] = writer.completed(xs, 0)
+                let second: Option[View[J]] = writer.completed(xs, 1)
+                let past: Option[View[J]] = writer.completed(xs, 2)
+                let p: u64 = match past {
+                    Some(_) => 70000,
+                    None => 0
+                }
+                let v = b + p + seen(last) * 10 + seen(first) + seen(second) * 100
+                writer.append(
+                    mut xs,
+                    fn(take x: Writer[J, in r]) -> Result[Child[J], BuildError] {
+                        emit(take x, Num(v))
+                    },
+                )?
+                writer.close(take xs)
+            },
+        )),
+    )
 }
 
 fn make(r: Region) -> Result[J in r, BuildError] {
-    match build_stream_in(r, bytes 200, fn(take w: Writer[J, in r]) -> Result[Child[J],
-        BuildError] {
-        w_val(take w)
-    }) {
+    match build_stream_in(
+        r,
+        bytes 200,
+        fn(take w: Writer[J, in r]) -> Result[Child[J], BuildError] {
+            w_val(take w)
+        },
+    ) {
         Ok(take b) => Ok(finish(take b)),
         Error(e) => Error(e),
     }

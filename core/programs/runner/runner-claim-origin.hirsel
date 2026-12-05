@@ -22,8 +22,8 @@ fn claim_operation(prefix: Bytes, name: Bytes) -> Bytes {
         for _ in 0u64 .. 3u64 {
             packed *= 40u16
             if at < list.len(name) {
-                let digit = option.unwrap(list.find_byte(bytebuf.as_bytes(CLAIM_OP_ALPHABET), 1, 40,
-                    name[at]))
+                let digit = option
+                    .unwrap(list.find_byte(bytebuf.as_bytes(CLAIM_OP_ALPHABET), 1, 40, name[at]))
                 packed += int.narrow(digit)
                 at += 1
             }
@@ -41,7 +41,7 @@ fn claim_operation_name(stored: Bytes) -> Result[Bytes, store.Error] {
         if packed >= 64000 {
             return Error(Missing("keyed operation name"))
         }
-        for digit in[packed / 1600, (packed / 40) % 40, packed % 40] {
+        for digit in [packed / 1600, (packed / 40) % 40, packed % 40] {
             if digit != 0 {
                 list.push(mut name, bytebuf.as_bytes(CLAIM_OP_ALPHABET)[int.widen(digit)])
             }

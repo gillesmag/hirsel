@@ -23,8 +23,12 @@ fn prefix(mut message: String, s: String) -> Result[(), helper.Error] {
     Ok(())
 }
 
-pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: u64) -> Result[u32,
-    helper.Error] {
+pub fn dispatch(
+    config: helper.Settings,
+    name: String,
+    warmup: u64,
+    iterations: u64,
+) -> Result[u32, helper.Error] {
     let decoding = name == "Base64::Decode"
     if !decoding && name != "Base64::Encode" {
         return Error(UnknownTask)
@@ -51,11 +55,13 @@ pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: 
             total = int.wrapping_add(total, int.truncate(string.byte_len(encoded)))
         }
     }
-    let mut message = string.from(if decoding {
-        "decode "
-    } else {
-        "encode "
-    })
+    let mut message = string.from(
+        if decoding {
+            "decode "
+        } else {
+            "encode "
+        },
+    )
     if decoding {
         prefix(mut message, encoded)?
     } else {
@@ -79,8 +85,12 @@ pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: 
 }
 
 pub fn main(out: Stdout, d: Dir, argv: Args) -> Result[(), Exit] waits {
-    harness.main(out, d, argv, fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32,
-        helper.Error] {
-        dispatch(c, n, w, i)
-    })
+    harness.main(
+        out,
+        d,
+        argv,
+        fn(c: helper.Settings, n: String, w: u64, i: u64) -> Result[u32, helper.Error] {
+            dispatch(c, n, w, i)
+        },
+    )
 }

@@ -21,8 +21,13 @@ pub opaque type HistoryLocator: send {
 }
 
 pub fn empty_history_locator() -> HistoryLocator {
-    HistoryLocator(checkpoint: None, rows: map.new(), chunks: list.new(), reuse: map.new(),
-        last_pack: 0)
+    HistoryLocator(
+        checkpoint: None,
+        rows: map.new(),
+        chunks: list.new(),
+        reuse: map.new(),
+        last_pack: 0,
+    )
 }
 
 pub fn locator_rows(located: HistoryLocator) -> View[Map[u64, pages.HistoryRef]] in located {
@@ -44,29 +49,53 @@ pub fn locator_for_cut(refs: List[pages.HistoryRef]) -> Result[HistoryLocator, t
 }
 
 fn history_chunk_key(depth: u8, first_row: pages.HistoryRef) -> HistoryChunkKey {
-    HistoryChunkKey(depth, first_seq: first_row.seq, first_epoch: first_row.epoch,
-        first_digest: first_row.digest)
+    HistoryChunkKey(
+        depth,
+        first_seq: first_row.seq,
+        first_epoch: first_row.epoch,
+        first_digest: first_row.digest,
+    )
 }
 
-fn history_remember_chunk(mut located: HistoryLocator, reference: pages.HistoryRef, depth: u8,
-    row_count: u64, first_row: pages.HistoryRef, last_row: pages.HistoryRef, take children: List[
-    pages.HistoryRef]) -> Result[(), types.Failure] {
+fn history_remember_chunk(
+    mut located: HistoryLocator,
+    reference: pages.HistoryRef,
+    depth: u8,
+    row_count: u64,
+    first_row: pages.HistoryRef,
+    last_row: pages.HistoryRef,
+    take children: List[pages.HistoryRef],
+) -> Result[(), types.Failure] {
     types.capacity(list.try_reserve(mut located.chunks, 1))?
     types.capacity(map.try_reserve(mut located.reuse, 1))?
     list.push(mut located.chunks, reference)
-    map.insert(mut located.reuse, history_chunk_key(depth, first_row), HistoryChunk(reference,
-        row_count, last_row, children: take children))
+    map.insert(
+        mut located.reuse,
+        history_chunk_key(depth, first_row),
+        HistoryChunk(reference, row_count, last_row, children: take children),
+    )
     Ok(())
 }
 
 fn history_locate_row(raw: Bytes, at: u64) -> pages.HistoryRef {
-    pages.HistoryRef(seq: format.read_le(raw, at, 8), epoch: format.read_le(raw, at + 8, 8),
-        len: format.read_le(raw, at + 16, 8), digest: format.read_le(raw, at + 24, 8))
+    pages.HistoryRef(
+        seq: format.read_le(raw, at, 8),
+        epoch: format.read_le(raw, at + 8, 8),
+        len: format.read_le(raw, at + 16, 8),
+        digest: format.read_le(raw, at + 24, 8),
+    )
 }
 
-fn history_locator_rows(mut client: s3.Client, id: types.StoreKey, checkpoint_ref: pages.HistoryRef,
-    file: String, depth: u8, raw: Bytes, mut located: HistoryLocator, budget: RequestBudget) ->
-    Result[(), types.Failure] waits {
+fn history_locator_rows(
+    mut client: s3.Client,
+    id: types.StoreKey,
+    checkpoint_ref: pages.HistoryRef,
+    file: String,
+    depth: u8,
+    raw: Bytes,
+    mut located: HistoryLocator,
+    budget: RequestBudget,
+) -> Result[(), types.Failure] waits {
     let row_count = list.len(raw) / 32
     for i in 0u64 .. row_count {
         let item = history_locate_row(raw, i * 32)
@@ -86,18 +115,23 @@ fn history_locator_rows(mut client: s3.Client, id: types.StoreKey, checkpoint_re
             return Error(format.disk_fault(file, i * 32, Malformed))
         }
         let chunk = history_read_key("l-", item)?
-        let payload = history_read_object(mut client, chunk, item, request_deadline(client,
-            budget))?
-        let child = manifest.disk_allocation(scoped fn() -> Result[format.DiskFrame,
-            types.Failure] {
-            let ctx = history_object_context(chunk, id, 8, item, payload)?
-            history_object_digest(chunk, item, payload)?
-            let field = manifest.history_frame(chunk, ctx, payload, 72, 0x00C0)?
-            if field.end != list.len(payload) || (field.end - field.payload) % 32 != 0 {
-                return Error(format.disk_fault(chunk, 72, Malformed))
-            }
-            Ok(field)
-        })?
+        let payload = history_read_object(
+            mut client,
+            chunk,
+            item,
+            request_deadline(client, budget),
+        )?
+        let child = manifest.disk_allocation(
+            scoped fn() -> Result[format.DiskFrame, types.Failure] {
+                let ctx = history_object_context(chunk, id, 8, item, payload)?
+                history_object_digest(chunk, item, payload)?
+                let field = manifest.history_frame(chunk, ctx, payload, 72, 0x00C0)?
+                if field.end != list.len(payload) || (field.end - field.payload) % 32 != 0 {
+                    return Error(format.disk_fault(chunk, 72, Malformed))
+                }
+                Ok(field)
+            },
+        )?
         let child_rows = list.slice(payload, child.payload, child.end)
         let child_count = list.len(child_rows) / 32
         if child_count == 0 {
@@ -110,27 +144,60 @@ fn history_locator_rows(mut client: s3.Client, id: types.StoreKey, checkpoint_re
                 list.push(mut children, history_locate_row(child_rows, j * 32))
             }
         }
-        history_remember_chunk(mut located, item, depth - 1, child_count, history_locate_row(
-            child_rows, 0), history_locate_row(child_rows, (child_count - 1) * 32), take children)?
-        history_locator_rows(mut client, id, checkpoint_ref, chunk, depth - 1, child_rows,
-            mut located, budget)?
+        history_remember_chunk(
+            mut located,
+            item,
+            depth - 1,
+            child_count,
+            history_locate_row(child_rows, 0),
+            history_locate_row(child_rows, (child_count - 1) * 32),
+            take children,
+        )?
+        history_locator_rows(
+            mut client,
+            id,
+            checkpoint_ref,
+            chunk,
+            depth - 1,
+            child_rows,
+            mut located,
+            budget,
+        )?
     }
     Ok(())
 }
 
-pub fn history_locator(mut client: s3.Client, head: HistoryHead, mark: HistoryMark, raw: Bytes,
-    deadline: u64) -> Result[HistoryLocator, types.Failure] waits {
+pub fn history_locator(
+    mut client: s3.Client,
+    head: HistoryHead,
+    mark: HistoryMark,
+    raw: Bytes,
+    deadline: u64,
+) -> Result[HistoryLocator, types.Failure] waits {
     history_locator_at(mut client, head.store, head.checkpoint, mark, raw, StepUntil(deadline))
 }
 
-pub fn history_locator_at(mut client: s3.Client, id: types.StoreKey, checkpoint: pages.HistoryRef,
-    mark: HistoryMark, raw: Bytes, budget: RequestBudget) -> Result[HistoryLocator,
-    types.Failure] waits {
+pub fn history_locator_at(
+    mut client: s3.Client,
+    id: types.StoreKey,
+    checkpoint: pages.HistoryRef,
+    mark: HistoryMark,
+    raw: Bytes,
+    budget: RequestBudget,
+) -> Result[HistoryLocator, types.Failure] waits {
     let mut state = empty_history_locator()
     state.checkpoint = Some(checkpoint)
     let file = history_read_key("e-", checkpoint)?
-    history_locator_rows(mut client, id, checkpoint, file, mark.depth, list.slice(raw,
-        mark.locate_at, mark.locate_end), mut state, budget)?
+    history_locator_rows(
+        mut client,
+        id,
+        checkpoint,
+        file,
+        mark.depth,
+        list.slice(raw, mark.locate_at, mark.locate_end),
+        mut state,
+        budget,
+    )?
     Ok(take state)
 }
 
@@ -153,23 +220,43 @@ pub type ObjectPackRead {
 }
 
 pub fn history_reader(take client: s3.Client, deadline: u64) -> ObjectPackRead {
-    ObjectPackRead(following: false, last_domain: 0, replay_domain: 0, observed: None,
-        direct_floor: cell.new(0u64), writer_claim: false, preview: None, archive_binding: None,
-        authority_kind: 1, client: take client, locator: empty_history_locator(), deadline,
-        admitted_base: None, stream_root: None, cache: None)
+    ObjectPackRead(
+        following: false,
+        last_domain: 0,
+        replay_domain: 0,
+        observed: None,
+        direct_floor: cell.new(0u64),
+        writer_claim: false,
+        preview: None,
+        archive_binding: None,
+        authority_kind: 1,
+        client: take client,
+        locator: empty_history_locator(),
+        deadline,
+        admitted_base: None,
+        stream_root: None,
+        cache: None,
+    )
 }
 
-pub fn history_list_page(mut client: s3.Client, locator: HistoryLocator, deadline: u64,
-    cache: Option[pager.ObjectsCache], id: types.StoreKey, ptr: page_layout.PagePtr) -> Result[(
-    String, page_layout.Image), types.Failure] waits {
+pub fn history_list_page(
+    mut client: s3.Client,
+    locator: HistoryLocator,
+    deadline: u64,
+    cache: Option[pager.ObjectsCache],
+    id: types.StoreKey,
+    ptr: page_layout.PagePtr,
+) -> Result[(String, page_layout.Image), types.Failure] waits {
     let Some(item) = map.get(locator.rows, ptr.pack) else {
         let file = manifest.paged_pack_path(ptr.pack)?
         return Error(format.disk_fault(file, ptr.offset, Dangling(ptr.stamp)))
     }
     let path = history_read_key("p-", item)?
     let width: u64 = int.widen(ptr.len)
-    if width > manifest.PAGE_LIMIT || ptr.offset < 72 || ptr.offset > item.len || 16 + width >
-        item.len - ptr.offset {
+    if width > manifest.PAGE_LIMIT
+        || ptr.offset < 72
+        || ptr.offset > item.len
+        || 16 + width > item.len - ptr.offset {
         return Error(format.disk_fault(path, ptr.offset, Malformed))
     }
     if let Some(local) = cache {
@@ -203,11 +290,19 @@ pub opaque type HistoryPackStream {
     staging: Option[HostFile]
 }
 
-pub fn history_pack_stream(reference: pages.HistoryRef) -> Result[HistoryPackStream,
-    types.Failure] {
+pub fn history_pack_stream(
+    reference: pages.HistoryRef,
+) -> Result[HistoryPackStream, types.Failure] {
     let available = manifest.disk_read_buffer(HISTORY_LIST_WINDOW)?
-    Ok(HistoryPackStream(reference, read_through: 0, offset: 0, available: take available,
-        digest: std.check.start(), cached: None, staging: None))
+    Ok(HistoryPackStream(
+        reference,
+        read_through: 0,
+        offset: 0,
+        available: take available,
+        digest: std.check.start(),
+        cached: None,
+        staging: None,
+    ))
 }
 
 pub fn pack_stream_cache(mut stream: HistoryPackStream, take file: HostFile) {
@@ -230,8 +325,12 @@ pub fn pack_stream_staged(mut stream: HistoryPackStream) -> Option[HostFile] {
     replace(mut stream.staging, None)
 }
 
-fn history_stream_refill(mut client: s3.Client, deadline: u64, path: String,
-    mut stream: HistoryPackStream) -> Result[(), types.Failure] waits {
+fn history_stream_refill(
+    mut client: s3.Client,
+    deadline: u64,
+    path: String,
+    mut stream: HistoryPackStream,
+) -> Result[(), types.Failure] waits {
     let at = stream.read_through
     if at == stream.reference.len {
         return Error(format.disk_fault(path, at, Truncated))
@@ -242,8 +341,15 @@ fn history_stream_refill(mut client: s3.Client, deadline: u64, path: String,
             return Error(format.disk_fault(path, at, Truncated))
         }
     } else {
-        history_range(mut client, path, stream.reference, at, limit, mut stream.available,
-            deadline)?
+        history_range(
+            mut client,
+            path,
+            stream.reference,
+            at,
+            limit,
+            mut stream.available,
+            deadline,
+        )?
         let written = match stream.staging {
             Some(mut file) => match std.file.write_all(mut file, stream.available) {
                 Ok(()) => true,
@@ -261,8 +367,14 @@ fn history_stream_refill(mut client: s3.Client, deadline: u64, path: String,
     Ok(())
 }
 
-fn history_stream_copy(mut client: s3.Client, deadline: u64, path: String,
-    mut stream: HistoryPackStream, need: u64, mut dst: Bytes) -> Result[(), types.Failure] waits {
+fn history_stream_copy(
+    mut client: s3.Client,
+    deadline: u64,
+    path: String,
+    mut stream: HistoryPackStream,
+    need: u64,
+    mut dst: Bytes,
+) -> Result[(), types.Failure] waits {
     list.clear(mut dst)
     while list.len(dst) < need limit need {
         if stream.offset == list.len(stream.available) {
@@ -275,9 +387,14 @@ fn history_stream_copy(mut client: s3.Client, deadline: u64, path: String,
     Ok(())
 }
 
-fn history_stream_hash(mut client: s3.Client, deadline: u64, path: String,
-    mut stream: HistoryPackStream, width: u64, mut check: std.check.Xxh3) -> Result[(),
-    types.Failure] waits {
+fn history_stream_hash(
+    mut client: s3.Client,
+    deadline: u64,
+    path: String,
+    mut stream: HistoryPackStream,
+    width: u64,
+    mut check: std.check.Xxh3,
+) -> Result[(), types.Failure] waits {
     let mut remaining = width
     while remaining != 0 limit remaining {
         if stream.offset == list.len(stream.available) {
@@ -291,14 +408,25 @@ fn history_stream_hash(mut client: s3.Client, deadline: u64, path: String,
     Ok(())
 }
 
-pub fn history_scan_list_pack(mut client: s3.Client, deadline: u64, path: String,
-    mut stream: HistoryPackStream, id: types.StoreKey, next_stamp: u64, offsets: List[u64]) ->
-    Result[pages.PagePack, types.Failure] waits {
+pub fn history_scan_list_pack(
+    mut client: s3.Client,
+    deadline: u64,
+    path: String,
+    mut stream: HistoryPackStream,
+    id: types.StoreKey,
+    next_stamp: u64,
+    offsets: List[u64],
+) -> Result[pages.PagePack, types.Failure] waits {
     let item = stream.reference
-    let (take bits, take stamps, take expected_offsets) = manifest.disk_allocation(scoped fn() ->
-        Result[(Bytes, Bytes, List[u64]), types.Failure] {
-        Ok((list.with_capacity(72), list.with_capacity(16), clone(offsets)))
-    })?
+    let (
+        take bits,
+        take stamps,
+        take expected_offsets,
+    ) = manifest.disk_allocation(
+        scoped fn() -> Result[(Bytes, Bytes, List[u64]), types.Failure] {
+            Ok((list.with_capacity(72), list.with_capacity(16), clone(offsets)))
+        },
+    )?
     let mut reached = take expected_offsets
     list.sort_ordered(mut reached)
     let mut frame_prefix = take bits
@@ -319,16 +447,30 @@ pub fn history_scan_list_pack(mut client: s3.Client, deadline: u64, path: String
         history_stream_copy(mut client, deadline, path, mut stream, used, mut stamp_prefix)?
         let mut checksum = types.capacity(format.disk_check_start(ctx, at, frame_prefix))?
         std.check.add(mut checksum, stamp_prefix, 0, used)
-        history_stream_hash(mut client, deadline, path, mut stream, frame.size - used,
-            mut checksum)?
+        history_stream_hash(
+            mut client,
+            deadline,
+            path,
+            mut stream,
+            frame.size - used,
+            mut checksum,
+        )?
         if std.check.finish(checksum) != frame.checksum {
             return Error(format.disk_fault(path, at, Checksum))
         }
-        let kept = manifest.scan_pack_frame(mut checked_pack, path, at, frame.kind, frame.flags,
-            frame.size, stamp_prefix)?
+        let kept = manifest.scan_pack_frame(
+            mut checked_pack,
+            path,
+            at,
+            frame.kind,
+            frame.flags,
+            frame.size,
+            stamp_prefix,
+        )?
         let end = at + 16 + frame.size
-        if kept != None && validated_offsets < list.len(reached) && reached[validated_offsets] ==
-            at {
+        if kept != None
+            && validated_offsets < list.len(reached)
+            && reached[validated_offsets] == at {
             validated_offsets += 1
             live_bytes += frame.size
         }
@@ -343,22 +485,34 @@ pub fn history_scan_list_pack(mut client: s3.Client, deadline: u64, path: String
     if std.check.finish(stream.digest) != item.digest {
         return Error(format.disk_fault(path, 0, Checksum))
     }
-    Ok(pages.PagePack(foreign: None, class: 2, frames: int.truncate(checked_pack.frames),
-        live: live_bytes, payload_bytes: checked_pack.payload_bytes, index: 0))
+    Ok(pages.PagePack(
+        foreign: None,
+        class: 2,
+        frames: int.truncate(checked_pack.frames),
+        live: live_bytes,
+        payload_bytes: checked_pack.payload_bytes,
+        index: 0,
+    ))
 }
 
 pub type LocatedNeed =
     NeedPage(page_layout.PagePtr, page_layout.Domain, Option[u8])
     | NeedBlob(page_layout.BlobRef)
 
-fn history_want(mut pending: Map[u64, List[LocatedNeed]], seq: u64, need: LocatedNeed) -> Result[(),
-    types.Failure] {
-    let appended = map.update(mut pending, seq, fn(mut needs: List[LocatedNeed]) -> Result[(),
-        Capacity] {
-        list.try_reserve(mut needs, 1)?
-        list.push(mut needs, need)
-        Ok(())
-    })
+fn history_want(
+    mut pending: Map[u64, List[LocatedNeed]],
+    seq: u64,
+    need: LocatedNeed,
+) -> Result[(), types.Failure] {
+    let appended = map.update(
+        mut pending,
+        seq,
+        fn(mut needs: List[LocatedNeed]) -> Result[(), Capacity] {
+            list.try_reserve(mut needs, 1)?
+            list.push(mut needs, need)
+            Ok(())
+        },
+    )
     if let Some(answer) = appended {
         return types.capacity(answer)
     }
@@ -370,11 +524,16 @@ fn history_want(mut pending: Map[u64, List[LocatedNeed]], seq: u64, need: Locate
     Ok(())
 }
 
-pub fn history_want_roots(mut pending: Map[u64, List[LocatedNeed]], roots: pages.LocatedRoots) ->
-    Result[(), types.Failure] {
+pub fn history_want_roots(
+    mut pending: Map[u64, List[LocatedNeed]],
+    roots: pages.LocatedRoots,
+) -> Result[(), types.Failure] {
     if roots.collections.stamp != 0 {
-        history_want(mut pending, roots.collections.pack, NeedPage(roots.collections, CollectionMap,
-            None))?
+        history_want(
+            mut pending,
+            roots.collections.pack,
+            NeedPage(roots.collections, CollectionMap, None),
+        )?
     }
     if roots.streams.stamp != 0 {
         history_want(mut pending, roots.streams.pack, NeedPage(roots.streams, Unprefixed, None))?
@@ -390,10 +549,16 @@ pub fn history_want_roots(mut pending: Map[u64, List[LocatedNeed]], roots: pages
     Ok(())
 }
 
-fn history_resolve_page(path: String, pack: manifest.LoadedPack,
-    inventory: manifest.RecoveryInventory, ptr: page_layout.PagePtr, domain: page_layout.Domain,
-    expected_level: Option[u8], mut pending: Map[u64, List[LocatedNeed]],
-    mut graph: manifest.PageGraph) -> Result[(), types.Failure] {
+fn history_resolve_page(
+    path: String,
+    pack: manifest.LoadedPack,
+    inventory: manifest.RecoveryInventory,
+    ptr: page_layout.PagePtr,
+    domain: page_layout.Domain,
+    expected_level: Option[u8],
+    mut pending: Map[u64, List[LocatedNeed]],
+    mut graph: manifest.PageGraph,
+) -> Result[(), types.Failure] {
     if pack.class != 0 {
         return Error(format.disk_fault(path, ptr.offset, Malformed))
     }
@@ -419,11 +584,18 @@ fn history_resolve_page(path: String, pack: manifest.LoadedPack,
         }
         return Ok(())
     }
-    let body: Bytes = types.capacity(bound bytes format.round8(list.len(payload)) {
-        clone(payload)
-    })?
-    let image = manifest.decode_manifest_page(path, ptr.offset, take body, domain,
-        inventory.allow_tiered)?
+    let body: Bytes = types.capacity(
+        bound bytes format.round8(list.len(payload)) {
+            clone(payload)
+        },
+    )?
+    let image = manifest.decode_manifest_page(
+        path,
+        ptr.offset,
+        take body,
+        domain,
+        inventory.allow_tiered,
+    )?
     let height = page_layout.level(image)
     if let Some(wanted) = expected_level {
         if height != wanted {
@@ -469,17 +641,35 @@ fn history_resolve_page(path: String, pack: manifest.LoadedPack,
     manifest.graph_add(mut graph, ptr.stamp, ReadPage(take image, take kids, take blobs))
 }
 
-pub fn history_resolve_pack(path: String, pack: manifest.LoadedPack,
-    inventory: manifest.RecoveryInventory, seq: u64, mut pending: Map[u64, List[LocatedNeed]],
-    mut graph: manifest.PageGraph) -> Result[(), types.Failure] {
+pub fn history_resolve_pack(
+    path: String,
+    pack: manifest.LoadedPack,
+    inventory: manifest.RecoveryInventory,
+    seq: u64,
+    mut pending: Map[u64, List[LocatedNeed]],
+    mut graph: manifest.PageGraph,
+) -> Result[(), types.Failure] {
     // Unbounded: works a queue that each pass may refill.
     while let Some(take needs) = map.remove(mut pending, seq) forever {
         for wanted in needs {
             match wanted {
-                NeedPage(ptr, domain, height) => history_resolve_page(path, pack, inventory, ptr,
-                    domain, height, mut pending, mut graph)?,
-                NeedBlob(reference) => manifest.resolve_blob_frame(path, pack, reference,
-                    mut graph)?,
+                NeedPage(
+                    ptr,
+                    domain,
+                    height,
+                ) => history_resolve_page(
+                    path,
+                    pack,
+                    inventory,
+                    ptr,
+                    domain,
+                    height,
+                    mut pending,
+                    mut graph,
+                )?,
+                NeedBlob(
+                    reference,
+                ) => manifest.resolve_blob_frame(path, pack, reference, mut graph)?,
             }
         }
     }
@@ -488,9 +678,12 @@ pub fn history_resolve_pack(path: String, pack: manifest.LoadedPack,
 
 pub fn history_graph_order(mut graph: manifest.PageGraph) {
     let stamps = view graph.stamps
-    list.sort(mut graph.postorder, scoped fn(a: u64, b: u64) -> Order {
-        let left = option.unwrap(map.get(stamps, a))
-        let right = option.unwrap(map.get(stamps, b))
-        order.compare((left.pack, left.offset), (right.pack, right.offset))
-    })
+    list.sort(
+        mut graph.postorder,
+        scoped fn(a: u64, b: u64) -> Order {
+            let left = option.unwrap(map.get(stamps, a))
+            let right = option.unwrap(map.get(stamps, b))
+            order.compare((left.pack, left.offset), (right.pack, right.offset))
+        },
+    )
 }

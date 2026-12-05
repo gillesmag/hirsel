@@ -20,9 +20,15 @@ pub scoped type TieredReadInput {
 
 // One step: `visit` gets the row's full index key (`id ‖ suffix`), and value bytes. The span up
 // to `key ‖ 0x00` is recorded before an error from `visit` is returned.
-pub fn step_entry[T, E](mut cursor: EntryCursor, input: TieredReadInput, note_span: scoped[view] fn(
-    take Bytes, take Bytes), mut low: Bytes, high: Bytes, id: u32, visit: scoped[view] fn(Bytes,
-    Bytes) -> Result[T, E]) -> Result[Option[Result[T, E]], types.Failure] {
+pub fn step_entry[T, E](
+    mut cursor: EntryCursor,
+    input: TieredReadInput,
+    note_span: scoped[view] fn(take Bytes, take Bytes),
+    mut low: Bytes,
+    high: Bytes,
+    id: u32,
+    visit: scoped[view] fn(Bytes, Bytes) -> Result[T, E],
+) -> Result[Option[Result[T, E]], types.Failure] {
     if let Unopened(_) = cursor {
         if let Unopened(take tree) = replace(mut cursor, Exhausted) {
             let (take opened, cold) = open_index_cursor(tree, id, low, high)?
@@ -35,18 +41,23 @@ pub fn step_entry[T, E](mut cursor: EntryCursor, input: TieredReadInput, note_sp
         }
     }
     let stepped = match cursor {
-        Open(mut walking) => page_layout.cursor_read(mut walking.walk, scoped fn(suffix: Bytes,
-            raw: Bytes) -> (Bytes, Result[T, E]) {
-            let mut after: Bytes = list.with_capacity(5 + list.len(suffix))
-            list.put_word_be(mut after, id)
-            list.append(mut after, suffix)
-            list.push(mut after, 0u8)
-            let value = visit(list.slice(after, 0, list.len(after) - 1), raw)
-            (take after, take value)
-        }),
+        Open(
+            mut walking,
+        ) => page_layout.cursor_read(
+            mut walking.walk,
+            scoped fn(suffix: Bytes, raw: Bytes) -> (Bytes, Result[T, E]) {
+                let mut after: Bytes = list.with_capacity(5 + list.len(suffix))
+                list.put_word_be(mut after, id)
+                list.append(mut after, suffix)
+                list.push(mut after, 0u8)
+                let value = visit(list.slice(after, 0, list.len(after) - 1), raw)
+                (take after, take value)
+            },
+        ),
         OpenTiered(tree, staged) => {
-            if let Some((key, raw)) = next_tiered_index_row(tree, input.attempt, input.pins, staged,
-                id, low, high)? {
+            if let Some(
+                (key, raw),
+            ) = next_tiered_index_row(tree, input.attempt, input.pins, staged, id, low, high)? {
                 note_index_step(note_span, mut low, high, Some(view key))?
                 return Ok(Some(visit(key, raw)))
             }
@@ -71,8 +82,13 @@ pub fn step_entry[T, E](mut cursor: EntryCursor, input: TieredReadInput, note_sp
 }
 
 // The index key and primary key of an entry, and where its payload starts in `raw`.
-pub fn entry_parts[J, K](unique: bool, index_key: std.codec.Key[J], primary_codec: std.codec.Key[K],
-    key: Bytes, raw: Bytes) -> Result[(J, K, u64), types.Failure] {
+pub fn entry_parts[J, K](
+    unique: bool,
+    index_key: std.codec.Key[J],
+    primary_codec: std.codec.Key[K],
+    key: Bytes,
+    raw: Bytes,
+) -> Result[(J, K, u64), types.Failure] {
     let mut at = 4u64
     let j = catalog.decoded(std.codec.take_key_with(key, mut at, index_key))?
     let payload_start = if unique {
@@ -113,8 +129,12 @@ pub fn lends_codes(schema: u16, payload: Bytes) -> bool {
     format.read_le(payload, 2, 4) == n - 6
 }
 
-pub fn note_index_step(note_span: scoped[view] fn(take Bytes, take Bytes), mut low: Bytes,
-    high: Bytes, last_key: Option[View[Bytes]]) -> Result[(), types.Failure] {
+pub fn note_index_step(
+    note_span: scoped[view] fn(take Bytes, take Bytes),
+    mut low: Bytes,
+    high: Bytes,
+    last_key: Option[View[Bytes]],
+) -> Result[(), types.Failure] {
     if low >= high {
         return Ok(())
     }

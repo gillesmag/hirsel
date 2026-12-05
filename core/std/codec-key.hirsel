@@ -32,8 +32,12 @@ pub fn key_of[T]() -> Key[T] noalloc {
 }
 
 fn key_unit() -> Key[()] noalloc {
-    Key(encoder: code.describe(key_sink.write_unit), decoder: code.describe(take_unit),
-        describer: code.describe(key_schema_unit), structural: true)
+    Key(
+        encoder: code.describe(key_sink.write_unit),
+        decoder: code.describe(take_unit),
+        describer: code.describe(key_schema_unit),
+        structural: true,
+    )
 }
 
 fn key_schema_unit(mut s: Schema) -> Result[(), EncodeError] {
@@ -62,8 +66,11 @@ fn schema_desc(mut s: Schema) {
 }
 
 /// A key codec from its parts. Ex: `codec.key_make(code.describe(id_put), code.describe(id_take), code.describe(id_schema))`
-pub fn key_make[T](e: StaticFn[fn(T, KeySink) -> ()], d: StaticFn[fn(Bytes, mut u64) -> Result[T,
-    DecodeError]], w: StaticFn[fn(mut Schema) -> Result[(), EncodeError]]) -> Key[T] noalloc {
+pub fn key_make[T](
+    e: StaticFn[fn(T, KeySink) -> ()],
+    d: StaticFn[fn(Bytes, mut u64) -> Result[T, DecodeError]],
+    w: StaticFn[fn(mut Schema) -> Result[(), EncodeError]],
+) -> Key[T] noalloc {
     Key(encoder: e, decoder: d, describer: w, structural: false)
 }
 
@@ -78,8 +85,12 @@ pub fn encoded_key_len[T](k: Key[T], x: T) -> u64 {
 }
 
 /// Append within the key budget and the existing capacity.
-pub fn encode_key_bounded[T](k: Key[T], mut out: Bytes, x: T, max: u64) -> Result[(),
-    BoundedEncodeError] {
+pub fn encode_key_bounded[T](
+    k: Key[T],
+    mut out: Bytes,
+    x: T,
+    max: u64,
+) -> Result[(), BoundedEncodeError] {
     let n = encoded_key_len(k, x)
     if n > max || n > list.capacity(out) - list.len(out) {
         return Error(InsufficientSpace(n))
@@ -262,8 +273,12 @@ fn schema_bytes_type(mut s: Schema) -> Result[(), EncodeError] {
 }
 
 pub fn key_u8() -> Key[u8] noalloc {
-    Key(encoder: code.describe(key_sink.write_u8), decoder: code.describe(take_key_u8),
-        describer: code.describe(key_schema_u8), structural: true)
+    Key(
+        encoder: code.describe(key_sink.write_u8),
+        decoder: code.describe(take_key_u8),
+        describer: code.describe(key_schema_u8),
+        structural: true,
+    )
 }
 
 fn key_schema_u8(mut s: Schema) -> Result[(), EncodeError] {
@@ -272,8 +287,12 @@ fn key_schema_u8(mut s: Schema) -> Result[(), EncodeError] {
 }
 
 pub fn key_u16() -> Key[u16] noalloc {
-    Key(encoder: code.describe(key_sink.write_u16), decoder: code.describe(take_key_u16),
-        describer: code.describe(key_schema_u16), structural: true)
+    Key(
+        encoder: code.describe(key_sink.write_u16),
+        decoder: code.describe(take_key_u16),
+        describer: code.describe(key_schema_u16),
+        structural: true,
+    )
 }
 
 fn key_schema_u16(mut s: Schema) -> Result[(), EncodeError] {
@@ -282,8 +301,12 @@ fn key_schema_u16(mut s: Schema) -> Result[(), EncodeError] {
 }
 
 pub fn key_u32() -> Key[u32] noalloc {
-    Key(encoder: code.describe(key_sink.write_u32), decoder: code.describe(take_key_u32),
-        describer: code.describe(key_schema_u32), structural: true)
+    Key(
+        encoder: code.describe(key_sink.write_u32),
+        decoder: code.describe(take_key_u32),
+        describer: code.describe(key_schema_u32),
+        structural: true,
+    )
 }
 
 fn key_schema_u32(mut s: Schema) -> Result[(), EncodeError] {
@@ -292,8 +315,12 @@ fn key_schema_u32(mut s: Schema) -> Result[(), EncodeError] {
 }
 
 pub fn key_u64() -> Key[u64] noalloc {
-    Key(encoder: code.describe(key_sink.write_u64), decoder: code.describe(take_key_u64),
-        describer: code.describe(key_schema_u64), structural: true)
+    Key(
+        encoder: code.describe(key_sink.write_u64),
+        decoder: code.describe(take_key_u64),
+        describer: code.describe(key_schema_u64),
+        structural: true,
+    )
 }
 
 fn key_schema_u64(mut s: Schema) -> Result[(), EncodeError] {
@@ -302,8 +329,12 @@ fn key_schema_u64(mut s: Schema) -> Result[(), EncodeError] {
 }
 
 pub fn key_i8() -> Key[i8] noalloc {
-    Key(encoder: code.describe(key_sink.write_i8), decoder: code.describe(take_key_i8),
-        describer: code.describe(key_schema_i8), structural: true)
+    Key(
+        encoder: code.describe(key_sink.write_i8),
+        decoder: code.describe(take_key_i8),
+        describer: code.describe(key_schema_i8),
+        structural: true,
+    )
 }
 
 fn key_schema_i8(mut s: Schema) -> Result[(), EncodeError] {
@@ -312,8 +343,12 @@ fn key_schema_i8(mut s: Schema) -> Result[(), EncodeError] {
 }
 
 pub fn key_i16() -> Key[i16] noalloc {
-    Key(encoder: code.describe(key_sink.write_i16), decoder: code.describe(take_key_i16),
-        describer: code.describe(key_schema_i16), structural: true)
+    Key(
+        encoder: code.describe(key_sink.write_i16),
+        decoder: code.describe(take_key_i16),
+        describer: code.describe(key_schema_i16),
+        structural: true,
+    )
 }
 
 fn key_schema_i16(mut s: Schema) -> Result[(), EncodeError] {
@@ -322,8 +357,12 @@ fn key_schema_i16(mut s: Schema) -> Result[(), EncodeError] {
 }
 
 pub fn key_i32() -> Key[i32] noalloc {
-    Key(encoder: code.describe(key_sink.write_i32), decoder: code.describe(take_key_i32),
-        describer: code.describe(key_schema_i32), structural: true)
+    Key(
+        encoder: code.describe(key_sink.write_i32),
+        decoder: code.describe(take_key_i32),
+        describer: code.describe(key_schema_i32),
+        structural: true,
+    )
 }
 
 fn key_schema_i32(mut s: Schema) -> Result[(), EncodeError] {
@@ -332,8 +371,12 @@ fn key_schema_i32(mut s: Schema) -> Result[(), EncodeError] {
 }
 
 pub fn key_i64() -> Key[i64] noalloc {
-    Key(encoder: code.describe(key_sink.write_i64), decoder: code.describe(take_key_i64),
-        describer: code.describe(key_schema_i64), structural: true)
+    Key(
+        encoder: code.describe(key_sink.write_i64),
+        decoder: code.describe(take_key_i64),
+        describer: code.describe(key_schema_i64),
+        structural: true,
+    )
 }
 
 fn key_schema_i64(mut s: Schema) -> Result[(), EncodeError] {
@@ -342,8 +385,12 @@ fn key_schema_i64(mut s: Schema) -> Result[(), EncodeError] {
 }
 
 pub fn key_bool() -> Key[bool] noalloc {
-    Key(encoder: code.describe(key_sink.write_bool), decoder: code.describe(take_key_bool),
-        describer: code.describe(key_schema_bool), structural: true)
+    Key(
+        encoder: code.describe(key_sink.write_bool),
+        decoder: code.describe(take_key_bool),
+        describer: code.describe(key_schema_bool),
+        structural: true,
+    )
 }
 
 fn key_schema_bool(mut s: Schema) -> Result[(), EncodeError] {
@@ -352,13 +399,21 @@ fn key_schema_bool(mut s: Schema) -> Result[(), EncodeError] {
 }
 
 pub fn key_bytes() -> Key[Bytes] noalloc {
-    Key(encoder: code.describe(key_sink.write_bytes), decoder: code.describe(take_key_bytes),
-        describer: code.describe(schema_bytes_type), structural: true)
+    Key(
+        encoder: code.describe(key_sink.write_bytes),
+        decoder: code.describe(take_key_bytes),
+        describer: code.describe(schema_bytes_type),
+        structural: true,
+    )
 }
 
 pub fn key_string() -> Key[String] noalloc {
-    Key(encoder: code.describe(key_sink.write_string), decoder: code.describe(take_key_string),
-        describer: code.describe(key_schema_string), structural: true)
+    Key(
+        encoder: code.describe(key_sink.write_string),
+        decoder: code.describe(take_key_string),
+        describer: code.describe(key_schema_string),
+        structural: true,
+    )
 }
 
 fn key_schema_string(mut s: Schema) -> Result[(), EncodeError] {

@@ -24,8 +24,11 @@ fn follower_law_service_bytes(plan: FollowerPlan, slots: u64) -> u64 {
     option.unwrap(service_bytes(plans))
 }
 
-fn follower_law_service(tasks: Tasks, plan: FollowerPlan, slots: u64) -> Result[FollowerService,
-    Error] waits {
+fn follower_law_service(
+    tasks: Tasks,
+    plan: FollowerPlan,
+    slots: u64,
+) -> Result[FollowerService, Error] waits {
     follower_service(tasks, follower_law_service_bytes(plan, slots))
 }
 
@@ -45,8 +48,12 @@ fn bucket_law_capacity(site: String, problem: Capacity) -> Never {
     fail(take message)
 }
 
-fn bucket_law_start_followers(tasks: Tasks, plan: FollowerPlan, slots: u64, site: String) ->
-    FollowerService waits {
+fn bucket_law_start_followers(
+    tasks: Tasks,
+    plan: FollowerPlan,
+    slots: u64,
+    site: String,
+) -> FollowerService waits {
     match follower_law_service(tasks, plan, slots) {
         Ok(take started) => take started,
         Error(Full(Allocation(problem))) => bucket_law_capacity(site, problem),
@@ -61,8 +68,11 @@ fn bucket_law_admitted[T](take outcome: Result[T, Capacity], site: String) -> T 
     }
 }
 
-fn bounded_follower_catch_up(take lagged: Follower, budget: u64, due: u64) -> Result[(Follower,
-    Result[Position, Error]), OutOfTime] waits {
+fn bounded_follower_catch_up(
+    take lagged: Follower,
+    budget: u64,
+    due: u64,
+) -> Result[(Follower, Result[Position, Error]), OutOfTime] waits {
     bound steps budget {
         let mut active = take lagged
         let observed = catch_up(mut active, due)
@@ -78,34 +88,72 @@ fn follower_catch_up_fits(take lagged: Follower, budget: u64, due: u64, wanted: 
     }
 }
 
-fn follower_steps_group(mut writer: history.ObjectPackRead, mut held: history.HistoryRegister,
-    mut buffers: history.HistoryBuffers, declaration: Bytes, due: u64, wanted: u64) -> Result[(),
-    Error] waits {
+fn follower_steps_group(
+    mut writer: history.ObjectPackRead,
+    mut held: history.HistoryRegister,
+    mut buffers: history.HistoryBuffers,
+    declaration: Bytes,
+    due: u64,
+    wanted: u64,
+) -> Result[(), Error] waits {
     bucket_m2_law_commit_packet(mut buffers.packet, history.register_head(held), wanted)?
-    if let HistoryApplied(_) = failure_result_from_rep(history.history_register_advance(
-        mut writer.client, mut held, declaration, mut buffers, due))? {
+    if let HistoryApplied(
+        _,
+    ) = failure_result_from_rep(history.history_register_advance(
+        mut writer.client,
+        mut held,
+        declaration,
+        mut buffers,
+        due,
+    ))? {
         return Ok(())
     }
     fail("L85: the GROUP did not apply")
 }
 
-fn follower_steps_open(mut ids: Followers, owner: FollowerOwner, plan: FollowerPlan, tasks: Tasks,
-    sim: s3.bucket.Bucket, seed: u64) -> Result[Follower, Error] waits {
+fn follower_steps_open(
+    mut ids: Followers,
+    owner: FollowerOwner,
+    plan: FollowerPlan,
+    tasks: Tasks,
+    sim: s3.bucket.Bucket,
+    seed: u64,
+) -> Result[Follower, Error] waits {
     let cold = bucket_law_client_lanes(sim, tasks, "s3.test", seed, true, 1)?
-    follower(mut ids, follower_slot(owner, plan)?, object_authority(take cold, "bucket",
-        BUCKET_LAW_OP_MS), sim.time, None)
+    follower(
+        mut ids,
+        follower_slot(owner, plan)?,
+        object_authority(take cold, "bucket", BUCKET_LAW_OP_MS),
+        sim.time,
+        None,
+    )
 }
 
-fn object_follower_steps_law(r: Random, tasks: Tasks, sim: s3.bucket.Bucket, plan: FollowerPlan) ->
-    Result[u64, Error] waits {
+fn object_follower_steps_law(
+    r: Random,
+    tasks: Tasks,
+    sim: s3.bucket.Bucket,
+    plan: FollowerPlan,
+) -> Result[u64, Error] waits {
     let connected = bucket_law_client_lanes(sim, tasks, "s3.test", 901, true, 1)?
     let mut source = history.history_reader(take connected, 0)
     let mut scratch = failure_result_from_rep(history.history_buffers(1024))?
     let options = bucket_law_options(true)
     let declaration = failure_result_from_rep(history.history_config_bytes(
-        history.object_history_config(s3.bucket_config(source.client), "bucket")))?
-    let (take opened, _) = history_open_register(mut source, sim.time, r, options, "bucket",
-        mut scratch, BUCKET_LAW_OP_MS)?
+        history.object_history_config(s3.bucket_config(source.client), "bucket"),
+    ))?
+    let (
+        take opened,
+        _,
+    ) = history_open_register(
+        mut source,
+        sim.time,
+        r,
+        options,
+        "bucket",
+        mut scratch,
+        BUCKET_LAW_OP_MS,
+    )?
     let mut held = take opened
     let service = bucket_law_start_followers(tasks, plan, 2, "L85 follower_steps service")
     let owner = follower_owner(service)?
@@ -148,29 +196,37 @@ fn object_follower_steps_law(r: Random, tasks: Tasks, sim: s3.bucket.Bucket, pla
     let cold = bucket_law_client_lanes(sim, tasks, "s3.test", 999, true, 1)?
     let authority = object_authority(take cold, "bucket", BUCKET_LAW_OP_MS)
     let slot = follower_slot(owner, plan)?
-    let bounded_open = result.unwrap(bound steps lo {
-        let mut bounded_ids = followers()
-        follower(mut bounded_ids, take slot, take authority, sim.time, None)
-    })?
+    let bounded_open = result.unwrap(
+        bound steps lo {
+            let mut bounded_ids = followers()
+            follower(mut bounded_ids, take slot, take authority, sim.time, None)
+        },
+    )?
     if applied(bounded_open, follower_main(bounded_open))?.version != 128 {
         fail("L85: bounded open did not replay the complete suffix")
     }
     let _ = take bounded_open
-    let (take applied_follower, advanced) = result.unwrap(bounded_follower_catch_up(take far, lo,
-        due))
+    let (
+        take applied_follower,
+        advanced,
+    ) = result.unwrap(bounded_follower_catch_up(take far, lo, due))
     if advanced?.version != 128 {
         fail("L85: the bounded catch-up did not publish the 128th GROUP")
     }
-    let (take stable, unchanged) = result.unwrap(bounded_follower_catch_up(take applied_follower,
-        lo, due))
+    let (
+        take stable,
+        unchanged,
+    ) = result.unwrap(bounded_follower_catch_up(take applied_follower, lo, due))
     if unchanged?.version != 128 {
         fail("L85: the unchanged HEAD moved")
     }
-    let (take checked, floor_capture) = result.unwrap(bound steps lo {
-        let mut active = take stable
-        let ancestor = follower_floor(mut active, 0)
-        (take active, take ancestor)
-    })
+    let (take checked, floor_capture) = result.unwrap(
+        bound steps lo {
+            let mut active = take stable
+            let ancestor = follower_floor(mut active, 0)
+            (take active, take ancestor)
+        },
+    )
     if let Some(snap) = floor_capture? {
         if version(snap) != 0 {
             fail("L85: wrong floor version")
@@ -187,8 +243,9 @@ fn object_follower_steps_law(r: Random, tasks: Tasks, sim: s3.bucket.Bucket, pla
         fail("L85: a replay with a bad final GROUP was admitted")
     }
     let kept = snapshot_follower(active, main_line)?
-    if version(kept) != 128 || kept.watermark != saved.watermark || pages.tree_stamp(
-        kept.roots.streams) != pages.tree_stamp(saved.roots.streams) {
+    if version(kept) != 128
+        || kept.watermark != saved.watermark
+        || pages.tree_stamp(kept.roots.streams) != pages.tree_stamp(saved.roots.streams) {
         fail("L85: a partial replay changed the published capture")
     }
     close_follower_service(take service)?
@@ -201,8 +258,13 @@ fn object_follower_steps_law(r: Random, tasks: Tasks, sim: s3.bucket.Bucket, pla
     Ok(lo)
 }
 
-fn follower_steps_log_floor(d: Dir, c: Clock, r: Random, tasks: Tasks, budget: u64) -> Result[(),
-    Error] waits {
+fn follower_steps_log_floor(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    budget: u64,
+) -> Result[(), Error] waits {
     let directory = disk_test_directory(d)
     let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     let mut writer = open_funded(tasks, directory, c, r, options)?
@@ -222,34 +284,53 @@ fn follower_steps_log_floor(d: Dir, c: Clock, r: Random, tasks: Tasks, budget: u
     let plan = follower_law_plan(Directory, options)
     let service = follower_law_service(tasks, plan, 1)?
     let mut ids = followers()
-    let replica = follower(mut ids, follower_slot(follower_owner(service)?, plan)?, log_authority(
-        directory), c, None)?
-    let (take active, floor_capture) = result.unwrap(bound steps budget {
-        let mut opened = take replica
-        let ancestor = follower_floor(mut opened, checkpoint_version)
-        (take opened, take ancestor)
-    })
+    let replica = follower(
+        mut ids,
+        follower_slot(follower_owner(service)?, plan)?,
+        log_authority(directory),
+        c,
+        None,
+    )?
+    let (take active, floor_capture) = result.unwrap(
+        bound steps budget {
+            let mut opened = take replica
+            let ancestor = follower_floor(mut opened, checkpoint_version)
+            (take opened, take ancestor)
+        },
+    )
     let Some(snap) = floor_capture? else {
         fail("L85: log floor did not produce a checkpoint")
     }
-    if version(snap) != checkpoint_version || get(follower_reader(active, 0)?, snap, rows, 0)? !=
-        Some(1u64) {
+    if version(snap) != checkpoint_version
+        || get(follower_reader(active, 0)?, snap, rows, 0)? != Some(1u64) {
         fail("L85: bounded log floor did not read the historical row")
     }
     close_follower_service(take service)
 }
 
 @test
-fn bucket_test_m2_follower_steps(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_grant: Env) ->
-    Result[(), Error] waits {
+fn bucket_test_m2_follower_steps(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    seed_grant: Env,
+) -> Result[(), Error] waits {
     let plan = follower_law_plan(Bucket(bucket_law_lanes(1)), bucket_law_options(true))
-    let outcome = bucket_law_admitted(bound bytes bucket_law_fixture_bytes(plan, 2) {
-        let sim = s3.bucket.start(tasks, c, s3.bucket.spec(bucket_law_seed(seed_grant, 258)))
-        let observed = trust_bucket_then(tasks, sim, "s3.test", object_follower_steps_law(r, tasks,
-            sim, plan))
-        let _ = bucket_law_finish(take sim)
-        follower_steps_log_floor(d, c, r, tasks, observed?)
-    }, "L85 follower_steps fixture")
+    let outcome = bucket_law_admitted(
+        bound bytes bucket_law_fixture_bytes(plan, 2) {
+            let sim = s3.bucket.start(tasks, c, s3.bucket.spec(bucket_law_seed(seed_grant, 258)))
+            let observed = trust_bucket_then(
+                tasks,
+                sim,
+                "s3.test",
+                object_follower_steps_law(r, tasks, sim, plan),
+            )
+            let _ = bucket_law_finish(take sim)
+            follower_steps_log_floor(d, c, r, tasks, observed?)
+        },
+        "L85 follower_steps fixture",
+    )
     trust_seed_gate("bucket_test_m2_follower_steps", take outcome)
 }
 
@@ -261,12 +342,24 @@ fn follower_destination_admission(tasks: Tasks, sim: s3.bucket.Bucket) -> Result
     let destination = option.unwrap(charge.seq(bytes[u8], list.len(content)))
     let mut compared = failure_result_from_rep(manifest.disk_read_buffer(destination))?
     let object_ref = history.history_new_ref(1, 1, content)
-    for name in["p-1", "m-1"] {
-        failure_result_from_rep(history.history_create(mut client, name, mut content, mut compared,
-            due))?
-        let refused = failure_result_from_rep(types.capacity(bound bytes destination - 1 {
-            failure_result_from_rep(history.history_read_object(mut client, name, object_ref, due))
-        }))?
+    for name in ["p-1", "m-1"] {
+        failure_result_from_rep(history.history_create(
+            mut client,
+            name,
+            mut content,
+            mut compared,
+            due,
+        ))?
+        let refused = failure_result_from_rep(types.capacity(
+            bound bytes destination - 1 {
+                failure_result_from_rep(history.history_read_object(
+                    mut client,
+                    name,
+                    object_ref,
+                    due,
+                ))
+            },
+        ))?
         if let Error(Full(Allocation(cause))) = refused {
             if cause.requested != destination || cause.available != destination - 1 {
                 fail("L85: rounded destination admission reported the wrong charge")
@@ -274,23 +367,39 @@ fn follower_destination_admission(tasks: Tasks, sim: s3.bucket.Bucket) -> Result
         } else {
             fail("L85: a one-byte-short destination read was admitted")
         }
-        let accepted = failure_result_from_rep(types.capacity(bound bytes destination {
-            failure_result_from_rep(history.history_read_object(mut client, name, object_ref, due))
-        }))?
+        let accepted = failure_result_from_rep(types.capacity(
+            bound bytes destination {
+                failure_result_from_rep(history.history_read_object(
+                    mut client,
+                    name,
+                    object_ref,
+                    due,
+                ))
+            },
+        ))?
         if accepted? != content {
             fail("L85: the exactly funded destination did not read its object")
         }
     }
-    let observed = history.HistoryHead(authority_kind: 1, store: types.StoreKey(hi: 0, lo: 1),
-        pair: history.HistoryPair(epoch: 1, holder: types.StoreKey(hi: 2, lo: 3)), activation: 0,
-        entry: pages.HistoryRef(seq: 172, epoch: 1, len: 112, digest: 1), checkpoint: object_ref,
-        floor: 1, binding: [0; 32], origin: None)
+    let observed = history.HistoryHead(
+        authority_kind: 1,
+        store: types.StoreKey(hi: 0, lo: 1),
+        pair: history.HistoryPair(epoch: 1, holder: types.StoreKey(hi: 2, lo: 3)),
+        activation: 0,
+        entry: pages.HistoryRef(seq: 172, epoch: 1, len: 112, digest: 1),
+        checkpoint: object_ref,
+        floor: 1,
+        binding: [0; 32],
+        origin: None,
+    )
     // 171 links at three u64 fields each need 4,104 bytes.
-    let suffix = option.unwrap(charge.seq(bytes[history.HistoryLink], observed.entry.seq -
-        object_ref.seq))
-    let denied = failure_result_from_rep(types.capacity(bound bytes 4096 {
-        failure_result_from_rep(history.history_suffix(mut client, observed, object_ref, due))
-    }))?
+    let suffix = option
+        .unwrap(charge.seq(bytes[history.HistoryLink], observed.entry.seq - object_ref.seq))
+    let denied = failure_result_from_rep(types.capacity(
+        bound bytes 4096 {
+            failure_result_from_rep(history.history_suffix(mut client, observed, object_ref, due))
+        },
+    ))?
     if let Error(Full(Allocation(cause))) = denied {
         if cause.requested != suffix || cause.available != 4096 {
             fail("L85: suffix rows reported the wrong charge")
@@ -298,24 +407,42 @@ fn follower_destination_admission(tasks: Tasks, sim: s3.bucket.Bucket) -> Result
     } else {
         fail("L85: 171 suffix rows fit in 4,096 bytes")
     }
-    let accepted = failure_result_from_rep(types.capacity(bound bytes 4096 {
-        failure_result_from_rep(history.history_link_slots(170))
-    }))?
+    let accepted = failure_result_from_rep(types.capacity(
+        bound bytes 4096 {
+            failure_result_from_rep(history.history_link_slots(170))
+        },
+    ))?
     if list.len(accepted?) != 170 {
         fail("L85: 170 suffix rows did not fit")
     }
     let mut locator = history.empty_history_locator()
     let excessive = pages.HistoryRef(seq: 1, epoch: 1, len: 72 + 1048576 + 1, digest: 0)
     history.fixture_set_pack(mut locator, excessive)
-    let pack = pages.PagePack(foreign: None, class: 0, frames: 0, live: 0, payload_bytes: 0,
-        index: 0)
+    let pack = pages.PagePack(
+        foreign: None,
+        class: 0,
+        frames: 0,
+        live: 0,
+        payload_bytes: 0,
+        index: 0,
+    )
     // The longest object key has 60 bytes, rounded to 64.
     let key_room = option.unwrap(charge.round(60))
     let mut uncached: Option[pager.PackCacheIndex] = None
-    let bad = failure_result_from_rep(types.capacity(bound bytes key_room {
-        failure_result_from_rep(object_writer.history_load_data_pack(mut client, locator, due,
-            mut uncached, store_key_to_rep(store_key_from_rep(observed.store)), 1, pack, 1))
-    }))?
+    let bad = failure_result_from_rep(types.capacity(
+        bound bytes key_room {
+            failure_result_from_rep(object_writer.history_load_data_pack(
+                mut client,
+                locator,
+                due,
+                mut uncached,
+                store_key_to_rep(store_key_from_rep(observed.store)),
+                1,
+                pack,
+                1,
+            ))
+        },
+    ))?
     if let Error(Corrupt(Fault(why: Malformed, ..))) = bad {} else {
         fail("L85: the known format error consumed another key allocation")
     }
@@ -323,19 +450,34 @@ fn follower_destination_admission(tasks: Tasks, sim: s3.bucket.Bucket) -> Result
 }
 
 @test
-fn bucket_test_m2_follower_read_admission(c: Clock, tasks: Tasks, seed_grant: Env) -> Result[(),
-    Error] waits {
-    trust_seed_gate("bucket_test_m2_follower_read_admission", bucket_m2_follower_read_admission_run(
-        c, tasks, seed_grant))
+fn bucket_test_m2_follower_read_admission(
+    c: Clock,
+    tasks: Tasks,
+    seed_grant: Env,
+) -> Result[(), Error] waits {
+    trust_seed_gate(
+        "bucket_test_m2_follower_read_admission",
+        bucket_m2_follower_read_admission_run(c, tasks, seed_grant),
+    )
 }
 
-fn follower_overlap_law(c: Clock, r: Random, tasks: Tasks, sim: s3.bucket.Bucket) -> Result[(),
-    Error] waits {
+fn follower_overlap_law(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    sim: s3.bucket.Bucket,
+) -> Result[(), Error] waits {
     let mut options = bucket_law_options(true)
     options.group_bytes = 65536
     options.head_poll_ms = 10000
-    let mut writer = open_authority_funded(tasks, bucket_law_authority(sim, tasks, "s3.test",
-        1101)?, c, r, options) ?=> |Refusal(error: take problem, ..)| take problem
+    let mut writer = open_authority_funded(
+        tasks,
+        bucket_law_authority(sim, tasks, "s3.test", 1101)?,
+        c,
+        r,
+        options,
+    )
+        ?=> |Refusal(error: take problem, ..)| take problem
     let _ = law_table(mut writer, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let rows = table(mut writer, "rows", std.codec.key_u64(), std.codec.of_u64())?
     if !typed_put(mut writer, rows, 1, 10) {
@@ -349,14 +491,24 @@ fn follower_overlap_law(c: Clock, r: Random, tasks: Tasks, sim: s3.bucket.Bucket
     let service = follower_law_service(tasks, plan, 1)?
     let mut ids = followers()
     let wrong_lane = bucket_law_client_lanes(sim, tasks, "s3.test", 1103, true, 1)?
-    let refused = follower(mut ids, follower_slot(follower_owner(service)?, plan)?,
-        object_authority(take wrong_lane, "bucket", BUCKET_LAW_OP_MS), sim.time, None)
+    let refused = follower(
+        mut ids,
+        follower_slot(follower_owner(service)?, plan)?,
+        object_authority(take wrong_lane, "bucket", BUCKET_LAW_OP_MS),
+        sim.time,
+        None,
+    )
     match take refused {
         Error(Missing(kind)) if kind == "follower_kind" => (),
         _ => fail("L85: the planned and actual transport lanes did not match"),
     }
-    let mut replica = follower(mut ids, follower_slot(follower_owner(service)?, plan)?,
-        bucket_law_authority(sim, tasks, "s3.test", 1102)?, sim.time, None)?
+    let mut replica = follower(
+        mut ids,
+        follower_slot(follower_owner(service)?, plan)?,
+        bucket_law_authority(sim, tasks, "s3.test", 1102)?,
+        sim.time,
+        None,
+    )?
     let main_line = follower_main(replica)
     let before = snapshot_follower(replica, main_line)?
     let reading = follower_reader(replica, 0)?
@@ -378,9 +530,10 @@ fn follower_overlap_law(c: Clock, r: Random, tasks: Tasks, sim: s3.bucket.Bucket
         }
     }
     let after = snapshot_follower(replica, main_line)?
-    if version(after) != version(before) || after.watermark != before.watermark || pages.tree_stamp(
-        before.roots.collections) != pages.tree_stamp(after.roots.collections) || get(reading,
-        after, rows, 1)? != Some(10u64) {
+    if version(after) != version(before)
+        || after.watermark != before.watermark
+        || pages.tree_stamp(before.roots.collections) != pages.tree_stamp(after.roots.collections)
+        || get(reading, after, rows, 1)? != Some(10u64) {
         fail("L85: a resident refusal changed the published capture")
     }
     close_follower_service(take service)?
@@ -405,8 +558,13 @@ fn log_follower_overlap_law(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result
     plan.options.resident_limit = 707
     let service = follower_law_service(tasks, plan, 1)?
     let mut ids = followers()
-    let mut replica = follower(mut ids, follower_slot(follower_owner(service)?, plan)?,
-        log_authority(directory), c, None)?
+    let mut replica = follower(
+        mut ids,
+        follower_slot(follower_owner(service)?, plan)?,
+        log_authority(directory),
+        c,
+        None,
+    )?
     let due = clock.deadline_after_ms(host.mono_ns(c), BUCKET_LAW_OP_MS)
     if catch_up(mut replica, due)?.version != 3 {
         fail("L85: an unchanged log built another state")
@@ -422,10 +580,17 @@ fn log_follower_overlap_law(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result
 }
 
 @test
-fn bucket_test_m2_follower_overlap(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_grant: Env) ->
-    Result[(), Error] waits {
-    trust_seed_gate("bucket_test_m2_follower_overlap", bucket_m2_follower_overlap_run(d, c, r,
-        tasks, seed_grant))
+fn bucket_test_m2_follower_overlap(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    seed_grant: Env,
+) -> Result[(), Error] waits {
+    trust_seed_gate(
+        "bucket_test_m2_follower_overlap",
+        bucket_m2_follower_overlap_run(d, c, r, tasks, seed_grant),
+    )
 }
 
 @test
@@ -481,14 +646,19 @@ fn follower_slot_admission(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
     let plan = follower_law_plan(Directory, options)
     let before_service = follower_law_room()
     let service = follower_law_service(tasks, plan, 1)?
-    if before_service - follower_law_room() != object_writer.follower_task_bytes(service_room +
-        plan_bytes(plan)) {
+    if before_service - follower_law_room()
+        != object_writer.follower_task_bytes(service_room + plan_bytes(plan)) {
         fail("L85: the service retained its startup reply")
     }
     let available = follower_owner(service)?
     let wrong_store = StoreId(hi: id.hi ^ 1, lo: id.lo)
-    let rejected = follower(mut ids, follower_slot(available, plan)?, log_authority(directory), c,
-        Some(wrong_store))
+    let rejected = follower(
+        mut ids,
+        follower_slot(available, plan)?,
+        log_authority(directory),
+        c,
+        Some(wrong_store),
+    )
     if let Error(Foreign) = rejected {} else {
         fail("L85: the foreign identity was accepted")
     }
@@ -505,8 +675,8 @@ fn follower_slot_admission(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
     let duplicate = snapshot_follower(opened, follower_main(opened))?
     let _ = take opened
     let retained = follower_slot_shortage(available, plan)
-    if retained.requested != object_writer.follower_task_bytes(plan.root) || retained.available >=
-        retained.requested {
+    if retained.requested != object_writer.follower_task_bytes(plan.root)
+        || retained.available >= retained.requested {
         fail("L85: retired worker roots did not stay charged to the service")
     }
     let _ = take captured
@@ -522,8 +692,10 @@ fn follower_slot_admission(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
 
 fn follower_provision_charge(plan: FollowerPlan) -> u64 {
     let room = follower_law_room()
-    let (outlet, inbox): (Sender[Result[FollowerSlot, Error]], Receiver[Result[FollowerSlot,
-        Error]]) = channel.new(1)
+    let (
+        outlet,
+        inbox,
+    ): (Sender[Result[FollowerSlot, Error]], Receiver[Result[FollowerSlot, Error]]) = channel.new(1)
     let work = box.new(FollowerProvision(plan: clone(plan), reply: take outlet))
     let charge = room - follower_law_room()
     let _ = take work
@@ -533,18 +705,31 @@ fn follower_provision_charge(plan: FollowerPlan) -> u64 {
 
 fn follower_request_charge(d: Dir, c: Clock) -> u64 {
     let room = follower_law_room()
-    let (outlet, inbox): (Sender[Result[FollowerResponse, Error]], Receiver[Result[FollowerResponse,
-        Error]]) = channel.new(1)
-    let command = FollowerCommand(request: box.new(Bind(DirectoryFollow(d, c), None, 0, 0)),
-        reply: take outlet)
+    let (
+        outlet,
+        inbox,
+    ): (
+        Sender[Result[FollowerResponse, Error]],
+        Receiver[Result[FollowerResponse, Error]],
+    ) = channel.new(1)
+    let command = FollowerCommand(
+        request: box.new(Bind(DirectoryFollow(d, c), None, 0, 0)),
+        reply: take outlet,
+    )
     let charge = room - follower_law_room()
     let _ = take command
     let _ = take inbox
     charge
 }
 
-fn follower_starter_trial(d: Dir, c: Clock, tasks: Tasks, plan: FollowerPlan, provision: u64,
-    funded: bool) -> Result[(), Error] waits {
+fn follower_starter_trial(
+    d: Dir,
+    c: Clock,
+    tasks: Tasks,
+    plan: FollowerPlan,
+    provision: u64,
+    funded: bool,
+) -> Result[(), Error] waits {
     let initial_room = follower_law_room()
     let service = follower_service(tasks, follower_service_bytes() + plan_bytes(plan))?
     let service_room = if funded {
@@ -594,8 +779,12 @@ fn follower_starter_trial(d: Dir, c: Clock, tasks: Tasks, plan: FollowerPlan, pr
 }
 
 @test
-fn follower_starter_admission(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn follower_starter_admission(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let directory = disk_test_directory(d)
     let mut settings = default_settings()
     settings.resident_limit = Some(history.MIB)
@@ -623,14 +812,19 @@ fn follower_starter_admission(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
         fail("L85: the starter peak differs from the task and provision charges")
     }
     close(open_funded(tasks, directory, c, r, options)?)?
-    let limit = option.unwrap(service_bytes(list.new())) + plan_bytes(plan) +
-        follower_starter_bytes()
-    failure_result_from_rep(types.capacity(bound bytes limit - 1 {
-        follower_starter_trial(directory, c, tasks, plan, provision, false)
-    }))??
-    failure_result_from_rep(types.capacity(bound bytes limit {
-        follower_starter_trial(directory, c, tasks, plan, provision, true)
-    }))?
+    let limit = option.unwrap(service_bytes(list.new()))
+        + plan_bytes(plan)
+        + follower_starter_bytes()
+    failure_result_from_rep(types.capacity(
+        bound bytes limit - 1 {
+            follower_starter_trial(directory, c, tasks, plan, provision, false)
+        },
+    ))??
+    failure_result_from_rep(types.capacity(
+        bound bytes limit {
+            follower_starter_trial(directory, c, tasks, plan, provision, true)
+        },
+    ))?
 }
 
 fn follower_law_room() -> u64 {
@@ -696,40 +890,47 @@ fn follower_retained_bytes_trial(tasks: Tasks, release_first: bool) waits {
     let limit = 50000u64
     let held = grant - first - second - capture
     let retired = limit - first - second
-    let (keep, snapshot_bytes): (Sender[(Arc[Bytes], Arc[Bytes])], Receiver[(Arc[Bytes], Arc[
-        Bytes])]) = channel.new(1)
+    let (
+        keep,
+        snapshot_bytes,
+    ): (Sender[(Arc[Bytes], Arc[Bytes])], Receiver[(Arc[Bytes], Arc[Bytes])]) = channel.new(1)
     let (ask, check_room): (Sender[u64], Receiver[u64]) = channel.new(1)
     let (observed, report): (Sender[u64], Receiver[u64]) = channel.new(1)
-    let work = FollowerRetainedBytesJob(keep: take keep, check_room: take check_room,
-        observed: take observed)
-    result.unwrap(bound bytes limit {
-        let worker = task.spawn(tasks, bytes grant, take work, follower_check_room)
-        let (take a, take b) = result.unwrap(channel.receive(snapshot_bytes))
-        expect_follower_room(ask, report, held)
-        if release_first {
-            let duplicate = arc.share(a)
+    let work = FollowerRetainedBytesJob(
+        keep: take keep,
+        check_room: take check_room,
+        observed: take observed,
+    )
+    result.unwrap(
+        bound bytes limit {
+            let worker = task.spawn(tasks, bytes grant, take work, follower_check_room)
+            let (take a, take b) = result.unwrap(channel.receive(snapshot_bytes))
             expect_follower_room(ask, report, held)
-            let _ = take a
-            expect_follower_room(ask, report, held)
-            let _ = take duplicate
-            expect_follower_room(ask, report, held + first)
-            let _ = take b
-            let _ = take ask
-            result.unwrap(task.join(take worker))
-        } else {
-            let _ = take ask
-            result.unwrap(task.join(take worker))
-            let Error(refused) = (bound bytes retired + 1 {}) else {
-                fail("L85: retirement refunded live roots")
+            if release_first {
+                let duplicate = arc.share(a)
+                expect_follower_room(ask, report, held)
+                let _ = take a
+                expect_follower_room(ask, report, held)
+                let _ = take duplicate
+                expect_follower_room(ask, report, held + first)
+                let _ = take b
+                let _ = take ask
+                result.unwrap(task.join(take worker))
+            } else {
+                let _ = take ask
+                result.unwrap(task.join(take worker))
+                let Error(refused) = (bound bytes retired + 1 {}) else {
+                    fail("L85: retirement refunded live roots")
+                }
+                if refused.available != retired {
+                    fail("L85: retirement did not return the room left after the retained roots")
+                }
+                let _ = take a
+                let _ = take b
             }
-            if refused.available != retired {
-                fail("L85: retirement did not return the room left after the retained roots")
-            }
-            let _ = take a
-            let _ = take b
-        }
-        result.unwrap(bound bytes limit {})
-    })
+            result.unwrap(bound bytes limit {})
+        },
+    )
 }
 
 @test
@@ -739,13 +940,22 @@ fn follower_retained_bytes(tasks: Tasks) -> Result[(), Error] waits {
     Ok(())
 }
 
-fn follower_refusal_retry(r: Random, tasks: Tasks, sim: s3.bucket.Bucket) -> Result[(),
-    Error] waits {
+fn follower_refusal_retry(
+    r: Random,
+    tasks: Tasks,
+    sim: s3.bucket.Bucket,
+) -> Result[(), Error] waits {
     let mut options = bucket_law_options(true)
     options.group_bytes = 65536
     options.head_poll_ms = 10000
-    let mut writer = open_authority_funded(tasks, bucket_law_authority(sim, tasks, "s3.test",
-        1201)?, sim.time, r, options) ?=> |Refusal(error: take problem, ..)| take problem
+    let mut writer = open_authority_funded(
+        tasks,
+        bucket_law_authority(sim, tasks, "s3.test", 1201)?,
+        sim.time,
+        r,
+        options,
+    )
+        ?=> |Refusal(error: take problem, ..)| take problem
     let rows = bucket_law_rows_table(mut writer)?
     let _ = checkpoint(mut writer)?
     let lanes = bucket_law_lanes(1)
@@ -757,16 +967,25 @@ fn follower_refusal_retry(r: Random, tasks: Tasks, sim: s3.bucket.Bucket) -> Res
     let service = follower_law_service(tasks, plan, 1)?
     let client = bucket_law_client_lanes(sim, tasks, "s3.test", 1202, true, 1)?
     let mut ids = followers()
-    let mut replica = follower(mut ids, follower_slot(follower_owner(service)?, plan)?,
-        object_authority(take client, "bucket", BUCKET_LAW_OP_MS), sim.time, None)?
+    let mut replica = follower(
+        mut ids,
+        follower_slot(follower_owner(service)?, plan)?,
+        object_authority(take client, "bucket", BUCKET_LAW_OP_MS),
+        sim.time,
+        None,
+    )?
     let main_line = follower_main(replica)
     let before = snapshot_follower(replica, main_line)?
     let mut contents: Bytes = list.with_capacity(262144)
     list.fill(mut contents, 262144, 12u8)
-    let committed = run(mut writer, None, (copy_env(rows), copy_env(contents)), fn(mut tx, envs) ->
-        Result[(), Error] {
-        put(mut tx, envs.0, 1, envs.1)
-    })?
+    let committed = run(
+        mut writer,
+        None,
+        (copy_env(rows), copy_env(contents)),
+        fn(mut tx, envs) -> Result[(), Error] {
+            put(mut tx, envs.0, 1, envs.1)
+        },
+    )?
     let Committed(take done) = take committed else {
         fail("L85: the large row was refused by its writer")
     }
@@ -779,13 +998,15 @@ fn follower_refusal_retry(r: Random, tasks: Tasks, sim: s3.bucket.Bucket) -> Res
     let Error(Full(Allocation(retried))) = catch_up(mut replica, due) else {
         fail("L85: a byte refusal closed the worker or exhausted a second grant")
     }
-    if first.requested < 262144 || first.requested != retried.requested || first.available !=
-        retried.available {
+    if first.requested < 262144
+        || first.requested != retried.requested
+        || first.available != retried.available {
         fail("L85: disposable scratch stayed charged after the failed apply")
     }
     let after = snapshot_follower(replica, main_line)?
-    if version(after) != 1 || after.watermark != before.watermark || get(follower_reader(replica,
-        0)?, after, rows, 1)? != None {
+    if version(after) != 1
+        || after.watermark != before.watermark
+        || get(follower_reader(replica, 0)?, after, rows, 1)? != None {
         fail("L85: the refused checkpoint changed the published capture")
     }
     close_follower_service(take service)?
@@ -793,8 +1014,12 @@ fn follower_refusal_retry(r: Random, tasks: Tasks, sim: s3.bucket.Bucket) -> Res
 }
 
 @test
-fn bucket_test_m2_follower_retry(c: Clock, r: Random, tasks: Tasks, seed_grant: Env) -> Result[(),
-    Error] waits {
+fn bucket_test_m2_follower_retry(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    seed_grant: Env,
+) -> Result[(), Error] waits {
     let sim = s3.bucket.start(tasks, c, s3.bucket.spec(bucket_law_seed(seed_grant, 1201)))
     let checked = trust_bucket_then(tasks, sim, "s3.test", follower_refusal_retry(r, tasks, sim))
     let _ = bucket_law_finish(take sim)
@@ -810,8 +1035,13 @@ type FollowerCancelBind: send {
 }
 
 fn follower_cancel_bind(take job: FollowerCancelBind) waits {
-    let FollowerCancelBind(slot: take slot, directory, clock, start: take start,
-        entered: take entered) = take job
+    let FollowerCancelBind(
+        slot: take slot,
+        directory,
+        clock,
+        start: take start,
+        entered: take entered,
+    ) = take job
     result.unwrap(channel.send(entered, ()))
     result.unwrap(channel.receive(start))
     let mut ids = followers()
@@ -827,12 +1057,17 @@ fn follower_cancelled_slot(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     let owner = follower_owner(service)?
     let (directory, take target) = provide.dir(bytes 4096)
     let mut provider = take target
-    for after_acceptance in[false, true] {
+    for after_acceptance in [false, true] {
         let slot = follower_slot(owner, plan)?
         let (start, go): (Sender[()], Receiver[()]) = channel.new(1)
         let (entered, announced): (Sender[()], Receiver[()]) = channel.new(1)
-        let input = FollowerCancelBind(slot: take slot, directory, clock: c, start: take go,
-            entered: take entered)
+        let input = FollowerCancelBind(
+            slot: take slot,
+            directory,
+            clock: c,
+            start: take go,
+            entered: take entered,
+        )
         let caller = task.spawn(tasks, bytes 4096, take input, follower_cancel_bind)
         result.unwrap(channel.receive(announced))
         let pending = if after_acceptance {
@@ -869,24 +1104,49 @@ type FollowerCancelApply: send {
 }
 
 fn follower_cancel_apply(take job: FollowerCancelApply) waits {
-    let FollowerCancelApply(slot: take slot, capture: take capture, clock: current_clock,
-        published: take published, hold: take hold) = take job
-    let mut replica = Follower(open: history.HISTORY_OPEN_LIMIT | 1, pager: None, slot: take slot,
-        workers: None, on_log: true, op_ms: 0, clock: current_clock, capture: take capture,
-        stopped: None, directory: None)
+    let FollowerCancelApply(
+        slot: take slot,
+        capture: take capture,
+        clock: current_clock,
+        published: take published,
+        hold: take hold,
+    ) = take job
+    let mut replica = Follower(
+        open: history.HISTORY_OPEN_LIMIT | 1,
+        pager: None,
+        slot: take slot,
+        workers: None,
+        on_log: true,
+        op_ms: 0,
+        clock: current_clock,
+        capture: take capture,
+        stopped: None,
+        directory: None,
+    )
     let due = clock.deadline_after_ms(host.mono_ns(current_clock), BUCKET_LAW_OP_MS)
     let _ = result.unwrap(catch_up(mut replica, due))
-    result.unwrap(channel.send(published, result.unwrap(snapshot_follower(replica, follower_main(
-        replica)))))
+    result
+        .unwrap(channel.send(
+        published,
+        result.unwrap(snapshot_follower(replica, follower_main(replica))),
+    ))
     result.unwrap(channel.receive(hold))
 }
 
-fn follower_cancel_capture(id: StoreId, at_version: u64) -> Result[Arc[object_writer.FollowCapture],
-    Error] {
-    let state = failure_result_from_rep(types.capacity(pages.main_state(pages.empty_roots(),
-        at_version, 0)))?
-    failure_result_from_rep(object_writer.follow_capture(store_key_to_rep(id), take state, 0, None,
-        0, at_version))
+fn follower_cancel_capture(
+    id: StoreId,
+    at_version: u64,
+) -> Result[Arc[object_writer.FollowCapture], Error] {
+    let state = failure_result_from_rep(types
+        .capacity(pages.main_state(pages.empty_roots(), at_version, 0)))?
+    failure_result_from_rep(object_writer.follow_capture(
+        store_key_to_rep(id),
+        take state,
+        0,
+        None,
+        0,
+        at_version,
+    ))
 }
 
 @test
@@ -896,17 +1156,24 @@ fn follower_cancelled_publication(c: Clock, tasks: Tasks) -> Result[(), Error] w
     let candidate = follower_cancel_capture(id, 4)?
     let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     let plan = follower_law_plan(Directory, options)
-    for after_swap in[false, true] {
+    for after_swap in [false, true] {
         let (commands, inbox): (Sender[FollowerCommand], Receiver[FollowerCommand]) = channel.new(1)
         let (retiring, retired): (Sender[()], Receiver[()]) = channel.new(1)
         let (published, observed): (Sender[Snapshot], Receiver[Snapshot]) = channel.new(1)
         let (released, hold): (Sender[()], Receiver[()]) = channel.new(1)
         let slot = FollowerSlot(plan: clone(plan), commands: take commands, retiring: take retiring)
-        let work = FollowerCancelApply(slot: take slot, capture: arc.share(initial), clock: c,
-            published: take published, hold: take hold)
+        let work = FollowerCancelApply(
+            slot: take slot,
+            capture: arc.share(initial),
+            clock: c,
+            published: take published,
+            hold: take hold,
+        )
         let caller = task.spawn(tasks, bytes 4096, take work, follower_cancel_apply)
-        let FollowerCommand(request: take requested, reply: take outlet) = result.unwrap(
-            channel.receive(inbox))
+        let FollowerCommand(
+            request: take requested,
+            reply: take outlet,
+        ) = result.unwrap(channel.receive(inbox))
         let Apply(take previous, _) = box.unbox(take requested) else {
             fail("L85: expected a catch-up request")
         }
@@ -946,8 +1213,10 @@ fn follower_replay_deadline_after_fence(r: Random, tasks: Tasks) -> Result[(), E
 }
 
 @test
-fn follower_replay_deadline_with_read_in_flight(r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn follower_replay_deadline_with_read_in_flight(
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     follower_deadline_trial(r, tasks, true)
 }
 
@@ -956,21 +1225,31 @@ fn follower_replay_deadline_with_read_in_flight(r: Random, tasks: Tasks) -> Resu
 // and leaves row 7's pack in place. With no poll in between, a warm and a cold
 // reader of the old capture both get Reclaimed(G); a new capture reads B.
 @test
-fn test_l66_directory_follower_publication_ends_capture(d: Dir, c: Clock, r: Random,
-    tasks: Tasks) -> Result[(), Error] waits {
+fn test_l66_directory_follower_publication_ends_capture(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
     let options = directory_cold_follower_options()?
     let rows = follower_cold_fixture(d, c, r, tasks, options, b"A")?
     let plan = result.unwrap(follower_plan_funded(Directory, options))
     let service = follower_law_service(tasks, plan, 1)?
     let mut ids = followers()
     {
-        let mut mirror = follower(mut ids, follower_slot(follower_owner(service)?, plan)?,
-            log_authority(d), c, None)?
+        let mut mirror = follower(
+            mut ids,
+            follower_slot(follower_owner(service)?, plan)?,
+            log_authority(d),
+            c,
+            None,
+        )?
         let old = snapshot_follower(mirror, follower_main(mirror))?
         let warm = follower_reader(mirror, VALUE_LIMIT + 1048576)?
         let g = directory_generation(d)?
-        let pack = failure_result_from_rep(manifest.paged_pack_path(captured_cold_root(old,
-            rows.id)?.pack))?
+        let pack = failure_result_from_rep(manifest.paged_pack_path(
+            captured_cold_root(old, rows.id)?.pack,
+        ))?
         if get(warm, old, rows, 7)? != Some(b"A") {
             fail("L66 (a): the capture at g reads A")
         }
@@ -984,13 +1263,22 @@ fn test_l66_directory_follower_publication_ends_capture(d: Dir, c: Clock, r: Ran
         let Ok(_) = host.open(d, pack, Read) else {
             fail("L66 (a): the publishing cut keeps row 7's pack")
         }
-        expect_reclaimed(get(warm, old, rows, 7), g + 1,
-            "L66 (a): a warm reader of g gets Reclaimed(G)")
-        expect_reclaimed(l66_scan_first(warm, old, rows), g + 1,
-            "L66 (a): a scan of g gets Reclaimed(G)")
+        expect_reclaimed(
+            get(warm, old, rows, 7),
+            g + 1,
+            "L66 (a): a warm reader of g gets Reclaimed(G)",
+        )
+        expect_reclaimed(
+            l66_scan_first(warm, old, rows),
+            g + 1,
+            "L66 (a): a scan of g gets Reclaimed(G)",
+        )
         drop(take warm)
-        expect_reclaimed(get(follower_reader(mirror, VALUE_LIMIT + 1048576)?, old, rows, 7), g + 1,
-            "L66 (a): a cold reader of g gets Reclaimed(G)")
+        expect_reclaimed(
+            get(follower_reader(mirror, VALUE_LIMIT + 1048576)?, old, rows, 7),
+            g + 1,
+            "L66 (a): a cold reader of g gets Reclaimed(G)",
+        )
         let current = fresh(mut mirror, clock.deadline_after_ms(host.mono_ns(c), BUCKET_LAW_OP_MS))?
         if get(follower_reader(mirror, VALUE_LIMIT + 1048576)?, current, rows, 8)? != Some(b"B") {
             fail("L66 (a): a capture after catch-up reads B")
@@ -999,8 +1287,11 @@ fn test_l66_directory_follower_publication_ends_capture(d: Dir, c: Clock, r: Ran
     close_follower_service(take service)
 }
 
-fn l66_scan_first(reading: Reader, s: Snapshot, rows: Table[u64, Bytes]) -> Result[Option[(u64,
-    Bytes)], Error] waits {
+fn l66_scan_first(
+    reading: Reader,
+    s: Snapshot,
+    rows: Table[u64, Bytes],
+) -> Result[Option[(u64, Bytes)], Error] waits {
     let mut scanned = scan(reading, s, rows, Unbounded, Unbounded)?
     next(reading, mut scanned)
 }
@@ -1012,16 +1303,28 @@ fn witness_law_put(mut client: s3.Client, key: String, take raw: Bytes) -> Resul
     Ok(())
 }
 
-fn restored_witness_faults(sim: s3.bucket.Bucket, tasks: Tasks, mut client: s3.Client, f: Follower,
-    at: Snapshot, rows: Table[u64, Bytes], path: String, offset: u64) -> Result[(), Error] waits {
+fn restored_witness_faults(
+    sim: s3.bucket.Bucket,
+    tasks: Tasks,
+    mut client: s3.Client,
+    f: Follower,
+    at: Snapshot,
+    rows: Table[u64, Bytes],
+    path: String,
+    offset: u64,
+) -> Result[(), Error] waits {
     let mut head_wire: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
     let due = s3.deadline_after_ms(client, DF_OP_MS)
     let _ = failure_result_from_rep(history.history_fetch(mut client, "head", mut head_wire, due))?
     let capture = failure_result_from_rep(history.history_decode_head(head_wire))?
     let head = capture.head
     let name = history.history_key("e-", head.checkpoint)
-    let marker = failure_result_from_rep(history.history_read_object(mut client, name,
-        head.checkpoint, due))?
+    let marker = failure_result_from_rep(history.history_read_object(
+        mut client,
+        name,
+        head.checkpoint,
+        due,
+    ))?
     let reading = follower_reader(f, READER_PIN_MIN)?
     let mut damaged: Bytes = clone(marker)
     damaged[list.len(damaged) - 1] ^= 1u8
@@ -1061,8 +1364,9 @@ fn restored_witness_faults(sim: s3.bucket.Bucket, tasks: Tasks, mut client: s3.C
     result.unwrap(s3.sim.requested(sim.endpoint, "GET", full_key, 1))
     witness_law_put(mut client, "head", take head_wire)?
     match result.unwrap(task.join(take call)) {
-        Error(Corrupt(Fault(file: file, offset: pos, why: Absent))) if file == path && pos ==
-            offset => Ok(()),
+        Error(
+            Corrupt(Fault(file: file, offset: pos, why: Absent)),
+        ) if file == path && pos == offset => Ok(()),
         _ => fail("missed MARK did not retry the retained checkpoint"),
     }
 }

@@ -76,7 +76,7 @@ fn linked(at: u32) -> u64 {
 }
 
 fn inline(i: u16) -> u64 {
-    let xs: Inline[u64, 3] =[7, 11, 13];
+    let xs: Inline[u64, 3] = [7, 11, 13];
     xs[i]
 }
 

@@ -125,10 +125,19 @@ fn ml8_sign_seed() -> u64 {
                 let mut tape: Bytes = list.with_capacity(32)
                 list.append(mut tape, list.slice(records, rnd_at, sig_at))
                 let mut sig: Bytes = list.with_capacity(3309)
-                let n = result.unwrap(secret.sign(key, MlDsa65, provide.random_tape(take tape),
-                    list.slice(records, msg_at, rnd_at), mut sig))
-                if bad_seed == 1 || public != expected || !public_key_is(key, expected) || n !=
-                    3309 || sig != list.slice(records, sig_at, end) {
+                let n = result
+                    .unwrap(secret.sign(
+                    key,
+                    MlDsa65,
+                    provide.random_tape(take tape),
+                    list.slice(records, msg_at, rnd_at),
+                    mut sig,
+                ))
+                if bad_seed == 1
+                    || public != expected
+                    || !public_key_is(key, expected)
+                    || n != 3309
+                    || sig != list.slice(records, sig_at, end) {
                     return id
                 }
             },

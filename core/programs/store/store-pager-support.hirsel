@@ -1,6 +1,10 @@
 // A drained page hands its child pages, or a leaf its blobs, to the queue.
-pub fn queue_page_children(cut: TieredPageSource, ptr: page_layout.PagePtr, branch_id: u32,
-    mut out: List[manifest.DeferredFree]) -> Result[(), types.Failure] waits {
+pub fn queue_page_children(
+    cut: TieredPageSource,
+    ptr: page_layout.PagePtr,
+    branch_id: u32,
+    mut out: List[manifest.DeferredFree],
+) -> Result[(), types.Failure] waits {
     let frame = fold_frame_at(cut, TieredPage(ptr))?
     let image = page_layout.image_of(manifest.fold_page(frame))
     for slot in 0u64 .. page_layout.count(image) {
@@ -17,8 +21,14 @@ pub fn queue_page_children(cut: TieredPageSource, ptr: page_layout.PagePtr, bran
     Ok(())
 }
 
-fn drain_queue_row(cut: TieredPageSource, seq: u64, prior: u32, row: manifest.DeferredFree,
-    mut queue: manifest.CutQueue, mut pages: u64) -> Result[(), types.Failure] waits {
+fn drain_queue_row(
+    cut: TieredPageSource,
+    seq: u64,
+    prior: u32,
+    row: manifest.DeferredFree,
+    mut queue: manifest.CutQueue,
+    mut pages: u64,
+) -> Result[(), types.Failure] waits {
     let frame = match row.target {
         TieredPage(ptr) => {
             queue_page_children(cut, ptr, row.branch_id, mut queue.added)?
@@ -39,9 +49,14 @@ fn drain_queue_row(cut: TieredPageSource, seq: u64, prior: u32, row: manifest.De
 // A drained page's children join the end and may drain at this cut. A row
 // this cut's compaction moved (`moving`) stays queued under its new value,
 // so the drain never reads a frame the cut has just moved.
-pub fn drain_cut_queue(cut: TieredPageSource, installed: Arc[page_layout.Page], next_seq: u64,
-    mut queue: manifest.CutQueue, moving: Map[u64, TieredQueueMove], budget: u64) -> Result[(),
-    types.Failure] waits {
+pub fn drain_cut_queue(
+    cut: TieredPageSource,
+    installed: Arc[page_layout.Page],
+    next_seq: u64,
+    mut queue: manifest.CutQueue,
+    moving: Map[u64, TieredQueueMove],
+    budget: u64,
+) -> Result[(), types.Failure] waits {
     let mut pages = 0u64
     let mut cursor = page_layout.cursor_open(arc.share(installed), None, true, false)
     // Unbounded: spends a page budget that skipped entries do not charge.
@@ -53,8 +68,14 @@ pub fn drain_cut_queue(cut: TieredPageSource, installed: Arc[page_layout.Page], 
         if map.contains(moving, seq) {
             continue
         }
-        drain_queue_row(cut, seq, int.truncate(list.len(row.value) + 1),
-            manifest.queued_free(row.value), mut queue, mut pages)?
+        drain_queue_row(
+            cut,
+            seq,
+            int.truncate(list.len(row.value) + 1),
+            manifest.queued_free(row.value),
+            mut queue,
+            mut pages,
+        )?
     }
     let mut at = 0u64
     // Unbounded: spends a page budget that skipped entries do not charge.
@@ -68,18 +89,32 @@ pub fn drain_cut_queue(cut: TieredPageSource, installed: Arc[page_layout.Page], 
     Ok(())
 }
 
-pub fn encode_frame(mut active: Bytes, available: u64, store: types.StoreKey, branch: u32,
-    version: u64, at: u64, base: Option[View[pages.PageTree]], prior_stamp: Option[u64],
-    tiered: Option[View[List[Option[format.TieredDataDelta]]]], mut ops: pages.DataRows,
-    order: format.DataOrder, tail: u64, streams: pages.DataRows, keyed: Option[format.KeyedDraft],
-    seq: u64, offset: u64, frame_limit: u64, seal_over: Option[u64]) -> Result[format.DraftFrame,
-    Capacity] {
+pub fn encode_frame(
+    mut active: Bytes,
+    available: u64,
+    store: types.StoreKey,
+    branch: u32,
+    version: u64,
+    at: u64,
+    base: Option[View[pages.PageTree]],
+    prior_stamp: Option[u64],
+    tiered: Option[View[List[Option[format.TieredDataDelta]]]],
+    mut ops: pages.DataRows,
+    order: format.DataOrder,
+    tail: u64,
+    streams: pages.DataRows,
+    keyed: Option[format.KeyedDraft],
+    seq: u64,
+    offset: u64,
+    frame_limit: u64,
+    seal_over: Option[u64],
+) -> Result[format.DraftFrame, Capacity] {
     let keyed_size = match keyed {
         Some(draft) => format.keyed_frame_bytes(draft.edits),
         None => 0u64
     }
-    let data = pages.data_row_count(ops) != 0 || (pages.data_row_count(streams) == 0 &&
-        keyed_size == 0)
+    let data = pages.data_row_count(ops) != 0
+        || (pages.data_row_count(streams) == 0 && keyed_size == 0)
     let control = pages.stream_control_slot(streams)
     let control_count = if let Some(_) = control {
         1u64
@@ -87,15 +122,21 @@ pub fn encode_frame(mut active: Bytes, available: u64, store: types.StoreKey, br
         0u64
     }
     let stream_count = pages.data_row_count(streams) - control_count
-    let sections = (if data {
-        1u64
-    } else {
-        0u64
-    }) + (if stream_count != 0u64 {
-        1u64
-    } else {
-        0u64
-    }) + control_count
+    let sections = (
+        if data {
+            1u64
+        } else {
+            0u64
+        }
+    )
+        + (
+            if stream_count != 0u64 {
+                1u64
+            } else {
+                0u64
+            }
+        )
+        + control_count
     let keyed_sections = if keyed_size == 0 {
         0u64
     } else {
@@ -123,9 +164,28 @@ pub fn encode_frame(mut active: Bytes, available: u64, store: types.StoreKey, br
         0u64
     }
     if 16 + size + binding_room <= available {
-        write_frame(mut active, store, branch, version, at, base, prior_stamp, tiered, ops, order,
-            streams, keyed, seq, offset, size, data, control, stream_count, sections +
-            keyed_sections, seal)?
+        write_frame(
+            mut active,
+            store,
+            branch,
+            version,
+            at,
+            base,
+            prior_stamp,
+            tiered,
+            ops,
+            order,
+            streams,
+            keyed,
+            seq,
+            offset,
+            size,
+            data,
+            control,
+            stream_count,
+            sections + keyed_sections,
+            seal,
+        )?
         return Ok(InGroup(16 + size))
     }
     let room = 16 + size + binding_room
@@ -138,17 +198,53 @@ pub fn encode_frame(mut active: Bytes, available: u64, store: types.StoreKey, br
     } else {
         list.with_capacity(room)
     }
-    write_frame(mut out, store, branch, version, at, base, prior_stamp, tiered, ops, order, streams,
-        keyed, seq, offset, size, data, control, stream_count, sections + keyed_sections, seal)?
+    write_frame(
+        mut out,
+        store,
+        branch,
+        version,
+        at,
+        base,
+        prior_stamp,
+        tiered,
+        ops,
+        order,
+        streams,
+        keyed,
+        seq,
+        offset,
+        size,
+        data,
+        control,
+        stream_count,
+        sections + keyed_sections,
+        seal,
+    )?
     Ok(Detached(take out))
 }
 
-fn write_frame(mut out: Bytes, store: types.StoreKey, branch: u32, version: u64, at: u64,
-    base: Option[View[pages.PageTree]], prior_stamp: Option[u64], tiered: Option[View[List[Option[
-    format.TieredDataDelta]]]], ops: pages.DataRows, order: format.DataOrder,
-    streams: pages.DataRows, keyed: Option[format.KeyedDraft], seq: u64, offset: u64, size: u64,
-    data: bool, control: Option[u64], stream_count: u64, sections: u64, seal: bool) -> Result[(),
-    Capacity] {
+fn write_frame(
+    mut out: Bytes,
+    store: types.StoreKey,
+    branch: u32,
+    version: u64,
+    at: u64,
+    base: Option[View[pages.PageTree]],
+    prior_stamp: Option[u64],
+    tiered: Option[View[List[Option[format.TieredDataDelta]]]],
+    ops: pages.DataRows,
+    order: format.DataOrder,
+    streams: pages.DataRows,
+    keyed: Option[format.KeyedDraft],
+    seq: u64,
+    offset: u64,
+    size: u64,
+    data: bool,
+    control: Option[u64],
+    stream_count: u64,
+    sections: u64,
+    seal: bool,
+) -> Result[(), Capacity] {
     let start = list.len(out)
     format.le(mut out, 0x0011, 2)?
     format.le(mut out, 1, 2)?
@@ -174,14 +270,21 @@ fn write_frame(mut out: Bytes, store: types.StoreKey, branch: u32, version: u64,
         format.encode_keyed_edits(mut out, draft.edits)?
     }
     if seal {
-        format.seal_frame_at(mut out, start, format.DiskContext(store: store, role: 2, seq: seq),
-            offset)?
+        format.seal_frame_at(
+            mut out,
+            start,
+            format.DiskContext(store: store, role: 2, seq: seq),
+            offset,
+        )?
     }
     Ok(())
 }
 
-pub fn ordered_row(ops: pages.DataRows, order: format.DataOrder, slot_order: u64) -> View[
-    format.DataOp] in ops noalloc {
+pub fn ordered_row(
+    ops: pages.DataRows,
+    order: format.DataOrder,
+    slot_order: u64,
+) -> View[format.DataOp] in ops noalloc {
     pages.data_row(ops, ordered_slot(order, slot_order))
 }
 
@@ -193,9 +296,14 @@ pub fn ordered_slot(order: format.DataOrder, slot_order: u64) -> u64 noalloc {
     }
 }
 
-fn encode_data_ops(mut payload: Bytes, base: Option[View[pages.PageTree]], prior_stamp: Option[u64],
-    tiered: Option[View[List[Option[format.TieredDataDelta]]]], ops: pages.DataRows,
-    order: format.DataOrder) -> Result[(), Capacity] {
+fn encode_data_ops(
+    mut payload: Bytes,
+    base: Option[View[pages.PageTree]],
+    prior_stamp: Option[u64],
+    tiered: Option[View[List[Option[format.TieredDataDelta]]]],
+    ops: pages.DataRows,
+    order: format.DataOrder,
+) -> Result[(), Capacity] {
     let use_cached_prior = match base {
         Some(head) => prior_stamp == Some(pages.tree_stamp(head)),
         None => false,
@@ -233,8 +341,11 @@ fn encode_data_ops(mut payload: Bytes, base: Option[View[pages.PageTree]], prior
     Ok(())
 }
 
-fn encode_stream_ops(mut payload: Bytes, ops: pages.DataRows, stream_count: u64) -> Result[(),
-    Capacity] {
+fn encode_stream_ops(
+    mut payload: Bytes,
+    ops: pages.DataRows,
+    stream_count: u64,
+) -> Result[(), Capacity] {
     format.le(mut payload, 1, 1)?
     format.le(mut payload, stream_count, 4)?
     let order = pages.data_order(ops)?
@@ -297,9 +408,12 @@ pub fn replay_mark(mut replay: JournalReplay) -> Result[(), types.Failure] {
     let mut found: Option[ReplayMarked] = None
     for tip in replay.state.tips {
         if tip.id == branch && tip.head == version {
-            found = Some(ReplayMarked(roots: pages.share_roots(tip.roots), at: tip.at,
-                next_node: replay.next_node, bases: manifest.capture_tail_bases(
-                replay.state.pins)?))
+            found = Some(ReplayMarked(
+                roots: pages.share_roots(tip.roots),
+                at: tip.at,
+                next_node: replay.next_node,
+                bases: manifest.capture_tail_bases(replay.state.pins)?,
+            ))
         }
     }
     if let Some(take taken) = take found {
@@ -308,28 +422,50 @@ pub fn replay_mark(mut replay: JournalReplay) -> Result[(), types.Failure] {
     Ok(())
 }
 
-pub fn journal_replay(take state: pages.State, next_node: u64, limits: types.LimitsRep) -> Result[
-    JournalReplay, types.Failure] {
-    let (take names, total) = manifest.disk_allocation(scoped fn() -> Result[(Map[String, u32],
-        u64), types.Failure] {
-        let mut names: Map[String, u32] = map.new()
-        types.capacity(map.try_reserve(mut names, list.len(state.tips)))?
-        let mut total = 0u64
-        for held in state.pins {
-            total += manifest.pin_root_bytes(held.name, held.roots)
-        }
-        for head in state.tips {
-            total += manifest.branch_root_bytes(head.name, head.roots)
-            map.insert(mut names, string.from(head.name), head.id)
-        }
-        Ok((take names, total))
-    })?
-    let tiered = ReplayTieredAccount(total: 0,
-        exact: list.len(state.tips) == 1 && list.len(state.pins) == 0)
-    Ok(JournalReplay(uncovered: 0, claim_packs: None, state: take state, immutable: false,
-        names: take names, record_bytes: total, next_node: next_node, tiered: tiered,
-        forked: list.new(), superseded: list.new(), deferred_frees: list.new(), streams_max: 0,
-        limits: limits, mark_at: None, marked: None))
+pub fn journal_replay(
+    take state: pages.State,
+    next_node: u64,
+    limits: types.LimitsRep,
+) -> Result[JournalReplay, types.Failure] {
+    let (
+        take names,
+        total,
+    ) = manifest.disk_allocation(
+        scoped fn() -> Result[(Map[String, u32], u64), types.Failure] {
+            let mut names: Map[String, u32] = map.new()
+            types.capacity(map.try_reserve(mut names, list.len(state.tips)))?
+            let mut total = 0u64
+            for held in state.pins {
+                total += manifest.pin_root_bytes(held.name, held.roots)
+            }
+            for head in state.tips {
+                total += manifest.branch_root_bytes(head.name, head.roots)
+                map.insert(mut names, string.from(head.name), head.id)
+            }
+            Ok((take names, total))
+        },
+    )?
+    let tiered = ReplayTieredAccount(
+        total: 0,
+        exact: list.len(state.tips) == 1 && list.len(state.pins) == 0,
+    )
+    Ok(JournalReplay(
+        uncovered: 0,
+        claim_packs: None,
+        state: take state,
+        immutable: false,
+        names: take names,
+        record_bytes: total,
+        next_node: next_node,
+        tiered: tiered,
+        forked: list.new(),
+        superseded: list.new(),
+        deferred_frees: list.new(),
+        streams_max: 0,
+        limits: limits,
+        mark_at: None,
+        marked: None,
+    ))
 }
 
 // The call multiplexer (§13.3a): the Db task's queue of served calls whose
@@ -422,8 +558,11 @@ pub fn history_fill_key(mut key: String, lead: String, reference: pages.HistoryR
     std.hex.push_u64(mut key, reference.digest)
 }
 
-pub fn holder_frame_fault(problem: types.Failure, object: Option[pages.HistoryRef], offset: u64) ->
-    Option[types.Failure] {
+pub fn holder_frame_fault(
+    problem: types.Failure,
+    object: Option[pages.HistoryRef],
+    offset: u64,
+) -> Option[types.Failure] {
     match problem {
         HistoryMissing(file, None) => Some(format.disk_fault(file, offset, Absent)),
         Remote(Fatal(Status(403, _))) => {
@@ -444,9 +583,11 @@ pub fn history_missing_object(path: String, reference: pages.HistoryRef) -> type
     } else {
         None
     }
-    match (bound bytes format.round8(string.byte_len(path)) {
-        string.from(path)
-    }) {
+    match (
+        bound bytes format.round8(string.byte_len(path)) {
+            string.from(path)
+        }
+    ) {
         Ok(take name) => HistoryMissing(take name, missing_seq),
         Error(problem) => Full(Allocation(problem)),
     }
